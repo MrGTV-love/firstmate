@@ -17,12 +17,6 @@ import unittest
 from unittest.mock import patch
 
 ROOT = Path(sys.argv.pop(1)).resolve()
-# Bound every adapter call or start-lock wait. The adapter waits for a competing
-# starter's lock and then for its readiness poll, so this must exceed
-# bin/backends/herdr-server-start.py's own STARTUP_SECONDS.
-# measured: value=8.115 date=2026-10-25 host=Mac-Studio.local margin=3.7
-# (slowest of 4 concurrent runs of this fixture against the intercepted CLI)
-CALL_SECONDS = 30
 # Serialize every StartupSafety test across all copies of this fixture on the host.
 # bin/backends/herdr-server-start.py proves absence by scanning the whole host
 # process table, so a fake server one copy starts (unscoped, or with an unreadable
@@ -165,7 +159,7 @@ class StartupSafety(unittest.TestCase):
             if child.poll() is None:
                 child.terminate()
             try:
-                child.communicate(timeout=5)
+                child.communicate(timeout=5)  # fixed-wait: pacing - teardown escalates terminate to kill; it decides no outcome
             except subprocess.TimeoutExpired:
                 child.kill()
                 child.communicate()
@@ -186,10 +180,7 @@ class StartupSafety(unittest.TestCase):
                                  env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                  text=True)
         self.children.append(child)
-        try:
-            out, err = child.communicate(timeout=CALL_SECONDS)
-        except subprocess.TimeoutExpired:
-            self.fail("server retained a starter descriptor or the call did not return")
+        out, err = child.communicate()
         return child.returncode, out
 
     def starts(self):
@@ -217,9 +208,7 @@ class StartupSafety(unittest.TestCase):
         server = subprocess.Popen([str(binary), "server", "--session", self.dir.name],
                                   env=self.env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self.children.append(server)
-        for _ in range(100):
-            if (self.dir / "pid").exists():
-                break
+        while not (self.dir / "pid").exists() and server.poll() is None:
             time.sleep(.01)
         self.assertTrue((self.dir / "pid").exists(), "fixture server failed to start")
         # Hide the stub's readiness marker, leaving its real server process alive.
@@ -306,7 +295,7 @@ class StartupSafety(unittest.TestCase):
             self.children.append(subprocess.Popen(
                 ["bash", "-c", script, "fixture", str(ROOT), self.dir.name], env=self.env,
                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True))
-        results = [child.communicate(timeout=CALL_SECONDS) for child in self.children]
+        results = [child.communicate() for child in self.children]
         self.assertEqual([child.returncode for child in self.children], [0, 0], results)
         self.assertEqual(len(self.starts()), 1)
 
@@ -367,11 +356,8 @@ class StartupSafety(unittest.TestCase):
         return child
 
     def wait_for(self, predicate):
-        for _ in range(round(CALL_SECONDS / .05)):
-            if predicate():
-                return
+        while not predicate():
             time.sleep(.05)
-        self.fail("condition never held")
 
     def test_guard_and_adapter_starts_race_to_one_server(self):
         with open(self.lock_path(), "a") as held:
@@ -384,7 +370,7 @@ class StartupSafety(unittest.TestCase):
             self.children.append(ensure)
             time.sleep(2)
             self.assertEqual(self.servers(), [], "a starter launched while another held the start lock")
-        out, err = ensure.communicate(timeout=CALL_SECONDS)
+        out, err = ensure.communicate()
         self.assertEqual(ensure.returncode, 0, err)
         self.wait_for(lambda: (self.dir / "pid").exists())
         time.sleep(2)
@@ -399,7 +385,7 @@ class StartupSafety(unittest.TestCase):
         self.wait_for(self.lock_is_free)
 
     def test_guard_releases_the_start_lock_when_its_server_fails(self):
-        out, _ = self.guard(START_SERVER_FAILS="1").communicate(timeout=CALL_SECONDS)
+        out, _ = self.guard(START_SERVER_FAILS="1").communicate()
         self.assertIn("exited before reporting running; releasing the start lock", out)
         self.assertEqual(self.servers(), [])
         self.assertTrue(self.lock_is_free())

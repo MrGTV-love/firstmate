@@ -145,6 +145,7 @@ test_janitor_admission_matrix() {
   pass "admission matrix separates all eligible ship/scout tasks from excluded, held, frozen, and unbound-secondmate tasks"
 }
 
+send_b_done() { { [ -z "$2" ] || ! kill -0 "$2" 2>/dev/null; } && [ -s "$1/send-b.rc" ]; }
 test_stage1_locks_send_orders_and_busy_race() {
   local lab home wt proj workpair out rc gen pid_send
   lab="$TMP_ROOT/tmux-s1"
@@ -233,23 +234,18 @@ SH
     FM_CONTROL_POLL=0.2 "$ROOT/bin/fm-control.sh" t-ord-b exit 2>&1) || rc=$?
   expect_code 0 "$rc" "(d) Stage 1 completed cleanly: $out"
   pid_send=$(cat "$home/send-b.pid" 2>/dev/null || true)
-  local wait_i=0
-  while [ "$wait_i" -lt 200 ] && { { [ -n "$pid_send" ] && kill -0 "$pid_send" 2>/dev/null; } || [ ! -s "$home/send-b.rc" ]; }; do
-    sleep 0.1
-    wait_i=$((wait_i + 1))
-  done
+  fm_test_wait_until --progress-file "$home/send-b.rc" --progress-file "$home/send-b.out" -- send_b_done "$home" "$pid_send" || true
   expect_code 0 "$(cat "$home/send-b.rc" 2>/dev/null || echo 1)" "(d) Order-B fm-send succeeded after Stage 1 lock release: $(cat "$home/send-b.out" 2>/dev/null)"
   assert_present "$home/state/t-ord-b.inbox/001.msg" "(d) inbox msg landed after Stage 1"
   j_assert_line "stage=exited" "$home/state/t-ord-b.janitor-exit" "(d) janitor-exit intact before Stage 2"
   # Now Stage 2 must see the inbox message and keep the open shell pane!
   (
     PATH="$J_TMUX_SHIM:$PATH"
-    # shellcheck source=bin/fm-idle-reap-lib.sh
-    . "$ROOT/bin/fm-idle-reap-lib.sh"
+    j_source_idle_reap_lib
     fm_janitor_close_pane_safe "$home" "$home/state" "$home/data" t-ord-b
     [ "$FM_JANITOR_ACTION_CLASS" = janitor-keep ]
   ) || fail "(d) Stage 2 must keep steered pane open"
-  "$J_TMUX_SHIM/tmux" list-windows -t "=fmses" -F '#{window_name}' | grep -qxF fm-t-ord-b || fail "(d) tmux pane kept open"
+  grep -qxF fm-t-ord-b < <("$J_TMUX_SHIM/tmux" list-windows -t "=fmses" -F '#{window_name}') || fail "(d) tmux pane kept open"
 
   # (e) Busy transition inside busy-state.lock before submit & (f) Direct pending text in composer.
   home=$(j_make_home s1-ef)
@@ -328,6 +324,7 @@ SH
   pass "Stage 1 locks, busy-state.lock, Order-A/B steers, and (g1)/(g2) synchronized post-lock races behave per contract"
 }
 
+grok_pane_busy() { grep -qF "Ctrl+c:cancel" < <("$J_TMUX_SHIM/tmux" capture-pane -t "fmses:fm-s2-grok" -p 2>/dev/null); }
 test_stage2_close_pane_split_and_relaunch() {
   local lab home workpair proj wt out rc bg_pid gen_old gen_new
   lab="$TMP_ROOT/tmux-s2"
@@ -373,10 +370,10 @@ test_stage2_close_pane_split_and_relaunch() {
   j_expect_class "$out" s2-split janitor-refused "split window refused before Stage 1 input"
   assert_absent "$home/state/s2-split.control-exit" "split window gets no deliberate-exit record"
   j_expect_class "$out" s2-bgjob janitor-exited "bgjob window kept after Stage 1"
-  "$J_TMUX_SHIM/tmux" list-windows -t "=fmses" -F '#{window_name}' | grep -qxF fm-s2-single || fail "s2-single tmux window must be retained"
+  grep -qxF fm-s2-single < <("$J_TMUX_SHIM/tmux" list-windows -t "=fmses" -F '#{window_name}') || fail "s2-single tmux window must be retained"
   j_assert_line "stage=exited" "$home/state/s2-single.janitor-exit" "s2-single retained window keeps stage=exited"
-  "$J_TMUX_SHIM/tmux" list-windows -t "=fmses" -F '#{window_name}' | grep -qxF fm-s2-split || fail "s2-split window wrongly closed"
-  "$J_TMUX_SHIM/tmux" list-windows -t "=fmses" -F '#{window_name}' | grep -qxF fm-s2-bgjob || fail "s2-bgjob window wrongly closed"
+  grep -qxF fm-s2-split < <("$J_TMUX_SHIM/tmux" list-windows -t "=fmses" -F '#{window_name}') || fail "s2-split window wrongly closed"
+  grep -qxF fm-s2-bgjob < <("$J_TMUX_SHIM/tmux" list-windows -t "=fmses" -F '#{window_name}') || fail "s2-bgjob window wrongly closed"
   kill -0 "$split_pid" 2>/dev/null || fail "split pane process killed"
   kill -0 "$bg_pid" 2>/dev/null || fail "background sleep process killed"
   kill "$split_pid" "$bg_pid" 2>/dev/null || true
@@ -392,7 +389,7 @@ test_stage2_close_pane_split_and_relaunch() {
     FM_IDLE_JANITOR_CLOSE_PANE=0 "$REAP" reap) || fail "CLOSE_PANE=0 reap failed: $out"
   j_expect_class "$out" s2-keepopen janitor-exited "CLOSE_PANE=0 stopped agent only"
   j_assert_line "stage=exited" "$home/state/s2-keepopen.janitor-exit" "(d) janitor-exit stage=exited"
-  "$J_TMUX_SHIM/tmux" list-windows -t "=fmses" -F '#{window_name}' | grep -qxF fm-s2-keepopen || fail "(d) pane must stay open"
+  grep -qxF fm-s2-keepopen < <("$J_TMUX_SHIM/tmux" list-windows -t "=fmses" -F '#{window_name}') || fail "(d) pane must stay open"
 
   # (f) Semantic busy* (rendered grok-regex) with missing .busy-state & bound .janitor-exit refuses close-pane.
   j_mk_task "$home" s2-grok ship none "done [at=$OLD]: awaiting merge" -- \
@@ -400,24 +397,16 @@ test_stage2_close_pane_split_and_relaunch() {
   sed -i.bak '/^busy_gen=/d' "$home/state/s2-grok.meta"
   "$J_TMUX_SHIM/tmux" new-window -d -t "=fmses:" -n "fm-s2-grok" -c "$home/wt-p-keepopen-b-keepopen" -- /bin/sh
   "$J_TMUX_SHIM/tmux" send-keys -t "fmses:fm-s2-grok" "printf 'Thinking (Ctrl+c:cancel)\n'" Enter
-  local gwait=0
-  while [ "$gwait" -lt 25 ]; do
-    if "$J_TMUX_SHIM/tmux" capture-pane -t "fmses:fm-s2-grok" -p 2>/dev/null | grep -qF "Ctrl+c:cancel"; then
-      break
-    fi
-    sleep 0.2
-    gwait=$((gwait + 1))
-  done
+  fm_test_wait_until --while-alive "$("$J_TMUX_SHIM/tmux" display-message -p -t "fmses:fm-s2-grok" '#{pane_pid}')" -- grok_pane_busy || true
   printf 'gen=-\n' > "$home/state/s2-grok.control-exit"
   printf 'task=s2-grok\ngen=-\nspawn_gen=sg-g\nwindow=fmses:fm-s2-grok\nstage=exited\nts=%s\n' "$OLD" > "$home/state/s2-grok.janitor-exit"
   (
     PATH="$J_TMUX_SHIM:$PATH"
-    # shellcheck source=bin/fm-idle-reap-lib.sh
-    . "$ROOT/bin/fm-idle-reap-lib.sh"
+    j_source_idle_reap_lib
     fm_janitor_classify "$home" "$home/state" "$home/data" s2-grok close-pane
     [ "$JANITOR_CLASS" = janitor-keep ] && case "$JANITOR_REASON" in *"busy grok-regex"*) true ;; *) false ;; esac
   ) || fail "(f) semantic busy grok-regex must keep close-pane open"
-  "$J_TMUX_SHIM/tmux" list-windows -t "=fmses" -F '#{window_name}' | grep -qxF fm-s2-grok || fail "(f) pane must stay open"
+  grep -qxF fm-s2-grok < <("$J_TMUX_SHIM/tmux" list-windows -t "=fmses" -F '#{window_name}') || fail "(f) pane must stay open"
 
   # (e) Relaunch restores worker, updates spawn_gen & arms new busy-gen invalidating stale .janitor-exit.
   mkdir -p "$home/.claude" "$lab/tasktmp"
@@ -453,8 +442,7 @@ test_nm_sqlite_gateclone_and_markers() {
 
   # Absent DB -> idle (eligible).
   (
-    # shellcheck source=bin/fm-idle-reap-lib.sh
-    . "$ROOT/bin/fm-idle-reap-lib.sh"
+    j_source_idle_reap_lib
     HOME="$home" fm_janitor_nm_branch_active "$wt" b-nm "$proj"; [ $? -eq 1 ]
   ) || fail "absent DB must treat branch as idle"
 
@@ -470,8 +458,7 @@ test_nm_sqlite_gateclone_and_markers() {
   j_seed_nm_sqlite "$db" "$proj" "$nm_dir/worktrees/gate-2" "b-nm" "running" "2026-12-01T00:00:00Z" 0 "" "NULL" "https://github.com/acme/r/pull/1" \
     $'[{"step":"test","status":"completed"},{"step":"ci","status":"running","last_activity":"CI checks passed\\nCI checks running"}]'
   (
-    # shellcheck source=bin/fm-idle-reap-lib.sh
-    . "$ROOT/bin/fm-idle-reap-lib.sh"
+    j_source_idle_reap_lib
     HOME="$home" fm_janitor_nm_branch_active "$wt" b-nm "$proj"
   ) || fail "(b) stale green followed by running marker must be active"
 
@@ -480,8 +467,7 @@ test_nm_sqlite_gateclone_and_markers() {
   j_seed_nm_sqlite "$db" "$proj" "$nm_dir/worktrees/gate-3" "b-nm" "running" "2026-12-01T00:00:00Z" 1 "" "NULL" "https://github.com/acme/r/pull/1" \
     '[{"step":"test","status":"completed"},{"step":"ci","status":"running","last_activity":"no CI checks reported - still monitoring"}]'
   (
-    # shellcheck source=bin/fm-idle-reap-lib.sh
-    . "$ROOT/bin/fm-idle-reap-lib.sh"
+    j_source_idle_reap_lib
     HOME="$home" fm_janitor_nm_branch_active "$wt" b-nm "$proj"
   ) || fail "(c) ci_ready_no_ci=1 with running ci step must be active"
 
@@ -490,8 +476,7 @@ test_nm_sqlite_gateclone_and_markers() {
   j_seed_nm_sqlite "$db" "/other/repo" "/other/wt" "b-nm" "running" "NULL" 0 "" "NULL" "" \
     '[{"step":"ci","status":"running","last_activity":"CI checks running"}]'
   (
-    # shellcheck source=bin/fm-idle-reap-lib.sh
-    . "$ROOT/bin/fm-idle-reap-lib.sh"
+    j_source_idle_reap_lib
     HOME="$home" fm_janitor_nm_branch_active "$wt" b-nm "$proj"; [ $? -eq 1 ]
   ) || fail "(d) another repo same branch must be idle"
 
@@ -500,8 +485,7 @@ test_nm_sqlite_gateclone_and_markers() {
   j_seed_nm_sqlite "$db" "$proj" "$wt" "b-nm" "running" "2026-12-01T00:00:00Z" 1 "" "NULL" "https://github.com/acme/r/pull/1" '[{"step":"test","status":"completed"}]'
   j_seed_nm_sqlite "$db" "$proj" "$wt" "b-nm" "running" "2026-12-01T00:00:00Z" 1 "" "NULL" "https://github.com/acme/r/pull/1" '[{"step":"test","status":"completed"}]'
   (
-    # shellcheck source=bin/fm-idle-reap-lib.sh
-    . "$ROOT/bin/fm-idle-reap-lib.sh"
+    j_source_idle_reap_lib
     HOME="$home" fm_janitor_nm_branch_active "$wt" b-nm "$proj"
   ) || fail "(e) competing two live runs must be active"
 
@@ -510,24 +494,21 @@ test_nm_sqlite_gateclone_and_markers() {
   j_seed_nm_sqlite "$db" "$proj" "$nm_dir/worktrees/gate-f" "b-nm" "running" "2026-12-01T00:00:00Z" 0 "" "NULL" "https://github.com/acme/r/pull/1" \
     '[{"step":"lint","status":"completed"},{"step":"ci","status":"completed"}]'
   (
-    # shellcheck source=bin/fm-idle-reap-lib.sh
-    . "$ROOT/bin/fm-idle-reap-lib.sh"
+    j_source_idle_reap_lib
     HOME="$home" fm_janitor_nm_branch_active "$wt" b-nm "$proj"; [ $? -eq 1 ]
   ) || fail "(f1) held green completed ci step must be idle"
   rm -f "$db"
   j_seed_nm_sqlite "$db" "$proj" "$nm_dir/worktrees/gate-f1r" "b-nm" "running" "2026-12-01T00:00:00Z" 0 "" "NULL" "https://github.com/acme/r/pull/1" \
     '[{"step":"lint","status":"completed"},{"step":"ci","status":"running","last_activity":"CI checks passed"}]'
   (
-    # shellcheck source=bin/fm-idle-reap-lib.sh
-    . "$ROOT/bin/fm-idle-reap-lib.sh"
+    j_source_idle_reap_lib
     HOME="$home" fm_janitor_nm_branch_active "$wt" b-nm "$proj"
   ) || fail "(f1r) a running ci step with green-looking markers must fail closed"
   rm -f "$db"
   j_seed_nm_sqlite "$db" "$proj" "$nm_dir/worktrees/gate-f2" "b-nm" "running" "2026-12-01T00:00:00Z" 1 "" "NULL" "https://github.com/acme/r/pull/1" \
     '[{"step":"lint","status":"completed"}]'
   (
-    # shellcheck source=bin/fm-idle-reap-lib.sh
-    . "$ROOT/bin/fm-idle-reap-lib.sh"
+    j_source_idle_reap_lib
     HOME="$home" fm_janitor_nm_branch_active "$wt" b-nm "$proj"; [ $? -eq 1 ]
   ) || fail "(f2) clean ci_ready_no_ci=1 must be idle"
 
@@ -538,8 +519,7 @@ test_nm_sqlite_gateclone_and_markers() {
   python3 -c 'import sqlite3, sys; c = sqlite3.connect(sys.argv[1]); c.execute("UPDATE runs SET ci_ready_no_ci = ?", ("bogus",)); c.commit()' "$db"
   rc=0
   (
-    # shellcheck source=bin/fm-idle-reap-lib.sh
-    . "$ROOT/bin/fm-idle-reap-lib.sh"
+    j_source_idle_reap_lib
     HOME="$home" fm_janitor_nm_branch_active "$wt" b-nm "$proj"
   ) || rc=$?
   expect_code 2 "$rc" "(f3) interpreter error must fail closed (rc=2)"
@@ -550,8 +530,7 @@ test_nm_sqlite_gateclone_and_markers() {
     '[{"step":"lint","status":"completed"}]'
   rc=0
   (
-    # shellcheck source=bin/fm-idle-reap-lib.sh
-    . "$ROOT/bin/fm-idle-reap-lib.sh"
+    j_source_idle_reap_lib
     HOME="$home" fm_janitor_nm_branch_active "$wt" b-nm "$proj"
   ) || rc=$?
   expect_code 2 "$rc" "(f4) worktree owner without matching repo must fail closed (rc=2)"
@@ -562,8 +541,7 @@ test_nm_sqlite_gateclone_and_markers() {
   j_seed_nm_sqlite "$odd_home/.no-mistakes/state.sqlite" "$proj" "$nm_dir/worktrees/gate-f5" "b-nm" "running" "NULL" 0 "" "NULL" "" '[{"step":"ci","status":"running"}]'
   rc=0
   (
-    # shellcheck source=bin/fm-idle-reap-lib.sh
-    . "$ROOT/bin/fm-idle-reap-lib.sh"
+    j_source_idle_reap_lib
     NM_HOME="$odd_home/.no-mistakes" HOME="$odd_home" fm_janitor_nm_branch_active "$wt" b-nm "$proj"
   ) || rc=$?
   expect_code 0 "$rc" "(f5) NM_HOME with # and ? must read the real database (active run)"
@@ -574,8 +552,7 @@ test_nm_sqlite_gateclone_and_markers() {
   printf 'not sqlite\n' > "$db"
   rc=0
   (
-    # shellcheck source=bin/fm-idle-reap-lib.sh
-    . "$ROOT/bin/fm-idle-reap-lib.sh"
+    j_source_idle_reap_lib
     HOME="$home" fm_janitor_nm_branch_active "$wt" b-nm "$proj"
   ) || rc=$?
   expect_code 2 "$rc" "(g) corrupt DB must fail closed (rc=2)"
@@ -583,8 +560,7 @@ test_nm_sqlite_gateclone_and_markers() {
   ln -s "$nm_dir/nowhere.sqlite" "$db"
   rc=0
   (
-    # shellcheck source=bin/fm-idle-reap-lib.sh
-    . "$ROOT/bin/fm-idle-reap-lib.sh"
+    j_source_idle_reap_lib
     HOME="$home" fm_janitor_nm_branch_active "$wt" b-nm "$proj"
   ) || rc=$?
   expect_code 2 "$rc" "(g) symlinked DB must fail closed (rc=2)"
@@ -825,8 +801,7 @@ SH
   chmod +x "$lab/herdr-bin/herdr"
   (
     PATH="$J_TMUX_SHIM:$lab/herdr-bin:$PATH"
-    # shellcheck source=bin/fm-idle-reap-lib.sh
-    . "$ROOT/bin/fm-idle-reap-lib.sh"
+    j_source_idle_reap_lib
     FM_IDLE_REAP_MERGE_PRUNE=0 fm_idle_reap_classify "$home" "$home/state" "$home/data" sem-busy
     [ "$IDLE_REAP_CLASS" = active ] || exit 1
     FM_IDLE_REAP_MERGE_PRUNE=1 fm_idle_reap_classify "$home" "$home/state" "$home/data" sem-busy
@@ -938,8 +913,7 @@ test_scan_budget_lock_backoff_and_moving_inputs() {
   local je_tmp="$mv_home/state/t-mv.janitor-exit"
   printf 'extra_rec=ignored\nts=%s\nwindow=fmses:fm-t-mv\nstage=exited\nspawn_gen=sg-t-mv\ngen=g1.1.1\ntask=t-mv\n' "$OLD" > "$je_tmp"
   (
-    # shellcheck source=bin/fm-session-janitor-lib.sh
-    . "$ROOT/bin/fm-session-janitor-lib.sh"
+    j_source_janitor_lib
     fm_janitor_read_exit_record "$je_tmp"
     [ "$FM_JANITOR_REC_TASK" = t-mv ] && [ "$FM_JANITOR_REC_GEN" = g1.1.1 ] \
       && [ "$FM_JANITOR_REC_SPAWN_GEN" = sg-t-mv ] && [ "$FM_JANITOR_REC_STAGE" = exited ]

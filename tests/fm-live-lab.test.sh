@@ -468,10 +468,7 @@ SH
 start_group bash "$TMP_ROOT/late-rewriter.sh" "$HOME/.claude.json" "$LATE/home" "$TMP_ROOT/late-child"
 LATE_ROOT=$!
 printf '%s\n' "$LATE_ROOT" >> "$TMP_ROOT/pids"
-for ((attempt=0; attempt<50; attempt++)); do
-  [ -s "$TMP_ROOT/late-child.ready" ] && break
-  sleep 0.1
-done
+fm_test_wait_until --while-alive "$LATE_ROOT" -- test -s "$TMP_ROOT/late-child.ready" || true
 assert_present "$TMP_ROOT/late-child.ready" "TERM fixture installed its handler before down"
 record_pid "$LATE" "$LATE_ROOT"
 out=$("$LIVE_LAB" down "$LATE" 2>&1)
@@ -566,7 +563,7 @@ chmod +x "$TMP_ROOT/ps-bin/ps"
 start=$(date +%s)
 out=$(REAL_PS="$(command -v ps)" PS_COUNT="$TMP_ROOT/ps-count" PS_TARGET="$TMP_ROOT/replaced-pid" PATH="$TMP_ROOT/ps-bin:$PATH" "$LIVE_LAB" down "$Z" 2>&1)
 expect_code 0 "$?" "down must not treat the changed PID as a survivor: $out"
-[ "$(( $(date +%s) - start ))" -lt 8 ] || fail "down waited on a PID with a different start time"
+[ "$(( $(date +%s) - start ))" -lt 8 ] || fail "down waited on a PID with a different start time"  # fixed-wait: product-timeout - down must not spend its bounded wait on a PID whose identity changed
 kill -0 "$REPLACED" 2>/dev/null || fail "down killed a PID after its recorded identity changed"
 kill "$REPLACED" 2>/dev/null || true
 pass "down revalidates process identity during its bounded wait"
@@ -610,7 +607,7 @@ out=$(PATH="$TMP_ROOT/stub-bin:$PATH" "$LIVE_LAB" up --harness claude --source "
 expect_code 1 "$?" "an unavailable source stops up before launch"
 assert_present "$PARTIAL/.fm-live-lab" "up recorded its selected task IDs"
 ids=$(awk -F= '/^(mate_id|worker_id)=/ {print $2}' "$PARTIAL/.fm-live-lab")
-if ! printf '%s\n' "$ids" | grep -Eq '^lab[0-9a-f]{12}-(mate|worker)$'; then fail "task IDs need twelve nonce hex digits: $ids"; fi
+if ! grep -Eq '^lab[0-9a-f]{12}-(mate|worker)$' <<<"$ids"; then fail "task IDs need twelve nonce hex digits: $ids"; fi
 assert_equals 2 "$(printf '%s\n' "$ids" | grep -Ec '^lab[0-9a-f]{12}-(mate|worker)$')" "both mate and worker use twelve nonce digits"
 out=$($LIVE_LAB down "$PARTIAL" 2>&1)
 expect_code 0 "$?" "down cleans a lab whose checkout failed: $out"
@@ -654,7 +651,7 @@ SH
 cat >> "$WORKSRC/bin/fm-spawn.sh" <<'SH'
 tmux new-window -d -t firstmate: -n "fm-$id" -c "$FM_HOME" 'exec sleep 45 >/dev/null 2>&1' || exit 1
 # A missing =name can silently resolve to the current window: verify the name.
-for (( n=0; n<30; n++ )); do
+while :; do
   if tmux list-windows -t firstmate -F '#{window_name}' | grep -Fxq "fm-$id"; then
     pid=$(tmux display-message -p -t "firstmate:=fm-$id" '#{pane_pid}')
     [ -z "$pid" ] || break
@@ -727,19 +724,13 @@ RIVAL_CASE_ACTIVE=yes
 cat > "$FAKEBIN/node" <<SH
 #!/usr/bin/env bash
 if [ "\$#" -eq 4 ] && [ "\$1" = -e ] && [ "\$3" = "$HOME/.claude.json" ] && [ "\$4" = "$U/home" ]; then
-  end=\$(( \$(date +%s) + 120 ))
-  until [ -f "$TMP_ROOT/rival-dropped" ]; do
-    [ "\$(date +%s)" -lt "\$end" ] || exit 1
-    sleep 0.05
-  done
+  until [ -f "$TMP_ROOT/rival-dropped" ]; do sleep 0.05; done
 fi
 exec "$(command -v node)" "\$@"
 SH
 chmod +x "$FAKEBIN/node"
 (
-  end=$(( $(date +%s) + 120 ))
   until node -e 'const j=JSON.parse(require("node:fs").readFileSync(process.argv[1],"utf8"));process.exit(j.projects?.[process.argv[2]]?.hasTrustDialogAccepted===true?0:1)' "$HOME/.claude.json" "$U/home" 2>/dev/null; do
-    [ "$(date +%s)" -lt "$end" ] || exit 1
     sleep 0.05
   done
   sleep 0.5

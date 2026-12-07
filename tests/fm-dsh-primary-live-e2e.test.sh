@@ -107,10 +107,8 @@ exec env FM_HOME='$LAB_HOME' FM_DSH_OPERATOR_HOME='$LAB_HOME/operator-home' PATH
 EOF
 lab pane run "$PANE" "bash '$TASK/start-primary.sh'"
 EVENTS="$LAB_HOME/state/.dsh-primary-events.jsonl"
-for _ in $(seq 1 120); do
-  if [ -f "$EVENTS" ] && jq -s -e 'any(.[]; .event == "watcher-ready")' "$EVENTS" >/dev/null; then break; fi
-  sleep 1
-done
+# The waits below have no bound; the runner's no-progress guard owns a hang.
+until [ -f "$EVENTS" ] && jq -s -e 'any(.[]; .event == "watcher-ready")' "$EVENTS" >/dev/null; do sleep 1; done
 jq -s -e 'any(.[]; .event == "startup") and any(.[]; .event == "watcher-ready")' "$EVENTS" >/dev/null
 LOG=$(python3 "$ROOT/bin/fm-dsh.py" session-file "$LAB_HOME/state" dsh-primary)
 assistant_has() {
@@ -126,7 +124,7 @@ for line in open(sys.argv[1]):
 sys.exit(1)
 PY
 }
-wait_reply() { local i=0; while [ "$i" -lt 120 ]; do assistant_has "$1" && return 0; sleep 1; i=$((i + 1)); done; lab pane read "$PANE" --source visible; return 1; }
+wait_reply() { until assistant_has "$1"; do sleep 1; done; }
 wait_reply FMPRIMARYREADY
 # Capture actual emitted startup context and a task-owned binding so the
 # existing control plane can drive this primary exactly as a secondmate.
@@ -151,20 +149,14 @@ herdr_pane_id=$PANE
 EOF
 touch "$LAB_HOME/state/probe-wake"
 wait_reply FMWAKEHANDLED
-for _ in $(seq 1 120); do
-  [ ! -s "$LAB_HOME/state/.wake-queue" ] && [ ! -f "$LAB_HOME/state/probe-wake" ] && break
-  sleep 1
-done
+until [ ! -s "$LAB_HOME/state/.wake-queue" ] && [ ! -f "$LAB_HOME/state/probe-wake" ]; do sleep 1; done
 if [ -s "$LAB_HOME/state/.wake-queue" ] || [ -f "$LAB_HOME/state/probe-wake" ]; then
   echo 'the wake was not drained and acknowledged' >&2
   exit 1
 fi
 # Wait for the acknowledged cycle's actual replacement before depriving the
 # primary of supervision; initial startup's 2 -> 0 must not satisfy this case.
-for _ in $(seq 1 120); do
-  if [ -s "$LAB_HOME/state/.watch.lock/pid" ] && kill -0 "$(cat "$LAB_HOME/state/.watch.lock/pid")" 2>/dev/null; then break; fi
-  sleep 1
-done
+until [ -s "$LAB_HOME/state/.watch.lock/pid" ] && kill -0 "$(cat "$LAB_HOME/state/.watch.lock/pid")" 2>/dev/null; do sleep 1; done
 kill -0 "$(cat "$LAB_HOME/state/.watch.lock/pid")"
 GUARD_OFFSET=$(wc -l < "$EVENTS" | tr -d ' ')
 # Stop only the named lab home's watcher. The native callback must run the
@@ -173,23 +165,16 @@ FM_HOME="$LAB_HOME" FM_ROOT_OVERRIDE="$LAB_HOME" FM_STATE_OVERRIDE="$LAB_HOME/st
 lab pane send-text "$PANE" 'Reply exactly FMGUARDPROOF. Do not run commands.'
 lab pane send-keys "$PANE" enter
 wait_reply FMGUARDPROOF
-sleep 3
-jq -s -e --argjson offset "$GUARD_OFFSET" '.[$offset:] | any(.[]; .event == "turnend-guard" and .code == 2) and any(.[]; .event == "turnend-guard" and .code == 0)' "$EVENTS" >/dev/null
+until jq -s -e --argjson offset "$GUARD_OFFSET" '.[$offset:] | any(.[]; .event == "turnend-guard" and .code == 2) and any(.[]; .event == "turnend-guard" and .code == 0)' "$EVENTS" >/dev/null; do sleep 1; done
 sleep_calls() { python3 -c 'import sys; print(sum(1 for line in open(sys.argv[1]) if "\"type\":\"tool/call\"" in line.replace(" ", "") and "sleep 40" in line))' "$LOG"; }
 # Let the guard recovery turn finish, then interrupt mid-task: only once the
 # model has started the requested sleep, so no unanswered request remains.
-for _ in $(seq 1 120); do
-  [ "$(python3 "$ROOT/bin/fm-dsh.py" state "$PARENT/state" "$ID")" = idle ] && break
-  sleep 1
-done
+until [ "$(python3 "$ROOT/bin/fm-dsh.py" state "$PARENT/state" "$ID")" = idle ]; do sleep 1; done
 [ "$(python3 "$ROOT/bin/fm-dsh.py" state "$PARENT/state" "$ID")" = idle ] || { echo 'the primary never went idle before the interrupt probe' >&2; exit 1; }
 CALLS=$(sleep_calls)
 lab pane send-text "$PANE" 'Run sleep 40 with Bash, then reply FMINTERUPTPROBE. Do not do anything else.'
 lab pane send-keys "$PANE" enter
-for _ in $(seq 1 60); do
-  [ "$(python3 "$ROOT/bin/fm-dsh.py" state "$PARENT/state" "$ID")" = busy ] && [ "$(sleep_calls)" -gt "$CALLS" ] && break
-  sleep 1
-done
+until [ "$(python3 "$ROOT/bin/fm-dsh.py" state "$PARENT/state" "$ID")" = busy ] && [ "$(sleep_calls)" -gt "$CALLS" ]; do sleep 1; done
 [ "$(python3 "$ROOT/bin/fm-dsh.py" state "$PARENT/state" "$ID")" = busy ] && [ "$(sleep_calls)" -gt "$CALLS" ] || { echo 'the model never started the requested sleep' >&2; exit 1; }
 control "$ID" interrupt
 control "$ID" exit
@@ -204,7 +189,7 @@ AFTER=$(python3 "$ROOT/bin/fm-dsh.py" position "$PARENT/state" "$ID")
 NATIVE_PID=$(jq -s -er '[.[] | select(.event == "startup")][-1].pid' "$EVENTS")
 # An armed cycle can close and re-arm on a wake at any moment; take the
 # newest arm only while it and the home watcher are both alive.
-for _ in $(seq 1 120); do
+while :; do
   ARM_PID=$(jq -s -r --argjson pid "$NATIVE_PID" '[.[] | select(.pid == $pid and (.event == "watcher-ready" or .event == "watcher-close"))] | last | select(.event == "watcher-ready") | .arm // empty' "$EVENTS")
   WATCH_PID=$(cat "$LAB_HOME/state/.watch.lock/pid" 2>/dev/null || true)
   [ -n "$ARM_PID" ] && [ -n "$WATCH_PID" ] && kill -0 "$ARM_PID" 2>/dev/null && kill -0 "$WATCH_PID" 2>/dev/null && break
@@ -215,10 +200,7 @@ for pid in "$NATIVE_PID" "$ARM_PID" "$WATCH_PID"; do
   kill -0 "$pid"
 done
 kill -KILL "$NATIVE_PID"
-for _ in $(seq 1 120); do
-  if ! kill -0 "$ARM_PID" 2>/dev/null && ! kill -0 "$WATCH_PID" 2>/dev/null; then break; fi
-  sleep 1
-done
+while kill -0 "$ARM_PID" 2>/dev/null || kill -0 "$WATCH_PID" 2>/dev/null; do sleep 1; done
 if kill -0 "$ARM_PID" 2>/dev/null || kill -0 "$WATCH_PID" 2>/dev/null; then
   echo 'native owner death left the private arm or watcher alive' >&2
   exit 1
@@ -298,12 +280,9 @@ PATH="$HOLD/bin:$PATH" FM_POLL=1 FM_CHECK_INTERVAL=1 FM_DSH_OPERATOR_HOME="$SECO
   FM_STATE_OVERRIDE="$PARENT/state" FM_CONFIG_OVERRIDE="$PARENT/config" FM_SPAWN_NO_GUARD=1 \
   bash "$ROOT/bin/fm-spawn.sh" "$SECOND_ID" "$SECOND" dsh --secondmate --backend herdr --model "$DSH_MODEL" --effort high > "$HOLD/spawn.out" 2>&1 &
 SPAWN_PID=$!
-for _ in $(seq 1 120); do
-  [ -e "$HOLD/reached" ] && break
-  sleep 1
-done
+until [ -e "$HOLD/reached" ]; do kill -0 "$SPAWN_PID" 2>/dev/null || break; sleep 1; done
 [ -e "$HOLD/reached" ] || { cat "$HOLD/spawn.out"; echo 'the secondmate session start never reached the lab barrier' >&2; exit 1; }
-sleep 5
+until grep -q '"event":"startup"' "$SECOND/state/.dsh-primary-events.jsonl" 2>/dev/null; do sleep 1; done
 grep -q '"event":"startup"' "$SECOND/state/.dsh-primary-events.jsonl" || { echo 'the held secondmate plugin never recorded its startup' >&2; exit 1; }
 ! grep -q "^spawned $SECOND_ID " "$HOLD/spawn.out" || { echo 'the spawn reported started while its session start was held' >&2; exit 1; }
 python3 - "$PARENT/state/$SECOND_ID.dsh-session" <<'PY'

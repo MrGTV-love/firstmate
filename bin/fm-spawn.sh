@@ -2143,7 +2143,6 @@ SPAWN_RS_ORIGIN_ID=
 # thirty-minute absolute extreme bound both treehouse get and slot provisioning.
 SPAWN_ACQUIRE_STALL=600
 SPAWN_ACQUIRE_CEILING=1800
-SPAWN_SLOT_UNQUIESCED=0
 SPAWN_BASE_DEFAULT=
 SPAWN_BASE_REF=
 SPAWN_BASE_ERROR=
@@ -2931,7 +2930,7 @@ if [ "$RELAUNCH" -eq 1 ]; then
   # A retained reconciled-successor admission keeps its recorded identities, so
   # the brief binding and a governed owner see the same kind, never local-default.
   if [ "$(fm_meta_get "$RELAUNCH_META" source_kind)" = reconciled-successor ]; then
-    SPAWN_SOURCE_KIND=reconciled-successor
+    SPAWN_SOURCE_KIND='reconciled-successor'
     FM_RS_DECL_SHA256=$(fm_meta_get "$RELAUNCH_META" source_declaration_sha256)
     FM_RS_EVIDENCE_SHA256=$(fm_meta_get "$RELAUNCH_META" source_evidence_sha256)
     FM_RS_SOURCE_REF=$(fm_meta_get "$RELAUNCH_META" source_ref)
@@ -3094,7 +3093,7 @@ resolve_pi_executable() {
 pi_supports_tui_mode() {
   local executable=$1 help
   help=$("$executable" --help 2>&1) || return 1
-  printf '%s\n' "$help" | grep -Eq -- '(^|[[:space:]])--tui-mode([[:space:]=]|$)'
+  grep -Eq -- '(^|[[:space:]])--tui-mode([[:space:]=]|$)' <<<"$help"
 }
 
 # Same help-probe shape as pi_supports_tui_mode for the session-scoped project
@@ -3105,7 +3104,7 @@ pi_supports_approve() {
   local executable=$1 help
   help=$("$executable" --help 2>&1) || return 1
   # Pi prints "--approve, -a"; allow comma (and any non-token char) after the name.
-  printf '%s\n' "$help" | grep -Eq -- '(^|[[:space:]])--approve([^[:alnum:]_-]|$)'
+  grep -Eq -- '(^|[[:space:]])--approve([^[:alnum:]_-]|$)' <<<"$help"
 }
 
 # MODEL_CATALOG_READ is the normalized harness catalog this spawn has already
@@ -3167,7 +3166,7 @@ omp_catalog_verdict() { # <listing> <provider/id>
   providers=$(printf '%s' "$listing" | jq -r '.models[]?.provider // empty' 2>/dev/null | sort -u) || { echo unreadable; return 0; }
   [ -n "$providers" ] || { echo unreadable; return 0; }
   provider=${model%%/*}
-  if ! printf '%s\n' "$providers" | grep -qxF -- "$provider"; then
+  if ! grep -qxF -- "$provider" <<<"$providers"; then
     echo unknown-provider
   elif printf '%s' "$listing" | jq -e --arg m "$model" '.models[]? | select(.selector == $m)' >/dev/null 2>&1; then
     echo listed
@@ -3328,7 +3327,7 @@ agy_model_validate() {  # <agy-bin> <model>
     fi
     return 0
   fi
-  if printf '%s\n' "$listing" | awk '{print $1}' | grep -qxF -- "$model"; then
+  if grep -qxF -- "$model" < <(printf '%s\n' "$listing" | awk '{print $1}'); then
     return 0
   fi
   echo "error: agy model '$model' is not listed by 'agy models'; choose a listed id or omit --model" >&2
@@ -4897,7 +4896,7 @@ spawn_rs_origin_identity() {
 # locked checkpoint, after the refusals that already precede it.
 spawn_plan_reconciled_source() {
   local advertised default
-  SPAWN_SOURCE_KIND=reconciled-successor
+  SPAWN_SOURCE_KIND='reconciled-successor'
   SPAWN_BASE_HAS_ORIGIN=1
   if ! fm_reconciled_source_capture "$RECONCILED_SOURCE" "$ID" "$PROJ_ABS"; then
     SPAWN_BASE_ERROR=$FM_RS_ERROR
@@ -5213,7 +5212,7 @@ EOF
       printf "error: repair: a 'Reviewed task record: <absolute path>' line under ## Firstmate spec must name a readable, nonempty file, or read 'Reviewed task record: none' when the reviewed work has no task record; bin/fm-brief.sh <task> <repo> --review-of <task-id|none> writes the line\n" >&2
       ;;
   esac
-  if printf '%s\n' "$problems" | grep -q '^PR size budget'; then
+  if grep -q '^PR size budget' <<<"$problems"; then
     printf "error: repair: a ship's ## Definition Of Done (task) declares one unfenced line 'PR size budget: <N> changed lines' with N at most %s; %s\n" "$FM_PR_SIZE_CEILING" "$FM_PR_SIZE_SPLIT_HINT" >&2
   fi
 }
@@ -5236,15 +5235,15 @@ if [ "$KIND" = ship ] || [ "$KIND" = scout ]; then
         *'eviewed task record'*) "$SCRIPT_DIR/fm-guard-event.sh" spawn-brief-review-record deny --task "$ID" --source-ok "$review_source_ok" 2>/dev/null || true ;;
       esac
       dod_file_directive='^(conflicting DoD files:|invalid DoD file:|unable to inspect DoD file references)'
-      if printf '%s\n' "$DISPATCH_PROBLEMS" | grep -Eq "$dod_file_directive"; then
+      if grep -Eq "$dod_file_directive" <<<"$DISPATCH_PROBLEMS"; then
         dod_file_source_ok=true
-        printf '%s\n' "$DISPATCH_PROBLEMS" | grep -q '^unable to inspect DoD file references' && dod_file_source_ok=false
+        grep -q '^unable to inspect DoD file references' <<<"$DISPATCH_PROBLEMS" && dod_file_source_ok=false
         "$SCRIPT_DIR/fm-guard-event.sh" dod-file-directive-conflict deny --task "$ID" --source-ok "$dod_file_source_ok" 2>/dev/null || true
       fi
-      if printf '%s\n' "$DISPATCH_PROBLEMS" | grep -q '^PR size budget'; then
+      if grep -q '^PR size budget' <<<"$DISPATCH_PROBLEMS"; then
         "$SCRIPT_DIR/fm-guard-event.sh" spawn-brief-pr-size-budget deny --task "$ID" --source-ok true 2>/dev/null || true
       fi
-      if printf '%s\n' "$DISPATCH_PROBLEMS" | grep -vF 'eviewed task record' | grep -Ev "$dod_file_directive" | grep -v '^PR size budget' | grep -q .; then
+      if grep -q . < <(printf '%s\n' "$DISPATCH_PROBLEMS" | grep -vF 'eviewed task record' | grep -Ev "$dod_file_directive" | grep -v '^PR size budget'); then
         "$SCRIPT_DIR/fm-guard-event.sh" spawn-brief-dod-placeholders deny --task "$ID" --source-ok true 2>/dev/null || true
       fi
       exit 1
@@ -6492,10 +6491,9 @@ kimi_wait_for_ready() {
 kimi_delivery_is_confirmed() { # <plain-pane-capture>
   local pane=$1
   kimi_composer_is_empty || return 1
-  if { printf '%s\n' "$pane" | grep -Fq '✨' &&
-    printf '%s\n' "$pane" | grep -Fq 'Read the brief at'; } ||
-    printf '%s\n' "$pane" |
-    grep -qiE 'context:[[:space:]]*(0\.[0-9]*[1-9][0-9]*|[1-9][0-9]*([.][0-9]+)?)[[:space:]]*%'; then
+  if { grep -Fq '✨' <<<"$pane" &&
+    grep -Fq 'Read the brief at' <<<"$pane"; } ||
+    grep -qiE 'context:[[:space:]]*(0\.[0-9]*[1-9][0-9]*|[1-9][0-9]*([.][0-9]+)?)[[:space:]]*%' <<<"$pane"; then
     return 0
   fi
   return 1
@@ -6555,7 +6553,7 @@ rovo_wait_for_ready() {
     # ghost-strip threshold) that bin/fm-composer-lib.sh does not currently strip
     # (see the deliberately-unfixed composer-ghost gap in rovo.md), so it can read
     # non-empty - hence the banner is the primary signal.
-    if printf '%s\n' "$pane" | grep -Fq 'Welcome to Rovo!' ||
+    if grep -Fq 'Welcome to Rovo!' <<<"$pane" ||
       rovo_composer_is_empty; then
       return 0
     fi
@@ -6575,8 +6573,8 @@ rovo_delivery_is_confirmed() { # <plain-pane-capture>
   # number (the [^%]* runs, unlike kimi's exact spacing) but is anchored to the
   # digits BEFORE the % sign, so the always-nonzero total in the denominator
   # (e.g. .../922K) can never masquerade as a nonzero usage percentage.
-  if printf '%s\n' "$pane" | grep -Fq 'Read the brief at' ||
-    printf '%s\n' "$pane" | grep -qiE 'context:[^%]*[1-9][^%]*%'; then
+  if grep -Fq 'Read the brief at' <<<"$pane" ||
+    grep -qiE 'context:[^%]*[1-9][^%]*%' <<<"$pane"; then
     return 0
   fi
   return 1
@@ -6639,7 +6637,7 @@ agy_capture() {
 }
 
 agy_pane_shows_trust_dialog() {  # <plain-pane-capture>
-  printf '%s\n' "$1" | grep -Fq "$AGY_TRUST_DIALOG"
+  grep -Fq "$AGY_TRUST_DIALOG" <<<"$1"
 }
 
 agy_pane_is_working() {  # <plain-pane-capture>
@@ -7175,13 +7173,13 @@ spawn_classify_copy() { # <path>
     if pool_dir=$(fm_task_copy_treehouse_pool_dir "$PROJ_ABS") && pool_dir=$(CDPATH='' cd -- "$pool_dir" 2>/dev/null && pwd -P) && [ -n "$pool_dir" ]; then
       case "$real" in
         "$pool_dir"/*)
-          FM_TASK_COPY_SLOT_STATE=missing-state
+          FM_TASK_COPY_SLOT_STATE='missing-state'
           FM_TASK_COPY_SLOT_REASON="lies in this project's pool $pool_dir whose state file cannot be used (missing, a symlink or not a Git-matching pool)"
           ;;
         *) SPAWN_COPY_LEASE_STATE=ordinary ;;
       esac
     else
-      FM_TASK_COPY_SLOT_STATE=missing-state
+      FM_TASK_COPY_SLOT_STATE='missing-state'
       FM_TASK_COPY_SLOT_REASON="is not a readable pool slot and Treehouse did not name this project's pool directory, so it is not shown to lie outside the pool"
     fi
     return 0
@@ -7671,7 +7669,6 @@ spawn_slot_run_in_pane() { # <project> <report> <provisioner> <arg>...
   fi
   if [ -n "$stop" ]; then
     if ! spawn_slot_cancel_helper "$attempt"; then
-      SPAWN_SLOT_UNQUIESCED=1
       echo "error: $stop, and its helper in $attempt could not be confirmed stopped; refused without restoring the assigned checkout; report: $report" >&2
       spawn_slot_refused
     fi
@@ -7699,7 +7696,7 @@ elif [ "$SLOT_GOVERNED" = 1 ]; then
     fm_slot_provision_custody "$PROJ_ABS" "$WT" "$ID" "$RELAUNCH_META" "$STATE" || spawn_slot_refused
   if [ "$SPAWN_SOURCE_KIND" = reconciled-successor ]; then
     # Fresh admission and retained relaunch both carry the same tuple.
-    FM_SLOT_SOURCE_KIND=reconciled-successor
+    FM_SLOT_SOURCE_KIND='reconciled-successor'
     FM_SLOT_SOURCE_DECLARATION_SHA256=$FM_RS_DECL_SHA256
     FM_SLOT_SOURCE_EVIDENCE_SHA256=$FM_RS_EVIDENCE_SHA256
   fi
@@ -7742,7 +7739,7 @@ SKILL_SELECTION_BOUND=30
 SKILL_SELECTION_STATUS='' SKILL_SELECTION_REASON='' SKILL_SELECTION_PICKED=''
 SKILL_SELECTION_GEN=''
 if [ "$ZERO_CONTEXT_SKILLS" = 1 ]; then
-  SKILL_SELECTION_STATUS=zero-context-per-turn
+  SKILL_SELECTION_STATUS='zero-context-per-turn'
   SKILL_SELECTION_REASON="per-turn zero-context skill picker enabled via config/zero-context-skills"
 elif { [ "$KIND" = ship ] || [ "$KIND" = scout ]; } && [ "$RAW_LAUNCH" = 1 ] && [[ "$LAUNCH" != *'__BRIEF__'* ]] && [[ "$LAUNCH" != *'__BRIEFDOORBELL__'* ]] && [ "$HARNESS" != kimi ] && [ "$HARNESS" != rovo ]; then
   SKILL_SELECTION_STATUS=undelivered

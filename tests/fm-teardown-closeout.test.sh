@@ -261,7 +261,7 @@ test_task_own_process_inside_foreign_copy_is_ended_and_released() {
     pidfile=$FOREIGN_CASE/child-pid
     teardown_fixture_start "$FOREIGN_SLOT" KILL perl -e "$script" "$pidfile" "$FOREIGN_COPY" "$([ "$shape" = stubborn ] && echo 1 || true)"
     agent=$TEARDOWN_FIXTURE_PID
-    for i in $(seq 100); do [ -s "$pidfile" ] && break; sleep 0.05; done
+    fm_test_wait_until --while-alive "$agent" --progress-file "$pidfile" -- test -s "$pidfile" || fail "incopy-$shape: the session's child did not start"
     child=$(cat "$pidfile")
     cat > "$FOREIGN_CASE/fakebin/lsof" <<SH
 #!/usr/bin/env bash

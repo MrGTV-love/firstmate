@@ -27,10 +27,11 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 trap 'exit 129' HUP
 trap 'exit 131' QUIT
+# wait_for PID COMMAND...: wait for COMMAND while the awaited peer PID lives.
 wait_for() {
-  local _
-  for _ in $(seq 1 100); do "$@" && return 0; sleep 0.1; done
-  return 1
+  local pid=$1
+  shift
+  fm_test_wait_until --while-alive "$pid" -- "$@"
 }
 nonempty() { [ -s "$1" ]; }
 pe() { "$ROOT/bin/fm-procevent.sh" "$@"; }
@@ -52,7 +53,7 @@ n=$((n + 1))
 printf '%s\n' "$n" > "$artifact.count"
 printf 'ready\n' > "$artifact.poll$n"
 while [ ! -f "$artifact.answer$n" ]; do
-  [ "$SECONDS" -lt "${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ] || exit 1
+  [ "$SECONDS" -lt "${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ] || exit 1  # fixed-wait: pacing - polling stub leak cap (tests/lib.sh); the test answers long before it
   sleep 0.05
 done
 cat "$artifact.answer$n"
@@ -73,7 +74,8 @@ SOURCE_ID=$("$ROOT/bin/fm-procevent-lavish.sh" source-id "$ARTIFACT")
 pe register lavish "$SOURCE_ID" -- "$ROOT/bin/fm-procevent-lavish.sh" poll "$ARTIFACT" >/dev/null \
   || fail 'public registration failed'
 pe start "$SOURCE_ID" > "$TMP_ROOT/runner.log" 2>&1 &
-wait_for nonempty "$ARTIFACT.poll1" || fail 'first native poll did not start'
+RUN_PID=$!
+wait_for "$RUN_PID" nonempty "$ARTIFACT.poll1" || fail 'first native poll did not start'
 cp "$FM_PROCEVENT_CLAIM_ROOT/$SOURCE_ID.claim" "$TMP_ROOT/original.claim"
 bash -c '
   . "$1/bin/fm-pr-lib.sh"
@@ -88,7 +90,7 @@ bash -c '
   done
 ' _ "$ROOT" "$TMP_ROOT" "$$" &
 HOLDER_PID=$!
-wait_for nonempty "$TMP_ROOT/lock-ready" || fail 'could not hold unrelated exact source lock'
+wait_for "$HOLDER_PID" nonempty "$TMP_ROOT/lock-ready" || fail 'could not hold unrelated exact source lock'
 for round in 1 2; do
   printf 'session:\n  status: feedback\nprompts[1]{uid,prompt,selector,tag,text}:\n  "","backlog round %s","","message",""\n' "$round" > "$ARTIFACT.expected$round"
   if ! { cp "$ARTIFACT.expected$round" "$ARTIFACT.answer$round.tmp" \
@@ -96,11 +98,11 @@ for round in 1 2; do
     fail "round $round answer publication failed"
   fi
   result="$FM_HOME/state/procevent-inbox/$SOURCE_ID.$round.result"
-  wait_for nonempty "$result" || fail "round $round was not captured while unrelated source stayed locked"
+  wait_for "$RUN_PID" nonempty "$result" || fail "round $round was not captured while unrelated source stayed locked"
   cmp -s "$ARTIFACT.expected$round" "$result" || fail "round $round native bytes changed"
   wake_has_round() { [ -f "$FM_HOME/state/.wake-queue" ] && grep -q "procevent lavish $SOURCE_ID $round" "$FM_HOME/state/.wake-queue"; }
-  wait_for wake_has_round || fail "round $round had no durable wake"
-  wait_for nonempty "$ARTIFACT.poll$((round + 1))" \
+  wait_for "$RUN_PID" wake_has_round || fail "round $round had no durable wake"
+  wait_for "$RUN_PID" nonempty "$ARTIFACT.poll$((round + 1))" \
     || fail "round $round capture failed to relisten while unrelated source stayed locked"
   cmp -s "$TMP_ROOT/original.claim" "$FM_PROCEVENT_CLAIM_ROOT/$SOURCE_ID.claim" \
     || fail "round $round replaced the full runner claim instead of relistening"
@@ -134,7 +136,7 @@ case "\$dest" in
   "\${FM_TEST_CAPTURE_BASE:-unset}".*.result)
     printf '%s\n' "\$dest" > "\$FM_TEST_CAPTURE_BARRIER/ready" || exit 1
     while [ ! -e "\$FM_TEST_CAPTURE_BARRIER/release" ]; do
-      [ "\$SECONDS" -lt "\${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ] || exit 75
+      [ "\$SECONDS" -lt "\${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ] || exit 75  # fixed-wait: pacing - barrier stub leak cap (tests/lib.sh); the test releases it long before
       sleep 0.05
     done
     ;;
@@ -232,12 +234,12 @@ start_capture() {
     FM_TEST_CAPTURE_BASE="$CAPTURE_HOME/state/procevent-inbox/$CAPTURE_ID" \
     capture_pe start "$CAPTURE_ID" > "$CAPTURE_DIR/runner.log" 2>&1 &
   CAPTURE_RUN_PID=$!
-  wait_for nonempty "$CAPTURE_ARTIFACT.poll1" || fail 'capture fixture did not enter its native poll'
+  wait_for "$CAPTURE_RUN_PID" nonempty "$CAPTURE_ARTIFACT.poll1" || fail 'capture fixture did not enter its native poll'
   if ! { cp "$CAPTURE_DIR/payload" "$CAPTURE_ARTIFACT.answer1.tmp" \
     && mv -f -- "$CAPTURE_ARTIFACT.answer1.tmp" "$CAPTURE_ARTIFACT.answer1"; }; then
     fail 'could not supply capture fixture answer'
   fi
-  wait_for nonempty "$CAPTURE_DIR/ready" || fail 'runner did not reach the result-rename barrier'
+  wait_for "$CAPTURE_RUN_PID" nonempty "$CAPTURE_DIR/ready" || fail 'runner did not reach the result-rename barrier'
   assert_equals "$CAPTURE_BASE.result" "$(cat "$CAPTURE_DIR/ready")" \
     'capture commits at the expected fresh sequence'
   cmp -s "$CAPTURE_DIR/payload" "$CAPTURE_BASE.result" || fail 'capture changed the native result bytes'
@@ -262,7 +264,7 @@ for shape in disconnected ended; do
   [ -z "$(capture_posttool)" ] || fail "repeated hook exposed paused $shape capture"
   : > "$CAPTURE_DIR/release"
   if [ "$shape" = disconnected ]; then
-    wait_for nonempty "$CAPTURE_ARTIFACT.poll2" || fail 'handled disconnect failed to relisten'
+    wait_for "$CAPTURE_RUN_PID" nonempty "$CAPTURE_ARTIFACT.poll2" || fail 'handled disconnect failed to relisten'
     capture_pe retire "$CAPTURE_ID" >/dev/null || fail 'could not retire disconnected fixture listener'
     wait "$CAPTURE_RUN_PID" 2>/dev/null || true
   else
@@ -337,7 +339,7 @@ assert_grep visibility-task "$CAPTURE_BASE.owner-task" 'silent task-owned captur
 assert_absent "$CAPTURE_HOME/state/visibility-task.inbox" 'paused task-owned disconnect does not notify its task'
 assert_absent "$CAPTURE_HOME/state/.wake-queue" 'paused task-owned disconnect does not wake the primary'
 : > "$CAPTURE_DIR/release"
-wait_for nonempty "$CAPTURE_ARTIFACT.poll2" || fail 'handled task-owned disconnect failed to relisten'
+wait_for "$CAPTURE_RUN_PID" nonempty "$CAPTURE_ARTIFACT.poll2" || fail 'handled task-owned disconnect failed to relisten'
 assert_absent "$CAPTURE_HOME/state/visibility-task.inbox" 'relistened task-owned disconnect remains silent to its task'
 assert_absent "$CAPTURE_HOME/state/.wake-queue" 'relistened task-owned disconnect remains silent to the primary'
 [ -z "$(capture_posttool)" ] || fail 'relistened task-owned disconnect leaked to the primary'

@@ -39,17 +39,13 @@ reap_cleanup() {
 trap reap_cleanup EXIT
 
 initialized_identity() {
-  local pid=$1 command deadline=$((SECONDS + 5))
+  local pid=$1
   shift
-  while :; do
-    command=$(COLUMNS=10000 LC_ALL=C ps -p "$pid" -o command= 2>/dev/null) || return 1
-    if [ "$command" = "$*" ]; then
-      fm_test_pid_identity "$pid"
-      return
-    fi
-    [ "$SECONDS" -lt "$deadline" ] || return 1
-    sleep 0.05
-  done
+  # Nested so `declare -f initialized_identity` carries it into generated children.
+  # shellcheck disable=SC2329 # fm_test_wait_until invokes it.
+  identity_command_is() { [ "$(COLUMNS=10000 LC_ALL=C ps -p "$1" -o command= 2>/dev/null)" = "${*:2}" ]; }
+  fm_test_wait_until --while-alive "$pid" -- identity_command_is "$pid" "$@" || return 1
+  fm_test_pid_identity "$pid"
 }
 
 track() {
@@ -147,7 +143,7 @@ IDENTITY_FIXTURE_ORIGINAL=$(cat "$TMP_ROOT/identity-captured")
 track "$IDENTITY_FIXTURE" "$IDENTITY_FIXTURE_ORIGINAL"
 wait_gone "$IDENTITY_FIXTURE" "different original identity" || fail "a replaced original identity must count as gone"
 alive "$IDENTITY_FIXTURE" || fail "the newest registered identity must identify the live replacement"
-if fm_test_wait_until --while-alive "$IDENTITY_FIXTURE" --inactivity 1 -- gone "$IDENTITY_FIXTURE"; then
+if fm_test_wait_until --while-alive "$IDENTITY_FIXTURE" --inactivity 1 -- gone "$IDENTITY_FIXTURE"; then  # fixed-wait: negative-assertion - the still-live original identity must not count as gone within this quiet window
   fail "a still-live original identity must not count as gone"
 fi
 kill -KILL "$IDENTITY_FIXTURE" 2>/dev/null || true

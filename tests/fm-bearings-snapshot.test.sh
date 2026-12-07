@@ -312,7 +312,7 @@ if [ -f "$remote_home/state/slow-ledger-read" ]; then
   active_marker="$FM_TEST_LEDGER_ACTIVE_DIR/collector-$$"
   : > "$active_marker"
   trap 'rm -f "$active_marker"' EXIT
-  while [ ! -f "$FM_TEST_LEDGER_ACTIVE_DIR/overlap-proved" ] && [ "$SECONDS" -lt "${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ]; do
+  while [ ! -f "$FM_TEST_LEDGER_ACTIVE_DIR/overlap-proved" ] && [ "$SECONDS" -lt "${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ]; do  # fixed-wait: pacing - collector stub leak cap (tests/lib.sh); the overlap proof ends it
     set -- "$FM_TEST_LEDGER_ACTIVE_DIR"/collector-*
     if [ "$#" -ge 5 ] && [ -e "$1" ]; then
       : > "$FM_TEST_LEDGER_ACTIVE_DIR/overlap-proved"
@@ -1580,7 +1580,7 @@ test_perl_fallback_bounds_github_call() {
   json=$(PATH="$fakebin:$toolbin" FM_HOME="$home" FM_BEARINGS_NOW=2026-07-11T18:00:00Z \
     FM_BEARINGS_PR_TIMEOUT=1 NET_LOG="$home/net.log" FAKE_GH_SLEEP=1 "$BEARINGS" --include-prs --json)
   elapsed=$(( $(date +%s) - started ))
-  [ "$elapsed" -lt 10 ] || fail "Perl fallback did not bound a stalled gh call (${elapsed}s)"
+  [ "$elapsed" -lt 10 ] || fail "Perl fallback did not bound a stalled gh call (${elapsed}s)"  # fixed-wait: product-timeout - FM_BEARINGS_PR_TIMEOUT must cut the 30 s stalled gh call
   printf '%s' "$json" | jq -e '.prs | test("unavailable")' >/dev/null \
     || fail "timed-out gh call did not fail soft: $json"
   pass "Perl fallback bounds stalled GitHub calls without coreutils timeout"
@@ -3164,7 +3164,7 @@ for arg in "$@"; do
   case "$arg" in
     */a-hold.meta)
       : > "$FAKE_CP_STARTED"
-      while [ ! -e "$FAKE_CP_RELEASE" ] && [ "$SECONDS" -lt "${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ]; do sleep 0.01; done
+      while [ ! -e "$FAKE_CP_RELEASE" ] && [ "$SECONDS" -lt "${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ]; do sleep 0.01; done  # fixed-wait: pacing - stub leak cap (tests/lib.sh); the release file ends it
       break
       ;;
   esac
@@ -3176,11 +3176,7 @@ SH
   REAL_CP="$real_cp" FAKE_CP_STARTED="$home/cp-started" FAKE_CP_RELEASE="$home/cp-release" \
     run "$home" "$fakebin" --json > "$home/snapshot.json" &
   snapshot_pid=$!
-  i=0
-  while [ ! -e "$home/cp-started" ] && [ "$i" -lt 500 ]; do
-    sleep 0.01
-    i=$((i + 1))
-  done
+  fm_test_wait_until --while-alive "$snapshot_pid" -- test -e "$home/cp-started" || true
   if [ ! -e "$home/cp-started" ]; then
     kill "$snapshot_pid" 2>/dev/null || true
     wait "$snapshot_pid" 2>/dev/null || true

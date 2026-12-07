@@ -45,9 +45,9 @@ Bind the checks to the GitHub Actions app already producing them, rather than ac
 No new app installation or manual runner setup is needed for that setting.
 
 Require exactly two job contexts: `CI gate` and `PR must be raised via no-mistakes`.
-`CI gate` needs every other `ci.yml` job, runs even when they fail, and fails when any of them failed or was cancelled, when `Test coverage guard` or `Repo invariants` did not succeed, when neither `Lint (PR changed)` nor every `Lint` partition succeeded, or when neither `Behavior tests (PR changed)` nor every full portable lane succeeded.
-Ordinary PRs run the changed-file gate (`Lint (PR changed)` and `Behavior tests (PR changed)`, plus the Herdr shards when Herdr suites are selected and stock macOS Bash when shell files change).
-Pushes to `main`, `workflow_dispatch`, and PRs that carry the `full-ci` label, touch core CI or runner files, change a path no changed-test mapping covers, select more than sixty portable tests, or whose whole changed-test run (`bin/fm-test-run.sh --modeled-lane-ms`: every concurrent phase plus the serial tail) models past 35 minutes run the complete suite instead.
+`CI gate` needs every other `ci.yml` job, runs even when they fail, and fails when any of them failed or was cancelled, when `Plan PR gate`, `Test coverage guard` or `Repo invariants` did not succeed, when the planned lint (`Lint (PR changed)` on a narrow plan, every `Lint` partition on a full one) did not succeed, or when a test shard lane the plan named did not succeed.
+Ordinary PRs run `Lint (PR changed)` and only the test shards that hold one of the PR's selected tests, each shard filtered to those tests, plus stock macOS Bash when shell files change.
+Pushes to `main`, `workflow_dispatch`, and PRs that carry the `full-ci` label, touch core CI or runner files, or change a path no changed-test mapping covers run the complete suite instead.
 Adding the `full-ci` label alone starts no run; push a commit or re-open the PR to apply it.
 Do not require the per-lane contexts, because a lane that the chosen scope skips never reports.
 The `PR must be raised via no-mistakes` name is the compliance job context, not its workflow title; its existing automation exceptions remain unchanged.
@@ -155,6 +155,7 @@ Source those instead of copying a fake toolchain into a new suite.
 A test file that can run one case by name (`FM_TEST_ONLY=<test_function>` or positional test names) selects it through `fm_test_only` or `fm_test_run_cases` in `tests/lib.sh`, never a bare `"$FM_TEST_ONLY"` call.
 Those helpers refuse an unknown name with `Unknown test case: <name>` and exit 2 before running anything, and the file exits with the selected case's own status.
 For asynchronous assertions, use the progress-aware `fm_test_wait_until` interface documented beside its definition in `tests/lib.sh`; `tests/fm-test-wait-until.test.sh` exercises slow publishers and real stalls.
+`bin/fm-lint.sh` refuses a fixed wall-clock bound on a positive outcome in a test through `bin/fm-test-fixed-waits.py`, whose header owns the detected shapes and the `# fixed-wait:` annotation for a negative assertion, the product timeout under test, or pacing.
 A `BASH_ENV` fixture that wraps `[` must forward the complete argument list with `builtin [ "$@"`, including the closing `]`: Bash 3.2 can collapse a quoted argument slice under `IFS=:`, corrupting interpreter selection in shell launchers such as pyenv (regression: `tests/fm-spawn-dispatch-profile.test.sh`).
 For focused inheritance fixtures, use the test-only item selection owned by `bin/fm-config-inherit-lib.sh` to avoid repeatedly transferring unrelated absent configuration while retaining every item needed by the behavioral assertions.
 Keep fixture edits portable across GNU and BSD tools: write transformed metadata to a temporary file, replace it only on success, and fail the case if preparation fails rather than testing the wrong recorded harness.

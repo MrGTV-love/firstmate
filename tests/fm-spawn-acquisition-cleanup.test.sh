@@ -21,11 +21,9 @@ if [ "${FM_TEST_ACQUISITION_CASES:-all}" = cleanup-writer ]; then
   [ "$BACKEND" = tmux ] || fail 'cleanup-writer runs on tmux only'
   printf '%s\n' "$LAB_TMUX_DIR" > "$FM_TEST_CLEANUP_WRITER_CASE/socket-dir" || fail 'cannot record the socket directory'
   (nohup bash "$FM_TEST_CLEANUP_WRITER_CASE/child-write.sh" "$LAB_TMUX_DIR" "$FM_TEST_CLEANUP_WRITER_CASE" >/dev/null 2>&1 </dev/null &)
-  for _ in $(seq 1 500); do
-    [ ! -s "$FM_TEST_CLEANUP_WRITER_CASE/writer.proc" ] || [ ! -e "$LAB_TMUX_DIR/child-write.0" ] || exit 0
-    /bin/sleep 0.02
-  done
-  fail 'the writing child never started'
+  fm_test_wait_until --progress-file "$FM_TEST_CLEANUP_WRITER_CASE/writer.proc" --progress-file "$LAB_TMUX_DIR" \
+    -- holds_lease "$FM_TEST_CLEANUP_WRITER_CASE/writer.proc" "$LAB_TMUX_DIR/child-write.0" || fail 'the writing child never started'
+  exit 0
 fi
 
 if [ "$BACKEND" = herdr ] && [ "${2:-off}" = on ]; then
@@ -108,10 +106,7 @@ for MODE in success slow spawning foreign dirty late laterexit earlyexit clock g
   [ -f "$PIDFILE" ] || fail "fake get never started: $out"
   # Let a pending get complete only AFTER the caller has already refused.
   touch "$ALLOW"
-  for _ in $(seq 1 100); do
-    [ -e "$LEASE" ] || break
-    /bin/sleep 0.02
-  done
+  fm_test_wait_until --while-alive "$(cat "$PIDFILE")" --progress-file "$LEASE" -- test ! -e "$LEASE" || true
   [ ! -e "$LEASE" ] || fail "$MODE acquisition retained its slot after refusal: $out"
   pid=$(cat "$PIDFILE")
   ! kill -0 "$pid" 2>/dev/null || fail "$MODE left get subshell $pid alive"
@@ -185,11 +180,7 @@ if [ "$BACKEND" = herdr ] && [ "${2:-off}" = off ]; then
     bash "$ROOT/bin/fm-spawn.sh" "$A_ID" "$PROJECT" --backend herdr --harness codex --allow-api-key --mode no-mistakes --yolo off \
     > "$A_OUT" 2>&1 &
   A_SPAWN_PID=$!
-  for _ in $(seq 1 1000); do
-    [ ! -s "$A_PIDFILE" ] || [ ! -e "$A_LEASE" ] || break
-    kill -0 "$A_SPAWN_PID" 2>/dev/null || break
-    /bin/sleep 0.02
-  done
+  fm_test_wait_until --while-alive "$A_SPAWN_PID" --progress-file "$A_PIDFILE" -- holds_lease "$A_PIDFILE" "$A_LEASE" || true
   [ -s "$A_PIDFILE" ] && [ -e "$A_LEASE" ] || fail "contention A get never held its lease: $(cat "$A_OUT")"
   a_get_pid=$(cat "$A_PIDFILE")
   kill -0 "$a_get_pid" 2>/dev/null || fail 'contention A get exited before presentation contention'
@@ -210,11 +201,7 @@ if [ "$BACKEND" = herdr ] && [ "${2:-off}" = off ]; then
     bash "$ROOT/bin/fm-spawn.sh" "$B_ID" "$B_PROJECT" --backend herdr --harness codex --allow-api-key --mode no-mistakes --yolo off \
     > "$B_OUT" 2>&1 &
   B_SPAWN_PID=$!
-  for _ in $(seq 1 1000); do
-    [ ! -s "$B_PIDFILE" ] || [ ! -e "$B_LEASE" ] || break
-    kill -0 "$B_SPAWN_PID" 2>/dev/null || break
-    /bin/sleep 0.02
-  done
+  fm_test_wait_until --while-alive "$B_SPAWN_PID" --progress-file "$B_PIDFILE" -- holds_lease "$B_PIDFILE" "$B_LEASE" || true
   [ -s "$B_PIDFILE" ] && [ -e "$B_LEASE" ] || fail "contention B get never held its lease: $(cat "$B_OUT")"
   b_get_pid=$(cat "$B_PIDFILE")
   kill -0 "$b_get_pid" 2>/dev/null || fail 'contention B get exited before presentation contention'
@@ -227,13 +214,9 @@ if [ "$BACKEND" = herdr ] && [ "${2:-off}" = off ]; then
   [ "$(fm_backend_herdr_projection_journal_field "$B_JOURNAL" parent_workspace_id)" = "$B_PARENT" ] \
     || fail 'contention B projected under the wrong exact parent workspace'
   touch "$A_CLEANUP_WATCH" "$A_POLL_READY"
-  for _ in $(seq 1 1000); do
-    [ ! -e "$A_CLEANUP_WAIT" ] || break
-    kill -0 "$A_SPAWN_PID" 2>/dev/null || break
-    /bin/sleep 0.02
-  done
+  fm_test_wait_until --while-alive "$A_SPAWN_PID" --progress-file "$A_CLEANUP_WAIT" -- test -e "$A_CLEANUP_WAIT" || true
   [ -e "$A_CLEANUP_WAIT" ] || fail "contention A did not enter serialized cleanup waiting: $(cat "$A_OUT")"
-  /bin/sleep 10
+  /bin/sleep 10  # fixed-wait: negative-assertion - neither spawn may return while the fixture holds the presentation lock
   kill -0 "$A_SPAWN_PID" 2>/dev/null || fail "contention A cleanup returned before the fixture released the presentation lock: $(cat "$A_OUT")"
   kill -0 "$B_SPAWN_PID" 2>/dev/null || fail "contention B exited while its acquisition was blocked: $(cat "$B_OUT")"
   [ "$(cat "$SESSION_LOCK/pid")" = "$$" ] || fail 'contention fixture lost the shared presentation lock while B was blocked'
@@ -251,22 +234,14 @@ if [ "$BACKEND" = herdr ] && [ "${2:-off}" = off ]; then
   pass 'herdr contention keeps both acquisition leases past the former cleanup timeout'
   fm_lock_release "$SESSION_LOCK" || fail 'cannot release the shared session presentation lock after contention'
   touch "$B_ALLOW"
-  for _ in $(seq 1 3000); do
-    kill -0 "$B_SPAWN_PID" 2>/dev/null || break
-    /bin/sleep 0.02
-  done
-  ! kill -0 "$B_SPAWN_PID" 2>/dev/null || fail "contention B launch never returned: $(cat "$B_OUT")"
+  fm_test_wait_until --while-alive "$B_SPAWN_PID" -- pid_gone "$B_SPAWN_PID" || fail "contention B launch never returned: $(cat "$B_OUT")"
   wait "$B_SPAWN_PID"
   b_rc=$?
   B_SPAWN_PID=
   expect_code 0 "$b_rc" "contention B clean isolated acquisition did not launch: $(cat "$B_OUT")"
   [ -e "$B_ARRIVED" ] || fail 'contention B never acquired its clean isolated worktree'
   [ -f "$B_HOME/state/$B_ID.meta" ] || fail "contention B launch did not publish its task record: $(cat "$B_OUT")"
-  for _ in $(seq 1 3000); do
-    kill -0 "$A_SPAWN_PID" 2>/dev/null || break
-    /bin/sleep 0.02
-  done
-  ! kill -0 "$A_SPAWN_PID" 2>/dev/null || fail "contention A cleanup never returned after B launch: $(cat "$A_OUT")"
+  fm_test_wait_until --while-alive "$A_SPAWN_PID" -- pid_gone "$A_SPAWN_PID" || fail "contention A cleanup never returned after B launch: $(cat "$A_OUT")"
   wait "$A_SPAWN_PID"
   a_rc=$?
   A_SPAWN_PID=
@@ -274,10 +249,7 @@ if [ "$BACKEND" = herdr ] && [ "${2:-off}" = off ]; then
   [ ! -e "$SESSION_LOCK" ] && [ ! -L "$SESSION_LOCK" ] || fail 'contention cleanup retained the shared presentation lock'
   [ "$(PATH="$FAKEBIN:$PATH" fm_backend_herdr_pane_presence_state "$HERDR_LAB_SESSION" "$a_pane")" = dead ] \
     || fail "contention A exact pane was not confirmed gone: $(cat "$A_OUT")"
-  for _ in $(seq 1 100); do
-    [ -e "$A_LEASE" ] || kill -0 "$a_get_pid" 2>/dev/null || break
-    /bin/sleep 0.02
-  done
+  fm_test_wait_until --progress-file "$A_LEASE" -- lease_released "$A_LEASE" "$a_get_pid" || true
   [ ! -e "$A_LEASE" ] || fail 'contention A retained its process lease after cleanup'
   ! kill -0 "$a_get_pid" 2>/dev/null || fail 'contention A get survived exact-pane cleanup'
   [ ! -e "$A_ARRIVED" ] || fail 'contention A completed acquisition after its isolation refusal'
@@ -321,11 +293,7 @@ if [ "$BACKEND" = herdr ] && [ "${2:-off}" = on ]; then
     bash "$ROOT/bin/fm-spawn.sh" "$A_ID" "$PROJECT" --backend herdr --harness claude --allow-api-key --mode no-mistakes --yolo off \
     > "$A_OUT" 2>&1 &
   A_SPAWN_PID=$!
-  for _ in $(seq 1 1000); do
-    [ ! -s "$A_PIDFILE" ] || [ ! -e "$A_LEASE" ] || break
-    kill -0 "$A_SPAWN_PID" 2>/dev/null || break
-    /bin/sleep 0.02
-  done
+  fm_test_wait_until --while-alive "$A_SPAWN_PID" --progress-file "$A_PIDFILE" -- holds_lease "$A_PIDFILE" "$A_LEASE" || true
   [ -s "$A_PIDFILE" ] && [ -e "$A_LEASE" ] || fail "projected get never started: $(cat "$A_OUT")"
   a_get_pid=$(cat "$A_PIDFILE")
   kill -0 "$a_get_pid" 2>/dev/null || fail 'projected get exited before custody contention'
@@ -340,10 +308,8 @@ if [ "$BACKEND" = herdr ] && [ "${2:-off}" = on ]; then
   fm_lock_try_acquire "$SESSION_LOCK" || fail 'cannot hold projected session custody'
   focus_before=$(PATH="$FAKEBIN:$PATH" fm_backend_herdr_projection_focus_snapshot "$HERDR_LAB_SESSION") || fail 'cannot snapshot contention focus'
   touch "$A_ALLOW" "$A_POLL_READY"
-  # Keep custody through all 50 real 0.1s probes, plus a bounded scheduling margin.
-  # One sleep avoids a high-frequency subprocess poll on memory-constrained hosts.
-  /bin/sleep 30
-  ! kill -0 "$A_SPAWN_PID" 2>/dev/null \
+  # Keep custody until the caller returns: a refusal that queued an unbounded wait on it never does.
+  fm_test_wait_until --while-alive "$A_SPAWN_PID" -- pid_gone "$A_SPAWN_PID" \
     || fail "projected refusal queued an unbounded generic cleanup wait while custody stayed owned: $(cat "$A_OUT")"
   wait "$A_SPAWN_PID"
   a_rc=$?
@@ -371,17 +337,14 @@ if [ "$BACKEND" = herdr ] && [ "${2:-off}" = on ]; then
   }
   assert_projected_retained
   fm_lock_release "$SESSION_LOCK" || fail 'cannot release projected fixture custody'
-  /bin/sleep 1
+  /bin/sleep 1  # fixed-wait: negative-assertion - releasing custody must not let the refused caller touch its endpoint
   assert_projected_retained
   # The caller retained a live endpoint, not a dead journal. Retire it explicitly
   # under the adapter's serialized close before the combined lab cleanup.
   PATH="$FAKEBIN:$PATH" fm_backend_herdr_kill "$HERDR_LAB_SESSION:$a_pane" || fail 'cannot retire retained fixture endpoint'
   [ "$(PATH="$FAKEBIN:$PATH" fm_backend_herdr_pane_presence_state "$HERDR_LAB_SESSION" "$a_pane")" = dead ] \
     || fail 'fixture endpoint retirement was not confirmed dead'
-  for _ in $(seq 1 100); do
-    [ -e "$A_LEASE" ] || kill -0 "$a_get_pid" 2>/dev/null || break
-    /bin/sleep 0.02
-  done
+  fm_test_wait_until --progress-file "$A_LEASE" -- lease_released "$A_LEASE" "$a_get_pid" || true
   if [ -e "$A_LEASE" ] || kill -0 "$a_get_pid" 2>/dev/null; then
     fail 'fixture retirement retained the get process lease'
   fi
@@ -397,7 +360,7 @@ if [ "$BACKEND" = tmux ]; then
   cat > "$WRITER_CASE/child-write.sh" <<'SH'
 fm_test_record_process "$2/writer.proc"
 i=0
-while [ "$SECONDS" -lt "$FM_TEST_STUB_MAX_BLOCK_SECONDS" ]; do
+while [ "$SECONDS" -lt "$FM_TEST_STUB_MAX_BLOCK_SECONDS" ]; do  # fixed-wait: pacing - the stub leak cap on a detached writer
   { : > "$1/child-write.$((i % 64))"; } 2>/dev/null || mkdir -p "$1"
   i=$((i + 1))
 done
@@ -548,8 +511,8 @@ PY
     # Main 1886 CUT: nothing is switched back. The preparation detached the copy before the move; the prior branch is where it was.
     [ "$(git -C "$wcopy" rev-parse "refs/heads/slot-wait-$shape-before")" = "$before" ] || fail "$shape refusal moved the prior branch"
     [ -e "$wcase/lease" ] || fail "$shape refusal released its assigned copy lease"
-    "$REAL_TMUX" list-windows -t firstmate -F '#{window_name}' | grep -qx "fm-$wid" || fail "$shape refusal closed its retained endpoint"
-    "$REAL_TMUX" list-windows -t firstmate -F '#{window_id}' | grep -qx "$SENTINEL_WINDOW" || fail "$shape refusal closed the unrelated sentinel"
+    grep -qx "fm-$wid" < <("$REAL_TMUX" list-windows -t firstmate -F '#{window_name}') || fail "$shape refusal closed its retained endpoint"
+    grep -qx "$SENTINEL_WINDOW" < <("$REAL_TMUX" list-windows -t firstmate -F '#{window_id}') || fail "$shape refusal closed the unrelated sentinel"
     kill -0 "$SENTINEL_PID" 2>/dev/null || fail "$shape refusal ended the unrelated sentinel process"
     lock=$(fm_treehouse_project_lock_path "$wproject") || fail 'cannot resolve the case project lock'
     (. "$ROOT/bin/fm-project-lock-lib.sh" && fm_project_lock_try "$lock" probe && fm_project_lock_release "$lock") \
@@ -557,14 +520,12 @@ PY
     # Releasing the stalled program afterwards can neither start nor finish a helper.
     touch "$wcase/release"
     if [ "$shape" = busy ]; then
-      for _ in $(seq 1 200); do
-        "$REAL_TMUX" capture-pane -p -t "firstmate:fm-$wid" | grep -q 'No such file' && break
-        /bin/sleep 0.05
-      done
-      "$REAL_TMUX" capture-pane -p -t "firstmate:fm-$wid" | grep -q 'No such file' || fail 'the late shell never reached the cancelled helper line'
+      fm_test_wait_until --while-alive "$("$REAL_TMUX" display-message -p -t "firstmate:fm-$wid" '#{pane_pid}')" \
+        -- pane_shows "firstmate:fm-$wid" 'No such file' || true
+      grep -q 'No such file' < <("$REAL_TMUX" capture-pane -p -t "firstmate:fm-$wid") || fail 'the late shell never reached the cancelled helper line'
       [ ! -e "$wcase/provisioner.pid" ] || fail 'a shell that started late ran the cancelled provisioner'
     else
-      /bin/sleep 1
+      /bin/sleep 1  # fixed-wait: negative-assertion - the released, cancelled provisioner may not write a late PASS
     fi
     [ ! -e "$wcase/late-pass" ] || fail "$shape cancelled provisioner wrote a late PASS"
     [ ! -e "$FM_HOME/state/$wid.meta" ] || ! grep -q '^slot_manifest=' "$FM_HOME/state/$wid.meta" || fail "$shape refusal recorded a manifest"

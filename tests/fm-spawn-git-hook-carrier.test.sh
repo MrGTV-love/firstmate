@@ -49,8 +49,8 @@ REAL_GIT=$(command -v git) || fail "git is required"
 CONFIG_GIT=1
 mkdir -p "$TMP_ROOT/probe"
 "$REAL_GIT" init -q "$TMP_ROOT/probe/r"
-if ! (cd "$TMP_ROOT/probe/r" && GIT_CONFIG_PARAMETERS="'hook.p.event'='commit-msg' 'hook.p.command'='true'" \
-  "$REAL_GIT" hook list commit-msg 2>/dev/null | grep -qx p); then
+if ! (cd "$TMP_ROOT/probe/r" && grep -qx p < <(GIT_CONFIG_PARAMETERS="'hook.p.event'='commit-msg' 'hook.p.command'='true'" \
+  "$REAL_GIT" hook list commit-msg 2>/dev/null)); then
   CONFIG_GIT=0
   [ "${CI:-}" != true ] ||
     fail "$("$REAL_GIT" --version) has no config-based hooks; CI must provide git 2.54 or newer so the config carrier cases run"
@@ -146,7 +146,7 @@ obs() {  # <case-dir> <run> <key>
 }
 
 trace_has() {  # <case-dir> <run> <trace> <needle>
-  grep -F "run_command:" "$1/obs/$2/trace.$3" 2>/dev/null | grep -qF "$4"
+  grep -qF "$4" < <(grep -F "run_command:" "$1/obs/$2/trace.$3" 2>/dev/null)
 }
 
 # A pane PATH: the fake harness first, then the test's own tools.
@@ -428,15 +428,12 @@ test_spawn_fails_when_the_pane_refuses() {
   pass "a real endpoint whose git honours neither carrier fails the spawn, names the reason, starts no harness and leaves no endpoint, hooks dir or status line; without the verdict wait it is falsely reported spawned"
 }
 
-# real_endpoint_await <command...>: poll for a launch outcome, up to five
-# minutes, so a loaded host only slows the case down.
+# real_endpoint_await <progress-path> <command...>: wait for a launch outcome
+# while the pane keeps changing <progress-path>, so a loaded host only slows the case down.
 real_endpoint_await() {
-  local n
-  for n in $(seq 1 3000); do
-    "$@" && return 0
-    sleep 0.1
-  done
-  return 1
+  local progress=$1
+  shift
+  fm_test_wait_until --progress-file "$progress" -- "$@"
 }
 
 refusal_recorded() {  # <task-temp-root>
@@ -527,16 +524,16 @@ SH
   # (admit), or the pane recorded its refusal (ctl). A refused spawn has
   # already read that refusal and removed the task temp root holding it.
   case "$mode" in
-    admit) real_endpoint_await test -e "$dir/harness-started" || fail "admit: the harness never started" ;;
+    admit) real_endpoint_await "$dir" test -e "$dir/harness-started" || fail "admit: the harness never started" ;;
     relaunch)
-      real_endpoint_await test -e "$dir/harness-started" || fail "relaunch: the first launch never started its harness"
+      real_endpoint_await "$dir" test -e "$dir/harness-started" || fail "relaunch: the first launch never started its harness"
       rm -f "$dir/harness-started"
       : > "$dir/refuse"
       REAL_RELAUNCH_OUT=$(TMUX='' FM_GIT_HOOKS_VERDICT_POLLS=3000 fm_test_run_spawn "$home" "$wt" "$fakebin" "$id" --relaunch)
       REAL_RELAUNCH_STATUS=$?
       REAL_RELAUNCH_WINDOWS=$("$real_tmux" -S "$socket" list-windows -a -F '#{window_name}' 2>/dev/null | tr '\n' ' ')
       ;;
-    ctl) real_endpoint_await refusal_recorded "/tmp/fm-$id" || fail "ctl: the pane never recorded its refusal" ;;
+    ctl) real_endpoint_await "/tmp/fm-$id" refusal_recorded "/tmp/fm-$id" || fail "ctl: the pane never recorded its refusal" ;;
   esac
   "$real_tmux" -S "$socket" kill-server 2>/dev/null || :
   rm -rf "/tmp/fm-$id" "/tmp/fm-$id+"*
@@ -670,7 +667,7 @@ SH
     "$home" "$wt" "$fakebin" "$id" "$proj" --mode no-mistakes --yolo off --backend herdr --harness codex)
   status=$?
   # Observe only once the pane's launch has finished.
-  real_endpoint_await test -e "$dir/launch-done" || fail "herdr $name: the pane's launch never finished"
+  real_endpoint_await "$dir" test -e "$dir/launch-done" || fail "herdr $name: the pane's launch never finished"
   rm -rf "/tmp/fm-$id" "/tmp/fm-$id+"*
   HERDR_DIR=$dir HERDR_HOME=$home HERDR_ID=$id HERDR_OUT=$out HERDR_STATUS=$status
 }

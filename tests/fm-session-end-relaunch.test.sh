@@ -204,7 +204,7 @@ test_relaunch_bound_stays_inside_the_watcher_grace() {
   FM_SESSION_END_CONTROL_SLEEP=60 FM_SESSION_END_BEACON_REF="$dir/beacon-ref" \
     scan_lane "$dir" 66 || fail "scan failed with a short watcher grace"
   elapsed=$((SECONDS - start))
-  [ "$elapsed" -lt 60 ] || fail "a relaunch that outlived the bound blocked the scan for ${elapsed}s"
+  [ "$elapsed" -lt 60 ] || fail "a relaunch that outlived the bound blocked the scan for ${elapsed}s"  # fixed-wait: product-timeout - the fixture relaunch sleeps 60s on purpose; only the product's session-end bound can return sooner
   called=$(( $(date +%s) - $(cat "$dir/beacon-ref.start") ))
   [ "$called" -le $((66 - 60 + 5)) ] \
     || fail "the relaunch call blocked for ${called}s, past the 66s grace less its 60s margin"

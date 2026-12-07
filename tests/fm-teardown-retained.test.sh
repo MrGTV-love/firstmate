@@ -1623,7 +1623,7 @@ test_a_foreign_copy_not_held_for_a_process_of_this_teardown_names_that_process()
       pidfile=$FOREIGN_CASE/child-pid
       teardown_fixture_start "$FOREIGN_SLOT" KILL perl -e "$script" "$pidfile" "$FOREIGN_COPY"
       agent=$TEARDOWN_FIXTURE_PID
-      for i in $(seq 100); do [ -s "$pidfile" ] && break; sleep 0.05; done
+      fm_test_wait_until --while-alive "$agent" --progress-file "$pidfile" -- test -s "$pidfile" || fail "held-own-$shape: the session's child did not start"
       child=$(cat "$pidfile")
       cat > "$FOREIGN_CASE/fakebin/lsof" <<SH
 #!/usr/bin/env bash

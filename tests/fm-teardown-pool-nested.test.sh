@@ -852,7 +852,7 @@ SH
 }
 
 test_pool_return_rechecks_work_after_waiting_for_project_custody() {
-  local shape case_dir slot lock actor holder ticket queued i rc head
+  local shape case_dir slot lock actor holder rc head
   for shape in dirty committed; do
     case_dir=$(make_case "pool-late-work-$shape")
     slot="$case_dir/pool/1/project"
@@ -880,11 +880,7 @@ case "${1:-}" in
     ;;
   kill-window)
     : > "$FM_LATE_CASE/closing"
-    i=0
-    while [ ! -f "$FM_LATE_CASE/project-held" ]; do
-      i=$((i + 1)); [ "$i" -lt 2000 ] || exit 1
-      sleep 0.05
-    done
+    until [ -f "$FM_LATE_CASE/project-held" ]; do sleep 0.05; done
     : > "$FM_LATE_CASE/closed"
     ;;
 esac
@@ -901,11 +897,8 @@ SH
     FM_HOME="$case_dir/primary-home" FM_LATE_CASE="$case_dir" FM_GUARD_EVENT_LOG="$case_dir/guard-events.jsonl" \
       run_teardown "$case_dir" > "$case_dir/stdout" 2> "$case_dir/stderr" &
     actor=$!
-    i=0
-    while [ ! -f "$case_dir/closing" ]; do
-      i=$((i + 1)); [ "$i" -lt 1000 ] || fail "$shape: teardown did not reach endpoint closure: $(cat "$case_dir/stderr" "$case_dir/stdout")"
-      sleep 0.05
-    done
+    fm_test_wait_until --while-alive "$actor" --progress-file "$case_dir/stderr" -- test -f "$case_dir/closing" \
+      || fail "$shape: teardown did not reach endpoint closure: $(cat "$case_dir/stderr" "$case_dir/stdout")"
     FM_HOME="$case_dir/primary-home" FM_STATE_OVERRIDE="$case_dir/state" \
       bash -c '
         . "$1/bin/fm-wake-lib.sh"
@@ -915,19 +908,10 @@ SH
         while [ ! -f "$3/release" ]; do sleep 0.05; done
       ' _ "$ROOT" "$lock" "$case_dir" &
     holder=$!
-    i=0
-    while :; do
-      queued=0
-      for ticket in "$lock.queue"/ticket-*; do
-        [ ! -L "$ticket" ] || queued=1
-      done
-      [ "$queued" = 0 ] || break
-      i=$((i + 1)); [ "$i" -lt 1000 ] || {
-        : > "$case_dir/release"; wait "$holder" || true; wait "$actor" || true
-        fail "$shape: teardown never queued for final project custody: $(cat "$case_dir/stderr")"
-      }
-      sleep 0.05
-    done
+    fm_test_wait_until --while-alive "$actor" -- tickets_at_least "$lock" 1 || {
+      : > "$case_dir/release"; wait "$holder" || true; wait "$actor" || true
+      fail "$shape: teardown never queued for final project custody: $(cat "$case_dir/stderr")"
+    }
     printf 'work produced while return waits\n' > "$slot/late.txt"
     if [ "$shape" = committed ]; then
       git -C "$slot" add late.txt
@@ -1441,7 +1425,7 @@ SH
 # return stage therefore waits in the project queue and completes, instead of
 # exiting busy and leaving a closed task holding its slot with no retry.
 test_idle_reap_return_waits_for_project_custody_after_closure() {
-  local case_dir slot holder actor i queued ticket rc returns
+  local case_dir slot holder actor rc returns
   make_idle_reap_pool_case pool-idle-reap-return
   case_dir=$POOL_CASE
   slot=$POOL_SLOT
@@ -1449,31 +1433,15 @@ test_idle_reap_return_waits_for_project_custody_after_closure() {
     FM_PROJECT_LOCK_POLL_SECS=0.05 \
     run_teardown "$case_dir" > "$case_dir/stdout" 2> "$case_dir/stderr" &
   actor=$!
-  i=0
-  while [ ! -f "$case_dir/closing" ]; do
-    i=$((i + 1)); [ "$i" -lt 1000 ] || { kill "$actor" 2>/dev/null || true; fail "automatic teardown did not reach endpoint closure: $(cat "$case_dir/stderr")"; }
-    sleep 0.05
-  done
+  fm_test_wait_until --while-alive "$actor" --progress-file "$case_dir/stderr" -- test -f "$case_dir/closing" \
+    || { kill "$actor" 2>/dev/null || true; fail "automatic teardown did not reach endpoint closure: $(cat "$case_dir/stderr")"; }
   hold_project_lock_until_release "$case_dir" "$POOL_LOCK" &
   holder=$!
-  i=0
-  while :; do
-    queued=0
-    for ticket in "$POOL_LOCK.queue"/ticket-*; do
-      [ ! -L "$ticket" ] || queued=1
-    done
-    [ "$queued" = 0 ] || break
-    if ! kill -0 "$actor" 2>/dev/null; then
-      : > "$case_dir/release"; wait "$holder" || true
-      rc=0; wait "$actor" || rc=$?
-      fail "automatic teardown exited ($rc) instead of queueing for its return: $(cat "$case_dir/stderr")"
-    fi
-    i=$((i + 1)); [ "$i" -lt 1000 ] || {
-      : > "$case_dir/release"; wait "$holder" || true; wait "$actor" || true
-      fail "automatic teardown never queued for its return: $(cat "$case_dir/stderr")"
-    }
-    sleep 0.05
-  done
+  if ! fm_test_wait_until --while-alive "$actor" -- tickets_at_least "$POOL_LOCK" 1; then
+    : > "$case_dir/release"; wait "$holder" || true
+    rc=0; wait "$actor" || rc=$?
+    fail "automatic teardown exited ($rc) instead of queueing for its return: $(cat "$case_dir/stderr")"
+  fi
   jq -e '.worktrees[0].leased == true' "$case_dir/pool/treehouse-state.json" >/dev/null \
     || fail 'the closed task lost its reservation while its return queued'
   : > "$case_dir/release"
@@ -1493,7 +1461,7 @@ test_idle_reap_return_waits_for_project_custody_after_closure() {
 # durable return-pending record lets the very next sweep select it again
 # without a live busy state, and that sweep finishes the return.
 test_idle_reap_retries_a_closed_task_whose_return_stalled() {
-  local case_dir slot holder actor contender reaper i rc out returns
+  local case_dir slot holder actor contender reaper rc out returns
   make_idle_reap_pool_case pool-idle-reap-stalled-return
   case_dir=$POOL_CASE
   slot=$POOL_SLOT
@@ -1503,11 +1471,8 @@ test_idle_reap_retries_a_closed_task_whose_return_stalled() {
     FM_PROJECT_LOCK_POLL_SECS=0.05 FM_PROJECT_LOCK_SERVICE_SECS=2 \
     run_teardown "$case_dir" > "$case_dir/stdout" 2> "$case_dir/stderr" &
   actor=$!
-  i=0
-  while [ ! -f "$case_dir/closing" ]; do
-    i=$((i + 1)); [ "$i" -lt 1000 ] || { kill "$actor" 2>/dev/null || true; fail "automatic teardown did not reach endpoint closure: $(cat "$case_dir/stderr")"; }
-    sleep 0.05
-  done
+  fm_test_wait_until --while-alive "$actor" --progress-file "$case_dir/stderr" -- test -f "$case_dir/closing" \
+    || { kill "$actor" 2>/dev/null || true; fail "automatic teardown did not reach endpoint closure: $(cat "$case_dir/stderr")"; }
   hold_project_lock_until_release "$case_dir" "$POOL_LOCK" &
   holder=$!
   rc=0; wait "$actor" || rc=$?
@@ -1547,28 +1512,17 @@ test_idle_reap_retries_a_closed_task_whose_return_stalled() {
       fm_project_lock_release "$2"
     ' _ "$ROOT" "$POOL_LOCK" > "$case_dir/contender.out" 2>&1 &
   contender=$!
-  i=0
-  while [ "$(queued_tickets "$POOL_LOCK")" -lt 1 ]; do
-    i=$((i + 1)); [ "$i" -lt 1000 ] || fail "the contender never queued: $(cat "$case_dir/contender.out")"
-    sleep 0.05
-  done
+  fm_test_wait_until --while-alive "$contender" -- tickets_at_least "$POOL_LOCK" 1 \
+    || fail "the contender never queued: $(cat "$case_dir/contender.out")"
   FM_HOME="$case_dir/primary-home" FM_ROOT_OVERRIDE="$case_dir/code-root" \
     FM_STATE_OVERRIDE="$case_dir/state" FM_DATA_OVERRIDE="$case_dir/data" FM_CONFIG_OVERRIDE="$case_dir/config" \
     NM_HOME="$case_dir/nm" FM_POOL_CASE="$case_dir" PATH="$case_dir/fakebin:$PATH" FM_PROJECT_LOCK_POLL_SECS=0.05 \
     "$ROOT/bin/fm-idle-session-reap.sh" reap > "$case_dir/reap.out" 2>&1 &
   reaper=$!
-  i=0
-  while [ "$(queued_tickets "$POOL_LOCK")" -lt 2 ]; do
-    if ! kill -0 "$reaper" 2>/dev/null; then
-      : > "$case_dir/release"; wait "$holder" || true; wait "$contender" || true
-      fail "the retry did not queue behind the live waiter: $(cat "$case_dir/reap.out")"
-    fi
-    i=$((i + 1)); [ "$i" -lt 2000 ] || {
-      : > "$case_dir/release"; wait "$holder" || true; wait "$contender" || true; wait "$reaper" || true
-      fail "the retry never queued: $(cat "$case_dir/reap.out")"
-    }
-    sleep 0.05
-  done
+  fm_test_wait_until --while-alive "$reaper" -- tickets_at_least "$POOL_LOCK" 2 || {
+    : > "$case_dir/release"; wait "$holder" || true; wait "$contender" || true; wait "$reaper" || true
+    fail "the retry did not queue behind the live waiter: $(cat "$case_dir/reap.out")"
+  }
   : > "$case_dir/release"
   wait "$holder" || fail 'the project holder could not release'
   wait "$contender" || fail "the queued contender was not admitted: $(cat "$case_dir/contender.out")"
@@ -2466,7 +2420,7 @@ SH
 if [ "\${1:-}" = -I ] && [ "\${2:-}" = - ]; then
   exec "$real_python" -I -c 'import sqlite3, sys
 connect = sqlite3.connect
-sqlite3.connect = lambda *args, **kwargs: connect(*args, **dict(kwargs, timeout=0.2))
+sqlite3.connect = lambda *args, **kwargs: connect(*args, **dict(kwargs, timeout=0.2))  # fixed-wait: product-timeout - shortens the SQLite busy wait of the reader, whose give-up is under test
 exec(compile(sys.stdin.read(), "<stdin>", "exec"), {"__name__": "__main__"})' "\${@:3}"
 fi
 exec "$real_python" "\$@"

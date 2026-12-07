@@ -339,7 +339,7 @@ use strict;
 use warnings;
 use Fcntl qw(:flock);
 if ((\$ARGV[0] // '') eq '--version') {
-    print "ShellCheck - shell script analysis tool\nversion: 0.11.0\n";
+    print "ShellCheck - shell script analysis tool\nversion: 0.12.0\n";
     exit 0;
 }
 my \$run = \$ARGV[-1] =~ m{/two/} ? 'two' : 'one';
@@ -997,9 +997,10 @@ PL
   pass "queued roots and memory retries record precise analysis durations without EPOCHREALTIME"
 }
 
+lint_pid_gone() { ! kill -0 "$1" 2>/dev/null; }
 test_worker_trees_stop_on_signal() {
   local tmp fakebin fixture jobs telemetry lint_tmp pid_file out_file telemetry_file
-  local parent_pid shellcheck_pid i parent_rc survivor
+  local parent_pid shellcheck_pid parent_rc survivor
   tmp=$(fm_test_tmproot fm-lint-signal)
   mkdir -p "$tmp"
   fakebin=$(fm_fakebin "$tmp")
@@ -1011,7 +1012,7 @@ SH
   cat > "$fakebin/shellcheck" <<'SH'
 #!/usr/bin/env bash
 if [ "${1:-}" = "--version" ]; then
-  printf 'ShellCheck - shell script analysis tool\nversion: 0.11.0\n'
+  printf 'ShellCheck - shell script analysis tool\nversion: 0.12.0\n'
   exit 0
 fi
 printf '%s\n' "$$" > "$FM_TEST_SHELLCHECK_PID"
@@ -1036,13 +1037,7 @@ SH
         FM_LINT_TELEMETRY="$telemetry_file" FM_TEST_SHELLCHECK_PID="$pid_file" \
         "$LINT" "$fixture" > "$out_file" 2>&1 &
       parent_pid=$!
-      i=0
-      while [ "$i" -lt 500 ] && [ ! -s "$pid_file" ]; do
-        kill -0 "$parent_pid" 2>/dev/null || break
-        sleep 0.01
-        i=$((i + 1))
-      done
-      [ -s "$pid_file" ] || {
+      fm_test_wait_until --while-alive "$parent_pid" --progress-file "$pid_file" -- test -s "$pid_file" || {
         kill -TERM "$parent_pid" 2>/dev/null || true
         wait "$parent_pid" 2>/dev/null || true
         fail "jobs=$jobs telemetry=$telemetry did not start ShellCheck"
@@ -1053,12 +1048,7 @@ SH
       parent_rc=0
       wait "$parent_pid" 2>/dev/null || parent_rc=$?
       survivor=0
-      i=0
-      while [ "$i" -lt 100 ] && kill -0 "$shellcheck_pid" 2>/dev/null; do
-        sleep 0.01
-        i=$((i + 1))
-      done
-      if kill -0 "$shellcheck_pid" 2>/dev/null; then
+      if ! fm_test_wait_until --while-alive "$shellcheck_pid" -- lint_pid_gone "$shellcheck_pid"; then
         survivor=1
         kill -KILL "$shellcheck_pid" 2>/dev/null || true
       fi
@@ -1208,7 +1198,7 @@ test_memory_failure_retries_without_external_sources() {
   cat > "$fakebin/shellcheck" <<'SH'
 #!/usr/bin/env bash
 if [ "${1:-}" = --version ]; then
-  printf 'ShellCheck - shell script analysis tool\nversion: 0.11.0\n'
+  printf 'ShellCheck - shell script analysis tool\nversion: 0.12.0\n'
   exit 0
 fi
 follow=no
@@ -1308,7 +1298,7 @@ test_cache_key_wait_preserves_root_retry_budget() {
   cat > "$fakebin/shellcheck" <<'SH'
 #!/usr/bin/env bash
 if [ "${1:-}" = --version ]; then
-  printf 'ShellCheck - shell script analysis tool\nversion: 0.11.0\n'
+  printf 'ShellCheck - shell script analysis tool\nversion: 0.12.0\n'
   exit 0
 fi
 [ "${FM_TEST_SEED:-0}" = 1 ] && exit 0
@@ -1372,7 +1362,7 @@ close $manifest;
 local %ENV = (%ENV, FM_LINT_INTERNAL => 1, FM_LINT_INTERNAL_CACHE => "$tmp/cache",
     FM_LINT_INTERNAL_SLOT_DIR => 'off', FM_LINT_INTERNAL_NCPU => 18,
     FM_LINT_INTERNAL_BOUNDED => 'perl', FM_LINT_INTERNAL_MEMORY_KIB => 2097152,
-    FM_LINT_INTERNAL_ROOT_SECS => 8, FM_LINT_INTERNAL_GRACE => 1,
+    FM_LINT_INTERNAL_ROOT_SECS => 2, FM_LINT_INTERNAL_GRACE => 1,
     FM_LINT_INTERNAL_ROOTS_LOG => "$tmp/roots.tsv", FM_LINT_SHELLCHECK => $tool,
     PERL5OPT => "-I$tmp -MCacheReady", CASE_DIR => $tmp, BASH_ENV => "$tmp/bash-env");
 my $pid = fork();
@@ -1388,7 +1378,7 @@ my $error;
 eval {
     my $deadline = time() + 30;
     until (-e "$tmp/waiting") { die "key waiter did not start\n" if time() > $deadline; sleep 0.01; }
-    sleep 10; # Deliberately longer than the root's eight-second analysis budget.
+    my $hold_start = time(); sleep 2.2; my $hold_ms = int((time() - $hold_start) * 1000); # Longer than the 2s root budget.
     close $holder;
     $deadline = time() + 30;
     while (waitpid($pid, WNOHANG) == 0) {
@@ -1401,7 +1391,7 @@ eval {
     die "root did not finish with a successful memory retry\n"
         unless @ends == 1 && $ends[0][8] == 0 && $ends[0][9] eq 'memory-fallback';
     my $span = $ends[0][6] - $ends[0][5];
-    die "key queue time was charged to root duration\n" unless $span - $ends[0][7] >= 9000;
+    die "key queue time was charged to root duration\n" unless $span >= $hold_ms - 50 && $ends[0][7] < $span && $span - $ends[0][7] >= $hold_ms - 250;
 };
 $error = $@;
 close $holder;
@@ -1425,7 +1415,7 @@ fm_lint_write_growing_shellcheck() {  # <fakebin>
   cat > "$1/shellcheck" <<'SH'
 #!/usr/bin/env bash
 if [ "${1:-}" = --version ]; then
-  printf 'ShellCheck - shell script analysis tool\nversion: 0.11.0\n'
+  printf 'ShellCheck - shell script analysis tool\nversion: 0.12.0\n'
   exit 0
 fi
 follow=no
@@ -1531,7 +1521,7 @@ test_unbounded_root_under_resident_bound_is_untouched() {
 }
 
 test_resident_watch_ends_its_command_when_its_owner_dies() {
-  local tmp owner_pid command_pid i
+  local tmp owner_pid command_pid
   if [ "$(uname)" != Darwin ]; then
     pass "SKIP (the resident-memory watch runs only on macOS): owner-death check"
     return
@@ -1539,18 +1529,14 @@ test_resident_watch_ends_its_command_when_its_owner_dies() {
   tmp=$(fm_test_tmproot fm-lint-rss-owner)
   # The owner is killed outright, so no signal reaches the watch: it must see the
   # lost parent and end the command's own process group.
-  bash -c 'perl "$1" rsswatch 8388608 "$2" -- bash -c "echo \$\$ > \"\$1\"; exec sleep 30" _ "$3" & wait' \
+  bash -c 'perl "$1" rsswatch 8388608 "$2" -- bash -c "echo \$\$ > \"\$1\"; exec sleep 3600" _ "$3" & wait' \
     _ "$ROOT/bin/fm-lint-cache.pl" "$tmp/rss" "$tmp/command.pid" > /dev/null 2>&1 &
   owner_pid=$!
-  i=0
-  while [ "$i" -lt 500 ] && [ ! -s "$tmp/command.pid" ]; do sleep 0.01; i=$((i + 1)); done
-  [ -s "$tmp/command.pid" ] || { kill -KILL "$owner_pid" 2>/dev/null || true; fail "the watched command did not start"; }
+  fm_test_wait_until --while-alive "$owner_pid" --progress-file "$tmp/command.pid" -- test -s "$tmp/command.pid" || { kill -KILL "$owner_pid" 2>/dev/null || true; fail "the watched command did not start"; }
   command_pid=$(cat "$tmp/command.pid")
   kill -KILL "$owner_pid" 2>/dev/null || true
   wait "$owner_pid" 2>/dev/null || true
-  i=0
-  while [ "$i" -lt 300 ] && kill -0 "$command_pid" 2>/dev/null; do sleep 0.01; i=$((i + 1)); done
-  if kill -0 "$command_pid" 2>/dev/null; then
+  if ! fm_test_wait_until --while-alive "$command_pid" -- lint_pid_gone "$command_pid"; then
     kill -KILL "$command_pid" 2>/dev/null || true
     fail "the watched command $command_pid outlived its killed owner"
   fi

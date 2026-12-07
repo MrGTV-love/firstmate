@@ -1993,7 +1993,7 @@ confirm_exit_picker() {
 rendered_matches() {  # <ere>
   local screen
   screen=$(fm_backend_visible_capture "$BACKEND" "$T" "$LABEL" 2>/dev/null) || return 1
-  printf '%s\n' "$screen" | grep -Eq -- "$1"
+  grep -Eq -- "$1" <<<"$screen"
 }
 
 # wait_rendered <ere> <timeout>: poll the viewport until a row matches.
@@ -2134,7 +2134,7 @@ verify_interrupt_running() {
     after=$(agent_state)
     [ "$after" = alive ] \
       || die "task $ID's agent is '$after' after its interrupt key; an interrupt must leave the agent running"
-    proof=agent-alive
+    proof='agent-alive'
   fi
   printf '%s' "$proof"
 }
@@ -3256,6 +3256,7 @@ do_relaunch() {
   # (D6(d)); only this task's memory file is named, in a subshell so the library's shell options stay out of this script.
   # shellcheck source=bin/fm-session-end-relaunch-lib.sh
   ( . "$SCRIPT_DIR/fm-session-end-relaunch-lib.sh" && fm_session_end_refusal_clear "$STATE" "$ID" ) >/dev/null 2>&1 || true
+  # shellcheck disable=SC2031 # The library's STATE assignment stays in that subshell by design.
   if [ "$TARGET_DISPATCH_SWITCHED" = true ]; then
     fm_status_append_line "$STATE/$ID.status" "$(printf 'working [at=%s]: model-matrix fallback relaunched %s %s for %s' "$(date +%s)" "$TARGET_HARNESS" "$TARGET_MODEL" "${TARGET_DISPATCH_RULE:-matching profiles}")" \
       || echo "warning: could not record the model-matrix fallback note in $STATE/$ID.status (exit $?)" >&2
