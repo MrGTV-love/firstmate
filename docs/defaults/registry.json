@@ -62,6 +62,16 @@
       "owner_quote": "Make patch rounds on the same premise instead of redesign impossible with a check (2026-12-06)",
       "owner_date": "2026-12-06",
       "effect": "Requires a head-bound premise-redesign record after 2 consecutive review FAILs before dispatching round 3."
+    },
+    {
+      "id": "F1-cancel-watcher-hosted-max-timeout",
+      "file": ".github/workflows/ci.yml",
+      "name": "timeout-minutes",
+      "value": "360",
+      "provenance": "owner-approved",
+      "owner_quote": "Execute Waves 0 through 6 in data/scale-delivery-reset-20261207/playbook.md in order (PR #608 cancel-on-failure outer GitHub-hosted 360m backstop)",
+      "owner_date": "2026-12-07",
+      "effect": "Outer GitHub Actions hosted 360-minute job backstop on cancel-on-failure so the watcher outlives every behavior shard without an artificial internal deadline."
     }
   ]
 }
