@@ -37,7 +37,7 @@ Steps 1 and 2 hold `state/.keeper.flock` and release it before step 3. The refre
 
 A tick that finds another live tick holding the lock runs nothing, so overlapping ticks never refresh twice.
 The watcher no longer refreshes the ledger; it only surfaces it.
-Each tick stamps `state/.keeper-beat` with its interval, and a ledger older than three of those intervals raises the watcher's `check: open-loop-ledger-stale` wake.
+Each scheduled tick stamps `state/.keeper-beat` with its interval (a direct run without `FM_KEEPER_INTERVAL_SECS` leaves the stamp alone), and a ledger older than three of those intervals raises the watcher's `check: open-loop-ledger-stale` wake.
 That wake means the keeper has not published the ledger for three intervals: it is stopped, or a tick is stalled or failing its refresh step.
 With no ledger yet, the same limit runs from the watcher's first pass that finds none, so a keeper that never ticked raises it too.
 
