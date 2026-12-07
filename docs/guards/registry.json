@@ -192,7 +192,8 @@
     "test-run-no-local-sweep",
     "review-no-same-premise-patch-loop",
     "prepush-fast-ci-guards",
-    "defaults-owner-ratification"
+    "defaults-owner-ratification",
+    "merge-repair-lane-scope"
   ],
   "guards": [
     {
@@ -9111,6 +9112,42 @@
         {
           "file": "bin/fm-defaults-lint.py",
           "match": "fm-defaults-lint: refused:"
+        }
+      ]
+    },
+    {
+      "id": "merge-repair-lane-scope",
+      "version": "1",
+      "owner": "bin/fm-pr-merge.sh",
+      "invariant": "Repair-lane merges without a review loop apply only to attended gate-removal PRs whose fast local guards and exact-head CI pass.",
+      "layer": "runtime-block",
+      "source": "git diff against merge base, GitHub PR labels, bin/fm-fast-guards.sh at exact head, and live GitHub exact-head check verification",
+      "trigger": "calling bin/fm-pr-merge.sh --repair-lane while away posture is active, without an exact-head checkout, outside gate-owner scope without the repair-lane label, or when fast local guards fail",
+      "decision": "deny",
+      "fail_direction": "closed",
+      "remedy": "Check out the exact PR head, pass bin/fm-fast-guards.sh, ensure the PR is a gate-removal PR (or labeled repair-lane) with green exact-head CI, and re-run bin/fm-pr-merge.sh <task> <url> --repair-lane, or use the normal review-gated bin/fm-pr-merge.sh path.",
+      "budget": 1,
+      "budget_reason": "One refusal per attempted repair-lane merge until scope, exact-head checkout, fast guards, and green CI all hold.",
+      "telemetry": "Not instrumented under this family id; stderr and auto-review sidecar carry the refusal diagnostic.",
+      "test": "tests/fm-repair-lane.test.sh",
+      "tier": "C",
+      "harm": "reversible",
+      "proxy": false,
+      "proxy_reason": "",
+      "precheck_gap": "",
+      "exemptions": [],
+      "instrumented": false,
+      "status": "active",
+      "sites": [
+        {
+          "file": "bin/fm-pr-merge.sh",
+          "match": "error: refusing --repair-lane for $URL",
+          "count": 5
+        },
+        {
+          "file": "bin/fm-pr-auto-review.py",
+          "match": "repair-lane merge refused",
+          "count": 3
         }
       ]
     }

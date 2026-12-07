@@ -11,7 +11,8 @@
 #   coverage      bin/fm-test-run.sh --check-coverage
 #   pr-guards     bin/fm-pr-guards.sh --base <base>
 #   doc-audience  bin/fm-doc-audience-check.sh
-#   lint-changed  bin/fm-lint.sh --changed-base <merge-base>  (skipped with --ci or --skip-lint)
+#   lint-changed  bin/fm-lint.sh --fast <changed-shell-files> and workflow lint
+#                 (skipped with --ci or --skip-lint; CI runs its own lint jobs)
 #
 # Output:
 #   FAST_GUARD <check> rc=<n>
@@ -92,7 +93,31 @@ if [ -x "$ROOT/bin/fm-doc-audience-check.sh" ]; then
 fi
 
 if [ "$ci_mode" -eq 0 ] && [ "$skip_lint" -eq 0 ] && [ -x "$ROOT/bin/fm-lint.sh" ]; then
-  run_check lint-changed bash "$ROOT/bin/fm-lint.sh" --fast --changed-base "$merge_base"
+  changed_shell=()
+  while IFS= read -r rel; do
+    [ -n "$rel" ] || continue
+    [ -f "$ROOT/$rel" ] || continue
+    changed_shell+=("$rel")
+  done < <(
+    {
+      git -C "$ROOT" diff --name-only --diff-filter=ACMR "$merge_base" HEAD -- 'bin/*.sh' 'bin/backends/*.sh' 'tests/*.sh' 2>/dev/null || true
+      git -C "$ROOT" diff --name-only --diff-filter=ACMR -- 'bin/*.sh' 'bin/backends/*.sh' 'tests/*.sh' 2>/dev/null || true
+      git -C "$ROOT" ls-files --others --exclude-standard -- 'bin/*.sh' 'bin/backends/*.sh' 'tests/*.sh' 2>/dev/null || true
+    } | sort -u
+  )
+  if [ "${#changed_shell[@]}" -gt 0 ]; then
+    run_check lint-changed bash "$ROOT/bin/fm-lint.sh" --fast "${changed_shell[@]}"
+  fi
+  changed_wf=$(
+    {
+      git -C "$ROOT" diff --name-only "$merge_base" HEAD -- '.github/workflows/*' 2>/dev/null || true
+      git -C "$ROOT" diff --name-only -- '.github/workflows/*' 2>/dev/null || true
+      git -C "$ROOT" ls-files --others --exclude-standard -- '.github/workflows/*' 2>/dev/null || true
+    } | head -n 1
+  )
+  if [ -n "$changed_wf" ] && [ -x "$ROOT/bin/fm-lint-workflows.sh" ]; then
+    run_check lint-workflows bash "$ROOT/bin/fm-lint-workflows.sh"
+  fi
 fi
 
 printf 'FAST_GUARDS_SUMMARY checks=%s failed=%s base=%s\n' "$checks" "$failed" "$merge_base"

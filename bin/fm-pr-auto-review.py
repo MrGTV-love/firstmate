@@ -284,13 +284,22 @@ def flush_wakes(home, task, side):
 
 
 def gh_view(url):
-    fields = "state,isDraft,mergeable,mergeStateStatus,headRefOid,baseRefName,baseRefOid,statusCheckRollup"
+    fields = "state,isDraft,mergeable,mergeStateStatus,headRefOid,baseRefName,baseRefOid,statusCheckRollup,labels"
     result = run(["gh", "pr", "view", url, "--json", fields])
     try:
         view = json.loads(result.stdout) if result.returncode == 0 else None
     except ValueError:
         view = None
     return view if isinstance(view, dict) and SHA.fullmatch(str(view.get("headRefOid", ""))) else None
+
+
+def is_repair_lane(meta, view):
+    if (meta or {}).get("mode") == "repair-lane":
+        return True
+    if str((meta or {}).get("repair_lane", "")).lower() in ("1", "true", "yes"):
+        return True
+    labels = (view or {}).get("labels") or []
+    return any(isinstance(lbl, dict) and lbl.get("name") == "repair-lane" for lbl in labels)
 
 
 def queue_state(url):
@@ -1118,7 +1127,7 @@ def read_worker(run_dir, fd):
 def step(home, task):
     meta = read_meta(home, task)
     url = (meta or {}).get("pr", "")
-    if (meta is None or meta.get("kind") != "ship" or meta.get("mode") not in ("no-mistakes", "direct-PR")
+    if (meta is None or meta.get("kind") != "ship" or meta.get("mode") not in ("no-mistakes", "direct-PR", "repair-lane")
             or not PR_URL.fullmatch(url)):
         return
     home.root.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -1184,6 +1193,9 @@ def advance(home, task, url, meta, side):
     if reason:
         phase(side, sha, "waiting", reason)
         side.save()
+        return
+    if is_repair_lane(meta, view):
+        merge_repair_lane(home, task, url, sha, side, meta)
         return
     outcome = verify(home, task, url, sha, base)
     error = outcome.get("error") or {}
@@ -1295,6 +1307,31 @@ def advance(home, task, url, meta, side):
         emit(home, task, side, sha, f"pack:{problem}", f"held: review pack not built for {sha[:12]}: {problem}",
              f"review pack not built for {sha[:12]}: {problem}")
     side.save()
+
+
+def merge_repair_lane(home, task, url, sha, side, meta):
+    """Merge a gate-removal repair-lane PR directly once exact-head CI is green, with no review loop."""
+    head = side.head(sha)
+    if head.get("merge_next", 0) > time.time():
+        phase(side, sha, "waiting", "repair-lane merge retry backoff")
+        return
+    env = home.env()
+    if meta.get("worktree"):
+        env["FM_REPAIR_LANE_FAST_GUARDS_ROOT"] = meta["worktree"]
+    done = subprocess.run([str(BIN / "fm-pr-merge.sh"), task, url, "--repair-lane"],
+                          capture_output=True, text=True, check=False, env=env)
+    if done.returncode == 0:
+        head["outcome"] = {"kind": "merged", "detail": url}
+        phase(side, sha, "merged", url)
+        emit(home, task, side, sha, "merged", f"merged (repair-lane, no review loop): {url} at {sha[:12]}")
+        return
+    detail = ((done.stderr or "") + (done.stdout or "")).strip().splitlines()
+    summary = detail[-1][:200] if detail else f"exit {done.returncode}"
+    head["merge_next"] = int(time.time()) + MERGE_RETRY
+    phase(side, sha, "waiting", f"repair-lane merge refused: {summary}")
+    emit(home, task, side, sha, f"repair-lane-merge-refused:{summary[:80]}",
+         f"waiting: repair-lane merge refused at {sha[:12]}: {summary}",
+         f"{url} repair-lane merge refused at {sha[:12]}: {summary}")
 
 
 def protected_reasons(url, sha, meta, outcome=None):

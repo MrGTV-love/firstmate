@@ -31,6 +31,7 @@ fm-quota-choose.test.sh
 fm-release-skipped-copies.test.sh
 fm-remote-entrypoint.test.sh
 fm-remote-secondmate-parent-binding.test.sh
+fm-repair-lane.test.sh
 fm-send-remote-delivery.test.sh
 fm-skill-pick.test.sh
 fm-spawn-pool-base-freshen.test.sh
