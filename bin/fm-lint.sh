@@ -660,6 +660,10 @@ fm_lint_pin_literals() {
   fi
   while IFS= read -r path; do
     [ -n "$path" ] || continue
+    if [ -n "$(git ls-files --error-unmatch -- "$path" 2>/dev/null)" ]; then
+      printf 'fm-lint.sh: %s was retired and is still tracked in the repository\n' "$path" >&2
+      rc=1
+    fi
     # Match the file name, so a sibling-relative spelling such as
     # "$SELF_DIR/<name>" is caught as well as the repository path.
     findings=$(git grep -nF -e "${path##*/}" -- . ':!bin/fm-tools.tsv' 2>/dev/null) || true
