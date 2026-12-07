@@ -122,11 +122,7 @@ case "$mode" in
     case "$mode" in captain-close-before-return)
       watcher=$(cat "$STATE/.watch.lock/pid" 2>/dev/null || true)
       [ -z "$watcher" ] || kill -TERM "$watcher" 2>/dev/null || true
-      i=0
-      while [ -n "$watcher" ] && kill -0 "$watcher" 2>/dev/null && [ "$i" -lt 100 ]; do
-        sleep 0.05
-        i=$((i + 1))
-      done
+      while [ -n "$watcher" ] && kill -0 "$watcher" 2>/dev/null; do sleep 0.05; done
       ;;
     esac
     [ "$mode" = hold-lease ] || "$FM_REPO/bin/fm-lease.sh" release "$task" >> "$FM_HOME/engine-lease.log" 2>&1
@@ -162,7 +158,7 @@ stop_home_processes() {  # <home>
     arms=$(awk -F '\t' '$1 == "arm" { print $2 }' "$home/state/.supervision-host")
     pid=$(awk -F '\t' '$1 == "host" { print $2; exit }' "$home/state/.supervision-host")
     [ -z "$pid" ] || kill -TERM "$pid" 2>/dev/null || true
-    while [ "$i" -lt 50 ] && [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; do
+    while [ "$i" -lt 50 ] && [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; do  # fixed-wait: pacing - cleanup grace before the remaining kills; nothing here decides pass/fail
       sleep 0.1
       i=$((i + 1))
     done
@@ -267,10 +263,26 @@ assert_no_re() {  # <regex> <file> <msg>
   ! grep -E -- "$1" "$2" >/dev/null || fail "$3"$'\n'"--- $2 ---"$'\n'"$(cat "$2" 2>/dev/null)"
 }
 
-wait_until() {  # <polls of 0.1s> <command...>
+# wait_until <legacy-polls> <command...>: wait for the outcome while any path
+# argument (a home's state directory too) keeps changing; the poll count is
+# ignored, so a slow healthy host never fails the wait.
+wait_until() {
+  local arg watch=()
+  shift
+  for arg in "$@"; do
+    [ ! -d "$arg/state" ] || watch+=(--progress-file "$arg/state")
+    [ ! -e "$arg" ] || watch+=(--progress-file "$arg")
+  done
+  [ "${#watch[@]}" -gt 0 ] || watch=(--progress-file "$TMP_ROOT")
+  fm_test_wait_until "${watch[@]}" -- "$@"
+}
+
+# holds_within <polls of 0.1s> <command...>: true when the command holds within
+# the window; only for proving something does not happen, or as a nudge.
+holds_within() {
   local limit=$1 i=0
   shift
-  while [ "$i" -lt "$limit" ]; do
+  while [ "$i" -lt "$limit" ]; do  # fixed-wait: negative-assertion - a bounded window for an outcome that must not happen
     "$@" && return 0
     sleep 0.1
     i=$((i + 1))
@@ -278,6 +290,7 @@ wait_until() {  # <polls of 0.1s> <command...>
   return 1
 }
 
+pid_gone() { case "$(ps -p "$1" -o stat= 2>/dev/null)" in ''|Z*) return 0 ;; esac; return 1; }  # a zombie counts as gone
 watcher_live() {  # <home>
   local pid
   pid=$(cat "$1/state/.watch.lock/pid" 2>/dev/null) || return 1

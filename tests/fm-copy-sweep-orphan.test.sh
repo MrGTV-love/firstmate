@@ -950,9 +950,11 @@ test_ps_observation_diagnostics() {
   fm_task_copy_ps_observation_state 42 2 '' $'ps: process id too large: 42\n' || rc=$?
   assert_equals 2 "$rc" 'the not-found line on another exit must remain unknown'
   rc=0
+  # shellcheck disable=SC2329 # bin/fm-task-copy-lib.sh calls it.
   ( ps() { return 126; }; fm_task_copy_launcher_state 999999 ) || rc=$?
   assert_equals 2 "$rc" 'a refused ps must leave even an impossible PID unknown'
   rc=0
+  # shellcheck disable=SC2329 # bin/fm-task-copy-lib.sh calls it.
   ( ps() { return 1; }; fm_task_copy_launcher_state 999999 ) || rc=$?
   assert_equals 1 "$rc" 'a ps that completes with no such process must prove absence'
   pass 'only the exact not-found line for this PID joins empty absence; every other diagnostic stays unknown'

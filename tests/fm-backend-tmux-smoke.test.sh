@@ -13,9 +13,9 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 fail() { printf 'not ok - %s\n' "$1" >&2; cleanup_all; exit 1; }
 pass() { printf 'ok - %s\n' "$1"; }
 
-wait_for_capture_text() {  # <target> <text> [samples]
-  local target=$1 text=$2 samples=${3:-100} out='' pane_state status signal i=0
-  while [ "$i" -lt "$samples" ]; do
+wait_for_capture_text() {  # <target> <text>; no bound: a dead or removed pane ends the wait
+  local target=$1 text=$2 out='' pane_state status signal
+  while :; do
     # Unlike display-message, list-panes refuses an unresolved window target.
     pane_state=$(tmux list-panes -t "$target" -F '#{pane_dead}:#{pane_dead_status}:#{pane_dead_signal}' 2>/dev/null || true)
     case "$pane_state" in
@@ -28,7 +28,7 @@ wait_for_capture_text() {  # <target> <text> [samples]
     case "$pane_state" in
       # tmux marks the pane dead when its output closes, before it reaps the
       # exit status; poll again until the status or signal is recorded.
-      1::) sleep 0.1; i=$((i + 1)); continue ;;
+      1::) sleep 0.1; continue ;;
       1:*)
         status=${pane_state#*:}
         signal=${status#*:}
@@ -40,10 +40,7 @@ wait_for_capture_text() {  # <target> <text> [samples]
       *"$text"*) return 0 ;;
     esac
     sleep 0.1
-    i=$((i + 1))
   done
-  printf 'tmux capture timed out: target=%s expected=%s\nlast captured output:\n%s\n' "$target" "$text" "$out" >&2
-  return 1
 }
 
 # --- a dead pane whose exit status is not yet recorded never becomes ready ---
@@ -55,7 +52,7 @@ if diagnostics=$(
   tmux() { if [ "$fake_samples" -eq 0 ]; then printf '1::\n'; else printf '1:23:\n'; fi; }
   fm_backend_tmux_capture() { printf 'shell-ready\n'; }
   sleep() { fake_samples=$((fake_samples + 1)); }
-  wait_for_capture_text "fake:startup" "shell-ready" 5 2>&1
+  wait_for_capture_text "fake:startup" "shell-ready" 2>&1
 ); then
   printf 'not ok - %s\n' "a dead pane with an unrecorded exit status became ready from captured text" >&2
   exit 1
@@ -253,7 +250,7 @@ pass "real tmux: kill removes the window and the readable session inventory auth
 DIAGNOSTIC_TARGET="$SESSION:startup-exit"
 tmux new-window -d -t "$SESSION:" -n startup-exit "printf 'startup-exit-evidence\\n'; exit 23" \
   || fail "real tmux: could not create the failed-startup diagnostic case"
-if diagnostics=$(wait_for_capture_text "$DIAGNOSTIC_TARGET" "never-ready" 100 2>&1); then
+if diagnostics=$(wait_for_capture_text "$DIAGNOSTIC_TARGET" "never-ready" 2>&1); then
   fail "an exited startup pane must not become ready"
 fi
 case "$diagnostics" in
@@ -261,7 +258,7 @@ case "$diagnostics" in
   *) fail "startup failure lost its exit status or captured output"$'\n'"$diagnostics" ;;
 esac
 tmux kill-window -t "$DIAGNOSTIC_TARGET"
-if diagnostics=$(wait_for_capture_text "$DIAGNOSTIC_TARGET" "never-ready" 100 2>&1); then
+if diagnostics=$(wait_for_capture_text "$DIAGNOSTIC_TARGET" "never-ready" 2>&1); then
   fail "a removed startup window must not become ready"
 fi
 case "$diagnostics" in

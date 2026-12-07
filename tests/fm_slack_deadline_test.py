@@ -68,6 +68,12 @@ def install():
                     Path(os.environ['FM_STATE_OVERRIDE']) / 'slack-watch')
     scenario = os.environ.get('FM_TEST_SLACK_SCENARIO', '')
     requests = 0
+    clock_shift = [0.0]
+    if scenario == 'slow':
+        real_monotonic, real_perf_counter, real_time = time.monotonic, time.perf_counter, time.time
+        time.monotonic = lambda: real_monotonic() + clock_shift[0]
+        time.perf_counter = lambda: real_perf_counter() + clock_shift[0]
+        time.time = lambda: real_time() + clock_shift[0]
     import _thread
     calls_open, guard = [0, 0.0, 0.0], _thread.allocate_lock()   # [calls of theirs open now, time they were open before, when the open span began]
     held_log = os.environ.get('FM_TEST_SLACK_TIMINGS', '') + '.held'
@@ -122,9 +128,11 @@ def install():
         def __exit__(self, *args):
             super().__exit__(*args)
             # Simulate lost scheduling time outside the request, after its body
-            # has returned. One gap alone exceeds the removed 20-second budget.
+            # has returned. One gap alone exceeds the removed 20-second budget,
+            # advanced on the process clocks without burning 21 real seconds.
             if scenario == 'slow' and requests == 1:
-                time.sleep(21)
+                time.sleep(0.05)
+                clock_shift[0] += 21.0
 
     def held(seconds, timeout, fence):
         """A reply Slack holds for `seconds`: a CPU-idle wait on a silent local socket (no listener, no external address). The socket timeout ends a
@@ -269,7 +277,9 @@ def main():
         assert result.stderr == 'slack: request finished\n' * len(rows), result.stderr
         print('slow check elapsed: %.3fs; request timings: %s' % (elapsed, json.dumps(rows)), flush=True)
         assert 'transport failure' not in output, output
-        assert elapsed >= 21, elapsed
+        clock_span = rows[-1]['started'] - rows[0]['started'] if rows else 0.0
+        assert len(rows) >= 2 and clock_span >= 21, rows
+        assert all(row['timeout'] == 10 for row in rows), rows
         assert all(row['seconds'] < row['timeout'] for row in rows), rows
         state_path = home / 'state/slack-watch/state.json'
         assert len(json.loads(state_path.read_text())['threads']) == 4
@@ -415,12 +425,12 @@ def second_person_watcher():
         home, env = home_for(tmp, True)
         say(home, '2000.000100', 'U0TESTOWNER', 'an owner request')
         say(home, '2000.000200', SECOND, 'a second person request', SECOND_DM)
-        line, result, rows, elapsed = watch(home, env, 'second-stall', 'a.1', stall=60, timeout=NO_PROGRESS_SECONDS)
+        line, result, rows, elapsed = watch(home, env, 'second-stall', 'a.1', stall=60, timeout=NO_PROGRESS_SECONDS)  # fixed-wait: product-timeout - the watcher's no-progress stop bound under test (case A sets it for both checks)
         assert line == 'status=0 stopped= notice=', line                 # the owner's check ends without any call of theirs
         assert len(wakes(result, '2000.000100', 'U0TESTOWNER')) == 1, result
         assert not any(r['second'] for r in rows), rows
         # Their budget runs on the call clock (install): the held call begins with its whole call bound left, however long the work before it took.
-        line, result, rows, elapsed = watch(home, env, 'second-stall', 'a.1', stall=60, timeout=NO_PROGRESS_SECONDS, check='slacksecond', call_clock=True)
+        line, result, rows, elapsed = watch(home, env, 'second-stall', 'a.1', stall=60, timeout=NO_PROGRESS_SECONDS, check='slacksecond', call_clock=True)  # fixed-wait: product-timeout - asserts the watcher's no-progress stop of their held call
         assert line.startswith('status=124 stopped=no progress notice=check slacksecond stopped after '), line
         assert result == '', result                                   # the watcher discards a stopped check's output
         # Stopped during their held call: a held reply of theirs began, and none ran its length or was cut by its fence before the stop.

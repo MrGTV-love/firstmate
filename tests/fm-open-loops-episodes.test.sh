@@ -130,7 +130,7 @@ class Home:
     def call(self, *args, expected=0):
         run = subprocess.run([str(code / 'bin/fm-open-loops.sh'), *map(str, args)],
                              env=dict(self.env, FM_OPEN_LOOPS_NOW=str(self.clock)), cwd=self.path,
-                             stdin=subprocess.DEVNULL, text=True, capture_output=True, timeout=60)
+                             stdin=subprocess.DEVNULL, text=True, capture_output=True)
         assert run.returncode == expected, (self.path.name, args, run.returncode, run.stdout, run.stderr)
         return run
 

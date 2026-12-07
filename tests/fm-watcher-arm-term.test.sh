@@ -25,9 +25,6 @@ set -u
 WATCH_ARM="$ROOT/bin/fm-watch-arm.sh"
 DRAIN="$ROOT/bin/fm-wake-drain.sh"
 
-# A ceiling spent only when a start genuinely never completes on a loaded host;
-# a passing case returns as soon as its line or exit lands.
-SLOW_POLLS=400
 # The prompt-stop bound: shorter than the arm's default 10s confirmation window,
 # so a stop that waited out that window cannot pass, and far above the time a
 # forwarded TERM takes to land.
@@ -47,14 +44,8 @@ drain_and_ack() {  # <state>
     --recovery-generation "$generation"
 }
 
-wait_for_line() {  # <file> <fixed-string>
-  local i=0
-  while [ "$i" -lt "$SLOW_POLLS" ]; do
-    grep -qF "$2" "$1" 2>/dev/null && return 0
-    sleep 0.1
-    i=$((i + 1))
-  done
-  return 1
+wait_for_line() {  # <file> <fixed-string>, while the arm lives
+  fm_test_wait_until --while-alive "$ARM_PID" --progress-file "$1" -- grep -qF "$2" "$1"
 }
 
 # One arm launch in the case's home; extra env assignments come first.
@@ -90,14 +81,10 @@ case "$last" in
   *.watch.lock.steal)
     /bin/ln "$@"
     status=$?
-    i=0
-    while [ "$i" -lt 100 ] && [ ! -s "$FM_TEST_ARM_PID_FILE" ]; do
-      sleep 0.05
-      i=$((i + 1))
-    done
+    until [ -s "$FM_TEST_ARM_PID_FILE" ]; do sleep 0.05; done
     kill -TERM "$(cat "$FM_TEST_ARM_PID_FILE")" 2>/dev/null || true
     n=0
-    while [ ! -e "$FM_TEST_RELEASE" ] && [ "$n" -lt 1200 ]; do
+    while [ ! -e "$FM_TEST_RELEASE" ] && [ "$n" -lt 1200 ]; do  # fixed-wait: pacing - leak cap on the held claim; the test releases it
       sleep 0.05
       n=$((n + 1))
     done
@@ -111,7 +98,7 @@ SH
       FM_TEST_ARM_PID_FILE="$pidfile" FM_TEST_RELEASE="$release"
     printf '%s\n' "$ARM_PID" > "$pidfile"
     status=0
-    wait_for_exit "$ARM_PID" "$PROMPT_POLLS" || status=$?
+    wait_for_exit "$ARM_PID" "$PROMPT_POLLS" || status=$?  # fixed-wait: product-timeout - the stop must beat the arm's own confirmation window
     if [ "$status" -ne 143 ]; then
       : > "$release"
       fail "$label: arm stopped mid-steal did not exit promptly with TERM (status $status): $(cat "$CASE_DIR/arm-stopped.out")"
@@ -126,7 +113,7 @@ SH
 
     launch_arm "$CASE_DIR/arm-recover.out" PATH="$fakebin:$PATH" "$timeout_env"
     status=0
-    wait_for_exit "$ARM_PID" "$SLOW_POLLS" || status=$?
+    await_exit "$ARM_PID" "$CASE_DIR/arm-recover.out" || status=$?
     [ "$status" -eq 0 ] \
       || fail "$label: arm after the interrupted claim failed (status $status): $(cat "$CASE_DIR/arm-recover.out")"
     grep -qF 'check: rearm-resurface' "$CASE_DIR/arm-recover.out" \
@@ -148,7 +135,7 @@ SH
     is_live_non_zombie "$lock_pid" || fail "$label: the confirmed watcher is not alive"
     kill -HUP "$ARM_PID" 2>/dev/null || true
     status=0
-    wait_for_exit "$ARM_PID" "$SLOW_POLLS" || status=$?
+    await_exit "$ARM_PID" || status=$?
     [ "$status" -eq 129 ] || fail "$label: the healthy arm did not stop cleanly on HUP (status $status)"
     if [ -e "$CASE_STATE/.watch.lock" ] || [ -L "$CASE_STATE/.watch.lock" ]; then
       fail "$label: the stopped healthy watcher left its singleton behind"

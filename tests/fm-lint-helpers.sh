@@ -33,13 +33,13 @@ unset FM_CPU_PASS_HELD
 FM_CPU_POOL_DIR=$(fm_test_tmproot fm-lint-pool)
 export FM_CPU_POOL_DIR
 
-# Official GitHub release asset sha256 values for shellcheck v0.11.0 .tar.xz
-# archives (https://github.com/koalaman/shellcheck/releases/tag/v0.11.0). Tests
+# Official GitHub release asset sha256 values for shellcheck v0.12.0 .tar.xz
+# archives (https://github.com/koalaman/shellcheck/releases/tag/v0.12.0). Tests
 # compare installer behavior against these published digests, not script source.
-SHELLCHECK_SHA_LINUX_X86_64=8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198
-SHELLCHECK_SHA_LINUX_AARCH64=12b331c1d2db6b9eb13cfca64306b1b157a86eb69db83023e261eaa7e7c14588
-SHELLCHECK_SHA_DARWIN_X86_64=3c89db4edcab7cf1c27bff178882e0f6f27f7afdf54e859fa041fca10febe4c6
-SHELLCHECK_SHA_DARWIN_AARCH64=56affdd8de5527894dca6dc3d7e0a99a873b0f004d7aabc30ae407d3f48b0a79
+SHELLCHECK_SHA_LINUX_X86_64=28827970d4166f58329182a0593f506ea54b40e34f18414ff43392baff9dc754
+SHELLCHECK_SHA_LINUX_AARCH64=ce1d8583a588c1065afc6808ee2d80746d463228323281e625300b3c5df35491
+SHELLCHECK_SHA_DARWIN_X86_64=31b90f7479ff233e612e5a30b8120bd16194bc7453e9dfdbec40328ad791850a
+SHELLCHECK_SHA_DARWIN_AARCH64=4ea9ce683eb2a3350fb87940161b0c2c15e5d98dff3f410860401c9c9664c11a
 
 # fm_install_stub_uname <fakebin>: uname -s / uname -m from FM_TEST_UNAME_S/M.
 fm_install_stub_uname() {
@@ -131,12 +131,12 @@ fm_install_stub_tar_shellcheck() {
 #!/usr/bin/env bash
 while [ "$#" -gt 0 ]; do
   if [ "$1" = "-C" ]; then
-    mkdir -p "$2/shellcheck-v0.11.0"
-    cat > "$2/shellcheck-v0.11.0/shellcheck" <<'EOF'
+    mkdir -p "$2/shellcheck-v0.12.0"
+    cat > "$2/shellcheck-v0.12.0/shellcheck" <<'EOF'
 #!/usr/bin/env bash
-printf 'ShellCheck - shell script analysis tool\nversion: 0.11.0\n'
+printf 'ShellCheck - shell script analysis tool\nversion: 0.12.0\n'
 EOF
-    chmod +x "$2/shellcheck-v0.11.0/shellcheck"
+    chmod +x "$2/shellcheck-v0.12.0/shellcheck"
     exit 0
   fi
   shift
@@ -244,7 +244,7 @@ fm_lint_stub_shellcheck() {
   cat > "$fakebin/shellcheck" <<SH
 #!/usr/bin/env bash
 if [ "\${1:-}" = --version ]; then
-  printf 'ShellCheck - shell script analysis tool\nversion: %s\n' "\${FM_TEST_SHELLCHECK_VERSION:-0.11.0}"
+  printf 'ShellCheck - shell script analysis tool\nversion: %s\n' "\${FM_TEST_SHELLCHECK_VERSION:-0.12.0}"
   exit 0
 fi
 mode=on
@@ -253,6 +253,7 @@ exclude=none
 while [ "\$#" -gt 0 ] && [ "\$1" != -- ]; do
   case "\$1" in
     --extended-analysis=false) mode=off ;;
+    --extended-analysis=local) mode=local ;;
     --external-sources) follow=yes ;;
     --exclude=*) exclude=\${1#--exclude=} ;;
     --exclude)
@@ -303,7 +304,7 @@ fm_lint_stub_reactive_shellcheck() {
   cat > "$fakebin/shellcheck" <<'SH'
 #!/usr/bin/env bash
 if [ "${1:-}" = "--version" ]; then
-  printf 'ShellCheck - shell script analysis tool\nversion: 0.11.0\n'
+  printf 'ShellCheck - shell script analysis tool\nversion: 0.12.0\n'
   exit 0
 fi
 target=${!#}
@@ -392,7 +393,7 @@ use warnings;
 use Fcntl qw(:flock);
 use Time::HiRes qw(time sleep);
 if ((\$ARGV[0] // '') eq '--version') {
-    print "ShellCheck - shell script analysis tool\nversion: 0.11.0\n";
+    print "ShellCheck - shell script analysis tool\nversion: 0.12.0\n";
     exit 0;
 }
 open(my \$lock, '>>', "$peak.lock") or die "\$!";

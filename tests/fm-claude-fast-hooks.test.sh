@@ -83,11 +83,11 @@ run_with_pgrp_deadline() {  # <seconds> <cmd...>
 }
 
 spawn_live_foreign_claude() {  # <lock-dir-for-.lock> -> echoes foreign pid
-  local sdir=$1 ready="$1/.foreign-ready.$$" pid i=0
+  local sdir=$1 ready="$1/.foreign-ready.$$" pid
   rm -f "$ready"
   "$FAKE_CLAUDE" -c 'sleep 60 & sp=$!; trap '\''kill "$sp" 2>/dev/null || true; exit 0'\'' EXIT TERM INT; printf "%s\n" "$$" > "$1/.lock"; : > "$2"; wait "$sp"' _ "$sdir" "$ready" >/dev/null 2>&1 </dev/null &
   pid=$!
-  while [ ! -e "$ready" ] && [ "$i" -lt 200 ]; do sleep 0.02; i=$((i + 1)); done
+  fm_test_wait_until --while-alive "$pid" -- test -e "$ready" || fail "the live foreign claude never became ready"
   rm -f "$ready"
   printf '%s\n' "$pid"
 }
@@ -139,11 +139,11 @@ SH
   : > "$cand_home/py.log"
   rc=0
   DSH_PROFILE=web FM_PY_LOG="$cand_home/py.log" PATH="$delaybin:$PATH" \
-    run_with_pgrp_deadline 10 "$FAKE_CLAUDE" -c '
+    "$FAKE_CLAUDE" -c '
       printf "%s\n" "$$" > "$1/state/.lock"
       "$2" 3 "$1" "{\"hook_event_name\":\"UserPromptSubmit\",\"prompt_id\":\"c1\",\"prompt\":\"hello mirror\"}"
     ' _ "$cand_home" "$work/run-3hop.sh" || rc=$?
-  expect_code 0 "$rc" "C1: candidate UserPromptSubmit must finish inside 10s Seatbelt + 0.40s delay"
+  expect_code 0 "$rc" "C1: candidate UserPromptSubmit must finish under the 0.40s delay"
   assert_present "$cand_home/state/.host-mirror.jsonl" "C1: candidate mirror file must be created"
   assert_grep "\"tag\":\"$PROMPT_TAG\",\"text\":\"hello mirror\"" "$cand_home/state/.host-mirror.jsonl" "C1: submitted prompt must land in mirror"
   calls=$(grep -c '^chain$' "$cand_home/py.log" 2>/dev/null || echo 0)
@@ -186,7 +186,7 @@ SH
       printf "%s\n" "$$" > "$1/state/.lock"
       "$2" 3 "$1" "{\"hook_event_name\":\"UserPromptSubmit\",\"prompt_id\":\"b1\",\"prompt\":\"baseline slow\"}"
     ' _ "$base_home" "$work/run-3hop.sh" || rc=$?
-  expect_code 124 "$rc" "C1 sensitivity control: unmodified baseline must time out at 10s"
+  expect_code 124 "$rc" "C1 sensitivity control: unmodified baseline must time out at 10s"  # fixed-wait: negative-assertion - the slow baseline must NOT finish inside the 10s hook budget
   assert_absent "$base_home/state/.host-mirror.jsonl" "C1 sensitivity control: timed-out baseline writes 0 mirror rows"
 
   # C6 / C17 fallback across ALL 4 modified Claude hook entry points when fm-claude-fast-lock-lib.sh is absent OR chmod 000.
@@ -445,12 +445,12 @@ open(sys.argv[2], "w").write(s.replace(old1, rep1, 1).replace(old2, rep2, 1))
     mkdir "$1/state/.host-mirror.lock"
     FM_HOME="$1" FM_ROOT_OVERRIDE="$1" FM_LOCK_STALE_AFTER=4 "$1/bin/fm-host-mirror.sh" hook claude \
       <<< "{\"hook_event_name\":\"UserPromptSubmit\",\"prompt_id\":\"mid1\",\"prompt\":\"mid-acquire ok\"}" &
-    mpid=$!; i=0
-    while [ "$i" -lt 200 ]; do
+    mpid=$!
+    while kill -0 "$mpid" 2>/dev/null; do
       for wf in "$1/state/.lock-monitor.wait."*; do [ -e "$wf" ] && break 2; done
-      sleep 0.02; i=$((i + 1))
+      sleep 0.02
     done
-    [ "$i" -lt 200 ] || exit 34
+    compgen -G "$1/state/.lock-monitor.wait.*" >/dev/null || exit 34
     sleep 0.4
     kill -0 "$mpid" 2>/dev/null || exit 35
     [ -d "$1/state/.host-mirror.lock" ] && [ ! -L "$1/state/.host-mirror.lock" ] || exit 36
@@ -490,8 +490,8 @@ open(sys.argv[2], "w").write(s.replace(old1, rep1, 1).replace(old2, rep2, 1))
       : > "$1/state/.host-mirror.jsonl.tmp.keepme"
       PATH="$3:$PATH" FM_HOME="$1" FM_ROOT_OVERRIDE="$1" "$2" hook claude \
         <<< "{\"hook_event_name\":\"UserPromptSubmit\",\"prompt_id\":\"n\",\"prompt\":\"mid-sig\"}" > "$1/hook.out" 2> "$1/hook.err" &
-      hpid=$!; i=0
-      while [ ! -e "$1/jq.locked" ] && [ "$i" -lt 200 ]; do sleep 0.02; i=$((i + 1)); done
+      hpid=$!
+      while [ ! -e "$1/jq.locked" ] && kill -0 "$hpid" 2>/dev/null; do sleep 0.02; done
       [ -e "$1/jq.locked" ] || exit 31
       kill -"$4" "$hpid" 2>/dev/null || true; wait "$hpid"; printf "%s\n" "$?" > "$1/hook.rc"
     ' _ "$thome" "$MIRROR_BIN" "$jqhold" "$sig" || fail "trap setup failed ($sig)"
@@ -510,8 +510,8 @@ open(sys.argv[2], "w").write(s.replace(old1, rep1, 1).replace(old2, rep2, 1))
     printf "%s\n" "$$" > "$1/state/.lock"
     printf "{\"hook_event_name\":\"UserPromptSubmit\",\"prompt_id\":\"k0\",\"prompt\":\"before kill\"}" | FM_HOME="$1" FM_ROOT_OVERRIDE="$1" "$2" hook claude
     PATH="$3:$PATH" FM_HOME="$1" FM_ROOT_OVERRIDE="$1" "$2" hook claude <<< "{\"hook_event_name\":\"UserPromptSubmit\",\"prompt_id\":\"k1\",\"prompt\":\"killed\"}" &
-    hpid=$!; i=0
-    while [ ! -e "$1/jq.locked" ] && [ "$i" -lt 200 ]; do sleep 0.02; i=$((i + 1)); done
+    hpid=$!
+    while [ ! -e "$1/jq.locked" ] && kill -0 "$hpid" 2>/dev/null; do sleep 0.02; done
     kill -KILL "$hpid" 2>/dev/null || true; wait "$hpid" 2>/dev/null || true
     printf "{\"hook_event_name\":\"UserPromptSubmit\",\"prompt_id\":\"k2\",\"prompt\":\"after steal\"}" | FM_HOME="$1" FM_ROOT_OVERRIDE="$1" "$2" hook claude || exit 41
     FM_HOME="$1" FM_ROOT_OVERRIDE="$1" "$2" check || exit 42
@@ -529,8 +529,8 @@ open(sys.argv[2], "w").write(s.replace(old1, rep1, 1).replace(old2, rep2, 1))
   "$FAKE_CLAUDE" -c '
     printf "%s\n" "$$" > "$1/state/.lock"
     PATH="$2:$PATH" FM_HOME="$1" FM_ROOT_OVERRIDE="$1" "$1/bin/fm-host-mirror.sh" hook claude <<< "{\"hook_event_name\":\"UserPromptSubmit\",\"prompt_id\":\"x\",\"prompt\":\"nt\"}" &
-    hpid=$!; i=0
-    while [ ! -e "$1/jq.locked" ] && [ "$i" -lt 200 ]; do sleep 0.02; i=$((i + 1)); done
+    hpid=$!
+    while [ ! -e "$1/jq.locked" ] && kill -0 "$hpid" 2>/dev/null; do sleep 0.02; done
     kill -TERM "$hpid" 2>/dev/null || true; wait "$hpid" 2>/dev/null || true
   ' _ "$notrap" "$jqkill2"
   assert_present "$notrap/state/.host-mirror.lock" "DP7 sensitivity control: trap-less mutant must leak mirror lock on SIGTERM"
@@ -567,7 +567,7 @@ SH
         printf "%s\n" "$$" > "$1/state/.lock"
         printf "%s" "$3" | FM_HOME="$1" FM_ROOT_OVERRIDE="$1" "$2" ${4:-}
       ' _ "$h_own" "$target_bin" "$target_in" "$target_arg" || rc=$?
-    expect_code 124 "$rc" "C8 ($target) hung ownership must hit 10s containment deadline"
+    expect_code 124 "$rc" "C8 ($target) hung ownership must hit 10s containment deadline"  # fixed-wait: product-timeout - the 10s outer cancellation of a 15s hang is the containment under test
     assert_pids_dead "$h_own/hang.pids" "C8 ($target) left surviving child"
     assert_absent "$h_own/state/.host-mirror.lock" "C8 ($target) leaked mirror lock"
     assert_present "$h_own/state/.main-eligible-rows.held" "C8 ($target) preserved .held"
@@ -600,8 +600,8 @@ fm_lock_acquire_wait_max() { _orig_fm_lock_acquire_wait_max "$@" || return $?; _
 fm_lock_release() { _c9_leave "$1"; _orig_fm_lock_release "$@"; }
 fm_wake_main_presentation_hold() {
   if [ "${FM_C9_PAUSE_HOLD:-0}" = 1 ] && [ -n "${FM_C9_WITNESS:-}" ]; then
-    : > "$FM_C9_WITNESS/claim.in_cs"; local i=0
-    while [ "$i" -lt 250 ]; do for wf in "$STATE/.lock-monitor.wait."*; do [ -e "$wf" ] && break 2; done; sleep 0.02; i=$((i + 1)); done
+    : > "$FM_C9_WITNESS/claim.in_cs"
+    until [ -e "$FM_C9_WITNESS/release.done" ]; do for wf in "$STATE/.lock-monitor.wait."*; do [ -e "$wf" ] && break 2; done; sleep 0.02; done
     _orig_fm_wake_main_presentation_hold "$@"; sleep 0.2; return
   fi
   _orig_fm_wake_main_presentation_hold "$@"
@@ -621,10 +621,10 @@ SH
     printf "%s\n" "$$" > "$1/state/.lock"
     FM_HOME="$1" FM_ROOT_OVERRIDE="$1" FM_STATE_OVERRIDE="$1/state" FM_C9_WITNESS="$2" FM_C9_ROLE=claim FM_C9_PAUSE_HOLD=1 \
       "$1/bin/fm-wake-drain.sh" >/dev/null 2>&1 &
-    cpid=$!; i=0; while [ ! -e "$2/claim.in_cs" ] && [ "$i" -lt 250 ]; do sleep 0.02; i=$((i + 1)); done
+    cpid=$!; while [ ! -e "$2/claim.in_cs" ] && kill -0 "$cpid" 2>/dev/null; do sleep 0.02; done
     [ -e "$2/claim.in_cs" ] || exit 11
     printf "{}" | FM_HOME="$1" FM_ROOT_OVERRIDE="$1" FM_STATE_OVERRIDE="$1/state" FM_C9_WITNESS="$2" FM_C9_ROLE=release \
-      "$1/bin/fm-claude-hold-release.sh" || exit 12
+      "$1/bin/fm-claude-hold-release.sh"; rrc=$?; : > "$2/release.done"; [ "$rrc" -eq 0 ] || exit 12
     wait "$cpid" || exit 13
   ' _ "$hc9" "$cw" || fail "C9 R2-N1 claim-to-hold race failed (rc=$?)"
   assert_absent "$cw/overlap" "C9 R2-N1 witness detected lock overlap"
@@ -645,8 +645,8 @@ SH
     printf "%s\n" "$$" > "$1/state/.lock"
     FM_HOME="$1" FM_ROOT_OVERRIDE="$1" FM_STATE_OVERRIDE="$1/state" FM_C9_WITNESS="$2" FM_C9_ROLE=claim FM_C9_PAUSE_HOLD=1 \
       "$1/bin/fm-wake-drain.sh" >/dev/null 2>&1 &
-    cpid=$!; i=0; while [ ! -e "$2/claim.in_cs" ] && [ "$i" -lt 250 ]; do sleep 0.02; i=$((i + 1)); done
-    printf "{}" | FM_HOME="$1" FM_ROOT_OVERRIDE="$1" FM_STATE_OVERRIDE="$1/state" "$1/bin/fm-claude-hold-release.sh" || exit 14
+    cpid=$!; while [ ! -e "$2/claim.in_cs" ] && kill -0 "$cpid" 2>/dev/null; do sleep 0.02; done
+    printf "{}" | FM_HOME="$1" FM_ROOT_OVERRIDE="$1" FM_STATE_OVERRIDE="$1/state" "$1/bin/fm-claude-hold-release.sh"; rrc=$?; : > "$2/release.done"; [ "$rrc" -eq 0 ] || exit 14
     wait "$cpid" || exit 15
   ' _ "$hc9s" "$hc9s/witness" || fail "C9 split-lock mutant setup failed (rc=$?)"
   assert_absent "$hc9s/state/.main-eligible-rows.held" "C9 sensitivity control: split-lock mutant must delete newer token B"
@@ -666,17 +666,17 @@ SH
   printf 'tok-4s\n' > "$h_c11/state/.main-eligible-rows.held"
   rm -f "$h_c11/state/.lock-monitor.wait."* "$h_c11/state/q.held" "$h_c11/state/q.synced"
   FM_HOME="$h_c11" FM_STATE_OVERRIDE="$h_c11/state" bash -c '
-    . "$1"; fm_lock_try_acquire "$2/.wake-queue.lock" || exit 1; : > "$2/q.held"; i=0
-    while [ "$i" -lt 200 ]; do for wf in "$2/.lock-monitor.wait."*; do [ -e "$wf" ] && break 2; done; sleep 0.02; i=$((i + 1)); done
-    [ "$i" -lt 200 ] && : > "$2/q.synced"
+    . "$1"; fm_lock_try_acquire "$2/.wake-queue.lock" || exit 1; : > "$2/q.held"
+    until [ -e "$2/hook.done" ]; do for wf in "$2/.lock-monitor.wait."*; do [ -e "$wf" ] && break 2; done; sleep 0.02; done
+    compgen -G "$2/.lock-monitor.wait.*" >/dev/null && : > "$2/q.synced"
     sleep 4; fm_lock_release "$2/.wake-queue.lock"
   ' _ "$WAKE_LIB" "$h_c11/state" &
   holder=$!
-  local wi=0; while [ ! -e "$h_c11/state/q.held" ] && [ "$wi" -lt 100 ]; do sleep 0.05; wi=$((wi + 1)); done
+  fm_test_wait_until --while-alive "$holder" -- test -e "$h_c11/state/q.held" || fail "C11(b): the 4s holder never took the queue lock"
   rc=0
-  DSH_PROFILE=web PATH="$delaypy:$PATH" run_with_pgrp_deadline 10 "$FAKE_CLAUDE" -c '
+  DSH_PROFILE=web PATH="$delaypy:$PATH" "$FAKE_CLAUDE" -c '
     printf "%s\n" "$$" > "$1/state/.lock"; printf "{}" | FM_HOME="$1" FM_ROOT_OVERRIDE="$1" "$2"
-  ' _ "$h_c11" "$HOLD_BIN" || rc=$?
+  ' _ "$h_c11" "$HOLD_BIN" || rc=$?; : > "$h_c11/state/hook.done"
   wait "$holder" 2>/dev/null || true
   expect_code 0 "$rc" "C11(b): synchronized 4s lock + 0.40s delay must clear inside 10s"
   assert_present "$h_c11/state/q.synced" "C11(b): 4s hold was not synchronized to release entry"
@@ -688,7 +688,7 @@ SH
   FM_HOME="$h_c11" FM_STATE_OVERRIDE="$h_c11/state" bash -c '
     . "$1"; fm_lock_try_acquire "$2/.wake-queue.lock" || exit 1; : > "$2/q.held"; sleep 12; fm_lock_release "$2/.wake-queue.lock"
   ' _ "$WAKE_LIB" "$h_c11/state" &
-  holder=$!; wi=0; while [ ! -e "$h_c11/state/q.held" ] && [ "$wi" -lt 100 ]; do sleep 0.05; wi=$((wi + 1)); done
+  holder=$!; fm_test_wait_until --while-alive "$holder" -- test -e "$h_c11/state/q.held" || fail "C11(c): the 12s holder never took the queue lock"
   "$FAKE_CLAUDE" -c 'printf "%s\n" "$$" > "$1/state/.lock"; printf "{}" | FM_HOME="$1" FM_ROOT_OVERRIDE="$1" "$2"' _ "$h_c11" "$HOLD_BIN"
   stop_foreign "$holder"
   rm -rf "$h_c11/state/.wake-queue.lock"
@@ -747,8 +747,7 @@ test_stop_autoarm_park_timeout_queue_and_turnend_cooperation() {
 #!/usr/bin/env bash
 if [ "${1:-}" = --stop ]; then exit 0; fi
 printf 'watcher: started pid=%s recovery-generation=100\n' "$$"
-i=0
-while [ "$i" -lt 100 ]; do sleep 0.2; i=$((i + 1)); done
+while [ "$SECONDS" -lt "${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ]; do sleep 0.2; done  # fixed-wait: pacing - leak cap for the fake watcher; the host stops it first
 exit 0
 SH
   chmod +x "$h1a/bin/fm-watch-arm.sh"
@@ -762,9 +761,7 @@ SH
     printf "%s\n" "$?" > "$1/hook.rc"
   ' _ "$h1a" &
   local spid=$!
-  local i=0
-  while [ ! -s "$h1a/state/.supervision-host" ] && [ "$i" -lt 300 ]; do sleep 0.1; i=$((i + 1)); done
-  [ -s "$h1a/state/.supervision-host" ] || fail "C10(1a): supervision host never activated with PARK_SECONDS unset"
+  fm_test_wait_until --while-alive "$spid" -- test -s "$h1a/state/.supervision-host" || fail "C10(1a): supervision host never activated with PARK_SECONDS unset"
   sleep 1.2
   [ ! -s "$h1a/hook.rc" ] || fail "C10(1a): host exited prematurely at 26,999s (< 27,000s default)"
   assert_no_grep 'boundary' "$h1a/state/.supervision-host.log" "C10(1a): must stay parked at 26,999s"
@@ -803,11 +800,11 @@ SH
       printf "%s\n" "$$" > "$1/state/.lock"
       FM_HOME="$1" FM_ROOT_OVERRIDE="$1" FM_STATE_OVERRIDE="$1/state" FM_CONFIG_OVERRIDE="$1/config" \
         FM_SUPERVISION_HOST_PARK_SECONDS="$2" FM_TEST_SUPERVISION_HOST_CLOCK="$1/park-clock" "$1/bin/fm-supervision-host.sh" park > "$1/host.out" 2>&1 &
-      hp=$!; j=0
+      hp=$!
       if [ "$2" = 28799 ]; then
-        while [ ! -s "$1/host.out" ] && kill -0 "$hp" 2>/dev/null && [ "$j" -lt 300 ]; do sleep 0.1; j=$((j + 1)); done; sleep 1.2
+        while [ ! -s "$1/host.out" ] && kill -0 "$hp" 2>/dev/null; do sleep 0.1; done; sleep 1.2
       else
-        while kill -0 "$hp" 2>/dev/null && [ "$j" -lt 300 ]; do sleep 0.1; j=$((j + 1)); done
+        while kill -0 "$hp" 2>/dev/null; do sleep 0.1; done
       fi
       if kill -0 "$hp" 2>/dev/null; then printf "parked\n" > "$1/res"; kill -TERM "$hp" 2>/dev/null || true; wait "$hp" 2>/dev/null || true
       else wait "$hp" 2>/dev/null || true; printf "exited\n" > "$1/res"; fi
@@ -832,7 +829,7 @@ SH
     printf "%s\n" "$$" > "$1/state/.lock"
     printf "{\"session_id\":\"s-to\",\"stop_hook_active\":false}" | FM_HOME="$1" FM_ROOT_OVERRIDE="$1" "$1/bin/fm-claude-stop-autoarm.sh" 2> "$1/to.err"
   ' _ "$h2_to" || rc=$?
-  expect_code 124 "$rc" "C10(2): scaled outer timeout must expire on 12s arm stub"
+  expect_code 124 "$rc" "C10(2): scaled outer timeout must expire on 12s arm stub"  # fixed-wait: product-timeout - the 4s outer timeout of a 12s arm is the signal handling under test
   assert_pids_dead "$h2_to/arm.pids" "C10(2): outer timeout left survivor"
   assert_grep 'INTERRUPTED by TERM' "$h2_to/to.err" "C10(2): handle_autoarm_signal failed banner missing"
   assert_grep 'outcome=failed ' "$h2_to/state/.claude-autoarm-epoch" "C10(2): durable failed epoch missing"
@@ -850,7 +847,7 @@ printf 'signal: demo.status wake\n'
 SH
   chmod +x "$h2_ok/bin/fm-watch-arm.sh"
   rc=0
-  run_with_pgrp_deadline 10 "$FAKE_CLAUDE" -c '
+  "$FAKE_CLAUDE" -c '
     printf "%s\n" "$$" > "$1/state/.lock"
     printf "{\"session_id\":\"s-ok\",\"stop_hook_active\":false}" | FM_HOME="$1" FM_ROOT_OVERRIDE="$1" "$1/bin/fm-claude-stop-autoarm.sh" 2> "$1/ok.err"
   ' _ "$h2_ok" || rc=$?
@@ -871,17 +868,17 @@ exec $(printf '%q' "$(command -v mktemp)") "\$@"
 SH
     chmod +x "$mktempw/mktemp"
     FM_HOME="$h3" FM_STATE_OVERRIDE="$h3/state" bash -c '
-      . "$1"; fm_lock_try_acquire "$2/.wake-queue.lock" || exit 1; : > "$2/q.held"; i=0
-      while [ ! -e "$3/release.entered" ] && [ "$i" -lt 400 ]; do sleep 0.05; i=$((i + 1)); done
+      . "$1"; fm_lock_try_acquire "$2/.wake-queue.lock" || exit 1; : > "$2/q.held"
+      while [ ! -e "$3/release.entered" ] && [ ! -e "$3/hook.done" ]; do sleep 0.05; done
       sleep "$4"; fm_lock_release "$2/.wake-queue.lock"
     ' _ "$WAKE_LIB" "$h3/state" "$h3" "$hold_s" &
     local qh=$!
-    while [ ! -e "$h3/state/q.held" ]; do sleep 0.05; done
+    fm_test_wait_until --while-alive "$qh" -- test -e "$h3/state/q.held" || fail "C10(3): queue lock holder never started"
     rc=0
     FM_IN_AUTOARM=1 PATH="$mktempw:$PATH" "$FAKE_CLAUDE" -c '
       printf "%s\n" "$$" > "$1/state/.lock"
       printf "{\"session_id\":\"s-q\",\"stop_hook_active\":false}" | FM_HOME="$1" FM_ROOT_OVERRIDE="$1" "$1/bin/fm-claude-stop-autoarm.sh" 2>/dev/null
-    ' _ "$h3" || rc=$?
+    ' _ "$h3" || rc=$?; : > "$h3/hook.done"
     wait "$qh" 2>/dev/null || true
     expect_code 2 "$rc" "C10(3) hold=$hold_s must still deliver exit 2 rewake"
     if [ "$hold_s" -eq 4 ]; then

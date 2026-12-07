@@ -1166,7 +1166,7 @@ class IntakeTest(unittest.TestCase):
                 time.sleep(1.0)
                 if not hold:
                     # Nothing holds the unbind back in the control, so it has completed before the check answers.
-                    seen['unbind'].wait(timeout=60)
+                    seen['unbind'].wait()
             return answer
 
         def watched(method, **fields):
@@ -1188,7 +1188,7 @@ class IntakeTest(unittest.TestCase):
                 yield seen
             finally:
                 if seen['unbind']:
-                    seen['unbind'].communicate(timeout=60)
+                    seen['unbind'].communicate()
 
     def printing(self, seen):
         class Recorder(io.StringIO):
@@ -5706,6 +5706,7 @@ class Invariant1Boundary(InvariantScenario):
         dates = ['Thu, 01 Jan 1970 00:02:30 GMT', None, 'Thu, 01 Jan 1970 00:02:40 GMT', 'not a date']
         slack = plane.Slack('fixture-token-not-a-secret-5150')
         seen = []
+        # fixed-wait: pacing - not a wait: the fake urlopen's signature default, never slept on
         with patch('fm_slack.urllib.request.urlopen', lambda request, timeout=10: Reply(dates.pop(0))), \
                 patch('socket.socket', side_effect=OSError('no sockets in this test')):
             for _ in range(4):
@@ -6383,7 +6384,7 @@ sys.exit(code)
         with open(captured, 'w') as out:
             done = subprocess.run([sys.executable, '-c', self.DRIVER, 'check' if command.startswith('check') else command, '--replay', str(home.transcript)],
                                   stdout=out, stderr=subprocess.PIPE,
-                                  env=env, text=True, timeout=120)
+                                  env=env, text=True)
         calls = log.read_text().split() if log.exists() else []
         return done.returncode, captured.read_text(), calls
 
@@ -7586,7 +7587,7 @@ class TrickleServer:
                     conn.sendall(payload)
                     return
                 begun = time.monotonic()
-                for i in range(len(payload)):
+                for i in range(len(payload)):  # fixed-wait: pacing - the fake server trickles its reply one byte per step
                     if self.stop.is_set():
                         return
                     conn.sendall(payload[i:i + 1])
@@ -7675,7 +7676,7 @@ class Round6TotalBound(InvariantScenario):
         except Exception as error:                            # the class of the outcome is asserted below, so the old code fails here and does not error
             outcome = type(error).__name__
         elapsed = time.monotonic() - started
-        self.assertLessEqual(elapsed, 2.0 + self.TRANSPORT_MARGIN, 'the call ran %.1f s past a 2 s deadline' % elapsed)
+        self.assertLessEqual(elapsed, 2.0 + self.TRANSPORT_MARGIN, 'the call ran %.1f s past a 2 s deadline' % elapsed)  # fixed-wait: product-timeout - asserts the call is cut off at its own 2 s total deadline
         self.assertEqual(outcome, 'DeadlineSpent')
         self.assertEqual(server.requests, 1)
 
@@ -8065,7 +8066,7 @@ class PostServer(TrickleServer):
                     return
                 key = len(self.received)
                 self.sent_after[key] = []
-                for i in range(len(payload)):
+                for i in range(len(payload)):  # fixed-wait: pacing - the fake server trickles its reply one byte per step
                     if self.stop.is_set():
                         return
                     conn.sendall(payload[i:i + 1])
@@ -8359,7 +8360,7 @@ class Round7Findings(InvariantScenario):
         self.assertLessEqual(returned - deadline, 1.0)
         self.assertTrue(server.closed_at, 'the server never saw the connection end')
         self.assertLessEqual(server.closed_at[0] - deadline, 0.8, 'the connection ended %.2f s after the deadline' % (server.closed_at[0] - deadline))
-        self.assertEqual([t for t in server.sent_after.get(1, []) if t > deadline + 0.8], [], 'bytes were still taken after the deadline')
+        self.assertEqual([t for t in server.sent_after.get(1, []) if t > deadline + 0.8], [], 'bytes were still taken after the deadline')  # fixed-wait: product-timeout - asserts no byte is taken after the call's own deadline
         self.assertEqual(alive, [], 'the reader thread was still running when the call returned')
         self.assertIs(getattr(slack, 'last_cutoff', {}).get('ended'), True, getattr(slack, 'last_cutoff', None))
         self.assertEqual(server.received, [('chat.postMessage', 'r7-f9-id')])
@@ -8425,7 +8426,7 @@ class Round7Findings(InvariantScenario):
                     held_until = time.monotonic()
                 time.sleep(0.2)
                 stop.set()
-                prober.join(2)
+                prober.join()
         self.assertEqual(outcome, 'DeadlineSpent')
         cutoff = getattr(slack, "last_cutoff", None) or {}
         self.assertIs(cutoff.get('ended'), True, cutoff)
@@ -8480,7 +8481,7 @@ class Round7Findings(InvariantScenario):
             elapsed = time.monotonic() - started
             release.cancel()
             holder.close()
-            self.assertLessEqual(elapsed, plane.SECOND_BUDGET + 2.0, 'their check waited %.1f s for the lock' % elapsed)
+            self.assertLessEqual(elapsed, plane.SECOND_BUDGET + 2.0, 'their check waited %.1f s for the lock' % elapsed)  # fixed-wait: product-timeout - asserts their check gives up the held lock within its own budget
             self.assertEqual(first.rc, 0, (first.out, first.err))
             later = home.check_pass()                         # the next sweep: the owner's check, then theirs
             self.assertEqual(self.woken([first, later]), ['200.000200'])
@@ -8739,7 +8740,7 @@ class Round8Findings(InvariantScenario):
         server.start()
         release, real_lookup = threading.Event(), socket.getaddrinfo
         def delayed(*args, **kwargs):
-            release.wait(4)
+            release.wait(4)  # fixed-wait: pacing - the fixture's stalled name lookup, released after the call returns
             return real_lookup(*args, **kwargs)
         slack = plane.Slack('fixture-token-not-a-secret-r8-r7')
         slack.base = 'https://127.0.0.1:%d/' % listener.getsockname()[1]
@@ -8753,9 +8754,9 @@ class Round8Findings(InvariantScenario):
                 outcome = type(error).__name__
             returned = time.monotonic()
             release.set()
-            server.join(5)
+            server.join()
         for reader in [t for t in threading.enumerate() if t.name == 'fm-slack-bounded']:
-            reader.join(2)
+            reader.join()
         self.assertEqual(outcome, 'DeadlineSpent')
         self.assertFalse(received.get('bytes'), received)                       # no handshake byte, before or after the return
         self.assertEqual([t for t in threading.enumerate() if t.name == 'fm-slack-bounded' and t.is_alive()], [])
@@ -8792,7 +8793,7 @@ class Round8Findings(InvariantScenario):
             release.cancel()
             fcntl.flock(holder, fcntl.LOCK_UN)
             # Their whole run's own bound (since Main 3345 (1) the owner's wake no longer waits for their check, so OWNER_WAKE_WAIT_BOUND is not its bound).
-            self.assertLessEqual(elapsed, plane.SECOND_BUDGET + plane.CUTOFF_JOIN, elapsed)
+            self.assertLessEqual(elapsed, plane.SECOND_BUDGET + plane.CUTOFF_JOIN, elapsed)  # fixed-wait: product-timeout - asserts their run's own budget bound against a held fence
             self.assertEqual(first.rc, 0, (first.out, first.err))
             later = home.check_pass()
             self.assertEqual(self.woken([first, later]), ['200.000200'])
@@ -8913,7 +8914,7 @@ class BoundedBindingChildDeadlineTest(unittest.TestCase):
         outcome, elapsed, launched = self.bound_with(0.5, 1.0, 'exec sleep 40')
         self.assertIsInstance(outcome, plane.SecondBudgetSpent)
         self.assertFalse(outcome.sent)
-        self.assertLess(elapsed, 1.25, elapsed)
+        self.assertLess(elapsed, 1.25, elapsed)  # fixed-wait: product-timeout - asserts the binding child is ended at the deadline counted from before its launch
         self.assertEqual([p.returncode for p in launched], [-9])           # killed and reaped, not left running
 
 
@@ -9105,7 +9106,7 @@ class Round9Findings(InvariantScenario):
             def blocking(fd):
                 calls[0] += 1
                 if calls[0] == 1:                                               # the reviewer's case: only the first fsync, the early id record's, stalls
-                    stall.wait(40)
+                    stall.wait(40)  # fixed-wait: pacing - the fixture's stalled fsync, a leak cap beyond the product bound asserted below
                 return real_fsync(fd)
             self.addCleanup(stall.set)
             started = time.monotonic()
@@ -9113,7 +9114,7 @@ class Round9Findings(InvariantScenario):
                 result = home.cli('check', action='check-second')
             elapsed = time.monotonic() - started
             stall.set()
-            self.assertLessEqual(elapsed, plane.OWNER_WAKE_WAIT_BOUND, elapsed)
+            self.assertLessEqual(elapsed, plane.OWNER_WAKE_WAIT_BOUND, elapsed)  # fixed-wait: product-timeout - asserts the product's OWNER_WAKE_WAIT_BOUND against a stalled fsync
             self.assertEqual(result.rc, 0, (result.out, result.err))
 
     def test_r9_f8_a_held_binding_fence_at_their_final_print_never_keeps_their_check_past_its_bound_and_the_line_is_kept(self):
@@ -9139,7 +9140,7 @@ class Round9Findings(InvariantScenario):
             elapsed = time.monotonic() - started
             fcntl.flock(holder, fcntl.LOCK_UN)
             # Their whole run's own bound (since Main 3345 (1) the owner's wake no longer waits for their check, so OWNER_WAKE_WAIT_BOUND is not its bound).
-            self.assertLessEqual(elapsed, plane.SECOND_BUDGET + plane.CUTOFF_JOIN, elapsed)
+            self.assertLessEqual(elapsed, plane.SECOND_BUDGET + plane.CUTOFF_JOIN, elapsed)  # fixed-wait: product-timeout - asserts their run's own budget bound against a held fence
             later = home.check_pass()
             self.assertEqual(self.woken([first, later]), ['200.000200'])
 
@@ -9185,7 +9186,7 @@ class Round9Findings(InvariantScenario):
                     self.slow_binding_children(lambda: slow[0]), patch.object(plane, 'emit', printing):
                 first = home.cli('check', action='check-second')
             elapsed = time.monotonic() - started
-            self.assertLessEqual(elapsed, plane.SECOND_BUDGET + plane.CUTOFF_JOIN, elapsed)
+            self.assertLessEqual(elapsed, plane.SECOND_BUDGET + plane.CUTOFF_JOIN, elapsed)  # fixed-wait: product-timeout - asserts their run ends at its own deadline whatever the binding child takes
             later = home.check_pass()
             self.assertEqual(self.woken([first, later]), ['200.000200'])
             self.assertEqual([p for p in home.posts() if p[0] == INV_SECOND_DM], [(INV_SECOND_DM, '200.000200')])
@@ -9212,7 +9213,7 @@ class Round9Findings(InvariantScenario):
                     self.slow_binding_children(lambda: bool(posted)):
                 first = home.cli('check', action='check-second')
             elapsed = time.monotonic() - started
-            self.assertLessEqual(elapsed, plane.SECOND_BUDGET + plane.CUTOFF_JOIN, elapsed)
+            self.assertLessEqual(elapsed, plane.SECOND_BUDGET + plane.CUTOFF_JOIN, elapsed)  # fixed-wait: product-timeout - asserts their run ends at its own deadline whatever the binding child takes
             self.assertEqual(posted, ['200.000200'])                 # the second post's binding check was ended: nothing of it reached Slack
             later = [home.check_pass() for _ in range(2)]
             self.assertEqual(sorted(self.woken([first] + later)), ['200.000200', '200.000300'])
@@ -9223,7 +9224,7 @@ class Round9Findings(InvariantScenario):
     def test_r9_f9_blocked_name_lookups_never_pile_up_and_each_cut_off_is_recorded(self):
         release, real_lookup = threading.Event(), socket.getaddrinfo
         def delayed(*args, **kwargs):
-            release.wait(4)
+            release.wait(4)  # fixed-wait: pacing - the fixture's stalled name lookup, released at the end of the case
             return real_lookup(*args, **kwargs)
         self.addCleanup(release.set)
         cutoffs = []
@@ -9366,7 +9367,7 @@ class Round10Findings(InvariantScenario):
             if Path(path).name in failing:
                 raise OSError('synthetic single-file failure')
             if Path(path).name == name:
-                release.wait(60)
+                release.wait(60)  # fixed-wait: pacing - the fixture's single-file stall, a leak cap released by the case
             return real(path, *args, **kwargs)
         with patch.object(plane, 'open', opening, create=True):
             yield
@@ -9765,7 +9766,7 @@ class Round10Findings(InvariantScenario):
         real = getattr(plane, how)
         def stalling(path, *args, **kwargs):
             if Path(path).name == name:
-                release.wait(60)
+                release.wait(60)  # fixed-wait: pacing - the fixture's single-file stall, a leak cap beyond the product bound asserted
             return real(path, *args, **kwargs)
         with self.home() as home:
             home.trust_check()
@@ -9779,7 +9780,7 @@ class Round10Findings(InvariantScenario):
     def test_r10_f8_a_stalled_save_of_their_journal_never_keeps_the_owner_waiting_past_its_bound(self):
         elapsed, result = self.owner_check_with_a_stall(plane.SECOND_FILE, 'save')
         self.assertEqual(self.woken([result], INV_OWNER), ['200.000100'])
-        self.assertLess(elapsed, getattr(plane, 'SECOND_IO_WAIT', 1.0) + 10.0, elapsed)
+        self.assertLess(elapsed, getattr(plane, 'SECOND_IO_WAIT', 1.0) + 10.0, elapsed)  # fixed-wait: product-timeout - asserts the owner's check is not held past the product's I/O wait bound
 
     # ---- F9: the blocked resolver is really entered; every later call is checked; a fresh check process each time has its own bound ----
 
@@ -9809,7 +9810,7 @@ class Round10Findings(InvariantScenario):
     def test_r10_f9_while_one_lookup_is_stuck_each_of_ninety_later_calls_is_refused_and_recorded_and_the_refusal_is_exercised(self):
         port, accepted = self.counting_listener()
         for left_over in [t for t in threading.enumerate() if t.name == 'fm-slack-lookup']:
-            left_over.join(5)
+            left_over.join()
         stuck, real_lookup, started = threading.Event(), socket.getaddrinfo, []
         def blocking(*args, **kwargs):
             started.append(args[:2])
@@ -10113,7 +10114,7 @@ class ScottOrderedModelTest(InvariantScenario):
             child['FM_CHECK_SWEEP'] = home.sweep_token(action)                 # the watcher's token of this sweep (round 11)
         argv = ['check' if action else command, '--replay', str(home.transcript)]
         with open(captured, 'w') as out:
-            done = subprocess.run([sys.executable, '-c', self.DRIVER, *argv], stdout=out, stderr=subprocess.PIPE, env=child, text=True, timeout=120)
+            done = subprocess.run([sys.executable, '-c', self.DRIVER, *argv], stdout=out, stderr=subprocess.PIPE, env=child, text=True)
         result = (command, done.returncode, captured.read_text())
         self.outputs.append(result)
         return result[1], result[2]

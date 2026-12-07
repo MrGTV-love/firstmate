@@ -8,8 +8,9 @@
 #
 # This drives the real worker and lib against a synthetic ~17k claim directory
 # with the hourly marker due, stages one job during that sweep, and requires
-# the job to be claimed and finished well under that budget. Expired claims
-# must be removed and fresh ones kept.
+# the job to be served after far fewer per-path tool forks than there are claims
+# (a work count, not a wall-clock bound). Expired claims must be removed and
+# fresh ones kept.
 set -u
 
 # shellcheck source=tests/lib.sh
@@ -25,8 +26,8 @@ ACCOUNT_HOME="$TMP_ROOT/account"
 STATE_ROOT="$TMP_ROOT/remote-jobs"
 CLAIM_COUNT=17460
 EXPIRED_COUNT=8730
-# Well under fm-send's 30s remote budget; the pre-fix walk is ~80s here.
-SERVE_BOUND_SECONDS=15
+# The pre-fix walk forked uname+stat per claim (~35k forks before serving).
+FORK_BOUND=$((EXPIRED_COUNT / 2))
 WORKER_PID=
 command -v python3 >/dev/null || fail "test needs python3 to seed a large claim directory quickly"
 
@@ -92,39 +93,35 @@ assert_present "$STATE_ROOT/.seq-claims/$EXPIRED_COUNT" "expired boundary seed m
 FRESH_KEEP=$((EXPIRED_COUNT + 1))
 assert_present "$STATE_ROOT/.seq-claims/$FRESH_KEEP" "fresh boundary seed missing"
 
-HOME="$ACCOUNT_HOME" FM_ROOT_OVERRIDE="$REMOTE_ROOT" FM_REMOTE_JOB_STATE_ROOT="$STATE_ROOT" \
+# Count the worker's per-path tool forks through PATH shims.
+SHIM="$TMP_ROOT/shim"
+mkdir -p "$SHIM"
+for tool in uname stat rm rmdir; do
+  printf '#!/bin/sh\nprintf x >> "%s"\nexec "%s" "$@"\n' "$TMP_ROOT/forks" "$(command -v "$tool")" > "$SHIM/$tool"
+  chmod +x "$SHIM/$tool"
+done
+PATH="$SHIM:$PATH" HOME="$ACCOUNT_HOME" FM_ROOT_OVERRIDE="$REMOTE_ROOT" FM_REMOTE_JOB_STATE_ROOT="$STATE_ROOT" \
   FM_REMOTE_JOB_PLATFORM_OVERRIDE=Linux \
   "$REMOTE_ROOT/bin/fm-remote-job-worker.sh" --serve \
   > "$TMP_ROOT/worker.out" 2> "$TMP_ROOT/worker.err" &
 WORKER_PID=$!
 
-for _ in $(seq 1 200); do
-  [ -f "$STATE_ROOT/worker.ready" ] && break
-  sleep 0.05
-done
-assert_present "$STATE_ROOT/worker.ready" "the worker did not become ready"
+fm_test_wait_until --while-alive "$WORKER_PID" -- test -f "$STATE_ROOT/worker.ready" \
+  || fail "the worker did not become ready"
 
 TOUCHED="$TMP_ROOT/served"
-began=$SECONDS
 fm_remote_job_stage "$ACCOUNT_HOME" "$REMOTE_ROOT" "$REMOTE_HOME" \
   fm-touch-job.sh "$TOUCHED" < /dev/null > /dev/null \
   || fail "staging a job during the due claim sweep failed: $FM_REMOTE_JOB_ERROR"
 JOB_ID=$FM_REMOTE_JOB_ID
 
-# Bound the wait tightly so a fork-per-claim walk fails this test instead of
-# succeeding after the sweep finally finishes.
-deadline=$((SECONDS + SERVE_BOUND_SECONDS))
-state=
-while [ "$SECONDS" -lt "$deadline" ]; do
-  state=$(fm_remote_job_read_state "$STATE_ROOT/jobs/$JOB_ID" 2>/dev/null || true)
-  [ "$state" = 'done' ] && break
-  sleep 0.05
-done
-elapsed=$((SECONDS - began))
-[ "$state" = 'done' ] \
-  || fail "job $JOB_ID stayed '$state' for ${elapsed}s during a due claim sweep (bound ${SERVE_BOUND_SECONDS}s); serving was starved"
-[ "$elapsed" -le "$SERVE_BOUND_SECONDS" ] \
-  || fail "job $JOB_ID finished only after ${elapsed}s; serving was starved by the claim sweep"
+# A fork-per-claim walk fails on its fork count instead of on elapsed time.
+job_done() { [ "$(fm_remote_job_read_state "$STATE_ROOT/jobs/$JOB_ID" 2>/dev/null)" = 'done' ]; }
+fm_test_wait_until --while-alive "$WORKER_PID" -- job_done \
+  || fail "job $JOB_ID was never served during a due claim sweep"
+forks=$(wc -c < "$TMP_ROOT/forks" | tr -d ' ')
+[ "$forks" -lt "$FORK_BOUND" ] \
+  || fail "the worker forked $forks per-path tools before serving job $JOB_ID (bound $FORK_BOUND); serving was starved by a per-claim walk"
 fm_remote_job_wait "$ACCOUNT_HOME" "$JOB_ID" || fail "$FM_REMOTE_JOB_ERROR"
 [ "$FM_REMOTE_JOB_EXIT" -eq 0 ] \
   || fail "the job staged during the claim sweep exited $FM_REMOTE_JOB_EXIT"

@@ -222,28 +222,11 @@ run_pr_merge() {  # <home> <id> <url>
     FM_TEST_GH_AXI_LOG="$home/gh-axi.log" "$ROOT/bin/fm-pr-merge.sh" "$@"
 }
 
-# Wait for <path> to appear, or for <pid> to exit. The wait is on that event, never
-# on a poll count: how long cleanup takes to reach a barrier depends on host load.
-test_pid_exited() {  # <pid>
-  local stat
-  kill -0 "$1" 2>/dev/null || return 0
-  stat=$(ps -p "$1" -o stat= 2>/dev/null || true)
-  case "$stat" in ''|Z*) return 0 ;; esac
-  return 1
-}
-
+# Wait for <path> to appear, or for <pid> to exit (or turn zombie). The wait is on
+# that event, never on a poll count or a clock: how long cleanup takes to reach a
+# barrier depends on host load.
 wait_for_test_file() {  # <path> <pid>
-  # The 120 s ceiling only bounds a hang; it is the fake treehouse barrier's own 120 s hold.
-  local path=$1 pid=$2 deadline=$((SECONDS + 120))
-  while [ "$SECONDS" -lt "$deadline" ]; do
-    [ -e "$path" ] && return 0
-    if test_pid_exited "$pid"; then
-      [ -e "$path" ]
-      return
-    fi
-    sleep 0.01
-  done
-  return 1
+  fm_test_wait_until --while-alive "$2" --progress-file "$1" -- test -e "$1"
 }
 
 install_reused_task_barriers() {  # <home>
@@ -255,7 +238,7 @@ if [ "${FM_TEST_REUSE_TEARDOWN:-}" = 1 ] \
   : > "$FM_TEST_REUSE_TEARDOWN_ONCE"
   : > "$FM_TEST_REUSE_TEARDOWN_READY"
   while [ ! -e "$FM_TEST_REUSE_TEARDOWN_RELEASE" ] \
-      && [ "$SECONDS" -lt "${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ]; do
+      && [ "$SECONDS" -lt "${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ]; do  # fixed-wait: pacing - stub leak cap (tests/lib.sh); the release file ends it
     "$FM_TEST_REAL_SLEEP" 0.01
   done
 fi
@@ -268,7 +251,7 @@ if [ "${FM_TEST_REUSE_MERGE:-}" = 1 ] && [ "${1:-}" = 0.1 ] \
   : > "$FM_TEST_REUSE_MERGE_ONCE"
   : > "$FM_TEST_REUSE_MERGE_READY"
   while [ ! -e "$FM_TEST_REUSE_MERGE_RELEASE" ] \
-      && [ "$SECONDS" -lt "${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ]; do
+      && [ "$SECONDS" -lt "${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ]; do  # fixed-wait: pacing - stub leak cap (tests/lib.sh); the release file ends it
     "$FM_TEST_REAL_SLEEP" 0.01
   done
 fi
