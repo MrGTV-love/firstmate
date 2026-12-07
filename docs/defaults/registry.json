@@ -1,0 +1,77 @@
+{
+  "schema_version": 1,
+  "system": "firstmate",
+  "policy": "Agent-set defaults are void until the owner rules (data/captain.md, 2026-12-06). Every new or modified cap, timeout, limit, retry back-off, slot count, or opt-in gate in runtime code must carry owner ratification here or an approved expiring inline exception.",
+  "defaults": [
+    {
+      "id": "F8-duration-no-progress-stop",
+      "file": "bin/fm-duration.py",
+      "name": "NO_PROGRESS_LIMIT",
+      "value": "900",
+      "provenance": "owner-approved",
+      "owner_quote": "yes (defaults-inventory.md F8: keep the 15-minute no-progress stop)",
+      "owner_date": "2026-12-06",
+      "effect": "Stops a tracked command only after 15 minutes with zero output and zero process-tree CPU progress."
+    },
+    {
+      "id": "F11-auto-review-poll-interval",
+      "file": "bin/fm-pr-auto-review.py",
+      "name": "FM_PR_AUTO_REVIEW_INTERVAL",
+      "value": "120",
+      "provenance": "owner-approved",
+      "owner_quote": "yes (defaults-inventory.md F11: keep the 120 s cadence)",
+      "owner_date": "2026-12-06",
+      "effect": "Polling cadence in seconds for automatic PR review reconciliation."
+    },
+    {
+      "id": "F16-open-pr-obligation-limit",
+      "file": "bin/fm_open_loops.py",
+      "name": "open_pr",
+      "value": "1800",
+      "provenance": "owner-set",
+      "owner_quote": "assigned work never waits idle for more than 30 minutes",
+      "owner_date": "2026-10-16",
+      "effect": "Flags an open PR waiting idle past 30 minutes."
+    },
+    {
+      "id": "F17-test-key-slots",
+      "file": "bin/fm-duration.py",
+      "name": "FM_TEST_KEY_SLOTS",
+      "value": "2",
+      "provenance": "owner-approved",
+      "owner_quote": "yes (defaults-inventory.md F17: keep 2 concurrent slots per test key)",
+      "owner_date": "2026-12-06",
+      "effect": "Host-wide concurrent slot cap per individual test.<script> key."
+    },
+    {
+      "id": "F18-disk-floor-gib",
+      "file": "bin/fm-disk-floor-lib.sh",
+      "name": "FM_DISK_FLOOR_GIB",
+      "value": "20",
+      "provenance": "owner-approved",
+      "owner_quote": "yes (defaults-inventory.md F18: keep 20 GiB disk distress floor)",
+      "owner_date": "2026-12-06",
+      "effect": "Defers new spawns when free disk drops below 20 GiB."
+    },
+    {
+      "id": "C2-premise-redesign-fail-streak",
+      "file": "bin/fm-premise-redesign-check.py",
+      "name": "FAIL_STREAK_REDESIGN_THRESHOLD",
+      "value": "2",
+      "provenance": "owner-approved",
+      "owner_quote": "Make patch rounds on the same premise instead of redesign impossible with a check (2026-12-06)",
+      "owner_date": "2026-12-06",
+      "effect": "Requires a head-bound premise-redesign record after 2 consecutive review FAILs before dispatching round 3."
+    },
+    {
+      "id": "F1-cancel-watcher-hosted-max-timeout",
+      "file": ".github/workflows/ci.yml",
+      "name": "timeout-minutes",
+      "value": "360",
+      "provenance": "owner-approved",
+      "owner_quote": "Execute Waves 0 through 6 in data/scale-delivery-reset-20261207/playbook.md in order (PR #608 cancel-on-failure outer GitHub-hosted 360m backstop)",
+      "owner_date": "2026-12-07",
+      "effect": "Outer GitHub Actions hosted 360-minute job backstop on cancel-on-failure so the watcher outlives every behavior shard without an artificial internal deadline."
+    }
+  ]
+}
