@@ -314,7 +314,7 @@ test_inherited_moved_script_runs_serially_under_explicit_jobs() {
     'pr-forge fm-teardown-pool fm-teardown-pool-real-treehouse'; do
     read -r family host moved <<<"$entry"
     rc=0
-    (cd "$repo" && bin/fm-test-run.sh --family "$family" --jobs 2) >"$tmp/out" 2>"$tmp/err" || rc=$?
+    (cd "$repo" && FM_TEST_ALLOW_LOCAL_SWEEP=1 bin/fm-test-run.sh --family "$family" --jobs 2) >"$tmp/out" 2>"$tmp/err" || rc=$?
     [ "$rc" -eq 0 ] || fail "--family $family --jobs 2 refused or failed: $(cat "$tmp/err")"
     assert_grep "ok - $host ran" "$tmp/out" "--family $family --jobs 2 did not run $host"
     assert_grep "ok - $moved ran" "$tmp/out" "--family $family --jobs 2 did not run the inherited $moved"
@@ -348,7 +348,7 @@ PY
   git -C "$repo" -c user.name=test -c user.email=test@example.invalid commit -qm inherited-changed-fixture
   printf '\n' >>"$repo/bin/fm-teardown.sh"
   rc=0
-  (cd "$repo" && bin/fm-test-run.sh --changed --base HEAD --jobs 2) >"$tmp/out" 2>"$tmp/err" || rc=$?
+  (cd "$repo" && FM_TEST_ALLOW_LOCAL_SWEEP=1 bin/fm-test-run.sh --changed --base HEAD --jobs 2) >"$tmp/out" 2>"$tmp/err" || rc=$?
   [ "$rc" -eq 0 ] || fail "--changed --jobs 2 for bin/fm-teardown.sh refused or failed: $(cat "$tmp/err")"
   assert_grep "ok - fm-teardown-pool ran" "$tmp/out" "--changed --jobs 2 for bin/fm-teardown.sh did not run fm-teardown-pool"
   assert_grep "ok - fm-teardown-pool-real-treehouse ran" "$tmp/out" "--changed --jobs 2 for bin/fm-teardown.sh did not run inherited real-treehouse"

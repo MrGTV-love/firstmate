@@ -618,7 +618,7 @@ PY
 
 python3 "$ROOT/tests/fm-cpu-pass-admission.py" "$ROOT" "$TMP_ROOT" "$REAL_PYTHON" \
   || fail "pipeline admission and child-descriptor regression failed"
-pass "pipeline admission follows measured reservations, the fallback count, the pause-only backstop, priority, start registration, timing and descriptor ownership"
+pass "pipeline admission follows measured reservations, admits an unmeasured host with no count limit, and keeps the pause-only backstop, priority, start registration, timing and descriptor ownership"
 
 # Attempt attribution and the launch gate read macOS kernel process facts (bin/fm-cpu-pass.py kernel_snapshot).
 # Elsewhere the gate refuses every admitted ci launch with exit 75; the gate driver then proves only that refusal.
@@ -633,7 +633,7 @@ fi
 python3 "$ROOT/tests/fm-cpu-pass-gate.py" "$ROOT" "$TMP_ROOT" "$REAL_PYTHON" \
   || fail "launch-gate regression failed"
 if [ "$(uname -s)" = Darwin ]; then
-  pass "the launch gate maps its run, scopes by step, holds inside its bound, records its holds and refusals, and passes its agent's streams, signals and exit through"
+  pass "the launch gate maps its run, scopes by step, holds for capacity without a bound, records its holds and refusals, and passes its agent's streams, signals and exit through"
 else
   pass "the launch gate without kernel process facts refuses an admitted ci launch with exit 75 and never starts its agent"
   pass "SKIP: every other launch-gate case needs macOS kernel process facts; this host is $(uname -s)"

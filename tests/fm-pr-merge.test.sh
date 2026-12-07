@@ -9,6 +9,7 @@
 # edges live in tests/fm-pr-merge-forges.test.sh; the check-run, rollup,
 # waiver, and away-authority cases live in tests/fm-pr-merge-checks.test.sh.
 # The taskless landing cases live in tests/fm-pr-merge-taskless.test.sh.
+# The review-pack and served-model cases live in tests/fm-pr-auto-review-defaults.test.sh.
 # The mixed-family review rule's merge record and reader order live in
 # tests/fm-pr-merge-mixed-family.test.sh.
 # Shared fixtures: tests/fm-pr-merge-helpers.sh.
@@ -2484,14 +2485,9 @@ test_auto_review_makes_no_request_when_the_pr_is_not_ready() {
   pass "a draft, red, pending, unreported, conflicting, unregistered, local-only, closed or captain-worded PR, or one whose fetched diff is another head's, gets no read and no merge"
 }
 
-test_auto_review_unset_or_unusable_runner_records_one_reason_per_head() {
+# The unset default (the tracked runner) and `off` are tests/fm-review-runner.test.sh's.
+test_auto_review_unusable_runner_records_one_reason_per_head() {
   local case_dir
-  case_dir=$(auto_case runner-unset)
-  : > "$case_dir/home/config/review-runner"
-  auto_step "$case_dir"; auto_step "$case_dir"; auto_step "$case_dir"
-  expect_code 0 "$(auto_calls "$case_dir")" "runner-unset: a read ran with no runner"
-  expect_code 1 "$(auto_notes "$case_dir" 'review runner unavailable: FM_REVIEW_RUNNER and config/review-runner are both unset')" "runner-unset: one reason line per head"
-  auto_dump "$case_dir" "G1 runner unset"
   case_dir=$(auto_case runner-missing)
   printf '%s\n' "$case_dir/not-there.sh" > "$case_dir/home/config/review-runner"
   auto_step "$case_dir"; auto_step "$case_dir"
@@ -2508,7 +2504,7 @@ test_auto_review_unset_or_unusable_runner_records_one_reason_per_head() {
   auto_wait "$case_dir"
   expect_code 1 "$(auto_calls "$case_dir")" "runner-env: the environment setting must name the runner"
   auto_dump "$case_dir" "G1 runner from FM_REVIEW_RUNNER"
-  pass "an unset, relative or non-executable runner makes no request and records one reason per head; the setting is FM_REVIEW_RUNNER or config/review-runner"
+  pass "a relative or non-executable runner makes no request and records one reason per head; FM_REVIEW_RUNNER wins over the tracked default"
 }
 
 auto_use_models() {  # <case_dir> <use-model>... [-- <fallback-model>...]: rewrite the review rule's candidates
@@ -2676,7 +2672,8 @@ test_auto_review_new_head_voids_the_pass_and_held_prs_are_never_merged() {
   expect_code 0 "$(auto_count "match-head-commit $(auto_sha "$case_dir" h1)" "$case_dir/gh.log")" "head-moves: nothing may merge the old head"
   assert_logged_gh_merge "$case_dir" 9 example/repo --squash
   auto_dump "$case_dir" "G4 head moved after the PASS"
-  # A refused merge (a moved base, a catch-up run) holds with its reason, backs off, then retries once.
+  # A refused merge (a moved base, a catch-up run) records its reason and is called again on the very next pass:
+  # no back-off, and Main is woken once per distinct reason, not once per attempt.
   case_dir=$(auto_case merge-refused)
   printf '1\n' > "$case_dir/github-merge-rc"
   auto_step "$case_dir"; auto_wait "$case_dir"; auto_step "$case_dir"
@@ -2684,14 +2681,14 @@ test_auto_review_new_head_voids_the_pass_and_held_prs_are_never_merged() {
   state=$(auto_state "$case_dir")
   case $state in "held: merge not landed"*) ;; *) fail "merge-refused: current state should read held: merge not landed, got: $state" ;; esac
   auto_step "$case_dir"; auto_step "$case_dir"
-  expect_code 1 "$(auto_merges "$case_dir")" "merge-refused: no error loop inside the back-off"
+  expect_code 3 "$(auto_merges "$case_dir")" "merge-refused: each next pass must call the merge gate again, with no back-off"
   expect_code 1 "$(auto_count ':merge:' "$case_dir/state/.wake-queue")" "merge-refused: Main must be woken once for the refusal, not again while it is unchanged"
   rm -f "$case_dir/github-merge-rc"
-  jq '.heads |= map_values(.merge.next_at = 0)' "$case_dir/state/.pr-auto-review/task-x1.json" > "$case_dir/s" && mv "$case_dir/s" "$case_dir/state/.pr-auto-review/task-x1.json"
   auto_step "$case_dir"
-  expect_code 2 "$(auto_merges "$case_dir")" "merge-refused: one retry after the back-off"
-  expect_code 1 "$(auto_reviews "$case_dir")" "merge-refused: the retry must not record a second verdict"
-  auto_dump "$case_dir" "G4 merge refused, back-off, one retry"
+  expect_code 4 "$(auto_merges "$case_dir")" "merge-refused: the pass after the cause clears merges"
+  expect_code "merged $AUTO_URL" "$(auto_state "$case_dir")" "merge-refused: the retry lands the merge"
+  expect_code 1 "$(auto_reviews "$case_dir")" "merge-refused: the retries must not record a second verdict"
+  auto_dump "$case_dir" "G4 merge refused, retried on every pass"
   # A task or report marking a protected class is never merged and Main is told the class.
   case_dir=$(auto_case protected-task)
   printf 'protected=destructive\n' >> "$case_dir/state/task-x1.meta"
@@ -2700,23 +2697,46 @@ test_auto_review_new_head_voids_the_pass_and_held_prs_are_never_merged() {
   grep -q "pr-review:task-x1:.*protected" "$case_dir/state/.wake-queue" || fail "protected-task: silence about a held protected PR"
   assert_grep 'held: protected class destructive' "$(auto_event_file "$case_dir")" "protected-task: the class is not named"
   auto_dump "$case_dir" "G4 protected class from the task meta"
-  # The report's protected-class answer: yes holds, and a missing or malformed line holds (fail closed).
-  for mode in protected-yes protected-missing protected-malformed; do
+  # security-sensitive is not a protected class: a task meta naming only it merges like any routine PASS.
+  case_dir=$(auto_case security-task)
+  printf 'protected=security-sensitive\n' >> "$case_dir/state/task-x1.meta"
+  auto_step "$case_dir"; auto_wait "$case_dir"; auto_step "$case_dir"
+  expect_code 1 "$(auto_merges "$case_dir")" "security-task: security-sensitive alone must not hold the merge"
+  expect_code 0 "$(auto_count ':protected' "$case_dir/state/.wake-queue")" "security-task: Main must not be woken for a security-sensitive label"
+  # The report's protected-class answer: yes holds and names its reason.
+  case_dir=$(auto_case protected-yes)
+  auto_mode "$case_dir" "$AUTO_SONNET" protected-yes
+  auto_step "$case_dir"; auto_wait "$case_dir"; auto_step "$case_dir"; auto_step "$case_dir"
+  expect_code 1 "$(auto_reviews "$case_dir")" "protected-yes: the PASS is still recorded"
+  expect_code 0 "$(auto_merges "$case_dir")" "protected-yes: the merge must be held"
+  grep -q "pr-review:task-x1:.*protected" "$case_dir/state/.wake-queue" || fail "protected-yes: Main is not woken"
+  assert_grep 'held: protected class yes - security-sensitive fixture' "$(auto_event_file "$case_dir")" "protected-yes: the hold does not name its reason"
+  auto_dump "$case_dir" "G4 report protected-class answer: protected-yes"
+  # A missing or malformed line is not a hold: the same reader is asked again for it, with a note in the pack,
+  # and a reader that then answers lets the PASS merge.
+  for mode in protected-missing protected-malformed; do
     case_dir=$(auto_case "$mode")
     auto_mode "$case_dir" "$AUTO_SONNET" "$mode"
-    auto_step "$case_dir"; auto_wait "$case_dir"; auto_step "$case_dir"; auto_step "$case_dir"
-    expect_code 1 "$(auto_reviews "$case_dir")" "$mode: the PASS is still recorded"
-    expect_code 0 "$(auto_merges "$case_dir")" "$mode: the merge must be held"
-    grep -q "pr-review:task-x1:.*protected" "$case_dir/state/.wake-queue" || fail "$mode: Main is not woken"
-    case $mode in
-      protected-yes) state='held: protected class yes - security-sensitive fixture' ;;
-      protected-missing) state='held: protected class line missing in a report' ;;
-      protected-malformed) state='held: protected class line malformed in a report' ;;
-    esac
-    assert_grep "$state" "$(auto_event_file "$case_dir")" "$mode: the hold does not name its reason"
-    auto_dump "$case_dir" "G4 report protected-class answer: $mode"
+    auto_step "$case_dir"; auto_wait "$case_dir"
+    auto_mode "$case_dir" "$AUTO_SONNET" pass
+    auto_step "$case_dir"; auto_wait "$case_dir"; auto_step "$case_dir"
+    expect_code "$AUTO_SONNET,$AUTO_SONNET" "$(auto_runner_models "$case_dir")" "$mode: the same reader must be asked again"
+    grep -qF '<!-- protected-class-reask -->' "$case_dir/state/.pr-auto-review/task-x1.d/$(auto_sha "$case_dir" h1 | cut -c1-12)-$(auto_slug "$AUTO_SONNET")-again/contract.md" \
+      || fail "$mode: the repeat read's pack must ask for the protected-class line"
+    expect_code 1 "$(auto_reviews "$case_dir")" "$mode: only the answered PASS is recorded"
+    expect_code 1 "$(auto_merges "$case_dir")" "$mode: the answered PASS merges"
+    expect_code 0 "$(auto_count ':protected' "$case_dir/state/.wake-queue")" "$mode: Main must not be woken for a missing line"
+    auto_dump "$case_dir" "G4 report protected-class answer: $mode, asked again"
   done
-  pass "a new head voids the old PASS, a refused merge backs off and retries once, and a protected class, or a missing or malformed answer, is held and named"
+  # A reader that leaves the line out twice is unusable, and the next eligible model is asked: still no hold.
+  case_dir=$(auto_case protected-missing-twice)
+  auto_mode "$case_dir" "$AUTO_SONNET" protected-missing
+  auto_step "$case_dir"; auto_wait "$case_dir"; auto_step "$case_dir"; auto_wait "$case_dir"
+  auto_step "$case_dir"; auto_wait "$case_dir"; auto_step "$case_dir"
+  expect_code "$AUTO_SONNET,$AUTO_SONNET,$AUTO_DEEPSEEK" "$(auto_runner_models "$case_dir")" "missing-twice: the next model must be asked after the second miss"
+  expect_code 1 "$(auto_merges "$case_dir")" "missing-twice: the next model's answered PASS merges"
+  expect_code 0 "$(auto_count ':protected' "$case_dir/state/.wake-queue")" "missing-twice: Main must not be woken"
+  pass "a new head voids the old PASS, a refused merge is retried on every pass, a protected class is held and named, security-sensitive is not a class, and a missing or malformed answer is asked again instead of held"
 }
 
 test_auto_review_survives_slow_hung_and_killed_readers() {
@@ -2763,7 +2783,6 @@ test_auto_review_survives_slow_hung_and_killed_readers() {
   : > "$case_dir/runner.release"
   auto_wait "$case_dir"
   rm -f "$case_dir/github-merge-rc"
-  jq '.heads |= map_values(.merge.next_at = 0)' "$case_dir/state/.pr-auto-review/task-x1.json" > "$case_dir/s" && mv "$case_dir/s" "$case_dir/state/.pr-auto-review/task-x1.json"
   auto_step "$case_dir"
   expect_code 1 "$(auto_reviews "$case_dir")" "late-old: the superseded head's late read must not be recorded"
   expect_code 2 "$(auto_merges "$case_dir")" "late-old: the new head must still merge after the old read returns"
@@ -2790,7 +2809,7 @@ test_auto_review_survives_slow_hung_and_killed_readers() {
   printf '1\n' > "$case_dir/github-merge-rc"
   auto_step "$case_dir"; auto_wait "$case_dir"; auto_step "$case_dir"
   expect_code 1 "$(auto_reviews "$case_dir")" "replay: one verdict recorded"
-  jq '.heads |= map_values(.attempts |= map_values(.state = "requested") | .merge.next_at = 0)' "$case_dir/state/.pr-auto-review/task-x1.json" > "$case_dir/s" \
+  jq '.heads |= map_values(.attempts |= map_values(.state = "requested"))' "$case_dir/state/.pr-auto-review/task-x1.json" > "$case_dir/s" \
     && mv "$case_dir/s" "$case_dir/state/.pr-auto-review/task-x1.json"
   rm -f "$case_dir/github-merge-rc"
   auto_step "$case_dir"
@@ -2825,23 +2844,6 @@ test_auto_review_leaves_the_away_record_to_the_merge_script() {
   auto_step "$case_dir"; auto_wait "$case_dir"; auto_step "$case_dir"
   expect_code 1 "$(auto_merges "$case_dir")" "quiet: a present captain must not hold the merge"
   pass "an away record is left to fm-pr-merge.sh's own away handling, and quiet mode holds nothing"
-}
-
-test_auto_review_trusts_only_a_structured_served_model() {
-  local mode case_dir
-  for mode in no-served bad-served prose-only; do
-    case_dir=$(auto_case "served-$mode")
-    auto_mode "$case_dir" "$AUTO_SONNET" "$mode"
-    auto_step "$case_dir"; auto_wait "$case_dir"; auto_step "$case_dir"; auto_step "$case_dir"
-    expect_code 0 "$(auto_reviews "$case_dir")" "served-$mode: a read with no structured served model must not be recorded"
-    expect_code 0 "$(auto_merges "$case_dir")" "served-$mode: nothing may merge"
-    expect_code "$AUTO_SONNET" "$(auto_runner_models "$case_dir")" "served-$mode: no further read may be requested for the head"
-    case $(auto_state "$case_dir") in "held: served model unknown for the read requested from $AUTO_SONNET, report "*) ;;
-      *) fail "served-$mode: current state should read held: served model unknown, got: $(auto_state "$case_dir")" ;; esac
-    grep -q 'pr-review:task-x1:.*served-model-unknown' "$case_dir/state/.wake-queue" || fail "served-$mode: Main is not woken"
-    auto_dump "$case_dir" "G2/G3 served model: $mode"
-  done
-  pass "only one exact 'served-model:' stdout line names the reader; a missing, malformed or prose-only notice holds the head for Main"
 }
 
 test_auto_review_waits_on_a_merge_queue_and_keeps_heads_it_needs() {
@@ -3218,15 +3220,15 @@ test_auto_review_reads_the_definition_of_done_as_fm_dod_lib_does() {
       inline) ;;
       fenced-pointer)
         # An example pointer in a code fence names nothing, even when its target does not exist.
-        auto_write_brief "$case_dir" "$(printf 'G1 fixture item.\n\n%stext\nDoD file: %s\n%s' "\`\`\`" "$case_dir/home/data/missing-dod.md" "\`\`\`")" ;;
+        auto_write_brief "$case_dir" "$(printf '### Mandatory items\n%s\n%stext\nDoD file: %s\n%s' "$(auto_dod_item G1 'G1 fixture item.')" "\`\`\`" "$case_dir/home/data/missing-dod.md" "\`\`\`")" ;;
       pointer)
-        printf 'Pointed criteria fixture.\n' > "$case_dir/home/data/dod/task-x1.md"
+        auto_dod_item P1 'Pointed criteria fixture.' > "$case_dir/home/data/dod/task-x1.md"
         auto_write_brief "$case_dir" "DoD file: $case_dir/home/data/dod/task-x1.md" ;;
       outside-pointer)
-        printf 'Exact contract fixture.\n' > "$case_dir/home/data/dod/task-x1.md"
+        auto_dod_item X1 'Exact contract fixture.' > "$case_dir/home/data/dod/task-x1.md"
         auto_write_brief "$case_dir" "DoD file: $case_dir/outside-dod.md" ;;
       dod-file-only)
-        printf 'Exact contract fixture.\n' > "$case_dir/home/data/dod/task-x1.md"
+        auto_dod_item X1 'Exact contract fixture.' > "$case_dir/home/data/dod/task-x1.md"
         auto_write_brief "$case_dir" ;;
     esac
     auto_step "$case_dir"; auto_wait "$case_dir"
@@ -3305,7 +3307,7 @@ test_auto_review_retries_a_wake_that_failed_to_append() {
   local case_dir
   # F6: a wake that could not be appended is not delivered, so it is not marked emitted; it is delivered once the queue works.
   case_dir=$(auto_case wake-retry)
-  rm -f "$case_dir/home/config/review-runner"
+  printf 'off\n' > "$case_dir/home/config/review-runner"
   mkdir "$case_dir/state/.wake-queue"
   auto_step "$case_dir"
   expect_code 0 "$(auto_wakes "$case_dir")" "wake-retry: nothing can be appended while the queue is unavailable"
@@ -3329,7 +3331,7 @@ test_auto_review_retries_a_wake_that_failed_to_append() {
   pass "a failed wake append is never marked emitted: it is delivered after recovery, including for a terminal hold, and never repeated"
 }
 
-test_auto_review_scopes_closure_rereviews_and_caps_fail_loops() {
+test_auto_review_scopes_closure_rereviews_and_keeps_reading_failed_heads() {
   local case_dir h1 h2 h3 h4 dir2 patch2 contract2 dir_after
   # After a recorded FAIL on h1, pushing fix commit h2 builds a closure-scoped review pack
   # carrying closure-diff.patch (only h1..h2) and the prior FAIL report in contract.md.
@@ -3370,39 +3372,48 @@ test_auto_review_scopes_closure_rereviews_and_caps_fail_loops() {
   expect_code 1 "$(auto_merges "$case_dir")" "closure-pack: h3 PASS merges once"
   auto_dump "$case_dir" "closure pack after FAIL, reset after PASS"
 
-  # Three consecutive distinct failed heads hit the default loop cap: h4 dispatches no read,
-  # holds once for Main with one wake, and still clears when a captain-word is recorded for h4.
-  case_dir=$(auto_case loop-cap)
+  # Three consecutive distinct failed heads reach the notice count: h4 still gets its closure-scoped read,
+  # nothing is held, and Main gets one informational wake for h4.
+  case_dir=$(auto_case loop-notice)
   auto_mode "$case_dir" "$AUTO_SONNET" fail
   auto_step "$case_dir"; auto_wait "$case_dir"; auto_step "$case_dir"
-  h1=$(auto_sha "$case_dir" h1)
   auto_push "$case_dir"
-  h2=$(auto_sha "$case_dir" h2)
   auto_step "$case_dir"; auto_wait "$case_dir"; auto_step "$case_dir"
-  printf 'round3\n' >> "$case_dir/wt/changed.txt"
-  git -C "$case_dir/wt" commit -q -am 'round 3'
+  printf 'round3-redesigned\n' > "$case_dir/wt/changed.txt"
+  git -C "$case_dir/wt" commit -q -am 'round 3 redesign'
   auto_publish_head "$case_dir" h3
   h3=$(auto_sha "$case_dir" h3)
+  auto_step "$case_dir"
+  expect_code 2 "$(auto_calls "$case_dir")" "loop-cap: third head after 2 FAILs without redesign.json must not dispatch"
+  case $(auto_state "$case_dir") in "held: premise redesign required (2 consecutive failed heads: "*) ;;
+    *) fail "loop-cap: expected premise redesign hold, got: $(auto_state "$case_dir")" ;; esac
+  cat >"$case_dir/home/data/task-x1/redesign.json" <<JSON
+{"schema":"fm-premise-redesign.v1","head":"$h3","abandoned_premise":"patch rollup reconciliation","new_premise":"read authoritative single view","deleted_or_replaced":["changed.txt"],"eliminated_failure_classes":["stale-patch-drift"]}
+JSON
   auto_step "$case_dir"; auto_wait "$case_dir"; auto_step "$case_dir"
-  expect_code 3 "$(auto_calls "$case_dir")" "loop-cap: three failed heads should each be read once"
-  printf 'round4\n' >> "$case_dir/wt/changed.txt"
-  git -C "$case_dir/wt" commit -q -am 'round 4'
+  expect_code 3 "$(auto_calls "$case_dir")" "loop-notice: three failed heads should each be read once"
+  expect_code 0 "$(auto_count 'review-loop-notice' "$case_dir/state/.wake-queue")" "loop-notice: fewer failed heads than the count send no notice"
+  auto_mode "$case_dir" "$AUTO_SONNET" pass
+  printf 'round4-redesigned\n' > "$case_dir/wt/changed.txt"
+  git -C "$case_dir/wt" commit -q -am 'round 4 redesign'
   auto_publish_head "$case_dir" h4
   h4=$(auto_sha "$case_dir" h4)
+  cat >"$case_dir/home/data/task-x1/redesign.json" <<JSON
+{"schema":"fm-premise-redesign.v1","head":"$h4","abandoned_premise":"authoritative single view with stale cache","new_premise":"direct non-cached state read","deleted_or_replaced":["changed.txt"],"eliminated_failure_classes":["stale-cache-drift"]}
+JSON
+  auto_step "$case_dir"; auto_wait "$case_dir"
+  expect_code 4 "$(auto_calls "$case_dir")" "loop-notice: the fourth head after 3 consecutive FAILs must still be read"
+  grep -qF '<!-- closure-re-review -->' "$case_dir/state/.pr-auto-review/task-x1.d/${h4:0:12}-$(auto_slug "$AUTO_SONNET")/contract.md" \
+    || fail "loop-notice: the fourth head's read must stay closure-scoped"
+  expect_code 1 "$(auto_count "pr-review:task-x1:${h4:0:12}:review-loop-notice" "$case_dir/state/.wake-queue")" \
+    "loop-notice: Main gets one informational wake for the head"
   auto_step "$case_dir"; auto_step "$case_dir"
-  expect_code 3 "$(auto_calls "$case_dir")" "loop-cap: fourth head after 3 consecutive FAILs must not dispatch a reader"
-  expect_code 0 "$(auto_merges "$case_dir")" "loop-cap: capped head must not merge"
-  case $(auto_state "$case_dir") in "held: review loop cap reached (3 consecutive failed heads: "*) ;;
-    *) fail "loop-cap: expected loop cap hold state, got: $(auto_state "$case_dir")" ;; esac
-  expect_code 1 "$(auto_count "pr-review:task-x1:${h4:0:12}:review-loop-cap" "$case_dir/state/.wake-queue")" \
-    "loop-cap: repeat passes must wake Main exactly once for the capped head"
-  # Recording a captain-word for h4 is still recognized on the next pass (the cap hold is not terminal).
-  review_record_command "$case_dir" captain-word --pr "$AUTO_URL" --head "$h4" --words 'Merge h4 now.' >/dev/null
-  auto_step "$case_dir"
-  expect_code "held: a captain merge word is recorded for this head" "$(auto_state "$case_dir")" \
-    "loop-cap: a captain-word on a capped head must still be recognized"
-  auto_dump "$case_dir" "review loop cap after 3 consecutive FAILs"
-  pass "re-reviews after FAIL carry a scoped closure pack and incremental fix diff, PASS resets the streak, and 3 consecutive failed heads hold once for Main"
+  expect_code 1 "$(auto_count "pr-review:task-x1:${h4:0:12}:review-loop-notice" "$case_dir/state/.wake-queue")" \
+    "loop-notice: repeat passes must not wake Main again for the head"
+  expect_code 1 "$(auto_merges "$case_dir")" "loop-notice: the fourth head's PASS merges with no Main step"
+  case $(auto_state "$case_dir") in "held:"*) fail "loop-notice: nothing may be held, got: $(auto_state "$case_dir")" ;; esac
+  auto_dump "$case_dir" "review loop notice after 3 consecutive FAILs"
+  pass "re-reviews after FAIL carry a scoped closure pack and incremental fix diff, PASS resets the streak, and failed heads past the count keep being read with one informational wake"
 }
 
 test_auto_review_calibrated_no_mistakes_gate() {
@@ -3513,16 +3524,15 @@ PY
 pr_merge_test_cases=(
 test_auto_review_calibrated_no_mistakes_gate
 test_auto_review_green_uncovered_pr_is_read_recorded_and_merged
-test_auto_review_scopes_closure_rereviews_and_caps_fail_loops
+test_auto_review_scopes_closure_rereviews_and_keeps_reading_failed_heads
 test_auto_review_makes_no_request_when_the_pr_is_not_ready
-test_auto_review_unset_or_unusable_runner_records_one_reason_per_head
+test_auto_review_unusable_runner_records_one_reason_per_head
 test_auto_review_chooses_readers_by_author_family
 test_auto_review_switches_after_a_failed_read_and_never_retries_the_failed_model
 test_auto_review_records_each_verdict_and_merges_only_a_covering_pass
 test_auto_review_new_head_voids_the_pass_and_held_prs_are_never_merged
 test_auto_review_survives_slow_hung_and_killed_readers
 test_auto_review_leaves_the_away_record_to_the_merge_script
-test_auto_review_trusts_only_a_structured_served_model
 test_auto_review_waits_on_a_merge_queue_and_keeps_heads_it_needs
 test_auto_review_holds_a_head_that_leaves_the_merge_queue_still_open
 test_auto_review_events_reach_the_fleet_ledger

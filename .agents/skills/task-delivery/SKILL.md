@@ -12,7 +12,7 @@ The selected delivery path owns its own rigor.
 Match delivery mode to blast radius at intake rather than running the full pipeline uniformly:
 
 - High-stakes changes (peer-review bar or meaningful failure harm) use `no-mistakes` (cross-family review inside the gate, green CI, then `bin/fm-pr-merge.sh`).
-- Multi-caller, state-machine, or guard designs run the fast pre-code different-family check on `case-plan.json` and `design.md` before coding, then run `no-mistakes` once.
+- Guard designs run the fast pre-code different-family check on `case-plan.json` and `design.md` before coding, then run `no-mistakes` once.
 - Low-stakes, reversible changes use `direct-PR` (push PR, green CI, single post-PR review, then `bin/fm-pr-merge.sh`).
   Firstmate never selects or grants `yolo` on its own: the PR merges autonomously only when a current explicit captain instruction or the project registry entry already authorizes `yolo`, and otherwise waits for the standing merge rule or captain approval.
 

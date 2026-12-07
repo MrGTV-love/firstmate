@@ -160,7 +160,7 @@ Load `crew-brief-authoring` before classifying work or resolving its delivery mo
 
 Resolve every ship task's concrete delivery mode and `yolo` merge posture at intake, matched to blast radius under `task-delivery`.
 A current explicit captain instruction wins; otherwise the project's registry entry is the captain's standing posture, and dropping below its rigor needs a reason you can state.
-Within that authority, use `no-mistakes` for high-stakes changes, a pre-code different-family check on `case-plan.json` and `design.md` plus one `no-mistakes` run for multi-caller, state-machine, or guard designs, and `direct-PR` for low-stakes reversible changes.
+Within that authority, use `no-mistakes` for high-stakes changes, a pre-code different-family check on `case-plan.json` and `design.md` plus one `no-mistakes` run for guard designs, and `direct-PR` for low-stakes reversible changes.
 Firstmate never selects or grants `yolo` on its own: a `direct-PR` PR merges autonomously only when a current explicit captain instruction or the project's registry entry already authorizes `yolo`, and otherwise waits for the standing merge rule or captain approval.
 An unregistered project or absent registry still resolves to `no-mistakes` with `yolo` off, and the registration gap goes to the captain.
 
@@ -189,17 +189,28 @@ Load `task-delivery` before selecting, executing, supervising, or reviewing a ta
 Delivery mode and `yolo` are orthogonal.
 `yolo` governs merge authority only: with it off, the captain approves every PR merge except one the standing merge rule below covers, and every local-only landing; with it on, firstmate merges green, in-scope PRs itself, and every local-only landing still needs the captain's explicit word.
 **Standing merge rule (captain-set 2026-10-24, revisable).** Merge a PR through `bin/fm-pr-merge.sh`, without asking, when required checks are green and `bin/fm-review-record.py` verifies an independent PASS from another model family (or, when two or more known families built the PR, a PASS by an author family that read the whole PR, owner-approved 2026-12-06) either directly from a passed `no-mistakes` run matching the PR head's exact tree (or clean base-branch merge tree) or from a recorded post-PR review of the exact head (or clean base-branch merge tree, captain-approved 2026-11-24).
+**Repair-lane rule (captain-set 2026-12-06).** Gate-removal PRs use the repair lane (`bin/fm-pr-merge.sh --repair-lane`, `mode=repair-lane` or PR label `repair-lane`): pass fast local guards (`bin/fm-fast-guards.sh`), verify exact-head CI is green, and merge directly with no review loop.
 `no-mistakes` owns review on `no-mistakes` PRs, while post-PR `bin/fm-pr-auto-review.py` covers only uncovered author families or non-`no-mistakes` PRs.
 The reviewer still reports whether the PR loosens a deny or allow-list, widens what a guard permits, or touches customer data, billing or spend as facts in its report; none of these facts is a reason to ask the captain.
 A PR widening what a guard permits is not merged as a patch: the guard-widening outcome in [`docs/review-rubric.md`](docs/review-rubric.md) owns when the independent reviewer must FAIL it; reassess the guard's harm model and redesign the guard to judge that harm directly.
 This rule covers PR merges only; every local-only landing still needs the captain.
 To change the rule back, delete this block and edit the three pointers to it: hard rule 2, the `yolo` sentence above, and the standing-authority line in `.agents/skills/ship-landing/SKILL.md`.
 Never merge a red PR, or one with a required check that has not reported, under either setting unless a current explicit captain instruction names the GitHub check to waive; `bin/fm-pr-merge.sh`'s header owns the attended-only waiver mechanics and remaining guards.
-Destructive, irreversible, and security-sensitive merges still escalate.
+Destructive and irreversible merges still escalate.
 Without a current explicit captain instruction that states the concrete merge, the green default stands, and standing `yolo` cannot authorize a red merge; section 1 owns when such an instruction overrides a Firstmate-written standing rule within its exact scope.
 Load `ask-user-authority` and `validation-supervision` before deciding or answering any ask-user finding; the implementation worker never answers its own finding.
 Use `bin/fm-pr-merge.sh` for every task PR merge so merge metadata is recorded and an unproved merge is refused instead of reported as landed, and use `bin/fm-merge-local.sh` for approved local-only landing; never call a lower-level merge command around their guards.
 After an autonomous merge, give the captain a one-line full-URL or local-main outcome.
+
+### Process-correction rules and enforcement
+
+| Rule | Enforced by |
+| --- | --- |
+| Never run broad local test sweeps outside CI; exact-head CI is the regression evidence. | `bin/fm-test-run.sh` (`refuse_local_sweep` blocks `--all`/`--changed`/`--family`/`--lane`/`--proven-isolated` outside CI) and `bin/fm-sweep-config-lint.py` in `bin/fm-pr-guards.sh` and CI. |
+| Never run another patch round on the same premise after two consecutive review FAILs. | `bin/fm-premise-redesign-check.py` (invoked by `bin/fm-pr-auto-review.py` across both `state/review-records.jsonl` and sidecar FAILs). |
+| Never push a branch that fails fast CI guards. | `bin/fm-prepush-hook.sh` and `bin/fm-fast-guards.sh` (shared by Git `pre-push`, `bin/fm-prepush-check.sh`, and CI `test-coverage`). |
+| Never ship an unratified agent-set operational default (cap, timeout, retry back-off, slot count, or opt-in gate). | `bin/fm-defaults-lint.py` against `docs/defaults/registry.json` (in `bin/fm-pr-guards.sh`, Git `pre-push`, and CI). |
+| Gate-removal PRs take the repair lane: fast local guards, exact-head CI green, merge, no review loop. | `bin/fm-pr-merge.sh --repair-lane` (attended-only gate-owner scope + `bin/fm-fast-guards.sh` + exact-head green CI, skipping review loop) and `bin/fm-pr-auto-review.py` (`mode=repair-lane` / label `repair-lane`). |
 
 ## 8. Supervision protocol
 

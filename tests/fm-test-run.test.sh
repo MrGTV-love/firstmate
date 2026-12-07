@@ -1338,14 +1338,14 @@ SH
   git -C "$repo" -c user.name=test -c user.email=test@example.invalid commit -qm fixtures
   printf '\n' >>"$repo/bin/shared-probe-lib.sh"
 
-  (cd "$repo" && bin/fm-test-run.sh --changed --base HEAD --json "$tmp/parallel.json") \
+  (cd "$repo" && FM_TEST_ALLOW_LOCAL_SWEEP=1 bin/fm-test-run.sh --changed --base HEAD --json "$tmp/parallel.json") \
     >"$tmp/parallel.out" 2>"$tmp/parallel.err" \
     || fail "default changed fixture run failed: $(cat "$tmp/parallel.err")"
   parallel_shape=$(grep -E '^FM_TEST_(BEGIN|END)' "$tmp/parallel.out" | head -n 2 | awk '{print $1}' | paste -sd, -)
   [ "$parallel_shape" = FM_TEST_BEGIN,FM_TEST_BEGIN ] \
     || fail "plain --changed did not use bounded concurrent scheduling: $parallel_shape"
 
-  (cd "$repo" && bin/fm-test-run.sh --changed --base HEAD --jobs 1 --json "$tmp/serial.json") \
+  (cd "$repo" && FM_TEST_ALLOW_LOCAL_SWEEP=1 bin/fm-test-run.sh --changed --base HEAD --jobs 1 --json "$tmp/serial.json") \
     >"$tmp/serial.out" 2>"$tmp/serial.err" \
     || fail "explicit serial changed fixture run failed: $(cat "$tmp/serial.err")"
   serial_shape=$(grep -E '^FM_TEST_(BEGIN|END)' "$tmp/serial.out" | head -n 2 | awk '{print $1}' | paste -sd, -)
@@ -1384,7 +1384,7 @@ SH
   git -C "$timeout_repo" -c user.name=test -c user.email=test@example.invalid commit -qm baseline
   printf '\n' >>"$timeout_repo/$timeout_script"
   rc=0
-  (cd "$timeout_repo" && FM_DURATION_NO_PROGRESS_SECS=2 FM_DURATION_FILE="$tmp/timeout-durations.jsonl" \
+  (cd "$timeout_repo" && FM_TEST_ALLOW_LOCAL_SWEEP=1 FM_DURATION_NO_PROGRESS_SECS=2 FM_DURATION_FILE="$tmp/timeout-durations.jsonl" \
     bin/fm-test-run.sh --changed --base HEAD) \
     >"$tmp/timeout.out" 2>"$tmp/timeout.err" || rc=$?
   [ "$rc" -eq 1 ] || fail "a script that stops making progress must fail the run, got $rc: $(cat "$tmp/timeout.out" "$tmp/timeout.err")"
@@ -1419,7 +1419,7 @@ SH
   printf '\n' >>"$repo/bin/shared-probe-lib.sh"
 
   rc=0
-  (cd "$repo" && FM_DURATION_FILE="$tmp/durations.jsonl" \
+  (cd "$repo" && FM_TEST_ALLOW_LOCAL_SWEEP=1 FM_DURATION_FILE="$tmp/durations.jsonl" \
     bin/fm-test-run.sh --changed --base HEAD) >"$tmp/out" 2>"$tmp/err" || rc=$?
   [ "$rc" -eq 0 ] || fail "a delayed gate skip must still pass the run, got $rc: $(cat "$tmp/out" "$tmp/err")"
   grep -Eq '^FM_TEST_END .+ tests/fm-daemon\.test\.sh exit=0 .*gate_skip=true' "$tmp/out" \
@@ -1468,7 +1468,7 @@ SH
   printf '\n' >>"$repo/bin/shared-probe-lib.sh"
 
   rc=0
-  (cd "$repo" && FM_DURATION_NO_PROGRESS_SECS=4 FM_DURATION_FILE="$tmp/durations.jsonl" \
+  (cd "$repo" && FM_TEST_ALLOW_LOCAL_SWEEP=1 FM_DURATION_NO_PROGRESS_SECS=4 FM_DURATION_FILE="$tmp/durations.jsonl" \
     bin/fm-test-run.sh --changed --base HEAD) >"$tmp/out" 2>"$tmp/err" || rc=$?
   shape=$(grep -E '^FM_TEST_(BEGIN|END)' "$tmp/out" | head -n 2 | awk '{print $1}' | paste -sd, -)
   [ "$shape" = FM_TEST_BEGIN,FM_TEST_BEGIN ] \
@@ -1562,7 +1562,7 @@ PY
 
   : >"$tmp/run.log"
   rc=0
-  out=$(cd "$repo" && PATH="$fakebin:$PATH" FM_DURATION_FILE="$tmp/durations.jsonl" \
+  out=$(cd "$repo" && FM_TEST_ALLOW_LOCAL_SWEEP=1 PATH="$fakebin:$PATH" FM_DURATION_FILE="$tmp/durations.jsonl" \
     FM_TEST_REAL_DURATION="$ROOT/bin/fm-duration.py" FM_TEST_RUN_LOG="$tmp/run.log" \
     bin/fm-test-run.sh --changed --base HEAD 2>&1) || rc=$?
   expect_code 0 "$rc" "plain --changed on an emulated native Windows bash: $out"
@@ -1578,7 +1578,7 @@ PY
   rm -f "$tmp"/ran.*
   : >"$tmp/run.log"
   rc=0
-  out=$(cd "$repo" && FM_DURATION_FILE="$tmp/durations.jsonl" \
+  out=$(cd "$repo" && FM_TEST_ALLOW_LOCAL_SWEEP=1 FM_DURATION_FILE="$tmp/durations.jsonl" \
     FM_TEST_REAL_DURATION="$ROOT/bin/fm-duration.py" FM_TEST_RUN_LOG="$tmp/run.log" \
     bin/fm-test-run.sh --changed --base HEAD 2>&1) || rc=$?
   expect_code 1 "$rc" "plain --changed on a POSIX host keeps the progress runner: $out"
@@ -2329,7 +2329,7 @@ test_portable_parallel_run_order_matches_list_scheduled() {
   for lane in $lanes; do
     "$runner" --list-scheduled --lane "$lane" >"$tmp/$lane.scheduled" \
       || fail "--list-scheduled --lane $lane failed"
-    FM_TEST_KEY_SLOTS=0 "$runner" --lane "$lane" --jobs "$jobs" >"$tmp/$lane.out" 2>"$tmp/$lane.err" \
+    FM_TEST_ALLOW_LOCAL_SWEEP=1 FM_TEST_KEY_SLOTS=0 "$runner" --lane "$lane" --jobs "$jobs" >"$tmp/$lane.out" 2>"$tmp/$lane.err" \
       || { cat "$tmp/$lane.out" "$tmp/$lane.err"; fail "$lane must run at --jobs $jobs"; }
     awk '$1 == "FM_TEST_BEGIN" { print $3 }' "$tmp/$lane.out" >"$tmp/$lane.started"
     cmp -s "$tmp/$lane.scheduled" "$tmp/$lane.started" \
@@ -3132,7 +3132,7 @@ SH
   git -C "$repo" -c user.name=test -c user.email=test@example.invalid commit -qm baseline
   printf '\n' >>"$repo/$script"
   rc=0
-  (cd "$repo" && FM_DURATION_NO_PROGRESS_SECS=5 FM_DURATION_FILE="$tmp/durations.jsonl" \
+  (cd "$repo" && FM_TEST_ALLOW_LOCAL_SWEEP=1 FM_DURATION_NO_PROGRESS_SECS=5 FM_DURATION_FILE="$tmp/durations.jsonl" \
     bin/fm-test-run.sh --changed --base HEAD) >"$tmp/out" 2>"$tmp/err" || rc=$?
   [ "$rc" -eq 0 ] || fail "healthy progressing changed script must pass, got $rc: $(cat "$tmp/out" "$tmp/err")"
   grep -Eq '^FM_TEST_END .+ tests/fm-watch-triage\.test\.sh exit=0 ' "$tmp/out" \
@@ -3511,7 +3511,7 @@ test_split_suites_stay_selectable_in_their_families
 # file defines is registered by that file, and no case is registered by two
 # groups.
 test_pr_merge_groups_partition_one_inventory() {
-  assert_partition_exact fm-pr-merge array pr_merge_test_cases '' fm-pr-merge fm-pr-merge-forges fm-pr-merge-checks fm-pr-merge-taskless fm-pr-merge-mixed-family fm-guard-readiness-merge
+  assert_partition_exact fm-pr-merge array pr_merge_test_cases '' fm-pr-merge fm-pr-merge-forges fm-pr-merge-checks fm-pr-merge-taskless fm-pr-merge-mixed-family fm-guard-readiness-merge fm-pr-auto-review-defaults
   pass "the fm-pr-merge groups are a duplicate-free cover, each case registered by the file that defines it"
 }
 
