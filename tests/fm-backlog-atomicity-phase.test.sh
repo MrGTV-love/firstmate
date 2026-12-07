@@ -225,3 +225,29 @@ test_a_journal_bearing_task_is_refused_on_another_backend() {
 }
 
 test_a_journal_bearing_task_is_refused_on_another_backend
+
+# The refusal's phase diagnostic is read with a deadline: an endpoint probe that
+# never answers must not hold the spawn (and the task-set lock) indefinitely,
+# and the spawn still refuses the existing record.
+test_a_wedged_endpoint_probe_does_not_hold_the_refusal() {
+  local case_dir id home out rc=0 start elapsed
+  id=atomic-wedged-probe-c42
+  case_dir=$(make_home wedged-probe "$id")
+  home=$(home_of "$case_dir")
+  rm "$home/data/backlog.md"
+  write_task_meta "$case_dir" "$id" ship no-mistakes "spawn_gen=earlier-gen"
+  # shellcheck disable=SC2016 # stub body: expands when the stub runs, not here
+  printf '#!/bin/sh\ncase "$1" in list-windows|has-session|list-panes) exec sleep 60 ;; esac\nexit 0\n' > "$case_dir/fakebin/tmux"
+  chmod +x "$case_dir/fakebin/tmux"
+  start=$SECONDS
+  out=$(run_ship_spawn "$case_dir" "$id") || rc=$?
+  elapsed=$((SECONDS - start))
+  [ "$rc" -ne 0 ] || fail "spawn replaced a record while its endpoint probe hung"$'\n'"$out"
+  assert_contains "$out" "already has a task record" "the wedged-probe refusal did not name the existing record"
+  assert_contains "$out" "phase-read-timeout" "the refusal did not report the timed-out phase read"
+  [ "$elapsed" -lt 40 ] || fail "the refusal waited ${elapsed}s on a hung endpoint probe"
+  assert_grep "spawn_gen=earlier-gen" "$home/state/$id.meta" "the refused spawn replaced the existing incarnation"
+  pass "a wedged endpoint probe does not hold the refusal"
+}
+
+test_a_wedged_endpoint_probe_does_not_hold_the_refusal

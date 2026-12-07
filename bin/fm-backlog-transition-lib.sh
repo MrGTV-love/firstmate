@@ -1207,18 +1207,32 @@ fm_backlog_meta_spawn_gen_optional() {  # <meta> <state>
 # record; recovery is --relaunch. FM_BACKLOG_TASK_PHASE keeps the phase line
 # for the refusal.
 fm_backlog_row_dispatchable() {  # <state-dir> <id> <row-state> <hold-kind> [<hold-until>]
-  case "$3" in
-    in_flight\ no\ no|queued\ no\ no) ;;
-    *) FM_BACKLOG_TASK_PHASE="phase: not read · reason: row-ineligible · backlog row $3"; return 1 ;;
-  esac
   FM_BACKLOG_TASK_PHASE=$(FM_STATE_OVERRIDE="$1" FM_CREW_STATE_META_OVERRIDE='' \
     FM_CREW_STATE_STATUS_OVERRIDE='' FM_CREW_STATE_ROW_OVERRIDE="$3 ${4:--} ${5:--}" \
-    FM_CREW_STATE_ENDPOINT_OVERRIDE=unknown \
-    "$_FM_BACKLOG_TRANSITION_LIB_DIR/fm-crew-state.sh" "$2" --phase 2>&1)
+    fm_backlog_phase_read "$2")
+  case "$3" in
+    in_flight\ no\ no|queued\ no\ no) ;;
+    *) return 1 ;;
+  esac
   case "$FM_BACKLOG_TASK_PHASE" in
     'phase: queued · '*|'phase: unassigned · '*) return 0 ;;
     *) return 1 ;;
   esac
+}
+
+# The refusal diagnostic is the real derived phase line, read with a deadline:
+# admission holds the task-set lock, so a read that never answers (a stalled
+# endpoint probe, an unresponsive worktree) must not hold every other dispatch.
+# A timeout reads unknown, which no admission accepts. Callers pass the
+# fm-crew-state.sh environment as a prefix assignment.
+fm_backlog_phase_read() {  # <id>
+  local out rc=0
+  # measured: value=10 date=2026-12-06 host=Mac-Studio margin=5x (fm-crew-state.sh <id> --phase on a lab home took 1.7-2.0 s)
+  out=$(fm_run_timed 10 "$_FM_BACKLOG_TRANSITION_LIB_DIR/fm-crew-state.sh" "$1" --phase 2>&1) || rc=$?
+  if [ "$rc" -ne 0 ] && fm_timed_out "$rc"; then
+    out="phase: unknown · reason: phase-read-timeout · the phase read did not finish"
+  fi
+  printf '%s' "$out"
 }
 
 # Replacement admission is read-only and shared by control's pre-stop check and
