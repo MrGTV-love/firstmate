@@ -65,8 +65,9 @@ JS
 
 # T1: a lost --handling-delivered handshake must not re-announce forever.
 # The real Pi extension drives the real arm/watcher, with only the handshake
-# RPC forced to fail. After the first recovery follow-up, wait past the old
-# ~52s loop period so a regression would emit a second follow-up.
+# RPC forced to fail. After the first recovery follow-up, confirm the handling
+# successor enters its poll loop promptly and completes multiple full poll
+# cycles without emitting a second rearm-resurface or churning its watcher pid.
 test_unacknowledged_recovery_is_announced_once_per_generation() {
   local repo home plugin fakebin out status lock_pid messages
   repo="$TMP_ROOT/t1-root"
@@ -120,15 +121,42 @@ mod.default(pi);
 if (!tool) throw new Error("Pi watch tool was not registered");
 await tool.execute("tool-call-t1", {}, undefined, undefined, {});
 const deadline = Date.now() + 75000;
-let firstAt = 0;
+let initialLockPid = "";
+let settledPolls = 0;
+let baselinePolls = -1;
+let followupAt = 0;
+let firstPollAt = 0;
 while (Date.now() < deadline) {
   const rearm = prompts.filter((message) => message.includes("check: rearm-resurface"));
   if (rearm.length > 1) {
     throw new Error(`unbounded recovery loop: ${rearm.length} rearm-resurface follow-ups`);
   }
-  if (rearm.length === 1 && firstAt === 0) firstAt = Date.now();
-  if (firstAt && Date.now() - firstAt >= 55000) break;
-  await new Promise((resolve) => setTimeout(resolve, 200));
+  if (rearm.length === 1) {
+    if (!followupAt) followupAt = Date.now();
+    const currentPid = existsSync(`${process.env.FM_HOME}/state/.watch.lock/pid`)
+      ? readFileSync(`${process.env.FM_HOME}/state/.watch.lock/pid`, "utf8").trim()
+      : "";
+    if (/^[0-9]+$/.test(currentPid)) {
+      if (!initialLockPid) initialLockPid = currentPid;
+      if (currentPid !== initialLockPid) {
+        throw new Error(`successor watcher churned from ${initialLockPid} to ${currentPid}`);
+      }
+      const pollFile = `${process.env.FM_HOME}/state/.test-poll-completed-${currentPid}`;
+      settledPolls = existsSync(pollFile) ? Number(readFileSync(pollFile, "utf8").trim()) || 0 : 0;
+      if (baselinePolls < 0) baselinePolls = settledPolls;
+      if (!firstPollAt && settledPolls > baselinePolls) {
+        firstPollAt = Date.now();
+        if (firstPollAt - followupAt > 15000) {
+          throw new Error(`successor took ${firstPollAt - followupAt}ms after the follow-up to enter its poll loop`);
+        }
+      }
+      if (settledPolls >= baselinePolls + 3) break;
+    }
+  }
+  await new Promise((resolve) => setTimeout(resolve, 100));
+}
+if (baselinePolls < 0 || settledPolls < baselinePolls + 3) {
+  throw new Error(`handling successor did not complete 3 poll cycles after the follow-up (baseline=${baselinePolls}, completed=${settledPolls}, pid=${initialLockPid || "none"})`);
 }
 const rearm = prompts.filter((message) => message.includes("check: rearm-resurface"));
 if (rearm.length !== 1) {
