@@ -3,7 +3,7 @@
 
 write_spawn_brief() {  # <data-dir> <id>
   local data=$1 id=$2
-  cat > "$data/$id/brief.md" <<'EOF'
+  fm_test_brief "$data/$id/brief.md" <<'EOF'
 # Task
 ## Captain's intent
 Exercise Orca dispatch.

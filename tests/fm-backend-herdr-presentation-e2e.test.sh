@@ -18,15 +18,15 @@ assert_order_is() {  # <expected> <actual> <case-name>
     || fail "$case_name"$'\nexpected:\n'"$expected"$'\nactual:\n'"$actual"
 }
 
+REAL_HERDR=
 if [ "${1:-}" != --sandbox-only ]; then
-  command -v herdr >/dev/null 2>&1 || { echo "skip: herdr not found"; exit 0; }
+  if [ -n "${FM_HERDR_BIN:-}" ]; then [ -x "$FM_HERDR_BIN" ] || { echo "skip: herdr not found"; exit 0; }; REAL_HERDR=$FM_HERDR_BIN
+  else REAL_HERDR=$(command -v herdr 2>/dev/null) || { echo "skip: herdr not found"; exit 0; }; fi
 fi
 command -v jq >/dev/null 2>&1 || { echo "skip: jq not found"; exit 0; }
-command -v treehouse >/dev/null 2>&1 || { echo "skip: treehouse not found"; exit 0; }
+if [ -n "${FM_TREEHOUSE_BIN:-}" ]; then [ -x "$FM_TREEHOUSE_BIN" ] || { echo "skip: treehouse not found"; exit 0; }; REAL_TREEHOUSE=$FM_TREEHOUSE_BIN
+else REAL_TREEHOUSE=$(command -v treehouse 2>/dev/null) || { echo "skip: treehouse not found"; exit 0; }; fi
 [ -x "$HERDR_LAB_HELPER" ] || { echo "skip: Herdr lab helper not executable at $HERDR_LAB_HELPER"; exit 0; }
-
-REAL_HERDR=$(command -v herdr)
-REAL_TREEHOUSE=$(command -v treehouse)
 HERDR_ORIGINAL_PATH=$PATH
 # Keep every disposable allocation inside this worktree, including a pane whose
 # daemon did not inherit the controller's TREEHOUSE_ROOT.
@@ -42,9 +42,6 @@ fm_test_drop_file() {
 FIXTURE_ROOT="$TMP_ROOT/firstmate-code"
 mkdir -p "$FIXTURE_ROOT"
 cp -R "$ROOT/bin" "$FIXTURE_ROOT/bin"
-# Worker launch roles render the code root's shared review rubric.
-mkdir -p "$FIXTURE_ROOT/docs"
-cp "$ROOT/docs/review-rubric.md" "$FIXTURE_ROOT/docs/review-rubric.md"
 git -C "$FIXTURE_ROOT" init -q
 # The self-repository publication gate needs a readable code-root history to
 # prove the unrelated fixture projects are not firstmate's own repository.
@@ -118,7 +115,7 @@ if [ "${1:-}" = --version ]; then
 fi
 focus_snapshot() {
   local list row workspace tab tabs
-  list=$(env PATH="$HERDR_ORIGINAL_PATH" "$HERDR_LAB_HELPER" run "$HERDR_LAB_SESSION" workspace list) || return 1
+  list=$(env FM_HERDR_BIN="$REAL_HERDR" PATH="$HERDR_ORIGINAL_PATH" "$HERDR_LAB_HELPER" run "$HERDR_LAB_SESSION" workspace list) || return 1
   row=$(printf '%s' "$list" | jq -r '
     [.result.workspaces[]? | select(.focused == true)]
     | select(length == 1)
@@ -130,7 +127,7 @@ focus_snapshot() {
   [ -n "$row" ] || return 1
   workspace=${row%%$'\t'*}
   tab=${row#*$'\t'}
-  tabs=$(env PATH="$HERDR_ORIGINAL_PATH" "$HERDR_LAB_HELPER" run "$HERDR_LAB_SESSION" tab list --workspace "$workspace") || return 1
+  tabs=$(env FM_HERDR_BIN="$REAL_HERDR" PATH="$HERDR_ORIGINAL_PATH" "$HERDR_LAB_HELPER" run "$HERDR_LAB_SESSION" tab list --workspace "$workspace") || return 1
   printf '%s' "$tabs" | jq -e --arg tab "$tab" '
     ([.result.tabs[]? | select(.focused == true)] | length) == 1
     and ([.result.tabs[]? | select(.focused == true)][0].tab_id == $tab)
@@ -159,7 +156,7 @@ if [ "${1:-} ${2:-}" = "workspace list" ] && [ -d "$ACTIVE_SEEDED_CONTROL" ]; th
   elif [ "$stage" = post-task-snapshot ]; then
     seeded_tab=$(cat "$ACTIVE_SEEDED_CONTROL/seeded-tab")
     inject_before=$(focus_snapshot || printf ambiguous/ambiguous)
-    env PATH="$HERDR_ORIGINAL_PATH" "$HERDR_LAB_HELPER" run "$HERDR_LAB_SESSION" tab focus "$seeded_tab" >/dev/null
+    env FM_HERDR_BIN="$REAL_HERDR" PATH="$HERDR_ORIGINAL_PATH" "$HERDR_LAB_HELPER" run "$HERDR_LAB_SESSION" tab focus "$seeded_tab" >/dev/null
     inject_after=$(focus_snapshot || printf ambiguous/ambiguous)
     printf 'active-seeded-inject\t%s\t%s\t%s\n' "$inject_before" "$inject_after" "$seeded_tab" >> "$FOCUS_AUDIT_LOG"
     printf '%s\n' injected > "$ACTIVE_SEEDED_CONTROL/stage"
@@ -183,7 +180,7 @@ if [ "${1:-} ${2:-}" = "pane get" ] && [ -d "$ACTIVE_SEEDED_CONTROL" ] \
 fi
 before=
 [ -z "$mutation" ] || before=$(focus_snapshot || printf ambiguous/ambiguous)
-if out=$(env PATH="$HERDR_ORIGINAL_PATH" "$HERDR_LAB_HELPER" run "$HERDR_LAB_SESSION" "$@"); then
+if out=$(env FM_HERDR_BIN="$REAL_HERDR" PATH="$HERDR_ORIGINAL_PATH" "$HERDR_LAB_HELPER" run "$HERDR_LAB_SESSION" "$@"); then
   status=0
 else
   status=$?
@@ -248,12 +245,13 @@ set -u
   done
   printf '\n'
 } >> "$TREEHOUSE_CALL_LOG"
-if [ -d "$POST_CREATE_ABORT_CONTROL" ] && [ "${1:-}" = get ]; then
-  exit 0
+if [ "${1:-}" = get ]; then
+  exec "$REAL_TREEHOUSE" "$@"
 fi
 # Treehouse's pool allocator is outside the Herdr concurrency contract under
-# test. Serialize its calls so simultaneous recovery spawns cannot race for
-# one pool slot during allocation.
+# test. Serialize short-lived controller calls so simultaneous recovery spawns
+# cannot race; `get` opens an interactive subshell in the pane and must not hold
+# this lock across the pane's lifetime.
 while ! mkdir "$TREEHOUSE_LOCK_DIR" 2>/dev/null; do
   sleep 0.01
 done
@@ -269,7 +267,7 @@ cat > "$FAKEBIN/herdr-workspace-mover" <<'SH'
 set -u
 focus_snapshot() {
   local list row workspace tab tabs
-  list=$(env PATH="$HERDR_ORIGINAL_PATH" "$HERDR_LAB_HELPER" run "$HERDR_LAB_SESSION" workspace list) || return 1
+  list=$(env FM_HERDR_BIN="$REAL_HERDR" PATH="$HERDR_ORIGINAL_PATH" "$HERDR_LAB_HELPER" run "$HERDR_LAB_SESSION" workspace list) || return 1
   row=$(printf '%s' "$list" | jq -r '
     [.result.workspaces[]? | select(.focused == true)]
     | select(length == 1)
@@ -280,7 +278,7 @@ focus_snapshot() {
   [ -n "$row" ] || return 1
   workspace=${row%%$'\t'*}
   tab=${row#*$'\t'}
-  tabs=$(env PATH="$HERDR_ORIGINAL_PATH" "$HERDR_LAB_HELPER" run "$HERDR_LAB_SESSION" tab list --workspace "$workspace") || return 1
+  tabs=$(env FM_HERDR_BIN="$REAL_HERDR" PATH="$HERDR_ORIGINAL_PATH" "$HERDR_LAB_HELPER" run "$HERDR_LAB_SESSION" tab list --workspace "$workspace") || return 1
   printf '%s' "$tabs" | jq -e --arg tab "$tab" '
     ([.result.tabs[]? | select(.focused == true)] | length) == 1
     and ([.result.tabs[]? | select(.focused == true)][0].tab_id == $tab)
@@ -301,7 +299,7 @@ exit "$status"
 SH
 chmod +x "$FAKEBIN/herdr" "$FAKEBIN/treehouse"
 chmod +x "$FAKEBIN/herdr-workspace-mover"
-export PATH="$FAKEBIN:$PATH"
+export PATH="$FAKEBIN:$PATH" FM_HERDR_BIN="$FAKEBIN/herdr" FM_TREEHOUSE_BIN="$FAKEBIN/treehouse"
 export FM_BACKEND_HERDR_WORKSPACE_MOVER="$FAKEBIN/herdr-workspace-mover"
 
 # shellcheck source=tests/herdr-test-safety.sh
@@ -341,7 +339,7 @@ $RECORDED_WORKTREES
 EOF
   if [ "$LAB_READY" -eq 1 ]; then
     PATH="$HERDR_ORIGINAL_PATH" \
-      "$HERDR_LAB_HELPER" teardown "$HERDR_LAB_SESSION" >/dev/null 2>&1 || true
+      FM_HERDR_BIN="$REAL_HERDR" "$HERDR_LAB_HELPER" teardown "$HERDR_LAB_SESSION" >/dev/null 2>&1 || true
     LAB_READY=0
   fi
   # Spawn-owned Git-hook directories are intentionally read-only.
@@ -351,7 +349,7 @@ EOF
 trap cleanup_all EXIT
 
 lab() {
-  PATH="$HERDR_ORIGINAL_PATH" "$HERDR_LAB_HELPER" run "$HERDR_LAB_SESSION" "$@"
+  FM_HERDR_BIN="$REAL_HERDR" PATH="$HERDR_ORIGINAL_PATH" "$HERDR_LAB_HELPER" run "$HERDR_LAB_SESSION" "$@"
 }
 
 focus_snapshot() {
@@ -489,33 +487,8 @@ $description
 
 ## Firstmate spec
 Verify projected workspace behavior for $id.
-
-## Definition Of Done (task)
-PR size budget: 500 changed lines
-Capability in plain words: The isolated Herdr fixture $id exhibits its scenario's expected workspace presentation and lifecycle behavior.
-
-### Mandatory items
-- M1 Source: $description
-  Expected: $id reaches the spawn, flat fallback, refusal, teardown, or recovery outcome specified by its owning test case.
-  Verify: run tests/fm-backend-herdr-presentation-e2e.test.sh through bin/fm-test-run.sh and satisfy every applicable existing assertion.
-  Edge/negative: failed operations and lock contention preserve the asserted exact endpoint ownership and captain focus.
-  Evidence place: the runner output and the fixture's stdout, stderr, Herdr call log, move log, and focus audit under $TMP_ROOT.
-  Authority: grader.
-
-### Supporting items
-None.
-
-### Hard gates
-Use only the guarded named isolated Herdr lab session.
-Keep every worktree allocation under $TMP_ROOT; never mutate the shared worktree pool or the default Herdr session.
-Retain every existing assertion and isolation guard.
-
-### Honesty rule
-Report only observed outcomes and recorded evidence; a skipped or unexecuted assertion is not a pass.
-
-## How You're Graded
-The owning E2E test's existing assertions determine pass or fail; every mandatory item and hard gate must pass.
 EOF
+  bash -c '. "$1/tests/lib.sh" && fm_test_contract_brief "$2"' _ "$ROOT" "$home/data/$id/brief.md"
 }
 
 spawn_task() {  # <id> <home> <project> [extra fm-spawn args...]
@@ -634,7 +607,7 @@ assert_no_projection_mutation_since() {  # <line-count> <case-name>
 }
 
 PATH="$HERDR_ORIGINAL_PATH" \
-  "$HERDR_LAB_HELPER" provision "$HERDR_LAB_SESSION" \
+  FM_HERDR_BIN="$REAL_HERDR" "$HERDR_LAB_HELPER" provision "$HERDR_LAB_SESSION" \
   || fail "could not provision the isolated Herdr lab"
 LAB_READY=1
 
@@ -1332,10 +1305,10 @@ for RESTART_ID in fm-hibit-resume-r1 wheelhouse-healing-r1; do
     "└ $EXPECTED_CONCISE · p:"*) ;;
     *) fail "$RESTART_ID fresh projection label did not apply concise prefix handling: $OLD_RESTART_LABEL" ;;
   esac
-  PATH="$HERDR_ORIGINAL_PATH" \
+  FM_HERDR_BIN="$REAL_HERDR" PATH="$HERDR_ORIGINAL_PATH" \
     "$HERDR_LAB_HELPER" stop "$HERDR_LAB_SESSION" >/dev/null \
     || fail "could not stop the isolated session for $RESTART_ID validation"
-  PATH="$HERDR_ORIGINAL_PATH" \
+  FM_HERDR_BIN="$REAL_HERDR" PATH="$HERDR_ORIGINAL_PATH" \
     "$HERDR_LAB_HELPER" provision "$HERDR_LAB_SESSION" \
     || fail "could not reprovision the isolated session for $RESTART_ID validation"
   # Stopping the whole Herdr session also ends the anchor's agent. Its restored
@@ -1367,9 +1340,9 @@ for RESTART_ID in fm-hibit-resume-r1 wheelhouse-healing-r1; do
   assert_focus_is "$RECLAIM_FOCUS" "$RESTART_ID same-identity reclaim"
 
   if [ "$RESTART_ID" = fm-hibit-resume-r1 ]; then
-    PATH="$HERDR_ORIGINAL_PATH" "$HERDR_LAB_HELPER" stop "$HERDR_LAB_SESSION" >/dev/null \
+    FM_HERDR_BIN="$REAL_HERDR" PATH="$HERDR_ORIGINAL_PATH" "$HERDR_LAB_HELPER" stop "$HERDR_LAB_SESSION" >/dev/null \
       || fail "could not stop the isolated session for idempotent reclaim"
-    PATH="$HERDR_ORIGINAL_PATH" "$HERDR_LAB_HELPER" provision "$HERDR_LAB_SESSION" \
+    FM_HERDR_BIN="$REAL_HERDR" PATH="$HERDR_ORIGINAL_PATH" "$HERDR_LAB_HELPER" provision "$HERDR_LAB_SESSION" \
       || fail "could not reprovision the isolated session for idempotent reclaim"
     PRIOR_RESTART_WT=$NEW_RESTART_WT
     PRIOR_RESTART_PANE=$NEW_RESTART_PANE
@@ -1412,9 +1385,9 @@ CROSS_BOUND_HOME=$(grep '^home=' "$SECOND_HOME_A/state/$CROSS_RESTART_ID.herdr-p
   || fail "cross-home restart journal did not bind the secondmate's exact home"
 [ ! -e "$HOME_DIR/state/$CROSS_RESTART_ID.herdr-presentation" ] \
   || fail "cross-home restart published a journal in the primary home"
-PATH="$HERDR_ORIGINAL_PATH" "$HERDR_LAB_HELPER" stop "$HERDR_LAB_SESSION" >/dev/null \
+FM_HERDR_BIN="$REAL_HERDR" PATH="$HERDR_ORIGINAL_PATH" "$HERDR_LAB_HELPER" stop "$HERDR_LAB_SESSION" >/dev/null \
   || fail "could not stop the isolated session for cross-home restart"
-PATH="$HERDR_ORIGINAL_PATH" "$HERDR_LAB_HELPER" provision "$HERDR_LAB_SESSION" \
+FM_HERDR_BIN="$REAL_HERDR" PATH="$HERDR_ORIGINAL_PATH" "$HERDR_LAB_HELPER" provision "$HERDR_LAB_SESSION" \
   || fail "could not reprovision the isolated session for cross-home restart"
 spawn_task "$CROSS_RESTART_ID" "$SECOND_HOME_A" "$RECOVERY_PROJECT_DIR" > "$TMP_ROOT/cross-restart-resume.out" 2> "$TMP_ROOT/cross-restart-resume.err" \
   || fail "cross-home same-identity reclaim failed: $(cat "$TMP_ROOT/cross-restart-resume.err")"
@@ -1454,9 +1427,9 @@ PRIMARY_WAVE_WSID=$(grep '^herdr_workspace_id=' "$PRIMARY_WAVE_META" | cut -d= -
 BRAVO_WAVE_WSID=$(grep '^herdr_workspace_id=' "$BRAVO_WAVE_META" | cut -d= -f2-)
 PRIMARY_WAVE_OLD_PANE=$(grep '^herdr_pane_id=' "$PRIMARY_WAVE_META" | cut -d= -f2-)
 BRAVO_WAVE_OLD_PANE=$(grep '^herdr_pane_id=' "$BRAVO_WAVE_META" | cut -d= -f2-)
-PATH="$HERDR_ORIGINAL_PATH" "$HERDR_LAB_HELPER" stop "$HERDR_LAB_SESSION" >/dev/null \
+FM_HERDR_BIN="$REAL_HERDR" PATH="$HERDR_ORIGINAL_PATH" "$HERDR_LAB_HELPER" stop "$HERDR_LAB_SESSION" >/dev/null \
   || fail "could not stop the isolated session for concurrent recovery"
-PATH="$HERDR_ORIGINAL_PATH" "$HERDR_LAB_HELPER" provision "$HERDR_LAB_SESSION" \
+FM_HERDR_BIN="$REAL_HERDR" PATH="$HERDR_ORIGINAL_PATH" "$HERDR_LAB_HELPER" provision "$HERDR_LAB_SESSION" \
   || fail "could not reprovision the isolated session for concurrent recovery"
 CONCURRENT_RECOVERY_FOCUS=$(focus_snapshot)
 spawn_task "$PRIMARY_WAVE_ID" "$HOME_DIR" "$RECOVERY_PROJECT_DIR" --herdr-resume-lock-wait > "$TMP_ROOT/primary-wave-resume.out" 2> "$TMP_ROOT/primary-wave-resume.err" &
@@ -1501,9 +1474,9 @@ spawn_task "$LOCK_REFUSE_ID" "$HOME_DIR" "$RECOVERY_PROJECT_DIR" > "$TMP_ROOT/lo
 LOCK_REFUSE_META="$HOME_DIR/state/$LOCK_REFUSE_ID.meta"
 LOCK_REFUSE_OLD_WT=$(remember_meta_worktree "$LOCK_REFUSE_META")
 LOCK_REFUSE_OLD_PANE=$(grep '^herdr_pane_id=' "$LOCK_REFUSE_META" | cut -d= -f2-)
-PATH="$HERDR_ORIGINAL_PATH" "$HERDR_LAB_HELPER" stop "$HERDR_LAB_SESSION" >/dev/null \
+FM_HERDR_BIN="$REAL_HERDR" PATH="$HERDR_ORIGINAL_PATH" "$HERDR_LAB_HELPER" stop "$HERDR_LAB_SESSION" >/dev/null \
   || fail "could not stop the isolated session for resume lock-refuse"
-PATH="$HERDR_ORIGINAL_PATH" "$HERDR_LAB_HELPER" provision "$HERDR_LAB_SESSION" \
+FM_HERDR_BIN="$REAL_HERDR" PATH="$HERDR_ORIGINAL_PATH" "$HERDR_LAB_HELPER" provision "$HERDR_LAB_SESSION" \
   || fail "could not reprovision the isolated session for resume lock-refuse"
 
 LOCK_REFUSE_READY="$TMP_ROOT/lock-refuse-ready"
@@ -1557,9 +1530,9 @@ LOCK_WAIT_META=$LOCK_REFUSE_META
 LOCK_WAIT_OLD_WT=$LOCK_REFUSE_OLD_WT
 LOCK_WAIT_WSID=$(grep '^herdr_workspace_id=' "$LOCK_WAIT_META" | cut -d= -f2-)
 LOCK_WAIT_OLD_PANE=$LOCK_REFUSE_OLD_PANE
-PATH="$HERDR_ORIGINAL_PATH" "$HERDR_LAB_HELPER" stop "$HERDR_LAB_SESSION" >/dev/null \
+FM_HERDR_BIN="$REAL_HERDR" PATH="$HERDR_ORIGINAL_PATH" "$HERDR_LAB_HELPER" stop "$HERDR_LAB_SESSION" >/dev/null \
   || fail "could not stop the isolated session for resume lock-wait"
-PATH="$HERDR_ORIGINAL_PATH" "$HERDR_LAB_HELPER" provision "$HERDR_LAB_SESSION" \
+FM_HERDR_BIN="$REAL_HERDR" PATH="$HERDR_ORIGINAL_PATH" "$HERDR_LAB_HELPER" provision "$HERDR_LAB_SESSION" \
   || fail "could not reprovision the isolated session for resume lock-wait"
 
 LOCK_WAIT_READY="$TMP_ROOT/lock-wait-ready"
@@ -1713,7 +1686,7 @@ pass "real Herdr lab: missing, renamed, and duplicate tokens trigger zero destru
 STATUS_JSON=$(lab status --json)
 HERDR_VERSION=$(printf '%s' "$STATUS_JSON" | jq -r '.client.version // "unknown"')
 PATH="$HERDR_ORIGINAL_PATH" \
-  "$HERDR_LAB_HELPER" teardown "$HERDR_LAB_SESSION" \
+  FM_HERDR_BIN="$REAL_HERDR" "$HERDR_LAB_HELPER" teardown "$HERDR_LAB_SESSION" \
   || fail "guarded Herdr lab teardown or default-session tripwire verification failed"
 LAB_READY=0
 pass "real Herdr lab validation completed on Herdr $HERDR_VERSION with the default-session tripwire intact"

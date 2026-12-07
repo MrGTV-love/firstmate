@@ -42,7 +42,7 @@ make_case() {  # <name> <on|off>
   touch "$HOME_DIR/state/.last-watcher-beat"
   [ "$2" = off ] || : > "$HOME_DIR/config/fleet-ledger"
   fm_git_worktree "$PROJ_DIR" "$WT_DIR" "fm/$TASK"
-  cat > "$HOME_DIR/data/$TASK/brief.md" <<EOF
+  fm_test_brief "$HOME_DIR/data/$TASK/brief.md" <<EOF
 # Task
 ## Captain's intent
 Exercise the fleet ledger for $TASK.

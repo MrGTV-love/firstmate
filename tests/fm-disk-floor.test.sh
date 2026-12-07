@@ -74,7 +74,7 @@ SH
   fm_git_add_origin "$case_dir/project" "$case_dir/project.origin.git"
   for id in "$@"; do
     mkdir -p "$home/data/$id"
-    cat > "$home/data/$id/brief.md" <<EOF
+    fm_test_brief "$home/data/$id/brief.md" <<EOF
 # Task
 ## Captain's intent
 Exercise the free-disk floor for $id.

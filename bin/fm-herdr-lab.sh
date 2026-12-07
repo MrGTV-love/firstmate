@@ -64,16 +64,29 @@ fm_herdr_lab_tripwire_path() { # <session>
   printf '%s/%s.fleet-state.json' "$(fm_herdr_lab_state_dir)" "$1"
 }
 
+fm_herdr_lab_bin() {
+  printf '%s' "${FM_HERDR_BIN:-herdr}"
+}
+
+fm_herdr_lab_has_herdr() {
+  if [ -n "${FM_HERDR_BIN:-}" ]; then
+    [ -x "$FM_HERDR_BIN" ]
+  else
+    command -v herdr >/dev/null 2>&1
+  fi
+}
+
 fm_herdr_lab_raw() { # <session> <herdr arguments...>
-  local name=$1 i
+  local name=$1 i bin
   shift
+  bin=$(fm_herdr_lab_bin)
   local -a args=("$@")
   for ((i = 0; i < ${#args[@]}; i++)); do
     [ "${args[i]}" = -- ] || continue
-    HERDR_SESSION="$name" herdr "${args[@]:0:i}" --session "$name" "${args[@]:i}"
+    HERDR_SESSION="$name" "$bin" "${args[@]:0:i}" --session "$name" "${args[@]:i}"
     return
   done
-  HERDR_SESSION="$name" herdr "$@" --session "$name"
+  HERDR_SESSION="$name" "$bin" "$@" --session "$name"
 }
 
 fm_herdr_lab_session_list() { # <session>
@@ -103,7 +116,7 @@ fm_herdr_lab_fleet_state() { # <session>
 fm_herdr_lab_prepare() { # <session>
   local name=$1 sessions state_dir tripwire
   fm_herdr_lab_validate_name "$name" || return 1
-  command -v herdr >/dev/null 2>&1 || { fm_herdr_lab_error "herdr is required"; return 1; }
+  fm_herdr_lab_has_herdr || { fm_herdr_lab_error "herdr is required"; return 1; }
   command -v jq >/dev/null 2>&1 || { fm_herdr_lab_error "jq is required"; return 1; }
 
   sessions=$(fm_herdr_lab_session_list "$name" 2>/dev/null) || {
@@ -279,7 +292,7 @@ fm_herdr_lab_viewer_session_stopped_or_absent() { # <session>
 fm_herdr_lab_viewer_start() { # <session>
   local name=$1 record log launcher launcher_pid waited attempt reason pid interrupt_traps=0 timeout=$fm_herdr_lab_viewer_timeout_seconds
   fm_herdr_lab_validate_name "$name" || return 1
-  command -v herdr >/dev/null 2>&1 || { fm_herdr_lab_error "herdr is required"; return 1; }
+  fm_herdr_lab_has_herdr || { fm_herdr_lab_error "herdr is required"; return 1; }
   command -v jq >/dev/null 2>&1 || { fm_herdr_lab_error "jq is required"; return 1; }
   command -v python3 >/dev/null 2>&1 || { fm_herdr_lab_error "python3 is required for the lab viewer"; return 1; }
 
@@ -414,7 +427,7 @@ fm_herdr_lab_cancel_provision() { # <pid>
 fm_herdr_lab_provision() { # <session>
   local name=$1 sessions tripwire running attempt server_pid max_attempts timeout_seconds
   fm_herdr_lab_validate_name "$name" || return 1
-  command -v herdr >/dev/null 2>&1 || { fm_herdr_lab_error "herdr is required"; return 1; }
+  fm_herdr_lab_has_herdr || { fm_herdr_lab_error "herdr is required"; return 1; }
   command -v jq >/dev/null 2>&1 || { fm_herdr_lab_error "jq is required"; return 1; }
 
   sessions=$(fm_herdr_lab_session_list "$name" 2>/dev/null) || {
@@ -443,7 +456,7 @@ fm_herdr_lab_provision() { # <session>
       fm_herdr_lab_prepare "$name" || return 1
     fi
   fi
-  HERDR_SESSION="$name" "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/fm-proc-budget.sh" -- herdr server --session "$name" >/dev/null 2>&1 &
+  HERDR_SESSION="$name" "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/fm-proc-budget.sh" -- "$(fm_herdr_lab_bin)" server --session "$name" >/dev/null 2>&1 &
   server_pid=$!
   attempt=0
   max_attempts=300

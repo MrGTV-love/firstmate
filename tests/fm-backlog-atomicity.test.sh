@@ -68,11 +68,9 @@ make_home() {  # <name> [task-id...]
   mkdir -p "$home/state" "$home/config" "$home/data" "$home/projects"
   touch "$home/state/.last-watcher-beat"
   printf '%s\n' claude > "$home/config/crew-harness"
-  printf '%s\n' '# Backlog' '' '## In flight' '' '## Queued' '' '## Done' \
-    > "$home/data/backlog.md"
-  # Pin the adapter per case: without it fm_tasks_axi_backend would fall through
-  # to the developer's ambient tasks-axi config and silently exercise a
-  # different transition path.
+  printf '%s\n' '# Backlog' '' '## In flight' '' '## Queued' '' '## Done' > "$home/data/backlog.md"
+  # Pin the adapter per case: without it fm_tasks_axi_backend would fall through to
+  # the developer's ambient tasks-axi config and silently exercise another transition path.
   cat > "$home/.tasks.toml" <<'EOF'
 backend = "markdown"
 
@@ -81,7 +79,7 @@ path = "data/backlog.md"
 EOF
   for id in "$@"; do
     mkdir -p "$home/data/$id"
-    cat > "$home/data/$id/brief.md" <<EOF
+    fm_test_brief "$home/data/$id/brief.md" <<EOF
 # Task
 ## Captain's intent
 Exercise backlog dispatch for $id.
@@ -111,6 +109,8 @@ SH
 }
 
 home_of() { printf '%s/home\n' "$1"; }
+# Move the home's data directory to <new-data> and repoint each brief's contract= line into it.
+move_data() { local old; old="$(home_of "$1")/data"; mv "$old" "$2" && sed -i.orig "s|^contract=$old/|contract=$2/|" "$2"/*/brief.md && rm -f "$2"/*/brief.md.orig; }
 backlog_of() { printf '%s/home/data/backlog.md\n' "$1"; }
 
 add_item() {  # <case-dir> <id> [kind]
@@ -1119,7 +1119,7 @@ test_immediate_child_absolute_data_dispatches_and_completes() {
   case_dir=$(make_home immediate-child-data "$id")
   pin_markdown_backend "$case_dir"
   data="$case_dir/fm-records"
-  mv "$(home_of "$case_dir")/data" "$data"
+  move_data "$case_dir" "$data"
   data_resolved=$(cd "$data" && pwd -P)
   backlog="$data/backlog.md"
   tasks-axi add "$id" "item for $id" --kind ship --file "$backlog" >/dev/null
@@ -1145,7 +1145,7 @@ test_bare_relative_data_dispatches_and_completes() {
   case_dir=$(make_home bare-relative-data "$id")
   pin_markdown_backend "$case_dir"
   data="$case_dir/records"
-  mv "$(home_of "$case_dir")/data" "$data"
+  move_data "$case_dir" "$data"
   backlog="$data/backlog.md"
   tasks-axi add "$id" "item for $id" --kind ship --file "$backlog" >/dev/null
 
@@ -1805,14 +1805,14 @@ test_trailing_newline_data_path_fails_closed() {
   home=$(home_of "$case_dir")
   data="$home/data"$'\n'
   mv "$home/data" "$data"
-  mkdir -p "$home/data/$id"
-  cp "$data/$id/brief.md" "$home/data/$id/brief.md"
+  mkdir -p "$home/data/$id" && cp "$data/$id/brief.md" "$data/$id/contract.md" "$home/data/$id/"
   ln -s "$data" "$case_dir/data-alias"
   backlog_alias="$case_dir/data-alias/backlog.md"
   tasks-axi add "$id" "item for $id" --kind ship --file "$backlog_alias" >/dev/null
 
   out=$(FM_DATA_OVERRIDE="$data" run_ship_spawn "$case_dir" "$id") || rc=$?
   [ "$rc" -ne 0 ] || fail "trailing-newline data path bypassed dispatch transition"
+  assert_contains "$out" "directory contains an invalid control byte" "trailing-newline dispatch was not refused for its control byte"
   assert_absent "$home/state/$id.meta" \
     "trailing-newline dispatch published a task record"
   [ "$(tasks-axi show "$id" --file "$backlog_alias" 2>/dev/null | sed -n 's/^  state: *//p' | head -1)" = queued ] \
@@ -1837,7 +1837,7 @@ test_control_character_data_path_is_refused_before_cleanup() {
   id=atomic-control-data-refusal-b7
   case_dir=$(make_home control-data-refusal "$id")
   data="$case_dir/crew"$'\t'"data"
-  mv "$(home_of "$case_dir")/data" "$data"
+  move_data "$case_dir" "$data"
   backlog="$data/backlog.md"
   tasks-axi add "$id" "item for $id" --kind ship --file "$backlog" >/dev/null
 
@@ -3330,7 +3330,7 @@ test_manual_backend_home_dispatches_and_completes_without_touching_the_backlog()
   printf '%s\n' manual > "$(home_of "$case_dir")/config/backlog-backend"
   pin_markdown_backend "$case_dir"
   data="$case_dir/manual-data"
-  mv "$(home_of "$case_dir")/data" "$data"
+  move_data "$case_dir" "$data"
   data_resolved=$(cd "$data" && pwd -P)
   make_tasks_axi_incompatible "$case_dir"
   # Deliberately no backlog item: on a manual home the operator owns the file,

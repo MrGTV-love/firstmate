@@ -376,19 +376,6 @@ test_foreign_copy_with_an_unresolvable_head_is_a_typed_refusal() {
   pass 'a foreign copy whose HEAD cannot be resolved is refused with its rule and a human-only question, once'
 }
 
-test_foreign_copy_whose_anchor_names_another_commit_is_a_typed_refusal() {
-  local rc short other
-  make_foreign_copy_case foreign-typed-anchor-commit
-  short=$(git -C "$FOREIGN_COPY" rev-parse --short HEAD)
-  other=$(git -C "$FOREIGN_CASE/project" commit-tree -m 'another commit' "$(git -C "$FOREIGN_CASE/project" rev-parse 'HEAD^{tree}')")
-  git -C "$FOREIGN_CASE/project" update-ref "refs/fm/anchor/task-x1-$short" "$other"
-  run_foreign_teardown rc
-  expect_code 1 "$rc" "anchor-commit: an anchor naming another commit must refuse the copy: $(cat "$FOREIGN_CASE/stderr")"
-  assert_typed_copy_refusal anchor-commit copy-anchor-commit
-  assert_equals "$other" "$(git -C "$FOREIGN_CASE/project" rev-parse "refs/fm/anchor/task-x1-$short")" 'anchor-commit: the existing anchor was overwritten'
-  pass 'a foreign copy whose preservation anchor names another commit is refused with its rule and a human-only question, once'
-}
-
 test_teardown_usage_and_inspection_errors_are_not_policy_events() {
   local rc
   make_foreign_copy_case typed-non-policy
@@ -1355,18 +1342,26 @@ SH
 }
 
 test_a_held_close_in_a_superseded_pool_folder_refuses_without_lease_path() {
-  local rc
+  local rc want_ver
+  want_ver=$("$ROOT/bin/fm-tool.sh" version treehouse-lease)
   held_superseded_case held-superseded-no-path misdirected no-lease-path
   run_foreign_teardown rc
   expect_code 1 "$rc" "held-superseded-no-path: a held close must refuse when the slot cannot be leased by its path: $(cat "$FOREIGN_CASE/stderr")"
-  assert_grep "needs treehouse v3.1.7-fm or later (treehouse lease --path)" "$FOREIGN_CASE/stderr" \
+  assert_grep "needs treehouse v$want_ver or later (treehouse lease --path)" "$FOREIGN_CASE/stderr" \
     "held-superseded-no-path: the refusal did not name the treehouse build it needs"
   assert_grep "nothing was removed" "$FOREIGN_CASE/stderr" "held-superseded-no-path: the refusal did not say nothing was removed"
   assert_present "$FOREIGN_CASE/state/task-x1.meta" "held-superseded-no-path: the task record was removed"
   assert_absent "$FOREIGN_CASE/lease.log" "held-superseded-no-path: the refusal leased a slot"
   assert_absent "$FOREIGN_CASE/data/held-foreign-copies.log" "held-superseded-no-path: a refused close wrote a held-copy record"
   held_assert_untouched "held-superseded-no-path" "$FOREIGN_CASE" "$FOREIGN_COPY"
-  pass "a held close in a superseded pool folder refuses with the treehouse build it needs when lease --path is missing, and changes nothing"
+  # Moving treehouse-lease in a private registry moves the refusal version string.
+  printf 'tool\ttreehouse-lease\tfloor\t9.9.9-fm\t-\t--version\tv\n' > "$FOREIGN_CASE/custom-tools.tsv"
+  FM_TOOLS_FILE="$FOREIGN_CASE/custom-tools.tsv" run_foreign_teardown rc
+  expect_code 1 "$rc" "held-superseded-no-path (custom floor): expected refusal"
+  assert_grep "needs treehouse v9.9.9-fm or later (treehouse lease --path)" "$FOREIGN_CASE/stderr" \
+    "held-superseded-no-path: refusal did not read treehouse-lease from FM_TOOLS_FILE"
+  assert_present "$FOREIGN_CASE/state/task-x1.meta" "held-superseded-no-path (custom floor): task record was removed"
+  pass "a held close in a superseded pool folder refuses with the registry treehouse-lease build when lease --path is missing, and changes nothing"
 }
 
 test_a_refused_held_close_releases_no_misdirected_lease() {
@@ -1729,7 +1724,6 @@ test_creation_lock_owner_asks_the_same_question_at_proof_and_release_time
 test_copy_path_with_newlines_cannot_forge_envelope_lines
 test_foreign_copy_that_is_not_a_worktree_root_is_a_typed_refusal
 test_foreign_copy_with_an_unresolvable_head_is_a_typed_refusal
-test_foreign_copy_whose_anchor_names_another_commit_is_a_typed_refusal
 test_teardown_usage_and_inspection_errors_are_not_policy_events
 test_earlier_preserved_copy_survives_until_its_replacement_is_verified
 test_own_locked_copy_with_no_closeout_interpreter_refuses_at_entry

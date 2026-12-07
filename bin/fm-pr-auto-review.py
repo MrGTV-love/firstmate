@@ -92,9 +92,9 @@ none the read is never recorded, the head is held as `served model unknown` for 
 read is requested for it. Main's runner prints that line only when one model served every reply and
 prints nothing otherwise, so a read it cannot vouch for holds for Main.
 Before any reader is dispatched the contract must be complete: a non-empty brief.md, at least one
-non-empty Definition Of Done (the brief's `## Definition Of Done (task)` section, the file its unfenced in-section
-`DoD file:` line names under data/, or data/dod/<task>.md, all read through bin/fm-dod-lib.sh's section reader) and
-that named file; otherwise the head is held as `review pack not built: contract source missing: <names>` and nothing runs.
+non-empty Definition Of Done (the brief's `## Definition Of Done (task)` section, the task contract its unfenced
+in-section `contract=` line names under data/, or data/dod/<task>.md, all read through bin/fm-dod-lib.sh's section
+reader) and that named contract; otherwise the head is held as `review pack not built: contract source missing: <names>` and nothing runs.
 The protected-class decision reads every review row recorded for the exact head, whoever recorded it
 (for a PASS verify carried from an earlier head, the rows of that reviewed head, whose change is the same):
 any yes, missing or malformed answer, any report that is gone or no longer matches its recorded digest,
@@ -137,6 +137,7 @@ PRIOR_REPORT_MAX_BYTES = 65536
 
 
 _RECORD_MODULE = []
+_REDESIGN_MODULE = []
 
 
 def load_record_module():
@@ -146,6 +147,15 @@ def load_record_module():
         spec.loader.exec_module(module)
         _RECORD_MODULE.append(module)
     return _RECORD_MODULE[0]
+
+
+def load_redesign_module():
+    if not _REDESIGN_MODULE:
+        spec = importlib.util.spec_from_file_location("fm_premise_redesign", BIN / "fm-premise-redesign-check.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        _REDESIGN_MODULE.append(module)
+    return _REDESIGN_MODULE[0]
 
 
 def family(model_id):
@@ -274,13 +284,22 @@ def flush_wakes(home, task, side):
 
 
 def gh_view(url):
-    fields = "state,isDraft,mergeable,mergeStateStatus,headRefOid,baseRefName,baseRefOid,statusCheckRollup"
+    fields = "state,isDraft,mergeable,mergeStateStatus,headRefOid,baseRefName,baseRefOid,statusCheckRollup,labels"
     result = run(["gh", "pr", "view", url, "--json", fields])
     try:
         view = json.loads(result.stdout) if result.returncode == 0 else None
     except ValueError:
         view = None
     return view if isinstance(view, dict) and SHA.fullmatch(str(view.get("headRefOid", ""))) else None
+
+
+def is_repair_lane(meta, view):
+    if (meta or {}).get("mode") == "repair-lane":
+        return True
+    if str((meta or {}).get("repair_lane", "")).lower() in ("1", "true", "yes"):
+        return True
+    labels = (view or {}).get("labels") or []
+    return any(isinstance(lbl, dict) and lbl.get("name") == "repair-lane" for lbl in labels)
 
 
 def queue_state(url):
@@ -680,15 +699,20 @@ def collect(home, task, url, sha, base, side, meta):
 def brief_dod(brief):
     """(present, span, pointer) for the brief's Definition Of Done, read by bin/fm-dod-lib.sh, the one owner of that section.
 
-    present: the `## Definition Of Done (task)` heading exists outside a fence. span: the lines through
-    `## How You're Graded`. pointer: the unfenced `DoD file: <absolute path>` line inside that span, if any.
-    Returns a string instead when no Definition Of Done can be named: the DoD file directive problem
-    fm_brief_task_dod_file_problem reports, or the reader's own failure. The caller reports it as a missing source.
+    present: the `## Definition Of Done (task)` heading exists outside a fence. span: that section's body.
+    pointer: the task contract its unfenced in-section `contract=<absolute path>` line names, if any.
+    Returns a string instead when no Definition Of Done can be named: the contract line problem
+    fm_brief_contract reports (conflicting or relative lines), a retired `DoD file:` line with no
+    contract line, or the reader's own failure. The caller
+    reports it as a missing source.
     """
     script = ('. "$1/fm-dod-lib.sh" || exit 3; fm_brief_heading_present "$2" "$FM_TASK_DOD_SECTION_TITLE" || exit 4; '
-              'if problem=$(fm_brief_task_dod_file_problem "$2"); then printf "%s" "$problem"; exit 5; fi; '
-              'fm_brief_task_dod_file "$2"; printf "\\0"; '
-              'fm_brief_heading_span "$2" "$FM_TASK_DOD_SECTION_TITLE" "$FM_TASK_DOD_GRADED_TITLE"')
+              'rc=0; contract=$(fm_brief_contract "$2") || rc=$?; '
+              'case $rc in 0) ;; 1) contract= ;; *) printf "%s" "$contract"; exit 5 ;; esac; '
+              'if [ -z "$contract" ] && fm_brief_heading_parse "$2" "$FM_TASK_DOD_SECTION_TITLE" unfenced-body | grep -q "^DoD file:"; then '
+              'printf "retired DoD file: line; name the adopted contract on a contract= line"; exit 5; fi; '
+              'printf "%s\\0" "$contract"; '
+              'fm_brief_heading_body "$2" "$FM_TASK_DOD_SECTION_TITLE"')
     done = run(["bash", "-c", script, "fm-pr-auto-review", str(BIN), str(brief)])
     if done.returncode == 4:
         return False, "", ""
@@ -808,21 +832,26 @@ def contract_text_with_brief(home, task):
                     os.unlink(tmp_path)
                 except OSError:
                     pass
-        if isinstance(section, str):
+        pin = ((read_meta(home, task) or {}).get("contract") or "").rpartition("@")[0]
+        if isinstance(section, str) and not pin:
             absent.append(section)
         else:
-            present, span, pointer = section
+            present, span, pointer = (True, "", pin) if isinstance(section, str) else section
+            pointer = pin or pointer
             dod = present and not pointer and bool(span.strip())
             target = Path(os.path.realpath(pointer)) if pointer else None
-            if target is not None and data_root in target.parents:
-                sources.insert(0, (f"DoD file {target.name}", target))
+            if target is not None:
+                if data_root in target.parents:
+                    sources.insert(0, (f"contract {target.name}", target))
+                else:
+                    absent.append(f"contract {target.name} is outside data/")
     else:
         absent.append("brief.md")
     for name, path in sources:
         try:
             os.lstat(str(path))
         except (FileNotFoundError, NotADirectoryError):
-            if name.startswith("DoD file "):
+            if name.startswith("contract "):
                 absent.append(name)
             continue
         except OSError:
@@ -843,7 +872,7 @@ def contract_text_with_brief(home, task):
             sfd = os.open(str(path), os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))
             st = os.fstat(sfd)
             if not stat.S_ISREG(st.st_mode):
-                if name.startswith("DoD file "):
+                if name.startswith("contract "):
                     absent.append(name)
                 elif not stat.S_ISDIR(st.st_mode):
                     absent.append(f"{name} is not a regular file")
@@ -855,7 +884,7 @@ def contract_text_with_brief(home, task):
                 sfd = -1
                 body = fh.read().decode("utf-8", errors="replace")
         except FileNotFoundError:
-            if name.startswith("DoD file "):
+            if name.startswith("contract "):
                 absent.append(name)
             continue
         except OSError:
@@ -869,7 +898,7 @@ def contract_text_with_brief(home, task):
                 except OSError:
                     pass
         if not body.strip():
-            if name.startswith("DoD file "):
+            if name.startswith("contract "):
                 absent.append(name)
             continue
         dod = True
@@ -877,7 +906,7 @@ def contract_text_with_brief(home, task):
             seen.add(body)
             parts.append(f"<!-- {name} -->\n{body}")
     if not dod:
-        absent.append("a Definition Of Done (the brief's section, a DoD file it names, or dod/<task>.md)")
+        absent.append("a Definition Of Done (the brief's section, the contract it names, or dod/<task>.md)")
     for folder in (home.state / f"{task}.inbox" / "handled", home.state / f"{task}.inbox"):
         for message in sorted(folder.glob("*.msg")) if folder.is_dir() else []:
             body = message.read_text(encoding="utf-8", errors="replace").split("\n--\n", 1)[-1]
@@ -889,9 +918,9 @@ def contract_text(home, task):
     """(text, absent): the brief, its Definition Of Done and every steering message, which is what the reader judges against.
 
     absent names each required source that is missing or empty: the brief, at least one Definition Of
-    Done and the file a DoD pointer names. A Definition Of Done is the brief's own section, or the file
-    its unfenced in-section `DoD file: <absolute path>` line names (which then replaces the section, as
-    bin/fm-dod-lib.sh reads it), or data/dod/<task>.md. A pointer outside data/ is never read.
+    Done and the contract the brief names. A Definition Of Done is the brief's own section, or the task
+    contract its unfenced in-section `contract=<absolute path>` line names (which then replaces the
+    section, as bin/fm-dod-lib.sh reads it), or data/dod/<task>.md. A pointer outside data/ is never read and is named in absent.
     An existing DoD source that cannot be read, or that is brief.md itself (by path or hard link),
     is also named in absent. Steering messages are optional.
     """
@@ -907,38 +936,21 @@ def ci_text(sha, view):
     return "\n".join(rows) + "\n"
 
 
-def prior_fail_streak(home, url, sha):
+def prior_fail_streak(home, url, sha, side=None):
     """(failed_heads, latest_fail) for consecutive distinct prior heads that ended in FAIL before sha.
 
-    Walks recorded review rows for this PR newest-first, skipping rows for sha itself.
-    Stops at the first captain-word or PASS row on another head, so any cleared round
-    resets the streak. Returns ([], None) when no prior FAIL streak exists or history
-    cannot be read.
+    Merges recorded review rows in state/review-records.jsonl with sidecar FAIL outcomes so
+    unrecorded FAILs (for example reports whose fact lines failed to parse) cannot hide a streak.
+    Stops at the first captain-word or PASS row on another head, so any cleared round resets
+    the streak.
     """
-    record = load_record_module()
-    try:
-        with record.ledger(False, home.home) as fd:
-            _, rows = record.newest(fd, record.canonical_pr(url))
-    except (record.RecordError, OSError, ValueError):
-        return [], None
-    failed_heads, seen, latest_fail = [], set(), None
-    for row in reversed(rows):
-        if row.get("head") == sha:
-            continue
-        if row.get("kind") == "captain-word":
-            break
-        if row.get("kind") != "review":
-            continue
-        if row.get("verdict") == "PASS":
-            break
-        if row.get("verdict") == "FAIL":
-            prev_head = row["head"]
-            if latest_fail is None:
-                latest_fail = row
-            if prev_head not in seen:
-                seen.add(prev_head)
-                failed_heads.append(prev_head)
-    return failed_heads, latest_fail
+    redesign = load_redesign_module()
+    return redesign.unified_fail_streak(
+        url, sha,
+        home_path=home.home,
+        state_dir=home.state,
+        sidecar_data=side.data if side is not None else None,
+    )
 
 
 def read_prior_report(row):
@@ -1125,7 +1137,7 @@ def read_worker(run_dir, fd):
 def step(home, task):
     meta = read_meta(home, task)
     url = (meta or {}).get("pr", "")
-    if (meta is None or meta.get("kind") != "ship" or meta.get("mode") not in ("no-mistakes", "direct-PR")
+    if (meta is None or meta.get("kind") != "ship" or meta.get("mode") not in ("no-mistakes", "direct-PR", "repair-lane")
             or not PR_URL.fullmatch(url)):
         return
     home.root.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -1192,6 +1204,9 @@ def advance(home, task, url, meta, side):
         phase(side, sha, "waiting", reason)
         side.save()
         return
+    if is_repair_lane(meta, view):
+        merge_repair_lane(home, task, url, sha, side, meta)
+        return
     outcome = verify(home, task, url, sha, base)
     error = outcome.get("error") or {}
     if outcome.get("ok") is True:
@@ -1255,13 +1270,30 @@ def advance(home, task, url, meta, side):
         emit(home, task, side, sha, "nothing-to-read", f"held: {reason} at {sha[:12]}",
              f"{reason} at {sha[:12]}, yet verify does not accept it: {str(error.get('message', ''))[:160]}")
         return
-    failed_heads, prior_fail = prior_fail_streak(home, url, sha)
+    failed_heads, prior_fail = prior_fail_streak(home, url, sha, side=side)
     if MAX_FAIL_ROUNDS > 0 and len(failed_heads) >= MAX_FAIL_ROUNDS:
         short_heads = ",".join(h[:12] for h in failed_heads)
         reason = f"review loop cap reached ({len(failed_heads)} consecutive failed heads: {short_heads})"
         phase(side, sha, "held", reason)
         emit(home, task, side, sha, "review-loop-cap", f"held: {reason} at {sha[:12]}; Main decides next step",
              f"{url} hit the review loop cap at {sha[:12]} ({len(failed_heads)} consecutive failed heads: {short_heads}); no further automatic review requested, Main decides next step")
+        return
+    redesign_check = load_redesign_module().check_redesign(
+        url=url,
+        sha=sha,
+        home_path=home.home,
+        state_dir=home.state,
+        task=task,
+        sidecar_data=side.data,
+        worktree=meta.get("worktree") or None,
+    )
+    if not redesign_check["ok"]:
+        short_heads = ",".join(h[:12] for h in redesign_check["failed_heads"])
+        reason = f"premise redesign required ({len(redesign_check['failed_heads'])} consecutive failed heads: {short_heads}): {redesign_check['reason']}"
+        phase(side, sha, "held", reason)
+        emit(home, task, side, sha, "premise-redesign-required",
+             f"held: {reason} at {sha[:12]}",
+             f"{url} refused automatic re-review at {sha[:12]}: {reason}; write {redesign_check['redesign_path']} (schema fm-premise-redesign.v1) or record an owner convergence ruling")
         return
     runner, why = runner_path(home)
     if not runner:
@@ -1285,6 +1317,31 @@ def advance(home, task, url, meta, side):
         emit(home, task, side, sha, f"pack:{problem}", f"held: review pack not built for {sha[:12]}: {problem}",
              f"review pack not built for {sha[:12]}: {problem}")
     side.save()
+
+
+def merge_repair_lane(home, task, url, sha, side, meta):
+    """Merge a gate-removal repair-lane PR directly once exact-head CI is green, with no review loop."""
+    head = side.head(sha)
+    if head.get("merge_next", 0) > time.time():
+        phase(side, sha, "waiting", "repair-lane merge retry backoff")
+        return
+    env = home.env()
+    if meta.get("worktree"):
+        env["FM_REPAIR_LANE_FAST_GUARDS_ROOT"] = meta["worktree"]
+    done = subprocess.run([str(BIN / "fm-pr-merge.sh"), task, url, "--repair-lane"],
+                          capture_output=True, text=True, check=False, env=env)
+    if done.returncode == 0:
+        head["outcome"] = {"kind": "merged", "detail": url}
+        phase(side, sha, "merged", url)
+        emit(home, task, side, sha, "merged", f"merged (repair-lane, no review loop): {url} at {sha[:12]}")
+        return
+    detail = ((done.stderr or "") + (done.stdout or "")).strip().splitlines()
+    summary = detail[-1][:200] if detail else f"exit {done.returncode}"
+    head["merge_next"] = int(time.time()) + MERGE_RETRY
+    phase(side, sha, "waiting", f"repair-lane merge refused: {summary}")
+    emit(home, task, side, sha, f"repair-lane-merge-refused:{summary[:80]}",
+         f"waiting: repair-lane merge refused at {sha[:12]}: {summary}",
+         f"{url} repair-lane merge refused at {sha[:12]}: {summary}")
 
 
 def protected_reasons(url, sha, meta, outcome=None):

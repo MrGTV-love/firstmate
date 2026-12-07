@@ -20,6 +20,7 @@ HERDR_LAB_HELPER=${HERDR_LAB_HELPER:-$ROOT/bin/fm-herdr-lab.sh}
 [ -x "$HERDR_LAB_HELPER" ] || { echo "skip: live: Herdr lab helper not executable at $HERDR_LAB_HELPER"; exit 0; }
 
 HERDR_ORIGINAL_PATH=$PATH
+REAL_HERDR=$(fm_test_herdr_bin) || fail "herdr not found"
 TMP_ROOT=$(fm_test_tmproot fm-herdr-agent-exit-shell-e2e)
 FAKEBIN="$TMP_ROOT/fakebin"
 PROJECT="$TMP_ROOT/project"
@@ -28,7 +29,7 @@ mkdir -p "$FAKEBIN" "$PROJECT" "$PI_DIR"
 printf '# Isolated herdr agent-exit lab\n' > "$PROJECT/AGENTS.md"
 
 HERDR_LAB_SESSION=$("$HERDR_LAB_HELPER" name fm-herdr-agent-exit-shell)
-export HERDR_LAB_HELPER HERDR_LAB_SESSION HERDR_ORIGINAL_PATH
+export HERDR_LAB_HELPER HERDR_LAB_SESSION HERDR_ORIGINAL_PATH REAL_HERDR
 
 cleanup() {
   local status=$?
@@ -54,14 +55,14 @@ set -- "${args[@]}"
 for arg in "$@"; do
   case "$arg" in --session|--session=*) exit 9 ;; esac
 done
-exec env PATH="$HERDR_ORIGINAL_PATH" "$HERDR_LAB_HELPER" run "$HERDR_LAB_SESSION" "$@"
+exec env FM_HERDR_BIN="$REAL_HERDR" PATH="$HERDR_ORIGINAL_PATH" "$HERDR_LAB_HELPER" run "$HERDR_LAB_SESSION" "$@"
 SH
 chmod +x "$FAKEBIN/herdr"
 
-lab() { env PATH="$HERDR_ORIGINAL_PATH" "$HERDR_LAB_HELPER" run "$HERDR_LAB_SESSION" "$@"; }
+lab() { env FM_HERDR_BIN="$REAL_HERDR" PATH="$HERDR_ORIGINAL_PATH" "$HERDR_LAB_HELPER" run "$HERDR_LAB_SESSION" "$@"; }
 
 classify_pane() {  # <pane_id>
-  PATH="$FAKEBIN:$HERDR_ORIGINAL_PATH" bash -c '
+  FM_HERDR_BIN="$FAKEBIN/herdr" PATH="$FAKEBIN:$HERDR_ORIGINAL_PATH" bash -c '
     set -u
     . "$1/bin/backends/herdr.sh"
     fm_backend_herdr_pane_agent_state "$2" "$3"
@@ -69,7 +70,7 @@ classify_pane() {  # <pane_id>
 }
 
 classify_recovery() {  # <pane_id>
-  PATH="$FAKEBIN:$HERDR_ORIGINAL_PATH" bash -c '
+  FM_HERDR_BIN="$FAKEBIN/herdr" PATH="$FAKEBIN:$HERDR_ORIGINAL_PATH" bash -c '
     set -u
     . "$1/bin/backends/herdr.sh"
     fm_backend_herdr_agent_state "$2:$3"
