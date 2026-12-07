@@ -31,7 +31,7 @@ with --add-dir:
   omp:    print mode with --session-dir in this runner's temporary directory, .omp/fm-no-helpers-overlay.yml,
           an overlay that empties the model's fallback chain, no extensions, rules or context files, and
           --skills assess-done-and-grade; omp finds the staged copy through its .claude/skills discovery.
-The run is bounded by FM_REVIEW_RUNNER_TIMEOUT seconds (default 3600); a run past it is killed and exits 124.
+When FM_REVIEW_RUNNER_TIMEOUT is set to a positive number of seconds, a run past it is killed and exits 124; unset runs unbounded.
 
 Skill receipt, checked before anything else once the harness exits: every staged file must still hash to the
 bytes the runner wrote, the reader must have loaded assess-done-and-grade through the harness's skill
@@ -75,7 +75,7 @@ KEEP_ENV = ("HOME", "PATH", "USER", "LOGNAME", "SHELL", "LANG", "LC_ALL", "LC_CT
             "https_proxy", "http_proxy", "no_proxy", "SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS")
 # A proxy URL can carry user:password@; the TeamClaude launcher sets its own proxy over these, omp uses them as given.
 PROXY_ENV = ("HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy")
-TIMEOUT = int(os.environ.get("FM_REVIEW_RUNNER_TIMEOUT", "3600") or 3600)
+TIMEOUT = int(os.environ.get("FM_REVIEW_RUNNER_TIMEOUT", "") or 0)
 HEX_SHA = re.compile(r"[0-9a-fA-F]{40}|[0-9a-fA-F]{64}")
 TASK_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 
@@ -479,14 +479,14 @@ def remove(run_dir):
 
 
 def launch(argv, env, cwd):
-    """The harness's exit status and combined output; 124 when it ran past TIMEOUT and was killed."""
+    """The harness's exit status and combined output; 124 when TIMEOUT is set and it ran past it."""
     try:
         proc = subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                 stderr=subprocess.STDOUT, text=True, start_new_session=True)
     except OSError as exc:
         raise Refused(f"cannot start {argv[0]}: {exc}")
     try:
-        out, _ = proc.communicate(timeout=TIMEOUT)
+        out, _ = proc.communicate(timeout=TIMEOUT if TIMEOUT > 0 else None)
         return proc.returncode, out or ""
     except subprocess.TimeoutExpired:
         os.killpg(proc.pid, signal.SIGKILL)
