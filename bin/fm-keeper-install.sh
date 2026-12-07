@@ -107,6 +107,12 @@ fi
 usage() { sed -n '2,61p' "$0" | sed 's/^# \{0,1\}//'; }
 die() { printf 'error: %s\n' "$1" >&2; exit 1; }
 
+if [ "$(uname)" != Darwin ] && [ -z "${XDG_RUNTIME_DIR:-}" ] && [ -d "/run/user/$(id -u)" ]; then
+  export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+  [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ] || [ ! -S "$XDG_RUNTIME_DIR/bus" ] \
+    || export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
+fi
+
 SUM=$(printf '%s' "$FM_HOME" | cksum | cut -d' ' -f1)
 LABEL="com.firstmate.keeper.$SUM"
 PLIST="$AGENT_DIR/$LABEL.plist"
@@ -255,19 +261,31 @@ legacy_present() {  # <kind>
   [ -f "$AGENT_DIR/$label.plist" ] || [ -n "$(legacy_labels "$1")" ] || loaded "$label"
 }
 
-plist_home() {  # <plist>
-  python3 -I -c 'import plistlib, sys; print(plistlib.load(open(sys.argv[1], "rb"))["EnvironmentVariables"]["FM_HOME"])' "$1" 2>/dev/null
+plist_env() {  # <plist> <name>
+  python3 -I -c 'import plistlib, sys; print(plistlib.load(open(sys.argv[1], "rb"))["EnvironmentVariables"].get(sys.argv[2], ""))' "$1" "$2" 2>/dev/null
 }
+plist_home() { plist_env "$1" FM_HOME; }
 
-unit_home() {  # <service>
-  python3 -I - "$1" <<'PY' 2>/dev/null
+unit_env() {  # <service> <name>
+  python3 -I - "$1" "$2" <<'PY' 2>/dev/null
 import shlex, sys
 for line in open(sys.argv[1]).read().splitlines():
     if line.startswith("Environment="):
         name, _, value = shlex.split(line[len("Environment="):].replace("%%", "%"))[0].partition("=")
-        if name == "FM_HOME":
+        if name == sys.argv[2]:
             print(value)
 PY
+}
+unit_home() { unit_env "$1" FM_HOME; }
+
+adopt_installed_state() {
+  local baked=
+  if [ "$BACKEND" = launchd ]; then
+    [ ! -f "$PLIST" ] || baked=$(plist_env "$PLIST" FM_STATE_OVERRIDE)
+  else
+    [ ! -f "$SERVICE" ] || baked=$(unit_env "$SERVICE" FM_STATE_OVERRIDE)
+  fi
+  [ -z "$baked" ] || STATE=$baked
 }
 
 legacy_labels() {  # <kind>; labels of this home's legacy agents, whatever spelling named the home
@@ -449,9 +467,10 @@ drain_tick() {
 cmd_uninstall() {
   local unit rc
   require_seams
+  adopt_installed_state
   if [ "$BACKEND" = launchd ]; then
     launchd_bootout "$LABEL" || die "launchctl still has $LABEL loaded"
-    rm -f "$PLIST"
+    rm -f "$PLIST" || die "cannot remove $PLIST"
   else
     "$SYSTEMCTL" --user disable --now "$UNIT.timer" >/dev/null 2>&1 || true
     "$SYSTEMCTL" --user stop "$UNIT.service" >/dev/null 2>&1 || true
@@ -463,7 +482,7 @@ cmd_uninstall() {
         2) die "systemd could not confirm $unit is inactive" ;;
       esac
     done
-    rm -f "$SERVICE" "$TIMER" "$STATE/.keeper-converged"
+    rm -f "$SERVICE" "$TIMER" "$STATE/.keeper-converged" || die "cannot remove the unit files of $UNIT"
     "$SYSTEMCTL" --user daemon-reload >/dev/null 2>&1 || true
   fi
   drain_tick
@@ -473,6 +492,7 @@ cmd_uninstall() {
 cmd_snapshot() {  # <dir>
   local dir=$1 file rc load enabled copied=0 active=0
   require_seams
+  adopt_installed_state
   mkdir -p "$dir" || die "cannot create $dir"
   if [ "$BACKEND" = launchd ]; then
     rc=0
@@ -531,6 +551,7 @@ cmd_restore() {  # <dir>
     for file in "$SERVICE" "$TIMER"; do
       [ ! -f "$dir/$(basename "$file")" ] || cp -p "$dir/$(basename "$file")" "$file" || die "cannot restore $file"
     done
+    adopt_installed_state
     "$SYSTEMCTL" --user daemon-reload || die "systemctl --user daemon-reload failed"
     if [ -e "$dir/enabled" ]; then
       "$SYSTEMCTL" --user enable "$UNIT.timer" || die "systemctl --user enable failed for $UNIT.timer"

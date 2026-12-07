@@ -1532,6 +1532,9 @@ teardown_descendant_slot_leased() {  # <slot>
 }
 teardown_release_locks() {
   local status=$? i
+  if declare -F keeper_restore_armed >/dev/null 2>&1; then
+    keeper_restore_armed "$status"
+  fi
   if [ -n "$BACKLOG_CLOSE_STAGE" ]; then
     fm_backlog_record_remove "$BACKLOG_CLOSE_STAGE" "pending-close staged record" "$STATE" || true
   fi
@@ -6737,37 +6740,44 @@ keeper_installer() {  # <home> <args...>; the retired home's own paths, never th
     FM_HOME="$home" "$SCRIPT_DIR/fm-keeper-install.sh" "$@"
 }
 
-remove_firstmate_home() {
-  local rc=0
-  KEEPER_SNAPSHOT=
-  KEEPER_RETIRED_FOR=
-  KEEPER_RESTORE=
-  remove_firstmate_home_retiring_keeper "$@" || rc=$?
-  if [ "$rc" -ne 0 ] && [ -n "$KEEPER_RESTORE" ] && [ -e "$KEEPER_RETIRED_FOR" ]; then
-    if ! keeper_installer "$KEEPER_RETIRED_FOR" restore "$KEEPER_SNAPSHOT" >/dev/null 2>&1; then
-      echo "warning: could not restore the keeper job of $KEEPER_RETIRED_FOR; its saved files are kept in $KEEPER_SNAPSHOT" >&2
-      return "$rc"
-    fi
-  fi
-  [ -z "$KEEPER_SNAPSHOT" ] || rm -rf -- "$KEEPER_SNAPSHOT"
-  return "$rc"
+KEEPER_ARMED_HOMES=()
+KEEPER_ARMED_SNAPS=()
+
+keeper_retire_home() {  # <home> <label>; drains the home's keeper before anything of it closes
+  local home=$1 label=$2 abs snap
+  [ -n "$home" ] && [ -d "$home" ] || return 0
+  [ -x "$SCRIPT_DIR/fm-keeper-install.sh" ] || return 0
+  abs=$(cd "$home" 2>/dev/null && pwd -P) || return 0
+  snap=$(mktemp -d "${TMPDIR:-/tmp}/fm-keeper-snapshot.XXXXXX") || return 1
+  keeper_installer "$abs" snapshot "$snap" >/dev/null \
+    || { rm -rf -- "$snap"; echo "error: could not snapshot the keeper job of $label $abs" >&2; return 1; }
+  KEEPER_ARMED_HOMES+=("$abs")
+  KEEPER_ARMED_SNAPS+=("$snap")
+  keeper_installer "$abs" uninstall >/dev/null \
+    || { echo "error: could not retire the keeper job of $label $abs" >&2; return 1; }
 }
 
-remove_firstmate_home_retiring_keeper() {
+keeper_restore_armed() {  # <exit-status>; a failed teardown puts back the job it retired
+  local status=$1 i
+  for ((i=0; i<${#KEEPER_ARMED_HOMES[@]}; i++)); do
+    if [ "$status" -ne 0 ] && [ -e "${KEEPER_ARMED_HOMES[$i]}" ]; then
+      if ! keeper_installer "${KEEPER_ARMED_HOMES[$i]}" restore "${KEEPER_ARMED_SNAPS[$i]}" >/dev/null 2>&1; then
+        echo "warning: could not restore the keeper job of ${KEEPER_ARMED_HOMES[$i]}; its saved files are kept in ${KEEPER_ARMED_SNAPS[$i]}" >&2
+        continue
+      fi
+    fi
+    rm -rf -- "${KEEPER_ARMED_SNAPS[$i]}"
+  done
+  KEEPER_ARMED_HOMES=()
+  KEEPER_ARMED_SNAPS=()
+}
+
+remove_firstmate_home() {
   local home=$1 label=$2 expected_id=$3 registry=$4 abs_home_path process_event_backup
   [ -n "$home" ] || return 0
   [ -e "$home" ] || return 0
   abs_home_path=$(validate_firstmate_home_for_removal "$home" "$label" "$expected_id" "$registry") || return 1
   [ -n "$abs_home_path" ] || return 0
-  if [ -x "$SCRIPT_DIR/fm-keeper-install.sh" ]; then
-    KEEPER_SNAPSHOT=$(mktemp -d "${TMPDIR:-/tmp}/fm-keeper-snapshot.XXXXXX") || return 1
-    KEEPER_RETIRED_FOR=$abs_home_path
-    keeper_installer "$abs_home_path" snapshot "$KEEPER_SNAPSHOT" >/dev/null \
-      || { echo "error: could not snapshot the keeper job of $label $abs_home_path" >&2; return 1; }
-    KEEPER_RESTORE=1
-    keeper_installer "$abs_home_path" uninstall >/dev/null \
-      || { echo "error: could not retire the keeper job of $label $abs_home_path" >&2; return 1; }
-  fi
   process_event_backup=$(snapshot_firstmate_home_process_events "$abs_home_path" "$label") || return 1
   if ! cleanup_firstmate_home_process_events "$abs_home_path" "$label"; then
     restore_firstmate_home_process_events "$abs_home_path" "$label" "$process_event_backup" || return $?
@@ -7511,6 +7521,9 @@ cleanup_firstmate_home_children() {
     teardown_child_copy_route "$child_meta" "$child_id" "$child_kind" "$child_backend" "$child_proj" "$child_wt" || return 1
     child_route=$TEARDOWN_CHILD_ROUTE
     child_owner_rc=$TEARDOWN_CHILD_OWNER_RC
+    if [ "$child_kind" = secondmate ]; then
+      keeper_retire_home "$(meta_value "$child_meta" home)" "child firstmate home" || return 1
+    fi
     if [ -n "$child_t" ]; then
       if [ "$child_backend" = herdr ]; then
         fm_backend_herdr_parse_target "$child_t" || return 1
@@ -7750,6 +7763,7 @@ if [ "$KIND" = secondmate ]; then
   fm_lock_acquire_wait "$LOCAL_HANDOFF_LOCK" || exit 1
   [ -n "$HOME_PATH" ] || HOME_PATH=$WT
   validate_firstmate_home_for_removal "$HOME_PATH" "secondmate home" "$ID" "$SECONDMATE_REG" >/dev/null || exit 1
+  keeper_retire_home "$HOME_PATH" "secondmate home" || exit 1
   if fm_treehouse_pool_slot "$FM_ROOT" "$HOME_PATH"; then
     require_registered_slot_copies "$ID" "$HOME_PATH" || exit 1
   fi

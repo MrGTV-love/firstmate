@@ -670,7 +670,7 @@ test_scheduled_tick_leaves_the_refresh_running_and_the_next_tick_supervises() {
     fake_systemctl "$dir"
     out=$(installer "$dir" "$home" uninstall --backend "$backend" 2>&1)
     expect_code 0 "$?" "uninstall asks the in-flight $backend refresh to finish and waits for it: $out"
-    python3 "$ROOT/bin/fm-keeper-lock.py" wait "$home/state/.keeper-refresh.flock" 5 \
+    python3 "$ROOT/bin/fm-keeper-lock.py" probe "$home/state/.keeper-refresh.flock" \
       || fail "the $backend refresh still holds its lock after uninstall"
     : > "$dir/release"
   done

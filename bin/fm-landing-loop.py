@@ -138,11 +138,6 @@ def run(command, home=None, cwd=None, timeout=DEFAULT_CMD_TIMEOUT):
         return subprocess.CompletedProcess(command, 127, "", str(exc))
 
 
-def keeper_tick_fds():
-    raw = os.environ.get("FM_KEEPER_TICK_FD", "")
-    return (int(raw),) if raw.isdigit() else ()
-
-
 def write_atomic(path, text):
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
@@ -762,7 +757,7 @@ def launch_update(home, item, base_name, base_tip, state_doc, state_path):
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
-            pass_fds=(lock.fileno(), req_r) + keeper_tick_fds(),
+            pass_fds=(lock.fileno(), req_r),
             start_new_session=True,
             env=home.env(),
         )

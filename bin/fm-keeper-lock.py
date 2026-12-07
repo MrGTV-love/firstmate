@@ -10,6 +10,8 @@
       once it is started; the caller sees the lock taken before it returns.
       --close-fd closes that inherited descriptor in CMD (the caller's own lock).
       Busy: exit 75.
+  fm-keeper-lock.py probe FILE
+      Exit 0 if nothing holds FILE's lock, 1 if something does. Never signals or waits.
   fm-keeper-lock.py wait FILE SECONDS
       Ask each holder of FILE to finish, then wait up to SECONDS for the lock. A
       holder is the process recorded beside the file, signalled only while its
@@ -42,12 +44,17 @@ def take(path):
             return None
         raise
     os.set_inheritable(fd, True)
+    try:
+        os.unlink(path + ".pid")
+    except OSError:
+        pass
     return fd
 
 
 def started(pid):
     try:
-        out = subprocess.run(["ps", "-o", "lstart=", "-p", str(pid)], capture_output=True, text=True).stdout
+        out = subprocess.run(["ps", "-o", "lstart=", "-p", str(pid)], capture_output=True, text=True,
+                             env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "TZ": "UTC", "LC_ALL": "C"}).stdout
     except OSError:
         return ""
     return out.strip()
@@ -139,20 +146,37 @@ def run_wait(path, seconds):
                 raise
         current = holder(path)
         if current and current not in signalled:
-            signalled.add(current)
             try:
-                os.kill(current[0], signal.SIGTERM)
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return 0
             except OSError:
                 pass
+            if holder(path) == current:
+                signalled.add(current)
+                try:
+                    os.kill(current[0], signal.SIGTERM)
+                except OSError:
+                    pass
         if time.monotonic() >= deadline:
             return 1
         time.sleep(0.2)
+
+
+def run_probe(path):
+    fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        return 1
+    return 0
 
 
 def main(argv):
     if len(argv) < 3:
         usage()
     mode, path = argv[1], argv[2]
+    if mode == "probe":
+        return run_probe(path)
     if mode == "wait":
         if len(argv) != 4:
             usage()
