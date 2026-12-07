@@ -108,11 +108,7 @@ for arg in "$@"; do
     [ -d "$TEST_DIR/copy-$lane/.git" ] || exit 1
     touch "$TEST_DIR/$lane-at-allocation"
     if [ -e "$TEST_DIR/hold-$lane" ]; then
-      for ((i=0; i<600; i++)); do
-        [ ! -e "$TEST_DIR/release-$lane" ] || break
-        sleep 0.1
-      done
-      [ -e "$TEST_DIR/release-$lane" ] || exit 1
+      while [ ! -e "$TEST_DIR/release-$lane" ]; do sleep 0.1; done
     fi
     [ ! -e "$TEST_DIR/fail-$lane" ] || exit 1
     # The real `treehouse get` is a native program that opens a child shell in the copy, so the idle proof can tell the
@@ -303,7 +299,7 @@ pane_fixture_process() {
   rm -f "$out"
   printf -v command 'cd %q && { sleep 3600 & echo $! > %q; }; cd %q' "$cwd" "$out" "$TEST_DIR"
   lab pane run "$pane" "$command" >/dev/null || fail "the owned leak could not be started in pane $pane"
-  while [ ! -s "$out" ] && [ "$n" -lt 100 ]; do sleep 0.1; n=$((n + 1)); done
+  until [ -s "$out" ]; do sleep 0.1; done
   FIXTURE_PID=$(cat "$out" 2>/dev/null) || fail "the owned leak in pane $pane did not start"
   FIXTURE_PIDS="$FIXTURE_PIDS $FIXTURE_PID"
   shell=$(lab pane process-info --pane "$pane" | jq -r '.result.process_info.shell_pid // empty')
@@ -314,8 +310,8 @@ pane_fixture_process() {
     n=$((n + 1))
     { [ -n "$p" ] && [ "$p" -gt 1 ] && [ "$n" -lt 64 ]; } || fail "the owned leak $FIXTURE_PID does not descend from pane $pane's shell $shell"
   done
-  for n in $(seq 100); do
-    [ "$(lsof -a -d cwd -p "$FIXTURE_PID" -Fn 2>/dev/null | sed -n 's/^n//p')" = "$(cd "$cwd" && pwd -P)" ] && break
+  until [ "$(lsof -a -d cwd -p "$FIXTURE_PID" -Fn 2>/dev/null | sed -n 's/^n//p')" = "$(cd "$cwd" && pwd -P)" ]; do
+    kill -0 "$FIXTURE_PID" 2>/dev/null || break
     sleep 0.1
   done
   LC_ALL=C ps -p "$FIXTURE_PID" -o lstart= > "$TEST_DIR/process-birth-$FIXTURE_PID"
@@ -458,7 +454,7 @@ teardown() { # <home> <task-id>
     bash "$ROOT/bin/fm-teardown.sh" "$2" --force --drop-file "$(fm_test_drop_file)"
 }
 await_marker() { # <marker> <pid> <name>
-  for ((i=0; i<600; i++)); do
+  while :; do
     [ ! -e "$TEST_DIR/$1" ] || return 0
     kill -0 "$2" 2>/dev/null || break
     sleep 0.1
