@@ -87,7 +87,17 @@ test_landed_squash() {
 
 test_unproven_pushed() {
   fixture_unproven pushed
+  git -C "$PROJ" checkout -q -b advance origin/main
+  printf 'base moved\n' > "$PROJ/base.txt"
+  git -C "$PROJ" add base.txt
+  git -C "$PROJ" commit -qm 'base moved'
+  git -C "$PROJ" push -q origin advance:main
+  git -C "$PROJ" fetch -q origin
+  local objects
+  objects=$(find "$(git -C "$PROJ" rev-parse --path-format=absolute --git-path objects)" -type f | wc -l)
   prove "$COPY" pushed HEAD
+  [ "$objects" = "$(find "$(git -C "$PROJ" rev-parse --path-format=absolute --git-path objects)" -type f | wc -l)" ] \
+    || fail 'prove of a divergent comparison wrote objects into the repository'
   [ "$PROVE_RC" = 1 ] && [ "$PROVE_OUT" = "unproven $TIP" ] || fail "pushed but unmerged: got rc=$PROVE_RC '$PROVE_OUT'"
   pass 'a pushed but unmerged commit proves unproven: a remote branch is not custody'
 }
@@ -197,6 +207,14 @@ test_release() {
   [ "$rc" = 1 ] && [ -n "$(custody_refs "$PROJ")" ] || fail "release --dropped without the captain's words: rc=$rc, $out"
   mkdir -p "$data/release"
   printf 'drop it\n' > "$data/release/captain-drop.md"
+  rc=0
+  FM_DATA_OVERRIDE="$data" bash "$CUSTODY" release --dropped "$PROJ" release >/dev/null 2>&1 || rc=$?
+  [ "$rc" = 1 ] && [ -n "$(custody_refs "$PROJ")" ] || fail "release --dropped with words but no dropped row: rc=$rc"
+  printf '## Done\n\n- [x] release - SHIP: work\n  Historical captain disposition: dropped\n  Historical deliverable of the finished work: dropped\n' > "$data/backlog.md"
+  rc=0
+  FM_DATA_OVERRIDE="$data" bash "$CUSTODY" release --dropped "$PROJ" release >/dev/null 2>&1 || rc=$?
+  [ "$rc" = 1 ] && [ -n "$(custody_refs "$PROJ")" ] || fail "release --dropped after the drop was retired: rc=$rc"
+  printf '## Done\n\n- [x] other - SHIP: work\n  dropped\n- [x] release - SHIP: work\n  Deliverable of the finished work: dropped\n' > "$data/backlog.md"
   FM_DATA_OVERRIDE="$data" bash "$CUSTODY" release --dropped "$PROJ" release >/dev/null || fail 'release --dropped failed'
   [ -z "$(custody_refs "$PROJ")" ] || fail "release --dropped kept: $(custody_refs "$PROJ")"
   pass 'release deletes only landed custody refs, and every ref after a retained captain drop'

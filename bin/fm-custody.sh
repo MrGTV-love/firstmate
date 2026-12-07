@@ -293,6 +293,20 @@ fm_custody_hold() {  # <checkout> <task> <ref>...
   done
 }
 
+# The backlog row of <task> carries the fixed note "dropped" in its body; reopening
+# or starting work renames it to "Historical captain disposition: dropped".
+fm_custody_drop_active() {  # <backlog> <task>
+  [ -f "$1" ] && awk -v id="$2" '
+    /^[-*][[:space:]]+(\[[ xX]\][[:space:]]+)?(\*\*)?[^[:space:]*]+(\*\*)?[[:space:]]+-[[:space:]]/ {
+      row = $0; sub(/^[-*][[:space:]]+(\[[ xX]\][[:space:]]+)?(\*\*)?/, "", row); sub(/(\*\*)?[[:space:]].*$/, "", row)
+      inrow = (row == id); next
+    }
+    /^[^[:space:]]/ { inrow = 0; next }
+    inrow { line = $0; gsub(/^[[:space:]]+|[[:space:]]+$/, "", line)
+            if (line == "dropped" || line == "Deliverable of the finished work: dropped") found = 1 }
+    END { exit found ? 0 : 1 }' "$1"
+}
+
 fm_custody_release() {  # [--dropped] [--base <ref>] <checkout> <task>
   local dropped=0 base_ref='' checkout task name sha rc=0 failed=0 data rows
   while [ "$#" -gt 0 ]; do
@@ -312,8 +326,8 @@ fm_custody_release() {  # [--dropped] [--base <ref>] <checkout> <task>
       # shellcheck source=bin/fm-backlog-transition-lib.sh
       . "$FM_CUSTODY_DIR/fm-backlog-transition-lib.sh"
     }
-    fm_backlog_drop_words_file_valid "$data/$task/captain-drop.md" || {
-      echo "error: no captain's drop of $task is retained at $data/$task/captain-drop.md; nothing was released" >&2
+    fm_backlog_drop_words_file_valid "$data/$task/captain-drop.md" && fm_custody_drop_active "$data/backlog.md" "$task" || {
+      echo "error: $task has no active captain's drop (retained words at $data/$task/captain-drop.md and a dropped backlog row); nothing was released" >&2
       return 1
     }
   else

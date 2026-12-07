@@ -157,7 +157,8 @@ def extra_links(common, gitdir, own_branch, state=None):
     paths = [root / name for name in ("packed-refs", "HEAD", "index", "commondir", "refs", "logs", "logs/refs", "worktrees")]
     if state:
         paths.append(Path(state) / "review-records.jsonl")
-    for folder in ("refs/heads", "logs/refs/heads", "refs/replace"):
+    paths += [root / name for name in ("refs/fm", "refs/fm/custody", "logs/refs/fm", "logs/refs/fm/custody")]
+    for folder in ("refs/heads", "logs/refs/heads", "refs/replace", "refs/fm/custody", "logs/refs/fm/custody"):
         paths.append(root / folder)
         if os.path.realpath(root / folder) == str(root / folder):
             for where, folders, names in os.walk(root / folder):
@@ -428,10 +429,8 @@ def build(args):
         created.append(f"(require-all (literal {quoted(folder)}) (vnode-type DIRECTORY))")
         lines.append("(allow file-write* " + under(
             common, re.escape(parent) + "/" + re.escape(args.task) + "-(submitted|pipeline)-" + "[0-9a-f]" * 8 + r"(\.lock)?") + ")")
-    custody_dirs = [str(Path(common) / prefix / "refs/fm/custody") for prefix in ("", "logs")]
-    for folder in custody_dirs:
-        Path(folder).mkdir(parents=True, exist_ok=True)
     lines.append("(deny file-write* " + under(common, r"(logs/)?refs/fm/custody(/.*)?") + ")")
+    lines.append("(allow file-write-create " + regex("^" + re.escape(common) + "/(logs/)?refs/fm/custody$") + ")")
     lines.append("(allow file-write* " + under(common, r"(logs/)?refs/fm/custody/" + re.escape(args.task) + r"(/.*)?") + ")")
     lines += [f"(allow file-write* {item})" for item in runtime]
     lines += [f"(allow file-write-create {item})" for item in created]
@@ -439,7 +438,7 @@ def build(args):
     lines += [f"(deny file-write* {item})" for item in harness_protected]
     # A protected folder, a folder holding protected entries, and every folder
     # above them refuse rename and deletion; creating children stays allowed.
-    anchors = deny + git_shared + custody_dirs + claude_children + [state, common, str(gates), home + "/tmp", claude_tmp, worktree]
+    anchors = deny + git_shared + claude_children + [state, common, str(gates), home + "/tmp", claude_tmp, worktree]
     if wt_claude.is_dir() and not wt_claude.is_symlink():
         anchors.append(str(wt_claude))
     fixed = []
@@ -448,6 +447,9 @@ def build(args):
         fixed += ([str(path)] if path.is_dir() else []) + [str(parent) for parent in path.parents if str(parent) != "/"]
     lines += [f"(deny file-write* (literal {quoted(path)}))" for path in dict.fromkeys(fixed)]
     lines.append(f"(deny file-write* (literal {quoted(str(wt_claude))}))")
+    for prefix in ("", "logs/"):
+        for name in ("refs/fm", "refs/fm/custody"):
+            lines.append(f"(deny file-write-unlink (literal {quoted(str(Path(common) / (prefix + name)))}))")
     lines += startup_read_rules(home)
     Path(args.profile).write_text("\n".join(lines) + "\n")
 

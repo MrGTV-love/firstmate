@@ -1244,7 +1244,7 @@ class Collector:
                  oldest, evidence=evidence,
                  source=self.source("commit provenance " + task["id"], lambda: dict(
                      self.task_source(task["id"]), kind="commits", worktree=str(Path(checkout).resolve()),
-                     head=self.git(checkout, "rev-parse", "HEAD"), commits=fingerprint(listed))))
+                     head=self.git(checkout, "rev-parse", "HEAD") if worktree else None, commits=fingerprint(listed))))
 
     def forge(self, path):
         """Pages of one conditional REST read, flattened; fm-gh-rest.sh owns the ETag cache and quota headers."""
@@ -2172,7 +2172,7 @@ class WaitVerifier:
             return c.decision_source(task, decision["identity"], source.get("pr"))
         if kind in ("pr", "commits"):
             current = dict(source, **c.task_source(task))
-            if kind == "commits":
+            if kind == "commits" and source.get("head") is not None:
                 current["head"] = c.git(source["worktree"], "rev-parse", "HEAD")
             return current
         if kind == "task":
