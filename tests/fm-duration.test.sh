@@ -281,13 +281,6 @@ blind, blind_elapsed, _, _ = creep_run('creep.blind', 'blind-creep', FM_DURATION
 assert blind.returncode == 124 and 'absolute_limit' in blind.stderr and 'no_progress' not in blind.stderr, (blind.returncode, blind.stderr)
 assert 'cpu_telemetry_unavailable' in blind.stderr and blind_elapsed >= 6, (blind_elapsed, blind.stderr)
 
-# Output alone is progress: a slow child that prints each second and uses
-# almost no CPU outlives a 3 second no-progress bound.
-slow_done = tmp / 'slow-output.done'
-slow_output = override_run('slow.output', [sys.executable, '-c', 'import pathlib, sys, time\nfor i in range(8):\n    print(i, flush=True)\n    time.sleep(1)\npathlib.Path(sys.argv[1]).touch()', str(slow_done)],
-                           FM_DURATION_NO_PROGRESS_SECS='3', FM_DURATION_ABSOLUTE_SECS='60')
-assert slow_output.returncode == 0 and 'no_progress' not in slow_output.stderr and slow_done.exists(), (slow_output.returncode, slow_output.stderr)
-
 # A stop never starts a fixed kill clock. The cleanup a stop asks for runs for as
 # long as it keeps making progress, however long that is; it is killed only when
 # it goes silent for the no-progress interval or has run for the absolute limit.
@@ -305,6 +298,21 @@ sys.argv = sys.argv[1:]
 sys.exit(module.main())
 """)
 
+# Output alone keeps the child alive, and unterminated stderr must not hide its progress reports.
+slow_done = tmp / 'slow-output.done'
+slow_output = subprocess.run([sys.executable, str(scaled_clock), str(helper), 'run', 'slow.output', '--', sys.executable, '-c',
+                              'import pathlib, sys, time\nfor _ in range(8):\n    print("tick", end="", file=sys.stderr, flush=True)\n    time.sleep(1)\npathlib.Path(sys.argv[1]).touch()', str(slow_done)],
+                             env=dict(env, FM_DURATION_NO_PROGRESS_SECS='90', FM_DURATION_ABSOLUTE_SECS='1800'), cwd=workrepo, capture_output=True, text=True, timeout=20)
+assert slow_output.returncode == 0 and 'no_progress' not in slow_output.stderr and slow_done.exists(), slow_output.stderr
+assert re.search(r'(?m)^(?:tick)+\nprogress: "slow\.output elapsed=', slow_output.stderr), slow_output.stderr
+# The threaded relay that --max-silent-seconds selects keeps the same framing.
+silent_done = tmp / 'slow-output-silent.done'
+silent_output = subprocess.run([sys.executable, str(scaled_clock), str(helper), 'run', 'slow.output.silent', '--', sys.executable, '-c',
+                                'import pathlib, sys, time\nfor _ in range(8):\n    print("tick", end="", file=sys.stderr, flush=True)\n    time.sleep(1)\npathlib.Path(sys.argv[1]).touch()', str(silent_done)],
+                               env=dict(env, FM_DURATION_MAX_SILENT_SECS='150', FM_DURATION_NO_PROGRESS_SECS='300', FM_DURATION_ABSOLUTE_SECS='1800'), cwd=workrepo, capture_output=True, text=True, timeout=30)
+assert silent_output.returncode == 0 and 'max_silent' not in silent_output.stderr and silent_done.exists(), silent_output.stderr
+assert re.search(r'(?m)^(?:tick)+\nprogress: "slow\.output\.silent elapsed=', silent_output.stderr), silent_output.stderr
+assert not re.search(r'tickprogress: ', silent_output.stderr), silent_output.stderr
 # The C5 shape: a real CPU burst, then creep. The burst is progress while it is
 # inside the trailing window; once the window slides past it the creep alone
 # is idle. Under a 10x clock the 60 s window is 6 real seconds, about six CPU
