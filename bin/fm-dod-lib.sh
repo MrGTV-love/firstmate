@@ -466,13 +466,19 @@ fm_contract_problems() {  # <contract>
       raw = $0
       stripped = raw
       sub(/^ +/, "", stripped)
+      was_blank = prev_blank
+      prev_blank = (raw ~ /^[ \t]*$/)
       if (length(raw) - length(stripped) <= 3 && stripped ~ /^(```|~~~)/) {
         ch = substr(stripped, 1, 1)
         rest = stripped
         sub(ch == "`" ? "^`+" : "^~+", "", rest)
         run = length(stripped) - length(rest)
         gsub(/^[ \t]+|[ \t]+$/, "", rest)
-        if (!fenced) { fenced = 1; fence_ch = ch; fence_len = run; next }
+        if (!fenced) {
+          fenced = 1; fence_ch = ch; fence_len = run
+          if (raw == stripped) { finish_card(); base = -1 }
+          next
+        }
         if (ch == fence_ch && run >= fence_len && rest == "") { fenced = 0; next }
       }
       if (fenced) next
@@ -525,7 +531,7 @@ fm_contract_problems() {  # <contract>
         card = body
         sub(/[ \t]+$/, "", card)
         base = ind
-      } else if (body != "" && body !~ /^[-*+][ \t]/ && ind < base + 2) {
+      } else if (was_blank && body != "" && body !~ /^[-*+][ \t]/ && ind < base + 2) {
         base = -1
       }
       next
