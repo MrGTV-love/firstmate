@@ -906,13 +906,13 @@ GateStart == pr = [t \in Tasks |-> PRRow]
 
 SetPR(t, r) == pr' = [pr EXCEPT ![t] = r] /\ UNCHANGED <<task, supervisor, cvars>>
 
-\* The live tip moved: what was built on it is now built on an older tip.  A
-\* stacked train run tested the landing tree when eq, as when its predecessor
-\* is what landed.
+\* The live tip moved: what was built on it is now built on an older tip.  The
+\* run still tests the landing tree only when eq, as for an empty base commit
+\* or, for a stacked train run, when its predecessor is what landed.
 Moved(r, eq) ==
     IF r.merged THEN r
     ELSE [r EXCEPT !.ci = IF @ = "tip" THEN "old" ELSE @,
-                   !.tree = r.ci = "train" /\ eq,
+                   !.tree = r.ci # "none" /\ eq /\ (r.ci = "train" \/ r.tree),
                    !.call = IF @.on THEN [@ EXCEPT !.tip = FALSE] ELSE @,
                    !.denied = NoDeny]
 
@@ -933,10 +933,10 @@ GatePush(t) ==
 \* The required checks finish green on the head merged into the live tip,
 \* or, for a stacked pull request, into its train branch.  A run's result
 \* never changes; a red run leaves "none".
-CIReport(t, b) ==
+CIReport(t, b, eq) ==
     LET r == pr[t] IN
     /\ ~r.merged /\ r.ci = "none"
-    /\ SetPR(t, [r EXCEPT !.ci = b, !.tree = b = "tip"])
+    /\ SetPR(t, [r EXCEPT !.ci = b, !.tree = b = "tip" \/ eq])
 
 \* fm-grade.sh writes the head's verdict, again after an amend unpins it; the
 \* writer may have graded against another contract or with the builder's
@@ -1031,7 +1031,7 @@ Merged == [PRRow EXCEPT !.merged = TRUE, !.reported = TRUE]
 ForgeApply(t) ==
     LET r == pr[t]
         headLive == r.call.head \/ Variant = "verdict-other-head"
-        tipLive == r.call.tip \/ Variant = "no-final-reread" \/ r.call.armed
+        tipLive == r.call.tip \/ TestedTree(r) \/ Variant = "no-final-reread" \/ r.call.armed
     IN /\ ~r.merged /\ r.call.on
        /\ IF headLive /\ tipLive
           THEN IF Variant = "auto-armed" /\ ~r.call.armed
@@ -1046,7 +1046,7 @@ GateNext ==
     \/ BaseAdvance
     \/ \E t \in Tasks :
         \/ GatePush(t)
-        \/ \E b \in {"tip", "train"} : CIReport(t, b)
+        \/ \E b \in {"tip", "train"}, e \in BOOLEAN : CIReport(t, b, e)
         \/ \E v \in {"accept", "unpinned", "same-family"} : GradeHead(t, v)
         \/ \E h \in BOOLEAN : GateHold(t, h)
         \/ Amend(t)
