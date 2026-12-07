@@ -14,7 +14,7 @@ set -u
 command -v python3 >/dev/null 2>&1 || { echo "skip: python3 not found (plist and ledger fixtures)"; exit 0; }
 TMP_ROOT=$(fm_test_tmproot fm-keeper)
 INSTALL="$ROOT/bin/fm-keeper-install.sh"
-unset FM_STATE_OVERRIDE FM_CONFIG_OVERRIDE FM_DATA_OVERRIDE FM_PROJECTS_OVERRIDE NM_HOME \
+unset TMUX FM_OPEN_LOOPS_HOME_INPUT_MAX_AGE FM_STATE_OVERRIDE FM_CONFIG_OVERRIDE FM_DATA_OVERRIDE FM_PROJECTS_OVERRIDE NM_HOME \
   FM_KEEPER_STEP_SECS FM_SUPERVISION_MODEL FM_KEEPER_INTERVAL_SECS
 
 home_sum() { printf '%s' "$1" | cksum | cut -d' ' -f1; }
@@ -40,6 +40,9 @@ fake_systemctl() {  # <dir>
 printf '%s\n' "\$*" >> "$1/systemctl.calls"
 case "\$*" in
   *is-active*) [ -e "$1/active" ] && exit 0; exit 3 ;;
+  *is-enabled*) [ -e "$1/active" ] && { echo enabled; exit 0; }; echo disabled; exit 1 ;;
+  *ActiveState*) [ -e "$1/active" ] && echo active || echo inactive; exit 0 ;;
+  *NeedDaemonReload*) echo no; exit 0 ;;
   *enable*) : > "$1/active"; exit 0 ;;
   *disable*) rm -f "$1/active"; exit 0 ;;
 esac

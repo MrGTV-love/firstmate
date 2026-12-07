@@ -51,6 +51,11 @@ export FM_GATE_REFUSE_BYPASS=1
 # FM_TEST_HARNESS harness pin). Normal primary launches do not arm it, so a
 # leaked harness pin alone stays inert outside a suite.
 export FM_TEST_SEAM=1
+: "${FM_KEEPER_AGENT_DIR:=/nonexistent-fm-keeper/agents}"
+: "${FM_KEEPER_UNIT_DIR:=/nonexistent-fm-keeper/units}"
+: "${FM_KEEPER_LAUNCHCTL:=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/assets/keeper-ctl-stub}"
+: "${FM_KEEPER_SYSTEMCTL:=$FM_KEEPER_LAUNCHCTL}"
+export FM_KEEPER_AGENT_DIR FM_KEEPER_UNIT_DIR FM_KEEPER_LAUNCHCTL FM_KEEPER_SYSTEMCTL
 
 # A suite run from a background or marked session must not stand fixtures down;
 # non-supervisor cases set these markers explicitly.

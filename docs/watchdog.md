@@ -31,6 +31,8 @@ It runs three steps in order, and a failing step never skips the next:
 2. `bin/fm-watchdog-check.sh` checks the home's supervision.
 3. `bin/fm-landing-loop.py step` runs one landing pass when the first line of `config/landing-loop` is `on`.
 
+`FM_KEEPER_STEP_SECS` (default 600) bounds the watchdog and landing steps. The ledger refresh has no outer deadline: the collector degrades a source that makes no progress for 900 seconds and publishes the rest, which a fixed deadline would preempt.
+
 A tick that finds another live tick holding the lock runs nothing, so overlapping ticks never refresh twice.
 The watcher no longer refreshes the ledger; it only surfaces it.
 Each tick stamps `state/.keeper-beat` with its interval, and a ledger older than three of those intervals raises the watcher's `check: open-loop-ledger-stale` wake.

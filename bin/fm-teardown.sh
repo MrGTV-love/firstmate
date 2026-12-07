@@ -6731,12 +6731,26 @@ EOF
 }
 
 remove_firstmate_home() {
+  local rc=0
+  KEEPER_RETIRED_FOR=
+  remove_firstmate_home_retiring_keeper "$@" || rc=$?
+  if [ "$rc" -ne 0 ] && [ -n "$KEEPER_RETIRED_FOR" ] && [ -e "$KEEPER_RETIRED_FOR" ]; then
+    FM_HOME=$KEEPER_RETIRED_FOR "$SCRIPT_DIR/fm-keeper-install.sh" ensure >/dev/null 2>&1 \
+      || echo "warning: could not restore the keeper job of $KEEPER_RETIRED_FOR" >&2
+  fi
+  return "$rc"
+}
+
+remove_firstmate_home_retiring_keeper() {
   local home=$1 label=$2 expected_id=$3 registry=$4 abs_home_path process_event_backup
   [ -n "$home" ] || return 0
   [ -e "$home" ] || return 0
   abs_home_path=$(validate_firstmate_home_for_removal "$home" "$label" "$expected_id" "$registry") || return 1
   [ -n "$abs_home_path" ] || return 0
   if [ -x "$SCRIPT_DIR/fm-keeper-install.sh" ]; then
+    case $(FM_HOME=$abs_home_path "$SCRIPT_DIR/fm-keeper-install.sh" status 2>/dev/null) in
+      *job=present*) KEEPER_RETIRED_FOR=$abs_home_path ;;
+    esac
     FM_HOME=$abs_home_path "$SCRIPT_DIR/fm-keeper-install.sh" uninstall >/dev/null \
       || { echo "error: could not retire the keeper job of $label $abs_home_path" >&2; return 1; }
   fi

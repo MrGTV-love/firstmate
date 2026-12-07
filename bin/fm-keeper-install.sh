@@ -203,14 +203,28 @@ render_timer() {  # <interval>
 
 job_name() { if [ "$BACKEND" = launchd ]; then printf '%s' "$LABEL"; else printf '%s' "$UNIT"; fi; }
 job_present() { if [ "$BACKEND" = launchd ]; then [ -f "$PLIST" ]; else [ -f "$SERVICE" ] && [ -f "$TIMER" ]; fi; }
+sd_state() { "$SYSTEMCTL" --user show -p "${2:-ActiveState}" --value "$1" 2>/dev/null; }
+sd_busy() {  # <unit>; 0 active or changing, 1 inactive, 2 the manager could not say
+  local state
+  state=$(sd_state "$1") || return 2
+  case "$state" in active|activating|deactivating|reloading) return 0 ;; esac
+  return 1
+}
 loaded() {
   if [ "$BACKEND" = launchd ]; then
     "$LAUNCHCTL" print "$DOMAIN/${1:-$LABEL}" >/dev/null 2>&1
   else
-    "$SYSTEMCTL" --user is-active --quiet "$UNIT.timer" >/dev/null 2>&1 \
-      && "$SYSTEMCTL" --user is-enabled --quiet "$UNIT.timer" >/dev/null 2>&1 \
-      && [ "$("$SYSTEMCTL" --user show -p NeedDaemonReload --value "$UNIT.service" "$UNIT.timer" 2>/dev/null | grep -c '^yes$')" = 0 ]
+    sd_busy "$UNIT.timer"
   fi
+}
+converged() {
+  local unit
+  if [ "$BACKEND" = launchd ]; then loaded; return; fi
+  sd_busy "$UNIT.timer" || return 1
+  [ "$("$SYSTEMCTL" --user is-enabled "$UNIT.timer" 2>/dev/null)" = enabled ] || return 1
+  for unit in "$UNIT.service" "$UNIT.timer"; do
+    [ "$(sd_state "$unit" NeedDaemonReload)" = no ] || return 1
+  done
 }
 
 launchd_bootout() {  # <label>; waits until launchd no longer has it
@@ -324,6 +338,7 @@ refuse_disposable_checkout() {
   [ "${FM_GATE_REFUSE_BYPASS:-}" != 1 ] || return 0
   case "$SCRIPT_DIR/:$(cd "$SCRIPT_DIR" && pwd -P)/" in
     */.no-mistakes/worktrees/*) ;;
+    *:"${NM_HOME:-$HOME/.no-mistakes}"/worktrees/*) ;;
     *) return 0 ;;
   esac
   # shellcheck source=bin/fm-gate-refuse-lib.sh
@@ -386,7 +401,7 @@ opted_out() {
 job_current() {
   local interval
   require_seams
-  job_present && loaded || return 1
+  job_present && converged || return 1
   ! legacy_present watchdog && ! legacy_present landing-loop || return 1
   [ -z "$(keeper_twins)" ] || return 1
   interval=$(installed_interval)
@@ -415,19 +430,45 @@ cmd_ensure() {
   cmd_install
 }
 
+drain_tick() {
+  [ -d "$STATE" ] || return 0
+  (
+    export FM_HOME FM_STATE_OVERRIDE="$STATE" FM_ROOT="$CODE_ROOT"
+    # shellcheck source=bin/fm-wake-lib.sh
+    . "$SCRIPT_DIR/fm-wake-lib.sh"
+    tries=0
+    until fm_lock_try_acquire "$STATE/.keeper.lock" identity; do
+      [ "${FM_LOCK_BUSY:-0}" = 1 ] && [ "$tries" -lt 120 ] || exit 1
+      sleep 1
+      tries=$((tries + 1))
+    done
+    fm_lock_release "$STATE/.keeper.lock"
+  ) || die "a keeper tick still runs for $FM_HOME"
+}
+
 cmd_uninstall() {
+  local unit rc was_present=0
   require_seams
+  job_present && was_present=1
   if [ "$BACKEND" = launchd ]; then
     launchd_bootout "$LABEL" || die "launchctl still has $LABEL loaded"
     rm -f "$PLIST"
   else
-    if job_present || loaded; then
-      "$SYSTEMCTL" --user disable --now "$UNIT.timer" >/dev/null 2>&1 || true
-    fi
+    "$SYSTEMCTL" --user disable --now "$UNIT.timer" >/dev/null 2>&1 || true
+    "$SYSTEMCTL" --user stop "$UNIT.service" >/dev/null 2>&1 || true
     rm -f "$SERVICE" "$TIMER"
     "$SYSTEMCTL" --user daemon-reload >/dev/null 2>&1 || true
-    ! loaded || die "systemd still has $UNIT.timer active"
+    for unit in "$UNIT.timer" "$UNIT.service"; do
+      rc=0
+      sd_busy "$unit" || rc=$?
+      case "$rc" in
+        1) ;;
+        2) [ "$was_present" -eq 0 ] || die "systemd could not confirm $unit is inactive" ;;
+        *) die "systemd still has $unit active" ;;
+      esac
+    done
   fi
+  drain_tick
   printf 'removed %s\n' "$(job_name)"
 }
 
