@@ -149,6 +149,15 @@ test_rejects_pin_literals_and_retired_owners() {
   [ "$rc" -ne 0 ] || fail "lint passed a sibling-relative call of a retired installer"
   assert_contains "$out" "bin/planted.sh" "the sibling-relative finding did not name the file"
   rm "$repo/bin/planted.sh"
+  # A retired path that survives as a tracked file fails even with zero content references.
+  mkdir -p "$(dirname "$repo/$retired")"
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$repo/$retired"
+  git -C "$repo" add -A
+  rc=0
+  out=$(CI='' GITHUB_ACTIONS='' FM_LINT_JOBS=1 "$repo/bin/fm-lint.sh" 2>&1) || rc=$?
+  [ "$rc" -ne 0 ] || fail "lint passed a tracked retired file with no content references: $retired"
+  assert_contains "$out" "$retired was retired" "the surviving retired file finding did not name the path"
+  git -C "$repo" rm -q -f "$retired"
   printf 'SHELLCHECK_FIXTURE=0.11.0\n' > "$repo/tests/planted.sh"
   printf 'ShellCheck 0.11.0 ran on 2026-10-01.\n' > "$repo/docs/planted.md"
   git -C "$repo" add -A

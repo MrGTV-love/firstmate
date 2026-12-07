@@ -1,0 +1,44 @@
+name: Dependency updates
+
+on:
+  schedule:
+    - cron: '17 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: dependency-updates
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    name: Sync dependency update issues
+    if: github.repository == 'MrGTV-love/firstmate' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    # Fast tier: release API reads and tracking-issue reconciliation, seconds of work.
+    # defaults-lint: allow reason=fast-tier-5m-tripwire-per-fm-test-portable-shards expires=2027-01-07 approved-by=MrGTV-love
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: main
+      - name: Check latest upstream tool versions
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          bin/fm-tool.sh latest --format tsv > "$RUNNER_TEMP/latest.tsv"
+      - name: Reconcile dependency update tracking issues
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FM_REPO: ${{ github.repository }}
+          FM_GIT_REF: ${{ github.ref }}
+        run: |
+          python3 bin/fm-dep-updates.py sync \
+            --repo "$FM_REPO" \
+            --expected-repo "MrGTV-love/firstmate" \
+            --git-ref "$FM_GIT_REF" \
+            --head-sha "$(git rev-parse HEAD)" \
+            --input "$RUNNER_TEMP/latest.tsv"

@@ -50,7 +50,11 @@ while [ "$#" -gt 0 ]; do
   case "$1" in
     -o) out=$2; shift 2 ;;
     --max-time) deadline=$2; shift 2 ;;
-    --max-filesize|-H) shift 2 ;;
+    -H)
+      [ -z "${FM_STUB_CURL_HEADER_LOG:-}" ] || printf '%s\n' "$2" >> "$FM_STUB_CURL_HEADER_LOG"
+      shift 2
+      ;;
+    --max-filesize) shift 2 ;;
     -*) shift ;;
     *) url=$1; shift ;;
   esac
@@ -78,6 +82,13 @@ case "$url" in
     slug=${url#https://api.github.com/repos/}
     slug=${slug%/releases/latest}
     file="$FM_STUB_STORE/latest-${slug//\//-}.json"
+    [ -f "$file" ] || exit 22
+    cat "$file"
+    ;;
+  https://registry.npmjs.org/*/latest)
+    slug=${url#https://registry.npmjs.org/}
+    slug=${slug%/latest}
+    file="$FM_STUB_STORE/npm-${slug}.json"
     [ -f "$file" ] || exit 22
     cat "$file"
     ;;
