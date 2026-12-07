@@ -70,14 +70,8 @@ if [ -n "${FM_FAKE_NM_BURN_SECS:-}" ]; then
   end=$((SECONDS + FM_FAKE_NM_BURN_SECS))
   while [ "$SECONDS" -lt "$end" ]; do :; done  # fixed-wait: pacing - the fake daemon burns CPU for the requested seconds
 fi
-id=$(basename "$PWD")
-home=$(dirname "$(dirname "$PWD")")
-plan="$home/data/$id/verification-plan.md"
-[ -f "$plan" ] || exit 1
 head=$(git rev-parse HEAD 2>/dev/null) || exit 1
-sha=$(shasum -a 256 "$plan" | awk '{print $1}')
-printf 'run:\n  id: "INACTIVE"\n  branch: fixture\n  status: completed\n  head_sha: %s\n  verification_plan:\n    path: %s\n    sha256: %s\n    source_path: %s\n    captured_at: %s\noutcome: passed\n' \
-  "$head" "$plan" "$sha" "$plan" "$(date +%s)"
+printf 'run:\n  id: "INACTIVE"\n  branch: fixture\n  status: completed\n  head_sha: %s\noutcome: passed\n' "$head"
 SH
   local tool
   for tool in gh gh-axi curl; do
@@ -117,6 +111,9 @@ EOF
   fi
 }
 
+# CHILD_PR overrides the recorded PR. The acceptance gate reads no-mistakes for
+# a Gerrit no-mistakes ship (its custody check), so the stalled-read tests use a
+# Gerrit change; a recorded GitHub PR is accepted without a daemon read.
 write_child() { # <home> <id> <status> [spawn-gen]
   local home=$1 id=$2 status=$3 spawn_gen=${4:-s${BASHPID:-$$}.$RANDOM} sha
   mkdir -p "$home/projects/$id"
@@ -127,10 +124,8 @@ write_child() { # <home> <id> <status> [spawn-gen]
   fm_write_meta "$home/state/$id.meta" \
     "window=firstmate:fm-$id" "worktree=$home/projects/$id" "project=$home/projects/$id" \
     'harness=codex' 'kind=ship' 'mode=no-mistakes' 'yolo=off' \
-    "spawn_gen=$spawn_gen" 'pr=https://example.test/owner/repo/pull/1' \
+    "spawn_gen=$spawn_gen" "pr=${CHILD_PR:-https://example.test/owner/repo/pull/1}" \
     "pr_head=$sha"
-  mkdir -p "$home/data/$id"
-  printf 'inactive fixture verification plan\n' > "$home/data/$id/verification-plan.md"
   printf '%s\n' "$status" > "$home/state/$id.status"
   : > "$home/state/$id.turn-ended"
   age "$home/state/$id.meta" "$home/state/$id.status" "$home/state/$id.turn-ended"

@@ -570,7 +570,7 @@ write_ship_brief() {  # <home> <id> [<contract-extras>]
   {
     printf 'You are a crewmate.\n\n# Task\n## Captain'\''s intent\nExercise the role gate.\n\n## Firstmate spec\nVerify the boundary.\n\n# Definition of done\n'
     printf 'Delivery contract: mode=no-mistakes%s\nShip branch: fm/%s\n' "$extras" "$id"
-  } > "$home/data/$id/brief.md"
+  } | fm_test_brief "$home/data/$id/brief.md"
 }
 
 run_spawn() {  # <home> <spawn-args...>
@@ -669,7 +669,7 @@ test_promote_gate_on_self_repo() {
   printf 'window=fm-promote-r1\nkind=scout\nproject=%s\nworktree=/tmp/wt\n' "$ROOT" > "$meta"
   mkdir -p "$home/data/promote-r1"
   printf 'You are a crewmate.\n\n# Task\n## Captain'\''s intent\nInvestigate a firstmate bug.\n\n## Firstmate spec\nReport findings.\n' \
-    > "$home/data/promote-r1/brief.md"
+    | fm_test_brief "$home/data/promote-r1/brief.md"
 
   out=$(FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_DATA_OVERRIDE="$home/data" \
     FM_CONFIG_OVERRIDE="$home/config" \
@@ -774,7 +774,7 @@ test_nomistakes_origin_consent_passes_promote() {
   mkdir -p "$home/data/nm-origin-promote"
   printf 'project=%s\nkind=scout\nwindow=fm-nm-origin-promote\nworktree=/tmp/wt\n' "$proj" > "$home/state/nm-origin-promote.meta"
   printf 'You are a crewmate.\n\n# Task\n## Captain'\''s intent\nInvestigate.\n\n## Firstmate spec\nReport.\n' \
-    > "$home/data/nm-origin-promote/brief.md"
+    | fm_test_brief "$home/data/nm-origin-promote/brief.md"
   out=$(FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_DATA_OVERRIDE="$home/data" \
     FM_CONFIG_OVERRIDE="$home/config" \
     "$PROMOTE" nm-origin-promote --mode no-mistakes --yolo off --upstream-consent "$TARGET_A" 2>&1); rc=$?
@@ -946,7 +946,7 @@ test_grant_advice_only_follows_authority_refusal() {
   mkdir -p "$home/data/nm-reg-advice-promote"
   printf 'project=%s\nkind=scout\nwindow=fm-nm-reg-advice-promote\nworktree=/tmp/wt\n' "$proj" > "$home/state/nm-reg-advice-promote.meta"
   printf 'You are a crewmate.\n\n# Task\n## Captain'\''s intent\nInvestigate.\n\n## Firstmate spec\nReport.\n' \
-    > "$home/data/nm-reg-advice-promote/brief.md"
+    | fm_test_brief "$home/data/nm-reg-advice-promote/brief.md"
   write_ship_brief "$home" nm-reg-advice-spawn " upstream-consent=$TARGET_A"
 
   # run_gate_entry <brief|spawn|promote> <consent-args...> sets out and rc.

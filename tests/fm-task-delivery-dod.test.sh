@@ -1,224 +1,240 @@
 #!/usr/bin/env bash
 # Behavior tests for the brief checks a fresh bin/fm-spawn.sh runs before any
-# endpoint exists: the task Definition of Done placeholders, the DoD file line
-# that may stand in for them, and the Reviewed task record line of a review
-# brief. The delivery mode, promotion, and forge cases live in
-# tests/fm-task-delivery.test.sh; shared fixtures are in
+# endpoint exists: the task acceptance contract the brief's contract= line
+# names, its pin in the task record, the PR size budget, and the Reviewed task
+# record line of a review brief. The delivery mode, promotion, and forge cases
+# live in tests/fm-task-delivery.test.sh; shared fixtures are in
 # tests/fm-task-delivery-helpers.sh.
 set -u
 
 # shellcheck source=tests/fm-task-delivery-helpers.sh
 . "$(dirname "${BASH_SOURCE[0]}")/fm-task-delivery-helpers.sh"
+# shellcheck source=tests/fixtures.sh
+. "$(dirname "${BASH_SOURCE[0]}")/fixtures.sh"
 
 
-# A ship or scout spawn refuses a leftover task Definition of Done placeholder,
-# naming the section and the placeholder; a filled brief proceeds, and a
-# "DoD file:" line naming a finished criteria file is the one escape.
-test_spawn_requires_a_finished_task_definition_of_done() {
-  local rec home proj fakebin out id brief
-  rec=$(make_home dodgate)
+# A fresh ship or scout spawn reads three facts from the contract its brief's
+# contract= line names - each criterion's ID, its tier, and an Exit line that is
+# not pending - and refuses a contract missing any of them, naming the fact. The
+# define-done-and-grading skill's own example contract is accepted.
+test_spawn_refuses_a_contract_missing_a_fact() {
+  local rec home proj fakebin out id brief contract events kind
+  rec=$(make_home contractgate)
   IFS='|' read -r home proj fakebin <<EOF
 $rec
 EOF
-  refusal="unfinished task Definition of Done"
-
-  id=dod-ship-unfilled
-  FM_HOME="$home" "$BRIEF" "$id" proj --mode direct-PR >/dev/null 2>&1 || fail "ship brief should scaffold"
-  brief="$home/data/$id/brief.md"
-  fill_task_subsections "$brief" "Fix the thing." "Keep it small."
-  out=$(run_spawn "$home" "$fakebin" "$id" "$proj" claude --mode direct-PR --yolo off)
-  assert_contains "$out" "$refusal" "an unfilled task Definition of Done was not refused"
-  assert_contains "$out" "## Definition Of Done (task) still holds {DOD_CAPABILITY}" "the refusal did not name the section and placeholder"
-  assert_absent "$home/state/$id.meta" "a refused spawn wrote task metadata"
-
-  fill_dod_placeholder "$brief" '{DOD_CAPABILITY}' "The thing works."
-  out=$(run_spawn "$home" "$fakebin" "$id" "$proj" claude --mode direct-PR --yolo off)
-  assert_contains "$out" "### Mandatory items still holds {DOD_MANDATORY_ITEMS}" "a half-filled brief was not refused at the next placeholder"
-
-  fill_whole_dod "$brief"
-  out=$(run_spawn "$home" "$fakebin" "$id" "$proj" claude --mode direct-PR --yolo off)
-  assert_not_contains "$out" "$refusal" "a fully filled task Definition of Done was refused"
-  assert_not_contains "$out" "has no ## Definition Of Done (task) section" "a brief with the section drew the missing-section warning"
-
-  id=dod-scout-unfilled
-  FM_HOME="$home" "$BRIEF" "$id" proj --scout >/dev/null 2>&1 || fail "scout brief should scaffold"
-  brief="$home/data/$id/brief.md"
-  fill_task_subsections "$brief" "Find the cause." "Report only."
-  out=$(run_spawn "$home" "$fakebin" "$id" "$proj" claude --scout)
-  assert_contains "$out" "## Definition Of Done (task) still holds {DOD_CAPABILITY}" "an unfilled scout Definition of Done was not refused"
-  fill_whole_dod "$brief"
-  out=$(run_spawn "$home" "$fakebin" "$id" "$proj" claude --scout)
-  assert_not_contains "$out" "$refusal" "a filled scout Definition of Done was refused"
-
-  # Briefs scaffolded before the sections existed carry none: a fresh spawn
-  # warns once, naming the section and the task, and still goes ahead.
-  id=dod-legacy
-  write_brief "$home" "$id" direct-PR
-  out=$(run_spawn "$home" "$fakebin" "$id" "$proj" claude --mode direct-PR --yolo off)
-  assert_not_contains "$out" "$refusal" "a brief with no task Definition of Done section was refused"
-  assert_contains "$out" "warning: task $id:" "a brief with no task Definition of Done section drew no warning naming the task"
-  assert_contains "$out" "has no ## Definition Of Done (task) section" "the warning did not name the missing section"
-  [ "$(printf '%s\n' "$out" | grep -c 'has no ## Definition Of Done (task) section')" -eq 1 ] \
-    || fail "the missing-section warning must print exactly once: $out"
-  assert_present "$home/data/$id/launch-brief.md" "a brief with no task Definition of Done section did not get past the check"
-  assert_not_contains "$out" "no-mistakes run cannot build its verification plan" \
-    "a direct-PR brief was warned about a no-mistakes verification plan"
-
-  id=dod-legacy-nm
-  write_brief "$home" "$id" no-mistakes
-  out=$(run_spawn "$home" "$fakebin" "$id" "$proj" claude --mode no-mistakes --yolo off)
-  assert_not_contains "$out" "$refusal" "a no-mistakes brief with no task Definition of Done section was refused"
-  assert_contains "$out" "warning: task $id: $home/data/$id/brief.md has no ## Definition Of Done (task) section, so nothing grades this task; its no-mistakes run cannot build its verification plan until the section is added; spawning anyway" \
-    "a no-mistakes brief with no task Definition of Done section was not warned that its run cannot build a verification plan"
-  [ "$(printf '%s\n' "$out" | grep -c 'has no ## Definition Of Done (task) section')" -eq 1 ] \
-    || fail "the no-mistakes missing-section warning must print exactly once: $out"
-  pass "fm-spawn: a leftover task Definition of Done placeholder is refused, a filled one proceeds"
-}
-
-# The check reads the whole span from the section title to the grading line, so
-# a heading inside the filled items hides nothing, and it matches a placeholder
-# only where the scaffold puts it, so a finished section may quote one.
-test_dod_placeholder_check_reads_the_whole_section_and_matches_scaffold_positions() {
-  local rec home proj fakebin out id brief criteria refusal="unfinished task Definition of Done" quote
-  rec=$(make_home dodmatch)
-  IFS='|' read -r home proj fakebin <<EOF
-$rec
-EOF
-  quote="A brief that still holds {DOD_HARD_GATES} is refused, as is one ending {DOD_CAPABILITY}."
-
-  id=dod-heading
-  FM_HOME="$home" "$BRIEF" "$id" proj --mode direct-PR >/dev/null 2>&1 || fail "ship brief should scaffold"
-  brief="$home/data/$id/brief.md"
-  fill_task_subsections "$brief" "Fix the thing." "Keep it small."
-  fill_dod_placeholder "$brief" '{DOD_CAPABILITY}' "The thing works."
-  fill_dod_placeholder "$brief" '{DOD_MANDATORY_ITEMS}' "## M1 The thing works
-$(fm_test_dod_item C1)
-
-## M2 It stays working
-$(fm_test_dod_item C2)"
-  out=$(run_spawn "$home" "$fakebin" "$id" "$proj" claude --mode direct-PR --yolo off)
-  assert_contains "$out" "### Supporting items still holds {DOD_SUPPORTING_ITEMS}" "a ## heading inside the mandatory items hid a later placeholder"
-  fill_dod_placeholder "$brief" '{DOD_SUPPORTING_ITEMS}' "None."
-  out=$(run_spawn "$home" "$fakebin" "$id" "$proj" claude --mode direct-PR --yolo off)
-  assert_contains "$out" "### Hard gates still holds {DOD_HARD_GATES}" "a ## heading inside the mandatory items hid the hard gates placeholder"
-
-  id=dod-quote
-  FM_HOME="$home" "$BRIEF" "$id" proj --mode direct-PR >/dev/null 2>&1 || fail "ship brief should scaffold"
-  brief="$home/data/$id/brief.md"
-  fill_task_subsections "$brief" "Fix the thing." "Keep it small."
-  fill_dod_placeholder "$brief" '{DOD_CAPABILITY}' "The thing works."
-  fill_dod_placeholder "$brief" '{DOD_SUPPORTING_ITEMS}' "None."
-  fill_dod_placeholder "$brief" '{DOD_HARD_GATES}' "None."
-  fill_dod_placeholder "$brief" '{DOD_HONESTY_RULE}' "Report only what ran."
-  fill_dod_placeholder "$brief" '{DOD_MANDATORY_ITEMS}' "$(fm_test_dod_item C1 "Edge/negative=$quote")"
-  fill_dod_placeholder "$brief" '{PR_SIZE_BUDGET}' 500
-  out=$(run_spawn "$home" "$fakebin" "$id" "$proj" claude --mode direct-PR --yolo off)
-  assert_not_contains "$out" "$refusal" "a finished section that quotes a placeholder mid-sentence was refused"
-  assert_present "$home/data/$id/launch-brief.md" "a finished section that quotes a placeholder did not get past the check"
-
-  id=dod-file-match
-  FM_HOME="$home" "$BRIEF" "$id" proj --mode direct-PR >/dev/null 2>&1 || fail "ship brief should scaffold"
-  brief="$home/data/$id/brief.md"
-  fill_task_subsections "$brief" "Fix the thing." "Keep it small."
-  fill_dod_placeholder "$brief" '{PR_SIZE_BUDGET}' 500
-  criteria="$home/data/$id/criteria.md"
-  add_dod_file_line "$brief" "$criteria"
-  printf '## M1 The thing works\n%s\n\n## M2 It stays working\n\n{DOD_HARD_GATES}\n' "$(fm_test_dod_item C1)" > "$criteria"
-  out=$(run_spawn "$home" "$fakebin" "$id" "$proj" claude --mode direct-PR --yolo off)
-  assert_contains "$out" "$criteria: ### Hard gates still holds {DOD_HARD_GATES}" "a ## heading in a DoD file hid a later placeholder"
-  printf '## M1 The thing works\n%s\n' "$(fm_test_dod_item C1 "Edge/negative=$quote")" > "$criteria"
-  out=$(run_spawn "$home" "$fakebin" "$id" "$proj" claude --mode direct-PR --yolo off)
-  assert_not_contains "$out" "$refusal" "a DoD file that quotes a placeholder mid-sentence was refused"
-  assert_present "$home/data/$id/launch-brief.md" "a DoD file that quotes a placeholder did not get past the check"
-  pass "fm-spawn: the Definition of Done check reads the whole section and matches placeholders only where the scaffold puts them"
-}
-
-# A "DoD file:" line counts only inside the task section; the same line in the
-# intent, in fenced text, or after the grading section is ignored.
-test_dod_file_line_counts_only_inside_the_task_section() {
-  local rec home proj fakebin out id brief criteria
-  rec=$(make_home dodscope)
-  IFS='|' read -r home proj fakebin <<EOF
-$rec
-EOF
-  id=dod-scope
-  criteria="$home/data/$id/criteria.md"
-  FM_HOME="$home" "$BRIEF" "$id" proj --mode direct-PR >/dev/null 2>&1 || fail "ship brief should scaffold"
-  brief="$home/data/$id/brief.md"
-  printf 'Mandatory: the thing works.\n' > "$criteria"
-  fill_task_subsections "$brief" $'Fix the thing.\nDoD file: '"$criteria" \
-    $'Keep it small.\n```\n## Definition Of Done (task)\nDoD file: '"$criteria"$'\n```'
-  printf '\nDoD file: %s\n' "$criteria" >> "$brief"
-  out=$(run_spawn "$home" "$fakebin" "$id" "$proj" claude --mode direct-PR --yolo off)
-  assert_contains "$out" "## Definition Of Done (task) still holds {DOD_CAPABILITY}" "a DoD file line outside the task section acted as the escape"
-
-  fill_whole_dod "$brief"
-  rm -f "$criteria"
-  out=$(run_spawn "$home" "$fakebin" "$id" "$proj" claude --mode direct-PR --yolo off)
-  assert_not_contains "$out" "not a readable file" "a DoD file line outside the task section was read"
-  assert_not_contains "$out" "unfinished task Definition of Done" "a finished section was refused"
-  assert_present "$home/data/$id/launch-brief.md" "a finished section did not get past the check"
-  pass "fm-spawn: a DoD file line outside the task Definition of Done section is ignored"
-}
-
-# The escape: a "DoD file:" line inside the task section naming an existing
-# finished file replaces the section's own placeholders; a missing, empty, or
-# unfinished file is still refused.
-test_spawn_accepts_a_dod_file_that_passes_the_same_check() {
-  local rec home proj fakebin out id brief criteria second events refusal="unfinished task Definition of Done"
-  rec=$(make_home dodfile)
-  IFS='|' read -r home proj fakebin <<EOF
-$rec
-EOF
-  id=dod-file
-  FM_HOME="$home" "$BRIEF" "$id" proj --mode direct-PR >/dev/null 2>&1 || fail "ship brief should scaffold"
-  brief="$home/data/$id/brief.md"
-  fill_task_subsections "$brief" "Fix the thing." "Keep it small."
-  fill_dod_placeholder "$brief" '{PR_SIZE_BUDGET}' 500
-  criteria="$home/data/$id/nope.md"
-  add_dod_file_line "$brief" "$criteria"
-
-  out=$(run_spawn "$home" "$fakebin" "$id" "$proj" claude --mode direct-PR --yolo off)
-  assert_contains "$out" "DoD file $criteria is not a readable file" "a missing DoD file was not refused"
-
-  printf 'Criteria.\n\n{DOD_HARD_GATES}\n' > "$criteria"
-  out=$(run_spawn "$home" "$fakebin" "$id" "$proj" claude --mode direct-PR --yolo off)
-  assert_contains "$out" "$criteria: ### Hard gates still holds {DOD_HARD_GATES}" "a DoD file with a placeholder was not refused"
-
-  : > "$criteria"
-  out=$(run_spawn "$home" "$fakebin" "$id" "$proj" claude --mode direct-PR --yolo off)
-  assert_contains "$out" "DoD file $criteria is empty" "an empty DoD file was not refused"
-
-  fm_test_dod_item C1 > "$criteria"
-  out=$(run_spawn "$home" "$fakebin" "$id" "$proj" claude --mode direct-PR --yolo off)
-  assert_not_contains "$out" "$refusal" "a finished DoD file was refused though the brief's own placeholders remain"
-  assert_present "$home/data/$id/launch-brief.md" "a finished DoD file did not get past the check"
-
-  # A malformed or second DoD file line is refused as its own guard, never as a placeholder refusal.
-  events="$TMP_ROOT/dodfile-guard-events.jsonl"
-  fm_test_dod_item C2 > "$home/data/$id/other.md"
-  for second in "$home/data/$id/other.md" "data/$id/nope.md"; do
-    case $second in /*) id=dod-file-twins ;; *) id=dod-file-relative ;; esac
-    FM_HOME="$home" "$BRIEF" "$id" proj --mode direct-PR >/dev/null 2>&1 || fail "ship brief should scaffold"
+  events="$TMP_ROOT/contract-guard-events.jsonl"
+  for kind in ship scout; do
+    id=contract-$kind
+    if [ "$kind" = ship ]; then
+      FM_HOME="$home" "$BRIEF" "$id" proj --mode direct-PR >/dev/null 2>&1 || fail "ship brief should scaffold"
+    else
+      FM_HOME="$home" "$BRIEF" "$id" proj --scout >/dev/null 2>&1 || fail "scout brief should scaffold"
+    fi
     brief="$home/data/$id/brief.md"
+    contract="$home/data/$id/contract.md"
     fill_task_subsections "$brief" "Fix the thing." "Keep it small."
     fill_dod_placeholder "$brief" '{PR_SIZE_BUDGET}' 500
-    add_dod_file_line "$brief" "$second"
-    add_dod_file_line "$brief" "$criteria"
-    : > "$events"
-    out=$(FM_GUARD_EVENT_LOG="$events" run_spawn "$home" "$fakebin" "$id" "$proj" claude --mode direct-PR --yolo off)
-    case $second in
-      /*) assert_contains "$out" "conflicting DoD files: $criteria; $second; resolve the adopted source" "two DoD file lines naming different files were not refused" ;;
-      *) assert_contains "$out" "invalid DoD file: $second; a DoD file requires an absolute path" "a relative DoD file line was not refused" ;;
-    esac
-    assert_absent "$home/data/$id/launch-brief.md" "a brief with a refused DoD file directive was launched"
-    jq -e 'select(.guard == "dod-file-directive-conflict" and .decision == "deny")' "$events" >/dev/null \
-      || fail "the DoD file directive refusal emitted no deny event"
-    if jq -e 'select(.guard == "spawn-brief-dod-placeholders" and .decision == "deny")' "$events" >/dev/null; then
-      fail "a DoD file directive refusal was attributed to the placeholder guard"
+    assert_grep "contract=$contract" "$brief" "the $kind scaffold did not name its contract"
+    spawn_contract() {
+      rm -f "$home/data/$id/launch-brief.md"
+      if [ "$kind" = ship ]; then
+        out=$(FM_GUARD_EVENT_LOG="$events" run_spawn "$home" "$fakebin" "$id" "$proj" claude --mode direct-PR --yolo off)
+      else
+        out=$(FM_GUARD_EVENT_LOG="$events" run_spawn "$home" "$fakebin" "$id" "$proj" claude --scout)
+      fi
+    }
+
+    # The scaffolded template is not an adopted contract yet.
+    spawn_contract
+    assert_contains "$out" "contract $contract: no criterion under ## Definition Of Done" "the $kind template's empty criteria were not refused"
+    assert_contains "$out" "contract $contract: its Exit is pending" "the $kind template's pending Exit was not refused"
+    assert_absent "$home/data/$id/launch-brief.md" "a $kind with an unadopted contract was launched"
+
+    fm_test_contract "$contract"
+    spawn_contract
+    assert_not_contains "$out" "contract $contract" "the skill's example contract was refused for a $kind"
+    assert_present "$home/data/$id/launch-brief.md" "a $kind with the skill's example contract did not get past the check"
+
+    fm_test_contract "$contract"
+    awk '/^- Exit and basis:/ { print "- Exit and basis: pending — review not run yet"; next } { print }' "$contract" > "$contract.new"
+    mv "$contract.new" "$contract"
+    spawn_contract
+    assert_contains "$out" "contract $contract: its Exit is pending" "a pending Exit was not refused for a $kind"
+    assert_absent "$home/data/$id/launch-brief.md" "a $kind whose contract Exit is pending was launched"
+
+    fm_test_contract "$contract"
+    awk '/^- Exit and basis:/ { print "- Exit and basis: pending"; next } { print }' "$contract" > "$contract.new"
+    printf '\n# Appendix\n\n- Exit: pass\n' >> "$contract.new"
+    mv "$contract.new" "$contract"
+    spawn_contract
+    assert_contains "$out" "contract $contract: its Exit is pending" "an Exit line in a later top-level section overrode a pending review for a $kind"
+
+    fm_test_contract "$contract"
+    awk '/^- Exit and basis:/ { print "- Exit and basis: pending"; next } { print }' "$contract" > "$contract.new"
+    printf '\n  # Appendix\n\n- Exit: pass\n- Unrelated bullet\n' >> "$contract.new"
+    mv "$contract.new" "$contract"
+    spawn_contract
+    assert_contains "$out" "contract $contract: its Exit is pending" "an Exit line after an indented top-level heading overrode a pending review for a $kind"
+    assert_not_contains "$out" "Unrelated bullet" "a bullet after an indented top-level heading was read as a criterion for a $kind"
+
+    fm_test_contract "$TMP_ROOT/shared-$id/contracts/shared.md"
+    mkdir -p "$home/data/contracts"
+    cp "$TMP_ROOT/shared-$id/contracts/shared.md" "$home/data/contracts/shared.md"
+    cp "$brief" "$brief.saved"
+    sed "s|^contract=.*|contract=$home/data/contracts/shared.md|" "$brief.saved" > "$brief"
+    spawn_contract
+    assert_contains "$out" "is outside the task directory" "a contract in another task's data directory was not refused for a $kind"
+    mv "$brief.saved" "$brief"
+
+    fm_test_contract "$contract"
+    awk '!/^- Exit and basis:/' "$contract" > "$contract.new"
+    mv "$contract.new" "$contract"
+    spawn_contract
+    assert_contains "$out" "contract $contract: no Exit line under ## Contract Review" "a missing Exit line was not refused for a $kind"
+
+    fm_test_contract "$contract"
+    awk '/^- \*\*C2\*\*/ { sub(/ \*\(mandatory\)\*$/, "") } { print }' "$contract" > "$contract.new"
+    mv "$contract.new" "$contract"
+    spawn_contract
+    assert_contains "$out" "contract $contract: criterion C2 has no tier" "a criterion without a tier was not refused for a $kind"
+    assert_absent "$home/data/$id/launch-brief.md" "a $kind whose contract has an untiered criterion was launched"
+
+    fm_test_contract "$contract"
+    awk '/^- \*\*C3\*\*/ { sub(/\*\*C3\*\*/, "**C2**") } { print }' "$contract" > "$contract.new"
+    mv "$contract.new" "$contract"
+    spawn_contract
+    assert_contains "$out" "contract $contract: criterion ID C2 is duplicated" "a duplicate criterion ID was not refused for a $kind"
+    assert_absent "$home/data/$id/launch-brief.md" "a $kind whose contract duplicates an ID was launched"
+
+    fm_test_contract "$contract"
+    awk '/^- \*\*C2\*\*/ { sub(/\*\*C2\*\* /, "") } { print }' "$contract" > "$contract.new"
+    mv "$contract.new" "$contract"
+    spawn_contract
+    assert_contains "$out" "has no ID" "a tiered criterion without an ID was not refused for a $kind"
+    assert_absent "$home/data/$id/launch-brief.md" "a $kind whose contract has a criterion without an ID was launched"
+
+    fm_test_contract "$contract"
+    awk '/^### Input rejection$/ { print; print ""; print "- Deliver the requested report"; next } { print }' "$contract" > "$contract.new"
+    mv "$contract.new" "$contract"
+    spawn_contract
+    assert_contains "$out" "has no ID or tier" "a bullet with neither an ID nor a tier was not refused for a $kind"
+    assert_absent "$home/data/$id/launch-brief.md" "a $kind whose contract has a bullet with no ID or tier was launched"
+
+    fm_test_contract "$contract"
+    awk '/^- \*\*U1\*\*/ { print "- Deliver the requested report"; next } { print }' "$contract" > "$contract.new"
+    mv "$contract.new" "$contract"
+    spawn_contract
+    assert_contains "$out" "bullet \"- Deliver the requested report\" has no ID or tier" "an unlabelled first bullet under User Outcome Achieved was taken as framing for a $kind"
+    assert_absent "$home/data/$id/launch-brief.md" "a $kind whose first criterion has no ID or tier was launched"
+
+    fm_test_contract "$contract"
+    awk '/^- Scope:/ { print "- **Scope:** fixture export only."; print "- **Stage**: build."; print "- Deliverables: `out/archive.json`"; next } { print }' "$contract" > "$contract.new"
+    mv "$contract.new" "$contract"
+    spawn_contract
+    assert_not_contains "$out" "contract $contract" "labelled framing bullets were refused for a $kind"
+    assert_present "$home/data/$id/launch-brief.md" "a $kind with labelled framing bullets did not get past the check"
+
+    fm_test_contract "$TMP_ROOT/outside-$id.md"
+    cp "$brief" "$brief.saved"
+    sed "s|^contract=.*|contract=$TMP_ROOT/outside-$id.md|" "$brief.saved" > "$brief"
+    spawn_contract
+    assert_contains "$out" "is outside the task directory" "a contract outside data/ was not refused for a $kind"
+    assert_absent "$home/data/$id/launch-brief.md" "a $kind whose contract is outside data/ was launched"
+    mv "$brief.saved" "$brief"
+
+    awk '!/^contract=/' "$brief" > "$brief.new"
+    mv "$brief.new" "$brief"
+    fm_test_contract "$contract"
+    spawn_contract
+    assert_contains "$out" "names no contract=<absolute path>" "a $kind brief naming no contract was not refused"
+    assert_absent "$home/data/$id/launch-brief.md" "a $kind brief naming no contract was launched"
+  done
+  jq -e 'select(.guard == "spawn-brief-contract" and .decision == "deny")' "$events" >/dev/null \
+    || fail "the contract refusal emitted no deny event"
+  jq -e 'select(.guard == "spawn-brief-contract" and .decision == "allow")' "$events" >/dev/null \
+    || fail "an accepted contract emitted no allow event"
+  pass "fm-spawn: a contract missing a criterion ID, a tier or a non-pending Exit is refused, and the skill's example is accepted"
+}
+
+# An accepted spawn pins the contract it consumed in the task record as
+# contract=<path>@<sha256>, and a no-mistakes ship's launch brief hands that
+# file to the pipeline as its --intent.
+test_spawn_pins_the_adopted_contract_in_task_metadata() {
+  local kind home project wt fakebin id contract sha out launch
+  local -a args
+  for kind in ship scout; do
+    home="$TMP_ROOT/pin-$kind/home"
+    project="$TMP_ROOT/pin-$kind/project"
+    wt="$TMP_ROOT/pin-$kind/wt"
+    id="pin-$kind"
+    fm_test_spawn_home "$home" claude
+    fakebin=$(make_spawn_fakebin "$TMP_ROOT/pin-$kind/fake" claude)
+    fm_git_worktree "$project" "$wt" "wt-$kind"
+    contract="$home/data/$id/contract.md"
+    mkdir -p "$home/data/$id"
+    {
+      printf "# Task\n## Captain's intent\nExport every fixture ticket.\n\n## Firstmate spec\nExercise the contract pin.\n"
+      [ "$kind" = scout ] || printf '\n# Definition of done\nDelivery contract: mode=no-mistakes\n'
+      fm_test_contract_section "$contract"
+    } > "$home/data/$id/brief.md"
+    fm_test_contract "$contract"
+    if [ "$kind" = ship ]; then args=(--mode no-mistakes --yolo off); else args=(--scout); fi
+    out=$(FM_BACKEND=tmux fm_test_run_spawn "$home" "$wt" "$fakebin" "$id" "$project" "${args[@]}") \
+      || fail "a $kind with an adopted contract did not spawn: $out"
+    sha=$(shasum -a 256 "$contract" | awk '{ print $1 }')
+    assert_grep "contract=$contract@$sha" "$home/state/$id.meta" "the $kind task record did not pin its contract's sha256"
+    if [ "$kind" = ship ]; then
+      launch=$(cat "$home/data/$id/launch-brief.md")
+      assert_contains "$launch" "--intent-file $(fm_test_q "$contract")" "the no-mistakes launch brief did not pass the contract as --intent"
+      assert_contains "$launch" "no-mistakes axi run --intent-file $(fm_test_q "$contract")" "the no-mistakes launch brief's new-run command lost the contract argument"
+      assert_not_contains "$launch" "--verification-plan" "the no-mistakes launch brief still builds a separate verification plan"
     fi
   done
-  pass "fm-spawn: a DoD file line inside the task section naming a finished criteria file is the only Definition of Done escape"
+  pass "fm-spawn: the adopted contract is pinned by sha256 and handed to no-mistakes as --intent"
+}
+
+# The contract= line counts only unfenced inside the task Definition Of Done
+# section; the same line in the intent, in fenced text, or after the section is
+# ignored. A relative path or two lines naming different contracts are refused
+# rather than guessed.
+test_contract_line_counts_only_inside_the_task_section() {
+  local rec home proj fakebin out id brief contract
+  rec=$(make_home contractscope)
+  IFS='|' read -r home proj fakebin <<EOF
+$rec
+EOF
+  id='contract-scope'
+  FM_HOME="$home" "$BRIEF" "$id" proj --mode direct-PR >/dev/null 2>&1 || fail "ship brief should scaffold"
+  brief="$home/data/$id/brief.md"
+  contract="$home/data/$id/adopted.md"
+  fm_test_contract "$contract"
+  fill_task_subsections "$brief" $'Fix the thing.\ncontract='"$contract" \
+    $'Keep it small.\n```\n## Definition Of Done (task)\ncontract='"$contract"$'\n```'
+  fill_dod_placeholder "$brief" '{PR_SIZE_BUDGET}' 500
+  awk -v c="$home/data/$id/contract.md" '$0 == "contract=" c { next } { print }' "$brief" > "$brief.new"
+  mv "$brief.new" "$brief"
+  printf '\n## Notes\ncontract=%s\n' "$contract" >> "$brief"
+  out=$(run_spawn "$home" "$fakebin" "$id" "$proj" claude --mode direct-PR --yolo off)
+  assert_contains "$out" "names no contract=<absolute path>" "a contract line outside the task section acted as the brief's contract"
+  assert_absent "$home/data/$id/launch-brief.md" "a brief whose only contract lines sit outside the task section was launched"
+
+  awk -v c="$contract" '{ print } $0 == "## Definition Of Done (task)" { print "contract=" c }' "$brief" > "$brief.new"
+  mv "$brief.new" "$brief"
+  out=$(run_spawn "$home" "$fakebin" "$id" "$proj" claude --mode direct-PR --yolo off)
+  assert_not_contains "$out" "cannot be dispatched" "a contract line inside the task section was not the brief's contract"
+  assert_present "$home/data/$id/launch-brief.md" "a brief naming its contract inside the task section did not get past the check"
+
+  awk '{ print } $0 == "## Definition Of Done (task)" { print "contract=data/other.md" }' "$brief" > "$brief.new"
+  mv "$brief.new" "$brief"
+  out=$(run_spawn "$home" "$fakebin" "$id" "$proj" claude --mode direct-PR --yolo off)
+  assert_contains "$out" "conflicting contract= lines in ## Definition Of Done (task); name one adopted contract" "two contract lines naming different files were not refused"
+
+  awk -v c="$contract" '$0 == "contract=" c { next } { print }' "$brief" > "$brief.new"
+  mv "$brief.new" "$brief"
+  out=$(run_spawn "$home" "$fakebin" "$id" "$proj" claude --mode direct-PR --yolo off)
+  assert_contains "$out" "invalid contract=data/other.md; it requires an absolute path" "a relative contract line was not refused"
+  pass "fm-spawn: only an unfenced contract= line inside the task section names the contract, and a relative or conflicting one is refused"
 }
 
 # A brief that carries a Reviewed task record line is a review assignment. A
@@ -298,7 +314,7 @@ EOF
     || fail "the review-record refusal emitted no deny event"
   jq -e 'select(.guard == "spawn-brief-review-record" and .decision == "allow")' "$events" >/dev/null \
     || fail "an accepted review emitted no allow event for the review-record guard"
-  if jq -e 'select(.guard == "spawn-brief-dod-placeholders" and .decision == "deny")' "$events" >/dev/null; then
+  if jq -e 'select(.guard == "spawn-brief-placeholders" and .decision == "deny")' "$events" >/dev/null; then
     fail "a review-record refusal was attributed to the placeholder guard"
   fi
   pass "fm-spawn: a review brief is refused while its record cannot be opened and dispatched once it can"
@@ -307,7 +323,7 @@ EOF
 # A fresh ship spawn refuses a Definition Of Done whose PR size budget is left
 # as the scaffold token, missing, or above the one-PR ceiling, and points the
 # author at stacked slices; a stacked slice within the ceiling dispatches. Scout
-# briefs carry no budget and still dispatch (test_spawn_requires_a_finished_task_definition_of_done).
+# briefs carry no budget and still dispatch (test_spawn_refuses_a_contract_missing_a_fact).
 test_ship_spawn_requires_a_pr_size_budget() {
   local rec home proj fakebin out id brief events
   rec=$(make_home budgetgate)
@@ -315,7 +331,7 @@ test_ship_spawn_requires_a_pr_size_budget() {
 $rec
 EOF
   events="$TMP_ROOT/budget-guard-events.jsonl"
-  id=budget-ship
+  id='budget-ship'
   FM_HOME="$home" "$BRIEF" "$id" proj --mode direct-PR >/dev/null 2>&1 || fail "ship brief should scaffold"
   brief="$home/data/$id/brief.md"
   fill_task_subsections "$brief" "Fix the thing." "Keep it small."
@@ -332,8 +348,8 @@ EOF
   assert_absent "$home/state/$id.meta" "a spawn with no budget wrote task metadata"
   jq -e 'select(.guard == "spawn-brief-pr-size-budget" and .decision == "deny")' "$events" >/dev/null \
     || fail "the budget refusal emitted no deny event"
-  if jq -e 'select(.guard == "spawn-brief-dod-placeholders" and .decision == "deny")' "$events" >/dev/null; then
-    fail "a budget refusal was attributed to the placeholder guard"
+  if jq -e 'select(.guard == "spawn-brief-contract" and .decision == "deny")' "$events" >/dev/null; then
+    fail "a budget refusal was attributed to the contract guard"
   fi
 
   set_budget ''
@@ -358,10 +374,9 @@ EOF
   pass "fm-spawn: a ship needs a PR size budget within the ceiling, or a stacked slice within it"
 }
 
-test_spawn_requires_a_finished_task_definition_of_done
-test_dod_placeholder_check_reads_the_whole_section_and_matches_scaffold_positions
-test_dod_file_line_counts_only_inside_the_task_section
-test_spawn_accepts_a_dod_file_that_passes_the_same_check
+test_spawn_refuses_a_contract_missing_a_fact
+test_spawn_pins_the_adopted_contract_in_task_metadata
+test_contract_line_counts_only_inside_the_task_section
 test_spawn_refuses_a_review_whose_record_cannot_be_opened
 test_ship_spawn_requires_a_pr_size_budget
 

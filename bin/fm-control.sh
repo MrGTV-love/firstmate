@@ -387,6 +387,8 @@ DATA="${FM_DATA_OVERRIDE:-$FM_HOME/data}"
 . "$SCRIPT_DIR/fm-backlog-transition-lib.sh"
 # shellcheck source=bin/fm-exclude-tools-lib.sh
 . "$SCRIPT_DIR/fm-exclude-tools-lib.sh"
+# shellcheck source=bin/fm-dod-lib.sh
+. "$SCRIPT_DIR/fm-dod-lib.sh"
 # shellcheck source=bin/fm-dispatch-capacity-lib.sh
 . "$SCRIPT_DIR/fm-dispatch-capacity-lib.sh"
 # shellcheck source=bin/fm-timeout-lib.sh
@@ -3118,6 +3120,9 @@ do_relaunch() {
   # checkpoint or lifecycle input.
   require_live_task_attribution \
     || die "task $ID cannot positively attribute its live Herdr agent to this task; refusing relaunch before checkpoint or lifecycle input"
+  CONTRACT_PIN=$(fm_meta_get "$META" contract)
+  [ -z "$CONTRACT_PIN" ] || fm_contract_within "${CONTRACT_PIN%@*}" "$DATA/$ID" \
+    || die "refused relaunch of $ID: it is pinned to contract ${CONTRACT_PIN%@*}, outside its task directory $DATA/$ID/, where its worker and PR review can read it; keep the contract under that directory; the running agent was not stopped"
   safe_checkpoint
   slot_copy=$WT
   [ "$RELOCATING" = 0 ] || slot_copy=$RELOCATE_DEST
