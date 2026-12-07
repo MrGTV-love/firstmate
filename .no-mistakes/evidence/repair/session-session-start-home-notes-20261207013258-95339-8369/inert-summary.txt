@@ -1,0 +1,12 @@
+--- data/digest/-n $(touch RAN4) x.md body_bytes=186 lines=6
+     b'#!/bin/sh'
+     b'$(touch <lab-home>/RAN1)'
+     b'`touch <lab-home>/RAN2`'
+     b'touch <lab-home>/RAN3'
+     b'%s %n \\n -- -e'
+     b''
+--- data/digest/empty.md body_bytes=0 lines=1
+     b''
+--- data/digest/nul.md body_bytes=20 lines=1
+     b'before\x00after \xc3\xa9 \xe2\x9c\x93\r'
+PASTCAP printed: False | CONTEXT present: True | learnings present: True

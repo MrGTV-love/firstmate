@@ -1,0 +1,1 @@
+<prim-home>/bin/fm-session-start.sh: line 705: <lab-home>/data/digest/a.md: Permission denied

@@ -1,0 +1,28 @@
+Home notes (data/digest/*.md)
+--------------------------------------------------------------------------------
+--- data/digest/b-65535.md (written 2026-12-07 19:09 UTC) ---
+<body of 65535 bytes>
+--- data/digest/b-65536.md (written 2026-12-07 19:09 UTC) ---
+<body of 65536 bytes>
+--- data/digest/b-65537.md (written 2026-12-07 19:09 UTC) ---
+<body of 65536 bytes>
+NOTE CUT: data/digest/b-65537.md is over 64 KB, which means its writer is broken. Read <tmp>/caps/home/data/digest/b-65537.md.
+--- data/digest/c runaway.md (written 2026-12-07 19:09 UTC) ---
+<body of 65536 bytes>
+NOTE CUT: data/digest/c runaway.md is over 64 KB, which means its writer is broken. Read <tmp>/caps/home/data/digest/c runaway.md.
+--- data/digest/d-3gb.md (written 2026-12-07 19:09 UTC) ---
+
+NOTE CUT: data/digest/d-3gb.md is over 64 KB, which means its writer is broken. Read <tmp>/caps/home/data/digest/d-3gb.md.
+--- data/digest/z.md (written 2026-12-07 19:09 UTC) ---
+after note
+
+================================================================================
+
+# Note bytes printed per note, counted from the raw hook stdout
+# (the blank d-3gb body above is NUL bytes that the display filter dropped)
+b-65535.md    65535  not cut
+b-65536.md    65536  not cut
+b-65537.md    65536  NOTE CUT
+c runaway.md  65536  NOTE CUT
+d-3gb.md      65536  NOTE CUT
+z.md          10     not cut

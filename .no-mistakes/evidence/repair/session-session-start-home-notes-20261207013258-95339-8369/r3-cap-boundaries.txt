@@ -1,0 +1,18 @@
+Home notes (data/digest/*.md)
+--------------------------------------------------------------------------------
+--- data/digest/n65535.md (written 2026-12-07 19:12 UTC) ---
+<65535 bytes of a>
+--- data/digest/n65536.md (written 2026-12-07 19:12 UTC) ---
+<65536 bytes of a>
+--- data/digest/n65537.md (written 2026-12-07 19:12 UTC) ---
+<65536 bytes of a>
+NOTE CUT: data/digest/n65537.md is over 64 KB, which means its writer is broken. Read <tmp>/cap/data/digest/n65537.md.
+--- data/digest/z-huge.md (written 2026-12-07 19:12 UTC) ---
+<65536 bytes of b>
+NOTE CUT: data/digest/z-huge.md is over 64 KB, which means its writer is broken. Read <tmp>/cap/data/digest/z-huge.md.
+--- data/digest/zz.md (written 2026-12-07 19:12 UTC) ---
+last note body
+
+================================================================================
+PASTCAP occurrences: 0
+NETWORK CHECKS and CONTEXT headings present: 2

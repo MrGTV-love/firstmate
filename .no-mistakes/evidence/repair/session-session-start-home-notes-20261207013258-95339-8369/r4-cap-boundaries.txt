@@ -1,0 +1,13 @@
+--- data/digest/a-exact.md (written 2026-12-07 13:15 CST) ---
+a-line length 65536
+--- data/digest/b-over.md (written 2026-12-07 13:15 CST) ---
+b-line length 65536
+NOTE CUT: data/digest/b-over.md is over 64 KB, which means its writer is broken. Read <home>/data/digest/b-over.md.
+--- data/digest/c-runaway.md (written 2026-12-07 13:15 CST) ---
+c-line length 65536
+NOTE CUT: data/digest/c-runaway.md is over 64 KB, which means its writer is broken. Read <home>/data/digest/c-runaway.md.
+--- data/digest/d-next.md (written 2026-12-07 13:15 CST) ---
+after the runaway
+NETWORK CHECKS
+CONTEXT
+PASTCAP occurrences: 0

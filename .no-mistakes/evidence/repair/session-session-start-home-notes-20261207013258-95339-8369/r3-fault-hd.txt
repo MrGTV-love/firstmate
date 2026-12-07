@@ -1,0 +1,9 @@
+Home notes (data/digest/*.md)
+--------------------------------------------------------------------------------
+--- data/digest/a.md (written 2026-12-07 19:13 UTC) ---
+NOTE NOT READ: data/digest/a.md could not be copied or printed in full. Read <tmp>/flt/data/digest/a.md.
+--- data/digest/b.md (written 2026-12-07 19:13 UTC) ---
+body of B
+
+================================================================================
+CONTEXT heading present: 1

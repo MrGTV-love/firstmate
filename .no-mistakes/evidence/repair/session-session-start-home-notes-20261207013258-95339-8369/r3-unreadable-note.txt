@@ -1,0 +1,11 @@
+# stdout (what the SessionStart hook injects)
+Home notes (data/digest/*.md)
+--------------------------------------------------------------------------------
+--- data/digest/b-ok.md (written 2026-12-07 19:13 UTC) ---
+readable note body
+
+================================================================================
+# occurrences of a-locked on stdout:
+0
+# stderr
+<tmp>/root/bin/fm-session-start.sh: line 705: <tmp>/lock/data/digest/a-locked.md: Permission denied

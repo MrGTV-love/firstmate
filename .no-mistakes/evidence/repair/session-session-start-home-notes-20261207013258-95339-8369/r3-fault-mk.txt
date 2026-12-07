@@ -1,0 +1,9 @@
+Home notes (data/digest/*.md)
+--------------------------------------------------------------------------------
+--- data/digest/a.md (written 2026-12-07 19:13 UTC) ---
+NOTE NOT READ: no scratch file for data/digest/a.md. Read <tmp>/flt/data/digest/a.md.
+--- data/digest/b.md (written 2026-12-07 19:13 UTC) ---
+NOTE NOT READ: no scratch file for data/digest/b.md. Read <tmp>/flt/data/digest/b.md.
+
+================================================================================
+CONTEXT heading present: 1

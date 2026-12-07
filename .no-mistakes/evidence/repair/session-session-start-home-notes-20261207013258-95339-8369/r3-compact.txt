@@ -1,0 +1,12 @@
+Home notes (data/digest/*.md)
+--------------------------------------------------------------------------------
+--- data/digest/inert.md (written 2026-12-07 19:12 UTC) ---
+not reprinted in a context re-emit; read <tmp>/home/data/digest/inert.md when this turn needs it
+--- data/digest/long.md (written 2026-12-07 19:12 UTC) ---
+not reprinted in a context re-emit; read <tmp>/home/data/digest/long.md when this turn needs it
+--- data/digest/nul.md (written 2026-12-07 19:12 UTC) ---
+not reprinted in a context re-emit; read <tmp>/home/data/digest/nul.md when this turn needs it
+--- data/digest/plan.md (written 2026-12-07 14:00 UTC) ---
+not reprinted in a context re-emit; read <tmp>/home/data/digest/plan.md when this turn needs it
+
+================================================================================

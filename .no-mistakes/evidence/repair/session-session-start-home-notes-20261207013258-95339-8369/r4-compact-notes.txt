@@ -1,0 +1,10 @@
+Home notes (data/digest/*.md)
+--------------------------------------------------------------------------------
+--- data/digest/10-plan.md (written 2026-12-07 08:00 CST) ---
+not reprinted in a context re-emit; read <home>/data/digest/10-plan.md when this turn needs it
+--- data/digest/20-inert.md (written 2026-12-07 13:15 CST) ---
+not reprinted in a context re-emit; read <home>/data/digest/20-inert.md when this turn needs it
+--- data/digest/30-nul.md (written 2026-12-07 13:15 CST) ---
+not reprinted in a context re-emit; read <home>/data/digest/30-nul.md when this turn needs it
+
+================================================================================

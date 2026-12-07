@@ -1,0 +1,22 @@
+--- data/digest/a-200lines.md body_bytes=2800 lines=201
+--- data/digest/b-65535.md body_bytes=65536 lines=2
+     b'aaaaaaaaaaaaaaaaaaaa'...len=65535
+     b''
+--- data/digest/c-65536.md body_bytes=65537 lines=2
+     b'aaaaaaaaaaaaaaaaaaaa'...len=65536
+     b''
+--- data/digest/d-65537.md body_bytes=65689 lines=3
+     b'aaaaaaaaaaaaaaaaaaaa'...len=65536
+     b'NOTE CUT: data/digest/d-65537.md is over 64 KB, which means its writer is broken. Read <lab-home>/data/digest/d-65537.md.'
+     b''
+--- data/digest/e-runaway.md body_bytes=65693 lines=3
+     b'aaaaaaaaaaaaaaaaaaaa'...len=65536
+     b'NOTE CUT: data/digest/e-runaway.md is over 64 KB, which means its writer is broken. Read <lab-home>/data/digest/e-runaway.md.'
+     b''
+--- data/digest/f-3gb.md body_bytes=65685 lines=3
+     b'\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00'...len=65536
+     b'NOTE CUT: data/digest/f-3gb.md is over 64 KB, which means its writer is broken. Read <lab-home>/data/digest/f-3gb.md.'
+     b''
+--- data/digest/g-after.md body_bytes=5 lines=1
+     b'after'
+PASTCAP printed: False | CONTEXT present: True | learnings present: True

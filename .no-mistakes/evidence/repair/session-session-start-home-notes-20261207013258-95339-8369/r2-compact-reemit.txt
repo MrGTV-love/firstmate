@@ -1,0 +1,17 @@
+RE-EMIT CUE: this re-emit prints each bulky section as a pointer to its file, so it
+stays small. Read a pointed file only when this turn needs that section. If the harness
+still saved this output to a file, read that file through its WAKE QUEUE section first.
+
+================================================================================
+Home notes (data/digest/*.md)
+--------------------------------------------------------------------------------
+--- data/digest/inert.md (written 2026-12-07 19:09 UTC) ---
+not reprinted in a context re-emit; read <tmp>/main/home/data/digest/inert.md when this turn needs it
+--- data/digest/long.md (written 2026-12-07 19:09 UTC) ---
+not reprinted in a context re-emit; read <tmp>/main/home/data/digest/long.md when this turn needs it
+--- data/digest/nul.md (written 2026-12-07 19:09 UTC) ---
+not reprinted in a context re-emit; read <tmp>/main/home/data/digest/nul.md when this turn needs it
+--- data/digest/plan.md (written 2026-12-07 14:00 UTC) ---
+not reprinted in a context re-emit; read <tmp>/main/home/data/digest/plan.md when this turn needs it
+
+================================================================================
