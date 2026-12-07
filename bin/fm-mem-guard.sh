@@ -188,6 +188,7 @@ if [ "$mode" = probe ]; then
       for entry in "$dir"/* "$dir"/.[!.]* "$dir"/..?*; do
         name=${entry##*/}
         case $name in .*) case $glob in .*) ;; *) continue ;; esac ;; esac
+        # shellcheck disable=SC2254 # the configured glob is a pattern by contract
         case $name in $glob) ;; *) continue ;; esac
         [ -d "$entry" ] && [ -f "$entry/COMPLETE" ] || continue
         key="capture:$entry"
