@@ -102,12 +102,14 @@
 #                   terminate a script that runs longer than N seconds, raised
 #                   to its measured test.<script> p99 x 3 from bin/fm-duration.py
 #                   when that is larger, and record it as exit 124 (0
-#                   disables, the default). Plain --changed instead applies a
-#                   progress guard with no fixed duration: a script stops only
-#                   after 15 minutes with no output and no process-tree CPU
-#                   progress, or at 6 hours, so a healthy but slow suite keeps
-#                   running and only a wedged one fails. A native Windows bash
-#                   has no POSIX progress runner and runs it unguarded.
+#                   disables, the default). --changed and every --lane run
+#                   instead apply a progress guard with no fixed duration: a
+#                   script stops only after 15 minutes with no output and no
+#                   process-tree CPU progress, or at 6 hours, so a healthy but
+#                   slow suite keeps running and only a wedged one fails, as
+#                   exit 124 with a not ok line naming the script and its last
+#                   output line. A native Windows bash has no POSIX progress
+#                   runner and runs it unguarded.
 #                   --max-wall-ms is checked after the run and so cannot catch
 #                   a hang on its own.
 #                   HUP, INT and TERM remove this runner's scratch directory
@@ -117,7 +119,7 @@
 #                   evaluated after selection and suite execution and cannot
 #                   interrupt a running script; per-script hangs are
 #                   bounded by --per-script-timeout-secs, or by the progress
-#                   guard on plain --changed. Pathological output
+#                   guard on --changed and --lane. Pathological output
 #                   sinks that block finalization are explicitly out of scope.
 #   -h, --help      print this header
 #
@@ -322,10 +324,11 @@ JOBS_EXPLICIT=0
 JOBS_MAX=8
 MAX_WALL_MS=
 PER_SCRIPT_TIMEOUT_SECS=0
-# Plain --changed applies a progress guard instead of a fixed per-script
+# --changed and --lane apply a progress guard instead of a fixed per-script
 # duration. bin/fm-duration.py run owns the stop rule, so a slow but working
-# suite keeps its time while a genuinely wedged one still fails locally with
-# its output.
+# suite keeps its time while a genuinely wedged one fails with its output,
+# locally and in every CI lane, instead of holding its job until the job's
+# own timeout.
 PROGRESS_GUARD=0
 
 # How many separate-runner shards the true-serial portable remainder splits into.
@@ -3446,6 +3449,16 @@ for s in "${SCRIPTS[@]}"; do
   [ -x "$s" ] || [ -r "$s" ] || die "test script not readable: $s"
 done
 
+# --changed and every --lane run each script under the progress guard (see
+# PROGRESS_GUARD), unless a fixed --per-script-timeout-secs bound replaces it.
+case "$MODE" in
+  changed|lane)
+    if [ "${#SCRIPTS[@]}" -gt 0 ] && [ "$PER_SCRIPT_TIMEOUT_SECS" -eq 0 ]; then
+      PROGRESS_GUARD=1
+    fi
+    ;;
+esac
+
 # Plain --changed and a plain list of script paths both use the bounded
 # representative-suite scheduler; numeric --jobs retains the strict all-script
 # admission rule below. Naming scripts is how a local verification round asks
@@ -3456,9 +3469,6 @@ done
 # and --all is a deliberate complete regression.
 AUTO_CONCURRENCY=0
 if { [ "$MODE" = changed ] || [ "$MODE" = scripts ]; } && [ "$JOBS_EXPLICIT" -eq 0 ]; then
-  if [ "$MODE" = changed ] && [ "${#SCRIPTS[@]}" -gt 0 ] && [ "$PER_SCRIPT_TIMEOUT_SECS" -eq 0 ]; then
-    PROGRESS_GUARD=1
-  fi
   auto_admissible=0
   for s in "${SCRIPTS[@]}"; do
     script_allows_concurrency "$s" && auto_admissible=$((auto_admissible + 1))
@@ -3601,8 +3611,8 @@ if [ "$PER_SCRIPT_TIMEOUT_SECS" -gt 0 ]; then
   [ -r "$ROOT/bin/fm-timeout-lib.sh" ] || die "per-script timeout helper not found: bin/fm-timeout-lib.sh"
 fi
 if [ "$PROGRESS_GUARD" -eq 1 ]; then
-  [ -r "$ROOT/bin/fm-duration.py" ] || die "automatic --changed progress guard helper not found: bin/fm-duration.py"
-  command -v python3 >/dev/null 2>&1 || die "automatic --changed progress guard needs python3"
+  [ -r "$ROOT/bin/fm-duration.py" ] || die "progress guard helper not found: bin/fm-duration.py"
+  command -v python3 >/dev/null 2>&1 || die "progress guard needs python3"
 fi
 
 RUN_TMP=$(mktemp -d "${TMPDIR:-/tmp}/fm-test-run.XXXXXX")
@@ -3896,6 +3906,13 @@ run_script_bounded() {  # <script> <out> <stream> <id>
   if [ "$PER_SCRIPT_TIMEOUT_SECS" -gt 0 ] && [ "$rc" -eq 124 ]; then
     printf 'not ok - %s exceeded the per-script bound of %ss and was terminated\n' \
       "$script" "$script_seconds" >>"$out"
+    [ "$stream" -eq 1 ] && tail -1 "$out"
+  fi
+  if [ "$PROGRESS_GUARD" -eq 1 ] && [ "$rc" -eq 124 ]; then
+    # The guard's own no_progress line on stderr carries its verdict and snapshot;
+    # this line keeps the script and where it stalled in the script's own output.
+    printf 'not ok - %s exited 124 under the no-progress guard; last output line: %s\n' \
+      "$script" "$(awk 'NF { last = $0 } END { print (last == "" ? "<none>" : last) }' "$out")" >>"$out"
     [ "$stream" -eq 1 ] && tail -1 "$out"
   fi
   reap_script_leftovers "$script"
