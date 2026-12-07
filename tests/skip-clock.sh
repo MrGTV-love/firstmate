@@ -3,7 +3,14 @@
 # It is a static file so a helper-level case can load the same seam and prove it fires (tests/fm-spawn-slot-move.test.sh).
 # Variables: FM_TEST_TICK_SECONDS, FM_TEST_MKDIR_JUMP(_PATH), FM_TEST_JUMP_AT_ACCEPT, FM_TEST_JUMP_AT_SCAN, and
 # FM_TEST_JUMP_MARK (a file created whenever a jump fires, so a case can assert the seam ran).
+__fm_clock_modelled=0
 sleep() {
+  if [ "$__fm_clock_modelled" = 1 ]; then
+    local whole=${1%%.*}
+    whole=${whole:-0}
+    [ "$whole" = "$1" ] || whole=$((whole + 1))
+    SECONDS=$((SECONDS + whole))
+  fi
   if [ "${1:-}" = 1 ] && [ -n "${FM_TEST_TICK_SECONDS:-}" ]; then
     SECONDS=$((SECONDS + FM_TEST_TICK_SECONDS))
   fi
@@ -39,12 +46,14 @@ __fm_clock_jump() {
       if [ -n "${FM_TEST_JUMP_AT_SCAN:-}" ] && [ -n "${SPAWN_ACQUIRE_T0:-}" ]; then
         __fm_scan_pending=1
       fi ;;
-    # The bound's own read inside spawn_acquire_bound_check, after the scan (the pre-scan read has the flag at 0). The gap
-    # between this assignment and the expansion is the trap's own return, microseconds; SECONDS is whole-second, so this is
-    # the smallest window a SECONDS seam can have without freezing the clock, which the spawn's later wait loops forbid.
+    # The bound's own read inside spawn_acquire_bound_check, after the scan (the pre-scan read has the flag at 0). The jump
+    # switches this shell to a modelled clock (an unset SECONDS is a plain variable), so no real time reaches the bound's
+    # read; the modelled clock then advances only by the spawn's own sleeps (see sleep above).
     '[ $((SECONDS - SPAWN_ACQUIRE_T0)) -ge "$SPAWN_ACQUIRE_CEILING" ]')
       if [ "$__fm_scan_pending" = 1 ] && [ -n "${FM_TEST_JUMP_AT_SCAN:-}" ] && [ -n "${SPAWN_ACQUIRE_T0:-}" ]; then
+        unset SECONDS
         SECONDS=$((SPAWN_ACQUIRE_T0 + FM_TEST_JUMP_AT_SCAN))
+        __fm_clock_modelled=1
         __fm_scan_pending=0
         : > "${FM_TEST_JUMP_MARK:-/dev/null}"
       fi ;;
