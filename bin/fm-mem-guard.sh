@@ -170,7 +170,6 @@ if [ "$mode" = probe ]; then
     previous=$(cat "$evidence_seen" 2>/dev/null || true)
     [ -e "$evidence_seen" ] || : > "$evidence_seen"
     active=
-    readable=
     while IFS= read -r line || [ -n "$line" ]; do
       case "$line" in ''|'#'*) continue ;; esac
       dir=${line%%$'\t'*}
@@ -185,8 +184,7 @@ if [ "$mode" = probe ]; then
         fi
         continue
       fi
-      readable+="$dir"$'\n'
-      for entry in "$dir"/* "$dir"/.[!.]*; do
+      for entry in "$dir"/* "$dir"/.[!.]* "$dir"/..?*; do
         name=${entry##*/}
         case $name in .*) case $glob in .*) ;; *) continue ;; esac ;; esac
         case $name in $glob) ;; *) continue ;; esac
@@ -199,7 +197,8 @@ if [ "$mode" = probe ]; then
     done < "$evidence_config"
     while IFS= read -r key; do
       path=${key#capture:}
-      if printf '%s' "$readable" | grep -Fx -- "${path%/*}" >/dev/null && [ ! -e "$path" ]; then
+      cdir=${path%/*}
+      if [ -d "$cdir" ] && [ -r "$cdir" ] && [ -x "$cdir" ] && [ ! -e "$path" ]; then
         continue
       fi
       active+="$key"$'\n'

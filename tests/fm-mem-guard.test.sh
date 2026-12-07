@@ -551,5 +551,11 @@ with tempfile.TemporaryDirectory(prefix="fm-memory-admission-") as temp:
     call("probe")
     assert rows("memory-health-evidence") == settled + 3, queue()
     assert f"capture {overlap}/.c-1g;" in queue()
+    (overlap / "..c-1g").mkdir()
+    (overlap / "..c-1g" / "COMPLETE").touch()
+    (config / "memory-evidence-dirs").write_text(f"{overlap}\t..c-*\n")
+    call("probe")
+    assert rows("memory-health-evidence") == settled + 4, queue()
+    assert f"capture {overlap}/..c-1g;" in queue()
     print("ok - reported captures survive a vanished directory, overlapping lines wake once, and hidden folders need a dot-led glob")
 PY
