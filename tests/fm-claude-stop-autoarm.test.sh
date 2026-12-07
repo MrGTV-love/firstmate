@@ -116,7 +116,7 @@ if [ -n "${FM_WATCH_PREDECESSOR_ARM_PID:-}" ]; then
     exit 1
   fi
   printf 'watcher: started pid=%s (beacon fresh)\n' "$$"
-  while [ -e "$FM_HOME/state/successor-park" ] && [ "$SECONDS" -lt "${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ]; do sleep 0.05; done
+  while [ -e "$FM_HOME/state/successor-park" ] && [ "$SECONDS" -lt "${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ]; do sleep 0.05; done  # fixed-wait: pacing - polling stub's leak cap; the test removes the park file first
   exit 0
 fi
 echo "$$" >> "$FM_HOME/state/arm-ran"
@@ -161,14 +161,14 @@ SH
     reset-boundary)
       cat >> "$dir/bin/fm-watch-arm.sh" <<'SH'
 : > "$FM_HOME/state/arm-waiting"
-while [ ! -e "$FM_HOME/state/arm-release" ] && [ "$SECONDS" -lt "${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ]; do sleep 0.02; done
+while [ ! -e "$FM_HOME/state/arm-release" ] && [ "$SECONDS" -lt "${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ]; do sleep 0.02; done  # fixed-wait: pacing - polling stub's leak cap; the test writes the release file first
 printf 'watcher: FAILED - cycle ended without an actionable reason\n'
 exit 1
 SH
       ;;
     slow-actionable)
       cat >> "$dir/bin/fm-watch-arm.sh" <<'SH'
-sleep 2
+while [ ! -e "$FM_HOME/state/arm-release" ] && [ "$SECONDS" -lt "${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ]; do sleep 0.05; done  # fixed-wait: pacing - polling stub's leak cap; the test releases the owner's arm once the rival firing has finished
 printf 'pending:downtime:fixture-generation\n' > "$FM_HOME/state/.watcher-down"
 touch "$FM_HOME/state/.last-watcher-beat"
 printf 'watcher: started pid=%s (beacon fresh)\n' "$$"
@@ -178,7 +178,7 @@ SH
       ;;
     blocking-actionable)
       cat >> "$dir/bin/fm-watch-arm.sh" <<'SH'
-sleep 6
+[ "$(wc -l < "$FM_HOME/state/arm-ran")" -gt 1 ] || while [ ! -e "$FM_HOME/state/arm-release" ] && [ "$SECONDS" -lt "${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ]; do sleep 0.05; done  # fixed-wait: pacing - polling stub's leak cap; the test releases the first arm once its rivals have run
 printf 'pending:downtime:fixture-generation\n' > "$FM_HOME/state/.watcher-down"
 touch "$FM_HOME/state/.last-watcher-beat"
 printf 'watcher: started pid=%s (beacon fresh)\n' "$$"
@@ -837,7 +837,7 @@ test_positive_recovery_budget_contention_preserves_episode() {
 }
 
 test_owner_mutex_contention_preserves_failure_episode_reset() {
-  local dir out hook_pid status watcher watcher_id holder i
+  local dir out hook_pid status watcher watcher_id holder
   dir=$(make_primary_dir "$TMP_ROOT/reset-owner-contention")
   : > "$dir/state/task.meta"
   : > "$dir/state/.turnend-claude-blocks"
@@ -852,12 +852,7 @@ test_owner_mutex_contention_preserves_failure_episode_reset() {
   out="$dir/state/hook.out"
   run_autoarm_bg "$dir" "$out"
   hook_pid=$RUN_AUTOARM_BG_PID
-  i=0
-  while [ ! -e "$dir/state/arm-waiting" ]; do
-    [ "$i" -lt 50 ] || fail "healthy owner never reached the reset boundary"
-    sleep 0.05
-    i=$((i + 1))
-  done
+  fm_test_wait_until --while-alive "$hook_pid" -- test -e "$dir/state/arm-waiting" || fail "healthy owner never reached the reset boundary"
   live_fixture &
   holder=$!
   mkdir -p "$dir/state/.claude-autoarm.lock"
@@ -912,6 +907,7 @@ test_single_flight_admits_exactly_one_owner() {
     p1=$!
     printf "%s\n" "{\"session_id\":\"s\"}" | "$FM_HOME/bin/fm-claude-stop-autoarm.sh" >/dev/null 2>"$FM_HOME/state/err2" &
     p2=$!
+    while kill -0 "$p1" 2>/dev/null && kill -0 "$p2" 2>/dev/null; do sleep 0.05; done; : > "$FM_HOME/state/arm-release"
     wait "$p1"; echo $? > "$FM_HOME/state/rc1"
     wait "$p2"; echo $? > "$FM_HOME/state/rc2"
   '
@@ -929,21 +925,16 @@ test_single_flight_admits_exactly_one_owner() {
 # rewake-triggering failure handoff as any other exhausted arm failure; leaving
 # the generation at `arming` cannot recover without a later manual turn.
 test_term_mid_arm_commits_failure_and_rewakes() {
-  local dir out hook_pid i status=0
+  local dir out hook_pid status=0
   dir=$(make_primary_dir "$TMP_ROOT/term-mid-arm")
   : > "$dir/state/task.meta"
   write_arm_fixture "$dir" blocking-actionable
   out="$dir/state/autoarm.out"
   run_autoarm_bg "$dir" "$out"
 
-  hook_pid=
-  i=0
-  while [ "$i" -lt 100 ]; do
-    hook_pid=$(epoch_field "$dir" owner_pid)
-    [ -n "$hook_pid" ] && [ -e "$dir/state/arm-ran" ] && break
-    sleep 0.02
-    i=$((i + 1))
-  done
+  term_mid_arm_entered() { [ -n "$(epoch_field "$dir" owner_pid)" ] && [ -e "$dir/state/arm-ran" ]; }
+  fm_test_wait_until --while-alive "$RUN_AUTOARM_BG_PID" -- term_mid_arm_entered || :
+  hook_pid=$(epoch_field "$dir" owner_pid)
   [ -n "$hook_pid" ] || fail "auto-arm did not publish its generation owner before TERM"
   [ -e "$dir/state/arm-ran" ] || fail "auto-arm did not enter the foreground arm before TERM"
 
@@ -1039,7 +1030,7 @@ test_abandoned_owner_claim_is_reclaimed_and_rearms() {
 # owner. The next reclaim must reap it directly, never by nesting another
 # .steal.steal mutex around it.
 test_abandoned_claim_reclaim_reaps_dead_steal_without_nesting() {
-  local dir out status pid holder lnbin lnlog i
+  local dir out status pid holder lnbin lnlog
   dir=$(make_primary_dir "$TMP_ROOT/abandoned-claim-dead-steal")
   : > "$dir/state/task1.meta"
   write_arm_fixture "$dir" actionable
@@ -1057,11 +1048,7 @@ test_abandoned_claim_reclaim_reaps_dead_steal_without_nesting() {
     exec sleep 30
   ' _ "$dir/bin/fm-wake-lib.sh" "$dir/state/.claude-autoarm.lock.steal" "$dir/holder-ready" >/dev/null 2>&1 &
   holder=$!
-  i=0
-  while [ "$i" -lt 500 ] && [ ! -e "$dir/holder-ready" ]; do
-    sleep 0.02
-    i=$((i + 1))
-  done
+  fm_test_wait_until --while-alive "$holder" -- test -e "$dir/holder-ready" || :
   kill -KILL "$holder" 2>/dev/null || true
   wait "$holder" 2>/dev/null || true
   assert_present "$dir/holder-ready" "fixture holder never finished claiming the steal mutex"
@@ -1291,7 +1278,7 @@ test_stuck_live_legacy_owner_is_retired_and_reclaimed() {
 # pending TERM on the verified owner is retirement-safe because delivery
 # precedes any further user code when the process continues.
 test_stopped_legacy_owner_is_reclaimed_with_term_pending() {
-  local dir out status pid i
+  local dir out status pid
   dir=$(make_primary_dir "$TMP_ROOT/legacy-term-stopped")
   : > "$dir/state/task1.meta"
   write_arm_fixture "$dir" actionable
@@ -1307,13 +1294,8 @@ test_stopped_legacy_owner_is_reclaimed_with_term_pending() {
   [ -e "$dir/state/arm-ran" ] || fail "the reclaimed home did not re-arm past the stopped owner"
   assert_absent "$dir/state/.claude-autoarm.lock" "reclaim left the stopped owner's lock behind"
   kill -CONT "$pid" 2>/dev/null || true
-  i=0
-  while [ "$i" -lt 40 ] && kill -0 "$pid" 2>/dev/null; do
-    sleep 0.05
-    i=$((i + 1))
-  done
-  kill -0 "$pid" 2>/dev/null && fail "the queued TERM did not retire the owner on continue"
   wait "$pid" 2>/dev/null || true
+  kill -0 "$pid" 2>/dev/null && fail "the queued TERM did not retire the owner on continue"
   pass "auto-arm: a SIGSTOPped legacy owner is reclaimed with TERM pending and dies on continue"
 }
 
@@ -1437,19 +1419,15 @@ test_superseded_owner_never_reinvokes_the_arm() {
 #      superseded and goes completely silent (exit 0, no banner, no ledger
 #      write), so one supersession episode produces exactly one translation.
 test_superseded_owner_goes_silent_and_never_double_translates() {
-  local dir a_out a_pid b_out b_status c_out c_status a_status i count
+  local dir a_out a_pid b_out b_status c_out c_status a_status count
   dir=$(make_primary_dir "$TMP_ROOT/v2-superseded-silence")
   : > "$dir/state/task1.meta"
   write_arm_fixture "$dir" blocking-actionable
   a_out="$dir/state/a.out"
   run_autoarm_bg "$dir" "$a_out"
   a_pid=$RUN_AUTOARM_BG_PID
-  i=0
-  while [ "$(epoch_outcome "$dir")" != arming ] || [ ! -e "$dir/state/arm-ran" ]; do
-    [ "$i" -lt 50 ] || fail "owner A never published its arming claim"
-    sleep 0.1
-    i=$((i + 1))
-  done
+  a_arming() { [ "$(epoch_outcome "$dir")" = arming ] && [ -e "$dir/state/arm-ran" ]; }
+  fm_test_wait_until --while-alive "$a_pid" -- a_arming || fail "owner A never published its arming claim"
   b_out=$(run_autoarm "$dir" 2>/dev/null); b_status=$?
   expect_code 0 "$b_status" "a firing during a live open claim must defer promptly (no mutex is held across arming)"
   [ -z "$b_out" ] || fail "deferring firing produced output: $b_out"
@@ -1462,6 +1440,7 @@ test_superseded_owner_goes_silent_and_never_double_translates() {
   c_out=$(run_autoarm "$dir" 2>/dev/null); c_status=$?
   expect_code 2 "$c_status" "the superseding generation must translate its own close"
   assert_contains "$c_out" "firstmate watcher wake" "the superseding generation must carry the rewake banner"
+  : > "$dir/state/arm-release"
   wait "$a_pid"
   a_status=$?
   expect_code 0 "$a_status" "the superseded owner must exit 0 instead of double-translating"
@@ -2394,11 +2373,11 @@ helper_turn_pe register lavish helper-turn-src -- "$HELPER_TURN_STUB" >/dev/null
 helper_turn_event >/dev/null
 helper_turn_pe reconcile >/dev/null
 HELPER_TURN_RUNNER_FILE="$HELPER_TURN_HOME/state/procevent/helper-turn-src.runner"
-for _ in $(seq 1 100); do [ -s "$HELPER_TURN_RUNNER_FILE" ] && break; sleep 0.05; helper_turn_event >/dev/null; done
+until [ -s "$HELPER_TURN_RUNNER_FILE" ]; do sleep 0.05; helper_turn_event >/dev/null; done
 [ -s "$HELPER_TURN_RUNNER_FILE" ] || fail "the helper-turn listener never recorded its runner"
 HELPER_TURN_RUNNER=$(cat "$HELPER_TURN_RUNNER_FILE")
 helper_turn_deadline=$((SECONDS + 15))
-while [ "$SECONDS" -lt "$helper_turn_deadline" ]; do
+while [ "$SECONDS" -lt "$helper_turn_deadline" ]; do  # fixed-wait: negative-assertion - the listener must not die across a turn three times the 5s owner lease
   helper_turn_event >/dev/null
   kill -0 "$HELPER_TURN_RUNNER" 2>/dev/null \
     || fail "a helper-only turn longer than the owner lease lost its listener"

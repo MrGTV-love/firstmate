@@ -122,18 +122,18 @@ let tail = 0;
 for (const marker of markers.slice(0, MARKER_CAP)) {
   const typedAt = process.hrtime.bigint();
   send(marker);
-  let echoed = "";
-  for (let poll = 0; poll < 400; poll += 1) {
-    echoed = capture();
-    if (echoed.includes(marker)) break;
+  // No wall bound on the echo: a freeze is measured against the budget below,
+  // and the runner's no-progress guard owns a hang.
+  let echoed = capture();
+  while (!echoed.includes(marker)) {
+    if (!echoed) {
+      console.log(`ERROR marker ${marker} never echoed: the pane could not be read`);
+      process.exit(1);
+    }
     await sleep(8);
-    echoed = "";
+    echoed = capture();
   }
   const delayMs = Number(process.hrtime.bigint() - typedAt) / 1e6;
-  if (!echoed) {
-    console.log(`ERROR marker ${marker} never echoed`);
-    process.exit(1);
-  }
   delays.push(delayMs);
   if (!seenExpected && (!expect || echoed.includes(expect))) seenExpected = true;
   if (seenExpected) {
@@ -154,14 +154,14 @@ console.log(`MEDIAN_MS=${delays[Math.floor(delays.length / 2)].toFixed(1)}`);
 console.log(`ALL_MS=${delays.map((delay) => delay.toFixed(0)).join(",")}`);
 JS
 
+# No wall bound: Pi exiting ends the wait, and the runner's no-progress guard owns a hang.
 wait_for_pane_text() {
-  local expected=$1 attempts=${2:-120} i=0
-  while [ "$i" -lt "$attempts" ]; do
+  local expected=$1
+  while "$TMUX" -L "$SOCKET" has-session -t "$SESSION" 2>/dev/null; do
     if "$TMUX" -L "$SOCKET" capture-pane -p -t "$SESSION" 2>/dev/null | grep -Fq "$expected"; then
       return 0
     fi
     sleep 0.25
-    i=$((i + 1))
   done
   return 1
 }
@@ -184,7 +184,7 @@ run_arm() {
      FM_ROOT_OVERRIDE='$ROOT' LAB_PROJECT='$PROJECT' '$LAB/launch.sh' ${pi_args[*]@Q}"
   # The lab project path in Pi's own status line is the readiness signal: it
   # appears only once the TUI has drawn, unlike any prompt character.
-  wait_for_pane_text "$PROJECT" 240 \
+  wait_for_pane_text "$PROJECT" \
     || { "$TMUX" -L "$SOCKET" capture-pane -p -t "$SESSION" >&2; fail "Pi $PI_VERSION never drew its TUI in the $label arm"; }
   sleep 2
 

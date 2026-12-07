@@ -132,7 +132,7 @@ test_a_scan_without_the_lock_is_not_bounded_by_the_deadline() {
 # --- SIGTERM ---------------------------------------------------------------------------------------------------------
 
 test_sigterm_during_the_scan_ends_the_whole_group_with_the_lock_released() {
-  local case_dir pid before after waited members
+  local case_dir pid before after members
   case_dir=$(make_scan_case sigterm-scan 300)
   add_fd_git_shim "$case_dir"
   FM_SCAN_TRACE=1 start_scan_teardown "$case_dir" "$SCAN_BIN" FM_BLOCK_AT=260
@@ -145,12 +145,10 @@ test_sigterm_during_the_scan_ends_the_whole_group_with_the_lock_released() {
   # The group holds only this run: every member descends from the leader.
   kill -TERM -- "-$pid"
   finish_scan_teardown "$case_dir"
-  waited=0
-  while [ -n "$(group_members "$pid")" ] && [ "$waited" -lt 40 ]; do
-    sleep 0.2
-    waited=$((waited + 1))
-  done
-  [ -z "$(group_members "$pid")" ] || fail "sigterm: processes of the group are still alive after 8 s: $(group_members "$pid" | tr '\n' ' ')"
+  # shellcheck disable=SC2329 # fm_test_wait_until invokes it.
+  group_gone() { [ -z "$(group_members "$1")" ]; }
+  fm_test_wait_until --progress-file "$case_dir/out" -- group_gone "$pid" || true
+  [ -z "$(group_members "$pid")" ] || fail "sigterm: processes of the group are still alive: $(group_members "$pid" | tr '\n' ' ')"
   expect_code 143 "$(cat "$case_dir/rc")" "sigterm: the leader should end by SIGTERM (143)"
   assert_grep "teardown_release_locks" "$case_dir/out" "sigterm: the EXIT trap did not run"
   after=$(scan_snapshot "$case_dir")
@@ -161,7 +159,7 @@ test_sigterm_during_the_scan_ends_the_whole_group_with_the_lock_released() {
 }
 
 test_sigterm_while_the_scan_waits_on_a_producer_that_ignores_it_still_ends_the_teardown() {
-  local case_dir pid before after waited producer rc
+  local case_dir pid before after producer rc
   case_dir=$(make_scan_case sigterm-producer 40)
   add_fd_git_shim "$case_dir"
   # The scan's per-record git is a producer that ignores SIGTERM and never exits: Bash 3.2 does not act on SIGTERM
@@ -173,13 +171,8 @@ test_sigterm_while_the_scan_waits_on_a_producer_that_ignores_it_still_ends_the_t
   before=$(scan_snapshot "$case_dir")
   [ "$(project_lock_state "$case_dir")" = held ] || fail "producer: the scan does not hold the project lock"
   kill -TERM -- "-$pid"
-  waited=0
-  while kill -0 "$pid" 2>/dev/null && [ "$waited" -lt 40 ]; do
-    sleep 0.2
-    waited=$((waited + 1))
-  done
   rc=blocked
-  if ! kill -0 "$pid" 2>/dev/null; then finish_scan_teardown "$case_dir"; rc=$(cat "$case_dir/rc"); fi
+  if fm_test_wait_until --while-alive "$pid" -- teardown_pid_gone "$pid"; then finish_scan_teardown "$case_dir"; rc=$(cat "$case_dir/rc"); fi
   after=$(scan_snapshot "$case_dir")
   lock=$(project_lock_state "$case_dir")
   producer_alive=0
@@ -190,7 +183,7 @@ test_sigterm_while_the_scan_waits_on_a_producer_that_ignores_it_still_ends_the_t
   kill -KILL "$producer" 2>/dev/null
   if [ "$rc" = blocked ]; then
     kill -KILL "$pid" 2>/dev/null
-    fail "producer: the teardown was still blocked 8 s after SIGTERM (its EXIT trap never ran)"
+    fail "producer: the teardown was still blocked after SIGTERM (its EXIT trap never ran)"
   fi
   [ "$producer_alive" = 1 ] || fail "producer: the producer was already gone, so the case proves nothing"
   expect_code 143 "$rc" "producer: the leader should end by SIGTERM (143)"
@@ -220,7 +213,7 @@ PY
 }
 
 test_sigterm_while_the_scan_waits_on_a_forked_producer_that_ignores_it_ends_the_teardown() {
-  local case_dir pid before after waited rc lock producer_alive producer members
+  local case_dir pid before after rc lock producer_alive producer members
   case_dir=$(make_scan_case sigterm-canon 40)
   add_fd_git_shim "$case_dir"
   make_hanging_canonical_bin "$case_dir/h"
@@ -229,8 +222,7 @@ test_sigterm_while_the_scan_waits_on_a_forked_producer_that_ignores_it_ends_the_
   # blocked; the scan reads the path in-process, so it never forks for it.
   FM_SCAN_TRACE=1 start_scan_teardown "$case_dir" "$case_dir/h/bin"
   pid=$SCAN_PID
-  waited=0
-  while [ ! -e "$case_dir/block/blocked.canon" ] && kill -0 "$pid" 2>/dev/null && [ "$waited" -lt 3000 ]; do sleep 0.1; waited=$((waited + 1)); done
+  fm_test_wait_until --while-alive "$pid" -- test -e "$case_dir/block/blocked.canon" || true
   if [ ! -e "$case_dir/block/blocked.canon" ]; then
     finish_scan_teardown "$case_dir"
     # The teardown never forked for that path: it ran the scan to its end without the producer.
@@ -243,10 +235,8 @@ test_sigterm_while_the_scan_waits_on_a_forked_producer_that_ignores_it_ends_the_
   before=$(scan_snapshot "$case_dir")
   [ "$(project_lock_state "$case_dir")" = held ] || fail "canon: the scan does not hold the project lock"
   kill -TERM -- "-$pid"
-  waited=0
-  while kill -0 "$pid" 2>/dev/null && [ "$waited" -lt 40 ]; do sleep 0.2; waited=$((waited + 1)); done
   rc=blocked
-  if ! kill -0 "$pid" 2>/dev/null; then finish_scan_teardown "$case_dir"; rc=$(cat "$case_dir/rc"); fi
+  if fm_test_wait_until --while-alive "$pid" -- teardown_pid_gone "$pid"; then finish_scan_teardown "$case_dir"; rc=$(cat "$case_dir/rc"); fi
   after=$(scan_snapshot "$case_dir")
   lock=$(project_lock_state "$case_dir")
   producer_alive=0
@@ -255,7 +245,7 @@ test_sigterm_while_the_scan_waits_on_a_forked_producer_that_ignores_it_ends_the_
   [ -z "$producer" ] || kill -KILL "$producer" 2>/dev/null
   if [ "$rc" = blocked ]; then
     kill -KILL "$pid" 2>/dev/null
-    fail "canon: the teardown was still blocked 8 s after SIGTERM, reading a producer that ignores it (its EXIT trap never ran)"
+    fail "canon: the teardown was still blocked after SIGTERM, reading a producer that ignores it (its EXIT trap never ran)"
   fi
   [ "$producer_alive" = 1 ] || fail "canon: the producer was already gone, so the case proves nothing"
   expect_code 143 "$rc" "canon: the leader should end by SIGTERM (143)"
@@ -273,8 +263,7 @@ test_sigterm_after_the_first_destructive_step_leaves_a_retry_that_finishes() {
 #!/usr/bin/env bash
 if [ "${1:-}" = return ]; then
   : > "$FM_BLOCK_DIR/blocked.return"
-  waited=0
-  while [ ! -e "$FM_BLOCK_DIR/release.return" ] && [ "$waited" -lt 3000 ]; do sleep 0.1; waited=$((waited + 1)); done
+  until [ -e "$FM_BLOCK_DIR/release.return" ]; do sleep 0.1; done
 fi
 exit 0
 SH
@@ -330,7 +319,7 @@ gate = (
     '    case "$1" in %s)\n'
     '      if { [ "${TREEHOUSE_PROJECT_LOCK_HELD:-0}" = 1 ] || [ -n "${DESCENDANT_TREEHOUSE_LOCK_PATHS[*]+held}" ] || [ -n "${FM_GATE_NOLOCK:-}" ]; } && [ ! -e "$FM_BLOCK_DIR/blocked.walk" ]%s; then\n'
     '        echo "${FUNCNAME[*]} :: ${BASH_LINENO[*]}" > "$FM_BLOCK_DIR/blocked.walk"\n'
-    '        _gw=0; while [ ! -e "$FM_BLOCK_DIR/release.walk" ] && [ "$_gw" -lt 3000 ]; do sleep 0.1; _gw=$((_gw + 1)); done\n'
+    '        until [ -e "$FM_BLOCK_DIR/release.walk" ]; do sleep 0.1; done\n'
     '      fi ;;\n'
     '    esac ;;\n'
     '  esac\n') % (caller.replace(' ', '\\ '), pat, extra)
@@ -358,13 +347,13 @@ def change(name, old, new, last=False):
 if mutant == "nested-hand-over":
     change("fm-teardown-nested-lib.sh", '  FM_TASK_COPY_SCAN_LIMIT_SECS=$scan_limit\n', '  FM_TASK_COPY_SCAN_LIMIT_SECS=0\n')
 elif mutant == "check-off":
-    change("fm-teardown-nested-lib.sh", '  [ "$1" -le 0 ] || [ "$SECONDS" -lt "$1" ] || teardown_scan_deadline_refuse "$2" "$3"\n', '  :\n')
+    change("fm-teardown-nested-lib.sh", '  [ "$1" -le 0 ] || [ "$SECONDS" -lt "$1" ] || teardown_scan_deadline_refuse "$2" "$3"\n', '  :\n')  # fixed-wait: product-timeout - mutant text removing the product scan deadline under test, not a wait
 elif mutant == "main-lock-only":
     change("fm-teardown-nested-lib.sh",
            '  [ "${TREEHOUSE_PROJECT_LOCK_HELD:-0}" = 1 ] || [ -n "${DESCENDANT_TREEHOUSE_LOCK_PATHS[*]+held}" ]\n',
            '  [ "${TREEHOUSE_PROJECT_LOCK_HELD:-0}" = 1 ]\n')
 elif mutant == "inner-off":
-    change("fm-task-copy-lib.sh", '      [ "$scan_end" -le 0 ] || [ "$SECONDS" -lt "$scan_end" ] || return 3\n', '      :\n', last=True)
+    change("fm-task-copy-lib.sh", '      [ "$scan_end" -le 0 ] || [ "$SECONDS" -lt "$scan_end" ] || return 3\n', '      :\n', last=True)  # fixed-wait: product-timeout - mutant text removing the product scan deadline under test, not a wait
 elif mutant:
     sys.exit(1)
 for name, body in texts.items():

@@ -37,14 +37,17 @@ ownership_pane() {
   printf '%s\n' "$OWN_PANE_PID" > "$case_dir/pane-pid"
   OWN_LEAK_PID=
   [ -n "$leak_cwd" ] || return 0
-  for i in $(seq 100); do [ -s "$case_dir/leak.pid" ] && break; sleep 0.05; done
+  fm_test_wait_until --while-alive "$OWN_PANE_PID" --progress-file "$case_dir/leak.pid" -- test -s "$case_dir/leak.pid" \
+    || fail "ownership fixture: the pane's leak did not start"
   OWN_LEAK_PID=$(cat "$case_dir/leak.pid" 2>/dev/null) || fail "ownership fixture: the pane's leak did not start"
   teardown_fixture_track "$OWN_LEAK_PID" KILL
-  for i in $(seq 100); do
-    [ "$(cd "$leak_cwd" && pwd -P)" = "$("$REAL_LSOF_FOR_TEST" -a -d cwd -p "$OWN_LEAK_PID" -Fn 2>/dev/null | sed -n 's/^n//p')" ] && return 0
-    sleep 0.05
-  done
-  fail "ownership fixture: the pane's leak never entered $leak_cwd"
+  fm_test_wait_until --while-alive "$OWN_LEAK_PID" -- ownership_cwd_is "$OWN_LEAK_PID" "$leak_cwd" \
+    || fail "ownership fixture: the pane's leak never entered $leak_cwd"
+}
+
+# Succeeds when lsof reports <pid>'s cwd as <dir>.
+ownership_cwd_is() {  # <pid> <dir>
+  [ "$(cd "$2" && pwd -P)" = "$("$REAL_LSOF_FOR_TEST" -a -d cwd -p "$1" -Fn 2>/dev/null | sed -n 's/^n//p')" ]
 }
 
 # ownership_detached <cwd> [setsid]: a double-forked process whose cwd is <cwd>,
@@ -67,13 +70,11 @@ ownership_detached() {
     open STDIN, "<", "/dev/null"; open STDOUT, ">", "/dev/null"; open STDERR, ">", "/dev/null";
     open my $fh, ">", "$out.tmp" or die "open"; print {$fh} $$; close $fh; rename "$out.tmp", $out or die "rename";
     exec "perl", "-e", "sleep 300", "--", $ENV{OWN_CANARY};' "$cwd" "$out" "$setsid"
-  for i in $(seq 100); do [ -s "$out" ] && break; sleep 0.05; done
+  fm_test_wait_until --progress-file "$out" -- test -s "$out" || fail "ownership fixture: the detached process did not start"
   OWN_DETACHED_PID=$(cat "$out" 2>/dev/null) || fail "ownership fixture: the detached process did not start"
   teardown_fixture_track "$OWN_DETACHED_PID" KILL
-  for i in $(seq 100); do
-    [ "$(cd "$cwd" && pwd -P)" = "$("$REAL_LSOF_FOR_TEST" -a -d cwd -p "$OWN_DETACHED_PID" -Fn 2>/dev/null | sed -n 's/^n//p')" ] && break
-    sleep 0.05
-  done
+  fm_test_wait_until --while-alive "$OWN_DETACHED_PID" -- ownership_cwd_is "$OWN_DETACHED_PID" "$cwd" \
+    || fail "ownership fixture: the detached process never entered $cwd"
 }
 
 # Succeeds when <pid> descends from <ancestor> by its live parent chain.
@@ -93,10 +94,12 @@ ownership_alive() {  # <pid>
   teardown_fixture_live "$1" "$birth"
 }
 
+ownership_dead() {  # <pid>
+  ! ownership_alive "$1"
+}
+
 ownership_wait_dead() {  # <pid>
-  local i
-  for i in $(seq 50); do ownership_alive "$1" || return 0; sleep 0.1; done
-  return 1
+  fm_test_wait_until --while-alive "$1" -- ownership_dead "$1"
 }
 
 ownership_assert_unsignalled() {  # <case-dir> <pid> <label>
