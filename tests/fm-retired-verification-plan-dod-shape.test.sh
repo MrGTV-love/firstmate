@@ -17,7 +17,7 @@ untier_c2() {
 home="$TMP_ROOT/pass/ship/home"
 out=$(fm_test_spawn_contract_case "$TMP_ROOT/pass" ship shape-ship '### Mandatory items' 'M1. Source: the task text.') \
   || fail "a no-mistakes ship with a malformed inline item did not spawn: $out"
-assert_contains "$(cat "$home/data/shape-ship/launch-brief.md")" "--intent-file $home/data/shape-ship/contract.md" \
+assert_contains "$(cat "$home/data/shape-ship/launch-brief.md")" "--intent-file $(fm_test_q "$home/data/shape-ship/contract.md")" \
   "the no-mistakes launch brief does not hand the run its contract"
 pass "a no-mistakes ship with a malformed inline item dispatches with its contract as intent"
 

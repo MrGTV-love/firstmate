@@ -1926,6 +1926,9 @@ assert_grep() {
   grep -F -- "$1" "$2" >/dev/null || fail "$3"
 }
 
+# fm_test_q <word>: the word as one shell-quoted argument, as the generated instructions render a path.
+fm_test_q() { printf '%q' "$1"; }
+
 # assert_no_grep <pattern> <file> <msg>: fixed-string grep must NOT match.
 assert_no_grep() {
   ! grep -F -- "$1" "$2" >/dev/null || fail "$3"

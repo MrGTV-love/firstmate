@@ -2000,6 +2000,15 @@ test_away_branch_replacement_uses_relaunch_not_fresh_dispatch_admission() {
   pass "away branch replacement applies ordinary/recovery replacement admission without fresh queued-only dispatch"
 }
 
+test_relaunch_refuses_a_pin_outside_its_task_directory() {
+  local dir out rc; dir=$(new_case pin-outside rl91pin); add_ship_task "$dir" rl91pin claude
+  printf 'contract=%s@0\n' "$dir/outside.md" >> "$dir/home/state/rl91pin.meta"
+  out=$(run_control "$dir" rl91pin relaunch --note "pin check"); rc=$?; expect_code 1 "$rc" "a pin outside the task directory must refuse: $out"
+  assert_contains "$out" 'outside its task directory' "the refusal did not name the pin location: $out"
+  [ "$(cat "$dir/fake/command")" = claude ] || fail "the refusal stopped the running agent"
+  pass "fm-control relaunch: a pin outside the task directory refuses before stopping the worker"
+}
+
 control_relaunch_test_cases=()
 if fm_tasks_axi_compatible; then
   control_relaunch_test_cases+=(
@@ -2053,6 +2062,7 @@ control_relaunch_test_cases+=(
   test_herdr_reclaim_of_a_secondmate_names_its_own_owner
   test_herdr_rebind_failure_from_a_plain_shell_names_the_real_cause
   test_recovery_fixture_claims_only_owned_temp_directories
+  test_relaunch_refuses_a_pin_outside_its_task_directory
 )
 
 control_relaunch_run "$@"

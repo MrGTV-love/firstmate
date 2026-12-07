@@ -5242,12 +5242,31 @@ if [ "$KIND" = ship ] || [ "$KIND" = scout ]; then
       fi
       exit 1
     fi
-    # The verdict accepted the contract; pin the bytes it read by sha256.
-    CONTRACT_PATH=$(fm_brief_contract "$BRIEF") && CONTRACT_SHA256=$(fm_nm_sha256_file "$CONTRACT_PATH") && [ -n "$CONTRACT_SHA256" ] || {
-      echo "error: task $ID: could not hash the contract its brief names; dispatch refused" >&2
+    # Pin the exact bytes of one snapshot: resolve the pointer once, copy that
+    # file, and judge and hash the copy, so a save between reads cannot pin an
+    # unchecked contract.
+    CONTRACT_SNAP="$DATA/$ID/.contract-snapshot.${BASHPID:-$$}"
+    CONTRACT_PATH=$(fm_brief_contract "$BRIEF") &&
+      CONTRACT_REAL=$(python3 -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$CONTRACT_PATH") &&
+      cp -- "$CONTRACT_REAL" "$CONTRACT_SNAP" 2>/dev/null &&
+      CONTRACT_SHA256=$(fm_nm_sha256_file "$CONTRACT_SNAP") && [ -n "$CONTRACT_SHA256" ] || {
+      rm -f -- "$CONTRACT_SNAP"
+      echo "error: task $ID: could not read the contract its brief names; dispatch refused" >&2
       "$SCRIPT_DIR/fm-guard-event.sh" spawn-brief-contract deny --task "$ID" --source-ok false 2>/dev/null || true
       exit 1
     }
+    if CONTRACT_PROBLEMS=$(fm_contract_problems "$CONTRACT_SNAP"); ! fm_contract_within "$CONTRACT_REAL" "$DATA/$ID"; then
+      rm -f -- "$CONTRACT_SNAP"
+      echo "error: task $ID: its contract $CONTRACT_PATH changed during dispatch and is no longer under $DATA/$ID/; dispatch refused" >&2
+      "$SCRIPT_DIR/fm-guard-event.sh" spawn-brief-contract deny --task "$ID" --source-ok true 2>/dev/null || true
+      exit 1
+    elif [ -n "$CONTRACT_PROBLEMS" ]; then
+      rm -f -- "$CONTRACT_SNAP"
+      printf 'error: task %s: its contract changed during dispatch and no longer passes:\n%s\n' "$ID" "${CONTRACT_PROBLEMS//$CONTRACT_SNAP/$CONTRACT_PATH}" >&2
+      "$SCRIPT_DIR/fm-guard-event.sh" spawn-brief-contract deny --task "$ID" --source-ok true 2>/dev/null || true
+      exit 1
+    fi
+    rm -f -- "$CONTRACT_SNAP"
     CONTRACT_PIN="$CONTRACT_PATH@$CONTRACT_SHA256"
     "$SCRIPT_DIR/fm-guard-event.sh" spawn-brief-placeholders allow --task "$ID" --cleared-by proceed 2>/dev/null || true
     "$SCRIPT_DIR/fm-guard-event.sh" spawn-brief-contract allow --task "$ID" --cleared-by proceed 2>/dev/null || true

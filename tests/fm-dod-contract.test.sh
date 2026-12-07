@@ -327,8 +327,25 @@ test_contract_sections_end_at_a_top_level_heading() {
   pass "contract sections end at ATX and setext top-level headings"
 }
 
+# A top-level card indented up to three spaces is still a criterion and needs
+# its ID and tier; a nested bullet under a card is not one.
+test_indented_top_level_card_needs_id_and_tier() {
+  local dir="$TMP_ROOT/indented-card" out
+  mkdir -p "$dir"
+  fm_test_contract "$dir/base.md"
+  awk '/^- \*\*C2\*\*/ { in_card = 1; print " " $0; next } in_card && /^  / { print " " $0; next } { in_card = 0; print }' "$dir/base.md" > "$dir/indented.md"
+  sed 's/ \*(mandatory)\*$//' "$dir/indented.md" > "$dir/untiered.md"
+  out=$(fm_contract_problems "$dir/untiered.md") || fail "an indented card without a tier was accepted"
+  assert_contains "$out" "has no tier" "the indented untiered card was not named"
+  out=$(fm_contract_problems "$dir/indented.md") && fail "an indented, tiered card was refused: $out"
+  awk '/^- \*\*C2\*\*/ { print; print "  - nested detail without an ID"; next } { print }' "$dir/base.md" > "$dir/nested.md"
+  out=$(fm_contract_problems "$dir/nested.md") && fail "a nested bullet was read as a criterion: $out"
+  pass "indented top-level criterion cards are validated and nested bullets are not criteria"
+}
+
 test_review_record_line_is_refused_unless_it_opens
 test_intent_contract_and_author_model_forwarding
 test_contract_sections_end_at_a_top_level_heading
+test_indented_top_level_card_needs_id_and_tier
 
 echo "all fm-dod-contract tests passed"

@@ -437,7 +437,7 @@ fm_contract_problems() {  # <contract>
     printf 'contract %s is empty\n' "$contract"
     return 0
   fi
-  out=$(awk -v path="$contract" '
+  out=$(awk -v path="$contract" 'BEGIN { base = -1 }
     function finish_card(   id) {
       if (card == "") return
       if (card ~ /^-[ \t]+\*\*[A-Za-z][A-Za-z0-9_-]*\*\*([ \t]|$)/) {
@@ -480,20 +480,20 @@ fm_contract_problems() {  # <contract>
       prev = raw
       if (raw ~ /^ ? ? ?=+[ \t]*$/ && before ~ /^ ? ? ?[^ \t]/ && before !~ /^ ? ? ?#+([ \t]|$)/ && before !~ /^[ \t]*([-*+]|[0-9]+[.)])[ \t]/) {
         finish_card()
-        group = ""
+        group = ""; base = -1
         section = ""
         next
       }
     }
     /^ ? ? ?#[ \t]+/ {
       finish_card()
-      group = ""
+      group = ""; base = -1
       section = ""
       next
     }
     /^ ? ? ?##[ \t]+/ {
       finish_card()
-      group = ""
+      group = ""; base = -1
       name = $0
       sub(/^ *##[ \t]+/, "", name)
       sub(/[ \t]+$/, "", name)
@@ -502,10 +502,13 @@ fm_contract_problems() {  # <contract>
       next
     }
     section == "Definition Of Done" {
+      match($0, /^ */)
+      ind = RLENGTH
+      body = substr($0, ind + 1)
       if (card != "") {
-        if (!tiered(card) && $0 ~ /^[ \t][ \t][ \t]?[ \t]?[^ \t]/ && $0 !~ /^[ \t][ \t][ \t]?[ \t]?-[ \t]/) {
-          line = $0
-          gsub(/^[ \t]+|[ \t]+$/, "", line)
+        if (!tiered(card) && body != "" && ind >= base + 2 && ind <= base + 4 && body !~ /^[-*+][ \t]/) {
+          line = body
+          gsub(/[ \t]+$/, "", line)
           card = card " " line
           next
         }
@@ -515,11 +518,13 @@ fm_contract_problems() {  # <contract>
         group = $0
         sub(/^ *###[ \t]+/, "", group)
         sub(/[ \t]+$/, "", group)
+        base = -1
         next
       }
-      if ($0 ~ /^[-*+][ \t]/) {
-        card = $0
+      if (ind <= 3 && body ~ /^[-*+][ \t]/ && (base < 0 || ind < base + 2)) {
+        card = body
         sub(/[ \t]+$/, "", card)
+        base = ind
       }
       next
     }

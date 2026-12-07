@@ -662,7 +662,7 @@ EOF
     assert_present "$home/data/$id/launch-brief.md" "$id did not receive the current launch contract: $out"
     assert_grep "supersedes every earlier brief instruction about what no-mistakes receives as its intent" \
       "$home/data/$id/launch-brief.md" "$id: the launch contract did not supersede its stale intent instruction"
-    assert_grep "--intent-file $home/data/$id/contract.md" "$home/data/$id/launch-brief.md" \
+    assert_grep "--intent-file $(fm_test_q "$home/data/$id/contract.md")" "$home/data/$id/launch-brief.md" \
       "$id: the launch contract did not hand the run its adopted contract"
   done
 
@@ -978,7 +978,7 @@ EOF
     assert_present "$home/data/$id/launch-brief.md" "$kind: complete CRLF ask failed admission: $out"
     assert_not_contains "$out" 'mismatch' "$kind: CRLF changed the delivery contract"
     if [ "$kind" = ship ]; then
-      assert_grep "--intent-file $home/data/$id/contract.md" "$home/data/$id/launch-brief.md" 'CRLF lost the contract the run receives'
+      assert_grep "--intent-file $(fm_test_q "$home/data/$id/contract.md")" "$home/data/$id/launch-brief.md" 'CRLF lost the contract the run receives'
     fi
     rm "$home/data/$id/launch-brief.md"
     printf '\000' >> "$brief"
@@ -1023,8 +1023,8 @@ EOF
   printf 'window=fm-%s\nkind=scout\nworktree=/tmp/wt\ncontract=%s@0\n' "$id" "$home/data/$id/pinned.md" > "$home/state/$id.meta"
   FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" "$PROMOTE" "$id" --mode no-mistakes --yolo off >/dev/null 2>&1 \
     || fail 'promotion of a pinned scout failed'
-  assert_grep "--intent-file $home/data/$id/pinned.md" "$instructions" 'promotion did not hand over the pinned contract'
-  assert_no_grep "--intent-file $home/data/$id/contract.md" "$instructions" "promotion read the brief's pointer instead of the pin"
+  assert_grep "--intent-file $(fm_test_q "$home/data/$id/pinned.md")" "$instructions" 'promotion did not hand over the pinned contract'
+  assert_no_grep "--intent-file $(fm_test_q "$home/data/$id/contract.md")" "$instructions" "promotion read the brief's pointer instead of the pin"
   assert_no_grep 'pins no acceptance contract' "$instructions" 'a pinned scout was given the legacy intent'
   assert_no_grep '--verification-plan' "$instructions" 'promoted instructions still build a separate verification plan'
   pass 'fm-promote: a promoted no-mistakes ship passes the pinned contract as intent, or the legacy intent without a pin'
@@ -1050,7 +1050,7 @@ EOF
   fill_brief_subsections "$home/data/$id/brief.md" "$words" 'This build constraint must not become intent.'
   out=$(run_spawn "$home" "$fakebin" "$id" "$proj" claude --mode no-mistakes --yolo off)
   assert_present "$home/data/$id/launch-brief.md" "the no-mistakes launch was not published: $out"
-  assert_grep "--intent-file $home/data/$id/contract.md" "$home/data/$id/launch-brief.md" \
+  assert_grep "--intent-file $(fm_test_q "$home/data/$id/contract.md")" "$home/data/$id/launch-brief.md" \
     "the launch did not hand the run its adopted contract"
 
   # The request itself may discuss an address spelling. It is data, not an
