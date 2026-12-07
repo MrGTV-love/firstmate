@@ -810,7 +810,8 @@ canary = runner.call("--list", "--lane", "portable-parallel-1")
     raise "#{label}: expected canary shard selection, got #{selected.inspect}" unless selected == canary
     raise "#{label}: expected only portable-parallel-1, got #{planned.inspect}" unless planned == ["portable-parallel-1"]
   elsif reason.start_with?("unmapped-path:")
-    expected_sel = (runner.call("--changed", "--changed-mapped-only", "--base", "HEAD^1", "--list") + canary).uniq
+    mapped = runner.call("--changed", "--changed-mapped-only", "--base", "HEAD^1", "--list").reject { |l| l.start_with?("fm-test-run:") }
+    expected_sel = (mapped + canary).uniq
     raise "#{label}: uploaded #{selected.inspect}, expected #{expected_sel.inspect}" unless selected == expected_sel
     raise "#{label}: must include mapped tests/fm-update.test.sh alongside canary" \
       if label == "unmapped plus mapped" && !selected.include?("tests/fm-update.test.sh")
