@@ -49,7 +49,6 @@ LAB=$(fm_test_tmproot fm-sh-attended-live)
 LAB=$(cd -P "$LAB" && pwd -P)
 SOCKET="fmshal-$$"
 PROJECTS="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects"
-TURN_POLLS=${FM_SUPERVISION_HOST_ATTENDED_LIVE_POLLS:-1800}
 CONTROL_QUIET_SECONDS=${FM_SUPERVISION_HOST_ATTENDED_LIVE_CONTROL_SECONDS:-90}
 unset FM_HOME FM_ROOT_OVERRIDE FM_STATE_OVERRIDE FM_CONFIG_OVERRIDE FM_DATA_OVERRIDE TMUX TMUX_PANE PI_CODING_AGENT NO_MISTAKES_GATE
 # Claude Code keeps no transcript for a session that inherits another session's
@@ -86,15 +85,8 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 trap 'exit 129' HUP
 
-wait_until() {  # <polls of 0.1s> <command...>
-  local limit=$1 i=0
-  shift
-  while [ "$i" -lt "$limit" ]; do
-    "$@" && return 0
-    sleep 0.1
-    i=$((i + 1))
-  done
-  return 1
+wait_until() {  # <command...>  (no wall bound; the runner's no-progress guard owns a hang)
+  until "$@"; do sleep 0.1; done
 }
 
 # --- one lab ------------------------------------------------------------------
@@ -242,7 +234,7 @@ choose() {  # <socket> <screen> <option>
   moves=$((target - cursor))
   key=Down
   [ "$moves" -ge 0 ] || { key=Up; moves=$((0 - moves)); }
-  while [ "$moves" -gt 0 ]; do
+  while [ "$moves" -gt 0 ]; do  # fixed-wait: pacing - one key press per cursor row, not a wait
     tmux -L "$1" send-keys -t primary "$key"
     sleep 0.3
     moves=$((moves - 1))
@@ -267,15 +259,14 @@ claude_ready_state() {  # <socket> <target> -> diagnostic state; success when re
 # first-run dialogs, submit the one setup prompt, and wait until it sits idle
 # with the host parked on a live watcher.
 start_primary() {  # <lab>
-  local lab=$1 sock screen i started prompt readiness=unknown last_seen=none
+  local lab=$1 sock screen ready=0 started prompt readiness=unknown last_seen=none
   sock="$SOCKET-$(basename "$lab")"
   prompt='This is an isolated Firstmate test lab, not a real fleet. Reply with exactly READY now and use no tools. Later, whenever a "Stop hook feedback" message wakes you, do exactly this and nothing else: run `bin/fm-wake-drain.sh` once with the Bash tool, then run the exact `bin/fm-wake-drain.sh --ack-through ...` command that its WAKE_ACK_REQUIRED line prints, then reply with exactly ACKED. Never run any other command, never run bin/fm-watch-arm.sh, and never use any other tool.'
   started=$(date +%s)
   tmux -L "$sock" new-session -d -s primary -x 220 -y 50 -c "$lab/fm" \
     "sh -c '. \"$lab/env\"; printf \"%s\\n\" \"\$\$\" > state/.lock; exec claude --model $MODEL --effort low --dangerously-skip-permissions'" \
     || fail "$(basename "$lab"): the tmux session did not start"
-  i=0
-  while [ "$i" -lt 90 ]; do
+  while tmux -L "$sock" has-session -t primary 2>/dev/null; do
     screen=$(tmux -L "$sock" capture-pane -p -t primary 2>/dev/null)
     last_seen=$(printf '%s\n' "$screen" | grep -v '^[[:space:]]*$' | tail -n 6)
     [ -n "$last_seen" ] || last_seen='empty screen'
@@ -283,21 +274,20 @@ start_primary() {  # <lab>
       *'Yes, I trust this folder'*) choose "$sock" "$screen" 'Yes, I trust this folder' ;;
       *'Yes, I accept'*) choose "$sock" "$screen" 'Yes, I accept' ;;
       *'external CLAUDE.md'*|*'external imports'*) choose "$sock" "$screen" 'Yes, allow external imports' ;;
-      *) readiness=$(claude_ready_state "$sock" primary) && break ;;
+      *) readiness=$(claude_ready_state "$sock" primary) && { ready=1; break; } ;;
     esac
     sleep 1
-    i=$((i + 1))
   done
-  [ "$i" -lt 90 ] || fail "$(basename "$lab"): Claude never reached an idle empty composer (last readiness: $readiness; last screen: $last_seen)"$'\n'"$(diagnose "$lab")"
+  [ "$ready" = 1 ] || fail "$(basename "$lab"): Claude exited before it reached an idle empty composer (last readiness: $readiness; last screen: $last_seen)"$'\n'"$(diagnose "$lab")"
   sleep 2
   tmux -L "$sock" send-keys -t primary -l "$prompt"
   sleep 1
   tmux -L "$sock" send-keys -t primary Enter
-  wait_until "$TURN_POLLS" host_live "$lab" \
+  wait_until host_live "$lab" \
     || fail "$(basename "$lab"): the setup turn's Stop hook never started the supervision host"$'\n'"$(diagnose "$lab")"
-  wait_until 300 watcher_live "$lab" || fail "$(basename "$lab"): the host never started a watcher"$'\n'"$(diagnose "$lab")"
-  wait_until "$TURN_POLLS" turn_idle "$lab" "$started" || fail "$(basename "$lab"): the setup turn never ended"$'\n'"$(diagnose "$lab")"
-  wait_until 300 listener_live "$lab" || fail "$(basename "$lab"): the stand-in remote listener is not owned"$'\n'"$(diagnose "$lab")"
+  wait_until watcher_live "$lab" || fail "$(basename "$lab"): the host never started a watcher"$'\n'"$(diagnose "$lab")"
+  wait_until turn_idle "$lab" "$started" || fail "$(basename "$lab"): the setup turn never ended"$'\n'"$(diagnose "$lab")"
+  wait_until listener_live "$lab" || fail "$(basename "$lab"): the stand-in remote listener is not owned"$'\n'"$(diagnose "$lab")"
   jq -e '[.hooks.Stop[]?.hooks[]? | select(.type == "command" and .asyncRewake == true and (.command | endswith("/bin/fm-claude-stop-autoarm.sh") or endswith("/bin/fm-claude-stop-autoarm.sh\"")))] | length == 1' \
     "$lab/fm/.claude/settings.json" >/dev/null \
     || fail "$(basename "$lab"): the lab lacks the tracked Stop hook registration"
@@ -322,9 +312,8 @@ fire() {  # <lab> <status-file> <key> <text>
 # at its turn's start. Prints when it saw that and the marker it saw.
 decide_at_handoff() { # <lab> <status-file> <line>
   perl -MTime::HiRes=time,sleep -e '
-    my ($marker, $status, $line, $limit) = @ARGV;
-    my $until = time + $limit;
-    while (time < $until) {
+    my ($marker, $status, $line) = @ARGV;
+    while (1) {
       if (open my $in, "<", $marker) {
         my $token = <$in> // "";
         close $in;
@@ -338,8 +327,7 @@ decide_at_handoff() { # <lab> <status-file> <line>
         }
       }
       sleep 0.002;
-    }
-    exit 1' "$1/fm/state/.watcher-down" "$2" "$3" 600
+    }' "$1/fm/state/.watcher-down" "$2" "$3"
 }
 
 # Steps 2-5 on the host under test: every hand-off reaches the idle primary.
@@ -351,28 +339,28 @@ run_positive() {
 
   e1=$(fire "$lab" "$lab/fm/state/demo.status" lab-e1 'pick export format A or B')
   evidence "positive step 2: event 1 appended at $e1 (demo.status needs-decision)"
-  wait_until "$TURN_POLLS" host_log_since "$lab" "$e1" '	pass-through	attended	main-only	' >/dev/null \
+  wait_until host_log_since "$lab" "$e1" '	pass-through	attended	main-only	' >/dev/null \
     || fail "positive: event 1 was not a main-only pass-through"$'\n'"$(diagnose "$lab")"
   pass=$(host_log_since "$lab" "$e1" '	pass-through	attended	main-only	' | head -n 1 | cut -f1-4)
   evidence "positive step 2: host log: $pass"
-  wait_until 300 watcher_live "$lab" || fail "positive: the pass-through left no successor watcher"$'\n'"$(diagnose "$lab")"
+  wait_until watcher_live "$lab" || fail "positive: the pass-through left no successor watcher"$'\n'"$(diagnose "$lab")"
   successor=$(watcher_pid "$lab")
   evidence "positive step 2: successor watcher pid $successor alive; ledger: $(ledger "$lab"); marker: $(marker "$lab")"
-  wait_until "$TURN_POLLS" acked_since "$lab" "$e1" \
+  wait_until acked_since "$lab" "$e1" \
     || fail "positive: the idle primary was not woken to drain and acknowledge event 1"$'\n'"$(diagnose "$lab")"
   [ -n "$(rewakes_since "$lab" "$e1")" ] || fail "positive: no Stop-hook rewake reached the transcript for event 1"
   case "$(ledger "$lab")" in *' outcome=rewake '*) ;; *) fail "positive: the auto-arm ledger does not read outcome=rewake after event 1: $(ledger "$lab")" ;; esac
   evidence "positive step 2: rewake delivered at $(rewakes_since "$lab" "$e1" | head -n 1) (Stop hook exited 2 with the banner); ledger: $(ledger "$lab")"
   evidence "positive step 2: primary turn ran: $(commands_since "$lab" "$e1" | tr '\n' ';' | cut -c1-240)"
-  wait_until "$TURN_POLLS" turn_idle "$lab" "$e1" || fail "positive: the event 1 turn never ended"$'\n'"$(diagnose "$lab")"
-  wait_until "$TURN_POLLS" host_log_since "$lab" "$e1" '	start	gen=' >/dev/null \
+  wait_until turn_idle "$lab" "$e1" || fail "positive: the event 1 turn never ended"$'\n'"$(diagnose "$lab")"
+  wait_until host_log_since "$lab" "$e1" '	start	gen=' >/dev/null \
     || fail "positive: the event 1 turn end did not arm again"$'\n'"$(diagnose "$lab")"
-  wait_until 300 host_live "$lab" || fail "positive: no host parked after the event 1 turn"$'\n'"$(diagnose "$lab")"
-  wait_until 300 host_log_since "$lab" "$e1" $'\ttake-over\tarm=' >/dev/null \
+  wait_until host_live "$lab" || fail "positive: no host parked after the event 1 turn"$'\n'"$(diagnose "$lab")"
+  wait_until host_log_since "$lab" "$e1" $'\ttake-over\tarm=' >/dev/null \
     || fail "positive: the event 1 turn end did not request a take-over of the successor's cycle"$'\n'"$(diagnose "$lab")"
-  wait_until 300 taken_over "$lab" "$successor" \
+  wait_until taken_over "$lab" "$successor" \
     || fail "positive: the next arm did not take over successor $successor: $(cycle_exit "$lab" "$successor")"$'\n'"$(diagnose "$lab")"
-  wait_until 300 watcher_live "$lab" || fail "positive: the take-over left no watcher"$'\n'"$(diagnose "$lab")"
+  wait_until watcher_live "$lab" || fail "positive: the take-over left no watcher"$'\n'"$(diagnose "$lab")"
   owner=$(watcher_pid "$lab")
   [ "$owner" != "$successor" ] || fail "positive: successor $successor still holds the lock after its take-over"
   evidence "positive step 3: turn end re-armed: $(host_log_since "$lab" "$e1" '	start	gen=' | tail -n 1 | cut -f1-3); $(host_log_since "$lab" "$e1" $'\ttake-over\t' | tail -n 1 | cut -f2-3 | tr '\t' ' '); successor $successor: $(cycle_exit "$lab" "$successor" | cut -f8,12 | tr '\t' ' '); now owning watcher $owner"
@@ -380,7 +368,7 @@ run_positive() {
   sleep 3
   e2=$(fire "$lab" "$lab/fm/state/demo.status" lab-e2 'pick region east or west')
   evidence "positive step 3: event 2 appended at $e2"
-  wait_until "$TURN_POLLS" acked_since "$lab" "$e2" \
+  wait_until acked_since "$lab" "$e2" \
     || fail "positive: the idle primary was not woken for event 2"$'\n'"$(diagnose "$lab")"
   [ -n "$(rewakes_since "$lab" "$e2")" ] || fail "positive: no Stop-hook rewake reached the transcript for event 2"
   line=$(cycle_exit "$lab" "$owner")
@@ -388,20 +376,20 @@ run_positive() {
   evidence "positive step 3: watcher $owner closed: $(printf '%s' "$line" | cut -f1-8 | tr '\t' ' ')"
   evidence "positive step 3: its close was delivered: rewake at $(rewakes_since "$lab" "$e2" | head -n 1); host log: $(host_log_since "$lab" "$e2" '	pass-through	' | head -n 1 | cut -f1-4)"
   listener_live "$lab" || fail "positive: the stand-in remote listener lost its owner by event 2"$'\n'"$(diagnose "$lab")"
-  wait_until "$TURN_POLLS" turn_idle "$lab" "$e2" || fail "positive: the event 2 turn never ended"$'\n'"$(diagnose "$lab")"
-  wait_until "$TURN_POLLS" host_log_since "$lab" "$e2" '	start	gen=' >/dev/null \
+  wait_until turn_idle "$lab" "$e2" || fail "positive: the event 2 turn never ended"$'\n'"$(diagnose "$lab")"
+  wait_until host_log_since "$lab" "$e2" '	start	gen=' >/dev/null \
     || fail "positive: the event 2 turn end did not arm again"$'\n'"$(diagnose "$lab")"
 
   sleep 3
   e3=$(fire "$lab" "$lab/remote/state/parent-replies.status" lab-e3 'remote asks: approve the lab deploy?')
   evidence "positive step 4: event 3 appended to the stand-in remote log at $e3"
-  wait_until "$TURN_POLLS" acked_since "$lab" "$e3" \
+  wait_until acked_since "$lab" "$e3" \
     || fail "positive: the remote event was not delivered to the idle primary"$'\n'"$(diagnose "$lab")"
   grep -q 'lab-e3' "$lab/fm/state/labremote.status" || fail "positive: the listener did not mirror the remote event"
   listener_live "$lab" || fail "positive: the stand-in remote listener lost its owner by event 3"
   evidence "positive step 4: listener mirrored it ($(find "$lab/fm/state/remote-replies" -name '*.ingested' | wc -l | tr -d ' ') ingested) and it was delivered at $(rewakes_since "$lab" "$e3" | head -n 1); listener runner $listener_start -> $(listener_pid "$lab"), owned at every check"
-  wait_until "$TURN_POLLS" turn_idle "$lab" "$e3" || fail "positive: the event 3 turn never ended"$'\n'"$(diagnose "$lab")"
-  wait_until "$TURN_POLLS" host_log_since "$lab" "$e3" $'\tstart\tgen=' >/dev/null \
+  wait_until turn_idle "$lab" "$e3" || fail "positive: the event 3 turn never ended"$'\n'"$(diagnose "$lab")"
+  wait_until host_log_since "$lab" "$e3" $'\tstart\tgen=' >/dev/null \
     || fail "positive: the event 3 turn end did not arm again"$'\n'"$(diagnose "$lab")"
 
   sleep 3
@@ -418,24 +406,24 @@ run_positive() {
     || fail "positive: the host never handed event 4 to the supervision session (the recovery marker never read handling)"$'\n'"$(diagnose "$lab")"
   handoff=$(cat "$lab/handoff.out")
   evidence "positive step 5: the host accepted it and confirmed its successor's handling handoff (marker ${handoff#* } at ${handoff%% *}); a needs-decision on demo2 landed then, before the turn's start"
-  wait_until "$TURN_POLLS" host_log_since "$lab" "$e4" $'\tpass-through\tattended\tmain-only\t' >/dev/null \
+  wait_until host_log_since "$lab" "$e4" $'\tpass-through\tattended\tmain-only\t' >/dev/null \
     || fail "positive: event 4 did not turn main-only at its turn"$'\n'"$(diagnose "$lab")"
   if host_log_since "$lab" "$e4" $'\thandled\t' >/dev/null; then
     fail "positive: the engine ran a turn on event 4, so the decision landed after the turn's start"$'\n'"$(diagnose "$lab")"
   fi
   evidence "positive step 5: host log: $(host_log_since "$lab" "$e4" $'\tpass-through\t' | head -n 1 | cut -f1-4); no engine turn"
-  wait_until "$TURN_POLLS" rewoke_since "$lab" "$e4" \
+  wait_until rewoke_since "$lab" "$e4" \
     || fail "positive: the idle primary was not woken for event 4, which turned main-only at its turn"$'\n'"$(diagnose "$lab")"
   line=$(ledger "$lab")
   case "$line" in *' outcome=rewake '*"recovery_generation=${handoff##*:}"*) ;; *) fail "positive: the auto-arm ledger did not rewake main for the handed-back generation ${handoff##*:}: $line" ;; esac
   evidence "positive step 5: rewake delivered at $(rewakes_since "$lab" "$e4" | head -n 1); ledger: $line"
-  wait_until "$TURN_POLLS" acked_since "$lab" "$e4" \
+  wait_until acked_since "$lab" "$e4" \
     || fail "positive: the rewoken primary did not drain and acknowledge event 4"$'\n'"$(diagnose "$lab")"
   evidence "positive step 5: primary turn ran: $(commands_since "$lab" "$e4" | tr '\n' ';' | cut -c1-240)"
-  wait_until "$TURN_POLLS" turn_idle "$lab" "$e4" || fail "positive: the event 4 turn never ended"$'\n'"$(diagnose "$lab")"
-  wait_until "$TURN_POLLS" host_log_since "$lab" "$e4" $'\tstart\tgen=' >/dev/null \
+  wait_until turn_idle "$lab" "$e4" || fail "positive: the event 4 turn never ended"$'\n'"$(diagnose "$lab")"
+  wait_until host_log_since "$lab" "$e4" $'\tstart\tgen=' >/dev/null \
     || fail "positive: the event 4 turn end did not arm again"$'\n'"$(diagnose "$lab")"
-  wait_until 300 watcher_live "$lab" || fail "positive: no watcher after the event 4 turn"$'\n'"$(diagnose "$lab")"
+  wait_until watcher_live "$lab" || fail "positive: no watcher after the event 4 turn"$'\n'"$(diagnose "$lab")"
   listener_live "$lab" || fail "positive: the stand-in remote listener lost its owner by event 4"
   evidence "positive step 5: turn end re-armed: $(host_log_since "$lab" "$e4" $'\tstart\tgen=' | tail -n 1 | cut -f1-3); watcher $(watcher_pid "$lab") live; listener runner $(listener_pid "$lab") still owned"
   [ "$(captain_prompts "$lab")" = 1 ] || fail "positive: a captain prompt was submitted after setup"
@@ -452,7 +440,7 @@ run_control() {
   start_primary "$lab"
   e1=$(fire "$lab" "$lab/fm/state/demo.status" lab-e1 'pick export format A or B')
   evidence "control ($CONTROL_REF): event 1 appended at $e1"
-  wait_until "$TURN_POLLS" host_log_since "$lab" "$e1" '	pass-through	attended	main-only	' >/dev/null \
+  wait_until host_log_since "$lab" "$e1" '	pass-through	attended	main-only	' >/dev/null \
     || fail "control: event 1 was not a main-only pass-through, so the control proves nothing"$'\n'"$(diagnose "$lab")"
   evidence "control: host log: $(host_log_since "$lab" "$e1" '	pass-through	' | head -n 1 | cut -f1-4)"
   sleep "$CONTROL_QUIET_SECONDS"

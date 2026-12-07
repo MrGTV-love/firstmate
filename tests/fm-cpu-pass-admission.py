@@ -1470,7 +1470,7 @@ if intent.startswith('reg'):
     def nested_enclosing_counted():
         # The enclosing start's unclaimed reservation keeps counting while a process in its command runs the
         # admitted client, and when the process table cannot be read: with 3 cores (one run) the second waits.
-        for label, line, extra in (('client-running', '{abs} axi run --intent hold-a & sleep 0.3; no-mistakes axi run --intent b; wait', {}),
+        for label, line, extra in (('client-running', '{abs} axi run --intent hold-a & until grep -q " :: hold-a$" "$CASE_FOLDER/calls.log" 2>/dev/null; do sleep 0.05; done; no-mistakes axi run --intent b; wait', {}),
                                    ('table-unreadable', '{abs} axi run --intent a; no-mistakes axi run --intent b', {'CASE_PROCESS_TABLE_UNREADABLE': '1'})):
             folder, db, env = case('nested-enclosing-' + label, cores=3, room=1)
             client = nest_client(folder, env)
@@ -1533,13 +1533,15 @@ if intent.startswith('reg'):
             nest_client(folder, env)
             # The first client claims the command's reservation and runs; the second, started a moment later, is decided
             # as another start with the first counted (whichever reaches its route first claims it, P5.lock).
-            line = 'no-mistakes axi run --intent hold-a & sleep 0.5; no-mistakes axi run --intent b; wait'
+            line = 'no-mistakes axi run --intent hold-a & until grep -q " :: hold-a$" "$CASE_FOLDER/calls.log" 2>/dev/null; do sleep 0.05; done; no-mistakes axi run --intent b; wait'
             child = launch(mem_guard + ['bash', '-c', line], env, folder / 'x')
             wait_for(lambda: 'hold-a' in calls(folder), 'the first client runs')
             if admitted:
                 wait_for(lambda: 'b' in calls(folder), 'the second client admitted with the first counted')
             else:
-                wait_for(lambda: 'start-1:pending:%d:unseen' % (3 * GIB) in (folder / 'x.stderr').read_text(), 'the second waits with the first counted')
+                # The second client running at all decides the case too: the assert below then names it.
+                wait_for(lambda: 'start-1:pending:%d:unseen' % (3 * GIB) in (folder / 'x.stderr').read_text() or 'b' in calls(folder),
+                         'the second waits with the first counted')
                 time.sleep(1)
                 assert 'b' not in calls(folder), ('the second ran without the first counted', calls(folder))
             (folder / 'release-hold-a').touch()

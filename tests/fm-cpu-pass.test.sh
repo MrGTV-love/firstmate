@@ -75,29 +75,21 @@ held_count() {  # <pool> <size>
     | python3 -c 'import json,sys; print(json.load(sys.stdin)["held"])'
 }
 
+held_is() { [ "$(held_count "$1" "$2")" = "$3" ]; }
 wait_held() {  # <pool> <size> <count> <what>
-  for _ in $(seq 1 600); do
-    [ "$(held_count "$1" "$2")" = "$3" ] && return 0
-    sleep 0.05
-  done
-  fail "$4: pool never reached $3 held passes"
+  fm_test_wait_until --progress-file "$1" -- held_is "$1" "$2" "$3" || fail "$4: pool never reached $3 held passes"
 }
 
 wait_file() {  # <path> <what>
-  for _ in $(seq 1 600); do
-    [ -e "$1" ] && return 0
-    sleep 0.05
-  done
-  fail "$2: $1 never appeared"
+  fm_test_wait_until --progress-file "$1" -- test -e "$1" || fail "$2: $1 never appeared"
 }
 
+gone() {  # a zombie counts as gone: --while-alive treats it as dead
+  ! kill -0 "$1" 2>/dev/null || python3 "$ROOT/bin/fm-proc-info.py" table pid,stat | awk -v p="$1" '$1 == p && $2 ~ /^Z/ { z = 1 } END { exit !z }'
+}
 wait_gone() {  # <pid> <what>
   # A process killed with its group can still answer kill -0 for a moment, until its new parent reaps it.
-  for _ in $(seq 1 600); do
-    kill -0 "$1" 2>/dev/null || return 0
-    sleep 0.05
-  done
-  fail "$2"
+  fm_test_wait_until --while-alive "$1" -- gone "$1" || fail "$2"
 }
 
 test_size_follows_host() {
@@ -172,10 +164,7 @@ test_passes_are_exclusive_and_waiters_queue() {
   waiter=$!
   BG_PIDS+=("$waiter")
   # The waiter must still be queued once its first notice is due.
-  for _ in $(seq 1 600); do
-    grep -q "waiting" "$log" 2>/dev/null && break
-    sleep 0.05
-  done
+  fm_test_wait_until --while-alive "$waiter" --progress-file "$log" -- grep -q "waiting" "$log" || :
   assert_re 'waiting [0-9]+s for 1 CPU pass\(es\) for second: all passes in use; pool size 1; holders: .*label=first-holder' \
     "$log" "a queued waiter must name the pool and its holders on the log fd"
   [ ! -s "$out" ] || fail "a queued waiter must not run its command: $(cat "$out")"
@@ -225,10 +214,8 @@ PY
     bash -c 'echo "small=$FM_CPU_PASS_HELD"' >"$dir/small.out" 2>&1 3>"$dir/waiter.log" &
   waiter=$!
   BG_PIDS+=("$waiter")
-  for _ in $(seq 1 600); do
-    if grep -q "waiting" "$dir/collector.log" && grep -q "waiting" "$dir/waiter.log"; then break; fi
-    sleep 0.05
-  done
+  fm_test_wait_until --while-alive "$waiter" --progress-file "$dir/collector.log" --progress-file "$dir/waiter.log" -- \
+    sh -c 'grep -q waiting "$1" && grep -q waiting "$2"' _ "$dir/collector.log" "$dir/waiter.log" || :
   assert_re 'all passes in use; pool size 2; holders: .*label=current-collector' \
     "$dir/collector.log" "a partial collector's notice must identify its own held slot"
   assert_re 'another request is collecting passes; pool size 2; holders: .*label=current-collector' \
@@ -346,10 +333,6 @@ test_nested_runs_directly() {
     bash -c '"$2" run -- bash -c "echo inner=\$FM_CPU_PASS_HELD" >"$1/inner.out"' _ "$dir" "$PASS_TOOL" &
   holder=$!
   BG_PIDS+=("$holder")
-  for _ in $(seq 1 600); do
-    [ -s "$dir/inner.out" ] && break
-    sleep 0.05
-  done
   wait "$holder" || fail "nested run failed"
   BG_PIDS=()
   assert_equals inner=1 "$(cat "$dir/inner.out")" \
@@ -549,17 +532,14 @@ SH
   holder=$!
   BG_PIDS+=("$holder")
   wait_file "$dir/hold" "outside burst"
-  FM_CPU_POOL_DIR=$pool FM_TEST_CPU_COUNT=1 start_bg bash -c \
-    'cd "$1" && exec bin/fm-test-run.sh --per-script-timeout-secs 3 tests/probe.test.sh' _ "$repo" \
+  # fixed-wait: product-timeout - the per-script bound under test must not count the pass wait
+  FM_CPU_POOL_DIR=$pool FM_TEST_CPU_COUNT=1 start_bg bash -c 'cd "$1" && exec bin/fm-test-run.sh --per-script-timeout-secs 3 tests/probe.test.sh' _ "$repo" \
     >"$dir/out" 2>"$dir/err" &
   runner=$!
   BG_PIDS+=("$runner")
   # Release the outside burst only once the runner has shown its wait (after
   # 2s) and then waited past the 3s per-script bound.
-  for _ in $(seq 1 600); do
-    grep -q "waiting" "$dir/err" 2>/dev/null && break
-    sleep 0.05
-  done
+  fm_test_wait_until --while-alive "$runner" --progress-file "$dir/err" -- grep -q "waiting" "$dir/err" || :
   sleep 2
   [ ! -s "$dir/out" ] || grep -q "FM_TEST_BEGIN" "$dir/out" \
     || fail "unexpected runner output before the pass: $(cat "$dir/out")"
@@ -581,8 +561,8 @@ SH
 #!/usr/bin/env bash
 sleep 30
 SH
-  (cd "$repo" && FM_CPU_POOL_DIR=$pool FM_TEST_CPU_COUNT=1 \
-    bin/fm-test-run.sh --per-script-timeout-secs 1 tests/hang.test.sh) \
+  # fixed-wait: product-timeout - a hung script proves the per-script bound still fires inside the pass
+  (cd "$repo" && FM_CPU_POOL_DIR=$pool FM_TEST_CPU_COUNT=1 bin/fm-test-run.sh --per-script-timeout-secs 1 tests/hang.test.sh) \
     >"$dir/hang.out" 2>"$dir/hang.err" || rc=$?
   assert_equals 1 "$rc" "a hung script must still fail the run"
   assert_grep "tests/hang.test.sh exit=124" "$dir/hang.out" "the per-script bound must still fire inside the pass"

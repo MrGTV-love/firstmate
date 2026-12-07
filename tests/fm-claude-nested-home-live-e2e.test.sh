@@ -100,6 +100,15 @@ jq -n --arg nested "$NESTED" --arg plain "$PLAIN" --arg odd "$ODD_NESTED" \
               ($oddproject):{hasTrustDialogAccepted:true,hasCompletedProjectOnboarding:true}}}' \
   > "$CFG/.claude.json" || fail "could not write the scratch config"
 
+# launch_painted <target> <pane-file>: the banner or imports dialog painted, or
+# the session is gone; records the pane in <pane-file> when it changes.
+launch_painted() {
+  local current
+  current=$("$REAL_TMUX" -L "$SOCKET" capture-pane -p -t "$1" -S -40 2>/dev/null) || return 0
+  [ "$current" = "$(cat "$2" 2>/dev/null)" ] || printf '%s' "$current" > "$2"
+  printf '%s' "$current" | grep -qE 'Claude Code v[0-9]|Allow external CLAUDE\.md file imports'
+}
+
 # launch_and_wait <name> <dir> <settings-json> [raw-settings-source]
 # -> captured pane in $PANE
 launch_and_wait() {
@@ -124,11 +133,11 @@ launch_and_wait() {
     "CLAUDE_CONFIG_DIR='$config' ANTHROPIC_API_KEY='$KEY' exec $program --setting-sources project,local $flags" \
     || fail "$name: could not launch the real binary"
   PANE=''
-  for _ in $(seq 1 100); do
-    PANE=$("$REAL_TMUX" -L "$SOCKET" capture-pane -p -t "$target" -S -40 2>/dev/null) || true
-    printf '%s' "$PANE" | grep -qE 'Claude Code v[0-9]|Allow external CLAUDE\.md file imports' && break
-    sleep 0.2
-  done
+  # The wait ends when the binary paints or its session is gone. The pane is
+  # recorded only when it changes, so a frozen pane fails the wait under the
+  # no-progress policy.
+  local pane_file="$LAB/pane-$name"
+  fm_test_wait_until --progress-file "$pane_file" -- launch_painted "$target" "$pane_file" || true
   # Give a late dialog a chance to cover a composer that painted first.
   sleep 1
   PANE=$("$REAL_TMUX" -L "$SOCKET" capture-pane -p -t "$target" -S -40 2>/dev/null) || true

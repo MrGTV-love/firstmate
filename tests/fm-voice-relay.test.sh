@@ -207,7 +207,8 @@ def check(cond, label):
 async def read(raw):
     reader = asyncio.StreamReader()
     reader.feed_data(raw)
-    return await asyncio.wait_for(relay.read_uplink_frame(reader), timeout=5)
+    reader.feed_eof()
+    return await relay.read_uplink_frame(reader)
 
 audio = b"\x01\x02" * 8
 check(asyncio.run(read(frame.encode(frame.AUDIO, audio))) == (frame.AUDIO, audio),
@@ -216,7 +217,7 @@ check(asyncio.run(read(frame.encode(frame.TALK_END))) == (frame.TALK_END, b""),
       "an empty control frame did not survive the uplink")
 
 # A header with nothing behind it. Refused on the header, this raises at once;
-# read first and checked later, it hangs, so a timeout here is the regression.
+# read first and checked later, it runs off the end of input: the regression.
 for bad in (frame.HEADER.pack(frame.AUDIO, frame.MAX_PAYLOAD + 1),
             b"\xff\x00\x00\x10\x00"):
     try:
@@ -224,7 +225,7 @@ for bad in (frame.HEADER.pack(frame.AUDIO, frame.MAX_PAYLOAD + 1),
         sys.exit("uplink: accepted a bad header: %r" % bad)
     except frame.FrameError:
         pass
-    except (asyncio.TimeoutError, TimeoutError):
+    except asyncio.IncompleteReadError:
         sys.exit("uplink: waited for the payload of a bad header instead of "
                  "refusing it: %r" % bad)
 PY
@@ -711,7 +712,7 @@ check(len(exports) == 1,
 del exports[:]
 cache = Bounded("")
 kept = [asyncio.run(cache.get())]
-for _ in range(3):
+for _ in range(3):  # fixed-wait: pacing - three re-reads spaced past the cache margin, not a wait
     time.sleep(0.1)
     kept.append(asyncio.run(cache.get()))
 check([c["aws_session_token"] for c in kept] == ["stale-token"] * 4,
@@ -753,7 +754,7 @@ cache = Bounded("a-profile")
 check(asyncio.run(cache.get())["aws_session_token"] == "still-held-token",
       "usable ambient credentials should be preferred while they hold")
 kept = []
-for _ in range(3):
+for _ in range(3):  # fixed-wait: pacing - three re-reads spaced past the cache margin, not a wait
     time.sleep(0.1)
     try:
         kept.append(asyncio.run(cache.get())["aws_session_token"])
@@ -1152,7 +1153,7 @@ async def poison(how):
         # what a network blip looks like from here.
         session.stream = Stream([])
     session.reader_task = asyncio.create_task(session._read_model())
-    await asyncio.wait_for(session.ended.wait(), timeout=5)
+    await session.ended.wait()
     return down, session
 
 async def one_case(how):
@@ -1218,7 +1219,7 @@ async def clean_end():
     session = relay.Session(options, down, None)
     session.stream = Stream([], clean=True)
     session.reader_task = asyncio.create_task(session._read_model())
-    await asyncio.wait_for(session.ended.wait(), timeout=5)
+    await session.ended.wait()
     return down, session
 
 down, ended = asyncio.run(clean_end())
@@ -1264,7 +1265,7 @@ async def torn_down():
     session.reader_task = asyncio.create_task(session._read_model())
     await asyncio.sleep(0)
     await session.close()
-    await asyncio.wait_for(session.ended.wait(), timeout=5)
+    await session.ended.wait()
     return down, session
 
 down, closed = asyncio.run(torn_down())
@@ -1475,7 +1476,7 @@ class CutStream:
         self._at = 0
 
     def read(self, count):
-        check(self._gate.wait(10), "the turn never opened, so nothing was cut")
+        check(self._gate.wait(), "the turn never opened, so nothing was cut")
         chunk = self._half[self._at:self._at + count]
         self._at += len(chunk)
         return chunk
@@ -1506,7 +1507,7 @@ cut_record = cut.take_turn(1)
 cut.up_q.put(None)
 cut.playback.close()
 
-check(cut.closed.wait(10), "a cut header must end the downlink, not hang it")
+check(cut.closed.wait(), "a cut header must end the downlink, not hang it")
 check(not cut_record["answered"], "a cut connection cannot have answered: %r"
       % cut_record)
 check(cut_record["relay_error"],
@@ -1552,9 +1553,9 @@ class ClosingStream:
         self._at = 0
 
     def read(self, count):
-        check(self._gate.wait(10), "the turn never opened, so nothing was served")
+        check(self._gate.wait(), "the turn never opened, so nothing was served")
         if self._at >= len(self._reply):
-            check(self._waiting.wait(10),
+            check(self._waiting.wait(),
                   "fixture: the client never reached the wait between turns")
             return b""
         chunk = self._reply[self._at:self._at + count]
@@ -1595,7 +1596,7 @@ finish_wait = closing._let_reply_finish
 
 def lose_connection_while_waiting(record):
     waiting_between.set()
-    check(closing.closed.wait(10),
+    check(closing.closed.wait(),
           "fixture: the connection never closed during the wait between turns")
     return finish_wait(record)
 
@@ -1709,7 +1710,7 @@ class EndingStream:
         self._at = 0
 
     def read(self, count):
-        check(self._gate.wait(10), "the turn never opened, so nothing was served")
+        check(self._gate.wait(), "the turn never opened, so nothing was served")
         chunk = self._reply[self._at:self._at + count]
         self._at += len(chunk)
         return chunk
@@ -1735,7 +1736,7 @@ finish_after_end = ending._let_reply_finish
 
 
 def confirm_ended_then_wait(record):
-    check(ending.closed.wait(10),
+    check(ending.closed.wait(),
           "fixture: the end of file never reached the client during the turn")
     return finish_after_end(record)
 
@@ -1799,7 +1800,7 @@ class ScriptedStream:
         self._at = 0
 
     def read(self, count):
-        check(self._gate.wait(10),
+        check(self._gate.wait(),
               "the turn never opened, so %s was never served" % self._label)
         if self._at >= len(self._bytes) and self._at_end is not None:
             self._at_end()
@@ -2063,12 +2064,12 @@ class RaisingAfterReply:
         self._at = 0
 
     def read(self, count):
-        check(self._gate.wait(10), "the turn never opened, so nothing was served")
+        check(self._gate.wait(), "the turn never opened, so nothing was served")
         if self._at < len(self._bytes):
             chunk = self._bytes[self._at:self._at + count]
             self._at += len(chunk)
             return chunk
-        check(self._window.wait(10),
+        check(self._window.wait(),
               "fixture: the record window never opened, so nothing raced it")
         raise OSError(104, "Connection reset by peer")
 
@@ -2087,12 +2088,12 @@ class FailingAfterReply:
         self._late_at = 0
 
     def read(self, count):
-        check(self._gate.wait(10), "the turn never opened, so nothing was served")
+        check(self._gate.wait(), "the turn never opened, so nothing was served")
         if self._at < len(self._reply):
             chunk = self._reply[self._at:self._at + count]
             self._at += len(chunk)
             return chunk
-        check(self._window.wait(10),
+        check(self._window.wait(),
               "fixture: the record window never opened, so nothing raced it")
         if self._late_at < len(self._late):
             chunk = self._late[self._late_at:self._late_at + count]
@@ -2121,7 +2122,7 @@ def fault_after_answer(label, make_stream, out_name):
         # has to be in before it. closed is the downlink's own mark that it has
         # finished with the connection and it is set only after the fault has been
         # applied, which makes it the gate rather than any elapsed time.
-        check(after.closed.wait(10),
+        check(after.closed.wait(),
               "%s: fixture: the late fault never landed before the record"
               % label)
 
@@ -2289,12 +2290,12 @@ class LateAudioStream:
         self._never = thread_lib.Event()
 
     def read(self, count):
-        check(self._opened.wait(10), "the turn never opened, so nothing was served")
+        check(self._opened.wait(), "the turn never opened, so nothing was served")
         if self._at < len(self._reply):
             chunk = self._reply[self._at:self._at + count]
             self._at += len(chunk)
             return chunk
-        check(self._released.wait(10),
+        check(self._released.wait(),
               "fixture: the output was never released, so nothing arrived late")
         if self._late_at < len(self._late):
             chunk = self._late[self._late_at:self._late_at + count]
@@ -2302,7 +2303,7 @@ class LateAudioStream:
             return chunk
         # Parked rather than ending the stream, so the only lines on stderr are the
         # ones this case is about.
-        self._never.wait(30)
+        self._never.wait()
         return b""
 
 
@@ -2342,7 +2343,7 @@ def audio_after_close(label, extra):
         # Exactly what close() does with the output, at the point close() does it.
         late.playback.close()
         released.set()
-        check(handled.wait(10), "fixture: the late chunk never reached the output")
+        check(handled.wait(), "fixture: the late chunk never reached the output")
         # Through close(), not the reporting method directly, so the wiring is
         # covered as well as the report: nothing else drives the only production
         # caller, and hand-calling it would pass with that call deleted. Returns at
@@ -2418,7 +2419,7 @@ class ParkingHandle:
     def write(self, pcm):
         self.written += len(pcm)
         parked.set()
-        check(release_write.wait(10), "fixture: the parked write was never freed")
+        check(release_write.wait(), "fixture: the parked write was never freed")
 
     def close(self):
         pass
@@ -2430,7 +2431,7 @@ slow._handle = ParkingHandle()
 slow.turn_reset(1)
 thread_lib.Thread(target=slow.write, args=(b"\x00\x00" * 600, 1),
                   daemon=True).start()
-check(parked.wait(10), "fixture: the write never reached the handle")
+check(parked.wait(), "fixture: the write never reached the handle")
 
 
 def advance_the_turn():
@@ -2439,10 +2440,10 @@ def advance_the_turn():
 
 
 thread_lib.Thread(target=advance_the_turn, daemon=True).start()
-# Bounded, and it discriminates in both directions: with the write outside that
-# lock the reset completes at once, and with the write inside it the reset cannot
-# complete until the line below runs, whatever the machine is doing.
-check(reset_done.wait(5),
+# It discriminates in both directions: with the write outside that lock the reset
+# completes at once, and with the write inside it the reset cannot complete until
+# the line below runs, so the regression deadlocks for the runner to stop.
+check(reset_done.wait(),
       "a turn advance must not wait behind a file write, because take_turn makes "
       "it while holding the lock the downlink and the sender both need")
 release_write.set()
@@ -2485,7 +2486,7 @@ def park_the_downlink():
     # Parked rather than ended, because an end of stream would make the downlink
     # name a reason, and naming one reads the byte count itself. The turn has to
     # reach its record with the count still unread by anything else.
-    slip_parked.wait(30)
+    slip_parked.wait()
 
 
 slipping = SlippingCount(os.path.join(TMP, "reply-slip.pcm"))
@@ -2523,7 +2524,7 @@ check(slip_code != 0,
 # the suite's own output, and waited for so it cannot land after the case has ended.
 with contextlib.redirect_stderr(io.StringIO()):
     slip_parked.set()
-    slip_drained = slipped.closed.wait(10)
+    slip_drained = slipped.closed.wait()
 check(slip_drained, "fixture: the parked stream never ended")
 
 # An end of stream arriving during THIS end's own teardown. close() bounds the
@@ -2546,12 +2547,12 @@ class QuitThenEnd:
         self._at = 0
 
     def read(self, count):
-        check(self._opened.wait(10), "the turn never opened, so nothing was served")
+        check(self._opened.wait(), "the turn never opened, so nothing was served")
         if self._at < len(self._bytes):
             chunk = self._bytes[self._at:self._at + count]
             self._at += len(chunk)
             return chunk
-        check(self._quit.wait(10),
+        check(self._quit.wait(),
               "fixture: this end never asked to stop, so the stream never ended")
         return b""
 
@@ -2583,7 +2584,7 @@ with contextlib.redirect_stdout(tidy_out), contextlib.redirect_stderr(tidy_said)
     # time: close() does not wait for it here, so without this the case could pass
     # by asserting on output the downlink had not written yet.
     tidy.close()
-    tidy_drained = tidy.closed.wait(10)
+    tidy_drained = tidy.closed.wait()
 tidy.up_q.put(None)
 check(tidy_drained, "fixture: the downlink never saw the stream end")
 tidy_records = [json_lib.loads(line) for line in tidy_out.getvalue().splitlines()
@@ -2657,7 +2658,7 @@ said_plainly = client.say
 def park_the_notice(message):
     said_plainly(message)
     if "could not finish that turn" in message:
-        check(stale_next.wait(10),
+        check(stale_next.wait(),
               "fixture: the second turn never opened, so nothing went stale")
 
 
@@ -2714,7 +2715,7 @@ class LatePlayback(client.FilePlayback):
     def write(self, pcm, turn):
         if not self._held:
             self._held = True
-            check(self._opened.wait(10),
+            check(self._opened.wait(),
                   "fixture: the next turn never opened, so nothing went stale")
         client.FilePlayback.write(self, pcm, turn)
 
@@ -4072,10 +4073,7 @@ class _Stream:
         self.record["tool_calls"].append({"name": name, "arguments": arguments})
         self._emit({"toolUse": {"toolName": name, "toolUseId": use_id,
                                 "content": json.dumps(arguments)}})
-        try:
-            return await asyncio.wait_for(future, timeout=15)
-        except asyncio.TimeoutError:
-            return {"error": "the relay never answered the tool call"}
+        return await future
 
     def _say(self, text):
         self.record["said"].append(text)
@@ -4627,7 +4625,7 @@ try:
 finally:
     proc.stdin.close()
     said = proc.stderr.read().decode("utf-8", "replace")
-    code = proc.wait(timeout=30)
+    code = proc.wait()
 
 kinds = [k for k, _ in frames]
 check(frame.BYE in kinds, "the relay never said goodbye: %r" % kinds)

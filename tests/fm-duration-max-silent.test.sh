@@ -51,15 +51,15 @@ def rows():
 
 # 1a. CPU-spinning silent child is stopped promptly near --max-silent-seconds 1.5 (not doubled to ~3s).
 pid_file = tmp / 'spin-run.pid'
-spin_script = 'import os, pathlib, sys, time\npathlib.Path(sys.argv[1]).write_text(str(os.getpid()))\nwhile True:\n    end = time.monotonic() + 0.05\n    while time.monotonic() < end: pass\n    time.sleep(0.05)\n'
+spin_script = 'import os, pathlib, sys, time\npathlib.Path(sys.argv[1]).write_text(str(os.getpid()))\nwhile True:\n    end = time.monotonic() + 0.05\n    while time.monotonic() < end: pass\n    time.sleep(0.05)\n'  # fixed-wait: pacing - a silent CPU-spinning fixture
 begun = time.monotonic()
 res = subprocess.run(
     [sys.executable, str(helper), 'run', '--max-silent-seconds', '1.5', 'spin.silent', '--', sys.executable, '-c', spin_script, str(pid_file)],
-    env=dict(env, FM_DURATION_NO_PROGRESS_SECS='60', FM_DURATION_ABSOLUTE_SECS='120'), cwd=workrepo, capture_output=True, text=True, timeout=30,
+    env=dict(env, FM_DURATION_NO_PROGRESS_SECS='60', FM_DURATION_ABSOLUTE_SECS='120'), cwd=workrepo, capture_output=True, text=True,
 )
 elapsed = time.monotonic() - begun
 assert res.returncode == 124, (res.returncode, res.stderr)
-assert 1.3 <= elapsed < 6.0, f'initial silence window drifted (expected ~1.5s + snapshot): {elapsed:.2f}s'
+assert 1.3 <= elapsed < 6.0, f'initial silence window drifted (expected ~1.5s + snapshot): {elapsed:.2f}s'  # fixed-wait: product-timeout - the 1.5s --max-silent-seconds stop under test
 assert 'fm-duration: command produced no output for ' in res.stderr and '(--max-silent-seconds=1.5)' in res.stderr, res.stderr
 snap_match = re.search(r'^max_silent: .*snapshot=([^"]+)"$', res.stderr, re.M)
 assert snap_match and Path(snap_match.group(1)).is_file(), res.stderr
@@ -82,7 +82,7 @@ ignore_term_spin = (
     'print("started", flush=True)\n'
     'while True:\n'
     '    end = time.monotonic() + 0.05\n'
-    '    while time.monotonic() < end:\n'
+    '    while time.monotonic() < end:\n'  # fixed-wait: pacing - a CPU-working fixture loop; the product bound decides
     '        pass\n'
     '    time.sleep(0.05)\n'
 )
@@ -91,7 +91,7 @@ ign_res = subprocess.run(
     [sys.executable, str(helper), 'run', 'spin.ignore-term', '--',
      sys.executable, '-c', ignore_term_spin, str(ign_pid_file)],
     env=dict(env, FM_DURATION_MAX_SILENT_SECS='1', FM_DURATION_NO_PROGRESS_SECS='60', FM_DURATION_CLEANUP_SECS='4'),
-    cwd=workrepo, capture_output=True, text=True, timeout=30,
+    cwd=workrepo, capture_output=True, text=True,
 )
 ign_elapsed = time.monotonic() - begun
 assert ign_res.returncode == 124, (ign_res.returncode, ign_res.stderr)
@@ -114,11 +114,11 @@ cleanup_script = (
     'signal.signal(signal.SIGTERM, on_term)\n'
     'while not stop:\n'
     '    end = time.monotonic() + 0.05\n'
-    '    while time.monotonic() < end:\n'
+    '    while time.monotonic() < end:\n'  # fixed-wait: pacing - a CPU-working fixture loop; the product bound decides
     '        pass\n'
     '    time.sleep(0.05)\n'
     'clean_end = time.monotonic() + 2.2\n'
-    'while time.monotonic() < clean_end:\n'
+    'while time.monotonic() < clean_end:\n'  # fixed-wait: pacing - a CPU-working fixture loop; the product bound decides
     '    pass\n'
     'pathlib.Path(sys.argv[1]).touch()\n'
 )
@@ -126,7 +126,7 @@ cleanup_res = subprocess.run(
     [sys.executable, str(helper), 'run', '--max-silent-seconds', '1', 'spin.cleanup', '--',
      sys.executable, '-c', cleanup_script, str(cleanup_done)],
     env=dict(env, FM_DURATION_NO_PROGRESS_SECS='10', FM_DURATION_CLEANUP_SECS='10'),
-    cwd=workrepo, capture_output=True, text=True, timeout=30,
+    cwd=workrepo, capture_output=True, text=True,
 )
 assert cleanup_res.returncode == 124, (cleanup_res.returncode, cleanup_res.stderr)
 assert 'fm-duration: command produced no output for ' in cleanup_res.stderr, cleanup_res.stderr
@@ -162,7 +162,7 @@ ign_hang_res = subprocess.run(
         FM_PROC_ROOT_OVERRIDE=str(tmp / 'no-proc'),
         FM_DURATION_NO_PROGRESS_SECS='2',
     ),
-    cwd=workrepo, capture_output=True, text=True, timeout=20,
+    cwd=workrepo, capture_output=True, text=True,
 )
 ign_hang_elapsed = time.monotonic() - begun
 assert ign_hang_res.returncode == 124 and ign_hang_elapsed < 10, (
@@ -191,7 +191,7 @@ slow_np2_clean_res = subprocess.run(
     [sys.executable, str(helper), 'run', '--max-silent-seconds', '1', 'ps.slow.np2.cleanup', '--',
      sys.executable, '-c', slow_np2_clean_script, str(slow_np2_clean_done)],
     env=dict(slow_ps_env, FM_DURATION_NO_PROGRESS_SECS='2', FM_DURATION_ABSOLUTE_SECS='20'),
-    cwd=workrepo, capture_output=True, text=True, timeout=30,
+    cwd=workrepo, capture_output=True, text=True,
 )
 assert slow_np2_clean_res.returncode == 124 and slow_np2_clean_done.exists(), (
     slow_np2_clean_res.returncode, slow_np2_clean_res.stderr,
@@ -207,7 +207,7 @@ slow_ps_stall = subprocess.run(
     [sys.executable, str(helper), 'run', 'ps.slow.default', '--',
      sys.executable, '-c', 'import time; time.sleep(30)'],
     env=dict(slow_ps_env, FM_DURATION_NO_PROGRESS_SECS='1', FM_DURATION_ABSOLUTE_SECS='30'),
-    cwd=workrepo, capture_output=True, text=True, timeout=20,
+    cwd=workrepo, capture_output=True, text=True,
 )
 assert slow_ps_stall.returncode == 124 and 'no_progress' in slow_ps_stall.stderr, (slow_ps_stall.returncode, slow_ps_stall.stderr)
 assert 'cpu_telemetry_unavailable' not in slow_ps_stall.stderr, slow_ps_stall.stderr
@@ -224,7 +224,7 @@ ps_hang_res = subprocess.run(
     [sys.executable, str(helper), 'run', '--max-silent-seconds', '1.5', 'ps.hang.stop', '--',
      sys.executable, '-c', 'import time; time.sleep(30)'],
     env=dict(hang_ps_env, FM_DURATION_NO_PROGRESS_SECS='60', FM_DURATION_ABSOLUTE_SECS='60'),
-    cwd=workrepo, capture_output=True, text=True, timeout=30,
+    cwd=workrepo, capture_output=True, text=True,
 )
 ps_hang_elapsed = time.monotonic() - begun
 assert ps_hang_res.returncode == 124 and ps_hang_elapsed < 22, (ps_hang_res.returncode, ps_hang_elapsed, ps_hang_res.stderr)
@@ -250,7 +250,7 @@ slow_sampler_res = subprocess.run(
     [sys.executable, str(helper), 'run', '--max-silent-seconds', '1.5', 'slow.sampler', '--',
      sys.executable, '-c', slow_sampler_child, str(slow_sampler_done)],
     env=dict(slow_ps_mid_env, FM_DURATION_NO_PROGRESS_SECS='10', FM_DURATION_ABSOLUTE_SECS='60'),
-    cwd=workrepo, capture_output=True, text=True, timeout=30,
+    cwd=workrepo, capture_output=True, text=True,
 )
 assert slow_sampler_res.returncode == 0 and slow_sampler_done.exists(), (slow_sampler_res.returncode, slow_sampler_res.stderr)
 assert 'hb-0\n' in slow_sampler_res.stdout and 'max_silent' not in slow_sampler_res.stderr, (slow_sampler_res.stdout, slow_sampler_res.stderr)
@@ -275,7 +275,7 @@ gap_res = subprocess.run(
     [sys.executable, str(helper), 'run', '--max-silent-seconds', '1.5', 'slow.ps.gap', '--',
      sys.executable, '-c', gap_child, str(gap_done)],
     env=dict(slow_ps_gap_env, FM_DURATION_NO_PROGRESS_SECS='60', FM_DURATION_ABSOLUTE_SECS='60'),
-    cwd=workrepo, capture_output=True, text=True, timeout=20,
+    cwd=workrepo, capture_output=True, text=True,
 )
 assert gap_res.returncode == 124 and not gap_done.exists(), (gap_res.returncode, gap_res.stdout, gap_res.stderr)
 assert 'a\n' in gap_res.stdout and 'b' not in gap_res.stdout, (gap_res.stdout, gap_res.stderr)
@@ -288,7 +288,7 @@ late_res = subprocess.run(
     [sys.executable, str(helper), 'run', '--max-silent-seconds', '1.5', 'ps.slow.hide', '--',
      sys.executable, '-c', 'import pathlib, sys, time; time.sleep(2.2); print("late", flush=True); pathlib.Path(sys.argv[1]).touch()', str(late_done)],
     env=dict(slow_ps_env, FM_DURATION_NO_PROGRESS_SECS='60', FM_DURATION_ABSOLUTE_SECS='60'),
-    cwd=workrepo, capture_output=True, text=True, timeout=20,
+    cwd=workrepo, capture_output=True, text=True,
 )
 late_elapsed = time.monotonic() - begun
 assert late_res.returncode == 124 and not late_done.exists(), (late_res.returncode, late_res.stdout, late_res.stderr)
@@ -301,7 +301,7 @@ slow_np_res = subprocess.run(
     [sys.executable, str(helper), 'run', '--max-silent-seconds', '120', 'ps.slow.noprogress', '--',
      sys.executable, '-c', 'import time; time.sleep(30)'],
     env=dict(slow_ps_env, FM_DURATION_NO_PROGRESS_SECS='4', FM_DURATION_ABSOLUTE_SECS='60'),
-    cwd=workrepo, capture_output=True, text=True, timeout=25,
+    cwd=workrepo, capture_output=True, text=True,
 )
 slow_np_elapsed = time.monotonic() - begun
 assert slow_np_res.returncode == 124 and slow_np_elapsed < 14, (slow_np_res.returncode, slow_np_elapsed, slow_np_res.stderr)
@@ -314,7 +314,7 @@ slow_clean_res = subprocess.run(
     [sys.executable, str(helper), 'run', '--max-silent-seconds', '1', 'ps.slow.cleanup', '--',
      sys.executable, '-c', slow_clean_script, str(slow_clean_done)],
     env=dict(slow_ps_env, FM_DURATION_NO_PROGRESS_SECS='4', FM_DURATION_ABSOLUTE_SECS='15'),
-    cwd=workrepo, capture_output=True, text=True, timeout=30,
+    cwd=workrepo, capture_output=True, text=True,
 )
 assert slow_clean_res.returncode == 124 and slow_clean_done.exists(), (slow_clean_res.returncode, slow_clean_res.stderr)
 assert 'cpu_telemetry_unavailable' not in slow_clean_res.stderr, slow_clean_res.stderr
@@ -347,7 +347,7 @@ slow_proc_res = subprocess.run(
     [sys.executable, str(slow_proc_wrapper), str(helper), 'run', '--max-silent-seconds', '1.0', 'proc.slow.ok', '--',
      sys.executable, '-c', slow_proc_child, str(slow_proc_done)],
     env=dict(env, FM_DURATION_NO_PROGRESS_SECS='10', FM_DURATION_ABSOLUTE_SECS='60'),
-    cwd=workrepo, capture_output=True, text=True, timeout=20,
+    cwd=workrepo, capture_output=True, text=True,
 )
 assert slow_proc_res.returncode == 0 and slow_proc_done.exists(), (slow_proc_res.returncode, slow_proc_res.stderr)
 assert 'p-9\n' in slow_proc_res.stdout and 'max_silent' not in slow_proc_res.stderr, (slow_proc_res.stdout, slow_proc_res.stderr)
@@ -358,7 +358,7 @@ slow_proc_abs = subprocess.run(
     [sys.executable, str(slow_proc_wrapper), str(helper), 'run', '--max-silent-seconds', '1.0', 'proc.slow.abs-cleanup', '--',
      sys.executable, '-c', ignore_term_sleep, str(slow_proc_abs_pid)],
     env=dict(env, FM_TEST_PROC_SLEEP='10.0', FM_DURATION_NO_PROGRESS_SECS='60', FM_DURATION_CLEANUP_SECS='2'),
-    cwd=workrepo, capture_output=True, text=True, timeout=15,
+    cwd=workrepo, capture_output=True, text=True,
 )
 slow_proc_abs_elapsed = time.monotonic() - begun
 assert slow_proc_abs.returncode == 124 and 2.5 <= slow_proc_abs_elapsed < 6.5, (slow_proc_abs.returncode, slow_proc_abs_elapsed, slow_proc_abs.stderr)
@@ -387,7 +387,7 @@ eof_hang_res = subprocess.run(
      sys.executable, '-c', 'import time; time.sleep(30)'],
     env=dict(env, PATH=f'{eof_hang_bin}:{env["PATH"]}', FM_PROC_ROOT_OVERRIDE=str(tmp / 'no-proc'),
              FM_DURATION_NO_PROGRESS_SECS='60', FM_DURATION_ABSOLUTE_SECS='60'),
-    cwd=workrepo, capture_output=True, text=True, timeout=15,
+    cwd=workrepo, capture_output=True, text=True,
 )
 eof_hang_elapsed = time.monotonic() - begun
 assert eof_hang_res.returncode == 124 and eof_hang_elapsed < 8, (eof_hang_res.returncode, eof_hang_elapsed, eof_hang_res.stderr)
@@ -409,7 +409,7 @@ ps11_res = subprocess.run(
     [sys.executable, str(helper), 'run', '--max-silent-seconds', '120', 'ps.11s.noprogress', '--',
      sys.executable, '-c', 'import time; time.sleep(90)'],
     env=dict(ps11_env, FM_DURATION_NO_PROGRESS_SECS='13', FM_DURATION_ABSOLUTE_SECS='120'),
-    cwd=workrepo, capture_output=True, text=True, timeout=70,
+    cwd=workrepo, capture_output=True, text=True,
 )
 ps11_elapsed = time.monotonic() - begun
 assert ps11_res.returncode == 124 and ps11_elapsed < 60, (ps11_res.returncode, ps11_elapsed, ps11_res.stderr)
@@ -429,7 +429,7 @@ c2_child = (
     'time.sleep(0.1)\n'
     'print("c2-start", flush=True)\n'
     'end = time.monotonic() + 3.5\n'
-    'while time.monotonic() < end:\n'
+    'while time.monotonic() < end:\n'  # fixed-wait: pacing - a CPU-working fixture loop; the product bound decides
     '    pass\n'
     'pathlib.Path(sys.argv[1]).touch()\n'
 )
@@ -437,7 +437,7 @@ c2_res = subprocess.run(
     [sys.executable, str(helper), 'run', '--max-silent-seconds', '10', 'c2.slowps.cpu', '--',
      sys.executable, '-c', c2_child, str(c2_done)],
     env=dict(ps25_env, FM_DURATION_NO_PROGRESS_SECS='2', FM_DURATION_ABSOLUTE_SECS='30'),
-    cwd=workrepo, capture_output=True, text=True, timeout=30,
+    cwd=workrepo, capture_output=True, text=True,
 )
 assert c2_res.returncode == 0 and c2_done.exists(), (c2_res.returncode, c2_res.stderr)
 assert 'no_progress:' not in c2_res.stderr, c2_res.stderr
@@ -457,7 +457,7 @@ dup_term_child = (
     '    time.sleep(0.05)\n'
     'pathlib.Path(sys.argv[1]).touch()\n'
     'end = time.monotonic() + 1.2\n'
-    'while time.monotonic() < end:\n'
+    'while time.monotonic() < end:\n'  # fixed-wait: pacing - a CPU-working fixture loop; the product bound decides
     '    pass\n'
     'pathlib.Path(sys.argv[2]).touch()\n'
 )
@@ -467,12 +467,11 @@ dup_proc = subprocess.Popen(
     env=dict(env, FM_DURATION_NO_PROGRESS_SECS='10', FM_DURATION_ABSOLUTE_SECS='30'),
     cwd=workrepo, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
 )
-wait_until = time.monotonic() + 8
-while not dup_term_ready.exists() and time.monotonic() < wait_until:
+while not dup_term_ready.exists() and dup_proc.poll() is None:
     time.sleep(0.05)
 assert dup_term_ready.exists(), 'child did not enter max_silent cleanup'
 dup_proc.send_signal(signal.SIGTERM)
-_, dup_err = dup_proc.communicate(timeout=15)
+_, dup_err = dup_proc.communicate()
 assert dup_proc.returncode == 143 and dup_term_done.exists(), (dup_proc.returncode, dup_term_done.exists(), dup_err)
 
 # 2j. Snapshot ps on no_progress (1.0s) with slow 1.5s snapshot ps cannot suspend --max-silent-seconds 1.8 past 1.8s.
@@ -501,7 +500,7 @@ np_sil_res = subprocess.run(
     [sys.executable, str(helper), 'run', '--max-silent-seconds', '1.8', 'np.before.silent', '--',
      sys.executable, '-c', stamp_child, str(term_stamp)],
     env=dict(env, PATH=f'{snap_ps_bin}:{env["PATH"]}', FM_DURATION_NO_PROGRESS_SECS='1', FM_DURATION_ABSOLUTE_SECS='30'),
-    cwd=workrepo, capture_output=True, text=True, timeout=15,
+    cwd=workrepo, capture_output=True, text=True,
 )
 assert np_sil_res.returncode == 124 and term_stamp.exists(), (np_sil_res.returncode, np_sil_res.stderr)
 assert float(term_stamp.read_text()) < 1.85, (term_stamp.read_text(), np_sil_res.stderr)
@@ -524,7 +523,7 @@ for mode_tag, rule_name, max_sil, extra_env in (
     ('silent', 'max_silent', '1.2', dict(FM_DURATION_NO_PROGRESS_SECS='60', FM_DURATION_ABSOLUTE_SECS='60')),
 ):
     pids_file = tmp / f'presig-{mode_tag}.pids'
-    pre_res = subprocess.run([sys.executable, str(presig_wrapper), str(helper), 'run', '--max-silent-seconds', max_sil, f'presig.{mode_tag}', '--', sys.executable, '-c', tree_child, str(pids_file), mode_tag], env=dict(env, FM_TEST_TREE_READY_FILE=str(pids_file), **extra_env), cwd=workrepo, capture_output=True, text=True, timeout=30)
+    pre_res = subprocess.run([sys.executable, str(presig_wrapper), str(helper), 'run', '--max-silent-seconds', max_sil, f'presig.{mode_tag}', '--', sys.executable, '-c', tree_child, str(pids_file), mode_tag], env=dict(env, FM_TEST_TREE_READY_FILE=str(pids_file), **extra_env), cwd=workrepo, capture_output=True, text=True)
     assert pre_res.returncode == 124 and pids_file.exists(), (mode_tag, pre_res.returncode, pre_res.stderr)
     leader_p, sub_p = pids_file.read_text().split()
     pre_snap = re.search(rf'^{rule_name}: .*snapshot=([^"]+)"$', pre_res.stderr, re.M)
@@ -535,7 +534,7 @@ for mode_tag, rule_name, max_sil, extra_env in (
 # 2k2. No wall-clock limit: a command that keeps printing runs to completion well past the former 6 hour seam's test value.
 loud_res = subprocess.run(
     [sys.executable, str(helper), 'run', 'loud.no-wall-clock', '--', sys.executable, '-c', 'import time\nfor _ in range(15): print("tick", flush=True); time.sleep(0.2)\n'],
-    env=dict(env, FM_DURATION_NO_PROGRESS_SECS='2', FM_DURATION_ABSOLUTE_SECS='1'), cwd=workrepo, capture_output=True, text=True, timeout=30,
+    env=dict(env, FM_DURATION_NO_PROGRESS_SECS='2', FM_DURATION_ABSOLUTE_SECS='1'), cwd=workrepo, capture_output=True, text=True,
 )
 assert loud_res.returncode == 0 and loud_res.stdout.count('tick') == 15, (loud_res.returncode, loud_res.stderr)
 assert 'absolute' not in loud_res.stderr, loud_res.stderr
@@ -571,7 +570,7 @@ fb_res = subprocess.run(
      sys.executable, '-c', tree_child, str(fb_pids_file), 'silent'],
     env=dict(env, PATH=f'{fb_ps_bin}:{env["PATH"]}', FM_PROC_ROOT_OVERRIDE=str(tmp / 'no-proc'),
              FM_DURATION_NO_PROGRESS_SECS='60', FM_DURATION_ABSOLUTE_SECS='60'),
-    cwd=workrepo, capture_output=True, text=True, timeout=30,
+    cwd=workrepo, capture_output=True, text=True,
 )
 assert fb_res.returncode == 124 and fb_pids_file.exists(), (fb_res.returncode, fb_res.stderr)
 fb_leader, fb_sub = fb_pids_file.read_text().split()
@@ -610,7 +609,7 @@ for stall_mode in ('persist', 'write_trip'):
         [sys.executable, str(stall_persist_wrapper), str(helper), 'run', '--max-silent-seconds', '1.0', f'snap.io.{stall_mode}', '--',
          sys.executable, '-c', 'import pathlib, sys, time; time.sleep(1.25); pathlib.Path(sys.argv[1]).touch()', str(stall_snap_done)],
         env=dict(env, FM_TEST_STALL_MODE=stall_mode, FM_DURATION_NO_PROGRESS_SECS='60', FM_DURATION_ABSOLUTE_SECS='60'),
-        cwd=workrepo, capture_output=True, text=True, timeout=10,
+        cwd=workrepo, capture_output=True, text=True,
     )
     stall_snap_elapsed = time.monotonic() - begun
     assert stall_snap_res.returncode == 124 and not stall_snap_done.exists() and stall_snap_elapsed < 4.0, (
@@ -623,8 +622,7 @@ stall_np_done = tmp / 'stall-np.done'
 stall_np_child = (
     'import pathlib, sys, time\n'
     'entered = pathlib.Path(sys.argv[1])\n'
-    'deadline = time.monotonic() + 8\n'
-    'while not entered.exists() and time.monotonic() < deadline:\n'
+    'while not entered.exists():\n'
     '    time.sleep(0.02)\n'
     'print("resumed-after-np", flush=True)\n'
     'time.sleep(0.35)\n'
@@ -636,7 +634,7 @@ stall_np_res = subprocess.run(
      sys.executable, '-c', stall_np_child, str(stall_np_entered), str(stall_np_done)],
     env=dict(env, FM_TEST_STALL_MODE='write_trip', FM_TEST_SNAP_ENTERED_FILE=str(stall_np_entered),
              FM_DURATION_NO_PROGRESS_SECS='1', FM_DURATION_ABSOLUTE_SECS='60'),
-    cwd=workrepo, capture_output=True, text=True, timeout=10,
+    cwd=workrepo, capture_output=True, text=True,
 )
 stall_np_done_at = time.monotonic()
 stall_np_elapsed = stall_np_done_at - begun
@@ -669,7 +667,7 @@ nfs_res = subprocess.run(
     [sys.executable, str(stall_path_wrapper), str(helper), 'run', '--max-silent-seconds', '1.0', 'path.nfs.stalled', '--',
      sys.executable, '-c', 'import pathlib, sys, time; time.sleep(1.3); pathlib.Path(sys.argv[1]).touch()', str(nfs_done)],
     env=dict(env, FM_DURATION_NO_PROGRESS_SECS='60', FM_DURATION_ABSOLUTE_SECS='60'),
-    cwd=workrepo, capture_output=True, text=True, timeout=10,
+    cwd=workrepo, capture_output=True, text=True,
 )
 nfs_elapsed = time.monotonic() - begun
 assert nfs_res.returncode == 124 and not nfs_done.exists() and nfs_elapsed < 4.0, (
@@ -701,7 +699,7 @@ spam_child = (
     'time.sleep(30)\n'
 )
 begun = time.monotonic()
-spam_res = subprocess.run([sys.executable, str(helper), 'run', '--max-silent-seconds', '1.0', 'desc.spam.sweep', '--', sys.executable, '-c', spam_child], env=dict(env, FM_DURATION_NO_PROGRESS_SECS='60', FM_DURATION_ABSOLUTE_SECS='60'), cwd=workrepo, capture_output=True, text=True, timeout=10)
+spam_res = subprocess.run([sys.executable, str(helper), 'run', '--max-silent-seconds', '1.0', 'desc.spam.sweep', '--', sys.executable, '-c', spam_child], env=dict(env, FM_DURATION_NO_PROGRESS_SECS='60', FM_DURATION_ABSOLUTE_SECS='60'), cwd=workrepo, capture_output=True, text=True)
 spam_elapsed = time.monotonic() - begun
 assert spam_res.returncode == 124 and spam_elapsed < 5.0 and 'LEADER_CLEANUP_OK\n' in spam_res.stdout, (spam_res.returncode, spam_elapsed, spam_res.stderr)
 spam_desc_pid = int(spam_pid_file.read_text().strip())
@@ -723,14 +721,13 @@ try:
     )
     ls_proc = subprocess.Popen([sys.executable, str(helper), 'run', '--max-silent-seconds', '5.0', 'late.sig.group.sweep', '--', sys.executable, '-c', ls_child], env=dict(env, FM_DURATION_NO_PROGRESS_SECS='60', FM_DURATION_ABSOLUTE_SECS='60'), cwd=workrepo, stdout=ls_w, stderr=subprocess.PIPE)
     ls_w.close()
-    deadline_ls = time.monotonic() + 8
-    while not ls_exited_file.exists() and time.monotonic() < deadline_ls:
+    while not ls_exited_file.exists() and ls_proc.poll() is None:
         time.sleep(0.03)
     assert ls_exited_file.exists(), 'late-sig leader did not exit'
     time.sleep(0.2)
     assert ls_proc.poll() is None, 'wrapper should still be draining unread stdout before SIGTERM'
     ls_proc.send_signal(signal.SIGTERM)
-    assert ls_proc.wait(timeout=5) == 143
+    assert ls_proc.wait() == 143
     ls_desc_pid = int(ls_pid_file.read_text().strip())
     time.sleep(0.1)
     with _ctx.suppress(ProcessLookupError):
@@ -760,7 +757,7 @@ begun = time.monotonic()
 with open(stall_err_log, 'wb') as err_fh:
     stall_err_res = subprocess.run(
         [sys.executable, str(stall_reg_err_wrapper), str(helper), 'run', '--max-silent-seconds', '1.0', 'stderr.reg.stalled', '--', sys.executable, '-c', resumed_child, str(stall_err_done)],
-        env=dict(env, FM_DURATION_NO_PROGRESS_SECS='60', FM_DURATION_ABSOLUTE_SECS='60'), cwd=workrepo, stdout=subprocess.PIPE, stderr=err_fh, timeout=10,
+        env=dict(env, FM_DURATION_NO_PROGRESS_SECS='60', FM_DURATION_ABSOLUTE_SECS='60'), cwd=workrepo, stdout=subprocess.PIPE, stderr=err_fh,
     )
 assert stall_err_res.returncode == 124 and not stall_err_done.exists() and (time.monotonic() - begun) < 3.2
 
@@ -769,7 +766,7 @@ out_done = tmp / 'periodic.done'
 periodic_script = 'import pathlib, sys, time\nfor i in range(4): print(f"tick-{i}", file=(sys.stdout if i % 2 == 0 else sys.stderr), flush=True); time.sleep(0.7)\npathlib.Path(sys.argv[1]).touch()\n'
 ok_run = subprocess.run(
     [sys.executable, str(helper), 'run', '--max-silent-seconds', '2', 'periodic.ok', '--', sys.executable, '-c', periodic_script, str(out_done)],
-    env=dict(env, FM_DURATION_NO_PROGRESS_SECS='10', FM_DURATION_ABSOLUTE_SECS='60'), cwd=workrepo, capture_output=True, text=True, timeout=30,
+    env=dict(env, FM_DURATION_NO_PROGRESS_SECS='10', FM_DURATION_ABSOLUTE_SECS='60'), cwd=workrepo, capture_output=True, text=True,
 )
 assert ok_run.returncode == 0 and out_done.exists() and 'tick-0\n' in ok_run.stdout and 'tick-1\n' in ok_run.stderr and 'max_silent' not in ok_run.stderr
 
@@ -777,24 +774,24 @@ assert ok_run.returncode == 0 and out_done.exists() and 'tick-0\n' in ok_run.std
 silent_done = tmp / 'silent-default.done'
 silent_ok = subprocess.run(
     [sys.executable, str(helper), 'run', 'silent.default', '--', sys.executable, '-c', 'import pathlib, sys, time; time.sleep(2); pathlib.Path(sys.argv[1]).touch()', str(silent_done)],
-    env=dict(env, FM_DURATION_NO_PROGRESS_SECS='10', FM_DURATION_ABSOLUTE_SECS='60'), cwd=workrepo, capture_output=True, text=True, timeout=30,
+    env=dict(env, FM_DURATION_NO_PROGRESS_SECS='10', FM_DURATION_ABSOLUTE_SECS='60'), cwd=workrepo, capture_output=True, text=True,
 )
 assert silent_ok.returncode == 0 and silent_done.exists()
 
 override_done = tmp / 'silent-override-zero.done'
 override_ok = subprocess.run(
     [sys.executable, str(helper), 'run', '--max-silent-seconds', '0', 'silent.zero', '--', sys.executable, '-c', 'import pathlib, sys, time; time.sleep(2); pathlib.Path(sys.argv[1]).touch()', str(override_done)],
-    env=dict(env, FM_DURATION_MAX_SILENT_SECS='1', FM_DURATION_NO_PROGRESS_SECS='10', FM_DURATION_ABSOLUTE_SECS='60'), cwd=workrepo, capture_output=True, text=True, timeout=30,
+    env=dict(env, FM_DURATION_MAX_SILENT_SECS='1', FM_DURATION_NO_PROGRESS_SECS='10', FM_DURATION_ABSOLUTE_SECS='60'), cwd=workrepo, capture_output=True, text=True,
 )
 assert override_ok.returncode == 0 and override_done.exists()
 
 kg_done = tmp / 'kg-unchanged.done'
 kg_ok = subprocess.run(
     [sys.executable, str(helper), 'keep-going', '10', '--', sys.executable, '-c', 'import pathlib, sys, time; time.sleep(2); pathlib.Path(sys.argv[1]).touch()', str(kg_done)],
-    env=dict(env, FM_DURATION_MAX_SILENT_SECS='1'), cwd=workrepo, capture_output=True, text=True, timeout=30,
+    env=dict(env, FM_DURATION_MAX_SILENT_SECS='1'), cwd=workrepo, capture_output=True, text=True,
 )
 assert kg_ok.returncode == 0 and kg_done.exists()
-kg_bad = subprocess.run([sys.executable, str(helper), 'keep-going', '--max-silent-seconds', '1', '10', '--', 'true'], env=env, cwd=workrepo, capture_output=True, text=True, timeout=15)
+kg_bad = subprocess.run([sys.executable, str(helper), 'keep-going', '--max-silent-seconds', '1', '10', '--', 'true'], env=env, cwd=workrepo, capture_output=True, text=True)
 assert kg_bad.returncode == 2
 
 # 5d (S2). keep-going recovering from initial blind telemetry does not treat 0.0 CPU as growth from -1.
@@ -810,19 +807,19 @@ blind_rec_wrapper.write_text(
     'mod.tree_cpu = flaky_tree_cpu; sys.argv = sys.argv[1:]; sys.exit(mod.main())\n'
 )
 begun = time.monotonic()
-kg_rec = subprocess.run([sys.executable, str(blind_rec_wrapper), str(helper), 'keep-going', '2', '--', sys.executable, '-c', 'import time; time.sleep(30)'], env=env, cwd=workrepo, capture_output=True, text=True, timeout=15)
+kg_rec = subprocess.run([sys.executable, str(blind_rec_wrapper), str(helper), 'keep-going', '2', '--', sys.executable, '-c', 'import time; time.sleep(30)'], env=env, cwd=workrepo, capture_output=True, text=True)
 assert kg_rec.returncode == 124 and (time.monotonic() - begun) < 6
 
 # 5e (C1). Default run (max_silent=0) with 2.5s first ps while sleeping child prints 0.2s heartbeats completes 0.
 c1_done = tmp / 'c1-heartbeats.done'
 c1_res = subprocess.run(
     [sys.executable, str(helper), 'run', 'c1.default.heartbeats', '--', sys.executable, '-c', 'import pathlib, sys, time\nfor i in range(18): time.sleep(0.2); print(f"c1-{i}", flush=True)\npathlib.Path(sys.argv[1]).touch()\n', str(c1_done)],
-    env=dict(ps25_env, FM_DURATION_NO_PROGRESS_SECS='1', FM_DURATION_ABSOLUTE_SECS='30'), cwd=workrepo, capture_output=True, text=True, timeout=25,
+    env=dict(ps25_env, FM_DURATION_NO_PROGRESS_SECS='1', FM_DURATION_ABSOLUTE_SECS='30'), cwd=workrepo, capture_output=True, text=True,
 )
 assert c1_res.returncode == 0 and c1_done.exists()
 
 # 6. Negative --max-silent-seconds is rejected with exit 2.
-bad = subprocess.run([sys.executable, str(helper), 'run', '--max-silent-seconds', '-1', 'bad.silent', '--', 'true'], env=env, cwd=workrepo, capture_output=True, text=True, timeout=15)
+bad = subprocess.run([sys.executable, str(helper), 'run', '--max-silent-seconds', '-1', 'bad.silent', '--', 'true'], env=env, cwd=workrepo, capture_output=True, text=True)
 assert bad.returncode == 2
 
 # 7. signal_group(), Darwin pre-3.13 libc waitid fallback, default-mode blocked writes, and early Popen/selector errors.
@@ -836,8 +833,7 @@ for mask_os_waitid in ((False, True) if sys.platform == 'darwin' else (False,)):
         if mask_os_waitid and hasattr(os, 'waitid'):
             delattr(os, 'waitid')
         z_child = subprocess.Popen([sys.executable, '-c', 'import sys; sys.exit(7)'], start_new_session=True)
-        end_z = time.monotonic() + 5
-        while dur_mod._waitid_exited_info(z_child.pid) is None and time.monotonic() < end_z:
+        while dur_mod._waitid_exited_info(z_child.pid) is None:
             time.sleep(0.02)
         assert z_child.returncode is None
         dur_mod.signal_group(z_child, signal.SIGTERM)
@@ -849,11 +845,9 @@ for mask_os_waitid in ((False, True) if sys.platform == 'darwin' else (False,)):
         if mask_os_waitid and saved_waitid is not None:
             os.waitid = saved_waitid
 
-def wait_file(p, timeout=8):
-    end = time.monotonic() + timeout
-    while not p.exists() and time.monotonic() < end:
+def wait_file(p):
+    while not p.exists():
         time.sleep(0.02)
-    assert p.exists(), f'timed out waiting for {p}'
 
 def_r, def_w = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
 def_ready, reap_early, def_wrap = tmp / 'def-leader.ready', tmp / 'def-leader.early-reap', tmp / 'def-noreap-wrap.py'
@@ -878,8 +872,7 @@ def_wrap.write_text(
     '    def __getattr__(self, k): return getattr(self._inner, k)\n'
     '    def write(self, data):\n'
     '        if kids and not rdy_p.exists():\n'
-    '            end = time.monotonic() + 2\n'
-    '            while not mod._child_exited_unreaped(kids[-1]) and time.monotonic() < end: time.sleep(0.01)\n'
+    '            while not mod._child_exited_unreaped(kids[-1]): time.sleep(0.01)\n'
     '            assert mod._child_exited_unreaped(kids[-1]), "child had not exited before blocked sink write"\n'
     '            assert kids[-1].poll.__func__ is bad_poll\n'
     '            rdy_p.touch()\n'
@@ -900,13 +893,12 @@ try:
         env=dict(env, FM_DURATION_NO_PROGRESS_SECS='30', FM_DURATION_ABSOLUTE_SECS='60'), cwd=workrepo, stdout=def_w, stderr=subprocess.PIPE,
     )
     def_w.close()
-    wait_file(def_ready, timeout=8)
+    wait_file(def_ready)
     time.sleep(0.08)
     def_proc.send_signal(signal.SIGTERM)
-    def_r.settimeout(5)
     while def_r.recv(65536):
         pass
-    assert def_proc.wait(timeout=8) == 143 and not reap_early.exists()
+    assert def_proc.wait() == 143 and not reap_early.exists()
 finally:
     for s in (def_r, def_w):
         with contextlib.suppress(OSError):
@@ -921,10 +913,10 @@ try:
             pe_w.send(b'p' * 4096)
     pe_w.setblocking(True)
     with open(tmp / 'popen-fail.out', 'wb') as pf_fh:
-        pf_res = subprocess.run([sys.executable, str(helper), 'run', '--max-silent-seconds', '1.0', 'popen.fail.clean', '--', '/nonexistent/fm-missing-bin'], env=env, cwd=workrepo, stdout=pf_fh, stderr=pe_w, timeout=6)
+        pf_res = subprocess.run([sys.executable, str(helper), 'run', '--max-silent-seconds', '1.0', 'popen.fail.clean', '--', '/nonexistent/fm-missing-bin'], env=env, cwd=workrepo, stdout=pf_fh, stderr=pe_w)
     pf_bytes = (tmp / 'popen-fail.out').read_bytes()
     assert pf_res.returncode == 1 and b'error:' in pf_bytes and b'UnboundLocalError' not in pf_bytes, pf_bytes
-    pf_def = subprocess.run([sys.executable, str(helper), 'run', 'popen.fail.def', '--', '/nonexistent/fm-missing-bin'], env=env, cwd=workrepo, capture_output=True, text=True, timeout=6)
+    pf_def = subprocess.run([sys.executable, str(helper), 'run', 'popen.fail.def', '--', '/nonexistent/fm-missing-bin'], env=env, cwd=workrepo, capture_output=True, text=True)
     assert pf_def.returncode == 1 and 'error:' in pf_def.stdout and 'UnboundLocalError' not in pf_def.stdout + pf_def.stderr
 finally:
     for s in (pe_r, pe_w):
@@ -933,7 +925,7 @@ finally:
 
 sel_pid_file, sel_fail_wrap = tmp / 'sel-fail-child.pid', tmp / 'sel-fail-wrap.py'
 sel_fail_wrap.write_text('import errno, importlib.util, selectors, sys\nclass FailSel:\n    def register(self, *_a, **_kw): raise OSError(errno.ENOSPC, "epoll limit")\n    def close(self): pass\nselectors.DefaultSelector = FailSel\nspec = importlib.util.spec_from_file_location("fm_duration", sys.argv[1]); mod = importlib.util.module_from_spec(spec); sys.modules["fm_duration"] = mod; spec.loader.exec_module(mod); sys.argv = sys.argv[1:]; sys.exit(mod.main())\n')
-sf_res = subprocess.run([sys.executable, str(sel_fail_wrap), str(helper), 'run', 'sel.fail.reap', '--', sys.executable, '-c', f'import os, pathlib, signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); pathlib.Path({str(sel_pid_file)!r}).write_text(str(os.getpid())); time.sleep(30)'], env=env, cwd=workrepo, capture_output=True, text=True, timeout=6)
+sf_res = subprocess.run([sys.executable, str(sel_fail_wrap), str(helper), 'run', 'sel.fail.reap', '--', sys.executable, '-c', f'import os, pathlib, signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); pathlib.Path({str(sel_pid_file)!r}).write_text(str(os.getpid())); time.sleep(30)'], env=env, cwd=workrepo, capture_output=True, text=True)
 assert sf_res.returncode != 0 and 'epoll limit' in sf_res.stdout + sf_res.stderr, (sf_res.returncode, sf_res.stdout, sf_res.stderr)
 if sel_pid_file.exists():
     with contextlib.suppress(ProcessLookupError):
@@ -943,11 +935,11 @@ if sel_pid_file.exists():
 fsync_mark, fsync_wrap = tmp / 'ledger-fsync.reached', tmp / 'ledger-fsync-wrap.py'
 fsync_wrap.write_text(f'import importlib.util, os, pathlib, sys, time\norig_fsync, fs_p = os.fsync, pathlib.Path({str(fsync_mark)!r})\ndef slow_fsync(fd): fs_p.touch(); time.sleep(0.25); return orig_fsync(fd)\nos.fsync = slow_fsync\nspec = importlib.util.spec_from_file_location("fm_duration", sys.argv[1]); mod = importlib.util.module_from_spec(spec); sys.modules["fm_duration"] = mod; spec.loader.exec_module(mod); sys.argv = sys.argv[1:]; sys.exit(mod.main())\n')
 fs_proc = subprocess.Popen([sys.executable, str(fsync_wrap), str(helper), 'run', 'fsync.sig.parity', '--', 'true'], env=env, cwd=workrepo, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-wait_file(fsync_mark, timeout=6); fs_proc.send_signal(signal.SIGTERM)
-assert fs_proc.wait(timeout=6) == 0 and [r['exit'] for r in rows() if r.get('key') == 'fsync.sig.parity'] == [0]
+wait_file(fsync_mark); fs_proc.send_signal(signal.SIGTERM)
+assert fs_proc.wait() == 0 and [r['exit'] for r in rows() if r.get('key') == 'fsync.sig.parity'] == [0]
 
 th_masks = []
-dur_mod._start_masked_daemon_thread(lambda: th_masks.append(signal.pthread_sigmask(signal.SIG_BLOCK, ()))).join(timeout=2)
+dur_mod._start_masked_daemon_thread(lambda: th_masks.append(signal.pthread_sigmask(signal.SIG_BLOCK, ()))).join()
 assert th_masks and {signal.SIGINT, signal.SIGTERM, signal.SIGHUP} <= set(th_masks[0])
 
 cancel_home, cancel_slots, fake_db = tmp / 'cancel-owner', tmp / 'cancel-slots', tmp / 'fake-created.txt'
@@ -961,16 +953,16 @@ c_env = {k: v for k, v in env.items() if k not in ('FM_CONFIG_OVERRIDE', 'FM_STA
 c_env.update(FM_DURATION_HOME=str(cancel_home), FM_DURATION_FILE=str(cancel_home / 'data/command-durations.jsonl'), FM_TEST_SLOT_DIR=str(cancel_slots), FM_TEST_KEY_SLOTS='1', FM_DURATION_NO_PROGRESS_SECS='60', FM_DURATION_ABSOLUTE_SECS='60')
 subprocess.run([sys.executable, str(helper), 'timeout', 'test.own.cancel', '1000', '--event-id', 'pre1'], env=c_env, cwd=workrepo, check=True, capture_output=True)
 oc_proc = subprocess.Popen([sys.executable, str(helper), 'run', '--max-silent-seconds', '0.6', 'test.own.cancel', '--', sys.executable, '-c', 'import time; time.sleep(30)'], env=c_env, cwd=workrepo, start_new_session=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-wait_file(t_ready, timeout=8); t_info = json.loads(t_mask.read_text())
+wait_file(t_ready); t_info = json.loads(t_mask.read_text())
 assert not ({int(signal.SIGINT), int(signal.SIGTERM), int(signal.SIGHUP)} & set(t_info['mask']))
-assert subprocess.run([sys.executable, str(helper), 'gate', 'test.own.cancel', '--', 'true'], env=c_env, cwd=workrepo, timeout=3).returncode == 0
+assert subprocess.run([sys.executable, str(helper), 'gate', 'test.own.cancel', '--', 'true'], env=c_env, cwd=workrepo).returncode == 0
 begun_oc = time.monotonic(); oc_proc.send_signal(signal.SIGTERM)
-assert oc_proc.wait(timeout=5) in (-int(signal.SIGTERM), 128 + int(signal.SIGTERM)) and (time.monotonic() - begun_oc) < 2.0
+assert oc_proc.wait() in (-int(signal.SIGTERM), 128 + int(signal.SIGTERM)) and (time.monotonic() - begun_oc) < 2.0
 for dead_pid in (t_info['pid'], t_info['sub_pid']):
-    for _ in range(25):
+    while True:
         try: os.kill(dead_pid, 0); time.sleep(0.02)
         except ProcessLookupError: break
-    else: raise AssertionError(f'bookkeeping pid {dead_pid} survived PID SIGTERM')
+    assert time.monotonic() - begun_oc < 25, f'bookkeeping pid {dead_pid} survived PID SIGTERM'  # fixed-wait: negative-assertion - the TERMed bookkeeping must not live out its own 30s sleep
 for eid in ('nb1', 'nb2'): subprocess.run([sys.executable, str(helper), 'timeout', 'fl-nobf', '1000', '--event-id', eid], env=c_env, cwd=workrepo, check=True, capture_output=True)
 (cancel_home / 'data/command-durations.jsonl').unlink(); (cancel_home / 'config/fleet-ledger').touch()
 for eid in ('nb3', 'nb4'): subprocess.run([sys.executable, str(helper), 'timeout', 'fl-nobf', '1000', '--event-id', eid], env=c_env, cwd=workrepo, check=True, capture_output=True)

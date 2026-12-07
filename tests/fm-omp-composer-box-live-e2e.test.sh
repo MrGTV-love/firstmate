@@ -29,25 +29,24 @@ NATIVE_LAUNCH_PENDING=0
 PID=
 NATIVE_START=
 
+native_gone() {
+  local current_start
+  kill -0 "$PID" 2>/dev/null || return 0
+  current_start=$(LC_ALL=C ps -p "$PID" -o lstart= 2>/dev/null) || current_start=
+  [ -n "$current_start" ] && [ "$current_start" != "$NATIVE_START" ]
+}
+
 wait_native_exit() {
-  local current_start deadline=$((SECONDS + 10))
   [ "$NATIVE_LAUNCH_PENDING" = 0 ] || {
     printf 'native launch identity was not captured; refusing private tree removal\n' >&2
     return 1
   }
   [ -n "$PID" ] || return 0
-  while kill -0 "$PID" 2>/dev/null; do
-    current_start=$(LC_ALL=C ps -p "$PID" -o lstart= 2>/dev/null) || current_start=
-    if [ -n "$current_start" ] && [ "$current_start" != "$NATIVE_START" ]; then
-      break
-    fi
-    if [ "$SECONDS" -ge "$deadline" ]; then
-      printf 'native child exit not confirmed within 10s: pid=%s start=%s current=%s\n' \
-        "$PID" "$NATIVE_START" "${current_start:-<unreadable>}" >&2
-      return 1
-    fi
-    sleep 0.1
-  done
+  fm_test_wait_until --while-alive "$PID" -- native_gone || {
+    printf 'native child exit not confirmed: pid=%s start=%s current=%s\n' \
+      "$PID" "$NATIVE_START" "$(LC_ALL=C ps -p "$PID" -o lstart= 2>/dev/null || printf '<unreadable>')" >&2
+    return 1
+  }
   printf 'native child exit confirmed: pid=%s start=%s\n' "$PID" "$NATIVE_START"
 }
 
@@ -161,16 +160,17 @@ control() {  # <fm-control arguments...>
     "$ROOT/bin/fm-control.sh" "$@" 2>&1
 }
 
-i=0
+# These waits have no bound; the runner's no-progress guard owns a hang. The
+# start wait ends on Herdr's native idle report, so a composer the classifier
+# misreads fails the assertions below instead of hanging here.
 screen=
-while [ "$i" -lt 60 ]; do
+native_idle() { lab agent get "$PANE" 2>/dev/null | jq -r '.result.agent.agent_status // empty' | grep -Eqx 'idle|done'; }
+while :; do
   screen=$(lab pane read "$PANE" --source visible 2>/dev/null || true)
   if printf '%s\n' "$screen" | grep -Eq '^╭── (π|󰵗) [>·] ' \
-    && [ "$(fm_backend_herdr_composer_state "$TARGET")" = empty ] \
-    && [ "$(fm_backend_herdr_agent_state "$TARGET")" = alive ]; then
+    && [ "$(fm_backend_herdr_agent_state "$TARGET")" = alive ] && native_idle; then
     break
   fi
-  i=$((i + 1))
   sleep 1
 done
 printf '%s\n' "$screen" | grep -Eq '^╭── (π|󰵗) [>·] ' || {
@@ -259,17 +259,11 @@ assert_native_refusals
 
 fm_backend_herdr_send_literal "$TARGET" 'unsent draft text' \
   || fail "$SUBJECT: could not type a draft into the box composer"
-i=0
-while [ "$i" -lt 20 ]; do
+while :; do
   sleep 1
   screen=$(lab pane read "$PANE" --source visible 2>/dev/null || true)
   case "$screen" in *'unsent draft text'*) break ;; esac
-  i=$((i + 1))
 done
-case "$screen" in
-  *'unsent draft text'*) ;;
-  *) printf '%s\n' "$screen" >&2; fail "$SUBJECT: the typed draft never rendered in the box composer" ;;
-esac
 state=$(fm_backend_herdr_composer_state "$TARGET")
 [ "$state" = pending ] \
   || fail "$SUBJECT: a box composer holding a typed draft read '$state', not pending"
@@ -277,14 +271,10 @@ state=$(fm_backend_herdr_composer_state "$TARGET")
 assert_native_refusals
 pass "live omp box composer: $SUBJECT reads a draft pending and refuses native interrupt, exit and relaunch without altering its PID, screen or draft"
 lab pane send-keys "$PANE" ctrl+u >/dev/null || fail "$SUBJECT: could not clear the draft"
-i=0
-state=
-while [ "$i" -lt 20 ]; do
-  state=$(fm_backend_herdr_composer_state "$TARGET")
-  [ "$state" != empty ] || break
-  i=$((i + 1))
-  sleep 1
+while :; do
+  case "$(lab pane read "$PANE" --source visible 2>/dev/null || true)" in *'unsent draft text'*) sleep 1 ;; *) break ;; esac
 done
+state=$(fm_backend_herdr_composer_state "$TARGET")
 [ "$state" = empty ] || fail "$SUBJECT: the cleared box composer read '$state', not empty"
 [ "$(fm_backend_herdr_agent_state "$TARGET")" = alive ] \
   || fail "$SUBJECT: the cleared empty box composer has no live agent"

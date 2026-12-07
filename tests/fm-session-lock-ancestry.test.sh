@@ -477,10 +477,8 @@ make_primary_home() {  # <dir>
   cat > "$dir/session.sh" <<'SH'
 #!/usr/bin/env bash
 if [ "${FM_FIXTURE_ORPHAN_HERE:-0}" = 1 ]; then
-  i=0
-  while [ "$i" -lt 200 ] && [ "$(ps -o ppid= -p $$ 2>/dev/null | tr -d ' ')" != 1 ]; do
+  while [ "$PPID" != 1 ] && [ "$(ps -o ppid= -p $$ 2>/dev/null | tr -d ' ')" = "$PPID" ]; do
     sleep 0.05
-    i=$((i + 1))
   done
 fi
 printf '%s\n' "$$" > "$FM_HOME/state/session-pid"
@@ -490,10 +488,8 @@ printf '%s\n' "$?" > "$FM_HOME/state/hook.rc"
 SH
   cat > "$dir/daemon.sh" <<'SH'
 #!/usr/bin/env bash
-i=0
-while [ "$i" -lt 200 ] && [ "$(ps -o ppid= -p $$ 2>/dev/null | tr -d ' ')" != 1 ]; do
+while [ "$PPID" != 1 ] && [ "$(ps -o ppid= -p $$ 2>/dev/null | tr -d ' ')" = "$PPID" ]; do
   sleep 0.05
-  i=$((i + 1))
 done
 printf '%s\n' "$$" > "$FM_HOME/state/daemon-pid"
 "$FM_SESSION_BIN" "$FM_HOME/session.sh"
@@ -507,7 +503,7 @@ SH
 # walk terminates inside the fixture. Returns once the hook has recorded its exit
 # code.
 run_fixture_tree() {  # <dir> <session-bin> [<daemon-bin>]
-  local dir=$1 session_bin=$2 daemon_bin=${3:-} i
+  local dir=$1 session_bin=$2 daemon_bin=${3:-}
   if [ -n "$daemon_bin" ]; then
     env -u CLAUDE_CODE_SESSION_ID -u CLAUDE_PID \
       FM_HOME="$dir" FM_SESSION_BIN="$session_bin" FM_FIXTURE_ORPHAN_HERE=0 \
@@ -517,12 +513,8 @@ run_fixture_tree() {  # <dir> <session-bin> [<daemon-bin>]
       FM_HOME="$dir" FM_FIXTURE_ORPHAN_HERE=1 \
       bash -c '"$0" "$1" &' "$session_bin" "$dir/session.sh"
   fi
-  i=0
-  while [ "$i" -lt 400 ] && [ ! -s "$dir/state/hook.rc" ]; do
-    sleep 0.05
-    i=$((i + 1))
-  done
-  [ -s "$dir/state/hook.rc" ] || fail "the fixture hook never finished"
+  fm_test_wait_until --progress-file "$dir/state/hook.out" --progress-file "$dir/state/hook.rc" -- test -s "$dir/state/hook.rc" \
+    || fail "the fixture hook never finished"
 }
 
 hook_rc() {
@@ -614,38 +606,36 @@ make_background_session_home() {  # <dir>
   # chain the assertions depend on.
   cat > "$dir/frontend.sh" <<'SH'
 #!/usr/bin/env bash
-i=0
-while [ "$i" -lt 200 ] && [ "$(ps -o ppid= -p $$ 2>/dev/null | tr -d ' ')" != 1 ]; do
+while [ "$PPID" != 1 ] && [ "$(ps -o ppid= -p $$ 2>/dev/null | tr -d ' ')" = "$PPID" ]; do
   sleep 0.05
-  i=$((i + 1))
 done
 printf '%s\n' "$$" > "$FM_HOME/state/frontend-pid"
 CLAUDE_CODE_SESSION_ID=S1 CLAUDE_PID=$$ "$FM_HOME/bin/fm-lock.sh" > "$FM_HOME/state/frontend-lock.out" 2>&1
 printf '%s\n' "$?" > "$FM_HOME/state/frontend-lock.rc"
 "$FM_FIXTURE_CLAUDE" "$FM_HOME/daemon.sh" &
 disown
-while [ ! -e "$FM_HOME/state/stop-frontend" ] && [ "$SECONDS" -lt "${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ]; do sleep 0.05; done
+while [ ! -e "$FM_HOME/state/stop-frontend" ] && [ "$SECONDS" -lt "${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ]; do sleep 0.05; done  # fixed-wait: pacing - fixture leak cap; the test signals it first
 exit 0
 SH
   cat > "$dir/daemon.sh" <<'SH'
 #!/usr/bin/env bash
 printf '%s\n' "$$" > "$FM_HOME/state/daemon-pid"
 exec -a 'claude bg-pty-host' "$FM_FIXTURE_CLAUDE" "$FM_HOME/ptyhost.sh" &
-while [ "$SECONDS" -lt "${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ]; do sleep 0.1; done
+while [ "$SECONDS" -lt "${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ]; do sleep 0.1; done  # fixed-wait: pacing - fixture daemon's leak cap; the test kills it first
 exit 0
 SH
   cat > "$dir/ptyhost.sh" <<'SH'
 #!/usr/bin/env bash
 printf '%s\n' "$$" > "$FM_HOME/state/ptyhost-pid"
 exec -a 'claude bg-spare' "$FM_FIXTURE_CLAUDE" "$FM_HOME/spare.sh" &
-while [ ! -e "$FM_HOME/state/stop-spare" ] && [ "$SECONDS" -lt "${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ]; do sleep 0.1; done
+while [ ! -e "$FM_HOME/state/stop-spare" ] && [ "$SECONDS" -lt "${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ]; do sleep 0.1; done  # fixed-wait: pacing - fixture leak cap; the test signals it first
 exit 0
 SH
   cat > "$dir/spare.sh" <<'SH'
 #!/usr/bin/env bash
 printf '%s\n' "$$" > "$FM_HOME/state/spare-pid"
 n=1
-while [ ! -e "$FM_HOME/state/stop-spare" ] && [ "$SECONDS" -lt "${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ]; do
+while [ ! -e "$FM_HOME/state/stop-spare" ] && [ "$SECONDS" -lt "${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ]; do  # fixed-wait: pacing - polling fixture's leak cap; the test signals it first
   req="$FM_HOME/state/fire-$n"
   if [ -f "$req" ]; then
     out="$FM_HOME/state/phase-$n"
@@ -675,12 +665,7 @@ SH
 }
 
 wait_for_file() {  # <path> <what>
-  local i=0
-  while [ "$i" -lt 400 ] && [ ! -s "$1" ]; do
-    sleep 0.05
-    i=$((i + 1))
-  done
-  [ -s "$1" ] || fail "background-session fixture never produced $2"
+  fm_test_wait_until --progress-file "$1" -- test -s "$1" || fail "background-session fixture never produced $2"
 }
 
 fire_phase() {  # <dir> <n> <hook-environment-script>
@@ -688,12 +673,8 @@ fire_phase() {  # <dir> <n> <hook-environment-script>
   printf '%s\n' "$3" > "$dir/state/fire-$n.tmp"
   mv "$dir/state/fire-$n.tmp" "$dir/state/fire-$n"
   wait_for_file "$dir/state/phase-$n/hook.rc" "phase $n"
-  local i=0
-  while [ "$i" -lt 400 ] && [ ! -e "$dir/state/phase-$n/done" ]; do
-    sleep 0.05
-    i=$((i + 1))
-  done
-  [ -e "$dir/state/phase-$n/done" ] || fail "background-session fixture never finished phase $n"
+  fm_test_wait_until --progress-file "$dir/state/phase-$n/guard.out" --progress-file "$dir/state/phase-$n/lock.out" \
+    -- test -e "$dir/state/phase-$n/done" || fail "background-session fixture never finished phase $n"
 }
 
 phase_value() {  # <dir> <n> <file>
@@ -742,7 +723,7 @@ expect_phase_foreign() {  # <dir> <n> <expected-arms> <owner-pid> <label>
 }
 
 test_e2e_background_session_keeps_its_lock_across_a_recycled_chain() {
-  local dir frontend daemon ptyhost spare i
+  local dir frontend daemon ptyhost spare
   dir="$TMP_ROOT/e2e-background-session"
   make_background_session_home "$dir"
   env -u CLAUDE_CODE_SESSION_ID -u CLAUDE_PID \
@@ -771,11 +752,8 @@ test_e2e_background_session_keeps_its_lock_across_a_recycled_chain() {
   # Recycle the bridge: the daemon ends, the pty-host is reparented to init, and
   # the front-end that holds the lock stays alive.
   kill -TERM "$daemon"
-  i=0
-  while [ "$i" -lt 200 ] && { kill -0 "$daemon" 2>/dev/null || [ "$(ps -o ppid= -p "$ptyhost" 2>/dev/null | tr -d ' ')" != 1 ]; }; do
-    sleep 0.05
-    i=$((i + 1))
-  done
+  bridge_recycled() { ! kill -0 "$daemon" 2>/dev/null && [ "$(ps -o ppid= -p "$ptyhost" 2>/dev/null | tr -d ' ')" = 1 ]; }
+  fm_test_wait_until --while-alive "$ptyhost" -- bridge_recycled || :
   [ "$(ps -o ppid= -p "$ptyhost" 2>/dev/null | tr -d ' ')" = 1 ] || fail "the pty-host was not reparented to init after the daemon ended"
   kill -0 "$frontend" 2>/dev/null || fail "the front-end died with the daemon, so the recycled case cannot be exercised"
 
@@ -799,11 +777,8 @@ test_e2e_background_session_keeps_its_lock_across_a_recycled_chain() {
   # Phase 6: the front-end exits; the same session reclaims its dead anchor
   # onto the spare - the model-loop process - not onto the outermost pty-host.
   : > "$dir/state/stop-frontend"
-  i=0
-  while [ "$i" -lt 200 ] && kill -0 "$frontend" 2>/dev/null; do
-    sleep 0.05
-    i=$((i + 1))
-  done
+  frontend_gone() { ! kill -0 "$frontend" 2>/dev/null; }
+  fm_test_wait_until --while-alive "$frontend" -- frontend_gone || :
   kill -0 "$frontend" 2>/dev/null && fail "the front-end did not exit"
   fire_phase "$dir" 6 'export CLAUDE_CODE_SESSION_ID=S1; export CLAUDE_PID=$$'
   expect_phase_owned "$dir" 6 6 "$spare" "dead front-end, same session"
@@ -840,17 +815,15 @@ bash -c '
   . "$1"
   fm_lock_try_acquire "$2/.lock.acquire" || exit 1
   : > "$2/holder-ready"
-  while [ ! -e "$2/release-holder" ] && [ "$SECONDS" -lt "${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ]; do
+  while [ ! -e "$2/release-holder" ] && [ "$SECONDS" -lt "${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ]; do  # fixed-wait: pacing - leak cap of the polling holder; run.sh releases it first
     sleep 0.05
   done
   fm_lock_release "$2/.lock.acquire"
 ' _ "$FM_WAKE" "$FM_HOME/state" &
 printf '%s\n' "$!" > "$FM_HOME/state/holder-pid"
 
-i=0
-while [ "$i" -lt 400 ] && [ ! -e "$FM_HOME/state/holder-ready" ]; do
+while [ ! -e "$FM_HOME/state/holder-ready" ] && kill -0 "$!" 2>/dev/null; do
   sleep 0.05
-  i=$((i + 1))
 done
 if [ ! -e "$FM_HOME/state/holder-ready" ]; then
   printf '%s\n' 2 > "$FM_HOME/state/confirm.rc"
@@ -861,7 +834,7 @@ CLAUDE_CODE_SESSION_ID=S2 CLAUDE_PID=$$ "$FM_LOCK" > "$FM_HOME/state/confirm.out
 printf '%s\n' "$!" > "$FM_HOME/state/confirm-pid"
 
 i=0
-while [ "$i" -lt 20 ]; do
+while [ "$i" -lt 20 ]; do  # fixed-wait: pacing - lets the confirmation reach the claim-lock wait; it does not decide the outcome
   sleep 0.05
   i=$((i + 1))
 done
@@ -924,15 +897,13 @@ printf '%s\n' 0 > "$FM_HOME/state/acquire.rc"
 
 "$FM_CLAUDE" -c '
   printf "%s\n" "$$" > "$FM_HOME/state/other-pid"
-  while [ ! -e "$FM_HOME/state/stop-other" ] && [ "$SECONDS" -lt "${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ]; do
+  while [ ! -e "$FM_HOME/state/stop-other" ] && [ "$SECONDS" -lt "${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ]; do  # fixed-wait: pacing - fixture leak cap; run.sh signals it first
     sleep 0.05
   done
 ' &
 printf '%s\n' "$!" > "$FM_HOME/state/other-bash-pid"
-i=0
-while [ "$i" -lt 400 ] && [ ! -s "$FM_HOME/state/other-pid" ]; do
+while [ ! -s "$FM_HOME/state/other-pid" ] && kill -0 "$!" 2>/dev/null; do
   sleep 0.05
-  i=$((i + 1))
 done
 [ -s "$FM_HOME/state/other-pid" ] || {
   printf '%s\n' 2 > "$FM_HOME/state/confirm.rc"
@@ -944,17 +915,15 @@ bash -c '
   . "$1"
   fm_lock_try_acquire "$2/.lock.acquire" || exit 1
   : > "$2/holder-ready"
-  while [ ! -e "$2/release-holder" ] && [ "$SECONDS" -lt "${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ]; do
+  while [ ! -e "$2/release-holder" ] && [ "$SECONDS" -lt "${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ]; do  # fixed-wait: pacing - leak cap of the polling holder; run.sh releases it first
     sleep 0.05
   done
   fm_lock_release "$2/.lock.acquire"
 ' _ "$FM_WAKE" "$FM_HOME/state" &
 printf '%s\n' "$!" > "$FM_HOME/state/holder-pid"
 
-i=0
-while [ "$i" -lt 400 ] && [ ! -e "$FM_HOME/state/holder-ready" ]; do
+while [ ! -e "$FM_HOME/state/holder-ready" ] && kill -0 "$!" 2>/dev/null; do
   sleep 0.05
-  i=$((i + 1))
 done
 if [ ! -e "$FM_HOME/state/holder-ready" ]; then
   printf '%s\n' 2 > "$FM_HOME/state/confirm.rc"
@@ -965,7 +934,7 @@ CLAUDE_CODE_SESSION_ID=S2 CLAUDE_PID=$$ "$FM_LOCK" > "$FM_HOME/state/confirm.out
 printf '%s\n' "$!" > "$FM_HOME/state/confirm-pid"
 
 i=0
-while [ "$i" -lt 20 ]; do
+while [ "$i" -lt 20 ]; do  # fixed-wait: pacing - lets the confirmation reach the claim-lock wait; it does not decide the outcome
   sleep 0.05
   i=$((i + 1))
 done

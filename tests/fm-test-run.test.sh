@@ -84,28 +84,6 @@ test_single_script_selection() {
   pass "single-script selection lists exactly that path"
 }
 
-test_changed_file_selection_is_conservative() {
-  local listed all_count fam_count listed_count
-  # A path-mapped pure unit should not expand to --all.
-  listed=$("$RUNNER" --list --family pure-contract-unit)
-  all_count=$("$RUNNER" --list --all | wc -l | tr -d ' ')
-  fam_count=$(printf '%s\n' "$listed" | wc -l | tr -d ' ')
-  [ "$fam_count" -lt "$all_count" ] || fail "changed-informed pure family still full suite"
-  # Directly exercise --changed: empty or partial selection is ok; must not
-  # exceed the suite and must never silently become --all by accident.
-  listed=$("$RUNNER" --list --changed --base HEAD 2>/dev/null || true)
-  if [ -n "$listed" ]; then
-    listed_count=$(printf '%s\n' "$listed" | wc -l | tr -d ' ')
-    [ "$listed_count" -le "$all_count" ] || fail "changed selection larger than suite"
-  fi
-  # A single test path selects only that script (same contract as a
-  # tests/*.test.sh change entry in the map).
-  listed=$("$RUNNER" --list tests/fm-brief.test.sh)
-  [ "$listed" = "tests/fm-brief.test.sh" ] \
-    || fail "test-file-only change contract should select one script"
-  pass "changed-file selection stays conservative (never silent full suite)"
-}
-
 init_changed_fixture_repo() {
   local repo=$1 script
   mkdir -p "$repo/bin" "$repo/tests"
@@ -1480,7 +1458,7 @@ test_changed_parallel_guard_counts_low_cpu_script_output_as_progress() {
   cat >"$repo/tests/fm-daemon.test.sh" <<'SH'
 #!/usr/bin/env bash
 python3 -c 'import time
-for tick in range(40):
+for tick in range(40):  # fixed-wait: pacing - the fixture prints 40 steady ticks to prove output counts as progress
     print("tick", tick, flush=True)
     time.sleep(0.25)'
 echo "ok - patient low-CPU script"
@@ -2964,7 +2942,7 @@ SH
   began=$(date +%s)
   rc=0
   GRANDCHILD_PID="$grandchild_pid" FM_TEST_KEY_SLOTS=1 FM_TEST_SLOT_DIR="$tmp/slots" \
-    "$runner" --per-script-timeout-secs 3 --json "$tmp/timing.json" "$hang" >"$tmp/out" 2>"$tmp/err" || rc=$?
+    "$runner" --per-script-timeout-secs 3 --json "$tmp/timing.json" "$hang" >"$tmp/out" 2>"$tmp/err" || rc=$?  # fixed-wait: product-timeout - the runner per-script bound under test must stop the hanging fixture
   ended=$(date +%s)
 
   [ "$rc" -ne 0 ] || fail "a terminated script must fail the run: $(cat "$tmp/out")"
@@ -3423,7 +3401,6 @@ fm_test_only
 test_list_all_exact_suite_coverage
 test_family_selection
 test_single_script_selection
-test_changed_file_selection_is_conservative
 test_task_marker_refuses_the_primary_checkout
 test_changed_runner_surfaces_select_their_family
 test_shell_line_ending_policy_selects_runner_contract

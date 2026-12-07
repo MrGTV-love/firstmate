@@ -23,7 +23,7 @@ env = dict(os.environ, FM_HOME=str(home), FM_ROOT_OVERRIDE=str(home), FM_TEST_SE
 for key in ('FM_STATE_OVERRIDE', 'FM_DATA_OVERRIDE', 'FM_CONFIG_OVERRIDE', 'FM_PROJECTS_OVERRIDE'):
     env.pop(key, None)
 def call(*args):
-    return subprocess.run([str(x) for x in args], env=env, text=True, capture_output=True, timeout=120)
+    return subprocess.run([str(x) for x in args], env=env, text=True, capture_output=True)
 def ok(*args):
     result = call(*args)
     assert result.returncode == 0, (args, result.stdout, result.stderr)
@@ -455,7 +455,7 @@ def park(name, **fields):
     publish([row])
     def call(*args):
         run_env = dict(env, FM_OPEN_LOOPS_NOW=str(clock['now']))
-        return subprocess.run([str(a) for a in args], env=run_env, text=True, capture_output=True, timeout=120)
+        return subprocess.run([str(a) for a in args], env=run_env, text=True, capture_output=True)
     def ok(*args):
         result = call(*args)
         assert result.returncode == 0, (args, result.stdout, result.stderr)

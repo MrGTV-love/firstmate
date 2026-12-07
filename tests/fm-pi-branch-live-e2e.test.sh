@@ -168,12 +168,8 @@ sessionCtx = {
   sessionManager: { getSessionFile: () => `${home}/main.jsonl`, getEntries: () => [] },
   modelRegistry,
 };
-const waitFor = async (predicate, label) => {
-  for (let i = 0; i < 600; i += 1) {
-    if (predicate()) return;
-    await new Promise((resolve) => setTimeout(resolve, 50));
-  }
-  throw new Error(`timeout waiting for ${label}`);
+const waitFor = async (predicate) => {
+  while (!predicate()) await new Promise((resolve) => setTimeout(resolve, 50));
 };
 const armCount = () => existsSync(process.env.FM_LIVE_WATCH_LOG)
   ? readFileSync(process.env.FM_LIVE_WATCH_LOG, "utf8").split(/\n/).filter((line) => line.startsWith("arm ")).length
@@ -363,12 +359,8 @@ sessionCtx = {
   model: { provider: "fm-live-error", id: "fm-live-error-model" },
   sessionManager: { getSessionFile: () => `${home}/main.jsonl`, getEntries: () => [] },
 };
-const waitFor = async (predicate, label) => {
-  for (let i = 0; i < 600; i += 1) {
-    if (predicate()) return;
-    await new Promise((resolve) => setTimeout(resolve, 50));
-  }
-  throw new Error(`timeout waiting for ${label}`);
+const waitFor = async (predicate) => {
+  while (!predicate()) await new Promise((resolve) => setTimeout(resolve, 50));
 };
 for (const handler of piHandlers.get("session_start") ?? []) {
   await handler({ type: "session_start", reason: "startup" }, sessionCtx);
@@ -929,14 +921,13 @@ const armRows = (prefix) => existsSync(armLog)
   : 0;
 const has = (type, text) => events.some((event) => event.type === type && (text === undefined || event.text.includes(text)));
 const settledRuns = () => events.filter((event) => event.type === "agent_settled").length;
-const waitFor = async (predicate, label) => {
-  for (let i = 0; i < 600; i += 1) {
+const waitFor = async (predicate) => {
+  for (;;) {
     const failure = events.find((event) => event.type === "prompt_error");
     if (failure) throw new Error(`the real session rejected its prompt: ${failure.text}`);
     if (predicate()) return;
     await new Promise((tick) => setTimeout(tick, 50));
   }
-  throw new Error(`timeout waiting for ${label}; events=${JSON.stringify(events)}`);
 };
 
 const armTool = session.getToolDefinition("fm_watch_arm_pi");
@@ -1072,7 +1063,7 @@ const unsubscribe = session.subscribe((event) => {
   if (retryReply && rendered.includes(retryReply)) failures.push("retry prose leaked from the streaming renderer");
 });
 await session.prompt("Finish the requested work.");
-for (let i = 0; i < 600 && settled < 3; i += 1) await new Promise((done) => setTimeout(done, 50));
+while (settled < 3) await new Promise((done) => setTimeout(done, 50));
 if (settled !== 3 || completions !== 3) throw new Error(`retry chain did not settle: ${settled} settlements, ${completions} completions`);
 if ((retryReply && streamedRetries === 0) || failures.length) throw new Error(`streaming suppression failed: ${streamedRetries} updates, ${failures}`);
 const assistantText = (messages) => messages.filter((message) => message.role === "assistant")

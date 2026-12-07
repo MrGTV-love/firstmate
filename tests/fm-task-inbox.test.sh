@@ -130,15 +130,8 @@ watch_bg() {  # <state> <fakebin> <out> [extra env assignments...]
     env "$@" "$WATCH" > "$out" 2>/dev/null &
 }
 
-wait_watcher_gone() {  # <pid> [limit-ticks]
-  local pid=$1 limit=${2:-600} i=0
-  while [ "$i" -lt "$limit" ]; do
-    kill -0 "$pid" 2>/dev/null || return 0
-    sleep 0.1
-    i=$((i + 1))
-  done
-  return 1
-}
+pid_gone() { case "$(ps -p "$1" -o stat= 2>/dev/null)" in ''|Z*) return 0 ;; esac; return 1; }  # a zombie counts as gone
+wait_watcher_gone() { fm_test_wait_until --while-alive "$1" -- pid_gone "$1"; }  # <pid>
 
 age_path() {  # <path>  (set mtime well past any grace under test)
   touch -t 202001010000 "$1"
@@ -725,13 +718,7 @@ test_watcher_rerings_idle_pane_quietly() {
     FM_FAKE_TMUX_AGENT=claude \
     FM_TASK_INBOX_RING_MAX=99
   pid=$!
-  local i=0
-  while [ "$i" -lt 100 ]; do
-    grep -qF 'Firstmate instruction waiting' "$log" 2>/dev/null && break
-    kill -0 "$pid" 2>/dev/null || break
-    sleep 0.1
-    i=$((i + 1))
-  done
+  fm_test_wait_until --while-alive "$pid" --progress-file "$log" -- grep -qF 'Firstmate instruction waiting' "$log" || true
   grep -qF "t1.inbox/${rec##*/}" "$log" \
     || { kill "$pid" 2>/dev/null; fail "the watcher never re-rang the doorbell:"$'\n'"$(cat "$log")"; }
   kill -0 "$pid" 2>/dev/null \
@@ -1049,7 +1036,7 @@ test_watcher_quiet_on_healthy_inbox() {
 }
 
 test_watcher_ack_silences_unwritable_ladder() {
-  local dir state out log pid rec rings i=0
+  local dir state out log pid rec rings
   dir=$(setup_watch_case ack-unwritable-ladder)
   state="$dir/state"; out="$dir/watch.out"; log="$dir/send.log"; : > "$log"
   rec=$(inbox_lib "$state" fm_task_inbox_write "$state" t1 "please continue")
@@ -1059,12 +1046,7 @@ test_watcher_ack_silences_unwritable_ladder() {
     FM_SEND_LOG="$log" FM_FAKE_TMUX_CAPTURE="$(idle_capture "$dir")" \
     FM_ACK_RECORD="$rec" FM_TASK_INBOX_RING_MAX=99
   pid=$!
-  while [ "$i" -lt 100 ]; do
-    [ -f "$state/t1.inbox/handled/001.msg" ] && break
-    kill -0 "$pid" 2>/dev/null || break
-    sleep 0.1
-    i=$((i + 1))
-  done
+  fm_test_wait_until --while-alive "$pid" --progress-file "$log" -- test -f "$state/t1.inbox/handled/001.msg" || true
   [ -f "$state/t1.inbox/handled/001.msg" ] \
     || { kill "$pid" 2>/dev/null; fail "the doorbell stub did not acknowledge the record"; }
   sleep 2
@@ -1105,7 +1087,7 @@ test_watcher_surfaces_unwritable_ladder() {
 }
 
 test_watcher_pays_fire_and_forget_retry_once() {
-  local dir state out log pid fire rings i=0
+  local dir state out log pid fire rings
   dir=$(setup_watch_case faf-retry)
   mkdir -p "$dir/config"
   state="$dir/state"; out="$dir/watch.out"; log="$dir/send.log"; : > "$log"
@@ -1118,12 +1100,7 @@ test_watcher_pays_fire_and_forget_retry_once() {
     FM_SEND_LOG="$log" FM_FAKE_TMUX_CAPTURE="$(idle_capture "$dir")" \
     FM_TASK_INBOX_RING_MAX=1
   pid=$!
-  while [ "$i" -lt 100 ]; do
-    grep -qF 'Firstmate instruction waiting' "$log" 2>/dev/null && break
-    kill -0 "$pid" 2>/dev/null || break
-    sleep 0.1
-    i=$((i + 1))
-  done
+  fm_test_wait_until --while-alive "$pid" --progress-file "$log" -- grep -qF 'Firstmate instruction waiting' "$log" || true
   sleep 3
   kill -0 "$pid" 2>/dev/null \
     || fail "a fire-and-forget retry must not wake firstmate (watcher exited):"$'\n'"$(cat "$out")"

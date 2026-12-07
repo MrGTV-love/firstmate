@@ -926,11 +926,8 @@ test_delivery_confirmation_serializes_with_reconciliation() {
     # The background PID is consumed within this isolated test subshell.
     # shellcheck disable=SC2031
     confirm_pid=$!
-    for i in $(seq 1 100); do
-      [ -e "$entered" ] && break
-      /bin/sleep 0.01
-    done
-    [ -e "$entered" ] || fail "delivery confirmation did not reach its commit boundary"
+    fm_test_wait_until --while-alive "$confirm_pid" -- test -e "$entered" \
+      || fail "delivery confirmation did not reach its commit boundary"
     fm_pending_reply_reconcile_delivery "$state" "$corr" &
     # The background PID is consumed within this isolated test subshell.
     # shellcheck disable=SC2031
@@ -1432,7 +1429,7 @@ test_kimi_capture_fallback_uses_recorded_harness() (
 
 test_completed_reply_locks_do_not_delay_open_replies() {
   (
-    local home state mode corr rec pending pending_rec before lock holder release ready rc deadline
+    local home state mode corr rec pending pending_rec before lock holder release ready rc
     home=$(setup_parent completed-locks)
     state="$home/state"
     # These fixture overrides are intentionally scoped to the isolated subshell.
@@ -1440,8 +1437,6 @@ test_completed_reply_locks_do_not_delay_open_replies() {
     export FM_HOME="$home" FM_STATE_OVERRIDE="$state" FM_PENDING_REPLY_NOW=10050
     # shellcheck source=bin/fm-wake-lib.sh
     . "$ROOT/bin/fm-wake-lib.sh"
-    # shellcheck source=bin/fm-timeout-lib.sh
-    . "$ROOT/bin/fm-timeout-lib.sh"
     for mode in never-escalated already-closed; do
       corr=$(fm_pending_reply_create "$home" "$state" archived "$mode retained answer")
       rec=$(fm_pending_reply_path "$state" "$corr")
@@ -1469,15 +1464,11 @@ test_completed_reply_locks_do_not_delay_open_replies() {
       ) &
       holder=$!
       trap 'printf "release\n" >&3; wait "$holder" 2>/dev/null || true; exec 3>&-' EXIT
-      deadline=$((SECONDS + 30))
-      while [ ! -e "$ready" ] && kill -0 "$holder" 2>/dev/null && [ "$SECONDS" -lt "$deadline" ]; do
-        sleep 0.1
-      done
-      [ -e "$ready" ] || fail "real archive lock holder did not become ready"
+      fm_test_wait_until --while-alive "$holder" -- test -e "$ready" || fail "real archive lock holder did not become ready"
       rc=0
       # Positional parameters expand in the child Bash, not this test shell.
       # shellcheck disable=SC2016
-      fm_run_timed 30 env FM_HOME="$home" FM_STATE_OVERRIDE="$state" \
+      env FM_HOME="$home" FM_STATE_OVERRIDE="$state" \
         bash -c '. "$1"; fm_pending_reply_tick "$2"' _ \
         "$ROOT/bin/fm-pending-reply-lib.sh" "$state" > "$home/tick.out" 2> "$home/tick.err" || rc=$?
       printf 'release\n' >&3
@@ -1614,6 +1605,7 @@ test_tick_skips_terminal_and_reuses_target_observation() {
 # tick selects the records it has work for in one pass and leaves every settled
 # record alone: it must not block on a settled record's per-record lock that a
 # live foreign process holds, and it still does the work the selected records need.
+reaped_or_gone() { case "$(ps -p "$1" -o stat= 2>/dev/null)" in ''|Z*) return 0 ;; esac; return 1; }
 test_tick_leaves_settled_records_alone() {
   local home state settled closed open_esc awaiting rec i copy holder tick_pid ticked=0 open lib
   local sums_before sums_after holder_lock_pid
@@ -1672,17 +1664,13 @@ test_tick_leaves_settled_records_alone() {
   # The background PID is consumed within this test function.
   # shellcheck disable=SC2031
   holder=$!
-  for _ in $(seq 1 100); do [ -e "$home/held" ] && break; sleep 0.1; done
-  [ -e "$home/held" ] || { kill "$holder" 2>/dev/null; fail "foreign holder never took the lock"; }
+  fm_test_wait_until --while-alive "$holder" -- test -e "$home/held" || { kill "$holder" 2>/dev/null; fail "foreign holder never took the lock"; }
 
   fm_pending_reply_tick "$state" &
   # The background PID is consumed within this test function.
   # shellcheck disable=SC2031
   tick_pid=$!
-  for _ in $(seq 1 600); do
-    case "$(ps -p "$tick_pid" -o stat= 2>/dev/null)" in ''|Z*) ticked=1; break ;; esac
-    sleep 0.1
-  done
+  if fm_test_wait_until --while-alive "$tick_pid" -- reaped_or_gone "$tick_pid"; then ticked=1; fi
   [ "$ticked" = 1 ] || kill -TERM "$tick_pid" 2>/dev/null
   wait "$tick_pid" 2>/dev/null || true
   holder_lock_pid=$(cat "$state/.pending-reply-00005e7700000000.lock/pid" 2>/dev/null || true)

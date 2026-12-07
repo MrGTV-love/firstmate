@@ -21,6 +21,7 @@ set -u
 
 CHECK="$ROOT/bin/fm-mail-check.sh"
 TMP_ROOT=$(fm_test_tmproot fm-mail-check)
+gone() { case "$(ps -p "$1" -o stat= 2>/dev/null)" in ''|Z*) return 0 ;; esac; return 1; }  # a zombie counts as gone
 
 # Clear ambient mail configuration so the poll's
 # readiness decision comes from the fixture .env alone. The check binary is an
@@ -234,7 +235,7 @@ test_unconfigured_home_is_reported_once() {
 }
 
 test_silent_poll_is_unknown_and_retried() {
-  local home attempt child wrapper i
+  local home attempt child wrapper
   home=$(make_home silent)
   write_env "$home"
   # shellcheck disable=SC2016 # PID and home are resolved by the generated poll process.
@@ -262,8 +263,7 @@ test_silent_poll_is_unknown_and_retried() {
       || fail "attempt $attempt: the watcher did not stop a silent poll as unknown: $(cat "$home/watch-$attempt.err")"
     [ -s "$home/poll-pid" ] || fail "attempt $attempt never ran the poll"
     IFS= read -r child < "$home/poll-pid"
-    for ((i = 0; i < 20; i++)); do kill -0 "$child" 2>/dev/null || break; sleep 0.1; done
-    ! kill -0 "$child" 2>/dev/null || fail 'silent mail child survived cleanup'
+    fm_test_wait_until --while-alive "$child" -- gone "$child" || fail 'silent mail child survived cleanup'
   done
   [ "$(grep -F 'check mail stopped after' "$home/state/.watch-triage.log" 2>/dev/null \
     | grep -cF '(no progress); result unknown, retry next pass')" = 2 ] \
@@ -394,7 +394,7 @@ test_progressing_poll_survives_fivefold_slowdown() {
   done
   cat > "$tmpbin/fm-mail.sh" <<'SH'
 #!/usr/bin/env bash
-for ((step=0; step<10; step++)); do printf 'progress\n' >&2; sleep "$FM_TEST_DELAY"; done
+for ((step=0; step<10; step++)); do printf 'progress\n' >&2; sleep "$FM_TEST_DELAY"; done  # fixed-wait: pacing - the fake poll paces ten progress writes; nothing here decides pass/fail
 printf 'fm-mail: woke for 42\n'
 SH
   chmod +x "$tmpbin/fm-mail.sh"

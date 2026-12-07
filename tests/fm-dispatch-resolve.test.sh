@@ -111,8 +111,7 @@ JS
 printf '%s\n' '{}' > "$SETTINGS"
 node "$TMP_ROOT/provider.mjs" "$SETTINGS" "$CALLS" "$TMP_ROOT/port" "$HEADERS" &
 server=$!
-for _ in {1..100}; do [ ! -f "$TMP_ROOT/port" ] || break; sleep .05; done
-[ -f "$TMP_ROOT/port" ] || fail 'local provider did not start'
+fm_test_wait_until --while-alive "$server" --progress-file "$TMP_ROOT/port" -- test -f "$TMP_ROOT/port" || fail 'local provider did not start'
 FM_TYPESAFE_TEST_ENDPOINT="http://127.0.0.1:$(cat "$TMP_ROOT/port")"
 export FM_TEST_SEAM=1 FM_TYPESAFE_TEST_ENDPOINT
 # Build synthetic independent predicates for quota/privacy scenarios; the

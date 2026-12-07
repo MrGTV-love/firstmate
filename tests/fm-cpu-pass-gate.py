@@ -132,10 +132,7 @@ try:
         folder, db, env = gate_case('gate-forward')
         child, log = gate(folder, dict(env, CASE_TERM_BEFORE_FORWARD='1'), 'x', mode='trap')
         agent_info(folder / 'x.agent', log=log, child=child)
-        began = time.monotonic()
         while not (folder / 'x.got-term').exists() and child.poll() is None:
-            if time.monotonic() - began >= HANG_BACKSTOP_SECS:
-                hang_backstop_expired('the gate to forward SIGTERM to its agent', began, log)
             os.kill(child.pid, signal.SIGTERM)
             time.sleep(0.2)
         finish(child, 0)
@@ -497,10 +494,7 @@ os.waitpid(child, 0)
             children.append(child)
             wait_for(lambda: (folder / 'below.ready').exists(), 'the agent below the dispatcher runs', log=folder / 'gate', child=child)
             got = folder / ('below.got-%d' % number)
-            began = time.monotonic()
             while not got.exists() and child.poll() is None:
-                if time.monotonic() - began >= HANG_BACKSTOP_SECS:
-                    hang_backstop_expired('signal %d to reach the agent below the dispatcher' % number, began, folder / 'gate')
                 os.kill(child.pid, number)
                 time.sleep(0.2)
             assert got.exists(), 'signal %d never reached the agent below the dispatcher' % number

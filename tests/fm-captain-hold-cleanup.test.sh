@@ -1855,7 +1855,7 @@ test_merge_entrypoints_refuse_a_reused_task_incarnation() {
 test_merge_entrypoints_serialize_forced_teardown_before_task_reads() {
   local home id pr repo wt ready release merge_pid teardown_rc merge_rc real_grep
   local local_home local_id local_repo local_wt local_ready local_release local_pid
-  local local_teardown_rc local_merge_rc real_git before after i
+  local local_teardown_rc local_merge_rc real_git before after
 
   home=$(make_home teardown-race-pr-entrypoint)
   configure_merged_github "$home"
@@ -1886,7 +1886,7 @@ if [ "${1:-}" = -qxF ] && [ "${2:-}" = "pr=${FM_TEST_RACE_PR_URL:-}" ] \
     && [ "${3:-}" = "${FM_TEST_RACE_PR_META:-}" ]; then
   "$FM_TEST_REAL_GREP" "$@" || exit $?
   : > "$FM_TEST_RACE_READY"
-  while [ ! -e "$FM_TEST_RACE_RELEASE" ] && [ "$SECONDS" -lt "${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ]; do sleep 0.01; done
+  while [ ! -e "$FM_TEST_RACE_RELEASE" ] && [ "$SECONDS" -lt "${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ]; do sleep 0.01; done  # fixed-wait: pacing - stub leak cap (tests/lib.sh); the release file ends it
   exit 0
 fi
 exec "$FM_TEST_REAL_GREP" "$@"
@@ -1897,13 +1897,7 @@ SH
     FM_TEST_RACE_RELEASE="$release" run_pr_merge "$home" "$id" "$pr" \
     > "$home/race-pr.out" 2> "$home/race-pr.err" &
   merge_pid=$!
-  i=0
-  while [ "$i" -lt 500 ]; do
-    [ -e "$ready" ] && break
-    kill -0 "$merge_pid" 2>/dev/null || break
-    sleep 0.01
-    i=$((i + 1))
-  done
+  fm_test_wait_until --while-alive "$merge_pid" -- test -e "$ready" || true
   if [ ! -e "$ready" ]; then
     : > "$release"
     wait "$merge_pid" 2>/dev/null || true
@@ -1962,7 +1956,7 @@ SH
 if [ "$*" = "-C ${FM_TEST_RACE_REPO:-} rev-parse --short main" ]; then
   output=$("$FM_TEST_REAL_GIT" "$@") || exit $?
   : > "$FM_TEST_RACE_READY"
-  while [ ! -e "$FM_TEST_RACE_RELEASE" ] && [ "$SECONDS" -lt "${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ]; do sleep 0.01; done
+  while [ ! -e "$FM_TEST_RACE_RELEASE" ] && [ "$SECONDS" -lt "${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ]; do sleep 0.01; done  # fixed-wait: pacing - stub leak cap (tests/lib.sh); the release file ends it
   printf '%s\n' "$output"
   exit 0
 fi
@@ -1978,13 +1972,7 @@ SH
     "$ROOT/bin/fm-merge-local.sh" "$local_id" \
     > "$local_home/race-local.out" 2> "$local_home/race-local.err" &
   local_pid=$!
-  i=0
-  while [ "$i" -lt 500 ]; do
-    [ -e "$local_ready" ] && break
-    kill -0 "$local_pid" 2>/dev/null || break
-    sleep 0.01
-    i=$((i + 1))
-  done
+  fm_test_wait_until --while-alive "$local_pid" -- test -e "$local_ready" || true
   if [ ! -e "$local_ready" ]; then
     : > "$local_release"
     wait "$local_pid" 2>/dev/null || true

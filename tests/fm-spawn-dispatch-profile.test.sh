@@ -1220,9 +1220,7 @@ if (process.env.SCENARIO === "matched") {
 await handlers.agent_settled({}, { isIdle: () => false });
 assert.deepEqual(busy(), started, "a continuation must stay busy even when agent_settled fires");
 await handlers.turn_end();
-for (let attempt = 0; attempt < 100 && !existsSync(process.env.TURNEND); attempt++) {
-  await setTimeout(10);
-}
+while (!existsSync(process.env.TURNEND)) await setTimeout(10);
 assert.ok(existsSync(process.env.TURNEND), "reporting must preserve turn-end notification");
 assert.deepEqual(busy(), started, "an inner turn boundary must not mark the worker idle");
 await handlers.agent_settled({}, { isIdle: () => true });

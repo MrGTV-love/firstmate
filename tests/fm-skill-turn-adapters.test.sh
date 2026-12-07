@@ -284,7 +284,7 @@ const server = require("node:http").createServer((req, res) => {
 server.listen(0, "127.0.0.1", () => fs.writeFileSync(process.env.PROVIDER_PORT_FILE, String(server.address().port)));
 ' &
 provider_pid=$!
-for _ in $(seq 1 50); do [ -s "$TMP_ROOT/provider-port" ] && break; sleep 0.1; done
+fm_test_wait_until --while-alive "$provider_pid" -- test -s "$TMP_ROOT/provider-port" || true
 provider_url="http://127.0.0.1:$(cat "$TMP_ROOT/provider-port")"
 broken_doorbell=$(printf '%s\n' '# Task' '' '## Firstmate spec' 'Create, seed, recover, or retire a persistent secondmate home.' \
   '<!-- dispatch-never-send:start -->' 'UNCLOSED_PRIVATE_REGION' |
@@ -637,6 +637,7 @@ else
 fi
 
 # Sending SIGTERM to the --exec-claude wrapper forwards termination to the child and cleans up its overflow dir
+sig_child_gone() { case "$(ps -p "$1" -o stat= 2>/dev/null)" in ''|Z*) return 0 ;; esac; return 1; }  # a zombie counts as gone
 SIG_CHILD_PID_FILE="$TMP_ROOT/sig-child.pid"
 SIG_OV_FILE="$TMP_ROOT/sig-child.ov"
 cat >"$EXEC_BIN/claude-sleep" <<'SH'
@@ -647,20 +648,21 @@ for a in "$@"; do
   [ "$prev" != --add-dir ] || printf '%s\n' "$a" >"$SIG_OV_FILE"
   prev=$a
 done
-sleep 60
+sleep 60; : >"$SIG_CHILD_PID_FILE.outlived"
 SH
 chmod +x "$EXEC_BIN/claude-sleep"
 CLAUDE_LAUNCH_BIN="$EXEC_BIN/claude-sleep" FM_HOME="$EXEC_HOME" FM_SKILL_STATE_DIR="$EXEC_STATE" \
   SIG_CHILD_PID_FILE="$SIG_CHILD_PID_FILE" SIG_OV_FILE="$SIG_OV_FILE" \
   bash "$ROOT/bin/fm-claude-skill-hook.sh" --exec-claude -- "hold" </dev/null >/dev/null 2>&1 &
 sig_wrap_pid=$!
-for _ in $(seq 1 50); do [ -s "$SIG_CHILD_PID_FILE" ] && break; sleep 0.1; done
+fm_test_wait_until --while-alive "$sig_wrap_pid" -- test -s "$SIG_CHILD_PID_FILE" || true
 sig_child_pid=$(cat "$SIG_CHILD_PID_FILE" 2>/dev/null || true)
 sig_ov_dir=$(cat "$SIG_OV_FILE" 2>/dev/null || true)
 kill -TERM "$sig_wrap_pid" 2>/dev/null || true
 wait "$sig_wrap_pid" 2>/dev/null || true
-sleep 0.2
-if [ -n "$sig_child_pid" ] && ! kill -0 "$sig_child_pid" 2>/dev/null && [ -n "$sig_ov_dir" ] && [ ! -e "$sig_ov_dir" ]; then
+[ -z "$sig_child_pid" ] || fm_test_wait_until --while-alive "$sig_child_pid" -- sig_child_gone "$sig_child_pid" || true
+if [ -n "$sig_child_pid" ] && sig_child_gone "$sig_child_pid" && [ ! -e "$SIG_CHILD_PID_FILE.outlived" ] \
+  && [ -n "$sig_ov_dir" ] && [ ! -e "$sig_ov_dir" ]; then
   pass "opted-in interactive claude launch forwards SIGTERM to the child process and cleans up its per-launch overflow dir"
 else
   kill -9 "$sig_child_pid" 2>/dev/null || true
@@ -822,13 +824,7 @@ wire_stop_server() {
 }
 trap 'wire_stop_server; fm_test_cleanup' EXIT
 wire_port=''
-for _ in $(seq 1 50); do
-  if [ -s "$WIRE_DIR/cap/port" ]; then
-    wire_port=$(cat "$WIRE_DIR/cap/port")
-    break
-  fi
-  sleep 0.1
-done
+! fm_test_wait_until --while-alive "$wire_server_pid" -- test -s "$WIRE_DIR/cap/port" || wire_port=$(cat "$WIRE_DIR/cap/port")
 [ -n "$wire_port" ] || fail "the loopback API server did not start"
 
 if command -v claude >/dev/null 2>&1; then
