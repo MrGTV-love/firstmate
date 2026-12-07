@@ -43,7 +43,18 @@ jobs:
           name: fm-tested-tree-${{ steps.tested-tree.outputs.tree }}-base-${{ steps.tested-tree.outputs.base }}-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/fm-tested-tree
           if-no-files-found: error
+      # bin/fm-attestation-carry.py owns the rule: it names an attested head only when
+      # this head's tree is exactly a clean merge of base content into it, and otherwise
+      # names nothing, so the action makes its own live lookup as before.
+      - name: Carry the attestation across clean base merges
+        id: attested_head
+        continue-on-error: true
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: python3 bin/fm-attestation-carry.py
       - name: Verify no-mistakes signature and pipeline attestation
         uses: kunchenguid/no-mistakes/.github/actions/require-no-mistakes@f6441c96c352a18b9cadcaef6b6c7017e9ac3970 # v1.80.1
         with:
           exempt-authors: kunchenguid,stonemonk2
+          pr-head-sha: ${{ steps.attested_head.outputs.head }}
