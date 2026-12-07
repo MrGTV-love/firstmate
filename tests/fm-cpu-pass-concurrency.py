@@ -21,6 +21,7 @@ than that (FM_CPU_PASS_HELD), it refuses with exit 125 before any case runs.
 """
 import concurrent.futures
 import json
+import math
 import os
 from pathlib import Path
 import shutil
@@ -157,7 +158,6 @@ sampler.write_text('''import fcntl, json, os, sys, time
 alive, stop, out, pool, size = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4], int(sys.argv[5])
 blind = float(sys.argv[6]) if len(sys.argv) > 6 else 0.0  # test-only: the miss control's margin in seconds (unseen_end)
 blind_window = None
-begun = os.path.join(os.path.dirname(stop), 'sampler.begin')
 def records(name):
     rows = {}
     try:
@@ -190,7 +190,7 @@ def locked(path):
             return True, os.pread(fd, 400, 0).decode('utf-8', 'replace').strip()
     finally:
         os.close(fd)
-peak_total, peak_group, peak_held, samples, window_samples, gaps, labels, sighted = 0, {}, 0, 0, 0, [], set(), set()
+peak_total, peak_group, peak_held, samples, poll_times, gaps, labels, sighted = 0, {}, 0, 0, [], [], set(), set()
 last = time.monotonic()
 while not os.path.exists(stop):
     now = time.monotonic()
@@ -216,8 +216,7 @@ while not os.path.exists(stop):
     for group, count in groups.items():
         peak_group[group] = max(peak_group.get(group, 0), count)
     samples += 1
-    if os.path.exists(begun):
-        window_samples += 1
+    poll_times.append(now)
     if blind and sighted and blind_window is None:
         # Stop looking from the first sighting until a worker that started at least BLIND seconds later has ended (or the
         # run stops), so whole workers live unseen however slow the host is, then stay blind BLIND seconds more, so the
@@ -230,7 +229,7 @@ while not os.path.exists(stop):
         blind_window = [begin, time.time()]
     time.sleep(0.02)
 gaps.sort()
-json.dump(dict(peak_total=peak_total, peak_group=peak_group, peak_held=peak_held, samples=samples, window_samples=window_samples,
+json.dump(dict(peak_total=peak_total, peak_group=peak_group, peak_held=peak_held, samples=samples, poll_times=poll_times,
                gap_p99_ms=round(gaps[int(len(gaps) * 0.99) - 1] * 1000) if gaps else 0,
                gap_max_ms=round(gaps[-1] * 1000) if gaps else 0, labels=sorted(labels), workers_seen=sorted(sighted),
                blind_window=blind_window), open(out, 'w'))
@@ -281,6 +280,7 @@ class World:
         children.append(child)
         child.label = label
         child.world = self
+        child.launched_at = time.monotonic()
         return child
 
     def text(self, label, stream='err'):
@@ -293,20 +293,28 @@ class World:
     def sample_start(self, blind=0.0):
         stop = self.folder / 'sampler.stop'
         stop.unlink(missing_ok=True)
-        (self.folder / 'sampler.begin').unlink(missing_ok=True)
         self.sampling = subprocess.Popen([python, str(sampler), str(self.alive), str(stop), str(self.folder / 'sampler.json'),
                                           str(self.pool), str(self.cores), str(blind)])
         time.sleep(0.15)
-        (self.folder / 'sampler.begin').touch()
 
     def sample_stop(self):
         (self.folder / 'sampler.stop').touch()
         self.sampling.wait(timeout=30)
-        return json.loads((self.folder / 'sampler.json').read_text())
+        seen = json.loads((self.folder / 'sampler.json').read_text())
+        mine = [child for child in children if getattr(child, 'world', None) is self]
+        begin = min((child.launched_at for child in mine), default=math.inf)
+        end = max((getattr(child, 'exited_at', None) or time.monotonic() for child in mine), default=-math.inf)
+        seen['window_samples'] = polls_within(seen.pop('poll_times'), begin, end)
+        return seen
 
     def status_labels(self):
         status = subprocess.run(['bash', tool('fm-cpu-pass.sh'), 'status'], env=self.env, capture_output=True, text=True, timeout=30)
         return status.stdout
+
+
+def polls_within(poll_times, begin, end):
+    """Sampler polls (monotonic stamps) taken while the command ran: after it launched and no later than its exit."""
+    return sum(1 for stamp in poll_times if begin <= stamp <= end)
 
 
 def wait_all(procs, timeout=180):
@@ -314,6 +322,7 @@ def wait_all(procs, timeout=180):
     for child in procs:
         try:
             codes.append(child.wait(timeout=timeout))
+            child.exited_at = time.monotonic()
         except subprocess.TimeoutExpired:
             kill_group(child)
             codes.append('timeout')
@@ -1259,6 +1268,8 @@ def case_sampler_control():
     sampling_valid_or_idle(idle_dead, dict(samples=1, window_samples=1, gap_p99_ms=20, gap_max_ms=20, blind_window=None, workers_seen=[]), [], 'idle-dead', 0)
     idle_warmup = Case('x', 'x')
     sampling_valid_or_idle(idle_warmup, dict(samples=5, window_samples=0, gap_p99_ms=20, gap_max_ms=20, blind_window=None, workers_seen=[]), [], 'idle-warmup-only', 0)
+    outside_window = polls_within([0.1, 0.2, 2.1, 2.2], 1.0, 2.0)
+    inside_window = polls_within([0.1, 1.0, 1.5, 2.0, 2.1], 1.0, 2.0)
     idle_blind = Case('x', 'x')
     sampling_valid_or_idle(idle_blind, dict(samples=5, window_samples=4, gap_p99_ms=20, gap_max_ms=20, blind_window=[1.0, 2.0], workers_seen=[]), [], 'idle-blind', 0)
     overlap = logged_peaks([('a', 1, 0.0), ('a', 2, 0.5), ('b', 3, 0.9)], [('a', 1, 1.0), ('a', 2, 1.0), ('b', 3, 1.0)])
@@ -1266,7 +1277,7 @@ def case_sampler_control():
     unended = logged_peaks([('a', 1, 0.0), ('a', 2, 5.0)], [])
     case.measure(ci_55ms_record_violations=len(ci_run.violations), ci_120ms_record_violations=len(jitter_run.violations),
                  missed_worker_violations=missed.violations, zero_sample_violations=no_samples.violations,
-                 idle_ok_violations=idle_ok.violations, idle_dead_violations=idle_dead.violations, idle_warmup_violations=idle_warmup.violations,
+                 idle_ok_violations=idle_ok.violations, idle_dead_violations=idle_dead.violations, idle_warmup_violations=idle_warmup.violations, polls_outside_inside_window=[outside_window, inside_window],
                  idle_blind_violations=idle_blind.violations,
                  logged_peaks_overlap_back_to_back_unended=[overlap, back_to_back, unended])
     case.check(not ci_run.violations, 'H3abc rejected the healthy CI record whose only fault was a 55 ms gap: %s' % ci_run.violations)
@@ -1277,6 +1288,7 @@ def case_sampler_control():
     case.check(not idle_ok.violations, 'sampling_valid_or_idle rejected an active unblinded idle sampler: %s' % idle_ok.violations)
     case.check(len(idle_dead.violations) == 1, 'sampling_valid_or_idle accepted a stalled idle sampler: %s' % idle_dead.violations)
     case.check(len(idle_warmup.violations) == 1, 'sampling_valid_or_idle accepted an idle sampler whose only polls were the warm-up before the command: %s' % idle_warmup.violations)
+    case.check(outside_window == 0 and inside_window == 3, 'polls outside the command lifetime were counted: outside=%d inside=%d' % (outside_window, inside_window))
     case.check(len(idle_blind.violations) == 1, 'sampling_valid_or_idle accepted a blinded idle sampler: %s' % idle_blind.violations)
     case.check(overlap == (3, {'a': 2, 'b': 1}), 'three overlapping records were counted as %s' % (overlap,))
     case.check(back_to_back == (1, {'a': 1}), 'a record that starts as another ends was counted as an overlap: %s' % (back_to_back,))

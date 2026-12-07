@@ -9,12 +9,10 @@ fm_sh_quote() {
   printf "'%s'" "${s//$q/$rep}"
 }
 
-# fm_trace_run <trace-file> <ps4> <cmd>...
-# Runs <cmd> under xtrace with PS4=<ps4> and writes the trace to <trace-file>
-# on a dedicated descriptor (BASH_XTRACEFD), so a `2>/dev/null` inside <cmd>
-# cannot hide steps. Bash without BASH_XTRACEFD traces to stderr, which is
-# pointed at the same file.
-fm_trace_run() {
+# fm_xtrace_run <trace-file> <ps4> <cmd>...
+# Runs <cmd> under xtrace with PS4=<ps4>, writing the trace to <trace-file> on
+# BASH_XTRACEFD (stderr, pointed at the same file, where Bash lacks it).
+fm_xtrace_run() {
   local trace=$1 ps4=$2
   shift 2
   (
@@ -22,6 +20,25 @@ fm_trace_run() {
     exec 9> "$trace" 2>&9
     BASH_XTRACEFD=9
     set -x
+    "$@" > /dev/null
+  )
+}
+
+# fm_trace_run <trace-file> <ps4> <cmd>...
+# Writes one "+XT <command>" line per executed step to <trace-file> on a
+# descriptor a `2>/dev/null` inside <cmd> cannot hide: xtrace on BASH_XTRACEFD
+# (Bash 4.1+), else a functrace DEBUG trap (Bash 3.2, which lacks it).
+fm_trace_run() {
+  if [ "${BASH_VERSINFO[0]}" -gt 4 ] || { [ "${BASH_VERSINFO[0]}" -eq 4 ] && [ "${BASH_VERSINFO[1]}" -ge 1 ]; }; then
+    fm_xtrace_run "$@"
+    return
+  fi
+  local trace=$1
+  shift 2
+  (
+    exec 9> "$trace"
+    trap 'printf "+XT %s\n" "$BASH_COMMAND" >&9' DEBUG
+    set -T
     "$@" > /dev/null
   )
 }
@@ -109,7 +126,7 @@ fm_assert_utf8_fold_bytewise() {
     LC_ALL=$utf8
     __fm_mb_p=$'\xc3\xa9'
     # shellcheck disable=SC2016 # PS4 expands at trace time
-    fm_trace_run "$trace" '+XT:${#__fm_mb_p}: ' status_open_decisions "$status_file"
+    fm_xtrace_run "$trace" '+XT:${#__fm_mb_p}: ' status_open_decisions "$status_file"
   ) || return 1
   counts=$(LC_ALL=C awk -v k1="$first_key" -v k2="$last_key" '
     function flush(r,   mode, rest) {

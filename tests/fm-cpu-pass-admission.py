@@ -839,7 +839,7 @@ if name == 'outer':
     total_ms = (t_done - t_launch) * 1000
     assert queue_wait_ms >= 3400, (queue_wait_ms, total_ms)
     assert len(samples()) == 1 and samples()[0]['exit'] == 0 and not samples()[0]['timed_out'], samples()
-    assert post_release_ms - 50 <= samples()[0]['duration_ms'] <= post_release_ms + 50 \
+    assert abs(samples()[0]['duration_ms'] - post_release_ms) <= 2 and abs(post_release_ms - 100) <= 2 \
         and samples()[0]['duration_ms'] + queue_wait_ms <= total_ms + 50, (
         samples()[0], dict(queue_wait_ms=round(queue_wait_ms, 1), post_release_ms=round(post_release_ms, 1), total_ms=round(total_ms, 1))
     )
