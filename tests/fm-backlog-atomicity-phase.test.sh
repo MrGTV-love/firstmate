@@ -283,3 +283,26 @@ test_a_timed_out_phase_read_refuses_a_journal_bearing_herdr_record() {
 }
 
 test_a_timed_out_phase_read_refuses_a_journal_bearing_herdr_record
+
+# Worker-written status evidence that mentions the timeout reason is not a
+# timed-out phase read: the authorized Herdr recovery is still admitted.
+test_status_evidence_naming_a_timeout_does_not_refuse_the_herdr_recovery() {
+  local case_dir id home out rc=0
+  id=atomic-journal-evidence-c42
+  case_dir=$(make_home journal-evidence "$id")
+  home=$(home_of "$case_dir")
+  add_item "$case_dir" "$id"
+  start_item "$case_dir" "$id"
+  write_task_meta "$case_dir" "$id" ship no-mistakes "spawn_gen=earlier-gen"
+  printf 'on\n' > "$home/config/herdr-presentation-spaces"
+  printf 'token\n' > "$home/state/$id.herdr-presentation"
+  printf '%s\n' "failed: phase-read-timeout while dispatching" > "$home/state/$id.status"
+  out=$(FM_BACKEND=herdr run_ship_spawn "$case_dir" "$id") || rc=$?
+  case "$out" in
+    *"already has a task record"*) fail "status evidence naming a timeout refused the Herdr recovery"$'\n'"$out" ;;
+  esac
+  assert_contains "$out" "herdr presentation recovery" "the recovery path was not reached"
+  pass "status evidence naming a timeout does not refuse the Herdr recovery"
+}
+
+test_status_evidence_naming_a_timeout_does_not_refuse_the_herdr_recovery

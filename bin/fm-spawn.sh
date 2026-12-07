@@ -2651,7 +2651,7 @@ spawn_stop_undispatchable() {  # <row-state>
   if [ -e "$STATE/$ID.meta" ] || [ -L "$STATE/$ID.meta" ]; then
     local want_backend
     if [ "$BACKEND_SET" -eq 1 ]; then want_backend=$BACKEND_ARG; else want_backend=$(fm_backend_name); fi
-    if [ "$KIND" != secondmate ] && [ "$want_backend" = herdr ] && case "$FM_BACKLOG_TASK_PHASE" in *phase-read-timeout*) false ;; *) true ;; esac && case "$1" in 'in_flight no no'|'queued no no'|-) true ;; *) false ;; esac \
+    if [ "$KIND" != secondmate ] && [ "$want_backend" = herdr ] && case "$FM_BACKLOG_TASK_PHASE" in 'phase: unknown · reason: phase-read-timeout · '*) false ;; *) true ;; esac && case "$1" in 'in_flight no no'|'queued no no'|-) true ;; *) false ;; esac \
       && fm_backend_source herdr && fm_backend_herdr_presentation_enabled "$CONFIG" "$STATE"; then
       local journal
       journal=$(fm_backend_herdr_projection_journal_path "$STATE" "$ID")
