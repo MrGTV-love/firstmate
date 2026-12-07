@@ -33,18 +33,20 @@ __fm_clock_jump() {
       fi ;;
     # The custody scan that runs before every get. The DEBUG trap fires before the scan command, so the jump is not applied
     # here: a real scan keeps advancing SECONDS in real time and would add its own duration to the modelled time. This only
-    # records that the scan started; the jump lands at the bound read that follows it (below), so "the scan ended at
-    # T0+FM_TEST_JUMP_AT_SCAN" holds however long the scan really took. BASH_COMMAND is the simple command alone.
+    # records that the scan started; the jump lands at the bound's arithmetic read that follows it (below), so "the scan ended
+    # at T0+FM_TEST_JUMP_AT_SCAN" holds however long the scan really took. BASH_COMMAND is the simple command alone.
     'fm_task_copy_pool_slots_hold_no_current_copy "$PROJ_ABS" "$STATE"')
       if [ -n "${FM_TEST_JUMP_AT_SCAN:-}" ] && [ -n "${SPAWN_ACQUIRE_T0:-}" ]; then
         __fm_scan_pending=1
-        : > "${FM_TEST_JUMP_MARK:-/dev/null}"
       fi ;;
-    # The bound read after the scan. The pre-scan read has the same text but the flag is 0 then.
-    'spawn_acquire_bound_check')
+    # The bound's own read inside spawn_acquire_bound_check, after the scan (the pre-scan read has the flag at 0). The gap
+    # between this assignment and the expansion is the trap's own return, microseconds; SECONDS is whole-second, so this is
+    # the smallest window a SECONDS seam can have without freezing the clock, which the spawn's later wait loops forbid.
+    '[ $((SECONDS - SPAWN_ACQUIRE_T0)) -ge "$SPAWN_ACQUIRE_CEILING" ]')
       if [ "$__fm_scan_pending" = 1 ] && [ -n "${FM_TEST_JUMP_AT_SCAN:-}" ] && [ -n "${SPAWN_ACQUIRE_T0:-}" ]; then
         SECONDS=$((SPAWN_ACQUIRE_T0 + FM_TEST_JUMP_AT_SCAN))
         __fm_scan_pending=0
+        : > "${FM_TEST_JUMP_MARK:-/dev/null}"
       fi ;;
   esac
   return 0

@@ -259,16 +259,16 @@ SH
   mkdir -p "$dir/stubbed/bin"
   cat > "$dir/stubbed/bin/fm-b.sh" <<'SH'
 . "${BASH_SOURCE[0]%/*}/fm-d.sh"
-B_SAYS=stub
+B_SAYS=stub C_SAYS=none
 SH
   fm_test_copy_bin_closure --from "$src" "$dir/stubbed/bin" fm-entry.sh || fail "the closure copy refused a fixture stub"
   out=$(cd "$dir/stubbed/bin" && LC_ALL=C && printf '%s ' *)
   assert_equals "fm-a.sh fm-b.sh fm-d.sh fm-entry.sh fm-helper.py " "$out" \
     "a stub already in the destination is kept and only what it loads is followed"
   out=$("$dir/stubbed/bin/fm-entry.sh") || fail "the copied entry did not run with the fixture stub"
-  assert_equals "a stub  py" "$out" "the copied entry runs against the fixture stub"
+  assert_equals "a stub none py" "$out" "the copied entry runs against the fixture stub"
 
-  for name in one two pre lit sub nest; do
+  for name in one two pre lit sub nest q; do
     printf ':\n' > "$src/fm-$name.sh"
   done
   printf 'print("root")\n' > "$src/fm-rootpy.py"
@@ -278,13 +278,17 @@ VAR="a b" . "\$DIR/fm-pre.sh"
 source /fixture/bin/fm-lit.sh && "\$DIR/fm-exec.sh" acquire
 ( . "\$(cd "\$(dirname "\$0")" && pwd)/fm-nest.sh" ); found=\$(. "\$DIR/fm-sub.sh")
 python3 "\$ROOT/bin/fm-rootpy.py"
+out=\$(bash -c '. "\$1/fm-q.sh" && q' _ "\$d")
 true # . "\$DIR/fm-ghost.sh" or \$DIR/fm-ghost.py
 SH
   fm_test_copy_bin_closure --from "$src" "$dir/lines/bin" fm-lines.sh || fail "the closure copy followed something not sourced"
   out=$(cd "$dir/lines/bin" && LC_ALL=C && printf '%s ' *)
-  assert_equals "fm-lines.sh fm-lit.sh fm-nest.sh fm-one.sh fm-pre.sh fm-rootpy.py fm-sub.sh fm-two.sh " "$out" \
+  assert_equals "fm-lines.sh fm-lit.sh fm-nest.sh fm-one.sh fm-pre.sh fm-q.sh fm-rootpy.py fm-sub.sh fm-two.sh " "$out" \
     "every source argument and repository-rooted Python helper is followed, and neither a later command nor a trailing comment is"
 
+  rm "$src/fm-q.sh"
+  out=$(fm_test_copy_bin_closure --from "$src" "$dir/noq/bin" fm-lines.sh 2>&1) && fail "a missing file sourced inside bash -c copied successfully"
+  assert_contains "$out" "fm-lines.sh needs fm-q.sh, which does not exist" "a file sourced inside bash -c is refused by name"
   cat >> "$src/fm-c.sh" <<'SH'
 . "${BASH_SOURCE[0]%/*}/fm-missing.sh"
 SH
