@@ -180,6 +180,15 @@ test_auto_review_orders_readers_for_a_mixed_family_pr() {
   grep -qxF 'reviewed by an authoring family (openai)' "$case_dir/state/task-x1.merge-authority" \
     || fail "fam-ship-last: the merge record must name the ship family that read its own commits"
   auto_dump "$case_dir" "G2 mixed ship/pipeline, only the ship family left"
+  # A served-model switch from an outside-family request to an author-family model must not bypass an untried preferred reader.
+  case_dir=$(auto_case fam-switched-bypass)
+  auto_pipeline_author "$case_dir" claude-sonnet-5-5 anthropic
+  auto_mode "$case_dir" "$AUTO_DEEPSEEK" switched
+  auto_step "$case_dir"; auto_wait "$case_dir"; auto_step "$case_dir"; auto_wait "$case_dir"; auto_step "$case_dir"
+  expect_code "$AUTO_DEEPSEEK,$AUTO_SONNET" "$(auto_runner_models "$case_dir")" "fam-switched-bypass: switched ship-family PASS must burn the request and ask the untried pipeline-only reader"
+  expect_code 1 "$(auto_merges "$case_dir")" "fam-switched-bypass: the pipeline-only reader's PASS must merge the mixed PR"
+  grep -qxF 'reviewed by an authoring family (anthropic)' "$case_dir/state/task-x1.merge-authority" \
+    || fail "fam-switched-bypass: the recorded merge must come from anthropic, not the switched openai reader"
   pass "a mixed head gets one read, from outside every author family first, then outside the ship family, then an author family that also reads the other family's commits"
 }
 
