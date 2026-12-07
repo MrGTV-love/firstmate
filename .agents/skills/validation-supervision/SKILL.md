@@ -46,6 +46,8 @@ Run every git command directly, never inside a script, alias, subshell, or other
 2. Create `git branch archive/<task>-submitted-<S8> <S>`, then fetch the recovery object without an archive destination: `git fetch --no-tags <gate repo> refs/no-mistakes/recover/<run>`.
    Verify `FETCH_HEAD` resolves to P, then create `git branch archive/<task>-pipeline-<P8> <P>`.
    Both branch creations must refuse an existing name; verify each archive resolves to its expected commit.
+   Then hold both commits in the task's custody with `git update-ref refs/fm/custody/<task>/<S> <S> ""` and `git update-ref refs/fm/custody/<task>/<P> <P> ""`, full SHAs, and verify each resolves; a ref that already names its commit is already held ([`bin/fm-custody.sh`](../../../bin/fm-custody.sh) owns the record).
+   The archive branches exist only because `--bind-archive-ref` accepts nothing else; custody is what keeps S and P.
 3. Run `no-mistakes axi sync --bind-archive-ref refs/heads/archive/<task>-pipeline-<P8>` and read `axi status`.
    Then run only the recovery it now offers, `no-mistakes axi sync --recover --keep-local`, and confirm `branch_sync.state` is `custody_returned` on a clean tree.
    Bind while the run still owns P and before anything moves the branch: `blocked_recover_archive_not_applicable` means custody already returned or the branch moved, and the step stops there.

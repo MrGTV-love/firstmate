@@ -2342,6 +2342,7 @@ families_for_changed_path() {
       printf '%s\n' "__script__:fm-open-loops-batch.test.sh"
       printf '%s\n' "__script__:fm-open-loops-delivery.test.sh"
       printf '%s\n' "__script__:fm-watch-open-loops.test.sh"
+      printf '%s\n' "__script__:fm-custody.test.sh"
       ;;
     bin/fm-gh-rest.sh)
       # The conditional-read helper serves every REST reader.
@@ -2596,7 +2597,9 @@ families_for_changed_path() {
       ;;
     bin/fm-task-copy-lib.sh)
       # Which local copy a task record may name: fm-spawn's isolation guard
-      # (tangle guard), fm-teardown's record scan, and fm-control reassociate.
+      # (tangle guard), fm-teardown's record scan, and fm-control reassociate,
+      # and the content rule bin/fm-custody.sh proves with.
+      printf '%s\n' "__script__:fm-custody.test.sh"
       printf '%s\n' backend-dispatch
       printf '%s\n' pr-forge
       printf '%s\n' session-bootstrap
@@ -2677,8 +2680,8 @@ families_for_changed_path() {
       # lane's contract coverage re-runs.
       printf '%s\n' real-herdr-gated
       ;;
-    bin/fm-lint.sh|bin/fm-lint-workflows.sh|bin/fm-install-shellcheck.sh|\
-    bin/fm-install-actionlint.sh|\
+    bin/fm-lint.sh|bin/fm-lint-workflows.sh|\
+    bin/fm-tools.tsv|bin/fm-tools-lib.sh|bin/fm-tool.sh|\
     bin/fm-brief.sh|bin/fm-ensure-agents-md.sh|bin/fm-crew-state.sh|\
     bin/fm-captain-hold.sh|bin/fm-hold-reason-lib.sh|bin/fm-supervision*|bin/fm-transition-lib.sh|\
     bin/fm-tmux-lib.sh|bin/fm-marker-lib.sh|bin/fm-operational-input.sh|bin/fm-tasks-axi-lib.sh|\

@@ -17,11 +17,12 @@
 # A record's prior_worktree= lines name copies the task worked in before a
 # reassociation that stay its preserved custody, so the record scan counts them
 # exactly like worktree= and home=. A pool slot the task left entirely is
-# released to the pool instead (its HEAD is anchored), so it is never one.
+# released to the pool instead (its HEAD is held in custody), so it is never one.
 #
 # Requires bin/fm-backend.sh (fm_meta_get), bin/fm-secondmate-parent-lib.sh
 # (fm_firstmate_root_home), and bin/fm-wake-lib.sh to be sourced first;
-# sources bin/fm-secondmate-registry-lib.sh itself when the caller has not.
+# sources bin/fm-secondmate-registry-lib.sh and bin/fm-custody.sh itself when
+# the caller has not.
 
 FM_TASK_COPY_LIB_DIR="$(d=${BASH_SOURCE[0]%/*}; [ "$d" != "${BASH_SOURCE[0]}" ] || d=.; cd "${d:-/}" && pwd)"
 if ! declare -F secondmate_registry_parse_line >/dev/null 2>&1; then
@@ -250,24 +251,24 @@ fm_task_copy_priors_inside() {  # <meta> <slot>
 # The one rule for a task's own copy that a pool slot reset or release may
 # sweep away, shared by bin/fm-control.sh reassociate and bin/fm-teardown.sh:
 # <copy> must be a clean Git worktree root (fm_task_copy_dirty_status, with the
-# task's own <nested-copy> paths) whose HEAD a refs/fm/anchor/<task>-<sha>
-# preservation anchor in <project> holds. With <write> 1 a missing anchor is
-# written and verified; with 0 nothing is written and a missing anchor returns
-# 2. FM_TASK_COPY_HEAD and FM_TASK_COPY_ANCHOR name the HEAD and its anchor.
-# Any other failure returns 1 with FM_TASK_COPY_REASON, a clause following the
-# copy's path, and FM_TASK_COPY_DIRTY listing any dirt. A failure that stays the
-# same until someone decides (not a worktree root, unresolved HEAD, an anchor
-# naming another commit) also sets FM_TASK_COPY_STABLE to its predicate id; a
-# Git read or write failure leaves it empty.
+# task's own <nested-copy> paths) whose HEAD the task's custody in <project>
+# holds (bin/fm-custody.sh). With <write> 1 a HEAD not yet held is held and
+# verified; with 0 nothing is written and an unheld HEAD returns 2.
+# FM_TASK_COPY_HEAD names the HEAD and FM_TASK_COPY_CUSTODY the custody ref that
+# holds it. Any other failure returns 1 with FM_TASK_COPY_REASON, a clause
+# following the copy's path, and FM_TASK_COPY_DIRTY listing any dirt. A failure
+# that stays the same until someone decides (not a worktree root, unresolved
+# HEAD) also sets FM_TASK_COPY_STABLE to its predicate id; a Git read or write
+# failure leaves it empty.
 FM_TASK_COPY_HEAD=
-FM_TASK_COPY_ANCHOR=
+FM_TASK_COPY_CUSTODY=
 FM_TASK_COPY_DIRTY=
 FM_TASK_COPY_STABLE=
 fm_task_copy_preserve() {  # <project> <task> <copy> <write> [<nested-copy>...]
-  local project=$1 task=$2 copy=$3 write=$4 top status ref short current
+  local project=$1 task=$2 copy=$3 write=$4 top status
   shift 4
   FM_TASK_COPY_HEAD=
-  FM_TASK_COPY_ANCHOR=
+  FM_TASK_COPY_CUSTODY=
   FM_TASK_COPY_DIRTY=
   FM_TASK_COPY_STABLE=
   FM_TASK_COPY_REASON=
@@ -291,36 +292,21 @@ fm_task_copy_preserve() {  # <project> <task> <copy> <write> [<nested-copy>...]
     FM_TASK_COPY_REASON="has a HEAD that cannot be resolved"
     return 1
   }
-  while IFS= read -r ref; do
-    short=${ref#"refs/fm/anchor/$task-"}
-    case "$short" in ''|*[!0-9a-f]*) continue ;; esac
-    case "$FM_TASK_COPY_HEAD" in
-      "$short"*)
-        FM_TASK_COPY_ANCHOR=$ref
-        return 0
-        ;;
-    esac
-  done < <(git -C "$project" for-each-ref --points-at "$FM_TASK_COPY_HEAD" --format='%(refname)' "refs/fm/anchor/$task-*" 2>/dev/null)
-  short=$(git -C "$copy" rev-parse --short "$FM_TASK_COPY_HEAD") || {
-    FM_TASK_COPY_REASON="has a HEAD $FM_TASK_COPY_HEAD that could not be named for its preservation anchor"
+  fm_custody_migrate "$project" || {
+    FM_TASK_COPY_REASON="cannot be proved held: the earlier anchor and archive refs could not be moved into custody"
     return 1
   }
-  FM_TASK_COPY_ANCHOR="refs/fm/anchor/$task-$short"
-  if git -C "$project" rev-parse --verify --quiet "$FM_TASK_COPY_ANCHOR" >/dev/null; then
-    FM_TASK_COPY_STABLE='copy-anchor-commit'
-    FM_TASK_COPY_REASON="cannot be anchored: preservation anchor $FM_TASK_COPY_ANCHOR already names a different commit"
+  FM_TASK_COPY_CUSTODY=$(fm_custody_holder "$project" "$task" "$FM_TASK_COPY_HEAD") || {
+    FM_TASK_COPY_REASON="cannot be proved held: the custody refs of $task could not be read"
     return 1
-  fi
+  }
+  [ -z "$FM_TASK_COPY_CUSTODY" ] || return 0
   [ "$write" = 1 ] || return 2
-  git -C "$project" update-ref "$FM_TASK_COPY_ANCHOR" "$FM_TASK_COPY_HEAD" "" || {
-    FM_TASK_COPY_REASON="could not be anchored: writing $FM_TASK_COPY_ANCHOR at $FM_TASK_COPY_HEAD failed"
+  fm_custody_write "$project" "$task" "$FM_TASK_COPY_HEAD" || {
+    FM_TASK_COPY_REASON="could not be held: $FM_CUSTODY_REF could not be written and verified at $FM_TASK_COPY_HEAD"
     return 1
   }
-  current=$(git -C "$project" rev-parse --verify "$FM_TASK_COPY_ANCHOR") \
-    && [ "$current" = "$FM_TASK_COPY_HEAD" ] || {
-    FM_TASK_COPY_REASON="could not be anchored: $FM_TASK_COPY_ANCHOR could not be verified at $FM_TASK_COPY_HEAD"
-    return 1
-  }
+  FM_TASK_COPY_CUSTODY=$FM_CUSTODY_REF
 }
 
 # True when <path> is an isolated worktree of <project>: a real directory that
@@ -1240,3 +1226,10 @@ fm_task_copy_pool_slots_hold_no_current_copy() {  # <project> <record-state>
     done
   done
 }
+
+# fm_task_copy_preserve holds through the custody record's owner, which in turn
+# reads the content rule above.
+if ! declare -F fm_custody_write >/dev/null 2>&1; then
+  # shellcheck source=bin/fm-custody.sh
+  . "$FM_TASK_COPY_LIB_DIR/fm-custody.sh"
+fi

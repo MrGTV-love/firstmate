@@ -891,8 +891,8 @@ test_a_refused_move_after_preparation_never_calls_a_changed_copy_untouched() {
   pass "a copy the preparation detached is never called untouched"
 }
 
-# A detached copy: the preparation writes an anchor ref (no detach). A refused move afterwards is a failure that names the
-# anchor; it is never a skip, and the skip text never claims nothing was written.
+# A detached copy: the preparation writes a custody ref (no detach). A refused move afterwards is a failure that names the
+# custody ref; it is never a skip, and the skip text never claims nothing was written.
 test_a_refused_move_after_an_anchor_was_written_is_a_failure_that_names_the_anchor() {
   anchor_world m2-anchor-refused
   local bin="$W_DIR/anchor-refuse" real_git out rc=0
@@ -902,10 +902,10 @@ test_a_refused_move_after_an_anchor_was_written_is_a_failure_that_names_the_anch
   chmod +x "$bin/git"
   out=$(PATH="$bin:$PATH" fm_slot_apply_move "$W_SLOT" "$W_TARGET" 2>&1) || rc=$?
   anchor_world_done
-  [ "$rc" = 1 ] || fail "a refused move after an anchor was written returned $rc, not the failure code 1: $out"
-  assert_contains "$out" "refs/fm/anchor/tid-" "the output did not name the anchor ref"
+  [ "$rc" = 1 ] || fail "a refused move after a custody ref was written returned $rc, not the failure code 1: $out"
+  assert_contains "$out" "refs/fm/custody/tid/" "the output did not name the custody ref"
   assert_not_contains "$out" "wrote nothing" "the output claimed nothing was written"
-  pass "a refused move after an anchor was written is a failure that names the anchor"
+  pass "a refused move after a custody ref was written is a failure that names the custody ref"
 }
 
 # The provisioner commits on the task branch and refuses. Nothing is undone, whether the tree of the new commit equals the
@@ -1244,8 +1244,8 @@ test_an_origin_ref_advanced_before_a_refused_move_does_not_say_untouched() {
   pass "a copy whose refs changed is never called untouched"
 }
 
-# The one ref change a move admits is the exact anchor its own preparation wrote (absent -> the commit it found).
-# The suite stubs fm_task_copy_preserve to a no-op everywhere else. The anchor cases need the real one, so they source the
+# The one ref change a move admits is the exact custody ref its own preparation wrote (absent -> the commit it found).
+# The suite stubs fm_task_copy_preserve to a no-op everywhere else. The custody ref cases need the real one, so they source the
 # task-copy library for their own run and put the stub back afterwards (anchor_world_done).
 anchor_world() { # <name>: a governed detached copy, proven and prepared; sets W_TARGET
   make_world "$1" 1
@@ -1254,19 +1254,19 @@ anchor_world() { # <name>: a governed detached copy, proven and prepared; sets W
   # shellcheck source=bin/fm-task-copy-lib.sh
   . "$ROOT/bin/fm-task-copy-lib.sh"
   fm_slot_prepare_base "$W_PROJ" "$W_SLOT" tid || fail "the preparation failed"
-  [ -n "$FM_SLOT_EXPECT_REFS" ] || fail "the preparation wrote no anchor, so the anchor cases would prove nothing"
-  git -C "$W_PROJ" rev-parse --verify --quiet "${FM_SLOT_EXPECT_REFS%%=*}" >/dev/null || fail "the anchor ref does not exist"
+  [ -n "$FM_SLOT_EXPECT_REFS" ] || fail "the preparation wrote no custody ref, so the custody ref cases would prove nothing"
+  git -C "$W_PROJ" rev-parse --verify --quiet "${FM_SLOT_EXPECT_REFS%%=*}" >/dev/null || fail "the custody ref does not exist"
 }
-# shellcheck disable=SC2329 # Called from the anchor cases.
+# shellcheck disable=SC2329 # Called from the custody ref cases.
 anchor_world_done() { fm_task_copy_preserve() { return 0; }; }
 
 test_the_anchor_the_preparation_wrote_is_admitted() {
   anchor_world b3-anchor-ok
   local out rc=0
   out=$(fm_slot_apply_move "$W_SLOT" "$W_TARGET" 2>&1) || rc=$?
-  [ "$rc" = 0 ] || fail "the move failed on the anchor its own preparation wrote (rc $rc): $out"
+  [ "$rc" = 0 ] || fail "the move failed on the custody ref its own preparation wrote (rc $rc): $out"
   anchor_world_done
-  pass "a move admits the anchor its own preparation wrote"
+  pass "a move admits the custody ref its own preparation wrote"
 }
 
 test_an_anchor_the_preparation_did_not_write_does_not_fail_the_move() {
@@ -1274,15 +1274,15 @@ test_an_anchor_the_preparation_did_not_write_does_not_fail_the_move() {
   local bin="$W_DIR/anchor-extra" real_git out rc=0
   real_git=$(command -v git)
   mkdir -p "$bin"
-  printf '#!/bin/sh\ncase " $* " in *" merge --ff-only "*) %s -C %s update-ref refs/fm/anchor/tid-0000000 %s ;; esac\nexec %s "$@"\n' "'$real_git'" "'$W_SLOT'" "$W_BASE" "'$real_git'" >"$bin/git"
+  printf '#!/bin/sh\ncase " $* " in *" merge --ff-only "*) %s -C %s update-ref refs/fm/custody/tid/0000000 %s ;; esac\nexec %s "$@"\n' "'$real_git'" "'$W_SLOT'" "$W_BASE" "'$real_git'" >"$bin/git"
   chmod +x "$bin/git"
   out=$(PATH="$bin:$PATH" fm_slot_apply_move "$W_SLOT" "$W_TARGET" 2>&1) || rc=$?
   anchor_world_done
-  [ "$rc" = 0 ] || fail "an anchor ref another writer created refused the move (rc $rc): $out"
-  pass "an anchor ref the preparation did not write is another writer's ref, not a refusal"
+  [ "$rc" = 0 ] || fail "a custody ref another writer created refused the move (rc $rc): $out"
+  pass "a custody ref the preparation did not write is another writer's ref, not a refusal"
 }
 
-# The anchor the preparation wrote must END at the commit it anchors. One that a writer moved to another commit before the
+# The custody ref the preparation wrote must END at the commit it holds. One that a writer moved to another commit before the
 # merge is a ref change the move did not make.
 test_the_anchor_the_preparation_wrote_fails_the_move_when_it_ends_at_another_commit() {
   anchor_world b3-anchor-moved
@@ -1290,12 +1290,12 @@ test_the_anchor_the_preparation_wrote_fails_the_move_when_it_ends_at_another_com
   real_git=$(command -v git)
   mkdir -p "$bin"
   # shellcheck disable=SC2016 # The shim's own shell expands $*, $(..) and "$@".
-  printf '#!/bin/sh\ncase " $* " in *" merge --ff-only "*) %s -C %s update-ref "$(%s -C %s for-each-ref --format="%%(refname)" "refs/fm/anchor/tid-*" | head -n 1)" %s ;; esac\nexec %s "$@"\n' "'$real_git'" "'$W_SLOT'" "'$real_git'" "'$W_SLOT'" "$W_TARGET" "'$real_git'" >"$bin/git"
+  printf '#!/bin/sh\ncase " $* " in *" merge --ff-only "*) %s -C %s update-ref "$(%s -C %s for-each-ref --format="%%(refname)" "refs/fm/custody/tid/" | head -n 1)" %s ;; esac\nexec %s "$@"\n' "'$real_git'" "'$W_SLOT'" "'$real_git'" "'$W_SLOT'" "$W_TARGET" "'$real_git'" >"$bin/git"
   chmod +x "$bin/git"
   out=$(PATH="$bin:$PATH" fm_slot_apply_move "$W_SLOT" "$W_TARGET" 2>&1) || rc=$?
-  [ "$rc" != 0 ] || fail "an anchor that ended at another commit was admitted: $out"
+  [ "$rc" != 0 ] || fail "a custody ref that ended at another commit was admitted: $out"
   anchor_world_done
-  pass "an anchor that ends at a commit other than the one it anchors fails the move"
+  pass "a custody ref that ends at a commit other than the one it holds fails the move"
 }
 
 # --- Main 1886 (review of 49f8f89d5): N2 empty cwd, N4 mode and a late submodule commit, N5 ref comparison from the first snapshot -----
@@ -1367,19 +1367,19 @@ test_a_ref_outside_the_copy_that_changes_during_the_proof_does_not_fail_the_move
   pass "a ref outside the copy that changes during the proof does not fail the move"
 }
 
-# N5: an expected anchor that is missing after the preparation made it refuses (nonzero), it is not accepted.
+# N5: an expected custody ref that is missing after the preparation made it refuses (nonzero), it is not accepted.
 test_an_expected_anchor_that_goes_missing_fails_the_move() {
   anchor_world n5-anchor-gone
   local bin="$W_DIR/anchorgone" real_git out rc=0
   real_git=$(command -v git)
   mkdir -p "$bin"
   # shellcheck disable=SC2016 # The shim's own shell expands $*, $(..) and "$@".
-  printf '#!/bin/sh\ncase " $* " in *" merge --ff-only "*) %s -C %s update-ref -d "$(%s -C %s for-each-ref --format="%%(refname)" "refs/fm/anchor/tid-*" | head -n 1)" ;; esac\nexec %s "$@"\n' "'$real_git'" "'$W_SLOT'" "'$real_git'" "'$W_SLOT'" "'$real_git'" >"$bin/git"
+  printf '#!/bin/sh\ncase " $* " in *" merge --ff-only "*) %s -C %s update-ref -d "$(%s -C %s for-each-ref --format="%%(refname)" "refs/fm/custody/tid/" | head -n 1)" ;; esac\nexec %s "$@"\n' "'$real_git'" "'$W_SLOT'" "'$real_git'" "'$W_SLOT'" "'$real_git'" >"$bin/git"
   chmod +x "$bin/git"
   out=$(PATH="$bin:$PATH" fm_slot_apply_move "$W_SLOT" "$W_TARGET" 2>&1) || rc=$?
   anchor_world_done
-  [ "$rc" != 0 ] || fail "an expected anchor that was removed was accepted: $out"
-  pass "an expected anchor that is missing after the preparation fails the move"
+  [ "$rc" != 0 ] || fail "an expected custody ref that was removed was accepted: $out"
+  pass "an expected custody ref that is missing after the preparation fails the move"
 }
 
 # N5: a symbolic ref is recorded with its target. origin/HEAD is shared by every slot, so its retarget is context (R4-1).
@@ -1402,7 +1402,7 @@ test_a_shared_symbolic_ref_retargeted_between_same_commit_branches_does_not_fail
 # --- Main 1925 (review of 9af0ff6df): F1 a refusal after a preparation, F2 the clock seam -----------------------------------
 
 # F1: the relaunch-with-recorded-source route (and the freshen route) proves a copy AFTER the preparation wrote a detach or an
-# anchor, then moves it through fm_slot_move_forward. The proof must not clear the preparation's state, so a git refusal is still
+# custody ref, then moves it through fm_slot_move_forward. The proof must not clear the preparation's state, so a git refusal is still
 # a failure (1) that names what was written, never a skip (20).
 refuse_through_move_forward() { # <name> <attached|detached>: prepare first, then fm_slot_move_forward with a git that refuses the merge
   if [ "$2" = detached ]; then
@@ -1433,10 +1433,10 @@ test_a_refusal_after_a_detach_through_move_forward_is_a_failure_that_names_the_d
 
 test_a_refusal_after_an_anchor_through_move_forward_is_a_failure_that_names_the_anchor() {
   refuse_through_move_forward f1-anchor detached
-  [ "$REFUSE_RC" = 1 ] || fail "a refusal after this spawn wrote an anchor returned $REFUSE_RC, not the failure code 1: $REFUSE_OUT"
-  assert_contains "$REFUSE_OUT" "refs/fm/anchor/tid-" "the output did not name the anchor"
+  [ "$REFUSE_RC" = 1 ] || fail "a refusal after this spawn wrote a custody ref returned $REFUSE_RC, not the failure code 1: $REFUSE_OUT"
+  assert_contains "$REFUSE_OUT" "refs/fm/custody/tid/" "the output did not name the custody ref"
   assert_not_contains "$REFUSE_OUT" "was not moved (not_fast_forward)" "the refusal was reported as a skip"
-  pass "a refusal after an anchor, through fm_slot_move_forward, is a failure that names the anchor"
+  pass "a refusal after a custody ref, through fm_slot_move_forward, is a failure that names the custody ref"
 }
 
 test_a_refusal_after_a_preparation_leaves_the_copy_unchanged_through_move_forward() {
@@ -1508,7 +1508,7 @@ test_a_new_copys_proof_clears_the_reason_of_an_earlier_skip() {
 }
 
 # N-2: a proof (not a merge) that fails after this spawn prepared the copy is a failure that names what was written; it is not
-# "nothing was written". Dirty tree after a detach, and a holder-free unreadable target after an anchor, are the shapes.
+# "nothing was written". Dirty tree after a detach, and a holder-free unreadable target after a custody ref, are the shapes.
 test_a_proof_skip_after_a_detach_is_a_failure_that_names_the_detach() {
   make_branch_slot n2-detach
   advance_origin advanced.txt
@@ -1529,9 +1529,9 @@ test_a_proof_skip_after_an_anchor_is_a_failure_that_names_the_anchor() {
   local out rc=0
   out=$(fm_slot_prove_idle "$W_SLOT" "$W_TARGET" "$W_PROJ" 2>&1) || rc=$?
   anchor_world_done
-  [ "$rc" = 1 ] || fail "a proof skip after an anchor returned $rc, not the failure code 1: $out"
-  assert_contains "$out" "refs/fm/anchor/tid-" "the output did not name the anchor"
-  pass "a proof skip after an anchor is a failure that names the anchor"
+  [ "$rc" = 1 ] || fail "a proof skip after a custody ref returned $rc, not the failure code 1: $out"
+  assert_contains "$out" "refs/fm/custody/tid/" "the output did not name the custody ref"
+  pass "a proof skip after a custody ref is a failure that names the custody ref"
 }
 
 # The control: the same dirty tree with NO preparation is still a skip (20), so skip-and-continue is unchanged.
@@ -1584,7 +1584,7 @@ test_an_ignored_file_at_a_newly_tracked_path_is_refused_before_the_merge() {
 }
 
 # F-1: a copy that turns dirty BETWEEN the proof and the preparation is never prepared: the preparation reads the status
-# first and refuses before it detaches HEAD or writes an anchor. The dirt appears at the preparation's own status read
+# first and refuses before it detaches HEAD or writes a custody ref. The dirt appears at the preparation's own status read
 # (fm_test_late_dirt_shim), which comes after the proof read the status.
 test_a_copy_that_turns_dirty_after_the_proof_is_never_prepared() {
   make_branch_slot f1-dirty-after-proof
@@ -1600,7 +1600,7 @@ test_a_copy_that_turns_dirty_after_the_proof_is_never_prepared() {
   grep -q 'late private dirt' "$W_SLOT/README.md" || fail "the late dirt is gone"
   [ "$(git -C "$W_SLOT" symbolic-ref -q HEAD)" = refs/heads/old-owner ] || fail "the copy was detached although it was never prepared"
   refs_after=$(git -C "$W_SLOT" for-each-ref --format='%(refname) %(objectname)'; git -C "$W_SLOT" rev-parse HEAD)
-  [ "$refs_before" = "$refs_after" ] || fail "a ref or HEAD changed (an anchor was written) for a copy that was never prepared"
+  [ "$refs_before" = "$refs_after" ] || fail "a ref or HEAD changed (a custody ref was written) for a copy that was never prepared"
   pass "a copy that turns dirty after the proof is never prepared"
 }
 

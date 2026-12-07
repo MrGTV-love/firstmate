@@ -27,10 +27,6 @@ test_memory_fallback_spends_only_the_remaining_root_deadline() {
   printf '#!/usr/bin/env bash\nexit 0\n' > "$fixture"
   cat > "$fakebin/shellcheck" <<'SH'
 #!/usr/bin/env bash
-if [ "${1:-}" = --version ]; then
-  printf 'ShellCheck - shell script analysis tool\nversion: 0.12.0\n'
-  exit 0
-fi
 for arg in "$@"; do
   if [ "$arg" = --external-sources ]; then
     printf 'follow\n' >> "$FM_TEST_ATTEMPT_LOG"
@@ -44,6 +40,7 @@ sleep 60
 exit 0
 SH
   chmod +x "$fakebin/shellcheck"
+  fm_lint_register_fake shellcheck "$fakebin/shellcheck"
 
   # A 3s first attempt leaves about 3s of the 6s deadline, so the retry is
   # killed there; a fresh deadline would let the root run for about 9s.
@@ -182,6 +179,7 @@ test_require_bounds_refuses_when_enforcement_is_missing() {
   lone_dir="$tmp/lone"
   mkdir -p "$lone_dir"
   cp "$LINT" "$lone_dir/fm-lint.sh"
+  fm_lint_copy_resolver "$lone_dir"
   cp "$ROOT/bin/fm-lint-cache.pl" "$lone_dir/"
   chmod +x "$lone_dir/fm-lint.sh"
   rc=0
@@ -271,6 +269,7 @@ test_sidecar_result_exit_reflects_final_status() {
   roots_log="$tmp/lint.roots.tsv"
   mkdir -p "$tmp/repo/bin/backends" "$tmp/repo/tests" "$tmp/repo/.github/workflows"
   cp "$LINT" "$tmp/repo/bin/fm-lint.sh"
+  fm_lint_copy_resolver "$tmp/repo/bin"
   cp "$ROOT/bin/fm-lint-cache.pl" "$tmp/repo/bin/"
   cp "$ROOT/bin/fm-timeout-lib.sh" "$tmp/repo/bin/fm-timeout-lib.sh"
   cat > "$tmp/repo/bin/fm-lint-workflows.sh" <<'SH'
@@ -467,7 +466,7 @@ test_explicit_path_bypasses_changed_logic() {
   fm_lint_stub_git "$fakebin"
   log="$tmp/shellcheck.log"
   fm_lint_stub_shellcheck "$fakebin" "$log"
-  target="bin/fm-install-shellcheck.sh"
+  target="bin/fm-tool.sh"
 
   # The git stub reports a broken merge-base, which would force a full lint
   # under the no-args default. Clearing CI/GITHUB_ACTIONS keeps changed-file
@@ -519,7 +518,7 @@ test_zero_changed_files_exits_clean() {
   out=$(PATH="$fakebin:$PATH" GITHUB_ACTIONS='' CI='' FM_TEST_GIT_BRANCH=feature \
     FM_TEST_GIT_DIFF_FILE="$diff_file" "$LINT" 2>&1) || rc=$?
   [ "$rc" -eq 0 ] || fail "zero changed lint targets must exit 0, got $rc"$'\n'"$out"
-  assert_contains "$out" "ShellCheck 0.12.0" "zero-changed run did not print the ShellCheck version line"
+  assert_contains "$out" "ShellCheck $REQUIRED" "zero-changed run did not print the ShellCheck version line"
   assert_contains "$out" "no changed lint targets" "zero-changed run did not note the empty target set"
   assert_contains "$out" "workflow files valid" \
     "zero-changed run skipped workflow YAML validation"
@@ -592,7 +591,7 @@ test_explicit_path_keeps_external_sources() {
   log="$tmp/shellcheck.log"
   flag_log="$tmp/flags.log"
   fm_lint_stub_shellcheck "$fakebin" "$log"
-  target="bin/fm-install-shellcheck.sh"
+  target="bin/fm-tool.sh"
 
   out=$(PATH="$fakebin:$PATH" GITHUB_ACTIONS='' CI='' FM_LINT_JOBS=1 \
     FM_TEST_GIT_BRANCH=feature \

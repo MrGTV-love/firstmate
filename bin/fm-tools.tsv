@@ -1,0 +1,29 @@
+# fm-tools.tsv - the one place firstmate writes a pinned tool version.
+#
+# Tab-separated; "#" starts a comment line; "-" is an empty field.
+# bin/fm-tools-lib.sh is the only parser, and bin/fm-tool.sh is its CLI.
+# An exact pin runs only at its version, from the verified per-version cache;
+# no caller resolves it from PATH. To bump a tool, change its tool row and
+# every asset row (name, member, both digests) from the official release, in
+# one commit, and run bin/fm-tool.sh verify-assets before pushing it.
+#
+# tool  <id>  <kind>  <version>  <release-repo>  <probe-args>  <probe-prefix>
+tool	shellcheck	exact	0.12.0	koalaman/shellcheck	--version	version:
+tool	actionlint	exact	1.7.12	rhysd/actionlint	-version	-
+#
+# asset  <id>  <platform>  <asset-name>  <format>  <member>  <max-bytes>  <archive-sha256>  <binary-sha256>
+#
+# archive-sha256 is the official release asset digest; binary-sha256 is the
+# digest of <member> extracted from it, checked before every use of the cache.
+# retired  <path>   a removed owner of a pin; lint fails on any reference to it.
+asset	shellcheck	linux-x86_64	shellcheck-v{version}.linux.x86_64.tar.xz	tar.xz	shellcheck-v{version}/shellcheck	20000000	28827970d4166f58329182a0593f506ea54b40e34f18414ff43392baff9dc754	2e1c33d3178d2638978618a20bdb9d0dc099899d2570d91a6f5cc37224aece46
+asset	shellcheck	linux-aarch64	shellcheck-v{version}.linux.aarch64.tar.xz	tar.xz	shellcheck-v{version}/shellcheck	20000000	ce1d8583a588c1065afc6808ee2d80746d463228323281e625300b3c5df35491	f918f8d475b2442ad93bf4f61c57fd31d115996321ec723cb8c2264a4e3c1327
+asset	shellcheck	darwin-x86_64	shellcheck-v{version}.darwin.x86_64.tar.xz	tar.xz	shellcheck-v{version}/shellcheck	20000000	31b90f7479ff233e612e5a30b8120bd16194bc7453e9dfdbec40328ad791850a	9db3d4aed426b000700145de91045c77ec277696074f83a7489709c8397d0c4b
+asset	shellcheck	darwin-aarch64	shellcheck-v{version}.darwin.aarch64.tar.xz	tar.xz	shellcheck-v{version}/shellcheck	20000000	4ea9ce683eb2a3350fb87940161b0c2c15e5d98dff3f410860401c9c9664c11a	ef0bab89fa35e41211ebbca73777ccfec91031cd117dab0b3749d0bef922d034
+asset	actionlint	linux-x86_64	actionlint_{version}_linux_amd64.tar.gz	tar.gz	actionlint	10000000	8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8	c872d6db8c6bf83a8eaa704fc93999f027d55dffbc63b8a6abdccb47df5f4cd4
+asset	actionlint	linux-aarch64	actionlint_{version}_linux_arm64.tar.gz	tar.gz	actionlint	10000000	325e971b6ba9bfa504672e29be93c24981eeb1c07576d730e9f7c8805afff0c6	ac0323433c2853ec3fb978c611430c5b3dc5d43c58d1a1ec031b00ab572beb60
+asset	actionlint	darwin-x86_64	actionlint_{version}_darwin_amd64.tar.gz	tar.gz	actionlint	10000000	5b44c3bc2255115c9b69e30efc0fecdf498fdb63c5d58e17084fd5f16324c644	d1f7cee75ae2873609bd9567b4600bebc5315a5e733e73202987a44fafdd53b2
+asset	actionlint	darwin-aarch64	actionlint_{version}_darwin_arm64.tar.gz	tar.gz	actionlint	10000000	aba9ced2dee8d27fecca3dc7feb1a7f9a52caefa1eb46f3271ea66b6e0e6953f	8db11704dc296f096216db4db65d86cd7f0ebfdf4c38453a1da276b137b88388
+#
+retired	bin/fm-install-shellcheck.sh
+retired	bin/fm-install-actionlint.sh
