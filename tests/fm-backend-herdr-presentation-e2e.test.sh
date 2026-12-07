@@ -251,13 +251,12 @@ set -u
   done
   printf '\n'
 } >> "$TREEHOUSE_CALL_LOG"
-if [ "${1:-}" = get ]; then
-  exec "$REAL_TREEHOUSE" "$@"
+if [ -d "$POST_CREATE_ABORT_CONTROL" ] && [ "${1:-}" = get ]; then
+  exit 0
 fi
 # Treehouse's pool allocator is outside the Herdr concurrency contract under
-# test. Serialize short-lived controller calls so simultaneous recovery spawns
-# cannot race; `get` opens an interactive subshell in the pane and must not hold
-# this lock across the pane's lifetime.
+# test. Serialize its calls so simultaneous recovery spawns cannot race for
+# one pool slot during allocation.
 while ! mkdir "$TREEHOUSE_LOCK_DIR" 2>/dev/null; do
   sleep 0.01
 done
