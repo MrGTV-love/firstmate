@@ -140,6 +140,14 @@
 #   against. Inspection modes execute nothing and stay available, and a run with
 #   no FM_TASK_ID set is unchanged.
 #
+# Local broad-sweep refusal:
+#   Exact-head CI is the regression evidence for broad suite sweeps. Outside CI
+#   (neither GITHUB_ACTIONS=true nor CI=true), executing any sweep selection
+#   mode (--all, --changed, --family, --lane, --proven-isolated) refuses before
+#   acquiring passes or running scripts unless FM_TEST_ALLOW_LOCAL_SWEEP=1 is
+#   explicitly set. Inspection modes (--list, --list-scheduled, --list-lanes,
+#   --check-coverage) and explicit targeted script paths stay available locally.
+#
 # Exit status is non-zero if any selected script exits non-zero, a configured
 # --fail-on-gate-skip token appears, the measured duration exceeds
 # --max-wall-ms, timing-artifact finalization fails, or a concurrent worker
@@ -473,6 +481,19 @@ refuse_primary_checkout_for_task() {
   [ "$git_dir" = "$common_dir" ] || return 0
   top=$(cd "$ROOT" && pwd -P)
   die "refusing to run in the repository primary checkout $top while FM_TASK_ID=$task_id is set; run from the assigned task worktree instead"
+}
+
+# Refuse broad suite sweeps outside CI so local sessions run only targeted
+# script paths and leave broad regression coverage to exact-head CI.
+refuse_local_sweep() {
+  [ "${GITHUB_ACTIONS:-}" != true ] || return 0
+  [ "${CI:-}" != true ] || return 0
+  [ "${FM_TEST_ALLOW_LOCAL_SWEEP:-0}" != 1 ] || return 0
+  case "${MODE:-}" in
+    all|changed|family|lane|proven-isolated)
+      die "refused: local broad test sweep (--$MODE, ${#SCRIPTS[@]} script(s)) is disabled outside CI because exact-head CI is the regression evidence; run only targeted scripts (bash bin/fm-test-run.sh tests/<subject>.test.sh), inspect with --list --$MODE, or push for CI (explicit override: FM_TEST_ALLOW_LOCAL_SWEEP=1)"
+      ;;
+  esac
 }
 
 cpu_count() {
@@ -3499,6 +3520,8 @@ if [ "$JOBS" -gt 1 ] && [ "$AUTO_CONCURRENCY" -eq 0 ]; then
     fi
   done
 fi
+
+refuse_local_sweep
 
 CPU_PASS_ACTIVE=1
 CPU_PASS_LOG_FD=8

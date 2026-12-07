@@ -302,18 +302,16 @@ jobs:
       - uses: actions/checkout@v6
         with:
           fetch-depth: 2
-      - name: Prove complete regression partition
-        run: bin/fm-test-run.sh --check-coverage
-      # The test-file cap and ratchet, guard wiring and retirement references, the
-      # guard registry contract, and the touched-guard ratchet against the base;
-      # the no-mistakes lint step runs the same entrypoint, so these fail locally.
-      - name: Enforce the test-size and guard checks
+      # Single fast-guards entrypoint shared by local git pre-push
+      # (bin/fm-prepush-hook.sh) and CI: coverage partition, test-size and guard
+      # checks, sweep-config lint, and documentation audience check.
+      - name: Enforce fast CI guards
         id: pr-guards
         env:
           FM_HOME: ${{ runner.temp }}
           FM_GUARD_EVENT_LOG: ${{ runner.temp }}/fm-guard-lint-touched.jsonl
           FM_GUARD_LINT_EVENT_ACTOR: gate
-        run: bin/fm-pr-guards.sh --base HEAD^1
+        run: bin/fm-fast-guards.sh --base HEAD^1 --ci
       - name: Retain the touched-registry guard decision
         if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.pr-guards.outcome != 'skipped' }}
         continue-on-error: true
