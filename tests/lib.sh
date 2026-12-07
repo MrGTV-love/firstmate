@@ -997,6 +997,136 @@ fm_live_gate() {
   return 0
 }
 
+# --- bin/ copies ------------------------------------------------------------
+#
+# fm_test_copy_bin_closure [--from <src-bin-dir>] <dest-bin-dir> <file>...
+#   Copies each named top-level bin/ file into <dest-bin-dir>, plus every bin/
+#   sibling it loads, transitively, so a fixture that runs a copied script never
+#   breaks when a library gains a new `. "$DIR/fm-x.sh"` line. A shell file
+#   loads a sibling when it sources one: on each line, cut at a trailing comment
+#   and split into shell words on whitespace and unquoted `; & | ( )`, the word
+#   after a `.` or `source` word ends in /fm-<name>.sh. It also loads one when it
+#   names a Python helper through a directory expression (`$DIR/fm-<name>.py`,
+#   `${X%/*}/...`, `$(... pwd)/...`), or carries a
+#   `# shellcheck source=bin/fm-<name>.sh` directive, which covers a dynamic
+#   `. "$lib"`. The single-quoted argument of a shell's -c option (`bash -c`,
+#   `bash -lc`, also after a wrapper command or VAR=x prefix) is scanned as a
+#   shell program, so `bash -c '. "$1/fm-x.sh"'` loads fm-x.sh; other quoted
+#   text, including another command's -c argument, is data. Siblings a script
+#   only executes, such as `"$SCRIPT_DIR/fm-lock.sh" acquire`, are not followed:
+#   fixtures often stub those, so name each one the fixture needs. Python files
+#   are copied as named and not scanned. A referenced sibling missing from the
+#   source bin fails with the referencing file named, never skipped. A file
+#   already in <dest-bin-dir> (a stub the fixture wrote first, or an earlier
+#   copy) is kept, and the closure follows what that file loads instead. A
+#   fixture that tests a missing dependency removes that file after copying.
+#   --from replaces "$ROOT/bin" as the source.
+fm_test_bin_refs() {  # <file>: names of the bin/ siblings it loads, one per line
+  case "$1" in *.sh) ;; *) return 0 ;; esac
+  LC_ALL=C awk '
+    function word_len(s,    i, c, d, n, top, stack) {
+      n = length(s)
+      for (i = 1; i <= n; i++) {
+        c = substr(s, i, 1)
+        d = substr(s, i + 1, 1)
+        top = substr(stack, length(stack))
+        if (c == "\\") i++
+        else if (c == "\"") stack = top == c ? substr(stack, 1, length(stack) - 1) : stack c
+        else if (c == "$" && (d == "{" || (d == "(" && stack != ""))) stack = stack substr(s, ++i, 1)
+        else if (top == "\"") continue
+        else if (c == "\047") while (++i <= n && substr(s, i, 1) != "\047") continue
+        else if (stack == "") { if (c ~ /[ \t;&|()]/) break }
+        else if (c == "(") stack = stack c
+        else if ((c == ")" && top == "(") || (c == "}" && top == "{")) stack = substr(stack, 1, length(stack) - 1)
+      }
+      return i - 1
+    }
+    function scan(text,    rest, line, size, word, ref, sourcing, shell_c, shell_word) {
+      rest = text
+      while (1) {
+        sub(/^[ \t;&|()]+/, "", rest)
+        line = substr(text, 1, length(text) - length(rest))
+        if (rest == "" || (rest ~ /^#/ && line ~ /(^|[ \t])$/)) break
+        size = word_len(rest)
+        word = substr(rest, 1, size)
+        rest = substr(rest, size + 1)
+        if (sourcing) {
+          ref = word
+          gsub(/^["\047]|["\047]$/, "", ref)
+          if (ref ~ /\/fm-[A-Za-z0-9_.-]+\.sh$/) {
+            sub(/^.*\//, "", ref)
+            print ref
+          }
+        } else if (shell_c && word ~ /^\047.*\047$/) scan(substr(word, 2, length(word) - 2))
+        sourcing = word == "." || word == "source"
+        shell_c = shell_word && word ~ /^-[A-Za-z]*c[A-Za-z]*$/
+        shell_word = word ~ /(^|\/)(ba|da|k|z)?sh$/
+      }
+      return line
+    }
+    match($0, /shellcheck source=bin\/fm-[A-Za-z0-9_.-]+\.sh/) {
+      ref = substr($0, RSTART, RLENGTH)
+      sub(/^.*\//, "", ref)
+      print ref
+    }
+    {
+      line = scan($0)
+      while (match(line, /(\$[A-Za-z_][A-Za-z0-9_]*|[})])(\/bin)?\/fm-[A-Za-z0-9_.-]+\.py/)) {
+        ref = substr(line, RSTART, RLENGTH)
+        sub(/^.*\//, "", ref)
+        print ref
+        line = substr(line, RSTART + RLENGTH)
+      }
+    }' "$1"
+}
+
+fm_test_copy_bin_closure() {
+  local src="$ROOT/bin" dest name parent ref refs seen i=0
+  local -a _closure_queue=() _closure_from=()
+  if [ "${1:-}" = --from ]; then
+    src=${2:?fm_test_copy_bin_closure: --from needs a directory}
+    shift 2
+  fi
+  if [ "$#" -lt 2 ]; then
+    printf 'fm_test_copy_bin_closure: usage: [--from <src-bin-dir>] <dest-bin-dir> <file>...\n' >&2
+    return 2
+  fi
+  dest=$1
+  shift
+  mkdir -p "$dest" || return 1
+  for name in "$@"; do
+    _closure_queue+=("$name")
+    _closure_from+=("the fixture")
+  done
+  seen=$'\n'
+  while [ "$i" -lt "${#_closure_queue[@]}" ]; do
+    name=${_closure_queue[$i]}
+    parent=${_closure_from[$i]}
+    i=$((i + 1))
+    case "$seen" in *$'\n'"$name"$'\n'*) continue ;; esac
+    seen="$seen$name"$'\n'
+    case "$name" in
+      '' | . | .. | */*)
+        printf 'fm_test_copy_bin_closure: %s named %s, which is not a top-level bin file name\n' "$parent" "$name" >&2
+        return 1
+        ;;
+    esac
+    if [ ! -e "$dest/$name" ] && [ ! -L "$dest/$name" ]; then
+      if [ ! -f "$src/$name" ]; then
+        printf 'fm_test_copy_bin_closure: %s needs %s, which does not exist in %s\n' "$parent" "$name" "$src" >&2
+        return 1
+      fi
+      cp "$src/$name" "$dest/$name" || return 1
+    fi
+    refs=$(fm_test_bin_refs "$dest/$name") || return 1
+    while IFS= read -r ref; do
+      [ -z "$ref" ] && continue
+      _closure_queue+=("$ref")
+      _closure_from+=("$name")
+    done <<<"$refs"
+  done
+}
+
 # --- fakebin / PATH shims ---------------------------------------------------
 #
 # fm_fakebin <dir> creates <dir>/fakebin and echoes it; prepend it to PATH to

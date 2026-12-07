@@ -1793,8 +1793,8 @@ test_no_get_is_typed_once_the_bound_was_spent_between_two_gets() {
   pass "no get is typed once the bound was spent between two gets"
 }
 
-# Main 1886 N9: the absolute bound is read immediately before each get, AFTER the custody scan. The clock jumps while the scan
-# runs for the second get: at 1799 of 1800 the get is sent (control); at 1800 no get is sent and nothing is launched.
+# Main 1886 N9: the absolute bound is read immediately before each get, AFTER the custody scan. The clock jumps at the bound read
+# after the scan for the second get: at 1799 of 1800 the get is sent (control); at 1800 no get is sent and nothing is launched.
 test_a_get_is_sent_when_the_scan_ends_at_1799() {
   local id out
   id='pool-bound-scan-1799'

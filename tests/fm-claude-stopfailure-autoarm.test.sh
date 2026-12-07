@@ -16,25 +16,9 @@ FAKE_CLAUDE="$FAKEBIN/claude"
 export FAKE_CLAUDE
 
 install_autoarm_scripts() {
-  local dir=$1 f
-  mkdir -p "$dir/bin"
-  cp "$ROOT/bin/fm-claude-stop-autoarm.sh" "$dir/bin/fm-claude-stop-autoarm.sh"
-  cp "$ROOT/bin/fm-claude-hold-release.sh" "$dir/bin/fm-claude-hold-release.sh"
-  cp "$ROOT/bin/fm-primary-scope-lib.sh" "$dir/bin/fm-primary-scope-lib.sh"
-  cp "$ROOT/bin/fm-supervision-lib.sh" "$dir/bin/fm-supervision-lib.sh"
-  cp "$ROOT/bin/fm-wake-lib.sh" "$dir/bin/fm-wake-lib.sh"
-  cp "$ROOT/bin/fm-path-lib.sh" "$dir/bin/fm-path-lib.sh"
-  cp "$ROOT/bin/fm-secondmate-parent-lib.sh" "$dir/bin/fm-secondmate-parent-lib.sh"
-  for f in fm-session-lock-lib.sh fm-omp-process-lib.sh fm-claude-fast-lock-lib.sh fm-proc-chain.py fm-proc-info.py; do cp "$ROOT/bin/$f" "$dir/bin/$f"; done
-  cp "$ROOT/bin/fm-cursor-lib.sh" "$dir/bin/fm-cursor-lib.sh"
-  cp "$ROOT/bin/fm-dsh-lib.sh" "$dir/bin/fm-dsh-lib.sh"
-  cp "$ROOT/bin/fm-hook-host-lib.sh" "$dir/bin/fm-hook-host-lib.sh"
-  cp "$ROOT/bin/fm-lock.sh" "$dir/bin/fm-lock.sh"
-  cp "$ROOT/bin/fm-afk-contract.sh" "$dir/bin/fm-afk-contract.sh"
-  cp "$ROOT/bin/fm-classify-lib.sh" "$dir/bin/fm-classify-lib.sh"
-  cp "$ROOT/bin/fm-timeout-lib.sh" "$dir/bin/fm-timeout-lib.sh"
-  cp "$ROOT/bin/fm-supervision-engine-lib.sh" "$dir/bin/fm-supervision-engine-lib.sh"
-  chmod +x "$dir/bin/fm-claude-stop-autoarm.sh" "$dir/bin/fm-claude-hold-release.sh" "$dir/bin/fm-lock.sh" "$dir/bin/fm-afk-contract.sh" "$dir/bin/fm-claude-fast-lock-lib.sh" "$dir/bin/fm-proc-chain.py"
+  # The hook, plus the siblings it executes rather than sources.
+  fm_test_copy_bin_closure "$1/bin" fm-claude-stop-autoarm.sh fm-lock.sh fm-afk-contract.sh \
+    || fail "could not copy the auto-arm scripts into $1/bin"
 }
 
 make_primary_dir() {
@@ -119,7 +103,7 @@ test_stopfailure_close_rewakes_paced_per_cooldown() {
   local dir out status fail_payload marker t0 elapsed
   fail_payload='{"session_id":"sess-autoarm","hook_event_name":"StopFailure","error":"connection_failed","transcript_path":"/tmp/sess.jsonl"}'
 
-  dir=$(make_primary_dir "$TMP_ROOT/stopfailure")
+  dir=$(make_primary_dir "$TMP_ROOT/stopfailure") || fail "could not build the primary fixture $TMP_ROOT/stopfailure"
   marker="$dir/state/.claude-autoarm-stopfailure-rewake"
   : > "$dir/state/task.meta"
   write_arm_fixture "$dir" actionable
@@ -162,7 +146,7 @@ test_stopfailure_failure_continuations_are_paced() {
   local dir out status fail_payload marker t0 elapsed
   fail_payload='{"session_id":"sess-autoarm","hook_event_name":"StopFailure","error":"authentication_failed","transcript_path":"/tmp/sess.jsonl"}'
 
-  dir=$(make_primary_dir "$TMP_ROOT/stopfailure-failed")
+  dir=$(make_primary_dir "$TMP_ROOT/stopfailure-failed") || fail "could not build the primary fixture $TMP_ROOT/stopfailure-failed"
   marker="$dir/state/.claude-autoarm-stopfailure-rewake"
   : > "$dir/state/task.meta"
   write_arm_fixture "$dir" failed
@@ -187,7 +171,7 @@ test_stopfailure_paced_rewake_honors_afk_and_need_after_wait() {
   local dir case_name status fail_payload rcfile hook_pid
   fail_payload='{"session_id":"sess-autoarm","hook_event_name":"StopFailure","error":"connection_failed","transcript_path":"/tmp/sess.jsonl"}'
   for case_name in afk need; do
-    dir=$(make_primary_dir "$TMP_ROOT/stopfailure-wait-$case_name")
+    dir=$(make_primary_dir "$TMP_ROOT/stopfailure-wait-$case_name") || fail "could not build the primary fixture $TMP_ROOT/stopfailure-wait-$case_name"
     : > "$dir/state/task.meta"
     write_arm_fixture "$dir" actionable
     : > "$dir/state/.claude-autoarm-stopfailure-rewake"
@@ -216,7 +200,7 @@ test_stopfailure_paced_rewake_honors_afk_and_need_after_wait() {
 
 test_open_claim_from_an_earlier_session_is_superseded() {
   local dir a_out b_out b_status c_out c_status a_status count
-  dir=$(make_primary_dir "$TMP_ROOT/earlier-session-claim")
+  dir=$(make_primary_dir "$TMP_ROOT/earlier-session-claim") || fail "could not build the primary fixture $TMP_ROOT/earlier-session-claim"
   : > "$dir/state/task1.meta"
   write_arm_fixture "$dir" blocking-actionable
   a_out="$dir/state/a.out"

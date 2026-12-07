@@ -502,6 +502,9 @@ test_fm_lint_default_path_catches_broken_ci_yml() {
   local tmp fakebin log diff_file out rc
   tmp=$(fm_test_tmproot fm-lint-wf-default)
   mkdir -p "$tmp/bin" "$tmp/.github/workflows"
+  # fm-lint.sh feature-detects its optional siblings (fm-timeout-lib.sh,
+  # fm-duration-lib.sh), so the lint trees in this file name exactly the ones
+  # each case needs instead of using fm_test_copy_bin_closure.
   cp "$LINT" "$tmp/bin/fm-lint.sh"
   cp "$LINT_WF" "$tmp/bin/fm-lint-workflows.sh"
   cp "$ROOT/bin/fm-lint-cache.pl" "$tmp/bin/"

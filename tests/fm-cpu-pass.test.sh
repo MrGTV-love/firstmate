@@ -468,6 +468,9 @@ test_no_python_validates_pass_counts() {
 make_runner_repo() {  # <repo>
   local repo=$1
   mkdir -p "$repo/bin" "$repo/tests"
+  # fm-test-run.sh feature-detects its optional siblings (fm-duration-lib.sh,
+  # fm-cpu-pass.*, fm-timeout-lib.sh), so the runner trees in this file name
+  # exactly the ones each case needs instead of using fm_test_copy_bin_closure.
   cp "$ROOT/bin/fm-test-run.sh" "$ROOT/bin/fm-cpu-pass.sh" "$ROOT/bin/fm-cpu-pass.py" \
     "$ROOT/bin/fm-timeout-lib.sh" "$repo/bin/"
   cp "$ROOT/tests/git-config-helpers.sh" "$repo/tests/"

@@ -179,6 +179,9 @@ test_require_bounds_refuses_when_enforcement_is_missing() {
 
   # A script copied without its sibling watchdog library cannot enforce the
   # wall deadline, so a required-bounds run must refuse before ShellCheck.
+  # fm-lint.sh feature-detects its optional siblings (fm-timeout-lib.sh,
+  # fm-duration-lib.sh), so the lint trees in this file name exactly the ones
+  # each case needs instead of using fm_test_copy_bin_closure.
   lone_dir="$tmp/lone"
   mkdir -p "$lone_dir"
   cp "$LINT" "$lone_dir/fm-lint.sh"

@@ -124,12 +124,13 @@ test_proc_chain_cli_and_proc_root_contracts() {
   # Absent PID exits 0 with header only (both live OS and --proc-root).
   out=$("$PY_REAL" -E -s "$PROC_CHAIN" --proc-root "$proot" one 99999) || fail "absent pid --proc-root failed"
   assert_equals "FM_PROC_CHAIN_V1" "$out" "absent pid under --proc-root must emit header only"
-  out=$("$PY_REAL" -E -s "$PROC_CHAIN" one 999999) || fail "absent pid live OS failed"
+  out=$("$PY_REAL" -E -s "$PROC_CHAIN" one 99999999) || fail "absent pid live OS failed"
   assert_equals "FM_PROC_CHAIN_V1" "$out" "absent pid live OS must emit header only"
 
   # FM_PROC_ROOT_OVERRIDE env var must be ignored.
-  write_proc_node "$proot" 4444 1 "claude" "claude" 1 nul
-  out=$(FM_PROC_ROOT_OVERRIDE="$proot" "$PY_REAL" -E -s "$PROC_CHAIN" one 4444) || fail "override env probe failed"
+  local probe_pid=99999999 # above Linux PID_MAX_LIMIT (4194304) and macOS max (99999): never live
+  write_proc_node "$proot" "$probe_pid" 1 "claude" "claude" 1 nul
+  out=$(FM_PROC_ROOT_OVERRIDE="$proot" "$PY_REAL" -E -s "$PROC_CHAIN" one "$probe_pid") || fail "override env probe failed"
   assert_equals "FM_PROC_CHAIN_V1" "$out" "fm-proc-chain.py must ignore FM_PROC_ROOT_OVERRIDE"
 
   # Linux /proc edge cases: parens/spaces in stat (comm), missing comm fallback,
