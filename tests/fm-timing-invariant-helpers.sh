@@ -24,6 +24,23 @@ fm_xtrace_run() {
   )
 }
 
+# __fm_debug_step <command-text>: the Bash 3.2 DEBUG-trap step recorder. Writes
+# the step to fd 9 and, to fd 8, the byte size of every variable the step's
+# command text references (its expanded operands, which Bash 3.2 cannot trace).
+__fm_debug_step() {
+  local __fm_c=$1 __fm_n=0 __fm_v __fm_x
+  printf '+XT %s\n' "$1" >&9
+  while [[ $__fm_c == *'$'* ]]; do
+    __fm_c=${__fm_c#*\$}
+    __fm_c=${__fm_c#\{}
+    __fm_v=${__fm_c%%[!A-Za-z0-9_]*}
+    case $__fm_v in
+      [A-Za-z_]*) __fm_x=${!__fm_v-}; __fm_n=$((__fm_n + ${#__fm_x})) ;;
+    esac
+  done
+  printf '%s\n' "$__fm_n" >&8
+}
+
 # fm_trace_run <trace-file> <ps4> <cmd>...
 # Writes one "+XT <command>" line per executed step to <trace-file> on a
 # descriptor a `2>/dev/null` inside <cmd> cannot hide: xtrace on BASH_XTRACEFD
@@ -36,11 +53,22 @@ fm_trace_run() {
   local trace=$1
   shift 2
   (
-    exec 9> "$trace"
-    trap 'printf "+XT %s\n" "$BASH_COMMAND" >&9' DEBUG
+    exec 9> "$trace" 8> "$trace.bytes"
+    trap '__fm_debug_step "$BASH_COMMAND"' DEBUG
     set -T
     "$@" > /dev/null
   )
+}
+
+# fm_trace_bytes <trace-file>: operand work of a fm_trace_run trace. Bash 4.1+
+# writes the expanded xtrace, so its size is the answer; Bash 3.2 records the
+# size of each step's referenced variables instead, and the answer is their sum.
+fm_trace_bytes() {
+  if [ -e "$1.bytes" ]; then
+    LC_ALL=C awk '{ n += $1 } END { print n + 0 }' "$1.bytes"
+  else
+    wc -c < "$1" | tr -d ' '
+  fi
 }
 
 # fm_stub_cmds <bindir> <log> <passthrough|deny> <cmd>...

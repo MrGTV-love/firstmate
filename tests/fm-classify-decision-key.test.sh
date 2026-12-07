@@ -871,8 +871,8 @@ test_dated_decisions_cost_does_not_scale_with_open_keys_times_lines() {
   fm_trace_run "$dir/trace25w" '+XT ' status_open_decisions_dated "$f25w"
   steps5=$(grep -cE '^\++XT' "$dir/trace5" || true)
   steps25=$(grep -cE '^\++XT' "$dir/trace25" || true)
-  bytes25=$(wc -c < "$dir/trace25" | tr -d ' ')
-  bytes25w=$(wc -c < "$dir/trace25w" | tr -d ' ')
+  bytes25=$(fm_trace_bytes "$dir/trace25")
+  bytes25w=$(fm_trace_bytes "$dir/trace25w")
   assert_equals 5 "$(printf '%s\n' "$out5" | grep -c .)" "the 5-open fixture did not leave 5 decisions open"
   assert_equals "$expected_count" "$(printf '%s\n' "$out25" | grep -c .)" "the fixture did not leave 25 decisions open"
   assert_equals "$expected_count" "$(printf '%s\n' "$out25w" | grep -c .)" "the wide-summary fixture did not leave 25 decisions open"
