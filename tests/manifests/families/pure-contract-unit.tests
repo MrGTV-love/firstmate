@@ -28,6 +28,7 @@ fm-documentation-audiences.test.sh
 fm-dod-contract.test.sh
 fm-dod-gate-mirror.test.sh
 fm-dod-lib.test.sh
+fm-dod-role-and-forge.test.sh
 fm-duration-native-sample.test.sh
 fm-duration.test.sh
 fm-ensure-agents-md.test.sh
@@ -62,6 +63,7 @@ fm-task-delivery.test.sh
 fm-test-fixed-waits.test.sh
 fm-test-isolation-proof.test.sh
 fm-test-manifests.test.sh
+fm-test-run-lane-guard.test.sh
 fm-test-run-moved-treehouse.test.sh
 fm-test-run-selection.test.sh
 fm-test-run.test.sh
