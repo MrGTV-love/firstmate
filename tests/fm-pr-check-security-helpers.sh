@@ -608,16 +608,16 @@ UNSAFE_LIFECYCLE_IDS=(
   'task$a'
 )
 
-# Runs one watcher under a hang guard that TERMs it and returns 124 once it has
-# used FM_TEST_WATCH_BOUND (default 60) seconds of its own time. The guard pauses while the file named by
-# FM_TEST_WATCH_BOUND_PAUSE exists, so a case that holds the watcher on work it
-# injects, or makes it wait on concurrent work it started, charges that work's
-# duration to itself instead of to the watcher.
+# Runs one watcher until it exits on its own wake; there is no wall-clock bound
+# on a step that must wake, so the runner's no-progress guard owns a hang.
 # FM_TEST_WATCH_STOP_WHEN names a file whose appearance ends a step meant to
 # stay silent: one second of watcher time after it exists the guard TERMs the
 # watcher and returns 124, so a silent step proves its poll ran (the caller
-# removes the watcher's .last-check and names it here) without spending the
-# whole bound, while a wake still exits the watcher with its own status first.
+# removes the watcher's .last-check and names it here), while a wake still
+# exits the watcher with its own status first. That second is not charged while
+# the file named by FM_TEST_WATCH_BOUND_PAUSE exists, so a case that holds the
+# watcher on work it injects charges that work's duration to itself.
+# fixed-wait: negative-assertion - the one-second silent window after STOP_WHEN proves no wake follows the completed sweep
 # FM_TEST_WATCH_HOME_VIA_ROOT=1 reaches the home only through FM_ROOT_OVERRIDE,
 # with FM_HOME unset, and FM_TEST_WATCH_SCRIPT runs another watcher copy.
 # FM_TEST_CHECK_TIMEOUT sets the per-check timeout for a case that exercises it.
@@ -638,8 +638,8 @@ run_watcher_bounded() {
     watch_root=$home
   fi
   shift 2
-  perl -MPOSIX=WNOHANG -MTime::HiRes=time,sleep -e 'my $pause=shift; my $left=shift; my $stop=shift; my $pid=fork; die unless defined $pid; if (!$pid) { exec @ARGV } my $last=time; while (waitpid($pid, WNOHANG) == 0) { my $now=time; my $spent=$now - $last; $last=$now; unless (length $pause && -e $pause) { $left -= $spent; $left = 1 if length $stop && -e $stop && $left > 1; $stop = "" if length $stop && -e $stop } if ($left <= 0) { kill "TERM", $pid; waitpid $pid, 0; exit 124 } sleep 0.02 } exit($? >> 8)' \
-    "${FM_TEST_WATCH_BOUND_PAUSE:-}" "${FM_TEST_WATCH_BOUND:-60}" "${FM_TEST_WATCH_STOP_WHEN:-}" env -u FM_HOME "${check_timeout_env[@]}" \
+  perl -MPOSIX=WNOHANG -MTime::HiRes=time,sleep -e 'my $pause=shift; my $stop=shift; my $left; my $pid=fork; die unless defined $pid; if (!$pid) { exec @ARGV } my $last=time; while (waitpid($pid, WNOHANG) == 0) { my $now=time; my $spent=$now - $last; $last=$now; unless (length $pause && -e $pause) { $left -= $spent if defined $left; $left = 1 if !defined $left && length $stop && -e $stop } if (defined $left && $left <= 0) { kill "TERM", $pid; waitpid $pid, 0; exit 124 } sleep 0.02 } exit($? >> 8)' \
+    "${FM_TEST_WATCH_BOUND_PAUSE:-}" "${FM_TEST_WATCH_STOP_WHEN:-}" env -u FM_HOME "${check_timeout_env[@]}" \
       ${home_env[@]+"${home_env[@]}"} FM_ROOT_OVERRIDE="$watch_root" FM_CHECK_INTERVAL="$check_interval" \
       FM_TEST_GH_LOG="${FM_TEST_GH_LOG:-$case_dir/gh.log}" FM_TEST_GLAB_LOG="${FM_TEST_GLAB_LOG:-$case_dir/glab.log}" \
       FM_TEST_GH_AXI_LOG="${FM_TEST_GH_AXI_LOG:-$case_dir/gh-axi.log}" FM_TEST_GERRIT_AXI_LOG="${FM_TEST_GERRIT_AXI_LOG:-$case_dir/gerrit-axi.log}" \
@@ -703,25 +703,15 @@ assert_no_final_poll() {
     || fail "failed publication left a registration name"
 }
 
+custom_signal_tree_gone() {  # <pid>...
+  local p
+  for p in "$@"; do ! process_is_live_non_zombie "$p" || return 1; done
+}
+
 custom_snapshot_signal_case() {  # <responsive|stopped>
-  local mode=$1 dir state child_pid_file launcher_pid_file pid child_pid launcher_pid check_pgid i rc
-  local active_check_grace=0 watcher_margin=10 test_margin=20 allowances launcher_cleanup guardian_grace
-  local stop_polls launcher_command group_states host
+  local mode=$1 dir state child_pid_file launcher_pid_file pid child_pid launcher_pid check_pgid rc
+  local launcher_command group_states host
   host=$(uname)
-  # In tenths of a second, from their one definitions. Custom captures use
-  # FM_ACTIVE_CHECK_GRACE=0. The watcher waits that grace, the launcher's own
-  # cleanup (TERM_SECONDS + LEFTOVER_GRACE) and its 1 s margin before it KILLs
-  # a stopped launcher; the guardian then gives TERM-resistant work
-  # TERM_SECONDS. The 2 s test margin covers interpreter starts and scheduling.
-  # This is a bound on requested shutdown, never on normally progressing work.
-  # Each tenth is ten 0.01 s polls, the unit the watcher's launcher wait
-  # counts, so host load stretches this wait as much as the watcher's.
-  allowances=$(python3 -c 'import math, runpy, sys
-proc, tree = (runpy.run_path(path) for path in sys.argv[1:])
-print(math.ceil((proc["TERM_SECONDS"] + tree["LEFTOVER_GRACE"]) * 10), math.ceil(proc["TERM_SECONDS"] * 10))' \
-    "$ROOT/bin/fm-proc-info.py" "$ROOT/bin/fm-proc-budget-tree.py") || fail "cannot read cleanup allowances"
-  read -r launcher_cleanup guardian_grace <<< "$allowances"
-  stop_polls=$((active_check_grace * 10 + launcher_cleanup + watcher_margin + guardian_grace + test_margin))
   dir=$(make_case "custom-snapshot-signal-$mode")
   state="$dir/home/state"
   child_pid_file="$dir/custom-child.pid"
@@ -751,14 +741,7 @@ SH
     > "$dir/watch.out" 2> "$dir/watch.err" &
   # shellcheck disable=SC2031 # The background PID is captured immediately in this shell.
   pid=$!
-  i=0
-  while [ "$i" -lt 100 ]; do
-    [ -s "$child_pid_file" ] && break
-    kill -0 "$pid" 2>/dev/null || break
-    sleep 0.02
-    i=$((i + 1))
-  done
-  [ -s "$child_pid_file" ] || fail "watcher did not start the custom check child"
+  fm_test_wait_until --while-alive "$pid" -- test -s "$child_pid_file" || fail "watcher did not start the custom check child"
   find "$state" -maxdepth 1 -name '.fm-custom-check.*' -print | grep . >/dev/null \
     || fail "watcher did not create the custom check snapshot"
   child_pid=$(cat "$child_pid_file")
@@ -778,19 +761,16 @@ SH
     kill -STOP "$launcher_pid" || fail "could not stop owned launcher"
   fi
   kill -TERM "$pid" 2>/dev/null || fail "could not signal watcher during custom check"
-  i=0
-  while { process_is_live_non_zombie "$pid" || process_is_live_non_zombie "$launcher_pid" \
-      || process_is_live_non_zombie "$child_pid"; } && [ "$i" -lt "$stop_polls" ]; do
-    perl -e 'select undef, undef, undef, 0.01 for 1 .. 10'
-    i=$((i + 1))
-  done
+  # The watcher owns the stopped launcher's KILL after its cleanup grace; a
+  # watcher that never exits goes quiet and fails the wait.
+  fm_test_wait_until --progress-file "$dir/watch.err" -- custom_signal_tree_gone "$pid" "$launcher_pid" "$child_pid" || true
   if process_is_live_non_zombie "$pid" || process_is_live_non_zombie "$launcher_pid" \
     || process_is_live_non_zombie "$child_pid"; then
     # Fault-injection failure must not leave a stopped launcher or check behind.
     kill -KILL "$launcher_pid" "$pid" 2>/dev/null || true
     kill -KILL -- "-$check_pgid" 2>/dev/null || true
     wait "$pid" 2>/dev/null || true
-    fail "signaled watcher did not exit within cleanup grace plus margin ($mode launcher)"
+    fail "signaled watcher did not exit ($mode launcher)"
   fi
   rc=0
   wait "$pid" || rc=$?
@@ -947,7 +927,7 @@ shift_registration_device() {  # <state> <id> [both|data|check]
 }
 
 start_poll_publish_holder() {  # <dir> <state> <id>
-  local dir=$1 state=$2 id=$3 i
+  local dir=$1 state=$2 id=$3
   PR_POLL_HOLDER_ACQUIRED="$dir/poll-publish-holder-acquired"
   PR_POLL_HOLDER_RELEASE="$dir/poll-publish-holder-release"
   PR_POLL_HOLDER_LOCK="$state/.pr-poll-publish-$id.lock"
@@ -966,10 +946,7 @@ SH
     "$dir/poll-publish-holder.sh" &
   # shellcheck disable=SC2031 # The background PID is captured immediately in this shell.
   PR_POLL_HOLDER_PID=$!
-  for i in $(seq 1 100); do
-    [ -e "$PR_POLL_HOLDER_ACQUIRED" ] && return 0
-    sleep 0.02
-  done
+  fm_test_wait_until --while-alive "$PR_POLL_HOLDER_PID" -- test -e "$PR_POLL_HOLDER_ACQUIRED" && return 0
   kill "$PR_POLL_HOLDER_PID" 2>/dev/null || true
   wait "$PR_POLL_HOLDER_PID" 2>/dev/null || true
   fail "poll publication holder did not acquire its lock"

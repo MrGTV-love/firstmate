@@ -1030,7 +1030,7 @@ test_matrix_omp_box_composer() {
 # composer, a draft typed while the turn ran, and the same draft wrapped onto a
 # second row. Reading the border as unknown hid a typed line that never
 # submitted from every busy caller.
-omp_box_busy_top() {  # <spinner> <elapsed>
+omp_box_busy_top() {  # <spinner> <elapsed>  # fixed-wait: pacing - a fixture function signature, not a wait
   printf '╭── %s %s > ◔ GPT-6-Astra 👁 > 🗑 …lab.m13m2O/project > ⑂ fm/fm-omp-lane-wake-unsubmitted *7 > S0.27 + 👁 0.05 ▶─7%%─┃272K───╮' "$1" "$2"
 }
 

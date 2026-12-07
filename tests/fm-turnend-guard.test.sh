@@ -570,11 +570,12 @@ test_hook_silent_with_live_lock_and_fresh_beacon() {
     exec 4<>"$1"
     printf "ready\n" >&3
     exec 3>&-
-    IFS= read -r -t 60 -u 4 _
+    IFS= read -r -t 60 -u 4 _  # fixed-wait: pacing - the holder leak cap; the test releases it, so nothing here decides pass/fail
   ' _ "$hold" &
   pid=$!
   signal=''
-  if ! IFS= read -r -t 10 -u 3 signal || [ "$signal" != ready ]; then
+  until IFS= read -r -t 1 -u 3 signal; do kill -0 "$pid" 2>/dev/null || break; done  # fixed-wait: pacing - a one-second read slice repeated while the holder lives; not a deadline
+  if [ "$signal" != ready ]; then
     printf 'live watcher holder readiness failed: pid=%s ready=%s hold=%s\n' "$pid" "$ready" "$hold" >&2
     kill "$pid" 2>/dev/null || true
     wait "$pid" 2>/dev/null || true

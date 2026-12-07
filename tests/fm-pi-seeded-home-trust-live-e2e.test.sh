@@ -60,12 +60,12 @@ seed_home() {  # <dir> <id>
   printf '# test charter\n' > "$dir/data/charter.md"
 }
 
-capture_until() {  # <session> <regex> <seconds> <out-file>
-  local session=$1 expect=$2 seconds=$3 out=$4
-  local target="$session:w" tail='' i limit
-  limit=$((seconds * 5))
-  for ((i = 0; i < limit; i++)); do
-    tail=$("$REAL_TMUX" -L "$SOCKET" capture-pane -p -t "$target" -S -80 2>/dev/null) || true
+# No wall bound: Pi exiting ends the wait, and the runner's no-progress guard owns a hang.
+capture_until() {  # <session> <regex> <out-file>
+  local session=$1 expect=$2 out=$3
+  local target="$session:w" tail='' screen
+  while screen=$("$REAL_TMUX" -L "$SOCKET" capture-pane -p -t "$target" -S -80 2>/dev/null); do
+    tail=$screen
     if printf '%s' "$tail" | grep -qiE "$expect"; then
       printf '%s' "$tail" > "$out"
       return 0
@@ -76,6 +76,10 @@ capture_until() {  # <session> <regex> <seconds> <out-file>
   return 1
 }
 
+# Either outcome ends a wait, so a regression fails at once instead of hanging.
+TRUST_PROMPT='Trust project folder'
+PAST_TRUST='fm-primary-turnend-guard|fm-primary-pi-watch|No models available|escape interrupt'
+
 # --- 1. Fresh seeded home WITHOUT --approve stalls on the trust dialog ------
 SEED="$LAB/seeded-stall"
 seed_home "$SEED" lab-sm-stall
@@ -83,8 +87,8 @@ seed_home "$SEED" lab-sm-stall
   env HOME="$LAB/home-stall" PI_CODING_AGENT_DIR="$PI_DIR" PI_OFFLINE=1 \
   "$PI_BIN" --no-session --no-skills --no-prompt-templates \
   || fail "could not launch pi without --approve"
-if ! capture_until stall 'Trust project folder' 15 "$LAB/pane-stall.txt"; then
-  fail "seeded home without --approve never showed Trust project folder? within 15s:
+if ! capture_until stall "$TRUST_PROMPT|$PAST_TRUST" "$LAB/pane-stall.txt" || ! grep -qi "$TRUST_PROMPT" "$LAB/pane-stall.txt"; then
+  fail "seeded home without --approve never showed Trust project folder? before Pi exited:
 $(cat "$LAB/pane-stall.txt")"
 fi
 "$REAL_TMUX" -L "$SOCKET" send-keys -t stall:w Escape >/dev/null 2>&1 || true
@@ -100,9 +104,8 @@ printf '{}\n' > "$PI_DIR/trust.json"
   env HOME="$LAB/home-approve" PI_CODING_AGENT_DIR="$PI_DIR" PI_OFFLINE=1 \
   "$PI_BIN" --approve --no-session --no-skills --no-prompt-templates \
   || fail "could not launch pi with --approve"
-if ! capture_until approve 'fm-primary-turnend-guard|fm-primary-pi-watch|No models available|escape interrupt' 15 \
-  "$LAB/pane-approve.txt"; then
-  fail "seeded home with --approve never reached a post-trust TUI within 15s:
+if ! capture_until approve "$TRUST_PROMPT|$PAST_TRUST" "$LAB/pane-approve.txt"; then
+  fail "seeded home with --approve never reached a post-trust TUI before Pi exited:
 $(cat "$LAB/pane-approve.txt")"
 fi
 if printf '%s' "$(cat "$LAB/pane-approve.txt")" | grep -qiE 'Trust project folder'; then
@@ -126,8 +129,8 @@ printf '{}\n' > "$PI_DIR/trust.json"
   env HOME="$LAB/home-unseeded" PI_CODING_AGENT_DIR="$PI_DIR" PI_OFFLINE=1 \
   "$PI_BIN" --no-session --no-skills --no-prompt-templates \
   || fail "could not launch pi on an unseeded path"
-if ! capture_until unseeded 'Trust project folder' 15 "$LAB/pane-unseeded.txt"; then
-  fail "unseeded path without --approve never showed Trust project folder? within 15s:
+if ! capture_until unseeded "$TRUST_PROMPT|$PAST_TRUST" "$LAB/pane-unseeded.txt" || ! grep -qi "$TRUST_PROMPT" "$LAB/pane-unseeded.txt"; then
+  fail "unseeded path without --approve never showed Trust project folder? before Pi exited:
 $(cat "$LAB/pane-unseeded.txt")"
 fi
 "$REAL_TMUX" -L "$SOCKET" send-keys -t unseeded:w Escape >/dev/null 2>&1 || true

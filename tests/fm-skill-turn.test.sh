@@ -110,7 +110,7 @@ const server = http.createServer((req, res) => {
         const nm = k.replace(/^fits::/, '');
         answers[k] = { type: 'noul', noul: scoreOverride[nm] ?? 0.05 };
       }
-      setTimeout(() => {
+      setTimeout(() => { // fixed-wait: pacing - the fake provider answers after orDelayMs to force contention; nothing here decides pass/fail
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ model: '~typesafe/jev-latest', answers, usage: { input_tokens: 260, output_tokens: 8 } }));
       }, orDelayMs);
