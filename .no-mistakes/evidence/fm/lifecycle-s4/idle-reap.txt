@@ -1,0 +1,7 @@
+ok - a finished-looking phase never stands in for the worker's done
+ok - the graded phase of the current head decides whether finished work is reaped
+ok - a declared wait after a merged accept is parked with its reason
+ok - a declared wait before an accepted PR lands is parked with its reason
+ok - a worker with a dated hold or an open dependency is parked with the row's reason
+ok - the idle-reap phase read never probes the endpoint
+ok - a wedged backlog read parks tasks without waiting once per task

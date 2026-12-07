@@ -1,0 +1,14 @@
+1 queued (capacity refused)        phase: queued · reason: capacity-refused · capacity-refused dispatch with no task record
+2 running (meta)                   phase: running · reason: record · task record present
+2b running working                 phase: running · reason: record · task record present (last status working)
+3 grading (done, no verdict)       phase: grading · reason: done-unverdicted · done with no verdict for the current head
+4 fixing (reject)                  phase: fixing · reason: verdict-reject · verdict reject for the current head
+5 landing (accept)                 phase: landing · reason: verdict-accept · verdict accept for the current head not merged
+6 waiting-external (dated pause)   phase: running · reason: declared-wait · paused: waiting until 2099-01-01
+7 waiting-firstmate (dead outranks) phase: waiting-firstmate · reason: endpoint-gone-waiting · endpoint unrecorded is gone without a done; last status paused: waiting until 2099-01-01
+8 waiting-captain (hold)           phase: grading · reason: done-unverdicted · done with no verdict for the current head
+9 closed (row done)                phase: grading · reason: done-unverdicted · done with no verdict for the current head
+6 waiting-external (dated pause)   phase: waiting-external · reason: paused-until · paused: waiting on vendor until 2099-01-01T00:00:00Z
+7 waiting-firstmate (dead outranks) phase: waiting-firstmate · reason: endpoint-gone-waiting · endpoint unrecorded is gone without a done; last status paused: waiting on vendor until 2099-01-01T00:00:00Z
+8 waiting-captain (hold)           phase: waiting-captain · reason: captain-hold · captain hold on the backlog row
+9 closed (row done)                phase: closed · reason: row-done · backlog row done

@@ -1,0 +1,20 @@
+ok - closed: a Done backlog row outranks the record, the endpoint and the log
+ok - waiting-captain: the backlog captain hold outranks a dead endpoint and a failed line
+ok - waiting-firstmate: an endpoint that is gone or holds only a shell, with no done
+ok - waiting-firstmate: last status blocked, needs-decision or failed
+ok - waiting-firstmate: a blocked verdict with blocked_owner=firstmate at the current head
+ok - waiting-external: live endpoint paused until a time, a dated hold, or a blocked-by edge
+ok - landing: an accept verdict at the current head, not merged
+ok - fixing: a reject verdict at the current head
+ok - grading: done at a head with no verdict, even after the worker exited
+ok - running: the task record exists and nothing earlier matched
+ok - queued: a capacity-refused attempt in the ledger; without one a plain row is unassigned
+ok - meta and backlog disagree: the row decides closed, the record decides running
+ok - paused until +30d and then dead derives waiting-firstmate
+ok - a supplied endpoint liveness replaces the endpoint probe
+ok - an undated pause and an undated non-captain hold fall through to running
+ok - reason tokens separate failed, endpoint loss, asking, waiting and the other rows
+ok - a declared wait outranks an accepted head whose PR merged
+ok - an accepted, unmerged head reads by the worker's declaration
+ok - verdict rows read absent today and work once a well-formed file for the head appears
+ok - the backlog row is read through tasks-axi when the caller does not supply it

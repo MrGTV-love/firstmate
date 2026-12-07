@@ -1,0 +1,6 @@
+ok - dispatch refuses a fresh spawn over an existing task record
+ok - manual and backlog-less homes refuse a fresh spawn over an existing task record
+ok - dispatch admits an In-flight row whose task record is gone
+ok - the away-posture branch refuses a fresh spawn over an existing task record
+ok - the away-posture branch refuses a record published after its early check
+ok - a journal-bearing task with a held row is refused

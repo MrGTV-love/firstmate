@@ -1,0 +1,8 @@
+ok - user git config does not change the ratchet verdict
+ok - grandfathered status-verb parsing passes
+ok - a seeded copy of the old regex in an existing script fails
+ok - fm-lint.sh fails a seeded copy of the old regex through the ratchet
+ok - status-verb parsing in a new script fails, by helper call or inline pattern
+ok - the phase owners and comment lines are exempt
+ok - migrating a site to the owner passes
+ok - an unresolvable comparison base fails closed
