@@ -1175,6 +1175,8 @@ case $mode in
   prose-only) served=; echo 'Terra quota exhausted (marker x); using openai-codex/gpt-6.1-sol' >&2; echo "switching to $MODEL now"; mode=pass ;;
   no-served) served=; mode=pass ;;
   bad-served) served="$MODEL extra"; mode=pass ;;
+  two-served) extra=deepseek/deepseek-v4-flash; mode=pass ;;
+  two-served-same) extra=openai-codex/gpt-6.1-sol; mode=pass ;;
   rc17) exit_rc=17; mode=pass ;;
   rc17-fail) exit_rc=17; mode=fail ;;
 esac
@@ -1198,6 +1200,7 @@ eol='\n'; [ "$mode" != crlf ] || eol='\r\n'
   [ "$mode" = fail-truncated ] || printf 'VERDICT: %s\n' "$word"
 } > "$D/review.md"
 [ -z "$served" ] || echo "served-model: $served"
+[ -z "${extra:-}" ] || echo "served-model: $extra"
 echo "rc=${exit_rc:-0} report=$D/review.md"
 exit "${exit_rc:-0}"
 SH
@@ -1266,7 +1269,7 @@ auto_helper() {  # <case_dir> <verb> [env...]: run bin/fm-pr-auto-review.py <ver
   local case_dir=$1 verb=$2 saved=$PR_MERGE rc=0
   shift 2
   PR_MERGE=${AUTO_BIN:-$ROOT/bin}/fm-pr-auto-review.py
-  FM_AUTO_CASE="$case_dir" FM_PR_AUTO_REVIEW_INTERVAL=0 FM_PR_AUTO_REVIEW_MERGE_RETRY="${AUTO_MERGE_RETRY:-600}" \
+  FM_AUTO_CASE="$case_dir" FM_PR_AUTO_REVIEW_INTERVAL=0 \
     run_pr_merge "$case_dir" "$verb" "${AUTO_TASK:-task-x1}" > "$case_dir/helper.out" 2> "$case_dir/helper.err" || rc=$?
   PR_MERGE=$saved
   return "$rc"

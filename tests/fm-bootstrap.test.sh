@@ -1147,6 +1147,44 @@ test_routine_bootstrap_confirmations_are_silent() {
   pass "bootstrap keeps routine tasks-axi, harness, dispatch, and already-live liveness confirmations silent"
 }
 
+# No tracked default review runner exists, so an unset runner must never read as
+# "automatic review is off": while a registered ship PR has no usable runner, every
+# session start says so, and naming a runner silences it.
+test_unset_review_runner_is_reported_at_session_start() {
+  local case_dir fixture root home fakebin out
+  case_dir="$TMP_ROOT/review-runner"
+  fixture=$(make_routine_bootstrap_fixture "$case_dir")
+  root=${fixture%%|*}; fixture=${fixture#*|}; home=${fixture%%|*}; fakebin=${fixture#*|}
+  # The routine fixture has no data directory, so its bootstrap stops before the config checks run.
+  # Only REVIEW_RUNNER lines are this case's subject; the fixture's secondmate reports its own sync.
+  mkdir -p "$home/data"
+  review_runner_bootstrap() {
+    PATH="$fakebin:$BASE_PATH" FM_BACKEND=tmux FM_HOME="$home" FM_ROOT_OVERRIDE="$root" \
+      FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" \
+      FM_FAKE_TREEHOUSE_LEASE_HELP=1 "$@" bash "$ROOT/bin/fm-bootstrap.sh" | grep '^REVIEW_RUNNER:' || true
+  }
+  out=$(review_runner_bootstrap env -u FM_REVIEW_RUNNER)
+  [ -z "$out" ] || fail "a home with no registered ship PR must stay silent, got: $out"
+  printf '%s\n' kind=ship mode=direct-PR pr=https://github.com/example/repo/pull/7 > "$home/state/ship-a.meta"
+  printf '%s\n' kind=scout mode=no-mistakes pr=https://github.com/example/repo/pull/8 > "$home/state/scout-b.meta"
+  out=$(review_runner_bootstrap env -u FM_REVIEW_RUNNER)
+  [ "$out" = "REVIEW_RUNNER: review runner unavailable: FM_REVIEW_RUNNER and config/review-runner are both unset; 1 registered ship PR(s) get no automatic review (ship-a); name an absolute executable runner in FM_REVIEW_RUNNER or config/review-runner" ] \
+    || fail "an unset runner with a registered ship PR must be one REVIEW_RUNNER line naming the task, got: $out"
+  printf '%s\n' relative/run-review.sh > "$home/config/review-runner"
+  out=$(review_runner_bootstrap env -u FM_REVIEW_RUNNER)
+  assert_contains "$out" "REVIEW_RUNNER: review runner unavailable: relative/run-review.sh is not an absolute path" \
+    "a relative runner must be reported too"
+  printf '#!/bin/sh\nexit 0\n' > "$case_dir/run-review.sh"
+  chmod +x "$case_dir/run-review.sh"
+  printf '%s\n' "$case_dir/run-review.sh" > "$home/config/review-runner"
+  out=$(review_runner_bootstrap env -u FM_REVIEW_RUNNER)
+  [ -z "$out" ] || fail "a usable config/review-runner must silence the diagnostic, got: $out"
+  rm -f "$home/config/review-runner"
+  out=$(review_runner_bootstrap env FM_REVIEW_RUNNER="$case_dir/run-review.sh")
+  [ -z "$out" ] || fail "a usable FM_REVIEW_RUNNER must silence the diagnostic, got: $out"
+  pass "an unset or unusable review runner is a REVIEW_RUNNER line at session start while a registered ship PR exists"
+}
+
 test_routine_bootstrap_contract_runs_under_system_bash() {
   local out
   [ -x /bin/bash ] || { pass "bootstrap routine contract skipped without /bin/bash"; return; }
@@ -2004,6 +2042,7 @@ test_fleet_sync_timeout_explicit_override_wins
 test_fleet_sync_timeout_empty_override_uses_default
 test_fleet_sync_timeout_is_computed_before_launch
 test_routine_bootstrap_confirmations_are_silent
+test_unset_review_runner_is_reported_at_session_start
 test_routine_bootstrap_contract_runs_under_system_bash
 test_network_phase_partitions_the_run
 test_model_freshness_is_a_deferred_diagnostic

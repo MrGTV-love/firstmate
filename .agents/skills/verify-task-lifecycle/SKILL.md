@@ -79,7 +79,7 @@ Each variant sets `Variant` to one mistake, and `check.sh --all` confirms that e
 | --- | --- | --- |
 | `variants/dead-endpoint.cfg` | The clock skips a dead endpoint whose worker paused, as `silent_report` and `recorded_stop` in `bin/fm_open_loops.py` do today. | `EveryOverdueIsPinged`, `TerminalOrHail`, `ReviewConverges` |
 | `variants/pause-outranks-death.cfg` | A declared wait matches before the dead-endpoint row, and the clock trusts the pause's unbounded until. | `EveryOverdueIsPinged`, `TerminalOrHail`, `ReviewConverges` |
-| `variants/no-round-cap.cfg` | No review round cap, as `FM_PR_AUTO_REVIEW_MAX_FAIL_ROUNDS=0` or an unreadable review history allows today. | `ReviewConverges` |
+| `variants/no-round-cap.cfg` | No review round cap, as `bin/fm-pr-auto-review.py` has by the owner's 2026-12-06 ruling: past its failed-head count it keeps reading and only informs Main. | `ReviewConverges` |
 | `variants/hail-once.cfg` | The clock hails only when entries equals `C`, and an answer keeps entries. | `TerminalOrHail` |
 | `variants/status-resets-due.cfg` | Any worker status line re-arms due, so chatter keeps a looping worker looking alive. | `TerminalOrHail`, `ReviewConverges` |
 | `variants/firstmate-relay.cfg` | A reject reaches the worker only through a firstmate relay, as a post-PR review FAIL does today. | `FirstmateOffReviewPath` |

@@ -97,7 +97,7 @@ auto_helper() {
   local case_dir=$1 verb=$2 saved=$PR_MERGE rc=0
   shift 2
   PR_MERGE=${AUTO_BIN:-$ROOT/bin}/fm-pr-auto-review.py
-  FM_AUTO_CASE="$case_dir" FM_PR_AUTO_REVIEW_INTERVAL=0 FM_PR_AUTO_REVIEW_MERGE_RETRY="${AUTO_MERGE_RETRY:-600}" \
+  FM_AUTO_CASE="$case_dir" FM_PR_AUTO_REVIEW_INTERVAL=0 \
     run_pr_merge "$case_dir" "$verb" "${AUTO_TASK:-task-x1}" > "$case_dir/helper.out" 2> "$case_dir/helper.err" || rc=$?
   PR_MERGE=$saved
   return "$rc"
