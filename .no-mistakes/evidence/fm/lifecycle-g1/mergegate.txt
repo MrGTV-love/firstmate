@@ -1,0 +1,3 @@
+MergeGate.cfg: every property holds over 119316 distinct states
+./check.sh MergeGate.cfg  13.72s user 0.47s system 552% cpu 2.567 total
+exit=0

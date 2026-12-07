@@ -1,0 +1,40 @@
+== no-base-tip: \* Violates: MergeSafe.
+variants/no-base-tip.cfg: MergeSafe violated (TLC status 13)
+Error: Action property MergeSafe is violated.
+Error: The behavior up to this point is:
+exit=
+== no-final-reread: \* Violates: MergeSafe.
+variants/no-final-reread.cfg: MergeSafe violated (TLC status 13)
+Error: Action property MergeSafe is violated.
+Error: The behavior up to this point is:
+exit=
+== train-tree: \* Violates: MergeSafe.
+variants/train-tree.cfg: MergeSafe violated (TLC status 13)
+Error: Action property MergeSafe is violated.
+Error: The behavior up to this point is:
+exit=
+== auto-armed: \* Violates: MergeSafe.
+variants/auto-armed.cfg: MergeSafe violated (TLC status 13)
+Error: Action property MergeSafe is violated.
+Error: The behavior up to this point is:
+exit=
+== verdict-other-head: \* Violates: MergeSafe.
+variants/verdict-other-head.cfg: MergeSafe violated (TLC status 13)
+Error: Action property MergeSafe is violated.
+Error: The behavior up to this point is:
+exit=
+== away-toctou: \* Violates: MergeSafe.
+variants/away-toctou.cfg: MergeSafe violated (TLC status 13)
+Error: Action property MergeSafe is violated.
+Error: The behavior up to this point is:
+exit=
+== unproved-outcome: \* Violates: ReportedImpliesMerged.
+variants/unproved-outcome.cfg: ReportedImpliesMerged violated (TLC status 12)
+Error: Invariant ReportedImpliesMerged is violated.
+Error: The behavior up to this point is:
+exit=
+== timer-retry: \* Violates: NoRepeatDeny.
+variants/timer-retry.cfg: NoRepeatDeny violated (TLC status 12)
+Error: Invariant NoRepeatDeny is violated.
+Error: The behavior up to this point is:
+exit=
