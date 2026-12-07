@@ -40,19 +40,12 @@ first_result() {  # <home> <source-id>
   return 1
 }
 
-wait_for_result() {  # <home> <source-id> [tries]
-  local n=${3:-150}
-  for _ in $(seq 1 "$n"); do
-    first_result "$1" "$2" >/dev/null 2>&1 && return 0
-    sleep 0.1
-  done
-  return 1
+wait_for_result() {  # <home> <source-id>
+  fm_test_wait_until --progress-file "$1/state/procevent-inbox" -- first_result "$1" "$2"
 }
 
-wait_for_file() {  # <file> [tries]
-  local n=${2:-150}
-  for _ in $(seq 1 "$n"); do [ -e "$1" ] && return 0; sleep 0.1; done
-  return 1
+wait_for_file() {  # <file>
+  fm_test_wait_until --progress-file "$1" -- test -e "$1"
 }
 
 # A condition that is true exactly when its trigger file exists, and counts
@@ -151,10 +144,8 @@ assert_grep 'action ran against' "$RESULT" "the outcome carries the action outpu
 assert_contains "$(when "$H" classify "$RESULT")" fired "classify reads the outcome"
 when "$H" terminal "$RESULT" || fail "a fired outcome must be terminal"
 # The generic runner retires a terminal source: no restart, no second fire.
-for _ in $(seq 1 100); do
-  [ ! -e "$H/state/procevent/when-fire.source" ] && break
-  sleep 0.1
-done
+fm_test_wait_until --progress-file "$H/state/procevent/when-fire.source" \
+  -- test ! -e "$H/state/procevent/when-fire.source" || true
 assert_absent "$H/state/procevent/when-fire.source" "a fired watch retires its registration"
 pe "$H" reconcile >/dev/null
 sleep 0.5
@@ -183,10 +174,8 @@ when "$H" arm flap --interval 0.1 --stable 2 \
   --condition "$FLAP" "$TMP_ROOT/flap-count" \
   --action "$ACT" "$FLAPLOG" >/dev/null
 pe "$H" reconcile >/dev/null
-for _ in $(seq 1 150); do
-  [ "$(count_lines "$TMP_ROOT/flap-count")" -ge 5 ] && break
-  sleep 0.1
-done
+flap_polled() { [ "$(count_lines "$TMP_ROOT/flap-count")" -ge 5 ]; }
+fm_test_wait_until --progress-file "$TMP_ROOT/flap-count" -- flap_polled || true
 [ "$(count_lines "$TMP_ROOT/flap-count")" -ge 5 ] || fail "the flapping condition was not polled enough to judge"
 assert_absent "$FLAPLOG" "a one-shot true below the stable count never fires the action"
 assert_absent "$H/state/when/when-flap.fired" "no fire was claimed"
@@ -288,11 +277,11 @@ assert_grep 'status: action-failed' "$RESULT" "the action timeout is captured as
 assert_grep 'action_exit: 124' "$RESULT" "the action timeout uses the shared timeout status"
 wait_for_file "$DESCENDANT_PID" || fail "the timeout fixture did not record its descendant"
 descendant_pid=$(cat "$DESCENDANT_PID")
-for _ in $(seq 1 20); do
-  descendant_state=$(ps -o stat= -p "$descendant_pid" 2>/dev/null | tr -d ' ' || true)
-  case "$descendant_state" in ''|Z*) break ;; esac
-  sleep 0.1
-done
+descendant_gone() {
+  case "$(ps -o stat= -p "$1" 2>/dev/null | tr -d ' ' || true)" in ''|Z*) return 0 ;; esac
+  return 1
+}
+fm_test_wait_until --while-alive "$descendant_pid" -- descendant_gone "$descendant_pid" || true
 descendant_state=$(ps -o stat= -p "$descendant_pid" 2>/dev/null | tr -d ' ' || true)
 case "$descendant_state" in
   ''|Z*) ;;

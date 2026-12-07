@@ -1000,9 +1000,10 @@ PL
   pass "queued roots and memory retries record precise analysis durations without EPOCHREALTIME"
 }
 
+lint_pid_gone() { ! kill -0 "$1" 2>/dev/null; }
 test_worker_trees_stop_on_signal() {
   local tmp fakebin fixture jobs telemetry lint_tmp pid_file out_file telemetry_file
-  local parent_pid shellcheck_pid i parent_rc survivor
+  local parent_pid shellcheck_pid parent_rc survivor
   tmp=$(fm_test_tmproot fm-lint-signal)
   mkdir -p "$tmp"
   fakebin=$(fm_fakebin "$tmp")
@@ -1036,13 +1037,7 @@ SH
         FM_LINT_TELEMETRY="$telemetry_file" FM_TEST_SHELLCHECK_PID="$pid_file" \
         "$LINT" "$fixture" > "$out_file" 2>&1 &
       parent_pid=$!
-      i=0
-      while [ "$i" -lt 500 ] && [ ! -s "$pid_file" ]; do
-        kill -0 "$parent_pid" 2>/dev/null || break
-        sleep 0.01
-        i=$((i + 1))
-      done
-      [ -s "$pid_file" ] || {
+      fm_test_wait_until --while-alive "$parent_pid" --progress-file "$pid_file" -- test -s "$pid_file" || {
         kill -TERM "$parent_pid" 2>/dev/null || true
         wait "$parent_pid" 2>/dev/null || true
         fail "jobs=$jobs telemetry=$telemetry did not start ShellCheck"
@@ -1053,12 +1048,7 @@ SH
       parent_rc=0
       wait "$parent_pid" 2>/dev/null || parent_rc=$?
       survivor=0
-      i=0
-      while [ "$i" -lt 100 ] && kill -0 "$shellcheck_pid" 2>/dev/null; do
-        sleep 0.01
-        i=$((i + 1))
-      done
-      if kill -0 "$shellcheck_pid" 2>/dev/null; then
+      if ! fm_test_wait_until --while-alive "$shellcheck_pid" -- lint_pid_gone "$shellcheck_pid"; then
         survivor=1
         kill -KILL "$shellcheck_pid" 2>/dev/null || true
       fi
@@ -1520,7 +1510,7 @@ test_unbounded_root_under_resident_bound_is_untouched() {
 }
 
 test_resident_watch_ends_its_command_when_its_owner_dies() {
-  local tmp owner_pid command_pid i
+  local tmp owner_pid command_pid
   if [ "$(uname)" != Darwin ]; then
     pass "SKIP (the resident-memory watch runs only on macOS): owner-death check"
     return
@@ -1528,18 +1518,14 @@ test_resident_watch_ends_its_command_when_its_owner_dies() {
   tmp=$(fm_test_tmproot fm-lint-rss-owner)
   # The owner is killed outright, so no signal reaches the watch: it must see the
   # lost parent and end the command's own process group.
-  bash -c 'perl "$1" rsswatch 8388608 "$2" -- bash -c "echo \$\$ > \"\$1\"; exec sleep 30" _ "$3" & wait' \
+  bash -c 'perl "$1" rsswatch 8388608 "$2" -- bash -c "echo \$\$ > \"\$1\"; exec sleep 3600" _ "$3" & wait' \
     _ "$ROOT/bin/fm-lint-cache.pl" "$tmp/rss" "$tmp/command.pid" > /dev/null 2>&1 &
   owner_pid=$!
-  i=0
-  while [ "$i" -lt 500 ] && [ ! -s "$tmp/command.pid" ]; do sleep 0.01; i=$((i + 1)); done
-  [ -s "$tmp/command.pid" ] || { kill -KILL "$owner_pid" 2>/dev/null || true; fail "the watched command did not start"; }
+  fm_test_wait_until --while-alive "$owner_pid" --progress-file "$tmp/command.pid" -- test -s "$tmp/command.pid" || { kill -KILL "$owner_pid" 2>/dev/null || true; fail "the watched command did not start"; }
   command_pid=$(cat "$tmp/command.pid")
   kill -KILL "$owner_pid" 2>/dev/null || true
   wait "$owner_pid" 2>/dev/null || true
-  i=0
-  while [ "$i" -lt 300 ] && kill -0 "$command_pid" 2>/dev/null; do sleep 0.01; i=$((i + 1)); done
-  if kill -0 "$command_pid" 2>/dev/null; then
+  if ! fm_test_wait_until --while-alive "$command_pid" -- lint_pid_gone "$command_pid"; then
     kill -KILL "$command_pid" 2>/dev/null || true
     fail "the watched command $command_pid outlived its killed owner"
   fi

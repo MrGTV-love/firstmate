@@ -47,14 +47,14 @@ case "${1-}" in
     # spawning processes for as long as the host stays up.
     limit=${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}
     while [ ! -e "$state/poll-trigger" ]; do
-      [ "$SECONDS" -lt "$limit" ] || exit 75
+      [ "$SECONDS" -lt "$limit" ] || exit 75  # fixed-wait: pacing - listener stub leak cap (tests/lib.sh); the trigger file ends it
       sleep 0.05
     done
     printf 'session:\n  status: ended\n'
     if [ -e "$state/hold-after-terminal" ]; then
       : > "$state/terminal-emitted"
       while [ -e "$state/hold-after-terminal" ]; do
-        [ "$SECONDS" -lt "$limit" ] || exit 75
+        [ "$SECONDS" -lt "$limit" ] || exit 75  # fixed-wait: pacing - listener stub leak cap (tests/lib.sh); the test removes the hold
         sleep 0.05
       done
     fi
@@ -551,11 +551,7 @@ test_build_reopens_a_session_the_captain_ended() {
   # that trusts the exit status arms a poll nothing can ever attach to.
   : > "$home/lavish-state/hold-after-terminal"
   : > "$home/lavish-state/poll-trigger"
-  for _ in $(seq 1 100); do
-    [ -e "$home/lavish-state/terminal-emitted" ] && break
-    sleep 0.05
-  done
-  [ -e "$home/lavish-state/terminal-emitted" ] \
+  fm_test_wait_until --progress-file "$home/lavish-state/terminal-emitted" -- test -e "$home/lavish-state/terminal-emitted" \
     || fail "the old listener did not receive its terminal result"
   rm -f "$home/lavish-state/poll-trigger"
   end_session_as_captain "$home"

@@ -1412,7 +1412,7 @@ EOF
 }
 
 test_non_pool_reassociation_serializes_copy_ownership() {
-  local shape dir id other new alias real_git pid i first_rc second_rc retry_rc out
+  local shape dir id other new alias real_git pid first_rc second_rc retry_rc out
   real_git=$(command -v git)
   for shape in direct alias; do
     id="reassoc-owner-$shape"
@@ -1438,10 +1438,7 @@ if [ "\${3:-}" = update-ref ]; then
   case "\${4:-}" in
     refs/fm/anchor/$id-*)
       : > "$dir/scanned"
-      for ((i=0; i < 1000; i++)); do
-        [ ! -e "$dir/release" ] || break
-        sleep 0.01
-      done
+      until [ -e "$dir/release" ] || [ ! -d "$dir" ]; do sleep 0.01; done
       [ -e "$dir/release" ] || exit 1
       ;;
   esac
@@ -1451,11 +1448,7 @@ EOF
     chmod +x "$dir/fakebin/git"
     run_control "$dir" "$id" reassociate --worktree "$new" --note moved > "$dir/first.out" &
     pid=$!
-    for ((i=0; i < 1000; i++)); do
-      [ ! -e "$dir/scanned" ] || break
-      kill -0 "$pid" 2>/dev/null || break
-      sleep 0.01
-    done
+    fm_test_wait_until --while-alive "$pid" -- test -e "$dir/scanned" || true
     second_rc=0
     out=$(run_control "$dir" "$other" reassociate --worktree "$alias" --note moved) || second_rc=$?
     : > "$dir/release"
@@ -2256,7 +2249,7 @@ meta_lock_is_held() {  # <case-dir> <id>
 # record it names must be locked for that whole span: a writer of either record
 # that slipped in would have its change overwritten by the staged copy.
 test_joint_reassociation_holds_every_records_meta_lock() {
-  local shape ida idb dir slot na nb real_git pid i rc id first second lost out
+  local shape ida idb dir slot na nb real_git pid rc id first second lost out
   real_git=$(command -v git)
   for shape in command-task-first command-task-second; do
     ida="joint-a-locks-$shape"
@@ -2277,10 +2270,7 @@ if [ "\${3:-}" = update-ref ]; then
   case "\${4:-}" in
     refs/fm/anchor/*)
       : > "$dir/paused"
-      for ((i=0; i < 2000; i++)); do
-        [ ! -e "$dir/release" ] || break
-        sleep 0.01
-      done
+      until [ -e "$dir/release" ] || [ ! -d "$dir" ]; do sleep 0.01; done
       [ -e "$dir/release" ] || exit 1
       ;;
   esac
@@ -2294,11 +2284,7 @@ EOF
       run_control "$dir" "$first" reassociate --worktree "$na" --also "$second=$nb" --note "Both leave the root." > "$dir/call.out" &
     fi
     pid=$!
-    for ((i=0; i < 2000; i++)); do
-      [ ! -e "$dir/paused" ] || break
-      kill -0 "$pid" 2>/dev/null || break
-      sleep 0.01
-    done
+    fm_test_wait_until --while-alive "$pid" -- test -e "$dir/paused" || true
     lost=
     if [ -e "$dir/paused" ]; then
       for id in "$ida" "$idb"; do

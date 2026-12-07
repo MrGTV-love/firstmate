@@ -75,12 +75,7 @@ remote_env() {
 }
 
 wait_for() {
-  local path=$1
-  for _ in $(seq 1 100); do
-    [ -e "$path" ] && return 0
-    sleep 0.05
-  done
-  return 1
+  fm_test_wait_until --progress-file "$1" -- test -e "$1"
 }
 
 reply_owner() {
@@ -93,25 +88,28 @@ stop_reply_listener() {
   pid=$(sed -n '2p' "$CLAIMS/$SID.claim" 2>/dev/null || true)
   case "$pid" in ''|*[!0-9]*) return 0 ;; esac
   kill -TERM -- -"$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null || true
-  for _ in $(seq 1 80); do
-    kill -0 "$pid" 2>/dev/null || return 0
-    sleep 0.05
+  fm_test_wait_until --while-alive "$pid" -- gone "$pid"
+}
+gone() { ! kill -0 "$1" 2>/dev/null; }
+polls_at_least() { [ "$(wc -l < "$1" | tr -d ' ')" -ge "$2" ]; }
+poll_running() {
+  for job in "$TMP_ROOT"/remote-jobs/jobs/job-*; do
+    [ -d "$job" ] && [ "$(fm_remote_job_read_state "$job" 2>/dev/null || true)" = running ] && return 0
   done
   return 1
 }
 
 # Block until this generation's capture has been applied. Re-check ownership
 # while waiting: a live listener can exit after a replay supersedes its source.
-await_reply_result() { # <result-path>
-  local result=$1 handled=${1%.result}.handled _
-  for _ in $(seq 1 800); do
-    [ -s "$result" ] && [ -f "$handled" ] && return 0
-    if [ "$(reply_owner)" != live ]; then
-      remote_env "$ROOT/bin/fm-procevent.sh" start "$SID" >/dev/null 2>&1 &
-    fi
-    sleep 0.05
-  done
+reply_result_applied() { # <result-path>; restarts a listener that a replay retired
+  [ -s "$1" ] && [ -f "${1%.result}.handled" ] && return 0
+  if [ "$(reply_owner)" != live ]; then
+    remote_env "$ROOT/bin/fm-procevent.sh" start "$SID" >/dev/null 2>&1 &
+  fi
   return 1
+}
+await_reply_result() { # <result-path>
+  fm_test_wait_until --progress-file "$1" -- reply_result_applied "$1"
 }
 
 sha256_file() {
@@ -161,12 +159,8 @@ remote_env "$ROOT/bin/fm-procevent.sh" start "$SID" > "$TMP_ROOT/start-one.out" 
 wait_for "$CLAIMS/$SID.claim" || fail "process-event runner never claimed the remote reply source"
 printf 'done [corr=0123456789abcdef] [at=1700000000]: build verified report=data/reply/report.md\n' \
   >> "$REMOTE/state/parent-replies.status"
-RESULT=
-for _ in $(seq 1 800); do
-  RESULT=$(find "$PARENT/state/procevent-inbox" -name "$SID.1.result" -print -quit 2>/dev/null || true)
-  [ -n "$RESULT" ] && [ -f "${RESULT%.result}.handled" ] && break
-  sleep 0.05
-done
+first_result_applied() { local r; r=$(find "$PARENT/state/procevent-inbox" -name "$SID.1.result" -print -quit 2>/dev/null) && [ -n "$r" ] && [ -f "${r%.result}.handled" ]; }
+fm_test_wait_until --progress-file "$PARENT/state/procevent-inbox" -- first_result_applied || true  # the RESULT check below names the failure
 RESULT=$(find "$PARENT/state/procevent-inbox" -name "$SID.1.result" -print -quit 2>/dev/null || true)
 if [ -z "$RESULT" ]; then
   printf 'runner output:\n%s\n' "$(cat "$TMP_ROOT/start-one.out")" >&2
@@ -717,8 +711,7 @@ perl -MFcntl=:flock -e '
   sleep 300;
 ' "$PARENT/state/ios.status" "$TMP_ROOT/lock-holder.ready" &
 lock_holder=$!
-for _ in $(seq 1 150); do [ -s "$TMP_ROOT/lock-holder.ready" ] && break; sleep 0.1; done
-[ -s "$TMP_ROOT/lock-holder.ready" ] || { kill -9 "$lock_holder" 2>/dev/null; fail "the lock holder did not start"; }
+fm_test_wait_until --while-alive "$lock_holder" -- test -s "$TMP_ROOT/lock-holder.ready" || { kill -9 "$lock_holder" 2>/dev/null; fail "the lock holder did not start"; }
 kill -STOP "$lock_holder"
 remote_env "$ROOT/bin/fm-procevent.sh" start "$SID" >/dev/null 2>&1 || true
 RESULT_LOCKED="$PARENT/state/procevent-inbox/$SID.$GEN.result"
@@ -747,16 +740,9 @@ mirrored_cursor_is_current "the retried locked-stream delta did not advance the 
 pass "a mirror append refused on a held lock retries with the cursor unchanged and no -capped blocker, and applies once the lock is free"
 
 # The whole-log recapture re-fetches every document the log offers, one remote
-# job at a time, so it needs far more than one await_reply_result budget on a
-# loaded runner. Each attempt is a full wait that re-checks ownership of the
-# source, so the recapture is bounded by RECAPTURE_WAIT_ATTEMPTS of them.
-RECAPTURE_WAIT_ATTEMPTS=3
+# job at a time; await_reply_result waits on the outcome with no time budget.
 await_recapture_result() { # <result-path>
-  local attempt
-  for attempt in $(seq 1 "$RECAPTURE_WAIT_ATTEMPTS"); do
-    await_reply_result "$1" && return 0
-  done
-  return 1
+  await_reply_result "$1"
 }
 
 # A source line remains the replay identity even when document availability
@@ -886,34 +872,22 @@ FM_REMOTE_REPLY_POLL_LOG="$TMP_ROOT/reply-polls" \
   remote_env "$ROOT/bin/fm-procevent.sh" start "$SID" >/dev/null 2>&1 &
 wait_for "$CLAIMS/$SID.claim" || fail "continuous reply listener never claimed the source"
 HELD_PID=$(sed -n '2p' "$CLAIMS/$SID.claim")
-polls=0
-for _ in $(seq 1 120); do
-  polls=$(wc -l < "$TMP_ROOT/reply-polls" | tr -d ' ')
-  [ "$polls" -ge 2 ] && break
-  sleep 0.25
-done
-[ "$polls" -ge 2 ] || fail "the reply listener did not poll twice while still owned"
+fm_test_wait_until --while-alive "$HELD_PID" -- polls_at_least "$TMP_ROOT/reply-polls" 2 \
+  || fail "the reply listener did not poll twice while still owned"
 [ "$(reply_owner)" = live ] || fail "the reply listener dropped its claim between empty waits"
 [ "$(sed -n '2p' "$CLAIMS/$SID.claim")" = "$HELD_PID" ] \
   || fail "an empty wait replaced the reply listener"
 printf 'working [corr=abcdefabcdefabcd]: held across an empty wait\n' \
   >> "$REMOTE/state/parent-replies.status"
-for _ in $(seq 1 80); do
-  grep -q 'held across an empty wait' "$PARENT/state/ios.status" && break
-  sleep 0.1
-done
-grep -q 'held across an empty wait' "$PARENT/state/ios.status" \
+fm_test_wait_until --while-alive "$HELD_PID" -- grep -q 'held across an empty wait' "$PARENT/state/ios.status" \
   || fail "a delta appended while the listener was owned was not mirrored"
 GEN=$((GEN + 1))
 [ "$(sed -n '2p' "$CLAIMS/$SID.claim")" = "$HELD_PID" ] \
   || fail "a delta replaced the reply listener"
 polls_after_delta=$(wc -l < "$TMP_ROOT/reply-polls" | tr -d ' ')
-for _ in $(seq 1 120); do
-  polls=$(wc -l < "$TMP_ROOT/reply-polls" | tr -d ' ')
-  [ "$polls" -gt "$polls_after_delta" ] && break
-  sleep 0.25
-done
-[ "$polls" -gt "$polls_after_delta" ] || fail "the reply listener did not poll again after a delta"
+fm_test_wait_until --while-alive "$HELD_PID" -- polls_at_least "$TMP_ROOT/reply-polls" $((polls_after_delta + 1)) \
+  || fail "the reply listener did not poll again after a delta"
+polls=$(wc -l < "$TMP_ROOT/reply-polls" | tr -d ' ')
 [ "$(reply_owner)" = live ] || fail "the reply listener dropped its claim after a delta"
 [ "$(sed -n '2p' "$CLAIMS/$SID.claim")" = "$HELD_PID" ] \
   || fail "the post-delta poll was a new listener"
@@ -965,18 +939,8 @@ pass "persistent ingestion failure leaves exactly one durable capture"
 rm -f -- "$PARENT/state/remote-replies/ios.caught-up"
 remote_env "$ADAPTER" source ios > "$TMP_ROOT/preempted-source.out" 2>&1 &
 PREEMPTED_SOURCE=$!
-running_poll=''
-for _ in $(seq 1 100); do
-  for job in "$TMP_ROOT"/remote-jobs/jobs/job-*; do
-    [ -d "$job" ] || continue
-    if [ "$(fm_remote_job_read_state "$job" 2>/dev/null || true)" = running ]; then
-      running_poll=$job
-      break 2
-    fi
-  done
-  sleep 0.05
-done
-[ -n "$running_poll" ] || fail "the reply poll did not begin running before preemption"
+fm_test_wait_until --while-alive "$PREEMPTED_SOURCE" -- poll_running \
+  || fail "the reply poll did not begin running before preemption"
 remote_env "$ROOT/bin/fm-on.sh" ios fm-remote-file.sh get data/reply/report.md 262144 >/dev/null
 set +e
 wait "$PREEMPTED_SOURCE"
@@ -998,26 +962,11 @@ FM_REMOTE_REPLY_POLL_LOG="$TMP_ROOT/preempted-polls" FM_PROCEVENT_LAUNCH_FLOOR_S
 PREEMPTED_RUNNER=$!
 wait_for "$CLAIMS/$SID.claim" || fail "the preempted-listener case never claimed the source"
 HELD_PID=$(sed -n '2p' "$CLAIMS/$SID.claim")
-running_poll=''
-for _ in $(seq 1 100); do
-  for job in "$TMP_ROOT"/remote-jobs/jobs/job-*; do
-    [ -d "$job" ] || continue
-    if [ "$(fm_remote_job_read_state "$job" 2>/dev/null || true)" = running ]; then
-      running_poll=$job
-      break 2
-    fi
-  done
-  sleep 0.05
-done
-[ -n "$running_poll" ] || fail "the listener's poll did not begin running before preemption"
+fm_test_wait_until --while-alive "$PREEMPTED_RUNNER" -- poll_running \
+  || fail "the listener's poll did not begin running before preemption"
 remote_env "$ROOT/bin/fm-on.sh" ios fm-remote-file.sh get data/reply/report.md 262144 >/dev/null
-polls=0
-for _ in $(seq 1 120); do
-  polls=$(wc -l < "$TMP_ROOT/preempted-polls" | tr -d ' ')
-  [ "$polls" -ge 2 ] && break
-  sleep 0.25
-done
-[ "$polls" -ge 2 ] || fail "the preempted listener did not poll again"
+fm_test_wait_until --while-alive "$PREEMPTED_RUNNER" -- polls_at_least "$TMP_ROOT/preempted-polls" 2 \
+  || fail "the preempted listener did not poll again"
 case "$(ps -p "$PREEMPTED_RUNNER" -o stat= 2>/dev/null)" in
   ''|Z*) fail "a preempted poll ended the reply listener" ;;
 esac

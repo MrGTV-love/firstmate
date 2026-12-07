@@ -63,6 +63,9 @@
 # backend-purity check. The backend-purity check rejects direct Beads CLI
 # invocations in the core bin/ and bin/backends/ scripts so every configured
 # backlog backend follows the same tasks-axi lifecycle path.
+# Every mode also runs bin/fm-test-fixed-waits.py check, which refuses a fixed
+# wall-clock bound on a positive outcome in a test (every test file by
+# default, only the explicit tests/ paths when paths are given).
 # Successful source-aware checks are shared across worktrees via content hashes
 # of the root, its source closure, the analysis arguments, owner, helper, platform,
 # and ShellCheck binary. Identical concurrent misses share one check through flock.
@@ -668,6 +671,24 @@ fm_lint_pin_literals() {
 $(fm_tool_retired)
 EOF
   return "$rc"
+}
+
+# Tests must not fail because healthy code was slow: a fixed wall-clock bound on
+# a positive outcome is refused unless annotated as a negative assertion, the
+# product timeout under test, or pacing. bin/fm-test-fixed-waits.py owns the
+# patterns and annotations. Default lint checks every test file; explicit paths
+# check only the explicit tests/ files.
+fm_lint_run_fixed_waits() {
+  local path
+  local -a targets=()
+  [ -r "$SELF_DIR/fm-test-fixed-waits.py" ] || return 0
+  if [ "$EXPLICIT_PATHS" -eq 1 ]; then
+    for path in "${ROOTS[@]}"; do
+      case "$path" in tests/*|./tests/*|"$ROOT"/tests/*) [ -f "$path" ] && targets+=("$path") ;; esac
+    done
+    [ "${#targets[@]}" -gt 0 ] || return 0
+  fi
+  python3 "$SELF_DIR/fm-test-fixed-waits.py" check ${targets[@]+"${targets[@]}"}
 }
 
 # Backend adapters belong behind tasks-axi. Keep direct Beads CLI invocations
@@ -1818,6 +1839,7 @@ if [ "$CHANGED_MODE" -eq 1 ] && [ "$ROOT_COUNT" -eq 0 ]; then
   overall_rc=0
   fm_lint_run_backend_purity || overall_rc=$?
   fm_lint_pin_literals || overall_rc=$?
+  fm_lint_run_fixed_waits || overall_rc=$?
   fm_lint_run_workflows || overall_rc=$?
   exit "$overall_rc"
 fi
@@ -2218,6 +2240,7 @@ fi
 purity_rc=0
 fm_lint_run_backend_purity || purity_rc=$?
 fm_lint_pin_literals || purity_rc=$?
+fm_lint_run_fixed_waits || purity_rc=$?
 if [ "$overall_rc" -eq 0 ] && [ "$purity_rc" -ne 0 ]; then
   overall_rc=$purity_rc
 fi

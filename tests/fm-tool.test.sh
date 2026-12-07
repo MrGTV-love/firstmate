@@ -349,7 +349,7 @@ test_killed_install_never_blocks_the_next() {
   kill -TERM -- "-$pid" 2>/dev/null || fail "could not terminate the install"
   wait "$pid" 2>/dev/null
   # The install subshell cleans up as it exits, which can trail its parent.
-  fm_test_wait_until --inactivity 10 --progress-file "$w/curl.log" -- fm_tool_killed_staging_gone \
+  fm_test_wait_until --progress-file "$w/curl.log" -- fm_tool_killed_staging_gone \
     || fail "a terminated install left its staging"
   [ -z "$(find "$w/cache" -type f)" ] || fail "a terminated install published a file"
   # A supervisor may signal only the requester's PID. Its install subshell
@@ -365,7 +365,7 @@ test_killed_install_never_blocks_the_next() {
   kill -TERM "$pid" 2>/dev/null || fail "could not terminate the requester"
   wait "$pid" 2>/dev/null
   : > "$w/gate"
-  fm_test_wait_until --inactivity 10 --progress-file "$w/curl.log" -- fm_tool_killed_requester_settled \
+  fm_test_wait_until --progress-file "$w/curl.log" -- fm_tool_killed_requester_settled \
     || fail "an install outliving its terminated requester left staging or a registry snapshot"
   [ -z "$(find "$w/cache" -type f)" ] || fail "an install published after its requester was terminated"
   # The requester may also be terminated and left unreaped by a parent that
@@ -390,7 +390,7 @@ test_killed_install_never_blocks_the_next() {
     || { : > "$w/gate" "$w/release"; fail "the terminated requester never became an unreaped zombie"; }
   # Only now, with the requester an unreaped zombie, let the download finish.
   : > "$w/gate"
-  fm_test_wait_until --inactivity 10 --progress-file "$w/curl.log" -- fm_tool_killed_requester_settled \
+  fm_test_wait_until --progress-file "$w/curl.log" -- fm_tool_killed_requester_settled \
     || { : > "$w/release"; fail "an install outliving its unreaped requester left staging or a registry snapshot"; }
   [ -z "$(find "$w/cache" -type f)" ] || fail "an install published for an unreaped, terminated requester"
   : > "$w/release"
@@ -470,9 +470,9 @@ SH
   wait "$pid" 2>/dev/null || rc=$?
   [ "$rc" -eq 143 ] || { : > "$w/publish-gate"; fail "the requester did not end by SIGTERM (exit $rc)"; }
   : > "$w/publish-gate"
-  fm_test_wait_until --inactivity 10 --progress-file "$w/curl.log" -- test -e "$path" \
+  fm_test_wait_until --progress-file "$w/curl.log" -- test -e "$path" \
     || fail "an install cancelled after its final check never published"
-  fm_test_wait_until --inactivity 10 --progress-file "$w/curl.log" -- fm_tool_killed_staging_gone_in "$w" \
+  fm_test_wait_until --progress-file "$w/curl.log" -- fm_tool_killed_staging_gone_in "$w" \
     || fail "an install cancelled after its final check left its staging"
   [ "$(fm_tool_sha256 "$path")" = "$want" ] || fail "a file published after a late cancel does not carry the registry digest"
   downloads=$(grep -c . "$w/curl.log")
