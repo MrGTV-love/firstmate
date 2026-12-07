@@ -104,7 +104,8 @@ If doctor reports an environment, authentication, or daemon problem, resolve tha
 
 Project removal is destructive.
 First obtain the captain's explicit removal decision, then inspect the current digest and authoritative repositories for in-flight or queued work, registered secondmate clones, linked worktrees, dirty files, unpushed commits, and any other unlanded work.
-Custody refs are unlanded work: removal refuses while `git -C <clone> for-each-ref refs/fm/custody/ refs/fm/anchor/ refs/heads/archive/` prints anything, because those refs, not a bundle, keep a task's unlanded commits ([`bin/fm-custody.sh`](../../../bin/fm-custody.sh)).
+Custody refs are unlanded work: removal refuses while `git -C <clone> for-each-ref refs/fm/custody/ refs/fm/anchor/` prints anything, because those refs, not a bundle, keep a task's unlanded commits ([`bin/fm-custody.sh`](../../../bin/fm-custody.sh)).
+An `archive/<task>-*` branch blocks removal only when `bin/fm-custody.sh prove <clone> <task> <archive-ref>` does not print `landed`.
 Run `bin/fm-custody.sh release <clone> <task>` for each task first, which deletes only the custody refs already landed, so the preflight sees only work still unlanded.
 If any dependency or unlanded work exists, stop and report it before changing anything.
 Never issue a raw removal command from Firstmate.
