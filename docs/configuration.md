@@ -3490,6 +3490,7 @@ In that shared Git directory the task keeps its own declared branch and the two 
 Both archive names are anchored at both ends on the whole task id, so another task's archive, including one whose id contains or extends this task's id, stays protected like its other branches.
 That holds for a task created after the profile was built, because the profile names only these two exact shapes and never a prefix.
 Any other archive name, such as `archive/<task>-submitted` without the hex suffix, stays refused.
+The task may also write its own custody refs and reflogs under `refs/fm/custody/<task>/` and `logs/refs/fm/custody/<task>/` ([`bin/fm-custody.sh`](../bin/fm-custody.sh)); every other task's custody stays refused. The `refs/fm`, `refs/fm/custody` and reflog parent folders may be created again only as directories, and never renamed or deleted.
 The task may also create the `refs/heads/archive` and `logs/refs/heads/archive` folders again after Git removes them empty, only as those exact folders, and it may never rename or delete them.
 When a project branch named `archive` fills either folder name with a file, Git refuses every `archive/` name in that project, so the launch keeps no archive grant for that folder.
 The shared `packed-refs` file and its `packed-refs.new` rewrite file refuse every write by their own path, a rename onto `packed-refs` is refused, and creating a new hard link to `packed-refs` is refused, so another task's packed branch under `refs/heads` stays protected against those routes.
