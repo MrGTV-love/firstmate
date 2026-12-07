@@ -218,15 +218,20 @@ assert 'rule: absolute_limit' in trip_snapshot(absolute.stderr, 'absolute_limit'
 # This child creeps faster (about 0.36 s per minute, a tick every two seconds,
 # so any-growth would reset a 4 second clock forever) but stays under the
 # 0.5 s per minute floor. It records its own CPU, pid and an argv marker; the
-# environment carries another marker that the snapshot must not copy.
-creep = """import os, sys, time
+# environment carries another marker that the snapshot must not copy. Each
+# record is written beside its file and renamed into place, so a stop that lands
+# mid-write never leaves the parent an empty file.
+creep = """import os, pathlib, sys, time
 cpu_file, pid_file = sys.argv[1:3]
-open(pid_file, 'w').write(str(os.getpid()))
+def record(path, text):
+    pathlib.Path(path + '.part').write_text(text)
+    os.replace(path + '.part', path)
+record(pid_file, str(os.getpid()))
 while True:
     mark = time.process_time()
     while time.process_time() - mark < 0.003:
         pass
-    open(cpu_file, 'w').write(repr(time.process_time()))
+    record(cpu_file, repr(time.process_time()))
     time.sleep(0.5)
 """
 
@@ -512,7 +517,7 @@ no_ucomm.mkdir()
 real_ps = shutil.which('ps')
 (no_ucomm / 'ps').write_text(f'#!/usr/bin/env bash\ncase "$*" in *ucomm*) echo "ps: bad -o argument ucomm" >&2; exit 1 ;; esac\nexec {shlex.quote(real_ps)} "$@"\n')
 (no_ucomm / 'ps').chmod(0o755)
-sleeper = 'import os, sys, time\nopen(sys.argv[1], "w").write(str(os.getpid()))\ntime.sleep(60)'
+sleeper = 'import os, pathlib, sys, time\npathlib.Path(sys.argv[1] + ".part").write_text(str(os.getpid()))\nos.replace(sys.argv[1] + ".part", sys.argv[1])\ntime.sleep(60)'
 fallback_pid = tmp / 'no-ucomm.pid'
 fallback = subprocess.run([sys.executable, str(helper), 'run', 'snapshot.no-ucomm', '--', sys.executable, '-c', sleeper, str(fallback_pid)],
                           env=dict(env, PATH=f'{no_ucomm}:{env["PATH"]}', FM_DURATION_ABSOLUTE_SECS='3'), cwd=workrepo, capture_output=True, text=True)
