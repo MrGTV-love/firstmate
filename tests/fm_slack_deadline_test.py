@@ -425,12 +425,12 @@ def second_person_watcher():
         home, env = home_for(tmp, True)
         say(home, '2000.000100', 'U0TESTOWNER', 'an owner request')
         say(home, '2000.000200', SECOND, 'a second person request', SECOND_DM)
-        line, result, rows, elapsed = watch(home, env, 'second-stall', 'a.1', stall=60, timeout=NO_PROGRESS_SECONDS)
+        line, result, rows, elapsed = watch(home, env, 'second-stall', 'a.1', stall=60, timeout=NO_PROGRESS_SECONDS)  # fixed-wait: product-timeout - the watcher's no-progress stop bound under test (case A sets it for both checks)
         assert line == 'status=0 stopped= notice=', line                 # the owner's check ends without any call of theirs
         assert len(wakes(result, '2000.000100', 'U0TESTOWNER')) == 1, result
         assert not any(r['second'] for r in rows), rows
         # Their budget runs on the call clock (install): the held call begins with its whole call bound left, however long the work before it took.
-        line, result, rows, elapsed = watch(home, env, 'second-stall', 'a.1', stall=60, timeout=NO_PROGRESS_SECONDS, check='slacksecond', call_clock=True)
+        line, result, rows, elapsed = watch(home, env, 'second-stall', 'a.1', stall=60, timeout=NO_PROGRESS_SECONDS, check='slacksecond', call_clock=True)  # fixed-wait: product-timeout - asserts the watcher's no-progress stop of their held call
         assert line.startswith('status=124 stopped=no progress notice=check slacksecond stopped after '), line
         assert result == '', result                                   # the watcher discards a stopped check's output
         # Stopped during their held call: a held reply of theirs began, and none ran its length or was cut by its fence before the stop.

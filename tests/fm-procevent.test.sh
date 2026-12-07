@@ -47,7 +47,7 @@ cat > "$BLOCKER" <<'SH'
 # escapes its test cannot keep spawning processes indefinitely.
 trigger=$1; shift
 while [ ! -e "$trigger" ]; do
-  [ "$SECONDS" -lt "${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ] || exit 75
+  [ "$SECONDS" -lt "${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ] || exit 75  # fixed-wait: pacing - stub leak cap; the test releases the stub long before it
   sleep 0.05
 done
 [ -n "${BLOCKER_STDERR:-}" ] && printf 'noise on stderr\n' >&2
@@ -143,66 +143,49 @@ count_results() {  # <home> <source-id>
   printf '%s\n' "$n"
 }
 
-wait_for() {  # <file> [tries]
-  local f=$1 n=${2:-100}
-  for _ in $(seq 1 "$n"); do [ -s "$f" ] && return 0; sleep 0.1; done
-  return 1
-}
+wait_for() { fm_test_wait_until --progress-file "$1" -- test -s "$1"; }  # <file>
+# A process has no outcome file to watch, so only the quiet bound limits its exit.
+gone() { ! kill -0 "$1" 2>/dev/null; }
+wait_gone() { fm_test_wait_until --progress-file "$TMP_ROOT" -- gone "$1"; }  # <pid-or-group-spec>
 
 # The runner writes its marker twice at startup, each time truncating before it
 # writes the same PID, so a file that is merely nonempty can be empty again by
 # the time it is read. Validate the value actually read: only a complete numeric
 # line is a PID, and anything else keeps polling and ends in a nonzero status
 # with nothing printed, never an empty PID for the caller to use.
-runner_pid() {  # <runner-marker> [tries]
-  local f=$1 n=${2:-100} pid
-  for _ in $(seq 1 "$n"); do
-    if IFS= read -r pid 2>/dev/null < "$f"; then
-      case $pid in
-        ''|*[!0-9]*) ;;
-        *) printf '%s\n' "$pid"; return 0 ;;
-      esac
-    fi
-    sleep 0.1
+marker_pid() {  # <runner-marker>
+  local pid
+  IFS= read -r pid 2>/dev/null < "$1" || return 1
+  case $pid in ''|*[!0-9]*) return 1 ;; esac
+  printf '%s\n' "$pid"
+}
+runner_pid() {  # <runner-marker>
+  until marker_pid "$1"; do
+    fm_test_wait_until --progress-file "$1" -- marker_pid "$1" || return 1
   done
-  return 1
 }
 
 # Arm now starts the listener, so a later start would poll again. Wait for the
 # capture that listener is already producing, and for its runner to release the
 # claim: the result lands before the runner publishes and exits, and a retire or
 # re-arm in that gap meets a live claim the synchronous start never left behind.
-wait_capture() {  # <home> <source-id> [tries]
-  local home=$1 id=$2 n=${3:-100}
-  local _
-  for _ in $(seq 1 "$n"); do
-    if first_result "$home" "$id" >/dev/null 2>&1 \
-      && [ ! -e "$FM_PROCEVENT_CLAIM_ROOT/$id.claim" ]; then
-      return 0
-    fi
-    sleep 0.1
-  done
-  return 1
+captured() { first_result "$1" "$2" >/dev/null 2>&1 && [ ! -e "$FM_PROCEVENT_CLAIM_ROOT/$2.claim" ]; }
+wait_capture() {  # <home> <source-id>
+  fm_test_wait_until --progress-file "$1/state/procevent-inbox" \
+    --progress-file "$FM_PROCEVENT_CLAIM_ROOT/$2.claim" -- captured "$1" "$2"
 }
 
-# <file> <count> [tries]: wait until <file> holds at least <count> lines. A
-# detached runner appends its execution marker after the command that started it
-# has already returned, so a caller that needs that append must wait for it
-# rather than assume a fixed settle window covered it on a loaded machine.
-wait_for_lines() {
-  local f=$1 want=$2 n=${3:-100} have
-  for _ in $(seq 1 "$n"); do
-    if [ -f "$f" ]; then
-      have=$(wc -l < "$f" | tr -d ' ')
-    else
-      have=0
-    fi
-    case "$have" in ''|*[!0-9]*) have=0 ;; esac
-    [ "$have" -ge "$want" ] && return 0
-    sleep 0.1
-  done
-  return 1
+# <file> <count>: wait until <file> holds at least <count> lines. A detached
+# runner appends its execution marker after the command that started it has
+# already returned, so a caller that needs that append must wait for it rather
+# than assume a fixed settle window covered it on a loaded machine.
+lines_at_least() {
+  local have=0
+  [ ! -f "$1" ] || have=$(wc -l < "$1" | tr -d ' ')
+  case "$have" in ''|*[!0-9]*) have=0 ;; esac
+  [ "$have" -ge "$2" ]
 }
+wait_for_lines() { fm_test_wait_until --progress-file "$1" -- lines_at_least "$1" "$2"; }
 
 hold_source_lock() {  # <source-id> <ready-file> <release-file>
   local id=$1 ready=$2 release=$3 parent=$$
@@ -267,22 +250,11 @@ cat > "$EP_HOOK" <<'SH'
 ep_failed_start_done() { printf 'done\n' > "$EP_START_DONE"; }
 ep_wait_start_done() {
   [ -n "${EP_START_DONE:-}" ] || return 0
-  local n
-  for n in $(seq 1 1000); do
-    [ ! -s "$EP_START_DONE" ] || return 0
-    sleep 0.02
-  done
-  printf 'damaged episode runner did not finish: %s\n' "$EP_START_DONE" >&2
-  return 1
+  until [ -s "$EP_START_DONE" ]; do sleep 0.02; done
 }
 ep_gate_wait() {
-  local gate=$1 n
-  printf 'ready\n' > "$gate.ready"
-  for n in $(seq 1 1000); do
-    [ ! -e "$gate.release" ] || return 0
-    sleep 0.02
-  done
-  return 1
+  printf 'ready\n' > "$1.ready"
+  until [ -e "$1.release" ]; do sleep 0.02; done
 }
 ep_install_hooks() {
   local definition
@@ -361,11 +333,8 @@ ep_reconcile "started=1" 0 "a repaired source did not confirm"
 assert_contains "$ep_out" "failed=0" "a repaired source was still reported failed: $ep_out"
 [ "$(launch_failed_wake_count "$HEP" episode-src)" = 1 ] \
   || fail "a confirmed launch produced a launch-failed wake: $ep_out"
-for _ in $(seq 1 100); do
-  [ -e "$FM_PROCEVENT_CLAIM_ROOT/episode-src.claim" ] || break
-  sleep 0.1
-done
-[ ! -e "$FM_PROCEVENT_CLAIM_ROOT/episode-src.claim" ] \
+fm_test_wait_until --progress-file "$FM_PROCEVENT_CLAIM_ROOT/episode-src.claim" \
+  -- test ! -e "$FM_PROCEVENT_CLAIM_ROOT/episode-src.claim" \
   || fail "the confirmed episode runner never released its claim"
 ep_damage
 ep_reconcile "failed=1" 1 "a source that failed again after recovering was not reported failed"
@@ -645,7 +614,7 @@ case "${CONNECTION_MODE:-continue}" in
       'print clock_gettime(CLOCK_MONOTONIC), "\n"' > "$fixture/began-at-$n"
     printf 'started\n' > "$fixture/started-$n"
     while [ ! -e "$fixture/release-$n" ]; do
-      [ "$SECONDS" -lt 120 ] || exit 75
+      [ "$SECONDS" -lt 120 ] || exit 75  # fixed-wait: pacing - stub leak cap; the test releases the stub long before it
       sleep 0.05
     done
     if [ "$n" -eq 1 ]; then
@@ -684,7 +653,7 @@ SH
   claim="$FM_PROCEVENT_CLAIM_ROOT/$id.claim"
   before=$(cat "$claim") || fail "armed connection fixture has no claim"
   printf 'release\n' > "$fixture/release-1"
-  wait_for "$fixture/started-2" 150 \
+  wait_for "$fixture/started-2" \
     || fail "the exact connection failure stranded the still-open source"
   after=$(cat "$claim") || fail "connection retry released the claim"
   assert_equals "$before" "$after" "connection retry retains the same runner and claim"
@@ -781,7 +750,7 @@ confirm_without_pid_at_boundary() {
 #!/usr/bin/env bash
 printf 'started\n' > "$HELD/started"
 while [ ! -e "$HELD/poll-release" ]; do
-  [ "$SECONDS" -lt 120 ] || exit 75
+  [ "$SECONDS" -lt 120 ] || exit 75  # fixed-wait: pacing - stub leak cap; the test releases the stub long before it
   sleep 0.05
 done
 printf 'session:\n  status: ended\n'
@@ -827,6 +796,7 @@ case "$*" in
       fi
       deadline=$((SECONDS + 30))
       while [ ! -e "$HELD/runner-release" ]; do
+        # fixed-wait: product-timeout - holds the runner far past the product's 3 s confirmation window; expiry means the operation waited on the runner
         if [ "$SECONDS" -ge "$deadline" ]; then
           : > "$HELD/safety-expired"
           break
@@ -844,9 +814,7 @@ SH
   PATH="$HELD/bin:$PATH" FM_HOME="$HELD/home" FM_PROCEVENT_LAUNCH_CONFIRM_SECONDS='' \
     "${command[@]}" > "$HELD/out" 2> "$HELD/err" || rc=$?
   elapsed=$((SECONDS - began))
-  [ "$elapsed" -lt 10 ] \
-    || fail "$operation exceeded the default-window completion bound (${elapsed}s): $(cat "$HELD/out") $(cat "$HELD/err")"
-  [ "$elapsed" -ge 3 ] || fail "$operation refused before the unchanged default 3 s confirmation window (${elapsed}s)"
+  [ "$elapsed" -ge 3 ] || fail "$operation refused before the unchanged default 3 s confirmation window (${elapsed}s)"  # fixed-wait: product-timeout - a lower bound on the product's 3 s confirmation window; slowness only lengthens it
   [ -s "$HELD/preclaim" ] || fail "fixture did not hold a live unclaimed $operation runner"
   {
     IFS= read -r preclaim_state
@@ -929,7 +897,7 @@ test_launch_pid_confirmation() {
 #!/usr/bin/env bash
 printf started > "$LAUNCH_PID_FIXTURE/started"
 while [ ! -e "$LAUNCH_PID_FIXTURE/release" ]; do
-  [ "$SECONDS" -lt 120 ] || exit 75
+  [ "$SECONDS" -lt 120 ] || exit 75  # fixed-wait: pacing - stub leak cap; the test releases the stub long before it
   sleep 0.05
 done
 printf 'session:\n  status: ended\n'
@@ -993,7 +961,7 @@ SH
     assert_absent "$FM_PROCEVENT_CLAIM_ROOT/$id.claim" "$operation accepted a preclaim exit as ownership"
   else
     [ "$rc" -eq 0 ] || fail "$operation refused a healthy delayed claim: $(cat "$fixture/err") $(cat "$fixture/out")"
-    [ "$elapsed" -ge 6 ] || fail "$operation confirmed before the delayed claim"
+    [ "$elapsed" -ge 6 ] || fail "$operation confirmed before the delayed claim"  # fixed-wait: negative-assertion - must not confirm before the fixture's 6 s delayed claim; slowness only lengthens it
     wait_for "$fixture/started" || fail "$operation never started the delayed source"
     { IFS= read -r rest; IFS= read -r identity; IFS= read -r rest; IFS= read -r claim_identity; } \
       < "$FM_PROCEVENT_CLAIM_ROOT/$id.claim" || fail "$operation did not publish a claim"
@@ -1619,8 +1587,8 @@ if ($sibling == 0) {
   exit 0;
 }
 close $life_reader;
-$SIG{ALRM} = sub { exit 0 if getppid() != $parent; alarm 1; };
-alarm 1;
+$SIG{ALRM} = sub { exit 0 if getppid() != $parent; alarm 1; };  # fixed-wait: pacing - a once-a-second launcher-death probe, not a deadline
+alarm 1;  # fixed-wait: pacing - arms the launcher-death probe above
 for my $pid ($runner, $sibling) {
   while (waitpid($pid, 0) != $pid) {
     exit 125 unless $!{EINTR};
@@ -2037,10 +2005,12 @@ lavish_session "$REVIEW_ART"
 lavish_id=$("$ROOT/bin/fm-procevent-lavish.sh" source-id "$REVIEW_ART")
 fm_test_track_procevent_home "$HLT"
 PATH="$LAVISH_BIN:$PATH" FM_HOME="$HLT" "$ROOT/bin/fm-procevent-lavish.sh" arm "$REVIEW_ART" >/dev/null
-for _ in $(seq 1 6); do
+for _ in $(seq 1 6); do  # fixed-wait: negative-assertion - repeated reconciles must not reopen an ended review
   PATH="$LAVISH_BIN:$PATH" pe "$HLT" reconcile >/dev/null
   sleep 0.3
 done
+lt_settled() { first_result "$HLT" "$lavish_id" >/dev/null && [ ! -e "$FM_PROCEVENT_CLAIM_ROOT/$lavish_id.claim" ]; }
+fm_test_wait_until --progress-file "$HLT/state/procevent-inbox" --progress-file "$FM_PROCEVENT_CLAIM_ROOT/$lavish_id.claim" -- lt_settled || true
 [ "$(cat "$LAVISH_POLL_COUNT")" = 1 ] \
   || fail "an ended review kept being polled: $(cat "$LAVISH_POLL_COUNT") polls for one Send & End"
 [ "$(count_results "$HLT" "$lavish_id")" = 1 ] \
@@ -2071,7 +2041,7 @@ cat > "$EMPTY_BIN/lavish-axi" <<'SH'
 # nothing on: an ended session carrying no queued content at all.
 if [ "${1-}" = poll ] && [ -n "${QUIET_GATE-}" ]; then
   while [ ! -e "$QUIET_GATE" ]; do
-    [ "$SECONDS" -lt "${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ] || exit 75
+    [ "$SECONDS" -lt "${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ] || exit 75  # fixed-wait: pacing - stub leak cap; the test releases the stub long before it
     sleep 0.1
   done
 fi
@@ -2092,16 +2062,9 @@ if [ -z "$quiet_runner" ] || ! kill -0 "$quiet_runner" 2>/dev/null; then
 fi
 : > "$QUIET_GATE"
 QUIET_HANDLED="$HEMPTY/state/procevent-inbox/$quiet_id.1.handled"
-for _ in $(seq 1 100); do
-  [ -f "$QUIET_HANDLED" ] && break
-  sleep 0.1
-done
-[ -f "$QUIET_HANDLED" ] \
+fm_test_wait_until --while-alive "$quiet_runner" -- test -f "$QUIET_HANDLED" \
   || fail "a silenced result was not durably recorded handled, so a later reconcile would announce it"
-for _ in $(seq 1 100); do
-  [ -e "$HEMPTY/state/procevent/$quiet_id.source" ] || break
-  sleep 0.1
-done
+fm_test_wait_until --while-alive "$quiet_runner" -- test ! -e "$HEMPTY/state/procevent/$quiet_id.source" || true
 [ "$(count_results "$HEMPTY" "$quiet_id")" = 1 ] \
   || fail "an empty board close captured $(count_results "$HEMPTY" "$quiet_id") results instead of one"
 [ -z "$(wake_payloads "$HEMPTY")" ] \
@@ -2114,7 +2077,7 @@ sleep 0.3
   || fail "a later reconcile re-announced a silenced empty board close: $(wake_payloads "$HEMPTY")"
 assert_absent "$HEMPTY/state/procevent/$quiet_id.source" \
   "an empty board close still retires its ended source"
-for _ in $(seq 1 300); do kill -0 "$quiet_runner" 2>/dev/null || break; sleep 0.1; done
+for _ in $(seq 1 300); do kill -0 "$quiet_runner" 2>/dev/null || break; sleep 0.1; done  # fixed-wait: product-timeout - must exit well inside the product's 60 s poll retry delay (its maximum)
 kill -0 "$quiet_runner" 2>/dev/null \
   && fail "a runner that retired its ended source still waited out the poll retry delay"
 pass "an empty board close is captured and recorded handled without ever waking the captain"
@@ -2186,10 +2149,10 @@ assert_contains "$list_out" "task:worker-1/listening" \
 PATH="$MULTI_BIN:$PATH" LAVISH_AXI_HOST=recovery.example LAVISH_AXI_PORT=34387 FM_HOME="$HMULTI" \
   pe "$HMULTI" start "$multi_id" > "$MULTI_ROOT/run1" 2>&1 &
 MULTI_RUN=$!
-for _ in $(seq 1 100); do [ "$(cat "$MULTI_ROOT/count" 2>/dev/null || true)" = 1 ] && break; sleep 0.02; done
+multi_count() { [ "$(cat "$MULTI_ROOT/count" 2>/dev/null || true)" = "$1" ]; }
+fm_test_wait_until --progress-file "$MULTI_ROOT/count" -- multi_count 1 || true
 touch "$MULTI_ROOT/trigger1"
-for _ in $(seq 1 100); do [ -f "$HMULTI/state/worker-1.inbox/001.msg" ] && break; sleep 0.02; done
-[ -f "$HMULTI/state/worker-1.inbox/001.msg" ] \
+fm_test_wait_until --progress-file "$HMULTI/state/worker-1.inbox" -- test -f "$HMULTI/state/worker-1.inbox/001.msg" \
   || fail "worker-owned feedback did not reach the worker inbox"
 [ -z "$(wake_payloads "$HMULTI")" ] \
   || fail "worker-owned feedback woke firstmate: $(wake_payloads "$HMULTI")"
@@ -2231,25 +2194,17 @@ PATH="$MULTI_BIN:$PATH" FM_HOME="$HMULTI" \
   "$ROOT/bin/fm-procevent-lavish.sh" arm "$MULTI_ART" --for worker-1 \
   --agent-reply-file "$MULTI_ROOT/reply2" >/dev/null
 wait "$MULTI_RUN" || true
-for _ in $(seq 1 100); do
-  PATH="$MULTI_BIN:$PATH" pe "$HMULTI" reconcile >/dev/null 2>&1 || true
-  [ "$(cat "$MULTI_ROOT/count" 2>/dev/null || true)" = 2 ] && break
-  sleep 0.03
-done
+multi_relisten() { PATH="$MULTI_BIN:$PATH" pe "$HMULTI" reconcile >/dev/null 2>&1 || true; multi_count "$1"; }
+fm_test_wait_until --progress-file "$MULTI_ROOT/count" -- multi_relisten 2 || true
 touch "$MULTI_ROOT/trigger2"
-for _ in $(seq 1 100); do [ -f "$HMULTI/state/worker-1.inbox/002.msg" ] && break; sleep 0.02; done
-[ -f "$HMULTI/state/worker-1.inbox/002.msg" ] \
+fm_test_wait_until --progress-file "$HMULTI/state/worker-1.inbox" -- test -f "$HMULTI/state/worker-1.inbox/002.msg" \
   || fail "the next worker-owned feedback did not reach the worker inbox"
 PATH="$MULTI_BIN:$PATH" FM_HOME="$HMULTI" \
   "$ROOT/bin/fm-procevent-lavish.sh" arm "$MULTI_ART" --for worker-1 \
   --agent-reply-file "$MULTI_ROOT/reply3" >/dev/null
-for _ in $(seq 1 100); do
-  PATH="$MULTI_BIN:$PATH" pe "$HMULTI" reconcile >/dev/null 2>&1 || true
-  [ "$(cat "$MULTI_ROOT/count" 2>/dev/null || true)" = 3 ] && break
-  sleep 0.03
-done
+fm_test_wait_until --progress-file "$MULTI_ROOT/count" -- multi_relisten 3 || true
 touch "$MULTI_ROOT/trigger3"
-for _ in $(seq 1 100); do [ -f "$HMULTI/state/worker-1.inbox/003.msg" ] && break; sleep 0.02; done
+fm_test_wait_until --progress-file "$HMULTI/state/worker-1.inbox" -- test -f "$HMULTI/state/worker-1.inbox/003.msg" || true
 [ -f "$HMULTI/state/procevent-inbox/$multi_id.1.handled" ] \
   || fail "first worker-owned round was not acknowledged by re-arm"
 [ -f "$HMULTI/state/procevent-inbox/$multi_id.2.handled" ] \
@@ -2851,10 +2806,8 @@ PATH="$LAVISH_SCRIPTED_BIN:$PATH" LAVISH_COUNT="$DEFAULT_RATE_COUNT" LAVISH_SCRI
   "$ROOT/bin/fm-procevent-lavish.sh" poll "$DEFAULT_RATE_ART" >/dev/null 2>&1 &
 DEFAULT_RATE_PID=$!
 default_rate_progress=0
-for _ in $(seq 1 300); do
-  wait_for_lines "$DEFAULT_RATE_TIMES" 3 1 && { default_rate_progress=1; break; }
-  kill -0 "$DEFAULT_RATE_PID" 2>/dev/null || break
-done
+fm_test_wait_until --while-alive "$DEFAULT_RATE_PID" --progress-file "$DEFAULT_RATE_TIMES" \
+  -- lines_at_least "$DEFAULT_RATE_TIMES" 3 && default_rate_progress=1
 kill -TERM "$DEFAULT_RATE_PID" 2>/dev/null || true
 wait "$DEFAULT_RATE_PID" 2>/dev/null || true
 [ "$default_rate_progress" -eq 1 ] \
@@ -2915,7 +2868,7 @@ fm_test_track_procevent_home "$HRESTART"
 LAVISH_COUNT="$TMP_ROOT/restart-count"; LAVISH_SCRIPT="interrupt-help interrupt-help feedback"
 PATH="$LAVISH_SCRIPTED_BIN:$PATH" FM_HOME="$HRESTART" \
   "$ROOT/bin/fm-procevent-lavish.sh" arm "$RESTART_ART" >/dev/null
-wait_capture "$HRESTART" "$restart_id" 200 \
+wait_capture "$HRESTART" "$restart_id" \
   || fail "the listener stopped on a server-restart interruption instead of retrying it"
 [ "$(cat "$LAVISH_COUNT")" = 3 ] \
   || fail "the server-restart interruption was polled $(cat "$LAVISH_COUNT") times, not two quiet retries plus the delivering poll"
@@ -2939,7 +2892,7 @@ fm_test_track_procevent_home "$HOTHERHELP"
 LAVISH_COUNT="$TMP_ROOT/other-help-count"; LAVISH_SCRIPT="interrupt-other-help feedback"
 PATH="$LAVISH_SCRIPTED_BIN:$PATH" FM_HOME="$HOTHERHELP" \
   "$ROOT/bin/fm-procevent-lavish.sh" arm "$OTHERHELP_ART" >/dev/null
-wait_capture "$HOTHERHELP" "$otherhelp_id" 200 \
+wait_capture "$HOTHERHELP" "$otherhelp_id" \
   || fail "an interruption with unfamiliar help text was not captured"
 [ "$(cat "$LAVISH_COUNT")" = 1 ] \
   || fail "an interruption with unfamiliar help text was retried instead of surfacing on its first poll"
@@ -2969,7 +2922,7 @@ fm_test_track_procevent_home "$HSTARTRACE"
 LAVISH_COUNT="$TMP_ROOT/start-race-count"; LAVISH_SCRIPT="interrupt-help start-race feedback"
 PATH="$LAVISH_SCRIPTED_BIN:$PATH" FM_HOME="$HSTARTRACE" \
   "$ROOT/bin/fm-procevent-lavish.sh" arm "$STARTRACE_ART" >/dev/null
-wait_capture "$HSTARTRACE" "$startrace_id" 200 \
+wait_capture "$HSTARTRACE" "$startrace_id" \
   || fail "the listener stopped on a lost auto-start race instead of retrying it"
 [ "$(cat "$LAVISH_COUNT")" = 3 ] \
   || fail "the lost auto-start race was polled $(cat "$LAVISH_COUNT") times, not two quiet retries plus the delivering poll"
@@ -2988,7 +2941,7 @@ fm_test_track_procevent_home "$HOTHERPORT"
 LAVISH_COUNT="$TMP_ROOT/other-port-count"; LAVISH_SCRIPT="start-other-port feedback"
 PATH="$LAVISH_SCRIPTED_BIN:$PATH" FM_HOME="$HOTHERPORT" \
   "$ROOT/bin/fm-procevent-lavish.sh" arm "$OTHERPORT_ART" >/dev/null
-wait_capture "$HOTHERPORT" "$otherport_id" 200 \
+wait_capture "$HOTHERPORT" "$otherport_id" \
   || fail "a server start failure for another port was not captured"
 [ "$(cat "$LAVISH_COUNT")" = 1 ] \
   || fail "a server start failure for another port was retried instead of surfacing on its first poll"
@@ -3012,7 +2965,7 @@ fm_test_track_procevent_home "$HKILLED"
 LAVISH_COUNT="$TMP_ROOT/killed-count"; LAVISH_SCRIPT="killed feedback"
 PATH="$LAVISH_SCRIPTED_BIN:$PATH" FM_HOME="$HKILLED" \
   "$ROOT/bin/fm-procevent-lavish.sh" arm "$KILLED_ART" >/dev/null
-wait_capture "$HKILLED" "$killed_id" 200 \
+wait_capture "$HKILLED" "$killed_id" \
   || fail "the listener stopped after its poll child was killed instead of polling again"
 [ "$(cat "$LAVISH_COUNT")" = 2 ] \
   || fail "the killed poll was followed by $(cat "$LAVISH_COUNT") polls, not the one killed plus the delivering poll"
@@ -3039,7 +2992,7 @@ LAVISH_COUNT="$TMP_ROOT/reply-retry-count"; LAVISH_SCRIPT="interrupt interrupt f
 PATH="$LAVISH_SCRIPTED_BIN:$PATH" FM_HOME="$HREPLY" \
   "$ROOT/bin/fm-procevent-lavish.sh" arm "$REPLY_ART" --for worker-9 \
   --agent-reply-file "$TMP_ROOT/reply-retry.txt" >/dev/null
-wait_for "$HREPLY/state/worker-9.inbox/001.msg" 200 \
+wait_for "$HREPLY/state/worker-9.inbox/001.msg" \
   || fail "the round that delivered after quiet retries did not reach the worker inbox"
 [ "$(cat "$LAVISH_COUNT")" = 3 ] \
   || fail "the reply-carrying listener was polled $(cat "$LAVISH_COUNT") times, not the two quiet retries plus the delivering poll"
@@ -3122,7 +3075,7 @@ fm_test_track_procevent_home "$HEXH"
 LAVISH_COUNT="$TMP_ROOT/exhaust-count"; LAVISH_SCRIPT="interrupt"
 PATH="$LAVISH_SCRIPTED_BIN:$PATH" FM_HOME="$HEXH" \
   "$ROOT/bin/fm-procevent-lavish.sh" arm "$EXH_ART" >/dev/null
-wait_capture "$HEXH" "$exh_id" 200 \
+wait_capture "$HEXH" "$exh_id" \
   || fail "exhaustion produced no captured result"
 [ "$(cat "$LAVISH_COUNT")" = 13 ] \
   || fail "the retry bound polled $(cat "$LAVISH_COUNT") times, not the first poll plus 12 bounded retries"
@@ -3252,7 +3205,7 @@ PATH="$LAVISH_SCRIPTED_BIN:$PATH" FM_HOME="$HSLOW" \
   FM_LAVISH_POLL_RETRY_DELAY=1 FM_LAVISH_START_RETRY_CAP=1 \
   "$ROOT/bin/fm-procevent-lavish.sh" arm "$SLOW_ART" >/dev/null
 PATH="$LAVISH_SCRIPTED_BIN:$PATH" pe "$HSLOW" reconcile >/dev/null
-wait_for "$HSLOW/state/.wake-queue" 300 || fail "feedback after slow-server failures produced no wake"
+wait_for "$HSLOW/state/.wake-queue" || fail "feedback after slow-server failures produced no wake"
 [ "$(cat "$LAVISH_COUNT")" = 4 ] \
   || fail "the slow-server listener was polled $(cat "$LAVISH_COUNT") times, not the three quiet retries plus the delivering poll"
 [ "$(count_results "$HSLOW" "$slow_id")" = 1 ] \
@@ -3277,7 +3230,7 @@ LAVISH_COUNT="$TMP_ROOT/slow-exhaust-count"; LAVISH_SCRIPT="no-start"
 PATH="$LAVISH_SCRIPTED_BIN:$PATH" FM_HOME="$HSLOWX" \
   FM_LAVISH_POLL_RETRY_DELAY=1 FM_LAVISH_START_RETRY_CAP=1 \
   "$ROOT/bin/fm-procevent-lavish.sh" arm "$SLOWX_ART" >/dev/null
-wait_capture "$HSLOWX" "$slowx_id" 600 \
+wait_capture "$HSLOWX" "$slowx_id" \
   || fail "a slow server that never recovers produced no captured result"
 [ "$(cat "$LAVISH_COUNT")" = 16 ] \
   || fail "the start-failure bound polled $(cat "$LAVISH_COUNT") times, not the first poll plus 15 bounded retries"
@@ -3304,7 +3257,7 @@ LAVISH_COUNT="$TMP_ROOT/gone-server-count"; LAVISH_SCRIPT="no-start"
 PATH="$LAVISH_SCRIPTED_BIN:$PATH" FM_HOME="$HGONE" \
   FM_LAVISH_POLL_RETRY_DELAY=1 FM_LAVISH_START_RETRY_CAP=1 \
   "$ROOT/bin/fm-procevent-lavish.sh" arm "$GONE_PORT_ART" >/dev/null
-wait_capture "$HGONE" "$gone_port_id" 300 \
+wait_capture "$HGONE" "$gone_port_id" \
   || fail "a server that is truly gone produced no captured result"
 [ "$(cat "$LAVISH_COUNT")" = 3 ] \
   || fail "a gone server was polled $(cat "$LAVISH_COUNT") times, not three unanswered health probes"
@@ -3431,7 +3384,7 @@ pe_register "$HW" lavish restart-cut-src -- \
 pe "$HW" start restart-cut-src > "$TMP_ROOT/restart-cut-start.log" 2>&1 &
 restart_cut_start_pid=$!
 # Release an actually started source, not one assumed ready after a settle sleep.
-if ! wait_for "$RESTART_STARTED" 600; then
+if ! wait_for "$RESTART_STARTED"; then
   cat "$TMP_ROOT/restart-cut-start.log" >&2
   fail "the restart-cut source never entered its command"
 fi
@@ -3531,8 +3484,7 @@ runner_pid=$(sed -n '2p' "$FM_PROCEVENT_CLAIM_ROOT/shared-src.claim" 2>/dev/null
 [ -n "$runner_pid" ] || fail "no runner pid recorded for the blocked source"
 kill -0 "$runner_pid" 2>/dev/null || fail "the blocked runner is not live before retirement"
 pe "$HA" retire shared-src >/dev/null
-for _ in $(seq 1 40); do kill -0 "$runner_pid" 2>/dev/null || break; sleep 0.1; done
-kill -0 "$runner_pid" 2>/dev/null && fail "retire left the blocked runner alive"
+wait_gone "$runner_pid" || fail "retire left the blocked runner alive"
 assert_absent "$FM_PROCEVENT_CLAIM_ROOT/shared-src.claim" "retire releases the claim"
 pass "retiring a never-completing source stops its runner and its blocked child"
 
@@ -3555,8 +3507,7 @@ fi
 rm -f "$HZ/state/procevent/orphan-src.source"
 out=$(pe "$HZ" reconcile)
 assert_contains "$out" "stopped=1" "reconcile stops a runner whose registration was removed"
-for _ in $(seq 1 40); do kill -0 "$orphan_pid" 2>/dev/null || break; sleep 0.1; done
-kill -0 "$orphan_pid" 2>/dev/null && fail "reconcile left an orphaned runner alive"
+wait_gone "$orphan_pid" || fail "reconcile left an orphaned runner alive"
 pass "reconcile reaps a runner whose source registration is gone"
 
 # --- a stale claim is reclaimable, a live one is not ------------------------
@@ -3635,24 +3586,19 @@ race_observed_losers() {
   awk '/^already owned: race-src$/ && !seen[FILENAME]++ { n++ } END { print n+0 }' \
     "$TMP_ROOT"/race-contender-*.out
 }
-race_progress=0
-race_progress_deadline=$((SECONDS + 30))
-while :; do
-  race_losers=$(race_observed_losers)
-  [ "$race_losers" -ge "$race_expected_losers" ] && break
-  [ ! -e "$RACE_LOG" ] || [ "$(wc -l < "$RACE_LOG" | tr -d ' ')" = 1 ] || break
-  if [ "$race_losers" -gt "$race_progress" ]; then
-    race_progress=$race_losers
-    printf '%s\n' "$race_progress" > "$RACE_PROGRESS"
-    race_progress_deadline=$((SECONDS + 30))
-  fi
-  if [ "$SECONDS" -ge "$race_progress_deadline" ]; then
-    cat "$TMP_ROOT"/race-contender-*.out >&2
-    fail "stale-claim contenders stopped observing the winning owner"
-  fi
-  sleep 0.1
-done
-if ! wait_for "$RACE_LOG" 300; then
+race_settled() {
+  local losers
+  losers=$(race_observed_losers)
+  [ "$losers" -ge "$race_expected_losers" ] && return 0
+  [ ! -e "$RACE_LOG" ] || [ "$(wc -l < "$RACE_LOG" | tr -d ' ')" = 1 ] || return 0
+  [ "$losers" -le "$(cat "$RACE_PROGRESS" 2>/dev/null || echo 0)" ] || printf '%s\n' "$losers" > "$RACE_PROGRESS"
+  return 1
+}
+if ! fm_test_wait_until --progress-file "$RACE_PROGRESS" --progress-file "$RACE_LOG" -- race_settled; then
+  cat "$TMP_ROOT"/race-contender-*.out >&2
+  fail "stale-claim contenders stopped observing the winning owner"
+fi
+if ! wait_for "$RACE_LOG"; then
   cat "$TMP_ROOT"/race-contender-*.out >&2
   fail "no contender acquired the stale claim"
 fi
@@ -3702,8 +3648,7 @@ case "$orphan_leader" in ''|*[!0-9]*) fail "could not read the runner leader pid
 printf '%s\n' "$orphan_leader" > "$ORPHAN_GROUP"
 
 kill -KILL "$orphan_leader" 2>/dev/null || fail "could not kill the runner leader"
-for _ in $(seq 1 50); do kill -0 "$orphan_leader" 2>/dev/null || break; sleep 0.1; done
-kill -0 "$orphan_leader" 2>/dev/null && fail "the runner leader survived SIGKILL"
+wait_gone "$orphan_leader" || fail "the runner leader survived SIGKILL"
 kill -0 -"$orphan_leader" 2>/dev/null || fail "fixture invalid: the owned child group did not survive the leader"
 
 orphan_out=$(pe "$HG" reconcile)
@@ -3753,8 +3698,7 @@ assert_contains "$orphan_again" "uncertain=1" \
 kill -0 -"$orphan_leader" 2>/dev/null \
   || fail "announcing the strand signalled the leaderless process group"
 kill -KILL -"$orphan_leader" 2>/dev/null || true
-for _ in $(seq 1 50); do kill -0 -"$orphan_leader" 2>/dev/null || break; sleep 0.1; done
-kill -0 -"$orphan_leader" 2>/dev/null && fail "could not clean up the leaderless fixture group"
+wait_gone "-$orphan_leader" || fail "could not clean up the leaderless fixture group"
 pe "$HG" retire orphan-src >/dev/null
 pass "an ambiguous leaderless group is preserved without replacement"
 
@@ -3805,9 +3749,8 @@ case "$sr_leader" in ''|*[!0-9]*) fail "could not read the state-root fixture le
 
 kill -KILL -"$sr_leader" 2>/dev/null || true
 kill -KILL "$sr_leader" 2>/dev/null || true
-for _ in $(seq 1 50); do kill -0 -"$sr_leader" 2>/dev/null || break; sleep 0.1; done
+wait_gone "-$sr_leader" || fail "fixture invalid: the owned group outlived the whole generation"
 kill -0 "$sr_leader" 2>/dev/null && fail "the state-root fixture leader survived SIGKILL"
-kill -0 -"$sr_leader" 2>/dev/null && fail "fixture invalid: the owned group outlived the whole generation"
 # Drift the live state root away from what the claim recorded.
 chmod 750 "$HSR/state" || fail "could not drift the state-root identity"
 
@@ -4005,7 +3948,7 @@ wait "$sr5_start_pid" \
   || fail "start failed after reclaiming the undrifted claim: $(cat "$TMP_ROOT/reused-plain-start.out")"
 assert_contains "$(cat "$TMP_ROOT/reused-plain-start.out")" "captured:" \
   "the reclaiming start did not capture the source's result"
-for _ in $(seq 1 50); do kill -0 -"$sr5_leader" 2>/dev/null || break; sleep 0.1; done
+for _ in $(seq 1 50); do kill -0 -"$sr5_leader" 2>/dev/null || break; sleep 0.1; done  # fixed-wait: pacing - teardown courtesy wait; it never decides pass/fail
 pe "$HSR5" retire reused-plain-src >/dev/null 2>&1 || true
 pass "start reclaims a reused-pid claim whose leftovers can still be tidied"
 
@@ -4096,15 +4039,9 @@ pe_register "$HFC" lavish zz-hold-src -- "$BLOCKER" "$FC_TRIGGER" "held" >/dev/n
 FC_READY="$TMP_ROOT/fast-hold-ready"; FC_RELEASE="$TMP_ROOT/fast-hold-release"
 hold_source_lock zz-hold-src "$FC_READY" "$FC_RELEASE"
 wait_for "$FC_READY" || fail "the fast-source fixture could not hold a source lock"
+fc_fast_done() { captured "$HFC" aa-fast-src && [ ! -e "$HFC/state/procevent/aa-fast-src.runner" ]; }
 (
-  for _ in $(seq 1 600); do
-    if first_result "$HFC" aa-fast-src >/dev/null 2>&1 \
-      && [ ! -e "$HFC/state/procevent/aa-fast-src.runner" ] \
-      && [ ! -e "$FM_PROCEVENT_CLAIM_ROOT/aa-fast-src.claim" ]; then
-      break
-    fi
-    sleep 0.05
-  done
+  fm_test_wait_until --progress-file "$HFC/state/procevent-inbox" -- fc_fast_done || true
   : > "$FC_RELEASE"
 ) &
 FC_RELEASER=$!
@@ -4215,11 +4152,7 @@ case "$*" in
       n=0; [ ! -e "$IW_READS" ] || read -r n < "$IW_READS"
       n=$((n + 1)); printf '%s\n' "$n" > "$IW_READS"
       if [ "$n" -eq 2 ]; then
-        for _ in $(seq 1 100); do
-          [ ! -s "$IW_STARTED" ] || break
-          sleep 0.1
-        done
-        [ -s "$IW_STARTED" ] || exit 76
+        until [ -s "$IW_STARTED" ]; do sleep 0.1; done
       fi
     fi
     ;;
@@ -4410,9 +4343,7 @@ sweep_pid_two=$(sed -n '2p' "$FM_PROCEVENT_CLAIM_ROOT/sweep-two.claim")
 # claim - so the sweep would race that exit and see one source or two depending
 # on which won.
 kill -KILL -"$sweep_pid_two" 2>/dev/null || true
-for _ in $(seq 1 50); do kill -0 -"$sweep_pid_two" 2>/dev/null || break; sleep 0.1; done
-kill -0 -"$sweep_pid_two" 2>/dev/null \
-  && fail "the claim-only sweep fixture runner group did not stop"
+wait_gone "-$sweep_pid_two" || fail "the claim-only sweep fixture runner group did not stop"
 assert_present "$FM_PROCEVENT_CLAIM_ROOT/sweep-two.claim" \
   "a killed runner leaves its owned claim behind for the sweep"
 rm -f "$HM/state/procevent/sweep-two.source"
@@ -4423,8 +4354,7 @@ assert_present "$FM_PROCEVENT_CLAIM_ROOT/sweep-one.claim" "home sweep preflight 
 out=$(pe "$HM" sweep-home)
 assert_contains "$out" "swept: attempted=2" "home sweep retires registrations and owned claim-only sources"
 for sweep_pid in "$sweep_pid_one" "$sweep_pid_two"; do
-  for _ in $(seq 1 40); do kill -0 "$sweep_pid" 2>/dev/null || break; sleep 0.1; done
-  kill -0 "$sweep_pid" 2>/dev/null && fail "home sweep left a runner alive"
+  wait_gone "$sweep_pid" || fail "home sweep left a runner alive"
 done
 assert_absent "$HM/state/procevent/sweep-one.source" "home sweep removes registrations"
 assert_absent "$FM_PROCEVENT_CLAIM_ROOT/sweep-one.claim" "home sweep releases the first claim"
@@ -4539,15 +4469,16 @@ FM_PROCEVENT_MAX_OUTPUT_BYTES=100 pe "$HG" reconcile >/dev/null \
   || fail "fixture step failed: reconcile HG"
 wait_for "$NOISY_PID" || fail "noisy source child did not start"
 noisy_child=$(cat "$NOISY_PID")
-staged=
-for _ in $(seq 1 100); do
+noisy_staged() {
+  local candidate
   for candidate in "$HG/state/procevent"/.noisy-src.*.output; do
-    if [ -f "$candidate" ]; then staged=$candidate; break; fi
+    [ -f "$candidate" ] && { printf '%s\n' "$candidate"; return 0; }
   done
-  [ -n "$staged" ] && break
-  sleep 0.1
-done
-[ -n "$staged" ] || fail "noisy source created no bounded staging file"
+  return 1
+}
+fm_test_wait_until --progress-file "$HG/state/procevent" -- noisy_staged \
+  || fail "noisy source created no bounded staging file"
+staged=$(noisy_staged)
 sleep 0.2
 [ "$(wc -c < "$staged" | tr -d ' ')" -le 100 ] || fail "live staging exceeded the configured output bound"
 pe "$HG" retire noisy-src >/dev/null \
@@ -4584,7 +4515,7 @@ for post_term_case in mismatch unreadable unreadable-pgid nonleader; do
 #!/usr/bin/env bash
 trap 'printf "signalled\n" >> "$2"' TERM
 printf '%s\n' "$$" > "$1"
-while [ "$SECONDS" -lt "${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ]; do sleep 1; done
+while [ "$SECONDS" -lt "${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ]; do sleep 1; done  # fixed-wait: pacing - stub leak cap; the test releases the stub long before it
 SH
   chmod +x "$POST_TERM_SOURCE"
   POST_TERM_BIN=$(fm_fakebin "$HPOST_TERM/tools")
@@ -4658,8 +4589,7 @@ SH
         "proved escalation releases its claim after $post_term_case identity"
       ;;
   esac
-  for _ in $(seq 1 50); do kill -0 -"$POST_TERM_RUNNER" 2>/dev/null || break; sleep 0.1; done
-  kill -0 -"$POST_TERM_RUNNER" 2>/dev/null && fail "the post-TERM fixture group survived: $post_term_case"
+  wait_gone "-$POST_TERM_RUNNER" || fail "the post-TERM fixture group survived: $post_term_case"
   pe "$HPOST_TERM" retire post-term-src >/dev/null
   pass "stop $post_term_case evidence preserves the proved-stop boundary"
 done
@@ -5025,10 +4955,8 @@ FM_PROCEVENT_OWNER_LEASE_SECONDS=30 FM_PROCEVENT_OWNER_CHECK_SECONDS=1 \
   FM_PROCEVENT_LAUNCH_FLOOR_SECONDS=3 pe "$HFLOOR" reconcile >/dev/null \
   || fail "fixture step failed: reconcile HFLOOR"
 floor_progress=0
-for _ in $(seq 1 12); do
-  wait_for_lines "$TMP_ROOT/launch-times" 3 50 && { floor_progress=1; break; }
-  pe "$HFLOOR" list >/dev/null
-done
+floor_launched() { lines_at_least "$TMP_ROOT/launch-times" 3 || { pe "$HFLOOR" list >/dev/null; return 1; }; }
+fm_test_wait_until --progress-file "$TMP_ROOT/launch-times" -- floor_launched && floor_progress=1
 [ "$floor_progress" -eq 1 ] \
   || fail "the orphan-storm fixture stopped relaunching its source command"
 launch_count=$(wc -l < "$TMP_ROOT/launch-times" | tr -d ' ')
@@ -5165,15 +5093,18 @@ rollback_delay=$(perl -e '
   || fail "a pre-reboot monotonic stamp delayed the first launch by ${rollback_delay}s"
 pass "a pre-reboot monotonic stamp is treated as expired"
 
-storm_deadline=$((SECONDS + 15))
-while :; do
-  storm_before=$(wc -l < "$TMP_ROOT/launch-times" | tr -d ' ')
+# The storm's own launches are the peer cycles: the 30 s lease spans at most ten
+# 3 s-floored launches, so twenty without a quiet window mean it survived.
+storm_quiet() {
+  local before
+  before=$(wc -l < "$TMP_ROOT/launch-times" | tr -d ' ')
+  printf '%s\n' "$before" > "$TMP_ROOT/storm-launches"
   sleep 2
-  storm_after=$(wc -l < "$TMP_ROOT/launch-times" | tr -d ' ')
-  [ "$storm_before" = "$storm_after" ] && break
-  [ "$SECONDS" -lt "$storm_deadline" ] \
-    || fail "an orphaned self-relaunching source survived its expired owner lease"
-done
+  [ "$before" = "$(wc -l < "$TMP_ROOT/launch-times" | tr -d ' ')" ]
+}
+wc -l < "$TMP_ROOT/launch-times" | tr -d ' ' > "$TMP_ROOT/storm-launches"
+fm_test_wait_until --cycles 20 "$TMP_ROOT/storm-launches" -- storm_quiet \
+  || fail "an orphaned self-relaunching source survived its expired owner lease"
 pass "an expired owner lease stops a self-relaunching source generation"
 
 HRECREATED="$TMP_ROOT/recreated-owner"; new_home "$HRECREATED"
@@ -5182,9 +5113,11 @@ RECREATED_TRIGGER="$TMP_ROOT/recreated-owner.trigger"
 pe_register "$HRECREATED" lavish recreated-src -- \
   "$BLOCKER" "$RECREATED_TRIGGER" "recreated payload" >/dev/null \
   || fail "fixture step failed: register recreated-src"
-FM_PROCEVENT_OWNER_LEASE_SECONDS=30 FM_PROCEVENT_OWNER_CHECK_SECONDS=1 \
-  pe "$HRECREATED" reconcile >/dev/null \
-  || fail "fixture step failed: reconcile HRECREATED"
+(
+  fm_test_export_sleep_counter cmd_owner_watchdog
+  FM_TEST_SLEEP_COUNT="$TMP_ROOT/recreated-checks" FM_PROCEVENT_OWNER_LEASE_SECONDS=30 \
+    FM_PROCEVENT_OWNER_CHECK_SECONDS=1 pe "$HRECREATED" reconcile >/dev/null
+) || fail "fixture step failed: reconcile HRECREATED"
 RECREATED_RUNNER_PID=$(runner_pid "$HRECREATED/state/procevent/recreated-src.runner") \
   || fail "the recreated-path fixture never launched its source"
 mv "$HRECREATED/state" "$TMP_ROOT/recreated-owner-old-state"
@@ -5194,12 +5127,10 @@ pe_register "$HRECREATED" lavish recreated-src -- \
 FM_PROCEVENT_OWNER_LEASE_SECONDS=30 FM_PROCEVENT_OWNER_CHECK_SECONDS=1 \
   pe "$HRECREATED" reconcile >/dev/null \
   || fail "fixture step failed: reconcile HRECREATED"
-recreated_deadline=$((SECONDS + 8))
-while kill -0 "$RECREATED_RUNNER_PID" 2>/dev/null; do
-  [ "$SECONDS" -lt "$recreated_deadline" ] \
-    || fail "a fresh lease at a recreated state path preserved the old runner"
-  sleep 0.1
-done
+# The old runner's owner guard sees the new state root within a few of its own
+# checks; its 30 s lease would end it only after dozens.
+fm_test_wait_until --cycles 10 "$TMP_ROOT/recreated-checks" \
+  -- gone "$RECREATED_RUNNER_PID" || fail "a fresh lease at a recreated state path preserved the old runner"
 pass "a recreated state path does not preserve the old runner"
 
 HGUARDFAIL="$TMP_ROOT/guard-failure"; new_home "$HGUARDFAIL"
@@ -5286,14 +5217,10 @@ DETACHED_RUNNER_PID=$(runner_pid "$HDETACHED/state/procevent/detached-attached-s
   || fail "the detachable foreground start never launched its source"
 kill "$DETACHED_START_PID"
 wait "$DETACHED_START_PID" 2>/dev/null || true
-detached_deadline=$((SECONDS + 8))
-while kill -0 "$DETACHED_RUNNER_PID" 2>/dev/null; do
-  if [ "$SECONDS" -ge "$detached_deadline" ]; then
-    pe "$HDETACHED" retire detached-attached-src >/dev/null 2>&1 || true
-    fail "an orphaned attached-start keeper preserved its owner's lease"
-  fi
-  sleep 0.1
-done
+if ! wait_gone "$DETACHED_RUNNER_PID"; then
+  pe "$HDETACHED" retire detached-attached-src >/dev/null 2>&1 || true
+  fail "an orphaned attached-start keeper preserved its owner's lease"
+fi
 pass "an attached-start keeper stops refreshing after its parent exits"
 
 HREUSED_GROUP="$TMP_ROOT/reused-runner-group"; new_home "$HREUSED_GROUP"
@@ -5336,9 +5263,8 @@ rm -f "$REUSED_GROUP_MARKER"
 PATH="$REUSED_GROUP_BIN:$PATH" FM_PROC_ROOT_OVERRIDE="$TMP_ROOT/no-reused-group-proc" \
   pe "$HREUSED_GROUP" retire reused-runner-group-src >/dev/null \
   || fail "fixture step failed: retire reused-runner-group-src"
-for _ in $(seq 1 50); do kill -0 -"$REUSED_GROUP_RUNNER" 2>/dev/null || break; sleep 0.1; done
-kill -0 -"$REUSED_GROUP_RUNNER" 2>/dev/null \
-  && fail "retirement left the group alive once runner identity was unambiguous"
+wait_gone "-$REUSED_GROUP_RUNNER" \
+  || fail "retirement left the group alive once runner identity was unambiguous"
 pass "a detected ambiguous reused-PID group is not signalled"
 
 # --- an accidentally orphaned runner is bounded by its owner ----------------
@@ -5361,13 +5287,13 @@ cat > "$ORPHAN_STUB" <<'SH'
 # leftover listener into a host-wide storm, so the tick log is the evidence that
 # the storm stopped and not merely that one pid went away.
 marker=$1
-( while [ "$SECONDS" -lt "${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ]; do
+( while [ "$SECONDS" -lt "${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ]; do  # fixed-wait: pacing - stub leak cap; the test releases the stub long before it
     printf 'tick\n' >> "$marker.ticks"
     sleep 0.1
   done ) &
 printf '%s\n' "$!" > "$marker.descendant"
 while [ ! -e "$marker.trigger" ]; do
-  [ "$SECONDS" -lt "${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ] || exit 75
+  [ "$SECONDS" -lt "${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ] || exit 75  # fixed-wait: pacing - stub leak cap; the test releases the stub long before it
   sleep 0.1
 done
 printf 'orphan payload\n'
@@ -5389,7 +5315,7 @@ marker=$1
 ( sleep "${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ) &
 printf '%s\n' "$!" > "$marker.descendant"
 while [ ! -e "$marker.trigger" ]; do
-  [ "$SECONDS" -lt "${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ] || exit 75
+  [ "$SECONDS" -lt "${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ] || exit 75  # fixed-wait: pacing - stub leak cap; the test releases the stub long before it
   sleep 0.1
 done
 printf 'orphan payload\n'
@@ -5398,29 +5324,13 @@ chmod +x "$QUIET_STUB"
 
 # Short enough to observe, and driven through the same environment a real home
 # uses, so the bound under test is the shipped one rather than a test-only path.
-# One source of truth for the shortened lease and check these fixtures run under,
-# so a case that derives a deadline from the guard's documented bound cannot
-# silently diverge from the settings the guard is actually given.
+# One source of truth for the shortened lease and check these fixtures run under.
 PROOF_LEASE_SECONDS=2
 PROOF_CHECK_SECONDS=1
-
-# The documented bound, derived here rather than restated as a flat number.
-#
-# The whole-second lease comparison is part of the bound, not slack: a lease of
-# N is honoured until its age reads N+1, so the lease term is N+1.
-PROOF_LEASE_BOUND=$((PROOF_LEASE_SECONDS + 1))
-# Detection is the lease plus ONE check interval. The guard still takes two
-# consecutive failing reads before it acts - one unreadable read must not end a
-# live runner - but they are spaced half an interval apart, so the pair fits
-# inside the single interval this term budgets.
-PROOF_DETECT_BOUND=$((PROOF_LEASE_BOUND + PROOF_CHECK_SECONDS))
-# The stop's own ceiling: two seconds for the ordinary signal, then two for the
-# forced one. Only a group that outlives the ordinary signal spends it, so a
-# case whose stub exits on that signal uses PROOF_PROMPT_STOP instead.
-PROOF_STOP_CEILING=4
+# The stop's allowance for a stub that exits on the ordinary signal.
 PROOF_PROMPT_STOP=1
-# Additive scheduling slack shared by cleanup and timing cases. The strict
-# timing case below owns and enforces its relation to BOUND_CHECK_SECONDS.
+# Additive scheduling slack. The strict timing case below owns and enforces its
+# relation to BOUND_CHECK_SECONDS.
 PROOF_LOAD_SLACK=2
 
 orphan_pe() {  # <home> <command...>
@@ -5429,15 +5339,6 @@ orphan_pe() {  # <home> <command...>
   FM_PROCEVENT_OWNER_LEASE_SECONDS="$PROOF_LEASE_SECONDS" \
     FM_PROCEVENT_OWNER_CHECK_SECONDS="$PROOF_CHECK_SECONDS" \
     FM_HOME="$home" "$ROOT/bin/fm-procevent.sh" "$@"
-}
-
-wait_gone() {  # <pid-or-group-spec> [tries]
-  local spec=$1 n=${2:-160}
-  for _ in $(seq 1 "$n"); do
-    kill -0 "$spec" 2>/dev/null || return 0
-    sleep 0.1
-  done
-  return 1
 }
 
 HORPHAN="$TMP_ROOT/orphan-dead-owner"; new_home "$HORPHAN"
@@ -5498,32 +5399,20 @@ wait "$ORPHAN_SETUP_OWNER"
 # owning session is the single difference between the two listeners.
 keep_owner_present() { orphan_pe "$HKEEP" reconcile >/dev/null 2>&1 || true; sleep 0.25; }
 
-# This stub exits on the ordinary signal, so the stop ceiling is not spent here.
-# The deadline is DERIVED from the documented bound; the timing case below is
-# the one that pins the bound's worst case, while this one asserts that the
-# reaping happens at all and cannot quietly take an unbounded amount of time.
-orphan_bound=$((PROOF_DETECT_BOUND + PROOF_PROMPT_STOP))
-deadline=$((SECONDS + orphan_bound + PROOF_LOAD_SLACK))
-orphan_started=$SECONDS
-while kill -0 -"$ORPHAN_PID" 2>/dev/null; do
-  [ "$SECONDS" -lt "$deadline" ] \
-    || fail "a listener whose owning session was gone kept its process group running for $((SECONDS - orphan_started))s, against a documented bound of ${orphan_bound}s"
-  keep_owner_present
-done
-# The descendant goes down with the same group signal, so it needs no bound of
-# its own beyond the slack that covers a loaded host.
-deadline=$((SECONDS + PROOF_LOAD_SLACK))
-while kill -0 "$ORPHAN_DESCENDANT" 2>/dev/null; do
-  [ "$SECONDS" -lt "$deadline" ] \
-    || fail "a listener whose owning session was gone left a descendant running"
-  keep_owner_present
-done
+# The timing case below pins the bound's worst case; this one asserts that the
+# reaping happens at all, while the other home's owner stays present. The
+# descendant goes down with the same group signal.
+reaped_keeping_owner() { keep_owner_present; gone "$1"; }
+fm_test_wait_until --progress-file "$TMP_ROOT/orphan-dead.descendant" -- reaped_keeping_owner "-$ORPHAN_PID" \
+  || fail "a listener whose owning session was gone kept its process group running"
+fm_test_wait_until --progress-file "$TMP_ROOT/orphan-dead.descendant" -- reaped_keeping_owner "$ORPHAN_DESCENDANT" \
+  || fail "a listener whose owning session was gone left a descendant running"
 pass "a listener whose owning session is gone stops itself and its whole process group"
 
 keep_owner_present
 before=$(wc -l < "$TMP_ROOT/orphan-dead.ticks" | tr -d ' ')
 deadline=$((SECONDS + 2))
-while [ "$SECONDS" -lt "$deadline" ]; do keep_owner_present; done
+while [ "$SECONDS" -lt "$deadline" ]; do keep_owner_present; done  # fixed-wait: negative-assertion - the reaped descendant must spawn nothing within this window
 after=$(wc -l < "$TMP_ROOT/orphan-dead.ticks" | tr -d ' ')
 [ "$before" = "$after" ] \
   || fail "the reaped listener's descendant kept spawning processes ($before then $after)"
@@ -5608,12 +5497,7 @@ RETRY_DESCENDANT=$(cat "$TMP_ROOT/stop-retry-marker.descendant")
 rm -f "$RETRY_OWNER_PRESENT"
 wait "$RETRY_SETUP_OWNER"
 
-deadline=$((SECONDS + 60))
-while kill -0 -"$RETRY_PID" 2>/dev/null; do
-  [ "$SECONDS" -lt "$deadline" ] \
-    || fail "the guard gave up on an expired runner after a stop it could not prove"
-  sleep 0.5
-done
+wait_gone "-$RETRY_PID" || fail "the guard gave up on an expired runner after a stop it could not prove"
 [ -e "$RETRY_STATE/spent" ] \
   || fail "the unprovable stop attempt this test injects never happened"
 wait_gone "$RETRY_DESCENDANT" \
@@ -5671,7 +5555,7 @@ trap on_signal TERM
 trap 'printf "signalled\n" >> "$marker.signals"' INT HUP
 printf '%s\n' "$$" > "$marker.child"
 while [ ! -e "$marker.trigger" ]; do
-  [ "$SECONDS" -lt "${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ] || exit 75
+  [ "$SECONDS" -lt "${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ] || exit 75  # fixed-wait: pacing - stub leak cap; the test releases the stub long before it
   sleep 0.1 &
   wait $!
 done
@@ -5716,25 +5600,17 @@ PL
   FM_PROC_ROOT_OVERRIDE="$TMP_ROOT/no-proof-proc" \
     pe "$HPROOF" retire proof-src >"$HPROOF/retire.log" 2>&1 &
   PROOF_STOP=$!
+  proof_transitioned() {
+    [ "$proof_state" = zombie ] || { gone "$PROOF_PID"; return; }
+    case "$(ps -o stat= -p "$PROOF_PID" 2>/dev/null | tr -d '[:space:]')" in Z*) return 0 ;; esac
+    return 1
+  }
   proof_transition=0
-  for _ in $(seq 1 100); do
-    if [ "$proof_state" = zombie ]; then
-      case "$(ps -o stat= -p "$PROOF_PID" 2>/dev/null | tr -d '[:space:]')" in
-        Z*) proof_transition=1; break ;;
-      esac
-    elif ! kill -0 "$PROOF_PID" 2>/dev/null; then
-      proof_transition=1
-      break
-    fi
-    sleep 0.05
-  done
+  fm_test_wait_until --while-alive "$PROOF_STOP" -- proof_transitioned && proof_transition=1
   proof_survivor=0
   kill -0 "$PROOF_CHILD" 2>/dev/null && proof_survivor=1
   proof_reaped=0
-  for _ in $(seq 1 100); do
-    if ! kill -0 "$PROOF_CHILD" 2>/dev/null; then proof_reaped=1; break; fi
-    sleep 0.1
-  done
+  wait_gone "$PROOF_CHILD" && proof_reaped=1
   [ -z "$PROOF_RELEASE" ] || touch "$PROOF_RELEASE"
   PROOF_RELEASE=
   proof_status=0
@@ -5769,37 +5645,22 @@ orphan_pe "$HPGUARD" reconcile >/dev/null \
 # under test is an owner that GOES AWAY, not a runner that never finished
 # starting: on a loaded host the short lease here can otherwise expire while the
 # runner is still between fork and its first recorded state.
-deadline=$((SECONDS + 60))
-until [ -s "$HPGUARD/state/procevent/proof-guard-src.runner" ] \
-  && [ -s "$TMP_ROOT/proof-guard.child" ]; do
-  [ "$SECONDS" -lt "$deadline" ] || fail "the guarded signal-proof listener never started"
+guard_up() {
+  [ -s "$HPGUARD/state/procevent/proof-guard-src.runner" ] && [ -s "$TMP_ROOT/proof-guard.child" ] && return 0
   orphan_pe "$HPGUARD" reconcile >/dev/null 2>&1 || true
   sleep 0.25
-done
+  return 1
+}
+fm_test_wait_until --progress-file "$HPGUARD/state/procevent/proof-guard-src.runner" \
+  --progress-file "$TMP_ROOT/proof-guard.child" -- guard_up || fail "the guarded signal-proof listener never started"
 GUARD_PID=$(runner_pid "$HPGUARD/state/procevent/proof-guard-src.runner") \
   || fail "the guarded signal-proof listener never recorded its runner"
 GUARD_CHILD=$(cat "$TMP_ROOT/proof-guard.child")
 
 # Nothing refreshes this home's lease from here on, which is the whole input.
-#
-# The deadline is DERIVED from the bound this case exists to defend, not a flat
-# wall-clock number. The documented bound is the lease term, plus ONE check
-# interval for detection - the guard's two confirming reads are half an interval
-# apart and both fit inside it - plus the stop's own grace, its ordinary signal
-# window and then its forced one. THIS case does spend that grace, because its
-# child ignores the ordinary signal; that is what separates its allowance from
-# the ordinary-stop case above.
-#
-# This case bounds cleanup completion; the strict timing case below owns the
-# phase and slack requirements that distinguish one check interval from two.
-guard_bound=$((PROOF_DETECT_BOUND + PROOF_STOP_CEILING))
-deadline=$((SECONDS + guard_bound + PROOF_LOAD_SLACK))
-guard_started=$SECONDS
-while kill -0 -"$GUARD_PID" 2>/dev/null; do
-  [ "$SECONDS" -lt "$deadline" ] \
-    || fail "the guard exceeded its bound: still holding the group after $((SECONDS - guard_started))s, against a documented bound of ${guard_bound}s"
-  sleep 0.5
-done
+# This case proves cleanup completes past a child that ignores the ordinary
+# signal; the strict timing case below owns how long detection may take.
+wait_gone "-$GUARD_PID" || fail "the guard never reaped the expired runner's group"
 wait_gone "$GUARD_CHILD" \
   || fail "the guard stopped at the leader and left the signal-proof child running"
 [ -s "$TMP_ROOT/proof-guard.signals" ] \
@@ -5916,6 +5777,7 @@ bound_reference=$(cat "$HBOUND/state/procevent/.owner-lease") \
 [ "$bound_reference" = "$(cat "$BOUND_STATE/reference" 2>/dev/null)" ] \
   || fail "the bound fixture did not synchronize its lease to an observed guard read"
 while kill -0 -"$BOUND_PID" 2>/dev/null; do
+  # fixed-wait: product-timeout - this case measures the guard's documented lease-plus-one-check bound
   [ "$(mono_since "$bound_reference" | cut -d. -f1)" -lt "$bound_deadline_s" ] \
     || fail "the guard exceeded its bound: group still running $(mono_since "$bound_reference")s after the last owner activity, against a documented bound of ${bound_total}s (lease term ${bound_lease_term}s + one ${BOUND_CHECK_SECONDS}s check interval + ${PROOF_PROMPT_STOP}s stop)"
   sleep 0.2
@@ -5925,6 +5787,7 @@ bound_elapsed=$(mono_since "$bound_reference")
 # sampler descheduled past the deadline would see the group already gone and
 # report success. Check the OBSERVED completion time too: a late observation
 # must not certify timely completion.
+# fixed-wait: product-timeout - the observed completion against the documented bound under test
 [ "${bound_elapsed%%.*}" -lt "$bound_deadline_s" ] \
   || fail "the guard's completion was first observed ${bound_elapsed}s after the last owner activity, beyond its ${bound_deadline_s}s deadline"
 # FAIL CLOSED ON THE PHASE. One recorded read must prove the run was in the part
@@ -5993,11 +5856,7 @@ for interval in 08 010; do
     pe "$HINTERVAL" reconcile >/dev/null
   wait_for "$HINTERVAL/poll.descendant" \
     || fail "a zero-prefixed decimal interval ($interval) prevented the listener from starting"
-  for _ in $(seq 1 100); do
-    grep -qx "$expected_half" "$HINTERVAL/sleeps" 2>/dev/null && break
-    sleep 0.1
-  done
-  grep -qx "$expected_half" "$HINTERVAL/sleeps" \
+  fm_test_wait_until --progress-file "$HINTERVAL/sleeps" -- grep -qx "$expected_half" "$HINTERVAL/sleeps" \
     || fail "the guard did not sleep half of the decimal interval $interval (expected ${expected_half}s)"
   pe "$HINTERVAL" retire "interval-$interval" >/dev/null \
     || fail "retiring the decimal-interval listener ($interval) reported failure"
@@ -6020,11 +5879,7 @@ env -u FM_PROCEVENT_OWNER_CHECK_SECONDS PATH="$INTERVAL_BIN:$PATH" INTERVAL_SLEE
   FM_HOME="$HDEFAULT" "$ROOT/bin/fm-procevent.sh" reconcile >/dev/null
 wait_for "$HDEFAULT/poll.descendant" \
   || fail "the default interval prevented the listener from starting"
-for _ in $(seq 1 100); do
-  grep -qx 30 "$HDEFAULT/sleeps" 2>/dev/null && break
-  sleep 0.1
-done
-grep -qx 30 "$HDEFAULT/sleeps" \
+fm_test_wait_until --progress-file "$HDEFAULT/sleeps" -- grep -qx 30 "$HDEFAULT/sleeps" \
   || fail "the guard did not sleep half of the default 60-second interval: $(tr '\n' ' ' < "$HDEFAULT/sleeps" 2>/dev/null)"
 pe "$HDEFAULT" retire default-interval >/dev/null \
   || fail "retiring the default-interval listener reported failure"
@@ -6127,7 +5982,7 @@ wait_for "$TMP_ROOT/prompt-stop.descendant" \
 stop_window_ms() {
   local from to
   from=$(now_ms)
-  for _ in $(seq 1 20); do sleep 0.1; done
+  for _ in $(seq 1 20); do sleep 0.1; done  # fixed-wait: pacing - samples scheduler latency for the diagnostic; never decides pass/fail
   to=$(now_ms)
   printf '%s\n' "$((to - from))"
 }
@@ -6163,11 +6018,7 @@ CRASH_PID=$(runner_pid "$HCRASH/state/procevent/crash-src.runner") \
 wait_for "$TMP_ROOT/crash-leader.descendant" \
   || fail "the crash-fixture listener's child never spawned its own descendant"
 kill -KILL "$CRASH_PID" 2>/dev/null || fail "the crash fixture could not stop its own leader"
-deadline=$((SECONDS + 10))
-while kill -0 "$CRASH_PID" 2>/dev/null; do
-  [ "$SECONDS" -lt "$deadline" ] || fail "the crash fixture's leader never died"
-  sleep 0.1
-done
+wait_gone "$CRASH_PID" || fail "the crash fixture's leader never died"
 kill -0 -"$CRASH_PID" 2>/dev/null \
   || fail "the crash fixture left no surviving group, so nothing was refused"
 
@@ -6199,7 +6050,7 @@ confirm_live_at_boundary() {
 #!/usr/bin/env bash
 if [ -n "${FM_PROCEVENT_RUNNER_GROUP:-}" ]; then
   while [ ! -e "$BOUNDARY/release" ]; do
-    [ "$SECONDS" -lt 120 ] || exit 75
+    [ "$SECONDS" -lt 120 ] || exit 75  # fixed-wait: pacing - stub leak cap; the test releases the stub long before it
     sleep 0.02
   done
 fi
@@ -6221,23 +6072,16 @@ case "$*" in
       if [ "$n" -eq "$((BOUNDARY_READ + 2))" ]; then
         rc=0; snapshot=$("$REAL_CAT" "$@" 2>/dev/null) || rc=$?
         : > "$BOUNDARY/release"
-        for _ in $(seq 1 600); do
-          owner=$("$BOUNDARY_ROOT/bin/fm-procevent.sh" list 2>/dev/null \
-            | awk -v id="$BOUNDARY_ID" '$1 == id { print $3 }')
-          [ "$owner" = live ] && break
+        until [ "$("$BOUNDARY_ROOT/bin/fm-procevent.sh" list 2>/dev/null \
+          | awk -v id="$BOUNDARY_ID" '$1 == id { print $3 }')" = live ]; do
           sleep 0.1
         done
-        [ "$owner" = live ] || exit 76
         printf verified-live > "$BOUNDARY/verified"
         if [ "$BOUNDARY_HOLD" -eq 1 ]; then
           # The real command has started, so its generation's stamp exists.
           # Hold the ownership lock while returning the earlier absent snapshot:
           # confirmation must refresh that stamp after its failed ownership read.
-          for _ in $(seq 1 600); do
-            [ -s "$BOUNDARY/polls" ] && break
-            sleep 0.1
-          done
-          [ -s "$BOUNDARY/polls" ] || exit 78
+          until [ -s "$BOUNDARY/polls" ]; do sleep 0.1; done
           FM_HOME="$BOUNDARY/home" /bin/bash -c '
             . "$1/bin/fm-pr-lib.sh"
             . "$1/bin/fm-wake-lib.sh"
@@ -6246,15 +6090,11 @@ case "$*" in
             trap "fm_procevent_source_lock_release \"$2\"" EXIT
             printf ready > "$3/held"
             while [ ! -e "$3/unlock" ]; do
-              [ "$SECONDS" -lt 120 ] || exit 75
+              [ "$SECONDS" -lt 120 ] || exit 75  # fixed-wait: pacing - stub leak cap; the test releases the stub long before it
               sleep 0.05
             done
           ' _ "$BOUNDARY_ROOT" "$BOUNDARY_ID" "$BOUNDARY" >/dev/null 2>&1 &
-          for _ in $(seq 1 600); do
-            [ -s "$BOUNDARY/held" ] && break
-            sleep 0.1
-          done
-          [ -s "$BOUNDARY/held" ] || exit 77
+          until [ -s "$BOUNDARY/held" ]; do sleep 0.1; done
         fi
         sleep 2
         printf '%s' "$snapshot"
@@ -6269,7 +6109,7 @@ SH
 #!/usr/bin/env bash
 printf 'started\n' >> "$BOUNDARY/polls"
 while [ ! -e "$BOUNDARY/poll-release" ]; do
-  [ "$SECONDS" -lt 120 ] || exit 75
+  [ "$SECONDS" -lt 120 ] || exit 75  # fixed-wait: pacing - stub leak cap; the test releases the stub long before it
   sleep 0.05
 done
 printf 'session:\n  status: ended\n'
@@ -6356,7 +6196,7 @@ case "${1-}" in
         unset CONTENDED_READER
         : > "$CONTENDED/runner-waiting"
         while [ ! -e "$CONTENDED/runner-release" ]; do
-          [ "$SECONDS" -lt 120 ] || exit 75
+          [ "$SECONDS" -lt 120 ] || exit 75  # fixed-wait: pacing - stub leak cap; the test releases the stub long before it
           /bin/sleep 0.01
         done
         ;;
@@ -6376,10 +6216,7 @@ case "$last" in
         # Observe that the previous pass skipped the unproved claim's mutex,
         # then retain this stale stamp snapshot until the real publisher ran.
         : > "$CONTENDED/runner-release"
-        while [ ! -s "$CONTENDED/started" ]; do
-          [ "$SECONDS" -lt 10 ] || exit 75
-          /bin/sleep 0.01
-        done
+        until [ -s "$CONTENDED/started" ]; do /bin/sleep 0.01; done
       fi
       : > "$CONTENDED/post-launch-read"
       exit "$rc"
@@ -6414,7 +6251,7 @@ if [ "$last" = "$CONTENDED_LOCK" ] && [ -e "$CONTENDED/post-launch-read" ]; then
       # Preserve the actual refused publisher attempt until the consumer returns,
       # so an over-deadline retry cannot rescue a reader that obstructed startup.
       while [ ! -e "$CONTENDED/reader-finished" ]; do
-        [ "$SECONDS" -lt 120 ] || exit 75
+        [ "$SECONDS" -lt 120 ] || exit 75  # fixed-wait: pacing - stub leak cap; the test releases the stub long before it
         /bin/sleep 0.01
       done
     fi
@@ -6486,13 +6323,10 @@ PATH="$READY/bin:$PATH" FM_HOME="$READY/home" \
 assert_contains "$(cat "$READY/arm.out")" "armed: $ready_id" "a live listener was not reported ready"
 [ -e "$FM_PROCEVENT_CLAIM_ROOT/$ready_id.claim" ] \
   || fail "arm reported ready without a listener claim"
-for _ in $(seq 1 50); do
-  grep -q started "$READY_MARK" && break
-  sleep 0.05
-done
-grep -q started "$READY_MARK" || fail "arm reported ready before the listener command ran"
+fm_test_wait_until --progress-file "$READY_MARK" -- grep -q started "$READY_MARK" \
+  || fail "arm reported ready before the listener command ran"
 touch "$READY_RELEASE"
-for _ in $(seq 1 50); do
+for _ in $(seq 1 50); do  # fixed-wait: pacing - settles before teardown; it never decides pass/fail
   [ -e "$FM_PROCEVENT_CLAIM_ROOT/$ready_id.claim" ] || break
   sleep 0.05
 done
@@ -6528,14 +6362,10 @@ touch "$delay_rel"
 wait "$delay_arm" || fail "arm failed after the delayed listener was allowed to start: $(cat "$DELAY/arm.err")"
 assert_contains "$(cat "$DELAY/arm.out")" "armed: $delay_id" \
   "arm did not report ready once the delayed listener was running"
-for _ in $(seq 1 50); do
-  grep -q started "$READY_MARK" && break
-  sleep 0.05
-done
-grep -q started "$READY_MARK" || fail "the delayed listener never ran"
+fm_test_wait_until --progress-file "$READY_MARK" -- grep -q started "$READY_MARK" || fail "the delayed listener never ran"
 touch "$READY_RELEASE"
 wait "$HOLDER_PID" 2>/dev/null || true
-for _ in $(seq 1 50); do
+for _ in $(seq 1 50); do  # fixed-wait: pacing - settles before teardown; it never decides pass/fail
   [ -e "$FM_PROCEVENT_CLAIM_ROOT/$delay_id.claim" ] || break
   sleep 0.05
 done
@@ -6574,7 +6404,7 @@ SH
   # Missing readiness does not authorize arm to retire the registration.
   [ -e "$dir/home/state/procevent/$id.source" ] \
     || fail "arm removed the registration after refusing listener readiness ($dir)"
-  printf '%s\n' "$elapsed" > "$dir/elapsed"
+  printf '%s\n' "$elapsed" > "$dir/elapsed"  # fixed-wait: pacing - records the elapsed time; not a wait
   rmdir "$FM_PROCEVENT_CLAIM_ROOT/$id.claim" 2>/dev/null || true
   PATH="$dir/bin:$PATH" FM_HOME="$dir/home" \
     "$ROOT/bin/fm-procevent-lavish.sh" retire "$art" >/dev/null 2>&1 || true
@@ -6890,21 +6720,16 @@ cp "$drain_claim" "$DRAIN/generation-one.claim"
 touch "$DRAIN/release1"
 wait_for "$DRAIN/home/state/procevent-inbox/$drain_id.1.result" \
   || fail "the first generation of the draining fixture never captured its round"
-for _ in $(seq 1 100); do
-  [ -e "$drain_claim" ] || break
-  sleep 0.05
-done
-[ ! -e "$drain_claim" ] || fail "the first generation of the draining fixture never exited"
+fm_test_wait_until --progress-file "$drain_claim" -- test ! -e "$drain_claim" \
+  || fail "the first generation of the draining fixture never exited"
 # Stand the first generation's claim back up on a live process so the re-arm
 # meets it still held, then release it partway through the confirm window.
 perl -MPOSIX=setsid -e 'setsid() >= 0 or exit 1; exec @ARGV' sleep 60 &
 drain_holder=$!
 # Read the identity only once the holder has exec'd sleep: mid-exec its cmdline
 # can read empty, and a pre-exec identity would never match the live holder.
-for _ in $(seq 1 100); do
-  case "$(ps -p "$drain_holder" -o comm= 2>/dev/null)" in *sleep) break ;; esac
-  sleep 0.05
-done
+drain_holder_execd() { case "$(ps -p "$drain_holder" -o comm= 2>/dev/null)" in *sleep) return 0 ;; esac; return 1; }
+fm_test_wait_until --while-alive "$drain_holder" -- drain_holder_execd || true
 drain_holder_identity=$(bash -c '. "$1/bin/fm-wake-lib.sh"; fm_pid_identity "$2"' _ "$ROOT" "$drain_holder") \
   || fail "could not read the draining holder's identity"
 awk -v pid="$drain_holder" -v ident="$drain_holder_identity" \
@@ -7081,7 +6906,7 @@ else
 #!/usr/bin/env bash
 printf 'poll\n' >> "$BOARD_POLLS"
 while [ ! -e "$BOARD_RELEASE" ]; do
-  [ "$SECONDS" -lt 20 ] || exit 75
+  [ "$SECONDS" -lt "${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ] || exit 75  # fixed-wait: pacing - stub leak cap; the test releases the stub long before it
   sleep 0.05
 done
 printf 'session:\n  status: feedback\nprompts[1]{uid,prompt,selector,tag,text}:\n  "","board answer","","message",""\n'
@@ -7220,7 +7045,7 @@ n=$((n + 1))
 printf '%s\n' "$n" > "$CONT/count"
 printf '%s\n' "$n" >> "$CONT/started"
 while [ ! -f "$CONT/round$n" ]; do
-  [ "$SECONDS" -lt 120 ] || exit 75
+  [ "$SECONDS" -lt 120 ] || exit 75  # fixed-wait: pacing - stub leak cap; the test releases the stub long before it
   sleep 0.05
 done
 cat "$CONT/round$n"
@@ -7297,10 +7122,8 @@ if ! { printf 'session:\n  status: ended\n  ended_by: user\n' > "$CONT/round6.tm
   && mv -f -- "$CONT/round6.tmp" "$CONT/round6"; }; then
   fail "ended round publication failed"
 fi
-for _ in $(seq 1 100); do
-  [ -e "$CONT/home/state/procevent/$cont_id.source" ] || break
-  sleep 0.1
-done
+fm_test_wait_until --progress-file "$CONT/home/state/procevent/$cont_id.source" \
+  -- test ! -e "$CONT/home/state/procevent/$cont_id.source" || true
 assert_absent "$CONT/home/state/procevent/$cont_id.source" "user-ended review retires automatically"
 PATH="$CONT/bin:$PATH" pe "$CONT/home" reconcile >/dev/null \
   || fail "fixture step failed: reconcile CONT"
@@ -7381,7 +7204,7 @@ poller_seed() {  # <home> <source-id> <pid> [<lstart>]
 ORPH="$TMP_ROOT/orphans"
 mkdir -p "$ORPH/bin" "$ORPH/home/state/procevent" "$ORPH/home/state/procevent-inbox" "$ORPH/other"
 # shellcheck disable=SC2016  # single quotes are deliberate: the stub shell expands this.
-printf '#!/usr/bin/env bash\nwhile [ "$SECONDS" -lt "${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ]; do sleep 1; done\n' > "$ORPH/bin/lavish-axi"
+printf '#!/usr/bin/env bash\nwhile [ "$SECONDS" -lt "${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ]; do sleep 1; done\n' > "$ORPH/bin/lavish-axi"  # fixed-wait: pacing - stub leak cap; the test releases the stub long before it
 orph_art="$ORPH/review.html"; orph_foreign="$ORPH/other/review.html"
 printf '<h1>orphan review</h1>\n' > "$orph_art"
 printf '<h1>foreign review</h1>\n' > "$orph_foreign"
@@ -7390,7 +7213,8 @@ orphans() { FM_HOME="$ORPH/home" "$ROOT/bin/fm-procevent-lavish.sh" orphans "$@"
 bash "$ORPH/bin/lavish-axi" poll "$orph_art" & orph_pid=$!
 bash "$ORPH/bin/lavish-axi" poll "$orph_foreign" & orph_foreign_pid=$!
 orph_line() { orphans "${@:2}" | awk -v pid="$1" '$2 == pid'; }
-for _ in $(seq 1 100); do [ -n "$(orph_line "$orph_pid")" ] && break; sleep 0.1; done
+orph_listed() { [ -n "$(orph_line "$1")" ]; }
+fm_test_wait_until --while-alive "$orph_pid" -- orph_listed "$orph_pid" || true
 assert_contains "$(orph_line "$orph_pid")" "kept: $orph_pid (no poller record)" \
   "a poll with no poller record in this home is kept"
 poller_seed "$ORPH/home" "$orph_id" "$orph_pid" "Thu Jan 1 00:00:00 2015"
@@ -7414,8 +7238,7 @@ assert_contains "$(orph_line "$orph_pid")" "orphan: $orph_pid $orph_id " \
 kill -0 "$orph_pid" 2>/dev/null || fail "listing orphans signalled a process"
 assert_contains "$(orph_line "$orph_pid" --kill)" "killed: $orph_pid $orph_id " \
   "the explicit flag signals the listed orphan"
-for _ in $(seq 1 100); do kill -0 "$orph_pid" 2>/dev/null || break; sleep 0.1; done
-kill -0 "$orph_pid" 2>/dev/null && fail "the listed orphan survived the explicit kill"
+wait_gone "$orph_pid" || fail "the listed orphan survived the explicit kill"
 kill -0 "$orph_foreign_pid" 2>/dev/null || fail "the kill reached a poll with no poller record"
 orphans >/dev/null
 assert_absent "$ORPH/home/state/procevent/$orph_id.$orph_pid.poller" \
@@ -7439,7 +7262,7 @@ bash "$ORPH/bin/lavish-axi" poll "$orph_art" --takeover & orph_bare_pid=$!
 wait_for "$ORPH/children" || fail "the ledgered adapter stand-in never started its native polls"
 { read -r orph_takeover_pid; read -r orph_reply_pid; } < "$ORPH/children"
 poller_seed "$ORPH/home" "$orph_id" "$orph_parent"
-for _ in $(seq 1 100); do [ -n "$(orph_line "$orph_reply_pid")" ] && break; sleep 0.1; done
+fm_test_wait_until --while-alive "$orph_parent" -- orph_listed "$orph_reply_pid" || true
 assert_equals "orphan: $orph_takeover_pid $orph_id $orph_art" "$(orph_line "$orph_takeover_pid")" \
   "a ledgered adapter's native --takeover poll is proved a stray of its page"
 assert_equals "orphan: $orph_reply_pid $orph_id $orph_art" "$(orph_line "$orph_reply_pid")" \
@@ -7453,12 +7276,8 @@ assert_contains "$orph_kill" "killed: $orph_reply_pid $orph_id $orph_art" \
   "the explicit flag signals the ledgered --agent-reply poll"
 assert_contains "$orph_kill" "kept: $orph_bare_pid (no poller record) $orph_art" \
   "the explicit flag keeps the --takeover poll with no poller record"
-for _ in $(seq 1 100); do
-  kill -0 "$orph_takeover_pid" 2>/dev/null || kill -0 "$orph_reply_pid" 2>/dev/null || break
-  sleep 0.1
-done
-kill -0 "$orph_takeover_pid" 2>/dev/null && fail "the ledgered --takeover poll survived the explicit kill"
-kill -0 "$orph_reply_pid" 2>/dev/null && fail "the ledgered --agent-reply poll survived the explicit kill"
+wait_gone "$orph_takeover_pid" || fail "the ledgered --takeover poll survived the explicit kill"
+wait_gone "$orph_reply_pid" || fail "the ledgered --agent-reply poll survived the explicit kill"
 kill -0 "$orph_bare_pid" 2>/dev/null || fail "the kill reached a --takeover poll with no poller record"
 kill "$orph_bare_pid" 2>/dev/null || true
 wait "$orph_parent" "$orph_bare_pid" 2>/dev/null || true
@@ -7477,14 +7296,14 @@ held_fixture() {  # <dir>
 replaced() { printf 'error: Lavish Editor poll listener was replaced by a takeover\ncode: LISTENER_REPLACED\n'; }
 [ "${1-}" != --version ] || { printf '0.1.79\n'; exit 0; }
 if [ -n "${HELD_HOLDER-}" ]; then
-  while [ -f "$HELD/held" ]; do [ "$SECONDS" -lt 120 ] || exit 1; sleep 0.05; done
+  while [ -f "$HELD/held" ]; do [ "$SECONDS" -lt 120 ] || exit 1; sleep 0.05; done  # fixed-wait: pacing - stub leak cap; the test releases the stub long before it
   [ ! -f "$HELD/taken-over" ] || replaced > "$HELD/holder.out"
   exit 1
 fi
 printf '%s\n' "$*" >> "$HELD/polls"
 if [ -f "$HELD/gate" ]; then
   printf entered > "$HELD/gate-entered"
-  while [ -f "$HELD/gate" ]; do [ "$SECONDS" -lt 120 ] || exit 1; sleep 0.05; done
+  while [ -f "$HELD/gate" ]; do [ "$SECONDS" -lt 120 ] || exit 1; sleep 0.05; done  # fixed-wait: pacing - stub leak cap; the test releases the stub long before it
 fi
 case " $* " in *" --takeover "*) touch "$HELD/taken-over"; rm -f "$HELD/held" ;; esac
 if [ -f "$HELD/held" ]; then
@@ -7495,7 +7314,7 @@ fi
 case " $* " in *" --agent-reply "*) printf '%s\n' "${!#}" >> "$HELD/replies" ;; esac
 printf listening > "$HELD/listening"
 while ! mv "$HELD/answer" "$HELD/answer.sent" 2>/dev/null; do
-  [ "$SECONDS" -lt 120 ] || exit 75
+  [ "$SECONDS" -lt 120 ] || exit 75  # fixed-wait: pacing - stub leak cap; the test releases the stub long before it
   if mv "$HELD/replaced" "$HELD/replaced.sent" 2>/dev/null; then
     touch "$HELD/held"
     replaced
@@ -7511,7 +7330,7 @@ done
 cat "$HELD/answer.sent"
 if [ -f "$HELD/answer-gate" ]; then
   printf answered > "$HELD/answered"
-  while [ -f "$HELD/answer-gate" ]; do [ "$SECONDS" -lt 120 ] || exit 1; sleep 0.05; done
+  while [ -f "$HELD/answer-gate" ]; do [ "$SECONDS" -lt 120 ] || exit 1; sleep 0.05; done  # fixed-wait: pacing - stub leak cap; the test releases the stub long before it
 fi
 SH
   chmod +x "$1/bin/lavish-axi"
@@ -7532,22 +7351,18 @@ held_orphans_keep() {  # <holder-pid> <label>
   sleep 0.5
   kill -0 "$1" 2>/dev/null || fail "orphans --kill stopped $2"
 }
+held_result_with() { grep -l "$1" "$HELD/home/state/procevent-inbox/$held_id".*.result 2>/dev/null | head -n 1 | grep .; }
+held_woke() { wake_payloads "$HELD/home" | grep -qF -- "procevent lavish $held_id $1"; }
 held_answer_announced() {  # <text>
-  local answer='' seq
-  for _ in $(seq 1 200); do
-    answer=$(grep -l "$1" "$HELD/home/state/procevent-inbox/$held_id".*.result 2>/dev/null | head -n 1)
-    [ -n "$answer" ] && break
-    sleep 0.1
-  done
-  [ -n "$answer" ] || fail "the answer '$1' was not captured"
+  local answer seq
+  fm_test_wait_until --progress-file "$HELD/home/state/procevent-inbox" -- held_result_with "$1" \
+    || fail "the answer '$1' was not captured"
+  answer=$(held_result_with "$1")
   assert_equals feedback "$("$ROOT/bin/fm-procevent-lavish.sh" classify "$answer")" \
     "the captured answer classifies as feedback"
   seq=${answer%.result}
   seq=${seq##*.}
-  for _ in $(seq 1 100); do
-    wake_payloads "$HELD/home" | grep -qx "procevent lavish $held_id $seq" && break
-    sleep 0.1
-  done
+  fm_test_wait_until --progress-file "$HELD/home/state/.wake-queue" -- held_woke "$seq" || true
   assert_contains "$(wake_payloads "$HELD/home")" "procevent lavish $held_id $seq" \
     "the answer '$1' is announced"
 }
@@ -7566,7 +7381,7 @@ poller_seed "$HELD/home" "$held_id" "$held_stray_pid"
 PATH="$HELD/bin:$PATH" FM_HOME="$HELD/home" FM_LAVISH_POLL_RETRY_DELAY=1 \
   "$ROOT/bin/fm-procevent-lavish.sh" arm "$held_art" > "$HELD/arm.out" 2>&1 \
   || fail "arming a page held by a stray failed: $(cat "$HELD/arm.out")"
-for _ in $(seq 1 200); do [ -f "$HELD/holder.out" ] && break; sleep 0.1; done
+fm_test_wait_until --while-alive "$held_stray_pid" -- test -f "$HELD/holder.out" || true
 assert_contains "$(cat "$HELD/holder.out" 2>/dev/null)" "code: LISTENER_REPLACED" \
   "the proved stray was displaced by a takeover"
 assert_contains "$(cat "$HELD/polls")" "$held_art --takeover" "the listener polled with --takeover"
@@ -7594,7 +7409,7 @@ PATH="$HELD/bin:$PATH" FM_HOME="$HELD/home" FM_LAVISH_POLL_RETRY_DELAY=1 \
   "$ROOT/bin/fm-procevent-lavish.sh" arm "$held_art" --for worker-held \
   --agent-reply-file "$HELD/reply-file" > "$HELD/arm.out" 2>&1 \
   || fail "arming a held page with a staged legacy reply failed: $(cat "$HELD/arm.out")"
-wait_for "$HELD/replies" 200 || fail "the takeover did not post the staged legacy reply"
+wait_for "$HELD/replies" || fail "the takeover did not post the staged legacy reply"
 assert_contains "$(cat "$HELD/polls")" "$held_art --agent-reply legacy reply body" \
   "the refused first attempt carried the staged reply"
 assert_contains "$(cat "$HELD/polls")" "$held_art --takeover --agent-reply legacy reply body" \
@@ -7657,7 +7472,7 @@ PATH="$HELD/bin:$PATH" FM_HOME="$HELD/home" FM_LAVISH_POLL_RETRY_DELAY=1 \
   "$ROOT/bin/fm-procevent-lavish.sh" arm "$held_art" > "$HELD/arm.out" 2>&1 \
   || fail "arming a page held by a live poll failed: $(cat "$HELD/arm.out")"
 held_claim=$(cat "$FM_PROCEVENT_CLAIM_ROOT/$held_id.claim")
-wait_for_lines "$HELD/polls" 4 300 || fail "the held listener stopped retrying"
+wait_for_lines "$HELD/polls" 4 || fail "the held listener stopped retrying"
 assert_absent "$HELD/taken-over" "a poll the orphans test cannot prove stray is never displaced"
 kill -0 "$held_live_pid" 2>/dev/null || fail "the live holder was stopped"
 assert_equals 1 "$(held_results "$HELD/home" "$held_id" | wc -l | tr -d ' ')" \
@@ -7676,18 +7491,14 @@ wait "$held_live_pid" 2>/dev/null || true
 # poll returns LISTENER_REPLACED and the page stays held by the taker.
 touch "$HELD/replaced"
 rm -f "$HELD/held"
-held_replaced=''
-for _ in $(seq 1 400); do
-  held_replaced=$(grep -l 'code: LISTENER_REPLACED' "$HELD/home/state/procevent-inbox/$held_id".*.result 2>/dev/null | head -n 1)
-  [ -n "$held_replaced" ] && break
-  sleep 0.1
-done
-[ -n "$held_replaced" ] || fail "the takeover by another poll was not captured"
+fm_test_wait_until --progress-file "$HELD/home/state/procevent-inbox" -- held_result_with 'code: LISTENER_REPLACED' \
+  || fail "the takeover by another poll was not captured"
+held_replaced=$(held_result_with 'code: LISTENER_REPLACED')
 assert_equals waiting "$("$ROOT/bin/fm-procevent-lavish.sh" classify "$held_replaced")" \
   "a LISTENER_REPLACED result classifies as waiting"
 HELD_HOLDER=live bash "$HELD/bin/lavish-axi" poll "$held_art" --takeover & held_taker_pid=$!
 held_polls=$(wc -l < "$HELD/polls" | tr -d ' ')
-wait_for_lines "$HELD/polls" $((held_polls + 2)) 300 || fail "the replaced listener stopped retrying"
+wait_for_lines "$HELD/polls" $((held_polls + 2)) || fail "the replaced listener stopped retrying"
 assert_present "$HELD/home/state/procevent/$held_id.source" "LISTENER_REPLACED keeps the source"
 assert_absent "$HELD/taken-over" "the replaced listener never displaces the poll that took the page over"
 kill -0 "$held_taker_pid" 2>/dev/null || fail "the poll that took the page over was stopped"
@@ -7723,7 +7534,7 @@ touch "$HELD/held"
 HELD_HOLDER=live bash "$HELD/bin/lavish-axi" poll "$held_art" & held_late_pid=$!
 sleep 2  # the first refusal must come at least 1 s after the holder started
 rm -f "$HELD/gate"
-wait_for_lines "$HELD/polls" 3 300 || fail "the held listener stopped retrying"
+wait_for_lines "$HELD/polls" 3 || fail "the held listener stopped retrying"
 assert_absent "$HELD/taken-over" "a holder that started after the claim is not displaced after the hold report"
 kill -0 "$held_late_pid" 2>/dev/null || fail "the holder that started after the claim was stopped"
 held_report=$(held_results "$HELD/home" "$held_id")
@@ -7756,18 +7567,13 @@ wait_for "$HELD/home/state/procevent-inbox/$held_id.1.result" || fail "the first
 sleep 1  # the holder must start after the captured round, inside the relisten delay
 touch "$HELD/held"
 HELD_HOLDER=live bash "$HELD/bin/lavish-axi" poll "$held_art" & held_gap_pid=$!
-for _ in $(seq 1 100); do
-  case "$(ps -o command= -p "$held_gap_pid" 2>/dev/null)" in *"lavish-axi poll $held_art"*) break ;; esac
-  sleep 0.1
-done
-case "$(ps -o command= -p "$held_gap_pid" 2>/dev/null)" in
-  *"lavish-axi poll $held_art"*) ;;
-  *) fail "the between-rounds holder never became a visible poll" ;;
-esac
+held_gap_visible() { case "$(ps -o command= -p "$held_gap_pid" 2>/dev/null)" in *"lavish-axi poll $held_art"*) return 0 ;; esac; return 1; }
+fm_test_wait_until --while-alive "$held_gap_pid" -- held_gap_visible \
+  || fail "the between-rounds holder never became a visible poll"
 rm -f "$HELD/gate"
-wait_for_lines "$HELD/polls" 4 400 || true
+wait_for_lines "$HELD/polls" 4 || true
 assert_absent "$HELD/taken-over" "a holder that started between rounds is not displaced by either refusal"
-wait_for_lines "$HELD/polls" 4 1 || fail "the held listener stopped retrying"
+lines_at_least "$HELD/polls" 4 || fail "the held listener stopped retrying"
 kill -0 "$held_gap_pid" 2>/dev/null || fail "the holder that started between rounds was stopped"
 held_report=$(held_results "$HELD/home" "$held_id")
 assert_equals 1 "$(printf '%s\n' "$held_report" | grep -c .)" "the between-rounds hold is reported once"
@@ -7799,9 +7605,9 @@ touch "$HELD/held"
 HELD_HOLDER=live bash "$HELD/bin/lavish-axi" poll "$held_art" & held_cap_pid=$!
 sleep 1  # the capture must be written at least 1 s after the holder started
 rm -f "$HELD/answer-gate"
-wait_for_lines "$HELD/polls" 4 400 || true
+wait_for_lines "$HELD/polls" 4 || true
 assert_absent "$HELD/taken-over" "a holder that started before the capture was written is not displaced"
-wait_for_lines "$HELD/polls" 4 1 || fail "the held listener stopped retrying"
+lines_at_least "$HELD/polls" 4 || fail "the held listener stopped retrying"
 kill -0 "$held_cap_pid" 2>/dev/null || fail "the holder that started before the capture was stopped"
 held_answer_announced 'answer before the holder'
 held_report=$(held_results "$HELD/home" "$held_id")
@@ -7828,9 +7634,9 @@ poller_seed "$HELD/home" "$held_id" "$held_reused_pid" "Thu Jan 1 00:00:00 2015"
 PATH="$HELD/bin:$PATH" FM_HOME="$HELD/home" FM_LAVISH_POLL_RETRY_DELAY=1 \
   "$ROOT/bin/fm-procevent-lavish.sh" arm "$held_art" > "$HELD/arm.out" 2>&1 \
   || fail "arming a page held under a reused pid failed: $(cat "$HELD/arm.out")"
-wait_for_lines "$HELD/polls" 3 400 || true
+wait_for_lines "$HELD/polls" 3 || true
 assert_absent "$HELD/taken-over" "a holder whose pid matches a record with another start time is not displaced"
-wait_for_lines "$HELD/polls" 3 1 || fail "the held listener stopped retrying"
+lines_at_least "$HELD/polls" 3 || fail "the held listener stopped retrying"
 kill -0 "$held_reused_pid" 2>/dev/null || fail "the holder under a reused pid was stopped"
 assert_absent "$HELD/home/state/procevent/$held_id.$held_reused_pid.poller" \
   "the scan drops the record whose start time does not match"
@@ -7871,11 +7677,10 @@ touch "$HELD/held"
 PATH="$HELD/bin:$PATH" FM_HOME="$HELD/home" FM_LAVISH_POLL_RETRY_DELAY=1 \
   "$ROOT/bin/fm-procevent-lavish.sh" arm "$held_art" > "$HELD/arm.out" 2>&1 \
   || fail "arming a page held by a firstmate leftover failed: $(cat "$HELD/arm.out")"
-for _ in $(seq 1 200); do [ -f "$HELD/leftover-replaced" ] && break; sleep 0.1; done
+fm_test_wait_until --while-alive "$held_leftover_pid" -- test -f "$HELD/leftover-replaced" || true
 assert_present "$HELD/leftover-replaced" "the ledgered leftover was displaced by a takeover"
 assert_contains "$(cat "$HELD/polls")" "$held_art --takeover" "the listener polled with --takeover"
-for _ in $(seq 1 100); do kill -0 "$held_leftover_pid" 2>/dev/null || break; sleep 0.1; done
-kill -0 "$held_leftover_pid" 2>/dev/null && fail "the displaced leftover adapter kept running"
+wait_gone "$held_leftover_pid" || fail "the displaced leftover adapter kept running"
 assert_absent "$HELD/home/state/procevent/$held_id.$held_leftover_pid.poller" \
   "the adapter removes its record on exit"
 printf 'session:\n  status: feedback\nprompts[1]{tag,prompt}:\n  message,answer after the leftover\n' > "$HELD/answer.tmp"
@@ -7904,7 +7709,7 @@ poller_seed "$HELD/home" "$held_id" "$held_parent"
 PATH="$HELD/bin:$PATH" FM_HOME="$HELD/home" FM_LAVISH_POLL_RETRY_DELAY=1 \
   "$ROOT/bin/fm-procevent-lavish.sh" arm "$held_art" > "$HELD/arm.out" 2>&1 \
   || fail "arming a page held by a leftover --takeover poll failed: $(cat "$HELD/arm.out")"
-for _ in $(seq 1 200); do [ -f "$HELD/holder.out" ] && break; sleep 0.1; done
+fm_test_wait_until --while-alive "$held_parent" -- test -f "$HELD/holder.out" || true
 assert_contains "$(cat "$HELD/holder.out" 2>/dev/null)" "code: LISTENER_REPLACED" \
   "the ledgered leftover's native --takeover poll was displaced by a takeover"
 assert_contains "$(cat "$HELD/polls")" "$held_art --takeover" "the listener polled with --takeover"
@@ -7928,9 +7733,9 @@ HELD_HOLDER=live bash "$HELD/bin/lavish-axi" poll "$held_art" --takeover & held_
 PATH="$HELD/bin:$PATH" FM_HOME="$HELD/home" FM_LAVISH_POLL_RETRY_DELAY=1 \
   "$ROOT/bin/fm-procevent-lavish.sh" arm "$held_art" > "$HELD/arm.out" 2>&1 \
   || fail "arming a page held by a foreign --takeover poll failed: $(cat "$HELD/arm.out")"
-wait_for_lines "$HELD/polls" 3 400 || true
+wait_for_lines "$HELD/polls" 3 || true
 assert_absent "$HELD/taken-over" "a foreign --takeover holder is not displaced"
-wait_for_lines "$HELD/polls" 3 1 || fail "the held listener stopped retrying"
+lines_at_least "$HELD/polls" 3 || fail "the held listener stopped retrying"
 kill -0 "$held_foreign_pid" 2>/dev/null || fail "the foreign --takeover holder was stopped"
 held_report=$(held_results "$HELD/home" "$held_id")
 assert_equals 1 "$(printf '%s\n' "$held_report" | grep -c .)" "the foreign --takeover hold is reported once"

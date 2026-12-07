@@ -2854,7 +2854,7 @@ SH
   # <=9s is all its buffered log proves, not an exact per-case duration.
   # Keep 10s above both observed bounds, without raising the ceiling: detect a
   # broken sampler/latch waiting for the 120s stub instead of prompt pane fallback.
-  [ "$elapsed" -lt 10 ] || fail "the no-progress bound did not cut the wedged read (elapsed ${elapsed}s)"
+  [ "$elapsed" -lt 10 ] || fail "the no-progress bound did not cut the wedged read (elapsed ${elapsed}s)"  # fixed-wait: product-timeout - the no-progress bound must cut the 120 s wedged read
   calls=$(awk 'END { print NR + 0 }' "$calls_file" 2>/dev/null || echo 0)
   [ "$calls" -eq 1 ] || fail "a wedged daemon was read again after the cut ($calls calls)"
   pass "a wedged daemon costs one read and leaves the pane to answer (elapsed ${elapsed}s)"
@@ -3883,7 +3883,7 @@ SH
   out=$(FM_TEST_PROGRESS_PYTHON="$(python3 -c 'import sys; print(sys.executable)')" run_crew_state "$d" competing)
   elapsed=$((SECONDS - started))
   unset FM_CREW_STATE_NM_TIMEOUT
-  [ "$elapsed" -lt 10 ] || fail "the capped inventory reader ran unbounded for ${elapsed}s"
+  [ "$elapsed" -lt 10 ] || fail "the capped inventory reader ran unbounded for ${elapsed}s"  # fixed-wait: product-timeout - FM_CREW_STATE_NM_TIMEOUT must cut the 30 s stalled reader
   assert_contains "$out" 'state: unknown' 'an unreachable inventory reader cannot establish a verdict'
   assert_contains "$out" 'reader unavailable' 'a killed reader reports the same unavailable reader path'
   [ -s "$d/fakebin/python3.calls" ] || fail 'the inventory reader never ran, so the bound proved nothing'

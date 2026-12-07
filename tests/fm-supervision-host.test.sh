@@ -813,16 +813,15 @@ test_late_successor_failure_reaches_the_wake_queue() {
 # A successor that reports its own startup failure ends the wait at once, even
 # while that arm process lingers; the close is delivered without another start.
 test_failed_successor_fails_fast() {
-  local home host started elapsed
+  local home host
   home=$(make_home failed-successor attended)
-  host=$(host_bin_with_successor "$home" "printf 'watcher: FAILED - fixture startup failure\\n'; sleep 30; exit 1")
+  host=$(host_bin_with_successor "$home" 'printf "watcher: FAILED - fixture startup failure\n"; while [ ! -e "$FM_HOME/successor-release" ] && [ "$SECONDS" -lt "${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ]; do sleep 0.1; done; [ -e "$FM_HOME/successor-release" ] || : > "$FM_HOME/successor-outlived"; exit 1')  # fixed-wait: pacing - stub leak cap; reaching it leaves the marker this case fails on
   HOST="$host" start_host "$home"
   wait_until 150 watcher_live "$home" || fail "failed successor: the host never started a watcher cycle"
-  started=$SECONDS
   append_status "$home" 'which export format?' needs-decision
   wait_until 150 host_exited "$home" || fail "failed successor: the host waited on a failed successor: $(cat "$home/state/.supervision-host.log")"
-  elapsed=$((SECONDS - started))
-  [ "$elapsed" -lt 15 ] || fail "failed successor: the host took ${elapsed}s to see the reported failure"
+  [ ! -e "$home/successor-outlived" ] || fail "failed successor: the host waited for the failed successor to exit"
+  : > "$home/successor-release"
   expect_code 0 "$(cat "$home/host.rc")" "a main-only close must exit 0"
   assert_re 'pass-through	successor-unverified' "$home/state/.supervision-host.log" "a failed successor must be reported unverified"
   [ "$(cat "$home/arm-calls")" -eq 2 ] || fail "failed successor: the failed start delayed the close with another attempt"
@@ -1051,16 +1050,11 @@ SH
 # watcher it owns. Attaching instead would not observe the exit until the
 # beacon went stale, and this fixture's turn budget would already be gone.
 quiet_pass_through_successor() {  # <home>
-  local home=$1 pid i gen
+  local home=$1 pid gen
   pid=$(cat "$home/state/.watch.lock/pid" 2>/dev/null || true)
   if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
     kill -TERM "$pid" 2>/dev/null || true
-    i=0
-    while [ "$i" -lt 50 ] && kill -0 "$pid" 2>/dev/null; do
-      sleep 0.1
-      i=$((i + 1))
-    done
-    kill -0 "$pid" 2>/dev/null && fail "fixture: the pass-through successor did not stop"
+    fm_test_wait_until --while-alive "$pid" -- pid_gone "$pid" || fail "fixture: the pass-through successor did not stop"
   fi
   gen=$(cat "$home/state/.watcher-down" 2>/dev/null || true)
   gen=${gen##*:}
@@ -1316,7 +1310,7 @@ test_attended_latch_keeps_closes_on_main_and_records_recovery_off_main() {
   wait_until 250 handled_at_least "$home" $((handled + 1)) \
     || fail "latch: the successful probe was not handled: $(cat "$home/host.out"; tail -n 5 "$home/state/.supervision-host.log")"
   assert_re '	recovered	after a successful probe$' "$home/state/.supervision-host.log" "the ledger must record the recovery"
-  ! wait_until 20 host_exited "$home" || fail "a routine probe's recovery reached main: $(cat "$home/host.out")"
+  ! holds_within 20 host_exited "$home" || fail "a routine probe's recovery reached main: $(cat "$home/host.out")"
   assert_no_re '^supervision-host' "$home/host.out" "a recovery must stay off main"
   assert_grep 'cooldown=0' "$home/state/.supervision-host-health" "a successful probe must clear the latch"
   assert_grep 'errors=0' "$home/state/.supervision-host-health" "a successful probe must clear the error streak"
@@ -1876,7 +1870,7 @@ test_first_cycle_status_streams_and_owner_options_reach_it() {
   fresh=$(sed -n 's/^watcher: started pid=\([0-9]*\).*/\1/p' "$home/host.out")
   [ "$fresh" != "$stale" ] || fail "stream: --restart attached to the watcher it should have replaced"
   wait_until 100 sh -c '! kill -0 "$1" 2>/dev/null' _ "$stale" || fail "stream: --restart left the old watcher running"
-  wait_until 200 host_exited "$home" || append_status "$home" 'second close' 'done'
+  holds_within 200 host_exited "$home" || append_status "$home" 'second close' 'done'  # fixed-wait: pacing - a nudge when the close did not come on its own; either close passes
   wait_until 200 host_exited "$home" || fail "stream: the restarting host's close did not reach main"
   assert_re '^(signal: .*demo.status|check: rearm-resurface)$' "$home/host.out" "stream: the restarting host's close must reach main"
 
@@ -2110,7 +2104,7 @@ test_unchanged_held_outcome_reaches_the_captain_once_until_a_new_event() {
       || fail "held: could not age the scan marker before cadence $cycle"
     wait_until 150 scan_ran "$home" || fail "held: cadence $cycle never rescanned"
     wait_until 150 scan_idle "$home" || fail "held: cadence $cycle never finished its scan"
-    ! wait_until 10 flood_signal "$home" \
+    ! holds_within 10 flood_signal "$home" \
       || fail "held: cadence $cycle re-escalated the unchanged held outcome: $(cat "$home/state/branch-outcomes.jsonl")"
   done
   [ "$(captain_rows "$home")" -eq 1 ] || fail "held: the unchanged situation reached the captain $(captain_rows "$home") times"

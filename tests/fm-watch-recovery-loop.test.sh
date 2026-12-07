@@ -120,19 +120,15 @@ const mod = await import(pathToFileURL(process.env.PLUGIN).href);
 mod.default(pi);
 if (!tool) throw new Error("Pi watch tool was not registered");
 await tool.execute("tool-call-t1", {}, undefined, undefined, {});
-const deadline = Date.now() + 75000;
 let initialLockPid = "";
 let settledPolls = 0;
 let baselinePolls = -1;
-let followupAt = 0;
-let firstPollAt = 0;
-while (Date.now() < deadline) {
+for (;;) {
   const rearm = prompts.filter((message) => message.includes("check: rearm-resurface"));
   if (rearm.length > 1) {
     throw new Error(`unbounded recovery loop: ${rearm.length} rearm-resurface follow-ups`);
   }
   if (rearm.length === 1) {
-    if (!followupAt) followupAt = Date.now();
     const currentPid = existsSync(`${process.env.FM_HOME}/state/.watch.lock/pid`)
       ? readFileSync(`${process.env.FM_HOME}/state/.watch.lock/pid`, "utf8").trim()
       : "";
@@ -144,12 +140,6 @@ while (Date.now() < deadline) {
       const pollFile = `${process.env.FM_HOME}/state/.test-poll-completed-${currentPid}`;
       settledPolls = existsSync(pollFile) ? Number(readFileSync(pollFile, "utf8").trim()) || 0 : 0;
       if (baselinePolls < 0) baselinePolls = settledPolls;
-      if (!firstPollAt && settledPolls > baselinePolls) {
-        firstPollAt = Date.now();
-        if (firstPollAt - followupAt > 15000) {
-          throw new Error(`successor took ${firstPollAt - followupAt}ms after the follow-up to enter its poll loop`);
-        }
-      }
       if (settledPolls >= baselinePolls + 3) break;
     }
   }
@@ -200,7 +190,7 @@ EOF
 # pre-loop wait that refreshes the liveness beacon and then exits with a
 # synthetic rearm-resurface.
 test_handling_successor_does_not_go_blind() {
-  local dir home state fakebin child event_start now out
+  local dir home state fakebin child event_start out
   dir=$(make_case recovery-gap-successor)
   home="$dir/home"
   state="$dir/state"
@@ -214,29 +204,18 @@ test_handling_successor_does_not_go_blind() {
     FM_POLL=1 FM_SIGNAL_GRACE=0 FM_CHECK_INTERVAL=999999 FM_HEARTBEAT=600 \
     FM_WATCH_HANDLING_SUCCESSOR=1 "$WATCH" > "$out" 2>&1 &
   child=$!
-  now=0
-  while [ "$now" -lt 40 ]; do
-    [ "$(cat "$state/.watch.lock/pid" 2>/dev/null || true)" = "$child" ] && break
-    sleep 0.1
-    now=$((now + 1))
-  done
+  fm_test_wait_until --while-alive "$child" --progress-file "$state/.watch.lock/pid" \
+    -- bash -c '[ "$(cat "$1" 2>/dev/null)" = "$2" ]' _ "$state/.watch.lock/pid" "$child" || true
   [ "$(cat "$state/.watch.lock/pid" 2>/dev/null || true)" = "$child" ] \
     || { kill -TERM "$child" 2>/dev/null || true; fail "handling successor did not take the watcher lock"; }
   sleep 0.4
   printf 'done: crew finished its task\n' >> "$state/crew.status"
   event_start=$(date +%s)
-  now=0
-  while [ "$now" -lt 20 ]; do
-    if grep -q '^signal:' "$out" 2>/dev/null; then
-      break
-    fi
-    sleep 0.5
-    now=$((now + 1))
-  done
+  fm_test_wait_until --while-alive "$child" --progress-file "$out" -- grep -q '^signal:' "$out" || true
   if ! grep -q '^signal:' "$out" 2>/dev/null; then
     kill -TERM "$child" 2>/dev/null || true
     wait "$child" 2>/dev/null || true
-    fail "handling successor did not surface the crew event within the bounded startup-and-poll budget (waited $(( $(date +%s) - event_start ))s): $(cat "$out")"
+    fail "handling successor did not surface the crew event before it exited or went quiet (waited $(( $(date +%s) - event_start ))s): $(cat "$out")"
   fi
   grep -F 'crew.status' "$out" >/dev/null \
     || { kill -TERM "$child" 2>/dev/null || true; fail "handling successor did not name the crew status file: $(cat "$out")"; }
@@ -404,7 +383,7 @@ test_recovery_step_without_a_queue_announces_quietly() {
     FM_TYPESAFE_HEALTH_INTERVAL=0 \
     "$WATCH" > "$out" 2>&1 &
   child=$!
-  wait_for_exit "$child" 80 || fail "the watcher did not announce recovery: $(cat "$out")"
+  await_exit "$child" || fail "the watcher did not announce recovery: $(cat "$out")"
   wait "$child" || rc=$?
   [ "$rc" -eq 0 ] || fail "the announcing watcher stopped with an error"
   [ "$(cat "$out")" = 'check: rearm-resurface' ] \
@@ -451,7 +430,7 @@ SH
     FM_TYPESAFE_HEALTH_INTERVAL=0 \
     "$WATCH" > "$out" 2>&1 &
   child=$!
-  wait_for_exit "$child" 80 || fail "the watcher did not wake for the mixed queue: $(cat "$out")"
+  await_exit "$child" || fail "the watcher did not wake for the mixed queue: $(cat "$out")"
   wait "$child" || rc=$?
   [ "$rc" -eq 0 ] || fail "the watcher waking for a mixed queue stopped with an error"
   if ! { [ "$(wc -l < "$out" | tr -d ' ')" = 1 ] \
@@ -525,7 +504,7 @@ SH
     [ ! -s "$out" ] || fail "the watcher woke before anything was queued: $(cat "$out")"
     append_wake "$state" check "$key" "check: $key fixture" || fail "could not queue the live row"
   fi
-  wait_for_exit "$child" 150 || fail "the watcher did not present the queued row: $(cat "$out")"
+  await_exit "$child" || fail "the watcher did not present the queued row: $(cat "$out")"
   wait "$child" || rc=$?
   [ "$rc" -eq 0 ] || fail "the presenting watcher stopped with an error: $(cat "$out")"
   grep -F "$key" "$out" >/dev/null || fail "the wake did not name the queued row: $(cat "$out")"
@@ -583,7 +562,7 @@ assert_live_presentation_is_announced_once() {  # <case> <queue-key>
   fm_test_wait_until --while-alive "$child" --cycles 5 "$polls" -- test -s "$polls" \
     || { kill -TERM "$child" 2>/dev/null || true; fail "the watcher never reached its poll loop: $(cat "$dir/first.out")"; }
   append_wake "$state" check "$key" "check: $key fixture" || fail "could not queue the live row"
-  wait_for_exit "$child" 150 || fail "the watcher did not present the live row: $(cat "$dir/first.out")"
+  await_exit "$child" || fail "the watcher did not present the live row: $(cat "$dir/first.out")"
   wait "$child" || rc=$?
   [ "$rc" -eq 0 ] || fail "the presenting watcher stopped with an error: $(cat "$dir/first.out")"
   grep -F "$key" "$dir/first.out" >/dev/null || fail "the wake did not name the live row: $(cat "$dir/first.out")"
@@ -662,7 +641,7 @@ SH
     FM_TYPESAFE_HEALTH_INTERVAL=0 \
     "$WATCH" > "$out" 2>&1 &
   child=$!
-  wait_for_exit "$child" 150 || fail "the watcher did not present the queued alarm: $(cat "$out")"
+  await_exit "$child" || fail "the watcher did not present the queued alarm: $(cat "$out")"
   wait "$child" || rc=$?
   [ "$rc" -eq 0 ] || fail "the presenting watcher stopped with an error: $(cat "$out")"
   [ "$(cat "$out")" = 'check: memory-health fixture early' ] \

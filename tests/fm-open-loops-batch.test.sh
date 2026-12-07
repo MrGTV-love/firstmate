@@ -414,23 +414,18 @@ try:
         with subprocess.Popen(command, env=environment(), text=True, stdin=subprocess.PIPE if source == 'stdin'
                               else subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as batcher:
             time.sleep(1.5)
-            try:
-                report = subprocess.run([str(loops), '--report'], env=environment(), text=True,
-                                        capture_output=True, timeout=30)
-            except subprocess.TimeoutExpired:
-                if source == 'file':
-                    open(fifo, 'w').close()
-                raise AssertionError(f'a batch waiting on {source} must not hold the ledger lock')
+            # A batch waiting on its input must not hold the ledger lock, or this report never returns.
+            report = subprocess.run([str(loops), '--report'], env=environment(), text=True, capture_output=True)
             ids = re.findall(r'^  "(row-\d+)"', report.stdout, re.M)
             assert ids == ['row-0', 'row-1', 'row-2'], report
             lines = ''.join(json.dumps(dict(row_id=ident, kind='escalated', evidence='reported decision')) + '\n'
                             for ident in ids[:2])
             if source == 'stdin':
-                out, err = batcher.communicate(lines, timeout=60)
+                out, err = batcher.communicate(lines)
             else:
                 with open(fifo, 'w') as sink:
                     sink.write(lines)
-                out, err = batcher.communicate(timeout=60)
+                out, err = batcher.communicate()
         assert batcher.returncode == 0 and out.count('"recorded"') == 2, (source, out, err)
         assert set(stored()['handling']['actions']) == {'row-0', 'row-1'}, source
         missing = call(loops, '--check-actions', good=False)

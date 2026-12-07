@@ -371,7 +371,7 @@ test_progressing_version_probe_reaches_announcement() {
     cat > "$dir/no-mistakes-fixture" <<'SH'
 #!/usr/bin/env bash
 if [ "${1:-}" = --version ]; then
-  for ((step=0; step<10; step++)); do printf 'progress\n' >&2; sleep "$FM_TEST_DELAY"; done
+  for ((step=0; step<10; step++)); do printf 'progress\n' >&2; sleep "$FM_TEST_DELAY"; done  # fixed-wait: pacing - the fake probe paces ten progress writes; nothing here decides pass/fail
   printf 'no-mistakes version v1.46.0\n'
 else
   printf 'A new version of no-mistakes is available: v1.46.0 -> v1.53.0\n' >&2

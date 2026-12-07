@@ -110,11 +110,7 @@ export PATH="$FAKEBIN:$ORIGINAL_PATH"
 export FM_CONTROL_POLL=0.2 FM_CONTROL_EXIT_WAIT=5 FM_SPAWN_NO_GUARD=1
 # A rendered prompt can contain its token twice before Claude has done any
 # work. Its own Stop hook, not echoed prompt text, proves the turn completed.
-for ((i=0; i<180; i++)); do
-  [ ! -f "$TMP_ROOT/turn-finished" ] || break
-  sleep 1
-done
-[ -f "$TMP_ROOT/turn-finished" ] || fail "$VERSION: the initial turn never completed"
+fm_test_wait_until --progress-file "$TMP_ROOT/turn-finished" -- test -f "$TMP_ROOT/turn-finished" || fail "$VERSION: the initial turn never completed"
 lab pane read "$PANE" --source visible
 # This manual lab launch has no installed Herdr hook integration. Register the
 # observed idle state after Claude's reply; kernel process proof still has to
@@ -155,11 +151,7 @@ assert_contains "$OUT" "stayed $ID" "$VERSION: remote stay did not report its ve
 [ -f "$REC" ] || fail "stay discarded the unread record"
 fm_task_inbox_ring herdr "fm-remote:$PANE" "$REC" "fm-$ID" \
   || fail "$VERSION: the released composer did not accept its queued doorbell"
-for ((i=0; i<180; i++)); do
-  [ ! -f "$REMOTE_HOME/state/parent-route/$ID.inbox/handled/${REC##*/}" ] || break
-  sleep 1
-done
-if [ ! -f "$REMOTE_HOME/state/parent-route/$ID.inbox/handled/${REC##*/}" ]; then
+if ! fm_test_wait_until --while-alive "$BEFORE_PID" -- test -f "$REMOTE_HOME/state/parent-route/$ID.inbox/handled/${REC##*/}"; then
   lab pane read "$PANE" --source visible >&2
   fail "$VERSION: the released agent never acknowledged its queued steering"
 fi
