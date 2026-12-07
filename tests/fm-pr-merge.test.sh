@@ -3373,10 +3373,17 @@ test_auto_review_scopes_closure_rereviews_and_caps_fail_loops() {
   auto_push "$case_dir"
   h2=$(auto_sha "$case_dir" h2)
   auto_step "$case_dir"; auto_wait "$case_dir"; auto_step "$case_dir"
-  printf 'round3\n' >> "$case_dir/wt/changed.txt"
-  git -C "$case_dir/wt" commit -q -am 'round 3'
+  printf 'round3-redesigned\n' > "$case_dir/wt/changed.txt"
+  git -C "$case_dir/wt" commit -q -am 'round 3 redesign'
   auto_publish_head "$case_dir" h3
   h3=$(auto_sha "$case_dir" h3)
+  auto_step "$case_dir"
+  expect_code 2 "$(auto_calls "$case_dir")" "loop-cap: third head after 2 FAILs without redesign.json must not dispatch"
+  case $(auto_state "$case_dir") in "held: premise redesign required (2 consecutive failed heads: "*) ;;
+    *) fail "loop-cap: expected premise redesign hold, got: $(auto_state "$case_dir")" ;; esac
+  cat >"$case_dir/home/data/task-x1/redesign.json" <<JSON
+{"schema":"fm-premise-redesign.v1","head":"$h3","abandoned_premise":"patch rollup reconciliation","new_premise":"read authoritative single view","deleted_or_replaced":["changed.txt"],"eliminated_failure_classes":["stale-patch-drift"]}
+JSON
   auto_step "$case_dir"; auto_wait "$case_dir"; auto_step "$case_dir"
   expect_code 3 "$(auto_calls "$case_dir")" "loop-cap: three failed heads should each be read once"
   printf 'round4\n' >> "$case_dir/wt/changed.txt"
