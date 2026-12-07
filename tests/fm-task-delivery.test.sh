@@ -19,6 +19,111 @@ set -u
 # shellcheck source=tests/fm-task-delivery-helpers.sh
 . "$(dirname "${BASH_SOURCE[0]}")/fm-task-delivery-helpers.sh"
 
+# Invariant: the no-mistakes setup check continues only on a nonempty gate
+# remote, stops for Firstmate on an empty or missing one, and never runs Doctor
+# or Init. Other modes need no gate setup.
+# Authority: Phase 2 amendment P2-1/P2-2 (Main 4770 item B).
+# Boundary: the check command and its failure instruction in the Setup section
+# of the brief emitted by fm-brief.sh, executed in disposable Git repositories.
+# shellcheck disable=SC2016 # Backticks are literal generated Markdown.
+test_ship_setup_checks_no_mistakes_prerequisite() {
+  local gate="$TMP_ROOT/setup-gate"
+  local home="$gate/home" repos="$gate/repos" fakebin="$gate/bin" ran="$gate/no-mistakes-ran"
+  local id mode forge contract brief setup cmd on_failure text meaning state want out rc failed=0
+  local nm_setup_command='no-mistakes[[:blank:]]+(doctor|init)([^[:alnum:]_-]|$)'
+  local sentinel='https://gate.invalid/setup-sentinel.git'
+  local stop_line='   If the check fails, append `blocked [at=<epoch>]: no-mistakes gate remote missing or unreadable` and stop for Firstmate to provision or repair it.'
+  mkdir -p "$home/data" "$home/config" "$home/state" "$gate/scratch-home" "$fakebin" || fail 'could not create the brief fixture'
+  printf '#!/bin/sh\n: > "%s"\nexit 1\n' "$ran" > "$fakebin/no-mistakes"
+  chmod +x "$fakebin/no-mistakes"
+  for state in configured empty missing; do
+    git init -q "$repos/$state" || fail "could not create the $state repository"
+  done
+  git -C "$repos/configured" config remote.no-mistakes.url "$sentinel" || fail 'could not configure the gate remote'
+  git -C "$repos/empty" config remote.no-mistakes.url '' || fail 'could not configure the empty gate remote'
+  out=$(git -C "$repos/empty" config --get remote.no-mistakes.url) && [ -z "$out" ] \
+    || fail 'the empty fixture must read back as a successful empty value'
+  ! git -C "$repos/missing" config --get remote.no-mistakes.url >/dev/null 2>&1 \
+    || fail 'the missing fixture has a gate remote'
+  while IFS='|' read -r id mode forge contract; do
+    FM_HOME="$home" FM_DATA_OVERRIDE="$home/data" FM_CONFIG_OVERRIDE="$home/config" FM_STATE_OVERRIDE="$home/state" \
+      "$BRIEF" "$id" demo --mode "$mode" --forge "$forge" >/dev/null || fail "$id: could not scaffold"
+    brief="$home/data/$id/brief.md"
+    grep -Fxq "Delivery contract: $contract" "$brief" || fail "$id: wrong delivery mode or forge"
+    setup=$(awk '$0 == "# Setup" { found = 1; next } found && /^# / { exit } found { print }' "$brief")
+    [ -n "$setup" ] || fail "$id: missing Setup section"
+    if [ "$mode" != no-mistakes ]; then
+      ! grep -Eq "remote\.no-mistakes\.url|$nm_setup_command" <<< "$setup" || fail "$id: gate setup leaked into $mode"
+      pass "$id: no gate setup prerequisite"
+      continue
+    fi
+    if grep -Eq "$nm_setup_command" <<< "$setup"; then
+      printf 'not ok - %s: runnable Doctor or Init in Setup\n' "$id" >&2
+      failed=1
+      continue
+    fi
+    pass "$id: no runnable Doctor or Init"
+    while IFS='|' read -r text meaning; do
+      case "$setup" in
+        *"$text"*) pass "$id: $meaning" ;;
+        *) printf 'not ok - %s: missing %s\n' "$id" "$meaning" >&2; failed=1 ;;
+      esac
+    done <<'CHECKS'
+Do not print the URL|URL privacy instruction
+not proof of gate registration or daemon health|readiness limitation
+CHECKS
+    cmd=$(awk -F'`' '/^2\. / { if (NF == 3) print $2; exit }' <<< "$setup")
+    on_failure=$(awk 'hit { print; exit } /^2\. / { hit = 1 }' <<< "$setup")
+    if [ -z "$cmd" ]; then
+      printf 'not ok - %s: Setup step 2 does not carry exactly one check command\n' "$id" >&2
+      failed=1
+      continue
+    fi
+    while IFS='|' read -r state want; do
+      rm -f "$ran"
+      out=$(cd "$repos/$state" && HOME="$gate/scratch-home" NO_MISTAKES_HOME="$gate/scratch-home" \
+        GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 PATH="$fakebin:$PATH" \
+        bash -c "$cmd" 2>&1 </dev/null)
+      rc=$?
+      if [ -e "$ran" ]; then
+        printf 'not ok - %s: the check ran no-mistakes on a %s remote\n' "$id" "$state" >&2
+        failed=1
+      elif [ -n "$out" ]; then
+        printf 'not ok - %s: the check printed output on a %s remote\n' "$id" "$state" >&2
+        failed=1
+      elif [ "$want" = continue ] && [ "$rc" -ne 0 ]; then
+        printf 'not ok - %s: the check stopped on a %s remote\n' "$id" "$state" >&2
+        failed=1
+      elif [ "$want" = stop ] && [ "$rc" -eq 0 ]; then
+        printf 'not ok - %s: the check continued on a %s remote\n' "$id" "$state" >&2
+        failed=1
+      elif [ "$want" = stop ] && [ "$on_failure" != "$stop_line" ]; then
+        printf 'not ok - %s: a failed check on a %s remote has no Firstmate stop instruction\n' "$id" "$state" >&2
+        failed=1
+      elif [ "$want" = stop ]; then
+        pass "$id: a $state remote stops for Firstmate"
+      else
+        pass "$id: a $state remote continues"
+      fi
+    done <<'REMOTES'
+configured|continue
+empty|stop
+missing|stop
+REMOTES
+  done <<'CASES'
+setup-default|no-mistakes|none|mode=no-mistakes
+setup-gerrit|no-mistakes|gerrit|mode=no-mistakes forge=gerrit shape=squash
+setup-forgejo|no-mistakes|forgejo|mode=no-mistakes forge=forgejo
+setup-direct|direct-PR|none|mode=direct-PR
+setup-local|local-only|none|mode=local-only
+CASES
+  return "$failed"
+}
+
+# Focus the renderer case before the suite starts any spawn or promotion fixtures.
+fm_test_only
+test_ship_setup_checks_no_mistakes_prerequisite || exit $?
+
 # A ship spawn must stop when its delivery contract was never decided or cannot be
 # a task mode, and must leave no task metadata behind when it does.
 test_ship_spawn_requires_a_valid_delivery_contract() {
@@ -1456,9 +1561,6 @@ test_forge_gerrit_changes_what_no_mistakes_means() {
   # shellcheck disable=SC2016 # Backticks are literal generated Markdown.
   assert_grep 'Never run `gerrit-axi submit`, never vote or review a change by any path' "$brief" \
     "the gerrit worker was not kept from submitting or voting"
-  # shellcheck disable=SC2016 # Backticks are literal generated Markdown.
-  assert_grep 'Run `no-mistakes doctor`' "$brief" \
-    "the gerrit worker lost the pipeline initialization step no-mistakes still needs"
 
   # The forge changes the contract's head and tail only: how the pipeline is
   # driven, what --intent may carry, and the two firstmate-specific rules are the
