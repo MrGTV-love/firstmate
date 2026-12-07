@@ -873,7 +873,7 @@ CustodyTypeOK ==
 (* Every actor here is unfair, and every property is safety.               *)
 (***************************************************************************)
 
-NoCall == [on |-> FALSE, head |-> TRUE, tip |-> TRUE]
+NoCall == [on |-> FALSE, head |-> TRUE, tip |-> TRUE, armed |-> FALSE]
 NoDeny == [rule |-> "none", again |-> FALSE]
 
 (* One pull request, as the merge gate and the forge see it.  Each fact is *)
@@ -884,6 +884,8 @@ PRRow ==
                             \* built on "tip" (the live base tip), "old" (an
                             \* older tip) or "train" (a stacked branch);
                             \* "none" while pending or red
+     tree     |-> FALSE,    \* that run tested exactly the tree that lands,
+                            \* the live head merged into the live tip
      verdict  |-> "none",   \* the verdict file: "none", "accept", or an
                             \* accept that is "unpinned" (graded against
                             \* another contract) or "same-family" (graded by
@@ -892,7 +894,8 @@ PRRow ==
      vhead    |-> FALSE,    \* the verdict names this head
      hold     |-> FALSE,    \* an open captain hold
      call     |-> NoCall,   \* on: the gate passed and its forge call is out;
-                            \* head, tip: still the ones the gate read
+                            \* head, tip: still the ones the gate read;
+                            \* armed: the forge took the call to merge later
      denied   |-> NoDeny,   \* the last refusal's rule while its head and
                             \* tip are live; again: a ghost, it repeated the
                             \* refusal before it
@@ -903,22 +906,26 @@ GateStart == pr = [t \in Tasks |-> PRRow]
 
 SetPR(t, r) == pr' = [pr EXCEPT ![t] = r] /\ UNCHANGED <<task, supervisor, cvars>>
 
-\* The live tip moved: what was built on it is now built on an older tip.
-Moved(r) ==
+\* The live tip moved: what was built on it is now built on an older tip.  A
+\* stacked train run tested the landing tree when eq, as when its predecessor
+\* is what landed.
+Moved(r, eq) ==
     IF r.merged THEN r
     ELSE [r EXCEPT !.ci = IF @ = "tip" THEN "old" ELSE @,
+                   !.tree = r.ci = "train" /\ eq,
                    !.call = IF @.on THEN [@ EXCEPT !.tip = FALSE] ELSE @,
                    !.denied = NoDeny]
 
 \* Another merge or a direct push moves the base branch.
 BaseAdvance ==
-    pr' = [t \in Tasks |-> Moved(pr[t])] /\ UNCHANGED <<task, supervisor, cvars>>
+    \E s \in SUBSET Tasks :
+        pr' = [t \in Tasks |-> Moved(pr[t], t \in s)] /\ UNCHANGED <<task, supervisor, cvars>>
 
 \* The worker pushes a new head, with no checks and no verdict yet.
 GatePush(t) ==
     LET r == pr[t] IN
     /\ ~r.merged
-    /\ SetPR(t, [r EXCEPT !.ci = "none", !.vhead = FALSE,
+    /\ SetPR(t, [r EXCEPT !.ci = "none", !.tree = FALSE, !.vhead = FALSE,
                           !.call = IF @.on THEN [@ EXCEPT !.head = FALSE]
                                    ELSE @,
                           !.denied = NoDeny])
@@ -929,7 +936,7 @@ GatePush(t) ==
 CIReport(t, b) ==
     LET r == pr[t] IN
     /\ ~r.merged /\ r.ci = "none"
-    /\ SetPR(t, [r EXCEPT !.ci = b])
+    /\ SetPR(t, [r EXCEPT !.ci = b, !.tree = b = "tip"])
 
 \* fm-grade.sh writes the head's verdict, again after an amend unpins it; the
 \* writer may have graded against another contract or with the builder's
@@ -941,8 +948,8 @@ GradeHead(t, v) ==
 
 \* fm-captain-hold.sh files or clears a hold.  Hold records wait on the lock
 \* the gate holds from its read through the forge call; away-toctou takes no
-\* such lock, and auto-armed drops it when the forge only arms the merge.
-Locked(r) == r.call.on /\ Variant \notin {"away-toctou", "auto-armed"}
+\* such lock, and the gate drops it once the forge only arms the merge.
+Locked(r) == r.call.on /\ ~r.call.armed /\ Variant # "away-toctou"
 
 GateHold(t, h) ==
     LET r == pr[t] IN
@@ -965,7 +972,7 @@ Amend(t) ==
 
 \* The checks ran on exactly the tree that lands: the live head merged into
 \* the live tip.
-TestedTree(r) == r.ci = "tip"
+TestedTree(r) == r.tree
 
 \* The gate's rules, in the order it reports the first that fails.
 GateRules == <<"hold", "accept", "contract", "family", "head", "ci-green",
@@ -1006,7 +1013,7 @@ MergeGate(t) ==
     IN /\ ~r.merged /\ ~r.call.on /\ Asks(r)
        /\ SetPR(t, IF rule = "none"
                    THEN [r EXCEPT !.call = [on |-> TRUE, head |-> TRUE,
-                                            tip |-> TRUE],
+                                            tip |-> TRUE, armed |-> FALSE],
                                   !.denied = NoDeny,
                                   !.reported = Variant = "unproved-outcome"]
                    ELSE [r EXCEPT !.denied =
@@ -1015,19 +1022,24 @@ MergeGate(t) ==
 \* The final read and the forge's merge.  The forge lands only the head the
 \* gate read (--match-head-commit), and the gate re-reads the tip just
 \* before the call; a moved head or tip refuses the call, and the gate runs
-\* again.  verdict-other-head pins no head; no-final-reread and auto-armed
-\* do not re-read the tip.  A merge makes a new tip and is reported once
+\* again.  verdict-other-head pins no head; no-final-reread does not re-read
+\* the tip; auto-armed re-reads it when the forge arms the merge, then drops
+\* the lock and lands later with no read.  A merge makes a new tip and is reported once
 \* the forge shows it; the merged row keeps no other fact.
 Merged == [PRRow EXCEPT !.merged = TRUE, !.reported = TRUE]
 
 ForgeApply(t) ==
     LET r == pr[t]
         headLive == r.call.head \/ Variant = "verdict-other-head"
-        tipLive == r.call.tip \/ Variant \in {"no-final-reread", "auto-armed"}
+        tipLive == r.call.tip \/ Variant = "no-final-reread" \/ r.call.armed
     IN /\ ~r.merged /\ r.call.on
        /\ IF headLive /\ tipLive
-          THEN /\ pr' = [u \in Tasks |-> IF u = t THEN Merged ELSE Moved(pr[u])]
-               /\ UNCHANGED <<task, supervisor, cvars>>
+          THEN IF Variant = "auto-armed" /\ ~r.call.armed
+               THEN SetPR(t, [r EXCEPT !.call.armed = TRUE])
+               ELSE \E s \in SUBSET Tasks :
+                    /\ pr' = [u \in Tasks |->
+                                 IF u = t THEN Merged ELSE Moved(pr[u], u \in s)]
+                    /\ UNCHANGED <<task, supervisor, cvars>>
           ELSE SetPR(t, [r EXCEPT !.call = NoCall])
 
 GateNext ==
@@ -1078,6 +1090,7 @@ GateTypeOK ==
         /\ r.verdict \in {"none", "accept", "unpinned", "same-family"}
         /\ r.denied.rule \in
                {"none"} \cup {GateRules[i] : i \in 1..Len(GateRules)}
-        /\ {r.vhead, r.hold, r.call.on, r.call.head, r.call.tip, r.denied.again,
+        /\ {r.vhead, r.hold, r.tree, r.call.on, r.call.head, r.call.tip, r.call.armed,
+            r.denied.again,
             r.merged, r.reported} \subseteq BOOLEAN
 =============================================================================
