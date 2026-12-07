@@ -114,6 +114,11 @@ fi
 engine_mode=$mode
 [ "$mode" != run ] || engine_mode=admit
 rc=0
+if [ "$mode" = probe ]; then
+  marker="$STATE/.memory-alarmed"
+  fm_lock_acquire_wait "$marker.lock" || exit 75
+  trap 'fm_lock_release "$marker.lock"' EXIT
+fi
 reading=$(FM_MEMORY_FLEET_ROOT="$root" python3 "$SCRIPT_DIR/fm-mem-guard.py" "$engine_mode" \
   --state "$STATE" --baseline "$host_state/.memory-baseline.json" \
   --calibration "$host_state/.memory-calibration.json") || rc=$?
@@ -121,9 +126,6 @@ reading=$(FM_MEMORY_FLEET_ROOT="$root" python3 "$SCRIPT_DIR/fm-mem-guard.py" "$e
 # Use the existing queue owner, not a second notification transport. Queue before
 # recording suppression; a crash may duplicate a notification but never loses it.
 if [ "$mode" = probe ]; then
-  marker="$STATE/.memory-alarmed"
-  fm_lock_acquire_wait "$marker.lock" || exit 75
-  trap 'fm_lock_release "$marker.lock"' EXIT
   previous=$(cat "$marker" 2>/dev/null || true)
   active=
   errors=$(jq -r '.errors | join("; ")' <<<"$reading")
@@ -180,7 +182,8 @@ if [ "$mode" = probe ]; then
         fi
         continue
       fi
-      for entry in "$dir"/$glob; do
+      for entry in "$dir"/*; do
+        case ${entry##*/} in $glob) ;; *) continue ;; esac
         [ -d "$entry" ] && [ -f "$entry/COMPLETE" ] || continue
         key="capture:$entry"
         active+="$key"$'\n'

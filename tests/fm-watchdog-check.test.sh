@@ -698,7 +698,7 @@ test_hung_memory_probe_is_bounded() {
   run_check "$home" FM_MEMORY_GUARD_BIN="$dir/mem.sh" FM_WATCHDOG_STEP_SECS=2
   expect_code 0 "$CODE" "idle exit with a hung probe"
   assert_contains "$OUT" "watchdog: idle" "a hung probe leaves the idle verdict"
-  [ $((SECONDS - started)) -lt 30 ] || fail "a hung probe must be stopped at the step bound"
+  [ $((SECONDS - started)) -lt 10 ] || fail "a hung probe must be stopped at the step bound"
   pass "a hung memory probe is stopped at the watchdog step bound"
 }
 
