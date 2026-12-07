@@ -8,6 +8,7 @@ import re
 import shutil
 import signal
 import subprocess
+import tarfile
 import sys
 import time
 
@@ -492,6 +493,35 @@ def child(manifest):
     rows = dict(line.split("\t", 1) for line in telemetry.read_text().splitlines() if "\t" in line) if telemetry.exists() else {}
     cpu = (rows.get("aggregate_cpu_percent_start"), rows.get("aggregate_cpu_percent_end"))
     results["lint-cpu-sample"] = None not in cpu and all(value != "0.00" for value in cpu)
+    # A cold pinned-tool install runs in a confined worker too: deciding whether
+    # its requester still waits must not need the setuid ps the sandbox refuses.
+    cold = Path(os.environ["TMPDIR"]) / "cold-tool"
+    for sub in ("stage", "store", "bin"):
+        (cold / sub).mkdir(parents=True, mode=0o700)
+    fake = cold / "stage" / "shellcheck"
+    fake.write_text('#!/bin/sh\necho "version: 9.9.9"\n')
+    fake.chmod(0o755)
+    archive = cold / "store" / "shellcheck-v9.9.9.tar.gz"
+    with tarfile.open(archive, "w:gz") as bundle:
+        bundle.add(fake, arcname="shellcheck")
+    platform = subprocess.run(["bash", "-c", '. "$1"; fm_tool_platform', "_", str(repo_bin / "fm-tools-lib.sh")],
+                              capture_output=True, text=True).stdout.strip()
+    digest = lambda path: hashlib.sha256(path.read_bytes()).hexdigest()
+    registry = cold / "fm-tools.tsv"
+    registry.write_text("tool\tshellcheck\texact\t9.9.9\tfixture/shellcheck\t--version\tversion:\n"
+                        f"asset\tshellcheck\t{platform}\tshellcheck-v{{version}}.tar.gz\ttar.gz\tshellcheck\t10000000"
+                        f"\t{digest(archive)}\t{digest(fake)}\n")
+    (cold / "bin" / "curl").write_text('#!/bin/sh\nout= url=\nwhile [ "$#" -gt 0 ]; do\n'
+                                       '  case "$1" in -o) out=$2; shift 2 ;; --max-*) shift 2 ;; -*) shift ;;'
+                                       ' *) url=$1; shift ;; esac\ndone\n'
+                                       f'cp "{cold}/store/${{url##*/}}" "$out"\n')
+    (cold / "bin" / "curl").chmod(0o755)
+    resolved = subprocess.run(["bash", str(repo_bin / "fm-tool.sh"), "path", "shellcheck"], capture_output=True, text=True,
+                              env=dict(os.environ, PATH=str(cold / "bin") + os.pathsep + os.environ["PATH"],
+                                       FM_TOOLS_FILE=str(registry), FM_TOOLS_DIR=str(cold / "cache")))
+    results["cold-tool-resolution"] = (resolved.returncode == 0
+                                       and resolved.stdout.strip().startswith(str(cold / "cache") + "/")
+                                       and Path(resolved.stdout.strip()).is_file())
     with (state / "task.status").open("a") as stream:
         stream.write("working\n")
     results["e-append"] = (state / "task.status").read_text() == "working\n"

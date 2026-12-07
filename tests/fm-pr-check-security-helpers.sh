@@ -731,7 +731,6 @@ SH
     FM_TEST_CUSTOM_LAUNCHER_PID="$launcher_pid_file" \
     PATH="$dir/fakebin:$BASE_PATH" "$WATCH" \
     > "$dir/watch.out" 2> "$dir/watch.err" &
-  # shellcheck disable=SC2031 # The background PID is captured immediately in this shell.
   pid=$!
   fm_test_wait_until --while-alive "$pid" -- test -s "$child_pid_file" || fail "watcher did not start the custom check child"
   find "$state" -maxdepth 1 -name '.fm-custom-check.*' -print | grep . >/dev/null \
@@ -936,7 +935,6 @@ SH
   FM_TEST_ROOT="$ROOT" FM_TEST_LOCK="$PR_POLL_HOLDER_LOCK" \
     FM_TEST_ACQUIRED="$PR_POLL_HOLDER_ACQUIRED" FM_TEST_RELEASE="$PR_POLL_HOLDER_RELEASE" \
     "$dir/poll-publish-holder.sh" &
-  # shellcheck disable=SC2031 # The background PID is captured immediately in this shell.
   PR_POLL_HOLDER_PID=$!
   fm_test_wait_until --while-alive "$PR_POLL_HOLDER_PID" -- test -e "$PR_POLL_HOLDER_ACQUIRED" && return 0
   kill "$PR_POLL_HOLDER_PID" 2>/dev/null || true
