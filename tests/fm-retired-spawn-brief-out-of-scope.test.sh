@@ -22,7 +22,6 @@ for kind in ship scout; do
 ### Out of scope
 
 ## Definition Of Done (task)
-PR size budget: 500 changed lines
 ### Mandatory items
 $(fm_test_dod_item M1)
 EOF

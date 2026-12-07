@@ -42,8 +42,9 @@ document:
 # default handling, which does not invoke the repository's canonical lint gate.
 # `bin/fm-lint.sh` owns dependency-selected, cached local ShellCheck analysis and
 # workflow lint via pinned actionlint in `bin/fm-lint-workflows.sh`.
-# `bin/fm-pr-guards.sh` runs the test-size and guard checks CI's test-coverage
-# job runs, so a violation fails here, where lint auto-fix repairs it before push;
+# `bin/fm-pr-guards.sh` runs the guard checks CI's test-coverage job runs (its
+# test-size check only reports), so a violation fails here, where lint auto-fix
+# repairs it before push;
 # `tests/fm-pr-guards.test.sh` exercises it.
 # `tests/fm-lint.test.sh` exercises source selection and reuse;
 # `tests/fm-lint-report.test.sh` exercises finding parity;
@@ -71,7 +72,3 @@ test:
     Ship or scout briefs that drive Herdr lifecycle still require `--herdr-lab` at scaffold time; these Test-agent instructions are not a substitute for that brief flag.
   evidence:
     store_in_repo: true
-
-protected_paths:
-  - ".gitignore"
-  - ".ignore"

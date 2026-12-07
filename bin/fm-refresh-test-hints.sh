@@ -6,9 +6,16 @@
 #   bin/fm-refresh-test-hints.sh --from-github [--repo <owner/repo>] [--runs 3]
 #
 # Behavior:
-#   - Scans timing JSON artifacts (individual lane files or aggregate files) emitted by bin/fm-test-run.sh --json.
+#   - Scans the per-lane timing artifacts (fm-test-timing-*.json) emitted by bin/fm-test-run.sh --json, at any depth.
+#     Ignores the derived aggregate (fm-test-timing-aggregate.json, or kind "aggregate"), so a run refreshes the same
+#     with or without it.
+#     Fails, naming the file, on a timing artifact that is not a JSON object with a list of script records
+#     (tests/<name>.test.sh path, integer exit and duration_ms, boolean gate_skip) and, when present, an integer
+#     summary total no smaller than its record count.
+#     Reports, then uses, partial evidence in a run: a file with fewer script records than its summary total, a sharded
+#     lane (selection "lane=<lane>-<k>of<n>") missing some shards, and a known lane family with no timing file at all.
 #   - Maps each script record to its hint lane (portable-parallel, portable-serial, portable-family-parallel, real-herdr)
-#     from the lane named by the artifact's selection/lane_selection field (selection "lane=<lane>[;...]").
+#     from the lane named by the artifact's selection field (selection "lane=<lane>[;...]").
 #     Parallel-table samples count only when recorded at the modeled jobs=3; other lanes only when serial.
 #   - Retains only successful (exit == 0), non-gate-skipped records with positive integer duration_ms, taking the
 #     slowest (max) sample per (lane, script) across all input artifacts.
@@ -16,6 +23,9 @@
 #     usable record, and prints the repository, branch, and run IDs it aggregated.
 #   - Merges into tests/manifests/weight-hints.tsv: measured scripts update to their new max; unmeasured scripts
 #     retain their existing hint; scripts deleted from tests/ are pruned.
+#   - Keeps a portable-parallel, portable-family-parallel, or real-herdr row only while bin/fm-test-run.sh
+#     --list --lane still places the script in that lane, since no other lane can refresh it.
+#     Portable-serial rows stay for every existing script, because every selection falls back to them.
 #   - Writes the hints file atomically in deterministic sorted order (lane, script), prints
 #     "fm-refresh-test-hints: candidate_written=true", then verifies bin/fm-test-run.sh --check-coverage.
 set -euo pipefail
@@ -24,7 +34,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 
 usage() {
-  sed -n '2,20p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+  awk 'NR > 1 { if (!/^#/) exit; sub(/^# ?/, ""); print }' "${BASH_SOURCE[0]}"
 }
 
 die() {
@@ -81,9 +91,13 @@ esac
 command -v python3 >/dev/null 2>&1 || die "python3 is required"
 
 TMP_DL=""
+LANE_MEMBERS=""
 cleanup() {
   if [ -n "$TMP_DL" ] && [ -d "$TMP_DL" ]; then
     rm -rf "$TMP_DL"
+  fi
+  if [ -n "$LANE_MEMBERS" ]; then
+    rm -f "$LANE_MEMBERS"
   fi
 }
 trap cleanup EXIT
@@ -118,7 +132,24 @@ fi
 
 [ -d "$INPUT_DIR" ] || die "input directory not found: $INPUT_DIR"
 
-python3 - "$ROOT" "$INPUT_DIR" "$HINTS_FILE" "$FROM_GITHUB" <<'PY'
+LANE_MEMBERS=$(mktemp "${TMPDIR:-/tmp}/fm-refresh-lane-members.XXXXXX")
+lanes=$(bash "$ROOT/bin/fm-test-run.sh" --list-lanes) || die "bin/fm-test-run.sh --list-lanes failed"
+while IFS= read -r lane; do
+  case "$lane" in
+    portable-parallel-[0-9]*) hint_lane=portable-parallel ;;
+    portable-family-parallel) hint_lane=portable-family-parallel ;;
+    real-herdr-gated) hint_lane=real-herdr ;;
+    *) continue ;;
+  esac
+  members=$(bash "$ROOT/bin/fm-test-run.sh" --list --lane "$lane") \
+    || die "bin/fm-test-run.sh --list --lane $lane failed"
+  printf '%s\n' "$members" | awk -v lane="$hint_lane" 'NF { print lane "\t" $0 }' >>"$LANE_MEMBERS"
+done <<<"$lanes"
+for hint_lane in portable-parallel portable-family-parallel real-herdr; do
+  grep -q "^$hint_lane$(printf '\t')" "$LANE_MEMBERS" || die "bin/fm-test-run.sh lists no $hint_lane member"
+done
+
+python3 - "$ROOT" "$INPUT_DIR" "$HINTS_FILE" "$FROM_GITHUB" "$LANE_MEMBERS" <<'PY'
 import json
 import os
 import re
@@ -130,6 +161,11 @@ root = Path(sys.argv[1])
 input_dir = Path(sys.argv[2])
 hints_file = Path(sys.argv[3])
 require_each_run = sys.argv[4] == "1"
+lane_members = {
+    tuple(line.split("\t", 1))
+    for line in Path(sys.argv[5]).read_text(encoding="utf-8").splitlines()
+    if line
+}
 
 VALID_LANES = (
     "portable-parallel",
@@ -139,15 +175,30 @@ VALID_LANES = (
 )
 
 
-LANE_SELECTION = re.compile(
-    r"lane=(portable-parallel|portable-family-parallel|portable-serial|real-herdr-gated)(?:-[0-9]+(?:of[0-9]+)?)?"
-)
+HINT_SCRIPT = re.compile(r"tests/[A-Za-z0-9._-]+\.test\.sh")
+LANE_FAMILIES = ("portable-parallel", "portable-family-parallel", "portable-serial", "real-herdr-gated")
+LANE_SELECTION = re.compile(r"lane=(" + "|".join(LANE_FAMILIES) + r")(?:-([0-9]+)(?:of([0-9]+))?)?")
 LANE_JOBS = {
     "portable-parallel": "3",
     "portable-family-parallel": "3",
     "portable-serial": "1",
     "real-herdr": "1",
 }
+
+
+def is_int(value):
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def valid_record(rec):
+    return (
+        isinstance(rec, dict)
+        and isinstance(rec.get("path"), str)
+        and HINT_SCRIPT.fullmatch(rec["path"]) is not None
+        and is_int(rec.get("exit"))
+        and is_int(rec.get("duration_ms"))
+        and isinstance(rec.get("gate_skip"), bool)
+    )
 
 
 def lane_from_selection(selection):
@@ -177,7 +228,7 @@ if hints_file.is_file():
         lane, script, ms_s = parts[0], parts[1], parts[2]
         if (
             lane not in VALID_LANES
-            or re.fullmatch(r"tests/[A-Za-z0-9._-]+\.test\.sh", script) is None
+            or HINT_SCRIPT.fullmatch(script) is None
             or re.fullmatch(r"[0-9]+", ms_s) is None
         ):
             raise SystemExit(f"fm-refresh-test-hints: invalid row in {hints_file}: {raw!r}")
@@ -190,28 +241,62 @@ files_seen = 0
 records_used = 0
 records_skipped = 0
 runs_used = set()
+shards_seen = {}
+families_seen = {}
+reports = []
 
-for path in sorted(input_dir.rglob("*.json")):
+for path in sorted(input_dir.rglob("fm-test-timing-*.json")):
+    if path.name == "fm-test-timing-aggregate.json":
+        continue
     try:
         doc = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError) as exc:
+        raise SystemExit(f"fm-refresh-test-hints: malformed timing artifact {path}: {exc}")
+    if not isinstance(doc, dict):
+        raise SystemExit(
+            f"fm-refresh-test-hints: malformed timing artifact {path}: expected an object with a list of script records"
+        )
+    if doc.get("kind") == "aggregate":
         continue
-    if not isinstance(doc, dict) or not isinstance(doc.get("scripts"), list):
-        continue
+    scripts = doc.get("scripts")
+    summary = doc.get("summary", {})
+    if (
+        not isinstance(scripts, list)
+        or not all(valid_record(rec) for rec in scripts)
+        or not isinstance(summary, dict)
+        or ("total" in summary and (not is_int(summary["total"]) or summary["total"] < len(scripts)))
+    ):
+        raise SystemExit(
+            f"fm-refresh-test-hints: malformed timing artifact {path}: expected an object with a list of script records "
+            "(tests/<name>.test.sh path, integer exit and duration_ms, boolean gate_skip) and an integer summary total no smaller than its record count"
+        )
     files_seen += 1
+    rel = path.relative_to(input_dir).parts
+    artifact_at = next((i for i, part in enumerate(rel[:-1]) if part.startswith("fm-test-timing-")), None)
+    if artifact_at is None:
+        run = rel[0] if len(rel) > 1 else "."
+    else:
+        run = rel[0] if artifact_at > 0 else "."
+    if len(scripts) < summary.get("total", 0):
+        reports.append(
+            f"partial evidence run={run} file={'/'.join(rel)} scripts={len(scripts)}/{summary['total']}"
+        )
     doc_sel = doc.get("selection") or ""
-    for rec in doc["scripts"]:
-        if not isinstance(rec, dict):
-            continue
-        if rec.get("exit") != 0 or rec.get("gate_skip") is not False:
+    shard = LANE_SELECTION.fullmatch(doc_sel.split(";")[0]) if isinstance(doc_sel, str) else None
+    if shard is not None:
+        families_seen.setdefault(run, set()).add(shard.group(1))
+    if shard is not None and shard.group(3) is not None:
+        shards_seen.setdefault((run, shard.group(1), int(shard.group(3))), set()).add(int(shard.group(2)))
+    for rec in scripts:
+        if rec["exit"] != 0 or rec["gate_skip"]:
             records_skipped += 1
             continue
-        dur = rec.get("duration_ms")
-        script = rec.get("path")
-        if not isinstance(dur, int) or dur <= 0 or not isinstance(script, str) or not script.startswith("tests/"):
+        dur = rec["duration_ms"]
+        script = rec["path"]
+        if dur <= 0:
             records_skipped += 1
             continue
-        lane = lane_from_selection(rec.get("lane_selection") or doc_sel)
+        lane = lane_from_selection(doc_sel)
         if lane is None:
             records_skipped += 1
             continue
@@ -220,7 +305,18 @@ for path in sorted(input_dir.rglob("*.json")):
         if prev is None or dur > prev:
             measured[key] = dur
         records_used += 1
-        runs_used.add(path.relative_to(input_dir).parts[0])
+        runs_used.add(run)
+
+for (run, lane, total), seen in sorted(shards_seen.items()):
+    missing = [str(k) for k in range(1, total + 1) if k not in seen]
+    if missing:
+        reports.append(f"partial evidence run={run} lane={lane} shards={len(seen)}/{total} missing={','.join(missing)}")
+for run, families in sorted(families_seen.items()):
+    for family in LANE_FAMILIES:
+        if family not in families:
+            reports.append(f"partial evidence run={run} lane={family} missing=all")
+for report in reports:
+    print(f"fm-refresh-test-hints: {report}", file=sys.stderr)
 
 if files_seen == 0 or records_used == 0:
     raise SystemExit(
@@ -247,7 +343,7 @@ for key, ms in measured.items():
 
 pruned = 0
 for key in list(merged.keys()):
-    if not (root / key[1]).is_file():
+    if not (root / key[1]).is_file() or (key[0] != "portable-serial" and key not in lane_members):
         del merged[key]
         pruned += 1
 

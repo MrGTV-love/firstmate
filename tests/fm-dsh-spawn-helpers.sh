@@ -85,13 +85,15 @@ from pathlib import Path
 
 state, task, launch = sys.argv[1:]
 binding = Path(state) / f"{task}.dsh-session"
-deadline = time.time() + 120
-while time.time() < deadline:
-    if binding.exists() and os.path.exists(launch) and os.path.getsize(launch) > 0:
-        break
-    time.sleep(0.02)
-else:
-    sys.exit(1)
+# No deadline: the caller kills this writer once its spawn returns, and the
+# writer stops by itself if that caller is gone.
+parent = os.getppid()
+def wait_for(ready):
+    while not ready():
+        if os.getppid() != parent:
+            sys.exit(1)
+        time.sleep(0.02)
+wait_for(lambda: binding.exists() and os.path.exists(launch) and os.path.getsize(launch) > 0)
 bound = json.loads(binding.read_text())
 # FM_FAKE_DSH_MODE shapes that process: live (default); dead (none);
 # impostor (a non-dsh process carrying the patch); other-patch (a dsh launcher
@@ -126,12 +128,10 @@ if os.environ.get("FM_FAKE_DSH_LATER"):
     def polls():
         return len(sync.read_text().splitlines()) if sync.exists() else 0
     first = polls()
-    while time.time() < deadline and polls() < first + 2:
-        time.sleep(0.01)
-    if polls() >= first + 2:
-        Path(launch + ".observed-busy").write_text(f"{first} {polls()}\n")
-        with log.open("a") as stream:
-            stream.write(Path(os.environ["FM_FAKE_DSH_LATER"]).read_text())
+    wait_for(lambda: polls() >= first + 2)
+    Path(launch + ".observed-busy").write_text(f"{first} {polls()}\n")
+    with log.open("a") as stream:
+        stream.write(Path(os.environ["FM_FAKE_DSH_LATER"]).read_text())
 PY
 
 make_dsh_case() {  # <name> <id> [crew-harness]

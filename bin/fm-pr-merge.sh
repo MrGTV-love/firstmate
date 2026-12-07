@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Merge a task's PR or MR after recording pr= and any available pr_head= through
 # bin/fm-pr-check.sh, so teardown can verify landed work after squash merges.
+# Main's landing home also lands its own Firstmate repair PR with no task
+# record, which records no pr= (the taskless landing below).
 # The full canonical URL is parsed by bin/fm-pr-lib.sh. A GitHub pull request is
 # addressed through gh by the derived owner and repository; a GitLab merge
 # request is addressed through glab by the project URL rebuilt from the parsed
@@ -33,13 +35,43 @@
 # This is installation-local coordination, not a lock against external forge
 # users or independent installations with their own explicit maintainer grants;
 # the live tree and head checks still apply.
+# A repair PR opened by a direct session has no state/<id>.meta. The merge gates
+# guard against landing unproven code, and a task record proves nothing they
+# judge, so that landing home lands such a GitHub PR taskless when no record
+# exists for the given id and the PR repository is a remote of this code root;
+# GitLab and Forgejo lack the tested landing tree and base-tip re-read. The given
+# id must be the PR's own identity, pr-github.com-<owner>-<repo>-<number> in
+# lowercase, so the captain hold checked is never the caller's choice. With no
+# merge poll to record a queued outcome, it refuses any --auto argument and any
+# base whose rules do not prove there is no merge queue. It also refuses
+# --allow-red and --allow-missing, because a waived check needs a landing-record
+# task. Every gate
+# below still runs, keyed on the PR URL and its live head; bin/fm-review-record.py
+# owns the --taskless review subject, whose builder is unknown. Skipped is only
+# bookkeeping with no subject without a task: spawn generation, the pr=/pr_head=
+# record and its merge poll, the PR binding, worktree lineage from the record,
+# the merge-authority record, backlog close and the pool-copy prune. The outcome
+# is recorded under the given id and marked taskless, with no per-id merge marker. Without a task record any
+# other forge, home or repository refuses with the unchanged missing-metadata error.
+# A PR that a task record in this home binds as its pr= is that task's, never
+# taskless, and is refused by name, at selection and again under the landing lock
+# immediately before the merge call.
+# A task record that cannot be read also refuses the taskless landing.
+# Tested-tree verification takes local objects from this code root.
+# A merge command that fails on a PR then read back merged records the outcome
+# as external, because this invocation cannot prove it landed the PR, and still
+# exits with that failure.
+# A successful merge command whose outcome cannot be recorded exits nonzero,
+# because no merge poll would report it later, and so does one whose PR then
+# reads back queued rather than merged.
 #
 # Every supported forge verifies recorded review evidence inside the away-record
 # hold immediately before its merge command. bin/fm-review-record.py's header owns
 # the review/captain-word rule and recording CLI; neither --attended-override nor
 # away authority substitutes for this evidence, and captain words waive no guard.
-# An accepted verify's 'pipeline author family not recorded' fact is written into
-# the existing merge-authority record; bin/fm-merge-authority-lib.sh owns its
+# An accepted verify's 'pipeline author family not recorded' and 'reviewed by an
+# authoring family (<families>)' facts are written into the existing
+# merge-authority record; bin/fm-merge-authority-lib.sh owns its
 # backward-compatible optional-line format, reader and short record lifetime.
 #
 # Merge method on GitHub defaults to --squash when the caller passes none of
@@ -232,7 +264,7 @@
 # explicit captain instruction and never skips the live green check, the
 # away-record read, or a captain hold.
 #
-# Usage: fm-pr-merge.sh <task-id> <pr-url> [--attended-override] [--allow-red <check-name>] [--allow-missing <check-name>] [-- <extra forge merge args>]
+# Usage: fm-pr-merge.sh <task-id> <pr-url> [--attended-override] [--repair-lane] [--allow-red <check-name>] [--allow-missing <check-name>] [-- <extra forge merge args>]
 #
 # On GitLab, this script confirms the MR is actually merged before reporting it;
 # an auto-merge-queued or unconfirmed request leaves the poll armed and records
@@ -245,6 +277,7 @@
 # the items of each pull request a merge train lists there with a `Train-member: <url>` line
 # (bin/fm-pr-closes-lib.sh owns the block); an item it cannot close is
 # reported by id with its reason and never changes this script's exit status.
+# A taskless landing runs none of these closes.
 set -eu
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -296,6 +329,7 @@ if [ "$PROVIDER" = gerrit ]; then
 fi
 shift 2
 ATTENDED_OVERRIDE=false
+REPAIR_LANE=false
 ALLOW_RED=()
 ALLOW_MISSING=()
 while [ "$#" -gt 0 ]; do
@@ -306,6 +340,14 @@ while [ "$#" -gt 0 ]; do
       ;;
     --attended-override=*)
       echo "error: --attended-override takes no value" >&2
+      exit 2
+      ;;
+    --repair-lane)
+      REPAIR_LANE=true
+      shift
+      ;;
+    --repair-lane=*)
+      echo "error: --repair-lane takes no value" >&2
       exit 2
       ;;
     --allow-red)
@@ -361,6 +403,10 @@ if [ "${#ALLOW_MISSING[@]}" -gt 0 ]; then
       exit 2
       ;;
   esac
+fi
+if [ "$REPAIR_LANE" = true ] && [ "$PROVIDER" != github ]; then
+  echo "error: --repair-lane is supported only for GitHub gate-removal PRs" >&2
+  exit 2
 fi
 
 caller_has_merge_method() {
@@ -538,9 +584,12 @@ firstmate_landing_possible() {  # <task-worktree>
 # The landing home is an unseeded primary worktree whose local maintainer scope
 # records the PR's publication target. Remotes never select that authority.
 # Every merge gate below still applies; other homes hand the PR to Main.
-firstmate_landing_route() {
-  local landing_home='' landing_root=$FM_ROOT landing_parent=false landing_line caller_home
-  local landing_owner='(unreadable)'
+# firstmate_landing_home answers quietly whether this caller is that home and
+# leaves landing_home, landing_parent and landing_owner for the refusal below.
+landing_home='' landing_parent=false landing_owner='(unreadable)'
+firstmate_landing_home() {
+  local landing_root=$FM_ROOT landing_line caller_home
+  landing_home='' landing_parent=false landing_owner='(unreadable)'
   if [ -e "$FM_HOME/.fm-secondmate-parent" ] || [ -L "$FM_HOME/.fm-secondmate-parent" ]; then
     landing_parent=true
     landing_root=$(fm_firstmate_root_home "$FM_HOME") || landing_root=
@@ -572,6 +621,10 @@ firstmate_landing_route() {
       landing_owner="the home whose config/firstmate-role grants maintainer $LANDING_REPO"
     fi
   fi
+  return 1
+}
+firstmate_landing_route() {
+  firstmate_landing_home && return 0
   "$SCRIPT_DIR/fm-guard-event.sh" merge-single-owner deny --rule single-owner --task "$ID" --source-ok "$([ -n "$landing_home" ] && echo true || echo false)" --elapsed-ms 0 2>/dev/null || true
   printf 'error: refusing a firstmate landing outside its Main home, %s; ' "$landing_owner" >&2
   if [ -z "$landing_home" ] && [ "$landing_parent" = true ]; then
@@ -585,21 +638,72 @@ firstmate_landing_route() {
   exit 1
 }
 
-if [ ! -f "$META" ] || [ -L "$META" ]; then
+refuse_taskless_bound_pr() {
+  local meta bound owner
+  if [ -d "$STATE" ] && [ ! -r "$STATE" ]; then
+    printf 'error: task record directory %s cannot be read, so whether it binds %s is unknown; refusing the taskless landing\n' "$STATE" "$URL" >&2
+    exit 1
+  fi
+  for meta in "$STATE"/*.meta; do
+    [ -f "$meta" ] && [ ! -L "$meta" ] || continue
+    if ! bound=$(awk '/^pr=/ { value = substr($0, 4) } END { print value }' "$meta" 2>/dev/null); then
+      printf 'error: task record %s cannot be read, so whether it binds %s is unknown; refusing the taskless landing\n' "$meta" "$URL" >&2
+      exit 1
+    fi
+    [ "$(fm_role_scope_norm "$bound")" = "$(fm_role_scope_norm "$URL")" ] || continue
+    owner=${meta##*/}
+    owner=${owner%.meta}
+    printf 'error: %s is bound to task %s; merge the PR through that task\n' "$URL" "$owner" >&2
+    exit 1
+  done
+}
+
+# The taskless landing (header) is selected quietly, so every other caller
+# without a task record keeps the refusal below word for word.
+TASKLESS=false
+if [ "$PROVIDER" = github ] && [ ! -e "$META" ] && [ ! -L "$META" ] \
+  && firstmate_landing_possible '' && firstmate_landing_home; then
+  refuse_taskless_bound_pr
+  taskless_id=$(fm_role_scope_norm "pr-$PR_HOST-$PR_OWNER-$PR_REPO-$PR_NUMBER")
+  if [ "$ID" != "$taskless_id" ]; then
+    printf 'error: refusing a taskless landing under an id its PR does not name, so its captain hold cannot be sidestepped: for %s use %s, not %s\n' "$URL" "$taskless_id" "$ID" >&2
+    exit 1
+  fi
+  if [ "${#ALLOW_RED[@]}" -gt 0 ]; then
+    echo "error: a taskless landing refuses --allow-red, because a waived check needs a landing-record task; nothing was handed to the forge" >&2
+    exit 1
+  fi
+  if [ "${#ALLOW_MISSING[@]}" -gt 0 ]; then
+    echo "error: a taskless landing refuses --allow-missing, because a waived check needs a landing-record task; nothing was handed to the forge" >&2
+    exit 1
+  fi
+  for arg in "$@"; do
+    case "$arg" in
+      --auto|--auto=*)
+        echo "error: a taskless landing needs a direct merge, with no --auto argument, because nothing would record a queued outcome; nothing was handed to the forge" >&2
+        exit 1
+        ;;
+    esac
+  done
+  TASKLESS=true
+elif [ ! -f "$META" ] || [ -L "$META" ]; then
   echo "error: task metadata is unavailable" >&2
   exit 1
 fi
-if ! fm_backlog_meta_spawn_gen_optional "$META" "$STATE"; then
+if [ "$TASKLESS" = false ] && ! fm_backlog_meta_spawn_gen_optional "$META" "$STATE"; then
   echo "error: PR merge refused: $FM_BACKLOG_TRANSITION_ERROR" >&2
   exit 1
 fi
-MERGE_EXPECTED_SPAWN_GEN=$FM_BACKLOG_META_SPAWN_GEN
+MERGE_EXPECTED_SPAWN_GEN=${FM_BACKLOG_META_SPAWN_GEN-}
 
 MERGE_LANDING_LOCK=
-if firstmate_landing_possible "$(grep '^worktree=' "$META" | tail -1 | cut -d= -f2- || true)"; then
+MERGE_WORKTREE=
+[ "$TASKLESS" = true ] || MERGE_WORKTREE=$(grep '^worktree=' "$META" | tail -1 | cut -d= -f2- || true)
+if firstmate_landing_possible "$MERGE_WORKTREE"; then
   firstmate_landing_route
   MERGE_LANDING_LOCK="$STATE/.firstmate-landing.lock"
-  "$SCRIPT_DIR/fm-guard-event.sh" merge-single-owner allow --rule single-owner --task "$ID" --cleared-by route-to-main 2>/dev/null || true
+  "$SCRIPT_DIR/fm-guard-event.sh" merge-single-owner allow --rule single-owner --task "$ID" \
+    --cleared-by "$([ "$TASKLESS" = true ] && echo taskless || echo route-to-main)" 2>/dev/null || true
 fi
 
 MERGE_CONTROL_LOCK=
@@ -620,11 +724,22 @@ trap merge_control_cleanup EXIT
 [ -z "$MERGE_LANDING_LOCK" ] || fm_lock_acquire_wait "$MERGE_LANDING_LOCK"
 MERGE_CONTROL_LOCK="$STATE/.control-$ID.lock"
 fm_lock_acquire_wait "$MERGE_CONTROL_LOCK"
-if ! fm_backlog_meta_spawn_gen_optional "$META" "$STATE"; then
+# A task record created for the id while a taskless merge waited makes the id a
+# task's, so the taskless selection is stale.
+merge_record_current=true
+if [ "$TASKLESS" = true ]; then
+  if [ -e "$META" ] || [ -L "$META" ]; then
+    FM_BACKLOG_TRANSITION_ERROR="a task record now exists for this taskless landing's id"
+    merge_record_current=false
+  fi
+elif ! fm_backlog_meta_spawn_gen_optional "$META" "$STATE"; then
+  merge_record_current=false
+fi
+if [ "$merge_record_current" = false ]; then
   echo "error: task $ID changed while waiting to merge; refusing: $FM_BACKLOG_TRANSITION_ERROR" >&2
   exit 1
 fi
-if [ "$FM_BACKLOG_META_SPAWN_GEN" != "$MERGE_EXPECTED_SPAWN_GEN" ]; then
+if [ "${FM_BACKLOG_META_SPAWN_GEN-}" != "$MERGE_EXPECTED_SPAWN_GEN" ]; then
   echo "error: task $ID changed incarnation while waiting to merge; refusing" >&2
   exit 1
 fi
@@ -683,22 +798,86 @@ if [ "$PROVIDER" = gitlab ] || [ "$PROVIDER" = forgejo ]; then
   RECORDED_HEAD=$(grep '^pr_head=' "$META" | tail -1 | cut -d= -f2- || true)
 fi
 
-FM_PR_REVIEW_FACT=
+FM_PR_REVIEW_FACTS=()
 require_recorded_review() {
-  local verification line status=0
-  FM_PR_REVIEW_FACT=
+  local verification line status=0 subject=(--task "$ID")
+  [ "$TASKLESS" = false ] || subject+=(--taskless)
+  FM_PR_REVIEW_FACTS=()
   verification=$(FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" \
     python3 "$SCRIPT_DIR/fm-review-record.py" verify --pr "$URL" --head "$FM_PR_MERGE_HEAD" \
-      --task "$ID" --base "$FM_PR_MERGE_BASE") || status=$?
+      "${subject[@]}" --base "$FM_PR_MERGE_BASE") || status=$?
   printf '%s\n' "$verification" >&2
   [ "$status" -eq 0 ] || return "$status"
   while IFS= read -r line; do
     case "$line" in
-      'review: pipeline author family not recorded') FM_PR_REVIEW_FACT='pipeline author family not recorded' ;;
+      'review: pipeline author family not recorded'|'review: reviewed by an authoring family ('*')')
+        FM_PR_REVIEW_FACTS+=("${line#review: }") ;;
     esac
   done <<VERIFICATION
 $verification
 VERIFICATION
+}
+
+repair_lane_path_is_gate_owner() {
+  case "$1" in
+    docs/guards/*|docs/defaults/*|.github/workflows/*|.no-mistakes.yaml|AGENTS.md|\
+    bin/fm-*guard*|bin/fm-*lint*|bin/fm-*prepush*|\
+    bin/fm-*defaults*|bin/fm-*test-run*|bin/fm-*pr-merge*|bin/fm-*pr-auto-review*|\
+    bin/fm-*landing-loop*|bin/fm-*duration*|bin/fm-*cpu-pass*|bin/fm-*tested-tree*|\
+    bin/fm-*dod*|bin/fm-*premise-redesign*|bin/fm-review-record.py)
+      return 0
+      ;;
+  esac
+  return 1
+}
+
+verify_repair_lane_ready() {
+  local check_root='' cand head_sha rel has_gate_owner=false has_label=false fast_runner='' meta_wt=''
+  if [ "$FM_PR_AWAY_POSTURE" = true ]; then
+    echo "error: refusing --repair-lane for $URL while the away-posture record exists; repair-lane merges are attended-only" >&2
+    return 1
+  fi
+  if [ "$TASKLESS" = false ] && [ -r "${META:-}" ]; then
+    meta_wt=$(grep '^worktree=' "$META" 2>/dev/null | tail -1 | cut -d= -f2- || true)
+  fi
+  for cand in "${FM_REPAIR_LANE_FAST_GUARDS_ROOT:-}" "$meta_wt" "$FM_ROOT"; do
+    [ -n "$cand" ] && [ -d "$cand" ] || continue
+    head_sha=$(git -C "$cand" rev-parse HEAD 2>/dev/null || true)
+    if [ "$head_sha" = "$FM_PR_MERGE_HEAD" ]; then
+      check_root=$cand
+      break
+    fi
+  done
+  if [ -z "$check_root" ]; then
+    echo "error: refusing --repair-lane for $URL: no local checkout is at exact head $FM_PR_MERGE_HEAD to run fast local guards; check out $FM_PR_MERGE_HEAD (or set FM_REPAIR_LANE_FAST_GUARDS_ROOT) and retry" >&2
+    return 1
+  fi
+  if gh pr view "$URL" --json labels 2>/dev/null \
+    | jq -e '(.labels // []) | any((.name // "") == "repair-lane")' >/dev/null 2>&1; then
+    has_label=true
+  fi
+  while IFS= read -r rel; do
+    [ -n "$rel" ] || continue
+    if repair_lane_path_is_gate_owner "$rel"; then
+      has_gate_owner=true
+      break
+    fi
+  done < <(git -C "$check_root" diff --name-only "$FM_PR_MERGE_BASE" "$FM_PR_MERGE_HEAD" 2>/dev/null || true)
+  if [ "$has_label" = false ] && [ "$has_gate_owner" = false ]; then
+    echo "error: refusing --repair-lane for $URL: PR touches no gate/guard/lint/workflow/defaults owner and lacks the repair-lane label; use the normal review-gated bin/fm-pr-merge.sh path" >&2
+    return 1
+  fi
+  fast_runner="$check_root/bin/fm-fast-guards.sh"
+  [ -x "$fast_runner" ] || fast_runner="$SCRIPT_DIR/fm-fast-guards.sh"
+  if [ ! -x "$fast_runner" ]; then
+    echo "error: refusing --repair-lane for $URL: fast-guards entrypoint bin/fm-fast-guards.sh is missing or not executable" >&2
+    return 1
+  fi
+  if ! bash "$fast_runner" --root "$check_root" --base "$FM_PR_MERGE_BASE" --ci >&2; then
+    echo "error: refusing --repair-lane for $URL: fast local guards failed at exact head $FM_PR_MERGE_HEAD; fix the violations and retry" >&2
+    return 1
+  fi
+  printf 'repair-lane: fast local guards passed at %s; skipping review loop\n' "$FM_PR_MERGE_HEAD" >&2
 }
 
 # Pre-merge conditions for a GitLab merge request, read from one live view of
@@ -1245,7 +1424,8 @@ github_landing_tree_safe() {
   local head=$1 tip=$2 mode=${3:-} status=0 worktree
   FM_PR_TESTED_TREE=
   if github_tree_records_apply; then
-    worktree=$(grep '^worktree=' "$META" | tail -1 | cut -d= -f2- || true)
+    worktree=$FM_ROOT
+    [ "$TASKLESS" = true ] || worktree=$(grep '^worktree=' "$META" | tail -1 | cut -d= -f2- || true)
     FM_PR_TESTED_TREE=$(python3 "$SCRIPT_DIR/fm-tested-tree.py" "$PR_OWNER/$PR_REPO" "$head" "$tip" \
       "$FM_PR_TREE_SCRATCH" "$worktree" ${mode:+"$mode"}) || status=$?
     [ "$status" -ne 0 ] || return 0
@@ -1520,7 +1700,9 @@ EOF
         printf 'A failed check clears only when the same check passes on a later run, then re-run this merge: %s %s %s\n' \
           "$0" "$ID" "$URL" >&2
       fi
-      if [ "$FM_PR_AWAY_POSTURE" = true ]; then
+      if [ "$TASKLESS" = true ]; then
+        printf 'No waiver is available to a taskless landing: a waived check needs a landing-record task.\n' >&2
+      elif [ "$FM_PR_AWAY_POSTURE" = true ]; then
         printf 'No waiver is available in this away posture: the away record owns supervision now, so every check must pass, or the captain clears the named one when attended.\n' >&2
       else
         for check in "${unwaived_red[@]+"${unwaived_red[@]}"}"; do
@@ -1641,11 +1823,13 @@ github_read_outcome_with_gh_axi() {
 }
 
 github_read_outcome() {
+  local retained='; PR metadata and merge poll remain recorded'
+  [ "$TASKLESS" = false ] || retained=''
   if ! command -v gh >/dev/null 2>&1; then
     if github_read_outcome_with_gh_axi && [ "$FM_PR_GITHUB_MERGED" = true ]; then
       return 0
     fi
-    echo "error: could not read the GitHub pull request outcome after the merge attempt; PR metadata and merge poll remain recorded" >&2
+    echo "error: could not read the GitHub pull request outcome after the merge attempt$retained" >&2
     return 1
   fi
   # Only a failed gh read falls back. A gh read that completes and reports the
@@ -1656,7 +1840,7 @@ github_read_outcome() {
   if github_read_outcome_with_gh_axi && [ "$FM_PR_GITHUB_MERGED" = true ]; then
     return 0
   fi
-  echo "error: could not read the GitHub pull request outcome after the merge attempt: the gh read failed and the gh-axi view could not prove the outcome either; PR metadata and merge poll remain recorded" >&2
+  echo "error: could not read the GitHub pull request outcome after the merge attempt: the gh read failed and the gh-axi view could not prove the outcome either$retained" >&2
   return 1
 }
 
@@ -1885,12 +2069,15 @@ require_current_away_authority() {
   fi
 }
 
+# A taskless landing has no merge poll to hand its authority to: its outcome
+# is recorded directly below with the authority resolved here.
 persist_accepted_merge_authority() {
   local status=0
+  [ "$TASKLESS" = false ] || return 0
   MERGE_META_LOCK=$(fm_meta_lock_path "$META") || return 1
   fm_lock_acquire_wait "$MERGE_META_LOCK" || return 1
   fm_merge_authority_persist "$STATE" "$ID" "$META" \
-    "$PROVIDER" "$PR_HOST" "$PR_PATH" "$PR_NUMBER" "$FM_PR_MERGE_AUTHORITY" "$FM_PR_REVIEW_FACT" \
+    "$PROVIDER" "$PR_HOST" "$PR_PATH" "$PR_NUMBER" "$FM_PR_MERGE_AUTHORITY" ${FM_PR_REVIEW_FACTS[@]+"${FM_PR_REVIEW_FACTS[@]}"} \
     || status=1
   fm_lock_release "$MERGE_META_LOCK" || status=1
   MERGE_META_LOCK=
@@ -1922,6 +2109,37 @@ refuse_github_queue_while_away() {
   [ "$FM_PR_GITHUB_QUEUE_STATUS" = none ] && return 0
   echo "error: GitHub merge refused while away because the base branch's merge-queue state does not prove an immediate merge; nothing was handed to the forge" >&2
   return 2
+}
+
+refuse_taskless_async_merge() {
+  [ "$TASKLESS" = true ] || return 0
+  github_read_queue_method
+  [ "$FM_PR_GITHUB_QUEUE_STATUS" != none ] || return 0
+  echo "error: a taskless landing needs a direct merge, with a base branch proven to have no merge queue, because nothing would record a queued outcome; nothing was handed to the forge" >&2
+  return 1
+}
+
+report_taskless_outcome_unrecorded() {
+  [ "$TASKLESS" = true ] || return 0
+  printf 'actionable: no outcome will be recorded for taskless landing %s; check the pull request and report its result yourself\n' "$URL" >&2
+}
+
+report_merge_outcome() {
+  local outcome_subject=()
+  outcome_rc=0
+  [ "$TASKLESS" = false ] || outcome_subject=(taskless)
+  fm_merge_outcome_report "$FM_HOME" "$STATE" "$ID" "$URL" self \
+    "${FM_PR_MERGE_AUTHORITY:-}" "${outcome_subject[@]+"${outcome_subject[@]}"}" || outcome_rc=$?
+  case "$outcome_rc" in
+    0) ;;
+    3)
+      printf 'actionable: merged %s but could not report it upward: this home has no readable secondmate identity or parent binding (.fm-secondmate-home, .fm-secondmate-parent)\n' \
+        "$URL" >&2
+      ;;
+    *)
+      printf 'actionable: merged %s but could not record the outcome for supervision\n' "$URL" >&2
+      ;;
+  esac
 }
 
 require_recorded_pr_identity() {
@@ -2122,12 +2340,15 @@ record_attended_override() {
 
 # Record before either forge call. This arms the merge poll without claiming a
 # landed outcome, so even a provider read failure after a real merge cannot
-# leave teardown without the PR identity it needs to verify the result.
+# leave teardown without the PR identity it needs to verify the result. A
+# taskless landing has no task record to bind or poll, so it records neither.
 away_status=0
 require_current_away_authority || away_status=$?
 [ "$away_status" -eq 0 ] || exit "$away_status"
-require_recorded_pr_identity || exit 1
-record_pr_metadata || exit 1
+if [ "$TASKLESS" = false ]; then
+  require_recorded_pr_identity || exit 1
+  record_pr_metadata || exit 1
+fi
 require_released_captain_hold || exit 1
 
 # Accepted confused-agent-grade limitation, as in bin/fm-lease-lib.sh, not an
@@ -2203,8 +2424,13 @@ case "$PROVIDER" in
     require_current_away_authority || away_status=$?
     [ "$away_status" -eq 0 ] || exit "$away_status"
     refuse_github_queue_while_away || exit 2
+    refuse_taskless_async_merge || exit 1
     merge_status=0
-    require_recorded_review || exit 1
+    if [ "$REPAIR_LANE" = true ]; then
+      verify_repair_lane_ready || exit 1
+    else
+      require_recorded_review || exit 1
+    fi
     # --match-head-commit binds only the head, so unless this merge enters the
     # base's merge queue, read live again here, recompute against the live tip.
     # An ancestry fallback still refuses a moved tip. A tip that lands in
@@ -2282,6 +2508,7 @@ case "$PROVIDER" in
       opportunity_args=(--no-opportunity)
     done
     record_attended_override "$@"
+    [ "$TASKLESS" = false ] || refuse_taskless_bound_pr
     merge_output=$(gh pr merge "$PR_NUMBER" --repo "$PR_OWNER/$PR_REPO" \
       --match-head-commit "$FM_PR_MERGE_HEAD" \
       "${merge_args[@]+"${merge_args[@]}"}" "$@" 2>&1) || merge_status=$?
@@ -2304,7 +2531,15 @@ case "$PROVIDER" in
           outcome_landed=true
           printf 'actionable: the merge command for %s failed, but the pull request reads back as state=%s, merged=%s, isInMergeQueue=%s\n' \
             "$URL" "$FM_PR_GITHUB_STATE" "$FM_PR_GITHUB_MERGED" "$FM_PR_GITHUB_QUEUED" >&2
+          if [ "$TASKLESS" = true ] && [ "$FM_PR_GITHUB_MERGED" = true ]; then
+            FM_PR_MERGE_AUTHORITY=external
+            report_merge_outcome
+          else
+            report_taskless_outcome_unrecorded
+          fi
         fi
+      else
+        report_taskless_outcome_unrecorded
       fi
       if [ "$outcome_landed" = false ] && [ "$FM_PR_GITHUB_AUTO_REQUESTED" = true ] \
         && [ "$merge_enters_queue" = false ]; then
@@ -2314,6 +2549,7 @@ case "$PROVIDER" in
     fi
     if ! github_read_outcome; then
       github_report_forge_output "$merge_output"
+      report_taskless_outcome_unrecorded
       if [ "$FM_PR_GITHUB_AUTO_REQUESTED" = true ] && [ "$merge_enters_queue" = false ]; then
         github_disarm_auto_merge
       fi
@@ -2325,6 +2561,8 @@ case "$PROVIDER" in
     elif [ "$FM_PR_GITHUB_QUEUED" = true ]; then
       printf 'verified: %s is queued (state=%s, merged=%s, isInMergeQueue=%s)\n' \
         "$URL" "$FM_PR_GITHUB_STATE" "$FM_PR_GITHUB_MERGED" "$FM_PR_GITHUB_QUEUED"
+      report_taskless_outcome_unrecorded
+      [ "$TASKLESS" = false ] || exit 1
       exit 0
     else
       github_report_forge_output "$merge_output"
@@ -2429,19 +2667,9 @@ esac
 # Reached only after the forge confirmed the merge landed: set -e exits on a
 # refused or failed merge above, and a queued forge merge exits without an
 # outcome while its existing poll remains armed.
-outcome_rc=0
-fm_merge_outcome_report "$FM_HOME" "$STATE" "$ID" "$URL" self \
-  "${FM_PR_MERGE_AUTHORITY:-}" || outcome_rc=$?
-case "$outcome_rc" in
-  0) ;;
-  3)
-    printf 'actionable: merged %s but could not report it upward: this home has no readable secondmate identity or parent binding (.fm-secondmate-home, .fm-secondmate-parent)\n' \
-      "$URL" >&2
-    ;;
-  *)
-    printf 'actionable: merged %s but could not record the outcome for supervision\n' "$URL" >&2
-    ;;
-esac
+report_merge_outcome
+# A taskless landing skips the task bookkeeping below: backlog close and prune.
+[ "$TASKLESS" = false ] || exit "$outcome_rc"
 
 # The merge is verified: close the backlog items its body's closes block names with
 # `Closes-backlog-item: <item-id>` lines, and a merge train's members' items too, but only when its

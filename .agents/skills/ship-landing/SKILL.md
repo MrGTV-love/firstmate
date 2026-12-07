@@ -25,7 +25,7 @@ A captain instruction to merge is explicit authority; `yolo` (green, in-scope PR
 For the next action on a registered PR, use `bin/fm-pr-auto-review.py`, whose header owns the decision from review evidence to guarded merge.
 An accepted independent PASS is a landing input, not a request for a new review or for the captain's approval.
 `bin/fm-pr-auto-review.py state <id>` reads the current state and `events <id>` the history (nothing is written to the task's status log), and [Automatic review and merge](../../../docs/configuration.md#automatic-review-and-merge-configreview-runner) owns the review runner setting and every state.
-A `fail` or `held:` reading carries a report path or reason for the task's owner, and a merge the pass refuses is retried after ten minutes.
+A `fail` or `held:` reading carries a report path or reason for the task's owner, and a merge the pass refuses is retried on the next pass.
 For any custom `state/<id>.check.sh` you write yourself, keep it an ordinary single-link mode-`0700` file, print one line only when firstmate should wake, print nothing otherwise, never sit silent and CPU-idle for `FM_CHECK_TIMEOUT` (the watcher stops such a check and treats that pass as unknown), then bind its current bytes with `bin/fm-check-register.sh <id>` before the watcher may execute it.
 Retire a custom check only through `bin/fm-check-unregister.sh <id>` (or `bin/fm-teardown.sh` for a spawned task); never hand-compose an `rm` with `$STATE`/`$ID`.
 
@@ -40,6 +40,8 @@ Tear down a ship task only after landing is confirmed, except for the attended r
 A teardown refusal for uncommitted or unlanded work is a stop-and-investigate result, never an obstacle to bypass.
 Never force teardown without explicit discard authority; follow [`fm-teardown.sh`](../../../bin/fm-teardown.sh)'s captain-words discard contract.
 After successful teardown, record completion, retain only the configured recent Done history, and re-evaluate queued work whose blockers and time gates have cleared.
+A `check: merge landed:` wake that ends in the `taskless` tag (an authority tag such as `away` may precede it) names no task: Main's landing home landed its own Firstmate repair PR without a task record, under the taskless landing in [`fm-pr-merge.sh`](../../../bin/fm-pr-merge.sh)'s header.
+Report the merged URL as a routine outcome; claim no lease and run no teardown, completion record, or backlog close for it.
 
 A secondmate is persistent and an empty queue is healthy.
 Retire one only on an explicit captain or main-firstmate decision, after loading `secondmate-provisioning`; its home must contain no work under way, and forced discard still requires explicit captain authority.

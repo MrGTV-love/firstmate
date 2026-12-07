@@ -225,18 +225,18 @@ memory_supported() {
   return 0
 }
 
-assert_memory_pid_ended() {
+memory_pid_ended() {
   local pid=$1 state
-  for _ in {1..50}; do
-    state=$(python3 "$ROOT/bin/fm-proc-info.py" table pid,stat | while read -r candidate status; do
-      [ "$candidate" != "$pid" ] || printf '%s' "$status"
-    done)
-    case "$state" in
-      ''|Z*|*E) return 0 ;;
-    esac
-    sleep 0.1
-  done
-  fail "memory stop left descendant $pid alive ($state)"
+  state=$(python3 "$ROOT/bin/fm-proc-info.py" table pid,stat | while read -r candidate status; do
+    [ "$candidate" != "$pid" ] || printf '%s' "$status"
+  done)
+  case "$state" in
+    ''|Z*|*E) return 0 ;;
+  esac
+  return 1
+}
+assert_memory_pid_ended() {
+  fm_test_wait_until --while-alive "$1" -- memory_pid_ended "$1" || fail "memory stop left descendant $1 alive"
 }
 
 test_memory_fixture_retains_inherited_process_limit() {
@@ -811,7 +811,7 @@ test_own_procs_nested_wrapper() {
   local rc pid pids="$TMP_ROOT/own-nested.pids"
   : >"$pids"
   "$WRAP" --own-procs 40 -- "$WRAP" --own-procs 100000 -- \
-    bash -c 'for _ in $(seq 1 80); do sleep 5001 & echo "$!" >>"$0"; done; wait' "$pids" \
+    bash -c 'for _ in $(seq 1 80); do sleep 5001 & echo "$!" >>"$0"; done; wait # fixed-wait: pacing - spawns 80 idle members, not a wait' "$pids" \
     2>"$TMP_ROOT/own-nested.err"
   rc=$?
   expect_code 98 "$rc" "the outer limit covers a nested wrapper's tree"

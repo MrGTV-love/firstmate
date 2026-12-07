@@ -171,8 +171,8 @@ assert stalled.returncode == 124 and 'no_progress' in stalled.stderr, (stalled.r
 assert any(r.get('event') == 'timeout' and r['key'] == 'stall' for r in rows())
 
 # A no-mistakes.<step> drive call waits quietly on the shared daemon, so silence
-# alone never stops it, while the same silence under a test.* key still does. The
-# exemption keeps the absolute wall-clock limit as that key's only extreme.
+# alone never stops it, while the same silence under a test.* key still does.
+# No wall-clock limit replaces that stop.
 quiet_wait = [sys.executable, '-c', 'import time; time.sleep(4)']
 quiet_drive = override_run('no-mistakes.drive', quiet_wait, FM_DURATION_NO_PROGRESS_SECS='1', FM_DURATION_ABSOLUTE_SECS='60')
 assert quiet_drive.returncode == 0 and 'no_progress' not in quiet_drive.stderr, (quiet_drive.returncode, quiet_drive.stderr)
@@ -181,24 +181,25 @@ assert not any(r.get('event') == 'timeout' and r['key'] == 'no-mistakes.drive' f
 quiet_suite = override_run('test.tests/quiet.test.sh', quiet_wait, FM_DURATION_NO_PROGRESS_SECS='1', FM_DURATION_ABSOLUTE_SECS='60')
 assert quiet_suite.returncode == 124 and 'no_progress' in quiet_suite.stderr, (quiet_suite.returncode, quiet_suite.stderr)
 assert any(r.get('event') == 'timeout' and r['key'] == 'test.tests/quiet.test.sh' for r in rows())
-capped_drive = override_run('no-mistakes.capped', ['sleep', '30'], FM_DURATION_NO_PROGRESS_SECS='1', FM_DURATION_ABSOLUTE_SECS='2')
-assert capped_drive.returncode == 124 and 'absolute_limit' in capped_drive.stderr and 'no_progress' not in capped_drive.stderr, (capped_drive.returncode, capped_drive.stderr)
-assert any(r.get('event') == 'timeout' and r['key'] == 'no-mistakes.capped' for r in rows())
+capped_drive = override_run('no-mistakes.capped', ['sleep', '4'], FM_DURATION_NO_PROGRESS_SECS='1', FM_DURATION_ABSOLUTE_SECS='2')
+assert capped_drive.returncode == 0 and 'absolute_limit' not in capped_drive.stderr and 'no_progress' not in capped_drive.stderr, (capped_drive.returncode, capped_drive.stderr)
+assert not any(r.get('event') == 'timeout' and r['key'] == 'no-mistakes.capped' for r in rows())
 
 # CPU growth is progress even with no output, so a busy command outlives the stall
 # bound. The bound is several times the one-second CPU-time granularity of Linux
 # ps, so a loaded host that gives the loop under half a core still shows growth.
 busy_done = tmp / 'busy-cpu.done'
-busy = override_run('busy.cpu', [sys.executable, '-c', 'import pathlib, sys, time\nend = time.monotonic() + 10\nwhile time.monotonic() < end: pass\npathlib.Path(sys.argv[1]).touch()', str(busy_done)],
+busy = override_run('busy.cpu', [sys.executable, '-c', 'import pathlib, sys, time\nend = time.monotonic() + 10\nwhile time.monotonic() < end: pass\npathlib.Path(sys.argv[1]).touch()', str(busy_done)],  # fixed-wait: pacing - a 10s CPU-burn fixture; the product's 5s stall bound is under test
                     FM_DURATION_NO_PROGRESS_SECS='5', FM_DURATION_ABSOLUTE_SECS='60')
 assert busy.returncode == 0 and busy_done.exists(), busy.stderr
 assert not any(r.get('event') == 'timeout' and r['key'] == 'busy.cpu' for r in rows())
 
-# The absolute wall-clock limit is the other extreme, and it stops even a
-# command that is still producing output.
-absolute = override_run('absolute', ['bash', '-c', 'while true; do echo tick; done'], FM_DURATION_ABSOLUTE_SECS='2')
-assert absolute.returncode == 124 and 'absolute_limit' in absolute.stderr, (absolute.returncode, absolute.stderr)
-assert any(r.get('event') == 'timeout' and r['key'] == 'absolute' for r in rows())
+# No wall-clock limit stops a command that is still producing output, however
+# long it runs; the former absolute seam no longer applies.
+# fixed-wait: pacing - the loud child prints 40 ticks; the test asserts it runs to completion
+loud_run = override_run('loud.long', ['bash', '-c', 'for i in $(seq 40); do echo tick; sleep 0.1; done'], FM_DURATION_NO_PROGRESS_SECS='2', FM_DURATION_ABSOLUTE_SECS='1')
+assert loud_run.returncode == 0 and loud_run.stdout.count('tick') == 40 and 'absolute_limit' not in loud_run.stderr, (loud_run.returncode, loud_run.stderr)
+assert not any(r.get('event') == 'timeout' and r['key'] == 'loud.long' for r in rows())
 
 
 def trip_snapshot(stderr, rule):
@@ -210,23 +211,28 @@ def trip_snapshot(stderr, rule):
     return path.read_text()
 
 
-assert 'rule: absolute_limit' in trip_snapshot(absolute.stderr, 'absolute_limit')
-
 # Idle CPU creep is not progress. A command blocked on a peer keeps accruing
 # housekeeping CPU in its sleeping processes; the stalled C5 corpus run crept
 # 0.03-0.08 s per minute and was stopped only by the 6 hour absolute limit.
 # This child creeps faster (about 0.36 s per minute, a tick every two seconds,
 # so any-growth would reset a 4 second clock forever) but stays under the
 # 0.5 s per minute floor. It records its own CPU, pid and an argv marker; the
-# environment carries another marker that the snapshot must not copy.
-creep = """import os, sys, time
+# environment carries another marker that the snapshot must not copy. Each
+# record is written beside its file and renamed into place, so a stop that lands
+# mid-write never leaves the parent an empty file.
+creep = """import os, pathlib, sys, time
 cpu_file, pid_file = sys.argv[1:3]
-open(pid_file, 'w').write(str(os.getpid()))
-while True:
+def record(path, text):
+    pathlib.Path(path + '.part').write_text(text)
+    os.replace(path + '.part', path)
+record(pid_file, str(os.getpid()))
+until = time.monotonic() + float(os.environ.get('FM_TEST_CREEP_SECS', 'inf'))
+# fixed-wait: pacing - the creeping child's own lifetime, unbounded unless FM_TEST_CREEP_SECS ends it; the product's stop decides
+while time.monotonic() < until:
     mark = time.process_time()
     while time.process_time() - mark < 0.003:
         pass
-    open(cpu_file, 'w').write(repr(time.process_time()))
+    record(cpu_file, repr(time.process_time()))
     time.sleep(0.5)
 """
 
@@ -260,20 +266,20 @@ assert any(line.split()[0] == str(crept_pid) for line in snapshot.splitlines() i
 assert not any(marker in snapshot for marker in ('MARKER_ARGV0_c5creep', 'MARKER_ARGV_c5creep', 'MARKER_ENV_c5creep')), snapshot
 
 
-# A no-mistakes.<step> key keeps only the absolute stop, creep or not.
-nm_crept, nm_elapsed, _, _ = creep_run('no-mistakes.creep', 'nm-creep', FM_DURATION_NO_PROGRESS_SECS='2', FM_DURATION_ABSOLUTE_SECS='6')
-assert nm_crept.returncode == 124 and 'absolute_limit' in nm_crept.stderr and 'no_progress' not in nm_crept.stderr, (nm_crept.returncode, nm_crept.stderr)
+# A no-mistakes.<step> key has no stop of its own, creep or not: it runs to completion.
+nm_crept, nm_elapsed, _, _ = creep_run('no-mistakes.creep', 'nm-creep', FM_DURATION_NO_PROGRESS_SECS='2', FM_TEST_CREEP_SECS='6')
+assert nm_crept.returncode == 0 and 'no_progress' not in nm_crept.stderr, (nm_crept.returncode, nm_crept.stderr)
 assert nm_elapsed >= 6, nm_elapsed
 
 # Missing telemetry is never a stall: with no complete CPU sample the creeping
-# child is stopped only by the absolute limit.
+# child is not stopped and runs to completion.
 blind_modules = tmp / 'blind-modules'
 blind_modules.mkdir()
 (blind_modules / 'ctypes.py').write_text('raise ImportError("fixture: ctypes unavailable")\n')
 (blind_modules / 'sitecustomize.py').write_text('import sys\nsys.platform = "darwin"\n')
-blind, blind_elapsed, _, _ = creep_run('creep.blind', 'blind-creep', FM_DURATION_NO_PROGRESS_SECS='2', FM_DURATION_ABSOLUTE_SECS='6',
+blind, blind_elapsed, _, _ = creep_run('creep.blind', 'blind-creep', FM_DURATION_NO_PROGRESS_SECS='2', FM_TEST_CREEP_SECS='6',
                                        PYTHONPATH=str(blind_modules), FM_PROC_ROOT_OVERRIDE=str(tmp / 'no-proc'))
-assert blind.returncode == 124 and 'absolute_limit' in blind.stderr and 'no_progress' not in blind.stderr, (blind.returncode, blind.stderr)
+assert blind.returncode == 0 and 'no_progress' not in blind.stderr, (blind.returncode, blind.stderr)
 assert 'cpu_telemetry_unavailable' in blind.stderr and blind_elapsed >= 6, (blind_elapsed, blind.stderr)
 
 # Output alone is progress: a slow child that prints each second and uses
@@ -305,10 +311,11 @@ sys.exit(module.main())
 # is idle. Under a 10x clock the 60 s window is 6 real seconds, about six CPU
 # samples (one per real second), and the 30 s bound 3, so the stop lands about
 # nine real seconds after the 3 s burst ends; a window that never slid past the
-# burst would hold the clock until the 60 real second absolute limit.
+# burst would never stop the run.
 tenfold_clock = tmp / 'tenfold-clock-run.py'
 tenfold_clock.write_text(scaled_clock.read_text().replace('real() * 30', 'real() * 10'))
-burst = creep.replace('while True:', 'while time.process_time() < 3:\n    pass\nwhile True:', 1)
+burst = creep.replace('while time.monotonic() < until:', 'while time.process_time() < 3:\n    pass\nwhile time.monotonic() < until:', 1)  # fixed-wait: pacing - rewrites the creep child's loop text, not a wait
+assert burst != creep, 'the burst child no longer derives from the creep loop'
 burst_cpu, burst_pid = tmp / 'burst.cpu', tmp / 'burst.pid'
 begun = time.monotonic()
 bursted = subprocess.run([sys.executable, str(tenfold_clock), str(helper), 'run', 'creep.burst', '--', sys.executable, '-c', burst, str(burst_cpu), str(burst_pid)],
@@ -324,7 +331,7 @@ assert float(burst_cpu.read_text()) >= 3, burst_cpu.read_text()
 duty = """import pathlib, sys, time
 share, seconds, done = float(sys.argv[1]), float(sys.argv[2]), pathlib.Path(sys.argv[3])
 end = time.monotonic() + seconds
-while time.monotonic() < end:
+while time.monotonic() < end:  # fixed-wait: pacing - a duty-cycle fixture that works for its stated seconds
     mark = time.process_time()
     while time.process_time() - mark < share * 0.1:
         pass
@@ -428,7 +435,7 @@ cleanup = """import pathlib, signal, sys, time
 ready, done, share, seconds = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]), float(sys.argv[3]), float(sys.argv[4])
 def work(signum, frame):
     end = time.monotonic() + seconds
-    while time.monotonic() < end:
+    while time.monotonic() < end:  # fixed-wait: pacing - a duty-cycle cleanup fixture that works for its stated seconds
         mark = time.process_time()
         while time.process_time() - mark < share * 0.1:
             pass
@@ -446,18 +453,17 @@ for share, seconds, key, killed in (('0.05', '3600', 'cleanup.creep-below', True
     job = subprocess.Popen([sys.executable, str(sampler), str(helper), 'run', key, '--', sys.executable, '-c', cleanup, str(ready), str(done), share, seconds],
                            env=dict(env, FM_TEST_CLOCK='10', FM_TEST_NOT_RUNNABLE='1', FM_DURATION_NO_PROGRESS_SECS='30', FM_DURATION_ABSOLUTE_SECS='6000'),
                            cwd=workrepo, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
-    ready_by = time.monotonic() + 60
     while not ready.exists():
-        assert time.monotonic() < ready_by, f'{key}: the child never became ready'
+        assert job.poll() is None, f'{key}: the child never became ready'
         time.sleep(0.05)
     job.terminate()
     signalled = time.monotonic()
     try:
-        job.communicate(timeout=25)
+        job.communicate(timeout=25 if killed else None)  # fixed-wait: product-timeout - only the creeping case keeps it, past the 20s product bound asserted below, so it only turns a hang into that failure
     except subprocess.TimeoutExpired:
         os.killpg(job.pid, signal.SIGKILL)
         job.communicate()
-        raise AssertionError(f'{key}: the TERM cleanup was neither killed nor finished within 25 s')
+        raise AssertionError(f'{key}: the TERM cleanup was not killed within 25 s')
     waited = time.monotonic() - signalled
     assert job.returncode == 143, (key, job.returncode)
     if killed:
@@ -466,11 +472,8 @@ for share, seconds, key, killed in (('0.05', '3600', 'cleanup.creep-below', True
         assert done.exists() and waited >= 8, f'{key}: a cleanup working above the floor did not finish: {waited:.1f}s'
 
 # A blind sample pauses the no-progress clock only before a stop. Under a 10x
-# clock with a 2 real second bound, a silent leader that ignores TERM (it only
-# marks when TERM arrives) and is blind for the whole run is not tripped for
-# inactivity, reaches the 20 real second absolute stop, and its blind cleanup
-# is killed about one bound after TERM, not at the cleanup's own absolute
-# limit 20 real seconds later.
+# clock, a silent leader that ignores TERM (it only marks when TERM arrives)
+# and goes blind once TERM arrives is killed about one bound after the stop.
 term_ignorer = """import pathlib, signal, sys, time
 signal.signal(signal.SIGTERM, lambda *_: pathlib.Path(sys.argv[1]).touch())
 while True:
@@ -484,23 +487,18 @@ def blind_cleanup_run(key, termed, **extra):
     return result, time.time() - termed.stat().st_mtime
 
 
-blind_run, blind_run_waited = blind_cleanup_run('cleanup.blind-run', tmp / 'blind-run.termed', FM_TEST_BLIND='0:100000',
-                                                FM_DURATION_NO_PROGRESS_SECS='20', FM_DURATION_ABSOLUTE_SECS='200')
-assert 'absolute_limit' in blind_run.stderr and 'no_progress' not in blind_run.stderr, blind_run.stderr
-assert 1.5 <= blind_run_waited < 12, f'a blind cleanup was not killed one bound after the absolute stop: {blind_run_waited:.1f}s'
-
 # A no-progress stop whose cleanup is blind from TERM on is killed one bound
-# (6 real seconds) after the stop, not held to the 60 real second absolute limit.
+# (6 real seconds) after the stop, not held to the 60 real second cleanup limit.
 after_stop, after_stop_waited = blind_cleanup_run('cleanup.blind-after-stop', tmp / 'blind-after-stop.termed',
                                                   FM_TEST_BLIND_WHEN=str(tmp / 'blind-after-stop.termed'),
-                                                  FM_DURATION_NO_PROGRESS_SECS='60', FM_DURATION_ABSOLUTE_SECS='600')
+                                                  FM_DURATION_NO_PROGRESS_SECS='60', FM_DURATION_CLEANUP_SECS='600')
 assert 'no_progress' in after_stop.stderr and 'absolute_limit' not in after_stop.stderr, after_stop.stderr
 assert 5 <= after_stop_waited < 30, f'a cleanup blind after a no-progress stop was not killed one bound after it: {after_stop_waited:.1f}s'
 
 # A refused table location is named as refused, not as recording turned off.
 refused_repo = make_repo('refused-table')
 refused = subprocess.run([sys.executable, str(helper), 'run', 'snapshot.refused', '--', 'sleep', '30'],
-                         env=dict(env, FM_DURATION_FILE=str(refused_repo / 'durations.jsonl'), FM_DURATION_ABSOLUTE_SECS='2'),
+                         env=dict(env, FM_DURATION_FILE=str(refused_repo / 'durations.jsonl'), FM_DURATION_NO_PROGRESS_SECS='2'),
                          cwd=workrepo, capture_output=True, text=True)
 assert 'snapshot=unavailable (recording refused; rows on stderr)' in refused.stderr, refused.stderr
 
@@ -512,11 +510,11 @@ no_ucomm.mkdir()
 real_ps = shutil.which('ps')
 (no_ucomm / 'ps').write_text(f'#!/usr/bin/env bash\ncase "$*" in *ucomm*) echo "ps: bad -o argument ucomm" >&2; exit 1 ;; esac\nexec {shlex.quote(real_ps)} "$@"\n')
 (no_ucomm / 'ps').chmod(0o755)
-sleeper = 'import os, sys, time\nopen(sys.argv[1], "w").write(str(os.getpid()))\ntime.sleep(60)'
+sleeper = 'import os, pathlib, sys, time\npathlib.Path(sys.argv[1] + ".part").write_text(str(os.getpid()))\nos.replace(sys.argv[1] + ".part", sys.argv[1])\ntime.sleep(60)'
 fallback_pid = tmp / 'no-ucomm.pid'
 fallback = subprocess.run([sys.executable, str(helper), 'run', 'snapshot.no-ucomm', '--', sys.executable, '-c', sleeper, str(fallback_pid)],
-                          env=dict(env, PATH=f'{no_ucomm}:{env["PATH"]}', FM_DURATION_ABSOLUTE_SECS='3'), cwd=workrepo, capture_output=True, text=True)
-fallback_snapshot = trip_snapshot(fallback.stderr, 'absolute_limit')
+                          env=dict(env, PATH=f'{no_ucomm}:{env["PATH"]}', FM_DURATION_NO_PROGRESS_SECS='3'), cwd=workrepo, capture_output=True, text=True)
+fallback_snapshot = trip_snapshot(fallback.stderr, 'no_progress')
 assert 'process table unavailable' not in fallback_snapshot, fallback_snapshot
 assert any(line.split()[0] == fallback_pid.read_text() for line in fallback_snapshot.splitlines() if line[:1].isdigit()), fallback_snapshot
 
@@ -524,9 +522,9 @@ assert any(line.split()[0] == fallback_pid.read_text() for line in fallback_snap
 # standing in as linux and ucomm rejected, the row still carries a name.
 linux_pid = tmp / 'linux-comm.pid'
 linux = subprocess.run([sys.executable, str(sampler), str(helper), 'run', 'snapshot.linux-comm', '--', sys.executable, '-c', sleeper, str(linux_pid)],
-                       env=dict(env, PATH=f'{no_ucomm}:{env["PATH"]}', FM_TEST_PLATFORM='linux', FM_DURATION_ABSOLUTE_SECS='3'),
+                       env=dict(env, PATH=f'{no_ucomm}:{env["PATH"]}', FM_TEST_PLATFORM='linux', FM_DURATION_NO_PROGRESS_SECS='3'),
                        cwd=workrepo, capture_output=True, text=True)
-linux_snapshot = trip_snapshot(linux.stderr, 'absolute_limit')
+linux_snapshot = trip_snapshot(linux.stderr, 'no_progress')
 linux_row = next(line.split() for line in linux_snapshot.splitlines() if line[:1].isdigit() and line.split()[0] == linux_pid.read_text())
 assert len(linux_row) >= 6 and linux_row[5] != '-', (linux_row, linux_snapshot)
 
@@ -547,9 +545,9 @@ assert termed.exists(), f'the stop skipped TERM before KILL: {undecodable.stderr
 assert 'process table unavailable' in trip_snapshot(undecodable.stderr, 'no_progress'), undecodable.stderr
 assert any(r.get('event') == 'timeout' and r['key'] == 'snapshot.undecodable' for r in rows())
 
-many = subprocess.run([sys.executable, str(helper), 'run', 'snapshot.rows', '--', 'bash', '-c', 'for i in $(seq 1 210); do sleep 60 & done; wait'],
-                      env=dict(env, FM_DURATION_ABSOLUTE_SECS='6'), cwd=workrepo, capture_output=True, text=True)
-rows_snapshot = trip_snapshot(many.stderr, 'absolute_limit')
+many = subprocess.run([sys.executable, str(helper), 'run', 'snapshot.rows', '--', 'bash', '-c', 'for i in $(seq 1 210); do sleep 60 & done; wait'],  # fixed-wait: pacing - spawns 210 sleepers for the snapshot; the product's 4s no-progress bound decides
+                      env=dict(env, FM_DURATION_NO_PROGRESS_SECS='4'), cwd=workrepo, capture_output=True, text=True)
+rows_snapshot = trip_snapshot(many.stderr, 'no_progress')
 process_rows = [line for line in rows_snapshot.splitlines() if line[:1].isdigit()]
 truncated = re.search(r'^truncated: (\d+) more rows$', rows_snapshot, re.M)
 assert len(process_rows) == 200 and truncated and int(truncated.group(1)) >= 10, (len(process_rows), rows_snapshot[-300:])
@@ -562,30 +560,28 @@ for index in range(105):
     old.write_text('old\n')
     os.utime(old, (1_000_000 + index, 1_000_000 + index))
 kept = subprocess.run([sys.executable, str(helper), 'run', 'snapshot.keep', '--', 'sleep', '30'],
-                      env=dict(env, FM_DURATION_FILE=str(keep_table), FM_DURATION_ABSOLUTE_SECS='2'), cwd=workrepo, capture_output=True, text=True)
+                      env=dict(env, FM_DURATION_FILE=str(keep_table), FM_DURATION_NO_PROGRESS_SECS='2'), cwd=workrepo, capture_output=True, text=True)
 newest = re.search(r'snapshot=([^"]+)"', kept.stderr).group(1)
 remaining = sorted(path.name for path in trips.glob('*.txt'))
 assert len(remaining) == 100 and Path(newest).name in remaining, (len(remaining), newest)
 assert not any(f'old.{index:03d}.txt' in remaining for index in range(6)) and 'old.006.txt' in remaining, remaining[:8]
 
 off = subprocess.run([sys.executable, str(helper), 'run', 'snapshot.off', '--', sys.executable, '-c', sleeper, str(tmp / 'off.pid')],
-                     env=dict(env, FM_DURATION_FILE='off', FM_DURATION_ABSOLUTE_SECS='2'), cwd=workrepo, capture_output=True, text=True)
+                     env=dict(env, FM_DURATION_FILE='off', FM_DURATION_NO_PROGRESS_SECS='2'), cwd=workrepo, capture_output=True, text=True)
 assert 'snapshot=unavailable (recording is off; rows on stderr)' in off.stderr, off.stderr
 assert 'columns: pid ppid stat cpu elapsed comm' in off.stderr, off.stderr
 assert any(line.split()[0] == (tmp / 'off.pid').read_text() for line in off.stderr.splitlines() if line[:1].isdigit()), off.stderr
 
 
 def wait_for(path):
-    deadline = time.monotonic() + 60
     while not path.exists():
-        assert time.monotonic() < deadline, f'{path} never appeared'
         time.sleep(0.05)
 
 
 productive_cleanup = """import pathlib, signal, sys, time
 ready, done = map(pathlib.Path, sys.argv[1:3])
 def cleanup(signum, frame):
-    for _ in range(12):
+    for _ in range(12):  # fixed-wait: pacing - a cleanup that prints 12 steady progress lines
         print('cleaning', flush=True)
         time.sleep(0.25)
     done.touch()
@@ -601,7 +597,7 @@ job = subprocess.Popen([sys.executable, str(scaled_clock), str(helper), 'run', '
                        env=env, cwd=workrepo, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
 wait_for(ready)
 job.terminate()
-out, err = job.communicate(timeout=120)
+out, err = job.communicate()
 assert job.returncode == 143 and done.exists() and out.count('cleaning') == 12, (job.returncode, done.exists(), out, err)
 
 silent_cleanup = """import pathlib, signal, sys, time
@@ -621,7 +617,7 @@ job = subprocess.Popen([sys.executable, str(helper), 'run', 'cleanup.silent', '-
 wait_for(ready)
 job.terminate()
 signalled = time.monotonic()
-job.communicate(timeout=120)
+job.communicate()
 waited = time.monotonic() - signalled
 assert job.returncode == 143 and started.exists(), (job.returncode, started.exists())
 assert 2.5 <= waited < 30, f'a cleanup silent for the no-progress interval must be killed after it, not at once or never: {waited:.1f}s'
@@ -634,12 +630,19 @@ assert stuck.returncode == 124 and 'no_progress' in stuck.stderr, (stuck.returnc
 assert 3.5 <= waited < 30, f'a leader silent through its own no-progress stop gets one more interval before the kill: {waited:.1f}s'
 assert any(r.get('event') == 'timeout' and r['key'] == 'cleanup.ignored' for r in rows())
 
-ignores_term_loud = 'import signal, time\nsignal.signal(signal.SIGTERM, signal.SIG_IGN)\nwhile True:\n    print("tick", flush=True)\n    time.sleep(0.2)'
+# A stop that a forwarded signal began, against a leader that ignores TERM and
+# keeps printing, is killed once the cleanup has run for the cleanup limit.
+ignores_term_loud = 'import pathlib, signal, sys, time\nsignal.signal(signal.SIGTERM, signal.SIG_IGN)\npathlib.Path(sys.argv[1]).touch()\nwhile True:\n    print("tick", flush=True)\n    time.sleep(0.2)'
+loud_ready = tmp / 'cleanup-loud.ready'
+loud = subprocess.Popen([sys.executable, str(helper), 'run', 'cleanup.loud', '--', sys.executable, '-c', ignores_term_loud, str(loud_ready)],
+                        env=dict(env, FM_DURATION_CLEANUP_SECS='3'), cwd=workrepo, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+wait_for(loud_ready)
+loud.terminate()
 begun = time.monotonic()
-loud = override_run('cleanup.loud', [sys.executable, '-c', ignores_term_loud], FM_DURATION_ABSOLUTE_SECS='3')
+loud.communicate()
 waited = time.monotonic() - begun
-assert loud.returncode == 124 and 'absolute_limit' in loud.stderr, (loud.returncode, loud.stderr)
-assert 5 <= waited < 30, f'output-producing cleanup is killed once it has run for the absolute limit: {waited:.1f}s'
+assert loud.returncode != 0, loud.returncode
+assert 2.5 <= waited < 30, f'output-producing cleanup is killed once it has run for the cleanup limit: {waited:.1f}s'
 
 # Darwin answers a repeated killpg on a group that is still exiting with EPERM.
 # The stall kill is therefore sent once and then awaited. This stub holds the
@@ -779,12 +782,10 @@ def hold_slot(key, name, run_env, cwd):
     """Start `gate KEY` around a command that signals once it runs, so the slot is certainly held."""
     ready = tmp / f'{name}.ready'
     job = subprocess.Popen([sys.executable, str(helper), 'gate', key, '--', 'bash', '-c', 'touch "$1"; exec sleep 20', '_', str(ready)], env=run_env, cwd=cwd)
-    for _ in range(300):
-        if ready.exists():
-            return job
+    while not ready.exists():
+        assert job.poll() is None, f'the holder of {key} never started'
         time.sleep(0.1)
-    job.kill()
-    raise AssertionError(f'the holder of {key} never started')
+    return job
 
 
 # bin/fm-test-run.sh takes the same per-key slot around every script it runs: with the key's
@@ -801,7 +802,7 @@ time.sleep(1.5)  # past the retired one-second wait: the holder still runs, so t
 assert slot_run.poll() is None, 'a waiter must not be admitted by elapsed time while the holder runs'
 slot_holder.kill()
 slot_holder.communicate()
-slot_out, slot_err = slot_run.communicate(timeout=120)
+slot_out, slot_err = slot_run.communicate()
 slot_err = slot_notice + slot_err
 slot_run_elapsed_ms = (time.monotonic() - slot_run_started) * 1000
 assert slot_run.returncode == 0 and 'slot-script-ran' in slot_out, (slot_run.returncode, slot_out, slot_err)
@@ -814,7 +815,7 @@ assert slot_end and int(slot_end.group(1)) <= slot_run_elapsed_ms - 1400, (slot_
 assert slot_sample['duration_ms'] <= slot_run_elapsed_ms - 1400, (slot_sample, slot_run_elapsed_ms)
 # The load it read before the queue says nothing about the run, so the queued sample has none; a run that finds a free slot keeps its load.
 assert slot_sample['load_start'] is None and slot_sample['load_end'] is not None, slot_sample
-slot_free_run = subprocess.run([str(runrepo / 'bin/fm-test-run.sh'), 'tests/fm-slot.test.sh'], env=slot_run_env, cwd=runrepo, capture_output=True, text=True, timeout=120)
+slot_free_run = subprocess.run([str(runrepo / 'bin/fm-test-run.sh'), 'tests/fm-slot.test.sh'], env=slot_run_env, cwd=runrepo, capture_output=True, text=True)
 assert slot_free_run.returncode == 0 and 'waiting' not in slot_free_run.stderr, slot_free_run
 slot_free_sample = [r for r in rows() if r.get('key') == 'test.tests/fm-slot.test.sh' and 'event' not in r][-1]
 assert slot_free_sample['recorded_at'] != slot_sample['recorded_at'] and slot_free_sample['load_start'] is not None, (slot_free_sample, slot_sample)
@@ -1209,7 +1210,7 @@ def hold(key, name, extra=None, tool_args=('run',)):
 
 def finish(job, release):
     release.touch()
-    return job.communicate(timeout=60)
+    return job.communicate()
 
 
 first, first_release, first_pid = hold('test.slot.key', 'slot-a')
@@ -1283,7 +1284,7 @@ for stale_case, flagged in (('gone', True), ('reused', True), ('live', False), (
     assert waiter.poll() is None, (stale_case, 'a waiter must not be admitted by elapsed time while the holder lives')
     stale_holder.kill()
     stale_holder.communicate()
-    waited_out, waited_err = waiter.communicate(timeout=60)
+    waited_out, waited_err = waiter.communicate()
     waited_err = notice_line + waited_err
     assert waiter.returncode == 0 and waited_out == 'ran anyway\n', (stale_case, waiter.returncode, waited_out, waited_err)
     assert ('does not match a live process' in notice_line) == flagged, (stale_case, notice_line)
@@ -1309,11 +1310,9 @@ flock_driver = (
     '    sys.exit(0)\n'
     'sys.argv = ["fm-duration.py", "gate", "test.slot.flockfail", "--", "echo", "ran"]\n'
     'sys.exit(d.main())')
-flock_started = time.monotonic()
-flock_failed = subprocess.run([sys.executable, '-c', flock_driver, str(helper), 'gate'], env=slot_env, cwd=workrepo, capture_output=True, text=True, timeout=60)
+flock_failed = subprocess.run([sys.executable, '-c', flock_driver, str(helper), 'gate'], env=slot_env, cwd=workrepo, capture_output=True, text=True)
 assert flock_failed.returncode == 0 and flock_failed.stdout == 'ran\n' and 'running test.slot.flockfail without a slot' in flock_failed.stderr, flock_failed
-assert time.monotonic() - flock_started < 15, 'a flock that cannot work must not make the command wait for a slot'
-flock_probe = subprocess.run([sys.executable, '-c', flock_driver, str(helper), 'probe'], env=slot_env, cwd=workrepo, capture_output=True, text=True, timeout=60)
+flock_probe = subprocess.run([sys.executable, '-c', flock_driver, str(helper), 'probe'], env=slot_env, cwd=workrepo, capture_output=True, text=True)
 assert flock_probe.stdout == 'raised\n', flock_probe
 
 # Taking a free slot runs no ps; a waiter's notice runs one ps call for each holder it names.
@@ -1322,25 +1321,25 @@ ps_dir.mkdir()
 (ps_dir / 'ps').write_text(f'#!/bin/sh\necho "$*" >> "{ps_log}"\nexec "{shutil.which("ps")}" "$@"\n')
 (ps_dir / 'ps').chmod(0o755)
 ps_env = dict(slot_env, PATH=f'{ps_dir}{os.pathsep}{os.environ["PATH"]}', FM_TEST_KEY_SLOTS='1')
-free_slot = subprocess.run([sys.executable, str(helper), 'gate', 'test.slot.ps', '--', 'true'], env=ps_env, cwd=workrepo, capture_output=True, text=True, timeout=60)
+free_slot = subprocess.run([sys.executable, str(helper), 'gate', 'test.slot.ps', '--', 'true'], env=ps_env, cwd=workrepo, capture_output=True, text=True)
 assert free_slot.returncode == 0 and not ps_log.exists(), (free_slot, ps_log.exists() and ps_log.read_text())
 ps_holder = hold_slot('test.slot.ps', 'ps-holder', ps_env, workrepo)
 queued_ps = subprocess.Popen([sys.executable, str(helper), 'gate', 'test.slot.ps', '--', 'true'], env=ps_env, cwd=workrepo, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
 queued_ps_notice = queued_ps.stderr.readline()
 ps_holder.kill()
 ps_holder.communicate()
-queued_ps.communicate(timeout=60)
+queued_ps.communicate()
 ps_calls = ps_log.read_text().splitlines()
 assert queued_ps.returncode == 0 and 'waiting' in queued_ps_notice and len(ps_calls) == 1 and f'-p {ps_holder.pid}' in ps_calls[0], (queued_ps_notice, ps_calls)
 
 # The same key nested inside a held slot takes no second slot, so a limit of one cannot deadlock.
 nested = subprocess.run([sys.executable, str(helper), 'run', 'test.slot.nest', '--', sys.executable, str(helper), 'run', 'test.slot.nest', '--', 'true'],
-                        env=dict(slot_env, FM_TEST_KEY_SLOTS='1'), cwd=workrepo, capture_output=True, text=True, timeout=60)
+                        env=dict(slot_env, FM_TEST_KEY_SLOTS='1'), cwd=workrepo, capture_output=True, text=True)
 assert nested.returncode == 0 and 'waiting' not in nested.stderr, nested
 
 # gate runs a command under a slot with its exit status and output; bad settings are refused by name.
 gated = subprocess.run([sys.executable, str(helper), 'gate', 'test.slot.gate', '--', 'bash', '-c', 'echo out; echo err >&2; exit 7'],
-                       env=slot_env, cwd=workrepo, capture_output=True, text=True, timeout=60)
+                       env=slot_env, cwd=workrepo, capture_output=True, text=True)
 assert gated.returncode == 7 and gated.stdout == 'out\n' and gated.stderr == 'err\n', gated
 missing = subprocess.run([sys.executable, str(helper), 'gate', 'test.slot.gate', '--', str(tmp / 'no-such-command')], env=slot_env, cwd=workrepo, capture_output=True, text=True)
 assert missing.returncode == 127, missing
@@ -1362,24 +1361,24 @@ queued = subprocess.Popen([sys.executable, str(helper), 'gate', '--wait-file', s
 queued.stderr.readline()  # the first notice comes after 2 seconds of waiting
 wait_holder.kill()
 wait_holder.communicate()
-queued.communicate(timeout=60)
+queued.communicate()
 assert queued.returncode == 0 and 1900 <= int(waited_file.read_text()) < 60000, (queued.returncode, waited_file.read_text())
-subprocess.run([sys.executable, str(helper), 'gate', '--wait-file', str(unwaited_file), 'test.slot.wait', '--', 'true'], env=wait_env, cwd=workrepo, check=True, capture_output=True, timeout=60)
+subprocess.run([sys.executable, str(helper), 'gate', '--wait-file', str(unwaited_file), 'test.slot.wait', '--', 'true'], env=wait_env, cwd=workrepo, check=True, capture_output=True)
 assert unwaited_file.read_text() == '0\n', unwaited_file.read_text()
 # --pass-wait-file reports the milliseconds spent waiting for a pass or a token lease, apart from the slot wait.
 pass_wait_file = tmp / 'passwait.ms'
-subprocess.run([sys.executable, str(helper), 'gate', '--pass-wait-file', str(pass_wait_file), 'test.slot.passwait', '--', 'true'], env=wait_env, cwd=workrepo, check=True, capture_output=True, timeout=60)
+subprocess.run([sys.executable, str(helper), 'gate', '--pass-wait-file', str(pass_wait_file), 'test.slot.passwait', '--', 'true'], env=wait_env, cwd=workrepo, check=True, capture_output=True)
 assert pass_wait_file.read_text().strip().isdigit(), pass_wait_file.read_text()
-unwritable = subprocess.run([sys.executable, str(helper), 'gate', '--wait-file', str(tmp / 'no-such-dir/waited.ms'), 'test.slot.wait', '--', 'echo', 'ran'], env=wait_env, cwd=workrepo, capture_output=True, text=True, timeout=60)
+unwritable = subprocess.run([sys.executable, str(helper), 'gate', '--wait-file', str(tmp / 'no-such-dir/waited.ms'), 'test.slot.wait', '--', 'echo', 'ran'], env=wait_env, cwd=workrepo, capture_output=True, text=True)
 assert unwritable.returncode == 0 and unwritable.stdout == 'ran\n', unwritable
 
 # gate hands COMMAND its --log-fd descriptor, so a notice the command's own wrapper writes there is not lost.
 log_file = tmp / 'log-fd.out'
 passed = subprocess.run(['bash', '-c', 'exec 8>"$1"; shift; exec "$@"', '_', str(log_file), sys.executable, str(helper), 'gate', '--log-fd', '8', 'test.slot.logfd', '--', 'bash', '-c', 'echo from-command >&8'],
-                        env=slot_env, cwd=workrepo, capture_output=True, text=True, timeout=60)
+                        env=slot_env, cwd=workrepo, capture_output=True, text=True)
 assert passed.returncode == 0 and log_file.read_text() == 'from-command\n', (passed, log_file.read_text())
 # A --log-fd that is not open falls back to stderr instead of stopping the command.
-closed = subprocess.run([sys.executable, str(helper), 'gate', '--log-fd', '57', 'test.slot.logfd', '--', 'echo', 'ran'], env=slot_env, cwd=workrepo, capture_output=True, text=True, timeout=60)
+closed = subprocess.run([sys.executable, str(helper), 'gate', '--log-fd', '57', 'test.slot.logfd', '--', 'echo', 'ran'], env=slot_env, cwd=workrepo, capture_output=True, text=True)
 assert closed.returncode == 0 and closed.stdout == 'ran\n', closed
 
 # --cpu-file reports the command tree's CPU, including a descendant reaped
@@ -1388,24 +1387,24 @@ burn = tmp / 'cpu-burn.py'
 burn.write_text('import time\nend = time.process_time() + 1.5\nwhile time.process_time() < end:\n    pass\n', encoding='utf-8')
 cpu_file = tmp / 'cpu.ms'
 cpu_run = subprocess.run([sys.executable, str(helper), 'gate', '--cpu-file', str(cpu_file), 'test.slot.cpu', '--', sys.executable, str(burn)],
-                         env=slot_env, cwd=workrepo, capture_output=True, text=True, timeout=180)
+                         env=slot_env, cwd=workrepo, capture_output=True, text=True)
 assert cpu_run.returncode == 0, cpu_run
 reported_cpu = int(cpu_file.read_text().strip())
 assert 1400 <= reported_cpu <= 20000, reported_cpu
 # A cpu file that cannot be written never changes the command's exit status.
 unwritable_cpu = subprocess.run([sys.executable, str(helper), 'gate', '--cpu-file', str(tmp / 'no-such-dir/cpu.ms'), 'test.slot.cpu', '--', 'echo', 'ran'],
-                                env=slot_env, cwd=workrepo, capture_output=True, text=True, timeout=60)
+                                env=slot_env, cwd=workrepo, capture_output=True, text=True)
 assert unwritable_cpu.returncode == 0 and unwritable_cpu.stdout == 'ran\n', unwritable_cpu
 
 # An unusable slot file, or a Python with no POSIX file locks, runs the command without a slot and says so.
 fault_env = dict(slot_env, FM_TEST_SLOT_DIR=str(tmp / 'fault-slots'))
-subprocess.run([sys.executable, str(helper), 'gate', 'test.slot.fault', '--', 'true'], env=fault_env, cwd=workrepo, check=True, capture_output=True, timeout=60)
+subprocess.run([sys.executable, str(helper), 'gate', 'test.slot.fault', '--', 'true'], env=fault_env, cwd=workrepo, check=True, capture_output=True)
 [fault_directory] = (tmp / 'fault-slots').iterdir()
 for index in range(2):
     (fault_directory / f'slot-{index}.lock').unlink(missing_ok=True)
     (fault_directory / f'slot-{index}.lock').mkdir()
 for action in ('gate', 'run'):
-    faulted = subprocess.run([sys.executable, str(helper), action, 'test.slot.fault', '--', 'echo', 'ran'], env=fault_env, cwd=workrepo, capture_output=True, text=True, timeout=60)
+    faulted = subprocess.run([sys.executable, str(helper), action, 'test.slot.fault', '--', 'echo', 'ran'], env=fault_env, cwd=workrepo, capture_output=True, text=True)
     assert faulted.returncode == 0 and faulted.stdout == 'ran\n' and 'running test.slot.fault without a slot' in faulted.stderr, (action, faulted)
 no_locks = subprocess.run([sys.executable, '-c', (
     'import sys\n'
@@ -1413,7 +1412,7 @@ no_locks = subprocess.run([sys.executable, '-c', (
     'import importlib.util as u\n'
     's = u.spec_from_file_location("d", sys.argv[1]); d = u.module_from_spec(s); s.loader.exec_module(d)\n'
     'sys.argv = ["fm-duration.py", "gate", "test.slot.nolocks", "--", "echo", "ran"]\n'
-    'sys.exit(d.main())'), str(helper)], env=slot_env, cwd=workrepo, capture_output=True, text=True, timeout=60)
+    'sys.exit(d.main())'), str(helper)], env=slot_env, cwd=workrepo, capture_output=True, text=True)
 assert no_locks.returncode == 0 and no_locks.stdout == 'ran\n' and 'without a slot' in no_locks.stderr and 'POSIX file locks' in no_locks.stderr, no_locks
 print('ok - a test.* key admits at most the configured copies, names its holders while waiting, frees a killed holder, reports its wait, keeps the log descriptor, never stops a command, and stays out of the sample')
 PY

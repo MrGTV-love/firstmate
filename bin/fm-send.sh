@@ -792,7 +792,7 @@ fm_send_resolve_close_note() { # <key> <excerpt>
 }
 
 if [ -n "$FIRE_AND_FORGET_ID" ]; then
-  printf '%s' "$FIRE_AND_FORGET_ID" | grep -Eq '^[a-f0-9]{16}$' ||
+  grep -Eq '^[a-f0-9]{16}$' <<<"$FIRE_AND_FORGET_ID" ||
     {
       echo "error: --fire-and-forget delivery id must be 16 lowercase hex characters" >&2
       exit 1
@@ -1321,7 +1321,7 @@ else
     fm_task_inbox_ring "$TARGET_BACKEND" "$T" "$INBOX_RECORD" "$EXPECTED_LABEL" || ring_rc=$?
     ring_retry="the watcher will re-ring"
     if [ -n "$FIRE_AND_FORGET_ID" ] \
-      && [ -e "${FM_CONFIG_OVERRIDE:-$FM_HOME/config}/wait-no-turns" ]; then
+      && [ ! -e "${FM_CONFIG_OVERRIDE:-$FM_HOME/config}/wait-no-turns-off" ]; then
       case "$ring_rc" in
       1|2)
         if fm_task_inbox_mark_retry "$STATE" "$INBOX_TASK_ID" "$INBOX_RECORD"; then

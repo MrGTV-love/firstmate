@@ -259,9 +259,14 @@ fm_backend_herdr_kill "$SESSION:$SM_PANE_ID"
 
 # --- send_text_line (atomic run) ---------------------------------------------
 
+capture_has() {  # <text>: the pane capture shows text
+  out=$(fm_backend_herdr_capture "$TARGET" 20) || return 1
+  case "$out" in *"$1"*) return 0 ;; *) return 1 ;; esac
+}
+
 fm_backend_herdr_send_text_line "$TARGET" "echo captain-on-deck-line" \
   || fail "send_text_line failed"
-sleep 0.5
+until capture_has captain-on-deck-line; do sleep 0.1; done
 out=$(fm_backend_herdr_capture "$TARGET" 20) || fail "capture failed after send_text_line"
 case "$out" in
   *captain-on-deck-line*) : ;;
@@ -275,7 +280,7 @@ fm_backend_herdr_send_literal "$TARGET" 'echo literal-then-key-captain' \
   || fail "send_literal failed"
 sleep 0.2
 fm_backend_herdr_send_key "$TARGET" Enter || fail "send_key Enter failed"
-sleep 0.5
+until capture_has literal-then-key-captain; do sleep 0.1; done
 out=$(fm_backend_herdr_capture "$TARGET" 20) || fail "capture failed after send_literal+send_key"
 case "$out" in
   *literal-then-key-captain*) : ;;
@@ -286,7 +291,7 @@ pass "real herdr: send_literal + send_key Enter submit as two separate steps (ve
 # --- current_path -------------------------------------------------------------
 
 fm_backend_herdr_send_text_line "$TARGET" "cd /tmp"
-sleep 0.3
+until p=$(fm_backend_herdr_current_path "$TARGET") && case "$p" in */tmp) true ;; *) false ;; esac; do sleep 0.1; done
 p=$(fm_backend_herdr_current_path "$TARGET") || fail "current_path failed"
 case "$p" in
   */tmp) : ;;
@@ -301,7 +306,7 @@ if [ "${FM_HERDR_SMOKE_REAL_CLAUDE:-0}" = 1 ] && command -v claude >/dev/null 2>
   sleep 0.2
   fm_backend_herdr_send_key "$TARGET" Enter
   found_working=0
-  for _ in $(seq 1 20); do
+  for _ in $(seq 1 20); do  # fixed-wait: pacing - an observation window whose miss is only a note, never a failure
     bs=$(fm_backend_herdr_busy_state "$TARGET" 2>/dev/null)
     [ "$bs" = busy ] && { found_working=1; break; }
     [ "$bs" = idle ] && break
@@ -309,7 +314,7 @@ if [ "${FM_HERDR_SMOKE_REAL_CLAUDE:-0}" = 1 ] && command -v claude >/dev/null 2>
   done
   [ "$found_working" -eq 1 ] || echo "note: never observed agent_status=working for the real claude run (timing-dependent, not fatal)" >&2
   # Wait for completion regardless, bounded.
-  for _ in $(seq 1 40); do
+  for _ in $(seq 1 40); do  # fixed-wait: pacing - the completion wait's miss is only a note, never a failure
     bs=$(fm_backend_herdr_busy_state "$TARGET" 2>/dev/null)
     [ "$bs" = idle ] && break
     sleep 0.5

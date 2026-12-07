@@ -130,15 +130,8 @@ watch_bg() {  # <state> <fakebin> <out> [extra env assignments...]
     env "$@" "$WATCH" > "$out" 2>/dev/null &
 }
 
-wait_watcher_gone() {  # <pid> [limit-ticks]
-  local pid=$1 limit=${2:-600} i=0
-  while [ "$i" -lt "$limit" ]; do
-    kill -0 "$pid" 2>/dev/null || return 0
-    sleep 0.1
-    i=$((i + 1))
-  done
-  return 1
-}
+pid_gone() { case "$(ps -p "$1" -o stat= 2>/dev/null)" in ''|Z*) return 0 ;; esac; return 1; }  # a zombie counts as gone
+wait_watcher_gone() { fm_test_wait_until --while-alive "$1" -- pid_gone "$1"; }  # <pid>
 
 age_path() {  # <path>  (set mtime well past any grace under test)
   touch -t 202001010000 "$1"
@@ -575,7 +568,6 @@ test_fire_and_forget_records_never_enter_the_ladder() {
 test_fire_and_forget_retry_is_owed_once() {
   local state fire tracked action
   state="$TMP_ROOT/faf-retry/state"; mkdir -p "$state" "$TMP_ROOT/faf-retry/config"
-  : > "$TMP_ROOT/faf-retry/config/wait-no-turns"
   export FM_CONFIG_OVERRIDE="$TMP_ROOT/faf-retry/config"
   fire=$(inbox_lib "$state" fm_task_inbox_write "$state" t1 "one-shot steer" fire-and-forget)
   inbox_lib "$state" fm_task_inbox_mark_retry "$state" t1 "$fire"
@@ -608,26 +600,26 @@ test_fire_and_forget_retry_is_owed_once() {
   pass "inbox: a fire-and-forget record whose ring did not land is owed exactly one retry"
 }
 
-# A retry mark is ignored while config/wait-no-turns is absent.
+# A retry mark is ignored while config/wait-no-turns-off is present.
 test_fire_and_forget_retry_is_quiet_without_the_flag() {
   local state fire action
   state="$TMP_ROOT/faf-retry-off/state"; mkdir -p "$state" "$TMP_ROOT/faf-retry-off/config"
+  : > "$TMP_ROOT/faf-retry-off/config/wait-no-turns-off"
   export FM_CONFIG_OVERRIDE="$TMP_ROOT/faf-retry-off/config"
   fire=$(inbox_lib "$state" fm_task_inbox_write "$state" t1 "one-shot steer" fire-and-forget)
   age_path "$fire"
   inbox_lib "$state" fm_task_inbox_mark_retry "$state" t1 "$fire"
   action=$(FM_TASK_INBOX_GRACE_SECS=60 inbox_lib "$state" fm_task_inbox_due_action "$state" t1)
-  [ "$action" = quiet ] || fail "an absent flag still owed a retry ring, got: $action"
-  [ -e "$state/t1.inbox/.retry-ring" ] || fail "an absent flag removed a retry mark it should have left"
+  [ "$action" = quiet ] || fail "the opt-out still owed a retry ring, got: $action"
+  [ -e "$state/t1.inbox/.retry-ring" ] || fail "the opt-out removed a retry mark it should have left"
   unset FM_CONFIG_OVERRIDE
-  pass "inbox: without config/wait-no-turns a fire-and-forget retry mark stays quiet"
+  pass "inbox: with config/wait-no-turns-off a fire-and-forget retry mark stays quiet"
 }
 
 test_retry_marks_never_supersede_earlier_records() {
   local state config first second tracked action
   state="$TMP_ROOT/faf-queued/state"; config="$TMP_ROOT/faf-queued/config"
   mkdir -p "$state" "$config"
-  : > "$config/wait-no-turns"
   first=$(inbox_lib "$state" fm_task_inbox_write "$state" t1 first fire-and-forget)
   inbox_lib "$state" fm_task_inbox_mark_retry "$state" t1 "$first"
   second=$(inbox_lib "$state" fm_task_inbox_write "$state" t1 second fire-and-forget)
@@ -726,13 +718,7 @@ test_watcher_rerings_idle_pane_quietly() {
     FM_FAKE_TMUX_AGENT=claude \
     FM_TASK_INBOX_RING_MAX=99
   pid=$!
-  local i=0
-  while [ "$i" -lt 100 ]; do
-    grep -qF 'Firstmate instruction waiting' "$log" 2>/dev/null && break
-    kill -0 "$pid" 2>/dev/null || break
-    sleep 0.1
-    i=$((i + 1))
-  done
+  fm_test_wait_until --while-alive "$pid" --progress-file "$log" -- grep -qF 'Firstmate instruction waiting' "$log" || true
   grep -qF "t1.inbox/${rec##*/}" "$log" \
     || { kill "$pid" 2>/dev/null; fail "the watcher never re-rang the doorbell:"$'\n'"$(cat "$log")"; }
   kill -0 "$pid" 2>/dev/null \
@@ -954,7 +940,6 @@ test_watcher_retry_ignores_busy_reset_failure() {
   busy_steer_check "$dir"
   mv "$dir/state/t1.inbox/001.msg" "$dir/state/t1.inbox/handled/"
   mkdir -p "$dir/config"
-  : > "$dir/config/wait-no-turns"
   rec=$(inbox_lib "$dir/state" fm_task_inbox_write "$dir/state" t1 "one-shot steer" fire-and-forget)
   inbox_lib "$dir/state" fm_task_inbox_mark_retry "$dir/state" t1 "$rec"
   block_busy_reset "$dir"
@@ -1051,7 +1036,7 @@ test_watcher_quiet_on_healthy_inbox() {
 }
 
 test_watcher_ack_silences_unwritable_ladder() {
-  local dir state out log pid rec rings i=0
+  local dir state out log pid rec rings
   dir=$(setup_watch_case ack-unwritable-ladder)
   state="$dir/state"; out="$dir/watch.out"; log="$dir/send.log"; : > "$log"
   rec=$(inbox_lib "$state" fm_task_inbox_write "$state" t1 "please continue")
@@ -1061,12 +1046,7 @@ test_watcher_ack_silences_unwritable_ladder() {
     FM_SEND_LOG="$log" FM_FAKE_TMUX_CAPTURE="$(idle_capture "$dir")" \
     FM_ACK_RECORD="$rec" FM_TASK_INBOX_RING_MAX=99
   pid=$!
-  while [ "$i" -lt 100 ]; do
-    [ -f "$state/t1.inbox/handled/001.msg" ] && break
-    kill -0 "$pid" 2>/dev/null || break
-    sleep 0.1
-    i=$((i + 1))
-  done
+  fm_test_wait_until --while-alive "$pid" --progress-file "$log" -- test -f "$state/t1.inbox/handled/001.msg" || true
   [ -f "$state/t1.inbox/handled/001.msg" ] \
     || { kill "$pid" 2>/dev/null; fail "the doorbell stub did not acknowledge the record"; }
   sleep 2
@@ -1107,10 +1087,9 @@ test_watcher_surfaces_unwritable_ladder() {
 }
 
 test_watcher_pays_fire_and_forget_retry_once() {
-  local dir state out log pid fire rings i=0
+  local dir state out log pid fire rings
   dir=$(setup_watch_case faf-retry)
   mkdir -p "$dir/config"
-  : > "$dir/config/wait-no-turns"
   state="$dir/state"; out="$dir/watch.out"; log="$dir/send.log"; : > "$log"
   fire=$(inbox_lib "$state" fm_task_inbox_write "$state" t1 "one-shot steer" fire-and-forget)
   age_path "$fire"
@@ -1121,12 +1100,7 @@ test_watcher_pays_fire_and_forget_retry_once() {
     FM_SEND_LOG="$log" FM_FAKE_TMUX_CAPTURE="$(idle_capture "$dir")" \
     FM_TASK_INBOX_RING_MAX=1
   pid=$!
-  while [ "$i" -lt 100 ]; do
-    grep -qF 'Firstmate instruction waiting' "$log" 2>/dev/null && break
-    kill -0 "$pid" 2>/dev/null || break
-    sleep 0.1
-    i=$((i + 1))
-  done
+  fm_test_wait_until --while-alive "$pid" --progress-file "$log" -- grep -qF 'Firstmate instruction waiting' "$log" || true
   sleep 3
   kill -0 "$pid" 2>/dev/null \
     || fail "a fire-and-forget retry must not wake firstmate (watcher exited):"$'\n'"$(cat "$out")"
@@ -1179,7 +1153,6 @@ test_watcher_holds_retry_while_the_worker_decides() {
   local dir state log fire rings
   dir=$(setup_watch_case faf-retry-decision)
   mkdir -p "$dir/config"
-  : > "$dir/config/wait-no-turns"
   export FM_CONFIG_OVERRIDE="$dir/config"
   state="$dir/state"; log="$dir/send.log"; : > "$log"
   fire=$(inbox_lib "$state" fm_task_inbox_write "$state" t1 "one-shot steer" fire-and-forget)
@@ -1206,7 +1179,6 @@ test_watcher_retry_keeps_a_newer_mark() {
   local dir state log fire newer rings
   dir=$(setup_watch_case faf-retry-newer)
   mkdir -p "$dir/config"
-  : > "$dir/config/wait-no-turns"
   export FM_CONFIG_OVERRIDE="$dir/config"
   state="$dir/state"; log="$dir/send.log"; : > "$log"
   fire=$(inbox_lib "$state" fm_task_inbox_write "$state" t1 "one-shot steer" fire-and-forget)

@@ -16,7 +16,7 @@ set -u
 . "$(dirname "${BASH_SOURCE[0]}")/fm-teardown-ownership-helpers.sh"
 
 test_forced_secondmate_teardown_holds_descendant_lifecycle_locks() {
-  local case_dir home lock ready release holder_pid rc waited=0 child
+  local case_dir home lock ready release holder_pid rc child
   case_dir=$(make_case descendant-locks)
   write_meta "$case_dir" local-only secondmate
   configure_secondmate_with_tmux_children "$case_dir"
@@ -50,11 +50,8 @@ SH
     fm_lock_release "$LOCK"
   ' &
   holder_pid=$!
-  while [ ! -e "$ready" ] && [ "$waited" -lt 50 ]; do
-    sleep 0.1
-    waited=$((waited + 1))
-  done
-  [ -e "$ready" ] || fail "descendant-locks: the contending lifecycle action never acquired its lock"
+  fm_test_wait_until --while-alive "$holder_pid" -- test -e "$ready" \
+    || fail "descendant-locks: the contending lifecycle action never acquired its lock"
 
   rc=0
   run_teardown "$case_dir" --force --drop-file "$(fm_test_drop_file)" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
@@ -137,9 +134,7 @@ test_process_spawned_during_grace_after_its_parent_exits_is_refused() {
 PERL
     )" "$child_file" "$case_dir/ready"
   pid=$TEARDOWN_FIXTURE_PID
-  local i=0
-  while [ ! -e "$case_dir/ready" ] && [ "$i" -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
-  [ -e "$case_dir/ready" ] || fail "grace-spawn-refusal: parent not ready"
+  fm_test_wait_until --while-alive "$pid" -- test -e "$case_dir/ready" || fail "grace-spawn-refusal: parent not ready"
 
   rc=0
   run_teardown "$case_dir" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
@@ -339,7 +334,7 @@ test_in_copy_nm_launch_agent_not_loaded_refuses() {
 }
 
 test_an_ordinary_close_never_turns_into_a_held_close_during_the_project_lock_wait() {
-  local rc lock holder actor late i actor_rc
+  local rc lock holder actor late actor_rc
   make_own_locked_copy_case route-flip-wait enclosing
   printf '%s\n' 'pr=https://github.com/example/repo/pull/7' >> "$FOREIGN_CASE/state/task-x1.meta"
   add_gh_pr_merged_for_head "$FOREIGN_CASE" "$(git -C "$FOREIGN_CASE/project" rev-parse main)"
@@ -355,11 +350,7 @@ case "\${1:-}" in list-windows) if [ -f "$FOREIGN_CASE/pane-rows" ]; then cut -d
 case "\${1:-}" in
   kill-window)
     : > "$FOREIGN_CASE/closing"
-    i=0
-    while [ ! -f "$FOREIGN_CASE/project-held" ]; do
-      i=\$((i + 1)); [ "\$i" -lt 2000 ] || exit 1
-      sleep 0.05
-    done
+    until [ -f "$FOREIGN_CASE/project-held" ]; do sleep 0.05; done
     ;;
 esac
 exit 0
@@ -370,25 +361,14 @@ SH
     printf '%s' "$actor_rc" > "$FOREIGN_CASE/actor.rc"
   ) &
   actor=$!
-  i=0
-  while [ ! -f "$FOREIGN_CASE/closing" ]; do
-    i=$((i + 1)); [ "$i" -lt 1000 ] || { kill "$actor" 2>/dev/null || true; fail "route-flip-wait: teardown did not reach the endpoint close: $(cat "$FOREIGN_CASE/stderr")"; }
-    sleep 0.05
-  done
+  fm_test_wait_until --while-alive "$actor" -- test -f "$FOREIGN_CASE/closing" \
+    || { kill "$actor" 2>/dev/null || true; fail "route-flip-wait: teardown did not reach the endpoint close: $(cat "$FOREIGN_CASE/stderr")"; }
   hold_project_lock_until_release "$FOREIGN_CASE" "$lock" &
   holder=$!
-  i=0
-  while [ "$(queued_tickets "$lock")" = 0 ]; do
-    if ! kill -0 "$actor" 2>/dev/null; then
-      : > "$FOREIGN_CASE/release"; wait "$holder" || true
-      fail "route-flip-wait: teardown exited instead of waiting for the project lock: $(cat "$FOREIGN_CASE/stderr")"
-    fi
-    i=$((i + 1)); [ "$i" -lt 1000 ] || {
-      : > "$FOREIGN_CASE/release"; wait "$holder" || true; wait "$actor" || true
-      fail "route-flip-wait: teardown never queued for the project lock: $(cat "$FOREIGN_CASE/stderr")"
-    }
-    sleep 0.05
-  done
+  fm_test_wait_until --while-alive "$actor" -- tickets_at_least "$lock" 1 || {
+    : > "$FOREIGN_CASE/release"; wait "$holder" || true; wait "$actor" || true
+    fail "route-flip-wait: teardown exited instead of waiting for the project lock: $(cat "$FOREIGN_CASE/stderr")"
+  }
   git -C "$FOREIGN_CASE/project" worktree add -q -b fm/late-lane "$late" main
   held_ignored_file "$late"
   held_snapshot "$FOREIGN_CASE" "$late"
@@ -497,7 +477,7 @@ test_nested_retire_stops_when_a_support_proof_expires() {
       if (!$a) { exec "sleep", "300"; }
       open my $fh, ">", "$out.tmp" or die "open"; print {$fh} "$$ $a\n"; close $fh; rename "$out.tmp", $out or die "rename";
       sleep 300 while 1;' "$tmp/ma.pid"
-    for _ in $(seq 100); do [ -s "$tmp/ma.pid" ] && break; sleep 0.05; done
+    fm_test_wait_until --progress-file "$tmp/ma.pid" -- test -s "$tmp/ma.pid" || fail "support-$shape: setup did not start"
     read -r m a < "$tmp/ma.pid" || fail "support-$shape: setup did not start"
     teardown_fixture_track "$m" KILL
     teardown_fixture_track "$a" KILL
@@ -542,7 +522,7 @@ PY
   kill() {
     builtin kill "$@"
     if [ "${2:-}" = "$first" ]; then
-      for _ in $(seq 100); do builtin kill -0 "$first" 2>/dev/null || return 0; sleep 0.05; done
+      while builtin kill -0 "$first" 2>/dev/null; do sleep 0.05; done
     fi
   }
   teardown_foreign_procs_retire

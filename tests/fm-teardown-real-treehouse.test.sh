@@ -565,7 +565,7 @@ test_a_detached_daemon_at_the_real_slot_root_survives_and_the_slot_stays_leased(
     open STDIN, "<", "/dev/null"; open STDOUT, ">", "/dev/null"; open STDERR, ">", "/dev/null";
     open my $fh, ">", "$out.tmp" or die "open"; print {$fh} "$$\n"; close $fh; rename "$out.tmp", $out or die "rename";
     exec "sleep", "300";' "$FOREIGN_SLOT" "$out"
-  for i in $(seq 100); do [ -s "$out" ] && break; sleep 0.05; done
+  fm_test_wait_until --progress-file "$out" -- test -s "$out" || fail "own-daemon: the detached daemon did not start"
   pid=$(cat "$out") || fail "own-daemon: the detached daemon did not start"
   teardown_fixture_track "$pid" KILL
   sleep 1
@@ -584,6 +584,13 @@ test_a_detached_daemon_at_the_real_slot_root_survives_and_the_slot_stays_leased(
   pass "own-daemon: a detached daemon at the real slot root survives, teardown refuses naming it, and the real slot stays leased with the copy and the task"
 }
 
+# Prints the pane's sleep child once lsof shows its cwd at the slot root.
+real_pane_slot_leak() {  # <pane-pid>
+  local leak
+  leak=$(pgrep -P "$1" sleep 2>/dev/null | head -n 1)
+  [ -n "$leak" ] && [ "$(lsof -a -d cwd -p "$leak" -Fn 2>/dev/null | sed -n 's/^n//p')" = "$FOREIGN_SLOT" ] && printf '%s\n' "$leak"
+}
+
 # The legitimate counterpart: a leaked child of the real tmux pane's process, at
 # the slot root, is reaped, and the real binary returns the slot.
 test_a_leaked_child_of_the_real_task_pane_is_reaped_and_the_real_slot_is_returned() {
@@ -592,20 +599,13 @@ test_a_leaked_child_of_the_real_task_pane_is_reaped_and_the_real_slot_is_returne
   tmux respawn-pane -k -t firstmate:fm-task-x1 "sh -c '(cd \"$FOREIGN_SLOT\" && exec sleep 600) & exec sleep 3600'" \
     || fail "own-leak: the real pane could not be respawned"
   pane=$(tmux display-message -p -t firstmate:fm-task-x1 '#{pane_pid}')
-  leak=
-  for i in $(seq 100); do
-    leak=$(pgrep -P "$pane" sleep 2>/dev/null | head -n 1)
-    [ -n "$leak" ] && [ "$(lsof -a -d cwd -p "$leak" -Fn 2>/dev/null | sed -n 's/^n//p')" = "$FOREIGN_SLOT" ] && break
-    leak=
-    sleep 0.05
-  done
-  [ -n "$leak" ] || fail "own-leak: the pane's leak did not start in the slot"
+  fm_test_wait_until --while-alive "$pane" -- real_pane_slot_leak "$pane" || fail "own-leak: the pane's leak did not start in the slot"
+  leak=$(real_pane_slot_leak "$pane")
   teardown_fixture_track "$leak" KILL
   real_teardown rc
   real_record after
   expect_code 0 "$rc" "own-leak: the close must succeed on a real pool slot: $(tail -3 "$FOREIGN_CASE/stderr")"
-  for i in $(seq 50); do kill -0 "$leak" 2>/dev/null || break; sleep 0.1; done
-  kill -0 "$leak" 2>/dev/null && fail "own-leak: the pane's leaked child survived teardown"
+  fm_test_wait_until --while-alive "$leak" -- teardown_pid_gone "$leak" || fail "own-leak: the pane's leaked child survived teardown"
   assert_grep "	TERM	$leak	" "$FOREIGN_CASE/state/task-x1.teardown-processes" "own-leak: the leak's signal was not audited"
   assert_grep '|return ' "$FOREIGN_CASE/treehouse.calls.log" "own-leak: the real binary was not asked to return the slot"
   [ "$(jq -r '.[0].status // "gone"' <<<"$(real_slot_entry)")" != leased ] || fail "own-leak: the real slot is still leased: $(real_slot_entry)"

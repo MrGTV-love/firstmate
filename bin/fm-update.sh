@@ -62,7 +62,12 @@
 # fm-procevent-when.sh rebind-all to republish those bindings against the new
 # bytes; a failure there is swallowed rather than failing the update.
 #
-# Usage: fm-update.sh [--help]
+# Usage: fm-update.sh [--allow-unverified-main] [--help]
+#
+# When origin is a GitHub repository and gh is available, advancing onto
+# origin/<default> requires that commit's CI gate check-run (or CI workflow
+# run) to have completed with conclusion=success, unless --allow-unverified-main
+# or FM_UPDATE_SKIP_CI_GATE=1 is explicitly set.
 set -eu
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -77,13 +82,25 @@ SECONDMATES_MD="$FM_HOME/data/secondmates.md"
 
 "$SCRIPT_DIR/fm-guard.sh" || true
 
-usage() { echo "usage: fm-update.sh [--help]" >&2; }
+usage() { echo "usage: fm-update.sh [--allow-unverified-main] [--help]" >&2; }
 
-if [ "${1:-}" = "--help" ] || [ "${1:-}" = "-h" ]; then
-  usage
-  exit 0
-fi
-[ $# -eq 0 ] || { usage; exit 1; }
+ALLOW_UNVERIFIED_MAIN=0
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --allow-unverified-main)
+      ALLOW_UNVERIFIED_MAIN=1
+      shift
+      ;;
+    --help|-h)
+      usage
+      exit 0
+      ;;
+    *)
+      usage
+      exit 1
+      ;;
+  esac
+done
 
 # --- main firstmate repo ---------------------------------------------------
 
@@ -172,7 +189,8 @@ fm_ff_after_secondmate_settled() {  # <id> <home> <window> <status> <instr>
 }
 
 # Live direct reports first: state/<id>.meta with kind=secondmate carries the
-# authoritative home= path.
+# authoritative home= path. Each local home is independently gated in ff_target
+# against its own origin remote and target commit.
 sweep_live_secondmate_metas "$STATE" origin yes
 
 # Registry backstop: a secondmate registered in data/secondmates.md but without
@@ -192,10 +210,13 @@ if [ -f "$SECONDMATES_MD" ]; then
     if [ "$SECONDMATE_REGISTRY_REMOTE" -eq 1 ]; then
       # The host entrypoint replays the job's stderr after its stdout, so a
       # merged stream would put any host warning after the result line. Judge
-      # stdout alone and relay stderr as diagnostics.
+      # stdout alone and relay stderr as diagnostics. Each remote host independently
+      # verifies its own target commit's CI gate before syncing its secondmate.
       remote_err_file=$(mktemp "${TMPDIR:-/tmp}/fm-update-remote.XXXXXX")
       remote_rc=0
-      remote_out=$("$SCRIPT_DIR/fm-on.sh" "$id" fm-remote-secondmate-control.sh update "$id" < /dev/null 2>"$remote_err_file") || remote_rc=$?
+      remote_args=(update "$id")
+      [ "$ALLOW_UNVERIFIED_MAIN" -eq 0 ] || remote_args+=(--allow-unverified-main)
+      remote_out=$("$SCRIPT_DIR/fm-on.sh" "$id" fm-remote-secondmate-control.sh "${remote_args[@]}" < /dev/null 2>"$remote_err_file") || remote_rc=$?
       remote_err=$(cat "$remote_err_file")
       rm -f -- "$remote_err_file"
       if [ "$remote_rc" -eq 0 ]; then

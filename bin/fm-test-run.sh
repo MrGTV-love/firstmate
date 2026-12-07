@@ -21,11 +21,11 @@
 #   fm-test-run.sh --list --lane portable-parallel-1
 #   fm-test-run.sh --list-scheduled --family <name>
 #   fm-test-run.sh --list-scheduled --lane portable-parallel-1
-#   fm-test-run.sh --modeled-lane-ms --changed --base <git-ref>
 #   fm-test-run.sh --list-families
 #   fm-test-run.sh --list-concurrent-safe-families
 #   fm-test-run.sh --concurrent-safe-family-jobs-max <name>
 #   fm-test-run.sh --list-lanes
+#   fm-test-run.sh --list-lanes --only-file <path>   (lanes holding a listed test)
 #   fm-test-run.sh --check-coverage
 #
 # Aggregation (no suite execution):
@@ -58,19 +58,16 @@
 #                   --family and --changed do not add the real-Treehouse holder
 #                   of moved cases; bin/fm-test-isolation-proof.sh uses it to
 #                   keep a family pool inside that family
-#   --modeled-lane-ms
-#                   print the modeled wall clock (ms) of running the selection
-#                   with automatic concurrency, and exit 0: the proven-isolated
-#                   phase and each concurrent-safe family phase are packed
-#                   longest-first into portable_parallel_effective_jobs bins,
-#                   and the scripts that cannot run concurrently add their
-#                   serial weights one at a time. Isolated scripts weigh their
-#                   parallel hint, family scripts their family-parallel hint,
-#                   and every script falls back to its serial hint, then the
-#                   serial default weight. The PR gate planner in
-#                   .github/workflows/ci.yml escalates to the full suite past
-#                   its budget.
 #   --base <ref>    with --changed, compare against this ref (default: origin/main)
+#   --only-file <path>
+#                   after selection, keep only the scripts this file lists (one
+#                   test path per line, as --list prints them); the file must
+#                   name only existing tests/*.test.sh scripts. A selection the
+#                   list leaves empty runs nothing and exits 0. With
+#                   --list-lanes, print only the lanes that hold a listed
+#                   script. The CI planner in .github/workflows/ci.yml lists
+#                   the lanes a PR's changed-test selection needs this way,
+#                   and each planned lane runs filtered to that selection.
 #   --exclude-family <name>
 #                   drop scripts whose primary family matches <name> after selection
 #                   (repeatable; portable CI lanes exclude real-herdr-gated so the
@@ -105,12 +102,18 @@
 #                   terminate a script that runs longer than N seconds, raised
 #                   to its measured test.<script> p99 x 3 from bin/fm-duration.py
 #                   when that is larger, and record it as exit 124 (0
-#                   disables, the default). Plain --changed instead applies a
-#                   progress guard with no fixed duration: a script stops only
-#                   after 15 minutes with no output and no process-tree CPU
-#                   progress, or at 6 hours, so a healthy but slow suite keeps
-#                   running and only a wedged one fails. A native Windows bash
-#                   has no POSIX progress runner and runs it unguarded.
+#                   disables, the default). --changed and every --lane run
+#                   instead apply a progress guard with no fixed duration: a
+#                   script stops only after 15 minutes with no output and no
+#                   process-tree CPU progress, so a healthy but
+#                   slow suite keeps running and only a wedged one fails, as
+#                   exit 124 with a not ok line naming the script and its last
+#                   output line. CPU counts as progress above the guard's idle
+#                   floor, so a wait loop that forks a probe every 0.1 s spends
+#                   enough CPU to keep running; such a wait needs its own
+#                   liveness condition (fm_test_wait_until --while-alive in
+#                   tests/lib.sh). A native Windows bash has no POSIX progress
+#                   runner and runs it unguarded.
 #                   --max-wall-ms is checked after the run and so cannot catch
 #                   a hang on its own.
 #                   HUP, INT and TERM remove this runner's scratch directory
@@ -120,7 +123,7 @@
 #                   evaluated after selection and suite execution and cannot
 #                   interrupt a running script; per-script hangs are
 #                   bounded by --per-script-timeout-secs, or by the progress
-#                   guard on plain --changed. Pathological output
+#                   guard on --changed and --lane. Pathological output
 #                   sinks that block finalization are explicitly out of scope.
 #   -h, --help      print this header
 #
@@ -142,6 +145,14 @@
 #   branches, and the primary is the checkout every linked worktree resolves
 #   against. Inspection modes execute nothing and stay available, and a run with
 #   no FM_TASK_ID set is unchanged.
+#
+# Local broad-sweep refusal:
+#   Exact-head CI is the regression evidence for broad suite sweeps. Outside CI
+#   (neither GITHUB_ACTIONS=true nor CI=true), executing any sweep selection
+#   mode (--all, --changed, --family, --lane, --proven-isolated) refuses before
+#   acquiring passes or running scripts unless FM_TEST_ALLOW_LOCAL_SWEEP=1 is
+#   explicitly set. Inspection modes (--list, --list-scheduled, --list-lanes,
+#   --check-coverage) and explicit targeted script paths stay available locally.
 #
 # Exit status is non-zero if any selected script exits non-zero, a configured
 # --fail-on-gate-skip token appears, the measured duration exceeds
@@ -242,18 +253,30 @@
 # This script owns both <n> values the same way, and --check-coverage reports
 # family_parallel, family_parallel_shards, family_parallel_jobs, herdr, and
 # herdr_shards (member and shard counts).
-# --changed is conservative: it over-selects related families rather than
-# under-selecting, and never expands to the complete suite unless --all. One
-# place it is deliberately narrow is a bin/ path with no curated family: a test
-# that names it is selected as that SCRIPT, because the reference is per-script
-# evidence. Consumer bin/ scripts still resolve through the curated map, so
-# recorded family-level coupling still expands to the whole family.
-# The vendored-skill arm for .agents/skills/hyper-jev/ is another exception: it
-# selects no suite except for SKILL.md, which retains its earlier family-selection
-# rule, and the starter's src/core/ client, which bin/fm-skill-pick.mjs imports.
-# The verify-task-lifecycle and verify-wake-queue model files likewise select
-# no suite; each SKILL.md keeps the shared skill rule.
-# tests/lib.sh, tests/fixtures.sh, tests/*-helpers.sh and tests/*-fixture.sh are
+# --changed maps each changed path through a curated map of families and
+# scripts. A path the map does not name is selected by the tests that name it,
+# each as that SCRIPT and never widened to its family, because a reference is
+# per-script evidence. A bin/ path with no curated family adds the curated
+# selection of the bin/ scripts naming its basename; any other path adds the
+# tests naming a bin/ script whose code names the path, or naming a $ROOT/
+# directory above it and the rest of the path below it (file_readers). A skill
+# or a doc the map names (AGENTS.md, CONTRIBUTING.md,
+# docs/supervision-protocols/) is selected by the tests that read it
+# (prose_readers), and selects nothing when no test does. Any doc file the
+# documentation audience check classifies, and any removed path, also selects
+# the suites that run that check (doc_check_readers). A
+# changed path with no mapping and no reader makes the selection the complete
+# suite, with a log line naming the path, instead of refusing.
+# The vendored-skill arm for .agents/skills/hyper-jev/ selects no suite except
+# for SKILL.md, which follows the skill rule, and the starter's src/core/
+# client, which bin/fm-skill-pick.mjs imports. The verify-task-lifecycle and
+# verify-wake-queue model files likewise select no suite; each SKILL.md follows
+# the skill rule.
+# The base library (tests/lib.sh and the helpers it sources) and any file under
+# a directory it puts on PATH select every suite, since every suite that loads
+# the library reaches them without naming them. A removed path the guard
+# registry names selects the suites that read that registry.
+# tests/fixtures.sh, tests/*-helpers.sh and tests/*-fixture.sh are
 # shared files that map to the suites naming them; a fixture under
 # tests/fixtures/<dir>/ is mapped by that directory instead. The flat omp ANSI
 # captures select their exact composer consumer. Curated family arms above
@@ -291,14 +314,16 @@ fi
 ORIGINAL_ARGS=("$@")
 MODE=
 LIST_ONLY=0
+CHANGED_MAPPED_ONLY=0
 LIST_SCHEDULED=0
 NO_INHERITED=0
-PRINT_MODELED_LANE=0
 LIST_FAMILIES=0
 LIST_CONCURRENT_SAFE_FAMILIES=0
 LIST_LANES=0
 CHECK_COVERAGE=0
 AGGREGATE_OUT=
+ONLY_FILE=
+ONLY_SCRIPTS=
 FAMILY=
 LANE=
 BASE_REF=origin/main
@@ -312,18 +337,20 @@ JOBS_EXPLICIT=0
 JOBS_MAX=8
 MAX_WALL_MS=
 PER_SCRIPT_TIMEOUT_SECS=0
-# Plain --changed applies a progress guard instead of a fixed per-script
+# --changed and --lane apply a progress guard instead of a fixed per-script
 # duration. bin/fm-duration.py run owns the stop rule, so a slow but working
-# suite keeps its time while a genuinely wedged one still fails locally with
-# its output.
+# suite keeps its time while a genuinely wedged one fails with its output,
+# locally and in every CI lane, instead of holding its job until the job's
+# own timeout.
 PROGRESS_GUARD=0
 
 # How many separate-runner shards the true-serial portable remainder splits into.
 # One owner: CI lane names carry this count and are refused when they disagree.
 PORTABLE_SERIAL_SHARDS=19
 PORTABLE_PARALLEL_SHARDS=3
-# This suite remains proven isolated, but its measured duration exceeds a
-# portable parallel job's packing budget. The serial lane can run it alone.
+# This suite remains proven isolated but runs in the serial lane, where it went
+# when the unsplit suite's measured duration exceeded a portable parallel job's
+# packing budget. With no parallel lane to sample it, it has only a serial hint.
 PORTABLE_SERIAL_ONLY_TEST=tests/fm-test-run.test.sh
 
 # How many separate-runner shards the concurrent-safe family remainder splits
@@ -463,6 +490,19 @@ refuse_primary_checkout_for_task() {
   [ "$git_dir" = "$common_dir" ] || return 0
   top=$(cd "$ROOT" && pwd -P)
   die "refusing to run in the repository primary checkout $top while FM_TASK_ID=$task_id is set; run from the assigned task worktree instead"
+}
+
+# Refuse broad suite sweeps outside CI so local sessions run only targeted
+# script paths and leave broad regression coverage to exact-head CI.
+refuse_local_sweep() {
+  [ "${GITHUB_ACTIONS:-}" != true ] || return 0
+  [ "${CI:-}" != true ] || return 0
+  [ "${FM_TEST_ALLOW_LOCAL_SWEEP:-0}" != 1 ] || return 0
+  case "${MODE:-}" in
+    all|changed|family|lane|proven-isolated)
+      die "refused: local broad test sweep (--$MODE, ${#SCRIPTS[@]} script(s)) is disabled outside CI because exact-head CI is the regression evidence; run only targeted scripts (bash bin/fm-test-run.sh tests/<subject>.test.sh), inspect with --list --$MODE, or push for CI (explicit override: FM_TEST_ALLOW_LOCAL_SWEEP=1)"
+      ;;
+  esac
 }
 
 cpu_count() {
@@ -1259,7 +1299,7 @@ validate_test_manifests() {
     [ -f "$f" ] || continue
     test_files+=("$f")
     fam=$(basename "$f" .tests)
-    if ! printf '%s\n' "$known" | grep -Fxq "$fam"; then
+    if ! grep -Fxq "$fam" <<<"$known"; then
       log "coverage guard: unknown family manifest: $f"
       bad=1
     fi
@@ -1294,7 +1334,7 @@ validate_test_manifests() {
   fi
   for f in "$fam_dir"/*.paths; do
     [ -f "$f" ] || continue
-    if ! printf '%s\n' "$known" | grep -Fxq "$(basename "$f" .paths)"; then
+    if ! grep -Fxq "$(basename "$f" .paths)" <<<"$known"; then
       log "coverage guard: unknown family path-rule manifest: $f"
       bad=1
     fi
@@ -1800,21 +1840,10 @@ test_source_edges() {
   }'
 }
 
-# tests_naming <needle>...: the tests/*.test.sh scripts that name a needle, in their own text or through a tests/*.sh
-# helper. Two rules follow helpers. Rule 1, by name: a tests/*-helpers.sh file whose text names a needle, comment lines
-# included, adds its own basename as a needle, repeated until no helper is added; every test that names any needle
-# is selected, so a test whose comment or source line names the helper is reached. Rule 2, by source edge: a sourced
-# file (a `.` or `source` line naming <name>.sh) for which tests/<name>.sh exists, whose code lines (comment lines are
-# not read) name a needle, selects every test that sources it, followed through helpers that source further helpers.
-# Neither rule follows the base library - tests/lib.sh and every helper it sources: every test loads it, so a
-# reference there would select the complete suite, which this map never does; a change to a base file itself is
-# selected by its own arm below.
-tests_naming() {  # <needle>...
-  local needle f h edges base_libs seen=' ' grown=1
-  local -a needles=() helpers=()
-  for needle in "$@"; do needles+=(-e "$needle"); done
-  edges=$(test_source_edges)
-  base_libs=$(printf '%s\n' "$edges" | awk -F'\t' '
+# base_libraries: reads test_source_edges on stdin and prints the base library: tests/lib.sh and every helper it
+# sources, followed through helpers that source further helpers.
+base_libraries() {
+  awk -F'\t' '
     $1 == "E" { from[++n] = $2; to[n] = $3 }
     END {
       base["tests/lib.sh"] = 1
@@ -1824,7 +1853,46 @@ tests_naming() {  # <needle>...
         for (i = 1; i <= n; i++) if (base[from[i]] && !base[to[i]]) { base[to[i]] = 1; changed = 1 }
       }
       for (f in base) if (base[f]) print f
-    }')
+    }'
+}
+
+# in_base_library_reach <path>: true when <path> is a base library file or lies under a $ROOT/ directory that a code
+# line of the base library puts on PATH. Every suite that loads the library runs that code, and a command on PATH
+# runs by name, so its readers need not name it.
+in_base_library_reach() {  # <path>
+  local -a libs=()
+  local lib entry
+  while IFS= read -r lib; do
+    [ "$lib" != "$1" ] || return 0
+    [ -f "$lib" ] && libs+=("$lib")
+  done < <(test_source_edges | base_libraries)
+  [ "${#libs[@]}" -gt 0 ] || return 1
+  while IFS= read -r entry; do
+    case "$1" in "$entry"/*) return 0 ;; esac
+  done < <(awk '/^[[:space:]]*#/ || !/PATH=/ { next }
+    { s = $0
+      while (match(s, /\$\{?ROOT\}?\/[A-Za-z0-9._\/-]+/)) {
+        m = substr(s, RSTART, RLENGTH); sub(/^[^\/]*\//, "", m); sub(/\/+$/, "", m)
+        print m; s = substr(s, RSTART + RLENGTH)
+      } }' "${libs[@]}" 2>/dev/null)
+  return 1
+}
+
+# tests_naming <needle>...: the tests/*.test.sh scripts that name a needle, in their own text or through a tests/*.sh
+# helper. Two rules follow helpers. Rule 1, by name: a tests/*-helpers.sh file whose text names a needle, comment lines
+# included, adds its own basename as a needle, repeated until no helper is added; every test that names any needle
+# is selected, so a test whose comment or source line names the helper is reached. Rule 2, by source edge: a sourced
+# file (a `.` or `source` line naming <name>.sh) for which tests/<name>.sh exists, whose code lines (comment lines are
+# not read) name a needle, selects every test that sources it, followed through helpers that source further helpers.
+# Neither rule follows the base library (base_libraries): every test loads it, so a reference there would select the
+# complete suite for any needle it names; a change to a base file itself, or to what it puts on PATH, selects every
+# suite (in_base_library_reach).
+tests_naming() {  # <needle>...
+  local needle f h edges base_libs seen=' ' grown=1
+  local -a needles=() helpers=()
+  for needle in "$@"; do needles+=(-e "$needle"); done
+  edges=$(test_source_edges)
+  base_libs=$(printf '%s\n' "$edges" | base_libraries)
   while [ "$grown" -eq 1 ]; do
     grown=0
     for h in tests/*-helpers.sh; do
@@ -1871,29 +1939,19 @@ tests_naming() {  # <needle>...
     }' | LC_ALL=C sort
 }
 
-families_for_test_reference() {  # <needle>...
+# Tests that name a needle, selected as individual scripts rather than widened
+# to each referencing test's whole family. A reference is per-script evidence:
+# a family groups suites by how they may run together, not by what they read,
+# so one real-Herdr E2E sourcing a shared helper must not drag in every other
+# script of that expensive family. Fails when no test names a needle.
+scripts_for_test_reference() {  # <needle>...
   local s
-  local found=0
-  while IFS= read -r s; do
-    [ -n "$s" ] || continue
-    family_for_basename "$(basename "$s")"
-    found=1
-  done < <(tests_naming "$@")
-  [ "$found" -eq 1 ]
-}
-
-# Tests that name <needle>, selected as individual scripts rather than widened
-# to each referencing test's whole family. A direct reference is per-script
-# evidence, so it selects per script: one real-Herdr E2E sourcing a shared
-# helper must not drag in every other script of that expensive family.
-scripts_for_test_reference() {
-  local needle=$1 s
   local found=0
   while IFS= read -r s; do
     [ -n "$s" ] || continue
     printf '__script__:%s\n' "$(basename "$s")"
     found=1
-  done < <(tests_naming "$needle")
+  done < <(tests_naming "$@")
   [ "$found" -eq 1 ]
 }
 
@@ -1951,15 +2009,119 @@ families_for_unmapped_bin() {
   [ "$found" -eq 1 ]
 }
 
-# Conservative path → family map. Over-selects rather than under-selects.
-# Never expands to the complete suite.
+# doc_check_readers: the suites that run bin/fm-doc-audience-check.sh. That
+# check requires every tracked *.md, *.mdx, *.rst, *.txt and docs/examples/
+# file to be classified, and resolves every local link and anchor in every
+# tracked Markdown file, so such a file, or any removed file a link may name,
+# is read by those suites whether or not any of them names it. Computed once
+# per run.
+DOC_CHECK_READERS=''
+doc_check_readers() {
+  [ -n "$DOC_CHECK_READERS" ] || DOC_CHECK_READERS=$(scripts_for_test_reference fm-doc-audience-check.sh || printf -- '-')
+  [ "$DOC_CHECK_READERS" != - ] || return 1
+  printf '%s\n' "$DOC_CHECK_READERS"
+}
+
+# prose_readers <path> [<needle>...]: the suites that read a doc or skill at
+# <path>: those naming <path> or a needle. A path the documentation audience
+# inventory lists is also read by the inventory's check, which validates every
+# listed surface's links, so the suites naming the inventory read it too. Fails
+# when no suite reads the prose; the caller then selects nothing, since a doc
+# no suite reads cannot fail one.
+prose_readers() {  # <path> [<needle>...]
+  local inventory=docs/documentation-audiences.json
+  if [ -f "$inventory" ] && grep -Fq "\"$1\"" "$inventory"; then
+    scripts_for_test_reference "$@" "$inventory"
+  else
+    scripts_for_test_reference "$@"
+  fi
+}
+
+# file_readers <path>: the suites that read a file the map has no arm for:
+# its prose readers, plus the suites naming a bin/ script whose code (comment
+# lines are not read) names <path>, since a script that loads a config or data
+# file is proven by its own suites, which need not name the file. This runner
+# names paths only as patterns, so it is never such a script. A file under a
+# source directory such as .opencode/ or .pi/ is also read through the files
+# of that directory that import it by name, up to three imports deep, so the
+# suites naming an importer read it too. A suite may also build the path
+# (built_path_readers). Fails when no suite reads the file.
+file_readers() {  # <path>
+  local b reader found=1
+  local -a scripts=() readers=()
+  for b in bin/* bin/backends/*; do
+    [ -f "$b" ] && [ "$b" != bin/fm-test-run.sh ] && scripts+=("$b")
+  done
+  while IFS= read -r reader; do
+    readers+=("${reader##*/}")
+  done < <(awk -v needle="$1" '/^[[:space:]]*(#|\/\/)/ { next } index($0, needle) { print FILENAME; nextfile }' \
+    "${scripts[@]}" 2>/dev/null)
+  while IFS= read -r reader; do
+    readers+=("$reader")
+  done < <(source_importers "$1")
+  prose_readers "$1" "${readers[@]+"${readers[@]}"}" && found=0
+  built_path_readers "$1" && found=0
+  return "$found"
+}
+
+# built_path_readers <path>: the suites that build <path> from a repository
+# directory above it and the rest of the path below that directory, as in
+# fixtures=$ROOT/tests/fixtures and then "$fixtures/<name>": a suite naming
+# both reads the file without naming its whole path. Fails when none does.
+built_path_readers() {  # <path>
+  local dir=$1 rest='' s found=1
+  while [ "${dir%/*}" != "$dir" ]; do
+    rest=${dir##*/}${rest:+/$rest}
+    dir=${dir%/*}
+    while IFS= read -r s; do
+      printf '__script__:%s\n' "${s##*/}"
+      found=0
+    done < <(LC_ALL=C comm -12 <(tests_naming "\$ROOT/$dir" "\${ROOT}/$dir") <(tests_naming "$rest"))
+  done
+  return "$found"
+}
+
+# source_importers <path>: basenames of the files in <path>'s top-level source
+# directory that import it by basename, directly or through up to two other
+# importers. Markdown is prose, not an importer. Prints nothing for a
+# top-level file or one under tests/ or docs/.
+source_importers() {  # <path>
+  local top=${1%%/*} depth f
+  local -a files=() frontier=() importers=()
+  case "$1" in */*) ;; *) return 0 ;; esac
+  case "$top" in tests|docs) return 0 ;; esac
+  while IFS= read -r f; do
+    case "$f" in "$1" | *.md) continue ;; esac
+    [ -f "$f" ] && files+=("$f")
+  done < <(git ls-files -- "$top" 2>/dev/null)
+  [ "${#files[@]}" -gt 0 ] || return 0
+  frontier=("${1##*/}")
+  for depth in 1 2 3; do
+    importers=()
+    while IFS= read -r f; do
+      importers+=("$f")
+    done < <(FM_NEEDLES=$(printf '%s\n' "${frontier[@]}") awk '
+      BEGIN { n = split(ENVIRON["FM_NEEDLES"], needles, "\n") }
+      /^[[:space:]]*(#|\/\/|\*)/ { next }
+      { for (i = 1; i <= n; i++) if (needles[i] != "" && index($0, needles[i])) { print FILENAME; nextfile } }
+    ' "${files[@]}" 2>/dev/null | sed 's|.*/||' | LC_ALL=C sort -u)
+    [ "${#importers[@]}" -gt 0 ] || break
+    printf '%s\n' "${importers[@]}"
+    [ "$depth" -lt 3 ] || break
+    frontier=("${importers[@]}")
+  done
+}
+
+# Conservative path -> family map. Over-selects rather than under-selects. A
+# path it cannot map (__unmapped__) makes select_changed take the complete
+# suite.
 path_rule_is_valid() {
   local pattern=${1%%$'\t'*} target=${1#*$'\t'}
   [ -n "$pattern" ] && [ "$pattern" != "$1" ] || return 1
   case "$target" in
     ''|*$'\t'*) return 1 ;;
-    __script__:*) all_repo_tests | grep -Fxq "tests/${target#__script__:}" ;;
-    *) list_known_families | grep -Fxq "$target" ;;
+    __script__:*) grep -Fxq "tests/${target#__script__:}" < <(all_repo_tests) ;;
+    *) grep -Fxq "$target" < <(list_known_families) ;;
   esac
 }
 
@@ -1990,8 +2152,35 @@ families_for_manifest_paths() {
   [ "$matched" -eq 1 ]
 }
 
+# The runner contract groups that sit outside pure-contract-unit so they run
+# serially, as the unsplit tests/fm-test-run.test.sh did. No family names
+# them, so every selector arm that needs them names them here.
+runner_contract_serial_scripts() {
+  printf '__script__:%s\n' \
+    fm-test-run-bounds.test.sh \
+    fm-test-run-changed.test.sh \
+    fm-test-run-parallel-lanes.test.sh \
+    fm-test-run-scheduler.test.sh \
+    fm-test-run-serial-shards.test.sh \
+    fm-test-run-splits.test.sh
+}
+
 families_for_changed_path() {
-  local path=$1 fixture_ref
+  local path=$1 fixture_ref skill_dir b
+  local -a helper_needles=()
+  if in_base_library_reach "$path"; then
+    all_repo_tests | sed 's|^tests/|__script__:|'
+    return 0
+  fi
+  # The guard registry names files by path, and the suites that read the real
+  # registry check that each one resolves, so removing one fails them.
+  if [ ! -e "$path" ] && [ -f docs/guards/registry.json ] && grep -Fq "$path" docs/guards/registry.json; then
+    scripts_for_test_reference docs/guards/registry.json || true
+  fi
+  case "$path" in
+    *.md | *.mdx | *.rst | *.txt | docs/examples/*) doc_check_readers || true ;;
+    *) [ -e "$path" ] || doc_check_readers || true ;;
+  esac
   case "$path" in
     tests/manifests/weight-hints.tsv)
       printf '%s\n' "__script__:fm-test-manifests.test.sh"
@@ -2060,14 +2249,14 @@ families_for_changed_path() {
     bin/fm-open-loops-validate-lib.sh)
       printf '%s\n' watcher-wake-lock
       ;;
-    bin/fm-test-size-guard.sh|docs/guards/test-file-line-budget.tsv)
+    bin/fm-test-size-guard.sh)
       printf '%s\n' __script__:fm-test-size-guard.test.sh
       ;;
     .omp/*)
       printf '%s\n' __script__:fm-omp-harness.test.sh
       printf '%s\n' __script__:fm-omp-harness-extensions.test.sh
       printf '%s\n' __script__:fm-omp-harness-watch.test.sh
-      families_for_test_reference "$path" || true
+      file_readers "$path" || true
       ;;
     bin/fm-slack*|bin/fm_slack*.py)
       printf '%s\n' __script__:fm-slack-watch.test.sh
@@ -2092,6 +2281,7 @@ families_for_changed_path() {
       # only proven by running them: its own contract test passing says the
       # runner's logic is right, not that the suite it drives still runs.
       printf '%s\n' pure-contract-unit
+      runner_contract_serial_scripts
       # Only this script wraps each suite in run_script_bounded's fixture Git
       # isolation, and only a standalone-family script proves it.
       printf '%s\n' "__script__:fm-test-fixtures.test.sh"
@@ -2312,10 +2502,6 @@ families_for_changed_path() {
     .pi/extensions/fm-branch-supervision.ts|.pi/extensions/lib/fm-async-exec.ts|\
     .pi/extensions/lib/fm-branch-dispatch.ts|.pi/extensions/lib/fm-native-contract.ts)
       # The portable suites that actually load these files, named one by one.
-      # Left unmapped, a Pi extension library resolves through the reference
-      # scan, which widens to each referencing suite's WHOLE family - and
-      # these suites sit in four different families, so that pulls in dozens
-      # of suites with nothing to do with Pi.
       printf '%s\n' __script__:fm-pi-branch-extension.test.sh
       printf '%s\n' __script__:fm-pi-watch-extension.test.sh
       printf '%s\n' __script__:fm-calm-pi-extension.test.sh
@@ -2394,6 +2580,7 @@ families_for_changed_path() {
       printf '%s\n' __script__:fm-lint-slots.test.sh
       printf '%s\n' __script__:fm-lint-report.test.sh
       printf '%s\n' __script__:fm-test-run.test.sh
+      runner_contract_serial_scripts
       printf '%s\n' __script__:fm-test-run-moved-treehouse.test.sh
       ;;
     bin/fm-timeout-lib.sh)
@@ -2406,6 +2593,9 @@ families_for_changed_path() {
       printf '%s\n' secondmate
       printf '%s\n' watcher-wake-lock
       printf '%s\n' "__script__:fm-procevent-quota.test.sh"
+      # The runner's per-script bound, exercised against the real file.
+      printf '%s\n' __script__:fm-test-run-bounds.test.sh
+      printf '%s\n' __script__:fm-test-run-scheduler.test.sh
       ;;
     bin/fm-merge-prune.sh|bin/fm-merge-prune-lib.sh)
       # The pool-copy prune after a merge, proven against a fake pool.
@@ -2525,16 +2715,11 @@ families_for_changed_path() {
       printf '%s\n' pure-contract-unit
       retirement_tests_for_reference "$path" || true
       ;;
-    .agents/skills/quota-array-dispatch/SKILL.md)
-      printf '%s\n' pure-contract-unit
-      printf '%s\n' live-harness-optin
-      ;;
-    .agents/skills/harness-adapters/SKILL.md|.agents/skills/harness-adapters/references/*)
-      printf '%s\n' pure-contract-unit
-      printf '%s\n' live-harness-optin
-      ;;
-    .agents/skills/*/SKILL.md)
-      printf '%s\n' pure-contract-unit
+    .agents/skills/*/SKILL.md|.agents/skills/harness-adapters/references/*)
+      # A skill is read as a whole directory, so its readers are found by the
+      # directory's path.
+      skill_dir=${path#.agents/skills/}
+      prose_readers "$path" ".agents/skills/${skill_dir%%/*}/" || true
       ;;
     .agents/skills/verify-task-lifecycle/* | .agents/skills/verify-wake-queue/*)
       # A TLA+ model and its runner are checked by that skill's check.sh,
@@ -2548,21 +2733,25 @@ families_for_changed_path() {
     .github/workflows/ci.yml|.no-mistakes.yaml)
       printf '%s\n' pure-contract-unit
       printf '%s\n' real-herdr-gated
+      # Parses the tests-herdr job timeouts from ci.yml.
+      printf '%s\n' __script__:fm-test-run-bounds.test.sh
       ;;
-    docs/fm-test-portable-shards.md|docs/fm-test-isolation-proof.md|\
-    docs/fm-test-isolation-proof.json)
-      printf '%s\n' pure-contract-unit
+    docs/supervision-protocols/*)
+      # bin/fm-supervision-instructions.sh renders the directory.
+      prose_readers "$path" docs/supervision-protocols fm-supervision-instructions.sh || true
       ;;
-    .github/*|.gitattributes|.tasks.toml|AGENTS.md|CLAUDE.md|CONTRIBUTING.md|\
-    docs/configuration.md|docs/supervision-protocols/*)
+    AGENTS.md|CLAUDE.md|CONTRIBUTING.md|docs/configuration.md|\
+    docs/fm-test-portable-shards.md|docs/fm-test-isolation-proof.md|docs/fm-test-isolation-proof.json)
+      prose_readers "$path" || true
+      ;;
+    .github/*|.gitattributes|.tasks.toml)
       printf '%s\n' pure-contract-unit
+      runner_contract_serial_scripts
       ;;
     tests/git-config-helpers.sh)
-      # The reference scan does not follow the base library (tests/lib.sh and
-      # what it sources), so match the two helpers that source this one as
-      # well: most suites inherit it only through them.
-      families_for_test_reference git-config-helpers.sh lib.sh herdr-test-safety.sh \
-        || printf '%s\n' "__unmapped__:$path"
+      # run_script_bounded sources this helper around every suite it runs, so
+      # every suite reads it, whether or not the suite names it.
+      all_repo_tests | sed 's|^tests/|__script__:|'
       ;;
     tests/fixtures/omp-bordered-empty.ansi|tests/fixtures/omp-bordered-pending.ansi)
       printf '%s\n' "__script__:fm-composer-lib.test.sh"
@@ -2581,35 +2770,40 @@ families_for_changed_path() {
       if families_for_manifest_paths "$path"; then
         :
       elif [ -d "tests/fixtures/$fixture_ref" ]; then
-        families_for_test_reference "fixtures/$fixture_ref" \
+        scripts_for_test_reference "fixtures/$fixture_ref" \
           || printf '%s\n' "__unmapped__:$path"
       fi
       ;;
     tests/fm_cpu_pass_fixture.py)
       # Imported by Python module name from the cpu-pass scripts, which only
       # tests/fm-cpu-pass.test.sh runs, so the path reference scan cannot see it.
-      families_for_test_reference fm-cpu-pass-gate.py \
+      scripts_for_test_reference fm-cpu-pass-gate.py \
         || printf '%s\n' "__unmapped__:$path"
       ;;
     tests/wake-helpers.sh)
       # The supervision and triage groups inherit this helper through shared fixtures.
-      families_for_test_reference wake-helpers.sh fm-supervision-host-helpers.sh fm-watch-triage-helpers.sh \
+      scripts_for_test_reference wake-helpers.sh wake-helpers fm-supervision-host-helpers.sh fm-watch-triage-helpers.sh \
         || printf '%s\n' "__unmapped__:$path"
       ;;
     tests/git-lock-helpers.sh)
       # tests/fm-teardown-helpers.sh sources this helper; the reference scan
       # follows that, and naming the module keeps the selection explicit.
-      families_for_test_reference git-lock-helpers.sh fm-teardown-helpers.sh \
+      scripts_for_test_reference git-lock-helpers.sh git-lock-helpers fm-teardown-helpers.sh \
         || printf '%s\n' "__unmapped__:$path"
       ;;
-    tests/lib.sh|tests/*-helpers.sh|tests/fixtures.sh|tests/*-fixture.sh)
+    tests/*-helpers.sh|tests/fixtures.sh|tests/*-fixture.sh)
       # Shared top-level test files, selected by the suites that name them.
       # Must stay below the tests/fixtures/*/* arm: a case glob's * spans /, so
       # tests/*-fixture.sh would otherwise swallow a nested
       # tests/fixtures/<dir>/<name>-fixture.sh and scan for its basename
-      # instead of the fixture directory its readers actually name.
+      # instead of the fixture directory its readers actually name. A suite
+      # may source a helper by its stem (for h in wake-helpers; do . "$h.sh"),
+      # so a hyphenated stem is a needle too.
+      b=$(basename "$path")
+      helper_needles=("$b")
+      case "$b" in *-helpers.sh | *-fixture.sh) helper_needles+=("${b%.sh}") ;; esac
       families_for_manifest_paths "$path" \
-        || families_for_test_reference "$(basename "$path")" \
+        || scripts_for_test_reference "${helper_needles[@]}" \
         || printf '%s\n' "__unmapped__:$path"
       ;;
     bin/*)
@@ -2629,20 +2823,49 @@ families_for_changed_path() {
       if families_for_manifest_paths "$path"; then
         :
       elif [ -e "$path" ]; then
-        families_for_test_reference "$path" \
+        file_readers "$path" \
           || printf '%s\n' "__unmapped__:$path"
       else
         # A retired source path with no remaining test consumer cannot select
         # a runnable suite. Known source paths above retain their mappings,
         # and a still-referenced removal is found by the same reference scan.
-        families_for_test_reference "$path" || true
+        file_readers "$path" || true
       fi
       ;;
   esac
 }
 
+# add_running_tests: a suite that runs another suite from the real tree
+# ("$ROOT/tests/<name>.test.sh" on a code line that is not a cp) reads
+# everything that suite reads, so it joins the selection whenever the suite it
+# runs does.
+add_running_tests() {
+  local edges invoker invoked grown=1 existing selected
+  # shellcheck disable=SC2016  # the awk program matches a literal $ROOT
+  edges=$(awk '/^[[:space:]]*#/ || /(^|[[:space:];&|(])cp[[:space:]]/ { next }
+    { s = $0
+      while (match(s, /\$\{?ROOT\}?\/tests\/[A-Za-z0-9_.-]+\.test\.sh/)) {
+        m = substr(s, RSTART, RLENGTH); sub(/.*\/tests\//, "", m)
+        print FILENAME "\t" m; s = substr(s, RSTART + RLENGTH)
+      } }' tests/*.test.sh 2>/dev/null | LC_ALL=C sort -u)
+  [ -n "$edges" ] || return 0
+  while [ "$grown" -eq 1 ]; do
+    grown=0
+    while IFS=$'\t' read -r invoker invoked; do
+      selected=0
+      for existing in "${SCRIPTS[@]+"${SCRIPTS[@]}"}"; do
+        [ "$existing" = "$invoker" ] && { selected=2; break; }
+        [ "$existing" = "tests/$invoked" ] && selected=1
+      done
+      [ "$selected" -eq 1 ] || continue
+      add_script_with_moved_cases "$invoker"
+      grown=1
+    done <<<"$edges"
+  done
+}
+
 select_changed() {
-  local base=$1 path entry fam script_name s
+  local base=$1 path entry fam script_name s unmapped=0
   local -a wanted_families=()
   local -a wanted_scripts=()
 
@@ -2660,7 +2883,8 @@ select_changed() {
           wanted_scripts+=("$script_name")
           ;;
         __unmapped__:*)
-          die "no changed-test mapping for source path: ${entry#__unmapped__:}"
+          log "no changed-test mapping for source path: ${entry#__unmapped__:}"
+          unmapped=1
           ;;
         __invalid_rule__:*)
           die "invalid path rule matched source path: ${entry#__invalid_rule__:}"
@@ -2673,6 +2897,14 @@ select_changed() {
   done < <(git -C "$ROOT" diff --name-only "${base}...HEAD" 2>/dev/null; \
            git -C "$ROOT" diff --name-only HEAD 2>/dev/null; \
            git -C "$ROOT" ls-files --others --exclude-standard 2>/dev/null)
+
+  # Nothing proves which suites read an unmapped path, so the plan is the
+  # complete suite unless --changed-mapped-only asked for only mapped suites.
+  if [ "$unmapped" -eq 1 ] && [ "$CHANGED_MAPPED_ONLY" -eq 0 ]; then
+    log "selecting the complete suite"
+    select_all
+    return 0
+  fi
 
   # Dedup families
   local f seen_f
@@ -2705,6 +2937,7 @@ select_changed() {
       add_script_with_moved_cases "tests/$script_name"
     fi
   done
+  add_running_tests
 
   if [ "${#SCRIPTS[@]}" -eq 0 ]; then
     log "no tests selected for changes vs $base (map is conservative; use --all for the complete suite)"
@@ -2737,6 +2970,66 @@ detect_gate_skip_token() {
   local file=$1 token=$2
   [ -n "$token" ] || return 1
   grep -F -q "skip: $token" "$file" 2>/dev/null
+}
+
+# Print the --only-file list as normalized script paths, refusing an unreadable
+# file or an entry that is not an existing tests/*.test.sh script.
+read_only_file() {
+  local file=$1 line p
+  [ -f "$file" ] && [ -r "$file" ] || die "--only-file list not readable: $file"
+  while IFS= read -r line || [ -n "$line" ]; do
+    [ -n "$line" ] || continue
+    p=$(normalize_script_path "$line")
+    case "$p" in
+      tests/*.test.sh) [ -f "$p" ] || die "--only-file lists a test script that does not exist: $line" ;;
+      *) die "--only-file lists a path that is not a tests/*.test.sh script: $line" ;;
+    esac
+    printf '%s\n' "$p"
+  done <"$file"
+}
+
+# True when the --only-file list names the script.
+only_scripts_include() {
+  case $'\n'"$ONLY_SCRIPTS"$'\n' in
+    *$'\n'"$1"$'\n'*) return 0 ;;
+  esac
+  return 1
+}
+
+apply_only_scripts() {
+  local s
+  local -a kept=()
+  for s in "${SCRIPTS[@]+"${SCRIPTS[@]}"}"; do
+    only_scripts_include "$s" && kept+=("$s")
+  done
+  SCRIPTS=("${kept[@]+"${kept[@]}"}")
+}
+
+# --list-lanes --only-file: the lanes --list-lanes prints that hold a listed
+# script, where a whole lane holds one when any of its shards does. The
+# coverage guard proves the shard lanes partition every test, so each listed
+# script is in exactly one of them.
+list_lanes_holding_only_scripts() {
+  local assignments format idx s lane held=$'\n'
+  for format in 'portable-parallel-%s' "portable-family-parallel-%sof$PORTABLE_FAMILY_PARALLEL_SHARDS" \
+    "portable-serial-%sof$PORTABLE_SERIAL_SHARDS" "real-herdr-gated-%sof$REAL_HERDR_SHARDS"; do
+    case "$format" in
+      portable-parallel-*) assignments=$(portable_parallel_assignments) ;;
+      portable-family-parallel-*) assignments=$(portable_family_parallel_assignments) ;;
+      portable-serial-*) assignments=$(portable_serial_assignments) ;;
+      *) assignments=$(real_herdr_assignments) ;;
+    esac || die "could not generate complete shard assignments for ${format%%-%s*}"
+    while IFS=$'\t' read -r idx s; do
+      [ -n "$s" ] || continue
+      # shellcheck disable=SC2059  # the lane format is this function's own literal
+      only_scripts_include "$s" && held+="$(printf "$format" "$idx")"$'\n'
+    done <<<"$assignments"
+  done
+  list_known_lanes | while IFS= read -r lane; do
+    case "$held" in
+      *$'\n'"$lane"$'\n'*|*$'\n'"$lane"-*) printf '%s\n' "$lane" ;;
+    esac
+  done
 }
 
 apply_exclude_families() {
@@ -2874,6 +3167,10 @@ while [ "$#" -gt 0 ]; do
       MODE=changed
       shift
       ;;
+    --changed-mapped-only)
+      CHANGED_MAPPED_ONLY=1
+      shift
+      ;;
     --base)
       [ "$#" -gt 1 ] || die "--base requires a git ref"
       BASE_REF=$2
@@ -2933,8 +3230,13 @@ while [ "$#" -gt 0 ]; do
       NO_INHERITED=1
       shift
       ;;
-    --modeled-lane-ms)
-      PRINT_MODELED_LANE=1
+    --only-file)
+      [ "$#" -gt 1 ] || die "--only-file requires a path"
+      ONLY_FILE=$2
+      shift 2
+      ;;
+    --only-file=*)
+      ONLY_FILE=${1#--only-file=}
       shift
       ;;
     --list-families)
@@ -3026,8 +3328,16 @@ if [ "$LIST_CONCURRENT_SAFE_FAMILIES" -eq 1 ]; then
   exit 0
 fi
 
+if [ -n "$ONLY_FILE" ]; then
+  ONLY_SCRIPTS=$(read_only_file "$ONLY_FILE") || exit $?
+fi
+
 if [ "$LIST_LANES" -eq 1 ]; then
-  list_known_lanes
+  if [ -n "$ONLY_FILE" ]; then
+    list_lanes_holding_only_scripts
+  else
+    list_known_lanes
+  fi
   exit 0
 fi
 
@@ -3082,11 +3392,10 @@ esac
 # Refuse before any suite is selected or run. The inspection modes execute
 # nothing: --list-families, --list-concurrent-safe-families, --list-lanes,
 # --check-coverage, --concurrent-safe-family-jobs-max and --aggregate-json have
-# already exited above, and --list, --list-scheduled and --modeled-lane-ms
-# print their selection and exit below. An unset MODE still falls through to the usage error, so a caller
+# already exited above, and --list and --list-scheduled print their selection
+# and exit below. An unset MODE still falls through to the usage error, so a caller
 # who named no selection mode is told that rather than this.
-if [ -n "${MODE:-}" ] && [ "$LIST_ONLY" -eq 0 ] && [ "$LIST_SCHEDULED" -eq 0 ] \
-  && [ "$PRINT_MODELED_LANE" -eq 0 ]; then
+if [ -n "${MODE:-}" ] && [ "$LIST_ONLY" -eq 0 ] && [ "$LIST_SCHEDULED" -eq 0 ]; then
   refuse_primary_checkout_for_task
 fi
 
@@ -3129,36 +3438,13 @@ apply_exclude_families
 if [ "${#EXCLUDE_FAMILIES[@]}" -gt 0 ]; then
   SELECTION_DESC="${SELECTION_DESC};exclude-family=$(IFS=,; printf '%s' "${EXCLUDE_FAMILIES[*]}")"
 fi
+if [ -n "$ONLY_FILE" ]; then
+  apply_only_scripts
+  SELECTION_DESC="${SELECTION_DESC};only-file"
+fi
 for token in "${FAIL_ON_GATE_SKIP[@]+"${FAIL_ON_GATE_SKIP[@]}"}"; do
   SELECTION_DESC="${SELECTION_DESC};fail-on-gate-skip=$token"
 done
-if [ "$PRINT_MODELED_LANE" -eq 1 ]; then
-  for s in "${SCRIPTS[@]+"${SCRIPTS[@]}"}"; do
-    if is_proven_isolated_script "$s"; then
-      printf 'isolated\t%s\n' "$(portable_parallel_weight_for "$s")"
-    elif script_allows_concurrency "$s"; then
-      printf 'family:%s\t%s\n' "$(family_for_basename "$(basename "$s")")" "$(portable_family_parallel_weight_for "$s")"
-    else
-      printf 'serial\t%s\n' "$(portable_serial_weight_for "$s")"
-    fi
-  done | LC_ALL=C sort -t"$(printf '\t')" -k1,1 -k2,2nr \
-    | awk -F '\t' -v bins="$(portable_parallel_effective_jobs "$JOBS_MAX")" '
-        function close_phase(   b, top) {
-          top = 0
-          for (b = 1; b <= bins; b++) { if (load[b] > top) top = load[b]; load[b] = 0 }
-          total += top
-        }
-        $1 == "serial" { total += $2; next }
-        {
-          if ($1 != phase) { if (phase != "") close_phase(); phase = $1 }
-          target = 1
-          for (b = 2; b <= bins; b++) if (load[b] < load[target]) target = b
-          load[target] += $2
-        }
-        END { if (phase != "") close_phase(); printf "%d\n", total }
-      '
-  exit 0
-fi
 if [ "$LIST_ONLY" -eq 1 ] || [ "$LIST_SCHEDULED" -eq 1 ]; then
   if [ "$LIST_SCHEDULED" -eq 1 ]; then
     for s in "${SCRIPTS[@]+"${SCRIPTS[@]}"}"; do
@@ -3215,6 +3501,16 @@ for s in "${SCRIPTS[@]}"; do
   [ -x "$s" ] || [ -r "$s" ] || die "test script not readable: $s"
 done
 
+# --changed and every --lane run each script under the progress guard (see
+# PROGRESS_GUARD), unless a fixed --per-script-timeout-secs bound replaces it.
+case "$MODE" in
+  changed|lane)
+    if [ "${#SCRIPTS[@]}" -gt 0 ] && [ "$PER_SCRIPT_TIMEOUT_SECS" -eq 0 ]; then
+      PROGRESS_GUARD=1
+    fi
+    ;;
+esac
+
 # Plain --changed and a plain list of script paths both use the bounded
 # representative-suite scheduler; numeric --jobs retains the strict all-script
 # admission rule below. Naming scripts is how a local verification round asks
@@ -3225,9 +3521,6 @@ done
 # and --all is a deliberate complete regression.
 AUTO_CONCURRENCY=0
 if { [ "$MODE" = changed ] || [ "$MODE" = scripts ]; } && [ "$JOBS_EXPLICIT" -eq 0 ]; then
-  if [ "$MODE" = changed ] && [ "${#SCRIPTS[@]}" -gt 0 ] && [ "$PER_SCRIPT_TIMEOUT_SECS" -eq 0 ]; then
-    PROGRESS_GUARD=1
-  fi
   auto_admissible=0
   for s in "${SCRIPTS[@]}"; do
     script_allows_concurrency "$s" && auto_admissible=$((auto_admissible + 1))
@@ -3268,6 +3561,8 @@ if [ "$JOBS" -gt 1 ] && [ "$AUTO_CONCURRENCY" -eq 0 ]; then
     fi
   done
 fi
+
+refuse_local_sweep
 
 CPU_PASS_ACTIVE=1
 CPU_PASS_LOG_FD=8
@@ -3370,8 +3665,8 @@ if [ "$PER_SCRIPT_TIMEOUT_SECS" -gt 0 ]; then
   [ -r "$ROOT/bin/fm-timeout-lib.sh" ] || die "per-script timeout helper not found: bin/fm-timeout-lib.sh"
 fi
 if [ "$PROGRESS_GUARD" -eq 1 ]; then
-  [ -r "$ROOT/bin/fm-duration.py" ] || die "automatic --changed progress guard helper not found: bin/fm-duration.py"
-  command -v python3 >/dev/null 2>&1 || die "automatic --changed progress guard needs python3"
+  [ -r "$ROOT/bin/fm-duration.py" ] || die "progress guard helper not found: bin/fm-duration.py"
+  command -v python3 >/dev/null 2>&1 || die "progress guard needs python3"
 fi
 
 RUN_TMP=$(mktemp -d "${TMPDIR:-/tmp}/fm-test-run.XXXXXX")
@@ -3665,6 +3960,13 @@ run_script_bounded() {  # <script> <out> <stream> <id>
   if [ "$PER_SCRIPT_TIMEOUT_SECS" -gt 0 ] && [ "$rc" -eq 124 ]; then
     printf 'not ok - %s exceeded the per-script bound of %ss and was terminated\n' \
       "$script" "$script_seconds" >>"$out"
+    [ "$stream" -eq 1 ] && tail -1 "$out"
+  fi
+  if [ "$PROGRESS_GUARD" -eq 1 ] && [ "$rc" -eq 124 ]; then
+    # The guard's own no_progress line on stderr carries its verdict and snapshot;
+    # this line keeps the script and where it stalled in the script's own output.
+    printf 'not ok - %s exited 124 under the no-progress guard; last output line: %s\n' \
+      "$script" "$(awk 'NF { last = $0 } END { print (last == "" ? "<none>" : last) }' "$out")" >>"$out"
     [ "$stream" -eq 1 ] && tail -1 "$out"
   fi
   reap_script_leftovers "$script"

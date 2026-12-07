@@ -22,15 +22,17 @@ fm_brief_file_problem() {  # <file>
 # the next unfenced heading at the same or a higher level, or through the next
 # unfenced line equal to the optional end line whatever heading levels sit
 # between; unfenced-body mode omits fenced lines for directive consumers,
-# while present mode reports whether the heading exists.
-fm_brief_heading_parse() {  # <file|-> <heading> <body|unfenced-body|present> [<end-line>]
-  local file=$1 heading=$2 mode=$3 end_line=${4:-} input=$1
+# while present mode reports whether the heading exists. A body mode given a
+# done line prints it last, only once the whole read has finished, so a caller
+# can tell a complete body from one cut short by a failed parse.
+fm_brief_heading_parse() {  # <file|-> <heading> <body|unfenced-body|present> [<end-line>] [<done-line>]
+  local file=$1 heading=$2 mode=$3 end_line=${4:-} done_line=${5:-} input=$1
   if [ "$file" = - ]; then
     input=/dev/stdin
   else
     [ -f "$file" ] || { [ "$mode" = body ]; return; }
   fi
-  awk -v heading="$heading" -v mode="$mode" -v end_line="$end_line" '
+  awk -v heading="$heading" -v mode="$mode" -v end_line="$end_line" -v done_line="$done_line" '
     BEGIN {
       target_level = 0
       while (substr(heading, target_level + 1, 1) == "#") target_level++
@@ -83,6 +85,7 @@ fm_brief_heading_parse() {  # <file|-> <heading> <body|unfenced-body|present> [<
     }
     END {
       if (mode == "present" && !found) exit 1
+      if (mode != "present" && done_line != "") print done_line
     }
   ' "$input"
 }

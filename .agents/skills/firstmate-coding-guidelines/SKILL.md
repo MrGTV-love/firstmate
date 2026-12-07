@@ -125,7 +125,7 @@ State what an approximation can miss or reject; if there is no reliable represen
 | Volatile model or version IDs | Test wiring with an injected value and validate active config against its authoritative registry; pin an exact ID only for an approved deployment requirement. |
 | Exact stdout, prose snapshots, or timestamps | Assert typed errors, exit codes, parsed fields, or time relationships; keep exact text only when the text itself is promised. |
 | Private internals or incidental mock call counts | Use the public interface and observable state or effects; assert a count only when the count is the behavior promised. |
-| Fixed sleeps and shared mutable fixtures | Poll observable readiness to an explicit deadline; isolate temporary state per case and exercise idempotency where relevant. |
+| Fixed sleeps and shared mutable fixtures | Wait on observable readiness with progress-based `fm_test_wait_until` (`tests/lib.sh`), never a fixed wall-clock deadline (`bin/fm-test-fixed-waits.py` refuses one in tests); isolate temporary state per case and exercise idempotency where relevant. |
 
 **Code example:** For a Python source policy against `subprocess` with `shell=True`, prefer a semantic rule such as Ruff S602 or a Semgrep rule fitted to that policy.
 A custom check must resolve imports, aliases, and shadowing for the claimed scope, cover non-constant and unresolved shell arguments according to policy, and refuse unparseable source if it is a blocking check.

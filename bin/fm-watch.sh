@@ -405,13 +405,14 @@ esac
 CHECK_TIMEOUT=${FM_CHECK_TIMEOUT:-30}     # seconds allowed per *.check.sh
 # Harm: checks run inline in this loop, so one that keeps progressing forever
 # (a CPU spin, or a retry loop writing stderr) starves every later watcher duty.
-# A progressing check stops only at fm-duration.py's absolute extreme (6 hours
-# wall clock, FM_DURATION_ABSOLUTE_SECS), read from its one definition. Expiry
-# means unknown, retry next pass, never a result.
-CAPTURE_ABSOLUTE=$(python3 -c 'import runpy, sys
-d = runpy.run_path(sys.argv[1])
-print(d["positive_override"]("FM_DURATION_ABSOLUTE_SECS", d["ABSOLUTE_LIMIT"]))' \
-  "$SCRIPT_DIR/fm-duration.py" 2>/dev/null) || CAPTURE_ABSOLUTE=
+# A progressing check therefore stops at 6 hours wall clock
+# (FM_CHECK_ABSOLUTE_SECS overrides it). Expiry means unknown, retry next pass,
+# never a result. This bounds only a watcher check, whose verdict the loop
+# needs; fm-duration.py has no wall-clock stop for work that is progressing.
+CAPTURE_ABSOLUTE=${FM_CHECK_ABSOLUTE_SECS:-21600}
+case "$CAPTURE_ABSOLUTE" in
+  ''|*[!0-9]*|0) CAPTURE_ABSOLUTE=21600 ;;
+esac
 # A stopped check launcher (bin/fm-check-run.py) first runs its own cleanup:
 # the portable sweep's LEFTOVER_GRACE off Darwin, then its guardian's
 # TERM_SECONDS. Both are read from their one definition, in hundredths.
@@ -1463,7 +1464,7 @@ resurface_absorbed() {  # <window> <throttle-marker> <age> <reason> [scope] [min
   fi
   if [ -n "$blocked_line" ]; then
     task=${overdue_marker##*/}; task=${task#.paused-overdue-}
-    ! status_open_decisions "$statusf" | grep -Fq "paused-overdue-$task" || return 0
+    ! grep -Fq "paused-overdue-$task" < <(status_open_decisions "$statusf") || return 0
     fm_wake_status_append_self_announced "$STATE" "$statusf" "$blocked_line"; append_rc=$?
     [ "$append_rc" -eq 0 ] || [ "$append_rc" -eq 1 ] || exit 1
     if printf '%s\n' "$snapshot" > "$overdue_marker"; then

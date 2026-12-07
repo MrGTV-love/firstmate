@@ -297,7 +297,7 @@ Both proof runs above were taken while the machine carried a five-minute load av
 This family is the residual set that used to sit in `unclassified`, and it exists because the catch-all itself must never be admitted.
 `unclassified` is the family map's `*)` arm, so admitting it would silently grant concurrency to every test added afterwards, which is exactly the population with no proof.
 `standalone` enumerates its 28 members instead, and `unclassified` stays the always-serial home for anything nobody has classified yet.
-`tests/fm-test-run.test.sh` covers that split behaviorally: two `standalone` members run concurrently while an unmapped basename is refused under `--jobs` and still runs serially.
+`tests/fm-test-run-scheduler.test.sh` covers that split behaviorally: two `standalone` members run concurrently while an unmapped basename is refused under `--jobs` and still runs serially.
 
 Two scripts left the residual set rather than joining it.
 `tests/fm-backend-herdr-focus-flash-e2e.test.sh` is a real-Herdr lab regression and is now `real-herdr-gated`, which also moves it out of the portable serial lane and into the required Herdr lane; it had been gate-skipping on Linux CI, so that real-Herdr regression was not running anywhere.

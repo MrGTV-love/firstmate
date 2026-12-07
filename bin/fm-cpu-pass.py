@@ -90,8 +90,8 @@ Pipeline starts:
     config/pipeline-class-reserve (`slack` for one S, or a positive whole number
     of GiB; `0` or absent disables it), fresh `other` starts (self_run absent)
     must additionally leave that headroom inside the budget (projected plus
-    the reserve, even when the interim base rule admits; or one slot in
-    count fallback when limit >= 2), while merge-train, machinery,
+    the reserve, even when the interim base rule admits; an unmeasured start
+    has no budget, so no reserve applies to it), while merge-train, machinery,
     vernant-build, launch-gate resumptions (self_run set) and the one-start
     minimum use the full budget; a malformed or unreadable file, or a root
     home that cannot be resolved, waits naming it.
@@ -133,14 +133,9 @@ Pipeline starts:
     of a grant (both backstop signals included). With no qualifying reading for A,
     A is R, so every visible active run counts at least R. With fewer than 2
     recorded runs left to rank for R, or no native memory facts on this platform,
-    the start falls back to counted < max(1, floor(logical CPUs / 3)); a missing
-    record never refuses a start and never reads as an empty host.
-    That count takes every counted run at least once, except that in a
-    launch-gate decision another counted run that is itself a queued CI waiter
-    with no live agent, held live attempt or unproven launch takes no slot. A run
-    whose agent has exited and that awaits its own CI results keeps its slot
-    until it stops being counted (it ends, or is CI-ready or parked) or queues
-    another CI resumption.
+    nothing is projected and the start is admitted (basis=unmeasured) unless the
+    backstop below holds it: no count of runs or CPUs stands in for the memory
+    rule. A missing record never refuses a start.
   - Pause-only backstop: while that reading is unreadable or reports a reason to
     defer (the same list that makes fm-mem-guard.sh admit exit 75, such as native
     pressure level 2 or higher) or fm-proc-guard.py reports a pile-up (user
@@ -176,8 +171,8 @@ Pipeline starts:
     expands later, or an env -S string (ENV_SPLIT), the running run IDs of the decision and the start's
     binding, read from the directory its client runs in: the admitting one, or
     the one env -C/--chdir names), then is released. Every later decision counts each
-    admitted start at the full R, and as one run in the count fallback and the
-    one-start minimum (live_pending), except while a run that decision counts
+    admitted start at the full R, and as one run in the one-start minimum
+    (live_pending), except while a run that decision counts
     as active is on the repository and branch the start was bound to when it
     was admitted or claimed (start_binding; pending_census). The daemon keeps
     one active run per repository and branch (it cancels the old run and waits
@@ -226,9 +221,9 @@ Pipeline starts:
     KeyboardInterrupt: the signal is recorded and every round, and the grant
     itself, checks it.
   - A run database that cannot be opened at all (missing, unreadable or not
-    SQLite) or an unreadable CPU count refuses with 125 instead of guessing
-    headroom; a failed read of the run rows of a database that opens, such as
-    a locked one, waits with a named reason (pipeline_observation). If a read
+    SQLite) refuses with 125 instead of guessing headroom; a failed read of the
+    run rows of a database that opens, such as a locked one, waits with a named
+    reason (pipeline_observation). If a read
     fails after launch, keep the pending
     reservation until COMMAND returns; never stop running work because the
     observer lost its source.
@@ -262,17 +257,20 @@ Launch gate:
     processes count once, through available memory. A refusal also comes from
     an attempt that cannot be recorded (process facts unreadable) and a first hold whose wake cannot be written
     (hold line not recorded).
-  - Hold bound: none. The daemon puts no deadline on an agent invocation
-    (no-mistakes fork 930bb832 retired elapsed-time agent kills, and any
-    positive agent_timeout left in its config is ignored), so a held launch
-    waits until the rule admits it, like any pool waiter. The gate reads no
-    daemon config. On any refusal it does not start AGENT, prints one
-    "launch-gate refused: <cause>: run <id>; <detail>; next action: <action>"
-    line and exits 75; every number in it carries a unit suffix and it uses
-    none of the daemon's retry or fallback phrases. A hold (the first time the
-    gate is not admitted, whatever the cause: a decision that does not fit, a
-    start ahead of it, or start-lock contention however short), an admission
-    after a hold and every refusal each append one check wake
+  - A hold has no bound: the gate waits until the rule admits it. The daemon
+    puts no elapsed-time deadline on an agent invocation (agent_timeout and its
+    review and test forms are retired and ignored: no-mistakes fork 930bb832,
+    in the installed 3e15961f; internal/pipeline/agent_run.go bindAgentDeadline
+    binds none for a zero budget), so the fix round that started the launch
+    waits inside its own attempt: the wait spends no further auto_fix.ci attempt
+    and parks nothing as an ask-user decision. A daemon older than 930bb832
+    would end a waiting gate as an agent timeout. On a refusal it does not start
+    AGENT, prints one "launch-gate refused: <cause>: run <id>; <detail>; next
+    action: <action>" line and exits 75; every number in it carries a unit
+    suffix and it uses none of the daemon's retry or fallback phrases. A hold
+    (the first time the gate is not admitted, whatever the cause: a decision
+    that does not fit, a start ahead of it, or start-lock contention however
+    short), an admission after a hold and every refusal each append one check wake
     (launch-gate-<run>, naming the run, the reason and the time waited) to the
     root home's wake queue through fm_wake_pending_settle, which never waits
     for the queue lock: when it is busy the wake is spilled to the root home's
@@ -1148,7 +1146,7 @@ def read_host_db(sql: str, parameters: tuple = ()) -> list:
 
 
 def running_runs() -> dict:
-    """Map each status-running run ID to (repo ID, whether it counts against the start limit, whether it is CI-ready).
+    """Map each status-running run ID to (repo ID, whether it is a counted run, whether it is CI-ready).
 
     Reads host execution state without creating or changing its database.
     """
@@ -1281,9 +1279,9 @@ GIB_BYTES = 1024 * 1024 * 1024
 def read_class_reserve() -> Tuple[str, int]:
     """Read root_home()/config/pipeline-class-reserve -> ('none'|'slack'|'bytes'|'invalid', value).
 
-    Absent file or '0' disables the reserve ('none', 0). 'slack' reserves 1 x S in measured mode
-    (and 1 slot in count fallback when limit >= 2); a positive 1..6 digit integer without leading
-    zero reserves that many GiB (and 1 slot in fallback). A root home that cannot be resolved, or a
+    Absent file or '0' disables the reserve ('none', 0). 'slack' reserves 1 x S of the measured budget;
+    a positive 1..6 digit integer without leading zero reserves that many GiB of it. An unmeasured
+    start has no budget, so neither applies to it. A root home that cannot be resolved, or a
     present file (a dangling link included) that is unreadable, malformed, not a regular file (a
     link to a regular file is followed) or longer than CLASS_RESERVE_MAX_BYTES, notes unknown so the
     decision fails closed and waits naming the file. The read never blocks.
@@ -1333,8 +1331,8 @@ def measured_reservations(report: dict, running: dict) -> Optional[Tuple[int, in
 
     S takes every qualifying peak, since a peak so far is a lower bound. R leaves
     out runs still running that are not CI-ready yet, so their peak may still rise.
-    None means too little record on this host, never an error: the caller falls
-    back to the counted-run limit. A record for another host or RAM size is not
+    None means too little record on this host, never an error: the caller admits
+    the start unmeasured. A record for another host or RAM size is not
     this host's measurement.
     """
     young = {"no-mistakes:%s/%s" % (repo, run) for run, (repo, _, ci_ready) in running.items() if not ci_ready}
@@ -1481,7 +1479,6 @@ def project(available: int, rss: dict, counted: dict, steps: Optional[dict], lau
     population = set(counted) | set(launches) | set(waiting) | ({self_run} if self_run else set())
     held = 0
     others = pending
-    idle_waiters = 0
     for run in sorted(population):
         repo = counted.get(run) or (launches.get(run) or {}).get("repo") or (held_repos or {}).get(run)
         seen = rss.get("no-mistakes:%s/%s" % (repo, run))
@@ -1494,7 +1491,6 @@ def project(available: int, rss: dict, counted: dict, steps: Optional[dict], lau
         units = history[run] if history is not None and type(history.get(run)) is int else 1
         held += size
         step = None if steps is None else steps.get(run)
-        queued_waiter = False
         if attempts:
             kind = "launched"
             demand = sum(max(a["own"], term) if a["seen"] else max(a["own"], reservation) for a in attempts)
@@ -1514,7 +1510,6 @@ def project(available: int, rss: dict, counted: dict, steps: Optional[dict], lau
                 or step[2] in queued_pids.get(run, ()) or (run == self_run and step[2] == os.getpid())):
             # Queued: its launch is the one decided (S); what is seen of it is its gate and what it holds.
             kind, demand = "waiter", size
-            queued_waiter = True
         elif step[0] == CI_STEP and step[1] == "running" and not visible and (step[2] is None or proven_agentless(step, clock)):
             kind, demand = "ci-waiting", size
         else:
@@ -1526,7 +1521,6 @@ def project(available: int, rss: dict, counted: dict, steps: Optional[dict], lau
         entries.append((run, kind, demand, visible))
         starts = len(attempts) + units
         others += starts if run == self_run else max(1 if run in counted else 0, starts)
-        idle_waiters += queued_waiter and run != self_run and run in counted and not starts
     demands = {run: demand for run, _, demand, _ in entries}
     for run in sorted(replaced):
         entries.append(("replace-" + run, "replacing", max(0, reservation - demands.get(run, 0)), False))
@@ -1541,7 +1535,7 @@ def project(available: int, rss: dict, counted: dict, steps: Optional[dict], lau
     return dict(admit=others == 0 or fits and (class_reserve == 0 or projected + class_reserve <= budget),
                 projected=projected, budget=budget, held=held, available=available, entries=entries,
                 counted=len(counted), others=others, counted_rss=counted_rss, base=base,
-                class_reserve=class_reserve, idle_waiters=idle_waiters)
+                class_reserve=class_reserve)
 
 
 def base_rule(available: int, counted_rss: Dict[str, int], reservation: int, slack: int, pending: int = 0) -> Tuple[int, int]:
@@ -1613,21 +1607,20 @@ def host_observation(fresh: bool = False) -> dict:
 
 
 def admission(reasons: List[str], report: Optional[dict], running: dict, counted: dict, steps: Optional[dict],
-              launches: dict, cores: int, priority: str, self_run: Optional[str] = None,
+              launches: dict, priority: str, self_run: Optional[str] = None,
               measured: Optional[Tuple[Tuple[int, int, int], Tuple[int, int]]] = None,
               waiting: frozenset = frozenset(), pending: int = 0, held_repos: Optional[Dict[str, str]] = None,
               history: Optional[dict] = None, queued_pids: Optional[dict] = None,
               replaced: frozenset = frozenset(), before_activation: frozenset = frozenset(),
               class_reserve_spec: Tuple[str, int] = ("none", 0)) -> Tuple[bool, str]:
-    """The complete admission rule over one census's facts: holds first, then the fit or the count fallback.
+    """The complete admission rule over one census's facts: holds first, then the fit; unmeasured, admitted.
 
     measured, when given, supplies ((R, S, runs measured), (A, readings measured))
     instead of reading the records; the P4 replay passes the copied records here.
-    The count fallback counts what the projection's one-start minimum counts
-    (project()'s others: each counted run at least once, each held attempt whose agent
-    lives and each unproven launch alone, the requesting run's own such attempts and
-    unproven launches, each pending start), less, in a launch-gate decision, the
-    queued CI waiters the module header excepts (project()'s idle_waiters).
+    Without a measurement nothing is projected, so only the holds above keep a start
+    waiting: no count of runs stands in for the memory rule (the owner, 2026-09-30:
+    the only live cap is config/project-capacity). The class reserve is headroom
+    inside the measured budget, so with no budget it keeps nothing back.
     """
     if reasons:
         return False, "overload: %s counted=%d priority=%s" % ("; ".join(reasons), len(counted), priority)
@@ -1635,20 +1628,12 @@ def admission(reasons: List[str], report: Optional[dict], running: dict, counted
     applies_reserve = priority == "other" and self_run is None and reserve_kind in ("slack", "bytes")
     if measured is None and report is not None:
         reserved, term = measured_reservations(report, running), active_term(report)
-        # No qualifying reading for A is not a fallback trigger: every visible active run then counts at R,
-        # the base's per-run term, so only the base's three triggers fall back (Main 4930 Q5).
+        # No qualifying reading for A is not an unmeasured trigger: every visible active run then counts at R,
+        # the base's per-run term, so only the base's three triggers leave a start unmeasured (Main 4930 Q5).
         measured = (reserved, term if term is not None else (reserved[0], 0)) if reserved is not None else None
     if measured is None:
-        limit = max(1, cores // 3)
-        reserve_slots = 1 if (applies_reserve and limit >= 2) else 0
-        effective_limit = limit - reserve_slots
-        fit = project(0, {}, counted, steps, launches, 0, 0, 0, self_run, waiting, pending=pending,
-                      held_repos=held_repos, history=history, queued_pids=queued_pids)
-        others = fit["others"] - (fit["idle_waiters"] if self_run else 0)
-        launched = len([run for run in launches if run not in counted and run != self_run])
-        reserve_suffix = " class_reserve=%d" % reserve_slots if reserve_slots > 0 else ""
-        return others < effective_limit, "counted=%d limit=%d basis=fallback launched=%d pending=%d starts=%d priority=%s%s" % (
-            len([run for run in counted if run != self_run]), effective_limit, launched, pending, others, priority, reserve_suffix)
+        return True, "counted=%d basis=unmeasured pending=%d priority=%s" % (
+            len([run for run in counted if run != self_run]), pending, priority)
     (reservation, slack, qualifying), (term, readings) = measured
     reserve_bytes = (slack if reserve_kind == "slack" else reserve_value) if applies_reserve else 0
     fit = project(report["available_bytes"], report["runs"], counted, steps, launches, reservation, slack, term, self_run,
@@ -1657,7 +1642,7 @@ def admission(reasons: List[str], report: Optional[dict], running: dict, counted
     return fit["admit"], projection_text(fit, reservation, slack, term, qualifying, readings) + " priority=%s" % priority
 
 
-def decide(running: dict, counted: dict, cores: int, priority: str, fresh: bool = False,
+def decide(running: dict, counted: dict, priority: str, fresh: bool = False,
            directory: Optional[str] = None, self_run: Optional[str] = None,
            waiting: frozenset = frozenset()) -> Tuple[bool, str]:
     """(admit, one-line reason) for the waiter being decided: one census of the host, its runs, attempts and pending starts.
@@ -1688,7 +1673,7 @@ def decide(running: dict, counted: dict, cores: int, priority: str, fresh: bool 
     if _unknown:
         return False, "unknown: %s; counted=%d priority=%s (a decision waits until every fact reads)" % (
             "; ".join(sorted(set(_unknown)))[:1500], len(counted), priority)
-    return admission(seen["reasons"], seen["memory"], running, counted, steps, launches, cores, priority, self_run,
+    return admission(seen["reasons"], seen["memory"], running, counted, steps, launches, priority, self_run,
                      waiting=waiting, pending=pending, held_repos=held_repos, history=history, queued_pids=queued,
                      replaced=replaced, before_activation=before, class_reserve_spec=class_reserve_spec)
 
@@ -1719,23 +1704,19 @@ def database_opens() -> bool:
         return False
 
 
-def pipeline_observation() -> Tuple[dict, int]:
-    """(running runs, native cores) for one decision.
+def pipeline_observation() -> dict:
+    """The running runs for one decision.
 
-    An unreadable core count, or a run database that cannot be opened at all, raises (exit 125, P5.errors.db); a
+    A run database that cannot be opened at all raises (exit 125, P5.errors.db); a
     failed or partial read of the run rows of a database that opens, such as a locked one, is CensusUnknown: the
     decision waits with a named reason, never 125 (Main 1876 U, Main 1903).
     """
-    cores = os.cpu_count()
-    if not isinstance(cores, int) or cores < 1:
-        raise ValueError("cannot read a positive native CPU count")
     try:
-        runs = running_runs()
+        return running_runs()
     except sqlite3.Error as exc:
         if not database_opens():
             raise
         raise CensusUnknown("run rows of %s unreadable: %s" % (HOST_STATE_DB, exc)) from exc
-    return runs, cores
 
 
 ATTEMPT_PREFIX = "attempt-"
@@ -2681,13 +2662,12 @@ def decision_context(directory: str, repo_id, branch) -> str:
         Path(__file__).resolve().parent.parent, directory, repo_id or "unknown", branch or "unknown")
 
 
-def wait_for_admission(directory: str, priority: str, self_run: Optional[str] = None,
-                       on_wait=None, context: str = ""):
+def wait_for_admission(directory: str, priority: str, self_run: Optional[str] = None, on_wait=None, context: str = ""):
     """Queue one locked waiter entry in class order until admitted; return (start lock fd, before, reason, waited).
 
     A waiter is decided when it is first, or whenever the decision counts its
-    self_run. The start lock is held on return. The wait has no limit.
-    on_wait(reason, waited seconds) is called once, the first
+    self_run. The start lock is held on return. A waiter waits without limit: only capacity
+    admits it. on_wait(reason, waited seconds) is called once, the first
     time this waiter is not admitted, whatever the cause: a decision that does
     not fit, a higher-priority or earlier start ahead of it, or start-lock
     contention however short.
@@ -2722,10 +2702,10 @@ def wait_for_admission(directory: str, priority: str, self_run: Optional[str] = 
             if try_lock(admission_fd):
                 first, waiting = None, frozenset()
                 try:
-                    before, cores = pipeline_observation()
+                    before = pipeline_observation()
                     census_read = True
                 except CensusUnknown as exc:
-                    before, cores, census_read = {}, 0, False
+                    before, census_read = {}, False
                     reason = "unknown: %s; priority=%s (a decision waits until every fact reads)" % (exc, priority)
                 counted = {run: repo for run, (repo, is_counted, _) in before.items() if is_counted}
                 if census_read:
@@ -2738,11 +2718,11 @@ def wait_for_admission(directory: str, priority: str, self_run: Optional[str] = 
                 if first is None:
                     pass
                 elif first == waiter_path or self_run in counted:
-                    admit, reason = decide(before, counted, cores, priority, directory=directory, self_run=self_run,
+                    admit, reason = decide(before, counted, priority, directory=directory, self_run=self_run,
                                            waiting=waiting)
                     if admit:
                         # A cached healthy reading may be stale: confirm with a new reading at the grant.
-                        admit, reason = decide(before, counted, cores, priority, fresh=True, directory=directory,
+                        admit, reason = decide(before, counted, priority, fresh=True, directory=directory,
                                                self_run=self_run, waiting=waiting)
                     if admit and interrupted:
                         raise KeyboardInterrupt
@@ -3576,6 +3556,9 @@ def cmd_launch_gate(args: argparse.Namespace) -> int:
                 raise LaunchRefused("hold line not recorded", "the first record (the root home's wake queue) is unwritable",
                                     "restore the root home's state directory; the next launch enters the gate again")
 
+        # The wait has no bound: the daemon puts no elapsed-time deadline on an agent invocation (agent_timeout is
+        # retired; no-mistakes fork 930bb832, in the installed 3e15961f), so a capacity wait ends only in admission,
+        # spends no further auto_fix.ci attempt and parks nothing as an ask-user decision.
         admission_fd, _, reason, waited = wait_for_admission(directory, "other", run, on_wait,
                                                              context=decision_context(directory, repo, branch))
         admitted_ns = time.time_ns()

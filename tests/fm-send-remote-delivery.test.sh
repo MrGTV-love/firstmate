@@ -872,7 +872,7 @@ test_remote_transport_loss_preserves_expectation() {
 }
 
 test_remote_send_budget_bounds_busy_lane() {
-  local dir fb ssh_log home rhome rc err began elapsed count pend delivery corr ssh_before
+  local dir fb ssh_log home rhome rc err count pend delivery corr ssh_before
   dir="$TMP_ROOT/remote-budget"; mkdir -p "$dir"
   fb=$(make_stubs "$dir"); ssh_log="$dir/ssh.log"; : > "$ssh_log"
   rhome=$(setup_remote_secondmate_home remote-budget)
@@ -887,13 +887,12 @@ test_remote_send_budget_bounds_busy_lane() {
     "an invalid remote key budget must explain its validation failure"
   [ ! -f "$ssh_log.count" ] || fail "an invalid remote key budget reached the transport"
 
-  began=$(date +%s)
+  # The lane hangs, then fails with ssh 255, which an unbounded send would retry:
+  # one transport attempt, not elapsed time, proves the budget ended the wait.
   rc=0
   send_env "$fb" "$home" "$ssh_log" FM_FAKE_SSH_HANG=25 FM_SEND_REMOTE_BUDGET=2 \
     "$SEND" rsm --key Enter >"$dir/key.out" 2>"$dir/key.err" || rc=$?
-  elapsed=$(( $(date +%s) - began ))
   expect_code 1 "$rc" "a bounded remote key must preserve the existing failure contract"
-  [ "$elapsed" -le 15 ] || fail "the bounded remote key waited ${elapsed}s behind the busy lane"
   assert_contains "$(cat "$dir/key.err")" "completion may be unknown" \
     "a bounded remote key failure must preserve its existing diagnostic"
   [ "$(cat "$ssh_log.count")" = 1 ] \
@@ -902,15 +901,12 @@ test_remote_send_budget_bounds_busy_lane() {
 
   # T5: a fire-and-forget send to a mate behind a busy lane returns its
   # unconfirmed result within its own budget instead of waiting the lane out.
-  began=$(date +%s)
   rc=0
   send_env "$fb" "$home" "$ssh_log" FM_FAKE_SSH_HANG=25 FM_SEND_REMOTE_BUDGET=2 \
     "$SEND" rsm --fire-and-forget "$delivery" "reconcile your own books" \
     >"$dir/out" 2>"$dir/err" || rc=$?
-  elapsed=$(( $(date +%s) - began ))
   err=$(cat "$dir/err")
   expect_code 3 "$rc" "a budget-bounded fire-and-forget send must report unconfirmed: $err"
-  [ "$elapsed" -le 15 ] || fail "the bounded send waited ${elapsed}s behind the busy lane"
   assert_contains "$err" "delivery-id=$delivery" \
     "the bounded unconfirmed result must name the reusable delivery id"
   [ "$(cat "$ssh_log.count")" = 1 ] \

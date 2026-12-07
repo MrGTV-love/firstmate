@@ -823,7 +823,7 @@ test_a_record_made_unreadable_before_the_merge_refuses_it() {
 # refuses - including on this attended case, where the record is absent and
 # there is no away authority to read at all.
 test_merge_refuses_when_the_away_record_cannot_be_locked() {
-  local case_dir rc holder_pid i lock
+  local case_dir rc holder_pid lock
   case_dir=$(make_case away-lock-unavailable)
   mkdir -p "$case_dir/wt"
   add_gh_mocks "$case_dir" 4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e
@@ -837,12 +837,7 @@ test_merge_refuses_when_the_away_record_cannot_be_locked() {
     fm_lock_release "$2"
   ' _ "$ROOT/bin/fm-wake-lib.sh" "$lock" "$case_dir/holder.ready" "$case_dir/release-holder" &
   holder_pid=$!
-  i=0
-  while [ "$i" -lt 100 ] && [ ! -s "$case_dir/holder.ready" ]; do
-    sleep 0.05
-    i=$((i + 1))
-  done
-  [ -s "$case_dir/holder.ready" ] \
+  fm_test_wait_until --while-alive "$holder_pid" -- test -s "$case_dir/holder.ready" \
     || { kill "$holder_pid" 2>/dev/null || true; fail "away-lock-unavailable: the fixture never took the record lock"; }
 
   export FM_TEST_AFK_CONTRACT_LOCK_TIMEOUT=1
@@ -2350,39 +2345,6 @@ test_an_unreadable_base_comparison_refuses() {
   assert_no_grep 'pr merge' "$case_dir/gh.log" \
     "compare-unreadable: gh pr merge ran without proof that the head contains the tip"
   pass "fm-pr-merge refuses when whether the head contains the base tip cannot be read"
-}
-
-# Real git histories model squash landing a predecessor without preserving its
-# identity. No head push is needed when the successor's tested tree is unchanged.
-make_tested_train() {
-  local case_dir=$1 repo=$1/wt base predecessor head tip tree
-  base=$(git -C "$repo" rev-parse HEAD)
-  printf 'first train\n' > "$repo/first"
-  git -C "$repo" add first
-  git -C "$repo" commit -qm predecessor
-  predecessor=$(git -C "$repo" rev-parse HEAD)
-  printf 'second train\n' > "$repo/second"
-  git -C "$repo" add second
-  git -C "$repo" commit -qm successor
-  head=$(git -C "$repo" rev-parse HEAD)
-  tree=$(git -C "$repo" rev-parse 'HEAD^{tree}')
-  git -C "$repo" checkout -q --detach "$base"
-  git -C "$repo" merge --squash "$predecessor" >/dev/null
-  git -C "$repo" commit -qm 'land predecessor'
-  tip=$(git -C "$repo" rev-parse HEAD)
-  git -C "$repo" checkout -q --detach "$head"
-  git -C "$repo" update-ref refs/remotes/origin/fm/fixture "$head"
-  add_gh_mocks "$case_dir" "$head"
-  write_github_compare "$case_dir" "$tip" "$base" 1
-  printf '{"total_count":1,"check_runs":[{"id":7,"name":"ci","head_sha":"%s","details_url":"https://github.com/example/repo/actions/runs/12/job/7","app":{"id":15368,"slug":"github-actions"}}]}\n' "$head" > "$case_dir/github-runs.json"
-  printf '{"id":7,"run_id":12,"run_attempt":1,"name":"ci","check_run_url":"https://api.github.com/repos/example/repo/check-runs/7"}\n' > "$case_dir/job.json"
-  printf '{"id":12,"run_attempt":1,"event":"pull_request","head_sha":"%s"}\n' "$head" > "$case_dir/run.json"
-  write_tested_artifact "$case_dir" "$tree" "$base"
-}
-
-write_tested_artifact() {
-  printf '{"total_count":1,"artifacts":[{"name":"fm-tested-tree-%s-base-%s-attempt-1","expired":false,"workflow_run":{"id":12,"head_sha":"%s"}}]}\n' \
-    "$2" "$3" "$(cat "$1/github-head")" > "$1/artifacts.json"
 }
 
 # The record reads finish before the final tip read: after the last compare

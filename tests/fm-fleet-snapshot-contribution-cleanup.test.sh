@@ -33,17 +33,11 @@ cat > "$FAKEBIN/cp" <<'SH'
 for arg in "$@"; do
   case "$arg" in
     "$FM_HOME/state/task.meta")
-      deadline=$((SECONDS + 10))
-      while [ ! -s "$FM_TEST_CONTRIBUTION_PID" ]; do
-        [ "$SECONDS" -lt "$deadline" ] || exit 90
-        sleep 0.02
-      done
+      until [ -s "$FM_TEST_CONTRIBUTION_PID" ] || [ ! -d "$FM_HOME/state" ]; do sleep 0.02; done
+      [ -s "$FM_TEST_CONTRIBUTION_PID" ] || exit 90
       pid=$(cat "$FM_TEST_CONTRIBUTION_PID")
       if [ "$FM_TEST_CLEANUP_CASE" = completed-early ]; then
-        while kill -0 "$pid" 2>/dev/null; do
-          [ "$SECONDS" -lt "$deadline" ] || exit 91
-          sleep 0.02
-        done
+        while kill -0 "$pid" 2>/dev/null; do sleep 0.02; done
       fi
       exit 1
       ;;
@@ -77,7 +71,7 @@ run_case() {
       [ "$(cat "$home/kills")" = "$pid" ] || fail "$name did not signal only its running contribution"
       deadline=$((SECONDS + 5))
       while kill -0 "$pid" 2>/dev/null; do
-        if [ "$SECONDS" -ge "$deadline" ]; then
+        if [ "$SECONDS" -ge "$deadline" ]; then  # fixed-wait: negative-assertion - the signalled contribution must not outlive the window; its 30 s fixture would end on its own
           kill "$pid" 2>/dev/null || true
           fail "$name left its contribution running"
         fi

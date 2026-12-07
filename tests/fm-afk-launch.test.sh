@@ -541,7 +541,7 @@ unit_stop_ordering() {
   # A fake daemon: on SIGTERM, record whether .afk was still present, then exit.
   bash -c '
     trap "if [ -f \"$1/state/.afk\" ]; then echo present > \"$2\"; else echo absent > \"$2\"; fi; exit 0" TERM
-    while [ "$SECONDS" -lt "${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ]; do sleep 0.2; done
+    while [ "$SECONDS" -lt "${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ]; do sleep 0.2; done  # fixed-wait: pacing - leak cap for the fake daemon; the test signals it
   ' _ "$st" "$marker" &
   # shellcheck disable=SC2031 # The background PID is captured immediately in this shell.
   daemon_pid=$!
@@ -695,20 +695,12 @@ unit_signal_exits_with_lock_cleanup() {
   # Signal only once the lifecycle actually holds its lock. Killing before the
   # lock exists tests nothing, and on a loaded machine it used to race: the
   # lock could be created just after the kill and outlive the process.
-  local locked=0 _
-  for _ in $(seq 1 100); do
-    if [ -d "$st/state/.afk-launch.lock" ]; then locked=1; break; fi
-    sleep 0.05
-  done
-  [ "$locked" = 1 ] || fail "launcher signal: lifecycle never acquired its lock to interrupt"
+  # The owner record is written last, so it marks a lock the EXIT trap releases.
+  until [ -s "$st/state/.afk-launch.lock/pid-identity" ]; do case "$(ps -o stat= -p "$child" 2>/dev/null)" in ''|Z*) break ;; esac; sleep 0.05; done
+  [ -d "$st/state/.afk-launch.lock" ] || fail "launcher signal: lifecycle never acquired its lock to interrupt"
   kill -TERM "$child" 2>/dev/null || true
+  # The EXIT trap releases the lock before the process exits, so `wait` returning settles it.
   wait "$child" 2>/dev/null || true
-  # The signal handler releases the lock as it exits; give that removal a
-  # bounded settle rather than sampling the instant `wait` returns.
-  for _ in $(seq 1 100); do
-    [ -e "$st/state/.afk-launch.lock" ] || break
-    sleep 0.05
-  done
   if [ ! -e "$marker" ] && [ ! -e "$st/state/.afk-launch.lock" ]; then
     pass "launcher signal: TERM exits and releases the lifecycle lock"
   else
@@ -1503,7 +1495,7 @@ unit_stop_confirms_daemon_exit() {
   mkdir -p "$st/state/.supervise-daemon.lock"
   : > "$st/state/.afk"
   printf 'none\t-\tnative\n' > "$st/state/.afk-daemon-terminal"
-  bash -c 'trap "" TERM; while [ "$SECONDS" -lt "${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ]; do sleep 1; done' &
+  bash -c 'trap "" TERM; while [ "$SECONDS" -lt "${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ]; do sleep 1; done' &  # fixed-wait: pacing - leak cap for the TERM-ignoring fake daemon; the test kills it
   # shellcheck disable=SC2031 # The background PID is captured immediately in this shell.
   daemon_pid=$!
   printf '%s' "$daemon_pid" > "$st/state/.supervise-daemon.lock/pid"

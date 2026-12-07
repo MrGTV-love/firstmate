@@ -119,19 +119,6 @@ if len(sys.argv) > 1 and os.path.basename(sys.argv[1]) in ('fm-cpu-pass.py', 'fm
                 raise RuntimeError('injected gate error after the agent started')
             return real_wait(self, timeout)
         subprocess.Popen.wait = broken_wait
-    if os.environ.get('CASE_SLEEP_BARRIER'):
-        import time, pathlib
-        real_sleep = time.sleep
-        def barrier_sleep(seconds):
-            # The first queue sleep holds until the test releases it, so a long wait can pass exactly while the
-            # start lock frees (independent review F6 probe seam).
-            marker = pathlib.Path(os.environ['CASE_FOLDER']) / 'sleeping'
-            if not marker.exists():
-                marker.touch()
-                while not (marker.parent / 'release-sleep').exists(): real_sleep(0.01)
-            else:
-                real_sleep(seconds)
-        time.sleep = barrier_sleep
     if os.environ.get('CASE_SPILL_BARRIER'):
         import subprocess, time, pathlib
         real_run = subprocess.run
@@ -177,18 +164,21 @@ if len(sys.argv) > 1 and os.path.basename(sys.argv[1]) in ('fm-cpu-pass.py', 'fm
         _info = _u.module_from_spec(_spec); sys.modules['fm_proc_info'] = _info; _spec.loader.exec_module(_info)
         scope_coalition(_info, os.environ['CASE_COALITION_FILE'], int(os.environ['CASE_COALITION_ROOT']))
     if os.environ.get('CASE_CLOCK_FILE'):
-        # The engine's monotonic clock is its value at start plus the seconds the test wrote (fixture drive()), so a
-        # test can put a held launch far into its wait without waiting that long.
+        # The engine's clocks read what the test wrote (fixture drive()), never the host's progress: time.monotonic is
+        # its value at start plus the file's seconds, and time.time is the file's wall time when it names one. A test
+        # drives the clock hours ahead without waiting for them, and host load cannot move a case's elapsed time.
         import time
-        started_at, driven = time.monotonic(), [0.0]
+        real_time, started_at, driven = time.time, time.monotonic(), [0.0, None]
         def read_clock():
             try:
                 with open(os.environ['CASE_CLOCK_FILE']) as handle:
-                    driven[0] = float(json.load(handle))
-            except (OSError, ValueError, TypeError):
+                    value = json.load(handle)
+                driven[:] = [float(value['seconds']), None if value.get('wall') is None else float(value['wall'])]
+            except (OSError, ValueError, KeyError, TypeError):
                 pass
-            return driven[0]
-        time.monotonic = lambda: started_at + read_clock()
+            return driven
+        time.monotonic = lambda: started_at + read_clock()[0]
+        time.time = lambda: real_time() if read_clock()[1] is None else driven[1]
     if os.environ.get('CASE_SWALLOW_INTERRUPT'):
         # A KeyboardInterrupt raised inside a callee is lost there (as one raised in an import's module-lock
         # callback is printed as ignored): the queue's sleep swallows it, so only a recorded signal can stop the wait.
@@ -314,8 +304,19 @@ def held_decision(log):
 
 
 def held_by_count(log):
-    """True once LOG (a stderr file) shows a count-fallback decision that held its start with the other starts counted."""
-    return log.exists() and re.search(r'pipeline-start waiting: counted=\d+ limit=\d+ basis=fallback ', log.read_text()) is not None
+    """True once LOG (a stderr file) shows a measured decision that held its start with the other starts counted."""
+    return log.exists() and re.search(r'pipeline-start waiting: counted=\d+ projected=', log.read_text()) is not None
+
+
+def decision_pending(line):
+    """How many admitted starts one measured decision LINE charges as pending (its start-N:pending entries)."""
+    return len(re.findall(r'\bstart-\d+:pending:', line))
+
+
+def decision_line(text, verb, counted, pending):
+    """Whether TEXT (a start's stderr) holds a measured VERB ('waiting' or 'admitted') decision with COUNTED counted runs
+    that charges PENDING admitted starts."""
+    return any(decision_pending(line) == pending for line in text.splitlines() if '%s: counted=%d projected=' % (verb, counted) in line)
 
 
 def held_back(ident, marker, log):
@@ -324,9 +325,9 @@ def held_back(ident, marker, log):
     harm(ident, not marker.exists(), 'the start was admitted', log.read_text() if log.exists() else '')
 
 
-def drive(clock, seconds):
-    """Set a CASE_CLOCK_FILE: the engine's monotonic clock reads its start plus SECONDS."""
-    write_json(clock, seconds)
+def drive(clock, seconds, wall=None):
+    """Set a CASE_CLOCK_FILE: the engine's monotonic clock reads its start plus SECONDS, and time.time reads WALL if given."""
+    write_json(clock, dict(seconds=seconds, wall=wall))
 
 
 def group_done(results):
@@ -350,10 +351,8 @@ def skipped_without_kernel_facts(name):
     return True
 
 
-# A wait for an expected event (a decision line, a marker, an exit) ends when the event happens. This backstop only
-# catches a true hang: a decision on a loaded host can take minutes, so no healthy run comes near it. Read at call
-# time, so a control may lower it on this module.
-HANG_BACKSTOP_SECS = 600
+# A wait for an expected event (a decision line, a marker, an exit) ends when the event happens; it has no wall
+# deadline, and the runner's no-progress guard owns a true hang.
 
 
 def last_product_line(log=None):
@@ -374,11 +373,6 @@ def last_product_line(log=None):
     return '%s: %s' % (path.name, line)
 
 
-def hang_backstop_expired(description, began, log=None):
-    raise AssertionError('fixture hang backstop (%d s) expired after %.1f s waiting for %s; last product line: %s' % (
-        HANG_BACKSTOP_SECS, time.monotonic() - began, description, last_product_line(log)))
-
-
 def wait_for(predicate, description, log=None, child=None):
     """Wait until PREDICATE holds; when CHILD (the launch whose effect it watches) has exited without it, fail at once."""
     began = time.monotonic()
@@ -386,27 +380,17 @@ def wait_for(predicate, description, log=None, child=None):
         if child is not None and child.poll() is not None and not predicate():
             raise AssertionError('pid %d exited with %r after %.1f s before %s; last product line: %s' % (
                 child.pid, child.returncode, time.monotonic() - began, description, last_product_line(log)))
-        if time.monotonic() - began >= HANG_BACKSTOP_SECS:
-            hang_backstop_expired(description, began, log)
         time.sleep(0.025)
 
 
 def wait_exit(child, description, log=None):
-    """CHILD's exit status, waiting only on its exit, bounded by the hang backstop."""
-    began = time.monotonic()
-    try:
-        return child.wait(timeout=HANG_BACKSTOP_SECS)
-    except subprocess.TimeoutExpired:
-        hang_backstop_expired(description, began, log)
+    """CHILD's exit status, waiting only on its exit."""
+    return child.wait()
 
 
 def run_to_exit(command, description, **options):
-    """subprocess.run(COMMAND, **OPTIONS), waiting only on its exit, bounded by the hang backstop."""
-    began = time.monotonic()
-    try:
-        return subprocess.run(command, timeout=HANG_BACKSTOP_SECS, **options)
-    except subprocess.TimeoutExpired:
-        hang_backstop_expired(description, began)
+    """subprocess.run(COMMAND, **OPTIONS), waiting only on its exit."""
+    return subprocess.run(command, **options)
 
 
 GIB = 2 ** 30
@@ -498,7 +482,14 @@ def activate(folder, at=None):
                                                              gate_sha256='0' * 64))
 
 
-def case(name, cores=18, running=0, load=0, measured=False, available=40 * GIB, activated=True):
+def case(name, cores=18, running=0, load=0, measured=False, available=40 * GIB, activated=True, room=None):
+    """One pipeline-start host: RUNNING counted runs at their review step, none of them visible in the reading.
+
+    Unmeasured by default (no calibration record): every start is admitted unless the backstop pauses it. measured
+    records PEAKS (R = 3 GiB, S = 8 GiB). room makes the host measured with room for exactly that many runs at once
+    in the default 40 GiB available: R stays 3 GiB and S is 42 - 3 x room GiB, so room - 1 unseen counted runs or
+    admitted starts beside the new run fit (39 GiB) and one more does not (42 GiB). cores is the pool size.
+    """
     folder = root / name
     folder.mkdir()
     db = folder / 'state.sqlite'
@@ -520,7 +511,9 @@ def case(name, cores=18, running=0, load=0, measured=False, available=40 * GIB, 
     write_json(load_file, [0, load, 0])
     facts(folder, available=available)
     procs(folder)
-    if measured:
+    if room is not None:
+        calibrate(folder, peaks=PEAKS[:-1] + [42 - 3 * room])
+    elif measured:
         calibrate(folder)
     (folder / 'fmhome').mkdir(exist_ok=True)
     if activated:
@@ -723,33 +716,12 @@ def prove(folder, db, run, key=None):
         coalition=None, session_key=key, members=[], ended_us=1))
 
 
-# Every shape ~/.no-mistakes/config.yaml can take around agent_timeout (None: no file). The daemon puts no deadline on
-# an agent invocation under any of them (no-mistakes fork 930bb832), so none of them may end a held launch.
-DAEMON_CONFIGS = (('no-file', None), ('key-omitted', b'agent: [claude]\n'), ('zero', b'agent_timeout: "0"\n'),
-                  ('zero-seconds', b'agent_timeout: "0s"\n'), ('legacy-positive', b'agent_timeout: "240m"\n'),
-                  ('indented-key', b'  agent_timeout: 240m\n'), ('quoted-key', b'"agent_timeout": 240m\n'),
-                  ('invalid-utf8', b'agent_timeout: 240m\n\xff\xfe\n'))
-# Far past every former hold bound: the retired 30-minute default and the 240-minute legacy value.
-LONG_HOLD_SECS = 7 * 24 * 3600
+def gate_case(name, available=40 * GIB, runs=(('x', 'ci', 'running', None),), proven=True):
+    """One launch-gate host: runs are (id, open step or None, step status, recorded agent pid).
 
-
-def completed_ci_history(db, duration_ms=600000):
-    """One successful completed CI invocation of an earlier run: the history a duration-percentile bound would read."""
-    change(db, "INSERT INTO agent_invocations (id, run_id, step_name, purpose, started_at, completed_at, duration_ms,"
-               " exit_status) VALUES ('completed-ci', 'old', 'ci', 'ci', 1000, ?, ?, 'ok')", (1000 + duration_ms // 1000, duration_ms))
-
-
-def waiting_notices(log):
-    """How many waiting notices of a held decision (not start-lock contention) LOG (a gate log) shows."""
-    return len(re.findall(r'launch-gate waiting: (?!another start is registering)', log.with_suffix('.stderr').read_text()))
-
-
-def gate_case(name, available=40 * GIB, runs=(('x', 'ci', 'running', None),), config=None, proven=True):
-    """One launch-gate host: runs are (id, open step or None, step status, recorded agent pid); config is the bytes of
-    ~/.no-mistakes/config.yaml, None for no file.
-
-    The daemon's columns this gate reads (PRAGMA table_info of the host database): step_results round_started_at
-    (epoch seconds, written at the step's or fix round's start); repos working_path.
+    The daemon's columns this gate reads (PRAGMA table_info of the host database): agent_invocations
+    run_id, session_key and agent; step_results round_started_at (epoch seconds, written at the step's or fix
+    round's start, now here); repos working_path.
     With proven, the gate's activation record predates every run and every earlier launch of each CI-step run is shown
     ended (prove); each gate launch then names its own session and the daemon's row for it is written (gate). Without
     it, no activation record exists, so no run's history is shown complete.
@@ -757,8 +729,6 @@ def gate_case(name, available=40 * GIB, runs=(('x', 'ci', 'running', None),), co
     folder, db, env = case(name, measured=True, available=available, activated=proven)
     home = folder / 'home'
     (home / '.no-mistakes').mkdir(parents=True)
-    if config is not None:
-        (home / '.no-mistakes' / 'config.yaml').write_bytes(config)
     for run, step, status, pid in runs:
         (folder / ('wt-' + run)).mkdir()
         change(db, "INSERT INTO runs (id, status, repo_id, worktree_dir, branch) VALUES (?, 'running', 'repo', ?, ?)",

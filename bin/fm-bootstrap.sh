@@ -23,6 +23,7 @@
 #                 "CREW_DISPATCH: invalid config/crew-dispatch.json - <reason>",
 #                 "CREW_DISPATCH: warning - literal model '<id>' for <harness> is not an index entry; ...",
 #                 "MODEL_FRESHNESS: <model> on <harness> is older than <newer> in the <harness> catalog",
+#                 "REVIEW_RUNNER: review runner unavailable: <why>; <n> registered ship PR(s) get no automatic review ...",
 #                 "FLEET_SYNC: <repo>: skipped|recovered|STUCK: <detail>",
 #                 "HOME_SUMMARY: <ledger never published|not republished since
 #                 <stamp>>; <n> failed attempt(s) ... last: <recorded failure>",
@@ -374,7 +375,7 @@ fleet_sync() {
   pid=$!
 
   start=$SECONDS
-  while jobs -r -p | grep -qx "$pid"; do
+  while grep -qx "$pid" < <(jobs -r -p); do
     elapsed=$((SECONDS - start))
     if [ "$elapsed" -ge "$timeout" ]; then
       kill -TERM "-$pid" 2>/dev/null || kill "$pid" 2>/dev/null || true
@@ -449,6 +450,7 @@ secondmate_sync() {
     fm_secondmate_nudge_write "$STATE" "$id" "$home" "$commit" "$instr" "$message" "$remote"
   }
 
+  # shellcheck disable=SC2329 # fm_ff_after_instruction_update calls it.
   secondmate_send_nudge() {
     local id=$1 home=$2 commit=$3 instr=$4 selector marker out
     selector="fm-$id"
@@ -468,6 +470,7 @@ secondmate_sync() {
     fi
   }
 
+  # shellcheck disable=SC2329 # bin/fm-ff-lib.sh calls it.
   fm_ff_after_instruction_update() {
     local id=$1 home=$2 _window=$3 instr=$4
     secondmate_send_nudge "$id" "$home" "$primary_head" "$instr"
@@ -676,7 +679,7 @@ secondmate_sync() {
       echo "SECONDMATE_SYNC: secondmate $id: skipped: remote inheritance failed on $remote_host: $(remote_inherit_failure_reason "$inherit_out")"
       inherit_ok=0
     fi
-    if printf '%s\n' "$inherit_out" | grep -Eq '^(pushed|removed):'; then nudge_needed=1; fi
+    if grep -Eq '^(pushed|removed):' <<<"$inherit_out"; then nudge_needed=1; fi
     [ "$remote_pending" -eq 0 ] || nudge_needed=1
     if [ "$converged" -eq 1 ] && [ "$nudge_needed" -eq 1 ]; then
       if out=$(FM_HOME="$FM_HOME" FM_ROOT_OVERRIDE="$FM_ROOT" FM_STATE_OVERRIDE="$STATE" \
@@ -901,7 +904,7 @@ LAVISH_AXI_MIN=0.1.80
 LAVISH_AXI_BOARD_MIN=0.1.77
 
 treehouse_supports_lease() {
-  treehouse get --help 2>&1 | grep -Eq '(^|[^[:alnum:]_-])--lease([^[:alnum:]_-]|$)'
+  grep -Eq '(^|[^[:alnum:]_-])--lease([^[:alnum:]_-]|$)' < <(treehouse get --help 2>&1)
 }
 
 # Shared semantic-version floor for the tool gates below. A version string that
@@ -1634,6 +1637,18 @@ detect_local_config() {
   fi
   detect_code_root_backlog_fork
   detect_home_summary_publication
+  review_runner_check
+}
+
+# When FM_REVIEW_RUNNER and config/review-runner are unset, bin/fm-review-runner.py
+# is used by default; an explicit off or unusable setting with registered ship PRs
+# is surfaced at session start by bin/fm-pr-auto-review.py runner-check.
+review_runner_check() {
+  local note
+  command -v python3 >/dev/null 2>&1 || return 0
+  note=$(FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" FM_CONFIG_OVERRIDE="$CONFIG" \
+    python3 "$SCRIPT_DIR/fm-pr-auto-review.py" runner-check 2>/dev/null) && return 0
+  [ -z "$note" ] || printf 'REVIEW_RUNNER: %s\n' "$note"
 }
 
 # Shadow-backlog check. When this home's data directory is not the code root's,
