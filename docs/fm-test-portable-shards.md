@@ -568,6 +568,7 @@ Changed-file selection maps the flat omp bordered captures to `fm-composer-lib.t
 CI job timeouts follow one four-tier policy, so the workflow reads as a policy rather than as a collection of per-job numbers.
 Every tier is a hang tripwire with headroom above the healthy duration, never a packing estimate or a runtime target.
 A lane that reaches its tier bound needs investigation and a distribution or runtime fix.
+Inside every lane, `bin/fm-test-run.sh` runs each script under its no-progress guard (its `--help` owns the rule), so one wedged script fails by name with its last output line instead of holding the job to its tier bound.
 The bounds sit at true extremes, far above healthy duration, so a loaded runner slowing a healthy lane does not reach them, and they are never a target for new work to grow into.
 
 | Tier | Jobs | Bound | Rationale |
