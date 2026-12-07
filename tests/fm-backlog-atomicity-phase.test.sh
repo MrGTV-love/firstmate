@@ -74,7 +74,7 @@ test_away_dispatch_refuses_a_fresh_spawn_over_an_existing_task_record() {
   add_item "$case_dir" "$id"
   meta="$home/state/$id.meta"
   write_task_meta "$case_dir" "$id" ship no-mistakes "spawn_gen=earlier-gen"
-  printf '%s\n' "working: halfway through the change" > "$home/state/$id.status"
+  printf '%s\n' "done: PR https://github.com/o/r/pull/41 checks green" > "$home/state/$id.status"
   FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" "$ROOT/bin/fm-afk-contract.sh" \
     enter --words 'dispatch the queued work' >/dev/null 2>&1 \
     || fail "could not record the away posture"
@@ -251,3 +251,35 @@ test_a_wedged_endpoint_probe_does_not_hold_the_refusal() {
 }
 
 test_a_wedged_endpoint_probe_does_not_hold_the_refusal
+
+# A phase read that times out refuses before the Herdr recovery exception is
+# consulted: an existing Herdr record with its journal is not admitted on an
+# answer nobody gave.
+test_a_timed_out_phase_read_refuses_a_journal_bearing_herdr_record() {
+  local case_dir id home out rc=0 real_git
+  id=atomic-journal-timeout-c42
+  case_dir=$(make_home journal-timeout "$id")
+  home=$(home_of "$case_dir")
+  add_item "$case_dir" "$id"
+  start_item "$case_dir" "$id"
+  write_task_meta "$case_dir" "$id" ship no-mistakes "spawn_gen=earlier-gen"
+  printf 'on\n' > "$home/config/herdr-presentation-spaces"
+  printf 'token\n' > "$home/state/$id.herdr-presentation"
+  printf '%s\n' "done: PR https://github.com/o/r/pull/41 checks green" > "$home/state/$id.status"
+  printf '{"task":"%s","round":1,"head":"0123456789abcdef0123456789abcdef01234567","overall":"accept","blocked_owner":null}\n' "$id" \
+    > "$home/state/$id.verdict.json"
+  real_git=$(command -v git)
+  # shellcheck disable=SC2016 # stub body: expands when the stub runs, not here
+  printf '#!/bin/sh\nif [ "$1" = -C ] && [ "$2" = "%s" ] && [ "$3" = rev-parse ]; then\n  echo "$$" >> "%s"\n  exec sleep 60\nfi\nexec "%s" "$@"\n' \
+    "$case_dir/wt" "$case_dir/git-wedged" "$real_git" > "$case_dir/fakebin/git"
+  chmod +x "$case_dir/fakebin/git"
+  out=$(FM_BACKEND=herdr run_ship_spawn "$case_dir" "$id") || rc=$?
+  [ "$rc" -ne 0 ] || fail "a timed-out phase read admitted a Herdr journal-bearing record"$'\n'"$out"
+  assert_present "$case_dir/git-wedged" "the phase read never reached the wedged worktree read: $out"
+  assert_contains "$out" "phase-read-timeout" "the refusal did not report the timed-out phase read"
+  assert_contains "$out" "already has a task record" "the refusal did not name the existing record"
+  assert_grep "spawn_gen=earlier-gen" "$home/state/$id.meta" "the refused spawn replaced the existing incarnation"
+  pass "a timed-out phase read refuses a journal-bearing Herdr record"
+}
+
+test_a_timed_out_phase_read_refuses_a_journal_bearing_herdr_record
