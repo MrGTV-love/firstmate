@@ -108,7 +108,9 @@ usage() { sed -n '2,61p' "$0" | sed 's/^# \{0,1\}//'; }
 die() { printf 'error: %s\n' "$1" >&2; exit 1; }
 
 if [ "$(uname)" != Darwin ] && [ -z "${XDG_RUNTIME_DIR:-}" ] && [ -d "/run/user/$(id -u)" ]; then
-  export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+  uid=$(id -u)
+  XDG_RUNTIME_DIR="/run/user/$uid"
+  export XDG_RUNTIME_DIR
   [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ] || [ ! -S "$XDG_RUNTIME_DIR/bus" ] \
     || export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
 fi
@@ -557,7 +559,9 @@ cmd_restore() {  # <dir>
   require_seams
   [ -e "$dir/present" ] || return 0
   if [ "$BACKEND" = launchd ]; then
-    mkdir -p "$AGENT_DIR" && cp -p "$dir/$(basename "$PLIST")" "$PLIST" || die "cannot restore $PLIST"
+    if ! mkdir -p "$AGENT_DIR" || ! cp -p "$dir/$(basename "$PLIST")" "$PLIST"; then
+      die "cannot restore $PLIST"
+    fi
     if [ -e "$dir/active" ]; then
       "$LAUNCHCTL" bootstrap "$DOMAIN" "$PLIST" || die "launchctl bootstrap failed for $PLIST"
     fi
