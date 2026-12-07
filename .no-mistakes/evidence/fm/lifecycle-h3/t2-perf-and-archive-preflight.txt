@@ -1,0 +1,14 @@
+### prove over 50 divergent copies (3 rounds)
+9.41s {'unproven': 50}
+9.70s {'unproven': 50}
+10.14s {'unproven': 50}
+### removal preflight on an archive branch (blocks unless prove prints landed)
+refs/heads/archive/t1-pipeline-0c6bea1a
+held
+refs/fm/custody/t1/0c6bea1a26cd9d933aa3921b0d9b37585f0c2e7e
+Automatic merge went well; stopped before committing as requested
+Squash commit -- not updating HEAD
+-- after squash landing
+released refs/fm/custody/t1/0c6bea1a26cd9d933aa3921b0d9b37585f0c2e7e
+custody/anchor: []
+landed

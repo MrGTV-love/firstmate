@@ -1,0 +1,13 @@
+### copy present, A (17 days old) + B (new)
+{'schema': 'fm-open-loops.v1', 'generated_epoch': 1796648772, 'home': '/Users/charlesabrooker/tmp/fm-lab.hdyJAE', 'complete': False}
+{"subject": "ship-y", "age_seconds": 1515972, "overdue": true, "evidence": "2 commit(s) not on refs/remotes/origin/main; newest: recent unlanded B"}
+### hold, then remove copy and branch
+held refs/fm/custody/ship-y/c1fb97af9b2f1f1269dca5b6d7e5a55ea5a91e31
+Deleted branch fm/ship-y (was c1fb97a).
+{'schema': 'fm-open-loops.v1', 'generated_epoch': 1796648773, 'home': '/Users/charlesabrooker/tmp/fm-lab.hdyJAE', 'complete': False}
+{"subject": "ship-y", "age_seconds": 1515973, "overdue": true, "evidence": "1 custody tip(s) not on refs/remotes/origin/main; newest: recent unlanded B; held in custody by 1 ref(s)"}
+### land by squash on origin; held tip no longer a row
+(eval):17: no matches found: refs/fm/custody/ship-y/*
+Squash commit -- not updating HEAD
+{'schema': 'fm-open-loops.v1', 'generated_epoch': 1796648774, 'home': '/Users/charlesabrooker/tmp/fm-lab.hdyJAE', 'complete': False}
+(no unlanded_commit row)

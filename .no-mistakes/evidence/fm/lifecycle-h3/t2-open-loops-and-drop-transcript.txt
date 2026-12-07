@@ -1,0 +1,45 @@
+### 1. copy present, not held
+complete: True degraded: None
+{"category": "unlanded_commit", "subject": "ship-x", "age_seconds": 1515957, "overdue": true, "evidence": "1 commit(s) not on refs/remotes/origin/main; newest: old unlanded A"}
+### 2. hold HEAD, copy present
+held refs/fm/custody/ship-x/58e4237987de351806f7c8380a475d8380fd604e
+complete: True degraded: None
+{"category": "unlanded_commit", "subject": "ship-x", "age_seconds": 1515958, "overdue": true, "evidence": "1 commit(s) not on refs/remotes/origin/main; newest: old unlanded A; held in custody by 1 ref(s)"}
+### 3. copy removed, only custody keeps the commits
+Deleted branch fm/ship-x (was 58e4237).
+complete: False degraded: None
+{"category": "unlanded_commit", "subject": "ship-x", "age_seconds": 1515959, "overdue": true, "evidence": "1 custody tip(s) not on refs/remotes/origin/main; newest: old unlanded A; held in custody by 1 ref(s)"}
+### 4. release --dropped with no captain words (row in flight)
+error: ship-x has no active captain's drop (retained words at /Users/charlesabrooker/tmp/fm-lab.hdyJAE/data/ship-x/captain-drop.md and a done or archived backlog row); nothing was released
+rc=1
+### 5. captain words retained by the production writer, row still in flight
+error: ship-x has no active captain's drop (retained words at /Users/charlesabrooker/tmp/fm-lab.hdyJAE/data/ship-x/captain-drop.md and a done or archived backlog row); nothing was released
+rc=1
+### 6. done without a drop note (words from an earlier cycle remain)
+error: ship-x has no active captain's drop (retained words at /Users/charlesabrooker/tmp/fm-lab.hdyJAE/data/ship-x/captain-drop.md and a done or archived backlog row); nothing was released
+rc=1
+refs/fm/custody/ship-x/58e4237987de351806f7c8380a475d8380fd604e
+### 7. project-removal preflight command
+58e4237987de351806f7c8380a475d8380fd604e commit	refs/fm/custody/ship-x/58e4237987de351806f7c8380a475d8380fd604e
+### 8. done as dropped
+task:
+  id: ship-x
+  title: lab ship
+  state: done
+  blocked: no
+  blocked_by: none
+  held: no
+  hold_reason: "-"
+  hold_kind: "-"
+  hold_until: "-"
+  kind: ship
+  repo: "-"
+  priority: "-"
+  created: "-"
+  closed: 2026-12-07
+  deps: none
+  links: none
+  body: "local main\ndropped"
+released refs/fm/custody/ship-x/58e4237987de351806f7c8380a475d8380fd604e
+rc=0
+preflight after: []

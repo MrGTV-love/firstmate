@@ -1,0 +1,37 @@
+### unmerged pushed commit, before hold
+unproven d47959a88ee9ee53e3857a5ab7025abec1e41e59
+rc=1
+### hold twice
+held refs/fm/custody/ship/d47959a88ee9ee53e3857a5ab7025abec1e41e59
+held refs/fm/custody/ship/d47959a88ee9ee53e3857a5ab7025abec1e41e59
+refs:
+d47959a88ee9ee53e3857a5ab7025abec1e41e59 commit	refs/fm/custody/ship/d47959a88ee9ee53e3857a5ab7025abec1e41e59
+### prove
+held
+rc=0
+{"verdict":"held","why":"","base":"refs/remotes/origin/main","base_commit":"1cee1f8b073d6dd6c57fc155767f2c9e64e210c5","tips":[{"ref":"HEAD","sha":"d47959a88ee9ee53e3857a5ab7025abec1e41e59","state":"held","custody":"refs/fm/custody/ship/d47959a88ee9ee53e3857a5ab7025abec1e41e59"}],"custody":[{"ref":"refs/fm/custody/ship/d47959a88ee9ee53e3857a5ab7025abec1e41e59","sha":"d47959a88ee9ee53e3857a5ab7025abec1e41e59","landed":false}]}
+### other task not held
+unproven d47959a88ee9ee53e3857a5ab7025abec1e41e59
+rc=1
+### remove copy; prove with no tip
+shell-init: error retrieving current directory: getcwd: cannot access parent directories: No such file or directory
+chdir: error retrieving current directory: getcwd: cannot access parent directories: No such file or directory
+chdir: error retrieving current directory: getcwd: cannot access parent directories: No such file or directory
+held
+rc=0
+### squash land then release
+Squash commit -- not updating HEAD
+landed
+released refs/fm/custody/ship/d47959a88ee9ee53e3857a5ab7025abec1e41e59
+(none above = released)
+### unknown
+unknown nope does not resolve to a commit
+rc=2
+unknown task id a..b is not a valid custody name
+rc=2
+### migration
+held
+rc=0
+fe5a93c03d4fb7eabb1c7bf074b1fd806aa1f468 commit	refs/fm/custody/mig/fe5a93c03d4fb7eabb1c7bf074b1fd806aa1f468
+fe5a93c03d4fb7eabb1c7bf074b1fd806aa1f468 commit	refs/heads/archive/mig-pipeline-fe5a93c0
+true

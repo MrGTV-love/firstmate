@@ -1,0 +1,18 @@
+### copy removed; commit held only by custody
+refs/fm/custody/waity/46747accfc1ba305a247e61a547039dfb7ae4550
+$ fm-wake-drain.sh
+  "45773c1a01339193469b7571","firstmate","ledger degraded","restore the unreadable sources and rerun the reconciler",null,"worker current state waity: worktree gone (torn down?)",false
+  "7f4efdcb640985431a2a1b7d","firstmate","waity:default","answer or close this question, or record why it no longer applies",null,"needs-decision: choose the target",false
+  "d8950a8b2487ff59ad8f89f5","firstmate","waity","land this work through its PR, or obtain the captain's drop",1516097,"1 custody tip(s) not on refs/remotes/origin/main; newest: work of waity; held in custody by 1 ref(s)",false
+waity needs-decision: choose the target
+$ fm-open-loops.sh action d8950a8b2487ff59ad8f89f5 waiting --prerequisite 7f4efdcb640985431a2a1b7d
+action: "d8950a8b2487ff59ad8f89f5"
+kind: waiting
+rc=0
+### copy still absent: the wait stands
+$ fm-wake-drain.sh
+drain rc=0; unlanded row presented for action: 0
+### same path restored with additional unlanded work, no recollection: the wait must lapse
+$ fm-wake-drain.sh
+drain rc=0; unlanded row presented for action: 1
+  "d8950a8b2487ff59ad8f89f5","firstmate","waity","land this work through its PR, or obtain the captain's drop",1516100,"1 custody tip(s) not on refs/remotes/origin/main; newest: work of waity; held in custody by 1 ref(s)",false
