@@ -261,7 +261,7 @@ if { [ -z "$PR_HEAD" ] || ! fm_dod_forge_head_is_named_head "$MODE"; }; then
     # Registration refreshes the copy's remote-tracking refs before it refuses.
     FM_DOD_REFRESH_REMOTES=1
     GATE_RC=0
-    GATE_REASON=$(fm_dod_accept_ship_done "${KIND:-ship}" "$MODE" "$WT" "$PROJECT" "$DONE_LINE" "$STATE" "$ID" "$META" "${FM_PR_CHECK_MERGE:+registration}") || GATE_RC=$?
+    GATE_REASON=$(fm_dod_accept_ship_done "${KIND:-ship}" "$MODE" "$WT" "$PROJECT" "$DONE_LINE" "$STATE" "$ID" "$META") || GATE_RC=$?
     if [ "$GATE_RC" -ne 0 ]; then
       echo "error: $GATE_REASON" >&2
       # 75 (EX_TEMPFAIL): the run did not answer, so nothing was refused; callers

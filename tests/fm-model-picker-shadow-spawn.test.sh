@@ -231,7 +231,7 @@ assert_equals 1 "$(python3 -I -c 'import sqlite3,sys; print(sqlite3.connect(sys.
 
 # A launch brief the never-send policy withholds still records the launched route.
 printf '%s\n' '# Task' '<!-- dispatch-never-send:start -->' 'secret' '<!-- dispatch-never-send:end -->' \
-  > "$HOME_DIR/data/shadow-withheld/brief.md"
+  | fm_test_brief "$HOME_DIR/data/shadow-withheld/brief.md"
 spawn_hook shadow-withheld --model opus --effort high
 assert_equals 'withheld' "$(row_field picker_status shadow-withheld)" 'an unmarked-policy brief is withheld'
 assert_equals 'claude:opus' "$(row_field rule_worker shadow-withheld)" 'a withheld launch keeps its launched route'
@@ -290,6 +290,7 @@ runs_before=$(report_runs)
 resolver_observe shadow-edited ambiguous "$AMBIGUOUS"
 edited=$(row_field id shadow-edited)
 printf '%s\n' 'One more detail.' >> "$HOME_DIR/data/shadow-edited/brief.md"
+fm_test_contract_brief "$HOME_DIR/data/shadow-edited/brief.md"
 spawn_hook shadow-edited --model opus --effort high
 assert_equals 2 "$(row_count shadow-edited)" 'an edited-brief marker leaves the launch its own row'
 [ ! -e "$DATA/resolver-rows/shadow-edited" ] || fail 'the spawn hook deleted the edited-brief marker'

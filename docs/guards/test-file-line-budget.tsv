@@ -31,7 +31,6 @@ tests/fm-copy-sweep.test.sh	3440
 tests/fm-crew-state.test.sh	6417
 tests/fm-daemon.test.sh	3680
 tests/fm-dispatch-resolve.test.sh	2132
-tests/fm-dod-lib.test.sh	1654
 tests/fm-dsh-spawn.test.sh	1276
 tests/fm-duration.test.sh	1420
 tests/fm-extension-binding.test.sh	2342
