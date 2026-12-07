@@ -1207,13 +1207,14 @@ fm_backlog_meta_spawn_gen_optional() {  # <meta> <state>
 # record; recovery is --relaunch. FM_BACKLOG_TASK_PHASE keeps the phase line
 # for the refusal.
 fm_backlog_row_dispatchable() {  # <state-dir> <id> <row-state> <hold-kind> [<hold-until>]
-  FM_BACKLOG_TASK_PHASE=$(FM_STATE_OVERRIDE="$1" FM_CREW_STATE_META_OVERRIDE='' \
-    FM_CREW_STATE_STATUS_OVERRIDE='' FM_CREW_STATE_ROW_OVERRIDE="$3 ${4:--} ${5:--}" \
-    "$_FM_BACKLOG_TRANSITION_LIB_DIR/fm-crew-state.sh" "$2" --phase 2>&1)
   case "$3" in
     in_flight\ no\ no|queued\ no\ no) ;;
-    *) return 1 ;;
+    *) FM_BACKLOG_TASK_PHASE="phase: not read · reason: row-ineligible · backlog row $3"; return 1 ;;
   esac
+  FM_BACKLOG_TASK_PHASE=$(FM_STATE_OVERRIDE="$1" FM_CREW_STATE_META_OVERRIDE='' \
+    FM_CREW_STATE_STATUS_OVERRIDE='' FM_CREW_STATE_ROW_OVERRIDE="$3 ${4:--} ${5:--}" \
+    FM_CREW_STATE_ENDPOINT_OVERRIDE=unknown \
+    "$_FM_BACKLOG_TRANSITION_LIB_DIR/fm-crew-state.sh" "$2" --phase 2>&1)
   case "$FM_BACKLOG_TASK_PHASE" in
     'phase: queued · '*|'phase: unassigned · '*) return 0 ;;
     *) return 1 ;;

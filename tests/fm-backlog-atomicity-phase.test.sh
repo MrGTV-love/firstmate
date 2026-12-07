@@ -204,3 +204,24 @@ test_a_journal_bearing_task_with_a_held_row_is_refused() {
 }
 
 test_a_journal_bearing_task_with_a_held_row_is_refused
+
+# The journal exception belongs to the spawn that will run the Herdr recovery:
+# the same retained journal does not admit a fresh spawn on another backend.
+test_a_journal_bearing_task_is_refused_on_another_backend() {
+  local case_dir id home out rc=0
+  id=atomic-journal-tmux-c42
+  case_dir=$(make_home journal-tmux "$id")
+  home=$(home_of "$case_dir")
+  add_item "$case_dir" "$id"
+  start_item "$case_dir" "$id"
+  write_task_meta "$case_dir" "$id" ship no-mistakes "spawn_gen=earlier-gen"
+  printf 'on\n' > "$home/config/herdr-presentation-spaces"
+  printf 'token\n' > "$home/state/$id.herdr-presentation"
+  out=$(FM_BACKEND=tmux run_ship_spawn "$case_dir" "$id") || rc=$?
+  [ "$rc" -ne 0 ] || fail "a tmux spawn was admitted over a Herdr journal-bearing record"$'\n'"$out"
+  assert_contains "$out" "already has a task record" "the tmux spawn was not refused as an existing record"
+  assert_grep "spawn_gen=earlier-gen" "$home/state/$id.meta" "the refused spawn replaced the existing incarnation"
+  pass "a journal-bearing task is refused on another backend"
+}
+
+test_a_journal_bearing_task_is_refused_on_another_backend

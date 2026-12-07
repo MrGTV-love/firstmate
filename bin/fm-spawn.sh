@@ -2649,7 +2649,9 @@ spawn_refuse_if_away_spend_cap
 # a record is recovered with --relaunch, never replaced by a fresh spawn.
 spawn_stop_undispatchable() {  # <row-state>
   if [ -e "$STATE/$ID.meta" ] || [ -L "$STATE/$ID.meta" ]; then
-    if [ "$KIND" != secondmate ] && case "$1" in 'in_flight no no'|'queued no no'|-) true ;; *) false ;; esac \
+    local want_backend
+    if [ "$BACKEND_SET" -eq 1 ]; then want_backend=$BACKEND_ARG; else want_backend=$(fm_backend_name); fi
+    if [ "$KIND" != secondmate ] && [ "$want_backend" = herdr ] && case "$1" in 'in_flight no no'|'queued no no'|-) true ;; *) false ;; esac \
       && fm_backend_source herdr && fm_backend_herdr_presentation_enabled "$CONFIG" "$STATE"; then
       local journal
       journal=$(fm_backend_herdr_projection_journal_path "$STATE" "$ID")
@@ -5911,7 +5913,7 @@ else
   fi
   if [ "$RELAUNCH" != 1 ] && [ "$KIND" != secondmate ] && [ -f "$STATE/$ID.meta" ]; then
     FM_BACKLOG_TASK_PHASE=$(FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" FM_CREW_STATE_ROW_OVERRIDE=none \
-      "$SCRIPT_DIR/fm-crew-state.sh" "$ID" --phase 2>&1)
+      FM_CREW_STATE_ENDPOINT_OVERRIDE=unknown "$SCRIPT_DIR/fm-crew-state.sh" "$ID" --phase 2>&1)
     spawn_stop_undispatchable -
   fi
   fm_backlog_transition_skip_event "$ID"

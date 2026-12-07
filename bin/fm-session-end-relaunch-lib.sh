@@ -385,6 +385,12 @@ fm_session_end_relaunch_consider() {  # <state-dir> <id>
     fi
     rm -f "$refusal_file"
   fi
+  [ ! -e "$state/$id.backlog-close" ] && [ ! -L "$state/$id.backlog-close" ] || return 0
+  marker="$state/$id.control-exit"
+  if [ -f "$marker" ] && [ ! -L "$marker" ]; then
+    marker_gen=$(sed -n 's/^gen=//p' "$marker" | head -1)
+    [ "$marker_gen" != "$gen" ] || return 0
+  fi
   recent=$(fm_session_end_count_attempts "$state" "$id" "$FM_SESSION_END_MIN_SECS") || return 1
   day=$(fm_session_end_count_attempts "$state" "$id" "$FM_SESSION_END_DAY_SECS") || return 1
   handled=$(fm_session_end_handled_path "$state" "$id")
@@ -406,12 +412,6 @@ fm_session_end_relaunch_consider() {  # <state-dir> <id>
   if [ -n "$which" ] && [ "$handled_gen" = "$gen" ] && [ "$handled_seq" = "$seq" ] \
      && [ "$handled_outcome" = "capped-$which" ]; then
     return 0
-  fi
-  [ ! -e "$state/$id.backlog-close" ] && [ ! -L "$state/$id.backlog-close" ] || return 0
-  marker="$state/$id.control-exit"
-  if [ -f "$marker" ] && [ ! -L "$marker" ]; then
-    marker_gen=$(sed -n 's/^gen=//p' "$marker" | head -1)
-    [ "$marker_gen" != "$gen" ] || return 0
   fi
   last=$(last_status_line "$state/$id.status" 2>/dev/null || true)
   [ "$(status_line_verb "$last" 2>/dev/null || true)" != "done" ] || return 0

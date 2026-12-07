@@ -1118,7 +1118,10 @@ fm_janitor_release_one() {  # <home> <state> <data> <id> <status-line>
   if [ "$rc" -ne 0 ]; then
     reason=${out##*$'\n'}
     [ -n "$reason" ] || reason="fm-control exit returned $rc"
-    fm_janitor_record_refusal "$state" "$id" "$status_line" "$reason" "$now"
+    case "$reason" in
+      *phase-read-timeout*) ;;
+      *) fm_janitor_record_refusal "$state" "$id" "$status_line" "$reason" "$now" ;;
+    esac
     FM_JANITOR_ACTION_CLASS=janitor-refused
     FM_JANITOR_ACTION_DETAIL=$reason
     return 0
