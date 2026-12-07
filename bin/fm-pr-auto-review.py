@@ -104,7 +104,9 @@ non-empty Definition Of Done (the brief's `## Definition Of Done (task)` section
 that named file; otherwise the head is held as `review pack not built: contract source missing: <names>` and nothing runs.
 Those Definition Of Done sources must name at least one item id, read by bin/fm-dod-lib.sh's fm_dod_item_ids;
 otherwise the head is held as `review pack not built: contract has no DoD item ids` before any reader is asked,
-no model is burned, and the merge is Main's. The pack's dod-items.txt lists the ids, one `<tier> <stage> <id>`
+no model is burned, and the merge is Main's. A source that reader reads only in part, because an item in it is
+malformed, holds the head the same way as `review pack not built: Definition Of Done has a malformed item: <problem>`,
+so a PASS is never checked against a subset of the items; a repaired contract is read on the same head. The pack's dod-items.txt lists the ids, one `<tier> <stage> <id>`
 line each with tier mandatory or supporting and stage now or after-merge, and the request records them for
 the grade check.
 The protected-class decision reads every review row recorded for the exact head, whoever recorded it
@@ -554,26 +556,32 @@ def parse_report(path, sha):
 
 
 def dod_item_ids(texts):
-    """{id: {tier, stage}} for every Definition Of Done item in texts ((text, inline|file) pairs) by fm_dod_item_ids, or None when that reader fails.
+    """(ids, problem): ids maps each Definition Of Done item id in texts ((text, inline|file) pairs) to its {tier, stage}
+    as fm_dod_item_ids reads them, and problem is None or why the contract cannot be read whole.
 
-    When two sources name one id, mandatory wins over supporting and a stage due now over after-merge.
+    A source fm_dod_item_ids reads only in part (status 2) makes the contract unreadable, named by the first problem it
+    reports, so a PASS is never checked against a subset of the items. When two sources name one id, mandatory wins over
+    supporting and a stage due now over after-merge.
     """
-    script = '. "$1/fm-dod-lib.sh" || exit 3; shift; while [ "$#" -ge 2 ]; do fm_dod_item_ids "$1" "$2"; shift 2; done; exit 0'
-    done = run(["bash", "-c", script, "fm-pr-auto-review", str(BIN), *[part for pair in texts for part in pair]])
-    if done.returncode != 0:
-        return None
-    ids = {}
-    for line in done.stdout.splitlines():
-        parts = line.split(" ", 2)
-        if len(parts) != 3:
-            continue
-        tier, stage, ident = parts
-        known = ids.setdefault(ident, {"tier": tier, "stage": stage})
-        if tier == "mandatory":
-            known["tier"] = tier
-        if stage == "now":
-            known["stage"] = stage
-    return ids
+    ids, script = {}, '. "$1/fm-dod-lib.sh" || exit 3; fm_dod_item_ids "$2" "$3"'
+    for text, scope in texts:
+        done = run(["bash", "-c", script, "fm-pr-auto-review", str(BIN), text, scope])
+        if done.returncode == 2:
+            problem = next((line.strip() for line in done.stderr.splitlines() if line.strip()), "a problem it did not name")
+            return ids, f"Definition Of Done has a malformed item: {problem[:200]}"
+        if done.returncode not in (0, 1):
+            return ids, "the Definition Of Done reader (bin/fm-dod-lib.sh) failed"
+        for line in done.stdout.splitlines():
+            parts = line.split(" ", 2)
+            if len(parts) != 3:
+                continue
+            tier, stage, ident = parts
+            known = ids.setdefault(ident, {"tier": tier, "stage": stage})
+            if tier == "mandatory":
+                known["tier"] = tier
+            if stage == "now":
+                known["stage"] = stage
+    return ids, None
 
 
 def dod_grades(path, ids):
@@ -1132,9 +1140,9 @@ def request_read(home, task, url, sha, base, side, meta, view, plan, model_id, c
     contract, absent, packed_brief_sha = contract_text_with_brief(home, task, dod_texts)
     if absent:
         return f"contract source missing: {', '.join(absent)}"
-    dod_ids = dod_item_ids(dod_texts)
-    if dod_ids is None:
-        return "the Definition Of Done reader (bin/fm-dod-lib.sh) failed"
+    dod_ids, unreadable = dod_item_ids(dod_texts)
+    if unreadable:
+        return unreadable
     if not dod_ids:
         return "contract has no DoD item ids"
     contract_base = contract

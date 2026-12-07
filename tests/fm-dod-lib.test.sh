@@ -1552,7 +1552,7 @@ test_worker_role_renders_shared_rubric
 
 # An independent review grades exactly the ids the spawn's criteria check reads, in either shape.
 test_dod_item_ids_follow_the_criteria_parse() {
-  local item legacy canonical field out
+  local item legacy canonical field out rc
   item='Source: a. Expected: b. Verify: c. Edge/negative: d. Evidence place: e. Authority: grader'
   legacy=$(printf '## Definition Of Done (task)\n### Mandatory items\nG1 %s\n- G2.x %s Stage: after-merge\nLIVE %s\nStage: after-merge.\n### Supporting items\nS1 Source: prose here, never an item.\n' "$item" "$item" "$item")
   out=$(fm_dod_item_ids "$legacy" inline) || fail "the legacy items were not read"
@@ -1563,7 +1563,7 @@ test_dod_item_ids_follow_the_criteria_parse() {
     out=$(fm_dod_criteria_text_problem_list "G1 $item $field" file) || fail "the shape check passed '$field'"
     assert_contains "$out" "mandatory item G1 has $([ "$field" = 'Stage:' ] && echo 'an empty Stage' || echo 'Stage later, not after-merge')" \
       "the shape check did not name the invalid '$field'"
-    expect_code 'mandatory now G1' "$(fm_dod_item_ids "G1 $item $field" file)" "an invalid Stage must leave the item due now"
+    expect_code 'mandatory now G1' "$(fm_dod_item_ids "G1 $item $field" file 2>/dev/null)" "an invalid Stage must leave the item due now"
   done
   canonical='## Definition Of Done'
   for field in 'C1** *(mandatory)* first' 'C2** *(supporting)* second'; do
@@ -1573,8 +1573,16 @@ test_dod_item_ids_follow_the_criteria_parse() {
   expect_code $'mandatory now C1\nsupporting now C2' "$out" "the canonical ids carry their tier"
   out=$(fm_dod_item_ids "F1 $item" file) || fail "a DoD file's item was not read"
   expect_code 'mandatory now F1' "$out" "a DoD file needs no heading"
-  if fm_dod_item_ids 'G1 fixture item.' file >/dev/null; then fail "prose without item fields must name no id"; fi
-  pass "fm_dod_item_ids prints the tier, stage and id of every item the criteria parse reads, an invalid Stage is a shape problem, and prose names none"
+  rc=0; fm_dod_item_ids 'G1 fixture item.' file >/dev/null 2>&1 || rc=$?
+  expect_code 1 "$rc" "prose without item fields must name no id"
+  # A read that drops or flags an item is status 2: what parsed still prints, and the problem goes to stderr.
+  rc=0; out=$(fm_dod_item_ids "$canonical"$'\n- **LIVE** *(mandatory, graded after delivery by Main)* x\n  - Basis: a' inline \
+    2>"$TMP_ROOT/ids.err") || rc=$?
+  expect_code "2 mandatory now C1 supporting now C2" "$rc $(printf '%s' "$out" | tr '\n' ' ')" "a partial tiered read must return 2 with what parsed"
+  assert_grep 'canonical item LIVE needs exactly one mandatory or supporting tier' "$TMP_ROOT/ids.err" "the dropped item's problem was not reported"
+  rc=0; fm_dod_item_ids "$(printf 'G1 %s\nG2 Source: a. Expected: b.' "$item")" file >/dev/null 2>&1 || rc=$?
+  expect_code 2 "$rc" "a legacy read with a malformed item must return 2"
+  pass "fm_dod_item_ids prints the tier, stage and id of every item the criteria parse reads, returns 2 when the parse also reports a problem, and prose names none"
 }
 
 test_dod_item_ids_follow_the_criteria_parse
@@ -1608,7 +1616,7 @@ test_tiered_items_carry_and_check_their_stage() {
     fi
     case $stage in none|later|empty) want='mandatory now LIVE' ;; *) want='mandatory after-merge LIVE' ;; esac
     # The review reads the brief's own section, as bin/fm-pr-auto-review.py hands it over.
-    expect_code "$want" "$(fm_dod_item_ids "$items" inline)" "tiered Stage $stage carried the wrong stage"
+    expect_code "$want" "$(fm_dod_item_ids "$items" inline 2>/dev/null)" "tiered Stage $stage carried the wrong stage"
   done
   pass "a tiered item's Stage reaches the review's ids, an unmarked one is due now, and an invalid, empty or repeated Stage stops the spawn"
 }

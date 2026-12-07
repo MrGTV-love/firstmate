@@ -14,7 +14,8 @@
 #   Boundary: the lane's step, its events and state, the review record and the forge merge call.
 # - Invariant: a PASS counts only when it grades every Definition Of Done id once, each mandatory one
 #   Passed unless the contract marks it `Stage: after-merge`, which may also be Planned, in either
-#   contract shape, and a contract with no ids is held before any reader runs.
+#   contract shape, and a contract with no ids, or with an item malformed past reading, is held
+#   before any reader runs.
 #   Authority: the design's step 7 and docs/review-rubric.md. Boundary: the same lane outputs.
 
 # shellcheck source=tests/fm-pr-merge-helpers.sh
@@ -267,10 +268,13 @@ test_a_pass_must_grade_every_dod_item() {
   pass "a PASS grades every DoD id once: a skipped, duplicated, Failed, Unverified, Blocked or Planned id due now burns the model; a Planned id the contract marks after-merge passes and is named"
 }
 
+rr_tiered_item() {  # <id> <tier text> [<field line>]: one item in the defining skill's tiered shape
+  printf -- '- **%s** *(%s)* After the merge, the default branch serves the change.\n' "$1" "$2"
+  printf '  - %s\n' 'Basis: fixture.' 'Expected: fixture.' 'Verify: fixture.' 'Edge/negative: fixture.' 'Evidence: fixture.' \
+    'Authority: grader' ${3:+"$3"}
+}
 rr_tiered_brief() {  # <case_dir> [<stage line>]: the brief's DoD is one tiered mandatory item, LIVE
-  auto_write_brief "$1" "$(printf -- '- **LIVE** *(mandatory)* After the merge, the default branch serves the change.\n'
-    printf '  - %s\n' 'Basis: fixture.' 'Expected: fixture.' 'Verify: fixture.' 'Edge/negative: fixture.' 'Evidence: fixture.' \
-      'Authority: grader' ${2:+"$2"})"
+  auto_write_brief "$1" "$(rr_tiered_item LIVE mandatory ${2:+"$2"})"
 }
 
 test_a_tiered_contract_defers_an_item_by_its_stage_too() {
@@ -331,6 +335,26 @@ test_a_contract_without_dod_ids_is_held_before_any_reader() {
   pass "a contract whose Definition Of Done names no item id is held before any reader and read once repaired"
 }
 
+test_a_contract_with_a_malformed_item_is_held_before_any_reader() {
+  local case_dir n
+  # Main's live contracts annotate LIVE's tier, which the tiered check refuses, so LIVE alone would drop out of the ids.
+  case_dir=$(auto_case rr-malformed-item)
+  auto_write_brief "$case_dir" "$(rr_tiered_item G1 mandatory; rr_tiered_item LIVE 'mandatory, graded after delivery by Main')"
+  auto_step "$case_dir"; auto_step "$case_dir"
+  expect_code 0 "$(auto_calls "$case_dir")" \
+    "malformed: no reader may run on part of the contract; packed ids: $(tr '\n' ' ' 2>/dev/null < "$(rr_pack "$case_dir" "$AUTO_SONNET")/dod-items.txt")"
+  n=$(find "$case_dir/state/.pr-auto-review/task-x1.d" -maxdepth 1 -name '*.run' 2>/dev/null | wc -l | tr -d ' ')
+  expect_code 0 "$n" "malformed: no request may be written, so no model is burned"
+  expect_code "held: review pack not built: Definition Of Done has a malformed item: canonical item LIVE needs exactly one mandatory or supporting tier" \
+    "$(auto_state "$case_dir")" "malformed: the hold must name the problem"
+  expect_code 1 "$(auto_count 'pr-review:task-x1' "$case_dir/state/.wake-queue")" "malformed: Main must be woken once"
+  auto_write_brief "$case_dir" "$(rr_tiered_item G1 mandatory; rr_tiered_item LIVE mandatory)"
+  rr_rounds "$case_dir" 1
+  expect_code 1 "$(auto_calls "$case_dir")" "malformed: the repaired contract must be read on the same head"
+  expect_code "PASS $AUTO_SONNET" "$(rr_readers "$case_dir")" "malformed: the repaired contract's PASS must record"
+  pass "a contract with an item malformed past reading is held before any reader, naming the problem, and read once repaired"
+}
+
 test_an_unsupported_harness_or_a_missing_skill_launches_nothing() {
   local case_dir sha tree
   case_dir=$(rr_case agy)
@@ -365,6 +389,7 @@ review_runner_test_cases=(
   test_a_tiered_contract_defers_an_item_by_its_stage_too
   test_a_deferred_item_the_contract_does_not_mark_holds_for_main
   test_a_contract_without_dod_ids_is_held_before_any_reader
+  test_a_contract_with_a_malformed_item_is_held_before_any_reader
   test_an_unsupported_harness_or_a_missing_skill_launches_nothing
 )
 fm_test_run_cases "${review_runner_test_cases[@]}" -- "$@"

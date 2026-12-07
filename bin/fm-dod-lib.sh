@@ -861,11 +861,15 @@ fm_dod_criteria_text_problem_list() {  # <text> <inline|file> [emit-ids]
 
 # Print every criterion the parse above reads in <text> as `<tier> <stage> <id>`,
 # tier mandatory or supporting and stage now or a valid Stage value, one line
-# each in contract order, and return 0; return 1 when it reads none. The id
-# grammar, tier and stage come from that one parse, so an independent reader
-# grades exactly the ids a spawn checked.
+# each in contract order, and each problem that parse reports on stderr. Return
+# 0 when it reads at least one item and reports no problem, and 1 when it reads
+# none. Return 2 when it reads some items but also reports a problem, such as an
+# item malformed past reading: the items it printed are then not the whole
+# contract, so a caller must treat it as unreadable rather than grade a subset.
+# The id grammar, tier and stage come from that one parse, so an independent
+# reader grades exactly the ids a spawn checked.
 fm_dod_item_ids() {  # <text> <inline|file>
-  local line tier stage id found=1
+  local line tier stage id found=1 problem=0
   while IFS= read -r line; do
     case $line in
       $'\t'*)
@@ -873,8 +877,13 @@ fm_dod_item_ids() {  # <text> <inline|file>
         printf '%s %s %s\n' "$tier" "$stage" "$id"
         found=0
         ;;
+      ?*)
+        printf '%s\n' "$line" >&2
+        problem=1
+        ;;
     esac
   done < <(fm_dod_criteria_text_problem_list "$1" "$2" 1)
+  [ "$found" -eq 1 ] || [ "$problem" -eq 0 ] || return 2
   return "$found"
 }
 
