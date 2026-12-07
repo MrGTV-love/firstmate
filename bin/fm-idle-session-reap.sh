@@ -199,19 +199,51 @@ classify_task() {
   fi
 }
 
+# One scan spends a bounded phase-read budget (fm_idle_reap_phase_budget_begin);
+# a task read after it is spent parks as a transient timeout. The scan starts
+# after the last task a scan served, kept in $REAP_DIR/.phase-cursor, so a stuck
+# task spends one scan's budget at the front and never starves the tasks after it.
+phase_scan_begin() {
+  local cursor="$REAP_DIR/.phase-cursor" last='' meta start=0 i
+  local -a all
+  PHASE_SCAN_FRONT=1
+  PHASE_SCAN_METAS=()
+  fm_idle_reap_phase_budget_begin
+  if [ -f "$cursor" ] && [ ! -L "$cursor" ]; then
+    { IFS= read -r last < "$cursor"; } 2>/dev/null || last=
+  fi
+  all=()
+  for meta in "$STATE"/*.meta; do
+    [ -e "$meta" ] && all+=("$meta")
+  done
+  for i in "${!all[@]}"; do
+    [ "${all[i]}" != "$STATE/$last.meta" ] || start=$((i + 1))
+  done
+  PHASE_SCAN_METAS=(${all[@]+"${all[@]:start}"} ${all[@]+"${all[@]:0:start}"})
+}
+
+phase_scan_served() {  # <task-id>
+  if [ "$PHASE_SCAN_FRONT" = 1 ] || [ "$SECONDS" -lt "$FM_IDLE_REAP_PHASE_DEADLINE" ]; then
+    mkdir -p "$REAP_DIR" 2>/dev/null || true
+    { printf '%s\n' "$1" > "$REAP_DIR/.phase-cursor.$$" && mv -f -- "$REAP_DIR/.phase-cursor.$$" "$REAP_DIR/.phase-cursor"; } 2>/dev/null || true
+  fi
+  PHASE_SCAN_FRONT=0
+}
+
 scan_all() {
   local meta id
   ROWS=()
   REAP_READY=()
   REAP_READY_LINES=()
-  for meta in "$STATE"/*.meta; do
-    [ -e "$meta" ] || continue
+  phase_scan_begin
+  for meta in ${PHASE_SCAN_METAS[@]+"${PHASE_SCAN_METAS[@]}"}; do
     id=${meta##*/}
     id=${id%.meta}
     case "$id" in
       ''|.*|*[!A-Za-z0-9._-]*) continue ;;
     esac
     classify_task "$id"
+    phase_scan_served "$id"
   done
 }
 
@@ -283,7 +315,7 @@ reap_one() {  # <task-id> <status-line>
     add_row teardown-refused "$id" - - "$reason"
   fi
   case "$reason" in
-    *"parked: phase unknown: phase-read-timeout · "*) return 0 ;;
+    "REFUSED: automatic reap ineligible: parked: phase unknown: phase-read-timeout · "*) return 0 ;;
   esac
   record_refusal "$id" "$last" "$reason"
 }
@@ -300,8 +332,8 @@ cmd_janitor_scan() {
   [ -d "$STATE" ] || die "state directory not found: $STATE"
   load_reap_libs
   ROWS=()
-  for meta in "$STATE"/*.meta; do
-    [ -e "$meta" ] || continue
+  phase_scan_begin
+  for meta in ${PHASE_SCAN_METAS[@]+"${PHASE_SCAN_METAS[@]}"}; do
     id=${meta##*/}
     id=${id%.meta}
     case "$id" in
@@ -311,6 +343,7 @@ cmd_janitor_scan() {
     [ -n "$kind" ] || kind=ship
     fm_janitor_classify "$FM_HOME" "$STATE" "$DATA" "$id"
     add_row "$JANITOR_CLASS" "$id" "$kind" "$JANITOR_AGE" "$JANITOR_REASON"
+    phase_scan_served "$id"
   done
   print_rows
 }

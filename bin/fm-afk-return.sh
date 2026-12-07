@@ -583,6 +583,25 @@ render_return_brief() {  # <evidence-file> <blockers-file> <since-epoch> <drain-
     printf '  (no away-posture record for this window; legacy away flag only)\n'
   fi
 
+  # Each task's phase (bin/fm-crew-state.sh owns the table) is read once, under
+  # a total budget; a task past it reads as a transient timeout, never as quiet.
+  PHASE_TASKS=()
+  PHASE_LINES=()
+  phase_deadline=$((SECONDS + 60))
+  for meta in "$STATE"/*.meta; do
+    [ -f "$meta" ] || continue
+    task=$(basename "$meta"); task=${task%.meta}
+    # A silent backlog read would hold each task for the 900s no-progress limit while the return lock is held; a read takes about 2s, so 10s bounds it, per task, so one stuck task never hides another.
+    # measured: value=10 date=2026-12-06 host=Mac-Studio margin=5x (fm-crew-state.sh <id> --phase on a lab home took 1.7-2.0 s)
+    if [ "$SECONDS" -ge "$phase_deadline" ]; then
+      phase='phase: unknown · reason: phase-read-timeout · the return brief phase-read budget is spent'
+    elif ! phase=$(FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" FM_DATA_OVERRIDE="$DATA" \
+      fm_run_timed 10 "$SCRIPT_DIR/fm-crew-state.sh" "$task" --phase 2>/dev/null); then
+      phase='phase: unknown · reason: phase-read-timeout · the phase read did not finish'
+    fi
+    PHASE_TASKS+=("$task")
+    PHASE_LINES+=("$phase")
+  done
   # 3. waiting on the captain.
   printf 'Waiting on you:\n'
   count=0
@@ -621,6 +640,16 @@ render_return_brief() {  # <evidence-file> <blockers-file> <since-epoch> <drain-
 $open
 EOF
   done
+  for ((i = 0; i < ${#PHASE_TASKS[@]}; i++)); do
+    case "${PHASE_LINES[i]}" in
+      'phase: waiting-captain · '*)
+        if ! printf '%s\n' "${held:-}" | grep -qF -- "${PHASE_TASKS[i]}"; then
+          count=$((count + 1))
+          printf '  - %s: captain hold awaiting your answer (its hold date has passed)\n' "${PHASE_TASKS[i]}"
+        fi
+        ;;
+    esac
+  done
   rows=$(printf '%s\n' "$STORE_ROWS" | awk -F '\t' '$3 == "captain" && $6 != "true" { printf "  - %s: %s\n", $2, $5 }')
   if [ -n "$rows" ] && [ "$drained" -eq 1 ]; then
     count=$((count + 1))
@@ -648,15 +677,9 @@ EOF
   done < "$blockers"
   # A task whose phase (bin/fm-crew-state.sh owns the table) waits on firstmate
   # for its own declared failure; a closed or captain-held one is not listed.
-  for meta in "$STATE"/*.meta; do
-    [ -f "$meta" ] || continue
-    task=$(basename "$meta"); task=${task%.meta}
-    # A silent backlog read would hold each task for the 900s no-progress limit while the return lock is held; a read takes about 2s, so 10s bounds it, per task, so one stuck task never hides another.
-    # measured: value=10 date=2026-12-06 host=Mac-Studio margin=5x (fm-crew-state.sh <id> --phase on a lab home took 1.7-2.0 s)
-    if ! phase=$(FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" FM_DATA_OVERRIDE="$DATA" \
-      fm_run_timed 10 "$SCRIPT_DIR/fm-crew-state.sh" "$task" --phase 2>/dev/null); then
-      phase='phase: unknown · reason: phase-read-timeout · the phase read did not finish'
-    fi
+  for ((i = 0; i < ${#PHASE_TASKS[@]}; i++)); do
+    task=${PHASE_TASKS[i]}
+    phase=${PHASE_LINES[i]}
     case "$phase" in
       'phase: waiting-firstmate · reason: failed · '*)
         count=$((count + 1))

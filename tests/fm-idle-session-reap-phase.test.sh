@@ -201,3 +201,35 @@ test_the_phase_read_never_probes_the_endpoint() {
 test_a_worker_with_a_dated_hold_or_dependency_is_parked
 test_the_phase_read_never_probes_the_endpoint
 test_a_wedged_backlog_read_parks_tasks_without_waiting_per_task
+
+# A scan spends a bounded phase-read budget, and the next scan starts after the
+# last task served: a task whose read always stalls costs one scan's budget at
+# the front, then yields to the tasks behind it.
+test_a_stuck_task_does_not_starve_later_tasks_across_scans() {
+  local home out fakebin
+  home=$(make_home rotating)
+  fakebin="$TMP_ROOT/rotating-bin"
+  mkdir -p "$fakebin"
+  printf '## In flight\n\n## Queued\n\n## Done\n' > "$home/data/backlog.md"
+  # shellcheck disable=SC2016 # stub body: expands when the stub runs, not here
+  printf '#!/bin/sh\ncase "$1" in\n  --version) echo 99.0.0; exit 0 ;;\n  show) echo "show $2" >> "$SHOW_LOG"; exec sleep 40 ;;\nesac\necho "--archive-body --body-file mv <id> [<id>...]"\n' > "$fakebin/tasks-axi"
+  chmod +x "$fakebin/tasks-axi"
+  : > "$TMP_ROOT/rotating-shows.log"
+  for id in rot-a rot-b rot-c; do
+    mk_task "$home" "$id" ship idle "done [at=$OLD]: PR https://github.com/acme/widget/pull/41 checks green"
+  done
+  out=$(FM_IDLE_REAP_PHASE_BUDGET_SECS=1 SHOW_LOG="$TMP_ROOT/rotating-shows.log" PATH="$fakebin:$PATH" run_reap "$home" scan) \
+    || fail "first scan failed: $out"
+  [ "$(cat "$TMP_ROOT/rotating-shows.log")" = "show rot-a" ] \
+    || fail "the first scan did not spend its budget on the front task alone: $(cat "$TMP_ROOT/rotating-shows.log")"
+  for id in rot-b rot-c; do
+    expect_class "$out" "$id" parked "$id past the spent budget was not parked"
+  done
+  out=$(FM_IDLE_REAP_PHASE_BUDGET_SECS=1 SHOW_LOG="$TMP_ROOT/rotating-shows.log" PATH="$fakebin:$PATH" run_reap "$home" scan) \
+    || fail "second scan failed: $out"
+  grep -q '^show rot-b$' "$TMP_ROOT/rotating-shows.log" \
+    || fail "a stuck front task starved the next task across scans: $(cat "$TMP_ROOT/rotating-shows.log")"
+  pass "a stuck task does not starve later tasks across scans"
+}
+
+test_a_stuck_task_does_not_starve_later_tasks_across_scans

@@ -59,3 +59,21 @@ test_return_brief_lists_a_task_whose_phase_is_unreadable() {
 }
 
 test_return_brief_lists_a_task_whose_phase_is_unreadable
+
+# An unanswered captain hold whose date has passed is no longer listed as held
+# by the backlog, yet its phase is still waiting-captain: the brief lists it.
+test_return_brief_lists_an_expired_captain_hold() {
+  local dir out
+  dir="$TMP_ROOT/brief-expired-hold"
+  install_runner "$dir"
+  contract_in "$dir" enter --words 'merge the fix when green' >/dev/null 2>&1 || fail "could not confirm the away-posture record"
+  printf 'window=synthetic:fm-stale-hold\nbackend=tmux\nkind=ship\n' > "$dir/home/state/stale-hold.meta"
+  printf 'failed: the build never linked\n' > "$dir/home/state/stale-hold.status"
+  touch "$dir/home/state/.last-watcher-beat"
+  : > "$dir/home/state/.fake-drain"
+  out=$(FM_CREW_STATE_ROW_OVERRIDE="in_flight no no captain 2020-01-01" run_return "$dir" begin 2>&1) || true
+  assert_contains "$out" '  - stale-hold: captain hold awaiting your answer' "an expired captain hold vanished from the brief"
+  pass "the return brief lists an expired captain hold"
+}
+
+test_return_brief_lists_an_expired_captain_hold

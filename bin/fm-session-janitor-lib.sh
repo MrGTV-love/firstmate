@@ -1119,7 +1119,7 @@ fm_janitor_release_one() {  # <home> <state> <data> <id> <status-line>
     reason=${out##*$'\n'}
     [ -n "$reason" ] || reason="fm-control exit returned $rc"
     case "$reason" in
-      *"parked: phase unknown: phase-read-timeout · "*) ;;
+      "REFUSED: janitor exit ineligible: parked: phase unknown: phase-read-timeout · "*) ;;
       *) fm_janitor_record_refusal "$state" "$id" "$status_line" "$reason" "$now" ;;
     esac
     FM_JANITOR_ACTION_CLASS=janitor-refused
@@ -1193,6 +1193,7 @@ fm_janitor_sweep() {  # <home> <state> <data> <task-id...>
   fm_refuse_if_gate_agent
   fm_janitor_prune_refusals "$state"
   budget=$(fm_janitor_budget)
+  ! declare -F fm_idle_reap_phase_budget_begin >/dev/null 2>&1 || fm_idle_reap_phase_budget_begin
   for id in "$@"; do
     [ -n "$id" ] || continue
     [ "$used" -lt "$budget" ] || break

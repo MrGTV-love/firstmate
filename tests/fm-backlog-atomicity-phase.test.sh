@@ -258,6 +258,7 @@ test_a_wedged_endpoint_probe_does_not_hold_the_refusal
 # stops at its first session check, a controlled boundary that never starts a
 # real server or touches the workstation's own session.
 install_failing_herdr() {  # <case-dir>
+  unset FM_BACKEND_HERDR_CLIENT_SESSION FM_BACKEND_HERDR_BIN
   # shellcheck disable=SC2016 # stub body: expands when the stub runs, not here
   printf '#!/bin/sh\necho "$*" >> "%s"\nexit 1\n' "$1/herdr-calls" > "$1/fakebin/herdr"
   chmod +x "$1/fakebin/herdr"
@@ -321,3 +322,29 @@ test_status_evidence_naming_a_timeout_does_not_refuse_the_herdr_recovery() {
 }
 
 test_status_evidence_naming_a_timeout_does_not_refuse_the_herdr_recovery
+
+# An expired captain hold reads waiting-captain; its raw row looks unheld, but
+# the Herdr recovery exception must not admit a held-for-captain record.
+test_an_expired_captain_hold_refuses_the_herdr_recovery() {
+  local case_dir id home out rc=0
+  id=atomic-journal-captain-c42
+  case_dir=$(make_home journal-captain "$id")
+  home=$(home_of "$case_dir")
+  add_item "$case_dir" "$id"
+  start_item "$case_dir" "$id"
+  write_task_meta "$case_dir" "$id" ship no-mistakes "spawn_gen=earlier-gen"
+  printf 'on\n' > "$home/config/herdr-presentation-spaces"
+  printf 'token\n' > "$home/state/$id.herdr-presentation"
+  printf '%s\n' "working: started" > "$home/state/$id.status"
+  install_failing_herdr "$case_dir"
+  tasks-axi hold "$id" --reason "pick the api" --kind captain --until 2020-01-01 --file "$(backlog_of "$case_dir")" >/dev/null \
+    || fail "fixture: could not record the expired captain hold"
+  out=$(FM_BACKEND=herdr run_ship_spawn "$case_dir" "$id") || rc=$?
+  [ "$rc" -ne 0 ] || fail "an expired captain hold admitted the Herdr recovery"$'\n'"$out"
+  assert_contains "$out" "already has a task record" "the refusal did not name the existing record"
+  assert_contains "$out" "phase: waiting-captain" "the refusal did not carry the captain-hold phase"
+  assert_absent "$case_dir/herdr-calls" "the refused spawn reached the Herdr recovery path"
+  pass "an expired captain hold refuses the Herdr recovery"
+}
+
+test_an_expired_captain_hold_refuses_the_herdr_recovery

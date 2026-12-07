@@ -109,6 +109,13 @@ fm_idle_reap_frozen() {  # <home> <state> <data> <id>
   return 0
 }
 
+fm_idle_reap_phase_budget_begin() {
+  local secs=${FM_IDLE_REAP_PHASE_BUDGET_SECS:-60}
+  case "$secs" in ''|*[!0-9]*) secs=60 ;; esac
+  [ "$secs" -gt 0 ] 2>/dev/null || secs=60
+  FM_IDLE_REAP_PHASE_DEADLINE=$((SECONDS + secs))
+}
+
 fm_idle_reap_classify() {
   local home=$1 state=$2 data=$3 id=$4 meta="$2/$4.meta" pr remote busy phase verb status msg evidence open age now hold_rc=0
   local grace=1800 memo_applies=1
@@ -171,7 +178,9 @@ fm_idle_reap_classify() {
   # read probes no endpoint: every declaration it parks is parked alive or gone.
   # A silent backlog read would hold each task for the 900s no-progress limit; a read takes about 2s, so 10s bounds it, per task, so one stuck task never hides another.
   # measured: value=10 date=2026-12-06 host=Mac-Studio margin=5x (fm-crew-state.sh <id> --phase on a lab home took 1.7-2.0 s)
-  if phase=$(FM_HOME="$home" FM_STATE_OVERRIDE="$state" FM_DATA_OVERRIDE="$data" FM_CREW_STATE_ENDPOINT_OVERRIDE=unknown \
+  if [ -n "${FM_IDLE_REAP_PHASE_DEADLINE:-}" ] && [ "$SECONDS" -ge "$FM_IDLE_REAP_PHASE_DEADLINE" ]; then
+    phase="phase: unknown · reason: phase-read-timeout · the scan phase-read budget is spent"
+  elif phase=$(FM_HOME="$home" FM_STATE_OVERRIDE="$state" FM_DATA_OVERRIDE="$data" FM_CREW_STATE_ENDPOINT_OVERRIDE=unknown \
     fm_run_timed 10 "$FM_IDLE_REAP_LIB_DIR/fm-crew-state.sh" "$id" --phase 2>/dev/null); then
     :
   else
