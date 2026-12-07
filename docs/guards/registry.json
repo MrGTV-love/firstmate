@@ -190,7 +190,8 @@
     "relaunch-refuses-primary-checkout",
     "stow-guard-compaction-ask",
     "test-run-no-local-sweep",
-    "review-no-same-premise-patch-loop"
+    "review-no-same-premise-patch-loop",
+    "prepush-fast-ci-guards"
   ],
   "guards": [
     {
@@ -9041,6 +9042,44 @@
         {
           "file": "bin/fm-pr-auto-review.py",
           "match": "refused automatic re-review at {sha[:12]}:"
+        }
+      ]
+    },
+    {
+      "id": "prepush-fast-ci-guards",
+      "version": "1",
+      "owner": "bin/fm-prepush-hook.sh",
+      "emitters": [
+        "bin/fm-prepush-hook.sh"
+      ],
+      "invariant": "A git push never leaves the host when a fast CI guard fails locally.",
+      "layer": "runtime-block",
+      "source": "bin/fm-fast-guards.sh (coverage, pr-guards, doc-audience, changed-file lint) invoked from the managed Git pre-push hook",
+      "trigger": "git push runs the installed pre-push hook and bin/fm-fast-guards.sh exits nonzero without FM_ALLOW_UNCHECKED_PUSH=1, or worktree/hook resolution fails",
+      "decision": "deny",
+      "fail_direction": "closed",
+      "remedy": "Fix the reported guard violation and verify locally with bin/fm-fast-guards.sh before pushing (emergency override: FM_ALLOW_UNCHECKED_PUSH=1).",
+      "budget": 1,
+      "budget_reason": "One refusal per attempted git push with failing fast CI guards; fixing the violation clears the next push.",
+      "telemetry": "state/guard-events.jsonl; one prepush-fast-ci-guards event per check decision.",
+      "test": "tests/fm-prepush-hook.test.sh",
+      "tier": "C",
+      "harm": "reversible",
+      "proxy": false,
+      "proxy_reason": "",
+      "precheck_gap": "",
+      "exemptions": [],
+      "instrumented": true,
+      "status": "active",
+      "sites": [
+        {
+          "file": "bin/fm-prepush-hook.sh",
+          "match": "fm-prepush-hook: refused:",
+          "count": 16
+        },
+        {
+          "file": "bin/fm-prepush-hook.sh",
+          "match": "fm-guard-event.sh\" prepush-fast-ci-guards"
         }
       ]
     }
