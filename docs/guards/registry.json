@@ -1149,11 +1149,7 @@
         },
         {
           "file": "bin/fm-slot-provision-lib.sh",
-          "match": "echo \"error: git refused the move of pooled copy '$slot' to $target after this spawn had prepared it"
-        },
-        {
-          "file": "bin/fm-slot-provision-lib.sh",
-          "match": "fm_slot_skip \"$slot\" not_fast_forward \"git refused the move to $target and a second read shows no change"
+          "match": "echo \"error: git refused the move of pooled copy '$slot' to $target (${note}it is $(fm_slot_where \"$slot\")"
         },
         {
           "file": "bin/fm-spawn.sh",
@@ -4228,6 +4224,10 @@
         {
           "file": "bin/fm-control.sh",
           "match": "die \"task $ID's worktree HEAD exists but cannot be resolved; refusing to relaunch from an unreadable checkout\""
+        },
+        {
+          "file": "bin/fm-control-worktree-lib.sh",
+          "match": "echo \"error: the fresh copy's HEAD does not contain the recorded head $head ($source), and it could not be held and proved in custody; refusing relocation\" >&2"
         },
         {
           "file": "bin/fm-control.sh",

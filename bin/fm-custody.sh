@@ -124,9 +124,16 @@ fm_custody_holder() {  # <checkout> <task> <sha>
 
 # Moves the anchor and archive refs of every task into custody, once per
 # repository (see the header).
+FM_CUSTODY_MIGRATED_STORE=
 fm_custody_migrate() {  # <checkout>
   local checkout=$1 name sha task
-  [ "$(git -C "$checkout" config --bool --get fm.custodyMigrated 2>/dev/null)" != true ] || return 0
+  if [ -n "$FM_CUSTODY_STORE" ] && [ "$FM_CUSTODY_MIGRATED_STORE" = "$FM_CUSTODY_STORE" ]; then
+    return 0
+  fi
+  if [ "$(git -C "$checkout" config --bool --get fm.custodyMigrated 2>/dev/null)" = true ]; then
+    FM_CUSTODY_MIGRATED_STORE=$FM_CUSTODY_STORE
+    return 0
+  fi
   local rows
   rows=$(fm_custody_list "$checkout" refs/fm/anchor refs/heads/archive) || return 1
   while IFS=$'\t' read -r name sha; do
@@ -150,7 +157,7 @@ fm_custody_migrate() {  # <checkout>
         ;;
     esac
   done <<<"$rows"
-  git -C "$checkout" config --bool fm.custodyMigrated true
+  git -C "$checkout" config --bool fm.custodyMigrated true && FM_CUSTODY_MIGRATED_STORE=$FM_CUSTODY_STORE
 }
 
 # Creates refs/fm/custody/<task>/<sha> at <sha> and verifies it, or finds it
@@ -201,12 +208,22 @@ fm_custody_default_name() {  # <checkout>
 }
 
 # Resolves the base prove compares with into the FM_TASK_COPY_DEFAULT_* globals.
+FM_CUSTODY_BASE_CACHE_STORE=
+FM_CUSTODY_BASE_CACHE_REF=
+FM_CUSTODY_USE_BASE_CACHE=${FM_CUSTODY_USE_BASE_CACHE:-0}
+FM_CUSTODY_VERDICT=
+FM_CUSTODY_WHY=
 fm_custody_base() {  # <checkout> [<ref>]
-  local name
+  local name resolved
   if [ -z "${2:-}" ]; then
     name=$(fm_custody_default_name "$1") || return 1
     fm_task_copy_resolve_default "$1" "$1" "$name" no-fetch
     return
+  fi
+  if [ "$FM_CUSTODY_USE_BASE_CACHE" = 1 ] && [ -n "$FM_CUSTODY_STORE" ] \
+    && [ "$FM_CUSTODY_BASE_CACHE_STORE" = "$FM_CUSTODY_STORE" ] \
+    && [ "$FM_CUSTODY_BASE_CACHE_REF" = "$2" ]; then
+    return 0
   fi
   FM_TASK_COPY_DEFAULT_REF=
   FM_TASK_COPY_DEFAULT_COMMIT=$(git -C "$1" rev-parse --verify --quiet "$2^{commit}" 2>/dev/null) || return 1
@@ -215,6 +232,8 @@ fm_custody_base() {  # <checkout> [<ref>]
     || [ "$?" = 1 ] || return 1
   FM_TASK_COPY_DEFAULT_REF=$(git -C "$1" rev-parse --verify --quiet --symbolic-full-name "$2" 2>/dev/null) || true
   [ -n "$FM_TASK_COPY_DEFAULT_REF" ] || FM_TASK_COPY_DEFAULT_REF=$2
+  FM_CUSTODY_BASE_CACHE_STORE=$FM_CUSTODY_STORE
+  FM_CUSTODY_BASE_CACHE_REF=$2
 }
 
 # 0 landed, 1 not landed, 2 the comparison could not be made. Needs
@@ -251,6 +270,10 @@ fm_custody_scratch_drop() {
 }
 
 fm_custody_unknown() {  # <json> <why>
+  # shellcheck disable=SC2034 # Output globals for in-process callers.
+  FM_CUSTODY_VERDICT=unknown
+  # shellcheck disable=SC2034 # Output globals for in-process callers.
+  FM_CUSTODY_WHY=$2
   if [ "$1" = 1 ]; then
     printf '{"verdict":"unknown","why":%s,"base":null,"tips":[],"custody":[]}\n' "$(fm_custody_json_string "$2")"
   else
@@ -339,6 +362,10 @@ fm_custody_prove() {  # [--json] [--base <ref>] <checkout> <task> [<ref>...]
   done
   fm_custody_scratch_drop
   [ "$verdict" != unproven ] || why="not landed and not in custody:$unproven"
+  # shellcheck disable=SC2034 # Output globals for in-process callers.
+  FM_CUSTODY_VERDICT=$verdict
+  # shellcheck disable=SC2034 # Output globals for in-process callers.
+  FM_CUSTODY_WHY=$why
   if [ "$json" = 1 ]; then
     printf '{"verdict":"%s","why":%s,"base":%s,"base_commit":"%s","tips":[%s],"custody":[%s]}\n' "$verdict" \
       "$(fm_custody_json_string "$why")" "$(fm_custody_json_string "$FM_TASK_COPY_DEFAULT_REF")" "$FM_TASK_COPY_DEFAULT_COMMIT" "$tips_json" "$custody_json"

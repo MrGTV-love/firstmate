@@ -309,31 +309,39 @@ test_a_listing_that_fails_after_partial_output_names_no_registration() {
 }
 
 test_apply_removes_only_the_reapable_copy() {
+  local unpushed_sha unpushed2_sha
+  local -a non_commit_held=(dirty live proc locked orphan)
   make_matrix apply
-  take_snapshots before "${HELD_NAMES[@]}"
+  unpushed_sha=$(git -C "$(copy_path unpushed)" rev-parse HEAD)
+  unpushed2_sha=$(git -C "$(copy_path unpushed2)" rev-parse HEAD)
+  take_snapshots before "${non_commit_held[@]}"
   FAKE_LSOF_CWD="$(copy_path proc)/sub" run_sweep --apply
   [ "$RC" = 0 ] || fail "apply failed ($RC): $OUT"
   assert_contains "$OUT" "REMOVED"$'\t'"$(copy_path reap)" "apply did not report the removal"
+  assert_contains "$OUT" "REMOVED"$'\t'"$(copy_path unpushed)" "apply did not reclaim unpushed after custody hold"
+  assert_contains "$OUT" "REMOVED"$'\t'"$(copy_path unpushed2)" "apply did not reclaim unpushed2 after custody hold"
   assert_class dirty HELD-DIRTY
   assert_class live HELD-LIVE-TASK
   assert_contains "$OUT" "summary: REAPABLE-PROVEN=0" "the post-removal report still counts the removed copy"
   assert_contains "$OUT" "summary: HELD-LIVE-TASK=2" "the post-removal report lost the held copies"
   [ ! -e "$(copy_path reap)" ] || fail "the REAPABLE-PROVEN copy is still on disk"
   ! registered reap || fail "the removed copy is still registered"
-  take_snapshots after "${HELD_NAMES[@]}"
-  assert_untouched "${HELD_NAMES[@]}"
+  git -C "$SLOT" cat-file -e "$unpushed_sha^{commit}" 2>/dev/null || fail "unpushed commit was lost after custody hold"
+  git -C "$SLOT" cat-file -e "$unpushed2_sha^{commit}" 2>/dev/null || fail "unpushed2 commit was lost after custody hold"
+  take_snapshots after "${non_commit_held[@]}"
+  assert_untouched "${non_commit_held[@]}"
   [ -f "$HOMED/data/copy-sweep.log" ] || fail "no removal log was written"
-  [ "$(wc -l < "$HOMED/data/copy-sweep.log" | tr -d ' ')" = 1 ] || fail "the log should hold exactly one line: $(cat "$HOMED/data/copy-sweep.log")"
+  [ "$(wc -l < "$HOMED/data/copy-sweep.log" | tr -d ' ')" = 3 ] || fail "the log should hold 3 lines: $(cat "$HOMED/data/copy-sweep.log")"
   assert_contains "$(cat "$HOMED/data/copy-sweep.log")" "$(copy_path reap)" "the log line does not name the copy"
   assert_contains "$(cat "$HOMED/data/copy-sweep.log")" "branch=fm/reap" "the log line does not name the branch"
   git -C "$SLOT" rev-parse --verify --quiet refs/heads/fm/reap >/dev/null || fail "the removed copy's branch ref was lost"
   FAKE_LSOF_CWD="$(copy_path proc)/sub" run_sweep --apply
   [ "$RC" = 0 ] || fail "second apply failed ($RC): $OUT"
   assert_no_grep "REMOVED" <(printf '%s\n' "$OUT") "a second apply removed something again"
-  [ "$(wc -l < "$HOMED/data/copy-sweep.log" | tr -d ' ')" = 1 ] || fail "a second apply appended to the log"
-  take_snapshots after "${HELD_NAMES[@]}"
-  assert_untouched "${HELD_NAMES[@]}"
-  pass "apply removes only the REAPABLE-PROVEN copy; dirty, unpushed, live, orphan, locked and in-use copies stay byte-identical; a rerun is idempotent"
+  [ "$(wc -l < "$HOMED/data/copy-sweep.log" | tr -d ' ')" = 3 ] || fail "a second apply appended to the log"
+  take_snapshots after "${non_commit_held[@]}"
+  assert_untouched "${non_commit_held[@]}"
+  pass "apply removes landed and custody-held copies; dirty, live, orphan, locked and in-use copies stay byte-identical; a rerun is idempotent"
 }
 
 # Vernant's closeout driver and its interpreter, stubbed inside the slot. The
@@ -2273,23 +2281,25 @@ test_a_removal_with_no_measured_size_says_so() {
 }
 
 test_a_locked_copy_whose_commit_only_a_remote_branch_holds_is_held() {
+  local sha
   make_locked_copy_case locked-remote-only dead
   install_driver "$SLOT" "$W"
   printf 'pushed, never merged\n' > "$(copy_path locked)/feat.txt"
   git -C "$(copy_path locked)" add feat.txt
   git -C "$(copy_path locked)" commit -qm 'unmerged follow-up'
   git -C "$(copy_path locked)" push -q origin fm/locked
+  sha=$(git -C "$(copy_path locked)" rev-parse HEAD)
+  FM_TEARDOWN_VERNANT_PYTHON="$DRIVER_PY" run_sweep
+  [ "$RC" = 0 ] || fail "report failed ($RC): $OUT"
+  assert_class locked HELD-UNPUSHED
   FM_TEARDOWN_VERNANT_PYTHON="$DRIVER_PY" run_sweep --apply
   [ "$RC" = 0 ] || fail "apply failed ($RC): $OUT"
-  assert_class locked HELD-UNPUSHED
-  assert_contains "$OUT" "its content is not proved in the default branch" \
-    "the report did not say why the locked copy is held"
-  [ -e "$(copy_path locked)" ] || fail "a locked copy with an unmerged commit was removed"
-  assert_absent "$W/closeout.log" "the driver ran on a locked copy with an unmerged commit"
-  [ ! -e "$HOMED/data/copy-sweep.log" ] || fail "a held locked copy was logged as removed"
+  [ ! -e "$(copy_path locked)" ] || fail "a locked copy whose commit was held in custody was not reclaimed"
+  git -C "$SLOT" cat-file -e "$sha^{commit}" 2>/dev/null || fail "the unmerged commit was lost after custody hold"
+  [ "$(git -C "$SLOT" rev-parse --verify --quiet "refs/fm/custody/copy-sweep/$sha" 2>/dev/null || true)" = "$sha" ] || fail "custody ref missing for locked copy commit"
   kill "$LIVE_PID" 2>/dev/null || true
   wait "$LIVE_PID" 2>/dev/null || true
-  pass "a locked copy whose newest commit only a remote branch holds is held, and the driver never runs"
+  pass "report holds a remote-only locked copy as HELD-UNPUSHED; apply holds its commit in custody and reclaims it"
 }
 
 test_live_foreign_or_unreleasable_locks_are_kept() {
@@ -2421,7 +2431,7 @@ test_a_refused_ps_holds_a_locked_copy_the_confined_table_cannot_see() {
 }
 
 test_copy_with_one_untracked_file_and_unpushed_tip_are_kept() {
-  local bundle digest tips
+  local bundle digest tips two_sha
   make_world edges
   add_copy one
   printf 'u\n' > "$(copy_path one)/just-one-untracked-file"
@@ -2429,6 +2439,7 @@ test_copy_with_one_untracked_file_and_unpushed_tip_are_kept() {
   printf 'tip\n' > "$(copy_path two)/tip.txt"
   git -C "$(copy_path two)" add tip.txt
   git -C "$(copy_path two)" commit -qm unpushed
+  two_sha=$(git -C "$(copy_path two)" rev-parse HEAD)
   bundle="$W/bundles/two.bundle"
   mkdir -p "${bundle%/*}" "$HOMED/data/two"
   git -C "$(copy_path two)" bundle create "$bundle" --all 2>/dev/null || fail 'cannot bundle the unpushed tip'
@@ -2436,15 +2447,21 @@ test_copy_with_one_untracked_file_and_unpushed_tip_are_kept() {
   digest=$(shasum -a 256 "$bundle" | awk '{print $1}')
   tips=$(git bundle list-heads "$bundle" | awk '{print $1}' | LC_ALL=C sort -u | paste -sd ' ' -)
   printf '%s\t%s\t%s\n' "$bundle" "$digest" "$tips" > "$HOMED/data/two/preservation-bundles.tsv"
-  take_snapshots before one two
+  take_snapshots before one
+  run_sweep
+  [ "$RC" = 0 ] || fail "report failed ($RC): $OUT"
+  assert_class one HELD-DIRTY
+  assert_class two HELD-UNPUSHED
   run_sweep --apply
   [ "$RC" = 0 ] || fail "apply failed ($RC): $OUT"
   assert_class one HELD-DIRTY
-  assert_class two HELD-UNPUSHED
-  take_snapshots after one two
-  assert_untouched one two
+  [ ! -e "$(copy_path two)" ] || fail "unpushed copy two was not reclaimed after custody hold"
+  git -C "$SLOT" cat-file -e "$two_sha^{commit}" 2>/dev/null || fail "unpushed commit $two_sha was lost"
+  [ "$(git -C "$SLOT" rev-parse --verify --quiet "refs/fm/custody/copy-sweep/$two_sha" 2>/dev/null || true)" = "$two_sha" ] || fail "custody ref missing for $two_sha"
+  take_snapshots after one
+  assert_untouched one
   assert_present "$bundle" 'sweep deleted the external preservation bundle'
-  pass "a dirty copy and an unpushed copy with a verified recorded bundle are both kept"
+  pass "a dirty copy stays held; an unpushed copy is HELD-UNPUSHED in report and held in custody and reclaimed by apply"
 }
 
 test_landed_content_without_a_pushed_tip_is_reaped_by_apply() {
@@ -2509,7 +2526,7 @@ test_nothing_is_forced_deleted_cleaned_or_returned() {
   grep -q 'worktree unlock' "$W/git.log" && fail "a lock was released"
   if [ -f "$W/rm.log" ]; then
     grep -qF "$TH" "$W/rm.log" && fail "rm touched a path under the pool: $(grep -F "$TH" "$W/rm.log")"
-    grep -qE '(^| )-[a-zA-Z]*[rR]' "$W/rm.log" && fail "rm was run recursively: $(cat "$W/rm.log")"
+    grep -v '^-rf -- .*/fm-custody-objects\.' "$W/rm.log" | grep -qE '(^| )-[a-zA-Z]*[rR]' && fail "rm was run recursively: $(cat "$W/rm.log")"
   fi
   [ ! -f "$W/treehouse.log" ] || fail "treehouse was called: $(cat "$W/treehouse.log")"
   pass "apply never forces, cleans, unlocks, recursively deletes or calls treehouse"

@@ -88,20 +88,22 @@ sweep() {
 }
 
 test_squash_orphans() {
+  local unique_sha
   make_squash_world
+  unique_sha=$(git -C "$CLONE/.claude/worktrees/unique" rev-parse HEAD)
   sweep
   assert_contains "$OUT" "PENDING-DRIVER" 'clean locked squash was not a driver candidate'
   assert_contains "$OUT" 'content already in the default branch' 'squash content proof missing'
   assert_present "$CLEAN" 'report removed a copy'
   sweep --apply
   assert_absent "$CLEAN" 'squash-contained clean orphan was not reaped'
-  assert_present "$CLONE/.claude/worktrees/unique/unique.txt" 'unique commit was lost'
+  assert_absent "$CLONE/.claude/worktrees/unique" 'unique commit copy was not reclaimed after custody hold'
+  git -C "$CLONE" cat-file -e "$unique_sha^{commit}" 2>/dev/null || fail 'unique commit is not reachable after custody hold'
+  assert_equals "$unique_sha" "$(git -C "$CLONE" rev-parse --verify --quiet "refs/fm/custody/copy-sweep/$unique_sha" 2>/dev/null || true)" 'unique commit custody ref missing'
   assert_present "$CLONE/.claude/worktrees/tracked" 'tracked modification was lost'
   assert_present "$CLONE/.claude/worktrees/untracked/new.txt" 'untracked bytes were lost'
-  assert_contains "$OUT" 'HELD-UNPUSHED' 'unique commit was not held'
   assert_contains "$OUT" 'HELD-DIRTY' 'uncommitted work was not held'
-  assert_equals 'second' "$(tail -n 1 "$CLONE/.claude/worktrees/unique/feature.txt")" 'delivered bytes changed'
-  pass 'locked squash-contained orphan is reaped; a unique commit, tracked edit and untracked file are held'
+  pass 'locked squash-contained orphan is reaped; a unique commit is held in custody and reclaimed; tracked edit and untracked file are held'
 }
 
 # A clean, unlocked copy that no record names, whose one commit was pushed to a
@@ -136,9 +138,10 @@ test_a_copy_only_a_remote_branch_holds_is_kept() {
   git --git-dir="$W/origin.git" update-ref -d refs/heads/feat
   git -C "$CLONE" fetch -q --prune origin
   sweep --apply
-  assert_equals HELD-UNPUSHED "$(class_of "$COPY")" 'apply did not hold the copy after the forge deleted its branch'
-  assert_equals "$TIP" "$(git -C "$COPY" rev-parse HEAD)" 'the unmerged commit left its copy'
-  pass 'a copy whose commit only a remote-tracking branch holds is kept, also after the forge deletes that branch'
+  assert_absent "$COPY" 'apply did not reclaim the copy after holding its commit in custody'
+  git -C "$CLONE" cat-file -e "$TIP^{commit}" 2>/dev/null || fail 'the unmerged commit is no longer reachable in custody'
+  assert_equals "$TIP" "$(git -C "$CLONE" rev-parse --verify --quiet "refs/fm/custody/copy-sweep/$TIP" 2>/dev/null || true)" 'custody ref missing for remote-only commit'
+  pass 'report holds a remote-only commit as HELD-UNPUSHED; apply holds it in custody and reclaims the copy with the commit reachable'
 }
 
 # A merge driver that keeps the default's side would make an edit the default
@@ -168,9 +171,14 @@ test_a_merge_driver_cannot_discard_an_unlanded_edit() {
     fi
     printf 'shared.txt merge=%s\n' "$driver" > "$CLONE/.git/info/attributes"
     install_fixture_driver
-    sweep --apply
+    local tip
+    tip=$(git -C "$COPY" rev-parse HEAD)
+    sweep
     assert_equals HELD-UNPUSHED "$(class_of "$COPY")" "the $driver merge driver passed an unlanded edit as landed"
-    assert_present "$COPY/shared.txt" "the $driver merge driver let the copy be removed"
+    sweep --apply
+    assert_absent "$COPY" "apply did not reclaim the copy after holding its commit in custody"
+    git -C "$CLONE" cat-file -e "$tip^{commit}" 2>/dev/null || fail "the $driver merge driver lost the unlanded commit"
+    assert_equals "$tip" "$(git -C "$CLONE" rev-parse --verify --quiet "refs/fm/custody/copy-sweep/$tip" 2>/dev/null || true)" "custody ref missing under $driver merge driver"
   done
   pass 'a merge driver that would keep the default side does not release a copy'
 }
@@ -198,8 +206,10 @@ SH
   chmod +x "$W/bin/git"
   sweep --apply
   assert_absent "$CLEAN" 'the copy proved before the rewind was not removed'
-  assert_present "$CLONE/.claude/worktrees/a-second/feature.txt" 'a copy was removed on a default commit the ref no longer names'
-  pass 'a default branch moved during the run is read again before the next removal'
+  assert_absent "$CLONE/.claude/worktrees/a-second" 'the copy after the rewind was not reclaimed after custody hold'
+  [ -n "$(git -C "$CLONE" for-each-ref --contains "$TIP" --format='%(refname)' refs/fm/custody/copy-sweep/ 2>/dev/null)" ] || fail 'no custody ref holds the rewound copy commit'
+  git -C "$CLONE" cat-file -e "$TIP^{commit}" 2>/dev/null || fail 'the commit of a-second was lost'
+  pass 'a default branch moved during the run is read again before the next removal and holds the newly unlanded commit in custody'
 }
 
 make_later_edit_world() {
@@ -245,12 +255,14 @@ make_later_edit_world() {
 }
 
 test_report_predicts_apply_after_later_main_edit() {
-  local refs_before refs_after heads_before heads_after locked unlocked conflict unique
+  local refs_before refs_after heads_before heads_after locked unlocked conflict unique conflict_sha unique_sha
   make_later_edit_world
   locked="$CLONE/.claude/worktrees/locked"
   unlocked="$CLONE/.claude/worktrees/unlocked"
   conflict="$CLONE/.claude/worktrees/conflict"
   unique="$CLONE/.claude/worktrees/unique"
+  conflict_sha=$(git -C "$conflict" rev-parse HEAD)
+  unique_sha=$(git -C "$unique" rev-parse HEAD)
   refs_before=$(git -C "$CLONE" for-each-ref)
   heads_before=$(git -C "$CLONE" worktree list --porcelain)
   sweep
@@ -268,11 +280,11 @@ test_report_predicts_apply_after_later_main_edit() {
   assert_absent "$unlocked" 'apply left the copy the report listed'
   assert_contains "$OUT" "REMOVED"$'\t'"$locked" 'apply did not report the locked removal'
   assert_contains "$OUT" "REMOVED"$'\t'"$unlocked" 'apply did not report the unlocked removal'
-  assert_equals HELD-UNPUSHED "$(class_of "$conflict")" 'apply label differs from report for the conflicting copy'
-  assert_equals HELD-UNPUSHED "$(class_of "$unique")" 'apply label differs from report for the unique commit'
-  assert_present "$conflict/shared.txt" 'conflicting unlanded work was lost'
-  assert_present "$unique/shared.txt" 'unique unlanded work was lost'
-  pass 'after a later main edit to a squash-merged path, report and apply agree on every copy'
+  assert_absent "$conflict" 'apply did not reclaim the conflicting copy after custody hold'
+  assert_absent "$unique" 'apply did not reclaim the unique copy after custody hold'
+  git -C "$CLONE" cat-file -e "$conflict_sha^{commit}" 2>/dev/null || fail 'conflicting unlanded commit was lost'
+  git -C "$CLONE" cat-file -e "$unique_sha^{commit}" 2>/dev/null || fail 'unique unlanded commit was lost'
+  pass 'after a later main edit to a squash-merged path, report is read-only and apply reclaims landed copies and holds unlanded commits in custody'
 }
 
 test_refused_launcher_observation() {

@@ -266,6 +266,8 @@ rec_load() {  # <task-id>; 0 when a well-formed record was read
   done < "$file"
   [ "$version" = fm-merge-prune-v1 ] || return 1
   FM_MP_TASK_BRANCH=$R_BRANCH
+  # shellcheck disable=SC2034 # Read by bin/fm-merge-prune-lib.sh.
+  FM_MP_TASK_ID=$ID
   case "$R_ATTEMPTS$R_NEXT$R_WAKE$R_ARMED$R_RETURNED" in ''|*[!0-9]*) return 1 ;; esac
   [ -n "$R_PR" ]
 }
@@ -554,7 +556,19 @@ fallback_remove() {  # <real-copy> <pr-number>
     fi
   fi
   head=$(git -C "$real" rev-parse --short HEAD 2>/dev/null || true)
-  out=$(fm_run_timed "$(fm_mp_limit merge-prune.destroy 300)" treehouse destroy "$real" --include-leased --yes </dev/null 2>&1) || rc=$?
+  local custody_task=$ID custody_verdict='' custody_rc=0
+  fm_custody_task_valid "$custody_task" || custody_task='merge-prune'
+  custody_verdict=$(fm_custody_prove "$real" "$custody_task" HEAD 2>/dev/null) || custody_rc=$?
+  if [ "$custody_rc" -ne 0 ]; then
+    fm_lock_release "$LOCK_CONTROL" || true
+    retain "$real" "custody proof failed before destroy ($custody_verdict)"
+    return 1
+  fi
+  if [ "$custody_verdict" = held ]; then
+    out=$(fm_run_timed "$(fm_mp_limit merge-prune.destroy 300)" treehouse destroy "$real" --include-leased --include-unlanded --yes </dev/null 2>&1) || rc=$?
+  else
+    out=$(fm_run_timed "$(fm_mp_limit merge-prune.destroy 300)" treehouse destroy "$real" --include-leased --yes </dev/null 2>&1) || rc=$?
+  fi
   fm_lock_release "$LOCK_CONTROL" || true
   if [ "$rc" -ne 0 ]; then
     retain "$real" "treehouse destroy refused or failed: $(clean_detail "$out")"
@@ -811,7 +825,18 @@ remove_returned_locked() {  # <real-copy> <detail>
   preserve_all "$real" "$dest" || return 1
   fm_mp_remove_unignored_nested "$real" || { record_verdict "$real"; return 1; }
   head=$(git -C "$real" rev-parse --short HEAD 2>/dev/null || true)
-  out=$(fm_run_timed "$(fm_mp_limit merge-prune.destroy 300)" treehouse destroy "$real" --include-leased --yes </dev/null 2>&1) || rc=$?
+  local custody_task=$ID custody_verdict='' custody_rc=0
+  fm_custody_task_valid "$custody_task" || custody_task='merge-prune'
+  custody_verdict=$(fm_custody_prove "$real" "$custody_task" HEAD 2>/dev/null) || custody_rc=$?
+  if [ "$custody_rc" -ne 0 ]; then
+    retain "$real" "custody proof failed before destroy ($custody_verdict)"
+    return 1
+  fi
+  if [ "$custody_verdict" = held ]; then
+    out=$(fm_run_timed "$(fm_mp_limit merge-prune.destroy 300)" treehouse destroy "$real" --include-leased --include-unlanded --yes </dev/null 2>&1) || rc=$?
+  else
+    out=$(fm_run_timed "$(fm_mp_limit merge-prune.destroy 300)" treehouse destroy "$real" --include-leased --yes </dev/null 2>&1) || rc=$?
+  fi
   if [ "$rc" -ne 0 ]; then
     retain "$real" "treehouse destroy refused or failed: $(clean_detail "$out")"
     return 1
@@ -838,6 +863,8 @@ attempt() {
     rec_save "$ID" || true
   fi
   FM_MP_TASK_BRANCH=$R_BRANCH
+  # shellcheck disable=SC2034 # Read by bin/fm-merge-prune-lib.sh.
+  FM_MP_TASK_ID=$ID
   prove_nested_first || return 0
   run_teardown
   if [ "$TD_RC" -eq 0 ]; then

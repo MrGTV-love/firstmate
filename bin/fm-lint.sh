@@ -691,6 +691,23 @@ fm_lint_run_fixed_waits() {
   python3 "$SELF_DIR/fm-test-fixed-waits.py" check ${targets[@]+"${targets[@]}"}
 }
 
+# Every discard command in bin/ (treehouse return|destroy, git worktree remove,
+# git branch -D, git update-ref -d, git reset --hard, git clean -ff*) must live
+# in a function that calls bin/fm-custody.sh prove (or fm_custody_prove).
+# bin/fm-discard-lint.py owns the patterns and ratchet allowlist.
+fm_lint_run_discard_predicate() {
+  local path
+  local -a targets=()
+  [ -r "$SELF_DIR/fm-discard-lint.py" ] || return 0
+  if [ "$EXPLICIT_PATHS" -eq 1 ]; then
+    for path in "${ROOTS[@]}"; do
+      case "$path" in bin/*|./bin/*|"$ROOT"/bin/*) [ -f "$path" ] && targets+=("$path") ;; esac
+    done
+    [ "${#targets[@]}" -gt 0 ] || return 0
+  fi
+  python3 "$SELF_DIR/fm-discard-lint.py" check ${targets[@]+"${targets[@]}"}
+}
+
 # Backend adapters belong behind tasks-axi. Keep direct Beads CLI invocations
 # out of firstmate's core scripts so every configured backend follows the same
 # lifecycle path. The same pass keeps the supervision grace and the watcher
@@ -1845,6 +1862,7 @@ if [ "$CHANGED_MODE" -eq 1 ] && [ "$ROOT_COUNT" -eq 0 ]; then
   fm_lint_run_backend_purity || overall_rc=$?
   fm_lint_pin_literals || overall_rc=$?
   fm_lint_run_fixed_waits || overall_rc=$?
+  fm_lint_run_discard_predicate || overall_rc=$?
   fm_lint_run_workflows || overall_rc=$?
   exit "$overall_rc"
 fi
@@ -2246,6 +2264,7 @@ purity_rc=0
 fm_lint_run_backend_purity || purity_rc=$?
 fm_lint_pin_literals || purity_rc=$?
 fm_lint_run_fixed_waits || purity_rc=$?
+fm_lint_run_discard_predicate || purity_rc=$?
 if [ "$overall_rc" -eq 0 ] && [ "$purity_rc" -ne 0 ]; then
   overall_rc=$purity_rc
 fi

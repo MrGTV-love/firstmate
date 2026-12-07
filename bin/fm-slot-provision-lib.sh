@@ -33,6 +33,14 @@ FM_SLOT_EXPECT_REFS=
 # 1 once fm_slot_prepare_base has written anything to the copy (a detach or a custody ref). From then on the copy is no
 # longer "untouched by this spawn", so a failed move is never a skip (rule Q).
 FM_SLOT_PREPARED=0
+FM_SLOT_MOVE_NEEDS_HOLD=0
+FM_SLOT_CUSTODY_TASK=${FM_SLOT_CUSTODY_TASK-}
+
+FM_SLOT_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if ! declare -F fm_custody_prove >/dev/null 2>&1; then
+  # shellcheck source=bin/fm-custody.sh
+  . "$FM_SLOT_LIB_DIR/fm-custody.sh"
+fi
 
 fm_slot_required() { # <project> <copy>
   [ -f "$1/scripts/git-stability/provision_existing_slot.py" ] ||
@@ -2531,7 +2539,7 @@ fm_slot_skip() { # <slot> <reason-code> <detail>
 # reason that means "could not tell" refuses the whole spawn instead: it is never "no holder" and never "clean".
 fm_slot_skip_is_known() { # <reason-code>
   case "$1" in
-    dirty_tree|live_holder|ignored_collision|not_fast_forward|head_not_target|stale_submodule) return 0 ;;
+    dirty_tree|live_holder|ignored_collision|stale_submodule) return 0 ;;
   esac
   return 1
 }
@@ -3256,6 +3264,7 @@ fm_slot_prove_idle() {
   # A proof is of one copy. The reason of an earlier copy's skip must not survive into a record written for this one
   # (Main 1939 N-1); a skip in this proof sets it again.
   FM_SLOT_SKIP_REASON=
+  FM_SLOT_MOVE_NEEDS_HOLD=0
   # The proof never clears what the preparation recorded (FM_SLOT_PREPARED, FM_SLOT_PREPARE_DETACHED): a copy is re-proved
   # after it was prepared on the relaunch and freshen routes, and a refusal after that is still a failure. The state is
   # cleared where a new copy is acquired (spawn_skip_copy) and starts at zero for the process (Main 1925 F1).
@@ -3304,17 +3313,16 @@ fm_slot_prove_idle() {
         :
       else
         out=$?
-        fm_slot_proof_drop
         if [ "$out" = 1 ]; then
-          if git -C "$slot" merge-base --is-ancestor "$target" "$head" 2>/dev/null; then
-            fm_slot_skip "$slot" head_not_target "HEAD $head is ahead of the target $target and keeps its commits"
-          else
-            fm_slot_skip "$slot" not_fast_forward "HEAD $head is not an ancestor of the target $target (the copy holds commits the target lacks)"
-          fi
+          # HEAD is ahead of or diverged from target: fm_slot_apply_move holds
+          # it in refs/fm/custody/<task>/<head>, proves custody, and detaches to
+          # target instead of skipping the copy.
+          FM_SLOT_MOVE_NEEDS_HOLD=1
         else
+          fm_slot_proof_drop
           fm_slot_skip "$slot" unknown_git_read "the ancestry of HEAD and the target cannot be read"
+          return
         fi
-        return
       fi
     fi
   fi
@@ -3327,7 +3335,9 @@ fm_slot_prove_idle() {
 # refuses the spawn (Main 1886 CUT, rule Q). The comparison starts at the FIRST snapshot (the proof's), never a later one.
 fm_slot_apply_move() {
   local slot=$1 target=$2 snap=$FM_SLOT_PROOF_SNAPSHOT after head attached mode out merge_out detached_flag expect=$FM_SLOT_EXPECT_REFS rc=0 prepared=$FM_SLOT_PREPARED note
+  local needs_hold=${FM_SLOT_MOVE_NEEDS_HOLD:-0} custody_task='' custody_rc=0
   FM_SLOT_EXPECT_REFS=
+  FM_SLOT_MOVE_NEEDS_HOLD=0
   [ -n "$snap" ] && [ -f "$snap" ] || { echo "error: pooled copy '$slot' was not proven idle before the move" >&2; return 1; }
   after="$FM_SLOT_PROOF_DIR/after.json"
   head=$(fm_slot_probe field "$snap" head 2>/dev/null) || head=
@@ -3339,7 +3349,36 @@ fm_slot_apply_move() {
   mode=same
   if [ "$head" != "$target" ]; then
     mode=refused
-    if merge_out=$(git -C "$slot" -c core.hooksPath=/dev/null merge --ff-only --quiet "$target" 2>&1); then
+    if [ "$needs_hold" = 1 ]; then
+      custody_task=${FM_SLOT_CUSTODY_TASK:-${ID:-slot-move}}
+      fm_custody_task_valid "$custody_task" || custody_task='slot-move'
+      custody_rc=0
+      fm_custody_prove --base "$target" "$slot" "$custody_task" "$head" >/dev/null 2>&1 || custody_rc=$?
+      if [ "$custody_rc" = 1 ]; then
+        if ! fm_custody_hold "$slot" "$custody_task" "$head" >/dev/null 2>&1; then
+          fm_slot_proof_drop
+          FM_SLOT_SKIP_REASON=custody_hold_failed
+          echo "error: pooled copy '$slot' could not hold commit $head in custody before moving to $target; the copy is left as it is and no worker is admitted" >&2
+          return 1
+        fi
+        expect="${expect:+$expect }refs/fm/custody/$custody_task/$head=$head"
+        custody_rc=0
+        fm_custody_prove --base "$target" "$slot" "$custody_task" "$head" >/dev/null 2>&1 || custody_rc=$?
+      fi
+      if [ "$custody_rc" != 0 ]; then
+        fm_slot_proof_drop
+        FM_SLOT_SKIP_REASON=custody_unproven
+        echo "error: pooled copy '$slot' failed custody proof for $head before moving to $target; the copy is left as it is and no worker is admitted" >&2
+        return 1
+      fi
+      prepared=1
+      FM_SLOT_PREPARED=1
+      attached=''
+      detached_flag=1
+      if merge_out=$(git -C "$slot" -c core.hooksPath=/dev/null checkout --quiet --detach "$target" 2>&1); then
+        mode=moved
+      fi
+    elif merge_out=$(git -C "$slot" -c core.hooksPath=/dev/null merge --ff-only --quiet "$target" 2>&1); then
       mode=moved
     fi
   fi
@@ -3360,16 +3399,12 @@ fm_slot_apply_move() {
     return 1
   fi
   if [ "$mode" = refused ]; then
-    if [ "$prepared" = 1 ]; then
-      FM_SLOT_SKIP_REASON=refused_after_preparation
-      note=
-      [ -z "$expect" ] || note="the custody ref ${expect%%=*} was created; "
-      [ "$detached_flag" != 1 ] || note="${note}this spawn's preparation detached the copy from its branch; "
-      echo "error: git refused the move of pooled copy '$slot' to $target after this spawn had prepared it (${note}it is $(fm_slot_where "$slot")${out:+; $out}); nothing is switched back, the copy is left exactly as it is, and no worker is admitted" >&2
-      return 1
-    fi
-    fm_slot_skip "$slot" not_fast_forward "git refused the move to $target and a second read shows no change to this copy ($(printf '%s' "$merge_out" | sed -n '1p'))${out:+; $out}"
-    return
+    FM_SLOT_SKIP_REASON=refused_after_preparation
+    note=
+    [ -z "$expect" ] || note="the custody ref ${expect%%=*} was created; "
+    [ "$detached_flag" != 1 ] || note="${note}this spawn's preparation detached the copy from its branch; "
+    echo "error: git refused the move of pooled copy '$slot' to $target (${note}it is $(fm_slot_where "$slot")${out:+; $out}; $(printf '%s' "$merge_out" | sed -n '1p')); nothing is switched back, the copy is left exactly as it is, and no worker is admitted" >&2
+    return 1
   fi
   return 0
 }

@@ -150,18 +150,25 @@ test_control_clean_slot_behind_the_target_moves() {
 }
 
 test_detached_extra_commit_is_skipped() {
+  local old_tip
   make_world detached-extra
   commit_in_slot mine.txt
+  old_tip=$(git -C "$W_SLOT" rev-parse HEAD)
   advance_origin advanced.txt
-  expect_skip "a detached HEAD with one commit the target lacks is skipped, the commit kept" not_fast_forward
-  [ -f "$W_SLOT/mine.txt" ] || fail "the unlanded commit's file is gone"
+  expect_moved "a detached HEAD with one commit the target lacks is held in custody and moved"
+  git -C "$W_PROJ" cat-file -e "$old_tip^{commit}" 2>/dev/null || fail "the unlanded commit is no longer reachable"
+  [ -n "$(git -C "$W_PROJ" for-each-ref --points-at "$old_tip" --format='%(refname)' refs/fm/custody/)" ] || fail "no custody ref holds $old_tip"
 }
 
 test_slot_ahead_of_the_target_is_skipped() {
+  local old_tip
   make_world ahead
   commit_in_slot mine.txt
+  old_tip=$(git -C "$W_SLOT" rev-parse HEAD)
   W_TARGET=$W_BASE
-  expect_skip "a slot ahead of the target (the target is behind HEAD) is skipped" head_not_target
+  expect_moved "a slot ahead of the target (the target is behind HEAD) is held in custody and moved"
+  git -C "$W_PROJ" cat-file -e "$old_tip^{commit}" 2>/dev/null || fail "the ahead commit is no longer reachable"
+  [ -n "$(git -C "$W_PROJ" for-each-ref --points-at "$old_tip" --format='%(refname)' refs/fm/custody/)" ] || fail "no custody ref holds $old_tip"
 }
 
 test_attached_branch_with_an_unlanded_commit_is_skipped() {
@@ -171,8 +178,9 @@ test_attached_branch_with_an_unlanded_commit_is_skipped() {
   advance_origin advanced.txt
   local tip
   tip=$(git -C "$W_SLOT" rev-parse owner-branch)
-  expect_skip "a branch with an unlanded commit that has diverged from the target is skipped" not_fast_forward
+  expect_moved "a branch with an unlanded commit that has diverged from the target is held in custody and moved"
   [ "$(git -C "$W_SLOT" rev-parse owner-branch)" = "$tip" ] || fail "the owner branch moved"
+  [ -n "$(git -C "$W_PROJ" for-each-ref --points-at "$tip" --format='%(refname)' refs/fm/custody/)" ] || fail "no custody ref holds $tip"
 }
 
 test_attached_branch_behind_the_target_moves_forward_keeping_its_tip() {
@@ -185,12 +193,15 @@ test_attached_branch_behind_the_target_moves_forward_keeping_its_tip() {
 }
 
 test_rewound_default_skips_the_copy() {
+  local old_tip
   make_world rewound
   advance_origin advanced.txt
   git -C "$W_SLOT" -c core.hooksPath=/dev/null merge --quiet --ff-only "$W_TARGET"
+  old_tip=$(git -C "$W_SLOT" rev-parse HEAD)
   git -C "$W_PUB" reset --quiet --hard HEAD~1 2>/dev/null || true
   W_TARGET=$W_BASE
-  expect_skip "an origin default rewound behind the slot's HEAD skips the copy" head_not_target
+  expect_moved "an origin default rewound behind the slot's HEAD holds the commit in custody and moves the copy"
+  git -C "$W_PROJ" cat-file -e "$old_tip^{commit}" 2>/dev/null || fail "the rewound commit is no longer reachable"
 }
 
 
@@ -1223,9 +1234,9 @@ test_an_origin_ref_advanced_before_a_refused_move_is_a_skip_that_names_it() {
   printf '#!/bin/sh\ncase " $* " in *" merge --ff-only "*) exit 1 ;; esac\nexec %s "$@"\n' "'$real_git'" >"$bin/git"
   chmod +x "$bin/git"
   out=$(PATH="$bin:$PATH" fm_slot_apply_move "$W_SLOT" "$W_TARGET" 2>&1) || rc=$?
-  [ "$rc" = 20 ] || fail "a refused move after only a shared origin ref changed was not a skip (rc $rc): $out"
-  assert_contains "$out" "refs/remotes/origin/main" "the skip did not record the shared ref change as context"
-  pass "a refused move after a shared origin ref changed is a skip that names the ref as context"
+  [ "$rc" = 1 ] || fail "a refused move after only a shared origin ref changed did not refuse (rc $rc): $out"
+  assert_contains "$out" "refs/remotes/origin/main" "the refusal did not record the shared ref change as context"
+  pass "a refused move after a shared origin ref changed is a refusal that names the ref as context"
 }
 
 test_an_origin_ref_advanced_before_a_refused_move_does_not_say_untouched() {
@@ -1457,8 +1468,8 @@ test_a_refusal_with_no_preparation_through_move_forward_is_still_a_skip() {
   printf '#!/bin/sh\ncase " $* " in *" merge --ff-only "*) exit 1 ;; esac\nexec %s "$@"\n' "'$real_git'" >"$bin/git"
   chmod +x "$bin/git"
   out=$(PATH="$bin:$PATH" fm_slot_move_forward "$W_SLOT" "$W_TARGET" "$W_PROJ" 2>&1) || rc=$?
-  [ "$rc" = 20 ] || fail "a refusal on a copy nothing was written to returned $rc, not the skip code 20: $out"
-  pass "a refusal on an untouched copy is still a skip"
+  [ "$rc" = 1 ] || fail "a refused move returned $rc, expected refusal code 1: $out"
+  pass "a refused move on a copy returns refusal code 1 and leaves it untouched"
 }
 
 # F2: the clock seam must fire on the spawn's real custody-scan command. The case runs the SAME line the spawn runs (read from

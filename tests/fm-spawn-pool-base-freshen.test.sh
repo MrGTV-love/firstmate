@@ -1585,24 +1585,21 @@ test_a_skipped_dirty_copy_is_left_as_found_and_another_is_taken() {
 }
 
 test_a_skipped_copy_with_an_unlanded_commit_keeps_it_and_another_is_taken() {
-  local id out status before extra
+  local id out status extra
   id='pool-skip-unlanded-take-next'
   make_skip_case skip-unlanded "$id" 2
   printf 'unlanded\n' > "${SKIP_SLOTS[0]}/mine.txt"
   git -C "${SKIP_SLOTS[0]}" add mine.txt
   git -C "${SKIP_SLOTS[0]}" -c user.name=T -c user.email=t@example.invalid commit -qm unlanded
   extra=$(git -C "${SKIP_SLOTS[0]}" rev-parse HEAD)
-  before=$(slot_digest "${SKIP_SLOTS[0]}") || fail "the slot could not be read before the spawn"
 
   out=$(run_spawn "$id" --mode no-mistakes --yolo off)
   status=$?
-  expect_code 0 "$status" "a copy holding an unlanded commit should be skipped"$'\n'"$out"
-  assert_contains "$out" "(not_fast_forward)" "the skip did not name its reason"
-  [ "$(git -C "${SKIP_SLOTS[0]}" rev-parse HEAD)" = "$extra" ] || fail "the unlanded commit is no longer HEAD of the skipped copy"
-  # shellcheck disable=SC2046 # one word per "<ref>=<sha>" pair
-  assert_digest_unchanged "${SKIP_SLOTS[0]}" "$before" "the skipped copy changed" $(second_copy_refs "$id")
-  assert_grep "worktree=${SKIP_SLOTS[1]}" "$HOME_DIR/state/$id.meta" "the task was not recorded on the second copy"
-  pass "a copy holding an unlanded commit is skipped with the commit kept, and the task runs on another copy"
+  expect_code 0 "$status" "a copy holding an unlanded commit should be held in custody and moved"$'\n'"$out"
+  assert_grep "worktree=${SKIP_SLOTS[0]}" "$HOME_DIR/state/$id.meta" "the task was not recorded on the moved copy"
+  git -C "$PROJECT_DIR" cat-file -e "$extra^{commit}" 2>/dev/null || fail "the unlanded commit $extra is no longer reachable"
+  [ "$(git -C "$PROJECT_DIR" rev-parse --verify --quiet "refs/fm/custody/$id/$extra" 2>/dev/null || true)" = "$extra" ] || fail "custody ref refs/fm/custody/$id/$extra missing"
+  pass "a copy holding an unlanded commit is held in custody, moved to target, and used with the commit reachable"
 }
 
 test_no_other_copy_refuses_and_names_the_skipped_one() {

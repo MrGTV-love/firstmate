@@ -64,13 +64,16 @@ install_stubs() {
 # real tool it refuses a copy that has a process working inside it and a leased
 # slot that is not merged (th-gate).
 printf '%s\n' "$*" >> "$TH_LOG"
-if [ "${1:-}" = destroy ] && [ "$#" -eq 4 ] && [ "$3" = --include-leased ] && [ "$4" = --yes ]; then
+if [ "${1:-}" = destroy ] && {
+  { [ "$#" -eq 4 ] && [ "$3" = --include-leased ] && [ "$4" = --yes ]; } \
+    || { [ "$#" -eq 5 ] && [ "$3" = --include-leased ] && [ "$4" = --include-unlanded ] && [ "$5" = --yes ]; }
+}; then
   case "$2" in
     "$TREEHOUSE_ROOT"/*/*/*) ;;
     *) echo "stub treehouse: $2 is outside the fake pool" >&2; exit 3 ;;
   esac
   [ ! -s "$TH_FAIL" ] || { echo "stub treehouse: destroy refused" >&2; exit 4; }
-  "$(dirname "$0")/th-gate" "$2" || exit 1
+  "$(dirname "$0")/th-gate" "$2" "${4:-}" || exit 1
   "$(dirname "$0")/th-remove" "$2"
   exit 0
 fi
@@ -101,6 +104,9 @@ if [ -n "${inuse// /}" ]; then
   echo "Skipped 1 worktree: [in-use:${inuse%% *}] $copy" >&2
   echo "did not destroy 1 (in-use); re-run with --include-in-use" >&2
   exit 1
+fi
+if [ "${2:-}" = --include-unlanded ]; then
+  exit 0
 fi
 if [ -n "$(git -C "$copy" status --porcelain 2>/dev/null)" ]; then
   echo "Skipped 1 worktree: [leased,dirty] $copy re-run with --include-unlanded to include" >&2

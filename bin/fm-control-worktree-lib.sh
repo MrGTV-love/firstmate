@@ -25,6 +25,12 @@
 # eligibility and refusal contract; keep its prose there rather than copying it.
 #
 
+FM_CONTROL_WORKTREE_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if ! declare -F fm_custody_prove >/dev/null 2>&1; then
+  # shellcheck source=bin/fm-custody.sh
+  . "$FM_CONTROL_WORKTREE_LIB_DIR/fm-custody.sh"
+fi
+
 fm_control_worktree_wiring_free() {
   local wt=$1 state=$2 id=$3 h path rel
   while read -r h; do
@@ -236,10 +242,21 @@ fm_control_worktree_relocation() {  # <meta> <id> <state-dir> <destination>
       echo "error: the recorded head $head ($source) is not in the repository, so the fresh copy cannot be shown to contain it" >&2
       return 1
     }
-    git -C "$real" merge-base --is-ancestor "$head" HEAD 2>/dev/null || {
-      echo "error: the fresh copy's HEAD does not contain the recorded head $head ($source); the branch was moved behind the task's work, so relocating would drop commits" >&2
-      return 1
-    }
+    if ! git -C "$real" merge-base --is-ancestor "$head" HEAD 2>/dev/null; then
+      local custody_rc=0 custody_task=$id
+      fm_custody_task_valid "$custody_task" || custody_task=relocation
+      fm_custody_prove "$real" "$custody_task" "$head" >/dev/null 2>&1 || custody_rc=$?
+      if [ "$custody_rc" = 1 ]; then
+        if fm_custody_hold "$real" "$custody_task" "$head" >/dev/null 2>&1; then
+          custody_rc=0
+          fm_custody_prove "$real" "$custody_task" "$head" >/dev/null 2>&1 || custody_rc=$?
+        fi
+      fi
+      if [ "$custody_rc" != 0 ]; then
+        echo "error: the fresh copy's HEAD does not contain the recorded head $head ($source), and it could not be held and proved in custody; refusing relocation" >&2
+        return 1
+      fi
+    fi
     evidence="${evidence:+$evidence,}$source"
   done
   head=$(git -C "$real" rev-parse --verify HEAD) || return 1

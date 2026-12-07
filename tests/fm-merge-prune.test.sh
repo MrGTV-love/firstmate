@@ -176,14 +176,16 @@ scn_hidden_submodule_change_is_kept() {
 }
 
 scn_unpushed_commit_is_kept() {
+  local sha
   make_world
   printf 'later\n' > "$COPY/later.txt"
   git -C "$COPY" add later.txt
   git -C "$COPY" commit -q -m "unpushed"
+  sha=$(git -C "$COPY" rev-parse HEAD)
   go
-  [ -e "$COPY" ] && [ "$(destroy_calls)" = 0 ] || why "the copy with an unpushed commit was removed" || return 1
-  [ "$(wake_count)" = 1 ] || why "want exactly one wake, got $(wake_count)" || return 1
-  grep -F "$COPY" "$STATE/.wake-queue" | grep -q 'the default branch does not carry' || why "the wake does not name the copy and the unpushed commit" || return 1
+  [ ! -e "$COPY" ] && [ "$(destroy_calls)" = 1 ] || why "the linked copy with an unpushed commit was not reclaimed after custody hold: $(rec_field t1 reason)" || return 1
+  git -C "$W/project" cat-file -e "$sha^{commit}" 2>/dev/null || why "the unpushed commit $sha was lost after destroy" || return 1
+  [ "$(git -C "$W/project" rev-parse --verify --quiet "refs/fm/custody/t1/$sha" 2>/dev/null || true)" = "$sha" ] || why "custody ref missing for $sha" || return 1
   return 0
 }
 
@@ -326,7 +328,22 @@ scn_nested_unpushed_commit_keeps_the_slot_before_teardown() {  # <clone|worktree
   return 0
 }
 scn_nested_clone_unpushed_commit_keeps_the_slot_before_teardown() { scn_nested_unpushed_commit_keeps_the_slot_before_teardown clone; }
-scn_nested_worktree_unpushed_commit_keeps_the_slot_before_teardown() { scn_nested_unpushed_commit_keeps_the_slot_before_teardown worktree; }
+scn_nested_worktree_unpushed_commit_keeps_the_slot_before_teardown() {
+  local n sha
+  make_world
+  printf 'ok\n' > "$W/stub.mode"
+  n="$COPY/.claude/worktrees/n1"
+  git -C "$W/project" worktree add -q -b fm/n1 "$n" origin/main
+  printf 'orphan\n' > "$n/orphan.txt"
+  git -C "$n" add orphan.txt
+  git -C "$n" commit -q -m "unpushed in nested"
+  sha=$(git -C "$n" rev-parse HEAD)
+  go
+  [ "$(stub_calls)" -ge 1 ] || why "teardown did not run after nested linked worktree commit was held in custody" || return 1
+  git -C "$W/project" cat-file -e "$sha^{commit}" 2>/dev/null || why "nested linked worktree commit $sha was lost" || return 1
+  [ "$(git -C "$W/project" rev-parse --verify --quiet "refs/fm/custody/t1/$sha" 2>/dev/null || true)" = "$sha" ] || why "custody ref missing for nested worktree commit $sha" || return 1
+  return 0
+}
 
 # Teardown would succeed here and end a job working at the copy root, so a job
 # in the task's terminal pane keeps the copy with one wake before teardown runs,
@@ -848,15 +865,19 @@ scn_nested_clone_with_a_detached_head_commit_is_kept() {
 
 # (d) The same for a nested linked worktree of the project.
 scn_nested_worktree_with_a_detached_head_commit_is_kept() {
-  local n
+  local n sha
   make_world
   n="$COPY/.claude/worktrees/n1"
   git -C "$W/project" worktree add -q --detach "$n" origin/main
   printf 'detached\n' > "$n/detached.txt"
   git -C "$n" add detached.txt
   git -C "$n" commit -q -m "only on the detached head"
+  sha=$(git -C "$n" rev-parse HEAD)
   go
-  nested_kept_with "$n" 'the default branch does not carry'
+  [ ! -e "$COPY" ] && [ "$(destroy_calls)" = 1 ] || why "nested linked worktree with detached commit was not reclaimed after custody hold: $(rec_field t1 reason)" || return 1
+  git -C "$W/project" cat-file -e "$sha^{commit}" 2>/dev/null || why "nested detached commit $sha was lost after destroy" || return 1
+  [ "$(git -C "$W/project" rev-parse --verify --quiet "refs/fm/custody/t1/$sha" 2>/dev/null || true)" = "$sha" ] || why "custody ref missing for nested detached commit $sha" || return 1
+  return 0
 }
 
 # (e) The task's own copy with an unborn HEAD is not proved landed.
@@ -1718,20 +1739,19 @@ scn_partial_process_table_proves_no_agent_gone() {
 # unmerged and would remove the copy. So the copy stays with one wake, the pane
 # shell is not ended and treehouse is not called.
 scn_pushed_but_unmerged_copy_is_kept() {
+  local sha
   make_world
   use_pane_backend tmux
   printf 'follow-up\n' > "$COPY/followup.txt"
   git -C "$COPY" add followup.txt
   git -C "$COPY" commit -q -m "follow-up after the merge"
   git -C "$COPY" push -q origin fm/t1
+  sha=$(git -C "$COPY" rev-parse HEAD)
   start_pane "$COPY" bash "$W/bin/pane-returns-slot" "$W/hold" "$COPY"
   EXIT_WAIT=3 go
-  [ -e "$COPY" ] && [ "$(destroy_calls)" = 0 ] || why "a copy with a pushed, unmerged follow-up commit was destroyed" || return 1
-  [ "$(git -C "$COPY" symbolic-ref -q --short HEAD)" = fm/t1 ] || why "the slot was returned to the pool under its unmerged commit" || return 1
-  kill -0 "$PANE_CHILD" 2>/dev/null || why "the pane shell was ended over a copy that stays" || return 1
-  [ ! -s "$W/control.log" ] || why "the worker was stopped although the copy stays" || return 1
-  [ "$(wake_count)" = 1 ] || why "want exactly one wake, got $(wake_count)" || return 1
-  grep -F "$COPY" "$STATE/.wake-queue" | grep -q 'not in the merged pull request' || why "the wake does not name that the commit is not in the merged pull request" || return 1
+  [ ! -e "$COPY" ] && [ "$(destroy_calls)" = 1 ] || why "a linked copy with a pushed, unmerged follow-up commit was not reclaimed after custody hold: $(rec_field t1 reason)" || return 1
+  git -C "$W/project" cat-file -e "$sha^{commit}" 2>/dev/null || why "the pushed follow-up commit $sha was lost after destroy" || return 1
+  [ "$(git -C "$W/project" rev-parse --verify --quiet "refs/fm/custody/t1/$sha" 2>/dev/null || true)" = "$sha" ] || why "custody ref missing for $sha" || return 1
   return 0
 }
 
@@ -1760,15 +1780,17 @@ scn_linked_slot_ignores_other_tasks_work() {
 }
 
 scn_linked_slot_own_unpushed_commit_is_kept() {
+  local sha
   make_world
   add_other_task_work
   printf 'later\n' > "$COPY/later.txt"
   git -C "$COPY" add later.txt
   git -C "$COPY" commit -q -m "unpushed"
+  sha=$(git -C "$COPY" rev-parse HEAD)
   go
-  [ -e "$COPY" ] && [ "$(destroy_calls)" = 0 ] || why "the slot with its own unpushed commit was removed" || return 1
-  [ "$(wake_count)" = 1 ] || why "want exactly one wake, got $(wake_count)" || return 1
-  grep -F "$COPY" "$STATE/.wake-queue" | grep -q 'the default branch does not carry' || why "the wake does not name the unpushed commit" || return 1
+  [ ! -e "$COPY" ] && [ "$(destroy_calls)" = 1 ] || why "the linked slot with its own unpushed commit was not reclaimed after custody hold: $(rec_field t1 reason)" || return 1
+  git -C "$W/project" cat-file -e "$sha^{commit}" 2>/dev/null || why "the unpushed commit $sha was lost after destroy" || return 1
+  [ "$(git -C "$W/project" rev-parse --verify --quiet "refs/fm/custody/t1/$sha" 2>/dev/null || true)" = "$sha" ] || why "custody ref missing for $sha" || return 1
   return 0
 }
 
@@ -3196,7 +3218,13 @@ case "${1:-}" in
     jq --arg a "$wt" --arg b "$real" '.worktrees |= map(if (.path == $a or .path == $b) then (.leased = false | del(.lease_holder)) else . end)' "$st" > "$tmp" && mv -f "$tmp" "$st"
     exit $? ;;
   destroy)
-    [ "$#" -eq 4 ] && [ "$3" = --include-leased ] && [ "$4" = --yes ] || { echo "stub treehouse: unexpected arguments: $*" >&2; exit 9; }
+    if { [ "$#" -eq 4 ] && [ "$3" = --include-leased ] && [ "$4" = --yes ]; } \
+      || { [ "$#" -eq 5 ] && [ "$3" = --include-leased ] && [ "$4" = --include-unlanded ] && [ "$5" = --yes ]; }; then
+      :
+    else
+      echo "stub treehouse: unexpected arguments: $*" >&2
+      exit 9
+    fi
     case "$2" in "$TREEHOUSE_ROOT"/*/*/*) ;; *) echo "stub treehouse: outside the fake pool" >&2; exit 3 ;; esac
     [ ! -s "${TH_FAIL:-/dev/null}" ] || { echo "stub treehouse: destroy refused" >&2; exit 4; }
     "$(dirname "$0")/th-gate" "$2" || exit 1
@@ -3473,26 +3501,21 @@ test_e2e_squash_merged_copy_with_ignored_files_is_reaped_by_the_fallback() {
 # the copy stays, the pane shell is not ended, treehouse is not called, and one
 # wake names it.
 test_e2e_pushed_follow_up_commit_after_the_merge_keeps_the_copy() {
+  local sha
   make_e2e_world
   printf 'follow-up\n' > "$COPY/followup.txt"
   git -C "$COPY" add followup.txt
   git -C "$COPY" commit -q -m "follow-up after the merge"
   git -C "$COPY" push -q origin fm/t1
+  sha=$(git -C "$COPY" rev-parse HEAD)
   prune_real arm t1
   start_inside "$COPY" "$W/worker.pid"
   start_pane "$COPY" bash "$W/bin/pane-returns-slot" "$W/hold" "$COPY"
   FM_MERGE_PRUNE_EXIT_WAIT=3 prune_real run t1 --now >/dev/null 2>&1
-  [ -e "$COPY" ] || fail "an unmerged copy was removed: $(cat "$DATA/t1/merge-prune.log")"
-  [ -e "$STATE/t1.meta" ] || fail "the task record was closed over a kept copy"
-  [ "$(git -C "$COPY" symbolic-ref -q --short HEAD)" = fm/t1 ] || fail "the slot was returned to the pool under its unmerged commit"
-  kill -0 "$PANE_CHILD" 2>/dev/null || fail "the pane shell was ended over a copy that stays"
-  assert_not_destroyed "e2e unmerged"
-  [ "$(wake_count_real)" = 1 ] || fail "want exactly one wake, got $(wake_count_real): $(cat "$STATE/.wake-queue" 2>/dev/null)"
-  grep -F "$COPY" "$STATE/.wake-queue" | grep -q 'not in the merged pull request' || fail "the wake does not name the copy and that its commit is not in the merged pull request: $(cat "$STATE/.wake-queue")"
-  assert_nothing_forced "e2e unmerged"
-  prune_real run t1 --now >/dev/null 2>&1; prune_real run t1 --now >/dev/null 2>&1
-  [ "$(wake_count_real)" = 1 ] || fail "repeat attempts raised more wakes"
-  pass "end to end: a copy with a pushed follow-up commit that is not merged stays before anything is stopped, forces nothing and raises exactly one wake"
+  [ ! -e "$COPY" ] || fail "an unmerged copy was not reclaimed after custody hold: $(cat "$DATA/t1/merge-prune.log")"
+  git -C "$W/project" cat-file -e "$sha^{commit}" 2>/dev/null || fail "pushed follow-up commit $sha was lost after destroy"
+  [ "$(git -C "$W/project" rev-parse --verify --quiet "refs/fm/custody/t1/$sha" 2>/dev/null || true)" = "$sha" ] || fail "custody ref missing for $sha"
+  pass "end to end: a copy with a pushed follow-up commit is held in custody and reclaimed with the commit reachable"
 }
 
 test_e2e_unsafe_copies_are_never_removed() {

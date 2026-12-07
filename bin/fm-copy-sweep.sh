@@ -348,6 +348,8 @@ MAX_LINE=1600
 . "$SCRIPT_DIR/fm-lock-lib.sh"
 # shellcheck source=bin/fm-task-copy-lib.sh
 . "$SCRIPT_DIR/fm-task-copy-lib.sh"
+# shellcheck source=bin/fm-custody.sh
+. "$SCRIPT_DIR/fm-custody.sh"
 # shellcheck source=bin/fm-refuse-lib.sh
 . "$SCRIPT_DIR/fm-refuse-lib.sh"
 # shellcheck source=bin/fm-teardown-nested-lib.sh
@@ -712,9 +714,6 @@ CLONE_KEYS=()
 CLONE_COMMON=()
 CLONE_DEFAULT_READ=()
 CLONE_DEFAULT_REF=()
-CLONE_DEFAULT_COMMIT=()
-CLONE_DEFAULT_TREE=()
-CLONE_MERGE_DRIVERS=()
 CLONE_DEFAULT_UNASKED=()
 CLONE_I=0
 
@@ -731,9 +730,6 @@ clone_row() {  # <clone>
   CLONE_COMMON[CLONE_I]=
   CLONE_DEFAULT_READ[CLONE_I]=0
   CLONE_DEFAULT_REF[CLONE_I]=
-  CLONE_DEFAULT_COMMIT[CLONE_I]=
-  CLONE_DEFAULT_TREE[CLONE_I]=
-  CLONE_MERGE_DRIVERS[CLONE_I]=
   CLONE_DEFAULT_UNASKED[CLONE_I]=
 }
 
@@ -749,41 +745,40 @@ same_repository() {  # <copy> <clone>
   fm_task_copy_same_repository "$1" "$2" "${CLONE_COMMON[CLONE_I]}"
 }
 
-# True when the copy's content is already in the default branch, by the one
-# merge-tree rule of bin/fm-task-copy-lib.sh. The default branch, its commit and
-# tree and the merge driver keys are resolved, and with --apply fetched, once per
-# clone per run; the others read the refs that are already here. While removals
-# run (REMOVING), every proof reads the commit that branch names now, so a ref
-# moved during the run never releases a copy by its old commit.
+# True when the copy's HEAD passes bin/fm-custody.sh prove (landed or held).
+# The default branch is resolved, and with --apply fetched, once per clone per
+# run. In --apply mode an unproven commit is held in refs/fm/custody/copy-sweep
+# and re-proved before the copy is reclaimed; report mode is read-only.
 content_in_default() {  # <copy> <clone>
-  local fetch=no-fetch resolved
+  local fetch=no-fetch verdict='' rc=0
   clone_row "$2"
   if [ "${CLONE_DEFAULT_READ[CLONE_I]}" != 1 ]; then
     [ "$APPLY" != 1 ] || fetch=
     fm_task_copy_resolve_default "$2" "$2" "" "$fetch" || true
     CLONE_DEFAULT_READ[CLONE_I]=1
     CLONE_DEFAULT_REF[CLONE_I]=$FM_TASK_COPY_DEFAULT_REF
-    CLONE_DEFAULT_COMMIT[CLONE_I]=$FM_TASK_COPY_DEFAULT_COMMIT
-    CLONE_DEFAULT_TREE[CLONE_I]=$FM_TASK_COPY_DEFAULT_TREE
-    CLONE_MERGE_DRIVERS[CLONE_I]=$FM_TASK_COPY_MERGE_DRIVERS
     CLONE_DEFAULT_UNASKED[CLONE_I]=$FM_TASK_COPY_UNASKED
   fi
   if [ -z "${CLONE_DEFAULT_REF[CLONE_I]}" ]; then
     FM_TASK_COPY_UNASKED=${CLONE_DEFAULT_UNASKED[CLONE_I]}
     return 1
   fi
-  FM_TASK_COPY_DEFAULT_COMMIT=${CLONE_DEFAULT_COMMIT[CLONE_I]}
-  FM_TASK_COPY_DEFAULT_TREE=${CLONE_DEFAULT_TREE[CLONE_I]}
-  FM_TASK_COPY_MERGE_DRIVERS=${CLONE_MERGE_DRIVERS[CLONE_I]}
-  if [ "$REMOVING" = 1 ]; then
-    if ! resolved=$(git -C "$2" rev-parse "${CLONE_DEFAULT_REF[CLONE_I]}^{commit}" "${CLONE_DEFAULT_REF[CLONE_I]}^{tree}" 2>/dev/null); then
-      FM_TASK_COPY_UNASKED='the content check could not compare with the default branch'
-      return 1
-    fi
-    FM_TASK_COPY_DEFAULT_COMMIT=${resolved%%$'\n'*}
-    FM_TASK_COPY_DEFAULT_TREE=${resolved#*$'\n'}
+  FM_TASK_COPY_UNASKED=
+  if [ "$REMOVING" = 1 ]; then FM_CUSTODY_USE_BASE_CACHE=0; else FM_CUSTODY_USE_BASE_CACHE=1; fi
+  rc=0
+  fm_custody_prove --base "${CLONE_DEFAULT_REF[CLONE_I]}" "$1" copy-sweep HEAD >/dev/null 2>&1 || rc=$?
+  if [ "$rc" -eq 0 ]; then
+    return 0
   fi
-  fm_task_copy_content_in_resolved "$1" HEAD
+  if [ "$rc" -eq 1 ] && [ "$APPLY" = 1 ]; then
+    if fm_custody_hold "$1" copy-sweep HEAD >/dev/null 2>&1; then
+      rc=0
+      fm_custody_prove --base "${CLONE_DEFAULT_REF[CLONE_I]}" "$1" copy-sweep HEAD >/dev/null 2>&1 || rc=$?
+      [ "$rc" -ne 0 ] || return 0
+    fi
+  fi
+  [ "$rc" -ne 2 ] || FM_TASK_COPY_UNASKED=$FM_CUSTODY_WHY
+  return 1
 }
 
 # Read the whole lock, not just its first line. The launcher pid is what counts;
@@ -1962,6 +1957,12 @@ apply_removals() {
         discard_unlocked_preserve "$copy" "$identity" "$release_id"
         FAILED_COUNT=$((FAILED_COUNT + 1))
         REMOVAL_REPORT="${REMOVAL_REPORT}FAILED"$'\t'"$copy"$'\t'"ignored payload changed, or its preservation is missing, unreadable or differs by hash; the copy was left"$'\n'
+        continue
+      fi
+      if ! fm_custody_prove "$copy" copy-sweep HEAD >/dev/null 2>&1; then
+        discard_unlocked_preserve "$copy" "$identity" "$release_id"
+        FAILED_COUNT=$((FAILED_COUNT + 1))
+        REMOVAL_REPORT="${REMOVAL_REPORT}FAILED"$'\t'"$copy"$'\t'"custody proof failed before worktree remove; the copy was left"$'\n'
         continue
       fi
       if ! err=$(git -C "$clone" worktree remove -- "$copy" 2>&1); then

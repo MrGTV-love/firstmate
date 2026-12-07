@@ -103,12 +103,17 @@ if ! declare -F teardown_graft_generated >/dev/null 2>&1; then
   # shellcheck source=bin/fm-teardown-nested-lib.sh
   . "$FM_MP_LIB_DIR/fm-teardown-nested-lib.sh"
 fi
+if ! declare -F fm_custody_prove >/dev/null 2>&1; then
+  # shellcheck source=bin/fm-custody.sh
+  . "$FM_MP_LIB_DIR/fm-custody.sh"
+fi
 # shellcheck disable=SC2034 # Output globals, read by bin/fm-merge-prune.sh.
 FM_MP_VERDICT=
 # shellcheck disable=SC2034 # Output globals, read by bin/fm-merge-prune.sh.
 FM_MP_REASON=
 # shellcheck disable=SC2034 # Output global, read by bin/fm-merge-prune.sh.
 FM_MP_PANE_SHELL=
+FM_MP_TASK_ID=${FM_MP_TASK_ID-}
 # shellcheck disable=SC2034 # State between passes of fm_mp_prove_git, set by its fetching mode.
 FM_MP_PR_HEAD=
 # "<copy><TAB><branch>" lines: copies whose origin default a fetching pass read and fetched.
@@ -314,6 +319,12 @@ fm_mp_remove_unignored_nested() {  # <real-copy>
     if [ -d "$n/.git" ]; then
       rm -rf -- "$n" 2>/dev/null
     elif common=$(git -C "$n" rev-parse --path-format=absolute --git-common-dir 2>/dev/null); then
+      local task=${FM_MP_TASK_ID:-merge-prune}
+      fm_custody_task_valid "$task" || task='merge-prune'
+      if ! fm_custody_prove "$n" "$task" HEAD >/dev/null 2>&1; then
+        fm_mp_verdict keep "nested copy $n failed custody proof before worktree remove"
+        return 1
+      fi
       git --git-dir="$common" worktree remove "$n" >/dev/null 2>&1
     fi
     if [ -e "$n" ]; then
@@ -324,22 +335,18 @@ fm_mp_remove_unignored_nested() {  # <real-copy>
   return 0
 }
 
-# Every commit the copy's scope reads must be landed: its HEAD and, for the all
-# scope, every local branch, because removing an independent clone destroys
-# them. Work that is only pushed, such as a follow-up commit after the merge or a
-# branch of a pull request closed unmerged, is not landed: a branch can also be
-# deleted on the forge after its pull request was closed unmerged, so no
-# remote-tracking ref counts. It must be proved here, before
-# anything is stopped: the pane's idle `treehouse get` subshell returns the slot
-# to the pool when it ends, which resets the slot and so hides that commit from
-# `treehouse destroy`. A commit is landed when it is in the merged pull request's
-# head (the task's own copy only), or when origin's default branch, as read and
-# fetched by fm_mp_default_branch, already carries its content by
-# bin/fm-task-copy-lib.sh's one merge-tree rule, which is what a squash merge
-# leaves. A local branch proves nothing: an independent clone advances its own.
-# A read that fails proves nothing and keeps the copy.
+# Every commit the copy's scope reads must pass bin/fm-custody.sh prove: its
+# HEAD and, for the all scope (an independent clone), every local branch. For a
+# linked worktree (own scope, sharing the project's ref store), unlanded commits
+# are held in refs/fm/custody/<task>/<sha> and re-proved before reclamation so
+# nothing is lost when the copy is removed. An independent clone (all scope)
+# has its own ref store that vanishes with rm -rf, so it is accepted only when
+# prove returns landed. A commit in the merged pull request's head is already
+# landed for the task's own copy. A read that fails keeps the copy.
 fm_mp_prove_landed() {  # <real-copy> <pr-number-or-empty> <merged-pr-head-or-empty> <own|all> <with-head:0|1> <fetch|nofetch>
-  local copy=$1 prn=$2 prsha=$3 scope=$4 withhead=$5 mode=$6 tips='' listing tip what proved=' ' resolved=0
+  local copy=$1 prn=$2 prsha=$3 scope=$4 withhead=$5 mode=$6 tips='' listing tip seen=' '
+  local task verdict rc=0
+  local -a remaining=()
   if [ "$withhead" = 1 ]; then
     if ! tip=$(git -C "$copy" rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null); then
       fm_mp_verdict keep "cannot read the HEAD of $copy"
@@ -354,42 +361,53 @@ fm_mp_prove_landed() {  # <real-copy> <pr-number-or-empty> <merged-pr-head-or-em
     fi
     tips=$tips$listing
   fi
-  while read -r tip what; do
+  while read -r tip _; do
     [ -n "$tip" ] || continue
-    case "$proved" in *" $tip "*) continue ;; esac
+    case "$seen" in *" $tip "*) continue ;; esac
+    seen="$seen$tip "
     if [ -n "$prsha" ] && git -C "$copy" merge-base --is-ancestor "$tip" "$prsha" 2>/dev/null; then
-      proved="$proved$tip "
       continue
     fi
-    if [ "$resolved" = 0 ]; then
-      if ! git -C "$copy" remote get-url origin >/dev/null 2>&1; then
-        fm_mp_verdict keep "cannot compare $copy with its default branch: it has no origin"
-        return 1
-      fi
-      if ! fm_mp_default_branch "$copy" "$mode"; then
-        fm_mp_verdict transient "cannot compare $copy with its default branch: origin's default branch could not be read and fetched"
-        return 1
-      fi
-      if ! fm_task_copy_resolve_default "$copy" "$copy" "$FM_MP_DEFAULT" no-fetch; then
-        fm_mp_verdict keep "cannot compare $copy with its default branch: $FM_TASK_COPY_UNASKED"
-        return 1
-      fi
-      resolved=1
-    fi
-    if fm_task_copy_content_in_resolved "$copy" "$tip"; then
-      proved="$proved$tip "
-      continue
-    fi
-    if [ -n "$prn" ]; then
-      fm_mp_verdict keep "$copy has commits that are not in the merged pull request: its $what ${tip:0:12} is not in the pull request's head and the default branch does not carry its content"
-    else
-      fm_mp_verdict keep "$copy has commits that are not landed: its $what ${tip:0:12} is in no merged pull request and the default branch does not carry its content"
-    fi
-    return 1
+    remaining+=("$tip")
   done <<EOF
 $tips
 EOF
-  return 0
+  [ "${#remaining[@]}" -gt 0 ] || return 0
+  if ! git -C "$copy" remote get-url origin >/dev/null 2>&1; then
+    fm_mp_verdict keep "cannot compare $copy with its default branch: it has no origin"
+    return 1
+  fi
+  if ! fm_mp_default_branch "$copy" "$mode"; then
+    fm_mp_verdict transient "cannot compare $copy with its default branch: origin's default branch could not be read and fetched"
+    return 1
+  fi
+  task=${FM_MP_TASK_ID:-merge-prune}
+  fm_custody_task_valid "$task" || task='merge-prune'
+  verdict=$(fm_custody_prove --base "refs/remotes/origin/$FM_MP_DEFAULT" "$copy" "$task" "${remaining[@]}") || rc=$?
+  if [ "$rc" -eq 0 ]; then
+    return 0
+  fi
+  if [ "$rc" -eq 1 ] && [ "$scope" = own ]; then
+    if ! fm_custody_hold "$copy" "$task" "${remaining[@]}" >/dev/null 2>&1; then
+      fm_mp_verdict keep "cannot hold unlanded commits of $copy in custody"
+      return 1
+    fi
+    rc=0
+    verdict=$(fm_custody_prove --base "refs/remotes/origin/$FM_MP_DEFAULT" "$copy" "$task" "${remaining[@]}") || rc=$?
+    if [ "$rc" -eq 0 ]; then
+      return 0
+    fi
+  fi
+  if [ "$rc" -eq 2 ]; then
+    fm_mp_verdict keep "cannot compare $copy with its default branch: ${verdict#unknown }"
+    return 1
+  fi
+  if [ -n "$prn" ]; then
+    fm_mp_verdict keep "$copy has commits that are not in the merged pull request: the default branch does not carry its content ($verdict)"
+  else
+    fm_mp_verdict keep "$copy has commits that are not landed: the default branch does not carry its content ($verdict)"
+  fi
+  return 1
 }
 
 # Classify every ignored entry of one copy. Fills FM_MP_PRESERVE with the

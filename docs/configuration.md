@@ -712,26 +712,8 @@ A lease an earlier teardown took by name on a same-named slot of the current poo
 
 When `bin/fm-spawn.sh` takes a pool copy it cannot use for the task, it leases that copy in place to the holder `firstmate-skipped:<task>` and records it as one row in `data/<task>/skipped-copies.tsv` (path, reason, holder, epoch, and optional acquisition endpoint), because Treehouse resets a copy when its shell exits and would hand it out again.
 A copy that already carried another holder's lease is only recorded, under that holder, and Firstmate never releases it.
-A copy skipped because its HEAD is not an ancestor of the task's target (`not_fast_forward`) or is ahead of it (`head_not_target`) is skipped for the task's own target alone.
-When the spawn ends - it succeeds, fails or is interrupted - it releases each such copy with `treehouse return <copy> --if-lease-holder firstmate-skipped:<task> --if-lease-id <id> --if-head <head> --if-reset-ref <oid>`, never forced, and only when every proof holds at that moment.
-[`bin/fm-skipped-copy-lib.sh`](../bin/fm-skipped-copy-lib.sh) owns those proofs: the pool lists the copy once under exactly that holder and lease identity, nothing runs in it or holds a file of it open, it is clean, and its HEAD is an ancestor of, or equal to, `origin/<the branch a return resets it to>` as the repository last fetched it, so no commit exists only in the copy.
-A branch that exists only in the copy's own repository is not enough, and neither is a copy whose repository has no such remote-tracking ref.
-`data/<task>/skipped-copies-released.tsv` is a ledger of intents and results, so no lease is returned without a line that names it.
-Before a return the release appends a nine-field `intent` line (including lease identity and reset commit) and forces it to disk, re-proves the copy's current state, and when any check fails, nothing is returned.
-After a return that took effect it appends a `released` line and drops the row via a locked compare-and-swap on `skipped-copies.tsv`, and when it cannot, the row stays and the next run completes the audit.
-A return that did not take effect leaves its intent as the last line for that copy.
-The next run reads the pool and ends that intent as `recovered-released` when the pool proves the prior lease acquisition is gone, or `recovered-held` when the same holder still holds that acquisition, before it drops a row or tries again.
-A row is dropped only after the ledger and the directory that holds it have been forced to disk again, so a result line that an earlier run wrote and could not confirm is confirmed first, and the row stays when that fails.
-At the end of a spawn every other skipped copy, and any copy that fails a proof, stays leased and recorded.
-`bin/fm-teardown.sh` releases it only after its landed-work test, which this rule does not change, and the command below releases eligible target-only skips when every proof holds.
-
-A spawn that failed before this rule left its leases behind with no task record, so teardown refuses the task and nothing returned them.
-`bin/fm-release-skipped-copies.sh <task> [--record <skipped-copies.tsv>]` reads the record of the home it runs in, or the record named, and applies the same proofs to each `not_fast_forward` or `head_not_target` row.
-Both callers enforce the same eligibility gate: only `not_fast_forward` and `head_not_target` rows may be returned through [`bin/fm-skipped-copy-lib.sh`](../bin/fm-skipped-copy-lib.sh), while every other skip reason stays leased for `bin/fm-teardown.sh` or manual release.
-It needs no task record and no project, because each copy's own pool is found from the copy, and it never takes `--force`.
-It leaves a copy leased, with the reason on stderr, when its holder is not exactly `firstmate-skipped:<task>`, when the pool does not list its path, or when any proof fails; a copy the pool now lists as held by someone else, or as available, only has its row dropped.
-The exit status is 0 when every considered row was released or dropped, 1 when a row stays in the record, and 2 when the request or the record cannot be used.
-A rerun after a partial run releases only the remainder.
+A clean, idle copy whose HEAD is ahead of or diverged from the task's target is not skipped: `bin/fm-slot-provision-lib.sh` holds its HEAD in `refs/fm/custody/<task>/<sha>`, proves custody through `bin/fm-custody.sh`, and detaches the copy to the target.
+Every remaining skip reason (`dirty_tree`, `live_holder`, `ignored_collision`, `stale_submodule`) stays leased and recorded until `bin/fm-teardown.sh` or manual release clears it.
 
 ### Herdr homes and presentation
 
