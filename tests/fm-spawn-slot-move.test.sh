@@ -1463,7 +1463,7 @@ test_a_refusal_with_no_preparation_through_move_forward_is_still_a_skip() {
 
 # F2: the clock seam must fire on the spawn's real custody-scan command. The case runs the SAME line the spawn runs (read from
 # bin/fm-spawn.sh) in a child shell with the seam loaded, and asserts the jump happened.
-scan_seam_run() { # <jump-seconds> [<clock-file>]: prints "SECONDS=<n>" after the scan line ran
+scan_seam_run() { # <jump-seconds> [<clock-file>]: prints "SECONDS=<n>" after the scan line and the next bound read
   local clock=${2:-${FM_TEST_SKIP_CLOCK:-$ROOT/tests/skip-clock.sh}} line fn
   # shellcheck disable=SC2016 # The text is searched for literally; it is the spawn's own line, not an expansion.
   line=$(grep -F 'fm_task_copy_pool_slots_hold_no_current_copy "$PROJ_ABS" "$STATE" || exit 1' "$ROOT/bin/fm-spawn.sh" | head -n 1 | sed 's/^[[:space:]]*//')
@@ -1478,7 +1478,7 @@ scan_seam_run() { # <jump-seconds> [<clock-file>]: prints "SECONDS=<n>" after th
 test_the_clock_seam_fires_on_the_spawns_custody_scan_line() {
   local out
   out=$(scan_seam_run 1800)
-  assert_contains "$out" "SECONDS=1900" "the seam did not set the clock to start plus 1800 on the spawn's own scan line: $out"
+  assert_contains "$out" "SECONDS=1900" "the scan line did not arm a jump to start plus 1800 at the next bound read: $out"
   pass "the clock seam fires on the spawn's custody scan line"
 }
 

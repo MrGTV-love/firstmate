@@ -1006,12 +1006,14 @@ fm_live_gate() {
 #   loads a sibling when it sources one: on each line, cut at a trailing comment
 #   and split into shell words on whitespace and unquoted `; & | ( )`, the word
 #   after a `.` or `source` word ends in /fm-<name>.sh. It also loads one when it
-#   names a Python helper through a directory expression (`$DIR/fm-<name>.py`, `${X%/*}/...`,
-#   `$(... pwd)/...`), or carries a `# shellcheck source=bin/fm-<name>.sh`
-#   directive, which covers a dynamic `. "$lib"`. The single-quoted argument of
-#   a shell's `-c` option (`bash -c`, `sh -lc`) is scanned as a shell program, so `bash -c '. "$1/fm-x.sh"'`
-#   loads fm-x.sh; other quoted text is data. Siblings a script only
-#   executes, such as `"$SCRIPT_DIR/fm-lock.sh" acquire`, are not followed:
+#   names a Python helper through a directory expression (`$DIR/fm-<name>.py`,
+#   `${X%/*}/...`, `$(... pwd)/...`), or carries a
+#   `# shellcheck source=bin/fm-<name>.sh` directive, which covers a dynamic
+#   `. "$lib"`. The single-quoted argument of a shell's -c option (`bash -c`,
+#   `bash -lc`, also after a wrapper command or VAR=x prefix) is scanned as a
+#   shell program, so `bash -c '. "$1/fm-x.sh"'` loads fm-x.sh; other quoted
+#   text, including another command's -c argument, is data. Siblings a script
+#   only executes, such as `"$SCRIPT_DIR/fm-lock.sh" acquire`, are not followed:
 #   fixtures often stub those, so name each one the fixture needs. Python files
 #   are copied as named and not scanned. A referenced sibling missing from the
 #   source bin fails with the referencing file named, never skipped. A file
@@ -1039,12 +1041,9 @@ fm_test_bin_refs() {  # <file>: names of the bin/ siblings it loads, one per lin
       }
       return i - 1
     }
-    function scan(text,    rest, line, size, word, ref, sourcing, shell_c, cmd, atstart, skipped) {
+    function scan(text,    rest, line, size, word, ref, sourcing, shell_c, shell_word) {
       rest = text
-      atstart = 1
       while (1) {
-        skipped = match(rest, /^[ \t;&|()]+/) ? substr(rest, 1, RLENGTH) : ""
-        if (skipped ~ /[;&|()]/) atstart = 1
         sub(/^[ \t;&|()]+/, "", rest)
         line = substr(text, 1, length(text) - length(rest))
         if (rest == "" || (rest ~ /^#/ && line ~ /(^|[ \t])$/)) break
@@ -1059,9 +1058,9 @@ fm_test_bin_refs() {  # <file>: names of the bin/ siblings it loads, one per lin
             print ref
           }
         } else if (shell_c && word ~ /^\047.*\047$/) scan(substr(word, 2, length(word) - 2))
-        if (atstart && word !~ /^[A-Za-z_][A-Za-z0-9_]*=/) { cmd = word; atstart = 0 }
         sourcing = word == "." || word == "source"
-        shell_c = word ~ /^-[A-Za-z]*c[A-Za-z]*$/ && cmd ~ /(^|\/)(bash|sh|zsh|dash)$/
+        shell_c = shell_word && word ~ /^-[A-Za-z]*c[A-Za-z]*$/
+        shell_word = word ~ /(^|\/)(ba|da|k|z)?sh$/
       }
       return line
     }

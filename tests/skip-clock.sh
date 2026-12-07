@@ -8,7 +8,7 @@ sleep() {
   if [ "$__fm_clock_modelled" = 1 ]; then
     local whole=${1%%.*}
     whole=${whole:-0}
-    [ "$whole" = "$1" ] || whole=$((whole + 1))
+    case ${1#"${1%%.*}"} in .*[1-9]*) whole=$((whole + 1)) ;; esac
     SECONDS=$((SECONDS + whole))
   fi
   if [ "${1:-}" = 1 ] && [ -n "${FM_TEST_TICK_SECONDS:-}" ]; then
