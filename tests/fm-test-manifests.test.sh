@@ -530,7 +530,9 @@ test_refresh_test_hints_lane_evidence() {
     '{"selection":"lane=portable-serial-2of2","scripts":[{"path":"tests/fm-lint.test.sh","duration_ms":2500,"exit":0,"gate_skip":0}]}' \
     '{"selection":"lane=portable-serial-2of2","scripts":[{"path":"tests/lib.sh","duration_ms":2500,"exit":0,"gate_skip":false}]}' \
     '{"selection":"lane=portable-serial-2of2","scripts":[{"path":"bin/fm-lint.test.sh","duration_ms":2500,"exit":0,"gate_skip":false}]}' \
-    '{"selection":"lane=portable-serial-2of2","summary":{"total":true},"scripts":[]}'; do
+    '{"selection":"lane=portable-serial-2of2","summary":{"total":true},"scripts":[]}' \
+    '{"selection":"lane=portable-serial-2of2","summary":{"total":0},"scripts":[{"path":"tests/fm-lint.test.sh","duration_ms":2500,"exit":0,"gate_skip":false}]}' \
+    '{"selection":"lane=portable-serial-2of2","summary":{"total":-1},"scripts":[]}'; do
     rm -rf "$broken"
     cp -R "$lanes" "$broken"
     printf '%s\n' "$body" >"$broken/run/fm-test-timing-portable-serial-2/fm-test-timing-portable-serial-2.json"

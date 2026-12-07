@@ -11,7 +11,7 @@
 #     with or without it.
 #     Fails, naming the file, on a timing artifact that is not a JSON object with a list of script records
 #     (tests/<name>.test.sh path, integer exit and duration_ms, boolean gate_skip) and, when present, an integer
-#     summary total.
+#     summary total no smaller than its record count.
 #     Reports, then uses, partial evidence in a run: a file with fewer script records than its summary total, a sharded
 #     lane (selection "lane=<lane>-<k>of<n>") missing some shards, and a known lane family with no timing file at all.
 #   - Maps each script record to its hint lane (portable-parallel, portable-serial, portable-family-parallel, real-herdr)
@@ -235,11 +235,11 @@ for path in sorted(input_dir.rglob("fm-test-timing-*.json")):
         not isinstance(scripts, list)
         or not all(valid_record(rec) for rec in scripts)
         or not isinstance(summary, dict)
-        or ("total" in summary and not is_int(summary["total"]))
+        or ("total" in summary and (not is_int(summary["total"]) or summary["total"] < len(scripts)))
     ):
         raise SystemExit(
             f"fm-refresh-test-hints: malformed timing artifact {path}: expected an object with a list of script records "
-            "(tests/<name>.test.sh path, integer exit and duration_ms, boolean gate_skip) and an integer summary total"
+            "(tests/<name>.test.sh path, integer exit and duration_ms, boolean gate_skip) and an integer summary total no smaller than its record count"
         )
     files_seen += 1
     rel = path.relative_to(input_dir).parts
