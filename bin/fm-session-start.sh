@@ -48,8 +48,9 @@
 #   6. fleet digest   - a compact data/backlog.md identity/metadata listing,
 #                       every state/*.meta, a bounded state/*.status tail,
 #                       the away posture (state/.afk-contract and the legacy
-#                       state/.afk daemon flag), and a cheap per-task
-#                       endpoint-liveness read, each bounded and crash-
+#                       state/.afk daemon flag), a cheap per-task
+#                       endpoint-liveness read, and any data/digest/*.md home
+#                       notes (64 KB runaway backstop each), each bounded and crash-
 #                       isolated so one task's read can never abort the
 #                       digest: read-only, always runs. The per-task reads
 #                       run serially, so with a wedged backend the stage's
@@ -996,8 +997,8 @@ else
 cat <<'EOF'
 Everything below is printed in full for this session start: every state/*.meta,
 a compact data/backlog.md listing, a bounded tail of every state/*.status,
-data/projects.md, data/secondmates.md, data/captain.md, data/captain-shared.md,
-and data/learnings.md.
+any data/digest/*.md home notes, data/projects.md, data/secondmates.md,
+data/captain.md, data/captain-shared.md, and data/learnings.md.
 Do NOT re-read any of them after reading this digest, and do NOT bulk-read
 data/backlog.md or state/*.status: re-reading everything defeats the entire
 point of this command.
@@ -1010,6 +1011,8 @@ Go to a source directly only when:
     printed with its tail),
   - a full task body is needed (bin/fm-tasks-axi.sh show <id> --full, or data/backlog.md),
   - the backlog listing disclosed omitted queued items and this turn needs them,
+  - a home note printed a NOTE CUT or NOTE NOT READ line (that file may then be
+    read in full),
   - the NETWORK CHECKS section reported its checks still IN PROGRESS and this
     turn needs their verdict (bin/fm-startup-network.sh report),
   - or a STARTUP TRUNCATED banner named the stage that would have printed it, in
@@ -1137,6 +1140,53 @@ if fm_pf_relay_active "$FM_HOME" \
     printf '%s/bin/fm-public-followup.sh retire <id> --reason "...". Load fmx-respond for the procedure.\n' "$FM_ROOT"
   fi
 fi
+
+# Home notes: short summaries a home's own jobs rewrite in data/digest/*.md,
+# such as a plan's list of stages that can start. They change between sessions
+# like the fleet state above, so they print here, ahead of the curated memory a
+# truncated tail takes first. They are read and never run, so startup gains no
+# command and no network call. The 64 KB cap is only a backstop against a broken
+# writer stalling startup or burying the sections below. The write time is
+# printed because the writer, not this script, owns freshness; it and the body
+# come from one open file, so a rename mid-read cannot mix two versions. The
+# bounded copy goes to a scratch file so every byte, NUL included, prints as is.
+HOME_NOTE_MAX_BYTES=65536
+# shellcheck disable=SC2094 # The note is only read; its path is also printed.
+print_home_note() (  # <path>
+  label=data/digest/${1##*/}
+  written=$(date -r /dev/fd/3 '+%Y-%m-%d %H:%M %Z' 2>/dev/null) || written=unknown
+  printf -- '--- %s (written %s) ---\n' "$label" "$written"
+  if [ "$REEMIT" -eq 1 ]; then
+    print_reemit_pointer "$1" "when this turn needs it"
+    exit 0
+  fi
+  if ! tmp=$(fm_scratch_new f fm-session-start-note 2>/dev/null); then
+    printf 'NOTE NOT READ: no scratch file for %s. Read %s.\n' "$label" "$1"
+    exit 0
+  fi
+  trap 'fm_scratch_release "$tmp"' EXIT
+  unread="NOTE NOT READ: $label could not be copied or printed in full. Read $1."
+  if ! head -c "$((HOME_NOTE_MAX_BYTES + 1))" <&3 > "$tmp" 2>/dev/null \
+    || ! size=$(wc -c < "$tmp"); then
+    printf '%s\n' "$unread"
+    exit 0
+  fi
+  size=$((size))
+  [ "$size" -gt 0 ] || exit 0
+  shown=$HOME_NOTE_MAX_BYTES
+  [ "$size" -gt "$shown" ] || shown=$size
+  head -c "$shown" "$tmp" || { printf '\n%s\n' "$unread"; exit 0; }
+  [ "$(head -c "$shown" "$tmp" | tail -c 1 | od -An -tx1 | tr -d ' \n')" = 0a ] || printf '\n'
+  [ "$size" -le "$HOME_NOTE_MAX_BYTES" ] \
+    || printf 'NOTE CUT: %s is over 64 KB, which means its writer is broken. Read %s.\n' "$label" "$1"
+) 3< "$1"
+HOME_NOTES_SHOWN=0
+for note in "$DATA"/digest/*.md; do
+  [ -f "$note" ] || continue
+  [ "$HOME_NOTES_SHOWN" -eq 1 ] || subsection "Home notes (data/digest/*.md)"
+  HOME_NOTES_SHOWN=1
+  print_home_note "$note"
+done
 
 # --- 7. network checks ------------------------------------------------------
 # Deliberately here and not later: these lines are actionable (a stuck clone, a
