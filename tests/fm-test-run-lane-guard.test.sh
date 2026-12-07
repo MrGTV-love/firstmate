@@ -54,7 +54,7 @@ SH
   printf '%s\n' "$serial_hung" >"$tmp/serial.only"
 
   rc=0
-  (cd "$repo" && FM_TEST_KEY_SLOTS=0 FM_DURATION_NO_PROGRESS_SECS=2 FM_DURATION_FILE="$tmp/durations.jsonl" \
+  (cd "$repo" && FM_TEST_ALLOW_LOCAL_SWEEP=1 FM_TEST_KEY_SLOTS=0 FM_DURATION_NO_PROGRESS_SECS=2 FM_DURATION_FILE="$tmp/durations.jsonl" \
     "$runner" --lane portable-parallel-1 --jobs 3 --only-file "$tmp/parallel.only") \
     >"$tmp/parallel.out" 2>"$tmp/parallel.err" || rc=$?
   [ "$rc" -eq 1 ] || fail "a hung lane script must fail the lane, got $rc: $(cat "$tmp/parallel.out" "$tmp/parallel.err")"
@@ -71,7 +71,7 @@ SH
   fi
 
   rc=0
-  (cd "$repo" && FM_TEST_KEY_SLOTS=0 FM_DURATION_NO_PROGRESS_SECS=2 FM_DURATION_FILE="$tmp/durations.jsonl" \
+  (cd "$repo" && FM_TEST_ALLOW_LOCAL_SWEEP=1 FM_TEST_KEY_SLOTS=0 FM_DURATION_NO_PROGRESS_SECS=2 FM_DURATION_FILE="$tmp/durations.jsonl" \
     "$runner" --lane "$serial_lane" --only-file "$tmp/serial.only") \
     >"$tmp/serial.out" 2>"$tmp/serial.err" || rc=$?
   [ "$rc" -eq 1 ] || fail "a hung serial-shard script must fail the lane, got $rc: $(cat "$tmp/serial.out" "$tmp/serial.err")"

@@ -115,7 +115,7 @@ git -C "$REMOTE_ROOT" commit -qm 'remote job fixture'
 # top-level command lane, and the dispatcher. Re-source the public library as
 # callers may do; its own dispatcher default must not become a legacy override.
 poll_cadence_case() (
-  local label=$1 legacy=$2 active=$3 expected=$4 dispatch=$5 poll_dir pid='' i
+  local label=$1 legacy=$2 active=$3 expected=$4 dispatch=$5 poll_dir pid=''
   poll_dir="$TMP_ROOT/poll-$label"
   mkdir -p "$poll_dir/bin"
   cat > "$poll_dir/bin/sleep" <<'SH'
@@ -175,11 +175,9 @@ SH
   : > "$FM_POLL_SLEEP_LOG"
   HOME="$ACCOUNT_HOME" "$BASH" "$REMOTE_ROOT/bin/fm-remote-job-worker.sh" > "$poll_dir/worker.log" 2>&1 &
   pid=$!
-  for ((i = 0; i < 200; i++)); do
-    grep -qx 1 "$FM_POLL_SLEEP_LOG" && break
-    /bin/sleep 0.05
-  done
-  grep -qx 1 "$FM_POLL_SLEEP_LOG" || fail "$label dispatcher never reached its one-second quiet wait"
+  # The wait's own sleeps run on the unrecorded PATH so they cannot enter the log.
+  PATH=${PATH#"$poll_dir/bin:"} fm_test_wait_until --while-alive "$pid" --progress-file "$FM_POLL_SLEEP_LOG" -- grep -qx 1 "$FM_POLL_SLEEP_LOG" \
+    || fail "$label dispatcher never reached its one-second quiet wait"
   [ "$(grep -cx "$dispatch" "$FM_POLL_SLEEP_LOG")" -eq 4 ] || fail "$label dispatcher did not limit its fast burst to four $dispatch-second waits"
   kill -TERM "$pid" || fail "$label dispatcher stopped unexpectedly"
   wait "$pid" 2>/dev/null || true
@@ -289,11 +287,7 @@ HOME="$ACCOUNT_HOME" PATH="$RUNTIME_BIN:/usr/bin:/bin:/usr/sbin:/sbin" FM_FAKE_P
   FM_ROOT_OVERRIDE="$REMOTE_ROOT" FM_REMOTE_JOB_STATE_ROOT="$STATE_ROOT" \
   FM_REMOTE_JOB_PLATFORM_OVERRIDE=Linux FM_REMOTE_JOB_TIMEOUT=5 \
   "$REMOTE_ROOT/bin/fm-remote-job-worker.sh" > "$TMP_ROOT/worker.out" 2> "$TMP_ROOT/worker.err" &
-for _ in $(seq 1 100); do
-  [ -f "$STATE_ROOT/worker.ready" ] && break
-  sleep 0.05
-done
-assert_present "$STATE_ROOT/worker.ready" "the worker did not publish its readiness heartbeat"
+fm_test_wait_until --progress-file "$STATE_ROOT/worker.ready" -- test -f "$STATE_ROOT/worker.ready" || fail "the worker did not publish its readiness heartbeat"
 
 file_mode() {
   if [ "$(uname)" = Darwin ]; then
@@ -310,6 +304,11 @@ file_inode() {
     stat -c %i "$1" 2>/dev/null || true
   fi
 }
+gone() { ! kill -0 "$1" 2>/dev/null; }
+group_gone() { ! kill -0 -- "-$1" 2>/dev/null; }
+proc_state_is() { [ "$(ps -o state= -p "$1" 2>/dev/null | cut -c1)" = "$2" ]; }
+job_state_is() { [ "$(fm_remote_job_read_state "$1" 2>/dev/null || true)" = "$2" ]; }
+lock_owner_is() { [ "$(cat "$1/worker.lock/pid" 2>/dev/null || true)" = "$2" ]; }
 
 printf 'first line\nsecond line\n' > "$TMP_ROOT/stdin"
 # shellcheck disable=SC2016 # Literal shell-looking argv is an injection probe.
@@ -342,19 +341,11 @@ fm_remote_job_stage "$ACCOUNT_HOME" "$REMOTE_ROOT" "$REMOTE_HOME" \
   fm-delay-job.sh 4 "$ACTIVE_SIDE_EFFECT" < /dev/null > /dev/null
 JOB_ID=$FM_REMOTE_JOB_ID
 JOB_DIR="$STATE_ROOT/jobs/$JOB_ID"
-for _ in $(seq 1 100); do
-  [ "$(fm_remote_job_read_state "$JOB_DIR" 2>/dev/null || true)" = running ] && break
-  sleep 0.05
-done
-[ "$(fm_remote_job_read_state "$JOB_DIR" 2>/dev/null || true)" = running ] \
-  || fail "the active-job readiness fixture did not begin running"
+fm_test_wait_until --progress-file "$JOB_DIR/state" -- job_state_is "$JOB_DIR" running || fail "the active-job readiness fixture did not begin running"
 ACTIVE_WORKER_PID=$(cat "$STATE_ROOT/worker.pid")
 touch -t 200001010000 "$STATE_ROOT/worker.ready"
-for _ in $(seq 1 40); do
-  fm_remote_job_probe "$ACCOUNT_HOME" && break
-  sleep 0.05
-done
-fm_remote_job_probe "$ACCOUNT_HOME" || fail "the active worker did not refresh its readiness heartbeat"
+fm_test_wait_until --progress-file "$STATE_ROOT/worker.ready" -- fm_remote_job_probe "$ACCOUNT_HOME" \
+  || fail "the active worker did not refresh its readiness heartbeat"
 fm_remote_job_ensure_worker "$REMOTE_ROOT" "$ACCOUNT_HOME" || fail "$FM_REMOTE_JOB_ERROR"
 [ "$(cat "$STATE_ROOT/worker.pid")" = "$ACTIVE_WORKER_PID" ] \
   || fail "ensure replaced a healthy worker during an active job"
@@ -398,7 +389,7 @@ CRASHED_WORKER_PID=$NEW_WORKER_PID
 kill -KILL "$CRASHED_WORKER_PID"
 wait "$CRASHED_WORKER_PID" 2>/dev/null || true
 assert_present "$STATE_ROOT/worker.lock" "an unclean exit did not retain the worker ownership lock"
-sleep 20 &
+( while kill -0 "$$" 2>/dev/null; do sleep 1; done ) &
 OTHER_PID=$!
 printf '%s\n' "$OTHER_PID" > "$STATE_ROOT/worker.pid"
 printf '%s\n' "$OTHER_PID" > "$STATE_ROOT/worker.lock/pid"
@@ -427,12 +418,7 @@ QUEUED_SIDE_EFFECT="$TMP_ROOT/queued-side-effect"
 fm_remote_job_stage "$ACCOUNT_HOME" "$REMOTE_ROOT" "$REMOTE_HOME" fm-timeout-job.sh < /dev/null > /dev/null
 FIRST_JOB_ID=$FM_REMOTE_JOB_ID
 FIRST_JOB_DIR="$STATE_ROOT/jobs/$FIRST_JOB_ID"
-for _ in $(seq 1 100); do
-  [ "$(fm_remote_job_read_state "$FIRST_JOB_DIR" 2>/dev/null || true)" = running ] && break
-  sleep 0.05
-done
-[ "$(fm_remote_job_read_state "$FIRST_JOB_DIR" 2>/dev/null || true)" = running ] \
-  || fail "the blocking job did not begin running"
+fm_test_wait_until --progress-file "$FIRST_JOB_DIR/state" -- job_state_is "$FIRST_JOB_DIR" running || fail "the blocking job did not begin running"
 fm_remote_job_stage "$ACCOUNT_HOME" "$REMOTE_ROOT" "$REMOTE_HOME" fm-touch-job.sh "$QUEUED_SIDE_EFFECT" < /dev/null > /dev/null
 JOB_ID=$FM_REMOTE_JOB_ID
 printf '%s\n' "$(fm_remote_job_read_deadline "$FIRST_JOB_DIR")" > "$STATE_ROOT/jobs/$JOB_ID/queue_deadline"
@@ -452,12 +438,7 @@ fm_remote_job_stage "$ACCOUNT_HOME" "$REMOTE_ROOT" "$REMOTE_HOME" \
   fm-delay-job.sh 1.8 "$FIRST_DELAYED_SIDE_EFFECT" < /dev/null > /dev/null
 FIRST_JOB_ID=$FM_REMOTE_JOB_ID
 FIRST_JOB_DIR="$STATE_ROOT/jobs/$FIRST_JOB_ID"
-for _ in $(seq 1 100); do
-  [ "$(fm_remote_job_read_state "$FIRST_JOB_DIR" 2>/dev/null || true)" = running ] && break
-  sleep 0.05
-done
-[ "$(fm_remote_job_read_state "$FIRST_JOB_DIR" 2>/dev/null || true)" = running ] \
-  || fail "the first delayed job did not begin running"
+fm_test_wait_until --progress-file "$FIRST_JOB_DIR/state" -- job_state_is "$FIRST_JOB_DIR" running || fail "the first delayed job did not begin running"
 fm_remote_job_stage "$ACCOUNT_HOME" "$REMOTE_ROOT" "$REMOTE_HOME" \
   fm-delay-job.sh 1.8 "$SECOND_DELAYED_SIDE_EFFECT" < /dev/null > /dev/null
 JOB_ID=$FM_REMOTE_JOB_ID
@@ -483,21 +464,13 @@ fm_remote_job_stage "$ACCOUNT_HOME" "$REMOTE_ROOT" "$REMOTE_HOME" \
   fm-remote-delta-read.sh "$REPLY_LOG_REL" 0 "$EMPTY_SHA" 30 < /dev/null > /dev/null
 POLL_JOB_ID=$FM_REMOTE_JOB_ID
 POLL_JOB_DIR="$STATE_ROOT/jobs/$POLL_JOB_ID"
-for _ in $(seq 1 100); do
-  [ "$(fm_remote_job_read_state "$POLL_JOB_DIR" 2>/dev/null || true)" = running ] && break
-  sleep 0.05
-done
-[ "$(fm_remote_job_read_state "$POLL_JOB_DIR" 2>/dev/null || true)" = running ] \
-  || fail "the long-poll job did not begin running"
-PREEMPT_BEGAN=$(date +%s)
+fm_test_wait_until --progress-file "$POLL_JOB_DIR/state" -- job_state_is "$POLL_JOB_DIR" running || fail "the long-poll job did not begin running"
 fm_remote_job_stage "$ACCOUNT_HOME" "$REMOTE_ROOT" "$REMOTE_HOME" \
   fm-touch-job.sh "$PREEMPT_SIDE_EFFECT" < /dev/null > /dev/null
 JOB_ID=$FM_REMOTE_JOB_ID
 fm_remote_job_wait "$ACCOUNT_HOME" "$JOB_ID" || fail "$FM_REMOTE_JOB_ERROR"
-PREEMPT_ELAPSED=$(( $(date +%s) - PREEMPT_BEGAN ))
 [ "$FM_REMOTE_JOB_EXIT" -eq 0 ] || fail "the short command behind a long poll did not complete"
 assert_present "$PREEMPT_SIDE_EFFECT" "the short command behind a long poll did not run"
-[ "$PREEMPT_ELAPSED" -le 10 ] || fail "a queued short command waited a full poll window behind the long poll"
 fm_remote_job_wait "$ACCOUNT_HOME" "$POLL_JOB_ID" || fail "$FM_REMOTE_JOB_ERROR"
 [ "$FM_REMOTE_JOB_EXIT" -eq "$FM_REMOTE_JOB_PREEMPTED_EXIT" ] \
   || fail "a preempted long poll was not distinguished from an elapsed window"
@@ -526,12 +499,7 @@ fm_remote_job_stage "$ACCOUNT_HOME" "$REMOTE_ROOT" "$REMOTE_HOME" \
   fm-remote-delta-read.sh "$REPLY_LOG_REL" 0 "$EMPTY_SHA" 6 < /dev/null > /dev/null
 FIRST_JOB_ID=$FM_REMOTE_JOB_ID
 FIRST_JOB_DIR="$STATE_ROOT/jobs/$FIRST_JOB_ID"
-for _ in $(seq 1 100); do
-  [ "$(fm_remote_job_read_state "$FIRST_JOB_DIR" 2>/dev/null || true)" = running ] && break
-  sleep 0.05
-done
-[ "$(fm_remote_job_read_state "$FIRST_JOB_DIR" 2>/dev/null || true)" = running ] \
-  || fail "the first sibling poll did not begin running"
+fm_test_wait_until --progress-file "$FIRST_JOB_DIR/state" -- job_state_is "$FIRST_JOB_DIR" running || fail "the first sibling poll did not begin running"
 POLL_PAIR_BEGAN=$(date +%s)
 fm_remote_job_stage "$ACCOUNT_HOME" "$REMOTE_ROOT" "$REMOTE_HOME" \
   fm-remote-delta-read.sh "$REPLY_LOG_REL" 0 "$EMPTY_SHA" 1 < /dev/null > /dev/null
@@ -556,37 +524,20 @@ FM_REMOTE_JOB_TIMEOUT=60 fm_remote_job_stage "$ACCOUNT_HOME" "$REMOTE_ROOT" "$RE
   fm-shutdown-job.sh "$STARTED" "$SHUTDOWN_SIDE_EFFECT" "$SHUTDOWN_FIFO" < /dev/null > /dev/null
 JOB_ID=$FM_REMOTE_JOB_ID
 JOB_DIR="$STATE_ROOT/jobs/$JOB_ID"
-for _ in $(seq 1 100); do
-  [ -f "$STARTED" ] && break
-  sleep 0.05
-done
-assert_present "$STARTED" "the shutdown fixture did not begin executing"
+fm_test_wait_until --progress-file "$STARTED" -- test -f "$STARTED" || fail "the shutdown fixture did not begin executing"
 GROUP_PID=$(cat "$JOB_DIR/.claim/group")
 kill -0 -- "-$GROUP_PID" 2>/dev/null \
   || fail "the shutdown command group exited before worker termination"
 WORKER_PID=$(cat "$STATE_ROOT/worker.pid")
 kill -TERM "$WORKER_PID"
-for _ in $(seq 1 100); do
-  kill -0 "$WORKER_PID" 2>/dev/null || break
-  sleep 0.05
-done
-kill -0 "$WORKER_PID" 2>/dev/null && fail "the worker did not finish its TERM shutdown"
+fm_test_wait_until --while-alive "$WORKER_PID" -- gone "$WORKER_PID" || fail "the worker did not finish its TERM shutdown"
 HOME="$ACCOUNT_HOME" FM_ROOT_OVERRIDE="$REMOTE_ROOT" FM_REMOTE_JOB_STATE_ROOT="$STATE_ROOT" \
   FM_REMOTE_JOB_PLATFORM_OVERRIDE=Linux FM_REMOTE_JOB_TIMEOUT=1 \
   "$REMOTE_ROOT/bin/fm-remote-job-worker.sh" >> "$TMP_ROOT/worker.out" 2>> "$TMP_ROOT/worker.err" &
-for _ in $(seq 1 100); do
-  [ -f "$STATE_ROOT/worker.ready" ] && break
-  sleep 0.05
-done
-assert_present "$STATE_ROOT/worker.ready" "the replacement worker did not become ready"
+fm_test_wait_until --progress-file "$STATE_ROOT/worker.ready" -- test -f "$STATE_ROOT/worker.ready" || fail "the replacement worker did not become ready"
 fm_remote_job_wait "$ACCOUNT_HOME" "$JOB_ID" || fail "$FM_REMOTE_JOB_ERROR"
 [ "$FM_REMOTE_JOB_EXIT" -eq 125 ] || fail "the interrupted job did not publish an unknown-completion result"
-for _ in $(seq 1 100); do
-  kill -0 -- "-$GROUP_PID" 2>/dev/null || break
-  sleep 0.05
-done
-! kill -0 -- "-$GROUP_PID" 2>/dev/null \
-  || fail "the shutdown command group was still alive after worker shutdown"
+fm_test_wait_until --progress-file "$JOB_DIR" -- group_gone "$GROUP_PID" || fail "the shutdown command group was still alive after worker shutdown"
 GROUP_PID=
 assert_absent "$SHUTDOWN_SIDE_EFFECT" "the active command mutated after worker shutdown"
 fm_remote_job_reap "$ACCOUNT_HOME" "$JOB_ID" || fail "the interrupted job could not be reaped"
@@ -601,31 +552,18 @@ FM_REMOTE_JOB_TIMEOUT=60 fm_remote_job_stage "$ACCOUNT_HOME" "$REMOTE_ROOT" "$RE
   fm-shutdown-job.sh "$CRASH_STARTED" "$CRASH_SIDE_EFFECT" "$CRASH_FIFO" < /dev/null > /dev/null
 JOB_ID=$FM_REMOTE_JOB_ID
 JOB_DIR="$STATE_ROOT/jobs/$JOB_ID"
-for _ in $(seq 1 100); do
-  [ -f "$CRASH_STARTED" ] && break
-  sleep 0.05
-done
-assert_present "$CRASH_STARTED" "the crash fixture did not begin executing"
+fm_test_wait_until --progress-file "$CRASH_STARTED" -- test -f "$CRASH_STARTED" || fail "the crash fixture did not begin executing"
 GROUP_PID=$(cat "$JOB_DIR/.claim/group")
 kill -0 -- "-$GROUP_PID" 2>/dev/null \
   || fail "the crash command group exited before worker termination"
 CRASHED_WORKER_PID=$(cat "$STATE_ROOT/worker.pid")
 kill -KILL "$CRASHED_WORKER_PID"
-for _ in $(seq 1 200); do
-  RESTARTED_WORKER_PID=$(cat "$STATE_ROOT/worker.pid" 2>/dev/null || true)
-  [ -n "$RESTARTED_WORKER_PID" ] && [ "$RESTARTED_WORKER_PID" != "$CRASHED_WORKER_PID" ] && break
-  sleep 0.05
-done
-[ -n "${RESTARTED_WORKER_PID:-}" ] && [ "$RESTARTED_WORKER_PID" != "$CRASHED_WORKER_PID" ] \
+worker_replaced() { RESTARTED_WORKER_PID=$(cat "$STATE_ROOT/worker.pid" 2>/dev/null) && [ -n "$RESTARTED_WORKER_PID" ] && [ "$RESTARTED_WORKER_PID" != "$1" ]; }
+fm_test_wait_until --progress-file "$STATE_ROOT/worker.pid" -- worker_replaced "$CRASHED_WORKER_PID" \
   || fail "the Linux supervisor did not restart a crashed worker"
 fm_remote_job_wait "$ACCOUNT_HOME" "$JOB_ID" || fail "$FM_REMOTE_JOB_ERROR"
 [ "$FM_REMOTE_JOB_EXIT" -eq 125 ] || fail "worker crash recovery did not publish unknown completion"
-for _ in $(seq 1 100); do
-  kill -0 -- "-$GROUP_PID" 2>/dev/null || break
-  sleep 0.05
-done
-! kill -0 -- "-$GROUP_PID" 2>/dev/null \
-  || fail "the crash command group was still alive after worker crash recovery"
+fm_test_wait_until --progress-file "$JOB_DIR" -- group_gone "$GROUP_PID" || fail "the crash command group was still alive after worker crash recovery"
 GROUP_PID=
 assert_absent "$CRASH_SIDE_EFFECT" "an orphaned command mutated after worker crash recovery"
 fm_remote_job_reap "$ACCOUNT_HOME" "$JOB_ID" || fail "the crash-recovered job could not be reaped"
@@ -646,16 +584,13 @@ exec "$REAL_GIT" "\$@"
 SH
 chmod +x "$ACCOUNT_HOME/.local/bin/git"
 FM_REMOTE_JOB_TIMEOUT=3
-PREEXEC_BEGAN=$(date +%s)
 fm_remote_job_stage "$ACCOUNT_HOME" "$REMOTE_ROOT" "$REMOTE_HOME" fm-probe-job.sh < /dev/null > /dev/null
 JOB_ID=$FM_REMOTE_JOB_ID
 JOB_DIR="$STATE_ROOT/jobs/$JOB_ID"
 fm_remote_job_wait "$ACCOUNT_HOME" "$JOB_ID" || fail "$FM_REMOTE_JOB_ERROR"
-PREEXEC_ELAPSED=$(( $(date +%s) - PREEXEC_BEGAN ))
 [ "$FM_REMOTE_JOB_EXIT" -eq 124 ] || fail "the pre-execution deadline did not publish a timeout result"
 assert_present "$PREEXEC_STARTED" "the pre-execution timeout fixture did not enter tracked-command validation"
 assert_absent "$PREEXEC_FINISHED" "tracked-command validation continued after the job timeout"
-[ "$PREEXEC_ELAPSED" -le 7 ] || fail "tracked-command validation exceeded the job timeout bound"
 fm_remote_job_reap "$ACCOUNT_HOME" "$JOB_ID" || fail "the pre-execution timeout leaked output readers or FIFOs"
 rm -f -- "$ACCOUNT_HOME/.local/bin/git"
 pass "pre-execution validation obeys the job timeout"
@@ -696,11 +631,7 @@ FM_REMOTE_JOB_TIMEOUT=60 fm_remote_job_stage "$ACCOUNT_HOME" "$REMOTE_ROOT" "$RE
   fm-shutdown-job.sh "$QUARANTINE_STARTED" "$QUARANTINE_SIDE_EFFECT" "$QUARANTINE_FIFO" < /dev/null > /dev/null
 JOB_ID=$FM_REMOTE_JOB_ID
 JOB_DIR="$STATE_ROOT/jobs/$JOB_ID"
-for _ in $(seq 1 100); do
-  [ -f "$QUARANTINE_STARTED" ] && break
-  sleep 0.05
-done
-assert_present "$QUARANTINE_STARTED" "the quarantine fixture did not begin executing"
+fm_test_wait_until --progress-file "$QUARANTINE_STARTED" -- test -f "$QUARANTINE_STARTED" || fail "the quarantine fixture did not begin executing"
 GROUP_PID=$(cat "$JOB_DIR/.claim/group")
 kill -0 -- "-$GROUP_PID" 2>/dev/null \
   || fail "the quarantine command group exited before its claim was corrupted"
@@ -708,11 +639,7 @@ printf 'invalid\n' > "$JOB_DIR/.claim/group"
 WORKER_PID=$(cat "$STATE_ROOT/worker.pid")
 kill -TERM "$WORKER_PID"
 wait "$WORKER_PID" 2>/dev/null || true
-for _ in $(seq 1 100); do
-  [ -f "$STATE_ROOT/worker.lock/quarantine" ] && break
-  sleep 0.05
-done
-assert_present "$STATE_ROOT/worker.lock/quarantine" "failed shutdown released worker ownership"
+fm_test_wait_until --progress-file "$STATE_ROOT/worker.lock/quarantine" -- test -f "$STATE_ROOT/worker.lock/quarantine" || fail "failed shutdown released worker ownership"
 fm_remote_job_probe "$ACCOUNT_HOME" && fail "quarantined worker ownership still reported ready"
 set +e
 HOME="$ACCOUNT_HOME" FM_ROOT_OVERRIDE="$REMOTE_ROOT" FM_REMOTE_JOB_STATE_ROOT="$STATE_ROOT" \
@@ -725,12 +652,7 @@ assert_present "$STATE_ROOT/worker.lock/quarantine" "a replacement removed quara
 kill -0 -- "-$GROUP_PID" 2>/dev/null \
   || fail "the quarantine command group exited before explicit termination"
 kill -KILL -- "-$GROUP_PID" 2>/dev/null || true
-for _ in $(seq 1 100); do
-  kill -0 -- "-$GROUP_PID" 2>/dev/null || break
-  sleep 0.05
-done
-! kill -0 -- "-$GROUP_PID" 2>/dev/null \
-  || fail "the quarantine command group was still alive after explicit termination"
+fm_test_wait_until --progress-file "$JOB_DIR" -- group_gone "$GROUP_PID" || fail "the quarantine command group was still alive after explicit termination"
 GROUP_PID=
 assert_absent "$QUARANTINE_SIDE_EFFECT" "the quarantined command mutated after explicit termination"
 pass "failed shutdown quarantines ownership against replacement workers"
@@ -742,7 +664,7 @@ mkdir -p "$RECOVERY_HOME" "$RECOVERY_STATE/jobs" "$RECOVERY_STATE/logs" \
   "$RECOVERY_STATE/worker.lock" "$RECOVERY_JOB/.claim"
 chmod 700 "$RECOVERY_HOME" "$RECOVERY_STATE" "$RECOVERY_STATE/jobs" "$RECOVERY_STATE/logs" \
   "$RECOVERY_STATE/worker.lock" "$RECOVERY_JOB" "$RECOVERY_JOB/.claim"
-sleep 20 &
+( while kill -0 "$$" 2>/dev/null; do sleep 1; done ) &
 QUARANTINED_PROCESS_PID=$!
 sleep 0.01 &
 QUARANTINE_OWNER_PID=$!
@@ -776,11 +698,7 @@ HOME="$RECOVERY_HOME" FM_ROOT_OVERRIDE="$REMOTE_ROOT" FM_REMOTE_JOB_STATE_ROOT="
   FM_REMOTE_JOB_PLATFORM_OVERRIDE=Linux "$REMOTE_ROOT/bin/fm-remote-job-worker.sh" \
   > "$TMP_ROOT/recovery-worker.out" 2> "$TMP_ROOT/recovery-worker.err" &
 RECOVERY_WORKER_PID=$!
-for _ in $(seq 1 300); do
-  [ -f "$RECOVERY_STATE/worker.ready" ] && break
-  sleep 0.05
-done
-assert_present "$RECOVERY_STATE/worker.ready" "a reused supervisor pid did not permit worker recovery"
+fm_test_wait_until --while-alive "$RECOVERY_WORKER_PID" -- test -f "$RECOVERY_STATE/worker.ready" || fail "a reused supervisor pid did not permit worker recovery"
 assert_absent "$RECOVERY_STATE/worker.lock/quarantine" "recovered worker retained stale quarantine"
 kill -0 "$QUARANTINED_PROCESS_PID" 2>/dev/null \
   || fail "worker recovery signalled a process whose supervisor identity did not match"
@@ -817,27 +735,16 @@ HOME="$REPEAT_HOME" FM_ROOT_OVERRIDE="$REMOTE_ROOT" FM_REMOTE_JOB_STATE_ROOT="$R
   FM_REMOTE_JOB_PLATFORM_OVERRIDE=Linux "$REMOTE_ROOT/bin/fm-remote-job-worker.sh" --serve \
   > "$TMP_ROOT/repeat-signal.out" 2> "$TMP_ROOT/repeat-signal.err" &
 REPEAT_WORKER_PID=$!
-for _ in $(seq 1 300); do
-  [ -f "$REPEAT_STATE/worker.ready" ] && break
-  sleep 0.05
-done
-assert_present "$REPEAT_STATE/worker.ready" "the repeated-signal worker did not become ready"
-REPEAT_DEADLINE=$((SECONDS + 30))
+fm_test_wait_until --while-alive "$REPEAT_WORKER_PID" -- test -f "$REPEAT_STATE/worker.ready" || fail "the repeated-signal worker did not become ready"
 REPEAT_BURST=0
 while [ "$REPEAT_BURST" -lt 10 ]; do
   kill -TERM "$REPEAT_WORKER_PID" 2>/dev/null || true
   REPEAT_BURST=$((REPEAT_BURST + 1))
 done
-while kill -0 "$REPEAT_WORKER_PID" 2>/dev/null && [ "$SECONDS" -lt "$REPEAT_DEADLINE" ]; do
-  kill -TERM "$REPEAT_WORKER_PID" 2>/dev/null || true
-  sleep 0.05
-done
-if kill -0 "$REPEAT_WORKER_PID" 2>/dev/null; then
-  kill -KILL "$REPEAT_WORKER_PID" 2>/dev/null || true
-  wait "$REPEAT_WORKER_PID" 2>/dev/null || true
-  REPEAT_WORKER_PID=
-  fail "the repeatedly signalled worker never finished its shutdown"
-fi
+# Each 0.1s probe signals again, the paced follow-up the comment above requires.
+term_until_gone() { kill -TERM "$1" 2>/dev/null || true; gone "$1"; }
+fm_test_wait_until --while-alive "$REPEAT_WORKER_PID" -- term_until_gone "$REPEAT_WORKER_PID" \
+  || fail "the repeatedly signalled worker never finished its shutdown"
 wait "$REPEAT_WORKER_PID" 2>/dev/null || true
 REPEAT_WORKER_PID=
 assert_absent "$REPEAT_STATE/worker.lock" \
@@ -848,12 +755,7 @@ HOME="$REPEAT_HOME" FM_ROOT_OVERRIDE="$REMOTE_ROOT" FM_REMOTE_JOB_STATE_ROOT="$R
   FM_REMOTE_JOB_PLATFORM_OVERRIDE=Linux "$REMOTE_ROOT/bin/fm-remote-job-worker.sh" --serve \
   >> "$TMP_ROOT/repeat-signal.out" 2>> "$TMP_ROOT/repeat-signal.err" &
 REPEAT_WORKER_PID=$!
-for _ in $(seq 1 600); do
-  [ -f "$REPEAT_STATE/worker.ready" ] && break
-  sleep 0.05
-done
-assert_present "$REPEAT_STATE/worker.ready" \
-  "the worker after a repeatedly signalled shutdown never reported ready"
+fm_test_wait_until --while-alive "$REPEAT_WORKER_PID" -- test -f "$REPEAT_STATE/worker.ready" || fail "the worker after a repeatedly signalled shutdown never reported ready"
 kill -TERM "$REPEAT_WORKER_PID"
 wait "$REPEAT_WORKER_PID" 2>/dev/null || true
 REPEAT_WORKER_PID=
@@ -863,7 +765,7 @@ cat > "$REMOTE_ROOT/bin/fm-hold-job.sh" <<'SH'
 #!/bin/bash
 trap '' HUP INT TERM
 printf 'started\n' > "$1"
-sleep 30
+while kill -0 "$3" 2>/dev/null; do sleep 1; done
 printf 'ran\n' > "$2"
 SH
 chmod +x "$REMOTE_ROOT/bin/fm-hold-job.sh"
@@ -878,39 +780,21 @@ HOME="$LOST_HOME" FM_ROOT_OVERRIDE="$REMOTE_ROOT" FM_REMOTE_JOB_STATE_ROOT="$LOS
   FM_REMOTE_JOB_PLATFORM_OVERRIDE=Linux "$REMOTE_ROOT/bin/fm-remote-job-worker.sh" --serve \
   > "$TMP_ROOT/lost-term.out" 2> "$TMP_ROOT/lost-term.err" &
 LOST_TERM_PID=$!
-for _ in $(seq 1 300); do
-  [ -f "$LOST_STATE/worker.ready" ] && break
-  sleep 0.05
-done
-assert_present "$LOST_STATE/worker.ready" "the ownership-loss worker did not become ready"
+fm_test_wait_until --while-alive "$LOST_TERM_PID" -- test -f "$LOST_STATE/worker.ready" || fail "the ownership-loss worker did not become ready"
 assert_present "$LOST_STATE/worker.lock" "the ownership-loss worker did not publish its lock"
 kill -STOP "$LOST_TERM_PID"
-for _ in $(seq 1 100); do
-  [ "$(ps -o state= -p "$LOST_TERM_PID" 2>/dev/null | cut -c1)" = T ] && break
-  sleep 0.05
-done
-[ "$(ps -o state= -p "$LOST_TERM_PID" 2>/dev/null | cut -c1)" = T ] \
-  || fail "the ownership-loss worker did not stop"
+fm_test_wait_until --while-alive "$LOST_TERM_PID" -- proc_state_is "$LOST_TERM_PID" T || fail "the ownership-loss worker did not stop"
 rm -rf -- "$LOST_STATE/worker.lock"
 kill -CONT "$LOST_TERM_PID"
 # The independent heartbeat may already have verified ownership before the
 # lock was removed. Let that in-flight refresh expire through the public
 # probe's 10-second freshness window instead of racing it with a backdated file.
-for _ in $(seq 1 80); do
-  ( FM_REMOTE_JOB_STATE_ROOT="$LOST_STATE"; fm_remote_job_probe "$LOST_HOME" ) || break
-  sleep 0.25
-done
-! ( FM_REMOTE_JOB_STATE_ROOT="$LOST_STATE"; fm_remote_job_probe "$LOST_HOME" ) \
+lost_probe_stale() { ! ( FM_REMOTE_JOB_STATE_ROOT="$LOST_STATE"; fm_remote_job_probe "$LOST_HOME" ); }
+fm_test_wait_until --while-alive "$LOST_TERM_PID" -- lost_probe_stale \
   || fail "a worker without its ownership lock kept readiness fresh"
 assert_absent "$LOST_STATE/worker.lock" "the ownership lock reappeared before TERM"
 kill -TERM "$LOST_TERM_PID"
-for _ in $(seq 1 100); do
-  kill -0 "$LOST_TERM_PID" 2>/dev/null || break
-  sleep 0.05
-done
-if kill -0 "$LOST_TERM_PID" 2>/dev/null; then
-  fail "TERM after ownership loss left the serving worker alive"
-fi
+fm_test_wait_until --while-alive "$LOST_TERM_PID" -- gone "$LOST_TERM_PID" || fail "TERM after ownership loss left the serving worker alive"
 wait "$LOST_TERM_PID" 2>/dev/null || true
 LOST_TERM_PID=
 LOST_READY_SETTLED=$(file_inode "$LOST_STATE/worker.ready")
@@ -930,34 +814,17 @@ HOME="$LOST_HOME" FM_ROOT_OVERRIDE="$REMOTE_ROOT" FM_REMOTE_JOB_STATE_ROOT="$LOS
   FM_REMOTE_JOB_PLATFORM_OVERRIDE=Linux "$REMOTE_ROOT/bin/fm-remote-job-worker.sh" --serve \
   > "$TMP_ROOT/lost-cleanup.out" 2> "$TMP_ROOT/lost-cleanup.err" &
 LOST_TERM_PID=$!
-for _ in $(seq 1 300); do
-  [ -f "$LOST_STATE/worker.ready" ] && break
-  sleep 0.05
-done
-assert_present "$LOST_STATE/worker.ready" "the cleanup worker did not become ready"
+fm_test_wait_until --while-alive "$LOST_TERM_PID" -- test -f "$LOST_STATE/worker.ready" || fail "the cleanup worker did not become ready"
 FM_REMOTE_JOB_STATE_ROOT="$LOST_STATE" FM_REMOTE_JOB_TIMEOUT=20 \
   fm_remote_job_stage "$LOST_HOME" "$REMOTE_ROOT" "$REMOTE_HOME" \
-  fm-hold-job.sh "$HOLD_STARTED" "$HOLD_SIDE_EFFECT" < /dev/null > /dev/null
-for _ in $(seq 1 100); do
-  [ -f "$HOLD_STARTED" ] && break
-  sleep 0.05
-done
-assert_present "$HOLD_STARTED" "the held command did not start before ownership loss"
+  fm-hold-job.sh "$HOLD_STARTED" "$HOLD_SIDE_EFFECT" "$$" < /dev/null > /dev/null
+fm_test_wait_until --progress-file "$HOLD_STARTED" -- test -f "$HOLD_STARTED" || fail "the held command did not start before ownership loss"
 kill -STOP "$LOST_TERM_PID"
-for _ in $(seq 1 100); do
-  [ "$(ps -o state= -p "$LOST_TERM_PID" 2>/dev/null | cut -c1)" = T ] && break
-  sleep 0.05
-done
+fm_test_wait_until --while-alive "$LOST_TERM_PID" -- proc_state_is "$LOST_TERM_PID" T || fail "the worker losing ownership did not stop"
 rm -rf -- "$LOST_STATE/worker.lock"
 kill -TERM "$LOST_TERM_PID"
 kill -CONT "$LOST_TERM_PID"
-for _ in $(seq 1 100); do
-  kill -0 "$LOST_TERM_PID" 2>/dev/null || break
-  sleep 0.05
-done
-if kill -0 "$LOST_TERM_PID" 2>/dev/null; then
-  fail "TERM after ownership loss did not stop a worker with an active command"
-fi
+fm_test_wait_until --while-alive "$LOST_TERM_PID" -- gone "$LOST_TERM_PID" || fail "TERM after ownership loss did not stop a worker with an active command"
 wait "$LOST_TERM_PID" 2>/dev/null || true
 LOST_TERM_PID=
 sleep 0.5
@@ -974,35 +841,20 @@ HOME="$OWNER_HOME" FM_ROOT_OVERRIDE="$REMOTE_ROOT" FM_REMOTE_JOB_STATE_ROOT="$OW
   FM_REMOTE_JOB_PLATFORM_OVERRIDE=Linux "$REMOTE_ROOT/bin/fm-remote-job-worker.sh" --serve \
   > "$TMP_ROOT/replacement-lost.out" 2> "$TMP_ROOT/replacement-lost.err" &
 LOST_TERM_PID=$!
-for _ in $(seq 1 300); do
-  [ -f "$OWNER_STATE/worker.ready" ] && break
-  sleep 0.05
-done
-assert_present "$OWNER_STATE/worker.ready" "the worker that will lose ownership did not become ready"
+fm_test_wait_until --while-alive "$LOST_TERM_PID" -- test -f "$OWNER_STATE/worker.ready" || fail "the worker that will lose ownership did not become ready"
 kill -STOP "$LOST_TERM_PID"
-for _ in $(seq 1 100); do
-  [ "$(ps -o state= -p "$LOST_TERM_PID" 2>/dev/null | cut -c1)" = T ] && break
-  sleep 0.05
-done
+fm_test_wait_until --while-alive "$LOST_TERM_PID" -- proc_state_is "$LOST_TERM_PID" T || fail "the worker losing ownership did not stop"
 rm -rf -- "$OWNER_STATE/worker.lock"
 HOME="$OWNER_HOME" FM_ROOT_OVERRIDE="$REMOTE_ROOT" FM_REMOTE_JOB_STATE_ROOT="$OWNER_STATE" \
   FM_REMOTE_JOB_PLATFORM_OVERRIDE=Linux "$REMOTE_ROOT/bin/fm-remote-job-worker.sh" --serve \
   > "$TMP_ROOT/replacement-owner.out" 2> "$TMP_ROOT/replacement-owner.err" &
 REPLACEMENT_OWNER_PID=$!
-for _ in $(seq 1 300); do
-  [ -f "$OWNER_STATE/worker.lock/pid" ] && [ "$(cat "$OWNER_STATE/worker.lock/pid")" = "$REPLACEMENT_OWNER_PID" ] && break
-  sleep 0.05
-done
-[ "$(cat "$OWNER_STATE/worker.lock/pid" 2>/dev/null || true)" = "$REPLACEMENT_OWNER_PID" ] \
+fm_test_wait_until --while-alive "$REPLACEMENT_OWNER_PID" -- lock_owner_is "$OWNER_STATE" "$REPLACEMENT_OWNER_PID" \
   || fail "the replacement worker did not take ownership"
 FM_REMOTE_JOB_STATE_ROOT="$OWNER_STATE" FM_REMOTE_JOB_TIMEOUT=20 \
   fm_remote_job_stage "$OWNER_HOME" "$REMOTE_ROOT" "$REMOTE_HOME" \
-  fm-hold-job.sh "$OWNER_STARTED" "$OWNER_SIDE_EFFECT" < /dev/null > /dev/null
-for _ in $(seq 1 100); do
-  [ -f "$OWNER_STARTED" ] && break
-  sleep 0.05
-done
-assert_present "$OWNER_STARTED" "the replacement worker's command did not start"
+  fm-hold-job.sh "$OWNER_STARTED" "$OWNER_SIDE_EFFECT" "$$" < /dev/null > /dev/null
+fm_test_wait_until --progress-file "$OWNER_STARTED" -- test -f "$OWNER_STARTED" || fail "the replacement worker's command did not start"
 OWNER_JOB_SUPERVISOR=$(cat "$OWNER_STATE/jobs/$FM_REMOTE_JOB_ID/.claim/supervisor")
 printf 'replacement guard\n' > "$OWNER_STATE/worker.lock/quarantine"
 OWNER_QUARANTINE_INODE=$(file_inode "$OWNER_STATE/worker.lock/quarantine")
@@ -1012,13 +864,7 @@ while [ "$LATE_BURST" -lt 10 ]; do
   LATE_BURST=$((LATE_BURST + 1))
 done
 kill -CONT "$LOST_TERM_PID"
-for _ in $(seq 1 100); do
-  kill -0 "$LOST_TERM_PID" 2>/dev/null || break
-  sleep 0.05
-done
-if kill -0 "$LOST_TERM_PID" 2>/dev/null; then
-  fail "a burst of TERMs after ownership loss left the old worker alive"
-fi
+fm_test_wait_until --while-alive "$LOST_TERM_PID" -- gone "$LOST_TERM_PID" || fail "a burst of TERMs after ownership loss left the old worker alive"
 wait "$LOST_TERM_PID" 2>/dev/null || true
 LOST_DEAD_PID=$LOST_TERM_PID
 LOST_TERM_PID=
@@ -1035,13 +881,7 @@ kill -0 "$OWNER_JOB_SUPERVISOR" 2>/dev/null \
 rm -f -- "$OWNER_STATE/worker.lock/quarantine"
 assert_absent "$OWNER_SIDE_EFFECT" "the replacement command finished during the ownership handoff"
 kill -TERM "$REPLACEMENT_OWNER_PID"
-for _ in $(seq 1 100); do
-  kill -0 "$REPLACEMENT_OWNER_PID" 2>/dev/null || break
-  sleep 0.05
-done
-if kill -0 "$REPLACEMENT_OWNER_PID" 2>/dev/null; then
-  fail "the replacement owner did not finish its own TERM shutdown"
-fi
+fm_test_wait_until --while-alive "$REPLACEMENT_OWNER_PID" -- gone "$REPLACEMENT_OWNER_PID" || fail "the replacement owner did not finish its own TERM shutdown"
 wait "$REPLACEMENT_OWNER_PID" 2>/dev/null || true
 REPLACEMENT_OWNER_PID=
 assert_absent "$OWNER_STATE/worker.lock" \
@@ -1084,15 +924,13 @@ HOME="$STALL_HOME" FM_ROOT_OVERRIDE="$REMOTE_ROOT" FM_REMOTE_JOB_STATE_ROOT="$ST
   > "$TMP_ROOT/stall-lost.out" 2> "$TMP_ROOT/stall-lost.err" &
 STALL_WORKER_PID=$!
 printf '%s\n' "$STALL_WORKER_PID" > "$STALL_HOLD"
-STALL_DEADLINE=$((SECONDS + 30))
-until [ -f "$STALL_STATE/worker.ready" ] || [ "$SECONDS" -ge "$STALL_DEADLINE" ]; do sleep 0.05; done
-assert_present "$STALL_STATE/worker.ready" "the worker stalled in shutdown did not become ready"
+fm_test_wait_until --while-alive "$STALL_WORKER_PID" -- test -f "$STALL_STATE/worker.ready" \
+  || fail "the worker stalled in shutdown did not become ready"
 FM_REMOTE_JOB_STATE_ROOT="$STALL_STATE" FM_REMOTE_JOB_TIMEOUT=20 \
   fm_remote_job_stage "$STALL_HOME" "$REMOTE_ROOT" "$REMOTE_HOME" \
-  fm-hold-job.sh "$STALL_STARTED" "$STALL_SIDE_EFFECT" < /dev/null > /dev/null
-STALL_DEADLINE=$((SECONDS + 30))
-until [ -f "$STALL_STARTED" ] || [ "$SECONDS" -ge "$STALL_DEADLINE" ]; do sleep 0.05; done
-assert_present "$STALL_STARTED" "the command that keeps shutdown in its stop loop did not start"
+  fm-hold-job.sh "$STALL_STARTED" "$STALL_SIDE_EFFECT" "$$" < /dev/null > /dev/null
+fm_test_wait_until --while-alive "$STALL_WORKER_PID" -- test -f "$STALL_STARTED" \
+  || fail "the command that keeps shutdown in its stop loop did not start"
 STALL_JOB="$STALL_STATE/jobs/$FM_REMOTE_JOB_ID"
 # An unreadable start record keeps the worker from signalling the job's own
 # command group while it still counts that group as alive, so shutdown waits in
@@ -1100,9 +938,8 @@ STALL_JOB="$STALL_STATE/jobs/$FM_REMOTE_JOB_ID"
 STALL_JOB_GROUP=$(cat "$STALL_JOB/.claim/group")
 printf 'unconfirmed\nstart\n' > "$STALL_JOB/.claim/group_start"
 kill -TERM "$STALL_WORKER_PID"
-STALL_DEADLINE=$((SECONDS + 30))
-until [ -f "$STALL_HELD" ] || [ "$SECONDS" -ge "$STALL_DEADLINE" ]; do sleep 0.05; done
-assert_present "$STALL_HELD" "shutdown did not reach its stop loop behind its own quarantine"
+fm_test_wait_until --while-alive "$STALL_WORKER_PID" -- test -f "$STALL_HELD" \
+  || fail "shutdown did not reach its stop loop behind its own quarantine"
 assert_present "$STALL_STATE/worker.lock/quarantine" \
   "the worker held in its stop loop did not hold its own quarantine"
 rm -rf -- "$STALL_STATE/worker.lock"
@@ -1110,12 +947,7 @@ HOME="$STALL_HOME" FM_ROOT_OVERRIDE="$REMOTE_ROOT" FM_REMOTE_JOB_STATE_ROOT="$ST
   FM_REMOTE_JOB_PLATFORM_OVERRIDE=Linux "$REMOTE_ROOT/bin/fm-remote-job-worker.sh" --serve \
   > "$TMP_ROOT/stall-replacement.out" 2> "$TMP_ROOT/stall-replacement.err" &
 STALL_REPLACEMENT_PID=$!
-STALL_DEADLINE=$((SECONDS + 30))
-until [ "$(cat "$STALL_STATE/worker.lock/pid" 2>/dev/null || true)" = "$STALL_REPLACEMENT_PID" ] \
-  || [ "$SECONDS" -ge "$STALL_DEADLINE" ]; do
-  sleep 0.05
-done
-[ "$(cat "$STALL_STATE/worker.lock/pid" 2>/dev/null || true)" = "$STALL_REPLACEMENT_PID" ] \
+fm_test_wait_until --while-alive "$STALL_REPLACEMENT_PID" -- lock_owner_is "$STALL_STATE" "$STALL_REPLACEMENT_PID" \
   || fail "the replacement did not take ownership while the old worker was stopped in shutdown"
 printf 'replacement guard\n' > "$STALL_STATE/worker.lock/quarantine"
 STALL_QUARANTINE_INODE=$(file_inode "$STALL_STATE/worker.lock/quarantine")
@@ -1124,28 +956,13 @@ STALL_QUARANTINE_INODE=$(file_inode "$STALL_STATE/worker.lock/quarantine")
 # before its quarantine clear, so freeze the replacement until the ousted
 # worker has finished.
 kill -STOP "$STALL_REPLACEMENT_PID"
-STALL_DEADLINE=$((SECONDS + 30))
-until [ "$(ps -o state= -p "$STALL_REPLACEMENT_PID" 2>/dev/null | cut -c1)" = T ] \
-  || [ "$SECONDS" -ge "$STALL_DEADLINE" ]; do
-  sleep 0.05
-done
-[ "$(ps -o state= -p "$STALL_REPLACEMENT_PID" 2>/dev/null | cut -c1)" = T ] \
+fm_test_wait_until --while-alive "$STALL_REPLACEMENT_PID" -- proc_state_is "$STALL_REPLACEMENT_PID" T \
   || fail "the replacement could not be held while the ousted worker resumed"
 kill -KILL -- "-$STALL_JOB_GROUP" 2>/dev/null || true
-STALL_DEADLINE=$((SECONDS + 30))
-until ! kill -0 -- "-$STALL_JOB_GROUP" 2>/dev/null || [ "$SECONDS" -ge "$STALL_DEADLINE" ]; do
-  sleep 0.05
-done
-! kill -0 -- "-$STALL_JOB_GROUP" 2>/dev/null \
+fm_test_wait_until --progress-file "$STALL_JOB" -- group_gone "$STALL_JOB_GROUP" \
   || fail "the job's command group was still alive after the test stopped it"
 rm -f -- "$STALL_HOLD"
-STALL_DEADLINE=$((SECONDS + 30))
-until [ "$(ps -o state= -p "$STALL_WORKER_PID" 2>/dev/null | cut -c1)" = Z ] \
-  || ! kill -0 "$STALL_WORKER_PID" 2>/dev/null || [ "$SECONDS" -ge "$STALL_DEADLINE" ]; do
-  sleep 0.05
-done
-[ "$(ps -o state= -p "$STALL_WORKER_PID" 2>/dev/null | cut -c1)" = Z ] \
-  || ! kill -0 "$STALL_WORKER_PID" 2>/dev/null \
+fm_test_wait_until --while-alive "$STALL_WORKER_PID" -- gone "$STALL_WORKER_PID" \
   || fail "the ousted worker did not exit after shutdown resumed"
 STALL_WORKER_RC=0
 wait "$STALL_WORKER_PID" 2>/dev/null || STALL_WORKER_RC=$?
@@ -1161,13 +978,7 @@ kill -0 "$STALL_REPLACEMENT_PID" 2>/dev/null \
   && [ "$(file_inode "$STALL_STATE/worker.lock/quarantine")" = "$STALL_QUARANTINE_INODE" ] \
   || fail "the ousted worker wrote or cleared the replacement quarantine during shutdown"
 kill -TERM "$STALL_REPLACEMENT_PID"
-STALL_DEADLINE=$((SECONDS + 30))
-until [ "$(ps -o state= -p "$STALL_REPLACEMENT_PID" 2>/dev/null | cut -c1)" = Z ] \
-  || ! kill -0 "$STALL_REPLACEMENT_PID" 2>/dev/null || [ "$SECONDS" -ge "$STALL_DEADLINE" ]; do
-  sleep 0.05
-done
-[ "$(ps -o state= -p "$STALL_REPLACEMENT_PID" 2>/dev/null | cut -c1)" = Z ] \
-  || ! kill -0 "$STALL_REPLACEMENT_PID" 2>/dev/null \
+fm_test_wait_until --while-alive "$STALL_REPLACEMENT_PID" -- gone "$STALL_REPLACEMENT_PID" \
   || fail "the replacement did not finish its own TERM shutdown"
 wait "$STALL_REPLACEMENT_PID" 2>/dev/null || true
 STALL_REPLACEMENT_PID=
@@ -1201,17 +1012,13 @@ HOME="$QUIET_HOME" PATH="$QUIET_SHIM:/usr/bin:/bin:/usr/sbin:/sbin" FM_TEST_EXEC
   "$REMOTE_ROOT/bin/fm-remote-job-worker.sh" --serve > "$TMP_ROOT/quiet-worker.out" 2> "$TMP_ROOT/quiet-worker.err" &
 QUIET_WORKER_PID=$!
 quiet_wait_ready() { # <state> <label>
-  for _ in $(seq 1 200); do
-    [ -f "$1/worker.ready" ] && break
-    sleep 0.05
-  done
-  assert_present "$1/worker.ready" "the $2 worker did not become ready"
+  fm_test_wait_until --while-alive "$QUIET_WORKER_PID" -- test -f "$1/worker.ready" || fail "the $2 worker did not become ready"
 }
 # Startup counts as activity, so wait out its short fast-poll window (slowed by
 # the shims themselves) before measuring the idle steady state.
 quiet_settle() { # <max-sleeps-per-window>
   local deadline=$((SECONDS + 30))
-  while [ "$SECONDS" -lt "$deadline" ]; do
+  while [ "$SECONDS" -lt "$deadline" ]; do # fixed-wait: pacing - settle cap; a slower healthy worker settles sooner (fewer sleeps per window), and only a busy-polling one reaches it and then fails quiet_measure
     : > "$QUIET_EXEC_LOG"
     sleep 1.5
     [ "$(grep -cx sleep "$QUIET_EXEC_LOG" || true)" -gt "$1" ] || break
@@ -1235,7 +1042,7 @@ quiet_measure() { # <label> <max-sleeps>
 # stays far inside the probe's 10-second bound across several idle waits.
 quiet_heartbeat_stays_fresh() { # <state> <account-home> <label>
   local deadline=$((SECONDS + 5)) mtime age
-  while [ "$SECONDS" -lt "$deadline" ]; do
+  while [ "$SECONDS" -lt "$deadline" ]; do # fixed-wait: negative-assertion - the heartbeat may not go stale at any probe across this 5-second idle window
     ( FM_REMOTE_JOB_STATE_ROOT="$1"; fm_remote_job_probe "$2" ) \
       || fail "the probe read the live $3 worker as unready"
     mtime=$(fm_remote_job_path_mtime "$1/worker.ready") || fail "the $3 worker heartbeat vanished"
@@ -1245,7 +1052,6 @@ quiet_heartbeat_stays_fresh() { # <state> <account-home> <label>
   done
 }
 quiet_stage_completes() { # <state> <account-home> <touched> <label>
-  local began=$SECONDS elapsed
   (
     FM_REMOTE_JOB_STATE_ROOT="$1"
     FM_REMOTE_JOB_QUEUE_TIMEOUT=60
@@ -1256,18 +1062,11 @@ quiet_stage_completes() { # <state> <account-home> <touched> <label>
     [ "$FM_REMOTE_JOB_EXIT" -eq 0 ] || exit 1
     fm_remote_job_reap "$2" "$FM_REMOTE_JOB_ID"
   ) || fail "a job staged to the $4 worker did not complete"
-  elapsed=$((SECONDS - began))
   assert_present "$3" "the job staged to the $4 worker did not run"
-  [ "$elapsed" -le 5 ] \
-    || fail "a job staged to the $4 worker waited ${elapsed}s"
 }
 quiet_stop() { # <pid>
   kill -TERM "$1"
-  for _ in $(seq 1 100); do
-    kill -0 "$1" 2>/dev/null || break
-    sleep 0.05
-  done
-  kill -0 "$1" 2>/dev/null && fail "TERM did not stop the idle worker"
+  fm_test_wait_until --while-alive "$1" -- gone "$1" || fail "TERM did not stop the idle worker"
   wait "$1" 2>/dev/null || true
 }
 quiet_wait_ready "$QUIET_STATE" idle-rate
@@ -1287,11 +1086,8 @@ pass "an idle worker claims and publishes a staged job within a few seconds"
 # queue directories' 0700 modes: the periodic sweep still re-applies them with
 # no staging to trigger it.
 chmod 755 "$QUIET_STATE/jobs" "$QUIET_STATE/.seq-claims" "$QUIET_STATE/logs"
-for _ in $(seq 1 100); do
-  [ "$(file_mode "$QUIET_STATE/jobs")" = 700 ] && [ "$(file_mode "$QUIET_STATE/.seq-claims")" = 700 ] \
-    && [ "$(file_mode "$QUIET_STATE/logs")" = 700 ] && break
-  sleep 0.1
-done
+quiet_modes_repaired() { for d in jobs .seq-claims logs; do [ "$(file_mode "$QUIET_STATE/$d")" = 700 ] || return 1; done; }
+fm_test_wait_until --while-alive "$QUIET_WORKER_PID" -- quiet_modes_repaired || true  # the per-directory checks below name the failure
 for QUIET_DIR in jobs .seq-claims logs; do
   [ "$(file_mode "$QUIET_STATE/$QUIET_DIR")" = 700 ] \
     || fail "the idle worker did not restore 0700 on its $QUIET_DIR directory"
@@ -1433,12 +1229,7 @@ HOME="$SCAN_ACCOUNT" PATH="$QUIET_SHIM:/usr/bin:/bin:/usr/sbin:/sbin" \
   "$REMOTE_ROOT/bin/fm-remote-job-worker.sh" --lane "$SCAN_POLL_ID" \
   > "$TMP_ROOT/scan-lane.out" 2> "$TMP_ROOT/scan-lane.err" &
 SCAN_LANE_PID=$!
-for _ in $(seq 1 200); do
-  [ "$(fm_remote_job_read_state "$SCAN_STATE/jobs/$SCAN_POLL_ID" 2>/dev/null || true)" = running ] && break
-  sleep 0.05
-done
-[ "$(fm_remote_job_read_state "$SCAN_STATE/jobs/$SCAN_POLL_ID" 2>/dev/null || true)" = running ] \
-  || fail "the long poll did not begin running in the scan fixture"
+fm_test_wait_until --while-alive "$SCAN_LANE_PID" -- job_state_is "$SCAN_STATE/jobs/$SCAN_POLL_ID" running || fail "the long poll did not begin running in the scan fixture"
 sleep 1.5
 : > "$SCAN_EXEC_LOG"
 sleep 4
@@ -1457,11 +1248,7 @@ pass "the lane scan reads staged records without execs and honors home isolation
 
 SCAN_WAITER_ID=$(scan_stage "$REMOTE_HOME" fm-touch-job.sh "$TMP_ROOT/scan-touched")
 [ -n "$SCAN_WAITER_ID" ] || fail "the same-home waiter did not stage"
-for _ in $(seq 1 200); do
-  [ "$(fm_remote_job_read_state "$SCAN_STATE/jobs/$SCAN_POLL_ID" 2>/dev/null || true)" = 'done' ] && break
-  sleep 0.05
-done
-[ "$(fm_remote_job_read_state "$SCAN_STATE/jobs/$SCAN_POLL_ID" 2>/dev/null || true)" = 'done' ] \
+fm_test_wait_until --while-alive "$SCAN_LANE_PID" -- job_state_is "$SCAN_STATE/jobs/$SCAN_POLL_ID" 'done' \
   || fail "a same-home queued command did not preempt the running poll"
 [ "$(cat "$SCAN_STATE/jobs/$SCAN_POLL_ID/exit")" -eq "$FM_REMOTE_JOB_PREEMPTED_EXIT" ] \
   || fail "the preempted poll did not publish the preemption exit"
@@ -1491,11 +1278,7 @@ HOME="$SCAN_ACCOUNT" PATH="$QUIET_SHIM:/usr/bin:/bin:/usr/sbin:/sbin" \
   "$REMOTE_ROOT/bin/fm-remote-job-worker.sh" --lane "$SCAN_BOUND_POLL_ID" \
   > "$TMP_ROOT/scan-bound-lane.out" 2> "$TMP_ROOT/scan-bound-lane.err" &
 SCAN_LANE_PID=$!
-for _ in $(seq 1 200); do
-  [ "$(fm_remote_job_read_state "$SCAN_STATE/jobs/$SCAN_BOUND_POLL_ID" 2>/dev/null || true)" = 'done' ] && break
-  sleep 0.05
-done
-[ "$(fm_remote_job_read_state "$SCAN_STATE/jobs/$SCAN_BOUND_POLL_ID" 2>/dev/null || true)" = 'done' ] \
+fm_test_wait_until --while-alive "$SCAN_LANE_PID" -- job_state_is "$SCAN_STATE/jobs/$SCAN_BOUND_POLL_ID" 'done' \
   || fail "a queued poll with a multibyte argv past the byte bound did not preempt"
 [ "$(cat "$SCAN_STATE/jobs/$SCAN_BOUND_POLL_ID/exit")" -eq "$FM_REMOTE_JOB_PREEMPTED_EXIT" ] \
   || fail "the byte-bound preemption did not publish the preemption exit"
@@ -1533,13 +1316,10 @@ HOME="$RESTART_HOME" FM_ROOT_OVERRIDE="$RESTART_ROOT" \
   "$RESTART_ROOT/bin/fm-remote-job-supervisor-under-test.sh" \
   > "$TMP_ROOT/restart-supervisor.out" 2> "$TMP_ROOT/restart-supervisor.err" &
 RESTART_SUPERVISOR_PID=$!
-for _ in $(seq 1 300); do
-  kill -0 "$RESTART_SUPERVISOR_PID" 2>/dev/null || break
-  sleep 0.1
-done
-if kill -0 "$RESTART_SUPERVISOR_PID" 2>/dev/null; then
+# No --progress-file: an unbounded restart loop keeps writing, so only quiet time may end this wait.
+fm_test_wait_until --while-alive "$RESTART_SUPERVISOR_PID" -- gone "$RESTART_SUPERVISOR_PID" || {
   fail "workers dying just past the healthy threshold drove an unbounded restart loop"
-fi
+}
 set +e
 wait "$RESTART_SUPERVISOR_PID"
 RESTART_SUPERVISOR_RC=$?

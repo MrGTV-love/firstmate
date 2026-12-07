@@ -513,7 +513,7 @@ ln -s "$(python3 -c 'import os, sys; print(os.path.realpath(sys.executable))')" 
 printf 'import sys, time\ntime.sleep(float(sys.argv[-1]))\n' > "$TMP/fake-dsh/dsh-tui"
 "$TMP/fake-dsh/node" "$TMP/fake-dsh/dsh-tui" --patch "$TMP/st[a]te*?/launch.yml" 30 >/dev/null 2>&1 &
 dsh_glob_pid=$!; disown "$dsh_glob_pid"
-for _ in $(seq 1 50); do fm_dsh_launch_alive "$TMP/st[a]te*?/launch.yml" && break; sleep 0.1; done
+until fm_dsh_launch_alive "$TMP/st[a]te*?/launch.yml" || ! kill -0 "$dsh_glob_pid" 2>/dev/null; do sleep 0.1; done
 fm_dsh_launch_alive "$TMP/st[a]te*?/launch.yml" || { kill "$dsh_glob_pid"; echo 'a patch path with glob characters must find its own launch' >&2; exit 1; }
 if fm_dsh_launch_alive "$TMP/st*/launch.yml"; then kill "$dsh_glob_pid"; echo 'a pattern-looking patch path must not match another launch' >&2; exit 1; fi
 kill "$dsh_glob_pid"

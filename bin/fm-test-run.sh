@@ -105,7 +105,7 @@
 #                   disables, the default). --changed and every --lane run
 #                   instead apply a progress guard with no fixed duration: a
 #                   script stops only after 15 minutes with no output and no
-#                   process-tree CPU progress, or at 6 hours, so a healthy but
+#                   process-tree CPU progress, so a healthy but
 #                   slow suite keeps running and only a wedged one fails, as
 #                   exit 124 with a not ok line naming the script and its last
 #                   output line. CPU counts as progress above the guard's idle
@@ -145,6 +145,14 @@
 #   branches, and the primary is the checkout every linked worktree resolves
 #   against. Inspection modes execute nothing and stay available, and a run with
 #   no FM_TASK_ID set is unchanged.
+#
+# Local broad-sweep refusal:
+#   Exact-head CI is the regression evidence for broad suite sweeps. Outside CI
+#   (neither GITHUB_ACTIONS=true nor CI=true), executing any sweep selection
+#   mode (--all, --changed, --family, --lane, --proven-isolated) refuses before
+#   acquiring passes or running scripts unless FM_TEST_ALLOW_LOCAL_SWEEP=1 is
+#   explicitly set. Inspection modes (--list, --list-scheduled, --list-lanes,
+#   --check-coverage) and explicit targeted script paths stay available locally.
 #
 # Exit status is non-zero if any selected script exits non-zero, a configured
 # --fail-on-gate-skip token appears, the measured duration exceeds
@@ -306,6 +314,7 @@ fi
 ORIGINAL_ARGS=("$@")
 MODE=
 LIST_ONLY=0
+CHANGED_MAPPED_ONLY=0
 LIST_SCHEDULED=0
 NO_INHERITED=0
 LIST_FAMILIES=0
@@ -339,8 +348,9 @@ PROGRESS_GUARD=0
 # One owner: CI lane names carry this count and are refused when they disagree.
 PORTABLE_SERIAL_SHARDS=19
 PORTABLE_PARALLEL_SHARDS=3
-# This suite remains proven isolated, but its measured duration exceeds a
-# portable parallel job's packing budget. The serial lane can run it alone.
+# This suite remains proven isolated but runs in the serial lane, where it went
+# when the unsplit suite's measured duration exceeded a portable parallel job's
+# packing budget. With no parallel lane to sample it, it has only a serial hint.
 PORTABLE_SERIAL_ONLY_TEST=tests/fm-test-run.test.sh
 
 # How many separate-runner shards the concurrent-safe family remainder splits
@@ -480,6 +490,19 @@ refuse_primary_checkout_for_task() {
   [ "$git_dir" = "$common_dir" ] || return 0
   top=$(cd "$ROOT" && pwd -P)
   die "refusing to run in the repository primary checkout $top while FM_TASK_ID=$task_id is set; run from the assigned task worktree instead"
+}
+
+# Refuse broad suite sweeps outside CI so local sessions run only targeted
+# script paths and leave broad regression coverage to exact-head CI.
+refuse_local_sweep() {
+  [ "${GITHUB_ACTIONS:-}" != true ] || return 0
+  [ "${CI:-}" != true ] || return 0
+  [ "${FM_TEST_ALLOW_LOCAL_SWEEP:-0}" != 1 ] || return 0
+  case "${MODE:-}" in
+    all|changed|family|lane|proven-isolated)
+      die "refused: local broad test sweep (--$MODE, ${#SCRIPTS[@]} script(s)) is disabled outside CI because exact-head CI is the regression evidence; run only targeted scripts (bash bin/fm-test-run.sh tests/<subject>.test.sh), inspect with --list --$MODE, or push for CI (explicit override: FM_TEST_ALLOW_LOCAL_SWEEP=1)"
+      ;;
+  esac
 }
 
 cpu_count() {
@@ -2129,6 +2152,19 @@ families_for_manifest_paths() {
   [ "$matched" -eq 1 ]
 }
 
+# The runner contract groups that sit outside pure-contract-unit so they run
+# serially, as the unsplit tests/fm-test-run.test.sh did. No family names
+# them, so every selector arm that needs them names them here.
+runner_contract_serial_scripts() {
+  printf '__script__:%s\n' \
+    fm-test-run-bounds.test.sh \
+    fm-test-run-changed.test.sh \
+    fm-test-run-parallel-lanes.test.sh \
+    fm-test-run-scheduler.test.sh \
+    fm-test-run-serial-shards.test.sh \
+    fm-test-run-splits.test.sh
+}
+
 families_for_changed_path() {
   local path=$1 fixture_ref skill_dir b
   local -a helper_needles=()
@@ -2213,7 +2249,7 @@ families_for_changed_path() {
     bin/fm-open-loops-validate-lib.sh)
       printf '%s\n' watcher-wake-lock
       ;;
-    bin/fm-test-size-guard.sh|docs/guards/test-file-line-budget.tsv)
+    bin/fm-test-size-guard.sh)
       printf '%s\n' __script__:fm-test-size-guard.test.sh
       ;;
     .omp/*)
@@ -2245,6 +2281,7 @@ families_for_changed_path() {
       # only proven by running them: its own contract test passing says the
       # runner's logic is right, not that the suite it drives still runs.
       printf '%s\n' pure-contract-unit
+      runner_contract_serial_scripts
       # Only this script wraps each suite in run_script_bounded's fixture Git
       # isolation, and only a standalone-family script proves it.
       printf '%s\n' "__script__:fm-test-fixtures.test.sh"
@@ -2543,6 +2580,7 @@ families_for_changed_path() {
       printf '%s\n' __script__:fm-lint-slots.test.sh
       printf '%s\n' __script__:fm-lint-report.test.sh
       printf '%s\n' __script__:fm-test-run.test.sh
+      runner_contract_serial_scripts
       printf '%s\n' __script__:fm-test-run-moved-treehouse.test.sh
       ;;
     bin/fm-timeout-lib.sh)
@@ -2555,6 +2593,9 @@ families_for_changed_path() {
       printf '%s\n' secondmate
       printf '%s\n' watcher-wake-lock
       printf '%s\n' "__script__:fm-procevent-quota.test.sh"
+      # The runner's per-script bound, exercised against the real file.
+      printf '%s\n' __script__:fm-test-run-bounds.test.sh
+      printf '%s\n' __script__:fm-test-run-scheduler.test.sh
       ;;
     bin/fm-merge-prune.sh|bin/fm-merge-prune-lib.sh)
       # The pool-copy prune after a merge, proven against a fake pool.
@@ -2692,6 +2733,8 @@ families_for_changed_path() {
     .github/workflows/ci.yml|.no-mistakes.yaml)
       printf '%s\n' pure-contract-unit
       printf '%s\n' real-herdr-gated
+      # Parses the tests-herdr job timeouts from ci.yml.
+      printf '%s\n' __script__:fm-test-run-bounds.test.sh
       ;;
     docs/supervision-protocols/*)
       # bin/fm-supervision-instructions.sh renders the directory.
@@ -2703,6 +2746,7 @@ families_for_changed_path() {
       ;;
     .github/*|.gitattributes|.tasks.toml)
       printf '%s\n' pure-contract-unit
+      runner_contract_serial_scripts
       ;;
     tests/git-config-helpers.sh)
       # run_script_bounded sources this helper around every suite it runs, so
@@ -2855,8 +2899,8 @@ select_changed() {
            git -C "$ROOT" ls-files --others --exclude-standard 2>/dev/null)
 
   # Nothing proves which suites read an unmapped path, so the plan is the
-  # complete suite.
-  if [ "$unmapped" -eq 1 ]; then
+  # complete suite unless --changed-mapped-only asked for only mapped suites.
+  if [ "$unmapped" -eq 1 ] && [ "$CHANGED_MAPPED_ONLY" -eq 0 ]; then
     log "selecting the complete suite"
     select_all
     return 0
@@ -3121,6 +3165,10 @@ while [ "$#" -gt 0 ]; do
     --changed)
       [ -z "$MODE" ] || die "only one selection mode is allowed"
       MODE=changed
+      shift
+      ;;
+    --changed-mapped-only)
+      CHANGED_MAPPED_ONLY=1
       shift
       ;;
     --base)
@@ -3513,6 +3561,8 @@ if [ "$JOBS" -gt 1 ] && [ "$AUTO_CONCURRENCY" -eq 0 ]; then
     fi
   done
 fi
+
+refuse_local_sweep
 
 CPU_PASS_ACTIVE=1
 CPU_PASS_LOG_FD=8

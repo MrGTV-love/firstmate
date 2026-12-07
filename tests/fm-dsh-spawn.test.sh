@@ -800,8 +800,10 @@ SH
     python3 - "$generation/dsh/sessions/workspace/session/session.v4.jsonl" "$LAUNCH_LOG" "$seq" <<'PY' &
 import json, os, sys, time
 log, launch, seq = sys.argv[1], sys.argv[2], int(sys.argv[3])
-deadline = time.time() + 120
-while time.time() < deadline and not (os.path.exists(launch) and os.path.getsize(launch) > 0):
+parent = os.getppid()  # no deadline: the caller kills this writer, and it stops if the caller is gone
+while not (os.path.exists(launch) and os.path.getsize(launch) > 0):
+    if os.getppid() != parent:
+        sys.exit(1)
     time.sleep(0.02)
 with open(log, "a") as stream:
     stream.write(json.dumps({"type": "turn/end", "seq": seq}) + "\n" + json.dumps({"type": "turn/start", "seq": seq + 1}) + "\n"
@@ -872,8 +874,10 @@ SH
   python3 - "$log" "$LAUNCH_LOG" <<'PY' &
 import json, os, sys, time
 log, launch = sys.argv[1:]
-deadline = time.time() + 120
-while time.time() < deadline and not (os.path.exists(launch) and os.path.getsize(launch) > 0):
+parent = os.getppid()  # no deadline: the caller kills this writer, and it stops if the caller is gone
+while not (os.path.exists(launch) and os.path.getsize(launch) > 0):
+    if os.getppid() != parent:
+        sys.exit(1)
     time.sleep(0.02)
 with open(log, "a") as stream:
     stream.write(json.dumps({"type": "turn/end", "seq": 3}) + "\n" + json.dumps({"type": "turn/start", "seq": 4}) + "\n"

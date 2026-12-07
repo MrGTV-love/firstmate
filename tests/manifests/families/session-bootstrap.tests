@@ -2,6 +2,7 @@
 # Add new tests for this family here instead of editing bin/fm-test-run.sh.
 fm-backlog-atomicity.test.sh
 fm-bootstrap-network-parallel.test.sh
+fm-bootstrap-review-runner.test.sh
 fm-bootstrap.test.sh
 fm-branch-ref-dirs.test.sh
 fm-fleet-sync.test.sh

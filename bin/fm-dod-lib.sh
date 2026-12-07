@@ -346,89 +346,26 @@ FM_TASK_DOD_PLACEHOLDERS=(
   "{DOD_HONESTY_RULE}|### Honesty rule"
 )
 
-# A ship PR's size budget: changed lines (added plus deleted) against its base.
-# A ship brief's task Definition Of Done declares it on one unfenced column-0
-# line, `PR size budget: <N> changed lines`, with 1 <= N <= FM_PR_SIZE_CEILING.
-# Work larger than the ceiling ships as stacked slices: one ship brief per slice,
-# each adding `Stacked slice: <k>/<n>` (2 <= n, 1 <= k <= n) beside its own
-# budget line, which the same ceiling bounds, and carrying its own Definition Of
-# Done. bin/fm-brief.sh scaffolds the line with {PR_SIZE_BUDGET}; a fresh ship
-# spawn refuses a brief with a Definition Of Done section whose declaration is
-# missing, a placeholder, malformed, conflicting or above the ceiling
-# (fm_brief_dispatch_problems' ship scope); scouts, charters, promotions and
-# relaunches are not checked. bin/fm-prepush-check.sh --brief enforces the
-# declared budget, or the ceiling for a brief that declares none, on the diff.
-FM_PR_SIZE_CEILING=3000
-FM_PR_SIZE_SPLIT_HINT="split the work into stacked slices: one ship brief per slice, each with \`Stacked slice: <k>/<n>\`, its own \`PR size budget: <N> changed lines\` of at most $FM_PR_SIZE_CEILING, and its own Definition Of Done"
-
-# Print the declared budget and return 0; print nothing and return 1 when the
-# task Definition Of Done section declares none; print one problem line, which
-# always starts "PR size budget", and return 2 otherwise.
-fm_brief_pr_size_budget() {  # <brief>
-  local lines out rc=0
-  lines=$(fm_brief_heading_parse "$1" "$FM_TASK_DOD_SECTION_TITLE" unfenced-body "$FM_TASK_DOD_GRADED_TITLE") || {
-    printf 'PR size budget: unable to read %s\n' "$1"
-    return 2
-  }
-  out=$(printf '%s\n' "$lines" | awk -v ceiling="$FM_PR_SIZE_CEILING" -v hint="$FM_PR_SIZE_SPLIT_HINT" '
-    { sub(/\r$/, ""); sub(/[ \t]+$/, "") }
-    /^PR size budget:/ { if (nb++ && $0 != b) bconf = 1; b = $0; next }
-    /^Stacked slice:/ { if (ns++ && $0 != s) sconf = 1; s = $0; next }
-    END {
-      if (bconf) { print "PR size budget: conflicting `PR size budget:` lines; declare one"; exit 2 }
-      if (sconf) { print "PR size budget: conflicting `Stacked slice:` lines; declare one"; exit 2 }
-      if (ns) {
-        if (s !~ /^Stacked slice: [1-9][0-9]*\/[1-9][0-9]*$/ || length(s) > 24) { printf "PR size budget: invalid %s; write `Stacked slice: <k>/<n>`\n", s; exit 2 }
-        split(substr(s, 16), kn, "/")
-        if (kn[2] + 0 < 2 || kn[1] + 0 > kn[2] + 0) { printf "PR size budget: invalid %s; a stack has n >= 2 slices and 1 <= k <= n\n", s; exit 2 }
-      }
-      if (!nb) {
-        if (ns) { printf "PR size budget: %s declares no per-slice budget; add `PR size budget: <N> changed lines` with N at most %d\n", s, ceiling; exit 2 }
-        exit 1
-      }
-      if (b ~ /\{PR_SIZE_BUDGET\}/) { print "PR size budget still holds {PR_SIZE_BUDGET}"; exit 2 }
-      if (b !~ /^PR size budget: [1-9][0-9]* changed lines$/ || length(b) > 40) { printf "PR size budget: invalid %s; write `PR size budget: <N> changed lines`\n", b; exit 2 }
-      n = substr(b, 17) + 0
-      if (n > ceiling) {
-        if (ns) printf "PR size budget: %d changed lines for %s exceeds the %d-line ceiling for one PR; split this slice further\n", n, s, ceiling
-        else printf "PR size budget: %d changed lines exceeds the %d-line ceiling for one PR; %s\n", n, ceiling, hint
-        exit 2
-      }
-      print n
-    }') || rc=$?
-  case "$rc" in
-    0) printf '%s\n' "$out"; return 0 ;;
-    1) return 1 ;;
-    2) printf '%s\n' "$out"; return 2 ;;
-    *) printf 'PR size budget: unable to inspect %s (exit %s)\n' "$1" "$rc"; return 2 ;;
-  esac
-}
-
-# Print why a ship brief's size budget cannot be dispatched and return 0;
-# return 1 and print nothing when it declares a sound one.
-fm_brief_pr_size_budget_problem() {  # <brief>
-  local out rc=0
-  out=$(fm_brief_pr_size_budget "$1") || rc=$?
-  case "$rc" in
-    0) return 1 ;;
-    1)
-      # shellcheck disable=SC2016 # Backticks are literal Markdown in the printed problem.
-      printf 'PR size budget: none declared in %s; add the unfenced line `PR size budget: <N> changed lines` with N at most %s, or %s\n' "$FM_TASK_DOD_SECTION_TITLE" "$FM_PR_SIZE_CEILING" "$FM_PR_SIZE_SPLIT_HINT" ;;
-    *) printf '%s\n' "$out" ;;
-  esac
-  return 0
-}
-
 # The one definition of a mandatory item's shape. An item starts its own line
 # with an id matching FM_DOD_ITEM_ID_PATTERN followed by the lead field, then
 # carries every trailing field as a labeled nonempty value; the Authority field
-# holds one of FM_DOD_AUTHORITIES. The scaffold, the criteria parser, the
-# verification-plan builder and `--shape` all render or read it from here.
+# holds one of FM_DOD_AUTHORITIES. The one optional field, Stage, marks an item
+# whose evidence can exist only after merge, install or release; its only value
+# is FM_DOD_STAGES, and an item without it is due now. The scaffold, the
+# criteria parser, the verification-plan builder and `--shape` all render or
+# read it from here, and the tiered parser reads its Stage field and values
+# from here too.
 FM_DOD_ITEM_ID_PATTERN='[A-Za-z][A-Za-z0-9_.-]*'
 FM_DOD_ITEM_LEAD='Source'
 FM_DOD_AUTHORITY_FIELD='Authority'
 FM_DOD_ITEM_FIELDS="Expected|Verify|Edge/negative|Evidence place|$FM_DOD_AUTHORITY_FIELD"
 FM_DOD_AUTHORITIES='agent|gate|grader'
+FM_DOD_STAGE_FIELD='Stage'
+FM_DOD_STAGES='after-merge'
+# Both criteria parses, and the section and mandatory-items reads that feed
+# them, print this as their last line when they read the whole text, so a parse
+# or read that failed or stopped short is a problem, never fewer items.
+FM_DOD_PARSE_DONE='fm-dod-parse: complete'
 
 # Render the item shape: `template` is the one-line item form, `authorities`
 # the allowed Authority values in prose, `rule` the sentence the scaffold and
@@ -459,29 +396,22 @@ fm_dod_item_shape() {  # <template|authorities|rule|shape>
     authorities) printf '%s\n' "$words" ;;
     rule)
       # shellcheck disable=SC2016 # Backticks are literal Markdown in the printed rule.
-      printf 'Each mandatory item starts its own line as `%s`, with an id matching `%s` that is unique within the section and every field nonempty; %s is exactly %s.\n' \
-        "$template" "$FM_DOD_ITEM_ID_PATTERN" "$FM_DOD_AUTHORITY_FIELD" "$words" ;;
+      printf 'Each mandatory item starts its own line as `%s`, with an id matching `%s` that is unique within the section and every field nonempty; %s is exactly %s; an item whose evidence can exist only after merge, install or release adds `%s: %s`.\n' \
+        "$template" "$FM_DOD_ITEM_ID_PATTERN" "$FM_DOD_AUTHORITY_FIELD" "$words" "$FM_DOD_STAGE_FIELD" "$FM_DOD_STAGES" ;;
     shape)
-      printf 'id=%s\nlead=%s\nfields=%s\nauthority_field=%s\nauthorities=%s\nitem=%s\nrule=%s\n' \
+      printf 'id=%s\nlead=%s\nfields=%s\nauthority_field=%s\nauthorities=%s\nstage_field=%s\nstages=%s\nitem=%s\nrule=%s\n' \
         "$FM_DOD_ITEM_ID_PATTERN" "$FM_DOD_ITEM_LEAD" "$FM_DOD_ITEM_FIELDS" "$FM_DOD_AUTHORITY_FIELD" \
-        "$FM_DOD_AUTHORITIES" "$template" "$(fm_dod_item_shape rule)" ;;
+        "$FM_DOD_AUTHORITIES" "$FM_DOD_STAGE_FIELD" "$FM_DOD_STAGES" "$template" "$(fm_dod_item_shape rule)" ;;
     *) echo "error: fm_dod_item_shape: unknown rendering '$1'" >&2; return 2 ;;
   esac
 }
 
-fm_task_dod_block() {  # [ship]
+fm_task_dod_block() {
   cat <<'EOF'
 ## Definition Of Done (task)
 These are the criteria this task is graded against.
 Firstmate fills each placeholder from the Captain's intent above, as observable outcomes with exact literals copied from their sources.
 If the criteria live in a finished file instead, an unfenced line `DoD file: <absolute path>` inside this section points to it; a fresh spawn checks that file once, and you read it before you start.
-EOF
-  if [ "${1:-}" = ship ]; then
-    printf '\nPR size budget: {PR_SIZE_BUDGET} changed lines\n'
-    printf "Firstmate replaces {PR_SIZE_BUDGET} with this PR's budget of added plus deleted lines against its base, at most %s; a fresh spawn checks the line, and the pre-push preflight measures the diff against it.\n" "$FM_PR_SIZE_CEILING"
-    printf 'Larger work does not fit one brief: %s.\n' "$FM_PR_SIZE_SPLIT_HINT"
-  fi
-  cat <<'EOF'
 
 Capability in plain words: {DOD_CAPABILITY}
 
@@ -505,7 +435,7 @@ The shape check is mechanical: the independent grader still decides whether each
 
 ## How You're Graded
 - A session that did not build this work grades it, against the items above and the evidence places they name.
-- Each mandatory item is graded pass, fail, or unresolved. A failed mandatory item is release-blocking and fails the task; an item whose evidence only a downstream step can produce stays pending, never a pass, and does not by itself block proceeding, while any other unresolved item blocks until its evidence or the owner's decision is obtained.
+- Each mandatory item is graded Passed, Failed, Unverified, or Blocked, the grades of the `assess-done-and-grade` skill. A Failed mandatory item is release-blocking and fails the task; an item marked `Stage: after-merge` is graded Planned until a downstream step produces its evidence and does not by itself block proceeding, while any other item not Passed blocks until its evidence or the owner's decision is obtained.
 - Supporting items earn partial credit and never offset a failed mandatory item.
 - A crossed hard gate fails the task. Stop and report it.
 - Your `done:` status line is a signal to start checking, not a pass. Credit comes from the evidence, never from a claim.
@@ -565,7 +495,8 @@ fm_dod_text_problem_list() {  # <text>
 # The body of the `### Mandatory items` subsection in <text>, or the whole
 # <text> when that heading is absent. The caller decides whether the heading is
 # required: an inline Definition of Done requires it, while a separate DoD file
-# may hold only the item list.
+# may hold only the item list. Its last line is FM_DOD_PARSE_DONE, printed only
+# once the read has finished.
 fm_dod_mandatory_body() {  # <text> <inline|file>
   local text=$1 scope=$2 end='### Supporting items'
   if [ "$scope" = inline ] \
@@ -578,10 +509,10 @@ fm_dod_mandatory_body() {  # <text> <inline|file>
     elif printf '%s\n' "$text" | fm_brief_heading_parse - "### Honesty rule" present >/dev/null; then
       end='### Honesty rule'
     fi
-    printf '%s\n' "$text" | fm_brief_heading_parse - "### Mandatory items" body "$end"
+    printf '%s\n' "$text" | fm_brief_heading_parse - "### Mandatory items" body "$end" "$FM_DOD_PARSE_DONE"
     return 0
   fi
-  printf '%s\n' "$text"
+  printf '%s\n%s\n' "$text" "$FM_DOD_PARSE_DONE"
 }
 
 # Print every structural problem in one mandatory-items body and return 0 when
@@ -594,23 +525,31 @@ fm_dod_mandatory_body() {  # <text> <inline|file>
 # and the lead field (an optional `-`, `*`, or `+` list marker is allowed; a
 # heading line is never an item), and the trailing fields follow as labels with
 # nonempty values, either on the item line or on continuation lines up to the
-# next label, item, or heading. The Authority value takes no continuation, so
-# prose after it is not part of the item. Ids are unique. Text outside an item,
+# next label, item, or heading. The optional Stage field holds only a value of
+# FM_DOD_STAGES. The Authority and Stage values take no continuation, so prose
+# after them is not part of the item. Ids are unique. Text outside an item,
 # such as the scaffold's own instruction line, is not itself a criterion and is
-# ignored; a label-led line with no item id is reported instead of silently
-# accepted.
-fm_dod_criteria_problem() {  # <mandatory-items-body>
+# ignored; a label-led line with no item id, or an item header whose id is
+# followed by a closed annotation such as `*(mandatory)*` or a tier/item-header
+# annotation such as `mandatory` before the lead field, is reported instead of
+# silently dropped, and so is a parse that does not finish.
+# With emit-ids 1 it also prints each item as a tab-led `mandatory`, stage
+# (now or the Stage value) and id line for fm_dod_item_ids, whatever its problems.
+fm_dod_criteria_problem() {  # <mandatory-items-body> [emit-ids]
   local body=$1 out
   out=$(printf '%s\n' "$body" | awk -v idre="^($FM_DOD_ITEM_ID_PATTERN)\$" -v lead="$FM_DOD_ITEM_LEAD" \
-    -v fields="$FM_DOD_ITEM_FIELDS" -v authority_field="$FM_DOD_AUTHORITY_FIELD" \
+    -v emit_ids="${2:-0}" -v fields="$FM_DOD_ITEM_FIELDS" -v authority_field="$FM_DOD_AUTHORITY_FIELD" \
     -v authorities="$FM_DOD_AUTHORITIES" -v authority_words="$(fm_dod_item_shape authorities)" \
-    -v template="$(fm_dod_item_shape template)" '
+    -v stage_field="$FM_DOD_STAGE_FIELD" -v stages="$FM_DOD_STAGES" \
+    -v template="$(fm_dod_item_shape template)" -v done_marker="$FM_DOD_PARSE_DONE" '
     BEGIN {
-      labelre = lead "|" fields
+      labelre = lead "|" fields "|" stage_field
       gsub(/ /, "[ \t]+", labelre)
       labelre = "^(" labelre "):"
       n_auth = split(authorities, allowed, "|")
       for (i = 1; i <= n_auth; i++) allowed_set[allowed[i]] = 1
+      n_stage = split(stages, stage_list, "|")
+      for (i = 1; i <= n_stage; i++) stage_set[stage_list[i]] = 1
     }
     function trim(s) {
       sub(/^[ \t]+/, "", s)
@@ -625,7 +564,7 @@ fm_dod_criteria_problem() {  # <mandatory-items-body>
     # leading segment to the current field. The field labels are fixed, so a
     # newline inserted after each recognized label is an unambiguous separator.
     function consume(text,   work, parts, m, j, part, q, label, val, n) {
-      n = split(fields, fn, "|")
+      n = split(fields "|" stage_field, fn, "|")
       work = text
       for (j = 1; j <= n; j++) gsub("([ \t])" fn[j] ":", "\n&", work)
       m = split(work, parts, "\n")
@@ -645,9 +584,24 @@ fm_dod_criteria_problem() {  # <mandatory-items-body>
         field = label
       }
     }
-    function finish() {
+    function finish(   stage) {
       if (id == "") return
       count++
+      # Stage is optional; when present its one value is required, and an item without it is due now.
+      stage = "now"
+      if (stage_field in seen) {
+        stage = trim(value[stage_field])
+        gsub(/[.;,]+$/, "", stage)
+        if (stage == "") {
+          print "mandatory item " id " has an empty " stage_field
+          bad = 1
+        } else if (!(tolower(stage) in stage_set)) {
+          print "mandatory item " id " has " stage_field " " stage ", not " stages
+          bad = 1
+        }
+        stage = tolower(stage) in stage_set ? tolower(stage) : "now"
+      }
+      if (emit_ids) print "\tmandatory\t" stage "\t" id
       if (id in seen_id) {
         print "mandatory item id " id " is duplicated"
         bad = 1
@@ -707,7 +661,7 @@ fm_dod_criteria_problem() {  # <mandatory-items-body>
         next
       }
       if (in_fence) {
-        if (id != "" && field != "" && field != authority_field) value[field] = value[field] " " s
+        if (id != "" && field != "" && field != authority_field && field != stage_field) value[field] = value[field] " " s
         next
       }
 
@@ -720,8 +674,29 @@ fm_dod_criteria_problem() {  # <mandatory-items-body>
         candidate = trim(prefix)
         sub(/[.:)]+$/, "", candidate)
         # The scaffold instruction line mentions the lead field too; only a
-        # lone id token starts an item, and other prose is ignored.
-        if (candidate !~ idre) next
+        # lone id token starts an item, and other prose is ignored. A header
+        # whose id is followed by a closed annotation such as `*(mandatory)*`,
+        # by a tier/stage word, or by an annotation after an item-like id
+        # before `Source:` is an item this shape cannot read, so it is named
+        # rather than dropped; colon-labeled bullets and prose whose label sits
+        # inside an unclosed bracket or paren (such as a Markdown link) stay ignored.
+        if (candidate !~ idre) {
+          raw_word = prefix
+          sub(/[ \t].*$/, "", raw_word)
+          rest = trim(substr(prefix, length(raw_word) + 1))
+          word = raw_word
+          sub(/[.:),]+$/, "", word)
+          is_id_like = (word ~ idre && (word ~ /[0-9_.-]/ || word ~ /^[A-Z][A-Z]+$/))
+          is_tier_word = (word ~ idre && tolower(rest) ~ /^[*_]*(mandatory|supporting|after-merge)[*_]*$/)
+          is_closed_ann = (word ~ idre && (rest ~ /^[*_]*\([^()]*\)[*_]*$/ || rest ~ /^[*_]*\[[^]]*\][*_]*$/))
+          if (raw_word !~ /:$/ && rest !~ /`/ && rest !~ /^[*_]*\[[^]]*$/ && rest !~ /^[*_]*\([^)]*$/ \
+              && (is_closed_ann || (rest != "" && (is_id_like || is_tier_word)))) {
+            finish()
+            print "mandatory item " word " has " rest " between its id and " lead ":, so it cannot be read"
+            bad = 1
+          }
+          next
+        }
         finish()
         id = candidate
         field = lead
@@ -749,7 +724,7 @@ fm_dod_criteria_problem() {  # <mandatory-items-body>
         consume(substr(s, q + 1))
         next
       }
-      if (id != "" && field != "" && field != authority_field) value[field] = value[field] " " s
+      if (id != "" && field != "" && field != authority_field && field != stage_field) value[field] = value[field] " " s
     }
     END {
       finish()
@@ -757,9 +732,16 @@ fm_dod_criteria_problem() {  # <mandatory-items-body>
         print "no mandatory item in the shape " template
         bad = 1
       }
+      print done_marker
       exit !bad
     }
   ')
+  if [ "${out##*$'\n'}" != "$FM_DOD_PARSE_DONE" ]; then
+    printf 'legacy criteria parser did not finish\n'
+    return 0
+  fi
+  out=${out%"$FM_DOD_PARSE_DONE"}
+  out=${out%$'\n'}
   [ -z "$out" ] && return 1
   printf '%s\n' "$out"
   return 0
@@ -775,20 +757,33 @@ fm_dod_criteria_text_problem() {  # <text> <inline|file>
 # Validate the defining skill's tiered criteria or the existing Firstmate shape.
 # Canonical groups are checked together, including supporting items; legacy
 # supporting prose remains outside the legacy mandatory-item check.
-fm_dod_criteria_text_problem_list() {  # <text> <inline|file>
-  local text=$1 scope=$2 body parser out rc legacy_mode=0 legacy_prose_start=0 mandatory_heading=0
+# With emit-ids 1 the parse also prints each item it reads as a tab-led tier,
+# stage and id line; fm_dod_item_ids is the only caller that sets it.
+fm_dod_criteria_text_problem_list() {  # <text> <inline|file> [emit-ids]
+  local text=$1 scope=$2 emit=${3:-0} body parser out rc legacy_mode=0 legacy_prose_start=0 mandatory_heading=0
   parser="$(d=${BASH_SOURCE[0]%/*}; [ "$d" != "${BASH_SOURCE[0]}" ] || d=.; cd "${d:-/}" && pwd)/fm-dod-canonical.awk"
   if [ ! -f "$parser" ] || [ ! -r "$parser" ]; then
     printf 'canonical criteria parser is not a readable file: %s\n' "$parser"
     return 0
   fi
   if printf '%s\n' "$text" | fm_brief_heading_parse - '## Definition Of Done' present >/dev/null; then
-    text=$(printf '%s\n' "$text" | fm_brief_heading_parse - '## Definition Of Done' body "$FM_TASK_DOD_GRADED_TITLE")
+    text=$(printf '%s\n' "$text" | fm_brief_heading_parse - '## Definition Of Done' body "$FM_TASK_DOD_GRADED_TITLE" \
+      "$FM_DOD_PARSE_DONE")
+    if [ "${text##*$'\n'}" != "$FM_DOD_PARSE_DONE" ]; then
+      printf 'Definition Of Done section reader did not finish\n'
+      return 0
+    fi
+    text=$(printf '%s' "${text%"$FM_DOD_PARSE_DONE"}")
   fi
   if printf '%s\n' "$text" | fm_brief_heading_parse - '### Mandatory items' present >/dev/null; then
     mandatory_heading=1
   fi
   body=$(fm_dod_mandatory_body "$text" "$scope")
+  if [ "${body##*$'\n'}" != "$FM_DOD_PARSE_DONE" ]; then
+    printf 'mandatory items reader did not finish\n'
+    return 0
+  fi
+  body=$(printf '%s' "${body%"$FM_DOD_PARSE_DONE"}")
   if [ "$mandatory_heading" -eq 1 ] || [ "$scope" = file ]; then
     rc=0
     printf '%s\n' "$body" | awk -v action=legacy -v legacy_id_pattern="$FM_DOD_ITEM_ID_PATTERN" \
@@ -802,17 +797,28 @@ fm_dod_criteria_text_problem_list() {  # <text> <inline|file>
   rc=0
   printf '%s\n' "$text" | awk -v action=detect -v legacy_id_pattern="$FM_DOD_ITEM_ID_PATTERN" \
     -v legacy_lead="$FM_DOD_ITEM_LEAD" -v legacy_mode="$legacy_mode" \
-    -v legacy_prose_start="$legacy_prose_start" -f "$parser" || rc=$?
+    -v legacy_prose_start="$legacy_prose_start" -v stage_field="$FM_DOD_STAGE_FIELD" -f "$parser" || rc=$?
   case "$rc" in
     0)
       rc=0
       out=$(printf '%s\n' "$text" | awk -v action=check -v legacy_id_pattern="$FM_DOD_ITEM_ID_PATTERN" \
-        -v legacy_lead="$FM_DOD_ITEM_LEAD" -v authorities="$FM_DOD_AUTHORITIES" -f "$parser") || rc=$?
+        -v legacy_lead="$FM_DOD_ITEM_LEAD" -v authorities="$FM_DOD_AUTHORITIES" -v emit_ids="$emit" \
+        -v stage_field="$FM_DOD_STAGE_FIELD" -v stages="$FM_DOD_STAGES" -v done_marker="$FM_DOD_PARSE_DONE" \
+        -f "$parser") || rc=$?
       if [ "$rc" -gt 1 ]; then
         printf 'canonical criteria parser failed with exit %s\n' "$rc"
         return 0
       fi
-      [ "$rc" -eq 0 ] || return 1
+      if [ "${out##*$'\n'}" != "$FM_DOD_PARSE_DONE" ]; then
+        printf 'canonical criteria parser did not finish\n'
+        return 0
+      fi
+      out=${out%"$FM_DOD_PARSE_DONE"}
+      out=${out%$'\n'}
+      if [ "$rc" -ne 0 ]; then
+        [ "$emit" != 1 ] || printf '%s\n' "$out"
+        return 1
+      fi
       printf '%s\n' "$out"
       return 0
       ;;
@@ -823,7 +829,36 @@ fm_dod_criteria_text_problem_list() {  # <text> <inline|file>
     printf '### Mandatory items is missing\n'
     return 0
   fi
-  fm_dod_criteria_problem "$body"
+  fm_dod_criteria_problem "$body" "$emit"
+}
+
+# Print every criterion the parse above reads in <text> as `<tier> <stage> <id>`,
+# tier mandatory or supporting and stage now or a valid Stage value, one line
+# each in contract order, and each problem that parse reports on stderr. Return
+# 2 whenever the parse reports a problem, such as an item malformed past reading,
+# whether or not it read any item: what it printed is then not the whole text, so
+# a caller must treat it as unreadable rather than grade a subset, even when
+# another source supplies the ids. Otherwise return 0 when it reads at least one
+# item and 1 when it reads none.
+# The id grammar, tier and stage come from that one parse, so an independent
+# reader grades exactly the ids a spawn checked.
+fm_dod_item_ids() {  # <text> <inline|file>
+  local line tier stage id found=1 problem=0
+  while IFS= read -r line; do
+    case $line in
+      $'\t'*)
+        IFS=$'\t' read -r tier stage id <<<"${line#$'\t'}"
+        printf '%s %s %s\n' "$tier" "$stage" "$id"
+        found=0
+        ;;
+      ?*)
+        printf '%s\n' "$line" >&2
+        problem=1
+        ;;
+    esac
+  done < <(fm_dod_criteria_text_problem_list "$1" "$2" 1)
+  [ "$problem" -eq 0 ] || return 2
+  return "$found"
 }
 
 # Print every reason a ship or scout brief cannot be dispatched, one line per
@@ -842,9 +877,8 @@ fm_dod_criteria_text_problem_list() {  # <text> <inline|file>
 # dispatches it.
 # The optional second argument `task-only` stops after the two Task bodies,
 # which is the scope a relaunch and scout promotion re-check: the Definition of
-# Done was accepted at the fresh spawn. `ship` adds the PR size budget check
-# (fm_brief_pr_size_budget) for a brief that has a Definition Of Done section.
-fm_brief_dispatch_problems() {  # <brief> [task-only|ship]
+# Done was accepted at the fresh spawn.
+fm_brief_dispatch_problems() {  # <brief> [task-only]
   local brief=$1 scope=${2:-all} intent spec span dod_file more line problems=1
   [ -f "$brief" ] || return 1
   if more=$(fm_brief_file_problem "$brief"); then
@@ -869,10 +903,6 @@ $(fm_brief_task_heading_body "$brief" "## Firstmate spec")")
     problems=0
   fi
   fm_brief_heading_present "$brief" "$FM_TASK_DOD_SECTION_TITLE" || return "$problems"
-  if [ "$scope" = ship ] && more=$(fm_brief_pr_size_budget_problem "$brief"); then
-    printf '%s\n' "$more"
-    problems=0
-  fi
   span=$(fm_brief_heading_span "$brief" "$FM_TASK_DOD_SECTION_TITLE" "$FM_TASK_DOD_GRADED_TITLE")
   # Keep examples in span for criteria checks, but never activate a fenced
   # DoD-file directive. The heading reader owns the fence boundaries.
@@ -1360,14 +1390,14 @@ fm_verification_plan_block() {  # <brief> [base-branch]
   printf -v memory_q '%q' "$root/bin/fm-mem-guard.sh"
   printf -v home_q '%q' "${FM_HOME:-$root}"
   # The base is fetched fresh into FETCH_HEAD, never into a shared tracking ref,
-  # so the size and merge checks judge the branch against current base.
+  # so the size report and merge check judge the branch against current base.
   base_q=HEAD
   [ -z "${2:-}" ] || printf -v base_q '%q' "refs/heads/$2"
   base_fetch="git fetch --quiet --refmap= origin $base_q && "
-  base_flag=" --base FETCH_HEAD --brief $brief_q"
+  base_flag=" --base FETCH_HEAD"
   cat <<EOF
 Before starting a new no-mistakes run, complete two fast local preflights so push-gate parks and unwired seams do not burn full pipeline rounds:
-1. Run \`${base_fetch}bash $prepush_q$base_flag\` in this worktree. It checks your diff against this brief's PR size budget, checks that your branch merges cleanly with the freshly fetched base, then runs any configured local \`pre-push\` hooks against \`merge-base..HEAD\`; fix any failure locally before starting the run, and if the diff exceeds the budget, report it to firstmate rather than raising the budget yourself.
+1. Run \`${base_fetch}bash $prepush_q$base_flag\` in this worktree. It reports your diff's changed-line count and largest files for the reviewer, checks that your branch merges cleanly with the freshly fetched base, then runs any configured local \`pre-push\` hooks against \`merge-base..HEAD\`; fix any merge or hook failure locally before starting the run.
 2. If your implementation spanned multiple layers or parallel subagent tracks, run a caller-wiring and boundary seam audit: verify every new writer, RPC or handler, schema field, and scope filter has a live production caller and an end-to-end boundary test exercising the seam, not just per-track unit tests.
 Then build the separate verification plan from the current durable task brief:
 \`bash $builder_q --verification-plan $brief_q > $output_q\`
@@ -1396,10 +1426,10 @@ fm_nm_driving_block() {  # <forge>
 "
     pr_reattach_clause="; once checks are green it returns \`checks-passed\` immediately, and"
   fi
-  # config/wait-no-turns selects the foreground drive. Absent, the text matches
-  # the backgrounded drive a home had before that flag.
+  # The foreground drive is the default; config/wait-no-turns-off selects the
+  # backgrounded drive instead.
   wait_cfg=${CONFIG:-${FM_CONFIG_OVERRIDE:-${FM_HOME:-}/config}}
-  if [ -e "$wait_cfg/wait-no-turns" ]; then
+  if [ ! -e "$wait_cfg/wait-no-turns-off" ]; then
     drive_block="Drive the run with ONE foreground \`no-mistakes axi run\` and let it block.
 It bounds its own hold for you: \`--wait\` (default 8m) exists precisely so a harness with a ten-minute command cap gets a structured return instead of being killed mid-hold.
 Declare that wait using the brief's status-reporting rule before the foreground drive call.
@@ -1414,7 +1444,7 @@ ${pr_return_line}Whenever a drive call returns without a gate or an outcome - it
   fi
   drive_block="$drive_block
 A drive call's own wait ending, or your harness's command bound passing, never kills the run, proves failure, or permits a final timeout blocker: the measured-command instructions above own long-command limits and progress checks, so judge continued work by output growth and cumulative process-tree CPU time.
-The helper never stops a wrapped drive call for silence, because the client waits quietly on the shared daemon; only the 6 hour wall clock limit stops one. Its measured p99 x 3 for the wrapped call's own key is only a slower_than_usual report line, not a stop and not a guessed tool wait.
+The helper never stops a wrapped drive call for silence, because the client waits quietly on the shared daemon, and no wall-clock limit stops one. Its measured p99 x 3 for the wrapped call's own key is only a slower_than_usual report line, not a stop and not a guessed tool wait.
 The per-step durations the helper imports from completed pipeline runs are record-only under \`no-mistakes-step.<step>\` and never set a drive call's ceiling."
   cat <<EOF
 You drive no-mistakes by responding to its gates, not by implementing fixes.
@@ -2136,27 +2166,13 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
       [ "$#" -eq 1 ] || { echo 'error: use bash bin/fm-dod-lib.sh --shape' >&2; exit 2; }
       fm_dod_item_shape shape
       ;;
-    --pr-size-budget)
-      [ "$#" -le 2 ] || { echo 'error: use bash bin/fm-dod-lib.sh --pr-size-budget [<brief>]' >&2; exit 2; }
-      if [ "$#" -eq 1 ]; then printf '%s\n' "$FM_PR_SIZE_CEILING"; exit 0; fi
-      [ -f "$2" ] && [ -r "$2" ] || { printf 'error: PR size budget brief is not a readable file: %s\n' "$2" >&2; exit 1; }
-      rc=0
-      out=$(fm_brief_pr_size_budget "$2") || rc=$?
-      case "$rc" in
-        0) printf '%s\n' "$out" ;;
-        1) printf '%s\n' "$FM_PR_SIZE_CEILING" ;;
-        *) printf 'error: %s\n' "$out" >&2; exit 1 ;;
-      esac
-      ;;
     -h|--help)
       printf '%s\n' 'Usage: bash bin/fm-dod-lib.sh --verification-plan <brief>' \
         '       bash bin/fm-dod-lib.sh --shape' \
-        '       bash bin/fm-dod-lib.sh --pr-size-budget [<brief>]' \
         'Render task DoD, grading, sources, exclusions and the shared review rubric for no-mistakes --verification-plan FILE.' \
         'CRLF input is accepted; unreadable or NUL-bearing input stops construction with an error; a present DoD must carry complete mandatory items in the tiered defining-skill format or the --shape format; a brief with no task DoD is not planned unless the task was promoted from a scout, whose plan states absent criteria and unrecognized exclusions.' \
-        '--shape prints the mandatory item shape as key=value lines: id, lead, fields, authority_field, authorities, item, rule.' \
-        '--pr-size-budget [<brief>] prints the brief'"'"'s declared PR size budget in changed lines, or the ceiling when it declares none or no brief is given; a malformed, conflicting or over-ceiling declaration exits 1.'
+        '--shape prints the mandatory item shape as key=value lines: id, lead, fields, authority_field, authorities, item, rule.'
       ;;
-    *) echo 'error: use bash bin/fm-dod-lib.sh --verification-plan <brief>, --shape, --pr-size-budget [<brief>] (or --help)' >&2; exit 2 ;;
+    *) echo 'error: use bash bin/fm-dod-lib.sh --verification-plan <brief>, --shape (or --help)' >&2; exit 2 ;;
   esac
 fi

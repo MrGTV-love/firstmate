@@ -328,9 +328,7 @@ SH
     fm_lock_release "$LOCK"
   ' &
   holder_pid=$!
-  local waited=0
-  while [ ! -e "$ready" ] && [ "$waited" -lt 50 ]; do sleep 0.1; waited=$((waited + 1)); done
-  [ -e "$ready" ] || fail "herdr-orphan-refusal: the contending lock holder never started"
+  fm_test_wait_until --while-alive "$holder_pid" -- test -e "$ready" || fail "herdr-orphan-refusal: the contending lock holder never started"
 
   rc=0
   FM_FAKE_HERDR_LOG="$log" FM_FAKE_HERDR_CLOSED="$closed" \
@@ -1639,9 +1637,7 @@ test_process_identity_is_recorded_before_term_and_kill() {
 PERL
   )" "$journal" "$case_dir/term-observed" "$case_dir/ready"
   pid=$TEARDOWN_FIXTURE_PID
-  local i=0
-  while [ ! -e "$case_dir/ready" ] && [ "$i" -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
-  [ -e "$case_dir/ready" ] || { teardown_fixture_stop "$pid"; fail "durable-process-identity: process not ready"; }
+  fm_test_wait_until --while-alive "$pid" -- test -e "$case_dir/ready" || { teardown_fixture_stop "$pid"; fail "durable-process-identity: process not ready"; }
   expected_start=$(LC_ALL=C ps -p "$pid" -o lstart=)
   expected_cwd=$(cd "$case_dir/wt" && pwd -P)
   rc=0
@@ -2002,9 +1998,7 @@ PERL
         )" "$case_dir/ready" "$case_dir/finite-exit" "$journal" "$case_dir/term-observed"
         pid=$TEARDOWN_FIXTURE_PID
         birth=$(teardown_fixture_birth "$pid") || fail "audit-collection: missing target birth"
-        i=0
-        while [ ! -f "$case_dir/ready" ] && [ "$i" -lt 1000 ]; do sleep 0.01; i=$((i + 1)); done
-        [ -f "$case_dir/ready" ] || fail "audit-collection: finite process not ready"
+        fm_test_wait_until --while-alive "$pid" -- test -f "$case_dir/ready" || fail "audit-collection: finite process not ready"
         teardown_fixture_start "$case_dir/unrelated" KILL sleep 300
         other_pid=$TEARDOWN_FIXTURE_PID
         other_birth=$(teardown_fixture_birth "$other_pid") || fail "audit-collection: missing unrelated birth"
@@ -2051,12 +2045,9 @@ if [ "$boundary" -eq 1 ]; then
     uncertain-live-failure) : > "$FM_AUDIT_CASE/lstart-failed"; exit 1 ;;
     exit)
       : > "$FM_AUDIT_CASE/finite-exit"
-      for ((i=0; i<1000; i++)); do
-        state=$("$REAL_PS_FOR_TEST" -p "$FM_AUDIT_TARGET" -o stat= 2>/dev/null) || break
-        [ -n "$state" ] || break
+      while state=$("$REAL_PS_FOR_TEST" -p "$FM_AUDIT_TARGET" -o stat= 2>/dev/null) && [ -n "$state" ]; do
         sleep 0.01
       done
-      [ "$i" -lt 1000 ] || exit 79
       printf 'exited\n' >> "$FM_AUDIT_CASE/exit-confirmed"
       ;;
   esac

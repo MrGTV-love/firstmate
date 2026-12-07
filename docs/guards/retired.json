@@ -169,5 +169,15 @@
     "evidence": "data/fm-guard-policy-20261031/report.md action 10; data/fm-guard-retire-out-of-scope-belay/report.md (installed TypeSafe guidance assessment)",
     "replaced_by": "nothing; ordinary Claude Stop lifecycle reporting remains, and task evidence stays with review and DoD grading",
     "retirement_test": "tests/fm-retired-jev-belay-stop.test.sh"
+  },
+  {
+    "id": "spawn-brief-pr-size-budget",
+    "system": "firstmate",
+    "invariant": "a fresh ship dispatch refuses a brief whose Definition of Done declares no PR size budget within the one-PR ceiling",
+    "retired": "2026-12-06",
+    "why": "an agent-set 3000-line ceiling with no owner decision behind it; it stopped dispatch and pushed larger work into stacked slices that each paid their own CI, review and landing cycle, and the owner ruled that agent-set defaults which stop or delay delivery are void",
+    "evidence": "data/problem-statements/green-pr-merge-latency/defaults-inventory.md row F9; data/problem-statements/green-pr-merge-latency/decision-log.md D28",
+    "replaced_by": "nothing that refuses; bin/fm-prepush-check.sh reports the changed-line count and the largest files for the reviewer and never fails on size",
+    "retirement_test": "tests/fm-retired-spawn-brief-pr-size-budget.test.sh"
   }
 ]

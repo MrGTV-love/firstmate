@@ -1220,9 +1220,7 @@ if (process.env.SCENARIO === "matched") {
 await handlers.agent_settled({}, { isIdle: () => false });
 assert.deepEqual(busy(), started, "a continuation must stay busy even when agent_settled fires");
 await handlers.turn_end();
-for (let attempt = 0; attempt < 100 && !existsSync(process.env.TURNEND); attempt++) {
-  await setTimeout(10);
-}
+while (!existsSync(process.env.TURNEND)) await setTimeout(10);
 assert.ok(existsSync(process.env.TURNEND), "reporting must preserve turn-end notification");
 assert.deepEqual(busy(), started, "an inner turn boundary must not mark the worker idle");
 await handlers.agent_settled({}, { isIdle: () => true });
@@ -2172,7 +2170,6 @@ test_worker_launch_delivers_role_scope() {
       content=${content//'{FIRSTMATE_SPEC}'/Exercise the spawn behavior under test.}
       for token in '{DOD_CAPABILITY}' '{DOD_SUPPORTING_ITEMS}' '{DOD_HARD_GATES}' '{DOD_HONESTY_RULE}'; do content=${content//"$token"/Filled for the test.}; done
       content=${content//'{DOD_MANDATORY_ITEMS}'/"$(fm_test_dod_item M1)"}
-      content=${content//'{PR_SIZE_BUDGET}'/500}
       content=${content//$'\n### Out of scope'/$'\n### Out of scope\nNone.'}
       printf '%s\n' "$content" > "$brief"
     fi

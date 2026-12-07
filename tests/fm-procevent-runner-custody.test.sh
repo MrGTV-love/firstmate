@@ -148,13 +148,10 @@ wait "$!"
 SH
 chmod +x "$NATIVE_BIN/lavish-axi"
 
-wait_for() {  # <condition command...>
-  local i
-  for i in $(seq 1 150); do
-    "$@" && return 0
-    sleep 0.1
-  done
-  return 1
+wait_for() {  # <watched path> <condition command...>
+  local watch=$1
+  shift
+  fm_test_wait_until --progress-file "$watch" -- "$@"
 }
 nonempty() { [ -s "$1" ]; }
 group_gone() { ! kill -0 -"$1" 2>/dev/null; }
@@ -184,7 +181,7 @@ new_board() {
   fm_test_track_procevent_home "$HOME_FIXTURE" "$FM_PROCEVENT_CLAIM_ROOT"
   FM_HOME="$HOME_FIXTURE" "$ROOT/bin/fm-procevent-lavish.sh" arm "$ARTIFACT" >/dev/null \
     || fail "$name public arm refused"
-  wait_for nonempty "$ARTIFACT.descendant-pids" || fail "$name native descendant did not block"
+  wait_for "$ARTIFACT.descendant-pids" nonempty "$ARTIFACT.descendant-pids" || fail "$name native descendant did not block"
   IFS= read -r NATIVE_PID < "$ARTIFACT.native-pids"
   IFS= read -r DESCENDANT_PID < "$ARTIFACT.descendant-pids"
   {
@@ -202,15 +199,15 @@ answer_and_capture() {  # <token>
     && mv -f -- "$ARTIFACT.answer.tmp" "$ARTIFACT.answer"; }; then
     fail "$token answer publication failed"
   fi
-  wait_for nonempty "$result" || fail "$token was not captured by the replacement listener"
+  wait_for "$result" nonempty "$result" || fail "$token was not captured by the replacement listener"
   cmp -s "$ARTIFACT.expected" "$result" || fail "$token capture changed the native answer bytes"
-  wait_for nonempty "$HOME_FIXTURE/state/.wake-queue" || fail "$token produced no durable wake"
+  wait_for "$HOME_FIXTURE/state/.wake-queue" nonempty "$HOME_FIXTURE/state/.wake-queue" || fail "$token produced no durable wake"
   assert_grep "procevent lavish $SOURCE_ID 1" "$HOME_FIXTURE/state/.wake-queue" \
     "$token capture is announced to the consumer wake queue"
   assert_contains "$(FM_HOME="$HOME_FIXTURE" "$ROOT/bin/fm-procevent-lavish.sh" read "$result")" \
     "$token" "$token reaches the public result consumer"
-  wait_for claim_gone "$SOURCE_ID" || fail "$token terminal capture did not release custody"
-  wait_for group_gone "$RUNNER_PID" || fail "$token terminal capture left its group alive"
+  wait_for "$FM_PROCEVENT_CLAIM_ROOT/$SOURCE_ID.claim" claim_gone "$SOURCE_ID" || fail "$token terminal capture did not release custody"
+  wait_for "$ARTIFACT.listener" group_gone "$RUNNER_PID" || fail "$token terminal capture left its group alive"
   forget_group "$RUNNER_PID"
 }
 
@@ -225,21 +222,19 @@ reader_ready() {
   reader_before=$(reader_rows) || return 1
   [ -n "$reader_before" ]
 }
-wait_for reader_ready || fail "hanging source has no marked bounding reader"
+fm_test_wait_until --while-alive "$RUNNER_PID" -- reader_ready || fail "hanging source has no marked bounding reader"
+{ reader_before=$(reader_rows) && [ -n "$reader_before" ]; } || fail "could not list the marked bounding reader"
 printf 'reader before launcher kill: %s\n' "$reader_before"
 kill -KILL "$RUNNER_PID" || fail "could not kill the fixture launcher"
-reader_exit_deadline=$((SECONDS + 10))
-while ! readers_gone; do
-  if [ "$SECONDS" -ge "$reader_exit_deadline" ]; then
-    printf 'reader after launcher kill: %s\n' "$(reader_rows)" >&2
-    fail "killed launcher left its marked bounding reader alive"
-  fi
-  sleep 0.1
-done
+read -r reader_pid _ <<< "$reader_before"
+if ! fm_test_wait_until --while-alive "$reader_pid" -- readers_gone; then
+  printf 'reader after launcher kill: %s\n' "$(reader_rows)" >&2
+  fail "killed launcher left its marked bounding reader alive"
+fi
 kill -0 "$NATIVE_PID" 2>/dev/null || fail "native poll did not retain its open output pipe"
 kill -0 "$DESCENDANT_PID" 2>/dev/null || fail "native descendant did not retain its open output pipe"
 signal_owned_group || fail "crashed fixture group cleanup could not verify an owned member"
-wait_for group_gone "$RUNNER_PID" || fail "crashed fixture group cleanup left a group alive"
+wait_for "$ARTIFACT.listener" group_gone "$RUNNER_PID" || fail "crashed fixture group cleanup left a group alive"
 forget_group "$RUNNER_PID"
 pe retire "$SOURCE_ID" >/dev/null || fail "could not retire the empty crashed fixture"
 pass "killed launcher leaves no marked bounding reader even while its source holds stdout open"
@@ -260,21 +255,21 @@ for scenario in term-0 term-1 hup-0 inspection-failure-0 inspection-failure-1; d
   kill -"$stop_signal" "$old_runner" || fail "$stop_signal could not reach the owned runner"
   # Never observe a free claim while any nonleader from this generation is
   # still alive. On the old implementation this was the exact custody break.
-  custody_broken=0
-  for _ in $(seq 1 150); do
+  custody_settled() {
     if claim_gone "$SOURCE_ID" \
       && { kill -0 "$NATIVE_PID" 2>/dev/null || kill -0 "$DESCENDANT_PID" 2>/dev/null; }; then
-      custody_broken=1
-      break
+      : > "$TMP_ROOT/custody-broken"
+      return 0
     fi
-    group_gone "$old_runner" && break
-    sleep 0.1
-  done
-  if [ "$custody_broken" -eq 1 ]; then
+    group_gone "$old_runner"
+  }
+  rm -f -- "$TMP_ROOT/custody-broken"
+  fm_test_wait_until --while-alive "$old_runner" --progress-file "$ARTIFACT.listener" -- custody_settled || true
+  if [ -e "$TMP_ROOT/custody-broken" ]; then
     out=$(pe reconcile)
     printf 'custody evidence: claim=absent old_group=alive native=%s descendant=%s reconcile=%s\n' \
       "$NATIVE_PID" "$DESCENDANT_PID" "$out" >&2
-    wait_for nonempty "$HOME_FIXTURE/state/procevent-inbox/$SOURCE_ID.1.result" || true
+    wait_for "$HOME_FIXTURE/state/procevent-inbox/$SOURCE_ID.1.result" nonempty "$HOME_FIXTURE/state/procevent-inbox/$SOURCE_ID.1.result" || true
     if [ -f "$HOME_FIXTURE/state/procevent-inbox/$SOURCE_ID.1.result" ]; then
       cat "$HOME_FIXTURE/state/procevent-inbox/$SOURCE_ID.1.result" >&2
     fi
@@ -293,14 +288,14 @@ for scenario in term-0 term-1 hup-0 inspection-failure-0 inspection-failure-1; d
   forget_group "$old_runner"
   out=$(pe reconcile)
   assert_contains "$out" "started=1" "signal-only shutdown lets reconcile confirm one replacement"
-  wait_for nonempty "$ARTIFACT.listener/pid" || fail "replacement native listener did not start"
+  wait_for "$ARTIFACT.listener/pid" nonempty "$ARTIFACT.listener/pid" || fail "replacement native listener did not start"
   {
     IFS= read -r _
     IFS= read -r replacement_runner
   } < "$FM_PROCEVENT_CLAIM_ROOT/$SOURCE_ID.claim"
   RUNNER_PID=$replacement_runner
-  wait_for two_pids "$ARTIFACT.native-pids" || fail "replacement native listener did not publish its pid"
-  wait_for two_pids "$ARTIFACT.descendant-pids" || fail "replacement descendant did not block"
+  wait_for "$ARTIFACT.native-pids" two_pids "$ARTIFACT.native-pids" || fail "replacement native listener did not publish its pid"
+  wait_for "$ARTIFACT.descendant-pids" two_pids "$ARTIFACT.descendant-pids" || fail "replacement descendant did not block"
   while IFS= read -r member_pid; do NATIVE_PID=$member_pid; done < "$ARTIFACT.native-pids"
   while IFS= read -r member_pid; do DESCENDANT_PID=$member_pid; done < "$ARTIFACT.descendant-pids"
   own_group "$RUNNER_PID" "$NATIVE_PID" "$DESCENDANT_PID"
@@ -312,7 +307,7 @@ export FM_TEST_NATIVE_TERM_RESISTANT=0
 new_board crash
 crashed_runner=$RUNNER_PID
 kill -KILL "$crashed_runner" || fail "could not crash the leader without signalling its children"
-wait_for nonempty "$ARTIFACT.listener/pid" || fail "crash fixture lost its native poll"
+wait_for "$ARTIFACT.listener/pid" nonempty "$ARTIFACT.listener/pid" || fail "crash fixture lost its native poll"
 out=$(pe reconcile)
 assert_contains "$out" "started=0" "crashed leader does not start a second listener"
 assert_contains "$out" "uncertain=1" "crashed leader keeps its ambiguous group refused"
@@ -323,7 +318,7 @@ kill -0 "$NATIVE_PID" 2>/dev/null || fail "crashed-leader refusal signalled the 
 kill -0 "$DESCENDANT_PID" 2>/dev/null || fail "crashed-leader refusal signalled the descendant"
 assert_absent "$ARTIFACT.signals" "crashed-leader refusal never sends TERM"
 signal_owned_group || fail "fixture-only crash cleanup could not verify a surviving owned member"
-wait_for group_gone "$crashed_runner" || fail "fixture-only crash cleanup left a group alive"
+wait_for "$ARTIFACT.listener" group_gone "$crashed_runner" || fail "fixture-only crash cleanup left a group alive"
 forget_group "$crashed_runner"
 pe retire "$SOURCE_ID" >/dev/null || fail "empty crashed group could not be retired"
 pass "crashed-leader group remains claimed and un-signalled by reconcile and public start"
@@ -337,7 +332,7 @@ new_board killed-child
 listening_runner=$RUNNER_PID
 kill -TERM "$NATIVE_PID" || fail "could not signal the native poll child alone"
 kill -TERM "$DESCENDANT_PID" || fail "could not close the killed poll child's inherited stdout"
-wait_for two_pids "$ARTIFACT.native-pids" || fail "an outputless killed native poll did not relisten"
+wait_for "$ARTIFACT.native-pids" two_pids "$ARTIFACT.native-pids" || fail "an outputless killed native poll did not relisten"
 {
   IFS= read -r _
   IFS= read -r relistening_runner
@@ -355,13 +350,13 @@ if ! { cp "$ARTIFACT.expected" "$ARTIFACT.answer.tmp" \
   fail "unknown native error publication failed"
 fi
 unknown_result="$HOME_FIXTURE/state/procevent-inbox/$SOURCE_ID.1.result"
-wait_for nonempty "$unknown_result" || fail "unknown native error was not captured"
+wait_for "$unknown_result" nonempty "$unknown_result" || fail "unknown native error was not captured"
 cmp -s "$ARTIFACT.expected" "$unknown_result" || fail "unknown native error bytes changed"
-wait_for nonempty "$HOME_FIXTURE/state/.wake-queue" || fail "unknown native error was suppressed"
+wait_for "$HOME_FIXTURE/state/.wake-queue" nonempty "$HOME_FIXTURE/state/.wake-queue" || fail "unknown native error was suppressed"
 assert_grep "procevent lavish $SOURCE_ID 1" "$HOME_FIXTURE/state/.wake-queue" \
   "unknown native error capture reaches the consumer wake queue"
-wait_for claim_gone "$SOURCE_ID" || fail "unknown native error incorrectly relistened indefinitely"
-wait_for group_gone "$RUNNER_PID" || fail "unknown native error capture left its group alive"
+wait_for "$FM_PROCEVENT_CLAIM_ROOT/$SOURCE_ID.claim" claim_gone "$SOURCE_ID" || fail "unknown native error incorrectly relistened indefinitely"
+wait_for "$ARTIFACT.listener" group_gone "$RUNNER_PID" || fail "unknown native error capture left its group alive"
 forget_group "$RUNNER_PID"
 assert_present "$HOME_FIXTURE/state/procevent/$SOURCE_ID.source" "unknown native error remains registered"
 pass "unknown native error remains exact, announced, and available for reconciliation"

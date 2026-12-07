@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Shared fixture and runner module for the bin/fm-pr-merge.sh test groups
-# (test_pr_merge_groups_partition_one_inventory in tests/fm-test-run.test.sh
+# (test_pr_merge_groups_partition_one_inventory in tests/fm-test-run-splits.test.sh
 # lists them). bin/fm-pr-merge.sh is the one path
 # firstmate uses to merge a task's PR, which must record pr= and any available
 # pr_head= into the task's meta so fm-teardown.sh's landed-check has a PR
@@ -1175,8 +1175,11 @@ case $mode in
   prose-only) served=; echo 'Terra quota exhausted (marker x); using openai-codex/gpt-6.1-sol' >&2; echo "switching to $MODEL now"; mode=pass ;;
   no-served) served=; mode=pass ;;
   bad-served) served="$MODEL extra"; mode=pass ;;
+  two-served) extra=deepseek/deepseek-v4-flash; mode=pass ;;
+  two-served-same) extra=openai-codex/gpt-6.1-sol; mode=pass ;;
   rc17) exit_rc=17; mode=pass ;;
   rc17-fail) exit_rc=17; mode=fail ;;
+  dod-*) dod=$mode; mode=pass ;;
 esac
 word=PASS; case $mode in fail|fail-truncated) word=FAIL ;; incomplete) word=INCOMPLETE ;; esac
 loosens=no; [ "$mode" != loosens-yes ] || loosens=yes
@@ -1189,6 +1192,21 @@ eol='\n'; [ "$mode" != crlf ] || eol='\r\n'
     printf -- '- Widens what a guard permits: no - fixture\n'
     printf -- '- Touches customer data, billing or spend: no - fixture\n'
   fi
+  # One grade line per Definition Of Done id the lane packed; dod-skip drops the first, dod-duplicate grades it
+  # twice, and dod-<grade> regrades it.
+  first=1
+  while read -r _tier _stage id; do
+    grade=Passed
+    if [ "$first" = 1 ]; then
+      first=0
+      case ${dod:-} in
+        dod-skip) continue ;;
+        dod-duplicate) printf 'DoD %s: Passed - fixture\n' "$id" ;;
+        dod-unverified|dod-failed|dod-blocked|dod-planned) grade=$(printf '%s' "${dod#dod-}" | awk '{ print toupper(substr($0, 1, 1)) substr($0, 2) }') ;;
+      esac
+    fi
+    printf 'DoD %s: %s - fixture\n' "$id" "$grade"
+  done < "$D/dod-items.txt"
   case $mode in
     protected-yes) printf 'Protected class: yes - security-sensitive fixture\n' ;;
     protected-missing) ;;
@@ -1198,10 +1216,21 @@ eol='\n'; [ "$mode" != crlf ] || eol='\r\n'
   [ "$mode" = fail-truncated ] || printf 'VERDICT: %s\n' "$word"
 } > "$D/review.md"
 [ -z "$served" ] || echo "served-model: $served"
+[ -z "${extra:-}" ] || echo "served-model: $extra"
 echo "rc=${exit_rc:-0} report=$D/review.md"
 exit "${exit_rc:-0}"
 SH
   chmod +x "$1/fake-runner.sh"
+}
+
+# With no runner configured the lane runs the tracked bin/fm-review-runner.py, which launches the
+# reader's harness from PATH; these stubs make sure no case can ever reach a real one.
+auto_block_harnesses() {  # <case_dir>
+  local name
+  for name in claude omp agy; do
+    printf '#!/bin/sh\necho "error: a test launched a real %s; give the case a stub" >&2\nexit 97\n' "$name" > "$1/fakebin/$name"
+    chmod +x "$1/fakebin/$name"
+  done
 }
 
 auto_publish_head() {  # <case_dir> <label>: the ship tip becomes the PR head on the fake forge and its origin
@@ -1239,19 +1268,27 @@ auto_case() {  # <name> [ship author model]; echoes the case dir
     "project=$case_dir/project" "kind=ship" "model=$author" "branch=fm/fixture" "mode=no-mistakes" "pr=$AUTO_URL"
   mkdir -p "$case_dir/home/data/task-x1" "$case_dir/runner"
   # The default layout: bin/fm-brief.sh scaffolds the Definition Of Done as an inline section of brief.md.
-  auto_write_brief "$case_dir" 'G1 fixture item.'
+  auto_write_brief "$case_dir" "$(printf '### Mandatory items\n'; auto_dod_item G1 'G1 fixture item.')"
   mkdir -p "$case_dir/state/task-x1.inbox/handled"
   printf 'schema=fm-task-inbox.v1\nat=x\n--\nMain ruling fixture.\n' > "$case_dir/state/task-x1.inbox/handled/001.msg"
   cat > "$case_dir/home/config/crew-dispatch.json" <<JSON
 {"rules":[{"when":"Isolated independent quality review of a specific pull request","use":[{"harness":"omp","model":"$AUTO_TERRA"},{"harness":"claude","model":"$AUTO_SONNET"}],"fallback":[{"harness":"dsh","model":"$AUTO_DEEPSEEK"}]}]}
 JSON
   auto_write_runner "$case_dir"
+  auto_block_harnesses "$case_dir"
   printf '%s\n' "$case_dir/fake-runner.sh" > "$case_dir/home/config/review-runner"
   : > "$case_dir/runner.calls"
   printf '%s\n' "$case_dir"
 }
 
 auto_mode() { mkdir -p "$1/runner"; printf '%s\n' "$3" > "$1/runner/$(auto_slug "$2").mode"; }
+
+# <id> <source> [<extra field>]: one mandatory Definition Of Done item in the shape bin/fm-dod-lib.sh checks,
+# for example with `Stage: after-merge` as the extra field.
+auto_dod_item() {
+  printf '%s Source: %s Expected: fixture. Verify: fixture. Edge/negative: fixture. Evidence place: fixture. Authority: grader%s\n' \
+    "$1" "$2" "${3:+ $3}"
+}
 
 # <case_dir> [<section-body>]: rewrite the task brief; with a body it carries the scaffolded
 # `## Definition Of Done (task)` section through `## How You're Graded`, without one it has neither.
@@ -1266,7 +1303,7 @@ auto_helper() {  # <case_dir> <verb> [env...]: run bin/fm-pr-auto-review.py <ver
   local case_dir=$1 verb=$2 saved=$PR_MERGE rc=0
   shift 2
   PR_MERGE=${AUTO_BIN:-$ROOT/bin}/fm-pr-auto-review.py
-  FM_AUTO_CASE="$case_dir" FM_PR_AUTO_REVIEW_INTERVAL=0 FM_PR_AUTO_REVIEW_MERGE_RETRY="${AUTO_MERGE_RETRY:-600}" \
+  FM_AUTO_CASE="$case_dir" FM_PR_AUTO_REVIEW_INTERVAL=0 \
     run_pr_merge "$case_dir" "$verb" "${AUTO_TASK:-task-x1}" > "$case_dir/helper.out" 2> "$case_dir/helper.err" || rc=$?
   PR_MERGE=$saved
   return "$rc"
@@ -1290,21 +1327,26 @@ auto_dump() {  # <case_dir> <label>
   printf '  current state: %s\n' "$(auto_state "$1" | sed "s#$TMP_ROOT#<tmp>#g")"
 }
 
-auto_wait() {  # <case_dir>: until every requested read has returned
-  local case_dir=$1 n req
-  for n in $(seq 1 150); do
-    req=0
-    for dir in "$case_dir"/state/.pr-auto-review/task-x1.d/*.run; do
-      [ -f "$dir/request.json" ] && [ ! -f "$dir/result.json" ] && [ ! -f "$dir/killed" ] && req=1
-    done
-    [ "$req" = 0 ] && return 0
-    sleep 0.2
+auto_reads_returned() {  # <case_dir>: every requested read has a result or was killed
+  local dir
+  for dir in "$1"/state/.pr-auto-review/task-x1.d/*.run; do
+    [ -f "$dir/request.json" ] && [ ! -f "$dir/result.json" ] && [ ! -f "$dir/killed" ] && return 1
   done
-  fail "$case_dir: a fake read never returned"
+  return 0
+}
+auto_wait() {  # <case_dir>: until every requested read has returned
+  local case_dir=$1 dir
+  local -a runs=()
+  for dir in "$case_dir"/state/.pr-auto-review/task-x1.d/*.run; do [ ! -d "$dir" ] || runs+=(--progress-file "$dir"); done
+  [ "${#runs[@]}" -gt 0 ] || return 0
+  fm_test_wait_until "${runs[@]}" -- auto_reads_returned "$case_dir" || fail "$case_dir: a fake read never returned"
 }
 
 auto_count() { local n; n=$(grep -cF -- "$1" "$2" 2>/dev/null) || n=0; printf '%s' "${n:-0}"; }
 auto_calls() { auto_count 'argv:' "$1/runner.calls"; }
+# The reader model of each runner call, in call order, comma-separated.
+auto_runner_models() { sed -n 's/^argv: [^|]*|[^|]*|[^|]*|[^|]*|[^|]*|\([^ ]*\) .*/\1/p' "$1/runner.calls" | paste -sd, -; }
+auto_calls_at_least() { [ "$(auto_calls "$1")" -ge "$2" ]; }
 auto_merges() { auto_count 'pr merge ' "$1/gh.log"; }
 auto_reviews() { auto_count '"kind":"review"' "$1/state/review-records.jsonl"; }
 auto_event_file() {  # <case_dir>: the review-lane events the helper printed, as a file path
@@ -1313,6 +1355,21 @@ auto_event_file() {  # <case_dir>: the review-lane events the helper printed, as
   printf '%s' "$1/events.txt"
 }
 auto_notes() { auto_count "$2" "$(auto_event_file "$1")"; }
+
+auto_mixed_authors() {  # <case_dir>: one ship group authored by an OpenAI and an Anthropic model
+  printf 'g2\t\tgpt-5.1-codex\ng1\t\tclaude-opus-5-5\n' > "$1/state/task-x1.launch-models"
+  sed -i.bak 's/^model=.*/model=gpt-5.1-codex/' "$1/state/task-x1.meta"
+  printf 'spawn_gen=g2\n' >> "$1/state/task-x1.meta"
+  printf 'g2\tg1\tgpt-5.1-codex\ng1\t\tclaude-opus-5-5\n' > "$1/state/task-x1.launch-models"
+}
+
+auto_pipeline_author() {  # <case_dir> <model> <provider>: a no-mistakes run on this PR whose agent wrote with that model
+  python3 -c 'import sqlite3, sys
+db = sqlite3.connect(sys.argv[1])
+db.execute("INSERT INTO runs VALUES (?, ?, ?, ?)", ("run", "repo", "fm/fixture", sys.argv[2]))
+db.execute("INSERT INTO agent_invocations VALUES (?, ?, ?, ?)", ("run", "claude", sys.argv[3], sys.argv[4]))
+db.commit()' "$1/user-home/.no-mistakes/state.sqlite" "$AUTO_URL" "$2" "$3"
+}
 
 # Main's own home configuration, not a task record.
 landing_home_config() {

@@ -41,24 +41,18 @@ pgid_of() { ps -p "$1" -o pgid= 2>/dev/null | tr -d '[:space:]'; }
 
 ppid_of() { ps -p "$1" -o ppid= 2>/dev/null | tr -d '[:space:]'; }
 
-# Wait up to <seconds> for <pid> to exit; 0 when it did.
-wait_gone() { # <pid> <seconds>
-  local pid=$1 deadline=$(( $(date +%s) + $2 ))
-  while [ "$(date +%s)" -lt "$deadline" ]; do
-    alive "$pid" || return 0
-    sleep 0.1
-  done
-  ! alive "$pid"
+gone() { ! alive "$1"; }
+
+# Wait for <pid> to exit; 0 when it did.
+wait_gone() { # <pid>
+  fm_test_wait_until --while-alive "$1" -- gone "$1"
 }
 
-# Wait up to <seconds> for <pid> to have a live child; 0 when it does.
-wait_child() { # <pid> <seconds>
-  local pid=$1 deadline=$(( $(date +%s) + $2 ))
-  while [ "$(date +%s)" -lt "$deadline" ]; do
-    [ -n "$(pgrep -P "$pid" 2>/dev/null || true)" ] && return 0
-    sleep 0.1
-  done
-  return 1
+has_child() { [ -n "$(pgrep -P "$1" 2>/dev/null || true)" ]; }
+
+# Wait for <pid> to have a live child; 0 when it does, 1 once <pid> is gone.
+wait_child() { # <pid>
+  fm_test_wait_until --while-alive "$1" -- has_child "$1"
 }
 
 # True when <pid>'s parent is a reaper for orphaned processes: init itself, or
@@ -74,15 +68,10 @@ is_orphaned() { # <pid>
   [ "$(ppid_of "$parent")" = 1 ]
 }
 
-# Wait up to <seconds> for <pid> to be reparented to an orphan reaper (see
-# is_orphaned) after its launching shell exits; 0 when it does.
-wait_orphaned() { # <pid> <seconds>
-  local pid=$1 deadline=$(( $(date +%s) + $2 ))
-  while [ "$(date +%s)" -lt "$deadline" ]; do
-    is_orphaned "$pid" && return 0
-    sleep 0.1
-  done
-  return 1
+# Wait for <pid> to be reparented to an orphan reaper (see is_orphaned) after
+# its launching shell exits; 0 when it does, 1 once <pid> is gone.
+wait_orphaned() { # <pid>
+  fm_test_wait_until --while-alive "$1" -- is_orphaned "$1"
 }
 
 # --- a real worker fixture, launched exactly the way fm-on's Linux start does -
@@ -109,7 +98,7 @@ pid_is_numeric() {
 # start_worker <remote-root> <account-home> <state-root>: start the worker
 # through the shared library start path and echo the supervisor pid.
 start_worker() {
-  local root=$1 account_home=$2 state_root=$3 pid deadline
+  local root=$1 account_home=$2 state_root=$3 pid
   pid=$(
     export FM_REMOTE_JOB_STATE_ROOT="$state_root"
     export FM_REMOTE_JOB_PLATFORM_OVERRIDE=Linux
@@ -118,16 +107,10 @@ start_worker() {
     # shellcheck source=/dev/null
     . "$ROOT/bin/fm-remote-job-lib.sh"
     fm_remote_job_start_linux_worker "$root" "$account_home" >&2 || exit 1
-    deadline=$(( $(date +%s) + 10 ))
-    while [ "$(date +%s)" -lt "$deadline" ]; do
-      pid=$(pgrep -f "^/bin/bash $root/bin/fm-remote-job-worker.sh\$" | head -n 1)
-      if pid_is_numeric "$pid"; then
-        printf '%s\n' "$pid"
-        exit 0
-      fi
-      sleep 0.1
-    done
-    exit 1
+    # shellcheck disable=SC2329 # Invoked by fm_test_wait_until.
+    worker_listed() { pid_is_numeric "$(pgrep -f "^/bin/bash $root/bin/fm-remote-job-worker.sh\$" | head -n 1)"; }
+    fm_test_wait_until --progress-file "$state_root" -- worker_listed || exit 1
+    pgrep -f "^/bin/bash $root/bin/fm-remote-job-worker.sh\$" | head -n 1
   ) || return 1
   case "$pid" in ''|*[!0-9]*) return 1 ;; esac
   printf '%s\n' "$pid"
@@ -139,7 +122,7 @@ build_remote_root "$CASE1/remote-root"
 WORKER=$(start_worker "$CASE1/remote-root" "$CASE1/account" "$CASE1/remote-jobs") ||
   fail "could not start the fixture remote job worker"
 track "$WORKER"
-wait_child "$WORKER" 10 || fail "the fixture worker never started its serving child"
+wait_child "$WORKER" || fail "the fixture worker never started its serving child"
 SERVE=$(pgrep -P "$WORKER" | head -n 1)
 
 [ "$(pgid_of "$WORKER")" = "$WORKER" ] ||
@@ -148,7 +131,7 @@ SERVE=$(pgrep -P "$WORKER" | head -n 1)
   fail "the serving child is outside the worker's process group"
 pass "the Linux start path puts the whole worker tree in its own process group"
 
-wait_orphaned "$WORKER" 5 ||
+wait_orphaned "$WORKER" ||
   fail "the fixture worker is not orphaned to init, so this case does not reproduce the leak"
 
 # The exact teardown shape that leaked in production: a fixture cleanup removes
@@ -159,9 +142,9 @@ wait_orphaned "$WORKER" 5 ||
 # complete.
 rm -rf "$CASE1/remote-jobs"
 kill -KILL "$SERVE" 2>/dev/null || true
-wait_gone "$SERVE" 10 || fail "the recorded serving child did not stop"
+wait_gone "$SERVE" || fail "the recorded serving child did not stop"
 alive "$WORKER" || fail "the fixture supervisor did not survive a lone child kill, so this case no longer covers the leak"
-wait_child "$WORKER" 15 || fail "the supervisor did not respawn after its recorded child pid was killed"
+wait_child "$WORKER" || fail "the supervisor did not respawn after its recorded child pid was killed"
 pass "removing the state root and killing the recorded worker pid leaves the tree running, orphaned"
 
 # A worker whose code root is intact is never a reap candidate, which is what
@@ -174,8 +157,8 @@ pass "a worker whose code root still exists is never reaped"
 # Prune the code root the way a returned worktree does.
 SURVIVOR=$(pgrep -P "$WORKER" | head -n 1)
 rm -rf "$CASE1/remote-root"
-wait_gone "$WORKER" 60 || fail "the worker survived its code root being pruned"
-wait_gone "$SURVIVOR" 60 || fail "a serving child outlived the abandoned supervisor"
+wait_gone "$WORKER" || fail "the worker survived its code root being pruned"
+wait_gone "$SURVIVOR" || fail "a serving child outlived the abandoned supervisor"
 pass "a worker stops its whole tree once its code root is pruned"
 
 # --- the belt-and-suspenders sweep over already-orphaned workers -------------
@@ -208,7 +191,7 @@ set -m
 STALE=$!
 set +m
 track "$STALE"
-wait_child "$STALE" 10 || fail "the stand-in worker never started its serving child"
+wait_child "$STALE" || fail "the stand-in worker never started its serving child"
 STALE_SERVE=$(pgrep -P "$STALE" | head -n 1)
 
 rm -rf "$CASE2/remote-root"
@@ -221,8 +204,8 @@ pass "a dry run reports the abandoned worker and signals nothing"
 
 out=$("$REAPER" 2>&1) || fail "the reaper failed: $out"
 assert_contains "$out" "$STALE" "the reaper did not report stopping the abandoned worker"
-wait_gone "$STALE" 20 || fail "the abandoned worker survived the reaper"
-wait_gone "$STALE_SERVE" 20 || fail "the abandoned worker's serving child survived the reaper"
+wait_gone "$STALE" || fail "the abandoned worker survived the reaper"
+wait_gone "$STALE_SERVE" || fail "the abandoned worker's serving child survived the reaper"
 pass "the reaper stops an abandoned worker's whole tree"
 
 out=$("$REAPER" 2>&1) || fail "a repeat reaper run failed: $out"
