@@ -84,28 +84,6 @@ test_single_script_selection() {
   pass "single-script selection lists exactly that path"
 }
 
-test_changed_file_selection_is_conservative() {
-  local listed all_count fam_count listed_count
-  # A path-mapped pure unit should not expand to --all.
-  listed=$("$RUNNER" --list --family pure-contract-unit)
-  all_count=$("$RUNNER" --list --all | wc -l | tr -d ' ')
-  fam_count=$(printf '%s\n' "$listed" | wc -l | tr -d ' ')
-  [ "$fam_count" -lt "$all_count" ] || fail "changed-informed pure family still full suite"
-  # Directly exercise --changed: empty or partial selection is ok; must not
-  # exceed the suite and must never silently become --all by accident.
-  listed=$("$RUNNER" --list --changed --base HEAD 2>/dev/null || true)
-  if [ -n "$listed" ]; then
-    listed_count=$(printf '%s\n' "$listed" | wc -l | tr -d ' ')
-    [ "$listed_count" -le "$all_count" ] || fail "changed selection larger than suite"
-  fi
-  # A single test path selects only that script (same contract as a
-  # tests/*.test.sh change entry in the map).
-  listed=$("$RUNNER" --list tests/fm-brief.test.sh)
-  [ "$listed" = "tests/fm-brief.test.sh" ] \
-    || fail "test-file-only change contract should select one script"
-  pass "changed-file selection stays conservative (never silent full suite)"
-}
-
 init_changed_fixture_repo() {
   local repo=$1 script
   mkdir -p "$repo/bin" "$repo/tests"
@@ -3423,7 +3401,6 @@ fm_test_only
 test_list_all_exact_suite_coverage
 test_family_selection
 test_single_script_selection
-test_changed_file_selection_is_conservative
 test_task_marker_refuses_the_primary_checkout
 test_changed_runner_surfaces_select_their_family
 test_shell_line_ending_policy_selects_runner_contract
