@@ -1078,7 +1078,18 @@ elif [ "\${1:-}" = get ]; then
         ;;
     esac
   done
-  [ -z "\${FM_FAKE_PANE_PATH:-}" ] || printf '%s\\n' "\$FM_FAKE_PANE_PATH"
+  if [ -n "\${FM_FAKE_PANE_PATH:-}" ]; then
+    printf '%s\\n' "\$FM_FAKE_PANE_PATH"
+  else
+    here=\$(pwd -P 2>/dev/null || pwd)
+    while IFS= read -r line; do
+      case "\$line" in "worktree "*) wt=\${line#worktree } ;; *) continue ;; esac
+      wt_real=\$(CDPATH='' cd -- "\$wt" 2>/dev/null && pwd -P || printf '%s' "\$wt")
+      [ "\$wt_real" != "\$here" ] || continue
+      printf '%s\\n' "\$wt"
+      exit 0
+    done < <(git worktree list --porcelain 2>/dev/null)
+  fi
 fi
 exit 0
 SH
