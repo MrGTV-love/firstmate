@@ -1,0 +1,45 @@
+fm-afk-launch: away-posture record archived at /Users/charlesabrooker/tmp/fm-lab.Talka7/state/afk-contracts/1796648622.afk-contract
+fm-afk-launch: away mode stopped; no daemon terminal was running, .afk cleared, and the posture record archived
+WARNING: watcher still down (same stale episode; last beat: 199s ago, grace 300s) - full banner already printed this episode.
+=== Return brief (away 2026-12-07T13:03:42Z -> 2026-12-07T13:03:46Z, 4s) ===
+Supervisor health:
+  - supervision ran through the away window with no detected gap (watcher beat 197s old at return)
+  - status file unreadable: /Users/charlesabrooker/tmp/fm-lab.Talka7/state/ghost.status; catch-up stays gated
+Your instructions:
+  your words at entry:
+    lab away window
+  the away session took no action under them.
+Waiting on you:
+  held in the backlog:
+    tasks[4]{id,state,kind,repo,title,hold_kind,hold_reason,hold_until}:
+      rdated,in_flight,ship,"-",item rdated,external,later,2027-03-01
+      rheld,in_flight,ship,"-",item rheld,captain,captain decides,"-"
+      held,queued,ship,"-",item held,captain,captain decides,"-"
+      build-api-followup,queued,ship,"-",item build-api-followup,captain,captain decides,"-"
+  - rask [key=default] needs your decision: A or B?
+  - expq: captain hold awaiting your answer (its hold date 2026-01-01 has passed)
+  - 123: captain hold awaiting your answer (its hold date 2026-01-01 has passed)
+  - build-api: captain hold awaiting your answer (its hold date 2026-01-01 has passed)
+Tried and failed, or could not be fixed:
+  - rfail: failed: build broke (endpoint firstmate:fm-rfail is gone without a done)
+Landed, cleanup due:
+  - lc1: https://github.com/example/lab/pull/1 is merged and the worker is still up; close it with bin/fm-teardown.sh lc1 once catch-up clears
+  - rlanded: https://github.com/example/lab/pull/2 is merged and the worker is still up; close it with bin/fm-teardown.sh rlanded once catch-up clears
+Handled while away:
+  0 outcome(s) handled by the away session (0 routine, 0 escalated above)
+  (no routine outcomes recorded in the store for this window)
+Cost: 0 supervision outcome(s) recorded (0 routine, 0 captain); 9 task(s) live at return.
+fm-afk-return: catch-up must finish before the captain request
+catch-up health: supervision ran through the away window with no detected gap (watcher beat 197s old at return)
+catch-up wake: STATUS OUTCOME BACKSTOP (newest captain-facing task event has no covering branch outcome):
+catch-up wake: rclosedfail failed: old failure on closed work
+catch-up wake: rdated done: finished
+catch-up wake: rfail failed: build broke
+catch-up wake: rheld done: finished
+catch-up wake: rlanded done: finished
+catch-up wake: OPEN DECISIONS (still open, folded from the durable status logs - not just the latest line):
+catch-up wake: lc1 blocked: stale line after close
+catch-up wake: rask needs-decision: A or B?
+catch-up wake: OPEN DECISIONS: close one by answering it: bin/fm-send.sh <task> --resolve-key <key> '<answer>'; a send that answers none of them passes --answers-none instead (rule: bin/fm-send.sh header)
+catch-up lifecycle: status file unreadable: /Users/charlesabrooker/tmp/fm-lab.Talka7/state/ghost.status; catch-up stays gated
+fm-afk-return: handle each blocker now, or close it with resolved [key=...] and append a durable reclassification reason, then run bin/fm-afk-return.sh check

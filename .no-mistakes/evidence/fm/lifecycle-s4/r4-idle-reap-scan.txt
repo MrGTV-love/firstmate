@@ -1,0 +1,25 @@
+# idle reap scan (read-only), head 5f29d8b52
+# rrun=done+dated hold, ifl=done+blocked-by, ghost/serun=done ungraded, sedone=idle while working, lc1=row closed after a stale blocked: line
+awaiting-pipeline	ghost	ship	-	done; no pull request recorded yet
+parked	ifl	ship	-	blocked-by dependency still open
+idle-unreported	lc1	ship	-	idle in closed · reason: row-done · backlog row done
+parked	rrun	ship	-	backlog hold (external) until 2027-03-01
+parked	seask	ship	-	needs-decision: A or B?
+idle-unreported	sedone	ship	-	idle in running · reason: record · task record present (last status working)
+parked	sefail	ship	-	failed: build broke
+parked	sehold	ship	-	captain-held: waiting for captain answer
+parked	sepause	ship	-	paused (endpoint liveness unknown): waiting on review until 2027-01-06T00:00Z
+awaiting-pipeline	serun	ship	-	done; no pull request recorded yet
+-- janitor-scan
+janitor-keep	ghost	ship	-	done timestamp unreadable
+janitor-keep	ifl	ship	-	parked: blocked-by dependency still open
+janitor-keep	lc1	ship	-	idle-unreported: idle in closed · reason: row-done · backlog row done
+janitor-keep	rrun	ship	-	parked: backlog hold (external) until 2027-03-01
+janitor-keep	seask	ship	-	parked: needs-decision: A or B?
+janitor-keep	sedone	ship	-	idle-unreported: idle in running · reason: record · task record present (last status working)
+janitor-keep	sefail	ship	-	parked: failed: build broke
+janitor-keep	sehold	ship	-	parked: captain-held: waiting for captain answer
+janitor-keep	sepause	ship	-	parked: paused (endpoint liveness unknown): waiting on review until 2027-01-06T00:00Z
+janitor-keep	serun	ship	-	done timestamp unreadable
+-- reap/janitor cursor files after read-only scans:
+(none)

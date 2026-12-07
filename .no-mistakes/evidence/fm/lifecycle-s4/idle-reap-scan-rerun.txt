@@ -1,0 +1,20 @@
+# idle reap scan, head 5f29d8b52 (read-only)
+active	ifl	ship	-	busy state unknown missing
+active	lc1	ship	-	busy state unknown missing
+idle-unreported	rclosedfail	ship	-	idle in closed · reason: row-done · backlog row done
+parked	rdated	ship	-	backlog hold (external) until 2027-03-01
+parked	rdep	ship	-	blocked-by dependency still open
+parked	rfail	ship	-	failed: build broke
+awaiting-pipeline	rgrade	ship	-	done; no pull request recorded yet
+active	rrun	ship	-	busy state unknown missing
+-- janitor-scan
+janitor-keep	ifl	ship	-	active: busy state unknown missing
+janitor-keep	lc1	ship	-	active: busy state unknown missing
+janitor-keep	rclosedfail	ship	-	invalid or unbound endpoint metadata
+janitor-keep	rdated	ship	-	invalid or unbound endpoint metadata
+janitor-keep	rdep	ship	-	invalid or unbound endpoint metadata
+janitor-keep	rfail	ship	-	invalid or unbound endpoint metadata
+janitor-keep	rgrade	ship	-	invalid or unbound endpoint metadata
+janitor-keep	rrun	ship	-	active: busy state unknown missing
+cursor files after read-only scans:
+(none)

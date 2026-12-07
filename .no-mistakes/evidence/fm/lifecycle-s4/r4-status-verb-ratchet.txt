@@ -1,0 +1,16 @@
+# status-verb ratchet on a throwaway repo: base 6274eff2 then head 5f29d8b52
+## clean head
+exit=0
+## seed a copy of the old regex into an existing reader
+fm-lint-status-verbs:     case "$verb" in done|failed) : ;; esac
+bin/fm-spawn.sh: status-verb parsing grew from 0 to 1 lines; derive the phase with bin/fm-crew-state.sh <id> --phase instead
+exit=1
+## new reader script using the helper
+fm-lint-status-verbs:     v=$(status_line_verb "$x")
+bin/fm-new-reader.sh: status-verb parsing grew from 0 to 1 lines; derive the phase with bin/fm-crew-state.sh <id> --phase instead
+exit=1
+## comment only
+exit=0
+## unresolvable base
+fm-lint-status-verbs: cannot resolve the comparison base no-such-ref; pass --base <ref>
+exit=2

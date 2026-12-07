@@ -1,0 +1,20 @@
+# Fresh-dispatch admission, real bin/fm-spawn.sh, head 5f29d8b52
+## queued captain hold
+error: this home's backlog item held is not dispatchable in state queued yes no (phase: waiting-captain · reason: captain-hold · captain hold on the backlog row); refusing before creating its endpoint or local copy
+ls: /Users/charlesabrooker/tmp/fm-lab.ic9Nk2/state/held.meta: No such file or directory
+## queued blocked-by
+error: this home's backlog item blk is not dispatchable in state queued no yes (phase: waiting-external · reason: blocked-by · blocked-by dependency still open); refusing before creating its endpoint or local copy
+## In-flight row with no task record
+phase: queued · reason: in-flight-row · backlog row In flight with no task record
+spawned ifl harness=lab-worker.sh kind=ship mode=local-only yolo=off window=firstmate:fm-ifl worktree=/Users/charlesabrooker/tmp/fm-lab.ic9Nk2/treehouse/.treehouse/proj-d7b52c/2/proj
+phase: running · reason: record · task record present
+## fresh spawn over a live task
+spawned rrun harness=lab-worker.sh kind=ship mode=local-only yolo=off window=firstmate:fm-rrun worktree=/Users/charlesabrooker/tmp/fm-lab.ic9Nk2/treehouse/.treehouse/proj-d7b52c/3/proj
+error: task rrun already has a task record (state/rrun.meta; phase: running · reason: record · task record present), so a fresh spawn would replace assigned work; recover it with bash bin/fm-spawn.sh rrun --relaunch, or tear it down first; refusing before creating its endpoint or local copy
+record unchanged; windows        4 ->        4
+## manual-backend home refuses too
+error: task rrun already has a task record (state/rrun.meta; phase: running · reason: record · task record present), so a fresh spawn would replace assigned work; recover it with bash bin/fm-spawn.sh rrun --relaunch, or tear it down first; refusing before creating its endpoint or local copy
+## wedged tmux (every tmux call after the first answers hangs on pane probes): refusal must still return
+error: task rrun already has a task record (state/rrun.meta; phase: unknown · reason: phase-read-timeout · the phase read did not finish), so a fresh spawn would replace assigned work; recover it with bash bin/fm-spawn.sh rrun --relaunch, or tear it down first; refusing before creating its endpoint or local copy
+returned after 13s
+record unchanged

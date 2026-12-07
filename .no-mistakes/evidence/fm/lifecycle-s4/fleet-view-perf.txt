@@ -1,0 +1,7 @@
+# fm-fleet-view.sh over 50 lab tasks, alternating base (6274eff2) and head; wall seconds
+run 1 base rc=0 real=6.01 rows=50
+run 1 head rc=0 real=6.14 rows=50
+run 2 base rc=0 real=5.97 rows=50
+run 2 head rc=0 real=6.18 rows=50
+run 3 base rc=0 real=6.09 rows=50
+run 3 head rc=0 real=5.99 rows=50

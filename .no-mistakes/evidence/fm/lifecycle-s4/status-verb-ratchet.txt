@@ -1,0 +1,21 @@
+# ratchet in a disposable repo: main = base commit bin/, branch = target commit bin/
+$ fm-lint-status-verbs.sh   (the change as shipped)
+exit=0
+
+# seed a copy of the old verb regex into a reader
+exit=0
+
+# new script calling the status helper
+fm-lint-status-verbs:     v=$(last_status_line "$1")
+bin/fm-new-reader.sh: status-verb parsing grew from 0 to 1 lines; derive the phase with bin/fm-crew-state.sh <id> --phase instead
+exit=1
+
+# unresolvable base
+fm-lint-status-verbs: cannot resolve the comparison base nope; pass --base <ref>
+exit=2
+
+# note: the seed above passed because that file lost more sites in this change than the seed added (per-file count ratchet).
+# After merge the base is the head itself; same seed with --base HEAD:
+fm-lint-status-verbs:     case "$verb" in done|failed|blocked) : ;; esac
+bin/fm-idle-reap-lib.sh: status-verb parsing grew from 2 to 3 lines; derive the phase with bin/fm-crew-state.sh <id> --phase instead
+exit=1

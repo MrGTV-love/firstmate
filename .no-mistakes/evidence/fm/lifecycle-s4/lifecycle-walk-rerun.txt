@@ -1,0 +1,46 @@
+# Lifecycle walk, head 5f29d8b52: real fm-spawn + private tmux + real tasks-axi in a lab home.
+# Worker is a stand-in process; verdict/ledger records are written by hand (their writers are later changes).
+## before dispatch: unassigned, then queued after a capacity-refusal ledger line (observed above)
+## dispatched
+phase: running · reason: record · task record present
+$ status += paused: waiting on vendor until 2027-01-06T13:00Z
+phase: waiting-external · reason: paused-until · paused: waiting on vendor until 2027-01-06T13:00Z
+## kill the worker window while paused until +30d
+phase: waiting-firstmate · reason: endpoint-gone-waiting · endpoint firstmate:fm-lc1 is gone without a done; last status paused: waiting on vendor until 2027-01-06T13:00Z
+## fresh spawn over the record
+error: task lc1 already has a task record (state/lc1.meta; phase: waiting-firstmate · reason: endpoint-gone-waiting · endpoint firstmate:fm-lc1 is gone without a done; last status paused: waiting on vendor until 2027-01-06T13:00Z), so a fresh spawn would replace assigned work; recover it with bash bin/fm-spawn.sh lc1 --relaunch, or tear it down first; refusing before creating its endpoint or local copy
+record unchanged
+## the remedy the refusal names, window still gone
+error: configured backend 'tmux' is not herdr; refusing to replace task lc1's proven-gone tmux endpoint
+## manual workaround: recreate a same-named shell window in the recorded copy, then --relaunch
+spawned lc1 harness=lab-worker.sh kind=ship mode=local-only yolo=off window=firstmate:fm-lc1 worktree=/Users/charlesabrooker/tmp/fm-lab.ic9Nk2/treehouse/.treehouse/proj-d7b52c/1/proj
+phase: waiting-external · reason: paused-until · paused: waiting on vendor until 2027-01-06T13:00Z
+uncommitted file kept: uncommitted
+$ status += working: resumed
+phase: running · reason: record · task record present (last status working)
+$ status += blocked: no credentials
+phase: waiting-firstmate · reason: asking · blocked: no credentials
+$ status += needs-decision: A or B?
+phase: waiting-firstmate · reason: asking · needs-decision: A or B?
+$ status += resolved: picked A
+phase: running · reason: record · task record present (last status resolved)
+$ status += failed: build broke
+phase: waiting-firstmate · reason: failed · failed: build broke
+$ status += done: work committed
+phase: grading · reason: done-unverdicted · done with no verdict for the current head
+## verdicts at current head
+phase: fixing · reason: verdict-reject · verdict reject for the current head
+phase: waiting-firstmate · reason: verdict-blocked · verdict blocked on firstmate for the current head
+phase: landing · reason: verdict-accept · verdict accept for the current head not merged
+## new commit makes verdict stale
+phase: grading · reason: done-unverdicted · done with no verdict for the current head
+## holds and dependencies
+phase: waiting-external · reason: hold-dated · backlog hold (external) until 2027-03-01
+phase: waiting-external · reason: blocked-by · blocked-by dependency still open
+phase: waiting-captain · reason: captain-hold · captain hold on the backlog row
+## symlinked status log
+phase: unknown · reason: status-unreadable · status log lc1.status is not a readable regular file
+## row done (record still present: backlog and record disagree)
+phase: closed · reason: row-done · backlog row done
+$ status += blocked: stale line after close
+phase: closed · reason: row-done · backlog row done

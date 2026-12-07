@@ -1,0 +1,146 @@
+# One lab task walked queued -> closed on a real fm-spawn / tmux / tasks-axi lab home.
+# Worker process is a stand-in (sleep under an agent process name); verdict and merge records are written by hand (their writers are later changes).
+# (queued rows seen before dispatch: 'unassigned' for a plain row, 'queued capacity-refused' after a ledger refusal line)
+
+## dispatched
+$ tasks-axi show lc1 | grep -E 'state|held'
+  state: in_flight
+  held: no
+$ phase lc1
+phase: running · reason: record · task record present
+
+## paused until +30d, worker alive
+$ echo 'paused: waiting on vendor until 2027-01-06T13:00Z' >> state/lc1.status
+$ phase lc1
+phase: waiting-external · reason: paused-until · paused: waiting on vendor until 2027-01-06T13:00Z
+
+## same pause, then the worker window is killed (a dead endpoint outranks the declared wait)
+$ tmux kill-window -t firstmate:fm-lc1
+$ phase lc1
+phase: waiting-firstmate · reason: endpoint-gone-waiting · endpoint firstmate:fm-lc1 is gone without a done; last status paused: waiting on vendor until 2027-01-06T13:00Z
+
+## fresh spawn over the existing record must be refused
+$ /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M980JFFF2702ZSWX1425GN2J/bin/fm-spawn.sh lc1 /Users/charlesabrooker/tmp/fm-lab.Talka7/projects/proj --mode local-only --yolo off '/Users/charlesabrooker/tmp/fm-lab.Talka7/bin/lab-worker.sh ' | grep -v '^warning\|^notice'; echo exit=${PIPESTATUS[0]}
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /Users/charlesabrooker/tmp/fm-lab.Talka7
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  1 task(s) in flight, but no live watcher process holds this home lock (last beat: 24s ago).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the guarded operation WILL still run.
+●  watcher supervision needs Stop-owned automatic recovery: the Stop hook runs /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M980JFFF2702ZSWX1425GN2J/bin/fm-claude-stop-autoarm.sh, which owns continuity and re-arms the watcher at the next turn end, so a second manual cycle is wrong.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+warning: task lc1: /Users/charlesabrooker/tmp/fm-lab.Talka7/data/lc1/brief.md has no ## Definition Of Done (task) section, so nothing grades this task; spawning anyway
+warning: /Users/charlesabrooker/tmp/fm-lab.Talka7/data/lc1/launch-brief.md records no ship branch; defaulting to legacy branch fm/lc1
+notice: lc1 ships mode=local-only while the standing posture for proj is no-mistakes - less rigor than the captain's standing posture; proceed only on a current explicit captain instruction or an intake judgment you can state
+error: task lc1 already has a task record (state/lc1.meta; phase: waiting-firstmate · reason: endpoint-gone-waiting · endpoint firstmate:fm-lc1 is gone without a done; last status paused: waiting on vendor until 2027-01-06T13:00Z), so a fresh spawn would replace assigned work; recover it with bash bin/fm-spawn.sh lc1 --relaunch, or tear it down first; refusing before creating its endpoint or local copy
+exit=
+meta unchanged: yes; windows before='zsh ' after='zsh '
+
+## the named recovery: --relaunch
+$ /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M980JFFF2702ZSWX1425GN2J/bin/fm-spawn.sh lc1 --relaunch --harness '/Users/charlesabrooker/tmp/fm-lab.Talka7/bin/lab-worker.sh ' | tail -3
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /Users/charlesabrooker/tmp/fm-lab.Talka7
+WARNING: watcher still down (same stale episode; last beat: 27s ago, grace 300s) - full banner already printed this episode.
+error: configured backend 'tmux' is not herdr; refusing to replace task lc1's proven-gone tmux endpoint
+$ phase lc1
+phase: waiting-firstmate · reason: endpoint-gone-waiting · endpoint firstmate:fm-lc1 is gone without a done; last status paused: waiting on vendor until 2027-01-06T13:00Z
+
+## window recreated holding only a shell (the common 'agent exited' shape), then --relaunch
+$ tmux new-window -d -t firstmate: -n fm-lc1 -c /Users/charlesabrooker/tmp/fm-lab.Talka7/treehouse/.treehouse/proj-e9b39c/1/proj
+$ phase lc1
+phase: waiting-firstmate · reason: endpoint-gone-waiting · endpoint firstmate:fm-lc1 is gone without a done; last status paused: waiting on vendor until 2027-01-06T13:00Z
+$ /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M980JFFF2702ZSWX1425GN2J/bin/fm-spawn.sh lc1 --relaunch --harness '/Users/charlesabrooker/tmp/fm-lab.Talka7/bin/lab-worker.sh ' 2>&1 | grep -E '^(error|relaunched|spawned)'
+spawned lc1 harness=lab-worker.sh kind=ship mode=local-only yolo=off window=firstmate:fm-lc1 worktree=/Users/charlesabrooker/tmp/fm-lab.Talka7/treehouse/.treehouse/proj-e9b39c/1/proj
+$ phase lc1
+phase: waiting-external · reason: paused-until · paused: waiting on vendor until 2027-01-06T13:00Z
+$ echo 'working: resumed' >> state/lc1.status
+$ phase lc1
+phase: running · reason: record · task record present (last status working)
+
+## blocked / needs-decision / failed
+$ echo 'blocked: no credentials' >> state/lc1.status
+$ phase lc1
+phase: waiting-firstmate · reason: asking · blocked: no credentials
+$ echo 'needs-decision: A or B?' >> state/lc1.status
+$ phase lc1
+phase: waiting-firstmate · reason: asking · needs-decision: A or B?
+$ echo 'working: unrelated progress' >> state/lc1.status
+$ phase lc1
+phase: waiting-firstmate · reason: asking · needs-decision: A or B?
+$ echo 'resolved: picked A' >> state/lc1.status
+$ phase lc1
+phase: running · reason: record · task record present (last status resolved)
+$ echo 'failed: build broke' >> state/lc1.status
+$ phase lc1
+phase: waiting-firstmate · reason: failed · failed: build broke
+
+## worker commits and declares done (no verdict for this head)
+$ git -C /Users/charlesabrooker/tmp/fm-lab.Talka7/treehouse/.treehouse/proj-e9b39c/1/proj commit -q --allow-empty -m work
+$ echo 'done: work committed' >> state/lc1.status
+$ phase lc1
+phase: grading · reason: done-unverdicted · done with no verdict for the current head
+
+## verdict reject / blocked-on-firstmate / accept at the current head
+$ V reject
+$ phase lc1
+phase: fixing · reason: verdict-reject · verdict reject for the current head
+$ V blocked '"firstmate"'
+$ phase lc1
+phase: waiting-firstmate · reason: verdict-blocked · verdict blocked on firstmate for the current head
+$ V accept
+$ phase lc1
+phase: landing · reason: verdict-accept · verdict accept for the current head not merged
+
+## a new commit makes that verdict stale
+$ git -C /Users/charlesabrooker/tmp/fm-lab.Talka7/treehouse/.treehouse/proj-e9b39c/1/proj commit -q --allow-empty -m more
+$ phase lc1
+phase: grading · reason: done-unverdicted · done with no verdict for the current head
+
+## malformed verdict is ignored
+$ printf 'not json' > state/lc1.verdict.json
+$ phase lc1
+phase: grading · reason: done-unverdicted · done with no verdict for the current head
+
+## accepted again, then PR recorded merged
+$ V accept
+$ echo 'pr=https://github.com/example/lab/pull/1' >> state/lc1.meta
+$ phase lc1
+phase: landing · reason: verdict-accept · verdict accept for the current head, https://github.com/example/lab/pull/1 not merged
+
+$ bash -c '. /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M980JFFF2702ZSWX1425GN2J/bin/fm-pr-lib.sh && fm_pr_url_parse https://github.com/example/lab/pull/1 && fm_pr_poll_merge_mark_notified /Users/charlesabrooker/tmp/fm-lab.Talka7/state lc1 $FM_PR_PROVIDER $FM_PR_HOST $FM_PR_PATH $FM_PR_NUMBER'
+$ phase lc1
+phase: running · reason: merged · verdict accept for the current head, https://github.com/example/lab/pull/1 merged and the row not yet closed
+
+## backlog holds and dependencies (read through the real tasks-axi)
+$ tasks-axi hold lc1 --reason 'parked for now' --kind parked >/dev/null
+$ phase lc1
+phase: running · reason: merged · verdict accept for the current head, https://github.com/example/lab/pull/1 merged and the row not yet closed
+$ tasks-axi hold lc1 --reason 'vendor window' --kind external --until 2027-03-01 >/dev/null
+$ phase lc1
+phase: waiting-external · reason: hold-dated · backlog hold (external) until 2027-03-01
+$ tasks-axi unhold lc1 >/dev/null
+$ tasks-axi add dep1 'blocker' --kind ship >/dev/null && tasks-axi block lc1 --by dep1 >/dev/null
+$ phase lc1
+phase: waiting-external · reason: blocked-by · blocked-by dependency still open
+$ tasks-axi unblock lc1 --by dep1 >/dev/null
+$ tasks-axi hold lc1 --reason 'captain decides' --kind captain >/dev/null
+$ phase lc1
+phase: waiting-captain · reason: captain-hold · captain hold on the backlog row
+$ tasks-axi hold lc1 --reason 'captain decides' --kind captain --until 2026-01-01 >/dev/null
+# (expired captain hold stays open)
+$ phase lc1
+phase: waiting-captain · reason: captain-hold · captain hold on the backlog row
+$ tasks-axi unhold lc1 >/dev/null
+
+## a symlinked status log is refused, never followed
+$ mv state/lc1.status state/lc1.status.real && ln -s lc1.status.real state/lc1.status
+$ phase lc1
+phase: unknown · reason: status-unreadable · status log lc1.status is not a readable regular file
+$ rm state/lc1.status && mv state/lc1.status.real state/lc1.status
+
+## row closed
+$ tasks-axi done lc1 >/dev/null
+$ phase lc1
+phase: closed · reason: row-done · backlog row done
+$ echo 'blocked: stale line after close' >> state/lc1.status
+$ phase lc1
+phase: closed · reason: row-done · backlog row done

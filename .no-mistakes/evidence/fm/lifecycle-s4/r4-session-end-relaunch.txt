@@ -1,0 +1,16 @@
+# Session-end relaunch driven by the real bin/fm-watch.sh, head 5f29d8b52. All six lanes: agent dead + session-end busy record.
+seask  phase: waiting-firstmate · reason: endpoint-gone-asking · endpoint firstmate:fm-seask is gone without a done; last status needs-decision: A or B?
+sedone  phase: grading · reason: done-unverdicted · done with no verdict for the current head
+sefail  phase: waiting-firstmate · reason: failed · failed: build broke (endpoint firstmate:fm-sefail is gone without a done)
+sehold  phase: waiting-captain · reason: captain-hold · captain hold on the backlog row
+sepause  phase: waiting-firstmate · reason: endpoint-gone-waiting · endpoint firstmate:fm-sepause is gone without a done; last status paused: waiting on review until 2027-01-06T00:00Z
+serun  phase: waiting-firstmate · reason: endpoint-gone · endpoint firstmate:fm-serun is gone without a done; last status working: building
+## relaunch attempt ledgers after the watcher scanned every lane (only these tasks have one)
+.session-end-relaunch-seask:1796650244	attempt
+.session-end-relaunch-seask:1796650245	failed
+.session-end-relaunch-serun:1796650273	attempt
+.session-end-relaunch-serun:1796650273	failed
+## queued wakes
+check: seask auto-relaunch failed after session-end: fm-gate-refuse: gate agent lifecycle permitted only against lab home /Users/charlesabrooker/tmp/fm-lab.Q79xvl
+check: serun auto-relaunch failed after session-end: fm-gate-refuse: gate agent lifecycle permitted only against lab home /Users/charlesabrooker/tmp/fm-lab.Q79xvl
+(the attempted relaunch itself fails here only because the stand-in worker is not a verified harness)

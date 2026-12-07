@@ -1,0 +1,20 @@
+# Fresh-dispatch admission, real bin/fm-spawn.sh against a real lab backlog and tmux
+
+## queued row with a captain hold
+error: this home's backlog item held is not dispatchable in state queued yes no (phase: waiting-captain · reason: captain-hold · captain hold on the backlog row); refusing before creating its endpoint or local copy
+(no task record created)
+
+## queued row blocked-by an open item
+error: this home's backlog item blk is not dispatchable in state queued no yes (phase: waiting-external · reason: blocked-by · blocked-by dependency still open); refusing before creating its endpoint or local copy
+(no task record created)
+
+## In-flight row whose task record is gone: admitted
+$ phase ghost
+phase: queued · reason: in-flight-row · backlog row In flight with no task record
+spawned ghost harness=lab-worker.sh kind=ship mode=local-only yolo=off window=firstmate:fm-ghost worktree=/Users/charlesabrooker/tmp/fm-lab.Talka7/treehouse/.treehouse/proj-e9b39c/2/proj
+$ phase ghost
+phase: running · reason: record · task record present
+
+## wedged endpoint probe (tmux list-windows hangs 60s): refusal must still return inside the bound
+error: task ghost already has a task record (state/ghost.meta; phase: unknown · reason: phase-read-timeout · the phase read did not finish), so a fresh spawn would replace assigned work; recover it with bash bin/fm-spawn.sh ghost --relaunch, or tear it down first; refusing before creating its endpoint or local copy
+returned after 13s

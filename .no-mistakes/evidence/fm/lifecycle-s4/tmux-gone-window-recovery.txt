@@ -1,0 +1,14 @@
+# tmux-backend task whose window vanished: head vs base commit
+
+## head: fresh spawn
+error: task ghost already has a task record (state/ghost.meta; phase: waiting-firstmate · reason: endpoint-gone · endpoint firstmate:fm-ghost is gone without a done), so a fresh spawn would replace assigned work; recover it with bash bin/fm-spawn.sh ghost --relaunch, or tear it down first; refusing before creating its endpoint or local copy
+
+## head: the remedy the refusal names (--relaunch)
+error: configured backend 'tmux' is not herdr; refusing to replace task ghost's proven-gone tmux endpoint
+
+## base 6274eff2: fresh spawn over the same record
+record worktree before: /Users/charlesabrooker/tmp/fm-lab.Talka7/treehouse/.treehouse/proj-e9b39c/2/proj
+spawned ghost harness=lab-worker.sh kind=ship mode=local-only yolo=off window=firstmate:fm-ghost worktree=/Users/charlesabrooker/tmp/fm-lab.Talka7/treehouse/.treehouse/proj-e9b39c/2/proj
+
+## head: the other named way out (teardown) on a copy with uncommitted work
+REFUSED: worktree /Users/charlesabrooker/tmp/fm-lab.Talka7/treehouse/.treehouse/proj-e9b39c/2/proj has uncommitted changes.

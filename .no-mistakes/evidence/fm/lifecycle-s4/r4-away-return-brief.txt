@@ -1,0 +1,27 @@
+# bin/fm-afk-return.sh, head 5f29d8b52. sefail=failed; lc1=failed line on a Done row; 123/build-api/expq=queued captain holds with a passed date, no worker record
+=== Return brief (away 2026-12-07T13:33:25Z -> 2026-12-07T13:33:32Z, 7s) ===
+Supervisor health:
+  - GAP: watcher downtime was detected during the away window (recovery marker present)
+Your instructions:
+  your words at entry:
+    lab away window
+  the away session took no action under them.
+Waiting on you:
+  held in the backlog:
+    tasks[4]{id,state,kind,repo,title,hold_kind,hold_reason,hold_until}:
+      sehold,in_flight,ship,"-",lab sehold,captain,captain decides,"-"
+      rrun,in_flight,ship,"-",lab rrun,external,later,2027-03-01
+      held,queued,ship,"-",lab held,captain,captain decides,"-"
+      build-api-followup,queued,ship,"-",lab build-api-followup,captain,captain decides,"-"
+  - seask [key=default] needs your decision: A or B?
+  - 123: captain hold awaiting your answer (its hold date 2026-01-01 has passed)
+  - build-api: captain hold awaiting your answer (its hold date 2026-01-01 has passed)
+  - expq: captain hold awaiting your answer (its hold date 2026-01-01 has passed)
+Tried and failed, or could not be fixed:
+  - sefail: failed: build broke (endpoint firstmate:fm-sefail is gone without a done)
+Landed, cleanup due:
+  (nothing)
+Handled while away:
+  0 outcome(s) handled by the away session (0 routine, 0 escalated above)
+  (no routine outcomes recorded in the store for this window)
+Cost: 0 supervision outcome(s) recorded (0 routine, 0 captain); 10 task(s) live at return.

@@ -1,0 +1,30 @@
+# Fresh-dispatch admission, real bin/fm-spawn.sh, head 5f29d8b52
+## queued captain hold
+error: this home's backlog item held is not dispatchable in state queued yes no (phase: waiting-captain · reason: captain-hold · captain hold on the backlog row); refusing before creating its endpoint or local copy
+ls: state/held.meta: No such file or directory
+## queued blocked-by
+error: this home's backlog item blk is not dispatchable in state queued no yes (phase: waiting-external · reason: blocked-by · blocked-by dependency still open); refusing before creating its endpoint or local copy
+## In-flight row with no task record is admitted
+phase: queued · reason: in-flight-row · backlog row In flight with no task record
+spawned ifl harness=lab-worker.sh kind=ship mode=local-only yolo=off window=firstmate:fm-ifl worktree=/Users/charlesabrooker/tmp/fm-lab.Q79xvl/treehouse/.treehouse/proj-3f591d/2/proj
+phase: running · reason: record · task record present
+## fresh spawn over a live task
+spawned rrun harness=lab-worker.sh kind=ship mode=local-only yolo=off window=firstmate:fm-rrun worktree=/Users/charlesabrooker/tmp/fm-lab.Q79xvl/treehouse/.treehouse/proj-3f591d/3/proj
+error: task rrun already has a task record (state/rrun.meta; phase: running · reason: record · task record present), so a fresh spawn would replace assigned work; recover it with bash bin/fm-spawn.sh rrun --relaunch, or tear it down first; refusing before creating its endpoint or local copy
+record unchanged; windows        3 ->        3
+
+## tmux task whose window vanished: fresh spawn
+spawned ghost harness=lab-worker.sh kind=ship mode=local-only yolo=off window=firstmate:fm-ghost worktree=/Users/charlesabrooker/tmp/fm-lab.Q79xvl/treehouse/.treehouse/proj-3f591d/4/proj
+error: task ghost already has a task record (state/ghost.meta; phase: waiting-firstmate · reason: endpoint-gone · endpoint firstmate:fm-ghost is gone without a done), so a fresh spawn would replace assigned work; recover it with bash bin/fm-spawn.sh ghost --relaunch, or tear it down first; refusing before creating its endpoint or local copy
+## the remedy that refusal names, run verbatim: bash bin/fm-spawn.sh ghost --relaunch
+error: configured backend 'tmux' is not herdr; refusing to replace task ghost's proven-gone tmux endpoint
+## undocumented-by-the-refusal workaround: recreate a same-named shell window in the copy, then --relaunch
+error: unknown harness 'lab-worker.sh'; pass a raw launch command to use an unverified adapter
+keep.txt: uncommitted
+(the unknown-harness line above is a lab artifact: a stand-in worker must be re-named with --harness on relaunch)
+## workaround retried with the stand-in harness named
+spawned ghost harness=lab-worker.sh kind=ship mode=local-only yolo=off window=firstmate:fm-ghost worktree=/Users/charlesabrooker/tmp/fm-lab.Q79xvl/treehouse/.treehouse/proj-3f591d/4/proj
+keep.txt: uncommitted
+phase: running · reason: record · task record present
+## same task, window gone again, --relaunch with the harness named (isolates the tmux refusal from the harness)
+error: configured backend 'tmux' is not herdr; refusing to replace task ghost's proven-gone tmux endpoint

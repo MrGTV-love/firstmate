@@ -1,0 +1,66 @@
+=== fm-crew-state-phase
+ok - closed: a Done backlog row outranks the record, the endpoint and the log
+ok - waiting-captain: the backlog captain hold outranks a dead endpoint and a failed line
+ok - waiting-captain: an expired captain hold is still open
+ok - waiting-firstmate: an endpoint that is gone or holds only a shell, with no done
+ok - waiting-firstmate: last status blocked, needs-decision or failed
+ok - waiting-firstmate: a blocked verdict with blocked_owner=firstmate at the current head
+ok - waiting-external: live endpoint paused until a time, a dated hold, or a blocked-by edge
+ok - landing: an accept verdict at the current head, not merged
+ok - fixing: a reject verdict at the current head
+ok - grading: done at a head with no verdict, even after the worker exited
+ok - running: the task record exists and nothing earlier matched
+ok - queued: a capacity-refused attempt in the ledger; without one a plain row is unassigned
+ok - meta and backlog disagree: the row decides closed, the record decides running
+ok - paused until +30d and then dead derives waiting-firstmate
+ok - a supplied endpoint liveness replaces the endpoint probe
+ok - an undated pause and an undated non-captain hold fall through to running
+ok - reason tokens separate failed, endpoint loss, asking, waiting and the other rows
+ok - a declared wait outranks an accepted head whose PR merged
+ok - an accepted, unmerged head reads by the worker's declaration
+ok - verdict rows read absent today and work once a well-formed file for the head appears
+ok - the backlog row is read through tasks-axi when the caller does not supply it
+ok - a backlog read that stops progressing reads as a phase timeout
+=== fm-crew-state-phase rc=0 (32s)
+=== fm-backlog-atomicity-phase
+ok - dispatch refuses a fresh spawn over an existing task record
+ok - manual and backlog-less homes refuse a fresh spawn over an existing task record
+ok - dispatch admits an In-flight row whose task record is gone
+ok - the away-posture branch refuses a fresh spawn over an existing task record
+ok - the away-posture branch refuses a record published after its early check
+ok - a journal-bearing task with a held row is refused
+ok - a journal-bearing task is refused on another backend
+ok - a wedged endpoint probe does not hold the refusal
+ok - a timed-out phase read refuses a journal-bearing Herdr record
+ok - status evidence naming a timeout does not refuse the Herdr recovery
+ok - an expired captain hold refuses the Herdr recovery
+=== fm-backlog-atomicity-phase rc=0 (66s)
+=== fm-idle-session-reap-phase
+ok - a finished-looking phase never stands in for the worker's done
+ok - the graded phase of the current head decides whether finished work is reaped
+ok - a declared wait after a merged accept is parked with its reason
+ok - a declared wait before an accepted PR lands is parked with its reason
+ok - a worker with a dated hold or an open dependency is parked with the row's reason
+ok - the idle-reap phase read never probes the endpoint
+ok - a wedged backlog read is bounded per task and parks each task
+ok - a stuck task does not starve later tasks across reaps
+=== fm-idle-session-reap-phase rc=0 (94s)
+=== fm-afk-return-phase
+ok - the return brief lists failed work by its phase, leaving closed work out
+ok - the return brief lists a task whose phase is unreadable
+ok - the return brief lists an expired captain hold
+ok - the return brief lists expired holds that have no worker record
+ok - the return brief decodes quoted task ids for expired holds
+ok - the return brief bounds the expired-hold listing
+ok - the return brief resumes its phase scan after the last task served
+=== fm-afk-return-phase rc=0 (28s)
+=== fm-lint-status-verbs
+ok - user git config does not change the ratchet verdict
+ok - grandfathered status-verb parsing passes
+ok - a seeded copy of the old regex in an existing script fails
+ok - fm-lint.sh fails a seeded copy of the old regex through the ratchet
+ok - status-verb parsing in a new script fails, by helper call or inline pattern
+ok - the phase owners and comment lines are exempt
+ok - migrating a site to the owner passes
+ok - an unresolvable comparison base fails closed
+=== fm-lint-status-verbs rc=0 (5s)

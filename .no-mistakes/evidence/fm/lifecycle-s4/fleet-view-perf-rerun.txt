@@ -1,0 +1,7 @@
+# fm-fleet-view.sh over 50 lab tasks, alternating base 6274eff2 and head 5f29d8b52
+run 1 base rc=0 real=3.96 rows=50
+run 1 head rc=0 real=3.94 rows=50
+run 2 base rc=0 real=3.81 rows=50
+run 2 head rc=0 real=3.99 rows=50
+run 3 base rc=0 real=4.14 rows=50
+run 3 head rc=0 real=4.08 rows=50

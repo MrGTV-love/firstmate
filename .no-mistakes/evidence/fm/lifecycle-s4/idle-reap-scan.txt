@@ -1,0 +1,35 @@
+# bin/fm-idle-session-reap.sh scan (head) on a real lab backlog; lc1 = closed row with live record, ghost = running
+rfail rask rpause rheld rdated rlanded -> phase: unknown · reason: row-unreadable · backlog row unreadable: error: "Invalid id \"rfail rask rpause rheld rdated rlanded\" - ids must be slug-shaped (letters, digits, \"._-\") with no spaces"
+
+active	ghost	ship	-	busy state unknown missing
+active	lc1	ship	-	busy state unknown missing
+parked	rask	ship	-	needs-decision: A or B?
+idle-unreported	rclosedfail	ship	-	idle in closed · reason: row-done · backlog row done
+parked	rdated	ship	-	backlog hold (external) until 2027-03-01
+parked	rfail	ship	-	failed: build broke
+parked	rheld	ship	-	captain-held: waiting for captain answer
+wait-grace	rlanded	ship	0	finished 0s ago; grace is 1800s
+parked	rpause	ship	-	paused (endpoint liveness unknown): vendor until 2027-01-06T13:00Z
+
+cursor after read-only scan and janitor-scan:
+(no cursor written)
+
+## per-task phase
+rfail -> phase: waiting-firstmate · reason: failed · failed: build broke (endpoint firstmate:fm-rfail is gone without a done)
+rask -> phase: waiting-firstmate · reason: endpoint-gone-asking · endpoint firstmate:fm-rask is gone without a done; last status needs-decision: A or B?
+rpause -> phase: waiting-firstmate · reason: endpoint-gone-waiting · endpoint firstmate:fm-rpause is gone without a done; last status paused: vendor until 2027-01-06T13:00Z
+rheld -> phase: waiting-captain · reason: captain-hold · captain hold on the backlog row
+rdated -> phase: waiting-external · reason: hold-dated · backlog hold (external) until 2027-03-01
+rlanded -> phase: grading · reason: done-unverdicted · done with no verdict for the current head
+rclosedfail -> phase: closed · reason: row-done · backlog row done
+
+## same home scanned by the base commit (6274eff2)
+active	ghost	ship	-	busy state unknown missing
+parked	lc1	ship	-	blocked: stale line after close
+parked	rask	ship	-	needs-decision: A or B?
+parked	rclosedfail	ship	-	failed: old failure on closed work
+awaiting-pipeline	rdated	ship	-	done; no pull request recorded yet
+parked	rfail	ship	-	failed: build broke
+parked	rheld	ship	-	captain-held: waiting for captain answer
+wait-grace	rlanded	ship	0	finished 0s ago; grace is 1800s
+parked	rpause	ship	-	paused: vendor until 2027-01-06T13:00Z

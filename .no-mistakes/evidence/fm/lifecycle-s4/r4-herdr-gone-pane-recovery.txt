@@ -1,0 +1,10 @@
+# Herdr task whose pane vanished, isolated lab session, head 5f29d8b52
+phase: running · reason: record · task record present
+pane closed rc=0
+phase: waiting-firstmate · reason: endpoint-gone · endpoint fm-lab-s4p-26713-4583:w1:p2 is gone without a done
+## fresh spawn
+error: task hg2 already has a task record (state/hg2.meta; phase: waiting-firstmate · reason: endpoint-gone · endpoint fm-lab-s4p-26713-4583:w1:p2 is gone without a done), so a fresh spawn would replace assigned work; recover it with bash bin/fm-spawn.sh hg2 --relaunch, or tear it down first; refusing before creating its endpoint or local copy
+## the named remedy (--harness only re-names the lab stand-in worker)
+spawned hg2 harness=lab-worker.sh kind=ship mode=local-only yolo=off window=fm-lab-s4p-26713-4583:w2:p2 worktree=/Users/charlesabrooker/tmp/fm-lab.Q79xvl/herdr-pool/.treehouse/proj-3f591d/1/proj
+phase: running · reason: record · task record present
+keep.txt: uncommitted

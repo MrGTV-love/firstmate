@@ -1,0 +1,53 @@
+# Lifecycle walk, head 5f29d8b52: real fm-spawn, private tmux, real tasks-axi in a lab home.
+# Worker is a stand-in process; verdict and ledger records are written by hand (their writers are later changes).
+## row only
+phase: unassigned · reason: no-record · no task record and no dispatch attempt
+## capacity-refused ledger line
+phase: queued · reason: capacity-refused · capacity-refused dispatch with no task record
+## dispatched task lc1
+phase: running · reason: record · task record present
+$ status += paused: waiting on vendor until 2027-01-06T13:26Z
+phase: waiting-external · reason: paused-until · paused (endpoint liveness unknown): waiting on vendor until 2027-01-06T13:26Z
+$ status += working: resumed
+phase: running · reason: record · task record present (last status working)
+$ status += paused: thinking
+phase: running · reason: declared-wait · paused: thinking
+$ status += blocked: no credentials
+phase: waiting-firstmate · reason: asking · blocked: no credentials
+$ status += needs-decision: A or B?
+phase: waiting-firstmate · reason: asking · needs-decision: A or B?
+$ status += resolved: picked A
+phase: running · reason: record · task record present (last status resolved)
+$ status += failed: build broke
+phase: waiting-firstmate · reason: failed · failed: build broke
+$ status += done: work committed
+phase: grading · reason: done-unverdicted · done with no verdict for the current head
+## verdict reject 
+phase: fixing · reason: verdict-reject · verdict reject for the current head
+## verdict blocked ,"blocked_owner":"firstmate"
+phase: waiting-firstmate · reason: verdict-blocked · verdict blocked on firstmate for the current head
+## verdict accept 
+phase: landing · reason: verdict-accept · verdict accept for the current head not merged
+## new commit: accept verdict is stale
+phase: grading · reason: done-unverdicted · done with no verdict for the current head
+## malformed verdict
+phase: grading · reason: done-unverdicted · done with no verdict for the current head
+$ status += working: back at it
+phase: running · reason: record · task record present (last status working)
+## dated hold
+phase: waiting-external · reason: hold-dated · backlog hold (external) until 2027-03-01
+## blocked-by
+phase: waiting-external · reason: blocked-by · blocked-by dependency still open
+## captain hold
+phase: waiting-captain · reason: captain-hold · captain hold on the backlog row
+$ status += paused: waiting on vendor until 2027-01-06T13:26Z
+phase: waiting-external · reason: paused-until · paused (endpoint liveness unknown): waiting on vendor until 2027-01-06T13:26Z
+## kill the worker window while paused until +30d (adversarial: dead endpoint outranks wait)
+phase: waiting-firstmate · reason: endpoint-gone-waiting · endpoint firstmate:fm-lc1 is gone without a done; last status paused: waiting on vendor until 2027-01-06T13:26Z
+## symlinked status log is never followed
+phase: unknown · reason: status-unreadable · status log lc1.status is not a readable regular file
+## row done while the record still exists (backlog and record disagree)
+state/lc1.meta
+phase: closed · reason: row-done · backlog row done
+$ status += blocked: stale line after close
+phase: closed · reason: row-done · backlog row done
