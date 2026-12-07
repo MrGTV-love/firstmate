@@ -127,7 +127,7 @@ fake_gh = <<~'SH'
   read=$(($(cat "$dir/reads") + 1))
   echo "$read" >"$dir/reads"
   page=$dir/page.$read
-  [ -e "$page" ] || page=$(ls "$dir"/page.* | sort -t. -k2 -n | tail -1)
+  [ -e "$page" ] || exit 1
   [ -s "$page" ] || exit 1
   jq -r "$filter" "$page"
 SH

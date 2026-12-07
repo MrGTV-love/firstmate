@@ -545,7 +545,9 @@ Ordinary PRs run only the shards that hold one of their selected tests: `pr-plan
 A filtered shard runs a subset of its scripts, so it never needs more time than the full-suite run of that shard.
 `pr-plan` escalates a PR to the full suite on the `full-ci` label, a core CI or runner file edit, or a changed path no changed-test mapping covers.
 On every run, `ci-gate` reads the results of all other jobs, the PR cancel job included, and is the single required CI context.
-On a same-repository pull request, the `cancel-on-failure` job starts once the planner, lint, coverage, and invariant jobs have reported, then cancels the rest of the run at the first failed job.
+On a same-repository pull request, the `cancel-on-failure` job starts once the planner, lint, coverage, and invariant jobs have reported, then cancels the rest of the run at the first failed, cancelled or timed-out job.
+It reads the run's job list once a minute, so about 16 concurrent watchers fit inside the per-repository 1,000-requests-an-hour `GITHUB_TOKEN` budget, and a replay of 205 PR runs measured a peak of 6 concurrent watchers.
+A rate-limited watcher fails open: after 5 consecutive failed job-list reads it exits green, CI gate is unaffected, and only that run's runner savings are lost.
 GitHub cancels only whole runs, so waiting for those cheap checks is what keeps a behavior failure from cutting them short.
 The serial, family-parallel, and Herdr matrices also fail fast on pull requests, which stops a failed shard's siblings without a token.
 Main pushes keep every result, so a broken trunk shows every failure at once.
@@ -583,5 +585,5 @@ It still requires a successful relaunch, exactly one captain-facing wake, the du
 This fixes the former 30-second observation window, which could stop a healthy relaunch before its own deadline; it does not change production relaunch bounds or CI job timeouts.
 The same test declares its inherited config inputs in `remote_env`, so adding unrelated production defaults cannot lengthen its bounded inheritance and launch-barrier setup.
 
-[`tests/fm-ci-workflow.test.sh`](../tests/fm-ci-workflow.test.sh) holds the policy against the parsed workflow: every job belongs to exactly one tier, the workflow carries exactly four distinct job-level values, the fast tier stays within 5-10 minutes, the normal jobs share one 60-minute budget, the Herdr family-run step is the 60-minute tripwire below its 120-minute job backstop with an `always()` teardown after it, and the PR cancel job's outer cap is the 360-minute hosted maximum, above every other job's timeout.
+[`tests/fm-ci-workflow.test.sh`](../tests/fm-ci-workflow.test.sh) holds the policy against the parsed workflow: every job belongs to exactly one tier, the workflow carries exactly four distinct job-level values, the fast tier stays within 5-10 minutes, the normal jobs share one 60-minute budget, the Herdr family-run step is the 60-minute tripwire below its 120-minute job backstop with an `always()` teardown after it, and [`tests/fm-ci-cancel-on-failure.test.sh`](../tests/fm-ci-cancel-on-failure.test.sh) holds the PR cancel job's outer cap at the 360-minute hosted maximum, above every other job's timeout.
 A passing coverage guard does not establish a healthy job duration; refresh the healthy figures above from the lanes' uploaded timing artifacts.

@@ -944,8 +944,11 @@ jobs:
       - name: Cancel the run once a job has failed
         env:
           GH_TOKEN: ${{ github.token }}
-          # One job-list read a minute keeps every concurrent watcher well inside
-          # the repository's shared 1,000-requests-an-hour token budget.
+          # One job-list read a minute fits about 16 concurrent watchers inside the
+          # per-repository 1,000-requests-an-hour GITHUB_TOKEN budget; a replay of
+          # 205 PR runs measured a peak of 6 concurrent watchers. A rate-limited
+          # watcher fails open: after 5 consecutive failed job-list reads it exits
+          # green, CI gate is unaffected, and only that run's runner savings are lost.
           POLL_SECONDS: '60'
           # Consecutive failed job-list reads after which the job stops watching.
           MAX_FAILED_READS: '5'
