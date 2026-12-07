@@ -145,6 +145,7 @@ PRIOR_REPORT_MAX_BYTES = 65536
 
 
 _RECORD_MODULE = []
+_REDESIGN_MODULE = []
 
 
 def load_record_module():
@@ -154,6 +155,15 @@ def load_record_module():
         spec.loader.exec_module(module)
         _RECORD_MODULE.append(module)
     return _RECORD_MODULE[0]
+
+
+def load_redesign_module():
+    if not _REDESIGN_MODULE:
+        spec = importlib.util.spec_from_file_location("fm_premise_redesign", BIN / "fm-premise-redesign-check.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        _REDESIGN_MODULE.append(module)
+    return _REDESIGN_MODULE[0]
 
 
 def family(model_id):
@@ -282,13 +292,22 @@ def flush_wakes(home, task, side):
 
 
 def gh_view(url):
-    fields = "state,isDraft,mergeable,mergeStateStatus,headRefOid,baseRefName,baseRefOid,statusCheckRollup"
+    fields = "state,isDraft,mergeable,mergeStateStatus,headRefOid,baseRefName,baseRefOid,statusCheckRollup,labels"
     result = run(["gh", "pr", "view", url, "--json", fields])
     try:
         view = json.loads(result.stdout) if result.returncode == 0 else None
     except ValueError:
         view = None
     return view if isinstance(view, dict) and SHA.fullmatch(str(view.get("headRefOid", ""))) else None
+
+
+def is_repair_lane(meta, view):
+    if (meta or {}).get("mode") == "repair-lane":
+        return True
+    if str((meta or {}).get("repair_lane", "")).lower() in ("1", "true", "yes"):
+        return True
+    labels = (view or {}).get("labels") or []
+    return any(isinstance(lbl, dict) and lbl.get("name") == "repair-lane" for lbl in labels)
 
 
 def queue_state(url):
@@ -930,38 +949,21 @@ def ci_text(sha, view):
     return "\n".join(rows) + "\n"
 
 
-def prior_fail_streak(home, url, sha):
+def prior_fail_streak(home, url, sha, side=None):
     """(failed_heads, latest_fail) for consecutive distinct prior heads that ended in FAIL before sha.
 
-    Walks recorded review rows for this PR newest-first, skipping rows for sha itself.
-    Stops at the first captain-word or PASS row on another head, so any cleared round
-    resets the streak. Returns ([], None) when no prior FAIL streak exists or history
-    cannot be read.
+    Merges recorded review rows in state/review-records.jsonl with sidecar FAIL outcomes so
+    unrecorded FAILs (for example reports whose fact lines failed to parse) cannot hide a streak.
+    Stops at the first captain-word or PASS row on another head, so any cleared round resets
+    the streak.
     """
-    record = load_record_module()
-    try:
-        with record.ledger(False, home.home) as fd:
-            _, rows = record.newest(fd, record.canonical_pr(url))
-    except (record.RecordError, OSError, ValueError):
-        return [], None
-    failed_heads, seen, latest_fail = [], set(), None
-    for row in reversed(rows):
-        if row.get("head") == sha:
-            continue
-        if row.get("kind") == "captain-word":
-            break
-        if row.get("kind") != "review":
-            continue
-        if row.get("verdict") == "PASS":
-            break
-        if row.get("verdict") == "FAIL":
-            prev_head = row["head"]
-            if latest_fail is None:
-                latest_fail = row
-            if prev_head not in seen:
-                seen.add(prev_head)
-                failed_heads.append(prev_head)
-    return failed_heads, latest_fail
+    redesign = load_redesign_module()
+    return redesign.unified_fail_streak(
+        url, sha,
+        home_path=home.home,
+        state_dir=home.state,
+        sidecar_data=side.data if side is not None else None,
+    )
 
 
 def read_prior_report(row):
@@ -1148,7 +1150,7 @@ def read_worker(run_dir, fd):
 def step(home, task):
     meta = read_meta(home, task)
     url = (meta or {}).get("pr", "")
-    if (meta is None or meta.get("kind") != "ship" or meta.get("mode") not in ("no-mistakes", "direct-PR")
+    if (meta is None or meta.get("kind") != "ship" or meta.get("mode") not in ("no-mistakes", "direct-PR", "repair-lane")
             or not PR_URL.fullmatch(url)):
         return
     home.root.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -1215,6 +1217,9 @@ def advance(home, task, url, meta, side):
         phase(side, sha, "waiting", reason)
         side.save()
         return
+    if is_repair_lane(meta, view):
+        merge_repair_lane(home, task, url, sha, side, meta)
+        return
     outcome = verify(home, task, url, sha, base)
     error = outcome.get("error") or {}
     if outcome.get("ok") is True:
@@ -1279,13 +1284,30 @@ def advance(home, task, url, meta, side):
         emit(home, task, side, sha, "nothing-to-read", f"held: {reason} at {sha[:12]}",
              f"{reason} at {sha[:12]}, yet verify does not accept it: {str(error.get('message', ''))[:160]}")
         return
-    failed_heads, prior_fail = prior_fail_streak(home, url, sha)
+    failed_heads, prior_fail = prior_fail_streak(home, url, sha, side=side)
     if MAX_FAIL_ROUNDS > 0 and len(failed_heads) >= MAX_FAIL_ROUNDS:
         short_heads = ",".join(h[:12] for h in failed_heads)
         reason = f"review loop cap reached ({len(failed_heads)} consecutive failed heads: {short_heads})"
         phase(side, sha, "held", reason)
         emit(home, task, side, sha, "review-loop-cap", f"held: {reason} at {sha[:12]}; Main decides next step",
              f"{url} hit the review loop cap at {sha[:12]} ({len(failed_heads)} consecutive failed heads: {short_heads}); no further automatic review requested, Main decides next step")
+        return
+    redesign_check = load_redesign_module().check_redesign(
+        url=url,
+        sha=sha,
+        home_path=home.home,
+        state_dir=home.state,
+        task=task,
+        sidecar_data=side.data,
+        worktree=meta.get("worktree") or None,
+    )
+    if not redesign_check["ok"]:
+        short_heads = ",".join(h[:12] for h in redesign_check["failed_heads"])
+        reason = f"premise redesign required ({len(redesign_check['failed_heads'])} consecutive failed heads: {short_heads}): {redesign_check['reason']}"
+        phase(side, sha, "held", reason)
+        emit(home, task, side, sha, "premise-redesign-required",
+             f"held: {reason} at {sha[:12]}",
+             f"{url} refused automatic re-review at {sha[:12]}: {reason}; write {redesign_check['redesign_path']} (schema fm-premise-redesign.v1) or record an owner convergence ruling")
         return
     runner, why = runner_path(home)
     if not runner:
@@ -1310,6 +1332,31 @@ def advance(home, task, url, meta, side):
         emit(home, task, side, sha, f"pack:{problem}", f"held: review pack not built for {sha[:12]}: {problem}",
              f"review pack not built for {sha[:12]}: {problem}")
     side.save()
+
+
+def merge_repair_lane(home, task, url, sha, side, meta):
+    """Merge a gate-removal repair-lane PR directly once exact-head CI is green, with no review loop."""
+    head = side.head(sha)
+    if head.get("merge_next", 0) > time.time():
+        phase(side, sha, "waiting", "repair-lane merge retry backoff")
+        return
+    env = home.env()
+    if meta.get("worktree"):
+        env["FM_REPAIR_LANE_FAST_GUARDS_ROOT"] = meta["worktree"]
+    done = subprocess.run([str(BIN / "fm-pr-merge.sh"), task, url, "--repair-lane"],
+                          capture_output=True, text=True, check=False, env=env)
+    if done.returncode == 0:
+        head["outcome"] = {"kind": "merged", "detail": url}
+        phase(side, sha, "merged", url)
+        emit(home, task, side, sha, "merged", f"merged (repair-lane, no review loop): {url} at {sha[:12]}")
+        return
+    detail = ((done.stderr or "") + (done.stdout or "")).strip().splitlines()
+    summary = detail[-1][:200] if detail else f"exit {done.returncode}"
+    head["merge_next"] = int(time.time()) + MERGE_RETRY
+    phase(side, sha, "waiting", f"repair-lane merge refused: {summary}")
+    emit(home, task, side, sha, f"repair-lane-merge-refused:{summary[:80]}",
+         f"waiting: repair-lane merge refused at {sha[:12]}: {summary}",
+         f"{url} repair-lane merge refused at {sha[:12]}: {summary}")
 
 
 def protected_reasons(url, sha, meta, outcome=None):
