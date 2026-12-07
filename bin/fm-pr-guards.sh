@@ -15,6 +15,7 @@
 # violation (each script's header owns its contract):
 #   size      bin/fm-test-size-guard.sh
 #   refcheck  bin/fm-guard-refcheck.sh
+#   sweep     bin/fm-sweep-config-lint.py
 #   enforce   bin/fm-guard-lint.sh --mode enforce --counts
 #   touched   bin/fm-guard-lint.sh --mode new-or-touched --base <merge-base>
 # The two guard-lint runs each take one CPU pass (docs/cpu-pass-pool.md).
@@ -66,6 +67,7 @@ run_check() {  # <check> <command...>
 
 run_check size "$SCRIPT_DIR/fm-test-size-guard.sh"
 run_check refcheck "$SCRIPT_DIR/fm-guard-refcheck.sh"
+run_check sweep python3 "$SCRIPT_DIR/fm-sweep-config-lint.py" --root "$ROOT"
 run_check enforce "$SCRIPT_DIR/fm-cpu-pass.sh" run --label 'fm-pr-guards enforce' -- \
   "$SCRIPT_DIR/fm-guard-lint.sh" --mode enforce --counts
 run_check touched "$SCRIPT_DIR/fm-cpu-pass.sh" run --label 'fm-pr-guards touched' -- \

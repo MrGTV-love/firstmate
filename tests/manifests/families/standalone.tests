@@ -12,6 +12,7 @@ fm-dispatch-task-record.test.sh
 fm-extension-binding.test.sh
 fm-gitignore-config.test.sh
 fm-live-gate.test.sh
+fm-local-sweep-guard.test.sh
 fm-model-index.test.sh
 fm-no-mistakes-required.test.sh
 fm-peek-remote.test.sh
