@@ -1011,7 +1011,8 @@ Go to a source directly only when:
     printed with its tail),
   - a full task body is needed (bin/fm-tasks-axi.sh show <id> --full, or data/backlog.md),
   - the backlog listing disclosed omitted queued items and this turn needs them,
-  - a home note printed a NOTE CUT line (that file may then be read in full),
+  - a home note printed a NOTE CUT or NOTE NOT READ line (that file may then be
+    read in full),
   - the NETWORK CHECKS section reported its checks still IN PROGRESS and this
     turn needs their verdict (bin/fm-startup-network.sh report),
   - or a STARTUP TRUNCATED banner named the stage that would have printed it, in
