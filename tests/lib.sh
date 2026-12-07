@@ -1008,9 +1008,9 @@ fm_live_gate() {
 #   after a `.` or `source` word ends in /fm-<name>.sh. It also loads one when it
 #   names a Python helper through a directory expression (`$DIR/fm-<name>.py`, `${X%/*}/...`,
 #   `$(... pwd)/...`), or carries a `# shellcheck source=bin/fm-<name>.sh`
-#   directive, which covers a dynamic `. "$lib"`. A single-quoted word is also
-#   scanned as a shell program, so `bash -c '. "$1/fm-x.sh" && ...'` loads
-#   fm-x.sh. Siblings a script only
+#   directive, which covers a dynamic `. "$lib"`. The single-quoted argument of
+#   a `-c` option is scanned as a shell program, so `bash -c '. "$1/fm-x.sh"'`
+#   loads fm-x.sh; other quoted text is data. Siblings a script only
 #   executes, such as `"$SCRIPT_DIR/fm-lock.sh" acquire`, are not followed:
 #   fixtures often stub those, so name each one the fixture needs. Python files
 #   are copied as named and not scanned. A referenced sibling missing from the
@@ -1039,7 +1039,7 @@ fm_test_bin_refs() {  # <file>: names of the bin/ siblings it loads, one per lin
       }
       return i - 1
     }
-    function scan(text,    rest, line, size, word, ref, sourcing) {
+    function scan(text,    rest, line, size, word, ref, sourcing, shell_c) {
       rest = text
       while (1) {
         sub(/^[ \t;&|()]+/, "", rest)
@@ -1055,8 +1055,9 @@ fm_test_bin_refs() {  # <file>: names of the bin/ siblings it loads, one per lin
             sub(/^.*\//, "", ref)
             print ref
           }
-        } else if (word ~ /^\047.*\047$/) scan(substr(word, 2, length(word) - 2))
+        } else if (shell_c && word ~ /^\047.*\047$/) scan(substr(word, 2, length(word) - 2))
         sourcing = word == "." || word == "source"
+        shell_c = word == "-c"
       }
       return line
     }

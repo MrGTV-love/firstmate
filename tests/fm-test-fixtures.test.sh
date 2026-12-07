@@ -280,6 +280,7 @@ source /fixture/bin/fm-lit.sh && "\$DIR/fm-exec.sh" acquire
 python3 "\$ROOT/bin/fm-rootpy.py"
 out=\$(bash -c '. "\$1/fm-q.sh" && q' _ "\$d")
 true # . "\$DIR/fm-ghost.sh" or \$DIR/fm-ghost.py
+printf '. "\$DIR/fm-data.sh"\\n'
 SH
   fm_test_copy_bin_closure --from "$src" "$dir/lines/bin" fm-lines.sh || fail "the closure copy followed something not sourced"
   out=$(cd "$dir/lines/bin" && LC_ALL=C && printf '%s ' *)
