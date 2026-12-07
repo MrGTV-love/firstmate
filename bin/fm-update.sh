@@ -102,136 +102,9 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 
-github_owner_repo() {  # <dir>
-  local dir=$1 url rest host path host_lc
-  url=$(git -C "$dir" config --get remote.origin.url 2>/dev/null \
-    || git -C "$dir" remote get-url origin 2>/dev/null || true)
-  url=${url#"${url%%[![:space:]]*}"}
-  url=${url%"${url##*[![:space:]]}"}
-  [ -n "$url" ] || return 1
-  case "$url" in
-    file://*) return 1 ;;
-    *://*)
-      rest=${url#*://}
-      rest=${rest%%[?#]*}
-      host=${rest%%/*}
-      [ "$host" != "$rest" ] || return 1
-      host=${host#*@}
-      host=${host%%:*}
-      path=${rest#*/}
-      ;;
-    *:*)
-      host=${url%%:*}
-      case "$host" in
-        *[!A-Za-z0-9._@/-]*|*/*) return 1 ;;
-      esac
-      host=${host#*@}
-      path=${url#*:}
-      ;;
-    *) return 1 ;;
-  esac
-  host_lc=$(printf '%s' "$host" | tr '[:upper:]' '[:lower:]')
-  [ "$host_lc" = "github.com" ] || return 1
-  path=${path%"${path##*[!/]}"}
-  path=${path%.git}
-  case "$path" in
-    */*/*|''|/*|*/) return 1 ;;
-    */*) printf '%s\n' "$path"; return 0 ;;
-    *) return 1 ;;
-  esac
-}
-
-origin_ci_gate_status() {  # <owner/repo> <branch> <sha>
-  local repo=$1 branch=$2 sha=$3 runs_json checks_json run_info run_status run_conclusion suite_id gate_status
-  if ! command -v gh >/dev/null 2>&1; then
-    printf 'gh-unavailable\n'
-    return 0
-  fi
-  runs_json=$(gh api "repos/$repo/actions/runs?head_sha=$sha&event=push&per_page=50" 2>/dev/null) || {
-    printf 'unavailable\n'
-    return 0
-  }
-  run_info=$(printf '%s\n' "$runs_json" | jq -rs --arg br "$branch" '
-    [.[].workflow_runs[]?
-      | select((.path == ".github/workflows/ci.yml" or .name == "CI")
-        and ((.event // "push") == "push")
-        and ((.head_branch // "") == "" or .head_branch == $br))]
-    | if length == 0 then ""
-      else (max_by([(.id // 0), (.updated_at // ""), (.created_at // "")])
-        | "\(.status // "pending")|\(.conclusion // "unknown")|\(.check_suite_id // "")")
-      end
-  ' 2>/dev/null) || {
-    printf 'unavailable\n'
-    return 0
-  }
-  if [ -z "$run_info" ]; then
-    printf 'pending\n'
-    return 0
-  fi
-  IFS='|' read -r run_status run_conclusion suite_id <<<"$run_info"
-  if [ "$run_status" != "completed" ]; then
-    printf '%s\n' "$run_status"
-    return 0
-  fi
-  if [ "$run_conclusion" != "success" ]; then
-    printf '%s\n' "$run_conclusion"
-    return 0
-  fi
-  checks_json=$(gh api "repos/$repo/commits/$sha/check-runs?per_page=100" --paginate 2>/dev/null) || {
-    printf 'unavailable\n'
-    return 0
-  }
-  gate_status=$(printf '%s\n' "$checks_json" | jq -rs --arg sid "$suite_id" '
-    [.[].check_runs[]?
-      | select(.name == "CI gate"
-        and ($sid == "" or ((.check_suite.id // "" | tostring) == "") or ((.check_suite.id // "" | tostring) == $sid)))]
-    | if length == 0 then "pending"
-      else (max_by([(.id // 0), (.completed_at // ""), (.started_at // "")])
-        | if .status == "completed" then (.conclusion // "unknown") else (.status // "pending") end)
-      end
-  ' 2>/dev/null) || {
-    printf 'unavailable\n'
-    return 0
-  }
-  printf '%s\n' "$gate_status"
-}
-
-fm_ff_verify_origin_gate() {  # <dir> <default_branch> <target_sha>
-  local dir=$1 branch=$2 target_sha=$3 repo ci_status short_sha
-  if [ "$ALLOW_UNVERIFIED_MAIN" -ne 0 ] || [ "${FM_UPDATE_SKIP_CI_GATE:-0}" = "1" ]; then
-    return 0
-  fi
-  repo=$(github_owner_repo "$dir") || return 0
-  ci_status=$(origin_ci_gate_status "$repo" "$branch" "$target_sha")
-  if [ "$ci_status" = "success" ]; then
-    return 0
-  fi
-  short_sha=$(git -C "$dir" rev-parse --short "$target_sha" 2>/dev/null || printf '%s' "${target_sha:0:7}")
-  printf 'origin/%s %s CI gate is %s\n' "$branch" "$short_sha" "$ci_status"
-  return 1
-}
-
 # --- main firstmate repo ---------------------------------------------------
 
 reread_firstmate="no"
-origin_gate_ok=1
-origin_gate_skip_reason=""
-if [ "$ALLOW_UNVERIFIED_MAIN" -eq 0 ] && [ "${FM_UPDATE_SKIP_CI_GATE:-0}" != "1" ]; then
-  if origin_repo=$(github_owner_repo "$FM_ROOT") \
-    && origin_default=$(default_branch "$FM_ROOT") \
-    && fetch_once "$FM_ROOT"; then
-    origin_target_sha=$(git -C "$FM_ROOT" rev-parse --verify --quiet "origin/$origin_default^{commit}" 2>/dev/null || true)
-    if [ -n "$origin_target_sha" ]; then
-      ci_status=$(origin_ci_gate_status "$origin_repo" "$origin_default" "$origin_target_sha")
-      if [ "$ci_status" != "success" ]; then
-        origin_gate_ok=0
-        short_sha=$(git -C "$FM_ROOT" rev-parse --short "$origin_target_sha" 2>/dev/null || printf '%s' "${origin_target_sha:0:7}")
-        origin_gate_skip_reason="origin/$origin_default $short_sha CI gate is $ci_status"
-      fi
-    fi
-  fi
-fi
-
 ff_target "$FM_ROOT" "firstmate" origin no no
 if [ "$FF_STATUS" = "updated" ]; then
   if [ -n "$FF_INSTR" ]; then
@@ -334,17 +207,16 @@ if [ -f "$SECONDMATES_MD" ]; then
     fi
     id=$SECONDMATE_REGISTRY_ID
     home=$SECONDMATE_REGISTRY_HOME
-    if [ "$SECONDMATE_REGISTRY_REMOTE" -eq 1 ] && [ "$origin_gate_ok" -eq 0 ]; then
-      echo "remote secondmate $id: skipped on $SECONDMATE_REGISTRY_HOST: $origin_gate_skip_reason" >&2
-      continue
-    fi
     if [ "$SECONDMATE_REGISTRY_REMOTE" -eq 1 ]; then
       # The host entrypoint replays the job's stderr after its stdout, so a
       # merged stream would put any host warning after the result line. Judge
-      # stdout alone and relay stderr as diagnostics.
+      # stdout alone and relay stderr as diagnostics. Each remote host independently
+      # verifies its own target commit's CI gate before syncing its secondmate.
       remote_err_file=$(mktemp "${TMPDIR:-/tmp}/fm-update-remote.XXXXXX")
       remote_rc=0
-      remote_out=$("$SCRIPT_DIR/fm-on.sh" "$id" fm-remote-secondmate-control.sh update "$id" < /dev/null 2>"$remote_err_file") || remote_rc=$?
+      remote_args=(update "$id")
+      [ "$ALLOW_UNVERIFIED_MAIN" -eq 0 ] || remote_args+=(--allow-unverified-main)
+      remote_out=$("$SCRIPT_DIR/fm-on.sh" "$id" fm-remote-secondmate-control.sh "${remote_args[@]}" < /dev/null 2>"$remote_err_file") || remote_rc=$?
       remote_err=$(cat "$remote_err_file")
       rm -f -- "$remote_err_file"
       if [ "$remote_rc" -eq 0 ]; then

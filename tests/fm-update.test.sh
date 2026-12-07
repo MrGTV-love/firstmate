@@ -721,6 +721,20 @@ SH
   assert_contains "$out" "firstmate: updated " "--allow-unverified-main did not bypass red CI gate"
   [ "$(git -C "$w/main" rev-parse HEAD)" = "$target_sha" ] \
     || fail "--allow-unverified-main did not advance primary to target commit"
+
+  # Remote code root already checked out at an unverified commit must NOT advance a lagging remote secondmate.
+  git -C "$w/sm1" reset -q --hard "$before_sm"
+  local rrc=0 rout
+  rout=$(PATH="$w/fakebin:$PATH" \
+    FM_TEST_GH_RUNS_JSON='{"workflow_runs":[{"id":41,"name":"CI","path":".github/workflows/ci.yml","event":"push","head_branch":"main","status":"completed","conclusion":"failure","check_suite_id":410}]}' \
+    FM_TEST_GH_CHECKS_JSON='{"check_runs":[{"id":42,"name":"CI gate","status":"completed","conclusion":"failure","check_suite":{"id":410}}]}' \
+    FM_ROOT_OVERRIDE="$w/main" FM_HOME="$w/sm1" \
+    "$ROOT/bin/fm-remote-secondmate-control.sh" update sm1 2>&1) || rrc=$?
+  [ "$rrc" -ne 0 ] || fail "remote cmd_update must refuse syncing an already-current unverified remote code root into a lagging secondmate: $rout"
+  assert_contains "$rout" "remote target commit skipped: origin/main" \
+    "remote cmd_update did not report unverified remote target skip"
+  [ "$(git -C "$w/sm1" rev-parse HEAD)" = "$before_sm" ] \
+    || fail "remote cmd_update advanced lagging secondmate onto unverified remote code root"
   pass "T13 GitHub origin/main CI gate blocks red/pending commits, allows green, and honors --allow-unverified-main"
 }
 
