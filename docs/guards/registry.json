@@ -6498,6 +6498,14 @@
         {
           "file": "bin/fm-watch-arm.sh",
           "match": "echo \"watcher: FAILED - refusing to arm from a disposable validation checkout: $SCRIPT_DIR\""
+        },
+        {
+          "file": "bin/fm-keeper-install.sh",
+          "match": "die \"refusing to install from a disposable validation checkout: $SCRIPT_DIR\""
+        },
+        {
+          "file": "bin/fm-keeper-install.sh",
+          "match": "refuse_disposable_checkout"
         }
       ],
       "invariant": "a no-mistakes gate agent never drives the real fleet",
