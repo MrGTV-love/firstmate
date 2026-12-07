@@ -31,7 +31,8 @@
 # config/memory-evidence-dirs names one absolute directory, optionally followed
 # by a tab and a shell glob of its subfolder names (default *). A matching
 # subfolder that holds a file named COMPLETE queues one memory-health-evidence
-# check wake naming it, the first time a probe sees it; a configured directory
+# check wake naming it, the first time a probe sees it, and remembers it permanently (the record
+# grows by one line per capture); a configured directory
 # that is missing or unreadable wakes once until it is readable again. The probe
 # only reads these directories and never judges what a capture shows.
 # The invoking home's state owns memory-readings.jsonl; the root local home's
@@ -195,14 +196,7 @@ if [ "$mode" = probe ]; then
         printf '%s\n' "$key" >> "$evidence_seen"
       done
     done < "$evidence_config"
-    while IFS= read -r key; do
-      path=${key#capture:}
-      cdir=${path%/*}
-      if [ -d "$cdir" ] && [ -r "$cdir" ] && [ -x "$cdir" ] && [ ! -e "$path" ]; then
-        continue
-      fi
-      active+="$key"$'\n'
-    done < <(grep '^capture:' "$evidence_seen" || true)
+    active+=$(grep '^capture:' "$evidence_seen" || true)$'\n'
     printf '%s\n' "$active" | sed '/^$/d' | sort -u > "$evidence_seen.next.$$"
     mv -f "$evidence_seen.next.$$" "$evidence_seen"
   fi

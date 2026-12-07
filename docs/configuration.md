@@ -2855,6 +2855,7 @@ The watcher presents each queued memory row once, naming non-fleet outliers as o
 The probe also reports evidence that a collector outside Firstmate writes, such as a root LaunchDaemon that captures a system daemon's memory when it crosses a threshold.
 List each evidence directory in the root home's local, gitignored `config/memory-evidence-dirs`, one absolute path per line, optionally followed by a tab and a shell glob of the capture folder names to report (default `*`); blank lines and lines starting with `#` are ignored.
 A capture folder is reported once, the first time a probe finds it matching and holding a file named `COMPLETE`, which the collector writes when the capture is finished.
+A reported capture is remembered permanently, so the record grows by one line per capture and a folder that disappears and returns, or a directory removed from and re-added to the config, is never reported again.
 A directory that is missing, unreadable or not absolute is reported once until it is readable again.
 The `bin/fm-mem-guard.sh` header owns the exact wake and its record `state/.memory-evidence-seen`.
 Use the glob to leave out reference captures, for example `*-[0-9]g` for threshold captures named by size while healthy `*-baseline` folders stay quiet.
