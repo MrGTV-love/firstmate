@@ -428,15 +428,18 @@ def build(args):
         created.append(f"(require-all (literal {quoted(folder)}) (vnode-type DIRECTORY))")
         lines.append("(allow file-write* " + under(
             common, re.escape(parent) + "/" + re.escape(args.task) + "-(submitted|pipeline)-" + "[0-9a-f]" * 8 + r"(\.lock)?") + ")")
+    custody_dirs = [str(Path(common) / prefix / "refs/fm/custody") for prefix in ("", "logs")]
+    for folder in custody_dirs:
+        Path(folder).mkdir(parents=True, exist_ok=True)
     lines.append("(deny file-write* " + under(common, r"(logs/)?refs/fm/custody(/.*)?") + ")")
-    lines.append("(allow file-write* " + under(common, r"(logs/)?refs/fm/custody/" + re.escape(args.task) + r"/.*") + ")")
+    lines.append("(allow file-write* " + under(common, r"(logs/)?refs/fm/custody/" + re.escape(args.task) + r"(/.*)?") + ")")
     lines += [f"(allow file-write* {item})" for item in runtime]
     lines += [f"(allow file-write-create {item})" for item in created]
     lines += runtime_denied
     lines += [f"(deny file-write* {item})" for item in harness_protected]
     # A protected folder, a folder holding protected entries, and every folder
     # above them refuse rename and deletion; creating children stays allowed.
-    anchors = deny + git_shared + claude_children + [state, common, str(gates), home + "/tmp", claude_tmp, worktree]
+    anchors = deny + git_shared + custody_dirs + claude_children + [state, common, str(gates), home + "/tmp", claude_tmp, worktree]
     if wt_claude.is_dir() and not wt_claude.is_symlink():
         anchors.append(str(wt_claude))
     fixed = []
