@@ -49,8 +49,8 @@
 #                       every state/*.meta, a bounded state/*.status tail,
 #                       the away posture (state/.afk-contract and the legacy
 #                       state/.afk daemon flag), a cheap per-task
-#                       endpoint-liveness read, and any capped
-#                       data/digest/*.md home notes, each bounded and crash-
+#                       endpoint-liveness read, and any data/digest/*.md home
+#                       notes (64 KB runaway backstop each), each bounded and crash-
 #                       isolated so one task's read can never abort the
 #                       digest: read-only, always runs. The per-task reads
 #                       run serially, so with a wedged backend the stage's
@@ -997,8 +997,8 @@ else
 cat <<'EOF'
 Everything below is printed in full for this session start: every state/*.meta,
 a compact data/backlog.md listing, a bounded tail of every state/*.status,
-any data/digest/*.md home notes (each capped), data/projects.md, data/secondmates.md, data/captain.md, data/captain-shared.md,
-and data/learnings.md.
+any data/digest/*.md home notes, data/projects.md, data/secondmates.md,
+data/captain.md, data/captain-shared.md, and data/learnings.md.
 Do NOT re-read any of them after reading this digest, and do NOT bulk-read
 data/backlog.md or state/*.status: re-reading everything defeats the entire
 point of this command.
@@ -1011,6 +1011,7 @@ Go to a source directly only when:
     printed with its tail),
   - a full task body is needed (bin/fm-tasks-axi.sh show <id> --full, or data/backlog.md),
   - the backlog listing disclosed omitted queued items and this turn needs them,
+  - a home note printed a NOTE CUT line (that file may then be read in full),
   - the NETWORK CHECKS section reported its checks still IN PROGRESS and this
     turn needs their verdict (bin/fm-startup-network.sh report),
   - or a STARTUP TRUNCATED banner named the stage that would have printed it, in
@@ -1143,26 +1144,35 @@ fi
 # such as a plan's list of stages that can start. They change between sessions
 # like the fleet state above, so they print here, ahead of the curated memory a
 # truncated tail takes first. They are read and never run, so startup gains no
-# command and no network call. Each prints at most HOME_NOTE_MAX_LINES lines so
-# one oversized note cannot push the rest of the digest into truncation. Its
-# write time is printed because the writer, not this script, owns freshness.
-HOME_NOTE_MAX_LINES=60
+# command and no network call. The 64 KB cap is only a backstop against a broken
+# writer stalling startup or burying the sections below. The write time is
+# printed because the writer, not this script, owns freshness; it and the body
+# come from one open file, so a rename mid-read cannot mix two versions.
+HOME_NOTE_MAX_BYTES=65536
+# shellcheck disable=SC2094 # The note is only read; its path is also printed.
+print_home_note() (  # <path>
+  export LC_ALL=C
+  label=data/digest/${1##*/}
+  written=$(date -r /dev/fd/3 '+%Y-%m-%d %H:%M %Z' 2>/dev/null) || written=unknown
+  printf -- '--- %s (written %s) ---\n' "$label" "$written"
+  if [ "$REEMIT" -eq 1 ]; then
+    print_reemit_pointer "$1" "when this turn needs it"
+    exit 0
+  fi
+  body=$(head -c "$((HOME_NOTE_MAX_BYTES + 1))" <&3 | tr '\000' ' '; printf x)
+  body=${body%x}
+  shown=${body:0:HOME_NOTE_MAX_BYTES}
+  printf '%s' "$shown"
+  case "$shown" in ''|*$'\n') ;; *) printf '\n' ;; esac
+  [ "${#body}" -le "$HOME_NOTE_MAX_BYTES" ] \
+    || printf 'NOTE CUT: %s is over 64 KB, which means its writer is broken. Read %s.\n' "$label" "$1"
+) 3< "$1"
 HOME_NOTES_SHOWN=0
 for note in "$DATA"/digest/*.md; do
   [ -f "$note" ] || continue
   [ "$HOME_NOTES_SHOWN" -eq 1 ] || subsection "Home notes (data/digest/*.md)"
   HOME_NOTES_SHOWN=1
-  note_written=$(date -r "$note" '+%Y-%m-%d %H:%M %Z' 2>/dev/null) || note_written=unknown
-  printf -- '--- data/digest/%s (written %s) ---\n' "${note##*/}" "$note_written"
-  if [ "$REEMIT" -eq 1 ]; then
-    print_reemit_pointer "$note" "when this turn needs it"
-    continue
-  fi
-  head -n "$HOME_NOTE_MAX_LINES" "$note"
-  note_lines=$(wc -l < "$note" 2>/dev/null | tr -d ' ') || note_lines=0
-  if [ "${note_lines:-0}" -gt "$HOME_NOTE_MAX_LINES" ]; then
-    printf '(%s more lines not shown; read %s)\n' "$((note_lines - HOME_NOTE_MAX_LINES))" "$note"
-  fi
+  print_home_note "$note"
 done
 
 # --- 7. network checks ------------------------------------------------------

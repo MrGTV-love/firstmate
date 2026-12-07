@@ -1905,7 +1905,9 @@ There is no shared learnings file by captain decision.
 
 Each `*.md` file in a home's optional `data/digest/` folder prints in the session-start digest at the end of the fleet state, ahead of the curated memory files, with its write time.
 Use it for short summaries the home's own jobs rewrite, such as a plan's list of work that can start now; the writer owns freshness, so write each note whole by rename.
-Notes are read, never run, and each prints at most 60 lines, with a pointer to the file for the rest; a context re-emit prints only the pointer.
+Notes are read, never run, and each prints whole; a context re-emit prints only a pointer to the file.
+A 64 KB (65536-byte) per-note cap is a backstop against a broken writer, such as one dumping a log, and normal notes stay far below it.
+A note over the cap prints its first 64 KB, then a `NOTE CUT` line naming the file to read.
 They are outside `config/startup-memory-budget`, which covers only the curated memory files.
 
 ## Startup memory budget (config/startup-memory-budget)

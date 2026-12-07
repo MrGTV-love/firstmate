@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # tests/fm-session-start-home-notes.test.sh - data/digest/*.md home notes in
-# bin/fm-session-start.sh: printed with their write time, capped, pointed to in
-# a context re-emit, and silent when a home keeps none.
+# bin/fm-session-start.sh: printed whole with their write time, cut only past the
+# 64 KB runaway backstop, pointed to in a context re-emit, and silent when a home
+# keeps none.
 set -u
 
 # shellcheck source=tests/lib.sh
@@ -51,18 +52,33 @@ test_a_note_prints_with_its_write_time_before_the_context_memory() {
   pass "a home note prints with its write time ahead of the curated memory"
 }
 
-test_a_long_note_is_capped_and_names_its_file() {
+test_a_many_line_note_under_the_backstop_prints_whole() {
   local w out section
-  w=$(new_world capped)
+  w=$(new_world whole)
   mkdir -p "$w/home/data/digest"
-  awk 'BEGIN { for (i = 1; i <= 75; i++) printf "note line %03d\n", i }' > "$w/home/data/digest/long.md"
+  awk 'BEGIN { for (i = 1; i <= 200; i++) printf "note line %03d\n", i }' > "$w/home/data/digest/long.md"
   out=$(run_session_start "$w")
   section=$(notes_section "$out")
-  assert_contains "$section" "note line 060" "the cap cut lines inside the first 60"
-  assert_not_contains "$section" "note line 061" "a line past the 60-line cap was printed"
-  assert_contains "$section" "(15 more lines not shown; read $w/home/data/digest/long.md)" \
-    "the cap did not say how many lines it hid or where to read them"
-  pass "a note over 60 lines is cut at 60 and names the file holding the rest"
+  [ "$(printf '%s\n' "$section" | grep -c '^note line ')" -eq 200 ] || fail "a 200-line note did not print whole"
+  assert_not_contains "$section" "NOTE CUT" "a note under 64 KB was reported as cut"
+  pass "a 200-line note under 64 KB prints whole with no cut notice"
+}
+
+test_a_note_over_the_backstop_is_cut_and_names_its_file() {
+  local w out section
+  w=$(new_world cut)
+  mkdir -p "$w/home/data/digest"
+  awk 'BEGIN { for (i = 1; i <= 65536; i++) printf "a"; printf "PASTCAP" }' > "$w/home/data/digest/runaway.md"
+  printf 'next note body\n' > "$w/home/data/digest/second.md"
+  out=$(run_session_start "$w")
+  section=$(notes_section "$out")
+  [ "$(printf '%s\n' "$section" | awk '/^a+$/ { print length($0) }')" = 65536 ] \
+    || fail "the cut note did not print exactly its first 65536 bytes"
+  assert_not_contains "$out" "PASTCAP" "bytes past the 64 KB cap were printed"
+  printf '%s\n' "$section" | grep -qxF "NOTE CUT: data/digest/runaway.md is over 64 KB, which means its writer is broken. Read $w/home/data/digest/runaway.md." \
+    || fail "the cut note did not print its NOTE CUT line"
+  assert_contains "$section" "next note body" "the note after a cut one was not printed"
+  pass "a note over 64 KB is cut at the cap and names its file"
 }
 
 test_reemit_points_to_notes_without_inlining_them() {
@@ -92,6 +108,7 @@ test_no_notes_folder_prints_nothing_and_other_files_are_ignored() {
 }
 
 test_a_note_prints_with_its_write_time_before_the_context_memory
-test_a_long_note_is_capped_and_names_its_file
+test_a_many_line_note_under_the_backstop_prints_whole
+test_a_note_over_the_backstop_is_cut_and_names_its_file
 test_reemit_points_to_notes_without_inlining_them
 test_no_notes_folder_prints_nothing_and_other_files_are_ignored
