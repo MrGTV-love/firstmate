@@ -13,7 +13,7 @@
 #
 # Checks, all run in this order even after one fails, so one pass reports every
 # violation (each script's header owns its contract):
-#   size      bin/fm-test-size-guard.sh
+#   size      bin/fm-test-size-guard.sh --base <merge-base> (advisory; never fails)
 #   refcheck  bin/fm-guard-refcheck.sh
 #   sweep     bin/fm-sweep-config-lint.py
 #   defaults  bin/fm-defaults-lint.py --base <merge-base>
@@ -66,7 +66,7 @@ run_check() {  # <check> <command...>
   printf 'PR_GUARD %s rc=%s\n' "$check" "$rc"
 }
 
-run_check size "$SCRIPT_DIR/fm-test-size-guard.sh"
+run_check size "$SCRIPT_DIR/fm-test-size-guard.sh" --base "$merge_base"
 run_check refcheck "$SCRIPT_DIR/fm-guard-refcheck.sh"
 run_check sweep python3 "$SCRIPT_DIR/fm-sweep-config-lint.py" --root "$ROOT"
 run_check defaults python3 "$SCRIPT_DIR/fm-defaults-lint.py" --root "$ROOT" --base "$merge_base"

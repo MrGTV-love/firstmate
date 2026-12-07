@@ -2227,7 +2227,7 @@ families_for_changed_path() {
     bin/fm-open-loops-validate-lib.sh)
       printf '%s\n' watcher-wake-lock
       ;;
-    bin/fm-test-size-guard.sh|docs/guards/test-file-line-budget.tsv)
+    bin/fm-test-size-guard.sh)
       printf '%s\n' __script__:fm-test-size-guard.test.sh
       ;;
     .omp/*)

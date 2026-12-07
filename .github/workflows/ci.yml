@@ -302,8 +302,9 @@ jobs:
         with:
           fetch-depth: 2
       # Single fast-guards entrypoint shared by local git pre-push
-      # (bin/fm-prepush-hook.sh) and CI: coverage partition, test-size and guard
-      # checks, sweep-config lint, and documentation audience check.
+      # (bin/fm-prepush-hook.sh), bin/fm-prepush-check.sh, and CI: coverage
+      # partition, test-size and guard checks, sweep-config lint, defaults lint,
+      # and documentation audience check.
       - name: Enforce fast CI guards
         id: pr-guards
         env:
