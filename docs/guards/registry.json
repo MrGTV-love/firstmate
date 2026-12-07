@@ -191,7 +191,8 @@
     "stow-guard-compaction-ask",
     "test-run-no-local-sweep",
     "review-no-same-premise-patch-loop",
-    "prepush-fast-ci-guards"
+    "prepush-fast-ci-guards",
+    "defaults-owner-ratification"
   ],
   "guards": [
     {
@@ -9080,6 +9081,36 @@
         {
           "file": "bin/fm-prepush-hook.sh",
           "match": "fm-guard-event.sh\" prepush-fast-ci-guards"
+        }
+      ]
+    },
+    {
+      "id": "defaults-owner-ratification",
+      "version": "1",
+      "owner": "bin/fm-defaults-lint.py",
+      "invariant": "No new or changed operational default ships in runtime code without owner ratification in docs/defaults/registry.json or an unexpired approved inline exception.",
+      "layer": "machine-check",
+      "source": "git diff against merge-base across bin/, .github/workflows/, and .no-mistakes.yaml plus docs/defaults/registry.json",
+      "trigger": "adding or changing a cap, timeout, limit, ceiling, retry back-off, slot count, or opt-in gate without a matching owner-set or owner-approved entry in docs/defaults/registry.json",
+      "decision": "deny",
+      "fail_direction": "closed",
+      "remedy": "Remove the agent-set cap/limit or record owner ratification in docs/defaults/registry.json, then verify with python3 bin/fm-defaults-lint.py --base origin/main.",
+      "budget": 1,
+      "budget_reason": "Deterministic pre-push and CI lint; passes once the unratified default is removed or owner-ratified.",
+      "telemetry": "Not instrumented under this family id; bin/fm-pr-guards.sh and CI report every violation.",
+      "test": "tests/fm-defaults-lint.test.sh",
+      "tier": "C",
+      "harm": "reversible",
+      "proxy": false,
+      "proxy_reason": "",
+      "precheck_gap": "",
+      "exemptions": [],
+      "instrumented": false,
+      "status": "active",
+      "sites": [
+        {
+          "file": "bin/fm-defaults-lint.py",
+          "match": "fm-defaults-lint: refused:"
         }
       ]
     }
