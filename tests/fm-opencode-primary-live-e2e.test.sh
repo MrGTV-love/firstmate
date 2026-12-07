@@ -42,23 +42,29 @@ capture() {
   "$TMUX" -L "$SOCKET" capture-pane -p -t "$SESSION" -S -800 2>/dev/null || true
 }
 
+# These waits have no wall bound: each ends when OpenCode exits, and the
+# runner's no-progress guard owns a hang.
+opencode_running() {  # [session]
+  local session=${1:-$SESSION}
+  "$TMUX" -L "$SOCKET" has-session -t "$session" 2>/dev/null || return 1
+  ! "$TMUX" -L "$SOCKET" capture-pane -p -t "$session" -S -800 2>/dev/null | grep -Fq 'OPENCODE_EXIT='
+}
+
 wait_for_text() {
-  local expected=$1 attempts=${2:-180} i=0
-  while [ "$i" -lt "$attempts" ]; do
+  local expected=$1
+  while opencode_running; do
     capture | grep -Fq "$expected" && return 0
     sleep 0.5
-    i=$((i + 1))
   done
   capture >&2
   return 1
 }
 
 wait_for_absent() {
-  local unexpected=$1 attempts=${2:-60} i=0
-  while [ "$i" -lt "$attempts" ]; do
+  local unexpected=$1
+  while opencode_running; do
     capture | grep -Fq "$unexpected" || return 0
     sleep 0.5
-    i=$((i + 1))
   done
   capture >&2
   return 1
@@ -69,16 +75,14 @@ dismiss_update_offer() {
   # Choose Skip explicitly. Escape merely hides the offer until the next idle
   # event, which can obstruct the watcher follow-up under test.
   "$TMUX" -L "$SOCKET" send-keys -t "$SESSION" Left Enter
-  wait_for_absent "Update Available" 60
+  wait_for_absent "Update Available"
 }
 
 wait_for_handled() {
-  local i=0
-  while [ "$i" -lt 240 ]; do
+  while opencode_running; do
     dismiss_update_offer || return 1
     [ -f "$HOME_DIR/state/opencode-model-handled" ] && return 0
     sleep 0.5
-    i=$((i + 1))
   done
   capture >&2
   return 1
@@ -198,16 +202,15 @@ run_ahoy_transcript_regressions() {
   run_ahoy_case ascii-only "$ASCII_ONLY" boundary
 }
 
-wait_for_db_count() {
-  local db=$1 query=$2 expected=$3 attempts=${4:-180} i=0 actual
-  while [ "$i" -lt "$attempts" ]; do
+wait_for_db_count() {  # <db> <query> <expected> <session>
+  local db=$1 query=$2 expected=$3 session=$4 actual
+  while opencode_running "$session"; do
     actual=
     if [ -f "$db" ]; then
       actual=$(sqlite3 "$db" "$query" 2>/dev/null || true)
     fi
     [ "$actual" = "$expected" ] && return 0
     sleep 0.5
-    i=$((i + 1))
   done
   return 1
 }
@@ -251,18 +254,15 @@ run_native_ahoy_regressions() {
 
   "$TMUX" -L "$SOCKET" new-session -d -s "$native_session" -c "$AHOY_PROJECT" \
     "env OPENCODE_DB='$later_db' FM_HOME='$later_home' OPENCODE_DISABLE_AUTOUPDATE=1 OPENCODE_DISABLE_LSP_DOWNLOAD=1 OPENCODE_CONFIG_CONTENT='{\"permission\":{\"*\":\"allow\"}}' opencode --auto"
-  i=0
-  while [ "$i" -lt 120 ]; do
-    "$TMUX" -L "$SOCKET" capture-pane -p -t "$native_session" 2>/dev/null | grep -Fq "$OPENCODE_VERSION" && break
+  until "$TMUX" -L "$SOCKET" capture-pane -p -t "$native_session" 2>/dev/null | grep -Fq "$OPENCODE_VERSION"; do
+    opencode_running "$native_session" || fail "OpenCode native later-message session exited before reaching its TUI"
     sleep 0.5
-    i=$((i + 1))
   done
-  [ "$i" -lt 120 ] || fail "OpenCode native later-message session did not reach its TUI"
   "$TMUX" -L "$SOCKET" send-keys -t "$native_session" -l "Respond exactly PRIOR_BOUNDARY_ACK."
   "$TMUX" -L "$SOCKET" send-keys -t "$native_session" Enter
   wait_for_db_count "$later_db" \
     "select count(*) from message m join part p on p.message_id=m.id where json_extract(m.data,'$.role')='assistant' and json_extract(p.data,'$.type')='text' and json_extract(p.data,'$.text') like '%PRIOR_BOUNDARY_ACK%';" \
-    1 || fail "OpenCode native later-message setup did not preserve the genuine captain boundary"
+    1 "$native_session" || fail "OpenCode native later-message setup did not preserve the genuine captain boundary"
   session_id=$(sqlite3 "$later_db" 'select id from session order by time_created desc limit 1;')
   [ "$(sed -n '1p' "$later_home/state/session-start-count")" = 1 ] \
     || fail "OpenCode native later-message setup did not run session start exactly once"
@@ -308,37 +308,31 @@ PROMPT='Use the terminal to run `printf ready > "$FM_HOME/state/opencode-model-i
 
 # Send the initial prompt through the ready composer so this exercises the same
 # persistent TUI path as a primary session.
-wait_for_text "$OPENCODE_VERSION" 120 || fail "OpenCode did not reach its TUI"
+wait_for_text "$OPENCODE_VERSION" || fail "OpenCode did not reach its TUI"
 dismiss_update_offer || fail "OpenCode update offer did not dismiss"
 sleep 1
 "$TMUX" -L "$SOCKET" send-keys -t "$SESSION" -l "$PROMPT"
 "$TMUX" -L "$SOCKET" send-keys -t "$SESSION" Enter
-i=0
-while [ "$i" -lt 240 ]; do
+while opencode_running; do
   dismiss_update_offer || fail "OpenCode update offer obstructed the initial turn"
   [ -f "$HOME_DIR/state/opencode-model-initial" ] && break
   sleep 0.5
-  i=$((i + 1))
 done
 [ -f "$HOME_DIR/state/opencode-model-initial" ] || fail "OpenCode credentialed initial turn did not complete"
 
-i=0
-while [ "$i" -lt 120 ]; do
+while opencode_running; do
   watcher_pid=$(cat "$HOME_DIR/state/.watch.lock/pid" 2>/dev/null || true)
   [ -n "$watcher_pid" ] && kill -0 "$watcher_pid" 2>/dev/null && break
   sleep 0.5
-  i=$((i + 1))
 done
 if [ -z "${watcher_pid:-}" ] || ! kill -0 "$watcher_pid" 2>/dev/null; then
   fail "OpenCode idle event did not start the initial watcher"
 fi
 
 printf 'done: opencode live e2e watcher fire\n' > "$HOME_DIR/state/opencode-e2e.status"
-i=0
-while [ "$i" -lt 240 ]; do
+while opencode_running; do
   grep -Eq 'reason=actionable-signal.*successor=started:[0-9]+' "$HOME_DIR/state/.watch-cycle-exits.log" 2>/dev/null && break
   sleep 0.5
-  i=$((i + 1))
 done
 grep -Eq 'reason=actionable-signal.*successor=started:[0-9]+' "$HOME_DIR/state/.watch-cycle-exits.log" 2>/dev/null \
   || fail "OpenCode plugin did not start and ledger-link a successor after the actionable close"

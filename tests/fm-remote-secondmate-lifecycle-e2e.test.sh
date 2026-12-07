@@ -328,16 +328,12 @@ reply_owner() {
     | awk -v id="$SID" 'NR > 1 && $1 == id { print $3; exit }'
 }
 
+reply_applied() { [ -s "$1" ] && [ -f "${1%.result}.handled" ]; }
 await_reply_result() { # <result-path>
-  local result=$1 handled=${1%.result}.handled _
   if [ "$(reply_owner)" != live ]; then
     remote_env "$ROOT/bin/fm-procevent.sh" start "$SID" >/dev/null 2>&1 &
   fi
-  for _ in $(seq 1 800); do
-    [ -s "$result" ] && [ -f "$handled" ] && return 0
-    sleep 0.05
-  done
-  return 1
+  fm_test_wait_until --progress-file "$1" -- reply_applied "$1"
 }
 
 sha256_file() {
@@ -420,13 +416,8 @@ PATH="$FAKEBIN:$PATH" FM_HOME="$TMP_ROOT/concurrent-home" FM_ROOT_OVERRIDE="$REM
   "$REMOTE_ROOT/bin/fm-remote-home-provision.sh" < "$TMP_ROOT/provision.manifest" \
   > "$TMP_ROOT/provision-one.out" 2>&1 &
 provision_one=$!
-provision_wait=0
-while [ ! -f "$TMP_ROOT/provision.entered" ]; do
-  kill -0 "$provision_one" 2>/dev/null || fail "first provisioning attempt exited before cloning"
-  provision_wait=$((provision_wait + 1))
-  [ "$provision_wait" -le 250 ] || fail "first provisioning attempt never reached cloning"
-  sleep 0.02
-done
+fm_test_wait_until --while-alive "$provision_one" -- test -f "$TMP_ROOT/provision.entered" \
+  || fail "first provisioning attempt exited before cloning"
 PATH="$FAKEBIN:$PATH" FM_HOME="$TMP_ROOT/concurrent-home" FM_ROOT_OVERRIDE="$REMOTE_ROOT" \
   "$REMOTE_ROOT/bin/fm-remote-home-provision.sh" < "$TMP_ROOT/provision.manifest" \
   > "$TMP_ROOT/provision-two.out" 2>&1 &
@@ -457,13 +448,8 @@ PATH="$FAKEBIN:$PATH" FM_HOME="$TMP_ROOT/raced-home" FM_ROOT_OVERRIDE="$REMOTE_R
   "$REMOTE_ROOT/bin/fm-remote-home-provision.sh" < "$TMP_ROOT/race.manifest" \
   > "$TMP_ROOT/race-provision.out" 2>&1 &
 race_provision=$!
-race_wait=0
-while [ ! -f "$TMP_ROOT/race-clone.held" ]; do
-  kill -0 "$race_provision" 2>/dev/null || fail "provision exited before its clone could be held"
-  race_wait=$((race_wait + 1))
-  [ "$race_wait" -le 250 ] || fail "provision clone never reached the held point"
-  sleep 0.02
-done
+fm_test_wait_until --while-alive "$race_provision" -- test -f "$TMP_ROOT/race-clone.held" \
+  || fail "provision exited before its clone could be held"
 rm -rf -- "$TMP_ROOT/raced-home"
 touch "$TMP_ROOT/race-clone.release"
 wait "$race_provision" \
@@ -492,13 +478,8 @@ PATH="$FAKEBIN:$PATH" FM_HOME="$TMP_ROOT/appeared-home" FM_ROOT_OVERRIDE="$REMOT
   "$REMOTE_ROOT/bin/fm-remote-home-provision.sh" < "$TMP_ROOT/race.manifest" \
   > "$TMP_ROOT/appeared-provision.out" 2>&1 &
 appeared_provision=$!
-race_wait=0
-while [ ! -f "$TMP_ROOT/race-clone.held" ]; do
-  kill -0 "$appeared_provision" 2>/dev/null || fail "appeared-home provision exited before its clone could be held"
-  race_wait=$((race_wait + 1))
-  [ "$race_wait" -le 250 ] || fail "appeared-home provision clone never reached the held point"
-  sleep 0.02
-done
+fm_test_wait_until --while-alive "$appeared_provision" -- test -f "$TMP_ROOT/race-clone.held" \
+  || fail "appeared-home provision exited before its clone could be held"
 mkdir "$TMP_ROOT/appeared-home"
 printf 'foreign\n' > "$TMP_ROOT/appeared-home/foreign"
 touch "$TMP_ROOT/race-clone.release"
@@ -586,13 +567,8 @@ FM_SECONDMATE_CHARTER='Failing seed charter.' FM_SECONDMATE_SCOPE='failed seed' 
   seed-fail remote-mac "$REMOTE_ROOT" "$TMP_ROOT/seed-fail-home" --no-projects \
   > "$TMP_ROOT/seed-fail.out" 2>&1 &
 seed_fail_pid=$!
-seed_wait=0
-while [ ! -f "$TMP_ROOT/seed.entered" ]; do
-  kill -0 "$seed_fail_pid" 2>/dev/null || fail "failing seed exited before remote provisioning"
-  seed_wait=$((seed_wait + 1))
-  [ "$seed_wait" -le 250 ] || fail "failing seed never reached remote provisioning"
-  sleep 0.02
-done
+fm_test_wait_until --while-alive "$seed_fail_pid" -- test -f "$TMP_ROOT/seed.entered" \
+  || fail "failing seed exited before remote provisioning"
 FM_SECONDMATE_CHARTER='Successful seed charter.' FM_SECONDMATE_SCOPE='successful seed' \
   seed_env "$ROOT/bin/fm-remote-home-seed.sh" seed-keep remote-mac "$REMOTE_ROOT" \
   "$TMP_ROOT/seed-keep-home" --no-projects > "$TMP_ROOT/seed-keep.out" 2>&1 &
@@ -1150,19 +1126,10 @@ EOF
 FM_FAKE_SSH_MODE=inherit-block remote_env "$ROOT/bin/fm-spawn.sh" ios --secondmate \
   > "$TMP_ROOT/spawn-concurrent.out" 2>&1 &
 spawn_concurrent=$!
-# Earlier inherited files traverse the worker before captain-shared.md. The
-# bound here measures how fast a loaded runner can walk them, not a property
-# under test, so it is wall clock and not an iteration count: 1500 turns of a
-# 0.02s sleep gave a loaded 26.04 runner roughly 35 seconds and it had not
-# arrived, while the same code reaches the write quickly on a quieter host.
-spawn_inherit_deadline=$((SECONDS + 120))
-while [ ! -f "$TMP_ROOT/inherit.entered" ]; do
-  kill -0 "$spawn_concurrent" 2>/dev/null \
-    || { cat "$TMP_ROOT/spawn-concurrent.out"; fail "remote spawn exited before its blocked inheritance write"; }
-  [ "$SECONDS" -lt "$spawn_inherit_deadline" ] \
-    || { cat "$TMP_ROOT/spawn-concurrent.out"; fail "remote spawn never reached its blocked inheritance write"; }
-  sleep 0.05
-done
+# Earlier inherited files traverse the worker before captain-shared.md; how fast
+# a loaded runner walks them is host speed, not a property, so wait on the spawn.
+fm_test_wait_until --while-alive "$spawn_concurrent" -- test -f "$TMP_ROOT/inherit.entered" \
+  || { cat "$TMP_ROOT/spawn-concurrent.out"; fail "remote spawn exited before its blocked inheritance write"; }
 cat > "$PARENT/data/captain-shared.md" <<'EOF'
 # Shared captain preferences
 This file is main-authoritative and maintained by the main firstmate.
@@ -1266,14 +1233,8 @@ EOF
 FM_FAKE_SSH_MODE=inherit-block remote_env "$ROOT/bin/fm-config-push.sh" \
   > "$TMP_ROOT/config-concurrent-first.out" 2>&1 &
 config_first=$!
-inherit_deadline=$((SECONDS + 120))
-while [ ! -f "$TMP_ROOT/inherit.entered" ]; do
-  kill -0 "$config_first" 2>/dev/null || fail "first inheritance transaction exited before its blocked write"
-  # Wall clock for the same reason as the earlier wait: this bounds host speed,
-  # not a property, and 1500 turns of a 0.02s sleep was not enough under load.
-  [ "$SECONDS" -lt "$inherit_deadline" ] || fail "first inheritance transaction never reached its blocked write"
-  sleep 0.05
-done
+fm_test_wait_until --while-alive "$config_first" -- test -f "$TMP_ROOT/inherit.entered" \
+  || fail "first inheritance transaction exited before its blocked write"
 cat > "$PARENT/data/captain-shared.md" <<'EOF'
 # Shared captain preferences
 This file is main-authoritative and maintained by the main firstmate.
@@ -1323,8 +1284,14 @@ remote_env "$ROOT/bin/fm-procevent-remote-reply.sh" handle ios 3 "$CONFIG_RESULT
   || fail "remote config reread acknowledgement was not ingested"
 pass "remote inherited config retains and retries a failed live reread nudge"
 
+pending_reply_applied() { # <results-before>
+  local now_results pending_result
+  now_results=$(find "$PARENT/state/procevent-inbox" -name "$SID.*.result" 2>/dev/null | wc -l | tr -d ' ')
+  pending_result=$(find "$PARENT/state/procevent-inbox" -name "$SID.*.result" -print 2>/dev/null | sort | tail -1)
+  [ "$now_results" -gt "$1" ] && [ -n "$pending_result" ] && [ -f "${pending_result%.result}.handled" ]
+}
 resolve_ios_pending() {
-  local pending_record pending_corr pending_result pending_seq before_results now_results pending_seen
+  local pending_record pending_corr pending_result pending_seq before_results pending_seen
   for pending_record in "$PARENT/state/pending-replies"/*; do
     [ -f "$pending_record" ] || continue
     [ "$(grep '^task_id=' "$pending_record" | cut -d= -f2-)" = ios ] || continue
@@ -1337,16 +1304,7 @@ resolve_ios_pending() {
       remote_env "$ROOT/bin/fm-procevent.sh" start "$SID" >/dev/null 2>&1 &
     fi
     pending_seen=0
-    for _ in $(seq 1 800); do
-      now_results=$(find "$PARENT/state/procevent-inbox" -name "$SID.*.result" 2>/dev/null | wc -l | tr -d ' ')
-      pending_result=$(find "$PARENT/state/procevent-inbox" -name "$SID.*.result" -print 2>/dev/null | sort | tail -1)
-      if [ "$now_results" -gt "$before_results" ] && [ -n "$pending_result" ] \
-        && [ -f "${pending_result%.result}.handled" ]; then
-        pending_seen=1
-        break
-      fi
-      sleep 0.05
-    done
+    fm_test_wait_until --progress-file "$PARENT/state/procevent-inbox" -- pending_reply_applied "$before_results" && pending_seen=1
     [ "$pending_seen" -eq 1 ] \
       || fail "remote reply source did not capture a concurrent inheritance acknowledgment"
     pending_result=$(find "$PARENT/state/procevent-inbox" -name "$SID.*.result" -print | sort | tail -1)
@@ -1490,17 +1448,11 @@ FM_STATE_OVERRIDE="$WATCH_STATE" FM_SECONDMATE_LIVENESS_SECS=1 FM_POLL=1 \
   remote_env exec "$ROOT/bin/fm-watch.sh" \
   > "$TMP_ROOT/watch-liveness.out" 2> "$TMP_ROOT/watch-liveness.err" &
 watch_pid=$!
-watch_wait=0
-# Allow the watcher's 120-second relaunch bound plus startup and wake overhead.
-# A loaded portable runner can take more than 30 seconds for a healthy spawn.
-while kill -0 "$watch_pid" 2>/dev/null && [ "$watch_wait" -lt 7500 ]; do
-  sleep 0.02
-  watch_wait=$((watch_wait + 1))
-done
-if kill -0 "$watch_pid" 2>/dev/null; then
-  kill "$watch_pid" 2>/dev/null || true
-  fail "the watcher did not exit on its auto-relaunch wake within the bound"
-fi
+# The watcher exits on its auto-relaunch wake; its 120-second relaunch bound is
+# product behavior, and a loaded runner's spawn time is not, so wait on its exit.
+watch_gone() { ! kill -0 "$1" 2>/dev/null; }
+fm_test_wait_until --while-alive "$watch_pid" -- watch_gone "$watch_pid" \
+  || { kill "$watch_pid" 2>/dev/null || true; fail "the watcher did not exit on its auto-relaunch wake"; }
 wait "$watch_pid" \
   || fail "the liveness watcher leg exited non-zero: $(cat "$TMP_ROOT/watch-liveness.err")"
 watch_pid=''
@@ -1547,7 +1499,9 @@ FM_FAKE_SSH_MODE=unreachable FM_STATE_OVERRIDE="$WATCH_STATE_UNREACHABLE" \
   remote_env exec "$ROOT/bin/fm-watch.sh" \
   > "$TMP_ROOT/watch-unreachable.out" 2> "$TMP_ROOT/watch-unreachable.err" &
 watch_pid=$!
-sleep 4
+ssh_count_above() { [ "$(cat "$SSH_COUNT" 2>/dev/null || printf '0')" -gt "$1" ]; }
+fm_test_wait_until --while-alive "$watch_pid" -- ssh_count_above "$ssh_before" || true  # the kill -0 check below names an early exit
+sleep 4  # A negative window: the watcher must keep running through several unreachable probes.
 kill -0 "$watch_pid" 2>/dev/null \
   || fail "the watcher exited against an unreachable remote secondmate: $(cat "$TMP_ROOT/watch-unreachable.out" "$TMP_ROOT/watch-unreachable.err")"
 kill "$watch_pid" 2>/dev/null || true
@@ -1721,13 +1675,8 @@ liveness_lock="$PARENT/state/.secondmate-liveness-ios.lock"
 ( STATE="$PARENT/state" exec bash -c '. "$1" && fm_lock_acquire_wait "$2" && touch "$3" && exec sleep 120' \
     _ "$ROOT/bin/fm-wake-lib.sh" "$liveness_lock" "$TMP_ROOT/liveness.entered" ) &
 liveness_holder_pid=$!
-liveness_wait=0
-while [ ! -f "$TMP_ROOT/liveness.entered" ]; do
-  kill -0 "$liveness_holder_pid" 2>/dev/null || fail "liveness lock holder exited before acquiring the lock"
-  liveness_wait=$((liveness_wait + 1))
-  [ "$liveness_wait" -le 250 ] || fail "liveness lock holder never acquired the lock"
-  sleep 0.02
-done
+fm_test_wait_until --while-alive "$liveness_holder_pid" -- test -f "$TMP_ROOT/liveness.entered" \
+  || fail "liveness lock holder exited before acquiring the lock"
 liveness_owner=$liveness_holder_pid
 [ "$(cat "$liveness_lock/pid" 2>/dev/null)" = "$liveness_owner" ] \
   || fail "liveness lock holder did not own its acquired lock"
@@ -1754,25 +1703,15 @@ FM_HOME="$PARENT" /bin/bash -c '
 ' _ "$ROOT/bin/fm-wake-lib.sh" "$handoff_lock" "$TMP_ROOT/handoff.entered" \
   "$TMP_ROOT/handoff.release" &
 handoff_holder_pid=$!
-handoff_wait=0
-while [ ! -f "$TMP_ROOT/handoff.entered" ]; do
-  kill -0 "$handoff_holder_pid" 2>/dev/null || fail "handoff lock holder exited before acquiring the route lock"
-  handoff_wait=$((handoff_wait + 1))
-  [ "$handoff_wait" -le 250 ] || fail "handoff lock holder never acquired the route lock"
-  sleep 0.02
-done
+fm_test_wait_until --while-alive "$handoff_holder_pid" -- test -f "$TMP_ROOT/handoff.entered" \
+  || fail "handoff lock holder exited before acquiring the route lock"
 rm -f "$TMUX_STATE" "$TMP_ROOT/launch.entered" "$TMP_ROOT/launch.release"
 FM_FAKE_SSH_MODE=launch-block remote_env "$ROOT/bin/fm-spawn.sh" ios --secondmate \
   > "$TMP_ROOT/spawn-retirement.out" 2>&1 &
 spawn_retirement_pid=$!
-launch_deadline=$((SECONDS + 120))
-# The respawn performs readiness and inheritance jobs before launch; bound the
-# wait in wall clock for the same reason as the other blocked writes above.
-while [ ! -f "$TMP_ROOT/launch.entered" ]; do
-  kill -0 "$spawn_retirement_pid" 2>/dev/null || fail "remote respawn exited before its blocked launch"
-  [ "$SECONDS" -lt "$launch_deadline" ] || fail "remote respawn never reached its blocked launch"
-  sleep 0.05
-done
+# The respawn performs readiness and inheritance jobs before launch.
+fm_test_wait_until --while-alive "$spawn_retirement_pid" -- test -f "$TMP_ROOT/launch.entered" \
+  || fail "remote respawn exited before its blocked launch"
 cp "$PARENT/state/ios.meta" "$TMP_ROOT/respawn-blocked.meta"
 cp "$PARENT/data/secondmates.md" "$TMP_ROOT/respawn-blocked.registry"
 if remote_env "$ROOT/bin/fm-teardown.sh" ios > "$TMP_ROOT/teardown-respawn-busy.out" 2>&1; then
@@ -1793,14 +1732,8 @@ fi
 FM_FAKE_SSH_MODE=retire-lost-slot remote_env "$ROOT/bin/fm-teardown.sh" ios \
   > "$TMP_ROOT/teardown-serialized.out" 2> "$TMP_ROOT/teardown-serialized.err" &
 teardown_pid=$!
-retirement_wait=0
-while [ ! -f "$PARENT/state/.control-ios.lock/pid" ]; do
-  kill -0 "$teardown_pid" 2>/dev/null \
-    || fail "remote retirement exited before handoff serialization: $(cat "$TMP_ROOT/teardown-serialized.out")"
-  retirement_wait=$((retirement_wait + 1))
-  [ "$retirement_wait" -le 250 ] || fail "remote retirement never acquired its lifecycle lock"
-  sleep 0.02
-done
+fm_test_wait_until --while-alive "$teardown_pid" -- test -f "$PARENT/state/.control-ios.lock/pid" \
+  || fail "remote retirement exited before handoff serialization: $(cat "$TMP_ROOT/teardown-serialized.out")"
 kill -0 "$teardown_pid" 2>/dev/null || fail "remote retirement bypassed an active backlog handoff"
 touch "$TMP_ROOT/handoff.release"
 wait "$handoff_holder_pid" || fail "handoff lock holder failed to release"

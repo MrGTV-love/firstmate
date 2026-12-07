@@ -211,7 +211,7 @@ run_bootstrap_timeout_case() {
       local tries
       if [ "${FM_FAKE_GIT_WAIT_FOR_FLEET_START:-}" = 1 ] && [ -n "${FM_FAKE_FLEET_SYNC_STARTED_MARKER:-}" ]; then
         tries=0
-        while [ "$tries" -lt 5 ] && [ ! -e "$FM_FAKE_FLEET_SYNC_STARTED_MARKER" ]; do
+        while [ "$tries" -lt 5 ] && [ ! -e "$FM_FAKE_FLEET_SYNC_STARTED_MARKER" ]; do  # fixed-wait: negative-assertion - gives a wrongly early fleet sync a window to start before git records it
           command sleep 0.01
           tries=$((tries + 1))
         done
@@ -247,7 +247,7 @@ assert_timeout_report() {
   timeout=${timing%% *}
   elapsed=${timing#* }
   [ "$timeout" -eq "$expected_timeout" ] || fail "expected timeout=${expected_timeout}s, got timeout=${timeout}s"
-  [ "$elapsed" -ge "$timeout" ] || fail "expected elapsed >= timeout, got elapsed=${elapsed}s timeout=${timeout}s"
+  [ "$elapsed" -ge "$timeout" ] || fail "expected elapsed >= timeout, got elapsed=${elapsed}s timeout=${timeout}s"  # fixed-wait: product-timeout - compares the reported elapsed with the reported product timeout; not a wait
 }
 
 # Each row (fields are '^'-separated; the install URL contains a literal '|'):
@@ -1804,7 +1804,7 @@ if [ "\${3-}" = detach ] && [ "\${@: -2:1}" = _start ] && [ "\${@: -1}" = proc-g
   : > '$case_dir/cold-started'
   deadline=\$((SECONDS + \${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}))
   while [ ! -e '$case_dir/cold-release' ]; do
-    [ "\$SECONDS" -lt "\$deadline" ] || { : > '$case_dir/cold-expired'; exit 124; }
+    [ "\$SECONDS" -lt "\$deadline" ] || { : > '$case_dir/cold-expired'; exit 124; }  # fixed-wait: pacing - launch stub leak cap (tests/lib.sh); the release file ends it
     sleep 0.05
   done
 fi
@@ -1910,7 +1910,7 @@ bootstrap_with_limit finite env PATH="$4" FM_BACKEND=tmux FM_HOME="$case_dir/hom
   "$case_dir/bin/fm-bootstrap.sh" > "$case_dir/bootstrap.out" 2>&1
 printf '%s\n' "$?" > "$case_dir/ready"
 deadline=$((SECONDS + FM_TEST_STUB_MAX_BLOCK_SECONDS))
-while [ ! -e "$case_dir/release" ] && [ "$SECONDS" -lt "$deadline" ]; do sleep 0.1; done
+while [ ! -e "$case_dir/release" ] && [ "$SECONDS" -lt "$deadline" ]; do sleep 0.1; done  # fixed-wait: pacing - child suite leak cap (tests/lib.sh); the release file ends it
 SH
   probe=$(fm_test_sampler_probe) || fail "could not write the sampler probe"
   (

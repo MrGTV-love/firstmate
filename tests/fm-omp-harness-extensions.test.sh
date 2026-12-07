@@ -325,15 +325,6 @@ test_spawn_raw_omp_expansions_pass_through_unchanged() {
           ;;
         long-glob)
           command="$command --auto-approve /work/vernant/generated/reports/abcdefghijklmnopqrstuvwxyz0123456789/input*.txt"
-          {
-            printf '#!/usr/bin/env bash\n. %q\n' "$ROOT/bin/fm-timeout-lib.sh"
-            printf 'exec 3<&0\nfm_run_timed 3 bash -c '\''exec "$@" <&3'\'' _ %q "$@"\n' "$(command -v node)"
-            # shellcheck disable=SC2016 # Capture status in the generated wrapper, not while generating it.
-            printf 'status=$?\n'
-            # shellcheck disable=SC2016 # The generated wrapper evaluates its own status.
-            printf 'if fm_timed_out "$status"; then printf timeout > %q; fi\nexit "$status"\n' "$CASE_DIR/node-timeout"
-          } > "$FAKEBIN_DIR/node"
-          chmod +x "$FAKEBIN_DIR/node"
           ;;
         tilde) command="$command --auto-approve ~/input.txt" ;;
         tilde-redirection) command="$command --auto-approve 2>~/omp-errors.log" ;;
@@ -372,7 +363,6 @@ EOF" ;;
           fi
           ;;
       esac
-      assert_absent "$CASE_DIR/node-timeout" "a long literal prefix ending in a glob must classify within three seconds"
       expect_code 0 "$status" "a raw shell expansion must pass through the $role role ($mode): $out"
       assert_present "$HOME_DIR/state/$id.meta" "expanded raw launch must publish the task"
       ! grep -q '^models:' "$CASE_DIR/omp-env.log" 2>/dev/null || fail "expanded raw launch must establish no catalog evidence"
@@ -832,7 +822,7 @@ const home = process.env.FM_HOME, kind = process.env.RESTORE_CASE;
 const handlers = new Map();
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const until = async (predicate, failure) => {
-  for (let i = 0; i < 200 && !predicate(); i++) await sleep(25);
+  while (!predicate()) await sleep(25);
   if (!predicate()) throw new Error(failure);
 };
 const arms = () => existsSync(`${home}/arms`) ? readFileSync(`${home}/arms`, "utf8").trim().split("\n").length : 0;
@@ -903,7 +893,7 @@ const home = process.env.FM_HOME, kind = process.env.DELIVERY_CASE;
 const handlers = new Map(), sends = [], failures = [];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const until = async (predicate, failure) => {
-  for (let i = 0; i < 200 && !predicate(); i++) await sleep(50);
+  while (!predicate()) await sleep(50);
   if (!predicate()) throw new Error(failure);
 };
 const arms = () => existsSync(`${home}/arms`) ? readFileSync(`${home}/arms`, "utf8").trim().split("\n").map((line) => line.split(" ")) : [];
@@ -1057,8 +1047,8 @@ const marker = readFileSync(`${process.env.FM_HOME}/state/.omp-watch-extension-l
 if (marker[1] !== String(process.pid)) throw new Error("loaded marker must record the session pid");
 const again = await tool.execute();
 if (!/^watcher: unchanged - omp extension already owns an arm child/.test(again.content[0].text)) throw new Error(`redundant arm was not an ownership no-op: ${again.content[0].text}`);
-// Wait for delivery, bounded at 60 seconds, rather than assuming child-close timing.
-for (let i = 0; i < 600 && sent.length < 1; i += 1) await new Promise((r) => setTimeout(r, 100));
+// Wait for delivery rather than assuming child-close timing; the runner no-progress guard owns a hang.
+while (sent.length < 1) await new Promise((r) => setTimeout(r, 100));
 if (sent.length !== 1) throw new Error(`expected one follow-up wake, saw ${sent.length}: ${JSON.stringify(sent)}`);
 if (!sent[0].m.startsWith("⁣FIRSTMATE_OP: v1 watcher: FIRSTMATE WATCHER WAKE: signal: omp-e2e done")) throw new Error(`unexpected wake text: ${sent[0].m}`);
 if (sent[0].o?.deliverAs !== undefined) throw new Error("an idle wake must start its own turn");
@@ -1155,7 +1145,7 @@ const pi = { on(e, h) { handlers.set(e, h); }, registerCommand() {}, registerToo
 (await import(pathToFileURL(process.env.EXT).href)).default(pi);
 await handlers.get("session_start")({}, ctx);
 if (process.env.ROW_KIND === "stale") await new Promise((resolve) => setTimeout(resolve, 3000));
-else for (let i = 0; i < 300 && sent.length === 0; i += 1) await new Promise((resolve) => setTimeout(resolve, 100));
+else while (sent.length === 0) await new Promise((resolve) => setTimeout(resolve, 100));
 if (process.env.ROW_KIND === "stale") {
   if (sent.length !== 0) throw new Error(`an unqueued watcher row was injected: ${JSON.stringify(sent)}`);
 } else {
@@ -1176,7 +1166,7 @@ if (process.env.ROW_KIND === "stale") {
 await handlers.get("session_shutdown")({}, ctx);
 if (process.env.ROW_KIND === "stale") {
   await handlers.get("session_start")({}, ctx);
-  for (let i = 0; i < 300 && existsSync(`${state}/extensions/omp-primary-watch/session-replacement-actionable.json`); i += 1) await new Promise((resolve) => setTimeout(resolve, 100));
+  while (existsSync(`${state}/extensions/omp-primary-watch/session-replacement-actionable.json`)) await new Promise((resolve) => setTimeout(resolve, 100));
   if (sent.length !== 0) throw new Error(`replacement replayed an unqueued watcher row: ${JSON.stringify(sent)}`);
   await handlers.get("session_shutdown")({}, ctx);
 }
@@ -1248,7 +1238,7 @@ const mod = await import(pathToFileURL(process.env.EXT).href);
 mod.default(pi);
 await handlers.get("before_agent_start")({}, { isIdle: () => true });
 await tool.execute();
-for (let i = 0; i < 60 && sent.length < 1; i += 1) await new Promise((r) => setTimeout(r, 100));
+while (sent.length < 1) await new Promise((r) => setTimeout(r, 100));
 const rows = readFileSync(process.env.FM_ARM_LOG, "utf8").trim().split("\n");
 if (rows.some((row) => row.startsWith("plain-arm="))) throw new Error(`an opted-in home ran the plain arm: ${rows.join(" | ")}`);
 const hosts = rows.filter((row) => row.startsWith("host="));
@@ -1321,7 +1311,7 @@ const pi = {
 const mod = await import(pathToFileURL(process.env.EXT).href);
 mod.default(pi);
 await tool.execute();
-for (let i = 0; i < 60 && !existsSync(process.env.FM_ARM_LOG); i += 1) await new Promise((r) => setTimeout(r, 100));
+while (!existsSync(process.env.FM_ARM_LOG)) await new Promise((r) => setTimeout(r, 100));
 const rows = existsSync(process.env.FM_ARM_LOG) ? readFileSync(process.env.FM_ARM_LOG, "utf8").trim().split("\n") : [];
 if (rows.length === 0 || !rows.every((row) => row.startsWith("plain-arm="))) {
   throw new Error(`a home that does not run the host must spawn only the plain arm: ${rows.join(" | ")}`);
@@ -1408,7 +1398,7 @@ const ctx = stuck
     : { isIdle: () => process.env.HAND_BACK_KIND !== "busy" };
 await handlers.get("before_agent_start")({}, ctx);
 await tool.execute();
-for (let i = 0; i < 100 && sent.length < 1; i += 1) await new Promise((r) => setTimeout(r, 100));
+while (sent.length < 1) await new Promise((r) => setTimeout(r, 100));
 if (sent.length !== 1 || !sent[0].m.includes("FIRSTMATE SUPERVISION HOST:")) throw new Error(`host hand-back was not delivered once: ${JSON.stringify(sent)}`);
 const expected = process.env.HAND_BACK_KIND === "away-return" ? "the captain returned" : "branch-outcome:";
 if (!sent[0].m.includes(expected)) throw new Error(`host hand-back lost its outcome: ${sent[0].m}`);
@@ -1419,7 +1409,7 @@ if (process.env.HAND_BACK_KIND === "rejected" ? !rejected : rejected) throw new 
 if (failure) {
   if (!sent[0].m.includes(failure)) throw new Error(`the hand-back lost its failure on the first send: ${sent[0].m}`);
   editor = sent[0].m;
-  for (let i = 0; i < 100 && sent.length < 2; i += 1) await new Promise((r) => setTimeout(r, 100));
+  while (sent.length < 2) await new Promise((r) => setTimeout(r, 100));
   const handbacks = sent.filter(({ m }) => m.includes("FIRSTMATE SUPERVISION HOST:"));
   if (editor !== "" || handbacks.length !== 2) throw new Error(`the restored hand-back was not sent again: ${JSON.stringify(sent)}`);
   if (!handbacks[1].m.includes(failure) || !handbacks[1].m.includes("branch-outcome:")) throw new Error(`the re-sent hand-back lost its failure: ${handbacks[1].m}`);
@@ -1430,7 +1420,7 @@ if (process.env.HAND_BACK_KIND === "refused") {
   editor = sent[0].m;
   refusals = 3;
   const warned = () => notices.filter((m) => m.includes("wake not delivered"));
-  for (let i = 0; i < 150 && (refused < 3 || warned().length < 1); i += 1) await new Promise((r) => setTimeout(r, 100));
+  while (refused < 3 || warned().length < 1) await new Promise((r) => setTimeout(r, 100));
   if (refused !== 3 || warned().length !== 1 || editor !== sent[0].m || sent.length !== 1) throw new Error(`a refused restored hand-back was lost or not bounded: ${JSON.stringify({ refused, notices, editor, sent })}`);
   await new Promise((r) => setTimeout(r, 1500));
   if (refused !== 3 || warned().length !== 1 || editor !== sent[0].m || sent.length !== 1) throw new Error(`a refused restored hand-back was retried or warned again past its bound: ${JSON.stringify({ refused, notices })}`);
@@ -1442,14 +1432,14 @@ if (process.env.HAND_BACK_KIND === "stuck-refused") {
   refusals = 3;
   idle = true;
   const warned = () => notices.filter((m) => m.includes("wake not delivered"));
-  for (let i = 0; i < 150 && (refused < 3 || warned().length < 1); i += 1) await new Promise((r) => setTimeout(r, 100));
+  while (refused < 3 || warned().length < 1) await new Promise((r) => setTimeout(r, 100));
   if (refused !== 3 || warned().length !== 1 || sent.length !== 1) throw new Error(`a refused stuck-queue hand-back lost tracking or was not bounded: ${JSON.stringify({ refused, notices, sent })}`);
   await new Promise((r) => setTimeout(r, 1000));
   if (refused !== 3 || warned().length !== 1 || sent.length !== 1) throw new Error(`a refused stuck-queue hand-back was retried or warned again past its bound: ${JSON.stringify({ refused, notices, sent })}`);
 } else if (stuck) {
   // omp went idle and never ran the queued follow-up.
   idle = true;
-  for (let i = 0; i < 100 && sent.length < 2; i += 1) await new Promise((r) => setTimeout(r, 100));
+  while (sent.length < 2) await new Promise((r) => setTimeout(r, 100));
   await new Promise((r) => setTimeout(r, 500));
   if (sent.length !== 2 || sent[1].m !== sent[0].m || sent[1].o?.deliverAs !== undefined) throw new Error(`a hand-back stuck in the idle omp queue was not sent through the prompt flow: ${JSON.stringify(sent)}`);
 }

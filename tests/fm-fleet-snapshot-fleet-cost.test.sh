@@ -131,7 +131,7 @@ if [ "${FM_TEST_HUNG_SOURCE:-}" = "$source_name" ]; then
   exec python3 -c 'import signal; signal.pause()'
 fi
 n=0
-while [ "$n" -lt "${FM_TEST_DILATION:-1}" ]; do
+while [ "$n" -lt "${FM_TEST_DILATION:-1}" ]; do  # fixed-wait: pacing - the fake read emits paced progress lines; not a wait
   sleep 0.6
   printf 'source progress\n' >&2
   n=$((n + 1))

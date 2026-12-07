@@ -44,30 +44,26 @@ capture() {
   "$TMUX" -L "$SOCKET" capture-pane -p -t "$SESSION" -S -600 2>/dev/null || true
 }
 
+# These waits have no wall bound: each ends when Pi exits, and the runner's
+# no-progress guard owns a hang.
+pi_running() {
+  "$TMUX" -L "$SOCKET" has-session -t "$SESSION" 2>/dev/null && ! capture | grep -Fq 'PI_EXIT='
+}
+
 wait_for_text() {
-  local expected=$1 attempts=${2:-120} i=0
-  while [ "$i" -lt "$attempts" ]; do
-    if capture | grep -Fq "$expected"; then
-      return 0
-    fi
+  local expected=$1
+  until capture | grep -Fq "$expected"; do
+    pi_running || { capture >&2; return 1; }
     sleep 0.5
-    i=$((i + 1))
   done
-  capture >&2
-  return 1
 }
 
 wait_for_exact_line() {
-  local expected=$1 attempts=${2:-120} i=0
-  while [ "$i" -lt "$attempts" ]; do
-    if capture | grep -Fxq " $expected"; then
-      return 0
-    fi
+  local expected=$1
+  until capture | grep -Fxq " $expected"; do
+    pi_running || { capture >&2; return 1; }
     sleep 0.5
-    i=$((i + 1))
   done
-  capture >&2
-  return 1
 }
 
 lab_pid_is_safe() {
@@ -106,14 +102,9 @@ send_prompt() {
   "$TMUX" -L "$SOCKET" send-keys -t "$SESSION" Enter
 }
 
+pid_dead() { ! kill -0 "$1" 2>/dev/null; }
 wait_pid_dead() {
-  local pid=$1 i=0
-  while [ "$i" -lt 50 ]; do
-    kill -0 "$pid" 2>/dev/null || return 0
-    sleep 0.1
-    i=$((i + 1))
-  done
-  return 1
+  fm_test_wait_until --while-alive "$1" -- pid_dead "$1"
 }
 
 run_ahoy_case() {
@@ -274,35 +265,32 @@ mkdir -p "$HOME_DIR/state" "$HOME_DIR/config"
 "$TMUX" -L "$SOCKET" new-session -d -s "$SESSION" -c "$PROJECT" \
   "env FM_HOME='$HOME_DIR' FM_ROOT_OVERRIDE='$PROJECT' FM_POLL=1 FM_SIGNAL_GRACE=0 FM_HEARTBEAT=600 bash -lc 'printf \"%s\\n\" \"\$\$\" > \"\$FM_HOME/state/.lock\"; pi --approve --no-session --no-context-files --no-extensions -e .pi/extensions/fm-calm.ts -e .pi/extensions/fm-primary-turnend-guard.ts -e .pi/extensions/fm-primary-pi-watch.ts --model openai-codex/gpt-5.6-sol --thinking low; rc=\$?; printf \"PI_EXIT=%s\\n\" \"\$rc\"; sleep 300'"
 
-i=0
-while [ "$i" -lt 120 ]; do
+while pi_running; do
   [ -f "$HOME_DIR/state/.pi-turnend-extension-loaded" ] && [ -f "$HOME_DIR/state/.pi-watch-extension-loaded" ] && break
   sleep 0.5
-  i=$((i + 1))
 done
 [ -f "$HOME_DIR/state/.pi-turnend-extension-loaded" ] || fail "Pi turn-end extension did not load"
 [ -f "$HOME_DIR/state/.pi-watch-extension-loaded" ] || fail "Pi watcher extension did not load"
-wait_for_text "(openai-codex)" 120 || fail "Pi did not reach its ready composer"
+wait_for_text "(openai-codex)" || fail "Pi did not reach its ready composer"
 sleep 1
 
 if [ "$WATCH_ONLY" -eq 0 ]; then
   send_prompt "/calm"
   sleep 0.2
   send_prompt "Reply exactly CALM_LIVE_WORKING_VISIBLE"
-  i=0
-  while [ "$i" -lt 240 ]; do
+  # The ship shows only while the run works; a settled reply without it ends the wait.
+  while pi_running; do
     pane=$(capture)
-    if printf '%s\n' "$pane" | grep -Fq '╲▁▁▁╱'; then
+    if printf '%s\n' "$pane" | grep -Fq '╲▁▁▁╱' || printf '%s\n' "$pane" | grep -Fxq " CALM_LIVE_WORKING_VISIBLE"; then
       break
     fi
     sleep 0.05
-    i=$((i + 1))
   done
   printf '%s\n' "$pane" | grep -Fq '╲▁▁▁╱' \
     || fail "Calm did not show the working ship on the credentialed provider path"
   printf '%s\n' "$pane" | grep -Fq "Working..." \
     && fail "Calm left Pi's stock working row visible on the credentialed provider path"
-  wait_for_exact_line "CALM_LIVE_WORKING_VISIBLE" 120 \
+  wait_for_exact_line "CALM_LIVE_WORKING_VISIBLE" \
     || fail "Pi did not settle the Calm working-ship provider probe"
   pane=$(capture)
   printf '%s\n' "$pane" | grep -Fq '╲▁▁▁╱' \
@@ -315,14 +303,12 @@ fi
 
 : > "$HOME_DIR/state/pi-e2e.meta"
 send_prompt "Start supervision with fm_watch_arm_pi and never use bash to arm supervision. Three watcher notifications will name LIVE_WAKE_1 through LIVE_WAKE_3. After each one, run bin/fm-wake-drain.sh, handle and acknowledge it, then reply exactly HANDLED_1, HANDLED_2, or HANDLED_3 to match that notification."
-i=0
-while [ "$i" -lt 120 ]; do
+while pi_running; do
   pane=$(capture)
   if printf '%s\n' "$pane" | grep -Eq 'watcher: started Pi extension arm child|Pi extension already owns an arm child'; then
     break
   fi
   sleep 0.5
-  i=$((i + 1))
 done
 printf '%s\n' "$pane" | grep -Eq 'watcher: started Pi extension arm child|Pi extension already owns an arm child' \
   || fail "Pi did not render the initial watcher ownership result"
@@ -330,19 +316,17 @@ printf '%s\n' "$pane" | grep -Eq 'watcher: started Pi extension arm child|Pi ext
 wake_number=1
 while [ "$wake_number" -le 3 ]; do
   printf 'done: pi live e2e LIVE_WAKE_%s\n' "$wake_number" >> "$HOME_DIR/state/pi-e2e.status"
-  i=0
   cycle_count=0
-  while [ "$i" -lt 240 ]; do
+  while pi_running; do
     if [ -f "$HOME_DIR/state/.watch-cycle-exits.log" ]; then
       cycle_count=$(grep -Ec 'reason=actionable-signal.*successor=started:[0-9]+' "$HOME_DIR/state/.watch-cycle-exits.log" 2>/dev/null || true)
     fi
     [ "$cycle_count" -ge "$wake_number" ] && break
     sleep 0.5
-    i=$((i + 1))
   done
   [ "$cycle_count" -ge "$wake_number" ] \
     || fail "Pi extension did not ledger-link successor $wake_number after its actionable close"
-  wait_for_exact_line "HANDLED_$wake_number" 120 \
+  wait_for_exact_line "HANDLED_$wake_number" \
     || fail "Pi did not drain and settle notification $wake_number after its extension-owned successor started"
   wake_number=$((wake_number + 1))
 done
@@ -380,7 +364,7 @@ printf '%s\n' "$alarm" | grep -Fq 'WATCHER DOWN - SUPERVISION IS OFF' \
 "$TMUX" -L "$SOCKET" send-keys -t "$SESSION" -l '/quit'
 sleep 1
 "$TMUX" -L "$SOCKET" send-keys -t "$SESSION" Enter
-wait_for_text "PI_EXIT=0" 60 || fail "Pi did not exit cleanly"
+wait_for_text "PI_EXIT=0" || fail "Pi did not exit cleanly"
 wait_pid_dead "$watcher_pid" || fail "watcher child survived clean Pi exit"
 wait_pid_dead "$arm_pid" || fail "arm child survived clean Pi exit"
 

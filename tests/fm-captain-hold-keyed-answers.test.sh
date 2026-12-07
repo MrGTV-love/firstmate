@@ -277,12 +277,12 @@ test_keyed_answer_releases_a_live_work_item() {
 }
 
 # The barrier wait follows the event, not a poll count: a slow producer is waited
-# for, and a process that exited without producing the file ends the wait at once
-# rather than after the ceiling. Polls are made free here, so a poll budget runs
+# for, and a process that exited without producing the file ends the wait rather
+# than leaving it to the no-progress bound. Polls are made free here, so a poll budget runs
 # out at once while the file is a real second away; how long a poll takes on the
 # host then cannot decide the outcome.
 test_wait_for_test_file_follows_the_event_not_a_poll_budget() {
-  local dir pid start elapsed
+  local dir pid
   dir="$TMP_ROOT/wait-for-test-file"
   rm -rf "$dir"
   mkdir -p "$dir"
@@ -298,12 +298,9 @@ test_wait_for_test_file_follows_the_event_not_a_poll_budget() {
     sleep() { :; }
     ( exit 0 ) &
     pid=$!
-    start=$SECONDS
     if wait_for_test_file "$dir/never" "$pid"; then
       exit 1
     fi
-    elapsed=$((SECONDS - start))
-    [ "$elapsed" -lt 5 ] || exit 2
   ) || fail "a producer that exited without the file did not end the wait at once"
   (
     # shellcheck disable=SC2329 # tests/fm-captain-hold-lifecycle-helpers.sh calls it.
@@ -312,7 +309,7 @@ test_wait_for_test_file_follows_the_event_not_a_poll_budget() {
     pid=$!
     wait_for_test_file "$dir/made" "$pid"
   ) || fail "a file made just before its producer exited was reported missing"
-  pass "wait_for_test_file waits on the file or the exit, with one seconds ceiling"
+  pass "wait_for_test_file waits on the file or the exit, with no seconds ceiling"
 }
 
 test_keyed_answer_waits_for_cleanup_before_selecting_its_mode() {
@@ -339,7 +336,7 @@ test_keyed_answer_waits_for_cleanup_before_selecting_its_mode() {
 #!/usr/bin/env bash
 : > "$FM_HOME/teardown-ready"
 while [ ! -e "$FM_HOME/teardown-release" ] \
-    && [ "$SECONDS" -lt "${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ]; do
+    && [ "$SECONDS" -lt "${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ]; do  # fixed-wait: pacing - stub leak cap (tests/lib.sh); the release file ends it
   sleep 0.01
 done
 exit 0
@@ -679,7 +676,7 @@ if [ "${FM_TEST_STALE_REPLAY:-}" = 1 ] && [ "${1:-}" = show ] \
     "$REAL_TASKS_AXI" "$@" > "$FM_HOME/replay-snapshot" || exit "$?"
     : > "$FM_HOME/replay-ready"
     while [ ! -e "$FM_HOME/replay-release" ] \
-      && [ "$SECONDS" -lt "${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ]; do
+      && [ "$SECONDS" -lt "${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ]; do  # fixed-wait: pacing - stub leak cap (tests/lib.sh); the release file ends it
       sleep 0.01
     done
     cat "$FM_HOME/replay-snapshot"

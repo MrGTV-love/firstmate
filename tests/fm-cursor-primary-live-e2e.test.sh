@@ -91,25 +91,26 @@ pane_text() {
   "$REAL_TMUX" -L "$SOCKET" capture-pane -p -t primary 2>/dev/null
 }
 
-wait_for_file() {  # <path> <seconds> <what>
-  local path=$1 limit=$2 what=$3 i=0
-  while [ "$i" -lt "$((limit * 2))" ]; do
-    [ -e "$path" ] && return 0
-    sleep 0.5
-    i=$((i + 1))
-  done
-  harness_fail "$what did not appear within ${limit}s"
+# These waits have no bound; the Cursor session ending is what fails them.
+primary_alive() {
+  "$REAL_TMUX" -L "$SOCKET" has-session -t primary 2>/dev/null
 }
 
-wait_for_pane() {  # <needle> <seconds> <what>
-  local needle=$1 limit=$2 what=$3 i=0
-  while [ "$i" -lt "$((limit * 2))" ]; do
-    case "$(pane_text)" in *"$needle"*) return 0 ;; esac
+wait_for_file() {  # <path> <what>
+  local path=$1 what=$2
+  until [ -e "$path" ]; do
+    primary_alive || harness_fail "$what never appeared: the Cursor session ended"
     sleep 0.5
-    i=$((i + 1))
   done
-  printf 'pane at failure:\n%s\n' "$(pane_text)" >&2
-  harness_fail "$what did not appear within ${limit}s"
+}
+
+wait_for_pane() {  # <needle> <what>
+  local needle=$1 what=$2
+  while :; do
+    case "$(pane_text)" in *"$needle"*) return 0 ;; esac
+    primary_alive || harness_fail "$what never appeared: the Cursor session ended"
+    sleep 0.5
+  done
 }
 
 submit() {  # <text>
@@ -120,28 +121,28 @@ submit() {  # <text>
 
 # --- 1. run-tier session start ----------------------------------------------
 
-wait_for_file "$HOME_DIR/state/.lock" 180 "the fleet session lock"
+wait_for_file "$HOME_DIR/state/.lock" "the fleet session lock"
 LOCK_PID=$(cat "$HOME_DIR/state/.lock" 2>/dev/null)
 PANE_PID=$("$REAL_TMUX" -L "$SOCKET" display-message -p -t primary '#{pane_pid}' 2>/dev/null)
 [ -n "$LOCK_PID" ] && [ "$LOCK_PID" = "$PANE_PID" ] \
   || harness_fail "the session lock must be owned by the Cursor pane process (lock=$LOCK_PID pane=$PANE_PID); Cursor is not resolving in the session-lock ancestry"
 pass "cursor primary: the sessionStart hook takes the fleet lock as the Cursor process itself"
 
-wait_for_file "$HOME_DIR/state/.session-start-complete" 240 "the completed session-start record"
+wait_for_file "$HOME_DIR/state/.session-start-complete" "the completed session-start record"
 pass "cursor primary: the run-tier session start completes every stage"
 
 submit "Answer only from the context you were given at session start. Do not run any command. Reply with the exact live marker token you can see, and nothing else."
-wait_for_pane "$MARKER" 180 "the session-start digest marker quoted back from model context"
+wait_for_pane "$MARKER" "the session-start digest marker quoted back from model context"
 pass "cursor primary: sessionStart additional_context reaches model context before the first turn"
 
 # --- 2. the stop-hook park ---------------------------------------------------
 
 # The turn that just ended must have parked, armed a watcher, and delivered a
 # real wake as one follow-up carrying the operational watcher kind.
-wait_for_pane "FIRSTMATE_OP: v1 watcher:" 300 "a watcher wake delivered as a stop-hook follow-up"
+wait_for_pane "FIRSTMATE_OP: v1 watcher:" "a watcher wake delivered as a stop-hook follow-up"
 pass "cursor primary: the stop-hook park delivers a real watcher wake as one follow-up"
 
-wait_for_file "$HOME_DIR/state/.cursor-park-owner" 60 "the park ownership record"
+wait_for_file "$HOME_DIR/state/.cursor-park-owner" "the park ownership record"
 PARK_PID=$(sed -n 's/^seq=[0-9][0-9]* pid=\([0-9][0-9]*\) .*/\1/p' "$HOME_DIR/state/.cursor-park-owner")
 [ -n "$PARK_PID" ] || harness_fail "the park never recorded an owner pid"
 BEAT="$HOME_DIR/state/.last-watcher-beat"
@@ -156,21 +157,20 @@ park_seq() {
 
 BEFORE_SEQ=$(park_seq)
 submit "Reply with exactly the token CAPTAIN_INTERRUPT and nothing else. Do not run any command."
-wait_for_pane "CAPTAIN_INTERRUPT" 180 "the captain message answered while the hook was parked"
+wait_for_pane "CAPTAIN_INTERRUPT" "the captain message answered while the hook was parked"
 # The new park claims only when that answering turn ENDS, so wait for the baton
 # rather than racing it.
 AFTER_SEQ=$BEFORE_SEQ
-i=0
-while [ "$i" -lt 240 ]; do
+while :; do
   AFTER_SEQ=$(park_seq)
   [ -n "$AFTER_SEQ" ] && [ "$AFTER_SEQ" -gt "$BEFORE_SEQ" ] && break
+  primary_alive || break
   sleep 0.5
-  i=$((i + 1))
 done
 [ -n "$AFTER_SEQ" ] && [ "$AFTER_SEQ" -gt "$BEFORE_SEQ" ] \
   || harness_fail "a captain message mid-park must claim a newer park generation (before=$BEFORE_SEQ after=$AFTER_SEQ)"
-# Give the older park one poll interval to observe the newer stop's claim.
-sleep 5
+# Wait for the older park to observe the newer stop's claim and stand down.
+until [ "$(pgrep -f "$HOME_DIR/bin/fm-turnend-guard-cursor.sh" 2>/dev/null | wc -l | tr -d ' ')" -le 1 ]; do sleep 0.5; done
 LIVE_PARKS=$(pgrep -f "$HOME_DIR/bin/fm-turnend-guard-cursor.sh" 2>/dev/null | wc -l | tr -d ' ')
 [ "${LIVE_PARKS:-0}" -le 1 ] \
   || harness_fail "an older park leaked after the newer stop claim: $LIVE_PARKS park processes are alive, and each could deliver a stale duplicate wake"
@@ -204,7 +204,7 @@ case "$COMPOSER_OUT" in
 esac
 [ "$INJECT_RC" -eq 0 ] \
   || harness_fail "the away-mode escalation could not confirm delivery into the Cursor pane (rc=$INJECT_RC): $COMPOSER_OUT"
-wait_for_pane "$AWAY_TOKEN" 180 "the away-mode escalation processed by the Cursor primary"
+wait_for_pane "$AWAY_TOKEN" "the away-mode escalation processed by the Cursor primary"
 pass "cursor primary: an away-mode escalation is delivered, confirmed, and processed"
 
 rm -f "$HOME_DIR/state/.afk"

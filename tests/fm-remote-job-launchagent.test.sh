@@ -37,8 +37,7 @@ case "$last" in
   */.seq-claims/[0-9]*)
     if [ -n "${FM_TEST_SWEEP_GATE:-}" ] && mkdir "$FM_TEST_SWEEP_GATE.once" 2>/dev/null; then
       : > "$FM_TEST_SWEEP_GATE"
-      for _ in $(seq 1 1200); do
-        [ -f "$FM_TEST_SWEEP_GATE.release" ] && break
+      until [ -f "$FM_TEST_SWEEP_GATE.release" ] || ! kill -0 "$FM_TEST_OWNER_PID" 2>/dev/null; do
         /bin/sleep 0.05
       done
     fi
@@ -66,8 +65,7 @@ cat > "$STUB_BIN/mv" <<'SH'
 last=${!#}
 if [ "$last" = "$FM_TEST_STATE/worker.lock/pid" ] && [ -f "$FM_TEST_OWNER_GATE" ]; then
   : > "$FM_TEST_OWNER_GATE.observed"
-  for _ in $(seq 1 400); do
-    [ -f "$FM_TEST_OWNER_GATE.release" ] && break
+  until [ -f "$FM_TEST_OWNER_GATE.release" ] || ! kill -0 "$FM_TEST_OWNER_PID" 2>/dev/null; do
     /bin/sleep 0.05
   done
   [ -f "$FM_TEST_OWNER_GATE.release" ] || exit 1
@@ -87,10 +85,7 @@ stop_tracked() {
   local pid
   pid=$(tracked_pid) || { rm -f "$FM_TEST_TRACKED"; return 0; }
   kill -TERM "$pid" 2>/dev/null || true
-  for _ in $(seq 1 200); do
-    kill -0 "$pid" 2>/dev/null || break
-    /bin/sleep 0.05
-  done
+  while kill -0 "$pid" 2>/dev/null; do /bin/sleep 0.05; done
   rm -f "$FM_TEST_TRACKED"
 }
 # The tracked process sleeps before exec'ing the worker, so the spawn stays
@@ -156,6 +151,8 @@ export FM_TEST_LOADED="$TMP_ROOT/launchagent.loaded" FM_TEST_TRACKED="$TMP_ROOT/
 export FM_TEST_REMOVING="$TMP_ROOT/launchagent.removing"
 export FM_TEST_PLIST="$ACCOUNT_HOME/Library/LaunchAgents/dev.firstmate.remote-job.plist"
 export FM_TEST_SWEEP_GATE="$SWEEP_GATE"
+# Gate stubs hold only while this test is alive, so a killed test leaks nothing.
+export FM_TEST_OWNER_PID=$$
 export FM_REMOTE_JOB_STATE_ROOT="$STATE_ROOT" FM_REMOTE_JOB_PLATFORM_OVERRIDE=Darwin
 # shellcheck source=bin/fm-remote-job-lib.sh
 . "$ROOT/bin/fm-remote-job-lib.sh"
@@ -213,13 +210,10 @@ trap cleanup_holder EXIT
 (
   fm_remote_job_reload_lock_acquire "$lock" || exit 1
   : > "$lock.ready"
-  while [ "$SECONDS" -lt 30 ]; do sleep 0.05; done
+  while kill -0 "$$" 2>/dev/null; do sleep 0.05; done
 ) &
 holder=$!
-for _ in $(seq 1 200); do
-  [ -e "$lock.ready" ] && break
-  sleep 0.05
-done
+until [ -e "$lock.ready" ] || ! kill -0 "$holder" 2>/dev/null; do sleep 0.05; done
 [ -e "$lock.ready" ] || { printf 'holder never acquired lock\n' >&2; exit 1; }
 owner="${lock%/*}/$(readlink "$lock")"
 recorded=$(cat "$owner/pid")
@@ -264,11 +258,8 @@ printf '99999999\n' > "$STATE_ROOT/worker.ready"
 chmod 600 "$STATE_ROOT/worker.identity" "$STATE_ROOT/worker.ready"
 : > "$FM_TEST_OWNER_GATE"
 launchctl bootstrap "gui/$(id -u)" "$FM_TEST_PLIST" || fail 'could not start the replacement'
-for _ in $(seq 1 200); do
-  [ -f "$FM_TEST_OWNER_GATE.observed" ] && break
-  /bin/sleep 0.05
-done
-[ -f "$FM_TEST_OWNER_GATE.observed" ] || fail 'replacement did not reach lock-owner publication'
+fm_test_wait_until --while-alive "$(tracked)" -- test -f "$FM_TEST_OWNER_GATE.observed" \
+  || fail 'replacement did not reach lock-owner publication'
 fm_remote_job_worker_identity_matches "$REMOTE_ROOT" "$ACCOUNT_HOME" \
   && fail 'replacement published its current identity before ownership'
 [ ! -e "$STATE_ROOT/worker.ready" ] || fail 'replacement retained the predecessor heartbeat'
@@ -292,20 +283,13 @@ mkdir -p "$STATE_ROOT/.seq-claims/1"
 touch -t 200001010000 "$STATE_ROOT/.seq-claims/1"
 launchctl bootstrap "gui/$(id -u)" "$FM_TEST_PLIST" || fail 'the stub launchd did not load the agent'
 SWEEP_PID=$(tracked)
-for _ in $(seq 1 200); do
-  [ -f "$SWEEP_GATE" ] && break
-  /bin/sleep 0.05
-done
-[ -f "$SWEEP_GATE" ] || { cat "$FM_TEST_WORKER_LOG"; fail 'the real worker did not enter its sequence-claim sweep'; }
+fm_test_wait_until --while-alive "$SWEEP_PID" -- test -f "$SWEEP_GATE" || { cat "$FM_TEST_WORKER_LOG"; fail 'the real worker did not enter its sequence-claim sweep'; }
 [ "$(lock_owner)" = "$SWEEP_PID" ] || fail 'the launchd-tracked worker does not own the worker lock'
 # Remove readiness under a live worker blocked in its sweep: only the
 # independent heartbeat can restore it before the sweep is released.
 rm -f "$STATE_ROOT/worker.ready"
-for _ in $(seq 1 100); do
-  [ -f "$STATE_ROOT/worker.ready" ] && break
-  /bin/sleep 0.05
-done
-[ -f "$STATE_ROOT/worker.ready" ] || fail 'the live worker heartbeat did not recreate missing readiness during its sweep'
+fm_test_wait_until --while-alive "$SWEEP_PID" -- test -f "$STATE_ROOT/worker.ready" \
+  || fail 'the live worker heartbeat did not recreate missing readiness during its sweep'
 [ "$(fm_remote_job_read_single_line "$STATE_ROOT/worker.ready" 64)" = "$SWEEP_PID" ] \
   || fail 'recreated readiness did not identify the serving worker'
 [ "$(file_mode "$STATE_ROOT/worker.ready")" = 600 ] \
@@ -351,11 +335,8 @@ pass 'concurrent Darwin ensures serialize one reload and adopt its fresh worker'
 fm_remote_job_launchagent_owner_current "$REMOTE_ROOT" "$ACCOUNT_HOME" "$(id -u)" \
   || fail 'the stale-readiness fixture is not a verified launchd-tracked current owner'
 : > "$FM_TEST_STALE_GATE"
-for _ in $(seq 1 100); do
-  [ -f "$FM_TEST_STALE_GATE.observed" ] && break
-  /bin/sleep 0.05
-done
-[ -f "$FM_TEST_STALE_GATE.observed" ] || fail 'heartbeat refresh fault injection was not reached'
+fm_test_wait_until --while-alive "$FRESH_PID" -- test -f "$FM_TEST_STALE_GATE.observed" \
+  || fail 'heartbeat refresh fault injection was not reached'
 "$REAL_TOUCH" -t 200001010000 "$STATE_ROOT/worker.ready"
 fm_remote_job_probe "$ACCOUNT_HOME" && fail 'the fault-injected readiness was not stale'
 : > "$LAUNCH_LOG"
