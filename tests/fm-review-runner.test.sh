@@ -46,14 +46,18 @@ def opt(flag):
 mode, verdict, model, cwd = setting("mode", "receipt"), setting("verdict", "PASS"), opt("--model"), Path.cwd()
 staged = [".claude/skills/assess-done-and-grade/SKILL.md", "contract.md", "pr.diff", "ci-evidence.md", "review-rubric.md"]
 extras = [p for p in ("records.md", "report.md") if (cwd / p).exists()]
+evidence_root = cwd / "evidence"
+evidence_files = sorted(str(p.relative_to(evidence_root)) for p in evidence_root.rglob("*") if p.is_file() or p.is_symlink()) if evidence_root.is_dir() else []
+evidence_writable = sorted(str(p.relative_to(cwd)) for p in evidence_root.rglob("*") if not p.is_symlink() and os.access(p, os.W_OK)) if evidence_root.is_dir() else []
 source_root = cwd / "source"
 source_files = sorted(str(p.relative_to(source_root)) for p in source_root.rglob("*") if p.is_file() or p.is_symlink()) if source_root.is_dir() else []
 source_writable = sorted(str(p.relative_to(cwd)) for p in source_root.rglob("*") if not p.is_symlink() and os.access(p, os.W_OK)) if source_root.is_dir() else []
 with open(case / "harness.calls", "a") as log:
     log.write(json.dumps({"harness": name, "model": model, "argv": args, "env": sorted(os.environ),
                           "proxy": {k: os.environ.get(k) for k in ("HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy")},
-                          "writable": [p for p in staged + extras if os.access(cwd / p, os.W_OK)] + source_writable,
+                          "writable": [p for p in staged + extras if os.access(cwd / p, os.W_OK)] + source_writable + evidence_writable,
                           "extras": extras,
+                          "evidence_files": evidence_files,
                           "source_files": source_files,
                           "source_has_git": (source_root / ".git").exists(),
                           "source_unchanged": (source_root / "unchanged.txt").read_text() if (source_root / "unchanged.txt").is_file() else None}) + "\n")
@@ -253,10 +257,17 @@ test_runner_stages_exact_head_source_and_task_evidence() {
   git -C "$case_dir/wt" commit -q -am 'later unpushed commit'
   printf 'command: bash tests/unit.test.sh\nresult: passed\n' > "$case_dir/home/data/task-x1/records.md"
   printf 'summary report\n' > "$case_dir/home/data/task-x1/report.md"
+  mkdir -p "$case_dir/home/data/task-x1/logs" "$case_dir/home/data/task-x1/screenshots"
+  printf '18 passed in 0.4s\n' > "$case_dir/home/data/task-x1/logs/pytest.log"
+  printf 'PNGDATA' > "$case_dir/home/data/task-x1/screenshots/board.png"
+  ln -s /etc/hosts "$case_dir/home/data/task-x1/escape-link"
   rr_rounds "$case_dir" 1
   expect_code "PASS claude-sonnet-5-5" "$(rr_readers "$case_dir")" "source-evidence: the PASS must record"
   expect_code '["records.md","report.md"]' "$(jq -c 'select(.harness == "claude") | .extras' "$case_dir/harness.calls")" \
     "source-evidence: task records.md and report.md must be staged"
+  expect_code '["logs/pytest.log","records.md","report.md","screenshots/board.png"]' \
+    "$(jq -c 'select(.harness == "claude") | .evidence_files' "$case_dir/harness.calls")" \
+    "source-evidence: full data/<task>/ evidence tree must be staged without escaping symlinks"
   expect_code 'false' "$(jq -r 'select(.harness == "claude") | .source_has_git' "$case_dir/harness.calls")" \
     "source-evidence: staged source/ must exclude .git"
   expect_code 'exact head content' "$(jq -r 'select(.harness == "claude") | .source_unchanged' "$case_dir/harness.calls")" \
@@ -265,8 +276,10 @@ test_runner_stages_exact_head_source_and_task_evidence() {
     "source-evidence: staged source/ and evidence files must be read-only"
   prompt_text=$(jq -r 'select(.harness == "claude") | .argv[(.argv | index("-p")) + 1]' "$case_dir/harness.calls")
   assert_contains "$prompt_text" "source/" "source-evidence: prompt must direct reviewer to source/"
+  assert_contains "$prompt_text" "evidence/" "source-evidence: prompt must direct reviewer to evidence/"
   assert_contains "$prompt_text" "records.md" "source-evidence: prompt must direct reviewer to records.md"
   assert_contains "$prompt_text" "report.md" "source-evidence: prompt must direct reviewer to report.md"
+  assert_contains "$prompt_text" "VERDICT: INCOMPLETE" "source-evidence: prompt must require INCOMPLETE when mandatory evidence is absent"
   # Direct invocation with repo_root holding head also stages source/ cleanly without .git.
   pack_dir="$case_dir/direct-repo-pack"
   mkdir -p "$pack_dir"
@@ -280,7 +293,7 @@ test_runner_stages_exact_head_source_and_task_evidence() {
     >/dev/null 2>&1 || fail "direct-repo: runner must stage source/ from supplied repo_root"
   expect_code 'exact head content' "$(jq -r 'select(.harness == "claude") | .source_unchanged' "$case_dir/harness.calls")" \
     "direct-repo: staged source/ from repo_root must match exact head"
-  # When head is unreachable and no task evidence exists, runner still succeeds without advertising them.
+  # When head is unreachable in repo_root and worktree, runner refuses (exit 2) rather than reviewing without source/.
   case_dir=$(rr_case no-source-evidence)
   pack_dir="$case_dir/standalone-pack"
   mkdir -p "$pack_dir"
@@ -288,18 +301,14 @@ test_runner_stages_exact_head_source_and_task_evidence() {
   printf 'diff\n' > "$pack_dir/pr.diff"
   printf 'ci\n' > "$pack_dir/ci-evidence.md"
   sha='0123456789abcdef0123456789abcdef01234567'
+  local rc=0
   FM_HOME="$case_dir/home" FM_STATE_OVERRIDE="$case_dir/state" FM_CONFIG_OVERRIDE="$case_dir/home/config" \
     HOME="$case_dir/user-home" PATH="$case_dir/fakebin:$PATH" \
     "$ROOT/bin/fm-review-runner.py" "$pack_dir" "$AUTO_URL" "$sha" pr.diff "$case_dir/missing-repo" "$RR_SONNET" \
-    >/dev/null 2>&1 || fail "no-source-evidence: runner must succeed when repo_root has no head and evidence is absent"
-  expect_code '[]' "$(jq -c 'select(.harness == "claude") | .extras' "$case_dir/harness.calls")" \
-    "no-source-evidence: absent evidence must not be staged"
-  expect_code '[]' "$(jq -c 'select(.harness == "claude") | .source_files' "$case_dir/harness.calls")" \
-    "no-source-evidence: unreachable head must not stage source/"
-  prompt_text=$(jq -r 'select(.harness == "claude") | .argv[(.argv | index("-p")) + 1]' "$case_dir/harness.calls")
-  assert_not_contains "$prompt_text" "source/" "no-source-evidence: prompt must omit source/ when absent"
-  assert_not_contains "$prompt_text" "records.md" "no-source-evidence: prompt must omit records.md when absent"
-  pass "the tracked runner stages an exact-head read-only source/ snapshot without .git and available task evidence, and omits them cleanly when absent"
+    >/dev/null 2>&1 || rc=$?
+  expect_code 2 "$rc" "no-source-evidence: runner must refuse with exit 2 when exact-head source cannot be resolved"
+  expect_code 0 "$(wc -l < "$case_dir/harness.calls" | tr -d ' ')" "no-source-evidence: no reader may launch without exact-head source"
+  pass "the tracked runner stages an exact-head read-only source/ snapshot and full task evidence/ tree, requires INCOMPLETE on missing evidence, and refuses when head source is unreachable"
 }
 
 test_credential_bearing_proxy_settings_never_reach_the_reader() {
