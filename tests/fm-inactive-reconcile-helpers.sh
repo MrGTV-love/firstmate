@@ -68,7 +68,7 @@ if [ -n "${FM_FAKE_NM_HANG:-}" ]; then
 fi
 if [ -n "${FM_FAKE_NM_BURN_SECS:-}" ]; then
   end=$((SECONDS + FM_FAKE_NM_BURN_SECS))
-  while [ "$SECONDS" -lt "$end" ]; do :; done
+  while [ "$SECONDS" -lt "$end" ]; do :; done  # fixed-wait: pacing - the fake daemon burns CPU for the requested seconds
 fi
 id=$(basename "$PWD")
 home=$(dirname "$(dirname "$PWD")")
@@ -208,9 +208,7 @@ hold_lock() { # <home> <lock-path> <ready-file> <release-file>
 }
 
 wait_for_file() { # <path>
-  local i=0
-  while [ "$i" -lt 100 ] && [ ! -e "$1" ]; do sleep 0.05; i=$((i + 1)); done
-  [ -e "$1" ]
+  fm_test_wait_until --progress-file "$1" -- test -e "$1"
 }
 
 meta_lock_of() { # <home> <id>

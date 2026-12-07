@@ -16,10 +16,12 @@ A pass for a kind=ship task in mode no-mistakes or direct-PR that records a GitH
      changes nothing, and a new head starts a new sequence, so a PASS recorded for an older head counts
      only when bin/fm-review-record.py verify carries it across a clean base update (step 4);
   2. collects the reads it requested earlier for the live head: a finished report is recorded through
-     `fm-review-record.py review`, an INCOMPLETE report is held, a FAIL that cannot be recorded still
-     ends the head at fail, and a crashed, unusable or nonzero-exit read burns that model for the head
-     (a runner that exited nonzero is a failed read even when it left a PASS report; a reported FAIL still
-     ends the head). A read of an
+     `fm-review-record.py review` against every author group, because the reader read the whole diff, an
+     INCOMPLETE report is held, a FAIL that cannot be recorded still ends the head at fail, and a crashed,
+     unusable or nonzero-exit read burns that model for the head (a runner that exited nonzero is a failed
+     read even when it left a PASS report; a reported FAIL still ends the head). The lane never judges
+     coverage itself: after recording a PASS it asks `fm-review-record.py plan` again and burns the model
+     only when the reads still owed did not shrink. A read of an
      older head never stops the live head from being read; once it ends it is marked returned and is
      never recorded, planned or reported;
   3. stops unless the PR is open, not a draft, mergeable and reported CLEAN or HAS_HOOKS by the forge,
@@ -45,12 +47,18 @@ without a usable report is never asked again for that head; the next eligible mo
 
 Reader models come from the single rule in config/crew-dispatch.json whose `when` starts with
 "Isolated independent quality review": its `use` entries in order,
-then its `fallback` entries. A model covers every uncovered known family but its own
-and every unknown group whose plan `reader_outside` list leaves its family out; the model that covers
-most is taken (rule order breaks a tie), and a model of an uncovered family is never taken to cover that
-family. So an unrecorded pipeline family under the one-reader relief gets one read outside every ship
-family, and any other unknown group gets reads from two different known families, one at a time. Only an
-unknown group no known reader can count toward is held, once per head, as `author family unknown`.
+then its `fallback` entries. Which models can count toward an owed read comes only from the plan: a model
+counts toward an owed known family when its family lies outside that family's `known_reader_outside` list
+(the family itself on a PR one known family built, none on a mixed PR), and toward an unknown group when
+it lies outside that group's `reader_outside` list. The reader is chosen in the plan's `prefer_outside`
+order: first a model outside every author family, then one outside every ship family (so on a PR whose
+other family only made pipeline fixes, that family reads the ship worker's code), then any covering
+model; within one step the model that covers most is taken, rule order breaking a tie. So a PR built by
+two or more known families gets one read from outside every author family when such a model is left,
+and otherwise one read by an author family, which bin/fm-review-record.py counts for the whole PR. An
+unrecorded pipeline family under the one-reader relief gets one read outside every ship family, and any
+other unknown group gets reads from two different known families, one at a time. Only an unknown group no
+known reader can count toward is held, once per head, as `author family unknown`.
 The review runner is FM_REVIEW_RUNNER, else the first non-comment line of config/review-runner, else the
 tracked bin/fm-review-runner.py. A config line reading `off`, an unreadable config file, or a relative or
 not executable path makes no request and records one `review runner unavailable: <why>` line per head; a
@@ -460,20 +468,33 @@ def candidate_models(home):
     return tiers, ""
 
 
-def choose_reader(tiers, tried, needs):
-    """The first tier's model covering most owed needs (name -> families its reader must lie outside), rule order breaking a tie; None when none covers any."""
-    for models in tiers:
-        best = None
-        for model_id in models:
-            fam = family(model_id)
-            if model_id in tried or fam == "unknown":
-                continue
-            covers = sorted(need for need, outside in needs.items() if fam not in outside)
-            if covers and (best is None or len(covers) > len(best[1])):
-                best = (model_id, covers)
-        if best:
-            return best
+def choose_reader(tiers, tried, needs, prefer):
+    """(model, needs it covers) for the next read; None when no untried known model covers any owed need.
+
+    needs maps each owed need to the families its reader must lie outside. prefer lists family sets best
+    first (the plan's prefer_outside): a model outside the first set is taken before one outside the next,
+    and any covering model comes last. Within one step the first tier's model covering most is taken,
+    rule order breaking a tie.
+    """
+    for outside in [*prefer, set()]:
+        for models in tiers:
+            best = None
+            for model_id in models:
+                fam = family(model_id)
+                if model_id in tried or fam == "unknown" or fam in outside:
+                    continue
+                covers = sorted(need for need, excluded in needs.items() if fam not in excluded)
+                if covers and (best is None or len(covers) > len(best[1])):
+                    best = (model_id, covers)
+            if best:
+                return best
     return None
+
+
+def owed(plan):
+    """The (group, family, reader_outside) reads a plan still owes; a recorded read that removes none counted for nothing."""
+    return {(item["group"], fam, tuple(item.get("reader_outside", ())) if fam == "unknown" else ())
+            for item in plan["uncovered"] for fam in item["families"]}
 
 
 def author_plan(home, task, url, sha, base):
@@ -728,16 +749,11 @@ def collect(home, task, url, sha, base, side, meta):
             else:
                 burn(att, model_id, f"held: cannot record the PASS of {sha[:12]}: {why}", why, f"plan:{why}", f"cannot record the PASS of {sha[:12]}: {why}")
             continue
-        reader_family = family(served)
-        covered = sorted(g for g, authors in plan["groups"].items() if any(a["family"] != reader_family for a in authors))
-        if not covered and verdict == "PASS":
-            reason = f"reader family {reader_family} covers none of the author groups"
-            burn(att, model_id, f"read of {sha[:12]} by {served} covers nothing: {reason}", reason)
-            continue
-        # A FAIL counts whatever the reader's family, so it names every group it read.
-        covered = covered or sorted(plan["groups"])
+        # The reader read the whole diff, so its verdict names every group; the record owner alone judges what it covers.
+        covered = sorted(plan["groups"])
         newest = latest_review(home, url)
-        if not (newest and newest.get("head") == sha and newest.get("report") == report and newest.get("verdict") == verdict):
+        recorded_now = not (newest and newest.get("head") == sha and newest.get("report") == report and newest.get("verdict") == verdict)
+        if recorded_now:
             groups = {g: sorted({a["model"] for a in authors}) for g, authors in plan["groups"].items()}
             command = [sys.executable, str(BIN / "fm-review-record.py"), "review", "--pr", url, "--head", sha,
                        "--verdict", verdict, "--reader-model", served, "--author-groups", json.dumps(groups),
@@ -755,12 +771,19 @@ def collect(home, task, url, sha, base, side, meta):
                 continue
         if verdict == "FAIL":
             stand_failed(att, served, report)
-        else:
-            att["state"] = "recorded"
-            if planned:
-                att["planned"] = planned
-            owed = f"; Planned, evidence still owed: {', '.join(planned)}" if planned else ""
-            emit(home, task, side, sha, f"recorded:{served}", f"verdict recorded: PASS for {sha[:12]} by {served}, report {report}{owed}")
+            continue
+        # The plan already holds a PASS an earlier pass recorded, so only a PASS recorded now is judged:
+        # one that removed no owed read is burned.
+        after = author_plan(home, task, url, sha, base)[0] if recorded_now else None
+        if after is not None and owed(plan) and not owed(plan) - owed(after):
+            reason = f"its recorded PASS (reader family {family(served)}) leaves every owed read owed"
+            burn(att, model_id, f"read of {sha[:12]} by {served} covers nothing: {reason}", reason)
+            continue
+        att["state"] = "recorded"
+        if planned:
+            att["planned"] = planned
+        planned_note = f"; Planned, evidence still owed: {', '.join(planned)}" if planned else ""
+        emit(home, task, side, sha, f"recorded:{served}", f"verdict recorded: PASS for {sha[:12]} by {served}, report {report}{planned_note}")
     side.save()
     return outstanding
 
@@ -1337,7 +1360,8 @@ def advance(home, task, url, meta, side):
     for item in plan["uncovered"]:
         for fam in item["families"]:
             if fam != "unknown":
-                needs[fam] = {fam}
+                # The record owner names who can cover this family; the same family owed in two groups keeps both limits.
+                needs[fam] = needs.get(fam, set()) | set(item["known_reader_outside"][fam])
             elif "reader_outside" in item:
                 needs[f"unknown:{item['group']}"] = set(item["reader_outside"])
             else:
@@ -1375,7 +1399,8 @@ def advance(home, task, url, meta, side):
              f"review runner unavailable: {why}; set FM_REVIEW_RUNNER or config/review-runner")
         return
     tiers, why = candidate_models(home)
-    pick = choose_reader(tiers, set(head["attempts"]), needs) if tiers else None
+    prefer = [set().union(*(item["prefer_outside"][step] for item in plan["uncovered"])) for step in (0, 1)]
+    pick = choose_reader(tiers, set(head["attempts"]), needs, prefer) if tiers else None
     if not pick:
         if tiers:
             # Only an exhaustion of the eligible models ends the head; a config read that fails is retried.

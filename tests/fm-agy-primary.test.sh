@@ -703,7 +703,7 @@ test_turnend_guard_agy_dead_verified_watcher_resets_repair_budget() {
 }
 
 test_watch_arm_resets_repair_budget_where_it_verifies_the_watcher() {
-  local dir watcher arm f i
+  local dir watcher arm f
   dir=$(make_primary_dir "$TMP_ROOT/arm-boundary")
   for f in "$ROOT"/bin/*; do ln -sfn "$f" "$dir/bin/${f##*/}"; done
   : > "$dir/state/task1.meta"
@@ -713,10 +713,7 @@ test_watch_arm_resets_repair_budget_where_it_verifies_the_watcher() {
   make_healthy_watcher "$dir" "$watcher"
   FM_HOME="$dir" FM_STATE_OVERRIDE="$dir/state" "$dir/bin/fm-watch-arm.sh" > "$dir/arm.out" 2>&1 &
   arm=$!
-  for i in $(seq 1 100); do
-    [ -e "$dir/state/.turnend-blocks" ] || break
-    sleep 0.1
-  done
+  fm_test_wait_until --while-alive "$arm" --progress-file "$dir/arm.out" -- test ! -e "$dir/state/.turnend-blocks" || true
   kill "$arm" "$watcher" 2>/dev/null; wait "$arm" "$watcher" 2>/dev/null
   [ ! -e "$dir/state/.turnend-blocks" ] || fail "fm-watch-arm must reset the spent budget once it verifies a watcher: $(cat "$dir/arm.out")"
   printf '3\n' > "$dir/state/.turnend-blocks"
@@ -726,10 +723,7 @@ test_watch_arm_resets_repair_budget_where_it_verifies_the_watcher() {
   touch -t 202001010000 "$dir/state/.last-watcher-beat"
   FM_HOME="$dir" FM_STATE_OVERRIDE="$dir/state" "$dir/bin/fm-watch-arm.sh" > "$dir/stale.out" 2>&1 &
   arm=$!
-  for i in $(seq 1 100); do
-    ! grep -q '^watcher: attached' "$dir/stale.out" || break
-    sleep 0.1
-  done
+  fm_test_wait_until --while-alive "$arm" --progress-file "$dir/stale.out" -- grep -q '^watcher: attached' "$dir/stale.out" || true
   kill "$arm" "$watcher" 2>/dev/null; wait "$arm" "$watcher" 2>/dev/null
   assert_contains "$(cat "$dir/stale.out")" "(stale beacon " "a followed stale holder must be reported as stale"
   FM_HOME="$dir" bash -c '. "$1/bin/fm-wake-lib.sh"; . "$1/bin/fm-supervision-lib.sh"
@@ -754,7 +748,7 @@ test_watch_arm_never_reports_a_watcher_lost_before_its_locked_verification() {
     while [ ! -e "$1/state/budget-release" ]; do sleep 0.1; done
     fm_lock_release "$1/state/.turnend-blocks.lock"' _ "$dir" &
   holder=$!
-  for i in $(seq 1 100); do [ ! -e "$dir/state/budget-held" ] || break; sleep 0.1; done
+  fm_test_wait_until --while-alive "$holder" -- test -e "$dir/state/budget-held" || fail "the lock holder never took the budget lock"
   FM_HOME="$dir" FM_STATE_OVERRIDE="$dir/state" "$dir/bin/fm-watch-arm.sh" > "$dir/arm.out" 2>&1 &
   arm=$!
   sleep 3
@@ -785,7 +779,7 @@ test_agy_repair_budget_reset_preserves_newer_charges() {
 test_agy_repair_budget_holds_under_concurrent_charges() {
   local dir i
   dir=$(make_primary_dir "$TMP_ROOT/budget-race")
-  for i in $(seq 1 24); do
+  for i in $(seq 1 24); do  # fixed-wait: pacing - starts 24 concurrent chargers; not a wait
     FM_HOME="$dir" bash -c '. "$1/bin/fm-wake-lib.sh"; . "$1/bin/fm-supervision-lib.sh"
       while [ ! -e "$1/state/go" ]; do sleep 0.02; done
       fm_agy_repair_budget_charge "$1/state" && : > "$1/state/charged.$2"' _ "$dir" "$i" &
@@ -819,10 +813,8 @@ test_session_lock_agy_delegate_requires_secret_and_opt_in() {
   dir=$(make_primary_dir "$TMP_ROOT/agy-delegate")
   "$FAKE_AGY" -c 'exec sleep 60' &
   owner=$!
-  for i in $(seq 1 50); do
-    bash -c '. "$1/bin/fm-wake-lib.sh"; . "$1/bin/fm-session-lock-lib.sh"; fm_harness_pid_alive "$2"' _ "$ROOT" "$owner" && break
-    sleep 0.1
-  done
+  fm_test_wait_until --while-alive "$owner" -- \
+    bash -c '. "$1/bin/fm-wake-lib.sh"; . "$1/bin/fm-session-lock-lib.sh"; fm_harness_pid_alive "$2"' _ "$ROOT" "$owner" || true
   identity=$(bash -c '. "$1/bin/fm-wake-lib.sh"; fm_pid_identity "$2"' _ "$ROOT" "$owner")
   [ -n "$identity" ] || fail "agy delegate: could not read the fixture owner identity"
   printf '%s\n' "$owner" > "$dir/state/.lock"
@@ -844,10 +836,8 @@ test_session_lock_agy_delegate_requires_secret_and_opt_in() {
   kill "$owner" 2>/dev/null; wait "$owner" 2>/dev/null
   "$TMP_ROOT/antigravity" -c 'exec -a antigravity sleep 60' &
   owner=$!
-  for i in $(seq 1 50); do
-    bash -c '. "$1/bin/fm-wake-lib.sh"; . "$1/bin/fm-session-lock-lib.sh"; fm_harness_pid_alive "$2"' _ "$ROOT" "$owner" && break
-    sleep 0.1
-  done
+  fm_test_wait_until --while-alive "$owner" -- \
+    bash -c '. "$1/bin/fm-wake-lib.sh"; . "$1/bin/fm-session-lock-lib.sh"; fm_harness_pid_alive "$2"' _ "$ROOT" "$owner" || true
   identity=$(bash -c '. "$1/bin/fm-wake-lib.sh"; fm_pid_identity "$2"' _ "$ROOT" "$owner")
   printf '%s\n' "$owner" > "$dir/state/.lock"
   (umask 077; printf 'conversation=c-1\nlock_pid=%s\ndelegate_secret=%s\n' "$owner" "$secret" > "$dir/state/.agy-rewake-channel")

@@ -90,11 +90,10 @@ test_release_rechecks_away_after_waiting_on_task_lock() {
     || fail "could not hold the work item for the captain"
   printf 'Ship it.\n' > "$home/go-race.txt"
 
-  bash -c '. "$1/bin/fm-wake-lib.sh"; fm_lock_acquire_wait "$2" && : > "$3" && sleep 30' _ \
+  bash -c '. "$1/bin/fm-wake-lib.sh"; fm_lock_acquire_wait "$2" && : > "$3" && sleep "$FM_TEST_STUB_MAX_BLOCK_SECONDS"' _ \
     "$ROOT" "$home/state/.control-sample-widget.lock" "$home/control-held" &
   holder=$!
-  for _ in $(seq 1 100); do [ -e "$home/control-held" ] && break; sleep 0.1; done
-  [ -e "$home/control-held" ] || fail "the task control lock was not taken"
+  fm_test_wait_until --while-alive "$holder" -- test -e "$home/control-held" || fail "the task control lock was not taken"
 
   rc=0
   run_captain "$home" answer sample-widget --decision-file "$home/go-race.txt" --release \

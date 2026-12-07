@@ -23,6 +23,7 @@ fm-pr-degraded-arming.test.sh
 fm-pr-degraded-watch.test.sh
 fm-pr-merge-checks.test.sh
 fm-pr-merge-forges.test.sh
+fm-pr-merge-mixed-family.test.sh
 fm-pr-merge-taskless.test.sh
 fm-pr-merge.test.sh
 fm-pr-poll-template-update.test.sh

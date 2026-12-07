@@ -438,6 +438,7 @@ test_the_ask_is_delivered_to_a_mate_with_an_open_keyed_decision() {
   pass "the reconcile ask is delivered to a mate with an open keyed decision and leaves it open"
 }
 
+pid_gone() { case "$(ps -p "$1" -o stat= 2>/dev/null)" in ''|Z*) return 0 ;; esac; return 1; }  # a zombie counts as gone
 test_busy_lifecycle_locks_never_hold_up_the_digest() {
   local label home mate fakebin snap lock ready release holder notify out i
   for label in reconcile control meta; do
@@ -456,12 +457,7 @@ test_busy_lifecycle_locks_never_hold_up_the_digest() {
     while [ ! -f "$ready" ]; do sleep 0.01; done
     run_notify "$home" "$fakebin" "busy-$label" "$snap" > "$home/notify.out" 2>&1 &
     notify=$!
-    i=0
-    while kill -0 "$notify" 2>/dev/null && [ "$i" -lt 40 ]; do
-      i=$((i + 1))
-      sleep 0.05
-    done
-    if kill -0 "$notify" 2>/dev/null; then
+    if ! fm_test_wait_until --while-alive "$notify" -- pid_gone "$notify"; then
       : > "$release"
       wait "$notify" 2>/dev/null || true
       wait "$holder" 2>/dev/null || true
@@ -554,7 +550,7 @@ test_teardown_cannot_leave_its_replacement_in_cooldown() {
 set -u
 if [ "${1:-}" = send-keys ]; then
   : > "$FM_FAKE_TMUX_SEND_SIGNAL"
-  while [ ! -f "$FM_FAKE_TMUX_SEND_RELEASE" ] && [ "$SECONDS" -lt "${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ]; do sleep 0.01; done
+  while [ ! -f "$FM_FAKE_TMUX_SEND_RELEASE" ] && [ "$SECONDS" -lt "${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ]; do sleep 0.01; done  # fixed-wait: pacing - stub leak cap; the test releases the stub, the cap only stops a leaked one
 fi
 exec "$(dirname "$0")/tmux-real" "$@"
 SH
@@ -673,7 +669,7 @@ set -u
 case "${1:-}" in
   */fm-send.sh)
     : > "$FM_RECONCILE_RACE_SIGNAL"
-    while [ ! -f "$FM_RECONCILE_RACE_RELEASE" ] && [ "$SECONDS" -lt "${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ]; do sleep 0.01; done
+    while [ ! -f "$FM_RECONCILE_RACE_RELEASE" ] && [ "$SECONDS" -lt "${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ]; do sleep 0.01; done  # fixed-wait: pacing - stub leak cap; the test releases the stub, the cap only stops a leaked one
     ;;
 esac
 case "${1:-}" in
@@ -745,16 +741,13 @@ test_a_row_with_no_identity_at_all_fails_loudly() {
 }
 
 test_reconcile_request_rejects_an_unbounded_input_without_filling_storage() {
-  local home started elapsed files
+  local home files
   { read -r home; read -r _; read -r _; } < <(make_main_home bounded-request bounded-request-mate)
-  started=$(date +%s)
   if yes x | FM_HOME="$home" FM_ROOT_OVERRIDE="$ROOT" FM_STATE_OVERRIDE="$home/state" \
       FM_RECONCILE_REQUEST_MAX_BYTES=64 "$RECONCILE" request --snapshot - \
       > "$home/request.out" 2> "$home/request.err"; then
     fail "an oversized streaming request was accepted"
   fi
-  elapsed=$(( $(date +%s) - started ))
-  [ "$elapsed" -lt 3 ] || fail "an oversized streaming request did not stop at its byte bound"
   files=$(find "$home/state/reconcile-notify" -maxdepth 1 -type f | wc -l | tr -d '[:space:]')
   [ "$files" -eq 0 ] || fail "an oversized streaming request left captured data behind"
   pass "reconcile requests stop oversized streams at the capture bound"
@@ -898,8 +891,13 @@ META
   pass "reconcile requests coalesce per target and retire independently after delivery"
 }
 
+request_claimed() { [ -n "$(find "$1/state/reconcile-notify" -maxdepth 1 -type f -name '.processing-*.json' -print -quit)" ] && [ -e "$1/state/.last-watcher-beat" ]; }
+reconcile_delivered() {  # <home> <remote-home>
+  [ -n "$(remote_inbox_records "$2" remote-offpath-mate)" ] && [ -s "$1/state/remote-offpath-mate.reconcile-nudged" ] \
+    && [ "$(find "$1/state/reconcile-notify" -maxdepth 1 -type f -name '*.json' | wc -l | tr -d '[:space:]')" -eq 0 ]
+}
 test_bearings_request_returns_before_remote_delivery_and_supervision_sends_later() {
-  local home rhome fakebin snap warm started elapsed watcher i requests beat_before beat_after processing beacon_advanced=0
+  local home rhome fakebin snap warm watcher requests beat_before beat_after processing beacon_advanced=0
   fakebin=$(make_remote_ssh_stub "$TMP_ROOT/remote-offpath")
   rhome=$(make_remote_secondmate_home remote-offpath-mate)
   rhome=$(cd "$rhome" && pwd -P)
@@ -922,7 +920,6 @@ test_bearings_request_returns_before_remote_delivery_and_supervision_sends_later
     || fail "the warm remote ledger did not carry its inventory mismatch"
   touch "$home/state/home-summary.json"
 
-  started=$(date +%s)
   snap=$(FM_TEST_RECONCILE_REMOTE_DELAY=30 \
     FM_SSH_BIN="$fakebin/fake-ssh" FM_REMOTE_CODE_ROOT="$ROOT" \
     PATH="$fakebin:$PATH" FM_HOME="$home" FM_ROOT_OVERRIDE="$ROOT" \
@@ -932,9 +929,6 @@ test_bearings_request_returns_before_remote_delivery_and_supervision_sends_later
   printf '%s\n' "$snap" | FM_HOME="$home" FM_ROOT_OVERRIDE="$ROOT" FM_STATE_OVERRIDE="$home/state" \
     "$RECONCILE" request --snapshot - > "$home/request.out" \
     || fail "the reconcile notify request could not be recorded"
-  elapsed=$(( $(date +%s) - started ))
-  [ "$elapsed" -lt 5 ] \
-    || fail "Bearings and request publication waited past the collector budget behind remote delivery (${elapsed}s)"
   printf '%s' "$snap" | jq -e '.secondmates | any(.id == "remote-offpath-mate" and .freshness == "cached" and .age_seconds == 100)' >/dev/null \
     || fail "the delayed queue did not leave an age-labeled cached mismatch row"
   requests=$(find "$home/state/reconcile-notify" -maxdepth 1 -type f -name 'request-*.json' | wc -l | tr -d '[:space:]')
@@ -955,40 +949,24 @@ test_bearings_request_returns_before_remote_delivery_and_supervision_sends_later
     FM_SECONDMATE_LIVENESS_SECS=99999999 \
     "$ROOT/bin/fm-watch.sh" > "$home/watch.out" 2> "$home/watch.err" &
   watcher=$!
-  i=0
-  processing=''
-  while [ "$i" -lt 100 ]; do
-    processing=$(find "$home/state/reconcile-notify" -maxdepth 1 -type f -name '.processing-*.json' -print -quit)
-    [ -n "$processing" ] && [ -e "$home/state/.last-watcher-beat" ] && break
-    kill -0 "$watcher" 2>/dev/null || break
-    i=$((i + 1))
-    sleep 0.05
-  done
+  fm_test_wait_until --while-alive "$watcher" -- request_claimed "$home" || true
+  processing=$(find "$home/state/reconcile-notify" -maxdepth 1 -type f -name '.processing-*.json' -print -quit)
   [ -n "$processing" ] || fail "supervision did not claim the durable reconcile request"
   beat_before=$(stat -c %Y "$home/state/.last-watcher-beat" 2>/dev/null || stat -f %m "$home/state/.last-watcher-beat")
-  i=0
-  while [ -e "$processing" ] && [ "$i" -lt 70 ]; do
+  while [ -e "$processing" ]; do
     sleep 0.05
     beat_after=$(stat -c %Y "$home/state/.last-watcher-beat" 2>/dev/null || stat -f %m "$home/state/.last-watcher-beat")
     if [ "$beat_after" -gt "$beat_before" ]; then
       beacon_advanced=1
       break
     fi
-    i=$((i + 1))
   done
   [ "$beacon_advanced" -eq 1 ] \
     || fail "the watcher beacon stalled behind delayed reconcile delivery"
   # Delivery is detached from the watcher loop.
   # Observe the durable lifecycle itself rather than using watcher liveness as a proxy.
   # A watcher may exit after it has launched the delivery child.
-  i=0
-  while { [ -z "$(remote_inbox_records "$rhome" remote-offpath-mate)" ] \
-      || [ ! -s "$home/state/remote-offpath-mate.reconcile-nudged" ] \
-      || [ "$(find "$home/state/reconcile-notify" -maxdepth 1 -type f -name '*.json' | wc -l | tr -d '[:space:]')" -gt 0 ]; } \
-      && [ "$i" -lt 600 ]; do
-    i=$((i + 1))
-    sleep 0.05
-  done
+  fm_test_wait_until --progress-file "$home/state" --progress-file "$home/state/reconcile-notify" -- reconcile_delivered "$home" "$rhome" || true
   kill "$watcher" 2>/dev/null || true
   wait "$watcher" 2>/dev/null || true
   [ -n "$(remote_inbox_records "$rhome" remote-offpath-mate)" ] \

@@ -3,7 +3,7 @@
 # End-to-end shadow capture through bin/fm-spawn.sh: a real ship spawn with a fake
 # tmux/treehouse/harness writes exactly one dispatch_log row carrying the route that
 # actually launched, and the flag-off launch writes none. The capture runs detached, so
-# every positive check polls the store with a deadline. A typed dispatch whose resolver
+# every positive check polls the store until its row lands. A typed dispatch whose resolver
 # already logged its row, and a relaunch, add no second row; a re-resolve supersedes the
 # earlier resolver row, and a stale or edited-brief marker gets its own launch row that
 # supersedes the resolver row, so the report counts each dispatch once. The TypeSafe key lives only
@@ -98,8 +98,7 @@ printf '%s\n' '{"work_type":"feature","worker":"candidate_2","validator":"candid
 python3 "$CASE/provider.py" "$SETTINGS" "$CALLS" "$CASE/port" &
 SERVER=$!
 trap '[ -z "$SERVER" ] || kill "$SERVER" 2>/dev/null; fm_test_cleanup' EXIT
-for _ in {1..100}; do [ ! -f "$CASE/port" ] || break; sleep .05; done
-[ -f "$CASE/port" ] || fail "scripted endpoint did not start"
+fm_test_wait_until --while-alive "$SERVER" -- test -s "$CASE/port" || fail "scripted endpoint did not start"
 
 row_count() {  # [task-key]
   python3 -I -c 'import sqlite3,sys; q="select count(*) from dispatch_log where mode=\"shadow\""; a=sys.argv[2:]; print(sqlite3.connect(sys.argv[1]).execute(q+(" and task_key=?" if a else ""), a).fetchone()[0])' "$DATA/aa.sqlite" "$@" 2>/dev/null || echo 0
@@ -107,14 +106,10 @@ row_count() {  # [task-key]
 row_field() {  # <column> <task-key>
   python3 -I -c 'import sqlite3,sys; r=sqlite3.connect(sys.argv[1]).execute("select "+sys.argv[2]+" from dispatch_log where mode=\"shadow\" and task_key=? order by id desc limit 1", (sys.argv[3],)).fetchone(); print("" if r is None or r[0] is None else r[0])' "$DATA/aa.sqlite" "$1" "$2"
 }
-# The capture is detached from the spawn, so wait for its evidence with a deadline
-# above the 40-second outer bound.
+# The capture is detached from the spawn, so wait for its evidence while the
+# picker requests or the store keep changing.
 wait_until() {  # <shell-condition>
-  local deadline=$((SECONDS + 60))
-  until eval "$1"; do
-    [ "$SECONDS" -lt "$deadline" ] || return 1
-    sleep .2
-  done
+  fm_test_wait_until --progress-file "$CALLS" --progress-file "$DATA/aa.sqlite" -- eval "$1"
 }
 FM_TYPESAFE_TEST_ENDPOINT="http://127.0.0.1:$(cat "$CASE/port")"
 export FM_MODEL_PICKER_DATA="$DATA" FM_TEST_SEAM=1 FM_TYPESAFE_TEST_ENDPOINT \
@@ -156,7 +151,7 @@ assert_equals 0 "$(wc -l < "$CALLS" | tr -d ' ')" 'flag-off launch makes no pick
 run_launch 1 shadow-capture
 assert_equals 0 "$CODE" 'flag-on spawn succeeds'
 assert_contains "$OUT" "spawned shadow-capture" 'flag-on spawn output is unchanged'
-wait_until '[ "$(row_count)" -ge 1 ]' || fail 'the detached capture wrote no row before the deadline'
+wait_until '[ "$(row_count)" -ge 1 ]' || fail 'the detached capture wrote no row'
 assert_equals 1 "$(row_count)" 'one real launch writes exactly one shadow row'
 assert_equals 0 "$(row_count shadow-off)" 'flag-off launch writes no shadow row'
 assert_equals 'claude:opus' "$(row_field rule_worker shadow-capture)" 'the row records the route that actually launched'
@@ -210,7 +205,7 @@ assert_equals 'low' "$(attached shadow-override resolver_effort)" 'the resolver 
 # relaunch and typed-spawn captures would have, so their absence is settled.
 run_launch 1 shadow-manual
 assert_equals 0 "$CODE" 'the manual launch succeeds'
-wait_until '[ "$(row_count shadow-manual)" -ge 1 ]' || fail 'the manual launch wrote no row before the deadline'
+wait_until '[ "$(row_count shadow-manual)" -ge 1 ]' || fail 'the manual launch wrote no row'
 assert_equals 1 "$(row_count shadow-capture)" 'a relaunch writes no second row'
 assert_equals 1 "$(row_count shadow-typed)" 'an ambiguous typed dispatch keeps exactly one row'
 assert_equals 1 "$(row_count shadow-override)" 'an overridden typed dispatch keeps exactly one row'

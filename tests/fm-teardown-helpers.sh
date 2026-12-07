@@ -69,6 +69,14 @@ teardown_fixture_live() {
   case "$state" in *Z*|'') return 1 ;; esac
 }
 
+teardown_pid_gone() {  # <pid>...: succeeds once each is gone or a zombie
+  local p state
+  for p; do
+    state=$("$REAL_PS_FOR_TEST" -o stat= -p "$p" 2>/dev/null) || continue
+    case "$state" in *Z*|'') ;; *) return 1 ;; esac
+  done
+}
+
 teardown_fixture_track() {
   local pid=$1 signal=${2:-KILL} birth
   birth=$(teardown_fixture_birth "$pid") || fail "cannot register fixture process $pid"
@@ -269,7 +277,7 @@ case "${1:-}" in
            && [ -n "${FM_FAKE_NM_BURN_MARK:-}" ] && [ ! -e "$FM_FAKE_NM_BURN_MARK" ]; then
           : > "$FM_FAKE_NM_BURN_MARK"
           burn_end=$((SECONDS + FM_FAKE_NM_STATUS_BURN_SECS))
-          while [ "$SECONDS" -lt "$burn_end" ]; do :; done
+          while [ "$SECONDS" -lt "$burn_end" ]; do :; done  # fixed-wait: pacing - a CPU burn that simulates a loaded daemon, not a wait
         fi
         if [ -n "${FM_FAKE_NM_ABORT_LOG:-}" ] \
            && grep -Fxq "abort --run $run_id" "$FM_FAKE_NM_ABORT_LOG" 2>/dev/null \
@@ -2413,11 +2421,7 @@ case " \$* " in
   *" log --oneline HEAD --not --remotes "*)
     if [ ! -e "$case_dir/in-window" ]; then
       : > "$case_dir/in-window"
-      n=0
-      while [ ! -e "$case_dir/swap-done" ]; do
-        n=\$((n + 1)); [ "\$n" -lt 2000 ] || exit 1
-        sleep 0.01
-      done
+      until [ -e "$case_dir/swap-done" ]; do sleep 0.01; done
     fi
     ;;
 esac
@@ -2436,11 +2440,7 @@ start_window_fresh_allocator() {
   FM_HOME="$case_dir/primary-home" FM_STATE_OVERRIDE="$case_dir/state" \
     bash -c '
       case_dir=$1 lock=$2 slot=$3 root=$4
-      n=0
-      while [ ! -e "$case_dir/in-window" ]; do
-        n=$((n + 1)); [ "$n" -lt 3000 ] || exit 2
-        sleep 0.05
-      done
+      until [ -e "$case_dir/in-window" ]; do sleep 0.05; done
       . "$root/bin/fm-wake-lib.sh" || exit 3
       . "$root/bin/fm-project-lock-lib.sh" || exit 3
       fm_project_lock_acquire "$lock" "fresh spawn allocate" || exit 4
@@ -3376,7 +3376,7 @@ start_foreign_session_case() {
     child|stubborn)
       teardown_fixture_start "$FOREIGN_SLOT" KILL perl -e "$child_script" "$pidfile" "$([ "$shape" = stubborn ] && echo 1 || true)"
       FOREIGN_AGENT=$TEARDOWN_FIXTURE_PID
-      for i in $(seq 100); do [ -s "$pidfile" ] && break; sleep 0.05; done
+      fm_test_wait_until --while-alive "$FOREIGN_AGENT" --progress-file "$pidfile" -- test -s "$pidfile" || fail "foreign session fixture did not start"
       FOREIGN_LAUNCHER=$(cat "$pidfile")
       ;;
     detached)
@@ -3395,7 +3395,7 @@ start_foreign_session_case() {
         if (!$child) { chdir "/"; exec "sleep", "300"; }
         open my $fh, ">", "$out.tmp" or die "open"; print {$fh} "$$ $child\n"; close $fh; rename "$out.tmp", $out or die "rename";
         sleep 300 while 1;' "$FOREIGN_SLOT" "$pidfile"
-      for i in $(seq 100); do [ -s "$pidfile" ] && break; sleep 0.05; done
+      fm_test_wait_until --progress-file "$pidfile" -- test -s "$pidfile" || fail "detached session fixture did not start"
       read -r FOREIGN_AGENT FOREIGN_LAUNCHER < "$pidfile" || fail "detached session fixture did not start"
       teardown_fixture_track "$FOREIGN_AGENT" KILL
       teardown_fixture_track "$FOREIGN_LAUNCHER" KILL
@@ -3705,11 +3705,7 @@ case "${1:-}" in
     ;;
   kill-window)
     : > "$FM_POOL_CASE/closing"
-    i=0
-    while [ ! -f "$FM_POOL_CASE/project-held" ]; do
-      i=$((i + 1)); [ "$i" -lt 2000 ] || exit 1
-      sleep 0.05
-    done
+    until [ -f "$FM_POOL_CASE/project-held" ]; do sleep 0.05; done
     : > "$FM_POOL_CASE/closed"
     ;;
 esac
@@ -3725,6 +3721,10 @@ queued_tickets() {  # <lock>
     [ ! -L "$ticket" ] || n=$((n + 1))
   done
   printf '%s' "$n"
+}
+
+tickets_at_least() {  # <lock> <n>: succeeds once <n> live tickets are queued on <lock>
+  [ "$(queued_tickets "$1")" -ge "$2" ]
 }
 
 # Holds <lock> from another process until <case>/release exists.

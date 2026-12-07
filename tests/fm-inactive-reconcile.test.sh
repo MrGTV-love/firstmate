@@ -235,8 +235,7 @@ test_busy_child_does_not_starve_later_ledger_outcomes() {
     fm_lock_release "$lock"
   ' _ "$ROOT" "$WORLD" &
   holder=$!
-  i=0
-  while [ "$i" -lt 40 ] && [ ! -e "$WORLD/busy-lock-held" ]; do sleep 0.05; i=$((i + 1)); done
+  fm_test_wait_until --while-alive "$holder" -- test -e "$WORLD/busy-lock-held" || true
   if [ -e "$WORLD/busy-lock-held" ]; then
     FM_FAKE_CREW_STATE='unknown' run_reconcile "$MATE"
     grep -Fq 'child-outcome-b-ready-done' "$MAIN/state/mate.status" 2>/dev/null && delivered=1
@@ -553,8 +552,7 @@ test_scan_pays_one_stall_interval_for_silent_gate_reads() {
   FM_FAKE_NM_HANG="$WORLD/nm-calls" FM_DOD_NM_STALL_SECS=12 \
     FM_FAKE_CREW_STATE='unknown' run_reconcile "$MATE" &
   scan_pid=$!
-  i=0
-  while [ "$i" -lt 100 ] && [ ! -s "$WORLD/nm-calls" ]; do sleep 0.1; i=$((i + 1)); done
+  fm_test_wait_until --while-alive "$scan_pid" --progress-file "$WORLD/nm-calls" -- test -s "$WORLD/nm-calls" || true
   [ -s "$WORLD/nm-calls" ] || { reap "$scan_pid"; fail "the scan never asked the daemon"; }
   { [ -e "$lock_a" ] || [ -L "$lock_a" ]; } || { reap "$scan_pid"; fail "the waiting gate read did not hold child a's lock"; }
   wait "$scan_pid" || fail "scan failed over silent gate reads"
@@ -724,8 +722,7 @@ SH
 
   FM_RACE_WORLD="$WORLD" run_reconcile "$MATE" --startup &
   recon_pid=$!
-  i=0
-  while [ "$i" -lt 40 ] && [ ! -e "$WORLD/state-started" ]; do sleep 0.05; i=$((i + 1)); done
+  fm_test_wait_until --while-alive "$recon_pid" -- test -e "$WORLD/state-started" || true
   [ -e "$WORLD/state-started" ] || fail "reconciliation did not begin its state snapshot"
 
   FM_HOME="$MATE" FM_STATE_OVERRIDE="$MATE/state" bash -c '
@@ -741,7 +738,7 @@ SH
   ' _ "$ROOT" "$WORLD" &
   update_pid=$!
   i=0
-  while [ "$i" -lt 10 ] && [ ! -e "$WORLD/meta-updated" ]; do sleep 0.05; i=$((i + 1)); done
+  while [ "$i" -lt 10 ] && [ ! -e "$WORLD/meta-updated" ]; do sleep 0.05; i=$((i + 1)); done  # fixed-wait: negative-assertion - the relaunch metadata update must not land while the snapshot holds the lock
   : > "$WORLD/state-release"
   wait "$recon_pid" || fail "reconciliation failed during relaunch race"
   wait "$update_pid" || fail "metadata replacement failed during relaunch race"
@@ -803,13 +800,6 @@ test_watcher_hook_and_idle_secondmate_exemption() {
     FM_FORGE_LOG="$WORLD/forge.log" FM_POLL=1 FM_SIGNAL_GRACE=1 FM_CHECK_INTERVAL=999999 FM_HEARTBEAT=999999 \
     FM_FAKE_CREW_STATE='done' "$WATCH" > "$out" 2>&1 &
   pid=$!
-  i=0
-  while [ "$i" -lt 40 ]; do
-    kill -0 "$pid" 2>/dev/null || break
-    [ "$(wake_count "$MAIN" 'inactive-outcome:')" = 1 ] && break
-    sleep 0.1
-    i=$((i + 1))
-  done
   wait "$pid" 2>/dev/null || true
   grep -Fq 'check: inactive-outcome' "$out" || fail "watcher did not surface its reconciliation result"
 
@@ -837,13 +827,8 @@ test_watcher_poll_delivers_child_ledger_line_to_parent() {
     FM_POLL=1 FM_SIGNAL_GRACE=1 FM_CHECK_INTERVAL=999999 FM_HEARTBEAT=999999 \
     FM_FAKE_CREW_STATE='unknown' "$WATCH" > "$WORLD/mate-watch.out" 2>&1 &
   pid=$!
-  i=0
-  while [ "$i" -lt 100 ]; do
-    kill -0 "$pid" 2>/dev/null || break
-    grep -q 'child-outcome-child-done' "$MAIN/state/mate.status" 2>/dev/null && break
-    sleep 0.1
-    i=$((i + 1))
-  done
+  fm_test_wait_until --while-alive "$pid" --progress-file "$MAIN/state/mate.status" \
+    -- grep -q 'child-outcome-child-done' "$MAIN/state/mate.status" || true
   reap "$pid"
   key=$(reported_outcome_key "$MATE" child 'done') || fail "watcher ledger receipt key missing"
   sed -E 's/ \[at=[0-9]+\]//' "$MAIN/state/mate.status" | grep -Fxq "done [key=$key]: child child done: PR https://example.test/owner/repo/pull/1 checks green pr=https://example.test/owner/repo/pull/1 mode=no-mistakes yolo=off" \
@@ -871,7 +856,7 @@ SH
   started=$(date +%s)
   FM_INACTIVE_RECONCILE_BUDGET_SECS=1 run_reconcile "$MAIN" --startup
   elapsed=$(( $(date +%s) - started ))
-  [ "$elapsed" -le 3 ] || fail "stalled state read exceeded aggregate scan budget (${elapsed}s)"
+  [ "$elapsed" -le 3 ] || fail "stalled state read exceeded aggregate scan budget (${elapsed}s)"  # fixed-wait: product-timeout - FM_INACTIVE_RECONCILE_BUDGET_SECS must cut the 30 s stalled read
 
   write_child "$MAIN" b 'done: green'
   FM_INACTIVE_RECONCILE_BUDGET_SECS=1 run_reconcile "$MAIN" --startup

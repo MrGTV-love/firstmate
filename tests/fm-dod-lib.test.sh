@@ -761,7 +761,7 @@ case "${FM_TEST_NM_MODE:-}" in
     if [ ! -e "$FM_TEST_NM_COUNT" ]; then
       : > "$FM_TEST_NM_COUNT"
       end=$((SECONDS + 16))
-      while [ "$SECONDS" -lt "$end" ]; do :; done
+      while [ "$SECONDS" -lt "$end" ]; do :; done  # fixed-wait: pacing - the fake daemon burns 16 s of CPU to prove CPU counts as progress
     fi ;;
 esac
 printf '%s\n' "${FM_TEST_NM_STATUS:-}"

@@ -60,6 +60,7 @@ fm-send-settle.test.sh
 fm-supervision-instructions.test.sh
 fm-task-delivery-dod.test.sh
 fm-task-delivery.test.sh
+fm-test-fixed-waits.test.sh
 fm-test-isolation-proof.test.sh
 fm-test-manifests.test.sh
 fm-test-run-moved-treehouse.test.sh

@@ -431,11 +431,7 @@ SH
   chmod +x "$case_dir/fakebin/lsof"
   run_by_path "$case_dir" "$BP_COPY" > "$case_dir/first.out" 2> "$case_dir/first.err" &
   pid=$!
-  for i in $(seq 1 200); do
-    [ -e "$case_dir/lsof-ran" ] && break
-    sleep 0.05
-  done
-  [ -e "$case_dir/lsof-ran" ] || { kill "$pid" 2>/dev/null; fail 'by-path-twice: the first run never reached its process scan'; }
+  fm_test_wait_until --while-alive "$pid" -- test -e "$case_dir/lsof-ran" || { kill "$pid" 2>/dev/null; fail 'by-path-twice: the first run never reached its process scan'; }
   rc=0
   run_by_path "$case_dir" "$BP_COPY" > "$case_dir/second.out" 2> "$case_dir/second.err" || rc=$?
   expect_code 1 "$rc" "by-path-twice: the second run must refuse: $(cat "$case_dir/second.err")"

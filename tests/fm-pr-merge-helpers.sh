@@ -1324,21 +1324,24 @@ auto_dump() {  # <case_dir> <label>
   printf '  current state: %s\n' "$(auto_state "$1" | sed "s#$TMP_ROOT#<tmp>#g")"
 }
 
-auto_wait() {  # <case_dir>: until every requested read has returned
-  local case_dir=$1 n req
-  for n in $(seq 1 150); do
-    req=0
-    for dir in "$case_dir"/state/.pr-auto-review/task-x1.d/*.run; do
-      [ -f "$dir/request.json" ] && [ ! -f "$dir/result.json" ] && [ ! -f "$dir/killed" ] && req=1
-    done
-    [ "$req" = 0 ] && return 0
-    sleep 0.2
+auto_reads_returned() {  # <case_dir>: every requested read has a result or was killed
+  local dir
+  for dir in "$1"/state/.pr-auto-review/task-x1.d/*.run; do
+    [ -f "$dir/request.json" ] && [ ! -f "$dir/result.json" ] && [ ! -f "$dir/killed" ] && return 1
   done
-  fail "$case_dir: a fake read never returned"
+  return 0
+}
+auto_wait() {  # <case_dir>: until every requested read has returned
+  local case_dir=$1 dir
+  local -a runs=()
+  for dir in "$case_dir"/state/.pr-auto-review/task-x1.d/*.run; do [ ! -d "$dir" ] || runs+=(--progress-file "$dir"); done
+  [ "${#runs[@]}" -gt 0 ] || return 0
+  fm_test_wait_until "${runs[@]}" -- auto_reads_returned "$case_dir" || fail "$case_dir: a fake read never returned"
 }
 
 auto_count() { local n; n=$(grep -cF -- "$1" "$2" 2>/dev/null) || n=0; printf '%s' "${n:-0}"; }
 auto_calls() { auto_count 'argv:' "$1/runner.calls"; }
+auto_calls_at_least() { [ "$(auto_calls "$1")" -ge "$2" ]; }
 auto_merges() { auto_count 'pr merge ' "$1/gh.log"; }
 auto_reviews() { auto_count '"kind":"review"' "$1/state/review-records.jsonl"; }
 auto_event_file() {  # <case_dir>: the review-lane events the helper printed, as a file path
@@ -1347,6 +1350,23 @@ auto_event_file() {  # <case_dir>: the review-lane events the helper printed, as
   printf '%s' "$1/events.txt"
 }
 auto_notes() { auto_count "$2" "$(auto_event_file "$1")"; }
+
+auto_mixed_authors() {  # <case_dir>: one ship group authored by an OpenAI and an Anthropic model
+  printf 'g2\t\tgpt-5.1-codex\ng1\t\tclaude-opus-5-5\n' > "$1/state/task-x1.launch-models"
+  sed -i.bak 's/^model=.*/model=gpt-5.1-codex/' "$1/state/task-x1.meta"
+  printf 'spawn_gen=g2\n' >> "$1/state/task-x1.meta"
+  printf 'g2\tg1\tgpt-5.1-codex\ng1\t\tclaude-opus-5-5\n' > "$1/state/task-x1.launch-models"
+}
+
+auto_pipeline_author() {  # <case_dir> <model> <provider>: a no-mistakes run on this PR whose agent wrote with that model
+  python3 -c 'import sqlite3, sys
+db = sqlite3.connect(sys.argv[1])
+db.execute("INSERT INTO runs VALUES (?, ?, ?, ?)", ("run", "repo", "fm/fixture", sys.argv[2]))
+db.execute("INSERT INTO agent_invocations VALUES (?, ?, ?, ?)", ("run", "claude", sys.argv[3], sys.argv[4]))
+db.commit()' "$1/user-home/.no-mistakes/state.sqlite" "$AUTO_URL" "$2" "$3"
+}
+
+auto_runner_models() { sed -n 's/^argv: [^|]*|[^|]*|[^|]*|[^|]*|[^|]*|\([^ ]*\) .*/\1/p' "$1/runner.calls" | paste -sd, -; }
 
 # Main's own home configuration, not a task record.
 landing_home_config() {

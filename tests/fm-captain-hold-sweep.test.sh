@@ -409,7 +409,7 @@ test_sweep_stops_a_live_listener_of_a_finished_board() {
 #!/usr/bin/env bash
 # A poll that blocks until it is killed; bounded so an escaped stub cannot linger.
 printf '%s\n' "$$" > "$FM_HOME/poll.pid"
-for _ in $(seq 1 1800); do sleep 0.1; done
+for _ in $(seq 1 1800); do sleep 0.1; done  # fixed-wait: pacing - poll stub bound so an escaped stub cannot linger; the sweep kills it
 SH
   chmod +x "$home/fakebin/lavish-axi"
   sweep_session "$store" "$artifact" open 0 2000-01-01T00:00:00.000Z
@@ -420,12 +420,7 @@ SH
   assert_contains "$list" "$sid" "the armed listener is not registered"
   assert_contains "$list" "live" "the armed listener is not running"
   # Armed means claimed; the poll process follows the claim, so wait for it.
-  tries=0
-  while [ ! -s "$home/poll.pid" ] && [ "$tries" -lt 300 ]; do
-    tries=$((tries + 1))
-    sleep 0.1
-  done
-  [ -s "$home/poll.pid" ] \
+  fm_test_wait_until --progress-file "$home/poll.pid" -- test -s "$home/poll.pid" \
     || fail "the armed listener has no resident poll to retire"
   poll_pid=$(cat "$home/poll.pid")
   kill -0 "$poll_pid" 2>/dev/null \
@@ -693,7 +688,7 @@ test_sweep_keeps_unknown_inbox_evidence() {
 }
 
 test_sweep_preserves_rearmed_registration_generations() (
-  local mode home store board sid real_perl sweep_pid poll_pid out list rc tries
+  local mode home store board sid real_perl sweep_pid poll_pid out list rc
   real_perl=$(command -v perl)
   for mode in plain worker pending; do
     home=$(make_home "board-sweep-rearmed-$mode")
@@ -710,7 +705,7 @@ if [ "${FM_TEST_SWEEP_PAUSE:-}" = 1 ] \
     && [ "${!#}" = "$FM_HOME/lavish-state/state.json" ] \
     && [ ! -e "$FM_HOME/sweep-ready" ]; then
   : > "$FM_HOME/sweep-ready"
-  while [ ! -e "$FM_HOME/sweep-release" ] && [ "$SECONDS" -lt 120 ]; do sleep 0.01; done
+  while [ ! -e "$FM_HOME/sweep-release" ] && [ "$SECONDS" -lt 120 ]; do sleep 0.01; done  # fixed-wait: pacing - stub leak cap (tests/lib.sh); the release file ends it
 fi
 exec "$real_perl" "$@"
 SH
@@ -770,11 +765,7 @@ SH
       wait "$sweep_pid" 2>/dev/null || true
       fail "could not re-arm the $mode replacement: $out"
     fi
-    tries=0
-    while [ ! -s "$home/poll.pid" ] && [ "$tries" -lt 300 ]; do
-      tries=$((tries + 1))
-      sleep 0.1
-    done
+    fm_test_wait_until --progress-file "$home/poll.pid" -- test -s "$home/poll.pid" || true
     if [ ! -s "$home/poll.pid" ]; then
       : > "$home/sweep-release"
       wait "$sweep_pid" 2>/dev/null || true

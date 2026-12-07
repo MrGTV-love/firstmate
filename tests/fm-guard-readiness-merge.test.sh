@@ -108,17 +108,19 @@ auto_state() { auto_helper "$1" state; cat "$1/helper.out"; }
 auto_step() {
   auto_helper "$1" step || fail "$1: the review step must exit 0: $(cat "$1/helper.err")"
 }
-auto_wait() {
-  local case_dir=$1 n req dir
-  for n in $(seq 1 150); do
-    req=0
-    for dir in "$case_dir"/state/.pr-auto-review/task-x1.d/*.run; do
-      [ -f "$dir/request.json" ] && [ ! -f "$dir/result.json" ] && [ ! -f "$dir/killed" ] && req=1
-    done
-    [ "$req" = 0 ] && return 0
-    sleep 0.2
+auto_reads_returned() {  # <case_dir>: every requested read has a result or was killed
+  local dir
+  for dir in "$1"/state/.pr-auto-review/task-x1.d/*.run; do
+    [ -f "$dir/request.json" ] && [ ! -f "$dir/result.json" ] && [ ! -f "$dir/killed" ] && return 1
   done
-  fail "$case_dir: a fake read never returned"
+  return 0
+}
+auto_wait() {
+  local case_dir=$1 dir
+  local -a runs=()
+  for dir in "$case_dir"/state/.pr-auto-review/task-x1.d/*.run; do [ ! -d "$dir" ] || runs+=(--progress-file "$dir"); done
+  [ "${#runs[@]}" -gt 0 ] || return 0
+  fm_test_wait_until "${runs[@]}" -- auto_reads_returned "$case_dir" || fail "$case_dir: a fake read never returned"
 }
 auto_count() { local n; n=$(grep -cF -- "$1" "$2" 2>/dev/null) || n=0; printf '%s' "${n:-0}"; }
 auto_calls() { auto_count 'argv:' "$1/runner.calls"; }

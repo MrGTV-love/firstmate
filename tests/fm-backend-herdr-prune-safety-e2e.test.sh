@@ -83,7 +83,7 @@ pass "repro setup: a pre-existing workspace labeled 'firstmate' collides with th
 # "the pane object still exists").
 PANE_READY=false
 READY_SAMPLES=0
-for _ in $(seq 1 100); do
+while [ "$PANE_READY" != true ]; do
   PROCESS_INFO=$(fm_backend_herdr_cli "$SESSION" pane process-info --pane "$LIVE_PANE_ID" 2>/dev/null || true)
   if printf '%s' "$PROCESS_INFO" | jq -e '
     .result.process_info as $process
@@ -106,7 +106,7 @@ MARKER="$SCRATCH/heartbeat.log"
 fm_backend_herdr_cli "$SESSION" pane run "$LIVE_PANE_ID" \
   "sh -c 'while true; do date +%s >> $MARKER; sleep 1; done'" >/dev/null 2>&1 \
   || fail "could not start the live heartbeat process in the startup workspace's pane"
-sleep 2
+until [ -s "$MARKER" ]; do sleep 0.1; done
 [ -s "$MARKER" ] || fail "the live heartbeat process did not start writing its marker file"
 BEFORE_COUNT=$(wc -l < "$MARKER" | tr -d '[:space:]')
 pass "repro setup: a live long-running process is running in the startup workspace's single tab (label '1'), heartbeating to a marker file"
@@ -135,7 +135,11 @@ fi
 if ! herdr pane get "$LIVE_PANE_ID" --session "$SESSION" >/dev/null 2>&1; then
   fail "REGRESSION (2026-07-02 self-kill): the live startup-workspace pane was CLOSED by create_task"
 fi
-sleep 2
+# Wait for a new heartbeat while the heartbeat process lives.
+until [ "$(wc -l < "$MARKER" | tr -d '[:space:]')" -gt "$BEFORE_COUNT" ]; do
+  pgrep -f "$MARKER" >/dev/null 2>&1 || break
+  sleep 0.2
+done
 AFTER_COUNT=$(wc -l < "$MARKER" | tr -d '[:space:]')
 [ "$AFTER_COUNT" -gt "$BEFORE_COUNT" ] \
   || fail "REGRESSION: the live heartbeat process stopped writing after create_task ran - it was killed even though its pane object survived"
