@@ -81,6 +81,18 @@ test_a_note_over_the_backstop_is_cut_and_names_its_file() {
   pass "a note over 64 KB is cut at the cap and names its file"
 }
 
+test_a_note_with_a_nul_byte_prints_its_bytes_unchanged() {
+  local w out section
+  w=$(new_world nul)
+  mkdir -p "$w/home/data/digest"
+  printf 'before\0after\n' > "$w/home/data/digest/nul.md"
+  out=$(run_session_start "$w" | tr '\000' '@')
+  section=$(notes_section "$out")
+  assert_contains "$section" "before@after" "the NUL byte in a note was not printed unchanged"
+  assert_not_contains "$section" "NOTE CUT" "a small note with a NUL byte was reported as cut"
+  pass "a note under 64 KB with a NUL byte prints its bytes unchanged"
+}
+
 test_reemit_points_to_notes_without_inlining_them() {
   local w out section
   w=$(new_world reemit)
@@ -110,5 +122,6 @@ test_no_notes_folder_prints_nothing_and_other_files_are_ignored() {
 test_a_note_prints_with_its_write_time_before_the_context_memory
 test_a_many_line_note_under_the_backstop_prints_whole
 test_a_note_over_the_backstop_is_cut_and_names_its_file
+test_a_note_with_a_nul_byte_prints_its_bytes_unchanged
 test_reemit_points_to_notes_without_inlining_them
 test_no_notes_folder_prints_nothing_and_other_files_are_ignored

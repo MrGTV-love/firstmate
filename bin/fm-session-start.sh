@@ -1147,11 +1147,11 @@ fi
 # command and no network call. The 64 KB cap is only a backstop against a broken
 # writer stalling startup or burying the sections below. The write time is
 # printed because the writer, not this script, owns freshness; it and the body
-# come from one open file, so a rename mid-read cannot mix two versions.
+# come from one open file, so a rename mid-read cannot mix two versions. The
+# bounded copy goes to a scratch file so every byte, NUL included, prints as is.
 HOME_NOTE_MAX_BYTES=65536
 # shellcheck disable=SC2094 # The note is only read; its path is also printed.
 print_home_note() (  # <path>
-  export LC_ALL=C
   label=data/digest/${1##*/}
   written=$(date -r /dev/fd/3 '+%Y-%m-%d %H:%M %Z' 2>/dev/null) || written=unknown
   printf -- '--- %s (written %s) ---\n' "$label" "$written"
@@ -1159,12 +1159,19 @@ print_home_note() (  # <path>
     print_reemit_pointer "$1" "when this turn needs it"
     exit 0
   fi
-  body=$(head -c "$((HOME_NOTE_MAX_BYTES + 1))" <&3 | tr '\000' ' '; printf x)
-  body=${body%x}
-  shown=${body:0:HOME_NOTE_MAX_BYTES}
-  printf '%s' "$shown"
-  case "$shown" in ''|*$'\n') ;; *) printf '\n' ;; esac
-  [ "${#body}" -le "$HOME_NOTE_MAX_BYTES" ] \
+  if ! tmp=$(fm_scratch_new f fm-session-start-note 2>/dev/null); then
+    printf 'NOTE NOT READ: no scratch file for %s. Read %s.\n' "$label" "$1"
+    exit 0
+  fi
+  trap 'fm_scratch_release "$tmp"' EXIT
+  head -c "$((HOME_NOTE_MAX_BYTES + 1))" <&3 > "$tmp"
+  size=$(wc -c < "$tmp" | tr -d ' ')
+  [ "${size:-0}" -gt 0 ] || exit 0
+  shown=$HOME_NOTE_MAX_BYTES
+  [ "$size" -gt "$shown" ] || shown=$size
+  head -c "$shown" "$tmp"
+  [ "$(head -c "$shown" "$tmp" | tail -c 1 | od -An -tx1 | tr -d ' \n')" = 0a ] || printf '\n'
+  [ "$size" -le "$HOME_NOTE_MAX_BYTES" ] \
     || printf 'NOTE CUT: %s is over 64 KB, which means its writer is broken. Read %s.\n' "$label" "$1"
 ) 3< "$1"
 HOME_NOTES_SHOWN=0
