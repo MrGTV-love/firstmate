@@ -303,10 +303,11 @@ jobs:
           fetch-depth: 2
       - name: Prove complete regression partition
         run: bin/fm-test-run.sh --check-coverage
-      # The test-file cap and ratchet, guard wiring and retirement references, the
-      # guard registry contract, and the touched-guard ratchet against the base;
-      # the no-mistakes lint step runs the same entrypoint, so these fail locally.
-      - name: Enforce the test-size and guard checks
+      # Guard wiring and retirement references, the guard registry contract, and
+      # the touched-guard ratchet against the base, plus an advisory test-size
+      # report; the no-mistakes lint step and bin/fm-prepush-check.sh run the same
+      # entrypoint, so these fail locally.
+      - name: Enforce the guard checks
         id: pr-guards
         env:
           FM_HOME: ${{ runner.temp }}
