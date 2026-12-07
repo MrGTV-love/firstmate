@@ -3,6 +3,7 @@ case "$*" in
   *ActiveState*) echo inactive; exit 0 ;;
   *NeedDaemonReload*) echo no; exit 0 ;;
   print*) exit 113 ;;
-  *is-active*|*is-enabled*) exit 3 ;;
+  *is-enabled*) echo disabled; exit 1 ;;
+  *is-active*) exit 3 ;;
 esac
 exit 0

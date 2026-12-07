@@ -438,29 +438,13 @@ cmd_ensure() {
 }
 
 drain_tick() {
+  local entry
   [ -d "$STATE" ] || return 0
-  (
-    export FM_HOME FM_STATE_OVERRIDE="$STATE" FM_ROOT="$CODE_ROOT"
-    # shellcheck source=bin/fm-wake-lib.sh
-    . "$SCRIPT_DIR/fm-wake-lib.sh"
-    for entry in ".keeper.lock:1300" ".keeper-refresh.lock:90"; do
-      lock="$STATE/${entry%%:*}"
-      limit=${entry##*:}
-      tries=0
-      until fm_lock_try_acquire "$lock" identity; do
-        [ "${FM_LOCK_BUSY:-0}" = 1 ] && [ "$tries" -lt "$limit" ] || exit 1
-        if [ "$tries" -eq 0 ] && [ -n "${FM_LOCK_HELD_PID:-}" ]; then
-          kill -TERM "$FM_LOCK_HELD_PID" 2>/dev/null || true
-        fi
-        sleep 1
-        tries=$((tries + 1))
-      done
-      fm_lock_release "$lock"
-    done
-  ) || die "a keeper tick still runs for $FM_HOME"
+  for entry in ".keeper.flock:1300" ".keeper-refresh.flock:90"; do
+    python3 "$SCRIPT_DIR/fm-keeper-lock.py" wait "$STATE/${entry%%:*}" "${entry##*:}" \
+      || die "a keeper tick still runs for $FM_HOME"
+  done
 }
-
-unit_file_present() { [ -e "$SERVICE" ] || [ -e "$TIMER" ]; }
 
 cmd_uninstall() {
   local unit rc
@@ -476,7 +460,7 @@ cmd_uninstall() {
       sd_busy "$unit" || rc=$?
       case "$rc" in
         0) die "systemd still has $unit active" ;;
-        2) ! unit_file_present || die "systemd could not confirm $unit is inactive" ;;
+        2) die "systemd could not confirm $unit is inactive" ;;
       esac
     done
     rm -f "$SERVICE" "$TIMER" "$STATE/.keeper-converged"
@@ -487,24 +471,42 @@ cmd_uninstall() {
 }
 
 cmd_snapshot() {  # <dir>
-  local dir=$1
+  local dir=$1 file rc enabled=
   require_seams
-  job_present || return 0
   mkdir -p "$dir" || die "cannot create $dir"
   if [ "$BACKEND" = launchd ]; then
-    cp -p "$PLIST" "$dir/" || die "cannot snapshot $PLIST"
-    ! loaded || : > "$dir/active"
+    [ -f "$PLIST" ] && { cp -p "$PLIST" "$dir/" || die "cannot snapshot $PLIST"; : > "$dir/present"; }
+    rc=0
+    "$LAUNCHCTL" print "$DOMAIN/$LABEL" >/dev/null 2>&1 || rc=$?
+    case "$rc" in
+      0) : > "$dir/active" ;;
+      113) ;;
+      *) die "cannot establish whether launchd has $LABEL loaded" ;;
+    esac
   else
-    cp -p "$SERVICE" "$TIMER" "$dir/" || die "cannot snapshot $UNIT"
+    for file in "$SERVICE" "$TIMER"; do
+      [ -f "$file" ] || continue
+      cp -p "$file" "$dir/" || die "cannot snapshot $file"
+      : > "$dir/present"
+    done
     [ ! -e "$STATE/.keeper-converged" ] || : > "$dir/converged"
-    ! sd_busy "$UNIT.timer" || : > "$dir/active"
-    [ "$("$SYSTEMCTL" --user is-enabled "$UNIT.timer" 2>/dev/null)" != enabled ] || : > "$dir/enabled"
+    rc=0
+    sd_busy "$UNIT.timer" || rc=$?
+    case "$rc" in
+      0) : > "$dir/active" ;;
+      1) ;;
+      *) die "cannot establish whether systemd has $UNIT.timer active" ;;
+    esac
+    enabled=$("$SYSTEMCTL" --user is-enabled "$UNIT.timer" 2>/dev/null)
+    case "$enabled" in
+      enabled) : > "$dir/enabled" ;;
+      '') die "cannot establish whether systemd has $UNIT.timer enabled" ;;
+    esac
   fi
-  : > "$dir/present"
 }
 
 cmd_restore() {  # <dir>
-  local dir=$1
+  local dir=$1 file
   require_seams
   [ -e "$dir/present" ] || return 0
   if [ "$BACKEND" = launchd ]; then
@@ -513,8 +515,10 @@ cmd_restore() {  # <dir>
       "$LAUNCHCTL" bootstrap "$DOMAIN" "$PLIST" || die "launchctl bootstrap failed for $PLIST"
     fi
   else
-    mkdir -p "$UNIT_DIR" && cp -p "$dir/$(basename "$SERVICE")" "$dir/$(basename "$TIMER")" "$UNIT_DIR/" \
-      || die "cannot restore $UNIT"
+    mkdir -p "$UNIT_DIR" || die "cannot create $UNIT_DIR"
+    for file in "$SERVICE" "$TIMER"; do
+      [ ! -f "$dir/$(basename "$file")" ] || cp -p "$dir/$(basename "$file")" "$file" || die "cannot restore $file"
+    done
     "$SYSTEMCTL" --user daemon-reload || die "systemctl --user daemon-reload failed"
     if [ -e "$dir/enabled" ]; then
       "$SYSTEMCTL" --user enable "$UNIT.timer" || die "systemctl --user enable failed for $UNIT.timer"

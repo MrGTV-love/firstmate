@@ -10,7 +10,7 @@
 #
 # Usage: fm-keeper.sh [--help]
 #
-# One tick, under this home's keeper lock (state/.keeper.lock):
+# One tick, under this home's keeper lock (state/.keeper.flock):
 #   1. Stamps state/.keeper-beat with "interval=<seconds>" from
 #      FM_KEEPER_INTERVAL_SECS, which the installer bakes into the job. The
 #      watcher reads it: a ledger older than three intervals is its
@@ -31,7 +31,7 @@
 # Exit 0: every step succeeded, another tick holds the lock, or the home has no
 # state directory. Exit 1: a step failed or the lock could not be taken.
 # Exit 2: usage.
-# State: state/.keeper.lock, state/.keeper-beat, and state/.keeper.log
+# State: state/.keeper.flock, state/.keeper-beat, and state/.keeper.log
 # (bounded). Step output goes to the log; nothing outside this home is touched.
 set -u
 
@@ -47,8 +47,8 @@ case "${1:-}" in
   *) usage >&2; exit 2 ;;
 esac
 
-# Sourcing the wake library creates its state directory, so a home that is
-# gone (an unmounted volume, a removed lab) must be refused before that.
+# A home that is gone (an unmounted volume, a removed lab) is refused before
+# any lock file would recreate its state directory.
 if [ ! -d "${FM_STATE_OVERRIDE:-$FM_HOME/state}" ]; then
   echo "keeper: idle - no state directory at ${FM_STATE_OVERRIDE:-$FM_HOME/state}"
   exit 0
@@ -59,11 +59,15 @@ export FM_STATE_OVERRIDE="${FM_STATE_OVERRIDE:-$FM_HOME/state}"
 STATE=$FM_STATE_OVERRIDE
 CONFIG="${FM_CONFIG_OVERRIDE:-$FM_HOME/config}"
 LOG="$STATE/.keeper.log"
-LOCKDIR="$STATE/.keeper.lock"
-REFRESH_LOCKDIR="$STATE/.keeper-refresh.lock"
 
-# shellcheck source=bin/fm-wake-lib.sh
-. "$SCRIPT_DIR/fm-wake-lib.sh"
+# Everything the tick starts inherits the tick lock, so it is held until the
+# last of its processes is gone, whatever happens to this shell.
+if [ -z "${FM_KEEPER_TICK_FD:-}" ]; then
+  exec python3 "$SCRIPT_DIR/fm-keeper-lock.py" exec "$STATE/.keeper.flock" --export-fd FM_KEEPER_TICK_FD \
+    --busy-message "keeper: another tick is running" --busy-exit 0 -- bash "${BASH_SOURCE[0]}"
+fi
+LOCK_TOOL="$SCRIPT_DIR/fm-keeper-lock.py"
+
 # shellcheck source=bin/fm-timeout-lib.sh
 . "$SCRIPT_DIR/fm-timeout-lib.sh"
 
@@ -91,6 +95,7 @@ log() {
 
 FAILED=
 STOP=0
+TICK_FD=${FM_KEEPER_TICK_FD:-}
 step() {  # <name> <command...>; stdout and stderr go to the log
   local name=$1 rc=0 started=$SECONDS
   shift
@@ -104,28 +109,30 @@ step() {  # <name> <command...>; stdout and stderr go to the log
   fi
 }
 
-# The refresh runs as its own process, which takes the refresh lock and then
-# becomes the collector by exec, so the lock lives exactly as long as the
-# collector: nothing the keeper does or loses can release it early.
+# The refresh is its own process holding the refresh lock, a kernel lock on an
+# open file: it lasts while the collector or anything it started is alive, and
+# it is taken before the tick lock is released, so no moment leaves work running
+# unlocked.
 refresh() {
-  local child rc=0 started=$SECONDS
+  local rc=0 started=$SECONDS
   [ "$STOP" -eq 0 ] || return 0
-  (
-    fm_lock_try_acquire "$REFRESH_LOCKDIR" identity || exit 75
-    # shellcheck disable=SC2016 # The inner sh expands its own positional parameter.
-    exec sh -c 'exec "$1" --heartbeat > /dev/null' _ "$SCRIPT_DIR/fm-open-loops.sh"
-  ) < /dev/null 2>> "$LOG" &
-  child=$!
   if [ "${FM_KEEPER_DETACH_REFRESH:-}" = 1 ]; then
-    log "open-loops: started detached"
+    # shellcheck disable=SC2016 # The inner sh expands its own positional parameter.
+    python3 "$LOCK_TOOL" spawn "$STATE/.keeper-refresh.flock" --close-fd "$TICK_FD" -- \
+      sh -c 'exec "$1" --heartbeat > /dev/null' _ "$SCRIPT_DIR/fm-open-loops.sh" < /dev/null 2>> "$LOG" || rc=$?
+    case "$rc" in
+      0) log "open-loops: started detached" ;;
+      75) log "open-loops: skipped (a refresh is still running)" ;;
+      *)
+        log "open-loops: failed to start (exit $rc)"
+        FAILED="${FAILED:+$FAILED, }open-loops"
+        ;;
+    esac
     return 0
   fi
-  [ "$STOP" -eq 0 ] || kill -TERM "$child" 2>/dev/null
-  wait "$child" || rc=$?
-  if [ "$rc" -gt 128 ] && [ "$STOP" -eq 1 ]; then
-    kill -TERM "$child" 2>/dev/null
-    wait "$child" || rc=$?
-  fi
+  # shellcheck disable=SC2016 # The inner sh expands its own positional parameter.
+  python3 "$LOCK_TOOL" exec "$STATE/.keeper-refresh.flock" -- \
+    sh -c 'exec "$1" --heartbeat > /dev/null' _ "$SCRIPT_DIR/fm-open-loops.sh" < /dev/null 2>> "$LOG" || rc=$?
   case "$rc" in
     0) log "open-loops: ok ($((SECONDS - started))s)" ;;
     75) log "open-loops: skipped (a refresh is still running)" ;;
@@ -156,7 +163,6 @@ keeper_tick() {
   if landing_enabled; then
     step landing python3 "$SCRIPT_DIR/fm-landing-loop.py" step
   fi
-  release_tick_lock
   refresh
   if [ -n "$FAILED" ]; then
     echo "keeper: tick finished with failed steps: $FAILED (see $LOG)"
@@ -165,23 +171,7 @@ keeper_tick() {
   echo "keeper: tick ok"
 }
 
-HOLD_TICK=0
-release_tick_lock() {
-  [ "$HOLD_TICK" -eq 1 ] || return 0
-  HOLD_TICK=0
-  fm_lock_release "$LOCKDIR"
-}
 on_signal() { STOP=1; }
 
 trap on_signal TERM INT
-trap release_tick_lock EXIT
-if ! fm_lock_try_acquire "$LOCKDIR" identity; then
-  if [ "${FM_LOCK_BUSY:-0}" = 1 ]; then
-    echo "keeper: another tick is running"
-    exit 0
-  fi
-  echo "keeper: could not take $LOCKDIR" >&2
-  exit 1
-fi
-HOLD_TICK=1
 keeper_tick

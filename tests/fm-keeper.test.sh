@@ -68,7 +68,8 @@ with open(sys.argv[1], "rb") as stream:
     job = plistlib.load(stream)
 env = dict(os.environ)
 env.update(job["EnvironmentVariables"])
-env["FM_KEEPER_DETACH_REFRESH"] = "0"
+if os.environ.get("FM_TEST_KEEP_RENDERED_DETACH") != "1":
+    env["FM_KEEPER_DETACH_REFRESH"] = "0"
 for item in sys.argv[2:]:
     name, value = item.split("=", 1)
     env[name] = value
@@ -162,6 +163,7 @@ def unescape(word):
 assert [unescape(w) for w in shlex.split(svc["ExecStart"][0])] == ["/bin/bash", root + "/bin/fm-keeper.sh"], svc["ExecStart"]
 env = dict(unescape(shlex.split(value)[0]).split("=", 1) for value in svc["Environment"])
 assert env["FM_HOME"] == home and env["FM_KEEPER_INTERVAL_SECS"] == "120" and env["TMUX_TMPDIR"] == "/tmp/fm-keeper-sock", env
+assert env["FM_KEEPER_DETACH_REFRESH"] == "1", env
 assert tim["OnUnitActiveSec"] == ["120s"] and tim["Unit"] == [name + ".service"], tim
 assert tim["WantedBy"] == ["timers.target"], tim
 PY
@@ -624,13 +626,22 @@ test_scheduled_tick_leaves_the_refresh_running_and_the_next_tick_supervises() {
   FM_HOME="$home" "$code/bin/fm-keeper-install.sh" install --print --backend launchd > "$dir/keeper.plist" \
     || fail "could not render the keeper job"
   plist="$dir/keeper.plist"
-  run_launchd_job "$plist" FM_KEEPER_DETACH_REFRESH=1 FM_KEEPER_TEST_HOLD="$dir/release" > "$dir/first.out" 2>&1
+  export FM_TEST_KEEP_RENDERED_DETACH=1
+  run_launchd_job "$plist" FM_KEEPER_TEST_HOLD="$dir/release" > "$dir/first.out" 2>&1
   expect_code 0 "$?" "a scheduled tick exits while its refresh runs"
-  fm_test_wait_until --progress-file "$home/state/.keeper.log" -- test -e "$dir/release.started" || fail "the detached refresh never started: $(cat "$dir/first.out" "$home/state/.keeper.log" 2>&1)"
-  run_launchd_job "$plist" FM_KEEPER_DETACH_REFRESH=1 > "$dir/second.out" 2>&1
+  fm_test_wait_until --progress-file "$home/state/.keeper.log" -- test -e "$dir/release.started" \
+    || fail "the detached refresh never started: $(cat "$dir/first.out" "$home/state/.keeper.log" 2>&1)"
+  run_launchd_job "$plist" > "$dir/second.out" 2>&1
   expect_code 0 "$?" "the next tick runs while the refresh is in flight"
+  unset FM_TEST_KEEP_RENDERED_DETACH
   assert_equals 2 "$(wc -l < "$dir/watchdog.log" | tr -d ' ')" "supervision runs on every tick while a refresh is in flight"
+  assert_contains "$(cat "$home/state/.keeper.log")" "open-loops: skipped" "the second tick declined the held refresh lock"
   assert_equals 1 "$(wc -l < "$dir/refresh.log" | tr -d ' ')" "an in-flight refresh is not overlapped"
+  fake_launchctl "$dir"
+  out=$(installer "$dir" "$home" uninstall --backend launchd 2>&1)
+  expect_code 0 "$?" "uninstall asks the in-flight refresh to finish and waits for it: $out"
+  python3 "$ROOT/bin/fm-keeper-lock.py" wait "$home/state/.keeper-refresh.flock" 5 \
+    || fail "the refresh still holds its lock after uninstall"
   : > "$dir/release"
   pass "a scheduled tick leaves the refresh running, and the next tick supervises without overlapping it"
 }
