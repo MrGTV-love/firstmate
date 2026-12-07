@@ -49,7 +49,6 @@ init_changed_fixture_repo() {
     fm-ask-user-authority.test.sh \
     fm-documentation-audiences.test.sh \
     fm-test-isolation-proof.test.sh \
-    fm-test-run.test.sh \
     fm-test-fixtures.test.sh \
     fm-arm-pretool-check.test.sh \
     fm-daemon.test.sh \
@@ -81,6 +80,10 @@ init_changed_fixture_repo() {
     fm-backend-orca.test.sh; do
     printf '#!/usr/bin/env bash\n# tests/lib.sh\n' >"$repo/tests/$script"
     chmod +x "$repo/tests/$script"
+  done
+  for script in "$ROOT"/tests/fm-test-run*.test.sh; do
+    printf '#!/usr/bin/env bash\n# tests/lib.sh\n' >"$repo/tests/${script##*/}"
+    chmod +x "$repo/tests/${script##*/}"
   done
   : >"$repo/tests/lib.sh"
   : >"$repo/tests/fm-backend-herdr-eventwait.test.py"

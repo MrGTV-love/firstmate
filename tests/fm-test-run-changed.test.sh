@@ -54,16 +54,18 @@ test_changed_runner_surfaces_select_their_family() {
 }
 
 test_shell_line_ending_policy_selects_runner_contract() {
-  local tmp repo listed
+  local tmp repo listed script
   tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-test-run-attributes.XXXXXX")
   repo="$tmp/repo"
   init_changed_fixture_repo "$repo"
   printf '*.sh text eol=lf\n' >"$repo/.gitattributes"
   listed=$(cd "$repo" && bin/fm-test-run.sh --list --changed --base HEAD)
-  assert_contains "$listed" "tests/fm-test-run.test.sh" \
-    "shell line-ending policy selects the runner contract"
+  for script in "$ROOT"/tests/fm-test-run*.test.sh; do
+    printf '%s\n' "$listed" | grep -Fxq "tests/${script##*/}" \
+      || fail "shell line-ending policy did not select runner contract group tests/${script##*/}: $listed"
+  done
   rm -rf "$tmp"
-  pass "shell line-ending policy selects runner coverage"
+  pass "shell line-ending policy selects every runner contract group"
 }
 
 test_changed_wake_classifier_selects_both_consumers() {
