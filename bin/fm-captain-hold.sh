@@ -12,8 +12,8 @@
 # There is no separate decision type. A captain call is an ordinary backlog
 # task held for the captain through this script's mandatory `hold` subcommand,
 # and its identity is simply the task id. Older installs created derived
-# `<origin>-decision-<key>` identities through bin/fm-decision-hold.sh; those
-# rows are already plain task ids, so they keep working here unchanged, and
+# `<origin>-decision-<key>` identities through a since-removed decision command;
+# those rows are already plain task ids, so they keep working here unchanged, and
 # the legacy inputs noted below resolve them without a migration.
 # All backlog reads and mutations address the active home's configured data
 # directory the way bin/fm-backlog-transition-lib.sh does, which keeps main-home
@@ -313,8 +313,8 @@
 # Metadata compatibility: the attestation keeps the historical
 # `decisions_reviewed=1` and `decision_keys=` keys, and an inventory entry that
 # names no existing task resolves through the legacy `<origin>-decision-<entry>`
-# identity, so pre-collapse metadata written by fm-decision-hold.sh verifies
-# unchanged. An entry that exists as a task id is always that task. On the
+# identity, so pre-collapse metadata written by the removed decision command
+# verifies unchanged. An entry that exists as a task id is always that task. On the
 # Beads backend an attested legacy markdown id that resolves to no task is
 # accepted through the migrated row fm-hold-migration produced, found by the
 # authoritative evidence first: a row whose notes carry the marker line
@@ -332,8 +332,8 @@
 # attestation evidence, only when its newest resolution record is the captain's
 # recorded answer (the full record the answer path writes, with a non-empty
 # `Captain decision:` text, which may follow blank lines), and it then faces the
-# same origin checks as a live row. A record written by the retired
-# fm-decision-hold.sh counts when it carries its full genuine shape: the
+# same origin checks as a live row. A record written by the removed decision
+# command counts when it carries its full genuine shape: the
 # decision digest, a non-empty `Routed identities:` line, an optional
 # `Resolution mode:` of answered, repaired, routed, or declined (the oldest
 # records have none), and a non-empty `Captain decision:` text. A call closed
@@ -388,7 +388,7 @@
 #
 # Resolution records: the block written into the body names this script, the
 # decision digest, and a `Resolution mode:` of answered, released, repaired, or
-# reconciled. Records written by the retired fm-decision-hold.sh (routed,
+# reconciled. Records written by the removed decision command (routed,
 # declined, answered, repaired) are recognized everywhere a record is read, so
 # nothing already closed needs rewriting.
 # `Resolves hold set:` associates a resolution with its hold-set stamp.
@@ -774,8 +774,8 @@ meta_value() {  # <meta> <key>
   grep "^$2=" "$1" 2>/dev/null | tail -1 | cut -d= -f2- || true
 }
 
-# A resolution record written by this script or by the retired
-# fm-decision-hold.sh. Both carry the same leader-then-captain-decision shape.
+# A resolution record written by this script or by the removed decision
+# command. Both carry the same leader-then-captain-decision shape.
 body_has_resolution_record() {  # <task-body>
   case "$1" in
     *"Resolution recorded by fm-captain-hold."*"Captain decision:"*) return 0 ;;
@@ -1310,7 +1310,7 @@ archive_row_lookup() {  # <resolved-data-dir> <id>
 # its line start (the mode line, then optionally the hold-set, `Resolved at:`,
 # and `Answered by:` lines in that order) and a non-empty answer text under
 # `Captain decision:`. The
-# retired fm-decision-hold leader counts only with its own full shape. A record
+# removed decision command's leader counts only with its own full shape. A record
 # of mode `reconciled` is evidence, never an answer, and prose that merely
 # quotes the marker strings is no record. A `withdrawn` record is a durable
 # resolution that is not a captain answer: its mode line, its key-value lines

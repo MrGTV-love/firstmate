@@ -391,7 +391,7 @@ cli_verdict() {
   local after
   real_th status >/dev/null 2>&1 || { echo corrupt; return 0; }
   after=$(jq -r '.worktrees[].created_at' "$1" 2>/dev/null) || { echo corrupt; return 0; }
-  if jq -r '.worktrees[].created_at' "$2" | grep -Fxq -f - <(printf '%s\n' "$after"); then echo kept; else echo corrupt; fi
+  if grep -Fxq -f <(jq -r '.worktrees[].created_at' "$2") <(printf '%s\n' "$after"); then echo kept; else echo corrupt; fi
 }
 
 # mutate_state <spec>: apply a state_case_text spec to the pool state of the case's first copy, in place.

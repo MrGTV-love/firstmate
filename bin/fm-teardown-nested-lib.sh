@@ -3260,7 +3260,7 @@ teardown_by_path_locate() {  # <canonical-copy>
       continue
     }
     registered=$FM_TASK_COPY_NESTED
-    if printf '%s\n' "$registered" | grep -Fxq -- "$copy"; then
+    if grep -Fxq -- "$copy" <<<"$registered"; then
       TEARDOWN_BY_PATH_CLONE=$clone
       PROJ=$proj
       return 0

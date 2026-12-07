@@ -1,9 +1,9 @@
 # Firstmate portable test shards
 
 `bin/fm-test-run.sh` owns portable lane composition and execution.
-`tests/manifests/weight-hints.tsv` owns the managed duration hint tables (`portable-parallel`, `portable-serial`, `portable-family-parallel`, and `real-herdr`), and `tests/manifests/families/*.tests` (plus optional `*.paths`) own per-family test membership and declarative path triggers so concurrent PRs adding tests in different families edit separate files and stay on the fast PR changed-file gate.
+`tests/manifests/weight-hints.tsv` owns the managed duration hint tables (`portable-parallel`, `portable-serial`, `portable-family-parallel`, and `real-herdr`), and `tests/manifests/families/*.tests` (plus optional `*.paths`) own per-family test membership and declarative path triggers so concurrent PRs adding tests in different families edit separate files and do not escalate to the full matrix.
 A `*.paths` row is a glob, a tab, and a family or `__script__:<test>`; `--changed` selects the union of every matching row and any curated code arm left in `bin/fm-test-run.sh` for the same path, except that paths owned by the early-return arms at the top of `families_for_changed_path` are never consulted against these rows.
-A matching row replaces the generic fallback for that path, meaning the reference scan for suites that name an otherwise unmapped path, a shared test file, or a fixture directory, and the fallback for an unmapped `bin/` script; named code arms still add their own selections.
+A matching row replaces the generic fallback for that path, meaning the reader scan for an otherwise unmapped path (`file_readers`), the reference scan for a shared test file or a fixture directory, and the fallback for an unmapped `bin/` script; named code arms still add their own selections.
 A row whose `__script__:` target is a test basename absent from the checkout selects nothing for that path, as a code arm's missing script did, while `--check-coverage` refuses that row.
 A matching row that is malformed, names an unknown family, or names any other target the `tests/*.test.sh` inventory cannot list refuses selection.
 Put a plain path trigger in the `*.paths` file of the family it selects: editing `bin/fm-test-run.sh` escalates a PR to the full suite, while editing a manifest selects only the manifest and CI workflow suites.
@@ -82,7 +82,6 @@ Their completed log markers supplement the complete runs, but a cancelled job's 
 A failed script's duration is excluded even when its lane uploaded an artifact.
 Three supplemental hints come from completed successful shards of the partial [run 37654991238](https://github.com/MrGTV-love/firstmate/actions/runs/37654991238) on 2026-10-07: `tests/fm-session-launch-policy-inherit.test.sh` measured 16144 ms on shard 4, `tests/fm-session-launch-policy-receipt.test.sh` measured 2166 ms on shard 9, and `tests/fm-session-launch-policy.test.sh` measured 229671 ms on shard 7.
 All three shard summaries report `failed=0`, and each measured row reports `exit=0` and `gate_skip=false`.
-`tests/fm-review-agent-select.test.sh` has a serial hint of 14400 ms that is a local macOS arm64 sample, not a CI measurement: one successful `bin/fm-duration.py run` invocation on 2026-10-15 UTC; replace it with completed healthy CI measurements when available.
 `tests/fm-review-record.test.sh` has a serial hint of 7000 ms that is a conservative local macOS arm64 sample, not a CI measurement: three successful direct runs on 2026-10-27 UTC measured 6815, 6623, and 6656 ms; replace it with completed healthy CI measurements when available.
 `tests/fm-slack-deadline.test.sh` has a serial hint of 198406 ms that is a local macOS arm64 sample, not a CI measurement: the slower of the two successful registered runs on 2026-11-01 UTC that [the Slack watch verification record](verification/slack-watch.md#scheduling-delay-and-hung-requests) holds, because no CI serial shard has run the new suite yet; replace it with completed healthy CI measurements when available.
 `tests/fm-duration.test.sh` has a serial hint of 7990 ms that is a local macOS arm64 sample, not a CI measurement: one successful `bin/fm-test-run.sh --jobs 2` invocation on 2026-10-13 UTC (`exit=0`, `gate_skip=false`), because no CI serial shard has run the new suite yet; replace it with completed healthy CI measurements when available.
@@ -397,7 +396,7 @@ On [PR 1495](https://github.com/kunchenguid/firstmate/pull/1495), its main step 
 Each shard is still strictly serial in itself, and separate runners mean no two of these stateful scripts ever share a machine, so the split needs no concurrency isolation proof.
 
 `bin/fm-test-run.sh` owns `n` and refuses any lane whose `of<n>` disagrees with it.
-`.github/workflows/ci.yml` derives the same `n` from `strategy.job-total` rather than a literal, so changing the shard count in either file without the other fails the lane loudly instead of leaving part of the required suite unrun.
+`.github/workflows/ci.yml` writes no shard count: its `pr-plan` job reads every lane name from `bin/fm-test-run.sh --list-lanes`, and each matrix entry carries the lane it runs, so the workflow cannot disagree with the runner about `n`.
 
 Assignment is longest-processing-time bin packing over the per-script `portable-serial` duration hints in `tests/manifests/weight-hints.tsv`.
 [Verification inputs](#verification-inputs) owns the measurement provenance and exceptions.
@@ -505,7 +504,7 @@ The runner records no value when that wrapper did not run or when the per-script
 
 ## Lint partitions and end-to-end latency
 
-`bin/fm-lint.sh` owns three canonical CI partitions, each attempting full source-aware ShellCheck analysis and running workflow validation and backend-purity checks.
+`bin/fm-lint.sh` owns three canonical CI partitions, each attempting source-following ShellCheck analysis with dataflow local to each root and running workflow validation and backend-purity checks.
 Its `fm_lint_partition_weight_hints` table contains the slowest successful per-root duration from the two partitions' `partition-N.roots.tsv` sidecars in the three main runs of the 2026-10-13 serial refresh in [Verification inputs](#verification-inputs); the 2026-10-24 serial refresh did not remeasure it.
 The seven captain-hold roots have no lint measurement of their own yet: their rows divide the former combined file's 12745 ms in proportion to each file's bytes, so refresh them from the next three main runs' sidecars.
 The four teardown rows (`tests/fm-teardown-cleanup.test.sh` 4219, `tests/fm-teardown-helpers.sh` 2194, `tests/fm-teardown-pool.test.sh` 2043, and `tests/fm-teardown.test.sh` 1830) divide the former combined file's measured 10286 ms by each file's line share; they are not measurements, so replace them from the lint sidecars of the next three Ubuntu main runs.
@@ -522,7 +521,7 @@ The workflow uploads each partition's quiet telemetry plus its per-root lifecycl
 No fast mode, path skips, or paid runner provisioning is part of the partition layout; ordinary PRs replace the partitions with the changed-file lint described below.
 The [lint script header](../bin/fm-lint.sh) owns host-wide slot controls and queue-time accounting; `tests/fm-lint-slots.test.sh` covers the CPU-derived cap, concurrent admission, per-run fair share between unequal runs, FIFO progress without barging past older or stopped waiters, cache-hit slot bypass, ungated fallback, inherited-slot lifetime, queued-root timing, and the macOS resident-memory watch's bound, footprint bound, narrower retry, owner-loss cleanup, own-tree sampling, reader reply deadlines, stalled-reader replacement, and restart limit, plus refusal of a test shim that resolves to itself.
 
-The [lint script header](../bin/fm-lint.sh) owns local dependency discovery, conservative unresolved-import selection, and successful-result cache controls; these do not replace full joint source analysis.
+The [lint script header](../bin/fm-lint.sh) owns local dependency discovery, conservative unresolved-import selection, and successful-result cache controls; these do not replace joint source analysis.
 Regression fixtures exercise cross-file missing-argument findings through direct and private source routines, deleted sources, concurrent reuse, changed binaries, and the separation between fast and full analysis.
 Spawn, control, and remote secondmate relaunch obtain configuration inheritance through their shared launch-policy import rather than importing it again.
 The shared Claude-launcher library uses that caller-provided configuration dependency rather than importing it a second time.
@@ -548,9 +547,9 @@ macOS cannot exercise the CI address-space limit; required-bounds coverage must 
 The longer-term performance objective remains a complete green run under fifteen minutes including start delay; a passing packing model does not establish that latency.
 The immediate packing target is the runner's modeled script budget, not a claim that more shards alone can make an indivisible script faster.
 The runner's `--list-lanes` and the jobs and matrices in [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) enumerate the full-suite shards on `main` and full-CI PRs.
-Ordinary PRs use the fast changed-file gate, plus conditional Herdr and macOS jobs when relevant paths change.
-`pr-plan` escalates a PR to the full suite on the `full-ci` label, a core CI or runner file edit, more than sixty selected portable tests, or a modeled `tests-pr-changed` wall clock (`bin/fm-test-run.sh --modeled-lane-ms`) above 2100000 ms, which keeps 25 minutes of headroom under the 60-minute cap.
-That model packs the proven-isolated phase and each concurrent-safe family phase longest-first into `portable_parallel_effective_jobs` bins, as the automatic `--changed` scheduler runs them one phase after another, and adds the serial weight of every script that cannot run concurrently.
+Ordinary PRs run only the shards that hold one of their selected tests: `pr-plan` uploads the `--changed` selection, lists the lanes holding it with `bin/fm-test-run.sh --list-lanes --only-file`, and each planned lane runs `--lane <lane> --only-file` on that list, plus the macOS job when shell files change.
+A filtered shard runs a subset of its scripts, so it never needs more time than the full-suite run of that shard.
+`pr-plan` escalates a PR to the full suite on the `full-ci` label, a core CI or runner file edit, or a changed path no changed-test mapping covers.
 On every run, `ci-gate` reads the results of all other jobs and is the single required CI context.
 Compare complete before/after runs, preserve cancelled and partial-run evidence, and measure a representative normal-run sample before claiming a P95 improvement.
 The workflow retains per-PR supersession and coalesces main pushes into one group per branch, so a burst of merges queues one pending run for the newest commit and never cancels the running one.
@@ -572,7 +571,7 @@ The bounds sit at true extremes, far above healthy duration, so a loaded runner 
 | Tier | Jobs | Bound | Rationale |
 |---|---|---|---|
 | Fast | PR gate planner, CI gate, coverage guard, repo invariants, timing aggregate | 5 minutes | Seconds-long local work, so the tripwire only catches a hung runner. |
-| Normal | lint partitions, PR changed lint, PR changed behavior tests, portable parallel shards, portable family-parallel shards, portable serial shards, CPU pass concurrency proofs, macOS stock Bash | 60 minutes, one value shared by every job in the tier | One shared hang tripwire keeps every ordinary test and lint lane on the same policy instead of allowing per-lane packing estimates or one-off caps to set the bound. |
+| Normal | lint partitions, PR changed lint, portable parallel shards, portable family-parallel shards, portable serial shards, CPU pass concurrency proofs, macOS stock Bash | 60 minutes, one value shared by every job in the tier | One shared hang tripwire keeps every ordinary test and lint lane on the same policy instead of allowing per-lane packing estimates or one-off caps to set the bound. |
 | Heavy | Herdr | family-run step 60 minutes under a 120-minute job-level last-resort backstop | Across the last 30 completed `ci.yml` runs (run numbers 425 to 454), the 29 successful family-run steps took 13m51s to 17m12s. Three times the longest is 51m36s, so the step is capped at 60 minutes, an extreme hang tripwire a loaded runner does not reach. It fails a wedged suite while the `always()` cleanup and timing upload still run, and the job cap only catches a hang outside that step. |
 
 [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) holds the executable values and names each job's tier beside its `timeout-minutes`.

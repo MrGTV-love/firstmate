@@ -255,6 +255,7 @@ choose() {  # <socket> <screen> <option>
 # read and shared composer classifier must both report an idle input surface.
 claude_ready_state() {  # <socket> <target> -> diagnostic state; success when ready
   local socket=$1 target=$2 busy composer
+  # shellcheck disable=SC2329 # bin/fm-tmux-lib.sh calls it.
   tmux() { command tmux -L "$socket" "$@"; }
   busy=$(fm_pane_busy_state "$target" claude)
   composer=$(fm_tmux_composer_state "$target")

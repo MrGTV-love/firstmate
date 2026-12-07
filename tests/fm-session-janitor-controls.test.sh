@@ -128,8 +128,7 @@ SH
   (
     export FM_IDLE_JANITOR_CONTROL_BIN="$stub"
     export FM_IDLE_JANITOR_CLOSE_PANE=0
-    # shellcheck source=bin/fm-idle-reap-lib.sh
-    . "$bin_dir/fm-idle-reap-lib.sh" || exit 2
+    j_source_idle_reap_lib "$bin_dir" || exit 2
     fm_janitor_release_one "$home" "$home/state" "$home/data" t5 "$line" || exit 2
     [ "$FM_JANITOR_ACTION_CLASS" = janitor-refused ] && [ -f "$home/state/.idle-reap/t5.janitor-refused" ] || exit 10
   )
@@ -157,8 +156,7 @@ SH
   (
     export FM_IDLE_JANITOR_CONTROL_BIN="$stub"
     export FM_IDLE_JANITOR_CLOSE_PANE=0
-    # shellcheck source=bin/fm-idle-reap-lib.sh
-    . "$bin_dir/fm-idle-reap-lib.sh" || exit 2
+    j_source_idle_reap_lib "$bin_dir" || exit 2
     fm_janitor_release_one "$home" "$home/state" "$home/data" t6 "$line" || exit 2
     [ "$FM_JANITOR_ACTION_CLASS" = janitor-refused ] && [ -f "$home/state/.idle-reap/t6.janitor-refused" ] || exit 10
   )
@@ -182,8 +180,7 @@ check_dp_stage2_close_pane() {
   printf 'Order-B steer\n' > "$home/state/t7.inbox/008.msg"
   (
     PATH="$home/hbin:$PATH"
-    # shellcheck source=bin/fm-idle-reap-lib.sh
-    . "$bin_dir/fm-idle-reap-lib.sh" || exit 2
+    j_source_idle_reap_lib "$bin_dir" || exit 2
     fm_janitor_close_pane_safe "$home" "$home/state" "$home/data" t7 || exit 2
     [ "$FM_JANITOR_ACTION_CLASS" = janitor-keep ] || exit 10
   ) || rc=$?
@@ -212,11 +209,10 @@ check_dp_tmux_window_safe() {
   local verdict=0
   (
     PATH="$J_TMUX_SHIM:$PATH"
-    # shellcheck source=bin/fm-idle-reap-lib.sh
-    . "$bin_dir/fm-idle-reap-lib.sh" || exit 2
+    j_source_idle_reap_lib "$bin_dir" || exit 2
     ! fm_janitor_endpoint_shell_only tmux fmses:fm-t8 "$home/state/t8.meta" || exit 10
   ) || verdict=$?
-  "$J_TMUX_SHIM/tmux" list-windows -t "=fmses" -F '#{window_name}' | grep -qxF fm-t8 || verdict=10
+  grep -qxF fm-t8 < <("$J_TMUX_SHIM/tmux" list-windows -t "=fmses" -F '#{window_name}') || verdict=10
   kill -0 "$spid" 2>/dev/null || verdict=10
   kill "$spid" 2>/dev/null || true
   return "$verdict"

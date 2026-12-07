@@ -56,6 +56,3 @@ bin/fm-composer-lib.sh	live-harness-optin
 # The TeamClaude launcher reads the installed TeamClaude CLI's exports, so
 # a change re-selects its live guard.
 bin/fm-teamclaude-launch.sh	live-harness-optin
-.agents/skills/quota-array-dispatch/SKILL.md	live-harness-optin
-.agents/skills/harness-adapters/SKILL.md	live-harness-optin
-.agents/skills/harness-adapters/references/*	live-harness-optin

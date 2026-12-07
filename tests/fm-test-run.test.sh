@@ -58,7 +58,7 @@ test_family_selection() {
   local listed line
   listed=$("$RUNNER" --list --family pure-contract-unit)
   [ -n "$listed" ] || fail "--family pure-contract-unit selected nothing"
-  printf '%s\n' "$listed" | grep -Fq 'tests/fm-test-run.test.sh' \
+  grep -Fq 'tests/fm-test-run.test.sh' <<<"$listed" \
     || fail "pure-contract-unit must include fm-test-run.test.sh"
   while IFS= read -r line; do
     [ -n "$line" ] || continue
@@ -82,28 +82,6 @@ test_single_script_selection() {
   [ "$listed" = "tests/fm-lint.test.sh" ] \
     || fail "single-script list expected tests/fm-lint.test.sh, got: $listed"
   pass "single-script selection lists exactly that path"
-}
-
-test_changed_file_selection_is_conservative() {
-  local listed all_count fam_count listed_count
-  # A path-mapped pure unit should not expand to --all.
-  listed=$("$RUNNER" --list --family pure-contract-unit)
-  all_count=$("$RUNNER" --list --all | wc -l | tr -d ' ')
-  fam_count=$(printf '%s\n' "$listed" | wc -l | tr -d ' ')
-  [ "$fam_count" -lt "$all_count" ] || fail "changed-informed pure family still full suite"
-  # Directly exercise --changed: empty or partial selection is ok; must not
-  # exceed the suite and must never silently become --all by accident.
-  listed=$("$RUNNER" --list --changed --base HEAD 2>/dev/null || true)
-  if [ -n "$listed" ]; then
-    listed_count=$(printf '%s\n' "$listed" | wc -l | tr -d ' ')
-    [ "$listed_count" -le "$all_count" ] || fail "changed selection larger than suite"
-  fi
-  # A single test path selects only that script (same contract as a
-  # tests/*.test.sh change entry in the map).
-  listed=$("$RUNNER" --list tests/fm-brief.test.sh)
-  [ "$listed" = "tests/fm-brief.test.sh" ] \
-    || fail "test-file-only change contract should select one script"
-  pass "changed-file selection stays conservative (never silent full suite)"
 }
 
 init_changed_fixture_repo() {
@@ -186,6 +164,8 @@ init_changed_fixture_repo() {
   printf '# .claude/settings.json\n# .pi/extensions/fm-primary-turnend-guard.ts\n' \
     >>"$repo/tests/fm-arm-pretool-check.test.sh"
   printf '# .pi/extensions/fm-primary-pi-watch.ts\n' >>"$repo/tests/fm-pi-watch-extension.test.sh"
+  printf '# .agents/skills/harness-adapters/SKILL.md\n' | tee -a "$repo/tests/fm-harness-adapter-references.test.sh" \
+    >>"$repo/tests/fm-harness-adapter-instructions-live-e2e.test.sh"
   mkdir -p \
     "$repo/.agents/skills/example" \
     "$repo/.agents/skills/harness-adapters/references/common" \
@@ -305,21 +285,15 @@ test_changed_runner_surfaces_select_their_family() {
   git -C "$repo" add bin/fm-test-run.sh
   git -C "$repo" -c user.name=test -c user.email=test@example.invalid commit -qm runner-change
 
-  # The same holds for the surfaces that document that contract.
+  # The surfaces that document that contract are prose: they select the
+  # suites that read them, and no fixture suite does.
   printf '\n' >>"$repo/docs/fm-test-isolation-proof.md"
   printf '\n' >>"$repo/CONTRIBUTING.md"
   listed=$(cd "$repo" && bin/fm-test-run.sh --list --changed --base HEAD | LC_ALL=C sort)
-  case "$listed" in
-    *tests/fm-documentation-audiences.test.sh*) ;;
-    *) fail "documentation surface change did not select audience coverage: $listed" ;;
-  esac
-  case "$listed" in
-    *tests/fm-brief.test.sh*) ;;
-    *) fail "documentation surface change did not select its curated family: $listed" ;;
-  esac
+  [ -z "$listed" ] || fail "documentation surfaces no suite reads selected suites: $listed"
 
   rm -rf "$tmp"
-  pass "runner and its documentation surfaces select their curated family, not just their contract owners"
+  pass "the runner selects its curated family, and its documentation surfaces only their readers"
 }
 
 test_shell_line_ending_policy_selects_runner_contract() {
@@ -587,7 +561,7 @@ partition_defined() {
 # partition_called_elsewhere <file> <case>: true when a non-comment line of the
 # file runs the case as a command, alone or with arguments.
 partition_called_elsewhere() {
-  grep -vE '^[[:space:]]*#' "$1" | grep -qE "(^|[;{(|&])[[:space:]]*$2([[:space:]]|[;)]|$)"
+  grep -qE "(^|[;{(|&])[[:space:]]*$2([[:space:]]|[;)]|$)" < <(grep -vE '^[[:space:]]*#' "$1")
 }
 
 partition_problems() {
@@ -627,12 +601,12 @@ partition_problems() {
       continue
     fi
     for name in $registered; do
-      printf '%s\n' "$defined" | grep -qx "$name" \
+      grep -qx "$name" <<<"$defined" \
         || printf 'tests/%s.test.sh registers %s but does not define it\n' "$group" "$name"
     done
     if [ "$mode" != calls ]; then
       for name in $defined; do
-        printf '%s\n' "$registered" | grep -qx "$name" && continue
+        grep -qx "$name" <<<"$registered" && continue
         [ "$mode" = array-nested ] && partition_called_elsewhere "$file" "$name" && continue
         printf 'tests/%s.test.sh defines %s but does not register it\n' "$group" "$name"
       done
@@ -647,7 +621,7 @@ partition_problems() {
   [ -z "$dup" ] || printf 'defined in more than one group: %s\n' "$dup"
   if [ "$mode" = calls ]; then
     for name in $helper_defined; do
-      printf '%s\n' "$seen" | grep -qx "$name" \
+      grep -qx "$name" <<<"$seen" \
         || printf 'tests/%s defines %s but no listed script calls it\n' "$helper" "$name"
     done
     stray=$(grep -lE "^[[:space:]]*(\\.|source)[[:space:]].*${helper//./\\.}" "$root"/tests/*.test.sh 2>/dev/null || true)
@@ -887,12 +861,11 @@ test_teardown_groups_share_helper_and_stay_selectable() {
     script=$group.test.sh
     assert_contains "$listed" "tests/$script" "the shared teardown helper change must select $script"
   done
-  # The reference scan selects the consumer's whole family, and every teardown
-  # group is in pr-forge. So the helper change must land exactly on that family
-  # in this fixture - nothing outside it, nothing missing from it.
-  expected=$(cd "$repo" && bin/fm-test-run.sh --list --family pr-forge | LC_ALL=C sort)
+  # The reference scan selects each suite naming the helper, never their whole
+  # pr-forge family: exactly the groups in this fixture.
+  expected=$(printf 'tests/%s.test.sh\n' "${groups[@]}" | LC_ALL=C sort)
   [ "$(printf '%s\n' "$listed" | LC_ALL=C sort)" = "$expected" ] \
-    || fail "the teardown helper change must select exactly the pr-forge family; got: $(printf '%s\n' "$listed" | tr '\n' ' ')"
+    || fail "the teardown helper change must select exactly its groups; got: $(printf '%s\n' "$listed" | tr '\n' ' ')"
   git -C "$repo" add tests
   git -C "$repo" -c user.name=test -c user.email=test@example.invalid commit -qm teardown-helper-change
   printf '\n' >>"$repo/tests/$lock_helper"
@@ -1005,8 +978,7 @@ test_changed_dependency_selection_and_unmapped_failure() {
   printf '\n' >>"$repo/.pi/extensions/fm-primary-pi-watch.ts"
   printf '\n' >>"$repo/.pi/extensions/fm-primary-turnend-guard.ts"
   listed=$(cd "$repo" && bin/fm-test-run.sh --list --changed --base HEAD)
-  assert_contains "$listed" "tests/fm-ask-user-authority.test.sh" "skill source selects pure contract coverage"
-  assert_contains "$listed" "tests/fm-arm-pretool-check.test.sh" "Claude and Pi source selects hook coverage"
+  assert_not_contains "$listed" "tests/fm-ask-user-authority.test.sh" "a skill no suite reads selects no family"
   assert_contains "$listed" "tests/fm-pi-watch-extension.test.sh" "Pi source selects watcher coverage"
   assert_contains "$listed" "tests/fm-pi-windows-shell-invocation.test.sh" \
     "turn-end extension selects native-Windows shell coverage"
@@ -1043,6 +1015,11 @@ test_changed_dependency_selection_and_unmapped_failure() {
   assert_not_contains "$listed" "tests/fm-ask-user-authority.test.sh" "vendored skill files select no suite"
   git -C "$repo" add .agents/skills/hyper-jev
   git -C "$repo" -c user.name=test -c user.email=test@example.invalid commit -qm vendored-skill-change
+
+  mkdir -p "$repo/.agents/skills/verify-task-lifecycle/variants" && : >"$repo/.agents/skills/verify-task-lifecycle/variants/dead-endpoint.cfg"
+  listed=$(cd "$repo" && bin/fm-test-run.sh --list --changed --base HEAD) || fail "task lifecycle model files were refused as unmapped changed sources"
+  [ -z "$listed" ] || fail "task lifecycle model files must select no suite: $listed"
+  git -C "$repo" add .agents/skills/verify-task-lifecycle && git -C "$repo" -c user.name=test -c user.email=test@example.invalid commit -qm task-lifecycle-model-change
 
   mkdir -p "$repo/bin/ten-levels/extensions" "$repo/tests/assets"
   : >"$repo/bin/ten-levels/extensions/report.ts"
@@ -1158,15 +1135,16 @@ test_changed_dependency_selection_and_unmapped_failure() {
   printf '\n' >>"$repo/src/unmapped.ts"
   rc=0
   (cd "$repo" && bin/fm-test-run.sh --list --changed --base HEAD) >"$tmp/out" 2>"$tmp/err" || rc=$?
-  [ "$rc" -eq 2 ] || fail "unmapped changed source must fail with exit 2, got $rc"
+  [ "$rc" -eq 0 ] || fail "unmapped source must select the complete suite, got exit $rc"
+  grep -Fxq tests/fm-backend-orca.test.sh "$tmp/out" || fail "unmapped source did not select the complete suite"
   grep -Fq 'no changed-test mapping for source path: src/unmapped.ts' "$tmp/err" \
-    || fail "unmapped changed source failure is not actionable: $(cat "$tmp/err")"
+    || fail "the complete-suite selection does not name the unmapped source: $(cat "$tmp/err")"
 
   rm -f "$repo/src/unmapped.ts"
   listed=$(cd "$repo" && bin/fm-test-run.sh --list --changed --base HEAD)
   [ -z "$listed" ] || fail "a retired unmapped source without consumers selected tests: $listed"
   rm -rf "$tmp"
-  pass "changed selection covers dependents, fails closed for live unmapped source, and accepts retired unconsumed source"
+  pass "changed selection covers dependents, takes the complete suite for live unmapped source, and accepts retired unconsumed source"
 }
 
 test_changed_fleet_snapshot_selects_only_its_exact_ledger_consumer() {
@@ -1277,6 +1255,9 @@ test_changed_status_owners_select_all_consuming_tests() {
         fi
       } | LC_ALL=C sort -u
     )
+    # A suite that runs a selected suite from the real tree joins it.
+    expected=$({ printf '%s\n' "$expected"; for p in guard-audit-closure:guard-lint guard-audit-closure:guard-telemetry skill-turn-security:skill-turn skill-turn-security:skill-turn-adapters test-fixtures:gitignore-config; do
+      grep -Fxq "tests/fm-${p#*:}.test.sh" <<<"$expected" && printf 'tests/fm-%s.test.sh\n' "${p%%:*}"; done; } | LC_ALL=C sort -u)
     [ "$(printf '%s\n' "$listed" | LC_ALL=C sort)" = "$expected" ] \
       || fail "$owner change must select exactly its ten consuming families and owner-specific scripts: $listed"
     for script in \
@@ -1743,8 +1724,8 @@ test_empty_selection_emits_summary() {
   printf 'vision only\n' >"$repo/VISION.md"
   out=$(cd "$repo" && bin/fm-test-run.sh --changed --base HEAD --json "$tmp/artifacts/timing.json" 2>"$tmp/err") \
     || fail "empty valid changed selection must pass"
-  printf '%s\n' "$out" | grep -Eq \
-    '^FM_TEST_SUMMARY total=0 failed=0 skipped_gate=0 duration_ms=[0-9]+$' \
+  grep -Eq \
+    '^FM_TEST_SUMMARY total=0 failed=0 skipped_gate=0 duration_ms=[0-9]+$' <<<"$out" \
     || fail "empty selection summary is missing or malformed: $out"
   json="$tmp/artifacts/timing.json"
   python3 -c '
@@ -2143,13 +2124,13 @@ for token in ("herdr not found", "tasks-axi not found"):
 test_exclude_family() {
   local listed
   listed=$("$RUNNER" --list --all --exclude-family real-herdr-gated)
-  printf '%s\n' "$listed" | grep -Fq 'tests/fm-backend-herdr-smoke.test.sh' \
+  grep -Fq 'tests/fm-backend-herdr-smoke.test.sh' <<<"$listed" \
     && fail "exclude-family real-herdr-gated left a real-herdr script"
-  printf '%s\n' "$listed" | grep -Fq 'tests/fm-lint.test.sh' \
+  grep -Fq 'tests/fm-lint.test.sh' <<<"$listed" \
     || fail "exclude-family must retain pure-contract-unit scripts"
   # Explicit family mode still works; exclude of a different family is a no-op.
   listed=$("$RUNNER" --list --family real-herdr-gated)
-  printf '%s\n' "$listed" | grep -Fq 'tests/fm-backend-herdr-smoke.test.sh' \
+  grep -Fq 'tests/fm-backend-herdr-smoke.test.sh' <<<"$listed" \
     || fail "family real-herdr-gated must list smoke test"
   pass "exclude-family drops the named primary family after selection"
 }
@@ -2222,12 +2203,12 @@ test_portable_shard_union_and_coverage_guard() {
   [ "$(printf '%s\n' "$parallel" | LC_ALL=C sort -u)" = \
     "$(printf '%s\n' "$proven" | grep -Fxv 'tests/fm-test-run.test.sh' | LC_ALL=C sort -u)" ] \
     || fail "parallel shards must cover the proven set except the oversized runner suite"
-  printf '%s\n' "$serial" | grep -Fxq 'tests/fm-test-run.test.sh' \
+  grep -Fxq 'tests/fm-test-run.test.sh' <<<"$serial" \
     || fail "the oversized runner suite must execute in the serial lane"
   # No herdr in portable lanes.
-  printf '%s\n' "$parallel" "$family_parallel" "$serial" | grep -Fq 'tests/fm-backend-herdr-smoke.test.sh' \
+  grep -Fq 'tests/fm-backend-herdr-smoke.test.sh' < <(printf '%s\n' "$parallel" "$family_parallel" "$serial") \
     && fail "portable lanes must not include real-herdr-gated smoke"
-  printf '%s\n' "$herdr" | grep -Fq 'tests/fm-backend-herdr-smoke.test.sh' \
+  grep -Fq 'tests/fm-backend-herdr-smoke.test.sh' <<<"$herdr" \
     || fail "herdr family must include smoke"
   out=$("$RUNNER" --check-coverage)
   assert_contains "$out" "FM_TEST_COVERAGE ok" "coverage guard success marker"
@@ -2319,7 +2300,7 @@ test_portable_parallel_lanes_run_bounded_and_concurrently() {
   rc=0
   out2=$(bash "$repo/bin/fm-test-run.sh" --check-coverage 2>&1) || rc=$?
   [ "$rc" -ne 0 ] || fail "a budget below the modeled makespan must be refused"
-  printf '%s\n' "$out2" | grep -Fq "packed into ${effective} bins" \
+  grep -Fq "packed into ${effective} bins" <<<"$out2" \
     || fail "the refusal must name the packed bin count: $out2"
   pass "portable parallel lanes are bounded by a modeled makespan packed into the effective bin count"
 }
@@ -2363,7 +2344,7 @@ test_portable_serial_shards_partition_the_serial_lane() {
   lanes=$("$RUNNER" --list-lanes)
   count=$(printf '%s\n' "$lanes" | grep -c '^portable-serial-[0-9]*of[0-9]*$')
   [ "$count" -ge 2 ] || fail "expected at least two portable serial shard lanes, got $count"
-  printf '%s\n' "$lanes" | grep -q "^portable-serial-1of${count}\$" \
+  grep -q "^portable-serial-1of${count}\$" <<<"$lanes" \
     || fail "shard lane names must carry the shard count ${count}: $lanes"
 
   serial=$("$RUNNER" --list --lane portable-serial | LC_ALL=C sort)
@@ -2860,9 +2841,10 @@ test_changed_shared_fixture_selects_its_readers() {
   printf '\n' >>"$repo/tests/unread-thing.sh"
   rc=0
   (cd "$repo" && bin/fm-test-run.sh --list --changed --base HEAD) >"$tmp/out" 2>"$tmp/err" || rc=$?
-  [ "$rc" -eq 2 ] || fail "an unread tests/ path must still fail with exit 2, got $rc"
+  [ "$rc" -eq 0 ] || fail "an unread tests/ path must select the complete suite, got exit $rc"
+  grep -Fxq tests/fm-backend-orca.test.sh "$tmp/out" || fail "an unread tests/ path did not select the complete suite"
   grep -Fq 'no changed-test mapping for source path: tests/unread-thing.sh' "$tmp/err" \
-    || fail "the refusal did not name the unread tests/ path: $(cat "$tmp/err")"
+    || fail "the complete-suite selection did not name the unread tests/ path: $(cat "$tmp/err")"
   git -C "$repo" checkout -q -- tests/unread-thing.sh
 
   # A nested tests/fixtures/<dir>/<name>-fixture.sh still reaches the
@@ -2873,7 +2855,7 @@ test_changed_shared_fixture_selects_its_readers() {
     "a nested fixture selects the suite that reads its directory"
 
   rm -rf "$tmp"
-  pass "a changed shared test fixture selects its readers while an unread tests/ path still refuses"
+  pass "a changed shared test fixture selects its readers while an unread tests/ path selects the complete suite"
 }
 
 test_changed_omp_composer_captures_select_their_consumers() {
@@ -2910,10 +2892,10 @@ test_changed_omp_composer_captures_select_their_consumers() {
   rc=0
   (cd "$repo" && bin/fm-test-run.sh --list --changed --base HEAD) \
     >"$tmp/out" 2>"$tmp/err" || rc=$?
-  expect_code 2 "$rc" "an unrelated flat capture must remain unmapped"
+  expect_code 0 "$rc" "an unrelated flat capture must select the complete suite"
   assert_contains "$(cat "$tmp/err")" "tests/fixtures/unmapped.ansi" \
-    "the refusal must identify the unrelated capture"
-  pass "changed omp captures select their exact consumers without admitting unrelated fixtures"
+    "the complete-suite selection must identify the unrelated capture"
+  pass "changed omp captures select their exact consumers, and an unrelated capture the complete suite"
 }
 
 # Workers are handed scripts in order, so the slowest script must start first or
@@ -3419,7 +3401,6 @@ fm_test_only
 test_list_all_exact_suite_coverage
 test_family_selection
 test_single_script_selection
-test_changed_file_selection_is_conservative
 test_task_marker_refuses_the_primary_checkout
 test_changed_runner_surfaces_select_their_family
 test_shell_line_ending_policy_selects_runner_contract
@@ -3491,12 +3472,12 @@ test_control_relaunch_groups_partition_one_inventory() {
 }
 
 # The watch-triage cases live in tests/fm-watch-triage-helpers.sh and are called
-# by tests/fm-watch-triage.test.sh and its four waits groups. Every case the
-# helper defines must be called by exactly one of those five scripts, and every
+# by tests/fm-watch-triage.test.sh and its waits and pause groups. Every case the
+# helper defines must be called by exactly one of those scripts, and every
 # call must name a defined case, so a case moved between them is fine and a case
 # called by none (or twice) is not.
 test_watch_triage_waits_groups_partition_one_inventory() {
-  assert_partition_exact watch-triage calls '' fm-watch-triage-helpers.sh fm-watch-triage fm-watch-triage-waits fm-watch-triage-waits-declared fm-watch-triage-waits-wedge fm-watch-triage-waits-pauses fm-watch-triage-waits-away
+  assert_partition_exact watch-triage calls '' fm-watch-triage-helpers.sh fm-watch-triage fm-watch-triage-waits fm-watch-triage-waits-declared fm-watch-triage-waits-wedge fm-watch-triage-waits-pauses fm-watch-triage-waits-away fm-watch-pause-ceiling fm-watch-paused-supersession
   pass "the watch-triage scripts call each helper-defined case exactly once"
 }
 
@@ -3530,7 +3511,7 @@ test_split_suites_stay_selectable_in_their_families
 # file defines is registered by that file, and no case is registered by two
 # groups.
 test_pr_merge_groups_partition_one_inventory() {
-  assert_partition_exact fm-pr-merge array pr_merge_test_cases '' fm-pr-merge fm-pr-merge-forges fm-pr-merge-checks fm-guard-readiness-merge
+  assert_partition_exact fm-pr-merge array pr_merge_test_cases '' fm-pr-merge fm-pr-merge-forges fm-pr-merge-checks fm-pr-merge-taskless fm-guard-readiness-merge
   pass "the fm-pr-merge groups are a duplicate-free cover, each case registered by the file that defines it"
 }
 

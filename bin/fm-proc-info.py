@@ -5,8 +5,9 @@ Usage: fm-proc-info.py count-uid UID | ppid PID | pgid PID | comm PID | args PID
        lstart PID | identity PID | cpu-tree PID | mem-tree PID | rss-tree PID |
        table FIELDS | memory
 
-memory prints a JSON RSS census with PID, PPID, kernel name, start time,
-resident bytes (null when unreadable), fleet attribution, and the run identity
+memory prints a JSON memory census with PID, PPID, kernel name, start time
+(also as start_us), resident bytes and their rss_source, physical footprint
+bytes (each null when unreadable), fleet attribution, and the run identity
 that attributed it (null otherwise) only. Paired task/inbox markers identify
 run task:<id>; a kernel cwd inside a no-mistakes run worktree
 ($NM_HOME or ~/.no-mistakes, then worktrees/<repo>/<run>) identifies run
@@ -53,9 +54,12 @@ ignores HUP, INT and TERM; when its stdin ends or its reply cannot be written
 (its supervisor died) it sends that group and every member it has seen TERM,
 then KILL after at most TERM_SECONDS, and so ends too.
 Facts come from sysctl KERN_PROC
-and KERN_PROCARGS2, and CPU and memory from libproc's proc_pid_rusage. A process or fact
+and KERN_PROCARGS2, and CPU and memory from libproc's proc_pid_rusage, except
+that the memory census takes resident bytes from proc_pidinfo, or from
+/bin/ps where that is denied. A process or fact
 that cannot be read prints nothing and exits 1, so a caller never mistakes a
-failed read for an answer.
+failed read for an answer; the memory census and the streaming readers mark it
+as described above instead.
 
 tree_rows(root) is for a caller that loads this file as a module (bin/fm-duration.py): the process rows
 of one tree for a CPU sample, or None when only ps can give them.
@@ -467,15 +471,20 @@ def mem_watch(root, reader=mem_tree):
 def memory_processes():
     """Kernel RSS census, including other users; never exports argv or environment.
 
-    Fleet attribution needs paired task/inbox markers or a kernel cwd inside
-    the declared home, never a name such as node or python. Descendants inherit
-    ownership in the consumer even when they clear their own environment.
-    Missing RSS is explicit.
+    Fleet attribution needs paired task/inbox markers or a kernel cwd inside a
+    no-mistakes run worktree or the declared home, never a name such as node or
+    python. Descendants inherit ownership in the consumer even when they clear
+    their own environment. Missing RSS is explicit.
     Each row also carries start_us, the exact kernel start time in microseconds,
     and rss_source: "task" when the figure came from this pid's own task read
     with the same start time before and after it (one generation of the pid),
-    "ps" or "unstable" otherwise, so a consumer can join a figure to a process
-    generation by pid and start_us and treat any other figure as unproven.
+    "ps" or "unstable" otherwise (null with no figure), so a consumer can join a
+    figure to a process generation by pid and start_us and treat any other
+    figure as unproven.
+    footprint_bytes is libproc's physical footprint, which also counts
+    compressed pages that RSS omits; it is null where libproc denies the read,
+    as it does for other users' processes, and where the process identity
+    check before and after differs.
     """
     # ps can read other users' RSS where libproc is denied. Sandboxed workers
     # cannot execute its setuid binary; retain explicit nulls there, never zeros.
@@ -500,11 +509,17 @@ def memory_processes():
         info = ctypes.create_string_buffer(TASKINFO_SIZE)
         readable = libc.proc_pidinfo(pid, PROC_PIDTASKINFO, ctypes.c_uint64(0), info, TASKINFO_SIZE) == TASKINFO_SIZE
         rss = struct.unpack_from("Q", info.raw, 8)[0] if readable else resident.get(pid)
+        try:
+            footprint = memory(pid)[1]
+        except LookupError:
+            footprint = None
         before = process_identity(record)
         try:
             after = process_identity(kinfo(pid))
         except (OSError, LookupError):
             after = None
+        if after != before:
+            footprint = None
         source = ("task" if after == before else "unstable") if readable else ("ps" if rss is not None else None)
         fleet, run = False, None
         try:
@@ -533,7 +548,8 @@ def memory_processes():
         rows.append({"pid": pid, "ppid": struct.unpack_from("i", record, E_PPID)[0],
                      "comm": os.fsdecode(record[P_COMM:P_COMM + 17].split(b"\0", 1)[0]),
                      "started": lstart(record), "start_us": before[0] * 1000000 + before[1],
-                     "rss_bytes": rss, "rss_source": source, "fleet": fleet, "run": run})
+                     "rss_bytes": rss, "rss_source": source, "footprint_bytes": footprint,
+                     "fleet": fleet, "run": run})
     return rows
 
 

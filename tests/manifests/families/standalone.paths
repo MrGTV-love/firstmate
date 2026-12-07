@@ -11,12 +11,10 @@ bin/fm-test-run.sh	__script__:fm-test-fixtures.test.sh
 bin/fm-config-inherit-lib.sh	__script__:fm-model-index.test.sh
 bin/fm-remote-inherit-push.sh	__script__:fm-model-index.test.sh
 bin/fm-config-push.sh	__script__:fm-model-index.test.sh
-bin/fm-dispatch-capacity*	__script__:fm-review-agent-select.test.sh
 bin/fm-dispatch-capacity*	__script__:fm-dispatch-resolve.test.sh
 bin/fm-dispatch-capacity*	__script__:fm-quota-choose.test.sh
 bin/fm-dispatch-capacity*	__script__:fm-session-end-relaunch.test.sh
 bin/fm-quota-axi-lib.sh	__script__:fm-procevent-quota.test.sh
-bin/fm-quota-axi-lib.sh	__script__:fm-review-agent-select.test.sh
 bin/fm-quota-axi-lib.sh	__script__:fm-quota-choose.test.sh
 bin/fm-quota-axi-lib.sh	__script__:fm-dispatch-resolve.test.sh
 bin/fm-procevent-quota.sh	__script__:fm-procevent-quota.test.sh
@@ -29,7 +27,6 @@ bin/fm-procevent-proc.sh	__script__:fm-procevent-proc.test.sh
 tests/fm-proc-guard.behavior.test.py	__script__:fm-proc-guard.test.sh
 tests/fm-proc-guard.behavior.test.py	__script__:fm-procevent-proc.test.sh
 bin/fm-quota-choose.sh	__script__:fm-quota-choose.test.sh
-bin/fm-review-agent-select.sh	__script__:fm-review-agent-select.test.sh
 bin/fm-dispatch-project.py	__script__:fm-dispatch-resolve.test.sh
 bin/fm-dispatch-resolve.sh	__script__:fm-dispatch-resolve.test.sh
 bin/fm-dispatch-level5.ts	__script__:fm-dispatch-resolve.test.sh
@@ -46,7 +43,6 @@ bin/fm-skill-pick.mjs	__script__:fm-skill-pick.test.sh
 .agents/skills/hyper-jev/templates/starter/src/core/*.ts	__script__:fm-skill-pick.test.sh
 bin/fm-model-index.sh	__script__:fm-model-index.test.sh
 bin/fm-model-index.sh	__script__:fm-dispatch-resolve.test.sh
-bin/fm-model-index.sh	__script__:fm-review-agent-select.test.sh
 .dsh/fm-primary.mjs	__script__:fm-dsh-primary.test.sh
 .dsh/fm-primary.mjs	__script__:fm-dsh-harness.test.sh
 .dsh/fm-primary.mjs	__script__:fm-dsh-spawn.test.sh

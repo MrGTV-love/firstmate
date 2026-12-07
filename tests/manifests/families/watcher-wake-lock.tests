@@ -3,8 +3,12 @@
 fm-agy-primary.test.sh
 fm-claude-stopfailure-autoarm.test.sh
 fm-cursor-primary.test.sh
+fm-daemon-pause-ceiling.test.sh
 fm-daemon.test.sh
+fm-daemon-herdr-backend.test.sh
 fm-guard-stale-banner.test.sh
+fm-inactive-reconcile-live.test.sh
+fm-inactive-reconcile-outcome.test.sh
 fm-inactive-reconcile.test.sh
 fm-landing-loop-train.test.sh
 fm-landing-loop.test.sh
@@ -16,6 +20,7 @@ fm-pi-watch-extension.test.sh
 fm-session-lock-ancestry.test.sh
 fm-status-runaway-guard.test.sh
 fm-supervision-events.test.sh
+fm-supervision-liveness.test.sh
 fm-task-inbox-dedup.test.sh
 fm-task-inbox.test.sh
 fm-tool-update-check.test.sh
@@ -29,8 +34,11 @@ fm-watch-arm.test.sh
 fm-watch-checkpoint.test.sh
 fm-watch-github-accounting.test.sh
 fm-watch-idle-reap.test.sh
+fm-watch-open-decisions.test.sh
 fm-watch-open-loops.test.sh
 fm-watch-pass-cost.test.sh
+fm-watch-pause-ceiling.test.sh
+fm-watch-paused-supersession.test.sh
 fm-watch-recovery-loop.test.sh
 fm-watch-triage-waits-away.test.sh
 fm-watch-triage-waits-declared.test.sh
