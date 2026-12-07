@@ -2421,7 +2421,7 @@ SH
 if [ "\${1:-}" = -I ] && [ "\${2:-}" = - ]; then
   exec "$real_python" -I -c 'import sqlite3, sys
 connect = sqlite3.connect
-sqlite3.connect = lambda *args, **kwargs: connect(*args, **dict(kwargs, timeout=0.2))  # fixed-wait: product-timeout - shortens the reader's SQLite busy wait whose give-up is under test
+sqlite3.connect = lambda *args, **kwargs: connect(*args, **dict(kwargs, timeout=0.2))  # fixed-wait: product-timeout - shortens the SQLite busy wait of the reader, whose give-up is under test
 exec(compile(sys.stdin.read(), "<stdin>", "exec"), {"__name__": "__main__"})' "\${@:3}"
 fi
 exec "$real_python" "\$@"

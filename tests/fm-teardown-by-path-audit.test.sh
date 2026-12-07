@@ -106,15 +106,17 @@ test_by_path_refuses_a_holder_that_starts_after_the_first_scan() {
     BP_HEAD=$(git -C "$BP_COPY" rev-parse HEAD)
     cat > "$case_dir/fakebin/lsof" <<'SH'
 #!/usr/bin/env bash
-if [ "${1:-}" = -nP ] && [ ! -e "$BP_LATE_DIR/first-scan-done" ]; then
+# Only the gated run carries BP_LATE_DIR; the rerun after the holder stops scans truly.
+if [ "${1:-}" = -nP ] && [ -n "${BP_LATE_DIR:-}" ] && [ ! -e "$BP_LATE_DIR/first-scan-done" ]; then
   : > "$BP_LATE_DIR/first-scan-done"
   out=$("$REAL_LSOF_FOR_TEST" "$@"); rc=$?
   if [ "$BP_LATE_SHAPE" = open-file ]; then
-    bash -c 'exec 3< "$1"; echo $$ > "$2"; exec sleep 300' bash "$BP_LATE_COPY/.git" "$BP_LATE_DIR/late.pid" >/dev/null 2>&1 </dev/null &
+    bash -c 'exec 3< "$1" && echo $$ > "$2" && exec sleep 300' bash "$BP_LATE_COPY/.git" "$BP_LATE_DIR/late.pid" >/dev/null 2>&1 </dev/null &
   else
-    (cd "$BP_LATE_COPY" && exec bash -c 'echo $$ > "$1"; exec sleep 300' bash "$BP_LATE_DIR/late.pid") >/dev/null 2>&1 </dev/null &
+    (cd "$BP_LATE_COPY" && exec bash -c 'echo $$ > "$1" && exec sleep 300' bash "$BP_LATE_DIR/late.pid") >/dev/null 2>&1 </dev/null &
   fi
-  until [ -s "$BP_LATE_DIR/late.pid" ]; do sleep 0.05; done
+  # The holder writes its pid or exits, so the wait ends either way.
+  until [ -s "$BP_LATE_DIR/late.pid" ]; do kill -0 "$!" 2>/dev/null || break; sleep 0.05; done
   printf '%s\n' "$out"
   exit "$rc"
 fi

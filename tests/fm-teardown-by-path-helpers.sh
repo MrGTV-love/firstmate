@@ -283,8 +283,9 @@ SH
 }
 
 # plant.sh lines that start <command> in the background and wait for it to write its own pid to
-# <case>/planted.pid, which it does once it holds the copy.
+# <case>/planted.pid, which it does once it holds the copy; the wait also ends if <command> exits first.
 by_path_plant_process() {  # <case> <command>
   printf '%s &\n' "$2"
-  printf 'until [ -s %q ]; do sleep 0.05; done\n' "$1/planted.pid"
+  # shellcheck disable=SC2016 # plant.sh, not this shell, expands $!.
+  printf 'until [ -s %q ]; do kill -0 "$!" 2>/dev/null || break; sleep 0.05; done\n' "$1/planted.pid"
 }
