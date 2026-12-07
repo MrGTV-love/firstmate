@@ -1060,9 +1060,12 @@ case "${1:-} ${2:-}" in
     fi
     exit 0 ;;
   'pane run')
-    if [ "${4:-}" = 'treehouse get' ] && [ -f "$D/herdr-treehouse-worktree" ]; then
-      cp "$D/herdr-treehouse-worktree" "$D/herdr-cwd-${3:-}"
-    fi
+    case "${4:-}" in
+      'treehouse get'|cd\ *)
+        if [ -f "$D/herdr-treehouse-worktree" ]; then
+          cp "$D/herdr-treehouse-worktree" "$D/herdr-cwd-${3:-}"
+        fi ;;
+    esac
     exit 0 ;;
   'pane send-text')
     # Mirrors the tmux fake's `becomes`: delivering the launch brief is what

@@ -5188,6 +5188,17 @@ task_pids_under_roots() {  # <dir>...
         TASK_PIDS_HOLDER_UNPROVEN=1
         return 1
       fi
+      # Under leased-copy spawns, a Herdr pane's own shell sits directly in the
+      # worktree rather than above a treehouse get subshell. Signalling that
+      # pane shell here would kill the pane before Herdr's focus-preserving
+      # close and presentation-journal retirement run; skip only the proven
+      # pane shell itself so its children are still reaped and Herdr closes it.
+      if [ "${BACKEND:-}" = herdr ] \
+         && [ "${TASK_ANCHOR_STATE:-}" = proven ] \
+         && [ "$pid" = "${TASK_ANCHOR_PID:-}" ] \
+         && [ "$identity" = "${TASK_ANCHOR_IDENTITY:-}" ]; then
+        continue
+      fi
       TASK_SCAN_PIDS+=("$pid")
       TASK_PID_CWDS+=("$path")
       pids="$pids
