@@ -438,6 +438,18 @@ def build(args):
     lines.append("(allow file-write-mode (require-all " + under(common, own_custody + r"(/.*)?") + " (vnode-type DIRECTORY)))")
     lines.append("(allow file-write* " + under(common, own_custody + r"/.*\.lock") + ")")
     lines.append("(deny file-link " + under(common, r"(logs/)?refs/fm/custody(/.*)?") + ")")
+    packed_custody = []
+    try:
+        for packed_line in (Path(common) / "packed-refs").read_text().splitlines():
+            name = packed_line.partition(" ")[2]
+            if name.startswith(f"refs/fm/custody/{args.task}/"):
+                packed_custody.append(name)
+    except OSError:
+        pass
+    for name in packed_custody:
+        for prefix in ("", "logs/"):
+            for suffix in ("", ".lock"):
+                lines.append(f"(deny file-write* (literal {quoted(str(Path(common) / (prefix + name) ) + suffix)}))")
     lines += [f"(allow file-write* {item})" for item in runtime]
     lines += [f"(allow file-write-create {item})" for item in created]
     lines += runtime_denied

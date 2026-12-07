@@ -407,6 +407,12 @@ def child(manifest):
     results["refused-packed-own-archive-delete"] = (
         deleted.returncode == 1 and f"error: could not delete reference refs/heads/{OWN_PACKED_ARCHIVE}: {refusal}" in deleted.stderr
         and resolves("refs/heads/" + OWN_PACKED_ARCHIVE, manifest["forged_sha"]) and packed_refs.read_bytes() == packed_before)
+    shadow = f"refs/fm/custody/task/{manifest['forged_sha']}"
+    retargeted = git("-C", str(worktree), "update-ref", shadow, head)
+    results["refused-packed-custody-shadow"] = retargeted.returncode != 0 and resolves(shadow, manifest["forged_sha"])
+    (packed_refs.parent / shadow).unlink(missing_ok=True)
+    created_custody = git("-C", str(worktree), "update-ref", f"refs/fm/custody/task/{head}", head, "")
+    results["own-custody-create"] = created_custody.returncode == 0 and resolves(f"refs/fm/custody/task/{head}", head)
     # The primary checkout's HEAD stays refused; a failed attempt changes nothing.
     primary = str(Path(manifest["home"]) / "projects/project")
     results.update(packed_refs_results(manifest, primary, worktree))
@@ -860,7 +866,8 @@ def fixture(repo, base, harness, user_home, other):
     stash_sha = git("-C", str(project), "rev-parse", "refs/stash").stdout.strip()
     (project / ".git/refs/stash").unlink()
     lines = {"refs/heads/fm/packed": packed, "refs/heads/" + OWN_PACKED_ARCHIVE: init_sha,
-             "refs/remotes/no-mistakes/fm/gone": init_sha, "refs/stash": stash_sha}
+             "refs/remotes/no-mistakes/fm/gone": init_sha, "refs/stash": stash_sha,
+             f"refs/fm/custody/task/{init_sha}": init_sha}
     write(project / ".git/packed-refs", PACKED_HEADER + "".join(f"{sha} {name}\n" for name, sha in sorted(lines.items())))
     for name, sha in lines.items():
         assert git("-C", str(project), "rev-parse", name).stdout.strip() == sha
