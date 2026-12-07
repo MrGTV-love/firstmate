@@ -1053,9 +1053,9 @@ test_watcher_stopped_check_rings_queued_row_next_pass() {
   wrap_forge "$home"
   printf 'spin-second\n' > "$home/forge/fault"
   for result in stopped rings; do
-    # FM_DURATION_ABSOLUTE_SECS is fm-duration.py's own seam for its absolute extreme.
+    # FM_CHECK_ABSOLUTE_SECS is fm-watch.sh's own seam for its watcher-check extreme.
     # shellcheck disable=SC2016 # The child watcher shell expands its own arguments.
-    with_home "$home" env FM_DURATION_ABSOLUTE_SECS="$([ "$result" = stopped ] && echo 20 || echo 21600)" bash -c '
+    with_home "$home" env FM_CHECK_ABSOLUTE_SECS="$([ "$result" = stopped ] && echo 20 || echo 21600)" bash -c '
         . "$1"
         WATCHER_PID=$$
         trap "fm_active_check_stop; fm_check_output_cleanup" EXIT

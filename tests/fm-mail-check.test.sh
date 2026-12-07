@@ -303,9 +303,9 @@ test_watcher_stopped_poll_rings_queued_mail_next_pass() {
   mail_check_copy "$dir" '[ -e "$FM_HOME/hang" ] || exit 0' "$QUEUE_MAIL_ROW" 'while :; do :; done'
   : > "$home/hang"
   for pass_status in stopped rings; do
-    # FM_DURATION_ABSOLUTE_SECS is fm-duration.py's own seam for its absolute extreme.
+    # FM_CHECK_ABSOLUTE_SECS is fm-watch.sh's own seam for its watcher-check extreme.
     # shellcheck disable=SC2016 # The child watcher shell expands its own arguments.
-    env FM_HOME="$home" FM_DURATION_ABSOLUTE_SECS="$([ "$pass_status" = stopped ] && echo 2 || echo 21600)" bash -c '
+    env FM_HOME="$home" FM_CHECK_ABSOLUTE_SECS="$([ "$pass_status" = stopped ] && echo 2 || echo 21600)" bash -c '
         . "$1"
         WATCHER_PID=$$
         trap "fm_active_check_stop; fm_check_output_cleanup" EXIT

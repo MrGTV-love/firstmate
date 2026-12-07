@@ -90,20 +90,20 @@ begun = time.monotonic()
 ign_res = subprocess.run(
     [sys.executable, str(helper), 'run', 'spin.ignore-term', '--',
      sys.executable, '-c', ignore_term_spin, str(ign_pid_file)],
-    env=dict(env, FM_DURATION_MAX_SILENT_SECS='1', FM_DURATION_NO_PROGRESS_SECS='60', FM_DURATION_ABSOLUTE_SECS='4'),
+    env=dict(env, FM_DURATION_MAX_SILENT_SECS='1', FM_DURATION_NO_PROGRESS_SECS='60', FM_DURATION_CLEANUP_SECS='4'),
     cwd=workrepo, capture_output=True, text=True, timeout=30,
 )
 ign_elapsed = time.monotonic() - begun
 assert ign_res.returncode == 124, (ign_res.returncode, ign_res.stderr)
 assert 'started\n' == ign_res.stdout, ign_res.stdout
-assert ign_elapsed < 10, f'SIGTERM-ignoring silent spinner survived absolute cleanup: {ign_elapsed:.1f}s'
+assert ign_elapsed < 10, f'SIGTERM-ignoring silent spinner survived the cleanup limit: {ign_elapsed:.1f}s'
 assert 'fm-duration: command produced no output for ' in ign_res.stderr and '(--max-silent-seconds=1)' in ign_res.stderr, ign_res.stderr
 ign_pid = int(ign_pid_file.read_text())
 with contextlib.suppress(ProcessLookupError):
     os.kill(ign_pid, 0)
     raise AssertionError(f'SIGTERM-ignoring spinner {ign_pid} survived stop')
 
-# 1c. Productive CPU-making silent cleanup after max_silent SIGTERM finishes when under run's absolute limit.
+# 1c. Productive CPU-making silent cleanup after max_silent SIGTERM finishes when under run's cleanup limit.
 cleanup_done = tmp / 'cleanup.done'
 cleanup_script = (
     'import pathlib, signal, sys, time\n'
@@ -125,7 +125,7 @@ cleanup_script = (
 cleanup_res = subprocess.run(
     [sys.executable, str(helper), 'run', '--max-silent-seconds', '1', 'spin.cleanup', '--',
      sys.executable, '-c', cleanup_script, str(cleanup_done)],
-    env=dict(env, FM_DURATION_NO_PROGRESS_SECS='10', FM_DURATION_ABSOLUTE_SECS='10'),
+    env=dict(env, FM_DURATION_NO_PROGRESS_SECS='10', FM_DURATION_CLEANUP_SECS='10'),
     cwd=workrepo, capture_output=True, text=True, timeout=30,
 )
 assert cleanup_res.returncode == 124, (cleanup_res.returncode, cleanup_res.stderr)
@@ -357,7 +357,7 @@ begun = time.monotonic()
 slow_proc_abs = subprocess.run(
     [sys.executable, str(slow_proc_wrapper), str(helper), 'run', '--max-silent-seconds', '1.0', 'proc.slow.abs-cleanup', '--',
      sys.executable, '-c', ignore_term_sleep, str(slow_proc_abs_pid)],
-    env=dict(env, FM_TEST_PROC_SLEEP='10.0', FM_DURATION_NO_PROGRESS_SECS='60', FM_DURATION_ABSOLUTE_SECS='2'),
+    env=dict(env, FM_TEST_PROC_SLEEP='10.0', FM_DURATION_NO_PROGRESS_SECS='60', FM_DURATION_CLEANUP_SECS='2'),
     cwd=workrepo, capture_output=True, text=True, timeout=15,
 )
 slow_proc_abs_elapsed = time.monotonic() - begun
@@ -365,7 +365,7 @@ assert slow_proc_abs.returncode == 124 and 2.5 <= slow_proc_abs_elapsed < 6.5, (
 assert 'max_silent:' in slow_proc_abs.stderr, slow_proc_abs.stderr
 with contextlib.suppress(ProcessLookupError):
     os.kill(int(slow_proc_abs_pid.read_text()), 0)
-    raise AssertionError('SIGTERM-ignoring child survived 2s cleanup absolute limit under 10s proc_table scan')
+    raise AssertionError('SIGTERM-ignoring child survived the 2s cleanup limit under 10s proc_table scan')
 
 # 2f. ps closing stdout immediately and hanging (SIGTERM-ignored) never blocks max_silent and is reaped on exit.
 eof_hang_bin = tmp / 'eof-hang-ps-bin'
@@ -506,7 +506,7 @@ np_sil_res = subprocess.run(
 assert np_sil_res.returncode == 124 and term_stamp.exists(), (np_sil_res.returncode, np_sil_res.stderr)
 assert float(term_stamp.read_text()) < 1.85, (term_stamp.read_text(), np_sil_res.stderr)
 
-# 2k. Trip snapshot captures fast-exiting leader + descendant BEFORE SIGTERM on max_silent and absolute_limit (clock gated on atomic PID publication).
+# 2k. Trip snapshot captures fast-exiting leader + descendant BEFORE SIGTERM on max_silent (clock gated on atomic PID publication).
 presig_wrapper = tmp / 'presig-wrapper.py'
 presig_wrapper.write_text(
     'import importlib.util, os, sys, threading, time, types\n'
@@ -518,11 +518,10 @@ presig_wrapper.write_text(
 tree_child = (
     'import os, sys, time\nsub_pid = os.fork()\nif sub_pid == 0: time.sleep(60); os._exit(0)\n'
     'p = sys.argv[1]; f = open(p + ".tmp", "w"); f.write(f"{os.getpid()} {sub_pid}"); f.close(); os.replace(p + ".tmp", p); print("ready", flush=True)\n'
-    'while sys.argv[2] == "loud": print("tick", flush=True); time.sleep(0.2)\ntime.sleep(60)\n'
+    'time.sleep(60)\n'
 )
 for mode_tag, rule_name, max_sil, extra_env in (
     ('silent', 'max_silent', '1.2', dict(FM_DURATION_NO_PROGRESS_SECS='60', FM_DURATION_ABSOLUTE_SECS='60')),
-    ('loud', 'absolute_limit', '30', dict(FM_DURATION_NO_PROGRESS_SECS='60', FM_DURATION_ABSOLUTE_SECS='3')),
 ):
     pids_file = tmp / f'presig-{mode_tag}.pids'
     pre_res = subprocess.run([sys.executable, str(presig_wrapper), str(helper), 'run', '--max-silent-seconds', max_sil, f'presig.{mode_tag}', '--', sys.executable, '-c', tree_child, str(pids_file), mode_tag], env=dict(env, FM_TEST_TREE_READY_FILE=str(pids_file), **extra_env), cwd=workrepo, capture_output=True, text=True, timeout=30)
@@ -532,6 +531,15 @@ for mode_tag, rule_name, max_sil, extra_env in (
     assert pre_snap and Path(pre_snap.group(1)).is_file(), (mode_tag, pre_res.stderr)
     snap_pids = {ln.split()[0] for ln in Path(pre_snap.group(1)).read_text().splitlines() if ln[:1].isdigit()}
     assert leader_p in snap_pids and sub_p in snap_pids, (mode_tag, leader_p, sub_p, snap_pids)
+
+# 2k2. No wall-clock limit: a command that keeps printing runs to completion well past the former 6 hour seam's test value.
+loud_res = subprocess.run(
+    [sys.executable, str(helper), 'run', 'loud.no-wall-clock', '--', sys.executable, '-c',
+     'import time\nfor _ in range(15): print("tick", flush=True); time.sleep(0.2)\n'],
+    env=dict(env, FM_DURATION_NO_PROGRESS_SECS='2', FM_DURATION_ABSOLUTE_SECS='1'), cwd=workrepo, capture_output=True, text=True, timeout=30,
+)
+assert loud_res.returncode == 0 and loud_res.stdout.count('tick') == 15, (loud_res.returncode, loud_res.stderr)
+assert 'absolute' not in loud_res.stderr, loud_res.stderr
 
 # 2l. Valid 3.0s sampler (> max_silent/2) under 5.0s max_silent AND rejected first ucomm ps attempt + valid fallback ps still capture live pre-signal snapshot.
 fb_ps_bin = tmp / 'fallback-ps-bin'

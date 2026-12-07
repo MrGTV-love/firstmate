@@ -105,7 +105,7 @@
 #                   disables, the default). Plain --changed instead applies a
 #                   progress guard with no fixed duration: a script stops only
 #                   after 15 minutes with no output and no process-tree CPU
-#                   progress, or at 6 hours, so a healthy but slow suite keeps
+#                   progress, so a healthy but slow suite keeps
 #                   running and only a wedged one fails. A native Windows bash
 #                   has no POSIX progress runner and runs it unguarded.
 #                   --max-wall-ms is checked after the run and so cannot catch

@@ -964,12 +964,13 @@ Each outcome is one line in `data/<id>/merge-prune.log`; a pruned copy raises no
 The hourly `treehouse prune --all --yes` safety net is unchanged, and the prune does not alter what teardown itself preserves or refuses: the fallback acts only after teardown has refused, and the removal of a returned copy only after teardown has returned it.
 `bin/fm-merge-prune.sh`'s header owns the exact mechanics; `tests/fm-merge-prune.test.sh` covers them against a fake pool and a stand-in `treehouse`.
 
-## Waiting worker spends no turns (config/wait-no-turns)
+## Waiting worker spends no turns (config/wait-no-turns-off)
 
-The optional local, gitignored `config/wait-no-turns` presence flag opts this home into keeping a waiting worker from spending turns until it is answered.
-With it present, ship and scout briefs gain the `# Waiting` section and the foreground no-mistakes drive text, every brief's inbox section keeps the natural-checkpoint check and adds that a waiting worker does not poll or list its inbox because a waiting instruction rings, a pending-reply recovery waits while that mate has its own open decision or blocker, and a fire-and-forget steer whose doorbell did not land gets one later ring.
-With the file absent, generated briefs omit the waiting section and the no-poll inbox line, the drive text backgrounds the call, recovery sends during an open decision, and a fire-and-forget steer is not owed a retry ring.
-Long-command and pipeline-drive lifetimes remain progress-based in either posture; `bin/fm-duration.py --help` owns the no-progress and absolute stop limits, the measured slower-than-usual report, and calibration fallbacks.
+By default a waiting worker spends no turns until it is answered; the optional local, gitignored `config/wait-no-turns-off` presence flag opts this home out.
+A leftover `config/wait-no-turns` file from the former opt-in is ignored.
+Without the opt-out, ship and scout briefs gain the `# Waiting` section and the foreground no-mistakes drive text, every brief's inbox section keeps the natural-checkpoint check and adds that a waiting worker does not poll or list its inbox because a waiting instruction rings, a pending-reply recovery waits while that mate has its own open decision or blocker, and a fire-and-forget steer whose doorbell did not land gets one later ring.
+With `config/wait-no-turns-off` present, generated briefs omit the waiting section and the no-poll inbox line, the drive text backgrounds the call, recovery sends during an open decision, and a fire-and-forget steer is not owed a retry ring.
+Long-command and pipeline-drive lifetimes remain progress-based in either posture; `bin/fm-duration.py --help` owns the no-progress stop, the cleanup limit after a stop, the measured slower-than-usual report, and calibration fallbacks.
 The flag is a home-local preference and is not inherited by secondmate homes.
 
 ## Degraded PR watch (config/pr-degraded-watch)
@@ -1010,7 +1011,7 @@ For a non-informational row, an unknown age stays `null` and counts as overdue, 
 | `stalled_worker` | a live worker reads `working` but has no recent commit, status line, or pipeline progress within its limit; the row names the concrete wait from the worker's active pipeline step, declared status, or bounded pane evidence, its stable step, declaration, and last-progress timestamps when known, and any last error-looking pane line; pane-derived text has every digit run masked as `#`, so retry counters and countdowns do not change the evidence, and elapsed time stays in `age_seconds` rather than changing the evidence digest; missing wait evidence is stated explicitly rather than reported as merely busy | 3600 s |
 | `silent_report` | a live direct ship, scout, or secondmate has not reported to this home; excluded reports remain informational with their reason in evidence, and declared waits use the existing long cadence | 900 s |
 | `unlanded_commit` | a ship task's copy holds nonmerge commits absent from the default branch and not represented by its open or merged PR's actual head | 86400 s |
-| `open_pr` | an open PR this home owns waits on checks, a reviewer, or firstmate's review routing | 3600 s |
+| `open_pr` | an open PR this home owns waits on checks, a reviewer, or firstmate's review routing | 1800 s |
 | `review_pass_not_merged` | the review-record owner verifies an independent PASS (see `review_lanes` below) for an owned, nondraft PR's exact live head, every reported check is green, and every classic-protection and ruleset requirement has reported green from its required producer; the row replaces the ordinary open-PR obligation and resolves when the PR merges | 600 s |
 | `red_check` | the latest run of a check on an open PR this home owns failed; the next action is always `diagnose: code or test`, never a waiver | 0 s |
 | `coverage` | a source is unreadable, so coverage is incomplete; an unsupported forge is instead an informational skip | 0 s |
@@ -1881,7 +1882,7 @@ It also sets `rebase: strategy: merge`, so the rebase step merges newer main ins
 
 It also sets `ci.fast_clean_merge_reattest: true`, so a proven clean two-parent merge of newer main over an already-attested head skips local Review, Test, and Document and runs deterministic Lint, Push, PR re-attestation, and remote CI instead; no-mistakes honors that setting only from the default-branch copy, and [`tests/fm-nm-test-contract.test.sh`](../tests/fm-nm-test-contract.test.sh) pins it.
 
-The tracked `.no-mistakes.yaml` also lists `.gitignore` and `.ignore` under `protected_paths`, so a pipeline agent's edit to either file is refused instead of committed automatically, and the run waits for an explicit operator response; the [no-mistakes protected-path reference](https://kunchenguid.github.io/no-mistakes/reference/repo-config/#protected_paths) owns the matching and refusal rules.
+The tracked `.no-mistakes.yaml` lists no `protected_paths`, so a pipeline agent's edit to `.gitignore` or `.ignore` is reviewed like any other line instead of stopping the run for an operator answer.
 See [CONTRIBUTING.md](../CONTRIBUTING.md) for the firstmate-specific local test policy and entry points.
 
 Portable shard evidence and coverage rules are in [fm-test-portable-shards.md](fm-test-portable-shards.md); [herdr-backend.md](herdr-backend.md#destructive-lab-safety) owns the real-Herdr lane's isolation boundary, and [runtime-backends.md](verification/runtime-backends.md#herdr) owns active evidence.
@@ -2410,7 +2411,6 @@ The verification-plan builder refuses a brief with no task Definition Of Done, b
 A brief that assigns an independent review names what is reviewed and the absolute path where its criteria are recorded; `crew-brief-authoring` owns writing one.
 `bin/fm-brief.sh --review-of <task-id>` on a scout brief writes that line with the absolute path of the named task's brief, and `--review-of none` writes `Reviewed task record: none` for work that has no task record; the scaffold refuses a task id whose brief is missing or empty, and a ship or secondmate brief refuses the flag because a review delivers a report, not a PR or a charter.
 A fresh spawn refuses a brief whose `Reviewed task record:` line is not an absolute path or `none`, disagrees with a second such line, or names a missing, unreadable, or empty file, as guard `spawn-brief-review-record`; a review brief written without the line is not checked, so it relies on the reviewer stopping and reporting the gap instead of grading.
-A fresh ship spawn of a brief with a task Definition Of Done refuses it, as guard `spawn-brief-pr-size-budget`, unless the section declares `PR size budget: <N> changed lines` within the 3000-line one-PR ceiling, optionally beside `Stacked slice: <k>/<n>` for one slice of a split; `fm_brief_pr_size_budget` in `bin/fm-dod-lib.sh` owns the syntax, and `bin/fm-prepush-check.sh --brief` measures the diff against it.
 This is an objective shape check only: it never claims the criteria are semantically adequate, and the independent grader still decides whether each item is true and complete.
 A promoted scout's original Definition of Done is scout-time context, labeled as such in the verification plan, and is not re-read as current ship mandatory criteria; a current ship brief still must satisfy the shape.
 A passing `mode=no-mistakes` run is completion evidence only when the supported `no-mistakes axi status` surface exposes the run's immutable verification-plan snapshot, the snapshot bytes still hash to its recorded `sha256`, the run head is the task's recorded forge `pr_head` or attributes to the copy's `HEAD` (equal to it, a descendant of it such as a pipeline fix commit, or carrying its tree), and the snapshot `source_path` is this task's durable `<data>/<task-id>/verification-plan.md` whose current bytes also hash to that same snapshot value.
@@ -2758,7 +2758,7 @@ my-project 2
 ```
 
 [`bin/fm-project-capacity-lib.sh`](../bin/fm-project-capacity-lib.sh) owns declaration syntax, clone-name matching, same-origin occupancy, and the concurrency invariant.
-A PR-ready handoff, or a no-mistakes run that `bin/fm-crew-state.sh` reads as checks green naming its PR (a read that searches the run's full ci log for its newest checks marker, stopped only when it goes silent and then skipped for that pass as unknown), is registered automatically by the watcher's bounded rotating housekeeping pass and frees a place; a refusal raises one `pr-ready-refused:<id>` check wake per distinct reason and is retried after ten minutes, and `bin/fm-pr-check.sh <id> <PR url>` by hand remains for a fixed refusal or a lane with neither reading; local-only ships and scouts retain theirs until cleanup.
+A PR-ready handoff, or a no-mistakes run that `bin/fm-crew-state.sh` reads as checks green naming its PR (a read that searches the run's full ci log for its newest checks marker, stopped only when it goes silent and then skipped for that pass as unknown), is registered automatically by the watcher's bounded rotating housekeeping pass and frees a place; a refusal raises one `pr-ready-refused:<id>` check wake per distinct reason and is retried on the next pass, and `bin/fm-pr-check.sh <id> <PR url>` by hand remains for a fixed refusal or a lane with neither reading; local-only ships and scouts retain theirs until cleanup.
 The cap covers local homes on this machine, not workers on a remote host.
 When every place is held, `bin/fm-spawn.sh` launches nothing, creates no record, leaves the backlog item queued, prints one `deferred:` line naming the holders, and exits 75, so Firstmate dispatches the item again once a place frees.
 A malformed or unreadable file refuses every fresh ship or scout spawn until it is fixed, rather than guessing the intended limit, and so does a local home's state directory or task record that cannot be read while counting a capped project's holders.
@@ -5462,7 +5462,7 @@ FM_CHECK_INTERVAL=300   # seconds between slow checks (authenticated merge polls
 FM_TASK_INBOX_GRACE_SECS=90   # seconds an unhandled steering-inbox message may sit before the watcher attempts doorbell delivery on an idle pane; also the minimum spacing between attempts
 FM_TASK_INBOX_RING_MAX=3      # watcher delivery attempts without an acknowledgement before the task surfaces as a stale wake for recovery
 FM_TASK_INBOX_BUSY_MAX=2      # consecutive busy-deferred due polls before a stuck-busy stale wake; 1..999999999, at most 9 decimal digits, otherwise 2; policy: bin/fm-task-inbox-lib.sh
-FM_CHECK_TIMEOUT=       # optional positive whole-second no-progress minimum; default 30s; output or process-tree CPU progress keeps checks alive until fm-duration's absolute limit (6 hours, FM_DURATION_ABSOLUTE_SECS), whose expiry is unknown and retried next pass
+FM_CHECK_TIMEOUT=       # optional positive whole-second no-progress minimum; default 30s; output or process-tree CPU progress keeps checks alive until the watcher's check limit (6 hours, FM_CHECK_ABSOLUTE_SECS), whose expiry is unknown and retried next pass
 # A stopped check's launcher (bin/fm-check-run.py) has a bounded exit wait, not a setting; bin/fm-watch.sh fm_active_check_stop owns that bound, its harm, and its off-Darwin residual.
 FM_MAIL_POLL_MAX_WAKES=20   # per-poll wake cap for a mail poll; valid 1..200, keeps a flood from flooding firstmate
 FM_MAIL_TIMEOUT=20   # mail-plane IMAP/SMTP socket timeout in seconds; invalid or non-positive values become 20

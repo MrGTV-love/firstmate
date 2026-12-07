@@ -5212,9 +5212,6 @@ EOF
       printf "error: repair: a 'Reviewed task record: <absolute path>' line under ## Firstmate spec must name a readable, nonempty file, or read 'Reviewed task record: none' when the reviewed work has no task record; bin/fm-brief.sh <task> <repo> --review-of <task-id|none> writes the line\n" >&2
       ;;
   esac
-  if grep -q '^PR size budget' <<<"$problems"; then
-    printf "error: repair: a ship's ## Definition Of Done (task) declares one unfenced line 'PR size budget: <N> changed lines' with N at most %s; %s\n" "$FM_PR_SIZE_CEILING" "$FM_PR_SIZE_SPLIT_HINT" >&2
-  fi
 }
 if [ "$KIND" = ship ] || [ "$KIND" = scout ]; then
   # One verdict, one refusal: the helper lists every unfinished Task body and
@@ -5222,9 +5219,7 @@ if [ "$KIND" = ship ] || [ "$KIND" = scout ]; then
   # A relaunch re-checks only the Task bodies; the Definition of Done was
   # accepted at the fresh spawn and is never re-litigated.
   if [ "$RELAUNCH" -eq 0 ]; then
-    dispatch_scope=all
-    [ "$KIND" != ship ] || dispatch_scope=ship
-    if DISPATCH_PROBLEMS=$(fm_brief_dispatch_problems "$BRIEF" "$dispatch_scope"); then
+    if DISPATCH_PROBLEMS=$(fm_brief_dispatch_problems "$BRIEF"); then
       print_brief_dispatch_refusal "$BRIEF" "$DISPATCH_PROBLEMS"
       # A review brief is its own guard: its refusal is not a placeholder refusal.
       review_source_ok=true
@@ -5240,18 +5235,12 @@ if [ "$KIND" = ship ] || [ "$KIND" = scout ]; then
         grep -q '^unable to inspect DoD file references' <<<"$DISPATCH_PROBLEMS" && dod_file_source_ok=false
         "$SCRIPT_DIR/fm-guard-event.sh" dod-file-directive-conflict deny --task "$ID" --source-ok "$dod_file_source_ok" 2>/dev/null || true
       fi
-      if grep -q '^PR size budget' <<<"$DISPATCH_PROBLEMS"; then
-        "$SCRIPT_DIR/fm-guard-event.sh" spawn-brief-pr-size-budget deny --task "$ID" --source-ok true 2>/dev/null || true
-      fi
-      if grep -q . < <(printf '%s\n' "$DISPATCH_PROBLEMS" | grep -vF 'eviewed task record' | grep -Ev "$dod_file_directive" | grep -v '^PR size budget'); then
+      if grep -q . < <(printf '%s\n' "$DISPATCH_PROBLEMS" | grep -vF 'eviewed task record' | grep -Ev "$dod_file_directive"); then
         "$SCRIPT_DIR/fm-guard-event.sh" spawn-brief-dod-placeholders deny --task "$ID" --source-ok true 2>/dev/null || true
       fi
       exit 1
     fi
     "$SCRIPT_DIR/fm-guard-event.sh" spawn-brief-dod-placeholders allow --task "$ID" --cleared-by proceed 2>/dev/null || true
-    if [ "$dispatch_scope" = ship ] && fm_brief_heading_present "$BRIEF" "$FM_TASK_DOD_SECTION_TITLE"; then
-      "$SCRIPT_DIR/fm-guard-event.sh" spawn-brief-pr-size-budget allow --task "$ID" --cleared-by proceed 2>/dev/null || true
-    fi
     # The review-record guard decides only for a brief that carries the line.
     if [ -n "$(fm_brief_review_record "$BRIEF")" ]; then
       "$SCRIPT_DIR/fm-guard-event.sh" spawn-brief-review-record allow --task "$ID" --cleared-by proceed 2>/dev/null || true
