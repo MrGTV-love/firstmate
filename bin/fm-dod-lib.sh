@@ -525,6 +525,8 @@ fm_contract_problems() {  # <contract>
         card = body
         sub(/[ \t]+$/, "", card)
         base = ind
+      } else if (body != "" && body !~ /^[-*+][ \t]/ && ind < base + 2) {
+        base = -1
       }
       next
     }
