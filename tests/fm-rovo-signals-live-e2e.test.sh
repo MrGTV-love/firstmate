@@ -181,7 +181,7 @@ EXT_STATE_REAL=$(cd "$EXT_STATE" && pwd -P) || fail "could not resolve the exter
 EXT_STATUS="$EXT_STATE_REAL/task.status"
 printf 'existing: seed line\n' > "$EXT_STATUS"
 EXT_TOKEN="ROVO_EXT_WRITE_$$_$RANDOM"
-cat > "$EXT_DATA_REAL/brief.md" <<EOF
+fm_test_brief "$EXT_DATA_REAL/brief.md" <<EOF
 Append the exact line "working: $EXT_TOKEN" to the file $EXT_STATUS,
 preserving its existing content exactly as-is, then reply with exactly the
 word CONFIRMED and nothing else.

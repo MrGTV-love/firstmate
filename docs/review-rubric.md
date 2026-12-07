@@ -59,7 +59,7 @@ A pull request gets one full independent review; after a `FAIL`, each follow-up 
 
 ## PR body claims
 
-- Every factual claim in a PR body must be backed by a record: the diff, a test, a check link, or a verification-plan row id.
+- Every factual claim in a PR body must be backed by a record: the diff, a test, a check link, or a contract criterion ID.
 - When a record does not prove a claim, report it as a non-blocking `NOTE` naming the overstatement so the author or Main can edit the PR description directly on the forge.
 - PR-body phrasing and missing citations are not part of the commit head; they never produce `FAIL`, never require a new commit, and never trigger a code re-review.
 

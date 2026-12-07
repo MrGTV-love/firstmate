@@ -343,7 +343,7 @@ test_failed_spawn_after_admission_holds_no_place() {
   case_dir=$(make_case failed task-a task-b)
   home="$case_dir/home"
   declare_capacity "$home" "project 1"
-  printf '%s\n' '# Task' "## Captain's intent" '{TASK}' '' '## Firstmate spec' 'x' > "$home/data/task-a/brief.md"
+  printf '%s\n' '# Task' "## Captain's intent" '{TASK}' '' '## Firstmate spec' 'x' | fm_test_brief "$home/data/task-a/brief.md"
   out=$(spawn_ship "$case_dir" task-a "$case_dir/unused") || rc=$?
   [ "$rc" -ne 0 ] && [ "$rc" -ne "$DEFER_EXIT" ] || fail "an invalid brief did not fail after admission (exit $rc): $out"
   assert_contains "$out" "still contains {TASK}" "the spawn did not fail where expected"
