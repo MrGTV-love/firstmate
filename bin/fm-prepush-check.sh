@@ -166,8 +166,12 @@ run_ci_guard() {  # <repo-relative script> <args...>
   echo "CI_GUARD $script rc=$rc secs=$((SECONDS - start))"
   [ "$rc" -eq 0 ] || GUARD_FAILED=1
 }
-run_ci_guard bin/fm-pr-guards.sh --base "$BASE_SHA"
-run_ci_guard bin/fm-test-run.sh --check-coverage
+if [ -x "$TOPLEVEL/bin/fm-fast-guards.sh" ]; then
+  run_ci_guard bin/fm-fast-guards.sh --base "$RESOLVED_BASE" --root "$TOPLEVEL" --skip-lint
+else
+  run_ci_guard bin/fm-pr-guards.sh --base "$BASE_SHA"
+  run_ci_guard bin/fm-test-run.sh --check-coverage
+fi
 run_ci_guard bin/fm-lint.sh --changed-base "$BASE_SHA"
 if [ "$GUARD_FAILED" -ne 0 ]; then
   echo "fm-prepush-check: FAIL: a CI guard above failed, so CI would fail the same way; fix it before pushing" >&2
