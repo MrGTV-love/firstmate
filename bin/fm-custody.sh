@@ -95,6 +95,13 @@ fm_custody_direct() {  # <checkout> <prefix>...
   for prefix in "$@"; do
     [ ! -L "$common/$prefix" ] || return 1
     case "$prefix" in "$FM_CUSTODY_NS"/*) ! git -C "$checkout" show-ref --verify --quiet "$prefix" || return 1 ;; esac
+    case "$prefix" in
+      "$FM_CUSTODY_NS"|"$FM_CUSTODY_NS"/*)
+        [ ! -f "$common/packed-refs" ] || while read -r oid name; do
+          [ ! -e "$common/$name" ] || [ "$(cat "$common/$name" 2>/dev/null)" = "$oid" ] || return 1
+        done < <(awk -v p="$prefix" '$2 == p || index($2, p "/") == 1 { print $1, $2 }' "$common/packed-refs")
+        ;;
+    esac
     [ -e "$common/$prefix" ] || continue
     if [ ! -d "$common/$prefix" ]; then
       grep -q '^ref:' "$common/$prefix" 2>/dev/null && return 1
@@ -374,8 +381,16 @@ fm_custody_drop_active() {  # <data> <task>
     not_found) return 0 ;;
     found)
       [ "${FM_BACKLOG_ROW_STATE%% *}" = "done" ] || return 1
-      fm_backlog_row_show "$1" "$2" --full 2>/dev/null \
-        | grep -Eq '^  body: "?(.*\\n ?)?(dropped|Deliverable of the finished work: dropped)( ?\\n.*)?"?$'
+      fm_backlog_row_show "$1" "$2" --full 2>/dev/null | python3 -I -c '
+import json, sys
+for line in sys.stdin:
+    if line.startswith("  body: "):
+        body = line[8:].rstrip("\n")
+        if body.startswith(chr(34)):
+            body = json.loads(body)
+        marks = ("dropped", "Deliverable of the finished work: dropped")
+        sys.exit(0 if any(part.strip() in marks for part in body.split("\n")) else 1)
+sys.exit(1)' 2>/dev/null
       ;;
     *) return 1 ;;
   esac

@@ -226,7 +226,12 @@ test_release() {
   FM_STATE_OVERRIDE="$W/state" FM_DATA_OVERRIDE="$data" bash "$CUSTODY" release --dropped "$PROJ" release >/dev/null 2>&1 || rc=$?
   [ "$rc" = 1 ] && [ -n "$(custody_refs "$PROJ")" ] || fail "release --dropped of a done row whose drop was retired: rc=$rc"
   printf '%s\n' '# Backlog' '' '## In flight' '' '## Queued' '' '## Done' '- [x] release - item (kind: ship) (done 2026-12-07)' \
-    '  dropped' > "$data/backlog.md"
+    '  note \ndropped' > "$data/backlog.md"
+  rc=0
+  FM_STATE_OVERRIDE="$W/state" FM_DATA_OVERRIDE="$data" bash "$CUSTODY" release --dropped "$PROJ" release >/dev/null 2>&1 || rc=$?
+  [ "$rc" = 1 ] && [ -n "$(custody_refs "$PROJ")" ] || fail "release --dropped of a body holding a literal backslash-n dropped: rc=$rc"
+  printf '%s\n' '# Backlog' '' '## In flight' '' '## Queued' '' '## Done' '- [x] release - item (kind: ship) (done 2026-12-07)' \
+    '    dropped  ' > "$data/backlog.md"
   FM_STATE_OVERRIDE="$W/state" FM_DATA_OVERRIDE="$data" bash "$CUSTODY" release --dropped "$PROJ" release >/dev/null || fail 'release --dropped failed'
   [ -z "$(custody_refs "$PROJ")" ] || fail "release --dropped kept: $(custody_refs "$PROJ")"
   git -C "$PROJ" symbolic-ref refs/fm/custody/release/evil refs/heads/main
@@ -266,6 +271,17 @@ test_release() {
   prove "$PROJ" release "$TIP"
   [ "$PROVE_RC" = 2 ] || fail "prove with a direct ref at the task prefix itself: rc=$PROVE_RC '$PROVE_OUT'"
   git -C "$PROJ" update-ref -d refs/fm/custody/release
+  bash "$CUSTODY" hold "$PROJ" release "$TIP" >/dev/null || fail 'hold before packing failed'
+  git -C "$PROJ" pack-refs --all
+  [ ! -e "$common/refs/fm/custody/release/$TIP" ] || fail 'the held ref was not packed'
+  prove "$PROJ" release "$TIP"
+  [ "$PROVE_RC" = 0 ] && [ "$PROVE_OUT" = held ] || fail "a packed custody ref: rc=$PROVE_RC '$PROVE_OUT'"
+  mkdir -p "$common/refs/fm/custody/release"
+  git -C "$PROJ" rev-parse main > "$common/refs/fm/custody/release/$TIP"
+  prove "$PROJ" release "$TIP"
+  [ "$PROVE_RC" = 2 ] || fail "a loose ref shadowing a packed custody ref: rc=$PROVE_RC '$PROVE_OUT'"
+  rm "$common/refs/fm/custody/release/$TIP"
+  git -C "$PROJ" update-ref -d "refs/fm/custody/release/$TIP"
   pass 'release deletes only landed custody refs, and every ref after a retained captain drop'
 }
 
