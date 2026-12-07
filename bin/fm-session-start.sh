@@ -48,8 +48,9 @@
 #   6. fleet digest   - a compact data/backlog.md identity/metadata listing,
 #                       every state/*.meta, a bounded state/*.status tail,
 #                       the away posture (state/.afk-contract and the legacy
-#                       state/.afk daemon flag), and a cheap per-task
-#                       endpoint-liveness read, each bounded and crash-
+#                       state/.afk daemon flag), a cheap per-task
+#                       endpoint-liveness read, and any capped
+#                       data/digest/*.md home notes, each bounded and crash-
 #                       isolated so one task's read can never abort the
 #                       digest: read-only, always runs. The per-task reads
 #                       run serially, so with a wedged backend the stage's
@@ -996,7 +997,7 @@ else
 cat <<'EOF'
 Everything below is printed in full for this session start: every state/*.meta,
 a compact data/backlog.md listing, a bounded tail of every state/*.status,
-data/projects.md, data/secondmates.md, data/captain.md, data/captain-shared.md,
+any data/digest/*.md home notes (each capped), data/projects.md, data/secondmates.md, data/captain.md, data/captain-shared.md,
 and data/learnings.md.
 Do NOT re-read any of them after reading this digest, and do NOT bulk-read
 data/backlog.md or state/*.status: re-reading everything defeats the entire
@@ -1137,6 +1138,32 @@ if fm_pf_relay_active "$FM_HOME" \
     printf '%s/bin/fm-public-followup.sh retire <id> --reason "...". Load fmx-respond for the procedure.\n' "$FM_ROOT"
   fi
 fi
+
+# Home notes: short summaries a home's own jobs rewrite in data/digest/*.md,
+# such as a plan's list of stages that can start. They change between sessions
+# like the fleet state above, so they print here, ahead of the curated memory a
+# truncated tail takes first. They are read and never run, so startup gains no
+# command and no network call. Each prints at most HOME_NOTE_MAX_LINES lines so
+# one oversized note cannot push the rest of the digest into truncation. Its
+# write time is printed because the writer, not this script, owns freshness.
+HOME_NOTE_MAX_LINES=60
+HOME_NOTES_SHOWN=0
+for note in "$DATA"/digest/*.md; do
+  [ -f "$note" ] || continue
+  [ "$HOME_NOTES_SHOWN" -eq 1 ] || subsection "Home notes (data/digest/*.md)"
+  HOME_NOTES_SHOWN=1
+  note_written=$(date -r "$note" '+%Y-%m-%d %H:%M %Z' 2>/dev/null) || note_written=unknown
+  printf -- '--- data/digest/%s (written %s) ---\n' "${note##*/}" "$note_written"
+  if [ "$REEMIT" -eq 1 ]; then
+    print_reemit_pointer "$note" "when this turn needs it"
+    continue
+  fi
+  head -n "$HOME_NOTE_MAX_LINES" "$note"
+  note_lines=$(wc -l < "$note" 2>/dev/null | tr -d ' ') || note_lines=0
+  if [ "${note_lines:-0}" -gt "$HOME_NOTE_MAX_LINES" ]; then
+    printf '(%s more lines not shown; read %s)\n' "$((note_lines - HOME_NOTE_MAX_LINES))" "$note"
+  fi
+done
 
 # --- 7. network checks ------------------------------------------------------
 # Deliberately here and not later: these lines are actionable (a stuck clone, a
