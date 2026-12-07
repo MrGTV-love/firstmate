@@ -69,7 +69,7 @@ normal_path() { python3 -I -c 'import os, sys; print(os.path.realpath(sys.argv[1
 FM_HOME=$(normal_path "$FM_HOME")
 STATE="$FM_HOME/state"
 CONFIG="$FM_HOME/config"
-JOB_ENV=()
+JOB_ENV=("FM_KEEPER_DETACH_REFRESH=1")
 for name in TMUX TMUX_TMPDIR FM_KEEPER_STEP_SECS FM_SUPERVISION_MODEL FM_OPEN_LOOPS_HOME_INPUT_MAX_AGE; do
   [ -z "${!name:-}" ] || JOB_ENV+=("$name=${!name}")
 done
@@ -443,10 +443,15 @@ drain_tick() {
     export FM_HOME FM_STATE_OVERRIDE="$STATE" FM_ROOT="$CODE_ROOT"
     # shellcheck source=bin/fm-wake-lib.sh
     . "$SCRIPT_DIR/fm-wake-lib.sh"
-    for lock in "$STATE/.keeper.lock" "$STATE/.keeper-refresh.lock"; do
+    for entry in ".keeper.lock:1300" ".keeper-refresh.lock:90"; do
+      lock="$STATE/${entry%%:*}"
+      limit=${entry##*:}
       tries=0
       until fm_lock_try_acquire "$lock" identity; do
-        [ "${FM_LOCK_BUSY:-0}" = 1 ] && [ "$tries" -lt 120 ] || exit 1
+        [ "${FM_LOCK_BUSY:-0}" = 1 ] && [ "$tries" -lt "$limit" ] || exit 1
+        if [ "$tries" -eq 0 ] && [ -n "${FM_LOCK_HELD_PID:-}" ]; then
+          kill -TERM "$FM_LOCK_HELD_PID" 2>/dev/null || true
+        fi
         sleep 1
         tries=$((tries + 1))
       done
@@ -455,6 +460,8 @@ drain_tick() {
   ) || die "a keeper tick still runs for $FM_HOME"
 }
 
+unit_file_present() { [ -e "$SERVICE" ] || [ -e "$TIMER" ]; }
+
 cmd_uninstall() {
   local unit rc
   require_seams
@@ -462,16 +469,14 @@ cmd_uninstall() {
     launchd_bootout "$LABEL" || die "launchctl still has $LABEL loaded"
     rm -f "$PLIST"
   else
-    if job_present; then
-      "$SYSTEMCTL" --user disable --now "$UNIT.timer" >/dev/null 2>&1 || true
-      "$SYSTEMCTL" --user stop "$UNIT.service" >/dev/null 2>&1 || true
-    fi
+    "$SYSTEMCTL" --user disable --now "$UNIT.timer" >/dev/null 2>&1 || true
+    "$SYSTEMCTL" --user stop "$UNIT.service" >/dev/null 2>&1 || true
     for unit in "$UNIT.timer" "$UNIT.service"; do
       rc=0
       sd_busy "$unit" || rc=$?
       case "$rc" in
         0) die "systemd still has $unit active" ;;
-        2) ! job_present || die "systemd could not confirm $unit is inactive" ;;
+        2) ! unit_file_present || die "systemd could not confirm $unit is inactive" ;;
       esac
     done
     rm -f "$SERVICE" "$TIMER" "$STATE/.keeper-converged"
@@ -488,9 +493,12 @@ cmd_snapshot() {  # <dir>
   mkdir -p "$dir" || die "cannot create $dir"
   if [ "$BACKEND" = launchd ]; then
     cp -p "$PLIST" "$dir/" || die "cannot snapshot $PLIST"
+    ! loaded || : > "$dir/active"
   else
     cp -p "$SERVICE" "$TIMER" "$dir/" || die "cannot snapshot $UNIT"
     [ ! -e "$STATE/.keeper-converged" ] || : > "$dir/converged"
+    ! sd_busy "$UNIT.timer" || : > "$dir/active"
+    [ "$("$SYSTEMCTL" --user is-enabled "$UNIT.timer" 2>/dev/null)" != enabled ] || : > "$dir/enabled"
   fi
   : > "$dir/present"
 }
@@ -501,13 +509,19 @@ cmd_restore() {  # <dir>
   [ -e "$dir/present" ] || return 0
   if [ "$BACKEND" = launchd ]; then
     mkdir -p "$AGENT_DIR" && cp -p "$dir/$(basename "$PLIST")" "$PLIST" || die "cannot restore $PLIST"
-    "$LAUNCHCTL" bootstrap "$DOMAIN" "$PLIST" || die "launchctl bootstrap failed for $PLIST"
+    if [ -e "$dir/active" ]; then
+      "$LAUNCHCTL" bootstrap "$DOMAIN" "$PLIST" || die "launchctl bootstrap failed for $PLIST"
+    fi
   else
     mkdir -p "$UNIT_DIR" && cp -p "$dir/$(basename "$SERVICE")" "$dir/$(basename "$TIMER")" "$UNIT_DIR/" \
       || die "cannot restore $UNIT"
     "$SYSTEMCTL" --user daemon-reload || die "systemctl --user daemon-reload failed"
-    "$SYSTEMCTL" --user enable --now "$UNIT.timer" || die "systemctl --user enable failed for $UNIT.timer"
-    "$SYSTEMCTL" --user restart "$UNIT.timer" || die "systemctl --user restart failed for $UNIT.timer"
+    if [ -e "$dir/enabled" ]; then
+      "$SYSTEMCTL" --user enable "$UNIT.timer" || die "systemctl --user enable failed for $UNIT.timer"
+    fi
+    if [ -e "$dir/active" ]; then
+      "$SYSTEMCTL" --user start "$UNIT.timer" || die "systemctl --user start failed for $UNIT.timer"
+    fi
     [ ! -e "$dir/converged" ] || : > "$STATE/.keeper-converged"
   fi
   printf 'restored %s\n' "$(job_name)"

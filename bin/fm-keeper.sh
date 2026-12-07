@@ -90,24 +90,50 @@ log() {
 }
 
 FAILED=
-CHILD=
+STOP=0
 step() {  # <name> <command...>; stdout and stderr go to the log
   local name=$1 rc=0 started=$SECONDS
   shift
-  if [ "$name" = open-loops ]; then
-    "$@" >> "$LOG" 2>&1 &
-  else
-    fm_run_timed "$STEP_SECS" "$@" >> "$LOG" 2>&1 &
-  fi
-  CHILD=$!
-  wait "$CHILD" || rc=$?
-  CHILD=
+  [ "$STOP" -eq 0 ] || return 0
+  fm_run_timed "$STEP_SECS" "$@" >> "$LOG" 2>&1 || rc=$?
   if [ "$rc" -eq 0 ]; then
     log "$name: ok ($((SECONDS - started))s)"
   else
     log "$name: failed (exit $rc, $((SECONDS - started))s)"
     FAILED="${FAILED:+$FAILED, }$name"
   fi
+}
+
+# The refresh runs as its own process, which takes the refresh lock and then
+# becomes the collector by exec, so the lock lives exactly as long as the
+# collector: nothing the keeper does or loses can release it early.
+refresh() {
+  local child rc=0 started=$SECONDS
+  [ "$STOP" -eq 0 ] || return 0
+  (
+    fm_lock_try_acquire "$REFRESH_LOCKDIR" identity || exit 75
+    # shellcheck disable=SC2016 # The inner sh expands its own positional parameter.
+    exec sh -c 'exec "$1" --heartbeat > /dev/null' _ "$SCRIPT_DIR/fm-open-loops.sh"
+  ) < /dev/null 2>> "$LOG" &
+  child=$!
+  if [ "${FM_KEEPER_DETACH_REFRESH:-}" = 1 ]; then
+    log "open-loops: started detached"
+    return 0
+  fi
+  [ "$STOP" -eq 0 ] || kill -TERM "$child" 2>/dev/null
+  wait "$child" || rc=$?
+  if [ "$rc" -gt 128 ] && [ "$STOP" -eq 1 ]; then
+    kill -TERM "$child" 2>/dev/null
+    wait "$child" || rc=$?
+  fi
+  case "$rc" in
+    0) log "open-loops: ok ($((SECONDS - started))s)" ;;
+    75) log "open-loops: skipped (a refresh is still running)" ;;
+    *)
+      log "open-loops: failed (exit $rc, $((SECONDS - started))s)"
+      FAILED="${FAILED:+$FAILED, }open-loops"
+      ;;
+  esac
 }
 
 landing_enabled() {
@@ -131,14 +157,7 @@ keeper_tick() {
     step landing python3 "$SCRIPT_DIR/fm-landing-loop.py" step
   fi
   release_tick_lock
-  if fm_lock_try_acquire "$REFRESH_LOCKDIR" identity; then
-    HOLD_REFRESH=1
-    # The refresh writes its TOON report to stdout; only its publication matters.
-    # shellcheck disable=SC2016 # The inner sh expands its own positional parameter.
-    step open-loops sh -c 'exec "$1" --heartbeat > /dev/null' _ "$SCRIPT_DIR/fm-open-loops.sh"
-  else
-    log "open-loops: skipped (a refresh is still running)"
-  fi
+  refresh
   if [ -n "$FAILED" ]; then
     echo "keeper: tick finished with failed steps: $FAILED (see $LOG)"
     return 1
@@ -147,29 +166,15 @@ keeper_tick() {
 }
 
 HOLD_TICK=0
-HOLD_REFRESH=0
 release_tick_lock() {
   [ "$HOLD_TICK" -eq 1 ] || return 0
   HOLD_TICK=0
   fm_lock_release "$LOCKDIR"
 }
-release_locks() {
-  release_tick_lock
-  [ "$HOLD_REFRESH" -eq 1 ] || return 0
-  HOLD_REFRESH=0
-  fm_lock_release "$REFRESH_LOCKDIR"
-}
-on_signal() {
-  trap '' TERM INT
-  if [ -n "$CHILD" ]; then
-    kill -TERM "$CHILD" 2>/dev/null
-    wait "$CHILD" 2>/dev/null
-  fi
-  exit 143
-}
+on_signal() { STOP=1; }
 
 trap on_signal TERM INT
-trap release_locks EXIT
+trap release_tick_lock EXIT
 if ! fm_lock_try_acquire "$LOCKDIR" identity; then
   if [ "${FM_LOCK_BUSY:-0}" = 1 ]; then
     echo "keeper: another tick is running"

@@ -6743,8 +6743,10 @@ remove_firstmate_home() {
   KEEPER_RETIRED_FOR=
   remove_firstmate_home_retiring_keeper "$@" || rc=$?
   if [ "$rc" -ne 0 ] && [ -n "$KEEPER_SNAPSHOT" ] && [ -e "$KEEPER_RETIRED_FOR" ]; then
-    keeper_installer "$KEEPER_RETIRED_FOR" restore "$KEEPER_SNAPSHOT" >/dev/null 2>&1 \
-      || echo "warning: could not restore the keeper job of $KEEPER_RETIRED_FOR" >&2
+    if ! keeper_installer "$KEEPER_RETIRED_FOR" restore "$KEEPER_SNAPSHOT" >/dev/null 2>&1; then
+      echo "warning: could not restore the keeper job of $KEEPER_RETIRED_FOR; its saved files are kept in $KEEPER_SNAPSHOT" >&2
+      return "$rc"
+    fi
   fi
   [ -z "$KEEPER_SNAPSHOT" ] || rm -rf -- "$KEEPER_SNAPSHOT"
   return "$rc"

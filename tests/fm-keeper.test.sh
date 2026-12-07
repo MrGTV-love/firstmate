@@ -68,6 +68,7 @@ with open(sys.argv[1], "rb") as stream:
     job = plistlib.load(stream)
 env = dict(os.environ)
 env.update(job["EnvironmentVariables"])
+env["FM_KEEPER_DETACH_REFRESH"] = "0"
 for item in sys.argv[2:]:
     name, value = item.split("=", 1)
     env[name] = value
@@ -119,7 +120,7 @@ assert job.get("AbandonProcessGroup") is True, "launchd would reap what the tick
 assert job.get("ProcessType") == "Interactive", "launchd throttles the tick and what it relaunches unless the job is Interactive: %r" % job.get("ProcessType")
 env = job["EnvironmentVariables"]
 assert env == {"FM_HOME": home, "PATH": search, "FM_KEEPER_INTERVAL_SECS": "90",
-               "TMUX_TMPDIR": "/tmp/fm-keeper-sock"}, env
+               "TMUX_TMPDIR": "/tmp/fm-keeper-sock", "FM_KEEPER_DETACH_REFRESH": "1"}, env
 PY
   out=$(env -u TMUX_TMPDIR FM_HOME="$home" "$INSTALL" install --print --backend launchd)
   printf '%s\n' "$out" > "$dir/plain.plist"
@@ -566,6 +567,7 @@ else:
         env[name] = setting
     argv, cwd = [w.replace("%%", "%") for w in shlex.split(service["ExecStart"][0])], "/"
     keep = service.get("KillMode", ["control-group"])[-1] in ("process", "none")
+env["FM_KEEPER_DETACH_REFRESH"] = "0"
 tick = subprocess.Popen(argv, cwd=cwd, env=env, start_new_session=True,
                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 tick.wait()
@@ -609,6 +611,30 @@ test_a_session_the_resume_command_starts_outlives_the_tick() {
   pass "a session config/watchdog-resume starts outlives the keeper tick on launchd and on systemd"
 }
 
+test_scheduled_tick_leaves_the_refresh_running_and_the_next_tick_supervises() {
+  local dir home code plist out
+  dir="$TMP_ROOT/detached"
+  home="$dir/home"
+  mkdir -p "$home/state"
+  make_code "$dir"
+  code="$dir/code"
+  recorder "$code/bin/fm-open-loops.sh" "$dir/refresh.log"
+  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "%s"\n' "$dir/watchdog.log" > "$code/bin/fm-watchdog-check.sh"
+  chmod +x "$code/bin/fm-watchdog-check.sh"
+  FM_HOME="$home" "$code/bin/fm-keeper-install.sh" install --print --backend launchd > "$dir/keeper.plist" \
+    || fail "could not render the keeper job"
+  plist="$dir/keeper.plist"
+  run_launchd_job "$plist" FM_KEEPER_DETACH_REFRESH=1 FM_KEEPER_TEST_HOLD="$dir/release" > "$dir/first.out" 2>&1
+  expect_code 0 "$?" "a scheduled tick exits while its refresh runs"
+  fm_test_wait_until --progress-file "$home/state/.keeper.log" -- test -e "$dir/release.started" || fail "the detached refresh never started: $(cat "$dir/first.out" "$home/state/.keeper.log" 2>&1)"
+  run_launchd_job "$plist" FM_KEEPER_DETACH_REFRESH=1 > "$dir/second.out" 2>&1
+  expect_code 0 "$?" "the next tick runs while the refresh is in flight"
+  assert_equals 2 "$(wc -l < "$dir/watchdog.log" | tr -d ' ')" "supervision runs on every tick while a refresh is in flight"
+  assert_equals 1 "$(wc -l < "$dir/refresh.log" | tr -d ' ')" "an in-flight refresh is not overlapped"
+  : > "$dir/release"
+  pass "a scheduled tick leaves the refresh running, and the next tick supervises without overlapping it"
+}
+
 test_missing_home_is_idle() {
   local dir out
   dir="$TMP_ROOT/missing-home"
@@ -635,5 +661,6 @@ fm_test_run_cases \
   test_concurrent_ticks_refresh_once \
   test_landing_step_runs_only_when_enabled_and_steps_are_independent \
   test_a_session_the_resume_command_starts_outlives_the_tick \
+  test_scheduled_tick_leaves_the_refresh_running_and_the_next_tick_supervises \
   test_missing_home_is_idle \
   -- "$@"

@@ -31,7 +31,7 @@ It runs three steps in order, and a failing step never skips the next:
 2. `bin/fm-landing-loop.py step` runs one landing pass when the first line of `config/landing-loop` is `on`.
 3. `bin/fm-open-loops.sh --heartbeat` publishes `state/open-loops.json`, under its own `state/.keeper-refresh.lock`.
 
-Steps 1 and 2 hold `state/.keeper.lock` and release it before step 3, so a slow refresh never delays supervision on later ticks, and a tick that finds the refresh lock held skips the refresh instead of overlapping it. A TERM to the keeper is forwarded to the running step and awaited before any lock is released, and uninstall waits for both locks before it returns.
+Steps 1 and 2 hold `state/.keeper.lock` and release it before step 3. The refresh is its own process: it takes `state/.keeper-refresh.lock` and then becomes the collector, so the lock lives exactly as long as the collector. The installed job sets `FM_KEEPER_DETACH_REFRESH=1`, so the scheduled tick exits as soon as the refresh is started and later ticks keep supervising while a slow refresh runs; a tick that finds the refresh lock held skips the refresh instead of overlapping it. Run directly, `bin/fm-keeper.sh` waits for the refresh. A TERM to the keeper stops it before its next step, and uninstall waits for both locks, asking each holder to finish first.
 
 `FM_KEEPER_STEP_SECS` (default 600) bounds the watchdog and landing steps. The ledger refresh has no outer deadline: the collector degrades a source that makes no progress for 900 seconds and publishes the rest, which a fixed deadline would preempt.
 
