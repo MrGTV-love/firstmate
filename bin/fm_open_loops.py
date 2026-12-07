@@ -1189,6 +1189,9 @@ class Collector:
             raise ValueError("custody proof is unknown: " + proof["why"])
         return proof
 
+    def custody_state(self, checkout, task):
+        return fingerprint(self.git(checkout, "for-each-ref", "--format=%(refname) %(objectname)", f"refs/fm/custody/{task}/"))
+
     def captain_dropped(self, task):
         return any(record.get("id") == task["id"] and record.get("captain_drop") for record in self.backlog)
 
@@ -1244,7 +1247,8 @@ class Collector:
                  oldest, evidence=evidence,
                  source=self.source("commit provenance " + task["id"], lambda: dict(
                      self.task_source(task["id"]), kind="commits", worktree=str(Path(checkout).resolve()),
-                     head=self.git(checkout, "rev-parse", "HEAD") if worktree else None, commits=fingerprint(listed))))
+                     head=self.git(checkout, "rev-parse", "HEAD") if worktree else None, commits=fingerprint(listed),
+                     custody=self.custody_state(checkout, task["id"]))))
 
     def forge(self, path):
         """Pages of one conditional REST read, flattened; fm-gh-rest.sh owns the ETag cache and quota headers."""
@@ -2172,8 +2176,10 @@ class WaitVerifier:
             return c.decision_source(task, decision["identity"], source.get("pr"))
         if kind in ("pr", "commits"):
             current = dict(source, **c.task_source(task))
-            if kind == "commits" and source.get("head") is not None:
-                current["head"] = c.git(source["worktree"], "rev-parse", "HEAD")
+            if kind == "commits":
+                if source.get("head") is not None:
+                    current["head"] = c.git(source["worktree"], "rev-parse", "HEAD")
+                current["custody"] = c.custody_state(source["worktree"], task)
             return current
         if kind == "task":
             meta = c.state / (task + ".meta")

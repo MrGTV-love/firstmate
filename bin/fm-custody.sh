@@ -293,22 +293,21 @@ fm_custody_hold() {  # <checkout> <task> <ref>...
   done
 }
 
-# The backlog row of <task> carries the fixed note "dropped" in its body; reopening
-# or starting work renames it to "Historical captain disposition: dropped".
-fm_custody_drop_active() {  # <backlog> <task>
-  [ -f "$1" ] && awk -v id="$2" '
-    /^[-*][[:space:]]+(\[[ xX]\][[:space:]]+)?(\*\*)?[^[:space:]*]+(\*\*)?[[:space:]]+-[[:space:]]/ {
-      row = $0; sub(/^[-*][[:space:]]+(\[[ xX]\][[:space:]]+)?(\*\*)?/, "", row); sub(/(\*\*)?[[:space:]].*$/, "", row)
-      inrow = (row == id); next
-    }
-    /^[^[:space:]]/ { inrow = 0; next }
-    inrow { line = $0; gsub(/^[[:space:]]+|[[:space:]]+$/, "", line)
-            if (line == "dropped" || line == "Deliverable of the finished work: dropped") found = 1 }
-    END { exit found ? 0 : 1 }' "$1"
+# A captain's drop authorizes release while the task's row, read through the
+# configured backlog backend, is done or gone (archived); a reopened or started
+# task is queued or in flight, and its refs are new work.
+fm_custody_drop_active() {  # <data> <task>
+  fm_backlog_drop_words_file_valid "$1/$2/captain-drop.md" || return 1
+  fm_backlog_row_probe "$1" "$2" >/dev/null 2>&1 || true
+  case "$FM_BACKLOG_ROW_RESULT" in
+    not_found) return 0 ;;
+    found) [ "${FM_BACKLOG_ROW_STATE%% *}" = done ] ;;
+    *) return 1 ;;
+  esac
 }
 
 fm_custody_release() {  # [--dropped] [--base <ref>] <checkout> <task>
-  local dropped=0 base_ref='' checkout task name sha rc=0 failed=0 data rows
+  local dropped=0 base_ref='' state data rc control meta
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --dropped) dropped=1; shift ;;
@@ -317,17 +316,38 @@ fm_custody_release() {  # [--dropped] [--base <ref>] <checkout> <task>
     esac
   done
   [ "$#" -eq 2 ] || return 64
-  checkout=$1 task=$2
+  [ "$dropped" = 1 ] || { fm_custody_release_run 0 "$base_ref" "$1" "$2"; return; }
+  fm_custody_task_valid "$2" || { echo "error: task id $2 is not a valid custody name" >&2; return 1; }
+  data=${FM_DATA_OVERRIDE:-${FM_HOME:-$(cd "$FM_CUSTODY_DIR/.." && pwd)}/data}
+  state=${FM_STATE_OVERRIDE:-${FM_HOME:-$(cd "$FM_CUSTODY_DIR/.." && pwd)}/state}
+  declare -F fm_lock_acquire_wait >/dev/null 2>&1 || {
+    # shellcheck source=bin/fm-wake-lib.sh
+    . "$FM_CUSTODY_DIR/fm-wake-lib.sh"
+  }
+  declare -F fm_backlog_row_probe >/dev/null 2>&1 || {
+    # shellcheck source=bin/fm-tasks-axi-lib.sh
+    . "$FM_CUSTODY_DIR/fm-tasks-axi-lib.sh"
+    # shellcheck source=bin/fm-backlog-transition-lib.sh
+    . "$FM_CUSTODY_DIR/fm-backlog-transition-lib.sh"
+  }
+  control="$state/.control-$2.lock"
+  meta=$(fm_meta_lock_path "$state/$2.meta") || { echo "error: cannot resolve the task record lock for $2" >&2; return 1; }
+  fm_lock_acquire_wait "$control" || return 1
+  fm_lock_acquire_wait "$meta" || { fm_lock_release "$control" || true; return 1; }
+  rc=0
+  fm_custody_release_run 1 "$base_ref" "$1" "$2" "$data" || rc=$?
+  fm_lock_release "$meta" || true
+  fm_lock_release "$control" || true
+  return "$rc"
+}
+
+fm_custody_release_run() {  # <dropped: 0|1> <base-ref> <checkout> <task> [<data>]
+  local dropped=$1 base_ref=$2 checkout=$3 task=$4 data=${5:-} name sha rc=0 failed=0 rows
   fm_custody_task_valid "$task" || { echo "error: task id $task is not a valid custody name" >&2; return 1; }
   fm_custody_migrate "$checkout" || { echo "error: the earlier anchor and archive refs in $checkout could not be moved into custody" >&2; return 1; }
   if [ "$dropped" = 1 ]; then
-    data=${FM_DATA_OVERRIDE:-${FM_HOME:-$(cd "$FM_CUSTODY_DIR/.." && pwd)}/data}
-    declare -F fm_backlog_drop_words_file_valid >/dev/null 2>&1 || {
-      # shellcheck source=bin/fm-backlog-transition-lib.sh
-      . "$FM_CUSTODY_DIR/fm-backlog-transition-lib.sh"
-    }
-    fm_backlog_drop_words_file_valid "$data/$task/captain-drop.md" && fm_custody_drop_active "$data/backlog.md" "$task" || {
-      echo "error: $task has no active captain's drop (retained words at $data/$task/captain-drop.md and a dropped backlog row); nothing was released" >&2
+    fm_custody_drop_active "$data" "$task" || {
+      echo "error: $task has no active captain's drop (retained words at $data/$task/captain-drop.md and a done or archived backlog row); nothing was released" >&2
       return 1
     }
   else

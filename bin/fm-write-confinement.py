@@ -430,7 +430,9 @@ def build(args):
         lines.append("(allow file-write* " + under(
             common, re.escape(parent) + "/" + re.escape(args.task) + "-(submitted|pipeline)-" + "[0-9a-f]" * 8 + r"(\.lock)?") + ")")
     lines.append("(deny file-write* " + under(common, r"(logs/)?refs/fm/custody(/.*)?") + ")")
-    lines.append("(allow file-write-create " + regex("^" + re.escape(common) + "/(logs/)?refs/fm/custody$") + ")")
+    custody_root = regex("^" + re.escape(common) + "/(logs/)?refs/fm/custody$")
+    lines.append(f"(allow file-write-create (require-all {custody_root} (vnode-type DIRECTORY)))")
+    lines.append(f"(allow file-write-mode {custody_root})")
     lines.append("(allow file-write* " + under(common, r"(logs/)?refs/fm/custody/" + re.escape(args.task) + r"(/.*)?") + ")")
     lines += [f"(allow file-write* {item})" for item in runtime]
     lines += [f"(allow file-write-create {item})" for item in created]
@@ -447,6 +449,8 @@ def build(args):
         fixed += ([str(path)] if path.is_dir() else []) + [str(parent) for parent in path.parents if str(parent) != "/"]
     lines += [f"(deny file-write* (literal {quoted(path)}))" for path in dict.fromkeys(fixed)]
     lines.append(f"(deny file-write* (literal {quoted(str(wt_claude))}))")
+    lines.append("(deny file-write-create (require-all " + regex(
+        "^" + re.escape(common) + "/(logs/)?refs/fm(/custody)?$") + " (require-not (vnode-type DIRECTORY))))")
     for prefix in ("", "logs/"):
         for name in ("refs/fm", "refs/fm/custody"):
             lines.append(f"(deny file-write-unlink (literal {quoted(str(Path(common) / (prefix + name)))}))")

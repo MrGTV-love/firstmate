@@ -203,19 +203,24 @@ test_release() {
   [ "$(custody_refs "$PROJ")" = "refs/fm/custody/release/$TIP $TIP" ] || fail "release kept: $(custody_refs "$PROJ")"
   case "$out" in *"released refs/fm/custody/release/$landed_tip"*"kept refs/fm/custody/release/$TIP"*|*"kept refs/fm/custody/release/$TIP"*"released refs/fm/custody/release/$landed_tip"*) ;;
     *) fail "release printed: $out" ;; esac
-  out=$(FM_DATA_OVERRIDE="$data" bash "$CUSTODY" release --dropped "$PROJ" release 2>&1) || rc=$?
+  mkdir -p "$W/state"
+  out=$(FM_STATE_OVERRIDE="$W/state" FM_DATA_OVERRIDE="$data" bash "$CUSTODY" release --dropped "$PROJ" release 2>&1) || rc=$?
   [ "$rc" = 1 ] && [ -n "$(custody_refs "$PROJ")" ] || fail "release --dropped without the captain's words: rc=$rc, $out"
   mkdir -p "$data/release"
   printf 'drop it\n' > "$data/release/captain-drop.md"
-  rc=0
-  FM_DATA_OVERRIDE="$data" bash "$CUSTODY" release --dropped "$PROJ" release >/dev/null 2>&1 || rc=$?
-  [ "$rc" = 1 ] && [ -n "$(custody_refs "$PROJ")" ] || fail "release --dropped with words but no dropped row: rc=$rc"
-  printf '## Done\n\n- [x] release - SHIP: work\n  Historical captain disposition: dropped\n  Historical deliverable of the finished work: dropped\n' > "$data/backlog.md"
-  rc=0
-  FM_DATA_OVERRIDE="$data" bash "$CUSTODY" release --dropped "$PROJ" release >/dev/null 2>&1 || rc=$?
-  [ "$rc" = 1 ] && [ -n "$(custody_refs "$PROJ")" ] || fail "release --dropped after the drop was retired: rc=$rc"
-  printf '## Done\n\n- [x] other - SHIP: work\n  dropped\n- [x] release - SHIP: work\n  Deliverable of the finished work: dropped\n' > "$data/backlog.md"
-  FM_DATA_OVERRIDE="$data" bash "$CUSTODY" release --dropped "$PROJ" release >/dev/null || fail 'release --dropped failed'
+  mkdir -p "$W/state"
+  printf '%s\n' 'backend = "markdown"' '' '[markdown]' 'path = "data/backlog.md"' > "$W/.tasks.toml"
+  printf '%s\n' '# Backlog' '' '## In flight' '' '## Queued' '' '## Done' > "$data/backlog.md"
+  tasks-axi add release 'item' --kind ship --file "$data/backlog.md" >/dev/null || fail 'could not file the task'
+  local state
+  for state in queued in_flight; do
+    [ "$state" = queued ] || tasks-axi start release --file "$data/backlog.md" >/dev/null || fail 'could not start the task'
+    rc=0
+    FM_STATE_OVERRIDE="$W/state" FM_DATA_OVERRIDE="$data" bash "$CUSTODY" release --dropped "$PROJ" release >/dev/null 2>&1 || rc=$?
+    [ "$rc" = 1 ] && [ -n "$(custody_refs "$PROJ")" ] || fail "release --dropped of a $state task with retained words: rc=$rc"
+  done
+  printf '%s\n' '# Backlog' '' '## In flight' '' '## Queued' '' '## Done' > "$data/backlog.md"
+  FM_STATE_OVERRIDE="$W/state" FM_DATA_OVERRIDE="$data" bash "$CUSTODY" release --dropped "$PROJ" release >/dev/null || fail 'release --dropped failed'
   [ -z "$(custody_refs "$PROJ")" ] || fail "release --dropped kept: $(custody_refs "$PROJ")"
   pass 'release deletes only landed custody refs, and every ref after a retained captain drop'
 }
