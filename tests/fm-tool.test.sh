@@ -709,6 +709,78 @@ EOF
   pass "raw format invariants, symlink-before-hash refusal, word-prefix probe boundary, and non-exact path refusals all hold"
 }
 
+test_version_ge_comparator() {
+  local cand flr want got id
+  while IFS='^' read -r cand flr want; do
+    [ -n "$want" ] || continue
+    got=0
+    fm_tool_version_ge "$cand" "$flr" || got=$?
+    [ "$got" -eq "$want" ] \
+      || fail "fm_tool_version_ge '$cand' '$flr': expected $want, got $got"
+  done <<'CASES'
+18.1.20^18.1.20^0
+18.1.21^18.1.20^0
+18.2.0^18.1.20^0
+100.0.0^18.1.20^0
+18.1.19^18.1.20^1
+18.0.99^18.1.20^1
+2.0.0^18.1.20^1
+0.64^0.64.0^0
+0.64.0^0.64^0
+0.64.1^0.64^0
+0.63.9^0.64^1
+0.64^0.64.1^1
+v1.46.0^1.46.0^0
+1.46.0^v1.46.0^0
+v1.45.9^1.46.0^1
+08.09.010^8.9.9^0
+08.09.008^8.9.9^1
+999999999999999999999999999.0.1^999999999999999999999999999.0.0^0
+999999999999999999999999999.0.0^999999999999999999999999999.0.1^1
+18.1.20.4^18.1.20^2
+18.1.20^18.1.20.4^2
+18.1.20-rc.1^18.1.20^2
+18.1.20+build.1^18.1.20^2
+18.1.20^18.1.20-rc.1^2
+1^1.0.0^2
+1.0.0^1^2
+ 1.0.0^1.0.0^2
+1.0.0 ^1.0.0^2
+abc^1.0.0^2
+1.0.0^abc^2
+CASES
+
+  # Empty, missing-arg, and embedded-newline inputs all return 2.
+  got=0; fm_tool_version_ge "" "1.0.0" || got=$?
+  [ "$got" -eq 2 ] || fail "empty candidate expected 2, got $got"
+  got=0; fm_tool_version_ge "1.0.0" "" || got=$?
+  [ "$got" -eq 2 ] || fail "empty floor expected 2, got $got"
+  got=0; fm_tool_version_ge "1.0.0" || got=$?
+  [ "$got" -eq 2 ] || fail "missing floor arg expected 2, got $got"
+  got=0; fm_tool_version_ge $'1.0.0\nextra' "1.0.0" || got=$?
+  [ "$got" -eq 2 ] || fail "embedded newline candidate expected 2, got $got"
+
+  # Pipefail safety in a subshell with set -o pipefail enabled.
+  got=0
+  ( set -o pipefail; fm_tool_version_ge 18.1.20 18.1.20 ) || got=$?
+  [ "$got" -eq 0 ] || fail "pipefail subshell >= expected 0, got $got"
+  got=0
+  ( set -o pipefail; fm_tool_version_ge 18.1.19 18.1.20 ) || got=$?
+  [ "$got" -eq 1 ] || fail "pipefail subshell < expected 1, got $got"
+  got=0
+  ( set -o pipefail; fm_tool_version_ge 18.1.20.4 18.1.20 ) || got=$?
+  [ "$got" -eq 2 ] || fail "pipefail subshell invalid expected 2, got $got"
+
+  # Every floor/verified tool row in bin/fm-tools.tsv resolves to a valid token.
+  for id in no-mistakes gh-axi lavish-axi lavish-axi-board quota-axi grok omp cmux zellij; do
+    cand=$(FM_TOOLS_FILE="$ROOT/bin/fm-tools.tsv" fm_tool_version "$id") \
+      || fail "registry missing $id"
+    fm_tool_version_ge "$cand" "$cand" \
+      || fail "registry version '$cand' for $id is not a valid version token"
+  done
+  pass "fm_tool_version_ge enforces strict whole-token base-10 tri-state comparison safely under Bash 3.2 and pipefail"
+}
+
 fm_tool_test_cases=(
 test_bumped_registry_moves_every_reader
 test_digest_mismatch_publishes_and_runs_nothing
@@ -729,5 +801,6 @@ test_registry_rewrite_mid_install_stays_consistent
 test_formats_members_and_probes
 test_cache_location_precedence
 test_raw_format_invariants_word_probe_and_floor_refusal
+test_version_ge_comparator
 )
 fm_test_run_cases "${fm_tool_test_cases[@]}" -- "$@"
