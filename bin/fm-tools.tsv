@@ -27,3 +27,4 @@ asset	actionlint	darwin-aarch64	actionlint_{version}_darwin_arm64.tar.gz	tar.gz	
 #
 retired	bin/fm-install-shellcheck.sh
 retired	bin/fm-install-actionlint.sh
+retired	.github/workflows/lint-currency.yml

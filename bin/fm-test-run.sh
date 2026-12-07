@@ -2677,6 +2677,9 @@ families_for_changed_path() {
       # lane's contract coverage re-runs.
       printf '%s\n' real-herdr-gated
       ;;
+    bin/fm-dep-updates.py)
+      printf '%s\n' "__script__:fm-dep-updates.test.sh"
+      ;;
     bin/fm-lint.sh|bin/fm-lint-workflows.sh|\
     bin/fm-tools.tsv|bin/fm-tools-lib.sh|bin/fm-tool.sh|\
     bin/fm-brief.sh|bin/fm-ensure-agents-md.sh|bin/fm-crew-state.sh|\
