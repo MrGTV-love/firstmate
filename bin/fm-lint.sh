@@ -696,17 +696,11 @@ fm_lint_run_fixed_waits() {
 # lifecycle path. The same pass keeps the supervision grace and the watcher
 # beacon age in their one owner, bin/fm-wake-lib.sh.
 fm_lint_run_backend_purity() {
-  if [ -r "$SELF_DIR/fm-duration.py" ]; then
-    if [ -n "${CHANGED_BASE:-}" ] && [ -n "${merge_base:-}" ]; then
-      python3 "$SELF_DIR/fm-duration.py" check-literals --base "$merge_base" || return $?
-    else
-      python3 "$SELF_DIR/fm-duration.py" check-literals || return $?
-    fi
-  fi
-  local findings path canonical
+  local findings path canonical check_duration=0
   local -a purity_roots audit_command
   purity_roots=()
   if [ "$EXPLICIT_PATHS" -eq 0 ]; then
+    check_duration=1
     purity_roots=(bin/*.sh bin/backends/*.sh)
   else
     for path in "${ROOTS[@]}"; do
@@ -719,10 +713,21 @@ fm_lint_run_backend_purity() {
       ' "$path" 2>/dev/null) || continue
       case "$canonical" in
         "$ROOT"/bin/*.sh|"$ROOT"/bin/backends/*.sh)
+          check_duration=1
           purity_roots+=("$canonical")
+          ;;
+        "$ROOT"/bin/*)
+          check_duration=1
           ;;
       esac
     done
+  fi
+  if [ "$check_duration" -eq 1 ] && [ -r "$SELF_DIR/fm-duration.py" ]; then
+    if [ -n "${CHANGED_BASE:-}" ] && [ -n "${merge_base:-}" ]; then
+      python3 "$SELF_DIR/fm-duration.py" check-literals --base "$merge_base" || return $?
+    else
+      python3 "$SELF_DIR/fm-duration.py" check-literals || return $?
+    fi
   fi
   [ "${#purity_roots[@]}" -gt 0 ] || return 0
   # The audit is one CPU-bound awk process over every script under bin/ (measured 2.9 CPU seconds over 3.3), so it takes a pass too.
