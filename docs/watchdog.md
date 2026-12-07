@@ -31,9 +31,14 @@ It runs three steps in order, and a failing step never skips the next:
 2. `bin/fm-landing-loop.py step` runs one landing pass when the first line of `config/landing-loop` is `on`.
 3. `bin/fm-open-loops.sh --heartbeat` publishes `state/open-loops.json`, under its own lock.
 
-Steps 1 and 2 hold `state/.keeper.flock` and release it before step 3. The refresh is its own process: it holds `state/.keeper-refresh.flock`, a kernel lock on an open file taken before the tick releases its own, so the lock lives as long as the collector or anything it started; `state/.keeper.flock` works the same way for the tick and its steps. The installed job sets `FM_KEEPER_DETACH_REFRESH=1`, so the scheduled tick exits as soon as the refresh is started and later ticks keep supervising while a slow refresh runs; a tick that finds the refresh lock held skips the refresh instead of overlapping it. Run directly, `bin/fm-keeper.sh` waits for the refresh. A TERM to the keeper stops it before its next step, and uninstall waits for both locks, asking each holder to finish first.
+Steps 1 and 2 hold `state/.keeper.flock` and release it before step 3.
+The refresh is its own process: it holds `state/.keeper-refresh.flock`, a kernel lock on an open file taken before the tick releases its own, so the lock lives as long as the collector or anything it started; `state/.keeper.flock` works the same way for the tick and its steps.
+The installed job sets `FM_KEEPER_DETACH_REFRESH=1`, so the scheduled tick exits as soon as the refresh is started and later ticks keep supervising while a slow refresh runs; a tick that finds the refresh lock held skips the refresh instead of overlapping it.
+Run directly, `bin/fm-keeper.sh` waits for the refresh.
+A TERM to the keeper stops it before its next step, and uninstall waits for both locks, asking each holder to finish first.
 
-`FM_KEEPER_STEP_SECS` (default 600) bounds the watchdog and landing steps. The ledger refresh has no outer deadline: the collector degrades a source that makes no progress for 900 seconds and publishes the rest, which a fixed deadline would preempt.
+`FM_KEEPER_STEP_SECS` (default 600) bounds the watchdog and landing steps.
+The ledger refresh has no outer deadline: the collector degrades a source that makes no progress for 900 seconds and publishes the rest, which a fixed deadline would preempt.
 
 A tick that finds another live tick holding the lock runs nothing, so overlapping ticks never refresh twice.
 The watcher no longer refreshes the ledger; it only surfaces it.
@@ -48,6 +53,7 @@ At each locked session start, `bin/fm-bootstrap.sh` runs `bin/fm-keeper-install.
 A read-only session only checks and prints a `KEEPER:` line.
 Installing also unloads and deletes this home's legacy watchdog and landing-loop agents, which the keeper replaces.
 When the legacy landing agent existed, installing writes `on` to `config/landing-loop` if that file is absent, so landing continues.
+Tearing down a second mate removes its home's keeper job before closing anything of that home, and a failed teardown that leaves the home in place restores the job.
 
 An opted-out home has no open-work clock, so once its last published ledger ages out, its watcher raises the stale wake on that wake's own cooldown.
 To opt a home out, write `off` as the first line of `config/keeper` and remove the job:

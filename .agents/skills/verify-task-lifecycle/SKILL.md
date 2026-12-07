@@ -68,7 +68,7 @@ Each property holds over every interleaving within the bounds below.
 | --- | --- | --- |
 | `PhaseOf` | the phase table in `bin/fm-crew-state.sh` | target, not yet in code |
 | `Swept`, with `Refresh`, `Deadline` and `Filed` | the clock fields of the task's `open-loops.json` row, refreshed by `bin/fm_open_loops.py`; one `check: deadline` wake per missed window; holds filed through `bin/fm-captain-hold.sh` | target, not yet in code |
-| `KeeperRun` | `bin/fm-keeper.sh`: one OS-scheduled tick per home (launchd `StartInterval` or a systemd user timer) runs the refresh and then the deliveries under one lock (plan D3) | target, not yet in code |
+| `KeeperRun` | `bin/fm-keeper.sh`: one OS-scheduled tick per home (launchd `StartInterval` or a systemd user timer) runs the refresh and then the deliveries under one lock (plan D3) | partly in code: `keeper_tick` in `bin/fm-keeper.sh` runs the refresh, under its own lock, with no deliveries, at 3abdd86e7 |
 | `KeeperCrash` | a tick that dies holding the lock; the next tick reclaims a dead owner's lock (`fm_lock_try_acquire`) | target, not yet in code |
 | `Notified` | the keeper's delivery of each open captain hold and each `waiting-captain` re-ping to the Slack DM or a `command:` channel, with the row's `notified` receipt written before the call (plan D4) | target, not yet in code |
 | `Tick` | time passing against the row's `due` | target, not yet in code |
@@ -107,7 +107,7 @@ Each variant sets `Variant` to one mistake, and `check.sh --all` confirms that e
 | `variants/status-resets-due.cfg` | Any worker status line re-arms due, so chatter keeps a looping worker looking alive. | `TerminalOrHail`, `ReviewConverges` |
 | `variants/firstmate-relay.cfg` | A reject reaches the worker only through a firstmate relay, as a post-PR review FAIL does today. | `FirstmateOffReviewPath` |
 | `variants/hail-needs-drain.cfg` | Main waits at a prompt, hail filed, never delivered: a hold reaches the captain only through Main's drain, as today (upstream #8992). | `TerminalOrHail` |
-| `variants/clock-in-watcher.cfg` | The clock sweeps only while the watcher lives, as `open_loops_refresh_detached` in `bin/fm-watch.sh` does today, and only Main re-arms a dead watcher. | `EveryOverdueIsPinged`, `TerminalOrHail`, `ReviewConverges` |
+| `variants/clock-in-watcher.cfg` | The clock sweeps only while the watcher lives, as `bin/fm-watch.sh` did before `bin/fm-keeper.sh`, and only Main re-arms a dead watcher. | `EveryOverdueIsPinged`, `TerminalOrHail`, `ReviewConverges` |
 | `variants/keeper-stuck-holder.cfg` | A tick dies holding the lock and no later tick reclaims it, as orphaned arms and claims blocked supervision before `f05b62848`, `8690c4117` and `b575497a9`. | `EveryOverdueIsPinged`, `TerminalOrHail`, `ReviewConverges` |
 | `variants/keeper-in-session-group.cfg` | The keeper dies with the session's process group, as the supervision host's successor watcher did before `3c58ec8e0`. | `EveryOverdueIsPinged`, `TerminalOrHail`, `ReviewConverges` |
 | `variants/presented-suppresses-ping.cfg` | An unchanged overdue row is not pinged again once surfaced, as the `.open-loops-surfaced` digest did before the periodic resurface; a `waiting-captain` row never changes. | `EveryOverdueIsPinged` |
