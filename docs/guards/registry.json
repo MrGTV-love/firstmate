@@ -8557,7 +8557,7 @@
   ],
   "beyond_audit_retired": [
     {
-      "point": "merge-landing-tree-tested",
+      "point": "landing-tree tip-containment merge refusal",
       "evidence": "data/problem-statements/green-pr-merge-latency/defaults-inventory.md row F2; decision D37",
       "reason": "added after the audit (it was in beyond_audit_active), so its retirement stays outside the audited population"
     },

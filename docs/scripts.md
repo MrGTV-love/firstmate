@@ -79,7 +79,7 @@ The shared no-mistakes gate lifecycle boundary is summarized in [architecture.md
 | `fm-home-write.sh`       | Write one untracked, gitignored record under `$FM_HOME/data/` when a background session's worktree guard refuses Write and Edit there; refuses every other target unchanged |
 | `fm-home-write.py`       | The engine behind `fm-home-write.sh`                                                 |
 | `fm-guard-metrics.sh`    | Compute per-guard and per-rule opportunities, fires, override rate, refusal-to-bypass ratio, clear cost, and the retirement verdict |
-| `fm-guard-workarounds.py` | Report read-only evidence of tree-equal merges and base-merge-only head changes ([spec](guard-spec.md#instrumentation)) |
+| `fm-guard-workarounds.py` | Report read-only evidence of base-merge-only head changes ([spec](guard-spec.md#instrumentation)) |
 | `fm-guard-readiness.py`  | Validate Strict-tier pre-review guard readiness records (hashed case plan, pre-code different-family check, contract-criteria trace, and decision-point fault coverage) before first review dispatch and independent review verification |
 | `fm-supervision-liveness-lib.sh` | Shared supervision verdict, owner table, and reason vocabulary for the guards, inbox readiness, and the watchdog |
 | `fm-primary-scope-lib.sh` | Shared marker-or-plain-checkout primary-home predicate for tracked hooks             |
