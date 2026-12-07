@@ -26,12 +26,9 @@ const {Context} = await import(pathToFileURL(sdk.resolve('@deepseek-ai/cordis'))
 const {createScope, scopeTarget} = await import(pathToFileURL(sdk.resolve('@deepseek-ai/dsh-scope')));
 const bridge = await import(pathToFileURL(join(root, '.dsh/fm-primary.mjs')));
 const delay = ms => new Promise(done => setTimeout(done, ms));
+// `detail` names the awaited outcome; a hang is owned by the runner's no-progress guard.
 async function until(predicate, detail) {
-  const deadline = Date.now() + 60000;
-  while (!predicate()) {
-    if (Date.now() > deadline) assert.fail(detail);
-    await delay(25);
-  }
+  while (!predicate()) await delay(25);
 }
 const fixture = mkdtempSync(join(temporary, 'native-web-'));
 const code = join(fixture, 'clean-code'), home = join(fixture, 'operational-home');
@@ -58,7 +55,7 @@ script('fm-turnend-guard.sh', 'exit 0');
 script('fm-lock.sh', `printf '%s\\n' "\${1:-acquire}" >> "$FM_HOME/state/lock-calls"; while [ -f "$FM_HOME/state/release-gate" ]; do sleep 0.025; done; exec bash ${JSON.stringify(join(root, 'bin/fm-lock.sh'))} "$@"`);
 script('fm-sessionstart-run.sh', 'echo FORBIDDEN-HOT-STARTUP; exit 99');
 script('fm-wake-drain.sh', 'test "$1" = --queued; cat "$FM_HOME/state/queue"');
-script('fm-watch-arm.sh', 'echo "watcher: started pid=fixture"; while [ ! -f "$FM_HOME/state/release" ]; do read -r -t 0.02 _ || :; done; echo "check: tagged-native-wake"');
+script('fm-watch-arm.sh', 'echo "watcher: started pid=fixture"; while [ ! -f "$FM_HOME/state/release" ]; do read -r -t 0.02 _ || :; done; echo "check: tagged-native-wake"'); // fixed-wait: pacing - the 20ms read only paces the fixture's unbounded wait for the release file
 writeFileSync(join(home, 'state/queue'), '7\t1\tcheck\tfixture\tnative-wake\n');
 const lockFile = join(home, 'state/.lock'), sidecar = join(home, 'state/.lock-session');
 const pair = () => existsSync(lockFile) || existsSync(sidecar)
