@@ -220,7 +220,13 @@ test_release() {
     FM_STATE_OVERRIDE="$W/state" FM_DATA_OVERRIDE="$data" bash "$CUSTODY" release --dropped "$PROJ" release >/dev/null 2>&1 || rc=$?
     [ "$rc" = 1 ] && [ -n "$(custody_refs "$PROJ")" ] || fail "release --dropped of a $state task with retained words: rc=$rc"
   done
-  printf '%s\n' '# Backlog' '' '## In flight' '' '## Queued' '' '## Done' > "$data/backlog.md"
+  printf '%s\n' '# Backlog' '' '## In flight' '' '## Queued' '' '## Done' '- [x] release - item (kind: ship) (done 2026-12-07)' \
+    '  Historical captain disposition: dropped' > "$data/backlog.md"
+  rc=0
+  FM_STATE_OVERRIDE="$W/state" FM_DATA_OVERRIDE="$data" bash "$CUSTODY" release --dropped "$PROJ" release >/dev/null 2>&1 || rc=$?
+  [ "$rc" = 1 ] && [ -n "$(custody_refs "$PROJ")" ] || fail "release --dropped of a done row whose drop was retired: rc=$rc"
+  printf '%s\n' '# Backlog' '' '## In flight' '' '## Queued' '' '## Done' '- [x] release - item (kind: ship) (done 2026-12-07)' \
+    '  dropped' > "$data/backlog.md"
   FM_STATE_OVERRIDE="$W/state" FM_DATA_OVERRIDE="$data" bash "$CUSTODY" release --dropped "$PROJ" release >/dev/null || fail 'release --dropped failed'
   [ -z "$(custody_refs "$PROJ")" ] || fail "release --dropped kept: $(custody_refs "$PROJ")"
   git -C "$PROJ" symbolic-ref refs/fm/custody/release/evil refs/heads/main
@@ -304,7 +310,8 @@ held:t-held:held'
   done <<< "$table"
   # The held copy is gone: custody alone keeps its commit, and the row must stay.
   fixture_held t-gone
-  git -C "$PROJ" worktree remove --force "$COPY"
+  git -C "$PROJ" worktree remove --force "$COPY" || fail "t-gone: the copy could not be removed"
+  [ ! -e "$COPY" ] || fail "t-gone: the copy is still present"
   prove "$PROJ" t-gone
   [ "$PROVE_OUT" = held ] || fail "t-gone: the shell predicate read '$PROVE_OUT'"
   tasks+=",{\"id\":\"t-gone\",\"kind\":\"ship\",\"project\":\"$PROJ\",\"branch\":\"fm/t-gone\",\"backend\":\"tmux\","

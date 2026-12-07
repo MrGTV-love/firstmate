@@ -1241,7 +1241,9 @@ class Collector:
             self.degraded.append(f"custody comparison {task['id']}: {len(unknown)} held tip(s) could not be compared with {base}")
         if not pending and not held and not unknown:
             return
-        listed = list(dict.fromkeys(pending + [c["sha"] for c in held + unknown]))
+        tips = [c["sha"] for c in held + unknown]
+        unlanded_work = [commit for tip in tips for commit in self.pending_commits(checkout, base, tip)]
+        listed = list(dict.fromkeys(pending + unlanded_work + tips))
         oldest = min(int(self.git(checkout, "show", "-s", "--format=%ct", c)) for c in listed)
         title = self.git(checkout, "show", "-s", "--format=%s", (pending or listed)[-1])
         evidence = f"{len(pending)} commit(s) not on {base}{coverage}; newest: {title}" if pending else \
@@ -1255,7 +1257,8 @@ class Collector:
                  oldest, evidence=evidence,
                  source=self.source("commit provenance " + task["id"], lambda: dict(
                      self.task_source(task["id"]), kind="commits", worktree=str(Path(checkout).resolve()),
-                     head=head, mode=task.get("mode"), base=base, base_commit=proof["base_commit"], commits=fingerprint(listed),
+                     head=head, copy_path=task["paths"]["worktree"].get("path"), copy_present=bool(worktree),
+                     mode=task.get("mode"), base=base, base_commit=proof["base_commit"], commits=fingerprint(listed),
                      custody=self.custody_fingerprint(proof))))
 
     def forge(self, path):
@@ -1986,6 +1989,8 @@ def row_digest(row):
             opening = source  # an already identified receipt from before identity was retained separately
         if isinstance(opening, dict):
             fields.append([opening.get(key) for key in ("stream", "key", "decision")])
+    if row.get("category") == "unlanded_commit" and isinstance(source, dict) and "custody" in source:
+        fields.append([source.get("custody"), source.get("commits")])
     if row.get("category") == "stalled_worker" and isinstance(fields[-1], str):
         fields[-1] = ELAPSED_TIME.sub("<age>", fields[-1])  # a heartbeat's growing age is not a changed obligation
     return hashlib.sha256(json.dumps(fields).encode()).hexdigest()[:24]
@@ -2187,6 +2192,8 @@ class WaitVerifier:
             if kind == "commits":
                 if source.get("head") is not None:
                     current["head"] = c.git(source["worktree"], "rev-parse", "HEAD")
+                copy_path = source.get("copy_path")
+                current["copy_present"] = bool(copy_path and Path(copy_path).is_dir())
                 proof = c.custody_proof(source["worktree"], {"id": task, "mode": source.get("mode")})
                 current.update(base=proof["base"], base_commit=proof["base_commit"], custody=c.custody_fingerprint(proof))
             return current

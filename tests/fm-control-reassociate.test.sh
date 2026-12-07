@@ -1433,7 +1433,7 @@ test_non_pool_reassociation_serializes_copy_ownership() {
     cat > "$dir/fakebin/git" <<EOF
 #!/usr/bin/env bash
 if [ "\${3:-}" = update-ref ]; then
-  case "\${4:-}" in
+  case "\${5:-}" in
     refs/fm/custody/$id/*)
       : > "$dir/scanned"
       until [ -e "$dir/release" ] || [ ! -d "$dir" ]; do sleep 0.01; done
@@ -2265,7 +2265,7 @@ test_joint_reassociation_holds_every_records_meta_lock() {
     cat > "$dir/fakebin/git" <<EOF
 #!/usr/bin/env bash
 if [ "\${3:-}" = update-ref ]; then
-  case "\${4:-}" in
+  case "\${5:-}" in
     refs/fm/custody/*)
       : > "$dir/paused"
       until [ -e "$dir/release" ] || [ ! -d "$dir" ]; do sleep 0.01; done

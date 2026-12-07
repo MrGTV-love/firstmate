@@ -433,7 +433,11 @@ def build(args):
     custody_root = regex("^" + re.escape(common) + "/(logs/)?refs/fm/custody$")
     lines.append(f"(allow file-write-create (require-all {custody_root} (vnode-type DIRECTORY)))")
     lines.append(f"(allow file-write-mode {custody_root})")
-    lines.append("(allow file-write* " + under(common, r"(logs/)?refs/fm/custody/" + re.escape(args.task) + r"(/.*)?") + ")")
+    own_custody = r"(logs/)?refs/fm/custody/" + re.escape(args.task)
+    lines.append("(allow file-write-create (require-all " + under(common, own_custody + r"(/.*)?") + " (require-not (vnode-type SYMLINK))))")
+    lines.append("(allow file-write-mode (require-all " + under(common, own_custody + r"(/.*)?") + " (vnode-type DIRECTORY)))")
+    lines.append("(allow file-write* " + under(common, own_custody + r"/.*\.lock") + ")")
+    lines.append("(deny file-link " + under(common, r"(logs/)?refs/fm/custody(/.*)?") + ")")
     lines += [f"(allow file-write* {item})" for item in runtime]
     lines += [f"(allow file-write-create {item})" for item in created]
     lines += runtime_denied

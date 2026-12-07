@@ -174,11 +174,15 @@ fm_custody_write() {  # <checkout> <task> <sha>
 fm_custody_default_name() {  # <checkout>
   local ref branch found=''
   git -C "$1" remote get-url origin >/dev/null 2>&1 || return 0
-  ref=$(git -C "$1" symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null || true)
-  if [ -n "$ref" ] && git -C "$1" show-ref --verify --quiet "refs/remotes/$ref"; then
-    printf '%s\n' "${ref#origin/}"
-    return 0
-  fi
+  ref=$(git -C "$1" symbolic-ref --quiet refs/remotes/origin/HEAD 2>/dev/null || true)
+  case "$ref" in
+    refs/remotes/origin/?*)
+      if git -C "$1" show-ref --verify --quiet "$ref"; then
+        printf '%s\n' "${ref#refs/remotes/origin/}"
+        return 0
+      fi
+      ;;
+  esac
   for branch in main master; do
     if git -C "$1" show-ref --verify --quiet "refs/remotes/origin/$branch"; then
       [ -z "$found" ] || return 1
@@ -368,7 +372,11 @@ fm_custody_drop_active() {  # <data> <task>
   fm_backlog_row_probe "$1" "$2" >/dev/null 2>&1 || true
   case "$FM_BACKLOG_ROW_RESULT" in
     not_found) return 0 ;;
-    found) [ "${FM_BACKLOG_ROW_STATE%% *}" = "done" ] ;;
+    found)
+      [ "${FM_BACKLOG_ROW_STATE%% *}" = "done" ] || return 1
+      fm_backlog_row_show "$1" "$2" --full 2>/dev/null \
+        | grep -Eq '^  body: "?(.*\\n ?)?(dropped|Deliverable of the finished work: dropped)( ?\\n.*)?"?$'
+      ;;
     *) return 1 ;;
   esac
 }
