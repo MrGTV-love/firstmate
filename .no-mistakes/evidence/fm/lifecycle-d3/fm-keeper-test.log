@@ -1,0 +1,16 @@
+ok - the installer renders the keeper as a launchd job and as a systemd user timer
+ok - the job keeps the watcher's settings
+ok - the job keeps TMUX and the freshness limit and never bakes a token
+ok - the launchd backend installs, reports, and removes one job per home
+ok - a reinstall waits out launchd's asynchronous bootout, refuses a job that never unloads, and the test seam fails closed
+ok - the systemd backend installs, reports, and removes one timer per home
+ok - installing the keeper retires this home's legacy watchdog and landing agents and keeps landing on
+ok - ensure finishes an interrupted legacy retirement without ever dropping landing
+ok - a scheduled tick uses the directory overrides its installer ran with, on launchd and on systemd
+ok - ensure installs, leaves a current keeper alone, reloads a lost one, and honors config/keeper off
+ok - with no watcher, every scheduled tick publishes the ledger for its own clock
+ok - two concurrent ticks produce one refresh, and the next tick runs normally
+ok - the landing step runs only when config/landing-loop is on, and one failing step does not skip the rest
+ok - a session config/watchdog-resume starts outlives the keeper tick on launchd and on systemd
+ok - a scheduled tick leaves the refresh running, and the next tick supervises without overlapping it, on launchd and on systemd
+ok - a tick for a missing home is idle and creates nothing

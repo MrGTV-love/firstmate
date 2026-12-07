@@ -1,0 +1,8 @@
+lab home /home/fm/lab1
+== install (XDG_RUNTIME_DIR unset in caller)
+Created symlink '/home/fm/.config/systemd/user/timers.target.wants/firstmate-keeper-2246013631.timer' → '/home/fm/.config/systemd/user/firstmate-keeper-2246013631.timer'.
+installed firstmate-keeper-2246013631 (every 30s) for /home/fm/lab1
+rc=0
+firstmate-keeper-2246013631 backend=systemd job=present loaded=yes
+current
+Failed to connect to user scope bus via local transport: $DBUS_SESSION_BUS_ADDRESS and $XDG_RUNTIME_DIR not defined (consider using --machine=<user>@.host --user to connect to bus of other user)

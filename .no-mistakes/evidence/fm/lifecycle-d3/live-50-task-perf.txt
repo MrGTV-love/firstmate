@@ -1,0 +1,6 @@
+50 lab tasks (git worktree + tmux window each), launchd keeper, interval 120s, Mac-Studio, load at start: 4.68 5.10 6.55
+published 06:01:48: refresh 17s after tick launched it; complete=False silent_report_rows=50 overdue=50 first_age=998 load1=3.8
+published 06:03:49: refresh 18s after tick launched it; complete=False silent_report_rows=50 overdue=50 first_age=1119 load1=6.4
+launchd ledger:  complete=False degraded reasons: {'worker liveness taskN: worker liveness is inconclusive: ambiguous': 3, 'worker current state taskN: harness state unavailable (unknown missing)': 2, 'worker current state taskN: harness state unavail': 1}
+same refresh from a shell: rc=0 17s
+shell ledger:    complete=False degraded reasons: {'worker liveness taskN: worker liveness is inconclusive: ambiguous': 3, 'worker current state taskN: harness state unavailable (unknown missing)': 2, 'worker current state taskN: harness state unavail': 1}

@@ -1,0 +1,2 @@
+ok - bootstrap installs the keeper by default, stays silent when current, and skips labs, read-only sessions, and opt-outs
+bash $D/boot-one.sh  1.82s user 4.57s system 93% cpu 6.798 total

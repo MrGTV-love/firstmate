@@ -1,0 +1,9 @@
+launchd lab, 50 tasks, ProcessType=Interactive, interval 120s, host load ~8-17 (load avg 7-10)
+ledger mtimes: 07:23:21 07:25:22 07:28:53 (ticks 07:23:17 07:25:17 07:27:17/07:28:48)
+refresh ~4-5s per tick when idle; healthy tick watchdog 0s; ticks with no primary session run watchdog 91s recovery attempt (accepted)
+[2026-12-07T07:23:17-0600] watchdog: failed (exit 1, 91s)
+[2026-12-07T07:23:17-0600] open-loops: started detached
+[2026-12-07T07:25:17-0600] watchdog: ok (0s)
+[2026-12-07T07:25:17-0600] open-loops: started detached
+[2026-12-07T07:28:48-0600] watchdog: failed (exit 1, 91s)
+[2026-12-07T07:28:48-0600] open-loops: started detached

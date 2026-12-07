@@ -1,0 +1,5 @@
+trunk 964495172 watcher: state/open-loops.json published by the watcher: yes; watcher said: 
+head 24536a47a watcher : state/open-loops.json published by the watcher: no; watcher said: check: memory-health: the non-fleet RSS alarm is uncalibrated (no baseline at ~/tmp/fm-keeper-tv.gVVZij/b/state/.memory-baseline.json); admission is unaffected. Record healthy rea
+head 24536a47a watcher : state/open-loops.json published by the watcher: no; watcher said: check: rearm-resurface
+head 24536a47a watcher : state/open-loops.json published by the watcher: no; watcher said: check: rearm-resurface
+head 24536a47a watcher : state/open-loops.json published by the watcher: no; watcher said: check: rearm-resurface

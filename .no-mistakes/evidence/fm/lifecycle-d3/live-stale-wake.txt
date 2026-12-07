@@ -1,0 +1,4 @@
+interval=120s ledger_age=300s (threshold 360s): no wake in 40s of polling (watcher beat present=True)
+interval=120s ledger_age=400s (threshold 360s): watcher exited 0: check: open-loop-ledger-stale (keeper has not published state/open-loops.json for three intervals: stopped, or a tick stalled or failing its refresh step; run bin/fm-keeper-install.sh status and read state/.keeper.log)
+interval=600s ledger_age=1500s (threshold 1800s): no wake in 40s of polling (watcher beat present=True)
+interval=600s ledger_age=1900s (threshold 1800s): watcher exited 0: check: open-loop-ledger-stale (keeper has not published state/open-loops.json for three intervals: stopped, or a tick stalled or failing its refresh step; run bin/fm-keeper-install.sh status and read state/.keeper.log)

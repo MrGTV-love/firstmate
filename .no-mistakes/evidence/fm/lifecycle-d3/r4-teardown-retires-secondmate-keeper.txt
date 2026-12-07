@@ -1,0 +1,13 @@
+before: keeper job for the secondmate home: com.firstmate.keeper.3397923340 backend=launchd job=present loaded=yes
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  1 task(s) in flight, but no watcher has a fresh beacon (last beat: never, grace 300s).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the guarded operation WILL still run.
+●  watcher supervision needs Stop-owned automatic recovery: the Stop hook runs ~/.no-mistakes/worktrees/e2f2c2589455/01M95N2M40MNHHCF8Q96SQTWAM/bin/fm-claude-stop-autoarm.sh, which owns continuity and re-arms the watcher at the next turn end, so a second manual cycle is wrong.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+teardown mate1 complete (window sess:fm-mate1, worktree ~/tmp/fm-keeper-live.TZ2t7h/tdm)
+teardown rc=
+secondmate home exists: no
+launchd jobs still loaded for it: 0
+plist left in lab agent dir: ls: ~/tmp/fm-keeper-live.TZ2t7h/tdm/agents: No such file or directory

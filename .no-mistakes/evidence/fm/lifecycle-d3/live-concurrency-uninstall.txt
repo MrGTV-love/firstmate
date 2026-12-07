@@ -1,0 +1,25 @@
+== 5 ticks started at once
+tick1: keeper: tick ok
+tick2: keeper: another tick is running
+tick3: keeper: another tick is running
+tick4: keeper: another tick is running
+tick5: keeper: another tick is running
+-- log lines added:
+watchdog: session-missing - waiting out the retry interval
+[2026-12-07T05:57:52-0600] watchdog: ok (0s)
+[2026-12-07T05:57:53-0600] open-loops: ok (1s)
+== uninstall of an idle scheduled job (3-task lab; its refresh had already finished)
+removed com.firstmate.keeper.1029407352
+uninstall rc=0 after 0s
+refresh lock free rc=0
+com.firstmate.keeper.1029407352 backend=launchd job=absent loaded=no
+launchctl print rc=113 (113 = not loaded)
+== 50-task lab: uninstall while the scheduled tick's refresh is mid-flight
+installed com.firstmate.keeper.3592272719 (every 120s) for /Users/charlesabrooker/tmp/fm-lab.67qr3l
+refresh holder pid 30594, processes in its tree before uninstall: 52
+removed com.firstmate.keeper.3592272719 
+uninstall rc=0 after 0.3s
+of those processes still alive after uninstall: []
+refresh lock probe rc=0 (0 = nothing holds it)
+ledger rewritten in the 25s after uninstall: no
+com.firstmate.keeper.3592272719 backend=launchd job=absent loaded=no

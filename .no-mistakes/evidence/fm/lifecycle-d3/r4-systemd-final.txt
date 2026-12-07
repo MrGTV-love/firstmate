@@ -1,0 +1,28 @@
+== watchdog log
+[2026-12-07T14:17:26+0000] verdict session-missing; recovery check attempt 1
+[2026-12-07T14:17:26+0000] running config/watchdog-resume for session-missing
+relaunched 371
+[2026-12-07T14:18:56+0000] recovery attempt 1 failed; verdict now session-missing
+[2026-12-07T14:21:31+0000] verdict session-missing; recovery check attempt 2
+[2026-12-07T14:21:31+0000] running config/watchdog-resume for session-missing
+session 371 still alive
+[2026-12-07T14:23:01+0000] recovery attempt 2 failed; verdict now session-missing
+== alarm channel
+firstmate supervision is down (session-missing): 2 recovery checks did not restore supervision; latest attempt: recovery failed - see /home/fm/lab1/state/.watchdog.log
+
+== keeper log (tail)
+[2026-12-07T14:24:03+0000] watchdog: ok (0s)
+[2026-12-07T14:24:03+0000] open-loops: started detached
+watchdog: session-missing - waiting out the retry interval
+[2026-12-07T14:24:34+0000] watchdog: ok (0s)
+[2026-12-07T14:24:34+0000] open-loops: started detached
+watchdog: session-missing - waiting out the retry interval
+[2026-12-07T14:25:05+0000] watchdog: ok (0s)
+[2026-12-07T14:25:05+0000] open-loops: started detached
+== journal: left-over lines (accepted cost of KillMode=process): 13
+== uninstall
+removed firstmate-keeper-2246013631
+rc=0
+firstmate-keeper-2246013631 backend=systemd job=absent loaded=no
+0
+relaunched session still alive after uninstall: yes

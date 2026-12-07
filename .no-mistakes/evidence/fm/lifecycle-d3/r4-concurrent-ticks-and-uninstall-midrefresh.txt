@@ -1,0 +1,14 @@
+== 5 manual ticks started at once against the 30s-interval 'held' lab (same rendered job env launchd uses), alongside the live launchd job
+   4 keeper: another tick is running
+   1 keeper: tick ok
+refreshes started by these 5 ticks: 1 (a launchd tick may have also run in the window)
+
+== perf lab (50 tasks): uninstall while a scheduled refresh is in flight
+refresh lock held: 1  at 08:13:16
+removed com.firstmate.keeper.2466944838
+uninstall rc=0 after 1s
+refresh lock probe rc=0 (0 = free)
+tick lock probe rc=0 (0 = free)
+com.firstmate.keeper.2466944838 backend=launchd job=absent loaded=no
+launchctl print rc=113 (113 = not loaded)
+ledger rewritten in 25s after uninstall: no

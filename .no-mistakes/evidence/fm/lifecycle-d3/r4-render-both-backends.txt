@@ -1,0 +1,50 @@
+head 24536a47a
+~/tmp/fm-keeper-live.TZ2t7h/p.plist: OK
+ProgramArguments = ['/bin/bash', '~/.no-mistakes/worktrees/e2f2c2589455/01M95N2M40MNHHCF8Q96SQTWAM/bin/fm-keeper.sh']
+StartInterval = 120
+ProcessType = Interactive
+AbandonProcessGroup = True
+RunAtLoad = True
+env keys: ['FM_HOME', 'FM_KEEPER_DETACH_REFRESH', 'FM_KEEPER_INTERVAL_SECS', 'NM_HOME', 'PATH', 'TMUX_TMPDIR']
+--- loaded job per launchd:
+	state = running
+	runs = 1
+	last exit code = (never exited)
+		state = active
+		state = active
+	spawn type = interactive (4)
+	run interval = 30 seconds
+--- systemd render
+# /firstmate-keeper-3865003801.service
+[Unit]
+Description=Firstmate keeper for ~/tmp/fm-keeper-live.TZ2t7h/held
+
+[Service]
+Type=oneshot
+KillMode=process
+WorkingDirectory=~/tmp/fm-keeper-live.TZ2t7h/held
+Environment="FM_HOME=~/tmp/fm-keeper-live.TZ2t7h/held"
+Environment="FM_KEEPER_INTERVAL_SECS=120"
+Environment="PATH=<caller PATH redacted>"
+Environment="FM_KEEPER_DETACH_REFRESH=1"
+Environment="TMUX_TMPDIR=/tmp/fml.2CXkZ3"
+Environment="NM_HOME=~/tmp/fm-keeper-live.TZ2t7h/held/nm"
+ExecStart=/bin/bash "~/.no-mistakes/worktrees/e2f2c2589455/01M95N2M40MNHHCF8Q96SQTWAM/bin/fm-keeper.sh"
+StandardOutput=null
+# /firstmate-keeper-3865003801.timer
+[Unit]
+Description=Firstmate keeper tick for ~/tmp/fm-keeper-live.TZ2t7h/held
+
+[Timer]
+OnActiveSec=1s
+OnUnitActiveSec=120s
+AccuracySec=1s
+Unit=firstmate-keeper-3865003801.service
+
+[Install]
+WantedBy=timers.target
+--- token never baked
+0
+--- bad interval
+error: interval must be at least 30 seconds
+rc=1

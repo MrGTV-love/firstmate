@@ -1,0 +1,7 @@
+watcher fixture: owned child 60486 wait returned status 143
+watcher fixture output: ~/tmp/fm-watch-open-loops-tests.VyUChR/consumer-result-settled/watch.out
+watcher fixture output: ~/tmp/fm-watch-open-loops-tests.VyUChR/consumer-result-settled/watch.out.err
+ok - same-generation unavailability notifies before its separate age deadline and can notify again after recovery
+ok - a due result follow-up notifies through the existing watcher, settles, and preserves new-question delivery
+tests/fm-watch-open-loops.test.sh: line 44: 25701 Terminated: 15          sleep 0.1
+Terminated: 15

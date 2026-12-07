@@ -1,0 +1,47 @@
+== perf lab final keeper log (50 tasks, 120s interval; load at end: load averages: 4.12 5.73 6.29)
+watchdog: session-missing - no-op (attempt 1) - no live watcher to stop and no config/watchdog-resume
+[2026-12-07T08:05:44-0600] watchdog: failed (exit 1, 91s)
+[2026-12-07T08:05:44-0600] open-loops: started detached
+watchdog: session-missing - waiting out the retry interval
+[2026-12-07T08:07:44-0600] watchdog: ok (0s)
+[2026-12-07T08:07:44-0600] open-loops: started detached
+watchdog: session-missing - no-op (attempt 2) - no live watcher to stop and no config/watchdog-resume
+[2026-12-07T08:11:15-0600] watchdog: failed (exit 1, 91s)
+[2026-12-07T08:11:16-0600] open-loops: started detached
+watchdog: session-missing - waiting out the retry interval
+[2026-12-07T08:13:16-0600] watchdog: ok (0s)
+[2026-12-07T08:13:16-0600] open-loops: started detached
+
+== dead lab (Main dead, resume relaunch) final
+[2026-12-07T08:04:12-0600] verdict session-missing; recovery check attempt 1
+[2026-12-07T08:04:12-0600] running config/watchdog-resume for session-missing
+relaunched 13668
+[2026-12-07T08:05:43-0600] recovery attempt 1 failed; verdict now session-missing
+[2026-12-07T08:08:44-0600] verdict session-missing; recovery check attempt 2
+[2026-12-07T08:08:44-0600] running config/watchdog-resume for session-missing
+session 13668 still alive
+[2026-12-07T08:10:15-0600] recovery attempt 2 failed; verdict now session-missing
+[2026-12-07T08:13:16-0600] verdict session-missing; recovery check attempt 3
+[2026-12-07T08:13:16-0600] running config/watchdog-resume for session-missing
+session 13668 still alive
+[2026-12-07T08:14:47-0600] recovery attempt 3 failed; verdict now session-missing
+[2026-12-07T08:17:48-0600] verdict session-missing; recovery check attempt 4
+[2026-12-07T08:17:48-0600] running config/watchdog-resume for session-missing
+session 13668 still alive
+[2026-12-07T08:19:19-0600] recovery attempt 4 failed; verdict now session-missing
+[2026-12-07T08:22:20-0600] verdict session-missing; recovery check attempt 5
+[2026-12-07T08:22:20-0600] running config/watchdog-resume for session-missing
+session 13668 still alive
+[2026-12-07T08:23:51-0600] recovery attempt 5 failed; verdict now session-missing
+alarm:
+firstmate supervision is down (session-missing): 2 recovery checks did not restore supervision; latest attempt: recovery failed - see ~/tmp/fm-keeper-live.TZ2t7h/dead/state/.watchdog.log
+
+pids ever started: 13668  ; alive now: yes
+	runs = 14
+	last exit code = 0
+
+== ledger publication times observed in the 50-task lab (state/open-loops.json mtime, 20271 bytes at first publish)
+08:05:52 (tick refresh started 08:05:44)
+08:07:52 (tick refresh started 08:07:44; whole tick 0s with watchdog between attempts)
+08:11:24 (tick refresh started 08:11:16)
+host load average during these: 5 to 10

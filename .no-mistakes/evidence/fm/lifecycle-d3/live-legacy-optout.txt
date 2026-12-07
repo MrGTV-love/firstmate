@@ -1,0 +1,41 @@
+== before: loaded legacy agents
+-	0	com.firstmate.watchdog.1029407352
+-	0	com.firstmate.landing-loop.1029407352
+config/landing-loop: absent
+$ fm-keeper-install.sh ensure --check
+missing
+$ fm-keeper-install.sh ensure
+removed legacy com.firstmate.watchdog.1029407352
+config/landing-loop on: the keeper runs the landing step the legacy agent ran
+removed legacy com.firstmate.landing-loop.1029407352
+installed com.firstmate.keeper.1029407352 (every 120s) for /Users/charlesabrooker/tmp/fm-lab.xMBCvn
+== after
+67188	0	com.firstmate.keeper.1029407352
+com.firstmate.keeper.1029407352.plist
+config/landing-loop: on
+keeper log:
+[2026-12-07T05:57:53-0600] open-loops: ok (1s)
+watchdog: session-missing - waiting out the retry interval
+[2026-12-07T05:57:53-0600] watchdog: ok (0s)
+[2026-12-07T05:57:53-0600] open-loops: started detached
+$ fm-keeper-install.sh ensure
+current
+== opt out
+removed com.firstmate.keeper.1029407352
+$ fm-keeper-install.sh ensure   (config/keeper=off)
+off
+com.firstmate.keeper.1029407352 backend=launchd job=absent loaded=no
+== PATH-drift: re-enable, then ensure from a session with a different PATH
+installed com.firstmate.keeper.1029407352 (every 120s) for /Users/charlesabrooker/tmp/fm-lab.xMBCvn
+check with same PATH: current
+check with changed PATH: stale
+removed com.firstmate.keeper.1029407352
+== still loaded for this home:
+none
+== gh / no-mistakes calls made by ticks:
+none
+== keeper log after the re-enable (landing step runs under the keeper once config/landing-loop=on)
+watchdog: session-missing - waiting out the retry interval
+[2026-12-07T06:10:33-0600] watchdog: ok (0s)
+[2026-12-07T06:10:34-0600] landing: ok (1s)
+[2026-12-07T06:10:34-0600] open-loops: started detached

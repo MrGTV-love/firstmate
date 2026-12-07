@@ -1,0 +1,29 @@
+== before: legacy agents loaded for this lab
+-	0	com.firstmate.watchdog.4011128447
+-	0	com.firstmate.landing-loop.4011128447
+config/landing-loop: absent
+$ ensure --check
+missing
+$ ensure
+removed legacy com.firstmate.watchdog.4011128447
+config/landing-loop on: the keeper runs the landing step the legacy agent ran
+removed legacy com.firstmate.landing-loop.4011128447
+installed com.firstmate.keeper.4011128447 (every 120s) for ~/tmp/fm-keeper-live.TZ2t7h/leg
+== after
+30732	0	com.firstmate.keeper.4011128447
+com.firstmate.keeper.4011128447.plist
+config/landing-loop: on
+$ ensure
+current
+== opt out
+removed com.firstmate.keeper.4011128447
+$ ensure (config/keeper=off)
+off
+com.firstmate.keeper.4011128447 backend=launchd job=absent loaded=no
+== PATH drift
+installed com.firstmate.keeper.4011128447 (every 120s) for ~/tmp/fm-keeper-live.TZ2t7h/leg
+same PATH: current
+changed PATH: stale
+== uninstall
+removed com.firstmate.keeper.4011128447
+loaded for this home after: 0

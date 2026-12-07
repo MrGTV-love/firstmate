@@ -1,0 +1,7 @@
+(descendants of each watcher only; 50-task lab with no keeper installed)
+trunk 964495172 watcher: reconciler started by the watcher=True; state/open-loops.json published=True; first line: (still polling after 45s)
+head  be8147f0c watcher: reconciler started by the watcher=False; state/open-loops.json published=False; first line: (still polling after 45s)
+cost of one 50-task refresh, which the trunk watcher carried (/usr/bin/time -p):
+real 14.54
+user 5.54
+sys 7.99

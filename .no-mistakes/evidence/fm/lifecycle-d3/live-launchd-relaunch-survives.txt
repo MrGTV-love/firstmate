@@ -1,0 +1,44 @@
+Mon Dec  7 06:08:33 CST 2026
+-- launchd: runs = 7 last exit code = 1 spawn type = interactive (4) 
+-- config/watchdog-resume starts a new session only when the last one is dead; pids it ever started:
+45433
+-- process now:
+45433     1 10:50 python3 -c import time; time.sleep(1500)
+-- state/.watchdog.log
+[2026-12-07T05:57:43-0600] verdict session-missing; recovery check attempt 1
+[2026-12-07T05:57:43-0600] running config/watchdog-resume for session-missing
+relaunched session 45433
+[2026-12-07T05:59:14-0600] recovery attempt 1 failed; verdict now session-missing
+[2026-12-07T06:02:14-0600] verdict session-missing; recovery check attempt 2
+[2026-12-07T06:02:14-0600] running config/watchdog-resume for session-missing
+session 45433 still alive; nothing to do
+[2026-12-07T06:03:45-0600] recovery attempt 2 failed; verdict now session-missing
+[2026-12-07T06:06:46-0600] verdict session-missing; recovery check attempt 3
+[2026-12-07T06:06:46-0600] running config/watchdog-resume for session-missing
+session 45433 still alive; nothing to do
+[2026-12-07T06:08:17-0600] recovery attempt 3 failed; verdict now session-missing
+-- alarm channel received:
+firstmate supervision is down (session-missing): 2 recovery checks did not restore supervision; latest attempt: recovery failed - see /Users/charlesabrooker/tmp/fm-lab.LnX3Du/state/.watchdog.log
+
+-- state/.keeper.log
+watchdog: session-missing - recovery failed (attempt 1)
+[2026-12-07T05:59:14-0600] watchdog: failed (exit 1, 91s)
+[2026-12-07T05:59:14-0600] open-loops: started detached
+watchdog: session-missing - waiting out the retry interval
+[2026-12-07T06:00:14-0600] watchdog: ok (0s)
+[2026-12-07T06:00:14-0600] open-loops: started detached
+watchdog: session-missing - waiting out the retry interval
+[2026-12-07T06:01:14-0600] watchdog: ok (0s)
+[2026-12-07T06:01:14-0600] open-loops: started detached
+watchdog: session-missing - recovery failed (attempt 2)
+[2026-12-07T06:03:46-0600] watchdog: failed (exit 1, 92s)
+[2026-12-07T06:03:46-0600] open-loops: started detached
+watchdog: session-missing - waiting out the retry interval
+[2026-12-07T06:04:46-0600] watchdog: ok (0s)
+[2026-12-07T06:04:46-0600] open-loops: started detached
+watchdog: session-missing - waiting out the retry interval
+[2026-12-07T06:05:46-0600] watchdog: ok (0s)
+[2026-12-07T06:05:46-0600] open-loops: started detached
+watchdog: session-missing - recovery failed (attempt 3)
+[2026-12-07T06:08:17-0600] watchdog: failed (exit 1, 91s)
+[2026-12-07T06:08:17-0600] open-loops: started detached

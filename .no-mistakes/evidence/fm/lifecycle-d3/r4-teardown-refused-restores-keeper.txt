@@ -1,0 +1,8 @@
+before: com.firstmate.keeper.1843704665 backend=launchd job=present loaded=yes
+fm-gate-refuse: gate agent lifecycle permitted only against lab home ~/tmp/fm-keeper-live.TZ2t7h/tdp
+WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+REFUSED: secondmate mate2 still has in-flight work in ~/tmp/fm-keeper-live.TZ2t7h/tdm2/state.
+Found child.meta. Let that home finish or explicitly discard with --force.
+teardown rc=
+secondmate home still exists: yes
+after: com.firstmate.keeper.1843704665 backend=launchd job=present loaded=yes

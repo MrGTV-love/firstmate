@@ -1,0 +1,12 @@
+ledger publishes in head: 6 detached refreshes started; open-loops.json present
+ledger publishes in control: 8 detached refreshes started; open-loops.json ABSENT
+== journal: ticks of head's unit
+left-over-process lines (accepted cost of KillMode=process): 9
+== uninstall both
+removed firstmate-keeper-3598635336
+firstmate-keeper-3598635336 backend=systemd job=absent loaded=no
+removed firstmate-keeper-2938421213
+firstmate-keeper-2938421213 backend=systemd job=absent loaded=no
+NEXT LEFT LAST PASSED UNIT ACTIVATES
+
+0 timers listed.
