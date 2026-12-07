@@ -114,7 +114,7 @@ if [ "${1:-}" = -nP ] && [ ! -e "$BP_LATE_DIR/first-scan-done" ]; then
   else
     (cd "$BP_LATE_COPY" && exec bash -c 'echo $$ > "$1"; exec sleep 300' bash "$BP_LATE_DIR/late.pid") >/dev/null 2>&1 </dev/null &
   fi
-  for _ in $(seq 100); do [ -s "$BP_LATE_DIR/late.pid" ] && break; sleep 0.05; done
+  until [ -s "$BP_LATE_DIR/late.pid" ]; do sleep 0.05; done
   printf '%s\n' "$out"
   exit "$rc"
 fi
@@ -169,8 +169,7 @@ exit "${PIPESTATUS[0]}"
 SH
       chmod +x "$case_dir/fakebin/lsof"
     fi
-    for _ in $(seq 100); do [ -s "$case_dir/holder.pid" ] && break; sleep 0.05; done
-    [ -s "$case_dir/holder.pid" ] || fail "by-path-escaped-$shape: the holder did not start"
+    fm_test_wait_until --while-alive "$!" --progress-file "$case_dir/holder.pid" -- test -s "$case_dir/holder.pid" || fail "by-path-escaped-$shape: the holder did not start"
     pid=$(cat "$case_dir/holder.pid")
     teardown_fixture_track "$pid"
     rc=0
