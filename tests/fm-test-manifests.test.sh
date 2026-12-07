@@ -100,7 +100,7 @@ test_parallel_hint_contracts_fail_closed() {
 }
 
 test_manifest_validation_fails_closed() {
-  local tmp repo out row
+  local tmp repo out row name
   tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-test-manifests.XXXXXX")
   # shellcheck disable=SC2064
   trap "rm -rf '$tmp'" RETURN
@@ -109,6 +109,12 @@ test_manifest_validation_fails_closed() {
   cp "$RUNNER" "$repo/bin/fm-test-run.sh"
   cp -R "$ROOT/tests/manifests" "$repo/tests/"
   chmod +x "$repo/bin/fm-test-run.sh"
+  for name in "$ROOT"/tests/*.test.sh; do
+    : >"$repo/tests/${name##*/}"
+  done
+  # Each refusal below must come from its own injected defect alone.
+  out=$(FM_CPU_PASS_HELD=0 bash "$repo/bin/fm-test-run.sh" --check-coverage 2>&1) \
+    || fail "the untouched manifest fixture must pass --check-coverage: $out"
 
   # Duplicate test across two family manifests fails closed.
   printf '%s\n' 'fm-brief.test.sh' >>"$repo/tests/manifests/families/standalone.tests"
@@ -144,15 +150,17 @@ test_manifest_validation_fails_closed() {
   done
   cp "$ROOT/tests/manifests/families/orca.tests" "$repo/tests/manifests/families/orca.tests"
 
-  # A path rule with no tab or an unresolved target fails closed.
-  for row in 'bin/fm-no-tab.sh' "bin/fm-x.sh	pure-contract-unt" "bin/fm-x.sh	__script__:lib.sh"; do
+  # A path rule with no tab or an unresolved target fails closed, including a
+  # row naming a test this checkout lacks, which selection skips.
+  for row in 'bin/fm-no-tab.sh' "bin/fm-x.sh	pure-contract-unt" "bin/fm-x.sh	__script__:lib.sh" \
+    "bin/fm-x.sh	__script__:fm-absent.test.sh"; do
     printf '%s\n' "$row" >"$repo/tests/manifests/families/orca.paths"
     if out=$(FM_CPU_PASS_HELD=0 bash "$repo/bin/fm-test-run.sh" --check-coverage 2>&1); then
       fail "path rule '$row' must fail --check-coverage"
     fi
-    assert_contains "$out" "invalid path rule in $repo/tests/manifests/families/orca.paths" "path rule '$row' refusal must name the file"
+    assert_contains "$out" "invalid path rule in $repo/tests/manifests/families/orca.paths: $row" "path rule '$row' refusal must name the row"
   done
-  rm -f "$repo/tests/manifests/families/orca.paths"
+  cp "$ROOT/tests/manifests/families/orca.paths" "$repo/tests/manifests/families/orca.paths"
 
   # A hint script field carrying whitespace fails closed.
   printf 'portable-serial\ttests/fm-brief.test.sh other.test.sh\t100\n' >>"$repo/tests/manifests/weight-hints.tsv"
@@ -209,17 +217,28 @@ test_manifest_paths_and_changed_selection() {
   git -C "$repo" config user.email test@example.invalid
   printf '%s\t%s\n' \
     bin/fm-custom-manifest.sh __script__:fm-brief.test.sh \
-    bin/fm-tier1-reap.sh __script__:fm-brief.test.sh \
+    bin/ten-levels/src/core/fixture.ts __script__:fm-brief.test.sh \
+    tests/manifests/weight-hints.tsv __script__:fm-brief.test.sh \
     bin/fm-misspelled-family.sh pure-contract-unt \
     bin/fm-missing-script.sh __script__:fm-absent.test.sh \
+    bin/fm-missing-script.sh __script__:fm-c++-absent.test.sh \
     bin/fm-helper-target.sh __script__:git-config-helpers.sh \
+    bin/fm-absent-helper.sh __script__:missing-helper.sh \
+    bin/fm-hidden-target.sh __script__:.hidden.test.sh \
     >"$repo/tests/manifests/families/pure-contract-unit.paths"
+  printf '%s\t%s\t%s\n' bin/fm-extra-tab.sh __script__:fm-absent.test.sh extra.test.sh \
+    >>"$repo/tests/manifests/families/pure-contract-unit.paths"
   printf '#!/usr/bin/env bash\nexit 0\n' >"$repo/bin/fm-custom-manifest.sh"
   printf '#!/usr/bin/env bash\nexit 0\n' >"$repo/bin/fm-misspelled-family.sh"
   printf '#!/usr/bin/env bash\nexit 0\n' >"$repo/bin/fm-missing-script.sh"
   printf '#!/usr/bin/env bash\nexit 0\n' >"$repo/bin/fm-helper-target.sh"
-  printf '#!/usr/bin/env bash\nexit 0\n' >"$repo/bin/fm-tier1-reap.sh"
-  printf '#!/usr/bin/env bash\nexit 0\n' >"$repo/tests/fm-tier1-reap.test.sh"
+  printf '#!/usr/bin/env bash\nexit 0\n' >"$repo/bin/fm-absent-helper.sh"
+  printf '#!/usr/bin/env bash\nexit 0\n' >"$repo/bin/fm-extra-tab.sh"
+  printf '#!/usr/bin/env bash\nexit 0\n' >"$repo/bin/fm-hidden-target.sh"
+  mkdir -p "$repo/bin/ten-levels/src/core"
+  printf '// fixture\n' >"$repo/bin/ten-levels/src/core/fixture.ts"
+  printf '#!/usr/bin/env bash\nexit 0\n' >"$repo/tests/fm-jev-guard.test.sh"
+  printf '#!/usr/bin/env bash\nexit 0\n' >"$repo/tests/fm-dispatch-resolve.test.sh"
   git -C "$repo" add -A
   git -C "$repo" commit -q -m init
 
@@ -229,13 +248,24 @@ test_manifest_paths_and_changed_selection() {
     || fail "custom .paths manifest selection failed"
   assert_contains "$out" "tests/fm-brief.test.sh" "custom .paths rule must select mapped script"
 
-  printf '# tweak\n' >>"$repo/bin/fm-tier1-reap.sh"
-  git -C "$repo" commit -q -am "touch curated script"
+  printf '// tweak\n' >>"$repo/bin/ten-levels/src/core/fixture.ts"
+  git -C "$repo" commit -q -am "touch curated source"
   out=$(FM_CPU_PASS_HELD=0 bash "$repo/bin/fm-test-run.sh" --changed --base HEAD~1 --list) \
     || fail "curated mapping selection with a .paths rule failed"
-  assert_contains "$out" "tests/fm-tier1-reap.test.sh" "a .paths rule must not suppress the curated mapping"
+  assert_contains "$out" "tests/fm-jev-guard.test.sh" "a .paths rule must not suppress the curated code arm"
+  assert_contains "$out" "tests/fm-dispatch-resolve.test.sh" "a .paths rule must not suppress the curated code arm"
+  assert_contains "$out" "tests/fm-brief.test.sh" "a curated code arm must not suppress the .paths rule"
 
-  for script in fm-misspelled-family fm-missing-script fm-helper-target; do
+  # A row naming a test this checkout lacks selects nothing at selection time,
+  # the way a curated code arm skips a missing script; the coverage guard
+  # refusal of that row is asserted in test_manifest_validation_fails_closed.
+  printf '# tweak\n' >>"$repo/bin/fm-missing-script.sh"
+  git -C "$repo" commit -q -am "touch fm-missing-script"
+  out=$(FM_CPU_PASS_HELD=0 bash "$repo/bin/fm-test-run.sh" --changed --base HEAD~1 --list 2>"$tmp/absent.err") \
+    || fail "a .paths row naming an absent test must select nothing, not refuse: $(cat "$tmp/absent.err")"
+  assert_equals "" "$out" "a .paths row naming an absent test must select no suite"
+
+  for script in fm-misspelled-family fm-helper-target fm-absent-helper fm-extra-tab fm-hidden-target; do
     printf '# tweak\n' >>"$repo/bin/$script.sh"
     git -C "$repo" commit -q -am "touch $script"
     if out=$(FM_CPU_PASS_HELD=0 bash "$repo/bin/fm-test-run.sh" --changed --base HEAD~1 --list 2>&1); then
@@ -249,8 +279,9 @@ test_manifest_paths_and_changed_selection() {
   git -C "$repo" commit -q -am "touch hints"
   out=$(FM_CPU_PASS_HELD=0 bash "$repo/bin/fm-test-run.sh" --changed --base HEAD~1 --list) \
     || fail "weight-hints.tsv --changed selection failed"
-  assert_contains "$out" "tests/fm-test-manifests.test.sh" "weight-hints change must select manifest suite"
-  assert_contains "$out" "tests/fm-ci-workflow.test.sh" "weight-hints change must select CI workflow suite"
+  assert_equals "tests/fm-ci-workflow.test.sh
+tests/fm-test-manifests.test.sh" "$(printf '%s\n' "$out" | LC_ALL=C sort)" \
+    "weight-hints change must select only its early arm's suites despite a matching .paths row"
 
   pass "per-family .paths and weight-hints.tsv drive --changed selection, and unresolved rule targets fail closed"
 }
