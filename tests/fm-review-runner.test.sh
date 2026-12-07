@@ -320,19 +320,37 @@ test_a_deferred_item_the_contract_does_not_mark_holds_for_main() {
 }
 
 test_a_contract_without_dod_ids_is_held_before_any_reader() {
-  local case_dir n
+  local case_dir n shape
+  shape=$(bash -c '. "$1/bin/fm-dod-lib.sh" && fm_dod_item_shape template' _ "$ROOT")
   case_dir=$(auto_case rr-no-ids)
   auto_write_brief "$case_dir" "$(printf '### Mandatory items\nG1 fixture item, with no item fields.')"
   auto_step "$case_dir"; auto_step "$case_dir"
   expect_code 0 "$(auto_calls "$case_dir")" "no-ids: no reader may run"
   n=$(find "$case_dir/state/.pr-auto-review/task-x1.d" -maxdepth 1 -name '*.run' 2>/dev/null | wc -l | tr -d ' ')
   expect_code 0 "$n" "no-ids: no request may be written, so no model is burned"
-  expect_code "held: review pack not built: contract has no DoD item ids" "$(auto_state "$case_dir")" "no-ids: the head must be held"
+  # The parse reports why it found no item, and the hold carries that report after the no-id reason.
+  expect_code "held: review pack not built: contract has no DoD item ids: no mandatory item in the shape $shape" \
+    "$(auto_state "$case_dir")" "no-ids: the head must be held, naming the parse's report"
   expect_code 1 "$(auto_count 'pr-review:task-x1' "$case_dir/state/.wake-queue")" "no-ids: Main must be woken once"
   auto_write_brief "$case_dir" "$(printf '### Mandatory items\n'; auto_dod_item G1 'G1 fixture item.')"
   auto_step "$case_dir"; auto_wait "$case_dir"
   expect_code 1 "$(auto_calls "$case_dir")" "no-ids: the repaired contract must be read on the same head"
-  pass "a contract whose Definition Of Done names no item id is held before any reader and read once repaired"
+  # A parse that finishes, reads no item and reports nothing leaves only the no-id reason.
+  case_dir=$(auto_case rr-no-ids-no-report)
+  auto_write_brief "$case_dir" "$(printf '### Mandatory items\nG1 fixture item, with no item fields.')"
+  cat > "$case_dir/fakebin/awk" <<SH
+#!/usr/bin/env bash
+# The legacy criteria parse reads its text whole and reports nothing.
+case " \$* " in *" idre="*) cat >/dev/null; printf 'fm-dod-parse: complete\\n'; exit 1 ;; esac
+exec "$(command -v awk)" "\$@"
+SH
+  chmod +x "$case_dir/fakebin/awk"
+  auto_step "$case_dir"; auto_step "$case_dir"
+  expect_code 0 "$(auto_calls "$case_dir")" "no-ids-no-report: no reader may run"
+  expect_code "held: review pack not built: contract has no DoD item ids" "$(auto_state "$case_dir")" \
+    "no-ids-no-report: the hold must be the bare no-id reason"
+  expect_code 1 "$(auto_count 'pr-review:task-x1' "$case_dir/state/.wake-queue")" "no-ids-no-report: Main must be woken once"
+  pass "a contract whose Definition Of Done names no item id is held before any reader, naming the parse's report when it gave one, and read once repaired"
 }
 
 test_a_contract_with_a_malformed_item_is_held_before_any_reader() {
@@ -405,16 +423,19 @@ test_a_malformed_source_holds_even_beside_a_good_one() {
   pass "a Definition Of Done source whose only item is malformed holds the head beside a good source, naming the problem, before any reader; repaired, the same head grades both sources' ids"
 }
 
-rr_held_before_any_reader() {  # <case_dir> <label> <problem>: two steps hold the head naming <problem>, with no read or request
+rr_held_naming() {  # <case_dir> <label> <reason>: two steps hold the head as <reason>, with no read or request, and wake Main once naming it
   local n
   auto_step "$1"; auto_step "$1"
   expect_code 0 "$(auto_calls "$1")" "$2: no reader may run on part of the contract"
   n=$(find "$1/state/.pr-auto-review/task-x1.d" -maxdepth 1 -name '*.run' 2>/dev/null | wc -l | tr -d ' ')
   expect_code 0 "$n" "$2: no request may be written, so no model is burned"
   expect_code '' "$(rr_attempt_ids "$1")" "$2: no attempt may be recorded before the repair"
-  expect_code "held: review pack not built: Definition Of Done has a malformed item: $3" "$(auto_state "$1")" \
-    "$2: the hold must name the problem"
+  expect_code "held: review pack not built: $3" "$(auto_state "$1")" "$2: the hold must name the problem"
   expect_code 1 "$(auto_count 'pr-review:task-x1' "$1/state/.wake-queue")" "$2: Main must be woken once"
+  assert_grep "$3" "$1/state/.wake-queue" "$2: the wake must name the problem"
+}
+rr_held_before_any_reader() {  # <case_dir> <label> <problem>: held as a malformed item naming <problem>
+  rr_held_naming "$1" "$2" "Definition Of Done has a malformed item: $3"
 }
 
 test_a_failed_or_unread_legacy_item_holds_beside_a_good_one() {
@@ -455,6 +476,95 @@ SH
   pass "a Definition Of Done parse that fails, or a legacy item whose id is annotated, holds the head beside a good item, naming the problem, before any reader; fixed, the same head grades both ids"
 }
 
+rr_failing_parse() {  # <case_dir> <legacy|canonical>: that criteria parse of a text holding LIVE fails before it finishes
+  local pattern
+  case $2 in legacy) pattern='*" idre="*' ;; canonical) pattern='*" action=check "*' ;; esac
+  cat > "$1/fakebin/awk" <<SH
+#!/usr/bin/env bash
+case " \$* " in
+  $pattern)
+    text=\$(cat)
+    case \$text in *LIVE*) exit 1 ;; esac
+    printf '%s\\n' "\$text" | "$(command -v awk)" "\$@"
+    exit ;;
+esac
+exec "$(command -v awk)" "\$@"
+SH
+  chmod +x "$1/fakebin/awk"
+}
+
+test_a_sole_unreadable_source_holds_naming_its_cause() {
+  local shape case_dir
+  # The only source's parse fails, so no id survives: the hold names the failure, not just the missing ids.
+  for shape in legacy canonical; do
+    case_dir=$(auto_case "rr-sole-parse-fails-$shape")
+    case $shape in
+      legacy) auto_write_brief "$case_dir" "$(printf '### Mandatory items\n'; auto_dod_item LIVE 'After the merge, the default branch serves the change.')" ;;
+      canonical) rr_tiered_brief "$case_dir" ;;
+    esac
+    rr_failing_parse "$case_dir" "$shape"
+    rr_held_naming "$case_dir" "sole-parse-fails-$shape" "contract has no DoD item ids: $shape criteria parser did not finish"
+    rm "$case_dir/fakebin/awk"
+    rr_rounds "$case_dir" 1
+    expect_code 1 "$(auto_calls "$case_dir")" "sole-parse-fails-$shape: the same head must be read once the parser is restored"
+    expect_code "PASS $AUTO_SONNET" "$(rr_readers "$case_dir")" "sole-parse-fails-$shape: the restored read's PASS must record"
+    expect_code 'LIVE' "$(rr_attempt_ids "$case_dir")" "sole-parse-fails-$shape: the recorded read must be graded against LIVE"
+  done
+  # The only item is malformed past reading: the hold names its tier problem.
+  case_dir=$(auto_case rr-sole-malformed)
+  auto_write_brief "$case_dir" "$(rr_tiered_item LIVE 'mandatory, graded after delivery by Main')"
+  rr_held_naming "$case_dir" sole-malformed \
+    'contract has no DoD item ids: canonical item LIVE needs exactly one mandatory or supporting tier'
+  rr_tiered_brief "$case_dir"
+  rr_rounds "$case_dir" 1
+  expect_code 'LIVE' "$(rr_attempt_ids "$case_dir")" "sole-malformed: the repaired contract must be graded against LIVE"
+  pass "a sole Definition Of Done source whose parse fails or whose only item is malformed holds before any reader, naming the cause in the hold and the wake; repaired, the same head is read"
+}
+
+test_a_note_with_a_linked_label_is_prose_not_an_item() {
+  local case_dir note='See [Primary Source: release checklist](./release.md) for background.'
+  # A complete G1 followed by an ordinary linked note is a valid contract.
+  case_dir=$(auto_case rr-linked-note)
+  auto_write_brief "$case_dir" "$(printf '### Mandatory items\n'; auto_dod_item G1 'G1 fixture item.'; printf '%s\n' "$note")"
+  rr_rounds "$case_dir" 1
+  expect_code "PASS $AUTO_SONNET" "$(rr_readers "$case_dir")" "linked-note: the PASS must record; state: $(auto_state "$case_dir")"
+  expect_code 'G1' "$(rr_attempt_ids "$case_dir")" "linked-note: the read must be graded against G1 alone"
+  # The same note beside a genuinely annotated LIVE: only LIVE is named, and the repair reads both items.
+  case_dir=$(auto_case rr-linked-note-annotated)
+  auto_write_brief "$case_dir" "$(printf '### Mandatory items\n'; auto_dod_item G1 'G1 fixture item.'; printf '%s\n' "$note"
+    auto_dod_item 'LIVE *(mandatory, graded after delivery by Main)*' 'After the merge, the default branch serves the change.')"
+  rr_held_before_any_reader "$case_dir" linked-note-annotated \
+    'mandatory item LIVE has *(mandatory, graded after delivery by Main)* between its id and Source:, so it cannot be read'
+  auto_write_brief "$case_dir" "$(printf '### Mandatory items\n'; auto_dod_item G1 'G1 fixture item.'; printf '%s\n' "$note"
+    auto_dod_item LIVE 'After the merge, the default branch serves the change.')"
+  rr_rounds "$case_dir" 1
+  expect_code 'G1 LIVE' "$(rr_attempt_ids "$case_dir")" "linked-note-annotated: the repaired contract must be graded against both ids"
+  pass "a note whose Source: label sits in a Markdown link is prose: the contract is read and passes; an annotated item beside it still holds, named, until repaired"
+}
+
+test_a_mandatory_items_read_cut_short_holds() {
+  local case_dir
+  # The read of the mandatory items stops after G1: LIVE must not drop out of the graded ids.
+  case_dir=$(auto_case rr-short-read)
+  auto_write_brief "$case_dir" "$(printf '### Mandatory items\n'; auto_dod_item G1 'G1 fixture item.'
+    auto_dod_item LIVE 'After the merge, the default branch serves the change.')"
+  cat > "$case_dir/fakebin/awk" <<SH
+#!/usr/bin/env bash
+case " \$* " in
+  *"heading=### Mandatory items "*"mode=body"*) "$(command -v awk)" "\$@" | "$(command -v awk)" '{ print } /^G1 / { exit }'; exit 1 ;;
+esac
+exec "$(command -v awk)" "\$@"
+SH
+  chmod +x "$case_dir/fakebin/awk"
+  # A read that did not finish yields no id at all, so the no-id hold names it.
+  rr_held_naming "$case_dir" short-read 'contract has no DoD item ids: mandatory items reader did not finish'
+  rm "$case_dir/fakebin/awk"
+  rr_rounds "$case_dir" 1
+  expect_code 1 "$(auto_calls "$case_dir")" "short-read: the same head must be read once the read finishes"
+  expect_code 'G1 LIVE' "$(rr_attempt_ids "$case_dir")" "short-read: the recorded read must be graded against both ids"
+  pass "a mandatory-items read that fails after G1 holds before any reader, naming it; restored, the same head grades G1 and LIVE"
+}
+
 test_an_unsupported_harness_or_a_missing_skill_launches_nothing() {
   local case_dir sha tree
   case_dir=$(rr_case agy)
@@ -492,6 +602,9 @@ review_runner_test_cases=(
   test_a_contract_with_a_malformed_item_is_held_before_any_reader
   test_a_malformed_source_holds_even_beside_a_good_one
   test_a_failed_or_unread_legacy_item_holds_beside_a_good_one
+  test_a_sole_unreadable_source_holds_naming_its_cause
+  test_a_note_with_a_linked_label_is_prose_not_an_item
+  test_a_mandatory_items_read_cut_short_holds
   test_an_unsupported_harness_or_a_missing_skill_launches_nothing
 )
 fm_test_run_cases "${review_runner_test_cases[@]}" -- "$@"

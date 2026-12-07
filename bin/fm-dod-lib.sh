@@ -435,8 +435,9 @@ FM_DOD_ITEM_FIELDS="Expected|Verify|Edge/negative|Evidence place|$FM_DOD_AUTHORI
 FM_DOD_AUTHORITIES='agent|gate|grader'
 FM_DOD_STAGE_FIELD='Stage'
 FM_DOD_STAGES='after-merge'
-# Both criteria parses print this as their last line when they read the whole
-# text, so a parse that failed or stopped short is a problem, never "no items".
+# Both criteria parses, and the section and mandatory-items reads that feed
+# them, print this as their last line when they read the whole text, so a parse
+# or read that failed or stopped short is a problem, never fewer items.
 FM_DOD_PARSE_DONE='fm-dod-parse: complete'
 
 # Render the item shape: `template` is the one-line item form, `authorities`
@@ -574,7 +575,8 @@ fm_dod_text_problem_list() {  # <text>
 # The body of the `### Mandatory items` subsection in <text>, or the whole
 # <text> when that heading is absent. The caller decides whether the heading is
 # required: an inline Definition of Done requires it, while a separate DoD file
-# may hold only the item list.
+# may hold only the item list. Its last line is FM_DOD_PARSE_DONE, printed only
+# once the read has finished.
 fm_dod_mandatory_body() {  # <text> <inline|file>
   local text=$1 scope=$2 end='### Supporting items'
   if [ "$scope" = inline ] \
@@ -587,10 +589,10 @@ fm_dod_mandatory_body() {  # <text> <inline|file>
     elif printf '%s\n' "$text" | fm_brief_heading_parse - "### Honesty rule" present >/dev/null; then
       end='### Honesty rule'
     fi
-    printf '%s\n' "$text" | fm_brief_heading_parse - "### Mandatory items" body "$end"
+    printf '%s\n' "$text" | fm_brief_heading_parse - "### Mandatory items" body "$end" "$FM_DOD_PARSE_DONE"
     return 0
   fi
-  printf '%s\n' "$text"
+  printf '%s\n%s\n' "$text" "$FM_DOD_PARSE_DONE"
 }
 
 # Print every structural problem in one mandatory-items body and return 0 when
@@ -607,9 +609,9 @@ fm_dod_mandatory_body() {  # <text> <inline|file>
 # FM_DOD_STAGES. The Authority and Stage values take no continuation, so prose
 # after them is not part of the item. Ids are unique. Text outside an item,
 # such as the scaffold's own instruction line, is not itself a criterion and is
-# ignored; a label-led line with no item id, or an id followed by an annotation
-# such as a tier before the lead field, is reported instead of silently dropped,
-# and so is a parse that does not finish.
+# ignored; a label-led line with no item id, or an item header whose id is
+# followed by one closed annotation such as a tier before the lead field, is
+# reported instead of silently dropped, and so is a parse that does not finish.
 # With emit-ids 1 it also prints each item as a tab-led `mandatory`, stage
 # (now or the Stage value) and id line for fm_dod_item_ids, whatever its problems.
 fm_dod_criteria_problem() {  # <mandatory-items-body> [emit-ids]
@@ -751,14 +753,17 @@ fm_dod_criteria_problem() {  # <mandatory-items-body> [emit-ids]
         candidate = trim(prefix)
         sub(/[.:)]+$/, "", candidate)
         # The scaffold instruction line mentions the lead field too; only a
-        # lone id token starts an item, and other prose is ignored. An id
-        # followed by an annotation, such as a tier, is an item this shape
-        # cannot read, so it is named rather than dropped.
+        # lone id token starts an item, and other prose is ignored. A header
+        # whose id is followed only by one closed annotation, such as the tier
+        # `*(mandatory)*`, is an item this shape cannot read, so it is named
+        # rather than dropped; prose whose label sits inside an open bracket,
+        # such as a Markdown link, is still ignored.
         if (candidate !~ idre) {
           word = prefix
           sub(/[ \t].*$/, "", word)
           rest = trim(substr(prefix, length(word) + 1))
-          if (word ~ idre && rest ~ /^[^A-Za-z0-9`]/) {
+          sub(/[.:)]+$/, "", word)
+          if (word ~ idre && (rest ~ /^[*_]*\([^()]*\)[*_]*$/ || rest ~ /^[*_]*\[[^]]*\][*_]*$/)) {
             finish()
             print "mandatory item " word " has " rest " between its id and " lead ":, so it cannot be read"
             bad = 1
@@ -835,12 +840,23 @@ fm_dod_criteria_text_problem_list() {  # <text> <inline|file> [emit-ids]
     return 0
   fi
   if printf '%s\n' "$text" | fm_brief_heading_parse - '## Definition Of Done' present >/dev/null; then
-    text=$(printf '%s\n' "$text" | fm_brief_heading_parse - '## Definition Of Done' body "$FM_TASK_DOD_GRADED_TITLE")
+    text=$(printf '%s\n' "$text" | fm_brief_heading_parse - '## Definition Of Done' body "$FM_TASK_DOD_GRADED_TITLE" \
+      "$FM_DOD_PARSE_DONE")
+    if [ "${text##*$'\n'}" != "$FM_DOD_PARSE_DONE" ]; then
+      printf 'Definition Of Done section reader did not finish\n'
+      return 0
+    fi
+    text=$(printf '%s' "${text%"$FM_DOD_PARSE_DONE"}")
   fi
   if printf '%s\n' "$text" | fm_brief_heading_parse - '### Mandatory items' present >/dev/null; then
     mandatory_heading=1
   fi
   body=$(fm_dod_mandatory_body "$text" "$scope")
+  if [ "${body##*$'\n'}" != "$FM_DOD_PARSE_DONE" ]; then
+    printf 'mandatory items reader did not finish\n'
+    return 0
+  fi
+  body=$(printf '%s' "${body%"$FM_DOD_PARSE_DONE"}")
   if [ "$mandatory_heading" -eq 1 ] || [ "$scope" = file ]; then
     rc=0
     printf '%s\n' "$body" | awk -v action=legacy -v legacy_id_pattern="$FM_DOD_ITEM_ID_PATTERN" \

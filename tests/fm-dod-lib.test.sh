@@ -1610,7 +1610,59 @@ test_dod_item_ids_follow_the_criteria_parse() {
   pass "fm_dod_item_ids prints the tier, stage and id of every item the criteria parse reads, returns 2 whenever the parse reports a problem, with or without ids, and 1 only for no id and no problem"
 }
 
+# Only an item header carries an annotated id: a note whose label sits inside a link is prose, as before.
+test_a_linked_label_in_a_note_is_not_an_annotated_item() {
+  local item note text scope rc out
+  item='Source: a. Expected: b. Verify: c. Edge/negative: d. Evidence place: e. Authority: grader'
+  note='See [Primary Source: release checklist](./release.md) for background.'
+  for scope in file inline; do
+    text=$(printf '### Mandatory items\nG1 %s\n%s\n' "$item" "$note")
+    rc=0; out=$(fm_dod_criteria_text_problem_list "$text" "$scope") || rc=$?
+    expect_code "1 " "$rc $out" "$scope: the spawn's shape check must pass a complete G1 followed by a linked note"
+    rc=0; out=$(fm_dod_item_ids "$text" "$scope" 2>"$TMP_ROOT/ids.err") || rc=$?
+    expect_code "0 mandatory now G1" "$rc $out$(cat "$TMP_ROOT/ids.err")" "$scope: the linked note must name no item and no problem"
+    # The genuine annotated header beside the same note is still named, and only it.
+    rc=0; out=$(fm_dod_item_ids "$text"$'\n'"LIVE *(mandatory, graded after delivery by Main)* $item" "$scope" \
+      2>"$TMP_ROOT/ids.err") || rc=$?
+    expect_code "2 mandatory now G1" "$rc $out" "$scope: an annotated LIVE beside the note must still return 2"
+    expect_code 'mandatory item LIVE has *(mandatory, graded after delivery by Main)* between its id and Source:, so it cannot be read' \
+      "$(cat "$TMP_ROOT/ids.err")" "$scope: only the annotated LIVE may be named, not the note"
+  done
+  pass "a note whose Source: label sits inside a Markdown link is ignored prose in the shape check and the id read; an annotated item header is still named"
+}
+
+# A read of the section or of its mandatory items that stops short reports a problem, never fewer items.
+test_a_dod_read_cut_short_is_a_problem() {
+  local item real_awk heading text rc out
+  item='Source: a. Expected: b. Verify: c. Edge/negative: d. Evidence place: e. Authority: grader'
+  real_awk=$(command -v awk)
+  mkdir -p "$TMP_ROOT/short-read-awk"
+  # Only the named heading's body read fails, after printing through the first item.
+  cat > "$TMP_ROOT/short-read-awk/awk" <<SH
+#!/usr/bin/env bash
+case " \$* " in
+  *"heading=\$FAULT_HEADING "*"mode=body"*) "$real_awk" "\$@" | "$real_awk" '{ print } /^G1 / { exit }'; exit 1 ;;
+esac
+exec "$real_awk" "\$@"
+SH
+  chmod +x "$TMP_ROOT/short-read-awk/awk"
+  text=$(printf '## Definition Of Done\n### Mandatory items\nG1 %s\nLIVE %s\n### Supporting items\nS1 note.\n' "$item" "$item")
+  out=$(fm_dod_item_ids "$text" inline) || fail "the whole contract was not read"
+  expect_code $'mandatory now G1\nmandatory now LIVE' "$out" "control: both items must be read without the fault"
+  for heading in '### Mandatory items' '## Definition Of Done'; do
+    rc=0; out=$(FAULT_HEADING=$heading PATH="$TMP_ROOT/short-read-awk:$PATH" fm_dod_item_ids "$text" inline 2>"$TMP_ROOT/ids.err") || rc=$?
+    expect_code "2 " "$rc $out" "$heading: a read cut short after G1 must return 2 with no id, not G1 alone"
+    case $heading in
+      '### Mandatory items') assert_grep 'mandatory items reader did not finish' "$TMP_ROOT/ids.err" "$heading: the short read was not named" ;;
+      *) assert_grep 'Definition Of Done section reader did not finish' "$TMP_ROOT/ids.err" "$heading: the short read was not named" ;;
+    esac
+  done
+  pass "a Definition Of Done section or mandatory-items read that fails partway returns 2 naming it, never the items before the fault alone"
+}
+
 test_dod_item_ids_follow_the_criteria_parse
+test_a_linked_label_in_a_note_is_not_an_annotated_item
+test_a_dod_read_cut_short_is_a_problem
 
 # The tiered shape takes the same optional Stage, checked by the spawn and carried to the review's ids.
 test_tiered_items_carry_and_check_their_stage() {
