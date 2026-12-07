@@ -53,6 +53,7 @@ Classify the deliverable:
 
 - **Ship** is the default and produces a project change through the selected delivery mode; once implementation is authorized, dispatch a ship and keep any remaining bounded research inside it unless unresolved uncertainty could materially change whether or what to build.
 - When a feature slice spans multiple architectural seams or tracks (for example schema or migration, backend or workflow, agents or eval, and UI or API), default to splitting it into stacked, single-seam ship tasks using `--base-branch <parent-branch>` instead of one monolithic PR, unless an atomic cross-layer invariant makes splitting unsafe (state that invariant in the brief when keeping tracks combined).
+- Add `Stage: after-merge` to a mandatory Definition Of Done item whose evidence can exist only after merge, install or release, such as a live check; the independent review may grade only such an item Planned, so an unmarked one holds the PR for a contract fix.
 - **Scout** produces knowledge in `data/<id>/report.md`, never a PR, and is appropriate for investigation, diagnosis, planning, reproduction, or audit work when the captain explicitly requests a separate knowledge or design deliverable or unresolved uncertainty could materially change whether or what to build.
 
 - If established evidence already answers an informational question, relay it without a design-only scout; when implementation intent is unclear, answer and ask one concise implementation question when useful rather than dispatching speculative design work.

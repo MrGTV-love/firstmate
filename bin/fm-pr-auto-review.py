@@ -5,6 +5,7 @@ Usage (FM_HOME names the absolute home; FM_STATE_OVERRIDE and FM_CONFIG_OVERRIDE
   fm-pr-auto-review.py step TASK    one bounded pass for one registered ship task
   fm-pr-auto-review.py state TASK   print the task's current review-lane state on one line
   fm-pr-auto-review.py events TASK  print the task's review-lane events, oldest first, one `<epoch> <head> <text>` line each
+  fm-pr-auto-review.py runner-check print why this home's registered ship PRs get no read and exit 1, or nothing and exit 0
 
 The single caller is bin/fm-pr-ready-reconcile.sh, the watcher's bounded housekeeping pass, so no new
 daemon, watcher check, schedule or poll exists. The merge poll (bin/fm-pr-poll.sh) is a static program
@@ -16,10 +17,12 @@ A pass for a kind=ship task in mode no-mistakes or direct-PR that records a GitH
      changes nothing, and a new head starts a new sequence, so a PASS recorded for an older head counts
      only when bin/fm-review-record.py verify carries it across a clean base update (step 4);
   2. collects the reads it requested earlier for the live head: a finished report is recorded through
-     `fm-review-record.py review`, an INCOMPLETE report is held, a FAIL that cannot be recorded still
-     ends the head at fail, and a crashed, unusable or nonzero-exit read burns that model for the head
-     (a runner that exited nonzero is a failed read even when it left a PASS report; a reported FAIL still
-     ends the head). A read of an
+     `fm-review-record.py review` against every author group, because the reader read the whole diff, an
+     INCOMPLETE report is held, a FAIL that cannot be recorded still ends the head at fail, and a crashed,
+     unusable or nonzero-exit read burns that model for the head (a runner that exited nonzero is a failed
+     read even when it left a PASS report; a reported FAIL still ends the head). The lane never judges
+     coverage itself: after recording a PASS it asks `fm-review-record.py plan` again and burns the model
+     only when the reads still owed did not shrink. A read of an
      older head never stops the live head from being read; once it ends it is marked returned and is
      never recorded, planned or reported;
   3. stops unless the PR is open, not a draft, mergeable and reported CLEAN or HAS_HOOKS by the forge,
@@ -30,7 +33,7 @@ A pass for a kind=ship task in mode no-mistakes or direct-PR that records a GitH
   4. asks `fm-review-record.py verify --json`. A qualifying independent-review PASS, including one verify
      carried from an earlier head across a clean base update (its carried_from field), goes to
      bin/fm-pr-merge.sh <task> <url> with no other argument, never an override, waiver or captain word,
-     and a captain-word basis is left to Main. Otherwise `fm-review-record.py plan` names the author
+     and a captain-word basis is left to Main. A refused merge is called again on the next pass, with no back-off. Otherwise `fm-review-record.py plan` names the author
      families still uncovered and one read is requested for them. While the PR sits in a merge
      queue that fm-pr-merge.sh reported, nothing is called again while the forge reports it queued; once
      the forge reports it out of the queue and still open, the head is held for Main once with one wake and
@@ -39,33 +42,45 @@ A pass for a kind=ship task in mode no-mistakes or direct-PR that records a GitH
      the lane only observes after a queue names the carry as the basis the lane queued the head on, and
      a head the lane saw leave the queue still open names no carry when it is merged later.
 Counting rule: for one head and one reader model there is at most one request, whether it is
-outstanding, finished or failed, so a repeat pass, a restart or a second caller makes no duplicate.
+outstanding, finished or failed, so a repeat pass, a restart or a second caller makes no duplicate; the one
+exception is a single repeat that asks a reader again for a missing or malformed protected-class line.
 While a read is outstanding no further read is requested for that head. A model whose read failed
 without a usable report is never asked again for that head; the next eligible model is.
 
 Reader models come from the single rule in config/crew-dispatch.json whose `when` starts with
 "Isolated independent quality review": its `use` entries in order,
-then its `fallback` entries. A model covers every uncovered known family but its own
-and every unknown group whose plan `reader_outside` list leaves its family out; the model that covers
-most is taken (rule order breaks a tie), and a model of an uncovered family is never taken to cover that
-family. So an unrecorded pipeline family under the one-reader relief gets one read outside every ship
-family, and any other unknown group gets reads from two different known families, one at a time. Only an
-unknown group no known reader can count toward is held, once per head, as `author family unknown`.
-The review runner is a home setting, never a path in this script: FM_REVIEW_RUNNER, else the first
-non-comment line of config/review-runner. Unset, relative or not executable makes no request and records one
-`review runner unavailable: <why>` line per head.
+then its `fallback` entries. Which models can count toward an owed read comes only from the plan: a model
+counts toward an owed known family when its family lies outside that family's `known_reader_outside` list
+(the family itself on a PR one known family built, none on a mixed PR), and toward an unknown group when
+it lies outside that group's `reader_outside` list. The reader is chosen in the plan's `prefer_outside`
+order: first a model outside every author family, then one outside every ship family (so on a PR whose
+other family only made pipeline fixes, that family reads the ship worker's code), then any covering
+model; within one step the model that covers most is taken, rule order breaking a tie. So a PR built by
+two or more known families gets one read from outside every author family when such a model is left,
+and otherwise one read by an author family, which bin/fm-review-record.py counts for the whole PR. An
+unrecorded pipeline family under the one-reader relief gets one read outside every ship family, and any
+other unknown group gets reads from two different known families, one at a time. Only an unknown group no
+known reader can count toward is held, once per head, as `author family unknown`.
+The review runner is FM_REVIEW_RUNNER, else the first non-comment line of config/review-runner, else the
+tracked bin/fm-review-runner.py. A config line reading `off`, an unreadable config file, or a relative or
+not executable path makes no request and records one `review runner unavailable: <why>` line and check wake
+per head; a path that cannot run never falls through to the tracked runner. `runner-check`, which
+bin/fm-bootstrap.sh runs at every session start, prints a REVIEW_RUNNER diagnostic while any registered
+ship PR has no usable runner.
 
 Everything durable is under <state>/.pr-auto-review/: <task>.json is the sidecar (request, outstanding
 read, verdict, merge attempt, events, next due time) and <task>.d/ holds one directory per request with
-the review pack the runner reads, its lock and its report. The pack's diff is used only when the PR
+the review pack the runner reads (contract.md, pr.diff, ci-evidence.md, target.md with the PR URL, head,
+base, title and verbatim body the forge reports at the reviewed head, and records.md, a copy of
+data/<task>/records.md when it exists), its lock and its report. The pack's diff is used only when the PR
 head fm-review-diff.sh fetched is the head being read. When a new head follows a recorded FAIL on an
 earlier head of the same PR without an intervening PASS or captain-word, the pack carries a scoped
 closure-check header and the prior FAIL report at the top of contract.md plus the incremental fix diff
 in closure-diff.patch (when the prior head is locally reachable), so re-reviews verify prior blockers
-and fix-introduced regressions rather than re-auditing unchanged code. Consecutive failed heads on one
-PR are bounded by FM_PR_AUTO_REVIEW_MAX_FAIL_ROUNDS (default 3; 0 disables the cap): once that many
-distinct prior heads failed in a row without an intervening PASS or captain-word, a newer head is held
-once for Main with a check wake instead of dispatching another automatic read. The reader runs detached
+and fix-introduced regressions rather than re-auditing unchanged code. Consecutive failed heads never stop
+the reads: once FM_PR_AUTO_REVIEW_MAX_FAIL_ROUNDS (default 3; 0 turns the notice off) distinct prior heads
+failed in a row without an intervening PASS or captain-word, a newer head still gets its closure-scoped read
+and Main gets one informational check wake for that head. The reader runs detached
 under a flock the sidecar test can probe, so a restart neither loses a read nor repeats it. Outcomes are
 sidecar events (read requested, verdict recorded, queued, merged with the full PR URL, fail, held with
 its reason, no eligible reader, runner unavailable) and, for every lasting hold, one check wake per head
@@ -78,23 +93,42 @@ A report is accepted only when its raw first line is exactly `VERDICT: <PASS|FAI
 (the rule `fm-review-record.py review` applies), its last line is `VERDICT: <same word>`, and the three
 facts each stand on a line that names the fact followed by yes or no: `loosens a deny or allow list`,
 `widens what a guard permits`, `touches customer data, billing or spend`. A PASS missing a fact is
-unusable. The runner asks the reader for one line exactly `Protected class: yes - <why>` or
-`Protected class: no - <why>`: yes, a missing line or a malformed one holds the merge for Main, and only
-no lets a covering PASS merge; a `protected=<class>` field in the task's meta also holds it.
+unusable. A PASS must also grade every Definition Of Done item id of the read's contract exactly once, on a
+line `DoD <id>: <grade>` with one of the assess-done-and-grade skill's grades (Passed, Failed, Unverified,
+Blocked, or Planned for a part only a later stage can show). The contract decides what may be deferred: a
+mandatory id due now must be Passed, a mandatory id the contract marks `Stage: after-merge` may be Passed or
+Planned, and a supporting id may carry any grade; otherwise the PASS is unusable and the model is burned. A
+recorded PASS names its Planned ids in its event and its sidecar attempt, as evidence still owed. That checks
+the report's form against the contract, never its substance. The runner asks the reader for one line exactly
+`Protected class: yes - <why>` or `Protected class: no - <why>`, the protected classes being destructive and
+irreversible changes. A PASS whose line is missing or malformed is not recorded: the same reader is asked
+once more for the line, with a note at the top of contract.md, and a second such read is unusable, so the
+next model is asked. Yes holds the merge for Main, and only no lets a covering PASS merge; a `protected=<class>`
+field in the task's meta naming a protected class also holds it.
 When `fm-review-record.py verify --json` is satisfied directly by an in-gate `no-mistakes` review
 certification (`source: "no-mistakes"`, `protected_class: "no"`), `protected_reasons` accepts that answer
 when `review-records.jsonl` has no rows at the read head while still enforcing `meta["protected"]` and any
 external review rows recorded for that head, proceeding directly to `bin/fm-pr-merge.sh` with zero runner
 invocations. When `verify --json` reports `error.kind == "not-qualified"` with
-`error.code == "protected_class"`, the head is held for Main before planning or calling `config/review-runner`. The model
-that served a read is read only from one runner stdout line exactly `served-model: <model id>`; with
-none the read is never recorded, the head is held as `served model unknown` for Main, and no further
-read is requested for it. Main's runner prints that line only when one model served every reply and
-prints nothing otherwise, so a read it cannot vouch for holds for Main.
+`error.code == "protected_class"`, the head is held for Main before planning or calling `config/review-runner`. The models
+that served a read are read only from runner stdout lines exactly `served-model: <model id>`, one per model
+that served a reply. Each served model is recorded as its own review row. One served model counts toward the
+groups the plan's rule gives it; a read several models served counts only toward groups of known authors that
+no serving family shares. A read with no such line names no model, so it is unusable: a PASS burns that model
+and the next one is asked, and a FAIL still ends the head at fail.
 Before any reader is dispatched the contract must be complete: a non-empty brief.md, at least one
 non-empty Definition Of Done (the brief's `## Definition Of Done (task)` section, the file its unfenced in-section
 `DoD file:` line names under data/, or data/dod/<task>.md, all read through bin/fm-dod-lib.sh's section reader) and
 that named file; otherwise the head is held as `review pack not built: contract source missing: <names>` and nothing runs.
+Those Definition Of Done sources must name at least one item id, read by bin/fm-dod-lib.sh's fm_dod_item_ids;
+otherwise the head is held as `review pack not built: contract has no DoD item ids`, followed by `: <problem>` with the
+first problem a read reported, such as a parse that did not finish, before any reader is asked,
+no model is burned, and the merge is Main's. When they name ids, any source whose read reports a problem, because an
+item in it is malformed or its parse did not finish, holds the head the same way as `review pack not built: Definition Of Done has a malformed item: <problem>`,
+even when that source names no id and another names some, so a PASS is never checked against a subset of the items;
+a repaired contract is read on the same head. The pack's dod-items.txt lists the ids, one `<tier> <stage> <id>`
+line each with tier mandatory or supporting and stage now or after-merge, and the request records them for
+the grade check.
 The protected-class decision reads every review row recorded for the exact head, whoever recorded it
 (for a PASS verify carried from an earlier head, the rows of that reviewed head, whose change is the same):
 any yes, missing or malformed answer, any report that is gone or no longer matches its recorded digest,
@@ -125,13 +159,15 @@ RULE_PREFIX = "Isolated independent quality review"
 PR_URL = re.compile(r"https://github\.com/([A-Za-z0-9-]+)/([A-Za-z0-9._-]+)/pull/([1-9][0-9]*)")
 SHA = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 GREEN_STATES = ("CLEAN", "HAS_HOOKS")
-CLASSES = ("destructive", "irreversible", "security-sensitive")
+CLASSES = ("destructive", "irreversible")
 FACTS = (("loosens_deny_allow_list", r"loosens\s+a\s+deny\s+or\s+allow[\s-]*list"),
          ("widens_guard", r"widens\s+what\s+a\s+guard\s+permits"),
          ("customer_data_billing_spend", r"touches\s+customer\s+data,?\s+billing\s+or\s+spend"))
+# The assess-done-and-grade skill's criterion grades; Planned is its label for a later stage's part.
+GRADES = ("Passed", "Failed", "Unverified", "Blocked", "Planned")
 # A cadence, not a bound on any work: a head with nothing to do costs one forge read per interval.
 INTERVAL = int(os.environ.get("FM_PR_AUTO_REVIEW_INTERVAL", "120") or 0)
-MERGE_RETRY = int(os.environ.get("FM_PR_AUTO_REVIEW_MERGE_RETRY", "600") or 0)
+# A notice threshold, never a stop: past it every read still runs and Main gets one informational wake per head.
 MAX_FAIL_ROUNDS = int(os.environ.get("FM_PR_AUTO_REVIEW_MAX_FAIL_ROUNDS", "3") or 0)
 PRIOR_REPORT_MAX_BYTES = 65536
 
@@ -274,7 +310,7 @@ def flush_wakes(home, task, side):
 
 
 def gh_view(url):
-    fields = "state,isDraft,mergeable,mergeStateStatus,headRefOid,baseRefName,baseRefOid,statusCheckRollup"
+    fields = "state,isDraft,mergeable,mergeStateStatus,headRefOid,baseRefName,baseRefOid,statusCheckRollup,title,body"
     result = run(["gh", "pr", "view", url, "--json", fields])
     try:
         view = json.loads(result.stdout) if result.returncode == 0 else None
@@ -407,22 +443,48 @@ def ready_reason(url, view):
 
 
 def runner_path(home):
+    """(path, why not): FM_REVIEW_RUNNER, else config/review-runner's first non-comment line, else the tracked runner."""
     path = os.environ.get("FM_REVIEW_RUNNER", "").strip()
     if not path:
         try:
-            for line in (home.config / "review-runner").read_text(encoding="utf-8").splitlines():
-                if line.strip() and not line.lstrip().startswith("#"):
-                    path = line.strip()
-                    break
+            lines = (home.config / "review-runner").read_text(encoding="utf-8").splitlines()
+        except FileNotFoundError:
+            lines = []
         except (OSError, UnicodeError):
-            pass
-    if not path:
-        return None, "FM_REVIEW_RUNNER and config/review-runner are both unset"
+            return None, "config/review-runner is unreadable"
+        path = next((line.strip() for line in lines if line.strip() and not line.lstrip().startswith("#")), "")
+        if path == "off":
+            return None, "config/review-runner is off"
+        path = path or str(BIN / "fm-review-runner.py")
     if not os.path.isabs(path):
         return None, f"{path} is not an absolute path"
     if not (os.path.isfile(path) and os.access(path, os.X_OK)):
         return None, f"{path} is not an executable file"
     return path, ""
+
+
+def reviewable(meta):
+    """Whether a pass acts on this task record: a ship in a PR mode that records a GitHub pr=."""
+    return (meta is not None and meta.get("kind") == "ship" and meta.get("mode") in ("no-mistakes", "direct-PR")
+            and bool(PR_URL.fullmatch(meta.get("pr", ""))))
+
+
+def runner_check(home):
+    """The session-start diagnostic for bin/fm-bootstrap.sh: None, or why this home's registered PRs get no read.
+
+    When FM_REVIEW_RUNNER and config/review-runner are unset, the tracked bin/fm-review-runner.py provides
+    automatic review; when an explicit runner setting is `off`, unreadable, relative, or not executable while
+    registered ship PRs exist, session start reports it besides the per-head event and wake a pass records.
+    """
+    _, why = runner_path(home)
+    if not why:
+        return None
+    tasks = sorted(path.stem for path in home.state.glob("*.meta") if reviewable(read_meta(home, path.stem)))
+    if not tasks:
+        return None
+    named = ", ".join(tasks[:5]) + (f" and {len(tasks) - 5} more" if len(tasks) > 5 else "")
+    return (f"review runner unavailable: {why}; {len(tasks)} registered ship PR(s) get no automatic review ({named}); "
+            "name an absolute executable runner in FM_REVIEW_RUNNER or config/review-runner")
 
 
 def candidate_models(home):
@@ -440,20 +502,33 @@ def candidate_models(home):
     return tiers, ""
 
 
-def choose_reader(tiers, tried, needs):
-    """The first tier's model covering most owed needs (name -> families its reader must lie outside), rule order breaking a tie; None when none covers any."""
-    for models in tiers:
-        best = None
-        for model_id in models:
-            fam = family(model_id)
-            if model_id in tried or fam == "unknown":
-                continue
-            covers = sorted(need for need, outside in needs.items() if fam not in outside)
-            if covers and (best is None or len(covers) > len(best[1])):
-                best = (model_id, covers)
-        if best:
-            return best
+def choose_reader(tiers, tried, needs, prefer):
+    """(model, needs it covers) for the next read; None when no untried known model covers any owed need.
+
+    needs maps each owed need to the families its reader must lie outside. prefer lists family sets best
+    first (the plan's prefer_outside): a model outside the first set is taken before one outside the next,
+    and any covering model comes last. Within one step the first tier's model covering most is taken,
+    rule order breaking a tie.
+    """
+    for outside in [*prefer, set()]:
+        for models in tiers:
+            best = None
+            for model_id in models:
+                fam = family(model_id)
+                if model_id in tried or fam == "unknown" or fam in outside:
+                    continue
+                covers = sorted(need for need, excluded in needs.items() if fam not in excluded)
+                if covers and (best is None or len(covers) > len(best[1])):
+                    best = (model_id, covers)
+            if best:
+                return best
     return None
+
+
+def owed(plan):
+    """The (group, family, reader_outside) reads a plan still owes; a recorded read that removes none counted for nothing."""
+    return {(item["group"], fam, tuple(item.get("reader_outside", ())) if fam == "unknown" else ())
+            for item in plan["uncovered"] for fam in item["families"]}
 
 
 def author_plan(home, task, url, sha, base):
@@ -537,6 +612,67 @@ def parse_report(path, sha):
     return verdict, facts, protected, None
 
 
+def dod_item_ids(texts):
+    """(ids, problem): ids maps each Definition Of Done item id in texts ((text, inline|file) pairs) to its {tier, stage}
+    as fm_dod_item_ids reads them, and problem is None or why the contract cannot be read whole.
+
+    Any source whose parse reports a problem (status 2, with or without ids of its own) makes a contract that names ids
+    unreadable, named by the first problem reported, so a PASS is never checked against a subset of the items, even when
+    another source supplies the ids. A contract that names no id at all is `contract has no DoD item ids`, followed by
+    that first problem when a parse reported one, so a failed or malformed read is never taken for an empty contract.
+    When two sources name one id, mandatory wins over supporting and a stage due now over after-merge.
+    """
+    ids, problem, script = {}, None, '. "$1/fm-dod-lib.sh" || exit 3; fm_dod_item_ids "$2" "$3"'
+    for text, scope in texts:
+        done = run(["bash", "-c", script, "fm-pr-auto-review", str(BIN), text, scope])
+        if done.returncode == 2 and problem is None:
+            problem = next((line.strip() for line in done.stderr.splitlines() if line.strip()), "a problem it did not name")[:200]
+        if done.returncode not in (0, 1, 2):
+            return ids, "the Definition Of Done reader (bin/fm-dod-lib.sh) failed"
+        for line in done.stdout.splitlines():
+            parts = line.split(" ", 2)
+            if len(parts) != 3:
+                continue
+            tier, stage, ident = parts
+            known = ids.setdefault(ident, {"tier": tier, "stage": stage})
+            if tier == "mandatory":
+                known["tier"] = tier
+            if stage == "now":
+                known["stage"] = stage
+    if problem is None:
+        return ids, None
+    return ids, f"Definition Of Done has a malformed item: {problem}" if ids else f"contract has no DoD item ids: {problem}"
+
+
+def dod_grades(path, ids):
+    """(problem, planned): problem is None when the report grades every id once and every mandatory id as its stage allows.
+
+    A grade is a line `DoD <id>: <grade>` with one of GRADES. A mandatory id due now must be Passed, a mandatory id
+    the contract marks `Stage: after-merge` may also be Planned, and a supporting id may carry any grade. planned
+    lists the ids graded Planned. This checks the report's form against the contract, not its substance.
+    """
+    if not ids:
+        return "the read has no recorded Definition Of Done item ids", []
+    try:
+        lines = Path(path).read_text(encoding="utf-8").splitlines()[1:]
+    except (OSError, UnicodeError):
+        return "the report is unreadable", []
+    problems, planned = [], []
+    for ident, item in ids.items():
+        line = re.compile(rf"\W*DoD\s+[*_`]*{re.escape(ident)}[*_`]*\s*[:|][\s*_`]*({'|'.join(GRADES)})\b", re.IGNORECASE)
+        found = [match.group(1).capitalize() for match in map(line.match, lines) if match]
+        allowed = {"Passed", "Planned"} if item.get("stage") == "after-merge" else {"Passed"}
+        if not found:
+            problems.append(f"{ident} is not graded")
+        elif len(found) > 1:
+            problems.append(f"{ident} is graded more than once ({', '.join(found)})")
+        elif item.get("tier") != "supporting" and found[0] not in allowed:
+            problems.append(f"mandatory {ident} ({'after-merge' if len(allowed) > 1 else 'due now'}) is {found[0]}")
+        elif found[0] == "Planned":
+            planned.append(ident)
+    return (f"PASS report does not pass every DoD item: {'; '.join(problems)}" if problems else None), planned
+
+
 def read_status(att):
     """'running' while the detached reader holds its lock, 'done' once it wrote its result, else why it ended without one."""
     adir = Path(att["dir"]).parent / (Path(att["dir"]).name + ".run")
@@ -595,10 +731,12 @@ def collect(home, task, url, sha, base, side, meta):
             outcome = json.loads(result_path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             outcome = {}
-        served = outcome.get("served_model")
-        named = served or model_id
+        served = outcome.get("served_models")
+        if not isinstance(served, list):  # a result written before every served model was kept
+            served = [outcome["served_model"]] if outcome.get("served_model") else []
+        named = ", ".join(served) or model_id
         report = outcome.get("report") or ""
-        verdict, facts, _, problem = parse_report(report, sha) if report else (None, {}, None, "the runner wrote no report")
+        verdict, facts, protected, problem = parse_report(report, sha) if report else (None, {}, None, "the runner wrote no report")
         quota = " (usage limit reached)" if "usage_limit_reached" in str(outcome.get("tail", "")) else ""
         exited = outcome.get("rc", 0)
         att["exited"] = exited
@@ -613,68 +751,129 @@ def collect(home, task, url, sha, base, side, meta):
             burn(att, model_id, f"read of {sha[:12]} by {named} unusable: {problem}{quota}", problem + quota)
             continue
         if not served:
-            att.update(state="returned", report=report, verdict=verdict)
-            head["outcome"] = {"kind": "served-model-unknown", "detail": report}
-            phase(side, sha, "held", f"served model unknown for the read requested from {model_id}, report {report}")
-            emit(home, task, side, sha, "served-model-unknown",
-                 f"held: served model unknown at {sha[:12]}: the runner printed no 'served-model:' line for the read requested from {model_id}, report {report}",
-                 f"served model unknown for the read of {sha[:12]} requested from {model_id}; not recorded, report {report}, the merge is Main's")
+            # No model can be named, so no family can be judged: the read is unusable and the next model is asked.
+            why = "the runner printed no 'served-model:' line"
+            if verdict == "FAIL":
+                stand_failed(att, model_id, report, why)
+            else:
+                burn(att, model_id, f"read of {sha[:12]} requested from {model_id} unusable: {why}{quota}", why + quota)
             continue
-        att.update(report=report, verdict=verdict, actual_model=served, exited=exited)
+        att.update(report=report, verdict=verdict, actual_models=served, exited=exited)
         if verdict == "INCOMPLETE":
             att["state"] = "returned"
             head["outcome"] = {"kind": "incomplete", "detail": report}
             phase(side, sha, "held", f"review INCOMPLETE, report {report}")
-            emit(home, task, side, sha, "incomplete", f"held: review INCOMPLETE at {sha[:12]} by {served}, report {report}",
-                 f"INCOMPLETE read of {sha[:12]} by {served}; missing evidence or decision is in {report}")
+            emit(home, task, side, sha, "incomplete", f"held: review INCOMPLETE at {sha[:12]} by {named}, report {report}",
+                 f"INCOMPLETE read of {sha[:12]} by {named}; missing evidence or decision is in {report}")
             continue
         if len(facts) < 3:
             if verdict == "FAIL":
-                stand_failed(att, served, report, "the report states no clear yes or no for every fact")
+                stand_failed(att, named, report, "the report states no clear yes or no for every fact")
             else:
                 names = ", ".join(k for k, _ in FACTS if k not in facts)
                 reason = f"PASS report states no clear yes or no for: {names}"
-                burn(att, model_id, f"read of {sha[:12]} by {served} unusable: {reason}", reason)
+                burn(att, model_id, f"read of {sha[:12]} by {named} unusable: {reason}", reason)
+            continue
+        if verdict == "PASS" and protected in ("missing", "malformed"):
+            # The reader is asked again for the line; a second read without it is unusable and the next model is asked.
+            reason = f"the 'Protected class:' line is {protected}"
+            if att.get("reasked"):
+                burn(att, model_id, f"read of {sha[:12]} by {named} unusable: {reason} again", f"{reason} again")
+            else:
+                att.update(state="reask", reason=reason)
+                emit(home, task, side, sha, f"reask:{model_id}", f"read of {sha[:12]} by {named}: {reason}; asking {model_id} again for it")
+            continue
+        reason, planned = dod_grades(report, att.get("dod")) if verdict == "PASS" else (None, [])
+        if reason:
+            burn(att, model_id, f"read of {sha[:12]} by {named} unusable: {reason}", reason)
             continue
         plan, why = author_plan(home, task, url, sha, base)
         if plan is None:
             if verdict == "FAIL":
-                stand_failed(att, served, report, why)
+                stand_failed(att, named, report, why)
             else:
                 burn(att, model_id, f"held: cannot record the PASS of {sha[:12]}: {why}", why, f"plan:{why}", f"cannot record the PASS of {sha[:12]}: {why}")
             continue
-        reader_family = family(served)
-        covered = sorted(g for g, authors in plan["groups"].items() if any(a["family"] != reader_family for a in authors))
-        if not covered and verdict == "PASS":
-            reason = f"reader family {reader_family} covers none of the author groups"
-            burn(att, model_id, f"read of {sha[:12]} by {served} covers nothing: {reason}", reason)
-            continue
-        # A FAIL counts whatever the reader's family, so it names every group it read.
-        covered = covered or sorted(plan["groups"])
-        newest = latest_review(home, url)
-        if not (newest and newest.get("head") == sha and newest.get("report") == report and newest.get("verdict") == verdict):
-            groups = {g: sorted({a["model"] for a in authors}) for g, authors in plan["groups"].items()}
+        if len(served) == 1:
+            # The reader read the whole diff, so its verdict names every group; the record owner alone judges what it covers.
+            covered = sorted(plan["groups"])
+        else:
+            covered = covered_groups(plan["groups"], [family(m) for m in served])
+            if not covered and verdict == "PASS":
+                reason = f"reader families {','.join(sorted({family(m) for m in served}))} cover none of the author groups"
+                burn(att, model_id, f"read of {sha[:12]} by {named} covers nothing: {reason}", reason)
+                continue
+            # A FAIL counts whatever the reader's family, so it names every group it read.
+            covered = covered or sorted(plan["groups"])
+        # One row per served model, each naming the groups covered by the read.
+        already = recorded_readers(home, url, sha, report, verdict)
+        groups = {g: sorted({a["model"] for a in authors}) for g, authors in plan["groups"].items()}
+        why = ""
+        recorded_now = False
+        for served_model in served:
+            if served_model in already:
+                continue
+            recorded_now = True
             command = [sys.executable, str(BIN / "fm-review-record.py"), "review", "--pr", url, "--head", sha,
-                       "--verdict", verdict, "--reader-model", served, "--author-groups", json.dumps(groups),
+                       "--verdict", verdict, "--reader-model", served_model, "--author-groups", json.dumps(groups),
                        "--covered-groups", json.dumps(covered), "--report", report]
             for key, _ in FACTS:
                 command += [f"--{key.replace('_', '-')}", facts[key]]
             recorded = run(command, home)
             if recorded.returncode != 0:
                 why = f"the record owner did not record it: {(recorded.stdout or recorded.stderr).strip()[:200]}"
-                if verdict == "FAIL":
-                    stand_failed(att, served, report, why)
-                else:
-                    burn(att, model_id, f"read of {sha[:12]} by {served} unusable: {why}", why, "record:PASS",
-                         f"could not record the PASS of {sha[:12]} by {served}: {why}")
-                continue
+                break
+        if why:
+            if verdict == "FAIL":
+                stand_failed(att, named, report, why)
+            else:
+                burn(att, model_id, f"read of {sha[:12]} by {named} unusable: {why}", why, "record:PASS",
+                     f"could not record the PASS of {sha[:12]} by {named}: {why}")
+            continue
         if verdict == "FAIL":
-            stand_failed(att, served, report)
-        else:
-            att["state"] = "recorded"
-            emit(home, task, side, sha, f"recorded:{served}", f"verdict recorded: PASS for {sha[:12]} by {served}, report {report}")
+            stand_failed(att, named, report)
+            continue
+        # The plan already holds a PASS an earlier pass recorded, so only a PASS recorded now is judged:
+        # one that removed no owed read is burned.
+        after = author_plan(home, task, url, sha, base)[0] if recorded_now else None
+        if after is not None and owed(plan) and not owed(plan) - owed(after):
+            reason = f"its recorded PASS (reader family {','.join(sorted({family(m) for m in served}))}) leaves every owed read owed"
+            burn(att, model_id, f"read of {sha[:12]} by {named} covers nothing: {reason}", reason)
+            continue
+        att["state"] = "recorded"
+        if planned:
+            att["planned"] = planned
+        planned_note = f"; Planned, evidence still owed: {', '.join(planned)}" if planned else ""
+        emit(home, task, side, sha, f"recorded:{named}", f"verdict recorded: PASS for {sha[:12]} by {named}, report {report}{planned_note}")
     side.save()
     return outstanding
+
+
+def covered_groups(groups, reader_families):
+    """The author groups a read counts toward, judged on the family of every model that served it.
+
+    One served model keeps the plan's rule: a group counts when some author's family is not the reader's, and
+    the verifier then applies its own per-family rule. A read several models served counts only toward groups of
+    known authors that no serving family shares, so every row recorded for it is independent of every author.
+    """
+    if len(reader_families) == 1:
+        return sorted(g for g, authors in groups.items() if any(a["family"] != reader_families[0] for a in authors))
+    if "unknown" in reader_families:
+        return []
+    return sorted(g for g, authors in groups.items()
+                  if authors and not {a["family"] for a in authors} & ({"unknown"} | set(reader_families)))
+
+
+def recorded_readers(home, url, sha, report, verdict):
+    """Reader models already recorded for this exact report, so a repeated pass records none of them twice."""
+    record = load_record_module()
+    try:
+        with record.ledger(False, home.home) as fd:
+            _, rows = record.newest(fd, record.canonical_pr(url))
+    except (record.RecordError, OSError, ValueError):
+        return set()
+    return {row.get("reader_model") for row in rows if row.get("kind") == "review" and row.get("head") == sha
+            and row.get("report") == report and row.get("verdict") == verdict}
 
 
 def brief_dod(brief):
@@ -758,8 +957,12 @@ def _verify_live_readiness_digests(home, task, record_dir, readiness_result, exp
     return None
 
 
-def contract_text_with_brief(home, task):
-    """(text, absent, brief_sha): same as contract_text plus exact sha256 of the packed brief.md bytes."""
+def contract_text_with_brief(home, task, dod_texts=None):
+    """(text, absent, brief_sha): same as contract_text plus exact sha256 of the packed brief.md bytes.
+
+    A dod_texts list receives each Definition Of Done source it packs as (text, scope) for fm_dod_item_ids:
+    the brief's own section as inline, a named or implicit DoD file as file.
+    """
     brief = home.data / task / "brief.md"
     data_root = Path(os.path.realpath(home.data))
     brief_real = Path(os.path.realpath(brief)) if os.path.lexists(str(brief)) else None
@@ -813,6 +1016,8 @@ def contract_text_with_brief(home, task):
         else:
             present, span, pointer = section
             dod = present and not pointer and bool(span.strip())
+            if dod and dod_texts is not None:
+                dod_texts.append((span, "inline"))
             target = Path(os.path.realpath(pointer)) if pointer else None
             if target is not None and data_root in target.parents:
                 sources.insert(0, (f"DoD file {target.name}", target))
@@ -873,6 +1078,8 @@ def contract_text_with_brief(home, task):
                 absent.append(name)
             continue
         dod = True
+        if dod_texts is not None:
+            dod_texts.append((body, "file"))
         if body not in seen:
             seen.add(body)
             parts.append(f"<!-- {name} -->\n{body}")
@@ -905,6 +1112,37 @@ def ci_text(sha, view):
         name = entry.get("name") or entry.get("context") or "(unnamed)"
         rows.append(f"- {name}: status={entry.get('status') or entry.get('state')} conclusion={entry.get('conclusion')}")
     return "\n".join(rows) + "\n"
+
+
+def target_text(url, sha, view):
+    """target.md: what the reader judges, as the forge reports it at the reviewed head, with the PR body verbatim."""
+    def field(name):
+        value = view.get(name)
+        return value if isinstance(value, str) else f"(the forge returned no {name})"
+    return "\n".join([
+        "# Review target",
+        "",
+        f"- Pull request: {url}",
+        f"- Head: {sha}",
+        f"- Base: {field('baseRefName')} at {field('baseRefOid')}",
+        f"- Title: {field('title')}",
+        "",
+        f"## Body at head {sha} (verbatim)",
+        "",
+        "",
+    ]) + field("body") + "\n"
+
+
+def copy_records(home, task, review_dir):
+    """Copy data/<task>/records.md, Main's messages to the worker, into the pack when it is a regular file."""
+    source = home.data / task / "records.md"
+    try:
+        if stat.S_ISREG(os.lstat(source).st_mode):
+            (review_dir / "records.md").write_bytes(source.read_bytes())
+            return
+    except OSError:
+        pass
+    (review_dir / "records.md").unlink(missing_ok=True)
 
 
 def prior_fail_streak(home, url, sha):
@@ -1034,7 +1272,7 @@ def check_guard_readiness(home, task, worktree, base, sha, author_families):
     return parsed, scope_meta, None
 
 
-def request_read(home, task, url, sha, base, side, meta, view, plan, model_id, covers, prior_fail=None):
+def request_read(home, task, url, sha, base, side, meta, view, plan, model_id, covers, prior_fail=None, reask=""):
     worktree, number = meta.get("worktree", ""), PR_URL.fullmatch(url).group(3)
     if not os.path.isabs(worktree):
         return "diff unavailable: the task records no absolute worktree"
@@ -1045,12 +1283,19 @@ def request_read(home, task, url, sha, base, side, meta, view, plan, model_id, c
         readiness_first, scope_first, problem = check_guard_readiness(home, task, worktree, base, sha, author_families)
         if problem:
             return problem
-    contract, absent, packed_brief_sha = contract_text_with_brief(home, task)
+    dod_texts = []
+    contract, absent, packed_brief_sha = contract_text_with_brief(home, task, dod_texts)
     if absent:
         return f"contract source missing: {', '.join(absent)}"
+    dod_ids, unreadable = dod_item_ids(dod_texts)
+    if unreadable:
+        return unreadable
+    if not dod_ids:
+        return "contract has no DoD item ids"
     contract_base = contract
     runner, _ = runner_path(home)
-    review_dir = home.root / f"{task}.d" / f"{sha[:12]}-{slug(model_id)}"
+    # A repeat read gets its own pack, so the first read's report and result stay as they were.
+    review_dir = home.root / f"{task}.d" / (f"{sha[:12]}-{slug(model_id)}" + ("-again" if reask else ""))
     review_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
     pulled = f"refs/fm-review/pull/{number}/head"
     run(["git", "-C", worktree, "update-ref", "-d", pulled])
@@ -1063,12 +1308,25 @@ def request_read(home, task, url, sha, base, side, meta, view, plan, model_id, c
         return f"diff unavailable: the PR head fm-review-diff.sh fetched is {fetched[:12] or 'none'}, not {sha[:12]}"
     if prior_fail is not None:
         contract = closure_pack_section(worktree, sha, review_dir, prior_fail) + "\n\n" + contract
+    if reask:
+        contract = "\n".join([
+            "<!-- protected-class-reask -->",
+            f"# Protected-class answer needed for {sha}",
+            "",
+            f"The previous read of this head returned a PASS whose report could not be used because {reask}.",
+            "The report must carry exactly one line `Protected class: yes - <why>` or `Protected class: no - <why>`.",
+            "The protected classes are destructive and irreversible changes.",
+        ]) + "\n\n" + contract
     (review_dir / "pr.diff").write_text(diff.stdout, encoding="utf-8")
     (review_dir / "contract.md").write_text(contract, encoding="utf-8")
     (review_dir / "ci-evidence.md").write_text(ci_text(sha, view), encoding="utf-8")
+    (review_dir / "dod-items.txt").write_text(
+        "".join(f"{item['tier']} {item['stage']} {ident}\n" for ident, item in dod_ids.items()), encoding="utf-8")
     again = gh_view(url)
     if not again or again["headRefOid"] != sha:
         return "the head moved while the review pack was built"
+    (review_dir / "target.md").write_text(target_text(url, sha, again), encoding="utf-8")
+    copy_records(home, task, review_dir)
     # Cooperative-writer pre-dispatch freshness check (no blocking lock so exempt-p12
     # and read-only task dirs are never delayed or broken; unsynchronized external OS
     # writers racing Popen are outside userspace scope).
@@ -1092,7 +1350,8 @@ def request_read(home, task, url, sha, base, side, meta, view, plan, model_id, c
                "closure_of": prior_fail["head"] if prior_fail is not None else None}
     write_atomic(run_dir / "request.json", json.dumps(request, indent=1) + "\n")
     head = side.head(sha)
-    head["attempts"][model_id] = {"state": "requested", "at": request["at"], "dir": str(review_dir), "covers": covers}
+    head["attempts"][model_id] = {"state": "requested", "at": request["at"], "dir": str(review_dir), "covers": covers,
+                                  "dod": dod_ids}
     side.save()
     lock = open(run_dir / "lock", "a+")
     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -1115,19 +1374,18 @@ def read_worker(run_dir, fd):
     done = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, text=True, check=False,
                           pass_fds=(int(fd),))
     out = (done.stdout or "") + (done.stderr or "")
-    served = re.findall(r"(?m)^served-model: (\S+)$", done.stdout or "")
+    served = list(dict.fromkeys(re.findall(r"(?m)^served-model: (\S+)$", done.stdout or "")))
     report = Path(request["dir"]) / "review.md"
     write_atomic(run_dir / "result.json", json.dumps({
-        "rc": done.returncode, "served_model": served[0] if len(served) == 1 else None, "tail": out[-3000:],
+        "rc": done.returncode, "served_models": served, "tail": out[-3000:],
         "report": str(report) if report.is_file() and report.stat().st_size else ""}) + "\n")
 
 
 def step(home, task):
     meta = read_meta(home, task)
-    url = (meta or {}).get("pr", "")
-    if (meta is None or meta.get("kind") != "ship" or meta.get("mode") not in ("no-mistakes", "direct-PR")
-            or not PR_URL.fullmatch(url)):
+    if not reviewable(meta):
         return
+    url = meta["pr"]
     home.root.mkdir(mode=0o700, parents=True, exist_ok=True)
     guard = open(home.root / f"{task}.lock", "a+")
     try:
@@ -1232,7 +1490,8 @@ def advance(home, task, url, meta, side):
     for item in plan["uncovered"]:
         for fam in item["families"]:
             if fam != "unknown":
-                needs[fam] = {fam}
+                # The record owner names who can cover this family; the same family owed in two groups keeps both limits.
+                needs[fam] = needs.get(fam, set()) | set(item["known_reader_outside"][fam])
             elif "reader_outside" in item:
                 needs[f"unknown:{item['group']}"] = set(item["reader_outside"])
             else:
@@ -1257,12 +1516,11 @@ def advance(home, task, url, meta, side):
         return
     failed_heads, prior_fail = prior_fail_streak(home, url, sha)
     if MAX_FAIL_ROUNDS > 0 and len(failed_heads) >= MAX_FAIL_ROUNDS:
+        # Information only: the closure-scoped read of this head proceeds, and nothing waits on Main.
         short_heads = ",".join(h[:12] for h in failed_heads)
-        reason = f"review loop cap reached ({len(failed_heads)} consecutive failed heads: {short_heads})"
-        phase(side, sha, "held", reason)
-        emit(home, task, side, sha, "review-loop-cap", f"held: {reason} at {sha[:12]}; Main decides next step",
-             f"{url} hit the review loop cap at {sha[:12]} ({len(failed_heads)} consecutive failed heads: {short_heads}); no further automatic review requested, Main decides next step")
-        return
+        note = f"{len(failed_heads)} consecutive failed heads before {sha[:12]} ({short_heads})"
+        emit(home, task, side, sha, "review-loop-notice", f"note: {note}; the closure-scoped read continues",
+             f"{url}: {note}; for information only, the closure-scoped read of {sha[:12]} continues and nothing waits on Main")
     runner, why = runner_path(home)
     if not runner:
         phase(side, sha, "held", f"review runner unavailable: {why}")
@@ -1270,7 +1528,12 @@ def advance(home, task, url, meta, side):
              f"review runner unavailable: {why}; set FM_REVIEW_RUNNER or config/review-runner")
         return
     tiers, why = candidate_models(home)
-    pick = choose_reader(tiers, set(head["attempts"]), needs) if tiers else None
+    again = [model_id for model_id, att in head["attempts"].items() if att["state"] == "reask"]
+    if again:
+        pick = (again[0], head["attempts"][again[0]]["covers"])
+    else:
+        prefer = [set().union(*(item["prefer_outside"][step] for item in plan["uncovered"])) for step in (0, 1)]
+        pick = choose_reader(tiers, set(head["attempts"]), needs, prefer) if tiers else None
     if not pick:
         if tiers:
             # Only an exhaustion of the eligible models ends the head; a config read that fails is retried.
@@ -1279,7 +1542,11 @@ def advance(home, task, url, meta, side):
         phase(side, sha, "held", f"no eligible reader: {why}")
         emit(home, task, side, sha, f"no-eligible-reader:{why}", f"held: no eligible reader: {why}", f"no eligible reader at {sha[:12]}: {why}")
         return
-    problem = request_read(home, task, url, sha, base, side, meta, view, plan, pick[0], pick[1], prior_fail=prior_fail)
+    reask = head["attempts"][pick[0]]["reason"] if again else ""
+    problem = request_read(home, task, url, sha, base, side, meta, view, plan, pick[0], pick[1], prior_fail=prior_fail,
+                           reask=reask)
+    if again and not problem:
+        head["attempts"][pick[0]]["reasked"] = True
     if problem:
         phase(side, sha, "held", f"review pack not built: {problem}")
         emit(home, task, side, sha, f"pack:{problem}", f"held: review pack not built for {sha[:12]}: {problem}",
@@ -1352,9 +1619,6 @@ def merge(home, task, url, sha, side, meta, read_sha, outcome=None):
              f"held: {reason} at {sha[:12]}; the merge is Main's",
              f"{url} held: {reason}; not merged, Main decides it and takes a protected class to the captain")
         return
-    attempt = head.get("merge") or {}
-    if time.time() < attempt.get("next_at", 0):
-        return
     done = run([str(BIN / "fm-pr-merge.sh"), task, url], home)
     if done.returncode == 0 and re.search(rf"(?m)^verified: {re.escape(url)} is queued ", done.stdout):
         carry = merge_carry(done.stderr + done.stdout)
@@ -1371,7 +1635,8 @@ def merge(home, task, url, sha, side, meta, read_sha, outcome=None):
     output = [line.strip() for line in (done.stderr + done.stdout).splitlines() if line.strip()]
     errors = [line for line in output if line.startswith("error:")]
     reason = (errors[0][6:].strip() if errors else output[-1] if output else f"fm-pr-merge.sh exited {done.returncode}")[:240]
-    head["merge"] = {"next_at": int(time.time()) + MERGE_RETRY, "reason": reason}
+    # Not terminal and not backed off: the next pass, one interval later, calls the merge gate again.
+    head["merge"] = {"reason": reason}
     phase(side, sha, "held", f"merge not landed: {reason}")
     emit(home, task, side, sha, f"merge:{hashlib.sha256(reason.encode()).hexdigest()[:12]}", f"held: merge not landed at {sha[:12]}: {reason}",
          f"merge of {url} at {sha[:12]} did not land: {reason}")
@@ -1411,8 +1676,13 @@ def main(argv):
     if len(argv) == 4 and argv[1] == "_read":
         read_worker(argv[2], argv[3])
         return 0
+    if len(argv) == 2 and argv[1] == "runner-check":
+        note = runner_check(Home())
+        if note:
+            print(note)
+        return 1 if note else 0
     if len(argv) != 3 or argv[1] not in ("step", "state", "events") or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", argv[2]):
-        print("usage: fm-pr-auto-review.py step|state|events <task-id>", file=sys.stderr)
+        print("usage: fm-pr-auto-review.py step|state|events <task-id> | runner-check", file=sys.stderr)
         return 2
     home = Home()
     if argv[1] == "state":

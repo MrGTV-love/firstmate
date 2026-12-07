@@ -272,6 +272,48 @@ test_rendered_preflight_reports_size_against_fetched_base() {
   pass "fm-prepush-check: the rendered no-mistakes preflight reports size against the fetched base"
 }
 
+# A repository that ships the fast CI guards gets each one run against the
+# merge-base before its hooks; one failing guard still lets the others run, then
+# refuses the push before any hook.
+test_ci_guards_run_against_merge_base() {
+  local dir="$TMP_ROOT/ci-guards" fakebin="$TMP_ROOT/ci-guards-bin" log="$TMP_ROOT/ci-guards.log"
+  local hooks="$TMP_ROOT/ci-guards-hooks.log" base_sha script out rc
+  init_repo "$dir"
+  mkdir -p "$dir/bin"
+  for script in fm-pr-guards.sh fm-test-run.sh fm-lint.sh; do
+    cat > "$dir/bin/$script" <<EOF
+#!/usr/bin/env bash
+printf '%s %s\n' "\${0##*/}" "\$*" >> "$log"
+[ "\${FAIL_GUARD:-}" != "\${0##*/}" ] || { echo "CI says no"; exit 1; }
+EOF
+    chmod +x "$dir/bin/$script"
+  done
+  git -C "$dir" add bin
+  git -C "$dir" commit -q -m "ship guards"
+  git -C "$dir" update-ref refs/remotes/origin/main HEAD
+  base_sha=$(git -C "$dir" rev-parse HEAD)
+  add_branch_commit "$dir"
+  printf 'repos: []\n' > "$dir/.pre-commit-config.yaml"
+  make_runner_bin "$fakebin" "$hooks"
+
+  out=$(run_check "$dir" "$fakebin:$PATH"); rc=$?
+  expect_code 0 "$rc" "passing CI guards must pass (got: $out)"
+  [ "$(cat "$log")" = "fm-pr-guards.sh --base $base_sha
+fm-test-run.sh --check-coverage
+fm-lint.sh --changed-base $base_sha" ] || fail "each guard must run once against the merge-base (got: $(cat "$log"))"
+  assert_contains "$out" "CI_GUARD bin/fm-test-run.sh rc=0 secs=" "each guard must report its status and time"
+  [ -s "$hooks" ] || fail "hooks must run after the CI guards pass"
+
+  rm -f "$log" "$hooks"
+  out=$(FAIL_GUARD=fm-pr-guards.sh run_check "$dir" "$fakebin:$PATH"); rc=$?
+  expect_code 1 "$rc" "a failing CI guard must refuse the push (got: $out)"
+  assert_contains "$out" "CI says no" "the guard's own CI message must be printed"
+  assert_contains "$out" "CI_GUARD bin/fm-pr-guards.sh rc=1" "the failing guard must be named"
+  [ "$(wc -l < "$log" | tr -d ' ')" = 3 ] || fail "every guard must run after one fails (got: $(cat "$log"))"
+  [ ! -e "$hooks" ] || fail "hooks must not run after a CI guard failure"
+  pass "fm-prepush-check: CI guards run against the merge-base and refuse the push on failure"
+}
+
 test_help_and_parse
 test_non_git_dir_fails_closed
 test_no_precommit_config_exits_zero
@@ -283,6 +325,7 @@ test_explicit_base_ref
 test_size_is_reported_and_never_fails
 test_merge_with_current_base
 test_rendered_preflight_reports_size_against_fetched_base
+test_ci_guards_run_against_merge_base
 
 test_no_mistakes_preflight_prepush_and_seam_audit() {
   local brief_home="$TMP_ROOT/brief-home" default_brief stacked_brief

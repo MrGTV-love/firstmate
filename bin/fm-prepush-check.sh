@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# Report the diff size, check the merge with current base, and then run a
-# repository's local pre-push hooks against merge-base..HEAD before invoking
-# no-mistakes, so merges that conflict with current base and push-time hook
-# failures (complexity, scope-title, etc.) surface locally in seconds instead of
-# parking a full pipeline run or failing CI days later.
+# Report the diff size, check the merge with current base, run the repository's
+# own fast CI guards, and then run its local pre-push hooks against
+# merge-base..HEAD before pushing or invoking no-mistakes, so merges that
+# conflict with current base, guard and coverage-partition failures, and
+# push-time hook failures (complexity, scope-title, etc.) surface locally in
+# minutes instead of parking a full pipeline run or failing CI days later.
 #
 # Usage:
 #   fm-prepush-check.sh [--base <ref>] [-h|--help]
@@ -19,9 +20,16 @@
 #     merge-base..HEAD; binary files count 0) and prints the count and the 10
 #     largest files for the reviewer. Size is advisory and never fails the check.
 #   - Merge: runs `git merge-tree --write-tree <base> HEAD` (git 2.38+). A
-#     conflict prints the conflicting paths and exits 1 before any hook runs; a
-#     clean merge prints `merge_tree=<tree-id>` so callers can run CI-parity
-#     checks on that tree.
+#     conflict prints the conflicting paths and exits 1 before any guard or hook
+#     runs; a clean merge prints `merge_tree=<tree-id>` so callers can run
+#     CI-parity checks on that tree.
+#   - CI guards: when the checked repository ships them (firstmate does), runs
+#     its `bin/fm-pr-guards.sh --base <merge-base>`,
+#     `bin/fm-test-run.sh --check-coverage`, and
+#     `bin/fm-lint.sh --changed-base <merge-base>` - the fast checks its CI runs -
+#     printing each one's own output, then `CI_GUARD <script> rc=<n> secs=<n>`.
+#     All three run even after one fails; any failure exits 1 before any hook
+#     runs. A repository without a script skips that check.
 #   - Then exits 0 if the repo has no .pre-commit-config.yaml.
 #   - Prefers `uv run pre-commit` when `uv run pre-commit --version` succeeds;
 #     otherwise uses `pre-commit`.
@@ -36,8 +44,9 @@ usage() {
   cat <<'EOF'
 Usage: fm-prepush-check.sh [--base <ref>] [-h|--help]
 
-Report the current worktree's diff size, check its merge with base, then run its
-local pre-push hooks against merge-base..HEAD before starting a new no-mistakes run.
+Report the current worktree's diff size, check its merge with base, run the
+repository's own fast CI guards when it ships them, then run its local pre-push
+hooks against merge-base..HEAD before pushing or starting a new no-mistakes run.
 
 Options:
   --base <ref>   Base ref for merge-base and merge checks (default: origin/HEAD, origin/main, origin/master, main, master)
@@ -146,6 +155,24 @@ case "$MERGE_RC" in
     exit 1
     ;;
 esac
+
+GUARD_FAILED=0
+run_ci_guard() {  # <repo-relative script> <args...>
+  local script=$1 rc=0 start=$SECONDS
+  shift
+  [ -x "$script" ] || return 0
+  echo "fm-prepush-check: running $script $*"
+  "./$script" "$@" || rc=$?
+  echo "CI_GUARD $script rc=$rc secs=$((SECONDS - start))"
+  [ "$rc" -eq 0 ] || GUARD_FAILED=1
+}
+run_ci_guard bin/fm-pr-guards.sh --base "$BASE_SHA"
+run_ci_guard bin/fm-test-run.sh --check-coverage
+run_ci_guard bin/fm-lint.sh --changed-base "$BASE_SHA"
+if [ "$GUARD_FAILED" -ne 0 ]; then
+  echo "fm-prepush-check: FAIL: a CI guard above failed, so CI would fail the same way; fix it before pushing" >&2
+  exit 1
+fi
 
 if [ ! -f .pre-commit-config.yaml ]; then
   echo "fm-prepush-check: no .pre-commit-config.yaml in $TOPLEVEL; nothing to run"
