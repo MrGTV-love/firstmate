@@ -2342,6 +2342,7 @@ families_for_changed_path() {
       printf '%s\n' "__script__:fm-open-loops-batch.test.sh"
       printf '%s\n' "__script__:fm-open-loops-delivery.test.sh"
       printf '%s\n' "__script__:fm-watch-open-loops.test.sh"
+      printf '%s\n' "__script__:fm-custody.test.sh"
       ;;
     bin/fm-gh-rest.sh)
       # The conditional-read helper serves every REST reader.
@@ -2596,7 +2597,9 @@ families_for_changed_path() {
       ;;
     bin/fm-task-copy-lib.sh)
       # Which local copy a task record may name: fm-spawn's isolation guard
-      # (tangle guard), fm-teardown's record scan, and fm-control reassociate.
+      # (tangle guard), fm-teardown's record scan, and fm-control reassociate,
+      # and the content rule bin/fm-custody.sh proves with.
+      printf '%s\n' "__script__:fm-custody.test.sh"
       printf '%s\n' backend-dispatch
       printf '%s\n' pr-forge
       printf '%s\n' session-bootstrap
