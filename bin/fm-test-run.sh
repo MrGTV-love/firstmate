@@ -108,7 +108,11 @@
 #                   process-tree CPU progress, or at 6 hours, so a healthy but
 #                   slow suite keeps running and only a wedged one fails, as
 #                   exit 124 with a not ok line naming the script and its last
-#                   output line. A native Windows bash has no POSIX progress
+#                   output line. CPU counts as progress above the guard's idle
+#                   floor, so a wait loop that forks a probe every 0.1 s spends
+#                   enough CPU to keep running; such a wait needs its own
+#                   liveness condition (fm_test_wait_until --while-alive in
+#                   tests/lib.sh). A native Windows bash has no POSIX progress
 #                   runner and runs it unguarded.
 #                   --max-wall-ms is checked after the run and so cannot catch
 #                   a hang on its own.
