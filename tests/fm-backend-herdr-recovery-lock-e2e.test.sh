@@ -138,14 +138,17 @@ set -euo pipefail
 [ "$*" != pool-dir ] || { printf '%s\n' "$TEST_DIR/treehouse-pool"; exit 0; }
 if [ "${1:-}" = get ]; then
   shift
+  leased=0
   for a in "$@"; do
     case "$a" in
       --help|-h)
         printf 'Usage:\n  treehouse get [flags]\nFlags:\n  --lease\n  --lease-holder string\n'
         exit 0
         ;;
+      --lease) leased=1 ;;
     esac
   done
+  [ "$leased" = 1 ] || exit 1
   cwd=$(pwd -P)
   case "$cwd" in
     "$TEST_DIR"/project-*) lane=${cwd#"$TEST_DIR"/project-} ;;

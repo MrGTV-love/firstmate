@@ -130,7 +130,7 @@ if [ "\$MODE" = exits ]; then
   echo 'treehouse: simulated failure' >&2
   exit 1
 fi
-touch "\$LEASE"
+[ "\$MODE" = spawning ] || touch "\$LEASE"
 touch "\$ARRIVED"
 printf '%s\n' "\$DEST"
 exit 0

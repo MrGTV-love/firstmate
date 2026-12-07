@@ -6896,7 +6896,12 @@ spawn_acquire_pool_slot() {
     spawn_report_leased_copies >&2
     exit 1
   fi
-  spawn_acquire_bound_check
+  if [ -n "$SPAWN_ACQUIRE_T0" ] && [ $((SECONDS - SPAWN_ACQUIRE_T0)) -ge "$SPAWN_ACQUIRE_CEILING" ]; then
+    if spawn_treehouse_return_supports_if_holder; then
+      (cd "$PROJ_ABS" && treehouse return "$WT" --if-lease-holder "$ID" </dev/null >/dev/null 2>&1) || true
+    fi
+    spawn_acquire_bound_check
+  fi
   if spawn_slot_skipped "$WT"; then
     echo "error: treehouse get --lease returned copy '$WT' that this spawn already skipped; aborting acquisition" >&2
     spawn_report_leased_copies >&2
@@ -6924,7 +6929,7 @@ spawn_acquire_pool_slot() {
         echo "error: the pool state does not show copy $WT as one consistent record (${FM_TASK_COPY_SLOT_REASON:-state ${FM_TASK_COPY_SLOT_STATE:-unknown}}, ${FM_TASK_COPY_SLOT_ROWS:-0} row(s) for it); nothing was written to it and no claim was made; no worker admitted" >&2
         exit 1
         ;;
-      own)
+      own | ordinary)
         SPAWN_LEASED_WORKTREE=$WT
         ;;
     esac
