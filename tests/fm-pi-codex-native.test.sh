@@ -30,7 +30,7 @@ const nativePackage =
   process.env.PI_CODEX_NATIVE_PACKAGE ||
   path.join(homedir(), ".pi/agent/packages/pi-codex-native");
 const piVersion = execFileSync(process.env.FM_PI_BIN || "pi", ["--version"], {
-  encoding: "utf8", timeout: 10000,
+  encoding: "utf8",
 }).trim();
 let adapterVersion = "unknown";
 try {
@@ -118,18 +118,14 @@ const delay = (ms) => new Promise((r) => setTimeout(r, ms));
 let child,
   events = [],
   next = 1;
-async function wait(test, what, ms = 30000) {
-  const until = Date.now() + ms;
-  while (Date.now() < until) {
+async function wait(test, what) {
+  for (;;) {
     const result = test();
     if (result) return result;
     if (child?.exitCode != null)
       throw Error(`Pi exited while ${what}: ${child.err}`);
     await delay(50);
   }
-  throw Error(
-    `Timeout ${what}; ${child?.err}; ${JSON.stringify(events.slice(-5))}`,
-  );
 }
 const log = () => {
   try {

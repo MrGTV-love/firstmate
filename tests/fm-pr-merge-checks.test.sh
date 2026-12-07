@@ -821,7 +821,7 @@ test_a_record_made_unreadable_before_the_merge_refuses_it() {
 # refuses - including on this attended case, where the record is absent and
 # there is no away authority to read at all.
 test_merge_refuses_when_the_away_record_cannot_be_locked() {
-  local case_dir rc holder_pid i lock
+  local case_dir rc holder_pid lock
   case_dir=$(make_case away-lock-unavailable)
   mkdir -p "$case_dir/wt"
   add_gh_mocks "$case_dir" 4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e
@@ -835,12 +835,7 @@ test_merge_refuses_when_the_away_record_cannot_be_locked() {
     fm_lock_release "$2"
   ' _ "$ROOT/bin/fm-wake-lib.sh" "$lock" "$case_dir/holder.ready" "$case_dir/release-holder" &
   holder_pid=$!
-  i=0
-  while [ "$i" -lt 100 ] && [ ! -s "$case_dir/holder.ready" ]; do
-    sleep 0.05
-    i=$((i + 1))
-  done
-  [ -s "$case_dir/holder.ready" ] \
+  fm_test_wait_until --while-alive "$holder_pid" -- test -s "$case_dir/holder.ready" \
     || { kill "$holder_pid" 2>/dev/null || true; fail "away-lock-unavailable: the fixture never took the record lock"; }
 
   export FM_TEST_AFK_CONTRACT_LOCK_TIMEOUT=1

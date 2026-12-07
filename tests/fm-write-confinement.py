@@ -432,12 +432,10 @@ def child(manifest):
         results["refused-setuid-ps"] = True
     table = duration.ps_table() or {}
     results["duration-ps-table"] = table.get(os.getpid(), (None,))[0] == os.getppid()
-    try:
-        idle = subprocess.run([sys.executable, str(Path(manifest["repo"]) / "bin/fm-duration.py"), "keep-going", "1", "--", "sleep", "20"],
-                              capture_output=True, text=True, timeout=15)
-        results["duration-keep-going"] = idle.returncode == 124 and "cpu_telemetry_unavailable" not in idle.stderr
-    except subprocess.TimeoutExpired:
-        results["duration-keep-going"] = False  # nothing stopped the inactive child
+    # Nothing stopping the inactive child shows as sleep's own exit 0, not 124.
+    idle = subprocess.run([sys.executable, str(Path(manifest["repo"]) / "bin/fm-duration.py"), "keep-going", "1", "--", "sleep", "20"],
+                          capture_output=True, text=True)
+    results["duration-keep-going"] = idle.returncode == 124 and "cpu_telemetry_unavailable" not in idle.stderr
     gone = subprocess.Popen(["true"])
     gone.wait()
     since = int(time.time())
@@ -445,10 +443,10 @@ def child(manifest):
     # A group whose only member is a zombie answers a group signal with
     # EPERM on Darwin; the inventory must prove it complete, not re-raise.
     zombie = subprocess.Popen(["true"], start_new_session=True)
-    for _ in range(100):
-        states = subprocess.run([sys.executable, str(Path(manifest["repo"]) / "bin/fm-proc-info.py"), "table", "pid,stat"],
-                                capture_output=True, text=True).stdout.splitlines()
-        if f"{zombie.pid} Z" in states:
+    while True:
+        table = subprocess.run([sys.executable, str(Path(manifest["repo"]) / "bin/fm-proc-info.py"), "table", "pid,stat"],
+                               capture_output=True, text=True)
+        if table.returncode != 0 or f"{zombie.pid} Z" in table.stdout.splitlines():
             break
         time.sleep(0.05)
     try:
@@ -477,15 +475,16 @@ def child(manifest):
     orphan = int(spawner.stdout.strip())
     reap = subprocess.run(["bash", str(repo_bin / "fm-test-reap-orphans.sh"), "--tmpdir", str(reap_dir)],
                           capture_output=True, text=True)
-    for _ in range(50):
+    # A reaped orphan got TERM, then KILL after the reaper's grace, so it ends; an unreaped one is killed here.
+    if f"reaped pid={orphan} root=" not in reap.stdout:
+        os.kill(orphan, signal.SIGKILL)
+        orphan = None
+    while orphan is not None:
         try:
             os.kill(orphan, 0)
         except ProcessLookupError:
             break
         time.sleep(0.1)
-    else:
-        os.kill(orphan, signal.SIGKILL)
-        orphan = None
     results["reap-orphan"] = reap.returncode == 0 and orphan is not None
     telemetry = Path(os.environ["TMPDIR"]) / "lint-telemetry.tsv"
     subprocess.run(["bash", str(repo_bin / "fm-lint.sh"), "--telemetry", str(telemetry), str(repo_bin / "fm-proc-budget.sh")],
@@ -526,7 +525,7 @@ def child(manifest):
     register = subprocess.run([procevent, "register-task", "lavish", source, "task", "--", lavish, "poll", str(board)],
                               env=procedure_env, capture_output=True, text=True)
     listed = subprocess.run([procevent, "list"], env=procedure_env, capture_output=True, text=True).stdout
-    poll = subprocess.run([procevent, "start", source], env=procedure_env, capture_output=True, text=True, timeout=120)
+    poll = subprocess.run([procevent, "start", source], env=procedure_env, capture_output=True, text=True)
     polled = Path(str(board) + ".polled")
     results["procevent-poll"] = (poll.returncode == 0 and polled.exists() and polled.read_text() == "polled\n"
                                  and (state / f"procevent-inbox/{source}.1.result").exists())

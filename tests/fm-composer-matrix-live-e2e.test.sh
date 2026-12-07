@@ -78,22 +78,23 @@ harness_version() {  # <binary>
 }
 
 check_harness_idle_empty() {  # <name> <launch-cmd...>
-  local name=$1 win="hx-$1" verdict='' i=0 budget=${FM_COMPOSER_MATRIX_LIVE_POLLS:-45} version dismissed=0 startup_screen
+  local name=$1 win="hx-$1" verdict='' i=0 dismiss_after=$(( ${FM_COMPOSER_MATRIX_LIVE_POLLS:-45} / 3 )) version dismissed=0 startup_screen
   shift
   version=$(harness_version "$1")
   tmux -L "$SOCKET" new-window -d -t "$SESSION:" -n "$win" -c "$ROOT" -- "$@" \
     || fail "$name ($version): could not launch in the isolated tmux server"
-  while [ "$i" -lt "$budget" ]; do
+  # No bound: the wait ends when the composer reads empty or the window is gone.
+  while tmux -L "$SOCKET" list-panes -t "$SESSION:$win" >/dev/null 2>&1; do
     verdict=$(fm_tmux_composer_state "$SESSION:$win")
     [ "$verdict" = empty ] && break
     i=$((i + 1))
     # A fresh harness may park on a vendor update-available modal (observed
     # live: codex 0.146.0 and opencode 1.14.46), which the strict classifier
-    # correctly refuses to call a composer. Dismiss it once, mid-budget, with
+    # correctly refuses to call a composer. Dismiss it once, after dismiss_after polls, with
     # a single Escape - the one key that submits nothing anywhere and is how
     # the audit declined the same prompts. Never Enter: on codex's dialog
     # Enter would RUN the upgrade.
-    if [ "$dismissed" -eq 0 ] && [ "$i" -ge $((budget / 3)) ]; then
+    if [ "$dismissed" -eq 0 ] && [ "$i" -ge "$dismiss_after" ]; then
       # Trust prompts also accept Escape, but there it exits the harness and
       # erases the actionable failure surface. Preserve those prompts; only
       # dismiss a non-trust startup modal.
@@ -167,7 +168,7 @@ check_omp_typed_hint() {  # <target> <version>
   local target=$1 version=$2 verdict
   tmux send-keys -t "$target" -l '⇧⇥ to change thinking effort' \
     || fail "omp ($version): could not plant the isolated draft"
-  sleep 1
+  until tmux capture-pane -p -t "$target" 2>/dev/null | grep -qF '⇧⇥ to change thinking effort'; do sleep 0.1; done
   verdict=$(fm_tmux_composer_state "$target")
   if [ "$verdict" != pending ]; then
     FAILED=1
@@ -198,7 +199,7 @@ fi
 # defer.
 tmux -L "$SOCKET" new-window -d -t "$SESSION:" -n strictblank -c "$ROOT" \
   -- bash -c 'printf "────────────────────────\n\n"; printf "\033[A"; exec sleep 300'
-sleep 1
+until tmux -L "$SOCKET" capture-pane -p -t "$SESSION:strictblank" 2>/dev/null | grep -q '────'; do sleep 0.1; done
 verdict=$(fm_tmux_composer_state "$SESSION:strictblank")
 if [ "$verdict" = unknown ]; then
   if fm_pane_input_pending "$SESSION:strictblank"; then
@@ -227,11 +228,7 @@ if command -v zellij >/dev/null 2>&1; then
   zellij delete-session --force "$ZELLIJ_SESSION" >/dev/null 2>&1 || true
   zellij --session "$ZELLIJ_SESSION" options --default-shell bash >/dev/null 2>&1 &
   ZJ_BG=$!
-  i=0
-  while [ "$i" -lt 10 ] && ! fm_backend_zellij_session_exists "$ZELLIJ_SESSION"; do
-    i=$((i + 1))
-    sleep 0.5
-  done
+  until fm_backend_zellij_session_exists "$ZELLIJ_SESSION"; do sleep 0.5; done
   fm_backend_zellij_session_exists "$ZELLIJ_SESSION" \
     || fail "zellij ($zj_version): probe session setup failed"
   panes=$(fm_backend_zellij_cli "$ZELLIJ_SESSION" action list-panes --json 2>/dev/null) \
@@ -250,7 +247,7 @@ if command -v zellij >/dev/null 2>&1; then
   probe='# audit-probe-never-submitted'
   fm_backend_zellij_send_literal "$target" "$probe" \
     || fail "zellij ($zj_version): false-positive probe write failed"
-  sleep 0.5
+  until fm_backend_zellij_capture "$target" 40 2>/dev/null | grep -qF -- "$probe"; do sleep 0.1; done
   probe_capture=$(fm_backend_zellij_capture "$target" 40 2>/dev/null) \
     || fail "zellij ($zj_version): false-positive probe capture failed"
   case "$probe_capture" in

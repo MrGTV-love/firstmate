@@ -182,8 +182,7 @@ class Model(BaseHTTPRequestHandler):
         with log_lock:
             log.append(entry)
         if "LONGTURN" in last:
-            if not longturn_release.wait(120):
-                raise TimeoutError("the driver never released the long turn")
+            longturn_release.wait()
         self.send_response(200)
         self.send_header("content-type", "text/event-stream")
         self.end_headers()
@@ -224,14 +223,13 @@ def send(command):
     proc.stdin.write(json.dumps(command) + "\n")
     proc.stdin.flush()
 
-def wait_for(predicate, seconds, what):
-    deadline = time.time() + seconds
-    while time.time() < deadline:
-        if predicate():
-            return
+def wait_for(predicate, what):
+    # No wall bound: omp exiting fails the wait, and the runner's no-progress guard owns a hang.
+    while not predicate():
+        if proc.poll() is not None:
+            print(f"omp exited while waiting for {what}", file=sys.stderr)
+            shutdown(1)
         time.sleep(0.1)
-    print(f"timed out waiting for {what}", file=sys.stderr)
-    shutdown(1)
 
 def wake_turns():
     with log_lock:
@@ -248,14 +246,14 @@ def shutdown(code):
 
 def fire(name):
     open(os.path.join(state, name), "w").close()
-    wait_for(lambda: not os.path.exists(os.path.join(state, name)), 20, f"the watcher to take {name}")
+    wait_for(lambda: not os.path.exists(os.path.join(state, name)), f"the watcher to take {name}")
     time.sleep(1.0)
 
-wait_for(lambda: any(e.get("type") == "ready" for _, e in events), 120, "omp to be ready")
-wait_for(lambda: os.path.exists(os.path.join(state, ".omp-watch-extension-loaded")), 120, "the watch extension to load")
+wait_for(lambda: any(e.get("type") == "ready" for _, e in events), "omp to be ready")
+wait_for(lambda: os.path.exists(os.path.join(state, ".omp-watch-extension-loaded")), "the watch extension to load")
 time.sleep(3)
 send({"type": "prompt", "message": "LONGTURN start the long turn"})
-wait_for(lambda: any("LONGTURN" in entry["last"] for entry in log), 30, "the long turn to start")
+wait_for(lambda: any("LONGTURN" in entry["last"] for entry in log), "the long turn to start")
 long_started = time.time()
 for name in ("trigger-1", "trigger-2", "trigger-3"):
     fire(name)
@@ -265,9 +263,11 @@ if mode in ("stale", "legacy"):
         print("the lane's drain had nothing to present: the closes left no durable row", file=sys.stderr)
         shutdown(1)
 longturn_release.set()
-wait_for(lambda: any(e.get("type") == "agent_end" for t, e in events if t > long_started), 40, "the long turn to end")
+wait_for(lambda: any(e.get("type") == "agent_end" for t, e in events if t > long_started), "the long turn to end")
+expected_turns = {"owed": 1, "legacy": 3}.get(mode, 0)
+wait_for(lambda: len(wake_turns()) >= expected_turns, f"{expected_turns} wake turn(s)")
 settle = float(os.environ.get("SETTLE_SECONDS", "8"))
-time.sleep(settle)
+time.sleep(settle)  # fixed-wait: negative-assertion - no further wake turn may arrive within the settle window
 turns = wake_turns()
 report = summarize(turns)
 if report["failed"] or report["unmeasured"]:

@@ -435,11 +435,8 @@ pass "the entrypoint composes a deduplicated discovered child PATH (kept $PRESEN
 
 WORKER_PID=$(cat "$TMP_ROOT/remote-jobs/worker.pid")
 kill -TERM "$WORKER_PID"
-for _ in $(seq 1 100); do
-  [ ! -f "$TMP_ROOT/remote-jobs/worker.pid" ] && break
-  sleep 0.05
-done
-assert_absent "$TMP_ROOT/remote-jobs/worker.pid" "the worker did not stop for the doctor bootstrap fixture"
+fm_test_wait_until --while-alive "$WORKER_PID" -- test ! -f "$TMP_ROOT/remote-jobs/worker.pid" \
+  || fail "the worker did not stop for the doctor bootstrap fixture"
 set +e
 out=$(fm_on ios fm-remote-doctor.sh 2>&1)
 set -e
