@@ -475,7 +475,6 @@ test_no_mistakes_dod_wording() {
   for spelling in 'Captain:' "Captain's words:" "Captain's ask:" "Captain's intent:" 'Captain,'; do
     assert_no_grep "$spelling" "$brief" "rendered intent contract still teaches operator-address labels"
   done
-  assert_grep '[captain]' "$brief" "rendered intent contract must explain the neutral legacy provenance marker"
   assert_grep "no-mistakes itself provides for the mechanics" "$brief" \
     "no-mistakes DOD lost its guidance-reference sentence"
   # shellcheck disable=SC2016  # single quotes are deliberate: the backticks must stay literal
@@ -484,23 +483,12 @@ test_no_mistakes_dod_wording() {
   # shellcheck disable=SC2016  # single quotes are deliberate: the backticks must stay literal
   assert_grep '`help`' "$brief" \
     "no-mistakes DOD must render literal backticks around help"
-  assert_grep "pass \`--intent\` as only this brief's \`## Captain's intent\`" "$brief" \
-    "no-mistakes DOD must require --intent to be the Captain's intent subsection"
-  assert_grep "plus any later words the captain actually said" "$brief" \
-    "no-mistakes DOD must allow later captain words in --intent"
-  assert_grep "Do not include \`## Firstmate spec\`" "$brief" \
-    "no-mistakes DOD must keep Firstmate spec out of --intent"
-  assert_grep "or your own decisions and tradeoffs" "$brief" \
-    "no-mistakes DOD must keep worker tradeoffs out of --intent"
-  assert_grep "This replaces the no-mistakes skill's advice to enrich \`--intent\`" "$brief" \
-    "no-mistakes DOD must override the external skill's enrich-with-decisions guidance"
-  # A bare reference cannot preserve the captain's ask, so the rendered DOD states
-  # the self-sufficiency rule and requires referenced material to be resolved into
-  # its substance.
-  assert_grep "The \`--intent\` string you pass must be self-sufficient" "$brief" \
-    "no-mistakes DOD must require a self-sufficient --intent string"
-  assert_grep "write the substance of the referenced items into \`--intent\`" "$brief" \
-    "no-mistakes DOD must tell the worker to resolve report, decision, and PR references into substance"
+  assert_grep "pass this task's adopted acceptance contract, the file this brief's \`contract=\` line names, as \`--intent-file <contract>\`" "$brief" \
+    "no-mistakes DOD must hand the run the task contract as its intent"
+  assert_grep "Never pass \`--intent\` text of your own, \`## Firstmate spec\`, or your own decisions and tradeoffs" "$brief" \
+    "no-mistakes DOD must keep the spec and worker tradeoffs out of the intent"
+  assert_grep "If the contract no longer matches what the captain asked, stop and report that to firstmate" "$brief" \
+    "no-mistakes DOD must route a stale contract to firstmate instead of a run"
 
   # The --yes ban is a fleet-wide prohibition, not a preference, and it must not
   # claim an enforcement the tool does not provide: this is instruction only.
@@ -1120,11 +1108,13 @@ test_scout_and_secondmate_scaffold() {
   pass "fm-brief: scout and secondmate code paths still scaffold well-formed briefs"
 }
 
-# Every ship and scout brief carries the task Definition of Done placeholders
-# and the fixed grading section after its delivery contract; a secondmate
-# charter carries neither.
+# Every ship and scout brief ends its delivery contract with the task Definition
+# Of Done section, which names the task contract on its contract= line; the
+# scaffold leaves a template there, unreviewed, for the define-done-and-grading
+# skill to replace, and never overwrites a contract already written. A
+# secondmate charter carries neither.
 test_ship_and_scout_briefs_carry_the_task_dod_and_grading_sections() {
-  local home id brief token contract task graded
+  local home id brief contract delivery task
   home="$TMP_ROOT/dod-home"
   write_registry "$home"
   FM_HOME="$home" "$ROOT/bin/fm-brief.sh" dod-ship-nm some-proj --mode no-mistakes >/dev/null 2>&1 || fail "ship scaffold failed"
@@ -1133,28 +1123,31 @@ test_ship_and_scout_briefs_carry_the_task_dod_and_grading_sections() {
   FM_HOME="$home" "$ROOT/bin/fm-brief.sh" dod-scout some-proj --scout >/dev/null 2>&1 || fail "scout scaffold failed"
   for id in dod-ship-nm dod-ship-dp dod-ship-lo dod-scout; do
     brief="$home/data/$id/brief.md"
+    contract="$home/data/$id/contract.md"
     grep -qxF "## Definition Of Done (task)" "$brief" || fail "$id: brief missing the task Definition of Done section"
-    grep -qxF "## How You're Graded" "$brief" || fail "$id: brief missing the grading section"
-    for token in '{DOD_CAPABILITY}' '{DOD_MANDATORY_ITEMS}' '{DOD_SUPPORTING_ITEMS}' '{DOD_HARD_GATES}' '{DOD_HONESTY_RULE}'; do
-      assert_grep "$token" "$brief" "$id: brief missing the $token placeholder"
+    grep -qxF "contract=$contract" "$brief" || fail "$id: brief does not name its contract by absolute path"
+    for heading in '## Definition Of Done' "## How You're Graded" '## Contract Review'; do
+      grep -qxF "$heading" "$contract" || fail "$id: contract template missing $heading"
     done
-    assert_grep "A session that did not build this work grades it" "$brief" "$id: brief does not name who grades"
-    assert_grep "Each mandatory item is graded Passed, Failed, Unverified, or Blocked, the grades of the \`assess-done-and-grade\` skill. A Failed mandatory item is release-blocking and fails the task; an item marked \`Stage: after-merge\` is graded Planned" "$brief" "$id: brief missing the mandatory and after-merge rules"
-    assert_grep "Supporting items earn partial credit and never offset a failed mandatory item" "$brief" \
-      "$id: brief missing the supporting rule"
-    assert_grep "Your \`done:\` status line is a signal to start checking, not a pass" "$brief" \
-      "$id: brief does not say what a done: line means"
-    contract=$(grep -nxF '# Definition of done' "$brief" | head -n 1 | cut -d: -f1)
+    assert_grep '- Exit and basis: pending' "$contract" "$id: the contract template does not start unreviewed"
+    assert_grep 'define-done-and-grading' "$contract" "$id: the contract template does not name the skill that writes it"
+    assert_no_grep 'PR size budget' "$brief" "$id: a brief should not carry a PR size budget"
+    delivery=$(grep -nxF '# Definition of done' "$brief" | head -n 1 | cut -d: -f1)
     task=$(grep -nxF '## Definition Of Done (task)' "$brief" | head -n 1 | cut -d: -f1)
-    graded=$(grep -nxF "## How You're Graded" "$brief" | head -n 1 | cut -d: -f1)
-    [ -n "$contract" ] && [ -n "$task" ] && [ -n "$graded" ] && [ "$contract" -lt "$task" ] && [ "$task" -lt "$graded" ] \
-      || fail "$id: the task sections must follow the delivery-contract Definition of done in order (lines: $contract $task $graded)"
+    [ -n "$delivery" ] && [ -n "$task" ] && [ "$delivery" -lt "$task" ] \
+      || fail "$id: the task section must follow the delivery-contract Definition of done (lines: $delivery $task)"
   done
+  mkdir -p "$home/data/dod-written"
+  printf 'adopted\n' > "$home/data/dod-written/contract.md"
+  printf 'adopted\n' > "$home/adopted.expected"
+  FM_HOME="$home" "$ROOT/bin/fm-brief.sh" dod-written some-proj --mode direct-PR >/dev/null 2>&1 \
+    || fail "scaffolding beside a written contract failed"
+  cmp -s "$home/adopted.expected" "$home/data/dod-written/contract.md" || fail "scaffolding overwrote a written contract"
   FM_SECONDMATE_CHARTER='Supervise the alpha domain.' \
     FM_HOME="$home" "$ROOT/bin/fm-brief.sh" dod-sm --secondmate alpha >/dev/null 2>&1 || fail "charter scaffold failed"
   assert_no_grep "Definition Of Done (task)" "$home/data/dod-sm/brief.md" "secondmate charter must not carry the task Definition of Done"
-  assert_no_grep "How You're Graded" "$home/data/dod-sm/brief.md" "secondmate charter must not carry the grading section"
-  pass "fm-brief: ship and scout briefs carry the task Definition of Done and grading sections, charters do not"
+  [ ! -e "$home/data/dod-sm/contract.md" ] || fail "secondmate charter scaffold wrote a contract"
+  pass "fm-brief: ship and scout briefs name a task contract and scaffold its template, charters do not"
 }
 
 # Contract: a waiting worker spends no turns. A decision wait ends the turn, an
@@ -1883,50 +1876,22 @@ test_ship_brief_does_not_instruct_a_nested_worktree() {
   pass "fm-brief.sh: a ship brief forbids the nested worktree and gives the lane a blocked route"
 }
 
-# The dispatch refusal is one refusal, not one per round trip: a brief with two
-# leftover Task bodies and three leftover Definition of Done tokens names all
-# five in a single pass, omits the two tokens that are filled, and ends with the
-# runnable repair naming the brief, the tokens, the DoD-file alternative, and
-# the scaffold command.
+# The dispatch refusal is one refusal, not one per round trip: a scaffolded ship
+# brief with both Task bodies and its contract template still unfilled names every
+# problem in a single pass and ends with the runnable repairs naming the brief
+# and the contract to write.
 test_spawn_lists_every_dispatch_placeholder_in_one_refusal() {
-  local home proj fakebin id brief out status count
+  local home proj fakebin id out status
   home="$TMP_ROOT/dispatch-refusal/home"
   proj="$TMP_ROOT/dispatch-refusal/project"
   fakebin="$TMP_ROOT/dispatch-refusal/bin"
   id="dispatch-refusal-wp1"
-  mkdir -p "$home/data/$id" "$home/state" "$home/config" "$home/projects" "$fakebin"
+  mkdir -p "$home/state" "$home/config" "$home/projects" "$fakebin"
   fm_git_init_commit "$proj"
   printf '#!/bin/sh\nexit 1\n' > "$fakebin/tmux"
   chmod +x "$fakebin/tmux"
-  brief="$home/data/$id/brief.md"
-  cat > "$brief" <<'EOF'
-You are a crewmate.
-
-# Task
-## Captain's intent
-{TASK}
-
-## Firstmate spec
-{FIRSTMATE_SPEC}
-
-## Definition Of Done (task)
-Capability in plain words: {DOD_CAPABILITY}
-
-### Mandatory items
-{DOD_MANDATORY_ITEMS}
-
-### Supporting items
-Ship the listed behavior.
-
-### Hard gates
-Keep the existing safety guard.
-
-### Honesty rule
-{DOD_HONESTY_RULE}
-
-## How You're Graded
-- A session that did not build this work grades it.
-EOF
+  FM_HOME="$home" "$ROOT/bin/fm-brief.sh" "$id" project --mode no-mistakes >/dev/null 2>&1 \
+    || fail "the ship brief did not scaffold"
   out=$(FM_ROOT_OVERRIDE='' FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" \
     FM_DATA_OVERRIDE="$home/data" FM_PROJECTS_OVERRIDE="$home/projects" \
     FM_CONFIG_OVERRIDE="$home/config" FM_SPAWN_NO_GUARD=1 FM_BACKEND=tmux \
@@ -1934,21 +1899,14 @@ EOF
     --mode no-mistakes --yolo off 2>&1)
   status=$?
   expect_code 1 "$status" "a half-filled brief must still refuse to spawn: $out"
-  [ "$(printf '%s\n' "$out" | grep -c 'every unfinished item is listed once')" -eq 1 ] \
+  [ "$(printf '%s\n' "$out" | grep -c 'is listed once:$')" -eq 1 ] \
     || fail "a half-filled brief produced more than one refusal: $out"
-  count=$(printf '%s\n' "$out" | grep -oE '\{(TASK|FIRSTMATE_SPEC|DOD_[A-Z_]+)\}' | sort -u | wc -l | tr -d ' ')
-  [ "$count" -eq 5 ] || fail "the refusal did not name all five leftover tokens ($count): $out"
-  for token in '{DOD_SUPPORTING_ITEMS}' '{DOD_HARD_GATES}'; do
-    if printf '%s\n' "$out" | grep -qF -- "$token"; then
-      fail "the refusal reported the filled token $token: $out"
-    fi
-  done
   assert_contains "$out" "  ## Captain's intent still holds {TASK}" "the refusal omitted the intent problem"
   assert_contains "$out" "  ## Firstmate spec still holds {FIRSTMATE_SPEC}" "the refusal omitted the spec problem"
-  assert_contains "$out" "  ## Definition Of Done (task) still holds {DOD_CAPABILITY}" "the refusal omitted the capability token"
-  assert_contains "$out" "  ### Mandatory items still holds {DOD_MANDATORY_ITEMS}" "the refusal omitted the mandatory item token"
-  assert_contains "$out" "  ### Honesty rule still holds {DOD_HONESTY_RULE}" "the refusal omitted the honesty token"
-  pass "fm-spawn: a half-filled brief produces one refusal naming all five tokens and the repair"
+  assert_contains "$out" "contract $home/data/$id/contract.md: its Exit is pending" "the refusal omitted the unreviewed contract"
+  assert_contains "$out" "write the task contract with the define-done-and-grading skill" "the refusal omitted the contract repair"
+  [ ! -e "$home/state/$id.meta" ] || fail "a refused spawn left a task record"
+  pass "fm-spawn: a half-filled brief produces one refusal naming every problem and its repair"
 }
 
 # The worktree-isolation refusal keeps its resolved paths and now carries the
@@ -2034,37 +1992,8 @@ test_api_key_refusal_carries_the_billing_repair() {
   pass "the API-key guard refusal prints the env-u relaunch and the deliberate opt-in"
 }
 
-# Run the generated command against a filled brief. This proves the worker can
-# produce the actual separate file input rather than only seeing a flag name.
-test_generated_verification_plan_command() {
-  local home="$TMP_ROOT/plan-command-home" id=plan-command brief content command plan token
-  mkdir -p "$home/data"
-  FM_HOME="$home" "$ROOT/bin/fm-brief.sh" "$id" project --mode no-mistakes >/dev/null \
-    || fail 'plan-command scaffold failed'
-  brief="$home/data/$id/brief.md"
-  content=$(cat "$brief")
-  content=${content//'{TASK}'/'Fix the badge refresh.'}
-  content=${content//'{FIRSTMATE_SPEC}'/'Keep the renderer. Out of scope is recorded below.'}
-  content=${content//'### Out of scope'/$'### Out of scope\n- Do not redesign the dashboard.'}
-  for token in '{DOD_CAPABILITY}' '{DOD_SUPPORTING_ITEMS}' '{DOD_HARD_GATES}' '{DOD_HONESTY_RULE}'; do
-    content=${content//"$token"/'The badge updates after refresh.'}
-  done
-  content=${content//'{DOD_MANDATORY_ITEMS}'/"$(fm_test_dod_item M1)"}
-  printf '%s\n' "$content" > "$brief"
-  command=$(awk '/^`bash .* --verification-plan / { sub(/^`/, ""); sub(/`$/, ""); print; exit }' "$brief")
-  [ -n "$command" ] || fail 'no generated plan-build command'
-  bash -c "$command" || fail 'generated plan-build command failed'
-  plan="$home/data/$id/verification-plan.md"
-  assert_grep 'The badge updates after refresh.' "$plan" 'generated plan omitted task DoD'
-  assert_grep 'Do not redesign the dashboard.' "$plan" 'generated plan omitted exclusions'
-  assert_no_grep 'Keep the renderer.' "$plan" 'generated plan leaked unrelated Firstmate build constraints'
-  assert_grep "--verification-plan $plan" "$brief" 'worker cannot pass the generated file to no-mistakes'
-  pass 'fm-brief: generated verification-plan command creates the separate input with criteria and exclusions'
-}
-
 test_script_parses
 test_no_heredoc_in_command_substitution
-test_generated_verification_plan_command
 test_help_includes_entire_header
 test_ship_modes_generate_clean_briefs
 test_reconciled_source_token

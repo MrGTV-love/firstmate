@@ -308,7 +308,7 @@ add_task() {
   local home="$dir/home" proj="$dir/proj-$id" wt="$dir/wt-$id"
   fm_git_worktree "$proj" "$wt" "task-$id"
   mkdir -p "$home/data/$id"
-  printf '# brief for %s\n' "$id" > "$home/data/$id/brief.md"
+  printf '# brief for %s\n' "$id" | fm_test_brief "$home/data/$id/brief.md"
   {
     echo "window=$window"
     echo "endpoint_task_id=$id"

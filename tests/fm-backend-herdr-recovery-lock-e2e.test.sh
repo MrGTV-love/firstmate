@@ -392,6 +392,7 @@ Recover the exact fixture.
 ## Firstmate spec
 Exercise cross-home custody.
 EOF
+  bash -c '. "$1/tests/lib.sh" && fm_test_contract_brief "$2"' _ "$ROOT" "$1/data/$2/brief.md"
 }
 # Seed exact version-2 restored bindings with production helpers. Recovery
 # itself is exercised only through the executable spawn interface below.

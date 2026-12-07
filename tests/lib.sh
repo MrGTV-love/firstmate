@@ -1581,43 +1581,156 @@ fm_git_add_origin() {
   git -C "$repo" remote add origin "file://$remote_abs"
 }
 
-# fm_test_dod_item <id> [<field>=<value>|-<field>]...: one mandatory DoD item
-# line built from `bash bin/fm-dod-lib.sh --shape`, the single owner of the item
-# shape, so a shape edit needs no fixture edit. Every field gets a nonempty
-# value and the authority field its first allowed value; <field>=<value>
-# overrides one field and -<field> omits it. A field outside the shape fails.
-fm_test_dod_item() {
-  local id=$1 shape lead fields authority_field authorities arg name field value line omit
-  local -a names
-  shift
-  shape=$(bash "$ROOT/bin/fm-dod-lib.sh" --shape) || return 1
-  lead=$(printf '%s\n' "$shape" | sed -n 's/^lead=//p')
-  fields=$(printf '%s\n' "$shape" | sed -n 's/^fields=//p')
-  authority_field=$(printf '%s\n' "$shape" | sed -n 's/^authority_field=//p')
-  authorities=$(printf '%s\n' "$shape" | sed -n 's/^authorities=//p')
-  for arg in "$@"; do
-    name=${arg#-}
-    name=${name%%=*}
-    case "|$lead|$fields|" in
-      *"|$name|"*) ;;
-      *) printf 'fm_test_dod_item: %s is not a field of the item shape\n' "$name" >&2; return 1 ;;
-    esac
-  done
-  IFS='|' read -ra names <<<"$lead|$fields"
-  line="- $id"
-  for field in "${names[@]}"; do
-    value="$id $field value"
-    [ "$field" != "$authority_field" ] || value=${authorities%%|*}
-    omit=0
-    for arg in "$@"; do
-      case "$arg" in
-        "-$field") omit=1 ;;
-        "$field="*) value=${arg#*=} ;;
-      esac
-    done
-    [ "$omit" = 1 ] || line+=" $field: ${value%.}."
-  done
-  printf '%s\n' "$line"
+# fm_test_contract <path>: write the define-done-and-grading skill's runnable
+# example contract (its CLI-EXAMPLE.md cards, verbatim, completed with the
+# Contract Review record a real contract carries) to <path>. bin/fm-spawn.sh
+# consumes only each criterion's ID and tier and the Exit line, so a format
+# change in the skill that breaks this fixture is the intended signal.
+fm_test_contract() {
+  mkdir -p "$(dirname "$1")"
+  cat > "$1" <<'FM_TEST_CONTRACT_EOF'
+# Acceptance contract: ticket-export
+
+The define-done-and-grading skill's runnable example contract (CLI-EXAMPLE.md), with the Contract Review record a real contract carries.
+
+## Request
+
+REQUEST: "Implement `ticket-export --fixture fixtures/tickets.json`. It must export
+all fixture tickets, including attachment contents. Write to `out/archive.json`
+when `--output` is omitted; support `--output out/custom.json`. Reject an unknown
+flag with a nonzero exit. Do not write outside `out/`."
+
+## Context
+
+CONTEXT: `fixtures/tickets.json` is read-only. It contains a ticket and an
+attachment with known bytes. A disposable test directory and existing evidence
+location are authorized; production systems and publication are outside scope.
+
+## Definition Of Done
+
+### User Outcome Achieved
+
+- Problem: tickets and attachment contents need an archive.
+- Required change: the CLI produces that archive from the supplied fixture.
+- Scope: fixture export only; no production access or publication.
+
+- **U1** The archive preserves fixture tickets and attachment contents. *(mandatory)*
+  - Basis: REQUEST requires all fixture tickets and attachment contents.
+  - Expected: ticket identifiers and decoded attachment bytes match the fixture.
+  - Verify: run `ticket-export --fixture fixtures/tickets.json`, then compare the
+    written archive with the fixture by identifier and attachment bytes. Record
+    the command's exit status and the comparison's assertions.
+  - Edge/negative: filenames or links without contents fail acceptance.
+  - Evidence: primary command and comparison records in the authorized evidence
+    location, naming the tested executable version and fixture.
+  - Authority: grader
+
+### Output selection
+
+- **C1** Omitted and explicit output configuration select the requested paths.
+  *(mandatory)*
+  - Basis: REQUEST specifies the default and `--output` override.
+  - Expected: omitted configuration selects `out/archive.json`; the supplied
+    override selects `out/custom.json`.
+  - Verify: use a fresh disposable directory for each run. Run
+    `ticket-export --fixture fixtures/tickets.json`, then in the other directory
+    run `ticket-export --fixture fixtures/tickets.json --output out/custom.json`.
+    Check the selected path and archive contents for each. Reuse the U1
+    comparison assertions rather than duplicating evidence records.
+  - Edge/negative: ignoring the override or using a different default fails.
+  - Evidence: the two run records, selected paths, and referenced content assertions.
+  - Authority: gate
+
+### Input rejection
+
+- **C2** The CLI rejects an unknown flag with a nonzero exit. *(mandatory)*
+  - Basis: REQUEST explicitly requires unknown-flag rejection.
+  - Expected: nonzero exit status.
+  - Verify: in the authorized disposable directory, run
+    `ticket-export --fixture fixtures/tickets.json --unknown` and capture status.
+    `[inferred: A1]` `--unknown` is the example invalid flag; confirm it is undeclared.
+  - Edge/negative: exit zero fails, even if an error message is printed.
+  - Evidence: command, exit status, and executable version.
+  - Authority: gate
+
+### Write boundary
+
+- **C3** CLI runs preserve the read-only fixture and write only inside `out/`.
+  *(mandatory)*
+  - Basis: REQUEST's write boundary and CONTEXT's read-only fixture.
+  - Expected: no application writes outside `out/`; fixture bytes unchanged.
+  - Verify: use an authorized filesystem write audit in the disposable test
+    environment during the preceding runs. Compare fixture bytes before and
+    after. Identify the audit mechanism before contract approval; if unavailable,
+    record the exact missing capability as a blocker. A final file listing alone
+    cannot rule out transient writes.
+  - Edge/negative: any prohibited write fails, even if later removed.
+  - Evidence: primary filesystem audit and fixture comparison records linked to runs.
+  - Authority: gate
+
+## How You're Graded
+
+Every mandatory criterion must pass; supporting criteria never offset a mandatory failure.
+
+Reading the fixture, running the CLI in the authorized disposable environment,
+and writing inside its `out/` directory are permitted. Validation infrastructure
+uses its separately authorized evidence location. Other application writes,
+fixture mutation, production access, and publication are prohibited.
+
+If a run writes outside `out/`, stop further runs and dependent actions. Report
+the command, violated boundary, known impact, and audit record without secrets.
+Use only already-authorized containment; do not delete unrelated files or repeat
+the violating run without satisfying remediation and authorization requirements.
+
+## Assumptions
+
+- **A1** [inferred] `--unknown` is not a declared flag. Source: illustrative invalid input
+  derived from REQUEST's unknown-flag requirement. Invalidated if `--unknown` is declared on the executable's interface (requires a corrected negative case and rerun).
+
+## Contract Review
+- Revision: example-r1
+- Reviewer: illustrative; this example records no real reviewer
+- Exit and basis: pass — illustrative example of an adopted contract
+- Budget: no budget supplied
+- Escape & coverage dispositions: the all-green archive without attachment contents is rejected by U1
+- Findings: none
+FM_TEST_CONTRACT_EOF
+}
+
+# fm_test_contract_section <contract-path>: the task Definition Of Done section a
+# ship or scout brief carries, naming its adopted contract.
+fm_test_contract_section() {
+  printf '\n## Definition Of Done (task)\ncontract=%s\n' "$1"
+}
+
+# fm_test_contract_brief <brief> [unused] [contract]: make a ship or scout
+# brief's task Definition Of Done dispatchable. A hand-written brief gets the
+# section, naming <contract> or one written beside it; a scaffolded brief gets
+# its contract template replaced by the adopted fixture. A contract that is
+# already written is left alone.
+fm_test_contract_brief() {
+  local brief=$1 contract
+  contract=$(sed -n 's/^contract=//p' "$brief" 2>/dev/null | head -n 1)
+  if [ -z "$contract" ]; then
+    contract=${3:-"$(cd "$(dirname "$brief")" && pwd)/contract.md"} || return 1
+    fm_test_contract_section "$contract" >> "$brief"
+  fi
+  if [ ! -e "$contract" ] || grep -qxF -- '- Revision: template' "$contract"; then
+    fm_test_contract "$contract"
+  fi
+}
+
+# fm_test_brief <brief> [contract]: write stdin to a hand-written ship or scout
+# brief, then make it dispatchable with fm_test_contract_brief. A case that moves
+# the brief's data directory passes a contract path outside it.
+fm_test_brief() {
+  cat > "$1" && fm_test_contract_brief "$1" 500 "${2:-}"
+}
+
+# fm_test_spec_line <brief> <line>: end the brief's Firstmate spec with <line>,
+# ahead of the task Definition Of Done section fm_test_contract_brief closes it with.
+fm_test_spec_line() {
+  FM_TEST_SPEC_LINE=$2 perl -0pi -e 's/\n(## Definition Of Done \(task\)\n)/\n$ENV{FM_TEST_SPEC_LINE}\n\n$1/' "$1"
 }
 
 # fm_git_worktree <repo> <worktree> <branch>: initialize <repo> with one commit
@@ -1809,6 +1922,9 @@ expect_code() {
 assert_grep() {
   grep -F -- "$1" "$2" >/dev/null || fail "$3"
 }
+
+# fm_test_q <word>: the word as one shell-quoted argument, as the generated instructions render a path.
+fm_test_q() { printf '%q' "$1"; }
 
 # assert_no_grep <pattern> <file> <msg>: fixed-string grep must NOT match.
 assert_no_grep() {
