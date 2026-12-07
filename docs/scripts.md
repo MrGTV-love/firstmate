@@ -36,7 +36,7 @@ The shared no-mistakes gate lifecycle boundary is summarized in [architecture.md
 | `fm-captain-hold.sh`     | Hold tasks for the captain, record the captain's answers, withdraw a hold a recorded captain ruling made moot, gate investigation completion, and report record divergence between the status log and the backlog |
 | [`fm-brief.sh`](../bin/fm-brief.sh) | Scaffold ship (explicit `--mode`, plus the project's registered `--forge`), scout, secondmate-charter, and Herdr-lab briefs, with Captain's intent and Firstmate spec subsections on ship/scout; emitted ship/scout briefs own the private-service cleanup rule |
 | [`fm-dod-lib.sh`](../bin/fm-dod-lib.sh) | Own ship/scout worker role scope, ship definitions of done, the [task Definition of Done](configuration.md#task-definition-of-done-ship-and-scout-briefs) scaffold and its fresh-spawn placeholder check, the named-head reachability gate on ship `done:` acceptance, the no-mistakes `--intent` contract, and the separate no-mistakes verification plan (`--verification-plan <brief>`) |
-| [`fm-prepush-check.sh`](../bin/fm-prepush-check.sh) | Before a new no-mistakes run, check the current worktree's changed-line count against its PR size budget and its merge with the base, then run its pre-commit-configured `pre-push` hooks; its header owns the base, budget, merge, runner, and skip rules |
+| [`fm-prepush-check.sh`](../bin/fm-prepush-check.sh) | Before a new no-mistakes run, check the current worktree's changed-line count against its PR size budget and its merge with the base, run the repository's own fast CI guards when it ships them, then run its pre-commit-configured `pre-push` hooks; its header owns the base, budget, merge, guard, runner, and skip rules |
 | [`fm-brief-heading-lib.sh`](../bin/fm-brief-heading-lib.sh) | Shared brief-section and legacy captain-provenance reader |
 | [`fm-skill-pick.sh`](../bin/fm-skill-pick.sh) | Pick the project skill a ship or scout worker loads at launch ([operator contract](configuration.md#worker-skill-selection)) |
 | [`fm-skill-turn.mjs`](../bin/fm-skill-turn.mjs) | Select and deliver skills before each turn for an opted-in session ([operator contract](configuration.md#zero-context-per-turn-skill-selection-configzero-context-skills)) |
@@ -55,6 +55,7 @@ The shared no-mistakes gate lifecycle boundary is summarized in [architecture.md
 | `fm-install-treehouse.sh`| Install CI's exact-version Treehouse pin for real-Herdr E2E that needs spawn worktrees |
 | `fm-herdr-ci-cleanup.sh` | Snapshot and tear down only job-owned `fm-lab-*` sessions in the Herdr CI lane       |
 | `fm-test-run.sh`         | Behavior-test runner: selection, portable lanes, bounded concurrency, budgets, coverage guard, timing/JSON; refuses to execute in the repository primary checkout when `FM_TASK_ID` marks a task worker |
+| [`fm-test-fixed-waits.py`](../bin/fm-test-fixed-waits.py) | List and refuse fixed wall-clock bounds that decide a test's positive outcome; `fm-lint.sh` runs its check, and its header owns the patterns and annotations |
 | [`fm-test-reap-orphans.sh`](../bin/fm-test-reap-orphans.sh) | Reap processes provably owned by an ended lab or test run; its header owns the safety contract |
 | [`fm-scratch-legacy-reap.sh`](../bin/fm-scratch-legacy-reap.sh) | One-time removal of old unowned scratch entries from before `fm-scratch-lib.sh` in the directory named by the required `--tmpdir`; dry run unless `--apply` |
 | `fm-test-isolation-proof.sh` | Concurrent isolation harness and portable candidate set owner |
@@ -74,7 +75,7 @@ The shared no-mistakes gate lifecycle boundary is summarized in [architecture.md
 | `fm-guard-lint.sh`       | Validate the guard registry against the nine spec rules, require every refusal site to map to a guard, and enforce the shrink-only allowlist ([spec](guard-spec.md)) |
 | `fm-guard-sites.py`      | Enumerate every refusal site in the runtime code and map each to a registry entry for `fm-guard-lint.sh` ([signatures](guard-spec.md#refusal-sites)) |
 | `fm-guard-refcheck.sh`   | Prove every wired hook path resolves, every registry path exists, and no retired guard is referenced live |
-| [`fm-pr-guards.sh`](../bin/fm-pr-guards.sh) | Run the test-size, guard-reference, guard-registry and touched-guard checks as one entrypoint for the no-mistakes lint step and CI's `Test coverage guard` job; its header owns the checks and the base |
+| [`fm-pr-guards.sh`](../bin/fm-pr-guards.sh) | Run the advisory test-size report and the guard-reference, guard-registry and touched-guard checks as one entrypoint for the no-mistakes lint step and CI's `Test coverage guard` job; its header owns the checks and the base |
 | `fm-guard-event.sh`      | Append one guard decision event per call, never influencing the decision it records |
 | `fm-home-write.sh`       | Write one untracked, gitignored record under `$FM_HOME/data/` when a background session's worktree guard refuses Write and Edit there; refuses every other target unchanged |
 | `fm-home-write.py`       | The engine behind `fm-home-write.sh`                                                 |

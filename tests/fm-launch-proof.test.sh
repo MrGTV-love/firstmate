@@ -22,11 +22,8 @@ start_probe() {
   PID=$!
   fm_test_record_process "$TMP/probe-$PID.process" "$PID" || fail 'could not record launch-proof probe identity'
   fm_test_track_process "$TMP/probe-$PID.process" "$TMP/ready"
-  for _ in $(seq 1 200); do
-    [ ! -f "$TMP/ready" ] || return 0
-    sleep 0.01
-  done
-  fail 'process environment probe did not start'
+  fm_test_wait_until --while-alive "$PID" --progress-file "$TMP/ready" -- test -f "$TMP/ready" \
+    || fail 'process environment probe did not start'
 }
 stop_probe() {
   kill "$PID"

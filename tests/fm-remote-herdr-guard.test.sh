@@ -156,7 +156,7 @@ with open(sys.argv[1], 'r+b', buffering=0) as fifo:
 
 holder_ready() { # <ready-fifo> [expected-pid]
   local ready=$1 expected=${2:-} pid
-  if ! IFS= read -r -t "$FM_TEST_STUB_MAX_BLOCK_SECONDS" -u 4 pid; then
+  if ! IFS= read -r -u 4 pid; then
     exec 4>&-
     fail "holder did not signal readiness from its final exec environment"
   fi
@@ -268,12 +268,8 @@ guard_bg() { # starts the guard in the background -> GUARD_PID, output in $CASE_
 }
 
 wait_for_output() { # <text>
-  local n=0
-  while ! grep -F -- "$1" "$CASE_STATE/guard.out" >/dev/null 2>&1; do
-    n=$((n + 1))
-    [ "$n" -le $((FM_TEST_STUB_MAX_BLOCK_SECONDS * 10)) ] || fail "the guard never printed: $1"$'\n'"$(cat "$CASE_STATE/guard.out")"
-    sleep 0.1
-  done
+  fm_test_wait_until --while-alive "$GUARD_PID" --progress-file "$CASE_STATE/guard.out" -- grep -qF -- "$1" "$CASE_STATE/guard.out" \
+    || fail "the guard never printed: $1"$'\n'"$(cat "$CASE_STATE/guard.out")"
 }
 
 # live_twin -> TWIN_PID: a real process whose argv is `<dir>/herdr server
@@ -286,13 +282,9 @@ live_twin() {
   "$TMP_ROOT/twin/herdr" server --session "$SESSION" &
   TWIN_PID=$!
   HOLDER_PIDS+=("$TWIN_PID")
-  local n=0
-  until ps -p "$TWIN_PID" -o command= 2>/dev/null | grep -F -- "twin/herdr server --session $SESSION" >/dev/null; do
-    n=$((n + 1))
-    [ "$n" -le $((FM_TEST_STUB_MAX_BLOCK_SECONDS * 10)) ] || fail "the live twin process never appeared"
-    sleep 0.1
-  done
+  fm_test_wait_until --while-alive "$TWIN_PID" -- twin_listed || fail "the live twin process never appeared"
 }
+twin_listed() { ps -p "$TWIN_PID" -o command= 2>/dev/null | grep -F -- "twin/herdr server --session $SESSION" >/dev/null; }
 
 # assert_still_waiting <notice> <msg>: the backgrounded guard printed <notice>
 # and is still alive, waiting, with no server started.

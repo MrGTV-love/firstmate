@@ -614,9 +614,10 @@ const pi = { on(name, handler) { handlers.set(name, handler); }, registerCommand
     }
   } };
 const sleep = (ms) => new Promise((resolve) => realSetTimeout(resolve, ms));
-const until = async (predicate, label, seconds = 15) => {
-  for (let i = 0; i < seconds * 20; i += 1) { if (predicate()) return; await sleep(50); }
-  throw new Error(`${label}: ${JSON.stringify(sent)}`);
+// Waits for an outcome with no wall deadline; the runner no-progress guard owns a hang.
+// label names the awaited outcome for readers.
+const until = async (predicate, label) => {
+  while (!predicate()) await sleep(50);
 };
 const queries = () => existsSync(`${state}/query-log`) ? readFileSync(`${state}/query-log`, "utf8").trim().split("\n").length : 0;
 const wakes = () => sent.filter(({ m }) => !m.includes("watcher: FAILED"));
@@ -688,7 +689,7 @@ if (scenario === "external") {
       acknowledge(first);
       await end();
     }
-    await until(() => wakes().length === 1, "partial acknowledgement lost B", 20);
+    await until(() => wakes().length === 1, "partial acknowledgement lost B");
     expectWake(0, "check: trigger-2");
     if (wakes()[0].m.includes("check: trigger-1")) throw new Error("acknowledged A was replayed");
   } else if (["failure", "timeout", "slow", "slow-pending", "slow-turn", "slow-turn-new-row", "query-close"].includes(scenario)) {
@@ -745,7 +746,7 @@ if (scenario === "external") {
       if (sent.length) throw new Error("slow-query snapshot was reused");
     }
     if (["failure", "timeout"].includes(scenario)) {
-      await until(() => wakes().length === 1, "failed query did not retain its mark", 15);
+      await until(() => wakes().length === 1, "failed query did not retain its mark");
       expectWake(0, "check: trigger-1");
       if (queries() < 2) throw new Error("failed query was not retried");
     }
@@ -1003,7 +1004,7 @@ if (scenario === "external") {
           if (prompts().length !== 1 || editor !== draft) throw new Error(`the restored notice was not sent once: ${JSON.stringify(sent)}`);
           await until(() => wakes().length >= 2, "a held watcher wake never reached the idle lane after a restored prompt started no turn");
           expectWake(1, "check: trigger-1");
-          await until(() => notices.some(({ m }) => m.includes("wake not delivered")), "the bounded retry never ended in the operator warning", 20);
+          await until(() => notices.some(({ m }) => m.includes("wake not delivered")), "the bounded retry never ended in the operator warning");
           const resends = prompts().length;
           if (resends < 3 || resends > 4) throw new Error(`the restored notice was not retried within its bound: ${resends}`);
           const sentCount = sent.length;
@@ -1147,7 +1148,7 @@ if (scenario === "external") {
         }
         case "stranded-settling": {
           await settle();
-          for (let i = 0; i < 8; i += 1) {
+          for (let i = 0; i < 8; i += 1) { // fixed-wait: pacing - rewrites the composer text every 40ms so it is still changing; the outcome is checked after
             editor = stale(`check: old headline ${i}`);
             await sleep(40);
           }
@@ -1161,7 +1162,13 @@ if (scenario === "external") {
           await settle();
           acknowledge(drain());
           const typed = stale("check: old headline");
-          for (let i = 0; i < 6; i += 1) {
+          // Keep putting the text back until the third removal, however slow, then
+          // keep returning it to prove no fourth removal follows.
+          while (sets < 3) {
+            editor = typed;
+            await sleep(500);
+          }
+          for (let i = 0; i < 3; i += 1) { // fixed-wait: negative-assertion - text returning after the third removal must not be removed again
             editor = typed;
             await sleep(500);
           }

@@ -118,6 +118,7 @@ submit_line() {
 }
 
 redraw
+: > "$LOG.ready"
 while IFS= read -r -n 1 _ch; do
   if [ -z "$_ch" ]; then
     submit_line
@@ -135,7 +136,7 @@ chmod +x "$LOOP_SCRIPT"
 # Start the loop in the supervisor pane.
 "$REAL_TMUX" -L "$SOCKET" send-keys -t "$SUPERVISOR_PANE" \
   "bash '$LOOP_SCRIPT' '$LOG_FILE'" Enter
-sleep 1  # let the loop start and settle
+until [ -e "$LOG_FILE.ready" ]; do sleep 0.1; done  # the loop has drawn its prompt
 
 # tmux shim: redirects bare `tmux` to the private socket. Optionally swallows
 # the first Enter (file-based flag) for Scenario B.
@@ -187,17 +188,23 @@ start_daemon() {  # [primary-harness]
   FM_STALE_ESCALATE_SECS=999999 \
   nohup "$DAEMON" >"$STATE_DIR/daemon.out" 2>"$STATE_DIR/daemon.err" &
   DAEMON_PID=$!
-  # Wait for the daemon to start and acquire the lock.
-  local i=0
-  while [ "$i" -lt 30 ]; do
-    [ -f "$STATE_DIR/.supervise-daemon.pid" ] && break
+  # Wait for the daemon to start and acquire the lock, while it lives.
+  until [ -f "$STATE_DIR/.supervise-daemon.pid" ]; do
+    kill -0 "$DAEMON_PID" 2>/dev/null || break
     sleep 0.2
-    i=$((i + 1))
   done
   [ -f "$STATE_DIR/.supervise-daemon.pid" ] || {
     echo "daemon stderr:" >&2; cat "$STATE_DIR/daemon.err" >&2
-    fail "daemon did not start (no pid file after 6s)"
+    fail "daemon exited without writing its pid file"
   }
+}
+
+# await_log PATTERN: wait, while the daemon lives, for a submitted line.
+await_log() {
+  until grep -q "$1" "$LOG_FILE" 2>/dev/null; do
+    kill -0 "$DAEMON_PID" 2>/dev/null || { grep -q "$1" "$LOG_FILE" 2>/dev/null; return; }
+    sleep 0.2
+  done
 }
 
 stop_daemon() {
@@ -255,15 +262,9 @@ selfcheck_pane_input_pending() {
 }
 
 wait_for_pane_input_pending() {
-  local i=0
-  while [ "$i" -lt 30 ]; do
-    if PATH="$TMUX_SHIM_DIR:$PATH" pane_input_pending "$SUPERVISOR_PANE"; then
-      return 0
-    fi
+  until PATH="$TMUX_SHIM_DIR:$PATH" pane_input_pending "$SUPERVISOR_PANE"; do
     sleep 0.1
-    i=$((i + 1))
   done
-  return 1
 }
 
 selfcheck_pane_input_pending
@@ -286,7 +287,7 @@ test_scenario_a() {
   echo "done: PR https://example.test/pr/100" > "$STATE_DIR/fake-c1.status"
 
   # Wait for the watcher to detect the change and the daemon to attempt inject.
-  sleep 6
+  sleep 6  # fixed-wait: negative-assertion - no digest may be injected while the pane holds pending input
 
   # Assert: the digest was NOT injected while the pane had pending input.
   if grep -q 'Supervisor escalate' "$LOG_FILE"; then
@@ -304,7 +305,7 @@ test_scenario_a() {
   sleep 0.5
 
   # Wait for the daemon to retry injection (housekeeping tick = 1s).
-  sleep 6
+  await_log 'Supervisor escalate' || fail "Scenario A: the daemon exited before injecting the digest"
 
   # Assert: human text was submitted alone (as a user message).
   grep -q 'human draft text' "$LOG_FILE" \
@@ -356,7 +357,8 @@ test_scenario_b() {
 
   # Wait for the daemon to process the escalation and attempt inject (with the
   # swallowed Enter, the retry path fires).
-  sleep 8
+  await_log 'Supervisor escalate' || fail "Scenario B: the daemon exited before injecting the digest"
+  sleep 3  # fixed-wait: negative-assertion - no duplicate digest may follow within the retry window
 
   # Assert: exactly ONE terminal-safe marker in the log (no duplicate, no loss).
   local marker_count
@@ -398,7 +400,8 @@ test_scenario_c() {
   start_daemon
 
   echo "done: PR https://example.test/pr/300" > "$STATE_DIR/fake-c1.status"
-  sleep 6
+  await_log 'Supervisor escalate' || fail "Scenario C: the daemon exited before injecting the digest"
+  sleep 3  # fixed-wait: negative-assertion - no duplicate digest may follow within the retry window
 
   # Exactly one terminal-safe marker in the submitted log (no duplicate, no loss).
   local marker_count
@@ -442,7 +445,8 @@ test_scenario_d() {
   start_daemon claude
 
   echo "done: PR https://example.test/pr/400" > "$STATE_DIR/fake-c1.status"
-  sleep 6
+  await_log . || fail "Scenario D: the daemon exited before submitting the doorbell"
+  sleep 3  # fixed-wait: negative-assertion - no second submission may follow within the retry window
 
   local submitted_count doorbell record
   submitted_count=$(grep -c '' "$LOG_FILE" || true)

@@ -64,14 +64,14 @@ mirrored() {  # <root> <tag> <fixed text>
   jq -r --arg tag "$2" 'select(.tag == $tag) | .text' "$1/state/.host-mirror.jsonl" 2>/dev/null | grep -F -- "$3" >/dev/null
 }
 
-wait_mirrored() {  # <root> <seconds>
-  local i=0
-  while [ "$i" -lt "$(( $2 * 2 ))" ]; do
+# These waits have no bound; the harness exiting ends them, and the runner's
+# no-progress guard owns a hang.
+wait_mirrored() {  # <root> <harness>
+  while tmux -L "$SOCKET-$2" has-session -t "$2" 2>/dev/null; do
     mirrored "$1" captain "$PROMPT" && mirrored "$1" main mirror-ok && return 0
     sleep 0.5
-    i=$((i + 1))
   done
-  return 1
+  mirrored "$1" captain "$PROMPT" && mirrored "$1" main mirror-ok
 }
 
 check() {  # <harness> <version> <root>
@@ -127,15 +127,14 @@ SH
 # An interactive session in a private tmux server: answer a trust prompt when
 # one appears, type the prompt, and wait for the mirror.
 run_interactive() {  # <harness> <command> [arguments...]
-  local harness=$1 command=$2 root version i screen readiness=unknown last_seen=none
+  local harness=$1 command=$2 root version ready=0 screen readiness=unknown last_seen=none
   shift 2
   version=$("$command" --version 2>/dev/null | head -n 1)
   root="$LAB/$harness"
   [ -d "$root" ] || root=$(make_primary "$harness")
   tmux -L "$SOCKET-$harness" new-session -d -s "$harness" -x 200 -y 50 -c "$root" \
     "sh -c '$LOCKED_EXEC' sh $command $*" || fail "$harness $version: the tmux session did not start"
-  i=0
-  while [ "$i" -lt 60 ]; do
+  while tmux -L "$SOCKET-$harness" has-session -t "$harness" 2>/dev/null; do
     screen=$(tmux -L "$SOCKET-$harness" capture-pane -p -t "$harness" 2>/dev/null)
     last_seen=$(printf '%s\n' "$screen" | grep -v '^[[:space:]]*$' | tail -n 6)
     [ -n "$last_seen" ] || last_seen='empty screen'
@@ -147,26 +146,24 @@ run_interactive() {  # <harness> <command> [arguments...]
         tmux -L "$SOCKET-$harness" send-keys -t "$harness" Down; sleep 0.5; tmux -L "$SOCKET-$harness" send-keys -t "$harness" Enter; sleep 3 ;;
       *'1. Yes, continue'*) tmux -L "$SOCKET-$harness" send-keys -t "$harness" Enter; sleep 3 ;;
       *'Do you trust the contents of this directory'*) tmux -L "$SOCKET-$harness" send-keys -t "$harness" y; sleep 3 ;;
-      *'Plan, search, build'*) break ;;
+      *'Plan, search, build'*) ready=1; break ;;
       *)
         if [ "$harness" = claude ]; then
-          readiness=$(claude_ready_state "$SOCKET-$harness" "$harness") && break
+          readiness=$(claude_ready_state "$SOCKET-$harness" "$harness") && { ready=1; break; }
         fi ;;
     esac
     sleep 1
-    i=$((i + 1))
   done
-  [ "$i" -lt 60 ] || fail "$harness $version: never reached an idle empty composer (last readiness: $readiness; last screen: $last_seen)"
+  [ "$ready" = 1 ] || fail "$harness $version: never reached an idle empty composer (last readiness: $readiness; last screen: $last_seen)"
   sleep 3
   tmux -L "$SOCKET-$harness" send-keys -t "$harness" -l "$PROMPT"
   sleep 1
   tmux -L "$SOCKET-$harness" send-keys -t "$harness" Enter
-  if ! wait_mirrored "$root" 180; then
+  if ! wait_mirrored "$root" "$harness"; then
     tmux -L "$SOCKET-$harness" capture-pane -p -t "$harness" > "$LAB/$harness.screen" 2>/dev/null || true
   fi
   if [ -n "${REWAKE_WANTED:-}" ]; then
-    i=0
-    while [ "$i" -lt 240 ] && ! mirrored "$root" main "$REWAKE_WANTED"; do sleep 0.5; i=$((i + 1)); done
+    while tmux -L "$SOCKET-$harness" has-session -t "$harness" 2>/dev/null && ! mirrored "$root" main "$REWAKE_WANTED"; do sleep 0.5; done
     mirrored "$root" main "$REWAKE_WANTED" || fail "$harness $version: the harness-started turn never ran, so the guard proved nothing about it"
     [ "$(jq -r 'select(.tag == "main") | .seq' "$root/state/.host-mirror.jsonl" | wc -l)" -ge 2 ] \
       || fail "$harness $version: no second turn was mirrored, so the guard proved nothing about a harness-started turn"

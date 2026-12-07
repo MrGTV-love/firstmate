@@ -21,11 +21,11 @@
 #   fm-test-run.sh --list --lane portable-parallel-1
 #   fm-test-run.sh --list-scheduled --family <name>
 #   fm-test-run.sh --list-scheduled --lane portable-parallel-1
-#   fm-test-run.sh --modeled-lane-ms --changed --base <git-ref>
 #   fm-test-run.sh --list-families
 #   fm-test-run.sh --list-concurrent-safe-families
 #   fm-test-run.sh --concurrent-safe-family-jobs-max <name>
 #   fm-test-run.sh --list-lanes
+#   fm-test-run.sh --list-lanes --only-file <path>   (lanes holding a listed test)
 #   fm-test-run.sh --check-coverage
 #
 # Aggregation (no suite execution):
@@ -58,19 +58,16 @@
 #                   --family and --changed do not add the real-Treehouse holder
 #                   of moved cases; bin/fm-test-isolation-proof.sh uses it to
 #                   keep a family pool inside that family
-#   --modeled-lane-ms
-#                   print the modeled wall clock (ms) of running the selection
-#                   with automatic concurrency, and exit 0: the proven-isolated
-#                   phase and each concurrent-safe family phase are packed
-#                   longest-first into portable_parallel_effective_jobs bins,
-#                   and the scripts that cannot run concurrently add their
-#                   serial weights one at a time. Isolated scripts weigh their
-#                   parallel hint, family scripts their family-parallel hint,
-#                   and every script falls back to its serial hint, then the
-#                   serial default weight. The PR gate planner in
-#                   .github/workflows/ci.yml escalates to the full suite past
-#                   its budget.
 #   --base <ref>    with --changed, compare against this ref (default: origin/main)
+#   --only-file <path>
+#                   after selection, keep only the scripts this file lists (one
+#                   test path per line, as --list prints them); the file must
+#                   name only existing tests/*.test.sh scripts. A selection the
+#                   list leaves empty runs nothing and exits 0. With
+#                   --list-lanes, print only the lanes that hold a listed
+#                   script. The CI planner in .github/workflows/ci.yml lists
+#                   the lanes a PR's changed-test selection needs this way,
+#                   and each planned lane runs filtered to that selection.
 #   --exclude-family <name>
 #                   drop scripts whose primary family matches <name> after selection
 #                   (repeatable; portable CI lanes exclude real-herdr-gated so the
@@ -305,12 +302,13 @@ MODE=
 LIST_ONLY=0
 LIST_SCHEDULED=0
 NO_INHERITED=0
-PRINT_MODELED_LANE=0
 LIST_FAMILIES=0
 LIST_CONCURRENT_SAFE_FAMILIES=0
 LIST_LANES=0
 CHECK_COVERAGE=0
 AGGREGATE_OUT=
+ONLY_FILE=
+ONLY_SCRIPTS=
 FAMILY=
 LANE=
 BASE_REF=origin/main
@@ -2208,7 +2206,7 @@ families_for_changed_path() {
     bin/fm-open-loops-validate-lib.sh)
       printf '%s\n' watcher-wake-lock
       ;;
-    bin/fm-test-size-guard.sh|docs/guards/test-file-line-budget.tsv)
+    bin/fm-test-size-guard.sh)
       printf '%s\n' __script__:fm-test-size-guard.test.sh
       ;;
     .omp/*)
@@ -2923,6 +2921,66 @@ detect_gate_skip_token() {
   grep -F -q "skip: $token" "$file" 2>/dev/null
 }
 
+# Print the --only-file list as normalized script paths, refusing an unreadable
+# file or an entry that is not an existing tests/*.test.sh script.
+read_only_file() {
+  local file=$1 line p
+  [ -f "$file" ] && [ -r "$file" ] || die "--only-file list not readable: $file"
+  while IFS= read -r line || [ -n "$line" ]; do
+    [ -n "$line" ] || continue
+    p=$(normalize_script_path "$line")
+    case "$p" in
+      tests/*.test.sh) [ -f "$p" ] || die "--only-file lists a test script that does not exist: $line" ;;
+      *) die "--only-file lists a path that is not a tests/*.test.sh script: $line" ;;
+    esac
+    printf '%s\n' "$p"
+  done <"$file"
+}
+
+# True when the --only-file list names the script.
+only_scripts_include() {
+  case $'\n'"$ONLY_SCRIPTS"$'\n' in
+    *$'\n'"$1"$'\n'*) return 0 ;;
+  esac
+  return 1
+}
+
+apply_only_scripts() {
+  local s
+  local -a kept=()
+  for s in "${SCRIPTS[@]+"${SCRIPTS[@]}"}"; do
+    only_scripts_include "$s" && kept+=("$s")
+  done
+  SCRIPTS=("${kept[@]+"${kept[@]}"}")
+}
+
+# --list-lanes --only-file: the lanes --list-lanes prints that hold a listed
+# script, where a whole lane holds one when any of its shards does. The
+# coverage guard proves the shard lanes partition every test, so each listed
+# script is in exactly one of them.
+list_lanes_holding_only_scripts() {
+  local assignments format idx s lane held=$'\n'
+  for format in 'portable-parallel-%s' "portable-family-parallel-%sof$PORTABLE_FAMILY_PARALLEL_SHARDS" \
+    "portable-serial-%sof$PORTABLE_SERIAL_SHARDS" "real-herdr-gated-%sof$REAL_HERDR_SHARDS"; do
+    case "$format" in
+      portable-parallel-*) assignments=$(portable_parallel_assignments) ;;
+      portable-family-parallel-*) assignments=$(portable_family_parallel_assignments) ;;
+      portable-serial-*) assignments=$(portable_serial_assignments) ;;
+      *) assignments=$(real_herdr_assignments) ;;
+    esac || die "could not generate complete shard assignments for ${format%%-%s*}"
+    while IFS=$'\t' read -r idx s; do
+      [ -n "$s" ] || continue
+      # shellcheck disable=SC2059  # the lane format is this function's own literal
+      only_scripts_include "$s" && held+="$(printf "$format" "$idx")"$'\n'
+    done <<<"$assignments"
+  done
+  list_known_lanes | while IFS= read -r lane; do
+    case "$held" in
+      *$'\n'"$lane"$'\n'*|*$'\n'"$lane"-*) printf '%s\n' "$lane" ;;
+    esac
+  done
+}
+
 apply_exclude_families() {
   local s fam keep ex
   local -a kept=()
@@ -3117,8 +3175,13 @@ while [ "$#" -gt 0 ]; do
       NO_INHERITED=1
       shift
       ;;
-    --modeled-lane-ms)
-      PRINT_MODELED_LANE=1
+    --only-file)
+      [ "$#" -gt 1 ] || die "--only-file requires a path"
+      ONLY_FILE=$2
+      shift 2
+      ;;
+    --only-file=*)
+      ONLY_FILE=${1#--only-file=}
       shift
       ;;
     --list-families)
@@ -3210,8 +3273,16 @@ if [ "$LIST_CONCURRENT_SAFE_FAMILIES" -eq 1 ]; then
   exit 0
 fi
 
+if [ -n "$ONLY_FILE" ]; then
+  ONLY_SCRIPTS=$(read_only_file "$ONLY_FILE") || exit $?
+fi
+
 if [ "$LIST_LANES" -eq 1 ]; then
-  list_known_lanes
+  if [ -n "$ONLY_FILE" ]; then
+    list_lanes_holding_only_scripts
+  else
+    list_known_lanes
+  fi
   exit 0
 fi
 
@@ -3266,11 +3337,10 @@ esac
 # Refuse before any suite is selected or run. The inspection modes execute
 # nothing: --list-families, --list-concurrent-safe-families, --list-lanes,
 # --check-coverage, --concurrent-safe-family-jobs-max and --aggregate-json have
-# already exited above, and --list, --list-scheduled and --modeled-lane-ms
-# print their selection and exit below. An unset MODE still falls through to the usage error, so a caller
+# already exited above, and --list and --list-scheduled print their selection
+# and exit below. An unset MODE still falls through to the usage error, so a caller
 # who named no selection mode is told that rather than this.
-if [ -n "${MODE:-}" ] && [ "$LIST_ONLY" -eq 0 ] && [ "$LIST_SCHEDULED" -eq 0 ] \
-  && [ "$PRINT_MODELED_LANE" -eq 0 ]; then
+if [ -n "${MODE:-}" ] && [ "$LIST_ONLY" -eq 0 ] && [ "$LIST_SCHEDULED" -eq 0 ]; then
   refuse_primary_checkout_for_task
 fi
 
@@ -3313,36 +3383,13 @@ apply_exclude_families
 if [ "${#EXCLUDE_FAMILIES[@]}" -gt 0 ]; then
   SELECTION_DESC="${SELECTION_DESC};exclude-family=$(IFS=,; printf '%s' "${EXCLUDE_FAMILIES[*]}")"
 fi
+if [ -n "$ONLY_FILE" ]; then
+  apply_only_scripts
+  SELECTION_DESC="${SELECTION_DESC};only-file"
+fi
 for token in "${FAIL_ON_GATE_SKIP[@]+"${FAIL_ON_GATE_SKIP[@]}"}"; do
   SELECTION_DESC="${SELECTION_DESC};fail-on-gate-skip=$token"
 done
-if [ "$PRINT_MODELED_LANE" -eq 1 ]; then
-  for s in "${SCRIPTS[@]+"${SCRIPTS[@]}"}"; do
-    if is_proven_isolated_script "$s"; then
-      printf 'isolated\t%s\n' "$(portable_parallel_weight_for "$s")"
-    elif script_allows_concurrency "$s"; then
-      printf 'family:%s\t%s\n' "$(family_for_basename "$(basename "$s")")" "$(portable_family_parallel_weight_for "$s")"
-    else
-      printf 'serial\t%s\n' "$(portable_serial_weight_for "$s")"
-    fi
-  done | LC_ALL=C sort -t"$(printf '\t')" -k1,1 -k2,2nr \
-    | awk -F '\t' -v bins="$(portable_parallel_effective_jobs "$JOBS_MAX")" '
-        function close_phase(   b, top) {
-          top = 0
-          for (b = 1; b <= bins; b++) { if (load[b] > top) top = load[b]; load[b] = 0 }
-          total += top
-        }
-        $1 == "serial" { total += $2; next }
-        {
-          if ($1 != phase) { if (phase != "") close_phase(); phase = $1 }
-          target = 1
-          for (b = 2; b <= bins; b++) if (load[b] < load[target]) target = b
-          load[target] += $2
-        }
-        END { if (phase != "") close_phase(); printf "%d\n", total }
-      '
-  exit 0
-fi
 if [ "$LIST_ONLY" -eq 1 ] || [ "$LIST_SCHEDULED" -eq 1 ]; then
   if [ "$LIST_SCHEDULED" -eq 1 ]; then
     for s in "${SCRIPTS[@]+"${SCRIPTS[@]}"}"; do
