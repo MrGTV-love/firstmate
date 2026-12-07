@@ -66,7 +66,7 @@ Each property holds over every interleaving within the bounds below.
 
 | Model action | Target code | Status |
 | --- | --- | --- |
-| `PhaseOf` | the phase table in `bin/fm-crew-state.sh` | target, not yet in code |
+| `PhaseOf` | the phase table in `bin/fm-crew-state.sh` | `bin/fm-crew-state.sh:582-675` at `b59a43a60` |
 | `Swept`, with `Refresh`, `Deadline` and `Filed` | the clock fields of the task's `open-loops.json` row, refreshed by `bin/fm_open_loops.py`; one `check: deadline` wake per missed window; holds filed through `bin/fm-captain-hold.sh` | target, not yet in code |
 | `KeeperRun` | `bin/fm-keeper.sh`: one OS-scheduled tick per home (launchd `StartInterval` or a systemd user timer) runs the refresh and then the deliveries under one lock (plan D3) | target, not yet in code |
 | `KeeperCrash` | a tick that dies holding the lock; the next tick reclaims a dead owner's lock (`fm_lock_try_acquire`) | target, not yet in code |
