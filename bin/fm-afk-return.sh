@@ -621,8 +621,7 @@ render_return_brief() {  # <evidence-file> <blockers-file> <since-epoch> <drain-
   count=0
   HELD_READ_FAILED=0
   HELD_READ_PATH=$(fm_backlog_file "$DATA" 2>/dev/null || printf '%s/backlog.md' "$DATA")
-  # measured: value=30 date=2026-12-06 host=Mac-Studio margin=3x (tasks-axi list reads on a lab home took under 10 s)
-  if held=$(FM_TASKS_AXI_TIMEOUT=${FM_TASKS_AXI_TIMEOUT:-30} fm_backlog_row_list "$DATA" --state held --fields hold_kind,hold_reason,hold_until 2>&1); then
+  if held=$(fm_backlog_row_list "$DATA" --state held --fields hold_kind,hold_reason,hold_until 2>&1); then
     rows=$(printf '%s\n' "$held" | strip_axi_help | grep -v '^count: ' | grep -v '^tasks\[0\]' || true)
     if printf '%s\n' "$held" | grep -q '^count: 0'; then
       :
@@ -656,8 +655,7 @@ $open
 EOF
   done
   for state_name in in_flight queued; do
-    # measured: value=30 date=2026-12-06 host=Mac-Studio margin=3x (tasks-axi list reads on a lab home took under 10 s)
-    if expired=$(FM_TASKS_AXI_TIMEOUT=${FM_TASKS_AXI_TIMEOUT:-30} fm_backlog_row_list "$DATA" --state "$state_name" --fields held,hold_kind,hold_until 2>&1); then
+    if expired=$(fm_backlog_row_list "$DATA" --state "$state_name" --fields held,hold_kind,hold_until 2>&1); then
       expired=$(printf '%s\n' "$expired" | awk -F, '/^  [A-Za-z0-9"]/ { id = $1; sub(/^ +/, "", id); gsub(/"/, "", id); if ($(NF-2) == "no" && $(NF-1) == "captain") print id "\t" $NF }')
       while IFS="$(printf '\t')" read -r task hold_end; do
         [ -n "$task" ] || continue

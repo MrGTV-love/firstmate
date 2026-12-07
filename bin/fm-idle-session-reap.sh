@@ -199,8 +199,8 @@ classify_task() {
   fi
 }
 
-# One scan spends a bounded phase-read budget (fm_idle_reap_phase_budget_begin);
-# a task read after it is spent parks as a transient timeout. The scan starts
+# A caller may bound one scan's phase reads with FM_IDLE_REAP_PHASE_BUDGET_SECS;
+# a task read after that budget is spent parks as a transient timeout. The scan starts
 # after the last task a scan served, kept in $REAP_DIR/.phase-cursor, so a stuck
 # task spends one scan's budget at the front and never starves the tasks after it.
 phase_scan_begin() {
@@ -220,7 +220,8 @@ phase_scan_begin() {
 # Only the automatic reap advances the cursor; a read-only scan leaves it.
 phase_scan_served() {  # <task-id>
   if [ "${PHASE_SCAN_PERSIST:-0}" = 1 ] \
-    && { [ "$PHASE_SCAN_FRONT" = 1 ] || [ "$SECONDS" -lt "$FM_IDLE_REAP_PHASE_DEADLINE" ]; }; then
+    && { [ "$PHASE_SCAN_FRONT" = 1 ] || [ -z "$FM_IDLE_REAP_PHASE_DEADLINE" ] \
+      || [ "$SECONDS" -lt "$FM_IDLE_REAP_PHASE_DEADLINE" ]; }; then
     fm_scan_cursor_write "$REAP_DIR/.phase-cursor" "$1"
   fi
   PHASE_SCAN_FRONT=0

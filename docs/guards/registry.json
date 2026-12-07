@@ -5233,6 +5233,10 @@
         {
           "file": "bin/fm-teardown.sh",
           "match": "printf 'REFUSED: automatic reap ineligible: %s: %s\\n' \"$IDLE_REAP_CLASS\" \"$IDLE_REAP_DETAIL\" >&2"
+        },
+        {
+          "file": "bin/fm-idle-session-reap.sh",
+          "match": "REFUSED: automatic reap ineligible: parked: phase unknown: phase-read-timeout"
         }
       ]
     },
@@ -8841,6 +8845,10 @@
           "file": "bin/fm-control.sh",
           "match": "REFUSED: janitor exit",
           "count": 11
+        },
+        {
+          "file": "bin/fm-session-janitor-lib.sh",
+          "match": "REFUSED: janitor exit ineligible: janitor-keep: parked: phase unknown: phase-read-timeout"
         }
       ]
     },

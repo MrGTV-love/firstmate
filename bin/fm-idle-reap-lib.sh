@@ -112,9 +112,10 @@ fm_idle_reap_frozen() {  # <home> <state> <data> <id>
 }
 
 fm_idle_reap_phase_budget_begin() {
-  local secs=${FM_IDLE_REAP_PHASE_BUDGET_SECS:-60}
-  case "$secs" in ''|*[!0-9]*) secs=60 ;; esac
-  [ "$secs" -gt 0 ] 2>/dev/null || secs=60
+  local secs=${FM_IDLE_REAP_PHASE_BUDGET_SECS:-}
+  FM_IDLE_REAP_PHASE_DEADLINE=
+  case "$secs" in ''|*[!0-9]*) return 0 ;; esac
+  [ "$secs" -gt 0 ] 2>/dev/null || return 0
   FM_IDLE_REAP_PHASE_DEADLINE=$((SECONDS + secs))
 }
 

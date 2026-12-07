@@ -1203,7 +1203,8 @@ fm_janitor_sweep() {  # <home> <state> <data> <task-id...>
     [ "$used" -lt "$budget" ] || break
     line=$(last_status_line "$state/$id.status")
     fm_janitor_release_one "$home" "$state" "$data" "$id" "$line"
-    if [ "$front" = 1 ] || [ "$SECONDS" -lt "$FM_IDLE_REAP_PHASE_DEADLINE" ]; then
+    if [ "$front" = 1 ] || [ -z "$FM_IDLE_REAP_PHASE_DEADLINE" ] \
+      || [ "$SECONDS" -lt "$FM_IDLE_REAP_PHASE_DEADLINE" ]; then
       fm_scan_cursor_write "$cursor" "$id"
     fi
     front=0
