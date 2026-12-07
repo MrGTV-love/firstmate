@@ -82,10 +82,10 @@ test_clean_branch_passes_every_guard() {
   run_guards
   [ "$RC" -eq 0 ] || fail "a clean branch must pass (rc=$RC): $OUT"
   local check
-  for check in size refcheck enforce touched; do
+  for check in size refcheck sweep defaults enforce touched; do
     expect_in_out "clean branch" "PR_GUARD $check rc=0"
   done
-  expect_in_out "clean branch" "PR_GUARDS_SUMMARY checks=4 failed=0 base=$(gitc rev-parse main)"
+  expect_in_out "clean branch" "PR_GUARDS_SUMMARY checks=6 failed=0 base=$(gitc rev-parse main)"
   pass "a clean branch passes every guard against the default base"
 }
 
@@ -98,7 +98,7 @@ test_size_ceiling_violation_fails() {
   expect_in_out "size ceiling" "$GROWN"
   expect_in_out "size ceiling" "PR_GUARD size rc=1"
   # The later guards still run, so one pass reports every violation.
-  expect_in_out "size ceiling" "PR_GUARDS_SUMMARY checks=4 failed=1"
+  expect_in_out "size ceiling" "PR_GUARDS_SUMMARY checks=6 failed=1"
   pass "a grandfathered test file grown past its ceiling fails, and every later guard still runs"
 }
 
@@ -111,7 +111,7 @@ test_unmapped_refusal_site_fails() {
   expect_in_out "unmapped site" "VIOLATION S1 site:bin/fm-fixture-skill-picker.mjs:"
   expect_in_out "unmapped site" "PR_GUARD enforce rc=1"
   expect_in_out "unmapped site" "PR_GUARD touched rc=1"
-  expect_in_out "unmapped site" "PR_GUARDS_SUMMARY checks=4 failed=2"
+  expect_in_out "unmapped site" "PR_GUARDS_SUMMARY checks=6 failed=2"
   pass "a refusal site in a new runtime file that maps to no guard fails"
 }
 
