@@ -1190,7 +1190,12 @@ class Collector:
         return proof
 
     def custody_state(self, checkout, task):
-        return fingerprint(self.git(checkout, "for-each-ref", "--format=%(refname) %(objectname)", f"refs/fm/custody/{task}/"))
+        lines = self.git(checkout, "for-each-ref", "--format=%(refname) %(objectname)", f"refs/fm/custody/{task}/").splitlines()
+        return fingerprint("\n".join(sorted(lines)))
+
+    @staticmethod
+    def custody_fingerprint(proof):
+        return fingerprint("\n".join(sorted(f"{c['ref']} {c['sha']}" for c in proof["custody"])))
 
     def captain_dropped(self, task):
         return any(record.get("id") == task["id"] and record.get("captain_drop") for record in self.backlog)
@@ -1248,7 +1253,7 @@ class Collector:
                  source=self.source("commit provenance " + task["id"], lambda: dict(
                      self.task_source(task["id"]), kind="commits", worktree=str(Path(checkout).resolve()),
                      head=self.git(checkout, "rev-parse", "HEAD") if worktree else None, commits=fingerprint(listed),
-                     custody=self.custody_state(checkout, task["id"]))))
+                     custody=self.custody_fingerprint(proof))))
 
     def forge(self, path):
         """Pages of one conditional REST read, flattened; fm-gh-rest.sh owns the ETag cache and quota headers."""

@@ -307,7 +307,7 @@ fm_custody_drop_active() {  # <data> <task>
 }
 
 fm_custody_release() {  # [--dropped] [--base <ref>] <checkout> <task>
-  local dropped=0 base_ref='' state data rc control meta
+  local dropped=0 base_ref='' state data home rc control meta
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --dropped) dropped=1; shift ;;
@@ -318,8 +318,9 @@ fm_custody_release() {  # [--dropped] [--base <ref>] <checkout> <task>
   [ "$#" -eq 2 ] || return 64
   [ "$dropped" = 1 ] || { fm_custody_release_run 0 "$base_ref" "$1" "$2"; return; }
   fm_custody_task_valid "$2" || { echo "error: task id $2 is not a valid custody name" >&2; return 1; }
-  data=${FM_DATA_OVERRIDE:-${FM_HOME:-$(cd "$FM_CUSTODY_DIR/.." && pwd)}/data}
-  state=${FM_STATE_OVERRIDE:-${FM_HOME:-$(cd "$FM_CUSTODY_DIR/.." && pwd)}/state}
+  home=${FM_HOME:-${FM_ROOT_OVERRIDE:-$(cd "$FM_CUSTODY_DIR/.." && pwd)}}
+  data=${FM_DATA_OVERRIDE:-$home/data}
+  state=${FM_STATE_OVERRIDE:-$home/state}
   declare -F fm_lock_acquire_wait >/dev/null 2>&1 || {
     # shellcheck source=bin/fm-wake-lib.sh
     . "$FM_CUSTODY_DIR/fm-wake-lib.sh"
