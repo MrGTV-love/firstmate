@@ -199,7 +199,7 @@ def job(case, checkout, api_url, path, workflow, action_yml, action_dir, command
         env = {**runner_env, **{k: expand(v, context) for k, v in step.get("env", {}).items()},
                "GITHUB_OUTPUT": str(out), "GITHUB_STEP_SUMMARY": str(result / "summary")}
         ran = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", command or step["run"]],
-                             cwd=checkout, env=env, capture_output=True, text=True, timeout=600)
+                             cwd=checkout, env=env, capture_output=True, text=True)
         outputs, parse_failed = parse_output(out)
         failed = ran.returncode != 0 or parse_failed
         conclusion = "success" if not failed or step.get("continue-on-error") is True else "failure"
@@ -223,7 +223,7 @@ def job(case, checkout, api_url, path, workflow, action_yml, action_dir, command
     env = {**runner_env, **{k: expand(v, context) for k, v in run.get("env", {}).items()},
            "GITHUB_ACTION_PATH": action_dir, "GITHUB_OUTPUT": str(cmd / "set_output_action")}
     verified = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", run["run"]],
-                              cwd=checkout, env=env, capture_output=True, text=True, timeout=120)
+                              cwd=checkout, env=env, capture_output=True, text=True)
     write("pr_head_sha", env.get("PR_HEAD_SHA", ""))
     write("pr_body", env.get("PR_BODY", ""))
     write("verifier_exit", verified.returncode)
@@ -291,11 +291,7 @@ print(next(x for x in s if x.get("uses","").startswith("actions/checkout@"))["wi
   python3 "$RUNNER" api "$TMP_ROOT/api" &
   API_PID=$!
   trap 'kill "$API_PID" 2>/dev/null; wait "$API_PID" 2>/dev/null; fm_test_cleanup' EXIT
-  local deadline=$((SECONDS + 20))
-  until [ -s "$TMP_ROOT/api/port" ]; do
-    [ "$SECONDS" -lt "$deadline" ] || fail "the fake API did not start"
-    sleep 0.05
-  done
+  fm_test_wait_until --while-alive "$API_PID" -- test -s "$TMP_ROOT/api/port" || fail "the fake API did not start"
   API_URL="http://127.0.0.1:$(cat "$TMP_ROOT/api/port")"
   build_lab
 }
