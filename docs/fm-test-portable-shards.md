@@ -543,7 +543,7 @@ The immediate packing target is the runner's modeled script budget, not a claim 
 The runner's `--list-lanes` and the jobs and matrices in [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) enumerate the full-suite shards on `main` and full-CI PRs.
 Ordinary PRs run only the shards that hold one of their selected tests: `pr-plan` uploads the `--changed` selection, lists the lanes holding it with `bin/fm-test-run.sh --list-lanes --only-file`, and each planned lane runs `--lane <lane> --only-file` on that list, plus the macOS job when shell files change.
 A filtered shard runs a subset of its scripts, so it never needs more time than the full-suite run of that shard.
-`pr-plan` escalates a PR to the full suite on the `full-ci` label, a core CI or runner file edit, or a changed path no changed-test mapping covers.
+`pr-plan` escalates a PR to the full matrix (`full-matrix`, capped at `max-parallel: 24`) only on the `full-ci` label, while `core-infra` edits run their changed-test selection plus the `portable-parallel-1` canary shard and unmapped or full-suite base-library expansions run `portable-parallel-1`, leaving complete 37-job coverage to rolling `main`.
 On every run, `ci-gate` reads the results of all other jobs, the PR cancel job included, and is the single required CI context.
 On a same-repository pull request, the `cancel-on-failure` job starts once the planner, lint, coverage, and invariant jobs have reported, then cancels the rest of the run at the first failed, cancelled or timed-out job.
 It reads the run's job list once a minute, so about 16 concurrent watchers fit inside the per-repository 1,000-requests-an-hour `GITHUB_TOKEN` budget, and a replay of 205 PR runs measured a peak of 6 concurrent watchers.
@@ -555,7 +555,7 @@ Fork pull requests keep every result except that in-matrix fail-fast, because th
 A pull request with two independent behavior failures therefore shows only the first per run.
 Because the gate needs the cancel job, a green pull request run waits for its last poll, and a run cancelled from outside while it polls ends red.
 Compare complete before/after runs, preserve cancelled and partial-run evidence, and measure a representative normal-run sample before claiming a P95 improvement.
-The workflow retains per-PR supersession and coalesces main pushes into one group per branch, so a burst of merges queues one pending run for the newest commit and never cancels the running one.
+The workflow retains per-PR supersession and coalesces `main` pushes into `ci-main-full` with `cancel-in-progress: true` over the 24-slot-capped `full-matrix`, so at most one live `main` run uses at most 24 Linux slots and reserves at least 16 slots for PR checks.
 The compliance workflow keeps its own event semantics.
 
 ## Local entry points
@@ -575,7 +575,7 @@ The bounds sit at true extremes, far above healthy duration, so a loaded runner 
 |---|---|---|---|
 | Fast | PR gate planner, CI gate, coverage guard, repo invariants, timing aggregate | 5 minutes | Seconds-long local work, so the tripwire only catches a hung runner. |
 | Normal | lint partitions, PR changed lint, portable parallel shards, portable family-parallel shards, portable serial shards, CPU pass concurrency proofs, macOS stock Bash | 60 minutes, one value shared by every job in the tier | One shared hang tripwire keeps every ordinary test and lint lane on the same policy instead of allowing per-lane packing estimates or one-off caps to set the bound. |
-| Heavy | Herdr | family-run step 60 minutes under a 120-minute job-level last-resort backstop | Across the last 30 completed `ci.yml` runs (run numbers 425 to 454), the 29 successful family-run steps took 13m51s to 17m12s. Three times the longest is 51m36s, so the step is capped at 60 minutes, an extreme hang tripwire a loaded runner does not reach. It fails a wedged suite while the `always()` cleanup and timing upload still run, and the job cap only catches a hang outside that step. |
+| Heavy | Herdr, full-matrix | family-run step 60 minutes under a 120-minute job-level last-resort backstop | Across the last 30 completed `ci.yml` runs (run numbers 425 to 454), the 29 successful family-run steps took 13m51s to 17m12s. Three times the longest is 51m36s, so the step is capped at 60 minutes, an extreme hang tripwire a loaded runner does not reach. It fails a wedged suite while the `always()` cleanup and timing upload still run, and the job cap only catches a hang outside that step. |
 | Watcher | PR cancel job | 360 minutes, GitHub's hosted maximum, as an outer cap only | The job watches until every other job has ended, so their own timeouts end it first, and a Herdr job that starts late and fails near its own limit still triggers the cancel. Reaching the cap means a job was still unfinished after six hours, and CI gate waits on that job anyway. |
 
 [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) holds the executable values and names each job's tier beside its `timeout-minutes`.

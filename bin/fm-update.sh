@@ -62,7 +62,12 @@
 # fm-procevent-when.sh rebind-all to republish those bindings against the new
 # bytes; a failure there is swallowed rather than failing the update.
 #
-# Usage: fm-update.sh [--help]
+# Usage: fm-update.sh [--allow-unverified-main] [--help]
+#
+# When origin is a GitHub repository and gh is available, advancing onto
+# origin/<default> requires that commit's CI gate check-run (or CI workflow
+# run) to have completed with conclusion=success, unless --allow-unverified-main
+# or FM_UPDATE_SKIP_CI_GATE=1 is explicitly set.
 set -eu
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -77,31 +82,143 @@ SECONDMATES_MD="$FM_HOME/data/secondmates.md"
 
 "$SCRIPT_DIR/fm-guard.sh" || true
 
-usage() { echo "usage: fm-update.sh [--help]" >&2; }
+usage() { echo "usage: fm-update.sh [--allow-unverified-main] [--help]" >&2; }
 
-if [ "${1:-}" = "--help" ] || [ "${1:-}" = "-h" ]; then
-  usage
-  exit 0
-fi
-[ $# -eq 0 ] || { usage; exit 1; }
+ALLOW_UNVERIFIED_MAIN=0
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --allow-unverified-main)
+      ALLOW_UNVERIFIED_MAIN=1
+      shift
+      ;;
+    --help|-h)
+      usage
+      exit 0
+      ;;
+    *)
+      usage
+      exit 1
+      ;;
+  esac
+done
+
+github_owner_repo() {  # <dir>
+  local dir=$1 url rest host path host_lc
+  url=$(git -C "$dir" config --get remote.origin.url 2>/dev/null \
+    || git -C "$dir" remote get-url origin 2>/dev/null || true)
+  url=${url#"${url%%[![:space:]]*}"}
+  url=${url%"${url##*[![:space:]]}"}
+  [ -n "$url" ] || return 1
+  case "$url" in
+    file://*) return 1 ;;
+    *://*)
+      rest=${url#*://}
+      rest=${rest%%[?#]*}
+      host=${rest%%/*}
+      [ "$host" != "$rest" ] || return 1
+      host=${host#*@}
+      host=${host%%:*}
+      path=${rest#*/}
+      ;;
+    *:*)
+      host=${url%%:*}
+      case "$host" in
+        *[!A-Za-z0-9._@/-]*|*/*) return 1 ;;
+      esac
+      host=${host#*@}
+      path=${url#*:}
+      ;;
+    *) return 1 ;;
+  esac
+  host_lc=$(printf '%s' "$host" | tr '[:upper:]' '[:lower:]')
+  [ "$host_lc" = "github.com" ] || return 1
+  path=${path%"${path##*[!/]}"}
+  path=${path%.git}
+  case "$path" in
+    */*/*|''|/*|*/) return 1 ;;
+    */*) printf '%s\n' "$path"; return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+origin_ci_gate_status() {  # <owner/repo> <sha>
+  local repo=$1 sha=$2 checks_json runs_json status
+  checks_json=$(gh api "repos/$repo/commits/$sha/check-runs?per_page=100" --paginate 2>/dev/null) || {
+    printf 'unavailable\n'
+    return 0
+  }
+  status=$(printf '%s\n' "$checks_json" | jq -rs '
+    [.[].check_runs[]? | select(.name == "CI gate")]
+    | if length == 0 then ""
+      else (max_by([(.id // 0), (.completed_at // ""), (.started_at // "")])
+        | if .status == "completed" then (.conclusion // "unknown") else (.status // "pending") end)
+      end
+  ' 2>/dev/null) || {
+    printf 'unavailable\n'
+    return 0
+  }
+  if [ -n "$status" ]; then
+    printf '%s\n' "$status"
+    return 0
+  fi
+  runs_json=$(gh api "repos/$repo/actions/runs?head_sha=$sha&per_page=20" 2>/dev/null) || {
+    printf 'unavailable\n'
+    return 0
+  }
+  status=$(printf '%s\n' "$runs_json" | jq -rs '
+    [.[].workflow_runs[]? | select(.path == ".github/workflows/ci.yml" or .name == "CI")]
+    | if length == 0 then "pending"
+      else (max_by([(.id // 0), (.updated_at // ""), (.created_at // "")])
+        | if .status == "completed" then (.conclusion // "unknown") else (.status // "pending") end)
+      end
+  ' 2>/dev/null) || {
+    printf 'unavailable\n'
+    return 0
+  }
+  printf '%s\n' "$status"
+}
 
 # --- main firstmate repo ---------------------------------------------------
 
 reread_firstmate="no"
-ff_target "$FM_ROOT" "firstmate" origin no no
-if [ "$FF_STATUS" = "updated" ]; then
-  if [ -n "$FF_INSTR" ]; then
-    reread_firstmate="yes"
+origin_gate_ok=1
+origin_gate_skip_reason=""
+if [ "$ALLOW_UNVERIFIED_MAIN" -eq 0 ] && [ "${FM_UPDATE_SKIP_CI_GATE:-0}" != "1" ] \
+  && command -v gh >/dev/null 2>&1; then
+  if origin_repo=$(github_owner_repo "$FM_ROOT") \
+    && origin_default=$(default_branch "$FM_ROOT") \
+    && fetch_once "$FM_ROOT"; then
+    origin_target_sha=$(git -C "$FM_ROOT" rev-parse --verify --quiet "origin/$origin_default^{commit}" 2>/dev/null || true)
+    origin_head_sha=$(git -C "$FM_ROOT" rev-parse --verify --quiet "HEAD^{commit}" 2>/dev/null || true)
+    if [ -n "$origin_target_sha" ] && [ "$origin_head_sha" != "$origin_target_sha" ]; then
+      ci_status=$(origin_ci_gate_status "$origin_repo" "$origin_target_sha")
+      if [ "$ci_status" != "success" ]; then
+        origin_gate_ok=0
+        short_sha=$(git -C "$FM_ROOT" rev-parse --short "$origin_target_sha" 2>/dev/null || printf '%s' "${origin_target_sha:0:7}")
+        origin_gate_skip_reason="origin/$origin_default $short_sha CI gate is $ci_status"
+      fi
+    fi
   fi
-  # A fast-forward changes bin/'s bytes out from under any locally armed
-  # fm-procevent-when watch's trust binding, with no tampering involved; left
-  # alone, the very next fire is refused and the watch dies silently. Refresh
-  # every such watch now, right after the update that broke it. FM_ROOT_OVERRIDE
-  # is passed explicitly rather than relying on the script's own location: this
-  # process's own FM_ROOT is the repo that was just updated, which is not
-  # always where this very script file happens to live (FM_ROOT_OVERRIDE, as
-  # this test suite uses to point fm-update.sh at a fixture checkout).
-  FM_HOME="$FM_HOME" FM_ROOT_OVERRIDE="$FM_ROOT" "$SCRIPT_DIR/fm-procevent-when.sh" rebind-all || true
+fi
+
+if [ "$origin_gate_ok" -eq 1 ]; then
+  ff_target "$FM_ROOT" "firstmate" origin no no
+  if [ "$FF_STATUS" = "updated" ]; then
+    if [ -n "$FF_INSTR" ]; then
+      reread_firstmate="yes"
+    fi
+    # A fast-forward changes bin/'s bytes out from under any locally armed
+    # fm-procevent-when watch's trust binding, with no tampering involved; left
+    # alone, the very next fire is refused and the watch dies silently. Refresh
+    # every such watch now, right after the update that broke it. FM_ROOT_OVERRIDE
+    # is passed explicitly rather than relying on the script's own location: this
+    # process's own FM_ROOT is the repo that was just updated, which is not
+    # always where this very script file happens to live (FM_ROOT_OVERRIDE, as
+    # this test suite uses to point fm-update.sh at a fixture checkout).
+    FM_HOME="$FM_HOME" FM_ROOT_OVERRIDE="$FM_ROOT" "$SCRIPT_DIR/fm-procevent-when.sh" rebind-all || true
+  fi
+else
+  echo "firstmate: skipped: $origin_gate_skip_reason"
 fi
 
 # --- secondmates -----------------------------------------------------------
@@ -173,7 +290,24 @@ fm_ff_after_secondmate_settled() {  # <id> <home> <window> <status> <instr>
 
 # Live direct reports first: state/<id>.meta with kind=secondmate carries the
 # authoritative home= path.
-sweep_live_secondmate_metas "$STATE" origin yes
+if [ "$origin_gate_ok" -eq 1 ]; then
+  sweep_live_secondmate_metas "$STATE" origin yes
+else
+  while IFS='|' read -r id home _window meta; do
+    [ -n "$id" ] || continue
+    if grep -q '^remote_host=.' "$meta" 2>/dev/null; then
+      continue
+    fi
+    home_real=$(resolve_path "$home")
+    fm_root_real=$(resolve_path "$FM_ROOT")
+    [ "$home_real" != "$fm_root_real" ] || continue
+    case " $FF_SEEN_HOMES " in
+      *" $home_real "*) continue ;;
+    esac
+    FF_SEEN_HOMES="$FF_SEEN_HOMES $home_real"
+    echo "secondmate $id: skipped: $origin_gate_skip_reason"
+  done < <(live_secondmate_meta_records "$STATE" "$SECONDMATES_MD")
+fi
 
 # Registry backstop: a secondmate registered in data/secondmates.md but without
 # a live meta (e.g. between restarts) is still its persistent on-disk home.
@@ -189,6 +323,21 @@ if [ -f "$SECONDMATES_MD" ]; then
     fi
     id=$SECONDMATE_REGISTRY_ID
     home=$SECONDMATE_REGISTRY_HOME
+    if [ "$origin_gate_ok" -eq 0 ]; then
+      if [ "$SECONDMATE_REGISTRY_REMOTE" -eq 1 ]; then
+        echo "remote secondmate $id: skipped on $SECONDMATE_REGISTRY_HOST: $origin_gate_skip_reason" >&2
+      else
+        home_real=$(resolve_path "$home")
+        fm_root_real=$(resolve_path "$FM_ROOT")
+        [ "$home_real" != "$fm_root_real" ] || continue
+        case " $FF_SEEN_HOMES " in
+          *" $home_real "*) continue ;;
+        esac
+        FF_SEEN_HOMES="$FF_SEEN_HOMES $home_real"
+        echo "secondmate $id: skipped: $origin_gate_skip_reason"
+      fi
+      continue
+    fi
     if [ "$SECONDMATE_REGISTRY_REMOTE" -eq 1 ]; then
       # The host entrypoint replays the job's stderr after its stdout, so a
       # merged stream would put any host warning after the result line. Judge
