@@ -138,10 +138,16 @@ jobs:
             if [ "$run_full" = false ]; then
               selected_count=$(wc -l < "$selection" | tr -d ' ')
               total_count=$(find tests -maxdepth 1 -name '*.test.sh' | wc -l | tr -d ' ')
-              if [ -n "$unmapped" ] || [ "$selected_count" -ge "$total_count" ]; then
-                if [ -n "$unmapped" ] && [ "$is_core_infra" = false ]; then
+              if [ -n "$unmapped" ]; then
+                if [ "$is_core_infra" = false ]; then
                   reason="unmapped-path:$unmapped"
                 fi
+                {
+                  bin/fm-test-run.sh --changed --changed-mapped-only --base HEAD^1 --list
+                  bin/fm-test-run.sh --list --lane portable-parallel-1
+                } | awk 'NF && !seen[$0]++' >"$selection.tmp"
+                mv "$selection.tmp" "$selection"
+              elif [ "$selected_count" -ge "$total_count" ]; then
                 bin/fm-test-run.sh --list --lane portable-parallel-1 >"$selection"
               elif [ "$is_core_infra" = true ]; then
                 {
@@ -277,7 +283,7 @@ jobs:
     if: ${{ !cancelled() && needs.pr-plan.result == 'success' && needs.pr-plan.outputs.run_full == 'true' }}
     # Heavy tier backstop (covers Herdr shards); individual run steps enforce
     # the 60-minute tripwire.
-    timeout-minutes: 120
+    timeout-minutes: 120 # defaults-context: full-matrix-job
     strategy:
       fail-fast: ${{ github.event_name == 'pull_request' }}
       max-parallel: 24
@@ -348,7 +354,7 @@ jobs:
             fm-lint-v1-${{ runner.os }}-p${{ matrix.shard }}-${{ hashFiles('bin/fm-install-shellcheck.sh', 'bin/fm-lint.sh', 'bin/fm-lint-cache.pl') }}-
       - name: Lint canonical partition
         if: matrix.kind == 'lint'
-        timeout-minutes: 60
+        timeout-minutes: 60 # defaults-context: full-matrix-step
         env:
           FM_LINT_REQUIRE_BOUNDS: '1'
           FM_LINT_JOBS: '2'
@@ -370,7 +376,7 @@ jobs:
           if-no-files-found: warn
       - name: Run CPU pass concurrency proofs
         if: matrix.kind == 'cpu-pass-concurrency'
-        timeout-minutes: 60
+        timeout-minutes: 60 # defaults-context: full-matrix-step
         run: |
           set -eu
           mkdir -p "$RUNNER_TEMP/fm-conc"
@@ -379,7 +385,7 @@ jobs:
             bin/fm-proc-budget.sh -- python3 tests/fm-cpu-pass-concurrency.py "$PWD" "$RUNNER_TEMP/fm-conc" "$(command -v python3)"
       - name: Run portable shard
         if: matrix.kind == 'parallel-1' || matrix.kind == 'parallel' || matrix.kind == 'family-parallel' || matrix.kind == 'serial'
-        timeout-minutes: 60
+        timeout-minutes: 60 # defaults-context: full-matrix-step
         env:
           FM_MATRIX_KIND: ${{ matrix.kind }}
           FM_MATRIX_LANE: ${{ matrix.lane }}
@@ -460,7 +466,7 @@ jobs:
       - name: Run real-Herdr family shard
         id: run-real-herdr-family
         if: matrix.kind == 'herdr'
-        timeout-minutes: 60
+        timeout-minutes: 60 # defaults-context: full-matrix-step
         env:
           FM_HERDR_LANE: ${{ matrix.lane }}
           FM_MATRIX_ARTIFACT: ${{ matrix.artifact }}
@@ -1118,7 +1124,7 @@ jobs:
     # watching until no other job is unfinished, so every job's own timeout ends
     # it first; reaching this cap means a job was still unfinished after six
     # hours, and the gate waits on that job anyway.
-    timeout-minutes: 360
+    timeout-minutes: 360 # defaults-context: cancel-on-failure
     steps:
       - name: Cancel the run once a job has failed
         env:

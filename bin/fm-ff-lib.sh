@@ -451,6 +451,13 @@ ff_target() {
     echo "$label: already current"
     return 0
   fi
+  if [ "$base_mode" = "origin" ] && type fm_ff_verify_origin_gate >/dev/null 2>&1; then
+    local gate_err=""
+    if ! gate_err=$(fm_ff_verify_origin_gate "$dir" "$default" "$base_rev"); then
+      echo "$label: skipped: ${gate_err:-origin/$default CI gate check failed}"
+      return 0
+    fi
+  fi
   if ! git -C "$dir" merge-base --is-ancestor HEAD "$base" 2>/dev/null; then
     if [ -n "$secondmate_id" ] && [ -n "$reconciliation_state" ] \
       && divergence_is_redundant "$dir" "$local_rev" "$base_rev"; then

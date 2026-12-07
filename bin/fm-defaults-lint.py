@@ -55,6 +55,7 @@ ARITH_EXPR = re.compile(r"^[0-9]+(?:\s*[*+-]\s*[0-9]+)*$")
 ALLOW_INLINE = re.compile(
     r"defaults-lint:\s*allow\s+reason=(\S+.*?)\s+expires=(\d{4}-\d{2}-\d{2})\s+approved-by=([A-Za-z0-9._-]+)"
 )
+CONTEXT_INLINE = re.compile(r"defaults-context:\s*([A-Za-z0-9._-]+)")
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
@@ -131,13 +132,23 @@ def validate_registry(root, registry_path):
             errors.append(f"REGISTRY_ERROR {eid}: owner_date must be YYYY-MM-DD, got '{date}'")
         if not os.path.isfile(os.path.join(root, rel)):
             errors.append(f"REGISTRY_ERROR {eid}: file '{rel}' does not exist")
-        key = (rel, name)
+        ctx = str(entry.get("context") or "").strip()
+        if ctx and not re.match(r"^[A-Za-z0-9._-]+$", ctx):
+            errors.append(f"REGISTRY_ERROR {eid}: context must match [A-Za-z0-9._-]+, got '{ctx}'")
+        key = (rel, name, ctx)
         norm_val = normalize_value(val)
-        existing = index.setdefault(key, [])
-        if norm_val in existing:
-            errors.append(f"REGISTRY_ERROR {eid}: duplicate registration for {rel} {name}={norm_val}")
+        if key in index:
+            errors.append(f"REGISTRY_ERROR {eid}: duplicate registration for {rel} {name}" + (f" context={ctx}" if ctx else ""))
         else:
-            existing.append(norm_val)
+            index[key] = norm_val
+    by_pair = {}
+    for rel, name, ctx in index:
+        by_pair.setdefault((rel, name), set()).add(bool(ctx))
+    for (rel, name), kinds in sorted(by_pair.items()):
+        if len(kinds) > 1:
+            errors.append(
+                f"REGISTRY_ERROR {rel} {name}: cannot mix context-scoped and unscoped registrations for the same file and name"
+            )
     return errors, index
 
 
@@ -317,16 +328,24 @@ def main(argv):
             exc_ok, exc_err = inline_exception_valid(line, prev_line, args.today)
             if exc_ok:
                 continue
-            reg_vals = reg_index.get((rel, name))
-            if reg_vals and val in reg_vals:
+            ctx_m = CONTEXT_INLINE.search(line) or CONTEXT_INLINE.search(prev_line or "")
+            ctx = ctx_m.group(1) if ctx_m else ""
+            reg_val = reg_index.get((rel, name, ctx))
+            if reg_val is not None and reg_val == val:
                 continue
+            scoped_contexts = sorted(c for (r, n, c) in reg_index if r == rel and n == name and c)
             if exc_err:
                 detail = exc_err
-            elif reg_vals:
-                expected = f"value '{reg_vals[0]}'" if len(reg_vals) == 1 else f"values {reg_vals}"
+            elif reg_val is not None:
+                ctx_note = f" (context '{ctx}')" if ctx else ""
                 detail = (
-                    f"value '{val}' differs from owner-ratified {expected} in docs/defaults/registry.json; "
+                    f"value '{val}' differs from owner-ratified value '{reg_val}'{ctx_note} in docs/defaults/registry.json; "
                     f"obtain owner approval for the new value and update docs/defaults/registry.json"
+                )
+            elif scoped_contexts and not ctx:
+                detail = (
+                    f"{rel} {name} requires an explicit '# defaults-context: <context>' annotation matching one of "
+                    f"{scoped_contexts} in docs/defaults/registry.json"
                 )
             else:
                 detail = (

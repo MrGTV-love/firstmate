@@ -736,6 +736,7 @@ canary = runner.call("--list", "--lane", "portable-parallel-1")
   ["broad selection", "bin/fm-pr-merge.sh", [], "pull_request", shell, "changed-gate"],
   ["Herdr suite", "tests/fm-backend-herdr-smoke.test.sh", [], "pull_request", shell, "changed-gate"],
   ["unmapped path", unmapped, [], "pull_request", narrow, "unmapped-path:#{unmapped}"],
+  ["unmapped plus mapped", [unmapped, "bin/fm-update.sh"], [], "pull_request", shell, "unmapped-path:#{unmapped}"],
   ["full-ci label with an unmapped path", unmapped, ["full-ci"], "pull_request", full, "label:full-ci"],
   ["invalid path rule",
    [["tests/manifests/families/pure-contract-unit.paths", "fixture-invalid-area/*\tno-such-family\n"],
@@ -805,9 +806,15 @@ canary = runner.call("--list", "--lane", "portable-parallel-1")
   selection = File.join(temp, "fm-test-selection", "selected.txt")
   raise "#{label}: no selected test list at #{selection}" unless File.file?(selection)
   selected = File.readlines(selection, chomp: true).reject(&:empty?)
-  if reason.start_with?("unmapped-path:") || paths == "tests/lib.sh"
+  if paths == "tests/lib.sh"
     raise "#{label}: expected canary shard selection, got #{selected.inspect}" unless selected == canary
     raise "#{label}: expected only portable-parallel-1, got #{planned.inspect}" unless planned == ["portable-parallel-1"]
+  elsif reason.start_with?("unmapped-path:")
+    expected_sel = (runner.call("--changed", "--changed-mapped-only", "--base", "HEAD^1", "--list") + canary).uniq
+    raise "#{label}: uploaded #{selected.inspect}, expected #{expected_sel.inspect}" unless selected == expected_sel
+    raise "#{label}: must include mapped tests/fm-update.test.sh alongside canary" \
+      if label == "unmapped plus mapped" && !selected.include?("tests/fm-update.test.sh")
+    raise "#{label}: unmapped PR must not fan out to all #{all_lanes.length} shards" unless planned.length < all_lanes.length
   elsif reason.start_with?("core-infra:")
     expected_sel = (runner.call("--changed", "--base", "HEAD^1", "--list") + canary).uniq
     raise "#{label}: uploaded #{selected.inspect}, expected #{expected_sel.inspect}" unless selected == expected_sel

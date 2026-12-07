@@ -308,6 +308,7 @@ fi
 ORIGINAL_ARGS=("$@")
 MODE=
 LIST_ONLY=0
+CHANGED_MAPPED_ONLY=0
 LIST_SCHEDULED=0
 NO_INHERITED=0
 LIST_FAMILIES=0
@@ -2869,8 +2870,8 @@ select_changed() {
            git -C "$ROOT" ls-files --others --exclude-standard 2>/dev/null)
 
   # Nothing proves which suites read an unmapped path, so the plan is the
-  # complete suite.
-  if [ "$unmapped" -eq 1 ]; then
+  # complete suite unless --changed-mapped-only asked for only mapped suites.
+  if [ "$unmapped" -eq 1 ] && [ "$CHANGED_MAPPED_ONLY" -eq 0 ]; then
     log "selecting the complete suite"
     select_all
     return 0
@@ -3135,6 +3136,10 @@ while [ "$#" -gt 0 ]; do
     --changed)
       [ -z "$MODE" ] || die "only one selection mode is allowed"
       MODE=changed
+      shift
+      ;;
+    --changed-mapped-only)
+      CHANGED_MAPPED_ONLY=1
       shift
       ;;
     --base)

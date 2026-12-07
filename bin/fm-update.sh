@@ -141,15 +141,51 @@ github_owner_repo() {  # <dir>
   esac
 }
 
-origin_ci_gate_status() {  # <owner/repo> <sha>
-  local repo=$1 sha=$2 checks_json runs_json status
+origin_ci_gate_status() {  # <owner/repo> <branch> <sha>
+  local repo=$1 branch=$2 sha=$3 runs_json checks_json run_info run_status run_conclusion suite_id gate_status
+  if ! command -v gh >/dev/null 2>&1; then
+    printf 'gh-unavailable\n'
+    return 0
+  fi
+  runs_json=$(gh api "repos/$repo/actions/runs?head_sha=$sha&event=push&per_page=50" 2>/dev/null) || {
+    printf 'unavailable\n'
+    return 0
+  }
+  run_info=$(printf '%s\n' "$runs_json" | jq -rs --arg br "$branch" '
+    [.[].workflow_runs[]?
+      | select((.path == ".github/workflows/ci.yml" or .name == "CI")
+        and ((.event // "push") == "push")
+        and ((.head_branch // "") == "" or .head_branch == $br))]
+    | if length == 0 then ""
+      else (max_by([(.id // 0), (.updated_at // ""), (.created_at // "")])
+        | "\(.status // "pending")|\(.conclusion // "unknown")|\(.check_suite_id // "")")
+      end
+  ' 2>/dev/null) || {
+    printf 'unavailable\n'
+    return 0
+  }
+  if [ -z "$run_info" ]; then
+    printf 'pending\n'
+    return 0
+  fi
+  IFS='|' read -r run_status run_conclusion suite_id <<<"$run_info"
+  if [ "$run_status" != "completed" ]; then
+    printf '%s\n' "$run_status"
+    return 0
+  fi
+  if [ "$run_conclusion" != "success" ]; then
+    printf '%s\n' "$run_conclusion"
+    return 0
+  fi
   checks_json=$(gh api "repos/$repo/commits/$sha/check-runs?per_page=100" --paginate 2>/dev/null) || {
     printf 'unavailable\n'
     return 0
   }
-  status=$(printf '%s\n' "$checks_json" | jq -rs '
-    [.[].check_runs[]? | select(.name == "CI gate")]
-    | if length == 0 then ""
+  gate_status=$(printf '%s\n' "$checks_json" | jq -rs --arg sid "$suite_id" '
+    [.[].check_runs[]?
+      | select(.name == "CI gate"
+        and ($sid == "" or ((.check_suite.id // "" | tostring) == "") or ((.check_suite.id // "" | tostring) == $sid)))]
+    | if length == 0 then "pending"
       else (max_by([(.id // 0), (.completed_at // ""), (.started_at // "")])
         | if .status == "completed" then (.conclusion // "unknown") else (.status // "pending") end)
       end
@@ -157,25 +193,22 @@ origin_ci_gate_status() {  # <owner/repo> <sha>
     printf 'unavailable\n'
     return 0
   }
-  if [ -n "$status" ]; then
-    printf '%s\n' "$status"
+  printf '%s\n' "$gate_status"
+}
+
+fm_ff_verify_origin_gate() {  # <dir> <default_branch> <target_sha>
+  local dir=$1 branch=$2 target_sha=$3 repo ci_status short_sha
+  if [ "$ALLOW_UNVERIFIED_MAIN" -ne 0 ] || [ "${FM_UPDATE_SKIP_CI_GATE:-0}" = "1" ]; then
     return 0
   fi
-  runs_json=$(gh api "repos/$repo/actions/runs?head_sha=$sha&per_page=20" 2>/dev/null) || {
-    printf 'unavailable\n'
+  repo=$(github_owner_repo "$dir") || return 0
+  ci_status=$(origin_ci_gate_status "$repo" "$branch" "$target_sha")
+  if [ "$ci_status" = "success" ]; then
     return 0
-  }
-  status=$(printf '%s\n' "$runs_json" | jq -rs '
-    [.[].workflow_runs[]? | select(.path == ".github/workflows/ci.yml" or .name == "CI")]
-    | if length == 0 then "pending"
-      else (max_by([(.id // 0), (.updated_at // ""), (.created_at // "")])
-        | if .status == "completed" then (.conclusion // "unknown") else (.status // "pending") end)
-      end
-  ' 2>/dev/null) || {
-    printf 'unavailable\n'
-    return 0
-  }
-  printf '%s\n' "$status"
+  fi
+  short_sha=$(git -C "$dir" rev-parse --short "$target_sha" 2>/dev/null || printf '%s' "${target_sha:0:7}")
+  printf 'origin/%s %s CI gate is %s\n' "$branch" "$short_sha" "$ci_status"
+  return 1
 }
 
 # --- main firstmate repo ---------------------------------------------------
@@ -183,15 +216,13 @@ origin_ci_gate_status() {  # <owner/repo> <sha>
 reread_firstmate="no"
 origin_gate_ok=1
 origin_gate_skip_reason=""
-if [ "$ALLOW_UNVERIFIED_MAIN" -eq 0 ] && [ "${FM_UPDATE_SKIP_CI_GATE:-0}" != "1" ] \
-  && command -v gh >/dev/null 2>&1; then
+if [ "$ALLOW_UNVERIFIED_MAIN" -eq 0 ] && [ "${FM_UPDATE_SKIP_CI_GATE:-0}" != "1" ]; then
   if origin_repo=$(github_owner_repo "$FM_ROOT") \
     && origin_default=$(default_branch "$FM_ROOT") \
     && fetch_once "$FM_ROOT"; then
     origin_target_sha=$(git -C "$FM_ROOT" rev-parse --verify --quiet "origin/$origin_default^{commit}" 2>/dev/null || true)
-    origin_head_sha=$(git -C "$FM_ROOT" rev-parse --verify --quiet "HEAD^{commit}" 2>/dev/null || true)
-    if [ -n "$origin_target_sha" ] && [ "$origin_head_sha" != "$origin_target_sha" ]; then
-      ci_status=$(origin_ci_gate_status "$origin_repo" "$origin_target_sha")
+    if [ -n "$origin_target_sha" ]; then
+      ci_status=$(origin_ci_gate_status "$origin_repo" "$origin_default" "$origin_target_sha")
       if [ "$ci_status" != "success" ]; then
         origin_gate_ok=0
         short_sha=$(git -C "$FM_ROOT" rev-parse --short "$origin_target_sha" 2>/dev/null || printf '%s' "${origin_target_sha:0:7}")
@@ -201,24 +232,20 @@ if [ "$ALLOW_UNVERIFIED_MAIN" -eq 0 ] && [ "${FM_UPDATE_SKIP_CI_GATE:-0}" != "1"
   fi
 fi
 
-if [ "$origin_gate_ok" -eq 1 ]; then
-  ff_target "$FM_ROOT" "firstmate" origin no no
-  if [ "$FF_STATUS" = "updated" ]; then
-    if [ -n "$FF_INSTR" ]; then
-      reread_firstmate="yes"
-    fi
-    # A fast-forward changes bin/'s bytes out from under any locally armed
-    # fm-procevent-when watch's trust binding, with no tampering involved; left
-    # alone, the very next fire is refused and the watch dies silently. Refresh
-    # every such watch now, right after the update that broke it. FM_ROOT_OVERRIDE
-    # is passed explicitly rather than relying on the script's own location: this
-    # process's own FM_ROOT is the repo that was just updated, which is not
-    # always where this very script file happens to live (FM_ROOT_OVERRIDE, as
-    # this test suite uses to point fm-update.sh at a fixture checkout).
-    FM_HOME="$FM_HOME" FM_ROOT_OVERRIDE="$FM_ROOT" "$SCRIPT_DIR/fm-procevent-when.sh" rebind-all || true
+ff_target "$FM_ROOT" "firstmate" origin no no
+if [ "$FF_STATUS" = "updated" ]; then
+  if [ -n "$FF_INSTR" ]; then
+    reread_firstmate="yes"
   fi
-else
-  echo "firstmate: skipped: $origin_gate_skip_reason"
+  # A fast-forward changes bin/'s bytes out from under any locally armed
+  # fm-procevent-when watch's trust binding, with no tampering involved; left
+  # alone, the very next fire is refused and the watch dies silently. Refresh
+  # every such watch now, right after the update that broke it. FM_ROOT_OVERRIDE
+  # is passed explicitly rather than relying on the script's own location: this
+  # process's own FM_ROOT is the repo that was just updated, which is not
+  # always where this very script file happens to live (FM_ROOT_OVERRIDE, as
+  # this test suite uses to point fm-update.sh at a fixture checkout).
+  FM_HOME="$FM_HOME" FM_ROOT_OVERRIDE="$FM_ROOT" "$SCRIPT_DIR/fm-procevent-when.sh" rebind-all || true
 fi
 
 # --- secondmates -----------------------------------------------------------
@@ -289,25 +316,9 @@ fm_ff_after_secondmate_settled() {  # <id> <home> <window> <status> <instr>
 }
 
 # Live direct reports first: state/<id>.meta with kind=secondmate carries the
-# authoritative home= path.
-if [ "$origin_gate_ok" -eq 1 ]; then
-  sweep_live_secondmate_metas "$STATE" origin yes
-else
-  while IFS='|' read -r id home _window meta; do
-    [ -n "$id" ] || continue
-    if grep -q '^remote_host=.' "$meta" 2>/dev/null; then
-      continue
-    fi
-    home_real=$(resolve_path "$home")
-    fm_root_real=$(resolve_path "$FM_ROOT")
-    [ "$home_real" != "$fm_root_real" ] || continue
-    case " $FF_SEEN_HOMES " in
-      *" $home_real "*) continue ;;
-    esac
-    FF_SEEN_HOMES="$FF_SEEN_HOMES $home_real"
-    echo "secondmate $id: skipped: $origin_gate_skip_reason"
-  done < <(live_secondmate_meta_records "$STATE" "$SECONDMATES_MD")
-fi
+# authoritative home= path. Each local home is independently gated in ff_target
+# against its own origin remote and target commit.
+sweep_live_secondmate_metas "$STATE" origin yes
 
 # Registry backstop: a secondmate registered in data/secondmates.md but without
 # a live meta (e.g. between restarts) is still its persistent on-disk home.
@@ -323,19 +334,8 @@ if [ -f "$SECONDMATES_MD" ]; then
     fi
     id=$SECONDMATE_REGISTRY_ID
     home=$SECONDMATE_REGISTRY_HOME
-    if [ "$origin_gate_ok" -eq 0 ]; then
-      if [ "$SECONDMATE_REGISTRY_REMOTE" -eq 1 ]; then
-        echo "remote secondmate $id: skipped on $SECONDMATE_REGISTRY_HOST: $origin_gate_skip_reason" >&2
-      else
-        home_real=$(resolve_path "$home")
-        fm_root_real=$(resolve_path "$FM_ROOT")
-        [ "$home_real" != "$fm_root_real" ] || continue
-        case " $FF_SEEN_HOMES " in
-          *" $home_real "*) continue ;;
-        esac
-        FF_SEEN_HOMES="$FF_SEEN_HOMES $home_real"
-        echo "secondmate $id: skipped: $origin_gate_skip_reason"
-      fi
+    if [ "$SECONDMATE_REGISTRY_REMOTE" -eq 1 ] && [ "$origin_gate_ok" -eq 0 ]; then
+      echo "remote secondmate $id: skipped on $SECONDMATE_REGISTRY_HOST: $origin_gate_skip_reason" >&2
       continue
     fi
     if [ "$SECONDMATE_REGISTRY_REMOTE" -eq 1 ]; then
