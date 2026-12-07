@@ -28,6 +28,7 @@ new_home() {  # <name> -> home dir with state/, data/, config/ and a fake tmux
   cat > "$fakebin/tmux" <<'SH'
 #!/usr/bin/env bash
 set -u
+[ -z "${FM_FAKE_TMUX_LOG:-}" ] || printf '%s\n' "$*" >> "$FM_FAKE_TMUX_LOG"
 case "${1:-}" in
   list-windows)
     if [ "${FM_FAKE_TMUX_MISSING:-0}" = 1 ]; then
@@ -307,6 +308,14 @@ test_a_supplied_endpoint_liveness_replaces_the_probe() {
     "$home" "$id" "in_flight no no -" FM_CREW_STATE_ENDPOINT_OVERRIDE=dead
   expect_reason running record "a supplied unknown liveness is no death, whatever tmux says" \
     "$home" "$id" "in_flight no no -" FM_CREW_STATE_ENDPOINT_OVERRIDE=unknown FM_FAKE_TMUX_MISSING=1
+  : > "$home/tmux.log"
+  expect_reason running record "a supplied alive liveness is read, not probed" \
+    "$home" "$id" "in_flight no no -" FM_CREW_STATE_ENDPOINT_OVERRIDE=alive FM_FAKE_TMUX_LOG="$home/tmux.log"
+  expect_reason running record "a supplied unknown liveness is read, not probed" \
+    "$home" "$id" "in_flight no no -" FM_CREW_STATE_ENDPOINT_OVERRIDE=unknown FM_FAKE_TMUX_LOG="$home/tmux.log"
+  [ ! -s "$home/tmux.log" ] || fail "a supplied liveness still probed the endpoint: $(cat "$home/tmux.log")"
+  phase "$home" "$id" "in_flight no no -" FM_FAKE_TMUX_LOG="$home/tmux.log" >/dev/null
+  [ -s "$home/tmux.log" ] || fail "the probe is not observable: an unsupplied liveness never reached tmux"
   pass "a supplied endpoint liveness replaces the endpoint probe"
 }
 

@@ -118,14 +118,15 @@ test_a_graded_head_decides_whether_finished_work_is_reaped
 test_a_declared_wait_after_a_merged_accept_is_parked
 test_a_declared_wait_before_an_accepted_pr_lands_is_parked
 
-# An undated pause on a worker whose backlog row carries a dated hold or an open
-# dependency derives a waiting-external phase; the worker is still parked.
-test_a_paused_worker_with_a_dated_hold_or_dependency_is_parked() {
+# A worker still working whose backlog row carries a dated hold or an open
+# dependency derives a waiting-external phase; the worker is parked with the
+# row's own reason.
+test_a_worker_with_a_dated_hold_or_dependency_is_parked() {
   local home out id
   home=$(make_home paused-backlog)
   printf '## In flight\n\n## Queued\n\n## Done\n' > "$home/data/backlog.md"
   for id in paused-dated paused-blocked; do
-    mk_task "$home" "$id" ship idle "paused [at=$OLD]: waiting on deploy"
+    mk_task "$home" "$id" ship idle "working [at=$OLD]: watching the checks"
   done
   (cd "$home" && tasks-axi add dep-open 'open dependency' --file data/backlog.md >/dev/null \
     && tasks-axi add paused-dated 'dated hold' --file data/backlog.md >/dev/null \
@@ -135,9 +136,13 @@ test_a_paused_worker_with_a_dated_hold_or_dependency_is_parked() {
     || fail "fixture: could not record the backlog rows"
   out=$(run_reap "$home" scan) || fail "scan failed: $out"
   for id in paused-dated paused-blocked; do
-    expect_class "$out" "$id" parked "an undated pause on a $id row is a standing wait"
+    expect_class "$out" "$id" parked "a $id row is a standing wait"
   done
-  pass "a paused worker with a dated hold or an open dependency is parked"
+  [ "$(row_detail "$out" paused-dated)" = "backlog hold (-) until 2999-01-01" ] \
+    || fail "the dated-hold row lost its reason: $out"
+  [ "$(row_detail "$out" paused-blocked)" = "blocked-by dependency still open" ] \
+    || fail "the dependency row lost its reason: $out"
+  pass "a worker with a dated hold or an open dependency is parked with the row's reason"
 }
 
 # A backlog read that never answers must not hold every task for the read's own
@@ -168,5 +173,30 @@ test_a_wedged_backlog_read_parks_tasks_without_waiting_per_task() {
   pass "a wedged backlog read parks tasks without waiting once per task"
 }
 
-test_a_paused_worker_with_a_dated_hold_or_dependency_is_parked
+# The sweep owns endpoint liveness itself, so its phase read must not probe the
+# endpoint: a recorded tmux endpoint that is gone would otherwise turn a
+# declared wait into endpoint-gone.
+test_the_phase_read_never_probes_the_endpoint() {
+  local home out id=declared-wait fakebin
+  home=$(make_home no-probe)
+  fakebin="$TMP_ROOT/no-probe-bin"
+  mkdir -p "$fakebin"
+  # shellcheck disable=SC2016 # stub body: expands when the stub runs, not here
+  printf '#!/bin/sh\necho "$*" >> "$TMUX_LOG"\nexit 0\n' > "$fakebin/tmux"
+  chmod +x "$fakebin/tmux"
+  : > "$TMP_ROOT/no-probe-tmux.log"
+  mk_task "$home" "$id" ship idle "paused [at=$OLD]: waiting on deploy"
+  printf 'backend=tmux\n' >> "$home/state/$id.meta"
+  out=$(TMUX_LOG="$TMP_ROOT/no-probe-tmux.log" PATH="$fakebin:$PATH" run_reap "$home" scan) \
+    || fail "scan failed: $out"
+  expect_class "$out" "$id" parked "a declared wait is parked"
+  [ "$(row_detail "$out" "$id")" = "paused: waiting on deploy" ] \
+    || fail "the declared wait read as something else: $out"
+  [ ! -s "$TMP_ROOT/no-probe-tmux.log" ] \
+    || fail "the phase read probed the endpoint: $(cat "$TMP_ROOT/no-probe-tmux.log")"
+  pass "the idle-reap phase read never probes the endpoint"
+}
+
+test_a_worker_with_a_dated_hold_or_dependency_is_parked
+test_the_phase_read_never_probes_the_endpoint
 test_a_wedged_backlog_read_parks_tasks_without_waiting_per_task

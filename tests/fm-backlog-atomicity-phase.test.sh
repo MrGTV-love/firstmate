@@ -92,6 +92,42 @@ test_away_dispatch_refuses_a_fresh_spawn_over_an_existing_task_record() {
   pass "the away-posture branch refuses a fresh spawn over an existing task record"
 }
 
+# A record that appears after the early relocation check (the third backlog
+# read of the spawn is the one made under the task-set lock), is still refused by the check made under that lock.
+test_away_dispatch_refuses_a_record_published_after_the_early_check() {
+  local case_dir id home out rc=0 real shows
+  id=atomic-away-raced-b17
+  case_dir=$(make_home away-raced "$id")
+  home=$(home_of "$case_dir")
+  add_item "$case_dir" "$id"
+  FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" "$ROOT/bin/fm-afk-contract.sh" \
+    enter --words 'dispatch the queued work' >/dev/null 2>&1 \
+    || fail "could not record the away posture"
+  real=$(command -v tasks-axi)
+  shows="$case_dir/show-count"
+  : > "$shows"
+  cat > "$case_dir/fakebin/tasks-axi" <<SH
+#!/bin/sh
+if [ "\$1" = show ]; then
+  echo x >> "$shows"
+  if [ "\$(wc -l < "$shows" | tr -d ' ')" -ge 3 ] && [ ! -e "$home/state/$id.meta" ]; then
+    printf 'window=firstmate:fm-$id\nendpoint_task_id=$id\nkind=ship\nmode=no-mistakes\nspawn_gen=earlier-gen\n' > "$home/state/$id.meta"
+  fi
+fi
+exec "$real" "\$@"
+SH
+  chmod +x "$case_dir/fakebin/tasks-axi"
+
+  out=$(FM_SUPERVISION_ACTOR=branch run_ship_spawn "$case_dir" "$id") || rc=$?
+  [ "$rc" -ne 0 ] || fail "the away-posture branch replaced a record published after its early check"$'\n'"$out"
+  [ "$(wc -l < "$shows" | tr -d ' ')" -ge 3 ] || fail "the spawn never re-read the row under the lock: $out"
+  assert_contains "$out" "already has a task record" \
+    "the post-lock refusal did not say the task already has a record"
+  assert_grep "spawn_gen=earlier-gen" "$home/state/$id.meta" \
+    "the refused away spawn replaced the record published during the wait"
+  pass "the away-posture branch refuses a record published after its early check"
+}
+
 test_dispatch_admits_an_in_flight_row_with_no_task_record() {
   local case_dir id out
   id=atomic-dispatch-orphan-row-b17
@@ -142,6 +178,8 @@ test_ungated_homes_refuse_a_fresh_spawn_over_an_existing_task_record
 test_dispatch_admits_an_in_flight_row_with_no_task_record
 
 test_away_dispatch_refuses_a_fresh_spawn_over_an_existing_task_record
+
+test_away_dispatch_refuses_a_record_published_after_the_early_check
 
 # A projected Herdr task may be reclaimed over its own record only while its
 # backlog row would still be admitted; a held row stays refused.
