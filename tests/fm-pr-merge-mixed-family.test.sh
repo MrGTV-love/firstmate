@@ -9,6 +9,43 @@
 # shellcheck source=tests/fm-pr-merge-helpers.sh
 . "$(dirname "${BASH_SOURCE[0]}")/fm-pr-merge-helpers.sh"
 
+pipeline_authors() {  # <case_dir> <pr-url> <agent:model:provider>...: one no-mistakes run on the PR with these writers; empty fields are NULL, agents have no colon
+  python3 -c 'import sqlite3, sys
+db = sqlite3.connect(sys.argv[1])
+db.execute("INSERT INTO runs VALUES (?, ?, ?, ?)", ("run", "repo", "fm/fixture", sys.argv[2]))
+for spec in sys.argv[3:]:
+    db.execute("INSERT INTO agent_invocations VALUES (?, ?, ?, ?)", ("run", *(field or None for field in spec.split(":"))))
+db.commit()' "$1/user-home/.no-mistakes/state.sqlite" "$2" "${@:3}"
+}
+
+test_review_record_counts_an_author_family_only_for_a_whole_pr_read() {
+  local case_dir head url out rc=0
+  local groups='{"ship":["gpt-5.1-codex"],"no-mistakes:anthropic":["claude-sonnet-5-5"],"no-mistakes:google":["gemini-3-pro"]}'
+  url=https://github.com/example/repo/pull/9
+  # Three known families: an OpenAI ship worker, and Claude and Gemini pipeline agents.
+  case_dir=$(make_case three-family-reads)
+  rm "$case_dir/fakebin/git"
+  head=$(git -C "$case_dir/wt" rev-parse HEAD)
+  pipeline_authors "$case_dir" "$url" claude:claude-sonnet-5-5:anthropic agy:gemini-3-pro:google
+  # Harmful: OpenAI read its own group and the Claude group but not the Gemini group, which DeepSeek read.
+  record_review "$case_dir" "$url" "$head" --author-groups "$groups" --covered-groups '["ship","no-mistakes:anthropic"]' \
+    --reader-model gpt-5.1-codex >/dev/null || fail 'record the partial OpenAI read'
+  record_review "$case_dir" "$url" "$head" --author-groups "$groups" --covered-groups '["no-mistakes:google"]' \
+    --reader-model deepseek-v4 >/dev/null || fail 'record the DeepSeek read of the Gemini group'
+  out=$(review_record_command "$case_dir" verify --pr "$url" --head "$head" --json) || rc=$?
+  expect_code 1 "$rc" "a same-family read of part of a three-family PR must not cover its own family: $out"
+  "$JQ_BIN" -e '.error.message | contains("uncovered commit group ship, family openai")' <<<"$out" >/dev/null \
+    || fail "the refusal must name the OpenAI family that only its own partial read covered: $out"
+  # Legitimate: the same family then reads the whole PR, which covers its own commits and says so.
+  record_review "$case_dir" "$url" "$head" --author-groups "$groups" --covered-groups '["all"]' \
+    --reader-model gpt-5.1-codex >/dev/null || fail 'record the whole-PR OpenAI read'
+  out=$(review_record_command "$case_dir" verify --pr "$url" --head "$head" --json) \
+    || fail "a whole-PR read by an author family must cover a mixed PR: $out"
+  "$JQ_BIN" -e '.ok == true and .facts == ["reviewed by an authoring family (openai)"]' <<<"$out" >/dev/null \
+    || fail "the whole-PR author-family read must print the authoring-family fact: $out"
+  pass "an author family covers its own commits on a mixed PR only through a whole-PR read, which prints the fact"
+}
+
 test_merge_records_both_review_facts() {
   local case_dir head url rc=0
   case_dir=$(make_case both-review-facts)
@@ -16,15 +53,13 @@ test_merge_records_both_review_facts() {
   : > "$case_dir/explicit-review"
   head=$(git -C "$case_dir/wt" rev-parse HEAD)
   url=https://github.com/example/repo/pull/9
-  # An OpenAI and a Claude ship model, and a pipeline whose author family this host never recorded.
-  printf 'spawn_gen=g2\n' >> "$case_dir/state/task-x1.meta"
-  printf 'g2\tg1\tgpt-5.1-codex\ng1\t\tclaude-opus-5-5\n' > "$case_dir/state/task-x1.launch-models"
-  rm "$case_dir/user-home/.no-mistakes/state.sqlite"
+  # An OpenAI ship worker and one pipeline run: its Claude agent wrote fixes, and its other agent recorded no model.
+  pipeline_authors "$case_dir" "$url" claude:claude-sonnet-5-5:anthropic omp::
   add_gh_mocks "$case_dir" "$head"
-  record_review "$case_dir" "$url" "$head" --author-groups '{"ship":["gpt-5.1-codex","claude-opus-5-5"]}' >/dev/null \
-    || fail 'record the Claude read of the mixed ship group'
-  record_review "$case_dir" "$url" "$head" --author-groups '{"no-mistakes:unknown":["unknown"]}' --reader-model gemini-3-pro >/dev/null \
-    || fail 'record the outside-ship Gemini read of the pipeline group'
+  # One whole-PR Claude read covers its own pipeline family and is the sole outside-ship read of the unrecorded one.
+  record_review "$case_dir" "$url" "$head" \
+    --author-groups '{"ship":["gpt-5.1-codex"],"no-mistakes:anthropic":["claude-sonnet-5-5"],"no-mistakes:unknown":["unknown"]}' >/dev/null \
+    || fail 'record the whole-PR Claude read'
   run_pr_merge "$case_dir" task-x1 "$url" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
   expect_code 0 "$rc" "both-facts merge fixture must succeed: $(cat "$case_dir/stderr")"
   assert_logged_gh_merge "$case_dir" 9 example/repo --squash
@@ -80,8 +115,40 @@ test_auto_review_orders_readers_for_a_mixed_family_pr() {
   pass "a mixed head gets one read, from outside every author family first, then outside the ship family, then an author family that also reads the other family's commits"
 }
 
+test_auto_review_recovers_a_partly_covered_mixed_family_pr() {
+  local case_dir head base out
+  # OpenAI ship worker, Anthropic pipeline fixes, and an earlier Anthropic PASS that read only the ship group:
+  # only the Anthropic pipeline group is owed, and a whole-PR Anthropic read would now cover it.
+  case_dir=$(auto_case fam-partial)
+  auto_pipeline_author "$case_dir" claude-sonnet-5-5 anthropic
+  head=$(auto_sha "$case_dir" h1)
+  base=$("$JQ_BIN" -r .baseRefOid "$case_dir/github-view.json")
+  printf 'VERDICT: PASS head=%s\n- Loosens a deny or allow list: no\n- Widens what a guard permits: no\n- Touches customer data, billing or spend: no\nProtected class: no - routine\nVERDICT: PASS\n' \
+    "$head" > "$case_dir/external.md"
+  review_record_command "$case_dir" review --pr "$AUTO_URL" --head "$head" --verdict PASS --reader-model claude-opus-5-5 \
+    --author-groups '{"ship":["gpt-5.1-codex"]}' --covered-groups '["ship"]' --loosens-deny-allow-list no --widens-guard no \
+    --customer-data-billing-spend no --report "$case_dir/external.md" >/dev/null || fail "fam-partial: the ship-only Anthropic PASS was not recorded"
+  out=$(review_record_command "$case_dir" plan --pr "$AUTO_URL" --head "$head" --task task-x1 --base "$base") || fail "fam-partial: plan failed: $out"
+  "$JQ_BIN" -e '[.uncovered[] | {group, families, known_reader_outside}]
+    == [{"group":"no-mistakes:anthropic","families":["anthropic"],"known_reader_outside":{"anthropic":[]}}]' <<<"$out" >/dev/null \
+    || fail "fam-partial: the record owner must say any known family's whole-PR read covers the owed Anthropic group: $out"
+  # The outside family is burned first; the Anthropic model is then asked before the OpenAI ship family, never skipped.
+  auto_mode "$case_dir" "$AUTO_DEEPSEEK" crash
+  auto_mode "$case_dir" "$AUTO_TERRA" crash
+  auto_step "$case_dir"; auto_wait "$case_dir"; auto_step "$case_dir"; auto_wait "$case_dir"; auto_step "$case_dir"
+  expect_code "$AUTO_DEEPSEEK,$AUTO_SONNET" "$(auto_runner_models "$case_dir")" "fam-partial: the Anthropic model must be asked once the outside family is burned"
+  expect_code 0 "$(auto_notes "$case_dir" 'held: no eligible reader')" "fam-partial: an untried model that would cover the owed group is eligible"
+  expect_code 1 "$(auto_merges "$case_dir")" "fam-partial: the Anthropic whole-PR read must merge the partly covered mixed PR"
+  grep -qxF 'reviewed by an authoring family (anthropic)' "$case_dir/state/task-x1.merge-authority" \
+    || fail "fam-partial: the merge record must say an authoring family read its own commits"
+  auto_dump "$case_dir" "G2 mixed ship/pipeline, ship already read by Anthropic"
+  pass "a partly covered mixed head asks the author-family model the record owner says would cover the owed group"
+}
+
 pr_merge_test_cases=(
+test_review_record_counts_an_author_family_only_for_a_whole_pr_read
 test_merge_records_both_review_facts
 test_auto_review_orders_readers_for_a_mixed_family_pr
+test_auto_review_recovers_a_partly_covered_mixed_family_pr
 )
 pr_merge_run "$@"

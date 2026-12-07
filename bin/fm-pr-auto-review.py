@@ -47,9 +47,10 @@ without a usable report is never asked again for that head; the next eligible mo
 
 Reader models come from the single rule in config/crew-dispatch.json whose `when` starts with
 "Isolated independent quality review": its `use` entries in order,
-then its `fallback` entries. A model covers every uncovered known family but its own
-and every unknown group whose plan `reader_outside` list leaves its family out, and a model of an
-uncovered family is never taken to cover that family. The reader is chosen in the plan's `prefer_outside`
+then its `fallback` entries. Which models can count toward an owed read comes only from the plan: a model
+counts toward an owed known family when its family lies outside that family's `known_reader_outside` list
+(the family itself on a PR one known family built, none on a mixed PR), and toward an unknown group when
+it lies outside that group's `reader_outside` list. The reader is chosen in the plan's `prefer_outside`
 order: first a model outside every author family, then one outside every ship family (so on a PR whose
 other family only made pipeline fixes, that family reads the ship worker's code), then any covering
 model; within one step the model that covers most is taken, rule order breaking a tie. So a PR built by
@@ -1254,7 +1255,8 @@ def advance(home, task, url, meta, side):
     for item in plan["uncovered"]:
         for fam in item["families"]:
             if fam != "unknown":
-                needs[fam] = {fam}
+                # The record owner names who can cover this family; the same family owed in two groups keeps both limits.
+                needs[fam] = needs.get(fam, set()) | set(item["known_reader_outside"][fam])
             elif "reader_outside" in item:
                 needs[f"unknown:{item['group']}"] = set(item["reader_outside"])
             else:

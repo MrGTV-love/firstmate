@@ -167,9 +167,10 @@ The regressions are [`tests/fm-review-record.test.sh`](../tests/fm-review-record
 ### Mixed-family PRs
 
 [`bin/fm-review-record.py`](../bin/fm-review-record.py)'s header and `--help` own the rule; this section owns its harm-model reassessment.
-A PR is mixed when the author groups derived from its exact head together hold two or more known model families; a typed author declaration never makes a PR mixed.
-In a mixed PR, one exact-head PASS from any known reader family covers every known family in each group it reads, its own family included, provided the same PASS also reads a derived group that holds another known family.
-A PR built by one known family keeps the different-family rule, and unknown families keep the two-reader rule and the [unrecorded pipeline relief](#unrecorded-pipeline-author-families).
+A known author family F is covered by an exact-head PASS from a reader of another family that read F's group.
+On a PR whose derived author groups together hold two or more known families, F is also covered by an exact-head PASS from a reader of family F, but only when that PASS read the whole PR: its covered groups are `all`, or name every current group.
+A same-family PASS that read only part of the PR covers nothing for its own family, even when it also read another family's group.
+Typed author declarations never make a PR mixed, a PR built by one known family keeps the different-family rule, and unknown families keep the two-reader rule and the [unrecorded pipeline relief](#unrecorded-pipeline-author-families).
 The [in-gate `no-mistakes` certification](#in-gate-no-mistakes-review-certification) passes through the same coverage, so both merge paths change together.
 The owner approved this relaxation on 2026-12-06: family separation stays best practice, but it is never the reason a PR goes unreviewed.
 
@@ -177,11 +178,12 @@ The owner approved this relaxation on 2026-12-06: family separation stays best p
 
 The guarded harm is a model approving its own family's work with no other family reading it.
 Before this change a PR built by two families needed a third family or two complementary reads, so a home whose reader pool lacked a third family left many such PRs waiting for a person, even when the second family only made `no-mistakes` pipeline fixes.
-In a mixed PR read by author family X, every other family's commits still get an outside read in that same review, and only X's own commits get a same-family read.
-A read of only its own family's group gives no outside read, so it never covers its own family: two families that each read only their own group leave both owed.
+When author family X covers its own commits, its PASS read the whole PR, so every other family's commits got an outside read in that same review and only X's own commits got a same-family read.
+A same-family read of part of the PR never covers its own family, so two families that each read only their own group leave both owed, and on a three-family PR a family that read its own group and one other still owes its own.
 The residual case is a family-specific blind spot in X's own commits that no other family reads, because X was the only reader.
-[`bin/fm-pr-auto-review.py`](../bin/fm-pr-auto-review.py) bounds it by asking a reader outside every author family first, then one outside every ship family, and an author family only when neither is left, in the `prefer_outside` order that `bin/fm-review-record.py plan` names.
-The verifier exposes it: whenever the rule was needed to cover a family in any window it checks, it prints `reviewed by an authoring family (<families>)` on any accepted basis, and `bin/fm-pr-merge.sh` writes that fact into the merge-authority record after `pipeline author family not recorded`, with the short record lifetime described above.
+The verifier cannot know which readers were available, so it never decides that.
+[`bin/fm-pr-auto-review.py`](../bin/fm-pr-auto-review.py)'s reader preference is the only place availability is decided: a reader outside every author family first, then one outside every ship family, and any known family only when neither is left, in the `prefer_outside` order that `bin/fm-review-record.py plan` names.
+The verifier records the outcome instead: whenever the rule was needed to cover a family in any window it checks, it prints `reviewed by an authoring family (<families>)` on any accepted basis, and `bin/fm-pr-merge.sh` writes that fact into the merge-authority record after `pipeline author family not recorded`, with the short record lifetime described above.
 Exact-head binding, every FAIL rule, report validation, the trigger answers and every forge check are unchanged.
 The owner accepted that residual risk when approving the relaxation.
 The regressions are `test_derived_author_coverage` in [`tests/fm-pr-merge.test.sh`](../tests/fm-pr-merge.test.sh), including the control that a PR built by one family and read only by that family is still refused, and the merge-record and reader-order cases in [`tests/fm-pr-merge-mixed-family.test.sh`](../tests/fm-pr-merge-mixed-family.test.sh).
@@ -3137,7 +3139,7 @@ The merge poll is a static program that prints only `merged`, so it makes no req
 **What is read, and by whom**
 
 - Reader models come from the single rule in `config/crew-dispatch.json` whose `when` starts with `Isolated independent quality review`: its `use` entries in order, then its `fallback` entries.
-- A model covers every uncovered known author family but its own.
+- Which models can count toward an owed read comes only from `bin/fm-review-record.py plan`: for each owed known author family, `known_reader_outside` names the families a reader must lie outside for its whole-PR read to cover that family, which is the family itself on a PR one known family built and none on a mixed PR.
   The reader is chosen in the `prefer_outside` order that `bin/fm-review-record.py plan` names: first a model outside every author family, then one outside every ship family, then any model that covers an owed read; within one step the model covering most is taken, rule order breaking a tie.
   A PR built by two or more known families therefore gets one read, by an author family only when no outside model is left; see [Mixed-family PRs](#mixed-family-prs).
 - Uncovered families come from `bin/fm-review-record.py plan`, which applies the verifier's own coverage rule to the author groups derived from the exact head.

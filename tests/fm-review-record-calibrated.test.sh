@@ -317,7 +317,7 @@ db.execute("INSERT INTO step_results VALUES (?, ?, ?, ?)",
   expect_not_qualified "$out" "uncovered commit group ship, family anthropic" "C9(i) same-family"
   out=$(NM_HOME="$nm" FM_HOME="$case_dir/home" "$RECORD" plan --pr "$URL" --head "$HEAD1" --task task-x1 --base "$BASE") \
     || fail "C9(i) plan failed: $out"
-  "$JQ_BIN" -e '[.uncovered[] | del(.prefer_outside)] == [{"group":"ship","families":["anthropic"]}]' <<<"$out" >/dev/null \
+  "$JQ_BIN" -e '[.uncovered[] | del(.prefer_outside, .known_reader_outside)] == [{"group":"ship","families":["anthropic"]}]' <<<"$out" >/dev/null \
     || fail "C9(i) plan must report anthropic uncovered: $out"
 
   # (ii) protected_class=yes emits kind=not-qualified + code=protected_class, overrides older no, cleared by captain-word.
@@ -842,7 +842,7 @@ db.execute("INSERT INTO step_results VALUES (?, ?, ?, ?)", ("run-uw", "review", 
   expect_not_qualified "$out" "uncovered commit group no-mistakes:unknown" "C7 unknown pipeline writer"
   out=$(NM_HOME="$nm" FM_HOME="$case_dir/home" "$RECORD" plan --pr "$URL" --head "$head" --task task-x1 --base "$BASE") \
     || fail "C7 unknown pipeline writer plan failed: $out"
-  "$JQ_BIN" -e '[.uncovered[] | del(.prefer_outside)] == [{"group":"no-mistakes:unknown","families":["unknown"],"reader_outside":["openai"]}]' <<<"$out" >/dev/null \
+  "$JQ_BIN" -e '[.uncovered[] | del(.prefer_outside, .known_reader_outside)] == [{"group":"no-mistakes:unknown","families":["unknown"],"reader_outside":["openai"]}]' <<<"$out" >/dev/null \
     || fail "C7: plan must owe no-mistakes:unknown a reader outside openai: $out"
   record_review "$case_dir" "$head" PASS claude-sonnet-4-5 '{"ship":["claude-opus-4-6"],"no-mistakes:unknown":["unknown"]}' >/dev/null \
     || fail "C7 second-family external read record failed"

@@ -143,15 +143,19 @@ derived authors, and its known reader family differs from that author family,
 or the mixed-family rule below lets its own family count.
 Every known author family of every group needs at least one such exact-head
 PASS. Mixed-family rule (owner-approved 2026-12-06; see docs/configuration.md
-'Mixed-family PRs' for the harm-model reassessment): a PR is mixed when its
-derived author groups together hold two or more known families, and typed
-declarations never make a PR mixed. In a mixed PR a usable PASS whose known
-reader family is itself an author family also covers that family in each group
-it reads, provided the same PASS is also a usable read of a derived group that
-holds another known family, so that other family's commits get an outside read
-in the same review. A PR built by one known family keeps the different-family
-rule, unknown families keep the rules below, and the in-gate no-mistakes PASS
-passes through the same coverage. When that rule was needed to cover a known
+'Mixed-family PRs' for the harm-model reassessment): a known author family F
+is covered by an exact-head PASS from a reader of another family that read F's
+group. On a PR whose derived author groups together hold two or more known
+families, F is also covered by an exact-head PASS from a reader of family F,
+but only when that PASS read the whole PR: its covered groups are all, or name
+every current group. A same-family PASS that read only part of the PR covers
+nothing for its own family, even when it also read another family's group.
+Typed declarations never make a PR mixed; a PR built by one known family keeps
+the different-family rule, unknown families and the pipeline relief keep the
+rules below, and the in-gate no-mistakes PASS passes through the same coverage.
+The verifier cannot know which readers were available: the review lane's
+reader preference is the only place that is decided, and verify records the
+fact below instead. When that rule was needed to cover a known
 family in any window verify checks (the PASS reads after an exact-head FAIL that
 read the group, or all exact-head PASS reads), an accepted verify prints the
 fact 'reviewed by an authoring family (<families>)', naming each family it
@@ -294,7 +298,11 @@ whether or not any review or captain-word exists. An uncovered item whose famili
 also names reader_outside, the families a known reader must lie outside for its exact-head PASS of that
 group to count toward that rule: the known readers already counted, or with none counted every ship family
 under the one-reader relief and no family under the two-reader rule. An unknown item without reader_outside
-is one no known reader can count toward. Every uncovered item also names prefer_outside, the
+is one no known reader can count toward. Every uncovered item also names known_reader_outside, which
+maps each of its known families to the families a known reader must lie outside for an exact-head PASS
+that reads every group (as bin/fm-pr-auto-review.py records one) to cover that family: the family itself
+when one known family built the PR, and none when the PR is mixed, where such a whole-PR read by an author
+family covers its own family too. Every uncovered item also names prefer_outside, the
 reader preference best first: the known families of every author, then the known ship families. A reader
 outside the first list is preferred, then one outside the second, then any known reader the coverage rule
 counts; coverage never reads it. It ignores a
@@ -1379,7 +1387,11 @@ def verify(records, rows, head, home, pr, task, base, review_only=False, plan=Fa
     # Two or more known families in the derived evidence make a mixed PR; typed
     # declarations never make one.
     mixed = len(derived_families - {"unknown"}) >= 2
-    derived_group_families = {group: {a["family"] for a in authors} for group, authors in derived.items()}
+
+    def reads_whole_pr(row):
+        """Whether row read the whole PR: its covered groups are all, or name every current group."""
+        named = row.get("covered_groups", list(row["author_groups"]))
+        return "all" in named or set(groups) <= set(named)
 
     def with_facts(row):
         facts = ["pipeline author family not recorded"] if relief_used else []
@@ -1409,8 +1421,8 @@ def verify(records, rows, head, home, pr, task, base, review_only=False, plan=Fa
         families = {a["family"] for a in authors}
         readers = set()
         external_readers = set()
-        # Readers of an authoring family whose same read also took in another
-        # known family's derived commits; only they may cover their own family.
+        # Readers whose usable read of this group was part of a read of the whole
+        # PR; on a mixed PR only they may cover their own family.
         self_readers = set()
         for row in reads:
             reader = read_by(row, group, families)
@@ -1419,11 +1431,10 @@ def verify(records, rows, head, home, pr, task, base, review_only=False, plan=Fa
             readers.add(reader)
             if row.get("source") != "no-mistakes":
                 external_readers.add(reader)
-            if mixed and any(owned - {"unknown", reader} and read_by(row, other, owned)
-                             for other, owned in derived_group_families.items()):
+            if mixed and reads_whole_pr(row):
                 self_readers.add(reader)
         # Known authors retain different-family coverage, except that in a mixed
-        # PR one usable read by an authoring family covers that family too.
+        # PR a whole-PR read by an authoring family covers that family too.
         # Unknown builders and other unknown groups retain the two-reader
         # guarantee; only a derived unknown pipeline group whose ship families
         # are all known may use builder-independent single coverage.
@@ -1510,6 +1521,10 @@ def verify(records, rows, head, home, pr, task, base, review_only=False, plan=Fa
             item = {"group": group, "families": missing}
             if "unknown" in missing and RECORDED_FAMILIES - {"unknown"} - unknown_outside[group]:
                 item["reader_outside"] = sorted(unknown_outside[group])
+            # A usable PASS by known reader family R that reads every group counts R in this group's readers,
+            # and in a mixed PR also in self_readers, because it read the whole PR; uncovered() then covers
+            # known family F unless R == F and the PR is not mixed.
+            item["known_reader_outside"] = {f: [] if mixed else [f] for f in missing if f != "unknown"}
             item["prefer_outside"] = prefer
             owed.append(item)
         return "plan", {"groups": {group: [{"model": a["model"], "family": a["family"]} for a in authors]
@@ -1517,7 +1532,7 @@ def verify(records, rows, head, home, pr, task, base, review_only=False, plan=Fa
     if nm_status == "rejected" and ext_review is None:
         raise VerificationError(nm_data)
     unknown_reader = ext_review is not None and model(ext_review["reader_model"], "reader_model") == "unknown"
-    mixed_note = (", or, because two or more known families built this PR, any known reader family whose same read also took in another known family's commits"
+    mixed_note = (", or, because two or more known families built this PR, a reader of that family whose PASS read the whole PR (covered groups all, or every current group)"
                   if mixed else "")
     for group, authors in sorted(groups.items(), key=lambda item: ("unknown" not in {a["family"] for a in item[1]}, item[0])):
         missing = uncovered(group, authors, effective_passes)
