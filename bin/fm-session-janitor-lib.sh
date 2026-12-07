@@ -1119,7 +1119,7 @@ fm_janitor_release_one() {  # <home> <state> <data> <id> <status-line>
     reason=${out##*$'\n'}
     [ -n "$reason" ] || reason="fm-control exit returned $rc"
     case "$reason" in
-      *phase-read-timeout*) ;;
+      *"parked: phase unknown: phase-read-timeout · "*) ;;
       *) fm_janitor_record_refusal "$state" "$id" "$status_line" "$reason" "$now" ;;
     esac
     FM_JANITOR_ACTION_CLASS=janitor-refused

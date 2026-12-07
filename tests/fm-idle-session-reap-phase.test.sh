@@ -146,8 +146,8 @@ test_a_worker_with_a_dated_hold_or_dependency_is_parked() {
 }
 
 # A backlog read that never answers must not hold every task for the read's own
-# no-progress limit: the phase read is cut, the task is parked as unknown, and
-# the rest of the sweep does not wait again.
+# no-progress limit: each task's phase read is cut on its own bound and the task
+# is parked as unknown, so one stuck task never suppresses another's read.
 test_a_wedged_backlog_read_parks_tasks_without_waiting_per_task() {
   local home out id start elapsed fakebin
   home=$(make_home wedged)
@@ -167,11 +167,11 @@ test_a_wedged_backlog_read_parks_tasks_without_waiting_per_task() {
   for id in wedge-a wedge-b wedge-c; do
     expect_class "$out" "$id" parked "$id was classified from a wedged read"
   done
-  [ "$(wc -l < "$TMP_ROOT/wedged-shows.log" | tr -d ' ')" = 1 ] \
-    || fail "the wedged backlog read was not attempted exactly once across three tasks: $(cat "$TMP_ROOT/wedged-shows.log")"
-  # fixed-wait: product-timeout - the scan must cut the wedged backlog read once, not once per task
-  [ "$elapsed" -lt 25 ] || fail "three tasks waited ${elapsed}s on a wedged backlog read"
-  pass "a wedged backlog read parks tasks without waiting once per task"
+  [ "$(wc -l < "$TMP_ROOT/wedged-shows.log" | tr -d ' ')" = 3 ] \
+    || fail "each task did not get its own bounded backlog read, so one stuck task hid another: $(cat "$TMP_ROOT/wedged-shows.log")"
+  # fixed-wait: product-timeout - each wedged read is cut by its own 10s bound, never the 40s hang
+  [ "$elapsed" -lt 50 ] || fail "three tasks waited ${elapsed}s on wedged backlog reads"
+  pass "a wedged backlog read is bounded per task and parks each task"
 }
 
 # The sweep owns endpoint liveness itself, so its phase read must not probe the

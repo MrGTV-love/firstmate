@@ -142,6 +142,16 @@ test_waiting_captain_from_the_backlog_hold() {
   pass "waiting-captain: the backlog captain hold outranks a dead endpoint and a failed line"
 }
 
+test_an_expired_captain_hold_still_reads_waiting_captain() {
+  local home id=phase-captain-expired
+  home=$(new_home captain-expired)
+  make_worker "$home" "$id"
+  status_line "$home" "$id" "working: started"
+  expect_phase waiting-captain "an expired, unanswered captain hold must read waiting-captain" \
+    "$home" "$id" "in_flight no no captain 2020-01-01"
+  pass "waiting-captain: an expired captain hold is still open"
+}
+
 test_waiting_firstmate_on_a_dead_endpoint_without_done() {
   local home id=phase-dead
   home=$(new_home dead)
@@ -545,6 +555,7 @@ SH
 
 test_closed_row_done_outranks_every_record
 test_waiting_captain_from_the_backlog_hold
+test_an_expired_captain_hold_still_reads_waiting_captain
 test_waiting_firstmate_on_a_dead_endpoint_without_done
 test_waiting_firstmate_on_a_firstmate_owed_status
 test_waiting_firstmate_on_a_firstmate_owned_blocked_verdict

@@ -98,6 +98,10 @@ make_lane() {
 
 scan_lane() {  # <dir> [<watcher-grace-secs>]
   local dir=$1 fakebin recorder
+  local -a scan_runner=(fm_session_end_relaunch_scan)
+  if [ "${FM_TEST_FRESH_SHELL:-0}" = 1 ]; then
+    scan_runner=(bash -c '. "$FM_ROOT_FOR_SCAN/bin/fm-session-end-relaunch-lib.sh"; fm_session_end_relaunch_scan "$@"' scan)
+  fi
   fakebin=$(make_tmux "$dir")
   recorder=$(make_recorder "$dir")
   : > "$dir/control.log"
@@ -110,7 +114,7 @@ scan_lane() {  # <dir> [<watcher-grace-secs>]
     FM_FAKE_TMUX_CURRENT_COMMAND="${FM_FAKE_TMUX_CURRENT_COMMAND:-zsh}" \
     FM_FAKE_WINDOW_GONE="${FM_FAKE_WINDOW_GONE:-0}" \
     FM_FAKE_TMUX_LOG="$dir/tmux.log" \
-    fm_session_end_relaunch_scan "$dir/state" "${2:-}"
+    "${scan_runner[@]}" "$dir/state" "${2:-}"
 }
 
 test_session_end_relaunches_a_dead_lane_once() {
@@ -394,7 +398,7 @@ test_a_lane_that_always_times_out_does_not_hold_the_front() {
   scan_lane "$dir" 66 || fail "first stuck-lane scan failed"
   grep -q '^show lane$' "$dir/shows.log" || fail "a cursor naming no task did not start at the first lane"
   [ ! -s "$dir/control.log" ] || fail "the first scan relaunched past its spent budget: $(cat "$dir/control.log")"
-  scan_lane "$dir" 66 || fail "second stuck-lane scan failed"
+  FM_ROOT_FOR_SCAN=$ROOT FM_TEST_FRESH_SHELL=1 scan_lane "$dir" 66 || fail "second stuck-lane scan failed"
   grep -q '^lane2 relaunch ' "$dir/control.log" \
     || fail "a stuck first lane starved the next lane across scans: $(cat "$dir/shows.log")"
   pass "a lane whose read always times out does not hold the front across scans"

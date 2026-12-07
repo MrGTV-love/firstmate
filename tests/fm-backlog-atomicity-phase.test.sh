@@ -154,7 +154,7 @@ test_ungated_homes_refuse_a_fresh_spawn_over_an_existing_task_record() {
       no-file) rm "$home/data/backlog.md" ;;
     esac
     # shellcheck disable=SC2016 # stub body: expands when the stub runs, not here
-    printf '#!/bin/sh\ncase "$1" in show) : > "%s"; exec sleep 60 ;; esac\nexec "%s" "$@"\n' \
+    printf '#!/bin/sh\ncase "$1" in show) : > "%s" ;; esac\nexec "%s" "$@"\n' \
       "$case_dir/backlog-read" "$(command -v tasks-axi)" > "$case_dir/fakebin/tasks-axi"
     chmod +x "$case_dir/fakebin/tasks-axi"
     meta="$home/state/$id.meta"
@@ -166,7 +166,8 @@ test_ungated_homes_refuse_a_fresh_spawn_over_an_existing_task_record() {
     assert_contains "$out" "bin/fm-spawn.sh $id --relaunch" "the $name refusal did not name the --relaunch remedy"
     assert_grep "spawn_gen=earlier-gen" "$meta" "the refused $name spawn replaced the existing incarnation"
     assert_contains "$out" "state/$id.meta" "the $name refusal did not name the record file"
-    assert_absent "$case_dir/backlog-read" "the $name refusal waited on a backlog row read"
+    assert_contains "$out" "phase: " "the $name refusal did not carry the derived phase line"
+    [ "$name" != no-file ] || assert_absent "$case_dir/backlog-read" "the no-file refusal read a backlog row that does not exist"
   done
   pass "manual and backlog-less homes refuse a fresh spawn over an existing task record"
 }
@@ -253,6 +254,15 @@ test_a_wedged_endpoint_probe_does_not_hold_the_refusal() {
 
 test_a_wedged_endpoint_probe_does_not_hold_the_refusal
 
+# A herdr client that logs each call and fails every one: the recovery path
+# stops at its first session check, a controlled boundary that never starts a
+# real server or touches the workstation's own session.
+install_failing_herdr() {  # <case-dir>
+  # shellcheck disable=SC2016 # stub body: expands when the stub runs, not here
+  printf '#!/bin/sh\necho "$*" >> "%s"\nexit 1\n' "$1/herdr-calls" > "$1/fakebin/herdr"
+  chmod +x "$1/fakebin/herdr"
+}
+
 # A phase read that times out refuses before the Herdr recovery exception is
 # consulted: an existing Herdr record with its journal is not admitted on an
 # answer nobody gave.
@@ -274,11 +284,13 @@ test_a_timed_out_phase_read_refuses_a_journal_bearing_herdr_record() {
   printf '#!/bin/sh\nif [ "$1" = -C ] && [ "$2" = "%s" ] && [ "$3" = rev-parse ]; then\n  echo "$$" >> "%s"\n  exec sleep 60\nfi\nexec "%s" "$@"\n' \
     "$case_dir/wt" "$case_dir/git-wedged" "$real_git" > "$case_dir/fakebin/git"
   chmod +x "$case_dir/fakebin/git"
+  install_failing_herdr "$case_dir"
   out=$(FM_BACKEND=herdr run_ship_spawn "$case_dir" "$id") || rc=$?
   [ "$rc" -ne 0 ] || fail "a timed-out phase read admitted a Herdr journal-bearing record"$'\n'"$out"
   assert_present "$case_dir/git-wedged" "the phase read never reached the wedged worktree read: $out"
   assert_contains "$out" "phase-read-timeout" "the refusal did not report the timed-out phase read"
   assert_contains "$out" "already has a task record" "the refusal did not name the existing record"
+  assert_absent "$case_dir/herdr-calls" "the refused spawn reached the Herdr recovery path"
   assert_grep "spawn_gen=earlier-gen" "$home/state/$id.meta" "the refused spawn replaced the existing incarnation"
   pass "a timed-out phase read refuses a journal-bearing Herdr record"
 }
@@ -298,11 +310,13 @@ test_status_evidence_naming_a_timeout_does_not_refuse_the_herdr_recovery() {
   printf 'on\n' > "$home/config/herdr-presentation-spaces"
   printf 'token\n' > "$home/state/$id.herdr-presentation"
   printf '%s\n' "failed: phase-read-timeout while dispatching" > "$home/state/$id.status"
+  install_failing_herdr "$case_dir"
   out=$(FM_BACKEND=herdr run_ship_spawn "$case_dir" "$id") || rc=$?
   case "$out" in
     *"already has a task record"*) fail "status evidence naming a timeout refused the Herdr recovery"$'\n'"$out" ;;
   esac
-  assert_contains "$out" "herdr presentation recovery" "the recovery path was not reached"
+  assert_contains "$out" "herdr presentation recovery could not ensure its exact named session" "the recovery path was not reached"
+  assert_present "$case_dir/herdr-calls" "the recovery path never asked the isolated Herdr client"
   pass "status evidence naming a timeout does not refuse the Herdr recovery"
 }
 

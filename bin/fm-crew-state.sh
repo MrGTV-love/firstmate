@@ -600,7 +600,7 @@ task_phase() {
 $PHASE_ROW
 EOF
   [ "$row_state" != "done" ] || phase_emit closed row-done "backlog row done"
-  if [ "$row_held" = yes ] && [ "$row_hold" = captain ]; then
+  if [ "$row_hold" = captain ]; then
     phase_emit waiting-captain captain-hold "captain hold on the backlog row"
   fi
   if [ "$has_meta" = 1 ]; then
