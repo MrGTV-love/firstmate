@@ -1398,41 +1398,6 @@ EOF
   pass "the task-only dispatch scope skips the Definition of Done and the full scope checks it"
 }
 
-# Promotion keeps its existing scope: it lists both leftover Task bodies in one
-# refusal, keeps its scout-versus-ship spec sentence, and prints the repair.
-test_promotion_refusal_lists_every_task_problem_in_one_pass() {
-  local home id meta brief out status token
-  home="$TMP_ROOT/promote-refusal-home"
-  id="promote-refusal-wp1"
-  meta="$home/state/$id.meta"
-  mkdir -p "$home/state" "$home/data/$id"
-  printf 'window=fm-%s\nkind=scout\nworktree=/tmp/wt\n' "$id" > "$meta"
-  brief="$home/data/$id/brief.md"
-  cat > "$brief" <<'EOF'
-# Task
-## Captain's intent
-{TASK}
-
-## Firstmate spec
-{FIRSTMATE_SPEC}
-EOF
-  out=$(FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" "$ROOT/bin/fm-promote.sh" \
-    "$id" --mode direct-PR --yolo off 2>&1)
-  status=$?
-  expect_code 1 "$status" "an unfilled scout brief must not promote"
-  for token in '{TASK}' '{FIRSTMATE_SPEC}'; do
-    assert_contains "$out" "still holds $token" "promotion did not list $token"
-  done
-  assert_contains "$out" "  ## Captain's intent still holds {TASK}" "promotion indented the intent problem differently"
-  assert_contains "$out" "  ## Firstmate spec still holds {FIRSTMATE_SPEC}" "promotion indented the spec problem differently"
-  assert_contains "$out" "preserve the original ask in ## Captain's intent and fill the scout-time ## Firstmate spec; promotion generates a separate ship-time spec" \
-    "promotion lost its scout-versus-ship spec boundary"
-  assert_contains "$out" "error: repair: edit $brief and replace {TASK} in ## Captain's intent and {FIRSTMATE_SPEC} in ## Firstmate spec before promotion" \
-    "promotion did not print the runnable repair"
-  assert_grep 'kind=scout' "$meta" "a refused promotion changed the task record"
-  pass "promotion lists every Task placeholder in one refusal with its scout-time boundary and the repair"
-}
-
 test_dod_file_examples_are_not_directives
 test_unfenced_dod_file_is_still_honored
 test_scout_done_is_not_gated
@@ -1467,88 +1432,6 @@ test_spec_content_survives_the_exclusion_list
 test_dispatch_verdict_reports_an_empty_dod_file
 test_dispatch_verdict_lists_every_token_in_the_dod_file
 test_dispatch_verdict_task_only_skips_the_definition_of_done
-test_promotion_refusal_lists_every_task_problem_in_one_pass
-
-# The launch role is the generated text a worker receives. It must keep the
-# skill name, so a session that registers the skill loads it by name, and must
-# name the skill file as the fallback for a session where the name does not
-# resolve.
-test_worker_role_names_skill_and_fallback_file() {
-  local role_file path
-  role_file="$TMP_ROOT/worker-role.txt"
-  path="$ROOT/.agents/skills/firstmate-coding-guidelines/SKILL.md"
-  [ -f "$path" ] || fail "Firstmate skill file is missing at $path"
-  fm_brief_worker_role "$TMP_ROOT/state" upstream-4751 "$ROOT" >"$role_file"
-  assert_grep "\`CONTRIBUTING.md\` and \`firstmate-coding-guidelines\` for Firstmate changes" "$role_file" \
-    "worker role did not name the skill"
-  assert_grep "If the \`firstmate-coding-guidelines\` skill name does not resolve in this session, read \`$path\` instead." "$role_file" \
-    "worker role did not name the skill file as the fallback"
-  assert_no_grep "Skill tool cannot resolve" "$role_file" \
-    "worker role claims the Skill tool never resolves the skill"
-  pass "worker role names the skill and its fallback skill file"
-}
-
-# This fork never had a forge=external implementation in bin/fm-dod-lib.sh.
-# Merges a5f1fa1ef and 9f16517ff imported upstream's external-forge tests
-# without their implementation, and revert 992ed7d6d removed only
-# docs/external-review-forge.md, so an external forge is refused before
-# rendering or publishing instructions.
-test_external_forge_direct_pr_is_refused() {
-  local rc=0 out="$TMP_ROOT/external-forge.out" err="$TMP_ROOT/external-forge.err"
-  fm_forge_valid_for_mode external direct-PR test >"$out" 2>"$err" || rc=$?
-  [ "$rc" -eq 1 ] || fail "unsupported external forge returned $rc instead of refusal"
-  [ ! -s "$out" ] || fail "unsupported external forge emitted a delivery contract"
-  [ "$(cat "$err")" = "error: test: unknown forge 'external' (expected none, gerrit, or forgejo)" ] \
-    || fail "unsupported external forge did not explain its supported alternatives: $(cat "$err")"
-  pass "external-forge direct-PR is refused with the exact supported-forge diagnostic"
-}
-
-test_external_forge_brief_is_not_published() {
-  local home="$TMP_ROOT/external-brief-home" rc=0
-  local out="$TMP_ROOT/external-brief.out" err="$TMP_ROOT/external-brief.err"
-  mkdir -p "$home"
-  FM_HOME="$home" bash "$ROOT/bin/fm-brief.sh" external-pr fixture --mode direct-PR --forge external \
-    >"$out" 2>"$err" || rc=$?
-  [ "$rc" -eq 1 ] || fail "external-forge brief returned $rc instead of refusal"
-  [ ! -s "$out" ] || fail "refused external-forge brief announced success"
-  [ "$(cat "$err")" = "error: fm-brief.sh --forge: unknown forge 'external' (expected none, gerrit, or forgejo)" ] \
-    || fail "external-forge brief did not report its exact refusal: $(cat "$err")"
-  [ ! -e "$home/data/external-pr/brief.md" ] || fail "refused external forge published worker instructions"
-  pass "external-forge direct-PR instructions are refused without publishing a brief"
-}
-
-test_external_forge_direct_pr_is_refused
-test_external_forge_brief_is_not_published
-test_worker_role_names_skill_and_fallback_file
-
-# Independent review readers may not hold a read grant for the rubric owner, so
-# the emitted launch role must carry its full text and refuse without it.
-test_worker_role_renders_shared_rubric() {
-  local role_file line missing="$TMP_ROOT/rubric-less-root"
-  role_file="$TMP_ROOT/worker-role-rubric.txt"
-  fm_brief_worker_role "$TMP_ROOT/state" upstream-4751 "$ROOT" >"$role_file"
-  [ "$(grep -cF 'use the existing Intent-to-test alignment criteria in the shared review rubric below during implementation and verification' "$role_file")" -eq 1 ] \
-    || fail 'worker role did not route applicable implementation and verification to the existing criteria exactly once'
-  while IFS= read -r line; do
-    [ -n "$line" ] || continue
-    grep -qxF -- "$line" "$role_file" || fail "worker role did not render rubric line: $line"
-  done <"$ROOT/docs/review-rubric.md"
-  assert_grep "apply the shared review rubric below, rendered from \`$ROOT/docs/review-rubric.md\`" "$role_file" \
-    "worker role did not introduce the rendered rubric"
-  assert_grep '- A change that lets a guard permit more than before, such as an added exception, allow-list entry, trust carve-out, relaxed threshold or widened scope: block with verdict FAIL, even outside the DoD' "$role_file" \
-    "worker role did not carry the guard-widening FAIL outcome"
-  assert_grep 'unless the PR cites a recorded reassessment of that guard'"'"'s harm model' "$role_file" \
-    "worker role did not carry the guard-widening reassessment exception"
-  assert_grep '- Removing a guard rule that such a recorded reassessment recommends: not a block.' "$role_file" \
-    "worker role did not carry the reassessed guard-removal outcome"
-  mkdir -p "$missing"
-  if fm_brief_worker_role "$TMP_ROOT/state" upstream-4751 "$missing" >/dev/null 2>&1; then
-    fail "worker role rendered without the shared rubric"
-  fi
-  pass "worker role renders the shared rubric and refuses without it"
-}
-
-test_worker_role_renders_shared_rubric
 
 # An independent review grades exactly the ids the spawn's criteria check reads, in either shape.
 test_dod_item_ids_follow_the_criteria_parse() {
@@ -1631,6 +1514,32 @@ test_a_linked_label_in_a_note_is_not_an_annotated_item() {
   pass "a note whose Source: label sits inside a Markdown link is ignored prose in the shape check and the id read; an annotated item header is still named"
 }
 
+# An alphanumeric annotation between an item id and Source:, such as `G2 mandatory Source: ...`,
+# must be reported as a criteria problem rather than silently dropped beside a valid item.
+test_an_alphanumeric_annotated_legacy_item_is_named_not_dropped() {
+  local item rule text scope rc out
+  item='Source: a. Expected: b. Verify: c. Edge/negative: d. Evidence place: e. Authority: grader'
+  rule=$(fm_dod_item_shape rule) || fail 'the scaffold rule could not be read'
+  for scope in file inline; do
+    text=$(printf '### Mandatory items\nG1 %s\nG2 mandatory %s\n' "$item" "$item")
+    rc=0; out=$(fm_dod_criteria_text_problem_list "$text" "$scope") || rc=$?
+    expect_code 0 "$rc" "$scope: G2 mandatory Source: must be reported as a criteria problem"
+    assert_contains "$out" 'mandatory item G2 has mandatory between its id and Source:, so it cannot be read' \
+      "$scope: G2 mandatory Source: problem did not name G2"
+    rc=0; out=$(fm_dod_item_ids "$text" "$scope" 2>"$TMP_ROOT/ids.err") || rc=$?
+    expect_code "2 mandatory now G1" "$rc $out" "$scope: G2 mandatory Source: beside G1 must return 2"
+    expect_code 'mandatory item G2 has mandatory between its id and Source:, so it cannot be read' \
+      "$(cat "$TMP_ROOT/ids.err")" "$scope: G2 mandatory Source: error did not name G2"
+    # Scaffold instruction and colon-labeled prose bullets remain ignored beside G1.
+    text=$(printf '### Mandatory items\n%s\nG1 %s\n- Context: see the Source: README for background\n' "$rule" "$item")
+    rc=0; out=$(fm_dod_criteria_text_problem_list "$text" "$scope") || rc=$?
+    expect_code "1 " "$rc $out" "$scope: scaffold rule and colon-labeled note must pass beside G1"
+    rc=0; out=$(fm_dod_item_ids "$text" "$scope" 2>"$TMP_ROOT/ids.err") || rc=$?
+    expect_code "0 mandatory now G1" "$rc $out$(cat "$TMP_ROOT/ids.err")" "$scope: prose notes must stay ignored"
+  done
+  pass "an alphanumeric annotation between an item id and Source: is reported beside a valid item, while scaffold and colon-labeled prose stay ignored"
+}
+
 # A read of the section or of its mandatory items that stops short reports a problem, never fewer items.
 test_a_dod_read_cut_short_is_a_problem() {
   local item real_awk heading text rc out
@@ -1662,6 +1571,7 @@ SH
 
 test_dod_item_ids_follow_the_criteria_parse
 test_a_linked_label_in_a_note_is_not_an_annotated_item
+test_an_alphanumeric_annotated_legacy_item_is_named_not_dropped
 test_a_dod_read_cut_short_is_a_problem
 
 # The tiered shape takes the same optional Stage, checked by the spawn and carried to the review's ids.

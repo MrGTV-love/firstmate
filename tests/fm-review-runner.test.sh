@@ -32,8 +32,8 @@ rr_write_stubs() {  # <case_dir>: claude and omp write a session record and a re
 #!/usr/bin/env python3
 # FAKE claude or omp, by its own name. The case is HOME's parent; stub.<name>.mode picks the record:
 # receipt (default), no-receipt, user-copy, two-models, synthetic, missing-model (no model field on any
-# reply), truncated (a cut-off last line), tamper-skill or tamper-diff (the reader edits a staged file
-# before loading the skill); stub.<name>.verdict the word.
+# reply), truncated (a cut-off last line), tamper-skill, tamper-diff or tamper-source (the reader edits a
+# staged file before loading the skill); stub.<name>.verdict the word.
 import json, os, re, sys, time
 from pathlib import Path
 name, args = Path(sys.argv[0]).name, sys.argv[1:]
@@ -45,12 +45,22 @@ def opt(flag):
     return args[args.index(flag) + 1] if flag in args else ""
 mode, verdict, model, cwd = setting("mode", "receipt"), setting("verdict", "PASS"), opt("--model"), Path.cwd()
 staged = [".claude/skills/assess-done-and-grade/SKILL.md", "contract.md", "pr.diff", "ci-evidence.md", "review-rubric.md"]
+extras = [p for p in ("records.md", "report.md") if (cwd / p).exists()]
+source_root = cwd / "source"
+source_files = sorted(str(p.relative_to(source_root)) for p in source_root.rglob("*") if p.is_file() or p.is_symlink()) if source_root.is_dir() else []
+source_writable = sorted(str(p.relative_to(cwd)) for p in source_root.rglob("*") if not p.is_symlink() and os.access(p, os.W_OK)) if source_root.is_dir() else []
 with open(case / "harness.calls", "a") as log:
     log.write(json.dumps({"harness": name, "model": model, "argv": args, "env": sorted(os.environ),
                           "proxy": {k: os.environ.get(k) for k in ("HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy")},
-                          "writable": [p for p in staged if os.access(cwd / p, os.W_OK)]}) + "\n")
+                          "writable": [p for p in staged + extras if os.access(cwd / p, os.W_OK)] + source_writable,
+                          "extras": extras,
+                          "source_files": source_files,
+                          "source_has_git": (source_root / ".git").exists(),
+                          "source_unchanged": (source_root / "unchanged.txt").read_text() if (source_root / "unchanged.txt").is_file() else None}) + "\n")
 if mode.startswith("tamper-"):
-    target = cwd / staged[0 if mode == "tamper-skill" else 2]
+    target = cwd / (staged[0] if mode == "tamper-skill" else staged[2] if mode == "tamper-diff" else "source/changed.txt")
+    if target.parent != cwd:
+        target.parent.chmod(0o755)
     target.chmod(0o644)
     target.write_text(target.read_text() + "\nTampered by the reader.\n")
 fmt = (cwd / "report-format.md").read_text()
@@ -204,19 +214,82 @@ test_the_served_model_comes_only_from_one_model_in_the_record() {
 
 test_the_staged_skill_and_inputs_are_read_only_and_must_not_change() {
   local mode case_dir sha
-  for mode in tamper-skill tamper-diff; do
+  for mode in tamper-skill tamper-diff tamper-source; do
     case_dir=$(rr_case "$mode")
     rr_stub "$case_dir" claude "$mode"
     rr_rounds "$case_dir" 2
     sha=$(auto_sha "$case_dir" h1)
     expect_code '[]' "$(jq -c 'select(.harness == "claude") | .writable' "$case_dir/harness.calls")" \
-      "$mode: the staged skill and inputs must reach the reader read-only"
+      "$mode: the staged skill, source and inputs must reach the reader read-only"
     [ ! -e "$(rr_pack "$case_dir" "$RR_SONNET")/review.md" ] || fail "$mode: a read over changed staged files must keep no report"
     assert_grep "read of ${sha:0:12} by $RR_SONNET failed: the runner exited 3" "$(auto_event_file "$case_dir")" \
       "$mode: a read over changed staged files must burn the model"
     expect_code "PASS $RR_GLM" "$(rr_readers "$case_dir")" "$mode: only the next model's untouched read may be recorded"
   done
-  pass "the staged skill and inputs reach the reader read-only, and a read after any of them changed keeps no report and burns the model"
+  pass "the staged skill, source snapshot and inputs reach the reader read-only, and a read after any of them changed keeps no report and burns the model"
+}
+
+test_runner_stages_exact_head_source_and_task_evidence() {
+  local case_dir sha prompt_text pack_dir
+  case_dir=$(rr_case source-evidence)
+  # Add an unchanged file at the reviewed head, then make an unpushed local commit on wt
+  # so source/ must reflect exact h1 bytes rather than the later local tip.
+  printf 'exact head content\n' > "$case_dir/wt/unchanged.txt"
+  git -C "$case_dir/wt" add unchanged.txt
+  git -C "$case_dir/wt" commit -q -m 'add unchanged file for exact head'
+  auto_publish_head "$case_dir" h1
+  sha=$(auto_sha "$case_dir" h1)
+  printf 'local unpushed edit\n' > "$case_dir/wt/unchanged.txt"
+  git -C "$case_dir/wt" commit -q -am 'later unpushed commit'
+  printf 'command: bash tests/unit.test.sh\nresult: passed\n' > "$case_dir/home/data/task-x1/records.md"
+  printf 'summary report\n' > "$case_dir/home/data/task-x1/report.md"
+  rr_rounds "$case_dir" 1
+  expect_code "PASS claude-sonnet-5-5" "$(rr_readers "$case_dir")" "source-evidence: the PASS must record"
+  expect_code '["records.md","report.md"]' "$(jq -c 'select(.harness == "claude") | .extras' "$case_dir/harness.calls")" \
+    "source-evidence: task records.md and report.md must be staged"
+  expect_code 'false' "$(jq -r 'select(.harness == "claude") | .source_has_git' "$case_dir/harness.calls")" \
+    "source-evidence: staged source/ must exclude .git"
+  expect_code 'exact head content' "$(jq -r 'select(.harness == "claude") | .source_unchanged' "$case_dir/harness.calls")" \
+    "source-evidence: staged source/ must reflect exact PR head bytes, not later local commits"
+  expect_code '[]' "$(jq -c 'select(.harness == "claude") | .writable' "$case_dir/harness.calls")" \
+    "source-evidence: staged source/ and evidence files must be read-only"
+  prompt_text=$(jq -r 'select(.harness == "claude") | .argv[(.argv | index("-p")) + 1]' "$case_dir/harness.calls")
+  assert_contains "$prompt_text" "source/" "source-evidence: prompt must direct reviewer to source/"
+  assert_contains "$prompt_text" "records.md" "source-evidence: prompt must direct reviewer to records.md"
+  assert_contains "$prompt_text" "report.md" "source-evidence: prompt must direct reviewer to report.md"
+  # Direct invocation with repo_root holding head also stages source/ cleanly without .git.
+  pack_dir="$case_dir/direct-repo-pack"
+  mkdir -p "$pack_dir"
+  printf 'contract\n' > "$pack_dir/contract.md"
+  printf 'diff\n' > "$pack_dir/pr.diff"
+  printf 'ci\n' > "$pack_dir/ci-evidence.md"
+  : > "$case_dir/harness.calls"
+  FM_HOME="$case_dir/home" FM_STATE_OVERRIDE="$case_dir/state" FM_CONFIG_OVERRIDE="$case_dir/home/config" \
+    HOME="$case_dir/user-home" PATH="$case_dir/fakebin:$PATH" \
+    "$ROOT/bin/fm-review-runner.py" "$pack_dir" "$AUTO_URL" "$sha" pr.diff "$case_dir/wt" "$RR_SONNET" \
+    >/dev/null 2>&1 || fail "direct-repo: runner must stage source/ from supplied repo_root"
+  expect_code 'exact head content' "$(jq -r 'select(.harness == "claude") | .source_unchanged' "$case_dir/harness.calls")" \
+    "direct-repo: staged source/ from repo_root must match exact head"
+  # When head is unreachable and no task evidence exists, runner still succeeds without advertising them.
+  case_dir=$(rr_case no-source-evidence)
+  pack_dir="$case_dir/standalone-pack"
+  mkdir -p "$pack_dir"
+  printf 'contract\n' > "$pack_dir/contract.md"
+  printf 'diff\n' > "$pack_dir/pr.diff"
+  printf 'ci\n' > "$pack_dir/ci-evidence.md"
+  sha='0123456789abcdef0123456789abcdef01234567'
+  FM_HOME="$case_dir/home" FM_STATE_OVERRIDE="$case_dir/state" FM_CONFIG_OVERRIDE="$case_dir/home/config" \
+    HOME="$case_dir/user-home" PATH="$case_dir/fakebin:$PATH" \
+    "$ROOT/bin/fm-review-runner.py" "$pack_dir" "$AUTO_URL" "$sha" pr.diff "$case_dir/missing-repo" "$RR_SONNET" \
+    >/dev/null 2>&1 || fail "no-source-evidence: runner must succeed when repo_root has no head and evidence is absent"
+  expect_code '[]' "$(jq -c 'select(.harness == "claude") | .extras' "$case_dir/harness.calls")" \
+    "no-source-evidence: absent evidence must not be staged"
+  expect_code '[]' "$(jq -c 'select(.harness == "claude") | .source_files' "$case_dir/harness.calls")" \
+    "no-source-evidence: unreachable head must not stage source/"
+  prompt_text=$(jq -r 'select(.harness == "claude") | .argv[(.argv | index("-p")) + 1]' "$case_dir/harness.calls")
+  assert_not_contains "$prompt_text" "source/" "no-source-evidence: prompt must omit source/ when absent"
+  assert_not_contains "$prompt_text" "records.md" "no-source-evidence: prompt must omit records.md when absent"
+  pass "the tracked runner stages an exact-head read-only source/ snapshot without .git and available task evidence, and omits them cleanly when absent"
 }
 
 test_credential_bearing_proxy_settings_never_reach_the_reader() {
@@ -473,6 +546,17 @@ SH
   rr_rounds "$case_dir" 1
   expect_code 1 "$(auto_calls "$case_dir")" "annotated-legacy: the repaired contract must be read on the same head"
   expect_code 'G1 LIVE' "$(rr_attempt_ids "$case_dir")" "annotated-legacy: the recorded read must be graded against both ids"
+  # A legacy line that annotates its id with an alphanumeric word before Source: is held beside G1 too.
+  case_dir=$(auto_case rr-word-annotated-legacy)
+  auto_write_brief "$case_dir" "$(printf '### Mandatory items\n'; auto_dod_item G1 'G1 fixture item.'
+    auto_dod_item 'G2 mandatory' 'After the merge, the default branch serves the change.')"
+  rr_held_before_any_reader "$case_dir" word-annotated-legacy \
+    'mandatory item G2 has mandatory between its id and Source:, so it cannot be read'
+  auto_write_brief "$case_dir" "$(printf '### Mandatory items\n'; auto_dod_item G1 'G1 fixture item.'
+    auto_dod_item G2 'After the merge, the default branch serves the change.')"
+  rr_rounds "$case_dir" 1
+  expect_code 1 "$(auto_calls "$case_dir")" "word-annotated-legacy: the repaired contract must be read on the same head"
+  expect_code 'G1 G2' "$(rr_attempt_ids "$case_dir")" "word-annotated-legacy: the recorded read must be graded against both ids"
   pass "a Definition Of Done parse that fails, or a legacy item whose id is annotated, holds the head beside a good item, naming the problem, before any reader; fixed, the same head grades both ids"
 }
 
@@ -594,6 +678,7 @@ review_runner_test_cases=(
   test_a_read_without_the_staged_skill_receipt_leaves_nothing
   test_the_served_model_comes_only_from_one_model_in_the_record
   test_the_staged_skill_and_inputs_are_read_only_and_must_not_change
+  test_runner_stages_exact_head_source_and_task_evidence
   test_credential_bearing_proxy_settings_never_reach_the_reader
   test_a_pass_must_grade_every_dod_item
   test_a_tiered_contract_defers_an_item_by_its_stage_too

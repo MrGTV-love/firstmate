@@ -610,8 +610,9 @@ fm_dod_mandatory_body() {  # <text> <inline|file>
 # after them is not part of the item. Ids are unique. Text outside an item,
 # such as the scaffold's own instruction line, is not itself a criterion and is
 # ignored; a label-led line with no item id, or an item header whose id is
-# followed by one closed annotation such as a tier before the lead field, is
-# reported instead of silently dropped, and so is a parse that does not finish.
+# followed by a closed annotation such as `*(mandatory)*` or a tier/item-header
+# annotation such as `mandatory` before the lead field, is reported instead of
+# silently dropped, and so is a parse that does not finish.
 # With emit-ids 1 it also prints each item as a tab-led `mandatory`, stage
 # (now or the Stage value) and id line for fm_dod_item_ids, whatever its problems.
 fm_dod_criteria_problem() {  # <mandatory-items-body> [emit-ids]
@@ -754,16 +755,22 @@ fm_dod_criteria_problem() {  # <mandatory-items-body> [emit-ids]
         sub(/[.:)]+$/, "", candidate)
         # The scaffold instruction line mentions the lead field too; only a
         # lone id token starts an item, and other prose is ignored. A header
-        # whose id is followed only by one closed annotation, such as the tier
-        # `*(mandatory)*`, is an item this shape cannot read, so it is named
-        # rather than dropped; prose whose label sits inside an open bracket,
-        # such as a Markdown link, is still ignored.
+        # whose id is followed by a closed annotation such as `*(mandatory)*`,
+        # by a tier/stage word, or by an annotation after an item-like id
+        # before `Source:` is an item this shape cannot read, so it is named
+        # rather than dropped; colon-labeled bullets and prose whose label sits
+        # inside an unclosed bracket or paren (such as a Markdown link) stay ignored.
         if (candidate !~ idre) {
-          word = prefix
-          sub(/[ \t].*$/, "", word)
-          rest = trim(substr(prefix, length(word) + 1))
-          sub(/[.:)]+$/, "", word)
-          if (word ~ idre && (rest ~ /^[*_]*\([^()]*\)[*_]*$/ || rest ~ /^[*_]*\[[^]]*\][*_]*$/)) {
+          raw_word = prefix
+          sub(/[ \t].*$/, "", raw_word)
+          rest = trim(substr(prefix, length(raw_word) + 1))
+          word = raw_word
+          sub(/[.:),]+$/, "", word)
+          is_id_like = (word ~ idre && (word ~ /[0-9_.-]/ || word ~ /^[A-Z][A-Z]+$/))
+          is_tier_word = (word ~ idre && tolower(rest) ~ /^[*_]*(mandatory|supporting|after-merge)[*_]*$/)
+          is_closed_ann = (word ~ idre && (rest ~ /^[*_]*\([^()]*\)[*_]*$/ || rest ~ /^[*_]*\[[^]]*\][*_]*$/))
+          if (raw_word !~ /:$/ && rest !~ /`/ && rest !~ /^[*_]*\[[^]]*$/ && rest !~ /^[*_]*\([^)]*$/ \
+              && (is_closed_ann || (rest != "" && (is_id_like || is_tier_word)))) {
             finish()
             print "mandatory item " word " has " rest " between its id and " lead ":, so it cannot be read"
             bad = 1

@@ -12,14 +12,16 @@ entries. Only the harnesses in HARNESSES run a read: any other harness, a model 
 missing tracked skill or rubric exits 2 before anything launches, and the lane then asks its next model.
 
 The read runs in a fresh scratch directory outside the home directory, under TMPDIR or else /tmp, since
-Claude reads a parent directory's .claude/ as project instructions. It holds only contract.md, the diff, ci-evidence.md,
-closure-diff.patch when the pack has one, review-rubric.md (docs/review-rubric.md), report-format.md, and
+Claude reads a parent directory's .claude/ as project instructions. It holds contract.md, the diff, ci-evidence.md,
+closure-diff.patch when the pack has one, review-rubric.md (docs/review-rubric.md), report-format.md,
 the tracked skills/assess-done-and-grade staged at .claude/skills/assess-done-and-grade with its sibling
-.claude/skills/define-done-and-grading/OPERATIONAL-BOUNDARIES.md, so the skill's relative link resolves.
+.claude/skills/define-done-and-grading/OPERATIONAL-BOUNDARIES.md, so the skill's relative link resolves,
+source/ (a clean read-only tree export of exact <head> when reachable in <repo-root> or the task worktree),
+and any readable task evidence (records.md or report.md from data/<task>/ under FM_HOME or the review pack).
 report-format.md is the exact report shape the lane accepts, listing the Definition Of Done ids from the
 pack's dod-items.txt. Every staged file is written read-only from the bytes read once from the pack and the
-tracked checkout, the skill's directories are read-only, and the runner keeps each file's sha256; only the
-scratch root stays writable, for review.md. The harness starts there in a new session with an allow-listed
+tracked checkout, the staged directories and source/ tree are read-only, and the runner keeps each file's sha256;
+only the scratch root stays writable, for review.md. The harness starts there in a new session with an allow-listed
 environment (no GIT_* variable, no proxy setting that carries user:password@, and no credential the harness
 does not read from its own login), a fixed tool list with no subagent, web or other-model tool, and never
 with --add-dir:
@@ -51,10 +53,12 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import signal
 import subprocess
 import sys
+import tarfile
 import tempfile
 import uuid
 
@@ -72,6 +76,8 @@ KEEP_ENV = ("HOME", "PATH", "USER", "LOGNAME", "SHELL", "LANG", "LC_ALL", "LC_CT
 # A proxy URL can carry user:password@; the TeamClaude launcher sets its own proxy over these, omp uses them as given.
 PROXY_ENV = ("HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy")
 TIMEOUT = int(os.environ.get("FM_REVIEW_RUNNER_TIMEOUT", "3600") or 3600)
+HEX_SHA = re.compile(r"[0-9a-fA-F]{40}|[0-9a-fA-F]{64}")
+TASK_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 
 
 class Refused(Exception):
@@ -292,7 +298,7 @@ def report_format(head, items):
     ])
 
 
-def prompt(harness, url, head, digest, closure):
+def prompt(harness, url, head, digest, closure, has_source=False, has_records=False, has_report=False):
     return "\n".join(line for line in (
         f"You are the independent reviewer of the pull request {url} at head {head}; you did not build it.",
         f"Before anything else, {harness.load} and follow it for the whole review.",
@@ -304,14 +310,104 @@ def prompt(harness, url, head, digest, closure):
         "- pr.diff is the change at that head, and ci-evidence.md lists its check runs.",
         "- closure-diff.patch is the fix since the prior failed head; contract.md opens with the closure-check rules."
         if closure else "",
+        f"- source/ is a clean read-only snapshot of the repository tree at exact head {head};"
+        " use it for unchanged source context." if has_source else "",
+        "- records.md is the task's execution and verification evidence record." if has_records else "",
+        "- report.md is the task's report artifact." if has_report else "",
         "- review-rubric.md says how to weigh findings.",
         "Review only: change nothing but review.md, and do not ask another model or agent to read for you.",
         "Write your report to review.md in exactly the format report-format.md gives.",
     ) if line)
 
 
-def stage(review_dir, diff, head, scratch):
-    """(closure, staged): write every input and the tracked skill read-only; staged maps each file to its sha256."""
+def task_from_review_dir(review_dir):
+    parent = review_dir.parent.name
+    if parent.endswith(".d"):
+        candidate = parent[:-2]
+        if TASK_ID.fullmatch(candidate):
+            return candidate
+    return None
+
+
+def resolve_source_repo(repo_root, head, worktree=""):
+    """Return the first git directory holding head^{tree}, checking repo_root then worktree."""
+    if not HEX_SHA.fullmatch(head):
+        return None
+    seen = set()
+    for candidate in (repo_root, worktree):
+        if not candidate or not os.path.isdir(candidate):
+            continue
+        real = os.path.realpath(candidate)
+        if real in seen:
+            continue
+        seen.add(real)
+        probe = subprocess.run(["git", "-C", real, "cat-file", "-e", f"{head}^{{tree}}"],
+                               capture_output=True, check=False, env=clean_env())
+        if probe.returncode == 0:
+            return Path(real)
+    return None
+
+
+def stage_source(git_dir, head, scratch, staged):
+    """Export a clean read-only tree snapshot of head into scratch/source/ and record hashes."""
+    source_dir = scratch / "source"
+    source_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    proc = subprocess.Popen(
+        ["git", "-C", str(git_dir), "archive", "--format=tar", head],
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=clean_env(),
+    )
+    try:
+        with tarfile.open(fileobj=proc.stdout, mode="r|") as archive:
+            kwargs = {"filter": "data"} if hasattr(tarfile, "data_filter") else {}
+            archive.extractall(source_dir, **kwargs)
+    except (tarfile.TarError, OSError) as exc:
+        proc.kill()
+        proc.wait()
+        remove(source_dir)
+        raise Refused(f"cannot extract source snapshot for {head}: {exc}")
+    err = proc.stderr.read().decode("utf-8", errors="replace").strip()
+    if proc.wait() != 0:
+        remove(source_dir)
+        raise Refused(f"git archive failed for {head}: {err[:300]}")
+    for root, dirs, files in os.walk(source_dir, topdown=False, followlinks=False):
+        for name in files:
+            path = os.path.join(root, name)
+            rel = os.path.relpath(path, scratch)
+            if os.path.islink(path):
+                staged[rel] = f"link:{os.readlink(path)}"
+            else:
+                os.chmod(path, 0o444)
+                staged[rel] = hashlib.sha256(Path(path).read_bytes()).hexdigest()
+        for name in dirs:
+            path = os.path.join(root, name)
+            rel = os.path.relpath(path, scratch)
+            if os.path.islink(path):
+                staged[rel] = f"link:{os.readlink(path)}"
+            else:
+                os.chmod(path, 0o555)
+    source_dir.chmod(0o555)
+
+
+def read_evidence(review_dir, home, task, name):
+    """Return bytes for a readable non-empty evidence file under data/<task>/ or review_dir, else None."""
+    candidates = []
+    if home is not None and task:
+        candidates.append(home.data / task / name)
+    candidates.append(review_dir / name)
+    for path in candidates:
+        try:
+            if not path.is_file():
+                continue
+            data = path.read_bytes()
+        except OSError:
+            continue
+        if data.strip():
+            return data
+    return None
+
+
+def stage(review_dir, diff, head, scratch, repo_root="", home=None, worktree=""):
+    """(closure, staged, extras): write every input and the tracked skill read-only; staged maps each file to its sha256."""
     for name in ("contract.md", diff, "ci-evidence.md"):
         if not (review_dir / name).is_file():
             raise Refused(f"the review pack has no {name}")
@@ -323,6 +419,13 @@ def stage(review_dir, diff, head, scratch):
                "pr.diff": review_dir / diff, "ci-evidence.md": review_dir / "ci-evidence.md",
                **({"closure-diff.patch": review_dir / "closure-diff.patch"} if closure else {})}
     files = {target: source.read_bytes() for target, source in sources.items()}
+    task = task_from_review_dir(review_dir)
+    extras = set()
+    for name in ("records.md", "report.md"):
+        data = read_evidence(review_dir, home, task, name)
+        if data is not None:
+            files[name] = data
+            extras.add(name)
     try:
         items = (review_dir / "dod-items.txt").read_text(encoding="utf-8").splitlines()
     except (OSError, UnicodeError):
@@ -336,19 +439,29 @@ def stage(review_dir, diff, head, scratch):
         path.chmod(0o444)
         staged[target] = hashlib.sha256(data).hexdigest()
     # The skill's directories are read-only too; the scratch root stays writable for review.md.
-    for target in staged:
+    for target in list(staged):
         for directory in (scratch / target).relative_to(scratch).parents:
             if str(directory) != ".":
                 (scratch / directory).chmod(0o555)
-    return closure, staged
+    source_repo = resolve_source_repo(repo_root, head, worktree)
+    if source_repo is not None:
+        stage_source(source_repo, head, scratch, staged)
+        extras.add("source")
+    return closure, staged, extras
 
 
 def changed(scratch, staged):
-    """Every staged file whose bytes are no longer the ones the runner wrote, a removed one included."""
+    """Every staged file whose bytes or link target are no longer what the runner wrote, a removed one included."""
     found = []
     for target, digest in staged.items():
+        path = scratch / target
         try:
-            now = hashlib.sha256((scratch / target).read_bytes()).hexdigest()
+            if digest.startswith("link:"):
+                now = f"link:{os.readlink(path)}" if os.path.islink(path) else None
+            elif os.path.islink(path):
+                now = None
+            else:
+                now = hashlib.sha256(path.read_bytes()).hexdigest()
         except OSError:
             now = None
         if now != digest:
@@ -382,7 +495,7 @@ def launch(argv, env, cwd):
 
 
 def review(argv):
-    review_dir, url, head, diff, _root, model = argv
+    review_dir, url, head, diff, repo_root, model = argv
     review_dir = Path(review_dir)
     (review_dir / "review.md").unlink(missing_ok=True)
     lane = load_lane()
@@ -392,14 +505,19 @@ def review(argv):
     if harness_name not in HARNESSES:
         raise Refused(f"harness {harness_name or '(none)'} for {model} has no skill-receipt reader here; "
                       f"supported: {', '.join(sorted(HARNESSES))}")
+    task = task_from_review_dir(review_dir)
+    worktree = (lane.read_meta(home, task) or {}).get("worktree", "") if task else ""
     run_dir = Path(tempfile.mkdtemp(prefix="fm-review-", dir=scratch_root()))
     try:
         scratch = run_dir / "review"
         scratch.mkdir(mode=0o700)
-        closure, staged = stage(review_dir, diff, head, scratch)
+        closure, staged, extras = stage(review_dir, diff, head, scratch, repo_root=repo_root, home=home, worktree=worktree)
         harness = HARNESSES[harness_name](home, run_dir)
-        command, env = harness.command(scratch, model, str(entry.get("effort") or ""),
-                                       prompt(harness, url, head, staged["contract.md"], closure))
+        command, env = harness.command(
+            scratch, model, str(entry.get("effort") or ""),
+            prompt(harness, url, head, staged["contract.md"], closure,
+                   has_source="source" in extras, has_records="records.md" in extras, has_report="report.md" in extras),
+        )
         rc, output = launch(command, env, scratch)
         sys.stderr.write(output[-3000:])
         record = harness.record()
@@ -414,8 +532,8 @@ def review(argv):
             print(f"fm-review-runner: no skill receipt: no session record for the read by {model}", file=sys.stderr)
             return 3
         paths = harness.loads(entries)
-        staged = scratch / ".claude" / "skills" / SKILL
-        wanted = staged / "SKILL.md" if harness_name == "omp" else staged
+        skill_dir = scratch / ".claude" / "skills" / SKILL
+        wanted = skill_dir / "SKILL.md" if harness_name == "omp" else skill_dir
         foreign = [p for p in paths if not same_path(p, wanted)]
         if not paths or foreign:
             why = (f"the record shows {SKILL} loaded from {foreign[0]}, not the staged copy" if foreign else
