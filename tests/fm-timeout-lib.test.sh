@@ -482,7 +482,6 @@ test_perl_bound_forwards_a_term_to_the_command() {
     . "$ROOT/bin/fm-timeout-lib.sh"
     PATH="$PERL_ONLY" FM_STUB_PIDFILE="$dir/pid" fm_timeout_perl_bound 60 "$stub"
   ) &
-  # shellcheck disable=SC2031 # This shell just launched the child; the sourced printf -v helper does not modify $!.
   owner=$!
   wait_for_file "$dir/pid"
   bound=$(pgrep -P "$owner" perl | head -1)
@@ -595,7 +594,6 @@ SH
       # perl restores SIGINT, which a shell's background job otherwise ignores.
       TMPDIR="$dir/tmp" perl -e '$SIG{INT} = "DEFAULT"; exec @ARGV' \
         bash "$dir/caller.sh" "$ROOT" "$dir/bin" "$dir/command.pid" "$mech" >/dev/null 2>&1 &
-      # shellcheck disable=SC2031 # This shell just launched the caller; no subshell modifies $! here.
       caller_pid=$!
       wait_for_file "$dir/command.pid"
       command_pid=$(cat "$dir/command.pid")
@@ -667,7 +665,8 @@ repo = fixture / 'repo'
 (repo / 'bin').mkdir(parents=True)
 (repo / 'tests').mkdir()
 (repo / 'bin/backends').mkdir()
-for name in ('fm-lint.sh', 'fm-lint-cache.pl', 'fm-timeout-lib.sh', 'fm-duration-lib.sh', 'fm-duration.py'):
+for name in ('fm-lint.sh', 'fm-lint-cache.pl', 'fm-timeout-lib.sh', 'fm-duration-lib.sh', 'fm-duration.py',
+             'fm-tools-lib.sh', 'fm-tool.sh', 'fm-tools.tsv'):
     shutil.copyfile(root / 'bin' / name, repo / 'bin' / name)
 (repo / 'bin/fm-lint-workflows.sh').write_text('#!/bin/bash\nexit 0\n')
 (repo / 'bin/consumer.sh').write_text('#!/bin/bash\nprintf cold\n')
@@ -676,7 +675,6 @@ for path in (repo / 'bin').glob('*.sh'):
 fakebin = fixture / 'tools'
 fakebin.mkdir()
 (fakebin / 'shellcheck').write_text('''#!/bin/bash
-if [ "${1:-}" = --version ]; then printf 'version: 0.12.0\\n'; exit 0; fi
 printf 'analyzed\\n' >> "$FM_CACHE_ANALYSES"
 if [ "${FM_CACHE_HOLD:-0}" = 1 ]; then
   printf 'started\\n' > "$FM_CACHE_HANDSHAKE"
@@ -685,12 +683,17 @@ fi
 exit 0
 ''')
 (fakebin / 'shellcheck').chmod(0o755)
+# Lint never takes ShellCheck from PATH: make the fake this repo's pinned binary.
+tools_dir = fixture / 'tool-cache'
+subprocess.run([str(root / 'tests' / 'fm-tool-fake-fixture.sh'), str(repo / 'bin' / 'fm-tools.tsv'),
+                str(repo / 'bin' / 'fm-tools.tsv'), str(tools_dir), 'shellcheck', str(fakebin / 'shellcheck')],
+               capture_output=True, text=True, check=True)
 subprocess.run(['git', 'init', '-q', '-b', 'main', str(repo)], check=True)
 subprocess.run(['git', '-C', str(repo), 'add', '.'], check=True)
 subprocess.run(['git', '-C', str(repo), '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'cold baseline'], check=True)
 ledger = fixture / 'durations.jsonl'
 analyses = fixture / 'analyses'
-env = dict(os.environ, PATH=str(fakebin) + os.pathsep + os.environ['PATH'],
+env = dict(os.environ, FM_TOOLS_DIR=str(tools_dir),
            FM_HOME=str(fixture), FM_DATA_OVERRIDE=str(fixture / 'data'),
            FM_CONFIG_OVERRIDE=str(fixture / 'config'), FM_STATE_OVERRIDE=str(fixture / 'state'),
            FM_DURATION_FILE=str(ledger), FM_LINT_CACHE_DIR=str(fixture / 'cache'),

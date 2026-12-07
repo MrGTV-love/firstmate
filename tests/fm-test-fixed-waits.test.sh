@@ -109,7 +109,7 @@ test_fm_lint_enforces_the_check() {
   local repo fakebin log rc out
   repo="$TMP/repo"
   mkdir -p "$repo/bin/backends" "$repo/tests"
-  cp "$LINT" "$SCANNER" "$ROOT/bin/fm-lint-cache.pl" "$repo/bin/"
+  cp "$LINT" "$SCANNER" "$ROOT/bin/fm-lint-cache.pl" "$ROOT/bin/fm-tools-lib.sh" "$ROOT/bin/fm-tool.sh" "$ROOT/bin/fm-tools.tsv" "$repo/bin/"
   printf '#!/usr/bin/env bash\nexit 0\n' > "$repo/bin/fm-lint-workflows.sh"
   printf '#!/usr/bin/env bash\nexit 0\n' > "$repo/bin/backends/noop.sh"
   chmod +x "$repo/bin/fm-lint.sh" "$repo/bin/fm-lint-workflows.sh"

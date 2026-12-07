@@ -20,9 +20,14 @@ set -u
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 LINT="$ROOT/bin/fm-lint.sh"
-INSTALLER="$ROOT/bin/fm-install-shellcheck.sh"
-# The pinned version, read from the single source (the one owner itself).
-REQUIRED=$("$LINT" --required-version)
+# The pinned version, read from the registry, the one place it is written.
+REQUIRED=$("$ROOT/bin/fm-tool.sh" version shellcheck)
+# shellcheck source=bin/fm-tools-lib.sh
+. "$ROOT/bin/fm-tools-lib.sh"
+# The operator's tool-cache override, restored before every case so a fake
+# registered by one case never reaches the next.
+FM_LINT_OUTER_TOOLS_DIR=${FM_TOOLS_DIR-}
+FM_LINT_OUTER_TOOLS_DIR_SET=${FM_TOOLS_DIR+1}
 # Ordinary regressions must not read or populate the operator's shared cache.
 export FM_LINT_CACHE_DIR=off
 # Nor may they queue on the operator's shared host-wide ShellCheck slots.
@@ -33,119 +38,6 @@ unset FM_CPU_PASS_HELD
 FM_CPU_POOL_DIR=$(fm_test_tmproot fm-lint-pool)
 export FM_CPU_POOL_DIR
 
-# Official GitHub release asset sha256 values for shellcheck v0.12.0 .tar.xz
-# archives (https://github.com/koalaman/shellcheck/releases/tag/v0.12.0). Tests
-# compare installer behavior against these published digests, not script source.
-SHELLCHECK_SHA_LINUX_X86_64=28827970d4166f58329182a0593f506ea54b40e34f18414ff43392baff9dc754
-SHELLCHECK_SHA_LINUX_AARCH64=ce1d8583a588c1065afc6808ee2d80746d463228323281e625300b3c5df35491
-SHELLCHECK_SHA_DARWIN_X86_64=31b90f7479ff233e612e5a30b8120bd16194bc7453e9dfdbec40328ad791850a
-SHELLCHECK_SHA_DARWIN_AARCH64=4ea9ce683eb2a3350fb87940161b0c2c15e5d98dff3f410860401c9c9664c11a
-
-# fm_install_stub_uname <fakebin>: uname -s / uname -m from FM_TEST_UNAME_S/M.
-fm_install_stub_uname() {
-  local fakebin=$1
-  cat > "$fakebin/uname" <<'SH'
-#!/usr/bin/env bash
-case "${1:-}" in
-  -s) printf '%s\n' "${FM_TEST_UNAME_S:-Linux}" ;;
-  -m) printf '%s\n' "${FM_TEST_UNAME_M:-x86_64}" ;;
-  *) printf '%s\n' "${FM_TEST_UNAME_S:-Linux}" ;;
-esac
-SH
-  chmod +x "$fakebin/uname"
-}
-
-# fm_install_stub_curl <fakebin>: log the URL, fail CURL_FAIL_UNTIL times, then
-# write an empty file at -o. CURL_COUNT and CURL_URL_LOG are paths the stub
-# updates when invoked.
-fm_install_stub_curl() {
-  local fakebin=$1
-  cat > "$fakebin/curl" <<'SH'
-#!/usr/bin/env bash
-count=0
-[ ! -f "${CURL_COUNT:-}" ] || count=$(cat "$CURL_COUNT")
-count=$((count + 1))
-[ -z "${CURL_COUNT:-}" ] || printf '%s\n' "$count" > "$CURL_COUNT"
-url=
-out=
-while [ "$#" -gt 0 ]; do
-  case "$1" in
-    -o)
-      out=$2
-      shift 2
-      ;;
-    -*)
-      shift
-      ;;
-    *)
-      url=$1
-      shift
-      ;;
-  esac
-done
-[ -z "${CURL_URL_LOG:-}" ] || printf '%s\n' "$url" >> "$CURL_URL_LOG"
-fail_until=${CURL_FAIL_UNTIL:-0}
-[ "$count" -gt "$fail_until" ] || exit 22
-: > "$out"
-exit 0
-SH
-  chmod +x "$fakebin/curl"
-}
-
-# fm_install_stub_hasher <fakebin> <name>: sha256sum or shasum stub that prints
-# SHA256_STUB_HASH and records the invocation on HASHER_LOG. shasum requires -a 256.
-fm_install_stub_hasher() {
-  local fakebin=$1 name=$2
-  cat > "$fakebin/$name" <<'SH'
-#!/usr/bin/env bash
-self=${0##*/}
-if [ -n "${HASHER_LOG:-}" ]; then
-  printf '%s\n' "$self $*" >> "$HASHER_LOG"
-fi
-file=$1
-if [ "$self" = shasum ]; then
-  algo=
-  file=
-  while [ "$#" -gt 0 ]; do
-    case "$1" in
-      -a)
-        algo=$2
-        shift 2
-        ;;
-      *)
-        file=$1
-        shift
-        ;;
-    esac
-  done
-  [ "$algo" = 256 ] || exit 1
-fi
-printf '%s  %s\n' "${SHA256_STUB_HASH:?}" "$file"
-SH
-  chmod +x "$fakebin/$name"
-}
-
-fm_install_stub_tar_shellcheck() {
-  local fakebin=$1
-  cat > "$fakebin/tar" <<'SH'
-#!/usr/bin/env bash
-while [ "$#" -gt 0 ]; do
-  if [ "$1" = "-C" ]; then
-    mkdir -p "$2/shellcheck-v0.12.0"
-    cat > "$2/shellcheck-v0.12.0/shellcheck" <<'EOF'
-#!/usr/bin/env bash
-printf 'ShellCheck - shell script analysis tool\nversion: 0.12.0\n'
-EOF
-    chmod +x "$2/shellcheck-v0.12.0/shellcheck"
-    exit 0
-  fi
-  shift
-done
-exit 2
-SH
-  chmod +x "$fakebin/tar"
-}
-
 fm_install_stub_sleep() {
   local fakebin=$1
   cat > "$fakebin/sleep" <<'SH'
@@ -155,11 +47,67 @@ SH
   chmod +x "$fakebin/sleep"
 }
 
-# True only when the resolved shellcheck is exactly the pinned version, so the
-# lint-running tests below match what CI enforces instead of a runner default.
+# True when the pinned ShellCheck resolves (installing it if needed), so the
+# lint-running tests below run the build CI runs. Offline local runs without a
+# cached copy skip; CI never does: there an unresolvable pin fails the case.
 pinned_ready() {
-  command -v shellcheck >/dev/null 2>&1 || return 1
-  [ "$(shellcheck --version | awk '/^version:/ {print $2; exit}')" = "$REQUIRED" ]
+  fm_lint_real_tool shellcheck >/dev/null 2>&1 && return 0
+  if [ "${GITHUB_ACTIONS:-}" = true ] || [ "${CI:-}" = true ]; then
+    fail "pinned ShellCheck $REQUIRED could not be resolved; CI must not skip real-linter coverage"
+  fi
+  return 1
+}
+
+# fm_lint_register_fake <id> <executable>: make lint resolve tool <id> to a copy
+# of <executable> for the rest of this case, through a private copy of the
+# registry whose binary digest for this platform is the fake's. Lint never takes
+# a tool from PATH, so this is the only way a fake reaches it.
+fm_lint_register_fake() {
+  local id=$1 fake=$2 root
+  root=${FM_LINT_FAKE_TOOLS:-}
+  if [ -z "$root" ]; then
+    root=$(fm_test_tmproot fm-lint-fake-tools)
+    cp "$ROOT/bin/fm-tools.tsv" "$root/fm-tools.tsv"
+    FM_LINT_FAKE_TOOLS=$root
+    fm_lint_seed_real_tools "$root/cache" "$id"
+  fi
+  "$ROOT/tests/fm-tool-fake-fixture.sh" "$root/fm-tools.tsv" "$root/fm-tools.tsv" "$root/cache" "$id" "$fake" >/dev/null \
+    || fail "could not register the fake $id"
+  export FM_TOOLS_FILE="$root/fm-tools.tsv" FM_TOOLS_DIR="$root/cache"
+}
+
+# fm_lint_seed_real_tools <cache> <faked-id>: copy every other pinned tool's
+# already-verified binary from the real cache into a fake's private cache, so
+# faking ShellCheck leaves a warm actionlint resolvable offline. Seeding never
+# downloads; a tool absent from the real cache is installed by lint on demand.
+fm_lint_seed_real_tools() {
+  local cache=$1 faked=$2 other
+  for other in $(fm_tool_ids); do
+    [ "$other" != "$faked" ] || continue
+    (
+      fm_test_before_case
+      real=$(fm_tool_cache_path "$other") || exit 0
+      [ -e "$real" ] && fm_tool_validate "$other" "$real" >/dev/null 2>&1 || exit 0
+      rel=${real#"$(fm_tools_dir)"/}
+      umask 022
+      mkdir -p "$cache/$(dirname "$rel")" && cp "$real" "$cache/$rel"
+    )
+  done
+}
+
+# fm_lint_real_tool <id>: the verified pinned binary from the real registry and
+# the operator's cache, even after this case registered a fake.
+fm_lint_real_tool() {
+  ( fm_test_before_case; "$ROOT/bin/fm-tool.sh" path "$1" )
+}
+
+fm_test_before_case() {
+  unset FM_TOOLS_FILE FM_LINT_FAKE_TOOLS
+  if [ -n "$FM_LINT_OUTER_TOOLS_DIR_SET" ]; then
+    export FM_TOOLS_DIR="$FM_LINT_OUTER_TOOLS_DIR"
+  else
+    unset FM_TOOLS_DIR
+  fi
 }
 
 # fm_lint_stub_git <fakebin-dir>: install a git stub for the changed-file mode
@@ -243,10 +191,6 @@ fm_lint_stub_shellcheck() {
   : > "$log"
   cat > "$fakebin/shellcheck" <<SH
 #!/usr/bin/env bash
-if [ "\${1:-}" = --version ]; then
-  printf 'ShellCheck - shell script analysis tool\nversion: %s\n' "\${FM_TEST_SHELLCHECK_VERSION:-0.12.0}"
-  exit 0
-fi
 mode=on
 follow=no
 exclude=none
@@ -274,6 +218,7 @@ printf '%s\n' "\$@" >> "$log"
 exit 0
 SH
   chmod +x "$fakebin/shellcheck"
+  fm_lint_register_fake shellcheck "$fakebin/shellcheck"
 }
 
 # fm_lint_bounds_supported: the platform pair the bounded per-root envelope
@@ -303,10 +248,6 @@ fm_lint_stub_reactive_shellcheck() {
   local fakebin=$1
   cat > "$fakebin/shellcheck" <<'SH'
 #!/usr/bin/env bash
-if [ "${1:-}" = "--version" ]; then
-  printf 'ShellCheck - shell script analysis tool\nversion: 0.12.0\n'
-  exit 0
-fi
 target=${!#}
 case "$target" in
   *blocker*)
@@ -352,6 +293,7 @@ printf '%s\n' "$target" >> "${FM_TEST_STUB_LOG:-/dev/null}"
 exit 0
 SH
   chmod +x "$fakebin/shellcheck"
+  fm_lint_register_fake shellcheck "$fakebin/shellcheck"
 }
 
 fm_lint_assert_flag_log() {
@@ -392,10 +334,6 @@ use strict;
 use warnings;
 use Fcntl qw(:flock);
 use Time::HiRes qw(time sleep);
-if ((\$ARGV[0] // '') eq '--version') {
-    print "ShellCheck - shell script analysis tool\nversion: 0.12.0\n";
-    exit 0;
-}
 open(my \$lock, '>>', "$peak.lock") or die "\$!";
 flock(\$lock, LOCK_EX) or die "\$!";
 open(my \$active, '>', "$activity/\$\$") or die "\$!";
@@ -436,6 +374,7 @@ if (\$ENV{FM_LINT_COUNT_HOLD} && (\$ARGV[0] // '') =~ m{/fm-lint-cache[.]pl\\z}
 exec "$real_perl", @ARGV or die "exec perl: \$!";
 PL
   chmod +x "$fakebin/perl"
+  fm_lint_register_fake shellcheck "$fakebin/shellcheck"
 }
 
 # fm_lint_pool_sized_bin <dir>: a python3 stand-in that reports FM_LINT_TEST_POOL_CPUS as
@@ -528,10 +467,17 @@ fm_lint_slot_fixture() {  # <name> -> prints the tmp dir
   printf '%s\n' "$tmp"
 }
 
+# fm_lint_copy_resolver <bin-directory>: the resolver a copied fm-lint.sh
+# sources from its own directory, with the registry it reads.
+fm_lint_copy_resolver() {
+  cp "$ROOT/bin/fm-tools-lib.sh" "$ROOT/bin/fm-tool.sh" "$ROOT/bin/fm-tools.tsv" "$1/"
+}
+
 fm_lint_small_repo() {  # <directory>
   local dir=$1
   mkdir -p "$dir/bin" "$dir/bin/backends" "$dir/tests"
   cp "$LINT" "$ROOT/bin/fm-lint-cache.pl" "$ROOT/bin/fm-timeout-lib.sh" "$dir/bin/"
+  fm_lint_copy_resolver "$dir/bin"
   cat > "$dir/bin/fm-lint-workflows.sh" <<'SH'
 #!/usr/bin/env bash
 exit 0

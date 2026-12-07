@@ -95,6 +95,8 @@ SH
 test_host_slots_bound_concurrent_runs() {
   local tmp peak lone baseline
   tmp=$(fm_lint_slot_fixture fm-lint-slots)
+  # The fixture runs in a command substitution; register its stub in this shell.
+  fm_lint_register_fake shellcheck "$tmp/bin/shellcheck"
   # One run keeps its two workers: the host-wide bound never throttles a lone run.
   lone=$(FM_LINT_SLOT_DIR="$tmp/slots" FM_LINT_HOST_SLOTS=3 \
     fm_lint_concurrent_runs 1 "$tmp" "$tmp/bin" 2)
@@ -114,6 +116,8 @@ test_host_slots_bound_concurrent_runs() {
 test_oversubscribed_runs_share_the_cap_and_all_finish() {
   local tmp peak
   tmp=$(fm_lint_slot_fixture fm-lint-slots-oversubscribed)
+  # The fixture runs in a command substitution; register its stub in this shell.
+  fm_lint_register_fake shellcheck "$tmp/bin/shellcheck"
   # Four runs of two workers each oversubscribe a one-slot pool: the host bound
   # holds and every queued run still completes (fm_lint_concurrent_runs fails on
   # any run that does not exit 0).
@@ -338,10 +342,6 @@ test_unequal_runs_share_scarce_slots_per_run() {
 use strict;
 use warnings;
 use Fcntl qw(:flock);
-if ((\$ARGV[0] // '') eq '--version') {
-    print "ShellCheck - shell script analysis tool\nversion: 0.12.0\n";
-    exit 0;
-}
 my \$run = \$ARGV[-1] =~ m{/two/} ? 'two' : 'one';
 open(my \$log, '>>', "$tmp/starts") or die "\$!";
 flock(\$log, LOCK_EX) or die "\$!";
@@ -351,6 +351,7 @@ select(undef, undef, undef, 2);
 exit 0;
 PL
   chmod +x "$tmp/bin/shellcheck"
+  fm_lint_register_fake shellcheck "$tmp/bin/shellcheck"
   : > "$tmp/starts"
   # One slot, a two-worker run with backlog, then a one-worker run: per-run
   # service alternates instead of giving the two-worker run two turns per turn.
@@ -685,6 +686,8 @@ PL
 test_slot_pool_can_be_disabled_or_misconfigured() {
   local tmp rc out
   tmp=$(fm_lint_slot_fixture fm-lint-slots-off)
+  # The fixture runs in a command substitution; register its stub in this shell.
+  fm_lint_register_fake shellcheck "$tmp/bin/shellcheck"
   rc=0
   out=$(PATH="$tmp/bin:$PATH" FM_LINT_SLOT_DIR=off "$LINT" "$tmp/a.sh" 2>&1) || rc=$?
   [ "$rc" -eq 0 ] || fail "a run with the slot pool off failed"$'\n'"$out"
@@ -1011,10 +1014,6 @@ printf '%s\n' "${1:-ok}"
 SH
   cat > "$fakebin/shellcheck" <<'SH'
 #!/usr/bin/env bash
-if [ "${1:-}" = "--version" ]; then
-  printf 'ShellCheck - shell script analysis tool\nversion: 0.12.0\n'
-  exit 0
-fi
 printf '%s\n' "$$" > "$FM_TEST_SHELLCHECK_PID"
 trap 'exit 143' HUP INT TERM
 while :; do
@@ -1022,6 +1021,7 @@ while :; do
 done
 SH
   chmod +x "$fakebin/shellcheck"
+  fm_lint_register_fake shellcheck "$fakebin/shellcheck"
 
   for jobs in 1 2; do
     for telemetry in off on; do
@@ -1197,10 +1197,6 @@ test_memory_failure_retries_without_external_sources() {
   printf '#!/usr/bin/env bash\n# shellcheck source=lib.sh\nexit 0\n' > "$fixture"
   cat > "$fakebin/shellcheck" <<'SH'
 #!/usr/bin/env bash
-if [ "${1:-}" = --version ]; then
-  printf 'ShellCheck - shell script analysis tool\nversion: 0.12.0\n'
-  exit 0
-fi
 follow=no
 exclude=none
 while [ "$#" -gt 0 ] && [ "$1" != -- ]; do
@@ -1219,6 +1215,7 @@ fi
 exit 0
 SH
   chmod +x "$fakebin/shellcheck"
+  fm_lint_register_fake shellcheck "$fakebin/shellcheck"
 
   for mode in "${modes[@]}"; do
     : > "$log"
@@ -1259,12 +1256,9 @@ SH
     return
   fi
   local real_shellcheck
-  real_shellcheck=$(command -v shellcheck)
+  real_shellcheck=$(fm_lint_real_tool shellcheck)
   cat > "$fakebin/shellcheck" <<'SH'
 #!/usr/bin/env bash
-if [ "${1:-}" = --version ]; then
-  exec "$FM_REAL_SHELLCHECK" "$@"
-fi
 for arg in "$@"; do
   if [ "$arg" = --external-sources ]; then
     printf 'shellcheck: Heap exhausted;\n' >&2
@@ -1274,6 +1268,7 @@ done
 exec "$FM_REAL_SHELLCHECK" "$@"
 SH
   chmod +x "$fakebin/shellcheck"
+  fm_lint_register_fake shellcheck "$fakebin/shellcheck"
   # shellcheck disable=SC2016 # The fixture intentionally contains an unexpanded parameter.
   printf '#!/usr/bin/env bash\nx=$1\nprintf "%%s\\n" $x\n' > "$fixture"
   rc=0
@@ -1297,10 +1292,6 @@ test_cache_key_wait_preserves_root_retry_budget() {
   fakebin=$(fm_fakebin "$tmp/fake")
   cat > "$fakebin/shellcheck" <<'SH'
 #!/usr/bin/env bash
-if [ "${1:-}" = --version ]; then
-  printf 'ShellCheck - shell script analysis tool\nversion: 0.12.0\n'
-  exit 0
-fi
 [ "${FM_TEST_SEED:-0}" = 1 ] && exit 0
 for arg in "$@"; do
   if [ "$arg" = --external-sources ]; then
@@ -1311,6 +1302,7 @@ done
 exit 0
 SH
   chmod +x "$fakebin/shellcheck"
+  fm_lint_register_fake shellcheck "$fakebin/shellcheck"
   out=$(PATH="$fakebin:$PATH" CI='' GITHUB_ACTIONS='' FM_TEST_SEED=1 \
     FM_LINT_CACHE_DIR="$tmp/cache" "$repo/bin/fm-lint.sh" bin/consumer.sh 2>&1) \
     || fail "key identity warm-up failed: $out"
@@ -1414,10 +1406,6 @@ PL
 fm_lint_write_growing_shellcheck() {  # <fakebin>
   cat > "$1/shellcheck" <<'SH'
 #!/usr/bin/env bash
-if [ "${1:-}" = --version ]; then
-  printf 'ShellCheck - shell script analysis tool\nversion: 0.12.0\n'
-  exit 0
-fi
 follow=no
 for arg in "$@"; do
   [ "$arg" != --external-sources ] || follow=yes
@@ -1435,6 +1423,7 @@ exec perl -e '
   sleep 20;' "$FM_TEST_GROW_STEPS" "${FM_TEST_GROW_HOLD:-0}"
 SH
   chmod +x "$1/shellcheck"
+  fm_lint_register_fake shellcheck "$1/shellcheck"
 }
 
 test_unbounded_root_over_resident_bound_is_ended_and_retried_narrower() {
