@@ -144,11 +144,10 @@ case "$fault:$plain" in
     peers=6
     [ "$fault" != quota-issue ] || peers=2
     : > "$FORGE/ready.$(printf '%s' "$plain" | shasum | cut -c1-16)"
-    for ((n=0; n<200; n++)); do
-      [ "$(find "$FORGE" -name 'ready.*' | wc -l | tr -d ' ')" -lt "$peers" ] || break
+    until [ "$(find "$FORGE" -name 'ready.*' | wc -l | tr -d ' ')" -ge "$peers" ] || [ ! -d "$FORGE" ]; do
       sleep 0.01
     done
-    [ "$n" -lt 200 ] || exit 1
+    [ -d "$FORGE" ] || exit 1
     export GH_SHIM_REMAINING=500
     if [ "$fault:$plain" = 'quota-deadline:api repos/o/r' ]; then clock_bump 100; fi
     ;;
@@ -168,7 +167,7 @@ case "$fault:$plain" in
   progress:*)
     # The REST helper buffers gh output. Exercise real descendant CPU progress
     # as well, so this is observable work rather than an opaque sleeping read.
-    for ((step=0; step<12; step++)); do
+    for ((step=0; step<12; step++)); do  # fixed-wait: pacing - the fixture does 12 steps of CPU work to prove progress
       python3 -c 'import time; end=time.process_time()+0.2
 while time.process_time() < end: pass'
       printf 'working\n' >&2

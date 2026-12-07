@@ -46,10 +46,9 @@ elif os.path.exists(site + '/terminal-link'):
 delay = os.environ.get('FAKE_GH_DELAY') if index == 0 else None
 if delay:
     open(site + '/' + delay + '.ready', 'w').close()
-    deadline = time.monotonic() + 10
     while not os.path.exists(site + '/' + delay + '.release'):
-        if time.monotonic() >= deadline:
-            sys.exit('response barrier timed out')
+        if not os.path.isdir(site):
+            sys.exit('response barrier lost its fixture')
         time.sleep(0.01)
 if conditional == etag:
     if os.path.exists(site + '/omit-304-link'):
@@ -182,18 +181,14 @@ test_full_last_page_without_304_link_finds_the_next_page() {
 }
 
 test_304_uses_its_generation_during_concurrent_replacement() {
-  local site mode older_pid conditional_pid n out
+  local site mode older_pid conditional_pid out
   for mode in supplied omitted; do
     site=$(new_site "generation-$mode")
     get "$site" 'repos/o/r/items?per_page=2' >/dev/null || fail 'seed generation failed'
     printf '[[{"id":2}]]\n' > "$site/pages.json"
     FAKE_GH_DELAY=older get "$site" 'repos/o/r/items?per_page=2' > "$site/older.out" &
     older_pid=$!
-    for ((n=0; n<500; n++)); do
-      [ ! -e "$site/older.ready" ] || break
-      sleep 0.01
-    done
-    [ "$n" -lt 500 ] || fail 'older response did not reach its barrier'
+    fm_test_wait_until --while-alive "$older_pid" -- test -e "$site/older.ready" || fail 'older response did not reach its barrier'
     if [ "$mode" = omitted ]; then
       printf '[[{"id":3}],[{"id":4}]]\n' > "$site/pages.json"
     else
@@ -204,11 +199,7 @@ test_304_uses_its_generation_during_concurrent_replacement() {
     [ "$mode" != omitted ] || : > "$site/omit-304-link"
     FAKE_GH_DELAY=conditional get "$site" 'repos/o/r/items?per_page=2' --paginate --slurp > "$site/conditional.out" &
     conditional_pid=$!
-    for ((n=0; n<500; n++)); do
-      [ ! -e "$site/conditional.ready" ] || break
-      sleep 0.01
-    done
-    [ "$n" -lt 500 ] || fail 'conditional response did not reach its barrier'
+    fm_test_wait_until --while-alive "$conditional_pid" -- test -e "$site/conditional.ready" || fail 'conditional response did not reach its barrier'
     : > "$site/older.release"
     wait "$older_pid" || fail 'older response failed'
     : > "$site/conditional.release"
@@ -257,18 +248,12 @@ test_recording_failures_do_not_block_reads() {
       status=0
       out=$(PATH="$FAKEBIN:$PATH" FAKE_GH_SITE="$site" FM_STATE_OVERRIDE="$site/state" \
         python3 - "$HELPER" 2>"$site/error" <<'PY'
-import os, signal, subprocess, sys
+import subprocess, sys
 process = subprocess.Popen(
     [sys.argv[1], 'get', 'repos/o/r/items'],
     stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True,
 )
-try:
-    stdout, stderr = process.communicate(timeout=5)
-except subprocess.TimeoutExpired:
-    os.killpg(process.pid, signal.SIGKILL)
-    process.communicate()
-    sys.stderr.write('REST read exceeded five seconds\n')
-    sys.exit(124)
+stdout, stderr = process.communicate()
 sys.stdout.buffer.write(stdout)
 sys.stderr.buffer.write(stderr)
 sys.exit(process.returncode)
@@ -344,7 +329,7 @@ test_the_quota_floor_reads_headers_from_calls_already_made() {
 }
 
 test_parallel_responses_keep_the_lowest_remaining() {
-  local site out status=0 low_pid high_pid n
+  local site out status=0 low_pid high_pid
   site=$(new_site lowest)
   printf '800\n' > "$site/remaining"
   get "$site" repos/o/r/items >/dev/null || fail 'seed read failed'
@@ -358,12 +343,12 @@ case "${FAKE_GH_REMAINING:-}:$*" in
     : > "$FAKE_GH_SITE/read.$FAKE_GH_REMAINING"
     peer=749
     [ "$FAKE_GH_REMAINING" = 749 ] && peer=750
-    for ((n=0; n<20; n++)); do
+    for ((n=0; n<20; n++)); do  # fixed-wait: pacing - race-window barrier; expiry only loosens the interleaving and cannot fail a correct read
       [ ! -e "$FAKE_GH_SITE/read.$peer" ] || break
       sleep 0.1
     done
     if [ "$FAKE_GH_REMAINING" = 750 ]; then
-      for ((n=0; n<20; n++)); do
+      for ((n=0; n<20; n++)); do  # fixed-wait: pacing - race-window barrier; expiry only loosens the interleaving and cannot fail a correct read
         [ ! -e "$FAKE_GH_SITE/low-finished" ] || break
         sleep 0.1
       done
@@ -380,11 +365,7 @@ SH
     : > "$site/low-finished"
   ) &
   low_pid=$!
-  for ((n=0; n<500; n++)); do
-    [ ! -e "$site/read.749" ] || break
-    sleep 0.01
-  done
-  [ "$n" -lt 500 ] || fail 'low response did not reach quota recording'
+  fm_test_wait_until --while-alive "$low_pid" -- test -e "$site/read.749" || fail 'low response did not reach quota recording'
   FAKE_GH_REMAINING=750 REAL_JQ="$(command -v jq)" PATH="$site/bin:$PATH" get "$site" repos/o/r/high >/dev/null &
   high_pid=$!
   wait "$low_pid" || fail 'low response failed'

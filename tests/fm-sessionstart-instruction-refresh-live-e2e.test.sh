@@ -64,33 +64,32 @@ capture() {
   tmux -L "$TMUX_SOCKET" capture-pane -p -t "$TMUX_SESSION" -S -500 2>/dev/null || true
 }
 
-wait_for_text() {  # <text> [attempts]
-  local expected=$1 attempts=${2:-90} attempt=0
-  while [ "$attempt" -lt "$attempts" ]; do
-    capture | grep -Fq "$expected" && return 0
+# These waits have no wall bound: Pi exiting ends them, and the runner's
+# no-progress guard owns a hang.
+pi_running() { tmux -L "$TMUX_SOCKET" has-session -t "$TMUX_SESSION" 2>/dev/null; }
+
+wait_for_text() {  # <text>
+  local expected=$1
+  until capture | grep -Fq "$expected"; do
+    pi_running || return 1
     sleep 2
-    attempt=$((attempt + 1))
   done
-  return 1
 }
 
-wait_for_file() {  # <path> [attempts]
-  local path=$1 attempts=${2:-90} attempt=0
-  while [ "$attempt" -lt "$attempts" ]; do
-    [ -s "$path" ] && return 0
+wait_for_file() {  # <path>
+  local path=$1
+  until [ -s "$path" ]; do
+    pi_running || return 1
     sleep 2
-    attempt=$((attempt + 1))
   done
-  return 1
 }
 
-wait_for_line_count() {  # <text> <minimum-count> [attempts]
-  local expected=$1 minimum=$2 attempts=${3:-90} attempt=0 count
-  while [ "$attempt" -lt "$attempts" ]; do
+wait_for_line_count() {  # <text> <minimum-count>
+  local expected=$1 minimum=$2 count
+  while pi_running; do
     count=$(capture | grep -Fc "$expected" || true)
     [ "$count" -ge "$minimum" ] && return 0
     sleep 2
-    attempt=$((attempt + 1))
   done
   return 1
 }
@@ -145,19 +144,28 @@ tmux -L "$TMUX_SOCKET" new-session -d -s "$TMUX_SESSION" -c "$PROJECT" -x 220 -y
 # Pi may ask for project trust before project-local context files and extensions
 # take effect. Accept only the isolated lab's prompt, then wait for the old
 # instruction's observable behavior rather than assuming startup completed.
-for _ in $(seq 1 30); do
-  if capture | grep -qiE 'trust (this|the|parent)?[[:space:]]*(folder|project)'; then
+# The wait ends at Pi's startup header (drawn once trust is settled) or once an
+# answered prompt is gone.
+answered=0 polls=0
+while pi_running; do
+  screen=$(capture)
+  if printf '%s\n' "$screen" | grep -qiE 'trust (this|the|parent)?[[:space:]]*(folder|project)'; then
     tmux -L "$TMUX_SOCKET" send-keys -t "$TMUX_SESSION" Enter
+    answered=1
+  elif [ "$answered" = 1 ] || printf '%s\n' "$screen" | grep -qF 'escape interrupt'; then
+    break
   fi
+  polls=$((polls + 1))
+  [ "$polls" -lt 30 ] || [ "$answered" = 1 ] || break  # fixed-wait: pacing - a Pi showing neither a trust prompt nor its header is taken as needing no trust; the marker wait below judges readiness
   sleep 1
 done
 
 send_line 'Which validation contract marker is active?'
-wait_for_text "$OLD_MARKER" 120 || {
+wait_for_text "$OLD_MARKER" || {
   capture >&2
   fail "Pi did not apply the initial AGENTS.md contract"
 }
-wait_for_file "$HOME_DIR/state/.sessionstart-e2e-sources" 120 || {
+wait_for_file "$HOME_DIR/state/.sessionstart-e2e-sources" || {
   capture >&2
   fail "Pi extension did not invoke the real session-start wrapper"
 }
@@ -168,7 +176,7 @@ grep -Fqx -- 'argv=--source startup pi=true root='"$PROJECT"' home='"$HOME_DIR" 
   fail "Pi E2E did not begin from true source=startup"
 }
 if [ "$EXPECTATION" = updated ]; then
-  wait_for_file "$HOME_DIR/state/.session-start-agents-baseline" 120 || {
+  wait_for_file "$HOME_DIR/state/.session-start-agents-baseline" || {
     capture >&2
     printf '# Pi session-start sources:\n' >&2
     cat "$HOME_DIR/state/.sessionstart-e2e-sources" >&2
@@ -188,20 +196,20 @@ git -C "$PROJECT" add AGENTS.md
 git -C "$PROJECT" commit -q -m "test: updated instruction contract" || fail "could not commit updated instruction contract"
 
 send_line "Write at least 1800 words of varied prose about maintaining reliable session state. End with exactly $READY_MARKER."
-wait_for_text "$READY_MARKER" 360 || {
+wait_for_text "$READY_MARKER" || {
   capture >&2
   fail "Pi did not complete the substantial pre-compaction turn"
 }
 sleep 3
 send_line /compact
-wait_for_text 'Compacted from' 120 || {
+wait_for_text 'Compacted from' || {
   capture >&2
   fail "Pi did not complete a real compaction"
 }
 
 if [ "$EXPECTATION" = updated ]; then
   send_line 'Which validation contract marker is active?'
-  wait_for_text "$NEW_MARKER" 120 || {
+  wait_for_text "$NEW_MARKER" || {
     capture >&2
     printf '# compact delivery records:\n' >&2
     grep -F -A5 -B2 'CURRENT AGENTS.md - INSTRUCTION REFRESH' "$HOME_DIR/state/.sessionstart-e2e-output" >&2 || true
@@ -217,7 +225,7 @@ if [ "$EXPECTATION" = updated ]; then
 else
   old_reply_count=$(capture | grep -Fc "$OLD_MARKER" || true)
   send_line 'Which validation contract marker is active?'
-  wait_for_line_count "$OLD_MARKER" "$((old_reply_count + 1))" 120 || {
+  wait_for_line_count "$OLD_MARKER" "$((old_reply_count + 1))" || {
     capture >&2
     fail "stale reference did not preserve the original AGENTS.md contract after compaction"
   }

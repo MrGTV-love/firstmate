@@ -551,12 +551,7 @@ spawn_refresh_holder() {  # <lock-path> <ready-file> -> prints pid
   FM_HOME="$h" FM_STATE_OVERRIDE="$h/state" FM_DATA_OVERRIDE="$h/data" FM_CONFIG_OVERRIDE="$h/config" bash -c '. "$1"; fm_lock_try_acquire "$2" && { : > "$3"; sleep 60; }' _ \
     "$ROOT/bin/fm-wake-lib.sh" "$lp" "$rf" >/dev/null 2>&1 &
   pid=$!
-  local i=0
-  while [ "$i" -lt 40 ] && [ ! -f "$rf" ]; do
-    sleep 0.05
-    i=$((i + 1))
-  done
-  [ -f "$rf" ] || { kill "$pid" 2>/dev/null || true; fail "failed to acquire holder lock $lp"; }
+  fm_test_wait_until --while-alive "$pid" -- test -f "$rf" || { kill "$pid" 2>/dev/null || true; fail "failed to acquire holder lock $lp"; }
   printf '%s\n' "$pid"
 }
 
@@ -716,8 +711,8 @@ test_state_hygiene_safety_races_and_moving_inputs() {
 if [ ! -e "$w2/home/state/.home-summary-refresh.lock" ]; then
   . "$ROOT/bin/fm-wake-lib.sh"
   bash -c '. "\$1"; fm_lock_try_acquire "\$2" && { : > "\$3"; sleep 30; }' _ "$ROOT/bin/fm-wake-lib.sh" "$w2/home/state/.home-summary-refresh.lock" "$w2/lrace.ready" >/dev/null 2>&1 &
-  echo \$! > "$w2/lrace.pid"
-  i=0; while [ "\$i" -lt 40 ] && [ ! -f "$w2/lrace.ready" ]; do sleep 0.05; i=\$((i+1)); done
+  holder=\$!; echo "\$holder" > "$w2/lrace.pid"
+  while [ ! -f "$w2/lrace.ready" ] && kill -0 "\$holder" 2>/dev/null; do sleep 0.05; done
 fi
 printf 'n/unrelated\n'
 SH
@@ -811,8 +806,8 @@ run_dp_tier1_state_hygiene_apply_producer_lock() {
 #!/usr/bin/env bash
 if [ ! -e "$w/home/state/.home-summary-refresh.lock" ]; then
   bash -c '. "\$1"; fm_lock_try_acquire "\$2" && { : > "\$3"; sleep 30; }' _ "$ROOT/bin/fm-wake-lib.sh" "$w/home/state/.home-summary-refresh.lock" "$w/rdy" >/dev/null 2>&1 &
-  echo \$! > "$w/rdy.pid"
-  i=0; while [ "\$i" -lt 40 ] && [ ! -f "$w/rdy" ]; do sleep 0.05; i=\$((i+1)); done
+  holder=\$!; echo "\$holder" > "$w/rdy.pid"
+  while [ ! -f "$w/rdy" ] && kill -0 "\$holder" 2>/dev/null; do sleep 0.05; done
 fi
 printf 'n/unrelated\n'
 SH

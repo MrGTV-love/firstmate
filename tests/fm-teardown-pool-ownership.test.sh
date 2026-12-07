@@ -53,7 +53,7 @@ SH
       open STDIN, "<", "/dev/null"; open STDOUT, ">", "/dev/null"; open STDERR, ">", "/dev/null";
       open my $fh, ">", "$out.tmp" or die "open"; print {$fh} "$$\n"; close $fh; rename "$out.tmp", $out or die "rename";
       exec "sleep", "300";' "$case_dir/child-a-wt" "$out"
-    for i in $(seq 100); do [ -s "$out" ] && break; sleep 0.05; done
+    fm_test_wait_until --progress-file "$out" -- test -s "$out" || fail "child-return-holder-$mode: the holder did not start"
     pid=$(cat "$out") || fail "child-return-holder-$mode: the holder did not start"
     teardown_fixture_track "$pid" KILL
     sleep 0.3
@@ -179,7 +179,7 @@ SH
         open my $fh, ">", "$out.tmp" or die "open"; print {$fh} "$pid $$\n"; close $fh; rename "$out.tmp", $out or die "rename";
         exec "sleep", "300" unless $member;
         sleep 300 while 1;' "$home" "$out" "$([ "$shape" = runner-nonleader ] && echo 1 || true)"
-      for i in $(seq 100); do [ -s "$out" ] && break; sleep 0.05; done
+      fm_test_wait_until --progress-file "$out" -- test -s "$out" || fail "forced-$shape: the holder did not start"
       read -r holder leader < "$out" || fail "forced-$shape: the holder did not start"
       teardown_fixture_track "$holder" KILL
       [ "$leader" = "$holder" ] || teardown_fixture_track "$leader" KILL
@@ -246,7 +246,7 @@ SH
         }
         sleep 300 while 1;' "$case_dir/child-a-wt" "$out"
       pane=$TEARDOWN_FIXTURE_PID
-      for i in $(seq 100); do [ -s "$out" ] && break; sleep 0.05; done
+      fm_test_wait_until --while-alive "$pane" --progress-file "$out" -- test -s "$out" || fail "forced-group: the child pane's processes did not start"
       read -r kid holder < "$out" || fail "forced-group: the child pane's processes did not start"
       teardown_fixture_track "$kid" KILL
       teardown_fixture_track "$holder" KILL
@@ -404,7 +404,7 @@ SH
       open STDIN, "<", "/dev/null"; open STDOUT, ">", "/dev/null"; open STDERR, ">", "/dev/null";
       open my $fh, ">", "$out.tmp" or die "open"; print {$fh} "$$\n"; close $fh; rename "$out.tmp", $out or die "rename";
       exec "sleep", "300";' "$slot" "$out"
-    for i in $(seq 100); do [ -s "$out" ] && break; sleep 0.05; done
+    fm_test_wait_until --progress-file "$out" -- test -s "$out" || fail "child-route-$shape: the holder did not start"
     pid=$(cat "$out") || fail "child-route-$shape: the holder did not start"
     teardown_fixture_track "$pid" KILL
     sleep 0.3
@@ -477,7 +477,7 @@ runner_group_fixture() {  # <cwd> <out> <member>
     open my $fh, ">", "$out.tmp" or die "open"; print {$fh} "$pid $$\n"; close $fh; rename "$out.tmp", $out or die "rename";
     exec "sleep", "300" unless $member;
     sleep 300 while 1;' "$1" "$2" "$3"
-  for _ in $(seq 100); do [ -s "$2" ] && break; sleep 0.05; done
+  fm_test_wait_until --progress-file "$2" -- test -s "$2" || fail "runner group fixture did not start"
 }
 
 # A process in a returned secondmate home is the home's own only when it IS the
@@ -624,7 +624,7 @@ SH
 cd / || exit 1
 printf '%s\n' "$$" > "$2.pid"
 while [ ! -e "$2.trigger" ]; do
-  [ "$SECONDS" -lt 120 ] || exit 75
+  [ "$SECONDS" -lt 120 ] || exit 75  # fixed-wait: pacing - leak cap for a source the home sweep must stop; the asserted path never reaches it
   sleep 0.1
 done
 printf 'payload\n'
@@ -635,10 +635,9 @@ SH
       "$home/bin/fm-procevent.sh" register lavish live-src -- "$stub" "$home" "$marker" >/dev/null \
     && FM_HOME="$home" FM_PROCEVENT_CLAIM_ROOT="$claims" "$home/bin/fm-procevent.sh" reconcile >/dev/null ) \
     || fail "runner-group-live: the source could not be started"
-  for _ in $(seq 200); do
-    [ -s "$home/state/procevent/live-src.runner" ] && [ -s "$marker.pid" ] && break
-    sleep 0.1
-  done
+  fm_test_wait_until --progress-file "$home/state/procevent/live-src.runner" --progress-file "$marker.pid" \
+    -- bash -c '[ -s "$1" ] && [ -s "$2" ]' _ "$home/state/procevent/live-src.runner" "$marker.pid" \
+    || fail "runner-group-live: the runner or its source child never started"
   runner=$(cat "$home/state/procevent/live-src.runner" 2>/dev/null | tr -d '[:space:]')
   child=$(cat "$marker.pid" 2>/dev/null | tr -d '[:space:]')
   [ -n "$runner" ] && [ -n "$child" ] || fail "runner-group-live: the runner or its source child never started"
@@ -656,10 +655,8 @@ SH
   FM_PROCEVENT_CLAIM_ROOT="$claims" run_teardown "$case_dir" --force --drop-file "$(fm_test_drop_file)" \
     > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
   expect_code 0 "$rc" "runner-group-live: teardown must complete: $(grep -v '^●' "$case_dir/stderr" | tail -5)"
-  for _ in $(seq 100); do
-    "$REAL_PS_FOR_TEST" -o pid= -p "$runner" >/dev/null 2>&1 || "$REAL_PS_FOR_TEST" -o pid= -p "$child" >/dev/null 2>&1 || break
-    sleep 0.1
-  done
+  fm_test_wait_until --while-alive "$runner" -- teardown_pid_gone "$runner" || true
+  fm_test_wait_until --while-alive "$child" -- teardown_pid_gone "$child" || true
   ! "$REAL_PS_FOR_TEST" -o pid= -p "$runner" >/dev/null 2>&1 || fail "runner-group-live: the sweep left the runner running"
   ! "$REAL_PS_FOR_TEST" -o pid= -p "$child" >/dev/null 2>&1 || fail "runner-group-live: the sweep left the runner's source child running"
   assert_grep "return --force" "$case_dir/treehouse.log" "runner-group-live: the home was not returned"
@@ -689,7 +686,7 @@ test_runner_leader_acceptance_is_one_shared_rule() {
     if (!$child) { exec "sleep", "300"; }
     open my $fh, ">", "$out.tmp" or die "open"; print {$fh} "$$ $child\n"; close $fh; rename "$out.tmp", $out or die "rename";
     sleep 300 while 1;' "$out"
-  for _ in $(seq 100); do [ -s "$out" ] && break; sleep 0.05; done
+  fm_test_wait_until --progress-file "$out" -- test -s "$out" || fail "runner-acceptance: setup did not start"
   read -r leader member < "$out" || fail "runner-acceptance: setup did not start"
   teardown_fixture_track "$leader" KILL
   teardown_fixture_track "$member" KILL
@@ -731,7 +728,7 @@ test_home_runner_record_must_be_exactly_its_pid_line() {
     open STDIN, "<", "/dev/null"; open STDOUT, ">", "/dev/null"; open STDERR, ">", "/dev/null";
     open my $fh, ">", "$out.tmp" or die "open"; print {$fh} "$$\n"; close $fh; rename "$out.tmp", $out or die "rename";
     exec "sleep", "300";' "$out"
-  for _ in $(seq 100); do [ -s "$out" ] && break; sleep 0.05; done
+  fm_test_wait_until --progress-file "$out" -- test -s "$out" || fail "runner-record: setup did not start"
   read -r leader < "$out" || fail "runner-record: setup did not start"
   teardown_fixture_track "$leader" KILL
   identity=$(bash -c '. "$1/bin/fm-wake-lib.sh" >/dev/null 2>&1; fm_pid_identity "$2"' _ "$ROOT" "$leader") \

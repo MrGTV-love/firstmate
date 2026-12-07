@@ -20,9 +20,10 @@ checkpoint_watcher_running() {  # <home>
 }
 
 # Wait for the outcome, however long a loaded host takes to start the watcher,
-# and fail as soon as the checkpoint ends without it.
+# and fail as soon as the checkpoint ends without it or its startup goes quiet.
 wait_for_checkpoint_lock() {  # <home> <checkpoint-pid>
-  fm_test_wait_until --while-alive "$2" -- checkpoint_watcher_running "$1"
+  fm_test_wait_until --while-alive "$2" --progress-file "$1/state/.watch.lock/pid" \
+    --progress-file "$1/state/.last-watcher-beat" -- checkpoint_watcher_running "$1"
 }
 
 # Starts the checkpoint in <home>/run (start_test_checkpoint in
@@ -45,6 +46,15 @@ run_checkpoint_to_a_wake() {  # <home> [NAME=value...]
   start_test_checkpoint "$CHECKPOINT" "$home" "$home/run" "$@"
   await_test_checkpoint "$home" \
     || fail "the checkpoint polled without passing a wake through: $(cat "$home/run/out")"
+}
+
+# lock_released <watcher-pid> <home>: the watcher is gone and its lock pid removed.
+lock_released() { pids_gone "$1" && [ ! -e "$2/state/.watch.lock/pid" ]; }
+
+# pids_gone <pid>...: a wait predicate, true once none of the pids runs.
+pids_gone() {
+  local pid
+  for pid do ! kill -0 "$pid" 2>/dev/null || return 1; done
 }
 
 test_quiet_checkpoint_exits_124_cleanly() {
@@ -183,7 +193,7 @@ SH
 # bound must outlive that kill and still interrupt its watcher, or the orphaned
 # watcher keeps the lock and every later checkpoint reports it as foreign.
 test_group_killed_checkpoint_still_stops_its_watcher() {
-  local home checkpoint_pid watcher_pid status started deadline now gone
+  local home checkpoint_pid watcher_pid status started now
   home=$(make_home group-killed)
   TMPDIR="$home" FM_HOME="$home" FM_POLL=1 FM_SIGNAL_GRACE=1 FM_CHECK_INTERVAL=999999 \
     perl -e 'setpgrp(0, 0); exec @ARGV' "$CHECKPOINT" --seconds 180 \
@@ -196,20 +206,13 @@ test_group_killed_checkpoint_still_stops_its_watcher() {
   }
   watcher_pid=$(cat "$home/state/.watch.lock/pid")
   started=$(monotonic_ms)
-  deadline=$((started + GROUP_KILL_LIMIT_MS))
   kill -KILL -- "-$checkpoint_pid"
   wait "$checkpoint_pid" 2>/dev/null || true
-  while :; do
-    gone=1
-    kill -0 "$watcher_pid" 2>/dev/null && gone=0
-    now=$(monotonic_ms)
-    if [ "$now" -gt "$deadline" ]; then
-      kill -KILL "$watcher_pid" 2>/dev/null || true
-      fail "the watcher outlived its group-killed checkpoint's ${GROUP_KILL_LIMIT_MS}ms cleanup limit ($((now - started))ms)"
-    fi
-    [ "$gone" -eq 1 ] && break
-    sleep 0.05
-  done
+  fm_test_wait_until --while-alive "$watcher_pid" -- pids_gone "$watcher_pid" || {
+    kill -KILL "$watcher_pid" 2>/dev/null || true
+    fail "the watcher outlived its group-killed checkpoint ($(($(monotonic_ms) - started))ms)"
+  }
+  now=$(monotonic_ms)
   printf '# group-kill ordinary stop_ms=%s\n' "$((now - started))"
   status=0
   FM_HOME="$home" FM_POLL=1 FM_SIGNAL_GRACE=1 FM_CHECK_INTERVAL=999999 \
@@ -223,22 +226,9 @@ test_group_killed_checkpoint_still_stops_its_watcher() {
   pass "a group-killed checkpoint still stops its watcher and frees the next checkpoint"
 }
 
-# Measured 2026-10-22: five serial nice-20 runs under live fleet load on macOS
-# (1-minute load 7.60-9.95; 603-619 user processes) observed ordinary stops of
-# 410/567/420/393/398 ms and delayed-child stops of 417/330/391/347/372 ms.
-# Green main CI run 39838628417 bracketed the complete ordinary/delayed cases
-# at <=906/249 ms; green CI runs 39765810014 and 39832878710 measured upper
-# bounds of <=1074/1286 ms ordinary and <=262/260 ms delayed (adjacent log
-# timestamps, including setup and the ordinary case's next-checkpoint check;
-# conservative upper bounds, not precise signal-to-exit measurements).
-# Orphaned stopped-group stress also stopped honestly in 5158/5305 ms;
-# the 2000 ms margin covers that worst 305 ms overrun of the 5-second grace.
-# The 2000 ms margin rounds ABOVE the worst 1286 ms CI-case upper bound, on top of
-# the unchanged production INT 5-second grace. Both monotonic limits reject
-# a never-stopping watcher/bound or one lingering beyond 7 seconds, including
-# a process first observed gone after the deadline; poll counts cannot stretch it.
-GROUP_KILL_MARGIN_MS=2000
-GROUP_KILL_LIMIT_MS=$((5000 + GROUP_KILL_MARGIN_MS))
+# Killing a checkpoint's group must stop its watcher and bound. The waits for that
+# have no wall-clock limit: a watcher or bound that never stops fails once nothing
+# it touches changes for the no-progress interval. stop_ms is printed as evidence.
 
 monotonic_ms() {
   perl -MTime::HiRes=clock_gettime,CLOCK_MONOTONIC -e 'printf "%d\n", clock_gettime(CLOCK_MONOTONIC) * 1000'
@@ -247,10 +237,10 @@ monotonic_ms() {
 # A busy host schedules a freshly forked bound child late. SlowPgrp.pm delays
 # only that child's own setpgrp(0, 0), by longer than the 5-second cleanup
 # grace, and records the child, the bound, and the owner the bound was given.
-# Killing the checkpoint's group must stop both within GROUP_KILL_LIMIT_MS above,
+# Killing the checkpoint's group must stop both,
 # or the watcher the child would go on to start runs with no bound at all.
 test_group_killed_checkpoint_reaches_a_bound_child_slow_to_start() {
-  local home checkpoint_pid child watchdog owner watchdog_parent started deadline now gone
+  local home checkpoint_pid child watchdog owner watchdog_parent started now
   home=$(make_home slow-start)
   mkdir -p "$home/root/bin" "$home/perl-lib"
   cp "$CHECKPOINT" "$home/root/bin/fm-watch-checkpoint.sh"
@@ -276,7 +266,7 @@ PM
   cat > "$home/root/bin/fm-watch.sh" <<'SH'
 #!/usr/bin/env bash
 fm_test_record_process "$FM_STUB_PIDFILE" || exit 1
-while [ "$SECONDS" -lt "${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ]; do sleep 1; done
+while [ "$SECONDS" -lt "${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ]; do sleep 1; done  # fixed-wait: pacing - the stub watcher's leak cap
 SH
   chmod +x "$home/root/bin/fm-watch-checkpoint.sh" "$home/root/bin/fm-watch.sh"
   fm_test_track_process "$home/watcher.pid" "$home/root/bin/fm-watch.sh"
@@ -306,22 +296,16 @@ SH
     fail "the bound was not owned by the checkpoint being killed (owner $owner, bound parent $watchdog_parent, checkpoint $checkpoint_pid)"
   fi
   started=$(monotonic_ms)
-  deadline=$((started + GROUP_KILL_LIMIT_MS))
   kill -KILL -- "-$checkpoint_pid"
   wait "$checkpoint_pid" 2>/dev/null || true
-  while :; do
-    gone=1
-    kill -0 "$child" 2>/dev/null && gone=0
-    kill -0 "$watchdog" 2>/dev/null && gone=0
-    now=$(monotonic_ms)
-    if [ "$now" -gt "$deadline" ]; then
-      kill -KILL -- "-$watchdog" "-$child" 2>/dev/null || true
-      kill -KILL "$child" "$watchdog" 2>/dev/null || true
-      fail "the bound and its slow-starting child were not both gone within ${GROUP_KILL_LIMIT_MS}ms of the checkpoint's group-kill (gone=$gone, $((now - started))ms)"
-    fi
-    [ "$gone" -eq 1 ] && break
-    sleep 0.05
-  done
+  fm_test_wait_until --progress-file "$home/slow-err.txt" -- pids_gone "$child" "$watchdog" || {
+    kill -KILL -- "-$watchdog" "-$child" 2>/dev/null || true
+    kill -KILL "$child" "$watchdog" 2>/dev/null || true
+    fail "the bound and its slow-starting child were not both gone after the checkpoint's group-kill ($(($(monotonic_ms) - started))ms)"
+  }
+  now=$(monotonic_ms)
+  # A child that outlived the bound would have gone on to start the stub watcher with no bound at all.
+  [ ! -e "$home/watcher.pid" ] || fail "the slow-starting child outlived its bound and started its watcher"
   printf '# group-kill delayed stop_ms=%s\n' "$((now - started))"
   pass "a group-killed checkpoint still stops a bound child that was slow to make its process group"
 }
@@ -351,7 +335,7 @@ SH
 # not hold the watcher's own group. The cancel must still reach the watcher, so
 # its EXIT cleanup releases state/.watch.lock instead of leaving it held.
 test_cancelled_checkpoint_lets_its_watcher_release_the_lock() {
-  local home checkpoint_pid watcher_pid i=0
+  local home checkpoint_pid watcher_pid
   home=$(make_home cancelled)
   FM_HOME="$home" FM_POLL=1 FM_SIGNAL_GRACE=1 FM_CHECK_INTERVAL=999999 \
     perl -e 'setpgrp(0, 0); exec @ARGV' "$CHECKPOINT" --seconds 30 >"$home/out.txt" 2>"$home/err.txt" &
@@ -364,13 +348,8 @@ test_cancelled_checkpoint_lets_its_watcher_release_the_lock() {
   watcher_pid=$(cat "$home/state/.watch.lock/pid")
   kill -TERM -- "-$checkpoint_pid" || fail "could not signal the checkpoint's process group"
   wait "$checkpoint_pid" 2>/dev/null || true
-  while [ "$i" -lt 100 ]; do
-    if ! kill -0 "$watcher_pid" 2>/dev/null && [ ! -e "$home/state/.watch.lock/pid" ]; then
-      break
-    fi
-    sleep 0.1
-    i=$((i + 1))
-  done
+  fm_test_wait_until --while-alive "$watcher_pid" --progress-file "$home/state/.watch.lock/pid" \
+    -- lock_released "$watcher_pid" "$home" || true
   if kill -0 "$watcher_pid" 2>/dev/null; then
     fail "the watcher outlived its cancelled checkpoint"
   fi

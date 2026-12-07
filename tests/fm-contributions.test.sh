@@ -851,7 +851,7 @@ test_always_silent_url_does_not_starve_the_others() {
 }
 
 test_stop_while_writing_the_order_leaves_no_temporary() {
-  local home real_cut pid i
+  local home real_cut pid
   home=$(new_home order-stop)
   forge_home "$home"
   real_cut=$(command -v cut)
@@ -865,11 +865,7 @@ SH
   # shellcheck disable=SC2016 # The child shell expands its own PID and arguments.
   with_home "$home" bash -c 'printf "%s\n" "$$" > "$1"; exec "$2" poll' _ "$home/poll.pid" "$ROOT/bin/fm-contributions.sh" \
     > "$home/poll.out" 2> "$home/poll.err" &
-  for ((i = 0; i < 600; i++)); do
-    [ ! -e "$home/in-order-write" ] || break
-    sleep 0.1
-  done
-  [ -e "$home/in-order-write" ] || fail "the poll never reached its order write: $(cat "$home/poll.err")"
+  fm_test_wait_until --while-alive "$!" -- test -e "$home/in-order-write" || fail "the poll never reached its order write: $(cat "$home/poll.err")"
   IFS= read -r pid < "$home/poll.pid"
   kill -TERM "$pid" 2>/dev/null || true
   wait || true

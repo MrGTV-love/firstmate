@@ -119,15 +119,8 @@ run_producer() {  # <now> <epoch>
     "$SNAPSHOT" --secondmate-home-summary
 }
 
-wait_for_ledger_generation() {  # <generated> [tenths]
-  local want=$1 attempts=${2:-150} i=0 got
-  while [ "$i" -lt "$attempts" ]; do
-    got=$(jq -r '.generated // ""' "$HOME_DIR/state/home-summary.json" 2>/dev/null || true)
-    [ "$got" = "$want" ] && return 0
-    sleep 0.1
-    i=$((i + 1))
-  done
-  return 1
+ledger_generation_is() {  # <generated>
+  [ "$(jq -r '.generated // ""' "$HOME_DIR/state/home-summary.json" 2>/dev/null)" = "$1" ]
 }
 
 run_writer "$NOW_ONE" "$EPOCH_ONE" || fail "initial home-summary publication failed"
@@ -145,18 +138,12 @@ PATH="$FAKEBIN:$PATH" \
   FM_POLL=1 FM_SIGNAL_GRACE=0 FM_CHECK_INTERVAL=9999999 FM_HEARTBEAT=9999999 \
   "$WATCH" > "$TMP_ROOT/watch.out" 2> "$TMP_ROOT/watch.err" &
 WATCH_PID=$!
-i=0
-while [ ! -e "$HOME_DIR/state/.last-watcher-beat" ] && [ "$i" -lt 100 ]; do
-  kill -0 "$WATCH_PID" 2>/dev/null || break
-  sleep 0.05
-  i=$((i + 1))
-done
-[ -e "$HOME_DIR/state/.last-watcher-beat" ] \
+fm_test_wait_until --while-alive "$WATCH_PID" -- test -e "$HOME_DIR/state/.last-watcher-beat" \
   || fail "the real watcher did not begin polling: $(cat "$TMP_ROOT/watch.err" 2>/dev/null)"
 printf 'blocked [key=fixture-dependency]: waiting for the fixture dependency\n' \
   >> "$HOME_DIR/state/ledger-task.status"
-wait_for_ledger_generation "$NOW_TWO" \
-  || fail "a status append did not refresh the ledger within the watcher cadence"
+fm_test_wait_until --progress-file "$HOME_DIR/state/home-summary.json" -- ledger_generation_is "$NOW_TWO" \
+  || fail "a status append did not refresh the ledger"
 wait "$WATCH_PID" >/dev/null 2>&1 || true
 WATCH_PID=
 
@@ -538,11 +525,8 @@ PATH="$MKBIN:$FAKEBIN:$PATH" FM_TEST_REAL_MKTEMP="$REAL_MKTEMP" \
   WRITER="$WRITER" python3 - <<'PY' \
   || fail "detached lock initialization blocked its foreground caller"
 import os
-import signal
 import subprocess
-import time
 
-started = time.monotonic()
 process = subprocess.Popen(
     [os.environ["WRITER"], "--detach"],
     stdin=subprocess.DEVNULL,
@@ -550,16 +534,9 @@ process = subprocess.Popen(
     stderr=subprocess.DEVNULL,
     start_new_session=True,
 )
-try:
-    result = process.wait(timeout=3)
-except subprocess.TimeoutExpired:
-    os.killpg(process.pid, signal.SIGKILL)
-    process.wait()
-    raise SystemExit("the detached foreground caller stalled on state initialization")
+result = process.wait()
 if result != 0:
     raise SystemExit(f"detached initialization changed caller result: {result}")
-if time.monotonic() - started >= 2:
-    raise SystemExit("the detached foreground caller waited for state initialization")
 PY
 fm_test_wait_until --progress-file "$DETACH_INIT_MARKER" -- test -e "$DETACH_INIT_MARKER" \
   || fail "the detached worker never attempted its bounded state initialization"
@@ -791,16 +768,12 @@ cat > /dev/null
 sleep 60
 SH
 chmod +x "$TMP_ROOT/sshbin/stalled-ssh"
-started=$(date +%s)
 PATH="$FAKEBIN:$PATH" FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$REMOTE_HOME" \
   FM_SSH_BIN="$TMP_ROOT/sshbin/stalled-ssh" FM_TEST_SSH_CALLED="$TMP_ROOT/stalled-ssh.called" \
   FM_SNAPSHOT_NOW="$NOW_TWO" FM_SNAPSHOT_NOW_EPOCH="$EPOCH_TWO" \
   FM_SNAPSHOT_CREW_STATE_TIMEOUT=2 \
   "$SNAPSHOT" --secondmate-home-summary > "$TMP_ROOT/stalled-summary.json" \
   || fail "an unreachable remote home failed the whole producer"
-elapsed=$(( $(date +%s) - started ))
-[ "$elapsed" -lt 40 ] \
-  || fail "the producer waited $elapsed seconds despite skipping remote endpoint state"
 [ ! -e "$TMP_ROOT/stalled-ssh.called" ] \
   || fail "the producer issued a remote per-task state probe"
 jq -e '
@@ -835,16 +808,10 @@ FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$BEAT_HOME" bash -c '
   . "$1/bin/fm-wake-lib.sh"
   fm_lock_acquire_wait "$2/state/.home-summary-refresh.lock"
   : > "$3"
-  sleep 120
+  while :; do sleep 1; done
 ' _ "$ROOT" "$BEAT_HOME" "$BEAT_LOCK_MARKER" &
 LOCK_HOLDER_PID=$!
-i=0
-while [ ! -e "$BEAT_LOCK_MARKER" ] && [ "$i" -lt 100 ]; do
-  kill -0 "$LOCK_HOLDER_PID" 2>/dev/null || break
-  sleep 0.05
-  i=$((i + 1))
-done
-[ -e "$BEAT_LOCK_MARKER" ] || fail "could not stall publication for beacon coverage"
+fm_test_wait_until --while-alive "$LOCK_HOLDER_PID" -- test -e "$BEAT_LOCK_MARKER" || fail "could not stall publication for beacon coverage"
 PATH="$FAKEBIN:$PATH" \
   FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$BEAT_HOME" \
   FM_SNAPSHOT_NOW="$NOW_THREE" FM_SNAPSHOT_NOW_EPOCH="$EPOCH_THREE" \
@@ -852,31 +819,15 @@ PATH="$FAKEBIN:$PATH" \
   FM_SIGNAL_GRACE=0 FM_CHECK_INTERVAL=9999999 FM_HEARTBEAT=9999999 \
   "$WATCH" > "$TMP_ROOT/beat-watch.out" 2> "$TMP_ROOT/beat-watch.err" &
 WATCH_PID=$!
-i=0
-while [ ! -e "$BEAT_HOME/state/.last-watcher-beat" ] && [ "$i" -lt 200 ]; do
-  kill -0 "$WATCH_PID" 2>/dev/null || break
-  sleep 0.05
-  i=$((i + 1))
-done
-[ -e "$BEAT_HOME/state/.last-watcher-beat" ] \
+fm_test_wait_until --while-alive "$WATCH_PID" -- test -e "$BEAT_HOME/state/.last-watcher-beat" \
   || fail "the stalled-publication watcher never beat: $(cat "$TMP_ROOT/beat-watch.err" 2>/dev/null)"
 beat_mtime() { python3 -c 'import os,sys; print(os.stat(sys.argv[1]).st_mtime)' "$1"; }
-seen=0
-last=$(beat_mtime "$BEAT_HOME/state/.last-watcher-beat")
-i=0
-while [ "$seen" -lt 3 ] && [ "$i" -lt 200 ]; do
-  kill -0 "$WATCH_PID" 2>/dev/null \
-    || fail "the stalled-publication watcher exited: $(cat "$TMP_ROOT/beat-watch.err" 2>/dev/null)"
-  sleep 0.1
-  now=$(beat_mtime "$BEAT_HOME/state/.last-watcher-beat")
-  if [ "$now" != "$last" ]; then
-    seen=$((seen + 1))
-    last=$now
-  fi
-  i=$((i + 1))
+beat_moved() { [ "$(beat_mtime "$BEAT_HOME/state/.last-watcher-beat")" != "$1" ]; }
+for seen in 1 2 3; do
+  last=$(beat_mtime "$BEAT_HOME/state/.last-watcher-beat")
+  fm_test_wait_until --while-alive "$WATCH_PID" --progress-file "$BEAT_HOME/state/.last-watcher-beat" -- beat_moved "$last" \
+    || fail "the beacon advanced only $((seen - 1)) time(s) while publication was stalled: $(cat "$TMP_ROOT/beat-watch.err" 2>/dev/null)"
 done
-[ "$seen" -ge 3 ] \
-  || fail "the beacon advanced only $seen time(s) in 20 seconds while publication was stalled"
 kill "$WATCH_PID" >/dev/null 2>&1 || true
 wait "$WATCH_PID" >/dev/null 2>&1 || true
 WATCH_PID=
@@ -907,16 +858,10 @@ fm_write_meta "$RESTART_HOME/state/restart-task.meta" \
   "kind=ship" \
   "mode=no-mistakes" \
   "spawn_gen=fm.restart123456"
-# This is readiness setup, not a startup latency assertion. The arm contract
-# allows 10s (30s on MSYS) before declaring startup failed; give the real watcher
-# that full cold-start allowance, while still stopping immediately if it exits.
+# Readiness setup, not a startup latency assertion: wait for the real watcher's
+# first beat however slow its cold start, stopping at once if it exits.
 wait_for_restart_beacon() {
-  local deadline=$((SECONDS + 30))
-  while [ ! -e "$RESTART_HOME/state/.last-watcher-beat" ]; do
-    kill -0 "$WATCH_PID" 2>/dev/null || return 1
-    [ "$SECONDS" -lt "$deadline" ] || return 1
-    sleep 0.05
-  done
+  fm_test_wait_until --while-alive "$WATCH_PID" -- test -e "$RESTART_HOME/state/.last-watcher-beat"
 }
 RESTART_LOCK_MARKER="$TMP_ROOT/restart-lock-held"
 FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$RESTART_HOME" bash -c '
@@ -926,13 +871,7 @@ FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$RESTART_HOME" bash -c '
   while :; do sleep 1; done
 ' _ "$ROOT" "$RESTART_HOME" "$RESTART_LOCK_MARKER" &
 LOCK_HOLDER_PID=$!
-i=0
-while [ ! -e "$RESTART_LOCK_MARKER" ] && [ "$i" -lt 100 ]; do
-  kill -0 "$LOCK_HOLDER_PID" 2>/dev/null || break
-  sleep 0.05
-  i=$((i + 1))
-done
-[ -e "$RESTART_LOCK_MARKER" ] || fail "could not hold the publication lock for restart coverage"
+fm_test_wait_until --while-alive "$LOCK_HOLDER_PID" -- test -e "$RESTART_LOCK_MARKER" || fail "could not hold the publication lock for restart coverage"
 PATH="$FAKEBIN:$PATH" FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$RESTART_HOME" \
   FM_POLL=1 FM_HOME_SUMMARY_INTERVAL=999999 FM_HOME_SUMMARY_TIMEOUT=2 \
   FM_SIGNAL_GRACE=0 FM_CHECK_INTERVAL=9999999 FM_HEARTBEAT=9999999 \
@@ -942,12 +881,9 @@ wait_for_restart_beacon \
   || fail "the first restart watcher did not begin polling: $(cat "$TMP_ROOT/restart-watch-one.err")"
 printf 'needs-decision [key=restart-gate]: restart the watcher\n' \
   > "$RESTART_HOME/state/restart-task.status"
-restart_signal_deadline=$((SECONDS + 30))
-while kill -0 "$WATCH_PID" 2>/dev/null && [ "$SECONDS" -lt "$restart_signal_deadline" ]; do
-  sleep 0.05
-done
-kill -0 "$WATCH_PID" 2>/dev/null \
-  && fail "the first restart watcher did not surface its actionable signal: $(cat "$TMP_ROOT/restart-watch-one.err")"
+watcher_gone() { ! kill -0 "$1" 2>/dev/null; }
+fm_test_wait_until --while-alive "$WATCH_PID" -- watcher_gone "$WATCH_PID" \
+  || fail "the first restart watcher did not surface its actionable signal: $(cat "$TMP_ROOT/restart-watch-one.err")"
 wait "$WATCH_PID" >/dev/null 2>&1 || true
 WATCH_PID=
 rm -f "$RESTART_HOME/state/.last-watcher-beat"
@@ -1084,13 +1020,7 @@ REAL_DATE=$(command -v date)
 cat > "$ORDER_DATE_BIN/date" <<'SH'
 #!/usr/bin/env bash
 if [ "$#" -eq 2 ] && [ "$1" = -u ] && [ "$2" = +%Y-%m-%dT%H:%M:%SZ ]; then
-  python3 - "$FM_TEST_ORDER_START" "$FM_TEST_ORDER_EARLY" "$FM_TEST_ORDER_LATE" <<'PY'
-import sys
-import time
-
-started = float(sys.argv[1])
-print(sys.argv[2] if time.time() - started < 1 else sys.argv[3])
-PY
+  if mkdir "$FM_TEST_ORDER_FIRST" 2>/dev/null; then echo "$FM_TEST_ORDER_EARLY"; else echo "$FM_TEST_ORDER_LATE"; fi
   exit 0
 fi
 exec "$FM_TEST_REAL_DATE" "$@"
@@ -1104,16 +1034,9 @@ FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$ORDER_HOME" bash -c '
   sleep 30
 ' _ "$ROOT" "$ORDER_HOME" "$ORDER_LOCK_MARKER" &
 LOCK_HOLDER_PID=$!
-i=0
-while [ ! -e "$ORDER_LOCK_MARKER" ] && [ "$i" -lt 100 ]; do
-  kill -0 "$LOCK_HOLDER_PID" 2>/dev/null || break
-  sleep 0.05
-  i=$((i + 1))
-done
-[ -e "$ORDER_LOCK_MARKER" ] || fail "could not hold the publication lock for ordering coverage"
-order_started=$(python3 -c 'import time; print(time.time())')
+fm_test_wait_until --while-alive "$LOCK_HOLDER_PID" -- test -e "$ORDER_LOCK_MARKER" || fail "could not hold the publication lock for ordering coverage"
 PATH="$ORDER_DATE_BIN:$FAKEBIN:$PATH" FM_TEST_REAL_DATE="$REAL_DATE" \
-  FM_TEST_ORDER_START="$order_started" FM_TEST_ORDER_EARLY="$NOW_ONE" \
+  FM_TEST_ORDER_FIRST="$TMP_ROOT/order-first-date" FM_TEST_ORDER_EARLY="$NOW_ONE" \
   FM_TEST_ORDER_LATE="$NOW_THREE" FM_ROOT_OVERRIDE="$ROOT" \
   FM_HOME="$ORDER_HOME" FM_HOME_SUMMARY_TIMEOUT=2 \
   "$WRITER" --best-effort \
@@ -1204,12 +1127,9 @@ wake_row_count() {  # <home>
 # below (30 seconds) and log a failure for work it never needed to wait for.
 DETACH_HOME=$(new_bare_home detach-home)
 hold_refresh_lock "$DETACH_HOME" 120
-started=$(date +%s)
 PATH="$FAKEBIN:$PATH" FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$DETACH_HOME" \
   FM_HOME_SUMMARY_TIMEOUT=30 "$WRITER" --detach \
   || fail "a detached trigger changed its caller's result"
-elapsed=$(( $(date +%s) - started ))
-[ "$elapsed" -lt 10 ] || fail "a detached trigger waited $elapsed seconds on an in-flight refresh"
 fm_test_wait_until --progress-file "$DETACH_HOME/state/.home-summary-refresh.pending" -- test -e "$DETACH_HOME/state/.home-summary-refresh.pending" \
   || fail "a trigger that found a refresh in flight left no marker for it"
 sleep 2

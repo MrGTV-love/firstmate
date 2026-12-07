@@ -787,8 +787,7 @@ FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_DATA_OVERRIDE="$home/data" \
   FM_CONFIG_OVERRIDE="$home/config" FM_ROOT_OVERRIDE="$DRAIN_ROOT" \
   "$home/bin/fm-wake-drain.sh" $ack_args > "$home/replay-ack.out" 2>&1 &
 race_pid=$!
-waited=0
-while [ ! -e "$reached" ] && [ "$waited" -lt 200 ]; do sleep 0.1; waited=$((waited + 1)); done
+fm_test_wait_until --while-alive "$race_pid" -- test -e "$reached" || true
 assert_present "$reached" "the ack never reached the receipt window"
 replay_rc=0
 run_inbox "$home" note --request-id retryable "UNREAD RECONSTRUCTED BODY" >/dev/null 2>&1 || replay_rc=$?
@@ -838,8 +837,7 @@ FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_DATA_OVERRIDE="$home/data" \
   "$home/bin/fm-wake-drain.sh" $ack_args > "$home/recheck-ack.out" 2>&1 &
 race_pid=$!
 trap '[ -z "$race_pid" ] || kill "$race_pid" 2>/dev/null || true; fm_test_cleanup' EXIT
-waited=0
-while [ ! -e "$reached" ] && [ "$waited" -lt 200 ]; do sleep 0.1; waited=$((waited + 1)); done
+fm_test_wait_until --while-alive "$race_pid" -- test -e "$reached" || true
 assert_present "$reached" "the ack never reached the receipt window"
 mv "$home/state/inbox/handled/$note_id.note" "$home/state/inbox/$note_id.note"
 printf 'go\n' > "$fifo"
@@ -906,8 +904,7 @@ SHIM
     FM_CONFIG_OVERRIDE="$home/config" FM_ROOT_OVERRIDE="$DRAIN_ROOT" \
     "$home/bin/fm-wake-drain.sh" $ack_args > "$home/race-ack.out" 2>&1 &
   race_pid=$!
-  local waited=0
-  while [ ! -e "$reached" ] && [ "$waited" -lt 200 ]; do sleep 0.1; waited=$((waited + 1)); done
+  fm_test_wait_until --while-alive "$race_pid" -- test -e "$reached" || true
   assert_present "$reached" "$mode: the ack never reached the receipt window"
   if [ "$mode" = claim ]; then
     grant release g1 || fail "branch grant release failed"
@@ -1000,7 +997,7 @@ SHIM
   mkfifo "$fifo"
   PATH="$shim:$PATH" run_inbox "$home" note --request-id "$name" "UNREAD CONCURRENT BODY" > "$home/writer.out" 2>&1 &
   writer_pid=$!
-  while [ ! -e "$reached" ] && [ "$waited" -lt 200 ]; do sleep 0.1; waited=$((waited + 1)); done
+  fm_test_wait_until --while-alive "$writer_pid" -- test -e "$reached" || true
   assert_present "$reached" "$name: the writer never reached its pause point"
   run_inbox "$home" drain --ack "$note_id" > "$home/ack.out" 2>&1 &
   ack_pid=$!
@@ -1013,7 +1010,7 @@ SHIM
     assert_equals "0" "$(queue_rows "$home")" "$name: both acks completed before the writer was released"
   else
     waited=0
-    while [ "$waited" -lt 20 ]; do sleep 0.1; waited=$((waited + 1)); done
+    while [ "$waited" -lt 20 ]; do sleep 0.1; waited=$((waited + 1)); done  # fixed-wait: negative-assertion - the ack must not decide while the writer is inside the lock
     assert_absent "$home/state/inbox/handled/$note_id.acked" "$name: the ack decided while the writer was inside the lock"
   fi
   printf 'go\n' > "$fifo"

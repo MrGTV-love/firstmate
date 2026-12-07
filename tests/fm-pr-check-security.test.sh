@@ -701,6 +701,7 @@ SH
   pass "interrupted atomic preparation cleans private temporaries and publishes nothing"
 }
 
+staged_check_present() { find "$1/home/state" -name '.fm-pr-poll-check.*' -print | grep . >/dev/null; }
 test_concurrent_watcher_sees_only_complete_publication() {
   local n dir direct_pid direct_rc watch_pid rc i id
   # Arming also registers the contributions observer, and the watcher runs one
@@ -708,7 +709,7 @@ test_concurrent_watcher_sees_only_complete_publication() {
   # the poll under test, and stops on it, before that unrelated observer.
   id=a-task
   n=1
-  while [ "$n" -le 3 ]; do
+  while [ "$n" -le 3 ]; do  # fixed-wait: pacing - repeats the race case three times; not a wait
     dir=$(make_case "concurrent-$n")
     write_task_meta "$dir" "$id"
     cat > "$dir/fakebin/cp" <<SH
@@ -722,15 +723,11 @@ SH
       run_check_entry "$dir" "$id" https://github.com/o/r/pull/1 > "$dir/direct.out" 2> "$dir/direct.err" &
     # shellcheck disable=SC2031 # The background PID is captured immediately in this shell.
     direct_pid=$!
-    i=0
-    while [ "$i" -lt 100 ] && ! find "$dir/home/state" -name '.fm-pr-poll-check.*' -print | grep . >/dev/null; do
-      sleep 0.01
-      i=$((i + 1))
-    done
-    [ "$i" -lt 100 ] || fail "atomic publication did not reach staged check"
+    fm_test_wait_until --while-alive "$direct_pid" -- staged_check_present "$dir" \
+      || fail "atomic publication did not reach staged check"
 
-    # The watcher runs while publication is still in flight, and its hang
-    # guard is not charged for the time it spends waiting on that publication.
+    # The watcher runs while publication is still in flight, and none of the
+    # time it spends waiting on that publication is charged to the watcher.
     : > "$dir/direct-in-flight"
     FM_TEST_WATCH_BOUND_PAUSE="$dir/direct-in-flight" FM_TEST_GH_STATE=MERGED \
       run_watcher_bounded "$dir/home" "$dir/fakebin" > "$dir/watch.out" 2> "$dir/watch.err" &
@@ -2673,7 +2670,7 @@ printf '%s\n' "\$!" > "$dir/replacement-merge.pid"
 SH
   chmod +x "$dir/replace-authority.sh"
   # The watcher is held inside this mv while the replacement re-arms, so that
-  # work pauses the watcher's hang guard.
+  # work is not charged to the watcher.
   cat > "$dir/fakebin/mv" <<'SH'
 #!/usr/bin/env bash
 "$FM_TEST_REAL_MV" "$@" || exit $?
@@ -2891,8 +2888,9 @@ SH
   pass "a renumbered registration is never re-recorded around a tampered artifact:$exercised, or a pending retirement"
 }
 
+meta_url_is() { fm_pr_metadata_identity_parse "$1" && [ "$FM_PR_META_URL" = "$2" ]; }
 test_device_rerecord_serializes_direct_rearm() {
-  local dir state url_a url_b i rearm_pid
+  local dir state url_a url_b rearm_pid
   url_a=https://github.com/o/r/pull/1
   url_b=https://github.com/o/r/pull/2
   dir=$(make_case device-rerecord-serialized-direct-rearm)
@@ -2907,13 +2905,8 @@ test_device_rerecord_serializes_direct_rearm() {
     PATH="$dir/fakebin:$BASE_PATH" "$PR_CHECK" task-a "$url_b" > "$dir/rearm.out" 2> "$dir/rearm.err" &
   # shellcheck disable=SC2031 # The background PID is captured immediately in this shell.
   rearm_pid=$!
-  for i in $(seq 1 100); do
-    if fm_pr_metadata_identity_parse "$state/task-a.meta" && [ "$FM_PR_META_URL" = "$url_b" ]; then
-      break
-    fi
-    sleep 0.02
-  done
-  [ "$FM_PR_META_URL" = "$url_b" ] || fail "direct re-arm did not rewrite metadata before publication"
+  fm_test_wait_until --while-alive "$rearm_pid" -- meta_url_is "$state/task-a.meta" "$url_b" \
+    || fail "direct re-arm did not rewrite metadata before publication"
   sleep 1
   process_is_live_non_zombie "$rearm_pid" || fail "direct re-arm did not wait for poll publication"
   cmp -s "$dir/published.pr-poll" "$state/task-a.pr-poll" \
@@ -2960,11 +2953,8 @@ SH
     run_watcher_bounded "$dir/home" "$dir/fakebin" > "$dir/watch.out" 2> "$dir/watch.err" &
   # shellcheck disable=SC2031 # The background PID is captured immediately in this shell.
   watcher_pid=$!
-  for i in $(seq 1 500); do
-    [ -d "$state/.control-task-a.lock" ] && break
-    sleep 0.02
-  done
-  [ -d "$state/.control-task-a.lock" ] || fail "watcher did not reach its device re-record"
+  fm_test_wait_until --while-alive "$watcher_pid" -- test -d "$state/.control-task-a.lock" \
+    || fail "watcher did not reach its device re-record"
   sleep 1
   process_is_live_non_zombie "$watcher_pid" || fail "watcher did not wait for poll publication"
   [ "$(fm_pr_sha256 "$state/task-a.pr-poll-registration")" = "$original" ] \
