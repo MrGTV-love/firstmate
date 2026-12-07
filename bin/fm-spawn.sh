@@ -229,7 +229,8 @@
 #   workspace, which must then match exactly one. --secondmate is the deliberate
 #   exception: it stands up that secondmate home's own workspace.
 #   Herdr additionally uses a presentation-only layout by default when the
-#   selected client and running server meet the Herdr 0.8.0 floor. The local
+#   selected client and running server meet the herdr-presentation floor
+#   (bin/fm-tools.tsv). The local
 #   config/herdr-presentation-spaces file can say off to disable it or on to
 #   opt in below that floor; an empty file remains the historical opt-in form.
 #   A clean fresh task first writes state/<id>.herdr-presentation atomically,
@@ -2298,9 +2299,9 @@ spawn_abort_cleanup() {
   if [ -n "$SPAWN_LEASED_WORKTREE" ] && [ "$KIND" != secondmate ] &&
     [ "$RELAUNCH" -eq 0 ] && [ "$SPAWN_LAUNCH_SENT" = 0 ]; then
     if spawn_treehouse_return_supports_if_holder; then
-      (cd "$PROJ_ABS" && treehouse return "$SPAWN_LEASED_WORKTREE" --if-lease-holder "$ID" </dev/null >/dev/null 2>&1) || true
+      (cd "$PROJ_ABS" && "${FM_TREEHOUSE_BIN:-treehouse}" return "$SPAWN_LEASED_WORKTREE" --if-lease-holder "$ID" </dev/null >/dev/null 2>&1) || true
     else
-      (cd "$PROJ_ABS" && treehouse return "$SPAWN_LEASED_WORKTREE" </dev/null >/dev/null 2>&1) || true
+      (cd "$PROJ_ABS" && "${FM_TREEHOUSE_BIN:-treehouse}" return "$SPAWN_LEASED_WORKTREE" </dev/null >/dev/null 2>&1) || true
     fi
     SPAWN_LEASED_WORKTREE=
   fi
@@ -6823,10 +6824,10 @@ spawn_pane_pid() {
 }
 spawn_treehouse_get_supports_json() {
   command -v jq >/dev/null 2>&1 || return 1
-  grep -Eq '(^|[^[:alnum:]_-])--json([^[:alnum:]_-]|$)' < <(treehouse get --help 2>&1 </dev/null)
+  grep -Eq '(^|[^[:alnum:]_-])--json([^[:alnum:]_-]|$)' < <("${FM_TREEHOUSE_BIN:-treehouse}" get --help 2>&1 </dev/null)
 }
 spawn_treehouse_return_supports_if_holder() {
-  grep -Eq '(^|[^[:alnum:]_-])--if-lease-holder([^[:alnum:]_-]|$)' < <(treehouse return --help 2>&1 </dev/null)
+  grep -Eq '(^|[^[:alnum:]_-])--if-lease-holder([^[:alnum:]_-]|$)' < <("${FM_TREEHOUSE_BIN:-treehouse}" return --help 2>&1 </dev/null)
 }
 # What this spawn left leased: each copy it skipped is leased in place to this home (holder
 # firstmate-skipped:<task>) and recorded in $DATA/<task>/skipped-copies.tsv. This only lists them. spawn_release_skipped_copies
@@ -6875,9 +6876,9 @@ spawn_acquire_pool_slot() {
   }
   if spawn_treehouse_get_supports_json; then
     use_json=1
-    th_out=$(cd "$PROJ_ABS" && treehouse get --lease --json --lease-holder "$ID" </dev/null 2>"$th_err") || th_rc=$?
+    th_out=$(cd "$PROJ_ABS" && "${FM_TREEHOUSE_BIN:-treehouse}" get --lease --json --lease-holder "$ID" </dev/null 2>"$th_err") || th_rc=$?
   else
-    th_out=$(cd "$PROJ_ABS" && treehouse get --lease --lease-holder "$ID" </dev/null 2>"$th_err") || th_rc=$?
+    th_out=$(cd "$PROJ_ABS" && "${FM_TREEHOUSE_BIN:-treehouse}" get --lease --lease-holder "$ID" </dev/null 2>"$th_err") || th_rc=$?
   fi
   th_detail=$(tr '\r\n' '  ' <"$th_err" 2>/dev/null || true)
   rm -f -- "$th_err"
@@ -6898,7 +6899,7 @@ spawn_acquire_pool_slot() {
   fi
   if [ -n "$SPAWN_ACQUIRE_T0" ] && [ $((SECONDS - SPAWN_ACQUIRE_T0)) -ge "$SPAWN_ACQUIRE_CEILING" ]; then
     if spawn_treehouse_return_supports_if_holder; then
-      (cd "$PROJ_ABS" && treehouse return "$WT" --if-lease-holder "$ID" </dev/null >/dev/null 2>&1) || true
+      (cd "$PROJ_ABS" && "${FM_TREEHOUSE_BIN:-treehouse}" return "$WT" --if-lease-holder "$ID" </dev/null >/dev/null 2>&1) || true
     fi
     spawn_acquire_bound_check
   fi
@@ -7085,7 +7086,7 @@ spawn_skip_copy() {
   fi
   if [ "${SPAWN_COPY_LEASE_STATE:-}" = own ]; then
     skip_holder="$ID"
-  elif ! lease_out=$(treehouse lease --path "$skipped" --lease-holder "firstmate-skipped:$ID" 2>&1 >/dev/null); then
+  elif ! lease_out=$("${FM_TREEHOUSE_BIN:-treehouse}" lease --path "$skipped" --lease-holder "firstmate-skipped:$ID" 2>&1 >/dev/null); then
     SPAWN_TREEHOUSE_ABORT_TARGET=
     HERDR_PROJECTION_ABORT_CLEANUP=0
     ORCA_ABORT_CLEANUP=0

@@ -157,7 +157,7 @@
 # composer, swallowed the hint row under it as wrapped input, and answered
 # `pending` on a visibly empty pane; `fm_task_inbox_ring` defers on exactly
 # that verdict, so every steer to a claude worker on herdr was skipped
-# (measured live 2026-09-20, claude 2.1.236 on herdr 0.8.0, three of five
+# (measured live 2026-09-20, claude 2.1.236 on herdr, three of five
 # panes). The rule is owned once, by the cursorless selection boundary: an
 # ENVELOPE that CLOSED over an agent prompt glyph is a proven composer
 # container, so a BARE candidate among the contiguous non-blank rows below its

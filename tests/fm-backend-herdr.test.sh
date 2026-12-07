@@ -1948,6 +1948,53 @@ test_release_floor_verdict_survives_losing_either_signal() {
   pass "herdr presentation floor: either signal alone can carry an above verdict, and each divergence is real"
 }
 
+test_presentation_floor_missing_or_malformed_fails_closed() {
+  local dir got rc
+  dir="$TMP_ROOT/floor-fail-closed"; mkdir -p "$dir"
+  for bad in '' 'bogus' '0..8'; do
+    printf 'tool\therdr-presentation\tfloor\t%s\togulcancelik/herdr\t--version\therdr\n' "$bad" > "$dir/tools.tsv"
+    [ -n "$bad" ] || : > "$dir/tools.tsv"
+    got=$(FM_TOOLS_FILE="$dir/tools.tsv" bash -c '
+      . "$1/bin/backends/herdr.sh"
+      st=0; fm_backend_herdr_release_floor_verdict 19 0.9.5 || st=$?
+      vst=0; fm_backend_herdr_version_at_least 0.9.5 "$FM_BACKEND_HERDR_MIN_PRESENTATION_VERSION" || vst=$?
+      printf "%s:%s\n" "$st" "$vst"
+    ' _ "$ROOT")
+    [ "$got" = "2:2" ] || fail "missing/malformed floor '$bad' did not fail closed (got $got)"
+  done
+  pass "herdr presentation floor: missing or malformed registry floor fails closed even with protocol >= 19"
+}
+
+test_fm_herdr_bin_pins_without_path_scan() {
+  local dir out rc
+  dir="$TMP_ROOT/herdr-bin-pin"; mkdir -p "$dir/pinned" "$dir/pathbin"
+  cat > "$dir/pinned/herdr" <<'SH'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "${FM_PIN_LOG:?}"
+case "${1:-} ${2:-}" in
+  'status --json') printf '{"client":{"version":"0.7.4","protocol":16},"server":{"running":true}}\n' ;;
+  'session list') printf '{"sessions":[{"name":"s1","running":true,"socket_path":"/tmp/s1.sock"}]}\n' ;;
+  'api schema') printf '{"events.subscribe":true,"pane.agent_status_changed":true}\n' ;;
+  'pane get') printf '{"error":{"code":"protocol_mismatch"}}\n' >&2; exit 1 ;;
+  *) printf '{"ok":true}\n' ;;
+esac
+SH
+  printf '#!/usr/bin/env bash\nprintf "PATH_STUB\\n" >> %q\nexit 0\n' "$dir/path.log" > "$dir/pathbin/herdr"
+  chmod +x "$dir/pinned/herdr" "$dir/pathbin/herdr"
+  rc=0
+  out=$(FM_HERDR_BIN="$dir/pinned/herdr" FM_BACKEND_HERDR_BIN=keep-me FM_PIN_LOG="$dir/pin.log" \
+    FM_PIN_PATH_LOG="$dir/path.log" PATH="$dir/pathbin:/usr/bin:/bin:$(dirname "$(command -v jq)")" bash -c '
+      . "$1/bin/backends/herdr.sh"
+      fm_backend_herdr_tool_check && fm_backend_herdr_version_check && fm_backend_herdr_events_capable s1 \
+        && [ "$(fm_backend_herdr_socket_path s1)" = "/tmp/s1.sock" ] || exit 9
+      fm_backend_herdr_cli s1 pane get w1:p1 >/dev/null 2>&1 || true
+      printf "%s\n" "${FM_BACKEND_HERDR_BIN:-cleared}"
+    ' _ "$ROOT") || rc=$?
+  [ "$rc" -eq 0 ] && [ "$out" = keep-me ] || fail "FM_HERDR_BIN failed or cleared FM_BACKEND_HERDR_BIN (rc=$rc out=$out)"
+  [ ! -e "$dir/path.log" ] || fail "FM_HERDR_BIN scanned or ran PATH herdr on protocol_mismatch"
+  pass "FM_HERDR_BIN pins every herdr helper and never clears FM_BACKEND_HERDR_BIN or scans PATH on protocol_mismatch"
+}
+
 test_presentation_preference_reports_three_distinct_states() {
   local dir config got
   dir="$TMP_ROOT/presentation-preference"; config="$dir/config"; mkdir -p "$config"
@@ -6376,6 +6423,8 @@ test_presentation_floor_warning_marker_is_atomic_and_symlink_safe
 test_presentation_running_server_release_is_load_bearing
 test_release_floor_verdict_matches_the_measured_releases
 test_release_floor_verdict_survives_losing_either_signal
+test_presentation_floor_missing_or_malformed_fails_closed
+test_fm_herdr_bin_pins_without_path_scan
 test_presentation_preference_reports_three_distinct_states
 test_projection_journal_is_atomic_and_uses_128_bit_token
 test_projection_journal_v2_binds_and_advances_exact_endpoint

@@ -10,7 +10,11 @@ set -u
 # shellcheck source=tests/fixtures.sh
 . "$(dirname "${BASH_SOURCE[0]}")/fixtures.sh"
 BACKEND=${1:-tmux}
-command -v "$BACKEND" >/dev/null 2>&1 || { echo "skip: $BACKEND not found"; exit 0; }
+if [ "$BACKEND" = herdr ]; then
+  fm_test_herdr_bin >/dev/null 2>&1 || { echo "skip: herdr not found"; exit 0; }
+else
+  command -v "$BACKEND" >/dev/null 2>&1 || { echo "skip: $BACKEND not found"; exit 0; }
+fi
 # shellcheck source=tests/fm-spawn-acquisition-helpers.sh
 . "$(dirname "${BASH_SOURCE[0]}")/fm-spawn-acquisition-helpers.sh"
 

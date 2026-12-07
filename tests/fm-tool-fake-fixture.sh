@@ -15,7 +15,7 @@ registry_in=$1 registry_out=$2 cache=$3 id=$4 fake=$5
 platform=$(fm_tool_platform)
 sha=$(fm_tool_sha256 "$fake")
 awk -F '\t' -v OFS='\t' -v id="$id" -v p="$platform" -v s="$sha" \
-  '$1 == "asset" && $2 == id && $3 == p { $9 = s } { print }' "$registry_in" > "$registry_out.new.$$"
+  '$1 == "asset" && $2 == id && $3 == p { if ($5 == "raw") $8 = s; $9 = s } { print }' "$registry_in" > "$registry_out.new.$$"
 mv "$registry_out.new.$$" "$registry_out"
 path=$(FM_TOOLS_FILE=$registry_out FM_TOOLS_DIR=$cache fm_tool_cache_path "$id")
 mkdir -p "$(dirname "$path")"

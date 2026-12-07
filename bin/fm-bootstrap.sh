@@ -902,8 +902,22 @@ GH_AXI_MIN=0.1.29
 LAVISH_AXI_MIN=0.1.80
 LAVISH_AXI_BOARD_MIN=0.1.77
 
+treehouse_bin() {
+  printf '%s' "${FM_TREEHOUSE_BIN:-treehouse}"
+}
+
+treehouse_available() {
+  if [ -n "${FM_TREEHOUSE_BIN:-}" ]; then
+    [ -x "$FM_TREEHOUSE_BIN" ]
+  else
+    command -v treehouse >/dev/null 2>&1
+  fi
+}
+
 treehouse_supports_lease() {
-  grep -Eq '(^|[^[:alnum:]_-])--lease([^[:alnum:]_-]|$)' < <(treehouse get --help 2>&1)
+  local bin
+  bin=$(treehouse_bin)
+  grep -Eq '(^|[^[:alnum:]_-])--lease([^[:alnum:]_-]|$)' < <("$bin" get --help 2>&1)
 }
 
 # Shared semantic-version floor for the tool gates below. A version string that
@@ -1575,7 +1589,7 @@ detect_local_tools() {
   # backend actually requires treehouse (every backend except orca, which owns its
   # own worktrees); an orca home must not be told to upgrade a provider it never uses.
   if fm_backend_list_contains "$TOOLS" treehouse \
-    && command -v treehouse >/dev/null 2>&1 && ! treehouse_supports_lease; then
+    && treehouse_available && ! treehouse_supports_lease; then
     echo "MISSING: treehouse (install: $(install_cmd treehouse))"
   fi
   if command -v no-mistakes >/dev/null 2>&1 && ! tool_version_at_least no-mistakes "$NO_MISTAKES_MIN"; then

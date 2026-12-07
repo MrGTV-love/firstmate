@@ -903,7 +903,8 @@ fm_task_copy_pool_slot_held() {  # <slot> [<home>...]
 # (FM_TASK_COPY_POOL_STATE_FILE and FM_TASK_COPY_POOL_STATE_ENTRIES), so the next fm_task_copy_pool_slot_held for a slot of
 # this file classifies from the very bytes that were proved and reads no file; on failure it empties that cache. The file is
 # read once, through a descriptor opened without following a symlink, so the bytes proved are the regular file's.
-# These are the fields and forms the installed Treehouse (v3.1.7-fm.8759019) decodes, found by feeding the real CLI each
+# These are the fields and forms the installed Treehouse (meeting the
+# treehouse-lease floor in bin/fm-tools.tsv) decodes, found by feeding the real CLI each
 # JSON type and literal form in each field (the table is recorded with the evidence of the task that added this function).
 # Where the CLI is more lenient (a null, a non-ASCII key, a repeated key with equal types, year 0000) the proof refuses.
 # A field that CLI does not decode is ignored, as the CLI ignores it. Sets FM_TASK_COPY_STRICT_REASON on failure. Needs
@@ -1063,6 +1064,18 @@ PY
   return 1
 }
 
+fm_treehouse_bin() {
+  printf '%s' "${FM_TREEHOUSE_BIN:-treehouse}"
+}
+
+fm_treehouse_available() {
+  if [ -n "${FM_TREEHOUSE_BIN:-}" ]; then
+    [ -x "$FM_TREEHOUSE_BIN" ]
+  else
+    command -v treehouse >/dev/null 2>&1
+  fi
+}
+
 # The pool folder treehouse get would allocate from when run in <project>, as
 # treehouse pool-dir reports it: one absolute directory line, read without a
 # slot scan or the state lock. Firstmate never predicts where Treehouse puts a
@@ -1070,8 +1083,8 @@ PY
 # or its output is not exactly one absolute path line naming a directory.
 fm_task_copy_treehouse_pool_dir() {  # <project>
   local project=$1 out
-  command -v treehouse >/dev/null 2>&1 || return 1
-  out=$(cd "$project" 2>/dev/null && treehouse pool-dir </dev/null 2>/dev/null) || return 1
+  fm_treehouse_available || return 1
+  out=$(cd "$project" 2>/dev/null && "$(fm_treehouse_bin)" pool-dir </dev/null 2>/dev/null) || return 1
   case "$out" in /*) ;; *) return 1 ;; esac
   case "$out" in *$'\n'*) return 1 ;; esac
   [ -d "$out" ] || return 1
@@ -1093,8 +1106,8 @@ fm_task_copy_current_pool_listing() {  # <project>
     [ -n "$FM_TASK_COPY_CURRENT_POOL_JSON" ]
     return
   done
-  if command -v treehouse >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
-    json=$(cd "$project" 2>/dev/null && treehouse status --json </dev/null 2>/dev/null) \
+  if fm_treehouse_available && command -v jq >/dev/null 2>&1; then
+    json=$(cd "$project" 2>/dev/null && "$(fm_treehouse_bin)" status --json </dev/null 2>/dev/null) \
       && jq -e 'type == "array"' <<<"$json" >/dev/null 2>&1 || json=
   fi
   FM_TASK_COPY_POOL_LISTING_PROJECTS+=("$project")

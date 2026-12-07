@@ -588,7 +588,7 @@ fm_skipped_copy_release() {
     # Bind the provider to the remote commit that held the verified HEAD. Do not accept an inferred-base mismatch or fallback.
     # measured: value=120 date=2026-11-19 host=Mac-Studio margin=35x (one return of a scratch-pool copy took 3.436 s)
     if fm_skipped_copy_prove_current "$canonical" "$pool_project" "$holder" "$lease_id" &&
-      (cd "$pool_project" && fm_run_timed "$bound" treehouse return "$canonical" --if-lease-holder "$holder" \
+      (cd "$pool_project" && fm_run_timed "$bound" "${FM_TREEHOUSE_BIN:-treehouse}" return "$canonical" --if-lease-holder "$holder" \
         --if-lease-id "$lease_id" --if-head "$FM_SKIPPED_COPY_HEAD" --if-reset-ref "$target_oid" </dev/null) >/dev/null 2>&1; then
       released_one=1
     fi
