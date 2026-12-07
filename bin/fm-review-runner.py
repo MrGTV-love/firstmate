@@ -290,7 +290,7 @@ def report_format(head, items):
         "  `loosens a deny or allow list: <yes|no>`",
         "  `widens what a guard permits: <yes|no>`",
         "  `touches customer data, billing or spend: <yes|no>`",
-        "- One line, exactly: `Protected class: <yes|no> - <why>`; yes when the change is destructive, irreversible or security-sensitive.",
+        "- One line, exactly: `Protected class: <yes|no> - <why>`; yes when the change is destructive or irreversible.",
         "- Your findings, evidence and reasoning go between those lines.",
         "- Last line, exactly: `VERDICT: <the word from line 1>`",
         "",
