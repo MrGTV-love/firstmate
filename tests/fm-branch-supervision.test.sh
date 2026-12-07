@@ -54,7 +54,7 @@ test_branch_prompt_is_byte_stable_and_above_cache_floor() {
     *) fail "branch prompt lost the requested-result, progress-routine, or routine-silence rules" ;;
   esac
   case "$out_a" in
-    *"# PR identity: copy or abstain"*"copied verbatim from the task's \`done [at=<epoch>]: PR <url>\` status line or its \`pr=\` metadata field"*"Never assemble an owner, repository, host, or number"*"report the identifier you do have"*) ;;
+    *"# PR identity: copy or abstain"*"copied verbatim from the task's \`done [at=<epoch>]: PR <url>\` status line or its \`pr=\` metadata field, or from a drained \`check: merge landed:\` wake that ends in the \`taskless\` tag"*"Never assemble an owner, repository, host, or number"*"report the identifier you do have"*) ;;
     *) fail "branch prompt lost the copy-or-abstain PR identity rule" ;;
   esac
   # The 2026-09-22 away window: every landed exemption worker was left sitting
@@ -62,8 +62,8 @@ test_branch_prompt_is_byte_stable_and_above_cache_floor() {
   # moment or the command, so the stale wake ended in the recovery playbook's
   # "nothing to recover".
   case "$out_a" in
-    *"A worker whose pull request has landed is finished, not stuck"*"\`check: merge landed:\` wake names exactly that moment"*"\`bin/fm-teardown.sh <task>\` with no flags"*"never forced, worked around, or repaired by hand"*) ;;
-    *) fail "branch prompt lost the landed-work cleanup rule" ;;
+    *"A worker whose pull request has landed is finished, not stuck"*"\`check: merge landed:\` wake names exactly that moment"*"\`bin/fm-teardown.sh <task>\` with no flags"*"never forced, worked around, or repaired by hand"*"\`check: merge landed:\` wake that ends in the \`taskless\` tag (an authority tag such as \`away\` may precede it) names no task"*"claim no lease, run no teardown"*"report the merged URL as a routine outcome"*) ;;
+    *) fail "branch prompt lost the landed-work cleanup rule or its taskless no-task exception" ;;
   esac
   case "$out_a" in
     *"A second mate's status log is a relay channel for its child work"*"retiring a second mate is MAIN's alone"*"Report a second mate's signal wake from the status lines that wake newly presents"*"A second mate's stale wake is a liveness event: report it even when it presents no new status lines."*) ;;
@@ -935,8 +935,7 @@ test_unmarked_guard_with_a_lease_file_holds_exclusivity_through_mutation() {
       fm_lease_guard task-race "probe"
       trap "fm_lease_guard_release" EXIT
       : > "$FM_TEST_READY"
-      i=0
-      while [ ! -e "$FM_TEST_RELEASE" ] && [ "$i" -lt 1500 ]; do sleep 0.01; i=$((i + 1)); done
+      until [ -e "$FM_TEST_RELEASE" ] || [ ! -d "$STATE" ]; do sleep 0.01; done
     ' _ "$ROOT/bin/fm-lease-lib.sh" >/dev/null 2>&1 &
   operation_pid=$!
   while [ ! -e "$home/operation-ready" ]; do sleep 0.01; done
@@ -1003,8 +1002,7 @@ test_host_home_unmarked_guard_excludes_the_first_claim() {
       fm_lease_guard task-first "probe"
       trap "fm_lease_guard_release" EXIT
       : > "$FM_TEST_READY"
-      i=0
-      while [ ! -e "$FM_TEST_RELEASE" ] && [ "$i" -lt 1500 ]; do sleep 0.01; i=$((i + 1)); done
+      until [ -e "$FM_TEST_RELEASE" ] || [ ! -d "$STATE" ]; do sleep 0.01; done
     ' _ "$ROOT/bin/fm-lease-lib.sh" >/dev/null 2>&1 &
   operation_pid=$!
   while [ ! -e "$home/operation-ready" ]; do sleep 0.01; done
@@ -1087,7 +1085,7 @@ test_concurrent_stale_lease_claims_have_one_winner() {
 last=${!#}
 if [ "$last" = "$FM_TEST_LEASE_PATH" ] && mkdir "$FM_TEST_GATE.once" 2>/dev/null; then
   : > "$FM_TEST_GATE.ready"
-  while [ ! -e "$FM_TEST_GATE.release" ] && [ "$SECONDS" -lt "${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ]; do sleep 0.01; done
+  while [ ! -e "$FM_TEST_GATE.release" ] && [ "$SECONDS" -lt "${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ]; do sleep 0.01; done  # fixed-wait: pacing - stub leak cap (tests/lib.sh); the release file ends it
 fi
 exec "$FM_TEST_REAL_MV" "$@"
 SH
@@ -1125,7 +1123,7 @@ test_guard_stale_clear_cannot_delete_a_new_claim() {
 last=${!#}
 if [ "$last" = "$FM_TEST_STALE_PATH" ] && mkdir "$FM_TEST_GATE.once" 2>/dev/null; then
   : > "$FM_TEST_GATE.ready"
-  while [ ! -e "$FM_TEST_GATE.release" ] && [ "$SECONDS" -lt "${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ]; do sleep 0.01; done
+  while [ ! -e "$FM_TEST_GATE.release" ] && [ "$SECONDS" -lt "${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ]; do sleep 0.01; done  # fixed-wait: pacing - stub leak cap (tests/lib.sh); the release file ends it
 fi
 exec "$FM_TEST_REAL_RM" "$@"
 SH
@@ -1166,8 +1164,7 @@ test_guard_holds_exclusivity_through_mutation() {
       fm_lease_guard task-race "probe"
       trap "fm_lease_guard_release" EXIT
       : > "$FM_TEST_READY"
-      i=0
-      while [ ! -e "$FM_TEST_RELEASE" ] && [ "$i" -lt 1500 ]; do sleep 0.01; i=$((i + 1)); done
+      until [ -e "$FM_TEST_RELEASE" ] || [ ! -d "$STATE" ]; do sleep 0.01; done
     ' _ "$ROOT/bin/fm-lease-lib.sh" &
   operation_pid=$!
   while [ ! -e "$home/operation-ready" ]; do sleep 0.01; done
@@ -1206,8 +1203,7 @@ test_guard_on_one_task_never_delays_another_task() {
       fm_lease_guard task-slow "probe"
       trap "fm_lease_guard_release" EXIT
       : > "$FM_TEST_READY"
-      i=0
-      while [ ! -e "$FM_TEST_RELEASE" ] && [ "$i" -lt 1500 ]; do sleep 0.01; i=$((i + 1)); done
+      until [ -e "$FM_TEST_RELEASE" ] || [ ! -d "$STATE" ]; do sleep 0.01; done
     ' _ "$ROOT/bin/fm-lease-lib.sh" &
   operation_pid=$!
   while [ ! -e "$home/operation-ready" ]; do sleep 0.01; done
@@ -1541,7 +1537,7 @@ test_quiet_record_never_caps_a_present_captains_spawn() {
 }
 
 test_away_spend_cap_is_rechecked_under_the_task_set_lock() {
-  local home root out i
+  local home root out
   home="$TMP_ROOT/away-cap-lock-home"
   root="$TMP_ROOT/away-cap-lock-root"
   mkdir -p "$home/state" "$home/data" "$home/config" "$root/bin"
@@ -1563,12 +1559,8 @@ if [ "\${1:-}" = field ]; then
   printf '%s\n' "\$n" > "\$COUNT"
   if [ "\$n" -eq 1 ]; then
     : > "$home/early-cap-passed"
-    i=0
-    while [ ! -f "$home/competitor-published" ]; do
-      i=\$((i + 1))
-      [ "\$i" -lt 200 ] || exit 1
-      sleep 0.05
-    done
+    until [ -f "$home/competitor-published" ] || [ ! -d "$home" ]; do sleep 0.05; done
+    [ -f "$home/competitor-published" ] || exit 1
   fi
 fi
 exec "\$REAL" "\$@"
@@ -1579,12 +1571,8 @@ WRAPPER
   FM_HOME="$home" FM_ROOT_OVERRIDE="$root" \
     "$root/bin/fm-spawn.sh" task-q1 --mode no-mistakes --yolo off \
     > "$home/q1.out" 2>&1 &
-  i=0
-  while [ ! -f "$home/early-cap-passed" ]; do
-    i=$((i + 1))
-    [ "$i" -lt 200 ] || fail "spawn never reached the early spend-cap check: $(cat "$home/q1.out" 2>/dev/null || true)"
-    sleep 0.05
-  done
+  fm_test_wait_until --while-alive "$!" -- test -f "$home/early-cap-passed" \
+    || fail "spawn never reached the early spend-cap check: $(cat "$home/q1.out" 2>/dev/null || true)"
   fm_write_meta "$home/state/task-live.meta" "window=fm-task-live" "kind=ship"
   : > "$home/competitor-published"
   wait || true

@@ -602,7 +602,7 @@ with (home / 'state/.open-loops.lock').open('a') as collecting:
     for key in ('FM_STATE_OVERRIDE', 'FM_DATA_OVERRIDE', 'FM_CONFIG_OVERRIDE', 'FM_PROJECTS_OVERRIDE'):
         receipt_env.pop(key, None)
     presented = subprocess.run([str(code / 'bin/fm-open-loops.sh'), '--present-overdue'],
-                               env=receipt_env, text=True, capture_output=True, timeout=15)
+                               env=receipt_env, text=True, capture_output=True)
     assert presented.returncode == 0 and row['id'] in presented.stdout, presented
 
 # A degraded refresh keeps an unseen presented row and its receipts, shown stale and not overdue.

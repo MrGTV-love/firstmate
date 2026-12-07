@@ -185,7 +185,7 @@ test_remote_hanging_before_origin_leaves_origin_its_refresh() {
     || fail "origin was not fetched behind a remote that hangs"
   [ "$FM_DOD_REFRESH_FAILED" = backup ] \
     || fail "the hanging remote was not named as not refreshed: '$FM_DOD_REFRESH_FAILED'"
-  [ "$(date +%s)" -le $((start + 6)) ] || fail "the refresh outlived its deadline"
+  [ "$(date +%s)" -le $((start + 6)) ] || fail "the refresh outlived its deadline"  # fixed-wait: product-timeout - FM_DOD_REFRESH_DEADLINE must cut the 30 s hanging remote
   pass "a remote that hangs and sorts before origin cannot take origin's refresh; origin's head is accepted and the hanging remote is named"
 }
 
@@ -227,7 +227,7 @@ test_hanging_copy_remote_leaves_the_project_clone_its_refresh() {
     || fail "the project clone's origin was not fetched behind the copy's hanging remote"
   [ "$FM_DOD_REFRESH_FAILED" = fork ] \
     || fail "the hanging remote was not named as not refreshed: '$FM_DOD_REFRESH_FAILED'"
-  [ "$(date +%s)" -le $((start + 8)) ] || fail "the refresh outlived its deadline"
+  [ "$(date +%s)" -le $((start + 8)) ] || fail "the refresh outlived its deadline"  # fixed-wait: product-timeout - FM_DOD_REFRESH_DEADLINE must cut the 30 s hanging remote
   pass "a hanging remote in a standalone copy cannot take the project clone's refresh; its origin's head is accepted and failed remotes name their repository"
 }
 

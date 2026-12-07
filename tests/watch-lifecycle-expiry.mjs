@@ -122,7 +122,7 @@ process.once("exit", () => {
 });
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const waitFor = async (predicate) => {
-  for (let i = 0; i < 500 && !predicate(); i++) await sleep(20);
+  while (!predicate()) await sleep(20);
   assert.ok(predicate(), `${kind}/${scenario} did not reach its expected state`);
 };
 const handlers = new Map();

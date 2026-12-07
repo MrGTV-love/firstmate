@@ -20,6 +20,12 @@
 # distinct in queue presentation. The outcome is published before the marker
 # is committed, so a failed commit stays eligible for at-least-once retry and
 # may rarely duplicate rather than leave a merge silent.
+# A taskless merge (below) is the exception: it neither reads nor writes that
+# marker, which task readers take as a task's own merge evidence. Wake-key
+# deduplication covers only rows still unacknowledged in the queue, so it is not
+# a retry receipt; a repeated taskless report does not arise, because a retry on
+# a merged PR refuses at state MERGED before any forge call or outcome, and no
+# merge poll is armed for taskless landings.
 #
 # Sourced by bin/fm-pr-merge.sh, bin/fm-watch.sh, and tests. No side effects on
 # source beyond its sourced libraries.
@@ -33,7 +39,7 @@ _FM_MERGE_OUTCOME_LIB_DIR="$(d=${BASH_SOURCE[0]%/*}; [ "$d" != "${BASH_SOURCE[0]
 # shellcheck disable=SC2034 # Public result consumed by sourcing callers.
 FM_MERGE_OUTCOME_ALREADY_RECORDED=false
 
-# fm_merge_outcome_report <home> <state> <task-id> <pr-url> <origin> [authority]
+# fm_merge_outcome_report <home> <state> <task-id> <pr-url> <origin> [authority] [taskless]
 #
 # <origin> says who observed the merge, because that decides whether the
 # existing poll path also needs a local wake:
@@ -47,15 +53,19 @@ FM_MERGE_OUTCOME_ALREADY_RECORDED=false
 # authority after forge acceptance, while the poll supplies the persisted
 # identity-bound value or external when no matching record proves that this
 # home authorized the merge.
+# Optional taskless marks a merge whose id names no fleet task (bin/fm-pr-merge.sh
+# owns the taskless landing): the ledger line ends with a taskless tag and no
+# fleet-ledger task.merged row is written, so no fleet reader takes the id for
+# a task.
 #
 # Returns 0 when the outcome is recorded (or already was), 2 on an invalid
 # request, 3 when this home's own role or parent binding cannot be read well
 # enough to say where the outcome belongs, and 1 on any other failure to
 # record. A caller that has already merged must report a non-zero return rather
 # than treat it as success: the merge landed and the record did not.
-fm_merge_outcome_report() {  # <home> <state> <task-id> <pr-url> <origin> [authority]
+fm_merge_outcome_report() {  # <home> <state> <task-id> <pr-url> <origin> [authority] [taskless]
   local home=$1 state=$2 id=$3 url=$4 origin=$5
-  local authority=${6-} suffix=
+  local authority=${6-} subject=${7-} suffix=
   local self_rc=0 destination='' line lock status=0
   local provider host path number
   # shellcheck disable=SC2034 # Sourced wake helpers consume these scoped globals.
@@ -65,6 +75,11 @@ fm_merge_outcome_report() {  # <home> <state> <task-id> <pr-url> <origin> [autho
   case "$authority" in
     away|external|yolo|away-grant) suffix=" $authority" ;;
     attended|'') ;;
+    *) return 2 ;;
+  esac
+  case "$subject" in
+    taskless) suffix="$suffix taskless" ;;
+    '') ;;
     *) return 2 ;;
   esac
   fm_pr_task_id_valid "$id" || return 2
@@ -88,7 +103,7 @@ fm_merge_outcome_report() {  # <home> <state> <task-id> <pr-url> <origin> [autho
   . "$_FM_MERGE_OUTCOME_LIB_DIR/fm-wake-lib.sh"
   lock="$state/$id.pr-poll-merge-notified.lock"
   fm_lock_acquire_wait "$lock" || return 1
-  if fm_pr_poll_merge_already_notified "$state" "$id" \
+  if [ -z "$subject" ] && fm_pr_poll_merge_already_notified "$state" "$id" \
     "$provider" "$host" "$path" "$number"; then
     # shellcheck disable=SC2034 # Public result consumed by sourcing callers.
     FM_MERGE_OUTCOME_ALREADY_RECORDED=true
@@ -103,11 +118,13 @@ fm_merge_outcome_report() {  # <home> <state> <task-id> <pr-url> <origin> [autho
     fm_wake_append check "merged-$id-$FM_PR_URL" \
       "check: merge landed: $id $FM_PR_URL$suffix" || status=1
   fi
-  if [ "$status" -eq 0 ]; then
+  if [ "$status" -eq 0 ] && [ -z "$subject" ]; then
     fm_pr_poll_merge_mark_notified "$state" "$id" \
       "$provider" "$host" "$path" "$number" || status=1
   fi
   fm_lock_release "$lock"
+  # A taskless merge names no task, so it writes no task.merged row.
+  [ -z "$subject" ] || return "$status"
   # Opt-in fleet activity ledger (docs/fleet-ledger.md); off costs one file test.
   [ ! -e "${FM_CONFIG_OVERRIDE:-$home/config}/fleet-ledger" ] || [ "$status" -ne 0 ] || FM_HOME=$home FM_STATE_OVERRIDE=$state "$_FM_MERGE_OUTCOME_LIB_DIR/fm-fleet-ledger.sh" merged "$id" pr "$FM_PR_URL" || true
   return "$status"

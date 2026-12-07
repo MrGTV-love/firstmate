@@ -81,15 +81,14 @@ PANE_ID=$(printf '%s' "$WS" | jq -r '.result.root_pane.pane_id // empty')
 [ -n "$PANE_ID" ] || fail "workspace create did not return a root pane id"
 TARGET="$SESSION:$PANE_ID"
 
-wait_process_state() {  # <expected> <tries>
-  local expected=$1 tries=$2 got i=0
-  while [ "$i" -lt "$tries" ]; do
+wait_process_state() {  # <expected> [<abort-state>]  (no bound; the runner's no-progress guard owns a hang)
+  local expected=$1 abort=${2:-} got
+  while :; do
     got=$(fm_backend_herdr_pane_process_state "$SESSION" "$PANE_ID")
     [ "$got" = "$expected" ] && return 0
+    [ -z "$abort" ] || [ "$got" != "$abort" ] || return 1
     sleep 0.2
-    i=$((i + 1))
   done
-  return 1
 }
 
 registered_status() {
@@ -106,7 +105,7 @@ lab pane run "$PANE_ID" pi >/dev/null 2>&1 || fail "could not start pi in the pa
 # 0.9.0) the moment it notices Pi, before Pi's extension reports a lifecycle
 # state; only a lifecycle state is the registration this guard is about.
 STATUS=
-for _ in $(seq 1 300); do
+while :; do
   STATUS=$(registered_status)
   case "$STATUS" in working|idle|done|blocked) break ;; esac
   sleep 0.2
@@ -114,10 +113,10 @@ done
 case "$STATUS" in
   working|idle|done|blocked) ;;
   *) version_fail \
-    "pi never reported a lifecycle state to Herdr in this pane (agent get read '${STATUS:-agent_not_found}' for 60s); the herdr pi integration (~/.pi/agent/extensions/herdr-agent-state.ts) is what reports it" ;;
+    "pi never reported a lifecycle state to Herdr in this pane (agent get read '${STATUS:-agent_not_found}'); the herdr pi integration (~/.pi/agent/extensions/herdr-agent-state.ts) is what reports it" ;;
 esac
 
-wait_process_state agent 100 || version_fail \
+wait_process_state agent shell || version_fail \
   "pi is running and registered ($STATUS) but pane process-info reads '$(fm_backend_herdr_pane_process_state "$SESSION" "$PANE_ID")', not 'agent'. Observed foreground: $(herdr pane process-info --pane "$PANE_ID" --session "$SESSION" 2>/dev/null | jq -c '.result.process_info.foreground_processes'). Teach bin/fm-agent-process-lib.sh's fm_agent_process_classify the identity this release actually reports"
 FOREGROUND=$(herdr pane process-info --pane "$PANE_ID" --session "$SESSION" 2>/dev/null \
   | jq -c '[.result.process_info.foreground_processes[] | {name, argv0}]')
@@ -131,10 +130,13 @@ pass "real herdr $HERDR_VERSION + pi $PI_VERSION: a running registered pi classi
 lab pane send-text "$PANE_ID" '/quit' >/dev/null 2>&1 || fail "could not type /quit"
 sleep 0.5
 lab pane send-keys "$PANE_ID" Enter >/dev/null 2>&1 || fail "could not submit /quit"
-if ! wait_process_state shell 50; then
+for _ in $(seq 1 50); do  # fixed-wait: pacing - only decides whether to send the one extra Enter; the unbounded wait below judges the exit
+  [ "$(fm_backend_herdr_pane_process_state "$SESSION" "$PANE_ID")" = shell ] && break
+  sleep 0.2
+done
+if [ "$(fm_backend_herdr_pane_process_state "$SESSION" "$PANE_ID")" != shell ]; then
   lab pane send-keys "$PANE_ID" Enter >/dev/null 2>&1 || true
-  wait_process_state shell 150 || version_fail \
-    "pi did not exit to a shell within 40s of /quit; pane process-info reads '$(fm_backend_herdr_pane_process_state "$SESSION" "$PANE_ID")'"
+  wait_process_state shell
 fi
 
 # Let Herdr settle whatever release it is going to do, then read the record.

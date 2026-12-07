@@ -34,6 +34,14 @@ stop_owned_children() {
   done
   return 1
 }
+# Wait predicates for fm_test_wait_until. pid_gone PID: PID no longer runs.
+pid_gone() { ! kill -0 "$1" 2>/dev/null; }
+# holds_lease PIDFILE LEASE: the get recorded its pid and holds its lease.
+holds_lease() { [ -s "$1" ] && [ -e "$2" ]; }
+# lease_released LEASE PID: the lease is gone and its get no longer runs.
+lease_released() { [ ! -e "$1" ] && ! kill -0 "$2" 2>/dev/null; }
+# pane_shows TARGET TEXT: the tmux pane TARGET shows TEXT.
+pane_shows() { "$REAL_TMUX" capture-pane -p -t "$1" | grep -q "$2"; }
 cleanup_acquisition() {
   local rc=$?
   local pid alive gate lab_server
@@ -45,7 +53,7 @@ cleanup_acquisition() {
     [ -z "$pid" ] || kill "$pid" 2>/dev/null || true
   done
   if [ -n "$A_SPAWN_PID$B_SPAWN_PID" ]; then
-    for _ in $(seq 1 100); do
+    for _ in $(seq 1 100); do  # fixed-wait: pacing - a grace before SIGKILL in cleanup; it decides no pass or fail
       alive=0
       for pid in "$A_SPAWN_PID" "$B_SPAWN_PID"; do
         [ -z "$pid" ] || ! kill -0 "$pid" 2>/dev/null || alive=1
@@ -63,12 +71,8 @@ cleanup_acquisition() {
     lab_server=$(TMUX_TMPDIR="$LAB_TMUX_DIR" "$REAL_TMUX" display-message -p '#{pid}' 2>/dev/null) || lab_server=
     TMUX_TMPDIR="$LAB_TMUX_DIR" "$REAL_TMUX" kill-server 2>/dev/null || true
     # The sweep reaches a pane's program only once the server is gone. A server
-    # that outlives this wait makes teardown refuse, so it cannot pass unseen.
-    for _ in $(seq 1 500); do
-      [ -n "$lab_server" ] || break
-      kill -0 "$lab_server" 2>/dev/null || break
-      /bin/sleep 0.02
-    done
+    # that never exits makes teardown refuse, so it cannot pass unseen.
+    [ -z "$lab_server" ] || fm_test_wait_until --while-alive "$lab_server" -- pid_gone "$lab_server" || rc=1
     stop_owned_children || rc=1
     "$LAB_HOME_HELPER" teardown "$FM_HOME" || rc=1
   fi

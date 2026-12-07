@@ -122,8 +122,7 @@ JS
 node "$TMP_ROOT/fake-jev.mjs" "$TMP_ROOT/transport" "$TMP_ROOT/jev-port" &
 FAKE_JEV_PID=$!
 trap 'kill "$FAKE_JEV_PID" 2>/dev/null; fm_test_cleanup' EXIT
-for _ in $(seq 1 100); do [ -s "$TMP_ROOT/jev-port" ] && break; sleep 0.05; done
-[ -s "$TMP_ROOT/jev-port" ] || fail "fake Jev endpoint did not start"
+fm_test_wait_until --while-alive "$FAKE_JEV_PID" -- test -s "$TMP_ROOT/jev-port" || fail "fake Jev endpoint did not start"
 
 # Write content has no judgment, so the hook resolves no key; the guard
 # service it installs still resolves the primary key when it is asked to decide.

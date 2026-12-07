@@ -3,7 +3,7 @@
 # Usage: perl fm-lint-cache.pl select <root> <NUL-separated changes on stdin>
 #        perl fm-lint-cache.pl check <cache-dir|off> <root> <shellcheck> <args> -- <file>
 #             [--execute <cold-command...>]
-# ShellCheck retains source-aware extended analysis; only identical successful checks
+# ShellCheck keeps source-following checks and root-local dataflow; only identical successful checks
 # are reused. Cache-key flock serializes identical misses before host admission.
 # --execute wraps a cold analysis with the gate/watchdog/time command supplied
 # by fm-lint.sh; the analysis identity remains the ShellCheck binary and args.

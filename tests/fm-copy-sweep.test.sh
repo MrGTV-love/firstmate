@@ -2124,6 +2124,7 @@ test_driver_verdict_types_and_exit_status_are_not_permission() {
 }
 
 driver_pid_count() { [ -f "$W/driver.pids" ] && wc -l < "$W/driver.pids" | tr -d ' ' || printf '0\n'; }
+driver_pids_are() { [ "$(driver_pid_count)" = "$1" ]; }
 
 # Fails when any pid the fake driver recorded is still running.
 assert_driver_pids_gone() {  # <message>
@@ -2214,7 +2215,7 @@ test_a_zero_padded_plan_timeout_is_read_as_decimal() {
 }
 
 test_a_sweep_stopped_during_a_plan_stops_the_hung_driver() {
-  local sweep waited=0
+  local sweep
   make_locked_copy_case planstopped dead
   install_driver "$SLOT" "$W"
   : > "$W/plan-hang"
@@ -2223,10 +2224,7 @@ test_a_sweep_stopped_during_a_plan_stops_the_hung_driver() {
     sweep_cmd --apply > "$W/stopped.out" 2>&1
   ) &
   sweep=$!
-  while [ "$(driver_pid_count)" != 2 ] && [ "$waited" -lt 100 ]; do
-    sleep 0.1
-    waited=$((waited + 1))
-  done
+  fm_test_wait_until --while-alive "$sweep" -- driver_pids_are 2 || true
   [ "$(driver_pid_count)" = 2 ] || { kill "$sweep" 2>/dev/null; fail "the hung plan never started"; }
   kill -s TERM "$sweep"
   wait "$sweep" 2>/dev/null || true
@@ -2769,7 +2767,7 @@ test_a_slow_classification_cannot_starve_the_wake() {
   FAKE_GIT_SLEEP_STATUS=90 FM_CHECK_TIMEOUT=20 run_sweep check
   elapsed=$(( $(date +%s) - started ))
   [ "$RC" = 0 ] || fail "check failed ($RC): $OUT"
-  [ "$elapsed" -lt 20 ] || fail "check outlived its FM_CHECK_TIMEOUT of 20 seconds: $elapsed"
+  [ "$elapsed" -lt 20 ] || fail "check outlived its FM_CHECK_TIMEOUT of 20 seconds: $elapsed"  # fixed-wait: product-timeout - FM_CHECK_TIMEOUT must cut the 90 s fake git call
   assert_contains "$OUT" "container $SLOT is over its budget: 30.00 GiB against 5 GiB" "the wake was lost to a slow classification"
   assert_contains "$OUT" "$(copy_path c1) 10.00 GiB UNCLASSIFIED" "a copy whose classification was cut should read UNCLASSIFIED"
   assert_not_contains "$OUT" "HELD-" "a cut classification still named a class"
@@ -2778,7 +2776,7 @@ test_a_slow_classification_cannot_starve_the_wake() {
   started=$(date +%s)
   FAKE_LSOF_SLEEP=90 FM_CHECK_TIMEOUT=20 run_sweep check
   elapsed=$(( $(date +%s) - started ))
-  [ "$elapsed" -lt 20 ] || fail "check outlived its FM_CHECK_TIMEOUT behind a slow lsof: $elapsed"
+  [ "$elapsed" -lt 20 ] || fail "check outlived its FM_CHECK_TIMEOUT behind a slow lsof: $elapsed"  # fixed-wait: product-timeout - FM_CHECK_TIMEOUT must cut the 90 s fake lsof call
   assert_contains "$OUT" "container $SLOT is over its budget: 30.00 GiB against 5 GiB" "the wake was lost to a slow process scan"
   assert_not_contains "$OUT" "HELD-" "a cut process scan still named a class"
   pass "a git or lsof call that cannot finish inside check's time leaves the copy UNCLASSIFIED and the wake is still printed in time"

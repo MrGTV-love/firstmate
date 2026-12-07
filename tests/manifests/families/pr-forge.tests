@@ -5,6 +5,7 @@ fm-guard-readiness-merge.test.sh
 fm-guard-readiness-review.test.sh
 fm-guard-readiness.test.sh
 fm-idle-session-reap.test.sh
+fm-idle-session-reap-slow.test.sh
 fm-open-loops-batch.test.sh
 fm-open-loops-calibrated.test.sh
 fm-open-loops-delivery.test.sh
@@ -22,6 +23,7 @@ fm-pr-degraded-arming.test.sh
 fm-pr-degraded-watch.test.sh
 fm-pr-merge-checks.test.sh
 fm-pr-merge-forges.test.sh
+fm-pr-merge-taskless.test.sh
 fm-pr-merge.test.sh
 fm-pr-poll-template-update.test.sh
 fm-pr-ready-reconcile.test.sh
@@ -29,6 +31,7 @@ fm-pr-reviewers.test.sh
 fm-pr-state.test.sh
 fm-review-diff.test.sh
 fm-review-record-calibrated.test.sh
+fm-review-record-taskless.test.sh
 fm-review-record-zhipu.test.sh
 fm-review-record.test.sh
 fm-session-janitor-controls.test.sh

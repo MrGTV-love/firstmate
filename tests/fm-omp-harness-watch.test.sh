@@ -88,7 +88,7 @@ await tool.execute();
 const hosts = () => (existsSync(process.env.FM_ARM_LOG) ? readFileSync(process.env.FM_ARM_LOG, "utf8") : "").trim().split("\n").filter((row) => row.startsWith("host="));
 const wanted = kind === "boundary" ? 4 : 2;
 const expected = { boundary: 0, note: 1, archived: 1, diagnostic: 1, "restore-boundary": 1, "restore-diagnostic": 2 }[kind];
-const until = async (predicate) => { for (let i = 0; i < 150 && !predicate(); i += 1) await new Promise((r) => setTimeout(r, 100)); };
+const until = async (predicate) => { while (!predicate()) await new Promise((r) => setTimeout(r, 100)); };
 if (kind === "archived") {
   await until(() => hosts().length >= 2 && existsSync(`${state}/.wake-queue`));
   await new Promise((r) => setTimeout(r, 1500));
@@ -186,7 +186,7 @@ const pi = {
   sendUserMessage(m, o) { sent.push({ m, o }); return undefined; },
 };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const until = async (predicate) => { for (let i = 0; i < 150 && !predicate(); i += 1) await sleep(100); };
+const until = async (predicate) => { while (!predicate()) await sleep(100); };
 const hosts = () => (existsSync(process.env.FM_ARM_LOG) ? readFileSync(process.env.FM_ARM_LOG, "utf8") : "").trim().split("\n").filter((row) => row.startsWith("host="));
 (await import(pathToFileURL(process.env.EXT).href)).default(pi);
 await handlers.get("before_agent_start")({}, ctx);
@@ -262,7 +262,7 @@ const pi = {
 };
 (await import(pathToFileURL(process.env.EXT).href)).default(pi);
 await handlers.get("session_start")({}, ctx);
-for (let i = 0; i < 100 && existsSync(handoff); i += 1) await new Promise((r) => setTimeout(r, 50));
+while (existsSync(handoff)) await new Promise((r) => setTimeout(r, 50));
 await new Promise((r) => setTimeout(r, 1500));
 if (existsSync(handoff)) throw new Error(`the handoff kept a settled mark: ${JSON.stringify(sent)}`);
 if (process.env.HOST_CLOSE_KIND === "boundary") {
@@ -328,7 +328,7 @@ const pi = {
 };
 (await import(pathToFileURL(process.env.EXT).href)).default(pi);
 await handlers.get("session_start")({}, ctx);
-for (let i = 0; i < 100 && (sent.length < 3 || existsSync(handoff)); i += 1) await new Promise((r) => setTimeout(r, 50));
+while (sent.length < 3 || existsSync(handoff)) await new Promise((r) => setTimeout(r, 50));
 if (sent.length !== 3 || sent.some(({ m }) => m.includes("FAILED") || m.includes("uncorrelated") || m.includes("still queued") || m.includes("handled original"))) throw new Error(`legacy migration failed: ${JSON.stringify(sent)}`);
 for (const expected of ["branch-outcome:", "the captain returned", "check: current queued work"]) {
   if (!sent.some(({ m }) => m.includes(expected))) throw new Error(`migration lost ${expected}`);
@@ -418,7 +418,7 @@ const mod = await import(pathToFileURL(process.env.EXT).href);
 mod.default(pi);
 await handlers.get("before_agent_start")({}, { isIdle: () => true });
 await tool.execute();
-for (let i = 0; i < 80 && sent.length < 2; i += 1) await new Promise((r) => setTimeout(r, 100));
+while (sent.length < 2) await new Promise((r) => setTimeout(r, 100));
 const second = sent.filter((item) => item.m.includes("outcome 2 for demo"));
 if (second.length !== 1) throw new Error(`expected one follow-up for the split close, saw ${second.length}: ${JSON.stringify(sent)}`);
 if (sent.some((item) => item.m.includes("signal: omp-host second"))) throw new Error(`the split close injected a headline with no queued row: ${JSON.stringify(sent)}`);
@@ -474,10 +474,8 @@ const record = () => JSON.parse(readFileSync(`${state}/demo.omp-session.json`, "
 const begin = (event, context = ctx) => {
   let settle, started;
   transitionSettled = new Promise(resolve => { settle = resolve; });
-  const waiting = new Promise((resolve, reject) => {
-    const timeout = setTimeout(() => reject(new Error(`${event} did not await its transition owner`)), 5000);
-    started = () => { clearTimeout(timeout); resolve(); };
-  });
+  // A handler that never awaits its transition owner leaves this unsettled, and node exits 13.
+  const waiting = new Promise((resolve) => { started = resolve; });
   globalThis.proofWaitStarted = started;
   handlers.get(event)({}, context);
   return { settle, waiting };
@@ -959,14 +957,14 @@ const lifecycle = () => readFileSync(`${home}/state/extensions/omp-primary-watch
 const mod = await import(pathToFileURL(process.env.EXT).href);
 mod.default(pi);
 await handlers.get("session_start")({ type: "session_start" }, {});
-for (let i = 0; i < 50 && arms() < 1; i += 1) await sleep(50);
+while (arms() < 1) await sleep(50);
 if (arms() !== 1) throw new Error(`startup should arm once, saw ${arms()}`);
 
 // 1. Shutdown with no successor: one self-heal arm after the grace, no more.
 await handlers.get("session_shutdown")({}, {});
 await sleep(150);
 if (arms() !== 1) throw new Error(`a heal fired before the successor grace: ${arms()} arms`);
-for (let i = 0; i < 60 && arms() < 2; i += 1) await sleep(50);
+while (arms() < 2) await sleep(50);
 if (arms() !== 2) throw new Error(`a stopped generation with no successor was not healed: ${arms()} arms`);
 await sleep(900);
 if (arms() !== 2) throw new Error(`the self-heal armed more than once: ${arms()} arms`);
@@ -980,7 +978,7 @@ for (const needle of ["event=session_shutdown", "event=generation-stop", "event=
 // 2. Shutdown then a real session_start inside the grace: one arm, no heal.
 await handlers.get("session_shutdown")({}, {});
 await handlers.get("session_start")({ type: "session_start" }, {});
-for (let i = 0; i < 60 && arms() < 3; i += 1) await sleep(50);
+while (arms() < 3) await sleep(50);
 await sleep(900);
 if (arms() !== 3) throw new Error(`a successor session_start must arm exactly once with no heal: ${arms()} arms`);
 if ((lifecycle().match(/event=self-heal /g) ?? []).length + (lifecycle().match(/event=self-heal$/gm) ?? []).length !== 1) {
@@ -1006,7 +1004,7 @@ const rebound = (module) => {
   return { handlers, box };
 };
 const waitForArms = async (expected) => {
-  for (let i = 0; i < 60 && arms() < expected; i++) await sleep(50);
+  while (arms() < expected) await sleep(50);
   await sleep(900);
   if (arms() !== expected) throw new Error(`factory recovery expected ${expected} arms, saw ${arms()}`);
 };
@@ -1054,8 +1052,8 @@ fs.writeFileSync = function(path, ...args) {
   return originalWrite.call(this, path, ...args);
 };
 syncBuiltinESMExports();
-for (let i = 0; i < 100 && !injected; i++) await sleep(20);
-await sleep(100);
+while (!sent.some((message) => message.includes("transient owner write failure"))) await sleep(20);
+await sleep(100); // fixed-wait: negative-assertion - no second fault, arm, or failure wake may follow
 if (injected !== 1 || arms() !== 7) throw new Error("timed owner failure did not stop activation");
 const failures = sent.filter((message) => message.includes("transient owner write failure"));
 if (failures.length !== 1) throw new Error("timed activation lost its failure wake");
@@ -1115,7 +1113,7 @@ const second = makePi(); mod.default(second.pi);
 // Both instances see the same session events, as a double load would.
 await first.handlers.get("session_start")({ type: "session_start" }, {});
 await second.handlers.get("session_start")({ type: "session_start" }, {});
-for (let i = 0; i < 50 && arms() < 1; i += 1) await sleep(50);
+while (arms() < 1) await sleep(50);
 await sleep(600);
 if (arms() !== 1) throw new Error(`a double load armed ${arms()} cycles`);
 const viaFirst = await first.box.tool.execute();
@@ -1137,7 +1135,7 @@ await third.handlers.get("session_start")({}, {});
 const repaired = await repair;
 await shutdown;
 if (!/^watcher: unchanged/.test(repaired.content[0].text)) throw new Error(`stale continuation did not reach successor: ${repaired.content[0].text}`);
-for (let i = 0; i < 50 && arms() < 2; i++) await sleep(50);
+while (arms() < 2) await sleep(50);
 await sleep(900);
 if (arms() !== 2) throw new Error(`arm continuation stole ownership from successor: ${arms()} arms`);
 const current = await third.box.tool.execute();
@@ -1191,7 +1189,7 @@ const arms = () => existsSync(process.env.FM_ARM_LOG) ? readFileSync(process.env
 const mod = await import(pathToFileURL(process.env.EXT).href);
 mod.default(pi);
 await handlers.get("session_start")({ type: "session_start" }, { isIdle: () => true });
-for (let i = 0; i < 100 && arms() < 1; i += 1) await sleep(50);
+while (arms() < 1) await sleep(50);
 await sleep(500);
 if (arms() !== 1) throw new Error(`expected one arm, saw ${arms()}`);
 const holder = Number(readFileSync(`${home}/state/.pipe-holder`, "utf8"));
@@ -1202,7 +1200,7 @@ try {
   console.log(`repair: ${repaired.content[0].text}`);
   if (/^watcher: unchanged/.test(repaired.content[0].text)) throw new Error(`a dead arm owner was reported unchanged: ${repaired.content[0].text}`);
   if (!/^watcher: started omp extension arm child 2;/.test(repaired.content[0].text)) throw new Error(`the repair did not start a new arm: ${repaired.content[0].text}`);
-  for (let i = 0; i < 100 && arms() < 2; i += 1) await sleep(50);
+  while (arms() < 2) await sleep(50);
   if (arms() !== 2) throw new Error(`the repair did not start a live arm: ${arms()} arms`);
   const record = readFileSync(`${home}/state/extensions/omp-primary-watch/lifecycle.log`, "utf8");
   if (!record.includes("event=arm-owner-stale")) throw new Error(`the lifecycle record lacks arm-owner-stale:\n${record}`);
@@ -1254,7 +1252,7 @@ const armPids = () => existsSync(process.env.FM_ARM_LOG) ? readFileSync(process.
 const mod = await import(pathToFileURL(process.env.EXT).href);
 mod.default(pi);
 await handlers.get("session_start")({ type: "session_start" }, { isIdle: () => true });
-for (let i = 0; i < 100 && armPids().length < 1; i += 1) await sleep(50);
+while (armPids().length < 1) await sleep(50);
 await sleep(500);
 const [stalePid] = armPids();
 if (!stalePid) throw new Error("the first arm did not start");
@@ -1337,7 +1335,7 @@ writeFileSync(`${home}/state/.lock`, `${process.pid}\n`);
 const handlers = new Map(); const sent = []; let tool = null;
 const pi = { on(e, h) { handlers.set(e, h); }, registerCommand() {}, registerTool(t) { tool = t; }, sendUserMessage(m) { sent.push(m); return undefined; } };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const until = async (check, what) => { for (let i = 0; i < 160 && !check(); i += 1) await sleep(50); if (!check()) throw new Error(`timed out waiting for ${what}: ${JSON.stringify(sent)}`); };
+const until = async (check, what) => { while (!check()) await sleep(50); }; // what names the awaited outcome for readers
 const arms = () => existsSync(process.env.FM_ARM_LOG) ? readFileSync(process.env.FM_ARM_LOG, "utf8").trim().split("\n").filter(Boolean).length : 0;
 const holders = () => existsSync(`${home}/state/pipe-holders`) ? readFileSync(`${home}/state/pipe-holders`, "utf8").trim().split("\n").filter(Boolean).map(Number) : [];
 const idle = { isIdle: () => true };
@@ -1414,7 +1412,7 @@ const makePi = () => {
   } };
 };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const until = async (check, what) => { for (let i = 0; i < 100 && !check(); i += 1) await sleep(50); if (!check()) throw new Error(`timed out waiting for ${what}`); };
+const until = async (check, what) => { while (!check()) await sleep(50); }; // what names the awaited outcome for readers
 const arms = () => existsSync(process.env.FM_ARM_LOG) ? readFileSync(process.env.FM_ARM_LOG, "utf8").trim().split("\n").filter(Boolean).length : 0;
 const arm = (target, ctx) => target.box.tool.execute("call", {}, undefined, undefined, ctx);
 const primarySession = {}; const helperSession = {};
@@ -1508,7 +1506,7 @@ const makePi = () => {
   } };
 };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const until = async (check, what) => { for (let i = 0; i < 100 && !check(); i += 1) await sleep(50); if (!check()) throw new Error(`timed out waiting for ${what}`); };
+const until = async (check, what) => { while (!check()) await sleep(50); }; // what names the awaited outcome for readers
 const arms = () => existsSync(process.env.FM_ARM_LOG) ? readFileSync(process.env.FM_ARM_LOG, "utf8").trim().split("\n").filter(Boolean).length : 0;
 const primarySession = {};
 const ctx = { isIdle: () => true, sessionManager: primarySession };
@@ -1568,7 +1566,7 @@ writeFileSync(`${home}/state/.lock`, `${process.pid}\n`);
 const handlers = new Map(); const sent = [];
 const pi = { on(e, h) { handlers.set(e, h); }, registerCommand() {}, registerTool() {}, sendUserMessage(m) { sent.push(m); return undefined; } };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const until = async (check, what) => { for (let i = 0; i < 100 && !check(); i += 1) await sleep(50); if (!check()) throw new Error(`timed out waiting for ${what}: ${JSON.stringify(sent)}`); };
+const until = async (check, what) => { while (!check()) await sleep(50); }; // what names the awaited outcome for readers
 const arms = () => existsSync(process.env.FM_ARM_LOG) ? readFileSync(process.env.FM_ARM_LOG, "utf8").trim().split("\n").filter(Boolean).length : 0;
 const idle = { isIdle: () => true };
 const mod = await import(pathToFileURL(process.env.EXT).href);
@@ -1621,7 +1619,7 @@ printf 'signal: omp-ready done\n'
     exit 0 ;;
   2)  # A slow successor: it burns CPU for longer than the notice window, then reports.
     end=$((SECONDS + 2))
-    while [ "$SECONDS" -lt "$end" ]; do :; done
+    while [ "$SECONDS" -lt "$end" ]; do :; done  # fixed-wait: pacing - the fake successor burns CPU past the 300ms notice window before it reports
     : > "$FM_HOME/state/.slow-ready-reported"
     printf 'watcher: started pid=%s (beacon fresh) recovery-generation=gen-2\n' "$$"
     exec sleep 60 ;;
@@ -1645,7 +1643,7 @@ writeFileSync(`${home}/state/.lock`, `${process.pid}\n`);
 const handlers = new Map(); let tool = null; const sent = [];
 const pi = { on(e, h) { handlers.set(e, h); }, registerCommand() {}, registerTool(t) { tool = t; }, sendUserMessage(m) { sent.push(m); return undefined; } };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const until = async (check, what, rounds = 200) => { for (let i = 0; i < rounds && !check(); i += 1) await sleep(50); if (!check()) throw new Error(`timed out waiting for ${what}: ${JSON.stringify(sent)}`); };
+const until = async (check, what) => { while (!check()) await sleep(50); }; // what names the awaited outcome for readers
 const arms = () => existsSync(process.env.FM_ARM_LOG) ? readFileSync(process.env.FM_ARM_LOG, "utf8").trim().split("\n").filter(Boolean).length : 0;
 const idle = { isIdle: () => true };
 const mod = await import(pathToFileURL(process.env.EXT).href);
@@ -1715,8 +1713,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const waitFor = async (predicate) => {
-  for (let i = 0; i < 60 && !predicate(); i++) await sleep(50);
-  if (!predicate()) throw new Error("timed out waiting for publication failure fixture");
+  while (!predicate()) await sleep(50);
 };
 const arms = () => existsSync(process.env.FM_ARM_LOG) ? readFileSync(process.env.FM_ARM_LOG, "utf8").trim().split("\n").filter(Boolean).length : 0;
 const makePi = () => {

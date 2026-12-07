@@ -64,8 +64,7 @@ JS
   node "$RJW_TMP/fake.mjs" "$RJW_REQUESTS" "$RJW_TMP/port" "$mode" &
   RJW_FAKE_PID=$!
   trap 'kill "$RJW_FAKE_PID" 2>/dev/null; fm_test_cleanup' EXIT
-  for _ in $(seq 1 100); do [ -s "$RJW_TMP/port" ] && break; sleep 0.05; done
-  [ -s "$RJW_TMP/port" ] || fail "fake TypeSafe endpoint did not start"
+  fm_test_wait_until --while-alive "$RJW_FAKE_PID" -- test -s "$RJW_TMP/port" || fail "fake TypeSafe endpoint did not start"
   FM_JEV_GUARD_BASE_URL="http://127.0.0.1:$(cat "$RJW_TMP/port")/v1/systemone"
   export FM_JEV_GUARD_BASE_URL
 }

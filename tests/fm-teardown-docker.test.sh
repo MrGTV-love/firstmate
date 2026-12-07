@@ -202,12 +202,7 @@ count=0
 count=$((count + 1))
 printf '%s\n' "$count" > "$FM_FAKE_LSOF_COUNT"
 if [ "$count" -eq 2 ]; then
-  i=0
-  while [ "$i" -lt 100 ]; do
-    [ ! -e "$FM_FAKE_EXEC_DONE" ] || break
-    sleep 0.01
-    i=$((i + 1))
-  done
+  until [ -e "$FM_FAKE_EXEC_DONE" ]; do sleep 0.01; done
 fi
 exec "$REAL_LSOF_FOR_TEST" "$@"
 SH
@@ -282,19 +277,15 @@ PERL
   spawner=$TEARDOWN_FIXTURE_PID
   cat > "$case_dir/fakebin/lsof" <<'SH'
 #!/usr/bin/env bash
-for ((i=0; i<1000; i++)); do
-  if IFS=$'\t' read -r pid birth < "$FM_FAKE_CHILD_READY" 2>/dev/null \
-     && teardown_fixture_live "$pid" "$birth"; then
-    exec "$REAL_LSOF_FOR_TEST" "$@"
-  fi
+until IFS=$'\t' read -r pid birth < "$FM_FAKE_CHILD_READY" 2>/dev/null \
+   && teardown_fixture_live "$pid" "$birth"; do
   sleep 0.01
 done
-printf 'fixture child never became ready\n' >&2
-exit 2
+exec "$REAL_LSOF_FOR_TEST" "$@"
 SH
   chmod +x "$case_dir/fakebin/lsof"
-  while [ ! -s "$case_dir/child-ready" ] && [ "$i" -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
-  [ -s "$case_dir/child-ready" ] || fail "persistent-reap-refusal: child not ready"
+  fm_test_wait_until --while-alive "$spawner" --progress-file "$case_dir/child-ready" -- test -s "$case_dir/child-ready" \
+    || fail "persistent-reap-refusal: child not ready"
   rc=0
   FM_FAKE_CHILD_READY="$case_dir/child-ready" \
     run_teardown "$case_dir" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
@@ -1615,14 +1606,8 @@ SH
     perl -e 'setpgrp(0, 0); exec @ARGV' \
     "$BASH" "$foreign_root/bin/fm-remote-job-worker.sh" --serve
   pid=$TEARDOWN_FIXTURE_PID
-  local tries=0
-  while [ ! -e "$case_dir/foreign-ready" ] && [ "$tries" -lt 100 ]; do
-    sleep 0.05
-    tries=$((tries + 1))
-  done
-  if [ ! -e "$case_dir/foreign-ready" ]; then
-    fail "caller-confinement: foreign worker did not start"
-  fi
+  fm_test_wait_until --while-alive "$pid" --progress-file "$case_dir/foreign-ready" -- test -e "$case_dir/foreign-ready" \
+    || fail "caller-confinement: foreign worker did not start"
   rm -rf "$foreign_root"
 
   # Bound the administrative reaper's account scan to our one real fixture
@@ -1653,8 +1638,8 @@ SH
 # The fixture stalls the cleanup at its endpoint close, which runs inside the
 # guard, and requires a steer to a different task to complete while the cleanup
 # is still stalled. Ordering against the stalled cleanup is the assertion, so no
-# time bound is involved; on a home-wide lock the steer waits until the stub's
-# own bound lets the cleanup finish, and the cleanup is no longer running.
+# time bound is involved; on a home-wide lock the steer cannot complete while the
+# cleanup is stalled, and the runner's no-progress guard owns any resulting hang.
 test_teardown_never_holds_up_a_steer_to_another_task() {
   local case_dir fakebin rc teardown_pid send_rc
   case_dir=$(make_case guard-scope)
@@ -1669,8 +1654,7 @@ test_teardown_never_holds_up_a_steer_to_another_task() {
 case "${1:-}" in
   kill-window)
     : > "$FM_TEST_READY"
-    n=0
-    while [ ! -e "$FM_TEST_RELEASE" ] && [ "$n" -lt 2000 ]; do sleep 0.01; n=$((n + 1)); done
+    until [ -e "$FM_TEST_RELEASE" ]; do sleep 0.01; done
     exit 0 ;;
   send-keys) printf 'send-keys %s\n' "$*" >> "$FM_TEST_TMUX_LOG"; exit 0 ;;
   display-message)

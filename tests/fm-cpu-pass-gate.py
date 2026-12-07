@@ -132,10 +132,7 @@ try:
         folder, db, env = gate_case('gate-forward')
         child, log = gate(folder, dict(env, CASE_TERM_BEFORE_FORWARD='1'), 'x', mode='trap')
         agent_info(folder / 'x.agent', log=log, child=child)
-        began = time.monotonic()
         while not (folder / 'x.got-term').exists() and child.poll() is None:
-            if time.monotonic() - began >= HANG_BACKSTOP_SECS:
-                hang_backstop_expired('the gate to forward SIGTERM to its agent', began, log)
             os.kill(child.pid, signal.SIGTERM)
             time.sleep(0.2)
         finish(child, 0)
@@ -276,7 +273,7 @@ try:
         # 0), so the bound is the budget less the percentile however long the host takes to start the gate; the round's
         # elapsed time is the subject of P9.bound below.
         folder, db, env = gate_case('gate-bound', available=GIB, runs=[('x', 'ci', 'running', None), ('y', 'review', 'running', None)],
-                                    timeout='3s', ci_ms=(500, 1000), round_age=-HANG_BACKSTOP_SECS)
+                                    timeout='3s', ci_ms=(500, 1000), round_age=-FUTURE_ROUND_SECS)
         began = time.monotonic()
         child, log = gate(folder, env, 'x')
         finish(child, 75)
@@ -294,9 +291,9 @@ try:
         for label, timeout, ci_ms, bound, budget, p99 in (('override-240m', '240m', (9147000,), 5253, 14400, 9147),
                                                           ('default-30m', None, (600000,), 1200, 1800, 600)):
             for outcome in ('fits-before', 'refused-at'):
-                folder, db, env = gate_case('gate-real-bound-%s-%s' % (label, outcome), available=GIB, timeout=timeout, ci_ms=ci_ms,
+                folder, db, env = gate_case('gate-real-bound-%s-%s' % (label, outcome), available=GIB, timeout=timeout, ci_ms=ci_ms,  # fixed-wait: product-timeout - the gate budget under test, read on the driven clock
                                             runs=[('x', 'ci', 'running', None), ('y', 'review', 'running', None)],
-                                            round_age=-HANG_BACKSTOP_SECS)
+                                            round_age=-FUTURE_ROUND_SECS)
                 if timeout is None:
                     # The key omitted from an existing config: the daemon's built-in 30 minutes apply.
                     (folder / 'home' / '.no-mistakes' / 'config.yaml').write_text('agent: [claude]\n')
@@ -426,7 +423,7 @@ try:
     def bound_from_round_start():
         # P9.bound: the hold is the budget less the time the current round has run less the percentile. A retry born
         # 4 s into a 6 s deadline with a 1 s percentile holds 1 s and is refused before the deadline.
-        folder, db, env = gate_case('gate-bound-round', available=GIB, timeout='6s', ci_ms=(1000,), round_age=4,
+        folder, db, env = gate_case('gate-bound-round', available=GIB, timeout='6s', ci_ms=(1000,), round_age=4,  # fixed-wait: product-timeout - the gate budget under test, read on the driven clock
                                     runs=[('x', 'ci', 'running', None), ('y', 'review', 'running', None)])
         with sqlite3.connect(db) as connection:
             round_started = connection.execute("SELECT round_started_at FROM step_results WHERE run_id = 'x'").fetchone()[0]
@@ -442,7 +439,7 @@ try:
         elapsed, held_for = int(re.search(r'round_elapsed=(\d+)s', text).group(1)), int(re.search(r'; held (\d+)s;', text).group(1))
         assert elapsed + held_for < 6 and not (folder / 'x.agent').exists(), (elapsed, held_for, text)
         # An immediate launch with capacity arriving in time is admitted.
-        folder, db, env = gate_case('gate-bound-round-fit', available=GIB, timeout='6s', ci_ms=(1000,), round_age=1,
+        folder, db, env = gate_case('gate-bound-round-fit', available=GIB, timeout='6s', ci_ms=(1000,), round_age=1,  # fixed-wait: product-timeout - the gate budget under test, read on the driven clock
                                     runs=[('x', 'ci', 'running', None), ('y', 'review', 'running', None)])
         with sqlite3.connect(db) as connection:
             round_started = connection.execute("SELECT round_started_at FROM step_results WHERE run_id = 'x'").fetchone()[0]
@@ -459,7 +456,7 @@ try:
         finish(child)
         # An unreadable round start, or one that leaves no positive bound, holds not at all: one immediate decision.
         for label, round_age, fits in (('unreadable', None, False), ('spent', 300, False), ('spent-fit', 300, True)):
-            folder, db, env = gate_case('gate-bound-zero-' + label, available=40 * GIB if fits else GIB, timeout='6s',
+            folder, db, env = gate_case('gate-bound-zero-' + label, available=40 * GIB if fits else GIB, timeout='6s',  # fixed-wait: product-timeout - the gate budget under test, read on the driven clock
                                         ci_ms=(1000,), round_age=round_age or 0,
                                         runs=[('x', 'ci', 'running', None), ('y', 'review', 'running', None)])
             if round_age is None:
@@ -529,7 +526,7 @@ try:
         FM_STATE_OVERRIDE, pointed at a 0500 directory, so neither the append nor a spill can land; the status log is
         made unwritable as a 0400 file. A zero hold (a 1 s budget below the 2000 s percentile) on a full host refuses at once.
         """
-        folder, db, env = gate_case(name, available=available, timeout='1s', ci_ms=(2000000,),
+        folder, db, env = gate_case(name, available=available, timeout='1s', ci_ms=(2000000,),  # fixed-wait: product-timeout - the gate budget under test, read on the driven clock
                                     runs=[('x', 'ci', 'running', None), ('y', 'review', 'running', None)])
         state = folder / 'fmhome' / 'state'
         state.mkdir(parents=True, exist_ok=True)
@@ -641,10 +638,7 @@ os.waitpid(child, 0)
             children.append(child)
             wait_for(lambda: (folder / 'below.ready').exists(), 'the agent below the dispatcher runs', log=folder / 'gate', child=child)
             got = folder / ('below.got-%d' % number)
-            began = time.monotonic()
             while not got.exists() and child.poll() is None:
-                if time.monotonic() - began >= HANG_BACKSTOP_SECS:
-                    hang_backstop_expired('signal %d to reach the agent below the dispatcher' % number, began, folder / 'gate')
                 os.kill(child.pid, number)
                 time.sleep(0.2)
             assert got.exists(), 'signal %d never reached the agent below the dispatcher' % number

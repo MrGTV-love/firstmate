@@ -22,11 +22,8 @@ start_probe() {
   PID=$!
   fm_test_record_process "$TMP/probe-$PID.process" "$PID" || fail 'could not record launch-proof probe identity'
   fm_test_track_process "$TMP/probe-$PID.process" "$TMP/ready"
-  for _ in $(seq 1 200); do
-    [ ! -f "$TMP/ready" ] || return 0
-    sleep 0.01
-  done
-  fail 'process environment probe did not start'
+  fm_test_wait_until --while-alive "$PID" --progress-file "$TMP/ready" -- test -f "$TMP/ready" \
+    || fail 'process environment probe did not start'
 }
 stop_probe() {
   kill "$PID"
@@ -37,6 +34,7 @@ stop_probe() {
 # No real PID or endpoint is read: each ps query must match the synthetic PID.
 test_launch_proof_omp_executable_identity() (
   local synthetic_comm synthetic_args
+  # shellcheck disable=SC2329 # tests/lib.sh calls it.
   ps() {
     case "$*" in
       '-p 2000000000 -o comm=') printf '%s\n' "$synthetic_comm" ;;
@@ -160,6 +158,7 @@ test_launch_proof_recorded_native_identity() {
     fi
   }
   INFO=
+  # shellcheck disable=SC2329 # bin/fm-launch-proof-lib.sh calls it.
   fm_backend_herdr_cli() {
     case "$*" in
       'lab pane process-info --pane w1:p1') printf '%s' "$INFO" ;;

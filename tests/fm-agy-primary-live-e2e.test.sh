@@ -57,21 +57,20 @@ run_agy() {  # <home> <prompt> [env...]
   local home=$1 prompt=$2
   shift 2
   (cd "$home" && env HOME="$AGY_LOGIN_HOME" FM_HOME="$home" "$@" \
-    timeout 600 "$AGY_BIN" -p "$prompt" ${AGY_MODEL_ARGS[@]+"${AGY_MODEL_ARGS[@]}"} \
+    "$AGY_BIN" -p "$prompt" ${AGY_MODEL_ARGS[@]+"${AGY_MODEL_ARGS[@]}"} \
     --settings "$AGY_SETTINGS" \
     --effort low --dangerously-skip-permissions 2>&1 || true)
 }
 
 wait_for_pane() { # <reply>
-  local token=$1 i
-  for ((i=0; i<240; i++)); do
-    tmux -S "$LIVE_SOCKET" capture-pane -pt "$LIVE_TARGET" -S -100 > "$LAB/pane" 2>/dev/null || break
+  local token=$1
+  while tmux -S "$LIVE_SOCKET" capture-pane -pt "$LIVE_TARGET" -S -100 > "$LAB/pane" 2>/dev/null; do
     if grep -Fq "$token" "$LAB/pane" && awk 'NF' "$LAB/pane" | tail -n 12 | grep -Fq '? for shortcuts'; then
       return 0
     fi
     sleep 0.5
   done
-  fail "agy $AGY_VERSION did not return to the idle composer after replying $token"
+  fail "agy $AGY_VERSION exited before returning to the idle composer after replying $token"
 }
 
 mkdir -p "$HOME_DIR" "$AGY_USER_HOME/.gemini/antigravity-cli"
@@ -150,8 +149,8 @@ rm -f "$HOME_DIR/state/.lock"
   tmux -S "$LIVE_SOCKET" -f /dev/null new-session -d -s agy -x 120 -y 36 -c "$HOME_DIR" "exec $launch"
 ) || fail "agy $AGY_VERSION could not start its isolated interactive session"
 wait_for_pane FMAGYFIRST
-for ((i=0; i<120; i++)); do
-  [ -s "$HOME_DIR/state/.agy-rewake.pid" ] && [ -e "$HOME_DIR/state/.last-watcher-beat" ] && break
+until [ -s "$HOME_DIR/state/.agy-rewake.pid" ] && [ -e "$HOME_DIR/state/.last-watcher-beat" ]; do
+  tmux -S "$LIVE_SOCKET" has-session -t agy 2>/dev/null || break
   sleep 0.5
 done
 [ -s "$HOME_DIR/state/.agy-rewake.pid" ] && [ -e "$HOME_DIR/state/.last-watcher-beat" ] \
@@ -177,21 +176,20 @@ pass "agy $AGY_VERSION live: background supervision leaves the composer idle, ac
 # --- Default synchronous Stop-hook park ---------------------------------------
 # Without config/agy-async, an in-flight task makes supervision needed, so the
 # turn end must park on a real watcher. Once the watcher beats, a task status
-# line wakes it, and the wake must reach a follow-up turn; a short park bound
-# keeps the run bounded.
+# line wakes it, and the wake must reach a follow-up turn. The park has no
+# bound of its own here; the runner's no-progress guard owns a hang.
 rm -f "$HOME_DIR/state/.lock" "$HOME_DIR/state/.agy-park-owner" \
   "$HOME_DIR/state/.last-watcher-beat" "$HOME_DIR/state/live-watcher-started" \
   "$HOME_DIR/state/live-task.status" "$HOME_DIR/state/.wake-queue"
 : > "$HOME_DIR/state/live-task.meta"
 (
-  i=0
-  while [ "$i" -lt 240 ]; do
+  while [ ! -e "$LAB/agy-park-run-done" ]; do
     if [ -s "$HOME_DIR/state/.agy-park-owner" ] && [ -e "$HOME_DIR/state/.last-watcher-beat" ]; then
       : > "$HOME_DIR/state/live-watcher-started"
       sleep 1
       printf 'done: live-park-wake\n' >> "$HOME_DIR/state/live-task.status"
       j=0
-      while [ "$j" -lt 80 ] && [ -d "$HOME_DIR/state/.watch.lock" ]; do
+      while [ "$j" -lt 80 ] && [ -d "$HOME_DIR/state/.watch.lock" ]; do  # fixed-wait: pacing - cleanup waits briefly for the watcher lock; no assertion reads its outcome
         sleep 0.25
         j=$((j + 1))
       done
@@ -200,12 +198,12 @@ rm -f "$HOME_DIR/state/.lock" "$HOME_DIR/state/.agy-park-owner" \
       exit 0
     fi
     sleep 0.25
-    i=$((i + 1))
   done
 ) &
 WAKE_PID=$!
 OUT=$(run_agy "$HOME_DIR" "If you have not yet seen a firstmate watcher wake message in this conversation, reply with the single word READY and end your turn without running any command. Once you receive a firstmate watcher wake message, reply with the single word DONE and end your turn without running any command." \
-  FM_POLL=1 FM_SIGNAL_GRACE=0 FM_AGY_PARK_TIMEOUT=30 FM_AGY_TURNEND_LOOP_CEILING=2)
+  FM_POLL=1 FM_SIGNAL_GRACE=0 FM_AGY_TURNEND_LOOP_CEILING=2)
+: > "$LAB/agy-park-run-done"
 wait "$WAKE_PID" 2>/dev/null || true
 [ -s "$HOME_DIR/state/.agy-park-owner" ] \
   || fail "Stop hook never claimed a park in state/.agy-park-owner in live agy run: $OUT"

@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Model-check the task lifecycle model with TLC.
-# Usage: check.sh [config]   one config, relative to this folder (default
-#                            TaskLifecycle.cfg; see SKILL.md)
-#        check.sh --all      every target (*.cfg) and every variants/*.cfg
+# Usage: check.sh [config]   one config, relative to this folder (default:
+#                            the three targets, TaskLifecycle.cfg,
+#                            TaskCustody.cfg and MergeGate.cfg; see SKILL.md)
+#        check.sh --all      all three targets and every variants/*.cfg
 # One config: TLC checks every property in one run.  On a violation the run
 # is repeated once per PROPERTY line, because TLC names a violated invariant
 # but not a violated temporal property; each violated property is printed
@@ -62,7 +63,7 @@ path() {
 # check CONFIG: print each violated property and its path; record the names
 # in $meta/violated; return the first violation's status.
 check() {
-  local cfg=$1 all=$meta/all out=$meta/out first=0 status=0 rc prop name invariants
+  local cfg=$1 all=$meta/all out=$meta/out first=0 status=0 rc prop name
   : >"$meta/violated"
   if ! awk '
     { sub(/\\\*.*/, "") }
@@ -85,10 +86,9 @@ check() {
     echo "check.sh: TLC failed on $cfg with status $first" >&2
     return "$first"
   fi
-  invariants=$(sed -n 's/^[[:space:]]*INVARIANTS*[[:space:]]\{1,\}//p' "$cfg" | tr '\n' ' ')
   sed -n 's/^[[:space:]]*PROPERTY[[:space:]]\{1,\}\([A-Za-z0-9_]*\).*/\1/p' "$cfg" >"$meta/props"
   while read -r prop <&3; do
-    grep -Ev '^[[:space:]]*PROPERTY' "$cfg" >"$meta/one.cfg"
+    grep -Ev '^[[:space:]]*(PROPERTY|INVARIANTS?)[[:space:]]' "$cfg" >"$meta/one.cfg"
     printf 'PROPERTY %s\n' "$prop" >>"$meta/one.cfg"
     rc=0
     tlc "$meta/one.cfg" "$out" 1 || rc=$?
@@ -100,38 +100,49 @@ check() {
       echo "check.sh: TLC failed on $cfg ($prop) with status $rc" >&2
       return "$rc"
     fi
-    # A violated INVARIANT is named by TLC and fails every run: report it once.
-    name=$(sed -n 's/^Error: Invariant \([A-Za-z0-9_]*\) is violated\.$/\1/p' "$out")
-    if [ -n "$name" ] && [[ " $invariants " == *" $name "* ]]; then
-      prop=$name
-    else
-      name=
-    fi
     echo "$cfg: $prop violated (TLC status $rc)"
     path "$out"
     echo "$prop" >>"$meta/violated"
     [ "$status" -ne 0 ] || status=$rc
-    [ -z "$name" ] || break
   done 3<"$meta/props"
-  if [ "$status" -eq 0 ]; then
-    # No PROPERTY line failed alone, so an INVARIANT did: TLC names it.
-    status=0
-    tlc "$cfg" "$out" 1 || status=$?
-    echo "$cfg: violated (TLC status $status)"
+  # Each invariant runs alone, so one failure cannot hide or stand in for another.
+  sed -n 's/^[[:space:]]*INVARIANTS\{0,1\}[[:space:]]\{1,\}\([A-Za-z0-9_]*\).*/\1/p' "$cfg" >"$meta/invs"
+  while read -r name <&3; do
+    grep -Ev '^[[:space:]]*(PROPERTY|INVARIANTS?)[[:space:]]' "$cfg" >"$meta/inv.cfg"
+    printf 'INVARIANT %s\n' "$name" >>"$meta/inv.cfg"
+    rc=0
+    tlc "$meta/inv.cfg" "$out" 1 || rc=$?
+    if [ "$rc" -eq 0 ]; then
+      continue
+    fi
+    if [ "$rc" -ne 12 ] && [ "$rc" -ne 13 ]; then
+      tail -n 20 "$out" >&2
+      echo "check.sh: TLC failed on $cfg ($name) with status $rc" >&2
+      return "$rc"
+    fi
+    echo "$cfg: $name violated (TLC status $rc)"
     path "$out"
-    sed -n 's/^Error: Invariant \([A-Za-z0-9_]*\) is violated\.$/\1/p' "$out" >>"$meta/violated"
-  fi
+    echo "$name" >>"$meta/violated"
+    [ "$status" -ne 0 ] || status=$rc
+  done 3<"$meta/invs"
   return "$status"
 }
 
+targets=(TaskLifecycle.cfg TaskCustody.cfg MergeGate.cfg)
+
 if [ "${1:-}" != --all ]; then
+  [ "$#" -gt 0 ] || set -- "${targets[@]}"
   rc=0
-  check "${1:-TaskLifecycle.cfg}" || rc=$?
+  for cfg in "$@"; do
+    status=0
+    check "$cfg" || status=$?
+    [ "$rc" -ne 0 ] || rc=$status
+  done
   exit "$rc"
 fi
 
 failed=0
-for cfg in *.cfg variants/*.cfg; do
+for cfg in "${targets[@]}" variants/*.cfg; do
   want=$(sed -n 's/^\\\* Violates: \(.*\)\.$/\1/p' "$cfg" | tr ' ' '\n' | { grep -vx none || true; } | sort | tr '\n' ' ')
   rc=0
   check "$cfg" >"$meta/report" || rc=$?
