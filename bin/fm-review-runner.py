@@ -283,7 +283,9 @@ def report_format(head, items):
         "  The grade is Passed, Failed, Unverified or Blocked, as the assess-done-and-grade skill defines them,",
         "  or Planned for an item the contract marks after-merge (`Stage: after-merge`) whose evidence does not exist yet.",
         "  Grade each id exactly once. A PASS needs every other mandatory item Passed; when one can only be shown",
-        "  later and the contract does not mark it after-merge, return INCOMPLETE and name the item.",
+        "  later and the contract does not mark it after-merge, or when the source or execution evidence needed to",
+        "  verify a mandatory item due now is absent from this directory, grade it Unverified, return INCOMPLETE, and",
+        "  name the missing item or evidence.",
         "- One line for each of these facts, answered yes or no:",
         "  `loosens a deny or allow list: <yes|no>`",
         "  `widens what a guard permits: <yes|no>`",
@@ -298,7 +300,7 @@ def report_format(head, items):
     ])
 
 
-def prompt(harness, url, head, digest, closure, has_source=False, has_records=False, has_report=False):
+def prompt(harness, url, head, digest, closure, has_source=False, has_records=False, has_report=False, has_evidence=False):
     return "\n".join(line for line in (
         f"You are the independent reviewer of the pull request {url} at head {head}; you did not build it.",
         f"Before anything else, {harness.load} and follow it for the whole review.",
@@ -312,9 +314,13 @@ def prompt(harness, url, head, digest, closure, has_source=False, has_records=Fa
         if closure else "",
         f"- source/ is a clean read-only snapshot of the repository tree at exact head {head};"
         " use it for unchanged source context." if has_source else "",
+        "- evidence/ holds every staged task verification artifact from data/<task>/ (logs, screenshots, reports, receipts)."
+        if has_evidence else "",
         "- records.md is the task's execution and verification evidence record." if has_records else "",
         "- report.md is the task's report artifact." if has_report else "",
         "- review-rubric.md says how to weigh findings.",
+        "Never grade a mandatory item Passed when the evidence needed to verify it is absent from this directory:"
+        " grade that item Unverified, return VERDICT: INCOMPLETE, and name the missing evidence so the lane holds it.",
         "Review only: change nothing but review.md, and do not ask another model or agent to read for you.",
         "Write your report to review.md in exactly the format report-format.md gives.",
     ) if line)
@@ -406,6 +412,44 @@ def read_evidence(review_dir, home, task, name):
     return None
 
 
+def collect_task_evidence(review_dir, home, task):
+    """Return relpath -> bytes for every non-empty regular evidence file under data/<task>/ or review_dir/evidence/."""
+    collected = {}
+    roots = []
+    if home is not None and task:
+        roots.append(home.data / task)
+    roots.append(review_dir / "evidence")
+    skip_top = {"brief.md", "contract.md", "pr.diff", "ci-evidence.md", "closure-diff.patch",
+                "dod-items.txt", "review.md", "session-record.jsonl"}
+    for base in roots:
+        if not base.is_dir():
+            continue
+        base_real = os.path.realpath(base)
+        for root, dirs, filenames in os.walk(base, followlinks=False):
+            dirs[:] = sorted(d for d in dirs if not os.path.islink(os.path.join(root, d)))
+            for name in sorted(filenames):
+                full = Path(root) / name
+                if os.path.islink(full):
+                    continue
+                real = os.path.realpath(full)
+                if not (real == base_real or real.startswith(base_real + os.sep)):
+                    continue
+                rel = full.relative_to(base).as_posix()
+                if base == (home.data / task if (home is not None and task) else None) and rel in skip_top:
+                    continue
+                if rel in collected:
+                    continue
+                try:
+                    if not full.is_file():
+                        continue
+                    data = full.read_bytes()
+                except OSError:
+                    continue
+                if data:
+                    collected[rel] = data
+    return collected
+
+
 def stage(review_dir, diff, head, scratch, repo_root="", home=None, worktree=""):
     """(closure, staged, extras): write every input and the tracked skill read-only; staged maps each file to its sha256."""
     for name in ("contract.md", diff, "ci-evidence.md"):
@@ -414,6 +458,9 @@ def stage(review_dir, diff, head, scratch, repo_root="", home=None, worktree="")
     for source in [*SKILL_FILES.values(), RUBRIC]:
         if not source.is_file():
             raise Refused(f"the tracked {source.relative_to(REPO)} is missing; no review runs without it")
+    source_repo = resolve_source_repo(repo_root, head, worktree)
+    if source_repo is None:
+        raise Refused(f"cannot resolve exact-head source tree for {head} in {repo_root or worktree or '(no repo)'}")
     closure = (review_dir / "closure-diff.patch").is_file()
     sources = {**SKILL_FILES, "review-rubric.md": RUBRIC, "contract.md": review_dir / "contract.md",
                "pr.diff": review_dir / diff, "ci-evidence.md": review_dir / "ci-evidence.md",
@@ -426,6 +473,9 @@ def stage(review_dir, diff, head, scratch, repo_root="", home=None, worktree="")
         if data is not None:
             files[name] = data
             extras.add(name)
+    for rel, data in collect_task_evidence(review_dir, home, task).items():
+        files[f"evidence/{rel}"] = data
+        extras.add("evidence")
     try:
         items = (review_dir / "dod-items.txt").read_text(encoding="utf-8").splitlines()
     except (OSError, UnicodeError):
@@ -438,15 +488,13 @@ def stage(review_dir, diff, head, scratch, repo_root="", home=None, worktree="")
         path.write_bytes(data)
         path.chmod(0o444)
         staged[target] = hashlib.sha256(data).hexdigest()
-    # The skill's directories are read-only too; the scratch root stays writable for review.md.
+    # The skill's and evidence directories are read-only too; the scratch root stays writable for review.md.
     for target in list(staged):
         for directory in (scratch / target).relative_to(scratch).parents:
             if str(directory) != ".":
                 (scratch / directory).chmod(0o555)
-    source_repo = resolve_source_repo(repo_root, head, worktree)
-    if source_repo is not None:
-        stage_source(source_repo, head, scratch, staged)
-        extras.add("source")
+    stage_source(source_repo, head, scratch, staged)
+    extras.add("source")
     return closure, staged, extras
 
 
@@ -516,7 +564,8 @@ def review(argv):
         command, env = harness.command(
             scratch, model, str(entry.get("effort") or ""),
             prompt(harness, url, head, staged["contract.md"], closure,
-                   has_source="source" in extras, has_records="records.md" in extras, has_report="report.md" in extras),
+                   has_source="source" in extras, has_records="records.md" in extras,
+                   has_report="report.md" in extras, has_evidence="evidence" in extras),
         )
         rc, output = launch(command, env, scratch)
         sys.stderr.write(output[-3000:])
