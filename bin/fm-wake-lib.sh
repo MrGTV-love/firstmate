@@ -264,6 +264,26 @@ fm_watcher_beacon_fresh() {
   [ "$age" -ge 0 ] && [ "$age" -lt "$grace" ]
 }
 
+# fm_memory_health_claim <state> <interval>
+# The root home's periodic host memory probe (bin/fm-mem-guard.sh probe) is due
+# when now has reached the epoch in <state>/.memory-health-next; an absent or
+# malformed file is due. A due claim advances that file to now + interval and
+# succeeds; a call before the deadline fails and changes nothing. bin/fm-watch.sh
+# and bin/fm-watchdog-check.sh are the two callers, so one deadline schedules the
+# probe whether or not a session is live. The claim takes no lock: two callers
+# racing within one write can both run a probe, which is harmless because the
+# probe serializes its own alarm marker.
+fm_memory_health_claim() {
+  local file="$1/.memory-health-next" now next=0
+  fm_epoch_seconds_to now
+  if [ -r "$file" ]; then
+    IFS= read -r next < "$file" || next=0
+    case "$next" in ''|*[!0-9]*) next=0 ;; esac
+  fi
+  [ "$now" -ge "$next" ] || return 1
+  printf '%s\n' "$((now + $2))" > "$file.tmp.$$" && mv -f "$file.tmp.$$" "$file"
+}
+
 # fm_watcher_beacon_age <state>
 # Print the beacon's age in whole seconds. Prints nothing and fails when the
 # beacon is absent or its mtime cannot be read.

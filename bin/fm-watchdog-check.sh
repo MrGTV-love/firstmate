@@ -58,11 +58,20 @@
 # FM_WATCHDOG_ALARM_INTERVAL_SECS (default 3600). A healthy or idle verdict
 # clears the episode.
 #
+# Before the verdict, every check also runs the root home's host memory probe
+# (bin/fm-mem-guard.sh probe) when fm_memory_health_claim finds it due at the
+# watcher's check cadence (FM_CHECK_INTERVAL, default 300). The watcher and
+# this check share that one deadline, so the probe keeps recording readings and
+# queueing its memory-health wakes while no session or watcher runs. The probe
+# is bounded by FM_WATCHDOG_STEP_SECS and logged; its result never changes the
+# verdict or the exit status, and a non-root home's probe does nothing.
+#
 # Exit 0: healthy, idle, recovered, or waiting out the retry interval.
 # Exit 1: still unhealthy after an attempt, including a no-op. Exit 2: usage.
 # State: state/.watchdog-episode (attempt count and times), state/.watchdog.log
 # (bounded), state/.watchdog.lock, and state/.watchdog-progress (identity-bound
-# CPU/beacon samples). Nothing outside this home is touched.
+# CPU/beacon samples), plus the memory probe's own records named in the
+# bin/fm-mem-guard.sh header. Nothing outside this home is touched.
 #
 # Test seams, honored only when FM_TEST_SEAM=1: FM_WATCHDOG_ARM replaces
 # bin/fm-watch-arm.sh and FM_WATCHDOG_NOW replaces the clock.
@@ -72,7 +81,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 FM_ROOT="${FM_ROOT_OVERRIDE:-$(cd "$SCRIPT_DIR/.." && pwd)}"
 FM_HOME="${FM_HOME:-${FM_ROOT_OVERRIDE:-$FM_ROOT}}"
 
-usage() { sed -n '2,63p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,77p' "$0" | sed 's/^# \{0,1\}//'; }
 
 case "${1:-}" in
   '') ;;
@@ -117,6 +126,8 @@ RETRY_SECS=$(positive_int "${FM_WATCHDOG_RETRY_SECS:-}" 240)
 ALARM_AFTER=$(positive_int "${FM_WATCHDOG_ALARM_AFTER:-}" 2)
 ALARM_INTERVAL=$(positive_int "${FM_WATCHDOG_ALARM_INTERVAL_SECS:-}" 3600)
 STEP_BOUND=$(positive_int "${FM_WATCHDOG_STEP_SECS:-}" 60)
+CHECK_INTERVAL=$(positive_int "${FM_CHECK_INTERVAL:-}" 300)
+MEMORY_HEALTH_BIN=${FM_MEMORY_GUARD_BIN:-$SCRIPT_DIR/fm-mem-guard.sh}
 LOG="$STATE/.watchdog.log"
 EPISODE="$STATE/.watchdog-episode"
 LOCKDIR="$STATE/.watchdog.lock"
@@ -364,9 +375,18 @@ watchdog_main() {
   return 1
 }
 
+memory_health_probe() {
+  fm_memory_health_claim "$STATE" "$CHECK_INTERVAL" || return 0
+  fm_run_timed "$STEP_BOUND" env FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" \
+    "$MEMORY_HEALTH_BIN" probe </dev/null >/dev/null 2>> "$LOG" \
+    || log "memory probe exited non-zero"
+  return 0
+}
+
 if ! fm_lock_try_acquire "$LOCKDIR" identity; then
   echo "watchdog: another check is running"
   exit 0
 fi
 trap 'fm_lock_release "$LOCKDIR"' EXIT
+memory_health_probe
 watchdog_main

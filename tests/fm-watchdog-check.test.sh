@@ -655,6 +655,86 @@ STUB
   pass "uninstall boots the agent out and deletes its plist"
 }
 
+# An idle home: the memory probe still runs on the shared deadline, once per
+# interval, and its result never changes the verdict.
+test_due_memory_probe_runs_without_a_session() {
+  local home dir next now
+  home=$(make_home memprobe dead)
+  dir=$(dirname "$home")
+  rm -f "$home/state/task.meta"
+  write_stubs "$home" "$(healing_resume "$home")"
+  cat > "$dir/mem.sh" <<STUB
+#!/bin/sh
+echo "\$1 \$FM_HOME \$FM_STATE_OVERRIDE" >> "$dir/mem.calls"
+exit 3
+STUB
+  chmod +x "$dir/mem.sh"
+  run_check "$home" FM_MEMORY_GUARD_BIN="$dir/mem.sh" FM_CHECK_INTERVAL=600
+  expect_code 0 "$CODE" "idle exit with a failing probe"
+  assert_contains "$OUT" "watchdog: idle" "a failing probe leaves the idle verdict"
+  assert_equals "probe $home $home/state" "$(cat "$dir/mem.calls")" "the due probe runs in this home"
+  assert_contains "$(cat "$home/state/.watchdog.log")" "memory probe exited non-zero" "a failing probe is logged"
+  next=$(cat "$home/state/.memory-health-next")
+  now=$(date +%s)
+  [ "$next" -ge $((now + 590)) ] && [ "$next" -le $((now + 600)) ] \
+    || fail "the claim advances the deadline by the interval (next=$next now=$now)"
+  run_check "$home" FM_MEMORY_GUARD_BIN="$dir/mem.sh" FM_CHECK_INTERVAL=600
+  assert_equals 1 "$(wc -l < "$dir/mem.calls" | tr -d ' ')" "a probe that is not due does not run"
+  printf '%s\n' "$((now - 1))" > "$home/state/.memory-health-next"
+  run_check "$home" FM_MEMORY_GUARD_BIN="$dir/mem.sh"
+  assert_equals 2 "$(wc -l < "$dir/mem.calls" | tr -d ' ')" "a passed deadline runs the probe again"
+  pass "the watchdog runs a due memory probe once per interval without a session and ignores its failure"
+}
+
+test_hung_memory_probe_is_bounded() {
+  local home dir started
+  home=$(make_home memhang dead)
+  dir=$(dirname "$home")
+  rm -f "$home/state/task.meta"
+  write_stubs "$home" "$(healing_resume "$home")"
+  printf '#!/bin/sh\nexec /bin/sleep 60\n' > "$dir/mem.sh"
+  chmod +x "$dir/mem.sh"
+  started=$SECONDS
+  run_check "$home" FM_MEMORY_GUARD_BIN="$dir/mem.sh" FM_WATCHDOG_STEP_SECS=2
+  expect_code 0 "$CODE" "idle exit with a hung probe"
+  assert_contains "$OUT" "watchdog: idle" "a hung probe leaves the idle verdict"
+  [ $((SECONDS - started)) -lt 30 ] || fail "a hung probe must be stopped at the step bound"
+  pass "a hung memory probe is stopped at the watchdog step bound"
+}
+
+# The real probe, fed native fixtures, queues its wakes in an idle home's own
+# queue: the uncalibrated alarm and a completed outside evidence capture. An
+# unread wake needs a session, so the same check then reads session-missing
+# and runs the resume command, which is how the wake reaches a session.
+test_real_probe_queues_memory_wakes_without_a_session() {
+  local home dir native gib=1073741824 queue
+  home=$(make_home memreal dead)
+  dir=$(dirname "$home")
+  rm -f "$home/state/task.meta"
+  # shellcheck disable=SC2016 # The resume command expands FM_WATCHDOG_REASON itself.
+  write_stubs "$home" "$(printf 'echo "$FM_WATCHDOG_REASON" >> "%s/resume.calls"' "$dir")"
+  native="$dir/native"
+  mkdir -p "$native" "$dir/captures/20261206T000000Z-pid1-x-1g"
+  : > "$dir/captures/20261206T000000Z-pid1-x-1g/COMPLETE"
+  printf '%s\n1\ntotal = 3072.00M used = 1565.88M free = 1506.12M\n' "$((32 * gib))" > "$native/sysctl"
+  printf 'Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free: 1000.\nPages speculative: 100.\nAnonymous pages: 1048576.\nFile-backed pages: 523188.\nPages purgeable: 100.\nPages occupied by compressor: 32768.\n' > "$native/vm_stat"
+  printf '[{"pid":101,"ppid":1,"comm":"xprotectd","started":"start-101","rss_bytes":%s,"fleet":false,"run":null}]\n' "$gib" > "$native/processes.json"
+  printf '%s\n' "$dir/captures" > "$home/config/memory-evidence-dirs"
+  run_check "$home" FM_MEMORY_GUARD_BIN="$ROOT/bin/fm-mem-guard.sh" FM_MEMORY_FIXTURE_DIR="$native"
+  expect_code 1 "$CODE" "an unread memory wake with no session is unhealthy"
+  assert_contains "$OUT" "watchdog: session-missing" "the queued memory wake needs a session"
+  assert_equals session-missing "$(cat "$dir/resume.calls")" "the resume command runs for the queued memory wake"
+  queue=$(cat "$home/state/.wake-queue" 2>/dev/null || true)
+  assert_contains "$queue" "memory-health-uncalibrated" "the real probe queues its uncalibrated wake with no session"
+  assert_contains "$queue" "completed the evidence capture $dir/captures/20261206T000000Z-pid1-x-1g" \
+    "the real probe reports the completed capture"
+  [ -s "$home/state/memory-readings.jsonl" ] || fail "the real probe records a reading"
+  pass "a real memory probe run by the watchdog queues memory-health wakes in an idle home and resumes the session for them"
+}
+
+test_due_memory_probe_runs_without_a_session
+test_hung_memory_probe_is_bounded
+test_real_probe_queues_memory_wakes_without_a_session
 test_fresh_state_does_nothing
 test_idle_home_does_nothing
 test_missing_home_is_idle

@@ -475,4 +475,51 @@ with tempfile.TemporaryDirectory(prefix="fm-memory-admission-") as temp:
     report = call("admit", code=75, environ=fp_env)
     assert any("invalid process census" in e for e in report["errors"]), report
     print("ok - probes fill root daemons' physical footprints from top; a pressure deferral names the largest, joining the latest probe, however far back, only by pid and exact start time; footprints never change admission")
+
+    # Outside evidence: a completed capture that matches its directory's glob
+    # wakes once; incomplete, unmatched and already reported folders stay quiet.
+    facts()
+    config = home / "config"
+    config.mkdir(exist_ok=True)
+    evidence = home / "fseventsd capture"
+    evidence.mkdir()
+    for name in ("20261206T000000Z-pid1-x-baseline", "20261206T010000Z-pid1-x-1g"):
+        (evidence / name).mkdir()
+    (evidence / "20261206T000000Z-pid1-x-baseline" / "COMPLETE").touch()
+    call("probe")
+    assert not (state / ".memory-evidence-seen").exists()
+    before = rows("memory-health-evidence")
+    (config / "memory-evidence-dirs").write_text(f"# collector captures\n\n{evidence}\t*-[0-9]g\n")
+    call("probe")
+    assert rows("memory-health-evidence") == before, queue()
+    (evidence / "20261206T010000Z-pid1-x-1g" / "COMPLETE").touch()
+    call("probe")
+    assert rows("memory-health-evidence") == before + 1
+    assert f"completed the evidence capture {evidence}/20261206T010000Z-pid1-x-1g;" in queue()
+    assert "restarting any system daemon requires the captain's decision" in queue()
+    call("probe")
+    assert rows("memory-health-evidence") == before + 1
+    (evidence / "20261206T020000Z-pid1-x-8g").mkdir()
+    (evidence / "20261206T020000Z-pid1-x-8g" / "COMPLETE").touch()
+    call("probe")
+    assert rows("memory-health-evidence") == before + 2
+    assert f"{evidence}/20261206T020000Z-pid1-x-8g;" in queue()
+    print("ok - a completed outside capture matching its directory's glob wakes once; incomplete, unmatched and reported captures stay quiet")
+
+    # A configured directory that cannot be read wakes once per episode; a
+    # relative path is never trusted as a location.
+    missing = home / "not-yet"
+    (config / "memory-evidence-dirs").write_text(f"{evidence}\t*-[0-9]g\n{missing}\nrelative/dir")
+    call("probe")
+    assert rows("memory-health-evidence") == before + 4, queue()
+    assert f"evidence directory {missing} from" in queue() and "evidence directory relative/dir from" in queue()
+    call("probe")
+    assert rows("memory-health-evidence") == before + 4
+    missing.mkdir()
+    call("probe")
+    missing.rmdir()
+    call("probe")
+    assert rows("memory-health-evidence") == before + 5
+    assert rows("memory-health-evidence") == queue().count("check: memory-health: an outside") + queue().count("check: memory-health: evidence directory")
+    print("ok - a missing, unreadable or relative evidence directory wakes once per episode and again after it recovers and fails")
 PY
