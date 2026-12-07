@@ -8,8 +8,6 @@ set -u
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 HERDR_LAB_HELPER=${HERDR_LAB_HELPER:-$ROOT/bin/fm-herdr-lab.sh}
-# shellcheck source=bin/fm-timeout-lib.sh
-. "$ROOT/bin/fm-timeout-lib.sh"
 
 fail() { printf 'not ok - %s\n' "$1" >&2; cleanup_all; exit 1; }
 pass() { printf 'ok - %s\n' "$1"; }
@@ -492,13 +490,11 @@ EOF
   bash -c '. "$1/tests/lib.sh" && fm_test_contract_brief "$2"' _ "$ROOT" "$home/data/$id/brief.md"
 }
 
-spawn_task() {  # <id> <home> <project> [extra fm-spawn args...]; SPAWN_DEADLINE_SECONDS bounds the run
+spawn_task() {  # <id> <home> <project> [extra fm-spawn args...]
   local id=$1 home=$2 project=$3
   shift 3
-  local -a deadline_cmd=()
-  [ -z "${SPAWN_DEADLINE_SECONDS:-}" ] || deadline_cmd=(fm_run_timed "$SPAWN_DEADLINE_SECONDS")
   FM_GATE_REFUSE_BYPASS=1 FM_SPAWN_NO_GUARD=1 FM_HOME="$home" FM_ROOT_OVERRIDE="$FIXTURE_ROOT" \
-    ${deadline_cmd[@]+"${deadline_cmd[@]}"} "$FIXTURE_ROOT/bin/fm-spawn.sh" "$id" "$project" "sh -c 'exec sleep 86400'" \
+    "$FIXTURE_ROOT/bin/fm-spawn.sh" "$id" "$project" "sh -c 'exec sleep 86400'" \
     --mode no-mistakes --yolo off --backend herdr "$@"
 }
 
@@ -820,7 +816,7 @@ ROOT="$ROOT" READY="$LOCK_CONTENTION_READY" RELEASE="$LOCK_CONTENTION_RELEASE" \
   . "$ROOT/bin/fm-wake-lib.sh"
   fm_lock_try_acquire "$LOCK" || exit 1
   : > "$READY"
-  while [ ! -e "$RELEASE" ] && [ "$SECONDS" -lt "${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ]; do sleep 0.05; done
+  while [ ! -e "$RELEASE" ] && [ "$SECONDS" -lt "${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ]; do sleep 0.05; done  # fixed-wait: pacing - leak cap for the lock holder; the release file ends it
   fm_lock_release "$LOCK"
 ' &
 LOCK_CONTENTION_OWNER_PID=$!
@@ -1253,7 +1249,7 @@ ROOT="$ROOT" READY="$CROSS_LOCK_READY" RELEASE="$CROSS_LOCK_RELEASE" LOCK="$CROS
   . "$ROOT/bin/fm-wake-lib.sh"
   fm_lock_try_acquire "$LOCK" || exit 1
   : > "$READY"
-  while [ ! -e "$RELEASE" ] && [ "$SECONDS" -lt "${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ]; do sleep 0.05; done
+  while [ ! -e "$RELEASE" ] && [ "$SECONDS" -lt "${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ]; do sleep 0.05; done  # fixed-wait: pacing - leak cap for the lock holder; the release file ends it
   fm_lock_release "$LOCK"
 ' &
 CROSS_LOCK_PID=$!
@@ -1553,11 +1549,9 @@ LOCK_WAIT_HOLDER_PID=$!
 while [ ! -e "$LOCK_WAIT_READY" ] && kill -0 "$LOCK_WAIT_HOLDER_PID" 2>/dev/null; do sleep 0.01; done
 [ -e "$LOCK_WAIT_READY" ] || fail "could not hold the session presentation lock for resume lock-wait"
 
-LOCK_WAIT_DEADLINE_SECONDS=$((LOCK_WAIT_HOLD_SECONDS + 60))
 LOCK_WAIT_FOCUS=$(focus_snapshot)
 LOCK_WAIT_START=$(date +%s)
-if SPAWN_DEADLINE_SECONDS=$LOCK_WAIT_DEADLINE_SECONDS \
-    spawn_task "$LOCK_WAIT_ID" "$HOME_DIR" "$RECOVERY_PROJECT_DIR" --herdr-resume-lock-wait \
+if spawn_task "$LOCK_WAIT_ID" "$HOME_DIR" "$RECOVERY_PROJECT_DIR" --herdr-resume-lock-wait \
     > "$TMP_ROOT/lock-wait-resume.out" 2> "$TMP_ROOT/lock-wait-resume.err"; then
   LOCK_WAIT_STATUS=0
 else
@@ -1566,9 +1560,6 @@ fi
 LOCK_WAIT_ELAPSED=$(( $(date +%s) - LOCK_WAIT_START ))
 wait "$LOCK_WAIT_HOLDER_PID" || fail "resume lock-wait lock holder failed"
 LOCK_WAIT_HOLDER_PID=
-if [ "$LOCK_WAIT_STATUS" -eq 124 ]; then
-  fail "opt-in resumed recovery hung for over ${LOCK_WAIT_DEADLINE_SECONDS}s instead of waiting out a ${LOCK_WAIT_HOLD_SECONDS}s session lock hold"
-fi
 [ "$LOCK_WAIT_STATUS" -eq 0 ] \
   || fail "opt-in resumed identity refused instead of waiting out session lock contention: $(cat "$TMP_ROOT/lock-wait-resume.err")"
 [ "$LOCK_WAIT_ELAPSED" -ge $((LOCK_WAIT_HOLD_SECONDS - 5)) ] \
@@ -1676,9 +1667,7 @@ ln -s "$DUP_PYTHON_BIN" "$DUP_AGENT_DIR/codex" || fail "could not name the dupli
 lab pane run "$DUP1_PANE" "'$DUP_AGENT_DIR/codex' -c 'import time; time.sleep(600)'" >/dev/null \
   || fail "could not start the duplicate-live-agent risk fixture"
 DUP_AGENT_STATE=
-for _ in $(seq 1 100); do
-  DUP_AGENT_STATE=$(fm_backend_herdr_pane_process_state "$HERDR_LAB_SESSION" "$DUP1_PANE")
-  [ "$DUP_AGENT_STATE" != agent ] || break
+until DUP_AGENT_STATE=$(fm_backend_herdr_pane_process_state "$HERDR_LAB_SESSION" "$DUP1_PANE"); [ "$DUP_AGENT_STATE" = agent ]; do
   sleep 0.1
 done
 [ "$DUP_AGENT_STATE" = agent ] || fail "the duplicate pane never ran its agent stand-in (state: $DUP_AGENT_STATE)"

@@ -55,6 +55,7 @@ The shared no-mistakes gate lifecycle boundary is summarized in [architecture.md
 | `fm-install-treehouse.sh`| Install CI's exact-version Treehouse pin for real-Herdr E2E that needs spawn worktrees |
 | `fm-herdr-ci-cleanup.sh` | Snapshot and tear down only job-owned `fm-lab-*` sessions in the Herdr CI lane       |
 | `fm-test-run.sh`         | Behavior-test runner: selection, portable lanes, bounded concurrency, budgets, coverage guard, timing/JSON; refuses to execute in the repository primary checkout when `FM_TASK_ID` marks a task worker |
+| [`fm-test-fixed-waits.py`](../bin/fm-test-fixed-waits.py) | List and refuse fixed wall-clock bounds that decide a test's positive outcome; `fm-lint.sh` runs its check, and its header owns the patterns and annotations |
 | [`fm-test-reap-orphans.sh`](../bin/fm-test-reap-orphans.sh) | Reap processes provably owned by an ended lab or test run; its header owns the safety contract |
 | [`fm-scratch-legacy-reap.sh`](../bin/fm-scratch-legacy-reap.sh) | One-time removal of old unowned scratch entries from before `fm-scratch-lib.sh` in the directory named by the required `--tmpdir`; dry run unless `--apply` |
 | `fm-test-isolation-proof.sh` | Concurrent isolation harness and portable candidate set owner |
@@ -74,6 +75,7 @@ The shared no-mistakes gate lifecycle boundary is summarized in [architecture.md
 | `fm-guard-lint.sh`       | Validate the guard registry against the nine spec rules, require every refusal site to map to a guard, and enforce the shrink-only allowlist ([spec](guard-spec.md)) |
 | `fm-guard-sites.py`      | Enumerate every refusal site in the runtime code and map each to a registry entry for `fm-guard-lint.sh` ([signatures](guard-spec.md#refusal-sites)) |
 | `fm-guard-refcheck.sh`   | Prove every wired hook path resolves, every registry path exists, and no retired guard is referenced live |
+| [`fm-pr-guards.sh`](../bin/fm-pr-guards.sh) | Run the test-size, guard-reference, guard-registry and touched-guard checks as one entrypoint for the no-mistakes lint step and CI's `Test coverage guard` job; its header owns the checks and the base |
 | `fm-guard-event.sh`      | Append one guard decision event per call, never influencing the decision it records |
 | `fm-home-write.sh`       | Write one untracked, gitignored record under `$FM_HOME/data/` when a background session's worktree guard refuses Write and Edit there; refuses every other target unchanged |
 | `fm-home-write.py`       | The engine behind `fm-home-write.sh`                                                 |

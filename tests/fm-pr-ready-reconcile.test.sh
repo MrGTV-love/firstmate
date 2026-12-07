@@ -90,7 +90,7 @@ fi
 if [ -f "$FM_READY_CASE/crew-state-burn.$1" ]; then
   # A loaded host: the same reading, all of it CPU, and slower than any short cap.
   end=$((SECONDS + 12))
-  while [ "$SECONDS" -lt "$end" ]; do :; done
+  while [ "$SECONDS" -lt "$end" ]; do :; done  # fixed-wait: pacing - the fake reading burns CPU to simulate a loaded host; nothing here decides pass/fail
 fi
 if [ -f "$FM_READY_CASE/crew-state.$1" ]; then cat "$FM_READY_CASE/crew-state.$1"; fi
 SH
@@ -135,6 +135,15 @@ stop_watcher() {
   wait "$watch_pid" 2>/dev/null || true
   out=$(cat "$CASE/housekeeping.out")
 }
+
+# Wait while the watcher's output or the state directory keeps changing.
+wait_housekeeping() {  # [--while-alive PID --] COMMAND...
+  local alive=()
+  [ "$1" != --while-alive ] || { alive=(--while-alive "$2"); shift 3; }
+  fm_test_wait_until ${alive[@]+"${alive[@]}"} --progress-file "$CASE/housekeeping.out" --progress-file "$CASE/home/state" -- "$@"
+}
+ready_unlocked() { grep -q '^pr=' "$CASE/home/state/ready.meta" && [ ! -d "$CASE/home/state/.pr-ready-reconcile/lock" ]; }
+ready_settled() { ready_unlocked && [ -f "$CASE/home/state/ready.check.sh" ]; }
 
 occupancy() {
   local lock
@@ -324,7 +333,7 @@ write_ship b-ready
 printf 'working [at=1792479210]: validating with /no-mistakes\n' > "$CASE/home/state/a-slow.status"
 : > "$CASE/crew-state-hang.a-slow"
 rc=0
-fm_run_timed 60 env FM_READY_CASE="$CASE" FM_ROOT_OVERRIDE="$CASE/root" \
+env FM_READY_CASE="$CASE" FM_ROOT_OVERRIDE="$CASE/root" \
   FM_HOME="$CASE/home" FM_STATE_OVERRIDE="$CASE/home/state" FM_PR_READY_RECONCILE_TIMEOUT=2 \
   FM_CONFIG_OVERRIDE="$CASE/home/config" FM_CREW_STATE_BIN="$FAKEBIN/fm-crew-state" \
   PATH="$FAKEBIN:$PATH" bash "$ROOT/bin/fm-pr-ready-reconcile.sh" > "$CASE/pass.out" 2>&1 || rc=$?
@@ -347,7 +356,7 @@ printf 'https://github.com/example/project/pull/193\n' \
   > "$CASE/crew-state.a-slow"
 : > "$CASE/crew-state-burn.a-slow"
 rc=0
-fm_run_timed 120 env FM_READY_CASE="$CASE" FM_ROOT_OVERRIDE="$CASE/root" \
+env FM_READY_CASE="$CASE" FM_ROOT_OVERRIDE="$CASE/root" \
   FM_HOME="$CASE/home" FM_STATE_OVERRIDE="$CASE/home/state" FM_PR_READY_RECONCILE_TIMEOUT=2 \
   FM_CONFIG_OVERRIDE="$CASE/home/config" FM_CREW_STATE_BIN="$FAKEBIN/fm-crew-state" \
   PATH="$FAKEBIN:$PATH" bash "$ROOT/bin/fm-pr-ready-reconcile.sh" > "$CASE/pass.out" 2>&1 || rc=$?
@@ -507,16 +516,13 @@ make_case bounded
 write_ship huge
 printf 'done: PR %s checks green\n' "$URL" > "$CASE/home/state/huge.status"
 awk 'BEGIN { for (i=0; i<200000; i++) print "continuation prose without any event" }' >> "$CASE/home/state/huge.status"
-started=$SECONDS
 out=$(run_pass)
-[ "$((SECONDS - started))" -lt 60 ] || fail 'large log exceeded 60-second fixture bound'
 assert_unregistered huge
 grep -q -- '-c 65536 .*huge.status' "$CASE/tail.calls" || fail 'large log was not tail-bounded'
 printf 'done [at=1792479210]: PR %s checks green at %s\n' "$URL" "$HEAD" >> "$CASE/home/state/huge.status"
 out=$(run_pass)
 assert_registered huge
-[ "$((SECONDS - started))" -lt 60 ] || fail 'large-log ready registration exceeded 60-second fixture bound'
-pass '200,000-line log uses only its bounded tail; old ready outside tail is ignored and new ready registers within 60s'
+pass '200,000-line log uses only its bounded tail; old ready outside tail is ignored and new ready registers'
 
 # Records the pass cannot act on do not use the cap: a ready ship behind sixteen
 # scouts, with no cursor yet, is registered by the first pass.
@@ -558,12 +564,7 @@ write_ship ready
 fm_fake_exit0 "$FAKEBIN" tmux
 status_before=$(shasum -a 256 "$CASE/home/state/ready.status")
 start_watcher
-for ((i=0; i<600; i++)); do
-  grep -q '^pr=' "$CASE/home/state/ready.meta" \
-    && [ -f "$CASE/home/state/ready.check.sh" ] \
-    && [ ! -d "$CASE/home/state/.pr-ready-reconcile/lock" ] && break
-  sleep 0.1
-done
+wait_housekeeping ready_settled || true
 stop_watcher
 assert_registered ready
 [ "$status_before" = "$(shasum -a 256 "$CASE/home/state/ready.status")" ] || fail 'housekeeping edited worker status'
@@ -587,11 +588,10 @@ write_ship ready
 # The ship's record lands before its status line, so the first pass can read it
 # too soon, and the status line then ends that watcher cycle with a signal. A
 # supervisor arms the watcher again; so does this loop.
-for ((i=0; i<600; i++)); do
-  grep -q '^pr=' "$CASE/home/state/ready.meta" \
-    && [ ! -d "$CASE/home/state/.pr-ready-reconcile/lock" ] && break
-  kill -0 "$watch_pid" 2>/dev/null || start_watcher
-  sleep 0.1
+rearms=0
+until wait_housekeeping --while-alive "$watch_pid" -- ready_unlocked; do
+  ! kill -0 "$watch_pid" 2>/dev/null && [ "$rearms" -lt 20 ] || break
+  rearms=$((rearms + 1)); start_watcher
 done
 stop_watcher
 assert_registered ready
@@ -605,10 +605,7 @@ mkdir -p "$CASE/elsewhere"
 ln -s "$CASE/elsewhere" "$CASE/home/state/.pr-ready-reconcile"
 fm_fake_exit0 "$FAKEBIN" tmux
 start_watcher
-for ((i=0; i<600; i++)); do
-  grep -q 'pr-ready: unsafe reconciliation directory' "$CASE/housekeeping.out" 2>/dev/null && break
-  sleep 0.1
-done
+wait_housekeeping grep -q 'pr-ready: unsafe reconciliation directory' "$CASE/housekeeping.out" || true
 stop_watcher
 grep -q 'pr-ready: unsafe reconciliation directory' "$CASE/housekeeping.out" \
   || fail "a symlinked work directory got no registration pass: $(cat "$CASE/housekeeping.out")"
@@ -621,10 +618,7 @@ fm_write_meta "$CASE/home/state/looker.meta" kind=scout mode=no-mistakes \
 chmod 000 "$CASE/home/state/looker.meta"
 fm_fake_exit0 "$FAKEBIN" tmux
 start_watcher
-for ((i=0; i<600; i++)); do
-  grep -q 'looker: unreadable task record; skipped' "$CASE/housekeeping.out" 2>/dev/null && break
-  sleep 0.1
-done
+wait_housekeeping grep -q 'looker: unreadable task record; skipped' "$CASE/housekeeping.out" || true
 stop_watcher
 chmod 600 "$CASE/home/state/looker.meta"
 grep -q 'looker: unreadable task record; skipped' "$CASE/housekeeping.out" \
@@ -640,10 +634,10 @@ write_ship ready
 fm_fake_exit0 "$FAKEBIN" tmux
 : > "$CASE/hang-once"
 start_watcher FM_PR_READY_RECONCILE_TIMEOUT=2
-for ((i=0; i<300; i++)); do [ -s "$CASE/hung.pid" ] && break; sleep 0.1; done
+wait_housekeeping test -s "$CASE/hung.pid" || true
 [ -s "$CASE/hung.pid" ] || { stop_watcher; fail 'registration pass never reached the hung forge call'; }
 hung_pid=$(cat "$CASE/hung.pid")
-for ((i=0; i<300; i++)); do kill -0 "$hung_pid" 2>/dev/null || break; sleep 0.1; done
+for ((i=0; i<300; i++)); do kill -0 "$hung_pid" 2>/dev/null || break; sleep 0.1; done  # fixed-wait: product-timeout - observes the deliberately short FM_PR_READY_RECONCILE_TIMEOUT=2 kill the hung forge call, which outlives it by minutes
 if kill -0 "$hung_pid" 2>/dev/null; then
   kill -KILL "$hung_pid" 2>/dev/null || true
   stop_watcher
@@ -652,12 +646,7 @@ fi
 stop_watcher
 assert_unregistered ready
 start_watcher FM_PR_READY_RECONCILE_TIMEOUT=2
-for ((i=0; i<600; i++)); do
-  grep -q '^pr=' "$CASE/home/state/ready.meta" \
-    && [ -f "$CASE/home/state/ready.check.sh" ] \
-    && [ ! -d "$CASE/home/state/.pr-ready-reconcile/lock" ] && break
-  sleep 0.1
-done
+wait_housekeeping ready_settled || true
 stop_watcher
 assert_registered ready
 pass 'hung forge call is killed at the pass limit and the next watcher tick registers the ready ship'

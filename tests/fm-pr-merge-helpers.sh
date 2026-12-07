@@ -181,6 +181,39 @@ write_github_rollup_json() {
 JSON
 }
 
+# Real git histories model squash landing a predecessor without preserving its
+# identity. No head push is needed when the successor's tested tree is unchanged.
+make_tested_train() {
+  local case_dir=$1 repo=$1/wt base predecessor head tip tree
+  base=$(git -C "$repo" rev-parse HEAD)
+  printf 'first train\n' > "$repo/first"
+  git -C "$repo" add first
+  git -C "$repo" commit -qm predecessor
+  predecessor=$(git -C "$repo" rev-parse HEAD)
+  printf 'second train\n' > "$repo/second"
+  git -C "$repo" add second
+  git -C "$repo" commit -qm successor
+  head=$(git -C "$repo" rev-parse HEAD)
+  tree=$(git -C "$repo" rev-parse 'HEAD^{tree}')
+  git -C "$repo" checkout -q --detach "$base"
+  git -C "$repo" merge --squash "$predecessor" >/dev/null
+  git -C "$repo" commit -qm 'land predecessor'
+  tip=$(git -C "$repo" rev-parse HEAD)
+  git -C "$repo" checkout -q --detach "$head"
+  git -C "$repo" update-ref refs/remotes/origin/fm/fixture "$head"
+  add_gh_mocks "$case_dir" "$head"
+  write_github_compare "$case_dir" "$tip" "$base" 1
+  printf '{"total_count":1,"check_runs":[{"id":7,"name":"ci","head_sha":"%s","details_url":"https://github.com/example/repo/actions/runs/12/job/7","app":{"id":15368,"slug":"github-actions"}}]}\n' "$head" > "$case_dir/github-runs.json"
+  printf '{"id":7,"run_id":12,"run_attempt":1,"name":"ci","check_run_url":"https://api.github.com/repos/example/repo/check-runs/7"}\n' > "$case_dir/job.json"
+  printf '{"id":12,"run_attempt":1,"event":"pull_request","head_sha":"%s"}\n' "$head" > "$case_dir/run.json"
+  write_tested_artifact "$case_dir" "$tree" "$base"
+}
+
+write_tested_artifact() {
+  printf '{"total_count":1,"artifacts":[{"name":"fm-tested-tree-%s-base-%s-attempt-1","expired":false,"workflow_run":{"id":12,"head_sha":"%s"}}]}\n' \
+    "$2" "$3" "$(cat "$1/github-head")" > "$1/artifacts.json"
+}
+
 assert_logged_gh_merge() {
   local case_dir=$1 number=$2 repo=$3 head line extra=
   shift 3
@@ -1257,21 +1290,24 @@ auto_dump() {  # <case_dir> <label>
   printf '  current state: %s\n' "$(auto_state "$1" | sed "s#$TMP_ROOT#<tmp>#g")"
 }
 
-auto_wait() {  # <case_dir>: until every requested read has returned
-  local case_dir=$1 n req
-  for n in $(seq 1 150); do
-    req=0
-    for dir in "$case_dir"/state/.pr-auto-review/task-x1.d/*.run; do
-      [ -f "$dir/request.json" ] && [ ! -f "$dir/result.json" ] && [ ! -f "$dir/killed" ] && req=1
-    done
-    [ "$req" = 0 ] && return 0
-    sleep 0.2
+auto_reads_returned() {  # <case_dir>: every requested read has a result or was killed
+  local dir
+  for dir in "$1"/state/.pr-auto-review/task-x1.d/*.run; do
+    [ -f "$dir/request.json" ] && [ ! -f "$dir/result.json" ] && [ ! -f "$dir/killed" ] && return 1
   done
-  fail "$case_dir: a fake read never returned"
+  return 0
+}
+auto_wait() {  # <case_dir>: until every requested read has returned
+  local case_dir=$1 dir
+  local -a runs=()
+  for dir in "$case_dir"/state/.pr-auto-review/task-x1.d/*.run; do [ ! -d "$dir" ] || runs+=(--progress-file "$dir"); done
+  [ "${#runs[@]}" -gt 0 ] || return 0
+  fm_test_wait_until "${runs[@]}" -- auto_reads_returned "$case_dir" || fail "$case_dir: a fake read never returned"
 }
 
 auto_count() { local n; n=$(grep -cF -- "$1" "$2" 2>/dev/null) || n=0; printf '%s' "${n:-0}"; }
 auto_calls() { auto_count 'argv:' "$1/runner.calls"; }
+auto_calls_at_least() { [ "$(auto_calls "$1")" -ge "$2" ]; }
 auto_merges() { auto_count 'pr merge ' "$1/gh.log"; }
 auto_reviews() { auto_count '"kind":"review"' "$1/state/review-records.jsonl"; }
 auto_event_file() {  # <case_dir>: the review-lane events the helper printed, as a file path
@@ -1280,6 +1316,31 @@ auto_event_file() {  # <case_dir>: the review-lane events the helper printed, as
   printf '%s' "$1/events.txt"
 }
 auto_notes() { auto_count "$2" "$(auto_event_file "$1")"; }
+
+# Main's own home configuration, not a task record.
+landing_home_config() {
+  mkdir -p "$1/data" "$1/state" "$1/config"
+  fm_test_tasks_toml "$1/.tasks.toml"
+  printf '%s\n' '## In flight' '' '## Queued' '' '## Done' > "$1/data/backlog.md"
+  if [ -n "${2:-}" ]; then
+    printf 'maintainer %s\n' "$2" > "$1/config/firstmate-role"
+  fi
+}
+
+# Main's own landing-record task for a PR. Args: main id
+main_landing_task() {
+  fm_write_meta "$1/state/$2.meta" "window=fm-$2" "worktree=$1" "project=$1" 'kind=ship' \
+    'model=gpt-5.1-codex' 'branch=fm/fixture' 'mode=no-mistakes'
+}
+
+landing_waiter_visible() {
+  local file
+  for file in "$1"/.lock-monitor.wait.*; do
+    [ -f "$file" ] || continue
+    grep -qF "$1/.firstmate-landing.lock" "$file" && return 0
+  done
+  return 1
+}
 
 # Run one group's registered selection in the order the group registered it.
 # Each group assigns pr_merge_test_cases before calling this; tests/lib.sh's

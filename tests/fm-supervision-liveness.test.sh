@@ -107,7 +107,7 @@ watchdog_verdict() {  # <dir> <session-pid> [env...]; prints "<exit status> <wat
     FM_WATCHDOG_STEP_SECS=20 FM_WEDGE_ALARM_EXEC=true FM_WEDGE_ALARM_CHANNEL='command:true' \
     FM_SUPERVISION_MODEL=persistent "$@" "$ROOT/bin/fm-watchdog-check.sh" 2>&1) || status=$?
   rm -f "$dir/home/state/.lock" "$dir/home/state/.watchdog-episode"
-  line=$(printf '%s\n' "$out" | grep -m 1 '^watchdog: ') || line="watchdog: no verdict line: $out"
+  line=$(grep -m 1 '^watchdog: ' <<<"$out") || line="watchdog: no verdict line: $out"
   printf '%s %s\n' "$status" "${line%% - *}"
 }
 
@@ -191,7 +191,7 @@ test_away_daemon_alarm_fires_when_the_daemon_is_gone() {
 # so it cannot separate the derived grace from a flat one; it is a negative
 # case below.)
 test_long_poll_holder_is_running_for_every_reader() {
-  local dir holder arm_out arm_pid i
+  local dir holder arm_out arm_pid
   dir=$(make_home long-poll)
   start_owner
   holder=$OWNER_PID
@@ -214,11 +214,7 @@ test_long_poll_holder_is_running_for_every_reader() {
   "${CLEAN_ENV[@]}" PATH="$dir/fakebin:$PATH" FM_HOME="$dir/home" FM_POLL=300 FM_ARM_ATTACH_POLL=0.1 \
     "$ROOT/bin/fm-watch-arm.sh" > "$arm_out" 2>&1 &
   arm_pid=$!
-  i=0
-  while [ "$i" -lt 100 ] && ! grep -q '^watcher: ' "$arm_out" 2>/dev/null; do
-    sleep 0.1
-    i=$((i + 1))
-  done
+  fm_test_wait_until --while-alive "$arm_pid" --progress-file "$arm_out" -- grep -q '^watcher: ' "$arm_out" || true
   stop_owner "$arm_pid"
   assert_contains "$(cat "$arm_out")" "watcher: attached pid=$holder (beacon " \
     "the arm must attach to the long-poll holder as verified healthy, as the watcher reports it running"

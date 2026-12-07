@@ -839,10 +839,7 @@ test_concurrent_pool_slot_claim_publishes_one_owner() {
     fm_lock_release "$lock"
   ' _ "$ROOT" "$dir/proj" "$dir/lock-holder" &
   holder=$!
-  while [ ! -s "$dir/lock-holder.held" ] && kill -0 "$holder" 2>/dev/null && [ "$i" -lt 1000 ]; do
-    sleep 0.01
-    i=$((i + 1))
-  done
+  fm_test_wait_until --while-alive "$holder" -- test -s "$dir/lock-holder.held" || true
   [ -s "$dir/lock-holder.held" ] || fail "the lock holder never took the shared project lock"
   out=$(run_spawn "$dir" "$id" --relaunch --worktree "$dir/th/1/dest"); rc=$?
   : > "$dir/lock-holder.release"
@@ -857,10 +854,7 @@ test_concurrent_pool_slot_claim_publishes_one_owner() {
   run_spawn "$dir" "$id" --relaunch --worktree "$dir/th/1/dest" > "$dir/first.out" 2>&1 &
   # shellcheck disable=SC2031 # The parent just launched this child; $! is not inherited.
   first_pid=$!
-  while [ ! -f "$dir/fake/relocation-cd-held" ] && kill -0 "$first_pid" 2>/dev/null && [ "$i" -lt 1000 ]; do
-    sleep 0.01
-    i=$((i + 1))
-  done
+  fm_test_wait_until --while-alive "$first_pid" -- test -f "$dir/fake/relocation-cd-held" || true
   if [ ! -f "$dir/fake/relocation-cd-held" ]; then
     : > "$dir/fake/relocation-cd-release"
     wait "$first_pid" || true
@@ -1179,10 +1173,7 @@ test_herdr_recovery_refuses_an_unproven_server_stop() {
 s = socket.socket(socket.AF_UNIX); s.bind(sys.argv[1]); s.listen(8); time.sleep(120)' \
           "$(cat "$dir/fake/herdr-socket-path")" &
         listener=$!
-        for _ in $(seq 1 100); do
-          [ ! -S "$(cat "$dir/fake/herdr-socket-path")" ] || break
-          /bin/sleep 0.05
-        done
+        fm_test_wait_until --while-alive "$listener" -- test -S "$(cat "$dir/fake/herdr-socket-path")" || true
       fi
       rc=0
       if [ "$entry" = exit ]; then

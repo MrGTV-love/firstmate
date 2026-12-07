@@ -148,28 +148,29 @@ export PATH
   "$MUSE_BIN" --provider echo --yolo "firstmate Muse signal drift guard" \
   || fail "could not launch Muse with the echo provider"
 
-SESSION_LOG=
-for _ in $(seq 1 150); do
-  SESSION_LOG=$(fm_busy_muse_matching_logs "$LAB/data/muse/sessions" "$WORKSPACE" 2>/dev/null | head -1)
-  [ -z "$SESSION_LOG" ] || break
-  sleep 0.2
-done
+# These waits have no wall bound: each ends when Muse exits or its session log
+# goes quiet for the no-progress policy.
+MUSE_PID=$("$REAL_TMUX" -L "$SOCKET" display-message -p -t "$TARGET" '#{pane_pid}' 2>/dev/null | tr -d ' ')
+[ -n "$MUSE_PID" ] || fail "could not read the Muse pane pid"
+muse_session_log() { fm_busy_muse_matching_logs "$LAB/data/muse/sessions" "$WORKSPACE" 2>/dev/null | head -1; }
+muse_session_log_found() { [ -n "$(muse_session_log)" ]; }
+muse_run_state_in() {  # <state>... ; records the matched state for the caller
+  local state
+  state=$(fm_busy_muse_run_state "$SESSION_LOG" 2>/dev/null) || return 1
+  case " $* " in *" $state "*) [ -n "$state" ] && printf '%s\n' "$state" > "$LAB/muse-run-state" ;; *) return 1 ;; esac
+}
+fm_test_wait_until --while-alive "$MUSE_PID" -- muse_session_log_found || true
+SESSION_LOG=$(muse_session_log)
 [ -n "$SESSION_LOG" ] || fail "real Muse produced no workspace-bound session.jsonl"
 
-RUN_STATE=
-for _ in $(seq 1 150); do
-  RUN_STATE=$(fm_busy_muse_run_state "$SESSION_LOG" 2>/dev/null || true)
-  [ "$RUN_STATE" = busy ] && break
-  sleep 0.2
-done
+fm_test_wait_until --while-alive "$MUSE_PID" --progress-file "$SESSION_LOG" -- muse_run_state_in busy settled || true
+RUN_STATE=$(cat "$LAB/muse-run-state" 2>/dev/null || true)
+rm -f "$LAB/muse-run-state"
 [ "$RUN_STATE" = busy ] || fail "fm_busy_muse_run_state never observed the real echo turn in flight"
 pass "Muse's real session protocol classifies busy in flight"
 
-for _ in $(seq 1 300); do
-  RUN_STATE=$(fm_busy_muse_run_state "$SESSION_LOG" 2>/dev/null || true)
-  [ "$RUN_STATE" = settled ] && break
-  sleep 0.2
-done
+fm_test_wait_until --while-alive "$MUSE_PID" --progress-file "$SESSION_LOG" -- muse_run_state_in settled || true
+RUN_STATE=$(cat "$LAB/muse-run-state" 2>/dev/null || true)
 [ "$RUN_STATE" = settled ] || fail "fm_busy_muse_run_state did not settle the real echo turn"
 
 node - "$SESSION_LOG" <<'NODE' || fail "real Muse did not emit exactly one matched started and terminal run pair"
@@ -182,12 +183,9 @@ if (started.length !== 1 || terminal.length !== 1 || started[0].payload.run_id !
 NODE
 pass "Muse's real session protocol emits one matched run bracket"
 
-COMPOSER_STATE=
-for _ in $(seq 1 100); do
-  COMPOSER_STATE=$(fm_tmux_composer_state "$TARGET")
-  [ "$COMPOSER_STATE" = empty ] && break
-  sleep 0.2
-done
+composer_empty() { [ "$(fm_tmux_composer_state "$TARGET")" = empty ]; }
+fm_test_wait_until --while-alive "$MUSE_PID" --progress-file "$SESSION_LOG" -- composer_empty || true
+COMPOSER_STATE=$(fm_tmux_composer_state "$TARGET")
 [ "$COMPOSER_STATE" = empty ] || fail "the shared classifier read Muse's real idle composer as '$COMPOSER_STATE'"
 
 CAPTURE="$LAB/muse-pane.ansi"

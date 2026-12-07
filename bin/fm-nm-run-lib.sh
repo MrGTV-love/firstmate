@@ -42,8 +42,8 @@ fm_nm_bounded() {  # <dir> <timeout_secs> <command> <args...>
     ( cd "$dir" && fm_run_progress "$timeout_secs" "$@" )
     return $?
   fi
-  if command -v timeout >/dev/null 2>&1; then have_timeout=timeout
-  elif command -v gtimeout >/dev/null 2>&1; then have_timeout=gtimeout
+  if command -v timeout >/dev/null 2>&1; then have_timeout='timeout'
+  elif command -v gtimeout >/dev/null 2>&1; then have_timeout='gtimeout'
   elif command -v perl >/dev/null 2>&1; then have_timeout=perl
   fi
   case "$have_timeout" in

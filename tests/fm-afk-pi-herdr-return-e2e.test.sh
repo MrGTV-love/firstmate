@@ -116,8 +116,8 @@ PI_CMD=$(printf 'exec env PI_CODING_AGENT_DIR=%q FM_HOME=%q FM_PI_CAPTURE_PATH=%
 "$LAB_HELPER" run "$SESSION" pane run "$PRIMARY_PANE" "$PI_CMD" >/dev/null
 
 wait_for_idle() {
-  local stable=0 status _
-  for _ in $(seq 1 240); do
+  local stable=0 status
+  while :; do
     status=$("$LAB_HELPER" run "$SESSION" agent get "$PRIMARY_PANE" 2>/dev/null \
       | jq -r '.result.agent.agent_status // empty' 2>/dev/null || true)
     case "$status" in
@@ -126,18 +126,16 @@ wait_for_idle() {
     esac
     sleep 0.25
   done
-  return 1
 }
 
+prompt_captured() {  # <jq predicate>
+  [ -s "$CAPTURE" ] && jq -s -e "$1" "$CAPTURE" >/dev/null 2>&1
+}
 wait_for_prompt() {  # <jq predicate>
-  local predicate=$1 _
-  for _ in $(seq 1 240); do
-    if [ -s "$CAPTURE" ] && jq -s -e "$predicate" "$CAPTURE" >/dev/null 2>&1; then
-      return 0
-    fi
-    sleep 0.25
-  done
-  return 1
+  fm_test_wait_until --progress-file "$CAPTURE" -- prompt_captured "$1"
+}
+composer_is() {  # <state>
+  [ "$(PATH="$FAKEBIN:$ORIGINAL_PATH" HERDR_SESSION="$SESSION" fm_backend_composer_state herdr "$PRIMARY_TARGET")" = "$1" ]
 }
 
 wait_for_idle || fail "real Pi primary did not become stably idle"
@@ -194,12 +192,13 @@ pass "real Pi primary: the away posture is recorded with no daemon launched"
 # A real draft in Pi and a live blocker from the child: with no daemon on Pi,
 # nothing is typed into the captain's pane and the draft survives untouched.
 "$LAB_HELPER" run "$SESSION" pane send-text "$PRIMARY_PANE" 'privacy safe human draft' >/dev/null
-sleep 0.5
+until composer_is pending; do sleep 0.1; done
 composer=$(PATH="$FAKEBIN:$ORIGINAL_PATH" HERDR_SESSION="$SESSION" fm_backend_composer_state herdr "$PRIMARY_TARGET")
 [ "$composer" = pending ] || fail "real Pi draft did not classify pending (got $composer)"
 CHILD_CMD=$(printf "printf 'blocked [key=synthetic-dependency]: firstmate can refresh the synthetic token\\n' >> %q; exec sleep 120" "$STATE/repair-task.status")
 "$LAB_HELPER" run "$SESSION" pane run "$CHILD_PANE" "$CHILD_CMD" >/dev/null
-for _ in $(seq 1 40); do grep -q 'synthetic-dependency' "$STATE/repair-task.status" 2>/dev/null && break; sleep 0.1; done
+fm_test_wait_until --progress-file "$STATE/repair-task.status" -- grep -q 'synthetic-dependency' "$STATE/repair-task.status" \
+  || fail "the child never declared its blocker"
 assert_blocker_open 'after the child declared it'
 sleep 3
 [ ! -s "$CAPTURE" ] || fail "something submitted into Pi while the away posture stood with no daemon"
@@ -212,9 +211,8 @@ pass "real Pi/Herdr: nothing injects into the captain pane under the away postur
 # an ordinary unmarked Bearings request, captured byte-exact.
 "$LAB_HELPER" run "$SESSION" pane send-keys "$PRIMARY_PANE" ctrl+c >/dev/null
 wait_for_idle || fail "real Pi did not return idle after clearing the draft"
-for _ in $(seq 1 80); do
-  composer=$(PATH="$FAKEBIN:$ORIGINAL_PATH" HERDR_SESSION="$SESSION" fm_backend_composer_state herdr "$PRIMARY_TARGET")
-  [ "$composer" = empty ] && break
+until composer=$(PATH="$FAKEBIN:$ORIGINAL_PATH" HERDR_SESSION="$SESSION" fm_backend_composer_state herdr "$PRIMARY_TARGET") \
+  && [ "$composer" = empty ]; do
   sleep 0.1
 done
 [ "$composer" = empty ] || fail "real Pi composer was not ready for the unmarked return request"
@@ -224,9 +222,9 @@ done
 "$LAB_HELPER" run "$SESSION" pane send-text "$PRIMARY_PANE" 'Synthetic Bearings request' >/dev/null
 sleep 0.5
 RETURN_SEEN=0
-for _ in $(seq 1 6); do
+while [ "$RETURN_SEEN" -eq 0 ]; do
   "$LAB_HELPER" run "$SESSION" pane send-keys "$PRIMARY_PANE" enter >/dev/null
-  for _ in $(seq 1 40); do
+  for _ in $(seq 1 40); do  # fixed-wait: pacing - re-send Enter every 10s until Pi starts the turn; the outer loop has no bound
     if [ -s "$CAPTURE" ] && jq -s -e 'any(.[]; .prompt == "Synthetic Bearings request")' "$CAPTURE" >/dev/null 2>&1; then
       RETURN_SEEN=1
       break

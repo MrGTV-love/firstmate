@@ -30,7 +30,6 @@ FM="$LAB/fm"
 mkdir -p "$LAB/harness"
 ln -s /bin/bash "$LAB/harness/claude"
 FAKE_CLAUDE="$LAB/harness/claude"
-HOST_TIMEOUT_POLLS=${FM_SUPERVISION_HOST_LIVE_POLLS:-3000}
 
 stop_lab() {
   local pid
@@ -74,16 +73,12 @@ FM_HOME="$FM" PATH="$LAB/tmuxbin:$PATH" "$FAKE_CLAUDE" -c '
   "$FM_HOME/bin/fm-supervision-host.sh" park > "$1/host.out" 2>&1
   printf "%s\n" "$?" > "$1/host.rc"
 ' _ "$LAB" 2>> "$LAB/harness.err" &
+HOST_RUN=$!
 
-wait_until() {  # <polls of 0.1s> <command...>
-  local limit=$1 i=0
-  shift
-  while [ "$i" -lt "$limit" ]; do
-    "$@" && return 0
-    sleep 0.1
-    i=$((i + 1))
-  done
-  return 1
+# No wall bound: the parked host exiting, or its log going quiet for the
+# no-progress policy, ends a wait.
+wait_until() {  # <command...>
+  fm_test_wait_until --while-alive "$HOST_RUN" --progress-file "$FM/state/.supervision-host.log" -- "$@"
 }
 watcher_live() {
   local pid
@@ -98,11 +93,11 @@ diagnose() {
     "$(cat "$FM/state/.supervision-host.log" 2>/dev/null)" "$(cat "$FM/state/.wake-queue" 2>/dev/null)"
 }
 
-wait_until 300 watcher_live || fail "the host never started a watcher cycle ($CLAUDE_VERSION)"$'\n'"$(diagnose)"
+wait_until watcher_live || fail "the host never started a watcher cycle ($CLAUDE_VERSION)"$'\n'"$(diagnose)"
 lock_before=$(cat "$FM/state/.lock")
 
 printf 'done [at=%s]: the demo cleanup finished; nothing else is needed\n' "$(date +%s)" >> "$FM/state/demo.status"
-wait_until "$HOST_TIMEOUT_POLLS" settled_at_least 1 || fail "the first engine turn never settled ($CLAUDE_VERSION)"$'\n'"$(diagnose)"
+wait_until settled_at_least 1 || fail "the first engine turn never settled ($CLAUDE_VERSION)"$'\n'"$(diagnose)"
 grep -q '	handled	turn=' "$FM/state/.supervision-host.log" \
   || fail "the real engine did not handle the away wake ($CLAUDE_VERSION)"$'\n'"$(diagnose)"
 [ ! -s "$LAB/host.rc" ] || fail "a handled away wake reached main ($CLAUDE_VERSION)"$'\n'"$(diagnose)"
@@ -115,13 +110,13 @@ grep -q '"task":"demo"' "$FM/state/branch-outcomes.jsonl" \
 if FM_HOME="$FM" "$FM/bin/fm-lease.sh" check demo >/dev/null 2>&1; then
   fail "a branch lease outlived the engine turn ($CLAUDE_VERSION)"
 fi
-wait_until 100 watcher_live || fail "the host is not parked on a live successor after handling ($CLAUDE_VERSION)"
+wait_until watcher_live || fail "the host is not parked on a live successor after handling ($CLAUDE_VERSION)"
 printf '# first turn: %s\n' "$(grep '	handled	' "$FM/state/.supervision-host.log" | head -n 1 | cut -f2-5)"
 printf '# outcome: %s\n' "$(head -n 1 "$FM/state/branch-outcomes.jsonl")"
 
 session=$(sed -n 's/^session=//p' "$FM/state/.supervision-host-engine")
 printf 'working [at=%s]: started the follow-up check\n' "$(date +%s)" >> "$FM/state/demo.status"
-wait_until "$HOST_TIMEOUT_POLLS" settled_at_least 2 || fail "the second engine turn never settled ($CLAUDE_VERSION)"$'\n'"$(diagnose)"
+wait_until settled_at_least 2 || fail "the second engine turn never settled ($CLAUDE_VERSION)"$'\n'"$(diagnose)"
 [ "$(grep -c '	handled	' "$FM/state/.supervision-host.log")" -ge 2 ] \
   || fail "the real engine did not handle the second wake ($CLAUDE_VERSION)"$'\n'"$(diagnose)"
 [ "$(sed -n 's/^session=//p' "$FM/state/.supervision-host-engine")" = "$session" ] \
@@ -133,8 +128,8 @@ printf '# second turn: %s\n' "$(grep '	handled	' "$FM/state/.supervision-host.lo
 host_pid=$(awk -F '\t' '$1 == "host" { print $2 }' "$FM/state/.supervision-host")
 watcher=$(cat "$FM/state/.watch.lock/pid")
 kill -TERM "$host_pid"
-wait_until 400 test -s "$LAB/host.rc" || fail "the host did not stop on TERM"
-wait_until 100 sh -c '! kill -0 "$1" 2>/dev/null' _ "$watcher" || fail "a stopped host left its watcher running"
+wait_until test -s "$LAB/host.rc" || fail "the host did not stop on TERM"
+fm_test_wait_until --while-alive "$watcher" -- sh -c '! kill -0 "$1" 2>/dev/null' _ "$watcher" || fail "a stopped host left its watcher running"
 [ ! -e "$FM/state/.supervision-host" ] || fail "a stopped host left its record"
 
 pass "supervision host live ($CLAUDE_VERSION): a real engine handles and resumes away wakes under the branch contract without waking main"

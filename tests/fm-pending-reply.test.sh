@@ -309,6 +309,7 @@ test_partial_resolve_write_blocks_firing() {
     # shellcheck disable=SC2329
     recovery_hook() { printf '%s\n' sent >> "$hook_log"; }
     eval "_orig_$(declare -f fm_pending_reply_set)"
+    # shellcheck disable=SC2329 # bin/fm-pending-reply-lib.sh calls it.
     fm_pending_reply_set() {
       [ "$2" != resolved_epoch ] || [ "${FAIL_RESOLVED_EPOCH:-0}" != 1 ] || return 1
       _orig_fm_pending_reply_set "$@"
@@ -785,7 +786,9 @@ test_undelivered_records_are_scan_immutable() {
       || fail "undelivered wrong-home check should be inert"
     fm_pending_reply_tick_one "$state" "$corr" busy "$sm_home" \
       || fail "undelivered direct tick should be inert"
+    # shellcheck disable=SC2329 # bin/fm-pending-reply-lib.sh calls it.
     fm_backend_busy_state() { fail "undelivered watcher tick must not probe the backend"; }
+    # shellcheck disable=SC2329 # bin/fm-pending-reply-lib.sh calls it.
     fm_backend_capture() { fail "undelivered watcher tick must not capture the backend"; }
     fm_pending_reply_tick "$state" || fail "undelivered watcher tick should succeed"
     after=$(cat "$rec")
@@ -810,6 +813,7 @@ test_delivery_confirmation_fallback_reconciles() {
     export FM_PENDING_REPLY_NOW=5750
     corr=$(fm_pending_reply_create "$home" "$state" hibit "confirmed delivery")
     rec=$(fm_pending_reply_path "$state" "$corr")
+    # shellcheck disable=SC2329 # bin/fm-pending-reply-lib.sh calls it.
     fm_pending_reply_mark_delivered() { return 1; }
     if fm_pending_reply_confirm_delivery "$state" "$corr"; then
       fail "primary delivery commit failure should be reported"
@@ -906,6 +910,7 @@ test_delivery_confirmation_serializes_with_reconciliation() {
     calls="$home/mark-delivered.calls"
     entered="$home/mark-delivered.entered"
     release="$home/mark-delivered.release"
+    # shellcheck disable=SC2329 # bin/fm-pending-reply-lib.sh calls it.
     fm_pending_reply_mark_delivered() {
       local pending_state=$1 pending_corr=$2 pending_epoch=$3 pending_rec phase
       printf '%s\n' "${BASHPID:-$$}" >> "$calls"
@@ -921,11 +926,8 @@ test_delivery_confirmation_serializes_with_reconciliation() {
     # The background PID is consumed within this isolated test subshell.
     # shellcheck disable=SC2031
     confirm_pid=$!
-    for i in $(seq 1 100); do
-      [ -e "$entered" ] && break
-      /bin/sleep 0.01
-    done
-    [ -e "$entered" ] || fail "delivery confirmation did not reach its commit boundary"
+    fm_test_wait_until --while-alive "$confirm_pid" -- test -e "$entered" \
+      || fail "delivery confirmation did not reach its commit boundary"
     fm_pending_reply_reconcile_delivery "$state" "$corr" &
     # The background PID is consumed within this isolated test subshell.
     # shellcheck disable=SC2031
@@ -1342,7 +1344,9 @@ test_unknown_backend_state_uses_capture_fallback() {
       fm_pending_reply_mark_delivered "$state" "$corr"
       fm_write_secondmate_meta "$state/hibit.meta" "$sm_home" "session:fm-hibit" alpha pi
       [ "$backend" = tmux ] || printf 'backend=%s\n' "$backend" >> "$state/hibit.meta"
+      # shellcheck disable=SC2329 # bin/fm-pending-reply-lib.sh calls it.
       fm_backend_busy_state() { printf 'unknown'; }
+      # shellcheck disable=SC2329 # bin/fm-pending-reply-lib.sh calls it.
       fm_backend_capture() { printf '%s' "$FM_PENDING_TEST_CAPTURE"; }
       # Invoked indirectly through FM_PENDING_REPLY_SEND_HOOK.
       # shellcheck disable=SC2329
@@ -1399,7 +1403,9 @@ test_kimi_capture_fallback_uses_recorded_harness() (
   corr=$(fm_pending_reply_create "$home" "$state" hibit "kimi fallback")
   fm_pending_reply_mark_delivered "$state" "$corr"
   fm_write_secondmate_meta "$state/hibit.meta" "$sm_home" "session:fm-hibit" alpha kimi
+  # shellcheck disable=SC2329 # bin/fm-pending-reply-lib.sh calls it.
   fm_backend_busy_state() { printf 'unknown'; }
+  # shellcheck disable=SC2329 # bin/fm-pending-reply-lib.sh calls it.
   fm_backend_capture() { printf '%s' "$FM_PENDING_KIMI_CAPTURE"; }
   export FM_PENDING_KIMI_CAPTURE=' 🌑 · Tip: ask Kimi to schedule tasks, e.g. "remind me at 5pm"'
 
@@ -1420,7 +1426,7 @@ test_kimi_capture_fallback_uses_recorded_harness() (
 
 test_completed_reply_locks_do_not_delay_open_replies() {
   (
-    local home state mode corr rec pending pending_rec before lock holder release ready rc deadline
+    local home state mode corr rec pending pending_rec before lock holder release ready rc
     home=$(setup_parent completed-locks)
     state="$home/state"
     # These fixture overrides are intentionally scoped to the isolated subshell.
@@ -1428,8 +1434,6 @@ test_completed_reply_locks_do_not_delay_open_replies() {
     export FM_HOME="$home" FM_STATE_OVERRIDE="$state" FM_PENDING_REPLY_NOW=10050
     # shellcheck source=bin/fm-wake-lib.sh
     . "$ROOT/bin/fm-wake-lib.sh"
-    # shellcheck source=bin/fm-timeout-lib.sh
-    . "$ROOT/bin/fm-timeout-lib.sh"
     for mode in never-escalated already-closed; do
       corr=$(fm_pending_reply_create "$home" "$state" archived "$mode retained answer")
       rec=$(fm_pending_reply_path "$state" "$corr")
@@ -1457,15 +1461,11 @@ test_completed_reply_locks_do_not_delay_open_replies() {
       ) &
       holder=$!
       trap 'printf "release\n" >&3; wait "$holder" 2>/dev/null || true; exec 3>&-' EXIT
-      deadline=$((SECONDS + 30))
-      while [ ! -e "$ready" ] && kill -0 "$holder" 2>/dev/null && [ "$SECONDS" -lt "$deadline" ]; do
-        sleep 0.1
-      done
-      [ -e "$ready" ] || fail "real archive lock holder did not become ready"
+      fm_test_wait_until --while-alive "$holder" -- test -e "$ready" || fail "real archive lock holder did not become ready"
       rc=0
       # Positional parameters expand in the child Bash, not this test shell.
       # shellcheck disable=SC2016
-      fm_run_timed 30 env FM_HOME="$home" FM_STATE_OVERRIDE="$state" \
+      env FM_HOME="$home" FM_STATE_OVERRIDE="$state" \
         bash -c '. "$1"; fm_pending_reply_tick "$2"' _ \
         "$ROOT/bin/fm-pending-reply-lib.sh" "$state" > "$home/tick.out" 2> "$home/tick.err" || rc=$?
       printf 'release\n' >&3
@@ -1602,6 +1602,7 @@ test_tick_skips_terminal_and_reuses_target_observation() {
 # tick selects the records it has work for in one pass and leaves every settled
 # record alone: it must not block on a settled record's per-record lock that a
 # live foreign process holds, and it still does the work the selected records need.
+reaped_or_gone() { case "$(ps -p "$1" -o stat= 2>/dev/null)" in ''|Z*) return 0 ;; esac; return 1; }
 test_tick_leaves_settled_records_alone() {
   local home state settled closed open_esc awaiting rec i copy holder tick_pid ticked=0 open lib
   local sums_before sums_after holder_lock_pid
@@ -1660,17 +1661,13 @@ test_tick_leaves_settled_records_alone() {
   # The background PID is consumed within this test function.
   # shellcheck disable=SC2031
   holder=$!
-  for _ in $(seq 1 100); do [ -e "$home/held" ] && break; sleep 0.1; done
-  [ -e "$home/held" ] || { kill "$holder" 2>/dev/null; fail "foreign holder never took the lock"; }
+  fm_test_wait_until --while-alive "$holder" -- test -e "$home/held" || { kill "$holder" 2>/dev/null; fail "foreign holder never took the lock"; }
 
   fm_pending_reply_tick "$state" &
   # The background PID is consumed within this test function.
   # shellcheck disable=SC2031
   tick_pid=$!
-  for _ in $(seq 1 600); do
-    case "$(ps -p "$tick_pid" -o stat= 2>/dev/null)" in ''|Z*) ticked=1; break ;; esac
-    sleep 0.1
-  done
+  if fm_test_wait_until --while-alive "$tick_pid" -- reaped_or_gone "$tick_pid"; then ticked=1; fi
   [ "$ticked" = 1 ] || kill -TERM "$tick_pid" 2>/dev/null
   wait "$tick_pid" 2>/dev/null || true
   holder_lock_pid=$(cat "$state/.pending-reply-00005e7700000000.lock/pid" 2>/dev/null || true)

@@ -162,9 +162,10 @@ control() {  # <fm-control arguments...>
     "$ROOT/bin/fm-control.sh" "$@" 2>&1
 }
 
+# These waits have no bound; the runner's no-progress guard owns a hang.
 wait_idle_composer() {  # <pane> <shape>
-  local pane=$1 i=0 trusted=0 screen st
-  while [ "$i" -lt 60 ]; do
+  local pane=$1 trusted=0 screen st
+  while :; do
     screen=$(lab pane read "$pane" --source visible 2>/dev/null || true)
     case "$screen" in
       *'bypass permissions on'*)
@@ -187,31 +188,26 @@ wait_idle_composer() {  # <pane> <shape>
         fi
         ;;
     esac
-    i=$((i + 1))
     sleep 1
   done
-  fail "$SUBJECT never rendered an idle composer in the $2 pane"
 }
 
 wait_agent_settled() {  # <pane>
-  local i=0 st
-  while [ "$i" -lt 45 ]; do
+  local st
+  while :; do
     st=$(lab agent get "$1" 2>/dev/null | jq -r '.result.agent.agent_status // empty')
     case "$st" in idle|done) return 0 ;; esac
-    i=$((i + 1))
     sleep 1
   done
 }
 
-wait_rendered() {  # <pane> <text> <occurrences> <seconds>
-  local i=0 screen
-  while [ "$i" -lt "$4" ]; do
+wait_rendered() {  # <pane> <text> <occurrences>
+  local screen
+  while :; do
     screen=$(lab pane read "$1" --source recent --lines 200 2>/dev/null || true)
     [ "$(printf '%s\n' "$screen" | grep -F -c "$2" || true)" -lt "$3" ] || return 0
-    i=$((i + 1))
     sleep 1
   done
-  return 1
 }
 
 # A human's typed slash command must survive a lifecycle command: the public
@@ -219,19 +215,13 @@ wait_rendered() {  # <pane> <text> <occurrences> <seconds>
 # The pass line records whether the draft was drawn below the default ghost
 # ceiling, the shape that used to read as an empty composer.
 check_pending_draft_refusal() {  # <id> <pane> <shape>
-  local id=$1 pane=$2 shape=$3 target="$SESSION:$2" out row='' screen style i=0
+  local id=$1 pane=$2 shape=$3 target="$SESSION:$2" out row='' screen style
   fm_backend_herdr_send_literal "$target" /compact \
     || fail "$SUBJECT: could not type a draft into the $shape pane"
-  while [ "$i" -lt 20 ]; do
+  while [ -z "$row" ]; do
     sleep 1
     row=$(lab pane read "$pane" --source visible --format ansi 2>/dev/null | grep -F '❯' | grep -F '/compact' | head -1)
-    [ -z "$row" ] || break
-    i=$((i + 1))
   done
-  if [ -z "$row" ]; then
-    lab pane read "$pane" --source visible >&2 || true
-    fail "$SUBJECT: the typed /compact draft never rendered in the $shape composer"
-  fi
   case "$(printf '%s\n' "$row" | fm_composer_strip_ghost)" in
     *'/compact'*) style='above the default ghost ceiling' ;;
     *) style='below the default ghost ceiling' ;;
@@ -262,7 +252,7 @@ check_compact() {  # <pane> <shape>
   local verdict
   verdict=$(fm_backend_herdr_send_text_submit "$SESSION:$1" /compact 3 0.4 1.2)
   [ "$verdict" != send-failed ] || fail "$SUBJECT refused /compact in the $2 shape"
-  wait_rendered "$1" 'Not enough messages to compact.' 1 10 \
+  wait_rendered "$1" 'Not enough messages to compact.' 1 \
     || fail "$SUBJECT never handled the fresh-session /compact in the $2 shape (submit reported '$verdict')"
   pass "live Herdr submit confirm: $SUBJECT executes /compact in the $2 shape"
 }
@@ -303,7 +293,7 @@ case "$out" in
 esac
 [ "$(fm_backend_herdr_agent_state "$SESSION:$PROD_PANE")" = alive ] \
   || fail "$SUBJECT: relaunch returned but no agent is running in the production endpoint"
-wait_rendered "$PROD_PANE" "$RELAUNCH_TOKEN" 1 180 \
+wait_rendered "$PROD_PANE" "$RELAUNCH_TOKEN" 1 \
   || fail "$SUBJECT: the relaunched production worker never acknowledged its instructions"
 pass "live Herdr submit confirm: $SUBJECT fm-control relaunch replaces the production shape in its endpoint and the replacement reads its instructions"
 
@@ -323,7 +313,7 @@ verdict=$(fm_backend_herdr_send_text_submit "$TARGET" "Reply with exactly $TOKEN
 
 # Confirm the instruction reached Claude, not merely that the composer cleared.
 # The token occurs once in the submitted prompt and once in Claude's reply.
-wait_rendered "$COLOR_PANE" "$TOKEN" 2 45 \
+wait_rendered "$COLOR_PANE" "$TOKEN" 2 \
   || fail "$SUBJECT: submit reported '$verdict' but the expected reply never rendered"
 pass "live Herdr submit confirm: $SUBJECT reports empty and renders the requested reply in isolated session $SESSION"
 
@@ -340,7 +330,7 @@ verdict=$(fm_backend_herdr_send_text_submit "$TARGET" "$op_text" 3 0.4 0.4) \
   || fail "send_text_submit failed to run an operational payload against $SUBJECT"
 [ "$verdict" = empty ] \
   || fail "$SUBJECT: a landed U+2063 operational payload must confirm empty, got '$verdict'"
-wait_rendered "$COLOR_PANE" "$OP_TOKEN" 2 45 \
+wait_rendered "$COLOR_PANE" "$OP_TOKEN" 2 \
   || fail "$SUBJECT: operational submit reported '$verdict' but the expected reply never rendered"
 pass "live Herdr submit confirm: $SUBJECT submits a U+2063 away-supervisor payload whose read-back drops the mark"
 

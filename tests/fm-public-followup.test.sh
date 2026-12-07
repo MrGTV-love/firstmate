@@ -832,7 +832,7 @@ assert_local_secondmate_parent_record() {
 }
 
 test_local_secondmate_seed_publishes_parent_before_identity() {
-  local parent child parent_resolved fakebin entered release manifest_out real_mv seed_pid wait_count
+  local parent child parent_resolved fakebin entered release manifest_out real_mv seed_pid
   parent=$(make_home seed-publication-parent relay-off)
   child="$TMP_ROOT/seed-publication-child"
   parent_resolved=$(cd "$parent" && pwd -P)
@@ -847,12 +847,8 @@ destination=${!#}
 case "$destination" in
   */.fm-secondmate-home)
     touch "$FM_TEST_PUBLISH_ENTERED"
-    wait_count=0
-    while [ ! -f "$FM_TEST_PUBLISH_RELEASE" ]; do
-      wait_count=$((wait_count + 1))
-      [ "$wait_count" -le 250 ] || exit 97
-      sleep 0.02
-    done
+    while [ ! -f "$FM_TEST_PUBLISH_RELEASE" ] && [ "$SECONDS" -lt "${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ]; do sleep 0.02; done  # fixed-wait: pacing - stub leak cap; the test releases the stub
+    [ -f "$FM_TEST_PUBLISH_RELEASE" ] || exit 97
     ;;
 esac
 exec "$FM_TEST_REAL_MV" "$@"
@@ -864,14 +860,8 @@ SH
     FM_TEST_PUBLISH_RELEASE="$release" \
     "$ROOT/bin/fm-home-seed.sh" mate "$child" --no-projects > "$manifest_out" 2>&1 &
   seed_pid=$!
-  wait_count=0
-  while [ ! -f "$entered" ]; do
-    kill -0 "$seed_pid" 2>/dev/null \
-      || fail "local seeding exited before its identity completion marker: $(cat "$manifest_out")"
-    wait_count=$((wait_count + 1))
-    [ "$wait_count" -le 250 ] || fail "local seeding never reached its identity completion marker"
-    sleep 0.02
-  done
+  fm_test_wait_until --while-alive "$seed_pid" -- test -f "$entered" \
+    || fail "local seeding exited before its identity completion marker: $(cat "$manifest_out")"
   assert_local_secondmate_parent_record "$child" "$parent_resolved"
   assert_absent "$child/.fm-secondmate-home" \
     "the local identity marker must remain absent until durable parent publication completes"
@@ -1539,7 +1529,7 @@ test_dropped_baton_now_surfaces_open_loop() {
     --outcome report-ready --deliverable report_path=data/pi-rearm-loop-repro-s1/report.md \
     --outcome-text 'Reproduced the loop. A bounded fix is scoped and waiting on you, captain.' >/dev/null \
     || fail "emit failed"
-  FAKE_CURL_LOG="$log" run_pf "$parent" consume | grep -q '^ready ' || fail "consume not ready"
+  grep -q '^ready ' < <(FAKE_CURL_LOG="$log" run_pf "$parent" consume) || fail "consume not ready"
   FAKE_CURL_LOG="$log" run_pf "$parent" deliver public-final-pi-rearm-repro >/dev/null || fail "deliver failed"
   [ "$(followup_posts "$log")" = 1 ] || fail "expected exactly one closing post"
   assert_present "$parent/state/public-followup/registry/public-final-pi-rearm-repro" \
@@ -1647,7 +1637,7 @@ SH
     --source-home main --work-id ship-b --generation 1 \
     --outcome pr-merged --deliverable pr_url=https://github.com/example/repo/pull/99 \
     --outcome-text 'Shipped: the Pi recovery loop is fixed.' >/dev/null || fail "follow-on emit failed"
-  FAKE_CURL_LOG="$log" run_pf "$parent" consume | grep -q '^ready public-final-b ' \
+  grep -q '^ready public-final-b ' < <(FAKE_CURL_LOG="$log" run_pf "$parent" consume) \
     || fail "follow-on consume not ready"
   FAKE_CURL_LOG="$log" run_pf "$parent" deliver public-final-b >/dev/null || fail "follow-on deliver failed"
   posts=$(followup_posts "$log")
@@ -2082,8 +2072,7 @@ test_pending_skips_concurrent_retirement() {
     fm_pf_registry_lock_release "$FM_RACE_HOME/state" pf-race
   ' &
   locker_pid=$!
-  for _ in $(seq 1 100); do [ -e "$home/lock-ready" ] && break; sleep 0.02; done
-  [ -e "$home/lock-ready" ] || fail "race locker did not start"
+  fm_test_wait_until --while-alive "$locker_pid" -- test -e "$home/lock-ready" || fail "race locker did not start"
 
   real_tasks=$(command -v tasks-axi)
   cat > "$home/fakebin/tasks-axi" <<'SH'
@@ -2099,8 +2088,7 @@ SH
   REAL_TASKS_AXI="$real_tasks" PENDING_LISTED="$home/pending-listed" \
     run_pf "$home" pending > "$home/pending-race.out" 2>&1 &
   pending_pid=$!
-  for _ in $(seq 1 100); do [ -e "$home/pending-listed" ] && break; sleep 0.02; done
-  [ -e "$home/pending-listed" ] || fail "pending did not snapshot the backlog"
+  fm_test_wait_until --while-alive "$pending_pid" -- test -e "$home/pending-listed" || fail "pending did not snapshot the backlog"
   : > "$home/release-lock"
   wait "$locker_pid" || fail "race retirement failed"
   wait "$pending_pid" || rc=$?
@@ -2118,7 +2106,7 @@ test_retire_reason_closes_the_open_loop() {
   emit_terminal "$home" "$home" pf-retire main work-retire >/dev/null || fail "emit failed"
   FAKE_CURL_LOG="$log" run_pf "$home" consume >/dev/null || fail "consume failed"
   FAKE_CURL_LOG="$log" run_pf "$home" deliver pf-retire >/dev/null || fail "deliver failed"
-  run_pf "$home" pending | grep -q '^open-loop pf-retire ' \
+  grep -q '^open-loop pf-retire ' < <(run_pf "$home" pending) \
     || fail "pending must show the delivered open loop"
   expect_failure "retire without --reason must refuse" run_pf "$home" retire pf-retire
   assert_contains "$EXPECT_OUT" "--reason" "the refusal must name the required reason"
@@ -2519,22 +2507,6 @@ run_pf_remote() {  # <home> <args...>
     "$PF" "$@"
 }
 
-run_pf_remote_timed() {  # <seconds> <home> <args...>
-  local seconds=$1 home=$2
-  shift 2
-  fm_run_timed "$seconds" env \
-    PATH="$home/fakebin:$PATH" FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$home" \
-    FM_STATE_OVERRIDE="$home/state" FAKE_CURL_LOG="${FAKE_CURL_LOG:-}" \
-    FAKE_FOLLOWUP_CODE="${FAKE_FOLLOWUP_CODE:-200}" \
-    FMX_NOW_OVERRIDE="${FMX_NOW_OVERRIDE:-$PF_TEST_NOW}" \
-    FM_SSH_BIN="$REMOTE_FIXTURE_SSH" \
-    FM_FAKE_SSH_MODE="${FM_FAKE_SSH_MODE:-normal}" \
-    FM_FAKE_REMOTE_ENTRYPOINT="$REMOTE_FIXTURE_ROOT/bin/fm-remote-entrypoint.sh" \
-    FM_REMOTE_JOB_PLATFORM_OVERRIDE=Linux \
-    FM_REMOTE_JOB_STATE_ROOT="$REMOTE_FIXTURE_JOBS" \
-    "$PF" "$@"
-}
-
 # The reported failure: a public loop whose work lived in a REMOTE secondmate
 # home could never be closed. Its registration carries no local path, so the
 # legacy-link clear that every close runs first had nothing to act on and refused
@@ -2769,7 +2741,7 @@ test_remote_retire_accepts_nonwritable_absence() {
 # The state directory is deliberately left WRITABLE here, so a refusal can only
 # come from the bounded lock wait and never from the writability precondition.
 test_remote_retire_refuses_unacquirable_lock_without_hanging() {
-  local home remote meta lock holder rc started elapsed
+  local home remote meta lock holder rc
   remote_fixture_prepare
   home=$(make_home remote-lock-bound)
   remote=$(make_remote_route "$home" mate)
@@ -2787,22 +2759,16 @@ test_remote_retire_refuses_unacquirable_lock_without_hanging() {
   mkdir -p "$lock"
   printf '%s\n' "$holder" > "$lock/pid"
 
-  started=$(date +%s)
   rc=0
-  EXPECT_OUT=$(run_pf_remote_timed 30 "$home" retire pf-remote-lock --reason "lock held" --force 2>&1) || rc=$?
-  elapsed=$(( $(date +%s) - started ))
+  EXPECT_OUT=$(run_pf_remote "$home" retire pf-remote-lock --reason "lock held" --force 2>&1) || rc=$?
   kill "$holder" 2>/dev/null || true
   wait "$holder" 2>/dev/null || true
   PF_TEST_LOCK_HOLDER=
   rm -rf "$lock"
 
-  [ "$rc" -ne 124 ] \
-    || fail "the guarded clear exceeded the test harness deadline"
   [ "$rc" -ne 0 ] || fail "retire must refuse when the metadata lock cannot be acquired"
-  # The bound is what this case exists to prove. An unbounded wait reaches the
-  # independent harness deadline instead of this observable refusal.
-  [ "$elapsed" -lt 30 ] \
-    || fail "the guarded clear did not return promptly; it waited ${elapsed}s for an unacquirable lock"
+  # The bound is what this case exists to prove: an unbounded wait never
+  # returns this observable refusal.
   assert_contains "$EXPECT_OUT" "could not clear the legacy X link" \
     "an unacquirable lock must use the retained reconciliation refusal"
   assert_present "$home/state/public-followup/registry/pf-remote-lock" \

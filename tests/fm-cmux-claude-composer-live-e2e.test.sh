@@ -104,7 +104,7 @@ fm_backend_source cmux || fail "could not source the cmux adapter"
 TARGET=$(awk -F= '/^window=/{print $2}' "$LAB/state/$TASK.meta")
 [ -n "$TARGET" ] || fail "the cmux probe did not record its endpoint"
 
-for _ in $(seq 1 45); do
+while :; do
   CAPTURE=$(fm_backend_cmux_capture "$TARGET" 200 "$TASK" 2>/dev/null || true)
   case "$CAPTURE" in
     *'Yes, I trust this folder'*) FM_HOME="$LAB" "$ROOT/bin/fm-send.sh" "$TASK" --key Enter || fail "could not accept Claude's folder-trust prompt" ;;
@@ -121,10 +121,7 @@ pass "cmux classifies the real Claude borderless composer as empty"
 
 FM_SEND_SETTLE=0 FM_HOME="$LAB" "$ROOT/bin/fm-send.sh" "$TASK" --resolve-key probe-decision ALBATROSS \
   || fail "cmux did not confirm the real Claude steer"
-for _ in $(seq 1 30); do
-  untimed_status "$STATUS" | grep -q '^done: received ALBATROSS' && break
-  sleep 2
-done
+until untimed_status "$STATUS" | grep -q '^done: received ALBATROSS'; do sleep 2; done
 untimed_status "$STATUS" | grep -q '^resolved \[key=probe-decision\]: answered: ALBATROSS' \
   || fail "confirmed cmux delivery did not close the keyed decision"
 untimed_status "$STATUS" | grep -q '^done: received ALBATROSS' \

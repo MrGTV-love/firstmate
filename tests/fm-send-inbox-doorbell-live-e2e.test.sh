@@ -21,8 +21,10 @@
 # authorized by the harness-dependent-checks rule. An absent harness is
 # reported explicitly and skipped; a run that verified nothing fails rather
 # than passing vacuously. Restrict with
-# FM_SEND_INBOX_LIVE_HARNESSES="claude codex ..." when needed, and tune the
-# per-harness wait with FM_SEND_INBOX_LIVE_TIMEOUT (seconds, default 240).
+# FM_SEND_INBOX_LIVE_HARNESSES="claude codex ..." when needed. The per-harness
+# wait has no wall bound (the runner's no-progress guard owns a hang);
+# FM_SEND_INBOX_LIVE_TIMEOUT (seconds, default 240) only places the watcher's
+# one re-ring at its half.
 # Record the dated per-harness result in
 # docs/verification/runtime-backends.md ("Steering-inbox doorbell").
 #
@@ -96,17 +98,23 @@ launch_cmd() {  # <name>
 }
 
 # Wait for the harness to look steerable. 0 = the composer classified a
-# proven empty; 2 = the readiness budget expired without an empty verdict but
-# also without pending text or identified draft risk. The caller proceeds on 2
-# with a note, matching the advisory send pre-check for an unknown idle screen.
+# proven empty; 2 = the readiness budget passed without an empty verdict and
+# the screen shows no pending text or identified draft risk. The caller proceeds
+# on 2 with a note, matching the advisory send pre-check for an unknown idle
+# screen. Pending text or draft risk keeps the wait going rather than failing a
+# slow harness; the runner's no-progress guard owns a hang.
 # Pending text and unknown-draft defer; a harness whose idle screen the
 # classifier cannot positively identify still gets its doorbell (the composer
 # matrix guard, not this one, owns re-proving the classifier per release).
 wait_ready() {  # <window>
   local win=$1 i=0 budget=60 verdict dismissed=0 screen
-  while [ "$i" -lt "$budget" ]; do
+  while :; do
     verdict=$(fm_tmux_composer_state "$SESSION:$win")
     [ "$verdict" = empty ] && return 0
+    case "$verdict" in
+      pending|unknown-draft) ;;
+      *) [ "$i" -lt "$budget" ] || return 2 ;;  # fixed-wait: pacing - only chooses the advisory unknown-idle ring; never fails the check
+    esac
     i=$((i + 1))
     # Dismiss one non-trust startup modal (update prompts), as the composer
     # matrix guard does; never Enter, which could accept an upgrade.
@@ -119,10 +127,6 @@ wait_ready() {  # <window>
     fi
     sleep 1
   done
-  case "$verdict" in
-    pending|unknown-draft) return 1 ;;
-  esac
-  return 2
 }
 
 check_harness_doorbell() {  # <name>
@@ -163,7 +167,7 @@ check_harness_doorbell() {  # <name>
     return 0
   }
   i=0
-  while [ "$i" -lt "$TIMEOUT" ]; do
+  while tmux -L "$SOCKET" list-panes -t "$SESSION:$win" >/dev/null 2>&1; do
     [ -f "$handled" ] && [ -e "$acted" ] && break
     # Halfway through, play the watcher's role once: re-ring an unacknowledged
     # message so a doorbell swallowed by a startup or update modal recovers
@@ -180,8 +184,8 @@ check_harness_doorbell() {  # <name>
     pass "$name ($version): the doorbell reached a real worker, which acted and acked with the mv"
   else
     FAILED=1
-    printf 'not ok - %s (%s): doorbell not honored within %ss (acted=%s acked=%s)\n' \
-      "$name" "$version" "$TIMEOUT" "$([ -e "$acted" ] && echo yes || echo no)" \
+    printf 'not ok - %s (%s): doorbell not honored before the worker exited (acted=%s acked=%s)\n' \
+      "$name" "$version" "$([ -e "$acted" ] && echo yes || echo no)" \
       "$([ -f "$handled" ] && echo yes || echo no)" >&2
     tmux -L "$SOCKET" capture-pane -p -t "$SESSION:$win" 2>/dev/null | grep '[^[:space:]]' | tail -10 | sed 's/^/#   /' >&2
   fi

@@ -47,6 +47,7 @@ for transition in first replacement addition; do
         # shellcheck disable=SC2059 # Preserve printf's format and arguments when forwarding to the builtin.
         builtin printf "$@"
       }
+      # shellcheck disable=SC2329 # bin/fm-session-launch-policy-lib.sh calls it.
       _fm_atomic_replace() {
         if [ "$inject" = 1 ] && [ "$failure" = publication ] && [ "$2" = "$MARKER" ]; then
           return 73

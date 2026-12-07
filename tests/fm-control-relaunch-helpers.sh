@@ -200,7 +200,7 @@ case "${1:-}" in
         "cd -- '"*"'")
           if [ -f "$D/hold-relocation-cd" ]; then
             : > "$D/relocation-cd-held"
-            while [ ! -f "$D/relocation-cd-release" ] && [ "$SECONDS" -lt "${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ]; do /bin/sleep 0.01; done
+            while [ ! -f "$D/relocation-cd-release" ] && [ "$SECONDS" -lt "${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ]; do /bin/sleep 0.01; done  # fixed-wait: pacing - stub leak cap (tests/lib.sh); the release file ends it
             [ -f "$D/relocation-cd-release" ] || exit 1
           fi
           if [ ! -f "$D/ignore-cd" ]; then
@@ -228,7 +228,7 @@ case "${1:-}" in
         'export GOTMPDIR='*)
           if [ -n "${FM_FAKE_TRACE_PREPARE:-}" ]; then
             : > "$FM_FAKE_TRACE_PREPARE"
-            while [ ! -e "$FM_FAKE_TRACE_RELEASE" ] && [ "$SECONDS" -lt "${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ]; do /bin/sleep 0.01; done
+            while [ ! -e "$FM_FAKE_TRACE_RELEASE" ] && [ "$SECONDS" -lt "${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ]; do /bin/sleep 0.01; done  # fixed-wait: pacing - stub leak cap (tests/lib.sh); the release file ends it
           fi
           ;;
         'export TRACEPARENT='*)
@@ -533,7 +533,7 @@ if [ "$mv_fault" = 1 ]; then
   if [ -n "${FM_FAKE_MV_SIGNAL:-}" ]; then
     kill "-$FM_FAKE_MV_SIGNAL" "$victim"
     if [ "${FM_FAKE_MV_SIGNAL_WAIT:-0}" = 1 ]; then
-      while kill -0 "$victim" 2>/dev/null && [ "$SECONDS" -lt "${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ]; do /bin/sleep 0.01; done
+      while kill -0 "$victim" 2>/dev/null && [ "$SECONDS" -lt "${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ]; do /bin/sleep 0.01; done  # fixed-wait: pacing - stub leak cap (tests/lib.sh); the signalled victim exits long before
     fi
     "$FM_REAL_MV" "$@"
     rc=$?
@@ -549,7 +549,7 @@ if [ -n "${FM_FAKE_META_WRITER_TARGET:-}" ] \
    && [ "$target_path" = "$FM_FAKE_META_WRITER_TARGET" ] \
    && grep -q '^x_request=' "$source_path" 2>/dev/null; then
   : > "$FM_FAKE_META_WRITER_READY"
-  while [ ! -e "$FM_FAKE_META_WRITER_RELEASE" ] && [ "$SECONDS" -lt "${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ]; do /bin/sleep 0.01; done
+  while [ ! -e "$FM_FAKE_META_WRITER_RELEASE" ] && [ "$SECONDS" -lt "${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ]; do /bin/sleep 0.01; done  # fixed-wait: pacing - stub leak cap (tests/lib.sh); the release file ends it
 fi
 exec "$FM_REAL_MV" "$@"
 SH
@@ -585,7 +585,7 @@ rc=\$?
 printf '%s\n' "\$rc" > "\$FM_FAKE_SPAWN_RETURN_READY"
 deadline=\$((SECONDS + \${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}))
 while [ ! -e "\$FM_FAKE_SPAWN_RETURN_RELEASE" ]; do
-  if [ "\$SECONDS" -ge "\$deadline" ]; then
+  if [ "\$SECONDS" -ge "\$deadline" ]; then  # fixed-wait: pacing - barrier stub leak cap (tests/lib.sh); the test releases it long before
     : > "\$FM_FAKE_SPAWN_RETURN_READY.expired"
     exit 124
   fi
@@ -596,16 +596,9 @@ SH
   chmod +x "$dir/fakebin/bash"
 }
 
+# Every caller passes its own background child, so a plain wait is the whole bound.
 wait_fixture_process() {
-  local pid=$1 deadline=$((SECONDS + FM_TEST_STUB_MAX_BLOCK_SECONDS))
-  while kill -0 "$pid" 2>/dev/null; do
-    if [ "$SECONDS" -ge "$deadline" ]; then
-      kill -KILL "$pid" 2>/dev/null || true
-      return 124
-    fi
-    /bin/sleep 0.05
-  done
-  wait "$pid"
+  wait "$1"
 }
 
 make_rm_failure_stub() {  # <case-dir>
@@ -746,13 +739,9 @@ assert_continuation_snapshot() {
 }
 
 await_fixture_ready() {
-  local ready=$1 pid=$2 label=$3 i=0
-  while [ ! -e "$ready" ] && [ "$i" -lt 500 ]; do
-    kill -0 "$pid" 2>/dev/null || return 1
-    /bin/sleep 0.01
-    i=$((i + 1))
-  done
-  [ -e "$ready" ] || { printf '%s\n' "$label did not reach its readiness barrier" >&2; return 1; }
+  local ready=$1 pid=$2 label=$3
+  fm_test_wait_until --while-alive "$pid" -- test -e "$ready" \
+    || { printf '%s\n' "$label did not reach its readiness barrier" >&2; return 1; }
 }
 
 pause_continuation_admission() {
@@ -762,7 +751,7 @@ pause_continuation_admission() {
 #!/usr/bin/env bash
 if [ "\${1:-}" = show ] && [ -n "\${FM_FAKE_ADMISSION_READY:-}" ]; then
   : > "\$FM_FAKE_ADMISSION_READY"
-  while [ ! -e "\$FM_FAKE_ADMISSION_RELEASE" ] && [ "\$SECONDS" -lt "\${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ]; do /bin/sleep 0.01; done
+  while [ ! -e "\$FM_FAKE_ADMISSION_RELEASE" ] && [ "\$SECONDS" -lt "\${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ]; do /bin/sleep 0.01; done  # fixed-wait: pacing - stub leak cap (tests/lib.sh); the release file ends it
 fi
 exec "$real" "\$@"
 SH

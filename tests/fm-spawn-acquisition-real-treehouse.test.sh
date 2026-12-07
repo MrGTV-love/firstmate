@@ -76,15 +76,14 @@ run_passover_inflight_case() {
     kill -0 "$(cat "$case/a-shell")" 2>/dev/null || fail "$label: copy A's subshell is gone"
     # The case owns this get: end it by its own pid, then let nothing more reach copy B.
     kill -TERM "$get2" 2>/dev/null || true
-    for _ in $(seq 1 250); do kill -0 "$get2" 2>/dev/null || break; /bin/sleep 0.02; done
-    ! kill -0 "$get2" 2>/dev/null || fail "$label: the case could not end its own surviving get $get2"
+    fm_test_wait_until --while-alive "$get2" -- pid_gone "$get2" || fail "$label: the case could not end its own surviving get $get2"
     [ ! -e "$case/arrived" ] || fail "$label: the surviving get entered copy B"
     return 0
   fi
   # The process table, not the spawn's exit status, says whether the second get survived the refusal.
   ! kill -0 "$get2" 2>/dev/null || fail "$label: the spawn left the second treehouse get (pid $get2) running after it refused: $out"
   touch "$case/allow"
-  for _ in $(seq 1 100); do /bin/sleep 0.02; done
+  for _ in $(seq 1 100); do /bin/sleep 0.02; done  # fixed-wait: negative-assertion - the already-dead get may not reach copy B once allowed
   [ ! -e "$case/lease" ] || fail "$label: the second get still holds its process lease after the refusal"
   [ ! -e "$case/arrived" ] || fail "$label: the second get entered copy B after the spawn refused"
   [ ! -f "$FM_HOME/state/$id.meta" ] || fail "$label: a refused spawn published task metadata"

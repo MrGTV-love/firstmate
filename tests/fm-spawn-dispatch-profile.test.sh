@@ -163,7 +163,7 @@ test_claude_launch_brief_publishes_record_doorbell() {
   case "$doorbell" in
     *'⁣'*) fail "the doorbell carries the U+2063 marker Claude strips: $doorbell" ;;
   esac
-  printf '%s' "$doorbell" | LC_ALL=C grep -q '[^[:print:]]' \
+  LC_ALL=C grep -q '[^[:print:]]' <<<"$doorbell" \
     && fail "the doorbell is not one printable-ASCII line: $doorbell"
   [ "$(printf '%s' "$doorbell" | "$ROOT/bin/fm-operational-input.sh" doorbell-kind)" = launch-brief ] \
     || fail "the published record does not hold a launch-brief envelope: $doorbell"
@@ -1220,9 +1220,7 @@ if (process.env.SCENARIO === "matched") {
 await handlers.agent_settled({}, { isIdle: () => false });
 assert.deepEqual(busy(), started, "a continuation must stay busy even when agent_settled fires");
 await handlers.turn_end();
-for (let attempt = 0; attempt < 100 && !existsSync(process.env.TURNEND); attempt++) {
-  await setTimeout(10);
-}
+while (!existsSync(process.env.TURNEND)) await setTimeout(10);
 assert.ok(existsSync(process.env.TURNEND), "reporting must preserve turn-end notification");
 assert.deepEqual(busy(), started, "an inner turn boundary must not mark the worker idle");
 await handlers.agent_settled({}, { isIdle: () => true });
@@ -1667,7 +1665,7 @@ test_claude_worker_nested_under_a_firstmate_home_excludes_its_memory_files() {
   nested_claude_excludes nested-home "fm-home"
   home="$CASE_DIR/fm-home"
   for f in CLAUDE.md CLAUDE.local.md AGENTS.md .claude/CLAUDE.md '.claude/rules/**'; do
-    printf '%s\n' "$NESTED_EXCLUDES" | grep -Fxq "$home/$f" \
+    grep -Fxq "$home/$f" <<<"$NESTED_EXCLUDES" \
       || fail "launch under $home does not exclude $home/$f; got: $NESTED_EXCLUDES"
   done
   pass "a claude worker nested under a firstmate home excludes that home's memory files"
@@ -1675,7 +1673,7 @@ test_claude_worker_nested_under_a_firstmate_home_excludes_its_memory_files() {
 
 test_claude_worker_nested_under_a_secondmate_home_excludes_its_memory_files() {
   nested_claude_excludes nested-sm "sm-home" "sm-id"
-  printf '%s\n' "$NESTED_EXCLUDES" | grep -Fxq "$CASE_DIR/sm-home/CLAUDE.md" \
+  grep -Fxq "$CASE_DIR/sm-home/CLAUDE.md" <<<"$NESTED_EXCLUDES" \
     || fail "a worker nested under a seeded secondmate home does not exclude its CLAUDE.md; got: $NESTED_EXCLUDES"
   pass "a claude worker nested under a seeded secondmate home excludes that home's memory files"
 }

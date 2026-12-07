@@ -257,32 +257,34 @@ titled_over_prompt() {
     END { exit found ? 0 : 1 }'
 }
 
+# The visible screen is recorded only when it changes, so a launch wait fails
+# under the no-progress policy once the screen freezes (a startup dialog).
+SCREEN_FILE="$TMP_ROOT/visible-screen"
+record_screen() {
+  local current
+  current=$(lab pane read "$PANE" --source visible 2>/dev/null || true)
+  [ "$current" = "$(cat "$SCREEN_FILE" 2>/dev/null)" ] || printf '%s' "$current" > "$SCREEN_FILE"
+  printf '%s' "$current"
+}
+titled_and_alive() {
+  titled_over_prompt "$(record_screen)" && [ "$(fm_backend_herdr_agent_state "$TARGET")" = alive ]
+}
+
 # Wait for the titled border and Herdr's live-agent registration: a splash,
 # a plain-border launch, or an unregistered agent must never satisfy the
 # guard's lifecycle precondition.
-i=0
-screen=
-while [ "$i" -lt 60 ]; do
-  screen=$(lab pane read "$PANE" --source visible 2>/dev/null || true)
-  if titled_over_prompt "$screen" \
-    && [ "$(fm_backend_herdr_agent_state "$TARGET")" = alive ]; then
-    break
-  fi
-  i=$((i + 1))
-  sleep 1
-done
+fm_test_wait_until --progress-file "$SCREEN_FILE" -- titled_and_alive || true
+screen=$(lab pane read "$PANE" --source visible 2>/dev/null || true)
 titled_over_prompt "$screen" || {
   printf '%s\n' "$screen" >&2
   fail "$SUBJECT never drew a session title inside its prompt box's top border"
 }
 pass "live claude titled border: $SUBJECT draws the session title in the prompt box's top border in isolated session $SESSION"
 
-i=0
 state=
-while [ "$i" -lt 20 ]; do
+while :; do
   state=$(fm_backend_herdr_composer_state "$TARGET")
   [ "$state" = empty ] && break
-  i=$((i + 1))
   sleep 1
 done
 [ "$state" = empty ] \
@@ -293,12 +295,10 @@ pass "live claude titled border: $SUBJECT idle empty composer reads empty throug
 
 fm_backend_herdr_send_literal "$TARGET" 'unsent draft text' \
   || fail "$SUBJECT: could not type a draft into the titled-border composer"
-i=0
-while [ "$i" -lt 20 ]; do
+while :; do
   sleep 1
   screen=$(lab pane read "$PANE" --source visible 2>/dev/null || true)
   case "$screen" in *'unsent draft text'*) break ;; esac
-  i=$((i + 1))
 done
 case "$screen" in
   *'unsent draft text'*) ;;
@@ -327,12 +327,10 @@ pass "live claude titled border: $SUBJECT reads a typed draft pending and fm-con
 # Clear the draft (Ctrl+U clears the composer line) and prove it reads empty
 # again before the doorbell and the real exit.
 lab pane send-keys "$PANE" ctrl+u >/dev/null || fail "$SUBJECT: could not clear the draft"
-i=0
 state=
-while [ "$i" -lt 20 ]; do
+while :; do
   state=$(fm_backend_herdr_composer_state "$TARGET")
   [ "$state" != empty ] || break
-  i=$((i + 1))
   sleep 1
 done
 [ "$state" = empty ] || fail "$SUBJECT: the cleared titled-border composer read '$state', not empty"
@@ -341,13 +339,11 @@ MULTILINE_DRAFT=$'keep this unsent text\n❯'
 MULTILINE_CONTENT='keep this unsent text ❯'
 fm_backend_herdr_send_literal "$TARGET" "$MULTILINE_DRAFT" \
   || fail "$SUBJECT: could not type a multiline draft into the titled-border composer"
-i=0
 content=
-while [ "$i" -lt 20 ]; do
+while :; do
   sleep 1
   content=$(fm_backend_herdr_composer_content "$TARGET" claude) || content=
   [ "$content" != "$MULTILINE_CONTENT" ] || break
-  i=$((i + 1))
 done
 [ "$content" = "$MULTILINE_CONTENT" ] \
   || fail "$SUBJECT: multiline composer content lost draft rows or the later glyph: '$content'"
@@ -374,12 +370,10 @@ pass "live claude titled border: $SUBJECT retains a multiline draft and its late
 
 fm_backend_herdr_composer_clear "$TARGET" "$MULTILINE_DRAFT" "$(fm_backend_herdr_composer_identity "$TARGET")" \
   || fail "$SUBJECT: could not safely clear the multiline draft"
-i=0
 state=
-while [ "$i" -lt 20 ]; do
+while :; do
   state=$(fm_backend_herdr_composer_state "$TARGET")
   [ "$state" != empty ] || break
-  i=$((i + 1))
   sleep 1
 done
 [ "$state" = empty ] || fail "$SUBJECT: the cleared multiline composer read '$state', not empty"
@@ -397,21 +391,17 @@ if [ "${FM_CLAUDE_TITLED_COMPOSER_LIVE_SEND:-0}" = 1 ]; then
   esac
   # The doorbell reached the worker when it acts on the record: the
   # acknowledgement is the move into handled/.
-  i=0
-  while [ "$i" -lt 180 ]; do
+  while :; do
     if compgen -G "$INBOX/handled/*.msg" >/dev/null 2>&1; then break; fi
-    i=$((i + 1))
     sleep 1
   done
   compgen -G "$INBOX/handled/*.msg" >/dev/null 2>&1 \
-    || { lab pane read "$PANE" --source visible >&2 2>/dev/null || true; fail "$SUBJECT: the doorbell never reached the titled-border worker (no record in handled/ after 180s)"; }
+    || { lab pane read "$PANE" --source visible >&2 2>/dev/null || true; fail "$SUBJECT: the doorbell never reached the titled-border worker (no record in handled/)"; }
   pass "live claude titled border: $SUBJECT fm-send doorbell reaches the titled-border worker, which acts on the record and acknowledges it"
-  i=0
   state=
-  while [ "$i" -lt 120 ]; do
+  while :; do
     state=$(fm_backend_herdr_composer_state "$TARGET")
     [ "$state" = empty ] && break
-    i=$((i + 1))
     sleep 1
   done
   [ "$state" = empty ] || fail "$SUBJECT: the worker did not return to an empty titled-border composer after the doorbell (read '$state')"
@@ -434,19 +424,12 @@ if [ "${FM_CLAUDE_TITLED_COMPOSER_LIVE_RELAUNCH:-0}" = 1 ]; then
   # A second titled launch, then the relaunch through fm-spawn's own launch.
   lab pane run "$PANE" "$CLAUDE_LAUNCH_PREFIX claude -n '$TITLE'" >/dev/null \
     || fail "could not relaunch $SUBJECT with a session title"
-  i=0
-  while [ "$i" -lt 60 ]; do
-    state=$(fm_backend_herdr_composer_state "$TARGET")
-    agent=$(fm_backend_herdr_agent_state "$TARGET")
-    screen=$(lab pane read "$PANE" --source visible 2>/dev/null || true)
-    if [ "$state" = empty ] && [ "$agent" = alive ] && titled_over_prompt "$screen"; then
-      break
-    fi
-    i=$((i + 1))
-    sleep 1
-  done
-  [ "$i" -lt 60 ] \
-    || fail "$SUBJECT: the second launch never proved a live agent with an empty titled-border composer (agent='$agent', composer='$state')"
+  relaunch_ready() {
+    titled_over_prompt "$(record_screen)" && [ "$(fm_backend_herdr_composer_state "$TARGET")" = empty ] \
+      && [ "$(fm_backend_herdr_agent_state "$TARGET")" = alive ]
+  }
+  fm_test_wait_until --progress-file "$SCREEN_FILE" -- relaunch_ready \
+    || fail "$SUBJECT: the second launch never proved a live agent with an empty titled-border composer"
   out=$(control "$TASK_ID" relaunch --note "Live guard relaunch.") \
     || fail "$SUBJECT: fm-control relaunch refused an idle titled-border composer: $out"
   case "$out" in

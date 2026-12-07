@@ -1338,6 +1338,7 @@ Ship and scout completion requires delivery evidence or the captain's own words,
 A ship or scout task with a live record completes only through [`bin/fm-teardown.sh`](../bin/fm-teardown.sh), whose header owns landing proofs, missing-copy admission, report requirements, and captain-authorized forced discard.
 A pull request that finishes a queued item names it with a `Closes-backlog-item: <item-id>` line in the closes block of its body, and [`bin/fm-pr-merge.sh`](../bin/fm-pr-merge.sh) closes each named item through that same direct completion, with the merged pull request as proof, once it has proved and recorded the merge in that same call.
 A queued (`--auto`), forge-unconfirmed or externally seen merge runs no close, and the items its body names stay open; backlog item `fm-pr-close-items-queued-and-polled-merges` owns that gap.
+A taskless landing ([`bin/fm-pr-merge.sh`](../bin/fm-pr-merge.sh)'s header) runs no close either.
 A merge train names each landed pull request with a `Train-member: <pull request URL>` line in its closes block and closes its members' items too, with the train as the proof: the `Closes-backlog-item:` lines in each member's own closes block, and any task whose `state/<task>.meta` records `pr=` equal to the full member URL, through the same completion as every other named item (so a ship or scout task with a live record is refused and reported, as below).
 [`bin/fm-pr-closes-lib.sh`](../bin/fm-pr-closes-lib.sh)'s header is the one owner of the closes block, and only its lines close anything; it reads each body once, and every close and report comes from that one result.
 The block is honored only on positive proof; any doubt refuses the whole body:
@@ -1866,7 +1867,8 @@ A `flock` that fails for any reason other than a held lock runs the suite withou
 
 ## Gate defaults (.no-mistakes.yaml)
 
-The tracked `.no-mistakes.yaml` sets `test.evidence.store_in_repo: true` and pins `commands.lint` to `bin/fm-lint.sh`, the same owner CI invokes.
+The tracked `.no-mistakes.yaml` sets `test.evidence.store_in_repo: true` and pins `commands.lint` to `bin/fm-lint.sh && bin/fm-pr-guards.sh`, the same owners CI invokes.
+`bin/fm-pr-guards.sh` runs the test-size and guard checks of CI's `Test coverage guard` job, so a violation fails the lint step, where lint auto-fix can repair it before push.
 Storing evidence in the repo publishes each run's test artifacts to the orphan `no-mistakes/evidence` branch and links them from the PR body, instead of keeping them on local disk under the no-mistakes home.
 
 That branch shares no history with code branches, so evidence never enters a pushed feature branch or the default branch; the worktree's `.no-mistakes/` stays local and CI rejects tracked entries under that path.
@@ -2816,7 +2818,12 @@ An alarm starts when a non-fleet process exceeds the largest non-fleet resident 
 The boundary is an observed envelope, not proof that every resident process is healthy, so investigate any already-oversized process before accepting it as normal.
 A matching baseline is never silently replaced as usage grows; an invalid baseline, one whose readings show no spread, or one recorded for a different host name or RAM size, is unusable for alarms and is replaced by the next `baseline`.
 The recorded `rss_unreadable_pids` are missing measurements, not zero-RSS processes; a sandboxed reading may therefore miss a system daemon that an unrestricted host observer can read.
-The records contain process identity, run identity and resident size, not process arguments, environment contents or working directories.
+Each process also records its physical footprint, which counts the compressed pages resident size omits, so a process holding tens of GiB can show one or two GiB of resident size.
+Admission reads footprints only where libproc allows, which excludes other users' processes such as root daemons; the root probe fills those from setuid `top`, which takes seconds, and records the ten largest as `top_footprints` and, as `unreadable_footprints`, the pid, start time and footprint of up to 200 processes it filled that way at 256 MiB or more.
+If `top` or the process identity recheck after it fails, the probe still succeeds and records `footprint_error`.
+A pressure deferral, including a fresh spawn's refusal message, names the three largest footprints, taking a process unreadable to the admission from the latest root probe reading (its `unreadable_footprints`, or `top_footprints` for an older reading) only when its process id and exact kernel start time both match and showing that reading's time.
+Footprints are diagnostic: they never change admission, the alarm or any calibration.
+The records contain process identity, run identity, resident size and physical footprint, not process arguments, environment contents or working directories.
 
 Generated worker instructions name the memory-checked new-run entrypoint; on exit 75 the worker keeps its branch, declares a `paused:` host-memory wait with the refused reading, and waits for firstmate to re-admit it.
 Reattachment and gate responses remain direct so pressure cannot strand running validation.

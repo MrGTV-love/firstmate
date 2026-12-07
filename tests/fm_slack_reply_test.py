@@ -1914,7 +1914,7 @@ class SecondPostSpacingAcrossRunsTest(unittest.TestCase):
             def pause(seconds):
                 if threading.current_thread().name == 'their-reply':
                     pacing.set()
-                    go.wait(30)
+                    go.wait()
                 stated(seconds)
 
             def reply(name, thread):
@@ -1923,13 +1923,13 @@ class SecondPostSpacingAcrossRunsTest(unittest.TestCase):
             with patch.dict(os.environ, home.env), patch('sys.stdin', Stdin()), patch.object(plane, 'pause', pause):
                 theirs = threading.Thread(target=reply, args=('their-reply', key), name='their-reply', daemon=True)
                 theirs.start()
-                self.assertTrue(pacing.wait(30), 'the reply to them did not wait out the spacing')
+                pacing.wait()  # the reply to them waits out the spacing
                 mine = threading.Thread(target=reply, args=('owner-reply', owner), name='owner-reply', daemon=True)
                 mine.start()
-                mine.join(30)
+                mine.join()
                 finished_while_paced = not mine.is_alive() and theirs.is_alive()
                 go.set()
-                theirs.join(30)
+                theirs.join()
             self.assertTrue(finished_while_paced, 'the owner reply waited for the reply to them')
             self.assertEqual(results, {'owner-reply': (0, ''), 'their-reply': (0, '')})
             self.assertEqual([(channel, thread) for channel, thread, _ in starts[earlier:]], [(OWNER_DM, owner), (SCOTT_DM, key.partition('@')[0])])

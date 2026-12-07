@@ -100,8 +100,7 @@ printf '%s\n' '{}' > "$SETTINGS"
 python3 "$TMP_ROOT/provider.py" "$SETTINGS" "$CALLS" "$TMP_ROOT/port" "$TMP_ROOT/responses.jsonl" &
 SERVER=$!
 trap '[ -z "$SERVER" ] || kill "$SERVER" 2>/dev/null; fm_test_cleanup' EXIT
-for _ in {1..100}; do [ ! -f "$TMP_ROOT/port" ] || break; sleep .05; done
-[ -f "$TMP_ROOT/port" ] || fail "local Jev provider did not start"
+fm_test_wait_until --while-alive "$SERVER" -- test -s "$TMP_ROOT/port" || fail "local Jev provider did not start"
 ENDPOINT="http://127.0.0.1:$(cat "$TMP_ROOT/port")"
 
 run_observe() {  # <status> [extra args...]

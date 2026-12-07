@@ -295,12 +295,8 @@ SH
     FM_TEST_SEAM=1 FM_LANDING_LOOP_DURATION_BIN="$shim/fake-duration.py" FM_HOME="$home" \
     python3 "$ROOT/bin/fm-landing-loop.py" step --no-reconcile >/dev/null \
     || fail 'C6: fm-landing-loop step failed'
-  local i=0
-  while [ "$i" -lt 40 ] && [ ! -s "$c6/rerun-models" ]; do
-    sleep 0.1
-    i=$((i + 1))
-  done
-  [ -s "$c6/rerun-models" ] || fail 'C6: rerun worker did not invoke no-mistakes rerun'
+  fm_test_wait_until --progress-file "$c6/rerun-models" -- test -s "$c6/rerun-models" \
+    || fail 'C6: rerun worker did not invoke no-mistakes rerun'
   got=$(cat "$c6/rerun-models")
   python3 - "$got" <<'PY' || fail "C6: unexpected NM_AUTHOR_MODELS on rerun: $got"
 import json, sys

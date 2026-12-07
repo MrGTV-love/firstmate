@@ -587,7 +587,7 @@ SH
       *cd*:*'cd before claude'*'start Claude from the worktree root'*) ;;
       *cd*) fail "a raw claude launch that changes directory must name the construct and the worktree root: $raw: $out" ;;
     esac
-    grep -F '"guard":"spawn-write-confinement"' "$HOME_DIR/state/guard-events.jsonl" 2>/dev/null | grep -qF '"decision":"deny"' \
+    grep -qF '"decision":"deny"' < <(grep -F '"guard":"spawn-write-confinement"' "$HOME_DIR/state/guard-events.jsonl" 2>/dev/null) \
       || fail "a refused compound raw claude spawn must record its write-confinement deny: $raw"
     assert_absent "$FM_COMPAT_LAUNCH_LOG" "a refused compound raw claude command must not reach the worker: $raw"
     assert_absent "$HOME_DIR/state/$id.meta" "a refused compound raw claude spawn published task metadata: $raw"

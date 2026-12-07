@@ -108,11 +108,7 @@ for arg in "$@"; do
     [ -d "$TEST_DIR/copy-$lane/.git" ] || exit 1
     touch "$TEST_DIR/$lane-at-allocation"
     if [ -e "$TEST_DIR/hold-$lane" ]; then
-      for ((i=0; i<600; i++)); do
-        [ ! -e "$TEST_DIR/release-$lane" ] || break
-        sleep 0.1
-      done
-      [ -e "$TEST_DIR/release-$lane" ] || exit 1
+      while [ ! -e "$TEST_DIR/release-$lane" ]; do sleep 0.1; done
     fi
     [ ! -e "$TEST_DIR/fail-$lane" ] || exit 1
     # The real `treehouse get` is a native program that opens a child shell in the copy, so the idle proof can tell the
@@ -301,23 +297,28 @@ pane_fixture_process() {
   local pane=$1 cwd=$2 out shell p n=0 command
   out="$TEST_DIR/pane-fixture-${2##*/}.pid"
   rm -f "$out"
-  printf -v command 'cd %q && { sleep 3600 & echo $! > %q; }; cd %q' "$cwd" "$out" "$TEST_DIR"
-  lab pane run "$pane" "$command" >/dev/null || fail "the owned leak could not be started in pane $pane"
-  while [ ! -s "$out" ] && [ "$n" -lt 100 ]; do sleep 0.1; n=$((n + 1)); done
-  FIXTURE_PID=$(cat "$out" 2>/dev/null) || fail "the owned leak in pane $pane did not start"
-  FIXTURE_PIDS="$FIXTURE_PIDS $FIXTURE_PID"
   shell=$(lab pane process-info --pane "$pane" | jq -r '.result.process_info.shell_pid // empty')
   [ -n "$shell" ] || fail "pane $pane reports no shell_pid"
+  # The shell writes the leak's pid or, when cd fails, the word failed, so the wait ends on either outcome or the shell's death.
+  printf -v command '{ cd %q && { sleep 3600 & echo $! > %q; }; } || echo failed > %q; cd %q' "$cwd" "$out" "$out" "$TEST_DIR"
+  lab pane run "$pane" "$command" >/dev/null || fail "the owned leak could not be started in pane $pane"
+  until [ -s "$out" ]; do
+    kill -0 "$shell" 2>/dev/null || [ -s "$out" ] || fail "pane $pane's shell $shell died before starting the owned leak"
+    sleep 0.1
+  done
+  FIXTURE_PID=$(cat "$out")
+  case "$FIXTURE_PID" in ''|*[!0-9]*) fail "the owned leak in pane $pane did not start: $FIXTURE_PID" ;; esac
+  FIXTURE_PIDS="$FIXTURE_PIDS $FIXTURE_PID"
   p=$FIXTURE_PID n=0
   while [ "$p" != "$shell" ]; do
     p=$(ps -o ppid= -p "$p" 2>/dev/null | tr -d ' ')
     n=$((n + 1))
     { [ -n "$p" ] && [ "$p" -gt 1 ] && [ "$n" -lt 64 ]; } || fail "the owned leak $FIXTURE_PID does not descend from pane $pane's shell $shell"
   done
-  for n in $(seq 100); do
-    [ "$(lsof -a -d cwd -p "$FIXTURE_PID" -Fn 2>/dev/null | sed -n 's/^n//p')" = "$(cd "$cwd" && pwd -P)" ] && break
-    sleep 0.1
-  done
+  # The leak inherits the shell's cwd when it forks, before its pid is written, so one read decides. PATH's lsof is
+  # this suite's narrow teardown wrapper, which refuses this form, so the check reads the real lsof.
+  [ "$("$REAL_LSOF" -a -d cwd -p "$FIXTURE_PID" -Fn 2>/dev/null | sed -n 's/^n//p')" = "$(cd "$cwd" && pwd -P)" ] \
+    || fail "the owned leak $FIXTURE_PID does not have its cwd at $cwd"
   LC_ALL=C ps -p "$FIXTURE_PID" -o lstart= > "$TEST_DIR/process-birth-$FIXTURE_PID"
   [ -s "$TEST_DIR/process-birth-$FIXTURE_PID" ] || fail "the owned leak lacks a birth identity"
   printf '%s\n' "$FIXTURE_PID" >> "$TEST_DIR/inventory-pids"
@@ -459,7 +460,7 @@ teardown() { # <home> <task-id>
     bash "$ROOT/bin/fm-teardown.sh" "$2" --force --drop-file "$(fm_test_drop_file)"
 }
 await_marker() { # <marker> <pid> <name>
-  for ((i=0; i<600; i++)); do
+  while :; do
     [ ! -e "$TEST_DIR/$1" ] || return 0
     kill -0 "$2" 2>/dev/null || break
     sleep 0.1
