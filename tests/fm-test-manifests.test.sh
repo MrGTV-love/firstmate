@@ -261,9 +261,26 @@ make_refresh_fixture() {
   cp "$REFRESHER" "$repo/bin/"
   cat >"$repo/bin/fm-test-run.sh" <<'EOF'
 #!/usr/bin/env bash
+case "$1" in
+  --list-lanes)
+    [ -z "${FAKE_LIST_LANES_FAIL:-}" ] || exit 1
+    printf '%s\n' portable-parallel-1 portable-family-parallel portable-family-parallel-1of2 \
+      portable-serial portable-serial-1of2 real-herdr-gated
+    exit 0
+    ;;
+  --list)
+    awk -F '\t' -v lane="$3" '$1 == lane { print $2 }' "${0%/bin/*}/lane-members"
+    exit 0
+    ;;
+esac
 printf '%s\n' "$*" >>"${0%/bin/*}/coverage-calls"
 exit "${FAKE_COVERAGE_RC:-0}"
 EOF
+  printf '%s\t%s\n' \
+    portable-parallel-1 tests/fm-brief.test.sh \
+    portable-family-parallel tests/fm-lint.test.sh \
+    portable-serial tests/fm-lint.test.sh \
+    real-herdr-gated tests/fm-gated.test.sh >"$repo/lane-members"
   for name in fm-brief fm-lint fm-gated; do
     printf '#!/usr/bin/env bash\nexit 0\n' >"$repo/tests/$name.test.sh"
   done
@@ -273,6 +290,9 @@ portable-serial	tests/fm-brief.test.sh	1000
 portable-serial	tests/fm-lint.test.sh	2000
 portable-serial	tests/fm-gated.test.sh	5000
 portable-serial	tests/fm-deleted-nonexistent.test.sh	3000
+portable-parallel	tests/fm-lint.test.sh	7000
+portable-family-parallel	tests/fm-lint.test.sh	6000
+real-herdr	tests/fm-brief.test.sh	8000
 EOF
 }
 
@@ -316,7 +336,8 @@ EOF
 {
   "selection": "lane=portable-parallel-1;jobs=3",
   "scripts": [
-    {"path": "tests/fm-brief.test.sh", "duration_ms": 4000, "exit": 0, "gate_skip": false}
+    {"path": "tests/fm-brief.test.sh", "duration_ms": 4000, "exit": 0, "gate_skip": false},
+    {"path": "tests/fm-lint.test.sh", "duration_ms": 9000, "exit": 0, "gate_skip": false}
   ]
 }
 EOF
@@ -356,6 +377,24 @@ EOF
   if printf '%s\n' "$content" | grep -Fq 'fm-deleted-nonexistent.test.sh'; then
     fail "must prune hints for deleted tests"
   fi
+  if printf '%s\n' "$content" | grep -Fq 'portable-parallel	tests/fm-lint.test.sh'; then
+    fail "must drop a parallel row, retained or freshly sampled, for a script no longer in a parallel lane"
+  fi
+  if printf '%s\n' "$content" | grep -Fq 'real-herdr	tests/fm-brief.test.sh'; then
+    fail "must drop a real-herdr row for a script outside the real-herdr lane"
+  fi
+  assert_contains "$content" "portable-family-parallel	tests/fm-lint.test.sh	6000" \
+    "must keep the family-parallel row of a script still in that lane"
+
+  cp "$hints" "$tmp/hints.before"
+  rc=0
+  out=$(FAKE_LIST_LANES_FAIL=1 bash "$repo/bin/fm-refresh-test-hints.sh" --input-dir "$art" 2>&1) || rc=$?
+  [ "$rc" -ne 0 ] || fail "refresh must fail when the runner cannot list its lanes: $out"
+  assert_contains "$out" "--list-lanes failed" "a lane-listing refusal must explain why"
+  if printf '%s\n' "$out" | grep -Fq 'candidate_written=true'; then
+    fail "a refresh that cannot list lane membership must not write a candidate"
+  fi
+  cmp -s "$tmp/hints.before" "$hints" || fail "a refresh that cannot list lane membership must not rewrite the hints"
 
   rc=0
   out=$(FAKE_COVERAGE_RC=1 bash "$repo/bin/fm-refresh-test-hints.sh" --input-dir "$art" 2>&1) || rc=$?
@@ -382,7 +421,7 @@ EOF
     assert_equals "$before" "$(cksum <"$hints")" "a refused refresh must not rewrite the malformed row '$row'"
   done
 
-  pass "bin/fm-refresh-test-hints.sh takes max green samples at the modeled concurrency, excludes failures and gate skips, reads only lane selections, prunes deleted tests, and fails with coverage"
+  pass "bin/fm-refresh-test-hints.sh takes max green samples at the modeled concurrency, excludes failures and gate skips, reads only lane selections, prunes deleted tests and rows for scripts outside their lane, and fails with coverage"
 }
 
 test_refresh_test_hints_from_github() {

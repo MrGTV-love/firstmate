@@ -139,7 +139,8 @@ The session-start hint retains its pre-optimization maximum until CI measures th
 The portable parallel lanes are packed deterministically from the current `portable-parallel` hints in [`tests/manifests/weight-hints.tsv`](../tests/manifests/weight-hints.tsv), so refreshed timings rebalance the shards without an engine edit.
 The runner labels the group containing the Pi typecheck as shard 1, whose CI job installs the test's Pi and TypeScript prerequisites.
 The runner contract suite is split into groups that share `tests/fm-test-run-helpers.sh`.
-`tests/fm-test-run.test.sh` remains proven isolated but runs in the portable serial lane because its recorded hint exceeds the parallel budget; the other groups run with the `pure-contract-unit` family in the [portable family-parallel lane](#portable-family-parallel-lane).
+`tests/fm-test-run.test.sh` remains proven isolated but runs in the portable serial lane, where `PORTABLE_SERIAL_ONLY_TEST` in `bin/fm-test-run.sh` placed the unsplit suite when its measured duration exceeded the parallel budget; no parallel lane refreshes it, so it keeps only its serial hint.
+The other groups run with the `pure-contract-unit` family in the [portable family-parallel lane](#portable-family-parallel-lane).
 Read the derived packing estimates with that runner's `--check-coverage`; its header and `--help` own the output fields and the selection-specific `--list-scheduled` weight rules.
 The largest individual hint sets a lower bound on the estimated duration of any split, regardless of how evenly the remaining work is assigned.
 The CI cap follows the three-tier timeout policy in [Timeouts](#timeouts) below.

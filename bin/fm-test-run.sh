@@ -334,8 +334,9 @@ PROGRESS_GUARD=0
 # One owner: CI lane names carry this count and are refused when they disagree.
 PORTABLE_SERIAL_SHARDS=19
 PORTABLE_PARALLEL_SHARDS=3
-# This suite remains proven isolated, but its measured duration exceeds a
-# portable parallel job's packing budget. The serial lane can run it alone.
+# This suite remains proven isolated but runs in the serial lane, where it went
+# when the unsplit suite's measured duration exceeded a portable parallel job's
+# packing budget. With no parallel lane to sample it, it has only a serial hint.
 PORTABLE_SERIAL_ONLY_TEST=tests/fm-test-run.test.sh
 
 # How many separate-runner shards the concurrent-safe family remainder splits

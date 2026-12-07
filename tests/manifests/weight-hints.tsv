@@ -28,8 +28,6 @@ portable-parallel	tests/fm-send-settle.test.sh	4702
 portable-parallel	tests/fm-send-strict.test.sh	6903
 portable-parallel	tests/fm-spawn-batch.test.sh	11365
 portable-parallel	tests/fm-supervision-instructions.test.sh	2941
-portable-parallel	tests/fm-test-run-moved-treehouse.test.sh	15000
-portable-parallel	tests/fm-test-run.test.sh	1356235
 portable-parallel	tests/fm-tmux-submit-busy.test.sh	11638
 portable-parallel	tests/fm-transition-lib.test.sh	1499
 portable-parallel	tests/fm-x-mode.test.sh	51178
