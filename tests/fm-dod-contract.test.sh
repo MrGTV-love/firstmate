@@ -830,7 +830,7 @@ EOF
   assert_contains "$plan" "\`protected_class\`" 'C6: plan missing protected_class'
   assert_contains "$plan" 'destructive' 'C6: plan missing destructive protected class'
   assert_contains "$plan" 'irreversible' 'C6: plan missing irreversible protected class'
-  assert_contains "$plan" 'security-sensitive' 'C6: plan missing security-sensitive protected class'
+  assert_not_contains "$plan" 'security-sensitive' 'C6: plan must omit security-sensitive from protected_class per F4'
   assert_contains "$plan" 'widens_guard: yes' 'C6: plan missing widens_guard FAIL rule'
   assert_contains "$plan" 'guard-widening outcome' 'C6: plan missing guard-widening outcome pointer'
   assert_contains "$plan" 'protected_class: yes' 'C6: plan missing protected_class owner hold rule'
