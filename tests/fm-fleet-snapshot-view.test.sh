@@ -1265,7 +1265,9 @@ test_current_status_pr() {
   local i
   {
     printf 'done: https://github.com/example/repo/pull/14\n'
-    for ((i=0; i<200000; i++)); do printf 'working: routine progress\n'; done
+    for ((i=0; i<200000; i++)); do
+      if ((i % 1000 == 0)); then printf 'done: https://github.com/example/repo/pull/14\n'; else printf 'working: routine progress\n'; fi
+    done
     printf 'done: https://github.com/example/repo/pull/15\n'
   } > "$home/state/large.status"
   # Production drains checkpoint the independent open-decision fold. Seed it

@@ -799,6 +799,8 @@ assert _ast_regex_steps(r"tdd[ \t]*\([^)\n]*\)", "tdd (draft " * 160)[0] > _ast_
 
 # Warm regex caches once so the 1x call count reflects only scan work.
 assert detect_wire_leak({"system": [], "tools": [], "messages": [{"role": "user", "content": "tdd: warm"}]}, pr_short_cat)["pass"] is True
+_tail_desc_only = "\n- tdd: test first\n- Use when writing a PR body."
+_tail_named_only = "\n- tdd: test first"
 for _label, _small, _large, _re_1x, _re_4x, _const_find, _tail_leak in (
     ("long-whitespace", "tdd:" + " " * 5000 + "!", "tdd:" + " " * 20000 + "!", "tdd:" + " " * 200 + "!", "tdd:" + " " * 800 + "!", True, "\n- tdd: test first\n- pr: Use when writing a PR body."),
     ("unterminated-parens", ("tdd (draft " * 750)[:8000], ("tdd (draft " * 3000)[:32000], "tdd (draft " * 40, "tdd (draft " * 160, True, "\n- tdd: test first\n- pr: Use when writing a PR body."),
@@ -818,6 +820,8 @@ for _label, _small, _large, _re_1x, _re_4x, _const_find, _tail_leak in (
     _re_steps_4x = _regex_work_steps(_re_4x)
     assert _re_steps_1x > 0 and _re_steps_4x <= _re_steps_1x * 5, f"perf payload {_label} regex steps scaled superlinearly: 1x={_re_steps_1x}, 4x={_re_steps_4x}"
     assert detect_wire_leak({"system": [], "tools": [], "messages": [{"role": "user", "content": _large + _tail_leak}]}, pr_short_cat)["pass"] is False, f"perf payload {_label} truncated tail leak"
+    assert detect_wire_leak({"system": [], "tools": [], "messages": [{"role": "user", "content": _large + _tail_desc_only}]}, pr_short_cat, ["# tdd body"], ["tdd"])["pass"] is False, f"perf payload {_label} truncated unnamed-description tail leak"
+    assert detect_wire_leak({"system": [], "tools": [], "messages": [{"role": "user", "content": _large + _tail_named_only}]}, pr_short_cat, ["# tdd body"], ["tdd"])["pass"] is True, f"perf payload {_label} tail without the description falsely rejected"
 # Single tool matching its own skill name and hyphenated selected-only pairs must not false-positive on suffix skill names
 audit_cat = [
     {"name": "audit", "description": "Run technical quality checks across accessibility, performance, and anti-patterns."},

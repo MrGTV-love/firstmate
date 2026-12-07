@@ -3,6 +3,29 @@
 # replace wall-clock assertions. Source after tests/lib.sh (needs fail, pass,
 # fm_fakebin, fm_write_meta); not a standalone test.
 
+# fm_sh_quote <string>: prints <string> single-quoted for a POSIX shell.
+fm_sh_quote() {
+  local s=$1 q="'" rep="'\\''"
+  printf "'%s'" "${s//$q/$rep}"
+}
+
+# fm_trace_run <trace-file> <ps4> <cmd>...
+# Runs <cmd> under xtrace with PS4=<ps4> and writes the trace to <trace-file>
+# on a dedicated descriptor (BASH_XTRACEFD), so a `2>/dev/null` inside <cmd>
+# cannot hide steps. Bash without BASH_XTRACEFD traces to stderr, which is
+# pointed at the same file.
+fm_trace_run() {
+  local trace=$1 ps4=$2
+  shift 2
+  (
+    PS4=$ps4
+    exec 9> "$trace" 2>&9
+    BASH_XTRACEFD=9
+    set -x
+    "$@" > /dev/null
+  )
+}
+
 # fm_stub_cmds <bindir> <log> <passthrough|deny> <cmd>...
 # Writes a logging stub per command. passthrough execs the real tool after
 # logging "<cmd>"; deny logs "<cmd> <args>" and exits 99.
@@ -14,9 +37,9 @@ fm_stub_cmds() {
     [ "$mode" = deny ] || [ -n "$real" ] || continue
     {
       if [ "$mode" = deny ]; then
-        printf '#!/bin/sh\nprintf '"'"'%%s %%s\n'"'"' '"'"'%s'"'"' "$*" >> '"'"'%s'"'"'\nexit 99\n' "$cmd" "$log"
+        printf '#!/bin/sh\nprintf "%%s %%s\\n" %s "$*" >> %s\nexit 99\n' "$(fm_sh_quote "$cmd")" "$(fm_sh_quote "$log")"
       else
-        printf '#!/bin/sh\nprintf '"'"'%%s\n'"'"' '"'"'%s'"'"' >> '"'"'%s'"'"'\nexec '"'"'%s'"'"' "$@"\n' "$cmd" "$log" "$real"
+        printf '#!/bin/sh\nprintf "%%s\\n" %s >> %s\nexec %s "$@"\n' "$(fm_sh_quote "$cmd")" "$(fm_sh_quote "$log")" "$(fm_sh_quote "$real")"
       fi
     } > "$bin/$cmd"
     chmod +x "$bin/$cmd"
@@ -55,7 +78,7 @@ fm_assert_constant_classify_calls() {
     : > "$log"
     [ "$(PATH="$fakebin:$PATH" fm_composer_classify_screen "$caps" "$screen")" = "$expected" ] \
       || { echo "$n rows did not classify $expected"; return 1; }
-    ( PS4='+XT '; exec 2> "$trace"; set -x; fm_composer_classify_screen "$caps" "$screen" > /dev/null )
+    fm_trace_run "$trace" '+XT ' fm_composer_classify_screen "$caps" "$screen"
     if [ "$n" = "$5" ]; then
       calls_small=$(wc -l < "$log" | tr -d ' ')
       steps_small=$(grep -cE '^\++XT ' "$trace" || true)
@@ -85,10 +108,8 @@ fm_assert_utf8_fold_bytewise() {
   (
     LC_ALL=$utf8
     __fm_mb_p=$'\xc3\xa9'
-    PS4='+XT:${#__fm_mb_p}: '
-    exec 2> "$trace"
-    set -x
-    status_open_decisions "$status_file" > /dev/null
+    # shellcheck disable=SC2016 # PS4 expands at trace time
+    fm_trace_run "$trace" '+XT:${#__fm_mb_p}: ' status_open_decisions "$status_file"
   ) || return 1
   counts=$(LC_ALL=C awk -v k1="$first_key" -v k2="$last_key" '
     function flush(r,   mode, rest) {
@@ -127,11 +148,11 @@ fm_assert_pr_discovery_bounded() {
     real=$(command -v "$cmd" 2>/dev/null) || continue
     cat > "$countbin/$cmd" <<EOF
 #!/bin/sh
-printf '%s %s\n' '$cmd' "\$*" >> '$call_log'
-if [ "\$(stat -L -c %i /dev/fd/0 2>/dev/null || stat -L -f %i /dev/fd/0 2>/dev/null)" = '$large_inode' ]; then
-  printf '%s <stdin> large.status\n' '$cmd' >> '$call_log'
+printf '%s %s\n' $(fm_sh_quote "$cmd") "\$*" >> $(fm_sh_quote "$call_log")
+if [ "\$(stat -L -c %i /dev/fd/0 2>/dev/null || stat -L -f %i /dev/fd/0 2>/dev/null)" = $(fm_sh_quote "$large_inode") ]; then
+  printf '%s <stdin> large.status\n' $(fm_sh_quote "$cmd") >> $(fm_sh_quote "$call_log")
 fi
-exec '$real' "\$@"
+exec $(fm_sh_quote "$real") "\$@"
 EOF
     chmod +x "$countbin/$cmd"
   done
@@ -165,7 +186,9 @@ EOF
     [ "$size" = small ] || count=$mid_lines
     {
       printf 'done: https://github.com/example/repo/pull/14\n'
-      for ((i=0; i<count - 2; i++)); do printf 'working: routine progress\n'; done
+      for ((i=0; i<count - 2; i++)); do
+        if ((i % 10 == 0)); then printf 'done: https://github.com/example/repo/pull/14\n'; else printf 'working: routine progress\n'; fi
+      done
       printf 'done: https://github.com/example/repo/pull/15\n'
     } > "$home/large.status.$size"
   done

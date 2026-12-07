@@ -839,21 +839,21 @@ test_dated_decisions_cost_does_not_scale_with_open_keys_times_lines() {
       else printf "working [at=%d]: routine progress line %d with padding text for a realistic width\n", 1700000000 + i, i
     }
   }' > "$f5"
-  awk 'BEGIN {
+  FM_OUT25=$f25 FM_OUT25W=$f25w awk 'BEGIN {
     n = 0; pad = sprintf("%400s", ""); gsub(/ /, "x", pad)
     for (i = 1; i <= 1200; i++) {
       r = i % 4
       if (r == 1) {
         n++
-        printf "needs-decision [key=lane-q%03d] [at=%d]: question %d\n", n, 1700000000 + i, n > "'"$f25"'"
-        if (n <= 25) printf "needs-decision [key=lane-q%03d] [at=%d]: question %d %s\n", n, 1700000000 + i, n, pad > "'"$f25w"'"
-        else printf "needs-decision [key=lane-q%03d] [at=%d]: question %d\n", n, 1700000000 + i, n > "'"$f25w"'"
+        printf "needs-decision [key=lane-q%03d] [at=%d]: question %d\n", n, 1700000000 + i, n > ENVIRON["FM_OUT25"]
+        if (n <= 25) printf "needs-decision [key=lane-q%03d] [at=%d]: question %d %s\n", n, 1700000000 + i, n, pad > ENVIRON["FM_OUT25W"]
+        else printf "needs-decision [key=lane-q%03d] [at=%d]: question %d\n", n, 1700000000 + i, n > ENVIRON["FM_OUT25W"]
       } else if (r == 2 && n > 25) {
-        printf "resolved [key=lane-q%03d] [at=%d]: answered %d\n", n, 1700000000 + i, n > "'"$f25"'"
-        printf "resolved [key=lane-q%03d] [at=%d]: answered %d\n", n, 1700000000 + i, n > "'"$f25w"'"
+        printf "resolved [key=lane-q%03d] [at=%d]: answered %d\n", n, 1700000000 + i, n > ENVIRON["FM_OUT25"]
+        printf "resolved [key=lane-q%03d] [at=%d]: answered %d\n", n, 1700000000 + i, n > ENVIRON["FM_OUT25W"]
       } else {
-        printf "working [at=%d]: routine progress line %d with padding text for a realistic width\n", 1700000000 + i, i > "'"$f25"'"
-        printf "working [at=%d]: routine progress line %d with padding text for a realistic width\n", 1700000000 + i, i > "'"$f25w"'"
+        printf "working [at=%d]: routine progress line %d with padding text for a realistic width\n", 1700000000 + i, i > ENVIRON["FM_OUT25"]
+        printf "working [at=%d]: routine progress line %d with padding text for a realistic width\n", 1700000000 + i, i > ENVIRON["FM_OUT25W"]
       }
     }
   }'
@@ -866,9 +866,9 @@ test_dated_decisions_cost_does_not_scale_with_open_keys_times_lines() {
   grep25=$(grep -c '^grep$' "$log" || true)
   script25=$(grep -cE '^(awk|python3|sed)$' "$log" || true)
   out25w=$(status_open_decisions_dated "$f25w")
-  ( PS4='+XT '; exec 2> "$dir/trace5"; set -x; status_open_decisions_dated "$f5" > /dev/null )
-  ( PS4='+XT '; exec 2> "$dir/trace25"; set -x; status_open_decisions_dated "$f25" > /dev/null )
-  ( PS4='+XT '; exec 2> "$dir/trace25w"; set -x; status_open_decisions_dated "$f25w" > /dev/null )
+  fm_trace_run "$dir/trace5" '+XT ' status_open_decisions_dated "$f5"
+  fm_trace_run "$dir/trace25" '+XT ' status_open_decisions_dated "$f25"
+  fm_trace_run "$dir/trace25w" '+XT ' status_open_decisions_dated "$f25w"
   steps5=$(grep -cE '^\++XT' "$dir/trace5" || true)
   steps25=$(grep -cE '^\++XT' "$dir/trace25" || true)
   bytes25=$(wc -c < "$dir/trace25" | tr -d ' ')
@@ -973,8 +973,8 @@ test_fold_cost_does_not_scale_with_multibyte_open_set_width() {
   cmp -s "$dir/expected" "$dir/out_u" || fail "folding 400 transitions over a wide multibyte open set changed the open records under $utf8"
   [ "$calls_u" -eq "$calls_c" ] && [ "$calls_u" -le 4 ] && [ "$scripts_u" -eq 0 ] \
     || fail "folding 400 transitions used $calls_u external calls ($scripts_u scripts) under $utf8 and $calls_c under C; expected constant single-pass work"
-  ( PS4='+XT '; exec 2> "$dir/trace_narrow"; set -x; LC_ALL=C status_open_decisions "$fnarrow" > /dev/null )
-  ( PS4='+XT '; exec 2> "$dir/trace_wide"; set -x; LC_ALL=C status_open_decisions "$f" > /dev/null )
+  ( LC_ALL=C; fm_trace_run "$dir/trace_narrow" '+XT ' status_open_decisions "$fnarrow" )
+  ( LC_ALL=C; fm_trace_run "$dir/trace_wide" '+XT ' status_open_decisions "$f" )
   steps_narrow=$(grep -cE '^\++XT' "$dir/trace_narrow" || true)
   steps_wide=$(grep -cE '^\++XT' "$dir/trace_wide" || true)
   [ "$steps_narrow" -gt 0 ] && [ $((steps_wide * 100)) -le $((steps_narrow * 115)) ] \
