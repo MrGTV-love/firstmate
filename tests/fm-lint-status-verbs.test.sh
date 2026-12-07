@@ -118,7 +118,7 @@ test_fm_lint_runs_the_ratchet() {
   fakebin=$(fm_fakebin "$repo")
   cat > "$fakebin/shellcheck" <<'SH'
 #!/usr/bin/env bash
-[ "${1:-}" = --version ] && { printf 'ShellCheck - shell script analysis tool\nversion: 0.11.0\n'; exit 0; }
+[ "${1:-}" = --version ] && { printf 'ShellCheck - shell script analysis tool\nversion: 0.12.0\n'; exit 0; }
 exit 0
 SH
   chmod +x "$fakebin/shellcheck"

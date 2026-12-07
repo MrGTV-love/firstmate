@@ -520,6 +520,29 @@ test_the_backlog_row_is_read_when_not_supplied() {
   pass "the backlog row is read through tasks-axi when the caller does not supply it"
 }
 
+test_a_backlog_read_that_stops_progressing_reads_as_a_phase_timeout() {
+  local home id=phase-wedged out
+  home=$(new_home wedged-row)
+  printf '%s\n' '# Backlog' '' '## In flight' '' '## Queued' '' '## Done' > "$home/data/backlog.md"
+  printf '%s\n' 'backend = "markdown"' '' '[markdown]' 'path = "data/backlog.md"' > "$home/.tasks.toml"
+  cat > "$home/fakebin/tasks-axi" <<'SH'
+#!/usr/bin/env bash
+case "$1" in
+  --version) echo 'tasks-axi 9.9.9' ;;
+  update) echo '--archive-body' ;;
+  mv) echo '[<id>...]' ;;
+  *) exec sleep 30 ;;
+esac
+SH
+  chmod +x "$home/fakebin/tasks-axi"
+  make_worker "$home" "$id"
+  status_line "$home" "$id" "working: started"
+  out=$(cd "$home" && env -u FM_CREW_STATE_ROW_OVERRIDE PATH="$home/fakebin:$PATH" FM_HOME="$home" \
+    FM_BACKLOG_ROW_TIMEOUT_SECS=1 "$CREW_STATE" "$id" --phase 2>&1)
+  assert_contains "$out" "phase: unknown · reason: phase-read-timeout · " "a no-progress backlog read is the transient timeout reason, not row-unreadable"
+  pass "a backlog read that stops progressing reads as a phase timeout"
+}
+
 test_closed_row_done_outranks_every_record
 test_waiting_captain_from_the_backlog_hold
 test_waiting_firstmate_on_a_dead_endpoint_without_done
@@ -540,3 +563,4 @@ test_a_declared_wait_outranks_a_merged_accept
 test_an_accepted_unmerged_head_reads_by_the_declaration
 test_verdict_rows_ignore_a_missing_malformed_or_stale_verdict
 test_the_backlog_row_is_read_when_not_supplied
+test_a_backlog_read_that_stops_progressing_reads_as_a_phase_timeout

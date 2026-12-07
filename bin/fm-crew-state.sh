@@ -527,6 +527,7 @@ phase_row_read() {  # <kind>
     PHASE_ROW=none
   else
     PHASE_ROW_ERROR="backlog row unreadable: ${FM_BACKLOG_ROW_ERROR:-no reason given}"
+    [ "$FM_BACKLOG_ROW_SHOW_WEDGED" != 1 ] || PHASE_ROW_ERROR="phase-read-timeout:$PHASE_ROW_ERROR"
   fi
 }
 
@@ -589,7 +590,12 @@ task_phase() {
     [ -n "$kind" ] || kind=ship
   fi
   phase_row_read "$kind"
-  [ -n "$PHASE_ROW" ] || phase_emit unknown row-unreadable "$PHASE_ROW_ERROR"
+  if [ -z "$PHASE_ROW" ]; then
+    case "$PHASE_ROW_ERROR" in
+      phase-read-timeout:*) phase_emit unknown phase-read-timeout "the backlog read did not finish: ${PHASE_ROW_ERROR#phase-read-timeout:}" ;;
+    esac
+    phase_emit unknown row-unreadable "$PHASE_ROW_ERROR"
+  fi
   read -r row_state row_held row_blocked row_hold row_until <<EOF
 $PHASE_ROW
 EOF
