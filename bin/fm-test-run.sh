@@ -105,7 +105,7 @@
 #                   disables, the default). Plain --changed instead applies a
 #                   progress guard with no fixed duration: a script stops only
 #                   after 15 minutes with no output and no process-tree CPU
-#                   progress, or at 6 hours, so a healthy but slow suite keeps
+#                   progress, so a healthy but slow suite keeps
 #                   running and only a wedged one fails. A native Windows bash
 #                   has no POSIX progress runner and runs it unguarded.
 #                   --max-wall-ms is checked after the run and so cannot catch
@@ -139,6 +139,14 @@
 #   branches, and the primary is the checkout every linked worktree resolves
 #   against. Inspection modes execute nothing and stay available, and a run with
 #   no FM_TASK_ID set is unchanged.
+#
+# Local broad-sweep refusal:
+#   Exact-head CI is the regression evidence for broad suite sweeps. Outside CI
+#   (neither GITHUB_ACTIONS=true nor CI=true), executing any sweep selection
+#   mode (--all, --changed, --family, --lane, --proven-isolated) refuses before
+#   acquiring passes or running scripts unless FM_TEST_ALLOW_LOCAL_SWEEP=1 is
+#   explicitly set. Inspection modes (--list, --list-scheduled, --list-lanes,
+#   --check-coverage) and explicit targeted script paths stay available locally.
 #
 # Exit status is non-zero if any selected script exits non-zero, a configured
 # --fail-on-gate-skip token appears, the measured duration exceeds
@@ -300,6 +308,7 @@ fi
 ORIGINAL_ARGS=("$@")
 MODE=
 LIST_ONLY=0
+CHANGED_MAPPED_ONLY=0
 LIST_SCHEDULED=0
 NO_INHERITED=0
 LIST_FAMILIES=0
@@ -474,6 +483,19 @@ refuse_primary_checkout_for_task() {
   [ "$git_dir" = "$common_dir" ] || return 0
   top=$(cd "$ROOT" && pwd -P)
   die "refusing to run in the repository primary checkout $top while FM_TASK_ID=$task_id is set; run from the assigned task worktree instead"
+}
+
+# Refuse broad suite sweeps outside CI so local sessions run only targeted
+# script paths and leave broad regression coverage to exact-head CI.
+refuse_local_sweep() {
+  [ "${GITHUB_ACTIONS:-}" != true ] || return 0
+  [ "${CI:-}" != true ] || return 0
+  [ "${FM_TEST_ALLOW_LOCAL_SWEEP:-0}" != 1 ] || return 0
+  case "${MODE:-}" in
+    all|changed|family|lane|proven-isolated)
+      die "refused: local broad test sweep (--$MODE, ${#SCRIPTS[@]} script(s)) is disabled outside CI because exact-head CI is the regression evidence; run only targeted scripts (bash bin/fm-test-run.sh tests/<subject>.test.sh), inspect with --list --$MODE, or push for CI (explicit override: FM_TEST_ALLOW_LOCAL_SWEEP=1)"
+      ;;
+  esac
 }
 
 cpu_count() {
@@ -2220,7 +2242,7 @@ families_for_changed_path() {
     bin/fm-open-loops-validate-lib.sh)
       printf '%s\n' watcher-wake-lock
       ;;
-    bin/fm-test-size-guard.sh|docs/guards/test-file-line-budget.tsv)
+    bin/fm-test-size-guard.sh)
       printf '%s\n' __script__:fm-test-size-guard.test.sh
       ;;
     .omp/*)
@@ -2870,8 +2892,8 @@ select_changed() {
            git -C "$ROOT" ls-files --others --exclude-standard 2>/dev/null)
 
   # Nothing proves which suites read an unmapped path, so the plan is the
-  # complete suite.
-  if [ "$unmapped" -eq 1 ]; then
+  # complete suite unless --changed-mapped-only asked for only mapped suites.
+  if [ "$unmapped" -eq 1 ] && [ "$CHANGED_MAPPED_ONLY" -eq 0 ]; then
     log "selecting the complete suite"
     select_all
     return 0
@@ -3136,6 +3158,10 @@ while [ "$#" -gt 0 ]; do
     --changed)
       [ -z "$MODE" ] || die "only one selection mode is allowed"
       MODE=changed
+      shift
+      ;;
+    --changed-mapped-only)
+      CHANGED_MAPPED_ONLY=1
       shift
       ;;
     --base)
@@ -3521,6 +3547,8 @@ if [ "$JOBS" -gt 1 ] && [ "$AUTO_CONCURRENCY" -eq 0 ]; then
     fi
   done
 fi
+
+refuse_local_sweep
 
 CPU_PASS_ACTIVE=1
 CPU_PASS_LOG_FD=8

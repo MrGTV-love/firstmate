@@ -201,7 +201,7 @@ test_portable_parallel_run_order_matches_list_scheduled() {
   for lane in $lanes; do
     "$runner" --list-scheduled --lane "$lane" >"$tmp/$lane.scheduled" \
       || fail "--list-scheduled --lane $lane failed"
-    FM_TEST_KEY_SLOTS=0 "$runner" --lane "$lane" --jobs "$jobs" >"$tmp/$lane.out" 2>"$tmp/$lane.err" \
+    FM_TEST_ALLOW_LOCAL_SWEEP=1 FM_TEST_KEY_SLOTS=0 "$runner" --lane "$lane" --jobs "$jobs" >"$tmp/$lane.out" 2>"$tmp/$lane.err" \
       || { cat "$tmp/$lane.out" "$tmp/$lane.err"; fail "$lane must run at --jobs $jobs"; }
     awk '$1 == "FM_TEST_BEGIN" { print $3 }' "$tmp/$lane.out" >"$tmp/$lane.started"
     cmp -s "$tmp/$lane.scheduled" "$tmp/$lane.started" \

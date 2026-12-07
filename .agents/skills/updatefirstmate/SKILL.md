@@ -29,6 +29,7 @@ A requested restart remains subject to the [session launch policy](../../../docs
 **One-time rollout note:** the update that carries this change is still executed by the previous release, which restarts only the mates whose `AGENTS.md` or `.agents/skills/` moved on that pass. After it completes, run `bin/fm-secondmate-restart.sh <fm-id>...` once with every live second mate ID, not only the ones that release named; later updates follow the normal flow below.
 
 The primary update is fast-forward only, while each secondmate uses the same guarded convergence path plus one narrow recovery for squash-merged local history.
+When `origin` is a GitHub repository and `gh` is available, `bin/fm-update.sh` gates advancing onto `origin/main` on a green `CI gate` check-run (or `CI` workflow run) for that commit unless `--allow-unverified-main` or `FM_UPDATE_SKIP_CI_GATE=1` is passed, skipping with `skipped: origin/main <sha> CI gate is <status>` when red or pending.
 For a remote route, it updates the configured Firstmate code root on that host from its own origin, then guardedly fast-forwards the persistent home to that code-root commit.
 It never forces, never creates a merge commit, and never stashes.
 A clean secondmate divergence advances with `reset --keep` only when a three-way tree proof shows its complete local result is already present at the target, which recognizes squash-merged contributions without discarding unique content.
@@ -92,7 +93,7 @@ This touches only the firstmate repo and its own worktrees, never anything under
    Summarize what landed under `AGENTS.md` section 9 and `captain-facing-wording` without firstmate's internal vocabulary: which parts of the fleet are now on the latest, and which were left as-is and why.
    For example: "Captain, firstmate and both second mates are now on the latest."
    Say plainly when a mate got the message rather than a clean reload, and why - never let a partial reload read as a full one.
-   Surface any skipped target whose reason needs the captain's attention - for instance a home with its own un-landed changes (diverged) or local edits (dirty), which were left untouched on purpose.
+   Surface any skipped target whose reason needs the captain's attention - for instance a red or pending `origin/main` CI gate, a home with its own un-landed changes (diverged), or local edits (dirty), which were left untouched on purpose.
 
 ## Safety
 

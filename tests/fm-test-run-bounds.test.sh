@@ -29,7 +29,7 @@ SH
   printf '\n' >>"$repo/bin/shared-probe-lib.sh"
 
   rc=0
-  (cd "$repo" && FM_DURATION_FILE="$tmp/durations.jsonl" \
+  (cd "$repo" && FM_TEST_ALLOW_LOCAL_SWEEP=1 FM_DURATION_FILE="$tmp/durations.jsonl" \
     bin/fm-test-run.sh --changed --base HEAD) >"$tmp/out" 2>"$tmp/err" || rc=$?
   [ "$rc" -eq 0 ] || fail "a delayed gate skip must still pass the run, got $rc: $(cat "$tmp/out" "$tmp/err")"
   grep -Eq '^FM_TEST_END .+ tests/fm-daemon\.test\.sh exit=0 .*gate_skip=true' "$tmp/out" \
@@ -78,7 +78,7 @@ SH
   printf '\n' >>"$repo/bin/shared-probe-lib.sh"
 
   rc=0
-  (cd "$repo" && FM_DURATION_NO_PROGRESS_SECS=4 FM_DURATION_FILE="$tmp/durations.jsonl" \
+  (cd "$repo" && FM_TEST_ALLOW_LOCAL_SWEEP=1 FM_DURATION_NO_PROGRESS_SECS=4 FM_DURATION_FILE="$tmp/durations.jsonl" \
     bin/fm-test-run.sh --changed --base HEAD) >"$tmp/out" 2>"$tmp/err" || rc=$?
   shape=$(grep -E '^FM_TEST_(BEGIN|END)' "$tmp/out" | head -n 2 | awk '{print $1}' | paste -sd, -)
   [ "$shape" = FM_TEST_BEGIN,FM_TEST_BEGIN ] \
@@ -132,7 +132,8 @@ PY
 
   : >"$tmp/run.log"
   rc=0
-  out=$(cd "$repo" && PATH="$fakebin:$PATH" FM_DURATION_FILE="$tmp/durations.jsonl" \
+  rc=0
+  out=$(cd "$repo" && FM_TEST_ALLOW_LOCAL_SWEEP=1 PATH="$fakebin:$PATH" FM_DURATION_FILE="$tmp/durations.jsonl" \
     FM_TEST_REAL_DURATION="$ROOT/bin/fm-duration.py" FM_TEST_RUN_LOG="$tmp/run.log" \
     bin/fm-test-run.sh --changed --base HEAD 2>&1) || rc=$?
   expect_code 0 "$rc" "plain --changed on an emulated native Windows bash: $out"
@@ -148,7 +149,8 @@ PY
   rm -f "$tmp"/ran.*
   : >"$tmp/run.log"
   rc=0
-  out=$(cd "$repo" && FM_DURATION_FILE="$tmp/durations.jsonl" \
+  rc=0
+  out=$(cd "$repo" && FM_TEST_ALLOW_LOCAL_SWEEP=1 FM_DURATION_FILE="$tmp/durations.jsonl" \
     FM_TEST_REAL_DURATION="$ROOT/bin/fm-duration.py" FM_TEST_RUN_LOG="$tmp/run.log" \
     bin/fm-test-run.sh --changed --base HEAD 2>&1) || rc=$?
   expect_code 1 "$rc" "plain --changed on a POSIX host keeps the progress runner: $out"
@@ -377,7 +379,7 @@ SH
   git -C "$repo" -c user.name=test -c user.email=test@example.invalid commit -qm baseline
   printf '\n' >>"$repo/$script"
   rc=0
-  (cd "$repo" && FM_DURATION_NO_PROGRESS_SECS=5 FM_DURATION_FILE="$tmp/durations.jsonl" \
+  (cd "$repo" && FM_TEST_ALLOW_LOCAL_SWEEP=1 FM_DURATION_NO_PROGRESS_SECS=5 FM_DURATION_FILE="$tmp/durations.jsonl" \
     bin/fm-test-run.sh --changed --base HEAD) >"$tmp/out" 2>"$tmp/err" || rc=$?
   [ "$rc" -eq 0 ] || fail "healthy progressing changed script must pass, got $rc: $(cat "$tmp/out" "$tmp/err")"
   grep -Eq '^FM_TEST_END .+ tests/fm-watch-triage\.test\.sh exit=0 ' "$tmp/out" \

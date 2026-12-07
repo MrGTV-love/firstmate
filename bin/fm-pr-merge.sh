@@ -69,8 +69,9 @@
 # hold immediately before its merge command. bin/fm-review-record.py's header owns
 # the review/captain-word rule and recording CLI; neither --attended-override nor
 # away authority substitutes for this evidence, and captain words waive no guard.
-# An accepted verify's 'pipeline author family not recorded' fact is written into
-# the existing merge-authority record; bin/fm-merge-authority-lib.sh owns its
+# An accepted verify's 'pipeline author family not recorded' and 'reviewed by an
+# authoring family (<families>)' facts are written into the existing
+# merge-authority record; bin/fm-merge-authority-lib.sh owns its
 # backward-compatible optional-line format, reader and short record lifetime.
 #
 # Merge method on GitHub defaults to --squash when the caller passes none of
@@ -263,7 +264,7 @@
 # explicit captain instruction and never skips the live green check, the
 # away-record read, or a captain hold.
 #
-# Usage: fm-pr-merge.sh <task-id> <pr-url> [--attended-override] [--allow-red <check-name>] [--allow-missing <check-name>] [-- <extra forge merge args>]
+# Usage: fm-pr-merge.sh <task-id> <pr-url> [--attended-override] [--repair-lane] [--allow-red <check-name>] [--allow-missing <check-name>] [-- <extra forge merge args>]
 #
 # On GitLab, this script confirms the MR is actually merged before reporting it;
 # an auto-merge-queued or unconfirmed request leaves the poll armed and records
@@ -328,6 +329,7 @@ if [ "$PROVIDER" = gerrit ]; then
 fi
 shift 2
 ATTENDED_OVERRIDE=false
+REPAIR_LANE=false
 ALLOW_RED=()
 ALLOW_MISSING=()
 while [ "$#" -gt 0 ]; do
@@ -338,6 +340,14 @@ while [ "$#" -gt 0 ]; do
       ;;
     --attended-override=*)
       echo "error: --attended-override takes no value" >&2
+      exit 2
+      ;;
+    --repair-lane)
+      REPAIR_LANE=true
+      shift
+      ;;
+    --repair-lane=*)
+      echo "error: --repair-lane takes no value" >&2
       exit 2
       ;;
     --allow-red)
@@ -393,6 +403,10 @@ if [ "${#ALLOW_MISSING[@]}" -gt 0 ]; then
       exit 2
       ;;
   esac
+fi
+if [ "$REPAIR_LANE" = true ] && [ "$PROVIDER" != github ]; then
+  echo "error: --repair-lane is supported only for GitHub gate-removal PRs" >&2
+  exit 2
 fi
 
 caller_has_merge_method() {
@@ -784,11 +798,11 @@ if [ "$PROVIDER" = gitlab ] || [ "$PROVIDER" = forgejo ]; then
   RECORDED_HEAD=$(grep '^pr_head=' "$META" | tail -1 | cut -d= -f2- || true)
 fi
 
-FM_PR_REVIEW_FACT=
+FM_PR_REVIEW_FACTS=()
 require_recorded_review() {
   local verification line status=0 subject=(--task "$ID")
   [ "$TASKLESS" = false ] || subject+=(--taskless)
-  FM_PR_REVIEW_FACT=
+  FM_PR_REVIEW_FACTS=()
   verification=$(FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" \
     python3 "$SCRIPT_DIR/fm-review-record.py" verify --pr "$URL" --head "$FM_PR_MERGE_HEAD" \
       "${subject[@]}" --base "$FM_PR_MERGE_BASE") || status=$?
@@ -796,11 +810,74 @@ require_recorded_review() {
   [ "$status" -eq 0 ] || return "$status"
   while IFS= read -r line; do
     case "$line" in
-      'review: pipeline author family not recorded') FM_PR_REVIEW_FACT='pipeline author family not recorded' ;;
+      'review: pipeline author family not recorded'|'review: reviewed by an authoring family ('*')')
+        FM_PR_REVIEW_FACTS+=("${line#review: }") ;;
     esac
   done <<VERIFICATION
 $verification
 VERIFICATION
+}
+
+repair_lane_path_is_gate_owner() {
+  case "$1" in
+    docs/guards/*|docs/defaults/*|.github/workflows/*|.no-mistakes.yaml|AGENTS.md|\
+    bin/fm-*guard*|bin/fm-*lint*|bin/fm-*prepush*|\
+    bin/fm-*defaults*|bin/fm-*test-run*|bin/fm-*pr-merge*|bin/fm-*pr-auto-review*|\
+    bin/fm-*landing-loop*|bin/fm-*duration*|bin/fm-*cpu-pass*|bin/fm-*tested-tree*|\
+    bin/fm-*dod*|bin/fm-*premise-redesign*|bin/fm-review-record.py)
+      return 0
+      ;;
+  esac
+  return 1
+}
+
+verify_repair_lane_ready() {
+  local check_root='' cand head_sha rel has_gate_owner=false has_label=false fast_runner='' meta_wt=''
+  if [ "$FM_PR_AWAY_POSTURE" = true ]; then
+    echo "error: refusing --repair-lane for $URL while the away-posture record exists; repair-lane merges are attended-only" >&2
+    return 1
+  fi
+  if [ "$TASKLESS" = false ] && [ -r "${META:-}" ]; then
+    meta_wt=$(grep '^worktree=' "$META" 2>/dev/null | tail -1 | cut -d= -f2- || true)
+  fi
+  for cand in "${FM_REPAIR_LANE_FAST_GUARDS_ROOT:-}" "$meta_wt" "$FM_ROOT"; do
+    [ -n "$cand" ] && [ -d "$cand" ] || continue
+    head_sha=$(git -C "$cand" rev-parse HEAD 2>/dev/null || true)
+    if [ "$head_sha" = "$FM_PR_MERGE_HEAD" ]; then
+      check_root=$cand
+      break
+    fi
+  done
+  if [ -z "$check_root" ]; then
+    echo "error: refusing --repair-lane for $URL: no local checkout is at exact head $FM_PR_MERGE_HEAD to run fast local guards; check out $FM_PR_MERGE_HEAD (or set FM_REPAIR_LANE_FAST_GUARDS_ROOT) and retry" >&2
+    return 1
+  fi
+  if gh pr view "$URL" --json labels 2>/dev/null \
+    | jq -e '(.labels // []) | any((.name // "") == "repair-lane")' >/dev/null 2>&1; then
+    has_label=true
+  fi
+  while IFS= read -r rel; do
+    [ -n "$rel" ] || continue
+    if repair_lane_path_is_gate_owner "$rel"; then
+      has_gate_owner=true
+      break
+    fi
+  done < <(git -C "$check_root" diff --name-only "$FM_PR_MERGE_BASE" "$FM_PR_MERGE_HEAD" 2>/dev/null || true)
+  if [ "$has_label" = false ] && [ "$has_gate_owner" = false ]; then
+    echo "error: refusing --repair-lane for $URL: PR touches no gate/guard/lint/workflow/defaults owner and lacks the repair-lane label; use the normal review-gated bin/fm-pr-merge.sh path" >&2
+    return 1
+  fi
+  fast_runner="$check_root/bin/fm-fast-guards.sh"
+  [ -x "$fast_runner" ] || fast_runner="$SCRIPT_DIR/fm-fast-guards.sh"
+  if [ ! -x "$fast_runner" ]; then
+    echo "error: refusing --repair-lane for $URL: fast-guards entrypoint bin/fm-fast-guards.sh is missing or not executable" >&2
+    return 1
+  fi
+  if ! bash "$fast_runner" --root "$check_root" --base "$FM_PR_MERGE_BASE" --ci >&2; then
+    echo "error: refusing --repair-lane for $URL: fast local guards failed at exact head $FM_PR_MERGE_HEAD; fix the violations and retry" >&2
+    return 1
+  fi
+  printf 'repair-lane: fast local guards passed at %s; skipping review loop\n' "$FM_PR_MERGE_HEAD" >&2
 }
 
 # Pre-merge conditions for a GitLab merge request, read from one live view of
@@ -2000,7 +2077,7 @@ persist_accepted_merge_authority() {
   MERGE_META_LOCK=$(fm_meta_lock_path "$META") || return 1
   fm_lock_acquire_wait "$MERGE_META_LOCK" || return 1
   fm_merge_authority_persist "$STATE" "$ID" "$META" \
-    "$PROVIDER" "$PR_HOST" "$PR_PATH" "$PR_NUMBER" "$FM_PR_MERGE_AUTHORITY" "$FM_PR_REVIEW_FACT" \
+    "$PROVIDER" "$PR_HOST" "$PR_PATH" "$PR_NUMBER" "$FM_PR_MERGE_AUTHORITY" ${FM_PR_REVIEW_FACTS[@]+"${FM_PR_REVIEW_FACTS[@]}"} \
     || status=1
   fm_lock_release "$MERGE_META_LOCK" || status=1
   MERGE_META_LOCK=
@@ -2349,7 +2426,11 @@ case "$PROVIDER" in
     refuse_github_queue_while_away || exit 2
     refuse_taskless_async_merge || exit 1
     merge_status=0
-    require_recorded_review || exit 1
+    if [ "$REPAIR_LANE" = true ]; then
+      verify_repair_lane_ready || exit 1
+    else
+      require_recorded_review || exit 1
+    fi
     # --match-head-commit binds only the head, so unless this merge enters the
     # base's merge queue, read live again here, recompute against the live tip.
     # An ancestry fallback still refuses a moved tip. A tip that lands in

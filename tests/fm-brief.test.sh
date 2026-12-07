@@ -1028,7 +1028,6 @@ test_ship_and_scout_teach_validation_round_pause() {
   local home kind id brief
   home="$TMP_ROOT/validation-round-pause-home"
   mkdir -p "$home/data" "$home/config"
-  : > "$home/config/wait-no-turns"
 
   for kind in ship scout; do
     id="brief-validation-round-pause-$kind"
@@ -1140,7 +1139,7 @@ test_ship_and_scout_briefs_carry_the_task_dod_and_grading_sections() {
       assert_grep "$token" "$brief" "$id: brief missing the $token placeholder"
     done
     assert_grep "A session that did not build this work grades it" "$brief" "$id: brief does not name who grades"
-    assert_grep "Each mandatory item is graded pass, fail, or unresolved" "$brief" "$id: brief missing the mandatory rule"
+    assert_grep "Each mandatory item is graded Passed, Failed, Unverified, or Blocked, the grades of the \`assess-done-and-grade\` skill. A Failed mandatory item is release-blocking and fails the task; an item marked \`Stage: after-merge\` is graded Planned" "$brief" "$id: brief missing the mandatory and after-merge rules"
     assert_grep "Supporting items earn partial credit and never offset a failed mandatory item" "$brief" \
       "$id: brief missing the supporting rule"
     assert_grep "Your \`done:\` status line is a signal to start checking, not a pass" "$brief" \
@@ -1166,7 +1165,6 @@ test_workers_wait_without_spending_turns() {
   local home id brief
   home="$TMP_ROOT/wait-home"
   mkdir -p "$home/data" "$home/config"
-  : > "$home/config/wait-no-turns"
   FM_HOME="$home" "$ROOT/bin/fm-brief.sh" brief-wait-ship some-proj --mode no-mistakes >/dev/null 2>&1 \
     || fail "fm-brief.sh ship scaffold exited non-zero"
   FM_HOME="$home" "$ROOT/bin/fm-brief.sh" brief-wait-scout some-proj --scout >/dev/null 2>&1 \
@@ -1208,22 +1206,22 @@ test_workers_wait_without_spending_turns() {
   pass "fm-brief: workers end the turn on a decision, wait in one blocking shell command, and never poll"
 }
 
-# Without config/wait-no-turns the scaffold keeps the pre-flag brief and drive text.
+# With config/wait-no-turns-off the scaffold keeps the pre-flag brief and drive text.
 test_wait_no_turns_absent_keeps_the_previous_brief() {
   local home brief
   home="$TMP_ROOT/wait-off"
-  mkdir -p "$home/data"
-  [ ! -e "$home/config/wait-no-turns" ]
+  mkdir -p "$home/data" "$home/config"
+  : > "$home/config/wait-no-turns-off"
   FM_HOME="$home" "$ROOT/bin/fm-brief.sh" brief-wait-off some-proj --mode no-mistakes >/dev/null 2>&1 \
     || fail "fm-brief.sh ship scaffold exited non-zero"
   brief="$home/data/brief-wait-off/brief.md"
-  assert_no_grep "end your turn at once" "$brief" "an absent flag still added the waiting section"
-  assert_grep "natural checkpoint" "$brief" "an absent flag dropped the unprompted inbox check"
-  assert_no_grep "Do not poll or list the inbox while waiting" "$brief" "an absent flag still added the no-poll inbox line"
-  assert_grep "background the drive call" "$brief" "an absent flag replaced the backgrounded drive text"
+  assert_no_grep "end your turn at once" "$brief" "the opt-out still added the waiting section"
+  assert_grep "natural checkpoint" "$brief" "the opt-out dropped the unprompted inbox check"
+  assert_no_grep "Do not poll or list the inbox while waiting" "$brief" "the opt-out still added the no-poll inbox line"
+  assert_grep "background the drive call" "$brief" "the opt-out replaced the backgrounded drive text"
   assert_no_grep "issue the same foreground call again" "$brief" \
-    "an absent flag still asked for the foreground reattach"
-  pass "fm-brief: without config/wait-no-turns the brief and drive text stay as they were"
+    "the opt-out still asked for the foreground reattach"
+  pass "fm-brief: with config/wait-no-turns-off the brief and drive text stay as they were"
 }
 
 test_worker_role_scope() {

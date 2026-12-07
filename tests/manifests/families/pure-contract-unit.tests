@@ -28,6 +28,7 @@ fm-documentation-audiences.test.sh
 fm-dod-contract.test.sh
 fm-dod-gate-mirror.test.sh
 fm-dod-lib.test.sh
+fm-dod-role-and-forge.test.sh
 fm-duration-native-sample.test.sh
 fm-duration.test.sh
 fm-ensure-agents-md.test.sh

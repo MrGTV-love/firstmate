@@ -611,6 +611,119 @@ test_primary_update_rebinds_local_watch() {
   pass "T12 a self-update rebinds a locally armed watch on the primary"
 }
 
+# --- T13: GitHub origin/main CI gate blocks red/pending, allows green ------
+test_github_origin_ci_gate_blocks_red_and_pending_and_allows_green() {
+  local w before_main before_sm target_sha short_sha out
+  w=$(new_world t13)
+  add_sm "$w" sm1
+  git -C "$w/main" remote set-url origin https://github.com/MrGTV-love/firstmate.git
+  git -C "$w/main" config "url.$w/origin.git.insteadOf" "https://github.com/MrGTV-love/firstmate.git"
+  git -C "$w/sm1" remote set-url origin https://github.com/MrGTV-love/firstmate.git
+  git -C "$w/sm1" config "url.$w/origin.git.insteadOf" "https://github.com/MrGTV-love/firstmate.git"
+
+  cat > "$w/fakebin/gh" <<'SH'
+#!/usr/bin/env bash
+set -u
+endpoint=${2:-}
+case "$endpoint" in
+  repos/MrGTV-love/firstmate/commits/*/check-runs*)
+    if [ -n "${FM_TEST_GH_CHECKS_JSON:-}" ]; then
+      printf '%s\n' "$FM_TEST_GH_CHECKS_JSON"
+    else
+      printf '{"check_runs":[]}\n'
+    fi
+    ;;
+  repos/MrGTV-love/firstmate/actions/runs*)
+    if [ -n "${FM_TEST_GH_RUNS_JSON:-}" ]; then
+      printf '%s\n' "$FM_TEST_GH_RUNS_JSON"
+    else
+      printf '{"workflow_runs":[]}\n'
+    fi
+    ;;
+  *)
+    exit 1
+    ;;
+esac
+SH
+  chmod +x "$w/fakebin/gh"
+
+  before_main=$(git -C "$w/main" rev-parse HEAD)
+  before_sm=$(git -C "$w/sm1" rev-parse HEAD)
+  bump_origin "$w" instr
+  target_sha=$(git -C "$w/seed" rev-parse HEAD)
+  short_sha=$(git -C "$w/seed" rev-parse --short HEAD)
+
+  # Red push-to-main CI run refuses fast-forward on primary and secondmate.
+  out=$(FM_TEST_GH_RUNS_JSON='{"workflow_runs":[{"id":10,"name":"CI","path":".github/workflows/ci.yml","event":"push","head_branch":"main","status":"completed","conclusion":"failure","check_suite_id":100}]}' \
+    FM_TEST_GH_CHECKS_JSON='{"check_runs":[{"id":1,"name":"CI gate","status":"completed","conclusion":"failure","check_suite":{"id":100}}]}' \
+    run_update "$w")
+  assert_contains "$out" "firstmate: skipped: origin/main $short_sha CI gate is failure" \
+    "red origin/main CI gate did not skip primary update"
+  assert_contains "$out" "secondmate sm1: skipped: origin/main $short_sha CI gate is failure" \
+    "red origin/main CI gate did not skip secondmate update"
+  assert_contains "$out" "reread-firstmate: no" "blocked update must not request reread"
+  assert_contains "$out" "restart-secondmates: none" "blocked update must not restart secondmates"
+  [ "$(git -C "$w/main" rev-parse HEAD)" = "$before_main" ] \
+    || fail "red CI gate allowed primary HEAD to advance"
+  [ "$(git -C "$w/sm1" rev-parse HEAD)" = "$before_sm" ] \
+    || fail "red CI gate allowed secondmate HEAD to advance"
+
+  # A green pull_request CI gate check-run WITHOUT a push-to-main CI run must be rejected.
+  out=$(FM_TEST_GH_RUNS_JSON='{"workflow_runs":[]}' \
+    FM_TEST_GH_CHECKS_JSON='{"check_runs":[{"id":15,"name":"CI gate","status":"completed","conclusion":"success","check_suite":{"id":150}}]}' \
+    run_update "$w")
+  assert_contains "$out" "firstmate: skipped: origin/main $short_sha CI gate is pending" \
+    "PR-only CI gate check-run without push-to-main run must not satisfy promotion gate"
+  [ "$(git -C "$w/main" rev-parse HEAD)" = "$before_main" ] \
+    || fail "PR-only CI gate check-run allowed primary HEAD to advance"
+
+  # Pending push-to-main CI workflow run refuses fast-forward.
+  out=$(FM_TEST_GH_CHECKS_JSON='{"check_runs":[]}' \
+    FM_TEST_GH_RUNS_JSON='{"workflow_runs":[{"id":2,"name":"CI","path":".github/workflows/ci.yml","event":"push","head_branch":"main","status":"in_progress","conclusion":null,"check_suite_id":200}]}' \
+    run_update "$w")
+  assert_contains "$out" "firstmate: skipped: origin/main $short_sha CI gate is in_progress" \
+    "in-progress origin/main CI run did not skip primary update"
+  [ "$(git -C "$w/main" rev-parse HEAD)" = "$before_main" ] \
+    || fail "in-progress CI allowed primary HEAD to advance"
+
+  # Green push-to-main CI workflow run + matching CI gate check-run allows fast-forward.
+  out=$(FM_TEST_GH_RUNS_JSON='{"workflow_runs":[{"id":30,"name":"CI","path":".github/workflows/ci.yml","event":"push","head_branch":"main","status":"completed","conclusion":"success","check_suite_id":300}]}' \
+    FM_TEST_GH_CHECKS_JSON='{"check_runs":[{"id":3,"name":"CI gate","status":"completed","conclusion":"success","check_suite":{"id":300}}]}' \
+    run_update "$w")
+  assert_contains "$out" "firstmate: updated " "green CI gate did not allow primary update"
+  assert_contains "$out" "secondmate sm1: updated " "green CI gate did not allow secondmate update"
+  assert_contains "$out" "reread-firstmate: yes" "green CI gate update did not signal reread"
+  assert_contains "$out" "restart-secondmates: fm-sm1" "green CI gate update did not restart secondmate"
+  [ "$(git -C "$w/main" rev-parse HEAD)" = "$target_sha" ] \
+    || fail "green CI gate did not advance primary to target commit"
+  [ "$(git -C "$w/sm1" rev-parse HEAD)" = "$target_sha" ] \
+    || fail "green CI gate did not advance secondmate to target commit"
+
+  # When primary is ALREADY at origin/main while secondmate sm1 lags behind an unverified commit,
+  # sm1 is still independently gated and skipped.
+  git -C "$w/sm1" reset -q --hard "$before_sm"
+  out=$(FM_TEST_GH_RUNS_JSON='{"workflow_runs":[{"id":31,"name":"CI","path":".github/workflows/ci.yml","event":"push","head_branch":"main","status":"completed","conclusion":"failure","check_suite_id":310}]}' \
+    FM_TEST_GH_CHECKS_JSON='{"check_runs":[{"id":32,"name":"CI gate","status":"completed","conclusion":"failure","check_suite":{"id":310}}]}' \
+    run_update "$w")
+  assert_contains "$out" "firstmate: already current" "primary already at target should report already current"
+  assert_contains "$out" "secondmate sm1: skipped: origin/main $short_sha CI gate is failure" \
+    "secondmate must be independently gated even when primary is already current"
+  [ "$(git -C "$w/sm1" rev-parse HEAD)" = "$before_sm" ] \
+    || fail "unverified target advanced secondmate when primary was already current"
+
+  # Explicit --allow-unverified-main bypasses a red CI gate when requested.
+  bump_origin "$w" readme
+  target_sha=$(git -C "$w/seed" rev-parse HEAD)
+  out=$(PATH="$w/fakebin:$PATH" FM_FAKE_DIR="$w/fake" \
+    FM_TEST_GH_RUNS_JSON='{"workflow_runs":[{"id":40,"name":"CI","path":".github/workflows/ci.yml","event":"push","head_branch":"main","status":"completed","conclusion":"failure","check_suite_id":400}]}' \
+    FM_TEST_GH_CHECKS_JSON='{"check_runs":[{"id":4,"name":"CI gate","status":"completed","conclusion":"failure","check_suite":{"id":400}}]}' \
+    FM_ROOT_OVERRIDE="$w/main" FM_HOME="$w/home" "$UPDATE" --allow-unverified-main 2>/dev/null)
+  assert_contains "$out" "firstmate: updated " "--allow-unverified-main did not bypass red CI gate"
+  [ "$(git -C "$w/main" rev-parse HEAD)" = "$target_sha" ] \
+    || fail "--allow-unverified-main did not advance primary to target commit"
+  pass "T13 GitHub origin/main CI gate blocks red/pending commits, allows green, and honors --allow-unverified-main"
+}
+
 test_updates_main_and_secondmate
 test_reread_gate_is_instruction_only
 test_bin_only_advance_restarts
@@ -627,5 +740,6 @@ test_firstmate_wrong_branch_skipped
 test_firstmate_detached_head_skipped
 test_unsafe_secondmate_home_skipped_before_git_update
 test_primary_update_rebinds_local_watch
+test_github_origin_ci_gate_blocks_red_and_pending_and_allows_green
 
 echo "# all fm-update tests passed"
