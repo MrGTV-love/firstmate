@@ -145,6 +145,7 @@ test_janitor_admission_matrix() {
   pass "admission matrix separates all eligible ship/scout tasks from excluded, held, frozen, and unbound-secondmate tasks"
 }
 
+send_b_done() { { [ -z "$2" ] || ! kill -0 "$2" 2>/dev/null; } && [ -s "$1/send-b.rc" ]; }
 test_stage1_locks_send_orders_and_busy_race() {
   local lab home wt proj workpair out rc gen pid_send
   lab="$TMP_ROOT/tmux-s1"
@@ -233,11 +234,7 @@ SH
     FM_CONTROL_POLL=0.2 "$ROOT/bin/fm-control.sh" t-ord-b exit 2>&1) || rc=$?
   expect_code 0 "$rc" "(d) Stage 1 completed cleanly: $out"
   pid_send=$(cat "$home/send-b.pid" 2>/dev/null || true)
-  local wait_i=0
-  while [ "$wait_i" -lt 200 ] && { { [ -n "$pid_send" ] && kill -0 "$pid_send" 2>/dev/null; } || [ ! -s "$home/send-b.rc" ]; }; do
-    sleep 0.1
-    wait_i=$((wait_i + 1))
-  done
+  fm_test_wait_until --progress-file "$home/send-b.rc" --progress-file "$home/send-b.out" -- send_b_done "$home" "$pid_send" || true
   expect_code 0 "$(cat "$home/send-b.rc" 2>/dev/null || echo 1)" "(d) Order-B fm-send succeeded after Stage 1 lock release: $(cat "$home/send-b.out" 2>/dev/null)"
   assert_present "$home/state/t-ord-b.inbox/001.msg" "(d) inbox msg landed after Stage 1"
   j_assert_line "stage=exited" "$home/state/t-ord-b.janitor-exit" "(d) janitor-exit intact before Stage 2"
@@ -327,6 +324,7 @@ SH
   pass "Stage 1 locks, busy-state.lock, Order-A/B steers, and (g1)/(g2) synchronized post-lock races behave per contract"
 }
 
+grok_pane_busy() { grep -qF "Ctrl+c:cancel" < <("$J_TMUX_SHIM/tmux" capture-pane -t "fmses:fm-s2-grok" -p 2>/dev/null); }
 test_stage2_close_pane_split_and_relaunch() {
   local lab home workpair proj wt out rc bg_pid gen_old gen_new
   lab="$TMP_ROOT/tmux-s2"
@@ -399,14 +397,7 @@ test_stage2_close_pane_split_and_relaunch() {
   sed -i.bak '/^busy_gen=/d' "$home/state/s2-grok.meta"
   "$J_TMUX_SHIM/tmux" new-window -d -t "=fmses:" -n "fm-s2-grok" -c "$home/wt-p-keepopen-b-keepopen" -- /bin/sh
   "$J_TMUX_SHIM/tmux" send-keys -t "fmses:fm-s2-grok" "printf 'Thinking (Ctrl+c:cancel)\n'" Enter
-  local gwait=0
-  while [ "$gwait" -lt 25 ]; do
-    if grep -qF "Ctrl+c:cancel" < <("$J_TMUX_SHIM/tmux" capture-pane -t "fmses:fm-s2-grok" -p 2>/dev/null); then
-      break
-    fi
-    sleep 0.2
-    gwait=$((gwait + 1))
-  done
+  fm_test_wait_until --while-alive "$("$J_TMUX_SHIM/tmux" display-message -p -t "fmses:fm-s2-grok" '#{pane_pid}')" -- grok_pane_busy || true
   printf 'gen=-\n' > "$home/state/s2-grok.control-exit"
   printf 'task=s2-grok\ngen=-\nspawn_gen=sg-g\nwindow=fmses:fm-s2-grok\nstage=exited\nts=%s\n' "$OLD" > "$home/state/s2-grok.janitor-exit"
   (

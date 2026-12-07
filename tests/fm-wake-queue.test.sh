@@ -49,11 +49,7 @@ SH
     [ "$FM_AUTOARM_OWNER" = "${BASHPID:-$$}" ] && [ "$FM_AUTOARM_OUTCOME" = arming ] || exit 13
   ' _ "$ROOT/bin/fm-wake-lib.sh" &
   claimant=$!
-  i=0
-  while [ "$i" -lt 100 ] && [ ! -s "$dir/claim-sleeps" ]; do
-    sleep 0.05
-    i=$((i + 1))
-  done
+  fm_test_wait_until --while-alive "$claimant" --progress-file "$dir/claim-sleeps" -- test -s "$dir/claim-sleeps" || true
   [ -s "$dir/claim-sleeps" ] \
     || { kill "$claimant" 2>/dev/null || true; fail "claimant did not wait for the queue writer"; }
   [ ! -e "$state/.claude-autoarm-epoch" ] \
@@ -156,7 +152,7 @@ test_signal_catchup_without_running_watcher() {
   # tested.
   printf 'blocked: first\n' > "$status_file"
   PATH="$fakebin:$PATH" FM_STATE_OVERRIDE="$state" FM_POLL=1 FM_SIGNAL_GRACE=1 FM_CHECK_INTERVAL=999999 FM_HEARTBEAT=999999 "$WATCH" > "$out" &
-  wait_for_exit "$!" 300 || fail "watcher did not exit for first signal"
+  await_exit "$!" || fail "watcher did not exit for first signal"
   grep -F "signal: $status_file" "$out" >/dev/null || fail "watcher did not print first signal"
   FM_STATE_OVERRIDE="$state" "$DRAIN" > "$drain_out" 2> "$drain_err" || fail "drain after first signal failed"
   grep "$(printf '\tsignal\t')" "$drain_out" | grep -F "$status_file" >/dev/null || fail "first signal was not queued"
@@ -168,7 +164,7 @@ test_signal_catchup_without_running_watcher() {
   printf 'done: second\n' >> "$status_file"
   : > "$out"
   PATH="$fakebin:$PATH" FM_STATE_OVERRIDE="$state" FM_POLL=1 FM_SIGNAL_GRACE=1 FM_CHECK_INTERVAL=999999 FM_HEARTBEAT=999999 "$WATCH" > "$out" &
-  wait_for_exit "$!" 300 || fail "watcher did not exit for second signal"
+  await_exit "$!" || fail "watcher did not exit for second signal"
   grep -F "signal: $status_file" "$out" >/dev/null || fail "signal written with no watcher was not caught"
   pass "signal written while no watcher runs is caught on next run"
 }
@@ -195,7 +191,7 @@ test_stale_enqueue_before_suppressor() {
   printf '%s' "$pane_hash" > "$state/.hash-$key"
   printf '1\n' > "$state/.count-$key"
   PATH="$fakebin:$PATH" FM_FAKE_TMUX_WINDOW="$window" FM_FAKE_TMUX_CAPTURE="$capture_file" FM_STATE_OVERRIDE="$state" FM_POLL=1 FM_SIGNAL_GRACE=1 FM_CHECK_INTERVAL=999999 FM_HEARTBEAT=999999 "$WATCH" > "$out" &
-  wait_for_exit "$!" 300 || fail "watcher did not exit for stale pane"
+  await_exit "$!" || fail "watcher did not exit for stale pane"
   grep -Fx "stale: $window" "$out" >/dev/null || fail "watcher did not print stale wake"
   FM_STATE_OVERRIDE="$state" "$DRAIN" > "$drain_out" || fail "drain after stale wake failed"
   grep "$(printf '\tstale\t')" "$drain_out" | grep -F "$window" >/dev/null || fail "stale wake was not queued"
@@ -232,7 +228,7 @@ test_not_working_stale_enqueue_before_suppressor() {
   PATH="$fakebin:$PATH" FM_FAKE_TMUX_WINDOW="$window" FM_FAKE_TMUX_CAPTURE="$capture_file" \
     FM_STATE_OVERRIDE="$state" FM_CREW_STATE_BIN="$fakebin/fm-crew-state.sh" \
     FM_STALE_ESCALATE_SECS=999 FM_POLL=1 FM_SIGNAL_GRACE=1 FM_CHECK_INTERVAL=999999 FM_HEARTBEAT=999999 "$WATCH" > "$out" &
-  wait_for_exit "$!" 300 || fail "watcher did not surface a not-provably-working stale"
+  await_exit "$!" || fail "watcher did not surface a not-provably-working stale"
   grep -Fx "stale: $window" "$out" >/dev/null || fail "watcher did not print the immediate stale wake"
   FM_STATE_OVERRIDE="$state" "$DRAIN" > "$drain_out" || fail "drain after the immediate stale wake failed"
   grep "$(printf '\tstale\t')" "$drain_out" | grep -F "$window" >/dev/null || fail "immediate stale wake was not queued"
@@ -257,7 +253,7 @@ SH
   FM_STATE_OVERRIDE="$state" "$ROOT/bin/fm-check-register.sh" task >/dev/null \
     || fail "could not register queue custom check"
   PATH="$fakebin:$PATH" FM_STATE_OVERRIDE="$state" FM_POLL=1 FM_SIGNAL_GRACE=1 FM_CHECK_INTERVAL=0 FM_HEARTBEAT=999999 "$WATCH" > "$out" &
-  wait_for_exit "$!" 300 || fail "watcher did not exit for check output"
+  await_exit "$!" || fail "watcher did not exit for check output"
   grep -F "check: $check_file: merged: https://example.test/pr/1" "$out" >/dev/null || fail "watcher did not print check wake"
   FM_STATE_OVERRIDE="$state" "$DRAIN" > "$drain_out" || fail "drain after check wake failed"
   grep "$(printf '\tcheck\t')" "$drain_out" | grep -F "$check_file" | grep -F 'merged: https://example.test/pr/1' >/dev/null || fail "check wake was not queued"
@@ -478,9 +474,13 @@ test_drain_dedupes_obvious_duplicates() {
 # With [observation], the leg ends once the tick's whole reset is visible: the
 # progress marker records exactly that "<now><TAB><row-key>" pair and the prior
 # episode's stall marker is gone; otherwise the watcher runs to its own first
-# wake. The poll ceiling only bounds a hang.
+# wake. fm_test_wait_until only bounds a hang.
+foreign_stall_observed() {  # <marker> <observation> <stall>
+  [ "$(cat "$1" 2>/dev/null || true)" = "$2" ] && [ ! -e "$3" ]
+}
+
 foreign_stall_watch_leg() {  # <dir> <leg> <now> [observation]
-  local dir=$1 leg=$2 now=$3 observation=${4-} marker stall pid i=0
+  local dir=$1 leg=$2 now=$3 observation=${4-} marker stall pid
   marker="$dir/state/.secondmate-wake-progress-mate"
   stall="$dir/state/.secondmate-wake-stall-mate"
   printf '%s\n' "$now" > "$dir/now"
@@ -493,18 +493,15 @@ foreign_stall_watch_leg() {  # <dir> <leg> <now> [observation]
     "$WATCH" > "$dir/watch-$leg.out" 2> "$dir/watch-$leg.err" &
   pid=$!
   if [ -n "$observation" ]; then
-    while [ "$i" -lt 600 ] && is_live_non_zombie "$pid" \
-      && { [ "$(cat "$marker" 2>/dev/null || true)" != "$observation" ] || [ -e "$stall" ]; }; do
-      sleep 0.1
-      i=$((i + 1))
-    done
+    fm_test_wait_until --while-alive "$pid" --progress-file "$marker" --progress-file "$stall" \
+      -- foreign_stall_observed "$marker" "$observation" "$stall" || true
     # This leg tests the queue observation, not watcher shutdown/recovery.
     # TERM can leave bash waiting in a child on some runners; stop the owned
     # fixture process and clear only its watcher lifecycle state before the
     # next leg starts against the same queue and progress marker.
     stop_watcher_and_clear_cycle "$pid" "$dir/state" KILL
   else
-    wait_for_exit "$pid" 600 || true
+    await_exit "$pid" "$dir/watch-$leg.out" || true
   fi
   if [ -n "$observation" ]; then
     [ "$(cat "$marker" 2>/dev/null || true)" = "$observation" ] \
@@ -656,7 +653,7 @@ secondmate_stall_watch_leg() { # <dir> <leg> <mode> [arg...]
   shift 3
   local out="$dir/watch-$leg.out" err="$dir/watch-$leg.err"
   local beat="$dir/state/.last-watcher-beat" sent="$dir/sent"
-  local pid i=0 limit=600 met=0
+  local pid limit=600 met=0
   local marker='' want='' progress='' progress_start='' row_key='' bound=0
   local body key observed_at=0 first=0 mark=0 mtime
   case "$mode" in
@@ -704,7 +701,7 @@ secondmate_stall_watch_leg() { # <dir> <leg> <mode> [arg...]
   pid=$!
   case "$mode" in
     alert)
-      while [ "$i" -lt "$limit" ]; do
+      while :; do
         if ! is_live_non_zombie "$pid"; then
           wait_for_exit "$pid" 50 || true
           if grep -F 'secondmate wake-loop stalled' "$out" >/dev/null 2>&1; then
@@ -715,21 +712,16 @@ secondmate_stall_watch_leg() { # <dir> <leg> <mode> [arg...]
           pid=$!
         fi
         sleep 0.1
-        i=$((i + 1))
       done
-      wait_for_exit "$pid" 50 || true
-      grep -F 'secondmate wake-loop stalled' "$out" >/dev/null \
-        || fail "watcher leg $leg did not alert: $(cat "$out" 2>/dev/null) $(cat "$err" 2>/dev/null)"
-      return 0
       ;;
     reject)
-      wait_for_exit "$pid" "$limit" || true
+      await_exit "$pid" "$err" || true
       grep -F 'watcher: secondmate wake-loop observation failed' "$err" >/dev/null \
         || fail "watcher leg $leg did not refuse the stall marker path: $(cat "$out" 2>/dev/null) $(cat "$err" 2>/dev/null)"
       return 0
       ;;
   esac
-  while [ "$i" -lt "$limit" ]; do
+  while :; do
     met=0
     case "$mode" in
       tick)
@@ -814,7 +806,6 @@ secondmate_stall_watch_leg() { # <dir> <leg> <mode> [arg...]
       mark=0
     fi
     sleep 0.1
-    i=$((i + 1))
   done
   [ "$met" -eq 1 ] \
     || fail "watcher leg $leg ($mode) did not observe the stall condition: $(cat "$out" 2>/dev/null) $(cat "$err" 2>/dev/null)"
@@ -1290,17 +1281,13 @@ SH
     FM_POLL=1 FM_SIGNAL_GRACE=0 FM_CHECK_INTERVAL=999999 FM_HEARTBEAT=999999 \
     "$WATCH" > "$out" 2>&1 &
   pid=$!
-  i=0
-  while [ ! -e "$dir/capture-blocked" ] && [ "$i" -lt 300 ]; do
-    sleep 0.1
-    i=$((i + 1))
-  done
+  fm_test_wait_until --while-alive "$pid" -- test -e "$dir/capture-blocked" || true
   if [ ! -e "$dir/capture-blocked" ] || ! is_live_non_zombie "$pid"; then
     kill "$holder" 2>/dev/null || true; kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true
     fail "the watcher never blocked inside the drain-ring idle capture: $(cat "$out")"
   fi
   kill "$pid" 2>/dev/null || true
-  wait_for_exit "$pid" 100
+  await_exit "$pid"
   rc=$?
   orphan=$(pgrep -f "cat $fifo" || true)
   [ -z "$orphan" ] || pkill -f "cat $fifo" 2>/dev/null || true
@@ -1773,13 +1760,7 @@ test_enrichment_preserves_all_unread_lines_and_status_file_failures() {
 }
 
 wait_for_file_text() {  # <file> <fixed-text>
-  local file=$1 expected=$2 i=0
-  while [ "$i" -lt 100 ]; do
-    grep -F "$expected" "$file" >/dev/null 2>&1 && return 0
-    sleep 0.05
-    i=$((i + 1))
-  done
-  return 1
+  fm_test_wait_until --progress-file "$1" -- grep -F "$2" "$1"
 }
 
 test_slow_annotation_does_not_block_append_and_deleted_file_fails_open() {
@@ -2026,7 +2007,7 @@ test_queued_preserves_rows_and_state_until_acknowledgement() {
   FM_STATE_OVERRIDE="$state" FM_SUPERVISION_ACTOR=main "$DRAIN" --queued \
     > "$dir/queued.out" 2> "$dir/queued.err" &
   query_pid=$!
-  wait_for_exit "$query_pid" 100 || fail "read-only query waited for the queue lock"
+  await_exit "$query_pid" || fail "read-only query waited for the queue lock"
   cmp -s "$dir/expected" "$dir/queued.out" || fail "query changed TSV bytes, append order, or same-key rows"
   [ ! -s "$dir/queued.err" ] || fail "successful query emitted presentation diagnostics"
   diff -r "$dir/state.before" "$state" >/dev/null || fail "query changed durable state or scratch/lock ownership"
@@ -2796,8 +2777,13 @@ SH
   pass "wake drain: recovery acknowledgement failures are explicit and retryable"
 }
 
+drain_in_read_boundary() {  # <state> <drain-pid>: the drain holds the queue lock inside its read boundary
+  [ "$(cat "$1/.wake-queue.lock/pid" 2>/dev/null || true)" = "$2" ] \
+    && grep -Eq '^(pending|announced):handling:' "$1/.watcher-down" 2>/dev/null
+}
+
 test_interruption_before_and_after_raw_commit() {
-  local dir state before_out after_out replay_out empty_out pid rc count i sequence generation
+  local dir state before_out after_out replay_out empty_out pid rc count sequence generation
   dir=$(make_case interruption)
   state="$dir/state"
   before_out="$dir/before.out"
@@ -2809,16 +2795,8 @@ test_interruption_before_and_after_raw_commit() {
 
   FM_STATE_OVERRIDE="$state" FM_WAKE_DRAIN_TEST_DELAY_BEFORE_COMMIT=5 "$DRAIN" > "$before_out" &
   pid=$!
-  i=0
-  while [ "$i" -lt 100 ]; do
-    if [ "$(cat "$state/.wake-queue.lock/pid" 2>/dev/null || true)" = "$pid" ] \
-      && grep -Eq '^(pending|announced):handling:' "$state/.watcher-down" 2>/dev/null; then
-      break
-    fi
-    sleep 0.05
-    i=$((i + 1))
-  done
-  [ "$i" -lt 100 ] || { kill "$pid" 2>/dev/null || true; fail "pre-commit drain never entered its serialized read boundary"; }
+  fm_test_wait_until --while-alive "$pid" -- drain_in_read_boundary "$state" "$pid" \
+    || { kill "$pid" 2>/dev/null || true; fail "pre-commit drain never entered its serialized read boundary"; }
   kill -TERM "$pid" 2>/dev/null || fail "could not interrupt drain before raw commitment"
   rc=0
   wait "$pid" || rc=$?
@@ -3211,6 +3189,8 @@ lock_wait_pid_is_live() {  # <pid>: running, not a zombie awaiting its parent
   case "$stat" in Z*) return 1 ;; esac
 }
 
+lock_wait_pid_gone() { ! lock_wait_pid_is_live "$1"; }
+
 # Diagnostic registration runs after the parent check; it must never recreate a
 # state directory that vanished in between and turn that wait into a success.
 test_lock_wait_diagnostics_never_recreate_a_vanished_parent() {
@@ -3245,7 +3225,7 @@ test_lock_wait_diagnostics_never_recreate_a_vanished_parent() {
 }
 
 test_lock_wait_ends_when_the_lock_directory_is_gone() {
-  local dir state lock waiter_pid i rc
+  local dir state lock waiter_pid rc
   dir=$(make_case lock-wait-parent-gone)
   state="$dir/state"
   lock="$state/.fixture.lock"
@@ -3260,10 +3240,7 @@ test_lock_wait_ends_when_the_lock_directory_is_gone() {
     done
   ' _ "$ROOT/bin/fm-wake-lib.sh" "$lock" "$dir/holder.ready" "$dir/release-holder" &
   holder_pid=$!
-  for i in $(seq 1 100); do
-    [ -e "$dir/holder.ready" ] && break
-    sleep 0.05
-  done
+  fm_test_wait_until --while-alive "$holder_pid" --progress-file "$dir/holder.ready" -- test -e "$dir/holder.ready" || true
   [ -e "$dir/holder.ready" ] || { kill "$holder_pid" 2>/dev/null || true; fail "lock holder did not acquire"; }
   FM_STATE_OVERRIDE="$state" bash -c '
     . "$1"
@@ -3272,10 +3249,7 @@ test_lock_wait_ends_when_the_lock_directory_is_gone() {
     printf "%s\n" "$?" > "$3"
   ' _ "$ROOT/bin/fm-wake-lib.sh" "$lock" "$dir/waiter.rc" "$dir/waiter.ready" &
   waiter_pid=$!
-  for i in $(seq 1 100); do
-    [ -e "$dir/waiter.ready" ] && break
-    sleep 0.05
-  done
+  fm_test_wait_until --while-alive "$waiter_pid" --progress-file "$dir/waiter.ready" -- test -e "$dir/waiter.ready" || true
   [ -e "$dir/waiter.ready" ] \
     || { kill "$waiter_pid" "$holder_pid" 2>/dev/null || true; fail "waiter did not initialize"; }
   lock_wait_pid_is_live "$waiter_pid" \
@@ -3283,10 +3257,7 @@ test_lock_wait_ends_when_the_lock_directory_is_gone() {
   mv "$state" "$dir/state.gone" || fail "could not move the lock directory away"
   kill -KILL "$holder_pid" 2>/dev/null || true
   wait "$holder_pid" 2>/dev/null || true
-  for i in $(seq 1 200); do
-    lock_wait_pid_is_live "$waiter_pid" || break
-    sleep 0.05
-  done
+  fm_test_wait_until --while-alive "$waiter_pid" -- lock_wait_pid_gone "$waiter_pid" || true
   if lock_wait_pid_is_live "$waiter_pid"; then
     kill -KILL "$waiter_pid" 2>/dev/null || true
     wait "$waiter_pid" 2>/dev/null || true
@@ -3367,11 +3338,7 @@ SH
     fm_lock_release "$2"
   ' _ "$ROOT/bin/fm-wake-lib.sh" "$lock" "$dir/holder.ready" "$dir/release-holder" &
   holder_pid=$!
-  i=0
-  while [ "$i" -lt 100 ] && [ ! -s "$dir/holder.ready" ]; do
-    sleep 0.05
-    i=$((i + 1))
-  done
+  fm_test_wait_until --while-alive "$holder_pid" --progress-file "$dir/holder.ready" -- test -s "$dir/holder.ready" || true
   [ -s "$dir/holder.ready" ] \
     || { kill "$holder_pid" 2>/dev/null || true; fail "handoff fixture holder never acquired its lock"; }
 
@@ -3390,11 +3357,7 @@ SH
     fm_lock_release "$2"
   ' _ "$ROOT/bin/fm-wake-lib.sh" "$lock" "$dir/waiter.ready" "$dir/release-waiter" &
   waiter_pid=$!
-  i=0
-  while [ "$i" -lt 100 ] && ! grep -Fx '0.1' "$sleep_log" >/dev/null 2>&1; do
-    sleep 0.05
-    i=$((i + 1))
-  done
+  fm_test_wait_until --while-alive "$waiter_pid" --progress-file "$sleep_log" -- grep -Fx '0.1' "$sleep_log" || true
   grep -Fx '0.1' "$sleep_log" >/dev/null 2>&1 \
     || { kill "$holder_pid" "$waiter_pid" 2>/dev/null || true; fail "bounded helper never entered its contended wait"; }
   [ ! -e "$dir/waiter.ready" ] \
@@ -3402,11 +3365,7 @@ SH
 
   : > "$dir/release-holder"
   wait "$holder_pid" || { kill "$waiter_pid" 2>/dev/null || true; fail "fixture holder did not release cleanly"; }
-  i=0
-  while [ "$i" -lt 100 ] && [ ! -s "$dir/waiter.ready" ]; do
-    sleep 0.05
-    i=$((i + 1))
-  done
+  fm_test_wait_until --while-alive "$waiter_pid" --progress-file "$dir/waiter.ready" -- test -s "$dir/waiter.ready" || true
   [ -s "$dir/waiter.ready" ] \
     || { kill "$waiter_pid" 2>/dev/null || true; fail "bounded waiter did not acquire after contention cleared"; }
   recorded_pid=$(cat "$dir/waiter.ready")
@@ -3442,11 +3401,7 @@ test_bounded_lock_deadline_holder_release() {
   ' _ "$ROOT/bin/fm-wake-lib.sh" "$lock" "$dir/holder.ready" \
     "$dir/release-holder" "$dir/holder.released" &
   holder_pid=$!
-  i=0
-  while [ "$i" -lt 100 ] && [ ! -s "$dir/holder.ready" ]; do
-    sleep 0.05
-    i=$((i + 1))
-  done
+  fm_test_wait_until --while-alive "$holder_pid" --progress-file "$dir/holder.ready" -- test -s "$dir/holder.ready" || true
   [ -s "$dir/holder.ready" ] \
     || { kill "$holder_pid" 2>/dev/null || true; fail "deadline fixture holder never acquired its lock"; }
 
@@ -3553,14 +3508,10 @@ lock_deadline_sample() {
     . "$1"
     fm_lock_acquire_wait "$2"
     printf "ready\n" > "$3"
-    exec sleep 30
+    while [ "$SECONDS" -lt "$FM_TEST_STUB_MAX_BLOCK_SECONDS" ]; do sleep 0.1; done  # fixed-wait: pacing - hold until killed; the cap only bounds an abandoned holder
   ' _ "$ROOT/bin/fm-wake-lib.sh" "$held/state/$lock_name" "$held/holder.ready" &
   holder=$!
-  i=0
-  while [ "$i" -lt 100 ] && [ ! -s "$held/holder.ready" ]; do
-    sleep 0.05
-    i=$((i + 1))
-  done
+  fm_test_wait_until --while-alive "$holder" --progress-file "$held/holder.ready" -- test -s "$held/holder.ready" || true
   if [ ! -s "$held/holder.ready" ] \
     || ! drain_elapsed_ms "$held/state" "$held/drain.out" "$held/drain.err"; then
     kill "$holder" 2>/dev/null || true
@@ -3627,14 +3578,10 @@ test_live_presentation_holder_is_deadlined_without_weakening_ack() {
     . "$1"
     fm_lock_acquire_wait "$2"
     printf "ready\n" > "$3"
-    exec sleep 30
+    while [ "$SECONDS" -lt "$FM_TEST_STUB_MAX_BLOCK_SECONDS" ]; do sleep 0.1; done  # fixed-wait: pacing - hold until killed; the cap only bounds an abandoned holder
   ' _ "$ROOT/bin/fm-wake-lib.sh" "$state/.wake-queue.lock" "$dir/queue.ready" &
   queue_holder=$!
-  i=0
-  while [ "$i" -lt 100 ] && [ ! -s "$dir/queue.ready" ]; do
-    sleep 0.05
-    i=$((i + 1))
-  done
+  fm_test_wait_until --while-alive "$queue_holder" --progress-file "$dir/queue.ready" -- test -s "$dir/queue.ready" || true
   [ -s "$dir/queue.ready" ] \
     || { kill "$queue_holder" 2>/dev/null || true; fail "queue holder never acquired its lock"; }
 
@@ -3680,14 +3627,10 @@ test_live_presentation_holder_is_deadlined_without_weakening_ack() {
     . "$1"
     fm_lock_acquire_wait "$2"
     printf "ready\n" > "$3"
-    exec sleep 30
+    while [ "$SECONDS" -lt "$FM_TEST_STUB_MAX_BLOCK_SECONDS" ]; do sleep 0.1; done  # fixed-wait: pacing - hold until killed; the cap only bounds an abandoned holder
   ' _ "$ROOT/bin/fm-wake-lib.sh" "$state/.status-presentation-lock" "$dir/presentation.ready" &
   presentation_holder=$!
-  i=0
-  while [ "$i" -lt 100 ] && [ ! -s "$dir/presentation.ready" ]; do
-    sleep 0.05
-    i=$((i + 1))
-  done
+  fm_test_wait_until --while-alive "$presentation_holder" --progress-file "$dir/presentation.ready" -- test -s "$dir/presentation.ready" || true
   [ -s "$dir/presentation.ready" ] \
     || { kill "$presentation_holder" 2>/dev/null || true; fail "presentation holder never acquired its lock"; }
 
@@ -3703,6 +3646,7 @@ test_live_presentation_holder_is_deadlined_without_weakening_ack() {
   ' _ "$ROOT/bin/fm-wake-lib.sh" "$state/.status-presentation-lock" "$dir/wait.elapsed" \
     > "$dir/presentation-helper.out" 2> "$dir/presentation-helper.err" || rc=$?
   elapsed=$(cat "$dir/wait.elapsed")
+  # fixed-wait: product-timeout - the bounded acquire must honor its own 1s deadline
   [ "$elapsed" -le 4 ] \
     || { kill "$presentation_holder" 2>/dev/null || true; fail "bounded lock acquire delayed for ${elapsed}s"; }
   [ "$rc" -eq 124 ] \
@@ -3760,14 +3704,10 @@ test_live_presentation_holder_is_deadlined_without_weakening_ack() {
     . "$1"
     fm_lock_acquire_wait "$2"
     printf "ready\n" > "$3"
-    exec sleep 30
+    while [ "$SECONDS" -lt "$FM_TEST_STUB_MAX_BLOCK_SECONDS" ]; do sleep 0.1; done  # fixed-wait: pacing - hold until killed; the cap only bounds an abandoned holder
   ' _ "$ROOT/bin/fm-wake-lib.sh" "$state/.wake-queue.lock" "$dir/ack.ready" &
   ack_holder=$!
-  i=0
-  while [ "$i" -lt 100 ] && [ ! -s "$dir/ack.ready" ]; do
-    sleep 0.05
-    i=$((i + 1))
-  done
+  fm_test_wait_until --while-alive "$ack_holder" --progress-file "$dir/ack.ready" -- test -s "$dir/ack.ready" || true
   [ -s "$dir/ack.ready" ] \
     || { kill "$ack_holder" 2>/dev/null || true; fail "acknowledgement holder never acquired the queue lock"; }
 
@@ -4089,6 +4029,10 @@ wait_liveness_polls() {
     -- liveness_polls_reached "$polls" "$target"
 }
 
+liveness_rearmed() {  # <state> <ledger>: the bound marker is cleared and a rearm is ledgered
+  [ ! -e "$1/.secondmate-relaunch-bound-sm1" ] && [ "$(awk -F '\t' '$2 == "rearmed"' "$2" | wc -l | tr -d ' ')" -ge 1 ]
+}
+
 liveness_polls_reached() {  # <polls-file> <count>
   local count
   count=$(cat "$1" 2>/dev/null || true)
@@ -4102,7 +4046,7 @@ test_secondmate_liveness_tick_relaunches_dead_endpoint_once() {
   state="$dir/state"
 
   run_liveness_leg "$dir" dead FM_FAKE_TMUX_CURRENT_COMMAND=zsh; pid=$LIVENESS_PID
-  wait_for_exit "$pid" 300 || fail "the watcher did not exit on its auto-relaunch wake"
+  await_exit "$pid" || fail "the watcher did not exit on its auto-relaunch wake"
   out="$dir/watch-dead.out"
   grep -F 'check: secondmate sm1 auto-relaunched after confirmed agent absence on existing endpoint (backend=tmux)' "$out" >/dev/null \
     || fail "a confirmed-dead secondmate was not auto-relaunched: $(cat "$out" "$dir/watch-dead.err")"
@@ -4154,7 +4098,7 @@ test_secondmate_liveness_tick_launch_policy_preserves_recovery_records() {
     fi
     pid=$LIVENESS_PID
     rc=0
-    wait_for_exit "$pid" 300 || rc=$?
+    await_exit "$pid" || rc=$?
     expect_code 0 "$rc" "watcher did not deliver the forbidden recovery wake successfully"
     assert_contains "$(cat "$dir/watch-policy.out")" "check: secondmate sm1 auto-relaunch refused:" \
       "watcher lost the actionable recovery policy refusal"
@@ -4174,7 +4118,7 @@ test_secondmate_liveness_tick_relaunches_missing_endpoint() {
   state="$dir/state"
 
   run_liveness_leg "$dir" missing FM_FAKE_WINDOW_GONE=1; pid=$LIVENESS_PID
-  wait_for_exit "$pid" 300 || fail "the watcher did not exit on its auto-relaunch wake"
+  await_exit "$pid" || fail "the watcher did not exit on its auto-relaunch wake"
   out="$dir/watch-missing.out"
   grep -F 'check: secondmate sm1 auto-relaunched after recorded endpoint confidently missing (backend=tmux)' "$out" >/dev/null \
     || fail "a missing secondmate endpoint was not auto-relaunched: $(cat "$out" "$dir/watch-missing.err")"
@@ -4199,7 +4143,7 @@ test_secondmate_liveness_tick_relaunches_every_dead_mate_before_waking() {
     "$home" > "$state/sm2.meta"
 
   run_liveness_leg "$dir" several FM_FAKE_WINDOW_GONE=1; pid=$LIVENESS_PID
-  wait_for_exit "$pid" 300 || fail "the watcher did not exit on its auto-relaunch wake"
+  await_exit "$pid" || fail "the watcher did not exit on its auto-relaunch wake"
   out="$dir/watch-several.out"
   [ "$(grep -c 'check: secondmate sm[12] auto-relaunched' "$out")" -eq 1 ] \
     || fail "one liveness tick did not wake exactly once: $(cat "$out" "$dir/watch-several.err")"
@@ -4275,7 +4219,7 @@ test_secondmate_liveness_tick_cadence_gates_the_probe() {
   drain_liveness_wakes "$dir"
   rm -f "$state/.secondmate-liveness-tick"
   run_liveness_leg "$dir" ungated FM_FAKE_TMUX_CURRENT_COMMAND=zsh; pid=$LIVENESS_PID
-  wait_for_exit "$pid" 300 || fail "the lapsed-cadence watcher did not auto-relaunch"
+  await_exit "$pid" || fail "the lapsed-cadence watcher did not auto-relaunch"
   grep -F 'check: secondmate sm1 auto-relaunched' "$dir/watch-ungated.out" >/dev/null \
     || fail "the lapsed cadence did not recover the dead secondmate: $(cat "$dir/watch-ungated.out")"
   pass "watch liveness: the cadence marker gates probing and survives across legs"
@@ -4292,7 +4236,7 @@ test_secondmate_liveness_tick_attempt_bound_parks_then_rearm_on_alive() {
   now=$(date +%s)
   printf '%s\tattempt\n%s\tattempt\n%s\tattempt\n' "$now" "$now" "$now" > "$ledger"
   run_liveness_leg "$dir" bound FM_FAKE_TMUX_CURRENT_COMMAND=zsh; pid=$LIVENESS_PID
-  wait_for_exit "$pid" 300 || fail "the watcher did not exit on its bound wake"
+  await_exit "$pid" || fail "the watcher did not exit on its bound wake"
   grep -F 'check: secondmate sm1 auto-relaunch paused after 3 attempts in 3600s' "$dir/watch-bound.out" >/dev/null \
     || fail "a mate past its relaunch bound was not escalated once: $(cat "$dir/watch-bound.out" "$dir/watch-bound.err")"
   [ -e "$state/.secondmate-relaunch-bound-sm1" ] || fail "the bound marker was not written"
@@ -4306,7 +4250,7 @@ test_secondmate_liveness_tick_attempt_bound_parks_then_rearm_on_alive() {
   drain_liveness_wakes "$dir"
   rm -f "$state/.secondmate-liveness-tick"
   run_liveness_leg "$dir" parked FM_FAKE_TMUX_CURRENT_COMMAND=zsh; pid=$LIVENESS_PID
-  sleep 4
+  sleep 4  # fixed-wait: negative-assertion - a parked mate must not re-escalate within the window
   is_live_non_zombie "$pid" \
     || fail "the watcher re-escalated a parked mate: $(cat "$dir/watch-parked.out" "$dir/watch-parked.err")"
   kill_liveness_leg "$pid"
@@ -4319,13 +4263,7 @@ test_secondmate_liveness_tick_attempt_bound_parks_then_rearm_on_alive() {
   drain_liveness_wakes "$dir"
   rm -f "$state/.secondmate-liveness-tick"
   run_liveness_leg "$dir" rearm FM_FAKE_TMUX_CURRENT_COMMAND=claude; pid=$LIVENESS_PID
-  i=0
-  while [ "$i" -lt 300 ] && is_live_non_zombie "$pid" \
-    && { [ -e "$state/.secondmate-relaunch-bound-sm1" ] \
-      || [ "$(awk -F '\t' '$2 == "rearmed"' "$ledger" | wc -l | tr -d ' ')" -lt 1 ]; }; do
-    sleep 0.1
-    i=$((i + 1))
-  done
+  fm_test_wait_until --while-alive "$pid" --progress-file "$ledger" -- liveness_rearmed "$state" "$ledger" || true
   is_live_non_zombie "$pid" \
     || fail "the watcher exited against a live rearmed mate: $(cat "$dir/watch-rearm.out" "$dir/watch-rearm.err")"
   kill_liveness_leg "$pid"
@@ -4338,7 +4276,7 @@ test_secondmate_liveness_tick_attempt_bound_parks_then_rearm_on_alive() {
   # The three seeded attempts still sit inside the window, yet the rearm
   # restores the full default budget: the next death relaunches, not re-parks.
   run_liveness_leg "$dir" rearmed-dead FM_FAKE_TMUX_CURRENT_COMMAND=zsh FM_FAKE_WINDOW_GONE=1; pid=$LIVENESS_PID
-  wait_for_exit "$pid" 300 || fail "a rearmed mate was not auto-relaunched on its next death"
+  await_exit "$pid" || fail "a rearmed mate was not auto-relaunched on its next death"
   grep -F 'check: secondmate sm1 auto-relaunched' "$dir/watch-rearmed-dead.out" >/dev/null \
     || fail "the rearmed mate's relaunch did not wake: $(cat "$dir/watch-rearmed-dead.out" "$dir/watch-rearmed-dead.err")"
   [ ! -e "$state/.secondmate-relaunch-bound-sm1" ] \
@@ -4355,7 +4293,7 @@ test_secondmate_liveness_tick_relaunch_failure_reports_once() {
   ledger="$state/.secondmate-relaunch-sm1"
 
   run_liveness_leg "$dir" failed FM_FAKE_TMUX_CURRENT_COMMAND=zsh FM_TEST_FAIL_NEW_WINDOW=1; pid=$LIVENESS_PID
-  wait_for_exit "$pid" 300 || fail "the watcher did not exit on its relaunch-failure wake"
+  await_exit "$pid" || fail "the watcher did not exit on its relaunch-failure wake"
   grep -F 'check: secondmate sm1 auto-relaunch failed after confirmed agent absence on existing endpoint:' \
     "$dir/watch-failed.out" >/dev/null \
     || fail "a failed auto-relaunch did not wake with its cause: $(cat "$dir/watch-failed.out" "$dir/watch-failed.err")"
@@ -4382,7 +4320,7 @@ test_secondmate_liveness_tick_fails_closed_on_ledger_errors() {
     chmod "$mode" "$ledger"
     run_liveness_leg "$dir" ledger FM_FAKE_TMUX_CURRENT_COMMAND=zsh; pid=$LIVENESS_PID
     rc=0
-    wait_for_exit "$pid" 300 || rc=$?
+    await_exit "$pid" || rc=$?
     chmod 644 "$ledger"
     [ "$rc" -eq 1 ] || fail "a mode-$mode relaunch ledger did not fail the watcher (rc=$rc): $(cat "$dir/watch-ledger.out" "$dir/watch-ledger.err")"
     grep -F 'secondmate liveness check failed' "$dir/watch-ledger.err" >/dev/null \
@@ -4418,7 +4356,7 @@ test_secondmate_liveness_tick_error_keeps_scanning_and_wakes() {
   # sm1 errors first; the tick must still recover sm2 and surface its wake.
   run_liveness_leg "$dir" mid-error FM_FAKE_WINDOW_GONE=1; pid=$LIVENESS_PID
   rc=0
-  wait_for_exit "$pid" 300 || rc=$?
+  await_exit "$pid" || rc=$?
   chmod 644 "$state/.secondmate-relaunch-sm1"
   out="$dir/watch-mid-error.out"
   [ "$rc" -eq 0 ] || fail "a per-mate ledger error discarded the tick's pending wake (rc=$rc): $(cat "$out" "$dir/watch-mid-error.err")"
@@ -4447,7 +4385,7 @@ test_secondmate_liveness_tick_unqueued_outcome_is_an_error_not_a_wake() {
   chmod 444 "$state/.wake-queue"
   run_liveness_leg "$dir" unqueued FM_FAKE_WINDOW_GONE=1; pid=$LIVENESS_PID
   rc=0
-  wait_for_exit "$pid" 300 || rc=$?
+  await_exit "$pid" || rc=$?
   chmod 644 "$state/.wake-queue"
   [ "$rc" -eq 1 ] \
     || fail "an outcome whose check row was never queued did not fail the watcher (rc=$rc): $(cat "$dir/watch-unqueued.out" "$dir/watch-unqueued.err")"

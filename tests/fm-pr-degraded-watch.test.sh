@@ -76,7 +76,7 @@ test_degraded_watch_opt_in_absent_preserves_merged_only_behavior() {
 }
 
 test_degraded_watch_flag_refreshes_each_sweep() {
-  local dir state url pid i
+  local dir state url pid
   dir=$(make_case degraded-watch-flag-refresh)
   state="$dir/home/state"
   url=https://github.com/o/r/pull/1
@@ -84,13 +84,10 @@ test_degraded_watch_flag_refreshes_each_sweep() {
   FM_TEST_GH_STATE=OPEN run_check_entry "$dir" task-a "$url" >/dev/null 2>/dev/null \
     || fail "could not seed the opt-in PR watch"
   rm -f "$dir/home/config/pr-degraded-watch" "$state/.last-check"
-  FM_TEST_WATCH_BOUND=30 \
-    FM_TEST_GH_ROLLUP='[{"__typename":"CheckRun","name":"ci","status":"COMPLETED","conclusion":"FAILURE"}]' \
+  FM_TEST_GH_ROLLUP='[{"__typename":"CheckRun","name":"ci","status":"COMPLETED","conclusion":"FAILURE"}]' \
     run_watcher_bounded "$dir/home" "$dir/fakebin" > "$dir/watch.out" 2> "$dir/watch.err" &
   pid=$!
-  i=0
-  while [ "$i" -lt 1000 ] && [ ! -e "$state/.last-check" ]; do sleep 0.01; i=$((i + 1)); done
-  [ -e "$state/.last-check" ] || fail "watcher did not finish its first disabled sweep: $(cat "$dir/watch.err") $(cat "$dir/watch.out") $(cat "$dir/gh.log")"
+  fm_test_wait_until --while-alive "$pid" -- test -e "$state/.last-check" || fail "watcher did not finish its first disabled sweep: $(cat "$dir/watch.err") $(cat "$dir/watch.out") $(cat "$dir/gh.log")"
   : > "$dir/home/config/pr-degraded-watch"
   wait "$pid" || fail "watcher failed after the opt-in flag was enabled: $(cat "$dir/watch.err") $(cat "$dir/watch.out")"
   [ "$(grep -c 'degraded after ready' "$dir/watch.out")" -eq 1 ] \

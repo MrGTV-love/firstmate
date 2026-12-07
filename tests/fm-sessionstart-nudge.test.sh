@@ -493,7 +493,7 @@ case "$behavior" in
   slow|timeout)
     (
       trap '' TERM INT
-      while [ "$SECONDS" -lt "${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ]; do sleep 1; done
+      while [ "$SECONDS" -lt "${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ]; do sleep 1; done; : > "$state/capped-$count"  # fixed-wait: pacing - stub leak cap; reaching it leaves a marker the death waits fail on
     ) </dev/null >/dev/null 2>&1 &
     grandchild=$!
     printf '%s\n' "$grandchild" > "$state/grandchild-$count"
@@ -551,6 +551,7 @@ SH
     node --input-type=module 2>&1 <<'JS'
 import {
   existsSync,
+  readdirSync,
   readFileSync,
   renameSync,
   writeFileSync,
@@ -573,18 +574,15 @@ const assert = (condition, message) => {
   if (!condition) throw new Error(message);
 };
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-const waitFor = async (predicate, message) => {
-  for (let i = 0; i < 400; i += 1) {
-    if (predicate()) return;
-    await delay(5);
-  }
-  throw new Error(message);
+const waitFor = async (predicate) => {
+  while (!predicate()) await delay(5);
 };
 const alive = (pid) => {
   try { process.kill(Number(pid), 0); return true; } catch { return false; }
 };
 const waitDead = async (pid, message) => {
   await waitFor(() => !alive(pid), message);
+  assert(!readdirSync(state).some((name) => name.startsWith("capped-")), `${message} until its leak cap`);
 };
 const ctx = (sessionId) => ({
   sessionManager: {
@@ -803,7 +801,7 @@ index=$(( $(wc -l < "$state/launches" 2>/dev/null || printf '0') + 1 ))
 printf '%s:%s:%s\n' "$index" "$$" "${FM_SESSIONSTART_SUPERVISOR_PID:-}" >> "$state/launches"
 (
   trap '' TERM INT HUP
-  while [ "$SECONDS" -lt "${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ]; do sleep 1; done
+  while [ "$SECONDS" -lt "${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ]; do sleep 1; done; : > "$state/capped-$index"  # fixed-wait: pacing - stub leak cap; reaching it leaves a marker the death waits fail on
 ) </dev/null >/dev/null 2>&1 &
 grandchild=$!
 printf '%s\n' "$grandchild" > "$state/grandchild-$index"
@@ -812,7 +810,7 @@ if [ "$index" -eq 3 ]; then
   exit 0
 fi
 trap 'exit 143' TERM INT
-while [ "$SECONDS" -lt "${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ]; do sleep 1; done
+while [ "$SECONDS" -lt "${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ]; do sleep 1; done  # fixed-wait: pacing - stub leak cap; the product stops this leader long before it
 SH
   chmod +x "$fixture/bin/"*.sh
   : > "$fixture/state/launches"
@@ -831,12 +829,8 @@ const assert = (condition, message) => {
   if (!condition) throw new Error(message);
 };
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-const waitFor = async (predicate, message) => {
-  for (let i = 0; i < 600; i += 1) {
-    if (predicate()) return;
-    await delay(5);
-  }
-  throw new Error(message);
+const waitFor = async (predicate) => {
+  while (!predicate()) await delay(5);
 };
 const alive = (pid) => {
   try { process.kill(Number(pid), 0); } catch { return false; }
@@ -887,7 +881,8 @@ for (let instance = 1; instance <= 2; instance += 1) {
       );
       assert(ownedListener, "active reload had no process-exit cleanup listener");
       ownedListener(0);
-      await waitFor(() => !alive(grandchild),
+      await waitFor(() => !alive(grandchild));
+      assert(!existsSync(`${state}/capped-${launchIndex}`),
         "active process-exit cleanup left the leaderless process group alive");
     }
     await handlers.get("session_shutdown")({ reason: "reload" }, current);

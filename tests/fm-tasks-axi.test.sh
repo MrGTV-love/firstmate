@@ -525,20 +525,16 @@ SH
 }
 
 wait_mutation_fixture() {
-  local path=$1 label=$2 child=${3:-} result=${4:-} status=0 out=''
-  local deadline=$((SECONDS + ${FM_BACKLOG_ROW_TIMEOUT_SECS:-10} + ${FM_TASKS_AXI_TIMEOUT:-30} + 10))
-  while [ ! -e "$path" ]; do
-    if [ -n "$child" ] && ! kill -0 "$child" 2>/dev/null; then
-      wait "$child" || status=$?
-      [ -z "$result" ] || out=$(cat "$result")
-      fail "$label exited before its synchronization point (status $status): $out"
-    fi
-    if [ "$SECONDS" -ge "$deadline" ]; then
-      [ -z "$result" ] || out=$(cat "$result")
-      fail "$label did not reach its synchronization point within the read/mutation grace: $out"
-    fi
-    sleep 0.05
-  done
+  local path=$1 label=$2 child=${3:-} result=${4:-} status=0 out='' watch=(--progress-file "${1%/*}")
+  [ -z "$child" ] || watch=(--while-alive "$child")
+  fm_test_wait_until "${watch[@]}" -- test -e "$path" && return 0
+  if [ -n "$child" ] && ! kill -0 "$child" 2>/dev/null; then
+    wait "$child" || status=$?
+    [ -z "$result" ] || out=$(cat "$result")
+    fail "$label exited before its synchronization point (status $status): $out"
+  fi
+  [ -z "$result" ] || out=$(cat "$result")
+  fail "$label did not reach its synchronization point: $out"
 }
 
 make_mutation_wait_sleep() {

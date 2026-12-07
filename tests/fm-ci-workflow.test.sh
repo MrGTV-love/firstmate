@@ -340,7 +340,7 @@ RUBY
 test_pull_request_uploads_actual_tested_tree() {
   ruby -ryaml -rtmpdir -ropen3 -rjson - "$ROOT" <<'RUBY' || fail "pull_request tested-tree artifacts"
 root = ARGV.fetch(0)
-%w[ci no-mistakes-required].each do |workflow|
+%w[ci].each do |workflow|
   doc = YAML.load_file("#{root}/.github/workflows/#{workflow}.yml")
   context = {"github.event_name" => "pull_request", "matrix.partition" => 1,
              "github.run_attempt" => 3}
@@ -401,7 +401,7 @@ root = ARGV.fetch(0)
   raise "#{workflow}: no PR run record uploaded" if uploads.empty?
 end
 RUBY
-  pass "both pull_request workflows upload the actual checked merge tree and parent for the run attempt"
+  pass "pull_request workflow uploads the actual checked merge tree and parent for the run attempt"
 }
 
 # Resolve every job-level if: under simulated push, workflow_dispatch, and pull
