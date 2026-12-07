@@ -27,9 +27,11 @@ A tick runs about every `FM_KEEPER_INTERVAL_SECS` seconds, 120 by default, under
 The scheduler may count that interval from the end of the previous tick, so a slow tick, such as one that waits out a recovery attempt, stretches the gap before the next one.
 It runs three steps in order, and a failing step never skips the next:
 
-1. `bin/fm-open-loops.sh --heartbeat` publishes `state/open-loops.json`.
-2. `bin/fm-watchdog-check.sh` checks the home's supervision.
-3. `bin/fm-landing-loop.py step` runs one landing pass when the first line of `config/landing-loop` is `on`.
+1. `bin/fm-watchdog-check.sh` checks the home's supervision.
+2. `bin/fm-landing-loop.py step` runs one landing pass when the first line of `config/landing-loop` is `on`.
+3. `bin/fm-open-loops.sh --heartbeat` publishes `state/open-loops.json`, under its own `state/.keeper-refresh.lock`.
+
+Steps 1 and 2 hold `state/.keeper.lock` and release it before step 3, so a slow refresh never delays supervision on later ticks, and a tick that finds the refresh lock held skips the refresh instead of overlapping it. A TERM to the keeper is forwarded to the running step and awaited before any lock is released, and uninstall waits for both locks before it returns.
 
 `FM_KEEPER_STEP_SECS` (default 600) bounds the watchdog and landing steps. The ledger refresh has no outer deadline: the collector degrades a source that makes no progress for 900 seconds and publishes the rest, which a fixed deadline would preempt.
 

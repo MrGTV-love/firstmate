@@ -60,6 +60,7 @@ STATE=$FM_STATE_OVERRIDE
 CONFIG="${FM_CONFIG_OVERRIDE:-$FM_HOME/config}"
 LOG="$STATE/.keeper.log"
 LOCKDIR="$STATE/.keeper.lock"
+REFRESH_LOCKDIR="$STATE/.keeper-refresh.lock"
 
 # shellcheck source=bin/fm-wake-lib.sh
 . "$SCRIPT_DIR/fm-wake-lib.sh"
@@ -89,14 +90,18 @@ log() {
 }
 
 FAILED=
+CHILD=
 step() {  # <name> <command...>; stdout and stderr go to the log
   local name=$1 rc=0 started=$SECONDS
   shift
   if [ "$name" = open-loops ]; then
-    "$@" >> "$LOG" 2>&1 || rc=$?
+    "$@" >> "$LOG" 2>&1 &
   else
-    fm_run_timed "$STEP_SECS" "$@" >> "$LOG" 2>&1 || rc=$?
+    fm_run_timed "$STEP_SECS" "$@" >> "$LOG" 2>&1 &
   fi
+  CHILD=$!
+  wait "$CHILD" || rc=$?
+  CHILD=
   if [ "$rc" -eq 0 ]; then
     log "$name: ok ($((SECONDS - started))s)"
   else
@@ -121,12 +126,18 @@ keeper_tick() {
     : > "$STATE/.keeper-beat"
   fi
   rm -f "$STATE/.keeper-beat.tmp.$$" 2>/dev/null
-  # The refresh writes its TOON report to stdout; only its publication matters.
-  # shellcheck disable=SC2016 # The inner sh expands its own positional parameter.
-  step open-loops sh -c '"$1" --heartbeat > /dev/null' _ "$SCRIPT_DIR/fm-open-loops.sh"
   step watchdog "$SCRIPT_DIR/fm-watchdog-check.sh"
   if landing_enabled; then
     step landing python3 "$SCRIPT_DIR/fm-landing-loop.py" step
+  fi
+  release_tick_lock
+  if fm_lock_try_acquire "$REFRESH_LOCKDIR" identity; then
+    HOLD_REFRESH=1
+    # The refresh writes its TOON report to stdout; only its publication matters.
+    # shellcheck disable=SC2016 # The inner sh expands its own positional parameter.
+    step open-loops sh -c 'exec "$1" --heartbeat > /dev/null' _ "$SCRIPT_DIR/fm-open-loops.sh"
+  else
+    log "open-loops: skipped (a refresh is still running)"
   fi
   if [ -n "$FAILED" ]; then
     echo "keeper: tick finished with failed steps: $FAILED (see $LOG)"
@@ -135,6 +146,30 @@ keeper_tick() {
   echo "keeper: tick ok"
 }
 
+HOLD_TICK=0
+HOLD_REFRESH=0
+release_tick_lock() {
+  [ "$HOLD_TICK" -eq 1 ] || return 0
+  HOLD_TICK=0
+  fm_lock_release "$LOCKDIR"
+}
+release_locks() {
+  release_tick_lock
+  [ "$HOLD_REFRESH" -eq 1 ] || return 0
+  HOLD_REFRESH=0
+  fm_lock_release "$REFRESH_LOCKDIR"
+}
+on_signal() {
+  trap '' TERM INT
+  if [ -n "$CHILD" ]; then
+    kill -TERM "$CHILD" 2>/dev/null
+    wait "$CHILD" 2>/dev/null
+  fi
+  exit 143
+}
+
+trap on_signal TERM INT
+trap release_locks EXIT
 if ! fm_lock_try_acquire "$LOCKDIR" identity; then
   if [ "${FM_LOCK_BUSY:-0}" = 1 ]; then
     echo "keeper: another tick is running"
@@ -143,5 +178,5 @@ if ! fm_lock_try_acquire "$LOCKDIR" identity; then
   echo "keeper: could not take $LOCKDIR" >&2
   exit 1
 fi
-trap 'fm_lock_release "$LOCKDIR"' EXIT
+HOLD_TICK=1
 keeper_tick

@@ -1556,7 +1556,13 @@ STUB
   cat > "$case_dir/svc/systemctl" <<STUB
 #!/bin/sh
 printf '%s\n' "\$*" >> "$case_dir/svc/calls"
-case "\$*" in *is-active*) [ -e "$case_dir/svc/loaded" ] && exit 0; exit 3 ;; *enable*) : > "$case_dir/svc/loaded" ;; esac
+case "\$*" in
+  *is-active*) [ -e "$case_dir/svc/loaded" ] && exit 0; exit 3 ;;
+  *is-enabled*) [ -e "$case_dir/svc/loaded" ] && { echo enabled; exit 0; }; exit 1 ;;
+  *ActiveState*) [ -e "$case_dir/svc/loaded" ] && echo active || echo inactive ;;
+  *NeedDaemonReload*) echo no ;;
+  *enable*) : > "$case_dir/svc/loaded" ;;
+esac
 exit 0
 STUB
   chmod +x "$case_dir/svc/launchctl" "$case_dir/svc/systemctl"

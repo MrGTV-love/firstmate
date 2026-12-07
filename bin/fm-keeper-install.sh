@@ -7,6 +7,7 @@
 #        fm-keeper-install.sh ensure [--check] [--backend launchd|systemd]
 #        fm-keeper-install.sh uninstall [--backend launchd|systemd]
 #        fm-keeper-install.sh status [--backend launchd|systemd]
+#        fm-keeper-install.sh snapshot|restore <dir> [--backend launchd|systemd]
 #
 # Every home runs the keeper by default: bin/fm-bootstrap.sh calls ensure at
 # session start. ensure prints "off" and changes nothing when the first line of
@@ -103,7 +104,7 @@ if [ "${FM_TEST_SEAM:-}" = 1 ]; then
   SYSTEMCTL=${FM_KEEPER_SYSTEMCTL:-}
 fi
 
-usage() { sed -n '2,60p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,61p' "$0" | sed 's/^# \{0,1\}//'; }
 die() { printf 'error: %s\n' "$1" >&2; exit 1; }
 
 SUM=$(printf '%s' "$FM_HOME" | cksum | cut -d' ' -f1)
@@ -220,7 +221,8 @@ loaded() {
 converged() {
   local unit
   if [ "$BACKEND" = launchd ]; then loaded; return; fi
-  sd_busy "$UNIT.timer" || return 1
+  [ -e "$STATE/.keeper-converged" ] || return 1
+  [ "$(sd_state "$UNIT.timer")" = active ] || return 1
   [ "$("$SYSTEMCTL" --user is-enabled "$UNIT.timer" 2>/dev/null)" = enabled ] || return 1
   for unit in "$UNIT.service" "$UNIT.timer"; do
     [ "$(sd_state "$unit" NeedDaemonReload)" = no ] || return 1
@@ -335,10 +337,13 @@ retire_legacy_agents() {
 }
 
 refuse_disposable_checkout() {
+  local nm_worktrees physical
   [ "${FM_GATE_REFUSE_BYPASS:-}" != 1 ] || return 0
-  case "$SCRIPT_DIR/:$(cd "$SCRIPT_DIR" && pwd -P)/" in
+  nm_worktrees=$(normal_path "${NM_HOME:-$HOME/.no-mistakes}/worktrees")
+  physical=$(cd "$SCRIPT_DIR" && pwd -P)
+  case "$SCRIPT_DIR/:$physical/" in
     */.no-mistakes/worktrees/*) ;;
-    *:"${NM_HOME:-$HOME/.no-mistakes}"/worktrees/*) ;;
+    "$nm_worktrees"/*|*:"$nm_worktrees"/*) ;;
     *) return 0 ;;
   esac
   # shellcheck source=bin/fm-gate-refuse-lib.sh
@@ -374,6 +379,7 @@ cmd_install() {
     "$LAUNCHCTL" bootstrap "$DOMAIN" "$PLIST" || die "launchctl bootstrap failed for $PLIST"
   else
     mkdir -p "$UNIT_DIR" || die "cannot create $UNIT_DIR"
+    rm -f "$STATE/.keeper-converged"
     if ! { render_service "$interval" > "$SERVICE.tmp.$$" && mv -f "$SERVICE.tmp.$$" "$SERVICE"; }; then
       rm -f "$SERVICE.tmp.$$"
       die "cannot write $SERVICE"
@@ -385,6 +391,7 @@ cmd_install() {
     "$SYSTEMCTL" --user daemon-reload || die "systemctl --user daemon-reload failed"
     "$SYSTEMCTL" --user enable --now "$UNIT.timer" || die "systemctl --user enable failed for $UNIT.timer"
     "$SYSTEMCTL" --user restart "$UNIT.timer" || die "systemctl --user restart failed for $UNIT.timer"
+    : > "$STATE/.keeper-converged" || die "cannot record $STATE/.keeper-converged"
   fi
   retire_keeper_twins
   retire_legacy_agents
@@ -436,40 +443,74 @@ drain_tick() {
     export FM_HOME FM_STATE_OVERRIDE="$STATE" FM_ROOT="$CODE_ROOT"
     # shellcheck source=bin/fm-wake-lib.sh
     . "$SCRIPT_DIR/fm-wake-lib.sh"
-    tries=0
-    until fm_lock_try_acquire "$STATE/.keeper.lock" identity; do
-      [ "${FM_LOCK_BUSY:-0}" = 1 ] && [ "$tries" -lt 120 ] || exit 1
-      sleep 1
-      tries=$((tries + 1))
+    for lock in "$STATE/.keeper.lock" "$STATE/.keeper-refresh.lock"; do
+      tries=0
+      until fm_lock_try_acquire "$lock" identity; do
+        [ "${FM_LOCK_BUSY:-0}" = 1 ] && [ "$tries" -lt 120 ] || exit 1
+        sleep 1
+        tries=$((tries + 1))
+      done
+      fm_lock_release "$lock"
     done
-    fm_lock_release "$STATE/.keeper.lock"
   ) || die "a keeper tick still runs for $FM_HOME"
 }
 
 cmd_uninstall() {
-  local unit rc was_present=0
+  local unit rc
   require_seams
-  job_present && was_present=1
   if [ "$BACKEND" = launchd ]; then
     launchd_bootout "$LABEL" || die "launchctl still has $LABEL loaded"
     rm -f "$PLIST"
   else
-    "$SYSTEMCTL" --user disable --now "$UNIT.timer" >/dev/null 2>&1 || true
-    "$SYSTEMCTL" --user stop "$UNIT.service" >/dev/null 2>&1 || true
-    rm -f "$SERVICE" "$TIMER"
-    "$SYSTEMCTL" --user daemon-reload >/dev/null 2>&1 || true
+    if job_present; then
+      "$SYSTEMCTL" --user disable --now "$UNIT.timer" >/dev/null 2>&1 || true
+      "$SYSTEMCTL" --user stop "$UNIT.service" >/dev/null 2>&1 || true
+    fi
     for unit in "$UNIT.timer" "$UNIT.service"; do
       rc=0
       sd_busy "$unit" || rc=$?
       case "$rc" in
-        1) ;;
-        2) [ "$was_present" -eq 0 ] || die "systemd could not confirm $unit is inactive" ;;
-        *) die "systemd still has $unit active" ;;
+        0) die "systemd still has $unit active" ;;
+        2) ! job_present || die "systemd could not confirm $unit is inactive" ;;
       esac
     done
+    rm -f "$SERVICE" "$TIMER" "$STATE/.keeper-converged"
+    "$SYSTEMCTL" --user daemon-reload >/dev/null 2>&1 || true
   fi
   drain_tick
   printf 'removed %s\n' "$(job_name)"
+}
+
+cmd_snapshot() {  # <dir>
+  local dir=$1
+  require_seams
+  job_present || return 0
+  mkdir -p "$dir" || die "cannot create $dir"
+  if [ "$BACKEND" = launchd ]; then
+    cp -p "$PLIST" "$dir/" || die "cannot snapshot $PLIST"
+  else
+    cp -p "$SERVICE" "$TIMER" "$dir/" || die "cannot snapshot $UNIT"
+    [ ! -e "$STATE/.keeper-converged" ] || : > "$dir/converged"
+  fi
+  : > "$dir/present"
+}
+
+cmd_restore() {  # <dir>
+  local dir=$1
+  require_seams
+  [ -e "$dir/present" ] || return 0
+  if [ "$BACKEND" = launchd ]; then
+    mkdir -p "$AGENT_DIR" && cp -p "$dir/$(basename "$PLIST")" "$PLIST" || die "cannot restore $PLIST"
+    "$LAUNCHCTL" bootstrap "$DOMAIN" "$PLIST" || die "launchctl bootstrap failed for $PLIST"
+  else
+    mkdir -p "$UNIT_DIR" && cp -p "$dir/$(basename "$SERVICE")" "$dir/$(basename "$TIMER")" "$UNIT_DIR/" \
+      || die "cannot restore $UNIT"
+    "$SYSTEMCTL" --user daemon-reload || die "systemctl --user daemon-reload failed"
+    "$SYSTEMCTL" --user enable --now "$UNIT.timer" || die "systemctl --user enable failed for $UNIT.timer"
+    "$SYSTEMCTL" --user restart "$UNIT.timer" || die "systemctl --user restart failed for $UNIT.timer"
+    [ ! -e "$dir/converged" ] || : > "$STATE/.keeper-converged"
+  fi
+  printf 'restored %s\n' "$(job_name)"
 }
 
 cmd_status() {
@@ -485,6 +526,8 @@ case "${1:-}" in
   ensure) shift; parse_args "--check --backend" "$@"; cmd_ensure ;;
   uninstall) shift; parse_args "--backend" "$@"; cmd_uninstall ;;
   status) shift; parse_args "--backend" "$@"; cmd_status ;;
+  snapshot) shift; [ "$#" -ge 1 ] || { usage >&2; exit 2; }; dir=$1; shift; parse_args "--backend" "$@"; cmd_snapshot "$dir" ;;
+  restore) shift; [ "$#" -ge 1 ] || { usage >&2; exit 2; }; dir=$1; shift; parse_args "--backend" "$@"; cmd_restore "$dir" ;;
   --help|-h) usage ;;
   *) usage >&2; exit 2 ;;
 esac

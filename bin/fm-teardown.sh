@@ -6730,14 +6730,23 @@ EOF
   printf '%s\n' "$abs_home_path"
 }
 
+keeper_installer() {  # <home> <args...>; the retired home's own paths, never the caller's
+  local home=$1
+  shift
+  env -u FM_STATE_OVERRIDE -u FM_CONFIG_OVERRIDE -u FM_ROOT_OVERRIDE -u FM_DATA_OVERRIDE -u FM_PROJECTS_OVERRIDE \
+    FM_HOME="$home" "$SCRIPT_DIR/fm-keeper-install.sh" "$@"
+}
+
 remove_firstmate_home() {
   local rc=0
+  KEEPER_SNAPSHOT=
   KEEPER_RETIRED_FOR=
   remove_firstmate_home_retiring_keeper "$@" || rc=$?
-  if [ "$rc" -ne 0 ] && [ -n "$KEEPER_RETIRED_FOR" ] && [ -e "$KEEPER_RETIRED_FOR" ]; then
-    FM_HOME=$KEEPER_RETIRED_FOR "$SCRIPT_DIR/fm-keeper-install.sh" ensure >/dev/null 2>&1 \
+  if [ "$rc" -ne 0 ] && [ -n "$KEEPER_SNAPSHOT" ] && [ -e "$KEEPER_RETIRED_FOR" ]; then
+    keeper_installer "$KEEPER_RETIRED_FOR" restore "$KEEPER_SNAPSHOT" >/dev/null 2>&1 \
       || echo "warning: could not restore the keeper job of $KEEPER_RETIRED_FOR" >&2
   fi
+  [ -z "$KEEPER_SNAPSHOT" ] || rm -rf -- "$KEEPER_SNAPSHOT"
   return "$rc"
 }
 
@@ -6748,10 +6757,11 @@ remove_firstmate_home_retiring_keeper() {
   abs_home_path=$(validate_firstmate_home_for_removal "$home" "$label" "$expected_id" "$registry") || return 1
   [ -n "$abs_home_path" ] || return 0
   if [ -x "$SCRIPT_DIR/fm-keeper-install.sh" ]; then
-    case $(FM_HOME=$abs_home_path "$SCRIPT_DIR/fm-keeper-install.sh" status 2>/dev/null) in
-      *job=present*) KEEPER_RETIRED_FOR=$abs_home_path ;;
-    esac
-    FM_HOME=$abs_home_path "$SCRIPT_DIR/fm-keeper-install.sh" uninstall >/dev/null \
+    KEEPER_SNAPSHOT=$(mktemp -d "${TMPDIR:-/tmp}/fm-keeper-snapshot.XXXXXX") || return 1
+    KEEPER_RETIRED_FOR=$abs_home_path
+    keeper_installer "$abs_home_path" snapshot "$KEEPER_SNAPSHOT" >/dev/null \
+      || { echo "error: could not snapshot the keeper job of $label $abs_home_path" >&2; return 1; }
+    keeper_installer "$abs_home_path" uninstall >/dev/null \
       || { echo "error: could not retire the keeper job of $label $abs_home_path" >&2; return 1; }
   fi
   process_event_backup=$(snapshot_firstmate_home_process_events "$abs_home_path" "$label") || return 1
