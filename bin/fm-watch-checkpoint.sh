@@ -268,9 +268,9 @@ run_bounded() {  # <seconds> <signal> <kill-after-seconds> <follow-up:0|1> <hard
     return
   fi
   if command -v timeout >/dev/null 2>&1; then
-    tool=timeout
+    tool='timeout'
   elif command -v gtimeout >/dev/null 2>&1; then
-    tool=gtimeout
+    tool='gtimeout'
   else
     run_with_perl_timeout alarm "$seconds" "$signal" "$kill_after" 0 '' "$@"
     return
