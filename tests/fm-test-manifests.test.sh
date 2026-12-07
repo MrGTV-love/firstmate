@@ -528,6 +528,8 @@ test_refresh_test_hints_lane_evidence() {
     '{"selection":"lane=portable-serial-2of2","scripts":[{"path":"tests/fm-lint.test.sh","duration_ms":2500,"exit":false,"gate_skip":false}]}' \
     '{"selection":"lane=portable-serial-2of2","scripts":[{"path":"tests/fm-lint.test.sh","duration_ms":true,"exit":0,"gate_skip":false}]}' \
     '{"selection":"lane=portable-serial-2of2","scripts":[{"path":"tests/fm-lint.test.sh","duration_ms":2500,"exit":0,"gate_skip":0}]}' \
+    '{"selection":"lane=portable-serial-2of2","scripts":[{"path":"tests/lib.sh","duration_ms":2500,"exit":0,"gate_skip":false}]}' \
+    '{"selection":"lane=portable-serial-2of2","scripts":[{"path":"bin/fm-lint.test.sh","duration_ms":2500,"exit":0,"gate_skip":false}]}' \
     '{"selection":"lane=portable-serial-2of2","summary":{"total":true},"scripts":[]}'; do
     rm -rf "$broken"
     cp -R "$lanes" "$broken"

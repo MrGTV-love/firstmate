@@ -9,8 +9,9 @@
 #   - Scans the per-lane timing artifacts (fm-test-timing-*.json) emitted by bin/fm-test-run.sh --json, at any depth.
 #     Ignores the derived aggregate (fm-test-timing-aggregate.json, or kind "aggregate"), so a run refreshes the same
 #     with or without it.
-#     Fails, naming the file, on a timing artifact that is not a JSON object with a list of script records (string path,
-#     integer exit and duration_ms, boolean gate_skip) and, when present, an integer summary total.
+#     Fails, naming the file, on a timing artifact that is not a JSON object with a list of script records
+#     (tests/<name>.test.sh path, integer exit and duration_ms, boolean gate_skip) and, when present, an integer
+#     summary total.
 #     Reports, then uses, partial evidence in a run: a file with fewer script records than its summary total, a sharded
 #     lane (selection "lane=<lane>-<k>of<n>") missing some shards, and a known lane family with no timing file at all.
 #   - Maps each script record to its hint lane (portable-parallel, portable-serial, portable-family-parallel, real-herdr)
@@ -145,6 +146,7 @@ VALID_LANES = (
 )
 
 
+HINT_SCRIPT = re.compile(r"tests/[A-Za-z0-9._-]+\.test\.sh")
 LANE_FAMILIES = ("portable-parallel", "portable-family-parallel", "portable-serial", "real-herdr-gated")
 LANE_SELECTION = re.compile(r"lane=(" + "|".join(LANE_FAMILIES) + r")(?:-([0-9]+)(?:of([0-9]+))?)?")
 LANE_JOBS = {
@@ -163,6 +165,7 @@ def valid_record(rec):
     return (
         isinstance(rec, dict)
         and isinstance(rec.get("path"), str)
+        and HINT_SCRIPT.fullmatch(rec["path"]) is not None
         and is_int(rec.get("exit"))
         and is_int(rec.get("duration_ms"))
         and isinstance(rec.get("gate_skip"), bool)
@@ -196,7 +199,7 @@ if hints_file.is_file():
         lane, script, ms_s = parts[0], parts[1], parts[2]
         if (
             lane not in VALID_LANES
-            or re.fullmatch(r"tests/[A-Za-z0-9._-]+\.test\.sh", script) is None
+            or HINT_SCRIPT.fullmatch(script) is None
             or re.fullmatch(r"[0-9]+", ms_s) is None
         ):
             raise SystemExit(f"fm-refresh-test-hints: invalid row in {hints_file}: {raw!r}")
@@ -236,7 +239,7 @@ for path in sorted(input_dir.rglob("fm-test-timing-*.json")):
     ):
         raise SystemExit(
             f"fm-refresh-test-hints: malformed timing artifact {path}: expected an object with a list of script records "
-            "(string path, integer exit and duration_ms, boolean gate_skip) and an integer summary total"
+            "(tests/<name>.test.sh path, integer exit and duration_ms, boolean gate_skip) and an integer summary total"
         )
     files_seen += 1
     rel = path.relative_to(input_dir).parts
@@ -261,7 +264,7 @@ for path in sorted(input_dir.rglob("fm-test-timing-*.json")):
             continue
         dur = rec["duration_ms"]
         script = rec["path"]
-        if dur <= 0 or not script.startswith("tests/"):
+        if dur <= 0:
             records_skipped += 1
             continue
         lane = lane_from_selection(doc_sel)
