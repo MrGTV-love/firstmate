@@ -1193,18 +1193,18 @@ fm_janitor_sweep() {  # <home> <state> <data> <task-id...>
   fm_refuse_if_gate_agent
   fm_janitor_prune_refusals "$state"
   budget=$(fm_janitor_budget)
-  declare -F fm_idle_reap_rotate >/dev/null 2>&1 || return 0
+  declare -F fm_scan_rotate >/dev/null 2>&1 || return 0
   fm_idle_reap_phase_budget_begin
   cursor="$state/.idle-reap/.janitor-phase-cursor"
-  fm_idle_reap_rotate "$cursor" "$@"
-  set -- ${FM_IDLE_REAP_ROTATED[@]+"${FM_IDLE_REAP_ROTATED[@]}"}
+  fm_scan_rotate "$cursor" "$@"
+  set -- ${FM_SCAN_ROTATED[@]+"${FM_SCAN_ROTATED[@]}"}
   for id in "$@"; do
     [ -n "$id" ] || continue
     [ "$used" -lt "$budget" ] || break
     line=$(last_status_line "$state/$id.status")
     fm_janitor_release_one "$home" "$state" "$data" "$id" "$line"
     if [ "$front" = 1 ] || [ "$SECONDS" -lt "$FM_IDLE_REAP_PHASE_DEADLINE" ]; then
-      fm_idle_reap_cursor_write "$cursor" "$id"
+      fm_scan_cursor_write "$cursor" "$id"
     fi
     front=0
     if [ "$FM_JANITOR_ACTION_USED_BUDGET" = 1 ]; then

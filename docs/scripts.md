@@ -137,6 +137,7 @@ The shared no-mistakes gate lifecycle boundary is summarized in [architecture.md
 | `fm-watch.sh`            | Singleton-safe watcher: absorb benign wakes, detect stalled local-secondmate wake queues, and exit on actionable ones |
 | `fm-inactive-reconcile.sh` | Reconcile long-inactive direct crewmate terminal outcomes without forge access |
 | `fm-idle-session-reap.sh` | Report parked sessions (`scan`, `janitor-scan`) and run landed teardown plus bounded pre-landing finished-session release (`reap`) |
+| `fm-scan-rotate-lib.sh` | Resumable rotation cursor shared by the reap, janitor and return-brief phase scans |
 | `fm-idle-reap-lib.sh` | Shared automatic-reap eligibility for scan and locked teardown admission |
 | `fm-session-janitor-lib.sh` | Pre-landing finished-session janitor classification, two-stage lock-verified release, no-mistakes SQLite check, and read-only endpoint absence proofs |
 | `fm-merge-prune.sh` | Prune a merged task's pool copy right after its PR merges: run teardown unforced, remove the copy teardown returns, retry transient refusals, and keep or remove a refused copy only on live proof |

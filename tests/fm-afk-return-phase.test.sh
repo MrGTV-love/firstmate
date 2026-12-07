@@ -103,3 +103,71 @@ test_return_brief_lists_expired_holds_without_a_record() {
 }
 
 test_return_brief_lists_expired_holds_without_a_record
+
+# A numeric task id is quoted in the backlog listing; its expired hold is still
+# reported under the decoded id.
+test_return_brief_lists_an_expired_hold_on_a_numeric_id() {
+  local dir out
+  dir="$TMP_ROOT/brief-expired-numeric"
+  install_runner "$dir"
+  contract_in "$dir" enter --words 'merge the fix when green' >/dev/null 2>&1 || fail "could not confirm the away-posture record"
+  (cd "$dir/home" && tasks-axi add 123 'Numeric' --file data/backlog.md >/dev/null \
+    && tasks-axi hold 123 --reason 'pick shape' --kind captain --until 2020-01-01 --file data/backlog.md >/dev/null) \
+    || fail "could not seed the numeric-id hold"
+  touch "$dir/home/state/.last-watcher-beat"
+  : > "$dir/home/state/.fake-drain"
+  out=$(run_return "$dir" begin 2>&1) || true
+  assert_contains "$out" '  - 123: captain hold awaiting your answer' "a quoted numeric id dropped its expired hold"
+  pass "the return brief decodes quoted task ids for expired holds"
+}
+
+test_return_brief_lists_an_expired_hold_on_a_numeric_id
+
+# A backlog listing that never answers is cut by the bound and gates catch-up
+# instead of holding the return lock open.
+test_return_brief_bounds_the_expired_hold_listing() {
+  local dir out start elapsed real
+  dir="$TMP_ROOT/brief-list-hang"
+  install_runner "$dir"
+  contract_in "$dir" enter --words 'merge the fix when green' >/dev/null 2>&1 || fail "could not confirm the away-posture record"
+  touch "$dir/home/state/.last-watcher-beat"
+  : > "$dir/home/state/.fake-drain"
+  real=$(command -v tasks-axi)
+  mkdir -p "$dir/fakebin"
+  # shellcheck disable=SC2016 # stub body: expands when the stub runs, not here
+  printf '#!/bin/sh\ncase "$1 $2 $3" in "list --state in_flight") exec sleep 60 ;; esac\nexec "%s" "$@"\n' "$real" > "$dir/fakebin/tasks-axi"
+  chmod +x "$dir/fakebin/tasks-axi"
+  start=$SECONDS
+  out=$(PATH="$dir/fakebin:$PATH" FM_TASKS_AXI_TIMEOUT=2 run_return "$dir" begin 2>&1) || true
+  elapsed=$((SECONDS - start))
+  assert_contains "$out" 'expired captain holds unavailable' "a stalled listing was not reported"
+  # fixed-wait: product-timeout - the listing must be cut by its 2s bound, not the 60s hang
+  [ "$elapsed" -lt 40 ] || fail "the return brief waited ${elapsed}s on a stalled listing"
+  pass "the return brief bounds the expired-hold listing"
+}
+
+test_return_brief_bounds_the_expired_hold_listing
+
+# The phase scan resumes after the last task a brief served, so a stuck early
+# task never keeps hiding a later task's failure declaration.
+test_return_brief_phase_scan_rotates_across_briefs() {
+  local dir out
+  dir="$TMP_ROOT/brief-rotation"
+  install_runner "$dir"
+  contract_in "$dir" enter --words 'merge the fix when green' >/dev/null 2>&1 || fail "could not confirm the away-posture record"
+  for id in rot-a rot-b; do
+    printf 'window=synthetic:fm-%s\nbackend=tmux\nkind=ship\n' "$id" > "$dir/home/state/$id.meta"
+    printf 'failed: %s broke\n' "$id" > "$dir/home/state/$id.status"
+  done
+  touch "$dir/home/state/.last-watcher-beat"
+  : > "$dir/home/state/.fake-drain"
+  printf 'rot-a\n' > "$dir/home/state/.afk-return-phase-cursor"
+  out=$(run_return "$dir" begin 2>&1) || true
+  [ "$(cat "$dir/home/state/.afk-return-phase-cursor")" = rot-a ] \
+    || fail "the scan did not start after the cursor (rot-b first, rot-a last): $(cat "$dir/home/state/.afk-return-phase-cursor")"
+  assert_contains "$out" '  - rot-b: failed: rot-b broke' "the task after the cursor was not read"
+  assert_contains "$out" '  - rot-a: failed: rot-a broke' "the task before the cursor was not read"
+  pass "the return brief resumes its phase scan after the last task served"
+}
+
+test_return_brief_phase_scan_rotates_across_briefs

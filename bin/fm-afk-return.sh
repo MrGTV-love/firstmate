@@ -70,6 +70,8 @@ LOCK="$STATE/.afk-return-catchup.lock"
 . "$SCRIPT_DIR/fm-status-wake-lib.sh"
 # shellcheck source=bin/fm-timeout-lib.sh
 . "$SCRIPT_DIR/fm-timeout-lib.sh"
+# shellcheck source=bin/fm-scan-rotate-lib.sh
+. "$SCRIPT_DIR/fm-scan-rotate-lib.sh"
 CONTRACT="$SCRIPT_DIR/fm-afk-contract.sh"
 # Functions only: decodes the stored hold reasons the catch-up listing shows.
 # shellcheck source=bin/fm-hold-reason-lib.sh
@@ -588,9 +590,16 @@ render_return_brief() {  # <evidence-file> <blockers-file> <since-epoch> <drain-
   PHASE_TASKS=()
   PHASE_LINES=()
   phase_deadline=$((SECONDS + 60))
+  phase_cursor="$STATE/.afk-return-phase-cursor"
+  phase_front=1
+  phase_ids=()
   for meta in "$STATE"/*.meta; do
     [ -f "$meta" ] || continue
-    task=$(basename "$meta"); task=${task%.meta}
+    task=${meta##*/}
+    phase_ids+=("${task%.meta}")
+  done
+  fm_scan_rotate "$phase_cursor" ${phase_ids[@]+"${phase_ids[@]}"}
+  for task in ${FM_SCAN_ROTATED[@]+"${FM_SCAN_ROTATED[@]}"}; do
     # A silent backlog read would hold each task for the 900s no-progress limit while the return lock is held; a read takes about 2s, so 10s bounds it, per task, so one stuck task never hides another.
     # measured: value=10 date=2026-12-06 host=Mac-Studio margin=5x (fm-crew-state.sh <id> --phase on a lab home took 1.7-2.0 s)
     if [ "$SECONDS" -ge "$phase_deadline" ]; then
@@ -599,6 +608,10 @@ render_return_brief() {  # <evidence-file> <blockers-file> <since-epoch> <drain-
       fm_run_timed 10 "$SCRIPT_DIR/fm-crew-state.sh" "$task" --phase 2>/dev/null); then
       phase='phase: unknown · reason: phase-read-timeout · the phase read did not finish'
     fi
+    if [ "$phase_front" = 1 ] || [ "$SECONDS" -lt "$phase_deadline" ]; then
+      fm_scan_cursor_write "$phase_cursor" "$task"
+    fi
+    phase_front=0
     PHASE_TASKS+=("$task")
     PHASE_LINES+=("$phase")
   done
@@ -607,7 +620,7 @@ render_return_brief() {  # <evidence-file> <blockers-file> <since-epoch> <drain-
   count=0
   HELD_READ_FAILED=0
   HELD_READ_PATH=$(fm_backlog_file "$DATA" 2>/dev/null || printf '%s/backlog.md' "$DATA")
-  if held=$(fm_backlog_row_list "$DATA" --state held --fields hold_kind,hold_reason,hold_until 2>&1); then
+  if held=$(FM_TASKS_AXI_TIMEOUT=${FM_TASKS_AXI_TIMEOUT:-30} fm_backlog_row_list "$DATA" --state held --fields hold_kind,hold_reason,hold_until 2>&1); then
     rows=$(printf '%s\n' "$held" | strip_axi_help | grep -v '^count: ' | grep -v '^tasks\[0\]' || true)
     if printf '%s\n' "$held" | grep -q '^count: 0'; then
       :
@@ -641,8 +654,8 @@ $open
 EOF
   done
   for state_name in in_flight queued; do
-    if expired=$(fm_backlog_row_list "$DATA" --state "$state_name" --fields held,hold_kind,hold_until 2>&1); then
-      expired=$(printf '%s\n' "$expired" | awk -F, '/^  [A-Za-z0-9]/ { id = $1; sub(/^ +/, "", id); if ($(NF-2) == "no" && $(NF-1) == "captain") print id "\t" $NF }')
+    if expired=$(FM_TASKS_AXI_TIMEOUT=${FM_TASKS_AXI_TIMEOUT:-30} fm_backlog_row_list "$DATA" --state "$state_name" --fields held,hold_kind,hold_until 2>&1); then
+      expired=$(printf '%s\n' "$expired" | awk -F, '/^  [A-Za-z0-9"]/ { id = $1; sub(/^ +/, "", id); gsub(/"/, "", id); if ($(NF-2) == "no" && $(NF-1) == "captain") print id "\t" $NF }')
       while IFS="$(printf '\t')" read -r task hold_end; do
         [ -n "$task" ] || continue
         count=$((count + 1))

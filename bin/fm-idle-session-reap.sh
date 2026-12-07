@@ -213,15 +213,15 @@ phase_scan_begin() {
     id=${meta##*/}
     ids+=("${id%.meta}")
   done
-  fm_idle_reap_rotate "$REAP_DIR/.phase-cursor" ${ids[@]+"${ids[@]}"}
-  PHASE_SCAN_IDS=(${FM_IDLE_REAP_ROTATED[@]+"${FM_IDLE_REAP_ROTATED[@]}"})
+  fm_scan_rotate "$REAP_DIR/.phase-cursor" ${ids[@]+"${ids[@]}"}
+  PHASE_SCAN_IDS=(${FM_SCAN_ROTATED[@]+"${FM_SCAN_ROTATED[@]}"})
 }
 
 # Only the automatic reap advances the cursor; a read-only scan leaves it.
 phase_scan_served() {  # <task-id>
   if [ "${PHASE_SCAN_PERSIST:-0}" = 1 ] \
     && { [ "$PHASE_SCAN_FRONT" = 1 ] || [ "$SECONDS" -lt "$FM_IDLE_REAP_PHASE_DEADLINE" ]; }; then
-    fm_idle_reap_cursor_write "$REAP_DIR/.phase-cursor" "$1"
+    fm_scan_cursor_write "$REAP_DIR/.phase-cursor" "$1"
   fi
   PHASE_SCAN_FRONT=0
 }
