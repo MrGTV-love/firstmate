@@ -82,14 +82,15 @@ test_a_note_over_the_backstop_is_cut_and_names_its_file() {
 }
 
 test_a_note_with_a_nul_byte_prints_its_bytes_unchanged() {
-  local w out section
+  local w
   w=$(new_world nul)
   mkdir -p "$w/home/data/digest"
   printf 'before\0after\n' > "$w/home/data/digest/nul.md"
-  out=$(run_session_start "$w" | tr '\000' '@')
-  section=$(notes_section "$out")
-  assert_contains "$section" "before@after" "the NUL byte in a note was not printed unchanged"
-  assert_not_contains "$section" "NOTE CUT" "a small note with a NUL byte was reported as cut"
+  run_session_start "$w" > "$w/out.bin"
+  grep -a -A1 '^--- data/digest/nul.md ' "$w/out.bin" | tail -n 1 > "$w/got.bin"
+  printf 'before\0after\n' > "$w/want.bin"
+  cmp -s "$w/want.bin" "$w/got.bin" || fail "the NUL byte in a note was not printed unchanged"
+  assert_not_contains "$(notes_section "$(cat "$w/out.bin")")" "NOTE CUT" "a small note with a NUL byte was reported as cut"
   pass "a note under 64 KB with a NUL byte prints its bytes unchanged"
 }
 

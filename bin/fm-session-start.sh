@@ -1164,12 +1164,17 @@ print_home_note() (  # <path>
     exit 0
   fi
   trap 'fm_scratch_release "$tmp"' EXIT
-  head -c "$((HOME_NOTE_MAX_BYTES + 1))" <&3 > "$tmp"
-  size=$(wc -c < "$tmp" | tr -d ' ')
-  [ "${size:-0}" -gt 0 ] || exit 0
+  unread="NOTE NOT READ: $label could not be copied or printed in full. Read $1."
+  if ! head -c "$((HOME_NOTE_MAX_BYTES + 1))" <&3 > "$tmp" 2>/dev/null \
+    || ! size=$(wc -c < "$tmp"); then
+    printf '%s\n' "$unread"
+    exit 0
+  fi
+  size=$((size))
+  [ "$size" -gt 0 ] || exit 0
   shown=$HOME_NOTE_MAX_BYTES
   [ "$size" -gt "$shown" ] || shown=$size
-  head -c "$shown" "$tmp"
+  head -c "$shown" "$tmp" || { printf '\n%s\n' "$unread"; exit 0; }
   [ "$(head -c "$shown" "$tmp" | tail -c 1 | od -An -tx1 | tr -d ' \n')" = 0a ] || printf '\n'
   [ "$size" -le "$HOME_NOTE_MAX_BYTES" ] \
     || printf 'NOTE CUT: %s is over 64 KB, which means its writer is broken. Read %s.\n' "$label" "$1"
