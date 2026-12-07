@@ -470,8 +470,10 @@ test_k1_c05_ordinary_commit_fails() {
   pass "K1-C05 an ordinary commit before the merge does not carry"
 }
 
+# The fetch never brings P after a rebase, so the lab's objects are borrowed: the ancestry rule alone must refuse it.
 test_k1_c06_rebase_fails() {
-  k1_simple c06 "$RB" "$M2" "$P"
+  k1_fixture c06 "$RB" "$M2"; lab rev-parse --path-format=absolute --git-path objects > "$CO/.git/objects/info/alternates"
+  k1_body "$CASE/body" "$P"; k1_event "$RB" "$CASE/body"; k1_live "$RB" "$CASE/body"; k1_job
   expect_no_carry "a rebase carried the attestation"
   pass "K1-C06 a rebase does not carry"
 }
