@@ -1,0 +1,4 @@
+ok - ship dispatch ignores old inline Definition of Done tokens
+ok - ship dispatch refuses a contract whose review is still pending
+ok - scout dispatch ignores old inline Definition of Done tokens
+ok - scout dispatch refuses a contract whose review is still pending

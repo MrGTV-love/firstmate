@@ -1,0 +1,5 @@
+ok - fm-spawn: relaunching a pre-contract no-mistakes ship supersedes its verification-plan instructions with --intent alone
+ok - fm-spawn: relaunching a ship whose record pins a contract keeps passing it as --intent-file
+ok - fm-spawn: a relaunch whose pin leaves the task directory is refused naming the pin and the location
+ok - fm-spawn: a corrected relaunch clears its placeholder refusal
+ok - fm-spawn: the launch intent section renders a spaced contract path as one shell argument

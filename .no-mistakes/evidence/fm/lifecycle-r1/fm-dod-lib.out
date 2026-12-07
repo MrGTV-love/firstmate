@@ -1,0 +1,33 @@
+ok - scout done: is not gated
+ok - unpushed ship done: is refused
+ok - no-mistakes pre-validation done: is not gated
+ok - named head on a remote-tracking ref is accepted
+ok - a moved remote branch that lacks the named head is refused
+ok - a 40-hex token in the note is not the named head
+ok - a recorded merged PR satisfies the gate after prune
+ok - the merged-PR short-circuit applies only to the recorded PR the done line names
+ok - a forge-recorded head for the named PR is accepted without a local object, and a merged PR's missing copy allows cleanup
+ok - a recorded Gerrit change is publication proof, and a no-mistakes done still requires the run to return custody
+ok - a silent run read is unknown (2) and a slow, working one gets its real answer
+ok - a direct-PR recorded head does not cover a later unpushed commit
+ok - CI-ready notes require checks green and an actual PR reference
+ok - no-mistakes CI-ready done: with extra text is gated
+ok - keyed and spaced ship done: lines are gated
+ok - local-only linked named branch is reachable from the project clone
+ok - local-only detached HEAD only in the disposable copy is refused
+ok - standalone local-only done: requires the named head in the project clone
+ok - non-done lines are not gated
+ok - fenced and indented Captain lines are not authorized intent
+ok - PR-based DoD draft check uses gh-axi
+ok - a task owns several PRs only on positive evidence in its own records
+ok - promotion keeps a scout's recorded base branch and refuses local-only for it
+ok - the dispatch verdict lists every leftover Task body and contract problem in one pass
+ok - a filled brief with an adopted contract passes the dispatch verdict with no output
+ok - the exclusion list does not satisfy an empty Firstmate spec
+ok - spec content survives the exclusion list
+ok - the task-only dispatch scope skips the contract and the full scope checks it
+ok - promotion lists every Task placeholder in one refusal with its scout-time boundary and the repair
+ok - external-forge direct-PR is refused with the exact supported-forge diagnostic
+ok - external-forge direct-PR instructions are refused without publishing a brief
+ok - worker role names the skill, its fallback skill file and the review record routing
+all fm-dod-lib tests passed
