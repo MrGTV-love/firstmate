@@ -900,7 +900,7 @@ test_worker_role_names_skill_and_fallback_file() {
     "worker role did not name the skill file as the fallback"
   assert_no_grep "Skill tool cannot resolve" "$role_file" \
     "worker role claims the Skill tool never resolves the skill"
-  assert_grep "open the file your brief's \`Reviewed task record:\` line names, and the acceptance contract that record's \`contract=\` line names" "$role_file" \
+  assert_grep "open the file your brief's \`Reviewed task record:\` line names, and the acceptance contract pinned on the \`contract=\` line of that task's \`state/<id>.meta\` record, else the one its brief's \`contract=\` line names" "$role_file" \
     "worker role lost the named review record route"
   assert_grep "grade against those criteria" "$role_file" "worker role no longer grades against the named record"
   assert_grep "When the line reads \`Reviewed task record: none\`, the work has no task record and your own contract carries the criteria." "$role_file" \
