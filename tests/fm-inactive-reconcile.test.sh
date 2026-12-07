@@ -486,9 +486,10 @@ test_report_subcommand_delivers_and_refuses() {
 # owed, so teardown keeps the child's records and asks for a rerun; the captain's
 # forced teardown delivers it, marked unknown, never in the accepted form.
 test_report_keeps_unknown_done_owed_unless_forced() {
+  local CHILD_PR=https://gerrit.example.test/c/proj/+/1
   local rc key line
   make_world report-unknown; bind_secondmate local
-  write_child "$MATE" child 'done: PR https://example.test/owner/repo/pull/1 checks green'
+  write_child "$MATE" child 'done: PR https://gerrit.example.test/c/proj/+/1 checks green'
   rc=0
   FM_FAKE_NM_HANG="$WORLD/nm-calls" FM_DOD_NM_STALL_SECS=2 run_report "$MATE" child || rc=$?
   [ "$rc" -eq 75 ] || fail "report did not ask for a retry (75) for a done: with an unknown acceptance: rc=$rc"
@@ -500,7 +501,7 @@ test_report_keeps_unknown_done_owed_unless_forced() {
   FM_FAKE_NM_HANG="$WORLD/nm-calls" FM_DOD_NM_STALL_SECS=2 run_report "$MATE" child --force \
     || fail "a forced report did not go on past the unknown acceptance"
   key=$(reported_outcome_key "$MATE" child 'done') || fail "forced report receipt key missing"
-  line="done [key=$key]: child child done (acceptance unknown: no-mistakes read stalled): PR https://example.test/owner/repo/pull/1 checks green pr=https://example.test/owner/repo/pull/1 mode=no-mistakes yolo=off"
+  line="done [key=$key]: child child done (acceptance unknown: no-mistakes read stalled): PR https://gerrit.example.test/c/proj/+/1 checks green pr=https://gerrit.example.test/c/proj/+/1 mode=no-mistakes yolo=off"
   sed -E 's/ \[at=[0-9]+\]//' "$MAIN/state/mate.status" | grep -Fxq "$line" \
     || fail "forced report did not deliver the outcome marked unknown: $(cat "$MAIN/state/mate.status")"
   ! grep -Fq "child child done: PR" "$MAIN/state/mate.status" \
@@ -513,9 +514,10 @@ test_report_keeps_unknown_done_owed_unless_forced() {
 # plain retry after the binding is repaired (the daemon still silent) must
 # publish the same unknown-qualified line, never the ordinary accepted form.
 test_pending_unknown_acceptance_survives_a_failed_delivery_and_retry() {
+  local CHILD_PR=https://gerrit.example.test/c/proj/+/1
   local key line
   make_world report-unknown-retry; bind_secondmate local
-  write_child "$MATE" child 'done: PR https://example.test/owner/repo/pull/1 checks green'
+  write_child "$MATE" child 'done: PR https://gerrit.example.test/c/proj/+/1 checks green'
   cp "$MATE/.fm-secondmate-parent" "$WORLD/parent-binding"
   printf 'schema=fm-secondmate-parent.v1\nroute=invalid\n' > "$MATE/.fm-secondmate-parent"
   if FM_FAKE_NM_HANG="$WORLD/nm-calls" FM_DOD_NM_STALL_SECS=2 run_report "$MATE" child --force; then
@@ -527,7 +529,7 @@ test_pending_unknown_acceptance_survives_a_failed_delivery_and_retry() {
   FM_FAKE_NM_HANG="$WORLD/nm-calls" FM_DOD_NM_STALL_SECS=2 run_report "$MATE" child \
     || fail "the plain retry did not deliver the pending outcome"
   key=$(reported_outcome_key "$MATE" child 'done') || fail "the retry receipt key is missing"
-  line="done [key=$key]: child child done (acceptance unknown: no-mistakes read stalled): PR https://example.test/owner/repo/pull/1 checks green pr=https://example.test/owner/repo/pull/1 mode=no-mistakes yolo=off"
+  line="done [key=$key]: child child done (acceptance unknown: no-mistakes read stalled): PR https://gerrit.example.test/c/proj/+/1 checks green pr=https://gerrit.example.test/c/proj/+/1 mode=no-mistakes yolo=off"
   sed -E 's/ \[at=[0-9]+\]//' "$MAIN/state/mate.status" | grep -Fxq "$line" \
     || fail "the retry lost the unknown-acceptance qualifier: $(cat "$MAIN/state/mate.status")"
   ! grep -Fq "child child done: PR" "$MAIN/state/mate.status" \
@@ -541,10 +543,11 @@ test_pending_unknown_acceptance_survives_a_failed_delivery_and_retry() {
 # the live scan, the rest of that scan's reads are unknown at once, the children
 # after them are still delivered, and no child's lock is left behind.
 test_scan_pays_one_stall_interval_for_silent_gate_reads() {
+  local CHILD_PR=https://gerrit.example.test/c/proj/+/1
   local id scan_pid lock_a i
   make_world scan-unknown; bind_secondmate local
   for id in a b c; do
-    write_child "$MATE" "$id" "done: PR https://example.test/owner/repo/pull/1 checks green"
+    write_child "$MATE" "$id" "done: PR https://gerrit.example.test/c/proj/+/1 checks green"
   done
   write_child "$MATE" z 'failed: build broke'
   lock_a=$(FM_STATE_OVERRIDE="$MATE/state" bash -c '. "$1/bin/fm-wake-lib.sh"; fm_meta_lock_path "$2"' \
@@ -579,8 +582,9 @@ test_scan_pays_one_stall_interval_for_silent_gate_reads() {
 # keeps working. At the default budget it must finish and deliver in that poll,
 # not be killed on every poll and never deliver.
 test_scan_slow_working_gate_read_is_not_cut() {
+  local CHILD_PR=https://gerrit.example.test/c/proj/+/1
   make_world scan-slow; bind_secondmate local
-  write_child "$MATE" child 'done: PR https://example.test/owner/repo/pull/1 checks green'
+  write_child "$MATE" child 'done: PR https://gerrit.example.test/c/proj/+/1 checks green'
   FM_FAKE_NM_BURN_SECS=13 FM_FAKE_CREW_STATE='unknown' run_reconcile "$MATE" \
     || fail "scan failed over a slow, working gate read"
   grep -q 'child-outcome-child-done' "$MAIN/state/mate.status" 2>/dev/null \
