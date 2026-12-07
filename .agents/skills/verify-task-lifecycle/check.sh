@@ -1,15 +1,16 @@
 #!/usr/bin/env bash
 # Model-check the task lifecycle model with TLC.
 # Usage: check.sh [config]   one config, relative to this folder (default:
-#                            the two targets, TaskLifecycle.cfg and
-#                            TaskCustody.cfg; see SKILL.md)
-#        check.sh --all      both targets and every variants/*.cfg
+#                            the three targets, TaskLifecycle.cfg,
+#                            TaskCustody.cfg and MergeGate.cfg; see SKILL.md)
+#        check.sh --all      all three targets and every variants/*.cfg
 # One config: TLC checks every property in one run.  On a violation the run
 # is repeated once per PROPERTY line, because TLC names a violated invariant
 # but not a violated temporal property; each violated property is printed
 # with TLC's path to it: the shortest one for an invariant or safety
 # property, a lasso for a liveness property.  Exit status is the first
-# violation's TLC status (12 safety, 13 liveness), 0 when every property
+# violation's TLC status (12 invariant, 13 temporal or action property, so
+# the safety property MergeSafe exits 13), 0 when every property
 # holds, and TLC's own status for any other failure.
 # Each check in a config must be 'INVARIANT Name' or 'PROPERTY Name' on its
 # own line, so the runner can isolate it; any other layout, a missing Java
@@ -62,7 +63,7 @@ path() {
 # check CONFIG: print each violated property and its path; record the names
 # in $meta/violated; return the first violation's status.
 check() {
-  local cfg=$1 all=$meta/all out=$meta/out first=0 status=0 rc prop name invariants
+  local cfg=$1 all=$meta/all out=$meta/out first=0 status=0 rc prop name
   : >"$meta/violated"
   if ! awk '
     { sub(/\\\*.*/, "") }
@@ -127,7 +128,7 @@ check() {
   return "$status"
 }
 
-targets=(TaskLifecycle.cfg TaskCustody.cfg)
+targets=(TaskLifecycle.cfg TaskCustody.cfg MergeGate.cfg)
 
 if [ "${1:-}" != --all ]; then
   [ "$#" -gt 0 ] || set -- "${targets[@]}"
