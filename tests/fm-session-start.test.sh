@@ -724,26 +724,14 @@ run_session_start_herdr_secondmate() {
     run_session_start "$home" "$root" "$fakebin:$BASE_PATH"
 }
 
-# wait_for_network_stage <home> <root> [seconds]
-# Block until the deferred network stage this home's session start launched has
-# published. Only a TEST does this: the digest itself is required never to wait,
+# wait_for_network_stage <home> <root>
+# Block, while the home's state keeps changing, until the deferred network stage
+# this home's session start launched has published. Only a TEST does this: the digest itself is required never to wait,
 # which is exactly why the sweeps it used to run inline have to be re-asserted
 # here instead of straight off the digest's own output.
-wait_for_network_stage() {
-  local home=$1 root=$2 limit=${3:-30}
-  FM_HOME="$home" FM_ROOT_OVERRIDE="$root" \
-    "$ROOT/bin/fm-startup-network.sh" wait "$limit"
-}
-
-wait_for_network_wake() {
-  local home=$1 limit=${2:-30} waited=0
-  while ! grep -Fq $'check\tstartup-network' "$home/state/.wake-queue" 2>/dev/null \
-    && [ "$waited" -lt "$limit" ]; do
-    sleep 1
-    waited=$((waited + 1))
-  done
-  grep -Fq $'check\tstartup-network' "$home/state/.wake-queue" 2>/dev/null
-}
+network_stage_settled() { case "$(sed -n 's/^state=//p' "$1/state/.startup-network.status" 2>/dev/null)" in done|timeout|failed) return 0 ;; esac; return 1; }
+wait_for_network_stage() { fm_test_wait_until --progress-file "$1/state" -- network_stage_settled "$1"; }
+wait_for_network_wake() { fm_test_wait_until --progress-file "$1/state" -- grep -Fq $'check\tstartup-network' "$1/state/.wake-queue"; }
 
 network_stage_report() {
   local home=$1 root=$2
@@ -816,7 +804,7 @@ write_omp_loaded_markers() {
 # a detached one records nothing and leaves its trigger marker for the run that
 # holds the lock.
 test_home_summary_refresh_does_not_block_the_digest() {
-  local rec root home fakebin out holder marker started elapsed
+  local rec root home fakebin out holder marker
   rec=$(new_world summary-detach)
   IFS='|' read -r root home fakebin <<EOF
 $rec
@@ -832,10 +820,8 @@ EOF
   ' _ "$ROOT" "$home" "$marker" &
   holder=$!
   fm_test_wait_until --while-alive "$holder" -- test -e "$marker" || { kill "$holder" 2>/dev/null; fail "could not hold the refresh lock"; }
-  started=$(date +%s)
   out=$(FM_HOME_SUMMARY_TIMEOUT=20 run_session_start "$home" "$root" "$fakebin:$BASE_PATH") \
     || { kill "$holder" 2>/dev/null; fail "session start failed with a refresh in flight"; }
-  elapsed=$(( $(date +%s) - started ))
   fm_test_wait_until --progress-file "$home/state/.home-summary-refresh.pending" -- test -e "$home/state/.home-summary-refresh.pending" \
     || { kill "$holder" 2>/dev/null; fail "the session start trigger left no marker for the refresh in flight"; }
   sleep 2
@@ -843,7 +829,6 @@ EOF
   wait "$holder" 2>/dev/null || true
   [ ! -s "$home/state/.home-summary-refresh.log" ] \
     || fail "session start waited out a refresh and recorded a failure: $(cat "$home/state/.home-summary-refresh.log")"
-  [ "$elapsed" -lt 20 ] || fail "session start took $elapsed seconds with a refresh in flight"
   assert_contains "$out" "SESSION START" "the digest did not print with a refresh in flight"
   pass "a locked session start does not wait for the home summary refresh"
 }
@@ -1060,7 +1045,7 @@ SH
 
   pids=
   i=1
-  while [ "$i" -le 40 ]; do
+  while [ "$i" -le 40 ]; do  # fixed-wait: pacing - starts forty contenders; not a wait
     (
       harness_pid=$(sh -c 'printf "%s\n" "$PPID"')
       : > "$home/state/harness-$harness_pid"
@@ -1946,16 +1931,16 @@ EOF
 
 # --- deferred network stage -------------------------------------------------
 
-# install_slow_gh <fakebin> <seconds>: one external-network call the digest used
-# to make directly. Making it pathologically slow is how a test stands in for an
-# unreachable host without touching one: if any part of the blocking path still
-# waits on the network, the digest cannot finish before this does.
+# install_slow_gh <fakebin> <release-gate> [finished-marker]: one external-network
+# call the digest used to make directly. Holding it until the case releases it is
+# how a test stands in for an unreachable host without touching one: if any part
+# of the blocking path still waits on the network, the digest cannot finish first.
 install_slow_gh() {
-  local fakebin=$1 seconds=$2 finished_marker=${3:-}
+  local fakebin=$1 gate=$2 finished_marker=${3:-}
   cat > "$fakebin/gh" <<SH
 #!/usr/bin/env bash
 if [ "\${1:-}" = auth ]; then
-  sleep $seconds
+  while [ ! -e '$gate' ] && [ "\$SECONDS" -lt "\${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ]; do sleep 0.1; done  # fixed-wait: pacing - stub leak cap; the case releases the gate
   [ -z '$finished_marker' ] || : > '$finished_marker'
   exit 1
 fi
@@ -1972,7 +1957,7 @@ SH
 # so "the digest did not wait for it" is decided by what had happened when the
 # digest returned and not by how fast the host was.
 test_inactive_reconcile_never_blocks_the_digest() {
-  local rec root home fakebin world worktree crew_state calls out waited=0
+  local rec root home fakebin world worktree crew_state calls out
   local release_gate read_finished
   rec=$(new_world inactive-reconcile-deferred)
   IFS='|' read -r root home fakebin <<EOF
@@ -2004,12 +1989,8 @@ if [ "${1:-} ${2:-}" = 'axi status' ]; then
   fi
   # Stay outstanding until the case releases this read. A caller that waits for
   # it therefore waits indefinitely rather than for a fixed interval a loaded
-  # host could out-run. The tick bound only stops a broken case hanging forever.
-  ticks=0
-  while [ ! -e "${FM_FAKE_NM_RELEASE:?}" ] && [ "$ticks" -lt 300 ]; do
-    sleep 0.1
-    ticks=$((ticks + 1))
-  done
+  # host could out-run. The shared stub leak cap only stops a broken case hanging forever.
+  while [ ! -e "${FM_FAKE_NM_RELEASE:?}" ] && [ "$SECONDS" -lt "${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ]; do sleep 0.1; done  # fixed-wait: pacing - stub leak cap; the case releases the read
   : > "${FM_FAKE_NM_READ_FINISHED:?}"
   printf '%s\n' 'slow validation state answered'
 fi
@@ -2044,11 +2025,7 @@ SH
     || fail "the digest called the slow state reader on its blocking path"
   : > "$release_gate"
 
-  while ! grep -Fq $'\tcheck\tinactive-outcome:' "$home/state/.wake-queue" 2>/dev/null \
-    && [ "$waited" -lt 150 ]; do
-    sleep 0.1
-    waited=$((waited + 1))
-  done
+  fm_test_wait_until --progress-file "$home/state" -- grep -Fq $'\tcheck\tinactive-outcome:' "$home/state/.wake-queue" || true
   assert_grep 'check	inactive-outcome:' "$home/state/.wake-queue" \
     "the deferred scan's terminal finding never reached the durable wake queue (calls=$(cat "$calls" 2>/dev/null), report=$(network_stage_report "$home" "$root" 2>/dev/null), queue=$(cat "$home/state/.wake-queue" 2>/dev/null))"
   [ "$(grep -c '^deferred$' "$calls" 2>/dev/null || true)" -eq 1 ] \
@@ -2061,20 +2038,18 @@ SH
 # must say so rather than implying the checks passed, and the sweeps must still
 # run and land afterwards.
 test_unreachable_network_never_blocks_the_digest() {
-  local rec root home fakebin mate log spawned network_finished out started elapsed
+  local rec root home fakebin mate log spawned network_finished out
   rec=$(prepare_session_start_secondmate secondmate-slow-network)
   IFS='|' read -r root home fakebin mate log spawned <<EOF
 $rec
 EOF
   network_finished="${root%/root}/network-finished"
-  install_slow_gh "$fakebin" 12 "$network_finished"
+  install_slow_gh "$fakebin" "${root%/root}/gh-release" "$network_finished"
 
-  started=$(date +%s)
   out=$(run_session_start_secondmate "$root" "$home" "$fakebin" "$mate" "$log" "$spawned" missing)
-  elapsed=$(( $(date +%s) - started ))
-
   [ ! -e "$network_finished" ] \
-    || fail "the digest waited for the 12s unreachable-host probe instead of returning from local state (${elapsed}s)"
+    || fail "the digest waited for the held unreachable-host probe instead of returning from local state"
+  : > "${root%/root}/gh-release"
   assert_contains "$out" "SESSION START" "the digest did not complete"
   assert_contains "$out" "IN PROGRESS - the deferred network checks have not finished yet." \
     "the digest did not disclose that its network checks were still running"
@@ -2084,7 +2059,7 @@ EOF
     "the digest reported a GitHub-auth verdict it could not yet have"
 
   # ... and the work itself still happens, off the blocking path.
-  wait_for_network_stage "$home" "$root" 60 \
+  wait_for_network_stage "$home" "$root" \
     || fail "the deferred stage never finished: $(network_stage_report "$home" "$root")"
   assert_contains "$(network_stage_report "$home" "$root")" "NEEDS_GH_AUTH" \
     "the deferred stage lost the GitHub-auth verdict it was deferring"
@@ -2103,12 +2078,13 @@ test_deferred_result_reaches_the_agent_when_the_digest_cannot_print_it() {
   IFS='|' read -r root home fakebin mate log spawned <<EOF
 $rec
 EOF
-  install_slow_gh "$fakebin" 8
+  install_slow_gh "$fakebin" "${root%/root}/gh-release"
   queue="$home/state/.wake-queue"
 
   run_session_start_secondmate "$root" "$home" "$fakebin" "$mate" "$log" "$spawned" missing >/dev/null
-  wait_for_network_stage "$home" "$root" 60 || fail "the deferred stage never finished"
-  wait_for_network_wake "$home" 60 || fail "the deferred stage never settled wake delivery"
+  : > "${root%/root}/gh-release"
+  wait_for_network_stage "$home" "$root" || fail "the deferred stage never finished"
+  wait_for_network_wake "$home" || fail "the deferred stage never settled wake delivery"
   assert_grep 'check	startup-network' "$queue" \
     "a result the digest could not print never reached the agent: $(cat "$queue" 2>/dev/null)"
   pass "session start: a deferred result the digest outran still reaches the agent as a wake"
@@ -2372,12 +2348,13 @@ EOF
 # subprocess of the digest. `git` is the honest choice - the bootstrap stage
 # shells out to it - and it also proves the bound reaches a GRANDCHILD, because
 # bootstrap runs it inside its own command substitution.
+no_stray() { ! pgrep -f "$1" >/dev/null 2>&1; }
 make_hanging_tool() {
   local fakebin=$1 name=$2
   cat > "$fakebin/$name" <<'SH'
 #!/usr/bin/env bash
 trap '' TERM
-sleep 25
+sleep "${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}"; : > "$0.outlived"  # fixed-wait: pacing - stub leak cap; outliving it leaves the marker the case fails on
 SH
   chmod +x "$fakebin/$name"
 }
@@ -2448,11 +2425,10 @@ EOF
   # deferred network stage's own - because a truncated digest must not kill work
   # it was never waiting for. So the guarantee asserted here is the one that
   # actually matters: once BOTH deadlines have passed, nothing hung is left.
-  FM_HOME="$home" FM_ROOT_OVERRIDE="$root" FM_STARTUP_NETWORK_TIMEOUT=2 \
-    "$ROOT/bin/fm-startup-network.sh" wait 30 >/dev/null || true
-  sleep 1
+  wait_for_network_stage "$home" "$root" || true
+  fm_test_wait_until --progress-file "$home/state" -- no_stray "$fakebin/git" || true
   stray=$(pgrep -f "$fakebin/git" 2>/dev/null | wc -l | tr -d ' ')
-  [ "$stray" -eq 0 ] || fail "the runtime bound left $stray hung subprocess(es) behind"
+  [ "$stray" -eq 0 ] && [ ! -e "$fakebin/git.outlived" ] || fail "the runtime bound left $stray hung subprocess(es) behind"
 
   status=0
   FM_TIMEOUT_MECHANISM_OVERRIDE=bash bash -c \
@@ -2479,12 +2455,10 @@ SH
     my $pid = fork;
     die "fork failed" unless defined $pid;
     if (!$pid) { setpgrp(0, 0); exec @ARGV }
-    local $SIG{ALRM} = sub { kill "KILL", -$pid; waitpid $pid, 0; exit 99 };
-    alarm 5;
     waitpid $pid, 0;
     exit($? >> 8);
   ' env PATH="$fakebin:$BASE_PATH" "$driver" "$ROOT/bin/fm-timeout-lib.sh" \
-    perl -e '$SIG{TERM} = "IGNORE"; sleep 25' || status=$?
+    perl -e '$SIG{TERM} = "IGNORE"; sleep' || status=$?
 
   expect_code 124 "$status" "portable timeout TERM-resistant escalation"
   status=0

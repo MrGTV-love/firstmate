@@ -13,7 +13,7 @@ def blocked_waiter(lock, lib, env):
         waiter = subprocess.Popen(["bash", "-c", '. "$1"; fm_lock_acquire_wait "$2"', "_", str(lib), str(lock)], env=env)
         target = str(lock.parent.resolve() / lock.name)
         monitor = pathlib.Path(env["FM_STATE_OVERRIDE"])
-        for _ in range(400):
+        while True:
             found = False
             for receipt in monitor.glob(".lock-monitor.wait.*"):
                 try: fields = receipt.read_text().splitlines()
@@ -22,11 +22,10 @@ def blocked_waiter(lock, lib, env):
             if found: break
             assert waiter.poll() is None, "waiter reclaimed instead of blocking"
             time.sleep(.05)
-        else: raise AssertionError("waiter never registered")
         yield waiter
         assert waiter.poll() is None, "waiter stopped blocking during the check"
     finally:
         if waiter is not None and waiter.poll() is None:
-            waiter.terminate(); waiter.wait(timeout=30)
+            waiter.terminate(); waiter.wait()
         if holder.poll() is None:
-            holder.stdin.write("release\n"); holder.stdin.flush(); holder.wait(timeout=30)
+            holder.stdin.write("release\n"); holder.stdin.flush(); holder.wait()

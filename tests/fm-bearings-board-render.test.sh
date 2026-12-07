@@ -45,7 +45,7 @@ case "${1-}" in
     # without reaching poll is not a listener.
     printf 'entered\n' > "$FM_HOME/stub-poll"
     # Bounded, so a listener that escapes its test stops on its own.
-    while [ "$SECONDS" -lt "${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ]; do sleep 1; done
+    while [ "$SECONDS" -lt "${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ]; do sleep 1; done  # fixed-wait: pacing - listener stub leak cap (tests/lib.sh); the test stops it
     exit 75
     ;;
   *)
@@ -66,29 +66,37 @@ SH
 # The build treats a claimed runner as listening before that runner resolves a
 # Lavish session. Wait until the stub poll is entered or the source is no longer
 # live, and require both: a claim that dies in the gap is the flake.
+listener_owner() {  # <home>
+  PATH="$1/fakebin:$PATH" FM_HOME="$1" \
+    FM_STATE_OVERRIDE="$1/state" FM_DATA_OVERRIDE="$1/data" \
+    FM_PROCEVENT_CLAIM_ROOT="$1/procevent-claims" \
+    LAVISH_AXI_STATE_DIR="$1/lavish-state" \
+    "$ROOT/bin/fm-procevent.sh" list 2>/dev/null \
+    | awk 'NR > 1 { print $3; exit }'
+}
+
+listener_settled() {  # <home>
+  local owner
+  owner=$(listener_owner "$1")
+  case "$owner" in none|orphaned) return 0 ;; esac
+  [ -s "$1/stub-poll" ] && [ "$owner" = live ]
+}
+
 require_listener_reached_poll() {  # <home>
-  local home=$1 i=0 owner=''
-  while [ "$i" -lt 40 ]; do
-    i=$((i + 1))
-    owner=$(PATH="$home/fakebin:$PATH" FM_HOME="$home" \
-      FM_STATE_OVERRIDE="$home/state" FM_DATA_OVERRIDE="$home/data" \
-      FM_PROCEVENT_CLAIM_ROOT="$home/procevent-claims" \
-      LAVISH_AXI_STATE_DIR="$home/lavish-state" \
-      "$ROOT/bin/fm-procevent.sh" list 2>/dev/null \
-      | awk 'NR > 1 { print $3; exit }')
-    if [ -s "$home/stub-poll" ] && [ "$owner" = live ]; then
-      return 0
-    fi
-    case "$owner" in
-      none|orphaned)
-        if [ -s "$home/stub-poll" ]; then
-          fail "the board listener reached the Lavish poll and then exited (owner: $owner)"
-        fi
-        fail "the board listener exited before it reached the Lavish poll (owner: $owner)"
-        ;;
-    esac
-    sleep 0.05
-  done
+  local home=$1 owner=''
+  fm_test_wait_until --progress-file "$home/stub-poll" -- listener_settled "$home" || true
+  owner=$(listener_owner "$home")
+  if [ -s "$home/stub-poll" ] && [ "$owner" = live ]; then
+    return 0
+  fi
+  case "$owner" in
+    none|orphaned)
+      if [ -s "$home/stub-poll" ]; then
+        fail "the board listener reached the Lavish poll and then exited (owner: $owner)"
+      fi
+      fail "the board listener exited before it reached the Lavish poll (owner: $owner)"
+      ;;
+  esac
   fail "the board listener did not reach the Lavish poll (owner: ${owner:-none})"
 }
 

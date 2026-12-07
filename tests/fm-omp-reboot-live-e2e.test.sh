@@ -17,25 +17,25 @@ NATIVE_PROCESSES="$TMP/native-processes"
 # Session deletion can return before a native omp finishes its exit writes.
 # Keep its private dependencies until each captured PID/start pair is gone;
 # neither a timeout nor an unreadable launch authorizes deleting the tree.
+native_child_gone() {  # <pid> <expected-start>; a reused PID counts as gone and is never signalled
+  local current_start
+  kill -0 "$1" 2>/dev/null || return 0
+  current_start=$(LC_ALL=C ps -p "$1" -o lstart= 2>/dev/null) || current_start=
+  [ -n "$current_start" ] && [ "$current_start" != "$2" ]
+}
+
 wait_native_exit() {
-  local pid expected_start current_start deadline=$((SECONDS + 10))
+  local pid expected_start
   [ "$NATIVE_LAUNCH_PENDING" = 0 ] || {
     printf 'native launch identity was not captured; refusing private tree removal\n' >&2
     return 1
   }
   while IFS=$'\t' read -r pid expected_start; do
-    while kill -0 "$pid" 2>/dev/null; do
-      current_start=$(LC_ALL=C ps -p "$pid" -o lstart= 2>/dev/null) || current_start=
-      if [ -n "$current_start" ] && [ "$current_start" != "$expected_start" ]; then
-        break # The original child exited and this PID was reused; never signal it.
-      fi
-      if [ "$SECONDS" -ge "$deadline" ]; then
-        printf 'native child exit not confirmed within 10s: pid=%s start=%s current=%s\n' \
-          "$pid" "$expected_start" "${current_start:-<unreadable>}" >&2
-        return 1
-      fi
-      sleep 0.1
-    done
+    fm_test_wait_until --while-alive "$pid" -- native_child_gone "$pid" "$expected_start" || {
+      printf 'native child exit not confirmed: pid=%s start=%s current=%s\n' \
+        "$pid" "$expected_start" "$(LC_ALL=C ps -p "$pid" -o lstart= 2>/dev/null || printf '<unreadable>')" >&2
+      return 1
+    }
     printf 'native child exit confirmed: pid=%s start=%s\n' "$pid" "$expected_start"
   done < "$NATIVE_PROCESSES"
 }
@@ -250,7 +250,7 @@ exercise_native_pane() {
   run pane send-text "$PANE" "$launch"
   NATIVE_LAUNCH_PENDING=1
   run pane send-keys "$PANE" Enter
-  for _ in $(seq 1 60); do
+  while :; do  # No bound; the runner's no-progress guard owns a hang.
     proof=$(fm_launch_proof_herdr "$META")
     composer=$(fm_backend_composer_state herdr "$SESSION:$PANE" "fm-$TASK_ID")
     live=$(fm_backend_agent_state herdr "$SESSION:$PANE")
@@ -295,7 +295,7 @@ PY
   [ "${FM_OMP_REBOOT_CLEANUP_SMOKE:-0}" != 1 ] || return 0
   # The composer can become idle before omp finishes replaying the resumed
   # transcript. Snapshot only after that real UI has rendered and settled.
-  for _ in $(seq 1 60); do
+  while [ "$stable" -lt 5 ]; do  # fixed-wait: pacing - five identical consecutive reads define a settled screen; there is no wall bound
     screen=$(run pane read "$PANE" --format text) || fail 'native screen could not be read'
     case "$screen" in
       *'FIRSTMATE_OP: v1 launch-brief:'*)
@@ -304,7 +304,6 @@ PY
         else
           stable=0
         fi
-        [ "$stable" -lt 5 ] || break
         ;;
     esac
     previous=$screen
@@ -325,7 +324,7 @@ PY
       run pane send-text "$PANE" "$DRAFT"
       COMPOSER=pending
     fi
-    for _ in $(seq 1 30); do
+    while :; do
       [ "$(fm_backend_herdr_composer_content "$SESSION:$PANE" "$(fm_backend_herdr_composer_identity "$SESSION:$PANE")")" != "$DRAFT" ] || break
       sleep 0.1
     done
@@ -335,7 +334,7 @@ PY
     exercise_native_refusals
     if [ -n "$DRAFT" ]; then
       run pane send-keys "$PANE" ctrl+u
-      for _ in $(seq 1 30); do
+      while :; do
         [ "$(fm_backend_composer_state herdr "$SESSION:$PANE" "fm-$TASK_ID")" != empty ] || break
         sleep 0.1
       done

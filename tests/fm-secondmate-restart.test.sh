@@ -545,11 +545,8 @@ case "${rargs[1]:-}" in
       coordinated-relaunch)
         : > "$FM_FAKE_DIR/remote-relaunch-start"
         # Wait for independent local progress, including progress before SSH started.
-        # A serial consumer reaches the bound and cannot publish the overlap marker.
-        for ((i = 0; i < 100; i++)); do
-          [ ! -e "$FM_FAKE_DIR/local-relaunch-before-remote-end" ] || break
-          /bin/sleep 0.1
-        done
+        # A serial consumer never makes it, so it hangs instead of publishing the overlap marker.
+        until [ -e "$FM_FAKE_DIR/local-relaunch-before-remote-end" ]; do /bin/sleep 0.1; done
         : > "$FM_FAKE_DIR/remote-relaunch-end"
         ;;
     esac
@@ -825,8 +822,10 @@ test_relaunches_do_not_block_persist_polling() {
 }
 
 # --- T13: a worker that cannot publish its result cannot hang the pass -------
+gone() { case "$(ps -p "$1" -o stat= 2>/dev/null)" in ''|Z*) return 0 ;; esac; return 1; }  # a zombie counts as gone
+restart_result_ready() { [ -e "$1/fake/remote-relaunch-start" ] && [ -n "$(find "$1/home/state" -maxdepth 1 -type d -name '.secondmate-restart.*' -print -quit)" ]; }
 test_unpublished_worker_result_is_accounted_for() {
-  local dir out rc_file driver i result_dir
+  local dir out rc_file driver result_dir
   dir=$(new_case worker-result)
   setup_remote_case "$dir" sm1 slow-relaunch
   export FM_FAKE_ANSWER_STATUS="$dir/home/state/sm1.status"
@@ -835,22 +834,11 @@ test_unpublished_worker_result_is_accounted_for() {
 
   ( run_restart "$dir" sm1 > "$out" 2>&1; printf '%s\n' "$?" > "$rc_file" ) &
   driver=$!
-  result_dir=
-  i=0
-  while [ "$i" -lt 200 ]; do
-    result_dir=$(find "$dir/home/state" -maxdepth 1 -type d -name '.secondmate-restart.*' -print -quit)
-    [ -e "$dir/fake/remote-relaunch-start" ] && [ -n "$result_dir" ] && break
-    /bin/sleep 0.01
-    i=$((i + 1))
-  done
+  fm_test_wait_until --while-alive "$driver" -- restart_result_ready "$dir" || true
+  result_dir=$(find "$dir/home/state" -maxdepth 1 -type d -name '.secondmate-restart.*' -print -quit)
   [ -n "$result_dir" ] || { kill "$driver" 2>/dev/null || true; fail "restart result directory never appeared"; }
   rm -rf -- "$result_dir"
-  i=0
-  while kill -0 "$driver" 2>/dev/null && [ "$i" -lt 400 ]; do
-    /bin/sleep 0.01
-    i=$((i + 1))
-  done
-  if kill -0 "$driver" 2>/dev/null; then
+  if ! fm_test_wait_until --while-alive "$driver" -- gone "$driver"; then
     kill "$driver" 2>/dev/null || true
     wait "$driver" 2>/dev/null || true
     fail "a terminated restart worker left the parent hung"

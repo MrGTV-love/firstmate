@@ -1,6 +1,6 @@
 ---
 name: verify-task-lifecycle
-description: Model-check the target task lifecycle with TLA+. Load before changing how a task's phase is derived (bin/fm-crew-state.sh), how the open-loops clock pings or hails the captain (bin/fm_open_loops.py), where that clock runs or how a hail is delivered to the captain, how a captain answer resets a task (bin/fm-captain-hold.sh), or how a grading verdict moves a task, and when an assigned task went silent or never reached the captain.
+description: Model-check the target task lifecycle and commit custody with TLA+. Load before changing how a task's phase is derived (bin/fm-crew-state.sh), how the open-loops clock pings or hails the captain (bin/fm_open_loops.py), where that clock runs or how a hail is delivered to the captain, how a captain answer resets a task (bin/fm-captain-hold.sh), or how a grading verdict moves a task; before changing any path that removes a task copy, resets or returns a pool slot, deletes a branch or ref, or closes a backlog row; and when an assigned task went silent or never reached the captain, or a worker's commit was lost.
 user-invocable: false
 disable-model-invocation: false
 metadata:
@@ -12,8 +12,9 @@ metadata:
 This skill checks the target design of the task lifecycle with the TLC model checker.
 The design has one phase derived from records the code already keeps, one clock in the task's open-loops row that pings every missed window and hails the captain when a bounded counter runs out, one grader loop with no firstmate step in it, and one OS-scheduled keeper that runs the clock and delivers every hail out of band.
 Main has no fairness: it may wait at a prompt or stay dead forever, and no property waits on it.
-It is the design, not the code: every action in the coverage table is target, not yet in code.
-The same check fails on fourteen variants, each a real past mistake, so a pass means the design rules each of them out.
+A second spec in the same module, `CustodySpec`, checks what keeps a worker's commits: every discard holds them in a custody ref first, and only a merge observation or a captain drop closes a task.
+It is the design, not the code: an action is in code only where its coverage-table status names the commit it was confirmed at.
+The same check fails on twenty-two variants, each a real past mistake or, in two cases, a control, so a pass means the design rules each of them out.
 
 Each property holds over every interleaving within the bounds below.
 
@@ -27,6 +28,12 @@ Each property holds over every interleaving within the bounds below.
   Harm when broken: review waits on firstmate.
 - **`NotifyOncePerWindow` (safety):** no hail window delivers to the captain twice.
   Harm when broken: the captain is paged again and again about one unchanged situation and learns to ignore the pages.
+- **`NoLostCommit` (safety, `CustodySpec`):** every commit a worker made stays reachable from some ref in the clone (the base, a custody ref, a live copy's HEAD, a local branch or a remote-tracking ref), unless the captain dropped its task.
+  The forge does not count, because it deletes branches on its own.
+  The target also passes `NoLostCommitStrict`, which counts only the base, custody refs and live copy tips; the variants are checked against `NoLostCommit`, so each trace runs on until no ref in the clone keeps the commit.
+  Harm when broken: finished work is gone and nobody chose to drop it.
+- **`ClosedImpliesMerged` (safety, `CustodySpec`):** a backlog row is done only after the forge reported the task's merge or the captain dropped it.
+  Harm when broken: unmerged work reads as finished and leaves the queue.
 
 ## The design it checks
 
@@ -50,6 +57,10 @@ Each property holds over every interleaving within the bounds below.
   Each hail window gets at most one delivery: the tick writes the row's `notified` receipt before the channel call and releases it only when the channel refuses, so a delivery that may have landed is never sent again in its window, and a refused one is retried on the next tick.
   A `waiting-captain` re-ping opens a fresh window.
 - Main's drain may present a hold sooner, but nothing waits on it.
+- Custody: every discard (a teardown or copy-sweep reclaim, and spawn moving an idle pool slot) first holds the commits it would remove in `refs/fm/custody/*`, including those of copies registered in the slot's clone, then removes the copy whether or not the work landed.
+  Reclaiming never closes a task.
+  A pane's exit leaves its copy in place, the gone-branch prune is deleted, and only a merge observation or a captain drop writes the backlog row done.
+  A reclaimer that dies after holding leaves a held copy that a rerun removes.
 
 ## What the model covers
 
@@ -67,8 +78,20 @@ Each property holds over every interleaving within the bounds below.
 | `Merge` | the merge observation that closes a ship | target, not yet in code |
 | `Answer` | `bin/fm-captain-hold.sh` recording an answer's outcome: drop, amend, retry or resume | target, not yet in code |
 | `Drain` | `bin/fm-wake-drain.sh` presenting an open captain hold, with no fairness | target, not yet in code |
+| `Hold`, inside `Reclaim`, `Crash` and `SpawnMove` | `fm-custody.sh hold` writing create-only refs under `refs/fm/custody/` | target, not yet in code |
+| `Reclaim` | teardown (`bin/fm-teardown.sh`, which also deletes the task branch) and the copy sweep (`bin/fm-copy-sweep.sh`, which keeps it), each holding before removing | target, not yet in code |
+| `Crash` | a reclaimer dying after its first step | target, not yet in code |
+| `SpawnMove` | `bin/fm-spawn.sh` taking a fresh pool slot, a copy registered in another slot's clone, or an idle slot it holds and resets | target, not yet in code |
+| `PaneExit` | a worker's pane exiting, which leaves the copy once spawn acquires it outside the pane | target, not yet in code |
+| `Commit`, `Push` | a worker committing on the copy's HEAD and pushing its task branch | target, not yet in code |
+| `ForgeMerge`, `ForgeDeleteBranch` | the forge merging a task branch and reporting it, and deleting a branch | target, not yet in code |
+| `SyncBase` | the clone fetching and fast-forwarding its default branch to the commits the forge merged; a squash merge never takes this step | target, not yet in code |
+| `FetchPrune` | `git fetch --prune origin` in the clone | target, not yet in code |
+| `PruneGone` | none: fleet-sync's gone-branch prune is deleted, and only `remote-is-custody` enables the action | in code: `bin/fm-fleet-sync.sh` has no gone-branch prune since 350acf574 |
+| `Close` | the backlog row written done on a merge observation | target, not yet in code |
+| `CaptainDrop` | the captain's drop, which closes the task and gives up its commits | target, not yet in code |
 
-There is no sync commit yet.
+A status that names a commit was last confirmed against the code at that commit.
 When a change implements an action, replace that row's status with the code lines and the commit they were last confirmed at.
 
 ## Past mistakes it fails on
@@ -91,6 +114,14 @@ Each variant sets `Variant` to one mistake, and `check.sh --all` confirms that e
 | `variants/ack-generation-livelock.cfg` | A watcher cycle that dies once restarts into recovery and publishes a recovery generation; Main's acknowledgement, weakly fair here only, retires it only if the generation it printed is still current, and a cycle that opens and closes meanwhile mints a new one, so the clock never returns, as before `c42cfe0f5`; with acknowledgements that stay current it holds. | `EveryOverdueIsPinged`, `TerminalOrHail`, `ReviewConverges` |
 | `variants/notify-redelivery.cfg` | A delivery's receipt is written only after a confirmed send, so an unconfirmed delivery is sent again, as before `f5e89b9aa` and `c33b3f631`. | `NotifyOncePerWindow` |
 | `variants/secondmate-busy-unbounded.cfg` | A control without the bound: a child task's busy pane exempts it from the parent's clock forever, where `secondmate_in_active_turn` bounds it by `busy_turn_over_age` (`ffd2c8992`, `a8dd08d29`). | `EveryOverdueIsPinged`, `TerminalOrHail`, `ReviewConverges` |
+| `variants/remote-is-custody.cfg` | The copy sweep reclaims a copy whose HEAD is on a remote branch, and fleet-sync's gone-branch prune deletes a local branch whose upstream is gone. | `NoLostCommit` |
+| `variants/spawn-hard-reset.cfg` | Spawn hard-resets an idle pool slot without holding its HEAD's commits, as before `5c91a7f38`. | `NoLostCommit` |
+| `variants/pane-exit-return.cfg` | The pane runs `treehouse get`, so its exit returns and resets the slot. | `NoLostCommit` |
+| `variants/return-drops-nested.cfg` | A reclaim holds the returned copy but not the copies registered in its slot's clone, as before `7897a7cda` and `94eecff3d`. | `NoLostCommit` |
+| `variants/wrong-dir-proof.cfg` | Teardown's landed proof reads the caller's directory instead of the copy's, as before `46815da04`. | `NoLostCommit` |
+| `variants/origin-is-local.cfg` | `origin` names the project's own clone, so a fetch mirrors the task branch and the "on a remote" proof passes. | `NoLostCommit` |
+| `variants/content-closes.cfg` | Teardown closes the row when the branch is on a remote or its content is in the default branch, with no merge observation. | `ClosedImpliesMerged` |
+| `variants/remove-before-hold.cfg` | A control, not a past mistake: a reclaimer removes before it holds, so a crash between the two loses the commits. | `NoLostCommit` |
 
 The `dead-endpoint.cfg` path for `EveryOverdueIsPinged` ends in its mistake: the worker pauses, its endpoint dies, and time passes with no ping.
 A variant that strands a task in a phase also breaks `ReviewConverges` when that phase is `grading`, because a stalled grader's phase ends only through the clock; that is why every variant that stops the clock lists it.
@@ -99,8 +130,14 @@ In `presented-suppresses-ping.cfg` the first delivery still reaches the captain,
 The secondmate variant has no target counterpart: in the design a child's task runs on the child home's own clock and keeper, exactly as the target task does.
 The pause-before-death order alone only delays the ping, because the MaxWait cap still fires; it costs the ping only with an uncapped until.
 A worker that dies after its `done:` derives to its review phase rather than `waiting-firstmate`, so a dead worker in `fixing` is pinged on the fixing budget.
+The `remote-is-custody.cfg` path is the mistake end to end: a worker commits and pushes, its pane exits, the sweep reclaims the copy and keeps the branch, the forge deletes the branch, `git fetch --prune` drops the remote-tracking ref, the gone-branch prune deletes the local branch, and the commit is unreachable.
+TLC labels a step with its action, so both reclaimers print as `Reclaim`; the sweep is the one that leaves the local branch.
+The `wrong-dir-proof.cfg` fix was a false refusal, because the proof found nothing in the wrong directory; the model keeps the other outcome of the same mistake, a caller's checkout at the base proving unlanded work landed.
+`content-closes.cfg`'s guard takes both closing proofs, a branch on a remote and content already in the default branch; its path uses the first, because the model's commits are distinct, so no sibling merge lands another task's content.
 
 ## Scope and bounds
+
+`Spec`, checked by `TaskLifecycle.cfg`, has these bounds:
 
 - Bounds: one task, `K=2`, `C=6`, `RoundCap=2` and `MaxChannelFails=1`, which is 21,645 distinct states.
 - One task, not two, although the keeper and the channel serve every task: each step that touches more than one task treats every task alike.
@@ -126,30 +163,44 @@ A worker that dies after its `done:` derives to its review phase rather than `wa
 - Left out, because the model would treat each exactly like something it has: a `blocked:`, `needs-decision:` or `failed:` status (a `waiting-firstmate` source that only firstmate clears, like a dead endpoint), a pause whose until falls inside MaxWait (one more finite window), dated and `blocked-by` holds (the same `waiting-external` row), the fleet-ledger rows, and the budget numbers.
 - A pass covers this model at these bounds, not the shell scripts.
 
+`CustodySpec` has its own bounds:
+
+- Two tasks and three commits (`TaskCustody.cfg`), with the task rows left empty, because no custody action reads them.
+  Two tasks are needed here: a slot moves between tasks, and one task's copy can be registered in another's slot.
+  `SYMMETRY CustodySymmetry` checks one state per renaming of tasks and commits, which is sound for these safety properties; the target is 581,134 distinct states.
+- A set of commits stands for a ref, so only an ancestry-preserving merge synced into the clone (`SyncBase`, from the commits the forge merged, not later pushes) reaches the base, and an empty set is a ref at the base or no ref at all.
+- A worker commits on the copy's detached HEAD, as on a pool slot; its local branch moves only when it pushes.
+  A push is a fast-forward: a HEAD that does not reach the forge branch cannot push, so no push joins two histories.
+- Only safety is checked: no actor is fair, because nothing has to happen for a commit to stay kept.
+- Left out: uncommitted changes and ignored files (a discard still refuses those), releasing custody refs, and removing a project.
+
 ## Run it
 
 ```sh
-.agents/skills/verify-task-lifecycle/check.sh                             # the target design
+.agents/skills/verify-task-lifecycle/check.sh                             # both targets: TaskLifecycle.cfg and TaskCustody.cfg
 .agents/skills/verify-task-lifecycle/check.sh variants/dead-endpoint.cfg  # one past mistake
-.agents/skills/verify-task-lifecycle/check.sh --all                       # the target and every variant
+.agents/skills/verify-task-lifecycle/check.sh --all                       # both targets and every variant
 ```
 
 A config path is relative to this folder.
 Exit 0 means every property holds.
 On a violation, `check.sh` reruns TLC once per property, because TLC names a violated invariant but not a violated temporal property; it prints each violated property with TLC's path to it and exits 12 for safety or 13 for liveness.
-`--all` exits 0 only when the target passes and every variant violates exactly its `Violates:` properties.
-On 2026-12-06, with TLC 2.19 and OpenJDK 21 in a 12-core Linux VM at load 9 to 12, the target run took a median 3.5 seconds (3.2 to 4.0) against 8.1 seconds (7.6 to 9.1) for the six-variant model before it, three runs each, run alternately; `--all` took about 5 minutes.
+`--all` exits 0 only when both targets pass and every variant violates exactly its `Violates:` properties.
+TLC stops at the first violated invariant, so a custody variant reports one property.
+On 2026-12-06, with TLC 2.19 and OpenJDK 21 in a 12-core Linux VM at load 9 to 12, the lifecycle target took a median 3.5 seconds (3.2 to 4.0) against 8.1 seconds (7.6 to 9.1) for the six-variant model before it, three runs each, run alternately; `--all` took about 5 minutes before the custody configs existed.
 The liveness bookkeeping TLC does while it generates states costs more than generating them: without its `PROPERTY` lines the target takes 1.8 of its 3.5 seconds and the six-variant model 1.7 of its 8.1, and TLC's final liveness check reports at most one second.
 Writing each liveness property as `[]<>Q` instead of a leads-to lets TLC skip the tableau, which more than halved the run, and zeroing the counters while a hold is open cut the states from 90,213 to 21,645.
 A two-task run checking only the invariants had found 3.9 million distinct states after 63 seconds, with 2.3 million still queued.
+On 2026-12-06 in the same VM at load 1 to 3, the custody target took a median 2.9 seconds (2.8 to 3.0) against 2.0 seconds (2.0 to 2.1) for the lifecycle target, three runs each, run alternately; `--all`, with both targets and all twenty-two variants, took about 5 minutes.
 A safety violation's path is the shortest one; a liveness violation's path is a lasso whose prefix may wander and differ between runs, so read the cycle at its end.
 It needs a Java runtime (`brew install openjdk`) and TLC 2.19 from the TLA+ Toolbox (`brew install --cask tla+-toolbox`); `FM_TLA_JAVA` and `FM_TLA2TOOLS_JAR` override the paths.
 
 ## Using it on a change
 
 1. If your diff changes the phase derivation, the clock's refresh, ping or hail, where the clock runs, how a hail is delivered, how a captain answer resets a task, or how a verdict moves a task, this skill applies.
+   So does a diff that changes how a copy is removed, reset or returned, how a branch or ref is deleted, or what writes a backlog row done.
 2. Mirror the change in the matching action of `TaskLifecycle.tla`.
-3. Run `check.sh --all`: the target passes and every variant fails as recorded, so any difference is new.
+3. Run `check.sh --all`: both targets pass and every variant fails as recorded, so any difference is new.
 4. Tell a real bug from a modelling error by replaying the counterexample against the code, step by step.
    If every step is something the code can do, it is a bug; report it with the path in the code's words and do not weaken the property.
    If a step is something the code cannot do, the model is wrong; fix the action and name the code that rules the step out.

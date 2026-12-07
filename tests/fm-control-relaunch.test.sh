@@ -1985,7 +1985,7 @@ test_launch_failure_keeps_the_prior_record_and_reports_it() {
 }
 
 test_prepublication_failure_keeps_concurrent_durable_metadata() {
-  local dir control_pid link_pid link_out rc control_rc deadline
+  local dir control_pid link_pid link_out rc control_rc
   dir=$(new_case rollback-race rl30)
   add_ship_task "$dir" rl30 claude
   printf '%s' "$dir/proj" > "$dir/fake/cwd"
@@ -1995,10 +1995,7 @@ test_prepublication_failure_keeps_concurrent_durable_metadata() {
     run_control "$dir" rl30 relaunch --harness codex --note "preserve concurrent metadata" \
       > "$dir/control.out" &
   control_pid=$!
-  deadline=$((SECONDS + FM_TEST_STUB_MAX_BLOCK_SECONDS))
-  while [ ! -s "$dir/spawn-return-ready" ] && [ "$SECONDS" -lt "$deadline" ] && kill -0 "$control_pid" 2>/dev/null; do
-    /bin/sleep 0.05
-  done
+  fm_test_wait_until --while-alive "$control_pid" -- test -s "$dir/spawn-return-ready" || true
   [ -s "$dir/spawn-return-ready" ] || {
     : > "$dir/spawn-return-release"
     wait_fixture_process "$control_pid" 2>/dev/null || true
