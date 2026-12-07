@@ -428,6 +428,8 @@ def build(args):
         created.append(f"(require-all (literal {quoted(folder)}) (vnode-type DIRECTORY))")
         lines.append("(allow file-write* " + under(
             common, re.escape(parent) + "/" + re.escape(args.task) + "-(submitted|pipeline)-" + "[0-9a-f]" * 8 + r"(\.lock)?") + ")")
+    lines.append("(deny file-write* " + under(common, r"(logs/)?refs/fm/custody(/.*)?") + ")")
+    lines.append("(allow file-write* " + under(common, r"(logs/)?refs/fm/custody/" + re.escape(args.task) + r"/.*") + ")")
     lines += [f"(allow file-write* {item})" for item in runtime]
     lines += [f"(allow file-write-create {item})" for item in created]
     lines += runtime_denied

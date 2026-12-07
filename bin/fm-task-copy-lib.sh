@@ -114,6 +114,12 @@ fm_task_copy_default_branch() {
     return 0
   fi
   for branch in main master; do
+    if git -C "$project" show-ref --verify --quiet "refs/remotes/origin/$branch"; then
+      printf '%s\n' "$branch"
+      return 0
+    fi
+  done
+  for branch in main master; do
     if git -C "$project" show-ref --verify --quiet "refs/heads/$branch"; then
       printf '%s\n' "$branch"
       return 0

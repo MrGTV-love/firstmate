@@ -1233,9 +1233,9 @@ class Collector:
         # A held commit is never silent: custody keeps it, but it is still not landed.
         if not pending and not held:
             return
-        listed = pending or [c["sha"] for c in held]
+        listed = list(dict.fromkeys(pending + [c["sha"] for c in held]))
         oldest = min(int(self.git(checkout, "show", "-s", "--format=%ct", c)) for c in listed)
-        title = self.git(checkout, "show", "-s", "--format=%s", listed[-1])
+        title = self.git(checkout, "show", "-s", "--format=%s", (pending or listed)[-1])
         evidence = f"{len(pending)} commit(s) not on {base}{coverage}; newest: {title}" if pending else \
             f"{len(held)} custody tip(s) not on {base}; newest: {title}"
         if held:

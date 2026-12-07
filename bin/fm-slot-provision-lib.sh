@@ -67,7 +67,7 @@ fm_slot_check_copy() { # <project> <copy>
 }
 
 fm_slot_prepare_base() { # <project> <copy> <task-id>
-  local project=$1 copy=$2 id=$3 branch head
+  local project=$1 copy=$2 id=$3 branch head held
   FM_SLOT_EXPECT_REFS=
   fm_slot_check_copy "$project" "$copy" || return 1
   branch=$(git -C "$copy" branch --show-current) || return 1
@@ -79,7 +79,10 @@ fm_slot_prepare_base() { # <project> <copy> <task-id>
       echo "error: cannot preserve assigned slot before refreshing its base: $FM_TASK_COPY_REASON" >&2
       return 1
     }
-    [ -z "${FM_TASK_COPY_CUSTODY:-}" ] || FM_SLOT_EXPECT_REFS="$FM_TASK_COPY_CUSTODY=$head"
+    if [ -n "${FM_TASK_COPY_CUSTODY:-}" ]; then
+      held=$(git -C "$project" rev-parse --verify "$FM_TASK_COPY_CUSTODY") || return 1
+      FM_SLOT_EXPECT_REFS="$FM_TASK_COPY_CUSTODY=$held"
+    fi
   fi
   # From here something may have been written (a custody ref), so the copy is no longer untouched by this spawn.
   FM_SLOT_PREPARED=1
