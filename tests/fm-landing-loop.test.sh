@@ -42,7 +42,7 @@ JSON
     || fail "serial admission must start only task-a while leaving task-b queued"
   PATH="$shim:$PATH" FM_TEST_SEAM=1 FM_LANDING_LOOP_DURATION_BIN="$shim/fake-duration.py" wait_for_inflight_done "$home" || fail "detached update worker must finish"
   grep -q "$wt1 rerun" "$dir/nm.log" || fail "no-mistakes rerun must have run in task-a worktree"
-  grep -q -- "--pipeline-priority merge-train fm-landing-update-task-a" "$dir/nm.log.duration" || fail "rerun must pass --pipeline-priority merge-train"
+  grep -qx -- "run fm-landing-update-task-a" "$dir/nm.log.duration" || fail "rerun must run under the measured runner with its task key and no start class"
   pass "landing loop admits one clean stale-base PR at a time in PR-number order and reaps completion"
 }
 
@@ -351,8 +351,8 @@ SH
   "$JQ_BIN" -e '.tasks["task-saved"].action == "busy"' "$home/state/.landing-loop/state.json" >/dev/null \
     || fail "worktree checked out on a different branch must fail closed as busy"
   [ ! -e "$dir/nm.log" ] || fail "branch mismatch must never launch no-mistakes rerun"
-  # Now switch back to fm/task-saved for admission, but simulate switching to fm/other-active
-  # DURING the fm-duration/fm-cpu-pass admission wait; the post-admission guard must refuse rerun.
+  # Now switch back to fm/task-saved for the launch, but simulate switching to fm/other-active
+  # after the measured runner starts; the guard before the real client must refuse rerun.
   git -C "$wt" checkout -q fm/task-saved
   cat > "$shim/no-mistakes" <<SH
 #!/usr/bin/env bash
@@ -360,7 +360,7 @@ if [ "\$1" = axi ] && [ "\$2" = status ]; then
   printf 'status: completed\nbranch: fm/task-saved\n'
   exit 0
 fi
-printf 'unexpected post-admission rerun on %s\n' "\$(git rev-parse --abbrev-ref HEAD)" >> "$dir/nm.log"
+printf 'unexpected post-launch rerun on %s\n' "\$(git rev-parse --abbrev-ref HEAD)" >> "$dir/nm.log"
 exit 0
 SH
   chmod +x "$shim/no-mistakes"
@@ -376,11 +376,11 @@ PY
   PATH="$shim:$PATH" FM_TEST_SEAM=1 FM_LANDING_LOOP_DURATION_BIN="$shim/switch-during-wait.py" \
     FM_HOME="$home" python3 "$LOOP" step --no-reconcile || fail "switch-during-wait step must exit 0"
   PATH="$shim:$PATH" FM_TEST_SEAM=1 FM_LANDING_LOOP_DURATION_BIN="$shim/switch-during-wait.py" \
-    wait_for_inflight_done "$home" || fail "post-admission mismatch worker must finish"
-  [ ! -e "$dir/nm.log" ] || fail "branch switch during admission wait must never reach real no-mistakes rerun"
+    wait_for_inflight_done "$home" || fail "post-launch mismatch worker must finish"
+  [ ! -e "$dir/nm.log" ] || fail "branch switch after launch must never reach real no-mistakes rerun"
   "$JQ_BIN" -e '.backoff["task-saved"] != null' "$home/state/.landing-loop/state.json" >/dev/null \
-    || fail "post-admission branch mismatch must fail into backoff"
-  pass "checked-out branch mismatch fails closed both before and after admission wait and never runs no-mistakes rerun against another branch"
+    || fail "post-launch branch mismatch must fail into backoff"
+  pass "checked-out branch mismatch fails closed both before launch and before the real client and never runs no-mistakes rerun against another branch"
 }
 
 test_failed_wake_write_retries_on_next_pass() {

@@ -2789,13 +2789,13 @@ Exactly the floor admits, and one kilobyte below it refuses.
 The check runs where new work starts:
 
 - A fresh `bin/fm-spawn.sh` ship, scout or new secondmate spawn, beside the memory admission and before any copy, record or brief exists; it measures the project clone, or the secondmate's home.
-- A fresh no-mistakes run start through `bin/fm-mem-guard.sh run [--pipeline-priority CLASS]` or `bin/fm-cpu-pass.sh pipeline-start`, which `bin/fm-duration.py run --pipeline-priority CLASS` uses for a fresh run or an authorized rerun; both measure the starting directory.
+- A fresh no-mistakes run start through `bin/fm-mem-guard.sh run`; it measures the starting directory.
 - `bin/fm-stack-start.sh -- <start command...>` for a task's Docker, Compose or Supabase stack; it measures the current directory, or `--path <dir>`, exits 75 below the floor without running the command, and otherwise runs the command unchanged with its own exit status.
   The generated worker brief (rule 10) names it as the way to start a stack, but this is an entry point the briefs name, not an enforcement point, because a project's own start script can still bypass it.
 
 Below the floor, the start exits 75, which means deferred and never failed, and prints one line naming the free GiB, the floor, the path measured and `config/disk-free-floor`.
 A deferred spawn leaves no record, brief, copy or terminal call behind, and its backlog item stays queued, so Firstmate dispatches it again once space is freed.
-A deferred run start never queues in the CPU pass pool and never runs its command.
+A deferred run start never runs its command.
 
 Recovery is never refused.
 A relaunch of an existing worker, through `bin/fm-control.sh relaunch` or `bin/fm-spawn.sh --relaunch`, reuses its copy and allocates nothing.
@@ -2808,7 +2808,7 @@ When `df` fails or prints nothing usable, the step is admitted with one `warning
 Each decision is recorded as the `disk-free-floor` guard in `state/guard-events.jsonl`: `deny` below the floor, `warn` for an unreadable meter or free space below the early-warning floor, and `allow` otherwise.
 `bin/fm-disk-floor-lib.sh free <path>` prints the whole GiB the guard reads for a path.
 
-`tests/fm-disk-floor.test.sh` (including the stack start), `tests/fm-disk-floor-relaunch.test.sh` and the disk-floor cases of `tests/fm-cpu-pass-admission.py` cover these behaviors with a fake `df` first on `PATH`.
+`tests/fm-disk-floor.test.sh` (including the stack start) and `tests/fm-disk-floor-relaunch.test.sh` cover these behaviors with a fake `df` first on `PATH`.
 
 ## Host memory admission
 
@@ -2816,10 +2816,7 @@ On macOS, project capacity is also subject to the [memory guard's admission cont
 Its engine header owns the measured signals and every derivation; do not reuse the legacy diagnostic percentage defaults as admission thresholds.
 Every fresh spawn, including a new secondmate, reads host memory once and defers with exit 75 while native memory pressure is level 2 or higher or a required reading is unavailable.
 The generated worker brief names two routes for a new no-mistakes run.
-A start through `bin/fm-mem-guard.sh run [--pipeline-priority CLASS] -- no-mistakes axi run` takes the same reading and can defer with the same exit 75, and the worker then writes the `paused:` status described below.
-The [CPU pass pool](cpu-pass-pool.md#fresh-pipeline-starts) owns class ordering for both the guard and `bin/fm-duration.py run --pipeline-priority CLASS`.
-When the guard wraps the measured runner, state the same class on both; the guard does not look inside its command for a class and defaults to `other`.
-When the measured runner wraps `fm-mem-guard.sh run -- no-mistakes axi run`, state the class only on the measured runner; the inner guard uses the same admission.
+A start through `bin/fm-mem-guard.sh run -- no-mistakes axi run` takes the same reading and can defer with the same exit 75, and the worker then writes the `paused:` status described below.
 A relaunch, or a respawn of a secondmate whose task record the home still holds, is recovery of existing work and is never refused.
 An unexpected native pressure level below 1 is an unreadable measurement, not a healthy one.
 
@@ -2827,7 +2824,6 @@ Each reading also records available memory (free, file-backed and purgeable page
 They come only from this host's own records: the root home's watcher probe records, in `state/.memory-calibration.json`, the largest resident process-tree total of every real run it observes, either a Firstmate task or a no-mistakes run, with its sample count, first and last time, largest gap between samples and samples with unreadable resident sizes, and the most available memory it has seen at native pressure 2 or higher.
 The one-run peak is the largest peak of any run seen in at least two readings, and the margin is that most available memory under pressure; until both exist the reading names the missing inputs, and Firstmate never seeds or guesses either number or ships a universal cap.
 For `admit` these are recordings, not an admission statistic: one pressured sample sets the margin until the host name or RAM size changes, and a run's processes that cannot be attributed or read, such as pipeline work outside the run's worktree or another user's unreadable resident size, are omissions, so a recorded peak is a lower bound.
-A fresh no-mistakes run start, through either route, uses recorded run peaks and readings through the [CPU pass pool's start admission](cpu-pass-pool.md#fresh-pipeline-starts).
 No exhaustion experiment or stress run is needed or recommended; the records come from real work.
 
 The non-fleet RSS alarm baseline is separate: a missing, invalid or other-host baseline never defers work, and the root home reports that missing calibration once as a check wake.

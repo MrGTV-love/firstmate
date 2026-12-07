@@ -11,8 +11,7 @@
 # (tests/assets/fake-bin/df, first on PATH through tests/lib.sh) prints the
 # chosen free kilobytes. A deferral is judged by what it left behind - no task
 # record, no launch brief, no terminal or pool call, no git worktree - never by
-# wording alone. The pipeline-start and bin/fm-duration.py routes are covered in
-# tests/fm-cpu-pass-admission.py, which owns that pool's fixtures.
+# wording alone.
 set -u
 
 # shellcheck source=tests/lib.sh
@@ -279,8 +278,7 @@ test_a_missing_path_is_measured_on_its_nearest_existing_ancestor() {
 }
 
 # Test 7 (the mem-guard route): the no-mistakes run start refuses below the floor
-# and admits above it. The pool route and fm-duration.py are in
-# tests/fm-cpu-pass-admission.py.
+# and admits above it.
 test_the_mem_guard_run_start_refuses_below_and_admits_above() {
   local case_dir home native out rc=0 marker
   case_dir=$(make_case memguard)

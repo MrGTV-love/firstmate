@@ -2723,12 +2723,6 @@ families_for_changed_path() {
           || printf '%s\n' "__unmapped__:$path"
       fi
       ;;
-    tests/fm_cpu_pass_fixture.py)
-      # Imported by Python module name from the cpu-pass scripts, which only
-      # tests/fm-cpu-pass.test.sh runs, so the path reference scan cannot see it.
-      scripts_for_test_reference fm-cpu-pass-gate.py \
-        || printf '%s\n' "__unmapped__:$path"
-      ;;
     tests/wake-helpers.sh)
       # The supervision and triage groups inherit this helper through shared fixtures.
       scripts_for_test_reference wake-helpers.sh wake-helpers fm-supervision-host-helpers.sh fm-watch-triage-helpers.sh \

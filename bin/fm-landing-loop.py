@@ -26,7 +26,7 @@ merge gate or weakening any guard:
   3. Up to FM_LANDING_LOOP_MAX_INFLIGHT (default 1, strict serial) clean stale-base PRs are updated
      at a time, ordered oldest-first by PR number so concurrent PRs do not race each other in an
      O(N^2) rebase loop:
-       - mode=no-mistakes: launches `python3 bin/fm-duration.py run --pipeline-priority merge-train
+       - mode=no-mistakes: launches `python3 bin/fm-duration.py run
          fm-landing-update-<task> -- no-mistakes rerun` detached in the task worktree, only when
          `no-mistakes axi status` shows no run active there. Never passes --yes.
        - mode=direct-PR: verifies the worktree exists and merge-tree proves the exact base tip + head
@@ -803,10 +803,8 @@ def update_worker(run_dir_str, fd_str, req_fd_str):
                 detail = "no-mistakes executable not found on PATH"
                 log_path.write_text(detail + "\n", encoding="utf-8")
             else:
-                # Re-verify the checked-out branch AFTER fm-duration.py/fm-cpu-pass
-                # grants admission, immediately before exec'ing the real no-mistakes binary,
-                # while keeping the command line `no-mistakes rerun` so admission still
-                # classifies it as a pipeline-start command.
+                # Re-verify the checked-out branch immediately before exec'ing the real
+                # no-mistakes binary, after fm-duration.py has started.
                 guard_bin = run_dir / "guard-bin"
                 guard_bin.mkdir(mode=0o700, parents=True, exist_ok=True)
                 guard_nm = guard_bin / "no-mistakes"
@@ -847,8 +845,6 @@ def update_worker(run_dir_str, fd_str, req_fd_str):
                     sys.executable,
                     duration_bin,
                     "run",
-                    "--pipeline-priority",
-                    "merge-train",
                     f"fm-landing-update-{req['task']}",
                     "--",
                     "no-mistakes",
