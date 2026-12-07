@@ -136,6 +136,31 @@ set -euo pipefail
 # generated copies are plain folders, so the folder named here (empty) holds
 # none of them and a fresh spawn may use one as an ordinary copy.
 [ "$*" != pool-dir ] || { printf '%s\n' "$TEST_DIR/treehouse-pool"; exit 0; }
+if [ "${1:-}" = get ]; then
+  shift
+  for a in "$@"; do
+    case "$a" in
+      --help|-h)
+        printf 'Usage:\n  treehouse get [flags]\nFlags:\n  --lease\n  --lease-holder string\n'
+        exit 0
+        ;;
+    esac
+  done
+  cwd=$(pwd -P)
+  case "$cwd" in
+    "$TEST_DIR"/project-*) lane=${cwd#"$TEST_DIR"/project-} ;;
+    *) exit 1 ;;
+  esac
+  case " $LANES " in *" $lane "*) ;; *) exit 1 ;; esac
+  [ -d "$TEST_DIR/copy-$lane/.git" ] || exit 1
+  touch "$TEST_DIR/$lane-at-allocation"
+  if [ -e "$TEST_DIR/hold-$lane" ]; then
+    while [ ! -e "$TEST_DIR/release-$lane" ]; do sleep 0.1; done
+  fi
+  [ ! -e "$TEST_DIR/fail-$lane" ] || exit 1
+  printf '%s\n' "$TEST_DIR/copy-$lane"
+  exit 0
+fi
 # Accept only an exact generated-copy return from its generated project. Any
 # other form refuses; nothing here reaches the shared allocator.
 [ "$#" = 3 ] && [ "$1" = return ] && [ "$2" = --force ] || exit 1

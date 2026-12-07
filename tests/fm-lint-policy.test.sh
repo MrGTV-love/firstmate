@@ -79,7 +79,7 @@ test_unresolvable_shellcheck_fails_closed() {
     "unresolvable ShellCheck did not name the install command"
   rc=0
   out=$(PATH="$fakebin:$PATH" FM_TOOLS_DIR="$tmp/list-cache" CI='' GITHUB_ACTIONS='' \
-    "$LINT" --list-files 2>&1) || rc=$?
+    "$LINT" --all --list-files 2>&1) || rc=$?
   [ "$rc" -eq 0 ] || fail "--list-files needed a linter (exit $rc)"$'\n'"$out"
   assert_contains "$out" "bin/fm-lint.sh" "--list-files did not list the canonical file set"
   [ ! -e "$tmp/list-cache" ] || fail "--list-files resolved a linter"

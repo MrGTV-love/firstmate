@@ -23,7 +23,7 @@ mkdir() {
 __fm_clock_jump() {
   # shellcheck disable=SC2016 # BASH_COMMAND is matched against the literal text of the spawn's command.
   case "$BASH_COMMAND" in
-    'SPAWN_LEASED_WORKTREE=$WT')
+    '[ -z "$WT" ]')
       if [ -n "${FM_TEST_JUMP_AT_ACCEPT:-}" ] && [ -n "${SPAWN_ACQUIRE_T0:-}" ]; then
         SECONDS=$((SPAWN_ACQUIRE_T0 + FM_TEST_JUMP_AT_ACCEPT))
         : > "${FM_TEST_JUMP_MARK:-/dev/null}"

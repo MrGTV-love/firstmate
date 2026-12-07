@@ -3622,10 +3622,10 @@ teardown_skipped_copies() {
   fi
   while IFS=$'\t' read -r copy reason holder when pane || [ -n "$copy" ]; do
     [ -n "$copy" ] || continue
-    if [ "$holder" != "firstmate-skipped:$ID" ]; then
+    if [ "$holder" != "firstmate-skipped:$ID" ] && [ "$holder" != "$ID" ]; then
       # Only the exact holder this task's spawn leased under is this task's to return. A row naming anyone else (a copy the
       # spawn passed over because another holder's lease was already there) is never returned, whatever the pool says.
-      echo "notice: the record row for $copy names holder '$holder', not this task's firstmate-skipped:$ID; that lease is not this task's, so nothing is returned and the row is left as it is${pane:+ ($(teardown_acquisition_pane_note "$pane"))}" >&2
+      echo "notice: the record row for $copy names holder '$holder', not this task's firstmate-skipped:$ID or $ID; that lease is not this task's, so nothing is returned and the row is left as it is${pane:+ ($(teardown_acquisition_pane_note "$pane"))}" >&2
       teardown_skipped_row "$copy" "$reason" "$holder" "$when" "$pane" >> "$keep"
       continue
     fi

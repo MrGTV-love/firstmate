@@ -6896,10 +6896,8 @@ spawn_acquire_pool_slot() {
     spawn_report_leased_copies >&2
     exit 1
   fi
-  SPAWN_LEASED_WORKTREE=$WT
   spawn_acquire_bound_check
   if spawn_slot_skipped "$WT"; then
-    SPAWN_LEASED_WORKTREE=
     echo "error: treehouse get --lease returned copy '$WT' that this spawn already skipped; aborting acquisition" >&2
     spawn_report_leased_copies >&2
     exit 1
@@ -6914,19 +6912,20 @@ spawn_acquire_pool_slot() {
     spawn_classify_copy "$WT"
     case "$SPAWN_COPY_LEASE_STATE" in
       other)
-        SPAWN_LEASED_WORKTREE=
         spawn_pass_over_copy
         spawn_acquire_pool_slot
         return
         ;;
       unknown)
-        SPAWN_LEASED_WORKTREE=
         SPAWN_TREEHOUSE_ABORT_TARGET=
         HERDR_PROJECTION_ABORT_CLEANUP=0
         ORCA_ABORT_CLEANUP=0
         spawn_report_leased_copies >&2
         echo "error: the pool state does not show copy $WT as one consistent record (${FM_TASK_COPY_SLOT_REASON:-state ${FM_TASK_COPY_SLOT_STATE:-unknown}}, ${FM_TASK_COPY_SLOT_ROWS:-0} row(s) for it); nothing was written to it and no claim was made; no worker admitted" >&2
         exit 1
+        ;;
+      own)
+        SPAWN_LEASED_WORKTREE=$WT
         ;;
     esac
   fi
@@ -6946,6 +6945,7 @@ spawn_acquire_pool_slot() {
 # Sets SPAWN_COPY_LEASE_STATE to one of
 #   ordinary  the copy is positively NOT in this project's pool: Treehouse named the pool directory and the copy is not under
 #             it. Handled as before. No other proof is accepted: a lookup that fails is not a proof;
+#   own       the whole state file passed the strict proof, exactly one row is the copy, and it is leased to this task ($ID);
 #   unleased  the whole state file passed the strict proof, exactly one row is the copy and it is not leased: a normal
 #             candidate;
 #   other     the whole state file passed the strict proof, exactly one row is the copy, and it is leased by a holder other
@@ -7360,6 +7360,7 @@ if [ "$KIND" != secondmate ] && { fm_slot_required "$PROJ_ABS" "$WT" || { [ "$RE
   BRANCH=${BRANCH:-fm/$ID}
   if [ "$RELAUNCH" -eq 0 ]; then
     SLOT_FRESH_BASE=1
+    SPAWN_LEASED_WORKTREE=
     fm_slot_prepare_base "$PROJ_ABS" "$WT" "$ID" || spawn_slot_refused
   elif fm_slot_adopt_route "$RELAUNCH_META" "$RELAUNCH_RELOCATING"; then
     # The task's own recorded manifest is adopted, never re-provisioned (Main 115, rule S): nothing is
@@ -7412,6 +7413,7 @@ done
 # but require the same explicit scope and preparation for a newly governed copy.
 if [ "$KIND" != secondmate ] && [ "$SLOT_GOVERNED" = 0 ] && fm_slot_required "$PROJ_ABS" "$WT"; then
   SLOT_GOVERNED=1
+  SPAWN_LEASED_WORKTREE=
   fm_slot_require_scope ${SLOT_OWNED_PATHS[@]+"${SLOT_OWNED_PATHS[@]}"} || spawn_slot_refused
   BRANCH=${BRANCH:-fm/$ID}
   fm_slot_prepare_base "$PROJ_ABS" "$WT" "$ID" || spawn_slot_refused
