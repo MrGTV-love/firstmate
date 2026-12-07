@@ -301,7 +301,7 @@ fm_custody_drop_active() {  # <data> <task>
   fm_backlog_row_probe "$1" "$2" >/dev/null 2>&1 || true
   case "$FM_BACKLOG_ROW_RESULT" in
     not_found) return 0 ;;
-    found) [ "${FM_BACKLOG_ROW_STATE%% *}" = done ] ;;
+    found) [ "${FM_BACKLOG_ROW_STATE%% *}" = "done" ] ;;
     *) return 1 ;;
   esac
 }
