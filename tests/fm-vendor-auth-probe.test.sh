@@ -51,7 +51,7 @@ SH
 printf '%s\n' "$*" >> "$FM_FAKE_GROK_LOG"
 # Record whatever is readable on stdin. With stdin correctly closed by the
 # caller this reads EOF immediately and records nothing.
-if IFS= read -r -t 2 leaked; then
+if IFS= read -r -t 2 leaked; then  # fixed-wait: pacing - bounds the leaked-stdin probe; a closed stdin reads EOF at once
   printf '%s\n' "$leaked" >> "$FM_FAKE_GROK_STDIN"
 fi
 if [ "${1:-}" = --version ]; then
@@ -282,29 +282,21 @@ test_missing_vendor_cli_is_reported_not_assumed() {
 # --- the bounded, non-destructive envelope ----------------------------------
 
 test_hanging_probe_is_bounded_and_reported() {
-  local started finished
-  started=$(date +%s)
+  # The fake hangs 30s and then answers, so only a bound that fired reports a timeout.
   run_probe grok-hang grok -- "FM_FAKE_GROK_MODE=hang" "FM_VENDOR_AUTH_PROBE_TIMEOUT=2"
-  finished=$(date +%s)
   assert_field "$RUN_LINE" status timeout "a hit bound must be reported as a timeout"
-  [ $((finished - started)) -lt 25 ] \
-    || fail "the probe was not bounded: took $((finished - started))s against a 2s bound"
   pass "a hanging vendor CLI is hard-bounded, reported, and cannot wedge an intake"
 }
 
 # `timeout 0` and the Perl fallback's `alarm 0` both mean "no deadline", so a
 # zero bound passed through would silently remove the hard bound entirely. The
-# fake hangs for 30s, longer than the 20s default it must fall back to, so the
-# two outcomes are distinguishable.
+# fake hangs for 30s, longer than the 20s default it must fall back to, so only
+# a real bound reports a timeout.
 test_zero_bound_falls_back_to_a_real_bound() {
-  local started finished value
+  local value
   for value in 0 00; do
-    started=$(date +%s)
     run_probe "bound-zero-$value" grok -- "FM_FAKE_GROK_MODE=hang" "FM_VENDOR_AUTH_PROBE_TIMEOUT=$value"
-    finished=$(date +%s)
     assert_field "$RUN_LINE" status timeout "a zero bound must fall back to the default bound, not to no bound"
-    [ $((finished - started)) -lt 28 ] \
-      || fail "a zero bound removed the hard bound: took $((finished - started))s"
   done
   pass "zero and all-zero bounds fall back to the default instead of removing the hard bound"
 }

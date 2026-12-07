@@ -319,20 +319,12 @@ test_concurrent_spawns_cannot_both_take_the_last_place() {
   hold="$case_dir/hold"
   wt=$(new_worktree "$case_dir" task-a)
   FM_FAKE_HOLD="$hold" spawn_ship "$case_dir" task-a "$wt" > "$case_dir/a.out" 2>&1 &
-  i=0
-  while [ ! -f "$hold.reached" ]; do
-    i=$((i + 1))
-    [ "$i" -lt 400 ] || fail "the first spawn never reached its launch: $(cat "$case_dir/a.out")"
-    sleep 0.05
-  done
+  fm_test_wait_until --while-alive "$!" -- test -f "$hold.reached" \
+    || fail "the first spawn never reached its launch: $(cat "$case_dir/a.out")"
   spawn_ship "$case_dir" task-b "$case_dir/unused" > "$case_dir/b.out" 2>&1 &
   local waiter=$!
-  i=0
-  while ! grep -q 'fm-project-lock: waiting' "$case_dir/b.out"; do
-    i=$((i + 1))
-    [ "$i" -lt 400 ] || fail "the second spawn never queued: $(cat "$case_dir/b.out")"
-    sleep 0.05
-  done
+  fm_test_wait_until --while-alive "$waiter" -- grep -q 'fm-project-lock: waiting' "$case_dir/b.out" \
+    || fail "the second spawn never queued: $(cat "$case_dir/b.out")"
   assert_absent "$home/state/task-b.meta" "a concurrent spawn published past the last place"
   : > "$hold.release"
   wait "$waiter" || rc=$?
@@ -441,12 +433,7 @@ SH
     fm_lock_release "$lock"
   ' _ "$ROOT" "$case_dir/project" "$case_dir/holder" &
   holder=$!
-  i=0
-  while [ ! -s "$case_dir/holder.held" ]; do
-    i=$((i + 1))
-    [ "$i" -lt 200 ] || fail "the lock holder never took the project lock"
-    sleep 0.05
-  done
+  fm_test_wait_until --while-alive "$holder" -- test -s "$case_dir/holder.held" || fail "the lock holder never took the project lock"
   lock=$(cat "$case_dir/holder.held")
   # The capped clone and an uncapped same-origin clone both queue on the one
   # project lock, stay queued behind the live holder, and refuse at its stall.
@@ -496,7 +483,7 @@ project_queue_actor() {  # <case-dir> <operation> [release-marker] [hold-secs] [
     if [ -n "$4" ]; then
       i=0
       while [ ! -e "$4" ]; do
-        i=$((i + 1)); [ "$i" -lt 4000 ] || exit 1
+        i=$((i + 1))
         if [ "${FM_TEST_HOLDER_PROGRESS:-0}" = 1 ] && [ $((i % 20)) -eq 0 ]; then
           touch "$2/actor.lock/role"
         fi
@@ -517,12 +504,10 @@ queued_tickets() {  # <project-lock>
 }
 
 wait_actor_output() {  # <file> <literal>
-  local i=0
-  while ! grep -Fq "$2" "$1" 2>/dev/null; do
-    i=$((i + 1)); [ "$i" -lt 1000 ] || fail "actor did not report $2: $(cat "$1" 2>/dev/null)"
-    sleep 0.05
-  done
+  fm_test_wait_until --progress-file "$1" -- grep -Fq "$2" "$1" || fail "actor did not report $2: $(cat "$1" 2>/dev/null)"
 }
+gone() { case "$(ps -p "$1" -o stat= 2>/dev/null)" in ''|Z*) return 0 ;; esac; return 1; }  # a zombie counts as gone
+ticket_queued() { [ "$(queued_tickets "$1")" -gt 0 ]; }
 
 test_project_queue_recovers_dead_waiter_and_holder() {
   local case_dir holder dead survivor rc=0
@@ -601,11 +586,7 @@ test_project_queue_slow_holder_never_admits_a_later_waiter_first() {
   w2=$!
   wait_actor_output "$case_dir/w2.out" 'fm-project-lock: waiting'
   wait "$w1" || rc1=$?
-  i=0
-  while kill -0 "$w2" 2>/dev/null && [ "$i" -lt 60 ]; do
-    i=$((i + 1))
-    sleep 0.1
-  done
+  fm_test_wait_until --while-alive "$w2" --progress-file "$case_dir/w2.out" -- gone "$w2" || true
   : > "$case_dir/release"
   wait "$holder" || fail "the slow holder could not release: $(cat "$case_dir/holder.out")"
   wait "$w2" || rc2=$?
@@ -622,7 +603,7 @@ test_project_queue_slow_holder_never_admits_a_later_waiter_first() {
 # shows no CPU or role progress (600-second allowance) or no CPU telemetry at all
 # (30-minute uncertainty extreme). Time is scaled so the departure is exact.
 test_project_queue_head_departure_does_not_restart_a_stalled_holders_clock() {
-  local case_dir holder w1 mode result rc elapsed limit i
+  local case_dir holder w1 mode result rc elapsed limit
   for mode in idle-cpu unknown-telemetry; do
     case_dir=$(make_case "queue-head-departure-$mode")
     project_queue_actor "$case_dir" holder "$case_dir/release" > "$case_dir/holder.out" 2>&1 &
@@ -633,16 +614,11 @@ test_project_queue_head_departure_does_not_restart_a_stalled_holders_clock() {
       . "$1/bin/fm-project-lock-lib.sh"
       fm_project_lock_register "$2/actor.lock" 600 w1 || exit 1
       printf "%s\n" "$FM_PROJECT_LOCK_TICKET" > "$2/w1.ticket"
-      i=0
-      while [ ! -e "$2/w1.leave" ] && [ "$i" -lt 4000 ]; do i=$((i + 1)); sleep 0.05; done
+      until [ -e "$2/w1.leave" ]; do sleep 0.05; done
       fm_lock_remove_path "$FM_PROJECT_LOCK_TICKET"
     ' _ "$ROOT" "$case_dir" > "$case_dir/w1.out" 2>&1 &
     w1=$!
-    i=0
-    while [ ! -s "$case_dir/w1.ticket" ]; do
-      i=$((i + 1)); [ "$i" -lt 1000 ] || fail "the earlier waiter never queued: $(cat "$case_dir/w1.out")"
-      sleep 0.05
-    done
+    fm_test_wait_until --while-alive "$w1" -- test -s "$case_dir/w1.ticket" || fail "the earlier waiter never queued: $(cat "$case_dir/w1.out")"
     result=$(FM_HOME="$case_dir/home" bash -c '
       . "$1/bin/fm-wake-lib.sh"
       . "$1/bin/fm-project-lock-lib.sh"
@@ -673,6 +649,7 @@ test_project_queue_head_departure_does_not_restart_a_stalled_holders_clock() {
     limit=60
     [ "$mode" = idle-cpu ] || limit=2400
     expect_code 1 "$rc" "$mode: a waiter behind a stalled holder was admitted: $(cat "$case_dir/w2.out")"
+    # fixed-wait: product-timeout - elapsed is the scaled SECONDS clock of the stall limit under test, not wall time
     [ "$elapsed" -lt "$limit" ] \
       || fail "$mode: the earlier waiter leaving restarted the stalled holder's clock; the later waiter refused only after ${elapsed}s: $(cat "$case_dir/w2.out")"
     assert_contains "$(cat "$case_dir/w2.out")" 'fm-project-lock: stall limit reached' "$mode: the later waiter did not refuse at the holder's stall"
@@ -965,11 +942,7 @@ test_recursive_cleanup_orders_projects_across_local_homes() {
     fm_lock_release "$2"
   ' _ "$ROOT" "$small" "$case_dir/release" &
   holder=$!
-  i=0
-  while [ ! -e "$small.held" ]; do
-    i=$((i + 1)); [ "$i" -lt 400 ] || fail "the project blocker never acquired the first project"
-    sleep 0.05
-  done
+  fm_test_wait_until --while-alive "$holder" -- test -e "$small.held" || fail "the project blocker never acquired the first project"
   run_domain_cleanups "$case_dir"
   for n in 1 2; do
     [ "${CLEANUP_RC[$n]}" -ne 0 ] || fail "cleanup $n ran past a held descendant project lock"
@@ -1046,30 +1019,20 @@ test_mixed_operations_keep_fifo_even_with_a_slow_waiter() {
   next=$(new_worktree "$case_dir" task-c)
   FM_FAKE_HOLD="$hold" spawn_ship "$case_dir" task-a "$wt" > "$case_dir/a.out" 2>&1 &
   first=$!
-  i=0
-  while [ ! -f "$hold.reached" ]; do
-    i=$((i + 1)); [ "$i" -lt 400 ] || fail "first spawn never acquired: $(cat "$case_dir/a.out")"
-    sleep 0.05
-  done
+  fm_test_wait_until --while-alive "$first" -- test -f "$hold.reached" || fail "first spawn never acquired: $(cat "$case_dir/a.out")"
   FM_ROOT_OVERRIDE='' FM_HOME="$home" FM_STATE_OVERRIDE='' FM_DATA_OVERRIDE='' FM_CONFIG_OVERRIDE='' \
     FM_PROJECT_LOCK_POLL_SECS=1 FM_FAKE_CALL_LOG="$case_dir/calls.log" PATH="$case_dir/fakebin:$PATH" \
     "$TEARDOWN" retire --force --drop-file "$(fm_test_drop_file)" > "$case_dir/slow.out" 2>&1 &
   slow=$!
-  i=0
-  while ! grep -q 'fm-project-lock: waiting' "$case_dir/slow.out"; do
-    i=$((i + 1)); [ "$i" -lt 400 ] || fail "teardown never queued: $(cat "$case_dir/slow.out")"
-    sleep 0.05
-  done
+  fm_test_wait_until --while-alive "$slow" -- grep -q 'fm-project-lock: waiting' "$case_dir/slow.out" \
+    || fail "teardown never queued: $(cat "$case_dir/slow.out")"
   lock=$(FM_HOME="$home" bash -c '. "$1/bin/fm-wake-lib.sh"; fm_treehouse_project_lock_path "$2"' \
     _ "$ROOT" "$case_dir/project")
   FM_PROJECT_LOCK_POLL_SECS=0.05 FM_FAKE_CHECK_HOLDS="$lock.holds" \
     spawn_ship "$case_dir" task-c "$next" > "$case_dir/fast.out" 2>&1 &
   fast=$!
-  i=0
-  while ! grep -q 'fm-project-lock: waiting' "$case_dir/fast.out"; do
-    i=$((i + 1)); [ "$i" -lt 400 ] || fail "later spawn never queued: $(cat "$case_dir/fast.out")"
-    sleep 0.05
-  done
+  fm_test_wait_until --while-alive "$fast" -- grep -q 'fm-project-lock: waiting' "$case_dir/fast.out" \
+    || fail "later spawn never queued: $(cat "$case_dir/fast.out")"
   assert_present "$fm_meta_fixture" "the queued teardown ran before the initial holder released"
   assert_absent "$home/state/task-c.meta" "the later spawn bypassed a queued teardown"
   : > "$hold.release"
@@ -1141,11 +1104,7 @@ SH
 #!/usr/bin/env bash
 mkdir "$FM_SLOW_CASE/delay-owned" 2>/dev/null || exit 0
 : > "$FM_SLOW_CASE/reached"
-i=0
-while [ ! -f "$FM_SLOW_CASE/release" ]; do
-  i=$((i + 1)); [ "$i" -lt 4000 ] || exit 1
-  sleep 0.05
- done
+until [ -f "$FM_SLOW_CASE/release" ]; do sleep 0.05; done
 SH
     case "$phase" in
       reap)
@@ -1191,14 +1150,10 @@ SH
       FM_FAKE_CALL_LOG="$case_dir/calls.log" PATH="$case_dir/fakebin:$PATH" \
       "$TEARDOWN" retire --force --drop-file "$(fm_test_drop_file)" > "$case_dir/retire.out" 2>&1 &
     actor=$!
-    i=0
-    while [ ! -f "$case_dir/reached" ]; do
-      i=$((i + 1)); [ "$i" -lt 1000 ] || {
-        : > "$case_dir/release"; wait "$actor" || true
-        fail "$phase: teardown never reached its slow callback: $(cat "$case_dir/retire.out")"
-      }
-      sleep 0.05
-    done
+    fm_test_wait_until --while-alive "$actor" -- test -f "$case_dir/reached" || {
+      : > "$case_dir/release"; wait "$actor" || true
+      fail "$phase: teardown never reached its slow callback: $(cat "$case_dir/retire.out")"
+    }
     retired=0
     [ -f "$retire_meta" ] || retired=1
     if [ "$phase" = reap ] || [ "$phase" = recursive ]; then
@@ -1211,14 +1166,10 @@ SH
     FM_SLOW_CASE="$case_dir" FM_SLOW_META="$retire_meta" FM_REAL_GIT="$(command -v git)" FM_REAL_TASKS_AXI="$(command -v tasks-axi || true)" \
       spawn_ship "$case_dir" task-new "$next" > "$case_dir/spawn.out" 2>&1 &
     spawn_actor=$!
-    i=0
-    while [ ! -f "$home/state/task-new.meta" ]; do
-      i=$((i + 1)); [ "$i" -lt 1000 ] || {
-        : > "$case_dir/release"; wait "$actor" || true; wait "$spawn_actor" || true
-        fail "$phase: spawn waited for non-pool teardown work: $(cat "$case_dir/spawn.out")"
-      }
-      sleep 0.05
-    done
+    fm_test_wait_until --while-alive "$spawn_actor" -- test -f "$home/state/task-new.meta" || {
+      : > "$case_dir/release"; wait "$actor" || true; wait "$spawn_actor" || true
+      fail "$phase: spawn waited for non-pool teardown work: $(cat "$case_dir/spawn.out")"
+    }
     # Independent progress is observed before releasing the delayed callback.
     assert_absent "$case_dir/release" "$phase: overlap was vacuous"
     : > "$case_dir/release"
@@ -1265,11 +1216,7 @@ make_child_return_case() {  # <name>
 #!/usr/bin/env bash
 if mkdir "$FM_SLOW_CASE/delay-owned" 2>/dev/null; then
   : > "$FM_SLOW_CASE/reached"
-  i=0
-  while [ ! -f "$FM_SLOW_CASE/project-held" ]; do
-    i=$((i + 1)); [ "$i" -lt 4000 ] || exit 1
-    sleep 0.05
-  done
+  until [ -f "$FM_SLOW_CASE/project-held" ]; do sleep 0.05; done
 fi
 exec docker-fixture "$@"
 SH
@@ -1294,14 +1241,10 @@ test_forced_child_return_waits_for_project_custody() {
     FM_FAKE_CALL_LOG="$case_dir/calls.log" PATH="$case_dir/fakebin:$PATH" \
     "$TEARDOWN" retire --force --drop-file "$(fm_test_drop_file)" > "$case_dir/retire.out" 2>&1 &
   actor=$!
-  i=0
-  while [ ! -f "$case_dir/reached" ]; do
-    i=$((i + 1)); [ "$i" -lt 1000 ] || {
-      kill "$actor" 2>/dev/null || true
-      fail "forced teardown never reached child Docker cleanup: $(cat "$case_dir/retire.out")"
-    }
-    sleep 0.05
-  done
+  fm_test_wait_until --while-alive "$actor" -- test -f "$case_dir/reached" || {
+    kill "$actor" 2>/dev/null || true
+    fail "forced teardown never reached child Docker cleanup: $(cat "$case_dir/retire.out")"
+  }
   FM_HOME="$home" bash -c '
     . "$1/bin/fm-wake-lib.sh"
     fm_lock_try_acquire "$2" || exit 1
@@ -1310,24 +1253,11 @@ test_forced_child_return_waits_for_project_custody() {
     while [ ! -f "$3/release" ]; do sleep 0.05; done
   ' _ "$ROOT" "$lock" "$case_dir" &
   holder=$!
-  i=0
-  while :; do
-    queued=0
-    for ticket in "$lock.queue"/ticket-*; do
-      [ ! -L "$ticket" ] || queued=1
-    done
-    [ "$queued" = 0 ] || break
-    if ! kill -0 "$actor" 2>/dev/null; then
-      : > "$case_dir/release"; wait "$holder" || true
-      rc=0; wait "$actor" || rc=$?
-      fail "forced teardown exited ($rc) instead of queueing for its child return: $(cat "$case_dir/retire.out")"
-    fi
-    i=$((i + 1)); [ "$i" -lt 1000 ] || {
-      : > "$case_dir/release"; wait "$holder" || true; wait "$actor" || true
-      fail "forced teardown never queued for its child return: $(cat "$case_dir/retire.out")"
-    }
-    sleep 0.05
-  done
+  if ! fm_test_wait_until --while-alive "$actor" -- ticket_queued "$lock"; then
+    : > "$case_dir/release"; wait "$holder" || true
+    rc=0; wait "$actor" || rc=$?
+    fail "forced teardown exited ($rc) instead of queueing for its child return: $(cat "$case_dir/retire.out")"
+  fi
   assert_present "$child_home/state/child.meta" 'the queued child return retired its record early'
   jq -e '.worktrees[0].leased == true' "$case_dir/pool/treehouse-state.json" >/dev/null \
     || fail 'the closed child lost its reservation while its return queued'
@@ -1545,26 +1475,13 @@ queue_spawn_behind_a_holder() {  # <name> <id>
     while [ ! -f "$3/release" ]; do sleep 0.05; done
   ' _ "$ROOT" "$QUEUED_LOCK" "$case_dir" &
   QUEUED_HOLDER=$!
-  i=0
-  while [ ! -f "$case_dir/project-held" ]; do
-    i=$((i + 1)); [ "$i" -lt 400 ] || fail 'the project lock holder never acquired'
-    sleep 0.05
-  done
+  fm_test_wait_until --while-alive "$QUEUED_HOLDER" -- test -f "$case_dir/project-held" || fail 'the project lock holder never acquired'
   FM_PROJECT_LOCK_POLL_SECS=0.05 spawn_ship "$case_dir" "$2" > "$case_dir/spawn.out" 2>&1 &
   QUEUED_ACTOR=$!
-  i=0
-  while :; do
-    queued=0
-    for ticket in "$QUEUED_LOCK.queue"/ticket-*; do
-      [ ! -L "$ticket" ] || queued=1
-    done
-    [ "$queued" = 0 ] || break
-    i=$((i + 1)); [ "$i" -lt 2000 ] || {
-      : > "$case_dir/release"; wait "$QUEUED_HOLDER" || true; wait "$QUEUED_ACTOR" || true
-      fail "the spawn never queued for the project lock: $(cat "$case_dir/spawn.out")"
-    }
-    sleep 0.05
-  done
+  fm_test_wait_until --while-alive "$QUEUED_ACTOR" -- ticket_queued "$QUEUED_LOCK" || {
+    : > "$case_dir/release"; wait "$QUEUED_HOLDER" || true; wait "$QUEUED_ACTOR" || true
+    fail "the spawn never queued for the project lock: $(cat "$case_dir/spawn.out")"
+  }
   kill -0 "$QUEUED_ACTOR" 2>/dev/null || fail "the spawn exited before the lock was released: $(cat "$case_dir/spawn.out")"
 }
 
@@ -1722,11 +1639,7 @@ case "${1:-}" in
   list-windows) [ -f "$FM_SLOW_CASE/closed" ] || printf '%s\n' fm-retire; exit 0 ;;
   kill-window)
     : > "$FM_SLOW_CASE/closing"
-    i=0
-    while [ ! -f "$FM_SLOW_CASE/project-held" ]; do
-      i=$((i + 1)); [ "$i" -lt 4000 ] || exit 1
-      sleep 0.05
-    done
+    until [ -f "$FM_SLOW_CASE/project-held" ]; do sleep 0.05; done
     : > "$FM_SLOW_CASE/closed"
     exit 0
     ;;
@@ -1743,11 +1656,8 @@ SH
     FM_FAKE_CALL_LOG="$case_dir/calls.log" PATH="$case_dir/fakebin:$PATH" \
     "$TEARDOWN" retire --force --drop-file "$(fm_test_drop_file)" > "$case_dir/retire.out" 2>&1 &
   actor=$!
-  i=0
-  while [ ! -f "$case_dir/closing" ]; do
-    i=$((i + 1)); [ "$i" -lt 1000 ] || { kill "$actor" 2>/dev/null || true; fail "teardown never reached endpoint closure: $(cat "$case_dir/retire.out")"; }
-    sleep 0.05
-  done
+  fm_test_wait_until --while-alive "$actor" -- test -f "$case_dir/closing" \
+    || { kill "$actor" 2>/dev/null || true; fail "teardown never reached endpoint closure: $(cat "$case_dir/retire.out")"; }
   FM_HOME="$home" bash -c '
     . "$1/bin/fm-wake-lib.sh"
     fm_lock_try_acquire "$2" || exit 1
@@ -1756,32 +1666,19 @@ SH
     while [ ! -f "$3/release" ]; do sleep 0.05; done
   ' _ "$ROOT" "$lock" "$case_dir" &
   holder=$!
-  i=0
-  while :; do
-    queued=0
-    for ticket in "$lock.queue"/ticket-*; do
-      [ ! -L "$ticket" ] || queued=1
-    done
-    [ "$queued" = 0 ] || break
-    i=$((i + 1)); [ "$i" -lt 1000 ] || {
-      : > "$case_dir/release"; wait "$holder" || true; wait "$actor" || true
-      fail "teardown never queued for its final return: $(cat "$case_dir/retire.out")"
-    }
-    sleep 0.05
-  done
+  fm_test_wait_until --while-alive "$actor" -- ticket_queued "$lock" || {
+    : > "$case_dir/release"; wait "$holder" || true; wait "$actor" || true
+    fail "teardown never queued for its final return: $(cat "$case_dir/retire.out")"
+  }
   cp "$home/state/retire.meta" "$case_dir/retire.meta.before"
   next=$(new_worktree "$case_dir" retire-again)
   FM_SLOW_CASE="$case_dir" spawn_ship "$case_dir" retire "$next" > "$case_dir/spawn.out" 2>&1 &
   spawner=$!
-  i=0
-  while kill -0 "$spawner" 2>/dev/null; do
-    i=$((i + 1)); [ "$i" -lt 400 ] || {
-      kill "$spawner" 2>/dev/null || true
-      : > "$case_dir/release"; wait "$holder" || true; wait "$actor" || true
-      fail "a fresh same-ID spawn waited behind the slow teardown: $(cat "$case_dir/spawn.out")"
-    }
-    sleep 0.05
-  done
+  fm_test_wait_until --while-alive "$spawner" -- gone "$spawner" || {
+    kill "$spawner" 2>/dev/null || true
+    : > "$case_dir/release"; wait "$holder" || true; wait "$actor" || true
+    fail "a fresh same-ID spawn waited behind the slow teardown: $(cat "$case_dir/spawn.out")"
+  }
   rc=0; wait "$spawner" || rc=$?
   [ "$rc" -ne 0 ] || fail "a fresh same-ID spawn was admitted during teardown: $(cat "$case_dir/spawn.out")"
   cmp -s "$case_dir/retire.meta.before" "$home/state/retire.meta" \

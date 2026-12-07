@@ -15,21 +15,15 @@ mkdir -p "$HOME_DIR/state" "$HOME_DIR/data" "$HOME_DIR/config" "$HOME_DIR/projec
 
 cat > "$TMP_ROOT/read-hooks.sh" <<'SH'
 task_read_start() {
-  local phase=$1 id=$2 deadline
+  local phase=$1 id=$2
   [ -n "${FM_TEST_READ_TRACE:-}" ] || return 0
   printf 'start %s\n' "$id" >> "$FM_TEST_READ_TRACE/$phase.log"
-  deadline=$((SECONDS + 10))
   if [ "$id" = task-01 ]; then
     : > "$FM_TEST_READ_TRACE/$phase.first-started"
-    while [ ! -e "$FM_TEST_READ_TRACE/$phase.ninth-started" ]; do
-      [ "$SECONDS" -lt "$deadline" ] || break
-      sleep 0.05
-    done
+    until [ -e "$FM_TEST_READ_TRACE/$phase.ninth-started" ] || [ ! -d "$FM_TEST_READ_TRACE" ]; do sleep 0.05; done
   else
-    while [ ! -e "$FM_TEST_READ_TRACE/$phase.first-started" ]; do
-      [ "$SECONDS" -lt "$deadline" ] || return 90
-      sleep 0.05
-    done
+    until [ -e "$FM_TEST_READ_TRACE/$phase.first-started" ] || [ ! -d "$FM_TEST_READ_TRACE" ]; do sleep 0.05; done
+    [ -e "$FM_TEST_READ_TRACE/$phase.first-started" ] || return 90
     if [ "$id" = task-09 ]; then
       if [ ! -e "$FM_TEST_READ_TRACE/$phase.first-ended" ]; then
         : > "$FM_TEST_READ_TRACE/$phase.overlap"

@@ -113,14 +113,15 @@ new_window() {  # <name> <cmd...>
     || fail "could not create window $name"
 }
 
-wait_for_state() {  # <target> <expected> [tries]
-  local target=$1 expected=$2 tries=${3:-100} got i=0
-  while [ "$i" -lt "$tries" ]; do
-    got=$(fm_backend_agent_state tmux "$target")
-    [ "$got" = "$expected" ] && return 0
-    sleep 0.1
-    i=$((i + 1))
-  done
+server_pid() { "$REAL_TMUX" -L "$SOCKET" display-message -p '#{pid}' 2>/dev/null; }
+state_is() { [ "$(fm_backend_agent_state tmux "$1")" = "$2" ]; }
+pane_shows() { case "$("$REAL_TMUX" -L "$SOCKET" capture-pane -p -t "$1" 2>/dev/null)" in *"$2"*) return 0 ;; esac; return 1; }
+
+# Wait for the verdict while the private tmux server lives.
+wait_for_state() {  # <target> <expected>
+  local target=$1 expected=$2 got
+  fm_test_wait_until --while-alive "$(server_pid)" -- state_is "$target" "$expected" && return 0
+  got=$(fm_backend_agent_state tmux "$target")
   printf 'last verdict for %s was %s (expected %s); title=%s comms=[%s]\n' \
     "$target" "${got:-<none>}" "$expected" \
     "$(fm_backend_tmux_current_command "$target")" \
@@ -266,10 +267,7 @@ pass "tmux liveness: an idle shell pane classifies dead"
 
 new_window background bash -c "set -m; '$LAB/bin/claude-link' 900 & printf '%s\n' \"\$!\" > '$LAB/bg.pid'; exec /bin/sh"
 bg_pid=
-for _ in $(seq 1 100); do
-  [ -s "$LAB/bg.pid" ] && bg_pid=$(cat "$LAB/bg.pid") && break
-  sleep 0.1
-done
+! fm_test_wait_until --while-alive "$(server_pid)" -- test -s "$LAB/bg.pid" || bg_pid=$(cat "$LAB/bg.pid")
 [ -n "$bg_pid" ] || fail "the background harness-named process never started"
 kill -0 "$bg_pid" 2>/dev/null \
   || fail "the background harness-named process is not running, so this case would prove nothing"
@@ -326,15 +324,8 @@ cursor_screen() {  # <composer-text> <ghost 0|1>
 open_composer_pane() {  # <window> <binary> <composer-text> <ghost 0|1>
   local window=$1 binary=$2 text=$3 ghost=$4
   new_window "$window" bash -c "$(declare -f cursor_screen); LAB='$LAB'; cursor_screen '$text' '$ghost'; exec '$binary' 900"
-  local i=0
-  while [ "$i" -lt 100 ]; do
-    case "$("$REAL_TMUX" -L "$SOCKET" capture-pane -p -t "$SESSION:$window" 2>/dev/null)" in
-      *"$text"*) return 0 ;;
-    esac
-    sleep 0.1
-    i=$((i + 1))
-  done
-  fail "pane $window never rendered its composer"
+  fm_test_wait_until --while-alive "$(server_pid)" -- pane_shows "$SESSION:$window" "$text" \
+    || fail "pane $window never rendered its composer"
 }
 
 cursor_anchored_verdict() {  # <target>
@@ -373,12 +364,7 @@ pass "cursor composer: an identical screen stays unknown when the pane is not Cu
 # foreground process becomes a plain shell. Typing an escalation there would run
 # it as a shell command, so this must never read empty.
 new_window cursor-exited bash -c "$(declare -f cursor_screen); LAB='$LAB'; cursor_screen 'Plan, search, build anything' 1; exec /bin/sh"
-for _ in $(seq 1 100); do
-  case "$("$REAL_TMUX" -L "$SOCKET" capture-pane -p -t "$SESSION:cursor-exited" 2>/dev/null)" in
-    *'Plan, search, build anything'*) break ;;
-  esac
-  sleep 0.1
-done
+fm_test_wait_until --while-alive "$(server_pid)" -- pane_shows "$SESSION:cursor-exited" 'Plan, search, build anything' || true
 if fm_tmux_pane_is_cursor "$SESSION:cursor-exited"; then
   fail "a pane whose Cursor process exited must not still identify as Cursor"
 fi

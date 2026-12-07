@@ -86,16 +86,14 @@ def launch(path, args=(), stderr=None, **extra):
     processes.append(process)
     return process
 
-def finish(process, timeout=20):
-    result = process.wait(timeout=timeout)
+def finish(process):
+    result = process.wait()
     assert result == 0, f"writer exited {result}"
 
 def await_gate(gate, process):
-    deadline = time.monotonic() + 15
     marker = Path(str(gate) + ".entered")
     while not marker.exists():
         assert process.poll() is None, "writer exited before controlled operation"
-        assert time.monotonic() < deadline, "writer never reached controlled operation"
         time.sleep(0.05)
     pid, worker = map(int, marker.read_text().split())
     groups.add(os.getpgid(pid))
@@ -131,13 +129,11 @@ try:
         streak = path / "state/.home-summary-refresh.streak"
         before = streak.read_bytes()
         gate.unlink()
-        deadline = time.monotonic() + 5
         while True:
             try:
                 os.kill(worker, 0)
             except ProcessLookupError:
                 break
-            assert time.monotonic() < deadline, "orphaned worker failed to finish"
             time.sleep(0.05)
         assert generation(path) == "2026-08-28T10:02:00Z", "stale worker overwrote new ledger"
         assert streak.read_bytes() == before, "stale worker erased newer failure streak"
@@ -184,11 +180,11 @@ try:
         except BlockingIOError:
             pass
         os.set_blocking(write_fd, True)
-        # Allow the configured 30s refresh plus bounded logging (4s), accounting
-        # (10s), and release (4s); incidental producer speed is not the contract.
+        # The product's bounded logging must let each refresh finish; a hang is
+        # the runner's no-progress guard to stop, not a fixed test deadline.
         for count in range(1, 4):
             finish(launch(path, ("--best-effort",), stderr=write_fd,
-                          FM_TEST_FAIL_VALIDATE="1"), timeout=50)
+                          FM_TEST_FAIL_VALIDATE="1"))
             streak = dict(line.split("=", 1) for line in
                           (path / "state/.home-summary-refresh.streak").read_text().splitlines())
             assert int(streak["count"]) == count, "logger timeout suppressed acquired failure"
@@ -206,7 +202,7 @@ try:
     shutil.rmtree(path / "state")
     finish(launch(path, ("--best-effort",)))
     direct = launch(path, stderr=subprocess.PIPE)
-    _, error = direct.communicate(timeout=20)
+    _, error = direct.communicate()
     assert direct.returncode != 0, "a refresh of a removed state directory reported success"
     assert b"state directory is unavailable" in error, f"unexpected refresh error: {error!r}"
     assert not os.path.lexists(path / "state"), "a refresh re-created a removed state directory"
@@ -226,7 +222,7 @@ try:
             env.update(extra_env)
         return subprocess.run(
             [bash_bin, "-c", '. "$1" && declare -F fm_lock_try_acquire >/dev/null', "_", str(wake_lib)],
-            env=env, capture_output=True, timeout=20,
+            env=env, capture_output=True,
         )
 
     guarded_missing_root = tmp / "wake-lib-guarded-missing"
@@ -279,7 +275,7 @@ try:
         FM_TEST_DELETE_ROOT=str(race_home),
         FM_TEST_RACE_FIRED=str(race_fired),
     )
-    _, race_err = raced.communicate(timeout=20)
+    _, race_err = raced.communicate()
     assert race_fired.exists(), "mid-startup uname race shim did not fire"
     assert raced.returncode != 0, "mid-startup vanish refresh reported success"
     assert b"state directory is unavailable" in race_err, f"unexpected mid-startup error: {race_err!r}"
@@ -326,14 +322,12 @@ try:
         FM_TEST_DETACH_PID=str(detach_pid_file),
         FM_TEST_DETACH_DONE=str(detach_done_file),
     ))
-    deadline = time.monotonic() + 20
     while not detach_done_file.exists():
         if detach_pid_file.exists():
             try:
                 groups.add(os.getpgid(int(detach_pid_file.read_text().strip())))
             except (ValueError, ProcessLookupError, OSError):
                 pass
-        assert time.monotonic() < deadline, "detached refresh worker did not finish"
         time.sleep(0.05)
     assert detach_done_file.read_text().strip() == "0", f"detached best-effort worker exited {detach_done_file.read_text()!r}"
     assert not os.path.lexists(detach_home / "state"), "detached refresh re-created a removed state directory"
@@ -413,7 +407,7 @@ try:
     linked_target.mkdir()
     (linked_target / ".home-input.json.leaked99").write_text("keep\n")
     (linked_home / "state/.home-summary-stage").symlink_to(linked_target)
-    assert launch(linked_home).wait(timeout=20) != 0, "refresh accepted a symlinked staging directory"
+    assert launch(linked_home).wait() != 0, "refresh accepted a symlinked staging directory"
     assert [entry.name for entry in linked_target.iterdir()] == [".home-input.json.leaked99"]
     assert not (linked_home / "state/home-summary.json").exists()
     released(linked_home)
@@ -484,12 +478,12 @@ try:
 
     plain_snap = subprocess.run(
         [str(root / "bin/fm-fleet-snapshot.sh"), "--secondmate-home-summary"],
-        env=shared_env, capture_output=True, text=True, check=True, timeout=30,
+        env=shared_env, capture_output=True, text=True, check=True,
     )
     emit_dest = shared_root / "direct-home-input.json"
     emit_snap = subprocess.run(
         [str(root / "bin/fm-fleet-snapshot.sh"), "--secondmate-home-summary", "--emit-home-input", str(emit_dest)],
-        env=shared_env, capture_output=True, text=True, check=True, timeout=30,
+        env=shared_env, capture_output=True, text=True, check=True,
     )
     assert emit_snap.stdout == plain_snap.stdout, "--emit-home-input altered --secondmate-home-summary stdout"
     assert (emit_dest.stat().st_mode & 0o777) == 0o600
@@ -501,11 +495,11 @@ try:
     sym_emit.symlink_to(sym_emit_target)
     sym_emit_res = subprocess.run(
         [str(root / "bin/fm-fleet-snapshot.sh"), "--secondmate-home-summary", "--emit-home-input", str(sym_emit)],
-        env=shared_env, capture_output=True, text=True, timeout=30,
+        env=shared_env, capture_output=True, text=True,
     )
     assert sym_emit_res.returncode != 0 and sym_emit_target.read_text() == "untouched\n"
 
-    subprocess.run([str(shared_code / "bin/fm-home-summary-refresh.sh")], env=shared_env, check=True, timeout=30)
+    subprocess.run([str(shared_code / "bin/fm-home-summary-refresh.sh")], env=shared_env, check=True)
     home_input_path = shared_home / "state/.home-input.json"
     assert home_input_path.is_file() and not home_input_path.is_symlink()
     assert (home_input_path.stat().st_mode & 0o777) == 0o600
@@ -517,7 +511,7 @@ try:
         ol_env.update(extra_env)
         done = subprocess.run(
             [str(shared_code / "bin/fm-open-loops.sh"), *ol_args],
-            env=ol_env, capture_output=True, text=True, timeout=30,
+            env=ol_env, capture_output=True, text=True,
         )
         assert done.returncode == 0, (ol_args, done.stdout, done.stderr)
         return json.loads(done.stdout)
@@ -625,7 +619,7 @@ try:
     reset_snap_log()
     subprocess.run(
         [str(shared_code / "bin/fm-open-loops.sh"), "--heartbeat", "--check-in", "queued-item"],
-        env=dict(shared_env, FM_OPEN_LOOPS_NOW=str(t0 + 60)), capture_output=True, text=True, timeout=30,
+        env=dict(shared_env, FM_OPEN_LOOPS_NOW=str(t0 + 60)), capture_output=True, text=True,
     )
     assert read_snap_log() == ["--home-input"], f"--check-in reused the cache: {read_snap_log()}"
 
@@ -637,7 +631,7 @@ try:
     sym_res = run_open_loops(["--heartbeat", "--json"], t0 + 60)
     assert read_snap_log() == ["--home-input"] and sym_res["home_input_source"] == "fresh"
     sym_input_target.write_text("keep-symlink-dest\n")
-    subprocess.run([str(shared_code / "bin/fm-home-summary-refresh.sh")], env=shared_env, check=True, timeout=30)
+    subprocess.run([str(shared_code / "bin/fm-home-summary-refresh.sh")], env=shared_env, check=True)
     assert home_input_path.is_symlink() and sym_input_target.read_text() == "keep-symlink-dest\n"
     print("ok - shared home-input producer avoids snapshot forks on heartbeat and falls back safely on all invalid/bypass paths", flush=True)
 
@@ -686,14 +680,14 @@ try:
     py_res = subprocess.run(
         [bash_bin, "-c", cache_script, "_", str(timeout_lib), str(posix_a_py),
          str(posix_b), str(posix_b_py), str(win_py_dir), str(win_py_bin), str(empty_py_dir), str(posix_a)],
-        env=dict(os.environ, PATH=str(posix_a)), capture_output=True, text=True, timeout=20,
+        env=dict(os.environ, PATH=str(posix_a)), capture_output=True, text=True,
     )
     assert py_res.returncode == 0, (py_res.returncode, py_res.stdout, py_res.stderr)
     assert py_probe_log.read_text().splitlines() == ["posix_a", "posix_b", "win", "posix_a"], py_probe_log.read_text()
     # Sensitivity control: unsetting _FM_POSIX_PYTHON in the same-PATH child forces a new probe.
     sens_res = subprocess.run(
         [bash_bin, "-c", '. "$1"; fm_posix_python && bash -c "unset _FM_POSIX_PYTHON; . \\"$1\\"; fm_posix_python"', "_", str(timeout_lib)],
-        env=dict(os.environ, PATH=str(posix_a)), capture_output=True, text=True, timeout=20,
+        env=dict(os.environ, PATH=str(posix_a)), capture_output=True, text=True,
     )
     assert sens_res.returncode == 0
     assert py_probe_log.read_text().splitlines() == ["posix_a", "posix_b", "win", "posix_a", "posix_a", "posix_a"]
@@ -704,7 +698,7 @@ try:
     rel_res = subprocess.run(
         [bash_bin, "-c", 'cd "$2" && . "$1" && fm_posix_python && cd "$3" && ! fm_posix_python', "_",
          str(timeout_lib), str(tmp / "rel-posix"), str(tmp / "rel-win")],
-        env=dict(os.environ, PATH="tools"), capture_output=True, text=True, timeout=20,
+        env=dict(os.environ, PATH="tools"), capture_output=True, text=True,
     )
     assert rel_res.returncode == 0, (rel_res.returncode, rel_res.stdout, rel_res.stderr)
     assert py_probe_log.read_text().splitlines() == ["rel-posix", "rel-win"], py_probe_log.read_text()
@@ -717,7 +711,7 @@ try:
         wrapper.write_text("#!/usr/bin/env bash\n" + body)
         wrapper.chmod(0o755)
         return subprocess.run([str(wbin / "fm-home-summary-refresh.sh")], env=environment(path, **extra),
-                              stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
+                              stdin=subprocess.DEVNULL, capture_output=True, text=True)
 
     real_snap = root / "bin/fm-fleet-snapshot.sh"
     path = home("emit-enospc")
@@ -733,7 +727,7 @@ try:
     assert not list((path / "state/.home-summary-stage").iterdir())
     direct = subprocess.run([str(real_snap), "--secondmate-home-summary", "--emit-home-input",
                              str(tmp / "no-such-parent/input.json")], env=environment(path),
-                            capture_output=True, text=True, timeout=30)
+                            capture_output=True, text=True)
     assert direct.returncode == 6, direct.returncode
     assert json.loads(direct.stdout)["schema"] == "fm-secondmate-home-summary.v1"
 
@@ -753,7 +747,7 @@ exec "{real_snap}" --secondmate-home-summary\n''', generation="2026-08-28T10:09:
     os.symlink("target.json", cwd / "-dash-symlink.json")
     for name, expect_ok in (("-dash-home-input.json", True), ("-dash-symlink.json", False)):
         res = subprocess.run([str(real_snap), "--secondmate-home-summary", "--emit-home-input", name],
-                             env=environment(path), cwd=cwd, capture_output=True, text=True, timeout=30)
+                             env=environment(path), cwd=cwd, capture_output=True, text=True)
         assert (res.returncode == 0) == expect_ok, (name, res.returncode, res.stderr)
     dashed = cwd / "-dash-home-input.json"
     assert dashed.stat().st_mode & 0o777 == 0o600

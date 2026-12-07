@@ -342,13 +342,9 @@ if [ "${FM_TEST_OWNER_ONLY:-0}" = 1 ]; then
 fi
 
 wait_for_file() {
-  local file=$1
-  for _ in $(seq 1 100); do
-    [ -s "$file" ] && return 0
-    sleep 0.05
-  done
-  return 1
+  fm_test_wait_until --progress-file "$1" -- test -s "$1"
 }
+pid_gone() { ! kill -0 "$1" 2>/dev/null; }
 
 wake_payloads() {
   awk -F '\t' '{print $5}' "$1/state/.wake-queue" 2>/dev/null
@@ -412,7 +408,7 @@ terminate_section_lanes() {
 terminate_section_lane_child() {
   local section_child_pid=$1 cleanup_attempt
   kill -TERM "$section_child_pid" 2>/dev/null || true
-  for ((cleanup_attempt = 0; cleanup_attempt < 20; cleanup_attempt++)); do
+  for ((cleanup_attempt = 0; cleanup_attempt < 20; cleanup_attempt++)); do  # fixed-wait: pacing - TERM grace before KILL during lane cleanup; never decides pass/fail
     kill -0 "$section_child_pid" 2>/dev/null || break
     sleep 0.05
   done
@@ -446,11 +442,12 @@ run_extension_section_lanes() {
   local -a section_results=()
   local -a section_complete=()
   local section_result_root
-  timeout_seconds=${FM_EXTENSION_BINDING_COORDINATOR_TIMEOUT_SECONDS:-34}
+  # No deadline unless a probe sets one; the runner's no-progress guard owns hangs.
+  timeout_seconds=${FM_EXTENSION_BINDING_COORDINATOR_TIMEOUT_SECONDS:-}
   case "$timeout_seconds" in
-    ''|*[!0-9]*) return 64 ;;
+    ''|[1-9]|[12][0-9]|3[0-4]) ;;
+    *) return 64 ;;
   esac
-  [ "$timeout_seconds" -gt 0 ] && [ "$timeout_seconds" -lt 35 ] || return 64
   section_result_root=$(mktemp -d "$TMP_ROOT/section-lanes.XXXXXX") || return 1
   total=${#sections[@]}
   # Sixteen selectors are validated here. The bounded aggregate keeps its
@@ -472,9 +469,9 @@ run_extension_section_lanes() {
     launched=$((launched + 1))
     active=$((active + 1))
   done
-  deadline=$((SECONDS + timeout_seconds))
+  deadline=$((SECONDS + ${timeout_seconds:-0}))
   remaining=$total
-  while [ "$remaining" -gt 0 ]; do
+  while [ "$remaining" -gt 0 ]; do  # fixed-wait: pacing - counts unfinished lanes, not time
     for index in "${!section_pids[@]}"; do
       [ -n "${section_complete[$index]:-}" ] && continue
       result_file=${section_results[$index]}
@@ -512,7 +509,7 @@ run_extension_section_lanes() {
       active=$((active + 1))
     done
     [ "$remaining" -eq 0 ] && break
-    if [ "$SECONDS" -ge "$deadline" ]; then
+    if [ -n "$timeout_seconds" ] && [ "$SECONDS" -ge "$deadline" ]; then  # fixed-wait: product-timeout - only the stalled-child probe sets this deadline
       terminate_section_lanes
       return 124
     fi
@@ -686,11 +683,7 @@ H_CONCURRENT="$HOMES/concurrent"; new_home "$H_CONCURRENT"
 bind_package "$H_CONCURRENT" "$P_CONCURRENT_ONE" ext-concurrent \
   > "$TMP_ROOT/concurrent-first.out" 2>&1 &
 first_bind_pid=$!
-for _ in $(seq 1 200); do
-  [ -s "$concurrent_marker" ] && break
-  sleep 0.01
-done
-[ -s "$concurrent_marker" ] || fail "first concurrent bind never reached its pre-publication handshake"
+fm_test_wait_until --while-alive "$first_bind_pid" -- test -s "$concurrent_marker" || fail "first concurrent bind never reached its pre-publication handshake"
 bind_package "$H_CONCURRENT" "$P_CONCURRENT_TWO" ext-concurrent > "$TMP_ROOT/concurrent-second.out" 2>&1 &
 second_bind_pid=$!
 sleep 0.2
@@ -924,16 +917,10 @@ for scenario in malformed invalid-utf8 bom control multiple duplicate wrong-id u
   assert_not_contains "$out" "MERGE NOW" "extension diagnostic text escaped into host evidence"
 done
 leaked_pid=$(cat "$H_MATRIX/state/extensions/org.example.matrix/leaked.pid")
-for _ in $(seq 1 50); do
-  kill -0 "$leaked_pid" 2>/dev/null || break
-  sleep 0.05
-done
+fm_test_wait_until --while-alive "$leaked_pid" -- pid_gone "$leaked_pid" || :
 kill -0 "$leaked_pid" 2>/dev/null && fail "a successful response left its background descendant alive"
 rapid_pid=$(cat "$H_MATRIX/state/extensions/org.example.matrix/foreground-leak.pid")
-for _ in $(seq 1 50); do
-  kill -0 "$rapid_pid" 2>/dev/null || break
-  sleep 0.05
-done
+fm_test_wait_until --while-alive "$rapid_pid" -- pid_gone "$rapid_pid" || :
 kill -0 "$rapid_pid" 2>/dev/null && fail "a foreground descendant escaped invocation-group cleanup"
 pass "malformed, invalid UTF-8, BOM, control, multiple, duplicate, unknown, oversized, crash, nonzero, stderr, and foreground leaked-process responses are rejected"
 
@@ -1008,10 +995,7 @@ assert_contains "$out" '"code":"timeout"' "timeout did not produce deterministic
 timeout_state_root="$H_TIMEOUT/state/extensions/org.example.timeout"
 wait_for_file "$timeout_state_root/descendant.pid" || fail "timeout fixture never started its descendant"
 descendant=$(cat "$timeout_state_root/descendant.pid")
-for _ in $(seq 1 50); do
-  kill -0 "$descendant" 2>/dev/null || break
-  sleep 0.05
-done
+fm_test_wait_until --while-alive "$descendant" -- pid_gone "$descendant" || :
 kill -0 "$descendant" 2>/dev/null && fail "timed-out extension left its descendant alive"
 pass "timeout escalates through invocation-group cleanup and reaps descendants"
 
@@ -1080,15 +1064,10 @@ pass "inherited descriptors preserve silent acknowledgement and terminal retirem
 FM_HOME="$H_FLOW" "$PROCEVENT" register-extension ext-flow crash-silent-source --config-ref crash-silent >/dev/null
 FM_HOME="$H_FLOW" "$PROCEVENT" start crash-silent-source > "$TMP_ROOT/crash-silent-start.out" 2>&1 &
 crash_silent_start_pid=$!
-for _ in $(seq 1 400); do
-  if [ -f "$TMP_ROOT/claims/crash-silent-source.claim" ]; then
-    # The successful crash-recovery path may release this durable claim between
-    # the observation above and this best-effort cleanup PID read.
-    crash_silent_runner_pid=$(sed -n '2p' "$TMP_ROOT/claims/crash-silent-source.claim" 2>/dev/null || true)
-  fi
-  kill -0 "$crash_silent_start_pid" 2>/dev/null || break
-  sleep 0.01
-done
+fm_test_wait_until --progress-file "$TMP_ROOT/crash-silent-start.out" --while-alive "$crash_silent_start_pid" \
+  -- pid_gone "$crash_silent_start_pid" || :
+# A wedged runner still holds its claim; read it only for best-effort cleanup.
+crash_silent_runner_pid=$(sed -n '2p' "$TMP_ROOT/claims/crash-silent-source.claim" 2>/dev/null || true)
 if kill -0 "$crash_silent_start_pid" 2>/dev/null; then
   kill -TERM "$crash_silent_start_pid" 2>/dev/null || true
   [ -z "$crash_silent_runner_pid" ] || kill -TERM -"$crash_silent_runner_pid" 2>/dev/null || true
@@ -1141,26 +1120,21 @@ order_register_pid=$!
 wait_for_file "$order_marker" || fail "lock-order registration never entered binding resolution"
 FM_HOME="$H_ORDER" "$PROCEVENT" reconcile > "$TMP_ROOT/lock-order-reconcile.out" 2>&1 &
 order_reconcile_pid=$!
-for _ in $(seq 1 200); do
-  [ -L "$FM_PROCEVENT_CLAIM_ROOT/order-source.lock" ] && break
-  sleep 0.01
-done
+fm_test_wait_until --while-alive "$order_register_pid" -- test -L "$FM_PROCEVENT_CLAIM_ROOT/order-source.lock" || :
 [ -L "$FM_PROCEVENT_CLAIM_ROOT/order-source.lock" ] || fail "neither lock-order contender took the source lock"
 sleep 0.2
 touch "$order_release"
-order_deadline=$((SECONDS + 12))
-while kill -0 "$order_register_pid" 2>/dev/null || kill -0 "$order_reconcile_pid" 2>/dev/null; do
-  if [ "$SECONDS" -ge "$order_deadline" ]; then
-    # Killing registration lets lock recovery free reconcile for cleanup.
-    kill -KILL "$order_register_pid" 2>/dev/null || true
-    wait "$order_register_pid" 2>/dev/null || true
-    order_register_pid=
-    wait "$order_reconcile_pid" 2>/dev/null || true
-    order_reconcile_pid=
-    fail "register-extension and reconcile deadlocked on an unhandled extension result"
-  fi
-  sleep 0.05
-done
+order_contenders_done() { pid_gone "$order_register_pid" && pid_gone "$order_reconcile_pid"; }
+if ! fm_test_wait_until --progress-file "$TMP_ROOT/lock-order-register.out" --progress-file "$TMP_ROOT/lock-order-reconcile.out" \
+  -- order_contenders_done; then
+  # Killing registration lets lock recovery free reconcile for cleanup.
+  kill -KILL "$order_register_pid" 2>/dev/null || true
+  wait "$order_register_pid" 2>/dev/null || true
+  order_register_pid=
+  wait "$order_reconcile_pid" 2>/dev/null || true
+  order_reconcile_pid=
+  fail "register-extension and reconcile deadlocked on an unhandled extension result"
+fi
 order_register_rc=0
 wait "$order_register_pid" || order_register_rc=$?
 order_register_pid=
@@ -1291,7 +1265,7 @@ owner_lock="$H_LOCK_OWNER/state/procevent/.extension-binding-lifecycle.lock"
 FM_HOME="$H_LOCK_OWNER" "$HOST" retire-binding org.example.lock-owner --if-binding-digest "$owner_binding_digest" > "$TMP_ROOT/lock-owner-retire.out" 2>&1 &
 owner_retire_pid=$!
 owner_worker_pid=
-for _ in $(seq 1 400); do
+while kill -0 "$owner_retire_pid" 2>/dev/null; do
   if [ -e "$owner_lock/pid" ]; then
     candidate=$(cat "$owner_lock/pid" 2>/dev/null || true)
     if [ -n "$candidate" ] && kill -STOP "$candidate" 2>/dev/null; then
@@ -1332,7 +1306,7 @@ signal_lock="$H_SIGNAL_LOCK/state/procevent/.extension-binding-lifecycle.lock"
 FM_HOME="$H_SIGNAL_LOCK" "$HOST" retire-binding org.example.signal-lock --if-binding-digest "$signal_binding_digest" > "$TMP_ROOT/signal-lock-retire.out" 2>&1 &
 signal_retire_pid=$!
 signal_worker_pid=
-for _ in $(seq 1 400); do
+while kill -0 "$signal_retire_pid" 2>/dev/null; do
   if [ -e "$signal_lock/pid" ]; then
     candidate=$(cat "$signal_lock/pid" 2>/dev/null || true)
     if [ -n "$candidate" ] && kill -STOP "$candidate" 2>/dev/null; then
@@ -1345,10 +1319,7 @@ done
 [ -n "$signal_worker_pid" ] || fail "signal retirement worker never acquired its lifecycle lock"
 kill -TERM "$signal_worker_pid" 2>/dev/null || fail "cannot signal retirement worker"
 kill -CONT "$signal_worker_pid" 2>/dev/null || fail "cannot resume signalled retirement worker"
-for _ in $(seq 1 400); do
-  kill -0 "$signal_worker_pid" 2>/dev/null || break
-  sleep 0.005
-done
+fm_test_wait_until --while-alive "$signal_worker_pid" -- pid_gone "$signal_worker_pid" || :
 kill -0 "$signal_worker_pid" 2>/dev/null && fail "signalled retirement worker did not exit"
 signal_worker_pid=
 wait "$signal_retire_pid" 2>/dev/null || true
@@ -1847,13 +1818,8 @@ first_invocation_owner() {  # <home>
 }
 
 wait_for_invocation_owner() {  # <home>
-  local candidate
-  for _ in $(seq 1 200); do
-    candidate=$(first_invocation_owner "$1" 2>/dev/null || true)
-    [ -n "$candidate" ] && { printf '%s\n' "$candidate"; return 0; }
-    sleep 0.01
-  done
-  return 1
+  fm_test_wait_until --progress-file "$1/state/extension-invocations" -- first_invocation_owner "$1" || return 1
+  first_invocation_owner "$1"
 }
 
 owner_group_pid() {  # <owner-file>
@@ -2106,10 +2072,8 @@ expect_failure "prior runner remains active" remote_direct fm-procevent.sh regis
 expect_failure "prior runner remains active" remote_direct fm-procevent.sh register lavish remote-active-source -- /bin/echo remote-built-in
 touch "$remote_active_release"
 remote_active_release=
-for _ in $(seq 1 400); do
-  [ ! -e "$H_REMOTE/state/procevent/remote-active-source.source" ] && break
-  sleep 0.01
-done
+fm_test_wait_until --progress-file "$H_REMOTE/state/procevent/remote-active-source.source" \
+  -- test ! -e "$H_REMOTE/state/procevent/remote-active-source.source" || :
 assert_absent "$H_REMOTE/state/procevent/remote-active-source.source" "remote terminal runner retained its registration"
 remote_direct fm-procevent.sh handled remote-active-source 1 >/dev/null
 remote_direct fm-procevent.sh register lavish remote-active-source -- /bin/echo remote-built-in >/dev/null
@@ -2273,10 +2237,7 @@ example_registration=$(FM_HOME="$H_EXAMPLE" "$PROCEVENT" register-extension file
 example_token=$(printf '%s\n' "$example_registration" | sed -n 's/^owner-token: //p')
 FM_HOME="$H_EXAMPLE" "$PROCEVENT" start example-file > "$TMP_ROOT/example-start.out" &
 example_start=$!
-for _ in $(seq 1 100); do
-  [ -f "$FM_PROCEVENT_CLAIM_ROOT/example-file.claim" ] && break
-  sleep 0.05
-done
+fm_test_wait_until --while-alive "$example_start" -- test -f "$FM_PROCEVENT_CLAIM_ROOT/example-file.claim" || :
 assert_present "$FM_PROCEVENT_CLAIM_ROOT/example-file.claim" "example source never started waiting"
 printf 'build 42 completed successfully\n' > "$SIGNAL_FILE"
 wait "$example_start" || fail "example source failed after its file appeared"
@@ -2298,10 +2259,7 @@ symlinked_registration=$(FM_HOME="$H_EXAMPLE_SYMLINKED" "$PROCEVENT" register-ex
 symlinked_token=$(printf '%s\n' "$symlinked_registration" | sed -n 's/^owner-token: //p')
 FM_HOME="$H_EXAMPLE_SYMLINKED" "$PROCEVENT" start example-symlinked > "$TMP_ROOT/example-symlinked-start.out" &
 symlinked_start=$!
-for _ in $(seq 1 100); do
-  [ -f "$FM_PROCEVENT_CLAIM_ROOT/example-symlinked.claim" ] && break
-  sleep 0.05
-done
+fm_test_wait_until --while-alive "$symlinked_start" -- test -f "$FM_PROCEVENT_CLAIM_ROOT/example-symlinked.claim" || :
 assert_present "$FM_PROCEVENT_CLAIM_ROOT/example-symlinked.claim" \
   "a home reached through a symlinked ancestor never started its external source"
 printf 'build 43 completed successfully\n' > "$SIGNAL_FILE_SYMLINKED"
@@ -2328,7 +2286,7 @@ handshake_orphan_pid=$(cat "$handshake_orphan_pid_file")
 assert_contains "$handshake_orphan_out" "process-leak" "handshake leak did not reject binding publication"
 assert_absent "$H_HANDSHAKE_ORPHAN/config/extensions.d/org.example.handshake-orphan.json" "handshake orphan published an enabled binding"
 kill -0 "$handshake_orphan_pid" 2>/dev/null && fail "handshake leak escaped invocation-group cleanup"
-for _ in $(seq 1 50); do
+for _ in $(seq 1 50); do  # fixed-wait: pacing - post-assertion reap grace; the liveness check above decides
   kill -0 "$handshake_orphan_pid" 2>/dev/null || break
   sleep 0.05
 done

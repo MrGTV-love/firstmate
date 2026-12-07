@@ -89,13 +89,12 @@ def start(env, command, name):
     return process
 
 
-def until(test, seconds=20, message="condition timed out"):
-    deadline = time.monotonic() + seconds
-    while time.monotonic() < deadline:
-        if test():
-            return
+def until(test, message="condition timed out", alive=None):
+    # No wall deadline: fail only when the observed peer exited without the outcome.
+    while not test():
+        if alive is not None and alive.poll() is not None and not test():
+            raise RuntimeError(message() if callable(message) else message)
         time.sleep(0.1)
-    raise RuntimeError(message() if callable(message) else message)
 
 
 def session_lock_text(path):
@@ -134,7 +133,7 @@ def stop(process):
     if process.poll() is None:
         os.killpg(process.pid, signal.SIGTERM)
         try:
-            process.wait(timeout=5)
+            process.wait(timeout=5)  # fixed-wait: pacing - cleanup escalates SIGTERM to SIGKILL; it decides no outcome
         except subprocess.TimeoutExpired:
             os.killpg(process.pid, signal.SIGKILL)
             process.wait()
@@ -152,7 +151,7 @@ try:
     root, env = make("nonowner")
     owner = start(
         env,
-        '"$FM_ROOT_OVERRIDE/bin/fm-lock.sh" && touch "$FM_HOME/state/owner-ready" && { i=0; while [ "$i" -lt 120 ]; do sleep 1; i=$((i+1)); done; }',
+        '"$FM_ROOT_OVERRIDE/bin/fm-lock.sh" && touch "$FM_HOME/state/owner-ready" && { i=0; while [ "$i" -lt 120 ]; do sleep 1; i=$((i+1)); done; }',  # fixed-wait: pacing - leak cap on the idle owner, stopped in finally
         "owner-idle.txt",
     )
     lock_path = root / "state/.lock"
@@ -160,10 +159,12 @@ try:
         lambda: session_lock_text(lock_path) is not None,
         message=lambda: "synthetic owner did not publish a readable state/.lock; owner log="
         + (OUT / "owner-idle.txt").read_text(errors="replace"),
+        alive=owner,
     )
     until(
         lambda: (root / "state/owner-ready").exists(),
         message="synthetic owner published state/.lock but did not reach owner-ready",
+        alive=owner,
     )
     beat = root / "state/.last-watcher-beat"
     beat.touch()
@@ -223,7 +224,7 @@ try:
     same_env["CLAUDE_CODE_SESSION_ID"] = "synthetic-same"
     same_owner = start(
         same_env,
-        'export CLAUDE_PID=$$; "$FM_ROOT_OVERRIDE/bin/fm-lock.sh" && touch "$FM_HOME/state/owner-ready" && { i=0; while [ "$i" -lt 120 ]; do sleep 1; i=$((i+1)); done; }',
+        'export CLAUDE_PID=$$; "$FM_ROOT_OVERRIDE/bin/fm-lock.sh" && touch "$FM_HOME/state/owner-ready" && { i=0; while [ "$i" -lt 120 ]; do sleep 1; i=$((i+1)); done; }',  # fixed-wait: pacing - leak cap on the idle owner, stopped in finally
         "same-owner.txt",
     )
     same_lock = same / "state/.lock"
@@ -231,10 +232,12 @@ try:
         lambda: session_lock_text(same_lock) is not None,
         message=lambda: "same-session owner did not publish a readable state/.lock; owner log="
         + (OUT / "same-owner.txt").read_text(errors="replace"),
+        alive=same_owner,
     )
     until(
         lambda: (same / "state/owner-ready").exists(),
         message="same-session owner published state/.lock but did not reach owner-ready",
+        alive=same_owner,
     )
     same_lock_owner = session_lock_text(same_lock)
     require(

@@ -192,20 +192,14 @@ fm_backend_herdr_send_text_line "$SESSION:$PANE_ID" "export PATH=$FAKEBIN_Q:\$PA
   || fail "could not put the inert test harness on the pane PATH"
 fm_backend_herdr_send_text_line "$SESSION:$PANE_ID" "cd -- $PROJ_Q" \
   || fail "could not move the agent-free pane out of its recorded worktree"
-for _ in $(seq 1 20); do
-  [ "$(fm_backend_herdr_current_path "$SESSION:$PANE_ID" 2>/dev/null || true)" != "$PROJ_REAL" ] || break
-  sleep 0.1
-done
+until [ "$(fm_backend_herdr_current_path "$SESSION:$PANE_ID" 2>/dev/null || true)" = "$PROJ_REAL" ]; do sleep 0.1; done
 [ "$(fm_backend_herdr_current_path "$SESSION:$PANE_ID" 2>/dev/null || true)" = "$PROJ_REAL" ] \
   || fail "the real Herdr pane did not drift out of its recorded worktree"
 
 OUT=$(env FM_HOME="$HOME_DIR" HERDR_SESSION="$SESSION" FM_SPAWN_NO_GUARD=1 \
   "$ROOT/bin/fm-spawn.sh" hsmoke --relaunch --harness codex) \
   || fail "a drifted, agent-free Herdr pane should be re-homed and relaunched: $OUT"
-for _ in $(seq 1 20); do
-  [ ! -e "$SCRATCH/codex-launched" ] || break
-  sleep 0.1
-done
+fm_test_wait_until --progress-file "$SCRATCH/codex-launched" -- test -e "$SCRATCH/codex-launched" || true
 [ -e "$SCRATCH/codex-launched" ] || fail "the replacement harness was not launched"
 [ "$(fm_backend_herdr_current_path "$SESSION:$PANE_ID" 2>/dev/null || true)" = "$WT_REAL" ] \
   || fail "the relaunched Herdr shell did not end up in its recorded worktree"
@@ -239,14 +233,8 @@ PYTHON_BIN=$(python3 -c 'import sys; print(sys.executable)') || fail "python3 no
 ln -s "$PYTHON_BIN" "$AGENT_BIN/claude"
 printf -v AGENT_Q '%q' "$AGENT_BIN/claude"
 
-wait_process_state() {  # <expected> <tries>
-  local expected=$1 tries=$2 i=0
-  while [ "$i" -lt "$tries" ]; do
-    [ "$(fm_backend_herdr_pane_process_state "$SESSION" "$PANE_ID")" != "$expected" ] || return 0
-    sleep 0.1
-    i=$((i + 1))
-  done
-  return 1
+wait_process_state() {  # <expected>
+  until [ "$(fm_backend_herdr_pane_process_state "$SESSION" "$PANE_ID")" = "$1" ]; do sleep 0.1; done
 }
 
 start_agent_process() {
@@ -256,7 +244,7 @@ start_agent_process() {
   printf -v gen_q '%q' "$gen"
   fm_backend_herdr_send_text_line "$SESSION:$PANE_ID" "FM_SPAWN_GEN=$gen_q $AGENT_Q -c 'import time; time.sleep(900)'" \
     || fail "could not start the agent-named foreground process in the task pane"
-  wait_process_state agent 50 \
+  wait_process_state agent \
     || version_fail "a real agent-named foreground process reads '$(fm_backend_herdr_pane_process_state "$SESSION" "$PANE_ID")' rather than 'agent' through pane process-info"
 }
 
@@ -291,7 +279,7 @@ AGENT_PID=$(herdr pane process-info --pane "$PANE_ID" --session "$SESSION" 2>/de
   | jq -r '.result.process_info.foreground_processes[0].pid // empty')
 [ -n "$AGENT_PID" ] || fail "could not read the agent-named process pid from pane process-info"
 kill "$AGENT_PID" 2>/dev/null || fail "could not stop the agent-named process"
-wait_process_state shell 50 \
+wait_process_state shell \
   || version_fail "after the agent process exited the pane reads '$(fm_backend_herdr_pane_process_state "$SESSION" "$PANE_ID")' rather than 'shell' through pane process-info. Raw process-info: $(herdr pane process-info --pane "$PANE_ID" --session "$SESSION" 2>&1 | tr -d '\n')"
 
 # The divergence that makes this case non-vacuous: Herdr's own registry still
@@ -319,10 +307,7 @@ rm -f "$SCRATCH/codex-launched"
 OUT=$(env FM_HOME="$HOME_DIR" HERDR_SESSION="$SESSION" FM_SPAWN_NO_GUARD=1 \
   "$ROOT/bin/fm-spawn.sh" hsmoke --relaunch --harness codex) \
   || fail "a stale-registration Herdr pane should be relaunched: $OUT"
-for _ in $(seq 1 20); do
-  [ ! -e "$SCRATCH/codex-launched" ] || break
-  sleep 0.1
-done
+fm_test_wait_until --progress-file "$SCRATCH/codex-launched" -- test -e "$SCRATCH/codex-launched" || true
 [ -e "$SCRATCH/codex-launched" ] || fail "the replacement harness was not launched after the stale registration"
 [ "$(sed -n 's/^window=//p' "$HOME_DIR/state/hsmoke.meta" | tail -1)" = "$SESSION:$PANE_ID" ] \
   || fail "the relaunch replaced its endpoint instead of reusing it"

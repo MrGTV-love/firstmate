@@ -8,7 +8,7 @@ LAB=$(fm_test_tmproot fm-omp-task-session-live)
 export FM_PROOF_LAB="$LAB" FM_PROOF_ROOT="$ROOT" FM_TEST_PROCESS_REGISTRY
 export -f fm_test_track_process
 python3 <<'PY'
-import json, os, pathlib, selectors, subprocess, time, uuid
+import json, os, pathlib, subprocess, uuid
 
 lab = pathlib.Path(os.environ['FM_PROOF_LAB'])
 root = pathlib.Path(os.environ['FM_PROOF_ROOT'])
@@ -40,17 +40,13 @@ with (lab / 'stderr.log').open('w+') as errors:
     try:
         subprocess.run(['bash', '-c', 'fm_test_record_process "$1" "$2" && fm_test_track_process "$1" "$3"',
                         'register', str(lab / 'omp.process'), str(process.pid), str(extension)],
-                       timeout=10, check=True)
+                       check=True)
         process.stdin.write('{"id":"ready","type":"get_state"}\n')
         process.stdin.flush()
-        selector = selectors.DefaultSelector()
-        selector.register(process.stdout, selectors.EVENT_READ)
-        deadline = time.monotonic() + 90
         pending = b''
         ready = False
-        while time.monotonic() < deadline and not ready:
-            if not selector.select(timeout=0.2):
-                continue
+        # No wall bound: omp exiting ends the read, and the runner's no-progress guard owns a hang.
+        while not ready:
             # Read the fd directly so buffered frames cannot evade readiness.
             chunk = os.read(process.stdout.fileno(), 65536)
             if not chunk:
@@ -75,7 +71,7 @@ with (lab / 'stderr.log').open('w+') as errors:
             ['bash', '-c', '. "$1"; fm_launch_proof_pid "$2" "$3"', 'proof-live',
              str(root / 'bin/fm-launch-proof-lib.sh'), str(process.pid), 'standalone-proof'],
             env=dict(env, FM_STATE_OVERRIDE=str(state)), capture_output=True, text=True,
-            timeout=10, check=True)
+            check=True)
         assert attribution.stdout == 'managed', (attribution.stdout, attribution.stderr)
         print('ok - standalone omp loads production extension and proves its active task session')
     except Exception:
@@ -85,8 +81,8 @@ with (lab / 'stderr.log').open('w+') as errors:
     finally:
         process.terminate()
         try:
-            process.wait(timeout=10)
+            process.wait(timeout=10)  # fixed-wait: pacing - cleanup escalation from TERM to KILL; no assertion reads it
         except subprocess.TimeoutExpired:
             process.kill()
-            process.wait(timeout=10)
+            process.wait()
 PY
