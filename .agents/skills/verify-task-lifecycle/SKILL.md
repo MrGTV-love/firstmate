@@ -85,6 +85,7 @@ Each property holds over every interleaving within the bounds below.
 | `PaneExit` | a worker's pane exiting, which leaves the copy once spawn acquires it outside the pane | target, not yet in code |
 | `Commit`, `Push` | a worker committing on the copy's HEAD and pushing its task branch | target, not yet in code |
 | `ForgeMerge`, `ForgeDeleteBranch` | the forge merging a task branch and reporting it, and deleting a branch | target, not yet in code |
+| `SyncBase` | the clone fetching and fast-forwarding its default branch to the commits the forge merged; a squash merge never takes this step | target, not yet in code |
 | `FetchPrune` | `git fetch --prune origin` in the clone | target, not yet in code |
 | `PruneGone` | none: fleet-sync's gone-branch prune is deleted, and only `remote-is-custody` enables the action | in code: `bin/fm-fleet-sync.sh` has no gone-branch prune since 350acf574 |
 | `Close` | the backlog row written done on a merge observation | target, not yet in code |
@@ -166,8 +167,8 @@ The `wrong-dir-proof.cfg` fix was a false refusal, because the proof found nothi
 
 - Two tasks and three commits (`TaskCustody.cfg`), with the task rows left empty, because no custody action reads them.
   Two tasks are needed here: a slot moves between tasks, and one task's copy can be registered in another's slot.
-  `SYMMETRY CustodySymmetry` checks one state per renaming of tasks and commits, which is sound for these safety properties; the target is 415,096 distinct states.
-- A set of commits stands for a ref, so content landed by any merge method counts as in the base, and an empty set is a ref at the base or no ref at all.
+  `SYMMETRY CustodySymmetry` checks one state per renaming of tasks and commits, which is sound for these safety properties; the target is 581,134 distinct states.
+- A set of commits stands for a ref, so only an ancestry-preserving merge synced into the clone (`SyncBase`, from the commits the forge merged, not later pushes) reaches the base, and an empty set is a ref at the base or no ref at all.
 - A worker commits on the copy's detached HEAD, as on a pool slot; its local branch moves only when it pushes.
   A push is a fast-forward: a HEAD that does not reach the forge branch cannot push, so no push joins two histories.
 - Only safety is checked: no actor is fair, because nothing has to happen for a commit to stay kept.

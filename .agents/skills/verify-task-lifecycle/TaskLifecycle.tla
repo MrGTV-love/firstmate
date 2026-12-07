@@ -63,14 +63,15 @@ VARIABLES
                 \* branch, the clone's remote-tracking ref, and the local
                 \* branch whose upstream that is
     mergeSeen,  \* tasks whose merge the forge reported
+    merged,     \* merged[t]: the commits t's branch held when the forge merged it
     rowDone,    \* tasks whose backlog row is done
     dropped     \* tasks the captain dropped, with their commits
 
 cvars == <<made, copy, nest, copyTips, custody, baseReach, remoteRefs,
-           mergeSeen, rowDone, dropped>>
+           mergeSeen, merged, rowDone, dropped>>
 supervisor == <<lock, host, ackCur>>
 vars == <<task, lock, host, ackCur, made, copy, nest, copyTips, custody,
-          baseReach, remoteRefs, mergeSeen, rowDone, dropped>>
+          baseReach, remoteRefs, mergeSeen, merged, rowDone, dropped>>
 
 Verdicts == {"accept", "reject", "blocked-firstmate", "blocked-captain"}
 Outcomes == {"drop", "amend", "retry", "resume"}
@@ -125,6 +126,7 @@ CustodyStart ==
     /\ baseReach = {}
     /\ remoteRefs = [t \in Tasks |-> NoRefs]
     /\ mergeSeen = {}
+    /\ merged = [t \in Tasks |-> {}]
     /\ rowDone = {}
     /\ dropped = {}
 
@@ -564,6 +566,7 @@ CUnchanged(changed) ==
     /\ IF "baseReach" \in changed THEN TRUE ELSE baseReach' = baseReach
     /\ IF "remoteRefs" \in changed THEN TRUE ELSE remoteRefs' = remoteRefs
     /\ IF "mergeSeen" \in changed THEN TRUE ELSE mergeSeen' = mergeSeen
+    /\ IF "merged" \in changed THEN TRUE ELSE merged' = merged
     /\ IF "rowDone" \in changed THEN TRUE ELSE rowDone' = rowDone
     /\ IF "dropped" \in changed THEN TRUE ELSE dropped' = dropped
 
@@ -581,10 +584,9 @@ Commit(t, c) ==
 \* git push -u origin <task branch>: a fast-forward only, so the forge
 \* branch must be reachable from the copy's HEAD; the local branch and the
 \* remote-tracking ref then equal that HEAD.  A diverged HEAD is rejected.
-\* A merged task pushes no more, so the branch SyncBase reads is what merged.
 Push(t) ==
     LET b == copyTips[t] IN
-    /\ Open(t) /\ t \notin mergeSeen /\ copy[t] = "pane"
+    /\ Open(t) /\ copy[t] = "pane"
     /\ remoteRefs[t].forge \subseteq b
     /\ ~(copyTips[t] \subseteq remoteRefs[t].track)
     /\ remoteRefs' = [remoteRefs EXCEPT ![t] = [forge |-> b, track |-> b,
@@ -695,13 +697,14 @@ Close(t) ==
 ForgeMerge(t) ==
     /\ Open(t) /\ t \notin mergeSeen /\ Origin(t) # {}
     /\ mergeSeen' = mergeSeen \cup {t}
-    /\ CUnchanged({"mergeSeen"})
+    /\ merged' = [merged EXCEPT ![t] = Origin(t)]
+    /\ CUnchanged({"mergeSeen", "merged"})
 
 \* An ancestry-preserving merge reaches the clone's default branch: fetch
-\* and fast-forward while the forge still has the branch.
+\* and fast-forward to what the forge merged, not to later pushes.
 SyncBase(t) ==
-    /\ t \in mergeSeen /\ Origin(t) \ baseReach # {}
-    /\ baseReach' = baseReach \cup Origin(t)
+    /\ t \in mergeSeen /\ merged[t] \ baseReach # {}
+    /\ baseReach' = baseReach \cup merged[t]
     /\ CUnchanged({"baseReach"})
 
 \* The forge deletes t's branch: after a merge, a close, or by hand.
@@ -842,6 +845,7 @@ CustodyTypeOK ==
     /\ custody \subseteq Commits /\ baseReach \subseteq Commits
     /\ remoteRefs \in [Tasks -> [forge : SUBSET Commits, track : SUBSET Commits,
                                  branch : SUBSET Commits]]
+    /\ merged \in [Tasks -> SUBSET Commits]
     /\ mergeSeen \subseteq Tasks /\ rowDone \subseteq Tasks
     /\ dropped \subseteq Tasks
 =============================================================================
