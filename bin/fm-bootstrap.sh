@@ -1583,7 +1583,11 @@ detect_local_tools() {
   for t in $COMMON_TOOLS; do
     # A tool the backend delta also lists (Herdr's python3) was checked above.
     fm_backend_list_contains "$BACKEND_TOOLS" "$t" && continue
-    command -v "$t" >/dev/null || missing_tool_diagnostic "$t"
+    if [ "$t" = tasks-axi ]; then
+      fm_tasks_axi_resolved_bin >/dev/null 2>&1 || missing_tool_diagnostic "$t"
+    else
+      command -v "$t" >/dev/null || missing_tool_diagnostic "$t"
+    fi
   done
   # The treehouse lease-support upgrade check is only relevant when the resolved
   # backend actually requires treehouse (every backend except orca, which owns its
@@ -1606,7 +1610,7 @@ detect_local_tools() {
   if command -v quota-axi >/dev/null 2>&1 && ! fm_quota_axi_compatible; then
     echo "MISSING: quota-axi (install: $(install_cmd quota-axi))"
   fi
-  if command -v tasks-axi >/dev/null 2>&1 && ! fm_tasks_axi_compatible; then
+  if fm_tasks_axi_resolved_bin >/dev/null 2>&1 && ! fm_tasks_axi_compatible; then
     echo "MISSING: tasks-axi (install: $(install_cmd tasks-axi))"
   fi
 }

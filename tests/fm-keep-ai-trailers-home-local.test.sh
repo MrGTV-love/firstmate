@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Behavior tests for home-local config/keep-ai-trailers choices.
 set -u
+unset FM_TASKS_AXI_BIN
 
 # shellcheck source=tests/fixtures.sh
 . "$(dirname "${BASH_SOURCE[0]}")/fixtures.sh"

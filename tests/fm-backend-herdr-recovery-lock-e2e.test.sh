@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+unset FM_TASKS_AXI_BIN
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 # shellcheck source=tests/herdr-test-safety.sh
 . "$ROOT/tests/herdr-test-safety.sh"

@@ -17,7 +17,7 @@ set -u
 . "$ROOT/bin/fm-tasks-axi-lib.sh"
 
 BEARINGS="$ROOT/bin/fm-bearings-snapshot.sh"
-TASKS_AXI_BIN=$(command -v tasks-axi || true)
+TASKS_AXI_BIN=$(fm_tasks_axi_resolved_bin || true)
 TMP_ROOT=$(fm_test_tmproot fm-bearings)
 # Keep disposable homes outside the snapshot's fixture repo boundary even when
 # TMPDIR is inside an isolated source worktree.

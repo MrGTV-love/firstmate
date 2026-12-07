@@ -601,7 +601,7 @@ FM_COMPOSER_OMP_BOX_TOP_RE_DEFAULT='^(π|󰵗)[[:space:]]+(>|·)[[:space:]]|^'"$
 # placeholder.
 FM_COMPOSER_OMP_BOX_HINT_RE_DEFAULT='^⇧⇥ to change thinking effort$'
 # Pi's footer stats row opens at column 0 with the session cost when every
-# token counter is zero (`$0.000 (sub) 5.4%/272k (auto)` on pi 0.85.1).
+# token counter is zero (`$0.000 (sub) 5.4%/272k (auto)` on Pi).
 # That leading `$` is a cost cell, not a dead-shell prompt, only when a digit
 # follows it immediately; `$` then whitespace stays a prompt.
 # Consulted only as the dead-shell exception below, never as composer content,
