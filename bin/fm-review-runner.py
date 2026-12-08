@@ -263,7 +263,8 @@ class Agy:
         self.home = home
 
     def command(self, scratch, model, effort, prompt):
-        effort_args = ["--effort", effort] if effort in ("low", "medium", "high") else []
+        has_suffix = bool(re.search(r"-(?:low|medium|high|xhigh|max)$", model))
+        effort_args = ["--effort", effort] if (not has_suffix and effort in ("low", "medium", "high")) else []
         env = clean_env()
         if os.environ.get("AGY_APP_DATA_DIR"):
             env["AGY_APP_DATA_DIR"] = os.environ["AGY_APP_DATA_DIR"]

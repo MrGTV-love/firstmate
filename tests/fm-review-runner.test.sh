@@ -705,6 +705,8 @@ test_agy_and_dsh_readers_verify_receipts_and_served_models() {
   rr_rounds "$case_dir" 1
   expect_code "PASS $RR_GEMINI" "$(rr_readers "$case_dir")" "agy-pass: served model must record PASS"
   [ -s "$(rr_pack "$case_dir" "$RR_GEMINI")/session-record.jsonl" ] || fail "agy-pass: session-record.jsonl missing"
+  jq -e 'select(.harness == "agy") | .argv | index("--effort") == null' "$case_dir/harness.calls" >/dev/null \
+    || fail "agy-pass: must omit --effort when model already carries an effort suffix"
 
   case_dir=$(rr_case agy-foreign)
   rr_rule "$case_dir" "agy=$RR_GEMINI" "claude=$RR_SONNET"
