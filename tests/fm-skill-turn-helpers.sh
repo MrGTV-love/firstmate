@@ -13,7 +13,7 @@ fm_skill_turn_init_fixtures() {  # <tmproot-label>
 
 LEAK_DETECTOR="$TMP_ROOT/leak_detector.py"
 cat >"$LEAK_DETECTOR" <<'PY'
-import bisect, json, re, sys, time
+import bisect, json, re, sys
 
 def detect_wire_leak(req, catalog_skills, delivered_bodies=None, delivered_names=None):
     delivered_bodies = delivered_bodies or []
@@ -599,15 +599,229 @@ for _long_txt in (
     assert detect_wire_leak({"system": [], "tools": [], "messages": [{"role": "user", "content": _long_txt}]}, cat)["pass"] is False, "long paren/JSON leak escaped messages"
     assert detect_wire_leak({"system": [{"type": "text", "text": _long_txt}], "tools": [], "messages": []}, cat)["pass"] is False, "long paren/JSON leak escaped system"
     assert detect_wire_leak({"system": [], "tools": [{"name": "Run", "description": _long_txt}], "messages": []}, cat)["pass"] is False, "long paren/JSON leak escaped tools"
-# Linear-time checks on long whitespace, repeated unterminated parentheticals, and single-line repeated descriptions
-for _perf_payload in (
-    "tdd:" + " " * 20000 + "!",
-    ("tdd (draft " * 3000)[:32000],
-    ("Use when writing a PR body. " * 2000),
+# Deterministic, host-speed-independent linear-scaling checks on long whitespace,
+# repeated unterminated parentheticals, and single-line repeated descriptions:
+#   1. sys.settrace counts every Python line executed at 1x vs 4x full input size;
+#   2. sys.setprofile counts Python+C calls and str.find calls (catches per-match C scans);
+#   3. An AST backtracking step counter over Python's stdlib regex parser intercepts every
+#      regex executed by detect_wire_leak, proves exact match-span parity with C re, verifies
+#      linear regex engine steps (<= 5x at 4x input size), and self-checks against quadratic
+#      regex mutants (> 10x). Zero wall-clock or CPU-time measurements are used.
+try:
+    import re._parser as _rp, re._constants as _rc
+except ImportError:
+    import sre_parse as _rp, sre_constants as _rc
+
+def _profile_calls(payload_text):
+    calls = 0
+    find_calls = 0
+    def _prof(_frame, event, arg):
+        nonlocal calls, find_calls
+        if event in ("call", "c_call"):
+            calls += 1
+            if event == "c_call" and getattr(arg, "__name__", None) == "find":
+                find_calls += 1
+    sys.setprofile(_prof)
+    try:
+        res = detect_wire_leak({"system": [], "tools": [], "messages": [{"role": "user", "content": payload_text}]}, pr_short_cat)
+    finally:
+        sys.setprofile(None)
+    return calls, find_calls, res
+
+def _trace_lines(payload_text):
+    lines = 0
+    def _tr(_frame, event, _arg):
+        nonlocal lines
+        if event == "line":
+            lines += 1
+        return _tr
+    sys.settrace(_tr)
+    try:
+        res = detect_wire_leak({"system": [], "tools": [], "messages": [{"role": "user", "content": payload_text}]}, pr_short_cat)
+    finally:
+        sys.settrace(None)
+    return lines, res
+
+def _ast_regex_steps(pattern, text, mode="finditer", flags=0):
+    parsed = _rp.parse(pattern, flags)
+    dotall = bool(flags & re.DOTALL)
+    n = len(text)
+    steps = [0]
+    def is_word(ch):
+        return ch.isalnum() or ch == "_"
+    def match_cat(cat, ch):
+        if cat == _rc.CATEGORY_SPACE: return ch.isspace()
+        if cat == _rc.CATEGORY_NOT_SPACE: return not ch.isspace()
+        if cat == _rc.CATEGORY_DIGIT: return ch.isdigit()
+        if cat == _rc.CATEGORY_NOT_DIGIT: return not ch.isdigit()
+        if cat == _rc.CATEGORY_WORD: return is_word(ch)
+        if cat == _rc.CATEGORY_NOT_WORD: return not is_word(ch)
+        raise AssertionError(f"unsupported regex category: {cat}")
+    def match_atom(op, av, ch):
+        if op == _rc.LITERAL: return ord(ch) == av
+        if op == _rc.NOT_LITERAL: return ord(ch) != av
+        if op == _rc.ANY: return dotall or ch != "\n"
+        if op == _rc.IN:
+            neg = bool(av and av[0][0] == _rc.NEGATE)
+            items = av[1:] if neg else av
+            code = ord(ch)
+            hit = False
+            for iop, iav in items:
+                if iop == _rc.LITERAL:
+                    if code == iav: hit = True; break
+                elif iop == _rc.RANGE:
+                    if iav[0] <= code <= iav[1]: hit = True; break
+                elif iop == _rc.CATEGORY:
+                    if match_cat(iav, ch): hit = True; break
+                else:
+                    raise AssertionError(f"unsupported IN item: {iop}")
+            return (not hit) if neg else hit
+        raise AssertionError(f"unsupported atom op: {op}")
+    def run_seq(seq, idx, pos):
+        steps[0] += 1
+        if idx == len(seq):
+            yield pos
+            return
+        op, av = seq[idx]
+        if op in (_rc.LITERAL, _rc.NOT_LITERAL, _rc.ANY, _rc.IN):
+            if pos < n and match_atom(op, av, text[pos]):
+                yield from run_seq(seq, idx + 1, pos + 1)
+        elif op == _rc.AT:
+            if av in (_rc.AT_BEGINNING, _rc.AT_BEGINNING_STRING): ok = (pos == 0)
+            elif av in (_rc.AT_END, _rc.AT_END_STRING): ok = (pos == n)
+            elif av == _rc.AT_BOUNDARY:
+                ok = (pos > 0 and is_word(text[pos - 1])) != (pos < n and is_word(text[pos]))
+            elif av == _rc.AT_NON_BOUNDARY:
+                ok = (pos > 0 and is_word(text[pos - 1])) == (pos < n and is_word(text[pos]))
+            else:
+                raise AssertionError(f"unsupported AT op: {av}")
+            if ok:
+                yield from run_seq(seq, idx + 1, pos)
+        elif op == _rc.SUBPATTERN:
+            for end in run_seq(av[3], 0, pos):
+                yield from run_seq(seq, idx + 1, end)
+        elif op == _rc.BRANCH:
+            for branch in av[1]:
+                for end in run_seq(branch, 0, pos):
+                    yield from run_seq(seq, idx + 1, end)
+        elif op in (_rc.MAX_REPEAT, _rc.MIN_REPEAT):
+            lo, hi, sub = av
+            greedy = (op == _rc.MAX_REPEAT)
+            if len(sub) == 1 and sub[0][0] in (_rc.LITERAL, _rc.NOT_LITERAL, _rc.ANY, _rc.IN):
+                sop, sav = sub[0]
+                ends = [pos]
+                p = pos
+                lim = n if hi == _rc.MAXREPEAT else min(n, pos + hi)
+                while p < lim and match_atom(sop, sav, text[p]):
+                    steps[0] += 1
+                    p += 1
+                    ends.append(p)
+                if len(ends) - 1 < lo:
+                    return
+                for k in (range(len(ends) - 1, lo - 1, -1) if greedy else range(lo, len(ends))):
+                    steps[0] += 1
+                    yield from run_seq(seq, idx + 1, ends[k])
+            else:
+                def rep_gen(count, cur):
+                    if not greedy and count >= lo: yield cur
+                    if hi == _rc.MAXREPEAT or count < hi:
+                        for nxt in run_seq(sub, 0, cur):
+                            if nxt == cur and count >= lo: continue
+                            yield from rep_gen(count + 1, nxt)
+                    if greedy and count >= lo: yield cur
+                for end in rep_gen(0, pos):
+                    yield from run_seq(seq, idx + 1, end)
+        elif op in (_rc.ASSERT, _rc.ASSERT_NOT):
+            direction, sub = av
+            if direction != 1:
+                raise AssertionError(f"unsupported lookbehind: {op}")
+            matched = next(run_seq(sub, 0, pos), None) is not None
+            if (op == _rc.ASSERT and matched) or (op == _rc.ASSERT_NOT and not matched):
+                yield from run_seq(seq, idx + 1, pos)
+        else:
+            raise AssertionError(f"unsupported regex op: {op}")
+    spans = []
+    if mode == "fullmatch":
+        for end in run_seq(parsed, 0, 0):
+            if end == n:
+                spans.append((0, n))
+                break
+        return steps[0], spans
+    start = 0
+    while start <= n:
+        steps[0] += 1
+        end = next(run_seq(parsed, 0, start), None)
+        if end is not None:
+            spans.append((start, end))
+            if mode == "search":
+                break
+            start = end if end > start else start + 1
+        else:
+            start += 1
+    return steps[0], spans
+
+def _regex_work_steps(payload_text):
+    captured = []
+    orig_compile, orig_search, orig_fullmatch, orig_finditer = re.compile, re.search, re.fullmatch, re.finditer
+    class _PatWrap:
+        def __init__(self, pat, flags):
+            self._pat, self._flags, self._real = pat, flags, orig_compile(pat, flags)
+        def finditer(self, s):
+            res = list(self._real.finditer(s))
+            captured.append(("finditer", self._pat, self._flags, s, [m.span() for m in res]))
+            return iter(res)
+        def search(self, s):
+            m = self._real.search(s)
+            captured.append(("search", self._pat, self._flags, s, [m.span()] if m else []))
+            return m
+        def fullmatch(self, s):
+            m = self._real.fullmatch(s)
+            captured.append(("fullmatch", self._pat, self._flags, s, [m.span()] if m else []))
+            return m
+    re.compile = lambda pat, flags=0: _PatWrap(pat, flags)
+    re.search = lambda pat, s, flags=0: (lambda m: (captured.append(("search", pat, flags, s, [m.span()] if m else [])), m)[1])(orig_search(pat, s, flags))
+    re.fullmatch = lambda pat, s, flags=0: (lambda m: (captured.append(("fullmatch", pat, flags, s, [m.span()] if m else [])), m)[1])(orig_fullmatch(pat, s, flags))
+    re.finditer = lambda pat, s, flags=0: (lambda res: (captured.append(("finditer", pat, flags, s, [m.span() for m in res])), iter(res))[1])(list(orig_finditer(pat, s, flags)))
+    try:
+        detect_wire_leak({"system": [], "tools": [], "messages": [{"role": "user", "content": payload_text}]}, pr_short_cat)
+    finally:
+        re.compile, re.search, re.fullmatch, re.finditer = orig_compile, orig_search, orig_fullmatch, orig_finditer
+    total = 0
+    for mode, pat, flags, s, real_spans in captured:
+        st, sim_spans = _ast_regex_steps(pat, s, mode=mode, flags=flags)
+        assert sim_spans == real_spans, f"regex step oracle span mismatch for {mode}: sim={sim_spans[:5]} real={real_spans[:5]}"
+        total += st
+    return total
+
+# Self-check: prove the deterministic regex step oracle trips (>10x) on quadratic regex mutants.
+assert _ast_regex_steps(r"tdd:[ \t]*[ \t]*[a-z]", "tdd:" + " " * 400 + "!")[0] > _ast_regex_steps(r"tdd:[ \t]*[ \t]*[a-z]", "tdd:" + " " * 100 + "!")[0] * 10
+assert _ast_regex_steps(r"tdd[ \t]*\([^)\n]*\)", "tdd (draft " * 160)[0] > _ast_regex_steps(r"tdd[ \t]*\([^)\n]*\)", "tdd (draft " * 40)[0] * 10
+
+# Warm regex caches once so the 1x call count reflects only scan work.
+assert detect_wire_leak({"system": [], "tools": [], "messages": [{"role": "user", "content": "tdd: warm"}]}, pr_short_cat)["pass"] is True
+_tail_desc_only = "\n- tdd: test first\n- Use when writing a PR body."
+_tail_named_only = "\n- tdd: test first"
+for _label, _small, _large, _re_1x, _re_4x, _const_find, _tail_leak in (
+    ("long-whitespace", "tdd:" + " " * 5000 + "!", "tdd:" + " " * 20000 + "!", "tdd:" + " " * 200 + "!", "tdd:" + " " * 800 + "!", True, "\n- tdd: test first\n- pr: Use when writing a PR body."),
+    ("unterminated-parens", ("tdd (draft " * 750)[:8000], ("tdd (draft " * 3000)[:32000], "tdd (draft " * 40, "tdd (draft " * 160, True, "\n- tdd: test first\n- pr: Use when writing a PR body."),
+    ("repeated-desc", "Use when writing a PR body. " * 500, "Use when writing a PR body. " * 2000, "Use when writing a PR body. " * 20, "Use when writing a PR body. " * 80, False, "\n- tdd: test first"),
 ):
-    _t0 = time.monotonic()
-    assert detect_wire_leak({"system": [], "tools": [], "messages": [{"role": "user", "content": _perf_payload}]}, pr_short_cat)["pass"] is True, "perf payload falsely failed"
-    assert (time.monotonic() - _t0) < 0.5, "perf payload scaled superlinearly"
+    _calls_1x, _find_1x, _res_1x = _profile_calls(_small)
+    _calls_4x, _find_4x, _res_4x = _profile_calls(_large)
+    assert _res_1x["pass"] is True, f"perf payload 1x falsely failed: {_label}"
+    assert _res_4x["pass"] is True, f"perf payload 4x falsely failed: {_label}"
+    assert _calls_4x <= _calls_1x * 5, f"perf payload {_label} scaled superlinearly: 1x={_calls_1x} calls, 4x={_calls_4x} calls"
+    if _const_find:
+        assert _find_4x == _find_1x, f"perf payload {_label} grew str.find calls with input size: 1x={_find_1x}, 4x={_find_4x}"
+    _lines_1x, _ = _trace_lines(_small)
+    _lines_4x, _ = _trace_lines(_large)
+    assert _lines_4x <= _lines_1x * 5, f"perf payload {_label} Python loop steps scaled superlinearly: 1x={_lines_1x}, 4x={_lines_4x}"
+    _re_steps_1x = _regex_work_steps(_re_1x)
+    _re_steps_4x = _regex_work_steps(_re_4x)
+    assert _re_steps_1x > 0 and _re_steps_4x <= _re_steps_1x * 5, f"perf payload {_label} regex steps scaled superlinearly: 1x={_re_steps_1x}, 4x={_re_steps_4x}"
+    assert detect_wire_leak({"system": [], "tools": [], "messages": [{"role": "user", "content": _large + _tail_leak}]}, pr_short_cat)["pass"] is False, f"perf payload {_label} truncated tail leak"
+    assert detect_wire_leak({"system": [], "tools": [], "messages": [{"role": "user", "content": _large + _tail_desc_only}]}, pr_short_cat, ["# tdd body"], ["tdd"])["pass"] is False, f"perf payload {_label} truncated unnamed-description tail leak"
+    assert detect_wire_leak({"system": [], "tools": [], "messages": [{"role": "user", "content": _large + _tail_named_only}]}, pr_short_cat, ["# tdd body"], ["tdd"])["pass"] is True, f"perf payload {_label} tail without the description falsely rejected"
 # Single tool matching its own skill name and hyphenated selected-only pairs must not false-positive on suffix skill names
 audit_cat = [
     {"name": "audit", "description": "Run technical quality checks across accessibility, performance, and anti-patterns."},

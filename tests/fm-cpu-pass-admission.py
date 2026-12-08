@@ -772,29 +772,52 @@ if name != 'reattach':
     with sqlite3.connect(folder / 'state.sqlite') as db: db.execute("INSERT INTO runs (id, status) VALUES (?, 'running')", (name,))
 if name == 'outer':
     out = open(folder / 'nested.stdout', 'w'); err = open(folder / 'nested.stderr', 'w')
+    nested_env = {key: value for key, value in os.environ.items() if key != 'FM_TEST_MONOTONIC_FILE'}
     nested = subprocess.Popen(['python3', %r, 'run', 'no-mistakes.nested', '--', sys.argv[0], 'axi', 'run', '--intent', 'nested'],
-                              stdout=out, stderr=err, start_new_session=True)
+                              stdout=out, stderr=err, start_new_session=True, env=nested_env)
     started = subprocess.run(['ps', '-o', 'lstart=', '-p', str(nested.pid)], capture_output=True, text=True).stdout.strip()
     (folder / 'nested.pid.part').write_text(str(nested.pid) + '\\n' + started + '\\n')
     os.rename(folder / 'nested.pid.part', folder / 'nested.pid')
+if name == 'outer':
+    clock = pathlib.Path(os.environ['FM_TEST_MONOTONIC_FILE'])
+    staged = clock.with_name(clock.name + '.tmp')
+    staged.write_text(repr(float(clock.read_text()) + 0.1))
+    os.replace(staged, clock)
 (folder / (name + '.started')).touch()
 """ % str(repo / 'bin/fm-duration.py'))
     fake_nm.chmod(0o700)
     env['FM_DURATION_FILE'] = str(folder / 'durations.jsonl')
     duration = [str(proxy), str(repo / 'bin/fm-duration.py'), 'run', '--pipeline-priority', 'machinery', 'no-mistakes.run', '--', str(fake_nm)]
+    clock_file = folder / 'monotonic.clock'
+    publish_clock = lambda value: (clock_file.with_name(clock_file.name + '.tmp').write_text(value),
+                                   os.replace(clock_file.with_name(clock_file.name + '.tmp'), clock_file))
+    publish_clock('1000.0')
+    env['FM_TEST_MONOTONIC_FILE'] = str(clock_file)
+    t_launch = float(clock_file.read_text())
     child = launch(duration + ['axi', 'run', '--intent', 'outer'], env, folder / 'fresh')
     pending(folder, 1)
     wait_for(lambda: (folder / 'outer.started').exists() or held_by_count(folder / 'fresh.stderr'),
              'the measured fresh start to print its waiting line', log=folder / 'fresh', child=child)
+    t_queued = float(clock_file.read_text())
     time.sleep(3.5)
     assert not (folder / 'outer.started').exists()
+    publish_clock('1003.5')
+    t_release = float(clock_file.read_text())
     change(db, "UPDATE runs SET status='completed'")
     finish(child)
     assert (folder / 'outer.started').exists()
     samples = lambda key='no-mistakes.run': [row for row in map(json.loads, Path(env['FM_DURATION_FILE']).read_text().splitlines())
                                              if row.get('key') == key and 'event' not in row]
-    assert len(samples()) == 1 and samples()[0]['exit'] == 0 and not samples()[0]['timed_out'] \
-        and samples()[0]['duration_ms'] < 3000, samples()
+    t_done = float(clock_file.read_text())
+    queue_wait_ms = (t_release - t_queued) * 1000
+    post_release_ms = (t_done - t_release) * 1000
+    total_ms = (t_done - t_launch) * 1000
+    assert queue_wait_ms >= 3400, (queue_wait_ms, total_ms)
+    assert len(samples()) == 1 and samples()[0]['exit'] == 0 and not samples()[0]['timed_out'], samples()
+    assert abs(samples()[0]['duration_ms'] - post_release_ms) <= 2 and abs(post_release_ms - 100) <= 2 \
+        and samples()[0]['duration_ms'] + queue_wait_ms <= total_ms + 50, (
+        samples()[0], dict(queue_wait_ms=round(queue_wait_ms, 1), post_release_ms=round(post_release_ms, 1), total_ms=round(total_ms, 1))
+    )
     wait_for(lambda: (folder / 'nested.pid').exists(), 'nested start launched')
     pending(folder, 1)
     wait_for(lambda: (folder / 'nested.started').exists() or held_by_count(folder / 'nested.stderr'),

@@ -25,7 +25,7 @@ shim.mkdir()
 # Test-only injection at the native observation boundary, never a production
 # environment override. The same executable owners run normally underneath it.
 proxy = shim / 'python3'
-proxy.write_text('#!' + python + '\n' + '''import json, os, runpy, sys
+proxy.write_text('#!' + python + '\n' + '''import json, os, runpy, sys, time
 real = sys.executable
 def scope_coalition(info, registry, root):
     import time as _time
@@ -263,6 +263,14 @@ if len(sys.argv) > 1 and os.path.basename(sys.argv[1]) in ('fm-cpu-pass.py', 'fm
             raise AssertionError('unexpected database ' + str(database))
         return connect(pathlib.Path(os.environ['CASE_DB']).resolve().as_uri() + separator + query, *args, **kwargs)
     sqlite3.connect = isolated
+    clock_path = os.environ.get('FM_TEST_MONOTONIC_FILE')
+    if clock_path and os.path.basename(sys.argv[1]) == 'fm-duration.py':
+        real_monotonic = time.monotonic
+        def monotonic():
+            if sys._getframe(1).f_globals.get('__name__') == '__main__':
+                return float(open(clock_path).read())
+            return real_monotonic()
+        time.monotonic = monotonic
     sys.executable = __file__
     sys.argv = sys.argv[1:]
     runpy.run_path(sys.argv[0], run_name='__main__')
