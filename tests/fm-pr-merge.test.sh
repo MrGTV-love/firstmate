@@ -2485,7 +2485,7 @@ test_auto_review_makes_no_request_when_the_pr_is_not_ready() {
   pass "a draft, red, pending, unreported, conflicting, unregistered, local-only, closed or captain-worded PR, or one whose fetched diff is another head's, gets no read and no merge"
 }
 
-# The unset default (the tracked runner) and `off` are tests/fm-review-runner.test.sh's.
+# The unset opt-out, the opted-in tracked runner and `off` are tests/fm-review-runner.test.sh's.
 test_auto_review_unusable_runner_records_one_reason_per_head() {
   local case_dir
   case_dir=$(auto_case runner-missing)

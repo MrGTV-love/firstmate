@@ -3114,12 +3114,14 @@ The merge poll is a static program that prints only `merged`, so it makes no req
 
 **The review runner setting**
 
-- `FM_REVIEW_RUNNER`, else the first non-comment line of `config/review-runner`, else the tracked [`bin/fm-review-runner.py`](../bin/fm-review-runner.py), names the review lane's runner; a path given in either setting must be absolute.
-  A home with no setting therefore gets independent reads by default.
-- `off` as that line turns automatic reads off: each head records `review runner unavailable: config/review-runner is off` and no read is requested.
+- Automatic reads are a per-home opt-in, never a default, because each read launches a paid model session.
+  `FM_REVIEW_RUNNER`, else the first non-comment line of `config/review-runner`, names the review lane's runner; a path given in either setting must be absolute.
+  To use the tracked runner, write the absolute path of this checkout's [`bin/fm-review-runner.py`](../bin/fm-review-runner.py) there.
+- With neither setting, each head records `review runner unavailable: FM_REVIEW_RUNNER and config/review-runner are both unset` and one check wake, and no read is requested.
+- `off` as that line keeps automatic reads off the same way, recording `review runner unavailable: config/review-runner is off`.
   `FM_REVIEW_RUNNER` still wins over `off`.
-- A relative or not executable path, or a `config/review-runner` that cannot be read, makes no request and records one `review runner unavailable: <why>` event and one check wake per head; it never falls through to the tracked runner.
-- While any registered ship PR has an explicit `off`, unreadable, relative, or non-executable runner, every session start prints a `REVIEW_RUNNER:` bootstrap diagnostic naming the reason and the tasks (`bin/fm-pr-auto-review.py runner-check` owns the rule).
+- A relative or not executable path, or a `config/review-runner` that cannot be read, makes no request and records one `review runner unavailable: <why>` event and one check wake per head; it never falls through to another runner.
+- While any registered ship PR exists and a named runner cannot run (unreadable, relative, or not executable), every session start prints a `REVIEW_RUNNER:` bootstrap diagnostic naming the reason and the tasks; a home that never opted in, or wrote `off`, gets none (`bin/fm-pr-auto-review.py runner-check` owns the rule).
 - The runner is called as `<runner> <review-dir> <pr-url> <head> pr.diff <project-path> <model>`; `<review-dir>` holds `contract.md`, `pr.diff`, `ci-evidence.md`, `dod-items.txt` (one `<mandatory|supporting> <now|after-merge> <id>` line per Definition Of Done item), `target.md` (the PR URL, head, base, title and verbatim body the forge reports at the reviewed head) and, when `data/<task>/records.md` exists, a copy of it as `records.md`; the runner writes `review.md` there.
 - When a new head follows a recorded `FAIL` on an earlier head of the same PR without an intervening `PASS` or captain merge word, `contract.md` opens with a closure-check header and the prior `FAIL` report, and `closure-diff.patch` in `<review-dir>` carries the incremental diff from that failed head when it is locally reachable.
 - Failed heads never stop the reads: once `FM_PR_AUTO_REVIEW_MAX_FAIL_ROUNDS` (default 3; `0` turns the notice off) distinct prior heads failed in a row, each newer head still gets its closure-scoped read, and Main gets one informational check wake for that head.
