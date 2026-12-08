@@ -1,6 +1,6 @@
 # Shared review rubric
 
-This file owns the review criteria for Firstmate-dispatched no-mistakes runs and independent review lanes.
+This file owns the review criteria for Firstmate-dispatched independent review lanes.
 It does not change the selected delivery path, review authority, or merge policy.
 
 - Compare the change against the captain's concrete ask, the task Definition Of Done, and the out-of-scope list.

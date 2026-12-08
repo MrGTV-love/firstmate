@@ -8,18 +8,17 @@ metadata:
 
 # Ship landing
 
-For PR-based ship tasks, the ready signal depends on mode: `no-mistakes` reports `done [at=<epoch>]: PR <url> checks green` after CI is green, while `direct-PR` reports `done [at=<epoch>]: PR <url>` after opening the PR, each only for a non-draft PR; a lane that deliberately holds a draft declares a wait instead, and `bin/fm-pr-check.sh` refuses to arm merge monitoring on a draft.
-`bin/fm-pr-ready-reconcile.sh` registers the ready signal or the checks-green run's PR from `bin/fm-crew-state.sh <id> --ready-pr`.
-If registration is refused, clear the named reason and let the next retry register it, or run `bin/fm-pr-check.sh <id> <PR url>` by hand, which is also the step for a lane with neither automatic reading, such as a green run whose CI monitor has ended without a ready signal, with the PR URL from the ready signal or the resolved checks-green `bin/fm-crew-state.sh` line.
+For PR-based ship tasks, the ready signal is `done [at=<epoch>]: PR <url>` immediately after opening a non-draft PR; a lane that deliberately holds a draft declares a wait instead, and `bin/fm-pr-check.sh` refuses to arm merge monitoring on a draft.
+`bin/fm-pr-ready-reconcile.sh` registers the ready signal from `bin/fm-crew-state.sh <id> --ready-pr`.
+If registration is refused, clear the named reason and let the next retry register it, or run `bin/fm-pr-check.sh <id> <PR url>` by hand.
 With `config/pr-degraded-watch` present, the armed merge poll also wakes the supervisor once when the ready PR/MR later degrades (failing check, failed head pipeline, merge-train drop) so the worker can be steered to fix it; [`docs/configuration.md`](../../../docs/configuration.md#degraded-pr-watch-configpr-degraded-watch) owns the rule.
+On an attempt-1 unrelated CI flake, run `gh run rerun <run-id> --failed` once on the same SHA without pushing a new commit or triggering a re-review.
 `bin/fm-dod-lib.sh` owns the named-head gate on that ready signal: a ship `done:` whose named head exists only in the worker's disposable copy is not ready (`bin/fm-crew-state.sh` reports blocked, `bin/fm-pr-check.sh` refuses to register, and a secondmate does not publish that done upstream).
-Of those readers only `bin/fm-pr-check.sh` fetches the copy's remotes before it decides, and a no-mistakes pipeline pushes from its own clone, so a no-mistakes ready signal can read blocked until that registration has run: register it before steering.
+Of those readers only `bin/fm-pr-check.sh` fetches the copy's remotes before it decides; register the PR before steering if a remote refresh is needed.
 A refusal that says it could not refresh a remote decided on the last-known refs, so retry it once that remote is reachable.
 Otherwise that blocked reading is the gate working, not a stuck worker, so steer the worker on the commit the refusal names rather than waiting.
 A direct-PR worker pushes that commit to its PR branch, and a local-only worker commits it on its ship branch.
-A no-mistakes worker re-validates it with /no-mistakes so the pipeline stays the one publisher; it never pushes from its copy.
-In no-mistakes mode the earlier `done [at=<epoch>]: {summary}` is the pipeline handoff and is not gated.
-Tell the captain the PR's full `https://...` URL copied from the worker's ready line, the resolved checks-green crew-state line, or the task's `pr=` metadata, a concise outcome summary, and the no-mistakes risk level when applicable.
+Tell the captain the PR's full `https://...` URL copied from the worker's ready line or the task's `pr=` metadata and a concise outcome summary.
 A captain instruction to merge is explicit authority; `yolo` (green, in-scope PRs only) and the standing merge rule in AGENTS.md section 7 are the standing routine merge authority.
 `bin/fm-pr-merge.sh` enforces commit/run-derived author-group coverage or the captain's recorded live-head merge words through `bin/fm-review-record.py`, whose header owns the rule and its harm-model rationale.
 For the next action on a registered PR, use `bin/fm-pr-auto-review.py`, whose header owns the decision from review evidence to guarded merge.
@@ -28,13 +27,6 @@ An accepted independent PASS is a landing input, not a request for a new review 
 A `fail` or `held:` reading carries a report path or reason for the task's owner, and a merge the pass refuses is retried after ten minutes.
 For any custom `state/<id>.check.sh` you write yourself, keep it an ordinary single-link mode-`0700` file, print one line only when firstmate should wake, print nothing otherwise, never sit silent and CPU-idle for `FM_CHECK_TIMEOUT` (the watcher stops such a check and treats that pass as unknown), then bind its current bytes with `bin/fm-check-register.sh <id>` before the watcher may execute it.
 Retire a custom check only through `bin/fm-check-unregister.sh <id>` (or `bin/fm-teardown.sh` for a spawned task); never hand-compose an `rm` with `$STATE`/`$ID`.
-
-For the tested-tree landing rule and its conservative ancestry fallback, see `github_landing_tree_safe` in [`fm-pr-merge.sh`](../../../bin/fm-pr-merge.sh).
-Build train N+1 on train N's head so its CI already tests the predecessor's files; after train N lands, the guard can prove the successor's landing tree is unchanged without another head push.
-Rebuild successors above any failed or changed train rather than landing their stale combination.
-A non-Actions check run (for example Socket Security) can show only its head commit, not a tested landing tree.
-The rule proves a landing tree only from complete, verified records, so any missing, unreadable, or unverifiable record stays on the ancestry fallback, and so does the rebase method.
-Those cases include a rollup with a legacy commit status; a project whose CI uploads no record; an expired artifact; a recorded base that no longer merges with the head or whose merge does not match its recorded tree; a partial re-run ("Re-run failed jobs") that does not re-run `Plan PR gate`, because CI writes the record only in that job of the attempt that ran it; and bot-authored PRs, because they skip the compliance job, so that check run has no record.
 
 Tear down a ship task only after landing is confirmed, except for the attended recorded-bundle preservation route owned by [`fm-teardown.sh`](../../../bin/fm-teardown.sh)'s header.
 A teardown refusal for uncommitted or unlanded work is a stop-and-investigate result, never an obstacle to bypass.

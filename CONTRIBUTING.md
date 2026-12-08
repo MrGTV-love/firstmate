@@ -1,36 +1,14 @@
 # Contributing
 
 Thanks for wanting to contribute.
-One rule up front:
-
-**Human-authored pull requests targeting `main` must be raised through [`no-mistakes`](https://github.com/kunchenguid/no-mistakes).**
-We require this to reduce the maintainer's burden of reviewing and merging contributions.
-
-`no-mistakes` puts a local git proxy in front of your real remote.
-Pushing through it runs an AI-driven review/test/lint pipeline in an isolated worktree, forwards the push upstream only after every check passes, and opens a clean PR automatically.
-
-A GitHub Actions check (`Require no-mistakes`) runs on PRs targeting `main` and requires both the deterministic signature and a parseable structured attestation from no-mistakes v1.46.0 or newer.
-The attestation must bind to the current PR head commit and report the review, test, and document steps as completed, so a stale attestation, a missing `head_sha`, or a skipped required step fails.
-It evaluates every PR opening and body edit independently, reruns after head synchronization or reopening, and prevents a later edit from replacing an earlier pending compliance check.
-GitHub Actions and Dependabot are exempt so their automation keeps working, but other contributor PRs that do not satisfy the attestation contract will not be reviewed or merged.
 
 ## Workflow
 
-1. Fork the repo, then clone the parent repo or set your local `origin` back to the parent (`git@github.com:kunchenguid/firstmate.git`).
-2. Create a branch and make your changes.
-3. Initialize the gate with your fork as the push target: `no-mistakes init --fork-url git@github.com:<you>/firstmate.git` (contributing to firstmate requires **no-mistakes v1.46.0+** for structured attestation; without a fork, plain `no-mistakes init` still works for maintainers with push access).
-4. Commit your changes.
-5. Push through the gate instead of pushing to `origin`:
-
-   ```sh
-   git push no-mistakes
-   ```
-
-6. Run `no-mistakes` to attach to the pipeline, watch findings, authorize auto-fixes, and review ask-user findings as needed.
-   Follow the installed no-mistakes version's SKILL.md and live `axi` help for gate mechanics.
-7. Once the pipeline passes, it pushes the branch to your fork and opens the PR against the parent repo for you.
-
-See the [no-mistakes quick start](https://kunchenguid.github.io/no-mistakes/start-here/quick-start/) for the full first-run walkthrough.
+1. Fork or clone the repository and create a feature branch in an isolated worktree from `origin/main`.
+2. Make your changes and grep all callers and tests for any changed contract, signature, or message string before pushing.
+3. Run `bin/fm-prepush-check.sh` (fast static guards and changed-root lint) plus only the touched test scripts via `bin/fm-test-run.sh tests/<subject>.test.sh`.
+4. Commit your changes, push your branch, and open a concise non-draft pull request (`<= 40` lines in the body) targeting `main`.
+5. Wait for `CI gate` and the parallel independent cross-family review to pass; if an unrelated attempt-1 CI flake fails, rerun failed jobs once on the same SHA without pushing a new commit.
 
 ## Agent-driven contributions
 
@@ -44,13 +22,12 @@ Add required status checks with `strict_required_status_checks_policy: false`; a
 Bind the checks to the GitHub Actions app already producing them, rather than accepting the same context from any integration.
 No new app installation or manual runner setup is needed for that setting.
 
-Require exactly two job contexts: `CI gate` and `PR must be raised via no-mistakes`.
+Require one job context: `CI gate`.
 `CI gate` needs every other `ci.yml` job, runs even when they fail, and fails when any of them failed or was cancelled, when `Plan PR gate`, `Test coverage guard` or `Repo invariants` did not succeed, when the planned lint (`Lint (PR changed)` on a narrow plan, every `Lint` partition on a full one) did not succeed, or when a test shard lane the plan named did not succeed.
 Ordinary PRs run `Lint (PR changed)` and only the test shards that hold one of the PR's selected tests, each shard filtered to those tests, plus stock macOS Bash when shell files change.
 Pushes to `main`, `workflow_dispatch`, and PRs that carry the `full-ci` label, touch core CI or runner files, or change a path no changed-test mapping covers run the complete suite instead.
 Adding the `full-ci` label alone starts no run; push a commit or re-open the PR to apply it.
 Do not require the per-lane contexts, because a lane that the chosen scope skips never reports.
-The `PR must be raised via no-mistakes` name is the compliance job context, not its workflow title; its existing automation exceptions remain unchanged.
 
 Apply the approved rule change only after the corresponding workflow is green and landed, confirming exact names and the Actions integration id from real checks first.
 Snapshot the current ruleset, amend that same rule with the authenticated GitHub API or settings UI, and read back both the ruleset and effective branch rules.
@@ -75,14 +52,14 @@ Coordinate any workflow rollback with its required-check names so a retired chec
   Test scripts and helpers in `tests/` are plain bash too.
   Teardown real-process regressions in `tests/fm-teardown-cleanup.test.sh` and `tests/fm-teardown-docker.test.sh` use the suite-local fixture helpers in `tests/fm-teardown-helpers.sh`; preserve their identity-checked cleanup, replacement-readiness synchronization, audit-collection exit/live-failure controls, and exempt-retry close-replay checks when extending those cases.
   `bin/fm-lint.sh` must pass: it is the single owner of the lint definition (the shellcheck file set, config, pinned shellcheck version, pinned actionlint workflow lint, and the backend-purity check rejecting direct Beads CLI calls in core `bin/` scripts).
-  CI checks its full canonical partitions on `main` and full-CI PRs, and uses `bin/fm-lint.sh --changed-base HEAD^1` for ordinary PR fast-gate runs, reusing the successful-result cache only through its explicit `FM_LINT_ALLOW_CI_CACHE=1` opt-in; the no-mistakes pre-push gate uses the context-selected default.
+  CI checks its full canonical partitions on `main` and full-CI PRs, and uses `bin/fm-lint.sh --changed-base HEAD^1` for ordinary PR fast-gate runs, reusing the successful-result cache only through its explicit `FM_LINT_ALLOW_CI_CACHE=1` opt-in; `bin/fm-prepush-check.sh` runs the fast pre-push check locally.
   `docs/fm-test-portable-shards.md` owns partition verification and performance evidence.
   Its header and `--help` output own the exact local lint modes, dependency selection, cache behavior, and analysis flags.
   A malformed `.github/workflows/*.yml`, including a self-broken `ci.yml`, fails that local lint path before merge because a broken workflow cannot report its own breakage.
   ShellCheck and actionlint run only at the versions pinned in `bin/fm-tools.tsv`, the one place a pinned tool version is written; lint resolves each to a verified per-version binary through `bin/fm-tools-lib.sh`, installing it on first use, and never takes either from PATH.
   `bin/fm-tool.sh version <id>` prints a pin, `bin/fm-tool.sh path <id>` installs and prints the verified binary, `bin/fm-tool.sh latest [--format tsv]` compares registered tools with upstream GitHub and npm releases (exiting 0 when at least one tool resolves and 2 when the registry is unreadable or zero tools resolve), and `bin/fm-tool.sh verify-assets` downloads every exact-pinned tool's archives for every platform and checks both digests.
   `.github/workflows/dependency-updates.yml` runs `bin/fm-tool.sh latest --format tsv` and `bin/fm-dep-updates.py sync` weekly on Mondays (and on manual `workflow_dispatch`) against `MrGTV-love/firstmate`'s `main` branch to open, update, deduplicate, and close `github-actions[bot]` tracking issues, while `.github/dependabot.yml` checks GitHub Actions versions weekly on Mondays and CI runs `verify-assets` on any pull request that changes `bin/fm-tools.tsv`.
-  To bump a tool manually, update its `tool` row in `bin/fm-tools.tsv` (for exact pins, also update all four platform `asset` rows and both digests; for `npm` pins, advance `npm-before` only when needed so it stays after every pinned npm release and already in the past), run `bin/fm-tool.sh verify-assets`, and ship the change through `no-mistakes`.
+  To bump a tool manually, update its `tool` row in `bin/fm-tools.tsv` (for exact pins, also update all four platform `asset` rows and both digests; for `npm` pins, advance `npm-before` only when needed so it stays after every pinned npm release and already in the past), run `bin/fm-tool.sh verify-assets`, and open a direct PR.
   Maintainer intake keys dependency-bump work by the verified `github-actions[bot]` tracking issue URL (confirming bot authorship and the exact `<!-- fm-dep-update:id=<id> -->` marker) so weekly discovery and title updates on newer releases never create duplicate backlog items.
 - Harness-adapter ownership spans detection in `bin/fm-harness.sh`, launch and hook mechanics in `bin/fm-spawn.sh`, spawn-time Claude workspace-trust and external-CLAUDE.md-import pre-approval in `bin/fm-claude-trust.sh`, semantic busy sources and trust gates in `bin/fm-busy-lib.sh`, delivery-only rendered guards in `bin/fm-composer-lib.sh`, cleanup in `bin/fm-teardown.sh`, and facts in the skill tree rooted at `.agents/skills/harness-adapters/SKILL.md`; the `firstmate-coding-guidelines` skill owns the validation policy for checks that depend on those harnesses.
 - Changes to runtime session backends (`bin/fm-backend.sh`, `bin/backends/`, and the scripts that dispatch through them) keep current setup and limits in the relevant backend guide and active empirical evidence in [`docs/verification/runtime-backends.md`](docs/verification/runtime-backends.md).
@@ -93,7 +70,7 @@ Coordinate any workflow rollback with its required-check names so a retired chec
 
 ## Development
 
-Tracked changes to firstmate itself - `AGENTS.md`, `README.md`, `CONTRIBUTING.md`, `.tasks.toml`, `.github/workflows/`, `bin/`, `.agents/skills/`, and `skills/` - ship through the `no-mistakes` pipeline on a feature branch and merge under the merge authority and boundaries in `AGENTS.md` section 7.
+Tracked changes to firstmate itself - `AGENTS.md`, `README.md`, `CONTRIBUTING.md`, `.tasks.toml`, `.github/workflows/`, `bin/`, `.agents/skills/`, and `skills/` - ship through the 4-stage `direct-PR` path on a feature branch and merge under the merge authority and boundaries in `AGENTS.md` section 7.
 Before making any such change, load the agent-only `firstmate-coding-guidelines` skill (`.agents/skills/firstmate-coding-guidelines/SKILL.md`).
 It has the knowledge-placement rules that keep `AGENTS.md` from regrowing after each diet pass.
 Firstmate adds this skill's load line to firstmate-repo briefs by hand; the [coding-guidelines skill](.agents/skills/firstmate-coding-guidelines/SKILL.md#trigger-hygiene) owns the scaffold's detection limits.
@@ -101,34 +78,19 @@ A crewmate picking up such a brief should load the skill even if the brief preda
 When supervising live crewmates, keep firstmate's own long validation or build commands in the background so watcher wakes can still be handled.
 Use `python3 bin/fm-duration.py run <stable-command-key> -- <command...>` for progress-based long commands; its header and `--help` own the host-local duration table, empirical percentiles, explicit calibration fallback, and repeated-timeout backlog ownership.
 `bin/fm-lint.sh` also rejects newly introduced time-limit literals in `bin/` without an adjacent `measured:` note; use `python3 bin/fm-duration.py check-literals --report` to inventory existing limits without changing them.
-Crewmate validation follows the installed no-mistakes version's SKILL.md and live `axi` help instead of duplicating gate mechanics in firstmate docs.
-Firstmate's wrapper still matters: crewmates route every `ask-user` finding to firstmate, which applies `ask-user-authority`, and crewmates never pass `--yes` or `-y` because either flag bypasses that check and any required captain escalation.
-[`docs/configuration.md`](docs/configuration.md#gate-defaults-no-mistakesyaml) owns the tracked `.no-mistakes.yaml` gate defaults.
-The `firstmate-coding-guidelines` skill owns the rule that local no-mistakes Test stays intent-targeted rather than configuring `commands.test`.
-Verify the same way the gate does: reach for `bin/fm-test-run.sh` with the subjects you care about rather than chaining `bash tests/a.test.sh && bash tests/b.test.sh`, because a list of script paths gets the same bounded concurrency as `--changed`.
-The pipeline publishes that evidence itself, so never hand-commit `.no-mistakes/` paths onto a feature branch; CI rejects them as tracked personal fleet paths.
+Never run broad local test sweeps (`--all`, `--changed`, `--family`, `--lane`, `--proven-isolated`) outside CI; exact-head CI is the regression evidence and `bin/fm-test-run.sh` refuses local sweeps.
+Never hand-commit `.no-mistakes/` paths onto a feature branch; CI rejects them as tracked personal fleet paths.
 
-Exercise the changed behavior before committing; the `firstmate-coding-guidelines` skill owns whether a separate local lint is needed before the pipeline.
-The pipeline runs the local lint verdict, and CI checks the full canonical partitions.
-Optional quick lint checks name explicit changed script paths rather than repeating the full or dependency-selected lint:
+Exercise the changed behavior before pushing using `bin/fm-prepush-check.sh` and targeted test scripts only:
 
 ```sh
 /bin/bash -n bin/<changed-script>.sh
-bin/fm-lint.sh bin/<changed-script>.sh   # optional quick changed-root check; the pipeline runs its own lint step
+bin/fm-prepush-check.sh   # fast static guards + changed-root lint before pushing
 bin/fm-test-run.sh tests/<subject>.test.sh   # one script (primary local focus path, timed)
-bin/fm-test-run.sh tests/<a>.test.sh tests/<b>.test.sh   # several subjects at once: bounded automatic concurrency
-bin/fm-test-run.sh --family pure-contract-unit   # ordinary family-scoped local path (serial, timed)
-bin/fm-test-run.sh --changed   # normal changed-file-informed path with automatic bounded concurrency
-bin/fm-test-run.sh --changed --jobs 1   # explicit serial override
-bin/fm-test-run.sh --changed --max-wall-ms 300000   # same automatic path with a post-run five-minute result check
-bin/fm-test-run.sh --proven-isolated --jobs 4   # explicit local parallel of the individually proven set
-bin/fm-test-run.sh --lane portable-serial   # portable serial remainder (AFK/tmux/unproven stateful)
-bin/fm-test-run.sh --list-lanes   # discover exact lane names, including the current CI serial shards
+bin/fm-test-run.sh tests/<a>.test.sh tests/<b>.test.sh   # several touched subjects at once: bounded automatic concurrency
 bin/fm-test-run.sh --check-coverage   # prove portable shards + family-parallel + serial + their shards + Herdr equal the full inventory
-bin/fm-test-run.sh --all   # deliberate complete regression (optional local full walk; not no-mistakes Test)
+bin/fm-test-run.sh --list-lanes   # discover exact lane names, including the current CI serial shards
 bin/fm-test-isolation-proof.sh --list   # proven portable parallel candidate set
-bin/fm-test-isolation-proof.sh --jobs 4 --json /tmp/fm-isolation-proof.json   # re-run the portable candidate proof
-bin/fm-test-isolation-proof.sh --pool watcher-wake-lock --jobs 4   # re-run an admitted family proof
 [ ! -L CLAUDE.md ] && cmp -s CLAUDE.md - <<'EOF'
 <!-- Points Claude at AGENTS.md via import; edit AGENTS.md, not this file. -->
 @AGENTS.md
@@ -141,8 +103,7 @@ tmp=$(mktemp -d) && printf 'done: smoke\n' > "$tmp/smoke.status" && FM_STATE_OVE
 Its header and `--help` own the flags, family labels, lanes, and changed-file map; this section only documents the entry points.
 `bin/fm-test-isolation-proof.sh` remains the single owner of the portable candidate proof and reusable family proof harness; see `docs/fm-test-isolation-proof.md`.
 Portable shard balance evidence lives in `docs/fm-test-portable-shards.md`.
-Family selection is the ordinary local path; `--all` is deliberate full regression only.
-CI owns broad regression across required portable parallel shards, the portable family-parallel and portable serial lanes' separate-runner shards, the Herdr lane's shards, lint, invariants, the coverage and test-file size guards, and stock macOS Bash compatibility in [`.github/workflows/ci.yml`](.github/workflows/ci.yml).
+Targeted test paths are the local path; CI owns broad regression across required portable parallel shards, the portable family-parallel and portable serial lanes' separate-runner shards, the Herdr lane's shards, lint, invariants, the coverage and test-file size guards, and stock macOS Bash compatibility in [`.github/workflows/ci.yml`](.github/workflows/ci.yml).
 Pushing a new head to a pull request cancels that pull request's still-running CI so only the current head is validated; pushes to `main` coalesce so a newer push replaces a still-pending main run but never cancels the running one, and the workflow owns that contract and its rationale.
 Use `bin/fm-test-run.sh --list-lanes` for exact lane names and `--help` for `--jobs` rules and required gate-skip flags when reproducing a lane locally.
 Leave the `sleep 0.1` cadence in the suites' bounded condition waits alone.
