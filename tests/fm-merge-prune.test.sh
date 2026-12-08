@@ -1615,11 +1615,11 @@ scn_deliberately_exited_worker_reads_as_stopped_only_for_the_prune() {
   ! scan_reap || why "the ordinary sweep accepted a worker with no busy record" || return 1
   scan_reap FM_IDLE_REAP_MERGE_PRUNE=1 || why "the prune did not accept the worker that its exit verb stopped, with only its idle shell left" || return 1
   pane=$(cat "$W/pane.pid")
+  local th_standin
+  th_standin=$(fm_agent_standin "$W/th-standin") || return 1
   mkdir -p "$W/th"
-  [ -e "$W/th/treehouse" ] || ln -s "$(command -v bash)" "$W/th/treehouse"
-  # shellcheck disable=SC2016 # Literal shell source for the fake treehouse get child.
-  printf '%s\n' 'dir=$1; shift' '(cd "$dir" && exec "$@") &' 'wait' > "$W/th/get"
-  start_pane "$COPY" "$W/th/treehouse" get "$COPY" bash "$W/bin/pane-idle" "$W/hold"
+  [ -e "$W/th/treehouse" ] || ln -s "$th_standin" "$W/th/treehouse"
+  start_pane "$COPY" "$W/th/treehouse" get
   ! scan_reap FM_IDLE_REAP_MERGE_PRUNE=1 || why "the prune accepted a pane holding a treehouse get process" || return 1
   printf '%s\n' "$pane" > "$W/pane.pid"
   mv "$STATE/t1.control-exit" "$W/control-exit.kept"
