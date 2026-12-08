@@ -152,7 +152,11 @@ jobs:
                 } | awk 'NF && !seen[$0]++' >"$selection.tmp"
                 mv "$selection.tmp" "$selection"
               elif [ "$selected_count" -ge "$total_count" ]; then
-                bin/fm-test-run.sh --list --lane portable-parallel-1 >"$selection"
+                {
+                  bin/fm-test-run.sh --changed --changed-mapped-only --base HEAD^1 --list 2>/dev/null
+                  bin/fm-test-run.sh --list --lane portable-parallel-1
+                } | awk 'NF && !seen[$0]++' >"$selection.tmp"
+                mv "$selection.tmp" "$selection"
               elif [ "$is_core_infra" = true ]; then
                 {
                   cat "$selection"

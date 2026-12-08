@@ -2148,6 +2148,7 @@ families_for_changed_path() {
   local path=$1 fixture_ref skill_dir b
   local -a helper_needles=()
   if in_base_library_reach "$path"; then
+    [ "$CHANGED_MAPPED_ONLY" -eq 1 ] && return 0
     all_repo_tests | sed 's|^tests/|__script__:|'
     return 0
   fi
