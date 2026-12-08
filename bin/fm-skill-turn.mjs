@@ -816,7 +816,8 @@ export async function selectTurn(req, opts = {}) {
         try {
           skillDir = fs.realpathSync(path.dirname(t.entry_path));
         } catch {
-          skillDir = path.dirname(auth.realpath);
+          refused.push({ name: t.name, reason: 'skill_folder_unresolvable' });
+          continue;
         }
         const already = session.injected_skills[t.name];
         const seen = already && already.content_sha256 === auth.sha256 && already.skill_dir === skillDir && already.turn_id !== req.turn_id;

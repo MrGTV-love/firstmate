@@ -929,6 +929,18 @@ try {
     }
   }
 
+  // 33. A skill whose body is unchanged but now resolves from a different folder is delivered in full again,
+  //     naming the new folder and not the old one.
+  const movedRoot = path.join(TMP, 'folder-skills-moved');
+  writeSkill(movedRoot, 'plain-folder', 'name: plain-folder\ndescription: Plain folder procedure.', 'Read references/rule.md first.');
+  const movedArgs = (turn, root) => ['--session-id', 's-folder-moved', '--turn-id', turn, '--workspace', REPO, '--harness', 'claude', '--root', `folders=${root}`];
+  const firstMove = await runWithRoots(movedArgs('mv1', folderRoot), { prompt: '/plain-folder' });
+  assert.deepEqual(firstMove.deliveries.map((d) => [d.name, d.mode]), [['plain-folder', 'inline']]);
+  const secondMove = await runWithRoots(movedArgs('mv2', movedRoot), { prompt: '/plain-folder' });
+  assert.deepEqual(secondMove.deliveries.map((d) => [d.name, d.mode]), [['plain-folder', 'inline']], JSON.stringify(secondMove.deliveries));
+  assert.ok(namesFolder(secondMove.rendered_context, path.join(movedRoot, 'plain-folder')), secondMove.rendered_context);
+  assert.ok(!namesFolder(secondMove.rendered_context, folderOf('plain-folder')), secondMove.rendered_context);
+
   assert.deepEqual(scanLeftovers(), []);
   console.log('RESILIENCE_V4_ALL_OK');
 } finally {
