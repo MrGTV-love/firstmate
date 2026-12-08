@@ -136,16 +136,10 @@ jobs:
                 } | awk 'NF && !seen[$0]++' >"$selection.tmp"
                 mv "$selection.tmp" "$selection"
               elif [ "$selected_count" -ge "$total_count" ]; then
-                mapped_only=$(mktemp)
-                bin/fm-test-run.sh --changed --changed-mapped-only --base HEAD^1 --list >"$mapped_only" 2>/dev/null || true
-                mapped_count=$(wc -l < "$mapped_only" | tr -d ' ')
                 {
-                  if [ "$mapped_count" -lt "$total_count" ]; then
-                    cat "$mapped_only"
-                  fi
+                  bin/fm-test-run.sh --changed --changed-mapped-only --base HEAD^1 --list 2>/dev/null
                   bin/fm-test-run.sh --list --lane portable-parallel-1
                 } | awk 'NF && !seen[$0]++' >"$selection.tmp"
-                rm -f "$mapped_only"
                 mv "$selection.tmp" "$selection"
               elif [ "$is_core_infra" = true ]; then
                 {
@@ -321,6 +315,9 @@ jobs:
         if: matrix.kind == 'herdr'
         run: |
           set -eu
+          # Resolve both pinned CI tools from bin/fm-tools.tsv into the job-private
+          # tool cache and isolate Herdr's config/session directory under RUNNER_TEMP
+          # so concurrent jobs on a shared runner never share sockets or sessions.
           herdr_bin=$(bin/fm-tool.sh path herdr)
           treehouse_bin=$(bin/fm-tool.sh path treehouse)
           herdr_cfg="$RUNNER_TEMP/hc"
@@ -330,9 +327,7 @@ jobs:
           printf 'FM_TREEHOUSE_BIN=%s\n' "$treehouse_bin" >> "$GITHUB_ENV"
           printf 'XDG_CONFIG_HOME=%s\n' "$herdr_cfg" >> "$GITHUB_ENV"
           printf 'FM_HERDR_LAB_STATE_DIR=%s\n' "$herdr_lab_state" >> "$GITHUB_ENV"
-          dirname "$herdr_bin" >> "$GITHUB_PATH"
-          dirname "$treehouse_bin" >> "$GITHUB_PATH"
-      - name: Install pinned tasks-axi, Pi, and TypeScript
+      - name: Install pinned tasks-axi, Pi, TypeScript, and Node types
         if: matrix.kind == 'parallel-1'
         run: |
           set -eu
@@ -420,23 +415,34 @@ jobs:
           name: ${{ matrix.artifact }}
           path: ${{ runner.temp }}/fm-test/${{ matrix.artifact }}.json
           if-no-files-found: warn
-      - name: Assert Herdr pin and protocol floor
+      - name: Assert Herdr and Treehouse pins and protocol floor
         if: matrix.kind == 'herdr'
         run: |
           set -eu
-          command -v herdr >/dev/null || { echo "::error::herdr not on PATH after install"; exit 1; }
-          command -v treehouse >/dev/null || { echo "::error::treehouse not on PATH after install"; exit 1; }
-          herdr --version
-          treehouse --version
-          status=$(herdr status --json)
+          [ -n "${FM_HERDR_BIN:-}" ] && [ -x "$FM_HERDR_BIN" ] \
+            || { echo "::error::FM_HERDR_BIN is not set to an executable binary"; exit 1; }
+          [ -n "${FM_TREEHOUSE_BIN:-}" ] && [ -x "$FM_TREEHOUSE_BIN" ] \
+            || { echo "::error::FM_TREEHOUSE_BIN is not set to an executable binary"; exit 1; }
+          expected_herdr=$(bin/fm-tool.sh version herdr)
+          expected_treehouse=$(bin/fm-tool.sh version treehouse)
+          "$FM_HERDR_BIN" --version
+          "$FM_TREEHOUSE_BIN" --version
+          status=$("$FM_HERDR_BIN" status --json)
           printf '%s\n' "$status"
           version=$(printf '%s' "$status" | jq -r '.client.version // empty')
           protocol=$(printf '%s' "$status" | jq -r '.client.protocol // empty')
-          expected=$(bin/fm-tool.sh version herdr)
-          [ "$version" = "$expected" ] || {
-            echo "::error::expected exact Herdr pin $expected, got ${version:-<empty>}"
+          socket=$(printf '%s' "$status" | jq -r '.server.socket // empty')
+          [ "$version" = "$expected_herdr" ] || {
+            echo "::error::expected exact Herdr pin $expected_herdr, got ${version:-<empty>}"
             exit 1
           }
+          case "$socket" in
+            "$XDG_CONFIG_HOME/herdr/"*) ;;
+            *)
+              echo "::error::expected job-private Herdr socket under $XDG_CONFIG_HOME/herdr/, got ${socket:-<empty>}"
+              exit 1
+              ;;
+          esac
           case "$protocol" in
             ''|*[!0-9]*) echo "::error::could not read client protocol"; exit 1 ;;
           esac
@@ -444,28 +450,36 @@ jobs:
             echo "::error::herdr protocol $protocol is below the required floor 16"
             exit 1
           }
+          th_version=$("$FM_TREEHOUSE_BIN" --version 2>/dev/null | tr -d '[:space:]')
+          [ "$th_version" = "v$expected_treehouse" ] || [ "$th_version" = "$expected_treehouse" ] || {
+            echo "::error::expected exact Treehouse pin v$expected_treehouse, got ${th_version:-<empty>}"
+            exit 1
+          }
       - name: Start default Herdr session for fleet-state tripwire
         if: matrix.kind == 'herdr'
         run: |
           set -eu
           mkdir -p "$RUNNER_TEMP/fm-herdr"
-          nohup herdr server >"$RUNNER_TEMP/fm-herdr/default-server.log" 2>&1 &
+          expected_socket="$XDG_CONFIG_HOME/herdr/herdr.sock"
+          nohup "$FM_HERDR_BIN" server >"$RUNNER_TEMP/fm-herdr/default-server.log" 2>&1 &
           echo $! >"$RUNNER_TEMP/fm-herdr/default-server.pid"
           attempt=0
           while [ "$attempt" -lt 150 ]; do
-            running=$(herdr status --json 2>/dev/null | jq -r '.server.running // false' || echo false)
-            if [ "$running" = true ]; then
-              herdr session list --json | jq -e '
-                [.sessions[]? | select(.default == true and .name == "default" and .running == true)]
+            status=$("$FM_HERDR_BIN" status --json 2>/dev/null || true)
+            running=$(printf '%s' "$status" | jq -r '.server.running // false' 2>/dev/null || echo false)
+            socket=$(printf '%s' "$status" | jq -r '.server.socket // empty' 2>/dev/null || true)
+            if [ "$running" = true ] && [ "$socket" = "$expected_socket" ]; then
+              "$FM_HERDR_BIN" session list --json | jq -e --arg sock "$expected_socket" '
+                [.sessions[]? | select(.default == true and .name == "default" and .running == true and .socket_path == $sock)]
                 | length == 1
               ' >/dev/null
-              echo "default Herdr session is running"
+              echo "default Herdr session is running at $expected_socket"
               exit 0
             fi
             sleep 0.2
             attempt=$((attempt + 1))
           done
-          echo "::error::default Herdr server did not become ready"
+          echo "::error::default Herdr server did not become ready at $expected_socket"
           cat "$RUNNER_TEMP/fm-herdr/default-server.log" || true
           exit 1
       - name: Snapshot pre-suite Herdr sessions
@@ -486,6 +500,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/fm-test"
           bin/fm-test-run.sh --lane "$FM_HERDR_LANE" \
             --fail-on-gate-skip 'herdr not found' \
+            --fail-on-gate-skip 'treehouse not found' \
             --fail-on-gate-skip 'tasks-axi not found' \
             --json "$RUNNER_TEMP/fm-test/${FM_MATRIX_ARTIFACT}.json"
       - name: Cleanup job-owned Herdr lab sessions
@@ -493,11 +508,26 @@ jobs:
         if: always() && matrix.kind == 'herdr'
         run: |
           set -eu
-          bin/fm-herdr-ci-cleanup.sh teardown "$RUNNER_TEMP/fm-herdr/sessions-before.json" || {
-            echo "::warning::lab session cleanup reported a problem; see logs"
-            herdr session list --json || true
-            exit 1
-          }
+          if [ -z "${FM_HERDR_BIN:-}" ] || [ ! -x "${FM_HERDR_BIN:-}" ]; then
+            echo "FM_HERDR_BIN is not set to an executable binary; nothing started by this job to clean up"
+            exit 0
+          fi
+          cleanup_rc=0
+          if [ ! -f "$RUNNER_TEMP/fm-herdr/sessions-before.json" ]; then
+            echo "no pre-suite session snapshot recorded; skipping lab session teardown"
+          else
+            bin/fm-herdr-ci-cleanup.sh teardown "$RUNNER_TEMP/fm-herdr/sessions-before.json" || {
+              cleanup_rc=$?
+              echo "::warning::lab session cleanup reported a problem; see logs"
+              "$FM_HERDR_BIN" session list --json || true
+            }
+          fi
+          if [ -n "${XDG_CONFIG_HOME:-}" ] && [ -f "$RUNNER_TEMP/fm-herdr/default-server.pid" ]; then
+            case "$XDG_CONFIG_HOME" in
+              "$RUNNER_TEMP"/*) "$FM_HERDR_BIN" server stop >/dev/null 2>&1 || true ;;
+            esac
+          fi
+          exit "$cleanup_rc"
       - name: Upload Herdr timing and diagnostics
         if: always() && matrix.kind == 'herdr'
         uses: actions/upload-artifact@v4

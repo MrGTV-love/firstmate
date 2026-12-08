@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Behavior tests for the brief checks a fresh bin/fm-spawn.sh runs before any
 # endpoint exists: the task acceptance contract the brief's contract= line
-# names, its pin in the task record, the PR size budget, and the Reviewed task
+# names, its pin in the task record, and the Reviewed task
 # record line of a review brief. The delivery mode, promotion, and forge cases
 # live in tests/fm-task-delivery.test.sh; shared fixtures are in
 # tests/fm-task-delivery-helpers.sh.
@@ -34,7 +34,6 @@ EOF
     brief="$home/data/$id/brief.md"
     contract="$home/data/$id/contract.md"
     fill_task_subsections "$brief" "Fix the thing." "Keep it small."
-    fill_dod_placeholder "$brief" '{PR_SIZE_BUDGET}' 500
     assert_grep "contract=$contract" "$brief" "the $kind scaffold did not name its contract"
     spawn_contract() {
       rm -f "$home/data/$id/launch-brief.md"
@@ -211,7 +210,6 @@ EOF
   fm_test_contract "$contract"
   fill_task_subsections "$brief" $'Fix the thing.\ncontract='"$contract" \
     $'Keep it small.\n```\n## Definition Of Done (task)\ncontract='"$contract"$'\n```'
-  fill_dod_placeholder "$brief" '{PR_SIZE_BUDGET}' 500
   awk -v c="$home/data/$id/contract.md" '$0 == "contract=" c { next } { print }' "$brief" > "$brief.new"
   mv "$brief.new" "$brief"
   printf '\n## Notes\ncontract=%s\n' "$contract" >> "$brief"

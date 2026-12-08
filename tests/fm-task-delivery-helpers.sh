@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # Shared fixtures for the delivery-contract test groups:
-# tests/fm-task-delivery.test.sh, tests/fm-task-delivery-dod.test.sh, and
-# tests/fm-retired-spawn-brief-pr-size-budget.test.sh.
+# tests/fm-task-delivery.test.sh and tests/fm-task-delivery-dod.test.sh.
 # This file defines no test cases. Each fake home it builds carries a fake
 # `tmux` that exits non-zero, so a spawn that clears every brief and delivery
 # check still creates no window or worktree.

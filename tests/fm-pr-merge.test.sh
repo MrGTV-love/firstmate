@@ -3221,12 +3221,24 @@ test_auto_review_reads_the_definition_of_done_as_fm_dod_lib_does() {
       fenced-pointer)
         # An example pointer in a code fence names nothing, even when its target does not exist.
         auto_write_brief "$case_dir" "$(printf '### Mandatory items\n%s\n%stext\ncontract=%s\n%s' "$(auto_dod_item G1 'G1 fixture item.')" "\`\`\`" "$case_dir/home/data/missing-dod.md" "\`\`\`")" ;;
-      pointer) auto_dod_item P1 'Pointed criteria fixture.' > "$case_dir/home/data/adopted-contract.md"; auto_write_brief "$case_dir" "contract=$case_dir/home/data/adopted-contract.md" ;;
-      pinned-pointer) auto_dod_item P1 'Pinned criteria fixture.' > "$case_dir/home/data/pinned-contract.md"; auto_dod_item P2 'Moved criteria fixture.' > "$case_dir/home/data/moved-contract.md"
-        auto_write_brief "$case_dir" "contract=$case_dir/home/data/moved-contract.md"; printf 'contract=%s@0123\n' "$case_dir/home/data/pinned-contract.md" >> "$case_dir/state/task-x1.meta" ;;
-      outside-pointer) auto_dod_item X1 'Exact contract fixture.' > "$case_dir/home/data/dod/task-x1.md"; printf 'Outside the data directory.\n' > "$case_dir/outside-dod.md"; auto_write_brief "$case_dir" "contract=$case_dir/outside-dod.md" ;;
-      retired-dod-file) auto_dod_item X1 'Legacy criteria.' > "$case_dir/home/data/legacy-dod.md"; auto_write_brief "$case_dir" "DoD file: $case_dir/home/data/legacy-dod.md" ;;
-      dod-file-only) auto_dod_item X1 'Exact contract fixture.' > "$case_dir/home/data/dod/task-x1.md"; auto_write_brief "$case_dir" ;;
+      pointer)
+        auto_dod_item P1 'Pointed criteria fixture.' > "$case_dir/home/data/adopted-contract.md"
+        auto_write_brief "$case_dir" "contract=$case_dir/home/data/adopted-contract.md" ;;
+      pinned-pointer)
+        auto_dod_item P1 'Pinned criteria fixture.' > "$case_dir/home/data/pinned-contract.md"
+        auto_dod_item P2 'Moved criteria fixture.' > "$case_dir/home/data/moved-contract.md"
+        auto_write_brief "$case_dir" "contract=$case_dir/home/data/moved-contract.md"
+        printf 'contract=%s@0123\n' "$case_dir/home/data/pinned-contract.md" >> "$case_dir/state/task-x1.meta" ;;
+      outside-pointer)
+        auto_dod_item X1 'Exact contract fixture.' > "$case_dir/home/data/dod/task-x1.md"
+        printf 'Outside the data directory.\n' > "$case_dir/outside-dod.md"
+        auto_write_brief "$case_dir" "contract=$case_dir/outside-dod.md" ;;
+      retired-dod-file)
+        auto_dod_item L1 'Legacy criteria.' > "$case_dir/home/data/legacy-dod.md"
+        auto_write_brief "$case_dir" "DoD file: $case_dir/home/data/legacy-dod.md" ;;
+      dod-file-only)
+        auto_dod_item X1 'Exact contract fixture.' > "$case_dir/home/data/dod/task-x1.md"
+        auto_write_brief "$case_dir" ;;
     esac
     auto_step "$case_dir"; auto_wait "$case_dir"
     if [ "$scenario" = outside-pointer ] || [ "$scenario" = retired-dod-file ]; then
