@@ -61,7 +61,8 @@
 //             With --harness claude-proxy (TeamClaude wire injection) or --harness omp,
 //             full SKILL.md bodies are delivered inline without the 9,500-character hook cap.
 //             A skill refused at delivery is named, with its reason code, in a refused notice;
-//             skill_folder_unresolvable means the discovery folder could not be resolved.
+//             skill_folder_unresolvable means the discovery folder could not be resolved, and
+//             skill_folder_outside_authorized_roots that it resolves outside every authorized skill root.
 //
 // Exit codes: 0 on success/degraded/refused_source, 2 on turn_id conflict, 1 on usage/fatal error.
 
@@ -72,7 +73,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { fileURLToPath } from 'node:url';
-import { authorizeSkillFile, buildSkillIndex, DEFAULT_FM_ROOT } from './fm-skill-index.mjs';
+import { authorizeSkillFile, buildSkillIndex, DEFAULT_FM_ROOT, isInsideAuthorizedRoots } from './fm-skill-index.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -820,6 +821,10 @@ export async function selectTurn(req, opts = {}) {
           skillDir = fs.realpathSync(path.dirname(t.entry_path));
         } catch {
           refused.push({ name: t.name, reason: 'skill_folder_unresolvable' });
+          continue;
+        }
+        if (!isInsideAuthorizedRoots(skillDir, authorizedRoots)) {
+          refused.push({ name: t.name, reason: 'skill_folder_outside_authorized_roots' });
           continue;
         }
         const already = session.injected_skills[t.name];

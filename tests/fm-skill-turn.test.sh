@@ -941,6 +941,28 @@ try {
   assert.ok(namesFolder(secondMove.rendered_context, path.join(movedRoot, 'plain-folder')), secondMove.rendered_context);
   assert.ok(!namesFolder(secondMove.rendered_context, folderOf('plain-folder')), secondMove.rendered_context);
 
+  // 34. The folder a skill is delivered from must itself be inside an authorized skill root.
+  //     Invariant: a folder link that leads outside every root is never named as a base directory, even when
+  //       its SKILL.md links back inside one; a folder link into another authorized root still delivers.
+  //     Authority: the authorized-skill-root policy that already refuses a SKILL.md resolving outside the roots.
+  //     Boundary: the public select output (deliveries and rendered_context).
+  const linkRoot = path.join(TMP, 'folder-links');
+  const outsideDir = path.join(TMP, 'outside-every-root', 'escaping-folder');
+  writeSkill(linkRoot, '.shared-escape', 'name: escaping-folder\ndescription: Escaping folder procedure.', 'Run scripts/go.sh');
+  fs.mkdirSync(outsideDir, { recursive: true });
+  fs.symlinkSync(path.join(linkRoot, '.shared-escape', 'SKILL.md'), path.join(outsideDir, 'SKILL.md'));
+  fs.symlinkSync(outsideDir, path.join(linkRoot, 'escaping-folder'));
+  fs.symlinkSync(folderOf('plain-folder'), path.join(linkRoot, 'plain-folder'));
+  const linkArgs = (turn) => ['--session-id', `s-folder-link-${turn}`, '--turn-id', turn, '--workspace', REPO, '--harness', 'claude',
+    '--root', `links=${linkRoot}`, '--root', `folders=${folderRoot}`];
+  const escaping = await runWithRoots(linkArgs('ln1'), { prompt: '/escaping-folder' });
+  assert.deepEqual(escaping.deliveries, [], JSON.stringify(escaping.deliveries));
+  assert.match(escaping.rendered_context, /escaping-folder[\s\S]*skill_folder_outside_authorized_roots|skill_folder_outside_authorized_roots[\s\S]*escaping-folder/);
+  assert.ok(!namesFolder(escaping.rendered_context, outsideDir), escaping.rendered_context);
+  const inward = await runWithRoots(linkArgs('ln2'), { prompt: '/plain-folder' });
+  assert.deepEqual(inward.deliveries.map((d) => [d.name, d.mode]), [['plain-folder', 'inline']], JSON.stringify(inward.deliveries));
+  assert.ok(namesFolder(inward.rendered_context, folderOf('plain-folder')), inward.rendered_context);
+
   assert.deepEqual(scanLeftovers(), []);
   console.log('RESILIENCE_V4_ALL_OK');
 } finally {

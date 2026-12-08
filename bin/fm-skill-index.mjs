@@ -294,6 +294,15 @@ export function defaultSkillRoots({
   return withAuthorizedRealpaths(roots, { workspace, fmRoot, fmHome, homeDir });
 }
 
+/** True when an already-canonical path lies strictly inside one of the authorized skill directories. */
+export function isInsideAuthorizedRoots(real, authorizedRealRoots) {
+  return authorizedRealRoots.filter(Boolean).some((r) => {
+    let root;
+    try { root = fs.realpathSync(r); } catch { return false; }
+    return real.startsWith(root + path.sep);
+  });
+}
+
 /**
  * Narrow authorized-skill-root check used at BOTH index build time and delivery time.
  * Admits regular SKILL.md files and symlinks ONLY when the resolved canonical target:
@@ -321,14 +330,7 @@ export function authorizeSkillFile(entryPath, authorizedRealRoots, expectedRealp
   if (path.basename(real) !== 'SKILL.md') {
     return { ok: false, reason: `target_not_SKILL_md: ${real}` };
   }
-  const normalizedRoots = authorizedRealRoots
-    .filter(Boolean)
-    .map((r) => {
-      try { return fs.realpathSync(r); } catch { return null; }
-    })
-    .filter(Boolean);
-  const inAllowed = normalizedRoots.some((root) => real.startsWith(root + path.sep));
-  if (!inAllowed) {
+  if (!isInsideAuthorizedRoots(real, authorizedRealRoots)) {
     return { ok: false, reason: `target_outside_authorized_skill_roots: ${real}` };
   }
   if (expectedRealpath && real !== expectedRealpath) {
