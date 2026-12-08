@@ -355,8 +355,9 @@ test_spawn_ship_native_fallback_authors() {
         expect_code 1 "$rc" "one Claude PASS of the launch model must not verify a ship that may fall back to Claude: $out"
         assert_contains "$out" 'uncovered commit group ship, family anthropic,openai;' "the derived ship group names the launch and fallback families" ;;
       claude-opus-5-5:both)
-        expect_code 1 "$rc" "one Claude PASS must not cover the Claude fallback author: $out"
-        assert_contains "$out" 'uncovered commit group ship, family anthropic;' "the Claude fallback family needs a different-family read" ;;
+        # A partial own-family read still fails: tests/fm-pr-merge-mixed-family.test.sh covers it.
+        expect_code 0 "$rc" "a whole-PR Claude PASS covers the Claude fallback author of a mixed ship: $out"
+        assert_contains "$out" 'reviewed by an authoring family (anthropic)' "the Claude read of its own fallback commits is reported as a fact" ;;
       *) expect_code 0 "$rc" "reads from both families must verify the launch and fallback authors: $out" ;;
     esac
   done

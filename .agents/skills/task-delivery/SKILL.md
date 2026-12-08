@@ -18,11 +18,11 @@ The four stages are:
    Before pushing, grep all callers and tests for any changed contract, signature, key, or message string so fail-fast CI is never used as a one-test-at-a-time finder.
    Run `bin/fm-prepush-check.sh` and only the touched test scripts via `bin/fm-test-run.sh` (never broad local sweeps), then push and open a non-draft PR (`<= 40` lines in the body) immediately.
 2. **Stage 2 - Parallel PR CI and read-only cross-family review.**
-   Launch read-only cross-family review immediately on PR open in parallel with PR CI, never waiting for CI to turn green first.
+   Launch read-only cross-family review immediately on PR open in parallel with PR CI, never waiting for CI to turn green first (`bin/fm-review-record.py`'s header owns the family rule, including the [mixed-family relaxation](../../../docs/configuration.md#mixed-family-prs)).
    After a `FAIL`, re-review follows [the rubric's scoped delta-closure rules](../../../docs/review-rubric.md) (check only prior open finding IDs plus the incremental fix diff).
    On an attempt-1 unrelated CI flake, run `gh run rerun <run-id> --failed` once on the same SHA without pushing a new commit or triggering a re-review.
 3. **Stage 3 - Atomic merge on green.**
-   Follow [Ship landing](../ship-landing/SKILL.md) to merge via `bin/fm-pr-merge.sh` once required CI checks are green and an exact-head cross-family `PASS` is recorded.
+   Follow [Ship landing](../ship-landing/SKILL.md) to merge via `bin/fm-pr-merge.sh` once required CI checks are green and an exact-head qualifying `PASS` is recorded.
 4. **Stage 4 - Teardown and parallel throughput.**
    Tear down landed copies promptly and fan out independent work across parallel worktrees instead of sitting idle on one PR's CI timer.
 

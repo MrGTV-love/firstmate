@@ -118,7 +118,7 @@ Each effective `FM_HOME` contains private operational directories.
 - Per-task steering-inbox records under `state/<id>.inbox/` (`bin/fm-task-inbox-lib.sh`).
 - The dated open-work ledger `state/open-loops.json`, published by `bin/fm-open-loops.sh --heartbeat`.
 - The heartbeat guard-workaround report `state/.guard-workarounds-next`, written by `bin/fm-watch.sh` as file output only; no wake presents it.
-- The append-only review-verdict and captain-word ledger `state/review-records.jsonl`, written only by `bin/fm-review-record.py`, whose header owns author-evidence derivation, pipeline-only unknown-family relief, named-group coverage, and its format; see [Unrecorded pipeline author families](#unrecorded-pipeline-author-families) for the gate's harm-model reassessment.
+- The append-only review-verdict and captain-word ledger `state/review-records.jsonl`, written only by `bin/fm-review-record.py`, whose header owns author-evidence derivation, pipeline-only unknown-family relief, mixed-family coverage, named-group coverage, and its format; see [Unrecorded pipeline author families](#unrecorded-pipeline-author-families) and [Mixed-family PRs](#mixed-family-prs) for the gate's harm-model reassessments.
 - The append-only launch author history `state/<id>.launch-models`, published by `bin/fm-spawn.sh`, whose header owns its format and relaunch behavior.
 - The append-only refusal friction ledger `state/friction.jsonl`, written only by `bin/fm-friction-ledger.py`; [Friction ledger](#friction-ledger) owns its schema and privacy contract.
 - The conditional-read ETag cache `state/gh-rest-cache/` and the last-seen GitHub quota buckets `state/gh-ratelimit.<resource>.json`, both owned by `bin/fm-gh-rest.sh`.
@@ -164,6 +164,31 @@ That record is short-lived and is not an archive: the merge poll in `bin/fm-watc
 A portable authenticated run-author evidence carrier needs a separate producer, transfer, trust and replay contract and is not provided by this relief.
 The regressions are [`tests/fm-review-record.test.sh`](../tests/fm-review-record.test.sh) and [`tests/fm-pr-merge.test.sh`](../tests/fm-pr-merge.test.sh).
 
+### Mixed-family PRs
+
+[`bin/fm-review-record.py`](../bin/fm-review-record.py)'s header and `--help` own the rule; this section owns its harm-model reassessment.
+A known author family F is covered by an exact-head PASS from a reader of another family that read F's group.
+On a PR whose derived author groups together hold two or more known families, F is also covered by an exact-head PASS from a reader of family F, but only when that PASS read the whole PR: its covered groups are `all`, or name every current group.
+A same-family PASS that read only part of the PR covers nothing for its own family, even when it also read another family's group.
+Typed author declarations never make a PR mixed, a PR built by one known family keeps the different-family rule, and unknown families keep the two-reader rule and the [unrecorded pipeline relief](#unrecorded-pipeline-author-families).
+The [in-gate `no-mistakes` certification](#in-gate-no-mistakes-review-certification) passes through the same coverage, so both merge paths change together.
+The owner approved this relaxation on 2026-12-06: family separation stays best practice, but it is never the reason a PR goes unreviewed.
+
+#### Guard harm-model reassessment
+
+The guarded harm is a model approving its own family's work with no other family reading it.
+Before this change a PR built by two families needed a third family or two complementary reads, so a home whose reader pool lacked a third family left many such PRs waiting for a person, even when the second family only made `no-mistakes` pipeline fixes.
+When author family X covers its own commits, its PASS read the whole PR, so every other family's commits got an outside read in that same review and only X's own commits got a same-family read.
+A same-family read of part of the PR never covers its own family, so two families that each read only their own group leave both owed, and on a three-family PR a family that read its own group and one other still owes its own.
+The residual case is a family-specific blind spot in X's own commits that no other family reads, because X was the only reader.
+The verifier cannot know which readers were available, so it never decides that.
+[`bin/fm-pr-auto-review.py`](../bin/fm-pr-auto-review.py)'s reader preference is the only place availability is decided: a reader outside every author family first, then one outside every ship family, and any known family only when neither is left, in the `prefer_outside` order that `bin/fm-review-record.py plan` names.
+The verifier records the outcome instead: whenever the rule was needed to cover a family in any window it checks, it prints `reviewed by an authoring family (<families>)` on any accepted basis, and `bin/fm-pr-merge.sh` writes that fact into the merge-authority record after `pipeline author family not recorded`, with the short record lifetime described above.
+Exact-head binding, report validation, the trigger answers and every forge check are unchanged.
+An exact-head FAIL still stands until PASS reads at that head appended after it cover every group it read, and that coverage is this same rule, so on a mixed PR a later whole-PR read by an author family can clear it.
+The owner accepted that residual risk when approving the relaxation.
+The regressions are `test_derived_author_coverage` in [`tests/fm-pr-merge.test.sh`](../tests/fm-pr-merge.test.sh), including the control that a PR built by one family and read only by that family is still refused, and the FAIL-clearing, merge-record and reader-order cases in [`tests/fm-pr-merge-mixed-family.test.sh`](../tests/fm-pr-merge-mixed-family.test.sh).
+
 ### Review carry-over across a base update
 
 The landing gate accepts an independent PASS only at the PR's live head, so taking in a newer base used to discard every read even when the PR's own change did not move.
@@ -207,7 +232,7 @@ System configuration and system attributes are removed but not exercised, becaus
 ### In-gate no-mistakes review certification
 
 [`bin/fm-review-record.py`](../bin/fm-review-record.py)'s header owns in-gate `no-mistakes` review certification and reader/writer attribution.
-`bin/fm-review-record.py verify` accepts a passed, unoverridden cross-family `no-mistakes` run whose `reviewed_tree` matches the live PR head's tree (or its clean base-branch merge tree) without a separate post-PR review; the header owns every condition and fail-closed case.
+`bin/fm-review-record.py verify` accepts a passed, unoverridden `no-mistakes` run whose reader the same family coverage counts (see [Mixed-family PRs](#mixed-family-prs)) and whose `reviewed_tree` matches the live PR head's tree (or its clean base-branch merge tree) without a separate post-PR review; the header owns every condition and fail-closed case.
 
 #### Guard harm-model reassessment
 
@@ -656,7 +681,7 @@ The compatibility helper `fm_backend_agent_alive` continues to collapse those de
 
 - A herdr spawn additionally version-gates against the installed `herdr` binary's protocol and requires `jq` and `python3`, refusing loudly on an incompatible or missing installation.
 
-- A zellij spawn additionally version-gates against the installed `zellij` binary's version and requires `jq`, refusing loudly when either is missing or the version is older than 0.44.
+- A zellij spawn additionally version-gates against the installed `zellij` binary's version and requires `jq`, refusing loudly when either is missing or the version is older than the `zellij` floor in `bin/fm-tools.tsv`.
 
 - A cmux spawn additionally version-gates against the installed `cmux` binary's version, requires `jq`, and requires the control socket to be reachable and accessible (see [`docs/cmux-backend.md`](cmux-backend.md) "Setup" for the one-time socket-access configuration this needs; Automation mode is the recommended socket control mode, with Password mode supported via `config/cmux-socket-password`), refusing loudly and non-retryably on a `cmuxOnly`/unauthenticated socket.
 
@@ -3104,7 +3129,9 @@ The merge poll is a static program that prints only `merged`, so it makes no req
 **What is read, and by whom**
 
 - Reader models come from the single rule in `config/crew-dispatch.json` whose `when` starts with `Isolated independent quality review`: its `use` entries in order, then its `fallback` entries.
-- A model covers every uncovered known author family but its own, and the model covering most is taken, rule order breaking a tie.
+- Which models can count toward an owed read comes only from `bin/fm-review-record.py plan`: for each owed known author family, `known_reader_outside` names the families a reader must lie outside for its whole-PR read to cover that family, which is the family itself on a PR one known family built and none on a mixed PR.
+  The reader is chosen in the `prefer_outside` order that `bin/fm-review-record.py plan` names: first a model outside every author family, then one outside every ship family, then any model that covers an owed read; within one step the model covering most is taken, rule order breaking a tie.
+  A PR built by two or more known families therefore gets one read, by an author family only when no outside model is left; see [Mixed-family PRs](#mixed-family-prs).
 - Uncovered families come from `bin/fm-review-record.py plan`, which applies the verifier's own coverage rule to the author groups derived from the exact head.
 - An uncovered unknown author family is read too: `plan` names, for that group, the families a known reader must lie outside. Under the one-reader relief for an unrecorded pipeline family that is every ship family, so one read covers it; any other unknown group gets reads from two different known families, one at a time.
 - A model whose read failed without a usable report, or whose runner exited nonzero even though it left a report, is not asked again for that head; none left records `no eligible reader`, and an unknown group no known reader can count toward records `author family unknown`, each once per head. A reported FAIL from a runner that then exited nonzero still ends the head at `fail`.
@@ -3118,7 +3145,8 @@ The merge poll is a static program that prints only `merged`, so it makes no req
 
 - The raw first line is exactly `VERDICT: <PASS|FAIL|INCOMPLETE> head=<head>` for the requested head, the rule `fm-review-record.py review` applies, and the last line repeats the verdict word.
 - Each fact stands on its own line that names it, followed by `yes` or `no`: `loosens a deny or allow list`, `widens what a guard permits`, `touches customer data, billing or spend`.
-- A PASS missing a fact, naming another head, from a reader whose family covers no author group, or one that cannot be recorded is not recorded and burns that reader for the head.
+- A PASS missing a fact, naming another head, or one that cannot be recorded is not recorded and burns that reader for the head.
+  A usable PASS is recorded against every author group, because the reader read the whole diff, and the lane never judges its family: when `plan` then still owes every read it owed before, the reader is burned for the head.
 - A FAIL from any reader is recorded as FAIL against every group it read; a FAIL that cannot be recorded still ends the head at `fail`. An INCOMPLETE is held and never recorded as PASS, and each tells Main through a check wake with the report path.
 - The runner asks the reader for one line exactly `Protected class: yes - <why>` or `Protected class: no - <why>`. `yes`, a missing line or a malformed one holds the merge and wakes Main; only `no` lets a covering PASS merge. `protected=<class>[,<class>]` in the task meta also holds it with that class named.
 - The decision counts every review recorded for the exact head (for a carried PASS, the head it was carried from), whoever recorded it and in whatever order: a yes, a missing or malformed answer, a report that is gone or changed since it was recorded, and a history that cannot be read each hold, and a later `no` never clears an earlier answer.
@@ -3286,7 +3314,7 @@ No common measurable component escalates, and equal composite scores use spendPr
 The output exposes the unrounded quota score, normalized parts, base weights, comparison components, and every assessed candidate.
 These weights are inspectable routing policy, not calibrated forecasts of task success; live task replay belongs in private evaluation evidence.
 
-The [shared quota library](../bin/fm-quota-axi-lib.sh) owns the minimum compatible quota-axi version in `FM_QUOTA_AXI_MIN`, accepts schema 5 and schema 6, and implements the [account-matching contract](../.agents/skills/quota-array-dispatch/SKILL.md#1-eligibility).
+The [shared quota library](../bin/fm-quota-axi-lib.sh) reads the minimum compatible `quota-axi` version from `bin/fm-tools.tsv` into `FM_QUOTA_AXI_MIN`, accepts schema 5 and schema 6, and implements the [account-matching contract](../.agents/skills/quota-array-dispatch/SKILL.md#1-eligibility).
 The resolver checks `quota-axi --version` before taking its one JSON snapshot; an older, unreadable, or unparseable version produces a named `error` requiring that minimum, never a ranking based on incompatible output.
 
 - An expanded provider with no matching account row leaves the candidate eligible but unranked.
@@ -3954,13 +3982,13 @@ Every home requires:
   Worker skill selection capability-checks imports of its vendored TypeScript client; unsupported TypeScript loading is a runtime prerequisite, while other import failures report a client-loading error.
 - gh, with GitHub authentication through `gh auth login`.
 - python3, because every ship and scout brief scaffold binds its project through `bin/fm-dispatch-project.py`.
-- no-mistakes v1.46.0 or newer.
+- Compatible `no-mistakes`, meeting the `no-mistakes` floor in `bin/fm-tools.tsv`.
 - Compatible gh-axi.
 - chrome-devtools-axi.
 - Compatible tasks-axi, as specified in "Backlog backend" above.
 - Compatible quota-axi.
 
-[`bin/fm-bootstrap.sh`](../bin/fm-bootstrap.sh) owns the axi-family floor policy and the gh-axi and lavish-axi floors, while [`bin/fm-tasks-axi-lib.sh`](../bin/fm-tasks-axi-lib.sh) and [`bin/fm-quota-axi-lib.sh`](../bin/fm-quota-axi-lib.sh) hold their own tools' floor constants.
+[`bin/fm-tools.tsv`](../bin/fm-tools.tsv) owns the numeric version floors, [`bin/fm-bootstrap.sh`](../bin/fm-bootstrap.sh) owns the axi-family floor policy, and [`bin/fm-tasks-axi-lib.sh`](../bin/fm-tasks-axi-lib.sh) owns the `tasks-axi` feature probes.
 This section is the single owner of that universal toolchain list; backend guides' prerequisites point here and add only their backend-specific tools.
 
 In that list, no-mistakes runs the validation pipeline, gh-axi and chrome-devtools-axi cover GitHub and browser operations, and tasks-axi plus quota-axi back backlog mutations and quota-aware array dispatch.
@@ -3999,7 +4027,7 @@ A herdr, zellij, or cmux home is therefore never told `tmux` is missing, and the
 
 - An absent or incompatible `tasks-axi` reports `MISSING: tasks-axi (install: npm install -g tasks-axi)`; when `config/backlog-backend` is not `manual`, a home with a configured non-markdown adapter or a markdown backlog refuses lifecycle mutation until compatible `tasks-axi` is on `PATH`, while a manual-backend home keeps its backlog hand-edited.
 - An absent or incompatible `gh-axi` reports `MISSING: gh-axi (install: npm install -g gh-axi && gh-axi setup hooks)`.
-- An absent or board-incompatible `lavish-axi` reports `PRESENTATION_UNAVAILABLE` with the 0.1.77 compatibility floor, install command, and explicit text fallback; compatible versions below 0.1.80 retain legacy board replies and report an upgrade recommendation for synchronous acceptance, while [`bootstrap-diagnostics`](../.agents/skills/bootstrap-diagnostics/SKILL.md) owns diagnostic handling.
+- An absent or board-incompatible `lavish-axi` reports `PRESENTATION_UNAVAILABLE` with the `lavish-axi-board` compatibility floor from `bin/fm-tools.tsv`, install command, and explicit text fallback; compatible versions below the `lavish-axi` floor in `bin/fm-tools.tsv` retain legacy board replies and report an upgrade recommendation for synchronous acceptance, while [`bootstrap-diagnostics`](../.agents/skills/bootstrap-diagnostics/SKILL.md) owns diagnostic handling.
 - An absent or too-old `quota-axi` reports `MISSING: quota-axi (install: npm install -g quota-axi)`; firstmate cannot resolve a profile array without a compatible binary.
 - When a required tool, including the feature-specific `curl` and `jq` above, fails `PATH` lookup but an executable regular file exists at `~/.local/bin/<tool>`, bootstrap reports `PATH_MISSING` with the directory to add instead of an install line.
   Bootstrap never runs that copy or changes `PATH`, and the dependency is not ready until a rerun finds it on `PATH` and passes the normal version and capability checks; `bin/fm-bootstrap.sh`'s header owns the line format.
@@ -4951,7 +4979,7 @@ Re-arm acknowledges that round and registers the next listener: the board is arm
 
 Re-arm never acquires, releases, or hands off the source claim.
 It may carry `--agent-reply-file <path>`.
-With lavish-axi 0.1.80 or newer, the reply is posted through `lavish-axi reply` under the source lock only after the arm passes its endpoint, ownership, and pending-round checks, and the server's acceptance is awaited before the listener is registered or armed.
+With `lavish-axi` meeting the `lavish-axi` floor in `bin/fm-tools.tsv`, the reply is posted through `lavish-axi reply` under the source lock only after the arm passes its endpoint, ownership, and pending-round checks, and the server's acceptance is awaited before the listener is registered or armed.
 An arm refused for endpoint, ownership, or pending-round eligibility never posts the reply, and a failed or timed-out reply stops the arm before it registers a listener or acknowledges the round, so the worker cannot hand the board back as ready and can retry the same arm.
 If Lavish accepts the reply but the local registration then fails, retrying the arm posts that reply again; this rare duplicate is a known, benign limitation.
 
@@ -4959,7 +4987,7 @@ Older compatible Lavish versions keep the prior behavior: the reply is staged in
 That compatibility path does not provide the synchronous handoff guarantee: a crash after the listener consumes its staged reply but before its poll posts it can lose that round's reply.
 Only a version probe that confirms an older compatible release selects that path.
 When `lavish-axi` is missing, its version cannot be read, or it is below the board floor, a reply-carrying arm fails without posting or registering a new listener; the worker's original reply file remains available for retry.
-The Lavish version floors and feature probe are owned by `bin/fm-bootstrap.sh`.
+The Lavish version floors live in `bin/fm-tools.tsv`, and `bin/fm-bootstrap.sh` owns the three-way compatibility probe.
 
 **Deliver feedback to the worker**
 
@@ -5411,7 +5439,7 @@ FM_IDLE_REAP_TEARDOWN_STALL_SECS=900   # no-output/no-process-tree-CPU seconds a
 FM_IDLE_JANITOR=1   # any value other than 1 stops bin/fm-idle-session-reap.sh reap from releasing aged pre-landing idle sessions after landed teardown
 FM_IDLE_JANITOR_GRACE_SECS=1800   # minimum idle seconds after terminal done and latest .busy-state update before Stage 1 exit; invalid values and values below 1800 use 1800
 FM_IDLE_JANITOR_BUDGET=3   # maximum tasks eligible for pre-landing janitor release per reap sweep; invalid values use 3
-FM_IDLE_JANITOR_CLOSE_PANE=1   # any value other than 1 stops only the agent in Stage 1 and leaves the shell pane open; 1 also closes a Herdr pane in Stage 2 once only its own shell is left, waiting for input on the pane terminal; the shell must be an interactive or login shell without `-c` or a script argument, in the terminal foreground, with every open numbered descriptor on that terminal and no child process, and a failed final proof vetoes every close step (the operating system cannot tell an interactive prompt from an interactive builtin `read` on the same terminal, so that one case counts as idle); panes holding a `treehouse get` subshell and all tmux windows are kept
+FM_IDLE_JANITOR_CLOSE_PANE=1   # any value other than 1 stops only the agent in Stage 1 and leaves the shell pane open; 1 also closes a Herdr pane in Stage 2 once only its own shell is left, waiting for input on the pane terminal; the shell must be an interactive or login shell without `-c` or a script argument, in the terminal foreground, with every open numbered descriptor on that terminal and no child process, and a failed final proof vetoes every close step (the operating system cannot tell an interactive prompt from an interactive builtin `read` on the same terminal, so that one case counts as idle); panes with any non-shell child process and all tmux windows are kept
 FM_IDLE_JANITOR_CONTROL_TIMEOUT=60   # no-output/no-process-tree-CPU seconds after which one Stage 1 control exit is stopped; invalid values, zero, and leading-zero values use 60
 FM_IDLE_JANITOR_CONTROL_BIN=   # test seam: the control command the janitor runs instead of bin/fm-control.sh
 FM_MERGE_PRUNE=1   # 0 stops bin/fm-merge-prune.sh from arming a pool-copy prune after a verified merge (see "Pool-copy prune after a merge"); anything else leaves it on

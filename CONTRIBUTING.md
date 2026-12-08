@@ -1,7 +1,6 @@
 # Contributing
 
 Thanks for wanting to contribute.
-
 ## Workflow
 
 1. Fork or clone the repository and create a feature branch in an isolated worktree from `origin/main`.

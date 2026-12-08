@@ -506,8 +506,19 @@ SH
   cat > "$fakebin/treehouse" <<SH
 #!/usr/bin/env bash
 [ "\${1:-}" != pool-dir ] || { printf '%s\n' '$dir/treehouse-pool'; exit 0; }
-[ "\${1:-}" = get ] || exit 0
-exec -a treehouse '$dir/launcher/treehouse' '$dir/launcher/get.sh'
+if [ "\${1:-}" = get ]; then
+  for a in "\$@"; do
+    case "\$a" in
+      --help|-h)
+        printf 'Usage:\n  treehouse get [flags]\nFlags:\n  --lease\n  --lease-holder string\n'
+        exit 0
+        ;;
+    esac
+  done
+  printf '%s\n' '$wt'
+  exit 0
+fi
+exit 0
 SH
   chmod +x "$fakebin/treehouse"
   env -i HOME="$home/user-home" PATH="$fakebin:$PATH" TERM=xterm \
