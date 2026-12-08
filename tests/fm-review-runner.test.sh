@@ -472,8 +472,8 @@ rr_split_dod() {  # <case_dir> <split> <LIVE tier text>: G1 and LIVE in two Defi
     inline-implicit)  # G1 in the brief's own section, LIVE in data/dod/<task>.md
       auto_write_brief "$1" "$(rr_tiered_item G1 mandatory)"
       rr_tiered_item LIVE "$3" > "$dod" ;;
-    named-implicit)  # LIVE in the file the brief's `DoD file:` line names, G1 in data/dod/<task>.md
-      auto_write_brief "$1" "DoD file: $named"
+    named-implicit)  # LIVE in the file the brief's `contract=` line names, G1 in data/dod/<task>.md
+      auto_write_brief "$1" "contract=$named"
       rr_tiered_item LIVE "$3" > "$named"
       rr_tiered_item G1 mandatory > "$dod" ;;
   esac

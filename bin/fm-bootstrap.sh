@@ -903,8 +903,22 @@ GH_AXI_MIN=0.1.29
 LAVISH_AXI_MIN=0.1.80
 LAVISH_AXI_BOARD_MIN=0.1.77
 
+treehouse_bin() {
+  printf '%s' "${FM_TREEHOUSE_BIN:-treehouse}"
+}
+
+treehouse_available() {
+  if [ -n "${FM_TREEHOUSE_BIN:-}" ]; then
+    [ -x "$FM_TREEHOUSE_BIN" ]
+  else
+    command -v treehouse >/dev/null 2>&1
+  fi
+}
+
 treehouse_supports_lease() {
-  grep -Eq '(^|[^[:alnum:]_-])--lease([^[:alnum:]_-]|$)' < <(treehouse get --help 2>&1)
+  local bin
+  bin=$(treehouse_bin)
+  grep -Eq '(^|[^[:alnum:]_-])--lease([^[:alnum:]_-]|$)' < <("$bin" get --help 2>&1)
 }
 
 # Shared semantic-version floor for the tool gates below. A version string that
@@ -1570,13 +1584,17 @@ detect_local_tools() {
   for t in $COMMON_TOOLS; do
     # A tool the backend delta also lists (Herdr's python3) was checked above.
     fm_backend_list_contains "$BACKEND_TOOLS" "$t" && continue
-    command -v "$t" >/dev/null || missing_tool_diagnostic "$t"
+    if [ "$t" = tasks-axi ]; then
+      fm_tasks_axi_resolved_bin >/dev/null 2>&1 || missing_tool_diagnostic "$t"
+    else
+      command -v "$t" >/dev/null || missing_tool_diagnostic "$t"
+    fi
   done
   # The treehouse lease-support upgrade check is only relevant when the resolved
   # backend actually requires treehouse (every backend except orca, which owns its
   # own worktrees); an orca home must not be told to upgrade a provider it never uses.
   if fm_backend_list_contains "$TOOLS" treehouse \
-    && command -v treehouse >/dev/null 2>&1 && ! treehouse_supports_lease; then
+    && treehouse_available && ! treehouse_supports_lease; then
     echo "MISSING: treehouse (install: $(install_cmd treehouse))"
   fi
   if command -v no-mistakes >/dev/null 2>&1 && ! tool_version_at_least no-mistakes "$NO_MISTAKES_MIN"; then
@@ -1593,7 +1611,7 @@ detect_local_tools() {
   if command -v quota-axi >/dev/null 2>&1 && ! fm_quota_axi_compatible; then
     echo "MISSING: quota-axi (install: $(install_cmd quota-axi))"
   fi
-  if command -v tasks-axi >/dev/null 2>&1 && ! fm_tasks_axi_compatible; then
+  if fm_tasks_axi_resolved_bin >/dev/null 2>&1 && ! fm_tasks_axi_compatible; then
     echo "MISSING: tasks-axi (install: $(install_cmd tasks-axi))"
   fi
 }

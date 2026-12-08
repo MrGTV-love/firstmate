@@ -3,7 +3,7 @@
 
 write_brief() {  # <home> <id>
   mkdir -p "$1/data/$2"
-  cat > "$1/data/$2/brief.md" <<EOF
+  fm_test_brief "$1/data/$2/brief.md" <<EOF
 # Task
 ## Captain's intent
 Run the project's heavy suite for $2.

@@ -142,7 +142,7 @@ make_spawn_case() {
   wt="$case_dir/wt"
   fakebin=$(make_rovo_fakebin "$case_dir/fake")
   mkdir -p "$home/data/$id" "$home/projects" "$home/state" "$home/config"
-  cat > "$home/data/$id/brief.md" <<'EOF'
+  fm_test_brief "$home/data/$id/brief.md" <<'EOF'
 # Task
 ## Captain's intent
 Exercise Rovo dispatch.

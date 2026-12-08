@@ -872,7 +872,7 @@ if ($mode eq 'select') {
     my %changed;
     while (<STDIN>) { chomp; s{^\./}{}; $changed{$_} = 1; }
     push @source_candidates, keys %changed;
-    my $policy_changed = grep { $changed{$_} } qw(bin/fm-lint.sh bin/fm-lint-cache.pl);
+    my $policy_changed = grep { $changed{$_} } qw(bin/fm-lint.sh bin/fm-lint-cache.pl bin/fm-tools.tsv bin/fm-tools-lib.sh);
     my (%selected, %closures, %static_closures, %inputs);
     for my $path (@inventory) {
         my (%static_seen, %all_seen);

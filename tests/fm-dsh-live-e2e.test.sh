@@ -85,7 +85,7 @@ wait_rendered() {
 for KIND in ship scout; do
   ID="dsh-$KIND-$$"
   mkdir -p "$HOME_ROOT/data/$ID"
-  cat > "$HOME_ROOT/data/$ID/brief.md" <<EOF
+  fm_test_brief "$HOME_ROOT/data/$ID/brief.md" <<EOF
 # Task
 ## Captain's intent
 Prove a tiny interactive DeepSeek $KIND lifecycle without changing files.

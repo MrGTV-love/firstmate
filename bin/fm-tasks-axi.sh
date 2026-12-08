@@ -171,7 +171,8 @@ for arg in "$@"; do
   esac
 done
 
-command -v tasks-axi >/dev/null 2>&1 || fail "tasks-axi is not on PATH; run bin/fm-bootstrap.sh for the install command"
+TASKS_AXI_BIN=$(fm_tasks_axi_resolved_bin) \
+  || fail "tasks-axi is not available ($(fm_tasks_axi_bin)); run bin/fm-bootstrap.sh for the install command"
 
 parse_task_mutation() {
   local tokens=("$@") i=0 expect='' token bounded=0
@@ -362,7 +363,7 @@ cd "$FM_BACKLOG_AXI_ROOT" || fail "cannot enter the backlog root $FM_BACKLOG_AXI
 case "${1:-}" in
   show|view|list)
     set -o pipefail
-    tasks-axi ${ARGS[@]+"${ARGS[@]}"} | fm_hold_reason_decode_stream
+    "$TASKS_AXI_BIN" ${ARGS[@]+"${ARGS[@]}"} | fm_hold_reason_decode_stream
     exit $?
     ;;
 esac
@@ -370,7 +371,7 @@ case "$TASK_COMMAND" in
   reopen|start)
     if [ "$TASK_CONTROL_LOCK_HELD" = 1 ]; then
       if [ "$TASK_COMMAND" = start ]; then target_state=in_flight; else target_state=queued; fi
-      fm_backlog_new_work_transition "$DATA" "$TASK_ID" "$target_state" tasks-axi "${ARGS[@]}"
+      fm_backlog_new_work_transition "$DATA" "$TASK_ID" "$target_state" "$TASKS_AXI_BIN" "${ARGS[@]}"
       result=$?
       if [ "$result" -ne 0 ] && [ -n "$FM_BACKLOG_TRANSITION_ERROR" ]; then
         printf 'fm-tasks-axi: %s\n' "$FM_BACKLOG_TRANSITION_ERROR" >&2
@@ -409,7 +410,7 @@ ledger_task_filed() {  # <captured-stdout-file>
 case "$TASK_COMMAND" in
   add|create)
     if [ -e "${FM_CONFIG_OVERRIDE:-$FM_HOME/config}/fleet-ledger" ] && add_out=$(mktemp "${TMPDIR:-/tmp}/fm-tasks-axi-add.XXXXXX" 2>/dev/null); then
-      tasks-axi ${ARGS[@]+"${ARGS[@]}"} > "$add_out"
+      "$TASKS_AXI_BIN" ${ARGS[@]+"${ARGS[@]}"} > "$add_out"
       add_status=$?
       cat -- "$add_out"
       [ "$add_status" -ne 0 ] || ledger_task_filed "$add_out" || true
@@ -419,7 +420,7 @@ case "$TASK_COMMAND" in
     ;;
 esac
 if [ "$TASK_CONTROL_LOCK_HELD" = 1 ]; then
-  tasks-axi ${ARGS[@]+"${ARGS[@]}"}
+  "$TASKS_AXI_BIN" ${ARGS[@]+"${ARGS[@]}"}
   task_status=$?
   [ "$task_status" -ne 0 ] || [ "${#LEDGER_CLOSE_ARGS[@]}" -eq 0 ] \
     || fm_backlog_ledger_closed "$task_state" "${FM_CONFIG_OVERRIDE:-$FM_HOME/config}" "$TASK_ID" "${LEDGER_CLOSE_ARGS[@]}"
@@ -448,7 +449,7 @@ if [ "$pf_form" != 1 ]; then
       "$pf_name" "${pf_id:-its item}" "${pf_id:-it}" "${TMPDIR:-/tmp}" >&2
     exit 1
   fi
-  tasks-axi ${ARGS[@]+"${ARGS[@]}"} > "$pf_out"
+  "$TASKS_AXI_BIN" ${ARGS[@]+"${ARGS[@]}"} > "$pf_out"
   pf_status=$?
   # Main 1875 F8: the replay of the kept output is checked. When it fails, the caller may hold
   # cut output (a JSON caller, invalid JSON), so the wrapper says the completion's own status
@@ -500,4 +501,4 @@ if [ "$pf_form" != 1 ]; then
   [ "$pf_replay" -eq 0 ] || exit 1
   exit "$pf_status"
 fi
-exec tasks-axi ${ARGS[@]+"${ARGS[@]}"}
+exec "$TASKS_AXI_BIN" ${ARGS[@]+"${ARGS[@]}"}

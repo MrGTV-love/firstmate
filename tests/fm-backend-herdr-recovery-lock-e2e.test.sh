@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
+unset FM_TASKS_AXI_BIN
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
-for tool in herdr jq python3 lsof tasks-axi; do
-  command -v "$tool" >/dev/null || { echo "skip: $tool not found"; exit 0; }
-done
 # shellcheck source=tests/herdr-test-safety.sh
 . "$ROOT/tests/herdr-test-safety.sh"
+REAL_HERDR=$(fm_test_herdr_bin 2>/dev/null) || { echo "skip: herdr not found"; exit 0; }
+for tool in jq python3 lsof tasks-axi; do
+  command -v "$tool" >/dev/null || { echo "skip: $tool not found"; exit 0; }
+done
 herdr_forget_inherited_pane
 HERDR_LAB_HELPER=${HERDR_LAB_HELPER:-$ROOT/bin/fm-herdr-lab.sh}
 LAB_HOME_HELPER=${LAB_HOME_HELPER:-$ROOT/bin/fm-lab-home.sh}
@@ -22,7 +24,7 @@ HERDR_ORIGINAL_PATH=$PATH
 HERDR_LAB_SESSION=$("$HERDR_LAB_HELPER" name recovery-lock)
 RECOVERY="$HERDR_LAB_SESSION-recovery"
 FRESH="$HERDR_LAB_SESSION-fresh"
-export HERDR_LAB_HELPER HERDR_LAB_SESSION HERDR_ORIGINAL_PATH TEST_DIR
+export HERDR_LAB_HELPER HERDR_LAB_SESSION HERDR_ORIGINAL_PATH TEST_DIR REAL_HERDR
 export HERDR_SESSION=$HERDR_LAB_SESSION
 LANES='primary bravo fresh abort late doomed owned-conclude owned-reap wrong-conclude wrong-reap recover-conclude recover-reap abort-conclude abort-reap fresh-conclude fresh-reap forced-parent forced-nested forced-child recover-forced abort-forced fresh-forced'
 PRIMARY_PID='' BRAVO_PID='' FRESH_PID='' ABORT_PID='' DOOMED_PID='' TEARDOWN_PID='' LAB_READY=0
@@ -40,7 +42,7 @@ cleanup() {
     wait "$pid" 2>/dev/null || true
   done
   if [ "$LAB_READY" = 1 ]; then
-    PATH="$HERDR_ORIGINAL_PATH" "$HERDR_LAB_HELPER" teardown "$HERDR_LAB_SESSION" || rc=1
+    FM_HERDR_BIN="$REAL_HERDR" PATH="$HERDR_ORIGINAL_PATH" "$HERDR_LAB_HELPER" teardown "$HERDR_LAB_SESSION" || rc=1
   fi
   for lane in primary bravo; do
     [ ! -f "$TEST_DIR/home-$lane/.fm-lab-home" ] || "$LAB_HOME_HELPER" teardown "$TEST_DIR/home-$lane" || rc=1
@@ -51,7 +53,7 @@ cleanup() {
 }
 trap cleanup EXIT
 fail() { echo "not ok - $*" >&2; exit 1; }
-lab() { PATH="$HERDR_ORIGINAL_PATH" "$HERDR_LAB_HELPER" run "$HERDR_LAB_SESSION" "$@"; }
+lab() { FM_HERDR_BIN="$REAL_HERDR" PATH="$HERDR_ORIGINAL_PATH" "$HERDR_LAB_HELPER" run "$HERDR_LAB_SESSION" "$@"; }
 for lane in primary bravo; do
   "$LAB_HOME_HELPER" create "$TEST_DIR/home-$lane" >/dev/null
 done
@@ -99,7 +101,7 @@ for arg in "$@"; do
     # Recognize only the exact submitted/literal allocation forms. A miss
     # refuses before any real command reaches a pane or the shared allocator.
     [ "$#" = 4 ] && [ "$1" = pane ] && { [ "$2" = run ] || [ "$2" = send-text ]; } && [ "$4" = 'treehouse get' ] || exit 1
-    cwd=$(PATH="$HERDR_ORIGINAL_PATH" "$HERDR_LAB_HELPER" run "$HERDR_LAB_SESSION" pane get "$3" | jq -r '.result.pane.foreground_cwd')
+    cwd=$(FM_HERDR_BIN="$REAL_HERDR" PATH="$HERDR_ORIGINAL_PATH" "$HERDR_LAB_HELPER" run "$HERDR_LAB_SESSION" pane get "$3" | jq -r '.result.pane.foreground_cwd')
     case "$cwd" in
       "$TEST_DIR"/project-*) lane=${cwd#"$TEST_DIR"/project-} ;;
       *) exit 1 ;;
@@ -125,7 +127,7 @@ case "${1:-} ${2:-}" in
     printf '%s\t%s\n' "$owner" "$*" >> "$TEST_DIR/mutation-owners"
     ;;
 esac
-exec env PATH="$HERDR_ORIGINAL_PATH" "$HERDR_LAB_HELPER" run "$HERDR_LAB_SESSION" "$@"
+exec env FM_HERDR_BIN="$REAL_HERDR" PATH="$HERDR_ORIGINAL_PATH" "$HERDR_LAB_HELPER" run "$HERDR_LAB_SESSION" "$@"
 WRAPPER
 chmod +x "$TEST_DIR/fakebin/herdr"
 mkdir "$TEST_DIR/treehouse-pool"
@@ -240,6 +242,8 @@ WRAPPER
 chmod +x "$TEST_DIR/teardownbin/no-mistakes" "$TEST_DIR/fakebin/lsof"
 : > "$TEST_DIR/inventory-pids"
 export PATH="$TEST_DIR/teardownbin:$TEST_DIR/fakebin:$PATH" LANES
+export FM_HERDR_BIN="$TEST_DIR/fakebin/herdr"
+unset FM_TREEHOUSE_BIN
 # Prove allocation interception against the actual adapter forms before a
 # real session exists. The probe helper has no Herdr or Treehouse invocation.
 cat > "$TEST_DIR/probe" <<'PROBE'
@@ -359,7 +363,7 @@ wait "$OFFLINE_OWNED_PID" 2>/dev/null || true
 kill -0 "$UNRELATED_PID" || fail "offline reaper touched the unrelated process"
 echo 'ok - offline executable inventory and reaper remove only generated owned processes before Herdr provisioning'
 LAB_READY=1
-PATH="$HERDR_ORIGINAL_PATH" "$HERDR_LAB_HELPER" provision "$HERDR_LAB_SESSION"
+FM_HERDR_BIN="$REAL_HERDR" PATH="$HERDR_ORIGINAL_PATH" "$HERDR_LAB_HELPER" provision "$HERDR_LAB_SESSION"
 echo "# herdr $(lab status --json | jq -r '.server.version') recovery custody lab"
 TEST_SESSION_LOCK=$(fm_backend_herdr_presentation_session_lock_path "$HERDR_LAB_SESSION")
 export TEST_SESSION_LOCK
@@ -392,6 +396,7 @@ Recover the exact fixture.
 ## Firstmate spec
 Exercise cross-home custody.
 EOF
+  bash -c '. "$1/tests/lib.sh" && fm_test_contract_brief "$2"' _ "$ROOT" "$1/data/$2/brief.md"
 }
 # Seed exact version-2 restored bindings with production helpers. Recovery
 # itself is exercised only through the executable spawn interface below.
@@ -440,8 +445,8 @@ EOF
 done
 write_brief "$TEST_DIR/home-primary" "$FRESH-primary"
 write_brief "$TEST_DIR/home-bravo" "$FRESH-bravo"
-PATH="$HERDR_ORIGINAL_PATH" "$HERDR_LAB_HELPER" stop "$HERDR_LAB_SESSION" >/dev/null
-PATH="$HERDR_ORIGINAL_PATH" "$HERDR_LAB_HELPER" provision "$HERDR_LAB_SESSION"
+FM_HERDR_BIN="$REAL_HERDR" PATH="$HERDR_ORIGINAL_PATH" "$HERDR_LAB_HELPER" stop "$HERDR_LAB_SESSION" >/dev/null
+FM_HERDR_BIN="$REAL_HERDR" PATH="$HERDR_ORIGINAL_PATH" "$HERDR_LAB_HELPER" provision "$HERDR_LAB_SESSION"
 FOCUS=$(fm_backend_herdr_projection_focus_snapshot "$HERDR_LAB_SESSION")
 : > "$TEST_DIR/mutation-owners"
 spawn() { # <home> <task-id> <lane>
@@ -469,14 +474,12 @@ await_marker() { # <marker> <pid> <name>
 await_allocation() { await_marker "$1-at-allocation" "$2" "$1"; }
 touch "$TEST_DIR/hold-primary"
 spawn primary "$RECOVERY-primary" primary >"$TEST_DIR/primary.out" 2>"$TEST_DIR/primary.err" &
-# shellcheck disable=SC2031 # The background PID is captured immediately in this shell.
 PRIMARY_PID=$!
 await_allocation primary "$PRIMARY_PID"
 # Primary stays alive beyond the contender's entire acquisition window. The
 # contender must complete before release, so success cannot come from a retry,
 # a larger acquisition deadline, or faster scheduling of the allocation.
 spawn bravo "$RECOVERY-bravo" bravo >"$TEST_DIR/bravo.out" 2>"$TEST_DIR/bravo.err" &
-# shellcheck disable=SC2031 # The background PID is captured immediately in this shell.
 BRAVO_PID=$!
 wait "$BRAVO_PID" || fail "cross-home recovery failed while primary allocation was held: $(cat "$TEST_DIR/bravo.err")"
 BRAVO_PID=
@@ -521,14 +524,12 @@ echo 'ok - cross-home recovery completes while unrelated allocation is held, pre
 : > "$TEST_DIR/mutation-owners"
 touch "$TEST_DIR/hold-abort" "$TEST_DIR/fail-abort" "$TEST_DIR/hold-fresh"
 spawn bravo "$RECOVERY-abort" abort >"$TEST_DIR/abort.out" 2>"$TEST_DIR/abort.err" &
-# shellcheck disable=SC2031 # The background PID is captured immediately in this shell.
 ABORT_PID=$!
 await_allocation abort "$ABORT_PID"
 REPLACEMENT_PANE=$(field "$TEST_DIR/home-bravo/state/$RECOVERY-abort.herdr-presentation" pane_id)
 [ -n "$REPLACEMENT_PANE" ] && [ "$REPLACEMENT_PANE" != "$(field "$TEST_DIR/abort-old.meta" herdr_pane_id)" ] || fail "abort recovery did not advance its exact journal"
 lab pane get "$REPLACEMENT_PANE" >/dev/null || fail "abort replacement pane was not live before setup failed"
 spawn primary "$FRESH-primary" fresh >"$TEST_DIR/fresh.out" 2>"$TEST_DIR/fresh.err" &
-# shellcheck disable=SC2031 # The background PID is captured immediately in this shell.
 FRESH_PID=$!
 await_allocation fresh "$FRESH_PID"
 FRESH_JOURNAL="$TEST_DIR/home-primary/state/$FRESH-primary.herdr-presentation"
@@ -565,7 +566,6 @@ echo 'ok - recovery and failed-setup abort cleanup complete beside a held fresh 
 # any acquisition window.
 touch "$TEST_DIR/hold-doomed" "$TEST_DIR/fail-doomed" "$TEST_DIR/hold-return-primary"
 spawn bravo "$FRESH-bravo" doomed >"$TEST_DIR/doomed.out" 2>"$TEST_DIR/doomed.err" &
-# shellcheck disable=SC2031 # The background PID is captured immediately in this shell.
 DOOMED_PID=$!
 await_allocation doomed "$DOOMED_PID"
 DOOMED_JOURNAL="$TEST_DIR/home-bravo/state/$FRESH-bravo.herdr-presentation"
@@ -575,7 +575,6 @@ lab pane get "$DOOMED_PANE" >/dev/null || fail "doomed fresh pane was not live b
 TORN_META="$TEST_DIR/home-primary/state/$RECOVERY-primary.meta"
 TORN_PANE=$(field "$TORN_META" herdr_pane_id)
 teardown primary "$RECOVERY-primary" >"$TEST_DIR/teardown.out" 2>"$TEST_DIR/teardown.err" &
-# shellcheck disable=SC2031 # The background PID is captured immediately in this shell.
 TEARDOWN_PID=$!
 await_marker primary-at-return "$TEARDOWN_PID" teardown
 touch "$TEST_DIR/release-doomed"
@@ -646,7 +645,6 @@ for phase in conclude reap; do
   touch "$TEST_DIR/hold-$phase-$lane"
   [ "$phase" != conclude ] || touch "$TEST_DIR/run-$lane"
   FIXTURE_REAP_LANE=$lane teardown primary "$id" >"$TEST_DIR/teardown.out" 2>"$TEST_DIR/teardown.err" &
-  # shellcheck disable=SC2031 # The background PID is captured immediately in this shell.
   TEARDOWN_PID=$!
   teardown_owner=$TEARDOWN_PID
   await_marker "$lane-at-$phase" "$TEARDOWN_PID" teardown
@@ -654,21 +652,18 @@ for phase in conclude reap; do
   if (teardown primary "$id") >"$TEST_DIR/duplicate.out" 2>"$TEST_DIR/duplicate.err"; then fail "$phase duplicate teardown escaped task custody"; fi
   grep -F 'another lifecycle action is already running' "$TEST_DIR/duplicate.err" >/dev/null || fail "$phase duplicate did not refuse at task custody"
   spawn bravo "$RECOVERY-$recover" "$recover" >"$TEST_DIR/$recover.out" 2>"$TEST_DIR/$recover.err" &
-  # shellcheck disable=SC2031 # The background PID is captured immediately in this shell.
   BRAVO_PID=$!
   recover_owner=$BRAVO_PID
   wait "$BRAVO_PID" || fail "$phase recovery failed: $(cat "$TEST_DIR/$recover.err")"
   BRAVO_PID=
   assert_owned_cleanup_held "$phase" "$lane" "$id" "$TEARDOWN_PID"
   spawn bravo "$RECOVERY-$abort" "$abort" >"$TEST_DIR/$abort.out" 2>"$TEST_DIR/$abort.err" &
-  # shellcheck disable=SC2031 # The background PID is captured immediately in this shell.
   ABORT_PID=$!
   abort_owner=$ABORT_PID
   if wait "$ABORT_PID"; then fail "$phase reclaimed abort unexpectedly launched"; fi
   ABORT_PID=
   assert_owned_cleanup_held "$phase" "$lane" "$id" "$TEARDOWN_PID"
   spawn bravo "$fresh_id" "$fresh" >"$TEST_DIR/$fresh.out" 2>"$TEST_DIR/$fresh.err" &
-  # shellcheck disable=SC2031 # The background PID is captured immediately in this shell.
   DOOMED_PID=$!
   fresh_owner=$DOOMED_PID
   if wait "$DOOMED_PID"; then fail "$phase fresh abort unexpectedly launched"; fi
@@ -749,7 +744,6 @@ cp "$FORCED_NESTED_HOME/state/$FORCED_CHILD_ID.meta" "$TEST_DIR/forced-child-bef
 touch "$TEST_DIR/hold-return-forced-child"
 env PATH="$TEST_DIR/teardownbin:$PATH" FM_GATE_REFUSE_BYPASS=1 FM_HOME="$TEST_DIR/home-primary" \
   FM_ROOT_OVERRIDE="$TEST_DIR/forced-code-root" bash "$ROOT/bin/fm-teardown.sh" "$FORCED_PARENT_ID" --force --drop-file "$(fm_test_drop_file)" >"$TEST_DIR/teardown.out" 2>"$TEST_DIR/teardown.err" &
-# shellcheck disable=SC2031 # The background PID is captured immediately in this shell.
 TEARDOWN_PID=$!
 await_marker forced-child-at-return "$TEARDOWN_PID" teardown
 assert_forced_return_held() {
@@ -772,7 +766,6 @@ assert_forced_return_held() {
 }
 assert_forced_return_held
 spawn bravo "$RECOVERY-recover-forced" recover-forced >"$TEST_DIR/recover-forced.out" 2>"$TEST_DIR/recover-forced.err" &
-# shellcheck disable=SC2031 # The background PID is captured immediately in this shell.
 BRAVO_PID=$!
 wait "$BRAVO_PID" || fail "recovery failed beside forced recursive return: $(cat "$TEST_DIR/recover-forced.err")"
 BRAVO_PID=
@@ -780,7 +773,6 @@ assert_reclaimed bravo recover-forced
 assert_forced_return_held
 touch "$TEST_DIR/fail-abort-forced" "$TEST_DIR/fail-fresh-forced"
 spawn bravo "$RECOVERY-abort-forced" abort-forced >"$TEST_DIR/abort-forced.out" 2>"$TEST_DIR/abort-forced.err" &
-# shellcheck disable=SC2031 # The background PID is captured immediately in this shell.
 ABORT_PID=$!
 if wait "$ABORT_PID"; then fail "forced-return reclaimed abort unexpectedly launched"; fi
 ABORT_PID=
@@ -790,7 +782,6 @@ cmp -s "$TEST_DIR/abort-forced-old.meta" "$TEST_DIR/home-bravo/state/$RECOVERY-a
 assert_forced_return_held
 write_brief "$TEST_DIR/home-bravo" "$FRESH-forced"
 spawn bravo "$FRESH-forced" fresh-forced >"$TEST_DIR/fresh-forced.out" 2>"$TEST_DIR/fresh-forced.err" &
-# shellcheck disable=SC2031 # The background PID is captured immediately in this shell.
 DOOMED_PID=$!
 if wait "$DOOMED_PID"; then fail "forced-return fresh abort unexpectedly launched"; fi
 DOOMED_PID=
@@ -851,7 +842,6 @@ for phase in conclude reap; do
   touch "$TEST_DIR/hold-$phase-$lane"
   [ "$phase" != conclude ] || touch "$TEST_DIR/run-$lane"
   FIXTURE_REAP_LANE=$lane teardown primary "$id" >"$TEST_DIR/teardown.out" 2>"$TEST_DIR/teardown.err" &
-  # shellcheck disable=SC2031 # The background PID is captured immediately in this shell.
   TEARDOWN_PID=$!
   await_marker "$lane-at-$phase" "$TEARDOWN_PID" teardown
   assert_owned_cleanup_held "$phase" "$lane" "$id" "$TEARDOWN_PID"

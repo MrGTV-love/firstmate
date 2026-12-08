@@ -37,26 +37,23 @@
 #   classifier: other prose is accepted. Legacy briefs use marked captain words
 #   when present, otherwise their Task body. Relaunches and secondmate charters
 #   do not run this concrete-ask check; bin/fm-dod-lib.sh owns the helper.
-#   A fresh spawn also refuses a leftover `## Definition Of Done (task)` placeholder;
-#   one refusal lists every leftover Task body and DoD token in a single pass,
-#   then prints the repair, including the unfenced `DoD file: <absolute path>`
-#   line inside that section naming a finished criteria file, which is the only
-#   escape. A
-#   fresh spawn of a brief with no such section warns once on stderr and
-#   proceeds. A relaunch re-checks only the Task bodies, because the Definition
-#   of Done was accepted at the fresh spawn; a secondmate
-#   charter never reaches
-#   the check (bin/fm-dod-lib.sh owns it).
+#   A fresh ship or scout spawn also refuses a brief whose
+#   `## Definition Of Done (task)` names no consumable acceptance contract on its
+#   `contract=<absolute path>` line under the data directory: the contract must give every criterion an ID
+#   and a tier, repeat no ID, and record a Contract Review Exit that is not
+#   pending. One refusal lists every leftover Task body and input problem in a
+#   single pass, then prints the repair. An accepted fresh spawn pins the
+#   contract in the task record as `contract=<path>@<sha256>`, which a relaunch
+#   keeps. A relaunch re-checks only the Task bodies, because the contract was
+#   accepted at the fresh spawn; a secondmate charter never reaches the check
+#   (bin/fm-dod-lib.sh owns it).
 #   Ship/scout egress is resolved before provisioning by fm-jev-egress.ts;
 #   docs/configuration.md "Tool coverage and outbound calls" owns the brief
 #   directive, metadata, native find selection, and relaunch contract.
 #   Every ship or scout spawn renders `launch-brief.md`; for a no-mistakes ship
-#   it also carries the current `--intent` contract, the extracted captain
-#   intent and current separate verification-plan instructions, even when the
-#   original brief predates the plan input. A legacy mixed Task is accepted there
-#   only under bin/fm-dod-lib.sh's
-#   provenance-marking rules; unmarked legacy Tasks stop for migration rather
-#   than becoming intent. That library owns the intent rules. When
+#   it also carries the current intent section naming the contract path the
+#   pipeline receives as `--intent-file`. bin/fm-dod-lib.sh owns the intent
+#   rules. When
 #   the explicit mode carries less rigor than the project's standing posture, a
 #   loud one-line deviation notice is printed and the spawn continues.
 #   no-mistakes-prod-only is a registry policy rather than a task mode and is
@@ -232,7 +229,8 @@
 #   workspace, which must then match exactly one. --secondmate is the deliberate
 #   exception: it stands up that secondmate home's own workspace.
 #   Herdr additionally uses a presentation-only layout by default when the
-#   selected client and running server meet the Herdr 0.8.0 floor. The local
+#   selected client and running server meet the herdr-presentation floor
+#   (bin/fm-tools.tsv). The local
 #   config/herdr-presentation-spaces file can say off to disable it or on to
 #   opt in below that floor; an empty file remains the historical opt-in form.
 #   A clean fresh task first writes state/<id>.herdr-presentation atomically,
@@ -625,7 +623,7 @@
 #   cannot be resolved refuses the whole spawn: the copy is leased where it stands and nothing is launched.
 #   One absolute thirty-minute bound covers every get and is read before each get, after the custody scan.
 #   After the move a second snapshot is compared with the first. The copy's own refs (HEAD, the
-#   branch it had at the first snapshot, the branch the move advances, and the one anchor ref
+#   branch it had at the first snapshot, the branch the move advances, and the one custody ref
 #   this task's own preparation creates) must show only the expected move: any other difference
 #   fails the spawn, never reports success. A change to any other ref in the namespace the pool
 #   shares is printed as context, never a refusal. Ignored entries are compared by identity
@@ -4362,7 +4360,7 @@ effort_flag_for_harness() {
     esac
     ;;
   pi | pi-signed)
-    # Pi 0.80.6 accepts the full shared effort vocabulary, including max, through
+    # Pi accepts the full shared effort vocabulary, including max, through
     # its --thinking flag.
     case "$effort" in
     ultra)
@@ -5182,46 +5180,49 @@ fi
   exit 1
 }
 # Print the single refusal a dispatch verdict produces: the brief path, every
-# problem in one list, and the repair that clears all of them, including the
-# alternative of pointing the section at a finished criteria file.
+# problem in one list, and the repair that clears all of them.
 print_brief_dispatch_refusal() { # <brief> <problem-lines>
-  local brief=$1 problems=$2 line task_bad=0 dod_bad=0
+  local brief=$1 problems=$2 line
   case "$problems" in
-  *'{TASK}'* | *'{FIRSTMATE_SPEC}'*) task_bad=1 ;;
+  *'{TASK}'* | *'{FIRSTMATE_SPEC}'*)
+    echo "error: $brief still contains {TASK} or {FIRSTMATE_SPEC}; every unfinished item is listed once:" >&2 ;;
+  *)
+    echo "error: $brief cannot be dispatched; every input problem is listed once:" >&2 ;;
   esac
-  case "$problems" in
-  *'{DOD_'*) dod_bad=1 ;;
-  esac
-  if [ "$task_bad" -eq 1 ] && [ "$dod_bad" -eq 1 ]; then
-    echo "error: $brief still contains {TASK} or {FIRSTMATE_SPEC}, and has an unfinished task Definition of Done; every unfinished item is listed once:" >&2
-  elif [ "$dod_bad" -eq 1 ]; then
-    echo "error: $brief has an unfinished task Definition of Done; every unfinished item is listed once:" >&2
-  elif [ "$task_bad" -eq 1 ]; then
-    echo "error: $brief still contains {TASK} or {FIRSTMATE_SPEC}; every unfinished item is listed once:" >&2
-  else
-    echo "error: $brief cannot be dispatched; every input problem is listed once:" >&2
-  fi
   while IFS= read -r line; do
     printf '  %s\n' "$line" >&2
   done <<EOF
 $problems
 EOF
-  printf "error: repair: edit %s and replace {TASK} and {FIRSTMATE_SPEC} in ## Captain's intent and ## Firstmate spec, fill every listed task Definition of Done token, or put an unfenced 'DoD file: <absolute path>' line inside ## Definition Of Done (task) naming a finished criteria file; bin/fm-brief.sh <task> <repo> --mode <mode> scaffolds a complete brief\n" "$brief" >&2
+  case "$problems" in
+    *'{TASK}'* | *'{FIRSTMATE_SPEC}'*)
+      printf "error: repair: edit %s and replace {TASK} and {FIRSTMATE_SPEC} in ## Captain's intent and ## Firstmate spec; bin/fm-brief.sh <task> <repo> --mode <mode> scaffolds a complete brief\n" "$brief" >&2
+      ;;
+  esac
   case "$problems" in
     *'eviewed task record'*)
       printf "error: repair: a 'Reviewed task record: <absolute path>' line under ## Firstmate spec must name a readable, nonempty file, or read 'Reviewed task record: none' when the reviewed work has no task record; bin/fm-brief.sh <task> <repo> --review-of <task-id|none> writes the line\n" >&2
       ;;
   esac
+  if grep -q '^contract' <<< "$problems"; then
+    printf "error: repair: write the task contract with the define-done-and-grading skill, finish its contract review, and name it on one unfenced 'contract=<absolute path>' line inside ## Definition Of Done (task) of %s; bin/fm-brief.sh <task> <repo> --mode <mode> scaffolds the line and a template at data/<task>/contract.md\n" "$brief" >&2
+  fi
 }
 if [ "$KIND" = ship ] || [ "$KIND" = scout ]; then
   # One verdict, one refusal: the helper lists every unfinished Task body and
-  # Definition of Done item, so a half-filled scaffold costs one round trip.
-  # A relaunch re-checks only the Task bodies; the Definition of Done was
-  # accepted at the fresh spawn and is never re-litigated.
+  # input problem, so a half-finished brief costs one round trip. Each guard
+  # decides only on its own problem lines. A relaunch re-checks only the Task
+  # bodies; the contract was accepted and pinned at the fresh spawn.
+  task_placeholders='^## (Captain.s intent|Firstmate spec) still holds '
+  CONTRACT_PIN='' CONTRACT_PATH=''
   if [ "$RELAUNCH" -eq 0 ]; then
-    if DISPATCH_PROBLEMS=$(fm_brief_dispatch_problems "$BRIEF"); then
+    dispatch_scope=all
+    [ "$KIND" != ship ] || dispatch_scope=ship
+    if DISPATCH_PROBLEMS=$(fm_brief_dispatch_problems "$BRIEF" "$dispatch_scope" "$DATA/$ID"); then
       print_brief_dispatch_refusal "$BRIEF" "$DISPATCH_PROBLEMS"
-      # A review brief is its own guard: its refusal is not a placeholder refusal.
+      if grep -Eq "$task_placeholders" <<< "$DISPATCH_PROBLEMS"; then
+        "$SCRIPT_DIR/fm-guard-event.sh" spawn-brief-placeholders deny --task "$ID" --source-ok true 2>/dev/null || true
+      fi
       review_source_ok=true
       case "$DISPATCH_PROBLEMS" in
         *'unable to inspect the reviewed task record'*) review_source_ok=false ;;
@@ -5229,33 +5230,53 @@ if [ "$KIND" = ship ] || [ "$KIND" = scout ]; then
       case "$DISPATCH_PROBLEMS" in
         *'eviewed task record'*) "$SCRIPT_DIR/fm-guard-event.sh" spawn-brief-review-record deny --task "$ID" --source-ok "$review_source_ok" 2>/dev/null || true ;;
       esac
-      dod_file_directive='^(conflicting DoD files:|invalid DoD file:|unable to inspect DoD file references)'
-      if grep -Eq "$dod_file_directive" <<<"$DISPATCH_PROBLEMS"; then
-        dod_file_source_ok=true
-        grep -q '^unable to inspect DoD file references' <<<"$DISPATCH_PROBLEMS" && dod_file_source_ok=false
-        "$SCRIPT_DIR/fm-guard-event.sh" dod-file-directive-conflict deny --task "$ID" --source-ok "$dod_file_source_ok" 2>/dev/null || true
-      fi
-      if grep -q . < <(printf '%s\n' "$DISPATCH_PROBLEMS" | grep -vF 'eviewed task record' | grep -Ev "$dod_file_directive"); then
-        "$SCRIPT_DIR/fm-guard-event.sh" spawn-brief-dod-placeholders deny --task "$ID" --source-ok true 2>/dev/null || true
+      if grep -q '^contract' <<< "$DISPATCH_PROBLEMS"; then
+        contract_source_ok=true
+        grep -Eq '^contract.*unable to read' <<< "$DISPATCH_PROBLEMS" && contract_source_ok=false
+        "$SCRIPT_DIR/fm-guard-event.sh" spawn-brief-contract deny --task "$ID" --source-ok "$contract_source_ok" 2>/dev/null || true
       fi
       exit 1
     fi
-    "$SCRIPT_DIR/fm-guard-event.sh" spawn-brief-dod-placeholders allow --task "$ID" --cleared-by proceed 2>/dev/null || true
+    # Pin the exact bytes of one snapshot: resolve the pointer once, copy that
+    # file, and judge and hash the copy, so a save between reads cannot pin an
+    # unchecked contract.
+    CONTRACT_SNAP="$DATA/$ID/.contract-snapshot.${BASHPID:-$$}"
+    CONTRACT_PATH=$(fm_brief_contract "$BRIEF") &&
+      CONTRACT_REAL=$(python3 -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$CONTRACT_PATH") &&
+      cp -- "$CONTRACT_REAL" "$CONTRACT_SNAP" 2>/dev/null &&
+      CONTRACT_SHA256=$(fm_nm_sha256_file "$CONTRACT_SNAP") && [ -n "$CONTRACT_SHA256" ] || {
+      rm -f -- "$CONTRACT_SNAP"
+      echo "error: task $ID: could not read the contract its brief names; dispatch refused" >&2
+      "$SCRIPT_DIR/fm-guard-event.sh" spawn-brief-contract deny --task "$ID" --source-ok false 2>/dev/null || true
+      exit 1
+    }
+    if CONTRACT_PROBLEMS=$(fm_contract_problems "$CONTRACT_SNAP"); ! fm_contract_within "$CONTRACT_REAL" "$DATA/$ID"; then
+      rm -f -- "$CONTRACT_SNAP"
+      echo "error: task $ID: its contract $CONTRACT_PATH changed during dispatch and is no longer under $DATA/$ID/; dispatch refused" >&2
+      "$SCRIPT_DIR/fm-guard-event.sh" spawn-brief-contract deny --task "$ID" --source-ok true 2>/dev/null || true
+      exit 1
+    elif [ -n "$CONTRACT_PROBLEMS" ]; then
+      rm -f -- "$CONTRACT_SNAP"
+      printf 'error: task %s: its contract changed during dispatch and no longer passes:\n%s\n' "$ID" "${CONTRACT_PROBLEMS//$CONTRACT_SNAP/$CONTRACT_PATH}" >&2
+      "$SCRIPT_DIR/fm-guard-event.sh" spawn-brief-contract deny --task "$ID" --source-ok true 2>/dev/null || true
+      exit 1
+    fi
+    rm -f -- "$CONTRACT_SNAP"
+    CONTRACT_PIN="$CONTRACT_PATH@$CONTRACT_SHA256"
+    "$SCRIPT_DIR/fm-guard-event.sh" spawn-brief-placeholders allow --task "$ID" --cleared-by proceed 2>/dev/null || true
+    "$SCRIPT_DIR/fm-guard-event.sh" spawn-brief-contract allow --task "$ID" --cleared-by proceed 2>/dev/null || true
     # The review-record guard decides only for a brief that carries the line.
     if [ -n "$(fm_brief_review_record "$BRIEF")" ]; then
       "$SCRIPT_DIR/fm-guard-event.sh" spawn-brief-review-record allow --task "$ID" --cleared-by proceed 2>/dev/null || true
     fi
-    if ! fm_brief_heading_present "$BRIEF" "$FM_TASK_DOD_SECTION_TITLE"; then
-      if [ "$KIND" = ship ] && [ "$MODE" = no-mistakes ]; then
-        echo "warning: task $ID: $BRIEF has no $FM_TASK_DOD_SECTION_TITLE section, so nothing grades this task; its no-mistakes run cannot build its verification plan until the section is added; spawning anyway" >&2
-      else
-        echo "warning: task $ID: $BRIEF has no $FM_TASK_DOD_SECTION_TITLE section, so nothing grades this task; spawning anyway" >&2
-      fi
-    fi
   elif DISPATCH_PROBLEMS=$(fm_brief_dispatch_problems "$BRIEF" task-only); then
     print_brief_dispatch_refusal "$BRIEF" "$DISPATCH_PROBLEMS"
-    "$SCRIPT_DIR/fm-guard-event.sh" spawn-brief-dod-placeholders deny --task "$ID" --source-ok true 2>/dev/null || true
+    if grep -Eq "$task_placeholders" <<< "$DISPATCH_PROBLEMS"; then
+      "$SCRIPT_DIR/fm-guard-event.sh" spawn-brief-placeholders deny --task "$ID" --source-ok true 2>/dev/null || true
+    fi
     exit 1
+  else
+    "$SCRIPT_DIR/fm-guard-event.sh" spawn-brief-placeholders allow --task "$ID" --cleared-by proceed 2>/dev/null || true
   fi
   if ! fm_brief_task_content_valid "$BRIEF"; then
     echo "error: $BRIEF must contain nonempty ## Captain's intent and ## Firstmate spec subsections (or a nonempty legacy # Task body) before spawn; write the requested change or investigation and the substance of any referenced report, then rerun fm-spawn.sh to complete dispatch" >&2
@@ -5269,20 +5290,17 @@ if [ "$KIND" = ship ] || [ "$KIND" = scout ]; then
     echo "error: $BRIEF ## Captain's intent has an operator-address line: $ADDRESS_LINE; write the captain's actual words without a Captain label or address before spawn, since the heading already records provenance" >&2
     exit 1
   fi
-  if [ "$KIND" = ship ] && [ "$MODE" = no-mistakes ]; then
-    if fm_brief_task_heading_present "$BRIEF" "## Captain's intent"; then
-      CAPTAIN_INTENT=$(fm_brief_task_heading_body "$BRIEF" "## Captain's intent")
-    else
-      LEGACY_TASK_BODY=$(fm_brief_heading_body "$BRIEF" "# Task")
-      CAPTAIN_INTENT=$(fm_brief_marked_captain_words "$LEGACY_TASK_BODY")
-      if [ -z "$(printf '%s' "$CAPTAIN_INTENT" | tr -d '[:space:]')" ]; then
-        echo "error: legacy mixed # Task brief has no provenance-marked captain words for no-mistakes --intent; add [captain] lines or migrate to ## Captain's intent and ## Firstmate spec" >&2
-        exit 1
-      fi
-    fi
-  fi
   if [ "$RELAUNCH" -eq 1 ]; then
     BASE_BRANCH=$(fm_meta_get "$RELAUNCH_META" base_branch)
+    # A relaunch hands the worker the contract pinned at the fresh spawn; a
+    # task dispatched before contracts has no pin, and its intent section
+    # retires the verification plan its brief still asks for.
+    CONTRACT_PIN=$(fm_meta_get "$RELAUNCH_META" contract)
+    CONTRACT_PATH=${CONTRACT_PIN%@*}
+    if [ -n "$CONTRACT_PIN" ] && ! fm_contract_within "$CONTRACT_PATH" "$DATA/$ID"; then
+      echo "error: $ID is pinned to contract $CONTRACT_PATH, outside its task directory $DATA/$ID/, where its worker and PR review can read it; relaunch refused, so keep the contract under that directory" >&2
+      exit 1
+    fi
   elif [ "$BASE_BRANCH_SET" -eq 1 ]; then
     [ -n "$BASE_BRANCH" ] || {
       echo "error: --base-branch requires a branch name" >&2
@@ -5330,7 +5348,7 @@ if [ "$KIND" = ship ] || [ "$KIND" = scout ]; then
         { if [ "$FM_SLOT_ADOPTED" = 1 ]; then fm_slot_contract_adopted "$BRANCH"; elif [ "$FM_SLOT_PROVISIONED" = 1 ]; then fm_slot_contract "$BRANCH"; fi; } &&
         { [ -z "${1:-}" ] || cat "$1"; } &&
         if [ "$KIND" = ship ] && [ "$MODE" = no-mistakes ]; then
-          fm_brief_intent_overlay "$CAPTAIN_INTENT" "$SOURCE_BRIEF" "$BASE_BRANCH"
+          fm_brief_intent_overlay "$CONTRACT_PATH" "$SOURCE_BRIEF" "$BASE_BRANCH"
         fi
     } >"$tmp" || {
       rm -f -- "$tmp"
@@ -5731,7 +5749,7 @@ freshen_spawn_worktree_base() { # <worktree> [<base-branch>]
     fi
     SPAWN_PROVEN_COPY=
     # No ref is written between the proof and the move. The move compares this copy's own refs exactly (HEAD, its
-    # branch, and the anchor this task's own preparation created, fm_slot_prepare_base); other refs in the shared
+    # branch, and the custody ref this task's own preparation created, fm_slot_prepare_base); other refs in the shared
     # namespace are context only. Origin's tracking refs are recorded below, only after a move that succeeded.
     if [ -z "$SPAWN_MOVE_EXPECTED" ]; then
       fm_slot_proof_drop
@@ -6954,11 +6972,15 @@ spawn_acquire_bound_check() {
   fi
 }
 spawn_acquire_pool_slot() {
+  local get_cmd='treehouse get'
+  if [ -n "${FM_TREEHOUSE_BIN:-}" ]; then
+    printf -v get_cmd '%q get' "$FM_TREEHOUSE_BIN"
+  fi
   spawn_acquire_bound_check
   fm_task_copy_pool_slots_hold_no_current_copy "$PROJ_ABS" "$STATE" || exit 1
   # The scan above takes time. The bound is read again immediately before the get is sent (Main 1886 N9).
   spawn_acquire_bound_check
-  spawn_send_or_abort "treehouse get" spawn_send_text_line "$WT_TARGET" 'treehouse get'
+  spawn_send_or_abort "treehouse get" spawn_send_text_line "$WT_TARGET" "$get_cmd"
 
   # Wait for the treehouse subshell: the pane's cwd moves from the project to the worktree.
   # Target the stable window id, not the name: if the name is ever lost (e.g. an
@@ -7250,7 +7272,7 @@ spawn_skip_copy() {
     }
     SPAWN_SLOT_CLAIMED=0
   fi
-  if ! lease_out=$(treehouse lease --path "$skipped" --lease-holder "firstmate-skipped:$ID" 2>&1 >/dev/null); then
+  if ! lease_out=$("${FM_TREEHOUSE_BIN:-treehouse}" lease --path "$skipped" --lease-holder "firstmate-skipped:$ID" 2>&1 >/dev/null); then
     # Closing the pane would let Treehouse return, and so reset, a copy that holds work. Keep the
     # endpoint open on that copy, as a refused governed slot does, and say where it is.
     SPAWN_TREEHOUSE_ABORT_TARGET=
@@ -7403,6 +7425,7 @@ spawn_slot_refused() {
       [ -z "$WORKER_ACCOUNT_PROVIDER" ] || echo "account_provider=$WORKER_ACCOUNT_PROVIDER"
       echo "jev_guard_policy=$guard_policy"
       echo "egress=$TASK_EGRESS"
+      [ -z "${CONTRACT_PIN:-}" ] || echo "contract=$CONTRACT_PIN"
       # Preserve the entire declared scope, never a valid-looking subset of
       # malformed input that already failed the pre-admission scope check.
       if fm_slot_require_scope ${SLOT_OWNED_PATHS[@]+"${SLOT_OWNED_PATHS[@]}"} >/dev/null 2>&1; then
@@ -8916,6 +8939,9 @@ preserve_relaunch_meta() {
   if [ "$KIND" != secondmate ] && [ "$RELAUNCH" -eq 0 ]; then
     echo "jev_guard_policy=$guard_policy"
     echo "egress=$TASK_EGRESS"
+    # The adopted acceptance contract, pinned by the sha256 the dispatch
+    # verdict accepted; a relaunch keeps this line.
+    [ -z "${CONTRACT_PIN:-}" ] || echo "contract=$CONTRACT_PIN"
   fi
   [ -z "$SKILL_SELECTION_STATUS" ] || echo "skill_selection=$SKILL_SELECTION_STATUS"
   [ -z "$SKILL_SELECTION_REASON" ] || echo "skill_selection_reason=$SKILL_SELECTION_REASON"

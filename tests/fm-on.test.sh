@@ -4,6 +4,7 @@ set -u
 
 # shellcheck source=tests/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+unset FM_TASKS_AXI_BIN
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 TMP_ROOT=$(fm_test_tmproot fm-on)
@@ -123,12 +124,13 @@ cat > "$REMOTE_ROOT/bin/tasks-axi" <<SH
 #!/usr/bin/env bash
 printf '%s\n' "\${FM_REMOTE_JOB_ACTIVE:-absent}" >> "$TOOL_PROBE_LOG"
 case "\${1:-}:\${2:-}" in
-  --version:*) printf '0.2.6\n' ;;
+  --version:*) printf '%s\n' '$("$ROOT/bin/fm-tool.sh" version tasks-axi)' ;;
   update:--help) printf '%s\n' --archive-body ;;
   mv:--help) printf '%s\n' 'usage: tasks-axi mv <id> [<id>...]' ;;
 esac
 SH
 cp "$ROOT/bin/fm-remote-doctor.sh" "$ROOT/bin/fm-tasks-axi-lib.sh" \
+  "$ROOT/bin/fm-tools-lib.sh" "$ROOT/bin/fm-tools.tsv" \
   "$ROOT/bin/fm-api-key-guard-lib.sh" \
   "$ROOT/bin/fm-remote-herdr-owner-lib.sh" "$ROOT/bin/fm-backend.sh" "$REMOTE_ROOT/bin/"
 mkdir -p "$REMOTE_ROOT/bin/backends"
@@ -494,10 +496,10 @@ ln -sf "$(command -v git)" "$DOCTOR_BIN/git"
 # lifecycle behavior against controlled launchctl fixtures.
 printf '#!/usr/bin/env bash\nexit 0\n' > "$DOCTOR_BIN/jq"
 printf '#!/usr/bin/env bash\nprintf "{\\\"server\\\":{\\\"running\\\":false}}\\n"\n' > "$DOCTOR_BIN/herdr"
-cat > "$DOCTOR_BIN/tasks-axi" <<'SH'
+cat > "$DOCTOR_BIN/tasks-axi" <<SH
 #!/usr/bin/env bash
-case "${1:-}:${2:-}" in
-  --version:*) printf '0.2.6\n' ;;
+case "\${1:-}:\${2:-}" in
+  --version:*) printf '%s\n' '$("$ROOT/bin/fm-tool.sh" version tasks-axi)' ;;
   update:--help) printf '%s\n' --archive-body ;;
   mv:--help) printf '%s\n' 'usage: tasks-axi mv <id> [<id>...]' ;;
 esac

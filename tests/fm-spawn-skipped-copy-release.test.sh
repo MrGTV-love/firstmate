@@ -16,6 +16,7 @@ export FM_TEST_STUB_SUMMARY_REFRESH=1
 brief_with_base() { # <id> <base> [<intent>]
   fm_test_spawn_brief "$HOME_DIR" "$1" ${3:+"$3"}
   printf '\n# Setup\nYou are in a disposable git worktree of project, at a detached HEAD on a clean copy of its base branch.\nBase branch: %s\n' "$2" >> "$HOME_DIR/data/$1/brief.md"
+  fm_test_contract_brief "$HOME_DIR/data/$1/brief.md"
 }
 
 # --- a copy skipped only for this task's own target is released when the spawn ends --------------------------

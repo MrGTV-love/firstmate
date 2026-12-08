@@ -1152,46 +1152,46 @@ class Collector:
                 return ref
         raise ValueError("default branch is unknown")
 
-    def pending_commits(self, worktree, base):
+    def pending_commits(self, worktree, base, head="HEAD"):
         return self.git(worktree, "rev-list", "--reverse", "--cherry-pick", "--right-only",
-                        "--no-merges", base + "...HEAD").splitlines()
+                        "--no-merges", base + "..." + head).splitlines()
 
-    def pr_pending(self, worktree, pending, pr):
+    def pr_pending(self, worktree, pending, pr, head_ref="HEAD"):
         head = pr["head"]["sha"]
         # rev-parse --verify --quiet exits 1 without output only for an absent object; any other failure still raises.
         if not self.run(["git", "-C", worktree, "rev-parse", "--verify", "--quiet", head + "^{commit}"],
                         missing_ok=True).strip():
             raise PrHeadMissing(head)
-        uncovered = self.pending_commits(worktree, head)
+        uncovered = self.pending_commits(worktree, head, head_ref)
         if pending is None:
             return uncovered
         uncovered = set(uncovered)
         return [commit for commit in pending if commit in uncovered]
 
-    def pr_head_pending(self, task, worktree, pending, pr):
+    def pr_head_pending(self, task, worktree, pending, pr, head_ref="HEAD"):
         """pr_pending, except that a PR head absent from this copy is a note on this task's own row.
 
         None means PR coverage could not be applied; the caller then judges the task without it. The ledger is
         not degraded: every other source is still read, and the task's own rows say why coverage was skipped.
         """
         try:
-            return self.source("PR head " + task["id"], self.pr_pending, worktree, pending, pr)
+            return self.source("PR head " + task["id"], self.pr_pending, worktree, pending, pr, head_ref)
         except PrHeadMissing as missing:
             self.missing_heads[task["id"]] = str(missing)
             return None
 
-    def content_in_default(self, worktree, base):
-        default_tree = self.git(worktree, "rev-parse", base + "^{tree}")
-        try:
-            objects = self.git(worktree, "rev-parse", "--path-format=absolute", "--git-path", "objects")
-            with tempfile.TemporaryDirectory(prefix="fm-open-loops-objects-") as temporary:
-                env = dict(self.env, GIT_OBJECT_DIRECTORY=temporary,
-                           GIT_ALTERNATE_OBJECT_DIRECTORIES=objects)
-                merged_tree = self.run(["git", "-C", worktree, "merge-tree", "--write-tree",
-                                        base, "HEAD"], env=env).splitlines()[0]
-        except RuntimeError:
-            return False
-        return merged_tree == default_tree
+    def custody_proof(self, checkout, task, *refs):
+        """bin/fm-custody.sh prove --json: the one landed-or-held predicate, exit 1 (unproven) included."""
+        base = ["--base", self.default_ref(checkout, "local-only")] if task.get("mode") == "local-only" else []
+        proof = json.loads(self.bash('"$1" prove --json "${@:2}" || [ "$?" = 1 ]', BIN / "fm-custody.sh",
+                                     *base, checkout, task["id"], *refs))
+        if proof["verdict"] == "unknown":
+            raise ValueError("custody proof is unknown: " + proof["why"])
+        return proof
+
+    @staticmethod
+    def custody_fingerprint(proof):
+        return fingerprint("\n".join(sorted(f"{c['ref']} {c['sha']}" for c in proof["custody"])))
 
     def captain_dropped(self, task):
         return any(record.get("id") == task["id"] and record.get("captain_drop") for record in self.backlog)
@@ -1212,36 +1212,54 @@ class Collector:
             uncovered = self.pr_head_pending(task, worktree, None, pr)
             if uncovered == []:
                 return True
-        base = self.default_ref(worktree, task.get("mode"))
-        pending = self.pending_commits(worktree, base)
-        return not pending or self.content_in_default(worktree, base)
+        return self.custody_proof(worktree, task, "HEAD")["verdict"] == "landed"
 
     def unlanded(self, task):
         if task["kind"] != "ship" or self.captain_dropped(task):
             return
         worktree = self.task_worktree(task)
-        if not worktree:
+        checkout = worktree or (task.get("project") if task.get("project") and Path(task["project"]).is_dir() else None)
+        if not checkout:
             return
-        base = self.default_ref(worktree, task.get("mode"))
-        pending = self.pending_commits(worktree, base)
-        if not pending or self.content_in_default(worktree, base):
+        proof = self.custody_proof(checkout, task, *(["HEAD"] if worktree else []))
+        base = proof["base"]
+        head = proof["tips"][0]["sha"] if worktree else None
+        held = [c for c in proof["custody"] if c["landed"] is False]
+        unknown = [c for c in proof["custody"] if c["landed"] is None]
+        pending, coverage = [], ""
+        if worktree and proof["tips"][0]["state"] != "landed":
+            pending = self.pending_commits(worktree, base, head)
+            pr = self.pr_state(task["pr"]["url"]) if task["pr"].get("url") else None
+            if pending and pr and (pr.get("merged_at") or pr.get("state") == "open"):
+                covered = self.pr_head_pending(task, worktree, pending, pr, head)
+                if covered is not None:
+                    pending = covered
+            missing = self.missing_heads.get(task["id"])
+            coverage = f"; PR head {missing[:8]} is not in this copy, so PR coverage was not applied" if missing else ""
+        # A held commit is never silent: custody keeps it, but it is still not landed.
+        if unknown:
+            self.degraded.append(f"custody comparison {task['id']}: {len(unknown)} held tip(s) could not be compared with {base}")
+        if not pending and not held and not unknown:
             return
-        pr = self.pr_state(task["pr"]["url"]) if task["pr"].get("url") else None
-        if pr and (pr.get("merged_at") or pr.get("state") == "open"):
-            covered = self.pr_head_pending(task, worktree, pending, pr)
-            if covered is not None:
-                pending = covered
-        if not pending:
-            return
-        oldest = min(int(self.git(worktree, "show", "-s", "--format=%ct", c)) for c in pending)
-        title = self.git(worktree, "show", "-s", "--format=%s", pending[-1])
-        head = self.missing_heads.get(task["id"])
-        coverage = f"; PR head {head[:8]} is not in this copy, so PR coverage was not applied" if head else ""
+        tips = [c["sha"] for c in held + unknown]
+        unlanded_work = [commit for tip in tips for commit in self.pending_commits(checkout, base, tip)]
+        listed = list(dict.fromkeys(pending + unlanded_work + tips))
+        oldest = min(int(self.git(checkout, "show", "-s", "--format=%ct", c)) for c in listed)
+        title = self.git(checkout, "show", "-s", "--format=%s", (pending or listed)[-1])
+        evidence = f"{len(pending)} commit(s) not on {base}{coverage}; newest: {title}" if pending else \
+            f"{len(held) or len(unknown)} custody tip(s) not confirmed on {base}; newest: {title}" if unknown and not held else \
+            f"{len(held)} custody tip(s) not on {base}; newest: {title}"
+        if held:
+            evidence += f"; held in custody by {len(held)} ref(s)"
+        if unknown:
+            evidence += f"; {len(unknown)} held tip(s) could not be compared with {base}, so their landing is unknown"
         self.add("unlanded_commit", task["id"], "land this work through its PR, or obtain the captain's drop",
-                 oldest, evidence=f"{len(pending)} commit(s) not on {base}{coverage}; newest: {title}",
+                 oldest, evidence=evidence,
                  source=self.source("commit provenance " + task["id"], lambda: dict(
-                     self.task_source(task["id"]), kind="commits", worktree=str(Path(worktree).resolve()),
-                     head=self.git(worktree, "rev-parse", "HEAD"), commits=fingerprint(pending))))
+                     self.task_source(task["id"]), kind="commits", worktree=str(Path(checkout).resolve()),
+                     head=head, copy_path=task["paths"]["worktree"].get("path"), copy_present=bool(worktree),
+                     mode=task.get("mode"), base=base, base_commit=proof["base_commit"], commits=fingerprint(listed),
+                     custody=self.custody_fingerprint(proof))))
 
     def forge(self, path):
         """Pages of one conditional REST read, flattened; fm-gh-rest.sh owns the ETag cache and quota headers."""
@@ -1971,6 +1989,8 @@ def row_digest(row):
             opening = source  # an already identified receipt from before identity was retained separately
         if isinstance(opening, dict):
             fields.append([opening.get(key) for key in ("stream", "key", "decision")])
+    if row.get("category") == "unlanded_commit" and isinstance(source, dict) and "custody" in source:
+        fields.append([source.get("custody"), source.get("commits")])
     if row.get("category") == "stalled_worker" and isinstance(fields[-1], str):
         fields[-1] = ELAPSED_TIME.sub("<age>", fields[-1])  # a heartbeat's growing age is not a changed obligation
     return hashlib.sha256(json.dumps(fields).encode()).hexdigest()[:24]
@@ -2170,7 +2190,12 @@ class WaitVerifier:
         if kind in ("pr", "commits"):
             current = dict(source, **c.task_source(task))
             if kind == "commits":
-                current["head"] = c.git(source["worktree"], "rev-parse", "HEAD")
+                if source.get("head") is not None:
+                    current["head"] = c.git(source["worktree"], "rev-parse", "HEAD")
+                copy_path = source.get("copy_path")
+                current["copy_present"] = bool(copy_path and Path(copy_path).is_dir())
+                proof = c.custody_proof(source["worktree"], {"id": task, "mode": source.get("mode")})
+                current.update(base=proof["base"], base_commit=proof["base_commit"], custody=c.custody_fingerprint(proof))
             return current
         if kind == "task":
             meta = c.state / (task + ".meta")
