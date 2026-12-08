@@ -268,9 +268,23 @@ test_indented_top_level_card_needs_id_and_tier() {
   pass "indented top-level criterion cards are validated and nested bullets are not criteria"
 }
 
+test_export_gate_refuses_incomplete_or_missing_checker() {
+  local dir="$TMP_ROOT/export-gate" out
+  mkdir -p "$dir"
+  fm_test_contract "$dir/valid.md"
+  out=$(fm_contract_problems "$dir/valid.md") && fail "valid export contract was refused: $out"
+  awk '!/^  - Edge\/negative:/' "$dir/valid.md" > "$dir/no-edge.md"
+  out=$(fm_contract_problems "$dir/no-edge.md") || fail "contract missing Edge/negative passed export gate"
+  assert_contains "$out" "check_contract.py --stage export failed" "export gate failure did not name check_contract.py"
+  out=$(FM_CONTRACT_CHECKER="$dir/missing-checker.py" fm_contract_problems "$dir/valid.md") || fail "missing check_contract.py did not fail closed"
+  assert_contains "$out" "check_contract.py is missing" "missing checker failure did not name check_contract.py"
+  pass "check_contract.py --stage export gate refuses missing fields and fails closed when checker is absent"
+}
+
 test_review_record_line_is_refused_unless_it_opens
 test_intent_contract_and_author_model_forwarding
 test_contract_sections_end_at_a_top_level_heading
 test_indented_top_level_card_needs_id_and_tier
+test_export_gate_refuses_incomplete_or_missing_checker
 
 echo "all fm-dod-contract tests passed"

@@ -348,9 +348,10 @@ EOF
 }
 
 # Print every reason the contract file cannot be consumed and return 0; return
-# 1 and print nothing when it carries all three facts.
-fm_contract_problems() {  # <contract>
-  local contract=$1 out
+# 1 and print nothing when it carries all three facts and passes
+# check_contract.py --stage export.
+fm_contract_problems() {  # <contract> [repo-root]
+  local contract=$1 repo_root=${2:-} out checker dod_root export_out
   if [ ! -f "$contract" ] || [ ! -r "$contract" ]; then
     printf 'contract %s is not a readable file\n' "$contract"
     return 0
@@ -485,8 +486,27 @@ fm_contract_problems() {  # <contract>
     printf 'contract %s: unable to read it\n' "$contract"
     return 0
   }
-  [ -n "$out" ] || return 1
-  printf '%s\n' "$out"
+  if [ -n "$out" ]; then
+    printf '%s\n' "$out"
+    return 0
+  fi
+  dod_root=$(CDPATH='' cd -- "$(dirname "${BASH_SOURCE[0]}")/.." 2>/dev/null && pwd -P) || dod_root=
+  checker=${FM_CONTRACT_CHECKER:-${dod_root:+$dod_root/skills/define-done-and-grading/scripts/check_contract.py}}
+  if [ -z "$checker" ] || [ ! -f "$checker" ] || [ ! -r "$checker" ]; then
+    printf 'contract %s: check_contract.py is missing or unreadable (%s)\n' "$contract" "${checker:-unset}"
+    return 0
+  fi
+  if [ -n "$repo_root" ]; then
+    export_out=$(python3 "$checker" "$contract" --stage export --repo-root "$repo_root" 2>&1) && return 1
+  else
+    export_out=$(python3 "$checker" "$contract" --stage export 2>&1) && return 1
+  fi
+  if [ -n "$export_out" ]; then
+    printf 'contract %s: check_contract.py --stage export failed:\n%s\n' "$contract" "$export_out"
+  else
+    printf 'contract %s: check_contract.py --stage export failed\n' "$contract"
+  fi
+  return 0
 }
 
 # Print `<tier> <stage> <id>` for every Definition Of Done item in <text>
