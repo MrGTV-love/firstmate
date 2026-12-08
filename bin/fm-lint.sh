@@ -2119,9 +2119,11 @@ ROOT_GRACE=${FM_LINT_ROOT_GRACE:-5}
 # a third of that space, leaving ~8 GiB usable heap per root. With local
 # dataflow, measured macOS arm64 demand (the larger of resident size and
 # footprint) peaks at 7.7 GiB for bin/fm-spawn.sh and stays at or under
-# 6.4 GiB for every other root; the next root to split is bin/fm-spawn.sh. CI runs up to FM_LINT_JOBS=2
-# workers per lint job (with ShellCheck cache opt-in via FM_LINT_ALLOW_CI_CACHE=1):
-# the two heaviest roots together (14.1 GiB) fit the 16 GiB hosted runner. Local lint
+# 6.4 GiB for every other root; the next root to split is bin/fm-spawn.sh.
+# CI's changed-roots job runs FM_LINT_JOBS=1 on its 11 GiB self-hosted places;
+# the partition jobs run FM_LINT_JOBS=2 on the 16 GiB hosted runner (with
+# ShellCheck cache opt-in via FM_LINT_ALLOW_CI_CACHE=1), where the two
+# heaviest roots together (14.1 GiB) fit the 16 GiB runner. Local lint
 # also defaults to two workers; two such caps allow ~16 GiB resident plus host
 # overhead, so use FM_LINT_JOBS=1 on smaller local machines. A root that exceeds
 # its cap fails by name.

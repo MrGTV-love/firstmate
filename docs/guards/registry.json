@@ -4,7 +4,6 @@
   "spec": "docs/guard-spec.md",
   "audited": 30,
   "beyond_audit_active": [
-    "turnend-ask-gate",
     "spawn-git-hook-carrier",
     "live-lab-processes-stopped-before-remove",
     "merge-local-ff-only",
@@ -193,46 +192,6 @@
     "herdr-ci-cleanup-owned-lab-only"
   ],
   "guards": [
-    {
-      "id": "turnend-ask-gate",
-      "version": "1",
-      "owner": "bin/fm-turnend-guard.sh",
-      "invariant": "An in-scope Claude primary's first Stop cannot settle after an unquoted final-text ask fails the authority-boundary and if-no form.",
-      "layer": "runtime-block",
-      "source": "The registered Claude Stop hook's original JSON last_assistant_message, stop_hook_active and primary-scope verdict.",
-      "trigger": "A checked final-message line lacks exactly one distinct named boundary before its first if no: marker or an alphanumeric action after it.",
-      "decision": "deny",
-      "fail_direction": "open",
-      "remedy": "Decide a routine call instead of waiting; when Main judges a captain-owned boundary exists, rewrite the question with its one boundary and concrete if no: action as described in docs/turnend-guard.md.",
-      "budget": 1,
-      "budget_reason": "One corrective continuation after publication; stop_hook_active true records UNCHECKED and cannot reblock for this check. It never charges or resets the separate supervision block budget.",
-      "telemetry": "state/guard-events.jsonl: deny/ask-gate-rubber-stamp for a failing line, otherwise one warn/ask-gate-unchecked for a skipped turn; never allow. Examined text without failure or skipped asks records nothing.",
-      "test": "tests/fm-turnend-ask.test.sh",
-      "tier": "C",
-      "harm": "reversible",
-      "proxy": true,
-      "proxy_reason": "The final-text form is only a necessary backstop against obvious rubber stamps. Semantic question ownership is Main's judgment, not machine-readable authority; a lexically correct empty ask can pass.",
-      "precheck_gap": "The native Stop hook receives final assistant text after publication; this corrective check is not a pre-publication gate.",
-      "exemptions": [],
-      "instrumented": true,
-      "status": "active",
-      "sites": [
-        {
-          "file": "bin/fm-turnend-guard.sh",
-          "match": "fm-guard-event.sh\" turnend-ask-gate",
-          "count": 2
-        },
-        {
-          "file": "bin/fm-turnend-guard.sh",
-          "key": "site:bin/fm-turnend-guard.sh:f05ba9904f",
-          "within": "if printf '%s' \"$ASK_RESULT\" | jq -e '.line != null'",
-          "match": "exit 2",
-          "count": 1
-        }
-      ],
-      "layer_note": "Only the existing --claude primary path participates. Fenced/quoted examples, missing text and hook continuations are UNCHECKED, not approval; the base's silent input/host/scope exits stay silent. The live-watcher fixture is locally omitted under confinement and is owed to the unconfined pipeline/CI.",
-      "remedy_verified": "fixture"
-    },
     {
       "id": "backlog-transition",
       "owner": "bin/fm-backlog-transition-lib.sh",
@@ -8689,10 +8648,10 @@
           "match": "Refusing handoff write exceeding"
         }
       ],
-      "invariant": "bin/fm-skill-turn.mjs delivers a selected skill to the agent only when the skill is eligible for that invocation with a SKILL.md that still verifies inside an authorized skill root at delivery time, naming every withheld skill with its reason code in the rendered context (or, on bounded overflow turns, abbreviating names in rendered_context while recording every refused skill and reason code in the referenced 0600 overflow manifest).",
+      "invariant": "bin/fm-skill-turn.mjs delivers a selected skill to the agent only when the skill is eligible for that invocation with a SKILL.md that still verifies inside an authorized skill root and a discovery folder that resolves inside one (or to one) at delivery time, naming every withheld skill with its reason code in the rendered context (or, on bounded overflow turns, abbreviating names in rendered_context while recording every refused skill and reason code in the referenced 0600 overflow manifest).",
       "layer": "runtime-block",
-      "source": "the turn's selected targets from the compiled skill index, each target's user_invocable flag on an explicit slash invocation, its recorded content_sha256, and authorizeSkillFile in bin/fm-skill-index.mjs over the entry path, the authorized skill roots, the real path and the SHA-256 of the SKILL.md on disk",
-      "trigger": "deliver() in bin/fm-skill-turn.mjs meets a target that an explicit slash invocation names while it is user-invocable: false (not_user_invocable), that carries no 64-hex content_sha256 (missing_content_sha256), or that authorizeSkillFile rejects: an unreadable path, a target that is not a regular SKILL.md file, a real path outside the authorized skill roots, a real path that changed since selection, or a content hash that changed since selection",
+      "source": "the turn's selected targets from the compiled skill index, each target's user_invocable flag on an explicit slash invocation, its recorded content_sha256, and authorizeSkillFile in bin/fm-skill-index.mjs over the entry path, the authorized skill roots, the real path and the SHA-256 of the SKILL.md on disk, and isInsideAuthorizedRoots in the same module over the real path of the discovery folder",
+      "trigger": "deliver() in bin/fm-skill-turn.mjs meets a target that an explicit slash invocation names while it is user-invocable: false (not_user_invocable), that carries no 64-hex content_sha256 (missing_content_sha256), or that authorizeSkillFile rejects: an unreadable path, a target that is not a regular SKILL.md file, a real path outside the authorized skill roots, a real path that changed since selection, a content hash that changed since selection; or deliver() itself rejects the discovery folder because it cannot be resolved to a real path (skill_folder_unresolvable) or resolves outside the authorized skill roots (skill_folder_outside_authorized_roots)",
       "decision": "deny",
       "fail_direction": "closed",
       "remedy": "restore the named SKILL.md inside an authorized skill root and run node bin/fm-skill-index.mjs build --workspace <workspace> --json to confirm the index lists it; for not_user_invocable send the request without the slash invocation, because the skill is agent-only",
