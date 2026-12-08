@@ -1848,9 +1848,11 @@ base_libraries() {
     }'
 }
 
-# in_base_library_reach <path>: true when <path> is a base library file or lies under a $ROOT/ directory that a code
-# line of the base library puts on PATH. Every suite that loads the library runs that code, and a command on PATH
-# runs by name, so its readers need not name it.
+# in_base_library_reach <path>: return 0 when <path> is a base library file,
+# return 2 when <path> lies under a $ROOT/ directory that a code line of the
+# base library puts on PATH, and return 1 otherwise. Every suite that loads the
+# library runs that code, and a command on PATH runs by name, so its readers
+# need not name it.
 in_base_library_reach() {  # <path>
   local -a libs=()
   local lib entry
@@ -1860,7 +1862,7 @@ in_base_library_reach() {  # <path>
   done < <(test_source_edges | base_libraries)
   [ "${#libs[@]}" -gt 0 ] || return 1
   while IFS= read -r entry; do
-    case "$1" in "$entry"/*) return 0 ;; esac
+    case "$1" in "$entry"/*) return 2 ;; esac
   done < <(awk '/^[[:space:]]*#/ || !/PATH=/ { next }
     { s = $0
       while (match(s, /\$\{?ROOT\}?\/[A-Za-z0-9._\/-]+/)) {
@@ -2145,12 +2147,18 @@ families_for_manifest_paths() {
 }
 
 families_for_changed_path() {
-  local path=$1 fixture_ref skill_dir b
+  local path=$1 fixture_ref skill_dir b reach_rc=0
   local -a helper_needles=()
-  if in_base_library_reach "$path"; then
-    [ "$CHANGED_MAPPED_ONLY" -eq 1 ] && return 0
-    all_repo_tests | sed 's|^tests/|__script__:|'
-    return 0
+  in_base_library_reach "$path" || reach_rc=$?
+  if [ "$reach_rc" -eq 0 ] || [ "$reach_rc" -eq 2 ]; then
+    if [ "$CHANGED_MAPPED_ONLY" -eq 0 ]; then
+      all_repo_tests | sed 's|^tests/|__script__:|'
+      return 0
+    fi
+    # Under --changed-mapped-only, suppress blanket expansion for base library
+    # files (covered by the canary), but fall through for PATH-exposed assets
+    # (reach_rc == 2, e.g. tests/assets/fake-bin/df) so explicit readers stay mapped.
+    [ "$reach_rc" -eq 0 ] && return 0
   fi
   # The guard registry names files by path, and the suites that read the real
   # registry check that each one resolves, so removing one fails them.
@@ -2744,7 +2752,7 @@ families_for_changed_path() {
     tests/git-config-helpers.sh)
       # run_script_bounded sources this helper around every suite it runs, so
       # every suite reads it, whether or not the suite names it.
-      all_repo_tests | sed 's|^tests/|__script__:|'
+      [ "$CHANGED_MAPPED_ONLY" -eq 1 ] || all_repo_tests | sed 's|^tests/|__script__:|'
       ;;
     tests/fixtures/omp-bordered-empty.ansi|tests/fixtures/omp-bordered-pending.ansi)
       printf '%s\n' "__script__:fm-composer-lib.test.sh"

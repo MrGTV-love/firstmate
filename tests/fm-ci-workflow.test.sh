@@ -738,6 +738,7 @@ canary = runner.call("--list", "--lane", "portable-parallel-1")
   ["core runner engine", "bin/fm-test-run.sh", [], "pull_request", shell, "core-infra:bin/fm-test-run.sh"],
   ["core test library", "tests/lib.sh", [], "pull_request", shell, "core-infra:tests/lib.sh"],
   ["base library plus mapped", ["tests/lib.sh", "bin/fm-update.sh"], [], "pull_request", shell, "core-infra:tests/lib.sh"],
+  ["base PATH asset with direct readers", "tests/assets/fake-bin/df", [], "pull_request", narrow, "changed-gate"],
   ["tool registry", "bin/fm-tools.tsv", [], "pull_request", narrow.merge("run_macos" => "true", "verify_tools" => "true"), "core-infra:bin/fm-tools.tsv"],
   ["weight hints manifest", "tests/manifests/weight-hints.tsv", [], "pull_request", narrow, "changed-gate"],
   ["family tests manifest", "tests/manifests/families/pure-contract-unit.tests", [], "pull_request", narrow, "changed-gate"],
@@ -817,12 +818,14 @@ canary = runner.call("--list", "--lane", "portable-parallel-1")
   if paths == "tests/lib.sh"
     raise "#{label}: expected canary shard selection, got #{selected.inspect}" unless selected == canary
     raise "#{label}: expected only portable-parallel-1, got #{planned.inspect}" unless planned == ["portable-parallel-1"]
-  elsif reason.start_with?("unmapped-path:") || label == "base library plus mapped"
+  elsif reason.start_with?("unmapped-path:") || label == "base library plus mapped" || label == "base PATH asset with direct readers"
     mapped = runner.call("--changed", "--changed-mapped-only", "--base", "HEAD^1", "--list").reject { |l| l.start_with?("fm-test-run:") }
     expected_sel = (mapped + canary).uniq
     raise "#{label}: uploaded #{selected.inspect}, expected #{expected_sel.inspect}" unless selected == expected_sel
     raise "#{label}: must include mapped tests/fm-update.test.sh alongside canary" \
       if (label == "unmapped plus mapped" || label == "base library plus mapped") && !selected.include?("tests/fm-update.test.sh")
+    raise "#{label}: must include mapped tests/fm-disk-floor.test.sh alongside canary" \
+      if label == "base PATH asset with direct readers" && !selected.include?("tests/fm-disk-floor.test.sh")
     raise "#{label}: scoped PR must not fan out to all #{all_lanes.length} shards" unless planned.length < all_lanes.length
   elsif reason.start_with?("core-infra:")
     expected_sel = (runner.call("--changed", "--base", "HEAD^1", "--list") + canary).uniq
