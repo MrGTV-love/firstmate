@@ -422,22 +422,24 @@ SH
     bash) shell_command="'$shell_path' --noprofile --rcfile '$dir/rc' -i" ;;
     ksh) shell_command="'$shell_path' -i" ;;
   esac
-  # The real `treehouse` is a native program whose `get` opens a child shell in the copy, so the kernel names the launcher
-  # `treehouse` and the slot rules can tell the shell this spawn opened from any other process in the copy. The fake runs
-  # its body under a renamed copy of bash and keeps that child shell under it.
-  mkdir -p "$dir/launcher"
-  cp /bin/bash "$dir/launcher/treehouse" || fail "cannot copy bash for the treehouse launcher"
-  [ "$(uname)" != Darwin ] || codesign -f -s - "$dir/launcher/treehouse" >/dev/null 2>&1 || true
-  # shellcheck disable=SC2016 # $? and $status expand in the launcher, not here.
-  printf 'cd %q || exit 1\n%s\nstatus=$?\nexit "$status"\n' "$wt" "$shell_command" > "$dir/launcher/get.sh"
   # The real `treehouse pool-dir` always names the project's pool folder; the copy here is a plain worktree, so the
   # folder it names (empty) does not hold it, and the spawn may use it as an ordinary copy.
   mkdir -p "$dir/treehouse-pool"
   cat > "$fakebin/treehouse" <<SH
 #!/usr/bin/env bash
 [ "\${1:-}" != pool-dir ] || { printf '%s\n' '$dir/treehouse-pool'; exit 0; }
-[ "\${1:-}" = get ] || exit 0
-exec -a treehouse '$dir/launcher/treehouse' '$dir/launcher/get.sh'
+if [ "\${1:-}" = get ]; then
+  for a in "\$@"; do
+    case "\$a" in
+      --help|-h)
+        printf 'Usage:\n  treehouse get [flags]\nFlags:\n  --lease\n  --lease-holder string\n'
+        exit 0
+        ;;
+    esac
+  done
+  printf '%s\n' '$wt'
+fi
+exit 0
 SH
   chmod +x "$fakebin/treehouse"
   # The socket and every terminal belong to this fixture; no shared tmux
