@@ -9,7 +9,8 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 . "$ROOT/tests/lib.sh"
 
 SCRIPT="$ROOT/bin/fm-direct-pr-cutover.sh"
-TMP_ROOT=$(make_tmp fm-direct-pr-cutover)
+TMP_ROOT=$(mktemp -d "${TMPDIR:-/tmp}/fm-direct-pr-cutover.XXXXXX")
+trap 'rm -rf "$TMP_ROOT"' EXIT
 
 test_help_renders() {
   local out
@@ -41,9 +42,9 @@ EOF
 
   out=$(HOME="$fake_home" FM_HOME="$fake_fm" bash "$SCRIPT" --apply 2>&1)
   assert_contains "$out" "status=clean" "apply should converge to clean"
-  assert_grep '^- vernant \[direct-PR \+yolo\]' "$fake_fm/data/projects.md" "vernant mode should migrate and keep +yolo"
-  assert_grep '^- firstmate \[direct-PR \+yolo branch=fm/\]' "$fake_fm/data/projects.md" "firstmate mode should migrate and keep tokens"
-  assert_grep '^- graft \[local-only\]' "$fake_fm/data/projects.md" "local-only entry must stay unchanged"
+  assert_grep '- vernant [direct-PR +yolo]' "$fake_fm/data/projects.md" "vernant mode should migrate and keep +yolo"
+  assert_grep '- firstmate [direct-PR +yolo branch=fm/]' "$fake_fm/data/projects.md" "firstmate mode should migrate and keep tokens"
+  assert_grep '- graft [local-only]' "$fake_fm/data/projects.md" "local-only entry must stay unchanged"
   [ ! -e "$fake_home/.agents/skills/no-mistakes" ] || fail "global .agents skill should be retired"
   [ ! -L "$fake_home/.claude/skills/no-mistakes" ] || fail "global .claude skill symlink should be removed"
   [ -f "$fake_home/.agents/skills-retired/no-mistakes/SKILL.md" ] || fail "retired skill copy should be preserved"

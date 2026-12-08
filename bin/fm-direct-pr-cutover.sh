@@ -64,7 +64,7 @@ RETIRED_DIR="$HOME/.agents/skills-retired"
 CLAUDE_SETTINGS="$HOME/.claude/settings.json"
 
 has_nm_project_mode() {
-  [ -f "$PROJECTS_FILE" ] && grep -Eq '\[[^]]*\bno-mistakes(-prod-only)?\b' "$PROJECTS_FILE"
+  [ -f "$PROJECTS_FILE" ] && grep -Eq '\[([^]]*[[:space:]])?no-mistakes(-prod-only)?([[:space:]]|\])' "$PROJECTS_FILE"
 }
 
 is_nm_prepush_shim() {
@@ -77,8 +77,10 @@ apply_projects_cutover() {
   local tmp
   tmp="$(mktemp "$PROJECTS_FILE.cutover.XXXXXX")"
   sed -E \
-    -e 's/(\[[^]]*)\bno-mistakes-prod-only\b/\1direct-PR/g' \
-    -e 's/(\[[^]]*)\bno-mistakes\b/\1direct-PR/g' \
+    -e 's/(\[[^]]*(\[|[[:space:]]))no-mistakes-prod-only([[:space:]]|\])/\1direct-PR\3/g' \
+    -e 's/(\[)no-mistakes-prod-only([[:space:]]|\])/\1direct-PR\2/g' \
+    -e 's/(\[[^]]*(\[|[[:space:]]))no-mistakes([[:space:]]|\])/\1direct-PR\3/g' \
+    -e 's/(\[)no-mistakes([[:space:]]|\])/\1direct-PR\2/g' \
     "$PROJECTS_FILE" > "$tmp"
   mv "$tmp" "$PROJECTS_FILE"
   echo "applied: migrated [no-mistakes*] entries to [direct-PR] in $PROJECTS_FILE"
