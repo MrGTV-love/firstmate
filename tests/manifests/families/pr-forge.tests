@@ -17,12 +17,14 @@ fm-open-loops-silence.test.sh
 fm-open-loops-steer-result.test.sh
 fm-open-loops.test.sh
 fm-pipeline-spend.test.sh
+fm-pr-auto-review-defaults.test.sh
 fm-pr-check-refresh.test.sh
 fm-pr-check-security.test.sh
 fm-pr-degraded-arming.test.sh
 fm-pr-degraded-watch.test.sh
 fm-pr-merge-checks.test.sh
 fm-pr-merge-forges.test.sh
+fm-pr-merge-mixed-family.test.sh
 fm-pr-merge-taskless.test.sh
 fm-pr-merge.test.sh
 fm-pr-poll-template-update.test.sh
@@ -34,6 +36,7 @@ fm-review-record-calibrated.test.sh
 fm-review-record-taskless.test.sh
 fm-review-record-zhipu.test.sh
 fm-review-record.test.sh
+fm-review-runner.test.sh
 fm-session-janitor-controls.test.sh
 fm-session-janitor-guards.test.sh
 fm-session-janitor-relaunch.test.sh

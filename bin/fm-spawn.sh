@@ -5211,9 +5211,6 @@ EOF
       printf "error: repair: a 'Reviewed task record: <absolute path>' line under ## Firstmate spec must name a readable, nonempty file, or read 'Reviewed task record: none' when the reviewed work has no task record; bin/fm-brief.sh <task> <repo> --review-of <task-id|none> writes the line\n" >&2
       ;;
   esac
-  if grep -q '^PR size budget' <<<"$problems"; then
-    printf "error: repair: a ship's ## Definition Of Done (task) declares one unfenced line 'PR size budget: <N> changed lines' with N at most %s; %s\n" "$FM_PR_SIZE_CEILING" "$FM_PR_SIZE_SPLIT_HINT" >&2
-  fi
   if grep -q '^contract' <<< "$problems"; then
     printf "error: repair: write the task contract with the define-done-and-grading skill, finish its contract review, and name it on one unfenced 'contract=<absolute path>' line inside ## Definition Of Done (task) of %s; bin/fm-brief.sh <task> <repo> --mode <mode> scaffolds the line and a template at data/<task>/contract.md\n" "$brief" >&2
   fi
@@ -5240,9 +5237,6 @@ if [ "$KIND" = ship ] || [ "$KIND" = scout ]; then
       case "$DISPATCH_PROBLEMS" in
         *'eviewed task record'*) "$SCRIPT_DIR/fm-guard-event.sh" spawn-brief-review-record deny --task "$ID" --source-ok "$review_source_ok" 2>/dev/null || true ;;
       esac
-      if grep -q '^PR size budget' <<< "$DISPATCH_PROBLEMS"; then
-        "$SCRIPT_DIR/fm-guard-event.sh" spawn-brief-pr-size-budget deny --task "$ID" --source-ok true 2>/dev/null || true
-      fi
       if grep -q '^contract' <<< "$DISPATCH_PROBLEMS"; then
         contract_source_ok=true
         grep -Eq '^contract.*unable to read' <<< "$DISPATCH_PROBLEMS" && contract_source_ok=false
@@ -5278,9 +5272,6 @@ if [ "$KIND" = ship ] || [ "$KIND" = scout ]; then
     CONTRACT_PIN="$CONTRACT_PATH@$CONTRACT_SHA256"
     "$SCRIPT_DIR/fm-guard-event.sh" spawn-brief-placeholders allow --task "$ID" --cleared-by proceed 2>/dev/null || true
     "$SCRIPT_DIR/fm-guard-event.sh" spawn-brief-contract allow --task "$ID" --cleared-by proceed 2>/dev/null || true
-    if [ "$dispatch_scope" = ship ]; then
-      "$SCRIPT_DIR/fm-guard-event.sh" spawn-brief-pr-size-budget allow --task "$ID" --cleared-by proceed 2>/dev/null || true
-    fi
     # The review-record guard decides only for a brief that carries the line.
     if [ -n "$(fm_brief_review_record "$BRIEF")" ]; then
       "$SCRIPT_DIR/fm-guard-event.sh" spawn-brief-review-record allow --task "$ID" --cleared-by proceed 2>/dev/null || true

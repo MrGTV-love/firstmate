@@ -21,7 +21,7 @@ test_child_results_in_the_charter_are_opt_in() {
     "default charter must not request opt-in child results"
 
   mkdir -p "$home/config"
-  touch "$home/config/wait-no-turns" "$home/config/fleet-ledger"
+  touch "$home/config/wait-no-turns-off" "$home/config/fleet-ledger"
   FM_HOME="$home" FM_SECONDMATE_CHARTER='Handle routed domain work.' \
     "$ROOT/bin/fm-brief.sh" existing-settings --secondmate --no-projects >/dev/null 2>&1
   assert_no_grep '--task <child>' "$home/data/existing-settings/brief.md" \

@@ -638,108 +638,271 @@ fm_lint_run_workflows() {
 }
 
 # Pinned tool versions live only in bin/fm-tools.tsv. Two repo checks keep it
-# that way. A line under bin/ or .github/ whose content attributes a SemVer
-# N.N.N literal (not a 4-part number) to a registered tool (by tool ID, npm
-# package name, or alias such as tsc) - either via an identifier assignment or
-# via direct tool-to-version phrasing without an intervening unrelated token -
-# fails, so a stale pin fails as well as a copied current one; filenames never
-# contribute a tool match, GitHub Action SHA pins are skipped, and tests/
-# (deliberate mismatch fixtures) and docs/ (dated records) are out of that
-# scope. Any tracked reference to a retired pin owner the registry lists fails
-# everywhere except historical logs under docs/verification/.
+# that way. Under bin/ and .github/, file contents (never filenames) are checked
+# for tool-attributed version literals across every registry kind (exact, floor,
+# verified, npm) and two-part/split floors; exact pins also cover comments while
+# floor, verified, and npm rows cover non-comment code. GitHub Action SHA-pin
+# uses: lines, bin/fm-tools.tsv itself, and tests/fixtures/ filenames are
+# excluded, and tests/ (deliberate mismatch fixtures) and docs/ (dated records)
+# are out of scope. Any tracked reference to a retired pin owner the registry
+# lists fails everywhere except historical logs under docs/verification/.
 fm_lint_pin_literals() {
   [ "$EXPLICIT_PATHS" -eq 0 ] || return 0
-  local tools_file findings rc=0 path
+  local findings rc=0 path tools_file
   tools_file=$(fm_tools_file)
-  if [ -r "$tools_file" ]; then
-    findings=$(python3 - "$tools_file" <<'PY'
+  findings=$(python3 - "$tools_file" "$ROOT" <<'PY'
 import os
 import re
 import sys
 
 tools_file = sys.argv[1]
-tokens = set()
-with open(tools_file, encoding="utf-8") as fh:
-    for raw_line in fh:
-        line = raw_line.rstrip("\r\n")
-        if not line or line.lstrip().startswith("#"):
-            continue
-        fields = line.split("\t")
-        if len(fields) < 7 or fields[0] != "tool":
-            continue
-        tid, kind, pkg = fields[1], fields[2], fields[4]
-        tokens.add(re.escape(tid).replace(r"\-", r"[-_]"))
-        if kind == "npm" and pkg and pkg != "-":
-            tokens.add(re.escape(pkg))
-            if pkg.startswith("@") and "/" in pkg:
-                unscoped = pkg.split("/", 1)[1]
-                if "-" in unscoped:
-                    tokens.add(re.escape(unscoped).replace(r"\-", r"[-_]"))
-        if tid == "typescript":
-            tokens.add("tsc")
+root = sys.argv[2]
 
-if not tokens:
+VALID_KINDS = {"exact", "floor", "verified", "npm"}
+NON_VERSION_UNITS = re.compile(
+    r"(?:^|_)(?:SLEEP|TIMEOUT|DELAY|INTERVAL|GRACE|GAP|POLL|WAIT|SEC|SECS|MS|"
+    r"RATE|WEIGHT|RATIO|PERCENT|THRESHOLD|LIMIT|BUDGET|SCORE)(?:_|$)",
+    re.I,
+)
+VAR_VERSION_HINT = re.compile(
+    r"(?:^|_)(?:VERSION|VER|MIN|FLOOR|PIN)(?:_|$)",
+    re.I,
+)
+SPLIT_FLOOR_VAR_RE = re.compile(
+    r"(?<![A-Za-z0-9_])([A-Za-z0-9_]+_(?:MIN|VERSION)_(?:MAJOR|MINOR))=['\"]?[0-9]+['\"]?(?![A-Za-z0-9_])"
+)
+ACTION_SHA_PIN_RE = re.compile(r"^\s*-?\s*uses:\s*.*@[0-9a-fA-F]{40}(?:\s|#|$)")
+FIXTURE_PATH_RE = re.compile(r"tests/fixtures/[^\s\"'|;)]+")
+VER3_RE = re.compile(r"(?<![0-9A-Za-z.-])v?[0-9]+\.[0-9]+\.[0-9]+(?![0-9]|\.[0-9])")
+VER2_RE = re.compile(r"(?<![0-9A-Za-z.-])v?[0-9]+\.[0-9]+(?![0-9A-Za-z.-])")
+DIRECT_VAR_ASSIGN_RE = re.compile(r"^[A-Za-z0-9_]*\s*(?::?=|:-)\s*['\"]?(?:\$\{[^}]*:-)?['\"]?$")
+DIRECT_CONNECTOR_RE = re.compile(r"^\s*(?:@|/|:|>=|<=|==|!=|>|<|=|\s)+\s*['\"]?$")
+PHRASE_WORDS_3 = {
+    "version", "ver", "min", "minimum", "floor", "pin", "pins", "pinned",
+    "release", "build", "is", "requires", "required", "older", "than",
+    "below", "least", "newer", "latest", "supported", "verified", "exact",
+    "target", "for", "at", "to", "or", "cli", "binary", "client", "package",
+}
+PHRASE_WORDS_2 = {
+    "version", "ver", "min", "minimum", "floor", "below", "than",
+    "least", "is", "requires", "required", "supported",
+}
+PHRASE_HINT_2 = re.compile(
+    r"\b(?:version|ver|min|minimum|floor|older|below|newer|supported|requires|required)\b",
+    re.I,
+)
+PHRASE_STOP_RE = re.compile(r"(&&|\|\||\||\$\(|\x60|;(?![^\"']*\bminimum\b))")
+PRECEDING_WORD_RE = re.compile(r"([A-Za-z0-9_@-]+)[\s=:'\"<>!(]*$")
+
+
+def strip_inline_comment(line):
+    in_sq = False
+    in_dq = False
+    escaped = False
+    i = 0
+    n = len(line)
+    while i < n:
+        ch = line[i]
+        if escaped:
+            escaped = False
+            i += 1
+            continue
+        if ch == "\\" and not in_sq:
+            escaped = True
+            i += 1
+            continue
+        if ch == "'" and not in_dq:
+            in_sq = not in_sq
+            i += 1
+            continue
+        if ch == '"' and not in_sq:
+            in_dq = not in_dq
+            i += 1
+            continue
+        if not in_sq and not in_dq:
+            if ch == "#" and (i == 0 or line[i - 1].isspace()):
+                return line[:i]
+            if ch == "/" and i + 1 < n and line[i + 1] == "/" and (i == 0 or line[i - 1].isspace()):
+                return line[:i]
+        i += 1
+    return line
+
+
+def load_tools(path):
+    entries = []
+    try:
+        fh = open(path, encoding="utf-8")
+    except OSError:
+        return entries
+    with fh:
+        for raw in fh:
+            line = raw.strip()
+            if not line or line.startswith("#"):
+                continue
+            cols = line.split("\t")
+            if len(cols) < 5 or cols[0] != "tool":
+                continue
+            tool_id, kind, _ver, repo = cols[1], cols[2], cols[3], cols[4]
+            if kind not in VALID_KINDS:
+                continue
+            names = [tool_id]
+            if kind == "npm" and repo and repo != "-":
+                names.append(repo)
+                if repo.startswith("@") and "/" in repo:
+                    unscoped = repo.split("/", 1)[1]
+                    if "-" in unscoped:
+                        names.append(unscoped)
+            if tool_id == "typescript" or repo == "typescript":
+                names.append("tsc")
+            if tool_id in ("pi", "pi-coding-agent") or repo == "@earendil-works/pi-coding-agent":
+                names.append("@earendil-works/pi-coding-agent")
+            seen = set()
+            for name in names:
+                key = name.lower()
+                if key in seen:
+                    continue
+                seen.add(key)
+                pat = re.escape(name).replace(r"\-", "[-_]").replace(r"\_", "[-_]")
+                regex = re.compile(r"(?<![A-Za-z0-9])" + pat + r"(?![A-Za-z0-9])", re.I)
+                entries.append((len(name), tool_id, kind, regex))
+    entries.sort(key=lambda item: -item[0])
+    return entries
+
+
+def mask_fixture_paths(text):
+    return FIXTURE_PATH_RE.sub(lambda m: " " * (m.end() - m.start()), text)
+
+
+def find_tool_matches(text, tool_entries):
+    matches = []
+    for _length, tool_id, kind, regex in tool_entries:
+        for m in regex.finditer(text):
+            matches.append((m.start(), m.end(), tool_id, kind))
+    matches.sort(key=lambda item: (item[0], -(item[1] - item[0])))
+    filtered = []
+    for item in matches:
+        if any(item[0] >= prev[0] and item[1] <= prev[1] for prev in filtered):
+            continue
+        filtered.append(item)
+    return filtered
+
+
+def full_identifier_at(text, start, end):
+    lo = start
+    while lo > 0 and (text[lo - 1].isalnum() or text[lo - 1] == "_"):
+        lo -= 1
+    hi = end
+    while hi < len(text) and (text[hi].isalnum() or text[hi] == "_"):
+        hi += 1
+    return text[lo:hi]
+
+
+def tool_owns_version(text, t_start, t_end, v_start, is_three_part):
+    between = text[t_end:v_start]
+    if DIRECT_VAR_ASSIGN_RE.match(between):
+        if is_three_part:
+            return True
+        var_name = full_identifier_at(text, t_start, t_end)
+        return bool(VAR_VERSION_HINT.search(var_name)) and not bool(NON_VERSION_UNITS.search(var_name))
+    if DIRECT_CONNECTOR_RE.match(between):
+        return True
+    if PHRASE_STOP_RE.search(between):
+        return False
+    m_word = PRECEDING_WORD_RE.search(between)
+    if not m_word:
+        return False
+    prev_word = m_word.group(1).lower()
+    if is_three_part:
+        if prev_word not in PHRASE_WORDS_3:
+            return False
+        return True
+    if prev_word not in PHRASE_WORDS_2:
+        return False
+    if not PHRASE_HINT_2.search(between) or NON_VERSION_UNITS.search(between):
+        return False
+    return True
+
+
+def check_line(raw_line, tool_entries):
+    if ACTION_SHA_PIN_RE.match(raw_line):
+        return False
+    masked_full = mask_fixture_paths(raw_line)
+    is_full_comment = bool(re.match(r"^\s*(?:#|//|\*)", raw_line))
+    code_raw = "" if is_full_comment else strip_inline_comment(raw_line)
+    masked_code = mask_fixture_paths(code_raw)
+
+    # Split major/minor floor variables (e.g. FM_BACKEND_CMUX_MIN_MAJOR=0).
+    for m in SPLIT_FLOOR_VAR_RE.finditer(masked_full):
+        in_code = m.end() <= len(masked_code)
+        var_name = m.group(1)
+        for _length, _tool_id, kind, regex in tool_entries:
+            if kind != "exact" and not in_code:
+                continue
+            if regex.search(var_name):
+                return True
+
+    tool_matches = find_tool_matches(masked_full, tool_entries)
+    if not tool_matches:
+        return False
+
+    candidates = []
+    for m in VER3_RE.finditer(masked_full):
+        candidates.append((m.start(), m.end(), True))
+    for m in VER2_RE.finditer(masked_full):
+        if any(m.start() >= s and m.end() <= e for s, e, _ in candidates):
+            continue
+        candidates.append((m.start(), m.end(), False))
+
+    for v_start, v_end, is_three_part in candidates:
+        in_code = v_end <= len(masked_code)
+        prior = [tm for tm in tool_matches if tm[1] <= v_start]
+        if not prior:
+            continue
+        t_start, t_end, _tool_id, kind = max(prior, key=lambda item: item[1])
+        if kind != "exact" and not in_code:
+            continue
+        if tool_owns_version(masked_full, t_start, t_end, v_start, is_three_part):
+            return True
+    return False
+
+
+tool_entries = load_tools(tools_file)
+if not tool_entries:
     sys.exit(0)
 
-# Longest first so compound ids and scoped package names match before base ids.
-tool_alt = "|".join(sorted(tokens, key=len, reverse=True))
-
-# SemVer N.N.N (optional leading v and prerelease), rejecting 4-part numbers like 1.2.3.4
-# while still matching sentence-ending versions like "0.12.0.".
-ver = r"(?<![0-9.])v?[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9]+(?:\.[A-Za-z0-9-]+)*)?(?![0-9]|\.[0-9])"
-
-# Form 1: identifier assignment/declaration carrying a tool segment.
-assign_re = re.compile(
-    rf"(?<![A-Za-z0-9_-])"
-    rf"(?:[A-Za-z0-9_]+[_-])?(?:{tool_alt})(?:[_-][A-Za-z0-9_]+)*"
-    rf"\s*(?:=|:)\s*"
-    rf"[\"']?(?:\$\{{[^}}]*:-)?[\"']?{ver}",
-    re.IGNORECASE,
-)
-
-# Form 2: standalone tool token followed directly by optional qualifier words /
-# punctuation separators and a version, with no other tool or unrelated word
-# intervening.
-qual = r"(?:v|pin|pins|pinned|version|ver|floor|min|minimum|supported|release|binary|cli|or|is)"
-sep = r"(?:[\s=:@><()\"'\x60]+|>=|<=)"
-direct_re = re.compile(
-    rf"(?<![A-Za-z0-9_])(?:{tool_alt})(?![A-Za-z0-9_])"
-    rf"(?:{sep}+{qual})*{sep}+{ver}",
-    re.IGNORECASE,
-)
-
-uses_sha_re = re.compile(r"^\s*-?\s*uses:\s*.*@[0-9a-f]{40}\b", re.IGNORECASE)
-skip_dirs = {".git", "__pycache__", "node_modules"}
-
-for root_dir in ("bin", ".github"):
-    if not os.path.isdir(root_dir):
+out = []
+for scan_dir in ("bin", ".github"):
+    base = os.path.join(root, scan_dir)
+    if not os.path.isdir(base):
         continue
-    for dirpath, dirnames, filenames in os.walk(root_dir):
-        dirnames[:] = sorted(d for d in dirnames if d not in skip_dirs)
-        for fname in sorted(filenames):
-            rel = os.path.join(dirpath, fname).replace(os.sep, "/")
-            if rel == "bin/fm-tools.tsv":
+    for dirpath, dirnames, filenames in os.walk(base):
+        dirnames.sort()
+        for fn in sorted(filenames):
+            full = os.path.join(dirpath, fn)
+            if os.path.islink(full) or not os.path.isfile(full):
+                continue
+            rel = os.path.relpath(full, root).replace(os.sep, "/")
+            if rel == "bin/fm-tools.tsv" or rel.startswith("tests/fixtures/"):
                 continue
             try:
-                with open(rel, "rb") as fh:
-                    raw = fh.read()
+                raw_bytes = open(full, "rb").read()
             except OSError:
                 continue
-            if b"\x00" in raw:
+            if b"\x00" in raw_bytes:
                 continue
-            text = raw.decode("utf-8", errors="replace")
+            text = raw_bytes.decode("utf-8", errors="ignore")
             for lineno, line in enumerate(text.splitlines(), 1):
-                if uses_sha_re.match(line):
-                    continue
-                if assign_re.search(line) or direct_re.search(line):
-                    print(f"{rel}:{lineno}:{line}")
+                if check_line(line, tool_entries):
+                    out.append(f"{rel}:{lineno}:{line}")
+
+if out:
+    print("\n".join(out))
 PY
-    ) || rc=1
-    if [ -n "$findings" ]; then
-      printf 'fm-lint.sh: a pinned tool version is written outside bin/fm-tools.tsv; read it with bin/fm-tool.sh version <id> instead:\n%s\n' \
-        "$findings" >&2
-      rc=1
-    fi
+  ) || true
+  if [ -n "$findings" ]; then
+    printf 'fm-lint.sh: a pinned tool version is written outside bin/fm-tools.tsv; read it with bin/fm-tool.sh version <id> instead:\n%s\n' \
+      "$findings" >&2
+    rc=1
   fi
   while IFS= read -r path; do
     [ -n "$path" ] || continue

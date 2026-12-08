@@ -1141,9 +1141,8 @@ def case_soak():
                     run, [pyshim, tool('fm-duration.py'), 'run', 'test.soak.lane%d.r%d.%d' % (index, round_, which), '--'] + world.work('brief%d' % index, WORK))
                     for which in range(2)]
                 heavy, briefs = heavy_future.result(), [future.result() for future in brief_futures]
-            # A pending admitted start counts toward the fallback limit (cores // 3), so the light starts get room for
-            # every lane's start at once; the pool size stays N, since pipeline-start reads cores only for that limit.
-            light = run(['bash', tool('fm-cpu-pass.sh'), 'pipeline-start', '--', 'true'], dict(CASE_CORES=str(3 * LANES)))
+            # The world records no run peaks, so the host is unmeasured and every lane's light start is admitted at once.
+            light = run(['bash', tool('fm-cpu-pass.sh'), 'pipeline-start', '--', 'true'])
             with lock:
                 for kind, done in [('heavy', heavy)] + [('brief', done) for done in briefs] + [('light', light)]:
                     if done.returncode == 0:
@@ -1197,7 +1196,7 @@ def case_soak():
     sampler_saw_every_worker(case, seen, ['%s.%d' % (group, pid) for group, pid, _ in workers_began], 'soak')
     case.check(logged_total <= N, 'the soak ran %d workers together on a pool of %d by their own records' % (logged_total, N))
     case.check(len(admitted) == expected and not waits, 'a light start waited or was not admitted at once under load 500: %s' % waits[:2])
-    case.check(not capacity, 'a light start slept for capacity or load although the count was below the limit: %s' % capacity[:3])
+    case.check(not capacity, 'a light start slept for capacity or load on an unmeasured host: %s' % capacity[:3])
     case.check(status['held'] == 0 and not leftovers, 'the queue was not empty at the end: %s %s' % (status, leftovers))
     case.check(LANES >= 2 * N and ROUNDS >= 5, 'the soak must have at least 2 x N lanes and 5 rounds per lane for H7(a); this run is reduced')
     return case

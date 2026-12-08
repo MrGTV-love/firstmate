@@ -97,7 +97,7 @@ if sys.argv[1:4] == ['axi', 'run', '--intent']:
     measured = [str(proxy), str(repo / 'bin/fm-duration.py'), 'run', '--pipeline-priority', 'machinery', 'no-mistakes.priority', '--']
 
     def fixture(name):
-        folder, db, env = case('guard-priority-' + name, cores=3, running=1)
+        folder, db, env = case('guard-priority-' + name, cores=3, running=1, room=1)
         env.update(HOME=str(folder), FM_STATE_OVERRIDE=str(folder / 'fmhome/state'), FM_FAKE_DF_AVAIL_KB=str(20 * 1048576),
                    PATH=os.pathsep.join(map(str, (fake_bin, fake_df, env['PATH']))))
         return folder, db, env
@@ -163,56 +163,27 @@ if sys.argv[1:4] == ['axi', 'run', '--intent']:
 
 try:
     mem_guard_priority_cases()
-    # Native core scaling: 18 cores admit six counted runs and 10 cores three.
-    # One below the limit admits at once; at the limit the next start queues
-    # without running until a counted run is released.
-    for cores, limit in ((18, 6), (10, 3)):
-        folder, db, env = case('scaling-' + str(cores), cores=cores, running=limit - 1)
-        marker = folder / 'below.marker'
-        finish(launch(cli + ['pipeline-start', '--', 'touch', str(marker)], env, folder / 'below'))
-        assert marker.exists()
-        change(db, "INSERT INTO runs (id, status) VALUES ('at-limit', 'running')")
-        marker = folder / 'at.marker'
-        child = launch(cli + ['pipeline-start', '--', 'touch', str(marker)], env, folder / 'at')
-        pending(folder, 1)
-        wait_for(lambda: 'waiting: ' in (folder / 'at.stderr').read_text(), str(cores) + '-core start queued at the limit')
-        assert not marker.exists() and child.poll() is None
-        change(db, "UPDATE runs SET status='completed' WHERE id='at-limit'")
-        finish(child)
-        assert marker.exists()
-
-    # Load average is not an admission input. With too little recorded history the
-    # start falls back to the counted-run limit, and a high load5 neither blocks a
-    # start below it nor admits one at it.
-    folder, db, env = case('fallback-ignores-load', running=5, load=500)
-    marker, log = folder / 'high-load.marker', folder / 'high-load.stderr'
-    finish(launch(cli + ['pipeline-start', '--', 'touch', str(marker)], env, folder / 'high-load'))
-    assert marker.exists() and 'admitted: counted=5 limit=6 basis=fallback' in log.read_text(), log.read_text()
-    folder, db, env = case('fallback-full-low-load', running=6, load=0)
-    marker = folder / 'low-load.marker'
-    child = launch(cli + ['pipeline-start', '--', 'touch', str(marker)], env, folder / 'low-load')
-    pending(folder, 1)
-    wait_for(lambda: 'waiting: counted=6 limit=6 basis=fallback' in (folder / 'low-load.stderr').read_text(), 'full fallback count')
-    time.sleep(0.6)
-    assert not marker.exists() and child.poll() is None
-    change(db, "UPDATE runs SET status='completed' WHERE id='baseline-0'")
-    finish(child)
-    assert marker.exists()
-    # One qualifying recorded run, a record for another host and unreadable text fall back (the base's three
-    # triggers); none refuses and none reads as an empty host.
+    # An unmeasured host has no count limit (the owner, 2026-09-30: the only live cap is config/project-capacity).
+    # With too little recorded history, a start is admitted at once however many runs are counted, far beyond the
+    # former limit of max(1, CPUs // 3) on 3, 10 and 18 cores, and load average is not an input either way.
+    for cores, running, load in ((3, 5, 0), (10, 12, 0), (18, 20, 500)):
+        folder, db, env = case('unmeasured-%d-cores' % cores, cores=cores, running=running, load=load)
+        marker, log = folder / 'beyond.marker', folder / 'beyond.stderr'
+        finish(launch(cli + ['pipeline-start', '--', 'touch', str(marker)], env, folder / 'beyond'))
+        assert marker.exists() and 'admitted: counted=%d basis=unmeasured pending=0 ' % running in log.read_text(), log.read_text()
+        assert 'waiting' not in log.read_text() and 'limit=' not in log.read_text(), log.read_text()
+    # One qualifying recorded run, a record for another host or RAM size and unreadable text leave the host unmeasured
+    # (the base's three triggers): none refuses, and six counted runs hold none of them.
     for name, record in (('one-run', lambda f: calibrate(f, peaks=[3.0])), ('other-host', lambda f: calibrate(f, host='other-host')),
                          ('other-ram', lambda f: calibrate(f, total=64 * GIB)),
                          ('garbage', lambda f: (f / 'fmhome/state').mkdir(parents=True, exist_ok=True) or (f / 'fmhome/state/.memory-calibration.json').write_text('{'))):
-        folder, db, env = case('fallback-' + name, running=6)
+        folder, db, env = case('unmeasured-' + name, running=6)
         record(folder)
-        child = launch(cli + ['pipeline-start', '--', 'touch', str(folder / 'm')], env, folder / 'f')
-        pending(folder, 1)
-        wait_for(lambda: 'waiting: counted=6 limit=6 basis=fallback' in (folder / 'f.stderr').read_text(), name + ' fallback count')
-        assert child.poll() is None
-        change(db, "UPDATE runs SET status='completed' WHERE id='baseline-0'")
-        finish(child)
+        finish(launch(cli + ['pipeline-start', '--', 'touch', str(folder / 'm')], env, folder / 'f'))
+        assert (folder / 'm').exists() and 'admitted: counted=6 basis=unmeasured' in (folder / 'f.stderr').read_text(), \
+            (name, (folder / 'f.stderr').read_text())
     # A root home walk that fails cannot tell an absent class reserve from a present one: the start waits naming it.
-    folder, db, env = case('fallback-walk-fails', running=6)
+    folder, db, env = case('walk-fails', running=6)
     calibrate(folder)
     (folder / 'fmhome/.fm-secondmate-parent').write_text('garbage\n')
     child = launch(cli + ['pipeline-start', '--', 'touch', str(folder / 'm')], env, folder / 'f')
@@ -288,7 +259,7 @@ try:
     clients = {name: launch(cli + ['pipeline-start', '--'] + client_start(folder, db, env, name)[0], env, folder / name, cwd=folder / ('wt-%s' % name)) for name in names[:10]}
     for name in names[:10]:
         wait_for(lambda: (folder / (name + '.started')).exists(), name + ' grant')
-    # All ten run together, none waited for capacity, and three cores' fallback of one never applied.
+    # All ten run together, none waited for capacity, and no count of runs held any of them.
     assert all(c.poll() is None for c in clients.values())
     for name in names[:10]:
         text = (folder / (name + '.stderr')).read_text()
@@ -296,7 +267,7 @@ try:
         # before it; it is never told to wait for capacity, overload or spacing.
         waits = [line for line in text.splitlines() if 'waiting' in line]
         assert all('projected=' not in line and 'overload' not in line and 'limit=' not in line for line in waits), text
-        assert 'admitted: counted=' in text and 'basis=fallback' not in text, text
+        assert 'admitted: counted=' in text and 'basis=unmeasured' not in text, text
     assert any('projected=%d budget=%d' % (3 * GIB * 9 + 8 * GIB, 37 * GIB) in (folder / (name + '.stderr')).read_text() for name in names[:10])
     # No artificial wait: the grants follow each other by the registration handshake alone.
     burst_gaps = assert_no_spacing(folder, names[:10])
@@ -327,7 +298,7 @@ try:
         text = (folder / (name + '.stderr')).read_text()
         waits = [line for line in text.splitlines() if 'waiting' in line]
         assert all('projected=' not in line and 'overload' not in line and 'limit=' not in line for line in waits), text
-        assert 'admitted: counted=' in text and 'basis=fallback' not in text, text
+        assert 'admitted: counted=' in text and 'basis=unmeasured' not in text, text
     assert all(c.poll() is None for c in clients.values())
     injected_gaps = assert_no_spacing(folder, names)
     assert any(':pending:%d:unseen' % (3 * GIB) in (folder / (name + '.stderr')).read_text() for name in names), 'no pending start was counted'
@@ -528,44 +499,49 @@ try:
     (folder / 'already-running.release').touch()
     finish(running)
 
-    # A platform with no native memory source and no fixture has no memory hold: the absent source
-    # never holds a start, and the count fallback decides (3 cores: limit 1). Below the limit a start
-    # is admitted; at the limit it waits and is admitted by itself when the counted run ends.
+    # A platform with no native memory source and no fixture is unmeasured: the absent source never holds a start,
+    # and no count of runs does either, so a start beside a counted run on 3 cores (the former limit of one) is
+    # admitted at once. The process backstop still pauses it, and it starts by itself once the pile-up clears.
     folder, db, env = case('no-native-source', cores=3, measured=True)
     env.pop('FM_MEMORY_FIXTURE_DIR')
     env['CASE_PLATFORM'] = 'linux'
     finish(launch(cli + ['pipeline-start', '--', 'touch', str(folder / 'below')], env, folder / 'below'))
-    assert 'admitted: counted=0 limit=1 basis=fallback' in (folder / 'below.stderr').read_text(), (folder / 'below.stderr').read_text()
+    assert 'admitted: counted=0 basis=unmeasured' in (folder / 'below.stderr').read_text(), (folder / 'below.stderr').read_text()
     change(db, "INSERT INTO runs (id, status) VALUES ('held', 'running')")
-    child = launch(cli + ['pipeline-start', '--', 'touch', str(folder / 'at')], env, folder / 'at')
+    finish(launch(cli + ['pipeline-start', '--', 'touch', str(folder / 'beside')], env, folder / 'beside'))
+    assert 'admitted: counted=1 basis=unmeasured' in (folder / 'beside.stderr').read_text(), (folder / 'beside.stderr').read_text()
+    assert 'memory' not in (folder / 'beside.stderr').read_text() and (folder / 'beside').exists()
+    procs(folder, count=6400)
+    child = launch(cli + ['pipeline-start', '--', 'touch', str(folder / 'paused')], env, folder / 'paused')
     pending(folder, 1)
-    wait_for(lambda: 'waiting: counted=1 limit=1 basis=fallback' in (folder / 'at.stderr').read_text(), 'count limit without a memory source')
-    assert 'memory' not in (folder / 'at.stderr').read_text() and not (folder / 'at').exists()
-    change(db, "UPDATE runs SET status='completed' WHERE id='held'")
+    wait_for(lambda: 'waiting: overload: process pile-up: 6400 of 10666' in (folder / 'paused.stderr').read_text(),
+             'the backstop pauses an unmeasured start')
+    assert not (folder / 'paused').exists() and child.poll() is None
+    procs(folder)
     finish(child)
-    assert (folder / 'at').exists()
+    assert (folder / 'paused').exists() and 'admitted: counted=1 basis=unmeasured' in (folder / 'paused.stderr').read_text()
 
     # A reading that was healthy a moment ago cannot admit a start after the signal turns bad:
     # the grant takes a new reading. Each case first lets a waiter see healthy inputs (it waits
-    # at the full counted limit), then changes the signal and frees the slot together, so the old
+    # on a host with room for one run), then changes the signal and frees the room together, so the old
     # cached reading is the only thing that could grant. It must keep waiting, then start once clear.
     for label, bad, good in (
             ('pressure', lambda f: facts(f, pressure=2), lambda f: facts(f)),
             ('pileup', lambda f: procs(f, count=6400), lambda f: procs(f, count=100)),
             ('memory-unreadable', lambda f: facts(f, broken=True), lambda f: facts(f)),
             ('procs-unreadable', lambda f: procs(f, error=True), lambda f: procs(f))):
-        folder, db, env = case('transition-' + label, cores=3, running=1)
+        folder, db, env = case('transition-' + label, cores=3, running=1, room=1)
         marker, log = folder / 'transition.marker', folder / 'transition.stderr'
         child = launch(cli + ['pipeline-start', '--', 'touch', str(marker)], env, folder / 'transition')
         pending(folder, 1)
-        wait_for(lambda: 'waiting: counted=1 limit=1 basis=fallback' in log.read_text(), label + ' healthy reading seen while full')
+        wait_for(lambda: 'waiting: counted=1 projected=' in log.read_text(), label + ' healthy reading seen while full')
         bad(folder)
         change(db, "UPDATE runs SET status='completed' WHERE id='baseline-0'")
         time.sleep(1.2)  # several polls inside the old 2-second reuse window
         assert not marker.exists() and child.poll() is None and 'admitted' not in log.read_text(), (label, log.read_text())
         good(folder)
         finish(child)
-        assert marker.exists() and 'admitted: counted=0 limit=1 basis=fallback' in log.read_text(), (label, log.read_text())
+        assert marker.exists() and 'admitted: counted=0 projected=' in log.read_text(), (label, log.read_text())
 
     # A host whose counted runs are not CI-ready yet, so their peak may still rise (little memory left), pauses new starts
     # although a lull in load would allow them. Their resident memory is part of the budget,
@@ -606,9 +582,9 @@ try:
         finish(clients[priority])
 
     # Only status running rows with neither ci_ready_at nor awaiting_agent_since
-    # count. Every excluded state is seeded; included rows alone fill the limit,
+    # count. Every excluded state is seeded; included rows alone fill the room,
     # and each daemon-recorded exclusion releases a count when it is set.
-    folder, db, env = case('count-definition', cores=3)
+    folder, db, env = case('count-definition', cores=3, room=1)
     limit = 1
     for row in (('ci-ready', 'running', 1, None), ('parked', 'running', None, 1), ('ci-ready-parked', 'running', 1, 1),
                 ('pending', 'pending', None, None), ('completed', 'completed', None, None), ('failed', 'failed', None, None)):
@@ -620,16 +596,16 @@ try:
         marker, log = folder / (name + '.marker'), folder / (name + '.stderr')
         child = launch(cli + ['pipeline-start', '--', 'touch', str(marker)], env, folder / name)
         pending(folder, 1)
-        wait_for(lambda: 'waiting: counted=%d limit=%d ' % (limit, limit) in log.read_text(), name + ' full count')
+        wait_for(lambda: 'waiting: counted=%d projected=' % limit in log.read_text(), name + ' full count')
         assert not marker.exists()
         change(db, release)
         finish(child)
-        assert marker.exists() and 'admitted: counted=%d limit=%d ' % (limit - 1, limit) in log.read_text(), log.read_text()
+        assert marker.exists() and 'admitted: counted=%d projected=' % (limit - 1) in log.read_text(), log.read_text()
 
     # Queue all classes while at capacity, then release one slot at a time.
     # The startup lock bridges registration even while earlier clients remain
     # alive. All requests initially observe the same full database.
-    folder, db, env = case('priority-race', cores=3, running=1)
+    folder, db, env = case('priority-race', cores=3, running=1, room=1)
     limit = 1
     classes = ['other', 'vernant-build', 'machinery', 'merge-train']
     clients = {}
@@ -660,7 +636,7 @@ try:
     # no side files, and mode=ro alone cannot read it. A fresh start still reads
     # the count, and a queued start keeps its place through the stop. The private
     # HOME holds the database at the fixed host path, where the -wal check looks.
-    folder, db, env = case('wal', cores=3)
+    folder, db, env = case('wal', cores=3, room=1)
     host = folder / 'home/.no-mistakes/state.sqlite'
     host.parent.mkdir(parents=True)
     db.replace(host)
@@ -672,7 +648,7 @@ try:
     before_hash = hashlib.sha256(db.read_bytes()).hexdigest()
     marker, log = folder / 'stopped.marker', folder / 'stopped.stderr'
     finish(launch(cli + ['pipeline-start', '--', 'touch', str(marker)], env, folder / 'stopped'))
-    assert marker.exists() and 'admitted: counted=0 limit=1 ' in log.read_text(), log.read_text()
+    assert marker.exists() and 'admitted: counted=0 projected=' in log.read_text(), log.read_text()
     assert hashlib.sha256(db.read_bytes()).hexdigest() == before_hash
     # The live writer's row is in the WAL file only, so this queue also proves a
     # live database is not read from its main file alone.
@@ -681,18 +657,18 @@ try:
     marker, log = folder / 'queued.marker', folder / 'queued.stderr'
     child = launch(cli + ['pipeline-start', '--', 'touch', str(marker)], env, folder / 'queued')
     pending(folder, 1)
-    wait_for(lambda: 'waiting: counted=1 limit=1 ' in log.read_text(), 'queued at full count on a live WAL database')
+    wait_for(lambda: 'waiting: counted=1 projected=' in log.read_text(), 'queued at full count on a live WAL database')
     clean_stop(db, writer)
     # The next notice reports a decision taken on the stopped state.
-    seen = log.read_text().count('waiting: counted=1 limit=1 ')
-    wait_for(lambda: log.read_text().count('waiting: counted=1 limit=1 ') > seen, 'a decision on the stopped WAL database',
+    seen = log.read_text().count('waiting: counted=1 projected=')
+    wait_for(lambda: log.read_text().count('waiting: counted=1 projected=') > seen, 'a decision on the stopped WAL database',
              log=folder / 'queued', child=child)
     assert child.poll() is None and not marker.exists(), log.read_text()
     writer = sqlite3.connect(db, isolation_level=None)
     writer.execute("UPDATE runs SET status='completed'")
     clean_stop(db, writer)
     finish(child)
-    assert marker.exists() and 'admitted: counted=0 limit=1 ' in log.read_text(), log.read_text()
+    assert marker.exists() and 'admitted: counted=0 projected=' in log.read_text(), log.read_text()
     # A -wal file can hold rows that the main file does not. If it exists but
     # cannot be read, no start may proceed from the main file alone.
     writer = sqlite3.connect(db, isolation_level=None)
@@ -710,7 +686,7 @@ try:
 
     # Queue interruption cannot launch work, strand priority, or release another
     # request's CPU reservation. Failed commands preserve their actual status.
-    folder, db, env = case('interrupt', cores=3, running=20)
+    folder, db, env = case('interrupt', cores=3, running=20, room=1)
     marker = folder / 'interrupted-start'
     child = launch(cli + ['pipeline-start', '--', 'touch', str(marker)], env, folder / 'queued')
     pending(folder, 1)
@@ -752,7 +728,7 @@ try:
     # Six real child processes retain their markers but must inherit no slot
     # descriptors. Parent/master completion frees six passes while all remain
     # alive; this catches the pre-fix leak, not just a copied numeric marker.
-    folder, db, env = case('descriptors', cores=10)
+    folder, db, env = case('descriptors', cores=10, room=3)
     master = folder / 'master.py'
     master.write_text('''import json, os, pathlib, subprocess, sys, time
 folder = pathlib.Path(sys.argv[1]); pool = pathlib.Path(os.environ['FM_CPU_POOL_DIR'])
@@ -787,7 +763,7 @@ else:
     # wait-only reattachment does not requeue. A fresh start launched by the
     # admitted client is a descendant and must queue like any other start. This
     # fake native start writes only the private DB, never the shared daemon.
-    folder, db, env = case('duration', cores=3, running=20)
+    folder, db, env = case('duration', cores=3, running=20, room=1)
     fake_nm = shim / 'no-mistakes'
     fake_nm.write_text('#!' + python + '\n' + """import os, pathlib, sqlite3, subprocess, sys
 folder = pathlib.Path(os.environ['CASE_FOLDER'])
@@ -805,7 +781,6 @@ if name == 'outer':
 """ % str(repo / 'bin/fm-duration.py'))
     fake_nm.chmod(0o700)
     env['FM_DURATION_FILE'] = str(folder / 'durations.jsonl')
-    env['FM_DURATION_ABSOLUTE_SECS'] = '3'
     duration = [str(proxy), str(repo / 'bin/fm-duration.py'), 'run', '--pipeline-priority', 'machinery', 'no-mistakes.run', '--', str(fake_nm)]
     child = launch(duration + ['axi', 'run', '--intent', 'outer'], env, folder / 'fresh')
     pending(folder, 1)
@@ -837,7 +812,7 @@ if name == 'outer':
     # deferred with 75 before it queues, on the pool route and on the
     # fm-duration.py route; exactly the floor admits; a reattachment and an
     # unreadable meter are admitted. The fake df is tests/assets/fake-bin/df.
-    folder, db, env = case('disk-floor', cores=3, running=0)
+    folder, db, env = case('disk-floor', cores=3, running=0, room=1)
     kb = lambda gib, extra=0: str(gib * 1048576 + extra)
     floor_env = lambda free, **more: dict(env, FM_FAKE_DF_AVAIL_KB=free, FM_FAKE_DF_LOG=str(folder / 'df.log'), **more)
     marker = folder / 'floor-below.marker'
@@ -932,7 +907,7 @@ with (folder / 'order').open('a') as out: out.write(os.environ['CASE_NAME'] + '\
     }
     for route_name, route in (('measured', measured_run), ('mem-guard', mem_guard)):
         for name, shape in list(fresh_shapes.items()) + [(n, v[0]) for n, v in not_starts.items()]:
-            folder, db, env = case('p6-%s-%s' % (route_name, name), cores=3)
+            folder, db, env = case('p6-%s-%s' % (route_name, name), cores=3, room=1)
             env.update(PATH=str(nm_bin) + os.pathsep + env['PATH'], CASE_NAME=name, FM_DURATION_FILE='off')
             shape = [part.replace('HOME_PLACEHOLDER', str(folder / 'fmhome')).replace('MEMGUARD_PLACEHOLDER', str(repo / 'bin/fm-mem-guard.sh'))
                      .replace('PYTHON_PLACEHOLDER', str(proxy)).replace('DURATION_PLACEHOLDER', str(repo / 'bin/fm-duration.py')) for part in shape]
@@ -953,7 +928,7 @@ with (folder / 'order').open('a') as out: out.write(os.environ['CASE_NAME'] + '\
             assert not list((folder / 'pool').glob('pipeline-waiter-*.lock')), (route_name, name)
     # One queue in class order across routes: a fresh start through fm-mem-guard.sh run (class other)
     # queued first still follows a machinery start through fm-duration.py run.
-    folder, db, env = case('p6-order', cores=3, running=1)
+    folder, db, env = case('p6-order', cores=3, running=1, room=1)
     env.update(PATH=str(nm_bin) + os.pathsep + env['PATH'], FM_DURATION_FILE='off')
     first = launch(mem_guard + fresh_shapes['intent'], dict(env, CASE_NAME='mem-guard-other'), folder / 'first')
     pending(folder, 1)
@@ -995,20 +970,20 @@ with sqlite3.connect(folder / 'state.sqlite') as db:
 
     def nested_expanded():
         # F1: an outer measured start whose shell string runs the memory route with an expanded intent.
-        folder, db, env = case('fix-f1', cores=3)
+        folder, db, env = case('fix-f1', cores=3, room=1)
         env.update(PATH=str(stay_bin) + os.pathsep + env['PATH'], FM_DURATION_FILE='off')
         child = launch(measured_run + ['bash', '-c', 'X=goal; %s run -- no-mistakes axi run --intent "$X"' % guard_route], env, folder / 'outer')
         wait_for(lambda: started(folder), 'the nested start to run', log=folder / 'outer', child=child)
         text = (folder / 'outer.stderr').read_text()
         assert started(folder), ('nested start never ran', text, live_entries(folder))
         assert text.count('pipeline-start admitted') == 1 and 'admitted by its enclosing start' in text, text
-        # An unrelated later start is not held behind it for good: it waits only for capacity (limit 1).
+        # An unrelated later start is not held behind it for good: it waits only for capacity (room for one run).
         (folder / 'release').touch()
         finish(child)
 
     def identical_sibling():
         # F2 control: a second start with identical arguments from outside the first queues (also on 5d51fa8be).
-        folder, db, env = case('fix-f2-sibling', cores=3)
+        folder, db, env = case('fix-f2-sibling', cores=3, room=1)
         env.update(PATH=str(stay_bin) + os.pathsep + env['PATH'], FM_DURATION_FILE='off')
         first = launch(measured_run + ['env', 'A=1', guard_route, 'run', '--'] + fresh_shapes['intent'], env, folder / 'first')
         wait_for(lambda: len(started(folder)) == 1, 'first start')
@@ -1021,7 +996,7 @@ with sqlite3.connect(folder / 'state.sqlite') as db:
 
     def explicit_reuse():
         # F2: an explicit pipeline-start of the same arguments inside an admitted start queues too.
-        folder, db, env = case('fix-f2-explicit', cores=3)
+        folder, db, env = case('fix-f2-explicit', cores=3, room=1)
         env.update(PATH=str(stay_bin) + os.pathsep + env['PATH'], FM_DURATION_FILE='off')
         both = 'no-mistakes axi run --intent goal & %s pipeline-start -- no-mistakes axi run --intent goal; wait' % (repo / 'bin/fm-cpu-pass.sh')
         outer = launch(cli + ['pipeline-start', '--', 'bash', '-c', both], env, folder / 'outer')
@@ -1034,7 +1009,7 @@ with sqlite3.connect(folder / 'state.sqlite') as db:
 
     def second_descendant():
         # F2: two nested routes inside one admitted shell string: one consumes the grant, the other queues.
-        folder, db, env = case('fix-f2-descendant', cores=3)
+        folder, db, env = case('fix-f2-descendant', cores=3, room=1)
         env.update(PATH=str(stay_bin) + os.pathsep + env['PATH'], FM_DURATION_FILE='off')
         # Identical arguments, so 5d51fa8be's inherited digest exempted both.
         two = '%s run -- no-mistakes axi run --intent goal & %s run -- no-mistakes axi run --intent goal; wait' % (guard_route, guard_route)
@@ -1048,7 +1023,7 @@ with sqlite3.connect(folder / 'state.sqlite') as db:
 
     def data_words():
         # F3: words of data that spell a start are not a start; the memory route runs the command unchanged.
-        folder, db, env = case('fix-f3', cores=3, running=1)
+        folder, db, env = case('fix-f3', cores=3, running=1, room=1)
         child = launch(mem_guard + ['printf', '%s ', 'no-mistakes', 'axi', 'run', '--intent', 'goal'], env, folder / 'data')
         code = wait_exit(child, 'printf of start words to exit (it must not wait at pipeline-start)', log=folder / 'data')
         assert code == 0 and (folder / 'data.stdout').read_text() == 'no-mistakes axi run --intent goal ', (code, (folder / 'data.stderr').read_text())
@@ -1089,30 +1064,6 @@ with sqlite3.connect(folder / 'state.sqlite') as db:
                 raise AssertionError('agent %d kept running after the gate died at the handoff' % pid)
         wait_for(lambda: reserving_held(folder, ['x']) == 0, 'nothing reserved after a death at the handoff')
 
-    def late_grant():
-        # F6: a fit reached only after a wait past the hold bound (budget 3 s - p99 0.8 s = 2.2 s) refuses;
-        # a fit after a short wait admits. The first queue sleep is held at a barrier while the lock is busy, and the
-        # wait is the gate's driven clock, so the host's own speed never decides which side of the bound it falls.
-        import fcntl
-        for label, pause, admitted in (('late', 2.6, False), ('timely', 0.05, True)):
-            folder, db, env = gate_case('fix-f6-' + label, timeout='3s', ci_ms=(800,), round_age=-FUTURE_ROUND_SECS)  # fixed-wait: product-timeout - the gate budget under test, read on the driven clock
-            (folder / 'pool').mkdir(exist_ok=True)
-            lock = os.open(str(folder / 'pool' / 'pipeline-start.lock'), os.O_RDWR | os.O_CREAT, 0o600)
-            fcntl.flock(lock, fcntl.LOCK_EX)
-            clock = folder / 'clock'
-            drive(clock, 0)
-            child, log = gate(folder, dict(env, CASE_SLEEP_BARRIER='1', CASE_CLOCK_FILE=str(clock)), 'x', mode='exit-0')
-            wait_for(lambda: (folder / 'sleeping').exists(), 'gate reached its first queue sleep', log=log, child=child)
-            drive(clock, pause)
-            fcntl.flock(lock, fcntl.LOCK_UN); os.close(lock)
-            (folder / 'release-sleep').touch()
-            code = wait_exit(child, 'child to exit')
-            text = log.with_suffix('.stderr').read_text()
-            if admitted:
-                assert code == 0 and (folder / 'x.agent').exists(), (label, code, text)
-            else:
-                assert code == 75 and 'hold bound reached' in text and not (folder / 'x.agent').exists(), (label, code, text)
-
     def lock_contention_record():
         # F7: a hold on start-lock contention and the admission after it are both durably recorded.
         import fcntl
@@ -1131,9 +1082,8 @@ with sqlite3.connect(folder / 'state.sqlite') as db:
     for name, body in (('F1 nested expanded start', nested_expanded), ('F2 control: identical start from elsewhere', identical_sibling),
                        ('F2 explicit reuse inside one admission', explicit_reuse), ('F2 second nested descendant', second_descendant),
                        ('F3 start words as data', data_words), ('F4 visible process at ci:running with no recorded pid', visible_agent),
-                       ('F5 gate killed at the pid handoff', handoff_kill), ('F6 grant after the hold bound', late_grant),
-                       ('F7 start-lock contention record', lock_contention_record)):
-        if name in ('F6 grant after the hold bound', 'F7 start-lock contention record') and skipped_without_kernel_facts(name):
+                       ('F5 gate killed at the pid handoff', handoff_kill), ('F7 start-lock contention record', lock_contention_record)):
+        if name == 'F7 start-lock contention record' and skipped_without_kernel_facts(name):
             continue
         fix_case(name, body)
     (root / 'fixround.json').write_text(json.dumps(fixround, indent=2))
@@ -1232,7 +1182,7 @@ with sqlite3.connect(folder / 'state.sqlite') as db:
         for mode in (0o777, 0o700):
             for route_name, route in (('mem-guard', mem_guard), ('measured', measured_run)):
                 label = '%s-%o' % (route_name, mode)
-                folder, db, env = case('review-f4-' + label, cores=3, running=1)
+                folder, db, env = case('review-f4-' + label, cores=3, running=1, room=1)
                 (folder / 'tmp' / name).mkdir(parents=True)
                 os.chmod(folder / 'tmp' / name, mode)
                 env.update(PATH=str(nm_bin) + os.pathsep + env['PATH'], FM_DURATION_FILE='off', TMPDIR=str(folder / 'tmp'), CASE_NAME='xargs-' + label)
@@ -1287,7 +1237,7 @@ with sqlite3.connect(folder / 'state.sqlite') as db:
         for route_name, wrap in (('measured', lambda shape: measured_run + shape), ('mem-guard', lambda shape: mem_guard + shape),
                                  ('shell', lambda shape: ['bash', '-c', shlex.join(mem_guard + shape)])):
             for name, shape in list(fresh.items()) + list(others.items()):
-                folder, db, env = case('review-r2-%s-%s' % (route_name, name), cores=3)
+                folder, db, env = case('review-r2-%s-%s' % (route_name, name), cores=3, room=1)
                 env.update(PATH=str(nm_bin) + os.pathsep + env['PATH'], CASE_NAME=name, FM_DURATION_FILE='off')
                 change(db, "INSERT INTO runs (id, status) VALUES ('existing', 'running')")
                 change(db, "UPDATE runs SET ci_ready_at = 1 WHERE id = 'existing'")  # active but not counted
@@ -1304,7 +1254,7 @@ with sqlite3.connect(folder / 'state.sqlite') as db:
         # R2 held path and class order: env -S starts through all three routes wait behind a full pool, and
         # when it frees the machinery start (measured route) goes first, then the class-other starts in queue order.
         import shlex
-        folder, db, env = case('review-r2-held-order', cores=3, running=1)
+        folder, db, env = case('review-r2-held-order', cores=3, running=1, room=1)
         env.update(PATH=str(nm_bin) + os.pathsep + env['PATH'], FM_DURATION_FILE='off')
         split = ['env', '-S', 'no-mistakes axi run --intent goal']
         first = launch(mem_guard + split, dict(env, CASE_NAME='split-mem-guard-other'), folder / 'first')
@@ -1327,7 +1277,7 @@ with sqlite3.connect(folder / 'state.sqlite') as db:
         # through xargs a reattachment, a data command and an ordinary command are not queued.
         import shlex
         fed = lambda route: ['bash', '-c', 'printf "input\\n" | "$@"', 'feed'] + route + ['xargs', '-I', '{}', 'no-mistakes', 'axi', 'run', '--intent', 'goal']
-        folder, db, env = case('review-d2-xargs-held-order', cores=3, running=1)
+        folder, db, env = case('review-d2-xargs-held-order', cores=3, running=1, room=1)
         env.update(PATH=str(nm_bin) + os.pathsep + env['PATH'], FM_DURATION_FILE='off')
         first = launch(fed(mem_guard), dict(env, CASE_NAME='xargs-mem-guard-other'), folder / 'first')
         pending(folder, 1)
@@ -1348,7 +1298,7 @@ with sqlite3.connect(folder / 'state.sqlite') as db:
         for name, words in (('reattach', ['no-mistakes', 'axi', 'run']), ('data', ['echo', 'no-mistakes', 'axi', 'run', '--intent', 'x']),
                             ('ordinary', ['true'])):
             for route_name, route in (('mem-guard', mem_guard), ('measured', measured_run)):
-                folder, db, env = case('review-d2-xargs-%s-%s' % (name, route_name), cores=3)
+                folder, db, env = case('review-d2-xargs-%s-%s' % (name, route_name), cores=3, room=1)
                 env.update(PATH=str(nm_bin) + os.pathsep + env['PATH'], FM_DURATION_FILE='off', CASE_NAME=name)
                 change(db, "INSERT INTO runs (id, status) VALUES ('existing', 'running')")
                 change(db, "UPDATE runs SET ci_ready_at = 1 WHERE id = 'existing'")  # active but not counted
@@ -1365,7 +1315,7 @@ with sqlite3.connect(folder / 'state.sqlite') as db:
         # the reviewer's xargs shape under the key task.pipeline waits behind a full pool and is admitted once;
         # under that key a reattachment through xargs and an ordinary command are not queued.
         task_run = measured_run[:-2] + ['task.pipeline', '--']
-        folder, db, env = case('review-any-key-held', cores=3, running=1)
+        folder, db, env = case('review-any-key-held', cores=3, running=1, room=1)
         env.update(PATH=str(nm_bin) + os.pathsep + env['PATH'], FM_DURATION_FILE='off', CASE_NAME='xargs-task-key')
         child = launch(task_run + ['sh', '-c', "printf 'x\\n' | xargs -n1 no-mistakes axi run --intent goal"], env, folder / 'x')
         pending(folder, 1)
@@ -1375,7 +1325,7 @@ with sqlite3.connect(folder / 'state.sqlite') as db:
         assert (folder / 'order').read_text().splitlines() == ['xargs-task-key'], (folder / 'order').read_text()
         assert (folder / 'x.stderr').read_text().count('pipeline-start admitted') == 1, (folder / 'x.stderr').read_text()
         for name, words in (('reattach', ['sh', '-c', "printf 'x\\n' | xargs -I {} no-mistakes axi run"]), ('ordinary', ['true'])):
-            folder, db, env = case('review-any-key-%s' % name, cores=3)
+            folder, db, env = case('review-any-key-%s' % name, cores=3, room=1)
             env.update(PATH=str(nm_bin) + os.pathsep + env['PATH'], FM_DURATION_FILE='off', CASE_NAME=name)
             change(db, "INSERT INTO runs (id, status) VALUES ('existing', 'running')")
             change(db, "UPDATE runs SET ci_ready_at = 1 WHERE id = 'existing'")  # active but not counted
@@ -1423,7 +1373,7 @@ if intent.startswith('reg'):
     def nested_second_client():
         # A second fresh client inside an admitted command is admitted on its own, whether the first client went
         # through the interception or by its absolute path, registered a run or not; nothing hangs.
-        # With 3 cores the count fallback admits one run: a first client called by its absolute path that ends
+        # With room for one run (3 cores' room): a first client called by its absolute path that ends
         # without a run leaves the command's reservation unused, so the second client makes progress on it (P5.lock:
         # one client, one reservation; no client waits on its own command's unused reservation): one admission, no
         # hang; a first that did create a run releases its pending start, so a second with the same arguments is
@@ -1441,7 +1391,7 @@ if intent.startswith('reg'):
                 ('abs-first-same-args-unregistered', 18, '{abs} axi run --intent x; no-mistakes axi run --intent x', 1),
                 ('both-register', 18, 'no-mistakes axi run --intent reg-a; no-mistakes axi run --intent reg-b', 2),
                 ('reviewer-two-repositories', 18, 'cd {r1} && no-mistakes axi run --intent first; cd {r2} && no-mistakes axi run --intent second', 2)):
-            folder, db, env = case('nested-' + label, cores=cores)
+            folder, db, env = case('nested-' + label, cores=cores, room=cores // 3)
             client = nest_client(folder, env)
             for repository in ('repo1', 'repo2'):
                 (folder / repository).mkdir()
@@ -1457,7 +1407,7 @@ if intent.startswith('reg'):
     def killed_client():
         # A claiming client killed before its run appears ends its pending start (its client exited), so a start in that
         # gap is decided without it (the stated residual); once the daemon writes the run's row, it is counted.
-        folder, db, env = case('nested-killed-client', cores=3)
+        folder, db, env = case('nested-killed-client', cores=3, room=1)
         nest_client(folder, env)
         child = launch(mem_guard + ['bash', '-c', 'no-mistakes axi run --intent hold-k; sleep 60'], env, folder / 'x')
         os.kill(pid_line(folder / 'pid-hold-k', 'the client runs', log=folder / 'x', child=child), signal.SIGKILL)
@@ -1477,7 +1427,7 @@ if intent.startswith('reg'):
         # R23-8: fm-duration.py run KEY COMMAND with no -- is admitted as the same start as with it. Its admitted re-exec
         # names the command after --, so the admission's own reservation is this client's: with 3 cores (one run) the
         # client runs once admitted and never waits on its own start.
-        folder, db, env = case('duration-no-separator', cores=3)
+        folder, db, env = case('duration-no-separator', cores=3, room=1)
         nest_client(folder, env)
         child = launch([str(proxy), str(repo / 'bin/fm-duration.py'), 'run', 'no-mistakes.bare', 'no-mistakes', 'axi', 'run',
                         '--intent', 'bare'], env, folder / 'x', cwd=registered_checkout(folder, db))
@@ -1522,7 +1472,7 @@ if intent.startswith('reg'):
         # admitted client, and when the process table cannot be read: with 3 cores (one run) the second waits.
         for label, line, extra in (('client-running', '{abs} axi run --intent hold-a & until grep -q " :: hold-a$" "$CASE_FOLDER/calls.log" 2>/dev/null; do sleep 0.05; done; no-mistakes axi run --intent b; wait', {}),
                                    ('table-unreadable', '{abs} axi run --intent a; no-mistakes axi run --intent b', {'CASE_PROCESS_TABLE_UNREADABLE': '1'})):
-            folder, db, env = case('nested-enclosing-' + label, cores=3)
+            folder, db, env = case('nested-enclosing-' + label, cores=3, room=1)
             client = nest_client(folder, env)
             env.update(extra)
             child = launch(mem_guard + ['bash', '-c', line.format(abs=client)], env, folder / 'x')
@@ -1602,7 +1552,7 @@ if intent.startswith('reg'):
     def nested_unplaceable():
         # When the interception cannot be placed (a 0777 directory), a shell with two fresh clients is held as one
         # start with the printed reason: it waits behind a full pool and runs once admitted.
-        folder, db, env = case('nested-unplaceable', cores=3, running=1)
+        folder, db, env = case('nested-unplaceable', cores=3, running=1, room=1)
         nest_client(folder, env)
         tmp = folder / 'tmp'
         tmp.mkdir()
@@ -1773,7 +1723,7 @@ exec /bin/ln "$@"
             r28[name] = 'FAIL: %s: %s' % (type(exc).__name__, str(exc)[:1500])
 
     def no_term_counts_r():
-        # No readings record of this host for A is not a fallback trigger (Main 4930 Q5): the fit runs with every
+        # No readings record of this host for A does not leave the host unmeasured (Main 4930 Q5): the fit runs with every
         # visible active run counted at R, as the base counted every run, so a visible 0.2 GiB run reserves 3 GiB.
         for name, record in (('no-readings', lambda f: calibrate(f, active=None)),
                              ('readings-other-host', lambda f: calibrate(f, active=None) or readings(f, host='other-host'))):
@@ -1795,7 +1745,7 @@ exec /bin/ln "$@"
             child = launch(cli + ['pipeline-start', '--', 'touch', str(folder / 'm')], env, folder / 'f')
             wait_for(lambda: 'v:active:%d' % (3 * GIB) in (folder / 'f.stderr').read_text(), name + ': visible run at R')
             text = (folder / 'f.stderr').read_text()
-            assert 'basis=fallback' not in text and 'active_term=%d' % (3 * GIB) in text and child.poll() is None, (name, text)
+            assert 'basis=unmeasured' not in text and 'active_term=%d' % (3 * GIB) in text and child.poll() is None, (name, text)
             facts(folder, available=40 * GIB)
             finish(child)
 
@@ -1864,19 +1814,18 @@ while not (folder / ('release-' + intent)).exists(): time.sleep(0.05)
         return child
 
     def branch_coverage():
-        # P5.lock as amended by Main 3852 (replaces "a reservation ends by its own row only"): with 6 cores (limit 2), a
+        # P5.lock as amended by Main 3852 (replaces "a reservation ends by its own row only"): with room for two runs, a
         # live, unregistered start A on repo/main. (1) A counted run on repo/other covers nothing: a probe waits
         # (counted=1 pending=1). (2) A's branch gets a counted run (A's own, registered) and repo/other's ends: A is covered,
         # so a probe is admitted beside it (counted=1 pending=0). (3) That run turns CI-ready and repo/other gets a counted
         # run again: A counts again, and a probe waits (counted=1 pending=1).
-        folder, db, env = case('bind-branch-coverage', cores=6)
+        folder, db, env = case('bind-branch-coverage', cores=6, room=2)
         checkout = bound_repo(folder, db, env)
         a = launch_in(cli + ['pipeline-start', '--', 'no-mistakes', 'axi', 'run', '--intent', 'hold-a'], env, folder / 'a', checkout)
         wait_for(lambda: (folder / 'pid-hold-a').exists(), 'A runs')
         row(db, 'other', 'something else', 'other')
-        uncovered = 'waiting: counted=1 limit=2 basis=fallback launched=0 pending=1'
         first = launch(cli + ['pipeline-start', '--', 'touch', str(folder / 'first')], env, folder / 'first')
-        wait_for(lambda: uncovered in (folder / 'first.stderr').read_text(), 'a run on another branch covers nothing')
+        wait_for(lambda: decision_line((folder / 'first.stderr').read_text(), 'waiting', 1, 1), 'a run on another branch covers nothing')
         harm('m3852-other-branch-covers', not (folder / 'first').exists(), (folder / 'first.stderr').read_text())
         os.killpg(first.pid, signal.SIGKILL); first.wait()
         change(db, "UPDATE runs SET status = 'completed' WHERE id = 'other'")
@@ -1884,11 +1833,11 @@ while not (folder / ('release-' + intent)).exists(): time.sleep(0.05)
         second = launch(cli + ['pipeline-start', '--', 'touch', str(folder / 'second')], env, folder / 'second')
         finish(second)
         text = (folder / 'second.stderr').read_text()
-        harm('m3852-own-branch-double-charged', 'counted=1 limit=2 basis=fallback launched=0 pending=0' in text, text)
+        harm('m3852-own-branch-double-charged', decision_line(text, 'admitted', 1, 0), text)
         change(db, "UPDATE runs SET ci_ready_at = ? WHERE id = 'own'", (int(time.time()),))
         row(db, 'other-2', 'something else', 'other')
         third = launch(cli + ['pipeline-start', '--', 'touch', str(folder / 'third')], env, folder / 'third')
-        wait_for(lambda: uncovered in (folder / 'third.stderr').read_text(), 'a CI-ready run covers nothing')
+        wait_for(lambda: decision_line((folder / 'third.stderr').read_text(), 'waiting', 1, 1), 'a CI-ready run covers nothing')
         harm('m3852-lapsed-coverage-kept', not (folder / 'third').exists(), (folder / 'third.stderr').read_text())
         os.killpg(third.pid, signal.SIGKILL); third.wait()
         assert a.poll() is None, 'A is alive throughout'
@@ -1897,16 +1846,16 @@ while not (folder / ('release-' + intent)).exists(): time.sleep(0.05)
 
     def started_run_charged_once():
         # Main 2422 (R12-1): a start whose client registers its own run on its repository and branch is charged once,
-        # by that run: with 6 cores (limit 2) a probe is admitted beside it while its client still runs (counted=1
+        # by that run: with room for two runs a probe is admitted beside it while its client still runs (counted=1
         # pending=0). Control: before its row appears the same start is counted as pending, so a probe beside it and
         # another counted run (on repo/other) waits.
-        folder, db, env = case('bind-charged-once', cores=6)
+        folder, db, env = case('bind-charged-once', cores=6, room=2)
         checkout = bound_repo(folder, db, env)
         row(db, 'other-run', 'something else', 'other')
         a = launch_in(cli + ['pipeline-start', '--', 'no-mistakes', 'axi', 'run', '--intent', 'hold-a'], env, folder / 'a', checkout)
         wait_for(lambda: (folder / 'pid-hold-a').exists(), 'A runs')
         early = launch(cli + ['pipeline-start', '--', 'touch', str(folder / 'early')], env, folder / 'early')
-        wait_for(lambda: 'waiting: counted=1 limit=2 basis=fallback launched=0 pending=1' in (folder / 'early.stderr').read_text(),
+        wait_for(lambda: decision_line((folder / 'early.stderr').read_text(), 'waiting', 1, 1),
                  'the unregistered start is counted as pending')
         assert not (folder / 'early').exists()
         change(db, "UPDATE runs SET status = 'completed' WHERE id = 'other-run'")
@@ -1915,7 +1864,7 @@ while not (folder / ('release-' + intent)).exists(): time.sleep(0.05)
         probe = launch(cli + ['pipeline-start', '--', 'touch', str(folder / 'probe')], env, folder / 'probe')
         finish(probe)
         text = (folder / 'probe.stderr').read_text()
-        harm('r12-1-charged-once', 'counted=1 limit=2 basis=fallback launched=0 pending=0' in text, 'the started run was charged twice', text)
+        harm('r12-1-charged-once', decision_line(text, 'admitted', 1, 0), 'the started run was charged twice', text)
         assert a.poll() is None, 'A is still alive: its run covers its reservation'
         (folder / 'release-hold-a').touch()
         finish(a)
@@ -1924,11 +1873,11 @@ while not (folder / ('release-' + intent)).exists(): time.sleep(0.05)
         # Main 3843 L1 (Main 3852): every route is charged once once its run registers: a rerun, an intent read from
         # standard input and one read from a file, none of which a row could be matched to by intent or nonce. Each
         # start's fake client registers its run on repo/main; a probe beside it is admitted with counted=1 pending=0
-        # (6 cores, limit 2). Before the row appears, each is counted as pending (counted=0 pending=1 on the probe's line).
+        # (room for two runs). Before the row appears, each is counted as pending (counted=0 pending=1 on the probe's line).
         for label, words, stdin in (('rerun', ['no-mistakes', 'rerun'], None),
                                     ('stdin', ['no-mistakes', 'axi', 'run', '--intent', '-'], 'reg-stdin'),
                                     ('file', ['no-mistakes', 'axi', 'run', '--intent-file=intent.txt'], None)):
-            folder, db, env = case('m3852-route-' + label, cores=6)
+            folder, db, env = case('m3852-route-' + label, cores=6, room=2)
             checkout = bound_repo(folder, db, env)
             (checkout / 'intent.txt').write_text('reg-file\n')
             name = {'rerun': 'reg-rerun', 'stdin': 'reg-stdin', 'file': 'reg-file'}[label]
@@ -1951,7 +1900,7 @@ while not (folder / ('release-' + intent)).exists(): time.sleep(0.05)
             probe = launch(cli + ['pipeline-start', '--', 'touch', str(folder / 'probe')], env, folder / 'probe')
             finish(probe)
             text = (folder / 'probe.stderr').read_text()
-            harm('m3852-route-%s-double-charged' % label, 'counted=1 limit=2 basis=fallback launched=0 pending=0' in text, label, text)
+            harm('m3852-route-%s-double-charged' % label, decision_line(text, 'admitted', 1, 0), label, text)
             (folder / ('release-' + name)).touch()
             finish(a)
             if source is not None:
@@ -2219,7 +2168,7 @@ while not (folder / ('release-' + intent)).exists(): time.sleep(0.05)
         # P6(a): every admission and waiting line names the invoking checkout (the root of the deciding fm-cpu-pass.py),
         # the pool directory, and the start's repository and branch; two checkouts starting the same repository and
         # branch record different invoking checkouts.
-        folder, db, env = case('p6-lines', cores=3)
+        folder, db, env = case('p6-lines', cores=3, room=1)
         command, checkout = client_start(folder, db, env, 'p6-a')
         other = checkout_copy(folder)
         change(db, "INSERT INTO runs (id, status) VALUES ('held', 'running')")
@@ -2241,11 +2190,13 @@ while not (folder / ('release-' + intent)).exists(): time.sleep(0.05)
     def pool_from_home():
         # P6(a): with no override the pool is <HOME>/.cache/fm-cpu-pool; two homes of one HOME share it (one queue, in
         # class order); a start with a different HOME, or with the override, queues in its own pool.
-        folder, db, env = case('p6-pool-home', cores=3)
+        folder, db, env = case('p6-pool-home', cores=3, room=1)
         change(db, "INSERT INTO runs (id, status) VALUES ('held', 'running')")
         shared = dict(env, HOME=str(folder / 'user'))
         shared.pop('FM_CPU_POOL_DIR')
-        (folder / 'home-a').mkdir(); (folder / 'home-b').mkdir()
+        # Each home holds the case's run measurements, so each start is decided by the same room for one run.
+        for home in ('home-a', 'home-b'):
+            shutil.copytree(folder / 'fmhome' / 'state', folder / home / 'state')
         low = launch(cli + ['pipeline-start', '--priority', 'other', '--', 'touch', str(folder / 'low')], dict(shared, FM_HOME=str(folder / 'home-a')), folder / 'low')
         wait_for(lambda: len(list((folder / 'user/.cache/fm-cpu-pool').glob('pipeline-waiter-*.lock'))) == 1, 'the pool under HOME')
         high = launch(cli + ['pipeline-start', '--priority', 'machinery', '--', 'touch', str(folder / 'high')], dict(shared, FM_HOME=str(folder / 'home-b')), folder / 'high')
@@ -2263,11 +2214,11 @@ while not (folder / ('release-' + intent)).exists(): time.sleep(0.05)
         finish(low); finish(separate); finish(override)
 
     def nested_first_uses_reservation():
-        # P5.lock case (i), room for one (3 cores: limit 1): inside an admitted command a nested client the parser cannot
+        # P5.lock case (i), room for one run: inside an admitted command a nested client the parser cannot
         # see (through xargs) starts first and the command's own client after it. The nested client makes progress on the
         # command's reservation; the command's own client is decided as another start with the first counted, so it
         # waits until the first one's run has ended, and is then admitted by itself.
-        folder, db, env = case('lock-case-i', cores=3)
+        folder, db, env = case('lock-case-i', cores=3, room=1)
         nest_client(folder, env)
         checkout = registered_checkout(folder, db)
         line = "printf 'n\\n' | xargs -n1 -I{} no-mistakes axi run --intent reg-nested; no-mistakes axi run --intent reg-own"
@@ -2287,7 +2238,7 @@ while not (folder / ('release-' + intent)).exists(): time.sleep(0.05)
         # with no word naming no-mistakes in the command, meets the interception: it waits behind a full pool and is
         # admitted once; an ordinary command under that key is not queued.
         task_run = measured_run[:-2] + ['task.x', '--']
-        folder, db, env = case('b2q1-script-key', cores=3, running=1)
+        folder, db, env = case('b2q1-script-key', cores=3, running=1, room=1)
         env.update(PATH=str(nm_bin) + os.pathsep + env['PATH'], FM_DURATION_FILE='off', CASE_NAME='script-task-key')
         (folder / 'start.sh').write_text('no-mistakes axi run --intent goal\n')
         child = launch(task_run + ['bash', str(folder / 'start.sh')], env, folder / 'x')
@@ -2306,7 +2257,7 @@ while not (folder / ('release-' + intent)).exists(): time.sleep(0.05)
         target = os.path.realpath(str(repo / 'bin' / 'fm-cpu-pass.sh'))
         name = 'fm-exec-intercept-%d-%s' % (os.getuid(), hashlib.sha256(target.encode()).hexdigest()[:12])
         for route_name, route in (('mem-guard', mem_guard), ('measured', measured_run[:-2] + ['task.y', '--'])):
-            folder, db, env = case('b2q2-unplaceable-' + route_name, cores=3, running=1)
+            folder, db, env = case('b2q2-unplaceable-' + route_name, cores=3, running=1, room=1)
             (folder / 'tmp' / name).mkdir(parents=True)
             os.chmod(folder / 'tmp' / name, 0o777)
             env.update(TMPDIR=str(folder / 'tmp'), FM_DURATION_FILE='off')
@@ -2319,7 +2270,7 @@ while not (folder / ('release-' + intent)).exists(): time.sleep(0.05)
 
     def mem_guard_without_python_off_macos():
         # Main 4938 B2Q2: off macOS, with no python3 on PATH, fm-mem-guard.sh run execs its COMMAND directly, as base does.
-        folder, db, env = case('b2q2-no-python', cores=3)
+        folder, db, env = case('b2q2-no-python', cores=3, room=1)
         tools = folder / 'tools'
         tools.mkdir()
         (tools / 'uname').write_text('#!/bin/sh\necho Linux\n'); (tools / 'uname').chmod(0o755)
@@ -2340,10 +2291,10 @@ while not (folder / ('release-' + intent)).exists(): time.sleep(0.05)
     def one_run_covers_branch():
         # Main 3852 (replaces "Main 1683 a row never releases another start"): starts A and B, both admitted, live and
         # unregistered, on repo/main. The daemon keeps one active run there, which both clients reattach to or replace,
-        # so B's row on repo/main covers both: a probe is admitted (counted=1 pending=0; 6 cores, limit 2). Paired: the
+        # so B's row on repo/main covers both: a probe is admitted (counted=1 pending=0; room for two runs). Paired: the
         # same row on repo/other covers neither: the probe waits (counted=1 pending=2).
         for branch in ('main', 'other'):
-            folder, db, env = case('m3852-one-run-' + branch, cores=6)
+            folder, db, env = case('m3852-one-run-' + branch, cores=6, room=2)
             checkout = bound_repo(folder, db, env)
             starts = {}
             for who in ('a', 'b'):
@@ -2355,9 +2306,9 @@ while not (folder / ('release-' + intent)).exists(): time.sleep(0.05)
             if branch == 'main':
                 finish(probe)
                 text = (folder / 'probe.stderr').read_text()
-                harm('m3852-one-run-double-charged', 'counted=1 limit=2 basis=fallback launched=0 pending=0' in text, text)
+                harm('m3852-one-run-double-charged', decision_line(text, 'admitted', 1, 0), text)
             else:
-                wait_for(lambda: 'pending=2' in (folder / 'probe.stderr').read_text(), 'a row on another branch covers neither')
+                wait_for(lambda: decision_line((folder / 'probe.stderr').read_text(), 'waiting', 1, 2), 'a row on another branch covers neither')
                 harm('m3852-other-branch-covers-two', not (folder / 'probe').exists(), (folder / 'probe.stderr').read_text())
                 os.killpg(probe.pid, signal.SIGKILL); probe.wait()
             for child in starts.values():
@@ -2365,9 +2316,9 @@ while not (folder / ('release-' + intent)).exists(): time.sleep(0.05)
 
     def nested_claimant_own_branch():
         # Main 1712 item 3 under Main 3852: a nested client the parser cannot see (through xargs) claims the reservation
-        # from repo/main. A counted run on repo/other never covers it: with 6 cores (limit 2) a probe waits while that run
+        # from repo/main. A counted run on repo/other never covers it: with room for two runs a probe waits while that run
         # and the reservation are counted. Once that run ends, the probe is admitted beside the reservation.
-        folder, db, env = case('m1712-nested-own-branch', cores=6)
+        folder, db, env = case('m1712-nested-own-branch', cores=6, room=2)
         checkout = bound_repo(folder, db, env)
         line = "printf 'n\\n' | xargs -n1 -I{} no-mistakes axi run --intent hold-b; no-mistakes axi run --intent own"
         outer = launch_in(cli + ['pipeline-start', '--', 'bash', '-c', line], env, folder / 'outer', checkout)
@@ -2386,9 +2337,9 @@ while not (folder / ('release-' + intent)).exists(): time.sleep(0.05)
         # Main 1712 item 3, legitimate progress: a stranger's row appears after the command is admitted and before its
         # own client claims. The claim is refused (the row could be a first client's), the client is decided on its own
         # without its own enclosing reservation counted (pending=0), and is admitted at once with room (18 cores) and
-        # once the stranger ends on a tight host (3 cores: limit 1); nothing hangs.
+        # once the stranger ends on a tight host (room for one run); nothing hangs.
         for label, cores in (('room', 18), ('tight', 3)):
-            folder, db, env = case('m1712-stranger-first-' + label, cores=cores)
+            folder, db, env = case('m1712-stranger-first-' + label, cores=cores, room=max(1, cores // 3))
             checkout = bound_repo(folder, db, env)
             go = folder / 'go'
             line = 'while [ ! -e %s ]; do sleep 0.05; done; no-mistakes axi run --intent hold-own' % go
@@ -2398,10 +2349,10 @@ while not (folder / ('release-' + intent)).exists(): time.sleep(0.05)
             go.touch()
             if label == 'tight':
                 wait_for(lambda: held_by_count(folder / 'outer.stderr'), 'the client waits', log=folder / 'outer', child=outer)
-                waiting = re.search(r'pipeline-start waiting: counted=\d+ limit=\d+ basis=fallback [^\n]*?\bpending=(\d+)\b',
-                                    (folder / 'outer.stderr').read_text())
-                assert waiting and int(waiting.group(1)) == 0, ('the client waits on the stranger alone, not on its own reservation',
-                                                                (folder / 'outer.stderr').read_text())
+                waiting = [line for line in (folder / 'outer.stderr').read_text().splitlines()
+                           if re.search(r'pipeline-start waiting: counted=\d+ projected=', line)]
+                assert waiting and decision_pending(waiting[0]) == 0, ('the client waits on the stranger alone, not on its own reservation',
+                                                                       (folder / 'outer.stderr').read_text())
                 assert not (folder / 'pid-hold-own').exists()
                 change(db, "UPDATE runs SET status = 'completed' WHERE id = 'stranger'")
             wait_for(lambda: (folder / 'pid-hold-own').exists(), label + ': the client is admitted')
@@ -2413,11 +2364,11 @@ while not (folder / ('release-' + intent)).exists(): time.sleep(0.05)
     def parked_run_covers_nothing():
         # Main 3852 (replaces "Main 1712 a stranger row never releases an admitted start"): A is admitted on repo/main and
         # its client runs without registering. A run on repo/main that is CI-ready, or awaiting an agent, is outside the
-        # counted set and covers nothing: beside a counted run on repo/other (6 cores, limit 2) a probe waits (counted=1
+        # counted set and covers nothing: beside a counted run on repo/other (room for two runs) a probe waits (counted=1
         # pending=1). Paired: the same run on repo/main counted, and repo/other's ended, covers A: a probe is admitted
         # (counted=1 pending=0).
         for field in ('ci_ready_at', 'awaiting_agent_since'):
-            folder, db, env = case('m3852-parked-' + field.split('_')[0], cores=6)
+            folder, db, env = case('m3852-parked-' + field.split('_')[0], cores=6, room=2)
             checkout = bound_repo(folder, db, env)
             a = launch_in(cli + ['pipeline-start', '--', 'no-mistakes', 'axi', 'run', '--intent', 'hold-a'], env, folder / 'a', checkout)
             wait_for(lambda: (folder / 'pid-hold-a').exists(), 'A runs')
@@ -2425,7 +2376,7 @@ while not (folder / ('release-' + intent)).exists(): time.sleep(0.05)
             change(db, "UPDATE runs SET %s = ? WHERE id = 'parked'" % field, (int(time.time()),))
             row(db, 'other', 'something else', 'other')
             first = launch(cli + ['pipeline-start', '--', 'touch', str(folder / 'first')], env, folder / 'first')
-            wait_for(lambda: 'waiting: counted=1 limit=2 basis=fallback launched=0 pending=1' in (folder / 'first.stderr').read_text(),
+            wait_for(lambda: decision_line((folder / 'first.stderr').read_text(), 'waiting', 1, 1),
                      field + ': the run outside the counted set covers nothing')
             harm('m3852-parked-run-covers', not (folder / 'first').exists(), field, (folder / 'first.stderr').read_text())
             os.killpg(first.pid, signal.SIGKILL); first.wait()
@@ -2434,7 +2385,7 @@ while not (folder / ('release-' + intent)).exists(): time.sleep(0.05)
             second = launch(cli + ['pipeline-start', '--', 'touch', str(folder / 'second')], env, folder / 'second')
             finish(second)
             text = (folder / 'second.stderr').read_text()
-            assert 'counted=1 limit=2 basis=fallback launched=0 pending=0' in text, ('control', field, text)
+            assert decision_line(text, 'admitted', 1, 0), ('control', field, text)
             (folder / 'release-hold-a').touch()
             finish(a)
 
@@ -2544,11 +2495,11 @@ while not (folder / ('release-' + intent)).exists(): time.sleep(0.05)
             _steps = {'active-1': ('review', 'fixing', 4100, None), 'ci-resume': ('ci', 'running', None, None)}
             _hist = {'active-1': 0, 'ci-resume': 0}
             _admit_fresh, _reason_fresh = _mod.admission(
-                [], _report, _running, _counted, _steps, {}, 18, 'other',
+                [], _report, _running, _counted, _steps, {}, 'other',
                 self_run=None, measured=_measured, history=_hist, class_reserve_spec=('slack', 0),
             )
             _admit_lg, _reason_lg = _mod.admission(
-                [], _report, _running, _counted, _steps, {}, 18, 'other',
+                [], _report, _running, _counted, _steps, {}, 'other',
                 self_run='ci-resume', measured=_measured, history=_hist, class_reserve_spec=('slack', 0),
             )
             assert not _admit_fresh and ('class_reserve=%d' % (8 * GIB)) in _reason_fresh, (_admit_fresh, _reason_fresh)
@@ -2599,22 +2550,19 @@ while not (folder / ('release-' + intent)).exists(): time.sleep(0.05)
         os.killpg(interim.pid, signal.SIGTERM)
         finish(interim, -signal.SIGTERM)
 
-        # 5) Count fallback mode (cores=6 -> limit=2): fresh 'other' is capped at limit-1=1 while 'machinery'
-        #    can still use the reserved slot.
-        folder, db, env = case('class-reserve-fallback', cores=6, running=1)
-        (folder / 'fmhome' / 'config').mkdir(parents=True, exist_ok=True)
-        (folder / 'fmhome' / 'config' / 'pipeline-class-reserve').write_text('slack\n')
-        fb_wait = launch(cli + ['pipeline-start', '--priority', 'other', '--', 'touch', str(folder / 'fb.other')],
-                         env, folder / 'fb-other')
-        pending(folder, 1)
-        wait_for(lambda: ('waiting: counted=1 limit=1 basis=fallback' in (folder / 'fb-other.stderr').read_text()
-                          and 'class_reserve=1' in (folder / 'fb-other.stderr').read_text()),
-                 'fallback reserves 1 slot from other')
-        finish(launch(cli + ['pipeline-start', '--priority', 'machinery', '--', 'touch', str(folder / 'fb.hi')],
-                      env, folder / 'fb-hi'))
-        assert (folder / 'fb.hi').exists() and not (folder / 'fb.other').exists()
-        os.killpg(fb_wait.pid, signal.SIGTERM)
-        finish(fb_wait, -signal.SIGTERM)
+        # 5) An unmeasured host has no budget, so the reserve keeps nothing back: with 'slack' or a GiB value set and
+        #    six counted runs on 6 cores (the former count limit of two, less a reserved slot), a fresh 'other' start is
+        #    admitted at once, like 'machinery'.
+        for value in ('slack', '4'):
+            folder, db, env = case('class-reserve-unmeasured-' + value, cores=6, running=6)
+            (folder / 'fmhome' / 'config').mkdir(parents=True, exist_ok=True)
+            (folder / 'fmhome' / 'config' / 'pipeline-class-reserve').write_text(value + '\n')
+            for priority in ('other', 'machinery'):
+                log = folder / ('unmeasured-' + priority)
+                finish(launch(cli + ['pipeline-start', '--priority', priority, '--', 'touch', str(folder / priority)], env, log))
+                text = log.with_suffix('.stderr').read_text()
+                assert (folder / priority).exists() and 'admitted: counted=6 basis=unmeasured' in text, (value, priority, text)
+                assert 'class_reserve' not in text and 'waiting' not in text, (value, priority, text)
 
         # 6) Malformed and unreadable config/pipeline-class-reserve fail closed (wait naming the file).
         for bad_name, bad_val in (('malformed-text', 'bogus\n'), ('leading-zero', '04\n'),

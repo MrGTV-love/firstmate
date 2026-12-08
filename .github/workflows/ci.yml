@@ -10,30 +10,27 @@ on:
 permissions:
   contents: read
 
-# Per-PR supersession: a new push to the same PR replaces that PR's in-flight
-# CI instead of letting superseded heads keep the full hosted-runner fan-out.
-# The group uses the PR number for pull_request events, so every run of one PR
-# shares a group, and falls back to the ref for push events, so every main push
-# shares one group. A group holds one running and one pending run; a newer
-# pending push run replaces the older pending one, so a burst of merges queues
-# one full run for the newest commit instead of one run per merge. Cancellation
-# stays limited to pull_request events, so the running main run always finishes.
-# Evidence and rationale: the September 12 Actions starvation report, section 3
-# "Workflow mechanics to ship first".
+# Per-PR supersession and main coalescing:
+# - pull_request runs supersede older runs of the same PR.
+# - push runs on main share one group (ci-main-full) with cancel-in-progress
+#   so at most one live main run is active at any time; combined with
+#   full-matrix's max-parallel: 24, main can never consume more than 24 of the
+#   40 account Linux slots, reserving >=16 Linux slots for PR checks.
+# - pushes to other branches share a per-branch group without cancelling.
 # The compliance workflow deliberately keeps its own event-specific groups; do
 # not collapse it onto this simpler shape.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'ci-main-full' || format('ci-{0}-{1}-{2}', github.workflow, github.event_name, github.event.pull_request.number || github.ref) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
 
 # Timeout policy: docs/fm-test-portable-shards.md "Timeouts" owns the four
 # tiers and their rationale; tests/fm-ci-workflow.test.sh guards this workflow.
 # Each job comment identifies the tier implemented by its executable value.
 #
 # Owned Linux runner routing:
-# - The fast PR changed-file lane (lint-pr) reads vars.FM_LINUX_PR_RUNNER on
-#   same-repository pull requests so compact owned runner pools run ordinary
-#   PRs at zero queue depth, while fork PRs and unset variables fall back to
+# - The fast PR changed-file lane (lint-pr) runs on the literal 'fm-linux'
+#   runner label on same-repository pull requests so compact owned runner pools
+#   run ordinary PRs at zero queue depth, while fork PRs fall back to
 #   ubuntu-latest.
 # - Sharded Linux lanes (lint, tests-portable-*, tests-herdr) read
 #   vars.FM_LINUX_FULL_RUNNER on trusted events and default to 20-wide hosted
@@ -43,19 +40,19 @@ concurrency:
 #   remain on ubuntu-latest.
 
 jobs:
-  # CI scope planner, on every event: records a PR's exact tested merge tree
-  # (consumed by bin/fm-pr-merge.sh), decides whether the run takes the full
+  # CI scope planner, on every event: decides whether the run takes the full
   # matrix, and plans the CI shard lanes. A full run plans every lane; a
   # narrow PR plans only the lanes holding one of its selected tests and
   # uploads that selection, so each planned lane runs just those tests.
   pr-plan:
     name: Plan PR gate
     runs-on: ubuntu-latest
-    # Fast tier: records tested merge tree and computes the CI scope in seconds.
+    # Fast tier: computes the CI scope in seconds.
     timeout-minutes: 5
     outputs:
       run_full: ${{ steps.plan.outputs.run_full }}
       run_macos: ${{ steps.plan.outputs.run_macos }}
+      full_matrix: ${{ steps.plan.outputs.full_matrix }}
       verify_tools: ${{ steps.plan.outputs.verify_tools }}
       # Each lane job's plan is empty when no shard of it is planned.
       parallel_1: ${{ steps.plan.outputs.parallel_1 }}
@@ -68,21 +65,6 @@ jobs:
       - uses: actions/checkout@v6
         with:
           fetch-depth: 0
-      - name: Record tested merge tree
-        id: tested-tree
-        if: github.event_name == 'pull_request'
-        run: |
-          tree=$(git rev-parse 'HEAD^{tree}')
-          base=$(git rev-parse 'HEAD^1')
-          printf 'tree=%s\nbase=%s\n' "$tree" "$base" >> "$GITHUB_OUTPUT"
-          printf '%s %s\n' "$tree" "$base" > "$RUNNER_TEMP/fm-tested-tree"
-      - name: Upload tested merge tree
-        if: github.event_name == 'pull_request'
-        uses: actions/upload-artifact@v4
-        with:
-          name: fm-tested-tree-${{ steps.tested-tree.outputs.tree }}-base-${{ steps.tested-tree.outputs.base }}-attempt-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/fm-tested-tree
-          if-no-files-found: error
       - name: Compute CI scope
         id: plan
         env:
@@ -92,6 +74,7 @@ jobs:
           set -eu
           run_full=false
           run_macos=false
+          is_core_infra=false
           verify_tools=false
           reason=changed-gate
           selection="$RUNNER_TEMP/fm-test-selection/selected.txt"
@@ -101,11 +84,6 @@ jobs:
             reason="event:$EVENT_NAME"
           else
             changed_files=$(git diff --name-only HEAD^1 HEAD)
-            if [ "$HAS_FULL_CI_LABEL" = true ]; then
-              run_full=true
-              reason=label:full-ci
-            fi
-
             while IFS= read -r path; do
               [ -n "$path" ] || continue
               case "$path" in
@@ -120,15 +98,22 @@ jobs:
                 bin/fm-cpu-pass.sh|bin/fm-cpu-pass.py|bin/fm-duration.py|\
                 bin/fm-proc-budget.sh|bin/fm-proc-budget-memory.py|bin/fm-proc-budget-tree.py|\
                 tests/lib.sh|tests/fixtures.sh|tests/fm-cpu-pass-concurrency.py)
-                  run_full=true
+                  is_core_infra=true
                   reason="core-infra:$path"
                   ;;
               esac
             done <<<"$changed_files"
 
-            # The changed-test selection. A changed path with no changed-test
-            # mapping makes it the complete suite and names the path, which
-            # escalates to the full matrix; a selector error fails the plan.
+            if [ "$HAS_FULL_CI_LABEL" = true ]; then
+              run_full=true
+              reason=label:full-ci
+            fi
+
+            # Changed-test selection. Without the full-ci label, core-infra
+            # and unmapped paths never escalate a PR to the full 37-job
+            # fan-out; unmapped paths or full-suite base-library expansions run
+            # the fast portable-parallel-1 canary shard, while rolling main
+            # runs the complete matrix.
             mkdir -p "$(dirname "$selection")"
             selector_err=$(mktemp)
             selector_status=0
@@ -138,15 +123,63 @@ jobs:
             [ "$selector_status" -eq 0 ] || exit "$selector_status"
             unmapped=$(sed -n '/^fm-test-run: no changed-test mapping for source path: /{s///p;q;}' "$selector_err")
             rm -f "$selector_err"
-            if [ "$run_full" = false ] && [ -n "$unmapped" ]; then
-              run_full=true
-              reason="unmapped-path:$unmapped"
+            if [ "$run_full" = false ]; then
+              selected_count=$(wc -l < "$selection" | tr -d ' ')
+              total_count=$(find tests -maxdepth 1 -name '*.test.sh' | wc -l | tr -d ' ')
+              if [ -n "$unmapped" ]; then
+                if [ "$is_core_infra" = false ]; then
+                  reason="unmapped-path:$unmapped"
+                fi
+                {
+                  bin/fm-test-run.sh --changed --changed-mapped-only --base HEAD^1 --list 2>/dev/null
+                  bin/fm-test-run.sh --list --lane portable-parallel-1
+                } | awk 'NF && !seen[$0]++' >"$selection.tmp"
+                mv "$selection.tmp" "$selection"
+              elif [ "$selected_count" -ge "$total_count" ]; then
+                {
+                  bin/fm-test-run.sh --changed --changed-mapped-only --base HEAD^1 --list 2>/dev/null
+                  bin/fm-test-run.sh --list --lane portable-parallel-1
+                } | awk 'NF && !seen[$0]++' >"$selection.tmp"
+                mv "$selection.tmp" "$selection"
+              elif [ "$is_core_infra" = true ]; then
+                {
+                  cat "$selection"
+                  bin/fm-test-run.sh --list --lane portable-parallel-1
+                } | awk 'NF && !seen[$0]++' >"$selection.tmp"
+                mv "$selection.tmp" "$selection"
+              fi
             fi
           fi
 
           # bin/fm-test-run.sh owns the lanes and their shard counts.
+          full_matrix=""
           if [ "$run_full" = true ]; then
             lanes=$(bin/fm-test-run.sh --list-lanes)
+            full_matrix=$(printf '%s\n' "$lanes" | jq -Rnc '
+              [
+                {kind: "lint", name: "Lint 1", lane: "", shard: 1, partition: "1of3", runner_class: "full", artifact: ""},
+                {kind: "lint", name: "Lint 2", lane: "", shard: 2, partition: "2of3", runner_class: "full", artifact: ""},
+                {kind: "lint", name: "Lint 3", lane: "", shard: 3, partition: "3of3", runner_class: "full", artifact: ""},
+                {kind: "cpu-pass-concurrency", name: "CPU pass concurrency proofs", lane: "", shard: 0, partition: "", runner_class: "ubuntu", artifact: ""}
+              ] + [
+                inputs
+                | if test("^portable-parallel-1$") then
+                    {kind: "parallel-1", name: "Behavior portable parallel 1", lane: ., shard: 1, partition: "", runner_class: "full", artifact: "fm-test-timing-portable-parallel-1"}
+                  elif test("^portable-parallel-[0-9]+$") then
+                    (capture("^portable-parallel-(?<shard>[0-9]+)$")
+                      | {kind: "parallel", name: ("Behavior portable parallel " + .shard), lane: ("portable-parallel-" + .shard), shard: (.shard | tonumber), partition: "", runner_class: "full", artifact: ("fm-test-timing-portable-parallel-" + .shard)})
+                  elif test("^portable-family-parallel-[0-9]+of[0-9]+$") then
+                    (capture("^portable-family-parallel-(?<shard>[0-9]+)of[0-9]+$") as $m
+                      | {kind: "family-parallel", name: ("Behavior portable family-parallel " + $m.shard), lane: ., shard: ($m.shard | tonumber), partition: "", runner_class: "full", artifact: ("fm-test-timing-portable-family-parallel-" + $m.shard)})
+                  elif test("^portable-serial-[0-9]+of[0-9]+$") then
+                    (capture("^portable-serial-(?<shard>[0-9]+)of[0-9]+$") as $m
+                      | {kind: "serial", name: ("Behavior portable serial " + $m.shard), lane: ., shard: ($m.shard | tonumber), partition: "", runner_class: "full", artifact: ("fm-test-timing-portable-serial-" + $m.shard)})
+                  elif test("^real-herdr-gated-[0-9]+of[0-9]+$") then
+                    (capture("^real-herdr-gated-(?<shard>[0-9]+)of[0-9]+$") as $m
+                      | {kind: "herdr", name: ("Behavior tests (Herdr " + $m.shard + ")"), lane: ., shard: ($m.shard | tonumber), partition: "", runner_class: "full", artifact: ("fm-test-timing-herdr-" + $m.shard)})
+                  else empty end
+              ] | {include: .}')
+            lanes=""
           else
             lanes=$(bin/fm-test-run.sh --list-lanes --only-file "$selection")
           fi
@@ -166,6 +199,7 @@ jobs:
           {
             printf 'run_full=%s\n' "$run_full"
             printf 'run_macos=%s\n' "$run_macos"
+            printf 'full_matrix=%s\n' "$full_matrix"
             printf 'verify_tools=%s\n' "$verify_tools"
             printf '%s\n' "$lanes" | sed -n 's/^portable-parallel-\([0-9][0-9]*\)$/parallel_\1=true/p'
             printf 'family_parallel=%s\n' "$family_parallel"
@@ -201,7 +235,7 @@ jobs:
 
   lint-pr:
     name: Lint (PR changed)
-    runs-on: ${{ github.event.pull_request.head.repo.full_name == github.repository && vars.FM_LINUX_PR_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && 'fm-linux' || 'ubuntu-latest' }}
     needs: [pr-plan]
     if: needs.pr-plan.outputs.run_full != 'true'
     # Normal tier (see the timeout policy above).
@@ -240,40 +274,95 @@ jobs:
             ${{ runner.temp }}/fm-lint/pr-changed.roots.tsv
           if-no-files-found: warn
 
-  lint:
-    name: Lint ${{ matrix.partition }}
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.FM_LINUX_FULL_RUNNER || 'ubuntu-latest' }}
-    needs: [pr-plan]
-    if: needs.pr-plan.outputs.run_full == 'true'
-    # Normal tier (see the timeout policy above).
-    timeout-minutes: 60
+  # Consolidated full-suite Linux matrix for main pushes, workflow_dispatch,
+  # and full-ci-labeled PRs. Waits for the fast control-plane jobs so their
+  # runners are free first, and caps concurrent slots at max-parallel: 24 to
+  # reserve >=16 of the 40 account Linux slots for PR checks.
+  full-matrix:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.runner_class != 'ubuntu' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.FM_LINUX_FULL_RUNNER || 'ubuntu-latest' }}
+    needs: [pr-plan, test-coverage, invariants]
+    if: ${{ !cancelled() && needs.pr-plan.result == 'success' && needs.pr-plan.outputs.run_full == 'true' }}
+    # Heavy tier backstop (covers Herdr shards); individual run steps enforce
+    # the 60-minute tripwire.
+    timeout-minutes: 120
     strategy:
-      fail-fast: false
-      matrix:
-        partition: [1, 2, 3]
+      fail-fast: ${{ github.event_name == 'pull_request' }}
+      max-parallel: 24
+      matrix: ${{ fromJSON(needs.pr-plan.outputs.full_matrix) }}
     steps:
       - uses: actions/checkout@v6
         with:
-          # New time-limit literals compare against the default-branch merge-base.
           fetch-depth: 0
+      - name: Require tmux
+        if: matrix.kind == 'family-parallel' || matrix.kind == 'serial'
+        run: |
+          set -eu
+          command -v tmux >/dev/null || {
+            echo "::error::tmux is required"
+            exit 1
+          }
+          tmux -V
+      - name: Require tools for real Herdr
+        if: matrix.kind == 'herdr'
+        run: |
+          set -eu
+          command -v jq >/dev/null || { echo "::error::jq is required"; exit 1; }
+          command -v python3 >/dev/null || { echo "::error::python3 is required"; exit 1; }
+          command -v curl >/dev/null || { echo "::error::curl is required"; exit 1; }
+          command -v tar >/dev/null || { echo "::error::tar is required"; exit 1; }
+          jq --version
+          python3 --version
+      - name: Install pinned Herdr and Treehouse
+        if: matrix.kind == 'herdr'
+        run: |
+          set -eu
+          # Resolve both pinned CI tools from bin/fm-tools.tsv into the job-private
+          # tool cache and isolate Herdr's config/session directory under RUNNER_TEMP
+          # so concurrent jobs on a shared runner never share sockets or sessions.
+          herdr_bin=$(bin/fm-tool.sh path herdr)
+          treehouse_bin=$(bin/fm-tool.sh path treehouse)
+          herdr_cfg="$RUNNER_TEMP/hc"
+          herdr_lab_state="$RUNNER_TEMP/fm-herdr-lab"
+          mkdir -p "$herdr_cfg" "$herdr_lab_state"
+          printf 'FM_HERDR_BIN=%s\n' "$herdr_bin" >> "$GITHUB_ENV"
+          printf 'FM_TREEHOUSE_BIN=%s\n' "$treehouse_bin" >> "$GITHUB_ENV"
+          printf 'XDG_CONFIG_HOME=%s\n' "$herdr_cfg" >> "$GITHUB_ENV"
+          printf 'FM_HERDR_LAB_STATE_DIR=%s\n' "$herdr_lab_state" >> "$GITHUB_ENV"
+      - name: Install pinned tasks-axi, Pi, TypeScript, and Node types
+        if: matrix.kind == 'parallel-1'
+        run: |
+          set -eu
+          bin/fm-ci-install-tools.sh --prefix "$RUNNER_TEMP/fm-npm" --github-env tasks-axi pi typescript types-node
+          printf '%s/bin\n' "$RUNNER_TEMP/fm-npm" >> "$GITHUB_PATH"
+      - name: Install pinned tasks-axi and Pi
+        if: matrix.kind == 'family-parallel' || matrix.kind == 'serial'
+        run: |
+          set -eu
+          bin/fm-ci-install-tools.sh --prefix "$RUNNER_TEMP/fm-npm" --github-env tasks-axi pi
+          printf '%s/bin\n' "$RUNNER_TEMP/fm-npm" >> "$GITHUB_PATH"
+      - name: Install pinned tasks-axi
+        if: matrix.kind == 'parallel' || matrix.kind == 'herdr'
+        run: |
+          set -eu
+          bin/fm-ci-install-tools.sh --prefix "$RUNNER_TEMP/fm-npm" --github-env tasks-axi
+          printf '%s/bin\n' "$RUNNER_TEMP/fm-npm" >> "$GITHUB_PATH"
       - name: Restore content-addressed lint cache
+        if: matrix.kind == 'lint'
         uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/fm-lint-cache
-          key: fm-lint-v1-${{ runner.os }}-p${{ matrix.partition }}-${{ hashFiles('bin/fm-tools.tsv', 'bin/fm-lint.sh', 'bin/fm-lint-cache.pl') }}-${{ github.sha }}
+          key: fm-lint-v1-${{ runner.os }}-p${{ matrix.shard }}-${{ hashFiles('bin/fm-tools.tsv', 'bin/fm-lint.sh', 'bin/fm-lint-cache.pl') }}-${{ github.sha }}
           restore-keys: |
-            fm-lint-v1-${{ runner.os }}-p${{ matrix.partition }}-${{ hashFiles('bin/fm-tools.tsv', 'bin/fm-lint.sh', 'bin/fm-lint-cache.pl') }}-
+            fm-lint-v1-${{ runner.os }}-p${{ matrix.shard }}-${{ hashFiles('bin/fm-tools.tsv', 'bin/fm-lint.sh', 'bin/fm-lint-cache.pl') }}-
       # Single owner of the lint definition (shell file set, config, version,
       # and GitHub workflow lint). Do not re-spell the checks here; keep CI
       # and the pre-push gate on this script so a self-broken ci.yml still
       # fails locally before merge.
       - name: Lint canonical partition
+        if: matrix.kind == 'lint'
+        timeout-minutes: 60
         env:
-          # Fail closed rather than lint uncapped when a configured per-root
-          # bound (wall deadline or memory rlimit) cannot be enforced here.
-          # Two workers on the 16 GiB hosted runner: with local dataflow, the
-          # two heaviest roots together (14.1 GiB, see bin/fm-lint.sh) fit the
-          # 16 GiB runner; the content-addressed cache reuses unchanged roots.
           FM_LINT_REQUIRE_BOUNDS: '1'
           FM_LINT_JOBS: '2'
           FM_LINT_ALLOW_CI_CACHE: '1'
@@ -281,16 +370,175 @@ jobs:
         run: |
           set -eu
           mkdir -p "$RUNNER_TEMP/fm-lint" "$RUNNER_TEMP/fm-lint-cache"
-          bin/fm-lint.sh --partition "${{ matrix.partition }}of${{ strategy.job-total }}" \
-            --telemetry "$RUNNER_TEMP/fm-lint/partition-${{ matrix.partition }}.tsv"
+          bin/fm-lint.sh --partition "${{ matrix.partition }}" \
+            --telemetry "$RUNNER_TEMP/fm-lint/partition-${{ matrix.shard }}.tsv"
       - name: Upload lint telemetry
-        if: always()
+        if: always() && matrix.kind == 'lint'
         uses: actions/upload-artifact@v4
         with:
-          name: fm-lint-telemetry-${{ matrix.partition }}
+          name: fm-lint-telemetry-${{ matrix.shard }}
           path: |
-            ${{ runner.temp }}/fm-lint/partition-${{ matrix.partition }}.tsv
-            ${{ runner.temp }}/fm-lint/partition-${{ matrix.partition }}.roots.tsv
+            ${{ runner.temp }}/fm-lint/partition-${{ matrix.shard }}.tsv
+            ${{ runner.temp }}/fm-lint/partition-${{ matrix.shard }}.roots.tsv
+          if-no-files-found: warn
+      - name: Run CPU pass concurrency proofs
+        if: matrix.kind == 'cpu-pass-concurrency'
+        timeout-minutes: 60
+        run: |
+          set -eu
+          mkdir -p "$RUNNER_TEMP/fm-conc"
+          FM_CONC_N=2 FM_CONC_LANES=4 FM_CONC_ROUNDS=5 FM_CONC_WORK=0.15 FM_CONC_BURNERS=1 \
+            bin/fm-cpu-pass.sh run --passes 3 --label ci-cpu-pass-concurrency -- \
+            bin/fm-proc-budget.sh -- python3 tests/fm-cpu-pass-concurrency.py "$PWD" "$RUNNER_TEMP/fm-conc" "$(command -v python3)"
+      - name: Run portable shard
+        if: matrix.kind == 'parallel-1' || matrix.kind == 'parallel' || matrix.kind == 'family-parallel' || matrix.kind == 'serial'
+        timeout-minutes: 60
+        env:
+          FM_MATRIX_KIND: ${{ matrix.kind }}
+          FM_MATRIX_LANE: ${{ matrix.lane }}
+          FM_MATRIX_ARTIFACT: ${{ matrix.artifact }}
+        run: |
+          set -eu
+          mkdir -p "$RUNNER_TEMP/fm-test"
+          args=(--lane "$FM_MATRIX_LANE" --json "$RUNNER_TEMP/fm-test/${FM_MATRIX_ARTIFACT}.json")
+          case "$FM_MATRIX_KIND" in
+            parallel-1|parallel|family-parallel) args+=(--jobs 3) ;;
+          esac
+          case "$FM_MATRIX_KIND" in
+            parallel-1|family-parallel|serial)
+              args+=(--fail-on-gate-skip 'Pi extension typecheck prerequisite not found')
+              ;;
+          esac
+          bin/fm-test-run.sh "${args[@]}"
+      - name: Upload portable timing artifact
+        if: always() && (matrix.kind == 'parallel-1' || matrix.kind == 'parallel' || matrix.kind == 'family-parallel' || matrix.kind == 'serial')
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: ${{ runner.temp }}/fm-test/${{ matrix.artifact }}.json
+          if-no-files-found: warn
+      - name: Assert Herdr and Treehouse pins and protocol floor
+        if: matrix.kind == 'herdr'
+        run: |
+          set -eu
+          [ -n "${FM_HERDR_BIN:-}" ] && [ -x "$FM_HERDR_BIN" ] \
+            || { echo "::error::FM_HERDR_BIN is not set to an executable binary"; exit 1; }
+          [ -n "${FM_TREEHOUSE_BIN:-}" ] && [ -x "$FM_TREEHOUSE_BIN" ] \
+            || { echo "::error::FM_TREEHOUSE_BIN is not set to an executable binary"; exit 1; }
+          expected_herdr=$(bin/fm-tool.sh version herdr)
+          expected_treehouse=$(bin/fm-tool.sh version treehouse)
+          "$FM_HERDR_BIN" --version
+          "$FM_TREEHOUSE_BIN" --version
+          status=$("$FM_HERDR_BIN" status --json)
+          printf '%s\n' "$status"
+          version=$(printf '%s' "$status" | jq -r '.client.version // empty')
+          protocol=$(printf '%s' "$status" | jq -r '.client.protocol // empty')
+          socket=$(printf '%s' "$status" | jq -r '.server.socket // empty')
+          [ "$version" = "$expected_herdr" ] || {
+            echo "::error::expected exact Herdr pin $expected_herdr, got ${version:-<empty>}"
+            exit 1
+          }
+          case "$socket" in
+            "$XDG_CONFIG_HOME/herdr/"*) ;;
+            *)
+              echo "::error::expected job-private Herdr socket under $XDG_CONFIG_HOME/herdr/, got ${socket:-<empty>}"
+              exit 1
+              ;;
+          esac
+          case "$protocol" in
+            ''|*[!0-9]*) echo "::error::could not read client protocol"; exit 1 ;;
+          esac
+          [ "$protocol" -ge 16 ] || {
+            echo "::error::herdr protocol $protocol is below the required floor 16"
+            exit 1
+          }
+          th_version=$("$FM_TREEHOUSE_BIN" --version 2>/dev/null | tr -d '[:space:]')
+          [ "$th_version" = "v$expected_treehouse" ] || [ "$th_version" = "$expected_treehouse" ] || {
+            echo "::error::expected exact Treehouse pin v$expected_treehouse, got ${th_version:-<empty>}"
+            exit 1
+          }
+      - name: Start default Herdr session for fleet-state tripwire
+        if: matrix.kind == 'herdr'
+        run: |
+          set -eu
+          mkdir -p "$RUNNER_TEMP/fm-herdr"
+          expected_socket="$XDG_CONFIG_HOME/herdr/herdr.sock"
+          nohup "$FM_HERDR_BIN" server >"$RUNNER_TEMP/fm-herdr/default-server.log" 2>&1 &
+          echo $! >"$RUNNER_TEMP/fm-herdr/default-server.pid"
+          attempt=0
+          while [ "$attempt" -lt 150 ]; do
+            status=$("$FM_HERDR_BIN" status --json 2>/dev/null || true)
+            running=$(printf '%s' "$status" | jq -r '.server.running // false' 2>/dev/null || echo false)
+            socket=$(printf '%s' "$status" | jq -r '.server.socket // empty' 2>/dev/null || true)
+            if [ "$running" = true ] && [ "$socket" = "$expected_socket" ]; then
+              "$FM_HERDR_BIN" session list --json | jq -e --arg sock "$expected_socket" '
+                [.sessions[]? | select(.default == true and .name == "default" and .running == true and .socket_path == $sock)]
+                | length == 1
+              ' >/dev/null
+              echo "default Herdr session is running at $expected_socket"
+              exit 0
+            fi
+            sleep 0.2
+            attempt=$((attempt + 1))
+          done
+          echo "::error::default Herdr server did not become ready at $expected_socket"
+          cat "$RUNNER_TEMP/fm-herdr/default-server.log" || true
+          exit 1
+      - name: Snapshot pre-suite Herdr sessions
+        if: matrix.kind == 'herdr'
+        run: |
+          set -eu
+          mkdir -p "$RUNNER_TEMP/fm-herdr"
+          bin/fm-herdr-ci-cleanup.sh snapshot "$RUNNER_TEMP/fm-herdr/sessions-before.json"
+      - name: Run real-Herdr family shard
+        id: run-real-herdr-family
+        if: matrix.kind == 'herdr'
+        timeout-minutes: 60
+        env:
+          FM_HERDR_LANE: ${{ matrix.lane }}
+          FM_MATRIX_ARTIFACT: ${{ matrix.artifact }}
+        run: |
+          set -eu
+          mkdir -p "$RUNNER_TEMP/fm-test"
+          bin/fm-test-run.sh --lane "$FM_HERDR_LANE" \
+            --fail-on-gate-skip 'herdr not found' \
+            --fail-on-gate-skip 'treehouse not found' \
+            --fail-on-gate-skip 'tasks-axi not found' \
+            --json "$RUNNER_TEMP/fm-test/${FM_MATRIX_ARTIFACT}.json"
+      - name: Cleanup job-owned Herdr lab sessions
+        id: cleanup-herdr-lab-sessions
+        if: always() && matrix.kind == 'herdr'
+        run: |
+          set -eu
+          if [ -z "${FM_HERDR_BIN:-}" ] || [ ! -x "${FM_HERDR_BIN:-}" ]; then
+            echo "FM_HERDR_BIN is not set to an executable binary; nothing started by this job to clean up"
+            exit 0
+          fi
+          cleanup_rc=0
+          if [ ! -f "$RUNNER_TEMP/fm-herdr/sessions-before.json" ]; then
+            echo "no pre-suite session snapshot recorded; skipping lab session teardown"
+          else
+            bin/fm-herdr-ci-cleanup.sh teardown "$RUNNER_TEMP/fm-herdr/sessions-before.json" || {
+              cleanup_rc=$?
+              echo "::warning::lab session cleanup reported a problem; see logs"
+              "$FM_HERDR_BIN" session list --json || true
+            }
+          fi
+          if [ -n "${XDG_CONFIG_HOME:-}" ] && [ -f "$RUNNER_TEMP/fm-herdr/default-server.pid" ]; then
+            case "$XDG_CONFIG_HOME" in
+              "$RUNNER_TEMP"/*) "$FM_HERDR_BIN" server stop >/dev/null 2>&1 || true ;;
+            esac
+          fi
+          exit "$cleanup_rc"
+      - name: Upload Herdr timing and diagnostics
+        if: always() && matrix.kind == 'herdr'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: |
+            ${{ runner.temp }}/fm-test/${{ matrix.artifact }}.json
+            ${{ runner.temp }}/fm-herdr/sessions-before.json
+            ${{ runner.temp }}/fm-herdr/default-server.log
           if-no-files-found: warn
 
   # Deterministic proof that portable parallel shards + portable family-parallel
@@ -326,38 +574,13 @@ jobs:
           path: ${{ runner.temp }}/fm-guard-lint-touched.jsonl
           if-no-files-found: warn
 
-  # The CPU pass pool's concurrency proofs (tests/fm-cpu-pass-concurrency.py), including the CI-only kill and
-  # fault cases. They run up to three CPU-bound processes at once (FM_CONC_N=2 pooled workers plus
-  # FM_CONC_BURNERS=1 pass-less burner in the soak, or three ungated copies in the off-switch check), so they
-  # take three passes of the runner's pool (docs/cpu-pass-pool.md rule 5) instead of running inside the one
-  # pass of tests/fm-cpu-pass.test.sh; the fixture refuses a smaller held reservation.
-  cpu-pass-concurrency:
-    name: CPU pass concurrency proofs
-    runs-on: ubuntu-latest
-    needs: [pr-plan]
-    if: needs.pr-plan.outputs.run_full == 'true'
-    # Normal tier (see the timeout policy above).
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          # Full history: the lint cases run bin/fm-lint.sh, whose limit-literal check compares against origin/main.
-          fetch-depth: 0
-      - name: Run the concurrency proofs under their own passes
-        run: |
-          set -eu
-          mkdir -p "$RUNNER_TEMP/fm-conc"
-          FM_CONC_N=2 FM_CONC_LANES=4 FM_CONC_ROUNDS=5 FM_CONC_WORK=0.15 FM_CONC_BURNERS=1 \
-            bin/fm-cpu-pass.sh run --passes 3 --label ci-cpu-pass-concurrency -- \
-            bin/fm-proc-budget.sh -- python3 tests/fm-cpu-pass-concurrency.py "$PWD" "$RUNNER_TEMP/fm-conc" "$(command -v python3)"
-
   # Duration-balanced shards of the proven-isolated set only.
   # Composition owner: bin/fm-test-run.sh (docs/fm-test-portable-shards.md).
   tests-portable-parallel-1:
     name: Behavior portable parallel 1
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.FM_LINUX_FULL_RUNNER || 'ubuntu-latest' }}
     needs: [pr-plan]
-    if: needs.pr-plan.outputs.parallel_1 != ''
+    if: needs.pr-plan.outputs.run_full != 'true' && needs.pr-plan.outputs.parallel_1 != ''
     # Normal tier (see the timeout policy above).
     timeout-minutes: 60
     steps:
@@ -401,7 +624,7 @@ jobs:
     name: Behavior portable parallel 2
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.FM_LINUX_FULL_RUNNER || 'ubuntu-latest' }}
     needs: [pr-plan]
-    if: needs.pr-plan.outputs.parallel_2 != ''
+    if: needs.pr-plan.outputs.run_full != 'true' && needs.pr-plan.outputs.parallel_2 != ''
     # Normal tier (see the timeout policy above).
     timeout-minutes: 60
     steps:
@@ -442,7 +665,7 @@ jobs:
     name: Behavior portable parallel 3
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.FM_LINUX_FULL_RUNNER || 'ubuntu-latest' }}
     needs: [pr-plan]
-    if: needs.pr-plan.outputs.parallel_3 != ''
+    if: needs.pr-plan.outputs.run_full != 'true' && needs.pr-plan.outputs.parallel_3 != ''
     # Normal tier (see the timeout policy above).
     timeout-minutes: 60
     steps:
@@ -487,7 +710,7 @@ jobs:
     name: Behavior portable family-parallel ${{ matrix.shard }}
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.FM_LINUX_FULL_RUNNER || 'ubuntu-latest' }}
     needs: [pr-plan]
-    if: needs.pr-plan.outputs.family_parallel != ''
+    if: needs.pr-plan.outputs.run_full != 'true' && needs.pr-plan.outputs.family_parallel != ''
     # Normal tier (see the timeout policy above).
     timeout-minutes: 60
     strategy:
@@ -548,7 +771,7 @@ jobs:
     name: Behavior portable serial ${{ matrix.shard }}
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.FM_LINUX_FULL_RUNNER || 'ubuntu-latest' }}
     needs: [pr-plan]
-    if: needs.pr-plan.outputs.serial != ''
+    if: needs.pr-plan.outputs.run_full != 'true' && needs.pr-plan.outputs.serial != ''
     # Normal tier (see the timeout policy above).
     timeout-minutes: 60
     strategy:
@@ -617,7 +840,7 @@ jobs:
     name: Behavior tests (Herdr ${{ matrix.shard }})
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.FM_LINUX_FULL_RUNNER || 'ubuntu-latest' }}
     needs: [pr-plan]
-    if: needs.pr-plan.outputs.herdr != ''
+    if: needs.pr-plan.outputs.run_full != 'true' && needs.pr-plan.outputs.herdr != ''
     # Heavy tier (see the timeout policy above): the last-resort job backstop.
     # The family-run step below owns the hang tripwire, so a wedged suite fails
     # there with the always() cleanup and timing upload still running.
@@ -807,6 +1030,7 @@ jobs:
     timeout-minutes: 5
     needs:
       - pr-plan
+      - full-matrix
       - tests-portable-parallel-1
       - tests-portable-parallel-2
       - tests-portable-parallel-3
@@ -947,7 +1171,7 @@ jobs:
   cancel-on-failure:
     name: Cancel PR run on first failure
     runs-on: ubuntu-latest
-    needs: [pr-plan, lint-pr, lint, test-coverage, invariants]
+    needs: [pr-plan, lint-pr, test-coverage, invariants]
     if: >-
       !cancelled() && github.event_name == 'pull_request' &&
       github.event.pull_request.head.repo.full_name == github.repository &&
@@ -1027,8 +1251,7 @@ jobs:
       - test-coverage
       - invariants
       - lint-pr
-      - lint
-      - cpu-pass-concurrency
+      - full-matrix
       - tests-portable-parallel-1
       - tests-portable-parallel-2
       - tests-portable-parallel-3
@@ -1063,15 +1286,15 @@ jobs:
             require "$job" "it runs on every event"
           done
           if [ "$(planned run_full)" = true ]; then
-            require lint "the full plan lints every partition"
+            require full-matrix "the full plan runs every lint partition, concurrency proof, and test shard"
           else
             require lint-pr "a narrow plan lints the changed roots"
+            for lane in tests-portable-parallel-1:parallel_1 tests-portable-parallel-2:parallel_2 \
+              tests-portable-parallel-3:parallel_3 tests-portable-family-parallel:family_parallel \
+              tests-portable-serial:serial tests-herdr:herdr; do
+              [ -z "$(planned "${lane#*:}")" ] || require "${lane%%:*}" "pr-plan planned its shards"
+            done
           fi
-          for lane in tests-portable-parallel-1:parallel_1 tests-portable-parallel-2:parallel_2 \
-            tests-portable-parallel-3:parallel_3 tests-portable-family-parallel:family_parallel \
-            tests-portable-serial:serial tests-herdr:herdr; do
-            [ -z "$(planned "${lane#*:}")" ] || require "${lane%%:*}" "pr-plan planned its shards"
-          done
           if [ "$(planned verify_tools)" = true ]; then
             require tool-assets "bin/fm-tools.tsv changed, so its release assets must be verified"
             require macos-stock-bash "bin/fm-tools.tsv changed, so its pins must resolve on macOS"
