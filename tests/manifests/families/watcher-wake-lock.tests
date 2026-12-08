@@ -10,7 +10,6 @@ fm-guard-stale-banner.test.sh
 fm-inactive-reconcile-live.test.sh
 fm-inactive-reconcile-outcome.test.sh
 fm-inactive-reconcile.test.sh
-fm-landing-loop-train.test.sh
 fm-landing-loop.test.sh
 fm-mail-check.test.sh
 fm-mail.test.sh

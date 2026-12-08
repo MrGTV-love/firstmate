@@ -13,15 +13,13 @@
 # task's stated boundary.
 # bin/fm-spawn.sh refuses leftover placeholders and a `## Captain's intent` line
 # opening with a Captain label or address. Secondmate charters still use a single
-# `{TASK}` charter fill. Ship and scout briefs also end with the task
+# `{TASK}` charter fill. Ship and scout briefs also end with the task-specific
 # `## Definition Of Done (task)` section, which names the task's acceptance
 # contract on a `contract=<absolute path>` line; this script writes a template
 # at data/<task-id>/contract.md unless one is already there, and the contract is
 # written with the define-done-and-grading skill. bin/fm-dod-lib.sh owns the
 # section, the template and the three facts bin/fm-spawn.sh reads from the
-# contract. A ship's section also carries the
-# `PR size budget: {PR_SIZE_BUDGET} changed lines` line whose contract
-# fm_brief_pr_size_budget in bin/fm-dod-lib.sh owns. Firstmate may adjust other
+# contract. Firstmate may adjust other
 # sections when the task genuinely deviates (e.g. working an existing external
 # PR instead of shipping a new one).
 # Jev privacy markers: to keep project- or customer-sensitive brief text out of
@@ -228,7 +226,7 @@ IFS= read -r -d '' CREWMATE_PAUSE_INSTRUCTIONS <<EOF || true
    Only that helper may append the owning home's duration table and file repeated-timeout work through its backlog wrapper outside your task directory; do not hand-write those records.
    Judge continued work by output growth and cumulative process-tree CPU time, not by how long your read waits.
    A self-imposed read wait ending is never a failure or stop reason: retain the running job and reattach until its actual result arrives.
-   The helper stops a command only at a true extreme: 15 minutes with no output and no process-tree CPU progress, or 6 hours wall clock overall; a \`no-mistakes.<step>\` key is exempt from the no-progress stop, because its client waits quietly on the shared daemon, and keeps only the 6 hour stop. Measured p99 x 3 (once the helper holds five samples for that key on this host) is only a slower_than_usual report line and never stops work that keeps making progress; an explicit bound you set yourself stays authoritative.
+   The helper stops a command only at a true extreme: 15 minutes with no output and no process-tree CPU progress; no wall-clock limit stops work that keeps progressing, and a \`no-mistakes.<step>\` key is exempt from the no-progress stop, because its client waits quietly on the shared daemon. Measured p99 x 3 (once the helper holds five samples for that key on this host) is only a slower_than_usual report line and never stops work that keeps making progress; an explicit bound you set yourself stays authoritative.
    A command run under that helper records its own timeout automatically, so never record it again by hand; use \`python3 $SCRIPT_DIR/fm-duration.py timeout <stable-command-key> <elapsed-ms> --event-id <unique-occurrence-id>\` only for a real limit that stopped a command outside the helper; a read wait of your own that expired while the command continues is not a timeout, so record nothing for it.
    Reuse the occurrence id when retrying a recording and never change the running command's result to a failure.
    The second timeout for that key automatically files owned backlog work with its measured lower bounds (for the repository's registered project when it has one, else for firstmate), and a recurrence after that work closes files new work; an expired read wait of your own never files work. Report the concrete repair obligation, never a final \`blocked: timeout\`.
@@ -569,8 +567,8 @@ INBOX_DIR=$(shell_quote "$STATE/$ID.inbox")
 # path here remains the fallback for a worker launched without that export.
 # The doorbell itself is self-describing, so this section is reinforcement
 # for the natural-checkpoint habit, not the only carrier of the instruction.
-# config/wait-no-turns (docs/configuration.md) adds the line that a waiting
-# worker does not poll the inbox: checkpoint checks happen during active work,
+# Unless config/wait-no-turns-off (docs/configuration.md) opts out, add the
+# line that a waiting worker does not poll the inbox: checkpoint checks happen during active work,
 # so waiting still spends no turns.
 IFS= read -r -d '' INBOX_SECTION <<EOF || true
 # Firstmate instruction inbox
@@ -578,7 +576,7 @@ Firstmate steers you through durable message files in $INBOX_DIR.
 When a terminal message names a record waiting there, list $INBOX_DIR/*.msg and read and act only on that announced record after earlier records have been handled, then acknowledge it by moving it: \`mv $INBOX_DIR/NNN.msg $INBOX_DIR/handled/\`. Wait for each earlier record's own doorbell before reading it. At any natural checkpoint when you are unsure, list the inbox and handle already announced records in numeric order; report any unannounced survivors to Firstmate for re-delivery rather than reading them without their doorbells.
 The move IS the acknowledgement: without it firstmate rings again and eventually treats you as stuck. An empty or absent inbox needs no action.
 EOF
-if [ -e "$CONFIG/wait-no-turns" ]; then
+if [ ! -e "$CONFIG/wait-no-turns-off" ]; then
   INBOX_SECTION+="Do not poll or list the inbox while waiting; a waiting instruction rings."$'\n'
 fi
 INBOX_SECTION=${INBOX_SECTION%$'\n'}
@@ -586,7 +584,7 @@ INBOX_SECTION=${INBOX_SECTION%$'\n'}
 # How a crewmate or scout waits. Every model turn resends the whole context, so
 # a wait must cost no turns: a decision wait ends the turn, and an external
 # wait sleeps in one bounded blocking shell command sized to the harness.
-# Emitted only when config/wait-no-turns is present.
+# Emitted unless config/wait-no-turns-off is present.
 IFS= read -r -d '' WAIT_SECTION <<'EOF' || true
 # Waiting
 Every turn you take resends your whole context, so a wait must cost no turns.
@@ -604,7 +602,7 @@ A wait your shell can watch this way needs no `paused:` line, except your own pi
 EOF
 WAIT_SECTION=${WAIT_SECTION%$'\n'}
 WAIT_BLOCK=
-if [ -e "$CONFIG/wait-no-turns" ]; then
+if [ ! -e "$CONFIG/wait-no-turns-off" ]; then
   WAIT_BLOCK="$WAIT_SECTION"$'\n\n'
 fi
 
@@ -1023,7 +1021,7 @@ $DOD_TASK
 EOF
 append_brief_include
 write_contract_template
-SHIP_TODO="replace {TASK}, {FIRSTMATE_SPEC} and {PR_SIZE_BUDGET}, and write the task contract $CONTRACT with the define-done-and-grading skill"
+SHIP_TODO="replace {TASK} and {FIRSTMATE_SPEC}, and write the task contract $CONTRACT with the define-done-and-grading skill"
 if [ "$FORGE" = none ]; then
   echo "scaffolded: $BRIEF (ship, mode=$MODE; $SHIP_TODO)"
 elif [ "$FORGE" = gerrit ]; then

@@ -283,81 +283,8 @@ fm_ship_rule_one() {  # <no-mistakes|direct-PR|local-only> <task-id> [branch] [<
 
 
 # The task Definition Of Done section a ship or scout brief ends with. It names
-# the task's acceptance contract and, for a ship, the PR size budget.
+# the task's acceptance contract.
 FM_TASK_DOD_SECTION_TITLE='## Definition Of Done (task)'
-
-# A ship PR's size budget: changed lines (added plus deleted) against its base.
-# A ship brief's task Definition Of Done declares it on one unfenced column-0
-# line, `PR size budget: <N> changed lines`, with 1 <= N <= FM_PR_SIZE_CEILING.
-# Work larger than the ceiling ships as stacked slices: one ship brief per slice,
-# each adding `Stacked slice: <k>/<n>` (2 <= n, 1 <= k <= n) beside its own
-# budget line, which the same ceiling bounds, and carrying its own Definition Of
-# Done. bin/fm-brief.sh scaffolds the line with {PR_SIZE_BUDGET}; a fresh ship
-# spawn refuses a brief whose declaration is missing, a placeholder, malformed,
-# conflicting or above the ceiling (fm_brief_dispatch_problems' ship scope);
-# scouts, charters, promotions and relaunches are not checked. bin/fm-prepush-check.sh --brief enforces the
-# declared budget, or the ceiling for a brief that declares none, on the diff.
-FM_PR_SIZE_CEILING=3000
-FM_PR_SIZE_SPLIT_HINT="split the work into stacked slices: one ship brief per slice, each with \`Stacked slice: <k>/<n>\`, its own \`PR size budget: <N> changed lines\` of at most $FM_PR_SIZE_CEILING, and its own Definition Of Done"
-
-# Print the declared budget and return 0; print nothing and return 1 when the
-# task Definition Of Done section declares none; print one problem line, which
-# always starts "PR size budget", and return 2 otherwise.
-fm_brief_pr_size_budget() {  # <brief>
-  local lines out rc=0
-  lines=$(fm_brief_heading_parse "$1" "$FM_TASK_DOD_SECTION_TITLE" unfenced-body) || {
-    printf 'PR size budget: unable to read %s\n' "$1"
-    return 2
-  }
-  out=$(printf '%s\n' "$lines" | awk -v ceiling="$FM_PR_SIZE_CEILING" -v hint="$FM_PR_SIZE_SPLIT_HINT" '
-    { sub(/\r$/, ""); sub(/[ \t]+$/, "") }
-    /^PR size budget:/ { if (nb++ && $0 != b) bconf = 1; b = $0; next }
-    /^Stacked slice:/ { if (ns++ && $0 != s) sconf = 1; s = $0; next }
-    END {
-      if (bconf) { print "PR size budget: conflicting `PR size budget:` lines; declare one"; exit 2 }
-      if (sconf) { print "PR size budget: conflicting `Stacked slice:` lines; declare one"; exit 2 }
-      if (ns) {
-        if (s !~ /^Stacked slice: [1-9][0-9]*\/[1-9][0-9]*$/ || length(s) > 24) { printf "PR size budget: invalid %s; write `Stacked slice: <k>/<n>`\n", s; exit 2 }
-        split(substr(s, 16), kn, "/")
-        if (kn[2] + 0 < 2 || kn[1] + 0 > kn[2] + 0) { printf "PR size budget: invalid %s; a stack has n >= 2 slices and 1 <= k <= n\n", s; exit 2 }
-      }
-      if (!nb) {
-        if (ns) { printf "PR size budget: %s declares no per-slice budget; add `PR size budget: <N> changed lines` with N at most %d\n", s, ceiling; exit 2 }
-        exit 1
-      }
-      if (b ~ /\{PR_SIZE_BUDGET\}/) { print "PR size budget still holds {PR_SIZE_BUDGET}"; exit 2 }
-      if (b !~ /^PR size budget: [1-9][0-9]* changed lines$/ || length(b) > 40) { printf "PR size budget: invalid %s; write `PR size budget: <N> changed lines`\n", b; exit 2 }
-      n = substr(b, 17) + 0
-      if (n > ceiling) {
-        if (ns) printf "PR size budget: %d changed lines for %s exceeds the %d-line ceiling for one PR; split this slice further\n", n, s, ceiling
-        else printf "PR size budget: %d changed lines exceeds the %d-line ceiling for one PR; %s\n", n, ceiling, hint
-        exit 2
-      }
-      print n
-    }') || rc=$?
-  case "$rc" in
-    0) printf '%s\n' "$out"; return 0 ;;
-    1) return 1 ;;
-    2) printf '%s\n' "$out"; return 2 ;;
-    *) printf 'PR size budget: unable to inspect %s (exit %s)\n' "$1" "$rc"; return 2 ;;
-  esac
-}
-
-# Print why a ship brief's size budget cannot be dispatched and return 0;
-# return 1 and print nothing when it declares a sound one.
-fm_brief_pr_size_budget_problem() {  # <brief>
-  local out rc=0
-  out=$(fm_brief_pr_size_budget "$1") || rc=$?
-  case "$rc" in
-    0) return 1 ;;
-    1)
-      # shellcheck disable=SC2016 # Backticks are literal Markdown in the printed problem.
-      printf 'PR size budget: none declared in %s; add the unfenced line `PR size budget: <N> changed lines` with N at most %s, or %s\n' "$FM_TASK_DOD_SECTION_TITLE" "$FM_PR_SIZE_CEILING" "$FM_PR_SIZE_SPLIT_HINT" ;;
-    *) printf '%s\n' "$out" ;;
-  esac
-  return 0
-}
-
 
 # The task's acceptance contract. A ship or scout brief names it on one unfenced
 # column-0 `contract=<absolute path>` line inside its task Definition Of Done
@@ -380,10 +307,9 @@ fm_brief_pr_size_budget_problem() {  # <brief>
 # it to the pipeline as `--intent-file`.
 
 # The task Definition Of Done section bin/fm-brief.sh ends a ship or scout brief
-# with: the contract= line and, for a ship, the PR size budget line.
+# with: the contract= line.
 fm_task_contract_section() {  # <contract> [ship]
   printf '%s\n' "$FM_TASK_DOD_SECTION_TITLE" "contract=$1"
-  [ "${2:-}" != ship ] || printf '%s\n' 'PR size budget: {PR_SIZE_BUDGET} changed lines'
   cat <<'EOF'
 This task is graded against the acceptance contract named on the `contract=` line above.
 Read it before you start: its `## Definition Of Done` and `## How You're Graded` sections are the task's acceptance criteria, and you do not edit it.
@@ -563,6 +489,186 @@ fm_contract_problems() {  # <contract>
   printf '%s\n' "$out"
 }
 
+# Print `<tier> <stage> <id>` for every Definition Of Done item in <text>
+# (tiered/contract `- **<ID>** ... *(mandatory|supporting)*` cards or legacy
+# `<ID> Source: ...` items). Returns 0 when at least one item was read with no
+# problems, 1 when no item and no problem were found, and 2 when any item or
+# parse reported a problem (printing problems to stderr).
+fm_dod_item_ids() {  # <text> <inline|file>
+  local out line found=1 problem=0 rc=0
+  out=$(printf '%s\n' "$1" | awk -v idre=1 '
+    function flush_tiered(   t, m) {
+      if (t_id == "") return
+      t = t_tier
+      if (t == "") {
+        printf "ERR\tcanonical item %s needs exactly one mandatory or supporting tier\n", t_id
+        n_errs++
+        t_id = ""; t_tier = ""; t_stage = "now"; t_stage_seen = 0
+        return
+      }
+      printf "ITEM\t%s\t%s\t%s\n", t, t_stage, t_id
+      n_items++
+      t_id = ""; t_tier = ""; t_stage = "now"; t_stage_seen = 0
+    }
+    function flush_legacy(   st, n, rest) {
+      if (l_id == "") return
+      st = "now"
+      if (l_body ~ /(^|[ \t])Stage:[ \t]*/) {
+        rest = l_body
+        sub(/^.*(^|[ \t])Stage:[ \t]*/, "", rest)
+        sub(/[ \t]*(\.[ \t]*$|$)/, "", rest)
+        if (rest ~ /^after-merge([ \t.]|$)/) {
+          sub(/^after-merge[ \t.]*/, "", rest)
+          if (rest == "" || rest ~ /^(Source|Expected|Verify|Edge\/negative|Evidence place|Authority):/) {
+            st = "after-merge"
+          } else {
+            printf "ERR\tlegacy item %s has invalid Stage value\n", l_id
+            n_errs++
+          }
+        } else {
+          printf "ERR\tlegacy item %s has invalid Stage value\n", l_id
+          n_errs++
+        }
+      }
+      if (l_body !~ /Source:/ || l_body !~ /Expected:/ || l_body !~ /Verify:/ || l_body !~ /Edge\/negative:/ || l_body !~ /Evidence place:/ || l_body !~ /Authority:/) {
+        printf "ERR\tlegacy item %s is missing a required field\n", l_id
+        n_errs++
+      }
+      printf "ITEM\tmandatory\t%s\t%s\n", st, l_id
+      n_items++
+      l_id = ""; l_body = ""
+    }
+    function flush_all() { flush_tiered(); flush_legacy() }
+    BEGIN { in_dod = 1; saw_h2 = 0 }
+    {
+      sub(/\r$/, "")
+      raw = $0
+      stripped = raw
+      sub(/^ +/, "", stripped)
+      if (length(raw) - length(stripped) <= 3 && stripped ~ /^(```|~~~)/) {
+        ch = substr(stripped, 1, 1)
+        rest = stripped
+        sub(ch == "`" ? "^`+" : "^~+", "", rest)
+        run = length(stripped) - length(rest)
+        gsub(/^[ \t]+|[ \t]+$/, "", rest)
+        if (!fenced) { fenced = 1; fence_ch = ch; fence_len = run; next }
+        if (ch == fence_ch && run >= fence_len && rest == "") { fenced = 0; next }
+      }
+      if (fenced) next
+      if (raw ~ /^ ? ? ?#[ \t]+/) {
+        flush_all()
+        if (saw_h2) in_dod = 0
+        next
+      }
+      if (raw ~ /^ ? ? ?##[ \t]+/) {
+        flush_all()
+        name = raw
+        sub(/^ *##[ \t]+/, "", name)
+        sub(/[ \t]+$/, "", name)
+        sub(/[ \t]*\([^)]*\)[ \t]*$/, "", name)
+        saw_h2 = 1
+        in_dod = (name == "Definition Of Done")
+        next
+      }
+      if (!in_dod) next
+      # Tiered / contract card: - **ID** ...
+      if (raw ~ /^ ? ? ?-[ \t]+\*\*[A-Za-z][A-Za-z0-9_-]*\*\*([ \t]|$)/) {
+        flush_all()
+        id = raw
+        sub(/^ *-[ \t]+\*\*/, "", id)
+        sub(/\*\*.*$/, "", id)
+        t_id = id; t_tier = ""; t_stage = "now"; t_stage_seen = 0
+        if (raw ~ /\*\((mandatory|supporting)\)\*/) {
+          m = raw
+          sub(/^.*\*\(/, "", m); sub(/\)\*.*$/, "", m)
+          if (m == "mandatory" || m == "supporting") t_tier = m
+        }
+        next
+      }
+      if (t_id != "") {
+        if (raw ~ /^[ \t]+-[ \t]+Stage:/) {
+          sv = raw
+          sub(/^[ \t]+-[ \t]+Stage:[ \t]*/, "", sv)
+          sub(/[ \t]+$/, "", sv)
+          if (t_stage_seen++) {
+            printf "ERR\tcanonical item %s repeats Stage\n", t_id
+            n_errs++
+          } else if (sv == "after-merge") {
+            t_stage = "after-merge"
+          } else {
+            printf "ERR\tcanonical item %s has invalid Stage: %s\n", t_id, sv
+            n_errs++
+          }
+          next
+        }
+        if (t_tier == "" && raw ~ /^[ \t]+[^-*+]/ && raw ~ /\*\((mandatory|supporting)\)\*/) {
+          m = raw
+          sub(/^.*\*\(/, "", m); sub(/\)\*.*$/, "", m)
+          if (m == "mandatory" || m == "supporting") t_tier = m
+          next
+        }
+        if (raw ~ /^[ \t]+/ || raw ~ /^[ \t]*$/) next
+        flush_tiered()
+      }
+      # Legacy annotated header: ID <annotation> Source: ...
+      if (raw ~ /^[ \t]*(-[ \t]+)?[A-Za-z][A-Za-z0-9_-]*[ \t]+(\*\([^)]+\)\*|[A-Za-z0-9_-]+)[ \t]+Source:/) {
+        flush_all()
+        tmp = raw
+        sub(/^[ \t]*(-[ \t]+)?/, "", tmp)
+        id = tmp
+        sub(/[ \t].*$/, "", id)
+        ann = tmp
+        sub(/^[A-Za-z][A-Za-z0-9_-]*[ \t]+/, "", ann)
+        sub(/[ \t]+Source:.*$/, "", ann)
+        printf "ERR\tmandatory item %s has %s between its id and Source:, so it cannot be read\n", id, ann
+        n_errs++
+        next
+      }
+      # Legacy item: [ - ] ID Source: ...
+      if (raw ~ /^[ \t]*(-[ \t]+)?[A-Za-z][A-Za-z0-9_-]*[ \t]+Source:/) {
+        flush_all()
+        id = raw
+        sub(/^[ \t]*(-[ \t]+)?/, "", id)
+        sub(/[ \t].*$/, "", id)
+        l_id = id
+        l_body = raw
+        next
+      }
+      if (l_id != "") {
+        if (raw ~ /^[ \t]*$/) { flush_legacy(); next }
+        l_body = l_body " " raw
+        next
+      }
+    }
+    END {
+      flush_all()
+      if (!n_items && !n_errs) printf "ERR\tno criterion in the shape - **<ID>** <outcome> *(mandatory)*\n"
+      print "fm-dod-parse: complete"
+    }
+  ') || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    if [ "$rc" -eq 1 ] && [ "$out" = "fm-dod-parse: complete" ]; then
+      return 1
+    fi
+    printf 'legacy criteria parser did not finish\n' >&2
+    return 2
+  fi
+  while IFS=$'\t' read -r kind a b c; do
+    case "$kind" in
+      ITEM)
+        printf '%s %s %s\n' "$a" "$b" "$c"
+        found=0
+        ;;
+      ERR)
+        printf '%s\n' "$a" >&2
+        problem=1
+        ;;
+    esac
+  done <<<"$out"
+  [ "$problem" -eq 0 ] || return 2
+  return "$found"
+}
+
 # Succeed when the contract resolves inside the directory, the only place the
 # worker's file grant and bin/fm-pr-auto-review.py read it.
 fm_contract_within() {  # <contract> <dir>
@@ -613,8 +719,7 @@ fm_brief_contract() {  # <brief>
 # bin/fm-pr-auto-review.py read one.
 # The optional second argument `task-only` stops after the two Task bodies,
 # which is the scope a relaunch and scout promotion re-check: the contract was
-# accepted at the fresh spawn. `ship` adds the PR size budget check
-# (fm_brief_pr_size_budget).
+# accepted at the fresh spawn.
 fm_brief_dispatch_problems() {  # <brief> [task-only|ship] [task-data-dir]
   local brief=$1 scope=${2:-all} data=${3:-} intent spec contract more problems=1
   [ -f "$brief" ] || return 1
@@ -636,10 +741,6 @@ $(fm_brief_task_heading_body "$brief" "## Firstmate spec")")
   fi
   [ "$scope" != task-only ] || return "$problems"
   if more=$(fm_brief_review_record_problem "$brief"); then
-    printf '%s\n' "$more"
-    problems=0
-  fi
-  if [ "$scope" = ship ] && more=$(fm_brief_pr_size_budget_problem "$brief"); then
     printf '%s\n' "$more"
     problems=0
   fi
@@ -889,10 +990,9 @@ EOF
 # against a freshly fetched base, the contract passed as --intent-file, and the
 # memory-guarded admission.
 fm_nm_preflight_block() {  # <brief> [base-branch] [contract]
-  local root brief_q memory_q home_q prepush_q base_q contract_q contract_where
+  local root memory_q home_q prepush_q base_q contract_q contract_where
   root=$(d=${BASH_SOURCE[0]%/*}; [ "$d" != "${BASH_SOURCE[0]}" ] || d=.; cd "${d:-/}/.." && pwd)
   printf -v prepush_q '%q' "$root/bin/fm-prepush-check.sh"
-  printf -v brief_q '%q' "$1"
   printf -v memory_q '%q' "$root/bin/fm-mem-guard.sh"
   printf -v home_q '%q' "${FM_HOME:-$root}"
   # The base is fetched fresh into FETCH_HEAD, never into a shared tracking ref,
@@ -907,7 +1007,7 @@ fm_nm_preflight_block() {  # <brief> [base-branch] [contract]
   fi
   cat <<EOF
 Before starting a new no-mistakes run, complete two fast local preflights so push-gate parks and unwired seams do not burn full pipeline rounds:
-1. Run \`git fetch --quiet --refmap= origin $base_q && bash $prepush_q --base FETCH_HEAD --brief $brief_q\` in this worktree. It checks your diff against this brief's PR size budget, checks that your branch merges cleanly with the freshly fetched base, then runs any configured local \`pre-push\` hooks against \`merge-base..HEAD\`; fix any failure locally before starting the run, and if the diff exceeds the budget, report it to firstmate rather than raising the budget yourself.
+1. Run \`git fetch --quiet --refmap= origin $base_q && bash $prepush_q --base FETCH_HEAD\` in this worktree. It reports your diff's changed-line count and largest files for the reviewer, checks that your branch merges cleanly with the freshly fetched base, runs any fast CI guards the repository ships, then runs any configured local \`pre-push\` hooks against \`merge-base..HEAD\`; fix any failure locally before starting the run.
 2. If your implementation spanned multiple layers or parallel subagent tracks, run a caller-wiring and boundary seam audit: verify every new writer, RPC or handler, schema field, and scope filter has a live production caller and an end-to-end boundary test exercising the seam, not just per-track unit tests.
 Pass \`--intent-file $contract_q\` when starting the run, $contract_where: the task's adopted acceptance contract, which the run grades the work against. Omit it when reattaching to an existing run.
 Start each NEW run through \`FM_HOME=$home_q $memory_q run -- no-mistakes axi run --intent-file $contract_q\`, keeping any unchanged base-branch or profile flags, not the bare run command.
@@ -931,10 +1031,9 @@ fm_nm_driving_block() {  # <forge>
 "
     pr_reattach_clause="; once checks are green it returns \`checks-passed\` immediately, and"
   fi
-  # config/wait-no-turns selects the foreground drive. Absent, the text matches
-  # the backgrounded drive a home had before that flag.
+  # Unless config/wait-no-turns-off opts out, select the foreground drive.
   wait_cfg=${CONFIG:-${FM_CONFIG_OVERRIDE:-${FM_HOME:-}/config}}
-  if [ -e "$wait_cfg/wait-no-turns" ]; then
+  if [ ! -e "$wait_cfg/wait-no-turns-off" ]; then
     drive_block="Drive the run with ONE foreground \`no-mistakes axi run\` and let it block.
 It bounds its own hold for you: \`--wait\` (default 8m) exists precisely so a harness with a ten-minute command cap gets a structured return instead of being killed mid-hold.
 Declare that wait using the brief's status-reporting rule before the foreground drive call.
@@ -1606,22 +1705,9 @@ fm_dod_accept_ship_done() {  # <kind> <mode> <worktree> <project> <line> [<state
 
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
   case "${1:-}" in
-    --pr-size-budget)
-      [ "$#" -le 2 ] || { echo 'error: use bash bin/fm-dod-lib.sh --pr-size-budget [<brief>]' >&2; exit 2; }
-      if [ "$#" -eq 1 ]; then printf '%s\n' "$FM_PR_SIZE_CEILING"; exit 0; fi
-      [ -f "$2" ] && [ -r "$2" ] || { printf 'error: PR size budget brief is not a readable file: %s\n' "$2" >&2; exit 1; }
-      rc=0
-      out=$(fm_brief_pr_size_budget "$2") || rc=$?
-      case "$rc" in
-        0) printf '%s\n' "$out" ;;
-        1) printf '%s\n' "$FM_PR_SIZE_CEILING" ;;
-        *) printf 'error: %s\n' "$out" >&2; exit 1 ;;
-      esac
-      ;;
     -h|--help)
-      printf '%s\n' 'Usage: bash bin/fm-dod-lib.sh --pr-size-budget [<brief>]' \
-        '--pr-size-budget [<brief>] prints the brief'"'"'s declared PR size budget in changed lines, or the ceiling when it declares none or no brief is given; a malformed, conflicting or over-ceiling declaration exits 1.'
+      printf '%s\n' 'Usage: source bin/fm-dod-lib.sh'
       ;;
-    *) echo 'error: use bash bin/fm-dod-lib.sh --pr-size-budget [<brief>] (or --help)' >&2; exit 2 ;;
+    *) echo 'error: source bin/fm-dod-lib.sh (or --help)' >&2; exit 2 ;;
   esac
 fi

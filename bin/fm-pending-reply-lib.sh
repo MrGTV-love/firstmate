@@ -13,7 +13,7 @@
 # the marker and answer only in its visible conversation. The parent must notice
 # the missing correlated report without scraping that conversation, send exactly
 # one automatic recovery request asking for a repost through the parent channel
-# (held back, when config/wait-no-turns is present, while the mate waits on its
+# (held back, unless config/wait-no-turns-off is present, while the mate waits on its
 # own open decision or blocker), and
 # escalate once if the recovery turn also completes without a correlated
 # report. Never loop, never repeatedly inject, never silently expire unresolved
@@ -1073,9 +1073,10 @@ fm_pending_reply_send_recovery() {  # <state-dir> <corr_id>
   task_id=$(fm_pending_reply_get "$rec" task_id)
   # A remote mate's report may exist and simply not have been mirrored yet.
   fm_pending_reply_missing_report_is_evidence "$state" "$task_id" "$completed" || return 1
-  # config/wait-no-turns: a mate waiting on its own open decision or blocker
-  # is never poked. The recovery stays unattempted until the answer lands.
-  if [ -e "${FM_CONFIG_OVERRIDE:-${FM_HOME:-}/config}/wait-no-turns" ]; then
+  # Unless config/wait-no-turns-off opts out, a mate waiting on its own open
+  # decision or blocker is never poked. The recovery stays unattempted until
+  # the answer lands.
+  if [ ! -e "${FM_CONFIG_OVERRIDE:-${FM_HOME:-}/config}/wait-no-turns-off" ]; then
     own_open=$(status_own_open_decisions "$state/$task_id.status") || return 1
     [ -z "$own_open" ] || return 1
   fi

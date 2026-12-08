@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Behavior tests for the brief checks a fresh bin/fm-spawn.sh runs before any
 # endpoint exists: the task acceptance contract the brief's contract= line
-# names, its pin in the task record, the PR size budget, and the Reviewed task
+# names, its pin in the task record, and the Reviewed task
 # record line of a review brief. The delivery mode, promotion, and forge cases
 # live in tests/fm-task-delivery.test.sh; shared fixtures are in
 # tests/fm-task-delivery-helpers.sh.
@@ -34,7 +34,6 @@ EOF
     brief="$home/data/$id/brief.md"
     contract="$home/data/$id/contract.md"
     fill_task_subsections "$brief" "Fix the thing." "Keep it small."
-    fill_dod_placeholder "$brief" '{PR_SIZE_BUDGET}' 500
     assert_grep "contract=$contract" "$brief" "the $kind scaffold did not name its contract"
     spawn_contract() {
       rm -f "$home/data/$id/launch-brief.md"
@@ -211,7 +210,6 @@ EOF
   fm_test_contract "$contract"
   fill_task_subsections "$brief" $'Fix the thing.\ncontract='"$contract" \
     $'Keep it small.\n```\n## Definition Of Done (task)\ncontract='"$contract"$'\n```'
-  fill_dod_placeholder "$brief" '{PR_SIZE_BUDGET}' 500
   awk -v c="$home/data/$id/contract.md" '$0 == "contract=" c { next } { print }' "$brief" > "$brief.new"
   mv "$brief.new" "$brief"
   printf '\n## Notes\ncontract=%s\n' "$contract" >> "$brief"
@@ -320,64 +318,9 @@ EOF
   pass "fm-spawn: a review brief is refused while its record cannot be opened and dispatched once it can"
 }
 
-# A fresh ship spawn refuses a Definition Of Done whose PR size budget is left
-# as the scaffold token, missing, or above the one-PR ceiling, and points the
-# author at stacked slices; a stacked slice within the ceiling dispatches. Scout
-# briefs carry no budget and still dispatch (test_spawn_refuses_a_contract_missing_a_fact).
-test_ship_spawn_requires_a_pr_size_budget() {
-  local rec home proj fakebin out id brief events
-  rec=$(make_home budgetgate)
-  IFS='|' read -r home proj fakebin <<EOF
-$rec
-EOF
-  events="$TMP_ROOT/budget-guard-events.jsonl"
-  id='budget-ship'
-  FM_HOME="$home" "$BRIEF" "$id" proj --mode direct-PR >/dev/null 2>&1 || fail "ship brief should scaffold"
-  brief="$home/data/$id/brief.md"
-  fill_task_subsections "$brief" "Fix the thing." "Keep it small."
-  fill_whole_dod "$brief"
-  set_budget() {  # <replacement lines for the budget line>
-    awk -v repl="$1" '/^PR size budget:/ { if (repl != "") print repl; next } { print }' "$brief" > "$brief.new"
-    mv "$brief.new" "$brief"
-  }
-  set_budget 'PR size budget: {PR_SIZE_BUDGET} changed lines'
-  : > "$events"
-  out=$(FM_GUARD_EVENT_LOG="$events" run_spawn "$home" "$fakebin" "$id" "$proj" claude --mode direct-PR --yolo off)
-  assert_contains "$out" "PR size budget still holds {PR_SIZE_BUDGET}" "a leftover budget token was not reported"
-  assert_contains "$out" "error: repair: a ship's ## Definition Of Done (task) declares one unfenced line 'PR size budget: <N> changed lines' with N at most 3000" "the refusal named no budget repair"
-  assert_absent "$home/state/$id.meta" "a spawn with no budget wrote task metadata"
-  jq -e 'select(.guard == "spawn-brief-pr-size-budget" and .decision == "deny")' "$events" >/dev/null \
-    || fail "the budget refusal emitted no deny event"
-  if jq -e 'select(.guard == "spawn-brief-contract" and .decision == "deny")' "$events" >/dev/null; then
-    fail "a budget refusal was attributed to the contract guard"
-  fi
-
-  set_budget ''
-  out=$(run_spawn "$home" "$fakebin" "$id" "$proj" claude --mode direct-PR --yolo off)
-  assert_contains "$out" "PR size budget: none declared in ## Definition Of Done (task)" "a brief with no budget line was not refused"
-  assert_absent "$home/state/$id.meta" "a spawn with no budget line wrote task metadata"
-
-  awk '{ print } $0 == "## Definition Of Done (task)" { print "PR size budget: 3001 changed lines" }' "$brief" > "$brief.new"
-  mv "$brief.new" "$brief"
-  out=$(run_spawn "$home" "$fakebin" "$id" "$proj" claude --mode direct-PR --yolo off)
-  assert_contains "$out" "PR size budget: 3001 changed lines exceeds the 3000-line ceiling for one PR; split the work into stacked slices" "an over-ceiling budget was not refused toward stacked slices"
-  assert_absent "$home/state/$id.meta" "an over-ceiling spawn wrote task metadata"
-
-  awk '/^PR size budget: 3001/ { print "Stacked slice: 2/3"; print "PR size budget: 3000 changed lines"; next } { print }' "$brief" > "$brief.new"
-  mv "$brief.new" "$brief"
-  : > "$events"
-  out=$(FM_GUARD_EVENT_LOG="$events" run_spawn "$home" "$fakebin" "$id" "$proj" claude --mode direct-PR --yolo off)
-  assert_not_contains "$out" "PR size budget" "a stacked slice at the ceiling was refused"
-  assert_present "$home/data/$id/launch-brief.md" "a stacked slice at the ceiling did not launch"
-  jq -e 'select(.guard == "spawn-brief-pr-size-budget" and .decision == "allow")' "$events" >/dev/null \
-    || fail "an accepted budget emitted no allow event"
-  pass "fm-spawn: a ship needs a PR size budget within the ceiling, or a stacked slice within it"
-}
-
 test_spawn_refuses_a_contract_missing_a_fact
 test_spawn_pins_the_adopted_contract_in_task_metadata
 test_contract_line_counts_only_inside_the_task_section
 test_spawn_refuses_a_review_whose_record_cannot_be_opened
-test_ship_spawn_requires_a_pr_size_budget
 
 echo "# all fm-task-delivery-dod tests passed"

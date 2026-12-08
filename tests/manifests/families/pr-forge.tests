@@ -17,6 +17,7 @@ fm-open-loops-silence.test.sh
 fm-open-loops-steer-result.test.sh
 fm-open-loops.test.sh
 fm-pipeline-spend.test.sh
+fm-pr-auto-review-defaults.test.sh
 fm-pr-check-refresh.test.sh
 fm-pr-check-security.test.sh
 fm-pr-degraded-arming.test.sh
@@ -35,6 +36,7 @@ fm-review-record-calibrated.test.sh
 fm-review-record-taskless.test.sh
 fm-review-record-zhipu.test.sh
 fm-review-record.test.sh
+fm-review-runner.test.sh
 fm-session-janitor-controls.test.sh
 fm-session-janitor-guards.test.sh
 fm-session-janitor-relaunch.test.sh

@@ -12,8 +12,7 @@ fm_task_copy_default_branch (bin/fm-task-copy-lib.sh) resolves for its copy.
 A bare base name resolves to refs/remotes/origin/<name> first, then the local branch.
 A task whose base resolves to no commit is skipped with a stderr note, never
 scanned into the base's own history and never reported as a workaround.
-A tree-equal merge is a signature, not proof that a refusal caused the merge.
-A base-merge-only change additionally requires a task/head-bound merge denial,
+A base-merge-only change requires a task/head-bound merge denial,
 a later commit time, and second parents reachable from that denial's base ref.
 Legacy events without a task, head or base cannot establish that second claim.
 An event row that is not an object, or whose guard, task, head, base, ts, rule
@@ -35,7 +34,7 @@ import sys
 SHA = re.compile(r'[0-9a-f]{40,64}\Z')
 LIMIT = 100
 MERGE_REFUSAL_GUARDS = ('merge-checks-green', 'merge-required-reported',
-                        'merge-landing-tree-tested', 'merge-auto-not-armed')
+                        'merge-auto-not-armed')
 STRING_FIELDS = ('guard', 'task', 'head', 'base', 'ts', 'rule', 'decision')
 
 
@@ -90,21 +89,8 @@ def scan(repo, head, task, refusals, base_tip=''):
     commits = [line.split() for line in git(
         repo, 'log', '--first-parent', f'--max-count={LIMIT}',
         '--format=%H %T %ct %P', tip, *exclude, '--').splitlines()]
-    trees = {row[0]: row[1] for row in commits}
     committed_times = {row[0]: int(row[2]) for row in commits}
     signatures = []
-    for commit, tree, _committed_at, *parents in commits:
-        if len(parents) < 2:
-            continue
-        # Every interior first parent is already in the bounded log; only the
-        # base/limit boundary needs another read, not two git processes per merge.
-        parent_tree = trees.get(parents[0])
-        if parent_tree is None:
-            parent_tree = git(repo, 'rev-parse', parents[0] + '^{tree}')
-            trees[parents[0]] = parent_tree
-        if tree and tree == parent_tree:
-            signatures.append(dict(guard='merge-landing-tree-tested', rule='base-containment',
-                                   task=task, head=commit, kind='tree-equal-merge'))
     for event in refusals:
         if event.get('task') != task or not SHA.fullmatch(str(event.get('head', ''))):
             continue

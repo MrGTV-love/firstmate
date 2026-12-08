@@ -72,7 +72,7 @@
 # crash or marker failure may produce a rare duplicate rather than silently lose
 # a wake.
 #
-# Retry ring (fm_task_inbox_mark_retry): only while config/wait-no-turns is
+# Retry ring (fm_task_inbox_mark_retry): unless config/wait-no-turns-off is
 # present. A fire-and-forget record never enters the ladder, but when
 # fm-send's ring at enqueue did not land
 # (fm_task_inbox_ring returned 1 or 2) it marks the record, and one grace after
@@ -600,7 +600,7 @@ fm_task_inbox_due_action() {  # <state-dir> <task-id>
   if [ -z "$oldest" ]; then
     rm -f "$dir/.ring-state" "$dir/.escalated" "$dir/.busy-state" 2>/dev/null || true
   fi
-  if [ -e "${FM_CONFIG_OVERRIDE:-${FM_HOME:-}/config}/wait-no-turns" ] && [ -f "$dir/.retry-ring" ]; then
+  if [ ! -e "${FM_CONFIG_OVERRIDE:-${FM_HOME:-}/config}/wait-no-turns-off" ] && [ -f "$dir/.retry-ring" ]; then
     while IFS= read -r base; do
       n=$(fm_task_inbox_seq_of "$base") || continue
       if [ ! -f "$dir/$base" ]; then
