@@ -812,14 +812,14 @@ export async function selectTurn(req, opts = {}) {
           refused.push({ name: t.name, reason: auth.reason });
           continue;
         }
-        const already = session.injected_skills[t.name];
-        const seen = already && already.content_sha256 === auth.sha256 && already.turn_id !== req.turn_id;
         let skillDir;
         try {
           skillDir = fs.realpathSync(path.dirname(t.entry_path));
         } catch {
           skillDir = path.dirname(auth.realpath);
         }
+        const already = session.injected_skills[t.name];
+        const seen = already && already.content_sha256 === auth.sha256 && already.skill_dir === skillDir && already.turn_id !== req.turn_id;
         deliveries.push({ name: t.name, realpath: auth.realpath, skill_dir: skillDir, content_sha256: auth.sha256, mode: seen ? 'continue' : 'inline', body: auth.body });
       }
       const names = deliveries.map((d) => d.name);
@@ -917,7 +917,7 @@ export async function selectTurn(req, opts = {}) {
       // Record inline delivery only after the handoff payload (when used) is durably written,
       // and never when a bounded overflow summary replaced inline bodies with read instructions.
       for (const d of deliveries) {
-        if (!summary && d.mode === 'inline') session.injected_skills[d.name] = { content_sha256: d.content_sha256, turn_id: req.turn_id };
+        if (!summary && d.mode === 'inline') session.injected_skills[d.name] = { content_sha256: d.content_sha256, skill_dir: d.skill_dir, turn_id: req.turn_id };
       }
       return {
         ...fields,
