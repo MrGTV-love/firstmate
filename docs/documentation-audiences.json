@@ -121,10 +121,6 @@
       "audience": "agent-runtime"
     },
     {
-      "path": ".agents/skills/backlog-maintenance/SKILL.md",
-      "audience": "agent-runtime"
-    },
-    {
       "path": ".agents/skills/captain-facing-wording/SKILL.md",
       "audience": "agent-runtime"
     },
@@ -141,24 +137,12 @@
       "audience": "agent-runtime"
     },
     {
-      "path": ".agents/skills/knowledge-routing/SKILL.md",
-      "audience": "agent-runtime"
-    },
-    {
-      "path": ".agents/skills/task-delivery/SKILL.md",
-      "audience": "agent-runtime"
-    },
-    {
       "path": ".agents/skills/verify-task-lifecycle/SKILL.md",
       "audience": "maintainer-verification"
     },
     {
       "path": ".agents/skills/verify-wake-queue/SKILL.md",
       "audience": "maintainer-verification"
-    },
-    {
-      "path": ".agents/skills/worker-steering/SKILL.md",
-      "audience": "agent-runtime"
     },
     {
       "path": ".agents/skills/bearings/SKILL.md",
@@ -177,15 +161,7 @@
       "audience": "agent-runtime"
     },
     {
-      "path": ".agents/skills/firstmate-codexapp/SKILL.md",
-      "audience": "agent-runtime"
-    },
-    {
       "path": ".agents/skills/firstmate-coding-guidelines/SKILL.md",
-      "audience": "agent-runtime"
-    },
-    {
-      "path": ".agents/skills/firstmate-orca/SKILL.md",
       "audience": "agent-runtime"
     },
     {
@@ -718,22 +694,6 @@
     },
     {
       "path": ".agents/skills/agent-skill-trigger-index/SKILL.md",
-      "audience": "agent-runtime"
-    },
-    {
-      "path": ".agents/skills/away-quiet-supervision/SKILL.md",
-      "audience": "agent-runtime"
-    },
-    {
-      "path": ".agents/skills/operational-home-layout/SKILL.md",
-      "audience": "agent-runtime"
-    },
-    {
-      "path": ".agents/skills/scout-completion/SKILL.md",
-      "audience": "agent-runtime"
-    },
-    {
-      "path": ".agents/skills/session-start-recovery/SKILL.md",
       "audience": "agent-runtime"
     },
     {

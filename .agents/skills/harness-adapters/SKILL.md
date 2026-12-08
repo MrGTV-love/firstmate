@@ -107,5 +107,6 @@ A new tool remains undispatchable until the `verify` plan, its harness entry, ev
 ## Extracted dispatch ownership and effort policy
 
 `docs/configuration.md` owns dispatch-profile and runtime-backend schemas, `bin/fm-harness.sh` owns static resolution, and `bin/fm-spawn.sh` owns launch flags and fail-closed validation.
+For Orca runtime backend operations and smoke checks, see [`docs/orca-backend.md`](../../../docs/orca-backend.md); for coordinating visible Codex Desktop companion threads (not a selectable `FM_BACKEND`), see [`docs/codex-app-backend.md`](../../../docs/codex-app-backend.md).
 The generic effort fallback and its precedence are owned by `harness-adapters`: explicit captain and standing configured effort win; otherwise use low for well-understood explicit work, xhigh for ambiguous investigation or design, intermediate levels proportionally, and never max without explicit captain preference.
 Do not add model-specific versions of that policy.

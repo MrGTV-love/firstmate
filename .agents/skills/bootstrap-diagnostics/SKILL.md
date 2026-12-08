@@ -1,8 +1,8 @@
 ---
 name: bootstrap-diagnostics
 description: >-
-  Agent-only handling playbook for session-start bootstrap diagnostics.
-  Use whenever the session-start digest's bootstrap or network-checks section prints an actionable diagnostic line - MISSING, MISSING_MANUAL, PATH_MISSING, PRESENTATION_UNAVAILABLE, BACKEND_INVALID, NEEDS_GH_AUTH, TANGLE, STARTUP_MEMORY_BUDGET, CREW_DISPATCH invalid, MODEL_FRESHNESS, FLEET_SYNC, NETWORK_CHECKS, HOME_SUMMARY, BACKLOG_RECONCILE, SECONDMATE_SYNC, SECONDMATE_LIVENESS, SECONDMATE_HANDOFF, NUDGE_SECONDMATES, or FMX - or reports that an interrupted backlog cleanup may have left an endpoint or local copy, or when a standalone bin/fm-bootstrap.sh or bin/fm-startup-network.sh run prints one of those lines, or on a `check: home-summary-refresh` wake.
+  Agent-only handling playbook for session-start recovery and bootstrap diagnostics.
+  Use whenever the session-start digest reports unfinished checks, actionable diagnostics, recovery inputs, or output requiring interpretation - including MISSING, MISSING_MANUAL, PATH_MISSING, PRESENTATION_UNAVAILABLE, BACKEND_INVALID, NEEDS_GH_AUTH, TANGLE, STARTUP_MEMORY_BUDGET, CREW_DISPATCH invalid, MODEL_FRESHNESS, FLEET_SYNC, NETWORK_CHECKS, HOME_SUMMARY, BACKLOG_RECONCILE, SECONDMATE_SYNC, SECONDMATE_LIVENESS, SECONDMATE_HANDOFF, NUDGE_SECONDMATES, or FMX - or reports that an interrupted backlog cleanup may have left an endpoint or local copy, or when a standalone bin/fm-bootstrap.sh or bin/fm-startup-network.sh run prints one of those lines, or on a `check: home-summary-refresh` wake.
   A silent bootstrap section, or any other BOOTSTRAP_INFO fact, means no skill load.
 user-invocable: false
 metadata:
@@ -13,7 +13,7 @@ metadata:
 
 Handle each printed line as below, before dispatching work that depends on it.
 The line formats themselves are owned by `bin/fm-bootstrap.sh`'s header; this playbook owns the response to actionable lines.
-The session-start rules in `session-start-recovery` still bind: detect, then consent, then install - never install anything the captain has not approved in this session - and no work is dispatched until the tools it needs are present and GitHub auth is good.
+Bootstrap detects first, asks for consent, and installs only after the captain approves in the current session; do not dispatch work until the essential launch tools it needs are present and GitHub auth is good.
 When any diagnostic needs captain attention, report the plain consequence and requested action using `captain-facing-wording`'s captain-facing translation contract; do not name the diagnostic label unless the captain needs to paste it into a command or issue.
 
 - `PATH_MISSING: <tool> ...` - the executable was found outside the current PATH; this is not an installation or compatibility verdict.
@@ -88,3 +88,21 @@ When any diagnostic needs captain attention, report the plain consequence and re
   Inspect the reason, keep the pending marker under `state/.secondmate-nudge-pending/` intact, and rerun session start after the endpoint or metadata issue is fixed so bootstrap can retry the exact same marked send on the same local or remote route.
 - `FMX: X mode on ...` / `FMX: X mode off ...` - bootstrap confirmed or removed the local Relay poll artifacts (`docs/configuration.md` "Relay (.env)"); the emitted line still carries Relay's former `X mode` wording.
   Only when a running watcher needs the cadence transition applied immediately, restart the home-scoped watcher through the emitted harness supervision protocol; bootstrap deliberately never restarts the watcher itself.
+
+## Session-start digest stages and recovery
+
+The digest makes no external-network call and never waits for one; [`bin/fm-startup-network.sh`](../../../bin/fm-startup-network.sh)'s header owns the bounded deferred stage's membership and reporting.
+Use the digest's `NETWORK CHECKS` section for that stage's result and the ordinary durable wake queue for inactive-outcome findings.
+
+1. **Lock** - acquires the per-home session lock before anything mutates shared state, then starts the deferred startup stage.
+2. **Bootstrap** - detect-only checks always run and stay silent on routine confirmation; mutating sweeps and stale Herdr projection cleanup run only when locked ([`bin/fm-bootstrap.sh`](../../../bin/fm-bootstrap.sh) header).
+   The secondmate liveness sweep relaunches only from recovery-grade `dead` or `missing` states and preserves ambiguous or unreachable remote targets (`bin/fm-secondmate-liveness-lib.sh`, `docs/remote-secondmates.md`).
+   A once-a-day `GUARD PASS:` line names any undecided guard retirement nomination from `bin/fm-guard-metrics.sh --undecided`; judge it and record `retirement_decision` in `docs/guards/registry.json` ([field contract](../../../docs/guard-spec.md#fields)).
+3. **Wake queue** - when locked, drains and presents raw wake records plus `OPEN DECISIONS`, one-shot `STATUS OUTCOME BACKSTOP`, unbounded `UNREAD STATUS`, and `RECORD DIVERGENCE` (`captain-hold-lifecycle` owns divergence reconciliation); presented records stay durable until the generation-bound acknowledgement runs.
+   When lock-refused, the queue stays untouched and tangle/watcher-liveness alarms print in read-only advisory mode.
+4. **Supervision operating instructions** - emits one protocol block for the detected primary harness followed by the read-once contract; the script never starts supervision itself.
+5. **Fleet-state digest** - prints compact backlog listing, every `state/<id>.meta`, bounded `state/<id>.status` tails (wake-event history, not current state; use `bin/fm-crew-state.sh <id>` when current state matters), away/quiet posture, and a fast endpoint-presence verdict ([tmux liveness](../../../docs/tmux-backend.md#agent-liveness-probe), [remote reads](../../../docs/remote-secondmates.md#remote-reads)).
+6. **Network checks** - prints the deferred stage's result or what remains unconfirmed; a read-only session runs no network checks.
+7. **Context digest** - prints `data/projects.md`, `data/secondmates.md`, `data/captain.md`, `data/captain-shared.md`, and `data/learnings.md` with explicit `ABSENT` markers for missing files.
+
+`secondmate-provisioning` owns startup secondmate sync, liveness, and inherited local-material convergence.

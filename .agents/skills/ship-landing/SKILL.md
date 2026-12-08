@@ -1,6 +1,6 @@
 ---
 name: ship-landing
-description: Load when a ship reports a PR or ready branch, when deciding or monitoring landing, and before task cleanup.
+description: Load before selecting, executing, supervising, or reviewing a task's delivery path, when a ship reports a PR or ready branch, when deciding or monitoring landing, and before task cleanup.
 user-invocable: false
 metadata:
   internal: true
@@ -62,3 +62,13 @@ When recording an external verdict, name every source-home author model in `bin/
 `bin/fm-pr-merge.sh` owns the mechanical home-routing and landing-lock rules in its header; a routing refusal is a handoff to Main, not a reason to merge directly at the forge.
 A single ready PR with no train uses the same Main merge path without creating a train.
 The live merge checks, exact-head review (or a PASS carried across a clean base update), and merge authority remain prerequisites, not consequences of a place in the order.
+
+## Delivery path rigor and review coverage
+
+Match delivery mode to blast radius at intake (`AGENTS.md` section 7): `no-mistakes` runs the full pipeline (adversarial DoD, intent and rubric review, fixes, tests, documentation, push, PR, and CI) then waits for the configured merge authority; `direct-PR` pushes and opens a PR without the pipeline then waits for merge authority; `local-only` stops with a clean ready branch then waits for captain approval before guarded fast-forward merge.
+Any review coverage that `bin/fm-review-record.py plan` still owes is a landing prerequisite on the settled, published head; that script's header owns the family rule, including the [mixed-family relaxation](../../../docs/configuration.md#mixed-family-prs).
+Firstmate may obtain that coverage while CI runs unless a Strict guard-design contract requires green CI first; automatic review waits for green CI.
+After a FAIL, re-review follows [the rubric's scoped closure rules](../../../docs/review-rubric.md).
+Never hold work outside `no-mistakes` for a manual clean verdict, stack serial manual reviews, or infer authority for one from security, architecture, or risk alone.
+A separate review or audit is allowed only when the captain explicitly requests that deliverable or the authorized task is a knowledge-only review; one named question remains scoped to that question.
+If fast-path risk needs more rigor, escalate whether to use `no-mistakes` instead of inventing a manual gate.
