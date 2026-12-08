@@ -74,8 +74,65 @@ test_detects_no_mistakes_prepush_shim() {
   pass "fm-direct-pr-cutover: detects legacy no-mistakes pre-push shims in project clones"
 }
 
+test_preserves_existing_retired_skill_and_flags_claude_settings() {
+  local tmp fake_home fake_fm out rc
+  tmp=$(mktemp -d "$TMP_ROOT/cutover-preserve.XXXXXX")
+  fake_home="$tmp/user-home"
+  fake_fm="$tmp/fm-home"
+  mkdir -p "$fake_home/.agents/skills/no-mistakes" "$fake_home/.agents/skills-retired/no-mistakes" "$fake_home/.claude" "$fake_fm/data"
+  printf '%s\n' "old retired" > "$fake_home/.agents/skills-retired/no-mistakes/SKILL.md"
+  printf '%s\n' "newer active" > "$fake_home/.agents/skills/no-mistakes/SKILL.md"
+  printf '%s\n' '- app [direct-PR] - test (added 2026-12-07)' > "$fake_fm/data/projects.md"
+  printf '%s\n' '{"note":"firstmate: the no-mistakes pipeline passed"}' > "$fake_home/.claude/settings.json"
+
+  rc=0
+  out=$(HOME="$fake_home" FM_HOME="$fake_fm" bash "$SCRIPT" --apply 2>&1) || rc=$?
+  [ "$rc" -eq 1 ] || fail "expected exit 1 when manual claude settings remain, got $rc: $out"
+  assert_contains "$out" "status=needs-cutover" "manual claude settings item must keep status=needs-cutover"
+  assert_grep 'old retired' "$fake_home/.agents/skills-retired/no-mistakes/SKILL.md" "existing retired copy must be preserved"
+  grep -Fq 'newer active' "$fake_home/.agents/skills-retired"/no-mistakes.*/SKILL.md \
+    || fail "newer active skill must be preserved under a timestamped retired path"
+  pass "fm-direct-pr-cutover: preserves colliding retired skill copy and fails check on stale claude settings"
+}
+
+test_detects_worktree_git_file_and_preserves_custom_hook() {
+  local tmp fake_home fake_fm base_repo wt_proj out rc
+  tmp=$(mktemp -d "$TMP_ROOT/cutover-wt.XXXXXX")
+  fake_home="$tmp/user-home"
+  fake_fm="$tmp/fm-home"
+  base_repo="$tmp/base-repo"
+  wt_proj="$fake_fm/projects/wt-app"
+  mkdir -p "$fake_home" "$fake_fm/data" "$fake_fm/projects" "$base_repo"
+  printf '%s\n' '- wt-app [direct-PR] - test (added 2026-12-07)' > "$fake_fm/data/projects.md"
+
+  git -C "$base_repo" init -q
+  git -C "$base_repo" config user.email "test@example.com"
+  git -C "$base_repo" config user.name "Test"
+  printf 'x\n' > "$base_repo/a.txt"
+  git -C "$base_repo" add a.txt
+  git -C "$base_repo" commit -q -m "init"
+  git -C "$base_repo" worktree add -q -b wt-branch "$wt_proj"
+  [ -f "$wt_proj/.git" ] || fail "expected file-form .git in project worktree"
+  printf '#!/bin/sh\nexec no-mistakes pre-push "$@"\n' > "$base_repo/.git/hooks/pre-push"
+  chmod +x "$base_repo/.git/hooks/pre-push"
+
+  # Also test that a custom hook in TARGET_HOME containing non-no-mistakes logic is never overwritten.
+  git -C "$fake_fm" init -q
+  printf '#!/bin/sh\n./custom-security-check.sh\nno-mistakes pre-push "$@"\n' > "$fake_fm/.git/hooks/pre-push"
+  chmod +x "$fake_fm/.git/hooks/pre-push"
+
+  rc=0
+  out=$(HOME="$fake_home" FM_HOME="$fake_fm" bash "$SCRIPT" --apply 2>&1) || rc=$?
+  [ "$rc" -eq 1 ] || fail "expected exit 1 for worktree shim and custom hook, got $rc: $out"
+  assert_contains "$out" "$base_repo/.git/hooks/pre-push" "worktree .git file hook must be detected"
+  assert_grep './custom-security-check.sh' "$fake_fm/.git/hooks/pre-push" "custom hook with other checks must never be overwritten"
+  pass "fm-direct-pr-cutover: detects worktree .git file shims and preserves custom multi-check hooks"
+}
+
 fm_test_run_cases \
   test_help_renders \
   test_check_and_apply_idempotent \
   test_detects_no_mistakes_prepush_shim \
+  test_preserves_existing_retired_skill_and_flags_claude_settings \
+  test_detects_worktree_git_file_and_preserves_custom_hook \
   -- "$@"

@@ -18,10 +18,13 @@
 #     1. Rewrites [no-mistakes] and [no-mistakes-prod-only] in <FM_HOME>/data/projects.md
 #        to [direct-PR] via atomic temp-file rename (preserving +yolo, branch=, forge=).
 #     2. Removes $HOME/.claude/skills/no-mistakes symlink and moves
-#        $HOME/.agents/skills/no-mistakes to $HOME/.agents/skills-retired/no-mistakes.
-#     3. Replaces a no-mistakes .git/hooks/pre-push shim in <FM_HOME> with
-#        bin/fm-prepush-hook.sh install (when present).
-#     4. Prints any remaining manual items (e.g. $HOME/.claude/settings.json).
+#        $HOME/.agents/skills/no-mistakes to $HOME/.agents/skills-retired/no-mistakes
+#        (or a timestamped sibling if that destination already exists, never deleting).
+#     3. Replaces a pure no-mistakes .git/hooks/pre-push shim in <FM_HOME> with
+#        bin/fm-prepush-hook.sh install (when present); custom hooks that also run
+#        other checks are never overwritten and are reported for manual update.
+#     4. Reports any remaining manual items (e.g. $HOME/.claude/settings.json) and
+#        exits 1 while any cutover item remains.
 set -euo pipefail
 
 usage() {
@@ -72,6 +75,26 @@ is_nm_prepush_shim() {
   [ -f "$hook" ] && grep -qi 'no-mistakes' "$hook" && ! grep -q 'FIRSTMATE-MANAGED-PREPUSH-HOOK' "$hook"
 }
 
+is_pure_nm_prepush_shim() {
+  local hook="$1"
+  is_nm_prepush_shim "$hook" || return 1
+  # Every non-empty, non-comment, non-boilerplate line must belong to no-mistakes.
+  ! grep -Ev '^[[:space:]]*(#|$|set[[:space:]]|exit[[:space:]]|exec[[:space:]]+.*no-mistakes|.*no-mistakes)' "$hook" >/dev/null
+}
+
+resolve_prepush_hook() {
+  local repo="$1" hook_path
+  [ -e "$repo/.git" ] || return 1
+  if hook_path=$(git -C "$repo" rev-parse --git-path hooks/pre-push 2>/dev/null) && [ -n "$hook_path" ]; then
+    case "$hook_path" in
+      /*) printf '%s\n' "$hook_path" ;;
+      *) printf '%s/%s\n' "$repo" "$hook_path" ;;
+    esac
+    return 0
+  fi
+  [ -f "$repo/.git/hooks/pre-push" ] && printf '%s/.git/hooks/pre-push\n' "$repo"
+}
+
 apply_projects_cutover() {
   has_nm_project_mode || return 0
   local tmp
@@ -87,26 +110,27 @@ apply_projects_cutover() {
 }
 
 apply_global_skills_cutover() {
-  if [ -L "$CLAUDE_SKILL" ] || [ -e "$CLAUDE_SKILL" ]; then
-    rm -rf "$CLAUDE_SKILL"
-    echo "applied: removed $CLAUDE_SKILL"
+  if [ -L "$CLAUDE_SKILL" ]; then
+    rm -f "$CLAUDE_SKILL"
+    echo "applied: removed symlink $CLAUDE_SKILL"
   fi
   if [ -e "$AGENTS_SKILL" ] || [ -L "$AGENTS_SKILL" ]; then
     mkdir -p "$RETIRED_DIR"
-    if [ -e "$RETIRED_DIR/no-mistakes" ]; then
-      rm -rf "$AGENTS_SKILL"
-    else
-      mv "$AGENTS_SKILL" "$RETIRED_DIR/no-mistakes"
+    local dest="$RETIRED_DIR/no-mistakes"
+    if [ -e "$dest" ] || [ -L "$dest" ]; then
+      dest="$RETIRED_DIR/no-mistakes.$(date +%s).$$"
     fi
-    echo "applied: retired $AGENTS_SKILL to $RETIRED_DIR/no-mistakes"
+    mv "$AGENTS_SKILL" "$dest"
+    echo "applied: retired $AGENTS_SKILL to $dest"
   fi
 }
 
 apply_prepush_shim_cutover() {
-  local hook="$TARGET_HOME/.git/hooks/pre-push"
-  if is_nm_prepush_shim "$hook" && [ -x "$FM_ROOT/bin/fm-prepush-hook.sh" ]; then
+  local hook
+  hook=$(resolve_prepush_hook "$TARGET_HOME" || true)
+  if [ -n "$hook" ] && is_pure_nm_prepush_shim "$hook" && [ -x "$FM_ROOT/bin/fm-prepush-hook.sh" ]; then
     FM_HOME="$TARGET_HOME" bash "$FM_ROOT/bin/fm-prepush-hook.sh" install --force >/dev/null
-    echo "applied: replaced no-mistakes pre-push shim in $TARGET_HOME with fm-prepush-hook.sh"
+    echo "applied: replaced pure no-mistakes pre-push shim in $TARGET_HOME with fm-prepush-hook.sh"
   fi
 }
 
@@ -133,16 +157,18 @@ if [ -e "$CLAUDE_SKILL" ] || [ -L "$CLAUDE_SKILL" ]; then
   findings=$((findings + 1))
 fi
 
-if is_nm_prepush_shim "$TARGET_HOME/.git/hooks/pre-push"; then
-  echo "finding: legacy no-mistakes pre-push shim at $TARGET_HOME/.git/hooks/pre-push"
+target_hook=$(resolve_prepush_hook "$TARGET_HOME" || true)
+if [ -n "$target_hook" ] && is_nm_prepush_shim "$target_hook"; then
+  echo "finding: legacy no-mistakes pre-push shim at $target_hook"
   findings=$((findings + 1))
 fi
 
 if [ -d "$TARGET_HOME/projects" ]; then
   for proj in "$TARGET_HOME/projects"/*; do
-    [ -d "$proj/.git" ] || continue
-    if is_nm_prepush_shim "$proj/.git/hooks/pre-push"; then
-      echo "finding: legacy no-mistakes pre-push shim at $proj/.git/hooks/pre-push"
+    [ -e "$proj/.git" ] || continue
+    proj_hook=$(resolve_prepush_hook "$proj" || true)
+    if [ -n "$proj_hook" ] && is_nm_prepush_shim "$proj_hook"; then
+      echo "finding: legacy no-mistakes pre-push shim at $proj_hook"
       findings=$((findings + 1))
     fi
   done
@@ -150,6 +176,7 @@ fi
 
 if [ -f "$CLAUDE_SETTINGS" ] && grep -Eq 'firstmate: the no-mistakes pipeline passed|no-mistakes daemon' "$CLAUDE_SETTINGS"; then
   echo "manual: $CLAUDE_SETTINGS still references no-mistakes in standing rules/services; update it to direct-PR"
+  findings=$((findings + 1))
 fi
 
 if [ "$findings" -eq 0 ]; then
