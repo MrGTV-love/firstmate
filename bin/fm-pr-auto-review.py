@@ -686,21 +686,25 @@ def collect(home, task, url, sha, base, side, meta):
         if verdict == "PASS" and family(served) != family(model_id) and plan.get("uncovered"):
             prefer = [set().union(*(item["prefer_outside"][step] for item in plan["uncovered"])) for step in (0, 1)]
             served_fam = family(served)
-            if served_fam == "unknown" or any(served_fam in outside for outside in prefer):
+            needs = {}
+            for item in plan["uncovered"]:
+                for fam in item["families"]:
+                    if fam != "unknown":
+                        needs[fam] = needs.get(fam, set()) | set(item["known_reader_outside"][fam])
+                    elif "reader_outside" in item:
+                        needs[f"unknown:{item['group']}"] = set(item["reader_outside"])
+            # Only reject before recording when served_fam could actually cover an owed read and
+            # thereby bypass an untried preferred reader; an ineligible served_fam (such as a
+            # same-family switch on a single-family PR) is still recorded and burned as covers-nothing.
+            could_cover = served_fam != "unknown" and any(served_fam not in excluded for excluded in needs.values())
+            if could_cover and any(served_fam in outside for outside in prefer):
                 tiers, why_tiers = candidate_models(home)
                 if not tiers:
                     reason = f"cannot verify reader preference after {model_id} switched to {served}: {why_tiers}"
                     burn(att, model_id, f"held: {reason}", reason, f"prefer:{why_tiers}", f"{reason} at {sha[:12]}")
                     continue
-                needs = {}
-                for item in plan["uncovered"]:
-                    for fam in item["families"]:
-                        if fam != "unknown":
-                            needs[fam] = needs.get(fam, set()) | set(item["known_reader_outside"][fam])
-                        elif "reader_outside" in item:
-                            needs[f"unknown:{item['group']}"] = set(item["reader_outside"])
                 tried_after = set(head["attempts"]) | {model_id}
-                if served_fam == "unknown" or any(
+                if any(
                     served_fam in outside and any(
                         cand not in tried_after and family(cand) != "unknown" and family(cand) not in outside
                         and any(family(cand) not in excluded for excluded in needs.values())
