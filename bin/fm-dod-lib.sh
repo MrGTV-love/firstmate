@@ -1010,10 +1010,9 @@ Before starting a new no-mistakes run, complete two fast local preflights so pus
 1. Run \`git fetch --quiet --refmap= origin $base_q && bash $prepush_q --base FETCH_HEAD\` in this worktree. It reports your diff's changed-line count and largest files for the reviewer, checks that your branch merges cleanly with the freshly fetched base, runs any fast CI guards the repository ships, then runs any configured local \`pre-push\` hooks against \`merge-base..HEAD\`; fix any failure locally before starting the run.
 2. If your implementation spanned multiple layers or parallel subagent tracks, run a caller-wiring and boundary seam audit: verify every new writer, RPC or handler, schema field, and scope filter has a live production caller and an end-to-end boundary test exercising the seam, not just per-track unit tests.
 Pass \`--intent-file $contract_q\` when starting the run, $contract_where: the task's adopted acceptance contract, which the run grades the work against. Omit it when reattaching to an existing run.
-Start each NEW run through \`FM_HOME=$home_q $memory_q run --pipeline-priority <class> -- no-mistakes axi run --intent-file $contract_q\`, using the task class that this brief's \`Choose class\` line names and keeping any unchanged base-branch or profile flags, not the bare run command.
+Start each NEW run through \`FM_HOME=$home_q $memory_q run -- no-mistakes axi run --intent-file $contract_q\`, keeping any unchanged base-branch or profile flags, not the bare run command.
 That path records a fresh host memory reading immediately before exec and refuses the new run with exit 75 while native memory pressure is high or its readings are unavailable; it never stops existing work.
 If it exits 75, do not retry it on your own: keep your branch and commits, append one \`paused:\` status line that quotes the printed reading's \`pressure_level\`, \`available_bytes\`, \`unused_bytes\`, \`compressor_bytes\`, \`swap_used_bytes\` and \`reasons\` as an external host-memory wait for firstmate to re-admit, then end your turn and start the run again only when firstmate tells you to.
-After a healthy memory reading, a new run joins the host pipeline-start queue: it may wait there (\`fm-cpu-pass: pipeline-start waiting\`) or refuse with exit 125 when the run database cannot be read, and a call that ends before it prints \`fm-cpu-pass: pipeline-start admitted\` created no run, so issue the same fresh start again the same way rather than a flagless reattach.
 Reattach to existing runs and answer gates directly with no-mistakes; those calls must remain usable under pressure.
 
 EOF
@@ -1024,9 +1023,9 @@ EOF
 # Written once; only the two sentences about a green PR depend on the forge,
 # because on gerrit the ci step is skipped and there is no PR to report.
 fm_nm_driving_block() {  # <forge>
-  local pr_return_line='' pr_reattach_clause=';' drive_block wait_cfg admission_runner
-  admission_runner=$(d=${BASH_SOURCE[0]%/*}; [ "$d" != "${BASH_SOURCE[0]}" ] || d=.; cd "${d:-/}" && pwd)/fm-duration.py
-  printf -v admission_runner '%q' "$admission_runner"
+  local pr_return_line='' pr_reattach_clause=';' drive_block wait_cfg measured_runner
+  measured_runner=$(d=${BASH_SOURCE[0]%/*}; [ "$d" != "${BASH_SOURCE[0]}" ] || d=.; cd "${d:-/}" && pwd)/fm-duration.py
+  printf -v measured_runner '%q' "$measured_runner"
   if [ "$1" != gerrit ]; then
     pr_return_line="Only a drive call's return reports the green PR: \`no-mistakes axi status\` shows progress but never reports \`checks-passed\` while the ci step is still monitoring the PR for merge, so never wait on a status poll for the next gate or outcome.
 "
@@ -1039,13 +1038,13 @@ fm_nm_driving_block() {  # <forge>
 It bounds its own hold for you: \`--wait\` (default 8m) exists precisely so a harness with a ten-minute command cap gets a structured return instead of being killed mid-hold.
 Declare that wait using the brief's status-reporting rule before the foreground drive call.
 Never background a wait, and never arm a timer to stand in for one: a backgrounded call returns in milliseconds, so it does not wait at all, and every timer left behind fires later as a paid wake for nothing.
-${pr_return_line}Whenever a drive call returns without a gate or an outcome - its own wait elapsed, or it was killed or timed out - that is not a failure: unless the admission rule above re-issues a fresh start that never printed its admitted line, reattach at once by re-running \`no-mistakes axi run\` without flags, and issue the same foreground call again, one at a time, until a gate or outcome comes back${pr_reattach_clause} if it refuses because no run is active, read the finished outcome from \`no-mistakes axi status\`, unless that call was a fresh start and status shows no run created since it began, which the admission rule above re-issues."
+${pr_return_line}Whenever a drive call returns without a gate or an outcome - its own wait elapsed, or it was killed or timed out - that is not a failure: reattach at once by re-running \`no-mistakes axi run\` without flags, and issue the same foreground call again, one at a time, until a gate or outcome comes back${pr_reattach_clause} if it refuses because no run is active, read the finished outcome from \`no-mistakes axi status\`, unless that call was a fresh start and status shows no run created since it began, which the fresh-start rule above re-issues."
   else
     drive_block="One drive call blocks until the next gate or outcome, which routinely outlives what your harness lets a single command run: Claude Code kills a command at ten minutes maximum, while one fix round is capped around thirty minutes and up to three rounds chain.
 So background the drive call instead of sitting in one blocking hold your harness will kill, and read its return when it finishes.
 Declare that wait using the brief's status-reporting rule before waiting on the backgrounded drive call.
 Where a harness's own command limit is not established, assume it bounds commands and use that same backgrounded shape.
-${pr_return_line}Whenever a drive call returns without a gate or an outcome - its own wait elapsed, or it was killed or timed out - unless the admission rule above re-issues a fresh start that never printed its admitted line, reattach at once by re-running \`no-mistakes axi run\` without flags, backgrounded the same way${pr_reattach_clause} if it refuses because no run is active, read the finished outcome from \`no-mistakes axi status\`, unless that call was a fresh start and status shows no run created since it began, which the admission rule above re-issues."
+${pr_return_line}Whenever a drive call returns without a gate or an outcome - its own wait elapsed, or it was killed or timed out - reattach at once by re-running \`no-mistakes axi run\` without flags, backgrounded the same way${pr_reattach_clause} if it refuses because no run is active, read the finished outcome from \`no-mistakes axi status\`, unless that call was a fresh start and status shows no run created since it began, which the fresh-start rule above re-issues."
   fi
   drive_block="$drive_block
 A drive call's own wait ending, or your harness's command bound passing, never kills the run, proves failure, or permits a final timeout blocker: the measured-command instructions above own long-command limits and progress checks, so judge continued work by output growth and cumulative process-tree CPU time.
@@ -1059,15 +1058,11 @@ Never pass \`--intent\` text of your own, \`## Firstmate spec\`, or your own dec
 If the contract no longer matches what the captain asked, stop and report that to firstmate instead of starting no-mistakes.
 Do not hand-edit, commit, or fix findings yourself while a run is active - the pipeline applies every fix.
 
-Start every fresh/new run through \`python3 $admission_runner run --pipeline-priority <class> no-mistakes.run -- no-mistakes axi run --intent-file <contract> [<other new-run inputs>]\`; when a rerun is expressly authorized, issue it through the same runner as \`python3 $admission_runner run --pipeline-priority <class> no-mistakes.run -- no-mistakes rerun\`, never as \`axi run\`. The measured runner automatically queues either through \`fm-cpu-pass.sh pipeline-start\` before any execution clock.
-Choose class \`merge-train\` for merge-train work, \`machinery\` for Firstmate machinery, \`vernant-build\` for Vernant builds, and \`other\` otherwise; the pool owner enforces that priority order.
-When the memory guard wraps the measured runner, pass the same task class with \`--pipeline-priority\` on both commands.
-When the measured runner wraps the memory guard, put the class on the measured runner and use the guard's classless \`run --\` form.
-Keep the original intent-file, base and profile arguments unchanged; admission never authorizes a start, resolves a finding or skips a step.
-Reattach and respond to the existing run normally, without new-run inputs or another admission; \`docs/cpu-pass-pool.md\` owns the start-policy and descriptor-lifetime limits.
-A fresh-start call that ends - killed, timed out, or by its harness bound - before it prints \`fm-cpu-pass: pipeline-start admitted\` was still queued and created no run, so there is nothing to reattach to: issue the same fresh start again through the admission runner, the same way, rather than a flagless reattach or a status read.
-The admitted line proves only that the client was launched, not that a run exists: after it, reattach as the rules below say.
-If that reattach refuses because no run is active and \`no-mistakes axi status\` shows no run created since the fresh-start call began, that start created no run, so issue it again through the admission runner the same way; when status shows such a run, read its outcome and never start another.
+Start every fresh/new run through \`python3 $measured_runner run no-mistakes.run -- no-mistakes axi run --intent-file <contract> [<other new-run inputs>]\`; when a rerun is expressly authorized, issue it through the same runner as \`python3 $measured_runner run no-mistakes.run -- no-mistakes rerun\`, never as \`axi run\`.
+The measured runner and the memory guard may wrap each other in either order.
+Keep the original intent-file, base and profile arguments unchanged.
+Reattach and respond to the existing run normally, without new-run inputs.
+If a fresh-start call ends - killed, timed out, or by its harness bound - and a reattach refuses because no run is active and \`no-mistakes axi status\` shows no run created since the fresh-start call began, that start created no run, so issue it again through the measured runner the same way; when status shows such a run, read its outcome and never start another.
 
 $drive_block
 A killed or timed-out call is never evidence the daemon died: the daemon accepts your response immediately and runs the round in the background, so the call was only ever waiting for a read while the run kept working.
@@ -1216,12 +1211,16 @@ Delivery contract: mode=direct-PR$contract_forge$contract_consent
 Ship branch: $branch
 This task ships **direct-PR**: you raise the PR yourself, without the no-mistakes pipeline.
 The task is complete only when committed on your branch.
+Before pushing, grep all callers and tests for any changed contract, signature, key, or message string so fail-fast CI is never used as a serial test-fixture finder.
+Run \`bin/fm-prepush-check.sh\` (when present) and only the touched tests via the project's targeted test command (such as \`bin/fm-test-run.sh\` when present; never broad local sweeps) before pushing.
 When it is implemented and committed, push your branch and open a PR with \`$forge_cli\` that is ready for review, not a draft$pr_base.
+Keep the PR body <= 40 lines (put long logs or tables in a file or PR comment).
 Before you report done, read the PR back from the forge and confirm it is not a draft $draft_check
 A draft cannot be merged, so a done report on one leaves the merge unasked.
 ${closes_note}Then append \`done [at=<epoch>]: PR {url}\` to the status file and stop.
 That \`done:\` is accepted only when this copy's HEAD - your latest commit - is pushed to your PR branch; the check tests that commit, not merely that a branch moved.
 If you deliberately keep the PR a draft, append \`paused [at=<epoch>]: {why the draft is held}\` instead of done.
+On an attempt-1 unrelated CI flake, run \`gh run rerun <run-id> --failed\` once on the same SHA without pushing a new commit or triggering a re-review.
 Do NOT run /no-mistakes. The configured merge authority decides whether to merge the PR; firstmate relays the outcome.
 EOF
       ;;

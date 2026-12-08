@@ -529,6 +529,12 @@ print_watch_output() {
   [ -s "$out" ] && cat "$out"
 }
 
+print_watch_output_without_singleton() {
+  local out=$1
+  [ -s "$out" ] || return 0
+  grep -Ev '^watcher: already running pid [0-9]+$' "$out" || true
+}
+
 handling_successor_generation() {
   [ -n "${FM_WATCH_PREDECESSOR_ARM_PID:-}" ] || return 0
   fm_recovery_marker_snapshot "$STATE/.watcher-down" || return 1
@@ -695,17 +701,22 @@ fi
 # one - attach to that cycle and wait until it ends so the harness notify fires
 # then, not as an immediate empty wake. (--restart skips this: it just stopped
 # this home's watcher and wants a fresh one.)
-# A live, identity-matched holder whose beacon is old (a holder still starting
-# has none yet and is left to the child below) is a slow cycle, attached
-# to like a fresh one, unless it is proven to make no progress for the stall
-# bound; then the child below evicts it.
+# A live, identity-matched holder whose beacon exists (a holder still starting
+# has none yet and is left to the child below) is admitted after a fresh check
+# missed it: if the beacon became fresh between checks, promote through
+# healthy_watcher so the attach is verified healthy and clears the agy repair
+# budget; otherwise attach as stale-beacon unless it is proven to make no
+# progress for the stall bound, in which case the child below evicts it.
 progressing_stale_holder() {
   local pid rc=0
   [ -e "$BEAT" ] || return 1
-  ! fm_watcher_beacon_fresh "$STATE" "$GRACE" || return 1
   pid=$(cat "$WATCH_LOCK/pid" 2>/dev/null || true)
   fm_pid_alive "$pid" || return 1
   fm_watcher_lock_matches_pid "$STATE" "$WATCH" "$pid" "$FM_HOME" || return 1
+  if fm_watcher_beacon_fresh "$STATE" "$GRACE"; then
+    healthy_watcher
+    return $?
+  fi
   fm_progress_check "$STATE/.watchdog-progress" "$pid" "$STALL_BOUND" "$BEAT" || rc=$?
   [ "$rc" -ne 124 ] || return 1
   HEALTHY_PID=$pid
@@ -794,12 +805,12 @@ owned_child_finished() {
   if [ "$rc" -eq 0 ]; then
     if wait_for_healthy_successor || progressing_stale_holder; then
       cycle_log_append "$rc" "$signal" unexpected-clean-exit "attached:$HEALTHY_PID"
-      print_watch_output "$child_out"
+      cycle_mark_predecessor_successor "attached:$HEALTHY_PID"
+      report_attached
+      print_watch_output_without_singleton "$child_out"
       rm -f "$child_out" 2>/dev/null || true
       child=
       child_out=
-      cycle_mark_predecessor_successor "attached:$HEALTHY_PID"
-      report_attached
       cycle_begin "$HEALTHY_PID" attached "$HEALTHY_IDENTITY"
       attach_and_wait "$HEALTHY_PID"
       return $?

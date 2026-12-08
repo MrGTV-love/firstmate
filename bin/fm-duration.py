@@ -4,7 +4,7 @@
 Usage: fm-duration.py record KEY MILLISECONDS EXIT [--sample-id ID] [--uncalibrated] [--timed-out] [--load-start LOAD]
        fm-duration.py record-batch < KEY<TAB>MS<TAB>EXIT<TAB>CALIBRATION<TAB>LOAD_START<TAB>LOAD_END<TAB>TIMED_OUT lines
        fm-duration.py limit KEY [--percentile 95|99] [--margin N] [--fallback SECONDS]
-       fm-duration.py run [--pipeline-priority CLASS] [--max-silent-seconds SECONDS] KEY -- COMMAND [ARGS...]
+       fm-duration.py run [--max-silent-seconds SECONDS] KEY -- COMMAND [ARGS...]
        fm-duration.py gate [--log-fd N] [--wait-file PATH] [--pass-wait-file PATH] [--cpu-file PATH] [--cpu-pass LABEL] [--passes N] KEY -- COMMAND [ARGS...]
        fm-duration.py import-nm DATABASE RUN_ID
        fm-duration.py timeout KEY MILLISECONDS [--event-id ID]
@@ -13,17 +13,8 @@ Usage: fm-duration.py record KEY MILLISECONDS EXIT [--sample-id ID] [--uncalibra
        fm-duration.py progress-check RECORD PID INACTIVITY_SECONDS|default [PATH...] [--while-alive]
        fm-duration.py check-literals [--base REF | --report]
 
-A command that begins a new no-mistakes run, as fm-cpu-pass.py's
-fresh_pipeline_start judges it (a rerun, or axi run with an intent input, behind
-the wrapper forms it models), automatically enters that pipeline-start owner
-before any run clock or sample; under any key, any other command runs with
-that engine's exec interception first on PATH, which admits a fresh no-mistakes the
-command itself reaches. --pipeline-priority chooses merge-train,
-machinery, vernant-build or other (default); docs/cpu-pass-pool.md owns policy.
-The admission owner re-executes this runner once with an internal argument that
-this runner consumes, so only that measured child skips requeueing; the wrapped
-client and its descendants receive no exemption. Reattachments without fresh
-inputs and responses are unchanged. A missing admission source never reads as an empty host.
+run accepts and ignores --pipeline-priority CLASS and --pipeline-admitted, which
+briefs and starts from before no-mistakes run admission was removed still pass.
 run and keep-going export NM_AUTHOR_MODELS to the command as a JSON array: any
 inherited value merged with the FM_TASK_ID task's ship models (current meta,
 launch-models history and relaunch prior, read from FM_STATE_OVERRIDE, else the
@@ -5284,7 +5275,12 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
                             need_wake = True
                         elif stopping_pending:
                             pending_elapsed = now_w - stopping_pending_since if stopping_pending_since > 0.0 else fallback_grace
-                            preempt_np = stop_facts is None and silent_hit
+                            preempt_np = (
+                                stop_facts is None
+                                and sink_busy == 0
+                                and (now_w - out_at) >= max_silent + fallback_grace
+                                and pending_elapsed >= PROGRESS_REPORT_AFTER / 3000
+                            )
                             if pending_elapsed >= fallback_grace or preempt_np:
                                 expired = True
                                 if stop_rule is None and not stop_reported:
@@ -5482,8 +5478,8 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
                             with relay_lock:
                                 busy_np = active_sink_writes + pumps_busy_np
                                 out_at_np = last_output_at
-                            rem_silent = math.inf if busy_np > 0 else max(0.0, max_silent - (now - out_at_np))
-                            np_row_budget = min(pre_signal_cap, max(PROGRESS_REPORT_AFTER / 3000, rem_silent / 2))
+                            rem_silent = math.inf if busy_np > 0 else max(0.0, (max_silent + pre_signal_cap) - (now - out_at_np))
+                            np_row_budget = min(pre_signal_cap, max(PROGRESS_REPORT_AFTER / 3000, rem_silent))
                             trigger_max_silent_stop(rule, now, idle, max(0.0, now - out_at_np), output_bytes, cpu, window_gain, np_row_budget)
                 elif advisory and elapsed >= advisory and not slower_reported:
                     slower_reported = True
@@ -5811,29 +5807,6 @@ class Parser(argparse.ArgumentParser):
         self.exit(2)
 
 
-def pipeline_route(args, command):
-    """Whether COMMAND is a fresh pipeline start to admit first; places the exec interception otherwise."""
-    # The admission owner decides what begins a new run, so every route shares one test.
-    engine = importlib.util.spec_from_file_location('fm_cpu_pass', ROOT / 'bin/fm-cpu-pass.py')
-    cpu_pass = importlib.util.module_from_spec(engine)
-    engine.loader.exec_module(cpu_pass)
-    fresh_pipeline = cpu_pass.fresh_pipeline_start(command)
-    if args.pipeline_admitted:
-        # Admitted once already: the admitting pipeline-start chose this command's PATH (with the exec
-        # interception unless the command runs the client directly); its client claims that admission.
-        pass
-    elif not fresh_pipeline:
-        # A command the parser finds no start in (xargs, a script, a variable), whatever its key: a fresh
-        # no-mistakes it reaches through PATH is admitted by the exec interception, in this class.
-        intercepted = cpu_pass.with_intercept(dict(os.environ), args.pipeline_priority)
-        if intercepted is not None:
-            os.environ.clear(); os.environ.update(intercepted)
-        elif not cpu_pass.intercept_unavailable_passes(command):
-            # The interception cannot be placed: a command naming no-mistakes is held as a fresh start.
-            fresh_pipeline = True
-    return fresh_pipeline
-
-
 def main():
     if len(sys.argv) == 2 and sys.argv[1] in ('-v', '-V', '--version'):
         print('1.0.0')
@@ -5863,7 +5836,7 @@ def main():
     lim.add_argument('key'); lim.add_argument('--percentile', type=int, choices=(95, 99), default=95)
     lim.add_argument('--margin', type=float, default=3); lim.add_argument('--fallback', type=nonnegative, default=0)
     runner = commands.add_parser('run')
-    runner.add_argument('--pipeline-priority', default='other')
+    runner.add_argument('--pipeline-priority', help=argparse.SUPPRESS)
     runner.add_argument('--pipeline-admitted', action='store_true', help=argparse.SUPPRESS)
     runner.add_argument('--max-silent-seconds', type=nonnegative_float, default=None,
                         help='stop with exit 124 after N seconds with zero stdout/stderr bytes (default 0, off)')
@@ -5926,21 +5899,6 @@ def main():
         author_models = merged_author_models_value()
         if author_models is not None:
             os.environ['NM_AUTHOR_MODELS'] = author_models
-        fresh_pipeline = False
-        # Every measured command meets the admission owner's test (Main 4938): a fresh start reached through PATH
-        # (a script, xargs, a variable) under any key is admitted by the exec interception. A copy of this tool with
-        # no admission owner beside it (a bare bin/fm-duration.py) runs its command as the base did.
-        if (ROOT / 'bin/fm-cpu-pass.py').exists() or args.pipeline_admitted or any('no-mistakes' in part for part in command):
-            fresh_pipeline = pipeline_route(args, command)
-        if fresh_pipeline and not args.pipeline_admitted:
-            # Admission precedes run(), its progress clock and samples.
-            # The existing pool owns priority, native observations and the short
-            # start lock with its pending reservations; reattachments never requeue.
-            extra = ['--max-silent-seconds', f'{args.max_silent_seconds:g}'] if args.max_silent_seconds is not None else []
-            os.execv(sys.executable, [sys.executable, str(ROOT / 'bin/fm-cpu-pass.py'),
-                'pipeline-start', '--priority', args.pipeline_priority, '--',
-                sys.executable, str(Path(__file__).resolve()), 'run', '--pipeline-admitted',
-                '--pipeline-priority', args.pipeline_priority, *extra, args.key, '--'] + command)
         try:
             admission = admit(args.key, 2, None, f'fm-duration run {args.key}', share=True, kind='run')
         except ValueError as error:

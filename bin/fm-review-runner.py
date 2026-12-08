@@ -3,8 +3,8 @@
 
 Usage, the lane's argv: fm-review-runner.py <review-dir> <pr-url> <head> <diff-file> <repo-root> <model>
 
-This is the tracked default runner the lane uses when neither FM_REVIEW_RUNNER nor config/review-runner
-names another. FM_HOME names the home, and FM_CONFIG_OVERRIDE its config directory, as the lane passes them.
+This is the tracked runner a home opts in to by naming its absolute path in FM_REVIEW_RUNNER or
+config/review-runner; the lane never runs it unasked. FM_HOME names the home, and FM_CONFIG_OVERRIDE its config directory, as the lane passes them.
 
 The reader's harness and effort come from the model's entry in the one rule of config/crew-dispatch.json
 whose `when` starts with "Isolated independent quality review", its `use` entries and then its `fallback`
