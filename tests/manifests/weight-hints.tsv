@@ -420,7 +420,6 @@ portable-serial	tests/fm-tmux-agent-liveness.test.sh	5161
 portable-serial	tests/fm-tool-update-check.test.sh	20060
 portable-serial	tests/fm-trace-context-lib.test.sh	1147
 portable-serial	tests/fm-trace-context-spawn.test.sh	125252
-portable-serial	tests/fm-turnend-ask.test.sh	8243
 portable-serial	tests/fm-turnend-foreign-owner-arm-fix.test.sh	6851
 portable-serial	tests/fm-turnend-guard.test.sh	61599
 portable-serial	tests/fm-typesafe-health.test.sh	6669
