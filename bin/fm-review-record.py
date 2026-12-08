@@ -1610,6 +1610,12 @@ def main():
             command.add_argument("--base", required=True)
         if name == "review":
             command.add_argument("--covered-groups", help='JSON list of groups read, or ["all"]; defaults to author-groups keys')
+            command.add_argument("--dod-grades-verified", action="store_true",
+                                 help="assert that every mandatory Definition Of Done criterion was graded Passed")
+            command.add_argument("--skill-receipt-sha256",
+                                 help="64-hex sha256 digest of the verified session-record.jsonl skill receipt")
+            command.add_argument("--repair-lane", action="store_true",
+                                 help="exempt a gate-removal repair-lane PASS from DoD-grade and skill-receipt flags")
             for flag in ("verdict", "reader-model", "author-groups", "report", *(t.replace("_", "-") for t in TRIGGERS)):
                 command.add_argument("--" + flag, required=True)
         if name == "captain-word":
@@ -1646,6 +1652,19 @@ def main():
                     row["covered_groups"] = json.loads(args.covered_groups)
                 except ValueError as exc:
                     raise RecordError("covered_groups must be a JSON list of commit groups read") from exc
+            if args.skill_receipt_sha256 is not None:
+                if not re.fullmatch(r"[0-9a-fA-F]{64}", args.skill_receipt_sha256):
+                    raise RecordError("skill_receipt_sha256 must be a 64-hex sha256 digest")
+                row["skill_receipt_sha256"] = args.skill_receipt_sha256.lower()
+            if args.verdict == "PASS":
+                if args.repair_lane:
+                    row["repair_lane"] = True
+                else:
+                    if not args.dod_grades_verified:
+                        raise RecordError("PASS review requires --dod-grades-verified (or --repair-lane for a gate-removal PR)")
+                    if "skill_receipt_sha256" not in row:
+                        raise RecordError("PASS review requires --skill-receipt-sha256 with a 64-hex sha256 digest (or --repair-lane for a gate-removal PR)")
+                    row["dod_grades_verified"] = True
         elif args.command == "captain-word":
             row.update(head=args.head, words=args.words)
         write = args.command in ("review", "captain-word")

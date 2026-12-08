@@ -47,11 +47,15 @@ make_case() {  # <name> [ship author model]
 record_review() {  # <case_dir> <head> <verdict> <reader> <authors-json> [extra flags...]
   local case_dir=$1 head=$2 verdict=$3 reader=$4 authors=$5
   shift 5
+  local -a extra=()
+  if [ "$verdict" = PASS ]; then
+    extra=(--dod-grades-verified --skill-receipt-sha256 "1111111111111111111111111111111111111111111111111111111111111111")
+  fi
   printf 'VERDICT: %s head=%s\nIndependent reader evidence.\n' "$verdict" "$head" > "$case_dir/report.md"
   FM_HOME="$case_dir/home" "$RECORD" review --pr "$URL" --head "$head" --verdict "$verdict" \
     --reader-model "$reader" --author-groups "$authors" \
     --loosens-deny-allow-list no --widens-guard no --customer-data-billing-spend no \
-    --report "$case_dir/report.md" "$@"
+    --report "$case_dir/report.md" ${extra[@]+"${extra[@]}"} "$@"
 }
 
 record_word() {  # <case_dir> <head> <words>
@@ -1367,7 +1371,52 @@ test_carry_over_refuses_after_a_rewrite_was_itself_read() {
   pass "once a same-tree rewrite is itself read, updates of either sibling refuse until a reviewed head builds on both"
 }
 
+test_pass_requires_dod_grades_and_skill_receipt_or_repair_lane() {
+  local case_dir out rc=0 ledger
+  case_dir=$(make_case pass-bypass-closure)
+  ledger="$case_dir/home/state/review-records.jsonl"
+  printf 'VERDICT: PASS head=%s\nManual bypass attempt.\n' "$HEAD1" > "$case_dir/report.md"
+
+  out=$(FM_HOME="$case_dir/home" "$RECORD" review --pr "$URL" --head "$HEAD1" --verdict PASS \
+    --reader-model claude-sonnet-5-5 --author-groups '{"ship":["gpt-5.1"]}' \
+    --loosens-deny-allow-list no --widens-guard no --customer-data-billing-spend no \
+    --report "$case_dir/report.md" 2>&1) || rc=$?
+  [ "$rc" -eq 2 ] || fail "PASS without --dod-grades-verified must exit 2, got $rc: $out"
+  assert_contains "$out" "--dod-grades-verified" "missing --dod-grades-verified error"
+  [ ! -e "$ledger" ] || fail "refused PASS must not create review-records.jsonl"
+
+  rc=0
+  out=$(FM_HOME="$case_dir/home" "$RECORD" review --pr "$URL" --head "$HEAD1" --verdict PASS \
+    --reader-model claude-sonnet-5-5 --author-groups '{"ship":["gpt-5.1"]}' \
+    --loosens-deny-allow-list no --widens-guard no --customer-data-billing-spend no \
+    --dod-grades-verified --report "$case_dir/report.md" 2>&1) || rc=$?
+  [ "$rc" -eq 2 ] || fail "PASS without --skill-receipt-sha256 must exit 2, got $rc: $out"
+  assert_contains "$out" "--skill-receipt-sha256" "missing --skill-receipt-sha256 error"
+  [ ! -e "$ledger" ] || fail "refused PASS without receipt must not create review-records.jsonl"
+
+  rc=0
+  out=$(FM_HOME="$case_dir/home" "$RECORD" review --pr "$URL" --head "$HEAD1" --verdict PASS \
+    --reader-model claude-sonnet-5-5 --author-groups '{"ship":["gpt-5.1"]}' \
+    --loosens-deny-allow-list no --widens-guard no --customer-data-billing-spend no \
+    --dod-grades-verified --skill-receipt-sha256 "not-a-sha" --report "$case_dir/report.md" 2>&1) || rc=$?
+  [ "$rc" -eq 2 ] || fail "PASS with malformed --skill-receipt-sha256 must exit 2, got $rc: $out"
+
+  FM_HOME="$case_dir/home" "$RECORD" review --pr "$URL" --head "$HEAD1" --verdict PASS \
+    --reader-model claude-sonnet-5-5 --author-groups '{"ship":["gpt-5.1"]}' \
+    --loosens-deny-allow-list no --widens-guard no --customer-data-billing-spend no \
+    --repair-lane --report "$case_dir/report.md" >/dev/null || fail "--repair-lane PASS should succeed"
+
+  printf 'VERDICT: FAIL head=%s\nMissing criterion.\n' "$HEAD1" > "$case_dir/fail-report.md"
+  FM_HOME="$case_dir/home" "$RECORD" review --pr "$URL" --head "$HEAD1" --verdict FAIL \
+    --reader-model claude-sonnet-5-5 --author-groups '{"ship":["gpt-5.1"]}' \
+    --loosens-deny-allow-list no --widens-guard no --customer-data-billing-spend no \
+    --report "$case_dir/fail-report.md" >/dev/null || fail "FAIL should record without --dod-grades-verified"
+
+  pass "PASS review requires --dod-grades-verified and --skill-receipt-sha256 (or --repair-lane)"
+}
+
 fm_test_run_cases \
+  test_pass_requires_dod_grades_and_skill_receipt_or_repair_lane \
   test_carry_over_ignores_global_config_and_global_attributes \
   test_carry_over_scratch_lives_beside_the_review_records \
   test_carry_over_sweeps_dead_pid_scratch_and_keeps_live_scratch \
