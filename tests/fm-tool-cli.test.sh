@@ -141,6 +141,7 @@ test_verify_assets_checks_only_exact_pins_in_mixed_registry() {
   local w out rc other
   w=$(fm_tool_test_world verify-mixed)
   fm_tool_publish "$w" shellcheck 5.0.0 shellcheck tar.xz 'shellcheck-v{version}/shellcheck'
+  fm_tool_publish "$w" herdr 0.7.4 herdr raw -
   for other in $(fm_tool_platforms); do
     [ "$other" != "$PLATFORM" ] || continue
     awk -F '\t' -v OFS='\t' -v p="$PLATFORM" -v o="$other" '$1 == "asset" && $3 == p { $3 = o; print }' \
@@ -149,12 +150,18 @@ test_verify_assets_checks_only_exact_pins_in_mixed_registry() {
   # Non-exact rows carry no asset rows and must not break verify-assets.
   {
     cat "$w/other-platforms"
-    printf 'tool\ttreehouse\tfloor\t3.1.7-fm.8759019\tMrGTV-love/treehouse\t--version\t-\n'
+    printf 'tool\therdr-presentation\tfloor\t0.8.0\togulcancelik/herdr\t--version\therdr\n'
+    printf 'tool\ttreehouse-lease\tfloor\t3.1.7-fm\t-\t--version\tv\n'
     printf 'tool\tpi-coding-agent\tnpm\t0.67.68\t@earendil-works/pi-coding-agent\t--version\t-\n'
     printf 'tool\tjq\tverified\t1.7.1\tjqlang/jq\t--version\t-\n'
   } >> "$w/fm-tools.tsv"
   out=$(fm_tool_in "$w" "$TOOL" verify-assets 2>&1) || fail "verify-assets failed on mixed registry: $out"
-  assert_contains "$out" "4 verified, 0 failed" "verify-assets did not check only exact pins"
+  assert_contains "$out" "8 verified, 0 failed" "verify-assets did not check only exact pins (including raw)"
+  # path on a floor row fails naming the tool and its kind.
+  rc=0
+  out=$(fm_tool_in "$w" "$TOOL" path herdr-presentation 2>&1) || rc=$?
+  [ "$rc" -ne 0 ] || fail "path accepted floor row herdr-presentation: $out"
+  assert_contains "$out" "tool 'herdr-presentation' has kind 'floor'" "floor path refusal did not name tool and kind"
   # Removing one exact platform asset must still fail in the mixed registry.
   awk -F '\t' '!($1 == "asset" && $2 == "shellcheck" && $3 == "linux-aarch64")' \
     "$w/fm-tools.tsv" > "$w/t" && mv "$w/t" "$w/fm-tools.tsv"
@@ -162,8 +169,8 @@ test_verify_assets_checks_only_exact_pins_in_mixed_registry() {
   out=$(fm_tool_in "$w" "$TOOL" verify-assets 2>&1) || rc=$?
   [ "$rc" -eq 1 ] || fail "verify-assets accepted a missing exact asset in a mixed registry (rc $rc): $out"
   assert_contains "$out" "shellcheck 5.0.0 linux-aarch64: FAILED" "missing exact asset was not reported"
-  assert_contains "$out" "3 verified, 1 failed" "missing exact asset failure count was wrong"
-  pass "verify-assets ignores floor/npm/verified rows while still rejecting missing or invalid exact assets"
+  assert_contains "$out" "7 verified, 1 failed" "missing exact asset failure count was wrong"
+  pass "verify-assets ignores floor/npm/verified rows while verifying exact archive+raw pins and rejecting missing exact assets"
 }
 
 test_latest_reports_statuses_tsv_semver_and_npm() {

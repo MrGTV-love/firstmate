@@ -2,6 +2,7 @@
 # Behavioral coverage for the visible startup-memory budget, its safe parser,
 # accounting command, primary-to-secondmate convergence, and exact reread bytes.
 set -u
+unset FM_TASKS_AXI_BIN
 
 # shellcheck source=tests/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"

@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
+unset FM_TASKS_AXI_BIN
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
-for tool in herdr jq python3 lsof tasks-axi; do
-  command -v "$tool" >/dev/null || { echo "skip: $tool not found"; exit 0; }
-done
 # shellcheck source=tests/herdr-test-safety.sh
 . "$ROOT/tests/herdr-test-safety.sh"
+REAL_HERDR=$(fm_test_herdr_bin 2>/dev/null) || { echo "skip: herdr not found"; exit 0; }
+for tool in jq python3 lsof tasks-axi; do
+  command -v "$tool" >/dev/null || { echo "skip: $tool not found"; exit 0; }
+done
 herdr_forget_inherited_pane
 HERDR_LAB_HELPER=${HERDR_LAB_HELPER:-$ROOT/bin/fm-herdr-lab.sh}
 LAB_HOME_HELPER=${LAB_HOME_HELPER:-$ROOT/bin/fm-lab-home.sh}
@@ -22,7 +24,7 @@ HERDR_ORIGINAL_PATH=$PATH
 HERDR_LAB_SESSION=$("$HERDR_LAB_HELPER" name recovery-lock)
 RECOVERY="$HERDR_LAB_SESSION-recovery"
 FRESH="$HERDR_LAB_SESSION-fresh"
-export HERDR_LAB_HELPER HERDR_LAB_SESSION HERDR_ORIGINAL_PATH TEST_DIR
+export HERDR_LAB_HELPER HERDR_LAB_SESSION HERDR_ORIGINAL_PATH TEST_DIR REAL_HERDR
 export HERDR_SESSION=$HERDR_LAB_SESSION
 LANES='primary bravo fresh abort late doomed owned-conclude owned-reap wrong-conclude wrong-reap recover-conclude recover-reap abort-conclude abort-reap fresh-conclude fresh-reap forced-parent forced-nested forced-child recover-forced abort-forced fresh-forced'
 PRIMARY_PID='' BRAVO_PID='' FRESH_PID='' ABORT_PID='' DOOMED_PID='' TEARDOWN_PID='' LAB_READY=0
@@ -40,7 +42,7 @@ cleanup() {
     wait "$pid" 2>/dev/null || true
   done
   if [ "$LAB_READY" = 1 ]; then
-    PATH="$HERDR_ORIGINAL_PATH" "$HERDR_LAB_HELPER" teardown "$HERDR_LAB_SESSION" || rc=1
+    FM_HERDR_BIN="$REAL_HERDR" PATH="$HERDR_ORIGINAL_PATH" "$HERDR_LAB_HELPER" teardown "$HERDR_LAB_SESSION" || rc=1
   fi
   for lane in primary bravo; do
     [ ! -f "$TEST_DIR/home-$lane/.fm-lab-home" ] || "$LAB_HOME_HELPER" teardown "$TEST_DIR/home-$lane" || rc=1
@@ -51,7 +53,7 @@ cleanup() {
 }
 trap cleanup EXIT
 fail() { echo "not ok - $*" >&2; exit 1; }
-lab() { PATH="$HERDR_ORIGINAL_PATH" "$HERDR_LAB_HELPER" run "$HERDR_LAB_SESSION" "$@"; }
+lab() { FM_HERDR_BIN="$REAL_HERDR" PATH="$HERDR_ORIGINAL_PATH" "$HERDR_LAB_HELPER" run "$HERDR_LAB_SESSION" "$@"; }
 for lane in primary bravo; do
   "$LAB_HOME_HELPER" create "$TEST_DIR/home-$lane" >/dev/null
 done
@@ -99,7 +101,7 @@ for arg in "$@"; do
     # Recognize only the exact submitted/literal allocation forms. A miss
     # refuses before any real command reaches a pane or the shared allocator.
     [ "$#" = 4 ] && [ "$1" = pane ] && { [ "$2" = run ] || [ "$2" = send-text ]; } && [ "$4" = 'treehouse get' ] || exit 1
-    cwd=$(PATH="$HERDR_ORIGINAL_PATH" "$HERDR_LAB_HELPER" run "$HERDR_LAB_SESSION" pane get "$3" | jq -r '.result.pane.foreground_cwd')
+    cwd=$(FM_HERDR_BIN="$REAL_HERDR" PATH="$HERDR_ORIGINAL_PATH" "$HERDR_LAB_HELPER" run "$HERDR_LAB_SESSION" pane get "$3" | jq -r '.result.pane.foreground_cwd')
     case "$cwd" in
       "$TEST_DIR"/project-*) lane=${cwd#"$TEST_DIR"/project-} ;;
       *) exit 1 ;;
@@ -125,7 +127,7 @@ case "${1:-} ${2:-}" in
     printf '%s\t%s\n' "$owner" "$*" >> "$TEST_DIR/mutation-owners"
     ;;
 esac
-exec env PATH="$HERDR_ORIGINAL_PATH" "$HERDR_LAB_HELPER" run "$HERDR_LAB_SESSION" "$@"
+exec env FM_HERDR_BIN="$REAL_HERDR" PATH="$HERDR_ORIGINAL_PATH" "$HERDR_LAB_HELPER" run "$HERDR_LAB_SESSION" "$@"
 WRAPPER
 chmod +x "$TEST_DIR/fakebin/herdr"
 mkdir "$TEST_DIR/treehouse-pool"
@@ -136,6 +138,34 @@ set -euo pipefail
 # generated copies are plain folders, so the folder named here (empty) holds
 # none of them and a fresh spawn may use one as an ordinary copy.
 [ "$*" != pool-dir ] || { printf '%s\n' "$TEST_DIR/treehouse-pool"; exit 0; }
+if [ "${1:-}" = get ]; then
+  shift
+  leased=0
+  for a in "$@"; do
+    case "$a" in
+      --help|-h)
+        printf 'Usage:\n  treehouse get [flags]\nFlags:\n  --lease\n  --lease-holder string\n'
+        exit 0
+        ;;
+      --lease) leased=1 ;;
+    esac
+  done
+  [ "$leased" = 1 ] || exit 1
+  cwd=$(pwd -P)
+  case "$cwd" in
+    "$TEST_DIR"/project-*) lane=${cwd#"$TEST_DIR"/project-} ;;
+    *) exit 1 ;;
+  esac
+  case " $LANES " in *" $lane "*) ;; *) exit 1 ;; esac
+  [ -d "$TEST_DIR/copy-$lane/.git" ] || exit 1
+  touch "$TEST_DIR/$lane-at-allocation"
+  if [ -e "$TEST_DIR/hold-$lane" ]; then
+    while [ ! -e "$TEST_DIR/release-$lane" ]; do sleep 0.1; done
+  fi
+  [ ! -e "$TEST_DIR/fail-$lane" ] || exit 1
+  printf '%s\n' "$TEST_DIR/copy-$lane"
+  exit 0
+fi
 # Accept only an exact generated-copy return from its generated project. Any
 # other form refuses; nothing here reaches the shared allocator.
 [ "$#" = 3 ] && [ "$1" = return ] && [ "$2" = --force ] || exit 1
@@ -240,6 +270,8 @@ WRAPPER
 chmod +x "$TEST_DIR/teardownbin/no-mistakes" "$TEST_DIR/fakebin/lsof"
 : > "$TEST_DIR/inventory-pids"
 export PATH="$TEST_DIR/teardownbin:$TEST_DIR/fakebin:$PATH" LANES
+export FM_HERDR_BIN="$TEST_DIR/fakebin/herdr"
+unset FM_TREEHOUSE_BIN
 # Prove allocation interception against the actual adapter forms before a
 # real session exists. The probe helper has no Herdr or Treehouse invocation.
 cat > "$TEST_DIR/probe" <<'PROBE'
@@ -359,7 +391,7 @@ wait "$OFFLINE_OWNED_PID" 2>/dev/null || true
 kill -0 "$UNRELATED_PID" || fail "offline reaper touched the unrelated process"
 echo 'ok - offline executable inventory and reaper remove only generated owned processes before Herdr provisioning'
 LAB_READY=1
-PATH="$HERDR_ORIGINAL_PATH" "$HERDR_LAB_HELPER" provision "$HERDR_LAB_SESSION"
+FM_HERDR_BIN="$REAL_HERDR" PATH="$HERDR_ORIGINAL_PATH" "$HERDR_LAB_HELPER" provision "$HERDR_LAB_SESSION"
 echo "# herdr $(lab status --json | jq -r '.server.version') recovery custody lab"
 TEST_SESSION_LOCK=$(fm_backend_herdr_presentation_session_lock_path "$HERDR_LAB_SESSION")
 export TEST_SESSION_LOCK
@@ -441,8 +473,8 @@ EOF
 done
 write_brief "$TEST_DIR/home-primary" "$FRESH-primary"
 write_brief "$TEST_DIR/home-bravo" "$FRESH-bravo"
-PATH="$HERDR_ORIGINAL_PATH" "$HERDR_LAB_HELPER" stop "$HERDR_LAB_SESSION" >/dev/null
-PATH="$HERDR_ORIGINAL_PATH" "$HERDR_LAB_HELPER" provision "$HERDR_LAB_SESSION"
+FM_HERDR_BIN="$REAL_HERDR" PATH="$HERDR_ORIGINAL_PATH" "$HERDR_LAB_HELPER" stop "$HERDR_LAB_SESSION" >/dev/null
+FM_HERDR_BIN="$REAL_HERDR" PATH="$HERDR_ORIGINAL_PATH" "$HERDR_LAB_HELPER" provision "$HERDR_LAB_SESSION"
 FOCUS=$(fm_backend_herdr_projection_focus_snapshot "$HERDR_LAB_SESSION")
 : > "$TEST_DIR/mutation-owners"
 spawn() { # <home> <task-id> <lane>

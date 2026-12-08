@@ -1342,18 +1342,27 @@ SH
 }
 
 test_a_held_close_in_a_superseded_pool_folder_refuses_without_lease_path() {
-  local rc
+  local rc want_ver
+  want_ver=$("$ROOT/bin/fm-tool.sh" version treehouse-lease)
   held_superseded_case held-superseded-no-path misdirected no-lease-path
   run_foreign_teardown rc
   expect_code 1 "$rc" "held-superseded-no-path: a held close must refuse when the slot cannot be leased by its path: $(cat "$FOREIGN_CASE/stderr")"
-  assert_grep "needs treehouse v3.1.7-fm or later (treehouse lease --path)" "$FOREIGN_CASE/stderr" \
+  assert_grep "needs treehouse v$want_ver or later (treehouse lease --path)" "$FOREIGN_CASE/stderr" \
     "held-superseded-no-path: the refusal did not name the treehouse build it needs"
   assert_grep "nothing was removed" "$FOREIGN_CASE/stderr" "held-superseded-no-path: the refusal did not say nothing was removed"
   assert_present "$FOREIGN_CASE/state/task-x1.meta" "held-superseded-no-path: the task record was removed"
   assert_absent "$FOREIGN_CASE/lease.log" "held-superseded-no-path: the refusal leased a slot"
   assert_absent "$FOREIGN_CASE/data/held-foreign-copies.log" "held-superseded-no-path: a refused close wrote a held-copy record"
   held_assert_untouched "held-superseded-no-path" "$FOREIGN_CASE" "$FOREIGN_COPY"
-  pass "a held close in a superseded pool folder refuses with the treehouse build it needs when lease --path is missing, and changes nothing"
+  # Moving treehouse-lease in a private registry moves the refusal version string.
+  awk -F '\t' -v OFS='\t' '$1 == "tool" && $2 == "treehouse-lease" { $4 = "9.9.9-fm" } { print }' \
+    "$ROOT/bin/fm-tools.tsv" > "$FOREIGN_CASE/custom-tools.tsv"
+  FM_TOOLS_FILE="$FOREIGN_CASE/custom-tools.tsv" run_foreign_teardown rc
+  expect_code 1 "$rc" "held-superseded-no-path (custom floor): expected refusal"
+  assert_grep "needs treehouse v9.9.9-fm or later (treehouse lease --path)" "$FOREIGN_CASE/stderr" \
+    "held-superseded-no-path: refusal did not read treehouse-lease from FM_TOOLS_FILE"
+  assert_present "$FOREIGN_CASE/state/task-x1.meta" "held-superseded-no-path (custom floor): task record was removed"
+  pass "a held close in a superseded pool folder refuses with the registry treehouse-lease build when lease --path is missing, and changes nothing"
 }
 
 test_a_refused_held_close_releases_no_misdirected_lease() {

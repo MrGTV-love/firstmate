@@ -3,6 +3,7 @@
 # backend regressions for captain-held tasks.
 # Shared definitions and fixture setup live in fm-captain-hold-lifecycle-helpers.sh.
 set -u
+unset FM_TASKS_AXI_BIN
 
 # shellcheck source=tests/fm-captain-hold-lifecycle-helpers.sh
 . "$(dirname "${BASH_SOURCE[0]}")/fm-captain-hold-lifecycle-helpers.sh"

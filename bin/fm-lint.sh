@@ -638,20 +638,103 @@ fm_lint_run_workflows() {
 }
 
 # Pinned tool versions live only in bin/fm-tools.tsv. Two repo checks keep it
-# that way. A line under bin/ or .github/ that names an exact-pinned tool beside
-# any N.N.N literal, a sentence-ending one included, fails, so a stale pin fails
-# as well as a copied current one;
-# tests/ (deliberate mismatch fixtures) and docs/ (dated records) are out of
-# that scope. Any tracked reference to a retired pin owner the registry lists
-# (a deleted installer) fails everywhere.
+# that way. A line under bin/ or .github/ whose content attributes a SemVer
+# N.N.N literal (not a 4-part number) to a registered tool (by tool ID, npm
+# package name, or alias such as tsc) - either via an identifier assignment or
+# via direct tool-to-version phrasing without an intervening unrelated token -
+# fails, so a stale pin fails as well as a copied current one; filenames never
+# contribute a tool match, GitHub Action SHA pins are skipped, and tests/
+# (deliberate mismatch fixtures) and docs/ (dated records) are out of that
+# scope. Any tracked reference to a retired pin owner the registry lists fails
+# everywhere except historical logs under docs/verification/.
 fm_lint_pin_literals() {
   [ "$EXPLICIT_PATHS" -eq 0 ] || return 0
-  local ids findings rc=0 path
-  ids=$(fm_tool_ids exact | paste -sd '|' -)
-  if [ -n "$ids" ]; then
-    findings=$(grep -rnIiE "($ids)" bin .github 2>/dev/null \
-      | grep -v '^bin/fm-tools\.tsv:' \
-      | grep -E '(^|[^0-9.])[0-9]+\.[0-9]+\.[0-9]+([^0-9.]|$|\.([^0-9]|$))') || true
+  local tools_file findings rc=0 path
+  tools_file=$(fm_tools_file)
+  if [ -r "$tools_file" ]; then
+    findings=$(python3 - "$tools_file" <<'PY'
+import os
+import re
+import sys
+
+tools_file = sys.argv[1]
+tokens = set()
+with open(tools_file, encoding="utf-8") as fh:
+    for raw_line in fh:
+        line = raw_line.rstrip("\r\n")
+        if not line or line.lstrip().startswith("#"):
+            continue
+        fields = line.split("\t")
+        if len(fields) < 7 or fields[0] != "tool":
+            continue
+        tid, kind, pkg = fields[1], fields[2], fields[4]
+        tokens.add(re.escape(tid).replace(r"\-", r"[-_]"))
+        if kind == "npm" and pkg and pkg != "-":
+            tokens.add(re.escape(pkg))
+            if pkg.startswith("@") and "/" in pkg:
+                unscoped = pkg.split("/", 1)[1]
+                if "-" in unscoped:
+                    tokens.add(re.escape(unscoped).replace(r"\-", r"[-_]"))
+        if tid == "typescript":
+            tokens.add("tsc")
+
+if not tokens:
+    sys.exit(0)
+
+# Longest first so compound ids and scoped package names match before base ids.
+tool_alt = "|".join(sorted(tokens, key=len, reverse=True))
+
+# SemVer N.N.N (optional leading v and prerelease), rejecting 4-part numbers like 1.2.3.4
+# while still matching sentence-ending versions like "0.12.0.".
+ver = r"(?<![0-9.])v?[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9]+(?:\.[A-Za-z0-9-]+)*)?(?![0-9]|\.[0-9])"
+
+# Form 1: identifier assignment/declaration carrying a tool segment.
+assign_re = re.compile(
+    rf"(?<![A-Za-z0-9_-])"
+    rf"(?:[A-Za-z0-9_]+[_-])?(?:{tool_alt})(?:[_-][A-Za-z0-9_]+)*"
+    rf"\s*(?:=|:)\s*"
+    rf"[\"']?(?:\$\{{[^}}]*:-)?[\"']?{ver}",
+    re.IGNORECASE,
+)
+
+# Form 2: standalone tool token followed directly by optional qualifier words /
+# punctuation separators and a version, with no other tool or unrelated word
+# intervening.
+qual = r"(?:v|pin|pins|pinned|version|ver|floor|min|minimum|supported|release|binary|cli|or|is)"
+sep = r"(?:[\s=:@><()\"'\x60]+|>=|<=)"
+direct_re = re.compile(
+    rf"(?<![A-Za-z0-9_])(?:{tool_alt})(?![A-Za-z0-9_])"
+    rf"(?:{sep}+{qual})*{sep}+{ver}",
+    re.IGNORECASE,
+)
+
+uses_sha_re = re.compile(r"^\s*-?\s*uses:\s*.*@[0-9a-f]{40}\b", re.IGNORECASE)
+skip_dirs = {".git", "__pycache__", "node_modules"}
+
+for root_dir in ("bin", ".github"):
+    if not os.path.isdir(root_dir):
+        continue
+    for dirpath, dirnames, filenames in os.walk(root_dir):
+        dirnames[:] = sorted(d for d in dirnames if d not in skip_dirs)
+        for fname in sorted(filenames):
+            rel = os.path.join(dirpath, fname).replace(os.sep, "/")
+            if rel == "bin/fm-tools.tsv":
+                continue
+            try:
+                with open(rel, "rb") as fh:
+                    raw = fh.read()
+            except OSError:
+                continue
+            if b"\x00" in raw:
+                continue
+            text = raw.decode("utf-8", errors="replace")
+            for lineno, line in enumerate(text.splitlines(), 1):
+                if uses_sha_re.match(line):
+                    continue
+                if assign_re.search(line) or direct_re.search(line):
+                    print(f"{rel}:{lineno}:{line}")
+PY
+    ) || rc=1
     if [ -n "$findings" ]; then
       printf 'fm-lint.sh: a pinned tool version is written outside bin/fm-tools.tsv; read it with bin/fm-tool.sh version <id> instead:\n%s\n' \
         "$findings" >&2
@@ -666,7 +749,8 @@ fm_lint_pin_literals() {
     fi
     # Match the file name, so a sibling-relative spelling such as
     # "$SELF_DIR/<name>" is caught as well as the repository path.
-    findings=$(git grep -nF -e "${path##*/}" -- . ':!bin/fm-tools.tsv' 2>/dev/null) || true
+    # Historical verification logs under docs/verification/ are exempt.
+    findings=$(git grep -nF -e "${path##*/}" -- . ':!bin/fm-tools.tsv' ':!docs/verification/' 2>/dev/null) || true
     [ -n "$findings" ] || continue
     printf 'fm-lint.sh: %s was retired; pinned tools resolve through bin/fm-tool.sh path <id>:\n%s\n' \
       "$path" "$findings" >&2
@@ -1276,8 +1360,6 @@ bin/fm-idle-reap-lib.sh	20114
 bin/fm-idle-session-reap.sh	23416
 bin/fm-inactive-reconcile.sh	31391
 bin/fm-inbox.sh	9488
-bin/fm-install-herdr.sh	166
-bin/fm-install-treehouse.sh	166
 bin/fm-jev-guard-hook.sh	116
 bin/fm-kimi-turnend-hook.sh	165
 bin/fm-lab-home.sh	8234
@@ -1556,6 +1638,7 @@ tests/fm-harness-adapter-references.test.sh	668
 tests/fm-harness-liveness-drift-live-e2e.test.sh	868
 tests/fm-harness-precedence.test.sh	1270
 tests/fm-herdr-attached-viewer-live-e2e.test.sh	917
+tests/fm-herdr-ci-lane.test.sh	500
 tests/fm-herdr-lab.test.sh	1418
 tests/fm-herdr-pi-stale-registration-live-e2e.test.sh	869
 tests/fm-herdr-session-cleanup-e2e.test.sh	215

@@ -47,14 +47,18 @@ export LAB_HELPER LAB_SESSION ORIGINAL_PATH FOCUS_SWITCH_CONTROL
 cleanup() {
   local status=$?
   env PATH="$ORIGINAL_PATH" "$LAB_HELPER" viewer stop "$LAB_SESSION" >/dev/null 2>&1 || status=1
-  env PATH="$ORIGINAL_PATH" "$LAB_HELPER" teardown "$LAB_SESSION" || status=1
+  REAL_HERDR=$(fm_test_herdr_bin)
+  export REAL_HERDR
+  env FM_HERDR_BIN="$REAL_HERDR" PATH="$ORIGINAL_PATH" "$LAB_HELPER" teardown "$LAB_SESSION" || status=1
   fm_test_cleanup
   exit "$status"
 }
 trap cleanup EXIT
-"$LAB_HELPER" provision "$LAB_SESSION" || fail "could not provision the isolated Herdr lab"
+REAL_HERDR=$(fm_test_herdr_bin)
+export REAL_HERDR
+FM_HERDR_BIN="$REAL_HERDR" "$LAB_HELPER" provision "$LAB_SESSION" || fail "could not provision the isolated Herdr lab"
 
-lab() { env PATH="$ORIGINAL_PATH" "$LAB_HELPER" run "$LAB_SESSION" "$@"; }
+lab() { env FM_HERDR_BIN="$REAL_HERDR" PATH="$ORIGINAL_PATH" "$LAB_HELPER" run "$LAB_SESSION" "$@"; }
 
 # The adapter under test calls `herdr` by name. This shim strips the trailing
 # session flag the helper will re-append, refuses any caller-supplied one, and
@@ -77,11 +81,11 @@ for arg in "$@"; do
 done
 if [ -f "$FOCUS_SWITCH_CONTROL/trigger" ] && [ "$*" = "$(cat "$FOCUS_SWITCH_CONTROL/trigger")" ]; then
   rm -f "$FOCUS_SWITCH_CONTROL/trigger"
-  env PATH="$ORIGINAL_PATH" "$LAB_HELPER" run "$LAB_SESSION" \
+  env FM_HERDR_BIN="$REAL_HERDR" PATH="$ORIGINAL_PATH" "$LAB_HELPER" run "$LAB_SESSION" \
     tab focus "$(cat "$FOCUS_SWITCH_CONTROL/tab")" >/dev/null 2>&1
   printf '%s\n' switched > "$FOCUS_SWITCH_CONTROL/done"
 fi
-exec env PATH="$ORIGINAL_PATH" "$LAB_HELPER" run "$LAB_SESSION" "$@"
+exec env FM_HERDR_BIN="$REAL_HERDR" PATH="$ORIGINAL_PATH" "$LAB_HELPER" run "$LAB_SESSION" "$@"
 SH
 chmod +x "$FAKEBIN/herdr"
 
@@ -104,12 +108,12 @@ assert_focus_switch_fired() { # <label>
 
 # Drive one real adapter entry point with the shim on PATH.
 drive() { # <function> <argument...>
-  PATH="$FAKEBIN:$ORIGINAL_PATH" bash -c '
+  FM_HERDR_BIN="$FAKEBIN/herdr" PATH="$FAKEBIN:$ORIGINAL_PATH" bash -c '
     . "$1/bin/backends/herdr.sh"
     fm_backend_herdr_cli() {
       local session=$1
       shift
-      HERDR_SESSION="$session" herdr "$@" --session "$session"
+      HERDR_SESSION="$session" "$FM_HERDR_BIN" "$@" --session "$session"
     }
     fn=$2
     shift 2

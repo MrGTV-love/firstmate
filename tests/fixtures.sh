@@ -649,6 +649,39 @@ update() { local tmp; tmp=\$(mktemp "\$state.XXXXXX") && jq "\$@" "\$state" > "\
 case "\${1:-}" in
   status) cat "\$state" ;;
   pool-dir) mkdir -p "\$state.pool" && printf '%s\n' "\$state.pool" ;;
+  get)
+    shift
+    holder=''
+    for a in "\$@"; do
+      case "\$a" in
+        --help|-h)
+          printf 'Usage:\n  treehouse get [flags]\nFlags:\n  --lease\n  --lease-holder string\n'
+          exit 0
+          ;;
+      esac
+    done
+    while [ "\$#" -gt 0 ]; do
+      case "\$1" in
+        --lease-holder) holder=\${2:-}; shift ;;
+        --lease-holder=*) holder=\${1#--lease-holder=} ;;
+      esac
+      shift
+    done
+    n=0
+    [ -f "\$state.get-count" ] && n=\$(cat "\$state.get-count")
+    n=\$((n + 1))
+    printf '%s\n' "\$n" > "\$state.get-count"
+    [ -z "\${FM_TEST_AT_GET:-}" ] || eval "\$FM_TEST_AT_GET"
+    next=\$(jq -r '[.[] | select(.status == "available")][0].path // ""' "\$state")
+    if [ -z "\$next" ]; then
+      echo "no available worktree in fake pool" >&2
+      exit 1
+    fi
+    update --arg p "\$next" --arg h "\$holder" \
+      'map(if .path == \$p then .status = "leased" | .lease_holder = \$h | .lease_id = "lease-1" else . end)' || exit 1
+    [ -z "\${FM_TEST_PANEPATH_FILE:-}" ] || printf '%s\n' "\$next" > "\$FM_TEST_PANEPATH_FILE"
+    printf '%s\n' "\$next"
+    ;;
   lease)
     shift
     path='' holder=''

@@ -93,6 +93,10 @@ case "$url" in
     cat "$file"
     ;;
   *)
+    if [ -n "${FM_STUB_CURL_SYMLINK_TO:-}" ]; then
+      ln -s "$FM_STUB_CURL_SYMLINK_TO" "$out"
+      exit 0
+    fi
     [ -f "$FM_STUB_STORE/${url##*/}" ] || exit 22
     cp "$FM_STUB_STORE/${url##*/}" "$out"
     ;;
@@ -120,6 +124,18 @@ fm_tool_fake_binary() {
         # shellcheck disable=SC2016 # The generated script, not this one, expands $1.
         printf 'if [ "${1:-}" = -version ]; then printf "%s\\ninstalled by test\\n"; exit 0; fi\n' "$version"
         ;;
+      herdr)
+        # shellcheck disable=SC2016 # The generated script, not this one, expands $1.
+        printf 'if [ "${1:-}" = --version ]; then printf "herdr %s\\n"; exit 0; fi\n' "$version"
+        ;;
+      herdr-glued)
+        # shellcheck disable=SC2016 # The generated script, not this one, expands $1.
+        printf 'if [ "${1:-}" = --version ]; then printf "herdr%s\\n"; exit 0; fi\n' "$version"
+        ;;
+      treehouse)
+        # shellcheck disable=SC2016 # The generated script, not this one, expands $1.
+        printf 'if [ "${1:-}" = --version ]; then printf "v%s\\n"; exit 0; fi\n' "$version"
+        ;;
     esac
     printf 'printf "%%s\\n" "$*" >> %q\n' "$marks/calls"
     printf 'exit 0\n'
@@ -134,23 +150,34 @@ fm_tool_fake_binary() {
 fm_tool_publish() {
   local world=$1 id=$2 version=$3 style=$4 format=$5 member_t=$6
   local archive_override=${7:-} binary_override=${8:-} probe_args=${9:-} probe_prefix=${10:-}
-  local member name build archive_sha binary_sha
+  local member name build archive_sha binary_sha bin_file
   member=${member_t//\{version\}/$version}
   build="$world/build-$id-$version"
   rm -rf "$build"
   mkdir -p "$build"
-  fm_tool_fake_binary "$build/$member" "$version" "$style" "$world/marks"
-  binary_sha=$(fm_tool_sha256 "$build/$member")
-  printf 'not part of the pin\n' > "$build/unrelated-member"
-  name="$id-v{version}.$PLATFORM.$format"
-  case "$format" in
-    tar.xz) (cd "$build" && tar -cJf "$world/store/${name//\{version\}/$version}" "$member" unrelated-member) ;;
-    tar.gz) (cd "$build" && tar -czf "$world/store/${name//\{version\}/$version}" "$member" unrelated-member) ;;
-  esac || fail "could not build the $format fixture archive"
-  archive_sha=$(fm_tool_sha256 "$world/store/${name//\{version\}/$version}")
+  if [ "$format" = raw ]; then
+    bin_file="$build/$id"
+    fm_tool_fake_binary "$bin_file" "$version" "$style" "$world/marks"
+    binary_sha=$(fm_tool_sha256 "$bin_file")
+    name="$id-$PLATFORM"
+    cp "$bin_file" "$world/store/$name"
+    archive_sha=$binary_sha
+  else
+    fm_tool_fake_binary "$build/$member" "$version" "$style" "$world/marks"
+    binary_sha=$(fm_tool_sha256 "$build/$member")
+    printf 'not part of the pin\n' > "$build/unrelated-member"
+    name="$id-v{version}.$PLATFORM.$format"
+    case "$format" in
+      tar.xz) (cd "$build" && tar -cJf "$world/store/${name//\{version\}/$version}" "$member" unrelated-member) ;;
+      tar.gz) (cd "$build" && tar -czf "$world/store/${name//\{version\}/$version}" "$member" unrelated-member) ;;
+    esac || fail "could not build the $format fixture archive"
+    archive_sha=$(fm_tool_sha256 "$world/store/${name//\{version\}/$version}")
+  fi
   if [ -z "$probe_args" ]; then
     case "$style" in
       shellcheck) probe_args=--version probe_prefix=version: ;;
+      herdr|herdr-glued) probe_args=--version probe_prefix=herdr ;;
+      treehouse) probe_args=--version probe_prefix=v ;;
       *) probe_args=-version probe_prefix=- ;;
     esac
   fi
