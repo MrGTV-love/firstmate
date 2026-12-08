@@ -345,24 +345,16 @@ start_inside() {  # <dir> <pidfile-or-empty>
 # launcher ends when its child ends, and the pane stays open, an idle shell.
 PANE_CHILD=
 start_pane() {  # <dir> <command...>
-  local dir=$1 pid launcher
+  local dir=$1 pid
   shift
-  if [ ! -e "$W/th/get" ]; then
-    mkdir -p "$W/th"
-    ln -s "$(command -v bash)" "$W/th/treehouse"
-    # shellcheck disable=SC2016 # The single-quoted lines are the stand-in's own source.
-    printf '%s\n' '# Stand-in for `treehouse get`: opens <command...> in <dir> and stays its parent.' \
-      'dir=$1; shift' '(cd "$dir" && exec "$@") &' 'wait' > "$W/th/get"
-  fi
-  PATH="$W/th:$PATH" bash -c 'cd "$1" || exit 1; shift; treehouse get "$@"; read -r _ < "$0"' "$W/hold" "$W/th" "$dir" "$@" 2>/dev/null &
+  bash -c 'dir=$1; shift; (cd "$dir" && exec "$@") & wait; read -r _ < "$0"' "$W/hold" "$dir" "$@" 2>/dev/null &
   pid=$!
   WORKER_PIDS+=("$pid")
   printf '%s\n' "$pid" > "$W/pane.pid"
   # shellcheck disable=SC2016 # The single-quoted sh -c body expands in the child shell.
-  fm_test_wait_until --while-alive "$pid" -- sh -c 'l=$(pgrep -P "$1" | sed -n 1p); [ -n "$l" ] && [ -n "$(pgrep -P "$l")" ]' _ "$pid" || true
-  launcher=$(pgrep -P "$pid" | sed -n 1p)
-  PANE_CHILD=$(pgrep -P "$launcher" | sed -n 1p)
-  WORKER_PIDS+=("$launcher" "$PANE_CHILD")
+  fm_test_wait_until --while-alive "$pid" -- sh -c '[ -n "$(pgrep -P "$1")" ]' _ "$pid" || true
+  PANE_CHILD=$(pgrep -P "$pid" | sed -n 1p)
+  WORKER_PIDS+=("$PANE_CHILD")
   wait_inside "$dir"
 }
 

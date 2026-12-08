@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Teardown foreign-copy and locked own-nested closeout driver tests.
 set -u
+unset FM_TASKS_AXI_BIN
 
 # shellcheck source=tests/fm-teardown-helpers.sh
 . "$(dirname "${BASH_SOURCE[0]}")/fm-teardown-helpers.sh"
@@ -513,8 +514,8 @@ test_locked_own_nested_copy_that_is_not_proved_is_refused() {
       dirty) assert_present "$FOREIGN_COPY/untracked.txt" "own-locked-$shape: the file was lost" ;;
     esac
     assert_own_locked_copy_untouched "own-locked-$shape"
-    assert_equals "" "$(git -C "$FOREIGN_CASE/project" for-each-ref 'refs/fm/anchor/*')" \
-      "own-locked-$shape: an anchor was written for a copy that was refused"
+    assert_equals "" "$(git -C "$FOREIGN_CASE/project" for-each-ref 'refs/fm/custody/')" \
+      "own-locked-$shape: a custody ref was written for a copy that was refused"
   done
   pass "a locked own copy with unlanded commits, unsaved files, or a lock that is not Vernant's is refused and nothing changes"
 }

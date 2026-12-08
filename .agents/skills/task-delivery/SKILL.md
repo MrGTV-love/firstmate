@@ -18,7 +18,7 @@ Match delivery mode to blast radius at intake rather than running the full pipel
 
 On `no-mistakes` PRs, the pipeline owns adversarial DoD, intent and rubric review, fixes, tests, documentation, push, PR, and CI.
 After publication, follow [Ship landing](../ship-landing/SKILL.md), not a separate review step in the delivery plan.
-Any missing different-family review coverage is a landing prerequisite on the settled, published head.
+Any review coverage that `bin/fm-review-record.py plan` still owes is a landing prerequisite on the settled, published head; that script's header owns the family rule, including the [mixed-family relaxation](../../../docs/configuration.md#mixed-family-prs).
 Firstmate may obtain that coverage while CI runs unless a Strict guard-design contract requires green CI first; automatic review waits for green CI.
 After a FAIL, re-review follows [the rubric's scoped closure rules](../../../docs/review-rubric.md).
 Never hold work outside `no-mistakes` for a manual clean verdict, stack serial manual reviews, or infer authority for one from security, architecture, or risk alone.

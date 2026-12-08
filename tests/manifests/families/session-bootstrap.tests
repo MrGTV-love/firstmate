@@ -8,6 +8,7 @@ fm-fleet-sync.test.sh
 fm-gate-refuse.test.sh
 fm-gotmp.test.sh
 fm-pack-refs-key.test.sh
+fm-session-start-home-notes.test.sh
 fm-session-start-reemit.test.sh
 fm-session-start.test.sh
 fm-sessionstart-non-supervisor.test.sh

@@ -23,12 +23,16 @@ if [ -n "${FM_TEST_FIXTURES_SOURCED:-}" ]; then
 fi
 FM_TEST_FIXTURES_SOURCED=1
 
-# Production floor lives in bin/fm-bootstrap.sh (NO_MISTAKES_MIN). Keep this
-# equal to that floor so a bump is one constant here plus that production pin.
-export FM_TEST_NO_MISTAKES_VERSION=1.46.0
+# Production floors live in bin/fm-tools.tsv. Read defaults from the registry
+# so bumping a floor moves shared "supported today" fixtures too.
+FM_TEST_NO_MISTAKES_VERSION=$("$ROOT/bin/fm-tool.sh" version no-mistakes)
+export FM_TEST_NO_MISTAKES_VERSION
 export FM_TEST_NO_MISTAKES_FAKE_VERSION="no-mistakes version v${FM_TEST_NO_MISTAKES_VERSION} (fake)"
 export FM_TEST_NO_MISTAKES_FAKE_VERSION_TS="${FM_TEST_NO_MISTAKES_FAKE_VERSION} 2026-06-27T00:02:18Z"
-export FM_TEST_GH_AXI_VERSION=0.1.29
+FM_TEST_GH_AXI_VERSION=$("$ROOT/bin/fm-tool.sh" version gh-axi)
+export FM_TEST_GH_AXI_VERSION
+FM_TEST_OMP_VERSION=$("$ROOT/bin/fm-tool.sh" version omp)
+export FM_TEST_OMP_VERSION
 
 # --- fake no-mistakes -------------------------------------------------------
 
@@ -354,6 +358,8 @@ fm_test_record_dispatch_off() {
 }
 
 # fm_test_spawn_brief <home> <id> [captain-intent]
+# A ship or scout brief with an adopted task contract (fm_test_contract) and a
+# PR size budget, so a fresh spawn gets past every brief check.
 fm_test_spawn_brief() {
   local home=$1 id=$2 intent=${3:-brief for $2}
   mkdir -p "$home/data/$id"
@@ -365,6 +371,29 @@ $intent
 ## Firstmate spec
 Exercise the spawn behavior under test.
 EOF
+  fm_test_contract_brief "$home/data/$id/brief.md"
+}
+
+# fm_test_spawn_contract_case <root> <kind> <id> [<brief-line>...]
+# Spawn a no-mistakes ship or a scout from fm_test_spawn_brief, after appending
+# each <brief-line> to its task Definition Of Done section and running the
+# optional FM_TEST_CONTRACT_EDIT command with the contract path as its argument.
+# Prints the spawn output and returns its status; the home is <root>/<kind>/home.
+fm_test_spawn_contract_case() {
+  local root=$1 kind=$2 id=$3 home project wt fakebin line
+  local -a args
+  shift 3
+  home="$root/$kind/home"
+  project="$root/$kind/project"
+  wt="$root/$kind/wt"
+  fm_test_spawn_home "$home" claude >/dev/null
+  fakebin=$(make_spawn_fakebin "$root/$kind/fake" claude)
+  fm_git_worktree "$project" "$wt" "wt-$kind" >/dev/null
+  fm_test_spawn_brief "$home" "$id" 'Export every fixture ticket.'
+  for line in "$@"; do printf '%s\n' "$line" >> "$home/data/$id/brief.md"; done
+  [ -z "${FM_TEST_CONTRACT_EDIT:-}" ] || "$FM_TEST_CONTRACT_EDIT" "$home/data/$id/contract.md"
+  if [ "$kind" = ship ]; then args=(--mode no-mistakes --yolo off); else args=(--scout); fi
+  FM_BACKEND=tmux fm_test_run_spawn "$home" "$wt" "$fakebin" "$id" "$project" "${args[@]}" 2>&1
 }
 
 # fm_test_make_spawn_fakebin <dir> [extra-exit0-tool...]
@@ -377,7 +406,7 @@ fm_test_make_spawn_fakebin() {
   fm_test_fake_tmux_spawn "$fakebin"
   fm_fake_exit0 "$fakebin" treehouse "$@"
   if [ -x "$fakebin/omp" ]; then
-    fm_fake_version_tool "$fakebin" omp FM_FAKE_OMP_VERSION 18.1.20
+    fm_fake_version_tool "$fakebin" omp FM_FAKE_OMP_VERSION "$FM_TEST_OMP_VERSION"
   fi
   printf '%s\n' "$fakebin"
 }
@@ -624,6 +653,39 @@ update() { local tmp; tmp=\$(mktemp "\$state.XXXXXX") && jq "\$@" "\$state" > "\
 case "\${1:-}" in
   status) cat "\$state" ;;
   pool-dir) mkdir -p "\$state.pool" && printf '%s\n' "\$state.pool" ;;
+  get)
+    shift
+    holder=''
+    for a in "\$@"; do
+      case "\$a" in
+        --help|-h)
+          printf 'Usage:\n  treehouse get [flags]\nFlags:\n  --lease\n  --lease-holder string\n'
+          exit 0
+          ;;
+      esac
+    done
+    while [ "\$#" -gt 0 ]; do
+      case "\$1" in
+        --lease-holder) holder=\${2:-}; shift ;;
+        --lease-holder=*) holder=\${1#--lease-holder=} ;;
+      esac
+      shift
+    done
+    n=0
+    [ -f "\$state.get-count" ] && n=\$(cat "\$state.get-count")
+    n=\$((n + 1))
+    printf '%s\n' "\$n" > "\$state.get-count"
+    [ -z "\${FM_TEST_AT_GET:-}" ] || eval "\$FM_TEST_AT_GET"
+    next=\$(jq -r '[.[] | select(.status == "available")][0].path // ""' "\$state")
+    if [ -z "\$next" ]; then
+      echo "no available worktree in fake pool" >&2
+      exit 1
+    fi
+    update --arg p "\$next" --arg h "\$holder" \
+      'map(if .path == \$p then .status = "leased" | .lease_holder = \$h | .lease_id = "lease-1" else . end)' || exit 1
+    [ -z "\${FM_TEST_PANEPATH_FILE:-}" ] || printf '%s\n' "\$next" > "\$FM_TEST_PANEPATH_FILE"
+    printf '%s\n' "\$next"
+    ;;
   lease)
     shift
     path='' holder=''

@@ -6666,6 +6666,59 @@ PATH="$UNKNOWN/bin:$PATH" "$ROOT/bin/fm-procevent-lavish.sh" poll "$unknown_art"
   || fail "a reply-carrying poll consumed its staged reply with an unknown Lavish version"
 pass "an unknown Lavish version fails arm and poll closed, keeping the staged reply"
 
+# Malformed, inverted, or raised Lavish registry floors must fail closed and
+# never select the legacy reply path (exit 1) during arm or poll.
+for bad_case in malformed inverted raised; do
+  BADFLR="$TMP_ROOT/lavish-floor-$bad_case"
+  mkdir -p "$BADFLR/bin" "$BADFLR/home/state"
+  cat > "$BADFLR/bin/lavish-axi" <<SH
+#!/usr/bin/env bash
+case "\${1-}" in
+  --version) printf '0.1.79\n' ;;
+  reply|poll) printf '%s\n' "\$*" >> "$BADFLR/calls"; exit 0 ;;
+  *) exit 2 ;;
+esac
+SH
+  chmod +x "$BADFLR/bin/lavish-axi"
+  case "$bad_case" in
+    malformed)
+      awk -F '\t' -v OFS='\t' '$1=="tool" && $2=="lavish-axi" { $4="not-a-ver" } { print }' \
+        "$ROOT/bin/fm-tools.tsv" > "$BADFLR/tools.tsv" ;;
+    inverted)
+      awk -F '\t' -v OFS='\t' \
+        '$1=="tool" && $2=="lavish-axi" { $4="0.1.77" } $1=="tool" && $2=="lavish-axi-board" { $4="0.1.80" } { print }' \
+        "$ROOT/bin/fm-tools.tsv" > "$BADFLR/tools.tsv" ;;
+    raised)
+      awk -F '\t' -v OFS='\t' \
+        '$1=="tool" && $2=="lavish-axi" { $4="0.1.82" } $1=="tool" && $2=="lavish-axi-board" { $4="0.1.80" } { print }' \
+        "$ROOT/bin/fm-tools.tsv" > "$BADFLR/tools.tsv" ;;
+  esac
+  bad_art="$BADFLR/board.html"
+  printf '<h1>%s floor</h1>\n' "$bad_case" > "$bad_art"
+  lavish_session "$bad_art"
+  bad_id=$("$ROOT/bin/fm-procevent-lavish.sh" source-id "$bad_art")
+  fm_test_track_procevent_home "$BADFLR/home"
+  new_task_endpoint "$BADFLR/home" "worker-$bad_case"
+  printf 'reply under %s floor\n' "$bad_case" > "$BADFLR/reply-file"
+  bad_rc=0
+  bad_out=$(FM_TOOLS_FILE="$BADFLR/tools.tsv" PATH="$BADFLR/bin:$PATH" FM_HOME="$BADFLR/home" \
+    "$ROOT/bin/fm-procevent-lavish.sh" arm "$bad_art" --for "worker-$bad_case" \
+    --agent-reply-file "$BADFLR/reply-file" 2>&1) || bad_rc=$?
+  [ "$bad_rc" -ne 0 ] || fail "$bad_case Lavish floor entered legacy reply path on arm"
+  assert_contains "$bad_out" 'cannot confirm a supported lavish-axi version' \
+    "$bad_case Lavish floor lacked clear arm diagnostic: $bad_out"
+  [ ! -e "$BADFLR/home/state/procevent/$bad_id.source" ] || fail "$bad_case floor registered a board"
+  [ ! -e "$BADFLR/calls" ] || fail "$bad_case floor called lavish-axi: $(cat "$BADFLR/calls")"
+  [ "$(cat "$BADFLR/reply-file")" = "reply under $bad_case floor" ] || fail "$bad_case floor consumed reply-file"
+  bad_rc=0
+  FM_TOOLS_FILE="$BADFLR/tools.tsv" PATH="$BADFLR/bin:$PATH" \
+    "$ROOT/bin/fm-procevent-lavish.sh" poll "$bad_art" \
+    --agent-reply-file "$BADFLR/reply-file" >/dev/null 2>&1 || bad_rc=$?
+  [ "$bad_rc" -ne 0 ] || fail "$bad_case Lavish floor proceeded on poll"
+  [ ! -e "$BADFLR/calls" ] || fail "$bad_case floor reached board on poll"
+done
+pass "malformed, inverted, and raised Lavish floors fail arm and poll closed instead of entering the legacy reply path"
+
 # A worker re-arms as soon as its round is published, which can land while the
 # earlier generation's runner is still finishing and holding the claim. The
 # Lavish 0.1.80 stand-in records synchronous reply acceptance before its poll.

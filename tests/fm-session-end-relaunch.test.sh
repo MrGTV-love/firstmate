@@ -4,6 +4,7 @@
 # The decision runs through bin/fm-session-end-relaunch-lib.sh against a fake
 # endpoint. The debug flag runs through the real fm-spawn launch command.
 set -u
+unset FM_TASKS_AXI_BIN
 
 # shellcheck source=tests/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"

@@ -9,6 +9,8 @@
 # edges live in tests/fm-pr-merge-forges.test.sh; the check-run, rollup,
 # waiver, and away-authority cases live in tests/fm-pr-merge-checks.test.sh.
 # The taskless landing cases live in tests/fm-pr-merge-taskless.test.sh.
+# The mixed-family review rule's merge record and reader order live in
+# tests/fm-pr-merge-mixed-family.test.sh.
 # Shared fixtures: tests/fm-pr-merge-helpers.sh.
 
 # shellcheck source=tests/fm-pr-merge-helpers.sh
@@ -19,7 +21,7 @@ test_derived_author_coverage() {
   url=https://github.com/example/repo/pull/9
   groups='{"ship":["gpt-5.1-codex"],"no-mistakes:anthropic":["claude-sonnet-5-5"]}'
   unknown_groups='{"ship":["gpt-5.1-codex"],"no-mistakes:unknown":["unknown"]}'
-  for scenario in claude-only two-readers ship-only omitted-pipeline unreadable named-ship-only exact-head-fail config-fallback changed-config head-mismatch ship-history ship-prior ship-multi-read ship-default ship-reused ship-all-extra typed-unknown alias-command relative-nm-home unknown-captain-word ship-unknown-reader mixed-unknown cancelled-claude errored-omp rebased-openai rebase-claude rebase-deepseek rebase-two-readers rebase-unreadable all-prefixed fail-partial review-only-run rebase-then-clean unopenable-ship query-fails missing-db-nm missing-db-direct denied-parent fail-typed-group unknown-two-families unknown-fail-clears unreadable-one-reader conflict-one-reader relative-one-reader absent-one-reader conflict-two-readers fail-relief-fact; do
+  for scenario in claude-only two-readers ship-only omitted-pipeline unreadable named-ship-only exact-head-fail config-fallback changed-config head-mismatch ship-history ship-prior ship-multi-read ship-default ship-reused ship-all-extra typed-unknown alias-command relative-nm-home unknown-captain-word ship-unknown-reader mixed-unknown cancelled-claude errored-omp rebased-openai rebase-claude rebase-deepseek rebase-two-readers rebase-unreadable all-prefixed fail-partial review-only-run rebase-then-clean unopenable-ship query-fails missing-db-nm missing-db-direct denied-parent fail-typed-group unknown-two-families unknown-fail-clears unreadable-one-reader conflict-one-reader relative-one-reader absent-one-reader conflict-two-readers fail-relief-fact ship-self-read split-self-reads mixed-unknown-ship; do
     if [ "$scenario" = denied-parent ] && [ "$(id -u)" = 0 ]; then
       printf 'skip: denied-parent (chmod 0 does not deny root)\n'
       continue
@@ -89,7 +91,7 @@ PY
       missing-db-direct|denied-parent) printf 'mode=direct-pr\n' >> "$case_dir/state/task-x1.meta" ;;
     esac
     case "$scenario" in
-      ship-history|ship-multi-read|ship-default|ship-reused)
+      ship-history|ship-multi-read|ship-default|ship-reused|mixed-unknown-ship)
         printf 'spawn_gen=gen-current\n' >> "$case_dir/state/task-x1.meta" ;;
     esac
     case "$scenario" in
@@ -101,6 +103,9 @@ PY
       ship-prior)
         printf 'model=claude-opus-5-5\n' > "$case_dir/state/task-x1.control-relaunch.meta-prior" ;;
       ship-default) printf 'gen-current\t\tdefault\n' > "$case_dir/state/task-x1.launch-models" ;;
+      mixed-unknown-ship)
+        # An OpenAI and an unknown-family ship model beside the Claude pipeline agent.
+        printf 'gen-current\t\tgpt-5.1-codex\ngen-current\t\tmystery-9\n' > "$case_dir/state/task-x1.launch-models" ;;
       relative-nm-home|relative-one-reader)
         # A worker-planted database under a relative NM_HOME is never evidence.
         mkdir -p "$case_dir/wt/.no-mistakes"
@@ -155,6 +160,15 @@ PY
       fail-typed-group)
         record_review "$case_dir" "$url" "$head" >/dev/null || fail 'record covering Claude read'
         record_review "$case_dir" "$url" "$head" --verdict FAIL --author-groups '{"commit-group":["gpt-5.1-codex"]}' --reader-model gemini-3-pro >/dev/null || fail 'record FAIL of a typed group' ;;
+      ship-self-read)
+        # The sensitivity control: a PR built by one family, read only by that family.
+        record_review "$case_dir" "$url" "$head" --author-groups '{"ship":["gpt-5.1-codex"]}' --reader-model gpt-5.1-codex >/dev/null || fail 'record OpenAI read of the OpenAI ship group' ;;
+      split-self-reads)
+        # Each family reads only its own group, so no family's commits get an outside read.
+        record_review "$case_dir" "$url" "$head" --author-groups "$groups" --covered-groups '["no-mistakes:anthropic"]' >/dev/null || fail 'record Claude read of the Claude pipeline group'
+        record_review "$case_dir" "$url" "$head" --author-groups "$groups" --covered-groups '["ship"]' --reader-model gpt-5.1-codex >/dev/null || fail 'record OpenAI read of the OpenAI ship group' ;;
+      mixed-unknown-ship)
+        record_review "$case_dir" "$url" "$head" --author-groups '{"ship":["gpt-5.1-codex","mystery-9"],"no-mistakes:anthropic":["claude-sonnet-5-5"]}' >/dev/null || fail 'record Claude read of the whole mixed PR' ;;
       ship-unknown-reader)
         record_review "$case_dir" "$url" "$head" >/dev/null || fail 'record covering Claude read'
         record_review "$case_dir" "$url" "$head" --reader-model mistral-large >/dev/null || fail 'record newest unknown-family read' ;;
@@ -230,6 +244,21 @@ PY
       assert_grep 'captain-word --pr' "$case_dir/stderr" 'the unknown group names the captain-word route'
       assert_no_grep 'OUTSIDE_FAMILY_MODEL' "$case_dir/stderr" 'no known-family read is requested ahead of the unknown group'
     fi
+    if [ "$scenario" = mixed-unknown-ship ]; then
+      # A mixed PR relaxes only known families: the unknown ship model still needs two known reader families.
+      expect_code 1 "$rc" "one known reader must not cover an unknown ship family in a mixed PR: $(cat "$case_dir/stderr")"
+      assert_grep 'uncovered commit group ship, family unknown; model family unknown needs exact-head PASS reads of this group from two different known reader families' "$case_dir/stderr" 'the unknown ship family keeps the two-reader rule in a mixed PR'
+      record_review "$case_dir" "$url" "$head" --author-groups '{"ship":["gpt-5.1-codex","mystery-9"]}' --reader-model gemini-3-pro >/dev/null || fail 'record the second known family read of ship'
+      rc=0
+      run_pr_merge "$case_dir" task-x1 "$url" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
+    fi
+    if [ "$scenario" = claude-only ] || [ "$scenario" = mixed-unknown-ship ]; then
+      # One Claude read of a PR built by OpenAI and Claude covers both, and the merge record says Claude read its own family.
+      expect_code 0 "$rc" "$scenario: a mixed PR needs no second family for its known families: $(cat "$case_dir/stderr")"
+      assert_grep 'review: reviewed by an authoring family (anthropic)' "$case_dir/stderr" "$scenario prints the authoring-family fact"
+      grep -qxF 'reviewed by an authoring family (anthropic)' "$case_dir/state/task-x1.merge-authority" \
+        || fail "$scenario writes the authoring-family fact into the merge record"
+    fi
     if [ "$scenario" = unknown-captain-word ]; then
       expect_code 1 "$rc" "an unknown pipeline family must refuse a one-family PASS: $(cat "$case_dir/stderr")"
       assert_grep 'uncovered commit group no-mistakes:unknown, family unknown; model family unknown needs exact-head PASS reads of this group from two different known reader families' "$case_dir/stderr" 'unreadable evidence keeps the two-reader rule'
@@ -297,7 +326,7 @@ PY
       run_pr_merge "$case_dir" task-x1 "$url" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
     fi
     case "$scenario" in
-      absent-one-reader|conflict-two-readers|fail-relief-fact|two-readers|ship-only|ship-multi-read|ship-history|ship-reused|ship-all-extra|alias-command|unknown-captain-word|ship-unknown-reader|cancelled-claude|exact-head-fail|rebase-deepseek|rebase-two-readers|missing-db-direct|fail-typed-group|unknown-two-families|unknown-fail-clears)
+      claude-only|mixed-unknown-ship|absent-one-reader|conflict-two-readers|fail-relief-fact|two-readers|ship-only|ship-multi-read|ship-history|ship-reused|ship-all-extra|alias-command|unknown-captain-word|ship-unknown-reader|cancelled-claude|exact-head-fail|rebase-deepseek|rebase-two-readers|missing-db-direct|fail-typed-group|unknown-two-families|unknown-fail-clears)
         expect_code 0 "$rc" "$scenario must merge: $(cat "$case_dir/stderr")"
         assert_logged_gh_merge "$case_dir" 9 example/repo --squash ;;
       *)
@@ -310,6 +339,7 @@ PY
           unreadable-one-reader|conflict-one-reader|relative-one-reader) expected='uncovered commit group no-mistakes:unknown, family unknown; model family unknown needs exact-head PASS reads of this group from two different known reader families' ;;
           unreadable|config-fallback|changed-config|relative-nm-home|mixed-unknown|errored-omp|rebase-unreadable|unopenable-ship|query-fails|missing-db-nm|denied-parent) expected='uncovered commit group no-mistakes:unknown, family unknown' ;;
           ship-prior) expected='uncovered commit group ship, family anthropic,openai' ;;
+          ship-self-read) expected='uncovered commit group ship, family openai' ;;
           ship-default) expected='uncovered commit group ship, family openai,unknown' ;;
           typed-unknown) expected='family unknown' ;;
           rebased-openai) expected='uncovered commit group no-mistakes:openai, family openai' ;;
@@ -322,6 +352,8 @@ PY
     if [ "$scenario" = two-readers ]; then
       assert_no_grep 'pipeline author family not recorded' "$case_dir/stderr" 'fully known pipeline has no verify fact'
       assert_no_grep 'pipeline author family not recorded' "$case_dir/state/task-x1.merge-authority" 'fully known pipeline has no merge fact'
+      assert_no_grep 'authoring family' "$case_dir/stderr" 'each family read by another family has no authoring-family fact'
+      assert_no_grep 'authoring family' "$case_dir/state/task-x1.merge-authority" 'each family read by another family records no authoring-family fact'
     fi
     after=$(shasum -a 256 "$case_dir/user-home/.no-mistakes/state.sqlite" 2>/dev/null || true)
     [ "$before" = "$after" ] || fail "$scenario mutated the pipeline database"
@@ -2490,15 +2522,6 @@ auto_use_models() {  # <case_dir> <use-model>... [-- <fallback-model>...]: rewri
     "$use" "$fallback" > "$case_dir/home/config/crew-dispatch.json"
 }
 
-auto_mixed_authors() {  # <case_dir>: one ship group authored by an OpenAI and an Anthropic model
-  printf 'g2\t\tgpt-5.1-codex\ng1\t\tclaude-opus-5-5\n' > "$1/state/task-x1.launch-models"
-  sed -i.bak 's/^model=.*/model=gpt-5.1-codex/' "$1/state/task-x1.meta"
-  printf 'spawn_gen=g2\n' >> "$1/state/task-x1.meta"
-  printf 'g2\tg1\tgpt-5.1-codex\ng1\t\tclaude-opus-5-5\n' > "$1/state/task-x1.launch-models"
-}
-
-auto_runner_models() { sed -n 's/^argv: [^|]*|[^|]*|[^|]*|[^|]*|[^|]*|\([^ ]*\) .*/\1/p' "$1/runner.calls" | paste -sd, -; }
-
 test_auto_review_chooses_readers_by_author_family() {
   local case_dir
   # Anthropic-authored: the first rule entry (OpenAI) covers it with one read.
@@ -2507,25 +2530,6 @@ test_auto_review_chooses_readers_by_author_family() {
   expect_code "$AUTO_TERRA" "$(auto_runner_models "$case_dir")" "fam-anthropic: an Anthropic-authored head must go to the OpenAI entry"
   expect_code 1 "$(auto_merges "$case_dir")" "fam-anthropic: the covering PASS must merge"
   auto_dump "$case_dir" "G2 anthropic-authored"
-  # Mixed OpenAI and Anthropic: the complementary pair, one read at a time, in rule order.
-  case_dir=$(auto_case fam-mixed)
-  auto_mixed_authors "$case_dir"
-  auto_step "$case_dir"; auto_wait "$case_dir"
-  expect_code "$AUTO_TERRA" "$(auto_runner_models "$case_dir")" "fam-mixed: the first read covers the Anthropic family"
-  auto_step "$case_dir"; auto_wait "$case_dir"
-  expect_code "$AUTO_TERRA,$AUTO_SONNET" "$(auto_runner_models "$case_dir")" "fam-mixed: the second read covers the OpenAI family"
-  expect_code 0 "$(auto_merges "$case_dir")" "fam-mixed: a lone same-family gap must not merge"
-  auto_step "$case_dir"
-  expect_code 1 "$(auto_merges "$case_dir")" "fam-mixed: both families covered must merge once"
-  auto_dump "$case_dir" "G2 mixed OpenAI+Anthropic (complementary pair)"
-  # Mixed with a third-family reader: one read covers both.
-  case_dir=$(auto_case fam-third)
-  auto_mixed_authors "$case_dir"
-  auto_use_models "$case_dir" "$AUTO_DEEPSEEK"
-  auto_step "$case_dir"; auto_wait "$case_dir"; auto_step "$case_dir"
-  expect_code "$AUTO_DEEPSEEK" "$(auto_runner_models "$case_dir")" "fam-third: a reader outside both families covers both in one read"
-  expect_code 1 "$(auto_merges "$case_dir")" "fam-third: must merge"
-  auto_dump "$case_dir" "G2 mixed, one third-family reader"
   # A reader of the family to cover is never taken: only OpenAI entries for an OpenAI head.
   case_dir=$(auto_case fam-same)
   auto_use_models "$case_dir" "$AUTO_TERRA"
@@ -2563,7 +2567,7 @@ test_auto_review_chooses_readers_by_author_family() {
   expect_code 1 "$(auto_merges "$case_dir")" "fam-pipeline-absent: the relief PASS must merge once"
   expect_code 0 "$(auto_notes "$case_dir" 'held: author family unknown')" "fam-pipeline-absent: must not be held for the captain's merge word"
   auto_dump "$case_dir" "G2 unrecorded pipeline author family (one-reader relief)"
-  pass "readers differ from the family they cover, mixed heads use the complementary pair or one third-family reader, unknown families get the reads the verifier counts, and same-family gaps request nothing"
+  pass "a single-family head gets a reader of another family, unknown families get the reads the verifier counts, and same-family gaps request nothing; tests/fm-pr-merge-mixed-family.test.sh owns the mixed-family reader order"
 }
 
 test_auto_review_switches_after_a_failed_read_and_never_retries_the_failed_model() {
@@ -2589,9 +2593,12 @@ test_auto_review_switches_after_a_failed_read_and_never_retries_the_failed_model
   auto_mode "$case_dir" "$AUTO_SONNET" switched
   auto_mode "$case_dir" "$AUTO_DEEPSEEK" switched
   auto_step "$case_dir"; auto_wait "$case_dir"; auto_step "$case_dir"
-  expect_code 0 "$(auto_reviews "$case_dir")" "switch-actual: a PASS served by a same-family model covers nothing and must not be recorded"
+  # The record owner, not the lane, judges the served model: its PASS is recorded, leaves the OpenAI family owed, and is burned.
+  expect_code 1 "$(auto_reviews "$case_dir")" "switch-actual: the PASS served by a same-family model must be recorded once"
+  grep -q '"reader_model":"openai-codex/gpt-6.1-sol"' "$case_dir/state/review-records.jsonl" \
+    || fail "switch-actual: the record must name the model that served the read"
   expect_code 0 "$(auto_merges "$case_dir")" "switch-actual: nothing may merge"
-  assert_grep 'covers nothing' "$(auto_event_file "$case_dir")" "switch-actual: the unusable read is not an event"
+  assert_grep 'covers nothing' "$(auto_event_file "$case_dir")" "switch-actual: the read that covered nothing is not an event"
   auto_dump "$case_dir" "G2/G3 runner served a same-family model"
   # A FAIL served by a same-family model still counts: recorded, the head ends at fail, no later PASS is sought.
   case_dir=$(auto_case switch-fail)
@@ -3091,10 +3098,11 @@ auto_record_external() {  # <case_dir> <report> <PASS|FAIL> <reader-model> <auth
 auto_wakes() { auto_count 'pr-review:task-x1' "$1/state/.wake-queue"; }
 
 test_auto_review_protected_class_counts_every_recorded_review() {
-  local case_dir head authors='{"ship":["gpt-5.1-codex","claude-opus-5-5"]}'
+  local case_dir head authors='{"ship":["gpt-5.1-codex"]}'
+  # The external OpenAI read of an OpenAI-only PR leaves the OpenAI family owed, so the lane still reads.
+  # (On a PR two families built, that one read would cover the PR alone under the mixed-family rule.)
   # F1, fail case: an earlier recorded PASS that said yes is never cleared by a later reader that said no.
   case_dir=$(auto_case prot-ext-yes)
-  auto_mixed_authors "$case_dir"
   head=$(auto_sha "$case_dir" h1)
   auto_report "$case_dir/external.md" "$head" PASS 'Protected class: yes - security-sensitive fixture'
   auto_record_external "$case_dir" "$case_dir/external.md" PASS "$AUTO_TERRA" "$authors" '["ship"]'
@@ -3108,7 +3116,6 @@ test_auto_review_protected_class_counts_every_recorded_review() {
   auto_dump "$case_dir" "F1 earlier recorded review said yes, later lane review said no"
   # F1, pass case: when every recorded review said no, the same sequence merges.
   case_dir=$(auto_case prot-ext-no)
-  auto_mixed_authors "$case_dir"
   head=$(auto_sha "$case_dir" h1)
   auto_report "$case_dir/external.md" "$head" PASS 'Protected class: no - routine'
   auto_record_external "$case_dir" "$case_dir/external.md" PASS "$AUTO_TERRA" "$authors" '["ship"]'
@@ -3118,7 +3125,6 @@ test_auto_review_protected_class_counts_every_recorded_review() {
   auto_dump "$case_dir" "F1 every recorded review said no"
   # F1, fail case: an external FAIL or PASS with no protected-class line is insufficient evidence.
   case_dir=$(auto_case prot-ext-missing)
-  auto_mixed_authors "$case_dir"
   head=$(auto_sha "$case_dir" h1)
   auto_report "$case_dir/external.md" "$head" PASS ''
   auto_record_external "$case_dir" "$case_dir/external.md" PASS "$AUTO_TERRA" "$authors" '["ship"]'
@@ -3172,13 +3178,13 @@ test_auto_review_incomplete_review_pack_is_held_and_never_dispatched() {
       empty-brief) : > "$case_dir/home/data/task-x1/brief.md" ;;
       no-dod) auto_write_brief "$case_dir" ;;
       dod-md) auto_write_brief "$case_dir"; printf '## Definition Of Done\nG1 fixture item.\n' > "$case_dir/home/data/task-x1/dod.md" ;;
-      missing-pointer) auto_write_brief "$case_dir" "DoD file: $case_dir/home/data/missing-dod.md" ;;
-      empty-pointer) auto_write_brief "$case_dir" "DoD file: $case_dir/home/data/empty-dod.md"; : > "$case_dir/home/data/empty-dod.md" ;;
+      missing-pointer) auto_write_brief "$case_dir" "contract=$case_dir/home/data/missing-dod.md" ;;
+      empty-pointer) auto_write_brief "$case_dir" "contract=$case_dir/home/data/empty-dod.md"; : > "$case_dir/home/data/empty-dod.md" ;;
       conflicting-pointer)
-        # Two named criteria files that both open: the reviewer must not pick one or grade with neither.
+        # Two named contracts that both open: the reviewer must not pick one or grade with neither.
         printf 'First criteria fixture.\n' > "$case_dir/home/data/first-dod.md"
         printf 'Second criteria fixture.\n' > "$case_dir/home/data/second-dod.md"
-        auto_write_brief "$case_dir" "$(printf 'DoD file: %s\nDoD file: %s' "$case_dir/home/data/first-dod.md" "$case_dir/home/data/second-dod.md")" ;;
+        auto_write_brief "$case_dir" "$(printf 'contract=%s\ncontract=%s' "$case_dir/home/data/first-dod.md" "$case_dir/home/data/second-dod.md")" ;;
     esac
     auto_step "$case_dir"; auto_step "$case_dir"
     expect_code 0 "$(auto_calls "$case_dir")" "pack-$scenario: no reader may be dispatched on an incomplete contract"
@@ -3187,8 +3193,8 @@ test_auto_review_incomplete_review_pack_is_held_and_never_dispatched() {
     expect_code 0 "$(auto_merges "$case_dir")" "pack-$scenario: nothing may merge"
     case $(auto_state "$case_dir") in "held: review pack not built: "*) ;;
       *) fail "pack-$scenario: current state should read held: review pack not built, got: $(auto_state "$case_dir")" ;; esac
-    [ "$scenario" != conflicting-pointer ] || case $(auto_state "$case_dir") in *"conflicting DoD files:"*) ;;
-      *) fail "pack-$scenario: the hold should name the conflicting DoD files, got: $(auto_state "$case_dir")" ;; esac
+    [ "$scenario" != conflicting-pointer ] || case $(auto_state "$case_dir") in *"conflicting contract= lines"*) ;;
+      *) fail "pack-$scenario: the hold should name the conflicting contract lines, got: $(auto_state "$case_dir")" ;; esac
     expect_code 1 "$(auto_wakes "$case_dir")" "pack-$scenario: Main is woken once"
   done
   # F2, pass case: a complete contract is dispatched, and a repaired contract is read on the same head.
@@ -3204,38 +3210,39 @@ test_auto_review_incomplete_review_pack_is_held_and_never_dispatched() {
 
 test_auto_review_reads_the_definition_of_done_as_fm_dod_lib_does() {
   local case_dir scenario contract
-  for scenario in inline fenced-pointer pointer outside-pointer dod-file-only; do
+  for scenario in inline fenced-pointer pointer pinned-pointer outside-pointer retired-dod-file dod-file-only; do
     case_dir=$(auto_case "dod-$scenario")
     mkdir -p "$case_dir/home/data/dod"
-    printf 'Outside the data directory.\n' > "$case_dir/outside-dod.md"
     case $scenario in
       inline) ;;
       fenced-pointer)
         # An example pointer in a code fence names nothing, even when its target does not exist.
-        auto_write_brief "$case_dir" "$(printf 'G1 fixture item.\n\n%stext\nDoD file: %s\n%s' "\`\`\`" "$case_dir/home/data/missing-dod.md" "\`\`\`")" ;;
-      pointer)
-        printf 'Pointed criteria fixture.\n' > "$case_dir/home/data/dod/task-x1.md"
-        auto_write_brief "$case_dir" "DoD file: $case_dir/home/data/dod/task-x1.md" ;;
-      outside-pointer)
-        printf 'Exact contract fixture.\n' > "$case_dir/home/data/dod/task-x1.md"
-        auto_write_brief "$case_dir" "DoD file: $case_dir/outside-dod.md" ;;
-      dod-file-only)
-        printf 'Exact contract fixture.\n' > "$case_dir/home/data/dod/task-x1.md"
-        auto_write_brief "$case_dir" ;;
+        auto_write_brief "$case_dir" "$(printf 'G1 fixture item.\n\n%stext\ncontract=%s\n%s' "\`\`\`" "$case_dir/home/data/missing-dod.md" "\`\`\`")" ;;
+      pointer) printf 'Pointed criteria fixture.\n' > "$case_dir/home/data/adopted-contract.md"; auto_write_brief "$case_dir" "contract=$case_dir/home/data/adopted-contract.md" ;;
+      pinned-pointer) printf 'Pinned criteria fixture.\n' > "$case_dir/home/data/pinned-contract.md"; printf 'Moved criteria fixture.\n' > "$case_dir/home/data/moved-contract.md"
+        auto_write_brief "$case_dir" "contract=$case_dir/home/data/moved-contract.md"; printf 'contract=%s@0123\n' "$case_dir/home/data/pinned-contract.md" >> "$case_dir/state/task-x1.meta" ;;
+      outside-pointer) printf 'Exact contract fixture.\n' > "$case_dir/home/data/dod/task-x1.md"; printf 'Outside the data directory.\n' > "$case_dir/outside-dod.md"; auto_write_brief "$case_dir" "contract=$case_dir/outside-dod.md" ;;
+      retired-dod-file) printf 'Legacy criteria.\n' > "$case_dir/home/data/legacy-dod.md"; auto_write_brief "$case_dir" "DoD file: $case_dir/home/data/legacy-dod.md" ;;
+      dod-file-only) printf 'Exact contract fixture.\n' > "$case_dir/home/data/dod/task-x1.md"; auto_write_brief "$case_dir" ;;
     esac
     auto_step "$case_dir"; auto_wait "$case_dir"
+    if [ "$scenario" = outside-pointer ] || [ "$scenario" = retired-dod-file ]; then
+      expect_code 0 "$(auto_calls "$case_dir")" "dod-$scenario: no read may be requested"
+      case $(auto_state "$case_dir") in "held: review pack not built: "*) continue ;; esac
+      fail "dod-$scenario: the head must be held, got: $(auto_state "$case_dir")"; continue
+    fi
     expect_code 1 "$(auto_calls "$case_dir")" "dod-$scenario: exactly one read is requested"
     case $(auto_state "$case_dir") in "held: "*) fail "dod-$scenario: the head must not be held, got: $(auto_state "$case_dir")" ;; esac
     contract=$(cat "$case_dir"/state/.pr-auto-review/task-x1.d/*/contract.md)
     case $scenario in
       inline|fenced-pointer) printf '%s' "$contract" | grep -qF 'G1 fixture item' || fail "dod-$scenario: the inline Definition Of Done is not in the contract" ;;
-      pointer) printf '%s' "$contract" | grep -qF 'Pointed criteria fixture' || fail "dod-$scenario: the named DoD file is not in the contract" ;;
-      outside-pointer|dod-file-only) printf '%s' "$contract" | grep -qF 'Exact contract fixture' || fail "dod-$scenario: data/dod/<task>.md is not in the contract" ;;
+      pointer) printf '%s' "$contract" | grep -qF 'Pointed criteria fixture' || fail "dod-$scenario: the named contract is not in the review pack" ;;
+      pinned-pointer) { printf '%s' "$contract" | grep -qF 'Pinned criteria fixture' && ! printf '%s' "$contract" | grep -qF 'Moved criteria fixture'; } || fail "dod-$scenario: the review pack did not hold the pinned contract alone" ;;
+      dod-file-only) printf '%s' "$contract" | grep -qF 'Exact contract fixture' || fail "dod-$scenario: data/dod/<task>.md is not in the contract" ;;
     esac
-    ! printf '%s' "$contract" | grep -qF 'Outside the data directory' || fail "dod-$scenario: a DoD file pointer outside data/ must not be read"
     auto_dump "$case_dir" "DoD presence: $scenario"
   done
-  pass "a Definition Of Done is the brief's own section, the file its unfenced in-section pointer names under data/, or data/dod/<task>.md; a fenced or outside pointer names nothing"
+  pass "a Definition Of Done is the brief's own section, the file its unfenced in-section pointer names under data/, or data/dod/<task>.md; a fenced pointer names nothing, and an outside pointer or a retired DoD file line holds the head"
 }
 
 test_auto_review_judges_each_check_before_spending_a_read() {
@@ -3373,10 +3380,17 @@ test_auto_review_scopes_closure_rereviews_and_caps_fail_loops() {
   auto_push "$case_dir"
   h2=$(auto_sha "$case_dir" h2)
   auto_step "$case_dir"; auto_wait "$case_dir"; auto_step "$case_dir"
-  printf 'round3\n' >> "$case_dir/wt/changed.txt"
-  git -C "$case_dir/wt" commit -q -am 'round 3'
+  printf 'round3-redesigned\n' > "$case_dir/wt/changed.txt"
+  git -C "$case_dir/wt" commit -q -am 'round 3 redesign'
   auto_publish_head "$case_dir" h3
   h3=$(auto_sha "$case_dir" h3)
+  auto_step "$case_dir"
+  expect_code 2 "$(auto_calls "$case_dir")" "loop-cap: third head after 2 FAILs without redesign.json must not dispatch"
+  case $(auto_state "$case_dir") in "held: premise redesign required (2 consecutive failed heads: "*) ;;
+    *) fail "loop-cap: expected premise redesign hold, got: $(auto_state "$case_dir")" ;; esac
+  cat >"$case_dir/home/data/task-x1/redesign.json" <<JSON
+{"schema":"fm-premise-redesign.v1","head":"$h3","abandoned_premise":"patch rollup reconciliation","new_premise":"read authoritative single view","deleted_or_replaced":["changed.txt"],"eliminated_failure_classes":["stale-patch-drift"]}
+JSON
   auto_step "$case_dir"; auto_wait "$case_dir"; auto_step "$case_dir"
   expect_code 3 "$(auto_calls "$case_dir")" "loop-cap: three failed heads should each be read once"
   printf 'round4\n' >> "$case_dir/wt/changed.txt"

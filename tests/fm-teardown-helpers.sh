@@ -17,6 +17,7 @@
 # so their use is not visible in this file.
 # shellcheck disable=SC2034
 set -u
+unset FM_TASKS_AXI_BIN
 
 # shellcheck source=tests/lib.sh disable=SC1091
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"

@@ -107,14 +107,17 @@ make_skip_transport() {
 #!/usr/bin/env bash
 case "\$*" in
   *'#{pane_current_path}'*) cat '$CASE_DIR/panepath'; exit 0 ;;
-  *send-keys*'treehouse get'*)
-    n=\$(( \$(cat '$CASE_DIR/get-count') + 1 ))
-    echo "\$n" > '$CASE_DIR/get-count'
-    # A case may act at the moment a get is typed (FM_TEST_AT_GET, run as shell text with the get's number in \$n).
-    [ -z "\${FM_TEST_AT_GET:-}" ] || eval "\$FM_TEST_AT_GET"
-    line=\$(sed -n "\${n}p" '$CASE_DIR/slots')
-    # Once the slots run out the pane stays where it is, as a real pane does while a get finds no copy.
-    [ -z "\$line" ] || printf '%s\\n' "\$line" > '$CASE_DIR/panepath'
+  *send-keys*'cd -- '*)
+    for _arg in "\$@"; do
+      case "\$_arg" in
+        'cd -- '*)
+          _dir=\${_arg#'cd -- '}
+          _dir=\${_dir#\'}
+          _dir=\${_dir%\'}
+          printf '%s\n' "\$_dir" > '$CASE_DIR/panepath'
+          ;;
+      esac
+    done
     exit 0 ;;
 esac
 exec '$real_tmux' "\$@"
@@ -126,6 +129,28 @@ SH
 #!/usr/bin/env bash
 printf '%s\n' "\$*" >> '$SKIP_LOG'
 case "\${1:-}" in
+  get)
+    for a in "\$@"; do
+      case "\$a" in
+        --help|-h)
+          printf 'Usage:\n  treehouse get [flags]\nFlags:\n  --lease\n  --lease-holder string\n'
+          exit 0
+          ;;
+      esac
+    done
+    n=\$(( \$(cat '$CASE_DIR/get-count') + 1 ))
+    echo "\$n" > '$CASE_DIR/get-count'
+    # A case may act at the moment a get is invoked (FM_TEST_AT_GET, run as shell text with the get's number in \$n).
+    [ -z "\${FM_TEST_AT_GET:-}" ] || eval "\$FM_TEST_AT_GET"
+    line=\$(sed -n "\${n}p" '$CASE_DIR/slots')
+    if [ -z "\$line" ]; then
+      printf 'no more pool slots\n' >&2
+      exit 1
+    fi
+    printf '%s\n' "\$line" > '$CASE_DIR/panepath'
+    printf '%s\n' "\$line"
+    exit 0
+    ;;
   lease) eval "\${FM_TEST_LEASE_PROBE:-:}" >>'$SKIP_LOG' 2>&1; exit "\${FM_TEST_LEASE_RC:-0}" ;;
   pool-dir) printf '%s\n' '$(CDPATH='' cd -- "$CASE_DIR/treehouse-pool" && pwd -P)'; exit 0 ;;
 esac
@@ -157,18 +182,18 @@ slot_digest() {
 }
 
 # The refs a spawn may change while it works in ANOTHER copy: origin's default tracking ref and origin/HEAD (Main 003).
-# New refs (the task's own branch, anchors) may appear. Nothing else that existed before may differ or vanish.
+# New refs (the task's own branch, custody refs) may appear. Nothing else that existed before may differ or vanish.
 
 # second_copy_refs <id> [governed]: the "<ref>=<old>><new>" pairs that a spawn which skipped one copy and then MOVED another
 # copy of the same repository legitimately writes into the shared ref set: origin's default tracking ref and origin/HEAD
-# at origin's tip (recorded after the move succeeded) and, for a governed task, its branch and the preservation anchor
+# at origin's tip (recorded after the move succeeded) and, for a governed task, its branch and the custody ref
 # of the detached copy it started from. The skipped copy's own digest may differ by exactly these and nothing else.
 second_copy_refs() {
   local id=$1 tip
   tip=$(git -C "$CASE_DIR/origin.git" rev-parse --verify "refs/heads/$DEFAULT_BRANCH") || fail "origin's tip cannot be read"
   printf '%s\n' "refs/remotes/origin/$DEFAULT_BRANCH=absent>$tip" "refs/remotes/origin/HEAD=absent>$tip@refs/remotes/origin/$DEFAULT_BRANCH"
   if [ "${2:-}" = governed ]; then
-    printf '%s\n' "refs/heads/fm/$id=absent>$tip" "refs/fm/anchor/$id-$(git -C "$PROJECT_DIR" rev-parse --short "$INITIAL_SHA")=absent>$INITIAL_SHA"
+    printf '%s\n' "refs/heads/fm/$id=absent>$tip" "refs/fm/custody/$id/$INITIAL_SHA=absent>$INITIAL_SHA"
   fi
 }
 

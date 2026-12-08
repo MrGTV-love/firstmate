@@ -140,6 +140,14 @@
 #   against. Inspection modes execute nothing and stay available, and a run with
 #   no FM_TASK_ID set is unchanged.
 #
+# Local broad-sweep refusal:
+#   Exact-head CI is the regression evidence for broad suite sweeps. Outside CI
+#   (neither GITHUB_ACTIONS=true nor CI=true), executing any sweep selection
+#   mode (--all, --changed, --family, --lane, --proven-isolated) refuses before
+#   acquiring passes or running scripts unless FM_TEST_ALLOW_LOCAL_SWEEP=1 is
+#   explicitly set. Inspection modes (--list, --list-scheduled, --list-lanes,
+#   --check-coverage) and explicit targeted script paths stay available locally.
+#
 # Exit status is non-zero if any selected script exits non-zero, a configured
 # --fail-on-gate-skip token appears, the measured duration exceeds
 # --max-wall-ms, timing-artifact finalization fails, or a concurrent worker
@@ -473,6 +481,19 @@ refuse_primary_checkout_for_task() {
   [ "$git_dir" = "$common_dir" ] || return 0
   top=$(cd "$ROOT" && pwd -P)
   die "refusing to run in the repository primary checkout $top while FM_TASK_ID=$task_id is set; run from the assigned task worktree instead"
+}
+
+# Refuse broad suite sweeps outside CI so local sessions run only targeted
+# script paths and leave broad regression coverage to exact-head CI.
+refuse_local_sweep() {
+  [ "${GITHUB_ACTIONS:-}" != true ] || return 0
+  [ "${CI:-}" != true ] || return 0
+  [ "${FM_TEST_ALLOW_LOCAL_SWEEP:-0}" != 1 ] || return 0
+  case "${MODE:-}" in
+    all|changed|family|lane|proven-isolated)
+      die "refused: local broad test sweep (--$MODE, ${#SCRIPTS[@]} script(s)) is disabled outside CI because exact-head CI is the regression evidence; run only targeted scripts (bash bin/fm-test-run.sh tests/<subject>.test.sh), inspect with --list --$MODE, or push for CI (explicit override: FM_TEST_ALLOW_LOCAL_SWEEP=1)"
+      ;;
+  esac
 }
 
 cpu_count() {
@@ -2206,7 +2227,7 @@ families_for_changed_path() {
     bin/fm-open-loops-validate-lib.sh)
       printf '%s\n' watcher-wake-lock
       ;;
-    bin/fm-test-size-guard.sh|docs/guards/test-file-line-budget.tsv)
+    bin/fm-test-size-guard.sh)
       printf '%s\n' __script__:fm-test-size-guard.test.sh
       ;;
     .omp/*)
@@ -2321,6 +2342,7 @@ families_for_changed_path() {
       printf '%s\n' "__script__:fm-open-loops-batch.test.sh"
       printf '%s\n' "__script__:fm-open-loops-delivery.test.sh"
       printf '%s\n' "__script__:fm-watch-open-loops.test.sh"
+      printf '%s\n' "__script__:fm-custody.test.sh"
       ;;
     bin/fm-gh-rest.sh)
       # The conditional-read helper serves every REST reader.
@@ -2575,7 +2597,9 @@ families_for_changed_path() {
       ;;
     bin/fm-task-copy-lib.sh)
       # Which local copy a task record may name: fm-spawn's isolation guard
-      # (tangle guard), fm-teardown's record scan, and fm-control reassociate.
+      # (tangle guard), fm-teardown's record scan, and fm-control reassociate,
+      # and the content rule bin/fm-custody.sh proves with.
+      printf '%s\n' "__script__:fm-custody.test.sh"
       printf '%s\n' backend-dispatch
       printf '%s\n' pr-forge
       printf '%s\n' session-bootstrap
@@ -2650,17 +2674,36 @@ families_for_changed_path() {
         printf '%s\n' __script__:fm-open-loops-delivery.test.sh
       fi
       ;;
-    bin/fm-install-herdr.sh|bin/fm-install-treehouse.sh|bin/fm-herdr-ci-cleanup.sh)
+    bin/fm-herdr-ci-cleanup.sh)
       printf '%s\n' pure-contract-unit
-      # Pin or cleanup changes also select the real-Herdr family so the required
+      # Cleanup changes also select the real-Herdr family so the required
       # lane's contract coverage re-runs.
       printf '%s\n' real-herdr-gated
       ;;
-    bin/fm-lint.sh|bin/fm-lint-workflows.sh|bin/fm-install-shellcheck.sh|\
-    bin/fm-install-actionlint.sh|\
+    bin/fm-dep-updates.py)
+      printf '%s\n' "__script__:fm-dep-updates.test.sh"
+      ;;
+    bin/fm-tools.tsv|bin/fm-tools-lib.sh|bin/fm-tool.sh)
+      printf '%s\n' pure-contract-unit
+      printf '%s\n' real-herdr-gated
+      printf '%s\n' session-bootstrap
+      retirement_tests_for_reference "$path" || true
+      ;;
+    bin/fm-ci-install-tools.sh)
+      printf '%s\n' pure-contract-unit
+      printf '%s\n' "__script__:fm-pi-primary-types.test.sh"
+      retirement_tests_for_reference "$path" || true
+      ;;
+    bin/fm-tasks-axi-lib.sh)
+      printf '%s\n' pure-contract-unit
+      printf '%s\n' session-bootstrap
+      printf '%s\n' "__script__:fm-tasks-axi.test.sh"
+      retirement_tests_for_reference "$path" || true
+      ;;
+    bin/fm-lint.sh|bin/fm-lint-workflows.sh|\
     bin/fm-brief.sh|bin/fm-ensure-agents-md.sh|bin/fm-crew-state.sh|\
     bin/fm-captain-hold.sh|bin/fm-hold-reason-lib.sh|bin/fm-supervision*|bin/fm-transition-lib.sh|\
-    bin/fm-tmux-lib.sh|bin/fm-marker-lib.sh|bin/fm-operational-input.sh|bin/fm-tasks-axi-lib.sh|\
+    bin/fm-tmux-lib.sh|bin/fm-marker-lib.sh|bin/fm-operational-input.sh|\
     bin/fm-vendor-auth-probe.sh|\
     bin/fm-primary-scope-lib.sh|bin/fm-project-mode.sh|bin/fm-forge-detect.sh|bin/fm-promote.sh|\
     bin/fm-ff-lib.sh|bin/fm-gotmp*|bin/*pretool*)
@@ -3493,6 +3536,8 @@ if [ "$JOBS" -gt 1 ] && [ "$AUTO_CONCURRENCY" -eq 0 ]; then
     fi
   done
 fi
+
+refuse_local_sweep
 
 CPU_PASS_ACTIVE=1
 CPU_PASS_LOG_FD=8

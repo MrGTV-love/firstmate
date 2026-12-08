@@ -2297,7 +2297,7 @@ PY
 # D4 (review of 8c6c20ece): a skipped copy is released only on teardown_landed proof. An anchor makes a commit
 # recoverable; it does not make it landed. An ignored file at a path the copy's HEAD would be reset to is work.
 test_skipped_copies_with_an_anchor_or_ignored_work_are_kept() {
-  local case_dir anchored ignored log rec rc=0 canon short sha
+  local case_dir anchored ignored log rec rc=0 canon sha
   case_dir=$(make_case skipped-copies-keep)
   write_meta "$case_dir" no-mistakes ship
   mkdir -p "$case_dir/data/task-x1"
@@ -2309,8 +2309,7 @@ test_skipped_copies_with_an_anchor_or_ignored_work_are_kept() {
   git -C "$anchored" add only-here.txt
   git -C "$anchored" -c user.email=t@t -c user.name=t commit -q -m 'work only here'
   sha=$(git -C "$anchored" rev-parse HEAD)
-  short=$(git -C "$anchored" rev-parse --short "$sha")
-  git -C "$case_dir/project" update-ref "refs/fm/anchor/task-x1-$short" "$sha"
+  git -C "$case_dir/project" update-ref "refs/fm/custody/task-x1/$sha" "$sha"
   # The reset target (origin's default branch) tracks notes.local, so the ignored file there is in a return's way (R4-4).
   put_ignored_at_reset_path "$ignored"
   log="$case_dir/treehouse.log"

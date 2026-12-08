@@ -16,10 +16,12 @@ A pass for a kind=ship task in mode no-mistakes or direct-PR that records a GitH
      changes nothing, and a new head starts a new sequence, so a PASS recorded for an older head counts
      only when bin/fm-review-record.py verify carries it across a clean base update (step 4);
   2. collects the reads it requested earlier for the live head: a finished report is recorded through
-     `fm-review-record.py review`, an INCOMPLETE report is held, a FAIL that cannot be recorded still
-     ends the head at fail, and a crashed, unusable or nonzero-exit read burns that model for the head
-     (a runner that exited nonzero is a failed read even when it left a PASS report; a reported FAIL still
-     ends the head). A read of an
+     `fm-review-record.py review` against every author group, because the reader read the whole diff, an
+     INCOMPLETE report is held, a FAIL that cannot be recorded still ends the head at fail, and a crashed,
+     unusable or nonzero-exit read burns that model for the head (a runner that exited nonzero is a failed
+     read even when it left a PASS report; a reported FAIL still ends the head). The lane never judges
+     coverage itself: after recording a PASS it asks `fm-review-record.py plan` again and burns the model
+     only when the reads still owed did not shrink. A read of an
      older head never stops the live head from being read; once it ends it is marked returned and is
      never recorded, planned or reported;
   3. stops unless the PR is open, not a draft, mergeable and reported CLEAN or HAS_HOOKS by the forge,
@@ -45,12 +47,18 @@ without a usable report is never asked again for that head; the next eligible mo
 
 Reader models come from the single rule in config/crew-dispatch.json whose `when` starts with
 "Isolated independent quality review": its `use` entries in order,
-then its `fallback` entries. A model covers every uncovered known family but its own
-and every unknown group whose plan `reader_outside` list leaves its family out; the model that covers
-most is taken (rule order breaks a tie), and a model of an uncovered family is never taken to cover that
-family. So an unrecorded pipeline family under the one-reader relief gets one read outside every ship
-family, and any other unknown group gets reads from two different known families, one at a time. Only an
-unknown group no known reader can count toward is held, once per head, as `author family unknown`.
+then its `fallback` entries. Which models can count toward an owed read comes only from the plan: a model
+counts toward an owed known family when its family lies outside that family's `known_reader_outside` list
+(the family itself on a PR one known family built, none on a mixed PR), and toward an unknown group when
+it lies outside that group's `reader_outside` list. The reader is chosen in the plan's `prefer_outside`
+order: first a model outside every author family, then one outside every ship family (so on a PR whose
+other family only made pipeline fixes, that family reads the ship worker's code), then any covering
+model; within one step the model that covers most is taken, rule order breaking a tie. So a PR built by
+two or more known families gets one read from outside every author family when such a model is left,
+and otherwise one read by an author family, which bin/fm-review-record.py counts for the whole PR. An
+unrecorded pipeline family under the one-reader relief gets one read outside every ship family, and any
+other unknown group gets reads from two different known families, one at a time. Only an unknown group no
+known reader can count toward is held, once per head, as `author family unknown`.
 The review runner is a home setting, never a path in this script: FM_REVIEW_RUNNER, else the first
 non-comment line of config/review-runner. Unset, relative or not executable makes no request and records one
 `review runner unavailable: <why>` line per head.
@@ -92,9 +100,9 @@ none the read is never recorded, the head is held as `served model unknown` for 
 read is requested for it. Main's runner prints that line only when one model served every reply and
 prints nothing otherwise, so a read it cannot vouch for holds for Main.
 Before any reader is dispatched the contract must be complete: a non-empty brief.md, at least one
-non-empty Definition Of Done (the brief's `## Definition Of Done (task)` section, the file its unfenced in-section
-`DoD file:` line names under data/, or data/dod/<task>.md, all read through bin/fm-dod-lib.sh's section reader) and
-that named file; otherwise the head is held as `review pack not built: contract source missing: <names>` and nothing runs.
+non-empty Definition Of Done (the brief's `## Definition Of Done (task)` section, the task contract its unfenced
+in-section `contract=` line names under data/, or data/dod/<task>.md, all read through bin/fm-dod-lib.sh's section
+reader) and that named contract; otherwise the head is held as `review pack not built: contract source missing: <names>` and nothing runs.
 The protected-class decision reads every review row recorded for the exact head, whoever recorded it
 (for a PASS verify carried from an earlier head, the rows of that reviewed head, whose change is the same):
 any yes, missing or malformed answer, any report that is gone or no longer matches its recorded digest,
@@ -137,6 +145,7 @@ PRIOR_REPORT_MAX_BYTES = 65536
 
 
 _RECORD_MODULE = []
+_REDESIGN_MODULE = []
 
 
 def load_record_module():
@@ -146,6 +155,15 @@ def load_record_module():
         spec.loader.exec_module(module)
         _RECORD_MODULE.append(module)
     return _RECORD_MODULE[0]
+
+
+def load_redesign_module():
+    if not _REDESIGN_MODULE:
+        spec = importlib.util.spec_from_file_location("fm_premise_redesign", BIN / "fm-premise-redesign-check.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        _REDESIGN_MODULE.append(module)
+    return _REDESIGN_MODULE[0]
 
 
 def family(model_id):
@@ -274,13 +292,22 @@ def flush_wakes(home, task, side):
 
 
 def gh_view(url):
-    fields = "state,isDraft,mergeable,mergeStateStatus,headRefOid,baseRefName,baseRefOid,statusCheckRollup"
+    fields = "state,isDraft,mergeable,mergeStateStatus,headRefOid,baseRefName,baseRefOid,statusCheckRollup,labels"
     result = run(["gh", "pr", "view", url, "--json", fields])
     try:
         view = json.loads(result.stdout) if result.returncode == 0 else None
     except ValueError:
         view = None
     return view if isinstance(view, dict) and SHA.fullmatch(str(view.get("headRefOid", ""))) else None
+
+
+def is_repair_lane(meta, view):
+    if (meta or {}).get("mode") == "repair-lane":
+        return True
+    if str((meta or {}).get("repair_lane", "")).lower() in ("1", "true", "yes"):
+        return True
+    labels = (view or {}).get("labels") or []
+    return any(isinstance(lbl, dict) and lbl.get("name") == "repair-lane" for lbl in labels)
 
 
 def queue_state(url):
@@ -440,20 +467,33 @@ def candidate_models(home):
     return tiers, ""
 
 
-def choose_reader(tiers, tried, needs):
-    """The first tier's model covering most owed needs (name -> families its reader must lie outside), rule order breaking a tie; None when none covers any."""
-    for models in tiers:
-        best = None
-        for model_id in models:
-            fam = family(model_id)
-            if model_id in tried or fam == "unknown":
-                continue
-            covers = sorted(need for need, outside in needs.items() if fam not in outside)
-            if covers and (best is None or len(covers) > len(best[1])):
-                best = (model_id, covers)
-        if best:
-            return best
+def choose_reader(tiers, tried, needs, prefer):
+    """(model, needs it covers) for the next read; None when no untried known model covers any owed need.
+
+    needs maps each owed need to the families its reader must lie outside. prefer lists family sets best
+    first (the plan's prefer_outside): a model outside the first set is taken before one outside the next,
+    and any covering model comes last. Within one step the first tier's model covering most is taken,
+    rule order breaking a tie.
+    """
+    for outside in [*prefer, set()]:
+        for models in tiers:
+            best = None
+            for model_id in models:
+                fam = family(model_id)
+                if model_id in tried or fam == "unknown" or fam in outside:
+                    continue
+                covers = sorted(need for need, excluded in needs.items() if fam not in excluded)
+                if covers and (best is None or len(covers) > len(best[1])):
+                    best = (model_id, covers)
+            if best:
+                return best
     return None
+
+
+def owed(plan):
+    """The (group, family, reader_outside) reads a plan still owes; a recorded read that removes none counted for nothing."""
+    return {(item["group"], fam, tuple(item.get("reader_outside", ())) if fam == "unknown" else ())
+            for item in plan["uncovered"] for fam in item["families"]}
 
 
 def author_plan(home, task, url, sha, base):
@@ -643,16 +683,43 @@ def collect(home, task, url, sha, base, side, meta):
             else:
                 burn(att, model_id, f"held: cannot record the PASS of {sha[:12]}: {why}", why, f"plan:{why}", f"cannot record the PASS of {sha[:12]}: {why}")
             continue
-        reader_family = family(served)
-        covered = sorted(g for g, authors in plan["groups"].items() if any(a["family"] != reader_family for a in authors))
-        if not covered and verdict == "PASS":
-            reason = f"reader family {reader_family} covers none of the author groups"
-            burn(att, model_id, f"read of {sha[:12]} by {served} covers nothing: {reason}", reason)
-            continue
-        # A FAIL counts whatever the reader's family, so it names every group it read.
-        covered = covered or sorted(plan["groups"])
+        if verdict == "PASS" and family(served) != family(model_id) and plan.get("uncovered"):
+            prefer = [set().union(*(item["prefer_outside"][step] for item in plan["uncovered"])) for step in (0, 1)]
+            served_fam = family(served)
+            needs = {}
+            for item in plan["uncovered"]:
+                for fam in item["families"]:
+                    if fam != "unknown":
+                        needs[fam] = needs.get(fam, set()) | set(item["known_reader_outside"][fam])
+                    elif "reader_outside" in item:
+                        needs[f"unknown:{item['group']}"] = set(item["reader_outside"])
+            # Only reject before recording when served_fam could actually cover an owed read and
+            # thereby bypass an untried preferred reader; an ineligible served_fam (such as a
+            # same-family switch on a single-family PR) is still recorded and burned as covers-nothing.
+            could_cover = served_fam != "unknown" and any(served_fam not in excluded for excluded in needs.values())
+            if could_cover and any(served_fam in outside for outside in prefer):
+                tiers, why_tiers = candidate_models(home)
+                if not tiers:
+                    reason = f"cannot verify reader preference after {model_id} switched to {served}: {why_tiers}"
+                    burn(att, model_id, f"held: {reason}", reason, f"prefer:{why_tiers}", f"{reason} at {sha[:12]}")
+                    continue
+                tried_after = set(head["attempts"]) | {model_id}
+                if any(
+                    served_fam in outside and any(
+                        cand not in tried_after and family(cand) != "unknown" and family(cand) not in outside
+                        and any(family(cand) not in excluded for excluded in needs.values())
+                        for models in tiers for cand in models
+                    )
+                    for outside in prefer
+                ):
+                    reason = f"served model {served} ({served_fam}) bypassed reader preference while an untried preferred reader remains"
+                    burn(att, model_id, f"read of {sha[:12]} requested from {model_id} served by {served} rejected: {reason}", reason)
+                    continue
+        # The reader read the whole diff, so its verdict names every group; the record owner alone judges what it covers.
+        covered = sorted(plan["groups"])
         newest = latest_review(home, url)
-        if not (newest and newest.get("head") == sha and newest.get("report") == report and newest.get("verdict") == verdict):
+        recorded_now = not (newest and newest.get("head") == sha and newest.get("report") == report and newest.get("verdict") == verdict)
+        if recorded_now:
             groups = {g: sorted({a["model"] for a in authors}) for g, authors in plan["groups"].items()}
             command = [sys.executable, str(BIN / "fm-review-record.py"), "review", "--pr", url, "--head", sha,
                        "--verdict", verdict, "--reader-model", served, "--author-groups", json.dumps(groups),
@@ -670,9 +737,16 @@ def collect(home, task, url, sha, base, side, meta):
                 continue
         if verdict == "FAIL":
             stand_failed(att, served, report)
-        else:
-            att["state"] = "recorded"
-            emit(home, task, side, sha, f"recorded:{served}", f"verdict recorded: PASS for {sha[:12]} by {served}, report {report}")
+            continue
+        # The plan already holds a PASS an earlier pass recorded, so only a PASS recorded now is judged:
+        # one that removed no owed read is burned.
+        after = author_plan(home, task, url, sha, base)[0] if recorded_now else None
+        if after is not None and owed(plan) and not owed(plan) - owed(after):
+            reason = f"its recorded PASS (reader family {family(served)}) leaves every owed read owed"
+            burn(att, model_id, f"read of {sha[:12]} by {served} covers nothing: {reason}", reason)
+            continue
+        att["state"] = "recorded"
+        emit(home, task, side, sha, f"recorded:{served}", f"verdict recorded: PASS for {sha[:12]} by {served}, report {report}")
     side.save()
     return outstanding
 
@@ -680,15 +754,20 @@ def collect(home, task, url, sha, base, side, meta):
 def brief_dod(brief):
     """(present, span, pointer) for the brief's Definition Of Done, read by bin/fm-dod-lib.sh, the one owner of that section.
 
-    present: the `## Definition Of Done (task)` heading exists outside a fence. span: the lines through
-    `## How You're Graded`. pointer: the unfenced `DoD file: <absolute path>` line inside that span, if any.
-    Returns a string instead when no Definition Of Done can be named: the DoD file directive problem
-    fm_brief_task_dod_file_problem reports, or the reader's own failure. The caller reports it as a missing source.
+    present: the `## Definition Of Done (task)` heading exists outside a fence. span: that section's body.
+    pointer: the task contract its unfenced in-section `contract=<absolute path>` line names, if any.
+    Returns a string instead when no Definition Of Done can be named: the contract line problem
+    fm_brief_contract reports (conflicting or relative lines), a retired `DoD file:` line with no
+    contract line, or the reader's own failure. The caller
+    reports it as a missing source.
     """
     script = ('. "$1/fm-dod-lib.sh" || exit 3; fm_brief_heading_present "$2" "$FM_TASK_DOD_SECTION_TITLE" || exit 4; '
-              'if problem=$(fm_brief_task_dod_file_problem "$2"); then printf "%s" "$problem"; exit 5; fi; '
-              'fm_brief_task_dod_file "$2"; printf "\\0"; '
-              'fm_brief_heading_span "$2" "$FM_TASK_DOD_SECTION_TITLE" "$FM_TASK_DOD_GRADED_TITLE"')
+              'rc=0; contract=$(fm_brief_contract "$2") || rc=$?; '
+              'case $rc in 0) ;; 1) contract= ;; *) printf "%s" "$contract"; exit 5 ;; esac; '
+              'if [ -z "$contract" ] && fm_brief_heading_parse "$2" "$FM_TASK_DOD_SECTION_TITLE" unfenced-body | grep -q "^DoD file:"; then '
+              'printf "retired DoD file: line; name the adopted contract on a contract= line"; exit 5; fi; '
+              'printf "%s\\0" "$contract"; '
+              'fm_brief_heading_body "$2" "$FM_TASK_DOD_SECTION_TITLE"')
     done = run(["bash", "-c", script, "fm-pr-auto-review", str(BIN), str(brief)])
     if done.returncode == 4:
         return False, "", ""
@@ -808,21 +887,26 @@ def contract_text_with_brief(home, task):
                     os.unlink(tmp_path)
                 except OSError:
                     pass
-        if isinstance(section, str):
+        pin = ((read_meta(home, task) or {}).get("contract") or "").rpartition("@")[0]
+        if isinstance(section, str) and not pin:
             absent.append(section)
         else:
-            present, span, pointer = section
+            present, span, pointer = (True, "", pin) if isinstance(section, str) else section
+            pointer = pin or pointer
             dod = present and not pointer and bool(span.strip())
             target = Path(os.path.realpath(pointer)) if pointer else None
-            if target is not None and data_root in target.parents:
-                sources.insert(0, (f"DoD file {target.name}", target))
+            if target is not None:
+                if data_root in target.parents:
+                    sources.insert(0, (f"contract {target.name}", target))
+                else:
+                    absent.append(f"contract {target.name} is outside data/")
     else:
         absent.append("brief.md")
     for name, path in sources:
         try:
             os.lstat(str(path))
         except (FileNotFoundError, NotADirectoryError):
-            if name.startswith("DoD file "):
+            if name.startswith("contract "):
                 absent.append(name)
             continue
         except OSError:
@@ -843,7 +927,7 @@ def contract_text_with_brief(home, task):
             sfd = os.open(str(path), os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))
             st = os.fstat(sfd)
             if not stat.S_ISREG(st.st_mode):
-                if name.startswith("DoD file "):
+                if name.startswith("contract "):
                     absent.append(name)
                 elif not stat.S_ISDIR(st.st_mode):
                     absent.append(f"{name} is not a regular file")
@@ -855,7 +939,7 @@ def contract_text_with_brief(home, task):
                 sfd = -1
                 body = fh.read().decode("utf-8", errors="replace")
         except FileNotFoundError:
-            if name.startswith("DoD file "):
+            if name.startswith("contract "):
                 absent.append(name)
             continue
         except OSError:
@@ -869,7 +953,7 @@ def contract_text_with_brief(home, task):
                 except OSError:
                     pass
         if not body.strip():
-            if name.startswith("DoD file "):
+            if name.startswith("contract "):
                 absent.append(name)
             continue
         dod = True
@@ -877,7 +961,7 @@ def contract_text_with_brief(home, task):
             seen.add(body)
             parts.append(f"<!-- {name} -->\n{body}")
     if not dod:
-        absent.append("a Definition Of Done (the brief's section, a DoD file it names, or dod/<task>.md)")
+        absent.append("a Definition Of Done (the brief's section, the contract it names, or dod/<task>.md)")
     for folder in (home.state / f"{task}.inbox" / "handled", home.state / f"{task}.inbox"):
         for message in sorted(folder.glob("*.msg")) if folder.is_dir() else []:
             body = message.read_text(encoding="utf-8", errors="replace").split("\n--\n", 1)[-1]
@@ -889,9 +973,9 @@ def contract_text(home, task):
     """(text, absent): the brief, its Definition Of Done and every steering message, which is what the reader judges against.
 
     absent names each required source that is missing or empty: the brief, at least one Definition Of
-    Done and the file a DoD pointer names. A Definition Of Done is the brief's own section, or the file
-    its unfenced in-section `DoD file: <absolute path>` line names (which then replaces the section, as
-    bin/fm-dod-lib.sh reads it), or data/dod/<task>.md. A pointer outside data/ is never read.
+    Done and the contract the brief names. A Definition Of Done is the brief's own section, or the task
+    contract its unfenced in-section `contract=<absolute path>` line names (which then replaces the
+    section, as bin/fm-dod-lib.sh reads it), or data/dod/<task>.md. A pointer outside data/ is never read and is named in absent.
     An existing DoD source that cannot be read, or that is brief.md itself (by path or hard link),
     is also named in absent. Steering messages are optional.
     """
@@ -907,38 +991,21 @@ def ci_text(sha, view):
     return "\n".join(rows) + "\n"
 
 
-def prior_fail_streak(home, url, sha):
+def prior_fail_streak(home, url, sha, side=None):
     """(failed_heads, latest_fail) for consecutive distinct prior heads that ended in FAIL before sha.
 
-    Walks recorded review rows for this PR newest-first, skipping rows for sha itself.
-    Stops at the first captain-word or PASS row on another head, so any cleared round
-    resets the streak. Returns ([], None) when no prior FAIL streak exists or history
-    cannot be read.
+    Merges recorded review rows in state/review-records.jsonl with sidecar FAIL outcomes so
+    unrecorded FAILs (for example reports whose fact lines failed to parse) cannot hide a streak.
+    Stops at the first captain-word or PASS row on another head, so any cleared round resets
+    the streak.
     """
-    record = load_record_module()
-    try:
-        with record.ledger(False, home.home) as fd:
-            _, rows = record.newest(fd, record.canonical_pr(url))
-    except (record.RecordError, OSError, ValueError):
-        return [], None
-    failed_heads, seen, latest_fail = [], set(), None
-    for row in reversed(rows):
-        if row.get("head") == sha:
-            continue
-        if row.get("kind") == "captain-word":
-            break
-        if row.get("kind") != "review":
-            continue
-        if row.get("verdict") == "PASS":
-            break
-        if row.get("verdict") == "FAIL":
-            prev_head = row["head"]
-            if latest_fail is None:
-                latest_fail = row
-            if prev_head not in seen:
-                seen.add(prev_head)
-                failed_heads.append(prev_head)
-    return failed_heads, latest_fail
+    redesign = load_redesign_module()
+    return redesign.unified_fail_streak(
+        url, sha,
+        home_path=home.home,
+        state_dir=home.state,
+        sidecar_data=side.data if side is not None else None,
+    )
 
 
 def read_prior_report(row):
@@ -1125,7 +1192,7 @@ def read_worker(run_dir, fd):
 def step(home, task):
     meta = read_meta(home, task)
     url = (meta or {}).get("pr", "")
-    if (meta is None or meta.get("kind") != "ship" or meta.get("mode") not in ("no-mistakes", "direct-PR")
+    if (meta is None or meta.get("kind") != "ship" or meta.get("mode") not in ("no-mistakes", "direct-PR", "repair-lane")
             or not PR_URL.fullmatch(url)):
         return
     home.root.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -1192,6 +1259,9 @@ def advance(home, task, url, meta, side):
         phase(side, sha, "waiting", reason)
         side.save()
         return
+    if is_repair_lane(meta, view):
+        merge_repair_lane(home, task, url, sha, side, meta)
+        return
     outcome = verify(home, task, url, sha, base)
     error = outcome.get("error") or {}
     if outcome.get("ok") is True:
@@ -1232,7 +1302,8 @@ def advance(home, task, url, meta, side):
     for item in plan["uncovered"]:
         for fam in item["families"]:
             if fam != "unknown":
-                needs[fam] = {fam}
+                # The record owner names who can cover this family; the same family owed in two groups keeps both limits.
+                needs[fam] = needs.get(fam, set()) | set(item["known_reader_outside"][fam])
             elif "reader_outside" in item:
                 needs[f"unknown:{item['group']}"] = set(item["reader_outside"])
             else:
@@ -1255,13 +1326,30 @@ def advance(home, task, url, meta, side):
         emit(home, task, side, sha, "nothing-to-read", f"held: {reason} at {sha[:12]}",
              f"{reason} at {sha[:12]}, yet verify does not accept it: {str(error.get('message', ''))[:160]}")
         return
-    failed_heads, prior_fail = prior_fail_streak(home, url, sha)
+    failed_heads, prior_fail = prior_fail_streak(home, url, sha, side=side)
     if MAX_FAIL_ROUNDS > 0 and len(failed_heads) >= MAX_FAIL_ROUNDS:
         short_heads = ",".join(h[:12] for h in failed_heads)
         reason = f"review loop cap reached ({len(failed_heads)} consecutive failed heads: {short_heads})"
         phase(side, sha, "held", reason)
         emit(home, task, side, sha, "review-loop-cap", f"held: {reason} at {sha[:12]}; Main decides next step",
              f"{url} hit the review loop cap at {sha[:12]} ({len(failed_heads)} consecutive failed heads: {short_heads}); no further automatic review requested, Main decides next step")
+        return
+    redesign_check = load_redesign_module().check_redesign(
+        url=url,
+        sha=sha,
+        home_path=home.home,
+        state_dir=home.state,
+        task=task,
+        sidecar_data=side.data,
+        worktree=meta.get("worktree") or None,
+    )
+    if not redesign_check["ok"]:
+        short_heads = ",".join(h[:12] for h in redesign_check["failed_heads"])
+        reason = f"premise redesign required ({len(redesign_check['failed_heads'])} consecutive failed heads: {short_heads}): {redesign_check['reason']}"
+        phase(side, sha, "held", reason)
+        emit(home, task, side, sha, "premise-redesign-required",
+             f"held: {reason} at {sha[:12]}",
+             f"{url} refused automatic re-review at {sha[:12]}: {reason}; write {redesign_check['redesign_path']} (schema fm-premise-redesign.v1) or record an owner convergence ruling")
         return
     runner, why = runner_path(home)
     if not runner:
@@ -1270,7 +1358,8 @@ def advance(home, task, url, meta, side):
              f"review runner unavailable: {why}; set FM_REVIEW_RUNNER or config/review-runner")
         return
     tiers, why = candidate_models(home)
-    pick = choose_reader(tiers, set(head["attempts"]), needs) if tiers else None
+    prefer = [set().union(*(item["prefer_outside"][step] for item in plan["uncovered"])) for step in (0, 1)]
+    pick = choose_reader(tiers, set(head["attempts"]), needs, prefer) if tiers else None
     if not pick:
         if tiers:
             # Only an exhaustion of the eligible models ends the head; a config read that fails is retried.
@@ -1285,6 +1374,31 @@ def advance(home, task, url, meta, side):
         emit(home, task, side, sha, f"pack:{problem}", f"held: review pack not built for {sha[:12]}: {problem}",
              f"review pack not built for {sha[:12]}: {problem}")
     side.save()
+
+
+def merge_repair_lane(home, task, url, sha, side, meta):
+    """Merge a gate-removal repair-lane PR directly once exact-head CI is green, with no review loop."""
+    head = side.head(sha)
+    if head.get("merge_next", 0) > time.time():
+        phase(side, sha, "waiting", "repair-lane merge retry backoff")
+        return
+    env = home.env()
+    if meta.get("worktree"):
+        env["FM_REPAIR_LANE_FAST_GUARDS_ROOT"] = meta["worktree"]
+    done = subprocess.run([str(BIN / "fm-pr-merge.sh"), task, url, "--repair-lane"],
+                          capture_output=True, text=True, check=False, env=env)
+    if done.returncode == 0:
+        head["outcome"] = {"kind": "merged", "detail": url}
+        phase(side, sha, "merged", url)
+        emit(home, task, side, sha, "merged", f"merged (repair-lane, no review loop): {url} at {sha[:12]}")
+        return
+    detail = ((done.stderr or "") + (done.stdout or "")).strip().splitlines()
+    summary = detail[-1][:200] if detail else f"exit {done.returncode}"
+    head["merge_next"] = int(time.time()) + MERGE_RETRY
+    phase(side, sha, "waiting", f"repair-lane merge refused: {summary}")
+    emit(home, task, side, sha, f"repair-lane-merge-refused:{summary[:80]}",
+         f"waiting: repair-lane merge refused at {sha[:12]}: {summary}",
+         f"{url} repair-lane merge refused at {sha[:12]}: {summary}")
 
 
 def protected_reasons(url, sha, meta, outcome=None):

@@ -430,7 +430,11 @@ report_required_tools() {
   local tool resolved harness
   MISSING=()
   for tool in "${REQUIRED_TOOLS[@]}"; do
-    resolved=$(command -v "$tool" 2>/dev/null || true)
+    if [ "$tool" = tasks-axi ]; then
+      resolved=$(fm_tasks_axi_resolved_bin 2>/dev/null || true)
+    else
+      resolved=$(command -v "$tool" 2>/dev/null || true)
+    fi
     if [ -n "$resolved" ] && [ -x "$resolved" ]; then
       if [ "$tool" = tasks-axi ] && ! fm_tasks_axi_compatible; then
         printf 'required tasks-axi=MISSING (incompatible)\n'

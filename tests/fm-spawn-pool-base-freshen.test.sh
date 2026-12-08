@@ -122,9 +122,9 @@ SH
       # own project comparison, and the repository primary (named directly or
       # through a symlink) fails the isolation screen the poll shares with the
       # guard. The refusal names the last path the pane reported.
-      assert_contains "$out" "did not enter an isolated worktree" \
+      assert_contains "$out" "did not yield an isolated worktree" \
         "spawn did not explain its isolation refusal"
-      assert_contains "$out" "last seen" "refusal did not name the path the pane reported"
+      assert_contains "$out" "resolved " "refusal did not name the path treehouse returned"
       [ ! -e "$HOME_DIR/state/$id.meta" ] || fail "refused spawn published task metadata"
       [ ! -e "$primary/.git/FETCH_HEAD" ] || fail "refused spawn fetched before proving isolation"
     fi
@@ -730,6 +730,7 @@ publish_feature_branch() { # <branch>
 brief_with_base() { # <id> <base> [<intent>]
   fm_test_spawn_brief "$HOME_DIR" "$1" ${3:+"$3"}
   printf '\n# Setup\nYou are in a disposable git worktree of project, at a detached HEAD on a clean copy of its base branch.\nBase branch: %s\n' "$2" >> "$HOME_DIR/data/$1/brief.md"
+  fm_test_contract_brief "$HOME_DIR/data/$1/brief.md"
 }
 
 test_named_base_branch_starts_from_that_branch() {
@@ -1772,7 +1773,7 @@ test_the_loop_budget_is_one_bound_across_all_gets() {
   id='pool-skip-budget'
   make_skip_case skip-budget "$id" 5
   for slot in "${SKIP_SLOTS[@]}"; do printf 'work\n' > "$slot/uncommitted.txt"; done
-  out=$(FM_FAKE_LAUNCH_LOG="$CASE_DIR/launch.log" FM_TEST_TICK_SECONDS=1000 BASH_ENV="$SKIP_CLOCK" run_spawn "$id" --mode no-mistakes --yolo off) || true
+  out=$(FM_FAKE_LAUNCH_LOG="$CASE_DIR/launch.log" FM_TEST_MKDIR_JUMP=1000 FM_TEST_MKDIR_JUMP_PATH="$HOME_DIR/data/$id" BASH_ENV="$SKIP_CLOCK" run_spawn "$id" --mode no-mistakes --yolo off) || true
   assert_no_launch "$CASE_DIR/launch.log"
   [ "$(cat "$CASE_DIR/get-count")" -le 2 ] || fail "the loop went on to get $(cat "$CASE_DIR/get-count") copies past the absolute bound"$'\n'"$out"
   assert_contains "$out" "absolute extreme" "the refusal did not name the absolute bound"
@@ -1963,9 +1964,12 @@ test_a_copy_outside_the_named_pool_goes_on_and_an_unnamed_pool_refuses() {
       named-elsewhere) : ;;
       fails)
         # shellcheck disable=SC2016 # the fake's own script text
-        printf '#!/usr/bin/env bash\n[ "${1:-}" != pool-dir ] || exit 1\nexit 0\n' > "$FAKEBIN_DIR/treehouse"
+        printf '#!/usr/bin/env bash\n[ "${1:-}" != pool-dir ] || exit 1\nif [ "${1:-}" = get ]; then [ "${2:-}" != --help ] || exit 0; [ -z "${FM_FAKE_PANE_PATH:-}" ] || printf "%%s\\n" "$FM_FAKE_PANE_PATH"; fi\nexit 0\n' > "$FAKEBIN_DIR/treehouse"
         ;;
-      prints-nothing) printf '#!/usr/bin/env bash\nexit 0\n' > "$FAKEBIN_DIR/treehouse" ;;
+      prints-nothing)
+        # shellcheck disable=SC2016 # the fake's own script text
+        printf '#!/usr/bin/env bash\nif [ "${1:-}" = get ]; then [ "${2:-}" != --help ] || exit 0; [ -z "${FM_FAKE_PANE_PATH:-}" ] || printf "%%s\\n" "$FM_FAKE_PANE_PATH"; fi\nexit 0\n' > "$FAKEBIN_DIR/treehouse"
+        ;;
     esac
     out=$(FM_FAKE_LAUNCH_LOG="$CASE_DIR/launch.log" run_spawn "$id" --mode no-mistakes --yolo off)
     status=$?
@@ -2135,7 +2139,7 @@ test_the_bound_is_checked_before_a_copy_is_accepted() {
   id='pool-bound-before-accept'
   rec=$(make_case bound-before-accept "$id")
   read_case_record "$rec"
-  out=$(FM_FAKE_LAUNCH_LOG="$CASE_DIR/launch.log" FM_TEST_TICK_SECONDS=1800 BASH_ENV="$SKIP_CLOCK" run_spawn "$id" --mode no-mistakes --yolo off)
+  out=$(FM_FAKE_LAUNCH_LOG="$CASE_DIR/launch.log" FM_TEST_JUMP_AT_ACCEPT=1800 BASH_ENV="$SKIP_CLOCK" run_spawn "$id" --mode no-mistakes --yolo off)
   status=$?
   [ "$status" -ne 0 ] || fail "spawn accepted a copy after the absolute bound was spent"$'\n'"$out"
   assert_contains "$out" "absolute extreme" "the refusal did not name the absolute bound"
@@ -2317,6 +2321,7 @@ rs_bind_brief() { # [declaration-sha-or-none]
   local sha=${1:-$(rs_sha "$RS_DECL")}
   fm_test_spawn_brief "$HOME_DIR" "$RS_ID"
   [ "$sha" = none ] || printf '\n# Definition of done\nDelivery contract: mode=local-only reconciled-source=%s\n' "$sha" >> "$HOME_DIR/data/$RS_ID/brief.md"
+  fm_test_contract_brief "$HOME_DIR/data/$RS_ID/brief.md"
 }
 
 # rs_trace_shim [<mutation-script>]: a git wrapper that logs argv to $CASE_DIR/git.trace.

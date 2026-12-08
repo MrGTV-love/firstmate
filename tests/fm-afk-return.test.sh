@@ -37,7 +37,7 @@ install_runner() {  # <case-dir>
   # store owner, and the backlog reader with its tasks-axi probe.
   cp "$ROOT/bin/fm-afk-contract.sh" "$dir/bin/"
   cp "$ROOT/bin/fm-branch-outcome.sh" "$dir/bin/"
-  cp "$ROOT/bin/fm-tasks-axi-lib.sh" "$dir/bin/"
+  cp "$ROOT/bin/fm-tasks-axi-lib.sh" "$ROOT/bin/fm-tools-lib.sh" "$ROOT/bin/fm-tools.tsv" "$dir/bin/"
   cp "$ROOT/bin/fm-hold-reason-lib.sh" "$dir/bin/"
   cp "$ROOT/bin/fm-backlog-transition-lib.sh" "$dir/bin/"
   # The merge-notification marker reader behind the brief's landed section.
@@ -777,7 +777,7 @@ SH
   : > "$dir/home/state/.fake-drain"
   gate="$dir/home/state/.afk-return-catchup"
   set +e
-  out=$(PATH="$dir/fakebin:$PATH" FM_HOME="$dir/home" FM_STATE_OVERRIDE="$dir/home/state" \
+  out=$(PATH="$dir/fakebin:$PATH" FM_TASKS_AXI_BIN="$dir/fakebin/tasks-axi" FM_HOME="$dir/home" FM_STATE_OVERRIDE="$dir/home/state" \
     "$dir/bin/fm-afk-return.sh" begin 2>&1)
   rc=$?
   set -e

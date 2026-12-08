@@ -643,10 +643,8 @@ PY
   FM_CPU_POOL_DIR=$pool FM_TEST_CPU_COUNT=10 "$PASS_TOOL" run --passes 6 -- "$REAL_PYTHON" "$master" "$dir" \
     >"$dir/master.out" 2>&1 &
   child_pid=$!
-  for _ in $(seq 1 600); do
-    [ "$(find "$dir" -name '*.child' | wc -l | tr -d ' ')" = 6 ] && break
-    sleep 0.05
-  done
+  children_ready() { [ "$(find "$1" -name '*.child' | wc -l | tr -d ' ')" = "$2" ]; }
+  fm_test_wait_until --while-alive "$child_pid" --progress-file "$dir" -- children_ready "$dir" 6 || :
   assert_equals 6 "$(find "$dir" -name '*.child' | wc -l | tr -d ' ')" "six children must start under the reservation"
   assert_equals 6 "$(held_count "$pool" 10)" "the command's six passes must be held while it runs"
   python3 - "$dir" <<'PY' || fail "a child inherited a slot descriptor or lost its marker"

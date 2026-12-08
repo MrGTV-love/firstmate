@@ -66,7 +66,7 @@
 # reassociate is metadata-only too: the lock-owning main Firstmate re-points a
 # local ship or scout's record at the replacement copy its work moved to
 # (worktree=, a ship's branch=, a Treehouse pool slot claim, and the brief's
-# Ship branch line), anchoring the copy it leaves, recording that copy as
+# Ship branch line), holding the copy it leaves in custody, recording that copy as
 # prior_worktree= (or, when it is in a pool slot the task leaves entirely,
 # releasing the task's claim and recording it as released_worktree=), and
 # writing the note in the brief. A proven rolled-back relaunch journal is
@@ -387,6 +387,8 @@ DATA="${FM_DATA_OVERRIDE:-$FM_HOME/data}"
 . "$SCRIPT_DIR/fm-backlog-transition-lib.sh"
 # shellcheck source=bin/fm-exclude-tools-lib.sh
 . "$SCRIPT_DIR/fm-exclude-tools-lib.sh"
+# shellcheck source=bin/fm-dod-lib.sh
+. "$SCRIPT_DIR/fm-dod-lib.sh"
 # shellcheck source=bin/fm-dispatch-capacity-lib.sh
 . "$SCRIPT_DIR/fm-dispatch-capacity-lib.sh"
 # shellcheck source=bin/fm-timeout-lib.sh
@@ -849,7 +851,7 @@ RA_SETBRANCH=()
 RA_BRANCHCOUNT=()
 RA_OLDRELEASED=()
 RA_SLOTRESULT=()
-RA_ANCHOR=()
+RA_CUSTODY=()
 RA_LEFT=()
 RA_NEWSLOTS=()
 RA_OWN=()
@@ -1153,7 +1155,7 @@ reassociate_check() {  # <record-index>
   # slot either copy overlaps must be claimed by this task or by no one. A
   # slot that overlaps the replacement copy stays the task's; one that overlaps
   # only the copy it leaves is released to the pool, and no copy inside it
-  # stays prior custody, since its anchored commits are what is preserved.
+  # stays prior custody, since its held commits are what is preserved.
   reassociate_require_sole_record "$new_wt" "replacement copy"
   [ -z "$old_real" ] || reassociate_require_sole_record "$old_real" "current copy"
   registered=$(git -C "$project" worktree list --porcelain) \
@@ -1190,12 +1192,12 @@ reassociate_check() {  # <record-index>
 
   if [ -n "$old_real" ]; then
     fm_task_copy_same_repository "$old_real" "$project" \
-      || die "current copy $old_real does not share $project's Git ref store: it uses a different repository/ref store, even if it has the same origin; its commits cannot be anchored there; nothing was changed"
+      || die "current copy $old_real does not share $project's Git ref store: it uses a different repository/ref store, even if it has the same origin; its commits cannot be held in custody there; nothing was changed"
   fi
 
   # Every copy of this task a reset could reach once the record moves - the
   # current copy, each pool slot it leaves, and each prior copy inside such a
-  # slot - must be clean and is anchored at refs/fm/anchor/<task>-<sha>
+  # slot - must be clean and is held at refs/fm/custody/<task>/<sha>
   # (bin/fm-task-copy-lib.sh fm_task_copy_preserve). The task's own copies
   # nested in one of them are proved or preserved on their own, so they are not
   # its dirt; so are the copies of the tasks re-pointed together with it.
@@ -1291,7 +1293,7 @@ reassociate_group_check() {
 }
 
 # One proof pass over record <m>: every copy a reset could reach is clean, and
-# its HEAD is anchored (written only in the write pass).
+# its HEAD is held in custody (written only in the write pass).
 reassociate_prove() {  # <record-index> <write 0|1>
   local m=$1 write=$2 slot prior rc label old_real
   local -a own_copies=() proofs=() proved=()
@@ -1320,7 +1322,7 @@ reassociate_prove() {  # <record-index> <write 0|1>
 $FM_TASK_COPY_DIRTY}"
         ;;
     esac
-    [ "$slot" != "$old_real" ] || RA_ANCHOR[m]=$FM_TASK_COPY_ANCHOR
+    [ "$slot" != "$old_real" ] || RA_CUSTODY[m]=$FM_TASK_COPY_CUSTODY
   done
 }
 
@@ -1329,7 +1331,7 @@ reassociate_stage() {  # <record-index> <timestamp>
   local m=$1 stamp=$2 line prior prior_real slot brief_text meta_text
   local new_wt=${RA_NEWWT[m]} new_branch=${RA_NEWBRANCH[m]} old_wt=${RA_OLDWT[m]} old_real=${RA_OLDREAL[m]}
   local set_branch=${RA_SETBRANCH[m]} old_branch=${RA_OLDBRANCH[m]:-} old_released=${RA_OLDRELEASED[m]}
-  local anchor=${RA_ANCHOR[m]:-} branch_count=${RA_BRANCHCOUNT[m]:-0}
+  local custody=${RA_CUSTODY[m]:-} branch_count=${RA_BRANCHCOUNT[m]:-0}
   local -a priors_kept=() left_slots=()
   reassociate_select "$m"
   while IFS= read -r slot; do
@@ -1355,7 +1357,7 @@ reassociate_stage() {  # <record-index> <timestamp>
     [ -z "$new_branch" ] || line="Work only in $new_wt, on branch $new_branch."
     prior="It replaces $old_wt, which is preserved exactly as it was; do not change it."
     [ "$old_released" != 1 ] \
-      || prior="It replaces $old_wt, whose pool slot was released for reuse${anchor:+; its commits are preserved at $anchor}."
+      || prior="It replaces $old_wt, whose pool slot was released for reuse${custody:+; its commits are preserved at $custody}."
     printf '%s\n' "" "## Copy reassociation ($stamp)" "" \
       "This task's work moved to a replacement local copy." "$line" "$prior" "" "$NOTE"
   ) > "${RA_BRIEF_TMPS[m]}" || die "could not stage task $ID's instructions"
@@ -3118,6 +3120,9 @@ do_relaunch() {
   # checkpoint or lifecycle input.
   require_live_task_attribution \
     || die "task $ID cannot positively attribute its live Herdr agent to this task; refusing relaunch before checkpoint or lifecycle input"
+  CONTRACT_PIN=$(fm_meta_get "$META" contract)
+  [ -z "$CONTRACT_PIN" ] || fm_contract_within "${CONTRACT_PIN%@*}" "$DATA/$ID" \
+    || die "refused relaunch of $ID: it is pinned to contract ${CONTRACT_PIN%@*}, outside its task directory $DATA/$ID/, where its worker and PR review can read it; keep the contract under that directory; the running agent was not stopped"
   safe_checkpoint
   slot_copy=$WT
   [ "$RELOCATING" = 0 ] || slot_copy=$RELOCATE_DEST

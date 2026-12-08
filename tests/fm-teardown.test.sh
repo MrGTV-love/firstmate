@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Teardown landed-work proof, backlog close, and task archive tests.
 set -u
+unset FM_TASKS_AXI_BIN
 
 # shellcheck source=tests/fm-teardown-helpers.sh
 . "$(dirname "${BASH_SOURCE[0]}")/fm-teardown-helpers.sh"
