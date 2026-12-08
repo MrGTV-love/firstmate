@@ -168,15 +168,12 @@ commit_lines() {  # <dir> <file> <lines>
   git -C "$1" commit -q -m "add $2"
 }
 
-# Writes a brief whose task Definition Of Done holds <budget-lines>.
-write_budget_brief() {  # <path> <budget-lines>
-  printf '# Task\n## Definition Of Done (task)\n%s\n## How You'"'"'re Graded\n- graded\n' "$2" > "$1"
-}
-
-# The budget counts added plus deleted lines and allows exactly the budget; one
-# line over fails before any hook runs, after printing the 10 largest files.
-test_size_budget_edge_and_largest_files() {
-  local dir="$TMP_ROOT/size" fakebin="$TMP_ROOT/size-bin" log="$TMP_ROOT/size.log" out rc i total
+# Size is reported for the reviewer and never fails the check: the count and
+# the 10 largest files print and hooks still run, including for a diff far above
+# the retired 3000-line ceiling run with the --brief path a brief scaffolded
+# under that budget still passes.
+test_size_is_reported_and_never_fails() {
+  local dir="$TMP_ROOT/size" fakebin="$TMP_ROOT/size-bin" log="$TMP_ROOT/size.log" brief="$TMP_ROOT/old-brief.md" out rc i total
   init_repo "$dir"
   git -C "$dir" checkout -q -b feature/size
   for i in 1 2 3 4 5 6 7 8 9 10 11 12; do commit_lines "$dir" "f$i.txt" "$i"; done
@@ -187,59 +184,24 @@ test_size_budget_edge_and_largest_files() {
   printf 'repos: []\n' > "$dir/.pre-commit-config.yaml"
   make_runner_bin "$fakebin" "$log"
 
-  out=$(run_check "$dir" "$fakebin:$PATH" --max-changed-lines 80); rc=$?
-  expect_code 0 "$rc" "a diff exactly at its budget must pass (got: $out)"
-  assert_contains "$out" "changed lines 80, budget 80" "the count and budget must be printed"
+  out=$(run_check "$dir" "$fakebin:$PATH"); rc=$?
+  expect_code 0 "$rc" "a reported diff must pass (got: $out)"
+  assert_contains "$out" "changed lines 80 (" "the changed-line count must be printed"
   assert_contains "$out" "f12.txt" "the largest file must be listed"
   assert_contains "$out" "f3.txt" "the tenth largest file must be listed"
   assert_not_contains "$out" "f2.txt" "only the 10 largest files may be listed"
-  [ -s "$log" ] || fail "hooks must run after the fit checks pass"
+  [ -s "$log" ] || fail "hooks must run after the size report"
 
   rm -f "$log"
-  out=$(run_check "$dir" "$fakebin:$PATH" --max-changed-lines 79); rc=$?
-  expect_code 1 "$rc" "a diff one line over its budget must fail (got: $out)"
-  assert_contains "$out" "FAIL: 80 changed lines exceed the budget of 79" "the overrun must name count and budget"
-  assert_contains "$out" "f12.txt" "the overrun must list the largest files"
-  [ ! -e "$log" ] || fail "hooks must not run after a fit failure"
-
-  for i in 0 abc 007 12345678901; do
-    out=$(run_check "$dir" "$fakebin:$PATH" --max-changed-lines "$i"); rc=$?
-    expect_code 2 "$rc" "budget '$i' must be rejected as a usage error (got: $out)"
-  done
-  out=$(run_check "$dir" "$fakebin:$PATH" --max-changed-lines 5 --brief "$dir/x.md"); rc=$?
-  expect_code 2 "$rc" "two budget sources must be a usage error (got: $out)"
-  pass "fm-prepush-check: size budget edge, overrun, and largest files"
-}
-
-# --brief reads the declared budget; a brief that declares none, or no flag at
-# all, gets the 3000-line ceiling; an unusable declaration fails closed.
-test_brief_budget_and_default_ceiling() {
-  local dir="$TMP_ROOT/brief-budget" brief="$TMP_ROOT/budget-brief.md" out rc
-  init_repo "$dir"
-  git -C "$dir" checkout -q -b feature/brief
-  commit_lines "$dir" big.txt 3000
-
-  out=$(run_check "$dir" "$PATH"); rc=$?
-  expect_code 0 "$rc" "3000 changed lines must pass the default ceiling (got: $out)"
-  assert_contains "$out" "changed lines 3000, budget 3000" "the default budget must be the ceiling"
-  write_budget_brief "$brief" "Capability in plain words: a legacy brief."
-  out=$(run_check "$dir" "$PATH" --brief "$brief"); rc=$?
-  expect_code 0 "$rc" "a brief with no declaration must get the ceiling (got: $out)"
-  write_budget_brief "$brief" "PR size budget: 2999 changed lines"
-  out=$(run_check "$dir" "$PATH" --brief "$brief"); rc=$?
-  expect_code 1 "$rc" "the brief's declared budget must be enforced (got: $out)"
-  assert_contains "$out" "exceed the budget of 2999" "the brief's budget must be the one applied"
-  write_budget_brief "$brief" "PR size budget: 4000 changed lines"
-  out=$(run_check "$dir" "$PATH" --brief "$brief"); rc=$?
-  expect_code 1 "$rc" "an over-ceiling declaration must fail closed (got: $out)"
-  assert_contains "$out" "cannot resolve the PR size budget from $brief" "the unusable brief must be named"
-  out=$(run_check "$dir" "$PATH" --brief "$TMP_ROOT/missing-brief.md"); rc=$?
-  expect_code 1 "$rc" "a missing brief must fail closed (got: $out)"
-
-  commit_lines "$dir" more.txt 1
-  out=$(run_check "$dir" "$PATH"); rc=$?
-  expect_code 1 "$rc" "3001 changed lines must fail the default ceiling (got: $out)"
-  pass "fm-prepush-check: brief budget, default ceiling, and fail-closed budget source"
+  commit_lines "$dir" big.txt 4000
+  printf '# Task\n## Definition Of Done (task)\nPR size budget: 5 changed lines\n' > "$brief"
+  out=$(run_check "$dir" "$fakebin:$PATH" --brief "$brief"); rc=$?
+  expect_code 0 "$rc" "an oversized diff must still pass (got: $out)"
+  assert_contains "$out" "changed lines 4080 (" "the oversized count must be printed"
+  assert_contains "$out" "big.txt" "the oversized file must be listed"
+  assert_not_contains "$out" "FAIL" "size must never fail the check"
+  [ -s "$log" ] || fail "hooks must run after an oversized diff"
+  pass "fm-prepush-check: size is reported with the largest files and never fails"
 }
 
 # The merge check uses the base tip, not the merge-base: a base that moved in
@@ -259,11 +221,11 @@ test_merge_with_current_base() {
   printf 'repos: []\n' > "$dir/.pre-commit-config.yaml"
   make_runner_bin "$fakebin" "$log"
 
-  out=$(run_check "$dir" "$fakebin:$PATH" --max-changed-lines 1); rc=$?
+  out=$(run_check "$dir" "$fakebin:$PATH"); rc=$?
   expect_code 1 "$rc" "a merge conflict with current base must fail (got: $out)"
   assert_contains "$out" "FAIL: HEAD conflicts with origin/main" "the conflict must name the base"
   assert_contains "$out" "  README.md" "the conflict must list the conflicting path"
-  assert_contains "$out" "FAIL: 2 changed lines exceed the budget of 1" "both fit failures must report in one run"
+  assert_contains "$out" "changed lines 2 (" "the size report must still print beside a conflict"
   [ ! -e "$log" ] || fail "hooks must not run after a merge conflict"
 
   git -C "$dir" checkout -q main
@@ -282,8 +244,8 @@ test_merge_with_current_base() {
 }
 
 # The preflight a no-mistakes brief renders fetches origin's current default
-# branch and passes the brief, so the worker's run applies its own budget.
-test_rendered_preflight_applies_the_brief_budget() {
+# branch, reports the diff size, and passes without any budget.
+test_rendered_preflight_reports_size_against_fetched_base() {
   local home="$TMP_ROOT/render-home" origin="$TMP_ROOT/render-origin.git" dir="$TMP_ROOT/render-work"
   local brief preflight out rc
   git init -q --bare -b main "$origin"
@@ -295,23 +257,19 @@ test_rendered_preflight_applies_the_brief_budget() {
   git -C "$dir" checkout -q -b feature/render
   commit_lines "$dir" work.txt 5
   mkdir -p "$home/data"
-  FM_HOME="$home" bash "$ROOT/bin/fm-brief.sh" render-budget demo --mode no-mistakes >/dev/null \
+  FM_HOME="$home" bash "$ROOT/bin/fm-brief.sh" render-preflight demo --mode no-mistakes >/dev/null \
     || fail "fm-brief.sh no-mistakes scaffold failed"
-  brief="$home/data/render-budget/brief.md"
+  brief="$home/data/render-preflight/brief.md"
   # shellcheck disable=SC2016 # Backticks are literal markdown in the brief.
   preflight=$(sed -n 's/^1\. Run `\(.*fm-prepush-check\.sh.*\)` in this worktree.*/\1/p' "$brief")
-  assert_contains "$preflight" "--brief" "the rendered preflight must pass the brief"
-  sed 's/{PR_SIZE_BUDGET}/4/' "$brief" > "$brief.new" && mv "$brief.new" "$brief"
+  [ -n "$preflight" ] || fail "the brief rendered no preflight command"
   out=$(cd "$dir" && bash -c "$preflight" 2>&1); rc=$?
-  expect_code 1 "$rc" "the rendered preflight must enforce the brief's budget (got: $out)"
-  assert_contains "$out" "exceed the budget of 4" "the rendered preflight applied another budget"
-  sed 's/^PR size budget: 4 /PR size budget: 5 /' "$brief" > "$brief.new" && mv "$brief.new" "$brief"
-  out=$(cd "$dir" && bash -c "$preflight" 2>&1); rc=$?
-  expect_code 0 "$rc" "the rendered preflight must pass within the brief's budget (got: $out)"
+  expect_code 0 "$rc" "the rendered preflight must pass (got: $out)"
+  assert_contains "$out" "changed lines 5 (" "the rendered preflight must report the diff size"
   assert_contains "$out" "merge_tree=" "the rendered preflight must run the merge check"
   [ "$(git -C "$dir" rev-parse FETCH_HEAD)" = "$(git -C "$origin" rev-parse main)" ] \
     || fail "the rendered preflight must fetch origin's current default branch"
-  pass "fm-prepush-check: the rendered no-mistakes preflight applies the brief's budget"
+  pass "fm-prepush-check: the rendered no-mistakes preflight reports size against the fetched base"
 }
 
 # A repository that ships the fast CI guards gets each one run against the
@@ -364,10 +322,9 @@ test_missing_runner_with_default_stage_hooks_fails_closed
 test_runner_receives_push_metadata_and_propagates_status
 test_uv_runner_is_preferred_without_project_files
 test_explicit_base_ref
-test_size_budget_edge_and_largest_files
-test_brief_budget_and_default_ceiling
+test_size_is_reported_and_never_fails
 test_merge_with_current_base
-test_rendered_preflight_applies_the_brief_budget
+test_rendered_preflight_reports_size_against_fetched_base
 test_ci_guards_run_against_merge_base
 
 test_no_mistakes_preflight_prepush_and_seam_audit() {

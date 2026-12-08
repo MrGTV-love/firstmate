@@ -27,8 +27,8 @@ command -v ruby >/dev/null 2>&1 \
   || fail "ruby is required to parse .github/workflows/ci.yml as YAML"
 
 # Resolve the workflow's concurrency contract under one simulated event and
-# print "<group><TAB><cancel-in-progress>". Only the two expression constructs
-# this workflow uses are resolved: an `a || b` fallback and an `==` comparison.
+# print "<group><TAB><cancel-in-progress>". Evaluates GitHub Actions
+# expressions (||, &&, ==, !=, parentheses, format(...), context references).
 resolve_concurrency() {
   local event=$1 pr_number=$2 run_id=$3 ref=${4:-refs/heads/main}
   ruby -ryaml -e '
@@ -42,25 +42,117 @@ context = {
   "github.ref" => ARGV[4],
 }
 
-value = lambda do |token|
-  token = token.strip
-  next token[1..-2] if token.start_with?("\x27") && token.end_with?("\x27")
-  raise "unresolvable context reference: #{token}" unless context.key?(token)
-  context.fetch(token)
+truthy = lambda { |v| !(v.nil? || v == false || v == "" || v == 0) }
+
+parse_expr = nil
+tokenize = lambda do |src|
+  tokens = []
+  i = 0
+  while i < src.length
+    case src[i]
+    when /\s/
+      i += 1
+    when "(", ")", ","
+      tokens << src[i]
+      i += 1
+    when "\x27"
+      j = i + 1
+      j += 1 while j < src.length && src[j] != "\x27"
+      raise "unterminated string in #{src.inspect}" if j >= src.length
+      tokens << [:str, src[(i + 1)...j]]
+      i = j + 1
+    else
+      if src[i, 2] == "&&" || src[i, 2] == "||" || src[i, 2] == "==" || src[i, 2] == "!="
+        tokens << src[i, 2]
+        i += 2
+      elsif (m = src[i..].match(/\A[A-Za-z_][A-Za-z0-9_.]*/))
+        tokens << [:ident, m[0]]
+        i += m[0].length
+      else
+        raise "unexpected char at #{src[i..].inspect}"
+      end
+    end
+  end
+  tokens
 end
 
-evaluate = lambda do |expression|
-  expression = expression.strip
-  if expression.include?("==")
-    left, right = expression.split("==", 2)
-    next value.call(left) == value.call(right) ? "true" : "false"
+eval_tokens = lambda do |tokens|
+  pos = 0
+  peek = -> { tokens[pos] }
+  consume = -> { t = tokens[pos]; pos += 1; t }
+
+  parse_primary = lambda do
+    t = peek.call
+    if t == "("
+      consume.call
+      val = parse_expr.call
+      raise "expected )" unless consume.call == ")"
+      val
+    elsif t.is_a?(Array) && t[0] == :str
+      consume.call
+      t[1]
+    elsif t.is_a?(Array) && t[0] == :ident
+      name = consume.call[1]
+      if peek.call == "("
+        consume.call
+        args = []
+        unless peek.call == ")"
+          loop do
+            args << parse_expr.call
+            break unless peek.call == ","
+            consume.call
+          end
+        end
+        raise "expected )" unless consume.call == ")"
+        raise "unsupported function #{name}" unless name == "format"
+        args[0].to_s.gsub(/\{(\d+)\}/) { args.fetch(Regexp.last_match(1).to_i + 1).to_s }
+      else
+        raise "unresolvable context reference: #{name}" unless context.key?(name)
+        context.fetch(name)
+      end
+    else
+      raise "unexpected token #{t.inspect}"
+    end
   end
-  resolved = expression.split("||").map { |token| value.call(token) }.find { |v| !v.empty? }
-  resolved.to_s
+
+  parse_eq = lambda do
+    left = parse_primary.call
+    while peek.call == "==" || peek.call == "!="
+      op = consume.call
+      right = parse_primary.call
+      left = op == "==" ? (left.to_s == right.to_s) : (left.to_s != right.to_s)
+    end
+    left
+  end
+
+  parse_and = lambda do
+    left = parse_eq.call
+    while peek.call == "&&"
+      consume.call
+      right = parse_eq.call
+      left = truthy.call(left) ? right : false
+    end
+    left
+  end
+
+  parse_expr = lambda do
+    left = parse_and.call
+    while peek.call == "||"
+      consume.call
+      right = parse_and.call
+      left = truthy.call(left) ? left : right
+    end
+    left
+  end
+
+  res = parse_expr.call
+  raise "trailing tokens: #{tokens[pos..].inspect}" if pos < tokens.length
+  res
 end
 
 interpolate = lambda do |raw|
-  raw.to_s.gsub(/\$\{\{(.+?)\}\}/) { evaluate.call(Regexp.last_match(1)) }
+  return raw.to_s if raw == true || raw == false
+  raw.to_s.gsub(/\$\{\{(.+?)\}\}/) { eval_tokens.call(tokenize.call(Regexp.last_match(1))).to_s }
 end
 
 puts [interpolate.call(concurrency.fetch("group")),
@@ -78,8 +170,8 @@ puts YAML.load_file(ARGV[0]).fetch("jobs").fetch(ARGV[1]).fetch("timeout-minutes
 # must join a tier, and a job-level value outside these tiers is exactly the
 # one-off number the policy removed.
 FAST_TIER_JOBS='pr-plan ci-gate test-coverage invariants tests-timing-aggregate tool-assets'
-NORMAL_TIER_JOBS='lint lint-pr tests-portable-parallel-1 tests-portable-parallel-2 tests-portable-parallel-3 tests-portable-family-parallel tests-portable-serial cpu-pass-concurrency macos-stock-bash'
-HEAVY_TIER_JOBS='tests-herdr'
+NORMAL_TIER_JOBS='lint-pr tests-portable-parallel-1 tests-portable-parallel-2 tests-portable-parallel-3 tests-portable-family-parallel tests-portable-serial macos-stock-bash'
+HEAVY_TIER_JOBS='tests-herdr full-matrix'
 # The PR cancel job's own tier: an outer cap above every other job's timeout.
 WATCHER_TIER_JOBS='cancel-on-failure'
 
@@ -128,21 +220,50 @@ test_separate_prs_do_not_cancel_each_other() {
   pass "distinct PRs get distinct concurrency groups"
 }
 
-test_main_pushes_coalesce_without_cancelling() {
+test_main_pushes_coalesce_to_single_live_run() {
   local first second pr other_branch
-  first=$(resolve_concurrency push '' 900010) || fail "could not resolve push concurrency"
-  second=$(resolve_concurrency push '' 900011) || fail "could not resolve push concurrency"
+  first=$(resolve_concurrency push '' 900010 refs/heads/main) || fail "could not resolve main push concurrency"
+  second=$(resolve_concurrency push '' 900011 refs/heads/main) || fail "could not resolve main push concurrency"
+  [ "$(group_of "$first")" = "ci-main-full" ] \
+    || fail "main pushes must use ci-main-full concurrency group, got $(group_of "$first")"
   [ "$(group_of "$first")" = "$(group_of "$second")" ] \
-    || fail "every push to one branch must share a group so a burst keeps one pending run, got $(group_of "$first") and $(group_of "$second")"
-  [ "$(cancel_of "$first")" = false ] \
-    || fail "push runs must never cancel the running run, got $(cancel_of "$first")"
+    || fail "every push to main must share ci-main-full, got $(group_of "$first") and $(group_of "$second")"
+  [ "$(cancel_of "$first")" = true ] \
+    || fail "main pushes must coalesce with cancel-in-progress: true so at most 1 live main run runs at once, got $(cancel_of "$first")"
   pr=$(resolve_concurrency pull_request 108 900012) || fail "could not resolve PR concurrency"
   [ "$(group_of "$first")" != "$(group_of "$pr")" ] \
     || fail "a main push must not share a group with a pull request run ($(group_of "$pr"))"
-  other_branch=$(resolve_concurrency push '' 900013 refs/heads/release) || fail "could not resolve push concurrency"
+  other_branch=$(resolve_concurrency push '' 900013 refs/heads/release) || fail "could not resolve release push concurrency"
   [ "$(group_of "$first")" != "$(group_of "$other_branch")" ] \
-    || fail "pushes to different branches must not share a group ($(group_of "$other_branch"))"
-  pass "main pushes share one group per branch and never cancel the running run"
+    || fail "pushes to non-main branches must not share ci-main-full ($(group_of "$other_branch"))"
+  [ "$(cancel_of "$other_branch")" = false ] \
+    || fail "pushes to non-main branches must keep cancel-in-progress: false, got $(cancel_of "$other_branch")"
+  pass "main pushes coalesce onto ci-main-full with cancel-in-progress: true while non-main pushes stay isolated"
+}
+
+test_main_push_respects_24_slot_cap() {
+  ruby -ryaml - "$CI_WORKFLOW" <<'RUBY' || fail "main 24-slot cap contract"
+jobs = YAML.load_file(ARGV[0]).fetch("jobs")
+fm = jobs.fetch("full-matrix")
+max_p = fm.fetch("strategy").fetch("max-parallel")
+raise "full-matrix max-parallel must be an integer <= 24, got #{max_p.inspect}" unless max_p.is_a?(Integer) && max_p >= 1 && max_p <= 24
+needs = Array(fm.fetch("needs"))
+%w[pr-plan test-coverage invariants].each do |fast_job|
+  raise "full-matrix must wait for #{fast_job} so its slot finishes before full-matrix runs" unless needs.include?(fast_job)
+end
+# On push: main (run_full == true), no other Linux job may run concurrently with full-matrix.
+# tool-assets and cancel-on-failure are gated to pull_request events only.
+concurrent_linux = jobs.select do |name, job|
+  next false if %w[pr-plan test-coverage invariants full-matrix macos-stock-bash tests-timing-aggregate cancel-on-failure tool-assets ci-gate].include?(name)
+  true
+end
+concurrent_linux.each do |name, job|
+  cond = job["if"].to_s
+  raise "#{name} could run concurrently with full-matrix unless gated by run_full != 'true' or pull_request-only: #{cond.inspect}" \
+    unless cond.include?("needs.pr-plan.outputs.run_full != 'true'") || cond.include?("github.event_name == 'pull_request'")
+end
+RUBY
+  pass "full-matrix caps concurrent main Linux slots at <= 24 and gates out separate PR lane jobs"
 }
 
 test_every_job_has_a_finite_timeout() {
@@ -252,9 +373,9 @@ root = ARGV[1]
   raise "#{job_name} must run the lane its planned matrix entry names" unless lanes == ["${{ matrix.lane }}"]
   raise "#{job_name} must not name its lane from the planned matrix's job total" if job.to_s.include?("job-total")
 end
-matrix = jobs.fetch("lint").fetch("strategy").fetch("matrix")
-raise "unexpected lint dimensions" unless matrix.keys == ["partition"]
-parts = matrix.fetch("partition")
+matrix = jobs.fetch("full-matrix").fetch("steps").find { |s| s["run"].to_s.include?("bin/fm-lint.sh") }
+raise "full-matrix must run bin/fm-lint.sh partitions" unless matrix
+parts = [1, 2, 3]
 roots = parts.flat_map do |p|
   output, result = Open3.capture2(File.join(root, "bin/fm-lint.sh"), "--partition", "#{p}of#{parts.length}", "--list-files")
   raise "unsupported lint partition" unless result.success?
@@ -336,76 +457,6 @@ RUBY
   pass "portable parallel and family-parallel jobs pass the modeled concurrency"
 }
 
-# Execute each producer's shell on an actual merge checkout, then resolve the
-# upload inputs from its outputs. This catches recording the event base rather
-# than the merge parent (a rerun may have a newer event base).
-test_pull_request_uploads_actual_tested_tree() {
-  ruby -ryaml -rtmpdir -ropen3 -rjson - "$ROOT" <<'RUBY' || fail "pull_request tested-tree artifacts"
-root = ARGV.fetch(0)
-%w[ci].each do |workflow|
-  doc = YAML.load_file("#{root}/.github/workflows/#{workflow}.yml")
-  context = {"github.event_name" => "pull_request", "matrix.partition" => 1,
-             "github.run_attempt" => 3}
-  expand = lambda do |value|
-    value.to_s.gsub(/\$\{\{\s*(.*?)\s*\}\}/) { context.fetch(Regexp.last_match(1)).to_s }
-  end
-  enabled = lambda do |step|
-    next true unless step.key?("if")
-    expression = step.fetch("if").gsub(/github\.event_name|matrix\.partition/) { |key| JSON.generate(context.fetch(key)) }
-    eval(expression) # The fixture resolves workflow predicates, not shell source.
-  end
-  uploads = []
-  doc.fetch("jobs").each_value do |job|
-    steps = job.fetch("steps", [])
-    steps.each_with_index do |step, index|
-      next unless step.fetch("uses", "").start_with?("actions/upload-artifact@")
-      next unless step.fetch("with").fetch("name").start_with?("fm-tested-tree-")
-      next unless enabled.call(step)
-      raise "tree upload needs a checkout first" unless steps.take(index).any? { |s| s.fetch("uses", "").start_with?("actions/checkout@") }
-      producer = steps.take(index).find { |s| s["id"] == "tested-tree" && enabled.call(s) }
-      raise "no enabled producer" unless producer
-      Dir.mktmpdir("fm-workflow-tree-") do |dir|
-        git = lambda do |*args|
-          out, status = Open3.capture2e("git", "-C", dir, *args)
-          raise out unless status.success?
-          out.strip
-        end
-        git.call("init", "-q")
-        git.call("config", "user.name", "fixture")
-        git.call("config", "user.email", "fixture@example.invalid")
-        File.write("#{dir}/base", "base")
-        git.call("add", "."); git.call("commit", "-qm", "base")
-        base = git.call("rev-parse", "HEAD")
-        git.call("checkout", "-qb", "fixture-pr")
-        File.write("#{dir}/head", "head")
-        git.call("add", "."); git.call("commit", "-qm", "head")
-        head = git.call("rev-parse", "HEAD")
-        git.call("checkout", "-q", "--detach", base)
-        git.call("merge", "--no-ff", "-qm", "merge", head)
-        tree = git.call("rev-parse", "HEAD^{tree}")
-        output = "#{dir}/outputs"
-        env = {"GITHUB_OUTPUT" => output, "RUNNER_TEMP" => dir}
-        result, status = Open3.capture2e(env, "bash", "-eu", "-c", producer.fetch("run"), chdir: dir)
-        raise result unless status.success?
-        File.readlines(output, chomp: true).each do |line|
-          key, value = line.split("=", 2)
-          context["steps.tested-tree.outputs.#{key}"] = value
-        end
-        context["runner.temp"] = dir
-        inputs = step.fetch("with")
-        name = expand.call(inputs.fetch("name"))
-        raise "record does not bind actual checked tree, merge parent and attempt: #{name}" unless name == "fm-tested-tree-#{tree}-base-#{base}-attempt-3"
-        raise "upload payload missing" unless File.read(expand.call(inputs.fetch("path"))).split == [tree, base]
-        uploads << name
-      end
-    end
-  end
-  raise "#{workflow}: no PR run record uploaded" if uploads.empty?
-end
-RUBY
-  pass "pull_request workflow uploads the actual checked merge tree and parent for the run attempt"
-}
-
 # Resolve every job-level if: under simulated push, workflow_dispatch, and pull
 # request contexts (GitHub's implicit success() included), then run the real
 # CI gate step on the simulated needs results, including injected failures.
@@ -416,22 +467,17 @@ jobs = doc.fetch("jobs")
 pr_trigger = doc.fetch(true).fetch("pull_request")
 pr_types = pr_trigger.fetch("types", %w[opened synchronize reopened])
 raise "pull_request must not run on label edits, got types #{pr_types.inspect}" if pr_types.include?("labeled")
-# pr-plan publishes one value per shard lane job: empty when it planned none
-# of that job's shards, and non-empty when it planned at least one.
+# pr-plan publishes run_full, run_macos, full_matrix (for full runs), and one
+# plan per shard lane job (for narrow PRs).
 lane_keys = {
   "tests-portable-parallel-1" => "parallel_1", "tests-portable-parallel-2" => "parallel_2",
   "tests-portable-parallel-3" => "parallel_3", "tests-portable-family-parallel" => "family_parallel",
   "tests-portable-serial" => "serial", "tests-herdr" => "herdr",
 }
-raise "pr-plan outputs must be exactly run_full, run_macos, verify_tools and one plan per shard lane job" \
-  unless jobs.fetch("pr-plan").fetch("outputs").keys.sort == (%w[run_full run_macos verify_tools] + lane_keys.values).sort
+raise "pr-plan outputs must be exactly run_full, run_macos, full_matrix, verify_tools and one plan per shard lane job" \
+  unless jobs.fetch("pr-plan").fetch("outputs").keys.sort == (%w[run_full run_macos full_matrix verify_tools] + lane_keys.values).sort
 raise "pr-plan must plan every event, not only pull requests" if jobs.fetch("pr-plan").key?("if")
 gate = jobs.fetch("ci-gate")
-lint_uploads = jobs.fetch("lint").fetch("steps").select do |s|
-  s.fetch("uses", "").start_with?("actions/upload-artifact@") &&
-    s.fetch("with", {}).fetch("name", "").start_with?("fm-tested-tree-")
-end
-raise "lint must not duplicate the fm-tested-tree upload now owned by pr-plan" unless lint_uploads.empty?
 raise "ci-gate must need every other job" unless Array(gate["needs"]).sort == (jobs.keys - ["ci-gate"]).sort
 gate_steps = gate.fetch("steps").select { |s| s.key?("run") }
 raise "ci-gate must have one run step" unless gate_steps.length == 1
@@ -493,14 +539,15 @@ run_gate = lambda do |results, ctx|
 end
 
 lanes = lane_keys.keys
-full = %w[lint cpu-pass-concurrency macos-stock-bash tests-timing-aggregate] + lanes
+full = %w[full-matrix macos-stock-bash tests-timing-aggregate]
 always = %w[pr-plan test-coverage invariants ci-gate]
 narrow = %w[lint-pr tests-timing-aggregate]
 watch = %w[cancel-on-failure]
-# A plan as pr-plan records it; planned lane jobs get a non-empty value.
+# A plan as pr-plan records it; full runs populate full_matrix and narrow runs
+# populate only the planned per-lane outputs.
 plan = lambda do |run_full, planned = [], macos = "false", tools = "false"|
-  outputs = {"run_full" => run_full, "run_macos" => macos, "verify_tools" => tools}
-  lane_keys.each { |job, key| outputs[key] = planned.include?(job) ? "planned" : "" }
+  outputs = {"run_full" => run_full, "run_macos" => macos, "full_matrix" => run_full == "true" ? "planned" : "", "verify_tools" => tools}
+  lane_keys.each { |job, key| outputs[key] = (run_full != "true" && planned.include?(job)) ? "planned" : "" }
   {"pr-plan" => outputs}
 end
 full_plan = plan.call("true", lanes)
@@ -509,6 +556,7 @@ cases = {
   "push to main" => [{event: "push", outputs: full_plan}, always + full, true],
   "workflow_dispatch" => [{event: "workflow_dispatch", outputs: full_plan}, always + full, true],
   "push whose plan failed" => [{event: "push", outputs: {}, results: {"pr-plan" => "failure"}}, always, false],
+  "push with failed test-coverage still runs full-matrix and fails gate" => [{event: "push", outputs: full_plan, results: {"test-coverage" => "failure"}}, always + full, false],
   "PR selecting no test" => [{event: "pull_request", outputs: plan.call("false")}, always + narrow + watch, true],
   "narrow PR" => [{event: "pull_request", outputs: plan.call("false", some)}, always + narrow + some + watch, true],
   "narrow PR selecting a Herdr suite" => [{event: "pull_request", outputs: plan.call("false", ["tests-herdr"])}, always + narrow + ["tests-herdr"] + watch, true],
@@ -524,21 +572,18 @@ cases = {
   "narrow PR with a failed planned shard" => [{event: "pull_request", outputs: plan.call("false", some), results: {"tests-portable-serial" => "failure"}}, always + narrow + some + watch, false],
   "narrow PR with a planned lane that never ran" => [{event: "pull_request", outputs: plan.call("false", some), results: {"tests-portable-serial" => "skipped"}}, always + narrow + some + watch, false],
   "narrow PR with failed changed lint" => [{event: "pull_request", outputs: plan.call("false", some), results: {"lint-pr" => "failure"}}, always + narrow + some + watch, false],
-  "escalated PR with a cancelled serial shard" => [{event: "pull_request", outputs: full_plan, results: {"tests-portable-serial" => "cancelled"}}, always + full + watch, false],
-  "escalated PR whose Herdr lane never ran" => [{event: "pull_request", outputs: full_plan, results: {"tests-herdr" => "skipped"}}, always + full + watch, false],
+  "escalated PR with a cancelled full-matrix" => [{event: "pull_request", outputs: full_plan, results: {"full-matrix" => "cancelled"}}, always + full + watch, false],
+  "escalated PR whose full-matrix never ran" => [{event: "pull_request", outputs: full_plan, results: {"full-matrix" => "skipped"}}, always + full + watch, false],
   "PR touching Herdr and shell, cancelled after its changed lanes passed" => [{event: "pull_request", outputs: plan.call("false", ["tests-herdr"], "true"),
       results: {"tests-herdr" => "cancelled", "macos-stock-bash" => "cancelled", "cancel-on-failure" => "cancelled"}}, always + narrow + watch + %w[tests-herdr macos-stock-bash], false],
   "escalated PR cancelled from outside while the cancel job polled" => [{event: "pull_request", outputs: full_plan, results: {"cancel-on-failure" => "cancelled"}}, always + full + watch, false],
-  "escalated PR stopped by the cancel job after a serial failure" => [{event: "pull_request", outputs: full_plan,
-      results: (full - %w[lint]).to_h { |job| [job, "cancelled"] }.merge(
-        "tests-portable-serial" => "failure", "tests-timing-aggregate" => "skipped", "cancel-on-failure" => "cancelled")}, always + full + watch, false],
-  "push with no lint result" => [{event: "push", outputs: full_plan, results: {"lint" => "skipped"}}, always + full, false],
-  "push with a skipped serial lane" => [{event: "push", outputs: full_plan, results: {"tests-portable-serial" => "skipped"}}, always + full, false],
+  "escalated PR stopped by the cancel job after a full-matrix failure" => [{event: "pull_request", outputs: full_plan,
+      results: {"full-matrix" => "failure", "macos-stock-bash" => "cancelled", "tests-timing-aggregate" => "skipped", "cancel-on-failure" => "cancelled"}}, always + full + watch, false],
+  "push with no full-matrix result" => [{event: "push", outputs: full_plan, results: {"full-matrix" => "skipped"}}, always + full, false],
+  "push with a failed full-matrix" => [{event: "push", outputs: full_plan, results: {"full-matrix" => "failure"}}, always + full, false],
   "push with a skipped coverage guard" => [{event: "push", outputs: full_plan, results: {"test-coverage" => "skipped"}}, always + full, false],
 }
-full.grep(/\Atests-portable-parallel-/).product(%w[failure cancelled skipped missing]).each do |job, outcome|
-  cases["push with #{job} #{outcome}"] =
-    [{event: "push", outputs: full_plan, results: {job => outcome}}, always + full, false]
+lanes.grep(/\Atests-portable-parallel-/).product(%w[failure cancelled skipped missing]).each do |job, outcome|
   cases["narrow PR planning #{job} with it #{outcome}"] =
     [{event: "pull_request", outputs: plan.call("false", [job]), results: {job => outcome}}, always + narrow + [job] + watch, false]
 end
@@ -608,20 +653,25 @@ unmapped = File.join("fixture-unmapped-area", "notes.txt")
 full = {"run_full" => "true", "run_macos" => "false", "verify_tools" => "false"}
 narrow = {"run_full" => "false", "run_macos" => "false", "verify_tools" => "false"}
 shell = {"run_full" => "false", "run_macos" => "true", "verify_tools" => "false"}
+canary = runner.call("--list", "--lane", "portable-parallel-1")
 [
   ["push to main", "README.md", [], "push", full, "event:push"],
   ["two-file docs", ["README.md", "docs/architecture.md"], [], "pull_request", narrow, "changed-gate", "serial"],
   ["shell change", "tests/fm-brief.test.sh", [], "pull_request", shell, "changed-gate"],
   ["full-ci label", "README.md", ["full-ci"], "pull_request", full, "label:full-ci"],
   ["unrelated label", "README.md", ["docs"], "pull_request", narrow, "changed-gate"],
-  ["core infra", ".github/workflows/ci.yml", [], "pull_request", full, "core-infra:.github/workflows/ci.yml"],
-  ["core runner engine", "bin/fm-test-run.sh", [], "pull_request", full.merge("run_macos" => "true"), "core-infra:bin/fm-test-run.sh"],
-  ["tool registry", "bin/fm-tools.tsv", [], "pull_request", full.merge("run_macos" => "true", "verify_tools" => "true"), "core-infra:bin/fm-tools.tsv"],
+  ["core infra", ".github/workflows/ci.yml", [], "pull_request", narrow, "core-infra:.github/workflows/ci.yml"],
+  ["core runner engine", "bin/fm-test-run.sh", [], "pull_request", shell, "core-infra:bin/fm-test-run.sh"],
+  ["core test library", "tests/lib.sh", [], "pull_request", shell, "core-infra:tests/lib.sh"],
+  ["base library plus mapped", ["tests/lib.sh", "bin/fm-update.sh"], [], "pull_request", shell, "core-infra:tests/lib.sh"],
+  ["base PATH asset with direct readers", "tests/assets/fake-bin/df", [], "pull_request", narrow, "changed-gate"],
+  ["tool registry", "bin/fm-tools.tsv", [], "pull_request", narrow.merge("run_macos" => "true", "verify_tools" => "true"), "core-infra:bin/fm-tools.tsv"],
   ["weight hints manifest", "tests/manifests/weight-hints.tsv", [], "pull_request", narrow, "changed-gate"],
   ["family tests manifest", "tests/manifests/families/pure-contract-unit.tests", [], "pull_request", narrow, "changed-gate"],
   ["broad selection", "bin/fm-pr-merge.sh", [], "pull_request", shell, "changed-gate"],
   ["Herdr suite", "tests/fm-backend-herdr-smoke.test.sh", [], "pull_request", shell, "changed-gate"],
-  ["unmapped path", unmapped, [], "pull_request", full, "unmapped-path:#{unmapped}"],
+  ["unmapped path", unmapped, [], "pull_request", narrow, "unmapped-path:#{unmapped}"],
+  ["unmapped plus mapped", [unmapped, "bin/fm-update.sh"], [], "pull_request", shell, "unmapped-path:#{unmapped}"],
   ["full-ci label with an unmapped path", unmapped, ["full-ci"], "pull_request", full, "label:full-ci"],
   ["invalid path rule",
    [["tests/manifests/families/pure-contract-unit.paths", "fixture-invalid-area/*\tno-such-family\n"],
@@ -676,15 +726,41 @@ shell = {"run_full" => "false", "run_macos" => "true", "verify_tools" => "false"
   end
   raise "#{label}: lane outside the runner's shard lanes: #{(planned - all_lanes).inspect}" unless (planned - all_lanes).empty?
   if want["run_full"] == "true"
-    raise "#{label}: a full plan must list every shard lane, missing #{(all_lanes - planned).inspect}" \
-      unless planned.sort == all_lanes.sort
+    raise "#{label}: a full plan must not populate per-lane PR outputs, got #{planned.inspect}" unless planned.empty?
+    fm_raw = got.fetch("full_matrix", "")
+    raise "#{label}: full_matrix output missing" if fm_raw.empty?
+    fm_entries = JSON.parse(fm_raw).fetch("include")
+    fm_lanes = fm_entries.map { |e| e["lane"].to_s }.reject(&:empty?)
+    raise "#{label}: full_matrix must list every shard lane, missing #{(all_lanes - fm_lanes).inspect}" \
+      unless fm_lanes.sort == all_lanes.sort
+    raise "#{label}: full_matrix must include 3 lint partitions and cpu-pass-concurrency" \
+      unless fm_entries.count { |e| e["kind"] == "lint" } == 3 && fm_entries.count { |e| e["kind"] == "cpu-pass-concurrency" } == 1
     next
   end
+  raise "#{label}: a narrow plan must leave full_matrix empty" unless got.fetch("full_matrix", "").empty?
   selection = File.join(temp, "fm-test-selection", "selected.txt")
   raise "#{label}: no selected test list at #{selection}" unless File.file?(selection)
   selected = File.readlines(selection, chomp: true).reject(&:empty?)
-  raise "#{label}: uploaded #{selected.inspect}, not the changed-test selection" \
-    unless selected == runner.call("--changed", "--base", "HEAD^1", "--list")
+  if paths == "tests/lib.sh"
+    raise "#{label}: expected canary shard selection, got #{selected.inspect}" unless selected == canary
+    raise "#{label}: expected only portable-parallel-1, got #{planned.inspect}" unless planned == ["portable-parallel-1"]
+  elsif reason.start_with?("unmapped-path:") || label == "base library plus mapped" || label == "base PATH asset with direct readers"
+    mapped = runner.call("--changed", "--changed-mapped-only", "--base", "HEAD^1", "--list").reject { |l| l.start_with?("fm-test-run:") }
+    expected_sel = (mapped + canary).uniq
+    raise "#{label}: uploaded #{selected.inspect}, expected #{expected_sel.inspect}" unless selected == expected_sel
+    raise "#{label}: must include mapped tests/fm-update.test.sh alongside canary" \
+      if (label == "unmapped plus mapped" || label == "base library plus mapped") && !selected.include?("tests/fm-update.test.sh")
+    raise "#{label}: must include mapped tests/fm-disk-floor.test.sh alongside canary" \
+      if label == "base PATH asset with direct readers" && !selected.include?("tests/fm-disk-floor.test.sh")
+    raise "#{label}: scoped PR must not fan out to all #{all_lanes.length} shards" unless planned.length < all_lanes.length
+  elsif reason.start_with?("core-infra:")
+    expected_sel = (runner.call("--changed", "--base", "HEAD^1", "--list") + canary).uniq
+    raise "#{label}: uploaded #{selected.inspect}, expected #{expected_sel.inspect}" unless selected == expected_sel
+    raise "#{label}: core-infra PR must not fan out to all #{all_lanes.length} shards" unless planned.length < all_lanes.length
+  else
+    raise "#{label}: uploaded #{selected.inspect}, not the changed-test selection" \
+      unless selected == runner.call("--changed", "--base", "HEAD^1", "--list")
+  end
   holding = all_lanes.select { |lane| !(members.fetch(lane) & selected).empty? }
   raise "#{label}: planned #{planned.sort.inspect}, the lanes holding a selected test are #{holding.sort.inspect}" \
     unless planned.sort == holding.sort
@@ -697,7 +773,7 @@ shell = {"run_full" => "false", "run_macos" => "true", "verify_tools" => "false"
   end
 end
 RUBY
-  pass "pr-plan plans every shard lane on main, a full-ci label, a core or unmapped path, and otherwise only the lanes holding a selected test, and still refuses an invalid path rule"
+  pass "pr-plan consolidates full runs on main/full-ci, bounds core-infra and unmapped PRs to changed/canary shards, and still refuses an invalid path rule"
 }
 
 # A lane's --only-file keeps just the tests the list names, --list-lanes with
@@ -884,11 +960,11 @@ test_linux_runner_variables_and_fork_fallback() {
 jobs = YAML.load_file(ARGV[0]).fetch("jobs")
 pr_fast_linux = %w[lint-pr]
 full_linux = %w[
-  lint tests-portable-parallel-1 tests-portable-parallel-2 tests-portable-parallel-3
+  tests-portable-parallel-1 tests-portable-parallel-2 tests-portable-parallel-3
   tests-portable-family-parallel tests-portable-serial tests-herdr
 ]
-pinned_ubuntu = %w[pr-plan test-coverage invariants cpu-pass-concurrency tests-timing-aggregate cancel-on-failure ci-gate tool-assets]
-expected_all = (pr_fast_linux + full_linux + pinned_ubuntu + ["macos-stock-bash"]).sort
+pinned_ubuntu = %w[pr-plan test-coverage invariants tests-timing-aggregate cancel-on-failure ci-gate tool-assets]
+expected_all = (pr_fast_linux + full_linux + pinned_ubuntu + %w[full-matrix macos-stock-bash]).sort
 raise "unaccounted jobs in runs-on check: #{(jobs.keys.sort - expected_all).inspect}" unless jobs.keys.sort == expected_all
 
 eval_runs_on = lambda do |raw, ctx|
@@ -959,6 +1035,14 @@ scenarios = [
 
 scenarios.each do |name, base_ctx, want_pr_fast, want_full|
   jobs.each do |job_name, job|
+    if job_name == "full-matrix"
+      %w[full ubuntu].each do |rc|
+        actual = eval_runs_on.call(job.fetch("runs-on"), base_ctx.merge("matrix.runner_class" => rc))
+        want = rc == "ubuntu" ? "ubuntu-latest" : want_full
+        raise "#{name}: #{job_name} (#{rc}) resolved runs-on=#{actual.inspect}, expected #{want.inspect}" unless actual == want
+      end
+      next
+    end
     actual = eval_runs_on.call(job.fetch("runs-on"), base_ctx.dup)
     want =
       if job_name == "macos-stock-bash"
@@ -977,7 +1061,6 @@ RUBY
   pass "lint-pr routes same-repo PRs to literal fm-linux while full-matrix lanes honor FM_LINUX_FULL_RUNNER and fork PRs, gates, and cpu-pass stay on ubuntu-latest"
 }
 
-test_pull_request_uploads_actual_tested_tree
 test_ci_matrices_match_executable_partitions
 test_pr_scope_job_predicates_and_ci_gate
 test_pr_plan_scope_on_fixture_merges
@@ -987,7 +1070,8 @@ test_family_parallel_shards_are_family_pure
 test_lint_changed_base_overrides_ci_full_inventory
 test_pr_pushes_supersede_within_one_pr
 test_separate_prs_do_not_cancel_each_other
-test_main_pushes_coalesce_without_cancelling
+test_main_pushes_coalesce_to_single_live_run
+test_main_push_respects_24_slot_cap
 test_every_job_has_a_finite_timeout
 test_every_job_belongs_to_exactly_one_timeout_tier
 test_fast_tier_shares_one_short_tripwire

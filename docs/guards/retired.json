@@ -171,6 +171,27 @@
     "retirement_test": "tests/fm-retired-jev-belay-stop.test.sh"
   },
   {
+    "id": "spawn-brief-pr-size-budget",
+    "system": "firstmate",
+    "invariant": "a fresh ship dispatch refuses a brief whose Definition of Done declares no PR size budget within the one-PR ceiling",
+    "retired": "2026-12-06",
+    "why": "an agent-set 3000-line ceiling with no owner decision behind it; it stopped dispatch and pushed larger work into stacked slices that each paid their own CI, review and landing cycle, and the owner ruled that agent-set defaults which stop or delay delivery are void",
+    "evidence": "data/problem-statements/green-pr-merge-latency/defaults-inventory.md row F9; data/problem-statements/green-pr-merge-latency/decision-log.md D28",
+    "replaced_by": "nothing that refuses; bin/fm-prepush-check.sh reports the changed-line count and the largest files for the reviewer and never fails on size",
+    "retirement_test": "tests/fm-retired-spawn-brief-pr-size-budget.test.sh"
+  },
+  {
+    "id": "merge-landing-tree-tested",
+    "system": "firstmate",
+    "invariant": "a GitHub merge lands only a tree that verified CI tree records prove tested, or a head that contains the live base tip",
+    "retired": "2026-12-06",
+    "tier": "C",
+    "why": "the owner dropped the rule (decision D37): the repository ruleset does not require an up-to-date branch, and the rule caused 57 merge refusals, each forcing a new head, new CI and a new review",
+    "evidence": "data/problem-statements/green-pr-merge-latency/defaults-inventory.md rows F1 and F2",
+    "replaced_by": "required checks green on the exact head, the independent PASS for that head or its clean base-branch merge tree, a conflict-free (MERGEABLE) pull request, and main's CI after the merge with the revert rule",
+    "retirement_test": "tests/fm-pr-merge-checks.test.sh"
+  },
+  {
     "id": "spawn-brief-dod-placeholders",
     "system": "firstmate",
     "invariant": "a dispatch refuses a brief whose Definition of Done still holds scaffold tokens",

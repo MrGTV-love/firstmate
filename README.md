@@ -226,8 +226,9 @@ Firstmate's skills live in two separate places with different audiences:
   The portable, vendored [`hyper-jev`](.agents/skills/hyper-jev/SOURCE.md) is the exception: it is not firstmate-internal and carries no `metadata.internal`.
 - `skills/` - public, installer-facing skills meant to be installed standalone into any project, independent of firstmate.
   Each one is a self-contained skill with no dependency on firstmate's paths, tools, or vocabulary.
-  Today that is `skills/stow`, a generic session-knowledge-sweep skill that routes findings by explicit instruction first, then existing local conventions, then a private `.stow-notes.md` fallback, and curates tiered entries through decay, local archival, and user-approved on-demand offload proposals.
+  One is `skills/stow`, a generic session-knowledge-sweep skill that routes findings by explicit instruction first, then existing local conventions, then a private `.stow-notes.md` fallback, and curates tiered entries through decay, local archival, and user-approved on-demand offload proposals.
   It intentionally shares no code with the firstmate-internal `.agents/skills/stow` it is named after, so the two can evolve independently.
+  Another is `skills/assess-done-and-grade`, the acceptance-review skill, with the `skills/define-done-and-grading/OPERATIONAL-BOUNDARIES.md` it links; the review lane's tracked runner stages it for every independent read.
 
 ## Documentation
 
