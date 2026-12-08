@@ -1087,6 +1087,8 @@ fm_backlog_directory_present "$STATE" "state directory" || {
 . "$SCRIPT_DIR/fm-project-lock-lib.sh"
 # shellcheck source=bin/fm-task-copy-lib.sh
 . "$SCRIPT_DIR/fm-task-copy-lib.sh"
+# shellcheck source=bin/fm-tools-lib.sh
+. "$SCRIPT_DIR/fm-tools-lib.sh"
 # The one index-flag check and the one pool-row validation shared with the spawn's proof (Main 1886 N1, N7).
 # shellcheck source=bin/fm-slot-provision-lib.sh
 . "$SCRIPT_DIR/fm-slot-provision-lib.sh"
@@ -1245,12 +1247,22 @@ teardown_release_project_lock() {
 # the pool that holds it.
 TEARDOWN_TREEHOUSE_LEASE_SUPPORT=
 TEARDOWN_TREEHOUSE_LEASE_PATH_SUPPORT=
+teardown_treehouse_lease_floor_label() {
+  local ver
+  if ver=$(fm_tool_version treehouse-lease 2>/dev/null) && [ -n "$ver" ]; then
+    printf 'treehouse v%s or later' "$ver"
+  else
+    printf 'a newer treehouse'
+  fi
+}
+
 teardown_treehouse_supports_lease() {
   local help
   if [ -z "$TEARDOWN_TREEHOUSE_LEASE_SUPPORT" ]; then
     TEARDOWN_TREEHOUSE_LEASE_SUPPORT=0
     TEARDOWN_TREEHOUSE_LEASE_PATH_SUPPORT=0
-    if help=$(treehouse lease --help 2>&1) \
+    if fm_treehouse_available \
+        && help=$("$(fm_treehouse_bin)" lease --help 2>&1) \
         && grep -Eq '(^|[^[:alnum:]_-])--lease-holder([^[:alnum:]_-]|$)' <<<"$help"; then
       TEARDOWN_TREEHOUSE_LEASE_SUPPORT=1
       ! grep -Eq '(^|[^[:alnum:]_-])--path([^[:alnum:]_-]|$)' <<<"$help" || TEARDOWN_TREEHOUSE_LEASE_PATH_SUPPORT=1
@@ -1266,13 +1278,13 @@ teardown_treehouse_supports_lease() {
 # naming the treehouse build that has it and changes nothing.
 teardown_lease_path_supported() {  # <slot>
   teardown_treehouse_supports_lease && [ "$TEARDOWN_TREEHOUSE_LEASE_PATH_SUPPORT" = 1 ] && return 0
-  echo "REFUSED: pool slot $1 is in a superseded Treehouse pool folder and keeps copies, so it must be leased by its exact path, which needs treehouse v3.1.7-fm or later (treehouse lease --path); the installed treehouse has no lease --path, so the copies stay held and nothing was changed." >&2
+  echo "REFUSED: pool slot $1 is in a superseded Treehouse pool folder and keeps copies, so it must be leased by its exact path, which needs $(teardown_treehouse_lease_floor_label) (treehouse lease --path); the installed treehouse has no lease --path, so the copies stay held and nothing was changed." >&2
   return 1
 }
 teardown_lease_slot_by_path() {  # <slot> <project> <holder>
   local slot=$1 project=$2 holder=$3
   teardown_lease_path_supported "$slot" || return 1
-  (cd "$project" && treehouse lease --path "$slot" --lease-holder "$holder" </dev/null) >/dev/null || return 1
+  (cd "$project" && "$(fm_treehouse_bin)" lease --path "$slot" --lease-holder "$holder" </dev/null) >/dev/null || return 1
   FM_TASK_COPY_POOL_STATE_FILE=
   FM_TASK_COPY_POOL_STATE_ENTRIES=
   fm_task_copy_pool_slot_held "$slot"
@@ -1339,7 +1351,7 @@ teardown_release_misdirected_leases() {  # <project> <task-id> <slot-name>
       echo "warning: leaving $path leased to $task_id: ${procs#N} process(es) are running inside it; once they have exited and inspection shows none holds work, release it with: (cd '$project' && treehouse return '$path' --if-lease-holder '$task_id' </dev/null)" >&2
       continue
     fi
-    if (cd "$project" && treehouse return "$path" --if-lease-holder "$task_id" </dev/null) >/dev/null; then
+    if (cd "$project" && "$(fm_treehouse_bin)" return "$path" --if-lease-holder "$task_id" </dev/null) >/dev/null; then
       echo "teardown: released the lease on $path that an earlier teardown took by slot name in the project's current pool" >&2
     else
       echo "warning: could not release the lease on $path that an earlier teardown took by slot name; release it with: (cd '$project' && treehouse return '$path' --if-lease-holder '$task_id' </dev/null)" >&2
@@ -1414,7 +1426,7 @@ teardown_reserve_pool_slot() {  # <slot> [project] [task-id]
     return 0
   fi
   name=$FM_TASK_COPY_CURRENT_SLOT_NAME
-  (cd "$project" && treehouse lease "$name" --lease-holder "$task_id") || return 1
+  (cd "$project" && "$(fm_treehouse_bin)" lease "$name" --lease-holder "$task_id") || return 1
   FM_TASK_COPY_POOL_STATE_FILE=
   FM_TASK_COPY_POOL_STATE_ENTRIES=
   fm_task_copy_pool_slot_held "$slot" || {
@@ -3622,10 +3634,10 @@ teardown_skipped_copies() {
   fi
   while IFS=$'\t' read -r copy reason holder when pane || [ -n "$copy" ]; do
     [ -n "$copy" ] || continue
-    if [ "$holder" != "firstmate-skipped:$ID" ]; then
+    if [ "$holder" != "firstmate-skipped:$ID" ] && [ "$holder" != "$ID" ]; then
       # Only the exact holder this task's spawn leased under is this task's to return. A row naming anyone else (a copy the
       # spawn passed over because another holder's lease was already there) is never returned, whatever the pool says.
-      echo "notice: the record row for $copy names holder '$holder', not this task's firstmate-skipped:$ID; that lease is not this task's, so nothing is returned and the row is left as it is${pane:+ ($(teardown_acquisition_pane_note "$pane"))}" >&2
+      echo "notice: the record row for $copy names holder '$holder', not this task's firstmate-skipped:$ID or $ID; that lease is not this task's, so nothing is returned and the row is left as it is${pane:+ ($(teardown_acquisition_pane_note "$pane"))}" >&2
       teardown_skipped_row "$copy" "$reason" "$holder" "$when" "$pane" >> "$keep"
       continue
     fi
@@ -3691,7 +3703,7 @@ teardown_skipped_copies() {
       fi
       TEARDOWN_LANDED_RETURN_BUSY=0
     fi
-    if [ "$ok" = 1 ] && (cd "$PROJ" && treehouse return "$canonical" --if-lease-holder "$holder" </dev/null) >/dev/null 2>&1; then
+    if [ "$ok" = 1 ] && (cd "$PROJ" && "$(fm_treehouse_bin)" return "$canonical" --if-lease-holder "$holder" </dev/null) >/dev/null 2>&1; then
       echo "teardown: released the lease on skipped copy $canonical (clean and landed)" >&2
       changed=1
       continue
@@ -4083,7 +4095,7 @@ teardown_child_copy_route() {  # <meta> <id> <kind> <backend> <project> <worktre
     TEARDOWN_CHILD_ROUTE=pool
   elif [ -z "$6" ] || [ ! -d "$6" ]; then
     TEARDOWN_CHILD_ROUTE=none
-  elif [ -n "$5" ] && [ -d "$5" ] && command -v treehouse >/dev/null 2>&1; then
+  elif [ -n "$5" ] && [ -d "$5" ] && fm_treehouse_available; then
     TEARDOWN_CHILD_ROUTE='return'
   else
     TEARDOWN_CHILD_ROUTE=remove
@@ -4215,7 +4227,7 @@ teardown_treehouse_return() {  # <dir> <cd-dir> <label> <owner-task> [<post-clea
   [ "$check_custody" = 0 ] || require_registered_slot_copies "$owner" "$dir" \
     || return "$TEARDOWN_TREEHOUSE_CUSTODY_REFUSED"
   teardown_return_holders_proven "$dir" "$label" || return "$TEARDOWN_TREEHOUSE_CUSTODY_REFUSED"
-  if out=$( ( cd "$cd_dir" && treehouse return --force "$dir" ) 2>&1 ); then
+  if out=$( ( cd "$cd_dir" && "$(fm_treehouse_bin)" return --force "$dir" ) 2>&1 ); then
     [ -n "$out" ] && printf '%s\n' "$out"
     return 0
   fi
@@ -4256,7 +4268,7 @@ teardown_treehouse_return() {  # <dir> <cd-dir> <label> <owner-task> [<post-clea
     [ "$check_custody" = 0 ] || require_registered_slot_copies "$owner" "$dir" \
       || return "$TEARDOWN_TREEHOUSE_CUSTODY_REFUSED"
     teardown_return_holders_proven "$dir" "$label" || return "$TEARDOWN_TREEHOUSE_CUSTODY_REFUSED"
-    if out=$( ( cd "$cd_dir" && treehouse return --force "$dir" ) 2>&1 ); then
+    if out=$( ( cd "$cd_dir" && "$(fm_treehouse_bin)" return --force "$dir" ) 2>&1 ); then
       [ -n "$out" ] && printf '%s\n' "$out"
       echo "teardown: $label return succeeded on retry; lock cleared on its own" >&2
       return 0
@@ -4286,7 +4298,7 @@ teardown_treehouse_return() {  # <dir> <cd-dir> <label> <owner-task> [<post-clea
       [ "$check_custody" = 0 ] || require_registered_slot_copies "$owner" "$dir" \
         || return "$TEARDOWN_TREEHOUSE_CUSTODY_REFUSED"
       teardown_return_holders_proven "$dir" "$label" || return "$TEARDOWN_TREEHOUSE_CUSTODY_REFUSED"
-      if out=$( ( cd "$cd_dir" && treehouse return --force "$dir" ) 2>&1 ); then
+      if out=$( ( cd "$cd_dir" && "$(fm_treehouse_bin)" return --force "$dir" ) 2>&1 ); then
         [ -n "$out" ] && printf '%s\n' "$out"
         echo "teardown: $label return succeeded after stale-lock cleanup" >&2
         return 0
@@ -5176,6 +5188,17 @@ task_pids_under_roots() {  # <dir>...
         TASK_PIDS_HOLDER_UNPROVEN=1
         return 1
       fi
+      # Under leased-copy spawns, a Herdr pane's own shell sits directly in the
+      # worktree rather than above a treehouse get subshell. Signalling that
+      # pane shell here would kill the pane before Herdr's focus-preserving
+      # close and presentation-journal retirement run; skip only the proven
+      # pane shell itself so its children are still reaped and Herdr closes it.
+      if [ "${BACKEND:-}" = herdr ] \
+         && [ "${TASK_ANCHOR_STATE:-}" = proven ] \
+         && [ "$pid" = "${TASK_ANCHOR_PID:-}" ] \
+         && [ "$identity" = "${TASK_ANCHOR_IDENTITY:-}" ]; then
+        continue
+      fi
       TASK_SCAN_PIDS+=("$pid")
       TASK_PID_CWDS+=("$path")
       pids="$pids
@@ -5898,13 +5921,13 @@ require_shared_task_worktree_slot() {
             if [ "$FM_TASK_COPY_POOL_CURRENCY" = current ]; then
               echo "Hold it in place without touching its contents: (cd '$PROJ' && treehouse lease '$FM_TASK_COPY_CURRENT_SLOT_NAME' --lease-holder $holder)" >&2
             elif [ "$FM_TASK_COPY_POOL_CURRENCY" = superseded ]; then
-              echo "Hold it in place by its exact path without touching its contents (treehouse v3.1.7-fm or later): (cd '$PROJ' && treehouse lease --path '$slot' --lease-holder $holder)" >&2
+              echo "Hold it in place by its exact path without touching its contents ($(teardown_treehouse_lease_floor_label)): (cd '$PROJ' && treehouse lease --path '$slot' --lease-holder $holder)" >&2
             else
               echo "Hold it in place without touching its contents, once treehouse status run from '$PROJ' lists $slot (a lease takes a slot name and resolves it in the current pool only): (cd '$PROJ' && treehouse lease '$FM_TASK_COPY_SLOT_NAME' --lease-holder $holder)" >&2
             fi
             ;;
           recovered)
-            echo "Treehouse 2.3.1-fm has no supported non-forcing route to replace this recovered-state lease: treehouse lease refuses an already-leased slot. Do not return it to change the lease while copies remain." >&2
+            echo "The installed Treehouse has no supported non-forcing route to replace this recovered-state lease: treehouse lease refuses an already-leased slot. Do not return it to change the lease while copies remain." >&2
             echo "Inspect with (cd '$PROJ' && treehouse status); report the slot $slot, state file $FM_TASK_COPY_POOL_STATE_FILE, recovered lease holder, and treehouse --version to firstmate for operator recovery. Keep all task records and copies in place." >&2
             ;;
           *)
@@ -6745,7 +6768,7 @@ remove_firstmate_home() {
   # own one under state/parent-route/, so search the whole state tree.
   find "$abs_home_path/state" -type d -name '*.git-hooks' -exec chmod u+w {} + 2>/dev/null || true
   if firstmate_home_has_treehouse_slot "$abs_home_path"; then
-    command -v treehouse >/dev/null 2>&1 || {
+    fm_treehouse_available || {
       echo "error: treehouse command not found; cannot return $label $abs_home_path" >&2
       restore_firstmate_home_process_events "$abs_home_path" "$label" "$process_event_backup" || return $?
       return 1
@@ -7605,7 +7628,7 @@ cleanup_firstmate_home_children() {
           return 1
         }
       fi
-      if command -v treehouse >/dev/null 2>&1; then
+      if fm_treehouse_available; then
         # A forced secondmate teardown scrubs every child copy it returns and
         # checks that return for residue, exactly as the parent's own return
         # and the non-pool child return above do; a dirty or unverifiable

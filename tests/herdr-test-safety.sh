@@ -43,3 +43,21 @@ herdr_refuse_if_default() { # <session>
 herdr_safe_stop_and_delete() { # <session>
   fm_herdr_lab_teardown "$1"
 }
+
+fm_test_herdr_bin() {
+  if [ -n "${FM_HERDR_BIN:-}" ]; then
+    [ -x "$FM_HERDR_BIN" ] || return 1
+    printf '%s\n' "$FM_HERDR_BIN"
+    return 0
+  fi
+  command -v herdr 2>/dev/null
+}
+
+fm_test_treehouse_bin() {
+  if [ -n "${FM_TREEHOUSE_BIN:-}" ]; then
+    [ -x "$FM_TREEHOUSE_BIN" ] || return 1
+    printf '%s\n' "$FM_TREEHOUSE_BIN"
+    return 0
+  fi
+  command -v treehouse 2>/dev/null
+}

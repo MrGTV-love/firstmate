@@ -8,6 +8,7 @@ set -u
 # shellcheck source=tests/fixtures.sh
 . "$(dirname "${BASH_SOURCE[0]}")/fixtures.sh"
 fm_test_require_real_treehouse get-lease
+REAL_TREEHOUSE=$(fm_test_treehouse_bin 2>/dev/null || true)
 BACKEND=tmux
 command -v "$BACKEND" >/dev/null 2>&1 || { echo "skip: $BACKEND not found"; exit 0; }
 # shellcheck source=tests/fm-spawn-acquisition-helpers.sh
@@ -99,7 +100,6 @@ run_passover_inflight_case() {
     || fail "$label: the acquisition pane was not recorded as settled: $(cat "$FM_HOME/data/$id/acquisition-pane.tsv" 2>&1)"
   assert_not_contains "$out" 'is not settled' "$label: a settled pane was reported as not settled"
 }
-REAL_TREEHOUSE=$(command -v treehouse 2>/dev/null || true)
 run_passover_inflight_case passover "$TMP_ROOT/clock.sh"
 pass 'tmux an abort after a pass-over interrupts the in-flight get, keeps the pane in the passed-over copy and leaves that copy untouched'
 # The control restores the earlier abort for this case only: at the start of the abort cleanup it forgets the pane

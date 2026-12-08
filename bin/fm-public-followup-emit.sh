@@ -98,6 +98,8 @@ set -u
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=bin/fm-public-followup-lib.sh
 . "$SCRIPT_DIR/fm-public-followup-lib.sh"
+# shellcheck source=bin/fm-tasks-axi-lib.sh
+. "$SCRIPT_DIR/fm-tasks-axi-lib.sh"
 
 usage() {
   cat >&2 <<'EOF'
@@ -250,7 +252,7 @@ if [ "$HOME_MODE" = owning ]; then
   fm_pf_relay_active "$HOME_DIR" || exit 0
   command -v jq >/dev/null 2>&1 || die "jq is required to build a typed terminal event" 1
 
-  command -v tasks-axi >/dev/null 2>&1 \
+  fm_tasks_axi_resolved_bin >/dev/null 2>&1 \
     || die "tasks-axi is required to read what this obligation promised" 1
 
   REGISTRY="$(fm_pf_registry_dir "$STATE")/$OBLIGATION"

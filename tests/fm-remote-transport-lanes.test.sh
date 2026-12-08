@@ -60,6 +60,7 @@ cp "$ROOT/bin/fm-remote-job-lib.sh" "$ROOT/bin/fm-remote-job-worker.sh" \
   "$ROOT/bin/fm-ff-lib.sh" "$ROOT/bin/fm-secondmate-registry-lib.sh" \
   "$ROOT/bin/fm-session-launch-policy-lib.sh" "$ROOT/bin/fm-config-inherit-lib.sh" \
   "$ROOT/bin/fm-startup-memory-budget-lib.sh" "$ROOT/bin/fm-role-lib.sh" \
+  "$ROOT/bin/fm-tools-lib.sh" "$ROOT/bin/fm-tool.sh" "$ROOT/bin/fm-tools.tsv" \
   "$REMOTE_ROOT/bin/"
 mkdir -p "$REMOTE_ROOT/bin/backends"
 cp "$ROOT/bin/backends/herdr.sh" "$REMOTE_ROOT/bin/backends/herdr.sh"

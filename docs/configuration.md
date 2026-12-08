@@ -1926,6 +1926,16 @@ The file is created lazily on first learning and follows the internal [`stow` sk
 
 There is no shared learnings file by captain decision.
 
+## Home notes (data/digest/)
+
+Each `*.md` file in a home's optional `data/digest/` folder prints in the session-start digest at the end of the fleet state, ahead of the curated memory files, with its write time.
+Use it for short summaries the home's own jobs rewrite, such as a plan's list of work that can start now; the writer owns freshness, so write each note whole by rename.
+Notes are read, never run, and each prints whole; a context re-emit prints only a pointer to the file.
+A 64 KB (65536-byte) per-note cap is a backstop against a broken writer, such as one dumping a log, and normal notes stay far below it.
+A note over the cap prints its first 64 KB, then a `NOTE CUT` line naming the file to read.
+A note that cannot be copied or printed in full prints a `NOTE NOT READ` line naming the file to read instead.
+They are outside `config/startup-memory-budget`, which covers only the curated memory files.
+
 ## Startup memory budget (config/startup-memory-budget)
 
 `config/startup-memory-budget` is the primary-authoritative per-home allowance for the startup prompt-memory surface: `data/captain.md`, `data/captain-shared.md`, and `data/learnings.md` together.
@@ -5447,7 +5457,7 @@ FM_IDLE_REAP_TEARDOWN_STALL_SECS=900   # no-output/no-process-tree-CPU seconds a
 FM_IDLE_JANITOR=1   # any value other than 1 stops bin/fm-idle-session-reap.sh reap from releasing aged pre-landing idle sessions after landed teardown
 FM_IDLE_JANITOR_GRACE_SECS=1800   # minimum idle seconds after terminal done and latest .busy-state update before Stage 1 exit; invalid values and values below 1800 use 1800
 FM_IDLE_JANITOR_BUDGET=3   # maximum tasks eligible for pre-landing janitor release per reap sweep; invalid values use 3
-FM_IDLE_JANITOR_CLOSE_PANE=1   # any value other than 1 stops only the agent in Stage 1 and leaves the shell pane open; 1 also closes a Herdr pane in Stage 2 once only its own shell is left, waiting for input on the pane terminal; the shell must be an interactive or login shell without `-c` or a script argument, in the terminal foreground, with every open numbered descriptor on that terminal and no child process, and a failed final proof vetoes every close step (the operating system cannot tell an interactive prompt from an interactive builtin `read` on the same terminal, so that one case counts as idle); panes holding a `treehouse get` subshell and all tmux windows are kept
+FM_IDLE_JANITOR_CLOSE_PANE=1   # any value other than 1 stops only the agent in Stage 1 and leaves the shell pane open; 1 also closes a Herdr pane in Stage 2 once only its own shell is left, waiting for input on the pane terminal; the shell must be an interactive or login shell without `-c` or a script argument, in the terminal foreground, with every open numbered descriptor on that terminal and no child process, and a failed final proof vetoes every close step (the operating system cannot tell an interactive prompt from an interactive builtin `read` on the same terminal, so that one case counts as idle); panes with any non-shell child process and all tmux windows are kept
 FM_IDLE_JANITOR_CONTROL_TIMEOUT=60   # no-output/no-process-tree-CPU seconds after which one Stage 1 control exit is stopped; invalid values, zero, and leading-zero values use 60
 FM_IDLE_JANITOR_CONTROL_BIN=   # test seam: the control command the janitor runs instead of bin/fm-control.sh
 FM_MERGE_PRUNE=1   # 0 stops bin/fm-merge-prune.sh from arming a pool-copy prune after a verified merge (see "Pool-copy prune after a merge"); anything else leaves it on

@@ -984,7 +984,11 @@ fm_live_gate() {
   fi
 
   for tool in "$@"; do
-    command -v "$tool" >/dev/null 2>&1 && continue
+    case "$tool" in
+      herdr) fm_test_herdr_bin >/dev/null 2>&1 && continue ;;
+      treehouse) fm_test_treehouse_bin >/dev/null 2>&1 && continue ;;
+      *) command -v "$tool" >/dev/null 2>&1 && continue ;;
+    esac
     if [ "$requested" -eq 1 ]; then
       printf 'not ok - %s was requested but %s is not installed\n' "$primary" "$tool" >&2
       exit 1
@@ -1065,6 +1069,27 @@ if [ "\${1:-}" = pool-dir ]; then
     exit 0
   done < <(git worktree list --porcelain 2>/dev/null)
   printf '%s\\n' '$pool'
+elif [ "\${1:-}" = get ]; then
+  for a in "\$@"; do
+    case "\$a" in
+      --help|-h)
+        printf 'Usage:\\n  treehouse get [flags]\\nFlags:\\n  --lease\\n  --lease-holder string\\n'
+        exit 0
+        ;;
+    esac
+  done
+  if [ -n "\${FM_FAKE_PANE_PATH:-}" ]; then
+    printf '%s\\n' "\$FM_FAKE_PANE_PATH"
+  else
+    here=\$(pwd -P 2>/dev/null || pwd)
+    while IFS= read -r line; do
+      case "\$line" in "worktree "*) wt=\${line#worktree } ;; *) continue ;; esac
+      wt_real=\$(CDPATH='' cd -- "\$wt" 2>/dev/null && pwd -P || printf '%s' "\$wt")
+      [ "\$wt_real" != "\$here" ] || continue
+      printf '%s\\n' "\$wt"
+      exit 0
+    done < <(git worktree list --porcelain 2>/dev/null)
+  fi
 fi
 exit 0
 SH
@@ -1078,6 +1103,27 @@ SH
   done
 }
 
+# fm_test_herdr_bin / fm_test_treehouse_bin: resolve the verified binary when
+# FM_HERDR_BIN / FM_TREEHOUSE_BIN is set (requiring it to be executable and
+# never falling back to PATH); otherwise fall back to PATH.
+fm_test_herdr_bin() {
+  if [ -n "${FM_HERDR_BIN:-}" ]; then
+    [ -x "$FM_HERDR_BIN" ] || return 1
+    printf '%s\n' "$FM_HERDR_BIN"
+    return 0
+  fi
+  command -v herdr 2>/dev/null
+}
+
+fm_test_treehouse_bin() {
+  if [ -n "${FM_TREEHOUSE_BIN:-}" ]; then
+    [ -x "$FM_TREEHOUSE_BIN" ] || return 1
+    printf '%s\n' "$FM_TREEHOUSE_BIN"
+    return 0
+  fi
+  command -v treehouse 2>/dev/null
+}
+
 # fm_test_real_treehouse_missing <capability>...: prints what this host lacks for a case that drives the real treehouse
 # with jq and the named capabilities - lease-path (`treehouse lease --path`) and get-lease (`treehouse get --lease`) -
 # as "no jq", "no Treehouse with <flags>", or both joined by "and"; prints nothing when nothing is missing. An unknown
@@ -1085,7 +1131,7 @@ SH
 fm_test_real_treehouse_missing() {
   local th cap flags='' missing=''
   command -v jq >/dev/null 2>&1 || missing='no jq'
-  th=$(command -v treehouse 2>/dev/null || true)
+  th=$(fm_test_treehouse_bin 2>/dev/null || true)
   for cap in "$@"; do
     case "$cap" in
       lease-path) [ -n "$th" ] && "$th" lease --help 2>&1 | grep -Eq -- '--path' && continue; cap='lease --path' ;;

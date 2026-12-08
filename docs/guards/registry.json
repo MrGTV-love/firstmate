@@ -193,7 +193,9 @@
     "defaults-owner-ratification",
     "merge-repair-lane-scope",
     "dep-updates-writer-guard",
-    "dep-updates-no-write-replay"
+    "dep-updates-no-write-replay",
+    "teardown-shared-slot-durable-lease",
+    "herdr-ci-cleanup-owned-lab-only"
   ],
   "guards": [
     {
@@ -7173,6 +7175,96 @@
         {
           "file": "bin/fm-dep-updates.py",
           "match": "f\"{method} {url} transport error ({exc}); refusing to replay ambiguous write\""
+        }
+      ]
+    },
+    {
+      "id": "teardown-shared-slot-durable-lease",
+      "version": "1",
+      "owner": "bin/fm-teardown.sh",
+      "invariant": "Teardown never retires a shared pool slot claimant without proving a durable lease protecting the remaining copies.",
+      "layer": "runtime-block",
+      "source": "Treehouse pool state file, current-pool listing, and slot claim ownership under the project lock.",
+      "trigger": "A shared pool slot is unleased or carries a recovered-state lease when retiring its claimant's task record.",
+      "decision": "deny",
+      "fail_direction": "closed",
+      "remedy": "Keep the task record, claim, and copies in place; establish a durable lease via the printed treehouse lease command (or report the recovered-state slot and treehouse --version for operator recovery), then rerun bin/fm-teardown.sh <task>.",
+      "budget": 1,
+      "budget_reason": "One refusal per teardown invocation until a durable lease is proved; never bypasses with --force.",
+      "telemetry": "Not instrumented under this family id; refusal diagnostics are printed to stderr.",
+      "test": "tests/fm-control-reassociate.test.sh",
+      "tier": "C",
+      "harm": "irreversible",
+      "proxy": false,
+      "proxy_reason": "",
+      "precheck_gap": "",
+      "exemptions": [],
+      "instrumented": false,
+      "status": "active",
+      "remedy_verified": "fixture",
+      "sites": [
+        {
+          "file": "bin/fm-teardown.sh",
+          "match": "echo \"REFUSED: shared pool slot $slot $FM_TASK_COPY_SLOT_REASON; prove a durable lease before retiring its claimant's record, so another allocation cannot reset the remaining copies before reassociation. Nothing was changed.\" >&2"
+        },
+        {
+          "file": "bin/fm-teardown.sh",
+          "match": "echo \"The installed Treehouse has no supported non-forcing route to replace this recovered-state lease: treehouse lease refuses an already-leased slot. Do not return it to change the lease while copies remain.\" >&2"
+        }
+      ]
+    },
+    {
+      "id": "herdr-ci-cleanup-owned-lab-only",
+      "version": "1",
+      "owner": "bin/fm-herdr-ci-cleanup.sh",
+      "invariant": "CI Herdr cleanup only stops or deletes non-default fm-lab-* sessions verified against a snapshot bound to the active Herdr binary and session namespace, and never falls back to ambient PATH in CI.",
+      "layer": "runtime-block",
+      "source": "FM_HERDR_BIN, the bound version-2 pre-suite session snapshot (herdr_bin, namespace, sessions), and fresh herdr session list --json output.",
+      "trigger": "Missing FM_HERDR_BIN in CI, an invalid or mismatched snapshot binary or namespace, a non-lab candidate name, or a candidate whose fresh default flag is not false.",
+      "decision": "deny",
+      "fail_direction": "closed",
+      "remedy": "Ensure bin/fm-tool.sh path herdr exports FM_HERDR_BIN and a matching snapshot is recorded in the job-private XDG_CONFIG_HOME before calling bin/fm-herdr-ci-cleanup.sh teardown.",
+      "budget": 1,
+      "budget_reason": "Single invocation fail-closed guard; refuses any unverified session mutation.",
+      "telemetry": "Not instrumented under this family id; refusal diagnostics are printed to stderr.",
+      "test": "tests/fm-herdr-ci-lane.test.sh",
+      "tier": "B",
+      "harm": "irreversible",
+      "proxy": false,
+      "proxy_reason": "",
+      "precheck_gap": "",
+      "exemptions": [],
+      "instrumented": false,
+      "status": "active",
+      "remedy_verified": "fixture",
+      "sites": [
+        {
+          "file": "bin/fm-herdr-ci-cleanup.sh",
+          "match": "die \"FM_HERDR_BIN is required in CI; refusing ambient PATH fallback\""
+        },
+        {
+          "file": "bin/fm-herdr-ci-cleanup.sh",
+          "match": "' >/dev/null 2>&1 || die \"refusing teardown: invalid or unbound snapshot file $path\""
+        },
+        {
+          "file": "bin/fm-herdr-ci-cleanup.sh",
+          "match": "|| die \"refusing teardown: snapshot herdr_bin '$snap_bin' does not match active '$HERDR_BIN'\""
+        },
+        {
+          "file": "bin/fm-herdr-ci-cleanup.sh",
+          "match": "|| die \"refusing teardown: snapshot namespace '$snap_ns' does not match active '$current_ns'\""
+        },
+        {
+          "file": "bin/fm-herdr-ci-cleanup.sh",
+          "match": "log \"refusing non-lab name from candidate set: $name\""
+        },
+        {
+          "file": "bin/fm-herdr-ci-cleanup.sh",
+          "match": "log \"refusing cleanup of '$name' (default=${flag:-<not found>})\""
+        },
+        {
+          "file": "bin/fm-herdr-ci-cleanup.sh",
+          "match": "log \"refusing delete of '$name' after stop (default=${flag:-<not found>})\""
         }
       ]
     },

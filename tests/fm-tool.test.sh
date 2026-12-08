@@ -652,6 +652,63 @@ test_cache_location_precedence() {
   pass "the cache is FM_TOOLS_DIR when set, else a job's RUNNER_TEMP even with GITHUB_ACTIONS cleared, else the operator cache"
 }
 
+test_raw_format_invariants_word_probe_and_floor_refusal() {
+  local w path out rc
+  w=$(fm_tool_test_world raw-and-floor)
+  # Raw binary (herdr style) and archive-root tar.gz with single-char v prefix (treehouse style).
+  fm_tool_publish "$w" herdr 0.7.4 herdr raw -
+  fm_tool_publish "$w" treehouse 2.0.1 treehouse tar.gz treehouse
+  path=$(fm_tool_in "$w" "$TOOL" path herdr 2>/dev/null) || fail "raw binary cold install failed"
+  [ -x "$path" ] || fail "raw binary was not published executable: $path"
+  [ "$(fm_tool_in "$w" "$TOOL" path herdr 2>/dev/null)" = "$path" ] || fail "raw binary warm cache hit failed"
+  fm_tool_in "$w" "$TOOL" path treehouse >/dev/null 2>&1 || fail "treehouse v-prefix tar.gz install failed"
+  # Warm cache hit must still refuse raw invariant violations before returning the cached binary.
+  awk -F '\t' -v OFS='\t' '$1 == "asset" && $2 == "herdr" { $6 = "herdr" } { print }' \
+    "$w/fm-tools.tsv" > "$w/t" && mv "$w/t" "$w/fm-tools.tsv"
+  rc=0
+  out=$(fm_tool_in "$w" "$TOOL" path herdr 2>&1) || rc=$?
+  [ "$rc" -ne 0 ] || fail "warm hit accepted raw row with member != '-': $out"
+  assert_contains "$out" "must use member '-'" "raw member violation was not named"
+  awk -F '\t' -v OFS='\t' '$1 == "asset" && $2 == "herdr" { $6 = "-"; $8 = sprintf("%064d", 0) } { print }' \
+    "$w/fm-tools.tsv" > "$w/t" && mv "$w/t" "$w/fm-tools.tsv"
+  rc=0
+  out=$(fm_tool_in "$w" "$TOOL" path herdr 2>&1) || rc=$?
+  [ "$rc" -ne 0 ] || fail "warm hit accepted raw row with mismatched archive/binary digests: $out"
+  assert_contains "$out" "matching archive and binary sha256 digests" "raw digest mismatch invariant was not named"
+  # A cold raw download that lands as a symlink is refused before hashing.
+  rm -rf "$w/cache"/*
+  fm_tool_publish "$w" herdr 0.7.4 herdr raw -
+  rc=0
+  out=$(FM_STUB_CURL_SYMLINK_TO="$w/store/herdr-$PLATFORM" fm_tool_in "$w" "$TOOL" path herdr 2>&1) || rc=$?
+  [ "$rc" -ne 0 ] || fail "raw download symlink was accepted: $out"
+  assert_contains "$out" "not a regular file" "raw symlink refusal did not explain itself"
+  [ -z "$(find "$w/cache" -type f)" ] || fail "raw symlink refusal published a file"
+  # Word-prefix probe rejects missing whitespace ("herdr0.7.4"), while v-prefix and colon-prefix keep working.
+  fm_tool_publish "$w" herdr 0.7.4 herdr-glued raw -
+  rc=0
+  out=$(fm_tool_in "$w" "$TOOL" path herdr 2>&1) || rc=$?
+  [ "$rc" -ne 0 ] || fail "word-prefix probe accepted glued 'herdr0.7.4': $out"
+  assert_contains "$out" "reports version <none>, pinned 0.7.4" "glued word-prefix rejection was not reported"
+  # Non-exact rows (floor, npm, verified) are refused by path and fm_tool_cache_path naming tool and kind.
+  printf 'tool\therdr-presentation\tfloor\t0.8.0\togulcancelik/herdr\t--version\therdr\n' >> "$w/fm-tools.tsv"
+  printf 'tool\tpi-pkg\tnpm\t1.0.0\t@scope/pi\t--version\t-\n' >> "$w/fm-tools.tsv"
+  for pair in herdr-presentation:floor pi-pkg:npm; do
+    IFS=: read -r tid tkind <<EOF
+$pair
+EOF
+    rc=0
+    out=$(fm_tool_in "$w" "$TOOL" path "$tid" 2>&1) || rc=$?
+    [ "$rc" -ne 0 ] || fail "path accepted non-exact tool $tid ($tkind): $out"
+    assert_contains "$out" "tool '$tid' has kind '$tkind'" "path refusal did not name tool and kind"
+    rc=0
+    out=$(fm_tool_in "$w" fm_tool_cache_path "$tid" 2>&1) || rc=$?
+    [ "$rc" -ne 0 ] || fail "fm_tool_cache_path accepted non-exact tool $tid ($tkind): $out"
+    assert_contains "$out" "tool '$tid' has kind '$tkind'" "cache_path refusal did not name tool and kind"
+  done
+  fm_tool_assert_no_staging "$w"
+  pass "raw format invariants, symlink-before-hash refusal, word-prefix probe boundary, and non-exact path refusals all hold"
+}
+
 fm_tool_test_cases=(
 test_bumped_registry_moves_every_reader
 test_digest_mismatch_publishes_and_runs_nothing
@@ -671,5 +728,6 @@ test_same_version_different_bytes_never_share
 test_registry_rewrite_mid_install_stays_consistent
 test_formats_members_and_probes
 test_cache_location_precedence
+test_raw_format_invariants_word_probe_and_floor_refusal
 )
 fm_test_run_cases "${fm_tool_test_cases[@]}" -- "$@"

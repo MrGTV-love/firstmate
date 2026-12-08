@@ -402,7 +402,8 @@ acquire_treehouse_home() {
   # until teardown or rollback returns it. treehouse prints only the worktree path
   # to stdout (banners go to stderr), so command substitution captures the path.
   fm_task_copy_pool_slots_hold_no_current_copy "$FM_ROOT" "$STATE" || return 1
-  home=$(cd "$FM_ROOT" && treehouse get --lease --lease-holder "$id") || {
+  local treehouse_bin=${FM_TREEHOUSE_BIN:-treehouse}
+  home=$(cd "$FM_ROOT" && "$treehouse_bin" get --lease --lease-holder "$id") || {
     echo "error: treehouse get --lease failed to lease a firstmate home" >&2
     return 1
   }
@@ -622,11 +623,17 @@ seed_rollback_target() {
 seed_return_treehouse_home() {
   local home=$1 abs_home
   abs_home=$(seed_rollback_target "$home" "treehouse-acquired home") || return 0
-  if ! command -v treehouse >/dev/null 2>&1; then
+  local treehouse_bin=${FM_TREEHOUSE_BIN:-treehouse}
+  if [ -n "${FM_TREEHOUSE_BIN:-}" ]; then
+    if [ ! -x "$FM_TREEHOUSE_BIN" ]; then
+      echo "warning: failed to return treehouse-acquired home $abs_home during seed rollback; FM_TREEHOUSE_BIN is not executable ($FM_TREEHOUSE_BIN)" >&2
+      return 0
+    fi
+  elif ! command -v treehouse >/dev/null 2>&1; then
     echo "warning: failed to return treehouse-acquired home $abs_home during seed rollback; treehouse command not found" >&2
     return 0
   fi
-  ( cd "$FM_ROOT" && treehouse return --force "$abs_home" >/dev/null ) || {
+  ( cd "$FM_ROOT" && "$treehouse_bin" return --force "$abs_home" >/dev/null ) || {
     echo "warning: failed to return treehouse-acquired home $abs_home during seed rollback; lease may still be held" >&2
     return 0
   }

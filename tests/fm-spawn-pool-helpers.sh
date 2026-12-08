@@ -107,14 +107,17 @@ make_skip_transport() {
 #!/usr/bin/env bash
 case "\$*" in
   *'#{pane_current_path}'*) cat '$CASE_DIR/panepath'; exit 0 ;;
-  *send-keys*'treehouse get'*)
-    n=\$(( \$(cat '$CASE_DIR/get-count') + 1 ))
-    echo "\$n" > '$CASE_DIR/get-count'
-    # A case may act at the moment a get is typed (FM_TEST_AT_GET, run as shell text with the get's number in \$n).
-    [ -z "\${FM_TEST_AT_GET:-}" ] || eval "\$FM_TEST_AT_GET"
-    line=\$(sed -n "\${n}p" '$CASE_DIR/slots')
-    # Once the slots run out the pane stays where it is, as a real pane does while a get finds no copy.
-    [ -z "\$line" ] || printf '%s\\n' "\$line" > '$CASE_DIR/panepath'
+  *send-keys*'cd -- '*)
+    for _arg in "\$@"; do
+      case "\$_arg" in
+        'cd -- '*)
+          _dir=\${_arg#'cd -- '}
+          _dir=\${_dir#\'}
+          _dir=\${_dir%\'}
+          printf '%s\n' "\$_dir" > '$CASE_DIR/panepath'
+          ;;
+      esac
+    done
     exit 0 ;;
 esac
 exec '$real_tmux' "\$@"
@@ -126,6 +129,28 @@ SH
 #!/usr/bin/env bash
 printf '%s\n' "\$*" >> '$SKIP_LOG'
 case "\${1:-}" in
+  get)
+    for a in "\$@"; do
+      case "\$a" in
+        --help|-h)
+          printf 'Usage:\n  treehouse get [flags]\nFlags:\n  --lease\n  --lease-holder string\n'
+          exit 0
+          ;;
+      esac
+    done
+    n=\$(( \$(cat '$CASE_DIR/get-count') + 1 ))
+    echo "\$n" > '$CASE_DIR/get-count'
+    # A case may act at the moment a get is invoked (FM_TEST_AT_GET, run as shell text with the get's number in \$n).
+    [ -z "\${FM_TEST_AT_GET:-}" ] || eval "\$FM_TEST_AT_GET"
+    line=\$(sed -n "\${n}p" '$CASE_DIR/slots')
+    if [ -z "\$line" ]; then
+      printf 'no more pool slots\n' >&2
+      exit 1
+    fi
+    printf '%s\n' "\$line" > '$CASE_DIR/panepath'
+    printf '%s\n' "\$line"
+    exit 0
+    ;;
   lease) eval "\${FM_TEST_LEASE_PROBE:-:}" >>'$SKIP_LOG' 2>&1; exit "\${FM_TEST_LEASE_RC:-0}" ;;
   pool-dir) printf '%s\n' '$(CDPATH='' cd -- "$CASE_DIR/treehouse-pool" && pwd -P)'; exit 0 ;;
 esac

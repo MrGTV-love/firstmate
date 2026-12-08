@@ -132,7 +132,7 @@ configure_env_backend_tasks_axi() {  # <case-dir>
   cat > "$case_dir/fakebin/tasks-axi" <<SH
 #!/usr/bin/env bash
 case "\${1:-}" in
-  --version) printf '0.2.6\n' ;;
+  --version) printf '%s\n' "$("$ROOT/bin/fm-tool.sh" version tasks-axi)" ;;
   update) printf '%s\n' '--archive-body' ;;
   mv) printf '%s\n' '[<id>...]' ;;
   show)
@@ -186,7 +186,7 @@ make_beads_tasks_axi_stub() {  # <case-dir> <id>
 printf '%s\n' "\$*" >> "$case_dir/tasks-axi-calls"
 case "\${1:-}" in
   --version)
-    printf '%s\n' '0.2.6'
+    printf '%s\n' "$("$ROOT/bin/fm-tool.sh" version tasks-axi)"
     ;;
   update)
     [ "\${2:-}" = --help ] || exit 1
@@ -342,7 +342,7 @@ run_bounded_fm_tasks_axi() {  # <fallback-bin> <bound> [args...]
   # PATH, as every real caller does.
   out=$(
     . "$ROOT/bin/fm-backlog-transition-lib.sh"
-    PATH="$fb" FM_TASKS_AXI_TIMEOUT="$bound" fm_tasks_axi "$@" 2>&1
+    PATH="$fb" FM_TASKS_AXI_BIN="$fb/tasks-axi" FM_TASKS_AXI_TIMEOUT="$bound" fm_tasks_axi "$@" 2>&1
   ) || rc=$?
   printf '%s' "$out"
   return "$rc"
@@ -608,7 +608,7 @@ run_spawn() {  # <case-dir> <args...>
   mkdir -p "$case_dir/user-home"
   FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$(home_of "$case_dir")" HOME="$case_dir/user-home" \
     FM_SPAWN_NO_GUARD=1 FM_FAKE_PANE_PATH="$case_dir/wt" TMUX="fake,1,0" \
-    CLAUDE_CONFIG_DIR='' \
+    CLAUDE_CONFIG_DIR='' FM_TASKS_AXI_BIN="$( [ -x "$case_dir/fakebin/tasks-axi" ] && printf '%s' "$case_dir/fakebin/tasks-axi" || printf '%s' "${FM_TASKS_AXI_BIN:-}" )" \
     PATH="$case_dir/fakebin:$PATH" \
     "$SPAWN" "$@" 2>&1
 }
@@ -621,15 +621,15 @@ run_ship_spawn() {  # <case-dir> <id>
 run_teardown() {  # <case-dir> <id> [args...]
   local case_dir=$1
   shift
-  FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$(home_of "$case_dir")" \
+  FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$(home_of "$case_dir")" FM_TASKS_AXI_BIN="$( [ -x "$case_dir/fakebin/tasks-axi" ] && printf '%s' "$case_dir/fakebin/tasks-axi" || printf '%s' "${FM_TASKS_AXI_BIN:-}" )" \
     PATH="$case_dir/fakebin:$PATH" \
     "$TEARDOWN" "$@" 2>&1
 }
 
 run_bootstrap() {  # <case-dir>
   local case_dir=$1
-  FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$(home_of "$case_dir")" \
-    FM_BOOTSTRAP_NETWORK=skip \
+  FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$(home_of "$case_dir")" FM_TASKS_AXI_BIN="$( [ -x "$case_dir/fakebin/tasks-axi" ] && printf '%s' "$case_dir/fakebin/tasks-axi" || printf '%s' "${FM_TASKS_AXI_BIN:-}" )" \
+    FM_BOOTSTRAP_NETWORK=skip FM_TASKS_AXI_BIN="$( [ -x "$case_dir/fakebin/tasks-axi" ] && printf '%s' "$case_dir/fakebin/tasks-axi" || printf '%s' "${FM_TASKS_AXI_BIN:-}" )" \
     PATH="$case_dir/fakebin:$PATH" \
     "$BOOTSTRAP" 2>&1
 }
@@ -852,7 +852,7 @@ test_completion_omits_the_file_for_a_beads_done() {
 #!/usr/bin/env bash
 printf '%s\n' "\$*" >> "$case_dir/tasks-axi-calls"
 case "\${1:-}" in
-  --version) printf '%s\n' '0.2.6' ;;
+  --version) printf '%s\n' "$("$ROOT/bin/fm-tool.sh" version tasks-axi)" ;;
   update)
     [ "\${2:-}" = --help ] || exit 1
     printf '%s\n' '--archive-body'
@@ -1098,7 +1098,7 @@ test_completion_targets_a_nested_relative_data_directory() {
   write_task_meta "$case_dir" "$id" ship local-only "spawn_gen=spawn-relative-data"
 
   out=$(cd "$case_dir" && \
-    FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$(home_of "$case_dir")" \
+    FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$(home_of "$case_dir")" FM_TASKS_AXI_BIN="$( [ -x "$case_dir/fakebin/tasks-axi" ] && printf '%s' "$case_dir/fakebin/tasks-axi" || printf '%s' "${FM_TASKS_AXI_BIN:-}" )" \
     FM_DATA_OVERRIDE="$relative_data" PATH="$case_dir/fakebin:$PATH" \
     "$TEARDOWN" "$id" 2>&1) \
     || fail "relative-data teardown failed: $out"
@@ -1489,7 +1489,7 @@ test_deferred_signal_verification_outlives_an_unresponsive_tasks_axi() {
   out=$(fm_run_timed 30 env FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$(home_of "$case_dir")" \
     HOME="$case_dir/user-home" FM_SPAWN_NO_GUARD=1 \
     FM_FAKE_PANE_PATH="$case_dir/wt" TMUX="fake,1,0" CLAUDE_CONFIG_DIR='' \
-    FM_TASKS_AXI_TIMEOUT=3 PATH="$case_dir/fakebin:$PATH" \
+    FM_TASKS_AXI_TIMEOUT=3 FM_TASKS_AXI_BIN="$case_dir/fakebin/tasks-axi" PATH="$case_dir/fakebin:$PATH" \
     "$SPAWN" "$id" "$case_dir/project" \
     --mode no-mistakes --yolo off 2>&1) || rc=$?
   [ "$rc" -ne 0 ] || fail "an interrupted spawn reported success"
@@ -1589,7 +1589,7 @@ test_completion_closes_a_scout_with_its_report() {
   # captain-call completion gate; satisfy both the way a real scout does.
   mkdir -p "$(home_of "$case_dir")/data/$id"
   printf 'findings\n' > "$(home_of "$case_dir")/data/$id/report.md"
-  FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$(home_of "$case_dir")" \
+  FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$(home_of "$case_dir")" FM_TASKS_AXI_BIN="$( [ -x "$case_dir/fakebin/tasks-axi" ] && printf '%s' "$case_dir/fakebin/tasks-axi" || printf '%s' "${FM_TASKS_AXI_BIN:-}" )" \
     PATH="$case_dir/fakebin:$PATH" \
     "$ROOT/bin/fm-captain-hold.sh" complete "$id" --none >/dev/null \
     || fail "could not record the scout's completed captain-call inventory"
@@ -1747,7 +1747,7 @@ test_completion_records_a_relative_report_for_relocated_data() {
   write_task_meta "$case_dir" "$id" scout '' "spawn_gen=spawn-relocated-scout"
   mkdir -p "$relocated/$id"
   printf 'findings\n' > "$relocated/$id/report.md"
-  FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$(home_of "$case_dir")" \
+  FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$(home_of "$case_dir")" FM_TASKS_AXI_BIN="$( [ -x "$case_dir/fakebin/tasks-axi" ] && printf '%s' "$case_dir/fakebin/tasks-axi" || printf '%s' "${FM_TASKS_AXI_BIN:-}" )" \
     FM_DATA_OVERRIDE="$relocated////" PATH="$case_dir/fakebin:$PATH" \
     "$ROOT/bin/fm-captain-hold.sh" complete "$id" --none >/dev/null \
     || fail "could not record the relocated scout's captain-call inventory"
@@ -1775,7 +1775,7 @@ test_space_containing_scout_report_marker_replays() {
   write_task_meta "$case_dir" "$id" scout '' "spawn_gen=spawn-space-report"
   mkdir -p "$data/$id"
   printf 'findings\n' > "$data/$id/report.md"
-  FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$(home_of "$case_dir")" \
+  FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$(home_of "$case_dir")" FM_TASKS_AXI_BIN="$( [ -x "$case_dir/fakebin/tasks-axi" ] && printf '%s' "$case_dir/fakebin/tasks-axi" || printf '%s' "${FM_TASKS_AXI_BIN:-}" )" \
     FM_DATA_OVERRIDE="$data" PATH="$case_dir/fakebin:$PATH" \
     "$ROOT/bin/fm-captain-hold.sh" complete "$id" --none >/dev/null \
     || fail "could not record the space-path scout's captain-call inventory"
@@ -3143,7 +3143,7 @@ test_spawn_refuses_a_special_file_tasks_config() {
 
   out=$(fm_run_timed 60 env FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$home" \
     FM_SPAWN_NO_GUARD=1 FM_FAKE_PANE_PATH="$case_dir/wt" TMUX="fake,1,0" \
-    CLAUDE_CONFIG_DIR='' \
+    CLAUDE_CONFIG_DIR='' FM_TASKS_AXI_BIN="$( [ -x "$case_dir/fakebin/tasks-axi" ] && printf '%s' "$case_dir/fakebin/tasks-axi" || printf '%s' "${FM_TASKS_AXI_BIN:-}" )" \
     PATH="$case_dir/fakebin:$PATH" \
     "$SPAWN" "$id" "$case_dir/project" --mode no-mistakes --yolo off 2>&1) || rc=$?
   [ "$rc" -ne 124 ] || fail "spawn hung reading a special-file tasks-axi config"
@@ -3438,7 +3438,7 @@ test_dispatch_retires_drop_only_after_commit() (
   [ -n "$before" ] || fail "failed dispatch fixture exposed no complete task body"
   break_verb "$case_dir" start
   rc=0
-  PATH="$case_dir/fakebin:$PATH" fm_backlog_dispatch_transition \
+  PATH="$case_dir/fakebin:$PATH" FM_TASKS_AXI_BIN="$case_dir/fakebin/tasks-axi" fm_backlog_dispatch_transition \
     "$home/state/$id.meta" "$home/data" "$id" "$home/state" || rc=$?
   [ "$rc" -ne 0 ] || fail "failed start reported dispatch success"
   stored=$(PATH="$case_dir/fakebin:$PATH" tasks-axi show "$id" --full --file "$(backlog_of "$case_dir")") \
@@ -3520,10 +3520,10 @@ SH
     chmod +x "$case_dir/fakebin/tasks-axi"
     rc=0
     if [ "$outcome" = committed ]; then
-      PATH="$case_dir/fakebin:$PATH" fm_backlog_dispatch_transition \
+      PATH="$case_dir/fakebin:$PATH" FM_TASKS_AXI_BIN="$case_dir/fakebin/tasks-axi" fm_backlog_dispatch_transition \
         "$home/state/$id.meta" "$home/data" "$id" "$home/state" || rc=$?
     else
-      PATH="$case_dir/fakebin:$PATH" fm_backlog_start "$home/data" "$id" || rc=$?
+      PATH="$case_dir/fakebin:$PATH" FM_TASKS_AXI_BIN="$case_dir/fakebin/tasks-axi" fm_backlog_start "$home/data" "$id" || rc=$?
     fi
     error=$FM_BACKLOG_TRANSITION_ERROR
     assert_equals 47 "$rc" "$outcome restart replaced the original command status"

@@ -78,7 +78,7 @@ test_unresolvable_shellcheck_fails_closed() {
   assert_contains "$out" "bin/fm-tool.sh path shellcheck" \
     "unresolvable ShellCheck did not name the install command"
   rc=0
-  out=$(PATH="$fakebin:$PATH" FM_TOOLS_DIR="$tmp/list-cache" CI='' GITHUB_ACTIONS='' \
+  out=$(PATH="$fakebin:$PATH" FM_TOOLS_DIR="$tmp/list-cache" CI=true GITHUB_ACTIONS='' \
     "$LINT" --list-files 2>&1) || rc=$?
   [ "$rc" -eq 0 ] || fail "--list-files needed a linter (exit $rc)"$'\n'"$out"
   assert_contains "$out" "bin/fm-lint.sh" "--list-files did not list the canonical file set"
@@ -106,7 +106,11 @@ test_rejects_pin_literals_and_retired_owners() {
   out=$(CI='' GITHUB_ACTIONS='' FM_LINT_JOBS=1 "$repo/bin/fm-lint.sh" 2>&1) || rc=$?
   [ "$rc" -eq 0 ] || fail "the clean pin fixture failed lint (exit $rc)"$'\n'"$out"
   for line in "REQUIRED_SHELLCHECK=$REQUIRED" 'SHELLCHECK_VERSION=0.11.0' \
-    "# pins actionlint $("$ROOT/bin/fm-tool.sh" version actionlint)" '# Use ShellCheck 0.12.0.'; do
+    "# pins actionlint $("$ROOT/bin/fm-tool.sh" version actionlint)" '# Use ShellCheck 0.12.0.' \
+    'FM_HERDR_CI_VERSION="0.7.3"' "TREEHOUSE_PIN='1.9.0'" \
+    '# needs treehouse v3.1.7-fm or later' '# Herdr pin 0.7.4' \
+    'FM_TASKS_AXI_MIN=0.2.6' 'tasks-axi@0.2.6' \
+    '@earendil-works/pi-coding-agent@1.8.0' 'tsc 7.0.2' 'TSC_VERSION=7.0.2' '@types/node@22.19.19'; do
     printf '#!/usr/bin/env bash\n%s\n' "$line" > "$repo/bin/planted.sh"
     git -C "$repo" add -A
     rc=0
@@ -114,7 +118,38 @@ test_rejects_pin_literals_and_retired_owners() {
     [ "$rc" -ne 0 ] || fail "lint passed a pinned version written in bin/: $line"
     assert_contains "$out" "bin/planted.sh" "the pin-literal finding did not name the file for: $line"
   done
+  # Cross-tool comments attributing versions to another tool (and unrelated tokens
+  # like api) must pass even when a pinned tool name appears earlier on the line.
+  cat > "$repo/bin/planted.sh" <<'SH'
+#!/usr/bin/env bash
+# ELLIPSIS, not Pi's three ASCII dots (verified byte-level on omp 18.1.2,
+# and -e shape as Pi, verified on omp 18.1.11. The differences are all at
+# Herdr on omp 18.1.11
+# api 1.2.3
+SH
+  git -C "$repo" add -A
+  rc=0
+  out=$(CI='' GITHUB_ACTIONS='' FM_LINT_JOBS=1 "$repo/bin/fm-lint.sh" 2>&1) || rc=$?
+  [ "$rc" -eq 0 ] || fail "lint rejected legitimate cross-tool or api comments (exit $rc)"$'\n'"$out"
   rm "$repo/bin/planted.sh"
+  # Allowed non-pin lines: 4-part numbers, mixed-tool attributions in both orders,
+  # filename-only matches (tool name in filename, version only in content), and
+  # GitHub Actions SHA-pinned uses: lines.
+  cat > "$repo/bin/herdr-helper.sh" <<'SH'
+#!/usr/bin/env bash
+FOO=1.2.3
+# Herdr 1.2.3.4 build identifier
+# Herdr on claude 2.1.236
+# claude 2.1.236 on herdr
+exit 0
+SH
+  printf 'steps:\n  - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # herdr 0.7.4\n' \
+    > "$repo/.github/workflows/sha-uses.yml"
+  git -C "$repo" add -A
+  rc=0
+  out=$(CI='' GITHUB_ACTIONS='' FM_LINT_JOBS=1 "$repo/bin/fm-lint.sh" 2>&1) || rc=$?
+  [ "$rc" -eq 0 ] || fail "lint rejected a 4-part number, mixed-tool line, filename-only match, or SHA uses line (exit $rc)"$'\n'"$out"
+  rm "$repo/bin/herdr-helper.sh" "$repo/.github/workflows/sha-uses.yml"
   printf 'run: ShellCheck 0.11.0 here\n' > "$repo/.github/workflows/planted.yml"
   git -C "$repo" add -A
   rc=0
@@ -132,14 +167,22 @@ test_rejects_pin_literals_and_retired_owners() {
   rm "$repo/.github/fm-tools.tsv"
   retired=$(fm_tool_retired | head -n 1)
   [ -n "$retired" ] || fail "the registry lists no retired owner to plant"
+  # Historical logs under docs/verification/ may mention retired installers,
+  # while active docs/ and bin/ must fail.
+  mkdir -p "$repo/docs/verification"
+  printf 'Historical log: ran %s on 2026-08-01.\n' "$retired" > "$repo/docs/verification/history.md"
+  git -C "$repo" add -A
+  rc=0
+  out=$(CI='' GITHUB_ACTIONS='' FM_LINT_JOBS=1 "$repo/bin/fm-lint.sh" 2>&1) || rc=$?
+  [ "$rc" -eq 0 ] || fail "lint rejected a retired installer mention inside docs/verification/ (exit $rc)"$'\n'"$out"
   printf 'Install with %s first.\n' "$retired" > "$repo/docs/planted.md"
   git -C "$repo" add -A
   rc=0
   out=$(CI='' GITHUB_ACTIONS='' FM_LINT_JOBS=1 "$repo/bin/fm-lint.sh" 2>&1) || rc=$?
-  [ "$rc" -ne 0 ] || fail "lint passed a reference to a retired installer"
+  [ "$rc" -ne 0 ] || fail "lint passed a reference to a retired installer in active docs/"
   assert_contains "$out" "$retired was retired" \
     "the retired-owner finding did not name the retired path"
-  rm "$repo/docs/planted.md"
+  rm "$repo/docs/planted.md" "$repo/docs/verification/history.md"
   # A sibling-relative spelling names no repository path, only the file.
   # shellcheck disable=SC2016 # The planted line is literal script text.
   printf '#!/usr/bin/env bash\n"$SELF_DIR/%s"\n' "${retired##*/}" > "$repo/bin/planted.sh"

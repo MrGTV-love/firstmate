@@ -2674,20 +2674,35 @@ families_for_changed_path() {
         printf '%s\n' __script__:fm-open-loops-delivery.test.sh
       fi
       ;;
-    bin/fm-install-herdr.sh|bin/fm-install-treehouse.sh|bin/fm-herdr-ci-cleanup.sh)
+    bin/fm-herdr-ci-cleanup.sh)
       printf '%s\n' pure-contract-unit
-      # Pin or cleanup changes also select the real-Herdr family so the required
+      # Cleanup changes also select the real-Herdr family so the required
       # lane's contract coverage re-runs.
       printf '%s\n' real-herdr-gated
       ;;
     bin/fm-dep-updates.py)
       printf '%s\n' "__script__:fm-dep-updates.test.sh"
       ;;
+    bin/fm-tools.tsv|bin/fm-tools-lib.sh|bin/fm-tool.sh)
+      printf '%s\n' pure-contract-unit
+      printf '%s\n' real-herdr-gated
+      retirement_tests_for_reference "$path" || true
+      ;;
+    bin/fm-ci-install-tools.sh)
+      printf '%s\n' pure-contract-unit
+      printf '%s\n' "__script__:fm-pi-primary-types.test.sh"
+      retirement_tests_for_reference "$path" || true
+      ;;
+    bin/fm-tasks-axi-lib.sh)
+      printf '%s\n' pure-contract-unit
+      printf '%s\n' session-bootstrap
+      printf '%s\n' "__script__:fm-tasks-axi.test.sh"
+      retirement_tests_for_reference "$path" || true
+      ;;
     bin/fm-lint.sh|bin/fm-lint-workflows.sh|\
-    bin/fm-tools.tsv|bin/fm-tools-lib.sh|bin/fm-tool.sh|\
     bin/fm-brief.sh|bin/fm-ensure-agents-md.sh|bin/fm-crew-state.sh|\
     bin/fm-captain-hold.sh|bin/fm-hold-reason-lib.sh|bin/fm-supervision*|bin/fm-transition-lib.sh|\
-    bin/fm-tmux-lib.sh|bin/fm-marker-lib.sh|bin/fm-operational-input.sh|bin/fm-tasks-axi-lib.sh|\
+    bin/fm-tmux-lib.sh|bin/fm-marker-lib.sh|bin/fm-operational-input.sh|\
     bin/fm-vendor-auth-probe.sh|\
     bin/fm-primary-scope-lib.sh|bin/fm-project-mode.sh|bin/fm-forge-detect.sh|bin/fm-promote.sh|\
     bin/fm-ff-lib.sh|bin/fm-gotmp*|bin/*pretool*)

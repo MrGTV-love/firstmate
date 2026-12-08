@@ -8,7 +8,7 @@
 # "unused" here.
 # shellcheck disable=SC2034
 set -u
-unset FM_STATE_OVERRIDE FM_DATA_OVERRIDE FM_CONFIG_OVERRIDE FM_PROJECTS_OVERRIDE FM_ROOT_OVERRIDE
+unset FM_STATE_OVERRIDE FM_DATA_OVERRIDE FM_CONFIG_OVERRIDE FM_PROJECTS_OVERRIDE FM_ROOT_OVERRIDE FM_TASKS_AXI_BIN
 
 # shellcheck source=tests/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -1060,9 +1060,12 @@ case "${1:-} ${2:-}" in
     fi
     exit 0 ;;
   'pane run')
-    if [ "${4:-}" = 'treehouse get' ] && [ -f "$D/herdr-treehouse-worktree" ]; then
-      cp "$D/herdr-treehouse-worktree" "$D/herdr-cwd-${3:-}"
-    fi
+    case "${4:-}" in
+      'treehouse get'|cd\ *)
+        if [ -f "$D/herdr-treehouse-worktree" ]; then
+          cp "$D/herdr-treehouse-worktree" "$D/herdr-cwd-${3:-}"
+        fi ;;
+    esac
     exit 0 ;;
   'pane send-text')
     # Mirrors the tmux fake's `becomes`: delivering the launch brief is what
