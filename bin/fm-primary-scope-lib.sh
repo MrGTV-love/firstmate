@@ -52,7 +52,7 @@ fm_root_is_dev_checkout() {
 # homes and decoupled FM_HOME paths outside a git checkout). Otherwise only a
 # plain checkout qualifies (legacy primary home), never a linked task worktree.
 fm_primary_root_matches() {
-  local root=$1 home=${2:-$1} git_dir git_common_dir
+  local root=$1 home=${2:-$1} check_dir git_dir git_common_dir
   [ -z "${FM_TASK_ID:-}" ] || return 1
   [ -f "$root/AGENTS.md" ] || return 1
   [ -d "$root/bin" ] || return 1
@@ -60,8 +60,17 @@ fm_primary_root_matches() {
   if fm_root_is_secondmate_home "$home" || fm_root_is_primary_home "$home"; then
     return 0
   fi
-  git_dir=$(git -C "$home" rev-parse --git-dir 2>/dev/null) || return 1
-  git_common_dir=$(git -C "$home" rev-parse --git-common-dir 2>/dev/null) || return 1
+  check_dir=$home
+  if ! git -C "$home" rev-parse --git-dir >/dev/null 2>&1; then
+    [ "$home" != "$root" ] || return 1
+    fm_root_is_dev_checkout "$root" && return 1
+    if fm_root_is_secondmate_home "$root" || fm_root_is_primary_home "$root"; then
+      return 0
+    fi
+    check_dir=$root
+  fi
+  git_dir=$(git -C "$check_dir" rev-parse --git-dir 2>/dev/null) || return 1
+  git_common_dir=$(git -C "$check_dir" rev-parse --git-common-dir 2>/dev/null) || return 1
   [ "$git_dir" = "$git_common_dir" ]
 }
 
