@@ -23,12 +23,16 @@ if [ -n "${FM_TEST_FIXTURES_SOURCED:-}" ]; then
 fi
 FM_TEST_FIXTURES_SOURCED=1
 
-# Production floor lives in bin/fm-bootstrap.sh (NO_MISTAKES_MIN). Keep this
-# equal to that floor so a bump is one constant here plus that production pin.
-export FM_TEST_NO_MISTAKES_VERSION=1.46.0
+# Production floors live in bin/fm-tools.tsv. Read defaults from the registry
+# so bumping a floor moves shared "supported today" fixtures too.
+FM_TEST_NO_MISTAKES_VERSION=$("$ROOT/bin/fm-tool.sh" version no-mistakes)
+export FM_TEST_NO_MISTAKES_VERSION
 export FM_TEST_NO_MISTAKES_FAKE_VERSION="no-mistakes version v${FM_TEST_NO_MISTAKES_VERSION} (fake)"
 export FM_TEST_NO_MISTAKES_FAKE_VERSION_TS="${FM_TEST_NO_MISTAKES_FAKE_VERSION} 2026-06-27T00:02:18Z"
-export FM_TEST_GH_AXI_VERSION=0.1.29
+FM_TEST_GH_AXI_VERSION=$("$ROOT/bin/fm-tool.sh" version gh-axi)
+export FM_TEST_GH_AXI_VERSION
+FM_TEST_OMP_VERSION=$("$ROOT/bin/fm-tool.sh" version omp)
+export FM_TEST_OMP_VERSION
 
 # --- fake no-mistakes -------------------------------------------------------
 
@@ -402,7 +406,7 @@ fm_test_make_spawn_fakebin() {
   fm_test_fake_tmux_spawn "$fakebin"
   fm_fake_exit0 "$fakebin" treehouse "$@"
   if [ -x "$fakebin/omp" ]; then
-    fm_fake_version_tool "$fakebin" omp FM_FAKE_OMP_VERSION 18.1.20
+    fm_fake_version_tool "$fakebin" omp FM_FAKE_OMP_VERSION "$FM_TEST_OMP_VERSION"
   fi
   printf '%s\n' "$fakebin"
 }
@@ -649,6 +653,39 @@ update() { local tmp; tmp=\$(mktemp "\$state.XXXXXX") && jq "\$@" "\$state" > "\
 case "\${1:-}" in
   status) cat "\$state" ;;
   pool-dir) mkdir -p "\$state.pool" && printf '%s\n' "\$state.pool" ;;
+  get)
+    shift
+    holder=''
+    for a in "\$@"; do
+      case "\$a" in
+        --help|-h)
+          printf 'Usage:\n  treehouse get [flags]\nFlags:\n  --lease\n  --lease-holder string\n'
+          exit 0
+          ;;
+      esac
+    done
+    while [ "\$#" -gt 0 ]; do
+      case "\$1" in
+        --lease-holder) holder=\${2:-}; shift ;;
+        --lease-holder=*) holder=\${1#--lease-holder=} ;;
+      esac
+      shift
+    done
+    n=0
+    [ -f "\$state.get-count" ] && n=\$(cat "\$state.get-count")
+    n=\$((n + 1))
+    printf '%s\n' "\$n" > "\$state.get-count"
+    [ -z "\${FM_TEST_AT_GET:-}" ] || eval "\$FM_TEST_AT_GET"
+    next=\$(jq -r '[.[] | select(.status == "available")][0].path // ""' "\$state")
+    if [ -z "\$next" ]; then
+      echo "no available worktree in fake pool" >&2
+      exit 1
+    fi
+    update --arg p "\$next" --arg h "\$holder" \
+      'map(if .path == \$p then .status = "leased" | .lease_holder = \$h | .lease_id = "lease-1" else . end)' || exit 1
+    [ -z "\${FM_TEST_PANEPATH_FILE:-}" ] || printf '%s\n' "\$next" > "\$FM_TEST_PANEPATH_FILE"
+    printf '%s\n' "\$next"
+    ;;
   lease)
     shift
     path='' holder=''

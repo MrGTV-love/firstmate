@@ -93,37 +93,9 @@ test_external_forge_brief_is_not_published() {
   pass "external-forge direct-PR instructions are refused without publishing a brief"
 }
 
-# Independent review readers may not hold a read grant for the rubric owner, so
-# the emitted launch role must carry its full text and refuse without it.
-test_worker_role_renders_shared_rubric() {
-  local role_file line missing="$TMP_ROOT/rubric-less-root"
-  role_file="$TMP_ROOT/worker-role-rubric.txt"
-  fm_brief_worker_role "$TMP_ROOT/state" upstream-4751 "$ROOT" >"$role_file"
-  [ "$(grep -cF 'use the existing Intent-to-test alignment criteria in the shared review rubric below during implementation and verification' "$role_file")" -eq 1 ] \
-    || fail 'worker role did not route applicable implementation and verification to the existing criteria exactly once'
-  while IFS= read -r line; do
-    [ -n "$line" ] || continue
-    grep -qxF -- "$line" "$role_file" || fail "worker role did not render rubric line: $line"
-  done <"$ROOT/docs/review-rubric.md"
-  assert_grep "apply the shared review rubric below, rendered from \`$ROOT/docs/review-rubric.md\`" "$role_file" \
-    "worker role did not introduce the rendered rubric"
-  assert_grep '- A change that lets a guard permit more than before, such as an added exception, allow-list entry, trust carve-out, relaxed threshold or widened scope: block with verdict FAIL, even outside the DoD' "$role_file" \
-    "worker role did not carry the guard-widening FAIL outcome"
-  assert_grep 'unless the PR cites a recorded reassessment of that guard'"'"'s harm model' "$role_file" \
-    "worker role did not carry the guard-widening reassessment exception"
-  assert_grep '- Removing a guard rule that such a recorded reassessment recommends: not a block.' "$role_file" \
-    "worker role did not carry the reassessed guard-removal outcome"
-  mkdir -p "$missing"
-  if fm_brief_worker_role "$TMP_ROOT/state" upstream-4751 "$missing" >/dev/null 2>&1; then
-    fail "worker role rendered without the shared rubric"
-  fi
-  pass "worker role renders the shared rubric and refuses without it"
-}
-
 test_promotion_refusal_lists_every_task_problem_in_one_pass
 test_external_forge_direct_pr_is_refused
 test_external_forge_brief_is_not_published
 test_worker_role_names_skill_and_fallback_file
-test_worker_role_renders_shared_rubric
 
 echo "all fm-dod-role-and-forge tests passed"

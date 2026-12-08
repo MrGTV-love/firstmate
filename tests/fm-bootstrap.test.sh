@@ -634,7 +634,11 @@ ROWS
   for bad_file in "$TMP_ROOT/nonexistent-tools.tsv" "$bad_tsv"; do
     out=$(PATH="$fakebin:$BASE_PATH" FM_TASKS_AXI_BIN="$fakebin/tasks-axi" FM_TOOLS_FILE="$bad_file" \
       FM_HOME="$case_dir/home" FM_ROOT_OVERRIDE="$case_dir/home" FM_FAKE_TREEHOUSE_LEASE_HELP=1 "$ROOT/bin/fm-bootstrap.sh")
-    [ "$out" = "$missing" ] || fail "missing/malformed registry ($bad_file) did not fail closed: $out"
+    assert_contains "$out" "$missing" "missing/malformed registry ($bad_file) did not fail closed for tasks-axi"
+    assert_contains "$out" "MISSING: no-mistakes" "missing/malformed registry ($bad_file) did not fail closed for no-mistakes"
+    assert_contains "$out" "MISSING: gh-axi" "missing/malformed registry ($bad_file) did not fail closed for gh-axi"
+    assert_contains "$out" "PRESENTATION_UNAVAILABLE: lavish-axi" "missing/malformed registry ($bad_file) did not fail closed for lavish-axi"
+    assert_contains "$out" "MISSING: quota-axi" "missing/malformed registry ($bad_file) did not fail closed for quota-axi"
   done
   pass "bootstrap enforces tasks-axi minimum version"
 }

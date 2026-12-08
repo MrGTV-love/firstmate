@@ -112,7 +112,7 @@ assert_retained_spawn() {
   out=$(run_retained_spawn "$name") || rc=$?
   expect_code 0 "$rc" "$msg"$'\n'"$out"
   assert_contains "$out" "spawned new-$name" "$msg: spawn did not launch"
-  grep -Fq 'treehouse get' "$CASE_DIR/pane-log" "$CASE_DIR/launch-log" || fail "$msg: spawn never acquired a slot"
+  ! grep -Fq 'treehouse get' "$CASE_DIR/pane-log" "$CASE_DIR/launch-log" || fail "$msg: pane must never run treehouse get"
   assert_grep "task=new-$name" "$CASE_DIR/pool/1/.fm-slot-owner" "$msg: spawn did not claim the slot"
   assert_grep "worktree=$SLOT_DIR" "$HOME_DIR/state/new-$name.meta" "$msg: spawn did not publish the slot"
 }
@@ -372,8 +372,8 @@ test_slot_holding_live_nested_current_copy_refuses() {
     expect_code 0 "$rc" "$spelling: a retired record still stopped the spawn"$'\n'"$out"
     assert_not_contains "$out" "contains task holder's current copy" "a retired record still blocked allocation"
     assert_contains "$out" "spawned new-$name" "$spelling: spawn did not launch"
-    grep -Fq 'treehouse get' "$CASE_DIR/pane-log" "$CASE_DIR/launch-log" \
-      || fail "a slot whose nested copy no record names did not reach treehouse get: $out"
+    ! grep -Fq 'treehouse get' "$CASE_DIR/pane-log" "$CASE_DIR/launch-log" \
+      || fail "pane must never run treehouse get: $out"
     assert_grep "task=new-$name" "$CASE_DIR/pool/2/.fm-slot-owner" "$spelling: spawn did not claim the clean slot"
     [ ! -e "$CASE_DIR/pool/1/.fm-slot-owner" ] || fail "$spelling: spawn claimed the slot holding the nested copy"
     retained_fingerprint | cmp -s - "$CASE_DIR/before-copy" || fail "$spelling: spawn changed the slot holding the nested copy"
@@ -525,7 +525,7 @@ test_nested_copy_in_leased_slot_allows_allocation() {
     expect_code 0 "$rc" "$spelling: a nested copy in a leased slot stopped the spawn"$'\n'"$out"
     assert_not_contains "$out" "refusing allocation" "$spelling: a leased slot still blocked allocation"
     assert_contains "$out" "spawned new-$name" "$spelling: spawn did not launch"
-    grep -Fq 'treehouse get' "$CASE_DIR/pane-log" "$CASE_DIR/launch-log" || fail "$spelling: spawn never acquired a slot"
+    ! grep -Fq 'treehouse get' "$CASE_DIR/pane-log" "$CASE_DIR/launch-log" || fail "$spelling: pane must never run treehouse get"
     assert_grep "task=new-$name" "$CASE_DIR/pool/2/.fm-slot-owner" "$spelling: spawn did not claim the slot it acquired"
     [ ! -e "$CASE_DIR/pool/1/.fm-slot-owner" ] || fail "$spelling: spawn claimed the leased slot"
     retained_fingerprint | cmp -s - "$CASE_DIR/before-copy" || fail "$spelling: spawn changed the leased slot"
@@ -562,6 +562,12 @@ test_nested_copy_in_superseded_slot_allows_allocation() {
 case "\${1:-}" in
   pool-dir) [ ! -f "$CASE_DIR/pool-dir" ] || cat "$CASE_DIR/pool-dir" ;;
   status) printf 'status\n' >> "$CASE_DIR/status-calls"; [ ! -f "$CASE_DIR/status.json" ] || cat "$CASE_DIR/status.json" ;;
+  get)
+    for a in "\$@"; do
+      case "\$a" in --help|-h) printf 'Usage:\n  treehouse get [flags]\nFlags:\n  --lease\n  --lease-holder string\n'; exit 0 ;; esac
+    done
+    [ -z "\${FM_FAKE_PANE_PATH:-}" ] || printf '%s\n' "\$FM_FAKE_PANE_PATH"
+    ;;
 esac
 exit 0
 SH

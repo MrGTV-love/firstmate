@@ -108,48 +108,32 @@ mkdir -p "$TMP_ROOT/treehouse-pool"
 cat > "$FAKEBIN/treehouse" <<SH
 #!/usr/bin/env bash
 [ "\${1:-}" != pool-dir ] || { printf '%s\n' '$TMP_ROOT/treehouse-pool'; exit 0; }
-[ "\${1:-}" = get ] || exit 0
-. '$TMP_ROOT/get-config'
-if [ "\$MODE" = passover ] && [ ! -e "\$FIRSTPID" ]; then
-  # The first get of a pass-over case enters copy A and opens its subshell there, staying its parent, as the real get does.
-  printf '%s\n' "\$\$" > "\$FIRSTPID"
-  cd "\$PASSED" || exit 1
-  HISTFILE='$TMP_ROOT/get-history' /bin/bash --noprofile --norc -c 'printf "%s\n" "\$\$" > "\$1"; exec /bin/bash --noprofile --norc -i' _ "\$ASHELL"
+if [ "\${1:-}" = return ]; then
+  . '$TMP_ROOT/get-config'
+  rm -f "\$LEASE"
   exit 0
 fi
-[ "\$MODE" != passover ] || MODE=slow
-trap 'rm -f "\$LEASE"; exit 0' HUP INT TERM
-# A get that ignores an interrupt stands in for one that no interrupt can prove cancelled.
-[ "\${IGNORE_INT:-0}" != 1 ] || trap '' INT
-trap 'rm -f "\$LEASE"' EXIT
+[ "\${1:-}" = get ] || exit 0
+shift
+for a in "\$@"; do
+  case "\$a" in
+    --help|-h)
+      printf 'Usage:\n  treehouse get [flags]\nFlags:\n  --lease\n  --lease-holder string\n'
+      exit 0
+      ;;
+  esac
+done
+. '$TMP_ROOT/get-config'
 printf '%s\n' "\$\$" > "\$PIDFILE"
-touch "\$LEASE"
-if [ "\$MODE" = slow ]; then
-  while [ ! -e "\$ALLOW" ]; do /bin/sleep 0.02; done
-fi
-if [ "\$MODE" = late ] || [ "\$MODE" = laterexit ]; then
-  # Take longer than the old 60-poll window: wait for 75 one-second polls.
-  while [ "\$(wc -l < "\$TICKS")" -lt 75 ]; do /bin/sleep 0.02; done
-  # Reach the worktree while the poll that follows is still reading the pane's foreground.
-  [ "\$MODE" != late ] || /bin/sleep 0.6
-fi
-if [ "\$MODE" = earlyexit ]; then
-  while [ "\$(wc -l < "\$TICKS" 2>/dev/null || echo 0)" -lt 1 ]; do /bin/sleep 0.02; done
-fi
-if [ "\$MODE" = exits ] || [ "\$MODE" = laterexit ] || [ "\$MODE" = earlyexit ]; then
+if [ "\$MODE" = exits ]; then
   rm -f "\$LEASE"
   echo 'treehouse: simulated failure' >&2
   exit 1
 fi
-cd "\$DEST" || exit 1
+[ "\$MODE" = spawning ] || touch "\$LEASE"
 touch "\$ARRIVED"
-if [ "\$MODE" = busy ]; then
-  # Hold the pane in a foreground program that never reads a typed line. It is one long-lived process: a short-lived
-  # child in the copy can exit while the idle proof reads it, and a process the proof cannot read is never excused.
-  python3 -c 'import os, sys, time
-while not os.path.exists(sys.argv[1]): time.sleep(0.02)' "\$ALLOW"
-fi
-HISTFILE='$TMP_ROOT/get-history' /bin/bash --noprofile --norc -i
+printf '%s\n' "\$DEST"
+exit 0
 SH
 chmod +x "$FAKEBIN/treehouse"
 # The real `treehouse` is a native program, so the kernel names its process `treehouse` and the slot rules can tell a

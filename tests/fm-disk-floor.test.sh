@@ -65,6 +65,12 @@ case "${1:-}" in
     mkdir -p "${FM_FAKE_CALL_LOG%/*}/treehouse-pool" || exit 1
     printf '%s\n' "${FM_FAKE_CALL_LOG%/*}/treehouse-pool"
     ;;
+  get)
+    for a in "$@"; do
+      case "$a" in --help|-h) printf 'Usage:\n  treehouse get [flags]\nFlags:\n  --lease\n  --lease-holder string\n'; exit 0 ;; esac
+    done
+    [ -z "${FM_FAKE_PANE_PATH:-}" ] || printf '%s\n' "$FM_FAKE_PANE_PATH"
+    ;;
 esac
 exit 0
 SH

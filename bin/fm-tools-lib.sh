@@ -200,6 +200,44 @@ fm_tool_repo() {
   printf '%s\n' "$row" | awk -F '\t' '{ print $4 }'
 }
 
+# fm_tool_version_ge <candidate> <floor>: compare two strict dotted numeric
+# version tokens (optional leading "v", two or three base-10 segments; missing
+# patch defaults to 0). Rejects four-part versions, prerelease/build suffixes,
+# whitespace, and embedded newlines. Returns 0 when candidate >= floor, 1 when
+# candidate < floor, and 2 when either argument is missing or invalid.
+fm_tool_version_ge() {
+  [ "$#" -eq 2 ] || return 2
+  LC_ALL=C awk '
+    function cmp_int(a, b) {
+      sub(/^0+/, "", a); if (a == "") a = "0"
+      sub(/^0+/, "", b); if (b == "") b = "0"
+      if (length(a) != length(b)) return (length(a) > length(b)) ? 1 : -1
+      if (a == b) return 0
+      return (a > b) ? 1 : -1
+    }
+    function valid_ver(s) {
+      return (index(s, "\n") == 0 && s ~ /^v?[0-9]+\.[0-9]+(\.[0-9]+)?$/)
+    }
+    BEGIN {
+      cand = ARGV[1]
+      flr = ARGV[2]
+      if (!valid_ver(cand) || !valid_ver(flr)) exit 2
+      sub(/^v/, "", cand)
+      sub(/^v/, "", flr)
+      cn = split(cand, c, ".")
+      fn = split(flr, f, ".")
+      if (cn == 2) c[3] = "0"
+      if (fn == 2) f[3] = "0"
+      for (i = 1; i <= 3; i++) {
+        d = cmp_int(c[i], f[i])
+        if (d > 0) exit 0
+        if (d < 0) exit 1
+      }
+      exit 0
+    }
+  ' "$1" "$2"
+}
+
 # fm_tool_platform: this host as linux|darwin - x86_64|aarch64, or refuses.
 fm_tool_platform() {
   local os arch

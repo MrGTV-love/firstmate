@@ -78,7 +78,7 @@ test_unresolvable_shellcheck_fails_closed() {
   assert_contains "$out" "bin/fm-tool.sh path shellcheck" \
     "unresolvable ShellCheck did not name the install command"
   rc=0
-  out=$(PATH="$fakebin:$PATH" FM_TOOLS_DIR="$tmp/list-cache" CI='' GITHUB_ACTIONS='' \
+  out=$(PATH="$fakebin:$PATH" FM_TOOLS_DIR="$tmp/list-cache" CI=true GITHUB_ACTIONS='' \
     "$LINT" --list-files 2>&1) || rc=$?
   [ "$rc" -eq 0 ] || fail "--list-files needed a linter (exit $rc)"$'\n'"$out"
   assert_contains "$out" "bin/fm-lint.sh" "--list-files did not list the canonical file set"
@@ -208,6 +208,73 @@ SH
   out=$(CI='' GITHUB_ACTIONS='' FM_LINT_JOBS=1 "$repo/bin/fm-lint.sh" 2>&1) || rc=$?
   [ "$rc" -eq 0 ] || fail "lint rejected a test fixture or dated record (exit $rc)"$'\n'"$out"
   pass "lint rejects pinned versions in bin/ and workflows and retired installer references in any spelling, not fixtures or records"
+}
+
+test_pin_literal_attribution_and_all_kinds() {
+  local tmp repo out rc line
+  tmp=$(fm_test_tmproot fm-lint-pin-kinds)
+  fm_lint_stub_shellcheck "$(fm_fakebin "$tmp")" "$tmp/log"
+  repo="$tmp/repo"
+  fm_lint_pin_fixture "$repo"
+  # Add exact herdr + npm tools to the active fixture registry so all kinds & aliases are exercised.
+  cat >> "${FM_TOOLS_FILE:-$repo/bin/fm-tools.tsv}" <<'TSV'
+tool	herdr	exact	0.7.4	-	--version	-
+tool	typescript	npm	7.0.2	typescript	--version	-
+tool	pi-coding-agent	npm	1.8.0	@earendil-works/pi-coding-agent	--version	-
+TSV
+  # Unrelated version on same line, floor comments, path-only filename match,
+  # 4-part numbers, non-version floats, and GitHub Action SHA-pin uses: must PASS.
+  cat > "$repo/bin/shellcheck-helper.sh" <<'SH'
+#!/usr/bin/env bash
+printf '1.2.3\n'
+# verified live through Herdr on claude 2.1.236).
+# verified live through Herdr on omp 18.1.11:
+# verified on omp 18.1.11
+printf 'cmux 127.0.0.1\n'
+# shellcheck 1.2.3.4
+FM_BACKEND_HERDR_SUBMIT_MIN_SLEEP=0.6
+case "${1:-}" in omp|grok) printf '0.2\n' ;; esac
+SH
+  cat > "$repo/bin/cmux-helper.sh" <<'SH'
+#!/usr/bin/env bash
+printf '0.64\n'
+SH
+  cat > "$repo/.github/workflows/action-sha.yml" <<'YML'
+name: test
+on: push
+jobs:
+  j:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: kunchenguid/no-mistakes/.github/actions/require-no-mistakes@f6441c96c352a18b9cadcaef6b6c7017e9ac3970 # v1.80.1
+YML
+  git -C "$repo" add -A
+  rc=0
+  out=$(CI='' GITHUB_ACTIONS='' FM_LINT_JOBS=1 "$repo/bin/fm-lint.sh" 2>&1) || rc=$?
+  [ "$rc" -eq 0 ] || fail "lint falsely flagged unrelated/path-only/action-sha/comment cases (exit $rc)"$'\n'"$out"
+
+  # Every kind (floor, verified, npm), alias, 2-part floor, and split floor must FAIL.
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    printf '#!/usr/bin/env bash\n%s\n' "$line" > "$repo/bin/planted-kind.sh"
+    git -C "$repo" add -A
+    rc=0
+    out=$(CI='' GITHUB_ACTIONS='' FM_LINT_JOBS=1 "$repo/bin/fm-lint.sh" 2>&1) || rc=$?
+    [ "$rc" -ne 0 ] || fail "lint missed pin literal violation: $line"
+    assert_contains "$out" "bin/planted-kind.sh" "finding did not name planted file for: $line"
+  done <<'VIOLATIONS'
+NO_MISTAKES_MIN=1.46.0
+FM_QUOTA_AXI_MIN=0.1.51
+VERIFIED_GROK_VERSION=0.2.117
+echo "cmux 0.64"
+echo "zellij 0.44"
+FM_BACKEND_CMUX_MIN_MAJOR=0
+FM_BACKEND_ZELLIJ_MIN_MINOR=44
+echo "npm install -g @earendil-works/pi-coding-agent@1.8.0"
+echo "npm install -g typescript@7.0.2"
+echo "tsc 7.0.2"
+VIOLATIONS
+  pass "pin-literal lint enforces tool-attributed versions across exact, floor, verified, npm, aliases, and two-part floors without path/unrelated false positives"
 }
 
 test_catches_a_real_lint_defect() {
@@ -444,6 +511,7 @@ test_ci_rejects_explicit_fast_mode
 test_fast_mode_catches_a_real_lint_defect
 test_unresolvable_shellcheck_fails_closed
 test_rejects_pin_literals_and_retired_owners
+test_pin_literal_attribution_and_all_kinds
 test_catches_a_real_lint_defect
 test_rejects_direct_beads_cli_invocations
 test_rejects_direct_beads_cli_in_explicit_core_path

@@ -813,6 +813,36 @@ def collect(home, task, url, sha, base, side, meta):
             else:
                 burn(att, model_id, f"held: cannot record the PASS of {sha[:12]}: {why}", why, f"plan:{why}", f"cannot record the PASS of {sha[:12]}: {why}")
             continue
+        if verdict == "PASS" and plan.get("uncovered"):
+            served_fams = [family(m) for m in served]
+            if any(sf != family(model_id) for sf in served_fams):
+                prefer = [set().union(*(item["prefer_outside"][step] for item in plan["uncovered"])) for step in (0, 1)]
+                needs = {}
+                for item in plan["uncovered"]:
+                    for fam in item["families"]:
+                        if fam != "unknown":
+                            needs[fam] = needs.get(fam, set()) | set(item["known_reader_outside"][fam])
+                        elif "reader_outside" in item:
+                            needs[f"unknown:{item['group']}"] = set(item["reader_outside"])
+                could_cover = any(sf != "unknown" and any(sf not in excluded for excluded in needs.values()) for sf in served_fams)
+                if could_cover and all(any(sf in outside for outside in prefer) for sf in served_fams):
+                    tiers, why_tiers = candidate_models(home)
+                    if not tiers:
+                        reason = f"cannot verify reader preference after {model_id} switched to {named}: {why_tiers}"
+                        burn(att, model_id, f"held: {reason}", reason, f"prefer:{why_tiers}", f"{reason} at {sha[:12]}")
+                        continue
+                    tried_after = set(head["attempts"]) | {model_id}
+                    if any(
+                        all(sf in outside for sf in served_fams) and any(
+                            cand not in tried_after and family(cand) != "unknown" and family(cand) not in outside
+                            and any(family(cand) not in excluded for excluded in needs.values())
+                            for models in tiers for cand in models
+                        )
+                        for outside in prefer
+                    ):
+                        reason = f"served model {named} ({','.join(sorted(set(served_fams)))}) bypassed reader preference while an untried preferred reader remains"
+                        burn(att, model_id, f"read of {sha[:12]} requested from {model_id} served by {named} rejected: {reason}", reason)
+                        continue
         if len(served) == 1:
             # The reader read the whole diff, so its verdict names every group; the record owner alone judges what it covers.
             covered = sorted(plan["groups"])

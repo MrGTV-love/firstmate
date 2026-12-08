@@ -3634,10 +3634,10 @@ teardown_skipped_copies() {
   fi
   while IFS=$'\t' read -r copy reason holder when pane || [ -n "$copy" ]; do
     [ -n "$copy" ] || continue
-    if [ "$holder" != "firstmate-skipped:$ID" ]; then
+    if [ "$holder" != "firstmate-skipped:$ID" ] && [ "$holder" != "$ID" ]; then
       # Only the exact holder this task's spawn leased under is this task's to return. A row naming anyone else (a copy the
       # spawn passed over because another holder's lease was already there) is never returned, whatever the pool says.
-      echo "notice: the record row for $copy names holder '$holder', not this task's firstmate-skipped:$ID; that lease is not this task's, so nothing is returned and the row is left as it is${pane:+ ($(teardown_acquisition_pane_note "$pane"))}" >&2
+      echo "notice: the record row for $copy names holder '$holder', not this task's firstmate-skipped:$ID or $ID; that lease is not this task's, so nothing is returned and the row is left as it is${pane:+ ($(teardown_acquisition_pane_note "$pane"))}" >&2
       teardown_skipped_row "$copy" "$reason" "$holder" "$when" "$pane" >> "$keep"
       continue
     fi
@@ -5187,6 +5187,17 @@ task_pids_under_roots() {  # <dir>...
         TASK_PIDS_ERROR="process $pid at the root is not proven to belong to $ID"
         TASK_PIDS_HOLDER_UNPROVEN=1
         return 1
+      fi
+      # Under leased-copy spawns, a Herdr pane's own shell sits directly in the
+      # worktree rather than above a treehouse get subshell. Signalling that
+      # pane shell here would kill the pane before Herdr's focus-preserving
+      # close and presentation-journal retirement run; skip only the proven
+      # pane shell itself so its children are still reaped and Herdr closes it.
+      if [ "${BACKEND:-}" = herdr ] \
+         && [ "${TASK_ANCHOR_STATE:-}" = proven ] \
+         && [ "$pid" = "${TASK_ANCHOR_PID:-}" ] \
+         && [ "$identity" = "${TASK_ANCHOR_IDENTITY:-}" ]; then
+        continue
       fi
       TASK_SCAN_PIDS+=("$pid")
       TASK_PID_CWDS+=("$path")
