@@ -953,7 +953,7 @@ def fixture(repo, base, harness, user_home, other):
     for name in ("secondmates.md", "captain.md", "backlog.md"):
         write(data / name)
     write(state / ".landing-loop/state.json", "{}\n")
-    write(state / ".landing-loop/runs/task-1/request.json", "{}\n")
+    write(state / ".landing-loop/lock", "")
     write(base / "other-home/state/x.status")
     protected = {
         "project-primary": project / "README", "primary-index": project / ".git/index", "home-primary": home / "README",
@@ -964,7 +964,7 @@ def fixture(repo, base, harness, user_home, other):
         "extending-task-home-tmp": user_tmp / "fm-teardown.task-2/old",
         "shared-legacy-audit": state / "jev-guard.jsonl",
         "landing-loop-state": state / ".landing-loop/state.json",
-        "landing-loop-request": state / ".landing-loop/runs/task-1/request.json",
+        "landing-loop-lock": state / ".landing-loop/lock",
         "review-records": state / "review-records.jsonl",
         "review-carry-scratch": state / ".review-carry-99999-fixture/proof.git/config",
         "review-carry-scratch-new": state / ".review-carry-new-worker",

@@ -155,7 +155,6 @@
     "launch-gate-capacity-before-agent",
     "gate-activation-once",
     "merge-required-reported",
-    "merge-landing-tree-tested",
     "merge-auto-not-armed",
     "merge-single-owner",
     "backlog-transition",
@@ -180,7 +179,6 @@
     "session-janitor-exit-eligibility",
     "guard-readiness-gate",
     "skill-turn-delivery-source-verified",
-    "spawn-brief-pr-size-budget",
     "spawn-brief-contract",
     "spawn-dispatch-selection-binding",
     "captain-hold-release-attended-only",
@@ -921,7 +919,7 @@
       "invariant": "Duration accounting never writes operational state into a foreign project checkout.",
       "layer": "runtime-block",
       "source": "the resolved duration-ledger path, Git top level and Firstmate data-directory containment; existing decision points: site:bin/fm-duration.py:3702c3b723 (the ledger refusal) and site:bin/fm-duration.py:cb50826569 (the trip snapshot's refused-recording reason in write_trip_snapshot, whose snapshot write re-applies the same containment check before creating the file beside the table)",
-      "trigger": "refuses to write the duration ledger inside a git work tree that is not a firstmate checkout data dir (e.g. a project copy); on a no-progress or absolute stop the trip snapshot is then not written beside the table, its trip line names the refusal, and its rows go to stderr instead",
+      "trigger": "refuses to write the duration ledger inside a git work tree that is not a firstmate checkout data dir (e.g. a project copy); on a no-progress stop the trip snapshot is then not written beside the table, its trip line names the refusal, and its rows go to stderr instead",
       "decision": "deny",
       "fail_direction": "closed",
       "remedy": "Select the owning Firstmate data directory with FM_DURATION_HOME=<firstmate-home>/data before retrying python3 bin/fm-duration.py run <key> -- <command>.",
@@ -2661,7 +2659,7 @@
       "budget": 1,
       "budget_reason": "One refused invocation before owner reconciliation; no per-family cross-invocation counter is currently implemented, so repeated invocations can refuse again. Do not turn that into an automatic retry loop.",
       "telemetry": "Not instrumented under this family id; existing refusal diagnostics remain in the caller output. This registration adds no event emitter to state/guard-events.jsonl.",
-      "test": "tests/fm-test-run.test.sh",
+      "test": "tests/fm-test-run-scheduler.test.sh",
       "tier": "B",
       "harm": "reversible",
       "proxy": false,
@@ -6404,40 +6402,6 @@
       "status": "active",
       "telemetry": "state/guard-events.jsonl",
       "version": "1",
-      "id": "spawn-brief-pr-size-budget",
-      "owner": "bin/fm-dod-lib.sh",
-      "sites": [
-        {
-          "file": "bin/fm-spawn.sh",
-          "match": "spawn-brief-pr-size-budget deny",
-          "count": 1
-        }
-      ],
-      "invariant": "a fresh ship dispatch refuses a brief whose Definition of Done declares no PR size budget within the one-PR ceiling",
-      "layer": "runtime-block",
-      "source": "unfenced PR size budget and Stacked slice lines in the brief Definition Of Done section",
-      "trigger": "the budget line is missing, still {PR_SIZE_BUDGET}, malformed, conflicting, or above 3000 changed lines",
-      "remedy": "edit <brief> and declare 'PR size budget: <N> changed lines' with N at most 3000 in its Definition Of Done section, or split the work into stacked slices; bin/fm-brief.sh <task> <repo> --mode <mode> scaffolds the line",
-      "budget": 1,
-      "test": "tests/fm-task-delivery-dod.test.sh",
-      "tier": "B",
-      "harm": "reversible",
-      "remedy_verified": "fixture",
-      "emitters": [
-        "bin/fm-spawn.sh"
-      ]
-    },
-    {
-      "decision": "deny",
-      "fail_direction": "closed",
-      "proxy": false,
-      "proxy_reason": "",
-      "precheck_gap": "",
-      "exemptions": [],
-      "instrumented": true,
-      "status": "active",
-      "telemetry": "state/guard-events.jsonl",
-      "version": "1",
       "id": "spawn-brief-review-record",
       "owner": "bin/fm-dod-lib.sh",
       "sites": [
@@ -6665,50 +6629,6 @@
       "status": "active",
       "telemetry": "state/guard-events.jsonl",
       "version": "1",
-      "id": "merge-landing-tree-tested",
-      "owner": "bin/fm-pr-merge.sh",
-      "sites": [
-        {
-          "file": "bin/fm-pr-merge.sh",
-          "match": "merge-landing-tree-tested deny",
-          "count": 5
-        },
-        {
-          "file": "bin/fm-pr-merge.sh",
-          "match": "could not be re-read immediately before the merge",
-          "count": 2
-        },
-        {
-          "file": "bin/fm-pr-merge.sh",
-          "match": "that head %s was verified to contain"
-        },
-        {
-          "file": "bin/fm-pr-merge.sh",
-          "match": "is not proven to be tested tree"
-        }
-      ],
-      "invariant": "a GitHub merge lands only a tree that verified CI tree records prove tested, or one the ancestry or proven merge-queue rule covers; GitLab and Forgejo merges have no base-tip containment yet, a known gap that refuses nothing, owned by backlog task fm-pr-merge-tip-containment-gitlab-forgejo, which must land before any such project is registered",
-      "layer": "runtime-block",
-      "source": "live compare API, check runs at the head, Actions attempt-scoped artifacts, git merge-tree and queue rules",
-      "trigger": "github_landing_tree_safe or the live base or queue read cannot prove the landing tree safe",
-      "remedy": "push a new head commit, first updating the branch to contain the base tip when it lacks it, so CI tests the tree the merge would land, then re-run bin/fm-pr-merge.sh <task-id> <pr-url>; no waiver applies",
-      "budget": 1,
-      "test": "tests/fm-pr-merge-checks.test.sh",
-      "tier": "C",
-      "harm": "reversible",
-      "remedy_verified": "fixture"
-    },
-    {
-      "decision": "deny",
-      "fail_direction": "closed",
-      "proxy": false,
-      "proxy_reason": "",
-      "precheck_gap": "",
-      "exemptions": [],
-      "instrumented": true,
-      "status": "active",
-      "telemetry": "state/guard-events.jsonl",
-      "version": "1",
       "id": "merge-auto-not-armed",
       "owner": "bin/fm-pr-merge.sh",
       "sites": [
@@ -6721,7 +6641,7 @@
           "match": "where GitHub merges at once"
         }
       ],
-      "invariant": "off-queue auto-merge cannot remain armed to land later on an unverified tip",
+      "invariant": "off-queue auto-merge cannot remain armed to land later, outside the run's hold, away-authority and outcome checks",
       "layer": "runtime-block",
       "source": "base branch merge_queue rule, live mergeStateStatus read immediately before the merge",
       "trigger": "an off-queue --auto merge would arm auto-merge instead of merging immediately",
@@ -8383,10 +8303,10 @@
           "match": "needs python3 to judge and admit a fresh start"
         }
       ],
-      "invariant": "a Firstmate-driven fresh no-mistakes start never launches without a readable run database and CPU count",
+      "invariant": "a Firstmate-driven fresh no-mistakes start never launches without a readable run database",
       "layer": "runtime-block",
-      "source": "the pool directory's pipeline-start.lock and waiter files, the runs rows of ~/.no-mistakes/state.sqlite opened read-only, and the native CPU count, read by cmd_pipeline_start in bin/fm-cpu-pass.py",
-      "trigger": "bin/fm-cpu-pass.sh pipeline-start, directly or through bin/fm-duration.py run or bin/fm-mem-guard.sh run on a fresh no-mistakes start, cannot use its pool directory or waiter files, cannot open the state database at all (missing, unreadable or not SQLite), or cannot read a positive CPU count before it launches the command; a failed read of a state database that opens, such as a locked one, waits with a named reason and is not this refusal",
+      "source": "the pool directory's pipeline-start.lock and waiter files, and the runs rows of ~/.no-mistakes/state.sqlite opened read-only, read by cmd_pipeline_start in bin/fm-cpu-pass.py",
+      "trigger": "bin/fm-cpu-pass.sh pipeline-start, directly or through bin/fm-duration.py run or bin/fm-mem-guard.sh run on a fresh no-mistakes start, cannot use its pool directory or waiter files, or cannot open the state database at all (missing, unreadable or not SQLite) before it launches the command; a failed read of a state database that opens, such as a locked one, waits with a named reason and is not this refusal",
       "decision": "deny",
       "fail_direction": "closed",
       "remedy": "repair the source the error line names, then issue the same fresh start again the same way, keeping any class it stated: python3 bin/fm-duration.py run [--pipeline-priority CLASS] <key> -- no-mistakes axi run <inputs>, or bin/fm-mem-guard.sh run [--pipeline-priority CLASS] -- no-mistakes axi run <inputs>",
@@ -8424,11 +8344,11 @@
       ],
       "invariant": "a no-mistakes CI fix agent launched through the gate starts only after the pipeline-start rule admits one more active run for its run",
       "layer": "runtime-block",
-      "source": "the launch's working directory mapped to runs.worktree_dir and its open step in ~/.no-mistakes/state.sqlite opened read-only, the pipeline-start rule's memory and process reading, agent_timeout in ~/.no-mistakes/config.yaml and completed step ci agent_invocations durations, read by cmd_launch_gate in bin/fm-cpu-pass.py",
-      "trigger": "bin/fm-cpu-pass.sh launch-gate, the agent launcher's final exec, cannot map its directory to exactly one run, cannot read the run database, cannot establish the run's open step (step not established), cannot record the attempt before its agent runs (process facts unreadable), cannot write a first hold's wake (hold line not recorded), or finds no fit within its hold bound for a ci launch or any launch of a run that is not counted",
+      "source": "the launch's working directory mapped to runs.worktree_dir and its open step in ~/.no-mistakes/state.sqlite opened read-only and the pipeline-start rule's memory and process reading, read by cmd_launch_gate in bin/fm-cpu-pass.py",
+      "trigger": "bin/fm-cpu-pass.sh launch-gate, the agent launcher's final exec, cannot map its directory to exactly one run, cannot read the run database, cannot establish the run's open step (step not established), cannot record the attempt before its agent runs (process facts unreadable), or cannot write a first hold's wake (hold line not recorded); a launch that finds no fit waits without bound and is never refused for capacity",
       "decision": "deny",
       "fail_direction": "closed",
-      "remedy": "repair the cause the refusal line names (for a hold bound, wait until capacity returns), then answer the run's parked CI decision with no-mistakes axi respond --action fix, or, for a run that is not counted and failed with its launch, start that run again; its next launch enters bin/fm-cpu-pass.sh launch-gate again",
+      "remedy": "repair the cause the refusal line names, then answer the run's parked CI decision with no-mistakes axi respond --action fix, or, for a run that is not counted and failed with its launch, start that run again; its next launch enters bin/fm-cpu-pass.sh launch-gate again",
       "budget": 3,
       "telemetry": "state/.wake-queue; a wake written while the queue lock is busy waits in state/.wake-spill.<seq> until the next append to that queue, or the watcher's next start, replays it",
       "test": "tests/fm-cpu-pass.test.sh",
@@ -8440,7 +8360,7 @@
       "exemptions": [],
       "instrumented": false,
       "status": "active",
-      "layer_note": "deny without a guard event: the refusal exits 75 with one line naming the cause and the next action and never starts the agent; for a counted run at its ci step the daemon logs it as warning: CI fix failed, spends one auto_fix.ci attempt and parks the CI findings as an ask-user decision after the last one, while a run that is not counted fails with its launch; each refusal, first hold and admission after a hold appends a launch-gate check wake to the root home's queue; a launch that waits for capacity inside its bound is a hold, not this refusal; the rule it asks charges one R beside its demand for each run created after activation whose launch history is not shown complete, where activation is the pool's gate-activation.json (written once by bin/fm-cpu-pass.sh activate), and charges a run created before activation max(demand, R) until it leaves the census; tests/fm-cpu-pass-gate.py proves the three mapping refusals, the bound refusal and the absence of the daemon's retry phrases; the gate protects nothing until the captain approves the one launcher line and the activation step follows it"
+      "layer_note": "deny without a guard event: the refusal exits 75 with one line naming the cause and the next action and never starts the agent; for a counted run at its ci step the daemon logs it as warning: CI fix failed, spends one auto_fix.ci attempt and parks the CI findings as an ask-user decision after the last one, while a run that is not counted fails with its launch; each refusal, first hold and admission after a hold appends a launch-gate check wake to the root home's queue; a launch that waits for capacity is a hold with no bound, never this refusal, so it spends no auto_fix.ci attempt; the rule it asks charges one R beside its demand for each run created after activation whose launch history is not shown complete, where activation is the pool's gate-activation.json (written once by bin/fm-cpu-pass.sh activate), and charges a run created before activation max(demand, R) until it leaves the census; tests/fm-cpu-pass-gate.py proves the three mapping refusals, a capacity hold that outlasts the retired agent_timeout and is then admitted, and the absence of the daemon's retry phrases; the gate protects nothing until the captain approves the one launcher line and the activation step follows it"
     },
     {
       "id": "gate-activation-once",
@@ -9206,6 +9126,11 @@
   ],
   "beyond_audit_retired": [
     {
+      "point": "landing-tree tip-containment merge refusal",
+      "evidence": "data/problem-statements/green-pr-merge-latency/defaults-inventory.md row F2; decision D37",
+      "reason": "added after the audit (it was in beyond_audit_active), so its retirement stays outside the audited population"
+    },
+    {
       "point": "blank exclusion heading dispatch refusal",
       "evidence": "data/fm-guard-retire-out-of-scope-belay/report.md",
       "reason": "added after the audit; a blank exclusion heading and None state the same boundary, so this retirement stays outside the audited population"
@@ -9269,6 +9194,11 @@
       "point": "Write judgment outage denial",
       "evidence": "data/fm-jev-guard-e2e/report.md",
       "reason": "a write decision inside the audited jev-pretool-deny guard, which stays active for write/edit input and audit failures, so its retirement record adds to the audited population"
+    },
+    {
+      "point": "ship PR size budget dispatch refusal",
+      "evidence": "data/problem-statements/green-pr-merge-latency/defaults-inventory.md row F9; data/problem-statements/green-pr-merge-latency/decision-log.md D28",
+      "reason": "added after the audit as the ship PR size budget guard, so this retirement stays outside the audited population"
     },
     {
       "point": "conflicting criteria file directive refusal",

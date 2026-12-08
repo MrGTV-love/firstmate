@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Contract: parsed .no-mistakes.yaml must leave commands.test absent or empty,
 # integrate newer main by merge (rebase.strategy: merge), opt into clean
-# base-merge fast re-attestation (ci.fast_clean_merge_reattest: true), and keep
-# test instructions targeted, synchronous in the foreground, and lab-bounded.
+# base-merge fast re-attestation (ci.fast_clean_merge_reattest: true), keep
+# test instructions targeted, synchronous in the foreground, and lab-bounded, and
+# list no protected_paths, so no file edit pauses a run for an operator answer.
 set -u
 
 # shellcheck source=tests/lib.sh
@@ -57,6 +58,21 @@ puts ci.is_a?(Hash) && ci["fast_clean_merge_reattest"] == true ? "true" : ""
 }
 
 test_nm_enables_fast_clean_merge_reattest
+
+test_nm_protects_no_paths() {
+  command -v ruby >/dev/null 2>&1 \
+    || fail "ruby is required to parse .no-mistakes.yaml for this contract"
+  local val
+  val=$(ruby -ryaml -e '
+doc = YAML.load_file(ARGV[0]) || {}
+p = doc["protected_paths"]
+puts p.nil? || (p.respond_to?(:empty?) && p.empty?) ? "none" : p.inspect
+' "$NM") || fail "failed to parse .no-mistakes.yaml as YAML"
+  [ "$val" = "none" ] || fail "protected_paths must stay empty so an ignore-file edit is reviewed, not paused for an operator; got: $val"
+  pass "no-mistakes lists no protected_paths"
+}
+
+test_nm_protects_no_paths
 
 test_nm_test_instructions_stay_targeted_and_foreground() {
   command -v ruby >/dev/null 2>&1 \

@@ -217,9 +217,9 @@ red = cat('red_check')
 assert set(red) == {PR_URL + '7'} and red[PR_URL + '7']['next_action'] == 'diagnose: code or test', red
 assert red[PR_URL + '7']['owner'] == 'worker:covered' and 'unit' in red[PR_URL + '7']['evidence'], red
 open_prs = cat('open_pr')
-assert set(open_prs) == {PR_URL + '8', PR_URL + '9'}, open_prs
-assert open_prs[PR_URL + '8']['owner'] == 'reviewer' and open_prs[PR_URL + '9']['owner'] == 'firstmate', open_prs
-assert open_prs[PR_URL + '9']['age_seconds'] == 3600 and open_prs[PR_URL + '9']['overdue'], open_prs
+assert set(open_prs) == {PR_URL + '8', PR_URL + '9'} and open_prs[PR_URL + '8']['owner'] == 'reviewer' and open_prs[PR_URL + '9']['owner'] == 'firstmate', open_prs
+# An open PR waits at most 30 minutes before it is overdue, the same as other assigned work.
+assert all(row['limit_seconds'] == 1800 for row in open_prs.values()) and open_prs[PR_URL + '9']['age_seconds'] == 3600 and open_prs[PR_URL + '9']['overdue'], open_prs
 # Merge authority for a green PR is AGENTS.md section 7's standing rule: the row points at it and never asks for approval.
 assert 'AGENTS.md section 7' in open_prs[PR_URL + '9']['next_action'], open_prs
 assert 'approv' not in open_prs[PR_URL + '9']['next_action'].lower(), open_prs

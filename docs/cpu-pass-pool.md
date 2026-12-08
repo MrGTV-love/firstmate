@@ -90,7 +90,7 @@ Waiting for a pass or a slot is by capacity alone: no elapsed time admits a wait
 
 Before a Firstmate-driven fresh/new no-mistakes run, including an authorized rerun, the existing pool's `pipeline-start` owner reads the host's `~/.no-mistakes/state.sqlite` read-only and one host memory and process reading.
 It has no option or environment variable that selects another database.
-It never admits by load average; in measured mode it admits by the memory the counted runs are measured to need, not by a CPU-count ratio, and the [fallback](#fallback) below uses the count limit.
+It never admits by load average or by a count of runs or CPUs: in measured mode it admits by the memory the counted runs are measured to need, and on an [unmeasured host](#unmeasured-host) it admits every start the backstop does not pause.
 A counted run is a `runs` row with `status = 'running' AND ci_ready_at IS NULL AND awaiting_agent_since IS NULL`; both of those columns are facts the daemon records.
 A CI-ready run that is only monitoring its PR, and a run parked waiting for its agent, are still `running` but are not counted.
 A run that leaves `running`, reaches CI-ready or parks for its agent releases its count implicitly; no daemon-lifetime lease or watcher is installed.
@@ -98,7 +98,7 @@ Before it queues, `pipeline-start` asks the [free-disk floor](configuration.md#d
 
 ### Admission rule
 
-Subject to the one-start minimum, the optional class reserve (`config/pipeline-class-reserve`) and the pause-only backstop below, the first waiter in class order is admitted when, in bytes:
+Subject to the one-start minimum, the optional class reserve (`config/pipeline-class-reserve`) and the pause-only backstop below, the first waiter in class order (or a counted run's launch-gate resumption behind it) is admitted when, in bytes:
 
 ```text
 projected  <=  budget        where  budget = available_bytes + held
@@ -145,11 +145,12 @@ A CI waiter whose worktree still holds a short daemon command or a leftover proc
 Process count is not a reservation: a run's tree peaked at 34 processes against the host's 10,666 per-user cap, and every recorded pile-up was a runaway `bash` chain, not a run tree.
 Processes appear only in the backstop below.
 
-### Fallback
+### Unmeasured host
 
-With fewer than 2 recorded runs left to rank for `R`, a calibration record for another host or RAM size, an unreadable calibration record, or no native memory facts on this platform, the start is admitted while `counted < max(1, floor(logical CPUs / 3))`, less the class reserve's one slot (described below) when it applies; that line then prints the reduced `limit` and `class_reserve=1`.
-No recorded reading of this host and RAM size with at least 2 runs for `A` is not a fallback: `A` is then `R`, so every visible active run counts at least `R`.
-That is the previous count limit, kept only until the host has measured runs; a missing record never refuses a start and never reads as an empty host.
+With fewer than 2 recorded runs left to rank for `R`, a calibration record for another host or RAM size, an unreadable calibration record, or no native memory facts on this platform, nothing is projected and the start is admitted, subject only to the pause-only backstop below; its line prints `basis=unmeasured` with the counted runs and pending starts.
+No count of runs or CPUs stands in for the memory rule: the only live cap on work is `config/project-capacity` (the owner's rule of 2026-09-30).
+No recorded reading of this host and RAM size with at least 2 runs for `A` does not make a host unmeasured: `A` is then `R`, so every visible active run counts at least `R`.
+A missing record never refuses a start.
 
 ### Pause-only backstop
 
@@ -160,13 +161,13 @@ While either signal reports an actual overload, or cannot be read, no new start 
 
 Nothing running is stopped, paused or reprioritised.
 This backstop covers the tail the reservation does not: a run that grows past what it reserves, memory used outside the runs, and process pile-ups.
-It only delays a start; a run database that cannot be opened at all, or an unreadable CPU count, still refuses with 125, and a failed read of a database that opens waits with a named reason.
+It only delays a start; a run database that cannot be opened at all still refuses with 125, and a failed read of a database that opens waits with a named reason.
 
 ### Launch gate
 
 A run waiting on remote CI reserves only what it holds, beside its history charge, so its capacity is secured when its fix round resumes, before the fix agent starts.
 `bin/fm-cpu-pass.sh launch-gate -- AGENT [ARGS...]` is the agent launcher's final exec: the daemon starts the launcher named by `agent_path_override` in `~/.no-mistakes/config.yaml` in the run worktree, and the launcher's last line `exec <firstmate>/bin/fm-cpu-pass.sh launch-gate -- <agent> "$@"` keeps the gate as the agent's parent.
-The [engine header](../bin/fm-cpu-pass.py) owns its exact sequence, refusal text, hold bound and process hygiene; in short:
+The [engine header](../bin/fm-cpu-pass.py) owns its exact sequence, refusal text and process hygiene; in short:
 
 1. It maps its working directory to exactly one `runs.worktree_dir`; an unmapped or ambiguous directory or an unreadable database refuses, visibly.
    A directory that is no run's worktree but a registered repository's checkout (`repos.working_path`, the attach wizard) is no run's work, and its agent runs unchanged.
@@ -180,13 +181,15 @@ The [engine header](../bin/fm-cpu-pass.py) owns its exact sequence, refusal text
    Every later decision counts each held attempt whose agent lives (the root the gate started is still present and not an untraced exiting process) on its own, at `R` while it is invisible and at its resident memory or `A` afterwards.
    A held attempt whose agent has exited is a leftover: its processes are ordinary host processes, counted once at their measured size through available memory, with no reservation for the attempt, however many attempts they could belong to; its run, if the projection still charges it, is charged by the [admission rule](#admission-rule), and the record stays held until they exit.
    The accepted limit: a leftover that keeps growing, such as an agent left running after its dispatcher died, is reserved only at its current size, measured again at every decision.
-5. It holds at most the daemon's per-invocation agent budget minus the 99th percentile of completed CI-fix invocation durations, and refuses at that bound, including a fit that comes only after a wait past it; a fit at the very first decision is admitted, so a bound of 0 holds not at all.
+5. It waits for capacity without a bound, so a capacity wait ends only in admission.
+   The daemon puts no elapsed-time deadline on an agent invocation (`agent_timeout` and its review and test forms are retired and ignored since no-mistakes fork commit 930bb832, which the installed 3e15961f carries), so the fix round that launched the agent waits inside its own `auto_fix.ci` attempt: the wait spends no further attempt and parks nothing as an ask-user decision.
+   A daemon older than 930bb832 would end a waiting gate as an agent timeout, so the gate needs that daemon or a later one.
 
 The gate also refuses when it cannot record the attempt before its agent runs (process facts unreadable) and when a first hold cannot write its wake (hold line not recorded).
-A refusal exits 75 with one line naming the cause and the next action.
+A refusal exits 75 with one line naming the cause and the next action; capacity is never a refusal cause.
 For a counted run at its `ci` step the daemon logs it as `warning: CI fix failed` and does not fail the run.
-Each such refusal spends one of the run's `auto_fix.ci` attempts; after the last one the CI findings park as the ordinary ask-user decision, whose owner answers it once capacity has returned.
-A run that is not counted reaches the hold bound only as a failed launch, and its run fails with it; its owner restarts the run once capacity has returned.
+Each such refusal spends one of the run's `auto_fix.ci` attempts; after the last one the CI findings park as the ordinary ask-user decision, whose owner answers it once the refusal's cause is repaired.
+A refused launch of a run that is not counted fails, and its run fails with it; its owner restarts the run once the cause is repaired.
 Every hold (the first time the gate is not admitted, whatever the cause: a decision that does not fit, a start ahead of it, or start-lock contention however short), admission after a hold and refusal also appends one check wake naming the run, the reason and the time waited to the root home's wake queue, the durable record supervision drains.
 The gate never waits for the wake queue's lock: when another process holds it, the wake is spilled to the root home's `state/.wake-spill.<seq>`, and the next append to that queue, or the watcher's next start, replays it.
 A spill is published by a hard link that never replaces an existing spill, so a gate's spill and the watcher's, or two gates', each keep their own file.
@@ -206,12 +209,15 @@ Residual: each run created before activation is charged `max(demand, R)` until i
 
 Queued classes are ordered `merge-train`, `machinery`, `vernant-build`, then `other`.
 Within one class, an in-flight launch-gate resumption sorts ahead of a fresh start, then arrival order decides, so a fresh `other` start held by a class reserve never head-of-line blocks a running task's CI fix.
-When the root home defines the optional local, gitignored `config/pipeline-class-reserve` file (`slack` for one `S`, a positive whole number of GiB with 1 to 6 digits and no leading zero, or `0` to disable), fresh `other` starts must additionally leave that headroom inside `budget` (`projected + class_reserve <= budget`, even when the interim base rule admits; or `limit - 1` slots in count fallback when `limit >= 2`).
+Only the first waiter is decided, except that a launch-gate resumption of a run the decision counts adds no new pool member: it is decided even behind the first waiter and admitted whenever the rule fits, so a higher-class start that cannot fit while that run is counted never deadlocks it.
+Such a resumption can therefore start ahead of a higher class or an earlier arrival that would also fit.
+When the root home defines the optional local, gitignored `config/pipeline-class-reserve` file (`slack` for one `S`, a positive whole number of GiB with 1 to 6 digits and no leading zero, or `0` to disable), fresh `other` starts must additionally leave that headroom inside `budget` (`projected + class_reserve <= budget`, even when the interim base rule admits).
+An [unmeasured host](#unmeasured-host) has no budget and holds no start for capacity, so the reserve keeps nothing back there and every class is admitted alike.
 `merge-train`, `machinery`, `vernant-build`, in-flight launch-gate resumptions, and the idle-host one-start minimum are exempt from that reserve and may use the full budget.
 An absent `config/pipeline-class-reserve` file disables the reserve; a malformed, unreadable, oversize (more than 64 bytes) or non-regular file (a dangling link, a directory or a FIFO included; a link to a regular file is followed), or a root home that cannot be resolved, fails closed and holds admission with a diagnostic naming the file.
 The file holds exactly one value; surrounding whitespace is ignored and nothing else (no comment line) is accepted.
 Admission never preempts an already granted start or stops running work.
-The short start lock covers each decision and the publication of its admitted start's pending reservation, then is released: every later decision counts an admitted start at the full `R` (and as one run in the count fallback and the one-start minimum), so simultaneous starts cannot spend the same observed headroom, a burst of ready starts is admitted back to back while the rule fits, with no spacing between them, and a start nested inside an admitted command never waits on its own enclosing start.
+The short start lock covers each decision and the publication of its admitted start's pending reservation, then is released: every later decision counts an admitted start at the full `R` (and as one run in the one-start minimum), so simultaneous starts cannot spend the same observed headroom, a burst of ready starts is admitted back to back while the rule fits, with no spacing between them, and a start nested inside an admitted command never waits on its own enclosing start.
 The one exception: a decision does not count a pending start while a run it counts as active (not CI-ready, not awaiting an agent) is on the repository and branch the start was bound to when it was admitted or claimed.
 That run is the one the start's client drives or replaces, because the no-mistakes daemon keeps one active run per repository and branch: it cancels the old run and waits for it to end before it writes the new row, and a client with no `--launch-nonce` reattaches to the branch's active run.
 A covered start adds nothing only when it is a proven reattach: `axi run` with no `--launch-nonce` whose recorded HEAD is the run's `head_sha` or `submitted_head_sha`.

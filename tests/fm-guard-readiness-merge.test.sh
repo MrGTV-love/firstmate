@@ -30,6 +30,7 @@ word=PASS; case $mode in fail) word=FAIL ;; esac
   printf -- '- Loosens a deny or allow list: no - fixture\n'
   printf -- '- Widens what a guard permits: no - fixture\n'
   printf -- '- Touches customer data, billing or spend: no - fixture\n'
+  while read -r _tier _stage id; do printf 'DoD %s: Passed - fixture\n' "$id"; done < "$D/dod-items.txt"
   printf 'Protected class: no - fixture\n'
   printf 'VERDICT: %s\n' "$word"
 } > "$D/review.md"
@@ -72,13 +73,14 @@ auto_case() {
   fm_write_meta "$case_dir/state/task-x1.meta" "window=fm-task-x1" "worktree=$case_dir/wt" \
     "project=$case_dir/project" "kind=ship" "model=$author" "branch=fm/fixture" "mode=no-mistakes" "pr=$AUTO_URL"
   mkdir -p "$case_dir/home/data/task-x1" "$case_dir/runner"
-  auto_write_brief "$case_dir" 'G1 fixture item.'
+  auto_write_brief "$case_dir" "$(printf '### Mandatory items\n'; auto_dod_item G1 'G1 fixture item.')"
   mkdir -p "$case_dir/state/task-x1.inbox/handled"
   printf 'schema=fm-task-inbox.v1\nat=x\n--\nMain ruling fixture.\n' > "$case_dir/state/task-x1.inbox/handled/001.msg"
   cat > "$case_dir/home/config/crew-dispatch.json" <<JSON
 {"rules":[{"when":"Isolated independent quality review of a specific pull request","use":[{"harness":"omp","model":"$AUTO_TERRA"},{"harness":"claude","model":"$AUTO_SONNET"}],"fallback":[{"harness":"dsh","model":"$AUTO_DEEPSEEK"}]}]}
 JSON
   auto_write_runner "$case_dir"
+  auto_block_harnesses "$case_dir"
   printf '%s\n' "$case_dir/fake-runner.sh" > "$case_dir/home/config/review-runner"
   : > "$case_dir/runner.calls"
   printf '%s\n' "$case_dir"
@@ -97,7 +99,7 @@ auto_helper() {
   local case_dir=$1 verb=$2 saved=$PR_MERGE rc=0
   shift 2
   PR_MERGE=${AUTO_BIN:-$ROOT/bin}/fm-pr-auto-review.py
-  FM_AUTO_CASE="$case_dir" FM_PR_AUTO_REVIEW_INTERVAL=0 FM_PR_AUTO_REVIEW_MERGE_RETRY="${AUTO_MERGE_RETRY:-600}" \
+  FM_AUTO_CASE="$case_dir" FM_PR_AUTO_REVIEW_INTERVAL=0 \
     run_pr_merge "$case_dir" "$verb" "${AUTO_TASK:-task-x1}" > "$case_dir/helper.out" 2> "$case_dir/helper.err" || rc=$?
   PR_MERGE=$saved
   return "$rc"
@@ -190,7 +192,7 @@ test_auto_review_guard_readiness_gate() {
   case_dir=$(auto_case gr-r1)
   cfg="$case_dir/guard-cfg.md"
   printf '# guard-design fixture\n' > "$cfg"
-  auto_write_brief "$case_dir" 'G1 fixture item.'
+  auto_write_brief "$case_dir" "$(printf '### Mandatory items\n'; auto_dod_item G1 'G1 fixture item.')"
   printf 'guard_design_scope=strict\n' >> "$case_dir/state/task-x1.meta"
   FM_GUARD_READINESS_CONFIG="$cfg" auto_step "$case_dir"
   expect_code 0 "$(auto_calls "$case_dir")" "R1: Strict meta without readiness must dispatch 0 readers"

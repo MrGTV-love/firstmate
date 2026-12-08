@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Automatic PR handoff: real registration, capacity release, bounded status
 # reads, rotating eight-record admission, checks-green crew-state readings,
-# refusal wakes, ten-minute refusal age-out, and a hard pass time limit in an
+# refusal wakes, next-pass refusal retry, and a hard pass time limit in an
 # isolated home.
 set -eu
 # shellcheck source=tests/lib.sh
@@ -153,10 +153,6 @@ occupancy() {
   printf '%s\n' "$FM_PROJECT_CAPACITY_OCCUPANTS"
 }
 
-age_refusal() {  # <id> <seconds>
-  fm_touch_epoch "$(($(date +%s) - $2))" "$CASE/home/state/.pr-ready-reconcile/$1.refused"
-}
-
 assert_registered() {
   grep -qxF "pr=${2:-$URL}" "$CASE/home/state/$1.meta" || fail "$1 PR not recorded: ${out:-}"
   grep -qxF "pr_head=$HEAD" "$CASE/home/state/$1.meta" || fail "$1 head not recorded"
@@ -207,23 +203,16 @@ assert_unregistered ready
 [ "$(refusal_wakes ready)" -eq 1 ] || fail 'refusal did not queue exactly one check wake'
 awk -F '\t' '$4 == "pr-ready-refused:ready"' "$CASE/home/state/.wake-queue" | grep -q "registration of $URL refused: .*draft" \
   || fail 'refusal wake does not name the PR and the draft reason'
-age_refusal ready 660
 out=$(run_pass)
-[ "$(printf '%s\n' "$out" | grep -c 'registration refused:')" -eq 1 ] || fail 'aged refusal was not retried'
+[ "$(printf '%s\n' "$out" | grep -c 'registration refused:')" -eq 1 ] || fail 'a refusal was not retried on the next pass'
 [ "$(refusal_wakes ready)" -eq 1 ] || fail 'the same refusal reason queued a second wake'
 # The worker marks the PR ready without moving the copy: the head is unchanged.
 rm "$CASE/draft"
-calls_before=$(wc -l < "$CASE/gh.calls")
-age_refusal ready 540
-[ -z "$(run_pass)" ] || fail 'fresh refusal repeated output'
-[ "$calls_before" -eq "$(wc -l < "$CASE/gh.calls")" ] || fail 'fresh refusal reached the forge'
-assert_unregistered ready
-age_refusal ready 660
 out=$(run_pass)
 [ "$HEAD" = "$(git -C "$CASE/project" rev-parse HEAD)" ] || fail 'fixture moved worker HEAD'
 assert_registered ready
 [ ! -e "$CASE/home/state/.pr-ready-reconcile/ready.refused" ] || fail 'registered task kept its refusal marker'
-pass 'refusal queues one check wake per reason, skips the forge for ten minutes, then registers once the cause healed at the same head'
+pass 'refusal queues one check wake per reason, retries on the next pass, and registers once the cause healed at the same head'
 
 # fm-pr-check.sh runs fm-guard.sh before its gate, and the guard's banner
 # changes from pass to pass; only the registrar's own refusal is the reason.
@@ -239,9 +228,8 @@ SH
 out=$(run_pass)
 assert_unregistered ready
 [ "$(refusal_wakes ready)" -eq 1 ] || fail 'unreachable head did not queue exactly one check wake'
-age_refusal ready 660
 out=$(run_pass)
-[ "$(cat "$CASE/guard.count")" -eq 2 ] || fail 'aged refusal did not reach the registrar again'
+[ "$(cat "$CASE/guard.count")" -eq 2 ] || fail 'the next pass did not reach the registrar again'
 [ "$(refusal_wakes ready)" -eq 1 ] || fail "a changed guard banner queued a second wake for the same refusal: $out"
 ! grep -q 'banner' "$CASE/home/state/.wake-queue" || fail 'guard banner leaked into the refusal wake'
 printf '%s\n' "$out" | grep -q 'registration refused: error: ' || fail "refusal line does not carry the registrar error: $out"
@@ -495,21 +483,18 @@ for rejection in draft unreachable unreadable-forge; do
   [ "$(printf '%s\n' "$out" | grep -c 'registration refused:')" -eq 1 ] || fail "$rejection refusal not printed exactly once"
   assert_unregistered ready
   [ "$before" = "$(shasum -a 256 "$CASE/home/state/ready.meta")" ] || fail "$rejection refusal changed record"
-  calls_before=$(wc -l < "$CASE/gh.calls")
-  [ -z "$(run_pass)" ] || fail "$rejection repeated refusal output"
-  [ "$calls_before" -eq "$(wc -l < "$CASE/gh.calls")" ] || fail "$rejection retried inside the interval"
+  out=$(run_pass)
+  [ "$(printf '%s\n' "$out" | grep -c 'registration refused:')" -eq 1 ] || fail "$rejection was not retried on the next pass"
+  assert_unregistered ready
+  [ "$before" = "$(shasum -a 256 "$CASE/home/state/ready.meta")" ] || fail "$rejection retry changed record"
   case "$rejection" in
     draft) rm "$CASE/draft" ;;
     unreadable-forge) rm "$CASE/unreadable-forge" ;;
     unreachable) git -C "$CASE/project" update-ref refs/remotes/origin/main "$HEAD" ;;
   esac
-  age_refusal ready 540
-  [ -z "$(run_pass)" ] || fail "$rejection healed cause retried inside the interval"
-  assert_unregistered ready
-  age_refusal ready 660
   out=$(run_pass)
   assert_registered ready
-  pass "$rejection is refused once without mutation, stays quiet for ten minutes, then registers at the same head"
+  pass "$rejection is refused without mutation, retried on the next pass, then registers at the same head once healed"
 done
 
 make_case bounded

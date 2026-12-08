@@ -245,15 +245,15 @@ class World:
         engine.HOST_STATE_DB = str(self.db)
         engine.process_argv = REAL_PROCESS_ARGV if getattr(self, 'real_argv', False) else (lambda pid: ['fake'])
 
-    def observe(self, fallback=False):
+    def observe(self):
         # The memory reading and record facts a decision reads, installed for a caller that decides on its own.
         self.install()
         report = dict(available_bytes=int(self.available * GIB), errors=[], processes=[], runs={})
         engine.host_observation = lambda fresh=False: dict(reasons=[], memory=report)
-        engine.measured_reservations = lambda report, running: None if fallback else (R, S, 2)
+        engine.measured_reservations = lambda report, running: (R, S, 2)
         engine.active_term = lambda report: (A, 2)
 
-    def decide(self, self_run=None, waiting=(), cores=18, fallback=False):
+    def decide(self, self_run=None, waiting=(), unmeasured=False):
         self.install()
         report = dict(available_bytes=int(self.available * GIB), errors=[],
                       processes=[dict(pid=pid, start_us=self.processes[pid]['start'], rss_bytes=int(size * GIB), rss_source='task')
@@ -263,10 +263,10 @@ class World:
                       runs={'no-mistakes:repo/%s' % run: dict(rss_bytes=int(size * GIB), processes=1) for run, size in self.rss.items()})
         if getattr(self, 'decide_hook', None):
             self.decide_hook(report)
-        # The count fallback: the memory reading reads, but no qualifying run records give R and S (the engine's own
-        # fallback trigger), so the step table is still read.
+        # Unmeasured: the memory reading reads, but no qualifying run records give R and S (the engine's own
+        # unmeasured trigger), so the step table is still read.
         engine.host_observation = lambda fresh=False: dict(reasons=[], memory=report)
-        engine.measured_reservations = lambda report, running: None if fallback else (R, S, 2)
+        engine.measured_reservations = lambda report, running: None if unmeasured else (R, S, 2)
         engine.active_term = lambda report: (A, 2)
         real_listdir, real_scandir, pool = os.listdir, os.scandir, str(self.pool)
 
@@ -285,7 +285,7 @@ class World:
         try:
             running = engine.running_runs()
             counted = {run: repo_id for run, (repo_id, is_counted, _) in running.items() if is_counted}
-            admit, line = engine.decide(running, counted, cores, 'other', directory=str(self.pool), self_run=self_run,
+            admit, line = engine.decide(running, counted, 'other', directory=str(self.pool), self_run=self_run,
                                         waiting=frozenset(waiting))
         finally:
             proc.sysctl, proc.libc = REAL_SYSCTL, REAL_LIBC
@@ -420,8 +420,6 @@ def item1_every_ci_state():
 
 def item2_same_run():
     waits('i2-live', World('i2-live').run('x').proved('x').record('x', 'x').process(10, start=100100000), 11, self_run='x')
-    waits('i2-live-fallback', World('i2-live-fb').run('x').proved('x').record('x', 'x').process(10, start=100100000),
-          self_run='x', cores=3, fallback=True)
     waits('i2-unproven', World('i2-unproven').run('x').row('x', None), 11, self_run='x')
     admits(World('i2-control').run('x').proved('x'), 8, self_run='x')
 
@@ -456,9 +454,20 @@ def m1759_missing_step_row():
     waits('m1759-missing-step-row', World('m1759-step').run('x', step=None).row('x', None), 14, self_run='x', waiting=('x',))
 
 
-def m1759_missing_step_row_fallback():
-    waits('m1759-missing-step-row-fallback', World('m1759-step-fb').run('x', step=None).row('x', None), self_run='x',
-          waiting=('x',), cores=3, fallback=True)
+def unmeasured_admits_whatever_it_counts():
+    # An unmeasured host has no count limit (the owner, 2026-09-30: the only live cap is config/project-capacity): a
+    # live attempt of the requesting run, a missing step row, two live attempts and an uncounted requesting run with an
+    # unproven launch are each charged on a measured host, and each is admitted unmeasured.
+    w = World('unmeasured-two-attempts').run('x').proved('x').record('a', 'x').record('b', 'x', root=[11, 100100000])
+    for ident, world, kw in (
+            ('unmeasured-live-attempt', World('unmeasured-live').run('x').proved('x').record('x', 'x').process(10, start=100100000),
+             dict(self_run='x')),
+            ('unmeasured-missing-step-row', World('unmeasured-step').run('x', step=None).row('x', None), dict(self_run='x', waiting=('x',))),
+            ('unmeasured-two-attempts', w.process(10, parent=200, start=100100000).process(11, parent=200, start=100100000),
+             dict(self_run='x')),
+            ('unmeasured-uncounted-self', World('unmeasured-uncounted').run('x', counted=False).row('x', None), dict(self_run='x'))):
+        out = admits(world, unmeasured=True, **kw)
+        control('basis=unmeasured' in out['line'], ident, out)
 
 
 def m1759_live_unrecorded_agent_waiter():
@@ -498,18 +507,8 @@ def m1759_two_passive_attempts():
     control(out['projected'] is not None and abs(out['projected'] - 12.2) < 1e-6, 'an uncounted run\'s attempts are each charged', out)
 
 
-def m1759_fallback_counts_attempts():
-    w = World('m1759-fb').run('x').proved('x').record('a', 'x').record('b', 'x', root=[11, 100100000])
-    waits('m1759-fallback-two-attempts', w.process(10, parent=200, start=100100000).process(11, parent=200, start=100100000), self_run='x',
-          cores=6, fallback=True)
-    admits(World('m1759-fb-control').run('x').proved('x').record('a', 'x').process(10, start=100100000), self_run='x', cores=6,
-           fallback=True)
-
-
 def m1759_uncounted_self():
     waits('m1759-uncounted-self', World('m1759-uncounted').run('x', counted=False).row('x', None), 11, self_run='x')
-    waits('m1759-uncounted-self-fallback', World('m1759-uncounted-fb').run('x', counted=False).row('x', None), self_run='x',
-          cores=3, fallback=True)
 
 
 def m1759_partial_bulk():
@@ -1078,13 +1077,12 @@ def m1876_end_write():
 def m1876_stopped_history():
     # Finding 2: stopped X keeps a live held attempt (root 10) and an earlier keyless row; Y is a healthy counted run.
     # X's history is built though X stopped: X's attempt R and its incomplete history R: 3 + 3 + 8 = 14 against 13
-    # waits (fit), and 3 starts against the limit 3 (fallback, 9 cores). Omitting X's history admits at 11 / 2 starts.
+    # waits. Omitting X's history admits at 11.
     # Control: the same, X's history complete (its row bound to its own ended record), 11 admits.
-    for label, fallback in (('fit', False), ('fallback', True)):
-        w = World('m1876-stopped-' + label, available=13).run('y').proved('y')  # y waits on CI, shown ended: 0
-        w.sql("INSERT INTO runs (id, status, repo_id, created_at) VALUES ('x', 'completed', 'repo', ?)", (NOW - 500,))
-        w.row('x', None).record('x', 'x').process(10, parent=200, start=100100000)
-        waits('m1876-stopped-history-' + label, w, None if fallback else 14, cores=9, fallback=fallback)
+    w = World('m1876-stopped-fit', available=13).run('y').proved('y')  # y waits on CI, shown ended: 0
+    w.sql("INSERT INTO runs (id, status, repo_id, created_at) VALUES ('x', 'completed', 'repo', ?)", (NOW - 500,))
+    w.row('x', None).record('x', 'x').process(10, parent=200, start=100100000)
+    waits('m1876-stopped-history-fit', w, 14)
     w = World('m1876-stopped-control', available=13).run('y').proved('y')
     w.sql("INSERT INTO runs (id, status, repo_id, created_at) VALUES ('x', 'completed', 'repo', ?)", (NOW - 500,))
     w.proved('x').record('x', 'x').process(10, parent=200, start=100100000)
@@ -1936,11 +1934,10 @@ CASES = (('F1 an unreadable confirming read holds', f1_unreadable_confirming_rea
          ('Main 1712 item 7 a run with no history before activation holds', item7_no_history_before_activation),
          ("Main 3852 a claimed start is covered only on its claimant's branch", m3852_claimant_branch),
          ('Main 1759 a missing step row holds', m1759_missing_step_row),
-         ('Main 1759 a missing step row holds the count fallback too', m1759_missing_step_row_fallback),
+         ('an unmeasured host admits whatever it counts', unmeasured_admits_whatever_it_counts),
          ('Main 1759 a live unrecorded agent is no waiter', m1759_live_unrecorded_agent_waiter),
          ('Main 1759 a visible attempt never masks an unproven predecessor', m1759_visible_attempt_masks_predecessor),
          ('Main 2422 a counted run\'s passive attempts are charged once', m1759_two_passive_attempts),
-         ('Main 1759 the fallback counts attempts', m1759_fallback_counts_attempts),
          ('Main 1759 an uncounted requesting run keeps its history', m1759_uncounted_self),
          ('Main 1759 a partial bulk read holds', m1759_partial_bulk),
          ('Main 1759 a short coalition read is unknown', m1759_short_coalition),
