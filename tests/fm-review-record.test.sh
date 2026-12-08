@@ -1405,6 +1405,9 @@ test_pass_requires_dod_grades_and_skill_receipt_or_repair_lane() {
     --reader-model claude-sonnet-5-5 --author-groups '{"ship":["gpt-5.1"]}' \
     --loosens-deny-allow-list no --widens-guard no --customer-data-billing-spend no \
     --repair-lane --report "$case_dir/report.md" >/dev/null || fail "--repair-lane PASS should succeed"
+  rc=0
+  out=$(run_verify "$case_dir" "$HEAD1" --json 2>&1) || rc=$?
+  [ "$rc" -eq 1 ] || fail "--repair-lane PASS must not satisfy ordinary verify, got rc=$rc: $out"
 
   printf 'VERDICT: FAIL head=%s\nMissing criterion.\n' "$HEAD1" > "$case_dir/fail-report.md"
   FM_HOME="$case_dir/home" "$RECORD" review --pr "$URL" --head "$HEAD1" --verdict FAIL \

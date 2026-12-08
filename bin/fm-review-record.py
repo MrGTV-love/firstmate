@@ -1299,7 +1299,8 @@ def verify(records, rows, head, home, pr, task, base, review_only=False, plan=Fa
                  else model(a["model"], "author_groups model")} for a in authors]
 
     def passes_at(window, target_head):
-        return [row for row in window if row["kind"] == "review" and row["head"] == target_head and row["verdict"] == "PASS"]
+        return [row for row in window if row["kind"] == "review" and row["head"] == target_head
+                and row["verdict"] == "PASS" and not row.get("repair_lane")]
 
     def reader_family_of(row):
         if row.get("source") == "no-mistakes":
