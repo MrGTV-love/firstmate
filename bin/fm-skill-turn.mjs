@@ -45,6 +45,11 @@
 //             It keeps every prior active skill and deactivates none.
 //   Stage 4:  Delivery-time realpath + narrow-root + SHA-256 revalidation inside selectTurn(),
 //             compaction-aware inline deduplication, and atomic 0600 session-state commit.
+//             A skill already delivered in the session is delivered in full again when its
+//             SKILL.md content or the folder it resolves from changed.
+//             An inline body follows a base-directory line naming the folder where the skill was
+//             discovered, resolved to a real path; it is not the SKILL.md realpath, which is the
+//             shared template's folder when SKILL.md is a link.
 //             With --harness claude the whole context stays within 9,500 characters: bodies
 //             that do not fit become delivery="read_required" pointers (largest net reduction
 //             first, skipping bodies already shorter than their pointer), then
@@ -55,7 +60,9 @@
 //             names a selected or refused skill or omits any name.
 //             With --harness claude-proxy (TeamClaude wire injection) or --harness omp,
 //             full SKILL.md bodies are delivered inline without the 9,500-character hook cap.
-//             A skill refused at delivery is named, with its reason code, in a refused notice.
+//             A skill refused at delivery is named, with its reason code, in a refused notice;
+//             skill_folder_unresolvable means the discovery folder could not be resolved, and
+//             skill_folder_outside_authorized_roots that it resolves outside every authorized skill root.
 //
 // Exit codes: 0 on success/degraded/refused_source, 2 on turn_id conflict, 1 on usage/fatal error.
 
@@ -66,7 +73,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { fileURLToPath } from 'node:url';
-import { authorizeSkillFile, buildSkillIndex, DEFAULT_FM_ROOT } from './fm-skill-index.mjs';
+import { authorizeSkillFile, buildSkillIndex, DEFAULT_FM_ROOT, isInsideAuthorizedRoots } from './fm-skill-index.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -649,6 +656,15 @@ function renderBoundedOverflowSummary(budget, degraded, deactivatedNames, delive
 const REFUSED_NOTICE_TEXT =
   'The skill picker refused to load these skills, so their procedures are not in this context; do not act as if you had read them';
 
+// One renderer for the inline block, used by renderDeliveries and by the budget estimate, so the two
+// never disagree. The folder line lets the agent resolve the skill's relative references (references/,
+// scripts/, assets/); the body below it is untouched and stays hash-verified. The folder is where the
+// skill was discovered, not the SKILL.md realpath: a SKILL.md that links to a shared template keeps
+// its own references/ beside the link.
+function renderInlineBlock(d) {
+  return `<active-skill name="${d.name}" mode="inline">\nBase directory for this skill: ${d.skill_dir} (relative paths in this skill resolve against it, not the working directory)\n${d.body}\n</active-skill>`;
+}
+
 /**
  * The context text of one turn. `terse` writes the deactivated names once. A continue delivery
  * marked `compact` is named in one shared block. Refused skills are named once per reason code.
@@ -671,7 +687,7 @@ function renderDeliveries(deliveries, nearMissMandatory, degradedBanner, deactiv
   }
   for (const d of deliveries) {
     if (d.mode === 'inline') {
-      chunks.push(`<active-skill name="${d.name}" mode="inline">\n${d.body}\n</active-skill>`);
+      chunks.push(renderInlineBlock(d));
     } else if (d.compact) {
       continue;
     } else if (d.mode === 'continue') {
@@ -779,7 +795,7 @@ export async function selectTurn(req, opts = {}) {
 
     // Delivery-time realpath + narrow-root + content SHA-256 revalidation INSIDE selectTurn(),
     // from each target's original entry path. A body is inline unless an earlier, different turn
-    // already injected the same content. For Claude an inline body that would take the whole
+    // already injected the same content from the same folder. For Claude an inline body that would take the whole
     // context past the hook output budget becomes a read_required pointer, and is not recorded
     // as injected; the other parts of the context shrink next, so the whole stays in budget.
     // `fields` holds the result fields that do not come from delivery.
@@ -800,9 +816,20 @@ export async function selectTurn(req, opts = {}) {
           refused.push({ name: t.name, reason: auth.reason });
           continue;
         }
+        let skillDir;
+        try {
+          skillDir = fs.realpathSync(path.dirname(t.entry_path));
+        } catch {
+          refused.push({ name: t.name, reason: 'skill_folder_unresolvable' });
+          continue;
+        }
+        if (!isInsideAuthorizedRoots(skillDir, authorizedRoots, { allowRootItself: true })) {
+          refused.push({ name: t.name, reason: 'skill_folder_outside_authorized_roots' });
+          continue;
+        }
         const already = session.injected_skills[t.name];
-        const seen = already && already.content_sha256 === auth.sha256 && already.turn_id !== req.turn_id;
-        deliveries.push({ name: t.name, realpath: auth.realpath, content_sha256: auth.sha256, mode: seen ? 'continue' : 'inline', body: auth.body });
+        const seen = already && already.content_sha256 === auth.sha256 && already.skill_dir === skillDir && already.turn_id !== req.turn_id;
+        deliveries.push({ name: t.name, realpath: auth.realpath, skill_dir: skillDir, content_sha256: auth.sha256, mode: seen ? 'continue' : 'inline', body: auth.body });
       }
       const names = deliveries.map((d) => d.name);
       const deactivated = fields.deactivated_skills ?? session.active_skills.filter((n) => !names.includes(n));
@@ -828,7 +855,7 @@ export async function selectTurn(req, opts = {}) {
         // Savings are measured in the unit of the budget: characters for Claude, bytes for a handoff.
         const size = (text) => (req.harness === 'claude' ? text.length : Buffer.byteLength(text, 'utf8'));
         const inlineSaving = (d) =>
-          size(`<active-skill name="${d.name}" mode="inline">\n${d.body}\n</active-skill>`) -
+          size(renderInlineBlock(d)) -
           size(`<active-skill name="${d.name}" delivery="read_required" path="${d.realpath}">This skill exceeds Claude Code's 10,000-character hook output limit. Read the full file at ${d.realpath} with the Read tool before acting.</active-skill>`);
         const shrinkSteps = [
           () => {
@@ -899,7 +926,7 @@ export async function selectTurn(req, opts = {}) {
       // Record inline delivery only after the handoff payload (when used) is durably written,
       // and never when a bounded overflow summary replaced inline bodies with read instructions.
       for (const d of deliveries) {
-        if (!summary && d.mode === 'inline') session.injected_skills[d.name] = { content_sha256: d.content_sha256, turn_id: req.turn_id };
+        if (!summary && d.mode === 'inline') session.injected_skills[d.name] = { content_sha256: d.content_sha256, skill_dir: d.skill_dir, turn_id: req.turn_id };
       }
       return {
         ...fields,

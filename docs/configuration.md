@@ -3951,7 +3951,8 @@ Every other launch, including every secondmate, raw launch commands, and managed
 When `config/claude-launcher` selects `teamclaude` and the proxy is absent or does not answer its status check, the Claude launch is refused instead.
 An opted-in launch does not run `bin/fm-skill-pick.sh` and adds no skill-selection section to the launch instructions.
 Instead, a picker runs before each turn, selects zero or more skills for that turn's prompt, and delivers each selected `SKILL.md` body as turn context, so the session carries no always-loaded skill catalog.
-A skill that stays selected is delivered in full once and then continued by name until a compaction, after which it is delivered in full again.
+A skill that stays selected is delivered in full once and then continued by name; it is delivered in full again after a compaction, or when its `SKILL.md` content or the folder it resolves from changes.
+Each full delivery begins with the base directory of the skill, the folder where it was found, so the skill's relative references such as `references/` and `scripts/` resolve against that folder and not the working directory.
 
 - omp workers launch with `skills.manualSkills: ["*"]`, `skills.enableSkillCommands: true`, and [`extensions/omp-zero-ctx-skill-picker.ts`](../extensions/omp-zero-ctx-skill-picker.ts).
   omp's native `/skill:<name>` command keeps working and is not delivered a second time.
@@ -3974,7 +3975,7 @@ A skill that stays selected is delivered in full once and then continued by name
 
 A skill with `disable-model-invocation: true` stays eligible for automatic selection, because local skills set it mainly to keep their descriptions out of Claude Code's own system prompt, which the picker replaces.
 A skill with `user-invocable: false` is refused when a prompt names it as `/<skill>`, and only such skills count as mandatory agent-only procedures.
-A skill the picker refuses to load, for that reason or because its file fails the delivery checks, is named with its reason code in a refused notice in the turn context, so the agent knows the procedure was not loaded.
+A skill the picker refuses to load, for that reason or because its file or folder fails the delivery checks, is named with its reason code in a refused notice in the turn context, so the agent knows the procedure was not loaded.
 
 The picker asks TypeSafe directly first when its key is available, and sends the same request through OpenRouter when that key is absent or the direct request fails; [`bin/fm-typesafe-lib.sh`](../bin/fm-typesafe-lib.sh) resolves both keys.
 When no provider answers, or the never-send checks stop the request, the picker's local selection adds a degraded notice to the turn context.
