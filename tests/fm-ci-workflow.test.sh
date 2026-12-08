@@ -423,8 +423,8 @@ lane_keys = {
   "tests-portable-parallel-3" => "parallel_3", "tests-portable-family-parallel" => "family_parallel",
   "tests-portable-serial" => "serial", "tests-herdr" => "herdr",
 }
-raise "pr-plan outputs must be exactly run_full, run_macos, verify_tools and one plan per shard lane job" \
-  unless jobs.fetch("pr-plan").fetch("outputs").keys.sort == (%w[run_full run_macos verify_tools] + lane_keys.values).sort
+raise "pr-plan outputs must be exactly run_full, run_macos, verify_tools, lint_matrix and one plan per shard lane job" \
+  unless jobs.fetch("pr-plan").fetch("outputs").keys.sort == (%w[run_full run_macos verify_tools lint_matrix] + lane_keys.values).sort
 raise "pr-plan must plan every event, not only pull requests" if jobs.fetch("pr-plan").key?("if")
 gate = jobs.fetch("ci-gate")
 lint_uploads = jobs.fetch("lint").fetch("steps").select do |s|
@@ -620,6 +620,7 @@ shell = {"run_full" => "false", "run_macos" => "true", "verify_tools" => "false"
   ["weight hints manifest", "tests/manifests/weight-hints.tsv", [], "pull_request", narrow, "changed-gate"],
   ["family tests manifest", "tests/manifests/families/pure-contract-unit.tests", [], "pull_request", narrow, "changed-gate"],
   ["broad selection", "bin/fm-pr-merge.sh", [], "pull_request", shell, "changed-gate"],
+  ["backend lib", "bin/fm-backend.sh", [], "pull_request", shell, "changed-gate"],
   ["Herdr suite", "tests/fm-backend-herdr-smoke.test.sh", [], "pull_request", shell, "changed-gate"],
   ["unmapped path", unmapped, [], "pull_request", full, "unmapped-path:#{unmapped}"],
   ["full-ci label with an unmapped path", unmapped, ["full-ci"], "pull_request", full, "label:full-ci"],
@@ -680,6 +681,18 @@ shell = {"run_full" => "false", "run_macos" => "true", "verify_tools" => "false"
       unless planned.sort == all_lanes.sort
     next
   end
+  lm_raw = got.fetch("lint_matrix", "")
+  raise "#{label}: lint_matrix output missing" if lm_raw.empty?
+  lm_entries = JSON.parse(lm_raw).fetch("include")
+  lint_roots, l_status = Open3.capture2(File.join(dir, "bin/fm-lint.sh"), "--changed-base", "HEAD^1", "--list-files", chdir: dir)
+  raise "#{label}: fm-lint --changed-base --list-files failed" unless l_status.success?
+  lint_count = lint_roots.lines.reject { |l| l.strip.empty? }.length
+  expected_lm = lint_count > 120 ?
+    [{"shard" => 1, "of" => 3, "spec" => "1of3"}, {"shard" => 2, "of" => 3, "spec" => "2of3"}, {"shard" => 3, "of" => 3, "spec" => "3of3"}] :
+    [{"shard" => 1, "of" => 1, "spec" => "1of1"}]
+  raise "#{label}: expected lint_matrix #{expected_lm.inspect} for #{lint_count} roots, got #{lm_entries.inspect}" \
+    unless lm_entries == expected_lm
+  raise "#{label}: bin/fm-backend.sh should trigger >120 lint roots and 3 shards" if paths == "bin/fm-backend.sh" && lint_count <= 120
   selection = File.join(temp, "fm-test-selection", "selected.txt")
   raise "#{label}: no selected test list at #{selection}" unless File.file?(selection)
   selected = File.readlines(selection, chomp: true).reject(&:empty?)
@@ -853,6 +866,17 @@ test_lint_changed_base_overrides_ci_full_inventory() {
   out=$(CI=true GITHUB_ACTIONS=true "$repo/bin/fm-lint.sh" --changed-base HEAD^1 --list-files) \
     || fail "--changed-base list failed under CI=true"
   [ "$out" = "bin/a.sh" ] || fail "expected only bin/a.sh, got: $out"
+
+  # --changed-base composes with --shard KofN and rejects invalid shard arguments.
+  out=$(CI=true GITHUB_ACTIONS=true "$repo/bin/fm-lint.sh" --changed-base HEAD^1 --shard 1of2 --list-files) \
+    || fail "--changed-base --shard 1of2 failed"
+  [ "$out" = "bin/a.sh" ] || fail "expected shard 1of2 to hold bin/a.sh, got: $out"
+  out=$(CI=true GITHUB_ACTIONS=true "$repo/bin/fm-lint.sh" --changed-base HEAD^1 --shard 2of2 --list-files) \
+    || fail "--changed-base --shard 2of2 failed"
+  [ -z "$out" ] || fail "expected shard 2of2 to hold no roots, got: $out"
+  rc=0
+  "$repo/bin/fm-lint.sh" --changed-base HEAD^1 --shard 3of2 --list-files >/dev/null 2>&1 || rc=$?
+  [ "$rc" -eq 2 ] || fail "--changed-base + --shard 3of2 should exit 2, got $rc"
 
   # Conflicting flags, leading-dash refs, and unresolvable refs fail closed with exit 2.
   rc=0
