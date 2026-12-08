@@ -86,10 +86,13 @@ if name == "claude":
     record = Path(os.environ["HOME"]) / ".claude/projects" / str(cwd).replace("/", "-") / f"{opt('--session-id')}.jsonl"
 elif name == "agy":
     conv_id = f"agy-stub-{time.time_ns()}"
-    agy_skill = (Path(os.environ["HOME"]) if mode == "user-copy" else cwd) / ".agents/skills/assess-done-and-grade/SKILL.md"
+    agy_skill = (
+        ".agents/skills/assess-done-and-grade/SKILL.md" if mode == "relative"
+        else str((Path(os.environ["HOME"]) if mode == "user-copy" else cwd) / ".agents/skills/assess-done-and-grade/SKILL.md")
+    )
     entries = [] if mode == "no-receipt" else [
         {"step_index": 1, "type": "PLANNER_RESPONSE", "source": "MODEL", "status": "DONE", "model": model,
-         "tool_calls": [{"name": "read_file", "args": {"Path": json.dumps(str(agy_skill))}}]},
+         "tool_calls": [{"name": "read_file", "args": {"Path": json.dumps(agy_skill)}}]},
         {"step_index": 2, "type": "GENERIC", "source": "MODEL", "status": "DONE", "error": None, "content": "# Assess"},
     ]
     entries.append({"step_index": 3, "type": "PLANNER_RESPONSE", "source": "MODEL", "status": "DONE",
@@ -709,11 +712,29 @@ test_agy_and_dsh_readers_verify_receipts_and_served_models() {
   rr_rounds "$case_dir" 2
   expect_code "PASS claude-sonnet-5-5" "$(rr_readers "$case_dir")" "agy-foreign: foreign skill copy must refuse and fall back to claude"
 
+  case_dir=$(rr_case agy-relative)
+  rr_rule "$case_dir" "agy=$RR_GEMINI"
+  rr_stub "$case_dir" agy relative
+  rr_rounds "$case_dir" 1
+  expect_code "PASS $RR_GEMINI" "$(rr_readers "$case_dir")" "agy-relative: relative staged skill path must resolve against scratch"
+
+  case_dir=$(rr_case agy-no-receipt)
+  rr_rule "$case_dir" "agy=$RR_GEMINI" "claude=$RR_SONNET"
+  rr_stub "$case_dir" agy no-receipt
+  rr_rounds "$case_dir" 2
+  expect_code "PASS claude-sonnet-5-5" "$(rr_readers "$case_dir")" "agy-no-receipt: missing skill receipt must refuse and fall back to claude"
+
   case_dir=$(rr_case dsh-pass)
   rr_rule "$case_dir" "dsh=$RR_DEEPSEEK"
   rr_rounds "$case_dir" 1
   expect_code "PASS $RR_DEEPSEEK" "$(rr_readers "$case_dir")" "dsh-pass: served model must normalize deepseek-official to deepseek/<model>"
   [ -s "$(rr_pack "$case_dir" "$RR_DEEPSEEK")/session-record.jsonl" ] || fail "dsh-pass: session-record.jsonl missing"
+
+  case_dir=$(rr_case dsh-foreign)
+  rr_rule "$case_dir" "dsh=$RR_DEEPSEEK" "claude=$RR_SONNET"
+  rr_stub "$case_dir" dsh user-copy
+  rr_rounds "$case_dir" 2
+  expect_code "PASS claude-sonnet-5-5" "$(rr_readers "$case_dir")" "dsh-foreign: foreign skill copy must refuse and fall back to claude"
 
   case_dir=$(rr_case dsh-no-receipt)
   rr_rule "$case_dir" "dsh=$RR_DEEPSEEK" "claude=$RR_SONNET"

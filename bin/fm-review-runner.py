@@ -143,8 +143,9 @@ def served_models(names):
     return None if None in names else {name for name in names if name}
 
 
-def same_path(a, b):
-    return os.path.realpath(a) == os.path.realpath(b)
+def same_path(a, b, base=None):
+    target = os.path.join(base, a) if base is not None and not os.path.isabs(a) else a
+    return os.path.realpath(target) == os.path.realpath(b)
 
 
 class Claude:
@@ -302,6 +303,8 @@ class Agy:
             if not isinstance(tool_calls, list):
                 continue
             base_step = entry.get("step_index")
+            if not isinstance(base_step, int):
+                continue
             for idx, tc in enumerate(tool_calls):
                 if not isinstance(tc, dict) or tc.get("name") != "read_file":
                     continue
@@ -318,10 +321,9 @@ class Agy:
                         pass
                 if Path(path).name != "SKILL.md" or Path(path).parent.name != SKILL:
                     continue
-                if isinstance(base_step, int):
-                    result = by_step.get(base_step + 1 + idx)
-                    if not isinstance(result, dict) or result.get("type") != "GENERIC" or result.get("error"):
-                        continue
+                result = by_step.get(base_step + 1 + idx)
+                if not isinstance(result, dict) or result.get("type") != "GENERIC" or result.get("error"):
+                    continue
                 paths.append(path)
         return paths
 
@@ -774,7 +776,7 @@ def review(argv):
         paths = harness.loads(entries)
         skill_dir = scratch / harness.skill_root / SKILL
         wanted = skill_dir / "SKILL.md" if harness.loads_file else skill_dir
-        foreign = [p for p in paths if not same_path(p, wanted)]
+        foreign = [p for p in paths if not same_path(p, wanted, scratch)]
         if not paths or foreign:
             why = (f"the record shows {SKILL} loaded from {foreign[0]}, not the staged copy" if foreign else
                    f"the record shows no {SKILL} load through the harness's skill mechanism")
