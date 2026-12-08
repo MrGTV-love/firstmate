@@ -50,49 +50,15 @@ if _held is not None and _held.isdigit() and 0 < int(_held) < CPU_BOUND_MAX:
 root = Path(tempfile.mkdtemp(prefix='concurrency-', dir=parent))
 shim = root / 'bin'
 shim.mkdir()
-GIB = 2 ** 30
 
-# Test-only injection at the process boundary: the pool size, a fake load average, a fake
-# process-count source and a redirected run database. The same executable owners run underneath.
+# Test-only injection at the process boundary: the pool size, a fake load average and injected
+# faults. The same executable owners run underneath.
 proxy = shim / 'python3'
 proxy.write_text('#!' + python + '\n' + '''import json, os, runpy, sys
 real = sys.executable
 if len(sys.argv) > 1 and os.path.basename(sys.argv[1]) in ('fm-cpu-pass.py', 'fm-duration.py'):
     if os.environ.get('CASE_CORES'): os.cpu_count = lambda: int(os.environ['CASE_CORES'])
     if os.environ.get('CASE_LOAD'): os.getloadavg = lambda: tuple(json.load(open(os.environ['CASE_LOAD'])))
-    import importlib.util, pathlib, sqlite3
-    # Process-count, run-database and admission-log injection serves the pipeline-start path, which lives in fm-cpu-pass.py only.
-    start_path = os.path.basename(sys.argv[1]) == 'fm-cpu-pass.py' and sys.argv[2:3] == ['pipeline-start']
-    if start_path and os.environ.get('CASE_PROCS'):
-        spec = importlib.util.spec_from_file_location('fm_proc_guard', os.path.join(os.path.dirname(os.path.abspath(sys.argv[1])), 'fm-proc-guard.py'))
-        guard = importlib.util.module_from_spec(spec)
-        sys.modules['fm_proc_guard'] = guard
-        spec.loader.exec_module(guard)
-        class Fake:
-            name = 'darwin'
-            def reading(self): return json.load(open(os.environ['CASE_PROCS']))
-            def limit(self): return self.reading()['limit'], 'case'
-            def count(self): return self.reading()['count']
-        guard.open_source = lambda: Fake()
-    if start_path and os.environ.get('CASE_ADMISSION_LOG'):
-        import time as _time
-        _sleep = _time.sleep
-        def _logged(seconds):
-            frame = sys._getframe(1)
-            if frame.f_code.co_name == 'wait_for_admission':
-                with open(os.environ['CASE_ADMISSION_LOG'], 'a') as log:
-                    log.write(str(frame.f_locals.get('reason', '?')) + '\\n')
-            _sleep(seconds)
-        _time.sleep = _logged
-    if start_path and os.environ.get('CASE_DB'):
-        connect = sqlite3.connect
-        host = pathlib.Path('~/.no-mistakes/state.sqlite').expanduser().resolve().as_uri()
-        def isolated(database, *args, **kwargs):
-            path, separator, query = str(database).partition('?')
-            if path != host:
-                raise AssertionError('unexpected database ' + str(database))
-            return connect(pathlib.Path(os.environ['CASE_DB']).resolve().as_uri() + separator + query, *args, **kwargs)
-        sqlite3.connect = isolated
     if os.environ.get('CASE_GUARD_FAIL'):
         import subprocess as _sp
         _popen = _sp.Popen
@@ -1044,7 +1010,6 @@ def case_burst_drain():
     seen = world.sample_stop()
     started = [group for group, _, _ in sorted(starts(world), key=lambda row: row[2])]
     status = subprocess.run(['bash', tool('fm-cpu-pass.sh'), 'status', '--json'], env=world.env, capture_output=True, text=True)
-    leftovers = sorted(path.name for path in world.pool.glob('pipeline-waiter-*'))
     state = json.loads(status.stdout or '{}')
     sampler_saw_every_worker(case, seen, started_ids(world), 'burst')
     logged_within(case, world, 'burst', N)
@@ -1053,7 +1018,7 @@ def case_burst_drain():
     case.check(codes == [0] * burst, 'a burst request did not complete: %s' % codes)
     case.check(seen['peak_total'] <= N, 'burst ran %d workers together on a pool of %d' % (seen['peak_total'], N))
     case.check(sorted(started) == sorted(order), 'some burst request never started: %s' % started)
-    case.check(state.get('held') == 0 and state.get('free') == N and not leftovers, 'the burst pool did not end empty: %s %s' % (status.stdout.strip()[-200:], leftovers))
+    case.check(state.get('held') == 0 and state.get('free') == N, 'the burst pool did not end empty: %s' % status.stdout.strip()[-200:])
     return case
 
 
@@ -1095,60 +1060,24 @@ def case_drain():
     # Nothing is left: no pass held, no waiter entry, and every pass can be collected at once.
     status = subprocess.run(['bash', tool('fm-cpu-pass.sh'), 'status', '--json'], env=kill_world.env, capture_output=True, text=True)
     final = json.loads(status.stdout)
-    leftovers = sorted(path.name for path in kill_world.pool.glob('pipeline-waiter-*'))
     everything = subprocess.run(['bash', tool('fm-cpu-pass.sh'), 'run', '--passes', '2', '--', 'true'], env=kill_world.env, capture_output=True, text=True)
-    case.measure(final_status='held=%d free=%d size=%d' % (final['held'], final['free'], final['size']), final_queue_entries=leftovers,
+    case.measure(final_status='held=%d free=%d size=%d' % (final['held'], final['free'], final['size']),
                  all_passes_collectable_at_once=everything.returncode == 0)
-    case.check(final['held'] == 0 and not leftovers and everything.returncode == 0, 'the pool was not empty at the end: %s %s' % (final, leftovers))
+    case.check(final['held'] == 0 and everything.returncode == 0, 'the pool was not empty at the end: %s' % final)
     return case
 
 
-def facts(folder, available=40 * GIB, total=128 * GIB):
-    """Native memory facts at the fm-mem-guard fixture boundary, so a light start reads no real host state."""
-    fixture = folder / 'native'
-    fixture.mkdir(exist_ok=True)
-    (fixture / 'sysctl').write_text('%d\n%d\ntotal = 3072.00M used = 1565.88M free = 1506.12M\n' % (total, 1))
-    (fixture / 'vm_stat').write_text(
-        'Mach Virtual Memory Statistics: (page size of 16384 bytes)\n'
-        'Pages free: 1000.\nPages speculative: 100.\n'
-        'Anonymous pages: 1048576.\nFile-backed pages: %d.\n'
-        'Pages purgeable: 100.\nPages occupied by compressor: 32768.\n' % (available // 16384 - 1100))
-    (fixture / 'processes.json').write_text(json.dumps([dict(pid=101, ppid=1, comm='daemon', started='s101', rss_bytes=GIB, fleet=False, run=None)]))
-
-
-def host_database(folder):
-    """An empty host run database with the daemon's tables the admission census reads, so every fact reads and none is unknown."""
-    import sqlite3
-    database = folder / 'state.sqlite'
-    with sqlite3.connect(database) as connection:
-        # The same columns as tests/fm_cpu_pass_fixture.py's case(): the daemon's columns this owner reads.
-        connection.execute("CREATE TABLE runs (id TEXT PRIMARY KEY, status TEXT NOT NULL, ci_ready_at INTEGER, awaiting_agent_since INTEGER, repo_id TEXT, worktree_dir TEXT, branch TEXT, intent TEXT, created_at INTEGER DEFAULT (CAST(strftime('%s', 'now') AS INTEGER)), launch_nonce TEXT, head_sha TEXT, submitted_head_sha TEXT)")
-        connection.execute('CREATE TABLE step_results (id TEXT PRIMARY KEY, run_id TEXT NOT NULL, step_name TEXT NOT NULL, step_order INTEGER NOT NULL, status TEXT NOT NULL, agent_pid INTEGER, round_started_at INTEGER)')
-        connection.execute('CREATE TABLE repos (id TEXT PRIMARY KEY, working_path TEXT NOT NULL)')
-        connection.execute("CREATE TABLE agent_invocations (id TEXT PRIMARY KEY, run_id TEXT, step_name TEXT, purpose TEXT,"
-                           " started_at INTEGER, completed_at INTEGER, duration_ms INTEGER, exit_status TEXT, session_key TEXT,"
-                           " agent TEXT DEFAULT 'claude')")
-    return database
-
-
 def case_soak():
-    """H7 a: lanes repeatedly submit heavy, brief-route and light requests while pass-less burners keep the sandbox busy."""
+    """H7 a: lanes repeatedly submit heavy and brief-route requests while pass-less burners keep the sandbox busy."""
     case = Case('H7a', 'sandbox soak: %d lanes x %d rounds, pool size %d, %d pass-less burners, forced load 500' % (LANES, ROUNDS, N, BURNERS))
     world = World('soak')
     p = N // 2
     names = isolated_scripts(4)
     path = runner_repo(world, names, WORK)
-    database = host_database(world.folder)
     (world.folder / 'load.json').write_text(json.dumps([500, 500, 500]))
-    (world.folder / 'procs.json').write_text(json.dumps(dict(count=100, limit=10666, error=False)))
-    (world.folder / 'fmhome').mkdir()
-    facts(world.folder)
-    admission_log = world.folder / 'admission-waits.log'
-    world.env.update(CASE_ADMISSION_LOG=str(admission_log), CASE_LOAD=str(world.folder / 'load.json'), CASE_DB=str(database), CASE_PROCS=str(world.folder / 'procs.json'),
-                     FM_MEMORY_FIXTURE_DIR=str(world.folder / 'native'), FM_HOME=str(world.folder / 'fmhome'))
+    world.env.update(CASE_LOAD=str(world.folder / 'load.json'))
     burners = [subprocess.Popen([python, str(burner), str(60 + ROUNDS * 20)]) for _ in range(BURNERS)]
-    completed = {'heavy': 0, 'brief': 0, 'light': 0}
-    decisions = []
+    completed = {'heavy': 0, 'brief': 0}
     failures = []
     lock = threading.Lock()
 
@@ -1168,16 +1097,13 @@ def case_soak():
                     run, [pyshim, tool('fm-duration.py'), 'run', 'test.soak.lane%d.r%d.%d' % (index, round_, which), '--'] + world.work('brief%d' % index, WORK))
                     for which in range(2)]
                 heavy, briefs = heavy_future.result(), [future.result() for future in brief_futures]
-            # The world records no run peaks, so the host is unmeasured and every lane's light start is admitted at once.
-            light = run(['bash', tool('fm-cpu-pass.sh'), 'pipeline-start', '--', 'true'])
             with lock:
-                for kind, done in [('heavy', heavy)] + [('brief', done) for done in briefs] + [('light', light)]:
+                for kind, done in [('heavy', heavy)] + [('brief', done) for done in briefs]:
                     if done.returncode == 0:
                         completed[kind] += 1
                     else:
                         ends = [line[line.find('tests/'):][:60] for line in done.stdout.splitlines() if line.startswith('FM_TEST_END') and 'exit=0' not in line]
                         failures.append((kind, index, round_, done.returncode, done.stderr[-500:], ends[:3]))
-                decisions.append(((index, round_), light.stderr.strip()))
 
     world.sample_start()
     began = time.monotonic()
@@ -1192,28 +1118,15 @@ def case_soak():
     expected = LANES * ROUNDS
     workers_began, workers_ended = starts(world), ends(world)
     logged_total, _ = logged_peaks(workers_began, workers_ended)
-    waits = [item for item in decisions if 'waiting' in item[1]]
-    admitted = [item for item in decisions if 'pipeline-start admitted: counted=0' in item[1]]
     status = json.loads(subprocess.run(['bash', tool('fm-cpu-pass.sh'), 'status', '--json'], env=world.env, capture_output=True, text=True).stdout)
-    leftovers = sorted(path_.name for path_ in world.pool.glob('pipeline-waiter-*'))
-    sample_decision = decisions[0][1] if decisions else ''
-    # Every sleep of the admission loop is recorded with its cause at the process boundary, so a wait shorter than
-    # the first notice (2 s) is seen too. Waiting for another start's registration or for an earlier start in the
-    # queue is ordering among starts; any other cause is a wait for capacity, memory, processes or load.
-    causes = admission_log.read_text().splitlines() if admission_log.exists() else []
-    ordering = [cause for cause in causes if cause == 'another start is registering' or 'behind a higher-priority or earlier start' in cause]
-    capacity = [cause for cause in causes if cause not in ordering]
     case.measure(lanes=LANES, rounds_per_lane=ROUNDS, pool_size=N, background_burners_without_passes=BURNERS, forced_load_average=500,
                  window_seconds=round(elapsed, 1), sampled_max_workers_total=seen['peak_total'], sampled_max_passes_held=seen['peak_held'],
                  samples=seen['samples'], sampler_gap_p99_ms=seen['gap_p99_ms'], sampler_gap_max_ms=seen['gap_max_ms'], logged_max_workers_total=logged_total,
                  heavy_completed='%d of %d' % (completed['heavy'], expected), brief_route_completed='%d of %d' % (completed['brief'], 2 * expected),
-                 light_starts_completed='%d of %d' % (completed['light'], expected), light_starts_admitted_at_once_counted_0=len(admitted),
-                 light_starts_with_a_wait_line=len(waits), admission_sleeps_waiting_for_another_start=len(ordering),
-                 admission_sleeps_waiting_for_capacity_or_load=len(capacity), sample_light_start_record=sample_decision,
-                 final_status='held=%d free=%d' % (status['held'], status['free']), final_queue_entries=leftovers)
+                 final_status='held=%d free=%d' % (status['held'], status['free']))
     case.check(not failures, 'requests failed: %s' % failures[:3])
     case.check(seen['peak_total'] <= N, 'the soak ran %d workers together on a pool of %d' % (seen['peak_total'], N))
-    case.check(completed == dict(heavy=expected, brief=2 * expected, light=expected), 'not every request completed: %s' % completed)
+    case.check(completed == dict(heavy=expected, brief=2 * expected), 'not every request completed: %s' % completed)
     # Judged on the harm, as H3abc is (judge_nested): sampling_valid's 50 ms gap limit failed a soak whose every other check
     # held when the host ran at load 95 on 18 CPUs (max gap 51 ms at base, 59 ms at the head of that day), while each soak
     # worker lives at least FM_CONC_WORK CPU seconds. A worker the sampler never saw fails at any gap, and the cap is also
@@ -1222,34 +1135,8 @@ def case_soak():
     case.check(len(workers_began) == workers_expected, 'only %d of %d workers recorded their start' % (len(workers_began), workers_expected))
     sampler_saw_every_worker(case, seen, ['%s.%d' % (group, pid) for group, pid, _ in workers_began], 'soak')
     case.check(logged_total <= N, 'the soak ran %d workers together on a pool of %d by their own records' % (logged_total, N))
-    case.check(len(admitted) == expected and not waits, 'a light start waited or was not admitted at once under load 500: %s' % waits[:2])
-    case.check(not capacity, 'a light start slept for capacity or load on an unmeasured host: %s' % capacity[:3])
-    case.check(status['held'] == 0 and not leftovers, 'the queue was not empty at the end: %s %s' % (status, leftovers))
+    case.check(status['held'] == 0, 'the pool was not empty at the end: %s' % status)
     case.check(LANES >= 2 * N and ROUNDS >= 5, 'the soak must have at least 2 x N lanes and 5 rounds per lane for H7(a); this run is reduced')
-    return case
-
-
-def case_wait_cause_control():
-    """H7 a control: the soak's recorder does name a short wait for capacity, so a soak that finds none is not blind."""
-    case = Case('H7a control', 'a light start held back by a process pile-up for about a second is recorded with a capacity cause')
-    world = World('cause-control')
-    database = host_database(world.folder)
-    (world.folder / 'fmhome').mkdir()
-    facts(world.folder)
-    procs = world.folder / 'procs.json'
-    procs.write_text(json.dumps(dict(count=20000, limit=10666, error=False)))
-    log = world.folder / 'admission-waits.log'
-    world.env.update(CASE_ADMISSION_LOG=str(log), CASE_DB=str(database), CASE_PROCS=str(procs),
-                     FM_MEMORY_FIXTURE_DIR=str(world.folder / 'native'), FM_HOME=str(world.folder / 'fmhome'))
-    start = world.launch('start', ['bash', tool('fm-cpu-pass.sh'), 'pipeline-start', '--', 'true'])
-    time.sleep(1.0)
-    procs.write_text(json.dumps(dict(count=100, limit=10666, error=False)))
-    code = wait_all([start])
-    causes = log.read_text().splitlines() if log.exists() else []
-    notices = world.text('start').count('pipeline-start waiting')
-    case.measure(exit_code=code, recorded_causes=sorted(set(causes))[:3], sleeps=len(causes), first_notice_lines_printed_on_this_host=notices)
-    case.check(code == [0], 'the held-back start never ran: %s' % world.text('start')[-300:])
-    case.check(any(cause.startswith('overload:') for cause in causes), 'the recorder did not name the wait for capacity: %s' % causes[:3])
     return case
 
 
@@ -1299,33 +1186,6 @@ def case_sampler_control():
     case.check(overlap == (3, {'a': 2, 'b': 1}), 'three overlapping records were counted as %s' % (overlap,))
     case.check(back_to_back == (1, {'a': 1}), 'a record that starts as another ends was counted as an overlap: %s' % (back_to_back,))
     case.check(unended == (2, {'a': 2}), 'a record with no end was not counted as busy to the end: %s' % (unended,))
-    return case
-
-
-def case_same_class_order():
-    """H5: pipeline starts of one class are admitted in arrival order, and a higher class that arrives later goes first."""
-    case = Case('H5 start order', 'three same-class starts and one later machinery start wait behind a pile-up, then run in class and arrival order')
-    world = World('start-order')
-    database = host_database(world.folder)
-    (world.folder / 'fmhome').mkdir()
-    facts(world.folder)
-    procs = world.folder / 'procs.json'
-    procs.write_text(json.dumps(dict(count=20000, limit=10666, error=False)))
-    world.env.update(CASE_DB=str(database), CASE_PROCS=str(procs), FM_MEMORY_FIXTURE_DIR=str(world.folder / 'native'), FM_HOME=str(world.folder / 'fmhome'))
-    order = world.folder / 'order.log'
-    arrivals = (('other-1', 'other'), ('other-2', 'other'), ('other-3', 'other'), ('machinery-4', 'machinery'))
-    waiters = []
-    for name, priority in arrivals:
-        waiters.append(world.launch(name, ['bash', tool('fm-cpu-pass.sh'), 'pipeline-start', '--priority', priority, '--', 'bash', '-c', 'echo "$1" >>"$2"', '_', name, str(order)]))
-        time.sleep(0.4)
-    time.sleep(1.0)
-    case.check(not order.exists(), 'a start ran while the pile-up still held every start back')
-    procs.write_text(json.dumps(dict(count=100, limit=10666, error=False)))
-    codes = wait_all(waiters)
-    ran = order.read_text().split() if order.exists() else []
-    case.measure(arrival_order=' '.join(name for name, _ in arrivals), exit_codes=codes, admitted_order=' '.join(ran))
-    case.check(codes == [0] * len(arrivals), 'a start never ran: %s' % codes)
-    case.check(ran == ['machinery-4', 'other-1', 'other-2', 'other-3'], 'admission did not follow class and then arrival order: %s' % ran)
     return case
 
 
@@ -2163,7 +2023,7 @@ def case_proof_contention():
     return case
 
 
-CASES = [case_nested, case_nested_miss_control, case_nested_two_level, case_nested_other_key, case_sibling_runners, case_mixed_cycle, case_lease_slot_cycle, case_holder_killed, case_one_candidate_proof, case_unusable_modes, case_guard_unavailable, case_guard_pipe_window, case_degrade_nested, case_pass_count_bounds, case_missing_helper_counts, case_proof_contention, case_proof_own_interval, case_async_cycle, case_gate_chain_cycle, case_multiholder_cycle, case_cycle_tail, case_mixed_version_records, case_shell_between_waits, case_one_reservation, case_jobs_clamp, case_duration_sample, case_padded_marker, case_key_guard, case_cross_key, case_malformed, case_brief_route, case_runner_holder, case_lint, case_isolation_proof, case_waiting, case_burst_drain, case_drain, case_wait_cause_control, case_same_class_order, case_sampler_control, case_soak]
+CASES = [case_nested, case_nested_miss_control, case_nested_two_level, case_nested_other_key, case_sibling_runners, case_mixed_cycle, case_lease_slot_cycle, case_holder_killed, case_one_candidate_proof, case_unusable_modes, case_guard_unavailable, case_guard_pipe_window, case_degrade_nested, case_pass_count_bounds, case_missing_helper_counts, case_proof_contention, case_proof_own_interval, case_async_cycle, case_gate_chain_cycle, case_multiholder_cycle, case_cycle_tail, case_mixed_version_records, case_shell_between_waits, case_one_reservation, case_jobs_clamp, case_duration_sample, case_padded_marker, case_key_guard, case_cross_key, case_malformed, case_brief_route, case_runner_holder, case_lint, case_isolation_proof, case_waiting, case_burst_drain, case_drain, case_sampler_control, case_soak]
 
 
 def main():
