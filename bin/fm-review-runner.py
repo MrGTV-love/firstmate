@@ -149,6 +149,8 @@ def same_path(a, b):
 
 class Claude:
     load = "load the assess-done-and-grade skill with your Skill tool"
+    skill_root = ".claude/skills"
+    loads_file = False
 
     def __init__(self, home, run_dir):
         self.home = home
@@ -167,7 +169,7 @@ class Claude:
                  "--session-id", self.session, "--setting-sources", "project,local", "--tools", tools,
                  "--allowed-tools", tools, "--output-format", "text"], clean_env())
 
-    def record(self):
+    def record(self, output=""):
         root = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude") / "projects"
         found = sorted(root.glob(f"*/{self.session}.jsonl"))
         return found[0] if len(found) == 1 else None
@@ -203,6 +205,8 @@ class Claude:
 
 class Omp:
     load = f"read skill://{SKILL}"
+    skill_root = ".claude/skills"
+    loads_file = True
 
     def __init__(self, home, run_dir):
         self.sessions = run_dir / "sessions"
@@ -222,7 +226,7 @@ class Omp:
                  "--auto-approve", "--skills", SKILL, "--tools", "read,bash,write,edit,grep,glob", prompt],
                 {**clean_env(), "OMP_SKIP_SETUP": "1"})
 
-    def record(self):
+    def record(self, output=""):
         found = sorted(self.sessions.glob("*.jsonl"))
         return found[0] if len(found) == 1 else None
 
@@ -249,7 +253,182 @@ class Omp:
                              for m in (e.get("message") or {} for e in entries) if m.get("role") == "assistant")
 
 
-HARNESSES = {"claude": Claude, "omp": Omp}
+class Agy:
+    load = f"read .agents/skills/{SKILL}/SKILL.md with your read_file tool"
+    skill_root = ".agents/skills"
+    loads_file = True
+
+    def __init__(self, home, run_dir):
+        self.home = home
+
+    def command(self, scratch, model, effort, prompt):
+        effort_args = ["--effort", effort] if effort in ("low", "medium", "high") else []
+        env = clean_env()
+        if os.environ.get("AGY_APP_DATA_DIR"):
+            env["AGY_APP_DATA_DIR"] = os.environ["AGY_APP_DATA_DIR"]
+        return (["agy", "-p", prompt, "--model", model, *effort_args,
+                 "--output-format", "json", "--dangerously-skip-permissions", "--disable-slash-commands"],
+                env)
+
+    def record(self, output=""):
+        conv_id = None
+        for line in reversed(output.splitlines()):
+            line = line.strip()
+            if not line.startswith("{"):
+                continue
+            try:
+                obj = json.loads(line)
+            except ValueError:
+                continue
+            cid = obj.get("conversation_id") if isinstance(obj, dict) else None
+            if isinstance(cid, str) and re.fullmatch(r"[A-Za-z0-9._-]+", cid):
+                conv_id = cid
+                break
+        if not conv_id:
+            return None
+        root = Path(os.environ.get("AGY_APP_DATA_DIR") or (Path.home() / ".gemini" / "antigravity-cli")) / "brain"
+        candidate = root / conv_id / ".system_generated" / "logs" / "transcript.jsonl"
+        return candidate if candidate.is_file() else None
+
+    @staticmethod
+    def loads(entries):
+        """Every SKILL.md the transcript shows read_file loading without error."""
+        by_step = {e.get("step_index"): e for e in entries if isinstance(e.get("step_index"), int)}
+        paths = []
+        for entry in entries:
+            if entry.get("type") != "PLANNER_RESPONSE" or entry.get("source") != "MODEL":
+                continue
+            tool_calls = entry.get("tool_calls")
+            if not isinstance(tool_calls, list):
+                continue
+            base_step = entry.get("step_index")
+            for idx, tc in enumerate(tool_calls):
+                if not isinstance(tc, dict) or tc.get("name") != "read_file":
+                    continue
+                raw_path = (tc.get("args") or {}).get("Path")
+                if not isinstance(raw_path, str) or not raw_path.strip():
+                    continue
+                path = raw_path
+                if path.startswith('"') and path.endswith('"'):
+                    try:
+                        decoded = json.loads(path)
+                        if isinstance(decoded, str):
+                            path = decoded
+                    except ValueError:
+                        pass
+                if Path(path).name != "SKILL.md" or Path(path).parent.name != SKILL:
+                    continue
+                if isinstance(base_step, int):
+                    result = by_step.get(base_step + 1 + idx)
+                    if not isinstance(result, dict) or result.get("type") != "GENERIC" or result.get("error"):
+                        continue
+                paths.append(path)
+        return paths
+
+    @staticmethod
+    def served(entries):
+        return served_models(served_name(e.get("model")) for e in entries
+                             if e.get("type") == "PLANNER_RESPONSE" and e.get("source") == "MODEL")
+
+
+class Dsh:
+    load = f"read .claude/skills/{SKILL}/SKILL.md"
+    skill_root = ".claude/skills"
+    loads_file = True
+
+    def __init__(self, home, run_dir):
+        self.sessions = run_dir / "sessions"
+        self.sessions.mkdir(mode=0o700)
+        self.patch = run_dir / "dsh-review-patch.yml"
+
+    def command(self, scratch, model, effort, prompt):
+        bare = model.split("/", 1)[1] if model.lower().startswith("deepseek/") else model
+        patch_doc = [
+            {"id": "agent-default-model", "config": {"provider": "deepseek-official", "model": bare}},
+            {"id": "session-persistence-jsonl", "config": {"compression": "none", "root": str(self.sessions)}},
+            {"id": "tool-subagent", "disabled": True},
+            {"id": "tool-subagent-control", "disabled": True},
+            {"id": "tool-subagent-list-agents", "disabled": True},
+        ]
+        self.patch.write_text(json.dumps(patch_doc) + "\n", encoding="utf-8")
+        env = {**clean_env(), "DSH_PERMISSION_MODE": "danger-full-access", "DSH_TUI_NO_LAUNCHPAD": "1"}
+        for key in ("DEEPSEEK_API_KEY", "DSH_HOME"):
+            if os.environ.get(key):
+                env[key] = os.environ[key]
+        return (["dsh", "--profile", "headless", "--patch", str(self.patch), prompt], env)
+
+    def record(self, output=""):
+        found = sorted(self.sessions.glob("**/session.v*.jsonl"))
+        return found[0] if len(found) == 1 else None
+
+    @staticmethod
+    def loads(entries):
+        """Every SKILL.md the dsh session log shows read or loaded by skill without error."""
+        calls = {}
+        for entry in entries:
+            if entry.get("type") != "tool/call":
+                continue
+            data = entry.get("data") or {}
+            cid = data.get("callId")
+            name = data.get("name")
+            raw_args = data.get("arguments")
+            if isinstance(raw_args, str):
+                try:
+                    args = json.loads(raw_args)
+                except ValueError:
+                    args = {}
+            elif isinstance(raw_args, dict):
+                args = raw_args
+            else:
+                args = {}
+            if not cid or not isinstance(args, dict):
+                continue
+            if name == "read":
+                fpath = str(args.get("file_path") or args.get("path") or "")
+                if Path(fpath).name == "SKILL.md" and Path(fpath).parent.name == SKILL:
+                    calls[cid] = fpath
+            elif name == "skill":
+                sname = str(args.get("skill") or args.get("name") or "")
+                if sname.split(":")[-1] == SKILL:
+                    calls[cid] = ""
+        paths = []
+        for entry in entries:
+            if entry.get("type") != "tool/result":
+                continue
+            data = entry.get("data") or {}
+            msg = data.get("message") or {}
+            cid = data.get("toolCallId") or msg.get("toolCallId") or (msg.get("source") or {}).get("callId")
+            if cid not in calls or data.get("isError") or msg.get("isError"):
+                continue
+            resolved = calls[cid]
+            content = msg.get("content")
+            texts = [content] if isinstance(content, str) else [
+                b.get("text", "") for b in (content or []) if isinstance(b, dict)
+            ]
+            for text in texts:
+                match = re.search(r"<path>([^<\n]+)</path>", text)
+                if match:
+                    resolved = match.group(1).strip()
+                    break
+            if resolved:
+                paths.append(resolved)
+        return paths
+
+    @staticmethod
+    def served(entries):
+        names = []
+        for entry in entries:
+            if entry.get("type") != "assistant/message":
+                continue
+            src = ((entry.get("data") or {}).get("message") or {}).get("source") or {}
+            provider = src.get("provider")
+            if provider == "deepseek-official":
+                provider = "deepseek"
+            names.append(served_name(src.get("model"), provider))
+        return served_models(names)
+
+
+HARNESSES = {"claude": Claude, "omp": Omp, "agy": Agy, "dsh": Dsh}
 
 
 def scratch_root():
@@ -450,19 +629,28 @@ def collect_task_evidence(review_dir, home, task):
     return collected
 
 
-def stage(review_dir, diff, head, scratch, repo_root="", home=None, worktree=""):
+def skill_files_for(skill_root):
+    return {
+        f"{skill_root}/{SKILL}/SKILL.md": REPO / "skills" / SKILL / "SKILL.md",
+        f"{skill_root}/define-done-and-grading/OPERATIONAL-BOUNDARIES.md":
+            REPO / "skills" / "define-done-and-grading" / "OPERATIONAL-BOUNDARIES.md",
+    }
+
+
+def stage(review_dir, diff, head, scratch, repo_root="", home=None, worktree="", skill_root=".claude/skills"):
     """(closure, staged, extras): write every input and the tracked skill read-only; staged maps each file to its sha256."""
     for name in ("contract.md", diff, "ci-evidence.md"):
         if not (review_dir / name).is_file():
             raise Refused(f"the review pack has no {name}")
-    for source in [*SKILL_FILES.values(), RUBRIC]:
+    sfiles = skill_files_for(skill_root)
+    for source in [*sfiles.values(), RUBRIC]:
         if not source.is_file():
             raise Refused(f"the tracked {source.relative_to(REPO)} is missing; no review runs without it")
     source_repo = resolve_source_repo(repo_root, head, worktree)
     if source_repo is None:
         raise Refused(f"cannot resolve exact-head source tree for {head} in {repo_root or worktree or '(no repo)'}")
     closure = (review_dir / "closure-diff.patch").is_file()
-    sources = {**SKILL_FILES, "review-rubric.md": RUBRIC, "contract.md": review_dir / "contract.md",
+    sources = {**sfiles, "review-rubric.md": RUBRIC, "contract.md": review_dir / "contract.md",
                "pr.diff": review_dir / diff, "ci-evidence.md": review_dir / "ci-evidence.md",
                **({"closure-diff.patch": review_dir / "closure-diff.patch"} if closure else {})}
     files = {target: source.read_bytes() for target, source in sources.items()}
@@ -559,8 +747,11 @@ def review(argv):
     try:
         scratch = run_dir / "review"
         scratch.mkdir(mode=0o700)
-        closure, staged, extras = stage(review_dir, diff, head, scratch, repo_root=repo_root, home=home, worktree=worktree)
         harness = HARNESSES[harness_name](home, run_dir)
+        closure, staged, extras = stage(
+            review_dir, diff, head, scratch, repo_root=repo_root, home=home, worktree=worktree,
+            skill_root=harness.skill_root,
+        )
         command, env = harness.command(
             scratch, model, str(entry.get("effort") or ""),
             prompt(harness, url, head, staged["contract.md"], closure,
@@ -569,7 +760,7 @@ def review(argv):
         )
         rc, output = launch(command, env, scratch)
         sys.stderr.write(output[-3000:])
-        record = harness.record()
+        record = harness.record(output)
         entries, complete = read_jsonl(record) if record else (None, False)
         if entries is not None:
             shutil.copyfile(record, review_dir / "session-record.jsonl")
@@ -581,8 +772,8 @@ def review(argv):
             print(f"fm-review-runner: no skill receipt: no session record for the read by {model}", file=sys.stderr)
             return 3
         paths = harness.loads(entries)
-        skill_dir = scratch / ".claude" / "skills" / SKILL
-        wanted = skill_dir / "SKILL.md" if harness_name == "omp" else skill_dir
+        skill_dir = scratch / harness.skill_root / SKILL
+        wanted = skill_dir / "SKILL.md" if harness.loads_file else skill_dir
         foreign = [p for p in paths if not same_path(p, wanted)]
         if not paths or foreign:
             why = (f"the record shows {SKILL} loaded from {foreign[0]}, not the staged copy" if foreign else
