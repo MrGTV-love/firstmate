@@ -1334,7 +1334,8 @@ def verify(records, rows, head, home, pr, task, base, review_only=False, plan=Fa
                            "--author-groups", json.dumps(models, separators=(",", ":")),
                            "--covered-groups", json.dumps(covered),
                            "--loosens-deny-allow-list", "no", "--widens-guard", "no",
-                           "--customer-data-billing-spend", "no", "--report", "LOCAL_READER_REPORT"])
+                           "--customer-data-billing-spend", "no", "--dod-grades-verified",
+                           "--skill-receipt-sha256", "SKILL_RECEIPT_SHA256", "--report", "LOCAL_READER_REPORT"])
 
     ship_families = {a["family"] for a in groups.get("ship", [])}
     pipeline_relief = (derived.get("no-mistakes:unknown") and derived.get("ship")

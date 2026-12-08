@@ -235,6 +235,7 @@ PY
       printf 'VERDICT: PASS head=%s\nOpenAI read of the Claude pipeline commits.\n' "$head" > "$case_dir/alias-report.md"
       command=${command//OUTSIDE_FAMILY_MODEL/gpt-5.1-codex}
       command=${command//LOCAL_READER_REPORT/$case_dir/alias-report.md}
+      command=${command//SKILL_RECEIPT_SHA256/1111111111111111111111111111111111111111111111111111111111111111}
       eval "$command" > "$case_dir/alias-record.out" 2>&1 || fail "the printed recording command failed: $(cat "$case_dir/alias-record.out")"
       rc=0
       run_pr_merge "$case_dir" task-x1 "$url" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
