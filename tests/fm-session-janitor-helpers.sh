@@ -10,6 +10,20 @@ unset FM_HOME NM_HOME
 # shellcheck source=bin/fm-backend.sh
 . "$ROOT/bin/fm-backend.sh"
 
+# Cases source these libraries afresh in their own subshells through these
+# loaders. ShellCheck inlines a library's whole source closure at every source
+# site it follows, so one site per library keeps each test root's analysis to
+# one copy instead of one per case.
+j_source_idle_reap_lib() {  # [bin-dir]
+  # shellcheck source=bin/fm-idle-reap-lib.sh
+  . "${1:-$ROOT/bin}/fm-idle-reap-lib.sh"
+}
+
+j_source_janitor_lib() {
+  # shellcheck source=bin/fm-session-janitor-lib.sh
+  . "$ROOT/bin/fm-session-janitor-lib.sh"
+}
+
 j_assert_line() {  # <exact-line> <file> <msg>
   grep -qxF -- "$1" "$2" 2>/dev/null || fail "$3"
 }

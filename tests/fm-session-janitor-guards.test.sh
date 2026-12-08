@@ -193,16 +193,16 @@ test_treehouse_get_pane_stays_open_while_a_plain_shell_pane_closes() {
   assert_absent "$plain/hstate/closed" "the supervision branch must not close a pane"
   out=$(PATH="$backed/hbin:$PATH" FM_HOME="$backed" FM_STATE_OVERRIDE="$backed/state" FM_DATA_OVERRIDE="$backed/data" \
     "$REAP" scan) || fail "scan of a treehouse get pane failed: $out"
-  j_expect_class "$out" t-pool awaiting-merge "a stopped treehouse get worker stays eligible for landed cleanup"
+  j_expect_class "$out" t-pool active "a pane with a non-shell treehouse get child is no longer treated as agent-gone"
   out=$(PATH="$plain/hbin:$PATH" FM_HOME="$plain" FM_STATE_OVERRIDE="$plain/state" FM_DATA_OVERRIDE="$plain/data" \
     "$REAP" reap) || fail "reap of a plain shell pane failed: $out"
   j_expect_class "$out" t-plain janitor-pane-closed "plain shell pane closed"
   out=$(PATH="$backed/hbin:$PATH" FM_HOME="$backed" FM_STATE_OVERRIDE="$backed/state" FM_DATA_OVERRIDE="$backed/data" \
     "$REAP" reap) || fail "reap of a treehouse get pane failed: $out"
-  assert_absent "$backed/hstate/closed" "a treehouse get-backed pane must stay open"
+  assert_absent "$backed/hstate/closed" "a pane with a non-shell treehouse get child must stay open"
   j_assert_line "stage=exited" "$backed/state/t-pool.janitor-exit" "receipt stays exited"
-  kill -0 "$sub" 2>/dev/null || fail "the treehouse get subshell must survive the sweep"
-  pass "Stage 2 keeps a treehouse get-backed Herdr pane open and closes a plain shell pane"
+  kill -0 "$sub" 2>/dev/null || fail "the child subshell must survive the sweep"
+  pass "Stage 2 rejects a treehouse get pane as non-shell-only and closes a plain shell pane"
 }
 
 test_ci_running_marker_or_step_keeps_both_stages() {
@@ -233,8 +233,8 @@ test_ci_running_marker_or_step_keeps_both_stages() {
       standard) steps='[{"step":"ci","status":"completed","last_activity":"CI checks passed"}]' ;;
     esac
     for stage in exit close-pane; do
-      id=t-run
-      [ "$stage" = exit ] || id=t-ci
+      id='t-run'
+      [ "$stage" = exit ] || id='t-ci'
       proj="$home/projects/p-run" wt="$home/wt-p-run-b-run"
       [ "$id" = t-run ] || { proj="$home/projects/p-t-ci"; wt="$home/wt-p-t-ci-b-t-ci"; }
       rm -f "$db"
@@ -246,8 +246,7 @@ test_ci_running_marker_or_step_keeps_both_stages() {
         "https://github.com/acme/w/pull/1" "$steps"
       out=$(
         export HOME="$home" FM_HOME="$home" PATH="$home/hbin:$PATH"
-        # shellcheck source=bin/fm-idle-reap-lib.sh
-        . "$ROOT/bin/fm-idle-reap-lib.sh"
+        j_source_idle_reap_lib
         fm_janitor_classify "$home" "$home/state" "$home/data" "$id" "$stage"
         printf '%s|%s' "$JANITOR_CLASS" "$JANITOR_REASON"
       )
@@ -373,8 +372,7 @@ SH
   for mode in ok failed nameless; do
     rc=0
     (
-      # shellcheck source=bin/fm-session-janitor-lib.sh
-      . "$ROOT/bin/fm-session-janitor-lib.sh"
+      j_source_janitor_lib
       PATH="$home/lbin:$PATH" STUB_PID=$spid STUB_TTY=$tty STUB_MODE=$mode fm_janitor_shell_awaits_tty "$spid"
     ) || rc=$?
     case "$mode" in
@@ -389,9 +387,8 @@ test_loading_janitor_preserves_lease_bookkeeping() {
   (
     # shellcheck source=bin/fm-lease-lib.sh
     . "$ROOT/bin/fm-lease-lib.sh"
-    FM_LEASE_GUARD_LOCK=held-by-caller
-    # shellcheck source=bin/fm-session-janitor-lib.sh
-    . "$ROOT/bin/fm-session-janitor-lib.sh"
+    FM_LEASE_GUARD_LOCK='held-by-caller'
+    j_source_janitor_lib
     [ "$FM_LEASE_GUARD_LOCK" = held-by-caller ]
   ) || fail "loading the janitor library dropped the caller's held lease lock"
   pass "loading the janitor library preserves the caller's lease bookkeeping"
@@ -562,14 +559,12 @@ test_dotted_task_id_is_released_through_its_pane_id() {
   j_assert_line "window=fmdot:fm-fix.1" "$home/state/fix.1.janitor-exit" "receipt keeps the recorded window"
   (
     export PATH="$J_TMUX_SHIM:$PATH"
-    # shellcheck source=bin/fm-session-janitor-lib.sh
-    . "$ROOT/bin/fm-session-janitor-lib.sh"
+    j_source_janitor_lib
     fm_janitor_endpoint_agent_gone tmux "fmdot:fm-fix.1" "$home/state/fix.1.meta"
   ) || fail "the dotted retained window must read as agent-gone"
   (
     export PATH="$J_TMUX_SHIM:$PATH"
-    # shellcheck source=bin/fm-idle-reap-lib.sh
-    . "$ROOT/bin/fm-idle-reap-lib.sh"
+    j_source_idle_reap_lib
     fm_idle_reap_janitor_exited "$home/state" fix.1
   ) || fail "the released dotted task must read as janitor-exited"
   pass "a dotted task ID is released through its verified pane ID"
@@ -704,8 +699,7 @@ test_tmux_delivery_reproves_the_bound_pane_before_text_and_enter() {
   # shellcheck disable=SC2034 # The janitor binding is read by the sourced tmux library.
   out=$(
     export PATH="$J_TMUX_SHIM:$PATH"
-    # shellcheck source=bin/fm-session-janitor-lib.sh
-    . "$ROOT/bin/fm-session-janitor-lib.sh"
+    j_source_janitor_lib
     fm_backend_source tmux
     lone=$(fm_janitor_tmux_task_pane fmdl:fm-t-dl sg-t-dl "$home/state/t-dl.meta") || exit 1
     pane=${lone%% *} pid=${lone#* }
@@ -743,8 +737,7 @@ test_omp_tmux_attribution_requires_the_active_task_session() {
   printf '{}\n' > "$home/other.jsonl"
   (
     export PATH="$J_TMUX_SHIM:$PATH"
-    # shellcheck source=bin/fm-session-janitor-lib.sh
-    . "$ROOT/bin/fm-session-janitor-lib.sh"
+    j_source_janitor_lib
     lone=$(fm_janitor_tmux_lone_pane fmomp:fm-t-omp) || exit 10
     apid=$(ps -axo pid=,ppid= | awk -v p="${lone#* }" '$2 == p { print $1 }')
     record() {  # <current-session-file>
@@ -775,8 +768,7 @@ test_herdr_sigkill_escalation_requires_the_close_proof_again() {
   # shellcheck disable=SC2329 # The sourced kill path invokes these overrides.
   (
     export PATH="$home/hbin:$PATH"
-    # shellcheck source=bin/fm-session-janitor-lib.sh
-    . "$ROOT/bin/fm-session-janitor-lib.sh"
+    j_source_janitor_lib
     fm_backend_source herdr
     fm_backend_herdr_projection_focus_snapshot() { printf 'ws-0\ttab-0'; }
     fm_backend_herdr_projection_focus_restore() { :; }
@@ -855,8 +847,7 @@ SH
   printf 'window=fm:fm-t-inv\n' > "$home/state/t-inv.meta"
   out=$(
     export PATH="$home/tbin:$PATH"
-    # shellcheck source=bin/fm-session-janitor-lib.sh
-    . "$ROOT/bin/fm-session-janitor-lib.sh"
+    j_source_janitor_lib
     printf 'ok=%s\n' "$(fm_mp_pane_pid "$home/state/t-inv.meta")"
     printf 'failed=%s;\n' "$(STUB_RC=1 fm_mp_pane_pid "$home/state/t-inv.meta")"
   )

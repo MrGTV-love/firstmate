@@ -366,7 +366,7 @@ if [ "\${1:-}" = -I ] && [ "\${2:-}" = - ] && [ -f "$case_dir/record-reader-mode
     burn)
       rm -f "$case_dir/record-reader-mode"
       end=\$((SECONDS + 13))
-      while [ "\$SECONDS" -lt "\$end" ]; do :; done ;;
+      while [ "\$SECONDS" -lt "\$end" ]; do :; done ;;  # fixed-wait: pacing - a CPU burn that makes the record read slow but working, not a wait
   esac
 fi
 exec "$real_python" "\$@"
@@ -436,7 +436,7 @@ test_pipeline_input_locked_record_read_is_unknown() {
 if [ "\${1:-}" = -I ] && [ "\${2:-}" = - ]; then
   exec "$real_python" -I -c 'import sqlite3, sys
 connect = sqlite3.connect
-sqlite3.connect = lambda *args, **kwargs: connect(*args, **dict(kwargs, timeout=0.2))
+sqlite3.connect = lambda *args, **kwargs: connect(*args, **dict(kwargs, timeout=0.2))  # fixed-wait: product-timeout - shortens the SQLite busy wait of the reader, whose give-up is under test
 exec(compile(sys.stdin.read(), "<stdin>", "exec"), {"__name__": "__main__"})' "\${@:3}"
 fi
 exec "$real_python" "\$@"

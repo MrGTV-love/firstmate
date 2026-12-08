@@ -215,7 +215,8 @@ test_secondmate_home_teardown_shows_report_diagnostics() {
 }
 
 # A secondmate-home ship teardown whose completion-gate read at the report step
-# goes silent does not know whether the child's done: is accepted. That is a
+# (the no-mistakes custody read a Gerrit ship's acceptance makes) goes silent
+# does not know whether the child's done: is accepted. That is a
 # retry (exit 75, the status the sweeps retry without a refusal memo), never the
 # undeliverable-channel refusal: every record stays and nothing is delivered.
 test_secondmate_home_teardown_unknown_acceptance_is_a_retry() {
@@ -229,7 +230,7 @@ test_secondmate_home_teardown_unknown_acceptance_is_a_retry() {
   wt_commit "$case_dir" "merged work"
   wt_head=$(git -C "$case_dir/wt" rev-parse HEAD)
   git -C "$case_dir/project" update-ref refs/heads/main "$wt_head"
-  printf 'done: PR https://github.com/example/repo/pull/9 checks green\n' > "$case_dir/state/task-x1.status"
+  printf 'done: PR https://gerrit.example.test/c/proj/+/9 checks green\n' > "$case_dir/state/task-x1.status"
   rc=0
   FM_HOME="$case_dir/home" FM_FAKE_NM_GATE_HANG=1 FM_DOD_NM_STALL_SECS=2 \
     run_teardown "$case_dir" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
@@ -328,9 +329,7 @@ SH
     fm_lock_release "$LOCK"
   ' &
   holder_pid=$!
-  local waited=0
-  while [ ! -e "$ready" ] && [ "$waited" -lt 50 ]; do sleep 0.1; waited=$((waited + 1)); done
-  [ -e "$ready" ] || fail "herdr-orphan-refusal: the contending lock holder never started"
+  fm_test_wait_until --while-alive "$holder_pid" -- test -e "$ready" || fail "herdr-orphan-refusal: the contending lock holder never started"
 
   rc=0
   FM_FAKE_HERDR_LOG="$log" FM_FAKE_HERDR_CLOSED="$closed" \
@@ -1639,9 +1638,7 @@ test_process_identity_is_recorded_before_term_and_kill() {
 PERL
   )" "$journal" "$case_dir/term-observed" "$case_dir/ready"
   pid=$TEARDOWN_FIXTURE_PID
-  local i=0
-  while [ ! -e "$case_dir/ready" ] && [ "$i" -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
-  [ -e "$case_dir/ready" ] || { teardown_fixture_stop "$pid"; fail "durable-process-identity: process not ready"; }
+  fm_test_wait_until --while-alive "$pid" -- test -e "$case_dir/ready" || { teardown_fixture_stop "$pid"; fail "durable-process-identity: process not ready"; }
   expected_start=$(LC_ALL=C ps -p "$pid" -o lstart=)
   expected_cwd=$(cd "$case_dir/wt" && pwd -P)
   rc=0
@@ -2002,9 +1999,7 @@ PERL
         )" "$case_dir/ready" "$case_dir/finite-exit" "$journal" "$case_dir/term-observed"
         pid=$TEARDOWN_FIXTURE_PID
         birth=$(teardown_fixture_birth "$pid") || fail "audit-collection: missing target birth"
-        i=0
-        while [ ! -f "$case_dir/ready" ] && [ "$i" -lt 1000 ]; do sleep 0.01; i=$((i + 1)); done
-        [ -f "$case_dir/ready" ] || fail "audit-collection: finite process not ready"
+        fm_test_wait_until --while-alive "$pid" -- test -f "$case_dir/ready" || fail "audit-collection: finite process not ready"
         teardown_fixture_start "$case_dir/unrelated" KILL sleep 300
         other_pid=$TEARDOWN_FIXTURE_PID
         other_birth=$(teardown_fixture_birth "$other_pid") || fail "audit-collection: missing unrelated birth"
@@ -2051,12 +2046,9 @@ if [ "$boundary" -eq 1 ]; then
     uncertain-live-failure) : > "$FM_AUDIT_CASE/lstart-failed"; exit 1 ;;
     exit)
       : > "$FM_AUDIT_CASE/finite-exit"
-      for ((i=0; i<1000; i++)); do
-        state=$("$REAL_PS_FOR_TEST" -p "$FM_AUDIT_TARGET" -o stat= 2>/dev/null) || break
-        [ -n "$state" ] || break
+      while state=$("$REAL_PS_FOR_TEST" -p "$FM_AUDIT_TARGET" -o stat= 2>/dev/null) && [ -n "$state" ]; do
         sleep 0.01
       done
-      [ "$i" -lt 1000 ] || exit 79
       printf 'exited\n' >> "$FM_AUDIT_CASE/exit-confirmed"
       ;;
   esac

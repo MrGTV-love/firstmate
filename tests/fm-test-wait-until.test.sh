@@ -39,12 +39,13 @@ for dilation in 1 5; do
   python3 -c '
 import pathlib, sys, time
 journal, result = map(pathlib.Path, sys.argv[1:3])
-for step in range(20):
+for step in range(20):  # fixed-wait: pacing - the publisher writes 20 journal steps; the count does not decide pass/fail
     time.sleep(0.1 * int(sys.argv[3]))
     journal.write_text(str(step))
 result.write_text("published")
 ' "$journal" "$result" "$dilation" &
   publisher=$!
+  # fixed-wait: product-timeout - the helper under test: progress must carry a 5x-slowed publisher past this short inactivity interval
   fm_test_wait_until --while-alive "$publisher" --progress-file "$journal" --inactivity 5 -- test -s "$result" \
     || fail "${dilation}x healthy publisher was rejected while making progress"
   wait "$publisher" || fail "publisher failed"
@@ -59,12 +60,13 @@ result="$TMP_ROOT/detached.result"
 python3 -c '
 import pathlib, sys, time
 journal, result = map(pathlib.Path, sys.argv[1:])
-for step in range(20):
+for step in range(20):  # fixed-wait: pacing - the publisher writes 20 journal steps; the count does not decide pass/fail
     time.sleep(0.2)
     journal.write_text(str(step))
 result.write_text("detached")
 ' "$journal" "$result" &
 publisher=$!
+# fixed-wait: product-timeout - the helper under test: progress must carry a detached publisher past this short inactivity interval
 fm_test_wait_until --progress-file "$journal" --inactivity 2 -- test -s "$result" \
   || fail "file progress did not preserve the detached publication"
 wait "$publisher" || fail "detached publisher failed"
@@ -80,7 +82,7 @@ while True:
 ' &
 busy=$!
 rc=0
-fm_test_wait_until --while-alive "$busy" --inactivity 0.3 -- false 2> "$TMP_ROOT/busy.err" || rc=$?
+fm_test_wait_until --while-alive "$busy" --inactivity 0.3 -- false 2> "$TMP_ROOT/busy.err" || rc=$?  # fixed-wait: product-timeout - failure fixture: a short inactivity proves CPU-only activity is judged silent
 kill "$busy"
 wait "$busy" 2>/dev/null || true
 [ "$rc" -eq 1 ] || fail "CPU activity without an observable outcome kept the wait alive (rc=$rc)"
@@ -139,6 +141,7 @@ for dilation in 1 5; do
   sleep "$((30 * dilation))" &
   stalled=$!
   rc=0
+  # fixed-wait: product-timeout - failure fixture: a short inactivity proves the helper rejects a silent live peer
   fm_test_wait_until --while-alive "$stalled" --inactivity 0.3 -- false \
     2> "$TMP_ROOT/stall-$dilation.err" || rc=$?
   [ "$rc" -eq 1 ] || fail "${dilation}x stalled peer was not rejected (rc=$rc)"
@@ -150,6 +153,7 @@ for dilation in 1 5; do
 done
 
 rc=0
+# fixed-wait: product-timeout - failure fixture: a short inactivity proves the helper rejects a silent detached publisher
 fm_test_wait_until --progress-file "$TMP_ROOT/never-published" --inactivity 0.3 -- false \
   2> "$TMP_ROOT/file-stall.err" || rc=$?
 [ "$rc" -eq 1 ] || fail "a silent detached publisher was not rejected"
@@ -251,8 +255,8 @@ time.sleep(1)
 result.write_text("observed")
 ' "$observed" "$result" &
 publisher=$!
-PATH="$fakebin:$PATH" FM_PROC_ROOT_OVERRIDE="$TMP_ROOT/absent-proc" \
-  fm_test_wait_until --while-alive "$publisher" --inactivity 0.1 -- note_probe "$observed" "$result" \
+# fixed-wait: product-timeout - a deliberately short inactivity proves unavailable CPU telemetry is retried, not judged a stall
+PATH="$fakebin:$PATH" FM_PROC_ROOT_OVERRIDE="$TMP_ROOT/absent-proc" fm_test_wait_until --while-alive "$publisher" --inactivity 0.1 -- note_probe "$observed" "$result" \
   2> "$TMP_ROOT/blind.err" || fail "missing CPU telemetry became a stall verdict"
 wait "$publisher" || fail "blind publisher failed"
 assert_grep 'cpu_telemetry_unavailable:' "$TMP_ROOT/blind.err" "CPU read failure was not exercised"

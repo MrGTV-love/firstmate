@@ -6,7 +6,7 @@ workspace ordering. It accepts only an exact workspace id and a non-negative
 insert index, sends only the non-destructive ``workspace.move`` method, and
 prints the verified JSON response.
 
-Wire protocol verified against Herdr 0.7.4, protocol 16:
+Wire protocol (protocol 16; see docs/verification/runtime-backends.md):
 
   request:  {"id":"fm-workspace-move","method":"workspace.move",
              "params":{"workspace_id":W,"insert_index":N}}\n

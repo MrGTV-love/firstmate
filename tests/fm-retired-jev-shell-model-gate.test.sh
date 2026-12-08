@@ -53,8 +53,7 @@ REQUESTS="$TMP_ROOT/requests.log"
 node "$TMP_ROOT/fake.mjs" "$REQUESTS" "$TMP_ROOT/port" &
 FAKE_PID=$!
 trap 'kill "$FAKE_PID" 2>/dev/null; fm_test_cleanup' EXIT
-for _ in $(seq 1 100); do [ -s "$TMP_ROOT/port" ] && break; sleep 0.05; done
-[ -s "$TMP_ROOT/port" ] || fail "fake TypeSafe endpoint did not start"
+fm_test_wait_until --while-alive "$FAKE_PID" -- test -s "$TMP_ROOT/port" || fail "fake TypeSafe endpoint did not start"
 FM_JEV_GUARD_BASE_URL="http://127.0.0.1:$(cat "$TMP_ROOT/port")/v1/systemone"
 export FM_JEV_GUARD_BASE_URL
 

@@ -21,6 +21,7 @@
 # fixture performs real CPU work before returning a complete row/inventory,
 # while the stalled fixture stays silent and consumes no CPU.
 set -u
+unset FM_TASKS_AXI_BIN
 
 # shellcheck source=tests/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -114,7 +115,7 @@ if [ "${1:-}" = show ] || [ "${1:-}" = list ]; then
   python3 - <<'PY'
 import time
 until = time.monotonic() + 4
-while time.monotonic() < until:
+while time.monotonic() < until:  # fixed-wait: pacing - the fake reader burns CPU for 4 s so CPU counts as progress
     sum(i*i for i in range(1000))
 PY
   # A short completion phase after reaping must not erase the worker's last

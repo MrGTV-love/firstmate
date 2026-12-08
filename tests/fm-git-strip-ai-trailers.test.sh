@@ -422,22 +422,24 @@ SH
     bash) shell_command="'$shell_path' --noprofile --rcfile '$dir/rc' -i" ;;
     ksh) shell_command="'$shell_path' -i" ;;
   esac
-  # The real `treehouse` is a native program whose `get` opens a child shell in the copy, so the kernel names the launcher
-  # `treehouse` and the slot rules can tell the shell this spawn opened from any other process in the copy. The fake runs
-  # its body under a renamed copy of bash and keeps that child shell under it.
-  mkdir -p "$dir/launcher"
-  cp /bin/bash "$dir/launcher/treehouse" || fail "cannot copy bash for the treehouse launcher"
-  [ "$(uname)" != Darwin ] || codesign -f -s - "$dir/launcher/treehouse" >/dev/null 2>&1 || true
-  # shellcheck disable=SC2016 # $? and $status expand in the launcher, not here.
-  printf 'cd %q || exit 1\n%s\nstatus=$?\nexit "$status"\n' "$wt" "$shell_command" > "$dir/launcher/get.sh"
   # The real `treehouse pool-dir` always names the project's pool folder; the copy here is a plain worktree, so the
   # folder it names (empty) does not hold it, and the spawn may use it as an ordinary copy.
   mkdir -p "$dir/treehouse-pool"
   cat > "$fakebin/treehouse" <<SH
 #!/usr/bin/env bash
 [ "\${1:-}" != pool-dir ] || { printf '%s\n' '$dir/treehouse-pool'; exit 0; }
-[ "\${1:-}" = get ] || exit 0
-exec -a treehouse '$dir/launcher/treehouse' '$dir/launcher/get.sh'
+if [ "\${1:-}" = get ]; then
+  for a in "\$@"; do
+    case "\$a" in
+      --help|-h)
+        printf 'Usage:\n  treehouse get [flags]\nFlags:\n  --lease\n  --lease-holder string\n'
+        exit 0
+        ;;
+    esac
+  done
+  printf '%s\n' '$wt'
+fi
+exit 0
 SH
   chmod +x "$fakebin/treehouse"
   # The socket and every terminal belong to this fixture; no shared tmux
@@ -456,11 +458,7 @@ SH
   endpoint=$(fm_meta_get "$home/state/$id.meta" window)
   [ -n "$endpoint" ] || fail "initial launch recorded no endpoint: $out"
   pane=$("$real_tmux" -S "$socket" display-message -p -t "$endpoint" '#{pane_id}')
-  for n in $(seq 1 100); do
-    [ ! -f "$dir/scope" ] || break
-    sleep 0.1
-  done
-  [ -f "$dir/scope" ] || {
+  fm_test_wait_until --progress-file "$dir/scope" -- test -f "$dir/scope" || {
     "$real_tmux" -S "$socket" capture-pane -p -t "$endpoint" -S -100 >&2
     printf 'launch result: %s\n' "$out" >&2
     fail "initial launch never ran the Git probe"
@@ -477,11 +475,7 @@ SH
   rm "$dir/scope"
   out=$(TMUX='' fm_test_run_spawn "$home" "$wt" "$fakebin" "$id" --relaunch)
   expect_code 0 "$?" "same-task real tmux relaunch failed: $out"
-  for n in $(seq 1 100); do
-    [ ! -f "$dir/scope" ] || break
-    sleep 0.1
-  done
-  [ -f "$dir/scope" ] || fail "replacement launch never ran the Git probe"
+  fm_test_wait_until --progress-file "$dir/scope" -- test -f "$dir/scope" || fail "replacement launch never ran the Git probe"
   scope=$(cat "$dir/scope")
   assert_equals "$(printf 'local\t.project-hooks\ncommand\t%s' "$hooks")" "$scope" \
     "keep-ai-trailers relaunch lost the credential hooks"
@@ -500,11 +494,7 @@ SH
   rm "$dir/scope"
   out=$(TMUX='' fm_test_run_spawn "$home" "$wt" "$fakebin" "$id" --relaunch)
   expect_code 0 "$?" "operator hooks relaunch failed: $out"
-  for n in $(seq 1 100); do
-    [ ! -f "$dir/scope" ] || break
-    sleep 0.1
-  done
-  [ -f "$dir/scope" ] || fail "operator relaunch never ran the Git probe"
+  fm_test_wait_until --progress-file "$dir/scope" -- test -f "$dir/scope" || fail "operator relaunch never ran the Git probe"
   assert_contains "$(cat "$dir/scope")" $'command\t'"$home/state/other.git-hooks" \
     "relaunch removed an explicit operator hooksPath"
 
@@ -515,12 +505,8 @@ SH
     rm "$dir/scope"
     out=$(TMUX='' fm_test_run_spawn "$home" "$wt" "$fakebin" "$id" --relaunch)
     expect_code 0 "$?" "strip-enabled relaunch $n failed: $out"
-    local attempt
-    for attempt in $(seq 1 100); do
-      [ ! -f "$dir/scope" ] || break
-      sleep 0.1
-    done
-    [ -f "$dir/scope" ] || fail "strip-enabled relaunch $n never ran the Git probe after $attempt polls"
+    fm_test_wait_until --progress-file "$dir/scope" -- test -f "$dir/scope" \
+      || fail "strip-enabled relaunch $n never ran the Git probe"
     assert_equals "$(printf 'local\t.project-hooks\ncommand\t%s\ncommand\t%s' "$home/state/other.git-hooks" "$hooks")" \
       "$(cat "$dir/scope")" "strip launch lost operator routing or accumulated generated entries"
     assert_equals operator "$(cat "$dir/preserved")" "strip launch lost unrelated configuration"
@@ -530,11 +516,7 @@ SH
   rm "$dir/scope"
   out=$(TMUX='' fm_test_run_spawn "$home" "$wt" "$fakebin" "$id" --relaunch)
   expect_code 0 "$?" "allowlisted keep-ai-trailers relaunch failed: $out"
-  for n in $(seq 1 100); do
-    [ ! -f "$dir/scope" ] || break
-    sleep 0.1
-  done
-  [ -f "$dir/scope" ] || fail "allowlisted replacement never ran the Git probe"
+  fm_test_wait_until --progress-file "$dir/scope" -- test -f "$dir/scope" || fail "allowlisted replacement never ran the Git probe"
   assert_equals "$(printf 'local\t.project-hooks\ncommand\t%s' "$hooks")" "$(cat "$dir/scope")" \
     "allowlisted keep-ai-trailers worker lost the credential hooks"
   assert_equals '' "$(cat "$dir/preserved")" "allowlist leaked unrelated pane Git configuration"
@@ -543,11 +525,7 @@ SH
   assert_equals "$wt" "$(fm_meta_get "$home/state/$id.meta" worktree)" "allowlisted relaunch replaced the isolated copy"
   "$real_tmux" -S "$socket" send-keys -t "$endpoint" \
     "git config --show-scope --get-all core.hooksPath > '$dir/pane-scope.tmp'; git config --get-all fixture.preserved > '$dir/pane-preserved'; mv '$dir/pane-scope.tmp' '$dir/pane-scope'" Enter
-  for n in $(seq 1 100); do
-    [ ! -f "$dir/pane-scope" ] || break
-    sleep 0.1
-  done
-  [ -f "$dir/pane-scope" ] || fail "persistent pane never ran the Git probe"
+  fm_test_wait_until --progress-file "$dir/pane-scope" -- test -f "$dir/pane-scope" || fail "persistent pane never ran the Git probe"
   assert_equals "$(printf 'local\t.project-hooks\ncommand\t%s\ncommand\t%s' "$home/state/other.git-hooks" "$hooks")" \
     "$(cat "$dir/pane-scope")" "persistent pane lost credential hooks or operator routing"
   assert_equals operator "$(cat "$dir/pane-preserved")" "persistent pane lost unrelated Git configuration"
@@ -555,22 +533,14 @@ SH
   rm "$home/config/keep-ai-trailers" "$dir/scope"
   out=$(TMUX='' fm_test_run_spawn "$home" "$wt" "$fakebin" "$id" --relaunch)
   expect_code 0 "$?" "allowlisted strip-enabled relaunch failed: $out"
-  for n in $(seq 1 100); do
-    [ ! -f "$dir/scope" ] || break
-    sleep 0.1
-  done
-  [ -f "$dir/scope" ] || fail "allowlisted strip-enabled replacement never ran the Git probe"
+  fm_test_wait_until --progress-file "$dir/scope" -- test -f "$dir/scope" || fail "allowlisted strip-enabled replacement never ran the Git probe"
   assert_equals "$(printf 'local\t.project-hooks\ncommand\t%s' "$hooks")" \
     "$(cat "$dir/scope")" "allowlisted strip worker lost task hooks or inherited operator routing"
   assert_equals '' "$(cat "$dir/preserved")" "strip launch bypassed the environment filter"
   rm "$dir/pane-scope"
   "$real_tmux" -S "$socket" send-keys -t "$endpoint" \
     "git config --show-scope --get-all core.hooksPath > '$dir/pane-scope.tmp'; git config --get-all fixture.preserved > '$dir/pane-preserved'; mv '$dir/pane-scope.tmp' '$dir/pane-scope'" Enter
-  for n in $(seq 1 100); do
-    [ ! -f "$dir/pane-scope" ] || break
-    sleep 0.1
-  done
-  [ -f "$dir/pane-scope" ] || fail "strip-enabled persistent pane never ran the Git probe"
+  fm_test_wait_until --progress-file "$dir/pane-scope" -- test -f "$dir/pane-scope" || fail "strip-enabled persistent pane never ran the Git probe"
   assert_equals "$(printf 'local\t.project-hooks\ncommand\t%s\ncommand\t%s' "$home/state/other.git-hooks" "$hooks")" \
     "$(cat "$dir/pane-scope")" "allowlisted strip launch lost pane routing or accumulated generated entries"
   assert_equals operator "$(cat "$dir/pane-preserved")" "allowlisted strip launch lost pane Git configuration"

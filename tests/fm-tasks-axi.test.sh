@@ -47,9 +47,10 @@ make_split() {  # <name>; prints the case directory
 
 # Run the wrapper from the code root, as firstmate does.
 wrapper_from_code() {  # <case-dir> <tasks-axi args...>
-  local dir=$1
+  local dir=$1 tx_bin=${FM_TASKS_AXI_BIN:-}
   shift
-  (cd "$dir/code" && FM_HOME="$dir/home" FM_ROOT_OVERRIDE="$dir/code" "$WRAPPER" "$@")
+  [ ! -x "$dir/fakebin/tasks-axi" ] || tx_bin="$dir/fakebin/tasks-axi"
+  (cd "$dir/code" && FM_HOME="$dir/home" FM_ROOT_OVERRIDE="$dir/code" FM_TASKS_AXI_BIN="$tx_bin" "$WRAPPER" "$@")
 }
 
 # Only the shadow-backlog lines matter here; the rest of a detect-only local
@@ -525,20 +526,16 @@ SH
 }
 
 wait_mutation_fixture() {
-  local path=$1 label=$2 child=${3:-} result=${4:-} status=0 out=''
-  local deadline=$((SECONDS + ${FM_BACKLOG_ROW_TIMEOUT_SECS:-10} + ${FM_TASKS_AXI_TIMEOUT:-30} + 10))
-  while [ ! -e "$path" ]; do
-    if [ -n "$child" ] && ! kill -0 "$child" 2>/dev/null; then
-      wait "$child" || status=$?
-      [ -z "$result" ] || out=$(cat "$result")
-      fail "$label exited before its synchronization point (status $status): $out"
-    fi
-    if [ "$SECONDS" -ge "$deadline" ]; then
-      [ -z "$result" ] || out=$(cat "$result")
-      fail "$label did not reach its synchronization point within the read/mutation grace: $out"
-    fi
-    sleep 0.05
-  done
+  local path=$1 label=$2 child=${3:-} result=${4:-} status=0 out='' watch=(--progress-file "${1%/*}")
+  [ -z "$child" ] || watch=(--while-alive "$child")
+  fm_test_wait_until "${watch[@]}" -- test -e "$path" && return 0
+  if [ -n "$child" ] && ! kill -0 "$child" 2>/dev/null; then
+    wait "$child" || status=$?
+    [ -z "$result" ] || out=$(cat "$result")
+    fail "$label exited before its synchronization point (status $status): $out"
+  fi
+  [ -z "$result" ] || out=$(cat "$result")
+  fail "$label did not reach its synchronization point: $out"
 }
 
 make_mutation_wait_sleep() {

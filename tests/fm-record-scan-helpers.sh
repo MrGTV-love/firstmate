@@ -154,20 +154,15 @@ run_scan_teardown_guarded() {
   return 0
 }
 
-# wait_for_file <path> [tenths-of-a-second-bound]: polls for the file, no fixed sleep; fails at the bound.
+# wait_for_file <path>: waits for the file while its directory keeps changing.
 wait_for_file() {
-  local n=0 bound=${2:-6000}
-  while [ ! -e "$1" ]; do
-    n=$((n + 1))
-    [ "$n" -le "$bound" ] || fail "timed out waiting for $1"
-    sleep 0.1
-  done
+  fm_test_wait_until --progress-file "$(dirname "$1")" -- test -e "$1" || fail "gave up waiting for $1"
 }
 
 # wait_until_clock_passes <seconds>: returns once the wall clock has moved on by that many whole seconds.
 wait_until_clock_passes() {
   local end=$(( $(date +%s) + $1 + 1 ))
-  while [ "$(date +%s)" -lt "$end" ]; do sleep 0.2; done
+  while [ "$(date +%s)" -lt "$end" ]; do sleep 0.2; done  # fixed-wait: pacing - advances the wall clock for an age comparison; nothing here decides pass/fail
 }
 
 # project_lock_state <case-dir> [<home>]: "free" when a probe can take the shared Treehouse project lock of the case's project and

@@ -6,6 +6,7 @@
 # operator flow lives in fm-secondmate-lifecycle-e2e.test.sh; this file keeps the
 # destructive-invariant coverage that an e2e run cannot deterministically reach.
 set -u
+unset FM_TASKS_AXI_BIN
 
 # shellcheck source=tests/secondmate-helpers.sh disable=SC1091
 . "$(dirname "${BASH_SOURCE[0]}")/secondmate-helpers.sh"
@@ -2818,8 +2819,9 @@ task_set_lock_path() {  # <state-dir>
 # The holder must stay ALIVE: fm_lock_try_acquire reclaims a lock whose owning
 # pid is gone, so a lock taken in a subshell that then exits would be stolen and
 # the contention under test would never happen.
+lock_role_is() { [ "$(cat "$1/role" 2>/dev/null || true)" = "$2" ]; }
 hold_task_set_lock() {  # <state-dir> [role] -> echoes "<holder-pid> <lock-path>"
-  local state=$1 role=${2:-} lock holder i=0
+  local state=$1 role=${2:-} lock holder
   lock=$(task_set_lock_path "$state") || return 1
   [ -n "$lock" ] || return 1
   # stdout/stderr are redirected so the long-lived holder does not inherit this
@@ -2835,21 +2837,13 @@ hold_task_set_lock() {  # <state-dir> [role] -> echoes "<holder-pid> <lock-path>
   ) >/dev/null 2>&1 &
   # shellcheck disable=SC2031 # The background PID is captured immediately in this shell.
   holder=$!
-  while [ ! -e "$lock" ] && [ "$i" -lt 100 ]; do
-    sleep 0.1
-    i=$((i + 1))
-  done
-  [ -e "$lock" ] || {
+  fm_test_wait_until --while-alive "$holder" -- test -e "$lock" || {
     kill "$holder" 2>/dev/null || true
     wait "$holder" 2>/dev/null || true
     return 1
   }
   if [ -n "$role" ]; then
-    while [ "$(cat "$lock/role" 2>/dev/null || true)" != "$role" ] && [ "$i" -lt 100 ]; do
-      sleep 0.1
-      i=$((i + 1))
-    done
-    [ "$(cat "$lock/role" 2>/dev/null || true)" = "$role" ] || {
+    fm_test_wait_until --while-alive "$holder" -- lock_role_is "$lock" "$role" || {
       kill "$holder" 2>/dev/null || true
       wait "$holder" 2>/dev/null || true
       return 1
@@ -2930,7 +2924,7 @@ EOF
 }
 
 test_force_teardown_locks_descendant_with_absent_state() {
-  local home subhome fakebin err log rec claim_root ready release lock pid i=0
+  local home subhome fakebin err log rec claim_root ready release lock pid
   rec=$(seed_empty_task_set_home taskset-state-absent)
   IFS='|' read -r home subhome <<EOF
 $rec
@@ -2945,7 +2939,7 @@ EOF
 set -u
 if [ "${1:-}" = sweep-home ] && [ "${2:-}" = --preflight ]; then
   : > "$FM_TASK_SET_TEST_READY"
-  while [ ! -e "$FM_TASK_SET_TEST_RELEASE" ] && [ "$SECONDS" -lt "${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ]; do sleep 0.05; done
+  while [ ! -e "$FM_TASK_SET_TEST_RELEASE" ] && [ "$SECONDS" -lt "${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ]; do sleep 0.05; done  # fixed-wait: pacing - stub leak cap; the test releases the stub, the cap only stops a leaked one
   exit 1
 fi
 exit 1
@@ -2961,11 +2955,7 @@ SH
     "$ROOT/bin/fm-teardown.sh" domain --force --drop-file "$(fm_test_drop_file)" >/dev/null 2>"$err" &
   # shellcheck disable=SC2031 # The background PID is captured immediately in this shell.
   pid=$!
-  while [ ! -e "$ready" ] && kill -0 "$pid" 2>/dev/null && [ "$i" -lt 200 ]; do
-    sleep 0.05
-    i=$((i + 1))
-  done
-  [ -e "$ready" ] || {
+  fm_test_wait_until --while-alive "$pid" -- test -e "$ready" || {
     : > "$release"
     wait "$pid" 2>/dev/null || true
     fail "forced teardown did not reach the post-lock preflight: $(cat "$err")"

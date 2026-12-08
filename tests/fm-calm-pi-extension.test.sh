@@ -39,19 +39,37 @@ cleanup() {
 }
 trap cleanup EXIT
 
-wait_for_text() {
-  local file=$1 text=$2 i=0
-  while [ "$i" -lt 120 ]; do
-    # Include recent scrollback: expanding a long restored transcript can move
-    # the asserted tool output above the current viewport while the footer and
-    # editor remain visible.
-    tmux -L "$TMUX_SOCKET" capture-pane -p -t "$TMUX_SESSION" -S -600 >"$file" 2>/dev/null || true
-    grep -Fq "$text" "$file" 2>/dev/null && return 0
-    sleep 0.05
-    i=$((i + 1))
-  done
-  return 1
+# pane_probe FILE START COMMAND...: capture the pane from START ('' = viewport) into
+# FILE, then run COMMAND. FILE is rewritten only when the pane changed, so its mtime is
+# the pane's own progress and a frozen pane is a wait's no-progress stall.
+pane_probe() {
+  local file=$1 start=$2
+  shift 2
+  tmux -L "$TMUX_SOCKET" capture-pane -p -t "$TMUX_SESSION" ${start:+-S "$start"} >"$file.next" 2>/dev/null
+  cmp -s "$file.next" "$file" || mv -f "$file.next" "$file"
+  "$@"
 }
+wait_pane() { wait_on "$1" "$@"; }
+# wait_on PROGRESS FILE START COMMAND...: as wait_pane, but PROGRESS is the file whose
+# change is progress. An animated pane is not progress toward a different outcome, so
+# such waits pass the outcome's own observable, recorded with pane_note.
+wait_on() { local progress=$1; shift; fm_test_wait_until --progress-file "$progress" -- pane_probe "$@"; }
+# pane_note FILE KEY VALUE: record VALUE in FILE.KEY only when it changed.
+pane_note() { [ "$3" = "$(cat "$1.$2" 2>/dev/null)" ] || printf '%s\n' "$3" >"$1.$2"; }
+# pane_shows FILE [+TEXT|-TEXT]...: FILE holds every +TEXT and no -TEXT.
+pane_shows() {
+  local file=$1 want
+  shift
+  for want in "$@"; do
+    case "$want" in
+      +*) grep -Fq -- "${want#+}" "$file" || return 1 ;;
+      *) ! grep -Fq -- "${want#-}" "$file" || return 1 ;;
+    esac
+  done
+}
+# Include recent scrollback: expanding a long restored transcript can move the
+# asserted tool output above the current viewport while the footer and editor remain visible.
+wait_for_text() { wait_pane "$1" -600 pane_shows "$1" "+$2"; }
 
 # Pi 1.0.0 defaults its TUI to a fullscreen alternate-screen mode whose scrollable
 # transcript is application-owned: rows that leave the viewport stay reachable
@@ -59,8 +77,15 @@ wait_for_text() {
 # tmux capture-pane -S can no longer see them. Transcript assertions below need
 # real terminal scrollback, so each launch pins the regular TUI mode wherever the
 # flag exists; versions without the flag retain their existing launch arguments.
+if [ -n "${FM_PI_BIN:-}" ]; then
+  [ -f "$FM_PI_BIN" ] && [ -x "$FM_PI_BIN" ] || fail "FM_PI_BIN is not executable: $FM_PI_BIN"
+  PI_BIN="$FM_PI_BIN"
+else
+  PI_BIN=$(command -v pi 2>/dev/null || true)
+fi
+
 PI_TUI_MODE_ARGS=
-if pi --help 2>&1 | grep -q -- '--tui-mode'; then
+if [ -n "$PI_BIN" ] && "$PI_BIN" --help 2>&1 | grep -q -- '--tui-mode'; then
   PI_TUI_MODE_ARGS='--tui-mode regular'
 fi
 
@@ -104,10 +129,9 @@ find_chrome() {
 # changes the rendered DOM of a local file.
 render_export_dom() {
   local chrome=$1 source_file=$2 out_file=$3 pi_version=$4
-  local attempt pid status wait_count wait_limit reap_wait log profile report timed_out
+  local attempt pid status reap_wait log profile report timed_out
   local -a profile_arg
   report="$TMP_ROOT/chrome-render-report.txt"
-  wait_limit=${FM_CHROME_RENDER_WAIT_TICKS:-300}
   : >"$report"
   for attempt in 1 2 3; do
     log="$TMP_ROOT/chrome-render-$attempt.err"
@@ -142,19 +166,12 @@ render_export_dom() {
       --dump-dom \
       "file://$source_file" >"$out_file" 2>"$log" &
     pid=$!
-    # Check the DOM before Chrome's liveness, so an attempt that writes the
-    # complete dump and exits immediately is still read as a success.
-    wait_count=0
-    while [ "$wait_count" -lt "$wait_limit" ]; do
-      grep -Fq '</html>' "$out_file" 2>/dev/null && break
-      kill -0 "$pid" 2>/dev/null || break
-      sleep 0.1
-      wait_count=$((wait_count + 1))
-    done
+    # Wait for the complete DOM while Chrome lives; an attempt that writes the dump and
+    # exits is still a success, and a live Chrome whose dump stalls is timed out.
     timed_out=no
-    if [ "$wait_count" -ge "$wait_limit" ]; then
-      timed_out=yes
-    fi
+    # fixed-wait: product-timeout - FM_CHROME_RENDER_STALL shortens the no-progress stall only for the chrome-hang fixture
+    fm_test_wait_until --while-alive "$pid" --progress-file "$out_file" ${FM_CHROME_RENDER_STALL:+--inactivity "$FM_CHROME_RENDER_STALL"} -- grep -Fq '</html>' "$out_file" \
+      || { kill -0 "$pid" 2>/dev/null && timed_out=yes; }
     kill "$pid" 2>/dev/null || true
     # Chrome can retain --headless=new after --dump-dom completes and ignore TERM,
     # so an unbounded wait can hang after the complete DOM has been captured.
@@ -2160,11 +2177,11 @@ JS
 
 test_operational_followup_turn_e2e() {
   local project home config sessions version label case_name calm_state expected_notifications session_file pane i captain_line handled_line geometry_gap exact_session
-  if ! command -v pi >/dev/null 2>&1 || ! command -v tmux >/dev/null 2>&1; then
+  if [ -z "$PI_BIN" ] || ! command -v tmux >/dev/null 2>&1; then
     echo "skip: pi or tmux not found for Pi operational follow-up E2E"
     return 0
   fi
-  version=$(pi --version 2>/dev/null || true)
+  version=$("$PI_BIN" --version 2>/dev/null || true)
   record_pi_version_evidence "$version" "Pi operational follow-up E2E"
 
   project="$TMP_ROOT/followup-project"
@@ -2307,6 +2324,11 @@ export default function (pi: ExtensionAPI): void {
 }
 TS
 
+  followup_handled() {
+    local file
+    file=$(find "$sessions" -type f -name '*.jsonl' -exec grep -l "CAPTAIN_PROMPT_$1" {} + 2>/dev/null | head -1)
+    [ -n "$file" ] && grep -Fq "MONITOR_HANDLED_${1}_ONE" "$file"
+  }
   run_followup_case() {
     case_name=$1
     calm_state=$2
@@ -2335,44 +2357,21 @@ TS
     fi
 
     tmux -L "$TMUX_SOCKET" new-session -d -s "$TMUX_SESSION" -x 160 -y 36 \
-      "cd '$project' && env FM_HOME='$home' PI_CODING_AGENT_DIR='$config' FM_OPERATIONAL_INPUT_SCRIPT='$OPERATIONAL_INPUT' PI_OFFLINE=1 pi $PI_TUI_MODE_ARGS --approve --no-context-files --no-skills --no-prompt-templates --no-extensions $extensions $session_arg; rc=\$?; printf '\nPI_EXIT=%s\n' \"\$rc\"; sleep 20"
-    i=0
-    while [ "$i" -lt 120 ]; do
-      pane=$(tmux -L "$TMUX_SOCKET" capture-pane -p -t "$TMUX_SESSION" -S - 2>/dev/null || true)
-      printf '%s\n' "$pane" | grep -Fq 'followup-e2e.ts' && break
-      sleep 0.05
-      i=$((i + 1))
-    done
-    printf '%s\n' "$pane" | grep -Fq 'followup-e2e.ts' \
+      "cd '$project' && env FM_HOME='$home' PI_CODING_AGENT_DIR='$config' FM_OPERATIONAL_INPUT_SCRIPT='$OPERATIONAL_INPUT' PI_OFFLINE=1 '$PI_BIN' $PI_TUI_MODE_ARGS --approve --no-context-files --no-skills --no-prompt-templates --no-extensions $extensions $session_arg; rc=\$?; printf '\nPI_EXIT=%s\n' \"\$rc\"; sleep 20"
+    wait_pane "$TMP_ROOT/followup-pane" - pane_shows "$TMP_ROOT/followup-pane" +followup-e2e.ts \
       || fail "Pi follow-up $case_name case ($label) did not reach the ready composer"
 
     tmux -L "$TMUX_SOCKET" send-keys -t "$TMUX_SESSION" -l "/followup-e2e $label $shape"
     tmux -L "$TMUX_SOCKET" send-keys -t "$TMUX_SESSION" Enter
-    i=0
-    while [ "$i" -lt 240 ]; do
-      session_file=$(find "$sessions" -type f -name '*.jsonl' -exec grep -l "CAPTAIN_PROMPT_$label" {} + 2>/dev/null | head -1 || true)
-      if [ -n "$session_file" ] && grep -Fq "MONITOR_HANDLED_${label}_ONE" "$session_file"; then
-        break
-      fi
-      sleep 0.05
-      i=$((i + 1))
-    done
-    if [ -z "$session_file" ] || ! grep -Fq "MONITOR_HANDLED_${label}_ONE" "$session_file"; then
-      fail "Pi follow-up $label case did not process the monitoring notification"
-    fi
+    # The pane is the wait's progress while Pi processes the notification.
+    wait_pane "$TMP_ROOT/followup-pane" - followup_handled "$label" \
+      || fail "Pi follow-up $label case did not process the monitoring notification"
+    session_file=$(find "$sessions" -type f -name '*.jsonl' -exec grep -l "CAPTAIN_PROMPT_$label" {} + 2>/dev/null | head -1 || true)
 
     # The session file is written before the TUI repaints, so wait for the
     # rendered rows themselves instead of capturing the pane right away.
-    i=0
-    while [ "$i" -lt 240 ]; do
-      pane=$(tmux -L "$TMUX_SOCKET" capture-pane -p -t "$TMUX_SESSION" -S - 2>/dev/null || true)
-      if printf '%s\n' "$pane" | grep -Fq "CAPTAIN_ANSWER_$label" &&
-        printf '%s\n' "$pane" | grep -Fq "MONITOR_HANDLED_${label}_ONE"; then
-        break
-      fi
-      sleep 0.05
-      i=$((i + 1))
-    done
+    wait_pane "$TMP_ROOT/followup-pane" - pane_shows "$TMP_ROOT/followup-pane" "+CAPTAIN_ANSWER_$label" "+MONITOR_HANDLED_${label}_ONE"
+    pane=$(cat "$TMP_ROOT/followup-pane")
     [ "$(printf '%s\n' "$pane" | grep -Fc "CAPTAIN_ANSWER_$label" || true)" -eq 1 ] \
       || fail "Pi follow-up $label case rendered a duplicate captain answer"
     assert_contains "$pane" "CAPTAIN_PROMPT_$label" "Pi follow-up $label case hid the genuine captain prompt"
@@ -2474,14 +2473,9 @@ JS
     tmux -L "$TMUX_SOCKET" kill-session -t "$TMUX_SESSION" 2>/dev/null || true
     printf '%s\n' on >"$home/config/calm"
     tmux -L "$TMUX_SOCKET" new-session -d -s "$TMUX_SESSION" -x 160 -y 36 \
-      "cd '$project' && env FM_HOME='$home' PI_CODING_AGENT_DIR='$config' FM_OPERATIONAL_INPUT_SCRIPT='$OPERATIONAL_INPUT' PI_OFFLINE=1 pi $PI_TUI_MODE_ARGS --approve --no-context-files --no-skills --no-prompt-templates --no-extensions -e ./.pi/extensions/fm-calm.ts -e ./followup-e2e.ts --session '$exact_session'; rc=\$?; printf '\nPI_EXIT=%s\n' \"\$rc\"; sleep 20"
-    i=0
-    while [ "$i" -lt 120 ]; do
-      pane=$(tmux -L "$TMUX_SOCKET" capture-pane -p -t "$TMUX_SESSION" -S - 2>/dev/null || true)
-      printf '%s\n' "$pane" | grep -Fq 'MONITOR_HANDLED_exact_watcher_ONE' && break
-      sleep 0.05
-      i=$((i + 1))
-    done
+      "cd '$project' && env FM_HOME='$home' PI_CODING_AGENT_DIR='$config' FM_OPERATIONAL_INPUT_SCRIPT='$OPERATIONAL_INPUT' PI_OFFLINE=1 '$PI_BIN' $PI_TUI_MODE_ARGS --approve --no-context-files --no-skills --no-prompt-templates --no-extensions -e ./.pi/extensions/fm-calm.ts -e ./followup-e2e.ts --session '$exact_session'; rc=\$?; printf '\nPI_EXIT=%s\n' \"\$rc\"; sleep 20"
+    wait_pane "$TMP_ROOT/followup-pane" - pane_shows "$TMP_ROOT/followup-pane" +MONITOR_HANDLED_exact_watcher_ONE
+    pane=$(cat "$TMP_ROOT/followup-pane")
     assert_contains "$pane" "CAPTAIN_PROMPT_exact_watcher" "Pi restart lost the genuine captain prompt"
     assert_contains "$pane" "MONITOR_HANDLED_exact_watcher_ONE" "Pi restart lost the operational processing response"
     assert_not_contains "$pane" "FIRSTMATE WATCHER WAKE: signal: /home/fixture/github/kunchenguid/firstmate/state/oss-triage-t4.status" \
@@ -2529,11 +2523,11 @@ JS
 # while a tool holds the turn, then Escape, exactly as a captain would press it.
 test_queued_operational_escape_e2e() {
   local project home config sessions version pane session_file i
-  if ! command -v pi >/dev/null 2>&1 || ! command -v tmux >/dev/null 2>&1; then
+  if [ -z "$PI_BIN" ] || ! command -v tmux >/dev/null 2>&1; then
     echo "skip: pi or tmux not found for Pi Calm queued-row Escape E2E"
     return 0
   fi
-  version=$(pi --version 2>/dev/null || true)
+  version=$("$PI_BIN" --version 2>/dev/null || true)
   record_pi_version_evidence "$version" "Pi Calm queued-row Escape E2E"
 
   project="$TMP_ROOT/queued-escape-project"
@@ -2639,23 +2633,25 @@ export default function (pi: ExtensionAPI): void {
 }
 TS
 
+  # The session file and the rendered row both carry the kept notification's result.
+  queued_handled() {
+    local file
+    file=$(find "$sessions/$1" -type f -name '*.jsonl' | head -1)
+    [ -n "$file" ] && grep -Fq "MONITOR_HANDLED_$1" "$file" && pane_shows "$TMP_ROOT/queued-escape-pane" "+MONITOR_HANDLED_$1"
+  }
   run_queued_escape_case() {
     local calm_state=$1 label=$2 captain_queued=$3 held="$TMP_ROOT/queued-escape-held-$2"
     tmux -L "$TMUX_SOCKET" kill-session -t "$TMUX_SESSION" 2>/dev/null || true
     printf '%s\n' "$calm_state" >"$home/config/calm"
     mkdir -p "$sessions/$label"
     tmux -L "$TMUX_SOCKET" new-session -d -s "$TMUX_SESSION" -x 160 -y 36 \
-      "cd '$project' && env FM_HOME='$home' PI_CODING_AGENT_DIR='$config' FM_OPERATIONAL_INPUT_SCRIPT='$OPERATIONAL_INPUT' QUEUED_ESCAPE_HELD='$held' QUEUED_ESCAPE_STATUS_LOG='$sessions/$label/status.log' PI_OFFLINE=1 pi $PI_TUI_MODE_ARGS --approve --no-context-files --no-skills --no-prompt-templates --no-extensions -e ./.pi/extensions/fm-calm.ts -e ./queued-escape-e2e.ts --session-dir '$sessions/$label'; rc=\$?; printf '\nPI_EXIT=%s\n' \"\$rc\"; sleep 20"
+      "cd '$project' && env FM_HOME='$home' PI_CODING_AGENT_DIR='$config' FM_OPERATIONAL_INPUT_SCRIPT='$OPERATIONAL_INPUT' QUEUED_ESCAPE_HELD='$held' QUEUED_ESCAPE_STATUS_LOG='$sessions/$label/status.log' PI_OFFLINE=1 '$PI_BIN' $PI_TUI_MODE_ARGS --approve --no-context-files --no-skills --no-prompt-templates --no-extensions -e ./.pi/extensions/fm-calm.ts -e ./queued-escape-e2e.ts --session-dir '$sessions/$label'; rc=\$?; printf '\nPI_EXIT=%s\n' \"\$rc\"; sleep 20"
     wait_for_text "$TMP_ROOT/queued-escape-pane" 'queued-escape-e2e.ts' \
       || fail "Pi queued-row $label case did not reach the ready composer"
     tmux -L "$TMUX_SOCKET" send-keys -t "$TMUX_SESSION" -l "/queued-escape-e2e $label"
     tmux -L "$TMUX_SOCKET" send-keys -t "$TMUX_SESSION" Enter
-    i=0
-    while [ ! -e "$held" ] && [ "$i" -lt 200 ]; do
-      sleep 0.05
-      i=$((i + 1))
-    done
-    [ -e "$held" ] || fail "Pi queued-row $label case never queued the monitoring notification"
+    wait_pane "$TMP_ROOT/queued-escape-pane" -600 test -e "$held" \
+      || fail "Pi queued-row $label case never queued the monitoring notification"
     if [ "$captain_queued" = yes ]; then
       tmux -L "$TMUX_SOCKET" send-keys -t "$TMUX_SESSION" -l "CAPTAIN_QUEUED_$label"
       tmux -L "$TMUX_SOCKET" send-keys -t "$TMUX_SESSION" M-Enter
@@ -2678,15 +2674,9 @@ TS
 
     tmux -L "$TMUX_SOCKET" send-keys -t "$TMUX_SESSION" Escape
     if [ "$calm_state" = on ]; then
-      i=0
-      while [ "$i" -lt 200 ]; do
-        session_file=$(find "$sessions/$label" -type f -name '*.jsonl' | head -1)
-        [ -n "$session_file" ] && grep -Fq "MONITOR_HANDLED_$label" "$session_file" && break
-        sleep 0.05
-        i=$((i + 1))
-      done
-      wait_for_text "$TMP_ROOT/queued-escape-pane" "MONITOR_HANDLED_$label" \
+      wait_pane "$TMP_ROOT/queued-escape-pane" -600 queued_handled "$label" \
         || fail "Pi Calm did not deliver the notification kept across Escape"
+      session_file=$(find "$sessions/$label" -type f -name '*.jsonl' | head -1)
       pane=$(cat "$TMP_ROOT/queued-escape-pane")
       assert_not_contains "$pane" "MONITOR_${label}_ONE" "Pi Calm exposed a hidden notification after Escape"
       assert_not_contains "$pane" "FIRSTMATE_OP" "Pi Calm exposed operational text after Escape"
@@ -2703,8 +2693,7 @@ TS
     else
       wait_for_text "$TMP_ROOT/queued-escape-pane" "aborted" \
         || fail "Pi Calm off Escape did not abort the turn"
-      sleep 1
-      tmux -L "$TMUX_SOCKET" capture-pane -p -t "$TMUX_SESSION" >"$TMP_ROOT/queued-escape-pane"
+      wait_pane "$TMP_ROOT/queued-escape-pane" '' pane_shows "$TMP_ROOT/queued-escape-pane" "+FIRSTMATE_OP: v1 watcher: MONITOR_${label}_ONE"
       pane=$(cat "$TMP_ROOT/queued-escape-pane")
       assert_contains "$pane" "FIRSTMATE_OP: v1 watcher: MONITOR_${label}_ONE" "Pi Calm off changed stock Escape, which restores every queued message to the editor"
       session_file=$(find "$sessions/$label" -type f -name '*.jsonl' | head -1)
@@ -2737,11 +2726,11 @@ JS
 test_hidden_block_geometry_e2e() {
   local project home config sessions session_file snapshot expanded_snapshot calm_off_snapshot restarted_snapshot
   local version skill_line final_line gap i
-  if ! command -v pi >/dev/null 2>&1 || ! command -v tmux >/dev/null 2>&1; then
+  if [ -z "$PI_BIN" ] || ! command -v tmux >/dev/null 2>&1; then
     echo "skip: pi or tmux not found for Pi Calm hidden-block geometry E2E"
     return 0
   fi
-  version=$(pi --version 2>/dev/null || true)
+  version=$("$PI_BIN" --version 2>/dev/null || true)
   record_pi_version_evidence "$version" "Pi Calm hidden-block geometry E2E"
 
   project="$TMP_ROOT/geometry-project"
@@ -2844,43 +2833,20 @@ TS
     local session_arg=$1
     tmux -L "$TMUX_SOCKET" kill-session -t "$TMUX_SESSION" 2>/dev/null || true
     tmux -L "$TMUX_SOCKET" new-session -d -s "$TMUX_SESSION" -x 100 -y 44 \
-      "cd '$project' && env FM_HOME='$home' PI_CODING_AGENT_DIR='$config' PI_OFFLINE=1 pi $PI_TUI_MODE_ARGS --approve --no-context-files --no-prompt-templates --no-extensions -e ./.pi/extensions/fm-calm.ts -e ./geometry-provider.ts $session_arg; rc=\$?; printf '\nPI_EXIT=%s\n' \"\$rc\"; sleep 20"
+      "cd '$project' && env FM_HOME='$home' PI_CODING_AGENT_DIR='$config' PI_OFFLINE=1 '$PI_BIN' $PI_TUI_MODE_ARGS --approve --no-context-files --no-prompt-templates --no-extensions -e ./.pi/extensions/fm-calm.ts -e ./geometry-provider.ts $session_arg; rc=\$?; printf '\nPI_EXIT=%s\n' \"\$rc\"; sleep 20"
   }
 
-  capture_geometry_viewport() {
-    local file=$1
-    tmux -L "$TMUX_SOCKET" capture-pane -p -t "$TMUX_SESSION" >"$file" 2>/dev/null
-  }
-
-  wait_for_geometry_text() {
-    local file=$1 text=$2 attempt=0
-    while [ "$attempt" -lt 120 ]; do
-      capture_geometry_viewport "$file" || true
-      grep -Fq "$text" "$file" 2>/dev/null && return 0
-      sleep 0.05
-      attempt=$((attempt + 1))
-    done
-    return 1
-  }
+  wait_for_geometry_text() { wait_pane "$1" '' pane_shows "$1" "+$2"; }
+  # Pi <=0.84 rendered a "Working..." transcript row; Pi >=0.85 embeds the
+  # indicator in the editor border as "Working". Match either spelling.
+  geometry_idle() { ! tail -12 "$1" | grep -Eq "Working(\\.\\.\\.)?([[:space:]]|─|$)"; }
 
   # Pi's "Reloading..." box is a single intermediate frame, so no polling
   # interval can be guaranteed to sample it on a loaded machine. Wait instead
   # for the durable status row Pi appends to the transcript once the reload has
   # completed and the chat has been rebuilt: it is absent before the reload and
   # never appears when the reload fails.
-  wait_for_geometry_reload() {
-    local file=$1 reloaded_text=$2 final_text=$3 attempt=0
-    while [ "$attempt" -lt 600 ]; do
-      capture_geometry_viewport "$file" || true
-      if grep -Fq "$reloaded_text" "$file" 2>/dev/null &&
-        grep -Fq "$final_text" "$file" 2>/dev/null; then
-        return 0
-      fi
-      sleep 0.01
-      attempt=$((attempt + 1))
-    done
-    return 1
-  }
+  wait_for_geometry_reload() { wait_pane "$1" '' pane_shows "$1" "+$2" "+$3"; }
 
   assert_geometry_gap() {
     local file=$1 label=$2
@@ -2903,15 +2869,7 @@ TS
   tmux -L "$TMUX_SOCKET" send-keys -t "$TMUX_SESSION" Enter
   wait_for_geometry_text "$snapshot" "visible row two" \
     || fail "Pi Calm hidden-block geometry E2E did not complete the /skill:ahoy turn"
-  i=0
-  while [ "$i" -lt 120 ]; do
-    capture_geometry_viewport "$snapshot"
-    # Pi <=0.84 rendered a "Working..." transcript row; Pi >=0.85 embeds the
-    # indicator in the editor border as "Working". Match either spelling.
-    tail -12 "$snapshot" | grep -Eq "Working(\\.\\.\\.)?([[:space:]]|─|$)" || break
-    sleep 0.05
-    i=$((i + 1))
-  done
+  wait_pane "$snapshot" '' geometry_idle "$snapshot"
   assert_contains "$(cat "$snapshot")" "[skill] ahoy" "Calm hid the collapsed skill header"
   assert_contains "$(cat "$snapshot")" "CALM_GEOMETRY_FINAL" "Calm hid the final assistant response"
   assert_not_contains "$(cat "$snapshot")" "Thinking..." "Calm left a collapsed thinking label visible"
@@ -2940,13 +2898,7 @@ TS
     || fail "thinking expansion did not restore Calm-hidden reasoning"
   assert_not_contains "$(cat "$expanded_snapshot")" "probe-one.txt" "thinking expansion restored Calm-hidden tool rows"
   tmux -L "$TMUX_SOCKET" send-keys -t "$TMUX_SESSION" C-t
-  i=0
-  while [ "$i" -lt 120 ]; do
-    capture_geometry_viewport "$snapshot"
-    grep -Fq "CALM_GEOMETRY_THINKING_ONE" "$snapshot" || break
-    sleep 0.05
-    i=$((i + 1))
-  done
+  wait_pane "$snapshot" '' pane_shows "$snapshot" -CALM_GEOMETRY_THINKING_ONE
   assert_not_contains "$(cat "$snapshot")" "CALM_GEOMETRY_THINKING_ONE" "collapsing thinking restored hidden-row output"
   assert_geometry_gap "$snapshot" "re-collapsed native Calm transcript"
 
@@ -2957,15 +2909,7 @@ TS
   assert_contains "$(cat "$calm_off_snapshot")" "Thinking..." "turning Calm off did not restore collapsed thinking labels"
   tmux -L "$TMUX_SOCKET" send-keys -t "$TMUX_SESSION" -l '/calm'
   tmux -L "$TMUX_SOCKET" send-keys -t "$TMUX_SESSION" Enter
-  i=0
-  while [ "$i" -lt 120 ]; do
-    capture_geometry_viewport "$snapshot"
-    if ! grep -Fq "probe-one.txt" "$snapshot" && ! grep -Fq "Thinking..." "$snapshot"; then
-      break
-    fi
-    sleep 0.05
-    i=$((i + 1))
-  done
+  wait_pane "$snapshot" '' pane_shows "$snapshot" -probe-one.txt -Thinking...
   assert_geometry_gap "$snapshot" "Calm redraw of existing transcript"
 
   tmux -L "$TMUX_SOCKET" send-keys -t "$TMUX_SESSION" -l '/quit'
@@ -4046,7 +3990,7 @@ SH
 
   : >"$dir/attempts-hang"
   : >"$out_file"
-  if FM_FAKE_CHROME_ATTEMPTS="$dir/attempts-hang" FM_CHROME_RENDER_WAIT_TICKS=3 \
+  if FM_FAKE_CHROME_ATTEMPTS="$dir/attempts-hang" FM_CHROME_RENDER_STALL=0.5 \
     render_export_dom "$dir/chrome-hang" "$source_file" "$out_file" 9.9.9 >"$dir/report-hang"
   then
     fail "render_export_dom accepted a Chrome that never finished the DOM"
@@ -4061,12 +4005,54 @@ SH
 }
 
 test_interactive_terminal_e2e() {
-  local project config home session_file export_file export_dom default_snapshot expanded_snapshot hidden_snapshot active_before_snapshot active_hidden_snapshot export_snapshot export_settled_snapshot restored_snapshot working_snapshot working_response_snapshot restarted_snapshot resumed_restored_snapshot hash_before hash_after now version chrome chrome_report active_wait active_screen_wait boat_frame_one boat_frame_two boat_resized_snapshot boat_focus_snapshot boat_cleared_snapshot boat_hull_line boat_sail_line boat_column_one boat_column_two boat_line boat_color_snapshot boat_color_line boat_water_snapshot boat_water_line boat_water_first boat_water_changed boat_narrow_snapshot boat_freeze_snapshot boat_resume_snapshot boat_freeze_column boat_freeze_sail boat_resume_column boat_resume_sail
-  if ! command -v pi >/dev/null 2>&1 || ! command -v tmux >/dev/null 2>&1; then
+  local project config home session_file export_file export_dom default_snapshot expanded_snapshot hidden_snapshot active_before_snapshot active_hidden_snapshot export_snapshot export_settled_snapshot restored_snapshot working_snapshot working_response_snapshot restarted_snapshot resumed_restored_snapshot hash_before hash_after now version chrome chrome_report boat_frame_one boat_frame_two boat_resized_snapshot boat_focus_snapshot boat_cleared_snapshot boat_hull_line boat_sail_line boat_column_one boat_column_two boat_line boat_color_snapshot boat_color_line boat_water_snapshot boat_water_first boat_water_changed boat_narrow_snapshot boat_freeze_snapshot boat_resume_snapshot boat_freeze_column boat_freeze_sail boat_resume_column boat_resume_sail
+  session_user_has() { grep -F '"role":"user"' "$1" 2>/dev/null | grep -Fq "$2"; }
+  calm_is() { [ "$(cat "$home/config/calm" 2>/dev/null)" = "$1" ] && pane_shows "${@:2}"; }
+  boat_column() { awk 'index($0,"╲▁▁▁╱"){print index($0,"╲▁▁▁╱"); exit}' "$1"; }
+  boat_moved() { local column; column=$(boat_column "$1"); pane_note "$1" column "$column"; [ -n "$column" ] && [ "$column" != "$2" ]; }
+  boat_width() { local line; line=$(grep -F '╲▁▁▁╱' "$1" | head -1); pane_note "$1" width "${#line}"; [ -n "$line" ] && [ "${#line}" -eq "$2" ]; }
+  # boat_water_moved FILE COLUMN FIRST: the hull row differs from FIRST while the hull holds COLUMN.
+  boat_water_moved() {
+    local line
+    line=$(grep -F '╲▁▁▁╱' "$1" | head -1)
+    [ -n "$line" ] && [ "$(boat_column "$1")" = "$2" ] || return 1
+    pane_note "$1" water "$line"
+    [ "$line" != "$3" ]
+  }
+  # boat_reverses FILE: record each hull move as "column direction" in FILE.turns and hold
+  # once a move runs against the recorded direction.
+  boat_reverses() {
+    local column previous=0 direction=0 next=1
+    column=$(boat_column "$1")
+    [ -n "$column" ] || return 1
+    [ ! -s "$1.turns" ] || read -r previous direction <"$1.turns"
+    [ "$column" -ne "$previous" ] || return 1
+    if [ "$previous" -ne 0 ]; then
+      [ "$column" -gt "$previous" ] || next=-1
+      [ "$direction" -eq 0 ] || [ "$next" -eq "$direction" ] || return 0
+      direction=$next
+    fi
+    printf '%s %s\n' "$column" "$direction" >"$1.turns"
+    return 1
+  }
+  # boat_aborted FILE COUNT: the ship left FILE and Pi recorded COUNT aborts. Escape can land
+  # while the just-started run is not yet abortable, so every tenth unmet probe re-sends it.
+  boat_aborted() {
+    local ship=0 aborted tries
+    grep -Fq '╲▁▁▁╱' "$1" && ship=1 && cp "$1" "$1.ship"
+    aborted=$(grep -Fc 'Operation aborted' "$1" || true)
+    pane_note "$1" abort "$ship $aborted"
+    [ "$ship" -eq 0 ] && [ "$aborted" -ge "$2" ] && return 0
+    tries=$(($(cat "$1.tries" 2>/dev/null || echo 0) + 1))
+    printf '%s\n' "$tries" >"$1.tries"
+    [ $((tries % 10)) -ne 0 ] || tmux -L "$TMUX_SOCKET" send-keys -t "$TMUX_SESSION" Escape
+    return 1
+  }
+  if [ -z "$PI_BIN" ] || ! command -v tmux >/dev/null 2>&1; then
     echo "skip: pi or tmux not found for Pi calm interactive E2E"
     return 0
   fi
-  version=$(pi --version 2>/dev/null || true)
+  version=$("$PI_BIN" --version 2>/dev/null || true)
   record_pi_version_evidence "$version" "Pi calm interactive E2E"
 
   project="$TMP_ROOT/e2e-project"
@@ -4138,6 +4124,7 @@ import {
   type AssistantMessage,
   createAssistantMessageEventStream,
 } from "@earendil-works/pi-ai";
+import { existsSync } from "node:fs";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { encodeFirstmateOperationalInput } from "./lib/fm-operational-input.ts";
 
@@ -4203,13 +4190,21 @@ export default function (pi: ExtensionAPI): void {
           stream.end();
           return;
         }
-        // Wake as soon as the run is aborted so Escape settles the turn promptly.
+        // Wake as soon as the run is aborted so Escape settles the turn promptly. The
+        // boat run settles only on abort; the Working-row run settles once the test,
+        // having seen the stock row, writes its release file - never on a clock.
         await new Promise<void>((resolve) => {
-          const timer = setTimeout(resolve, model.id === "delayed-boat" ? 90000 : 1500);
+          const release = `${process.env.FM_HOME}/calm-working-release`;
+          const timer = setInterval(() => {
+            if (model.id === "delayed" && existsSync(release)) {
+              clearInterval(timer);
+              resolve();
+            }
+          }, 25);
           options?.signal?.addEventListener(
             "abort",
             () => {
-              clearTimeout(timer);
+              clearInterval(timer);
               resolve();
             },
             { once: true },
@@ -4311,7 +4306,7 @@ TS
 JSON
 
   tmux -L "$TMUX_SOCKET" new-session -d -s "$TMUX_SESSION" -x 180 -y 44 \
-    "cd '$project' && env FM_HOME='$home' PI_CODING_AGENT_DIR='$config' FM_OPERATIONAL_INPUT_SCRIPT='$OPERATIONAL_INPUT' PI_OFFLINE=1 pi $PI_TUI_MODE_ARGS --approve --no-skills --no-prompt-templates --no-context-files --session '$session_file'; rc=\$?; printf '\nPI_EXIT=%s\n' \"\$rc\"; sleep 30"
+    "cd '$project' && env FM_HOME='$home' PI_CODING_AGENT_DIR='$config' FM_OPERATIONAL_INPUT_SCRIPT='$OPERATIONAL_INPUT' PI_OFFLINE=1 '$PI_BIN' $PI_TUI_MODE_ARGS --approve --no-skills --no-prompt-templates --no-context-files --session '$session_file'; rc=\$?; printf '\nPI_EXIT=%s\n' \"\$rc\"; sleep 30"
   wait_for_text "$default_snapshot" "The deterministic tool example is complete." \
     || fail "Pi calm E2E did not reach the restored session transcript"
   assert_contains "$(cat "$default_snapshot")" "CALM_E2E_OUTPUT" "calm mode was not off by default"
@@ -4333,29 +4328,18 @@ JSON
 
   tmux -L "$TMUX_SOCKET" send-keys -t "$TMUX_SESSION" -l "/calm"
   tmux -L "$TMUX_SOCKET" send-keys -t "$TMUX_SESSION" M-s
-  active_screen_wait=0
-  while [ "$active_screen_wait" -lt 120 ]; do
-    # Include scrollback: the built-in tool rows this documented bound keeps visible
-    # (see below) lengthen the transcript enough to push earlier genuine content, such
-    # as the original user prompt, above the plain viewport.
-    tmux -L "$TMUX_SOCKET" capture-pane -p -t "$TMUX_SESSION" -S -600 >"$hidden_snapshot"
-    # Wait for the redraw this block actually asserts: the collapsed-thinking adapter
-    # (unconditional, unaffected by the built-in tool gate below) hides, and the
-    # retained genuine rows are back on screen. Built-in tool rows from before this
-    # first-ever activation are a separate, documented exception (see fm-calm.ts's
-    # file header and docs/calm.md): Pi gives no way to re-point an already-rendered
-    # tool row at a definition registered later, so CALM_E2E_OUTPUT and friends stay
-    # on screen through this whole redraw rather than disappearing with it.
-    if ! grep -Fq "Thinking..." "$hidden_snapshot" &&
-      ! grep -Fq "/calm" "$hidden_snapshot" &&
-      ! grep -Fq "I will run one command." "$hidden_snapshot" &&
-      grep -Fq "FIRSTMATE WATCHER WAKE: can you explain this phrase?" "$hidden_snapshot" &&
-      grep -Fq "The deterministic tool example is complete." "$hidden_snapshot"; then
-      break
-    fi
-    sleep 0.05
-    active_screen_wait=$((active_screen_wait + 1))
-  done
+  # Include scrollback: the built-in tool rows this documented bound keeps visible
+  # (see below) lengthen the transcript enough to push earlier genuine content, such
+  # as the original user prompt, above the plain viewport.
+  # Wait for the redraw this block actually asserts: the collapsed-thinking adapter
+  # (unconditional, unaffected by the built-in tool gate below) hides, and the
+  # retained genuine rows are back on screen. Built-in tool rows from before this
+  # first-ever activation are a separate, documented exception (see fm-calm.ts's
+  # file header and docs/calm.md): Pi gives no way to re-point an already-rendered
+  # tool row at a definition registered later, so CALM_E2E_OUTPUT and friends stay
+  # on screen through this whole redraw rather than disappearing with it.
+  wait_pane "$hidden_snapshot" -600 pane_shows "$hidden_snapshot" -Thinking... -/calm "-I will run one command." \
+    "+FIRSTMATE WATCHER WAKE: can you explain this phrase?" "+The deterministic tool example is complete."
   # This session's built-in tool rows (bash/grep/find) were all rendered during the
   # initial session restore, before Calm's first-ever activation in this session had
   # claimed any built-in name; they keep their stock presentation for the rest of the
@@ -4392,16 +4376,7 @@ JSON
 
   tmux -L "$TMUX_SOCKET" send-keys -t "$TMUX_SESSION" -l "/calm-diagnostic-e2e"
   tmux -L "$TMUX_SOCKET" send-keys -t "$TMUX_SESSION" M-s
-  active_screen_wait=0
-  while [ "$active_screen_wait" -lt 120 ]; do
-    tmux -L "$TMUX_SOCKET" capture-pane -p -t "$TMUX_SESSION" >"$active_before_snapshot"
-    if grep -Fq "Warning: CALM_TRANSIENT_DIAGNOSTIC" "$active_before_snapshot" &&
-      ! grep -Fq "/calm-diagnostic-e2e" "$active_before_snapshot"; then
-      break
-    fi
-    sleep 0.05
-    active_screen_wait=$((active_screen_wait + 1))
-  done
+  wait_pane "$active_before_snapshot" '' pane_shows "$active_before_snapshot" "+Warning: CALM_TRANSIENT_DIAGNOSTIC" -/calm-diagnostic-e2e
   assert_contains "$(cat "$active_before_snapshot")" "Warning: CALM_TRANSIENT_DIAGNOSTIC" "transient diagnostic fixture was not shown"
   assert_not_contains "$(cat "$active_before_snapshot")" "/calm-diagnostic-e2e" "transient diagnostic command did not leave the editor"
 
@@ -4416,14 +4391,7 @@ JSON
     needle=${fixture#*|}
     tmux -L "$TMUX_SOCKET" send-keys -t "$TMUX_SESSION" -l "/calm-inject-e2e $kind"
     tmux -L "$TMUX_SOCKET" send-keys -t "$TMUX_SESSION" M-s
-    active_wait=0
-    while ! grep -F '"role":"user"' "$session_file" 2>/dev/null |
-      grep -Fq "$needle" && [ "$active_wait" -lt 120 ]; do
-      sleep 0.05
-      active_wait=$((active_wait + 1))
-    done
-    grep -F '"role":"user"' "$session_file" |
-      grep -Fq "$needle" \
+    fm_test_wait_until --progress-file "$session_file" -- session_user_has "$session_file" "$needle" \
       || fail "current operational kind $kind did not retain user-role delivery while Calm was active"
     sleep 0.1
   done
@@ -4468,16 +4436,7 @@ for (const [needle, kind] of expected) {
   }
 }
 JS
-  active_screen_wait=0
-  while [ "$active_screen_wait" -lt 120 ]; do
-    tmux -L "$TMUX_SOCKET" capture-pane -p -t "$TMUX_SESSION" >"$active_hidden_snapshot"
-    if grep -Fq " Error:" "$active_hidden_snapshot" &&
-      ! grep -Fq "/calm-inject-e2e" "$active_hidden_snapshot"; then
-      break
-    fi
-    sleep 0.05
-    active_screen_wait=$((active_screen_wait + 1))
-  done
+  wait_pane "$active_hidden_snapshot" '' pane_shows "$active_hidden_snapshot" "+ Error:" -/calm-inject-e2e
   assert_not_contains "$(cat "$active_hidden_snapshot")" "/calm-inject-e2e" "synthetic lifecycle command did not leave the editor"
   # shellcheck disable=SC2016 # Backticks are literal prompt markup.
   assert_not_contains "$(cat "$active_hidden_snapshot")" 'Run `bin/fm-session-start.sh` now' \
@@ -4646,33 +4605,16 @@ JS
 
   tmux -L "$TMUX_SOCKET" send-keys -t "$TMUX_SESSION" -l "/calm"
   tmux -L "$TMUX_SOCKET" send-keys -t "$TMUX_SESSION" M-s
-  active_screen_wait=0
   # CALM_E2E_OUTPUT is not a useful redraw signal here: it is the pre-activation
   # bash row covered by the documented bound above, so it never leaves the screen
   # again this session regardless of this toggle.
-  while [ "$active_screen_wait" -lt 120 ]; do
-    tmux -L "$TMUX_SOCKET" capture-pane -p -t "$TMUX_SESSION" >"$working_snapshot"
-    if ! grep -Fq "/calm" "$working_snapshot" &&
-      [ "$(cat "$home/config/calm")" = on ]; then
-      break
-    fi
-    sleep 0.05
-    active_screen_wait=$((active_screen_wait + 1))
-  done
+  wait_pane "$working_snapshot" '' calm_is on "$working_snapshot" -/calm
   [ "$(cat "$home/config/calm")" = on ] || fail "third /calm did not persist the active choice"
 
   # Calm on plus a genuinely active run replaces Pi's stock working row with the boat.
   tmux -L "$TMUX_SOCKET" send-keys -t "$TMUX_SESSION" -l "/calm-boat-e2e"
   tmux -L "$TMUX_SOCKET" send-keys -t "$TMUX_SESSION" M-s
-  active_screen_wait=0
-  while [ "$active_screen_wait" -lt 200 ]; do
-    tmux -L "$TMUX_SOCKET" capture-pane -p -t "$TMUX_SESSION" >"$working_snapshot"
-    if grep -Fq '╲▁▁▁╱' "$working_snapshot"; then
-      break
-    fi
-    sleep 0.025
-    active_screen_wait=$((active_screen_wait + 1))
-  done
+  wait_pane "$working_snapshot" '' pane_shows "$working_snapshot" '+╲▁▁▁╱'
   cp "$working_snapshot" "$boat_frame_one"
   assert_contains "$(cat "$boat_frame_one")" '╲▁▁▁╱' "Calm did not show the working ship during a real provider wait"
   assert_contains "$(cat "$boat_frame_one")" '◿│◣' "the working ship lost its centered asymmetric sail"
@@ -4723,34 +4665,14 @@ JS
   boat_column_one=$(awk 'index($0,"╲▁▁▁╱"){print index($0,"╲▁▁▁╱"); exit}' "$boat_frame_one")
   boat_water_changed=0
   boat_water_first=$(grep -F '╲▁▁▁╱' "$boat_frame_one" | head -1)
-  active_screen_wait=0
-  while [ "$active_screen_wait" -lt 60 ]; do
-    tmux -L "$TMUX_SOCKET" capture-pane -p -t "$TMUX_SESSION" >"$boat_water_snapshot"
-    boat_water_line=$(grep -F '╲▁▁▁╱' "$boat_water_snapshot" | head -1)
-    boat_column_two=$(awk 'index($0,"╲▁▁▁╱"){print index($0,"╲▁▁▁╱"); exit}' "$boat_water_snapshot")
-    if [ -n "$boat_water_line" ] && [ "$boat_column_two" = "$boat_column_one" ] &&
-      [ "$boat_water_line" != "$boat_water_first" ]; then
-      boat_water_changed=1
-      break
-    fi
-    sleep 0.05
-    active_screen_wait=$((active_screen_wait + 1))
-  done
+  wait_on "$boat_water_snapshot.water" "$boat_water_snapshot" '' boat_water_moved "$boat_water_snapshot" "$boat_column_one" "$boat_water_first" \
+    && boat_water_changed=1
   [ "$boat_water_changed" -eq 1 ] \
     || fail "the water never animated while the working ship held its column"
 
   # Two frames at different hull columns prove genuine horizontal motion.
-  boat_column_two=""
-  active_screen_wait=0
-  while [ "$active_screen_wait" -lt 200 ]; do
-    tmux -L "$TMUX_SOCKET" capture-pane -p -t "$TMUX_SESSION" >"$boat_frame_two"
-    boat_column_two=$(awk 'index($0,"╲▁▁▁╱"){print index($0,"╲▁▁▁╱"); exit}' "$boat_frame_two")
-    if [ -n "$boat_column_two" ] && [ "$boat_column_two" != "$boat_column_one" ]; then
-      break
-    fi
-    sleep 0.05
-    active_screen_wait=$((active_screen_wait + 1))
-  done
+  wait_on "$boat_frame_two.column" "$boat_frame_two" '' boat_moved "$boat_frame_two" "$boat_column_one"
+  boat_column_two=$(boat_column "$boat_frame_two")
   [ -n "$boat_column_two" ] || fail "the working ship disappeared between animation frames"
   [ "$boat_column_two" != "$boat_column_one" ] \
     || fail "the working ship never moved horizontally (stuck at column $boat_column_one)"
@@ -4758,16 +4680,7 @@ JS
   # The widget owns its own geometry, so resizing the same running TUI must reflow it.
   tmux -L "$TMUX_SOCKET" set-option -t "$TMUX_SESSION" window-size manual
   tmux -L "$TMUX_SOCKET" resize-window -t "$TMUX_SESSION" -x 100 -y 30
-  active_screen_wait=0
-  while [ "$active_screen_wait" -lt 200 ]; do
-    tmux -L "$TMUX_SOCKET" capture-pane -p -t "$TMUX_SESSION" >"$boat_resized_snapshot"
-    boat_hull_line=$(grep -F '╲▁▁▁╱' "$boat_resized_snapshot" | head -1)
-    if [ -n "$boat_hull_line" ] && [ "${#boat_hull_line}" -eq 100 ]; then
-      break
-    fi
-    sleep 0.05
-    active_screen_wait=$((active_screen_wait + 1))
-  done
+  wait_on "$boat_resized_snapshot.width" "$boat_resized_snapshot" '' boat_width "$boat_resized_snapshot" 100
   assert_contains "$(cat "$boat_resized_snapshot")" '╲▁▁▁╱' "the working ship left the screen after a resize"
   boat_hull_line=$(grep -F '╲▁▁▁╱' "$boat_resized_snapshot" | head -1)
   [ "${#boat_hull_line}" -eq 100 ] \
@@ -4784,17 +4697,8 @@ JS
     || fail "the working ship hull started at column $boat_column_one and cannot fit in 100 columns"
 
   # Motion continues on-screen after the resize instead of jumping offscreen.
-  boat_column_two=""
-  active_screen_wait=0
-  while [ "$active_screen_wait" -lt 200 ]; do
-    tmux -L "$TMUX_SOCKET" capture-pane -p -t "$TMUX_SESSION" >"$boat_resized_snapshot"
-    boat_column_two=$(awk 'index($0,"╲▁▁▁╱"){print index($0,"╲▁▁▁╱"); exit}' "$boat_resized_snapshot")
-    if [ -n "$boat_column_two" ] && [ "$boat_column_two" != "$boat_column_one" ]; then
-      break
-    fi
-    sleep 0.05
-    active_screen_wait=$((active_screen_wait + 1))
-  done
+  wait_on "$boat_resized_snapshot.column" "$boat_resized_snapshot" '' boat_moved "$boat_resized_snapshot" "$boat_column_one"
+  boat_column_two=$(boat_column "$boat_resized_snapshot")
   [ -n "$boat_column_two" ] && [ "$boat_column_two" != "$boat_column_one" ] \
     || fail "the working ship stopped moving after the resize"
   [ "$boat_column_two" -le 96 ] \
@@ -4802,29 +4706,8 @@ JS
 
   # A narrow terminal shortens the track enough to observe both bounce directions.
   tmux -L "$TMUX_SOCKET" resize-window -t "$TMUX_SESSION" -x 12 -y 20
-  boat_narrow_previous=""
-  boat_narrow_direction=0
-  boat_narrow_reversed=0
-  active_screen_wait=0
-  while [ "$active_screen_wait" -lt 400 ]; do
-    tmux -L "$TMUX_SOCKET" capture-pane -p -t "$TMUX_SESSION" >"$boat_narrow_snapshot"
-    boat_narrow_column=$(awk 'index($0,"╲▁▁▁╱"){print index($0,"╲▁▁▁╱"); exit}' "$boat_narrow_snapshot")
-    if [ -n "$boat_narrow_previous" ] && [ -n "$boat_narrow_column" ] &&
-      [ "$boat_narrow_column" -ne "$boat_narrow_previous" ]; then
-      boat_narrow_next_direction=1
-      [ "$boat_narrow_column" -lt "$boat_narrow_previous" ] && boat_narrow_next_direction=-1
-      if [ "$boat_narrow_direction" -ne 0 ] &&
-        [ "$boat_narrow_next_direction" -ne "$boat_narrow_direction" ]; then
-        boat_narrow_reversed=1
-        break
-      fi
-      boat_narrow_direction=$boat_narrow_next_direction
-    fi
-    [ -n "$boat_narrow_column" ] && boat_narrow_previous=$boat_narrow_column
-    sleep 0.1
-    active_screen_wait=$((active_screen_wait + 1))
-  done
-  [ "$boat_narrow_reversed" -eq 1 ] \
+  rm -f "$boat_narrow_snapshot.turns"
+  wait_on "$boat_narrow_snapshot.turns" "$boat_narrow_snapshot" '' boat_reverses "$boat_narrow_snapshot" \
     || fail "the working ship never reversed direction on a narrow track"
   boat_hull_line=$(grep -F '╲▁▁▁╱' "$boat_narrow_snapshot" | head -1)
   [ "${#boat_hull_line}" -eq 12 ] \
@@ -4841,9 +4724,17 @@ JS
     i=$((i + 1))
   done
 
-  # Capture the last on-screen column and sail before settling so the next working
-  # period in this same Pi session can prove freeze/resume continuity.
-  tmux -L "$TMUX_SOCKET" capture-pane -p -t "$TMUX_SESSION" >"$boat_freeze_snapshot"
+  # The ship freezes at its last painted frame, so the next working period in this same
+  # Pi session proves freeze/resume continuity against the last frame that still showed
+  # it before Escape cleared it (boat_aborted keeps it in FILE.ship), not an earlier one.
+  tmux -L "$TMUX_SOCKET" capture-pane -p -t "$TMUX_SESSION" >"$boat_cleared_snapshot.ship"
+
+  # Escape aborts the run, and the abort path removes the ship with no residue.
+  # Escape can land while the just-started run is not yet abortable, so retry
+  # until pi records the abort instead of assuming one keypress sufficed.
+  tmux -L "$TMUX_SOCKET" send-keys -t "$TMUX_SESSION" Escape
+  wait_on "$boat_cleared_snapshot.abort" "$boat_cleared_snapshot" -600 boat_aborted "$boat_cleared_snapshot" 1
+  cp "$boat_cleared_snapshot.ship" "$boat_freeze_snapshot"
   boat_freeze_column=$(awk 'index($0,"╲▁▁▁╱"){print index($0,"╲▁▁▁╱"); exit}' "$boat_freeze_snapshot")
   boat_freeze_sail=$(grep -F '◿│◣' "$boat_freeze_snapshot" | tail -1 || true)
   case "$boat_freeze_sail" in
@@ -4852,24 +4743,6 @@ JS
   esac
   [ -n "$boat_freeze_column" ] && [ "$boat_freeze_column" -gt 1 ] \
     || fail "freeze frame never left the left edge (column '${boat_freeze_column:-empty}')"
-
-  # Escape aborts the run, and the abort path removes the ship with no residue.
-  # Escape can land while the just-started run is not yet abortable, so retry
-  # until pi records the abort instead of assuming one keypress sufficed.
-  tmux -L "$TMUX_SOCKET" send-keys -t "$TMUX_SESSION" Escape
-  active_screen_wait=0
-  while [ "$active_screen_wait" -lt 200 ]; do
-    tmux -L "$TMUX_SOCKET" capture-pane -p -t "$TMUX_SESSION" -S -600 >"$boat_cleared_snapshot"
-    if ! grep -Fq '╲▁▁▁╱' "$boat_cleared_snapshot" &&
-      [ "$(grep -Fc 'Operation aborted' "$boat_cleared_snapshot" || true)" -ge 1 ]; then
-      break
-    fi
-    if [ "$((active_screen_wait % 20))" -eq 19 ]; then
-      tmux -L "$TMUX_SOCKET" send-keys -t "$TMUX_SESSION" Escape
-    fi
-    sleep 0.05
-    active_screen_wait=$((active_screen_wait + 1))
-  done
   assert_not_contains "$(cat "$boat_cleared_snapshot")" '╲▁▁▁╱' "Escape did not remove the working ship"
   assert_not_contains "$(cat "$boat_cleared_snapshot")" "CALM_WORKING_E2E_RESPONSE" "the long-delay fixture settled instead of aborting on Escape"
   assert_not_contains "$(cat "$boat_cleared_snapshot")" "FOCUSPROBE" "the editor kept the focus probe text after Escape"
@@ -4881,20 +4754,14 @@ JS
   tmux -L "$TMUX_SOCKET" send-keys -t "$TMUX_SESSION" M-s
   boat_resume_column=""
   boat_resume_sail=""
-  active_screen_wait=0
-  while [ "$active_screen_wait" -lt 200 ]; do
-    tmux -L "$TMUX_SOCKET" capture-pane -p -t "$TMUX_SESSION" >"$boat_resume_snapshot"
-    if grep -Fq '╲▁▁▁╱' "$boat_resume_snapshot"; then
-      boat_resume_column=$(awk 'index($0,"╲▁▁▁╱"){print index($0,"╲▁▁▁╱"); exit}' "$boat_resume_snapshot")
-      boat_resume_sail=$(grep -F '◿│◣' "$boat_resume_snapshot" | tail -1 || true)
-      case "$boat_resume_sail" in
-        *'◿│◣'*) boat_resume_sail='◿│◣' ;;
-      esac
-      break
-    fi
-    sleep 0.025
-    active_screen_wait=$((active_screen_wait + 1))
-  done
+  # A tight unbounded poll, not wait_pane: the resumed frame must be caught before the
+  # ship's next move, and a hang is the runner's to stop.
+  until pane_probe "$boat_resume_snapshot" '' pane_shows "$boat_resume_snapshot" '+╲▁▁▁╱'; do sleep 0.025; done
+  boat_resume_column=$(boat_column "$boat_resume_snapshot")
+  boat_resume_sail=$(grep -F '◿│◣' "$boat_resume_snapshot" | tail -1 || true)
+  case "$boat_resume_sail" in
+    *'◿│◣'*) boat_resume_sail='◿│◣' ;;
+  esac
   [ -n "$boat_resume_column" ] \
     || fail "the second working period never showed the working ship"
   [ "$boat_resume_column" -eq "$boat_freeze_column" ] \
@@ -4908,44 +4775,18 @@ JS
   # abort-recorded retry as the first boat so a swallowed Escape cannot leave
   # the long-delay run occupying the agent.
   tmux -L "$TMUX_SOCKET" send-keys -t "$TMUX_SESSION" Escape
-  active_screen_wait=0
-  while [ "$active_screen_wait" -lt 200 ]; do
-    tmux -L "$TMUX_SOCKET" capture-pane -p -t "$TMUX_SESSION" -S -600 >"$boat_cleared_snapshot"
-    if ! grep -Fq '╲▁▁▁╱' "$boat_cleared_snapshot" &&
-      [ "$(grep -Fc 'Operation aborted' "$boat_cleared_snapshot" || true)" -ge 2 ]; then
-      break
-    fi
-    if [ "$((active_screen_wait % 20))" -eq 19 ]; then
-      tmux -L "$TMUX_SOCKET" send-keys -t "$TMUX_SESSION" Escape
-    fi
-    sleep 0.05
-    active_screen_wait=$((active_screen_wait + 1))
-  done
+  wait_on "$boat_cleared_snapshot.abort" "$boat_cleared_snapshot" -600 boat_aborted "$boat_cleared_snapshot" 2
   assert_not_contains "$(cat "$boat_cleared_snapshot")" '╲▁▁▁╱' "Escape did not remove the resumed working ship"
 
   # Calm off restores Pi's stock working row and never shows the ship.
   tmux -L "$TMUX_SOCKET" send-keys -t "$TMUX_SESSION" -l "/calm"
   tmux -L "$TMUX_SOCKET" send-keys -t "$TMUX_SESSION" M-s
-  active_screen_wait=0
-  while [ "$active_screen_wait" -lt 200 ]; do
-    if [ "$(cat "$home/config/calm")" = off ]; then
-      break
-    fi
-    sleep 0.05
-    active_screen_wait=$((active_screen_wait + 1))
-  done
+  wait_pane "$working_snapshot" '' calm_is off "$working_snapshot"
   [ "$(cat "$home/config/calm")" = off ] || fail "the Calm-off working-row probe did not turn Calm off"
   tmux -L "$TMUX_SOCKET" send-keys -t "$TMUX_SESSION" -l "/calm-working-e2e"
   tmux -L "$TMUX_SOCKET" send-keys -t "$TMUX_SESSION" M-s
-  active_screen_wait=0
-  while [ "$active_screen_wait" -lt 200 ]; do
-    tmux -L "$TMUX_SOCKET" capture-pane -p -t "$TMUX_SESSION" >"$working_snapshot"
-    if grep -Eq "Working(\\.\\.\\.)?([[:space:]]|─|$)" "$working_snapshot"; then
-      break
-    fi
-    sleep 0.025
-    active_screen_wait=$((active_screen_wait + 1))
-  done
+  wait_pane "$working_snapshot" '' grep -Eq "Working(\\.\\.\\.)?([[:space:]]|─|$)" "$working_snapshot"
+  : >"$home/calm-working-release"  # The delayed fixture settles only once the stock row was seen.
   assert_contains "$(cat "$working_snapshot")" "Working" "Calm off did not keep Pi's stock working row"
   assert_not_contains "$(cat "$working_snapshot")" '╲▁▁▁╱' "Calm off showed the working ship"
   wait_for_text "$working_response_snapshot" "CALM_WORKING_E2E_RESPONSE" \
@@ -4958,14 +4799,7 @@ JS
   # Restore Calm for the persistence restart below.
   tmux -L "$TMUX_SOCKET" send-keys -t "$TMUX_SESSION" -l "/calm"
   tmux -L "$TMUX_SOCKET" send-keys -t "$TMUX_SESSION" M-s
-  active_screen_wait=0
-  while [ "$active_screen_wait" -lt 200 ]; do
-    if [ "$(cat "$home/config/calm")" = on ]; then
-      break
-    fi
-    sleep 0.05
-    active_screen_wait=$((active_screen_wait + 1))
-  done
+  wait_pane "$working_snapshot" '' calm_is on "$working_snapshot"
   [ "$(cat "$home/config/calm")" = on ] || fail "Calm was not restored before the persistence restart"
   tmux -L "$TMUX_SOCKET" resize-window -t "$TMUX_SESSION" -x 180 -y 44
 
@@ -4976,7 +4810,7 @@ JS
   tmux -L "$TMUX_SOCKET" kill-session -t "$TMUX_SESSION" 2>/dev/null || true
 
   tmux -L "$TMUX_SOCKET" new-session -d -s "$TMUX_SESSION" -x 180 -y 44 \
-    "cd '$project' && env FM_HOME='$home' PI_CODING_AGENT_DIR='$config' FM_OPERATIONAL_INPUT_SCRIPT='$OPERATIONAL_INPUT' PI_OFFLINE=1 pi $PI_TUI_MODE_ARGS --approve --no-skills --no-prompt-templates --no-context-files --session '$session_file'; rc=\$?; printf '\nPI_EXIT=%s\n' \"\$rc\"; sleep 30"
+    "cd '$project' && env FM_HOME='$home' PI_CODING_AGENT_DIR='$config' FM_OPERATIONAL_INPUT_SCRIPT='$OPERATIONAL_INPUT' PI_OFFLINE=1 '$PI_BIN' $PI_TUI_MODE_ARGS --approve --no-skills --no-prompt-templates --no-context-files --session '$session_file'; rc=\$?; printf '\nPI_EXIT=%s\n' \"\$rc\"; sleep 30"
   wait_for_text "$restarted_snapshot" "CALM_WORKING_E2E_RESPONSE" \
     || fail "Pi did not restore the persisted session after restart"
   assert_not_contains "$(cat "$restarted_snapshot")" "CALM_E2E_OUTPUT" "restart/resume reset Calm and restored a tool row"

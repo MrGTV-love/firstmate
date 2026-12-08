@@ -383,55 +383,6 @@ test_admission_refuses_missing_python3_before_runtime_access() {
   pass "Herdr admission: every shared gate refuses missing python3 before runtime access"
 }
 
-# --- workspace_label: per-firstmate-HOME resolution (P3, herdr-sm-spaces-k4) -
-
-test_workspace_label_primary_home_no_marker() {
-  local home
-  home="$TMP_ROOT/primary-home-no-marker"; mkdir -p "$home"
-  out=$( FM_HOME="$home" bash -c '. "$0/bin/backends/herdr.sh"; fm_backend_herdr_workspace_label' "$ROOT" )
-  [ "$out" = "firstmate" ] || fail "a primary home (no .fm-secondmate-home marker) should resolve to label 'firstmate', got '$out'"
-  pass "fm_backend_herdr_workspace_label: a primary home (no marker) resolves to 'firstmate'"
-}
-
-test_workspace_label_secondmate_home_uses_marker_id() {
-  local home
-  home="$TMP_ROOT/secondmate-home"; mkdir -p "$home"
-  printf 'sshhip-h7\n' > "$home/.fm-secondmate-home"
-  out=$( FM_HOME="$home" bash -c '. "$0/bin/backends/herdr.sh"; fm_backend_herdr_workspace_label' "$ROOT" )
-  [ "$out" = "2ndmate-sshhip-h7" ] || fail "a secondmate home should resolve to '2ndmate-<id>', got '$out'"
-  pass "fm_backend_herdr_workspace_label: a secondmate home (.fm-secondmate-home) resolves to '2ndmate-<id>'"
-}
-
-test_workspace_label_secondmate_marker_trims_whitespace() {
-  local home
-  home="$TMP_ROOT/secondmate-home-ws"; mkdir -p "$home"
-  printf '  sshhip-h7  \n\n' > "$home/.fm-secondmate-home"
-  out=$( FM_HOME="$home" bash -c '. "$0/bin/backends/herdr.sh"; fm_backend_herdr_workspace_label' "$ROOT" )
-  [ "$out" = "2ndmate-sshhip-h7" ] || fail "the marker id should be trimmed of surrounding whitespace, got '$out'"
-  pass "fm_backend_herdr_workspace_label: trims whitespace around the marker's secondmate id"
-}
-
-test_workspace_label_empty_marker_falls_back_to_primary() {
-  local home
-  home="$TMP_ROOT/secondmate-home-empty"; mkdir -p "$home"
-  : > "$home/.fm-secondmate-home"
-  out=$( FM_HOME="$home" bash -c '. "$0/bin/backends/herdr.sh"; fm_backend_herdr_workspace_label' "$ROOT" )
-  [ "$out" = "firstmate" ] || fail "an empty/unreadable marker should fall back to 'firstmate', got '$out'"
-  pass "fm_backend_herdr_workspace_label: an empty marker file falls back to the primary label 'firstmate'"
-}
-
-test_workspace_label_different_secondmates_get_different_labels() {
-  local home1 home2 out1 out2
-  home1="$TMP_ROOT/secondmate-a"; mkdir -p "$home1"; printf 'alpha-a1\n' > "$home1/.fm-secondmate-home"
-  home2="$TMP_ROOT/secondmate-b"; mkdir -p "$home2"; printf 'bravo-b2\n' > "$home2/.fm-secondmate-home"
-  out1=$( FM_HOME="$home1" bash -c '. "$0/bin/backends/herdr.sh"; fm_backend_herdr_workspace_label' "$ROOT" )
-  out2=$( FM_HOME="$home2" bash -c '. "$0/bin/backends/herdr.sh"; fm_backend_herdr_workspace_label' "$ROOT" )
-  [ "$out1" = "2ndmate-alpha-a1" ] || fail "secondmate home1 label mismatch: $out1"
-  [ "$out2" = "2ndmate-bravo-b2" ] || fail "secondmate home2 label mismatch: $out2"
-  [ "$out1" != "$out2" ] || fail "two different secondmate homes must not collide on the same label"
-  pass "fm_backend_herdr_workspace_label: two different secondmate homes get two different, non-colliding labels"
-}
-
 # --- fm_backend_herdr_cli: session targeting (2026-07-02 incident fix) -------
 
 test_cli_helper_sets_env_and_appends_trailing_session_flag() {
@@ -1995,6 +1946,53 @@ test_release_floor_verdict_survives_losing_either_signal() {
   got=$(release_floor_verdict 16 '')
   [ "$got" = below ] || fail "the divergent case must flip once the version signal is gone, got $got"
   pass "herdr presentation floor: either signal alone can carry an above verdict, and each divergence is real"
+}
+
+test_presentation_floor_missing_or_malformed_fails_closed() {
+  local dir got rc
+  dir="$TMP_ROOT/floor-fail-closed"; mkdir -p "$dir"
+  for bad in '' 'bogus' '0..8'; do
+    printf 'tool\therdr-presentation\tfloor\t%s\togulcancelik/herdr\t--version\therdr\n' "$bad" > "$dir/tools.tsv"
+    [ -n "$bad" ] || : > "$dir/tools.tsv"
+    got=$(FM_TOOLS_FILE="$dir/tools.tsv" bash -c '
+      . "$1/bin/backends/herdr.sh"
+      st=0; fm_backend_herdr_release_floor_verdict 19 0.9.5 || st=$?
+      vst=0; fm_backend_herdr_version_at_least 0.9.5 "$FM_BACKEND_HERDR_MIN_PRESENTATION_VERSION" || vst=$?
+      printf "%s:%s\n" "$st" "$vst"
+    ' _ "$ROOT")
+    [ "$got" = "2:2" ] || fail "missing/malformed floor '$bad' did not fail closed (got $got)"
+  done
+  pass "herdr presentation floor: missing or malformed registry floor fails closed even with protocol >= 19"
+}
+
+test_fm_herdr_bin_pins_without_path_scan() {
+  local dir out rc
+  dir="$TMP_ROOT/herdr-bin-pin"; mkdir -p "$dir/pinned" "$dir/pathbin"
+  cat > "$dir/pinned/herdr" <<'SH'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "${FM_PIN_LOG:?}"
+case "${1:-} ${2:-}" in
+  'status --json') printf '{"client":{"version":"0.7.4","protocol":16},"server":{"running":true}}\n' ;;
+  'session list') printf '{"sessions":[{"name":"s1","running":true,"socket_path":"/tmp/s1.sock"}]}\n' ;;
+  'api schema') printf '{"events.subscribe":true,"pane.agent_status_changed":true}\n' ;;
+  'pane get') printf '{"error":{"code":"protocol_mismatch"}}\n' >&2; exit 1 ;;
+  *) printf '{"ok":true}\n' ;;
+esac
+SH
+  printf '#!/usr/bin/env bash\nprintf "PATH_STUB\\n" >> %q\nexit 0\n' "$dir/path.log" > "$dir/pathbin/herdr"
+  chmod +x "$dir/pinned/herdr" "$dir/pathbin/herdr"
+  rc=0
+  out=$(FM_HERDR_BIN="$dir/pinned/herdr" FM_BACKEND_HERDR_BIN=keep-me FM_PIN_LOG="$dir/pin.log" \
+    FM_PIN_PATH_LOG="$dir/path.log" PATH="$dir/pathbin:/usr/bin:/bin:$(dirname "$(command -v jq)")" bash -c '
+      . "$1/bin/backends/herdr.sh"
+      fm_backend_herdr_tool_check && fm_backend_herdr_version_check && fm_backend_herdr_events_capable s1 \
+        && [ "$(fm_backend_herdr_socket_path s1)" = "/tmp/s1.sock" ] || exit 9
+      fm_backend_herdr_cli s1 pane get w1:p1 >/dev/null 2>&1 || true
+      printf "%s\n" "${FM_BACKEND_HERDR_BIN:-cleared}"
+    ' _ "$ROOT") || rc=$?
+  [ "$rc" -eq 0 ] && [ "$out" = keep-me ] || fail "FM_HERDR_BIN failed or cleared FM_BACKEND_HERDR_BIN (rc=$rc out=$out)"
+  [ ! -e "$dir/path.log" ] || fail "FM_HERDR_BIN scanned or ran PATH herdr on protocol_mismatch"
+  pass "FM_HERDR_BIN pins every herdr helper and never clears FM_BACKEND_HERDR_BIN or scans PATH on protocol_mismatch"
 }
 
 test_presentation_preference_reports_three_distinct_states() {
@@ -4124,7 +4122,7 @@ test_composer_state_inactive_session_fails_fast_without_server_autostart() {
 # shellcheck disable=SC2016
 test_composer_state_piped_reader_does_not_hang() {
   local out rc=0
-  out=$( timeout 3s bash -c '. "$0/bin/fm-backend.sh"; ( fm_backend_composer_state herdr nonexistent-session:p2 ) 2>&1 | head -20' "$ROOT" ) || rc=$?
+  out=$( bash -c '. "$0/bin/fm-backend.sh"; ( fm_backend_composer_state herdr nonexistent-session:p2 ) 2>&1 | head -20' "$ROOT" ) || rc=$?
   [ "$rc" -eq 0 ] || fail "piped composer probe on bad target hung or failed with rc=$rc"
   [ "$out" = unknown ] || fail "piped composer probe should print unknown, got '$out'"
   pass "fm_backend_composer_state (herdr): piped probe on bad target does not hang EOF-sensitive readers"
@@ -5772,9 +5770,13 @@ test_dispatch_composer_state_routes_by_backend() {
     _FM_BACKEND_HERDR_SOURCED=1
     _FM_BACKEND_ORCA_SOURCED=1
     _FM_BACKEND_ZELLIJ_SOURCED=1
+    # shellcheck disable=SC2329 # bin/fm-backend.sh calls it.
     fm_tmux_composer_state() { [ "$1" = "sess:win" ] || fail "tmux composer_state got wrong target: $1"; printf 'pending'; }
+    # shellcheck disable=SC2329 # bin/fm-backend.sh calls it.
     fm_backend_herdr_composer_state() { [ "$1" = "default:w1:p2" ] || fail "herdr composer_state got wrong target: $1"; printf 'empty'; }
+    # shellcheck disable=SC2329 # bin/fm-backend.sh calls it.
     fm_backend_orca_composer_state() { [ "$1" = "term-1" ] || fail "orca composer_state got wrong target: $1"; printf 'empty'; }
+    # shellcheck disable=SC2329 # bin/fm-backend.sh calls it.
     fm_backend_zellij_composer_state() { [ "$1" = "sess:7" ] || fail "zellij composer_state got wrong target: $1"; printf 'empty'; }
     [ "$(fm_backend_composer_state tmux sess:win)" = pending ] || fail "composer_state did not dispatch to the tmux classifier"
     [ "$(fm_backend_composer_state herdr default:w1:p2)" = empty ] || fail "composer_state did not dispatch to the herdr classifier"
@@ -6352,11 +6354,6 @@ test_version_check_accepts_current_protocol
 test_version_check_refuses_old_protocol
 test_version_check_refuses_missing_herdr
 test_admission_refuses_missing_python3_before_runtime_access
-test_workspace_label_primary_home_no_marker
-test_workspace_label_secondmate_home_uses_marker_id
-test_workspace_label_secondmate_marker_trims_whitespace
-test_workspace_label_empty_marker_falls_back_to_primary
-test_workspace_label_different_secondmates_get_different_labels
 test_cli_helper_sets_env_and_appends_trailing_session_flag
 test_agent_state_bypasses_a_stale_client_shadowing_a_compatible_one
 test_passive_read_is_pane_first_and_consults_status_only_on_fallback
@@ -6426,6 +6423,8 @@ test_presentation_floor_warning_marker_is_atomic_and_symlink_safe
 test_presentation_running_server_release_is_load_bearing
 test_release_floor_verdict_matches_the_measured_releases
 test_release_floor_verdict_survives_losing_either_signal
+test_presentation_floor_missing_or_malformed_fails_closed
+test_fm_herdr_bin_pins_without_path_scan
 test_presentation_preference_reports_three_distinct_states
 test_projection_journal_is_atomic_and_uses_128_bit_token
 test_projection_journal_v2_binds_and_advances_exact_endpoint

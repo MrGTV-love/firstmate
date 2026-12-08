@@ -304,7 +304,7 @@ fm_control_exit_picker_confirm_key() {  # <harness>
 # replacement agent started fresh in that same pane reports a NEW session, so
 # its state reports are ignored and the pane stays frozen at whatever the
 # previous agent last reported: a working crewmate reads idle until its task
-# ends (reproduced and fixed live 2026-09-21, herdr 0.9.1; the read that
+# ends (reproduced and fixed live 2026-09-21; see docs/verification/runtime-backends.md; the read that
 # supplies the reference is
 # bin/backends/herdr.sh's fm_backend_herdr_pane_agent_session_ref).
 #
@@ -533,7 +533,7 @@ fm_control_endpoint_absence_verdict() {  # <backend> <target> [worktree]
         status=$?
         case "$status" in
           0)
-            if printf '%s\n' "$inventory" | grep -Fqx -- "$window"; then
+            if grep -Fqx -- "$window" <<<"$inventory"; then
               printf 'unproven\tthe recorded tmux window answers on the addressed server'
               return 0
             fi

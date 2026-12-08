@@ -24,7 +24,12 @@ HERDR_LAB_HELPER=${HERDR_LAB_HELPER:-$ROOT/bin/fm-herdr-lab.sh}
 fail() { printf 'not ok - %s\n' "$1" >&2; exit 1; }
 pass() { printf 'ok - %s\n' "$1"; }
 
-command -v herdr >/dev/null 2>&1 || { echo 'skip: herdr not found'; exit 0; }
+if [ -n "${FM_HERDR_BIN:-}" ]; then
+  [ -x "$FM_HERDR_BIN" ] || { echo 'skip: herdr not found'; exit 0; }
+  REAL_HERDR=$FM_HERDR_BIN
+else
+  REAL_HERDR=$(command -v herdr 2>/dev/null) || { echo 'skip: herdr not found'; exit 0; }
+fi
 command -v jq >/dev/null 2>&1 || { echo 'skip: jq not found'; exit 0; }
 command -v python3 >/dev/null 2>&1 || { echo 'skip: python3 not found'; exit 0; }
 [ -x "$HERDR_LAB_HELPER" ] || { echo "skip: Herdr lab helper not executable at $HERDR_LAB_HELPER"; exit 0; }
@@ -35,7 +40,7 @@ FAKEBIN="$TMP_ROOT/fakebin"
 mkdir -p "$FAKEBIN"
 
 HERDR_LAB_SESSION=$("$HERDR_LAB_HELPER" name fm-herdr-focus-flash-regression-r1)
-export HERDR_LAB_HELPER HERDR_LAB_SESSION HERDR_ORIGINAL_PATH
+export HERDR_LAB_HELPER HERDR_LAB_SESSION HERDR_ORIGINAL_PATH REAL_HERDR
 SAMPLER_PID=
 SAMPLER_STOP=
 cleanup() {
@@ -46,12 +51,12 @@ cleanup() {
   if [ -n "$SAMPLER_PID" ]; then
     wait "$SAMPLER_PID" 2>/dev/null || true
   fi
-  env PATH="$HERDR_ORIGINAL_PATH" "$HERDR_LAB_HELPER" teardown "$HERDR_LAB_SESSION" || status=1
+  env FM_HERDR_BIN="$REAL_HERDR" PATH="$HERDR_ORIGINAL_PATH" "$HERDR_LAB_HELPER" teardown "$HERDR_LAB_SESSION" || status=1
   rm -rf "$TMP_ROOT"
   exit "$status"
 }
 trap cleanup EXIT
-"$HERDR_LAB_HELPER" provision "$HERDR_LAB_SESSION"
+FM_HERDR_BIN="$REAL_HERDR" "$HERDR_LAB_HELPER" provision "$HERDR_LAB_SESSION"
 
 # Keep the lab helper as the only CLI transport. Production adapter calls have
 # already appended the exact session; this shim strips that pair, refuses every
@@ -71,11 +76,11 @@ set -- "${args[@]}"
 for arg in "$@"; do
   case "$arg" in --session|--session=*) exit 9 ;; esac
 done
-exec env PATH="$HERDR_ORIGINAL_PATH" "$HERDR_LAB_HELPER" run "$HERDR_LAB_SESSION" "$@"
+exec env FM_HERDR_BIN="$REAL_HERDR" PATH="$HERDR_ORIGINAL_PATH" "$HERDR_LAB_HELPER" run "$HERDR_LAB_SESSION" "$@"
 SH
 chmod +x "$FAKEBIN/herdr"
 
-lab() { env PATH="$HERDR_ORIGINAL_PATH" "$HERDR_LAB_HELPER" run "$HERDR_LAB_SESSION" "$@"; }
+lab() { env FM_HERDR_BIN="$REAL_HERDR" PATH="$HERDR_ORIGINAL_PATH" "$HERDR_LAB_HELPER" run "$HERDR_LAB_SESSION" "$@"; }
 mkws() {  # <label> -> "<workspace_id> <tab_id> <pane_id>"
   lab workspace create --cwd "$ROOT" --label "$1" --no-focus \
     | jq -er '"\(.result.workspace.workspace_id) \(.result.tab.tab_id) \(.result.root_pane.pane_id)"'
@@ -91,13 +96,7 @@ focus_snapshot() {
 }
 ws_order() { lab workspace list | jq -er '[.result.workspaces[].workspace_id] | join(",")'; }
 wait_ws_gone() {  # <workspace_id>
-  local i=0
-  while [ "$i" -lt 80 ]; do
-    lab workspace get "$1" >/dev/null 2>&1 || return 0
-    sleep 0.1
-    i=$((i + 1))
-  done
-  return 1
+  while lab workspace get "$1" >/dev/null 2>&1; do sleep 0.1; done
 }
 
 # --- Part A: the OLD path (plain explicit close) steals focus on 0.7.5 -----
@@ -146,7 +145,7 @@ SAMPLER_STOP="$TMP_ROOT/sampler.stop"
 SAMPLER_DEADLINE=$((SECONDS + ${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}))
 (
   : > "$B_SAMPLER_READY"
-  while [ ! -e "$SAMPLER_STOP" ] && [ "$SECONDS" -lt "$SAMPLER_DEADLINE" ]; do
+  while [ ! -e "$SAMPLER_STOP" ] && [ "$SECONDS" -lt "$SAMPLER_DEADLINE" ]; do  # fixed-wait: pacing - leak cap for the background sampler; the stop file ends it
     if [ -e "$B_OPERATION_ACTIVE" ]; then
       if B_SAMPLE=$(focus_snapshot); then
         printf '%s\n' "$B_SAMPLE" >> "$B_FOCUS_SAMPLES"
@@ -157,20 +156,19 @@ SAMPLER_DEADLINE=$((SECONDS + ${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}))
   done
 ) &
 SAMPLER_PID=$!
-B_READY_ATTEMPT=0
-while [ ! -e "$B_SAMPLER_READY" ] && [ "$B_READY_ATTEMPT" -lt 100 ]; do
+while [ ! -e "$B_SAMPLER_READY" ]; do
+  kill -0 "$SAMPLER_PID" 2>/dev/null || break
   sleep 0.01
-  B_READY_ATTEMPT=$((B_READY_ATTEMPT + 1))
 done
 [ -e "$B_SAMPLER_READY" ] || fail 'the Part B focus sampler did not start'
 : > "$B_OPERATION_ACTIVE"
-B_OUT=$(PATH="$FAKEBIN:$HERDR_ORIGINAL_PATH" FM_FLASH_CALL_LOG="$CALL_LOG" bash -c '
+B_OUT=$(FM_HERDR_BIN="$FAKEBIN/herdr" PATH="$FAKEBIN:$HERDR_ORIGINAL_PATH" FM_FLASH_CALL_LOG="$CALL_LOG" bash -c '
   . "$1/bin/backends/herdr.sh"
   fm_backend_herdr_cli() {
     local session=$1
     shift
     printf "%s\n" "$*" >> "$FM_FLASH_CALL_LOG"
-    HERDR_SESSION="$session" herdr "$@" --session "$session"
+    HERDR_SESSION="$session" "$FM_HERDR_BIN" "$@" --session "$session"
   }
   fm_backend_herdr_projection_close_pane_focus_preserving "$2" "$3"
 ' _ "$ROOT" "$HERDR_LAB_SESSION" "$B_DOOMED_PANE" 2>&1)
@@ -243,9 +241,8 @@ lab pane run "$C_DOOMED_PANE" 'cd / && sleep 3000' >/dev/null \
   || fail 'could not start the Part C persistent-child command'
 C_CHILD_IDENTITY=
 C_PREVIOUS_CHILD_IDENTITY=
-C_CHILD_ATTEMPT=0
 C_CHILD_STABLE=0
-while [ "$C_CHILD_ATTEMPT" -lt 100 ]; do
+while :; do
   C_CHILD_IDENTITY=$(lab pane process-info --pane "$C_DOOMED_PANE" 2>/dev/null \
     | jq -er '
       .result.process_info as $process
@@ -263,7 +260,6 @@ while [ "$C_CHILD_ATTEMPT" -lt 100 ]; do
   fi
   C_PREVIOUS_CHILD_IDENTITY=$C_CHILD_IDENTITY
   sleep 0.1
-  C_CHILD_ATTEMPT=$((C_CHILD_ATTEMPT + 1))
 done
 [ "$C_CHILD_STABLE" -ge 2 ] || fail 'the Part C doomed pane never reported a stable persistent child process'
 
@@ -277,7 +273,7 @@ SAMPLER_STOP="$TMP_ROOT/sampler-c.stop"
 SAMPLER_DEADLINE=$((SECONDS + ${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}))
 (
   : > "$C_SAMPLER_READY"
-  while [ ! -e "$SAMPLER_STOP" ] && [ "$SECONDS" -lt "$SAMPLER_DEADLINE" ]; do
+  while [ ! -e "$SAMPLER_STOP" ] && [ "$SECONDS" -lt "$SAMPLER_DEADLINE" ]; do  # fixed-wait: pacing - leak cap for the background sampler; the stop file ends it
     if [ -e "$C_OPERATION_ACTIVE" ]; then
       if C_SAMPLE=$(focus_snapshot); then
         printf '%s\n' "$C_SAMPLE" >> "$C_FOCUS_SAMPLES"
@@ -288,24 +284,23 @@ SAMPLER_DEADLINE=$((SECONDS + ${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}))
   done
 ) &
 SAMPLER_PID=$!
-C_READY_ATTEMPT=0
-while [ ! -e "$C_SAMPLER_READY" ] && [ "$C_READY_ATTEMPT" -lt 100 ]; do
+while [ ! -e "$C_SAMPLER_READY" ]; do
+  kill -0 "$SAMPLER_PID" 2>/dev/null || break
   sleep 0.01
-  C_READY_ATTEMPT=$((C_READY_ATTEMPT + 1))
 done
 [ -e "$C_SAMPLER_READY" ] || fail 'the Part C focus sampler did not start'
 : > "$C_OPERATION_ACTIVE"
 # A short proof budget keeps the exhausted-proof path fast; the count below is
 # what proves the proof was exhausted rather than skipped.
 C_PROOF_POLLS=3
-C_OUT=$(PATH="$FAKEBIN:$HERDR_ORIGINAL_PATH" FM_FLASH_CALL_LOG="$C_CALL_LOG" \
+C_OUT=$(FM_HERDR_BIN="$FAKEBIN/herdr" PATH="$FAKEBIN:$HERDR_ORIGINAL_PATH" FM_FLASH_CALL_LOG="$C_CALL_LOG" \
   FM_BACKEND_HERDR_IDLE_SHELL_PROOF_POLLS="$C_PROOF_POLLS" bash -c '
   . "$1/bin/backends/herdr.sh"
   fm_backend_herdr_cli() {
     local session=$1
     shift
     printf "%s\n" "$*" >> "$FM_FLASH_CALL_LOG"
-    HERDR_SESSION="$session" herdr "$@" --session "$session"
+    HERDR_SESSION="$session" "$FM_HERDR_BIN" "$@" --session "$session"
   }
   fm_backend_herdr_projection_close_pane_focus_preserving "$2" "$3"
 ' _ "$ROOT" "$HERDR_LAB_SESSION" "$C_DOOMED_PANE" 2>&1)
@@ -382,7 +377,7 @@ FLOOR_CONFIG="$TMP_ROOT/floor-config"
 FLOOR_STATE="$TMP_ROOT/floor-state"
 mkdir -p "$FLOOR_CONFIG" "$FLOOR_STATE"
 gate_verdict() {  # <config-dir> -> on|off, warnings on stderr
-  PATH="$FAKEBIN:$HERDR_ORIGINAL_PATH" HERDR_SESSION="$HERDR_LAB_SESSION" bash -c '
+  FM_HERDR_BIN="$FAKEBIN/herdr" PATH="$FAKEBIN:$HERDR_ORIGINAL_PATH" HERDR_SESSION="$HERDR_LAB_SESSION" bash -c '
     . "$0/bin/backends/herdr.sh"
     if fm_backend_herdr_presentation_enabled "$1" "$2"; then printf "on\n"; else printf "off\n"; fi
   ' "$ROOT" "$1" "$FLOOR_STATE"

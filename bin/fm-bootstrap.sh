@@ -374,7 +374,7 @@ fleet_sync() {
   pid=$!
 
   start=$SECONDS
-  while jobs -r -p | grep -qx "$pid"; do
+  while grep -qx "$pid" < <(jobs -r -p); do
     elapsed=$((SECONDS - start))
     if [ "$elapsed" -ge "$timeout" ]; then
       kill -TERM "-$pid" 2>/dev/null || kill "$pid" 2>/dev/null || true
@@ -449,6 +449,7 @@ secondmate_sync() {
     fm_secondmate_nudge_write "$STATE" "$id" "$home" "$commit" "$instr" "$message" "$remote"
   }
 
+  # shellcheck disable=SC2329 # fm_ff_after_instruction_update calls it.
   secondmate_send_nudge() {
     local id=$1 home=$2 commit=$3 instr=$4 selector marker out
     selector="fm-$id"
@@ -468,6 +469,7 @@ secondmate_sync() {
     fi
   }
 
+  # shellcheck disable=SC2329 # bin/fm-ff-lib.sh calls it.
   fm_ff_after_instruction_update() {
     local id=$1 home=$2 _window=$3 instr=$4
     secondmate_send_nudge "$id" "$home" "$primary_head" "$instr"
@@ -676,7 +678,7 @@ secondmate_sync() {
       echo "SECONDMATE_SYNC: secondmate $id: skipped: remote inheritance failed on $remote_host: $(remote_inherit_failure_reason "$inherit_out")"
       inherit_ok=0
     fi
-    if printf '%s\n' "$inherit_out" | grep -Eq '^(pushed|removed):'; then nudge_needed=1; fi
+    if grep -Eq '^(pushed|removed):' <<<"$inherit_out"; then nudge_needed=1; fi
     [ "$remote_pending" -eq 0 ] || nudge_needed=1
     if [ "$converged" -eq 1 ] && [ "$nudge_needed" -eq 1 ]; then
       if out=$(FM_HOME="$FM_HOME" FM_ROOT_OVERRIDE="$FM_ROOT" FM_STATE_OVERRIDE="$STATE" \
@@ -900,8 +902,22 @@ GH_AXI_MIN=0.1.29
 LAVISH_AXI_MIN=0.1.80
 LAVISH_AXI_BOARD_MIN=0.1.77
 
+treehouse_bin() {
+  printf '%s' "${FM_TREEHOUSE_BIN:-treehouse}"
+}
+
+treehouse_available() {
+  if [ -n "${FM_TREEHOUSE_BIN:-}" ]; then
+    [ -x "$FM_TREEHOUSE_BIN" ]
+  else
+    command -v treehouse >/dev/null 2>&1
+  fi
+}
+
 treehouse_supports_lease() {
-  treehouse get --help 2>&1 | grep -Eq '(^|[^[:alnum:]_-])--lease([^[:alnum:]_-]|$)'
+  local bin
+  bin=$(treehouse_bin)
+  grep -Eq '(^|[^[:alnum:]_-])--lease([^[:alnum:]_-]|$)' < <("$bin" get --help 2>&1)
 }
 
 # Shared semantic-version floor for the tool gates below. A version string that
@@ -1567,13 +1583,17 @@ detect_local_tools() {
   for t in $COMMON_TOOLS; do
     # A tool the backend delta also lists (Herdr's python3) was checked above.
     fm_backend_list_contains "$BACKEND_TOOLS" "$t" && continue
-    command -v "$t" >/dev/null || missing_tool_diagnostic "$t"
+    if [ "$t" = tasks-axi ]; then
+      fm_tasks_axi_resolved_bin >/dev/null 2>&1 || missing_tool_diagnostic "$t"
+    else
+      command -v "$t" >/dev/null || missing_tool_diagnostic "$t"
+    fi
   done
   # The treehouse lease-support upgrade check is only relevant when the resolved
   # backend actually requires treehouse (every backend except orca, which owns its
   # own worktrees); an orca home must not be told to upgrade a provider it never uses.
   if fm_backend_list_contains "$TOOLS" treehouse \
-    && command -v treehouse >/dev/null 2>&1 && ! treehouse_supports_lease; then
+    && treehouse_available && ! treehouse_supports_lease; then
     echo "MISSING: treehouse (install: $(install_cmd treehouse))"
   fi
   if command -v no-mistakes >/dev/null 2>&1 && ! tool_version_at_least no-mistakes "$NO_MISTAKES_MIN"; then
@@ -1590,7 +1610,7 @@ detect_local_tools() {
   if command -v quota-axi >/dev/null 2>&1 && ! fm_quota_axi_compatible; then
     echo "MISSING: quota-axi (install: $(install_cmd quota-axi))"
   fi
-  if command -v tasks-axi >/dev/null 2>&1 && ! fm_tasks_axi_compatible; then
+  if fm_tasks_axi_resolved_bin >/dev/null 2>&1 && ! fm_tasks_axi_compatible; then
     echo "MISSING: tasks-axi (install: $(install_cmd tasks-axi))"
   fi
 }

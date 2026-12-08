@@ -20,13 +20,11 @@ mkdir() {
 # A clock jump at the moment a copy is about to be accepted: the spawn's own DEBUG hook sets SECONDS to
 # <spawn start> + FM_TEST_JUMP_AT_ACCEPT on the second pass over the line that reads the accepted copy's real path
 # (the pass that would accept it). Nothing in the spawn is changed to make this possible.
-__fm_accept_seen=0
 __fm_clock_jump() {
   # shellcheck disable=SC2016 # BASH_COMMAND is matched against the literal text of the spawn's command.
   case "$BASH_COMMAND" in
-    'p_real=$(real_path_or_raw "$p")')
-      __fm_accept_seen=$((__fm_accept_seen + 1))
-      if [ -n "${FM_TEST_JUMP_AT_ACCEPT:-}" ] && [ "$__fm_accept_seen" = 2 ] && [ -n "${SPAWN_ACQUIRE_T0:-}" ]; then
+    '[ -z "$WT" ]')
+      if [ -n "${FM_TEST_JUMP_AT_ACCEPT:-}" ] && [ -n "${SPAWN_ACQUIRE_T0:-}" ]; then
         SECONDS=$((SPAWN_ACQUIRE_T0 + FM_TEST_JUMP_AT_ACCEPT))
         : > "${FM_TEST_JUMP_MARK:-/dev/null}"
       fi ;;

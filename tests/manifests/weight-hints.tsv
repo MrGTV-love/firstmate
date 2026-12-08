@@ -15,6 +15,7 @@ portable-parallel	tests/fm-composer-lib.test.sh	277431
 portable-parallel	tests/fm-crew-state.test.sh	424650
 portable-parallel	tests/fm-ensure-agents-md.test.sh	2459
 portable-parallel	tests/fm-grok-harness.test.sh	16280
+portable-parallel	tests/fm-herdr-ci-lane.test.sh	1500
 portable-parallel	tests/fm-herdr-lab.test.sh	31502
 portable-parallel	tests/fm-lint-policy.test.sh	29068
 portable-parallel	tests/fm-lint-report.test.sh	667184

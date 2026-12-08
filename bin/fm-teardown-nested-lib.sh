@@ -145,7 +145,6 @@ teardown_copy_question() {  # <rule> <copy>
     copy-worktree-root) printf 'What owner-approved repair, removal or retained ownership applies to %s (%s)? Keep it; no removal or forced cleanup is authorized.' "$2" "$TEARDOWN_FOREIGN_WHY" ;;
     copy-head-resolved) printf 'Which verified commit holds the work in %s (%s)? Keep the copy; no discard is authorized.' "$2" "$TEARDOWN_FOREIGN_WHY" ;;
     copy-ignored-files) printf 'What owner-approved disposition covers the ignored files only %s holds (%s)? Keep the copy; no removal or discard is authorized.' "$2" "$TEARDOWN_FOREIGN_WHY" ;;
-    copy-anchor-commit) printf 'Which commit does the existing preservation anchor protect, and does it cover %s (%s)? Keep the copy and the anchor; no overwrite is authorized.' "$2" "$TEARDOWN_FOREIGN_WHY" ;;
     process-cwd-owner)
       if [ -n "$TEARDOWN_FOREIGN_HOLDER_FILE" ]; then
         printf 'Which task or person owns process %s, which holds %s open in %s? Stop it or tell me it is yours.' "${TEARDOWN_FOREIGN_PID:-unknown}" "$TEARDOWN_FOREIGN_HOLDER_FILE" "$2"
@@ -2596,7 +2595,7 @@ teardown_retained_copy_proved() {  # <copy>
   }
   TEARDOWN_BUNDLE_ACCEPTED=
   if ! teardown_landed "$copy" HEAD ""; then
-    echo "REFUSED: own nested copy $(fm_refuse_text "$copy") has HEAD $head, which is not landed (a refs/fm/anchor ref alone does not land it) and is held by no recorded verified bundle; the task was not closed." >&2
+    echo "REFUSED: own nested copy $(fm_refuse_text "$copy") has HEAD $head, which is not landed (a custody ref alone does not land it) and is held by no recorded verified bundle; the task was not closed." >&2
     return 1
   fi
 }
@@ -3260,7 +3259,7 @@ teardown_by_path_locate() {  # <canonical-copy>
       continue
     }
     registered=$FM_TASK_COPY_NESTED
-    if printf '%s\n' "$registered" | grep -Fxq -- "$copy"; then
+    if grep -Fxq -- "$copy" <<<"$registered"; then
       TEARDOWN_BY_PATH_CLONE=$clone
       PROJ=$proj
       return 0

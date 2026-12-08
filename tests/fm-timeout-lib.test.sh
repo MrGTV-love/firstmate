@@ -47,12 +47,7 @@ run_timed() {
 }
 
 wait_for_file() {  # <path>
-  local i=0
-  while [ ! -s "$1" ]; do
-    i=$((i + 1))
-    [ "$i" -lt 500 ] || fail "timed out waiting for $1"
-    sleep 0.02
-  done
+  fm_test_wait_until --progress-file "$1" -- test -s "$1" || fail "never saw $1 published"
 }
 
 test_passes_the_command_status_and_output_through() {
@@ -103,8 +98,8 @@ test_term_ends_a_cooperative_command_at_the_bound() {
   exec_timed "$PERL_ONLY" 1 30 bash -c 'echo $$ > "$1"; exec sleep 25' _ "$dir/pid" || rc=$?
   elapsed=$((SECONDS - started))
   [ "$rc" -eq 124 ] || fail "an expired bound did not report 124 (rc=$rc)"
-  [ "$elapsed" -ge 1 ] || fail "the bound fired before it elapsed (${elapsed}s)"
-  [ "$elapsed" -lt 15 ] || fail "a TERM-honoring command waited out the grace (${elapsed}s): TERM was not sent at the bound"
+  [ "$elapsed" -ge 1 ] || fail "the bound fired before it elapsed (${elapsed}s)"  # fixed-wait: product-timeout - the bound under test must not fire early
+  [ "$elapsed" -lt 15 ] || fail "a TERM-honoring command waited out the grace (${elapsed}s): TERM was not sent at the bound"  # fixed-wait: product-timeout - TERM at the 1s bound, not the 30s grace, ends the 25s fixture
   pid=$(cat "$dir/pid")
   ! kill -0 "$pid" 2>/dev/null || fail "the bounded command outlived its bound"
   pass "fm_exec_timed sends TERM at the bound and a cooperative command ends there"
@@ -120,8 +115,8 @@ test_kill_ends_a_term_ignoring_command_after_the_grace() {
   exec_timed "$PERL_ONLY" 1 2 bash -c 'trap "" TERM; echo $$ > "$1"; exec sleep 25' _ "$dir/pid" || rc=$?
   elapsed=$((SECONDS - started))
   [ "$rc" -eq 124 ] || fail "a KILL-forced expiry did not report 124 (rc=$rc)"
-  [ "$elapsed" -ge 3 ] || fail "a TERM-ignoring command ended before bound plus grace (${elapsed}s): the grace was skipped"
-  [ "$elapsed" -lt 20 ] || fail "a TERM-ignoring command was not killed after the grace (${elapsed}s)"
+  [ "$elapsed" -ge 3 ] || fail "a TERM-ignoring command ended before bound plus grace (${elapsed}s): the grace was skipped"  # fixed-wait: product-timeout - the grace under test must not be skipped
+  [ "$elapsed" -lt 20 ] || fail "a TERM-ignoring command was not killed after the grace (${elapsed}s)"  # fixed-wait: product-timeout - KILL after the 1s+2s bound and grace, before the 25s fixture ends
   pid=$(cat "$dir/pid")
   ! kill -0 "$pid" 2>/dev/null || fail "the TERM-ignoring command survived the KILL"
   pass "fm_exec_timed kills a TERM-ignoring command once the grace has passed"
@@ -166,8 +161,7 @@ test_a_descendant_holding_the_output_cannot_outlast_the_bound() {
   ' _ "$dir/pid") || rc=$?
   elapsed=$((SECONDS - started))
   [ "$rc" -eq 124 ] || fail "an expired bound did not report 124 (rc=$rc)"
-  [ "$elapsed" -lt 15 ] \
-    || fail "a TERM-ignoring descendant held the captured output for ${elapsed}s past a 1s bound"
+  [ "$elapsed" -lt 15 ] || fail "a TERM-ignoring descendant held the captured output for ${elapsed}s past a 1s bound"  # fixed-wait: product-timeout - the 1s bound must reap the descendant before its 25s sleep ends
   pid=$(cat "$dir/pid")
   ! kill -0 "$pid" 2>/dev/null || fail "the TERM-ignoring descendant survived the bound"
   pass "fm_exec_timed reaps a descendant that would otherwise hold the output past the bound"
@@ -219,7 +213,7 @@ test_a_named_owner_that_is_gone_ends_the_command() {
       fm_exec_timed 60 1 bash -c 'echo $$ > "$1"; exec sleep 25' _ "$dir/pid"
   ) || rc=$?
   elapsed=$((SECONDS - started))
-  [ "$elapsed" -lt 15 ] || fail "a watchdog whose named owner was gone ran to its bound (${elapsed}s)"
+  [ "$elapsed" -lt 15 ] || fail "a watchdog whose named owner was gone ran to its bound (${elapsed}s)"  # fixed-wait: product-timeout - owner death must end the command before the 60s bound or 25s sleep
   [ "$rc" -ne 0 ] || fail "a command ended by its owner's death reported success"
   if [ -s "$dir/pid" ]; then
     pid=$(cat "$dir/pid")
@@ -362,8 +356,8 @@ test_gnu_timeout_kills_a_term_ignoring_command_after_the_grace() {
   elapsed=$((SECONDS - started))
   verdict=$( . "$ROOT/bin/fm-timeout-lib.sh"; fm_timed_out "$rc" && echo expired)
   [ "$verdict" = expired ] || fail "the GNU path's expiry status $rc is not a timed-out status"
-  [ "$elapsed" -ge 3 ] || fail "the GNU path ended a TERM-ignoring command before bound plus grace (${elapsed}s)"
-  [ "$elapsed" -lt 20 ] || fail "the GNU path did not kill a TERM-ignoring command after the grace (${elapsed}s)"
+  [ "$elapsed" -ge 3 ] || fail "the GNU path ended a TERM-ignoring command before bound plus grace (${elapsed}s)"  # fixed-wait: product-timeout - the GNU grace under test must not be skipped
+  [ "$elapsed" -lt 20 ] || fail "the GNU path did not kill a TERM-ignoring command after the grace (${elapsed}s)"  # fixed-wait: product-timeout - KILL after the 1s+2s bound and grace, before the 25s fixture ends
   pass "fm_exec_timed's GNU timeout fallback kills a TERM-ignoring command once the grace has passed"
 }
 
@@ -419,20 +413,23 @@ write_blocking_stub() {  # <path>
   cat > "$1" <<'SH'
 #!/usr/bin/env bash
 fm_test_record_process "$FM_STUB_PIDFILE" || exit 1
-while [ "$SECONDS" -lt "${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ]; do sleep 1; done
+while [ "$SECONDS" -lt "${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ]; do sleep 1; done  # fixed-wait: pacing - the suite's stub leak cap
+: > "$FM_STUB_PIDFILE.expired"
 SH
   chmod +x "$1"
 }
 
+stub_gone() { ! fm_test_process_alive "$1" "$2"; }
+# A stub the bound missed lives out its leak cap and leaves <pidfile>.expired.
+assert_stub_gone() {  # <pidfile> <needle> <what>
+  fm_test_wait_until --progress-file "$1" -- stub_gone "$1" "$2" && [ ! -e "$1.expired" ] \
+    || fail "$3 was left running after the bound fired"
+}
+
 assert_stub_never_ran_or_is_gone() {  # <pidfile> <needle> <what>
-  local i
   # Wait out the child's injected delay: a command the bound missed starts after it.
   sleep 2.5
-  for i in 1 2 3 4 5 6 7 8 9 10; do
-    fm_test_process_alive "$1" "$2" || return 0
-    sleep 0.2
-  done
-  fail "$3 was left running after the bound fired"
+  assert_stub_gone "$@"
 }
 
 test_run_timed_perl_bound_reaches_a_child_slow_to_start() {
@@ -475,7 +472,7 @@ test_nm_bounded_perl_bound_reaches_a_child_slow_to_start() {
 # The owner torn down by a TERM must not strand the bounded command in the process
 # group of its own that it was put in: the bound forwards the signal and exits 143.
 test_perl_bound_forwards_a_term_to_the_command() {
-  local dir rc=0 stub owner bound i
+  local dir rc=0 stub owner bound
   dir="$TMP_ROOT/term-forward"
   mkdir -p "$dir"
   stub="$dir/stub"
@@ -485,7 +482,6 @@ test_perl_bound_forwards_a_term_to_the_command() {
     . "$ROOT/bin/fm-timeout-lib.sh"
     PATH="$PERL_ONLY" FM_STUB_PIDFILE="$dir/pid" fm_timeout_perl_bound 60 "$stub"
   ) &
-  # shellcheck disable=SC2031 # This shell just launched the child; the sourced printf -v helper does not modify $!.
   owner=$!
   wait_for_file "$dir/pid"
   bound=$(pgrep -P "$owner" perl | head -1)
@@ -493,16 +489,12 @@ test_perl_bound_forwards_a_term_to_the_command() {
   kill -TERM "$bound"
   wait "$owner" || rc=$?
   [ "$rc" -eq 143 ] || fail "a TERMed bounding process did not report 143 (rc=$rc)"
-  for i in 1 2 3 4 5 6 7 8 9 10; do
-    fm_test_process_alive "$dir/pid" "$stub" || break
-    sleep 0.2
-  done
-  ! fm_test_process_alive "$dir/pid" "$stub" || fail "a TERMed bounding process left its command running"
+  assert_stub_gone "$dir/pid" "$stub" "a TERMed bounding process's command"
   pass "the perl bound forwards a TERM to its command's group"
 }
 
 test_nested_perl_bound_reaps_a_term_resistant_child() {
-  local dir stub out rc=0 started elapsed i
+  local dir stub out rc=0 started elapsed
   dir="$TMP_ROOT/nested-bound"
   mkdir -p "$dir"
   stub="$dir/stub"
@@ -523,7 +515,7 @@ PM
 trap "" TERM
 fm_test_record_process "$FM_STUB_PIDFILE" || exit 1
 echo nested-child-started
-while [ "$SECONDS" -lt 6 ]; do sleep 0.1; done
+while [ "$SECONDS" -lt 6 ]; do sleep 0.1; done  # fixed-wait: pacing - the stub's own lifetime cap, longer than the 5s bound asserted below
 SH
   chmod +x "$stub"
   fm_test_track_process "$dir/pid" "$stub"
@@ -539,12 +531,10 @@ SH
   elapsed=$((SECONDS - started))
   [ "$rc" -eq 124 ] || fail "the outer nested bound did not report 124 (rc=$rc)"
   assert_contains "$out" nested-child-started "the nested command never started"
-  [ "$elapsed" -lt 5 ] || fail "the nested command held stdout after the outer bound (${elapsed}s)"
-  for i in 1 2 3 4 5 6 7 8 9 10; do
-    fm_test_process_alive "$dir/pid" "$stub" || break
-    sleep 0.1
-  done
-  ! fm_test_process_alive "$dir/pid" "$stub" || fail "the outer bound left its nested command running"
+  [ "$elapsed" -lt 5 ] || fail "the nested command held stdout after the outer bound (${elapsed}s)"  # fixed-wait: product-timeout - the 1s outer bound must release stdout before the stub's 6s cap
+  # Holding stdout until it died, the stub is already gone or only awaiting its reap.
+  fm_test_wait_until --progress-file "$dir/pid" -- stub_gone "$dir/pid" "$stub" \
+    || fail "the outer bound left its nested command running"
   pass "an outer Perl bound reaps a TERM-resistant nested command"
 }
 
@@ -604,7 +594,6 @@ SH
       # perl restores SIGINT, which a shell's background job otherwise ignores.
       TMPDIR="$dir/tmp" perl -e '$SIG{INT} = "DEFAULT"; exec @ARGV' \
         bash "$dir/caller.sh" "$ROOT" "$dir/bin" "$dir/command.pid" "$mech" >/dev/null 2>&1 &
-      # shellcheck disable=SC2031 # This shell just launched the caller; no subshell modifies $! here.
       caller_pid=$!
       wait_for_file "$dir/command.pid"
       command_pid=$(cat "$dir/command.pid")
@@ -676,7 +665,8 @@ repo = fixture / 'repo'
 (repo / 'bin').mkdir(parents=True)
 (repo / 'tests').mkdir()
 (repo / 'bin/backends').mkdir()
-for name in ('fm-lint.sh', 'fm-lint-cache.pl', 'fm-timeout-lib.sh', 'fm-duration-lib.sh', 'fm-duration.py'):
+for name in ('fm-lint.sh', 'fm-lint-cache.pl', 'fm-timeout-lib.sh', 'fm-duration-lib.sh', 'fm-duration.py',
+             'fm-tools-lib.sh', 'fm-tool.sh', 'fm-tools.tsv'):
     shutil.copyfile(root / 'bin' / name, repo / 'bin' / name)
 (repo / 'bin/fm-lint-workflows.sh').write_text('#!/bin/bash\nexit 0\n')
 (repo / 'bin/consumer.sh').write_text('#!/bin/bash\nprintf cold\n')
@@ -685,7 +675,6 @@ for path in (repo / 'bin').glob('*.sh'):
 fakebin = fixture / 'tools'
 fakebin.mkdir()
 (fakebin / 'shellcheck').write_text('''#!/bin/bash
-if [ "${1:-}" = --version ]; then printf 'version: 0.11.0\\n'; exit 0; fi
 printf 'analyzed\\n' >> "$FM_CACHE_ANALYSES"
 if [ "${FM_CACHE_HOLD:-0}" = 1 ]; then
   printf 'started\\n' > "$FM_CACHE_HANDSHAKE"
@@ -694,12 +683,17 @@ fi
 exit 0
 ''')
 (fakebin / 'shellcheck').chmod(0o755)
+# Lint never takes ShellCheck from PATH: make the fake this repo's pinned binary.
+tools_dir = fixture / 'tool-cache'
+subprocess.run([str(root / 'tests' / 'fm-tool-fake-fixture.sh'), str(repo / 'bin' / 'fm-tools.tsv'),
+                str(repo / 'bin' / 'fm-tools.tsv'), str(tools_dir), 'shellcheck', str(fakebin / 'shellcheck')],
+               capture_output=True, text=True, check=True)
 subprocess.run(['git', 'init', '-q', '-b', 'main', str(repo)], check=True)
 subprocess.run(['git', '-C', str(repo), 'add', '.'], check=True)
 subprocess.run(['git', '-C', str(repo), '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'cold baseline'], check=True)
 ledger = fixture / 'durations.jsonl'
 analyses = fixture / 'analyses'
-env = dict(os.environ, PATH=str(fakebin) + os.pathsep + os.environ['PATH'],
+env = dict(os.environ, FM_TOOLS_DIR=str(tools_dir),
            FM_HOME=str(fixture), FM_DATA_OVERRIDE=str(fixture / 'data'),
            FM_CONFIG_OVERRIDE=str(fixture / 'config'), FM_STATE_OVERRIDE=str(fixture / 'state'),
            FM_DURATION_FILE=str(ledger), FM_LINT_CACHE_DIR=str(fixture / 'cache'),

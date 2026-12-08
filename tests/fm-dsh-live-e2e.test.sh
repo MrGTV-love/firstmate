@@ -65,30 +65,27 @@ control() { FM_HOME="$HOME_ROOT" FM_SPAWN_NO_GUARD=1 FM_CONTROL_POLL=0.2 FM_CONT
 # shellcheck source=bin/backends/herdr.sh
 . "$ROOT/bin/backends/herdr.sh"
 state() { python3 "$ROOT/bin/fm-dsh.py" state "$HOME_ROOT/state" "$ID"; }
+# These waits have no bound; the runner's no-progress guard owns a hang.
 wait_state() {
-  local want=$1 i s
-  for i in $(seq 1 120); do
+  local want=$1 s
+  while :; do
     s=$(state)
     [ "$s" = "$want" ] && { echo "observed $ID $want"; return 0; }
     sleep 1
   done
-  lab pane read "$PANE" --source visible
-  echo "dsh-tui never reached $want" >&2
-  return 1
 }
 wait_rendered() {
-  local text=$1 i screen
-  for i in $(seq 1 120); do
+  local text=$1 screen
+  while :; do
     screen=$(lab pane read "$PANE" --source recent --lines 250 2>/dev/null || true)
     case "$screen" in *"$text"*) return 0 ;; esac
     sleep 1
   done
-  return 1
 }
 for KIND in ship scout; do
   ID="dsh-$KIND-$$"
   mkdir -p "$HOME_ROOT/data/$ID"
-  cat > "$HOME_ROOT/data/$ID/brief.md" <<EOF
+  fm_test_brief "$HOME_ROOT/data/$ID/brief.md" <<EOF
 # Task
 ## Captain's intent
 Prove a tiny interactive DeepSeek $KIND lifecycle without changing files.
@@ -123,11 +120,7 @@ EOF
   [ -n "$first_session" ] || { echo "no readable dsh session after launch" >&2; exit 1; }
   echo "first session=$first_session"
   composer=unknown
-  for _ in $(seq 1 60); do
-    composer=$(fm_backend_herdr_composer_state "$SESSION:$PANE")
-    [ "$composer" = unknown ] || break
-    sleep 1
-  done
+  until composer=$(fm_backend_herdr_composer_state "$SESSION:$PANE"); [ "$composer" != unknown ]; do sleep 1; done
   echo "busy composer=$composer"
   [ "$composer" = empty ] || { lab pane read "$PANE" --source visible; echo "expected an empty busy composer, got $composer" >&2; exit 1; }
   FM_HOME="$HOME_ROOT" bash "$ROOT/bin/fm-send.sh" "$ID" "After the current instructions finish, reply exactly FMDSHSTEER$KIND and nothing else."
@@ -152,10 +145,7 @@ EOF
   grep -q "FMDSHSTEER$KIND" "$second_session" \
     || { echo "the resumed session lost its earlier conversation" >&2; exit 1; }
   echo "resumed the earlier conversation in place"
-  for _ in $(seq 1 60); do
-    [ "$(fm_backend_herdr_composer_state "$SESSION:$PANE")" = empty ] && break
-    sleep 1
-  done
+  until [ "$(fm_backend_herdr_composer_state "$SESSION:$PANE")" = empty ]; do sleep 1; done
   control "$ID" exit
   [ "$(fm_backend_agent_state herdr "$SESSION:$PANE")" = dead ] || { echo "final exit did not stop $ID" >&2; exit 1; }
   printf 'ok - live dsh-tui %s brief, busy composer, mid-task steer, interrupt, exit, resumed conversation, final exit\n' "$KIND"

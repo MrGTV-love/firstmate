@@ -3,7 +3,7 @@
 # Usage: perl fm-lint-cache.pl select <root> <NUL-separated changes on stdin>
 #        perl fm-lint-cache.pl check <cache-dir|off> <root> <shellcheck> <args> -- <file>
 #             [--execute <cold-command...>]
-# ShellCheck retains source-aware extended analysis; only identical successful checks
+# ShellCheck keeps source-following checks and root-local dataflow; only identical successful checks
 # are reused. Cache-key flock serializes identical misses before host admission.
 # --execute wraps a cold analysis with the gate/watchdog/time command supplied
 # by fm-lint.sh; the analysis identity remains the ShellCheck binary and args.
@@ -872,7 +872,7 @@ if ($mode eq 'select') {
     my %changed;
     while (<STDIN>) { chomp; s{^\./}{}; $changed{$_} = 1; }
     push @source_candidates, keys %changed;
-    my $policy_changed = grep { $changed{$_} } qw(bin/fm-lint.sh bin/fm-lint-cache.pl);
+    my $policy_changed = grep { $changed{$_} } qw(bin/fm-lint.sh bin/fm-lint-cache.pl bin/fm-tools.tsv bin/fm-tools-lib.sh);
     my (%selected, %closures, %static_closures, %inputs);
     for my $path (@inventory) {
         my (%static_seen, %all_seen);

@@ -13,7 +13,7 @@ SPAWN="$ROOT/bin/fm-spawn.sh"
 TMP_ROOT=$(fm_test_tmproot fm-trace-context-spawn)
 
 write_ship_brief() {  # <file> <id>
-  cat > "$1" <<EOF
+  fm_test_brief "$1" <<EOF
 # Task
 ## Captain's intent
 Exercise trace propagation for $2.

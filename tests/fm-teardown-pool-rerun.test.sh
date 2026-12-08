@@ -476,7 +476,7 @@ test_nested_slot_is_not_proven_by_the_current_copys_pipeline_input() {
   assert_present "$case_dir/state/task-x1.meta" "$label: the task record was removed"
 
   git -C "$case_dir/project" update-ref \
-    "refs/fm/anchor/task-x1-$(git -C "$NESTED_SLOT" rev-parse --short HEAD)" "$slot_head"
+    "refs/fm/custody/task-x1/$slot_head" "$slot_head"
   rc=0
   FM_HOME="$case_dir/home" run_teardown "$case_dir" > "$case_dir/stdout2" 2> "$case_dir/stderr2" || rc=$?
   expect_code 0 "$rc" "$label: an anchored slot around a copy its run record proves must tear down: $(cat "$case_dir/stderr2")"

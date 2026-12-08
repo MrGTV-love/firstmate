@@ -363,7 +363,7 @@ receiver_wake_batch_id() { # <item-key>...
   else
     digest=$(printf '%s\n' "$@" | LC_ALL=C sort | sha256sum 2>/dev/null | awk '{print $1}')
   fi
-  printf '%s' "$digest" | grep -Eq '^[a-f0-9]{64}$' || return 1
+  grep -Eq '^[a-f0-9]{64}$' <<<"$digest" || return 1
   printf '%s' "${digest:0:16}"
 }
 
@@ -372,9 +372,9 @@ receiver_wake_state_write() { # <secondmate-id> <state>
   case "$id" in '' | *[!A-Za-z0-9._-]*) return 1 ;; esac
   case "$value" in
   pending | confirmed) ;;
-  prepared:*) printf '%s' "$value" | grep -Eq '^prepared:[a-f0-9]{16}:[a-f0-9]{16}$' || return 1 ;;
-  pending:*) printf '%s' "$value" | grep -Eq '^pending:[a-f0-9]{16}$' || return 1 ;;
-  confirmed:*) printf '%s' "$value" | grep -Eq '^confirmed:[a-f0-9]{16}$' || return 1 ;;
+  prepared:*) grep -Eq '^prepared:[a-f0-9]{16}:[a-f0-9]{16}$' <<<"$value" || return 1 ;;
+  pending:*) grep -Eq '^pending:[a-f0-9]{16}$' <<<"$value" || return 1 ;;
+  confirmed:*) grep -Eq '^confirmed:[a-f0-9]{16}$' <<<"$value" || return 1 ;;
   *) return 1 ;;
   esac
   tmp=$(
@@ -414,7 +414,7 @@ receiver_wake_mark() { # <secondmate-id> <prepared|pending> [batch-id]
   corr=$(fm_pending_reply_create "$FM_HOME" "$STATE" "$id" "$RECEIVER_WAKE_MESSAGE") || return 1
   wake_state="$wake_phase:$corr"
   if [ "$wake_phase" = prepared ]; then
-    printf '%s' "$batch" | grep -Eq '^[a-f0-9]{16}$' || return 1
+    grep -Eq '^[a-f0-9]{16}$' <<<"$batch" || return 1
     wake_state="$wake_state:$batch"
   fi
   if ! receiver_wake_state_write "$id" "$wake_state"; then
@@ -481,7 +481,7 @@ receiver_wake_pending_valid() { # <secondmate-id>
   [ -f "$marker" ] && [ ! -L "$marker" ] || return 1
   value=$(cat "$marker" 2>/dev/null || true)
   case "$value" in pending:*) corr=${value#pending:} ;; *) return 1 ;; esac
-  printf '%s' "$corr" | grep -Eq '^[a-f0-9]{16}$' || return 1
+  grep -Eq '^[a-f0-9]{16}$' <<<"$corr" || return 1
   rec=$(fm_pending_reply_path "$STATE" "$corr")
   [ -f "$rec" ] && [ ! -L "$rec" ] &&
     [ "$(fm_pending_reply_get "$rec" task_id)" = "$id" ] || return 1
@@ -495,7 +495,7 @@ receiver_wake_pending_delivered_valid() { # <secondmate-id>
   [ -f "$marker" ] && [ ! -L "$marker" ] || return 1
   value=$(cat "$marker" 2>/dev/null || true)
   case "$value" in pending:*) corr=${value#pending:} ;; *) return 1 ;; esac
-  printf '%s' "$corr" | grep -Eq '^[a-f0-9]{16}$' || return 1
+  grep -Eq '^[a-f0-9]{16}$' <<<"$corr" || return 1
   rec=$(fm_pending_reply_path "$STATE" "$corr")
   [ -f "$rec" ] && [ ! -L "$rec" ] &&
     [ "$(fm_pending_reply_get "$rec" task_id)" = "$id" ] &&
@@ -508,7 +508,7 @@ receiver_wake_confirmed_valid() { # <secondmate-id>
   value=$(cat "$marker" 2>/dev/null || true)
   [ "$value" != confirmed ] || return 0
   case "$value" in confirmed:*) corr=${value#confirmed:} ;; *) return 1 ;; esac
-  printf '%s' "$corr" | grep -Eq '^[a-f0-9]{16}$' || return 1
+  grep -Eq '^[a-f0-9]{16}$' <<<"$corr" || return 1
   rec=$(fm_pending_reply_path "$STATE" "$corr")
   [ -f "$rec" ] && [ ! -L "$rec" ] &&
     [ "$(fm_pending_reply_get "$rec" task_id)" = "$id" ] &&
@@ -743,7 +743,7 @@ remove_interrupted_source_duplicates() { # <outbox> <keys...>
       backlog_key_section "$outbox" "$key" >/dev/null 2>&1 || continue
       if backlog_key_section "$MAIN_BACKLOG" "$key" >/dev/null 2>&1; then
         remaining=$((remaining + 1))
-        if tasks-axi rm "$key" --file "$MAIN_BACKLOG" --backend markdown >/dev/null 2>&1; then
+        if "$(fm_tasks_axi_bin)" rm "$key" --file "$MAIN_BACKLOG" --backend markdown >/dev/null 2>&1; then
           progress=$((progress + 1))
         fi
       fi
@@ -827,7 +827,7 @@ remote_handoff() { # <secondmate-id> <keys...>
   fi
   seed_backlog_scaffold "$outbox"
   if [ "${#to_move[@]}" -gt 0 ]; then
-    if ! mv_out=$(tasks-axi mv "${to_move[@]}" --file "$MAIN_BACKLOG" --to "$outbox" --backend markdown 2>&1); then
+    if ! mv_out=$("$(fm_tasks_axi_bin)" mv "${to_move[@]}" --file "$MAIN_BACKLOG" --to "$outbox" --backend markdown 2>&1); then
       [ -z "$mv_out" ] || printf '%s\n' "$mv_out" >&2
       echo "error: atomic outbox staging failed; nothing new was handed off" >&2
       return 1
@@ -1072,7 +1072,7 @@ fi
 # together and, on any failure, neither backlog's content changes - the only
 # cleanup is a scaffold we just created. tasks-axi writes both its success and
 # error output to stdout, so capture it and surface it only on failure.
-if ! MV_OUT=$(tasks-axi mv "${TO_MOVE[@]}" --file "$MAIN_BACKLOG" --to "$SUB_BACKLOG" --backend markdown 2>&1); then
+if ! MV_OUT=$("$(fm_tasks_axi_bin)" mv "${TO_MOVE[@]}" --file "$MAIN_BACKLOG" --to "$SUB_BACKLOG" --backend markdown 2>&1); then
   if [ "$SUB_CREATED" -eq 1 ]; then
     rm -f "$SUB_BACKLOG"
   fi

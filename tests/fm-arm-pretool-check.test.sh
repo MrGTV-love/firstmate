@@ -78,7 +78,7 @@ matrix_case D09 deny 'bin/fm-watch-arm.sh >/tmp/out'
 matrix_case D10 deny 'bin/fm-watch-checkpoint.sh --seconds 180 </dev/null'
 matrix_case D11 deny 'bin/fm-watch-arm.sh 2>&1 | head -2'
 matrix_case D12 deny 'bin/fm-watch-arm.sh | cat'
-matrix_case D13 deny 'bin/fm-watch-checkpoint.sh --seconds 180 | timeout 1 cat'
+matrix_case D13 deny 'bin/fm-watch-checkpoint.sh --seconds 180 | timeout 1 cat'  # fixed-wait: pacing - command text the guard classifies, not a wait
 matrix_case D14 deny 'echo before; bin/fm-watch-arm.sh'
 matrix_case D15 deny 'bin/fm-watch-checkpoint.sh --seconds 180; echo after'
 matrix_case D16 deny 'true && bin/fm-watch-arm.sh'
@@ -563,7 +563,6 @@ test_allow_is_silent_both_modes() {
 
 test_shellcheck_clean() {
   local out
-  command -v shellcheck >/dev/null 2>&1 || { pass "shellcheck not installed, skipping"; return; }
   out=$("$ROOT/bin/fm-lint.sh" "$CHECK" 2>&1)     || fail "bin/fm-arm-pretool-check.sh is not lint-clean under the pinned definition: $out"
   pass "bin/fm-arm-pretool-check.sh is clean under bin/fm-lint.sh"
 }

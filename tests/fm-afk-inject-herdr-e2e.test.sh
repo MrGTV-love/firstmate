@@ -35,11 +35,10 @@ set -u
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DAEMON="$ROOT/bin/fm-supervise-daemon.sh"
 
-command -v herdr >/dev/null 2>&1 || { echo "skip: herdr not found"; exit 0; }
-command -v jq >/dev/null 2>&1 || { echo "skip: jq not found (required by the herdr adapter)"; exit 0; }
-
 # shellcheck source=tests/herdr-test-safety.sh
 . "$ROOT/tests/herdr-test-safety.sh"
+REAL_HERDR=$(fm_test_herdr_bin 2>/dev/null) || { echo "skip: herdr not found"; exit 0; }
+command -v jq >/dev/null 2>&1 || { echo "skip: jq not found (required by the herdr adapter)"; exit 0; }
 
 # This suite runs against its own isolated lab session, so a Herdr pane
 # inherited from the terminal it was launched in must not follow spawn into it
@@ -102,7 +101,7 @@ SUPERVISOR_TARGET="$SESSION:$PANE_ID"
 # fixture, or the command can remain typed but unsubmitted in the shell buffer.
 PANE_READY=false
 READY_SAMPLES=0
-for _ in $(seq 1 100); do
+while [ "$PANE_READY" != true ]; do
   PROCESS_INFO=$(fm_backend_herdr_cli "$SESSION" pane process-info --pane "$PANE_ID" 2>/dev/null || true)
   if printf '%s' "$PROCESS_INFO" | jq -e '
     .result.process_info as $process
@@ -156,10 +155,11 @@ cat > "$LOOP_SCRIPT" <<'LOOP'
 #!/usr/bin/env bash
 MARK=$'\xE2\x81\xA3'
 LOG="$1"
+HERDR_CLI="${2:-herdr}"
 AGENT_SOURCE=fm-test-supervisor
 AGENT_LABEL=fm-test-supervisor
 report_agent_state() {  # <idle|working>
-  herdr pane report-agent "$HERDR_PANE_ID" --source "$AGENT_SOURCE" --agent "$AGENT_LABEL" --state "$1" --session "$HERDR_SESSION" >/dev/null 2>&1
+  "$HERDR_CLI" pane report-agent "$HERDR_PANE_ID" --source "$AGENT_SOURCE" --agent "$AGENT_LABEL" --state "$1" --session "$HERDR_SESSION" >/dev/null 2>&1
 }
 OLD_STTY=$(stty -g 2>/dev/null || true)
 [ -z "$OLD_STTY" ] || stty -echo -icanon min 1 time 0 2>/dev/null || true
@@ -215,6 +215,7 @@ submit_line() {
 }
 
 redraw
+: > "$LOG.ready"
 while IFS= read -r -n 1 _ch; do
   if [ -z "$_ch" ]; then
     submit_line
@@ -229,12 +230,11 @@ done
 LOOP
 chmod +x "$LOOP_SCRIPT"
 
-fm_backend_herdr_send_text_line "$SUPERVISOR_TARGET" "bash '$LOOP_SCRIPT' '$LOG_FILE'" \
+fm_backend_herdr_send_text_line "$SUPERVISOR_TARGET" "bash '$LOOP_SCRIPT' '$LOG_FILE' '$REAL_HERDR'" \
   || fail "could not start the supervisor-loop script in the scratch herdr pane"
-sleep 1  # let the loop start and settle
+until [ -e "$LOG_FILE.ready" ]; do sleep 0.1; done  # the loop has drawn its prompt
 
 # --- herdr shim: forwards to the real binary, optionally swallows one Enter --
-REAL_HERDR=$(command -v herdr)
 HERDR_SHIM_DIR=$(mktemp -d "${TMPDIR:-/tmp}/fm-herdr-shim.XXXXXX")
 cat > "$HERDR_SHIM_DIR/herdr" <<SHIM
 #!/usr/bin/env bash
@@ -251,8 +251,8 @@ SHIM
 chmod +x "$HERDR_SHIM_DIR/herdr"
 
 wait_daemon_started() {
-  local label=${1:-daemon} start_line=${2:-0} i=0 new_log
-  while [ "$i" -lt 30 ]; do
+  local label=${1:-daemon} start_line=${2:-0} new_log
+  while :; do
     new_log=$(tail -n +"$((start_line + 1))" "$STATE_DIR/.supervise-daemon.log" 2>/dev/null || true)
     if printf '%s\n' "$new_log" | grep -q 'backend=herdr'; then
       [ -f "$STATE_DIR/.supervise-daemon.pid" ] || fail "$label startup log recorded backend=herdr but no pid file was written"
@@ -264,10 +264,20 @@ wait_daemon_started() {
       fail "$label exited before recording backend=herdr: $(cat "$STATE_DIR/.supervise-daemon.log" 2>/dev/null)"
     fi
     sleep 0.2
-    i=$((i + 1))
   done
-  echo "daemon stderr:" >&2; cat "$STATE_DIR/daemon.err" >&2
-  fail "$label did not record backend=herdr after 6s: $new_log"
+}
+
+# await_daemon COMMAND...: wait, while the daemon lives, for COMMAND to hold.
+await_daemon() {
+  until "$@"; do
+    kill -0 "$DAEMON_PID" 2>/dev/null || { "$@"; return; }
+    sleep 0.2
+  done
+}
+
+# wait_input_pending: wait until the scratch composer shows typed text.
+wait_input_pending() {
+  until FM_HERDR_BIN="$HERDR_SHIM_DIR/herdr" FM_BACKEND_HERDR_BIN="$HERDR_SHIM_DIR/herdr" PATH="$HERDR_SHIM_DIR:$PATH" pane_input_pending "$SUPERVISOR_TARGET" herdr; do sleep 0.1; done
 }
 
 # The fixture pane is no real harness; pinning "unknown" keeps the typed U+2063
@@ -280,6 +290,8 @@ start_daemon() {
   local log_start=0
   [ ! -f "$STATE_DIR/.supervise-daemon.log" ] || log_start=$(wc -l < "$STATE_DIR/.supervise-daemon.log")
   FM_DAEMON_PRIMARY_HARNESS=unknown \
+  FM_HERDR_BIN="$HERDR_SHIM_DIR/herdr" \
+  FM_BACKEND_HERDR_BIN="$HERDR_SHIM_DIR/herdr" \
   PATH="$HERDR_SHIM_DIR:$PATH" \
   HERDR_SESSION="$SESSION" \
   FM_STATE_OVERRIDE="$STATE_DIR" \
@@ -335,8 +347,8 @@ selfcheck_pane_input_pending() {
   local check_text="selfcheck-marker-12345"
   fm_backend_herdr_send_literal "$SUPERVISOR_TARGET" "$check_text" \
     || fail "selfcheck: could not send literal text to the scratch pane"
-  sleep 0.5
-  if PATH="$HERDR_SHIM_DIR:$PATH" pane_input_pending "$SUPERVISOR_TARGET" herdr; then
+  wait_input_pending
+  if FM_HERDR_BIN="$HERDR_SHIM_DIR/herdr" FM_BACKEND_HERDR_BIN="$HERDR_SHIM_DIR/herdr" PATH="$HERDR_SHIM_DIR:$PATH" pane_input_pending "$SUPERVISOR_TARGET" herdr; then
     fm_backend_herdr_send_key "$SUPERVISOR_TARGET" Enter
     sleep 0.5
     return 0
@@ -357,11 +369,11 @@ test_scenario_a() {
   start_daemon
 
   fm_backend_herdr_send_literal "$SUPERVISOR_TARGET" "human draft text"
-  sleep 0.5
+  wait_input_pending
 
   echo "done: PR https://example.test/pr/100" > "$STATE_DIR/fake-c1.status"
 
-  sleep 8
+  sleep 8  # fixed-wait: negative-assertion - no digest may be injected while the pane holds pending input
 
   if grep -q 'Supervisor escalate' "$LOG_FILE"; then
     fail "Scenario A: daemon injected while the herdr pane had pending input"
@@ -374,7 +386,8 @@ test_scenario_a() {
   fm_backend_herdr_send_key "$SUPERVISOR_TARGET" Enter
   sleep 0.5
 
-  sleep 8
+  await_daemon grep -q 'Supervisor escalate' "$LOG_FILE" \
+    || fail "Scenario A: the daemon exited before injecting the digest"
 
   grep -q 'human draft text' "$LOG_FILE" \
     || fail "Scenario A: human text not in log after submit"
@@ -415,7 +428,11 @@ test_scenario_b() {
 
   echo "done: PR https://example.test/pr/200" > "$STATE_DIR/fake-c1.status"
 
-  sleep 10
+  await_daemon grep -q 'Supervisor escalate' "$LOG_FILE" \
+    || fail "Scenario B: the daemon exited before injecting the digest"
+  [ ! -f "$STATE_DIR/.swallow-enter" ] \
+    || fail "Scenario B: the herdr shim Enter-swallow interceptor did not fire"
+  sleep 3  # fixed-wait: negative-assertion - no duplicate digest may follow within the retry window
 
   local marker_count
   marker_count=$(awk -F '\t' '{ hex=$1; count += gsub(/e281a3/, "", hex) } END { print count + 0 }' "$LOG_FILE")
@@ -447,7 +464,9 @@ test_scenario_c() {
   start_daemon
 
   echo "done: PR https://example.test/pr/300" > "$STATE_DIR/fake-c1.status"
-  sleep 8
+  await_daemon grep -q 'Supervisor escalate' "$LOG_FILE" \
+    || fail "Scenario C: the daemon exited before injecting the digest"
+  sleep 3  # fixed-wait: negative-assertion - no duplicate digest may follow within the retry window
 
   local marker_count
   marker_count=$(awk -F '\t' '{ hex=$1; count += gsub(/e281a3/, "", hex) } END { print count + 0 }' "$LOG_FILE")
@@ -490,9 +509,11 @@ test_scenario_d_max_defer() {
   # Persistent-pending composer: type real text and never submit it, so every
   # composer read is genuinely "pending" against the real herdr binary.
   fm_backend_herdr_send_literal "$SUPERVISOR_TARGET" "stuck-in-the-box"
-  sleep 0.5
+  wait_input_pending
 
   FM_DAEMON_PRIMARY_HARNESS=unknown \
+  FM_HERDR_BIN="$HERDR_SHIM_DIR/herdr" \
+  FM_BACKEND_HERDR_BIN="$HERDR_SHIM_DIR/herdr" \
   PATH="$HERDR_SHIM_DIR:$PATH" \
   HERDR_SESSION="$SESSION" \
   FM_STATE_OVERRIDE="$STATE_DIR" \
@@ -514,7 +535,7 @@ test_scenario_d_max_defer() {
 
   echo "needs-decision: pick A or B" > "$STATE_DIR/fake-c1.status"
 
-  sleep 12
+  await_daemon test -s "$STATE_DIR/.subsuper-inject-wedged"
 
   [ -s "$STATE_DIR/.subsuper-inject-wedged" ] \
     || fail "Scenario D: a persistently pending real herdr composer never raised the max-defer wedge alarm"

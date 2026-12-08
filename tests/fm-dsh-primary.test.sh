@@ -21,14 +21,11 @@ import {pathToFileURL} from 'node:url';
 const [root, tmp] = process.argv.slice(2);
 const {apply} = await import(pathToFileURL(join(root, '.dsh/fm-primary.mjs')));
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+// No bound: the runner's no-progress guard owns a hang.
 async function until(predicate) {
-  const deadline = Date.now() + 60000;
-  while (!predicate()) {
-    if (Date.now() > deadline) throw new Error('native primary lifecycle did not settle');
-    await delay(25);
-  }
+  while (!predicate()) await delay(25);
 }
-function setup(name, {failArm = false, failStart = false, slowStart = false} = {}) {
+function setup(name, {failArm = false, failStart = false, slowStart = false, heldStart = false} = {}) {
   const dir = join(tmp, name);
   const bin = join(dir, 'bin');
   const home = join(dir, 'home');
@@ -36,7 +33,9 @@ function setup(name, {failArm = false, failStart = false, slowStart = false} = {
   mkdirSync(join(home, 'state'), {recursive: true});
   symlinkSync(join(root, 'bin/fm-timeout-lib.sh'), join(bin, 'fm-timeout-lib.sh'));
   const executable = (name, body) => writeFileSync(join(bin, name), '#!/usr/bin/env bash\nset -eu\n' + body + '\n', {mode: 0o700});
-  executable('fm-sessionstart-run.sh', failStart ? "echo 'fixture startup fault' >&2; exit 1" : `${slowStart ? 'sleep 1; ' : ''}printf 'SESSION START - fixture\\n'`);
+  // heldStart holds the digest until the test writes state/release-start.
+  const held = 'while [ ! -e "$FM_HOME/state/release-start" ] && [ "$SECONDS" -lt "${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ]; do sleep 0.05; done; '; // fixed-wait: pacing - stub leak cap; the release file ends the hold
+  executable('fm-sessionstart-run.sh', failStart ? "echo 'fixture startup fault' >&2; exit 1" : `${slowStart ? 'sleep 1; ' : ''}${heldStart ? held : ''}printf 'SESSION START - fixture\\n'`);
   executable('fm-dsh-primary.sh', "printf 'watch\\n'");
   executable('fm-turnend-guard.sh', "if [ -f \"$FM_HOME/state/ready\" ]; then exit 0; fi; echo 'no live supervisor' >&2; exit 2");
   executable('fm-wake-drain.sh', 'cat "$FM_HOME/state/queue"');
@@ -151,7 +150,7 @@ for (const window of ['assemble-abort', 'assemble-throw', 'downstream-throw', 'a
 }
 // Escape cancels with keepInbox: input queued during the held step survives
 // and enters after the held digest and brief.
-const escaped = setup('startup-escape', {slowStart: true});
+const escaped = setup('startup-escape', {heldStart: true});
 const escapedStart = escaped.emit('agent/created', {agent: escaped.agent});
 const kept = [brief];
 const escape = new AbortController();
@@ -159,13 +158,14 @@ const escape = new AbortController();
 // open turn durable while the digest is still held.
 let checkpointed = false;
 const escapedStep = escaped.run(kept, escape.signal, escaped.agent, () => { checkpointed = true; });
-await delay(100);
+await until(() => checkpointed);
 assert.equal(checkpointed, true, 'the downstream checkpoint must run before the digest wait');
 const early = {id: 'early', role: 'user', source: {kind: 'user'}, content: [{type: 'text', text: 'queued during the hold'}]};
 kept.push(early);
 escape.abort();
 await assert.rejects(escapedStep, {name: 'AbortError'}, 'the escaped step must enter nothing');
 escaped.end();
+writeFileSync(join(escaped.home, 'state/release-start'), '');
 await escapedStart;
 const afterEscape = await escaped.run(kept, new AbortController().signal);
 assert.deepEqual(afterEscape.map(input => input.content[0].text), ['SESSION START - fixture\n', 'opening brief', 'queued during the hold'], 'the kept inbox must follow the held digest and brief');

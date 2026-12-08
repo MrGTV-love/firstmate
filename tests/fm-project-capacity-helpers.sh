@@ -3,7 +3,7 @@
 
 write_brief() {  # <home> <id>
   mkdir -p "$1/data/$2"
-  cat > "$1/data/$2/brief.md" <<EOF
+  fm_test_brief "$1/data/$2/brief.md" <<EOF
 # Task
 ## Captain's intent
 Run the project's heavy suite for $2.
@@ -103,6 +103,12 @@ case "${1:-}" in
     done < <(git worktree list --porcelain 2>/dev/null)
     mkdir -p "${FM_FAKE_CALL_LOG%/*}/treehouse-pool" || exit 1
     printf '%s\n' "${FM_FAKE_CALL_LOG%/*}/treehouse-pool"
+    ;;
+  get)
+    for a in "$@"; do
+      case "$a" in --help|-h) printf 'Usage:\n  treehouse get [flags]\nFlags:\n  --lease\n  --lease-holder string\n'; exit 0 ;; esac
+    done
+    [ -z "${FM_FAKE_PANE_PATH:-}" ] || printf '%s\n' "$FM_FAKE_PANE_PATH"
     ;;
   status)
     # The pool the repository's registered worktrees live in, as the installed

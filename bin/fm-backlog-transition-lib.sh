@@ -424,11 +424,16 @@ fm_tasks_axi_timeout_expired() {  # <status>
 }
 
 fm_tasks_axi() {
-  local bound=${FM_TASKS_AXI_TIMEOUT:-}
-  if [ -z "$bound" ]; then
-    exec tasks-axi "$@"
+  local bound=${FM_TASKS_AXI_TIMEOUT:-} bin
+  if declare -F fm_tasks_axi_bin >/dev/null 2>&1; then
+    bin=$(fm_tasks_axi_bin)
+  else
+    bin=${FM_TASKS_AXI_BIN:-tasks-axi}
   fi
-  fm_exec_timed "$bound" "$bound" tasks-axi "$@"
+  if [ -z "$bound" ]; then
+    exec "$bin" "$@"
+  fi
+  fm_exec_timed "$bound" "$bound" "$bin" "$@"
 }
 
 # Print one row's `tasks-axi show` output (plus stderr) from the addressing
@@ -470,9 +475,15 @@ fm_backlog_row_show() {  # <resolved-data-dir> <id> [flag...]
     set -- "$@" --file "$FM_BACKLOG_AXI_FILE"
   fi
   fm_posix_python || true
+  local bin
+  if declare -F fm_tasks_axi_bin >/dev/null 2>&1; then
+    bin=$(fm_tasks_axi_bin)
+  else
+    bin=${FM_TASKS_AXI_BIN:-tasks-axi}
+  fi
   # shellcheck disable=SC2016  # Expansion is deliberately deferred to the child shell.
-  out=$(fm_run_progress "$secs" bash -c 'cd "$1" 2>/dev/null || exit 1; shift; exec tasks-axi show "$@"' \
-    _ "$FM_BACKLOG_AXI_ROOT" "$id" "$@" 2>&1)
+  out=$(fm_run_progress "$secs" bash -c 'bin=$1; cd "$2" 2>/dev/null || exit 1; shift 2; exec "$bin" show "$@"' \
+    _ "$bin" "$FM_BACKLOG_AXI_ROOT" "$id" "$@" 2>&1)
   status=$?
   # A backend that wrote a header or a progress line before wedging leaves that
   # fragment as the first output line, and every caller reads the first line as
@@ -520,9 +531,15 @@ fm_backlog_row_states() {  # <data-dir>
   [ "$FM_BACKLOG_ROW_SHOW_WEDGED" != 1 ] || return 1
   [ -z "$FM_BACKLOG_AXI_FILE" ] || args+=(--file "$FM_BACKLOG_AXI_FILE")
   fm_posix_python || true
+  local bin
+  if declare -F fm_tasks_axi_bin >/dev/null 2>&1; then
+    bin=$(fm_tasks_axi_bin)
+  else
+    bin=${FM_TASKS_AXI_BIN:-tasks-axi}
+  fi
   # shellcheck disable=SC2016  # Expansion is deliberately deferred to the child shell.
-  out=$(fm_run_progress "$secs" bash -c 'cd "$1" 2>/dev/null || exit 1; shift; exec tasks-axi list "$@"' \
-    _ "$FM_BACKLOG_AXI_ROOT" ${args[@]+"${args[@]}"} 2>/dev/null)
+  out=$(fm_run_progress "$secs" bash -c 'bin=$1; cd "$2" 2>/dev/null || exit 1; shift 2; exec "$bin" list "$@"' \
+    _ "$bin" "$FM_BACKLOG_AXI_ROOT" ${args[@]+"${args[@]}"} 2>/dev/null)
   status=$?
   [ "$status" -eq 0 ] || return "$status"
   while IFS= read -r line; do

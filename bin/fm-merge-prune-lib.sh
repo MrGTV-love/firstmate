@@ -160,7 +160,7 @@ fm_mp_find_nested() {  # <real-copy>; fills FM_MP_NESTED; 1 when a read failed
     [ -n "$gitpath" ] || continue
     dir=${gitpath%/.git}
     sub=${dir#"$copy"/}
-    if [ -n "$gitlinks" ] && printf '%s\n' "$gitlinks" | grep -Fxq -- "$sub"; then
+    if [ -n "$gitlinks" ] && grep -Fxq -- "$sub" <<<"$gitlinks"; then
       continue
     fi
     FM_MP_NESTED+=("$dir")
@@ -296,13 +296,12 @@ fm_mp_default_branch() {  # <real-copy> <fetch|nofetch>
 # A nested copy that the project's .gitignore does not cover shows in the status
 # of the copy that holds it as one untracked directory, "?? <path>/".
 # fm_mp_prove_git does not count that line, because the nested copy is proved on
-# its own, but `treehouse destroy` counts it as dirt and refuses the slot, and a
-# pane's `treehouse get` stops at its "uncommitted changes" prompt when its idle
-# shell ends. So each such nested copy of <real-copy> (FM_MP_NESTED, already
-# proved) is removed first: an independent clone with its directory, a linked
-# worktree with a plain `git worktree remove`, never forced. A clone inside an
-# independent clone goes with it. One that git refuses to remove, or that cannot
-# be removed, keeps the copy.
+# its own, but `treehouse destroy` counts it as dirt and refuses the slot. So
+# each such nested copy of <real-copy> (FM_MP_NESTED, already proved) is removed
+# first: an independent clone with its directory, a linked worktree with a plain
+# `git worktree remove`, never forced. A clone inside an independent clone goes
+# with it. One that git refuses to remove, or that cannot be removed, keeps the
+# copy.
 fm_mp_remove_unignored_nested() {  # <real-copy>
   local copy=$1 n status common
   if ! status=$(git -C "$copy" status --porcelain --untracked-files=all 2>/dev/null); then
@@ -310,7 +309,7 @@ fm_mp_remove_unignored_nested() {  # <real-copy>
     return 1
   fi
   for n in ${FM_MP_NESTED[@]+"${FM_MP_NESTED[@]}"}; do
-    printf '%s\n' "$status" | grep -Fxq -- "?? ${n#"$copy"/}/" || continue
+    grep -Fxq -- "?? ${n#"$copy"/}/" <<<"$status" || continue
     if [ -d "$n/.git" ]; then
       rm -rf -- "$n" 2>/dev/null
     elif common=$(git -C "$n" rev-parse --path-format=absolute --git-common-dir 2>/dev/null); then
@@ -329,10 +328,8 @@ fm_mp_remove_unignored_nested() {  # <real-copy>
 # them. Work that is only pushed, such as a follow-up commit after the merge or a
 # branch of a pull request closed unmerged, is not landed: a branch can also be
 # deleted on the forge after its pull request was closed unmerged, so no
-# remote-tracking ref counts. It must be proved here, before
-# anything is stopped: the pane's idle `treehouse get` subshell returns the slot
-# to the pool when it ends, which resets the slot and so hides that commit from
-# `treehouse destroy`. A commit is landed when it is in the merged pull request's
+# remote-tracking ref counts. It must be proved here before anything is stopped
+# or destroyed. A commit is landed when it is in the merged pull request's
 # head (the task's own copy only), or when origin's default branch, as read and
 # fetched by fm_mp_default_branch, already carries its content by
 # bin/fm-task-copy-lib.sh's one merge-tree rule, which is what a squash merge
@@ -737,13 +734,10 @@ EOF
 
 # Whether the task's terminal pane positively shows no live agent: its shell
 # pid is read (fm_mp_pane_pid, tmux and herdr) and every process in its tree is
-# a shell (fm_agent_process_classify), except at most one `treehouse get`, the
-# launcher that opened the slot's subshell (named treehouse, matched the way
-# bin/fm-spawn.sh spawn_get_state matches it). An agent, any other process, a
-# second launcher, a pane that cannot be read, a gone pane or a process that
-# cannot be read proves nothing.
+# a shell (fm_agent_process_classify). An agent, any other process, a pane that
+# cannot be read, a gone pane or a process that cannot be read proves nothing.
 fm_mp_pane_agent_gone() {  # <meta-file>
-  local pane p comm args launcher=0 get='(^|[/[:space:]])treehouse[[:space:]]+get([[:space:]]|$)'
+  local pane p comm args
   pane=$(fm_mp_pane_pid "$1")
   [ -n "$pane" ] || return 1
   fm_mp_read_pane_tree "$pane" || return 1
@@ -751,13 +745,7 @@ fm_mp_pane_agent_gone() {  # <meta-file>
   for p in "${FM_MP_TREE_PIDS[@]}"; do
     comm=$(ps -o comm= -p "$p" 2>/dev/null) || return 1
     args=$(ps -o args= -p "$p" 2>/dev/null) || return 1
-    [ "$(fm_agent_process_classify "$comm" "${args%% *}" "$args" "$p")" != shell ] || continue
-    comm=$(printf '%s' "$comm" | tr -d '[:space:]')
-    if [ "$launcher" = 0 ] && [ "${comm##*/}" = treehouse ] && [[ "$args" =~ $get ]]; then
-      launcher=1
-      continue
-    fi
-    return 1
+    [ "$(fm_agent_process_classify "$comm" "${args%% *}" "$args" "$p")" = shell ] || return 1
   done
 }
 
@@ -812,13 +800,11 @@ fm_mp_pane_pid() {  # <meta-file>
   printf '%s' "$pid"
 }
 
-# Whether <pid> is the task's own pane shell: the idle shell that the pane keeps
-# in the copy after its agent exits (the pane entered the copy with a
-# `treehouse get` subshell). Only a recognized shell whose working directory is
-# inside <real-copy>, with no child process, that is a strict descendant of the
-# pane's shell (<pane-pid>) qualifies. The pane's own shell never does, because
-# ending it would close the pane. A build, an editor, a test, or a shell running
-# one is not it.
+# Whether <pid> is the task's own pane shell: an idle shell that the pane keeps
+# in the copy after its agent exits. Only a recognized shell whose working
+# directory is inside <real-copy>, with no child process, that is a strict
+# descendant of <pane-pid> qualifies. A build, an editor, a test, or a shell
+# running one is not it.
 fm_mp_pane_shell() {  # <pid> <pane-pid> <real-copy>
   local pid=$1 pane=${2:-} copy=$3 comm cwd table
   [ -n "$pane" ] || return 1

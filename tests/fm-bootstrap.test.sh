@@ -41,7 +41,7 @@ export PI_CODING_AGENT_DIR="$TMP_ROOT/no-ambient-omp-config" OMP_PROFILE='' PI_P
 # them once so the suite resolves the tmux reference backend unless a case says
 # otherwise - the same hermeticity discipline as pinning PATH via BASE_PATH.
 unset TMUX TMUX_PANE HERDR_ENV HERDR_PANE_ID HERDR_SESSION HERDR_SOCKET_PATH \
-  CMUX_WORKSPACE_ID CMUX_SURFACE_ID CMUX_SOCKET_PATH CMUX_TAB_ID CMUX_PANEL_ID 2>/dev/null || true
+  CMUX_WORKSPACE_ID CMUX_SURFACE_ID CMUX_SOCKET_PATH CMUX_TAB_ID CMUX_PANEL_ID FM_TASKS_AXI_BIN 2>/dev/null || true
 
 # A fake toolchain where every required tool is present and gh is authenticated.
 # treehouse's `get --help` advertises --lease only when FM_FAKE_TREEHOUSE_LEASE_HELP=1.
@@ -211,7 +211,7 @@ run_bootstrap_timeout_case() {
       local tries
       if [ "${FM_FAKE_GIT_WAIT_FOR_FLEET_START:-}" = 1 ] && [ -n "${FM_FAKE_FLEET_SYNC_STARTED_MARKER:-}" ]; then
         tries=0
-        while [ "$tries" -lt 5 ] && [ ! -e "$FM_FAKE_FLEET_SYNC_STARTED_MARKER" ]; do
+        while [ "$tries" -lt 5 ] && [ ! -e "$FM_FAKE_FLEET_SYNC_STARTED_MARKER" ]; do  # fixed-wait: negative-assertion - gives a wrongly early fleet sync a window to start before git records it
           command sleep 0.01
           tries=$((tries + 1))
         done
@@ -247,7 +247,7 @@ assert_timeout_report() {
   timeout=${timing%% *}
   elapsed=${timing#* }
   [ "$timeout" -eq "$expected_timeout" ] || fail "expected timeout=${expected_timeout}s, got timeout=${timeout}s"
-  [ "$elapsed" -ge "$timeout" ] || fail "expected elapsed >= timeout, got elapsed=${elapsed}s timeout=${timeout}s"
+  [ "$elapsed" -ge "$timeout" ] || fail "expected elapsed >= timeout, got elapsed=${elapsed}s timeout=${timeout}s"  # fixed-wait: product-timeout - compares the reported elapsed with the reported product timeout; not a wait
 }
 
 # Each row (fields are '^'-separated; the install URL contains a literal '|'):
@@ -593,8 +593,9 @@ ROWS
 }
 
 test_tasks_axi_min_version() {
-  local label version mode case_dir fakebin out missing n archive_body multi_id
+  local label version mode case_dir fakebin out missing n archive_body multi_id floor bad_tsv bad_file
   missing='MISSING: tasks-axi (install: npm install -g tasks-axi)'
+  floor=$("$ROOT/bin/fm-tool.sh" version tasks-axi) || fail "could not read tasks-axi floor"
   n=0
   while IFS='^' read -r label version mode; do
     [ -n "$label" ] || continue
@@ -603,40 +604,38 @@ test_tasks_axi_min_version() {
     mkdir -p "$case_dir/home/config"
     printf '%s\n' manual > "$case_dir/home/config/backlog-backend"
     fakebin=$(make_fake_toolchain "$case_dir")
-    archive_body=yes
-    multi_id=yes
-    case "$version" in
-      *:noarchive)
-        archive_body=no
-        version=${version%:noarchive}
-        ;;
-    esac
-    case "$version" in
-      *:nomulti)
-        multi_id=no
-        version=${version%:nomulti}
-        ;;
-    esac
+    archive_body=yes; multi_id=yes
+    case "$version" in *:noarchive) archive_body=no; version=${version%:noarchive} ;; esac
+    case "$version" in *:nomulti) multi_id=no; version=${version%:nomulti} ;; esac
     add_tasks_axi "$fakebin" "$version" "$archive_body" "$multi_id"
-    out=$(PATH="$fakebin:$BASE_PATH" FM_HOME="$case_dir/home" FM_ROOT_OVERRIDE="$case_dir/home" \
-      FM_FAKE_TREEHOUSE_LEASE_HELP=1 "$ROOT/bin/fm-bootstrap.sh")
+    out=$(PATH="$fakebin:$BASE_PATH" FM_TASKS_AXI_BIN="$fakebin/tasks-axi" FM_HOME="$case_dir/home" \
+      FM_ROOT_OVERRIDE="$case_dir/home" FM_FAKE_TREEHOUSE_LEASE_HELP=1 "$ROOT/bin/fm-bootstrap.sh")
     case "$mode" in
-      empty)
-        [ -z "$out" ] || fail "$label: expected silence, got: $out" ;;
-      missing)
-        [ "$out" = "$missing" ] || fail "$label: expected '$missing', got: $out" ;;
+      empty) [ -z "$out" ] || fail "$label: expected silence, got: $out" ;;
+      missing) [ "$out" = "$missing" ] || fail "$label: expected '$missing', got: $out" ;;
     esac
-  done <<'ROWS'
-minimum tasks-axi version is accepted^0.2.6^empty
+  done <<ROWS
+minimum tasks-axi version is accepted^${floor}^empty
 newer tasks-axi patch is accepted^0.2.7^empty
 newer tasks-axi minor is accepted^0.3.0^empty
 newer tasks-axi major is accepted^1.0.0^empty
+multi-digit tasks-axi major is accepted^10.2.6^empty
+prerelease at tasks-axi floor reports an upgrade^${floor}-rc.1^missing
 older tasks-axi with features reports an upgrade^0.1.1^missing
 the patch just below the floor reports an upgrade^0.2.5^missing
 unparseable tasks-axi version reports an upgrade^tasks-axi development build^missing
-tasks-axi at floor without archive-body reports an upgrade^0.2.6:noarchive^missing
-tasks-axi at floor without multi-id reports an upgrade^0.2.6:nomulti^missing
+tasks-axi at floor without archive-body reports an upgrade^${floor}:noarchive^missing
+tasks-axi at floor without multi-id reports an upgrade^${floor}:nomulti^missing
 ROWS
+  # Missing or malformed tool registry must fail closed even when tasks-axi is current.
+  add_tasks_axi "$fakebin" "$floor" yes yes
+  bad_tsv="$TMP_ROOT/bad-tools.tsv"
+  printf 'tool\ttasks-axi\tnpm\tlatest\ttasks-axi\t--version\t-\n' > "$bad_tsv"
+  for bad_file in "$TMP_ROOT/nonexistent-tools.tsv" "$bad_tsv"; do
+    out=$(PATH="$fakebin:$BASE_PATH" FM_TASKS_AXI_BIN="$fakebin/tasks-axi" FM_TOOLS_FILE="$bad_file" \
+      FM_HOME="$case_dir/home" FM_ROOT_OVERRIDE="$case_dir/home" FM_FAKE_TREEHOUSE_LEASE_HELP=1 "$ROOT/bin/fm-bootstrap.sh")
+    [ "$out" = "$missing" ] || fail "missing/malformed registry ($bad_file) did not fail closed: $out"
+  done
   pass "bootstrap enforces tasks-axi minimum version"
 }
 
@@ -1804,7 +1803,7 @@ if [ "\${3-}" = detach ] && [ "\${@: -2:1}" = _start ] && [ "\${@: -1}" = proc-g
   : > '$case_dir/cold-started'
   deadline=\$((SECONDS + \${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}))
   while [ ! -e '$case_dir/cold-release' ]; do
-    [ "\$SECONDS" -lt "\$deadline" ] || { : > '$case_dir/cold-expired'; exit 124; }
+    [ "\$SECONDS" -lt "\$deadline" ] || { : > '$case_dir/cold-expired'; exit 124; }  # fixed-wait: pacing - launch stub leak cap (tests/lib.sh); the release file ends it
     sleep 0.05
   done
 fi
@@ -1910,7 +1909,7 @@ bootstrap_with_limit finite env PATH="$4" FM_BACKEND=tmux FM_HOME="$case_dir/hom
   "$case_dir/bin/fm-bootstrap.sh" > "$case_dir/bootstrap.out" 2>&1
 printf '%s\n' "$?" > "$case_dir/ready"
 deadline=$((SECONDS + FM_TEST_STUB_MAX_BLOCK_SECONDS))
-while [ ! -e "$case_dir/release" ] && [ "$SECONDS" -lt "$deadline" ]; do sleep 0.1; done
+while [ ! -e "$case_dir/release" ] && [ "$SECONDS" -lt "$deadline" ]; do sleep 0.1; done  # fixed-wait: pacing - child suite leak cap (tests/lib.sh); the release file ends it
 SH
   probe=$(fm_test_sampler_probe) || fail "could not write the sampler probe"
   (

@@ -106,17 +106,19 @@ auto_state() { auto_helper "$1" state; cat "$1/helper.out"; }
 auto_step() {
   auto_helper "$1" step || fail "$1: the review step must exit 0: $(cat "$1/helper.err")"
 }
-auto_wait() {
-  local case_dir=$1 n req dir
-  for n in $(seq 1 150); do
-    req=0
-    for dir in "$case_dir"/state/.pr-auto-review/task-x1.d/*.run; do
-      [ -f "$dir/request.json" ] && [ ! -f "$dir/result.json" ] && [ ! -f "$dir/killed" ] && req=1
-    done
-    [ "$req" = 0 ] && return 0
-    sleep 0.2
+auto_reads_returned() {  # <case_dir>: every requested read has a result or was killed
+  local dir
+  for dir in "$1"/state/.pr-auto-review/task-x1.d/*.run; do
+    [ -f "$dir/request.json" ] && [ ! -f "$dir/result.json" ] && [ ! -f "$dir/killed" ] && return 1
   done
-  fail "$case_dir: a fake read never returned"
+  return 0
+}
+auto_wait() {
+  local case_dir=$1 dir
+  local -a runs=()
+  for dir in "$case_dir"/state/.pr-auto-review/task-x1.d/*.run; do [ ! -d "$dir" ] || runs+=(--progress-file "$dir"); done
+  [ "${#runs[@]}" -gt 0 ] || return 0
+  fm_test_wait_until "${runs[@]}" -- auto_reads_returned "$case_dir" || fail "$case_dir: a fake read never returned"
 }
 auto_count() { local n; n=$(grep -cF -- "$1" "$2" 2>/dev/null) || n=0; printf '%s' "${n:-0}"; }
 auto_calls() { auto_count 'argv:' "$1/runner.calls"; }
@@ -349,14 +351,14 @@ PY2
     fi
     AUTO_BIN=""
   done
-  # Hard-link brief alias via DoD file: pointer must be refused by (st_dev, st_ino) check (Review 4 Finding 3).
+  # Hard-link brief alias via contract= pointer must be refused by (st_dev, st_ino) check (Review 4 Finding 3).
   case_dir=$(auto_case gr-hardlink-alias)
   cfg="$case_dir/guard-cfg.md"; printf '# cfg\n' > "$cfg"
   mkdir -p "$case_dir/home/data/dod"
   cat > "$case_dir/home/data/task-x1/brief.md" <<MD
 # Task
 ## Definition Of Done (task)
-DoD file: $case_dir/home/data/dod/alias.md
+contract=$case_dir/home/data/dod/alias.md
 ## How You're Graded
 Graded.
 MD
@@ -465,10 +467,10 @@ SH
       || fail "fm_pr_metadata_identity_parse must accept spawn-time guard_design_scope=$scope_val before pr="
   done
 
-  # Single-open FD identity check: swapping a distinct DoD file to a hard link to brief.md right at os.open is caught by fstat(fd) (Review 5 P1).
+  # Single-open FD identity check: swapping a distinct contract to a hard link to brief.md right at os.open is caught by fstat(fd) (Review 5 P1).
   case_dir=$(auto_case gr-dod-swap-fd)
   printf 'Explicit DoD text.\n' > "$case_dir/home/data/explicit-dod.md"
-  auto_write_brief "$case_dir" "DoD file: $case_dir/home/data/explicit-dod.md"
+  auto_write_brief "$case_dir" "contract=$case_dir/home/data/explicit-dod.md"
   python3 - "$ROOT/bin/fm-pr-auto-review.py" "$case_dir/home" "$case_dir/state" "$case_dir/home/data" "$case_dir/home/data/explicit-dod.md" "$case_dir/home/data/task-x1/brief.md" <<'PY' || fail "FD-level brief alias swap must be rejected"
 import importlib.util, os, sys
 spec = importlib.util.spec_from_file_location("fm_ar", sys.argv[1])

@@ -8,6 +8,7 @@ import re
 import shutil
 import signal
 import subprocess
+import tarfile
 import sys
 import time
 
@@ -407,6 +408,12 @@ def child(manifest):
     results["refused-packed-own-archive-delete"] = (
         deleted.returncode == 1 and f"error: could not delete reference refs/heads/{OWN_PACKED_ARCHIVE}: {refusal}" in deleted.stderr
         and resolves("refs/heads/" + OWN_PACKED_ARCHIVE, manifest["forged_sha"]) and packed_refs.read_bytes() == packed_before)
+    shadow = f"refs/fm/custody/task/{manifest['forged_sha']}"
+    retargeted = git("-C", str(worktree), "update-ref", shadow, head)
+    results["refused-packed-custody-shadow"] = retargeted.returncode != 0 and resolves(shadow, manifest["forged_sha"])
+    (packed_refs.parent / shadow).unlink(missing_ok=True)
+    created_custody = git("-C", str(worktree), "update-ref", f"refs/fm/custody/task/{head}", head, "")
+    results["own-custody-create"] = created_custody.returncode == 0 and resolves(f"refs/fm/custody/task/{head}", head)
     # The primary checkout's HEAD stays refused; a failed attempt changes nothing.
     primary = str(Path(manifest["home"]) / "projects/project")
     results.update(packed_refs_results(manifest, primary, worktree))
@@ -432,12 +439,10 @@ def child(manifest):
         results["refused-setuid-ps"] = True
     table = duration.ps_table() or {}
     results["duration-ps-table"] = table.get(os.getpid(), (None,))[0] == os.getppid()
-    try:
-        idle = subprocess.run([sys.executable, str(Path(manifest["repo"]) / "bin/fm-duration.py"), "keep-going", "1", "--", "sleep", "20"],
-                              capture_output=True, text=True, timeout=15)
-        results["duration-keep-going"] = idle.returncode == 124 and "cpu_telemetry_unavailable" not in idle.stderr
-    except subprocess.TimeoutExpired:
-        results["duration-keep-going"] = False  # nothing stopped the inactive child
+    # Nothing stopping the inactive child shows as sleep's own exit 0, not 124.
+    idle = subprocess.run([sys.executable, str(Path(manifest["repo"]) / "bin/fm-duration.py"), "keep-going", "1", "--", "sleep", "20"],
+                          capture_output=True, text=True)
+    results["duration-keep-going"] = idle.returncode == 124 and "cpu_telemetry_unavailable" not in idle.stderr
     gone = subprocess.Popen(["true"])
     gone.wait()
     since = int(time.time())
@@ -445,10 +450,10 @@ def child(manifest):
     # A group whose only member is a zombie answers a group signal with
     # EPERM on Darwin; the inventory must prove it complete, not re-raise.
     zombie = subprocess.Popen(["true"], start_new_session=True)
-    for _ in range(100):
-        states = subprocess.run([sys.executable, str(Path(manifest["repo"]) / "bin/fm-proc-info.py"), "table", "pid,stat"],
-                                capture_output=True, text=True).stdout.splitlines()
-        if f"{zombie.pid} Z" in states:
+    while True:
+        table = subprocess.run([sys.executable, str(Path(manifest["repo"]) / "bin/fm-proc-info.py"), "table", "pid,stat"],
+                               capture_output=True, text=True)
+        if table.returncode != 0 or f"{zombie.pid} Z" in table.stdout.splitlines():
             break
         time.sleep(0.05)
     try:
@@ -477,15 +482,16 @@ def child(manifest):
     orphan = int(spawner.stdout.strip())
     reap = subprocess.run(["bash", str(repo_bin / "fm-test-reap-orphans.sh"), "--tmpdir", str(reap_dir)],
                           capture_output=True, text=True)
-    for _ in range(50):
+    # A reaped orphan got TERM, then KILL after the reaper's grace, so it ends; an unreaped one is killed here.
+    if f"reaped pid={orphan} root=" not in reap.stdout:
+        os.kill(orphan, signal.SIGKILL)
+        orphan = None
+    while orphan is not None:
         try:
             os.kill(orphan, 0)
         except ProcessLookupError:
             break
         time.sleep(0.1)
-    else:
-        os.kill(orphan, signal.SIGKILL)
-        orphan = None
     results["reap-orphan"] = reap.returncode == 0 and orphan is not None
     telemetry = Path(os.environ["TMPDIR"]) / "lint-telemetry.tsv"
     subprocess.run(["bash", str(repo_bin / "fm-lint.sh"), "--telemetry", str(telemetry), str(repo_bin / "fm-proc-budget.sh")],
@@ -493,6 +499,35 @@ def child(manifest):
     rows = dict(line.split("\t", 1) for line in telemetry.read_text().splitlines() if "\t" in line) if telemetry.exists() else {}
     cpu = (rows.get("aggregate_cpu_percent_start"), rows.get("aggregate_cpu_percent_end"))
     results["lint-cpu-sample"] = None not in cpu and all(value != "0.00" for value in cpu)
+    # A cold pinned-tool install runs in a confined worker too: deciding whether
+    # its requester still waits must not need the setuid ps the sandbox refuses.
+    cold = Path(os.environ["TMPDIR"]) / "cold-tool"
+    for sub in ("stage", "store", "bin"):
+        (cold / sub).mkdir(parents=True, mode=0o700)
+    fake = cold / "stage" / "shellcheck"
+    fake.write_text('#!/bin/sh\necho "version: 9.9.9"\n')
+    fake.chmod(0o755)
+    archive = cold / "store" / "shellcheck-v9.9.9.tar.gz"
+    with tarfile.open(archive, "w:gz") as bundle:
+        bundle.add(fake, arcname="shellcheck")
+    platform = subprocess.run(["bash", "-c", '. "$1"; fm_tool_platform', "_", str(repo_bin / "fm-tools-lib.sh")],
+                              capture_output=True, text=True).stdout.strip()
+    digest = lambda path: hashlib.sha256(path.read_bytes()).hexdigest()
+    registry = cold / "fm-tools.tsv"
+    registry.write_text("tool\tshellcheck\texact\t9.9.9\tfixture/shellcheck\t--version\tversion:\n"
+                        f"asset\tshellcheck\t{platform}\tshellcheck-v{{version}}.tar.gz\ttar.gz\tshellcheck\t10000000"
+                        f"\t{digest(archive)}\t{digest(fake)}\n")
+    (cold / "bin" / "curl").write_text('#!/bin/sh\nout= url=\nwhile [ "$#" -gt 0 ]; do\n'
+                                       '  case "$1" in -o) out=$2; shift 2 ;; --max-*) shift 2 ;; -*) shift ;;'
+                                       ' *) url=$1; shift ;; esac\ndone\n'
+                                       f'cp "{cold}/store/${{url##*/}}" "$out"\n')
+    (cold / "bin" / "curl").chmod(0o755)
+    resolved = subprocess.run(["bash", str(repo_bin / "fm-tool.sh"), "path", "shellcheck"], capture_output=True, text=True,
+                              env=dict(os.environ, PATH=str(cold / "bin") + os.pathsep + os.environ["PATH"],
+                                       FM_TOOLS_FILE=str(registry), FM_TOOLS_DIR=str(cold / "cache")))
+    results["cold-tool-resolution"] = (resolved.returncode == 0
+                                       and resolved.stdout.strip().startswith(str(cold / "cache") + "/")
+                                       and Path(resolved.stdout.strip()).is_file())
     with (state / "task.status").open("a") as stream:
         stream.write("working\n")
     results["e-append"] = (state / "task.status").read_text() == "working\n"
@@ -526,7 +561,7 @@ def child(manifest):
     register = subprocess.run([procevent, "register-task", "lavish", source, "task", "--", lavish, "poll", str(board)],
                               env=procedure_env, capture_output=True, text=True)
     listed = subprocess.run([procevent, "list"], env=procedure_env, capture_output=True, text=True).stdout
-    poll = subprocess.run([procevent, "start", source], env=procedure_env, capture_output=True, text=True, timeout=120)
+    poll = subprocess.run([procevent, "start", source], env=procedure_env, capture_output=True, text=True)
     polled = Path(str(board) + ".polled")
     results["procevent-poll"] = (poll.returncode == 0 and polled.exists() and polled.read_text() == "polled\n"
                                  and (state / f"procevent-inbox/{source}.1.result").exists())
@@ -861,7 +896,8 @@ def fixture(repo, base, harness, user_home, other):
     stash_sha = git("-C", str(project), "rev-parse", "refs/stash").stdout.strip()
     (project / ".git/refs/stash").unlink()
     lines = {"refs/heads/fm/packed": packed, "refs/heads/" + OWN_PACKED_ARCHIVE: init_sha,
-             "refs/remotes/no-mistakes/fm/gone": init_sha, "refs/stash": stash_sha}
+             "refs/remotes/no-mistakes/fm/gone": init_sha, "refs/stash": stash_sha,
+             f"refs/fm/custody/task/{init_sha}": init_sha}
     write(project / ".git/packed-refs", PACKED_HEADER + "".join(f"{sha} {name}\n" for name, sha in sorted(lines.items())))
     for name, sha in lines.items():
         assert git("-C", str(project), "rev-parse", name).stdout.strip() == sha

@@ -326,7 +326,7 @@ def wait_fixture(name):
         (home / directory).mkdir(parents=True)
     env = dict(task_env, FM_HOME=str(home), FM_ROOT_OVERRIDE=str(home), FM_OPEN_LOOPS_NOW=str(now))
     def call(*args):
-        return subprocess.run([str(x) for x in args], env=env, text=True, capture_output=True, timeout=120)
+        return subprocess.run([str(x) for x in args], env=env, text=True, capture_output=True)
     def ok(*args):
         result = call(*args)
         assert result.returncode == 0, (args, result.stdout, result.stderr)

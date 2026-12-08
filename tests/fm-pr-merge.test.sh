@@ -2713,14 +2713,12 @@ test_auto_review_new_head_voids_the_pass_and_held_prs_are_never_merged() {
 }
 
 test_auto_review_survives_slow_hung_and_killed_readers() {
-  local case_dir started elapsed state
+  local case_dir state
   case_dir=$(auto_case hung)
   auto_mode "$case_dir" "$AUTO_SONNET" hang
-  started=$(date +%s)
+  # The fake reader blocks until runner.release, so a pass that waited on it would never return.
   auto_step "$case_dir"
-  elapsed=$(($(date +%s) - started))
-  [ "$elapsed" -le 20 ] || fail "hung: the pass waited on the reader ($elapsed s)"
-  for n in $(seq 1 50); do [ -s "$case_dir/runner.pid" ] && break; sleep 0.1; done
+  fm_test_wait_until --progress-file "$case_dir/runner.pid" -- test -s "$case_dir/runner.pid" || fail "the fake reader never started"
   state=$(auto_sha "$case_dir" h1)
   case $(auto_state "$case_dir") in "reading ${state:0:12} by $AUTO_SONNET") ;; *) fail "hung: current state should read reading, got: $(auto_state "$case_dir")" ;; esac
   auto_step "$case_dir"; auto_step "$case_dir"
@@ -2728,13 +2726,11 @@ test_auto_review_survives_slow_hung_and_killed_readers() {
   # Another task's pass runs while this reader hangs.
   cp "$case_dir/state/task-x1.meta" "$case_dir/state/task-x2.meta"
   sed -i.bak 's#^pr=.*#pr=https://github.com/example/repo/pull/10#' "$case_dir/state/task-x2.meta"
-  started=$(date +%s)
   AUTO_TASK=task-x2 auto_helper "$case_dir" step || fail "hung: another task's pass failed"
-  [ "$(($(date +%s) - started))" -le 20 ] || fail "hung: a hung reader stalled another task's pass"
   # A push while the old head's read hangs: the new head is read on the normal cadence.
   auto_push "$case_dir"
   auto_step "$case_dir"
-  for n in $(seq 1 50); do [ "$(auto_calls "$case_dir")" -ge 2 ] && break; sleep 0.1; done
+  fm_test_wait_until --progress-file "$case_dir/runner.calls" -- auto_calls_at_least "$case_dir" 2 || fail "hung: the new head was never read"
   expect_code 2 "$(auto_calls "$case_dir")" "hung: a new head must get its own read while the old head's read hangs"
   state=$(auto_sha "$case_dir" h2)
   case $(auto_state "$case_dir") in "reading ${state:0:12} by $AUTO_SONNET") ;; *) fail "hung: current state should read the new head, got: $(auto_state "$case_dir")" ;; esac
@@ -2749,11 +2745,11 @@ test_auto_review_survives_slow_hung_and_killed_readers() {
   auto_sha "$case_dir" h1 > "$case_dir/hang-head"
   printf '1\n' > "$case_dir/github-merge-rc"
   auto_step "$case_dir"
-  for n in $(seq 1 50); do [ -s "$case_dir/runner.pid" ] && break; sleep 0.1; done
+  fm_test_wait_until --progress-file "$case_dir/runner.pid" -- test -s "$case_dir/runner.pid" || fail "the fake reader never started"
   auto_push "$case_dir"
   auto_step "$case_dir"
   state=$(auto_sha "$case_dir" h2)
-  for n in $(seq 1 150); do [ -f "$case_dir/state/.pr-auto-review/task-x1.d/${state:0:12}-$(auto_slug "$AUTO_SONNET").run/result.json" ] && break; sleep 0.2; done
+  fm_test_wait_until --progress-file "$case_dir/state/.pr-auto-review/task-x1.d/${state:0:12}-$(auto_slug "$AUTO_SONNET").run" -- test -f "$case_dir/state/.pr-auto-review/task-x1.d/${state:0:12}-$(auto_slug "$AUTO_SONNET").run/result.json" || fail "late-old: the new head read never returned"
   auto_step "$case_dir"
   expect_code 1 "$(auto_reviews "$case_dir")" "late-old: the new head's PASS is recorded"
   expect_code 1 "$(auto_merges "$case_dir")" "late-old: the first merge attempt is refused"
@@ -2772,7 +2768,7 @@ test_auto_review_survives_slow_hung_and_killed_readers() {
   case_dir=$(auto_case killed)
   auto_mode "$case_dir" "$AUTO_SONNET" hang
   auto_step "$case_dir"
-  for n in $(seq 1 50); do [ -s "$case_dir/runner.pid" ] && break; sleep 0.1; done
+  fm_test_wait_until --progress-file "$case_dir/runner.pid" -- test -s "$case_dir/runner.pid" || fail "the fake reader never started"
   pkill -9 -f "fm-pr-auto-review.py _read $case_dir" || true
   kill -9 "$(cat "$case_dir/runner.pid")" 2>/dev/null || true
   for dir in "$case_dir"/state/.pr-auto-review/task-x1.d/*.run; do : > "$dir/killed"; done
@@ -2859,7 +2855,7 @@ test_auto_review_waits_on_a_merge_queue_and_keeps_heads_it_needs() {
   case_dir=$(auto_case prune)
   auto_mode "$case_dir" "$AUTO_SONNET" hang
   auto_step "$case_dir"
-  for n in $(seq 1 50); do [ -s "$case_dir/runner.pid" ] && break; sleep 0.1; done
+  fm_test_wait_until --progress-file "$case_dir/runner.pid" -- test -s "$case_dir/runner.pid" || fail "the fake reader never started"
   jq --argjson now "$(($(date +%s) + 1000))" '.heads += ([range(6)] | map({key: ("f" * 39 + (. | tostring)), value: {attempts: {}, emitted: [], outcome: null, seen: $now}}) | from_entries)' \
     "$case_dir/state/.pr-auto-review/task-x1.json" > "$case_dir/s" && mv "$case_dir/s" "$case_dir/state/.pr-auto-review/task-x1.json"
   auto_step "$case_dir"; auto_step "$case_dir"
@@ -3176,13 +3172,13 @@ test_auto_review_incomplete_review_pack_is_held_and_never_dispatched() {
       empty-brief) : > "$case_dir/home/data/task-x1/brief.md" ;;
       no-dod) auto_write_brief "$case_dir" ;;
       dod-md) auto_write_brief "$case_dir"; printf '## Definition Of Done\nG1 fixture item.\n' > "$case_dir/home/data/task-x1/dod.md" ;;
-      missing-pointer) auto_write_brief "$case_dir" "DoD file: $case_dir/home/data/missing-dod.md" ;;
-      empty-pointer) auto_write_brief "$case_dir" "DoD file: $case_dir/home/data/empty-dod.md"; : > "$case_dir/home/data/empty-dod.md" ;;
+      missing-pointer) auto_write_brief "$case_dir" "contract=$case_dir/home/data/missing-dod.md" ;;
+      empty-pointer) auto_write_brief "$case_dir" "contract=$case_dir/home/data/empty-dod.md"; : > "$case_dir/home/data/empty-dod.md" ;;
       conflicting-pointer)
-        # Two named criteria files that both open: the reviewer must not pick one or grade with neither.
+        # Two named contracts that both open: the reviewer must not pick one or grade with neither.
         printf 'First criteria fixture.\n' > "$case_dir/home/data/first-dod.md"
         printf 'Second criteria fixture.\n' > "$case_dir/home/data/second-dod.md"
-        auto_write_brief "$case_dir" "$(printf 'DoD file: %s\nDoD file: %s' "$case_dir/home/data/first-dod.md" "$case_dir/home/data/second-dod.md")" ;;
+        auto_write_brief "$case_dir" "$(printf 'contract=%s\ncontract=%s' "$case_dir/home/data/first-dod.md" "$case_dir/home/data/second-dod.md")" ;;
     esac
     auto_step "$case_dir"; auto_step "$case_dir"
     expect_code 0 "$(auto_calls "$case_dir")" "pack-$scenario: no reader may be dispatched on an incomplete contract"
@@ -3191,8 +3187,8 @@ test_auto_review_incomplete_review_pack_is_held_and_never_dispatched() {
     expect_code 0 "$(auto_merges "$case_dir")" "pack-$scenario: nothing may merge"
     case $(auto_state "$case_dir") in "held: review pack not built: "*) ;;
       *) fail "pack-$scenario: current state should read held: review pack not built, got: $(auto_state "$case_dir")" ;; esac
-    [ "$scenario" != conflicting-pointer ] || case $(auto_state "$case_dir") in *"conflicting DoD files:"*) ;;
-      *) fail "pack-$scenario: the hold should name the conflicting DoD files, got: $(auto_state "$case_dir")" ;; esac
+    [ "$scenario" != conflicting-pointer ] || case $(auto_state "$case_dir") in *"conflicting contract= lines"*) ;;
+      *) fail "pack-$scenario: the hold should name the conflicting contract lines, got: $(auto_state "$case_dir")" ;; esac
     expect_code 1 "$(auto_wakes "$case_dir")" "pack-$scenario: Main is woken once"
   done
   # F2, pass case: a complete contract is dispatched, and a repaired contract is read on the same head.
@@ -3208,38 +3204,39 @@ test_auto_review_incomplete_review_pack_is_held_and_never_dispatched() {
 
 test_auto_review_reads_the_definition_of_done_as_fm_dod_lib_does() {
   local case_dir scenario contract
-  for scenario in inline fenced-pointer pointer outside-pointer dod-file-only; do
+  for scenario in inline fenced-pointer pointer pinned-pointer outside-pointer retired-dod-file dod-file-only; do
     case_dir=$(auto_case "dod-$scenario")
     mkdir -p "$case_dir/home/data/dod"
-    printf 'Outside the data directory.\n' > "$case_dir/outside-dod.md"
     case $scenario in
       inline) ;;
       fenced-pointer)
         # An example pointer in a code fence names nothing, even when its target does not exist.
-        auto_write_brief "$case_dir" "$(printf 'G1 fixture item.\n\n%stext\nDoD file: %s\n%s' "\`\`\`" "$case_dir/home/data/missing-dod.md" "\`\`\`")" ;;
-      pointer)
-        printf 'Pointed criteria fixture.\n' > "$case_dir/home/data/dod/task-x1.md"
-        auto_write_brief "$case_dir" "DoD file: $case_dir/home/data/dod/task-x1.md" ;;
-      outside-pointer)
-        printf 'Exact contract fixture.\n' > "$case_dir/home/data/dod/task-x1.md"
-        auto_write_brief "$case_dir" "DoD file: $case_dir/outside-dod.md" ;;
-      dod-file-only)
-        printf 'Exact contract fixture.\n' > "$case_dir/home/data/dod/task-x1.md"
-        auto_write_brief "$case_dir" ;;
+        auto_write_brief "$case_dir" "$(printf 'G1 fixture item.\n\n%stext\ncontract=%s\n%s' "\`\`\`" "$case_dir/home/data/missing-dod.md" "\`\`\`")" ;;
+      pointer) printf 'Pointed criteria fixture.\n' > "$case_dir/home/data/adopted-contract.md"; auto_write_brief "$case_dir" "contract=$case_dir/home/data/adopted-contract.md" ;;
+      pinned-pointer) printf 'Pinned criteria fixture.\n' > "$case_dir/home/data/pinned-contract.md"; printf 'Moved criteria fixture.\n' > "$case_dir/home/data/moved-contract.md"
+        auto_write_brief "$case_dir" "contract=$case_dir/home/data/moved-contract.md"; printf 'contract=%s@0123\n' "$case_dir/home/data/pinned-contract.md" >> "$case_dir/state/task-x1.meta" ;;
+      outside-pointer) printf 'Exact contract fixture.\n' > "$case_dir/home/data/dod/task-x1.md"; printf 'Outside the data directory.\n' > "$case_dir/outside-dod.md"; auto_write_brief "$case_dir" "contract=$case_dir/outside-dod.md" ;;
+      retired-dod-file) printf 'Legacy criteria.\n' > "$case_dir/home/data/legacy-dod.md"; auto_write_brief "$case_dir" "DoD file: $case_dir/home/data/legacy-dod.md" ;;
+      dod-file-only) printf 'Exact contract fixture.\n' > "$case_dir/home/data/dod/task-x1.md"; auto_write_brief "$case_dir" ;;
     esac
     auto_step "$case_dir"; auto_wait "$case_dir"
+    if [ "$scenario" = outside-pointer ] || [ "$scenario" = retired-dod-file ]; then
+      expect_code 0 "$(auto_calls "$case_dir")" "dod-$scenario: no read may be requested"
+      case $(auto_state "$case_dir") in "held: review pack not built: "*) continue ;; esac
+      fail "dod-$scenario: the head must be held, got: $(auto_state "$case_dir")"; continue
+    fi
     expect_code 1 "$(auto_calls "$case_dir")" "dod-$scenario: exactly one read is requested"
     case $(auto_state "$case_dir") in "held: "*) fail "dod-$scenario: the head must not be held, got: $(auto_state "$case_dir")" ;; esac
     contract=$(cat "$case_dir"/state/.pr-auto-review/task-x1.d/*/contract.md)
     case $scenario in
       inline|fenced-pointer) printf '%s' "$contract" | grep -qF 'G1 fixture item' || fail "dod-$scenario: the inline Definition Of Done is not in the contract" ;;
-      pointer) printf '%s' "$contract" | grep -qF 'Pointed criteria fixture' || fail "dod-$scenario: the named DoD file is not in the contract" ;;
-      outside-pointer|dod-file-only) printf '%s' "$contract" | grep -qF 'Exact contract fixture' || fail "dod-$scenario: data/dod/<task>.md is not in the contract" ;;
+      pointer) printf '%s' "$contract" | grep -qF 'Pointed criteria fixture' || fail "dod-$scenario: the named contract is not in the review pack" ;;
+      pinned-pointer) { printf '%s' "$contract" | grep -qF 'Pinned criteria fixture' && ! printf '%s' "$contract" | grep -qF 'Moved criteria fixture'; } || fail "dod-$scenario: the review pack did not hold the pinned contract alone" ;;
+      dod-file-only) printf '%s' "$contract" | grep -qF 'Exact contract fixture' || fail "dod-$scenario: data/dod/<task>.md is not in the contract" ;;
     esac
-    ! printf '%s' "$contract" | grep -qF 'Outside the data directory' || fail "dod-$scenario: a DoD file pointer outside data/ must not be read"
     auto_dump "$case_dir" "DoD presence: $scenario"
   done
-  pass "a Definition Of Done is the brief's own section, the file its unfenced in-section pointer names under data/, or data/dod/<task>.md; a fenced or outside pointer names nothing"
+  pass "a Definition Of Done is the brief's own section, the file its unfenced in-section pointer names under data/, or data/dod/<task>.md; a fenced pointer names nothing, and an outside pointer or a retired DoD file line holds the head"
 }
 
 test_auto_review_judges_each_check_before_spending_a_read() {
@@ -3377,10 +3374,17 @@ test_auto_review_scopes_closure_rereviews_and_caps_fail_loops() {
   auto_push "$case_dir"
   h2=$(auto_sha "$case_dir" h2)
   auto_step "$case_dir"; auto_wait "$case_dir"; auto_step "$case_dir"
-  printf 'round3\n' >> "$case_dir/wt/changed.txt"
-  git -C "$case_dir/wt" commit -q -am 'round 3'
+  printf 'round3-redesigned\n' > "$case_dir/wt/changed.txt"
+  git -C "$case_dir/wt" commit -q -am 'round 3 redesign'
   auto_publish_head "$case_dir" h3
   h3=$(auto_sha "$case_dir" h3)
+  auto_step "$case_dir"
+  expect_code 2 "$(auto_calls "$case_dir")" "loop-cap: third head after 2 FAILs without redesign.json must not dispatch"
+  case $(auto_state "$case_dir") in "held: premise redesign required (2 consecutive failed heads: "*) ;;
+    *) fail "loop-cap: expected premise redesign hold, got: $(auto_state "$case_dir")" ;; esac
+  cat >"$case_dir/home/data/task-x1/redesign.json" <<JSON
+{"schema":"fm-premise-redesign.v1","head":"$h3","abandoned_premise":"patch rollup reconciliation","new_premise":"read authoritative single view","deleted_or_replaced":["changed.txt"],"eliminated_failure_classes":["stale-patch-drift"]}
+JSON
   auto_step "$case_dir"; auto_wait "$case_dir"; auto_step "$case_dir"
   expect_code 3 "$(auto_calls "$case_dir")" "loop-cap: three failed heads should each be read once"
   printf 'round4\n' >> "$case_dir/wt/changed.txt"

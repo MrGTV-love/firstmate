@@ -163,7 +163,7 @@ test_claude_launch_brief_publishes_record_doorbell() {
   case "$doorbell" in
     *'⁣'*) fail "the doorbell carries the U+2063 marker Claude strips: $doorbell" ;;
   esac
-  printf '%s' "$doorbell" | LC_ALL=C grep -q '[^[:print:]]' \
+  LC_ALL=C grep -q '[^[:print:]]' <<<"$doorbell" \
     && fail "the doorbell is not one printable-ASCII line: $doorbell"
   [ "$(printf '%s' "$doorbell" | "$ROOT/bin/fm-operational-input.sh" doorbell-kind)" = launch-brief ] \
     || fail "the published record does not hold a launch-brief envelope: $doorbell"
@@ -1220,9 +1220,7 @@ if (process.env.SCENARIO === "matched") {
 await handlers.agent_settled({}, { isIdle: () => false });
 assert.deepEqual(busy(), started, "a continuation must stay busy even when agent_settled fires");
 await handlers.turn_end();
-for (let attempt = 0; attempt < 100 && !existsSync(process.env.TURNEND); attempt++) {
-  await setTimeout(10);
-}
+while (!existsSync(process.env.TURNEND)) await setTimeout(10);
 assert.ok(existsSync(process.env.TURNEND), "reporting must preserve turn-end notification");
 assert.deepEqual(busy(), started, "an inner turn boundary must not mark the worker idle");
 await handlers.agent_settled({}, { isIdle: () => true });
@@ -1667,7 +1665,7 @@ test_claude_worker_nested_under_a_firstmate_home_excludes_its_memory_files() {
   nested_claude_excludes nested-home "fm-home"
   home="$CASE_DIR/fm-home"
   for f in CLAUDE.md CLAUDE.local.md AGENTS.md .claude/CLAUDE.md '.claude/rules/**'; do
-    printf '%s\n' "$NESTED_EXCLUDES" | grep -Fxq "$home/$f" \
+    grep -Fxq "$home/$f" <<<"$NESTED_EXCLUDES" \
       || fail "launch under $home does not exclude $home/$f; got: $NESTED_EXCLUDES"
   done
   pass "a claude worker nested under a firstmate home excludes that home's memory files"
@@ -1675,7 +1673,7 @@ test_claude_worker_nested_under_a_firstmate_home_excludes_its_memory_files() {
 
 test_claude_worker_nested_under_a_secondmate_home_excludes_its_memory_files() {
   nested_claude_excludes nested-sm "sm-home" "sm-id"
-  printf '%s\n' "$NESTED_EXCLUDES" | grep -Fxq "$CASE_DIR/sm-home/CLAUDE.md" \
+  grep -Fxq "$CASE_DIR/sm-home/CLAUDE.md" <<<"$NESTED_EXCLUDES" \
     || fail "a worker nested under a seeded secondmate home does not exclude its CLAUDE.md; got: $NESTED_EXCLUDES"
   pass "a claude worker nested under a seeded secondmate home excludes that home's memory files"
 }
@@ -2159,6 +2157,7 @@ test_worker_launch_delivers_role_scope() {
       fm_test_spawn_brief "$HOME_DIR" "$id"
       if [ "$brief_kind" = heading ]; then
         printf '\n# Worker role\nFollow the project instructions.\n' >> "$HOME_DIR/data/$id/brief.md"
+        fm_test_contract_brief "$HOME_DIR/data/$id/brief.md"
       fi
     else
       if [ "$kind" = scout ]; then
@@ -2170,11 +2169,8 @@ test_worker_launch_delivers_role_scope() {
       content=$(cat "$brief")
       content=${content//'{TASK}'/brief for $id}
       content=${content//'{FIRSTMATE_SPEC}'/Exercise the spawn behavior under test.}
-      for token in '{DOD_CAPABILITY}' '{DOD_SUPPORTING_ITEMS}' '{DOD_HARD_GATES}' '{DOD_HONESTY_RULE}'; do content=${content//"$token"/Filled for the test.}; done
-      content=${content//'{DOD_MANDATORY_ITEMS}'/"$(fm_test_dod_item M1)"}
-      content=${content//'{PR_SIZE_BUDGET}'/500}
       content=${content//$'\n### Out of scope'/$'\n### Out of scope\nNone.'}
-      printf '%s\n' "$content" > "$brief"
+      printf '%s\n' "$content" | fm_test_brief "$brief"
     fi
     cp "$HOME_DIR/data/$id/brief.md" "$CASE_DIR/brief-before"
     envelope="$CASE_DIR/prompt-envelope"
@@ -2213,8 +2209,6 @@ SH
     assert_grep "Never inspect or change any other home's endpoint namespace" "$prompt" "$kind command weakened cross-home isolation"
     assert_grep "skill name does not resolve in this session, read \`$ROOT/.agents/skills/firstmate-coding-guidelines/SKILL.md\` instead." "$prompt" \
       "$kind command did not name the Firstmate skill file as the fallback"
-    [ "$(grep -cF 'use the existing Intent-to-test alignment criteria in the shared review rubric below during implementation and verification' "$prompt")" -eq 1 ] \
-      || fail "$brief_kind $kind did not deliver the existing-criteria implementation/verification route exactly once"
     assert_grep 'brief for' "$prompt" "$kind command lost the task"
     [ "$(grep -c '^# Current worker role contract$' "$prompt")" -eq 1 ] ||
       fail "$brief_kind $kind duplicated the delivered worker contract"
