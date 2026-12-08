@@ -755,6 +755,57 @@ def attached(stale):
 case('attached_arm_follows_productive_holder_after_beacon_ages', lambda: attached(False))
 case('attached_arm_admits_productive_already_old_holder', lambda: attached(True))
 
+def attached_beacon_flip():
+    # A live, identity-matched holder whose beacon transitions stale->fresh
+    # between healthy_watcher and progressing_stale_holder must attach directly
+    # as verified healthy without spawning a duplicate watcher child.
+    home, env, holder, beat = holder_fixture('attached-beacon-flip', True)
+    turnend_blocks = home / 'state/.turnend-blocks'
+    turnend_blocks.write_text('1\n')
+    wake_lib = home / 'bin/fm-wake-lib.sh'
+    wake_lib.write_text(wake_lib.read_text() + '''
+_test_orig_fm_watcher_beacon_fresh() {
+  local grace=${2:-${FM_GUARD_GRACE:-$(fm_poll_derived_grace)}} age
+  age=$(fm_path_age "$1/.last-watcher-beat")
+  [ "$age" -ge 0 ] && [ "$age" -lt "$grace" ]
+}
+fm_watcher_beacon_fresh() {
+  if [ ! -e "$1/.toctou-flipped" ]; then
+    : > "$1/.toctou-flipped"
+    touch "$1/.last-watcher-beat"
+    return 1
+  fi
+  _test_orig_fm_watcher_beacon_fresh "$@"
+}
+''')
+    script(home / 'bin/fm-watch.sh',
+           ': > "$FM_HOME/child-spawned"\n'
+           f'echo "watcher: already running pid {holder.pid}"\n'
+           'exit 0\n')
+    arm_process = None
+    try:
+        arm_process = subprocess.Popen([str(home / 'bin/fm-watch-arm.sh')], env=env,
+                                       stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        first = ''
+        while True:
+            if select.select([arm_process.stdout], [], [], 0.1)[0]:
+                first = arm_process.stdout.readline()
+                break
+            if arm_process.poll() is not None:
+                break
+        require(first.startswith('watcher: attached pid=' + str(holder.pid) + ' (beacon '),
+                'beacon stale->fresh flip did not attach as verified healthy: ' + first)
+        require(not (home / 'child-spawned').exists(),
+                'beacon stale->fresh flip spawned a duplicate watcher child')
+        require(not turnend_blocks.exists(),
+                'beacon stale->fresh flip did not clear .turnend-blocks on verified healthy attach')
+        require(holder.poll() is None and arm_process.poll() is None,
+                'attached holder or arm exited unexpectedly')
+    finally:
+        stop_process(arm_process)
+        stop_process(holder)
+case('attached_arm_admits_holder_when_beacon_freshens_mid_check', attached_beacon_flip)
+
 def progress_check(home, env, pid):
     return run([sys.executable, home / 'bin/fm-duration.py', 'progress-check', home / 'state/.watchdog-progress',
                 str(pid), '1', home / 'state/.last-watcher-beat'], env).returncode
@@ -818,8 +869,10 @@ def resumed_holder():
                 lines.append(line)
                 if line.startswith('watcher: attached pid=') or line.startswith('watcher: FAILED'):
                     break
-        require(any(line.startswith('watcher: attached pid=' + str(holder.pid)) for line in lines),
-                'the arm did not attach to the resumed holder: ' + ''.join(lines))
+        require(bool(lines) and lines[0].startswith('watcher: attached pid=' + str(holder.pid)),
+                'the arm did not report attached as its first stdout line: ' + ''.join(lines))
+        require(not any('already running pid ' in line for line in lines),
+                'the arm leaked child singleton output before attach: ' + ''.join(lines))
         require(not any('FAILED' in line for line in lines), 'the arm failed a resumed holder: ' + ''.join(lines))
         time.sleep(2)
         require(holder.poll() is None and arm_process.poll() is None,

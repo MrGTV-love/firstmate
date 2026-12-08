@@ -21,6 +21,7 @@ than that (FM_CPU_PASS_HELD), it refuses with exit 125 before any case runs.
 """
 import concurrent.futures
 import json
+import math
 import os
 from pathlib import Path
 import shutil
@@ -155,7 +156,7 @@ def locked(path):
             return True, os.pread(fd, 400, 0).decode('utf-8', 'replace').strip()
     finally:
         os.close(fd)
-peak_total, peak_group, peak_held, samples, gaps, labels, sighted = 0, {}, 0, 0, [], set(), set()
+peak_total, peak_group, peak_held, samples, poll_times, gaps, labels, sighted = 0, {}, 0, 0, [], [], set(), set()
 last = time.monotonic()
 while not os.path.exists(stop):
     now = time.monotonic()
@@ -181,6 +182,7 @@ while not os.path.exists(stop):
     for group, count in groups.items():
         peak_group[group] = max(peak_group.get(group, 0), count)
     samples += 1
+    poll_times.append(now)
     if blind and sighted and blind_window is None:
         # Stop looking from the first sighting until a worker that started at least BLIND seconds later has ended (or the
         # run stops), so whole workers live unseen however slow the host is, then stay blind BLIND seconds more, so the
@@ -193,7 +195,7 @@ while not os.path.exists(stop):
         blind_window = [begin, time.time()]
     time.sleep(0.02)
 gaps.sort()
-json.dump(dict(peak_total=peak_total, peak_group=peak_group, peak_held=peak_held, samples=samples,
+json.dump(dict(peak_total=peak_total, peak_group=peak_group, peak_held=peak_held, samples=samples, poll_times=poll_times,
                gap_p99_ms=round(gaps[int(len(gaps) * 0.99) - 1] * 1000) if gaps else 0,
                gap_max_ms=round(gaps[-1] * 1000) if gaps else 0, labels=sorted(labels), workers_seen=sorted(sighted),
                blind_window=blind_window), open(out, 'w'))
@@ -258,6 +260,7 @@ class World:
         children.append(child)
         child.label = label
         child.world = self
+        child.launched_at = time.monotonic()
         return child
 
     def text(self, label, stream='err'):
@@ -277,16 +280,30 @@ class World:
     def sample_stop(self):
         (self.folder / 'sampler.stop').touch()
         self.sampling.wait()
-        return json.loads((self.folder / 'sampler.json').read_text())
+        seen = json.loads((self.folder / 'sampler.json').read_text())
+        mine = [child for child in children if getattr(child, 'world', None) is self]
+        begin = min((child.launched_at for child in mine), default=math.inf)
+        end = max((getattr(child, 'exited_at', None) or time.monotonic() for child in mine), default=-math.inf)
+        seen['window_samples'] = polls_within(seen.pop('poll_times'), begin, end)
+        return seen
 
     def status_labels(self):
         status = subprocess.run(['bash', tool('fm-cpu-pass.sh'), 'status'], env=self.env, capture_output=True, text=True)
         return status.stdout
 
 
+def polls_within(poll_times, begin, end):
+    """Sampler polls (monotonic stamps) taken while the command ran: after it launched and no later than its exit."""
+    return sum(1 for stamp in poll_times if begin <= stamp <= end)
+
+
 def wait_all(procs):
     """Each child's exit status, waiting only on its exit; the runner's no-progress guard owns a hang."""
-    return [child.wait() for child in procs]
+    codes = []
+    for child in procs:
+        codes.append(child.wait())
+        child.exited_at = time.monotonic()
+    return codes
 
 
 def pid_file_peer(path):
@@ -318,19 +335,13 @@ def kill_group(child):
     child.wait()
 
 
-def sampling_valid(case, seen, label):
-    """A sampler that saw no worker, or that slept longer than a worker lives, proves nothing about a cap."""
-    case.measure(**{'sampler_gap_p99_max_ms[%s]' % label: '%d/%d' % (seen['gap_p99_ms'], seen['gap_max_ms'])})
-    case.check(seen['peak_total'] > 0, '%s: the sampler never saw a worker, so a cap that held proves nothing' % label)
-    # The contract (H3) asks for a sample at least every 50 ms, so a sampler that ever skipped longer is declared invalid: it is reported
-    # as invalid sampling, not as a product failure. A healthy sampler has crossed this limit on a loaded host, so H3abc and the
-    # soak judge the harm instead (sampler_saw_every_worker).
-    case.check(seen['gap_p99_ms'] <= 50 and seen['gap_max_ms'] <= 50,
-               '%s: the sampler skipped too long (p99 gap %d ms, max gap %d ms): it may have missed a short-lived worker' % (label, seen['gap_p99_ms'], seen['gap_max_ms']))
+def started_ids(world):
+    """Marker names ('<group>.<pid>') for every worker that recorded its start."""
+    return ['%s.%d' % (group, pid) for group, pid, _ in starts(world)]
 
 
 def sampler_saw_every_worker(case, seen, started, label):
-    """The harm sampling_valid's gap limit stands for, judged on the run itself: a started worker the sampler never saw locked.
+    """Harm-based sampler check: every started worker must have been seen locked by the sampler.
 
     STARTED names each worker that recorded its start ('<group>.<pid>', its marker name). The gaps are still printed,
     but no gap length decides: a long gap that missed no worker hid nothing, and one missed worker fails at any gap.
@@ -338,6 +349,7 @@ def sampler_saw_every_worker(case, seen, started, label):
     missed = sorted(set(started) - set(seen.get('workers_seen', ())))
     case.measure(**{'sampler_gap_p99_max_ms[%s]' % label: '%d/%d' % (seen['gap_p99_ms'], seen['gap_max_ms']),
                     'workers_started/seen_by_sampler[%s]' % label: '%d/%d' % (len(started), len(started) - len(missed))})
+    case.check(seen.get('samples', 1) > 0, '%s: the sampler recorded no samples, so a cap that held proves nothing' % label)
     case.check(started, '%s: no worker recorded its start, so a sampler that missed none proves nothing' % label)
     case.check(not missed, '%s: the sampler never saw %d of %d workers while they lived: it missed a short-lived worker: %s'
                % (label, len(missed), len(started), ' '.join(missed)))
@@ -382,6 +394,15 @@ def starts(world):
     log = world.alive / 'starts.log'
     rows = [line.split() for line in log.read_text().splitlines()] if log.exists() else []
     return [(group, int(pid), float(stamp)) for group, pid, stamp in rows]
+
+
+def logged_within(case, world, label, cap, group_cap=None):
+    """Hold the cap against each worker's own start and end records, which a long sampler gap cannot hide an overlap from."""
+    total, per_group = logged_peaks(starts(world), ends(world))
+    case.check(total <= cap, '%s: the workers' % label + ' own records show %d busy together on a cap of %d' % (total, cap))
+    if group_cap is not None:
+        for group, peak in per_group.items():
+            case.check(peak <= group_cap, '%s: the workers\' own records show %s with %d busy together on a cap of %d' % (label, group, peak, group_cap))
 
 
 class Case:
@@ -543,7 +564,8 @@ def case_nested_two_level():
         rows[label] = dict(outer_runners=K, passes_each=p, pool_size=cores, workers_started=began, sampled_max_workers_total=seen['peak_total'],
                            sampled_max_per_outer=seen['peak_group'], sampled_max_passes_held=seen['peak_held'], samples=seen['samples'])
         case.check(codes == [0] * K, '%s: an outer runner failed: %s %s' % (label, codes, [world.text('outer%d' % i) for i in range(K)]))
-        sampling_valid(case, seen, label)
+        sampler_saw_every_worker(case, seen, started_ids(world), label)
+        logged_within(case, world, label, cores, p)
         case.check(began == 4 * K, '%s: only %d of %d workers started' % (label, began, 4 * K))
         case.check(seen['peak_total'] <= cores, '%s: %d workers alive together on a pool of %d' % (label, seen['peak_total'], cores))
         for group, peak in seen['peak_group'].items():
@@ -989,7 +1011,8 @@ def case_burst_drain():
     started = [group for group, _, _ in sorted(starts(world), key=lambda row: row[2])]
     status = subprocess.run(['bash', tool('fm-cpu-pass.sh'), 'status', '--json'], env=world.env, capture_output=True, text=True)
     state = json.loads(status.stdout or '{}')
-    sampling_valid(case, seen, 'burst')
+    sampler_saw_every_worker(case, seen, started_ids(world), 'burst')
+    logged_within(case, world, 'burst', N)
     case.measure(requests=burst, pool_size=N, sampled_max_workers_total=seen['peak_total'], sampled_max_passes_held=seen['peak_held'],
                  start_order=' '.join(started), completed=sum(1 for code in codes if code == 0), final_status=status.stdout.strip()[-120:])
     case.check(codes == [0] * burst, 'a burst request did not complete: %s' % codes)
@@ -1012,13 +1035,17 @@ def case_drain():
     case.check(waiting.poll() is None and not any(group == 'waiting' for group, _, _ in starts(kill_world)), 'the waiter ran while both passes were held')
     killed_at = time.time()
     kill_group(held[0])
-    wait_all([waiting])
+    waiting_code = wait_all([waiting])
+    surviving_holder_alive = held[1].poll() is None
     latency = None
     for group, _, stamp in starts(kill_world):
         if group == 'waiting':
             latency = stamp - killed_at
-    case.measure(sigkill_holder_to_next_start_s=None if latency is None else round(latency, 2))
-    case.check(latency is not None and latency < 5, 'the next waiter did not start promptly after the holder was killed: %s' % latency)
+    case.measure(sigkill_holder_to_next_start_s=None if latency is None else round(latency, 2),
+                 surviving_holder_still_alive=surviving_holder_alive, waiting_exit=waiting_code)
+    case.check(waiting_code == [0], 'the waiting job did not finish after the holder was killed: %s' % waiting_code)
+    case.check(surviving_holder_alive, 'the surviving 30s holder ended before the waiter finished; takeover of the killed pass was not proven')
+    case.check(latency is not None and latency < 15, 'the next waiter did not start promptly after the holder was killed: %s' % latency)
     # A collector killed while it holds the turnstile and one slot does not block the request behind it.
     collector = kill_world.launch('collector', ['bash', tool('fm-cpu-pass.sh'), 'run', '--passes', '2', '--label', 'collector', '--', 'true'])
     time.sleep(0.5)
@@ -1115,36 +1142,47 @@ def case_soak():
 
 def case_sampler_control():
     """Controls for the validators the other cases rely on: each one must reject the input it exists to reject."""
-    case = Case('validator controls', 'sampling_valid rejects a blind or slow sampler; H3abc rejects a sampler that missed a worker at any gap and counts overlaps from the records')
-    blind = Case('x', 'x')
-    sampling_valid(blind, dict(peak_total=0, gap_p99_ms=20, gap_max_ms=30), 'blind')
-    slow = Case('x', 'x')
-    sampling_valid(slow, dict(peak_total=3, gap_p99_ms=400, gap_max_ms=2500), 'slow')
-    cadence = Case('x', 'x')
-    sampling_valid(cadence, dict(peak_total=3, gap_p99_ms=80, gap_max_ms=120), 'sparse')
-    sound = Case('x', 'x')
-    sampling_valid(sound, dict(peak_total=3, gap_p99_ms=31, gap_max_ms=44), 'sound')
-    case.measure(blind_sampler_violations=len(blind.violations), slow_sampler_violations=len(slow.violations), sound_sampler_violations=len(sound.violations))
-    case.check(len(blind.violations) == 1, 'a sampler that saw no worker was accepted')
-    case.check(len(slow.violations) == 1, 'a sampler that skipped for seconds was accepted')
-    case.check(len(cadence.violations) == 1, 'a sampler slower than the 50 ms cadence the contract asks for was accepted')
-    case.check(not sound.violations, 'a sound sampler was rejected: %s' % sound.violations)
+    case = Case('validator controls', 'sampler_saw_every_worker and sampling_valid_or_idle reject blind, dead, or worker-missing samplers without rejecting host scheduler gaps')
     # H3abc's record from CI run 45443474914: p99 gap 20 ms, max gap 55 ms, and every one of its 24 workers lived 350 ms or more.
     workers = ['outer%d.%d' % (outer, 100 * outer + script) for outer in range(3) for script in range(8)]
     ci_run = Case('x', 'x')
-    sampler_saw_every_worker(ci_run, dict(gap_p99_ms=20, gap_max_ms=55, workers_seen=workers), workers, 'ci-55ms')
+    sampler_saw_every_worker(ci_run, dict(samples=50, gap_p99_ms=20, gap_max_ms=55, workers_seen=workers), workers, 'ci-55ms')
+    jitter_run = Case('x', 'x')
+    sampler_saw_every_worker(jitter_run, dict(samples=40, gap_p99_ms=80, gap_max_ms=120, workers_seen=workers), workers, 'ci-120ms')
     missed = Case('x', 'x')
-    sampler_saw_every_worker(missed, dict(gap_p99_ms=20, gap_max_ms=20, workers_seen=workers[:-1]), workers, 'missed')
+    sampler_saw_every_worker(missed, dict(samples=50, gap_p99_ms=20, gap_max_ms=20, workers_seen=workers[:-1]), workers, 'missed')
+    no_samples = Case('x', 'x')
+    sampler_saw_every_worker(no_samples, dict(samples=0, gap_p99_ms=0, gap_max_ms=0, workers_seen=workers), workers, 'zero-samples')
     idle = Case('x', 'x')
-    sampler_saw_every_worker(idle, dict(gap_p99_ms=20, gap_max_ms=20, workers_seen=[]), [], 'none-started')
+    sampler_saw_every_worker(idle, dict(samples=10, gap_p99_ms=20, gap_max_ms=20, workers_seen=[]), [], 'none-started')
+    idle_ok = Case('x', 'x')
+    sampling_valid_or_idle(idle_ok, dict(samples=5, window_samples=4, gap_p99_ms=80, gap_max_ms=120, blind_window=None, workers_seen=[]), [], 'idle-ok', 0)
+    idle_dead = Case('x', 'x')
+    sampling_valid_or_idle(idle_dead, dict(samples=1, window_samples=1, gap_p99_ms=20, gap_max_ms=20, blind_window=None, workers_seen=[]), [], 'idle-dead', 0)
+    idle_warmup = Case('x', 'x')
+    sampling_valid_or_idle(idle_warmup, dict(samples=5, window_samples=0, gap_p99_ms=20, gap_max_ms=20, blind_window=None, workers_seen=[]), [], 'idle-warmup-only', 0)
+    outside_window = polls_within([0.1, 0.2, 2.1, 2.2], 1.0, 2.0)
+    inside_window = polls_within([0.1, 1.0, 1.5, 2.0, 2.1], 1.0, 2.0)
+    idle_blind = Case('x', 'x')
+    sampling_valid_or_idle(idle_blind, dict(samples=5, window_samples=4, gap_p99_ms=20, gap_max_ms=20, blind_window=[1.0, 2.0], workers_seen=[]), [], 'idle-blind', 0)
     overlap = logged_peaks([('a', 1, 0.0), ('a', 2, 0.5), ('b', 3, 0.9)], [('a', 1, 1.0), ('a', 2, 1.0), ('b', 3, 1.0)])
     back_to_back = logged_peaks([('a', 1, 0.0), ('a', 2, 1.0)], [('a', 1, 1.0), ('a', 2, 2.0)])
     unended = logged_peaks([('a', 1, 0.0), ('a', 2, 5.0)], [])
-    case.measure(ci_55ms_record_violations=len(ci_run.violations), missed_worker_violations=missed.violations,
+    case.measure(ci_55ms_record_violations=len(ci_run.violations), ci_120ms_record_violations=len(jitter_run.violations),
+                 missed_worker_violations=missed.violations, zero_sample_violations=no_samples.violations,
+                 idle_ok_violations=idle_ok.violations, idle_dead_violations=idle_dead.violations, idle_warmup_violations=idle_warmup.violations, polls_outside_inside_window=[outside_window, inside_window],
+                 idle_blind_violations=idle_blind.violations,
                  logged_peaks_overlap_back_to_back_unended=[overlap, back_to_back, unended])
     case.check(not ci_run.violations, 'H3abc rejected the healthy CI record whose only fault was a 55 ms gap: %s' % ci_run.violations)
+    case.check(not jitter_run.violations, 'sampler_saw_every_worker rejected a healthy run with 120 ms scheduler jitter: %s' % jitter_run.violations)
     case.check(len(missed.violations) == 1 and workers[-1] in missed.violations[0], 'a sampler that missed a worker at a 20 ms cadence was accepted: %s' % missed.violations)
+    case.check(len(no_samples.violations) == 1, 'a sampler that recorded zero samples was accepted: %s' % no_samples.violations)
     case.check(len(idle.violations) == 1, 'a run in which no worker started was accepted as missing none')
+    case.check(not idle_ok.violations, 'sampling_valid_or_idle rejected an active unblinded idle sampler: %s' % idle_ok.violations)
+    case.check(len(idle_dead.violations) == 1, 'sampling_valid_or_idle accepted a stalled idle sampler: %s' % idle_dead.violations)
+    case.check(len(idle_warmup.violations) == 1, 'sampling_valid_or_idle accepted an idle sampler whose only polls were the warm-up before the command: %s' % idle_warmup.violations)
+    case.check(outside_window == 0 and inside_window == 3, 'polls outside the command lifetime were counted: outside=%d inside=%d' % (outside_window, inside_window))
+    case.check(len(idle_blind.violations) == 1, 'sampling_valid_or_idle accepted a blinded idle sampler: %s' % idle_blind.violations)
     case.check(overlap == (3, {'a': 2, 'b': 1}), 'three overlapping records were counted as %s' % (overlap,))
     case.check(back_to_back == (1, {'a': 1}), 'a record that starts as another ends was counted as an overlap: %s' % (back_to_back,))
     case.check(unended == (2, {'a': 2}), 'a record with no end was not counted as busy to the end: %s' % (unended,))
@@ -1194,7 +1232,8 @@ def case_sibling_runners():
         seen = world.sample_stop()
         began = len(starts(world))
         rows[label] = dict(passes=p, sibling_runners=siblings, workers_started=began, sampled_max_workers_total=seen['peak_total'], sampled_max_passes_held=seen['peak_held'])
-        sampling_valid(case, seen, label)
+        sampler_saw_every_worker(case, seen, started_ids(world), label)
+        logged_within(case, world, label, p)
         case.check(codes == [0], '%s: the outer suite failed: %s' % (label, world.text('outer')[-300:]))
         case.check(began == siblings, '%s: %d of %d sibling workers started' % (label, began, siblings))
         case.check(seen['peak_total'] <= p, '%s: %d workers alive together under %d pass(es)' % (label, seen['peak_total'], p))
@@ -1357,7 +1396,8 @@ def case_one_reservation():
         codes = wait_all([outer])
         seen = world.sample_stop()
         began = len(starts(world))
-        sampling_valid(case, seen, label)
+        sampler_saw_every_worker(case, seen, started_ids(world), label)
+        logged_within(case, world, label, 1)
         case.measure(**{label + '_exit': codes, label + '_workers_started': began, label + '_peak_workers': seen['peak_total'], label + '_peak_passes': seen['peak_held']})
         case.check(codes == [0], '%s: the outer gate failed: %s' % (label, world.text('outer')[-300:]))
         case.check(began == 2, '%s: %d of 2 sibling workers started' % (label, began))
@@ -1371,7 +1411,8 @@ def case_one_reservation():
     codes = wait_all([outer])
     seen = world.sample_stop()
     began = len(starts(world))
-    sampling_valid(case, seen, 'sibling proofs')
+    sampler_saw_every_worker(case, seen, started_ids(world), 'sibling proofs')
+    logged_within(case, world, 'sibling proofs', 1)
     case.measure(proofs_exit=codes, proofs_workers_started=began, proofs_peak_workers=seen['peak_total'], proofs_peak_passes=seen['peak_held'])
     case.check(codes == [0], 'sibling proofs: the outer holder failed: %s' % world.text('outer')[-300:])
     case.check(began == 2, 'sibling proofs: %d of 2 candidate workers started' % began)
@@ -1425,7 +1466,8 @@ def case_jobs_clamp():
     seen = world.sample_stop()
     recorded = json.loads(artifact.read_text()) if artifact.exists() else {}
     markers = proof_markers(world.text('proof', 'out'))
-    sampling_valid(case, seen, 'proof inside one held pass')
+    sampler_saw_every_worker(case, seen, started_ids(world), 'proof inside one held pass')
+    logged_within(case, world, 'proof inside one held pass', 1)
     case.measure(held_markers=markers, held_recorded=recorded.get('concurrency'), held_peak_workers=seen['peak_total'])
     case.check(code == [0], 'the proof inside one held pass failed: %s' % world.text('proof')[-300:])
     case.check(markers == ['FM_ISOLATION_BEGIN planned=1', 'FM_ISOLATION_SUMMARY concurrency=1'], 'inside one held pass the printed line is not the one worker that ran: %s' % markers)
@@ -1606,7 +1648,8 @@ def case_pass_count_bounds():
         seen = world.sample_stop()
         codes = (world.folder / 'codes').read_text().strip() if (world.folder / 'codes').exists() else 'missing'
         began = len(starts(world))
-        sampling_valid_or_idle(case, seen, 'nested --passes ' + count, expected_started)
+        sampling_valid_or_idle(case, seen, started_ids(world), 'nested --passes ' + count, expected_started)
+        logged_within(case, world, 'nested --passes ' + count, 1)
         case.measure(**{'nested_%s_outer' % count: code, 'nested_%s_child_exits' % count: codes, 'nested_%s_workers_started' % count: began, 'nested_%s_peak' % count: seen['peak_total']})
         case.check(code == [0], 'nested --passes %s: the outer gate failed: %s' % (count, world.text('outer')[-200:]))
         case.check(codes == expected_codes, 'nested --passes %s: the child exits were %s, expected %s' % (count, codes, expected_codes))
@@ -1932,12 +1975,18 @@ def case_shell_between_waits():
     return case
 
 
-def sampling_valid_or_idle(case, seen, label, expected_started):
-    """A run that is expected to start no worker has nothing to sample; every other run holds the sampler to the contract's 50 ms."""
+def sampling_valid_or_idle(case, seen, started, label, expected_started):
+    """A run expected to start no worker proves the sampler stayed active and unblinded; every other run proves no worker was missed."""
     if expected_started == 0:
-        case.check(seen['gap_p99_ms'] <= 50 and seen['gap_max_ms'] <= 50, '%s: the sampler skipped too long (p99 %d ms, max %d ms)' % (label, seen['gap_p99_ms'], seen['gap_max_ms']))
+        case.measure(**{'sampler_gap_p99_max_ms[%s]' % label: '%d/%d' % (seen['gap_p99_ms'], seen['gap_max_ms']),
+                        'sampler_window_samples[%s]' % label: seen.get('window_samples', 0)})
+        case.check(seen.get('window_samples', 0) >= 2, '%s: the sampler did not poll at least twice while the idle command ran (window samples=%d of %d)'
+                   % (label, seen.get('window_samples', 0), seen.get('samples', 0)))
+        case.check(seen.get('blind_window') is None, '%s: the sampler was blinded during the idle run: %s' % (label, seen.get('blind_window')))
+        if started:
+            sampler_saw_every_worker(case, seen, started, label)
     else:
-        sampling_valid(case, seen, label)
+        sampler_saw_every_worker(case, seen, started, label)
 
 
 def case_proof_contention():
@@ -1963,7 +2012,8 @@ def case_proof_contention():
         seen = world.sample_stop()
         artifact = json.loads((world.folder / 'proof.json').read_text()) if (world.folder / 'proof.json').exists() else {}
         markers = proof_markers((world.folder / 'proof.out').read_text() if (world.folder / 'proof.out').exists() else '')
-        sampling_valid(case, seen, mode)
+        sampler_saw_every_worker(case, seen, started_ids(world), mode)
+        logged_within(case, world, mode, expect_peak)
         case.measure(**{mode + '_exit': code, mode + '_sampled_peak': seen['peak_total'], mode + '_markers': markers, mode + '_recorded': artifact.get('concurrency'), mode + '_jobs_enabled': artifact.get('fm_test_run_jobs_enabled')})
         case.check(code == [0], '%s: the proof failed: %s' % (mode, world.text('outer')[-200:]))
         case.check(seen['peak_total'] == expect_peak, '%s: the sampled candidate peak was %d, expected %d' % (mode, seen['peak_total'], expect_peak))

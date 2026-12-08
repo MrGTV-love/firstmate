@@ -1211,12 +1211,16 @@ Delivery contract: mode=direct-PR$contract_forge$contract_consent
 Ship branch: $branch
 This task ships **direct-PR**: you raise the PR yourself, without the no-mistakes pipeline.
 The task is complete only when committed on your branch.
+Before pushing, grep all callers and tests for any changed contract, signature, key, or message string so fail-fast CI is never used as a serial test-fixture finder.
+Run \`bin/fm-prepush-check.sh\` (when present) and only the touched tests via the project's targeted test command (such as \`bin/fm-test-run.sh\` when present; never broad local sweeps) before pushing.
 When it is implemented and committed, push your branch and open a PR with \`$forge_cli\` that is ready for review, not a draft$pr_base.
+Keep the PR body <= 40 lines (put long logs or tables in a file or PR comment).
 Before you report done, read the PR back from the forge and confirm it is not a draft $draft_check
 A draft cannot be merged, so a done report on one leaves the merge unasked.
 ${closes_note}Then append \`done [at=<epoch>]: PR {url}\` to the status file and stop.
 That \`done:\` is accepted only when this copy's HEAD - your latest commit - is pushed to your PR branch; the check tests that commit, not merely that a branch moved.
 If you deliberately keep the PR a draft, append \`paused [at=<epoch>]: {why the draft is held}\` instead of done.
+On an attempt-1 unrelated CI flake, run \`gh run rerun <run-id> --failed\` once on the same SHA without pushing a new commit or triggering a re-review.
 Do NOT run /no-mistakes. The configured merge authority decides whether to merge the PR; firstmate relays the outcome.
 EOF
       ;;

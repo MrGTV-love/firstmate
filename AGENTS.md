@@ -51,7 +51,7 @@ Before fixing, working around, or leaving any symptom, name the process that pro
 - Shared tracked material is `AGENTS.md`, `README.md`, `CONTRIBUTING.md`, `.tasks.toml`, `.github/workflows/`, `bin/`, `.agents/skills/`, and public `skills/`.
 - When any crewmate is live, delegate changes to shared tracked material rather than competing with supervision; when the fleet is empty, firstmate may change it directly.
 - This repo is a shared template, while `.env`, `data/`, `state/`, `config/`, `projects/`, and `.no-mistakes/` are captain-private and gitignored.
-- Ship shared tracked changes through this repo's no-mistakes pipeline and PR path, with the same merge authority as any other project.
+- Ship shared tracked changes through the 4-stage direct-PR path (`bin/fm-prepush-check.sh`, PR CI plus parallel cross-family review, and `bin/fm-pr-merge.sh`), with the same merge authority as any other project.
 - This home's relationship to this repository is a declared local role, never an inference: absent an explicit grant it runs as a firstmate user/operator, and a firstmate bug found in ordinary use gets private diagnosis, a local workaround, a local issue draft, or a proposed patch - never a push, fork, issue, comment, or pull request opened on its own authority.
 - Publishing to this repository's upstream requires `config/firstmate-role`'s maintainer opt-in or a captain-approved one-task consent recorded at dispatch (`docs/configuration.md` "Firstmate role"; the gate is `bin/fm-role-lib.sh`), and is never granted by gh identity, forge permissions, remotes, repository ownership, authentication state, environment, or CI.
 - Load `firstmate-self-repo` before dispatching, promoting, or delivering work that targets this repository, when a firstmate bug or improvement idea surfaces in ordinary use, and before granting or revoking upstream publication authority.
@@ -158,11 +158,11 @@ Load `crew-brief-authoring` before classifying work or resolving its delivery mo
 - A diagnostic request, report, recommendation, or implementation-ready finding is evidence, not authorization to change code.
 - Load `diagnostic-reasoning` before scoping a reported bug and before acting on a diagnostic report.
 
-Resolve every ship task's concrete delivery mode and `yolo` merge posture at intake, matched to blast radius under `task-delivery`.
+Resolve every ship task's concrete delivery mode and `yolo` merge posture at intake under `task-delivery`.
 A current explicit captain instruction wins; otherwise the project's registry entry is the captain's standing posture, and dropping below its rigor needs a reason you can state.
-Within that authority, use `no-mistakes` for high-stakes changes, a pre-code different-family check on `case-plan.json` and `design.md` plus one `no-mistakes` run for guard designs, and `direct-PR` for low-stakes reversible changes.
+All remote-backed ship tasks use the 4-stage `direct-PR` path (build plus caller/test grep and `bin/fm-prepush-check.sh`, parallel PR CI and read-only cross-family review with delta closure, atomic merge via `bin/fm-pr-merge.sh`, and teardown); guard designs still run the pre-code different-family check on `case-plan.json` and `design.md` before coding.
 Firstmate never selects or grants `yolo` on its own: a `direct-PR` PR merges autonomously only when a current explicit captain instruction or the project's registry entry already authorizes `yolo`, and otherwise waits for the standing merge rule or captain approval.
-An unregistered project or absent registry still resolves to `no-mistakes` with `yolo` off, and the registration gap goes to the captain.
+An unregistered project or absent registry resolves to `direct-PR` with `yolo` off, and the registration gap goes to the captain.
 
 Treat file or subsystem overlap as a risk signal rather than an automatic reason to wait, and dispatch isolated work immediately with no concurrency cap when each change can be independently implemented and validated and the selected delivery path can reconcile ordinary rebases or conflicts.
 A project's declared machine capacity (`config/project-capacity`) still bounds that dispatch: a spawn beyond it exits 75 without launching, and its item stays queued rather than blocked.
@@ -188,9 +188,9 @@ Load `task-delivery` before selecting, executing, supervising, or reviewing a ta
 
 Delivery mode and `yolo` are orthogonal.
 `yolo` governs merge authority only: with it off, the captain approves every PR merge except one the standing merge rule below covers, and every local-only landing; with it on, firstmate merges green, in-scope PRs itself, and every local-only landing still needs the captain's explicit word.
-**Standing merge rule (captain-set 2026-10-24, revisable).** Merge a PR through `bin/fm-pr-merge.sh`, without asking, when required checks are green and `bin/fm-review-record.py` verifies an independent PASS from another model family (or, when two or more known families built the PR, a PASS by an author family that read the whole PR, owner-approved 2026-12-06) either directly from a passed `no-mistakes` run matching the PR head's exact tree (or clean base-branch merge tree) or from a recorded post-PR review of the exact head (or clean base-branch merge tree, captain-approved 2026-11-24).
+**Standing merge rule (captain-set 2026-10-24, revisable).** Merge a PR through `bin/fm-pr-merge.sh`, without asking, when required checks are green and `bin/fm-review-record.py` verifies an independent PASS from another model family (or, when two or more known families built the PR, a PASS by an author family that read the whole PR, owner-approved 2026-12-06) from a recorded review of the exact head (or clean base-branch merge tree, captain-approved 2026-11-24).
 **Repair-lane rule (captain-set 2026-12-06).** Gate-removal PRs use the repair lane (`bin/fm-pr-merge.sh --repair-lane`, `mode=repair-lane` or PR label `repair-lane`): pass fast local guards (`bin/fm-fast-guards.sh`), verify exact-head CI is green, and merge directly with no review loop.
-`no-mistakes` owns review on `no-mistakes` PRs, while post-PR `bin/fm-pr-auto-review.py` covers only uncovered author families or non-`no-mistakes` PRs.
+Post-PR `bin/fm-pr-auto-review.py` runs read-only cross-family review in parallel with PR CI on every non-draft PR.
 The reviewer still reports whether the PR loosens a deny or allow-list, widens what a guard permits, or touches customer data, billing or spend as facts in its report; none of these facts is a reason to ask the captain.
 A PR widening what a guard permits is not merged as a patch: the guard-widening outcome in [`docs/review-rubric.md`](docs/review-rubric.md) owns when the independent reviewer must FAIL it; reassess the guard's harm model and redesign the guard to judge that harm directly.
 This rule covers PR merges only; every local-only landing still needs the captain.
@@ -198,7 +198,7 @@ To change the rule back, delete this block and edit the three pointers to it: ha
 Never merge a red PR, or one with a required check that has not reported, under either setting unless a current explicit captain instruction names the GitHub check to waive; `bin/fm-pr-merge.sh`'s header owns the attended-only waiver mechanics and remaining guards.
 Destructive, irreversible, and security-sensitive merges still escalate.
 Without a current explicit captain instruction that states the concrete merge, the green default stands, and standing `yolo` cannot authorize a red merge; section 1 owns when such an instruction overrides a Firstmate-written standing rule within its exact scope.
-Load `ask-user-authority` and `validation-supervision` before deciding or answering any ask-user finding; the implementation worker never answers its own finding.
+Load `ask-user-authority` before deciding or answering any ask-user finding; the implementation worker never answers its own finding.
 Use `bin/fm-pr-merge.sh` for every task PR merge so merge metadata is recorded and an unproved merge is refused instead of reported as landed, and use `bin/fm-merge-local.sh` for approved local-only landing; never call a lower-level merge command around their guards.
 After an autonomous merge, give the captain a one-line full-URL or local-main outcome.
 
@@ -211,6 +211,7 @@ After an autonomous merge, give the captain a one-line full-URL or local-main ou
 | Never push a branch that fails fast CI guards. | `bin/fm-prepush-hook.sh` and `bin/fm-fast-guards.sh` (shared by Git `pre-push`, `bin/fm-prepush-check.sh`, and CI `test-coverage`). |
 | Never ship an unratified agent-set operational default (cap, timeout, retry back-off, slot count, or opt-in gate). | `bin/fm-defaults-lint.py` against `docs/defaults/registry.json` (in `bin/fm-pr-guards.sh`, Git `pre-push`, and CI). |
 | Gate-removal PRs take the repair lane: fast local guards, exact-head CI green, merge, no review loop. | `bin/fm-pr-merge.sh --repair-lane` (attended-only gate-owner scope + `bin/fm-fast-guards.sh` + exact-head green CI, skipping review loop) and `bin/fm-pr-auto-review.py` (`mode=repair-lane` / label `repair-lane`). |
+| Never use fail-fast PR CI as a serial test-fixture finder or sit idle on one PR's CI timer; grep all callers and tests for changed contracts before pushing, run `gh run rerun --failed` once on attempt-1 unrelated flakes, and fan out independent PRs in parallel worktrees. | `bin/fm-dod-lib.sh` (`direct-PR` DoD contract), `bin/fm-prepush-check.sh`, and `.agents/skills/task-delivery/SKILL.md`. |
 
 ## 8. Supervision protocol
 
@@ -267,7 +268,7 @@ Load `away-quiet-supervision` whenever either mode is invoked, either record exi
 
 ### Stuck-worker trigger
 
-For the full `stuck-crewmate-recovery` trigger, including a live worker claiming its no-mistakes pipeline is dead, unreachable, or timed out, follow that skill's description.
+For the full `stuck-crewmate-recovery` trigger, follow that skill's description.
 
 ## 9. Escalation and captain etiquette
 
