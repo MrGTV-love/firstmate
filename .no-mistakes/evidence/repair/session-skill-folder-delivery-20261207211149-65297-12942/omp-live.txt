@@ -1,0 +1,15 @@
+===== real omp -p "/linked-md" with extensions/omp-zero-ctx-skill-picker.ts (SKILL.md is a link to a shared template) - after the change =====
+model requests: 2
+--- delivered to the model ---
+<active-skill name="linked-md" mode="inline">
+Base directory for this skill: $LAB/home/.claude/skills/linked-md (relative paths in this skill resolve against it, not the working directory)
+---
+name: linked-md
+description: linked-md procedure.
+---
+Read references/rule.md first.
+
+</active-skill>
+--- harness tool result for the skill file ---
+"[~/.claude/skills/linked-md/references/rule.md#BAF2]\n1:LINKED-MD-RULE-TOKEN"
+

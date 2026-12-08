@@ -1,0 +1,18 @@
+===== real claude -> real teamclaude proxy (zeroContextSkills handoff) -> local upstream, "/linked-md" =====
+picker route: harness handoff marker = <!-- tc-zero-ctx-skill-inject:cc8d77212143a26565075f667ee75a68 -->
+delivery: linked-md inline
+(below: what the upstream received after the proxy replaced the marker)
+model requests: 2
+--- delivered to the model ---
+<active-skill name="linked-md" mode="inline">
+Base directory for this skill: $LAB/home/.claude/skills/linked-md (relative paths in this skill resolve against it, not the working directory)
+---
+name: linked-md
+description: linked-md procedure.
+---
+Read references/rule.md first.
+
+</active-skill>
+--- harness tool result for the skill file ---
+"1\tLINKED-MD-RULE-TOKEN\n2\t"
+

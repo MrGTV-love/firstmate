@@ -1,0 +1,59 @@
+===== real claude -p "/plain-folder" through fm-claude-skill-hook.sh - before the change (cwd = unrelated project dir) =====
+model requests: 2
+--- delivered to the model ---
+<active-skill name="plain-folder" mode="inline">
+---
+name: plain-folder
+description: plain-folder procedure.
+---
+Read references/rule.md first.
+
+</active-skill>
+--- harness tool result for the skill file ---
+"File does not exist. Note: your current working directory is $LAB/project." [is_error]
+
+===== real claude -p "/plain-folder" through fm-claude-skill-hook.sh - after the change (cwd = unrelated project dir) =====
+model requests: 2
+--- delivered to the model ---
+<active-skill name="plain-folder" mode="inline">
+Base directory for this skill: $LAB/home/.claude/skills/plain-folder (relative paths in this skill resolve against it, not the working directory)
+---
+name: plain-folder
+description: plain-folder procedure.
+---
+Read references/rule.md first.
+
+</active-skill>
+--- harness tool result for the skill file ---
+"1\tPLAIN-RULE-TOKEN\n2\t"
+
+===== real claude -p "/linked-md" through fm-claude-skill-hook.sh - after the change (cwd = unrelated project dir) =====
+model requests: 2
+--- delivered to the model ---
+<active-skill name="linked-md" mode="inline">
+Base directory for this skill: $LAB/home/.claude/skills/linked-md (relative paths in this skill resolve against it, not the working directory)
+---
+name: linked-md
+description: linked-md procedure.
+---
+Read references/rule.md first.
+
+</active-skill>
+--- harness tool result for the skill file ---
+"1\tLINKED-MD-RULE-TOKEN\n2\t"
+
+===== real claude -p "/linked-dir" through fm-claude-skill-hook.sh - after the change (cwd = unrelated project dir) =====
+model requests: 2
+--- delivered to the model ---
+<active-skill name="linked-dir" mode="inline">
+Base directory for this skill: $LAB/home/.agents/skills/linked-dir (relative paths in this skill resolve against it, not the working directory)
+---
+name: linked-dir
+description: linked-dir procedure.
+---
+Read references/rule.md first.
+
+</active-skill>
+--- harness tool result for the skill file ---
+"1\tLINKED-DIR-RULE-TOKEN\n2\t"
+

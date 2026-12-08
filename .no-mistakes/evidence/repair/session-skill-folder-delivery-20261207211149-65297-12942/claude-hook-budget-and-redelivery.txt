@@ -1,0 +1,62 @@
+===== 9,500-character budget: body size swept across the edge =====
+inline: body chars 9050..9191, context length 9357..9498
+pointer(read_required): body chars 9194..9500, context length 381..381
+largest inline context: 9498 (limit 9500); every case returned context within the limit
+sizes inline before the change but pointer now (folder line counted): 63 e.g. [(9194, 9312), (9197, 9315)]
+
+===== one session: repeat, compaction, same body from another folder =====
+--- turn1 projA: inline
+<active-skill name="ws-skill" mode="inline">
+Base directory for this skill: $LAB/projA/.claude/skills/ws-skill (relative paths in this skill resolve against it, not the working directory)
+---
+name: ws-skill
+description: ws-skill procedure.
+---
+Run scripts/go.sh
+
+</active-skill>
+--- turn2 projA again: continue
+<active-skill name="ws-skill" mode="continue">Continue applying active skill 'ws-skill' already loaded earlier in this session.</active-skill>
+--- turn3 projB, identical body: inline
+<active-skill name="ws-skill" mode="inline">
+Base directory for this skill: $LAB/projB/.claude/skills/ws-skill (relative paths in this skill resolve against it, not the working directory)
+---
+name: ws-skill
+description: ws-skill procedure.
+---
+Run scripts/go.sh
+
+</active-skill>
+--- turn4 projB again: continue
+<active-skill name="ws-skill" mode="continue">Continue applying active skill 'ws-skill' already loaded earlier in this session.</active-skill>
+--- turn5 after compaction: inline
+<active-skill name="ws-skill" mode="inline">
+Base directory for this skill: $LAB/projB/.claude/skills/ws-skill (relative paths in this skill resolve against it, not the working directory)
+---
+name: ws-skill
+description: ws-skill procedure.
+---
+Run scripts/go.sh
+
+</active-skill>
+
+===== session started before the change, continued after it =====
+--- turn1 old code: inline
+<active-skill name="up-skill" mode="inline">
+---
+name: up-skill
+description: up-skill procedure.
+---
+Run scripts/go.sh
+
+</active-skill>
+--- turn2 new code: inline
+<active-skill name="up-skill" mode="inline">
+Base directory for this skill: $LAB/home/.claude/skills/up-skill (relative paths in this skill resolve against it, not the working directory)
+---
+name: up-skill
+description: up-skill procedure.
+---
+Run scripts/go.sh
+
+</active-skill>
