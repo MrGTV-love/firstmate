@@ -1,10 +1,9 @@
 #!/usr/bin/env bash
 # Report the diff size, check the merge with current base, run the repository's
 # own fast CI guards, and then run its local pre-push hooks against
-# merge-base..HEAD before pushing or invoking no-mistakes, so merges that
-# conflict with current base, guard and coverage-partition failures, and
-# push-time hook failures (complexity, scope-title, etc.) surface locally in
-# minutes instead of parking a full pipeline run or failing CI days later.
+# merge-base..HEAD before pushing, so merges that conflict with current base,
+# guard and coverage-partition failures, and push-time hook failures (complexity,
+# scope-title, etc.) surface locally in minutes instead of failing a CI cycle.
 #
 # Usage:
 #   fm-prepush-check.sh [--base <ref>] [-h|--help]
@@ -46,7 +45,7 @@ Usage: fm-prepush-check.sh [--base <ref>] [-h|--help]
 
 Report the current worktree's diff size, check its merge with base, run the
 repository's own fast CI guards when it ships them, then run its local pre-push
-hooks against merge-base..HEAD before pushing or starting a new no-mistakes run.
+hooks against merge-base..HEAD before pushing.
 
 Options:
   --base <ref>   Base ref for merge-base and merge checks (default: origin/HEAD, origin/main, origin/master, main, master)

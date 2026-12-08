@@ -392,7 +392,7 @@ const FALLBACK_MANDATORY_TRIGGERS = [
   { id: 'stale-wake', pattern: '\\bstale:', flags: 'i', skills: ['stuck-crewmate-recovery'] },
   { id: 'check-wake', pattern: '\\bcheck:', flags: 'i', skills: ['check-result-handling'] },
   { id: 'procevent-wake', pattern: '\\bprocevent\\b', flags: 'i', skills: ['process-event-sources'] },
-  { id: 'ask-user-finding', pattern: '\\bask-user\\b', flags: 'i', skills: ['ask-user-authority', 'validation-supervision'] },
+  { id: 'ask-user-finding', pattern: '\\bask-user\\b', flags: 'i', skills: ['ask-user-authority'] },
   { id: 'secondmate', pattern: '\\bsecondmate\\b', flags: 'i', skills: ['secondmate-provisioning'] },
   {
     id: 'bootstrap-diagnostics',
@@ -400,7 +400,6 @@ const FALLBACK_MANDATORY_TRIGGERS = [
     flags: '',
     skills: ['bootstrap-diagnostics'],
   },
-  { id: 'no-mistakes', pattern: '\\bno-mistakes\\b', flags: 'i', skills: ['no-mistakes'] },
   { id: 'quota-array-dispatch', pattern: '\\b(quota-axi|spendPriority)\\b', flags: 'i', skills: ['quota-axi', 'quota-array-dispatch'] },
 ];
 
