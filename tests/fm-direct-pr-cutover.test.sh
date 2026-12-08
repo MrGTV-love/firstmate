@@ -116,9 +116,9 @@ test_detects_worktree_git_file_and_preserves_custom_hook() {
   printf '#!/bin/sh\nexec no-mistakes pre-push "$@"\n' > "$base_repo/.git/hooks/pre-push"
   chmod +x "$base_repo/.git/hooks/pre-push"
 
-  # Also test that a custom hook in TARGET_HOME containing non-no-mistakes logic is never overwritten.
+  # Also test that a hook chaining no-mistakes with another check is never overwritten.
   git -C "$fake_fm" init -q
-  printf '#!/bin/sh\n./custom-security-check.sh\nno-mistakes pre-push "$@"\n' > "$fake_fm/.git/hooks/pre-push"
+  printf '#!/bin/sh\nno-mistakes pre-push "$@" && ./custom-security-check.sh\n' > "$fake_fm/.git/hooks/pre-push"
   chmod +x "$fake_fm/.git/hooks/pre-push"
 
   rc=0

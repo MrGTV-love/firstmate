@@ -20,11 +20,9 @@
 #     2. Removes $HOME/.claude/skills/no-mistakes symlink and moves
 #        $HOME/.agents/skills/no-mistakes to $HOME/.agents/skills-retired/no-mistakes
 #        (or a timestamped sibling if that destination already exists, never deleting).
-#     3. Replaces a pure no-mistakes .git/hooks/pre-push shim in <FM_HOME> with
-#        bin/fm-prepush-hook.sh install (when present); custom hooks that also run
-#        other checks are never overwritten and are reported for manual update.
-#     4. Reports any remaining manual items (e.g. $HOME/.claude/settings.json) and
-#        exits 1 while any cutover item remains.
+#     3. Reports any legacy no-mistakes .git/hooks/pre-push shims and stale
+#        $HOME/.claude/settings.json references for explicit operator update
+#        (never overwrites existing git hooks) and exits 1 while any item remains.
 set -euo pipefail
 
 usage() {
@@ -75,13 +73,6 @@ is_nm_prepush_shim() {
   [ -f "$hook" ] && grep -qi 'no-mistakes' "$hook" && ! grep -q 'FIRSTMATE-MANAGED-PREPUSH-HOOK' "$hook"
 }
 
-is_pure_nm_prepush_shim() {
-  local hook="$1"
-  is_nm_prepush_shim "$hook" || return 1
-  # Every non-empty, non-comment, non-boilerplate line must belong to no-mistakes.
-  ! grep -Ev '^[[:space:]]*(#|$|set[[:space:]]|exit[[:space:]]|exec[[:space:]]+.*no-mistakes|.*no-mistakes)' "$hook" >/dev/null
-}
-
 resolve_prepush_hook() {
   local repo="$1" hook_path
   [ -e "$repo/.git" ] || return 1
@@ -125,19 +116,9 @@ apply_global_skills_cutover() {
   fi
 }
 
-apply_prepush_shim_cutover() {
-  local hook
-  hook=$(resolve_prepush_hook "$TARGET_HOME" || true)
-  if [ -n "$hook" ] && is_pure_nm_prepush_shim "$hook" && [ -x "$FM_ROOT/bin/fm-prepush-hook.sh" ]; then
-    FM_HOME="$TARGET_HOME" bash "$FM_ROOT/bin/fm-prepush-hook.sh" install --force >/dev/null
-    echo "applied: replaced pure no-mistakes pre-push shim in $TARGET_HOME with fm-prepush-hook.sh"
-  fi
-}
-
 if [ "$ACTION" = "apply" ]; then
   apply_projects_cutover
   apply_global_skills_cutover
-  apply_prepush_shim_cutover
 fi
 
 findings=0
