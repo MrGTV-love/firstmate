@@ -65,6 +65,7 @@ fm-task-delivery.test.sh
 fm-test-fixed-waits.test.sh
 fm-test-isolation-proof.test.sh
 fm-test-manifests.test.sh
+fm-test-run-lane-guard.test.sh
 fm-test-run-moved-treehouse.test.sh
 fm-test-run-selection.test.sh
 fm-test-run.test.sh

@@ -108,7 +108,7 @@ pass "an unwritable log does not fail the caller"
 REPLAY="$TMP/replay.jsonl"
 : >"$REPLAY"
 i=0
-while [ $i -lt 20 ]; do
+while [ "$i" -lt 20 ]; do
   if [ $((i % 5)) -eq 0 ]; then
     "$EVENT" greplay deny --log "$REPLAY" --session "s$i"
   else
@@ -128,7 +128,7 @@ pass "twenty replayed rows parse and count correctly"
 ZERO="$TMP/zero.jsonl"
 : >"$ZERO"
 i=0
-while [ $i -lt 30 ]; do "$EVENT" gquiet allow --log "$ZERO" --session "q$i"; i=$((i + 1)); done
+while [ "$i" -lt 30 ]; do "$EVENT" gquiet allow --log "$ZERO" --session "q$i"; i=$((i + 1)); done
 registry_with_harm "$TMP/rev.json" gquiet reversible
 [ "$(verdict_of "$ZERO" "$TMP/rev.json" gquiet)" = cut ] \
   || fail "a reversible guard with 30 opportunities and no fire must be cut"
@@ -261,7 +261,7 @@ pass "a dated decision stands until the evidence changes and new evidence re-nom
 OVER="$TMP/override.jsonl"
 : >"$OVER"
 i=0
-while [ $i -lt 10 ]; do
+while [ "$i" -lt 10 ]; do
   "$EVENT" gover deny --log "$OVER" --session "o$i"
   "$EVENT" gover allow --log "$OVER" --session "o$i" --cleared-by captain
   i=$((i + 1))
@@ -279,9 +279,9 @@ pass "an override rate above 20% cuts a reversible guard"
 SLOW="$TMP/slow.jsonl"
 : >"$SLOW"
 i=0
-while [ $i -lt 6 ]; do
+while [ "$i" -lt 6 ]; do
   k=0
-  while [ $k -lt 4 ]; do "$EVENT" gslow deny --log "$SLOW" --session "d$i"; k=$((k + 1)); done
+  while [ "$k" -lt 4 ]; do "$EVENT" gslow deny --log "$SLOW" --session "d$i"; k=$((k + 1)); done
   "$EVENT" gslow allow --log "$SLOW" --session "d$i" --cleared-by retry
   i=$((i + 1))
 done
@@ -318,9 +318,9 @@ test_claude_session_attribution
 
 # Task identity survives a harness restart; unrelated homes cannot collide.
 ATTR="$TMP/attributed.jsonl"
-"$EVENT" merge-landing-tree-tested deny --rule base-containment --task task-a --session before --log "$ATTR"
-"$EVENT" merge-landing-tree-tested allow --rule base-containment --task task-a --session after --log "$ATTR"
-jq -se 'all(.[]; .task == "task-a" and .rule == "base-containment" and .session == "task-a")' "$ATTR" >/dev/null \
+"$EVENT" merge-checks-green deny --rule checks-green --task task-a --session before --log "$ATTR"
+"$EVENT" merge-checks-green allow --rule checks-green --task task-a --session after --log "$ATTR"
+jq -se 'all(.[]; .task == "task-a" and .rule == "checks-green" and .session == "task-a")' "$ATTR" >/dev/null \
   || fail "task attribution must survive a session change"
 FM_HOME="$TMP" FM_SESSION_ID=stable "$EVENT" ghome deny --log "$ATTR"
 FM_HOME="$TMP" FM_SESSION_ID=stable "$EVENT" ghome allow --log "$ATTR"
@@ -347,8 +347,8 @@ RULES="$TMP/rules.jsonl"
 "$EVENT" grules allow --rule checks --task task-a --override --log "$RULES"
 # The detector output may contain duplicate snapshots of the same signature.
 printf '%s\n%s\n' \
-  '{"guard":"grules","rule":"base","task":"task-a","head":"abc","kind":"tree-equal-merge"}' \
-  '{"guard":"grules","rule":"base","task":"task-a","head":"abc","kind":"tree-equal-merge"}' > "$TMP/workarounds.jsonl"
+  '{"guard":"grules","rule":"base","task":"task-a","head":"abc","kind":"base-merge-only-after-refusal"}' \
+  '{"guard":"grules","rule":"base","task":"task-a","head":"abc","kind":"base-merge-only-after-refusal"}' > "$TMP/workarounds.jsonl"
 # Historical callers may have recorded a new harness session for each row.
 jq -sc 'to_entries[] | .value.session = ("harness-" + (.key | tostring)) | .value' "$RULES" > "$TMP/cross-session.jsonl"
 "$METRICS" --log "$TMP/cross-session.jsonl" --workarounds "$TMP/workarounds.jsonl" --json > "$TMP/rules.json"
@@ -380,9 +380,9 @@ jq -e '(.guards[] | select(.id == "gmalformed") | .denies == 1 and .allows == 1 
   and .workarounds == null and .refusal_to_bypass_ratio == 0) and .summary.malformed_rows == 7' "$TMP/malformed-metrics.json" >/dev/null \
   || fail "malformed rows hid valid evidence, went uncounted, or an absent feed was reported as measured: $(cat "$TMP/malformed-metrics.json")"
 printf '%s\n' \
-  '{"guard":"gmalformed","rule":"base","task":"task-a","head":"abc","kind":"tree-equal-merge"}' \
-  '{"guard":"gmalformed","rule":"base","task":"task-a","head":["abc"],"kind":"tree-equal-merge"}' \
-  '{"guard":"gmalformed","rule":"base","task":"task-a","head":"abd","kind":["tree-equal-merge"]}' > "$TMP/malformed-signatures.jsonl"
+  '{"guard":"gmalformed","rule":"base","task":"task-a","head":"abc","kind":"base-merge-only-after-refusal"}' \
+  '{"guard":"gmalformed","rule":"base","task":"task-a","head":["abc"],"kind":"base-merge-only-after-refusal"}' \
+  '{"guard":"gmalformed","rule":"base","task":"task-a","head":"abd","kind":["base-merge-only-after-refusal"]}' > "$TMP/malformed-signatures.jsonl"
 "$METRICS" --log "$MALFORMED" --workarounds "$TMP/malformed-signatures.jsonl" --json > "$TMP/malformed-feed.json" \
   || fail "a malformed signature row aborted the metrics report"
 jq -e '(.guards[] | select(.id == "gmalformed") | .workarounds == 1) and .summary.malformed_rows == 9' "$TMP/malformed-feed.json" >/dev/null \
@@ -553,7 +553,7 @@ printf 'same content\n' > "$REPO/change.txt"
 git -C "$REPO" add change.txt
 git -C "$REPO" commit -qm base
 git -C "$REPO" checkout -q feature
-"$EVENT" merge-landing-tree-tested deny --task merge-task --rule base-containment --head "$refused" --base main --log "$STATE_DIR/guard-events.jsonl"
+"$EVENT" merge-checks-green deny --task merge-task --rule checks-green --head "$refused" --base main --log "$STATE_DIR/guard-events.jsonl"
 git -C "$REPO" merge -q --no-ff main -m 'merge base'
 merged=$(git -C "$REPO" rev-parse HEAD)
 printf 'kind=ship\nworktree=%s\nbranch=feature\n' "$REPO" > "$STATE_DIR/merge-task.meta"
@@ -561,14 +561,14 @@ before_refs=$(git -C "$REPO" show-ref)
 before_status=$(git -C "$REPO" status --porcelain)
 python3 "$ROOT/bin/fm-guard-workarounds.py" --state "$STATE_DIR" --log "$STATE_DIR/guard-events.jsonl" --json > "$TMP/signatures.jsonl" \
   || fail "read-only workaround scan failed"
-jq -se --arg head "$merged" 'length == 2 and all(.[]; .head == $head and .task == "merge-task")
-  and any(.[]; .kind == "tree-equal-merge") and any(.[]; .kind == "base-merge-only-after-refusal")' "$TMP/signatures.jsonl" >/dev/null \
-  || fail "redundant base merge did not produce both signatures"
+jq -se --arg head "$merged" 'length == 1 and .[0].head == $head and .[0].task == "merge-task"
+  and .[0].kind == "base-merge-only-after-refusal"' "$TMP/signatures.jsonl" >/dev/null \
+  || fail "redundant base merge did not produce its base-merge-only signature"
 # Malformed matching refusals ahead of a valid one are skipped and counted, not
 # fatal, and so is an undecodable torn final line.
 jq -c '.ts = null, (.base = 7 | .ts = "2000-01-01T00:00:00Z"), (.rule = ["x"]), .' \
   "$STATE_DIR/guard-events.jsonl" > "$TMP/malformed-first.jsonl"
-printf '{"guard":"merge-landing-tree-tested","note":"\303' >> "$TMP/malformed-first.jsonl"
+printf '{"guard":"merge-checks-green","note":"\303' >> "$TMP/malformed-first.jsonl"
 python3 "$ROOT/bin/fm-guard-workarounds.py" --state "$STATE_DIR" --log "$TMP/malformed-first.jsonl" --json \
   > "$TMP/malformed-first-result.jsonl" 2> "$TMP/malformed-first.err" \
   || fail "a malformed refusal aborted the workaround scan: $(cat "$TMP/malformed-first.err")"
@@ -587,7 +587,7 @@ jq -se 'all(.[]; .kind != "base-merge-only-after-refusal")' "$TMP/real-work.json
 # Another task's refusal is not evidence for this branch.
 jq -c '.task = "other-task"' "$STATE_DIR/guard-events.jsonl" > "$TMP/other-task.jsonl"
 python3 "$ROOT/bin/fm-guard-workarounds.py" --repo "$REPO" --head "$merged" --task merge-task --log "$TMP/other-task.jsonl" --json > "$TMP/other-task-result.jsonl"
-jq -se 'length == 1 and .[0].kind == "tree-equal-merge"' "$TMP/other-task-result.jsonl" >/dev/null \
+jq -se 'length == 0' "$TMP/other-task-result.jsonl" >/dev/null \
   || fail "a refusal from another task was correlated with this head"
 git -C "$REPO" branch -f main "$merged"
 python3 "$ROOT/bin/fm-guard-workarounds.py" --state "$STATE_DIR" --log "$STATE_DIR/guard-events.jsonl" --json > "$TMP/inherited-result.jsonl"
@@ -652,8 +652,6 @@ git -C "$LEGACY" commit -q --allow-empty -m seed
 git -C "$LEGACY" checkout -qb topic
 git -C "$LEGACY" commit -q --allow-empty -m topic
 git -C "$LEGACY" checkout -q master
-git -C "$LEGACY" merge -q --no-ff -s ours topic -m 'historic tree-equal merge'
-historic=$(git -C "$LEGACY" rev-parse HEAD)
 git -C "$LEGACY" checkout -qb feature-legacy
 printf 'work\n' > "$LEGACY/work.txt"
 git -C "$LEGACY" add work.txt
@@ -679,9 +677,6 @@ for mode in text --json; do
   grep -q 'skipped task=legacy-task: base unresolved' "$TMP/unresolved.err" \
     || fail "the $mode home scan did not note the skipped task on stderr: $(cat "$TMP/unresolved.err")"
 done
-python3 "$ROOT/bin/fm-guard-workarounds.py" --repo "$LEGACY" --head master --task legacy-task --log "$TMP/none.jsonl" --json > "$TMP/explicit.jsonl"
-jq -se --arg head "$historic" 'length == 1 and .[0].head == $head' "$TMP/explicit.jsonl" >/dev/null \
-  || fail "explicit --repo mode no longer reports a tree-equal merge it is pointed at"
-pass "real tree-equal/base-only merges are detected read-only without blaming actual implementation or inherited base history"
+pass "real base-only merges are detected read-only without blaming actual implementation or inherited base history"
 
 printf 'ok - fm-guard-telemetry\n'

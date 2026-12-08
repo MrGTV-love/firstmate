@@ -8,33 +8,27 @@ metadata:
 
 # Ship landing
 
-For PR-based ship tasks, the ready signal depends on mode: `no-mistakes` reports `done [at=<epoch>]: PR <url> checks green` after CI is green, while `direct-PR` reports `done [at=<epoch>]: PR <url>` after opening the PR, each only for a non-draft PR; a lane that deliberately holds a draft declares a wait instead, and `bin/fm-pr-check.sh` refuses to arm merge monitoring on a draft.
-`bin/fm-pr-ready-reconcile.sh` registers the ready signal or the checks-green run's PR from `bin/fm-crew-state.sh <id> --ready-pr`.
-If registration is refused, clear the named reason and let the next retry register it, or run `bin/fm-pr-check.sh <id> <PR url>` by hand, which is also the step for a lane with neither automatic reading, such as a green run whose CI monitor has ended without a ready signal, with the PR URL from the ready signal or the resolved checks-green `bin/fm-crew-state.sh` line.
+For PR-based ship tasks, the ready signal is `done [at=<epoch>]: PR <url>` immediately after opening a non-draft PR; a lane that deliberately holds a draft declares a wait instead, and `bin/fm-pr-check.sh` refuses to arm merge monitoring on a draft.
+`bin/fm-pr-ready-reconcile.sh` registers the ready signal from `bin/fm-crew-state.sh <id> --ready-pr`.
+If registration is refused, clear the named reason and let the next retry register it, or run `bin/fm-pr-check.sh <id> <PR url>` by hand.
 With `config/pr-degraded-watch` present, the armed merge poll also wakes the supervisor once when the ready PR/MR later degrades (failing check, failed head pipeline, merge-train drop) so the worker can be steered to fix it; [`docs/configuration.md`](../../../docs/configuration.md#degraded-pr-watch-configpr-degraded-watch) owns the rule.
+On an attempt-1 unrelated CI flake, run `gh run rerun <run-id> --failed` once on the same SHA without pushing a new commit or triggering a re-review.
 `bin/fm-dod-lib.sh` owns the named-head gate on that ready signal: a ship `done:` whose named head exists only in the worker's disposable copy is not ready (`bin/fm-crew-state.sh` reports blocked, `bin/fm-pr-check.sh` refuses to register, and a secondmate does not publish that done upstream).
-Of those readers only `bin/fm-pr-check.sh` fetches the copy's remotes before it decides, and a no-mistakes pipeline pushes from its own clone, so a no-mistakes ready signal can read blocked until that registration has run: register it before steering.
+Of those readers only `bin/fm-pr-check.sh` fetches the copy's remotes before it decides; register the PR before steering if a remote refresh is needed.
 A refusal that says it could not refresh a remote decided on the last-known refs, so retry it once that remote is reachable.
 Otherwise that blocked reading is the gate working, not a stuck worker, so steer the worker on the commit the refusal names rather than waiting.
 A direct-PR worker pushes that commit to its PR branch, and a local-only worker commits it on its ship branch.
-A no-mistakes worker re-validates it with /no-mistakes so the pipeline stays the one publisher; it never pushes from its copy.
-In no-mistakes mode the earlier `done [at=<epoch>]: {summary}` is the pipeline handoff and is not gated.
-Tell the captain the PR's full `https://...` URL copied from the worker's ready line, the resolved checks-green crew-state line, or the task's `pr=` metadata, a concise outcome summary, and the no-mistakes risk level when applicable.
+Tell the captain the PR's full `https://...` URL copied from the worker's ready line or the task's `pr=` metadata and a concise outcome summary.
 A captain instruction to merge is explicit authority; `yolo` (green, in-scope PRs only) and the standing merge rule in AGENTS.md section 7 are the standing routine merge authority.
 `bin/fm-pr-merge.sh` enforces commit/run-derived author-group coverage or the captain's recorded live-head merge words through `bin/fm-review-record.py`, whose header owns the rule and its harm-model rationale.
 For the next action on a registered PR, use `bin/fm-pr-auto-review.py`, whose header owns the decision from review evidence to guarded merge.
 An accepted independent PASS is a landing input, not a request for a new review or for the captain's approval.
 `bin/fm-pr-auto-review.py state <id>` reads the current state and `events <id>` the history (nothing is written to the task's status log), and [Automatic review and merge](../../../docs/configuration.md#automatic-review-and-merge-configreview-runner) owns the review runner setting and every state.
-A `fail` or `held:` reading carries a report path or reason for the task's owner, and a merge the pass refuses is retried after ten minutes.
+A `fail` or `held:` reading carries a report path or reason for the task's owner, and a merge the pass refuses is retried on the next pass.
 For any custom `state/<id>.check.sh` you write yourself, keep it an ordinary single-link mode-`0700` file, print one line only when firstmate should wake, print nothing otherwise, never sit silent and CPU-idle for `FM_CHECK_TIMEOUT` (the watcher stops such a check and treats that pass as unknown), then bind its current bytes with `bin/fm-check-register.sh <id>` before the watcher may execute it.
 Retire a custom check only through `bin/fm-check-unregister.sh <id>` (or `bin/fm-teardown.sh` for a spawned task); never hand-compose an `rm` with `$STATE`/`$ID`.
 
-For the tested-tree landing rule and its conservative ancestry fallback, see `github_landing_tree_safe` in [`fm-pr-merge.sh`](../../../bin/fm-pr-merge.sh).
-Build train N+1 on train N's head so its CI already tests the predecessor's files; after train N lands, the guard can prove the successor's landing tree is unchanged without another head push.
-Rebuild successors above any failed or changed train rather than landing their stale combination.
-A non-Actions check run (for example Socket Security) can show only its head commit, not a tested landing tree.
-The rule proves a landing tree only from complete, verified records, so any missing, unreadable, or unverifiable record stays on the ancestry fallback, and so does the rebase method.
-Those cases include a rollup with a legacy commit status; a project whose CI uploads no record; an expired artifact; a recorded base that no longer merges with the head or whose merge does not match its recorded tree; a partial re-run ("Re-run failed jobs") that does not re-run `Plan PR gate`, because CI writes the record only in that job of the attempt that ran it; and bot-authored PRs, because they skip the compliance job, so that check run has no record.
+A PR behind its base still merges when its required checks are green at its exact head, its independent PASS verifies, and GitHub reports it conflict-free; [`fm-pr-merge.sh`](../../../bin/fm-pr-merge.sh)'s header owns the rule, and main's CI after the merge owns the combined tree.
 
 Tear down a ship task only after landing is confirmed, except for the attended recorded-bundle preservation route owned by [`fm-teardown.sh`](../../../bin/fm-teardown.sh)'s header.
 A teardown refusal for uncommitted or unlanded work is a stop-and-investigate result, never an obstacle to bypass.
@@ -65,10 +59,27 @@ The live merge checks, exact-head review (or a PASS carried across a clean base 
 
 ## Delivery path rigor and review coverage
 
-Match delivery mode to blast radius at intake (`AGENTS.md` section 7): `no-mistakes` runs the full pipeline (adversarial DoD, intent and rubric review, fixes, tests, documentation, push, PR, and CI) then waits for the configured merge authority; `direct-PR` pushes and opens a PR without the pipeline then waits for merge authority; `local-only` stops with a clean ready branch then waits for captain approval before guarded fast-forward merge.
-Any review coverage that `bin/fm-review-record.py plan` still owes is a landing prerequisite on the settled, published head; that script's header owns the family rule, including the [mixed-family relaxation](../../../docs/configuration.md#mixed-family-prs).
-Firstmate may obtain that coverage while CI runs unless a Strict guard-design contract requires green CI first; automatic review waits for green CI.
-After a FAIL, re-review follows [the rubric's scoped closure rules](../../../docs/review-rubric.md).
-Never hold work outside `no-mistakes` for a manual clean verdict, stack serial manual reviews, or infer authority for one from security, architecture, or risk alone.
+All remote-backed ship tasks use the 4-stage `direct-PR` delivery pipeline, while local repositories with no remote use `local-only`.
+Guard designs still run the fast pre-code different-family check on `case-plan.json` and `design.md` before coding, then deliver through the same 4-stage `direct-PR` path.
+Firstmate never selects or grants `yolo` on its own: a `direct-PR` PR merges autonomously only when a current explicit captain instruction or the project registry entry already authorizes `yolo`, and otherwise waits for the standing merge rule or captain approval.
+
+The four stages are:
+
+1. **Stage 1 - Build and pre-push fast gate (single worktree).**
+   Before pushing, grep all callers and tests for any changed contract, signature, key, or message string so fail-fast CI is never used as a one-test-at-a-time finder.
+   Run `bin/fm-prepush-check.sh` and only the touched test scripts via `bin/fm-test-run.sh` (never broad local sweeps), then push and open a non-draft PR (`<= 40` lines in the body) immediately.
+2. **Stage 2 - Parallel PR CI and read-only cross-family review.**
+   Launch read-only cross-family review immediately on PR open in parallel with PR CI, never waiting for CI to turn green first (`bin/fm-review-record.py`'s header owns the family rule, including the [mixed-family relaxation](../../../docs/configuration.md#mixed-family-prs)).
+   After a `FAIL`, re-review follows [the rubric's scoped delta-closure rules](../../../docs/review-rubric.md) (check only prior open finding IDs plus the incremental fix diff).
+   On an attempt-1 unrelated CI flake, run `gh run rerun <run-id> --failed` once on the same SHA without pushing a new commit or triggering a re-review.
+3. **Stage 3 - Atomic merge on green.**
+   Merge via `bin/fm-pr-merge.sh` once required CI checks are green and an exact-head qualifying `PASS` is recorded.
+4. **Stage 4 - Teardown and parallel throughput.**
+   Tear down landed copies promptly and fan out independent work across parallel worktrees instead of sitting idle on one PR's CI timer.
+
+Never hold work for a manual clean verdict, stack serial manual reviews, or infer authority for one from security, architecture, or risk alone.
 A separate review or audit is allowed only when the captain explicitly requests that deliverable or the authorized task is a knowledge-only review; one named question remains scoped to that question.
-If fast-path risk needs more rigor, escalate whether to use `no-mistakes` instead of inventing a manual gate.
+The path's worker, automated gates, and captain approval remain authoritative:
+
+- **direct-PR** has the worker verify locally with `bin/fm-prepush-check.sh` and touched tests, push, and open a non-draft PR immediately, then runs parallel CI and cross-family review before landing via `bin/fm-pr-merge.sh`.
+- **local-only** has the worker stop with a clean ready branch, then waits for the configured merge authority before firstmate uses the guarded fast-forward merge path.

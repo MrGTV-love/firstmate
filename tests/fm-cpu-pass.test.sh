@@ -4,8 +4,7 @@
 # degraded runs, and the behavior-test runner's use of the pool.
 #
 # Every case drives bin/fm-cpu-pass.sh or bin/fm-test-run.sh as a separate
-# process against a private pool directory (tests/fm-cpu-pass-admission.py
-# does the same for the pipeline-start proofs; the concurrency proofs in
+# process against a private pool directory (the concurrency proofs in
 # tests/fm-cpu-pass-concurrency.py run as their own CI job, under the passes
 # they use), so the host's real pool is never
 # touched and no case reads implementation source.
@@ -616,28 +615,55 @@ PY
   pass "nested runners take no new pass and limit scripts to the inherited reservation"
 }
 
-python3 "$ROOT/tests/fm-cpu-pass-admission.py" "$ROOT" "$TMP_ROOT" "$REAL_PYTHON" \
-  || fail "pipeline admission and child-descriptor regression failed"
-pass "pipeline admission follows measured reservations, the fallback count, the pause-only backstop, priority, start registration, timing and descriptor ownership"
-
-# Attempt attribution and the launch gate read macOS kernel process facts (bin/fm-cpu-pass.py kernel_snapshot).
-# Elsewhere the gate refuses every admitted ci launch with exit 75; the gate driver then proves only that refusal.
-if [ "$(uname -s)" = Darwin ]; then
-  python3 "$ROOT/tests/fm-cpu-pass-attribution.py" "$ROOT" "$TMP_ROOT" \
-    || fail "attempt attribution decision cases failed"
-  pass "attempt attribution holds on every unreadable fact, keeps every owner, and keeps an unproven launch counted while a later one waits"
-else
-  pass "SKIP: attempt attribution reads macOS kernel process facts; this host is $(uname -s)"
-fi
-
-python3 "$ROOT/tests/fm-cpu-pass-gate.py" "$ROOT" "$TMP_ROOT" "$REAL_PYTHON" \
-  || fail "launch-gate regression failed"
-if [ "$(uname -s)" = Darwin ]; then
-  pass "the launch gate maps its run, scopes by step, holds inside its bound, records its holds and refusals, and passes its agent's streams, signals and exit through"
-else
-  pass "the launch gate without kernel process facts refuses an admitted ci launch with exit 75 and never starts its agent"
-  pass "SKIP: every other launch-gate case needs macOS kernel process facts; this host is $(uname -s)"
-fi
+# Six real child processes keep their pass markers but inherit no slot descriptor, so the passes are free once
+# their command ends while every child is still alive.
+test_children_inherit_no_slot_descriptors() {
+  local dir pool master child_pid rc=0
+  dir="$TMP_ROOT/descriptors"
+  pool=$(new_pool descriptors)
+  mkdir -p "$dir"
+  master="$dir/master.py"
+  cat >"$master" <<'PY'
+import json, os, pathlib, subprocess, sys, time
+folder = pathlib.Path(sys.argv[1]); pool = pathlib.Path(os.environ['FM_CPU_POOL_DIR'])
+if len(sys.argv) > 2:
+    inodes = {p.stat().st_ino for p in pool.glob('slot-*.lock')}
+    descriptors = []
+    for fd in range(3, 256):
+        try:
+            if os.fstat(fd).st_ino in inodes: descriptors.append(fd)
+        except OSError: pass
+    (folder / (str(os.getpid()) + '.partial')).write_text(json.dumps(dict(pid=os.getpid(), fds=descriptors, marker=os.environ['FM_CPU_PASS_HELD'])))
+    (folder / (str(os.getpid()) + '.partial')).rename(folder / (str(os.getpid()) + '.child'))
+    while not (folder / 'release-children').exists(): time.sleep(0.025)
+else:
+    children = [subprocess.Popen([sys.executable, __file__, str(folder), 'child'], close_fds=False) for _ in range(6)]
+    while not (folder / 'release-master').exists(): time.sleep(0.025)
+PY
+  FM_CPU_POOL_DIR=$pool FM_TEST_CPU_COUNT=10 "$PASS_TOOL" run --passes 6 -- "$REAL_PYTHON" "$master" "$dir" \
+    >"$dir/master.out" 2>&1 &
+  child_pid=$!
+  children_ready() { [ "$(find "$1" -name '*.child' | wc -l | tr -d ' ')" = "$2" ]; }
+  fm_test_wait_until --while-alive "$child_pid" --progress-file "$dir" -- children_ready "$dir" 6 || :
+  assert_equals 6 "$(find "$dir" -name '*.child' | wc -l | tr -d ' ')" "six children must start under the reservation"
+  assert_equals 6 "$(held_count "$pool" 10)" "the command's six passes must be held while it runs"
+  python3 - "$dir" <<'PY' || fail "a child inherited a slot descriptor or lost its marker"
+import json, pathlib, sys
+items = [json.loads(p.read_text()) for p in pathlib.Path(sys.argv[1]).glob('*.child')]
+assert all(item['fds'] == [] and item['marker'] == '6' for item in items), items
+PY
+  touch "$dir/release-master"
+  wait "$child_pid" || rc=$?
+  assert_equals 0 "$rc" "the command must exit 0: $(cat "$dir/master.out")"
+  assert_equals 0 "$(held_count "$pool" 10)" "the passes must be free once the command ends"
+  python3 - "$dir" <<'PY' || fail "a child ended with its command"
+import json, os, pathlib, sys
+for p in pathlib.Path(sys.argv[1]).glob('*.child'):
+    os.kill(json.loads(p.read_text())['pid'], 0)
+PY
+  touch "$dir/release-children"
+  pass "children keep their pass markers but no slot descriptor, so passes free when the command ends"
+}
 
 # The concurrency proofs (tests/fm-cpu-pass-concurrency.py) run up to three CPU-bound processes at once, more
 # than the one pass this script holds, so they are not launched here: CI runs them as their own job under
@@ -645,6 +671,7 @@ fi
 
 test_size_follows_host
 test_run_passes_status_and_marks_child
+test_children_inherit_no_slot_descriptors
 test_invalid_pass_counts_never_run_work
 test_passes_are_exclusive_and_waiters_queue
 test_multi_pass_request_collects_all

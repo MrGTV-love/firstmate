@@ -80,7 +80,7 @@ for (const badDoc of [
     '--workspace', fakeRoot, '--fm-root', fakeRoot, '--home', tmpRoot,
     '--no-cache', '--json',
   ], { encoding: 'utf8' }));
-  assert.ok(fb.mandatory_triggers.length >= 8 && fb.mandatory_triggers.some((t) => t.id === 'stale-wake'), 'malformed triggers.json must fall back to built-in wake triggers');
+  assert.ok(fb.mandatory_triggers.length >= 7 && fb.mandatory_triggers.some((t) => t.id === 'stale-wake'), 'malformed triggers.json must fall back to built-in wake triggers');
 }
 JS
 pass "S2-B single-owner triggers.json compiles into index.v1.json and matches agent-skill-trigger-index/SKILL.md"

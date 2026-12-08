@@ -685,6 +685,14 @@
       "audience": "operator-current"
     },
     {
+      "path": "skills/assess-done-and-grade/SKILL.md",
+      "audience": "agent-runtime"
+    },
+    {
+      "path": "skills/define-done-and-grading/OPERATIONAL-BOUNDARIES.md",
+      "audience": "agent-runtime"
+    },
+    {
       "path": "skills/stow/SKILL.md",
       "audience": "public-product"
     },

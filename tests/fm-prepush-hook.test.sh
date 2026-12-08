@@ -37,7 +37,7 @@ make_repo_and_remote() {
 set -eu
 if [ -f "$PWD/.fail-guard" ]; then
   echo "PR_GUARD refcheck rc=1"
-  echo "RESURRECTED merge-landing-tree-tested bin/fm-guard-workarounds.py:12" >&2
+  echo "RESURRECTED fixture-retired-guard bin/fm-guard-workarounds.py:12" >&2
   exit 1
 fi
 echo "PR_GUARD refcheck rc=0"

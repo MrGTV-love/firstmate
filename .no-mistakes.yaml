@@ -72,7 +72,3 @@ test:
     Ship or scout briefs that drive Herdr lifecycle still require `--herdr-lab` at scaffold time; these Test-agent instructions are not a substitute for that brief flag.
   evidence:
     store_in_repo: true
-
-protected_paths:
-  - ".gitignore"
-  - ".ignore"
