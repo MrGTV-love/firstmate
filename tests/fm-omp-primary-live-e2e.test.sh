@@ -63,11 +63,7 @@ TS
   (cd "$LAB" && omp --mode rpc --no-session --cwd "$LAB" -e "$LAB/probe.ts" < "$LAB/rpc.in" > "$LAB/rpc.log" 2> "$LAB/rpc.err") &
   OMP_PID=$!
   exec 3> "$LAB/rpc.in"
-  i=0
-  while [ "$i" -lt 240 ] && [ ! -s "$LAB/lock.rc" ]; do
-    sleep 0.5
-    i=$((i + 1))
-  done
+  fm_test_wait_until --while-alive "$OMP_PID" -- test -s "$LAB/lock.rc" || true
   exec 3>&-
   sleep 1
   kill -TERM "$OMP_PID" 2>/dev/null || true
@@ -195,24 +191,19 @@ rpc_send() {  # <json-line>
   printf '%s\n' "$1" >&3
 }
 
-wait_for_log() {  # <fixed-string> <attempts>
-  local expected=$1 attempts=${2:-240} i=0
-  while [ "$i" -lt "$attempts" ]; do
-    grep -Fq -- "$expected" "$RPC_LOG" 2>/dev/null && return 0
-    sleep 0.5
-    i=$((i + 1))
-  done
-  return 1
+# These waits have no wall bound: each fails once omp exits or its rpc stream
+# goes quiet for the no-progress policy.
+wait_live() {  # <predicate...>
+  fm_test_wait_until --while-alive "$OMP_PID" --progress-file "$RPC_LOG" --progress-file "$RPC_ERR" -- "$@"
 }
 
-wait_for_file() {  # <path> <attempts>
-  local path=$1 attempts=${2:-240} i=0
-  while [ "$i" -lt "$attempts" ]; do
-    [ -f "$path" ] && return 0
-    sleep 0.5
-    i=$((i + 1))
-  done
-  return 1
+log_has() { grep -Fq -- "$1" "$RPC_LOG" 2>/dev/null; }
+wait_for_log() {  # <fixed-string>
+  wait_live log_has "$1"
+}
+
+wait_for_file() {  # <path>
+  wait_live test -f "$1"
 }
 
 # Model-issued invocations of one extension tool, counted from the
@@ -238,14 +229,9 @@ agent_end_count() {
   printf '%s' "${n:-0}"
 }
 
-wait_for_agent_ends() {  # <count> <attempts>
-  local want=$1 attempts=${2:-360} i=0
-  while [ "$i" -lt "$attempts" ]; do
-    [ "$(agent_end_count)" -ge "$want" ] && return 0
-    sleep 0.5
-    i=$((i + 1))
-  done
-  return 1
+agent_ends_at_least() { [ "$(agent_end_count)" -ge "$1" ]; }
+wait_for_agent_ends() {  # <count>
+  wait_live agent_ends_at_least "$1"
 }
 
 mkfifo "$RPC_IN" || fail "could not create the rpc fifo"
@@ -262,14 +248,14 @@ mkfifo "$RPC_IN" || fail "could not create the rpc fifo"
 OMP_PID=$!
 exec 3> "$RPC_IN"
 
-wait_for_log '"type":"ready"' 240 || fail "omp $OMP_VERSION did not print its rpc ready frame: $(tail -5 "$RPC_ERR")"
-wait_for_file "$PROJECT/state/.omp-turnend-extension-loaded" 60 || fail "omp $OMP_VERSION did not auto-discover the turn-end guard extension"
-wait_for_file "$PROJECT/state/.omp-watch-extension-loaded" 60 || fail "omp $OMP_VERSION did not auto-discover the watch extension"
+wait_for_log '"type":"ready"' || fail "omp $OMP_VERSION did not print its rpc ready frame: $(tail -5 "$RPC_ERR")"
+wait_for_file "$PROJECT/state/.omp-turnend-extension-loaded" || fail "omp $OMP_VERSION did not auto-discover the turn-end guard extension"
+wait_for_file "$PROJECT/state/.omp-watch-extension-loaded" || fail "omp $OMP_VERSION did not auto-discover the watch extension"
 pass "omp $OMP_VERSION: both tracked .omp/extensions loaded by auto-discovery with no -e and no trust dialog"
 
 # --- 1. session-start digest and lock identity ---------------------------------
 rpc_send '{"id":"p1","type":"prompt","message":"From the Firstmate session-start digest already in your context, reply with the single line that begins with SESSION START - and nothing else. Do not run any tool."}'
-wait_for_agent_ends 1 360 || fail "omp did not finish the first turn: $(tail -3 "$RPC_ERR")"
+wait_for_agent_ends 1 || fail "omp did not finish the first turn: $(tail -3 "$RPC_ERR")"
 first=$(assistant_text_since 1)
 case "$first" in
   *"SESSION START - $PROJECT"*) ;;
@@ -285,8 +271,8 @@ pass "omp $OMP_VERSION: before_agent_start delivered the digest into model conte
 # --- 2. watcher arm, successor, and wake delivery ------------------------------
 : > "$PROJECT/state/omp-e2e.meta"
 rpc_send '{"id":"p2","type":"prompt","message":"Call the fm_watch_arm_omp tool exactly once now, then reply with its result text verbatim and nothing else. Never run bin/fm-watch-arm.sh through bash."}'
-wait_for_log "watcher: started omp extension arm child 1" 360 || fail "omp did not render the initial watcher tool result: $(tail -3 "$RPC_ERR")"
-wait_for_agent_ends 2 360 || fail "omp did not finish the arm turn"
+wait_for_log "watcher: started omp extension arm child 1" || fail "omp did not render the initial watcher tool result: $(tail -3 "$RPC_ERR")"
+wait_for_agent_ends 2 || fail "omp did not finish the arm turn"
 watcher_pid=$(cat "$PROJECT/state/.watch.lock/pid" 2>/dev/null || true)
 if [ -z "$watcher_pid" ] || ! kill -0 "$watcher_pid" 2>/dev/null; then
   fail "no live watcher holds the lab home lock after fm_watch_arm_omp"
@@ -294,16 +280,12 @@ fi
 pass "omp $OMP_VERSION: fm_watch_arm_omp started a live watcher through the extension"
 
 printf 'done: omp live e2e watcher fire\n' > "$PROJECT/state/omp-e2e.status"
-i=0
-while [ "$i" -lt 240 ]; do
-  grep -Eq 'reason=actionable-signal.*successor=started:[0-9]+' "$PROJECT/state/.watch-cycle-exits.log" 2>/dev/null && break
-  sleep 0.5
-  i=$((i + 1))
-done
+successor_linked() { grep -Eq 'reason=actionable-signal.*successor=started:[0-9]+' "$PROJECT/state/.watch-cycle-exits.log" 2>/dev/null; }
+wait_live successor_linked || true
 grep -Eq 'reason=actionable-signal.*successor=started:[0-9]+' "$PROJECT/state/.watch-cycle-exits.log" 2>/dev/null \
   || fail "omp extension did not start and ledger-link a successor after the actionable close"
-wait_for_log "FIRSTMATE WATCHER WAKE: signal:" 240 || fail "the actionable close was not delivered to main as a watcher follow-up"
-wait_for_agent_ends 3 360 || fail "omp did not finish the wake turn"
+wait_for_log "FIRSTMATE WATCHER WAKE: signal:" || fail "the actionable close was not delivered to main as a watcher follow-up"
+wait_for_agent_ends 3 || fail "omp did not finish the wake turn"
 arm_calls=$(tool_call_count fm_watch_arm_omp)
 [ "$arm_calls" -eq 1 ] || fail "the model re-armed from memory instead of the extension (fm_watch_arm_omp call count $arm_calls)"
 pass "omp $OMP_VERSION: an actionable close spawned a ledger-linked successor and woke main exactly once"
@@ -320,34 +302,23 @@ successor_pid=$(cat "$PROJECT/state/.watch.lock/pid" 2>/dev/null || true)
 lab_pid_is_safe "$successor_pid" || fail "refusing to freeze a watcher outside the lab ($successor_pid)"
 kill -STOP "$successor_pid" 2>/dev/null || fail "could not freeze the successor watcher"
 thaw() { kill -CONT "$successor_pid" 2>/dev/null || true; }
-i=0
-while [ "$i" -lt 60 ]; do
-  age=$(( $(date +%s) - $(stat -f %m "$PROJECT/state/.last-watcher-beat" 2>/dev/null || stat -c %Y "$PROJECT/state/.last-watcher-beat" 2>/dev/null || date +%s) ))
-  [ "$age" -gt "$GUARD_GRACE" ] && break
-  sleep 1
-  i=$((i + 1))
-done
+beacon_age() { printf '%s' "$(( $(date +%s) - $(stat -f %m "$PROJECT/state/.last-watcher-beat" 2>/dev/null || stat -c %Y "$PROJECT/state/.last-watcher-beat" 2>/dev/null || date +%s) ))"; }
+beacon_stale() { [ "$(beacon_age)" -gt "$GUARD_GRACE" ]; }
+fm_test_wait_until --while-alive "$OMP_PID" -- beacon_stale || true
+age=$(beacon_age)
 [ "$age" -gt "$GUARD_GRACE" ] || { thaw; fail "the frozen watcher's beacon never went stale (age ${age}s)"; }
 rpc_send '{"id":"p3","type":"prompt","message":"Reply with exactly GUARD_PROBE and nothing else. Do not call any tool unless a later instruction in this turn tells you supervision is off."}'
 # The guard must have refused a stop (rc=2) and omp must then have raised the
 # continuation's own stop with stop_hook_active true.
-i=0
-while [ "$i" -lt 360 ]; do
-  grep -q '^rc=2 ' "$GUARD_SPY_LOG" 2>/dev/null && grep -q 'stop_hook_active":true' "$GUARD_SPY_LOG" 2>/dev/null && break
-  sleep 0.5
-  i=$((i + 1))
-done
+guard_compelled() { grep -q '^rc=2 ' "$GUARD_SPY_LOG" 2>/dev/null && grep -q 'stop_hook_active":true' "$GUARD_SPY_LOG" 2>/dev/null; }
+wait_live guard_compelled || true
 grep -q '^rc=2 ' "$GUARD_SPY_LOG" 2>/dev/null || { thaw; fail "the turn-end guard never refused a stop while the watcher was frozen (spy log: $(cat "$GUARD_SPY_LOG" 2>/dev/null))"; }
 grep -q 'stop_hook_active":true' "$GUARD_SPY_LOG" 2>/dev/null || { thaw; fail "omp did not raise the compelled continuation's own stop (spy log: $(cat "$GUARD_SPY_LOG" 2>/dev/null))"; }
-i=0
-while [ "$i" -lt 360 ]; do
-  [ "$(tool_call_count fm_watch_arm_omp)" -ge 2 ] && break
-  sleep 0.5
-  i=$((i + 1))
-done
+rearmed() { [ "$(tool_call_count fm_watch_arm_omp)" -ge 2 ]; }
+wait_live rearmed || true
 [ "$(tool_call_count fm_watch_arm_omp)" -ge 2 ] \
   || { thaw; fail "the model did not reach for fm_watch_arm_omp after the compelled continuation"; }
-wait_for_agent_ends 4 360 || { thaw; fail "omp did not settle after the compelled continuation"; }
+wait_for_agent_ends 4 || { thaw; fail "omp did not settle after the compelled continuation"; }
 thaw
 sleep 3
 repaired_pid=$(cat "$PROJECT/state/.watch.lock/pid" 2>/dev/null || true)
@@ -364,7 +335,7 @@ pass "omp $OMP_VERSION: session_stop compelled the guard continuation (guard rc=
 # Firstmate's supervision contract, and cleanup reaps the lab either way.
 exec 3>&-
 i=0
-while [ "$i" -lt 60 ]; do
+while [ "$i" -lt 60 ]; do  # fixed-wait: pacing - omp's own shutdown is recorded as a note, never asserted; cleanup reaps it
   kill -0 "$OMP_PID" 2>/dev/null || break
   sleep 0.5
   i=$((i + 1))

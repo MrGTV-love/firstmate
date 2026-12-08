@@ -112,6 +112,7 @@ SH
   ln -s "$ROOT/bin/fm-secondmate-parent-lib.sh" "$fake/bin/fm-secondmate-parent-lib.sh"
   # fm-task-copy-lib.sh: teardown sources it for task-copy custody proofs.
   ln -s "$ROOT/bin/fm-task-copy-lib.sh" "$fake/bin/fm-task-copy-lib.sh"
+  ln -s "$ROOT/bin/fm-custody.sh" "$fake/bin/fm-custody.sh"
   # fm-teardown-nested-lib.sh: teardown sources it to release foreign nested copies.
   ln -s "$ROOT/bin/fm-teardown-nested-lib.sh" "$fake/bin/fm-teardown-nested-lib.sh"
   # fm-slot-provision-lib.sh: teardown sources it for the index-flag check and pool-row validation.
@@ -133,6 +134,9 @@ SH
   # Ordinary teardown reports any final ledger outcome before removing records.
   ln -s "$ROOT/bin/fm-inactive-reconcile.sh" "$fake/bin/fm-inactive-reconcile.sh"
   ln -s "$ROOT/bin/fm-parent-channel-lib.sh" "$fake/bin/fm-parent-channel-lib.sh"
+  ln -s "$ROOT/bin/fm-tools-lib.sh" "$fake/bin/fm-tools-lib.sh"
+  ln -s "$ROOT/bin/fm-tool.sh" "$fake/bin/fm-tool.sh"
+  ln -s "$ROOT/bin/fm-tools.tsv" "$fake/bin/fm-tools.tsv"
   # fm-guard.sh: stub (teardown calls it with `|| true`).
   cat > "$fake/bin/fm-guard.sh" <<'SH'
 #!/usr/bin/env bash
@@ -148,8 +152,10 @@ SH
   # fm-tasks-axi-lib.sh: stub (teardown sources it). Report no backend so the
   # fused backlog close is skipped and the follow-up echo takes the plain-message
   # path; there is no tasks-axi and no backlog in this fixture.
-  cat > "$fake/bin/fm-tasks-axi-lib.sh" <<'SH'
-FM_TASKS_AXI_MIN=0.2.6
+  cat > "$fake/bin/fm-tasks-axi-lib.sh" <<SH
+FM_TASKS_AXI_MIN=$("$ROOT/bin/fm-tool.sh" version tasks-axi)
+fm_tasks_axi_bin() { printf '%s\n' "\${FM_TASKS_AXI_BIN:-tasks-axi}"; }
+fm_tasks_axi_resolved_bin() { return 1; }
 fm_tasks_axi_backend() { printf 'markdown\n'; }
 fm_tasks_axi_backend_available() { return 1; }
 fm_tasks_axi_compatible() { return 1; }

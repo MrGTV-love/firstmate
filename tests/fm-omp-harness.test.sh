@@ -63,13 +63,14 @@ test_lock_identity_and_liveness_classification() {
 }
 
 test_spawn_refuses_unsupported_omp_before_launch() {
-  local kind version rec id out status
+  local kind version rec id out status omp_min
   local -a args
+  omp_min=$("$ROOT/bin/fm-tool.sh" version omp)
   for kind in ship scout secondmate; do
     id="omp-old-$kind"
     rec=$(make_spawn_case "$id" omp "$id")
     read_case_record "$rec"
-    for version in 18.1.11 18.1.19; do
+    for version in 18.1.11 18.1.19 "${omp_min}-rc.1" "${omp_min}.4"; do
       case "$kind" in
         ship) args=(--mode local-only --yolo off) ;;
         scout) args=(--scout) ;;
@@ -80,14 +81,25 @@ test_spawn_refuses_unsupported_omp_before_launch() {
       status=$?
       expect_code 1 "$status" "unsupported omp must refuse $kind: $out"
       assert_contains "$out" "installed omp version 'omp/$version'" "refusal must name installed version"
-      assert_contains "$out" "minimum supported version is 18.1.20" "refusal must name minimum"
+      assert_contains "$out" "minimum supported version is $omp_min" "refusal must name minimum"
       assert_contains "$out" "omp update" "refusal must name upgrade step"
       [ ! -s "$LAUNCH_LOG" ] || fail "unsupported omp reached $kind launch"
       assert_absent "$HOME_DIR/state/$id.meta" "refused launch must not publish task metadata"
       assert_absent "$HOME_DIR/state/$id.omp-ext.ts" "refused launch must not install task extension"
     done
   done
-  pass "fm-spawn: unsupported omp refuses ships, scouts, and secondmates before launch"
+  # A non-omp banner containing a high unrelated version (e.g. Bun 99.0.0) must also be refused.
+  rec=$(make_spawn_case omp-dev-banner omp omp-dev-banner)
+  read_case_record "$rec"
+  printf '#!/usr/bin/env bash\nprintf "dev build (Bun 99.0.0)\\n"\n' > "$FAKEBIN_DIR/omp"
+  chmod +x "$FAKEBIN_DIR/omp"
+  out=$(FM_BACKEND=tmux FM_FAKE_LAUNCH_LOG="$LAUNCH_LOG" \
+    fm_test_run_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" omp-dev-banner "$PROJ_DIR" --harness omp --scout)
+  status=$?
+  expect_code 1 "$status" "dev build banner must be refused: $out"
+  assert_contains "$out" "dev build (Bun 99.0.0)" "refusal must name unexpected banner"
+  [ ! -s "$LAUNCH_LOG" ] || fail "dev build banner reached launch"
+  pass "fm-spawn: unsupported omp (including prerelease, 4-part, and non-omp banners) refuses ships, scouts, and secondmates before launch"
 }
 
 # The bun global package install: `~/.bun/bin/omp` is a `#!/usr/bin/env bun`
@@ -386,7 +398,7 @@ test_worker_guard_project_scope() {
     id="omp-scope-$scope"
     rec=$(make_spawn_case "scope-$scope" omp "$id" "$project")
     read_case_record "$rec"
-    printf '\nEgress needs: ["semantic-search"]\n' >> "$HOME_DIR/data/$id/brief.md"
+    fm_test_spec_line "$HOME_DIR/data/$id/brief.md" 'Egress needs: ["semantic-search"]'
     out=$(run_scout_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" "$id" "$PROJ_DIR" --harness omp ${extra[@]+"${extra[@]}"})
     expect_code 0 $? "omp $scope spawn should succeed: $out"
     expected=off
@@ -884,7 +896,7 @@ const pi = {
 const mod = await import(pathToFileURL(process.env.EXT).href);
 mod.default(pi);
 await handlers.get("session_start")({ type: "session_start" }, {});
-for (let i = 0; i < 60 && sent.length < seeded.length; i += 1) await new Promise((r) => setTimeout(r, 100));
+while (sent.length < seeded.length) await new Promise((r) => setTimeout(r, 100));
 if (sent.length !== seeded.length) throw new Error(`expected ${seeded.length} replays, saw ${sent.length}: ${JSON.stringify(sent)}`);
 for (const [kind, build] of scenario.events) {
   const text = build(sent);

@@ -23,6 +23,7 @@
 #                 "CREW_DISPATCH: invalid config/crew-dispatch.json - <reason>",
 #                 "CREW_DISPATCH: warning - literal model '<id>' for <harness> is not an index entry; ...",
 #                 "MODEL_FRESHNESS: <model> on <harness> is older than <newer> in the <harness> catalog",
+#                 "REVIEW_RUNNER: review runner unavailable: <why>; <n> registered ship PR(s) get no automatic review ...",
 #                 "FLEET_SYNC: <repo>: skipped|recovered|STUCK: <detail>",
 #                 "HOME_SUMMARY: <ledger never published|not republished since
 #                 <stamp>>; <n> failed attempt(s) ... last: <recorded failure>",
@@ -68,10 +69,12 @@
 #          treehouse is also MISSING when its installed version lacks
 #          "treehouse get --lease" support.
 #          no-mistakes is also MISSING when its installed version is older than
-#          1.46.0 (structured pipeline attestation floor; see CONTRIBUTING.md).
-#          The AXI-family floor policy is owned beside GH_AXI_MIN and
-#          LAVISH_AXI_MIN below; the per-tool owners point there. An installed
-#          essential build below its floor reports MISSING like no-mistakes.
+#          its floor in bin/fm-tools.tsv (structured pipeline attestation floor;
+#          see CONTRIBUTING.md).
+#          The AXI-family floor policy is owned below while bin/fm-tools.tsv
+#          holds the version numbers; the per-tool owners point there. An
+#          installed essential build below its floor reports MISSING like
+#          no-mistakes.
 #          Missing or incompatible lavish-axi reports PRESENTATION_UNAVAILABLE;
 #          a compatible older build keeps legacy boards and reports a BOOTSTRAP_INFO
 #          upgrade recommendation for synchronous reply acceptance.
@@ -170,14 +173,18 @@
 #        fm-bootstrap.sh install <tool>...
 #          Install the named tools (only ones the captain approved).
 #        fm-bootstrap.sh lavish-compatible
-#          Exit 0 when lavish-axi meets LAVISH_AXI_BOARD_MIN, 1 otherwise,
-#          printing nothing; bin/fm-brief.sh uses it to gate scout Lavish hosting.
+#          Exit 0 when lavish-axi meets the lavish-axi-board floor in
+#          bin/fm-tools.tsv (with both Lavish floors valid and ordered), 1
+#          otherwise, printing nothing; bin/fm-brief.sh uses it to gate scout
+#          Lavish hosting.
 #        fm-bootstrap.sh lavish-reply-compatible
-#          Exit 0 when lavish-axi meets LAVISH_AXI_MIN and supports synchronous
-#          reply acceptance, 1 when one version probe confirms an older release
-#          meeting LAVISH_AXI_BOARD_MIN, and 2 when lavish-axi is absent, its
-#          version cannot be read, or it is below LAVISH_AXI_BOARD_MIN, printing
-#          nothing.
+#          Exit 0 when lavish-axi meets the lavish-axi floor in
+#          bin/fm-tools.tsv and supports synchronous reply acceptance, 1 when
+#          one version probe confirms an older release meeting the
+#          lavish-axi-board floor (with both Lavish floors valid and ordered),
+#          and 2 when lavish-axi is absent, its version cannot be read, either
+#          floor is missing, malformed, or inverted, or it is below the
+#          lavish-axi-board floor, printing nothing.
 set -u
 
 TYPESAFE_API_KEY_PRIVATE=${TYPESAFE_API_KEY:-}
@@ -191,6 +198,8 @@ PROJECTS="${FM_PROJECTS_OVERRIDE:-$FM_HOME/projects}"
 CONFIG="${FM_CONFIG_OVERRIDE:-$FM_HOME/config}"
 STATE="${FM_STATE_OVERRIDE:-$FM_HOME/state}"
 DATA="${FM_DATA_OVERRIDE:-$FM_HOME/data}"
+# shellcheck source=bin/fm-tools-lib.sh disable=SC1091
+. "$SCRIPT_DIR/fm-tools-lib.sh"
 # shellcheck source=bin/fm-tasks-axi-lib.sh disable=SC1091
 . "$SCRIPT_DIR/fm-tasks-axi-lib.sh"
 # shellcheck source=bin/fm-backlog-transition-lib.sh disable=SC1091
@@ -890,52 +899,88 @@ if ! BACKEND_TOOLS=$(fm_backend_required_tools "$BACKEND"); then
   BACKEND_TOOLS=""
 fi
 TOOLS="$BACKEND_TOOLS $COMMON_TOOLS"
-NO_MISTAKES_MIN=1.46.0
-# AXI-FAMILY FLOOR POLICY. Every axi-family floor is the CURRENT LATEST published
-# version of that tool, captain-bumped periodically to keep the whole fleet on the
-# newest axi tools. It is NOT the minimum feature-introduced version. These floors
-# are expected to drift upward as new versions ship. Never lower a floor to the
-# earliest release that happens to satisfy some depended-on behavior. The
-# tasks-axi feature probes are an independent defense-in-depth concern, not part
-# of its floor.
-GH_AXI_MIN=0.1.29
-LAVISH_AXI_MIN=0.1.80
-LAVISH_AXI_BOARD_MIN=0.1.77
+# AXI-FAMILY FLOOR POLICY. Every axi-family floor in bin/fm-tools.tsv is the
+# CURRENT LATEST published version of that tool, captain-bumped periodically to
+# keep the whole fleet on the newest axi tools. It is NOT the minimum
+# feature-introduced version. These floors are expected to drift upward as new
+# versions ship. Never lower a floor to the earliest release that happens to
+# satisfy some depended-on behavior. The tasks-axi feature probes are an
+# independent defense-in-depth concern, not part of its floor.
+
+treehouse_bin() {
+  printf '%s' "${FM_TREEHOUSE_BIN:-treehouse}"
+}
+
+treehouse_available() {
+  if [ -n "${FM_TREEHOUSE_BIN:-}" ]; then
+    [ -x "$FM_TREEHOUSE_BIN" ]
+  else
+    command -v treehouse >/dev/null 2>&1
+  fi
+}
 
 treehouse_supports_lease() {
-  grep -Eq '(^|[^[:alnum:]_-])--lease([^[:alnum:]_-]|$)' < <(treehouse get --help 2>&1)
+  local bin
+  bin=$(treehouse_bin)
+  grep -Eq '(^|[^[:alnum:]_-])--lease([^[:alnum:]_-]|$)' < <("$bin" get --help 2>&1)
 }
 
-# Shared semantic-version floor for the tool gates below. A version string that
-# cannot be parsed into exactly one major.minor.patch triple is incompatible,
+# Shared semantic-version floor helpers over bin/fm-tools.tsv. A version string
+# that cannot be parsed into a strict numeric version token is incompatible,
 # never assumed current, so a development or vendored build cannot pass a floor
 # it was never checked against.
-tool_version_parts() {  # <tool>
-  local tool=$1 output parts major minor patch extra
+tool_version_token() {  # <tool>
+  local tool=$1 output token
   command -v "$tool" >/dev/null 2>&1 || return 1
   output=$("$tool" --version 2>/dev/null) || return 1
-  parts=$(printf '%s\n' "$output" | sed -nE 's/.*[vV]?([0-9]+)\.([0-9]+)\.([0-9]+).*/\1 \2 \3/p' | head -n 1)
-  IFS=' ' read -r major minor patch extra <<< "$parts"
-  [ -n "$major" ] && [ -n "$minor" ] && [ -n "$patch" ] && [ -z "$extra" ] || return 1
-  printf '%s %s %s\n' "$major" "$minor" "$patch"
+  token=$(LC_ALL=C awk '
+    {
+      for (i = 1; i <= NF; i++) {
+        t = $i
+        sub(/[,;]+$/, "", t)
+        if (t ~ /^[vV]?[0-9]+\.[0-9]+/) {
+          sub(/^V/, "v", t)
+          print t
+          exit
+        }
+      }
+    }
+  ' <<EOF
+$output
+EOF
+  )
+  [ -n "$token" ] || return 1
+  printf '%s\n' "$token"
 }
 
-version_parts_at_least() {  # <major minor patch> <min-version>
-  local major minor patch min=$2 min_major min_minor min_patch min_extra
-  IFS=' ' read -r major minor patch <<< "$1"
-  IFS='.' read -r min_major min_minor min_patch min_extra <<< "$min"
-  [ -n "$min_major" ] && [ -n "$min_minor" ] && [ -n "$min_patch" ] && [ -z "$min_extra" ] || return 1
-  [ "$major" -gt "$min_major" ] && return 0
-  [ "$major" -eq "$min_major" ] || return 1
-  [ "$minor" -gt "$min_minor" ] && return 0
-  [ "$minor" -eq "$min_minor" ] || return 1
-  [ "$patch" -ge "$min_patch" ]
+tool_meets_registry_floor() {  # <tool> [registry-id]
+  local tool=$1 id=${2:-$1} floor ver
+  floor=$(fm_tool_version "$id" 2>/dev/null) || return 1
+  ver=$(tool_version_token "$tool") || return 1
+  fm_tool_version_ge "$ver" "$floor"
 }
 
-tool_version_at_least() {  # <tool> <min-version>
-  local parts
-  parts=$(tool_version_parts "$1") || return 1
-  version_parts_at_least "$parts" "$2"
+# Explicit three-way Lavish reply decision:
+#   0  lavish-axi >= reply floor (confirmed replies supported)
+#   1  both floors valid and ordered (reply >= board) and board <= ver < reply
+#   2  missing binary, unreadable/unparseable version, below board floor, or
+#      missing/malformed/inverted registry floors (never selects legacy path 1)
+lavish_reply_status() {
+  local board_floor reply_floor ver rc=0
+  board_floor=$(fm_tool_version lavish-axi-board 2>/dev/null) || return 2
+  reply_floor=$(fm_tool_version lavish-axi 2>/dev/null) || return 2
+  fm_tool_version_ge "$reply_floor" "$board_floor" || return 2
+  ver=$(tool_version_token lavish-axi) || return 2
+  fm_tool_version_ge "$ver" "$reply_floor" || rc=$?
+  case "$rc" in
+    0) return 0 ;;
+    1) ;;
+    *) return 2 ;;
+  esac
+  rc=0
+  fm_tool_version_ge "$ver" "$board_floor" || rc=$?
+  [ "$rc" -eq 0 ] && return 1
+  return 2
 }
 
 x_mode_write_if_changed() {
@@ -1475,15 +1520,18 @@ startup_memory_budget_setup() {
 }
 
 if [ "${1:-}" = "lavish-compatible" ]; then
-  tool_version_at_least lavish-axi "$LAVISH_AXI_BOARD_MIN"
-  exit
+  lavish_rc=0
+  lavish_reply_status || lavish_rc=$?
+  case "$lavish_rc" in
+    0|1) exit 0 ;;
+    *) exit 1 ;;
+  esac
 fi
 
 if [ "${1:-}" = "lavish-reply-compatible" ]; then
-  lavish_parts=$(tool_version_parts lavish-axi) || exit 2
-  version_parts_at_least "$lavish_parts" "$LAVISH_AXI_MIN" && exit 0
-  version_parts_at_least "$lavish_parts" "$LAVISH_AXI_BOARD_MIN" && exit 1
-  exit 2
+  lavish_rc=0
+  lavish_reply_status || lavish_rc=$?
+  exit "$lavish_rc"
 fi
 
 if [ "${1:-}" = "install" ]; then
@@ -1569,30 +1617,42 @@ detect_local_tools() {
   for t in $COMMON_TOOLS; do
     # A tool the backend delta also lists (Herdr's python3) was checked above.
     fm_backend_list_contains "$BACKEND_TOOLS" "$t" && continue
-    command -v "$t" >/dev/null || missing_tool_diagnostic "$t"
+    if [ "$t" = tasks-axi ]; then
+      fm_tasks_axi_resolved_bin >/dev/null 2>&1 || missing_tool_diagnostic "$t"
+    else
+      command -v "$t" >/dev/null || missing_tool_diagnostic "$t"
+    fi
   done
   # The treehouse lease-support upgrade check is only relevant when the resolved
   # backend actually requires treehouse (every backend except orca, which owns its
   # own worktrees); an orca home must not be told to upgrade a provider it never uses.
   if fm_backend_list_contains "$TOOLS" treehouse \
-    && command -v treehouse >/dev/null 2>&1 && ! treehouse_supports_lease; then
+    && treehouse_available && ! treehouse_supports_lease; then
     echo "MISSING: treehouse (install: $(install_cmd treehouse))"
   fi
-  if command -v no-mistakes >/dev/null 2>&1 && ! tool_version_at_least no-mistakes "$NO_MISTAKES_MIN"; then
+  if command -v no-mistakes >/dev/null 2>&1 && ! tool_meets_registry_floor no-mistakes; then
     echo "MISSING: no-mistakes (install: $(install_cmd no-mistakes))"
   fi
-  if command -v gh-axi >/dev/null 2>&1 && ! tool_version_at_least gh-axi "$GH_AXI_MIN"; then
+  if command -v gh-axi >/dev/null 2>&1 && ! tool_meets_registry_floor gh-axi; then
     echo "MISSING: gh-axi (install: $(install_cmd gh-axi))"
   fi
-  if ! tool_version_at_least lavish-axi "$LAVISH_AXI_BOARD_MIN"; then
-    echo "PRESENTATION_UNAVAILABLE: lavish-axi (requires >=$LAVISH_AXI_BOARD_MIN; install: $(install_cmd lavish-axi)) - nonvisual work may proceed with plain-text decisions and reports; install or upgrade before using Lavish"
-  elif ! tool_version_at_least lavish-axi "$LAVISH_AXI_MIN"; then
-    echo "BOOTSTRAP_INFO: lavish-axi >=$LAVISH_AXI_MIN enables confirmed board replies; this older compatible version retains the legacy reply path, but upgrade to prevent handing back a board before its reply is accepted"
-  fi
+  local lavish_rc=0 lavish_board_min lavish_reply_min
+  lavish_board_min=$(fm_tool_version lavish-axi-board 2>/dev/null || true)
+  lavish_reply_min=$(fm_tool_version lavish-axi 2>/dev/null || true)
+  lavish_reply_status || lavish_rc=$?
+  case "$lavish_rc" in
+    0) ;;
+    1)
+      echo "BOOTSTRAP_INFO: lavish-axi >=$lavish_reply_min enables confirmed board replies; this older compatible version retains the legacy reply path, but upgrade to prevent handing back a board before its reply is accepted"
+      ;;
+    *)
+      echo "PRESENTATION_UNAVAILABLE: lavish-axi (requires >=${lavish_board_min:-unknown}; install: $(install_cmd lavish-axi)) - nonvisual work may proceed with plain-text decisions and reports; install or upgrade before using Lavish"
+      ;;
+  esac
   if command -v quota-axi >/dev/null 2>&1 && ! fm_quota_axi_compatible; then
     echo "MISSING: quota-axi (install: $(install_cmd quota-axi))"
   fi
-  if command -v tasks-axi >/dev/null 2>&1 && ! fm_tasks_axi_compatible; then
+  if fm_tasks_axi_resolved_bin >/dev/null 2>&1 && ! fm_tasks_axi_compatible; then
     echo "MISSING: tasks-axi (install: $(install_cmd tasks-axi))"
   fi
 }
@@ -1636,6 +1696,18 @@ detect_local_config() {
   fi
   detect_code_root_backlog_fork
   detect_home_summary_publication
+  review_runner_check
+}
+
+# When FM_REVIEW_RUNNER and config/review-runner are unset, bin/fm-review-runner.py
+# is used by default; an explicit off or unusable setting with registered ship PRs
+# is surfaced at session start by bin/fm-pr-auto-review.py runner-check.
+review_runner_check() {
+  local note
+  command -v python3 >/dev/null 2>&1 || return 0
+  note=$(FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" FM_CONFIG_OVERRIDE="$CONFIG" \
+    python3 "$SCRIPT_DIR/fm-pr-auto-review.py" runner-check 2>/dev/null) && return 0
+  [ -z "$note" ] || printf 'REVIEW_RUNNER: %s\n' "$note"
 }
 
 # Shadow-backlog check. When this home's data directory is not the code root's,

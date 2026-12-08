@@ -102,12 +102,18 @@
 #                   terminate a script that runs longer than N seconds, raised
 #                   to its measured test.<script> p99 x 3 from bin/fm-duration.py
 #                   when that is larger, and record it as exit 124 (0
-#                   disables, the default). Plain --changed instead applies a
-#                   progress guard with no fixed duration: a script stops only
-#                   after 15 minutes with no output and no process-tree CPU
-#                   progress, or at 6 hours, so a healthy but slow suite keeps
-#                   running and only a wedged one fails. A native Windows bash
-#                   has no POSIX progress runner and runs it unguarded.
+#                   disables, the default). --changed and every --lane run
+#                   instead apply a progress guard with no fixed duration: a
+#                   script stops only after 15 minutes with no output and no
+#                   process-tree CPU progress, so a healthy but
+#                   slow suite keeps running and only a wedged one fails, as
+#                   exit 124 with a not ok line naming the script and its last
+#                   output line. CPU counts as progress above the guard's idle
+#                   floor, so a wait loop that forks a probe every 0.1 s spends
+#                   enough CPU to keep running; such a wait needs its own
+#                   liveness condition (fm_test_wait_until --while-alive in
+#                   tests/lib.sh). A native Windows bash has no POSIX progress
+#                   runner and runs it unguarded.
 #                   --max-wall-ms is checked after the run and so cannot catch
 #                   a hang on its own.
 #                   HUP, INT and TERM remove this runner's scratch directory
@@ -117,7 +123,7 @@
 #                   evaluated after selection and suite execution and cannot
 #                   interrupt a running script; per-script hangs are
 #                   bounded by --per-script-timeout-secs, or by the progress
-#                   guard on plain --changed. Pathological output
+#                   guard on --changed and --lane. Pathological output
 #                   sinks that block finalization are explicitly out of scope.
 #   -h, --help      print this header
 #
@@ -139,6 +145,14 @@
 #   branches, and the primary is the checkout every linked worktree resolves
 #   against. Inspection modes execute nothing and stay available, and a run with
 #   no FM_TASK_ID set is unchanged.
+#
+# Local broad-sweep refusal:
+#   Exact-head CI is the regression evidence for broad suite sweeps. Outside CI
+#   (neither GITHUB_ACTIONS=true nor CI=true), executing any sweep selection
+#   mode (--all, --changed, --family, --lane, --proven-isolated) refuses before
+#   acquiring passes or running scripts unless FM_TEST_ALLOW_LOCAL_SWEEP=1 is
+#   explicitly set. Inspection modes (--list, --list-scheduled, --list-lanes,
+#   --check-coverage) and explicit targeted script paths stay available locally.
 #
 # Exit status is non-zero if any selected script exits non-zero, a configured
 # --fail-on-gate-skip token appears, the measured duration exceeds
@@ -300,6 +314,7 @@ fi
 ORIGINAL_ARGS=("$@")
 MODE=
 LIST_ONLY=0
+CHANGED_MAPPED_ONLY=0
 LIST_SCHEDULED=0
 NO_INHERITED=0
 LIST_FAMILIES=0
@@ -322,18 +337,20 @@ JOBS_EXPLICIT=0
 JOBS_MAX=8
 MAX_WALL_MS=
 PER_SCRIPT_TIMEOUT_SECS=0
-# Plain --changed applies a progress guard instead of a fixed per-script
+# --changed and --lane apply a progress guard instead of a fixed per-script
 # duration. bin/fm-duration.py run owns the stop rule, so a slow but working
-# suite keeps its time while a genuinely wedged one still fails locally with
-# its output.
+# suite keeps its time while a genuinely wedged one fails with its output,
+# locally and in every CI lane, instead of holding its job until the job's
+# own timeout.
 PROGRESS_GUARD=0
 
 # How many separate-runner shards the true-serial portable remainder splits into.
 # One owner: CI lane names carry this count and are refused when they disagree.
 PORTABLE_SERIAL_SHARDS=19
 PORTABLE_PARALLEL_SHARDS=3
-# This suite remains proven isolated, but its measured duration exceeds a
-# portable parallel job's packing budget. The serial lane can run it alone.
+# This suite remains proven isolated but runs in the serial lane, where it went
+# when the unsplit suite's measured duration exceeded a portable parallel job's
+# packing budget. With no parallel lane to sample it, it has only a serial hint.
 PORTABLE_SERIAL_ONLY_TEST=tests/fm-test-run.test.sh
 
 # How many separate-runner shards the concurrent-safe family remainder splits
@@ -473,6 +490,19 @@ refuse_primary_checkout_for_task() {
   [ "$git_dir" = "$common_dir" ] || return 0
   top=$(cd "$ROOT" && pwd -P)
   die "refusing to run in the repository primary checkout $top while FM_TASK_ID=$task_id is set; run from the assigned task worktree instead"
+}
+
+# Refuse broad suite sweeps outside CI so local sessions run only targeted
+# script paths and leave broad regression coverage to exact-head CI.
+refuse_local_sweep() {
+  [ "${GITHUB_ACTIONS:-}" != true ] || return 0
+  [ "${CI:-}" != true ] || return 0
+  [ "${FM_TEST_ALLOW_LOCAL_SWEEP:-0}" != 1 ] || return 0
+  case "${MODE:-}" in
+    all|changed|family|lane|proven-isolated)
+      die "refused: local broad test sweep (--$MODE, ${#SCRIPTS[@]} script(s)) is disabled outside CI because exact-head CI is the regression evidence; run only targeted scripts (bash bin/fm-test-run.sh tests/<subject>.test.sh), inspect with --list --$MODE, or push for CI (explicit override: FM_TEST_ALLOW_LOCAL_SWEEP=1)"
+      ;;
+  esac
 }
 
 cpu_count() {
@@ -1826,9 +1856,11 @@ base_libraries() {
     }'
 }
 
-# in_base_library_reach <path>: true when <path> is a base library file or lies under a $ROOT/ directory that a code
-# line of the base library puts on PATH. Every suite that loads the library runs that code, and a command on PATH
-# runs by name, so its readers need not name it.
+# in_base_library_reach <path>: return 0 when <path> is a base library file,
+# return 2 when <path> lies under a $ROOT/ directory that a code line of the
+# base library puts on PATH, and return 1 otherwise. Every suite that loads the
+# library runs that code, and a command on PATH runs by name, so its readers
+# need not name it.
 in_base_library_reach() {  # <path>
   local -a libs=()
   local lib entry
@@ -1838,7 +1870,7 @@ in_base_library_reach() {  # <path>
   done < <(test_source_edges | base_libraries)
   [ "${#libs[@]}" -gt 0 ] || return 1
   while IFS= read -r entry; do
-    case "$1" in "$entry"/*) return 0 ;; esac
+    case "$1" in "$entry"/*) return 2 ;; esac
   done < <(awk '/^[[:space:]]*#/ || !/PATH=/ { next }
     { s = $0
       while (match(s, /\$\{?ROOT\}?\/[A-Za-z0-9._\/-]+/)) {
@@ -2122,12 +2154,32 @@ families_for_manifest_paths() {
   [ "$matched" -eq 1 ]
 }
 
+# The runner contract groups that sit outside pure-contract-unit so they run
+# serially, as the unsplit tests/fm-test-run.test.sh did. No family names
+# them, so every selector arm that needs them names them here.
+runner_contract_serial_scripts() {
+  printf '__script__:%s\n' \
+    fm-test-run-bounds.test.sh \
+    fm-test-run-changed.test.sh \
+    fm-test-run-parallel-lanes.test.sh \
+    fm-test-run-scheduler.test.sh \
+    fm-test-run-serial-shards.test.sh \
+    fm-test-run-splits.test.sh
+}
+
 families_for_changed_path() {
-  local path=$1 fixture_ref skill_dir b
+  local path=$1 fixture_ref skill_dir b reach_rc=0
   local -a helper_needles=()
-  if in_base_library_reach "$path"; then
-    all_repo_tests | sed 's|^tests/|__script__:|'
-    return 0
+  in_base_library_reach "$path" || reach_rc=$?
+  if [ "$reach_rc" -eq 0 ] || [ "$reach_rc" -eq 2 ]; then
+    if [ "$CHANGED_MAPPED_ONLY" -eq 0 ]; then
+      all_repo_tests | sed 's|^tests/|__script__:|'
+      return 0
+    fi
+    # Under --changed-mapped-only, suppress blanket expansion for base library
+    # files (covered by the canary), but fall through for PATH-exposed assets
+    # (reach_rc == 2, e.g. tests/assets/fake-bin/df) so explicit readers stay mapped.
+    [ "$reach_rc" -eq 0 ] && return 0
   fi
   # The guard registry names files by path, and the suites that read the real
   # registry check that each one resolves, so removing one fails them.
@@ -2206,7 +2258,7 @@ families_for_changed_path() {
     bin/fm-open-loops-validate-lib.sh)
       printf '%s\n' watcher-wake-lock
       ;;
-    bin/fm-test-size-guard.sh|docs/guards/test-file-line-budget.tsv)
+    bin/fm-test-size-guard.sh)
       printf '%s\n' __script__:fm-test-size-guard.test.sh
       ;;
     .omp/*)
@@ -2238,6 +2290,7 @@ families_for_changed_path() {
       # only proven by running them: its own contract test passing says the
       # runner's logic is right, not that the suite it drives still runs.
       printf '%s\n' pure-contract-unit
+      runner_contract_serial_scripts
       # Only this script wraps each suite in run_script_bounded's fixture Git
       # isolation, and only a standalone-family script proves it.
       printf '%s\n' "__script__:fm-test-fixtures.test.sh"
@@ -2321,6 +2374,7 @@ families_for_changed_path() {
       printf '%s\n' "__script__:fm-open-loops-batch.test.sh"
       printf '%s\n' "__script__:fm-open-loops-delivery.test.sh"
       printf '%s\n' "__script__:fm-watch-open-loops.test.sh"
+      printf '%s\n' "__script__:fm-custody.test.sh"
       ;;
     bin/fm-gh-rest.sh)
       # The conditional-read helper serves every REST reader.
@@ -2536,6 +2590,7 @@ families_for_changed_path() {
       printf '%s\n' __script__:fm-lint-slots.test.sh
       printf '%s\n' __script__:fm-lint-report.test.sh
       printf '%s\n' __script__:fm-test-run.test.sh
+      runner_contract_serial_scripts
       printf '%s\n' __script__:fm-test-run-moved-treehouse.test.sh
       ;;
     bin/fm-timeout-lib.sh)
@@ -2548,6 +2603,9 @@ families_for_changed_path() {
       printf '%s\n' secondmate
       printf '%s\n' watcher-wake-lock
       printf '%s\n' "__script__:fm-procevent-quota.test.sh"
+      # The runner's per-script bound, exercised against the real file.
+      printf '%s\n' __script__:fm-test-run-bounds.test.sh
+      printf '%s\n' __script__:fm-test-run-scheduler.test.sh
       ;;
     bin/fm-merge-prune.sh|bin/fm-merge-prune-lib.sh)
       # The pool-copy prune after a merge, proven against a fake pool.
@@ -2575,7 +2633,9 @@ families_for_changed_path() {
       ;;
     bin/fm-task-copy-lib.sh)
       # Which local copy a task record may name: fm-spawn's isolation guard
-      # (tangle guard), fm-teardown's record scan, and fm-control reassociate.
+      # (tangle guard), fm-teardown's record scan, and fm-control reassociate,
+      # and the content rule bin/fm-custody.sh proves with.
+      printf '%s\n' "__script__:fm-custody.test.sh"
       printf '%s\n' backend-dispatch
       printf '%s\n' pr-forge
       printf '%s\n' session-bootstrap
@@ -2650,17 +2710,36 @@ families_for_changed_path() {
         printf '%s\n' __script__:fm-open-loops-delivery.test.sh
       fi
       ;;
-    bin/fm-install-herdr.sh|bin/fm-install-treehouse.sh|bin/fm-herdr-ci-cleanup.sh)
+    bin/fm-herdr-ci-cleanup.sh)
       printf '%s\n' pure-contract-unit
-      # Pin or cleanup changes also select the real-Herdr family so the required
+      # Cleanup changes also select the real-Herdr family so the required
       # lane's contract coverage re-runs.
       printf '%s\n' real-herdr-gated
       ;;
-    bin/fm-lint.sh|bin/fm-lint-workflows.sh|bin/fm-install-shellcheck.sh|\
-    bin/fm-install-actionlint.sh|\
+    bin/fm-dep-updates.py)
+      printf '%s\n' "__script__:fm-dep-updates.test.sh"
+      ;;
+    bin/fm-tools.tsv|bin/fm-tools-lib.sh|bin/fm-tool.sh)
+      printf '%s\n' pure-contract-unit
+      printf '%s\n' real-herdr-gated
+      printf '%s\n' session-bootstrap
+      retirement_tests_for_reference "$path" || true
+      ;;
+    bin/fm-ci-install-tools.sh)
+      printf '%s\n' pure-contract-unit
+      printf '%s\n' "__script__:fm-pi-primary-types.test.sh"
+      retirement_tests_for_reference "$path" || true
+      ;;
+    bin/fm-tasks-axi-lib.sh)
+      printf '%s\n' pure-contract-unit
+      printf '%s\n' session-bootstrap
+      printf '%s\n' "__script__:fm-tasks-axi.test.sh"
+      retirement_tests_for_reference "$path" || true
+      ;;
+    bin/fm-lint.sh|bin/fm-lint-workflows.sh|\
     bin/fm-brief.sh|bin/fm-ensure-agents-md.sh|bin/fm-crew-state.sh|\
     bin/fm-captain-hold.sh|bin/fm-hold-reason-lib.sh|bin/fm-supervision*|bin/fm-transition-lib.sh|\
-    bin/fm-tmux-lib.sh|bin/fm-marker-lib.sh|bin/fm-operational-input.sh|bin/fm-tasks-axi-lib.sh|\
+    bin/fm-tmux-lib.sh|bin/fm-marker-lib.sh|bin/fm-operational-input.sh|\
     bin/fm-vendor-auth-probe.sh|\
     bin/fm-primary-scope-lib.sh|bin/fm-project-mode.sh|bin/fm-forge-detect.sh|bin/fm-promote.sh|\
     bin/fm-ff-lib.sh|bin/fm-gotmp*|bin/*pretool*)
@@ -2685,6 +2764,8 @@ families_for_changed_path() {
     .github/workflows/ci.yml|.no-mistakes.yaml)
       printf '%s\n' pure-contract-unit
       printf '%s\n' real-herdr-gated
+      # Parses the tests-herdr job timeouts from ci.yml.
+      printf '%s\n' __script__:fm-test-run-bounds.test.sh
       ;;
     docs/supervision-protocols/*)
       # bin/fm-supervision-instructions.sh renders the directory.
@@ -2696,11 +2777,12 @@ families_for_changed_path() {
       ;;
     .github/*|.gitattributes|.tasks.toml)
       printf '%s\n' pure-contract-unit
+      runner_contract_serial_scripts
       ;;
     tests/git-config-helpers.sh)
       # run_script_bounded sources this helper around every suite it runs, so
       # every suite reads it, whether or not the suite names it.
-      all_repo_tests | sed 's|^tests/|__script__:|'
+      [ "$CHANGED_MAPPED_ONLY" -eq 1 ] || all_repo_tests | sed 's|^tests/|__script__:|'
       ;;
     tests/fixtures/omp-bordered-empty.ansi|tests/fixtures/omp-bordered-pending.ansi)
       printf '%s\n' "__script__:fm-composer-lib.test.sh"
@@ -2722,12 +2804,6 @@ families_for_changed_path() {
         scripts_for_test_reference "fixtures/$fixture_ref" \
           || printf '%s\n' "__unmapped__:$path"
       fi
-      ;;
-    tests/fm_cpu_pass_fixture.py)
-      # Imported by Python module name from the cpu-pass scripts, which only
-      # tests/fm-cpu-pass.test.sh runs, so the path reference scan cannot see it.
-      scripts_for_test_reference fm-cpu-pass-gate.py \
-        || printf '%s\n' "__unmapped__:$path"
       ;;
     tests/wake-helpers.sh)
       # The supervision and triage groups inherit this helper through shared fixtures.
@@ -2848,8 +2924,8 @@ select_changed() {
            git -C "$ROOT" ls-files --others --exclude-standard 2>/dev/null)
 
   # Nothing proves which suites read an unmapped path, so the plan is the
-  # complete suite.
-  if [ "$unmapped" -eq 1 ]; then
+  # complete suite unless --changed-mapped-only asked for only mapped suites.
+  if [ "$unmapped" -eq 1 ] && [ "$CHANGED_MAPPED_ONLY" -eq 0 ]; then
     log "selecting the complete suite"
     select_all
     return 0
@@ -3114,6 +3190,10 @@ while [ "$#" -gt 0 ]; do
     --changed)
       [ -z "$MODE" ] || die "only one selection mode is allowed"
       MODE=changed
+      shift
+      ;;
+    --changed-mapped-only)
+      CHANGED_MAPPED_ONLY=1
       shift
       ;;
     --base)
@@ -3446,6 +3526,16 @@ for s in "${SCRIPTS[@]}"; do
   [ -x "$s" ] || [ -r "$s" ] || die "test script not readable: $s"
 done
 
+# --changed and every --lane run each script under the progress guard (see
+# PROGRESS_GUARD), unless a fixed --per-script-timeout-secs bound replaces it.
+case "$MODE" in
+  changed|lane)
+    if [ "${#SCRIPTS[@]}" -gt 0 ] && [ "$PER_SCRIPT_TIMEOUT_SECS" -eq 0 ]; then
+      PROGRESS_GUARD=1
+    fi
+    ;;
+esac
+
 # Plain --changed and a plain list of script paths both use the bounded
 # representative-suite scheduler; numeric --jobs retains the strict all-script
 # admission rule below. Naming scripts is how a local verification round asks
@@ -3456,9 +3546,6 @@ done
 # and --all is a deliberate complete regression.
 AUTO_CONCURRENCY=0
 if { [ "$MODE" = changed ] || [ "$MODE" = scripts ]; } && [ "$JOBS_EXPLICIT" -eq 0 ]; then
-  if [ "$MODE" = changed ] && [ "${#SCRIPTS[@]}" -gt 0 ] && [ "$PER_SCRIPT_TIMEOUT_SECS" -eq 0 ]; then
-    PROGRESS_GUARD=1
-  fi
   auto_admissible=0
   for s in "${SCRIPTS[@]}"; do
     script_allows_concurrency "$s" && auto_admissible=$((auto_admissible + 1))
@@ -3499,6 +3586,8 @@ if [ "$JOBS" -gt 1 ] && [ "$AUTO_CONCURRENCY" -eq 0 ]; then
     fi
   done
 fi
+
+refuse_local_sweep
 
 CPU_PASS_ACTIVE=1
 CPU_PASS_LOG_FD=8
@@ -3601,8 +3690,8 @@ if [ "$PER_SCRIPT_TIMEOUT_SECS" -gt 0 ]; then
   [ -r "$ROOT/bin/fm-timeout-lib.sh" ] || die "per-script timeout helper not found: bin/fm-timeout-lib.sh"
 fi
 if [ "$PROGRESS_GUARD" -eq 1 ]; then
-  [ -r "$ROOT/bin/fm-duration.py" ] || die "automatic --changed progress guard helper not found: bin/fm-duration.py"
-  command -v python3 >/dev/null 2>&1 || die "automatic --changed progress guard needs python3"
+  [ -r "$ROOT/bin/fm-duration.py" ] || die "progress guard helper not found: bin/fm-duration.py"
+  command -v python3 >/dev/null 2>&1 || die "progress guard needs python3"
 fi
 
 RUN_TMP=$(mktemp -d "${TMPDIR:-/tmp}/fm-test-run.XXXXXX")
@@ -3896,6 +3985,13 @@ run_script_bounded() {  # <script> <out> <stream> <id>
   if [ "$PER_SCRIPT_TIMEOUT_SECS" -gt 0 ] && [ "$rc" -eq 124 ]; then
     printf 'not ok - %s exceeded the per-script bound of %ss and was terminated\n' \
       "$script" "$script_seconds" >>"$out"
+    [ "$stream" -eq 1 ] && tail -1 "$out"
+  fi
+  if [ "$PROGRESS_GUARD" -eq 1 ] && [ "$rc" -eq 124 ]; then
+    # The guard's own no_progress line on stderr carries its verdict and snapshot;
+    # this line keeps the script and where it stalled in the script's own output.
+    printf 'not ok - %s exited 124 under the no-progress guard; last output line: %s\n' \
+      "$script" "$(awk 'NF { last = $0 } END { print (last == "" ? "<none>" : last) }' "$out")" >>"$out"
     [ "$stream" -eq 1 ] && tail -1 "$out"
   fi
   reap_script_leftovers "$script"

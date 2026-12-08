@@ -27,11 +27,10 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 fail() { printf 'not ok - %s\n' "$1" >&2; cleanup_all; exit 1; }
 pass() { printf 'ok - %s\n' "$1"; }
 
-command -v herdr >/dev/null 2>&1 || { echo "skip: herdr not found"; exit 0; }
-command -v jq >/dev/null 2>&1 || { echo "skip: jq not found (required by the herdr adapter)"; exit 0; }
-
 # shellcheck source=tests/herdr-test-safety.sh
 . "$ROOT/tests/herdr-test-safety.sh"
+REAL_HERDR=$(fm_test_herdr_bin 2>/dev/null) || { echo "skip: herdr not found"; exit 0; }
+command -v jq >/dev/null 2>&1 || { echo "skip: jq not found (required by the herdr adapter)"; exit 0; }
 
 # This suite runs against its own isolated lab session, so a Herdr pane
 # inherited from the terminal it was launched in must not follow spawn into it
@@ -74,7 +73,7 @@ if [ -z "$LIVE_WSID" ] || [ -z "$LIVE_TAB_ID" ] || [ -z "$LIVE_PANE_ID" ]; then
   fail "could not parse the startup workspace's ids from workspace create: $CREATE_OUT"
 fi
 
-LIVE_LABEL=$(herdr workspace list --session "$SESSION" 2>&1 | jq -r --arg id "$LIVE_WSID" '.result.workspaces[]? | select(.workspace_id == $id) | .label')
+LIVE_LABEL=$("$REAL_HERDR" workspace list --session "$SESSION" 2>&1 | jq -r --arg id "$LIVE_WSID" '.result.workspaces[]? | select(.workspace_id == $id) | .label')
 [ "$LIVE_LABEL" = firstmate ] || fail "the startup workspace label should be 'firstmate', got '$LIVE_LABEL' - repro setup is wrong"
 pass "repro setup: a pre-existing workspace labeled 'firstmate' collides with the primary home's own label"
 
@@ -83,7 +82,7 @@ pass "repro setup: a pre-existing workspace labeled 'firstmate' collides with th
 # "the pane object still exists").
 PANE_READY=false
 READY_SAMPLES=0
-for _ in $(seq 1 100); do
+while [ "$PANE_READY" != true ]; do
   PROCESS_INFO=$(fm_backend_herdr_cli "$SESSION" pane process-info --pane "$LIVE_PANE_ID" 2>/dev/null || true)
   if printf '%s' "$PROCESS_INFO" | jq -e '
     .result.process_info as $process
@@ -106,7 +105,7 @@ MARKER="$SCRATCH/heartbeat.log"
 fm_backend_herdr_cli "$SESSION" pane run "$LIVE_PANE_ID" \
   "sh -c 'while true; do date +%s >> $MARKER; sleep 1; done'" >/dev/null 2>&1 \
   || fail "could not start the live heartbeat process in the startup workspace's pane"
-sleep 2
+until [ -s "$MARKER" ]; do sleep 0.1; done
 [ -s "$MARKER" ] || fail "the live heartbeat process did not start writing its marker file"
 BEFORE_COUNT=$(wc -l < "$MARKER" | tr -d '[:space:]')
 pass "repro setup: a live long-running process is running in the startup workspace's single tab (label '1'), heartbeating to a marker file"
@@ -132,16 +131,20 @@ fi
 
 # --- 3. assert the live pane survived untouched -----------------------------
 
-if ! herdr pane get "$LIVE_PANE_ID" --session "$SESSION" >/dev/null 2>&1; then
+if ! "$REAL_HERDR" pane get "$LIVE_PANE_ID" --session "$SESSION" >/dev/null 2>&1; then
   fail "REGRESSION (2026-07-02 self-kill): the live startup-workspace pane was CLOSED by create_task"
 fi
-sleep 2
+# Wait for a new heartbeat while the heartbeat process lives.
+until [ "$(wc -l < "$MARKER" | tr -d '[:space:]')" -gt "$BEFORE_COUNT" ]; do
+  pgrep -f "$MARKER" >/dev/null 2>&1 || break
+  sleep 0.2
+done
 AFTER_COUNT=$(wc -l < "$MARKER" | tr -d '[:space:]')
 [ "$AFTER_COUNT" -gt "$BEFORE_COUNT" ] \
   || fail "REGRESSION: the live heartbeat process stopped writing after create_task ran - it was killed even though its pane object survived"
 pass "fixed: the live pane (and its live process) survived create_task untouched - the exact 2026-07-02 self-kill incident does not reproduce"
 
-LIVE_TABS_AFTER=$(herdr tab list --workspace "$LIVE_WSID" --session "$SESSION" 2>&1)
+LIVE_TABS_AFTER=$("$REAL_HERDR" tab list --workspace "$LIVE_WSID" --session "$SESSION" 2>&1)
 printf '%s' "$LIVE_TABS_AFTER" | jq -e --arg t "$LIVE_TAB_ID" '.result.tabs[] | select(.tab_id == $t)' >/dev/null 2>&1 \
   || fail "REGRESSION: the startup workspace's original live tab is gone from tab list"
 pass "fixed: the startup workspace's original live tab is still present in tab list after the spawn"
@@ -167,7 +170,7 @@ EOF
 [ -n "$HAPPY_PANE" ] || fail "happy-path create_task did not return a pane id"
 
 HAPPY_WSID=${HAPPY_CONTAINER#*:}
-HAPPY_TABS=$(herdr tab list --workspace "$HAPPY_WSID" --session "$SESSION" 2>&1)
+HAPPY_TABS=$("$REAL_HERDR" tab list --workspace "$HAPPY_WSID" --session "$SESSION" 2>&1)
 HAPPY_COUNT=$(printf '%s' "$HAPPY_TABS" | jq -r '.result.tabs? // [] | length')
 [ "$HAPPY_COUNT" = 1 ] || fail "happy path: expected exactly 1 tab (seeded default pruned) after the first real task tab, got $HAPPY_COUNT: $HAPPY_TABS"
 printf '%s' "$HAPPY_TABS" | jq -e --arg t "$HAPPY_SEEDED" '.result.tabs[] | select(.tab_id == $t)' >/dev/null 2>&1 \

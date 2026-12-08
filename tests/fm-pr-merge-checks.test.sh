@@ -357,8 +357,6 @@ test_allow_red_still_waives_only_the_current_failure() {
   jq -se 'any(.[]; .guard == "merge-checks-green" and .rule == "checks-green" and .task == "task-x1" and .decision == "bypass" and .override == true and .cleared_by == "allow-red")' "$case_dir/guard-events.jsonl" >/dev/null || fail "accepted red-check waiver was not attributed"
   jq -se '[.[] | select(.guard == "merge-checks-green" and .decision == "allow")] | length == 0' \
     "$case_dir/guard-events.jsonl" >/dev/null || fail "a waived red check was recorded as cleared by retry"
-  assert_equals 1 "$("$ROOT/bin/fm-guard-metrics.sh" --log "$case_dir/guard-events.jsonl" --guards merge-landing-tree-tested --json | jq '.guards[0].opportunities')" \
-    "superseded-allow-red-named: a waived merge must still be one landing-tree opportunity"
   pass "fm-pr-merge keeps --allow-red scoped to its named check beside a superseded failure"
 }
 
@@ -823,7 +821,7 @@ test_a_record_made_unreadable_before_the_merge_refuses_it() {
 # refuses - including on this attended case, where the record is absent and
 # there is no away authority to read at all.
 test_merge_refuses_when_the_away_record_cannot_be_locked() {
-  local case_dir rc holder_pid i lock
+  local case_dir rc holder_pid lock
   case_dir=$(make_case away-lock-unavailable)
   mkdir -p "$case_dir/wt"
   add_gh_mocks "$case_dir" 4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e
@@ -837,12 +835,7 @@ test_merge_refuses_when_the_away_record_cannot_be_locked() {
     fm_lock_release "$2"
   ' _ "$ROOT/bin/fm-wake-lib.sh" "$lock" "$case_dir/holder.ready" "$case_dir/release-holder" &
   holder_pid=$!
-  i=0
-  while [ "$i" -lt 100 ] && [ ! -s "$case_dir/holder.ready" ]; do
-    sleep 0.05
-    i=$((i + 1))
-  done
-  [ -s "$case_dir/holder.ready" ] \
+  fm_test_wait_until --while-alive "$holder_pid" -- test -s "$case_dir/holder.ready" \
     || { kill "$holder_pid" 2>/dev/null || true; fail "away-lock-unavailable: the fixture never took the record lock"; }
 
   export FM_TEST_AFK_CONTRACT_LOCK_TIMEOUT=1
@@ -934,8 +927,6 @@ test_red_and_unreported_checks_are_reported_together() {
     'red-and-unreported: the red check needs its own rule event'
   assert_equals 1 "$(count_guard_events "$case_dir/guard-events.jsonl" merge-required-reported deny)" \
     'red-and-unreported: the missing check needs its own rule event'
-  assert_equals 0 "$(count_guard_events "$case_dir/guard-events.jsonl" merge-landing-tree-tested deny)" \
-    'red-and-unreported: checks must not be mislabeled as an unsafe tree'
   assert_grep 'the pull request is a draft' "$case_dir/stderr" \
     "red-and-unreported: the draft condition was dropped"
   assert_grep "check 'lint' is not green" "$case_dir/stderr" \
@@ -1264,8 +1255,8 @@ test_partial_producer_read_retries_before_merging() {
   assert_logged_gh_merge "$case_dir" 112 example/repo --squash
   assert_no_grep 'these required checks have not reported' "$case_dir/stderr" \
     "a partial producer read was presented as a missing check"
-  [ "$(cat "$case_dir/github-runs-calls")" -eq 4 ] \
-    || fail "partial producer read was not retried exactly once (two producer and two tested-tree record reads)"
+  [ "$(cat "$case_dir/github-runs-calls")" -eq 2 ] \
+    || fail "partial producer read was not retried exactly once (two producer reads)"
   pass "fm-pr-merge retries an incomplete producer list before merging the verified head"
 }
 
@@ -1684,9 +1675,6 @@ test_guard_events_record_the_merge_decisions_without_changing_them() {
     run_pr_merge "$case_dir" task-x1 "$url" \
       > "$case_dir/stdout" 2> "$case_dir/stderr" \
     || fail "guard-events: the green merge should have proceeded: $(cat "$case_dir/stderr")"
-  jq -se '[.[] | select(.guard == "merge-landing-tree-tested" and .decision == "allow") | .rule] | sort == ["base-containment","base-read","base-tip-changed"]' "$case_dir/allowed-guard-events.jsonl" >/dev/null || fail "green merge did not record each landing-tree rule"
-  assert_equals 1 "$("$ROOT/bin/fm-guard-metrics.sh" --log "$case_dir/allowed-guard-events.jsonl" --guards merge-landing-tree-tested --json | jq '.guards[0].opportunities')" \
-    "guard-events: a green merge must be one merge-landing-tree-tested opportunity"
   assert_equals 1 "$(count_guard_events "$case_dir/allowed-guard-events.jsonl" merge-checks-green allow)" \
     "guard-events: a green merge must append one merge-checks-green allow"
   assert_equals 1 "$(count_guard_events "$case_dir/allowed-guard-events.jsonl" merge-required-reported allow)" \
@@ -1695,7 +1683,7 @@ test_guard_events_record_the_merge_decisions_without_changing_them() {
     "guard-events: a green merge must append one merge-held-task allow"
   assert_equals 0 "$(count_guard_events "$case_dir/allowed-guard-events.jsonl" merge-auto-not-armed allow)" \
     "guard-events: a merge without --auto must not record a pass for the --auto rule it never ran"
-  assert_equals retry "$("$JQ_BIN" -sr '[.[] | select(.guard == "merge-landing-tree-tested" and .decision == "allow")][0].cleared_by' \
+  assert_equals retry "$("$JQ_BIN" -sr '[.[] | select(.guard == "merge-checks-green" and .decision == "allow")][0].cleared_by' \
     "$case_dir/allowed-guard-events.jsonl")" \
     "guard-events: the allow did not record cleared-by retry"
 
@@ -1747,188 +1735,59 @@ test_github_review_required_refuses() {
   pass "fm-pr-merge refuses a PR whose reviewDecision is REVIEW_REQUIRED"
 }
 
-# Recorded 2026-10-28, PRs 287 and 188: both passed CI on a merge built on main
-# f41e945be7030bad8c65ff16e223256917d1a318, and 188 merged onto
-# b34192a213f406add8809a34224315cdc9073798, a main that already held 287, so the
-# combined tree was never checked and every later PR went red. The fixture keeps
-# that shape, and the view's baseRefOid stays at the older base, the way GitHub
-# leaves it when the base moves after the last head push.
-test_a_head_that_lacks_the_live_base_tip_refuses_naming_both_bases() {
-  local case_dir rc head built_on tip=b34192a213f406add8809a34224315cdc9073798
+# Owner decision D37 (2026-12-06): the head need not contain the base tip.
+# The fixture is a PR GitHub reports behind main (mergeStateStatus BEHIND),
+# green at its exact head with a recorded PASS, and conflict-free, so it
+# merges; main's own CI owns the combined tree.
+test_a_behind_base_green_passed_conflict_free_head_merges() {
+  local case_dir head
   head=6666666666666666666666666666666666666666
-  case_dir=$(make_case github-head-lacks-tip)
+  case_dir=$(make_case github-head-behind-base)
   add_gh_mocks "$case_dir" "$head"
-  built_on=$(cat "$case_dir/github-base")
-  write_github_compare "$case_dir" "$tip" "$built_on" 3
+  "$JQ_BIN" -c '.mergeStateStatus = "BEHIND"' "$case_dir/github-view.json" > "$case_dir/view.tmp"
+  mv "$case_dir/view.tmp" "$case_dir/github-view.json"
 
-  rc=0
   FM_GUARD_EVENT_LOG="$case_dir/guard-events.jsonl" \
     run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/188 \
-      > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
-
-  expect_code 1 "$rc" "head-lacks-tip: a head without the live base tip must refuse"
-  assert_grep "head $head lacks the current tip $tip of base branch main (3 commits behind): it was built on main at $built_on, so no check ran on the tree this merge would land" \
-    "$case_dir/stderr" \
-    "head-lacks-tip: the refusal did not name the head, the live tip it lacks, and the base it was built on"
-  assert_grep "Update the branch so its head contains main at $tip" "$case_dir/stderr" \
-    "head-lacks-tip: the refusal did not say the branch must be updated"
-  assert_grep 'no waiver applies' "$case_dir/stderr" \
-    "head-lacks-tip: the refusal did not say that no waiver applies"
-  assert_equals 1 "$(grep -c '/compare/' "$case_dir/gh.log")" \
-    "head-lacks-tip: a definite refusal was retried"
-  assert_equals 1 "$(count_guard_events "$case_dir/guard-events.jsonl" merge-landing-tree-tested deny)" \
-    "head-lacks-tip: the refusal did not record one merge-landing-tree-tested deny"
-  assert_guard_rule "$case_dir/guard-events.jsonl" merge-landing-tree-tested deny base-containment task-x1
-  assert_no_grep 'pr merge' "$case_dir/gh.log" \
-    "head-lacks-tip: gh pr merge ran on a tree no check ran on"
-  pass "fm-pr-merge refuses a head that lacks the live base tip, naming both bases"
-}
-
-test_a_head_that_contains_the_live_base_tip_merges_with_no_extra_step() {
-  local case_dir head tip
-  head=7777777777777777777777777777777777777777
-  case_dir=$(make_case github-head-contains-tip)
-  add_gh_mocks "$case_dir" "$head"
-  tip=$(cat "$case_dir/github-base")
-
-  run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/188 \
-    > "$case_dir/stdout" 2> "$case_dir/stderr" \
-    || fail "head-contains-tip: a head that contains the live base tip must merge"$'\n'"$(cat "$case_dir/stderr")"
-  assert_grep "green at head $head, which contains the current main tip $tip" "$case_dir/stderr" \
-    "head-contains-tip: the verified line did not name the live tip the head contains"
-  assert_equals 2 "$(grep -c "api repos/example/repo/compare/main\.\.\.$head" "$case_dir/gh.log")" \
-    "head-contains-tip: the tip was not read at verify and again before the merge"
+      > "$case_dir/stdout" 2> "$case_dir/stderr" \
+    || fail "head-behind-base: a green, PASSed, conflict-free head behind main must merge"$'\n'"$(cat "$case_dir/stderr")"
   assert_logged_gh_merge "$case_dir" 188 example/repo --squash
-  pass "fm-pr-merge merges a head that contains the live base tip with no extra step"
+  assert_grep "verified: https://github.com/example/repo/pull/188 is open and mergeable, with every unwaived required check reported and every unwaived check green at head $head" \
+    "$case_dir/stderr" "head-behind-base: the verified line did not name the exact head"
+  assert_equals 0 "$("$JQ_BIN" -s '[.[] | select(.decision == "deny")] | length' "$case_dir/guard-events.jsonl")" \
+    "head-behind-base: a merge rule recorded a deny for a head that merged"
+  pass "fm-pr-merge merges a green, PASSed, conflict-free head that is behind the base tip"
 }
 
-# A reopen creates a new pull_request run after the base moved, yet PR 254's new
-# run still tested the old merge, and a re-run keeps it too. So fresh green runs
-# prove nothing about the landed tree, and no waiver or override reaches it.
-test_fresh_green_runs_and_waivers_do_not_pass_a_head_that_lacks_the_tip() {
-  local case_dir rc head built_on tip=b34192a213f406add8809a34224315cdc9073798
-  head=8888888888888888888888888888888888888888
-  case_dir=$(make_case github-reopen-lacks-tip)
+# The control for the case above: the same behind-base head, but GitHub
+# reports it conflicting, so it is refused and nothing reaches the forge.
+test_a_behind_base_conflicting_head_refuses() {
+  local case_dir rc head
+  head=6767676767676767676767676767676767676767
+  case_dir=$(make_case github-head-behind-base-conflicting)
   add_gh_mocks "$case_dir" "$head"
-  built_on=$(cat "$case_dir/github-base")
-  write_github_rollup_json "$case_dir" "$head" \
-    "$(check_run 'Lint 1' COMPLETED SUCCESS 2026-10-28T17:17:05Z)" \
-    "$(check_run 'Test coverage guard' COMPLETED SUCCESS 2026-10-28T17:17:05Z)"
-  write_github_compare "$case_dir" "$tip" "$built_on" 1
-
-  rc=0
-  run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/188 \
-    --attended-override --allow-red 'Lint 1' --allow-missing 'Lint 1' \
-    > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
-
-  expect_code 1 "$rc" "reopen-lacks-tip: fresh green runs on a head without the tip must refuse"
-  assert_grep "head $head lacks the current tip $tip of base branch main" "$case_dir/stderr" \
-    "reopen-lacks-tip: fresh runs or a waiver passed a head that lacks the tip"
-  assert_no_grep 'pr merge' "$case_dir/gh.log" \
-    "reopen-lacks-tip: gh pr merge ran on a tree no check ran on"
-  pass "fm-pr-merge refuses a head that lacks the tip however fresh its green runs, with no waiver"
-}
-
-# --match-head-commit binds only the head, so the tip read again just before the
-# merge has to be the tip the verify read saw.
-test_a_base_tip_that_moves_before_the_merge_refuses() {
-  local case_dir rc head verified moved=3333333333333333333333333333333333333333
-  head=1212121212121212121212121212121212121212
-  case_dir=$(make_case github-tip-moves)
-  add_gh_mocks "$case_dir" "$head"
-  verified=$(cat "$case_dir/github-base")
-  write_github_compare "$case_dir" "$verified" "$verified" 0 1
-  write_github_compare "$case_dir" "$moved" "$verified" 1
-
-  rc=0
-  FM_GUARD_EVENT_LOG="$case_dir/guard-events.jsonl" \
-    run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/188 \
-      > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
-
-  expect_code 1 "$rc" "tip-moves: a base tip that moved before the merge must refuse"
-  assert_grep "base branch main is at $moved, not the tip $verified that head $head was verified to contain" \
-    "$case_dir/stderr" \
-    "tip-moves: the refusal did not name the verified and the moved tip"
-  assert_equals 1 "$(count_guard_events "$case_dir/guard-events.jsonl" merge-landing-tree-tested deny)" \
-    "tip-moves: the moved tip did not record one merge-landing-tree-tested deny"
-  assert_guard_rule "$case_dir/guard-events.jsonl" merge-landing-tree-tested deny base-tip-changed task-x1
-  assert_equals 0 "$(count_guard_events "$case_dir/guard-events.jsonl" merge-landing-tree-tested allow)" \
-    "tip-moves: an allow was recorded for a merge the moved tip refused"
-  assert_no_grep 'pr merge' "$case_dir/gh.log" \
-    "tip-moves: gh pr merge ran after the base tip moved"
-  pass "fm-pr-merge refuses when the base tip moves between the verify read and the merge"
-}
-
-test_a_base_tip_that_cannot_be_re_read_before_the_merge_refuses() {
-  local case_dir rc head verified
-  head=1414141414141414141414141414141414141414
-  case_dir=$(make_case github-tip-reread-unreadable)
-  add_gh_mocks "$case_dir" "$head"
-  verified=$(cat "$case_dir/github-base")
-  write_github_compare "$case_dir" "$verified" "$verified" 0 1
-  printf '%s\n' '{"message":"Not Found"}' > "$case_dir/compare-responses/final"
-
-  rc=0
-  FM_GUARD_EVENT_LOG="$case_dir/guard-events.jsonl" \
-    run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/188 \
-      > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
-
-  expect_code 1 "$rc" "tip-reread-unreadable: a tip that cannot be re-read before the merge must refuse"
-  assert_grep 'the tip of base branch main could not be re-read immediately before the merge' \
-    "$case_dir/stderr" \
-    "tip-reread-unreadable: the failed re-read was not reported"
-  assert_equals 1 "$(count_guard_events "$case_dir/guard-events.jsonl" merge-landing-tree-tested deny)" \
-    "tip-reread-unreadable: the failed re-read did not record one merge-landing-tree-tested deny"
-  assert_guard_rule "$case_dir/guard-events.jsonl" merge-landing-tree-tested deny base-read task-x1
-  assert_equals false "$("$JQ_BIN" -s '[.[] | select(.guard == "merge-landing-tree-tested" and .decision == "deny")][0].source_ok' \
-    "$case_dir/guard-events.jsonl")" \
-    "tip-reread-unreadable: the deny did not record an unreadable source"
-  assert_equals 0 "$(count_guard_events "$case_dir/guard-events.jsonl" merge-landing-tree-tested allow)" \
-    "tip-reread-unreadable: an allow was recorded for a merge the failed re-read refused"
-  assert_no_grep 'pr merge' "$case_dir/gh.log" \
-    "tip-reread-unreadable: gh pr merge ran without a re-read base tip"
-  pass "fm-pr-merge refuses and records a deny when the base tip cannot be re-read before the merge"
-}
-
-# Waiting cannot change a tree, so a head that lacks the tip is refused at once
-# even beside a required check that has not reported yet, which alone retries.
-test_a_head_that_lacks_the_tip_beside_an_unreported_check_is_not_retried() {
-  local case_dir rc head built_on tip=b34192a213f406add8809a34224315cdc9073798
-  head=1515151515151515151515151515151515151515
-  case_dir=$(make_case github-lacks-tip-unreported)
-  add_gh_mocks "$case_dir" "$head"
-  write_github_required "$case_dir" classic:coverage
-  built_on=$(cat "$case_dir/github-base")
-  write_github_compare "$case_dir" "$tip" "$built_on" 2
+  "$JQ_BIN" -c '.mergeable = "CONFLICTING" | .mergeStateStatus = "DIRTY"' "$case_dir/github-view.json" > "$case_dir/view.tmp"
+  mv "$case_dir/view.tmp" "$case_dir/github-view.json"
 
   rc=0
   run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/188 \
     > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
 
-  expect_code 1 "$rc" "lacks-tip-unreported: a head without the tip must refuse"
-  assert_grep "head $head lacks the current tip $tip of base branch main" "$case_dir/stderr" \
-    "lacks-tip-unreported: the refusal did not name the missing tip"
-  assert_grep "required check 'coverage' has not reported" "$case_dir/stderr" \
-    "lacks-tip-unreported: the unreported required check was not reported"
-  assert_equals 1 "$(grep -c '/compare/' "$case_dir/gh.log")" \
-    "lacks-tip-unreported: a head that lacks the tip was retried as transient"
+  expect_code 1 "$rc" "head-behind-base-conflicting: a conflicting head must refuse"
+  assert_grep 'mergeable is "CONFLICTING", not MERGEABLE' "$case_dir/stderr" \
+    "head-behind-base-conflicting: the refusal did not name the conflict"
   assert_no_grep 'pr merge' "$case_dir/gh.log" \
-    "lacks-tip-unreported: gh pr merge ran on a tree no check ran on"
-  pass "fm-pr-merge refuses a head that lacks the tip at once, even beside an unreported check"
+    "head-behind-base-conflicting: gh pr merge ran on a conflicting pull request"
+  pass "fm-pr-merge refuses a conflicting head behind the base tip"
 }
 
-# A merge queue builds its merge group on its own tip and runs the required
-# checks on that combined tree before anything lands, so an attended --auto
-# merge into a base with one recognised merge_queue rule and a required check
-# skips only the tip containment. The green-check reads still apply on that path.
-test_a_head_entering_the_base_merge_queue_skips_only_the_tip_containment() {
-  local case_dir rc head built_on tip=b34192a213f406add8809a34224315cdc9073798
+# An attended --auto merge into a base whose rules name one recognised
+# merge_queue rule enters the queue; the green-check reads still apply there.
+test_a_head_entering_the_base_merge_queue_keeps_the_check_reads() {
+  local case_dir rc head
   head=1616161616161616161616161616161616161616
   case_dir=$(make_case github-queue-enters)
   add_gh_mocks "$case_dir" "$head"
-  write_github_required "$case_dir" classic:ci
-  built_on=$(cat "$case_dir/github-base")
-  write_github_compare "$case_dir" "$tip" "$built_on" 3
   printf 'merge_method=SQUASH\n' > "$case_dir/github-rules"
   write_github_outcome "$case_dir" OPEN false true main
 
@@ -1938,19 +1797,13 @@ test_a_head_entering_the_base_merge_queue_skips_only_the_tip_containment() {
     > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
 
   expect_code 0 "$rc" "queue-enters: an --auto merge into the base's merge queue must proceed"$'\n'"$(cat "$case_dir/stderr")"
-  assert_grep "green at head $head, which enters the merge queue of base branch main" "$case_dir/stderr" \
-    "queue-enters: the verified line did not say the merge enters the queue"
-  assert_no_grep '/compare/' "$case_dir/gh.log" \
-    "queue-enters: the tip containment was read for a merge the queue checks itself"
   assert_logged_gh_merge "$case_dir" 188 example/repo --auto --squash
   assert_grep 'verified: https://github.com/example/repo/pull/188 is queued' "$case_dir/stdout" \
     "queue-enters: the queued outcome was not reported"
 
   case_dir=$(make_case github-queue-enters-red)
   add_gh_mocks "$case_dir" "$head"
-  write_github_required "$case_dir" classic:ci
   write_github_red_json "$case_dir" "$head" lint
-  write_github_compare "$case_dir" "$tip" "$built_on" 3
   printf 'merge_method=SQUASH\n' > "$case_dir/github-rules"
 
   rc=0
@@ -1963,180 +1816,12 @@ test_a_head_entering_the_base_merge_queue_skips_only_the_tip_containment() {
     "queue-enters-red: the queue path skipped the green-check reads"
   assert_no_grep 'pr merge' "$case_dir/gh.log" \
     "queue-enters-red: gh pr merge ran with a red check"
-  pass "fm-pr-merge skips only the tip containment for an --auto merge into the base's merge queue"
-}
-
-# Each case below lacks proof that the merge enters a merge queue that checks
-# the combined tree, so the head still has to contain the live tip.
-test_a_head_that_lacks_the_tip_without_a_proven_queue_merge_refuses() {
-  local case_dir rc head built_on scenario tip=b34192a213f406add8809a34224315cdc9073798
-  head=1717171717171717171717171717171717171717
-  for scenario in direct-merge-into-queue auto-without-queue auto-queue-without-required; do
-    case_dir=$(make_case "github-lacks-tip-$scenario")
-    add_gh_mocks "$case_dir" "$head"
-    built_on=$(cat "$case_dir/github-base")
-    write_github_compare "$case_dir" "$tip" "$built_on" 3
-    case "$scenario" in
-      direct-merge-into-queue)
-        printf 'merge_method=SQUASH\n' > "$case_dir/github-rules"
-        set -- -- --squash
-        ;;
-      auto-without-queue)
-        set -- --attended-override -- --auto --squash
-        ;;
-      auto-queue-without-required)
-        printf 'merge_method=SQUASH\n' > "$case_dir/github-rules"
-        set -- --attended-override -- --auto --squash
-        ;;
-    esac
-
-    rc=0
-    run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/188 "$@" \
-      > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
-
-    expect_code 1 "$rc" "$scenario: a head that lacks the tip must refuse without a proven queue merge"
-    assert_grep "head $head lacks the current tip $tip of base branch main" "$case_dir/stderr" \
-      "$scenario: the tip containment was skipped without a proven queue merge"
-    assert_no_grep 'pr merge' "$case_dir/gh.log" \
-      "$scenario: gh pr merge ran on a tree no check ran on"
-  done
-  pass "fm-pr-merge keeps the tip containment for a direct merge, no queue, or a queue with no required check"
-}
-
-# Whether an --auto merge enters the queue decides whether the head must contain
-# the tip at all, so a queue rule or required set that cannot be read is an
-# unreadable source: retried within the bound, and if it stays unreadable,
-# refused as unreadable, never as a head that lacks the tip.
-test_an_unreadable_queue_proof_is_retried_not_judged_lacking_the_tip() {
-  local case_dir rc head built_on scenario tip=b34192a213f406add8809a34224315cdc9073798
-  head=2323232323232323232323232323232323232323
-  for scenario in queue-rules-fail-once required-rules-fail-once queue-rules-fail-always; do
-    case_dir=$(make_case "github-unreadable-queue-proof-$scenario")
-    add_gh_mocks "$case_dir" "$head"
-    write_github_required "$case_dir" classic:ci
-    built_on=$(cat "$case_dir/github-base")
-    write_github_compare "$case_dir" "$tip" "$built_on" 3
-    printf 'merge_method=SQUASH\n' > "$case_dir/github-rules"
-    write_github_outcome "$case_dir" OPEN false true main
-    case "$scenario" in
-      queue-rules-fail-once)
-        : > "$case_dir/github-rules-fail"
-        : > "$case_dir/github-rules-fail.once"
-        ;;
-      required-rules-fail-once)
-        printf 'gh: Server Error (HTTP 502)\n' > "$case_dir/github-required-rules-fail"
-        : > "$case_dir/github-required-rules-fail.once"
-        ;;
-      queue-rules-fail-always)
-        : > "$case_dir/github-rules-fail"
-        ;;
-    esac
-
-    rc=0
-    run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/188 \
-      --attended-override -- --auto --squash \
-      > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
-
-    assert_no_grep "lacks the current tip" "$case_dir/stderr" \
-      "$scenario: an unreadable queue proof was judged as a head that lacks the tip"
-    assert_no_grep 'Update the branch so its head contains' "$case_dir/stderr" \
-      "$scenario: an unreadable queue proof was told to update the branch"
-    assert_no_grep '/compare/' "$case_dir/gh.log" \
-      "$scenario: the tip containment was read while the queue proof was unknown"
-    case "$scenario" in
-      queue-rules-fail-always)
-        expect_code 1 "$rc" "$scenario: a queue proof that stays unreadable must refuse"
-        assert_grep "whether this --auto merge enters the merge queue of base branch main, and so whether head $head must contain its tip, could not be read" \
-          "$case_dir/stderr" "$scenario: the refusal did not name the unreadable queue proof"
-        assert_no_grep 'pr merge' "$case_dir/gh.log" \
-          "$scenario: gh pr merge ran with an unreadable queue proof"
-        ;;
-      *)
-        expect_code 0 "$rc" "$scenario: one failed read must be retried into the queue merge"$'\n'"$(cat "$case_dir/stderr")"
-        assert_logged_gh_merge "$case_dir" 188 example/repo --auto --squash
-        assert_grep 'verified: https://github.com/example/repo/pull/188 is queued' "$case_dir/stdout" \
-          "$scenario: the queued outcome was not reported"
-        ;;
-    esac
-  done
-  pass "fm-pr-merge retries an unreadable queue proof instead of judging the head to lack the tip"
-}
-
-# When verify relied on the queue, a queue read that fails immediately before
-# the merge leaves it unknown whether the head must contain the tip, so the run
-# refuses as an unreadable re-read, never as a tip that moved.
-test_a_queue_proof_unreadable_before_the_merge_refuses_as_unreadable() {
-  local case_dir rc head built_on tip=b34192a213f406add8809a34224315cdc9073798
-  head=2424242424242424242424242424242424242424
-  case_dir=$(make_case github-queue-proof-unreadable-before-merge)
-  add_gh_mocks "$case_dir" "$head"
-  write_github_required "$case_dir" classic:ci
-  built_on=$(cat "$case_dir/github-base")
-  write_github_compare "$case_dir" "$tip" "$built_on" 3
-  printf 'merge_method=SQUASH\n' > "$case_dir/github-rules"
-  printf '2\n' > "$case_dir/github-rules-fail-from"
-
-  rc=0
-  FM_GUARD_EVENT_LOG="$case_dir/guard-events.jsonl" \
-    run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/188 \
-    --attended-override -- --auto --squash \
-    > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
-
-  expect_code 1 "$rc" "queue-proof-unreadable-before-merge: an unreadable queue re-read must refuse"
-  assert_grep 'whether this --auto merge enters the merge queue of base branch main could not be re-read immediately before the merge; re-run this merge' \
-    "$case_dir/stderr" "queue-proof-unreadable-before-merge: the refusal did not name the unreadable re-read"
-  assert_no_grep "that head $head was verified to contain" "$case_dir/stderr" \
-    "queue-proof-unreadable-before-merge: an unreadable re-read was reported as a moved tip"
-  assert_no_grep 'pr merge' "$case_dir/gh.log" \
-    "queue-proof-unreadable-before-merge: gh pr merge ran with an unreadable queue re-read"
-  assert_equals 1 "$(count_guard_events "$case_dir/guard-events.jsonl" merge-landing-tree-tested deny)" \
-    "queue-proof-unreadable-before-merge: the refusal did not record one merge-landing-tree-tested deny"
-  assert_guard_rule "$case_dir/guard-events.jsonl" merge-landing-tree-tested deny base-read task-x1
-  assert_equals false "$("$JQ_BIN" -s '[.[] | select(.guard == "merge-landing-tree-tested" and .decision == "deny")][0].source_ok' \
-    "$case_dir/guard-events.jsonl")" \
-    "queue-proof-unreadable-before-merge: the deny recorded a readable source"
-  pass "fm-pr-merge refuses a queue proof unreadable before the merge as unreadable, not as a moved tip"
-}
-
-# When verify relied on the queue, no tip was recorded, so a re-read that finds
-# no queue rule any more has no verified tip to compare with. It refuses the
-# same way an unreadable re-read does, never as a tip that moved.
-test_a_queue_gone_before_the_merge_with_no_verified_tip_refuses_as_unreadable() {
-  local case_dir rc head built_on tip=b34192a213f406add8809a34224315cdc9073798
-  head=2525252525252525252525252525252525252525
-  case_dir=$(make_case github-queue-gone-before-merge)
-  add_gh_mocks "$case_dir" "$head"
-  write_github_required "$case_dir" classic:ci
-  built_on=$(cat "$case_dir/github-base")
-  write_github_compare "$case_dir" "$tip" "$built_on" 3
-  printf 'merge_method=SQUASH\n' > "$case_dir/github-rules"
-  printf '2\n' > "$case_dir/github-rules-empty-from"
-
-  rc=0
-  FM_GUARD_EVENT_LOG="$case_dir/guard-events.jsonl" \
-    run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/188 \
-    --attended-override -- --auto --squash \
-    > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
-
-  expect_code 1 "$rc" "queue-gone-before-merge: a queue that vanished with no verified tip must refuse"
-  assert_grep 'whether this --auto merge enters the merge queue of base branch main could not be re-read immediately before the merge; re-run this merge' \
-    "$case_dir/stderr" "queue-gone-before-merge: the refusal did not name the unreadable re-read"
-  assert_no_grep "that head $head was verified to contain" "$case_dir/stderr" \
-    "queue-gone-before-merge: the refusal was reported as a moved tip"
-  assert_no_grep 'pr merge' "$case_dir/gh.log" \
-    "queue-gone-before-merge: gh pr merge ran with no verified tip"
-  assert_equals 1 "$(count_guard_events "$case_dir/guard-events.jsonl" merge-landing-tree-tested deny)" \
-    "queue-gone-before-merge: the refusal did not record one merge-landing-tree-tested deny"
-  assert_guard_rule "$case_dir/guard-events.jsonl" merge-landing-tree-tested deny base-read task-x1
-  assert_equals false "$("$JQ_BIN" -s '[.[] | select(.guard == "merge-landing-tree-tested" and .decision == "deny")][0].source_ok' \
-    "$case_dir/guard-events.jsonl")" \
-    "queue-gone-before-merge: the deny recorded a readable source"
-  pass "fm-pr-merge refuses a queue gone before the merge, with no verified tip, as unreadable"
+  pass "fm-pr-merge sends an --auto merge into the base's merge queue and keeps its check reads"
 }
 
 # Off a proven merge queue, --auto merges at once only in a state where gh
 # merges at once; in any other state GitHub would arm auto-merge, which lands
-# later on whatever the base tip is then.
+# later, outside this run's hold, away-authority and outcome checks.
 test_off_queue_auto_merges_only_where_github_merges_at_once() {
   local case_dir rc head state
   head=1818181818181818181818181818181818181818
@@ -2181,8 +1866,6 @@ test_off_queue_auto_merges_only_where_github_merges_at_once() {
     assert_equals 1 "$(count_guard_events "$case_dir/guard-events.jsonl" merge-auto-not-armed deny)" \
       "off-queue-auto-$state: the refusal did not record one merge-auto-not-armed deny"
     assert_guard_rule "$case_dir/guard-events.jsonl" merge-auto-not-armed deny auto-not-armed task-x1
-    assert_equals 0 "$(count_guard_events "$case_dir/guard-events.jsonl" merge-landing-tree-tested allow)" \
-      "off-queue-auto-$state: an allow was recorded for a refused merge"
   done
   pass "fm-pr-merge lets off-queue --auto run only where GitHub merges at once"
 }
@@ -2277,33 +1960,6 @@ test_off_queue_auto_whose_merge_command_failed_is_disarmed_or_reported_loudly() 
   pass "fm-pr-merge disarms an off-queue --auto request whose merge command failed, or reports it loudly"
 }
 
-# Waiting cannot change a tree, so a head that lacks the tip is refused at once
-# even when another source could not be read, and the refusal still names it.
-test_a_head_that_lacks_the_tip_beside_an_unreadable_source_is_not_retried() {
-  local case_dir rc head built_on tip=b34192a213f406add8809a34224315cdc9073798
-  head=2222222222222222222222222222222222222222
-  case_dir=$(make_case github-lacks-tip-unreadable-source)
-  add_gh_mocks "$case_dir" "$head"
-  printf 'gh: Not Found (HTTP 404)\n' > "$case_dir/github-branch-fail"
-  built_on=$(cat "$case_dir/github-base")
-  write_github_compare "$case_dir" "$tip" "$built_on" 2
-
-  rc=0
-  run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/188 \
-    > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
-
-  expect_code 1 "$rc" "lacks-tip-unreadable-source: a head without the tip must refuse"
-  assert_grep "head $head lacks the current tip $tip of base branch main" "$case_dir/stderr" \
-    "lacks-tip-unreadable-source: the refusal did not name the missing tip"
-  assert_grep 'could not be read, so a required check that has not reported cannot be ruled out' \
-    "$case_dir/stderr" "lacks-tip-unreadable-source: the refusal dropped the unreadable source"
-  assert_equals 1 "$(grep -c '/compare/' "$case_dir/gh.log")" \
-    "lacks-tip-unreadable-source: a head that lacks the tip was retried as transient"
-  assert_no_grep 'pr merge' "$case_dir/gh.log" \
-    "lacks-tip-unreadable-source: gh pr merge ran on a tree no check ran on"
-  pass "fm-pr-merge refuses a head that lacks the tip at once, even beside an unreadable source"
-}
-
 # A proven queue keeps its path: its --auto request is neither held to the
 # merge-at-once states nor disarmed, because the queue checks the combined tree.
 test_queue_auto_is_neither_held_to_merge_at_once_states_nor_disarmed() {
@@ -2331,296 +1987,7 @@ test_queue_auto_is_neither_held_to_merge_at_once_states_nor_disarmed() {
   pass "fm-pr-merge keeps the queue path's --auto unchanged"
 }
 
-test_an_unreadable_base_comparison_refuses() {
-  local case_dir rc head
-  head=1313131313131313131313131313131313131313
-  case_dir=$(make_case github-compare-unreadable)
-  add_gh_mocks "$case_dir" "$head"
-  mkdir -p "$case_dir/compare-responses"
-  printf '%s\n' '{"message":"Not Found"}' > "$case_dir/compare-responses/final"
-
-  rc=0
-  run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/188 \
-    > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
-
-  expect_code 1 "$rc" "compare-unreadable: an unreadable base comparison must refuse"
-  assert_grep "whether head $head contains the current tip of base branch main could not be read" \
-    "$case_dir/stderr" \
-    "compare-unreadable: the unreadable comparison was not reported"
-  assert_no_grep 'pr merge' "$case_dir/gh.log" \
-    "compare-unreadable: gh pr merge ran without proof that the head contains the tip"
-  pass "fm-pr-merge refuses when whether the head contains the base tip cannot be read"
-}
-
-# The record reads finish before the final tip read: after the last compare
-# read nothing reads Actions or check runs, and one invocation reads the
-# records once. Args: case_dir label
-assert_final_read_is_offline() {
-  local last
-  last=$(grep -n '/compare/' "$1/gh.log" | tail -1 | cut -d: -f1)
-  [ -n "$last" ] || fail "$2: the final tip read never happened"
-  if tail -n +"$((last + 1))" "$1/gh.log" | grep -qE 'actions/|check-runs'; then
-    fail "$2: Actions evidence was read after the final tip read"
-  fi
-  assert_equals 1 "$(grep -c '/artifacts' "$1/gh.log")" "$2: verified records were not reused within one invocation"
-}
-
-test_stacked_train_lands_without_new_head() {
-  local case_dir head method
-  for method in --squash --merge; do
-    case_dir=$(make_case "tested-train-${method#--}")
-    make_tested_train "$case_dir"
-    head=$(cat "$case_dir/github-head")
-    FM_GUARD_EVENT_LOG="$case_dir/guard-events.jsonl" run_required_case "$case_dir" 188 "$method"
-    expect_code 0 "$RC" "stacked train should land its already tested tree: $(cat "$case_dir/stderr")"
-    assert_guard_rule "$case_dir/guard-events.jsonl" merge-landing-tree-tested allow tested-tree task-x1
-    assert_equals 0 "$("$JQ_BIN" -s '[.[] | select(.rule == "base-tip-changed")] | length' "$case_dir/guard-events.jsonl")" \
-      'a stacked train must record the tested-tree rule, not the tip rule it never ran'
-    assert_logged_gh_merge "$case_dir" 188 example/repo "$method"
-    assert_equals "$head" "$(git -C "$case_dir/wt" rev-parse HEAD)" 'stacked train must not rebuild its head'
-    assert_final_read_is_offline "$case_dir" "stacked train $method"
-    pass "stacked train $method accepts identical tested landing tree without a new head"
-  done
-}
-
-test_equivalent_tree_after_last_tip_move_still_lands() {
-  local case_dir repo head base tip
-  case_dir=$(make_case tested-tree-equivalent-move)
-  make_tested_train "$case_dir"
-  repo=$case_dir/wt
-  head=$(cat "$case_dir/github-head")
-  base=$(git -C "$repo" rev-parse "$head~2")
-  tip=$(jq -r .base_commit.sha "$case_dir/compare-responses/final")
-  cp "$case_dir/compare-responses/final" "$case_dir/compare-responses/1"
-  git -C "$repo" checkout -q --detach "$tip"
-  git -C "$repo" commit -q --allow-empty -m 'move tip without changing tree'
-  tip=$(git -C "$repo" rev-parse HEAD)
-  git -C "$repo" checkout -q --detach "$head"
-  write_github_compare "$case_dir" "$tip" "$base" 2
-  run_required_case "$case_dir" 188
-  expect_code 0 "$RC" "last-read equivalent tree should merge: $(cat "$case_dir/stderr")"
-  assert_logged_gh_merge "$case_dir" 188 example/repo --squash
-  assert_final_read_is_offline "$case_dir" 'equivalent tip move'
-  pass 'last tip read recomputes and accepts a still-identical tested tree'
-}
-
-# A check run that appears while verify retries must be proven too, so a
-# verdict kept for the head is reused only for the same check runs.
-test_tested_tree_rechecks_a_check_run_added_during_retry() {
-  local case_dir head tip
-  case_dir=$(make_case tested-tree-run-added-on-retry)
-  make_tested_train "$case_dir"
-  head=$(cat "$case_dir/github-head")
-  tip=$(jq -r .base_commit.sha "$case_dir/compare-responses/final")
-  cp "$case_dir/github-runs.json" "$case_dir/github-runs-first.json"
-  jq '.total_count = 2 | .check_runs += [(.check_runs[0] | .id = 8 | .name = "other" | .details_url = "https://github.com/example/repo/actions/runs/13/job/8")]' \
-    "$case_dir/github-runs-first.json" > "$case_dir/github-runs.json"
-  printf '{"id":8,"run_id":13,"run_attempt":1,"name":"other","check_run_url":"https://api.github.com/repos/example/repo/check-runs/8"}\n' > "$case_dir/job-8.json"
-  printf '{"id":13,"run_attempt":1,"event":"pull_request","head_sha":"%s"}\n' "$head" > "$case_dir/run-13.json"
-  printf '{"total_count":0,"artifacts":[]}\n' > "$case_dir/artifacts-13.json"
-  printf 'UNKNOWN\nMERGEABLE\n' > "$case_dir/mergeable-sequence"
-  FM_TEST_GH_MERGEABLE_SEQUENCE="$case_dir/mergeable-sequence" run_required_case "$case_dir" 188
-  expect_code 1 "$RC" "a check run added during the retry must not reuse the earlier verdict: $(cat "$case_dir/stderr")"
-  assert_grep "head $head lacks the current tip $tip" "$case_dir/stderr" 'the added check run must fall back to the ancestry rule'
-  assert_equals 2 "$(cat "$case_dir/rollup-calls")" 'verify did not run a second attempt'
-  assert_equals 2 "$(cat "$case_dir/github-runs-calls")" 'each verify attempt must list the check runs once'
-  assert_grep 'actions/runs/13/artifacts' "$case_dir/gh.log" 'the added check run was never checked for a record'
-  assert_no_grep 'pr merge' "$case_dir/gh.log" 'a merge landed on a verdict that missed a check run'
-  pass 'a kept tested-tree verdict is reused only for the same check runs'
-}
-
-# GitHub links a check run with the repository's canonical case, which can
-# differ from the case in the task's pull request URL.
-test_tested_tree_repo_case_differs_from_url() {
-  local case_dir
-  case_dir=$(make_case tested-tree-repo-case)
-  make_tested_train "$case_dir"
-  jq '.check_runs[0].details_url = "https://github.com/Example/Repo/actions/runs/12/job/7"' \
-    "$case_dir/github-runs.json" > "$case_dir/runs.tmp"
-  mv "$case_dir/runs.tmp" "$case_dir/github-runs.json"
-  jq '.check_run_url = "https://api.github.com/repos/Example/Repo/check-runs/7"' \
-    "$case_dir/job.json" > "$case_dir/job.tmp"
-  mv "$case_dir/job.tmp" "$case_dir/job.json"
-  run_required_case "$case_dir" 188
-  expect_code 0 "$RC" "a canonical-case check link should still prove the tested tree: $(cat "$case_dir/stderr")"
-  assert_logged_gh_merge "$case_dir" 188 example/repo --squash
-  pass 'tested-tree records match the repository case-insensitively'
-}
-
-# A check run from an app other than GitHub Actions carries no tested-tree
-# record. It counts only when GitHub reports it ran at the head being merged;
-# a run at another head refuses outright. No Actions record at all keeps the
-# ancestry rule.
-test_tested_tree_non_actions_check_run_must_see_the_head() {
-  local variant case_dir head tip
-  for variant in same-head other-head only-non-actions; do
-    case_dir=$(make_case "tested-tree-non-actions-$variant")
-    make_tested_train "$case_dir"
-    head=$(cat "$case_dir/github-head")
-    tip=$(jq -r .base_commit.sha "$case_dir/compare-responses/final")
-    case "$variant" in
-      same-head) jq '.total_count = 2 | .check_runs += [{"id":9,"name":"Socket Security: Project Report","head_sha":.check_runs[0].head_sha,"details_url":"https://socket.dev/report/9","app":{"id":156372,"slug":"socket-security"}}]' ;;
-      other-head) jq '.total_count = 2 | .check_runs += [{"id":9,"name":"Socket Security: Project Report","head_sha":"0000000000000000000000000000000000000000","details_url":"https://socket.dev/report/9","app":{"id":156372,"slug":"socket-security"}}]' ;;
-      only-non-actions) jq '.check_runs[0] |= (.name = "Socket Security: Project Report" | .details_url = "https://socket.dev/report/7" | .app = {"id":156372,"slug":"socket-security"})' ;;
-    esac < "$case_dir/github-runs.json" > "$case_dir/runs.tmp"
-    mv "$case_dir/runs.tmp" "$case_dir/github-runs.json"
-    run_required_case "$case_dir" 188
-    case "$variant" in
-      same-head)
-        expect_code 0 "$RC" "a non-Actions check run at the head should not block the tested tree: $(cat "$case_dir/stderr")"
-        assert_logged_gh_merge "$case_dir" 188 example/repo --squash
-        assert_final_read_is_offline "$case_dir" 'non-Actions run at the head'
-        ;;
-      other-head)
-        expect_code 1 "$RC" 'a non-Actions check at another head must refuse outright'
-        assert_grep 'check run 9 did not run at head' "$case_dir/stderr" 'the foreign check must be identified'
-        assert_no_grep 'the ancestry rule applies' "$case_dir/stderr" 'a foreign check must not fall back to ancestry'
-        assert_no_grep 'pr merge' "$case_dir/gh.log" 'a foreign check reached the forge merge'
-        ;;
-      *)
-        expect_code 1 "$RC" "$variant must not land a tree no record proves"
-        assert_grep "head $head lacks the current tip $tip" "$case_dir/stderr" "$variant must keep the ancestry refusal"
-        assert_grep 'note: tested-tree records unavailable (' "$case_dir/stderr" "$variant must say why the ancestry rule applies"
-        assert_no_grep 'pr merge' "$case_dir/gh.log" "$variant reached the forge merge"
-        ;;
-    esac
-    [ "$variant" != other-head ] \
-      || assert_grep 'check run 9 did not run at head' "$case_dir/stderr" 'other-head must name the run that missed the head'
-    pass "tested-tree non-Actions check run $variant"
-  done
-}
-
-# A definite refusal already fails the attempt, so the record reads wait for a
-# later run instead of costing forge calls now, and no tree verdict is claimed.
-test_tested_tree_waits_for_a_definite_refusal() {
-  local case_dir head tip
-  case_dir=$(make_case tested-tree-red-check)
-  make_tested_train "$case_dir"
-  head=$(cat "$case_dir/github-head")
-  tip=$(jq -r .base_commit.sha "$case_dir/compare-responses/final")
-  write_github_red_json "$case_dir" "$head" lint
-  run_required_case "$case_dir" 188
-  expect_code 1 "$RC" 'a red check must refuse'
-  assert_grep "check 'lint' is not green" "$case_dir/stderr" 'the red check was not named'
-  assert_grep "head $head lacks the current tip $tip of base branch main (1 commits behind); whether its tested-tree records cover the tree this merge would land is checked once the refusals above clear" \
-    "$case_dir/stderr" 'the unchecked tree was not reported'
-  assert_no_grep 'Update the branch so its head contains' "$case_dir/stderr" 'an unchecked tree was given a tree remedy'
-  assert_no_grep '/artifacts' "$case_dir/gh.log" 'records were read for an attempt that already failed'
-  assert_no_grep 'pr merge' "$case_dir/gh.log" 'a red check reached the forge merge'
-  pass 'tested-tree records are not read when a definite refusal already fails the attempt'
-}
-
-test_tested_tree_refusals_and_fallbacks() {
-  local scenario case_dir repo head tip base tree method
-  for scenario in disjoint forged missing unreadable expired rebase moving-tip partial-record foreign-head old-attempt unrecorded-check; do
-    case_dir=$(make_case "tested-tree-$scenario")
-    make_tested_train "$case_dir"
-    repo=$case_dir/wt
-    head=$(cat "$case_dir/github-head")
-    base=$(git -C "$repo" rev-parse "$head~2")
-    tip=$(jq -r .base_commit.sha "$case_dir/compare-responses/final")
-    method=--squash
-    case "$scenario" in
-      disjoint|moving-tip)
-        git -C "$repo" checkout -q --detach "$tip"
-        printf 'unrelated main change\n' > "$repo/other"
-        git -C "$repo" add other
-        git -C "$repo" commit -qm 'advance main separately'
-        tip=$(git -C "$repo" rev-parse HEAD)
-        git -C "$repo" checkout -q --detach "$head"
-        if [ "$scenario" = moving-tip ]; then
-          cp "$case_dir/compare-responses/final" "$case_dir/compare-responses/1"
-        fi
-        write_github_compare "$case_dir" "$tip" "$base" 2
-        ;;
-      forged) write_tested_artifact "$case_dir" "$(git -C "$repo" rev-parse "$base^{tree}")" "$base" ;;
-      missing) rm "$case_dir/artifacts.json" ;;
-      unreadable) printf 'not json\n' > "$case_dir/artifacts.json" ;;
-      rebase) method=--rebase ;;
-      unrecorded-check)
-        jq '.total_count = 2 | .check_runs += [(.check_runs[0] | .id = 8 | .name = "other" | .details_url = "https://github.com/example/repo/actions/runs/13/job/8")]' \
-          "$case_dir/github-runs.json" > "$case_dir/runs.tmp"
-        mv "$case_dir/runs.tmp" "$case_dir/github-runs.json"
-        printf '{"id":8,"run_id":13,"run_attempt":1,"name":"other","check_run_url":"https://api.github.com/repos/example/repo/check-runs/8"}\n' > "$case_dir/job-8.json"
-        printf '{"id":13,"run_attempt":1,"event":"pull_request","head_sha":"%s"}\n' "$head" > "$case_dir/run-13.json"
-        printf '{"total_count":0,"artifacts":[]}\n' > "$case_dir/artifacts-13.json"
-        ;;
-      *)
-        case "$scenario" in
-          expired) tree='.artifacts[0].expired = true' ;;
-          partial-record) tree='.total_count = 2' ;;
-          foreign-head) tree='.artifacts[0].workflow_run.head_sha = "0000000000000000000000000000000000000000"' ;;
-          old-attempt) tree='.artifacts[0].name |= sub("attempt-1$"; "attempt-2")' ;;
-        esac
-        jq "$tree" "$case_dir/artifacts.json" > "$case_dir/artifacts.tmp"
-        mv "$case_dir/artifacts.tmp" "$case_dir/artifacts.json"
-        ;;
-    esac
-    FM_GUARD_EVENT_LOG="$case_dir/guard-events.jsonl" run_required_case "$case_dir" 188 "$method"
-    expect_code 1 "$RC" "$scenario must not land an untested tree"
-    case "$scenario" in
-      moving-tip)
-        assert_grep "base branch main is at $tip, and the tree head $head would land there is not proven to be tested tree" \
-          "$case_dir/stderr" 'moving-tip must refuse by the tested tree, not by containment'
-        assert_no_grep 'was verified to contain' "$case_dir/stderr" 'moving-tip must not claim the head contained the tip'
-        assert_final_read_is_offline "$case_dir" moving-tip
-        assert_guard_rule "$case_dir/guard-events.jsonl" merge-landing-tree-tested deny tested-tree task-x1
-        ;;
-      *)
-        assert_grep "head $head lacks the current tip $tip" "$case_dir/stderr" "$scenario must retain ancestry refusal"
-        assert_grep 'Update the branch so its head contains' "$case_dir/stderr" "$scenario must retain remedy"
-        ;;
-    esac
-    case "$scenario" in
-      disjoint|moving-tip|rebase) ;;
-      *) assert_grep 'note: tested-tree records unavailable (' "$case_dir/stderr" "$scenario must say why the ancestry rule applies" ;;
-    esac
-    [ "$scenario" != unrecorded-check ] \
-      || assert_grep 'actions/runs/13/artifacts' "$case_dir/gh.log" 'unrecorded-check must reach the run with no record'
-    assert_no_grep 'pr merge' "$case_dir/gh.log" "$scenario must not call forge merge"
-    pass "tested-tree $scenario refuses without weakening ancestry fallback"
-  done
-}
-
-test_reverted_ancestor_compares_trees_not_ancestry() {
-  local case_dir repo old_head head recorded_base live_tip tree
-  case_dir=$(make_case tested-tree-revert)
-  make_tested_train "$case_dir"
-  repo=$case_dir/wt
-  old_head=$(cat "$case_dir/github-head")
-  recorded_base=$(jq -r .base_commit.sha "$case_dir/compare-responses/final")
-  live_tip=$(git -C "$repo" rev-parse "$old_head~1")
-  git -C "$repo" rm -q first
-  git -C "$repo" commit -qm 'revert predecessor change'
-  head=$(git -C "$repo" rev-parse HEAD)
-  tree=$(git -C "$repo" merge-tree --write-tree "$recorded_base" "$head")
-  [ "$tree" != "$(git -C "$repo" rev-parse 'HEAD^{tree}')" ] || fail 'revert fixture must produce distinct trees'
-  add_gh_mocks "$case_dir" "$head"
-  git -C "$repo" update-ref refs/remotes/origin/fm/fixture "$head"
-  jq --arg head "$head" '.check_runs[0].head_sha = $head' "$case_dir/github-runs.json" > "$case_dir/runs.tmp"
-  mv "$case_dir/runs.tmp" "$case_dir/github-runs.json"
-  jq --arg head "$head" '.head_sha = $head' "$case_dir/run.json" > "$case_dir/run.tmp"
-  mv "$case_dir/run.tmp" "$case_dir/run.json"
-  write_tested_artifact "$case_dir" "$tree" "$recorded_base"
-  write_github_compare "$case_dir" "$live_tip" "$live_tip" 0
-  run_required_case "$case_dir" 188
-  expect_code 1 "$RC" 'reverted ancestor must refuse mismatched tested tree even though ancestry holds'
-  assert_grep 'landing tree differs from its verified tested-tree records' "$case_dir/stderr" 'revert refusal must explain actual tree difference'
-  assert_grep 'Push a new head commit to the branch' "$case_dir/stderr" 'revert refusal must name a new push as the remedy'
-  assert_no_grep 'Update the branch so its head contains' "$case_dir/stderr" 'revert refusal told a head that contains the tip to contain it'
-  assert_no_grep 'pr merge' "$case_dir/gh.log" 'revert must not merge'
-  pass 'reverted ancestor refuses by tree comparison even when head contains live tip'
-}
-
 pr_merge_test_cases=(
-test_equivalent_tree_after_last_tip_move_still_lands
-test_tested_tree_refusals_and_fallbacks
-test_reverted_ancestor_compares_trees_not_ancestry
-test_stacked_train_lands_without_new_head
-test_tested_tree_repo_case_differs_from_url
-test_tested_tree_non_actions_check_run_must_see_the_head
-test_tested_tree_rechecks_a_check_run_added_during_retry
-test_tested_tree_waits_for_a_definite_refusal
 test_multi_pr_task_merges_named_pr_when_copy_head_is_a_merged_siblings_head
 test_single_pr_task_with_a_local_only_head_is_still_refused
 test_multi_pr_task_without_a_reported_forge_head_is_still_refused
@@ -2672,22 +2039,12 @@ test_held_task_refusal_prints_the_exact_release_command
 test_merge_gate_refuses_a_captain_owned_mate_hold
 test_guard_events_record_the_merge_decisions_without_changing_them
 test_github_review_required_refuses
-test_a_head_that_lacks_the_live_base_tip_refuses_naming_both_bases
-test_a_head_that_contains_the_live_base_tip_merges_with_no_extra_step
-test_fresh_green_runs_and_waivers_do_not_pass_a_head_that_lacks_the_tip
-test_a_base_tip_that_moves_before_the_merge_refuses
-test_a_base_tip_that_cannot_be_re_read_before_the_merge_refuses
-test_a_head_that_lacks_the_tip_beside_an_unreported_check_is_not_retried
-test_a_head_entering_the_base_merge_queue_skips_only_the_tip_containment
-test_a_head_that_lacks_the_tip_without_a_proven_queue_merge_refuses
-test_an_unreadable_queue_proof_is_retried_not_judged_lacking_the_tip
-test_a_queue_proof_unreadable_before_the_merge_refuses_as_unreadable
-test_a_queue_gone_before_the_merge_with_no_verified_tip_refuses_as_unreadable
+test_a_behind_base_green_passed_conflict_free_head_merges
+test_a_behind_base_conflicting_head_refuses
+test_a_head_entering_the_base_merge_queue_keeps_the_check_reads
 test_off_queue_auto_merges_only_where_github_merges_at_once
 test_off_queue_auto_left_armed_is_disarmed_or_reported_loudly
 test_off_queue_auto_whose_merge_command_failed_is_disarmed_or_reported_loudly
-test_a_head_that_lacks_the_tip_beside_an_unreadable_source_is_not_retried
 test_queue_auto_is_neither_held_to_merge_at_once_states_nor_disarmed
-test_an_unreadable_base_comparison_refuses
 )
 pr_merge_run "$@"

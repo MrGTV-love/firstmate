@@ -121,7 +121,7 @@ test_orca_fresh_spawn_enters_the_worktree_it_created() {
   printf 'manual\n' > "$home/config/backlog-backend"
   fm_git_init_commit "$case_dir/project"
   mkdir -p "$home/data/$id"
-  cat > "$home/data/$id/brief.md" <<EOF
+  fm_test_brief "$home/data/$id/brief.md" <<EOF
 # Task
 ## Captain's intent
 Exercise an Orca-backed spawn for $id.
@@ -159,7 +159,7 @@ test_orca_relaunch_is_refused_before_the_worktree_carveout_could_run() {
   printf 'manual\n' > "$home/config/backlog-backend"
   fm_git_worktree "$proj" "$wt" "task-$id"
   mkdir -p "$home/data/$id"
-  cat > "$home/data/$id/brief.md" <<EOF
+  fm_test_brief "$home/data/$id/brief.md" <<EOF
 # Task
 ## Captain's intent
 Exercise a relaunch attempt against a recorded Orca task.
@@ -230,7 +230,7 @@ orca_shell_case() { # <name> <id> <with-origin 0|1>: runs the spawn; sets ORCA_O
     ORCA_TIP=$(git -C "$pub" rev-parse HEAD)
   fi
   mkdir -p "$home/data/$id"
-  cat > "$home/data/$id/brief.md" <<EOF
+  fm_test_brief "$home/data/$id/brief.md" <<EOF
 # Task
 ## Captain's intent
 Exercise an Orca-backed spawn for $id.
@@ -276,7 +276,7 @@ test_orca_agy_readiness_and_busy_classification() {
     touch "$home/state/.last-watcher-beat"
     printf 'manual\n' > "$home/config/backlog-backend"
     fm_git_init_commit "$case_dir/project"
-    cat > "$home/data/$id/brief.md" <<'EOF'
+    fm_test_brief "$home/data/$id/brief.md" <<'EOF'
 # Task
 ## Captain's intent
 Exercise the agy startup gate.

@@ -157,7 +157,8 @@ def extra_links(common, gitdir, own_branch, state=None):
     paths = [root / name for name in ("packed-refs", "HEAD", "index", "commondir", "refs", "logs", "logs/refs", "worktrees")]
     if state:
         paths.append(Path(state) / "review-records.jsonl")
-    for folder in ("refs/heads", "logs/refs/heads", "refs/replace"):
+    paths += [root / name for name in ("refs/fm", "refs/fm/custody", "logs/refs/fm", "logs/refs/fm/custody")]
+    for folder in ("refs/heads", "logs/refs/heads", "refs/replace", "refs/fm/custody", "logs/refs/fm/custody"):
         paths.append(root / folder)
         if os.path.realpath(root / folder) == str(root / folder):
             for where, folders, names in os.walk(root / folder):
@@ -323,8 +324,8 @@ def build(args):
     lines.append("(deny file-write* " + under(state, r"[^/]+\.skill-picker(/.*)?") + ")")
     lines.append("(deny file-write* " + under(state, re.escape(args.task) + r"\..*") + ")")
     lines.append(f"(deny file-write* (literal {quoted(state + '/jev-guard.jsonl')}))")
-    # The standalone landing loop stores its durable state and per-run update
-    # artifacts under state/.landing-loop/; confined workers must never write there.
+    # The standalone landing loop keeps its lock and durable state under
+    # state/.landing-loop/; confined workers must never write there.
     lines.append(f"(deny file-write* (subpath {quoted(state + '/.landing-loop')}))")
     lines.append(f"(deny file-write* (literal {quoted(state + '/review-records.jsonl')}))")
     lines.append("(deny file-write* " + under(state, r"\.review-carry-[^/]*(/.*)?") + ")")
@@ -428,6 +429,27 @@ def build(args):
         created.append(f"(require-all (literal {quoted(folder)}) (vnode-type DIRECTORY))")
         lines.append("(allow file-write* " + under(
             common, re.escape(parent) + "/" + re.escape(args.task) + "-(submitted|pipeline)-" + "[0-9a-f]" * 8 + r"(\.lock)?") + ")")
+    lines.append("(deny file-write* " + under(common, r"(logs/)?refs/fm/custody(/.*)?") + ")")
+    custody_root = regex("^" + re.escape(common) + "/(logs/)?refs/fm/custody$")
+    lines.append(f"(allow file-write-create (require-all {custody_root} (vnode-type DIRECTORY)))")
+    lines.append(f"(allow file-write-mode {custody_root})")
+    own_custody = r"(logs/)?refs/fm/custody/" + re.escape(args.task)
+    lines.append("(allow file-write-create (require-all " + under(common, own_custody + r"(/.*)?") + " (require-not (vnode-type SYMLINK))))")
+    lines.append("(allow file-write-mode (require-all " + under(common, own_custody + r"(/.*)?") + " (vnode-type DIRECTORY)))")
+    lines.append("(allow file-write* " + under(common, own_custody + r"/.*\.lock") + ")")
+    lines.append("(deny file-link " + under(common, r"(logs/)?refs/fm/custody(/.*)?") + ")")
+    packed_custody = []
+    try:
+        for packed_line in (Path(common) / "packed-refs").read_text().splitlines():
+            name = packed_line.partition(" ")[2]
+            if name.startswith(f"refs/fm/custody/{args.task}/"):
+                packed_custody.append(name)
+    except OSError:
+        pass
+    for name in packed_custody:
+        for prefix in ("", "logs/"):
+            for suffix in ("", ".lock"):
+                lines.append(f"(deny file-write* (literal {quoted(str(Path(common) / (prefix + name) ) + suffix)}))")
     lines += [f"(allow file-write* {item})" for item in runtime]
     lines += [f"(allow file-write-create {item})" for item in created]
     lines += runtime_denied
@@ -443,6 +465,11 @@ def build(args):
         fixed += ([str(path)] if path.is_dir() else []) + [str(parent) for parent in path.parents if str(parent) != "/"]
     lines += [f"(deny file-write* (literal {quoted(path)}))" for path in dict.fromkeys(fixed)]
     lines.append(f"(deny file-write* (literal {quoted(str(wt_claude))}))")
+    lines.append("(deny file-write-create (require-all " + regex(
+        "^" + re.escape(common) + "/(logs/)?refs/fm(/custody)?$") + " (require-not (vnode-type DIRECTORY))))")
+    for prefix in ("", "logs/"):
+        for name in ("refs/fm", "refs/fm/custody"):
+            lines.append(f"(deny file-write-unlink (literal {quoted(str(Path(common) / (prefix + name)))}))")
     lines += startup_read_rules(home)
     Path(args.profile).write_text("\n".join(lines) + "\n")
 

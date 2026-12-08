@@ -241,7 +241,7 @@ test_teardown_proof_survives_the_parent_the_reap_ends() {
     sleep 300 while 1;' "$case_dir/wt" "$case_dir/leak.pid"
   OWN_PANE_PID=$TEARDOWN_FIXTURE_PID
   printf '%s\n' "$OWN_PANE_PID" > "$case_dir/pane-pid"
-  for i in $(seq 100); do [ -s "$case_dir/leak.pid" ] && break; sleep 0.05; done
+  fm_test_wait_until --while-alive "$OWN_PANE_PID" --progress-file "$case_dir/leak.pid" -- test -s "$case_dir/leak.pid" || fail "parent-ended: setup did not start"
   read -r shell leak < "$case_dir/leak.pid" || fail "parent-ended: setup did not start"
   teardown_fixture_track "$shell" KILL
   teardown_fixture_track "$leak" KILL
@@ -482,7 +482,7 @@ test_teardown_grace_child_that_leaves_the_group_is_refused() {
   sleep 0.3
   rc=0
   run_teardown "$case_dir" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
-  for i in $(seq 50); do [ -s "$case_dir/child.pid" ] && break; sleep 0.1; done
+  fm_test_wait_until --while-alive "$pid" --progress-file "$case_dir/child.pid" -- test -s "$case_dir/child.pid" || fail "grace-setsid: the parent never forked its detaching child"
   child=$(cat "$case_dir/child.pid" 2>/dev/null) || fail "grace-setsid: the parent never forked its detaching child"
   teardown_fixture_track "$child" KILL
   ownership_alive "$child" || fail "grace-setsid: teardown killed a child that left the task's process group"
@@ -517,13 +517,12 @@ test_process_spawned_during_grace_by_a_live_parent_is_reaped() {
   sleep 0.3
   rc=0
   run_teardown "$case_dir" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
-  for i in $(seq 50); do [ -s "$case_dir/child.pid" ] && break; sleep 0.1; done
+  fm_test_wait_until --while-alive "$pid" --progress-file "$case_dir/child.pid" -- test -s "$case_dir/child.pid" || fail "grace-live-parent: the parent never forked"
   child=$(cat "$case_dir/child.pid" 2>/dev/null) || fail "grace-live-parent: the parent never forked"
   if kill -0 "$child" 2>/dev/null; then teardown_fixture_track "$child" KILL; fi
   expect_code 0 "$rc" "grace-live-parent: teardown must converge: $(tail -3 "$case_dir/stderr")"
   ownership_wait_dead "$pid" || fail "grace-live-parent: the proved parent survived"
-  for i in $(seq 50); do kill -0 "$child" 2>/dev/null || break; sleep 0.1; done
-  kill -0 "$child" 2>/dev/null && fail "grace-live-parent: the live parent's child survived"
+  fm_test_wait_until --while-alive "$child" -- teardown_pid_gone "$child" || fail "grace-live-parent: the live parent's child survived"
   assert_grep $'\tTERM\t'"$child"$'\t' "$case_dir/state/task-x1.teardown-processes" \
     "grace-live-parent: the child's signal was not audited"
   pass "a child forked during grace by a still-live proved parent is proved by parent chain and reaped"
@@ -611,7 +610,7 @@ SH
   rc=0
   FM_FAKE_RECYCLED_CHILD_FILE="$case_dir/child.pid" FM_FAKE_RECYCLED_GROUP_FILE="$case_dir/recycled-group" \
     run_teardown "$case_dir" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
-  for i in $(seq 50); do [ -s "$case_dir/child.pid" ] && break; sleep 0.1; done
+  fm_test_wait_until --while-alive "$pid" --progress-file "$case_dir/child.pid" -- test -s "$case_dir/child.pid" || fail "recycled-group: the leak never forked"
   child=$(cat "$case_dir/child.pid" 2>/dev/null) || fail "recycled-group: the leak never forked"
   teardown_fixture_track "$child" KILL
   ownership_alive "$child" || fail "recycled-group: teardown signalled a process proved only by a recycled group"

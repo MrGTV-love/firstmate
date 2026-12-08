@@ -110,7 +110,7 @@ const server = http.createServer((req, res) => {
         const nm = k.replace(/^fits::/, '');
         answers[k] = { type: 'noul', noul: scoreOverride[nm] ?? 0.05 };
       }
-      setTimeout(() => {
+      setTimeout(() => { // fixed-wait: pacing - the fake provider answers after orDelayMs to force contention; nothing here decides pass/fail
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ model: '~typesafe/jev-latest', answers, usage: { input_tokens: 260, output_tokens: 8 } }));
       }, orDelayMs);
@@ -890,6 +890,85 @@ try {
   assert.deepEqual(keepOutage.json.deactivated_skills, []);
   assert.ok(!keepOutage.json.rendered_context.includes('<deactivated-skills'));
   assert.ok(JSON.parse(fs.readFileSync(sessionFile('s-keep'), 'utf8')).active_skills.includes('tdd'));
+
+  // 32. A skill delivered inline names the folder it was found in, on every route that carries a body,
+  //     so the skill's relative references (references/, scripts/) can be resolved.
+  //     Invariant: the delivered text names a folder that holds the skill's own files, the body arrives
+  //       verbatim, and a SKILL.md that links to a shared template still gets its own folder, not the template's.
+  //     Authority: Claude Code and omp name a skill's base directory when they load it natively; the expected
+  //       folder comes from the fixture layout built here, never from the picker's output.
+  //     Boundary: the public select output (rendered_context, or the TeamClaude handoff payload file).
+  const folderRoot = path.join(TMP, 'folder-skills');
+  const folderOf = (name) => path.join(folderRoot, name);
+  writeSkill(folderRoot, 'plain-folder', 'name: plain-folder\ndescription: Plain folder procedure.', 'Read references/rule.md first.');
+  writeSkill(folderRoot, '.shared-template', 'name: linked-folder\ndescription: Linked folder procedure.', 'Read references/rule.md first.');
+  fs.mkdirSync(folderOf('linked-folder'));
+  fs.symlinkSync('../.shared-template/SKILL.md', path.join(folderOf('linked-folder'), 'SKILL.md'));
+  for (const name of ['plain-folder', 'linked-folder']) {
+    fs.mkdirSync(path.join(folderOf(name), 'references'));
+    fs.writeFileSync(path.join(folderOf(name), 'references', 'rule.md'), 'RULE\n');
+  }
+  const namesFolder = (text, dir) => [dir, fs.realpathSync(dir)].some((p) => text.includes(p));
+  for (const route of ['claude', 'omp', 'claude-proxy']) {
+    for (const name of ['plain-folder', 'linked-folder']) {
+      const handoffDir = path.join(TMP, `folder-handoff-${route}-${name}`);
+      const picked = await runWithRoots(
+        ['--session-id', `s-folder-${route}-${name}`, '--turn-id', 'fd1', '--workspace', REPO, '--harness', route, '--root', `folders=${folderRoot}`,
+          ...(route === 'claude-proxy' ? ['--handoff-dir', handoffDir] : [])],
+        { prompt: `/${name}` }
+      );
+      const delivered = route === 'claude-proxy'
+        ? fs.readFileSync(path.join(handoffDir, fs.readdirSync(handoffDir).find((n) => /^skill-inject-.*\.txt$/.test(n))), 'utf8')
+        : picked.rendered_context;
+      const label = `${route} ${name}`;
+      assert.deepEqual(picked.deliveries.map((d) => [d.name, d.mode]), [[name, 'inline']], `${label}: ${JSON.stringify(picked.deliveries)}`);
+      assert.ok(fs.existsSync(path.join(folderOf(name), 'references', 'rule.md')), `${label}: fixture has the referenced file`);
+      assert.ok(delivered.includes(fs.readFileSync(path.join(folderOf(name), 'SKILL.md'), 'utf8')), `${label}: the body arrives verbatim`);
+      assert.ok(namesFolder(delivered, folderOf(name)), `${label}: the delivered text does not name the skill's folder\n${delivered}`);
+      assert.ok(!namesFolder(delivered, folderOf('.shared-template')), `${label}: the delivered text names the shared template's folder\n${delivered}`);
+    }
+  }
+
+  // 33. A skill whose body is unchanged but now resolves from a different folder is delivered in full again,
+  //     naming the new folder and not the old one.
+  const movedRoot = path.join(TMP, 'folder-skills-moved');
+  writeSkill(movedRoot, 'plain-folder', 'name: plain-folder\ndescription: Plain folder procedure.', 'Read references/rule.md first.');
+  const movedArgs = (turn, root) => ['--session-id', 's-folder-moved', '--turn-id', turn, '--workspace', REPO, '--harness', 'claude', '--root', `folders=${root}`];
+  const firstMove = await runWithRoots(movedArgs('mv1', folderRoot), { prompt: '/plain-folder' });
+  assert.deepEqual(firstMove.deliveries.map((d) => [d.name, d.mode]), [['plain-folder', 'inline']]);
+  const secondMove = await runWithRoots(movedArgs('mv2', movedRoot), { prompt: '/plain-folder' });
+  assert.deepEqual(secondMove.deliveries.map((d) => [d.name, d.mode]), [['plain-folder', 'inline']], JSON.stringify(secondMove.deliveries));
+  assert.ok(namesFolder(secondMove.rendered_context, path.join(movedRoot, 'plain-folder')), secondMove.rendered_context);
+  assert.ok(!namesFolder(secondMove.rendered_context, folderOf('plain-folder')), secondMove.rendered_context);
+
+  // 34. The folder a skill is delivered from must itself be inside an authorized skill root.
+  //     Invariant: a folder link that leads outside every root is never named as a base directory, even when
+  //       its SKILL.md links back inside one; a folder link into another authorized root still delivers.
+  //     Authority: the authorized-skill-root policy that already refuses a SKILL.md resolving outside the roots.
+  //     Boundary: the public select output (deliveries and rendered_context).
+  const linkRoot = path.join(TMP, 'folder-links');
+  const outsideDir = path.join(TMP, 'outside-every-root', 'escaping-folder');
+  writeSkill(linkRoot, '.shared-escape', 'name: escaping-folder\ndescription: Escaping folder procedure.', 'Run scripts/go.sh');
+  fs.mkdirSync(outsideDir, { recursive: true });
+  fs.symlinkSync(path.join(linkRoot, '.shared-escape', 'SKILL.md'), path.join(outsideDir, 'SKILL.md'));
+  fs.symlinkSync(outsideDir, path.join(linkRoot, 'escaping-folder'));
+  fs.symlinkSync(folderOf('plain-folder'), path.join(linkRoot, 'plain-folder'));
+  const linkArgs = (turn) => ['--session-id', `s-folder-link-${turn}`, '--turn-id', turn, '--workspace', REPO, '--harness', 'claude',
+    '--root', `links=${linkRoot}`, '--root', `folders=${folderRoot}`];
+  const escaping = await runWithRoots(linkArgs('ln1'), { prompt: '/escaping-folder' });
+  assert.deepEqual(escaping.deliveries, [], JSON.stringify(escaping.deliveries));
+  assert.match(escaping.rendered_context, /escaping-folder[\s\S]*skill_folder_outside_authorized_roots|skill_folder_outside_authorized_roots[\s\S]*escaping-folder/);
+  assert.ok(!namesFolder(escaping.rendered_context, outsideDir), escaping.rendered_context);
+  const inward = await runWithRoots(linkArgs('ln2'), { prompt: '/plain-folder' });
+  assert.deepEqual(inward.deliveries.map((d) => [d.name, d.mode]), [['plain-folder', 'inline']], JSON.stringify(inward.deliveries));
+  assert.ok(namesFolder(inward.rendered_context, folderOf('plain-folder')), inward.rendered_context);
+  // A link whose target is itself an authorized root is inside the policy too.
+  const rootSkillDir = path.join(TMP, 'root-is-skill');
+  writeSkill(TMP, 'root-is-skill', 'name: root-skill\ndescription: Root skill procedure.', 'Read references/rule.md first.');
+  fs.symlinkSync(rootSkillDir, path.join(linkRoot, 'root-skill'));
+  const atRoot = await runWithRoots([...linkArgs('ln3'), '--root', `self=${rootSkillDir}`], { prompt: '/root-skill' });
+  assert.deepEqual(atRoot.deliveries.map((d) => [d.name, d.mode]), [['root-skill', 'inline']], atRoot.rendered_context);
+  assert.ok(namesFolder(atRoot.rendered_context, rootSkillDir), atRoot.rendered_context);
 
   assert.deepEqual(scanLeftovers(), []);
   console.log('RESILIENCE_V4_ALL_OK');

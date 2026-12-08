@@ -1,12 +1,12 @@
 # Shared review rubric
 
-This file owns the review criteria for Firstmate-dispatched no-mistakes runs and independent review lanes.
+This file owns the review criteria for Firstmate-dispatched independent review lanes.
 It does not change the selected delivery path, review authority, or merge policy.
 
 - Compare the change against the captain's concrete ask, the task Definition Of Done, and the out-of-scope list.
-- Grade every DoD mandatory item by its id as pass, fail, or unresolved, with the evidence for that grade; identify missing criteria or evidence explicitly rather than inventing requirements.
-- Grade an item fail only on demonstrated noncompliance; grade an item that could not be assessed unresolved, and name the missing evidence or decision.
-- Evidence that only a downstream step can produce is pending, never pass; list the item as pending with the downstream step and the evidence still owed named.
+- Grade every DoD item by its id as Passed, Failed, Unverified, or Blocked, the grades of the `assess-done-and-grade` skill, with the evidence for that grade; identify missing criteria or evidence explicitly rather than inventing requirements.
+- Grade an item Failed only on demonstrated noncompliance; grade an item that could not be assessed Unverified, or Blocked when a missing input or decision stops it, and name the missing evidence or decision.
+- A contract defers an item whose evidence only a downstream step can produce by marking it `Stage: after-merge`; grade such an item Planned, the skill's grade for a later stage's part, until that evidence exists, and name the downstream step and the evidence still owed.
 - A green pipeline counts only for what its checks ran; pipeline readiness is not final acceptance.
 - Treat the DoD and exclusions as author-supplied verification evidence, not additional captain intent or authority to widen the ask.
 - Check correctness, regressions, safety boundaries, and the claimed verification against the diff and the available execution records.
@@ -36,8 +36,9 @@ Speculative, contrived, or unreachable sequences never block a verdict.
 Each finding takes one of these outcomes:
 
 - A failed DoD mandatory item: block.
-- A mandatory item whose evidence can only be produced downstream of this review, for example after merge, install or release: listed by id as pending with the evidence still owed.
-  It is never graded pass and does not by itself block the verdict for proceeding; the review's PASS means every item assessable now passed, not final acceptance, and the pending items stay open until that downstream evidence exists.
+- A mandatory item the contract marks `Stage: after-merge`, whose evidence can only be produced downstream of this review, for example after merge, install or release: graded Planned by id with the evidence still owed.
+  It does not by itself block the verdict for proceeding; the review's PASS means every item assessable now passed, not final acceptance, and the Planned items stay open until that downstream evidence exists.
+- A mandatory item whose evidence can only come later but which the contract does not mark `Stage: after-merge`: an open contract question, so the verdict is INCOMPLETE, naming the item, until the owner marks or rewrites it.
 - Any other unresolved mandatory item, such as one assessable now but not assessed, one missing its required verification evidence, or one with an open contract question: block until its evidence or the owner's decision is obtained.
 - A real defect that breaks the stated intent, even when no DoD item names it: block.
   That covers reachable failures such as data loss, broken safety boundaries, or wrong product behavior.
@@ -58,7 +59,7 @@ A pull request gets one full independent review; after a `FAIL`, each follow-up 
 
 ## PR body claims
 
-- Every factual claim in a PR body must be backed by a record: the diff, a test, a check link, or a verification-plan row id.
+- Every factual claim in a PR body must be backed by a record: the diff, a test, a check link, or a contract criterion ID.
 - When a record does not prove a claim, report it as a non-blocking `NOTE` naming the overstatement so the author or Main can edit the PR description directly on the forge.
 - PR-body phrasing and missing citations are not part of the commit head; they never produce `FAIL`, never require a new commit, and never trigger a code re-review.
 

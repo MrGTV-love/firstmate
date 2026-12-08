@@ -4,7 +4,6 @@
   "spec": "docs/guard-spec.md",
   "audited": 30,
   "beyond_audit_active": [
-    "turnend-ask-gate",
     "spawn-git-hook-carrier",
     "live-lab-processes-stopped-before-remove",
     "merge-local-ff-only",
@@ -136,10 +135,7 @@
     "jev-egress-grant",
     "jev-github-write-op",
     "omp-worker-url-reads-off",
-    "verification-plan-dod-shape",
     "spawn-brief-review-record",
-    "dod-file-directive-conflict",
-    "verification-plan-dod-absent",
     "git-commit-credential-shapes",
     "git-push-credential-shapes",
     "spawn-confinement-coverage",
@@ -155,11 +151,7 @@
     "slack-dm-unbind-refuses-an-unreadable-folder",
     "github-accounting-foreign-database",
     "open-loops-one-deferral",
-    "pipeline-start-unreadable-source",
-    "launch-gate-capacity-before-agent",
-    "gate-activation-once",
     "merge-required-reported",
-    "merge-landing-tree-tested",
     "merge-auto-not-armed",
     "merge-single-owner",
     "backlog-transition",
@@ -184,53 +176,22 @@
     "session-janitor-exit-eligibility",
     "guard-readiness-gate",
     "skill-turn-delivery-source-verified",
-    "spawn-brief-pr-size-budget",
+    "spawn-brief-contract",
     "spawn-dispatch-selection-binding",
     "captain-hold-release-attended-only",
     "relaunch-refuses-primary-checkout",
-    "stow-guard-compaction-ask"
+    "stow-guard-compaction-ask",
+    "test-run-no-local-sweep",
+    "review-no-same-premise-patch-loop",
+    "prepush-fast-ci-guards",
+    "defaults-owner-ratification",
+    "merge-repair-lane-scope",
+    "dep-updates-writer-guard",
+    "dep-updates-no-write-replay",
+    "teardown-shared-slot-durable-lease",
+    "herdr-ci-cleanup-owned-lab-only"
   ],
   "guards": [
-    {
-      "id": "turnend-ask-gate",
-      "version": "1",
-      "owner": "bin/fm-turnend-guard.sh",
-      "invariant": "An in-scope Claude primary's first Stop cannot settle after an unquoted final-text ask fails the authority-boundary and if-no form.",
-      "layer": "runtime-block",
-      "source": "The registered Claude Stop hook's original JSON last_assistant_message, stop_hook_active and primary-scope verdict.",
-      "trigger": "A checked final-message line lacks exactly one distinct named boundary before its first if no: marker or an alphanumeric action after it.",
-      "decision": "deny",
-      "fail_direction": "open",
-      "remedy": "Decide a routine call instead of waiting; when Main judges a captain-owned boundary exists, rewrite the question with its one boundary and concrete if no: action as described in docs/turnend-guard.md.",
-      "budget": 1,
-      "budget_reason": "One corrective continuation after publication; stop_hook_active true records UNCHECKED and cannot reblock for this check. It never charges or resets the separate supervision block budget.",
-      "telemetry": "state/guard-events.jsonl: deny/ask-gate-rubber-stamp for a failing line, otherwise one warn/ask-gate-unchecked for a skipped turn; never allow. Examined text without failure or skipped asks records nothing.",
-      "test": "tests/fm-turnend-ask.test.sh",
-      "tier": "C",
-      "harm": "reversible",
-      "proxy": true,
-      "proxy_reason": "The final-text form is only a necessary backstop against obvious rubber stamps. Semantic question ownership is Main's judgment, not machine-readable authority; a lexically correct empty ask can pass.",
-      "precheck_gap": "The native Stop hook receives final assistant text after publication; this corrective check is not a pre-publication gate.",
-      "exemptions": [],
-      "instrumented": true,
-      "status": "active",
-      "sites": [
-        {
-          "file": "bin/fm-turnend-guard.sh",
-          "match": "fm-guard-event.sh\" turnend-ask-gate",
-          "count": 2
-        },
-        {
-          "file": "bin/fm-turnend-guard.sh",
-          "key": "site:bin/fm-turnend-guard.sh:f05ba9904f",
-          "within": "if printf '%s' \"$ASK_RESULT\" | jq -e '.line != null'",
-          "match": "exit 2",
-          "count": 1
-        }
-      ],
-      "layer_note": "Only the existing --claude primary path participates. Fenced/quoted examples, missing text and hook continuations are UNCHECKED, not approval; the base's silent input/host/scope exits stay silent. The live-watcher fixture is locally omitted under confinement and is owed to the unconfined pipeline/CI.",
-      "remedy_verified": "fixture"
-    },
     {
       "id": "backlog-transition",
       "owner": "bin/fm-backlog-transition-lib.sh",
@@ -686,7 +647,7 @@
         },
         {
           "file": "bin/fm-teardown-nested-lib.sh",
-          "match": "echo \"REFUSED: own nested copy $(fm_refuse_text \"$copy\") has HEAD $head, which is not landed (a refs/fm/anchor ref alone does not land it) and is held by no recorded verified bundle; the task was not closed.\" >&2"
+          "match": "echo \"REFUSED: own nested copy $(fm_refuse_text \"$copy\") has HEAD $head, which is not landed (a custody ref alone does not land it) and is held by no recorded verified bundle; the task was not closed.\" >&2"
         },
         {
           "file": "bin/fm-teardown-nested-lib.sh",
@@ -955,7 +916,7 @@
       "invariant": "Duration accounting never writes operational state into a foreign project checkout.",
       "layer": "runtime-block",
       "source": "the resolved duration-ledger path, Git top level and Firstmate data-directory containment; existing decision points: site:bin/fm-duration.py:3702c3b723 (the ledger refusal) and site:bin/fm-duration.py:cb50826569 (the trip snapshot's refused-recording reason in write_trip_snapshot, whose snapshot write re-applies the same containment check before creating the file beside the table)",
-      "trigger": "refuses to write the duration ledger inside a git work tree that is not a firstmate checkout data dir (e.g. a project copy); on a no-progress or absolute stop the trip snapshot is then not written beside the table, its trip line names the refusal, and its rows go to stderr instead",
+      "trigger": "refuses to write the duration ledger inside a git work tree that is not a firstmate checkout data dir (e.g. a project copy); on a no-progress stop the trip snapshot is then not written beside the table, its trip line names the refusal, and its rows go to stderr instead",
       "decision": "deny",
       "fail_direction": "closed",
       "remedy": "Select the owning Firstmate data directory with FM_DURATION_HOME=<firstmate-home>/data before retrying python3 bin/fm-duration.py run <key> -- <command>.",
@@ -2695,7 +2656,7 @@
       "budget": 1,
       "budget_reason": "One refused invocation before owner reconciliation; no per-family cross-invocation counter is currently implemented, so repeated invocations can refuse again. Do not turn that into an automatic retry loop.",
       "telemetry": "Not instrumented under this family id; existing refusal diagnostics remain in the caller output. This registration adds no event emitter to state/guard-events.jsonl.",
-      "test": "tests/fm-test-run.test.sh",
+      "test": "tests/fm-test-run-scheduler.test.sh",
       "tier": "B",
       "harm": "reversible",
       "proxy": false,
@@ -5780,23 +5741,78 @@
       "id": "slot-provision-attestation",
       "owner": "bin/fm-slot-provision-lib.sh",
       "sites": [
-        {"file": "bin/fm-slot-provision-lib.sh", "match": "slot provisioning refused:", "count": 9},
-        {"file": "bin/fm-slot-provision-lib.sh", "match": "refused slot has an invalid prepared commit identity", "count": 2},
-        {"file": "bin/fm-slot-provision-lib.sh", "match": "refusing to reset or overwrite it"},
-        {"file": "bin/fm-slot-provision-lib.sh", "match": "slot provisioner refused task"},
-        {"file": "bin/fm-slot-provision-lib.sh", "match": "slot provisioner source changed after it was verified"},
-        {"file": "bin/fm-slot-provision-lib.sh", "match": "slot provisioner source gained files after it was verified"},
-        {"file": "bin/fm-slot-provision-lib.sh", "match": "error: slot adoption refused:"},
-        {"file": "bin/fm-slot-provision-lib.sh", "match": "fm_slot_adopt_refuse ", "count": 18},
-        {"file": "bin/fm-slot-provision-lib.sh", "match": "a relaunch is not a new scope declaration"},
-        {"file": "bin/fm-task-copy-lib.sh", "match": "so no other holder of $path is proved absent"},
-        {"file": "bin/fm-session-end-relaunch-lib.sh", "match": "s/.*slot adoption refused: "},
-        {"file": "bin/fm-session-end-relaunch-lib.sh", "match": "s/.*slot provisioning refused: "},
-        {"file": "bin/fm-session-end-relaunch-lib.sh", "match": "not retried by the scan until its cause changes"},
-        {"file": "bin/fm-spawn.sh", "match": "could not record the refused slot checkpoint"},
-        {"file": "bin/fm-spawn.sh", "match": "could not be confirmed stopped"},
-        {"file": "bin/fm-control.sh", "match": "refused invalid --owned-path"},
-        {"file": "bin/fm-control.sh", "match": "refused relaunch of governed task", "count": 4}
+        {
+          "file": "bin/fm-slot-provision-lib.sh",
+          "match": "slot provisioning refused:",
+          "count": 9
+        },
+        {
+          "file": "bin/fm-slot-provision-lib.sh",
+          "match": "refused slot has an invalid prepared commit identity",
+          "count": 2
+        },
+        {
+          "file": "bin/fm-slot-provision-lib.sh",
+          "match": "refusing to reset or overwrite it"
+        },
+        {
+          "file": "bin/fm-slot-provision-lib.sh",
+          "match": "slot provisioner refused task"
+        },
+        {
+          "file": "bin/fm-slot-provision-lib.sh",
+          "match": "slot provisioner source changed after it was verified"
+        },
+        {
+          "file": "bin/fm-slot-provision-lib.sh",
+          "match": "slot provisioner source gained files after it was verified"
+        },
+        {
+          "file": "bin/fm-slot-provision-lib.sh",
+          "match": "error: slot adoption refused:"
+        },
+        {
+          "file": "bin/fm-slot-provision-lib.sh",
+          "match": "fm_slot_adopt_refuse ",
+          "count": 18
+        },
+        {
+          "file": "bin/fm-slot-provision-lib.sh",
+          "match": "a relaunch is not a new scope declaration"
+        },
+        {
+          "file": "bin/fm-task-copy-lib.sh",
+          "match": "so no other holder of $path is proved absent"
+        },
+        {
+          "file": "bin/fm-session-end-relaunch-lib.sh",
+          "match": "s/.*slot adoption refused: "
+        },
+        {
+          "file": "bin/fm-session-end-relaunch-lib.sh",
+          "match": "s/.*slot provisioning refused: "
+        },
+        {
+          "file": "bin/fm-session-end-relaunch-lib.sh",
+          "match": "not retried by the scan until its cause changes"
+        },
+        {
+          "file": "bin/fm-spawn.sh",
+          "match": "could not record the refused slot checkpoint"
+        },
+        {
+          "file": "bin/fm-spawn.sh",
+          "match": "could not be confirmed stopped"
+        },
+        {
+          "file": "bin/fm-control.sh",
+          "match": "refused invalid --owned-path"
+        },
+        {
+          "file": "bin/fm-control.sh",
+          "match": "refused relaunch of governed task",
+          "count": 4
+        }
       ],
       "invariant": "a governed assigned copy never admits a worker or ship transition without a matching PASS attestation from the project provisioner",
       "layer": "runtime-block",
@@ -5823,7 +5839,10 @@
       "id": "slot-adopt-kept-wiring",
       "owner": "bin/fm-spawn.sh",
       "sites": [
-        {"file": "bin/fm-spawn.sh", "match": "could not keep the worker's edited launch artifacts for task $ID; refusing to replace them"}
+        {
+          "file": "bin/fm-spawn.sh",
+          "match": "could not keep the worker's edited launch artifacts for task $ID; refusing to replace them"
+        }
       ],
       "invariant": "an adopted relaunch never replaces a launch artifact the worker edited since the last launch until a byte-for-byte kept copy of it is written and verified",
       "layer": "runtime-block",
@@ -5850,16 +5869,51 @@
       "id": "slot-rerecord-identity",
       "owner": "bin/fm-slot-provision-lib.sh",
       "sites": [
-        {"file": "bin/fm-slot-provision-lib.sh", "match": "error: slot rerecord refused:"},
-        {"file": "bin/fm-slot-provision-lib.sh", "match": "refuse(\"", "count": 10},
-        {"file": "bin/fm-slot-provision-lib.sh", "match": "could not be closed as refused"},
-        {"file": "bin/fm-slot-provision-lib.sh", "match": "adoption refuses the published record"},
-        {"file": "bin/fm-slot-provision-lib.sh", "match": "fm_slot_rerecord_step_refuse ", "count": 5},
-        {"file": "bin/fm-control.sh", "match": "fm_slot_rerecord_refuse ", "count": 2},
-        {"file": "bin/fm-control.sh", "match": "|| rerecord_refuse", "count": 18},
-        {"file": "bin/fm-control.sh", "match": "*) rerecord_refuse ;;"},
-        {"file": "bin/fm-control.sh", "match": "would=\"refuse:", "count": 4},
-        {"file": "bin/fm-control.sh", "match": "rerecord-slot refuses to race it"}
+        {
+          "file": "bin/fm-slot-provision-lib.sh",
+          "match": "error: slot rerecord refused:"
+        },
+        {
+          "file": "bin/fm-slot-provision-lib.sh",
+          "match": "refuse(\"",
+          "count": 10
+        },
+        {
+          "file": "bin/fm-slot-provision-lib.sh",
+          "match": "could not be closed as refused"
+        },
+        {
+          "file": "bin/fm-slot-provision-lib.sh",
+          "match": "adoption refuses the published record"
+        },
+        {
+          "file": "bin/fm-slot-provision-lib.sh",
+          "match": "fm_slot_rerecord_step_refuse ",
+          "count": 5
+        },
+        {
+          "file": "bin/fm-control.sh",
+          "match": "fm_slot_rerecord_refuse ",
+          "count": 2
+        },
+        {
+          "file": "bin/fm-control.sh",
+          "match": "|| rerecord_refuse",
+          "count": 18
+        },
+        {
+          "file": "bin/fm-control.sh",
+          "match": "*) rerecord_refuse ;;"
+        },
+        {
+          "file": "bin/fm-control.sh",
+          "match": "would=\"refuse:",
+          "count": 4
+        },
+        {
+          "file": "bin/fm-control.sh",
+          "match": "rerecord-slot refuses to race it"
+        }
       ],
       "invariant": "no task record is published whose slot identity names a manifest that is not this task's own durable record for its copy, branch and owner, whose base is anything but a forward move of the recorded base to the copy's current merge-base with the project default branch, or whose scope exceeds the previously recorded scope plus the minimal cover of every path changed on the branch, and a write is published only when the record, manifest and copy HEAD it was judged on are unchanged",
       "layer": "runtime-block",
@@ -5886,8 +5940,16 @@
       "id": "spawn-local-source-selection",
       "owner": "bin/fm-spawn.sh",
       "sites": [
-        {"file": "bin/fm-spawn.sh", "match": "local-only source selection refused", "count": 2},
-        {"file": "bin/fm-spawn.sh", "match": "refusing the stale source plan", "count": 3}
+        {
+          "file": "bin/fm-spawn.sh",
+          "match": "local-only source selection refused",
+          "count": 2
+        },
+        {
+          "file": "bin/fm-spawn.sh",
+          "match": "refusing the stale source plan",
+          "count": 3
+        }
       ],
       "invariant": "a local-only spawn never starts from a qualified local default that diverged, moved or became ambiguous since its source plan",
       "layer": "runtime-block",
@@ -5934,10 +5996,21 @@
       "version": "1",
       "owner": "bin/fm-write-confinement.py",
       "sites": [
-        {"file": "bin/fm-spawn.sh", "match": "spawn-shell-startup-confinement deny", "count": 1},
-        {"file": "bin/fm-worker-env.py", "match": "worker startup confinement refused:", "count": 1}
+        {
+          "file": "bin/fm-spawn.sh",
+          "match": "spawn-shell-startup-confinement deny",
+          "count": 1
+        },
+        {
+          "file": "bin/fm-worker-env.py",
+          "match": "worker startup confinement refused:",
+          "count": 1
+        }
       ],
-      "emitters": ["bin/fm-spawn.sh", "bin/fm-worker-env.py"],
+      "emitters": [
+        "bin/fm-spawn.sh",
+        "bin/fm-worker-env.py"
+      ],
       "invariant": "a supported Darwin worker or reader cannot reload operator credentials through the named standard shell startup files",
       "layer": "impossible-by-construction",
       "source": "Darwin Seatbelt, canonical HOME and ZDOTDIR startup paths, BASH_ENV and ENV selectors, standard system shell startup paths, the existing task profile or reader --startup profile",
@@ -6022,7 +6095,9 @@
           "count": 1
         }
       ],
-      "emitters": ["bin/fm-spawn.sh"],
+      "emitters": [
+        "bin/fm-spawn.sh"
+      ],
       "invariant": "a macOS omp or Claude task worker launches with writes to every named protected asset denied",
       "layer": "impossible-by-construction",
       "source": "uname -s, resolved home/config/projects/data/state paths, git worktree lists of every project and of the home, local Firstmate homes from strict fm_local_firstmate_state_dirs, task ids from every local home's state/<id>.meta, /tmp/fm-<id>, /private/tmp/claude-<uid> and ~/tmp entries, $NM_HOME/repos gate names, harness config homes and measured runtime state, the minted Claude session id, omp project-scope hash, the raw launch command's root selectors, final launch-bound FM_WRITE_CONFINEMENT and task audit routing in bin/ten-levels/extensions/report.ts",
@@ -6057,36 +6132,39 @@
       "id": "turnend-supervision-block",
       "owner": "bin/fm-turnend-guard.sh",
       "sites": [
-          {"file":"bin/fm-turnend-guard.sh","match":"fm-guard-event.sh\" turnend-supervision-block"},
-          {
-            "file": "bin/fm-turnend-guard.sh",
-            "match": "guard_event deny --source-ok \"$source_ok\""
-          },
-          {
-            "file": "bin/fm-turnend-guard.sh",
-            "match": "block_stop",
-            "key": "site:bin/fm-turnend-guard.sh:42636292f3",
-            "count": 1
-          },
-          {
-            "file": "bin/fm-turnend-guard.sh",
-            "match": "exit 2",
-            "key": "site:bin/fm-turnend-guard.sh:f05ba9904f",
-            "within": "block_stop",
-            "count": 1
-          },
-          {
-            "file": "bin/fm-turnend-guard.sh",
-            "match": "--cleared-by budget-unavailable"
-          },
-          {
-            "file": "bin/fm-turnend-guard.sh",
-            "match": "--cleared-by budget-exhausted"
-          },
-          {
-            "file": "bin/fm-turnend-guard.sh",
-            "match": "[ \"$COUNT\" -gt \"$BLOCK_BUDGET\" ] || block_stop"
-          }
+        {
+          "file": "bin/fm-turnend-guard.sh",
+          "match": "fm-guard-event.sh\" turnend-supervision-block"
+        },
+        {
+          "file": "bin/fm-turnend-guard.sh",
+          "match": "guard_event deny --source-ok \"$source_ok\""
+        },
+        {
+          "file": "bin/fm-turnend-guard.sh",
+          "match": "block_stop",
+          "key": "site:bin/fm-turnend-guard.sh:42636292f3",
+          "count": 1
+        },
+        {
+          "file": "bin/fm-turnend-guard.sh",
+          "match": "exit 2",
+          "key": "site:bin/fm-turnend-guard.sh:f05ba9904f",
+          "within": "block_stop",
+          "count": 1
+        },
+        {
+          "file": "bin/fm-turnend-guard.sh",
+          "match": "--cleared-by budget-unavailable"
+        },
+        {
+          "file": "bin/fm-turnend-guard.sh",
+          "match": "--cleared-by budget-exhausted"
+        },
+        {
+          "file": "bin/fm-turnend-guard.sh",
+          "match": "[ \"$COUNT\" -gt \"$BLOCK_BUDGET\" ] || block_stop"
+        }
       ],
       "invariant": "on the Claude Stop-hook path, a primary without live supervision receives at most three charged blocks per failure episode, then an attended failure diagnostic, and a budget that cannot be locked or written never blocks: it allows with one repair warning and a reasoned warn event; other harnesses keep their per-turn loop suppression and have no per-episode budget; live supervision never blocks on episode bookkeeping",
       "layer": "runtime-block",
@@ -6119,8 +6197,15 @@
       "version": "1",
       "id": "guard-watcher-down-warning",
       "owner": "bin/fm-guard.sh",
-      "emitters": ["bin/fm-spawn.sh"],
-      "sites": [{"file":"bin/fm-spawn.sh","match":"guard-watcher-down-warning bypass"}],
+      "emitters": [
+        "bin/fm-spawn.sh"
+      ],
+      "sites": [
+        {
+          "file": "bin/fm-spawn.sh",
+          "match": "guard-watcher-down-warning bypass"
+        }
+      ],
       "invariant": "a fleet command warns when supervision is not live",
       "layer": "runtime-warn",
       "source": "fm_supervision_liveness: identity-matched watcher lock or away/quiet daemon and beacon age",
@@ -6246,48 +6331,23 @@
       "proxy_reason": "",
       "precheck_gap": "",
       "exemptions": [],
-      "instrumented": false,
+      "instrumented": true,
       "status": "active",
       "telemetry": "state/guard-events.jsonl",
-      "version": "1",
+      "version": "2",
       "id": "spawn-brief-placeholders",
       "owner": "bin/fm-dod-lib.sh",
+      "sites": [
+        {"file": "bin/fm-spawn.sh", "match": "spawn-brief-placeholders deny", "count": 2}
+      ],
       "invariant": "a dispatch refuses a brief whose Captain's intent or Firstmate spec is still a scaffold placeholder",
       "layer": "runtime-block",
       "source": "brief text of ## Captain's intent and ## Firstmate spec",
       "trigger": "fm_brief_dispatch_problems finds an unfenced standalone scaffold token in its matching Task subsection",
       "remedy": "edit <brief> and replace {TASK} and {FIRSTMATE_SPEC}; bin/fm-brief.sh <task> <repo> --mode <mode> scaffolds a complete brief",
       "budget": 1,
-      "test": "tests/fm-brief.test.sh",
+      "test": "tests/fm-task-delivery-dod.test.sh",
       "tier": "C",
-      "harm": "reversible",
-      "remedy_verified": "fixture"
-    },
-    {
-      "decision": "deny",
-      "fail_direction": "closed",
-      "proxy": false,
-      "proxy_reason": "",
-      "precheck_gap": "",
-      "exemptions": [],
-      "instrumented": true,
-      "status": "active",
-      "telemetry": "state/guard-events.jsonl",
-      "version": "1",
-      "id": "spawn-brief-dod-placeholders",
-      "retirement_decision": "keep 2026-10-26: 0 denies and 0 warns across 104 opportunities is the designed state for a fail-closed refusal, not evidence it is dead weight; every spawn in the window carried a complete brief, and cutting it would widen what a fresh spawn accepts without a reassessment of that guard's harm model",
-      "owner": "bin/fm-dod-lib.sh",
-      "sites": [
-        {"file": "bin/fm-spawn.sh", "match": "spawn-brief-dod-placeholders deny", "count": 2}
-      ],
-      "invariant": "a dispatch refuses a brief whose Definition of Done still holds scaffold tokens",
-      "layer": "runtime-block",
-      "source": "brief Definition Of Done section body or its DoD file",
-      "trigger": "any of the five DoD tokens remains in the section or the referenced file",
-      "remedy": "edit <brief> and fill the listed DoD tokens, or add an unfenced line 'DoD file: <absolute path>' to the section; bin/fm-brief.sh <task> <repo> --mode <mode> scaffolds the section",
-      "budget": 1,
-      "test": "tests/fm-brief.test.sh",
-      "tier": "B",
       "harm": "reversible",
       "remedy_verified": "fixture",
       "emitters": [
@@ -6305,16 +6365,20 @@
       "status": "active",
       "telemetry": "state/guard-events.jsonl",
       "version": "1",
-      "id": "spawn-brief-pr-size-budget",
+      "id": "spawn-brief-contract",
       "owner": "bin/fm-dod-lib.sh",
       "sites": [
-        {"file": "bin/fm-spawn.sh", "match": "spawn-brief-pr-size-budget deny", "count": 1}
+        {"file": "bin/fm-spawn.sh", "match": "spawn-brief-contract deny", "count": 4},
+        {"file": "bin/fm-spawn.sh", "match": "could not read the contract its brief names", "count": 1},
+        {"file": "bin/fm-spawn.sh", "match": "changed during dispatch and is no longer under", "count": 1},
+        {"file": "bin/fm-spawn.sh", "match": "is pinned to contract $CONTRACT_PATH, outside its task directory", "count": 1},
+        {"file": "bin/fm-control.sh", "match": "it is pinned to contract ${CONTRACT_PIN%@*}, outside its task directory", "count": 1}
       ],
-      "invariant": "a fresh ship dispatch refuses a brief whose Definition of Done declares no PR size budget within the one-PR ceiling",
+      "invariant": "a fresh ship or scout dispatch refuses a brief whose task contract is missing, or lacks a criterion tier, a unique criterion ID, or a non-pending contract review Exit",
       "layer": "runtime-block",
-      "source": "unfenced PR size budget and Stacked slice lines in the brief Definition Of Done section",
-      "trigger": "the budget line is missing, still {PR_SIZE_BUDGET}, malformed, conflicting, or above 3000 changed lines",
-      "remedy": "edit <brief> and declare 'PR size budget: <N> changed lines' with N at most 3000 in its Definition Of Done section, or split the work into stacked slices; bin/fm-brief.sh <task> <repo> --mode <mode> scaffolds the line",
+      "source": "the contract file named on the unfenced contract= line in the brief ## Definition Of Done (task) section",
+      "trigger": "fm_brief_contract finds no, a relative, or conflicting contract= lines, or fm_contract_problems finds the named contract unreadable, empty, without a criterion, with an untiered or repeated criterion, or with a missing, empty, or pending Exit",
+      "remedy": "write the task contract with the define-done-and-grading skill, finish its contract review, and name it on one unfenced 'contract=<absolute path>' line inside ## Definition Of Done (task) of <brief>; bin/fm-brief.sh <task> <repo> --mode <mode> scaffolds the line and a template",
       "budget": 1,
       "test": "tests/fm-task-delivery-dod.test.sh",
       "tier": "B",
@@ -6338,7 +6402,11 @@
       "id": "spawn-brief-review-record",
       "owner": "bin/fm-dod-lib.sh",
       "sites": [
-        {"file": "bin/fm-spawn.sh", "match": "spawn-brief-review-record deny", "count": 1}
+        {
+          "file": "bin/fm-spawn.sh",
+          "match": "spawn-brief-review-record deny",
+          "count": 1
+        }
       ],
       "invariant": "a fresh dispatch refuses a review brief whose Reviewed task record line names a record that cannot be opened",
       "layer": "runtime-block",
@@ -6347,91 +6415,6 @@
       "remedy": "edit <brief> so its Reviewed task record line names a readable, nonempty file by absolute path or says none; bin/fm-brief.sh <task> <repo> --review-of <task-id|none> writes the line",
       "budget": 1,
       "test": "tests/fm-task-delivery-dod.test.sh",
-      "tier": "C",
-      "harm": "reversible",
-      "remedy_verified": "fixture",
-      "emitters": [
-        "bin/fm-spawn.sh"
-      ]
-    },
-    {
-      "decision": "deny",
-      "fail_direction": "closed",
-      "proxy": false,
-      "proxy_reason": "",
-      "precheck_gap": "",
-      "exemptions": [],
-      "instrumented": false,
-      "status": "active",
-      "telemetry": "state/guard-events.jsonl",
-      "version": "1",
-      "id": "verification-plan-dod-shape",
-      "owner": "bin/fm-dod-lib.sh",
-      "sites": [
-        {"file": "bin/fm-dod-lib.sh", "match": "Use the defining skill tiered schema or the Firstmate shape below", "count": 2}
-      ],
-      "invariant": "a verification plan is never built from a Definition of Done that holds no well-formed mandatory item in either the defining skill tiered schema or the shape fm-dod-lib.sh --shape prints",
-      "layer": "runtime-block",
-      "source": "brief ## Definition Of Done (task) section body or its DoD file",
-      "trigger": "fm_dod_criteria_text_problem finds, in the defining skill tiered schema or the --shape format, an empty section, a mandatory item with no id, a duplicate id, an item with a missing, empty, or invalid field, or the two formats mixed in one contract",
-      "remedy": "edit <brief> so its criteria follow the defining skill tiered schema, or so each mandatory item reads as bash bin/fm-dod-lib.sh --shape prints it; bin/fm-brief.sh <task> <repo> --mode <mode> scaffolds the section",
-      "budget": 1,
-      "test": "tests/fm-dod-contract.test.sh",
-      "tier": "B",
-      "harm": "reversible",
-      "remedy_verified": "fixture"
-    },
-    {
-      "decision": "deny",
-      "fail_direction": "closed",
-      "proxy": false,
-      "proxy_reason": "",
-      "precheck_gap": "",
-      "exemptions": [],
-      "instrumented": false,
-      "status": "active",
-      "telemetry": "state/guard-events.jsonl",
-      "version": "1",
-      "id": "verification-plan-dod-absent",
-      "owner": "bin/fm-dod-lib.sh",
-      "sites": [
-        {"file": "bin/fm-dod-lib.sh", "match": "it has no %s section, so nothing grades this task", "count": 1}
-      ],
-      "invariant": "a verification plan is never built for an unpromoted brief with no task Definition Of Done section",
-      "layer": "runtime-block",
-      "source": "brief headings under # Task",
-      "trigger": "fm_brief_verification_plan finds no ## Definition Of Done (task) heading and no # Current ship Firstmate spec heading",
-      "remedy": "edit <brief> to add a ## Definition Of Done (task) section with at least one mandatory item in the shape bash bin/fm-dod-lib.sh --shape prints; bin/fm-brief.sh <task> <repo> --mode <mode> scaffolds the section",
-      "budget": 1,
-      "test": "tests/fm-dod-contract.test.sh",
-      "tier": "C",
-      "harm": "reversible",
-      "remedy_verified": "fixture"
-    },
-    {
-      "decision": "deny",
-      "fail_direction": "closed",
-      "proxy": false,
-      "proxy_reason": "",
-      "precheck_gap": "",
-      "exemptions": [],
-      "instrumented": true,
-      "status": "active",
-      "telemetry": "state/guard-events.jsonl",
-      "version": "1",
-      "id": "dod-file-directive-conflict",
-      "owner": "bin/fm-dod-lib.sh",
-      "sites": [
-        {"file": "bin/fm-dod-lib.sh", "match": "verification plan refuses %s\\n", "count": 1},
-        {"file": "bin/fm-spawn.sh", "match": "dod-file-directive-conflict deny", "count": 1}
-      ],
-      "invariant": "a brief whose DoD file directive is malformed or names more than one file is refused rather than guessed",
-      "layer": "runtime-block",
-      "source": "unfenced DoD file lines in the brief ## Definition Of Done (task) section",
-      "trigger": "fm_brief_task_dod_file_problem finds a DoD file line without an absolute path, or two that name different files, when fm_brief_verification_plan builds a plan or fm_brief_dispatch_problems judges a fresh spawn",
-      "remedy": "edit <brief> to keep one unfenced 'DoD file: <absolute path>' line inside ## Definition Of Done (task); bash bin/fm-dod-lib.sh --shape prints the item shape that file must hold",
-      "budget": 1,
-      "test": "tests/fm-dod-contract.test.sh",
       "tier": "C",
       "harm": "reversible",
       "remedy_verified": "fixture",
@@ -6494,7 +6477,10 @@
           "match": "fm_gate_refuse_event",
           "count": 4
         },
-        {"file":"bin/fm-watch-arm.sh","match":"fm_gate_refuse_event"},
+        {
+          "file": "bin/fm-watch-arm.sh",
+          "match": "fm_gate_refuse_event"
+        },
         {
           "file": "bin/fm-watch-arm.sh",
           "match": "echo \"watcher: FAILED - refusing to arm from a disposable validation checkout: $SCRIPT_DIR\""
@@ -6567,8 +6553,14 @@
       "id": "merge-checks-green",
       "owner": "bin/fm-pr-merge.sh",
       "sites": [
-        {"file":"bin/fm-pr-merge.sh","match":"merge-checks-green bypass"},
-        {"file":"bin/fm-pr-merge.sh","match":"a taskless landing refuses --allow-red"},
+        {
+          "file": "bin/fm-pr-merge.sh",
+          "match": "merge-checks-green bypass"
+        },
+        {
+          "file": "bin/fm-pr-merge.sh",
+          "match": "a taskless landing refuses --allow-red"
+        },
         {
           "file": "bin/fm-pr-merge.sh",
           "match": "merge-checks-green deny"
@@ -6599,8 +6591,14 @@
       "id": "merge-required-reported",
       "owner": "bin/fm-pr-merge.sh",
       "sites": [
-        {"file":"bin/fm-pr-merge.sh","match":"merge-required-reported bypass"},
-        {"file":"bin/fm-pr-merge.sh","match":"a taskless landing refuses --allow-missing"},
+        {
+          "file": "bin/fm-pr-merge.sh",
+          "match": "merge-required-reported bypass"
+        },
+        {
+          "file": "bin/fm-pr-merge.sh",
+          "match": "a taskless landing refuses --allow-missing"
+        },
         {
           "file": "bin/fm-pr-merge.sh",
           "match": "merge-required-reported deny"
@@ -6611,50 +6609,6 @@
       "source": "live forge PR state, check rollup at the exact head, required-check set for the base branch, check-run producers at the exact head",
       "trigger": "a required check has not reported at the current head, or a taskless landing asks for --allow-missing",
       "remedy": "wait for the named required check to report, then re-run bin/fm-pr-merge.sh <task-id> <pr-url>; attended only, bin/fm-pr-merge.sh <task-id> <pr-url> --allow-missing <check-name> waives one named required check that never reported; a taskless landing takes no waiver, so one needs a landing-record task",
-      "budget": 1,
-      "test": "tests/fm-pr-merge-checks.test.sh",
-      "tier": "C",
-      "harm": "reversible",
-      "remedy_verified": "fixture"
-    },
-    {
-      "decision": "deny",
-      "fail_direction": "closed",
-      "proxy": false,
-      "proxy_reason": "",
-      "precheck_gap": "",
-      "exemptions": [],
-      "instrumented": true,
-      "status": "active",
-      "telemetry": "state/guard-events.jsonl",
-      "version": "1",
-      "id": "merge-landing-tree-tested",
-      "owner": "bin/fm-pr-merge.sh",
-      "sites": [
-        {
-          "file": "bin/fm-pr-merge.sh",
-          "match": "merge-landing-tree-tested deny",
-          "count": 5
-        },
-        {
-          "file": "bin/fm-pr-merge.sh",
-          "match": "could not be re-read immediately before the merge",
-          "count": 2
-        },
-        {
-          "file": "bin/fm-pr-merge.sh",
-          "match": "that head %s was verified to contain"
-        },
-        {
-          "file": "bin/fm-pr-merge.sh",
-          "match": "is not proven to be tested tree"
-        }
-      ],
-      "invariant": "a GitHub merge lands only a tree that verified CI tree records prove tested, or one the ancestry or proven merge-queue rule covers; GitLab and Forgejo merges have no base-tip containment yet, a known gap that refuses nothing, owned by backlog task fm-pr-merge-tip-containment-gitlab-forgejo, which must land before any such project is registered",
-      "layer": "runtime-block",
-      "source": "live compare API, check runs at the head, Actions attempt-scoped artifacts, git merge-tree and queue rules",
-      "trigger": "github_landing_tree_safe or the live base or queue read cannot prove the landing tree safe",
-      "remedy": "push a new head commit, first updating the branch to contain the base tip when it lacks it, so CI tests the tree the merge would land, then re-run bin/fm-pr-merge.sh <task-id> <pr-url>; no waiver applies",
       "budget": 1,
       "test": "tests/fm-pr-merge-checks.test.sh",
       "tier": "C",
@@ -6684,7 +6638,7 @@
           "match": "where GitHub merges at once"
         }
       ],
-      "invariant": "off-queue auto-merge cannot remain armed to land later on an unverified tip",
+      "invariant": "off-queue auto-merge cannot remain armed to land later, outside the run's hold, away-authority and outcome checks",
       "layer": "runtime-block",
       "source": "base branch merge_queue rule, live mergeStateStatus read immediately before the merge",
       "trigger": "an off-queue --auto merge would arm auto-merge instead of merging immediately",
@@ -6708,7 +6662,10 @@
       "version": "1",
       "id": "merge-away-waiver",
       "sites": [
-        {"file":"bin/fm-pr-merge.sh","match":"merge-away-waiver bypass"},
+        {
+          "file": "bin/fm-pr-merge.sh",
+          "match": "merge-away-waiver bypass"
+        },
         {
           "file": "bin/fm-pr-merge.sh",
           "match": "echo \"error: GitHub merge refused while away because the base branch's merge-queue state does not prove an immediate merge; nothing was handed to the forge\" >&2"
@@ -6794,11 +6751,29 @@
       "id": "merge-single-owner",
       "owner": "bin/fm-pr-merge.sh",
       "sites": [
-        {"file": "bin/fm-pr-merge.sh", "match": "merge-single-owner deny", "count": 2},
-        {"file": "bin/fm-pr-merge.sh", "match": "refusing a firstmate landing outside its Main home"},
-        {"file": "bin/fm-pr-merge.sh", "match": "lineage cannot be determined"},
-        {"file": "bin/fm-pr-merge.sh", "match": "refuse_taskless_bound_pr", "count": 2},
-        {"file": "bin/fm-pr-merge.sh", "match": "cannot be read, so whether it binds", "count": 2}
+        {
+          "file": "bin/fm-pr-merge.sh",
+          "match": "merge-single-owner deny",
+          "count": 2
+        },
+        {
+          "file": "bin/fm-pr-merge.sh",
+          "match": "refusing a firstmate landing outside its Main home"
+        },
+        {
+          "file": "bin/fm-pr-merge.sh",
+          "match": "lineage cannot be determined"
+        },
+        {
+          "file": "bin/fm-pr-merge.sh",
+          "match": "refuse_taskless_bound_pr",
+          "count": 2
+        },
+        {
+          "file": "bin/fm-pr-merge.sh",
+          "match": "cannot be read, so whether it binds",
+          "count": 2
+        }
       ],
       "invariant": "a landing that can be Firstmate's own repository runs only in the unseeded primary home whose local maintainer scope records that publication target",
       "layer": "runtime-block",
@@ -6825,8 +6800,14 @@
       "id": "send-home-fail-closed",
       "owner": "bin/fm-send.sh",
       "sites": [
-        {"file": "bin/fm-send.sh", "match": "FM_HOME is not set; fm-send refuses"},
-        {"file": "bin/fm-send.sh", "match": "send-home-fail-closed deny"}
+        {
+          "file": "bin/fm-send.sh",
+          "match": "FM_HOME is not set; fm-send refuses"
+        },
+        {
+          "file": "bin/fm-send.sh",
+          "match": "send-home-fail-closed deny"
+        }
       ],
       "invariant": "a steer never resolves task targets against the wrong firstmate home",
       "layer": "runtime-block",
@@ -6859,25 +6840,86 @@
       "id": "teardown-unlanded",
       "owner": "bin/fm-teardown.sh",
       "sites": [
-        {"file":"bin/fm-teardown.sh","match":"teardown-unlanded bypass"},
-        {"file": "bin/fm-teardown.sh", "match": "teardown-unlanded deny", "count": 6},
-        {"file": "bin/fm-teardown-nested-lib.sh", "match": "teardown_bundle_refuse ", "count": 15},
-        {"file": "bin/fm-teardown.sh", "match": "holds bundle-preserved commits that only its data/ keeps"},
-        {"file": "bin/fm-teardown.sh", "match": "during cleanup admitted by recorded bundle $bundle", "count": 2},
-        {"file": "bin/fm-teardown.sh", "match": "echo \"REFUSED: $dir changed to HEAD $head after its landing proof; retain the lease and task record and retry for a fresh proof\" >&2"},
-        {"file": "bin/fm-teardown.sh", "match": "echo \"REFUSED: cannot inspect worktree $WT for commits not on a remote.\" >&2"},
-        {"file": "bin/fm-teardown.sh", "match": "echo \"REFUSED: cannot inspect worktree $WT for uncommitted changes.\" >&2"},
-        {"file": "bin/fm-teardown.sh", "match": "echo \"REFUSED: returning pool slot $TEARDOWN_RETURN_SLOT would sweep away task $ID's $what $copy, which $FM_TASK_COPY_REASON; $TEARDOWN_PROOF_OUTCOME.\" >&2"},
-        {"file": "bin/fm-teardown.sh", "match": "echo \"REFUSED: returning pool slot $TEARDOWN_RETURN_SLOT would sweep away task $ID's $what $copy, whose HEAD $FM_TASK_COPY_HEAD is neither landed nor held by a refs/fm/anchor/$ID-<sha> preservation anchor; $TEARDOWN_PROOF_OUTCOME.\" >&2"},
-        {"file": "bin/fm-teardown.sh", "match": "echo \"REFUSED: task $ID has no recorded Git worktree; completion requires a recorded GitHub PR confirmed merged by the forge.\" >&2"},
-        {"file": "bin/fm-teardown.sh", "match": "echo \"REFUSED: task $ID shares pool slot $TEARDOWN_SHARED_SLOT, but its recorded PR is not confirmed merged and its own branch $branch is not proved landed; its record and slot claim stay in place.\" >&2"},
-        {"file": "bin/fm-teardown.sh", "match": "echo \"REFUSED: task $ID's nested copy $WT is already removed and its branch is not landed; a pushed branch alone is not completion.\" >&2"},
-        {"file": "bin/fm-teardown.sh", "match": "echo \"REFUSED: task $ID's recorded copy $WT was reassigned to task $TEARDOWN_SLOT_REASSIGNED_TO, but its recorded PR is not confirmed merged and its own branch $branch is not proved landed; its records stay in place.\" >&2"},
-        {"file": "bin/fm-teardown.sh", "match": "echo \"REFUSED: the ship deliverable is not landed; a pushed branch alone is not completion.\" >&2"},
-        {"file": "bin/fm-teardown.sh", "match": "echo \"REFUSED: worktree $WT has uncommitted changes.\" >&2"},
-        {"file": "bin/fm-teardown.sh", "match": "teardown_refuse_removed_nested_copy", "count": 2},
-        {"file": "bin/fm-slot-manifest-retire.py", "match": "next_step: verify Firstmate landing record"},
-        {"file": "bin/fm-slot-manifest-retire.py", "match": "landing=MERGED retire=REFUSED"}
+        {
+          "file": "bin/fm-teardown.sh",
+          "match": "teardown-unlanded bypass"
+        },
+        {
+          "file": "bin/fm-teardown.sh",
+          "match": "teardown-unlanded deny",
+          "count": 6
+        },
+        {
+          "file": "bin/fm-teardown-nested-lib.sh",
+          "match": "teardown_bundle_refuse ",
+          "count": 15
+        },
+        {
+          "file": "bin/fm-teardown.sh",
+          "match": "holds bundle-preserved commits that only its data/ keeps"
+        },
+        {
+          "file": "bin/fm-teardown.sh",
+          "match": "during cleanup admitted by recorded bundle $bundle",
+          "count": 2
+        },
+        {
+          "file": "bin/fm-teardown.sh",
+          "match": "echo \"REFUSED: $dir changed to HEAD $head after its landing proof; retain the lease and task record and retry for a fresh proof\" >&2"
+        },
+        {
+          "file": "bin/fm-teardown.sh",
+          "match": "echo \"REFUSED: cannot inspect worktree $WT for commits not on a remote.\" >&2"
+        },
+        {
+          "file": "bin/fm-teardown.sh",
+          "match": "echo \"REFUSED: cannot inspect worktree $WT for uncommitted changes.\" >&2"
+        },
+        {
+          "file": "bin/fm-teardown.sh",
+          "match": "echo \"REFUSED: returning pool slot $TEARDOWN_RETURN_SLOT would sweep away task $ID's $what $copy, which $FM_TASK_COPY_REASON; $TEARDOWN_PROOF_OUTCOME.\" >&2"
+        },
+        {
+          "file": "bin/fm-teardown.sh",
+          "match": "echo \"REFUSED: returning pool slot $TEARDOWN_RETURN_SLOT would sweep away task $ID's $what $copy, whose HEAD $FM_TASK_COPY_HEAD is neither landed nor held in custody under refs/fm/custody/$ID/; $TEARDOWN_PROOF_OUTCOME.\" >&2"
+        },
+        {
+          "file": "bin/fm-teardown.sh",
+          "match": "echo \"REFUSED: task $ID has no recorded Git worktree; completion requires a recorded GitHub PR confirmed merged by the forge.\" >&2"
+        },
+        {
+          "file": "bin/fm-teardown.sh",
+          "match": "echo \"REFUSED: task $ID shares pool slot $TEARDOWN_SHARED_SLOT, but its recorded PR is not confirmed merged and its own branch $branch is not proved landed; its record and slot claim stay in place.\" >&2"
+        },
+        {
+          "file": "bin/fm-teardown.sh",
+          "match": "echo \"REFUSED: task $ID's nested copy $WT is already removed and its branch is not landed; a pushed branch alone is not completion.\" >&2"
+        },
+        {
+          "file": "bin/fm-teardown.sh",
+          "match": "echo \"REFUSED: task $ID's recorded copy $WT was reassigned to task $TEARDOWN_SLOT_REASSIGNED_TO, but its recorded PR is not confirmed merged and its own branch $branch is not proved landed; its records stay in place.\" >&2"
+        },
+        {
+          "file": "bin/fm-teardown.sh",
+          "match": "echo \"REFUSED: the ship deliverable is not landed; a pushed branch alone is not completion.\" >&2"
+        },
+        {
+          "file": "bin/fm-teardown.sh",
+          "match": "echo \"REFUSED: worktree $WT has uncommitted changes.\" >&2"
+        },
+        {
+          "file": "bin/fm-teardown.sh",
+          "match": "teardown_refuse_removed_nested_copy",
+          "count": 2
+        },
+        {
+          "file": "bin/fm-slot-manifest-retire.py",
+          "match": "next_step: verify Firstmate landing record"
+        },
+        {
+          "file": "bin/fm-slot-manifest-retire.py",
+          "match": "landing=MERGED retire=REFUSED"
+        }
       ],
       "invariant": "cleanup never discards uncommitted, unlanded, or unpushed work",
       "layer": "runtime-block",
@@ -6904,7 +6946,11 @@
       "id": "teardown-superseded-slot-lease",
       "owner": "bin/fm-teardown.sh",
       "sites": [
-        {"file": "bin/fm-teardown.sh", "match": "is in a superseded Treehouse pool folder and keeps copies, so it must be leased by its exact path", "count": 2}
+        {
+          "file": "bin/fm-teardown.sh",
+          "match": "is in a superseded Treehouse pool folder and keeps copies, so it must be leased by its exact path",
+          "count": 2
+        }
       ],
       "invariant": "a teardown never leases a slot in a superseded Treehouse pool folder by its slot name",
       "layer": "runtime-block",
@@ -6917,6 +6963,186 @@
       "harm": "irreversible",
       "remedy_verified": "fixture",
       "layer_note": "deny without a guard event: the refusal prints the REFUSED: line, exits 1, and changes no lease; a lease by slot name would hold a same-named copy of the current pool instead"
+    },
+    {
+      "id": "dep-updates-writer-guard",
+      "version": "1",
+      "owner": "bin/fm-dep-updates.py",
+      "invariant": "Dependency-update issue reconciliation writes only to the canonical repository from its current default-branch HEAD, never from forks, feature refs, or stale reruns.",
+      "layer": "runtime-block",
+      "source": "CLI flags (--repo, --expected-repo, --git-ref, --head-sha) and the live default-branch ref SHA from GET /repos/<repo>/git/ref/heads/main.",
+      "trigger": "An invalid --repo syntax, a --repo mismatch against --expected-repo, a non-main --git-ref, an empty --head-sha, or a --head-sha that does not match live refs/heads/main.",
+      "decision": "deny",
+      "fail_direction": "closed",
+      "remedy": "Run dependency-updates.yml on the canonical repository's default branch with a fresh checkout of main, or invoke python3 bin/fm-dep-updates.py sync --repo MrGTV-love/firstmate --git-ref refs/heads/main --head-sha <main-sha> --input <tsv>.",
+      "budget": 1,
+      "budget_reason": "Single pre-write authorization refusal; aborts reconciliation with zero GitHub issue writes.",
+      "telemetry": "Not instrumented under this family id; refusal diagnostics are printed to stderr.",
+      "test": "tests/fm-dep-updates.test.sh",
+      "tier": "C",
+      "harm": "reversible",
+      "proxy": false,
+      "proxy_reason": "",
+      "precheck_gap": "",
+      "exemptions": [],
+      "instrumented": false,
+      "status": "active",
+      "remedy_verified": "fixture",
+      "sites": [
+        {
+          "file": "bin/fm-dep-updates.py",
+          "match": "err(f\"refusing invalid --repo {args.repo!r}\")"
+        },
+        {
+          "file": "bin/fm-dep-updates.py",
+          "match": "f\"writer guard refused: --repo {args.repo!r} does not match --expected-repo {args.expected_repo!r}\""
+        },
+        {
+          "file": "bin/fm-dep-updates.py",
+          "match": "f\"writer guard refused: --git-ref {args.git_ref!r} is not {DEFAULT_GIT_REF!r}\""
+        },
+        {
+          "file": "bin/fm-dep-updates.py",
+          "match": "err(\"writer guard refused: --head-sha must not be empty\")"
+        },
+        {
+          "file": "bin/fm-dep-updates.py",
+          "match": "f\"writer guard refused: --head-sha {args.head_sha} does not match \""
+        }
+      ]
+    },
+    {
+      "id": "dep-updates-no-write-replay",
+      "version": "1",
+      "owner": "bin/fm-dep-updates.py",
+      "invariant": "Ambiguous or failed GitHub POST/PATCH writes are never blindly replayed, preventing duplicate dependency-update issues or comments.",
+      "layer": "runtime-block",
+      "source": "HTTP status, JSON body parse result, or transport exception on non-GET GitHub REST API requests.",
+      "trigger": "Any non-2xx HTTP response, malformed JSON response, or transport error during an issue create, edit, comment, or close write request.",
+      "decision": "deny",
+      "fail_direction": "closed",
+      "remedy": "Inspect the GitHub API error and rerun python3 bin/fm-dep-updates.py sync --repo MrGTV-love/firstmate --input <tsv> from fresh state so existing bot-owned issues are reconciled instead of replaying a POST.",
+      "budget": 1,
+      "budget_reason": "Single fail-closed refusal on the first failed write; zero POST/PATCH retries.",
+      "telemetry": "Not instrumented under this family id; refusal diagnostics are printed to stderr.",
+      "test": "tests/fm-dep-updates.test.sh",
+      "tier": "C",
+      "harm": "reversible",
+      "proxy": false,
+      "proxy_reason": "",
+      "precheck_gap": "",
+      "exemptions": [],
+      "instrumented": false,
+      "status": "active",
+      "remedy_verified": "fixture",
+      "sites": [
+        {
+          "file": "bin/fm-dep-updates.py",
+          "match": "f\"{method} {url} returned HTTP {status}; refusing to replay write\""
+        },
+        {
+          "file": "bin/fm-dep-updates.py",
+          "match": "f\"{method} {url} returned invalid JSON ({exc}); refusing to replay write\""
+        },
+        {
+          "file": "bin/fm-dep-updates.py",
+          "match": "f\"{method} {url} failed with HTTP {exc.code}; refusing to replay write\""
+        },
+        {
+          "file": "bin/fm-dep-updates.py",
+          "match": "f\"{method} {url} transport error ({exc}); refusing to replay ambiguous write\""
+        }
+      ]
+    },
+    {
+      "id": "teardown-shared-slot-durable-lease",
+      "version": "1",
+      "owner": "bin/fm-teardown.sh",
+      "invariant": "Teardown never retires a shared pool slot claimant without proving a durable lease protecting the remaining copies.",
+      "layer": "runtime-block",
+      "source": "Treehouse pool state file, current-pool listing, and slot claim ownership under the project lock.",
+      "trigger": "A shared pool slot is unleased or carries a recovered-state lease when retiring its claimant's task record.",
+      "decision": "deny",
+      "fail_direction": "closed",
+      "remedy": "Keep the task record, claim, and copies in place; establish a durable lease via the printed treehouse lease command (or report the recovered-state slot and treehouse --version for operator recovery), then rerun bin/fm-teardown.sh <task>.",
+      "budget": 1,
+      "budget_reason": "One refusal per teardown invocation until a durable lease is proved; never bypasses with --force.",
+      "telemetry": "Not instrumented under this family id; refusal diagnostics are printed to stderr.",
+      "test": "tests/fm-control-reassociate.test.sh",
+      "tier": "C",
+      "harm": "irreversible",
+      "proxy": false,
+      "proxy_reason": "",
+      "precheck_gap": "",
+      "exemptions": [],
+      "instrumented": false,
+      "status": "active",
+      "remedy_verified": "fixture",
+      "sites": [
+        {
+          "file": "bin/fm-teardown.sh",
+          "match": "echo \"REFUSED: shared pool slot $slot $FM_TASK_COPY_SLOT_REASON; prove a durable lease before retiring its claimant's record, so another allocation cannot reset the remaining copies before reassociation. Nothing was changed.\" >&2"
+        },
+        {
+          "file": "bin/fm-teardown.sh",
+          "match": "echo \"The installed Treehouse has no supported non-forcing route to replace this recovered-state lease: treehouse lease refuses an already-leased slot. Do not return it to change the lease while copies remain.\" >&2"
+        }
+      ]
+    },
+    {
+      "id": "herdr-ci-cleanup-owned-lab-only",
+      "version": "1",
+      "owner": "bin/fm-herdr-ci-cleanup.sh",
+      "invariant": "CI Herdr cleanup only stops or deletes non-default fm-lab-* sessions verified against a snapshot bound to the active Herdr binary and session namespace, and never falls back to ambient PATH in CI.",
+      "layer": "runtime-block",
+      "source": "FM_HERDR_BIN, the bound version-2 pre-suite session snapshot (herdr_bin, namespace, sessions), and fresh herdr session list --json output.",
+      "trigger": "Missing FM_HERDR_BIN in CI, an invalid or mismatched snapshot binary or namespace, a non-lab candidate name, or a candidate whose fresh default flag is not false.",
+      "decision": "deny",
+      "fail_direction": "closed",
+      "remedy": "Ensure bin/fm-tool.sh path herdr exports FM_HERDR_BIN and a matching snapshot is recorded in the job-private XDG_CONFIG_HOME before calling bin/fm-herdr-ci-cleanup.sh teardown.",
+      "budget": 1,
+      "budget_reason": "Single invocation fail-closed guard; refuses any unverified session mutation.",
+      "telemetry": "Not instrumented under this family id; refusal diagnostics are printed to stderr.",
+      "test": "tests/fm-herdr-ci-lane.test.sh",
+      "tier": "B",
+      "harm": "irreversible",
+      "proxy": false,
+      "proxy_reason": "",
+      "precheck_gap": "",
+      "exemptions": [],
+      "instrumented": false,
+      "status": "active",
+      "remedy_verified": "fixture",
+      "sites": [
+        {
+          "file": "bin/fm-herdr-ci-cleanup.sh",
+          "match": "die \"FM_HERDR_BIN is required in CI; refusing ambient PATH fallback\""
+        },
+        {
+          "file": "bin/fm-herdr-ci-cleanup.sh",
+          "match": "' >/dev/null 2>&1 || die \"refusing teardown: invalid or unbound snapshot file $path\""
+        },
+        {
+          "file": "bin/fm-herdr-ci-cleanup.sh",
+          "match": "|| die \"refusing teardown: snapshot herdr_bin '$snap_bin' does not match active '$HERDR_BIN'\""
+        },
+        {
+          "file": "bin/fm-herdr-ci-cleanup.sh",
+          "match": "|| die \"refusing teardown: snapshot namespace '$snap_ns' does not match active '$current_ns'\""
+        },
+        {
+          "file": "bin/fm-herdr-ci-cleanup.sh",
+          "match": "log \"refusing non-lab name from candidate set: $name\""
+        },
+        {
+          "file": "bin/fm-herdr-ci-cleanup.sh",
+          "match": "log \"refusing cleanup of '$name' (default=${flag:-<not found>})\""
+        },
+        {
+          "file": "bin/fm-herdr-ci-cleanup.sh",
+          "match": "log \"refusing delete of '$name' after stop (default=${flag:-<not found>})\""
+        }
+      ]
     },
     {
       "decision": "deny",
@@ -7102,7 +7328,10 @@
       "id": "mem-pressure-check",
       "owner": "bin/fm-mem-guard.py",
       "sites": [
-        {"file": "bin/fm-spawn.sh", "match": "host memory admission refused new task"}
+        {
+          "file": "bin/fm-spawn.sh",
+          "match": "host memory admission refused new task"
+        }
       ],
       "invariant": "host memory or swap pressure is never mistaken for a wedged worker",
       "layer": "runtime-warn",
@@ -7129,14 +7358,23 @@
       "id": "disk-free-floor",
       "owner": "bin/fm-disk-floor-lib.sh",
       "sites": [
-        {"file": "bin/fm-disk-floor-lib.sh", "match": "deferred: disk free floor refused"},
-        {"file": "bin/fm-disk-floor-lib.sh", "match": "error: disk free floor refused"},
-        {"file": "bin/fm-disk-floor-lib.sh", "match": "fm-guard-event.sh\" disk-free-floor"}
+        {
+          "file": "bin/fm-disk-floor-lib.sh",
+          "match": "deferred: disk free floor refused"
+        },
+        {
+          "file": "bin/fm-disk-floor-lib.sh",
+          "match": "error: disk free floor refused"
+        },
+        {
+          "file": "bin/fm-disk-floor-lib.sh",
+          "match": "fm-guard-event.sh\" disk-free-floor"
+        }
       ],
       "invariant": "a new spawn, no-mistakes run or brief-named stack start never starts while the volume it writes to has less free disk than the floor",
       "layer": "runtime-block",
       "source": "df -Pk on the nearest existing ancestor of the path the step writes to, and config/disk-free-floor (default 20 GiB)",
-      "trigger": "whole free GiB on the volume is below the floor when a fresh bin/fm-spawn.sh spawn, a fresh no-mistakes run start through bin/fm-mem-guard.sh run or bin/fm-cpu-pass.sh pipeline-start, or a bin/fm-stack-start.sh stack start begins; a relaunch and every teardown never ask",
+      "trigger": "whole free GiB on the volume is below the floor when a fresh bin/fm-spawn.sh spawn, a fresh no-mistakes run start through bin/fm-mem-guard.sh run, or a bin/fm-stack-start.sh stack start begins; a relaunch and every teardown never ask",
       "remedy": "bin/fm-disk-floor-lib.sh free <path> prints the free GiB the guard reads; after freeing space on that volume repeat the deferred dispatch with the same arguments, because the backlog item stays queued (a malformed config/disk-free-floor refuses with exit 2 until it holds one positive whole number of GiB)",
       "budget": 1,
       "test": "tests/fm-disk-floor.test.sh",
@@ -7149,8 +7387,15 @@
       "version": "1",
       "owner": "bin/fm-tier1-reap.sh",
       "sites": [
-        {"file": "bin/fm-tier1-reap.sh", "match": "refusing so active tasks stay protected"},
-        {"file": "bin/fm-tier1-reap.sh", "match": "refuse_records \"", "count": 6}
+        {
+          "file": "bin/fm-tier1-reap.sh",
+          "match": "refusing so active tasks stay protected"
+        },
+        {
+          "file": "bin/fm-tier1-reap.sh",
+          "match": "refuse_records \"",
+          "count": 6
+        }
       ],
       "invariant": "the Tier 1 reaper removes nothing unless the active task records of every local Firstmate home were loaded",
       "layer": "runtime-block",
@@ -7321,13 +7566,37 @@
       "id": "jev-write-path-gate",
       "owner": "bin/fm-jev-guard.ts",
       "sites": [
-        {"file": "bin/fm-jev-guard.ts", "match": "branch: \"deterministic\"", "count": 3},
-        {"file": "bin/fm-jev-guard.ts", "match": "do not read or fetch this URI to investigate it.", "count": 1},
-        {"file": "bin/fm-jev-guard.ts", "match": "device.effect === \"uri\" && device.alternative", "count": 1},
-        {"file": "bin/fm-jev-guard.ts", "match": "const deny = (reason: string, alternative?: string) => finishCall({ ...terminal, decision: \"block\", enforcement: \"pretool_deny\" }, `Device ${JSON.stringify(path)} refused: ${reason}`, alternative);"},
-        {"file": "bin/fm-jev-guard.ts", "match": "if (device.effect === \"unknown\") return deny(`${device.reason}. Read the device documentation with read ${path} and report its installed implementation and intended effect to Firstmate so bin/fm-jev-guard.ts can register a measured rule before retrying.`);"},
-        {"file": "bin/fm-jev-guard.ts", "match": "if (tool !== \"write\" || (c.host ?? \"omp\") !== \"omp\") return deny(\"native devices require omp write, not filesystem edit or a different host. Report this invocation mismatch to Firstmate.\");"},
-        {"file": "bin/fm-jev-guard.ts", "match": "return admitted ? finishCall(terminal) : deny(device.remedy);"}
+        {
+          "file": "bin/fm-jev-guard.ts",
+          "match": "branch: \"deterministic\"",
+          "count": 3
+        },
+        {
+          "file": "bin/fm-jev-guard.ts",
+          "match": "do not read or fetch this URI to investigate it.",
+          "count": 1
+        },
+        {
+          "file": "bin/fm-jev-guard.ts",
+          "match": "device.effect === \"uri\" && device.alternative",
+          "count": 1
+        },
+        {
+          "file": "bin/fm-jev-guard.ts",
+          "match": "const deny = (reason: string, alternative?: string) => finishCall({ ...terminal, decision: \"block\", enforcement: \"pretool_deny\" }, `Device ${JSON.stringify(path)} refused: ${reason}`, alternative);"
+        },
+        {
+          "file": "bin/fm-jev-guard.ts",
+          "match": "if (device.effect === \"unknown\") return deny(`${device.reason}. Read the device documentation with read ${path} and report its installed implementation and intended effect to Firstmate so bin/fm-jev-guard.ts can register a measured rule before retrying.`);"
+        },
+        {
+          "file": "bin/fm-jev-guard.ts",
+          "match": "if (tool !== \"write\" || (c.host ?? \"omp\") !== \"omp\") return deny(\"native devices require omp write, not filesystem edit or a different host. Report this invocation mismatch to Firstmate.\");"
+        },
+        {
+          "file": "bin/fm-jev-guard.ts",
+          "match": "return admitted ? finishCall(terminal) : deny(device.remedy);"
+        }
       ],
       "invariant": "a filesystem write without proved active T5 confinement must pass the filesystem path/root gate; a native local device must prove its measured effect and scope",
       "layer": "runtime-block",
@@ -7402,7 +7671,10 @@
       "id": "jev-tool-coverage",
       "owner": "bin/fm-jev-guard.ts",
       "sites": [
-        {"file": "bin/fm-jev-guard.ts", "match": "branch: \"coverage\""}
+        {
+          "file": "bin/fm-jev-guard.ts",
+          "match": "branch: \"coverage\""
+        }
       ],
       "invariant": "a worker host tool with no row in the tool policy table never runs",
       "layer": "runtime-block",
@@ -7431,10 +7703,25 @@
       "id": "jev-egress-grant",
       "owner": "bin/fm-jev-guard.ts",
       "sites": [
-        {"file": "bin/fm-jev-guard.ts", "match": "branch: \"egress\""},
-        {"file": "bin/fm-jev-guard.ts", "match": "No task egress grant admits this device.", "count": 1},
-        {"file": "bin/fm-spawn.sh", "match": "egress policy returned no", "count": 2},
-        {"file": "bin/fm-spawn.sh", "match": "\"$SCRIPT_DIR/fm-guard-event.sh\" jev-egress-grant deny", "count": 2}
+        {
+          "file": "bin/fm-jev-guard.ts",
+          "match": "branch: \"egress\""
+        },
+        {
+          "file": "bin/fm-jev-guard.ts",
+          "match": "No task egress grant admits this device.",
+          "count": 1
+        },
+        {
+          "file": "bin/fm-spawn.sh",
+          "match": "egress policy returned no",
+          "count": 2
+        },
+        {
+          "file": "bin/fm-spawn.sh",
+          "match": "\"$SCRIPT_DIR/fm-guard-event.sh\" jev-egress-grant deny",
+          "count": 2
+        }
       ],
       "invariant": "a tool whose policy row names a destination class, or a memory operation whose local effect the live worker settings do not prove, never runs without a task grant for that class; xd://report_issue and xd://github remain denied under every grant, under every spelling omp write routes to them, including a [PATH] or [PATH#XXXX] hashline header, scheme case and surrounding whitespace",
       "layer": "runtime-block",
@@ -7463,8 +7750,14 @@
       "id": "jev-github-write-op",
       "owner": "bin/fm-jev-guard.ts",
       "sites": [
-        {"file": "bin/fm-jev-guard.ts", "match": "branch: \"github-write-op\""},
-        {"file": "bin/fm-jev-guard.ts", "match": "GitHub op ${githubOp} refused under every grant"}
+        {
+          "file": "bin/fm-jev-guard.ts",
+          "match": "branch: \"github-write-op\""
+        },
+        {
+          "file": "bin/fm-jev-guard.ts",
+          "match": "GitHub op ${githubOp} refused under every grant"
+        }
       ],
       "invariant": "an omp github call whose op is not one of omp's read ops never runs under any task grant",
       "layer": "runtime-block",
@@ -7588,11 +7881,27 @@
       "id": "status-log-size-cap",
       "owner": "bin/fm-status-cap-lib.sh",
       "sites": [
-        {"file": "bin/fm-status-append.sh", "match": "refusing a symbolic link"},
-        {"file": "bin/fm-status-cap-lib.sh", "match": "past the read limit of", "count": 2},
-        {"file": "bin/fm-status-cap-lib.sh", "match": "past the line-by-line read limit"},
-        {"file": "bin/fm-status-cap-lib.sh", "match": "stayed locked by another writer"},
-        {"file": "bin/fm-status-cap-lib.sh", "match": "this line would pass the limit of"}
+        {
+          "file": "bin/fm-status-append.sh",
+          "match": "refusing a symbolic link"
+        },
+        {
+          "file": "bin/fm-status-cap-lib.sh",
+          "match": "past the read limit of",
+          "count": 2
+        },
+        {
+          "file": "bin/fm-status-cap-lib.sh",
+          "match": "past the line-by-line read limit"
+        },
+        {
+          "file": "bin/fm-status-cap-lib.sh",
+          "match": "stayed locked by another writer"
+        },
+        {
+          "file": "bin/fm-status-cap-lib.sh",
+          "match": "this line would pass the limit of"
+        }
       ],
       "invariant": "a runaway status log never fills the disk or stalls the readers that walk it",
       "layer": "runtime-block",
@@ -7610,7 +7919,10 @@
       "version": "1",
       "owner": "bin/fm_open_loops.py",
       "sites": [
-        {"file": "bin/fm_open_loops.py", "match": "second deferral refused; row is captain-visible"}
+        {
+          "file": "bin/fm_open_loops.py",
+          "match": "second deferral refused; row is captain-visible"
+        }
       ],
       "invariant": "an overdue open-work ledger row takes at most one deferral before it needs a real action",
       "layer": "runtime-block",
@@ -7646,7 +7958,11 @@
       "id": "captain-hold-withdraw-ruling",
       "owner": "bin/fm-captain-hold.sh",
       "sites": [
-        {"file": "bin/fm-captain-hold.sh", "match": "refusing to withdraw $id", "count": 4}
+        {
+          "file": "bin/fm-captain-hold.sh",
+          "match": "refusing to withdraw $id",
+          "count": 4
+        }
       ],
       "invariant": "a captain hold is withdrawn as moot only under a recorded captain ruling that names it and was recorded after the hold was set",
       "layer": "runtime-block",
@@ -7971,109 +8287,6 @@
       "layer_note": "added by the Slack thread-reply change; deny without a guard event: the command exits non-zero with slack: refused: <reason> (unknown_request_thread, unknown_reply_target, not_an_owner_message, message_not_found, invalid_message_ts, empty_answer, answer_too_long, invalid_arguments, source_not_bound, dm_not_prepared, stored_channel_not_owner_dm, stored_channel_not_second_dm, target_is_not_a_DM, their_post_unrecorded, reply_outcome_unknown, invalid_reply_attempts, dm_user_changed or a configuration refusal) and posts or prints nothing; an owner reply whose response was lost and whose marker is not visible may be posted again, while a second-person reply is recorded before its send and, once Slack accepts it, by its ts, so a repeat returns that ts and an unknown outcome is refused as reply_outcome_unknown and never resent; and the poll's acknowledgement and intake read of the second person's DM fail the same proof as one second_window_failed row per episode, never raised, with nothing posted or read there; second_dm_not_prepared is second_channel's own defence in depth, because a key with no window is refused first as unknown_request_thread; without the guard an answer could land outside the request's thread or in a conversation that is not the owner's DM, and a stranger's or bot's text could reach Firstmate as if it were the owner's; tests/fm_slack_reply_test.py ReplyPostTest, ReadTest, SafetyTest, SecondPersonReplyTest and SecondPersonFollowUpTest, tests/fm_slack_watch_test.py SecondPersonTest, Invariant1Boundary and Invariant2Identity, and tests/fm-slack-reply.test.sh REPLY-2 and REPLY-9 prove each refusal and the legitimate control beside it"
     },
     {
-      "id": "pipeline-start-unreadable-source",
-      "version": "1",
-      "owner": "bin/fm-cpu-pass.py",
-      "sites": [
-        {
-          "file": "bin/fm-cpu-pass.py",
-          "match": "pipeline-start refused: %s"
-        },
-        {
-          "file": "bin/fm-cpu-pass.sh",
-          "match": "needs python3 to judge and admit a fresh start"
-        }
-      ],
-      "invariant": "a Firstmate-driven fresh no-mistakes start never launches without a readable run database and CPU count",
-      "layer": "runtime-block",
-      "source": "the pool directory's pipeline-start.lock and waiter files, the runs rows of ~/.no-mistakes/state.sqlite opened read-only, and the native CPU count, read by cmd_pipeline_start in bin/fm-cpu-pass.py",
-      "trigger": "bin/fm-cpu-pass.sh pipeline-start, directly or through bin/fm-duration.py run or bin/fm-mem-guard.sh run on a fresh no-mistakes start, cannot use its pool directory or waiter files, cannot open the state database at all (missing, unreadable or not SQLite), or cannot read a positive CPU count before it launches the command; a failed read of a state database that opens, such as a locked one, waits with a named reason and is not this refusal",
-      "decision": "deny",
-      "fail_direction": "closed",
-      "remedy": "repair the source the error line names, then issue the same fresh start again the same way, keeping any class it stated: python3 bin/fm-duration.py run [--pipeline-priority CLASS] <key> -- no-mistakes axi run <inputs>, or bin/fm-mem-guard.sh run [--pipeline-priority CLASS] -- no-mistakes axi run <inputs>",
-      "budget": 1,
-      "telemetry": "stderr",
-      "test": "tests/fm-cpu-pass.test.sh",
-      "tier": "C",
-      "harm": "reversible",
-      "proxy": false,
-      "proxy_reason": "",
-      "precheck_gap": "",
-      "exemptions": [],
-      "instrumented": false,
-      "status": "active",
-      "layer_note": "deny without a guard event: the refusal exits 125 with the reason on stderr and never launches the command, so no run or start lock is left; a start that sees headroom used up waits in the queue and is not this refusal; tests/fm-cpu-pass.test.sh runs tests/fm-cpu-pass-admission.py, which proves the 125 exit with no start on a missing database and a garbage database, and proves the admitted start on readable sources; an unreadable memory or process observation does not refuse but pauses the start (pause-only backstop, proved in the same fixtures)"
-    },
-    {
-      "id": "launch-gate-capacity-before-agent",
-      "version": "1",
-      "owner": "bin/fm-cpu-pass.py",
-      "sites": [
-        {
-          "file": "bin/fm-cpu-pass.py",
-          "match": "launch-gate refused: %s: %s; %s; next action: %s"
-        },
-        {
-          "file": "bin/fm-cpu-pass.py",
-          "match": "launch-gate refused: gate error: %s; %s; next action:"
-        },
-        {
-          "file": "bin/fm-cpu-pass.py",
-          "match": "refuse_visibly(text, \"launch-gate-\"",
-          "count": 2
-        }
-      ],
-      "invariant": "a no-mistakes CI fix agent launched through the gate starts only after the pipeline-start rule admits one more active run for its run",
-      "layer": "runtime-block",
-      "source": "the launch's working directory mapped to runs.worktree_dir and its open step in ~/.no-mistakes/state.sqlite opened read-only, the pipeline-start rule's memory and process reading, agent_timeout in ~/.no-mistakes/config.yaml and completed step ci agent_invocations durations, read by cmd_launch_gate in bin/fm-cpu-pass.py",
-      "trigger": "bin/fm-cpu-pass.sh launch-gate, the agent launcher's final exec, cannot map its directory to exactly one run, cannot read the run database, cannot establish the run's open step (step not established), cannot record the attempt before its agent runs (process facts unreadable), cannot write a first hold's wake (hold line not recorded), or finds no fit within its hold bound for a ci launch or any launch of a run that is not counted",
-      "decision": "deny",
-      "fail_direction": "closed",
-      "remedy": "repair the cause the refusal line names (for a hold bound, wait until capacity returns), then answer the run's parked CI decision with no-mistakes axi respond --action fix, or, for a run that is not counted and failed with its launch, start that run again; its next launch enters bin/fm-cpu-pass.sh launch-gate again",
-      "budget": 3,
-      "telemetry": "state/.wake-queue; a wake written while the queue lock is busy waits in state/.wake-spill.<seq> until the next append to that queue, or the watcher's next start, replays it",
-      "test": "tests/fm-cpu-pass.test.sh",
-      "tier": "C",
-      "harm": "reversible",
-      "proxy": false,
-      "proxy_reason": "",
-      "precheck_gap": "",
-      "exemptions": [],
-      "instrumented": false,
-      "status": "active",
-      "layer_note": "deny without a guard event: the refusal exits 75 with one line naming the cause and the next action and never starts the agent; for a counted run at its ci step the daemon logs it as warning: CI fix failed, spends one auto_fix.ci attempt and parks the CI findings as an ask-user decision after the last one, while a run that is not counted fails with its launch; each refusal, first hold and admission after a hold appends a launch-gate check wake to the root home's queue; a launch that waits for capacity inside its bound is a hold, not this refusal; the rule it asks charges one R beside its demand for each run created after activation whose launch history is not shown complete, where activation is the pool's gate-activation.json (written once by bin/fm-cpu-pass.sh activate), and charges a run created before activation max(demand, R) until it leaves the census; tests/fm-cpu-pass-gate.py proves the three mapping refusals, the bound refusal and the absence of the daemon's retry phrases; the gate protects nothing until the captain approves the one launcher line and the activation step follows it"
-    },
-    {
-      "id": "gate-activation-once",
-      "version": "1",
-      "owner": "bin/fm-cpu-pass.py",
-      "sites": [
-        {
-          "file": "bin/fm-cpu-pass.py",
-          "match": "activate refused: %s; no record written"
-        }
-      ],
-      "invariant": "the pool's gate activation record is written once, never replaced or moved later, from a readable gate file, and never while a waiter of the earlier engine is queued",
-      "layer": "runtime-block",
-      "source": "the pool directory's gate-activation.json and pipeline-waiter entries and the gate file named by --gate, read by cmd_activate in bin/fm-cpu-pass.py",
-      "trigger": "bin/fm-cpu-pass.sh activate finds the activation record already present, cannot read the gate file, cannot read the pool's waiters, or finds a live waiter with no pid (one the earlier engine wrote)",
-      "decision": "deny",
-      "fail_direction": "closed",
-      "remedy": "for an existing record do nothing (activation is already done); otherwise repair the cause the line names, or have the waiter's owner re-issue that start, then run bin/fm-cpu-pass.sh activate --gate <the gate file the launcher line names> again",
-      "budget": 1,
-      "telemetry": "stderr",
-      "test": "tests/fm-cpu-pass.test.sh",
-      "tier": "C",
-      "harm": "reversible",
-      "proxy": false,
-      "proxy_reason": "",
-      "precheck_gap": "",
-      "exemptions": [],
-      "instrumented": false,
-      "status": "active",
-      "layer_note": "deny without a guard event: the refusal exits 1 with one line naming the reason and writes nothing; the record is published by a hard link that never replaces an existing record; tests/fm-cpu-pass.test.sh runs tests/fm-cpu-pass-attribution.py, which proves the written record, the second activation that leaves the first byte-identical, and the unreadable-gate and earlier-engine-waiter refusals with no record"
-    },
-    {
       "id": "github-accounting-foreign-database",
       "version": "1",
       "owner": "bin/fm-github-accounting.py",
@@ -8141,7 +8354,10 @@
       "version": "1",
       "owner": "bin/fm-guard-lint.sh",
       "sites": [
-        {"file": "bin/fm-guard-lint.sh", "match": "fm-guard-event.sh\" guard-lint-touched-registry"}
+        {
+          "file": "bin/fm-guard-lint.sh",
+          "match": "fm-guard-event.sh\" guard-lint-touched-registry"
+        }
       ],
       "invariant": "An unallowlisted finding on an added or edited registry entry blocks new-or-touched lint by that entry's literal ID.",
       "layer": "machine-check",
@@ -8208,11 +8424,23 @@
       "version": "1",
       "owner": "bin/fm-home-write.py",
       "sites": [
-        {"file": "bin/fm-home-write.py", "match": "fm-home-write: refused:", "count": 2},
-        {"file": "bin/fm-home-write.sh", "match": "fm-home-write: refused: FM_HOME is unset"},
-        {"file": "bin/fm-home-write.sh", "match": "fm-guard-event.sh\" home-state-write"}
+        {
+          "file": "bin/fm-home-write.py",
+          "match": "fm-home-write: refused:",
+          "count": 2
+        },
+        {
+          "file": "bin/fm-home-write.sh",
+          "match": "fm-home-write: refused: FM_HOME is unset"
+        },
+        {
+          "file": "bin/fm-home-write.sh",
+          "match": "fm-guard-event.sh\" home-state-write"
+        }
       ],
-      "emitters": ["bin/fm-home-write.sh"],
+      "emitters": [
+        "bin/fm-home-write.sh"
+      ],
       "invariant": "a home-state write through fm-home-write lands only on an untracked gitignored regular file under the home's data/ reached without links or nested repositories",
       "layer": "runtime-block",
       "source": "the resolved target path, lstat of each existing component, O_NOFOLLOW directory opens at write time, .git entries in every directory walked below data/, git ls-files --error-unmatch and git check-ignore --no-index in the FM_HOME working tree with inherited GIT_* variables removed, and the existing directory entries for case and Unicode variants",
@@ -8238,10 +8466,25 @@
       "version": "1",
       "owner": "bin/fm-spawn.sh",
       "sites": [
-        {"file": "bin/fm-spawn.sh", "match": "reconciled source refused", "count": 15},
-        {"file": "bin/fm-spawn.sh", "match": "--reconciled-source is not supported on the orca backend"},
-        {"file": "bin/fm-reconciled-source-lib.sh", "match": "reconciled source refused", "count": 7},
-        {"file": "bin/fm-reconciled-source-lib.sh", "match": "refuse(", "count": 31}
+        {
+          "file": "bin/fm-spawn.sh",
+          "match": "reconciled source refused",
+          "count": 15
+        },
+        {
+          "file": "bin/fm-spawn.sh",
+          "match": "--reconciled-source is not supported on the orca backend"
+        },
+        {
+          "file": "bin/fm-reconciled-source-lib.sh",
+          "match": "reconciled source refused",
+          "count": 7
+        },
+        {
+          "file": "bin/fm-reconciled-source-lib.sh",
+          "match": "refuse(",
+          "count": 31
+        }
       ],
       "invariant": "a fresh local-only ship starts from a declared reconciled successor only when that exact approved commit, on a direct non-default branch, contains both the named local default and this attempt's freshly discovered remote default, and every judged input is unchanged at both locked checkpoints",
       "layer": "runtime-block",
@@ -8268,7 +8511,10 @@
       "version": "1",
       "owner": "bin/fm-backpass.mjs",
       "sites": [
-        {"file": "bin/fm-backpass.mjs", "match": "refusing an older core"}
+        {
+          "file": "bin/fm-backpass.mjs",
+          "match": "refusing an older core"
+        }
       ],
       "invariant": "bin/fm-backpass.mjs launches an adopted Backpass core only when that core supports validated application role inputs, refusing older cores rather than silently dropping selected roles.",
       "layer": "runtime-block",
@@ -8402,10 +8648,10 @@
           "match": "Refusing handoff write exceeding"
         }
       ],
-      "invariant": "bin/fm-skill-turn.mjs delivers a selected skill to the agent only when the skill is eligible for that invocation with a SKILL.md that still verifies inside an authorized skill root at delivery time, naming every withheld skill with its reason code in the rendered context (or, on bounded overflow turns, abbreviating names in rendered_context while recording every refused skill and reason code in the referenced 0600 overflow manifest).",
+      "invariant": "bin/fm-skill-turn.mjs delivers a selected skill to the agent only when the skill is eligible for that invocation with a SKILL.md that still verifies inside an authorized skill root and a discovery folder that resolves inside one (or to one) at delivery time, naming every withheld skill with its reason code in the rendered context (or, on bounded overflow turns, abbreviating names in rendered_context while recording every refused skill and reason code in the referenced 0600 overflow manifest).",
       "layer": "runtime-block",
-      "source": "the turn's selected targets from the compiled skill index, each target's user_invocable flag on an explicit slash invocation, its recorded content_sha256, and authorizeSkillFile in bin/fm-skill-index.mjs over the entry path, the authorized skill roots, the real path and the SHA-256 of the SKILL.md on disk",
-      "trigger": "deliver() in bin/fm-skill-turn.mjs meets a target that an explicit slash invocation names while it is user-invocable: false (not_user_invocable), that carries no 64-hex content_sha256 (missing_content_sha256), or that authorizeSkillFile rejects: an unreadable path, a target that is not a regular SKILL.md file, a real path outside the authorized skill roots, a real path that changed since selection, or a content hash that changed since selection",
+      "source": "the turn's selected targets from the compiled skill index, each target's user_invocable flag on an explicit slash invocation, its recorded content_sha256, and authorizeSkillFile in bin/fm-skill-index.mjs over the entry path, the authorized skill roots, the real path and the SHA-256 of the SKILL.md on disk, and isInsideAuthorizedRoots in the same module over the real path of the discovery folder",
+      "trigger": "deliver() in bin/fm-skill-turn.mjs meets a target that an explicit slash invocation names while it is user-invocable: false (not_user_invocable), that carries no 64-hex content_sha256 (missing_content_sha256), or that authorizeSkillFile rejects: an unreadable path, a target that is not a regular SKILL.md file, a real path outside the authorized skill roots, a real path that changed since selection, a content hash that changed since selection; or deliver() itself rejects the discovery folder because it cannot be resolved to a real path (skill_folder_unresolvable) or resolves outside the authorized skill roots (skill_folder_outside_authorized_roots)",
       "decision": "deny",
       "fail_direction": "closed",
       "remedy": "restore the named SKILL.md inside an authorized skill root and run node bin/fm-skill-index.mjs build --workspace <workspace> --json to confirm the index lists it; for not_user_invocable send the request without the slash invocation, because the skill is agent-only",
@@ -8591,6 +8837,178 @@
           "match": "jq -nc --arg reason \"$reason\" '{decision:\"block\", reason:$reason}'"
         }
       ]
+    },
+    {
+      "id": "test-run-no-local-sweep",
+      "version": "1",
+      "owner": "bin/fm-test-run.sh",
+      "invariant": "Broad test sweeps never execute locally outside CI when exact-head CI is the regression evidence.",
+      "layer": "runtime-block",
+      "source": "GITHUB_ACTIONS, CI, FM_TEST_ALLOW_LOCAL_SWEEP, and the selected mode in bin/fm-test-run.sh",
+      "trigger": "executing --all, --changed, --family, --lane, or --proven-isolated outside CI without FM_TEST_ALLOW_LOCAL_SWEEP=1",
+      "decision": "deny",
+      "fail_direction": "closed",
+      "remedy": "Run only targeted test scripts with bash bin/fm-test-run.sh <suite> or inspect with --list, then push for exact-head CI (override: FM_TEST_ALLOW_LOCAL_SWEEP=1).",
+      "budget": 1,
+      "budget_reason": "One refused sweep per local invocation; callers switch to explicit targeted script paths or push for CI.",
+      "telemetry": "Not instrumented under this family id; existing refusal diagnostics remain in stderr.",
+      "test": "tests/fm-local-sweep-guard.test.sh",
+      "tier": "C",
+      "harm": "reversible",
+      "proxy": false,
+      "proxy_reason": "",
+      "precheck_gap": "",
+      "exemptions": [],
+      "instrumented": false,
+      "status": "active",
+      "sites": [
+        {
+          "file": "bin/fm-test-run.sh",
+          "match": "die \"refused: local broad test sweep (--$MODE, ${#SCRIPTS[@]} script(s)) is disabled outside CI"
+        },
+        {
+          "file": "bin/fm-test-run.sh",
+          "match": "refuse_local_sweep"
+        }
+      ]
+    },
+    {
+      "id": "review-no-same-premise-patch-loop",
+      "version": "1",
+      "owner": "bin/fm-premise-redesign-check.py",
+      "invariant": "A PR with two consecutive review FAILs never enters another review round without a head-bound premise-redesign record.",
+      "layer": "runtime-block",
+      "source": "state/review-records.jsonl, state/.pr-auto-review/<task>.json, data/<task>/redesign.json, and git diff numstat in the task worktree",
+      "trigger": "dispatching a review round after 2 or more consecutive distinct failed heads without a valid fm-premise-redesign.v1 record bound to the live head or an owner convergence ruling",
+      "decision": "deny",
+      "fail_direction": "closed",
+      "remedy": "Stop patching the same premise; write data/<task>/redesign.json (schema fm-premise-redesign.v1) with abandoned_premise, new_premise, deleted_or_replaced, and eliminated_failure_classes, then verify with python3 bin/fm-premise-redesign-check.py --pr <url> --head <sha> --task <task>.",
+      "budget": 1,
+      "budget_reason": "Holds the head once per live head SHA until a valid premise-redesign record or owner convergence ruling is recorded.",
+      "telemetry": "Not instrumented under this family id; auto-review sidecar events and stderr carry the refusal diagnostic.",
+      "test": "tests/fm-premise-redesign.test.sh, tests/fm-pr-merge.test.sh",
+      "tier": "C",
+      "harm": "reversible",
+      "proxy": false,
+      "proxy_reason": "",
+      "precheck_gap": "",
+      "exemptions": [],
+      "instrumented": false,
+      "status": "active",
+      "sites": [
+        {
+          "file": "bin/fm-premise-redesign-check.py",
+          "match": "fm-premise-redesign-check: refused:"
+        },
+        {
+          "file": "bin/fm-pr-auto-review.py",
+          "match": "refused automatic re-review at {sha[:12]}:"
+        }
+      ]
+    },
+    {
+      "id": "prepush-fast-ci-guards",
+      "version": "1",
+      "owner": "bin/fm-prepush-hook.sh",
+      "emitters": [
+        "bin/fm-prepush-hook.sh"
+      ],
+      "invariant": "A git push never leaves the host when a fast CI guard fails locally.",
+      "layer": "runtime-block",
+      "source": "bin/fm-fast-guards.sh (coverage, pr-guards, doc-audience, changed-file lint) invoked from the managed Git pre-push hook",
+      "trigger": "git push runs the installed pre-push hook and bin/fm-fast-guards.sh exits nonzero without FM_ALLOW_UNCHECKED_PUSH=1, or worktree/hook resolution fails",
+      "decision": "deny",
+      "fail_direction": "closed",
+      "remedy": "Fix the reported guard violation and verify locally with bin/fm-fast-guards.sh before pushing (emergency override: FM_ALLOW_UNCHECKED_PUSH=1).",
+      "budget": 1,
+      "budget_reason": "One refusal per attempted git push with failing fast CI guards; fixing the violation clears the next push.",
+      "telemetry": "state/guard-events.jsonl; one prepush-fast-ci-guards event per check decision.",
+      "test": "tests/fm-prepush-hook.test.sh",
+      "tier": "C",
+      "harm": "reversible",
+      "proxy": false,
+      "proxy_reason": "",
+      "precheck_gap": "",
+      "exemptions": [],
+      "instrumented": true,
+      "status": "active",
+      "sites": [
+        {
+          "file": "bin/fm-prepush-hook.sh",
+          "match": "fm-prepush-hook: refused:",
+          "count": 16
+        },
+        {
+          "file": "bin/fm-prepush-hook.sh",
+          "match": "fm-guard-event.sh\" prepush-fast-ci-guards"
+        }
+      ]
+    },
+    {
+      "id": "defaults-owner-ratification",
+      "version": "1",
+      "owner": "bin/fm-defaults-lint.py",
+      "invariant": "No new or changed operational default ships in runtime code without owner ratification in docs/defaults/registry.json or an unexpired approved inline exception.",
+      "layer": "machine-check",
+      "source": "git diff against merge-base across bin/, .github/workflows/, and .no-mistakes.yaml plus docs/defaults/registry.json",
+      "trigger": "adding or changing a cap, timeout, limit, ceiling, retry back-off, slot count, or opt-in gate without a matching owner-set or owner-approved entry in docs/defaults/registry.json",
+      "decision": "deny",
+      "fail_direction": "closed",
+      "remedy": "Remove the agent-set cap/limit or record owner ratification in docs/defaults/registry.json, then verify with python3 bin/fm-defaults-lint.py --base origin/main.",
+      "budget": 1,
+      "budget_reason": "Deterministic pre-push and CI lint; passes once the unratified default is removed or owner-ratified.",
+      "telemetry": "Not instrumented under this family id; bin/fm-pr-guards.sh and CI report every violation.",
+      "test": "tests/fm-defaults-lint.test.sh",
+      "tier": "C",
+      "harm": "reversible",
+      "proxy": false,
+      "proxy_reason": "",
+      "precheck_gap": "",
+      "exemptions": [],
+      "instrumented": false,
+      "status": "active",
+      "sites": [
+        {
+          "file": "bin/fm-defaults-lint.py",
+          "match": "fm-defaults-lint: refused:"
+        }
+      ]
+    },
+    {
+      "id": "merge-repair-lane-scope",
+      "version": "1",
+      "owner": "bin/fm-pr-merge.sh",
+      "invariant": "Repair-lane merges without a review loop apply only to attended gate-removal PRs whose fast local guards and exact-head CI pass.",
+      "layer": "runtime-block",
+      "source": "git diff against merge base, GitHub PR labels, bin/fm-fast-guards.sh at exact head, and live GitHub exact-head check verification",
+      "trigger": "calling bin/fm-pr-merge.sh --repair-lane while away posture is active, without an exact-head checkout, outside gate-owner scope without the repair-lane label, or when fast local guards fail",
+      "decision": "deny",
+      "fail_direction": "closed",
+      "remedy": "Check out the exact PR head, pass bin/fm-fast-guards.sh, ensure the PR is a gate-removal PR (or labeled repair-lane) with green exact-head CI, and re-run bin/fm-pr-merge.sh <task> <url> --repair-lane, or use the normal review-gated bin/fm-pr-merge.sh path.",
+      "budget": 1,
+      "budget_reason": "One refusal per attempted repair-lane merge until scope, exact-head checkout, fast guards, and green CI all hold.",
+      "telemetry": "Not instrumented under this family id; stderr and auto-review sidecar carry the refusal diagnostic.",
+      "test": "tests/fm-repair-lane.test.sh",
+      "tier": "C",
+      "harm": "reversible",
+      "proxy": false,
+      "proxy_reason": "",
+      "precheck_gap": "",
+      "exemptions": [],
+      "instrumented": false,
+      "status": "active",
+      "sites": [
+        {
+          "file": "bin/fm-pr-merge.sh",
+          "match": "error: refusing --repair-lane for $URL",
+          "count": 5
+        },
+        {
+          "file": "bin/fm-pr-auto-review.py",
+          "match": "repair-lane merge refused",
+          "count": 3
+        }
+      ]
     }
   ],
   "excluded": [
@@ -8601,6 +9019,11 @@
     }
   ],
   "beyond_audit_retired": [
+    {
+      "point": "landing-tree tip-containment merge refusal",
+      "evidence": "data/problem-statements/green-pr-merge-latency/defaults-inventory.md row F2; decision D37",
+      "reason": "added after the audit (it was in beyond_audit_active), so its retirement stays outside the audited population"
+    },
     {
       "point": "blank exclusion heading dispatch refusal",
       "evidence": "data/fm-guard-retire-out-of-scope-belay/report.md",
@@ -8665,6 +9088,26 @@
       "point": "Write judgment outage denial",
       "evidence": "data/fm-jev-guard-e2e/report.md",
       "reason": "a write decision inside the audited jev-pretool-deny guard, which stays active for write/edit input and audit failures, so its retirement record adds to the audited population"
+    },
+    {
+      "point": "ship PR size budget dispatch refusal",
+      "evidence": "data/problem-statements/green-pr-merge-latency/defaults-inventory.md row F9; data/problem-statements/green-pr-merge-latency/decision-log.md D28",
+      "reason": "added after the audit as the ship PR size budget guard, so this retirement stays outside the audited population"
+    },
+    {
+      "point": "conflicting criteria file directive refusal",
+      "evidence": "tests/fm-retired-dod-file-directive-conflict.test.sh; tests/fm-task-delivery-dod.test.sh",
+      "reason": "added after the audit; the directive was replaced by the contract= line, so this retirement stays outside the audited population"
+    },
+    {
+      "point": "verification plan criteria shape refusal",
+      "evidence": "tests/fm-retired-verification-plan-dod-shape.test.sh; tests/fm-task-delivery-dod.test.sh",
+      "reason": "added after the audit; the plan builder was deleted with the inline criteria, so this retirement stays outside the audited population"
+    },
+    {
+      "point": "verification plan missing criteria refusal",
+      "evidence": "tests/fm-retired-verification-plan-dod-absent.test.sh; tests/fm-task-delivery-dod.test.sh",
+      "reason": "added after the audit; the plan builder was deleted with the inline criteria, so this retirement stays outside the audited population"
     }
   ]
 }

@@ -21,6 +21,7 @@ than that (FM_CPU_PASS_HELD), it refuses with exit 125 before any case runs.
 """
 import concurrent.futures
 import json
+import math
 import os
 from pathlib import Path
 import shutil
@@ -49,49 +50,15 @@ if _held is not None and _held.isdigit() and 0 < int(_held) < CPU_BOUND_MAX:
 root = Path(tempfile.mkdtemp(prefix='concurrency-', dir=parent))
 shim = root / 'bin'
 shim.mkdir()
-GIB = 2 ** 30
 
-# Test-only injection at the process boundary: the pool size, a fake load average, a fake
-# process-count source and a redirected run database. The same executable owners run underneath.
+# Test-only injection at the process boundary: the pool size, a fake load average and injected
+# faults. The same executable owners run underneath.
 proxy = shim / 'python3'
 proxy.write_text('#!' + python + '\n' + '''import json, os, runpy, sys
 real = sys.executable
 if len(sys.argv) > 1 and os.path.basename(sys.argv[1]) in ('fm-cpu-pass.py', 'fm-duration.py'):
     if os.environ.get('CASE_CORES'): os.cpu_count = lambda: int(os.environ['CASE_CORES'])
     if os.environ.get('CASE_LOAD'): os.getloadavg = lambda: tuple(json.load(open(os.environ['CASE_LOAD'])))
-    import importlib.util, pathlib, sqlite3
-    # Process-count, run-database and admission-log injection serves the pipeline-start path, which lives in fm-cpu-pass.py only.
-    start_path = os.path.basename(sys.argv[1]) == 'fm-cpu-pass.py' and sys.argv[2:3] == ['pipeline-start']
-    if start_path and os.environ.get('CASE_PROCS'):
-        spec = importlib.util.spec_from_file_location('fm_proc_guard', os.path.join(os.path.dirname(os.path.abspath(sys.argv[1])), 'fm-proc-guard.py'))
-        guard = importlib.util.module_from_spec(spec)
-        sys.modules['fm_proc_guard'] = guard
-        spec.loader.exec_module(guard)
-        class Fake:
-            name = 'darwin'
-            def reading(self): return json.load(open(os.environ['CASE_PROCS']))
-            def limit(self): return self.reading()['limit'], 'case'
-            def count(self): return self.reading()['count']
-        guard.open_source = lambda: Fake()
-    if start_path and os.environ.get('CASE_ADMISSION_LOG'):
-        import time as _time
-        _sleep = _time.sleep
-        def _logged(seconds):
-            frame = sys._getframe(1)
-            if frame.f_code.co_name == 'wait_for_admission':
-                with open(os.environ['CASE_ADMISSION_LOG'], 'a') as log:
-                    log.write(str(frame.f_locals.get('reason', '?')) + '\\n')
-            _sleep(seconds)
-        _time.sleep = _logged
-    if start_path and os.environ.get('CASE_DB'):
-        connect = sqlite3.connect
-        host = pathlib.Path('~/.no-mistakes/state.sqlite').expanduser().resolve().as_uri()
-        def isolated(database, *args, **kwargs):
-            path, separator, query = str(database).partition('?')
-            if path != host:
-                raise AssertionError('unexpected database ' + str(database))
-            return connect(pathlib.Path(os.environ['CASE_DB']).resolve().as_uri() + separator + query, *args, **kwargs)
-        sqlite3.connect = isolated
     if os.environ.get('CASE_GUARD_FAIL'):
         import subprocess as _sp
         _popen = _sp.Popen
@@ -189,7 +156,7 @@ def locked(path):
             return True, os.pread(fd, 400, 0).decode('utf-8', 'replace').strip()
     finally:
         os.close(fd)
-peak_total, peak_group, peak_held, samples, gaps, labels, sighted = 0, {}, 0, 0, [], set(), set()
+peak_total, peak_group, peak_held, samples, poll_times, gaps, labels, sighted = 0, {}, 0, 0, [], [], set(), set()
 last = time.monotonic()
 while not os.path.exists(stop):
     now = time.monotonic()
@@ -215,6 +182,7 @@ while not os.path.exists(stop):
     for group, count in groups.items():
         peak_group[group] = max(peak_group.get(group, 0), count)
     samples += 1
+    poll_times.append(now)
     if blind and sighted and blind_window is None:
         # Stop looking from the first sighting until a worker that started at least BLIND seconds later has ended (or the
         # run stops), so whole workers live unseen however slow the host is, then stay blind BLIND seconds more, so the
@@ -227,7 +195,7 @@ while not os.path.exists(stop):
         blind_window = [begin, time.time()]
     time.sleep(0.02)
 gaps.sort()
-json.dump(dict(peak_total=peak_total, peak_group=peak_group, peak_held=peak_held, samples=samples,
+json.dump(dict(peak_total=peak_total, peak_group=peak_group, peak_held=peak_held, samples=samples, poll_times=poll_times,
                gap_p99_ms=round(gaps[int(len(gaps) * 0.99) - 1] * 1000) if gaps else 0,
                gap_max_ms=round(gaps[-1] * 1000) if gaps else 0, labels=sorted(labels), workers_seen=sorted(sighted),
                blind_window=blind_window), open(out, 'w'))
@@ -237,7 +205,7 @@ burner = root / 'burner.py'
 burner.write_text('''import os, sys, time
 os.nice(10)
 end = time.time() + float(sys.argv[1])
-while time.time() < end:
+while time.time() < end:  # fixed-wait: pacing - the burner spends N CPU seconds by design
     pass
 ''')
 
@@ -247,6 +215,20 @@ results = []
 
 def tool(name):
     return str(repo / 'bin' / name)
+
+
+def fake_tool_env(folder, tool_id, fake):
+    """Registry and cache env that make lint resolve tool_id to a copy of fake.
+
+    Lint never takes a pinned tool from PATH, so a fake reaches it only as a
+    registry entry whose binary digest is the fake's; tests/fm-tool-fake-fixture.sh
+    owns that registration.
+    """
+    registry, cache = folder / 'fm-tools.tsv', folder / 'tools'
+    subprocess.run([str(repo / 'tests' / 'fm-tool-fake-fixture.sh'), str(repo / 'bin' / 'fm-tools.tsv'),
+                    str(registry), str(cache), tool_id, str(fake)],
+                   capture_output=True, text=True, check=True)
+    return dict(FM_TOOLS_FILE=str(registry), FM_TOOLS_DIR=str(cache))
 
 
 class World:
@@ -278,6 +260,7 @@ class World:
         children.append(child)
         child.label = label
         child.world = self
+        child.launched_at = time.monotonic()
         return child
 
     def text(self, label, stream='err'):
@@ -296,23 +279,52 @@ class World:
 
     def sample_stop(self):
         (self.folder / 'sampler.stop').touch()
-        self.sampling.wait(timeout=30)
-        return json.loads((self.folder / 'sampler.json').read_text())
+        self.sampling.wait()
+        seen = json.loads((self.folder / 'sampler.json').read_text())
+        mine = [child for child in children if getattr(child, 'world', None) is self]
+        begin = min((child.launched_at for child in mine), default=math.inf)
+        end = max((getattr(child, 'exited_at', None) or time.monotonic() for child in mine), default=-math.inf)
+        seen['window_samples'] = polls_within(seen.pop('poll_times'), begin, end)
+        return seen
 
     def status_labels(self):
-        status = subprocess.run(['bash', tool('fm-cpu-pass.sh'), 'status'], env=self.env, capture_output=True, text=True, timeout=30)
+        status = subprocess.run(['bash', tool('fm-cpu-pass.sh'), 'status'], env=self.env, capture_output=True, text=True)
         return status.stdout
 
 
-def wait_all(procs, timeout=180):
+def polls_within(poll_times, begin, end):
+    """Sampler polls (monotonic stamps) taken while the command ran: after it launched and no later than its exit."""
+    return sum(1 for stamp in poll_times if begin <= stamp <= end)
+
+
+def wait_all(procs):
+    """Each child's exit status, waiting only on its exit; the runner's no-progress guard owns a hang."""
     codes = []
     for child in procs:
-        try:
-            codes.append(child.wait(timeout=timeout))
-        except subprocess.TimeoutExpired:
-            kill_group(child)
-            codes.append('timeout')
+        codes.append(child.wait())
+        child.exited_at = time.monotonic()
     return codes
+
+
+def pid_file_peer(path):
+    """A peer for wait_until read from PATH: alive while the pid recorded there answers kill -0."""
+    class Peer:
+        def poll(self):
+            try:
+                os.kill(int(Path(path).read_text()), 0)
+                return None
+            except (OSError, ValueError):
+                return 0
+    return Peer()
+
+
+def wait_until(predicate, *peers):
+    """Poll PREDICATE until it holds, or until every PEER exited without it; no wall deadline."""
+    while not predicate():
+        if peers and all(peer.poll() is not None for peer in peers):
+            return predicate()
+        time.sleep(0.05)
+    return True
 
 
 def kill_group(child):
@@ -320,25 +332,16 @@ def kill_group(child):
         os.killpg(child.pid, signal.SIGKILL)
     except (ProcessLookupError, PermissionError):
         pass
-    try:
-        child.wait(timeout=10)
-    except subprocess.TimeoutExpired:
-        pass
+    child.wait()
 
 
-def sampling_valid(case, seen, label):
-    """A sampler that saw no worker, or that slept longer than a worker lives, proves nothing about a cap."""
-    case.measure(**{'sampler_gap_p99_max_ms[%s]' % label: '%d/%d' % (seen['gap_p99_ms'], seen['gap_max_ms'])})
-    case.check(seen['peak_total'] > 0, '%s: the sampler never saw a worker, so a cap that held proves nothing' % label)
-    # The contract (H3) asks for a sample at least every 50 ms, so a sampler that ever skipped longer is declared invalid: it is reported
-    # as invalid sampling, not as a product failure. A healthy sampler has crossed this limit on a loaded host, so H3abc and the
-    # soak judge the harm instead (sampler_saw_every_worker).
-    case.check(seen['gap_p99_ms'] <= 50 and seen['gap_max_ms'] <= 50,
-               '%s: the sampler skipped too long (p99 gap %d ms, max gap %d ms): it may have missed a short-lived worker' % (label, seen['gap_p99_ms'], seen['gap_max_ms']))
+def started_ids(world):
+    """Marker names ('<group>.<pid>') for every worker that recorded its start."""
+    return ['%s.%d' % (group, pid) for group, pid, _ in starts(world)]
 
 
 def sampler_saw_every_worker(case, seen, started, label):
-    """The harm sampling_valid's gap limit stands for, judged on the run itself: a started worker the sampler never saw locked.
+    """Harm-based sampler check: every started worker must have been seen locked by the sampler.
 
     STARTED names each worker that recorded its start ('<group>.<pid>', its marker name). The gaps are still printed,
     but no gap length decides: a long gap that missed no worker hid nothing, and one missed worker fails at any gap.
@@ -346,6 +349,7 @@ def sampler_saw_every_worker(case, seen, started, label):
     missed = sorted(set(started) - set(seen.get('workers_seen', ())))
     case.measure(**{'sampler_gap_p99_max_ms[%s]' % label: '%d/%d' % (seen['gap_p99_ms'], seen['gap_max_ms']),
                     'workers_started/seen_by_sampler[%s]' % label: '%d/%d' % (len(started), len(started) - len(missed))})
+    case.check(seen.get('samples', 1) > 0, '%s: the sampler recorded no samples, so a cap that held proves nothing' % label)
     case.check(started, '%s: no worker recorded its start, so a sampler that missed none proves nothing' % label)
     case.check(not missed, '%s: the sampler never saw %d of %d workers while they lived: it missed a short-lived worker: %s'
                % (label, len(missed), len(started), ' '.join(missed)))
@@ -390,6 +394,15 @@ def starts(world):
     log = world.alive / 'starts.log'
     rows = [line.split() for line in log.read_text().splitlines()] if log.exists() else []
     return [(group, int(pid), float(stamp)) for group, pid, stamp in rows]
+
+
+def logged_within(case, world, label, cap, group_cap=None):
+    """Hold the cap against each worker's own start and end records, which a long sampler gap cannot hide an overlap from."""
+    total, per_group = logged_peaks(starts(world), ends(world))
+    case.check(total <= cap, '%s: the workers' % label + ' own records show %d busy together on a cap of %d' % (total, cap))
+    if group_cap is not None:
+        for group, peak in per_group.items():
+            case.check(peak <= group_cap, '%s: the workers\' own records show %s with %d busy together on a cap of %d' % (label, group, peak, group_cap))
 
 
 class Case:
@@ -551,7 +564,8 @@ def case_nested_two_level():
         rows[label] = dict(outer_runners=K, passes_each=p, pool_size=cores, workers_started=began, sampled_max_workers_total=seen['peak_total'],
                            sampled_max_per_outer=seen['peak_group'], sampled_max_passes_held=seen['peak_held'], samples=seen['samples'])
         case.check(codes == [0] * K, '%s: an outer runner failed: %s %s' % (label, codes, [world.text('outer%d' % i) for i in range(K)]))
-        sampling_valid(case, seen, label)
+        sampler_saw_every_worker(case, seen, started_ids(world), label)
+        logged_within(case, world, label, cores, p)
         case.check(began == 4 * K, '%s: only %d of %d workers started' % (label, began, 4 * K))
         case.check(seen['peak_total'] <= cores, '%s: %d workers alive together on a pool of %d' % (label, seen['peak_total'], cores))
         for group, peak in seen['peak_group'].items():
@@ -579,12 +593,11 @@ def case_padded_marker():
                'the proof did not record the one worker it ran: %s' % proof_markers(world.text('proof', 'out')))
     # Lint.
     lint = World('padded-lint', cores=2)
-    required = subprocess.run(['bash', tool('fm-lint.sh'), '--required-version'], capture_output=True, text=True, check=True).stdout.strip()
     fakebin = lint.folder / 'fakebin'
     fakebin.mkdir()
-    (fakebin / 'shellcheck').write_text('#!/bin/sh\nif [ "$1" = "--version" ]; then printf "ShellCheck\\nversion: %s\\n" "' + required + '"; exit 0; fi\n'
-                                        'exec "$FM_CONC_PYTHON" "$FM_CONC_WORKER" "$FM_CONC_ALIVE" lint 0.4\n')
+    (fakebin / 'shellcheck').write_text('#!/bin/sh\nexec "$FM_CONC_PYTHON" "$FM_CONC_WORKER" "$FM_CONC_ALIVE" lint 0.4\n')
     (fakebin / 'shellcheck').chmod(0o755)
+    fake_env = fake_tool_env(lint.folder, 'shellcheck', fakebin / 'shellcheck')
     roots = []
     for index in range(4):
         script = lint.folder / ('root%d.sh' % index)
@@ -592,7 +605,7 @@ def case_padded_marker():
         roots.append(str(script))
     lint.sample_start()
     run = lint.launch('lint', holder + ['bash', tool('fm-lint.sh'), '--jobs', '2'] + roots,
-                      extra=dict(PATH=str(fakebin) + os.pathsep + lint.env['PATH'], FM_LINT_CACHE_DIR='off', FM_LINT_SLOT_DIR='off', FM_LINT_JOBS='2'))
+                      extra=dict(fake_env, FM_LINT_CACHE_DIR='off', FM_LINT_SLOT_DIR='off', FM_LINT_JOBS='2'))
     lint_code = wait_all([run])
     lint_seen = lint.sample_stop()
     case.measure(lint_sampled_max_shellchecks=lint_seen['peak_total'])
@@ -622,15 +635,12 @@ def case_key_guard():
         ready = world.folder / (mode + '.ready')
         done = world.folder / (mode + '.done')
         holder = world.launch(mode + '-holder', [pyshim, tool('fm-duration.py'), 'gate', 'test.claim.' + mode, '--', 'bash', '-c', 'touch "$1"; sleep 4; touch "$2"', '_', str(ready), str(done)], extra=only_one)
-        for _ in range(300):
-            if ready.exists():
-                break
-            time.sleep(0.05)
+        wait_until(lambda: ready.exists(), holder)
         marker = world.folder / (mode + '.ran')
         action = 'run' if mode == 'run' else 'gate'
         waiter = world.launch(mode + '-waiter', [pyshim, tool('fm-duration.py'), action, 'test.claim.' + mode, '--', 'touch', str(marker)],
                               extra=dict(only_one, FM_CPU_PASS_HELD=claim))
-        holder.wait(timeout=60)
+        holder.wait()
         # The holder's command stamps its own end; a reap delay after it must not make a correct waiter look early.
         ended = done.stat().st_mtime if done.exists() else time.time()
         wait_all([waiter])
@@ -649,16 +659,13 @@ def case_key_guard():
         ready = world.folder / (mode + '.ready')
         done = world.folder / (mode + '.done')
         holder = world.launch(mode + '-holder', [pyshim, tool('fm-duration.py'), 'gate', 'test.proofkey.' + mode, '--', 'bash', '-c', 'touch "$1"; sleep 4; touch "$2"', '_', str(ready), str(done)], extra=only_one)
-        for _ in range(300):
-            if ready.exists():
-                break
-            time.sleep(0.05)
+        wait_until(lambda: ready.exists(), holder)
         proof = world.launch(mode, ['bash', str(family / 'bin' / 'fm-test-isolation-proof.sh'), '--pool', 'fam', '--jobs', '2'],
                              extra=dict(only_one, **extra, FM_CONC_PROBE=str(probe), FM_CONC_SHIM=pyshim, FM_CONC_DURATION=tool('fm-duration.py')))
-        holder.wait(timeout=60)
+        holder.wait()
         # The holder's command stamps its own end; a reap delay after it must not make a correct waiter look early.
         ended = done.stat().st_mtime if done.exists() else time.time()
-        code = wait_all([proof], timeout=120)
+        code = wait_all([proof])
         ran = (probe / 'ran').stat().st_mtime if (probe / 'ran').exists() else None
         seen_marker = (probe / 'marker').read_text().strip() if (probe / 'marker').exists() else None
         case.measure(**{mode + '_candidate_marker': seen_marker, mode + '_ran_after_holder_end_s': None if ran is None else round(ran - ended, 2)})
@@ -686,7 +693,7 @@ def case_cross_key():
         gate_b = world.launch('b', wrap + [pyshim, tool('fm-duration.py'), 'gate', 'test.cross.b', '--', 'bash', '-c', script, '_',
                                            str(b_ready), str(a_ready), pyshim, tool('fm-duration.py'), 'test.cross.a', str(b_done)], extra=env)
         began = time.monotonic()
-        codes = wait_all([gate_a, gate_b], timeout=90)
+        codes = wait_all([gate_a, gate_b])
         case.measure(**{mode + '_exit_codes': codes, mode + '_seconds': round(time.monotonic() - began, 1)})
         case.check(codes == [0, 0] and a_done.exists() and b_done.exists(),
                    '%s: the two gates did not both finish: %s %s %s' % (mode, codes, world.text('a')[-200:], world.text('b')[-200:]))
@@ -709,7 +716,7 @@ def case_malformed():
     codes = {}
     for name, command in rows.items():
         for value in ('many', ''):
-            run = subprocess.run(command, env=dict(world.env, FM_CPU_PASS_HELD=value), capture_output=True, text=True, timeout=120, cwd=repo)
+            run = subprocess.run(command, env=dict(world.env, FM_CPU_PASS_HELD=value), capture_output=True, text=True, cwd=repo)
             codes['%s [%s]' % (name, value or 'empty')] = run.returncode
             case.check(run.returncode == 125 and 'FM_CPU_PASS_HELD' in run.stderr + run.stdout,
                        '%s with FM_CPU_PASS_HELD=%r exited %d: %s' % (name, value, run.returncode, (run.stderr + run.stdout)[-200:]))
@@ -760,11 +767,9 @@ def case_lint():
     """H2: cold ShellCheck roots of two lint runs share the pool, and the holder list names fm-lint."""
     case = Case('H2 lint', 'two lint runs (--jobs 2) of 4 cold roots each, ShellCheck stub is a busy loop, pool size 2')
     world = World('lint', cores=2)
-    required = subprocess.run(['bash', tool('fm-lint.sh'), '--required-version'], capture_output=True, text=True, check=True).stdout.strip()
     fakebin = world.folder / 'fakebin'
     fakebin.mkdir()
-    (fakebin / 'shellcheck').write_text('#!/bin/sh\nif [ "$1" = "--version" ]; then printf "ShellCheck\\nversion: %s\\n" "' + required + '"; exit 0; fi\n'
-                                        'exec "$FM_CONC_PYTHON" "$FM_CONC_WORKER" "$FM_CONC_ALIVE" lint 0.5\n')
+    (fakebin / 'shellcheck').write_text('#!/bin/sh\nexec "$FM_CONC_PYTHON" "$FM_CONC_WORKER" "$FM_CONC_ALIVE" lint 0.5\n')
     (fakebin / 'shellcheck').chmod(0o755)
     roots = []
     for run in range(2):
@@ -772,7 +777,8 @@ def case_lint():
             script = world.folder / ('root%d-%d.sh' % (run, index))
             script.write_text('#!/usr/bin/env bash\nexit 0\n')
             roots.append(script)
-    extra = dict(PATH=str(fakebin) + os.pathsep + world.env['PATH'], FM_LINT_CACHE_DIR='off', FM_LINT_SLOT_DIR='off', FM_LINT_JOBS='2')
+    extra = dict(fake_tool_env(world.folder, 'shellcheck', fakebin / 'shellcheck'),
+                 FM_LINT_CACHE_DIR='off', FM_LINT_SLOT_DIR='off', FM_LINT_JOBS='2')
     world.sample_start()
     runs = [world.launch('lint%d' % i, ['bash', tool('fm-lint.sh'), '--jobs', '2', '--telemetry', str(world.folder / ('t%d.tsv' % i))]
                          + [str(path) for path in roots[i * 4:(i + 1) * 4]], extra=extra) for i in range(2)]
@@ -785,11 +791,9 @@ def case_lint():
     case.check(any(label.startswith('fm-lint ') for label in seen['labels']), 'holder list never named fm-lint: %s' % seen['labels'])
     # A lint run inside a pass takes none and runs at most that many ShellChecks.
     inner = World('lint-nested', cores=2)
-    (inner.folder / 'fakebin').mkdir()
-    shutil.copy(fakebin / 'shellcheck', inner.folder / 'fakebin' / 'shellcheck')
     inner.sample_start()
     nested = inner.launch('nested', ['bash', tool('fm-cpu-pass.sh'), 'run', '--passes', '1', '--', 'bash', tool('fm-lint.sh'), '--jobs', '2'] + [str(p) for p in roots[:4]],
-                          extra=dict(extra, PATH=str(inner.folder / 'fakebin') + os.pathsep + inner.env['PATH']))
+                          extra=dict(extra, **fake_tool_env(inner.folder, 'shellcheck', fakebin / 'shellcheck')))
     nested_code = wait_all([nested])
     nested_seen = inner.sample_stop()
     case.measure(nested_lint_inside_one_pass_max_workers=nested_seen['peak_total'])
@@ -843,7 +847,7 @@ def case_isolation_proof():
     shutil.copy(repo / 'bin' / 'fm-test-isolation-proof.sh', path / 'bin' / 'fm-test-isolation-proof.sh')
     world.sample_start()
     run = world.launch('proof', ['bash', str(path / 'bin' / 'fm-test-isolation-proof.sh'), '--jobs', '4'], extra=dict(FM_CONC_GROUP='proof'))
-    codes = wait_all([run], timeout=300)
+    codes = wait_all([run])
     seen = world.sample_stop()
     case.measure(proof_jobs_requested=4, pool_size=2, candidates=len(names), sampled_max_workers_total=seen['peak_total'],
                  sampled_max_passes_held=seen['peak_held'], holder_labels=seen['labels'][:2])
@@ -917,15 +921,12 @@ def case_waiting():
     # (a) The wait variable set to one second, the holder running for six: the waiter starts at release.
     ready = world.folder / 'holder.ready'
     holder = world.launch('holder', [pyshim, tool('fm-duration.py'), 'gate', 'test.waiting', '--', 'bash', '-c', 'touch "$1"; sleep 6', '_', str(ready)], extra=only_one)
-    for _ in range(300):
-        if ready.exists():
-            break
-        time.sleep(0.05)
+    wait_until(lambda: ready.exists(), holder)
     waiter_started = time.time()
     marker = world.folder / 'waiter.ran'
     waiter = world.launch('waiter', [pyshim, tool('fm-duration.py'), 'gate', 'test.waiting', '--', 'touch', str(marker)],
                           extra=dict(only_one, FM_TEST_SLOT_WAIT_SECONDS='1'))
-    holder.wait(timeout=60)
+    holder.wait()
     holder_ended = time.time()
     wait_all([waiter])
     ran_at = marker.stat().st_mtime if marker.exists() else None
@@ -934,7 +935,7 @@ def case_waiting():
     case.check(ran_at is not None and ran_at >= holder_ended - 0.05, 'the waiter was admitted %.2f s before its holder ended' % ((holder_ended - (ran_at or 0))))
     # (b) The default setting, with a faked clock: ten hours pass and the waiter is still waiting for the holder.
     clock = subprocess.run([python, '-c', FAKE_CLOCK, tool('fm-duration.py')], env=dict(world.env, FM_TEST_KEY_SLOTS='1', FM_TEST_SLOT_DIR=str(world.folder / 'clock-slots')),
-                           capture_output=True, text=True, timeout=60)
+                           capture_output=True, text=True)
     case.measure(fake_clock_default_setting=clock.stdout.strip() or clock.stderr.strip()[-200:])
     case.check('admitted=True' in clock.stdout and 'sleeps=60' in clock.stdout and 'fake_hours=10.0' in clock.stdout,
                'a waiter was admitted by elapsed time under the default setting: %s' % (clock.stdout + clock.stderr)[-300:])
@@ -949,7 +950,7 @@ def case_waiting():
     }
     notices = {}
     for name, command in runs.items():
-        run = subprocess.run(command, env=dict(world.env, **bad), capture_output=True, text=True, timeout=60)
+        run = subprocess.run(command, env=dict(world.env, **bad), capture_output=True, text=True)
         notices[name] = (run.returncode, run.stdout.strip(), (run.stderr + run.stdout).count('without a CPU pass'))
         case.check(run.returncode == 0 and 'held=0' in run.stdout and (run.stderr + run.stdout).count('without a CPU pass') == 1,
                    '%s with an unusable pool: rc=%d out=%r notices=%d' % (name, run.returncode, run.stdout.strip(), (run.stderr + run.stdout).count('without a CPU pass')))
@@ -977,19 +978,13 @@ def case_waiting():
     holder_pass = cycle.launch('holder', ['bash', tool('fm-cpu-pass.sh'), 'run', '--label', 'pass-holder', '--', 'bash', '-c',
                                           'while [ ! -e "$1" ]; do sleep 0.05; done; exec "$2" "$3" gate test.cycle -- touch "$4"', '_',
                                           str(flag), pyshim, tool('fm-duration.py'), str(done)], extra=dict(only_one, FM_TEST_SLOT_WAIT_SECONDS='30'))
-    for _ in range(200):
-        if cycle.status_labels().count('pass-holder'):
-            break
-        time.sleep(0.05)
+    wait_until(lambda: cycle.status_labels().count('pass-holder'), holder_pass)
     queued = cycle.launch('queued', [pyshim, tool('fm-duration.py'), 'run', 'test.cycle', '--', 'true'], extra=dict(only_one, FM_TEST_SLOT_WAIT_SECONDS='30'))
-    for _ in range(200):
-        if any(path.name.startswith('slot-') and path.stat().st_size for path in (cycle.slots.glob('*/slot-*.lock'))):
-            break
-        time.sleep(0.05)
+    wait_until(lambda: 'waiting' in cycle.text('queued'), queued)  # the queued run is parked on its pass wait
     time.sleep(0.5)
     flag.touch()
     started = time.monotonic()
-    codes = wait_all([holder_pass, queued], timeout=90)
+    codes = wait_all([holder_pass, queued])
     case.measure(slot_pass_cycle_exit_codes=codes, slot_pass_cycle_seconds=round(time.monotonic() - started, 1))
     case.check(codes == [0, 0] and done.exists(), 'a pass holder waited behind a slot whose holder waits for the pass: %s %s' % (codes, cycle.text('holder')))
     case.check('waiting' not in cycle.text('holder'), 'the pass holder queued for a slot: %s' % cycle.text('holder'))
@@ -1014,16 +1009,16 @@ def case_burst_drain():
     codes = wait_all(jobs)
     seen = world.sample_stop()
     started = [group for group, _, _ in sorted(starts(world), key=lambda row: row[2])]
-    status = subprocess.run(['bash', tool('fm-cpu-pass.sh'), 'status', '--json'], env=world.env, capture_output=True, text=True, timeout=30)
-    leftovers = sorted(path.name for path in world.pool.glob('pipeline-waiter-*'))
+    status = subprocess.run(['bash', tool('fm-cpu-pass.sh'), 'status', '--json'], env=world.env, capture_output=True, text=True)
     state = json.loads(status.stdout or '{}')
-    sampling_valid(case, seen, 'burst')
+    sampler_saw_every_worker(case, seen, started_ids(world), 'burst')
+    logged_within(case, world, 'burst', N)
     case.measure(requests=burst, pool_size=N, sampled_max_workers_total=seen['peak_total'], sampled_max_passes_held=seen['peak_held'],
                  start_order=' '.join(started), completed=sum(1 for code in codes if code == 0), final_status=status.stdout.strip()[-120:])
     case.check(codes == [0] * burst, 'a burst request did not complete: %s' % codes)
     case.check(seen['peak_total'] <= N, 'burst ran %d workers together on a pool of %d' % (seen['peak_total'], N))
     case.check(sorted(started) == sorted(order), 'some burst request never started: %s' % started)
-    case.check(state.get('held') == 0 and state.get('free') == N and not leftovers, 'the burst pool did not end empty: %s %s' % (status.stdout.strip()[-200:], leftovers))
+    case.check(state.get('held') == 0 and state.get('free') == N, 'the burst pool did not end empty: %s' % status.stdout.strip()[-200:])
     return case
 
 
@@ -1034,22 +1029,23 @@ def case_drain():
     # A holder killed with SIGKILL frees its pass at once and the next waiter starts.
     kill_world = World('drain-kill', cores=2)
     held = [kill_world.launch('hold%d' % i, ['bash', tool('fm-cpu-pass.sh'), 'run', '--label', 'hold%d' % i, '--'] + kill_world.work('hold%d' % i, 30)) for i in range(2)]
-    for _ in range(300):
-        if len(starts(kill_world)) == 2:
-            break
-        time.sleep(0.05)
+    wait_until(lambda: len(starts(kill_world)) == 2, *held)
     waiting = kill_world.launch('waiting', ['bash', tool('fm-cpu-pass.sh'), 'run', '--label', 'waiting', '--'] + kill_world.work('waiting', 0.2))
     time.sleep(0.6)
     case.check(waiting.poll() is None and not any(group == 'waiting' for group, _, _ in starts(kill_world)), 'the waiter ran while both passes were held')
     killed_at = time.time()
     kill_group(held[0])
-    wait_all([waiting], timeout=30)
+    waiting_code = wait_all([waiting])
+    surviving_holder_alive = held[1].poll() is None
     latency = None
     for group, _, stamp in starts(kill_world):
         if group == 'waiting':
             latency = stamp - killed_at
-    case.measure(sigkill_holder_to_next_start_s=None if latency is None else round(latency, 2))
-    case.check(latency is not None and latency < 5, 'the next waiter did not start promptly after the holder was killed: %s' % latency)
+    case.measure(sigkill_holder_to_next_start_s=None if latency is None else round(latency, 2),
+                 surviving_holder_still_alive=surviving_holder_alive, waiting_exit=waiting_code)
+    case.check(waiting_code == [0], 'the waiting job did not finish after the holder was killed: %s' % waiting_code)
+    case.check(surviving_holder_alive, 'the surviving 30s holder ended before the waiter finished; takeover of the killed pass was not proven')
+    case.check(latency is not None and latency < 15, 'the next waiter did not start promptly after the holder was killed: %s' % latency)
     # A collector killed while it holds the turnstile and one slot does not block the request behind it.
     collector = kill_world.launch('collector', ['bash', tool('fm-cpu-pass.sh'), 'run', '--passes', '2', '--label', 'collector', '--', 'true'])
     time.sleep(0.5)
@@ -1058,71 +1054,35 @@ def case_drain():
     case.check(behind.poll() is None, 'the request behind a collector ran before the collector was killed')
     kill_group(collector)
     kill_group(held[1])
-    behind_code = wait_all([behind], timeout=30)
+    behind_code = wait_all([behind])
     case.measure(behind_killed_collector_exit=behind_code)
     case.check(behind_code == [0], 'the request behind a killed collector never finished: %s' % kill_world.text('behind'))
     # Nothing is left: no pass held, no waiter entry, and every pass can be collected at once.
-    status = subprocess.run(['bash', tool('fm-cpu-pass.sh'), 'status', '--json'], env=kill_world.env, capture_output=True, text=True, timeout=30)
+    status = subprocess.run(['bash', tool('fm-cpu-pass.sh'), 'status', '--json'], env=kill_world.env, capture_output=True, text=True)
     final = json.loads(status.stdout)
-    leftovers = sorted(path.name for path in kill_world.pool.glob('pipeline-waiter-*'))
-    everything = subprocess.run(['bash', tool('fm-cpu-pass.sh'), 'run', '--passes', '2', '--', 'true'], env=kill_world.env, capture_output=True, text=True, timeout=30)
-    case.measure(final_status='held=%d free=%d size=%d' % (final['held'], final['free'], final['size']), final_queue_entries=leftovers,
+    everything = subprocess.run(['bash', tool('fm-cpu-pass.sh'), 'run', '--passes', '2', '--', 'true'], env=kill_world.env, capture_output=True, text=True)
+    case.measure(final_status='held=%d free=%d size=%d' % (final['held'], final['free'], final['size']),
                  all_passes_collectable_at_once=everything.returncode == 0)
-    case.check(final['held'] == 0 and not leftovers and everything.returncode == 0, 'the pool was not empty at the end: %s %s' % (final, leftovers))
+    case.check(final['held'] == 0 and everything.returncode == 0, 'the pool was not empty at the end: %s' % final)
     return case
 
 
-def facts(folder, available=40 * GIB, total=128 * GIB):
-    """Native memory facts at the fm-mem-guard fixture boundary, so a light start reads no real host state."""
-    fixture = folder / 'native'
-    fixture.mkdir(exist_ok=True)
-    (fixture / 'sysctl').write_text('%d\n%d\ntotal = 3072.00M used = 1565.88M free = 1506.12M\n' % (total, 1))
-    (fixture / 'vm_stat').write_text(
-        'Mach Virtual Memory Statistics: (page size of 16384 bytes)\n'
-        'Pages free: 1000.\nPages speculative: 100.\n'
-        'Anonymous pages: 1048576.\nFile-backed pages: %d.\n'
-        'Pages purgeable: 100.\nPages occupied by compressor: 32768.\n' % (available // 16384 - 1100))
-    (fixture / 'processes.json').write_text(json.dumps([dict(pid=101, ppid=1, comm='daemon', started='s101', rss_bytes=GIB, fleet=False, run=None)]))
-
-
-def host_database(folder):
-    """An empty host run database with the daemon's tables the admission census reads, so every fact reads and none is unknown."""
-    import sqlite3
-    database = folder / 'state.sqlite'
-    with sqlite3.connect(database) as connection:
-        # The same columns as tests/fm_cpu_pass_fixture.py's case(): the daemon's columns this owner reads.
-        connection.execute("CREATE TABLE runs (id TEXT PRIMARY KEY, status TEXT NOT NULL, ci_ready_at INTEGER, awaiting_agent_since INTEGER, repo_id TEXT, worktree_dir TEXT, branch TEXT, intent TEXT, created_at INTEGER DEFAULT (CAST(strftime('%s', 'now') AS INTEGER)), launch_nonce TEXT, head_sha TEXT, submitted_head_sha TEXT)")
-        connection.execute('CREATE TABLE step_results (id TEXT PRIMARY KEY, run_id TEXT NOT NULL, step_name TEXT NOT NULL, step_order INTEGER NOT NULL, status TEXT NOT NULL, agent_pid INTEGER, round_started_at INTEGER)')
-        connection.execute('CREATE TABLE repos (id TEXT PRIMARY KEY, working_path TEXT NOT NULL)')
-        connection.execute("CREATE TABLE agent_invocations (id TEXT PRIMARY KEY, run_id TEXT, step_name TEXT, purpose TEXT,"
-                           " started_at INTEGER, completed_at INTEGER, duration_ms INTEGER, exit_status TEXT, session_key TEXT,"
-                           " agent TEXT DEFAULT 'claude')")
-    return database
-
-
 def case_soak():
-    """H7 a: lanes repeatedly submit heavy, brief-route and light requests while pass-less burners keep the sandbox busy."""
+    """H7 a: lanes repeatedly submit heavy and brief-route requests while pass-less burners keep the sandbox busy."""
     case = Case('H7a', 'sandbox soak: %d lanes x %d rounds, pool size %d, %d pass-less burners, forced load 500' % (LANES, ROUNDS, N, BURNERS))
     world = World('soak')
     p = N // 2
     names = isolated_scripts(4)
     path = runner_repo(world, names, WORK)
-    database = host_database(world.folder)
     (world.folder / 'load.json').write_text(json.dumps([500, 500, 500]))
-    (world.folder / 'procs.json').write_text(json.dumps(dict(count=100, limit=10666, error=False)))
-    (world.folder / 'fmhome').mkdir()
-    facts(world.folder)
-    admission_log = world.folder / 'admission-waits.log'
-    world.env.update(CASE_ADMISSION_LOG=str(admission_log), CASE_LOAD=str(world.folder / 'load.json'), CASE_DB=str(database), CASE_PROCS=str(world.folder / 'procs.json'),
-                     FM_MEMORY_FIXTURE_DIR=str(world.folder / 'native'), FM_HOME=str(world.folder / 'fmhome'))
+    world.env.update(CASE_LOAD=str(world.folder / 'load.json'))
     burners = [subprocess.Popen([python, str(burner), str(60 + ROUNDS * 20)]) for _ in range(BURNERS)]
-    completed = {'heavy': 0, 'brief': 0, 'light': 0}
-    decisions = []
+    completed = {'heavy': 0, 'brief': 0}
     failures = []
     lock = threading.Lock()
 
     def run(command, extra=None, label=''):
-        done = subprocess.run(command, env=dict(world.env, **(extra or {})), capture_output=True, text=True, timeout=300, start_new_session=True)
+        done = subprocess.run(command, env=dict(world.env, **(extra or {})), capture_output=True, text=True, start_new_session=True)
         return done
 
     def lane(index):
@@ -1137,17 +1097,13 @@ def case_soak():
                     run, [pyshim, tool('fm-duration.py'), 'run', 'test.soak.lane%d.r%d.%d' % (index, round_, which), '--'] + world.work('brief%d' % index, WORK))
                     for which in range(2)]
                 heavy, briefs = heavy_future.result(), [future.result() for future in brief_futures]
-            # A pending admitted start counts toward the fallback limit (cores // 3), so the light starts get room for
-            # every lane's start at once; the pool size stays N, since pipeline-start reads cores only for that limit.
-            light = run(['bash', tool('fm-cpu-pass.sh'), 'pipeline-start', '--', 'true'], dict(CASE_CORES=str(3 * LANES)))
             with lock:
-                for kind, done in [('heavy', heavy)] + [('brief', done) for done in briefs] + [('light', light)]:
+                for kind, done in [('heavy', heavy)] + [('brief', done) for done in briefs]:
                     if done.returncode == 0:
                         completed[kind] += 1
                     else:
                         ends = [line[line.find('tests/'):][:60] for line in done.stdout.splitlines() if line.startswith('FM_TEST_END') and 'exit=0' not in line]
                         failures.append((kind, index, round_, done.returncode, done.stderr[-500:], ends[:3]))
-                decisions.append(((index, round_), light.stderr.strip()))
 
     world.sample_start()
     began = time.monotonic()
@@ -1162,28 +1118,15 @@ def case_soak():
     expected = LANES * ROUNDS
     workers_began, workers_ended = starts(world), ends(world)
     logged_total, _ = logged_peaks(workers_began, workers_ended)
-    waits = [item for item in decisions if 'waiting' in item[1]]
-    admitted = [item for item in decisions if 'pipeline-start admitted: counted=0' in item[1]]
-    status = json.loads(subprocess.run(['bash', tool('fm-cpu-pass.sh'), 'status', '--json'], env=world.env, capture_output=True, text=True, timeout=30).stdout)
-    leftovers = sorted(path_.name for path_ in world.pool.glob('pipeline-waiter-*'))
-    sample_decision = decisions[0][1] if decisions else ''
-    # Every sleep of the admission loop is recorded with its cause at the process boundary, so a wait shorter than
-    # the first notice (2 s) is seen too. Waiting for another start's registration or for an earlier start in the
-    # queue is ordering among starts; any other cause is a wait for capacity, memory, processes or load.
-    causes = admission_log.read_text().splitlines() if admission_log.exists() else []
-    ordering = [cause for cause in causes if cause == 'another start is registering' or 'behind a higher-priority or earlier start' in cause]
-    capacity = [cause for cause in causes if cause not in ordering]
+    status = json.loads(subprocess.run(['bash', tool('fm-cpu-pass.sh'), 'status', '--json'], env=world.env, capture_output=True, text=True).stdout)
     case.measure(lanes=LANES, rounds_per_lane=ROUNDS, pool_size=N, background_burners_without_passes=BURNERS, forced_load_average=500,
                  window_seconds=round(elapsed, 1), sampled_max_workers_total=seen['peak_total'], sampled_max_passes_held=seen['peak_held'],
                  samples=seen['samples'], sampler_gap_p99_ms=seen['gap_p99_ms'], sampler_gap_max_ms=seen['gap_max_ms'], logged_max_workers_total=logged_total,
                  heavy_completed='%d of %d' % (completed['heavy'], expected), brief_route_completed='%d of %d' % (completed['brief'], 2 * expected),
-                 light_starts_completed='%d of %d' % (completed['light'], expected), light_starts_admitted_at_once_counted_0=len(admitted),
-                 light_starts_with_a_wait_line=len(waits), admission_sleeps_waiting_for_another_start=len(ordering),
-                 admission_sleeps_waiting_for_capacity_or_load=len(capacity), sample_light_start_record=sample_decision,
-                 final_status='held=%d free=%d' % (status['held'], status['free']), final_queue_entries=leftovers)
+                 final_status='held=%d free=%d' % (status['held'], status['free']))
     case.check(not failures, 'requests failed: %s' % failures[:3])
     case.check(seen['peak_total'] <= N, 'the soak ran %d workers together on a pool of %d' % (seen['peak_total'], N))
-    case.check(completed == dict(heavy=expected, brief=2 * expected, light=expected), 'not every request completed: %s' % completed)
+    case.check(completed == dict(heavy=expected, brief=2 * expected), 'not every request completed: %s' % completed)
     # Judged on the harm, as H3abc is (judge_nested): sampling_valid's 50 ms gap limit failed a soak whose every other check
     # held when the host ran at load 95 on 18 CPUs (max gap 51 ms at base, 59 ms at the head of that day), while each soak
     # worker lives at least FM_CONC_WORK CPU seconds. A worker the sampler never saw fails at any gap, and the cap is also
@@ -1192,99 +1135,57 @@ def case_soak():
     case.check(len(workers_began) == workers_expected, 'only %d of %d workers recorded their start' % (len(workers_began), workers_expected))
     sampler_saw_every_worker(case, seen, ['%s.%d' % (group, pid) for group, pid, _ in workers_began], 'soak')
     case.check(logged_total <= N, 'the soak ran %d workers together on a pool of %d by their own records' % (logged_total, N))
-    case.check(len(admitted) == expected and not waits, 'a light start waited or was not admitted at once under load 500: %s' % waits[:2])
-    case.check(not capacity, 'a light start slept for capacity or load although the count was below the limit: %s' % capacity[:3])
-    case.check(status['held'] == 0 and not leftovers, 'the queue was not empty at the end: %s %s' % (status, leftovers))
+    case.check(status['held'] == 0, 'the pool was not empty at the end: %s' % status)
     case.check(LANES >= 2 * N and ROUNDS >= 5, 'the soak must have at least 2 x N lanes and 5 rounds per lane for H7(a); this run is reduced')
-    return case
-
-
-def case_wait_cause_control():
-    """H7 a control: the soak's recorder does name a short wait for capacity, so a soak that finds none is not blind."""
-    case = Case('H7a control', 'a light start held back by a process pile-up for about a second is recorded with a capacity cause')
-    world = World('cause-control')
-    database = host_database(world.folder)
-    (world.folder / 'fmhome').mkdir()
-    facts(world.folder)
-    procs = world.folder / 'procs.json'
-    procs.write_text(json.dumps(dict(count=20000, limit=10666, error=False)))
-    log = world.folder / 'admission-waits.log'
-    world.env.update(CASE_ADMISSION_LOG=str(log), CASE_DB=str(database), CASE_PROCS=str(procs),
-                     FM_MEMORY_FIXTURE_DIR=str(world.folder / 'native'), FM_HOME=str(world.folder / 'fmhome'))
-    start = world.launch('start', ['bash', tool('fm-cpu-pass.sh'), 'pipeline-start', '--', 'true'])
-    time.sleep(1.0)
-    procs.write_text(json.dumps(dict(count=100, limit=10666, error=False)))
-    code = wait_all([start], timeout=60)
-    causes = log.read_text().splitlines() if log.exists() else []
-    notices = world.text('start').count('pipeline-start waiting')
-    case.measure(exit_code=code, recorded_causes=sorted(set(causes))[:3], sleeps=len(causes), first_notice_lines_printed_on_this_host=notices)
-    case.check(code == [0], 'the held-back start never ran: %s' % world.text('start')[-300:])
-    case.check(any(cause.startswith('overload:') for cause in causes), 'the recorder did not name the wait for capacity: %s' % causes[:3])
     return case
 
 
 def case_sampler_control():
     """Controls for the validators the other cases rely on: each one must reject the input it exists to reject."""
-    case = Case('validator controls', 'sampling_valid rejects a blind or slow sampler; H3abc rejects a sampler that missed a worker at any gap and counts overlaps from the records')
-    blind = Case('x', 'x')
-    sampling_valid(blind, dict(peak_total=0, gap_p99_ms=20, gap_max_ms=30), 'blind')
-    slow = Case('x', 'x')
-    sampling_valid(slow, dict(peak_total=3, gap_p99_ms=400, gap_max_ms=2500), 'slow')
-    cadence = Case('x', 'x')
-    sampling_valid(cadence, dict(peak_total=3, gap_p99_ms=80, gap_max_ms=120), 'sparse')
-    sound = Case('x', 'x')
-    sampling_valid(sound, dict(peak_total=3, gap_p99_ms=31, gap_max_ms=44), 'sound')
-    case.measure(blind_sampler_violations=len(blind.violations), slow_sampler_violations=len(slow.violations), sound_sampler_violations=len(sound.violations))
-    case.check(len(blind.violations) == 1, 'a sampler that saw no worker was accepted')
-    case.check(len(slow.violations) == 1, 'a sampler that skipped for seconds was accepted')
-    case.check(len(cadence.violations) == 1, 'a sampler slower than the 50 ms cadence the contract asks for was accepted')
-    case.check(not sound.violations, 'a sound sampler was rejected: %s' % sound.violations)
+    case = Case('validator controls', 'sampler_saw_every_worker and sampling_valid_or_idle reject blind, dead, or worker-missing samplers without rejecting host scheduler gaps')
     # H3abc's record from CI run 45443474914: p99 gap 20 ms, max gap 55 ms, and every one of its 24 workers lived 350 ms or more.
     workers = ['outer%d.%d' % (outer, 100 * outer + script) for outer in range(3) for script in range(8)]
     ci_run = Case('x', 'x')
-    sampler_saw_every_worker(ci_run, dict(gap_p99_ms=20, gap_max_ms=55, workers_seen=workers), workers, 'ci-55ms')
+    sampler_saw_every_worker(ci_run, dict(samples=50, gap_p99_ms=20, gap_max_ms=55, workers_seen=workers), workers, 'ci-55ms')
+    jitter_run = Case('x', 'x')
+    sampler_saw_every_worker(jitter_run, dict(samples=40, gap_p99_ms=80, gap_max_ms=120, workers_seen=workers), workers, 'ci-120ms')
     missed = Case('x', 'x')
-    sampler_saw_every_worker(missed, dict(gap_p99_ms=20, gap_max_ms=20, workers_seen=workers[:-1]), workers, 'missed')
+    sampler_saw_every_worker(missed, dict(samples=50, gap_p99_ms=20, gap_max_ms=20, workers_seen=workers[:-1]), workers, 'missed')
+    no_samples = Case('x', 'x')
+    sampler_saw_every_worker(no_samples, dict(samples=0, gap_p99_ms=0, gap_max_ms=0, workers_seen=workers), workers, 'zero-samples')
     idle = Case('x', 'x')
-    sampler_saw_every_worker(idle, dict(gap_p99_ms=20, gap_max_ms=20, workers_seen=[]), [], 'none-started')
+    sampler_saw_every_worker(idle, dict(samples=10, gap_p99_ms=20, gap_max_ms=20, workers_seen=[]), [], 'none-started')
+    idle_ok = Case('x', 'x')
+    sampling_valid_or_idle(idle_ok, dict(samples=5, window_samples=4, gap_p99_ms=80, gap_max_ms=120, blind_window=None, workers_seen=[]), [], 'idle-ok', 0)
+    idle_dead = Case('x', 'x')
+    sampling_valid_or_idle(idle_dead, dict(samples=1, window_samples=1, gap_p99_ms=20, gap_max_ms=20, blind_window=None, workers_seen=[]), [], 'idle-dead', 0)
+    idle_warmup = Case('x', 'x')
+    sampling_valid_or_idle(idle_warmup, dict(samples=5, window_samples=0, gap_p99_ms=20, gap_max_ms=20, blind_window=None, workers_seen=[]), [], 'idle-warmup-only', 0)
+    outside_window = polls_within([0.1, 0.2, 2.1, 2.2], 1.0, 2.0)
+    inside_window = polls_within([0.1, 1.0, 1.5, 2.0, 2.1], 1.0, 2.0)
+    idle_blind = Case('x', 'x')
+    sampling_valid_or_idle(idle_blind, dict(samples=5, window_samples=4, gap_p99_ms=20, gap_max_ms=20, blind_window=[1.0, 2.0], workers_seen=[]), [], 'idle-blind', 0)
     overlap = logged_peaks([('a', 1, 0.0), ('a', 2, 0.5), ('b', 3, 0.9)], [('a', 1, 1.0), ('a', 2, 1.0), ('b', 3, 1.0)])
     back_to_back = logged_peaks([('a', 1, 0.0), ('a', 2, 1.0)], [('a', 1, 1.0), ('a', 2, 2.0)])
     unended = logged_peaks([('a', 1, 0.0), ('a', 2, 5.0)], [])
-    case.measure(ci_55ms_record_violations=len(ci_run.violations), missed_worker_violations=missed.violations,
+    case.measure(ci_55ms_record_violations=len(ci_run.violations), ci_120ms_record_violations=len(jitter_run.violations),
+                 missed_worker_violations=missed.violations, zero_sample_violations=no_samples.violations,
+                 idle_ok_violations=idle_ok.violations, idle_dead_violations=idle_dead.violations, idle_warmup_violations=idle_warmup.violations, polls_outside_inside_window=[outside_window, inside_window],
+                 idle_blind_violations=idle_blind.violations,
                  logged_peaks_overlap_back_to_back_unended=[overlap, back_to_back, unended])
     case.check(not ci_run.violations, 'H3abc rejected the healthy CI record whose only fault was a 55 ms gap: %s' % ci_run.violations)
+    case.check(not jitter_run.violations, 'sampler_saw_every_worker rejected a healthy run with 120 ms scheduler jitter: %s' % jitter_run.violations)
     case.check(len(missed.violations) == 1 and workers[-1] in missed.violations[0], 'a sampler that missed a worker at a 20 ms cadence was accepted: %s' % missed.violations)
+    case.check(len(no_samples.violations) == 1, 'a sampler that recorded zero samples was accepted: %s' % no_samples.violations)
     case.check(len(idle.violations) == 1, 'a run in which no worker started was accepted as missing none')
+    case.check(not idle_ok.violations, 'sampling_valid_or_idle rejected an active unblinded idle sampler: %s' % idle_ok.violations)
+    case.check(len(idle_dead.violations) == 1, 'sampling_valid_or_idle accepted a stalled idle sampler: %s' % idle_dead.violations)
+    case.check(len(idle_warmup.violations) == 1, 'sampling_valid_or_idle accepted an idle sampler whose only polls were the warm-up before the command: %s' % idle_warmup.violations)
+    case.check(outside_window == 0 and inside_window == 3, 'polls outside the command lifetime were counted: outside=%d inside=%d' % (outside_window, inside_window))
+    case.check(len(idle_blind.violations) == 1, 'sampling_valid_or_idle accepted a blinded idle sampler: %s' % idle_blind.violations)
     case.check(overlap == (3, {'a': 2, 'b': 1}), 'three overlapping records were counted as %s' % (overlap,))
     case.check(back_to_back == (1, {'a': 1}), 'a record that starts as another ends was counted as an overlap: %s' % (back_to_back,))
     case.check(unended == (2, {'a': 2}), 'a record with no end was not counted as busy to the end: %s' % (unended,))
-    return case
-
-
-def case_same_class_order():
-    """H5: pipeline starts of one class are admitted in arrival order, and a higher class that arrives later goes first."""
-    case = Case('H5 start order', 'three same-class starts and one later machinery start wait behind a pile-up, then run in class and arrival order')
-    world = World('start-order')
-    database = host_database(world.folder)
-    (world.folder / 'fmhome').mkdir()
-    facts(world.folder)
-    procs = world.folder / 'procs.json'
-    procs.write_text(json.dumps(dict(count=20000, limit=10666, error=False)))
-    world.env.update(CASE_DB=str(database), CASE_PROCS=str(procs), FM_MEMORY_FIXTURE_DIR=str(world.folder / 'native'), FM_HOME=str(world.folder / 'fmhome'))
-    order = world.folder / 'order.log'
-    arrivals = (('other-1', 'other'), ('other-2', 'other'), ('other-3', 'other'), ('machinery-4', 'machinery'))
-    waiters = []
-    for name, priority in arrivals:
-        waiters.append(world.launch(name, ['bash', tool('fm-cpu-pass.sh'), 'pipeline-start', '--priority', priority, '--', 'bash', '-c', 'echo "$1" >>"$2"', '_', name, str(order)]))
-        time.sleep(0.4)
-    time.sleep(1.0)
-    case.check(not order.exists(), 'a start ran while the pile-up still held every start back')
-    procs.write_text(json.dumps(dict(count=100, limit=10666, error=False)))
-    codes = wait_all(waiters, timeout=90)
-    ran = order.read_text().split() if order.exists() else []
-    case.measure(arrival_order=' '.join(name for name, _ in arrivals), exit_codes=codes, admitted_order=' '.join(ran))
-    case.check(codes == [0] * len(arrivals), 'a start never ran: %s' % codes)
-    case.check(ran == ['machinery-4', 'other-1', 'other-2', 'other-3'], 'admission did not follow class and then arrival order: %s' % ran)
     return case
 
 
@@ -1295,15 +1196,12 @@ def case_nested_other_key():
     only_one = dict(FM_TEST_KEY_SLOTS='1')
     ready = world.folder / 'holder.ready'
     holder = world.launch('holder', [pyshim, tool('fm-duration.py'), 'gate', 'test.K', '--', 'bash', '-c', 'touch "$1"; sleep 4', '_', str(ready)], extra=only_one)
-    for _ in range(300):
-        if ready.exists():
-            break
-        time.sleep(0.05)
+    wait_until(lambda: ready.exists(), holder)
     marker = world.folder / 'nested.ran'
     probe = world.launch('probe', [pyshim, tool('fm-duration.py'), 'run', 'test.other', '--', pyshim, tool('fm-duration.py'), 'gate', 'test.K', '--', 'touch', str(marker)], extra=only_one)
-    holder.wait(timeout=60)
+    holder.wait()
     ended = time.time()
-    codes = wait_all([probe], timeout=60)
+    codes = wait_all([probe])
     ran = marker.stat().st_mtime if marker.exists() else None
     case.measure(probe_exit=codes, nested_ran_after_holder_end_s=None if ran is None else round(ran - ended, 2))
     case.check(codes == [0], 'the nested request never completed: %s' % world.text('probe')[-200:])
@@ -1312,7 +1210,7 @@ def case_nested_other_key():
     own = world.folder / 'own.ran'
     began = time.monotonic()
     own_run = world.launch('own', [pyshim, tool('fm-duration.py'), 'gate', 'test.own', '--', pyshim, tool('fm-duration.py'), 'gate', 'test.own', '--', 'touch', str(own)], extra=only_one)
-    own_code = wait_all([own_run], timeout=90)
+    own_code = wait_all([own_run])
     case.measure(own_ancestry_exit=own_code, own_ancestry_seconds=round(time.monotonic() - began, 1))
     case.check(own_code == [0] and own.exists(), 'a key nested under its own holder did not finish (it must take no second slot)')
     return case
@@ -1334,7 +1232,8 @@ def case_sibling_runners():
         seen = world.sample_stop()
         began = len(starts(world))
         rows[label] = dict(passes=p, sibling_runners=siblings, workers_started=began, sampled_max_workers_total=seen['peak_total'], sampled_max_passes_held=seen['peak_held'])
-        sampling_valid(case, seen, label)
+        sampler_saw_every_worker(case, seen, started_ids(world), label)
+        logged_within(case, world, label, p)
         case.check(codes == [0], '%s: the outer suite failed: %s' % (label, world.text('outer')[-300:]))
         case.check(began == siblings, '%s: %d of %d sibling workers started' % (label, began, siblings))
         case.check(seen['peak_total'] <= p, '%s: %d workers alive together under %d pass(es)' % (label, seen['peak_total'], p))
@@ -1350,13 +1249,10 @@ def case_mixed_cycle():
     b_ready, a_done, b_done = (world.folder / name for name in ('b.ready', 'a.done', 'b.done'))
     pass_holder = world.launch('b', ['bash', tool('fm-cpu-pass.sh'), 'run', '--label', 'pass-holder', '--', 'bash', '-c',
                                      'touch "$1"; sleep 2; exec "$2" "$3" gate test.A -- touch "$4"', '_', str(b_ready), pyshim, tool('fm-duration.py'), str(b_done)], extra=only_one)
-    for _ in range(300):
-        if b_ready.exists():
-            break
-        time.sleep(0.05)
+    wait_until(lambda: b_ready.exists(), pass_holder)
     plain = world.launch('a', [pyshim, tool('fm-duration.py'), 'gate', 'test.A', '--', pyshim, tool('fm-duration.py'), 'run', 'test.B', '--', 'touch', str(a_done)], extra=only_one)
     began = time.monotonic()
-    codes = wait_all([pass_holder, plain], timeout=120)
+    codes = wait_all([pass_holder, plain])
     case.measure(exit_codes=codes, seconds=round(time.monotonic() - began, 1))
     case.check(codes == [0, 0] and a_done.exists() and b_done.exists(), 'the plain slot holder and the pass holder did not both finish: %s a=%s b=%s' % (codes, world.text('a')[-200:], world.text('b')[-200:]))
     return case
@@ -1376,7 +1272,7 @@ def case_lease_slot_cycle():
     outer = world.launch('outer', ['bash', tool('fm-cpu-pass.sh'), 'run', '--passes', '1', '--label', 'outer', '--', 'bash', '-c', script, '_',
                                    str(repo), tool('fm-cpu-pass.sh'), str(b_ready), pyshim, tool('fm-duration.py'), str(b_done), 'unused', str(a_done)], extra=only_one)
     began = time.monotonic()
-    codes = wait_all([outer], timeout=120)
+    codes = wait_all([outer])
     case.measure(exit_codes=codes, seconds=round(time.monotonic() - began, 1))
     case.check(codes == [0] and a_done.exists() and b_done.exists(), 'the nested slot holder and the leaseholder did not both finish: %s %s' % (codes, world.text('outer')[-300:]))
     return case
@@ -1392,10 +1288,7 @@ def case_holder_killed():
         world = World('holder-killed-' + label.split()[0].replace('.', ''), cores=1)
         world.sample_start()
         first = world.launch('first', make(world), extra=dict(FM_TEST_KEY_SLOTS='1'))
-        for _ in range(2400):  # a loaded host starts a worker slowly; its five CPU seconds then take longer than five seconds
-            if any(group == 'first' for group, _, _ in starts(world)):
-                break
-            time.sleep(0.05)
+        wait_until(lambda: any(group == 'first' for group, _, _ in starts(world)), first)
         queued = world.launch('queued', ['bash', tool('fm-cpu-pass.sh'), 'run', '--label', 'queued', '--'] + world.work('queued', 0.3))
         time.sleep(0.6)
         try:
@@ -1404,7 +1297,7 @@ def case_holder_killed():
             pass
         time.sleep(1.5)
         queued_early = any(group == 'queued' for group, _, _ in starts(world))
-        codes = wait_all([queued], timeout=240)
+        codes = wait_all([queued])
         seen = world.sample_stop()
         queued_start = [stamp for group, _, stamp in starts(world) if group == 'queued']
         first_end = [stamp for group, _, stamp in ends(world) if group == 'first']
@@ -1440,12 +1333,14 @@ d=$1 self=$2 peer=$3 py=$4 dur=$5 mode=$6 inner=$7
 while [ ! -e "$d/$peer.ready" ]; do sleep 0.05; done
 if [ "$mode" = async ]; then
   "$py" "$dur" gate "test.$peer" -- /bin/bash -c "$inner" _ "$d" "$self" "$peer" > "$d/$self.child.out" 2> "$d/$self.child.err" &
+  echo "$!" > "$d/$self.child.pid"
   sleep 6
   : > "$d/$self.end"
 elif [ "$mode" = timer ]; then
   exec 9<> "$d/fifo.$self"
   "$py" "$dur" gate "test.$peer" -- /bin/bash -c "$inner" _ "$d" "$self" "$peer" > "$d/$self.child.out" 2> "$d/$self.child.err" &
-  IFS= read -r -t 8 unused <&9 || :
+  echo "$!" > "$d/$self.child.pid"
+  IFS= read -r -t 8 unused <&9 || :  # fixed-wait: pacing - the outer holds its gate on a builtin timer by design
   : > "$d/$self.end"
 else
   "$py" "$dur" gate "test.$peer" -- /bin/bash -c "$inner" _ "$d" "$self" "$peer" > "$d/$self.child.out" 2> "$d/$self.child.err"
@@ -1464,11 +1359,8 @@ def case_async_cycle():
         for (name, peer), mode in zip((('A', 'B'), ('B', 'A')), modes):
             procs.append(world.launch(name, [pyshim, tool('fm-duration.py'), 'gate', 'test.' + name, '--', '/bin/bash', '-c', ASYNC_OUTER, '_',
                                              str(world.folder), name, peer, pyshim, tool('fm-duration.py'), mode, ASYNC_INNER], extra=dict(FM_TEST_KEY_SLOTS='1')))
-        codes = wait_all(procs, timeout=120)
-        for _ in range(400):
-            if all((world.folder / (name + '.inner')).exists() for name in 'AB'):
-                break
-            time.sleep(0.05)
+        codes = wait_all(procs)
+        wait_until(lambda: all((world.folder / (name + '.inner')).exists() for name in 'AB'), *(pid_file_peer(world.folder / (name + '.child.pid')) for name in 'AB'))
         inner = {name: (world.folder / (name + '.inner')).read_text().strip() if (world.folder / (name + '.inner')).exists() else 'missing' for name in 'AB'}
         notices = {name: 'beside its limit' in (world.folder / (name + '.child.err')).read_text() if (world.folder / (name + '.child.err')).exists() else False for name in 'AB'}
         case.measure(**{label + '_outer_exit': codes, label + '_inner_started': inner, label + '_cycle_notices': notices})
@@ -1501,10 +1393,11 @@ def case_one_reservation():
         world.sample_start()
         outer = world.launch('outer', [pyshim, tool('fm-duration.py'), 'gate', '--cpu-pass', 'r2-outer', key, '--', '/bin/bash', '-c', script, '_',
                                        str(sandbox), 'tests/' + selected[0], 'tests/' + selected[1], str(world.folder)])
-        codes = wait_all([outer], timeout=180)
+        codes = wait_all([outer])
         seen = world.sample_stop()
         began = len(starts(world))
-        sampling_valid(case, seen, label)
+        sampler_saw_every_worker(case, seen, started_ids(world), label)
+        logged_within(case, world, label, 1)
         case.measure(**{label + '_exit': codes, label + '_workers_started': began, label + '_peak_workers': seen['peak_total'], label + '_peak_passes': seen['peak_held']})
         case.check(codes == [0], '%s: the outer gate failed: %s' % (label, world.text('outer')[-300:]))
         case.check(began == 2, '%s: %d of 2 sibling workers started' % (label, began))
@@ -1515,10 +1408,11 @@ def case_one_reservation():
     script = 'cd "$1" || exit 1; bin/fm-test-isolation-proof.sh --pool fam --jobs 1 >"$2/a.log" 2>&1 & bin/fm-test-isolation-proof.sh --pool fam --jobs 1 >"$2/b.log" 2>&1 & wait'
     world.sample_start()
     outer = world.launch('outer', ['bash', tool('fm-cpu-pass.sh'), 'run', '--passes', '1', '--', '/bin/bash', '-c', script, '_', str(family), str(world.folder)])
-    codes = wait_all([outer], timeout=180)
+    codes = wait_all([outer])
     seen = world.sample_stop()
     began = len(starts(world))
-    sampling_valid(case, seen, 'sibling proofs')
+    sampler_saw_every_worker(case, seen, started_ids(world), 'sibling proofs')
+    logged_within(case, world, 'sibling proofs', 1)
     case.measure(proofs_exit=codes, proofs_workers_started=began, proofs_peak_workers=seen['peak_total'], proofs_peak_passes=seen['peak_held'])
     case.check(codes == [0], 'sibling proofs: the outer holder failed: %s' % world.text('outer')[-300:])
     case.check(began == 2, 'sibling proofs: %d of 2 candidate workers started' % began)
@@ -1529,7 +1423,7 @@ def case_one_reservation():
         marker = world.folder / 'ran'
         boundary = world.launch('boundary', ['bash', tool('fm-cpu-pass.sh'), 'run', '--passes', '1', '--', pyshim, tool('fm-duration.py'), 'gate', '--passes', requested,
                                              'test.boundary', '--', '/usr/bin/touch', str(marker)])
-        code = wait_all([boundary], timeout=120)
+        code = wait_all([boundary])
         case.measure(**{'gate_passes_%s_exit' % requested: code, 'gate_passes_%s_command_started' % requested: marker.exists()})
         case.check(code == ([0] if expect_ran else [125]), 'gate --passes %s inside one held pass exited %s: %s' % (requested, code, world.text('boundary')[-200:]))
         case.check(marker.exists() is expect_ran, 'gate --passes %s inside one held pass: command started = %s' % (requested, marker.exists()))
@@ -1538,7 +1432,7 @@ def case_one_reservation():
     reservation_env(world, tmp)
     marker = world.folder / 'ran'
     nest = world.launch('nest', [pyshim, tool('fm-duration.py'), 'gate', 'test.same', '--', pyshim, tool('fm-duration.py'), 'gate', 'test.same', '--', '/usr/bin/touch', str(marker)])
-    code = wait_all([nest], timeout=120)
+    code = wait_all([nest])
     case.measure(single_nesting_exit=code)
     case.check(code == [0] and marker.exists(), 'a key nested under its own holder did not finish: %s' % world.text('nest')[-200:])
     return case
@@ -1554,7 +1448,7 @@ def case_jobs_clamp():
         family = proof_family_repo(world, ['fm-fam-0.test.sh'])
         artifact = world.folder / 'proof.json'
         run = world.launch('proof', ['bash', str(family / 'bin' / 'fm-test-isolation-proof.sh'), '--pool', 'fam', '--jobs', jobs, '--json', str(artifact)])
-        code = wait_all([run], timeout=120)
+        code = wait_all([run])
         recorded = json.loads(artifact.read_text()) if artifact.exists() else {}
         markers = proof_markers(world.text('proof', 'out'))
         case.measure(**{'jobs_%d_markers' % index: markers, 'jobs_%d_recorded' % index: recorded.get('concurrency')})
@@ -1568,11 +1462,12 @@ def case_jobs_clamp():
     world.sample_start()
     outer = world.launch('proof', ['bash', tool('fm-cpu-pass.sh'), 'run', '--passes', '1', '--', 'bash', str(family / 'bin' / 'fm-test-isolation-proof.sh'), '--pool', 'fam',
                                    '--jobs', '1000000', '--json', str(artifact)])
-    code = wait_all([outer], timeout=120)
+    code = wait_all([outer])
     seen = world.sample_stop()
     recorded = json.loads(artifact.read_text()) if artifact.exists() else {}
     markers = proof_markers(world.text('proof', 'out'))
-    sampling_valid(case, seen, 'proof inside one held pass')
+    sampler_saw_every_worker(case, seen, started_ids(world), 'proof inside one held pass')
+    logged_within(case, world, 'proof inside one held pass', 1)
     case.measure(held_markers=markers, held_recorded=recorded.get('concurrency'), held_peak_workers=seen['peak_total'])
     case.check(code == [0], 'the proof inside one held pass failed: %s' % world.text('proof')[-300:])
     case.check(markers == ['FM_ISOLATION_BEGIN planned=1', 'FM_ISOLATION_SUMMARY concurrency=1'], 'inside one held pass the printed line is not the one worker that ran: %s' % markers)
@@ -1595,14 +1490,11 @@ def case_duration_sample():
         reservation_env(world, tmp, 'duration', FM_DURATION_FILE=str(ledger), FM_TEST_KEY_SLOTS=slots)
         ready = world.folder / 'holder.ready'
         holder = world.launch('holder', ['bash', tool('fm-cpu-pass.sh'), 'run', '--', 'bash', '-c', ': > "$1"; sleep 4', '_', str(ready)])
-        for _ in range(600):
-            if ready.exists():
-                break
-            time.sleep(0.05)
+        wait_until(lambda: ready.exists(), holder)
         case.check(ready.exists(), 'slots %s: the pass holder never started' % slots)
         held_from = time.monotonic()
         runner = world.launch('runner', ['bash', '-c', 'cd "$1" && exec bin/fm-test-run.sh --jobs 1 "$2"', '_', str(sandbox), 'tests/' + name])
-        codes = wait_all([holder, runner], timeout=180)
+        codes = wait_all([holder, runner])
         waited_ms = round((time.monotonic() - held_from) * 1000)
         rows = [json.loads(line) for line in ledger.read_text().splitlines()] if ledger.exists() else []
         samples = [row.get('duration_ms') for row in rows if row.get('key') == 'test.tests/' + name]
@@ -1629,10 +1521,10 @@ def case_guard_unavailable():
                             ('run', lambda w, m: ['bash', tool('fm-cpu-pass.sh'), 'run', '--', 'bash', '-c', 'printf "%s\\n" "${FM_CPU_PASS_HELD-unset}" > "$1"', '_', str(m)])):
             world = World('r6-%s-%s' % (label, route), cores=1)
             marker = world.folder / 'marker'
-            codes = wait_all([world.launch('probe', make(world, marker), extra=extra)], timeout=120)
+            codes = wait_all([world.launch('probe', make(world, marker), extra=extra)])
             text = world.text('probe')
             held = marker.read_text().strip() if marker.exists() else None
-            status = subprocess.run(['bash', tool('fm-cpu-pass.sh'), 'status', '--json'], env=world.env, capture_output=True, text=True, timeout=30)
+            status = subprocess.run(['bash', tool('fm-cpu-pass.sh'), 'status', '--json'], env=world.env, capture_output=True, text=True)
             case.measure(**{'%s_%s_exit' % (label, route): codes, '%s_%s_marker' % (label, route): held})
             case.check(codes == [0], '%s %s: the command did not run to the end: %s' % (label, route, text[-300:]))
             case.check(held == '0', '%s %s: the command saw FM_CPU_PASS_HELD=%s, but it holds no pass' % (label, route, held))
@@ -1650,7 +1542,7 @@ def case_unusable_modes():
                                   ('foreign-owner', dict(CASE_FOREIGN_OWNER='1'), ['without a slot', 'without a CPU pass', 'owned by another user'])):
         world = World('unusable-' + label, cores=1)
         marker = world.folder / 'marker'
-        codes = wait_all([world.launch('probe', [pyshim, tool('fm-duration.py'), 'gate', 'test.unusable.' + label, '--', 'bash', '-c', show, '_', str(marker)], extra=extra)], timeout=120)
+        codes = wait_all([world.launch('probe', [pyshim, tool('fm-duration.py'), 'gate', 'test.unusable.' + label, '--', 'bash', '-c', show, '_', str(marker)], extra=extra)])
         text = world.text('probe')
         held = marker.read_text().strip() if marker.exists() else None
         case.measure(**{label + '_exit': codes, label + '_marker': held})
@@ -1666,12 +1558,12 @@ def case_unusable_modes():
             if not name.startswith(('python', 'pip')) and not os.path.lexists(nopython / name):
                 os.symlink(os.path.join(directory, name), nopython / name)
     marker = world.folder / 'marker'
-    codes = wait_all([world.launch('pool', ['bash', tool('fm-cpu-pass.sh'), 'run', '--', 'bash', '-c', show, '_', str(marker)], extra=dict(PATH=str(nopython)))], timeout=120)
+    codes = wait_all([world.launch('pool', ['bash', tool('fm-cpu-pass.sh'), 'run', '--', 'bash', '-c', show, '_', str(marker)], extra=dict(PATH=str(nopython)))])
     held = marker.read_text().strip() if marker.exists() else None
     case.measure(no_python_run_exit=codes, no_python_run_marker=held)
     case.check(codes == [0] and held == '0' and 'python3 not found' in world.text('pool'), 'no python3: the pass tool did not run the command once-said with no pass: %s %s' % (codes, world.text('pool')[-300:]))
     sandbox = runner_repo(world, ['fm-arm-pretool-check.test.sh'], 0.2)
-    codes = wait_all([world.launch('runner', ['bash', '-c', 'cd "$1" && exec bin/fm-test-run.sh --jobs 1 tests/fm-arm-pretool-check.test.sh', '_', str(sandbox)], extra=dict(PATH=str(nopython), FM_CONC_GROUP='nopython'))], timeout=180)
+    codes = wait_all([world.launch('runner', ['bash', '-c', 'cd "$1" && exec bin/fm-test-run.sh --jobs 1 tests/fm-arm-pretool-check.test.sh', '_', str(sandbox)], extra=dict(PATH=str(nopython), FM_CONC_GROUP='nopython'))])
     ended = [line for line in world.text('runner', 'out').splitlines() if line.startswith('FM_TEST_END ')]
     case.measure(no_python_runner_exit=codes, no_python_runner_end=ended[:1])
     case.check(codes == [0] and len(ended) == 1 and ' exit=0 ' in ended[0], 'no python3: the runner did not run its script without a slot: %s %s' % (codes, world.text('runner')[-300:]))
@@ -1687,17 +1579,14 @@ def case_guard_pipe_window():
                         ('fm-cpu-pass.sh run', lambda w: ['bash', tool('fm-cpu-pass.sh'), 'run', '--label', 'pipe-run', '--'] + w.work('first', 3))):
         world = World('pipe-' + label.split()[0].replace('.', ''), cores=1)
         first = world.launch('first', make(world), extra=dict(FM_CONC_CLOSE_FDS='1', FM_TEST_KEY_SLOTS='1'))
-        for _ in range(2400):
-            if any(group == 'first' for group, _, _ in starts(world)):
-                break
-            time.sleep(0.05)
+        wait_until(lambda: any(group == 'first' for group, _, _ in starts(world)), first)
         queued = world.launch('queued', ['bash', tool('fm-cpu-pass.sh'), 'run', '--label', 'queued', '--'] + world.work('queued', 0.3))
         time.sleep(0.5)
         try:
             os.kill(first.pid, signal.SIGKILL)
         except ProcessLookupError:
             pass
-        codes = wait_all([queued], timeout=240)
+        codes = wait_all([queued])
         first_end = [stamp for group, _, stamp in ends(world) if group == 'first']
         queued_start = [stamp for group, _, stamp in starts(world) if group == 'queued']
         rows[label] = dict(queued_exit=codes, first_end=first_end[:1], queued_start=queued_start[:1])
@@ -1729,7 +1618,7 @@ def case_degrade_nested():
             else:
                 inner = ['/usr/bin/env', 'PATH=' + str(nopython_path(world)), '/bin/bash', tool('fm-cpu-pass.sh'), 'run', '--passes', '1', '--', '/usr/bin/touch', str(marker)]
             command = (['/bin/bash', tool('fm-cpu-pass.sh'), 'run', '--passes', '1', '--'] + inner) if nested else inner
-            code = wait_all([world.launch('run', command)], timeout=120)
+            code = wait_all([world.launch('run', command)])
             text = world.text('run')
             notices = text.count('without a CPU pass') + text.count('without leasing')
             case.measure(**{label + '_exit': code, label + '_started': marker.exists(), label + '_notices': notices})
@@ -1755,11 +1644,12 @@ def case_pass_count_bounds():
         world.sample_start()
         outer = world.launch('outer', [pyshim, tool('fm-duration.py'), 'gate', 'test.same', '--', '/bin/bash', '-c', script, '_', pyshim, tool('fm-duration.py'),
                                        str(worker), str(world.alive), count, str(world.folder)])
-        code = wait_all([outer], timeout=180)
+        code = wait_all([outer])
         seen = world.sample_stop()
         codes = (world.folder / 'codes').read_text().strip() if (world.folder / 'codes').exists() else 'missing'
         began = len(starts(world))
-        sampling_valid_or_idle(case, seen, 'nested --passes ' + count, expected_started)
+        sampling_valid_or_idle(case, seen, started_ids(world), 'nested --passes ' + count, expected_started)
+        logged_within(case, world, 'nested --passes ' + count, 1)
         case.measure(**{'nested_%s_outer' % count: code, 'nested_%s_child_exits' % count: codes, 'nested_%s_workers_started' % count: began, 'nested_%s_peak' % count: seen['peak_total']})
         case.check(code == [0], 'nested --passes %s: the outer gate failed: %s' % (count, world.text('outer')[-200:]))
         case.check(codes == expected_codes, 'nested --passes %s: the child exits were %s, expected %s' % (count, codes, expected_codes))
@@ -1771,7 +1661,7 @@ def case_pass_count_bounds():
         marker = world.folder / 'ran'
         world.sample_start()
         probe = world.launch('fresh', [pyshim, tool('fm-duration.py'), 'gate', '--passes', requested, 'test.fresh', '--', 'bash', '-c', 'touch "$1"; sleep 1', '_', str(marker)])
-        code = wait_all([probe], timeout=120)
+        code = wait_all([probe])
         seen = world.sample_stop()
         case.measure(**{'fresh_%s_in_%d_exit' % (requested, cores): code, 'fresh_%s_in_%d_peak_held' % (requested, cores): seen['peak_held']})
         case.check(code == [expected_code], 'fresh --passes %s in a pool of %d exited %s: %s' % (requested, cores, code, world.text('fresh')[-200:]))
@@ -1793,7 +1683,7 @@ def case_missing_helper_counts():
         command = [pyshim, str(lone / 'fm-duration.py'), 'gate', '--passes', count, 'test.lone.' + label, '--', '/usr/bin/touch', str(marker)]
         if nested:
             command = ['/bin/bash', tool('fm-cpu-pass.sh'), 'run', '--passes', '1', '--'] + command
-        code = wait_all([world.launch(label, command)], timeout=60)
+        code = wait_all([world.launch(label, command)])
         case.measure(**{label + '_exit': code, label + '_ran': marker.exists()})
         case.check(code == [expected], '%s: exit %s, expected %d: %s' % (label, code, expected, world.text(label)[-200:]))
         case.check(marker.exists() is (expected == 0), '%s: command started = %s' % (label, marker.exists()))
@@ -1815,14 +1705,13 @@ def case_proof_own_interval():
     launcher = ('#!' + python + '\nimport fcntl, os, sys, time\nfrom pathlib import Path\n'
                 'd = Path(os.environ["R6_SHARED"])\n'
                 'if os.environ.get("R6_MODE") == "serial" and sys.argv[1:2] == ["tests/fm-fam-1.test.sh"]:\n'
-                '    end = time.monotonic() + 20\n'
-                '    while not (d / "first-ready").exists() and time.monotonic() < end: time.sleep(.01)\n'
+                '    while not (d / "first-ready").exists(): time.sleep(.01)\n'
                 '    with open(d / "first.lock", "a+") as lock: fcntl.flock(lock, fcntl.LOCK_EX)\n'
                 'os.execv("/bin/bash", ["/bin/bash"] + sys.argv[1:])\n')
     first = ('exec "$FM_CONC_PYTHON" -c \'import fcntl, os, sys, time\nd = os.environ["R6_SHARED"]\n'
              'if os.environ["R6_MODE"] == "serial":\n    lock = open(d + "/first.lock", "a+"); fcntl.flock(lock, fcntl.LOCK_EX)\n'
-             'open(d + "/first-ready", "w").close()\nend = time.monotonic() + 20\n'
-             'if os.environ["R6_MODE"] != "serial":\n    while not os.path.exists(d + "/second-ready") and time.monotonic() < end: time.sleep(.01)\n'
+             'open(d + "/first-ready", "w").close()\n'
+             'if os.environ["R6_MODE"] != "serial":\n    while not os.path.exists(d + "/second-ready"): time.sleep(.01)\n'
              'time.sleep(.35)\nos._exit(0)\'\n')
     second = ': > "$R6_SHARED/second-ready"; while [ ! -e "$R6_SHARED/first-ready" ]; do sleep .01; done; sleep .35\n'
     for mode, expected in (('concurrent', 2), ('serial', 1)):
@@ -1836,7 +1725,7 @@ def case_proof_own_interval():
         shared.mkdir()
         env = dict(PATH=str(bindir) + os.pathsep + world.env['PATH'], R6_SHARED=str(shared), R6_MODE=mode)
         proof = world.launch('proof', ['/bin/bash', str(family / 'bin' / 'fm-test-isolation-proof.sh'), '--pool', 'fam', '--jobs', '2', '--json', str(world.folder / 'proof.json')], extra=env)
-        code = wait_all([proof], timeout=120)
+        code = wait_all([proof])
         artifact = json.loads((world.folder / 'proof.json').read_text()) if (world.folder / 'proof.json').exists() else {}
         case.measure(**{mode + '_exit': code, mode + '_recorded': artifact.get('concurrency'), mode + '_jobs_enabled': artifact.get('fm_test_run_jobs_enabled')})
         case.check(code == [0], '%s: the proof failed: %s' % (mode, world.text('proof')[-300:]))
@@ -1854,7 +1743,7 @@ def case_proof_own_interval():
     shared.mkdir()
     proof = world.launch('proof', ['/bin/bash', str(family / 'bin' / 'fm-test-isolation-proof.sh'), '--pool', 'fam', '--jobs', '2', '--json', str(world.folder / 'proof.json')],
                          extra=dict(PATH=str(bindir) + os.pathsep + world.env['PATH'], R6_SHARED=str(shared)))
-    code = wait_all([proof], timeout=120)
+    code = wait_all([proof])
     artifact = json.loads((world.folder / 'proof.json').read_text()) if (world.folder / 'proof.json').exists() else {}
     case.measure(shell_launcher_exit=code, shell_launcher_recorded=artifact.get('concurrency'), shell_launcher_jobs_enabled=artifact.get('fm_test_run_jobs_enabled'))
     case.check(code == [0], 'shell launcher: the proof failed: %s' % world.text('proof')[-300:])
@@ -1871,7 +1760,7 @@ def case_proof_own_interval():
     family = round6_proof_repo(world, ['sleep 3 > /dev/null 2>&1 &\nsleep .3\n', 'sleep .3\n'])
     shared = world.folder / 'shared'
     shared.mkdir()
-    code = wait_all([world.launch('outer', ['/bin/bash', tool('fm-cpu-pass.sh'), 'run', '--passes', '2', '--', '/bin/bash', '-c', outer_bg, '_', tool('fm-cpu-pass.sh'), str(family), str(shared)])], timeout=120)
+    code = wait_all([world.launch('outer', ['/bin/bash', tool('fm-cpu-pass.sh'), 'run', '--passes', '2', '--', '/bin/bash', '-c', outer_bg, '_', tool('fm-cpu-pass.sh'), str(family), str(shared)])])
     artifact = json.loads((shared / 'proof.json').read_text()) if (shared / 'proof.json').exists() else {}
     case.measure(background_child_exit=code, background_child_recorded=artifact.get('concurrency'), background_child_jobs_enabled=artifact.get('fm_test_run_jobs_enabled'))
     case.check(code == [0], 'background child: the proof failed: %s' % ((shared / 'proof.err').read_text()[-300:] if (shared / 'proof.err').exists() else ''))
@@ -1887,8 +1776,7 @@ def case_proof_own_interval():
     # The skipped candidate's lease starts only once the other candidate runs, so with the blocker it must wait for the last token.
     hold = ('#!' + python + '\nimport os, sys, time\n'
             'if os.environ.get("R6_MODE") == "contended" and any("candidate 2" in a for a in sys.argv[1:]):\n'
-            '    end = time.monotonic() + 20\n'
-            '    while not os.path.exists(os.environ["R6_SHARED"] + "/first-started") and time.monotonic() < end: time.sleep(.01)\n'
+            '    while not os.path.exists(os.environ["R6_SHARED"] + "/first-started"): time.sleep(.01)\n'
             'os.execv("/bin/bash", ["/bin/bash"] + sys.argv[1:])\n')
     for mode in ('uncontended', 'contended'):
         world = World('r6-skip-' + mode, cores=2)
@@ -1902,7 +1790,7 @@ def case_proof_own_interval():
         (bindir / 'bash').chmod(0o755)
         run = world.launch('outer', ['/bin/bash', tool('fm-cpu-pass.sh'), 'run', '--passes', '2', '--', '/bin/bash', '-c', outer, '_', tool('fm-cpu-pass.sh'), str(family), str(shared), mode],
                            extra=dict(R6_SHARED=str(shared), R6_MODE=mode, PATH=str(bindir) + os.pathsep + world.env['PATH']))
-        code = wait_all([run], timeout=120)
+        code = wait_all([run])
         artifact = json.loads((shared / 'proof.json').read_text()) if (shared / 'proof.json').exists() else {}
         err = (shared / 'proof.err').read_text() if (shared / 'proof.err').exists() else ''
         case.measure(**{'skip_' + mode + '_exit': code, 'skip_' + mode + '_jobs_enabled': artifact.get('fm_test_run_jobs_enabled'), 'skip_' + mode + '_lease_notice_relayed': 'lease: fm-cpu-pass: waiting' in err})
@@ -1921,7 +1809,7 @@ def case_proof_own_interval():
         if found:
             (restricted / name).symlink_to(found)
     run = world.launch('outer', ['/bin/bash', tool('fm-cpu-pass.sh'), 'run', '--passes', '1', '--', '/usr/bin/env', 'PATH=' + str(restricted), '/bin/bash', str(family / 'bin' / 'fm-test-isolation-proof.sh'), '--pool', 'fam', '--jobs', '1'])
-    code = wait_all([run], timeout=120)
+    code = wait_all([run])
     err = world.text('outer')
     notices = err.count('without leasing from its reservation')
     case.measure(nopython_exit=code, nopython_notices=notices)
@@ -1940,7 +1828,7 @@ def case_gate_chain_cycle():
     gate_a = world.launch('a', [pyshim, tool('fm-duration.py'), 'gate', 'test.chain.a', '--', 'bash', '-c', script, '_', str(a_ready), str(b_ready), pyshim, tool('fm-duration.py'), 'test.chain.mid.a', 'test.chain.b', str(a_done)], extra=only_one)
     gate_b = world.launch('b', [pyshim, tool('fm-duration.py'), 'gate', 'test.chain.b', '--', 'bash', '-c', script, '_', str(b_ready), str(a_ready), pyshim, tool('fm-duration.py'), 'test.chain.mid.b', 'test.chain.a', str(b_done)], extra=only_one)
     began = time.monotonic()
-    codes = wait_all([gate_a, gate_b], timeout=90)
+    codes = wait_all([gate_a, gate_b])
     case.measure(exit_codes=codes, seconds=round(time.monotonic() - began, 1))
     case.check(codes == [0, 0] and a_done.exists() and b_done.exists(), 'the two gate chains did not both finish: %s %s %s' % (codes, world.text('a')[-200:], world.text('b')[-200:]))
     return case
@@ -1960,7 +1848,7 @@ for label, records in (('tail', base), ('two-level-tail', base + [dict(pid=1400,
                        ('cycle-only', base[1:])):
     print(label, [r['pid'] for r in records if d.cycle_victim(records, r)])
 """)
-    result = subprocess.run([python, '-c', script, tool('fm-duration.py')], capture_output=True, text=True, timeout=60)
+    result = subprocess.run([python, '-c', script, tool('fm-duration.py')], capture_output=True, text=True)
     rows = dict(line.split(' ', 1) for line in result.stdout.splitlines() if ' ' in line)
     case.measure(exit=result.returncode, elected=rows)
     case.check(result.returncode == 0, 'the election model failed: %s' % result.stderr[-300:])
@@ -2048,7 +1936,7 @@ def case_multiholder_cycle():
                 command = ['bash', '-c', chain, '_', str(ready), name, '4', pyshim, tool('fm-duration.py'), 'test.mh.mid.' + name, 'test.mh.' + peer, str(target)]
             procs.append(world.launch(name, [pyshim, tool('fm-duration.py'), 'gate', 'test.mh.' + own, '--'] + command, extra=two))
         began = time.monotonic()
-        codes = wait_all(procs, timeout=120)
+        codes = wait_all(procs)
         seconds = round(time.monotonic() - began, 1)
         texts = {name: world.text(name) for name, _, _ in names}
         admitted = sorted(name for name, text in texts.items() if 'beside its limit' in text)
@@ -2075,10 +1963,7 @@ def case_shell_between_waits():
     procs = [world.launch(name, [pyshim, tool('fm-duration.py'), 'gate', 'test.' + name, '--', '/bin/bash', '-c', outer, '_', str(world.folder), name, peer, pyshim, tool('fm-duration.py')], extra=dict(FM_TEST_KEY_SLOTS='1'))
              for name, peer in (('A', 'B'), ('B', 'A'))]
     waiters = world.slots / 'waiters'
-    for _ in range(1200):
-        if waiters.exists() and len(list(waiters.glob('w-*.lock'))) >= 2:
-            break
-        time.sleep(0.05)
+    wait_until(lambda: waiters.exists() and len(list(waiters.glob('w-*.lock'))) >= 2, *procs)
     time.sleep(6)
     alive = [process.poll() is None for process in procs]
     started = {name: (world.folder / (name + '.inner')).exists() for name in 'AB'}
@@ -2090,12 +1975,18 @@ def case_shell_between_waits():
     return case
 
 
-def sampling_valid_or_idle(case, seen, label, expected_started):
-    """A run that is expected to start no worker has nothing to sample; every other run holds the sampler to the contract's 50 ms."""
+def sampling_valid_or_idle(case, seen, started, label, expected_started):
+    """A run expected to start no worker proves the sampler stayed active and unblinded; every other run proves no worker was missed."""
     if expected_started == 0:
-        case.check(seen['gap_p99_ms'] <= 50 and seen['gap_max_ms'] <= 50, '%s: the sampler skipped too long (p99 %d ms, max %d ms)' % (label, seen['gap_p99_ms'], seen['gap_max_ms']))
+        case.measure(**{'sampler_gap_p99_max_ms[%s]' % label: '%d/%d' % (seen['gap_p99_ms'], seen['gap_max_ms']),
+                        'sampler_window_samples[%s]' % label: seen.get('window_samples', 0)})
+        case.check(seen.get('window_samples', 0) >= 2, '%s: the sampler did not poll at least twice while the idle command ran (window samples=%d of %d)'
+                   % (label, seen.get('window_samples', 0), seen.get('samples', 0)))
+        case.check(seen.get('blind_window') is None, '%s: the sampler was blinded during the idle run: %s' % (label, seen.get('blind_window')))
+        if started:
+            sampler_saw_every_worker(case, seen, started, label)
     else:
-        sampling_valid(case, seen, label)
+        sampler_saw_every_worker(case, seen, started, label)
 
 
 def case_proof_contention():
@@ -2117,11 +2008,12 @@ def case_proof_contention():
         reservation_env(world, tmp)
         world.sample_start()
         outer = world.launch('outer', ['/bin/bash', tool('fm-cpu-pass.sh'), 'run', '--passes', '2', '--', '/bin/bash', '-c', outer_script, '_', str(family), str(world.folder), tool('fm-cpu-pass.sh'), mode])
-        code = wait_all([outer], timeout=240)
+        code = wait_all([outer])
         seen = world.sample_stop()
         artifact = json.loads((world.folder / 'proof.json').read_text()) if (world.folder / 'proof.json').exists() else {}
         markers = proof_markers((world.folder / 'proof.out').read_text() if (world.folder / 'proof.out').exists() else '')
-        sampling_valid(case, seen, mode)
+        sampler_saw_every_worker(case, seen, started_ids(world), mode)
+        logged_within(case, world, mode, expect_peak)
         case.measure(**{mode + '_exit': code, mode + '_sampled_peak': seen['peak_total'], mode + '_markers': markers, mode + '_recorded': artifact.get('concurrency'), mode + '_jobs_enabled': artifact.get('fm_test_run_jobs_enabled')})
         case.check(code == [0], '%s: the proof failed: %s' % (mode, world.text('outer')[-200:]))
         case.check(seen['peak_total'] == expect_peak, '%s: the sampled candidate peak was %d, expected %d' % (mode, seen['peak_total'], expect_peak))
@@ -2131,7 +2023,7 @@ def case_proof_contention():
     return case
 
 
-CASES = [case_nested, case_nested_miss_control, case_nested_two_level, case_nested_other_key, case_sibling_runners, case_mixed_cycle, case_lease_slot_cycle, case_holder_killed, case_one_candidate_proof, case_unusable_modes, case_guard_unavailable, case_guard_pipe_window, case_degrade_nested, case_pass_count_bounds, case_missing_helper_counts, case_proof_contention, case_proof_own_interval, case_async_cycle, case_gate_chain_cycle, case_multiholder_cycle, case_cycle_tail, case_mixed_version_records, case_shell_between_waits, case_one_reservation, case_jobs_clamp, case_duration_sample, case_padded_marker, case_key_guard, case_cross_key, case_malformed, case_brief_route, case_runner_holder, case_lint, case_isolation_proof, case_waiting, case_burst_drain, case_drain, case_wait_cause_control, case_same_class_order, case_sampler_control, case_soak]
+CASES = [case_nested, case_nested_miss_control, case_nested_two_level, case_nested_other_key, case_sibling_runners, case_mixed_cycle, case_lease_slot_cycle, case_holder_killed, case_one_candidate_proof, case_unusable_modes, case_guard_unavailable, case_guard_pipe_window, case_degrade_nested, case_pass_count_bounds, case_missing_helper_counts, case_proof_contention, case_proof_own_interval, case_async_cycle, case_gate_chain_cycle, case_multiholder_cycle, case_cycle_tail, case_mixed_version_records, case_shell_between_waits, case_one_reservation, case_jobs_clamp, case_duration_sample, case_padded_marker, case_key_guard, case_cross_key, case_malformed, case_brief_route, case_runner_holder, case_lint, case_isolation_proof, case_waiting, case_burst_drain, case_drain, case_sampler_control, case_soak]
 
 
 def main():

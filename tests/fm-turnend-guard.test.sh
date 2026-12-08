@@ -15,6 +15,8 @@ set -u
 
 # shellcheck source=/dev/null
 . "$ROOT/bin/fm-supervision-lib.sh"
+# shellcheck source=tests/fm-timing-invariant-helpers.sh
+. "$(dirname "${BASH_SOURCE[0]}")/fm-timing-invariant-helpers.sh"
 # sup_verdict <state> [watch-path]: the boundary verdict, printed "live reason beacon".
 sup_verdict() { FM_STATE_OVERRIDE=$1 bash -c '. "$1/bin/fm-wake-lib.sh"; . "$1/bin/fm-supervision-lib.sh"; . "$1/bin/fm-supervision-liveness-lib.sh"
   fm_supervision_liveness "$2" 300 "$3"; printf "%s %s %s" "$FM_SUP_LIVE" "$FM_SUP_REASON" "$FM_SUP_BEACON_DESC"' _ "$ROOT" "$1" "${2:-}"; }
@@ -568,11 +570,12 @@ test_hook_silent_with_live_lock_and_fresh_beacon() {
     exec 4<>"$1"
     printf "ready\n" >&3
     exec 3>&-
-    IFS= read -r -t 60 -u 4 _
+    IFS= read -r -t 60 -u 4 _  # fixed-wait: pacing - the holder leak cap; the test releases it, so nothing here decides pass/fail
   ' _ "$hold" &
   pid=$!
   signal=''
-  if ! IFS= read -r -t 10 -u 3 signal || [ "$signal" != ready ]; then
+  until IFS= read -r -t 1 -u 3 signal; do kill -0 "$pid" 2>/dev/null || break; done  # fixed-wait: pacing - a one-second read slice repeated while the holder lives; not a deadline
+  if [ "$signal" != ready ]; then
     printf 'live watcher holder readiness failed: pid=%s ready=%s hold=%s\n' "$pid" "$ready" "$hold" >&2
     kill "$pid" 2>/dev/null || true
     wait "$pid" 2>/dev/null || true
@@ -979,14 +982,15 @@ test_hook_silent_without_stdin() {
 }
 
 test_hook_runs_fast() {
-  local dir start elapsed_s
+  local dir home
   dir=$(make_primary_dir "$TMP_ROOT/hook-timing")
+  home=$(cd "$dir" && pwd)
   : > "$dir/state/task1.meta"
-  start=$SECONDS
-  run_hook "$dir" false >/dev/null
-  elapsed_s=$((SECONDS - start))
-  [ "$elapsed_s" -lt 3 ] || fail "hook took ${elapsed_s}s, expected well under a second (generous 3s CI margin)"
-  pass "fm-turnend-guard: runs well under the generous timing margin (${elapsed_s}s)"
+  fm_assert_stubbed_hook "$dir" "$home" "$TMP_ROOT/hook-timing" false 2 sleep tmux herdr gh gh-axi curl ssh no-mistakes
+  assert_contains "$FM_HOOK_OUT" "$REQUIRED_REASON" "unhealthy default hook path lost its required block reason"
+  fm_assert_stubbed_hook "$dir" "$home" "$TMP_ROOT/hook-timing-fast" true 0 sleep git ps tmux herdr gh gh-axi curl ssh no-mistakes
+  [ -z "$FM_HOOK_OUT" ] || fail "stop_hook_active fast path produced unexpected output: $FM_HOOK_OUT"
+  pass "fm-turnend-guard: blocks without sleep or slow fleet probes, and stop_hook_active exits before git/ps probes"
 }
 
 test_grok_adapter_forces_one_resume_when_unhealthy() {

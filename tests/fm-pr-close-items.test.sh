@@ -11,6 +11,7 @@
 
 # shellcheck source=tests/fm-pr-merge-helpers.sh
 . "$(dirname "${BASH_SOURCE[0]}")/fm-pr-merge-helpers.sh"
+unset FM_TASKS_AXI_BIN
 
 REPO_URL=https://github.com/example/repo/pull
 WRAPPER_SH="$ROOT/bin/fm-tasks-axi.sh"

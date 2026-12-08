@@ -385,7 +385,7 @@ test_bundle_sweep_keeps_anchored_and_landed_prior_ignored_files() {
       git -C "$prior" add prior.txt
       git -C "$prior" commit -qm 'anchored prior work outside the bundle'
       head=$(git -C "$prior" rev-parse HEAD)
-      git -C "$case_dir/project" update-ref "refs/fm/anchor/task-x1-$head" "$head"
+      git -C "$case_dir/project" update-ref "refs/fm/custody/task-x1/$head" "$head"
     fi
     printf 'prior_worktree=%s\n' "$prior" >> "$case_dir/state/task-x1.meta"
     if [ "$bytes" = unique ]; then
@@ -425,7 +425,7 @@ test_bundle_removed_copy_sweep_refuses_before_retire() {
     git -C "$prior" add prior.txt
     git -C "$prior" commit -qm 'anchored prior work outside the bundle'
     head=$(git -C "$prior" rev-parse HEAD)
-    git -C "$case_dir/project" update-ref "refs/fm/anchor/task-x1-$head" "$head"
+    git -C "$case_dir/project" update-ref "refs/fm/custody/task-x1/$head" "$head"
     printf 'prior_worktree=%s\n' "$prior" >> "$case_dir/state/task-x1.meta"
     if [ "$bytes" = unique ]; then
       printf 'unique-anchored.dat\n' >> "$(git -C "$prior" rev-parse --path-format=absolute --git-path info/exclude)"
@@ -474,7 +474,7 @@ test_foreign_bundle_sweep_keeps_anchored_prior_ignored_files() {
     git -C "$prior" add prior.txt
     git -C "$prior" commit -qm 'anchored prior outside foreign bundle'
     head=$(git -C "$prior" rev-parse HEAD)
-    git -C "$case_dir/project" update-ref "refs/fm/anchor/task-x1-$head" "$head"
+    git -C "$case_dir/project" update-ref "refs/fm/custody/task-x1/$head" "$head"
     if [ "$bytes" = unique ]; then
       printf 'unique-anchored.dat\n' >> "$(git -C "$prior" rev-parse --path-format=absolute --git-path info/exclude)"
       printf 'only copy\n' > "$prior/unique-anchored.dat"

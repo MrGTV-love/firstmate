@@ -839,10 +839,7 @@ test_concurrent_pool_slot_claim_publishes_one_owner() {
     fm_lock_release "$lock"
   ' _ "$ROOT" "$dir/proj" "$dir/lock-holder" &
   holder=$!
-  while [ ! -s "$dir/lock-holder.held" ] && kill -0 "$holder" 2>/dev/null && [ "$i" -lt 1000 ]; do
-    sleep 0.01
-    i=$((i + 1))
-  done
+  fm_test_wait_until --while-alive "$holder" -- test -s "$dir/lock-holder.held" || true
   [ -s "$dir/lock-holder.held" ] || fail "the lock holder never took the shared project lock"
   out=$(run_spawn "$dir" "$id" --relaunch --worktree "$dir/th/1/dest"); rc=$?
   : > "$dir/lock-holder.release"
@@ -857,10 +854,7 @@ test_concurrent_pool_slot_claim_publishes_one_owner() {
   run_spawn "$dir" "$id" --relaunch --worktree "$dir/th/1/dest" > "$dir/first.out" 2>&1 &
   # shellcheck disable=SC2031 # The parent just launched this child; $! is not inherited.
   first_pid=$!
-  while [ ! -f "$dir/fake/relocation-cd-held" ] && kill -0 "$first_pid" 2>/dev/null && [ "$i" -lt 1000 ]; do
-    sleep 0.01
-    i=$((i + 1))
-  done
+  fm_test_wait_until --while-alive "$first_pid" -- test -f "$dir/fake/relocation-cd-held" || true
   if [ ! -f "$dir/fake/relocation-cd-held" ]; then
     : > "$dir/fake/relocation-cd-release"
     wait "$first_pid" || true
@@ -1179,10 +1173,7 @@ test_herdr_recovery_refuses_an_unproven_server_stop() {
 s = socket.socket(socket.AF_UNIX); s.bind(sys.argv[1]); s.listen(8); time.sleep(120)' \
           "$(cat "$dir/fake/herdr-socket-path")" &
         listener=$!
-        for _ in $(seq 1 100); do
-          [ ! -S "$(cat "$dir/fake/herdr-socket-path")" ] || break
-          /bin/sleep 0.05
-        done
+        fm_test_wait_until --while-alive "$listener" -- test -S "$(cat "$dir/fake/herdr-socket-path")" || true
       fi
       rc=0
       if [ "$entry" = exit ]; then
@@ -1477,13 +1468,12 @@ SH
     "automatic replacement did not inherit the recovery-only instruction contract"
   assert_grep 'not resuming implementation' "$dir/home/data/$id/launch-brief.md" \
     "automatic replacement instructions incorrectly authorize implementation"
-  awk -v cue='use the existing Intent-to-test alignment criteria in the shared review rubric below during implementation and verification' '
+  awk '
     /^# Current worker role contract$/ { role = NR }
-    index($0, cue) { cues++; routed = NR }
     /^# Current reconciliation-only recovery contract$/ { recovery = NR }
-    END { exit !(role > 0 && cues == 1 && role < routed && routed < recovery) }
+    END { exit !(role > 0 && role < recovery) }
   ' "$dir/home/data/$id/launch-brief.md" \
-    || fail 'existing-criteria routing did not precede the stricter reconciliation-only recovery contract'
+    || fail 'the worker role contract did not precede the stricter reconciliation-only recovery contract'
   if [ "${FM_TEST_EVIDENCE:-0}" = 1 ]; then
     printf '# evidence begin: reconciliation-only replacement launch brief\n'
     cat "$dir/home/data/$id/launch-brief.md"
@@ -2010,6 +2000,15 @@ test_away_branch_replacement_uses_relaunch_not_fresh_dispatch_admission() {
   pass "away branch replacement applies ordinary/recovery replacement admission without fresh queued-only dispatch"
 }
 
+test_relaunch_refuses_a_pin_outside_its_task_directory() {
+  local dir out rc; dir=$(new_case pin-outside rl91pin); add_ship_task "$dir" rl91pin claude
+  printf 'contract=%s@0\n' "$dir/outside.md" >> "$dir/home/state/rl91pin.meta"
+  out=$(run_control "$dir" rl91pin relaunch --note "pin check"); rc=$?; expect_code 1 "$rc" "a pin outside the task directory must refuse: $out"
+  assert_contains "$out" 'outside its task directory' "the refusal did not name the pin location: $out"
+  [ "$(cat "$dir/fake/command")" = claude ] || fail "the refusal stopped the running agent"
+  pass "fm-control relaunch: a pin outside the task directory refuses before stopping the worker"
+}
+
 control_relaunch_test_cases=()
 if fm_tasks_axi_compatible; then
   control_relaunch_test_cases+=(
@@ -2063,6 +2062,7 @@ control_relaunch_test_cases+=(
   test_herdr_reclaim_of_a_secondmate_names_its_own_owner
   test_herdr_rebind_failure_from_a_plain_shell_names_the_real_cause
   test_recovery_fixture_claims_only_owned_temp_directories
+  test_relaunch_refuses_a_pin_outside_its_task_directory
 )
 
 control_relaunch_run "$@"

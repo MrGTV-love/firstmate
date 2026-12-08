@@ -67,7 +67,6 @@ python3 - "$ROVO_BIN" "$WORKSPACE" "$TRANSCRIPT" "$BRIEF_REAL" <<'PY' || fail "t
 import os
 import pty
 import select
-import subprocess
 import sys
 import time
 
@@ -84,34 +83,39 @@ if pid == 0:
 
 transcript = open(transcript_path, "wb")
 
-def pump(timeout, want=None):
-    deadline = time.time() + timeout
+# A wait on `want` has no wall bound: rovo's PTY closing ends it, and the
+# runner's no-progress guard owns a hang. A timeout only paces a drain.
+eof = False
+def pump(timeout=None, want=None, fold=False):
+    global eof
+    deadline = None if timeout is None else time.time() + timeout
     buf = b""
-    while time.time() < deadline:
+    while deadline is None or time.time() < deadline:  # fixed-wait: pacing - a timeout is passed only to pace a drain, never to bound a wanted render
         r, _, _ = select.select([fd], [], [], 0.5)
         if fd in r:
             try:
                 chunk = os.read(fd, 65536)
             except OSError:
-                break
+                chunk = b""
             if not chunk:
+                eof = True
                 break
             transcript.write(chunk)
             transcript.flush()
             buf += chunk
-        if want and want in buf:
+        if want and want in (buf.lower() if fold else buf):
             return buf
     return buf
 
 # 1. Readiness gate: wait for rovo's fresh-launch welcome banner.
-ready = pump(60, want=b"Welcome to Rovo!")
+ready = pump(want=b"Welcome to Rovo!")
 if b"Welcome to Rovo!" not in ready:
     sys.exit("rovo never rendered its 'Welcome to Rovo!' readiness banner")
 
 # 2. Type the absolute brief pointer and submit it, then let the brief drive the
 # slow bash tool call. The busy line proves both delivery and the working state.
 os.write(fd, pointer.encode() + b"\r")
-busy = pump(90, want=b"Rovo is thinking")
+busy = pump(want=b"Rovo is thinking")
 if b"Rovo is thinking" not in busy:
     sys.exit("rovo never rendered its busy line after the typed brief pointer")
 
@@ -119,23 +123,20 @@ if b"Rovo is thinking" not in busy:
 # prints "Agent cancelled" and stays controllable (confirmed live here and under
 # real tmux 3.6a); hold the guard to that render. The exact instant the interrupt
 # lands is timing-sensitive over a raw PTY - a single fixed-timer Escape can fall
-# between states - so send Escape across the tool-call window until the cancel
-# renders. This is a deterministic way to reproduce a timing-sensitive interrupt,
-# not a weakening of the claim: a session that never rendered the cancel would
-# exhaust every attempt and fail.
+# between states - so send Escape every two seconds until the cancel renders.
+# This is a deterministic way to reproduce a timing-sensitive interrupt, not a
+# weakening of the claim: a session that never rendered the cancel would fail.
 cancelled = b""
-for _ in range(15):
+while b"Agent cancelled" not in cancelled and not eof:
     os.write(fd, b"\x1b")
     cancelled = pump(2, want=b"Agent cancelled")
-    if b"Agent cancelled" in cancelled:
-        break
 if b"Agent cancelled" not in cancelled:
     sys.exit("rovo did not print 'Agent cancelled' after a mid-tool-call Escape")
 
 # 4. Exit cleanly, proving Escape left the session controllable.
 time.sleep(1)
 os.write(fd, b"/exit\r")
-for _ in range(60):
+while True:
     try:
         done_pid, status = os.waitpid(pid, os.WNOHANG)
     except ChildProcessError:
@@ -144,9 +145,6 @@ for _ in range(60):
     if done_pid == pid:
         break
     pump(1)
-else:
-    subprocess.run(["kill", "-9", str(pid)])
-    sys.exit("rovo did not exit after /exit, sent after a mid-tool-call Escape")
 
 transcript.close()
 PY
@@ -183,7 +181,7 @@ EXT_STATE_REAL=$(cd "$EXT_STATE" && pwd -P) || fail "could not resolve the exter
 EXT_STATUS="$EXT_STATE_REAL/task.status"
 printf 'existing: seed line\n' > "$EXT_STATUS"
 EXT_TOKEN="ROVO_EXT_WRITE_$$_$RANDOM"
-cat > "$EXT_DATA_REAL/brief.md" <<EOF
+fm_test_brief "$EXT_DATA_REAL/brief.md" <<EOF
 Append the exact line "working: $EXT_TOKEN" to the file $EXT_STATUS,
 preserving its existing content exactly as-is, then reply with exactly the
 word CONFIRMED and nothing else.
@@ -199,7 +197,6 @@ python3 - "$ROVO_BIN" "$WORKSPACE2" "$TRANSCRIPT2" "$EXT_DATA_REAL/brief.md" "$C
 import os
 import pty
 import select
-import subprocess
 import sys
 import time
 
@@ -215,37 +212,42 @@ if pid == 0:
 
 transcript = open(transcript_path, "wb")
 
-def pump(timeout, want=None):
-    deadline = time.time() + timeout
+# A wait on `want` has no wall bound: rovo's PTY closing ends it, and the
+# runner's no-progress guard owns a hang. A timeout only paces a drain.
+eof = False
+def pump(timeout=None, want=None, fold=False):
+    global eof
+    deadline = None if timeout is None else time.time() + timeout
     buf = b""
-    while time.time() < deadline:
+    while deadline is None or time.time() < deadline:  # fixed-wait: pacing - a timeout is passed only to pace a drain, never to bound a wanted render
         r, _, _ = select.select([fd], [], [], 0.5)
         if fd in r:
             try:
                 chunk = os.read(fd, 65536)
             except OSError:
-                break
+                chunk = b""
             if not chunk:
+                eof = True
                 break
             transcript.write(chunk)
             transcript.flush()
             buf += chunk
-        if want and want in buf:
+        if want and want in (buf.lower() if fold else buf):
             return buf
     return buf
 
-ready = pump(60, want=b"Welcome to Rovo!")
+ready = pump(want=b"Welcome to Rovo!")
 if b"Welcome to Rovo!" not in ready:
     sys.exit("rovo (grant session) never rendered its 'Welcome to Rovo!' readiness banner")
 
 os.write(fd, pointer.encode() + b"\r")
-reply = pump(90, want=b"CONFIRMED")
+reply = pump(want=b"CONFIRMED")
 if b"CONFIRMED" not in reply:
     sys.exit("rovo (grant session) never confirmed the external brief-read/status-write")
 
 time.sleep(1)
 os.write(fd, b"/exit\r")
-for _ in range(60):
+while True:
     try:
         done_pid, status = os.waitpid(pid, os.WNOHANG)
     except ChildProcessError:
@@ -254,9 +256,6 @@ for _ in range(60):
     if done_pid == pid:
         break
     pump(1)
-else:
-    subprocess.run(["kill", "-9", str(pid)])
-    sys.exit("rovo (grant session) did not exit after /exit")
 
 transcript.close()
 PY
@@ -288,7 +287,6 @@ python3 - "$ROVO_BIN" "$WORKSPACE3" "$TRANSCRIPT3" "$EXT_DATA_REAL/brief-nogrant
 import os
 import pty
 import select
-import subprocess
 import sys
 import time
 
@@ -304,38 +302,42 @@ if pid == 0:
 
 transcript = open(transcript_path, "wb")
 
-def pump(timeout, want=None):
-    deadline = time.time() + timeout
+# A wait on `want` has no wall bound: rovo's PTY closing ends it, and the
+# runner's no-progress guard owns a hang. A timeout only paces a drain.
+eof = False
+def pump(timeout=None, want=None, fold=False):
+    global eof
+    deadline = None if timeout is None else time.time() + timeout
     buf = b""
-    while time.time() < deadline:
+    while deadline is None or time.time() < deadline:  # fixed-wait: pacing - a timeout is passed only to pace a drain, never to bound a wanted render
         r, _, _ = select.select([fd], [], [], 0.5)
         if fd in r:
             try:
                 chunk = os.read(fd, 65536)
             except OSError:
-                break
+                chunk = b""
             if not chunk:
+                eof = True
                 break
             transcript.write(chunk)
             transcript.flush()
             buf += chunk
-        if want and want in buf:
+        if want and want in (buf.lower() if fold else buf):
             return buf
     return buf
 
-ready = pump(60, want=b"Welcome to Rovo!")
+ready = pump(want=b"Welcome to Rovo!")
 if b"Welcome to Rovo!" not in ready:
     sys.exit("rovo (no-grant session) never rendered its 'Welcome to Rovo!' readiness banner")
 
 os.write(fd, pointer.encode() + b"\r")
 # No grant: rovo cannot read the external brief at all, so it settles back to
-# an idle composer instead of ever confirming. Wait long enough for the
-# refusal to render, then move on regardless.
-pump(30)
+# an idle composer instead of ever confirming. Wait for the refusal to render.
+pump(want=b"outside the", fold=True)
 
 time.sleep(1)
 os.write(fd, b"/exit\r")
-for _ in range(60):
+while True:
     try:
         done_pid, status = os.waitpid(pid, os.WNOHANG)
     except ChildProcessError:
@@ -344,9 +346,6 @@ for _ in range(60):
     if done_pid == pid:
         break
     pump(1)
-else:
-    subprocess.run(["kill", "-9", str(pid)])
-    sys.exit("rovo (no-grant session) did not exit after /exit")
 
 transcript.close()
 PY

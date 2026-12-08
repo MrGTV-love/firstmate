@@ -34,6 +34,14 @@ stop_owned_children() {
   done
   return 1
 }
+# Wait predicates for fm_test_wait_until. pid_gone PID: PID no longer runs.
+pid_gone() { ! kill -0 "$1" 2>/dev/null; }
+# holds_lease PIDFILE LEASE: the get recorded its pid and holds its lease.
+holds_lease() { [ -s "$1" ] && [ -e "$2" ]; }
+# lease_released LEASE PID: the lease is gone and its get no longer runs.
+lease_released() { [ ! -e "$1" ] && ! kill -0 "$2" 2>/dev/null; }
+# pane_shows TARGET TEXT: the tmux pane TARGET shows TEXT.
+pane_shows() { "$REAL_TMUX" capture-pane -p -t "$1" | grep -q "$2"; }
 cleanup_acquisition() {
   local rc=$?
   local pid alive gate lab_server
@@ -45,7 +53,7 @@ cleanup_acquisition() {
     [ -z "$pid" ] || kill "$pid" 2>/dev/null || true
   done
   if [ -n "$A_SPAWN_PID$B_SPAWN_PID" ]; then
-    for _ in $(seq 1 100); do
+    for _ in $(seq 1 100); do  # fixed-wait: pacing - a grace before SIGKILL in cleanup; it decides no pass or fail
       alive=0
       for pid in "$A_SPAWN_PID" "$B_SPAWN_PID"; do
         [ -z "$pid" ] || ! kill -0 "$pid" 2>/dev/null || alive=1
@@ -63,17 +71,13 @@ cleanup_acquisition() {
     lab_server=$(TMUX_TMPDIR="$LAB_TMUX_DIR" "$REAL_TMUX" display-message -p '#{pid}' 2>/dev/null) || lab_server=
     TMUX_TMPDIR="$LAB_TMUX_DIR" "$REAL_TMUX" kill-server 2>/dev/null || true
     # The sweep reaches a pane's program only once the server is gone. A server
-    # that outlives this wait makes teardown refuse, so it cannot pass unseen.
-    for _ in $(seq 1 500); do
-      [ -n "$lab_server" ] || break
-      kill -0 "$lab_server" 2>/dev/null || break
-      /bin/sleep 0.02
-    done
+    # that never exits makes teardown refuse, so it cannot pass unseen.
+    [ -z "$lab_server" ] || fm_test_wait_until --while-alive "$lab_server" -- pid_gone "$lab_server" || rc=1
     stop_owned_children || rc=1
     "$LAB_HOME_HELPER" teardown "$FM_HOME" || rc=1
   fi
   if [ -n "$HERDR_LAB_SESSION" ]; then
-    "$HERDR_LAB_HELPER" teardown "$HERDR_LAB_SESSION" || rc=1
+    FM_HERDR_BIN="${FM_GET_REAL_HERDR:-${FM_HERDR_BIN:-}}" "$HERDR_LAB_HELPER" teardown "$HERDR_LAB_SESSION" || rc=1
   fi
   fm_test_cleanup
   exit "$rc"
@@ -104,48 +108,32 @@ mkdir -p "$TMP_ROOT/treehouse-pool"
 cat > "$FAKEBIN/treehouse" <<SH
 #!/usr/bin/env bash
 [ "\${1:-}" != pool-dir ] || { printf '%s\n' '$TMP_ROOT/treehouse-pool'; exit 0; }
-[ "\${1:-}" = get ] || exit 0
-. '$TMP_ROOT/get-config'
-if [ "\$MODE" = passover ] && [ ! -e "\$FIRSTPID" ]; then
-  # The first get of a pass-over case enters copy A and opens its subshell there, staying its parent, as the real get does.
-  printf '%s\n' "\$\$" > "\$FIRSTPID"
-  cd "\$PASSED" || exit 1
-  HISTFILE='$TMP_ROOT/get-history' /bin/bash --noprofile --norc -c 'printf "%s\n" "\$\$" > "\$1"; exec /bin/bash --noprofile --norc -i' _ "\$ASHELL"
+if [ "\${1:-}" = return ]; then
+  . '$TMP_ROOT/get-config'
+  rm -f "\$LEASE"
   exit 0
 fi
-[ "\$MODE" != passover ] || MODE=slow
-trap 'rm -f "\$LEASE"; exit 0' HUP INT TERM
-# A get that ignores an interrupt stands in for one that no interrupt can prove cancelled.
-[ "\${IGNORE_INT:-0}" != 1 ] || trap '' INT
-trap 'rm -f "\$LEASE"' EXIT
+[ "\${1:-}" = get ] || exit 0
+shift
+for a in "\$@"; do
+  case "\$a" in
+    --help|-h)
+      printf 'Usage:\n  treehouse get [flags]\nFlags:\n  --lease\n  --lease-holder string\n'
+      exit 0
+      ;;
+  esac
+done
+. '$TMP_ROOT/get-config'
 printf '%s\n' "\$\$" > "\$PIDFILE"
-touch "\$LEASE"
-if [ "\$MODE" = slow ]; then
-  while [ ! -e "\$ALLOW" ]; do /bin/sleep 0.02; done
-fi
-if [ "\$MODE" = late ] || [ "\$MODE" = laterexit ]; then
-  # Take longer than the old 60-poll window: wait for 75 one-second polls.
-  while [ "\$(wc -l < "\$TICKS")" -lt 75 ]; do /bin/sleep 0.02; done
-  # Reach the worktree while the poll that follows is still reading the pane's foreground.
-  [ "\$MODE" != late ] || /bin/sleep 0.6
-fi
-if [ "\$MODE" = earlyexit ]; then
-  while [ "\$(wc -l < "\$TICKS" 2>/dev/null || echo 0)" -lt 1 ]; do /bin/sleep 0.02; done
-fi
-if [ "\$MODE" = exits ] || [ "\$MODE" = laterexit ] || [ "\$MODE" = earlyexit ]; then
+if [ "\$MODE" = exits ]; then
   rm -f "\$LEASE"
   echo 'treehouse: simulated failure' >&2
   exit 1
 fi
-cd "\$DEST" || exit 1
+[ "\$MODE" = spawning ] || touch "\$LEASE"
 touch "\$ARRIVED"
-if [ "\$MODE" = busy ]; then
-  # Hold the pane in a foreground program that never reads a typed line. It is one long-lived process: a short-lived
-  # child in the copy can exit while the idle proof reads it, and a process the proof cannot read is never excused.
-  python3 -c 'import os, sys, time
-while not os.path.exists(sys.argv[1]): time.sleep(0.02)' "\$ALLOW"
-fi
-HISTFILE='$TMP_ROOT/get-history' /bin/bash --noprofile --norc -i
+printf '%s\n' "\$DEST"
+exit 0
 SH
 chmod +x "$FAKEBIN/treehouse"
 # The real `treehouse` is a native program, so the kernel names its process `treehouse` and the slot rules can tell a
@@ -160,6 +148,7 @@ cat > "$FAKEBIN/treehouse" <<SH
 exec -a treehouse '$FAKEBIN/real/treehouse' -c "\$(cat '$FAKEBIN/treehouse.body')" treehouse "\$@"
 SH
 chmod +x "$FAKEBIN/treehouse"
+unset FM_TREEHOUSE_BIN
 fm_test_fake_no_mistakes "$FAKEBIN"
 fm_test_fake_gh "$FAKEBIN"
 fm_test_fake_gh_axi "$FAKEBIN"
@@ -210,6 +199,8 @@ exec '$REAL_TMUX' "\$@"
 SH
   chmod +x "$FAKEBIN/tmux"
 else
+  FM_GET_REAL_HERDR=$(fm_test_herdr_bin) || fail "herdr not found"
+  export FM_GET_REAL_HERDR
   HERDR_LAB_SESSION=$("$HERDR_LAB_HELPER" name fm-spawn-isolation-timeout-leaks-pool-slot) || fail "cannot name Herdr lab"
   "$HERDR_LAB_HELPER" provision "$HERDR_LAB_SESSION" || fail "cannot provision Herdr lab"
   ws=$("$HERDR_LAB_HELPER" run "$HERDR_LAB_SESSION" workspace create --label sentinel | jq -er '.result.workspace.workspace_id') || fail 'cannot create sentinel workspace'
@@ -242,9 +233,10 @@ for ((i=0; i<${#args[@]}; i++)); do
     args[i]="export PATH='$FM_GET_FAKEBIN':\$PATH; treehouse get"
   fi
 done
-PATH="$FM_GET_REAL_PATH" exec "$FM_GET_LAB_HELPER" run "$FM_GET_LAB_SESSION" "${args[@]}"
+FM_HERDR_BIN="$FM_GET_REAL_HERDR" PATH="$FM_GET_REAL_PATH" exec "$FM_GET_LAB_HELPER" run "$FM_GET_LAB_SESSION" "${args[@]}"
 SH
   chmod +x "$FAKEBIN/herdr"
+  export FM_HERDR_BIN="$FAKEBIN/herdr"
 fi
 load_acquisition_herdr() {
   # The adapter is not followed from this test; bin/backends/herdr.sh is still linted as its own root.

@@ -551,7 +551,7 @@ backlog_json() (  # [<backlog-path>] - defaults to this home's $BACKLOG
     def metadata($rest; $key):
       cap($rest; ".*(?:\\(|,[[:space:]]*)" + $key + ":[[:space:]]*(?<v>[^,)]*)");
     # LOAD-BEARING, do not remove as a duplicate definition of the kind field.
-    # tasks-axi 0.2.5 omits the (kind: ...) metadata when a title starts with
+    # tasks-axi omits the (kind: ...) metadata when a title starts with
     # uppercase SCOUT or SHIP at a JavaScript word boundary (ASCII letters,
     # digits, and underscore are word characters), so those rows carry no
     # explicit kind to read. Without this fallback a scout whose title starts

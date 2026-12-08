@@ -95,6 +95,8 @@ SH
 test_host_slots_bound_concurrent_runs() {
   local tmp peak lone baseline
   tmp=$(fm_lint_slot_fixture fm-lint-slots)
+  # The fixture runs in a command substitution; register its stub in this shell.
+  fm_lint_register_fake shellcheck "$tmp/bin/shellcheck"
   # One run keeps its two workers: the host-wide bound never throttles a lone run.
   lone=$(FM_LINT_SLOT_DIR="$tmp/slots" FM_LINT_HOST_SLOTS=3 \
     fm_lint_concurrent_runs 1 "$tmp" "$tmp/bin" 2)
@@ -114,6 +116,8 @@ test_host_slots_bound_concurrent_runs() {
 test_oversubscribed_runs_share_the_cap_and_all_finish() {
   local tmp peak
   tmp=$(fm_lint_slot_fixture fm-lint-slots-oversubscribed)
+  # The fixture runs in a command substitution; register its stub in this shell.
+  fm_lint_register_fake shellcheck "$tmp/bin/shellcheck"
   # Four runs of two workers each oversubscribe a one-slot pool: the host bound
   # holds and every queued run still completes (fm_lint_concurrent_runs fails on
   # any run that does not exit 0).
@@ -338,10 +342,6 @@ test_unequal_runs_share_scarce_slots_per_run() {
 use strict;
 use warnings;
 use Fcntl qw(:flock);
-if ((\$ARGV[0] // '') eq '--version') {
-    print "ShellCheck - shell script analysis tool\nversion: 0.12.0\n";
-    exit 0;
-}
 my \$run = \$ARGV[-1] =~ m{/two/} ? 'two' : 'one';
 open(my \$log, '>>', "$tmp/starts") or die "\$!";
 flock(\$log, LOCK_EX) or die "\$!";
@@ -351,6 +351,7 @@ select(undef, undef, undef, 2);
 exit 0;
 PL
   chmod +x "$tmp/bin/shellcheck"
+  fm_lint_register_fake shellcheck "$tmp/bin/shellcheck"
   : > "$tmp/starts"
   # One slot, a two-worker run with backlog, then a one-worker run: per-run
   # service alternates instead of giving the two-worker run two turns per turn.
@@ -685,6 +686,8 @@ PL
 test_slot_pool_can_be_disabled_or_misconfigured() {
   local tmp rc out
   tmp=$(fm_lint_slot_fixture fm-lint-slots-off)
+  # The fixture runs in a command substitution; register its stub in this shell.
+  fm_lint_register_fake shellcheck "$tmp/bin/shellcheck"
   rc=0
   out=$(PATH="$tmp/bin:$PATH" FM_LINT_SLOT_DIR=off "$LINT" "$tmp/a.sh" 2>&1) || rc=$?
   [ "$rc" -eq 0 ] || fail "a run with the slot pool off failed"$'\n'"$out"
@@ -997,9 +1000,10 @@ PL
   pass "queued roots and memory retries record precise analysis durations without EPOCHREALTIME"
 }
 
+lint_pid_gone() { ! kill -0 "$1" 2>/dev/null; }
 test_worker_trees_stop_on_signal() {
   local tmp fakebin fixture jobs telemetry lint_tmp pid_file out_file telemetry_file
-  local parent_pid shellcheck_pid i parent_rc survivor
+  local parent_pid shellcheck_pid parent_rc survivor
   tmp=$(fm_test_tmproot fm-lint-signal)
   mkdir -p "$tmp"
   fakebin=$(fm_fakebin "$tmp")
@@ -1010,10 +1014,6 @@ printf '%s\n' "${1:-ok}"
 SH
   cat > "$fakebin/shellcheck" <<'SH'
 #!/usr/bin/env bash
-if [ "${1:-}" = "--version" ]; then
-  printf 'ShellCheck - shell script analysis tool\nversion: 0.12.0\n'
-  exit 0
-fi
 printf '%s\n' "$$" > "$FM_TEST_SHELLCHECK_PID"
 trap 'exit 143' HUP INT TERM
 while :; do
@@ -1021,6 +1021,7 @@ while :; do
 done
 SH
   chmod +x "$fakebin/shellcheck"
+  fm_lint_register_fake shellcheck "$fakebin/shellcheck"
 
   for jobs in 1 2; do
     for telemetry in off on; do
@@ -1036,13 +1037,7 @@ SH
         FM_LINT_TELEMETRY="$telemetry_file" FM_TEST_SHELLCHECK_PID="$pid_file" \
         "$LINT" "$fixture" > "$out_file" 2>&1 &
       parent_pid=$!
-      i=0
-      while [ "$i" -lt 500 ] && [ ! -s "$pid_file" ]; do
-        kill -0 "$parent_pid" 2>/dev/null || break
-        sleep 0.01
-        i=$((i + 1))
-      done
-      [ -s "$pid_file" ] || {
+      fm_test_wait_until --while-alive "$parent_pid" --progress-file "$pid_file" -- test -s "$pid_file" || {
         kill -TERM "$parent_pid" 2>/dev/null || true
         wait "$parent_pid" 2>/dev/null || true
         fail "jobs=$jobs telemetry=$telemetry did not start ShellCheck"
@@ -1053,12 +1048,7 @@ SH
       parent_rc=0
       wait "$parent_pid" 2>/dev/null || parent_rc=$?
       survivor=0
-      i=0
-      while [ "$i" -lt 100 ] && kill -0 "$shellcheck_pid" 2>/dev/null; do
-        sleep 0.01
-        i=$((i + 1))
-      done
-      if kill -0 "$shellcheck_pid" 2>/dev/null; then
+      if ! fm_test_wait_until --while-alive "$shellcheck_pid" -- lint_pid_gone "$shellcheck_pid"; then
         survivor=1
         kill -KILL "$shellcheck_pid" 2>/dev/null || true
       fi
@@ -1207,10 +1197,6 @@ test_memory_failure_retries_without_external_sources() {
   printf '#!/usr/bin/env bash\n# shellcheck source=lib.sh\nexit 0\n' > "$fixture"
   cat > "$fakebin/shellcheck" <<'SH'
 #!/usr/bin/env bash
-if [ "${1:-}" = --version ]; then
-  printf 'ShellCheck - shell script analysis tool\nversion: 0.12.0\n'
-  exit 0
-fi
 follow=no
 exclude=none
 while [ "$#" -gt 0 ] && [ "$1" != -- ]; do
@@ -1229,6 +1215,7 @@ fi
 exit 0
 SH
   chmod +x "$fakebin/shellcheck"
+  fm_lint_register_fake shellcheck "$fakebin/shellcheck"
 
   for mode in "${modes[@]}"; do
     : > "$log"
@@ -1269,12 +1256,9 @@ SH
     return
   fi
   local real_shellcheck
-  real_shellcheck=$(command -v shellcheck)
+  real_shellcheck=$(fm_lint_real_tool shellcheck)
   cat > "$fakebin/shellcheck" <<'SH'
 #!/usr/bin/env bash
-if [ "${1:-}" = --version ]; then
-  exec "$FM_REAL_SHELLCHECK" "$@"
-fi
 for arg in "$@"; do
   if [ "$arg" = --external-sources ]; then
     printf 'shellcheck: Heap exhausted;\n' >&2
@@ -1284,6 +1268,7 @@ done
 exec "$FM_REAL_SHELLCHECK" "$@"
 SH
   chmod +x "$fakebin/shellcheck"
+  fm_lint_register_fake shellcheck "$fakebin/shellcheck"
   # shellcheck disable=SC2016 # The fixture intentionally contains an unexpanded parameter.
   printf '#!/usr/bin/env bash\nx=$1\nprintf "%%s\\n" $x\n' > "$fixture"
   rc=0
@@ -1307,10 +1292,6 @@ test_cache_key_wait_preserves_root_retry_budget() {
   fakebin=$(fm_fakebin "$tmp/fake")
   cat > "$fakebin/shellcheck" <<'SH'
 #!/usr/bin/env bash
-if [ "${1:-}" = --version ]; then
-  printf 'ShellCheck - shell script analysis tool\nversion: 0.12.0\n'
-  exit 0
-fi
 [ "${FM_TEST_SEED:-0}" = 1 ] && exit 0
 for arg in "$@"; do
   if [ "$arg" = --external-sources ]; then
@@ -1321,6 +1302,7 @@ done
 exit 0
 SH
   chmod +x "$fakebin/shellcheck"
+  fm_lint_register_fake shellcheck "$fakebin/shellcheck"
   out=$(PATH="$fakebin:$PATH" CI='' GITHUB_ACTIONS='' FM_TEST_SEED=1 \
     FM_LINT_CACHE_DIR="$tmp/cache" "$repo/bin/fm-lint.sh" bin/consumer.sh 2>&1) \
     || fail "key identity warm-up failed: $out"
@@ -1424,10 +1406,6 @@ PL
 fm_lint_write_growing_shellcheck() {  # <fakebin>
   cat > "$1/shellcheck" <<'SH'
 #!/usr/bin/env bash
-if [ "${1:-}" = --version ]; then
-  printf 'ShellCheck - shell script analysis tool\nversion: 0.12.0\n'
-  exit 0
-fi
 follow=no
 for arg in "$@"; do
   [ "$arg" != --external-sources ] || follow=yes
@@ -1445,6 +1423,7 @@ exec perl -e '
   sleep 20;' "$FM_TEST_GROW_STEPS" "${FM_TEST_GROW_HOLD:-0}"
 SH
   chmod +x "$1/shellcheck"
+  fm_lint_register_fake shellcheck "$1/shellcheck"
 }
 
 test_unbounded_root_over_resident_bound_is_ended_and_retried_narrower() {
@@ -1531,7 +1510,7 @@ test_unbounded_root_under_resident_bound_is_untouched() {
 }
 
 test_resident_watch_ends_its_command_when_its_owner_dies() {
-  local tmp owner_pid command_pid i
+  local tmp owner_pid command_pid
   if [ "$(uname)" != Darwin ]; then
     pass "SKIP (the resident-memory watch runs only on macOS): owner-death check"
     return
@@ -1539,18 +1518,14 @@ test_resident_watch_ends_its_command_when_its_owner_dies() {
   tmp=$(fm_test_tmproot fm-lint-rss-owner)
   # The owner is killed outright, so no signal reaches the watch: it must see the
   # lost parent and end the command's own process group.
-  bash -c 'perl "$1" rsswatch 8388608 "$2" -- bash -c "echo \$\$ > \"\$1\"; exec sleep 30" _ "$3" & wait' \
+  bash -c 'perl "$1" rsswatch 8388608 "$2" -- bash -c "echo \$\$ > \"\$1\"; exec sleep 3600" _ "$3" & wait' \
     _ "$ROOT/bin/fm-lint-cache.pl" "$tmp/rss" "$tmp/command.pid" > /dev/null 2>&1 &
   owner_pid=$!
-  i=0
-  while [ "$i" -lt 500 ] && [ ! -s "$tmp/command.pid" ]; do sleep 0.01; i=$((i + 1)); done
-  [ -s "$tmp/command.pid" ] || { kill -KILL "$owner_pid" 2>/dev/null || true; fail "the watched command did not start"; }
+  fm_test_wait_until --while-alive "$owner_pid" --progress-file "$tmp/command.pid" -- test -s "$tmp/command.pid" || { kill -KILL "$owner_pid" 2>/dev/null || true; fail "the watched command did not start"; }
   command_pid=$(cat "$tmp/command.pid")
   kill -KILL "$owner_pid" 2>/dev/null || true
   wait "$owner_pid" 2>/dev/null || true
-  i=0
-  while [ "$i" -lt 300 ] && kill -0 "$command_pid" 2>/dev/null; do sleep 0.01; i=$((i + 1)); done
-  if kill -0 "$command_pid" 2>/dev/null; then
+  if ! fm_test_wait_until --while-alive "$command_pid" -- lint_pid_gone "$command_pid"; then
     kill -KILL "$command_pid" 2>/dev/null || true
     fail "the watched command $command_pid outlived its killed owner"
   fi

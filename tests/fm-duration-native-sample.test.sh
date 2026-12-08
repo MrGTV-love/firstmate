@@ -140,7 +140,7 @@ progress_check() {
   : > "$CALLS"
   rm -f "$TMP_ROOT/progress.record"
   RC=0
-  while [ "$n" -lt "$tries" ] && [ "$RC" = 0 ]; do
+  while [ "$n" -lt "$tries" ] && [ "$RC" = 0 ]; do  # fixed-wait: product-timeout - each try is one product progress-check with its own 2s bound, at least 1s apart, so slowness adds wall time per try rather than failing
     FM_TEST_NATIVE=$mode FM_TEST_PS_CALLS=$CALLS FM_DURATION_FILE=off FM_HOME="$TMP_ROOT/home" \
       python3 -B "$WRAP" "$RUNNER" progress-check "$TMP_ROOT/progress.record" "$pid" 2 \
       > "$TMP_ROOT/out" 2> "$TMP_ROOT/err" || RC=$?
@@ -165,7 +165,7 @@ check() {  # <description> <test...>
 mkdir -p "$TMP_ROOT/home"
 BUSY='import time
 end = time.monotonic() + 7
-while time.monotonic() < end:
+while time.monotonic() < end:  # fixed-wait: pacing - CPU-burn fixture for 7s; it decides nothing
     pass'
 ZOMBIE='import os, time
 if os.fork() == 0:
@@ -271,7 +271,7 @@ kill "$IDLE" 2>/dev/null || true
 wait "$IDLE" 2>/dev/null || true
 python3 -c 'import time
 end = time.monotonic() + 120
-while time.monotonic() < end:
+while time.monotonic() < end:  # fixed-wait: pacing - CPU-burn fixture keeps the busy tree busy; it decides nothing
     pass' &
 SPIN=$!
 progress_check '' "$SPIN" 5

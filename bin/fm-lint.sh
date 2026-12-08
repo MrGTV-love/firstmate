@@ -24,11 +24,11 @@
 # malformed GitHub workflow, including a self-broken ci.yml, fails locally
 # before merge instead of only failing to run as CI.
 #
-# The ShellCheck and actionlint versions are maintained pins, not a freeze.
-# CI and --strict-version refuse a different local ShellCheck; an ordinary local
-# run warns and proceeds so a newer local tool is not a wall. --check-version
-# compares both pins with the latest upstream releases (exit 0 current, 1
-# behind, 2 unknown) so a bump is routine rather than discovered by a failure.
+# ShellCheck and actionlint run only at the versions bin/fm-tools.tsv pins,
+# resolved through bin/fm-tools-lib.sh to a verified per-version binary and
+# installed on first use; neither is looked up on PATH, so every host and branch
+# runs its own registry's build. bin/fm-tool.sh prints a pin (version <id>) and
+# compares the pins with upstream (latest).
 #
 # With no explicit paths, the file set depends on context:
 #   - In CI (GITHUB_ACTIONS=true or CI=true), on the main branch, or when no
@@ -63,6 +63,9 @@
 # backend-purity check. The backend-purity check rejects direct Beads CLI
 # invocations in the core bin/ and bin/backends/ scripts so every configured
 # backlog backend follows the same tasks-axi lifecycle path.
+# Every mode also runs bin/fm-test-fixed-waits.py check, which refuses a fixed
+# wall-clock bound on a positive outcome in a test (every test file by
+# default, only the explicit tests/ paths when paths are given).
 # Successful source-aware checks are shared across worktrees via content hashes
 # of the root, its source closure, the analysis arguments, owner, helper, platform,
 # and ShellCheck binary. Identical concurrent misses share one check through flock.
@@ -198,14 +201,10 @@
 #   fm-lint.sh --partition <1of3|2of3|3of3> lint one canonical CI partition (see fallback above)
 #   fm-lint.sh --changed-base <ref>    lint changed roots and callers against <ref> (even in CI)
 #   fm-lint.sh --telemetry <path> ...  write a quiet metrics snapshot
-#   fm-lint.sh --required-version      print the ShellCheck pin
-#   fm-lint.sh --check-version         report whether the ShellCheck/actionlint pins are current
-#   fm-lint.sh --strict-version        refuse a local ShellCheck that differs from the pin
 #   fm-lint.sh --list-files            print the file set that would be linted
 #   fm-lint.sh --help                  print this usage
 set -u
 
-REQUIRED_SHELLCHECK=0.12.0
 # Cross-file codes that need --external-sources. No-source checks (the
 # memory fallback) cannot judge them.
 LOCAL_NOX_EXCLUDE=SC1091,SC2034,SC2153,SC2329
@@ -213,6 +212,8 @@ SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 SELF="$SELF_DIR/fm-lint.sh"
 ROOT="$(cd "$SELF_DIR/.." && pwd -P)"
 cd "$ROOT" || exit 1
+# shellcheck source=bin/fm-tools-lib.sh
+. "$SELF_DIR/fm-tools-lib.sh"
 
 # The sibling timeout library supplies the shared group-kill watchdog that
 # bounds each root when FM_LINT_REQUIRE_BOUNDS=1 requires it; without the
@@ -621,83 +622,6 @@ if [ "${1:-}" = "--internal-timed" ]; then
   fm_exec_timed "$2" "$3" "${@:4}"
 fi
 
-# --- version currency -------------------------------------------------------
-# The pinned versions are maintained snapshots. --check-version makes an
-# upstream release visible before the pin silently diverges from CI; it uses
-# only the public release API and never needs a local linter installed.
-fm_lint_release_url() {  # <owner/repo>
-  printf 'https://api.github.com/repos/%s/releases/latest' "$1"
-}
-
-fm_lint_latest_tag() {  # <owner/repo>; prints the tag without a leading v, or returns 2
-  local repo=$1 url json tag
-  command -v curl >/dev/null 2>&1 || return 2
-  url=$(fm_lint_release_url "$repo")
-  # measured: value=15 date=2026-10-27 host=Mac-Studio.local margin=36x (three public release API reads, slowest 0.414 s)
-  json=$(curl -fsSL --max-time 15 -H 'Accept: application/vnd.github+json' "$url" 2>/dev/null) || return 2
-  if command -v jq >/dev/null 2>&1; then
-    tag=$(printf '%s' "$json" | jq -r '.tag_name // empty' 2>/dev/null)
-  else
-    tag=$(printf '%s' "$json" | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -1)
-  fi
-  [ -n "$tag" ] || return 2
-  printf '%s\n' "${tag#v}"
-}
-
-fm_lint_check_one() {  # <tool> <owner/repo> <pinned> <bump-hint>; 0 current, 1 behind, 2 unknown
-  local tool=$1 repo=$2 pinned=$3 hint=$4 latest
-  if latest=$(fm_lint_latest_tag "$repo"); then
-    if [ "$latest" = "$pinned" ]; then
-      printf '%s: pinned %s, latest %s (current)\n' "$tool" "$pinned" "$latest"
-      return 0
-    fi
-    printf '%s: pinned %s, latest %s (BEHIND; bump %s)\n' "$tool" "$pinned" "$latest" "$hint"
-    return 1
-  fi
-  printf '%s: pinned %s, latest UNKNOWN (could not read %s)\n' "$tool" "$pinned" "$(fm_lint_release_url "$repo")"
-  return 2
-}
-
-fm_lint_check_versions() {
-  local behind=0 unknown=0 current=0 rc required_actionlint
-  fm_lint_check_one shellcheck koalaman/shellcheck "$REQUIRED_SHELLCHECK" \
-    'REQUIRED_SHELLCHECK in bin/fm-lint.sh and the SHA table in bin/fm-install-shellcheck.sh'
-  rc=$?
-  case "$rc" in
-    0) current=$((current + 1)) ;;
-    1) behind=$((behind + 1)) ;;
-    *) unknown=$((unknown + 1)) ;;
-  esac
-  required_actionlint=$("$SELF_DIR/fm-lint-workflows.sh" --required-version 2>/dev/null) || required_actionlint=
-  if [ -n "$required_actionlint" ]; then
-    fm_lint_check_one actionlint rhysd/actionlint "$required_actionlint" \
-      'REQUIRED_ACTIONLINT in bin/fm-lint-workflows.sh and the SHA table in bin/fm-install-actionlint.sh'
-    rc=$?
-    case "$rc" in
-      0) current=$((current + 1)) ;;
-      1) behind=$((behind + 1)) ;;
-      *) unknown=$((unknown + 1)) ;;
-    esac
-  else
-    printf 'actionlint: pinned UNKNOWN (could not read bin/fm-lint-workflows.sh --required-version)\n'
-    unknown=$((unknown + 1))
-  fi
-  printf 'fm-lint.sh: version check: %s behind, %s unknown, %s current\n' "$behind" "$unknown" "$current" >&2
-  [ "$behind" -eq 0 ] || return 1
-  [ "$unknown" -eq 0 ] || return 2
-  return 0
-}
-
-if [ "${1:-}" = "--required-version" ]; then
-  printf '%s\n' "$REQUIRED_SHELLCHECK"
-  exit 0
-fi
-
-if [ "${1:-}" = "--check-version" ]; then
-  fm_lint_check_versions
-  exit $?
-fi
-
 fm_lint_usage() {
   awk '
     NR == 1 { next }
@@ -713,22 +637,321 @@ fm_lint_run_workflows() {
   "$SELF_DIR/fm-lint-workflows.sh"
 }
 
+# Pinned tool versions live only in bin/fm-tools.tsv. Two repo checks keep it
+# that way. Under bin/ and .github/, file contents (never filenames) are checked
+# for tool-attributed version literals across every registry kind (exact, floor,
+# verified, npm) and two-part/split floors; exact pins also cover comments while
+# floor, verified, and npm rows cover non-comment code. GitHub Action SHA-pin
+# uses: lines, bin/fm-tools.tsv itself, and tests/fixtures/ filenames are
+# excluded, and tests/ (deliberate mismatch fixtures) and docs/ (dated records)
+# are out of scope. Any tracked reference to a retired pin owner the registry
+# lists fails everywhere except historical logs under docs/verification/.
+fm_lint_pin_literals() {
+  [ "$EXPLICIT_PATHS" -eq 0 ] || return 0
+  local findings rc=0 path tools_file
+  tools_file=$(fm_tools_file)
+  findings=$(python3 - "$tools_file" "$ROOT" <<'PY'
+import os
+import re
+import sys
+
+tools_file = sys.argv[1]
+root = sys.argv[2]
+
+VALID_KINDS = {"exact", "floor", "verified", "npm"}
+NON_VERSION_UNITS = re.compile(
+    r"(?:^|_)(?:SLEEP|TIMEOUT|DELAY|INTERVAL|GRACE|GAP|POLL|WAIT|SEC|SECS|MS|"
+    r"RATE|WEIGHT|RATIO|PERCENT|THRESHOLD|LIMIT|BUDGET|SCORE)(?:_|$)",
+    re.I,
+)
+VAR_VERSION_HINT = re.compile(
+    r"(?:^|_)(?:VERSION|VER|MIN|FLOOR|PIN)(?:_|$)",
+    re.I,
+)
+SPLIT_FLOOR_VAR_RE = re.compile(
+    r"(?<![A-Za-z0-9_])([A-Za-z0-9_]+_(?:MIN|VERSION)_(?:MAJOR|MINOR))=['\"]?[0-9]+['\"]?(?![A-Za-z0-9_])"
+)
+ACTION_SHA_PIN_RE = re.compile(r"^\s*-?\s*uses:\s*.*@[0-9a-fA-F]{40}(?:\s|#|$)")
+FIXTURE_PATH_RE = re.compile(r"tests/fixtures/[^\s\"'|;)]+")
+VER3_RE = re.compile(r"(?<![0-9A-Za-z.-])v?[0-9]+\.[0-9]+\.[0-9]+(?![0-9]|\.[0-9])")
+VER2_RE = re.compile(r"(?<![0-9A-Za-z.-])v?[0-9]+\.[0-9]+(?![0-9A-Za-z.-])")
+DIRECT_VAR_ASSIGN_RE = re.compile(r"^[A-Za-z0-9_]*\s*(?::?=|:-)\s*['\"]?(?:\$\{[^}]*:-)?['\"]?$")
+DIRECT_CONNECTOR_RE = re.compile(r"^\s*(?:@|/|:|>=|<=|==|!=|>|<|=|\s)+\s*['\"]?$")
+PHRASE_WORDS_3 = {
+    "version", "ver", "min", "minimum", "floor", "pin", "pins", "pinned",
+    "release", "build", "is", "requires", "required", "older", "than",
+    "below", "least", "newer", "latest", "supported", "verified", "exact",
+    "target", "for", "at", "to", "or", "cli", "binary", "client", "package",
+}
+PHRASE_WORDS_2 = {
+    "version", "ver", "min", "minimum", "floor", "below", "than",
+    "least", "is", "requires", "required", "supported",
+}
+PHRASE_HINT_2 = re.compile(
+    r"\b(?:version|ver|min|minimum|floor|older|below|newer|supported|requires|required)\b",
+    re.I,
+)
+PHRASE_STOP_RE = re.compile(r"(&&|\|\||\||\$\(|\x60|;(?![^\"']*\bminimum\b))")
+PRECEDING_WORD_RE = re.compile(r"([A-Za-z0-9_@-]+)[\s=:'\"<>!(]*$")
+
+
+def strip_inline_comment(line):
+    in_sq = False
+    in_dq = False
+    escaped = False
+    i = 0
+    n = len(line)
+    while i < n:
+        ch = line[i]
+        if escaped:
+            escaped = False
+            i += 1
+            continue
+        if ch == "\\" and not in_sq:
+            escaped = True
+            i += 1
+            continue
+        if ch == "'" and not in_dq:
+            in_sq = not in_sq
+            i += 1
+            continue
+        if ch == '"' and not in_sq:
+            in_dq = not in_dq
+            i += 1
+            continue
+        if not in_sq and not in_dq:
+            if ch == "#" and (i == 0 or line[i - 1].isspace()):
+                return line[:i]
+            if ch == "/" and i + 1 < n and line[i + 1] == "/" and (i == 0 or line[i - 1].isspace()):
+                return line[:i]
+        i += 1
+    return line
+
+
+def load_tools(path):
+    entries = []
+    try:
+        fh = open(path, encoding="utf-8")
+    except OSError:
+        return entries
+    with fh:
+        for raw in fh:
+            line = raw.strip()
+            if not line or line.startswith("#"):
+                continue
+            cols = line.split("\t")
+            if len(cols) < 5 or cols[0] != "tool":
+                continue
+            tool_id, kind, _ver, repo = cols[1], cols[2], cols[3], cols[4]
+            if kind not in VALID_KINDS:
+                continue
+            names = [tool_id]
+            if kind == "npm" and repo and repo != "-":
+                names.append(repo)
+                if repo.startswith("@") and "/" in repo:
+                    unscoped = repo.split("/", 1)[1]
+                    if "-" in unscoped:
+                        names.append(unscoped)
+            if tool_id == "typescript" or repo == "typescript":
+                names.append("tsc")
+            if tool_id in ("pi", "pi-coding-agent") or repo == "@earendil-works/pi-coding-agent":
+                names.append("@earendil-works/pi-coding-agent")
+            seen = set()
+            for name in names:
+                key = name.lower()
+                if key in seen:
+                    continue
+                seen.add(key)
+                pat = re.escape(name).replace(r"\-", "[-_]").replace(r"\_", "[-_]")
+                regex = re.compile(r"(?<![A-Za-z0-9])" + pat + r"(?![A-Za-z0-9])", re.I)
+                entries.append((len(name), tool_id, kind, regex))
+    entries.sort(key=lambda item: -item[0])
+    return entries
+
+
+def mask_fixture_paths(text):
+    return FIXTURE_PATH_RE.sub(lambda m: " " * (m.end() - m.start()), text)
+
+
+def find_tool_matches(text, tool_entries):
+    matches = []
+    for _length, tool_id, kind, regex in tool_entries:
+        for m in regex.finditer(text):
+            matches.append((m.start(), m.end(), tool_id, kind))
+    matches.sort(key=lambda item: (item[0], -(item[1] - item[0])))
+    filtered = []
+    for item in matches:
+        if any(item[0] >= prev[0] and item[1] <= prev[1] for prev in filtered):
+            continue
+        filtered.append(item)
+    return filtered
+
+
+def full_identifier_at(text, start, end):
+    lo = start
+    while lo > 0 and (text[lo - 1].isalnum() or text[lo - 1] == "_"):
+        lo -= 1
+    hi = end
+    while hi < len(text) and (text[hi].isalnum() or text[hi] == "_"):
+        hi += 1
+    return text[lo:hi]
+
+
+def tool_owns_version(text, t_start, t_end, v_start, is_three_part):
+    between = text[t_end:v_start]
+    if DIRECT_VAR_ASSIGN_RE.match(between):
+        if is_three_part:
+            return True
+        var_name = full_identifier_at(text, t_start, t_end)
+        return bool(VAR_VERSION_HINT.search(var_name)) and not bool(NON_VERSION_UNITS.search(var_name))
+    if DIRECT_CONNECTOR_RE.match(between):
+        return True
+    if PHRASE_STOP_RE.search(between):
+        return False
+    m_word = PRECEDING_WORD_RE.search(between)
+    if not m_word:
+        return False
+    prev_word = m_word.group(1).lower()
+    if is_three_part:
+        if prev_word not in PHRASE_WORDS_3:
+            return False
+        return True
+    if prev_word not in PHRASE_WORDS_2:
+        return False
+    if not PHRASE_HINT_2.search(between) or NON_VERSION_UNITS.search(between):
+        return False
+    return True
+
+
+def check_line(raw_line, tool_entries):
+    if ACTION_SHA_PIN_RE.match(raw_line):
+        return False
+    masked_full = mask_fixture_paths(raw_line)
+    is_full_comment = bool(re.match(r"^\s*(?:#|//|\*)", raw_line))
+    code_raw = "" if is_full_comment else strip_inline_comment(raw_line)
+    masked_code = mask_fixture_paths(code_raw)
+
+    # Split major/minor floor variables (e.g. FM_BACKEND_CMUX_MIN_MAJOR=0).
+    for m in SPLIT_FLOOR_VAR_RE.finditer(masked_full):
+        in_code = m.end() <= len(masked_code)
+        var_name = m.group(1)
+        for _length, _tool_id, kind, regex in tool_entries:
+            if kind != "exact" and not in_code:
+                continue
+            if regex.search(var_name):
+                return True
+
+    tool_matches = find_tool_matches(masked_full, tool_entries)
+    if not tool_matches:
+        return False
+
+    candidates = []
+    for m in VER3_RE.finditer(masked_full):
+        candidates.append((m.start(), m.end(), True))
+    for m in VER2_RE.finditer(masked_full):
+        if any(m.start() >= s and m.end() <= e for s, e, _ in candidates):
+            continue
+        candidates.append((m.start(), m.end(), False))
+
+    for v_start, v_end, is_three_part in candidates:
+        in_code = v_end <= len(masked_code)
+        prior = [tm for tm in tool_matches if tm[1] <= v_start]
+        if not prior:
+            continue
+        t_start, t_end, _tool_id, kind = max(prior, key=lambda item: item[1])
+        if kind != "exact" and not in_code:
+            continue
+        if tool_owns_version(masked_full, t_start, t_end, v_start, is_three_part):
+            return True
+    return False
+
+
+tool_entries = load_tools(tools_file)
+if not tool_entries:
+    sys.exit(0)
+
+out = []
+for scan_dir in ("bin", ".github"):
+    base = os.path.join(root, scan_dir)
+    if not os.path.isdir(base):
+        continue
+    for dirpath, dirnames, filenames in os.walk(base):
+        dirnames.sort()
+        for fn in sorted(filenames):
+            full = os.path.join(dirpath, fn)
+            if os.path.islink(full) or not os.path.isfile(full):
+                continue
+            rel = os.path.relpath(full, root).replace(os.sep, "/")
+            if rel == "bin/fm-tools.tsv" or rel.startswith("tests/fixtures/"):
+                continue
+            try:
+                raw_bytes = open(full, "rb").read()
+            except OSError:
+                continue
+            if b"\x00" in raw_bytes:
+                continue
+            text = raw_bytes.decode("utf-8", errors="ignore")
+            for lineno, line in enumerate(text.splitlines(), 1):
+                if check_line(line, tool_entries):
+                    out.append(f"{rel}:{lineno}:{line}")
+
+if out:
+    print("\n".join(out))
+PY
+  ) || true
+  if [ -n "$findings" ]; then
+    printf 'fm-lint.sh: a pinned tool version is written outside bin/fm-tools.tsv; read it with bin/fm-tool.sh version <id> instead:\n%s\n' \
+      "$findings" >&2
+    rc=1
+  fi
+  while IFS= read -r path; do
+    [ -n "$path" ] || continue
+    if [ -n "$(git ls-files --error-unmatch -- "$path" 2>/dev/null)" ]; then
+      printf 'fm-lint.sh: %s was retired and is still tracked in the repository\n' "$path" >&2
+      rc=1
+    fi
+    # Match the file name, so a sibling-relative spelling such as
+    # "$SELF_DIR/<name>" is caught as well as the repository path.
+    # Historical verification logs under docs/verification/ are exempt.
+    findings=$(git grep -nF -e "${path##*/}" -- . ':!bin/fm-tools.tsv' ':!docs/verification/' 2>/dev/null) || true
+    [ -n "$findings" ] || continue
+    printf 'fm-lint.sh: %s was retired; pinned tools resolve through bin/fm-tool.sh path <id>:\n%s\n' \
+      "$path" "$findings" >&2
+    rc=1
+  done <<EOF
+$(fm_tool_retired)
+EOF
+  return "$rc"
+}
+
+# Tests must not fail because healthy code was slow: a fixed wall-clock bound on
+# a positive outcome is refused unless annotated as a negative assertion, the
+# product timeout under test, or pacing. bin/fm-test-fixed-waits.py owns the
+# patterns and annotations. Default lint checks every test file; explicit paths
+# check only the explicit tests/ files.
+fm_lint_run_fixed_waits() {
+  local path
+  local -a targets=()
+  [ -r "$SELF_DIR/fm-test-fixed-waits.py" ] || return 0
+  if [ "$EXPLICIT_PATHS" -eq 1 ]; then
+    for path in "${ROOTS[@]}"; do
+      case "$path" in tests/*|./tests/*|"$ROOT"/tests/*) [ -f "$path" ] && targets+=("$path") ;; esac
+    done
+    [ "${#targets[@]}" -gt 0 ] || return 0
+  fi
+  python3 "$SELF_DIR/fm-test-fixed-waits.py" check ${targets[@]+"${targets[@]}"}
+}
+
 # Backend adapters belong behind tasks-axi. Keep direct Beads CLI invocations
 # out of firstmate's core scripts so every configured backend follows the same
 # lifecycle path. The same pass keeps the supervision grace and the watcher
 # beacon age in their one owner, bin/fm-wake-lib.sh.
 fm_lint_run_backend_purity() {
-  if [ -r "$SELF_DIR/fm-duration.py" ]; then
-    if [ -n "${CHANGED_BASE:-}" ] && [ -n "${merge_base:-}" ]; then
-      python3 "$SELF_DIR/fm-duration.py" check-literals --base "$merge_base" || return $?
-    else
-      python3 "$SELF_DIR/fm-duration.py" check-literals || return $?
-    fi
-  fi
-  local findings path canonical
+  local findings path canonical check_duration=0
   local -a purity_roots audit_command
   purity_roots=()
   if [ "$EXPLICIT_PATHS" -eq 0 ]; then
+    check_duration=1
     purity_roots=(bin/*.sh bin/backends/*.sh)
   else
     for path in "${ROOTS[@]}"; do
@@ -741,10 +964,21 @@ fm_lint_run_backend_purity() {
       ' "$path" 2>/dev/null) || continue
       case "$canonical" in
         "$ROOT"/bin/*.sh|"$ROOT"/bin/backends/*.sh)
+          check_duration=1
           purity_roots+=("$canonical")
+          ;;
+        "$ROOT"/bin/*)
+          check_duration=1
           ;;
       esac
     done
+  fi
+  if [ "$check_duration" -eq 1 ] && [ -r "$SELF_DIR/fm-duration.py" ]; then
+    if [ -n "${CHANGED_BASE:-}" ] && [ -n "${merge_base:-}" ]; then
+      python3 "$SELF_DIR/fm-duration.py" check-literals --base "$merge_base" || return $?
+    else
+      python3 "$SELF_DIR/fm-duration.py" check-literals || return $?
+    fi
   fi
   [ "${#purity_roots[@]}" -gt 0 ] || return 0
   # The audit is one CPU-bound awk process over every script under bin/ (measured 2.9 CPU seconds over 3.3), so it takes a pass too.
@@ -976,7 +1210,6 @@ JOBS=${FM_LINT_JOBS:-2}
 TELEMETRY=${FM_LINT_TELEMETRY:-}
 FAST=0
 ANALYSIS_MODE=full
-STRICT_VERSION=0
 PARTITION=
 PARTITION_REQUESTED=0
 CHANGED_BASE=
@@ -1027,10 +1260,6 @@ while [ "$#" -gt 0 ]; do
     --fast)
       FAST=1
       ANALYSIS_MODE=fast
-      shift
-      ;;
-    --strict-version)
-      STRICT_VERSION=1
       shift
       ;;
     --list-files)
@@ -1136,11 +1365,6 @@ EXPLICIT_PATHS=0
 # for the canonical cold ceiling (including a zero-target changed selection).
 if [ -n "${FM_DURATION_CALIBRATION_FILE:-}" ] && [ "${FM_DURATION_MANAGED_KEY:-}" = "lint.$ANALYSIS_MODE.${PARTITION:-whole}" ]; then
   printf '0\n' > "$FM_DURATION_CALIBRATION_FILE"
-fi
-if [ "$LIST_FILES" -eq 0 ] && ! command -v shellcheck >/dev/null 2>&1; then
-  printf 'fm-lint.sh: ShellCheck not found; install ShellCheck %s with bin/fm-install-shellcheck.sh <destination-directory> and put that directory on PATH.\n' \
-    "$REQUIRED_SHELLCHECK" >&2
-  exit 1
 fi
 if ! PERL_BIN=$(command -v perl); then
   printf 'fm-lint.sh: perl is required for source selection, caching and worker cleanup.\n' >&2
@@ -1299,10 +1523,6 @@ bin/fm-idle-reap-lib.sh	20114
 bin/fm-idle-session-reap.sh	23416
 bin/fm-inactive-reconcile.sh	31391
 bin/fm-inbox.sh	9488
-bin/fm-install-actionlint.sh	167
-bin/fm-install-herdr.sh	166
-bin/fm-install-shellcheck.sh	166
-bin/fm-install-treehouse.sh	166
 bin/fm-jev-guard-hook.sh	116
 bin/fm-kimi-turnend-hook.sh	165
 bin/fm-lab-home.sh	8234
@@ -1581,6 +1801,7 @@ tests/fm-harness-adapter-references.test.sh	668
 tests/fm-harness-liveness-drift-live-e2e.test.sh	868
 tests/fm-harness-precedence.test.sh	1270
 tests/fm-herdr-attached-viewer-live-e2e.test.sh	917
+tests/fm-herdr-ci-lane.test.sh	500
 tests/fm-herdr-lab.test.sh	1418
 tests/fm-herdr-pi-stale-registration-live-e2e.test.sh	869
 tests/fm-herdr-session-cleanup-e2e.test.sh	215
@@ -1853,21 +2074,9 @@ if [ "$LIST_FILES" -eq 1 ]; then
 fi
 
 unset SHELLCHECK_OPTS
-SHELLCHECK_BIN=$(command -v shellcheck)
-resolved=$("$SHELLCHECK_BIN" --version | awk '/^version:/ {print $2; exit}')
-printf 'fm-lint.sh: ShellCheck %s (pinned %s)\n' "$resolved" "$REQUIRED_SHELLCHECK" >&2
-if [ "$STRICT_VERSION" -eq 1 ] || [ "${GITHUB_ACTIONS:-}" = true ] || [ "${CI:-}" = true ]; then
-  export FM_LINT_STRICT_VERSION=1
-fi
-if [ "$resolved" != "$REQUIRED_SHELLCHECK" ]; then
-  if [ "${FM_LINT_STRICT_VERSION:-0}" = 1 ]; then
-    printf 'fm-lint.sh: ShellCheck %s required for CI parity, found %s. Install %s with bin/fm-install-shellcheck.sh <destination-directory>.\n' \
-      "$REQUIRED_SHELLCHECK" "$resolved" "$REQUIRED_SHELLCHECK" >&2
-    exit 1
-  fi
-  printf 'fm-lint.sh: WARNING: ShellCheck %s differs from the CI pin %s; local findings may differ. Install %s with bin/fm-install-shellcheck.sh <destination-directory>, or pass --strict-version to make this an error.\n' \
-    "$resolved" "$REQUIRED_SHELLCHECK" "$REQUIRED_SHELLCHECK" >&2
-fi
+SHELLCHECK_BIN=$(fm_tool_path shellcheck) || exit 1
+resolved=$(fm_tool_path_version "$SHELLCHECK_BIN")
+printf 'fm-lint.sh: ShellCheck %s (%s)\n' "$resolved" "$SHELLCHECK_BIN" >&2
 CACHE_DIR=${FM_LINT_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/firstmate/lint}
 if [ "${GITHUB_ACTIONS:-}" = true ] || [ "${CI:-}" = true ]; then
   if [ "${FM_LINT_ALLOW_CI_CACHE:-0}" != 1 ] || [ -z "${FM_LINT_CACHE_DIR:-}" ]; then
@@ -1884,6 +2093,8 @@ if [ "$CHANGED_MODE" -eq 1 ] && [ "$ROOT_COUNT" -eq 0 ]; then
   printf 'fm-lint.sh: no changed lint targets\n'
   overall_rc=0
   fm_lint_run_backend_purity || overall_rc=$?
+  fm_lint_pin_literals || overall_rc=$?
+  fm_lint_run_fixed_waits || overall_rc=$?
   fm_lint_run_workflows || overall_rc=$?
   exit "$overall_rc"
 fi
@@ -1908,9 +2119,11 @@ ROOT_GRACE=${FM_LINT_ROOT_GRACE:-5}
 # a third of that space, leaving ~8 GiB usable heap per root. With local
 # dataflow, measured macOS arm64 demand (the larger of resident size and
 # footprint) peaks at 7.7 GiB for bin/fm-spawn.sh and stays at or under
-# 6.4 GiB for every other root; the next root to split is bin/fm-spawn.sh. CI runs up to FM_LINT_JOBS=2
-# workers per lint job (with ShellCheck cache opt-in via FM_LINT_ALLOW_CI_CACHE=1):
-# the two heaviest roots together (14.1 GiB) fit the 16 GiB hosted runner. Local lint
+# 6.4 GiB for every other root; the next root to split is bin/fm-spawn.sh.
+# CI's changed-roots job runs FM_LINT_JOBS=1 on its 11 GiB self-hosted places;
+# the partition jobs run FM_LINT_JOBS=2 on the 16 GiB hosted runner (with
+# ShellCheck cache opt-in via FM_LINT_ALLOW_CI_CACHE=1), where the two
+# heaviest roots together (14.1 GiB) fit the 16 GiB runner. Local lint
 # also defaults to two workers; two such caps allow ~16 GiB resident plus host
 # overhead, so use FM_LINT_JOBS=1 on smaller local machines. A root that exceeds
 # its cap fails by name.
@@ -2283,6 +2496,8 @@ fi
 
 purity_rc=0
 fm_lint_run_backend_purity || purity_rc=$?
+fm_lint_pin_literals || purity_rc=$?
+fm_lint_run_fixed_waits || purity_rc=$?
 if [ "$overall_rc" -eq 0 ] && [ "$purity_rc" -ne 0 ]; then
   overall_rc=$purity_rc
 fi

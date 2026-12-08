@@ -782,7 +782,7 @@ fm_test_reap_orphans() {
     # root younger than the floor cannot be removed anyway, and the floor is the
     # longest a dead owner's root waits. The stamp is this shell's own business.
     stamp_mtime=$(stat -c %Y "$stamp" 2>/dev/null || stat -f %m "$stamp" 2>/dev/null) || stamp_mtime=
-    if [ -L "$stamp" ] || [ -z "$stamp_mtime" ] || [ $(( $(date +%s) - stamp_mtime )) -ge "$FM_TEST_ORPHAN_MAX_AGE_SECONDS" ]; then
+    if [ -L "$stamp" ] || [ -z "$stamp_mtime" ] || [ $(( $(date +%s) - stamp_mtime )) -ge "$FM_TEST_ORPHAN_MAX_AGE_SECONDS" ]; then  # fixed-wait: pacing - orphan reap age threshold, not a test outcome
       pattern='fm-*'
       discovered=1
       rm -f "$stamp" 2>/dev/null
@@ -836,7 +836,7 @@ fm_test_reap_orphans() {
       case "$owner_pid" in '' | *[!0-9]*) continue ;; esac
       ! kill -0 "$owner_pid" 2>/dev/null || continue
       mtime=$(stat -c %Y "$entry" 2>/dev/null || stat -f %m "$entry" 2>/dev/null) || continue
-      [ $(( $(date +%s) - mtime )) -ge "$FM_TEST_ORPHAN_MAX_AGE_SECONDS" ] || continue
+      [ $(( $(date +%s) - mtime )) -ge "$FM_TEST_ORPHAN_MAX_AGE_SECONDS" ] || continue  # fixed-wait: pacing - orphan reap age threshold, not a test outcome
       rm -f "$entry"
     done
   fi
@@ -984,7 +984,11 @@ fm_live_gate() {
   fi
 
   for tool in "$@"; do
-    command -v "$tool" >/dev/null 2>&1 && continue
+    case "$tool" in
+      herdr) fm_test_herdr_bin >/dev/null 2>&1 && continue ;;
+      treehouse) fm_test_treehouse_bin >/dev/null 2>&1 && continue ;;
+      *) command -v "$tool" >/dev/null 2>&1 && continue ;;
+    esac
     if [ "$requested" -eq 1 ]; then
       printf 'not ok - %s was requested but %s is not installed\n' "$primary" "$tool" >&2
       exit 1
@@ -1065,6 +1069,27 @@ if [ "\${1:-}" = pool-dir ]; then
     exit 0
   done < <(git worktree list --porcelain 2>/dev/null)
   printf '%s\\n' '$pool'
+elif [ "\${1:-}" = get ]; then
+  for a in "\$@"; do
+    case "\$a" in
+      --help|-h)
+        printf 'Usage:\\n  treehouse get [flags]\\nFlags:\\n  --lease\\n  --lease-holder string\\n'
+        exit 0
+        ;;
+    esac
+  done
+  if [ -n "\${FM_FAKE_PANE_PATH:-}" ]; then
+    printf '%s\\n' "\$FM_FAKE_PANE_PATH"
+  else
+    here=\$(pwd -P 2>/dev/null || pwd)
+    while IFS= read -r line; do
+      case "\$line" in "worktree "*) wt=\${line#worktree } ;; *) continue ;; esac
+      wt_real=\$(CDPATH='' cd -- "\$wt" 2>/dev/null && pwd -P || printf '%s' "\$wt")
+      [ "\$wt_real" != "\$here" ] || continue
+      printf '%s\\n' "\$wt"
+      exit 0
+    done < <(git worktree list --porcelain 2>/dev/null)
+  fi
 fi
 exit 0
 SH
@@ -1078,6 +1103,27 @@ SH
   done
 }
 
+# fm_test_herdr_bin / fm_test_treehouse_bin: resolve the verified binary when
+# FM_HERDR_BIN / FM_TREEHOUSE_BIN is set (requiring it to be executable and
+# never falling back to PATH); otherwise fall back to PATH.
+fm_test_herdr_bin() {
+  if [ -n "${FM_HERDR_BIN:-}" ]; then
+    [ -x "$FM_HERDR_BIN" ] || return 1
+    printf '%s\n' "$FM_HERDR_BIN"
+    return 0
+  fi
+  command -v herdr 2>/dev/null
+}
+
+fm_test_treehouse_bin() {
+  if [ -n "${FM_TREEHOUSE_BIN:-}" ]; then
+    [ -x "$FM_TREEHOUSE_BIN" ] || return 1
+    printf '%s\n' "$FM_TREEHOUSE_BIN"
+    return 0
+  fi
+  command -v treehouse 2>/dev/null
+}
+
 # fm_test_real_treehouse_missing <capability>...: prints what this host lacks for a case that drives the real treehouse
 # with jq and the named capabilities - lease-path (`treehouse lease --path`) and get-lease (`treehouse get --lease`) -
 # as "no jq", "no Treehouse with <flags>", or both joined by "and"; prints nothing when nothing is missing. An unknown
@@ -1085,7 +1131,7 @@ SH
 fm_test_real_treehouse_missing() {
   local th cap flags='' missing=''
   command -v jq >/dev/null 2>&1 || missing='no jq'
-  th=$(command -v treehouse 2>/dev/null || true)
+  th=$(fm_test_treehouse_bin 2>/dev/null || true)
   for cap in "$@"; do
     case "$cap" in
       lease-path) [ -n "$th" ] && "$th" lease --help 2>&1 | grep -Eq -- '--path' && continue; cap='lease --path' ;;
@@ -1280,9 +1326,9 @@ PL
 # once that process is observably gone, so the fake never resumes work while its
 # victim could still be running. Sleeping a fixed interval instead makes the
 # injection a wall-clock bet that a loaded host loses: the fake wakes up and
-# completes the very operation the case needs left unfinished. Exits non-zero
-# with a diagnostic if the target outlives the signal, so a broken injection
-# fails loudly rather than silently changing what the case measures.
+# completes the very operation the case needs left unfinished. It never gives up
+# on a fixed clock: a target that outlives SIGKILL keeps the fake waiting, and
+# the test runner's no-progress guard owns that hang.
 fm_fake_crash_injector() {
   local fakebin=$1
   cat > "$fakebin/fm-crash-inject" <<'SH'
@@ -1296,16 +1342,12 @@ case "$target" in
     ;;
 esac
 kill -KILL "$target" 2>/dev/null || true
-waited=0
-while [ "$waited" -lt 600 ]; do
+while :; do
   case "$(ps -o state= -p "$target" 2>/dev/null | tr -d '[:space:]')" in
     ''|Z*) exit 0 ;;
   esac
-  waited=$((waited + 1))
   sleep 0.05
 done
-echo "fm-crash-inject: pid $target still running 30s after SIGKILL" >&2
-exit 1
 SH
   chmod +x "$fakebin/fm-crash-inject"
 }
@@ -1585,43 +1627,159 @@ fm_git_add_origin() {
   git -C "$repo" remote add origin "file://$remote_abs"
 }
 
-# fm_test_dod_item <id> [<field>=<value>|-<field>]...: one mandatory DoD item
-# line built from `bash bin/fm-dod-lib.sh --shape`, the single owner of the item
-# shape, so a shape edit needs no fixture edit. Every field gets a nonempty
-# value and the authority field its first allowed value; <field>=<value>
-# overrides one field and -<field> omits it. A field outside the shape fails.
-fm_test_dod_item() {
-  local id=$1 shape lead fields authority_field authorities arg name field value line omit
-  local -a names
-  shift
-  shape=$(bash "$ROOT/bin/fm-dod-lib.sh" --shape) || return 1
-  lead=$(printf '%s\n' "$shape" | sed -n 's/^lead=//p')
-  fields=$(printf '%s\n' "$shape" | sed -n 's/^fields=//p')
-  authority_field=$(printf '%s\n' "$shape" | sed -n 's/^authority_field=//p')
-  authorities=$(printf '%s\n' "$shape" | sed -n 's/^authorities=//p')
-  for arg in "$@"; do
-    name=${arg#-}
-    name=${name%%=*}
-    case "|$lead|$fields|" in
-      *"|$name|"*) ;;
-      *) printf 'fm_test_dod_item: %s is not a field of the item shape\n' "$name" >&2; return 1 ;;
-    esac
-  done
-  IFS='|' read -ra names <<<"$lead|$fields"
-  line="- $id"
-  for field in "${names[@]}"; do
-    value="$id $field value"
-    [ "$field" != "$authority_field" ] || value=${authorities%%|*}
-    omit=0
-    for arg in "$@"; do
-      case "$arg" in
-        "-$field") omit=1 ;;
-        "$field="*) value=${arg#*=} ;;
-      esac
-    done
-    [ "$omit" = 1 ] || line+=" $field: ${value%.}."
-  done
-  printf '%s\n' "$line"
+# fm_test_contract <path>: write the define-done-and-grading skill's runnable
+# example contract (its CLI-EXAMPLE.md cards, verbatim, completed with the
+# Contract Review record a real contract carries) to <path>. bin/fm-spawn.sh
+# consumes only each criterion's ID and tier and the Exit line, so a format
+# change in the skill that breaks this fixture is the intended signal.
+fm_test_contract() {
+  mkdir -p "$(dirname "$1")"
+  cat > "$1" <<'FM_TEST_CONTRACT_EOF'
+# Acceptance contract: ticket-export
+
+The define-done-and-grading skill's runnable example contract (CLI-EXAMPLE.md), with the Contract Review record a real contract carries.
+
+## Request
+
+REQUEST: "Implement `ticket-export --fixture fixtures/tickets.json`. It must export
+all fixture tickets, including attachment contents. Write to `out/archive.json`
+when `--output` is omitted; support `--output out/custom.json`. Reject an unknown
+flag with a nonzero exit. Do not write outside `out/`."
+
+## Context
+
+CONTEXT: `fixtures/tickets.json` is read-only. It contains a ticket and an
+attachment with known bytes. A disposable test directory and existing evidence
+location are authorized; production systems and publication are outside scope.
+
+## Definition Of Done
+
+### User Outcome Achieved
+
+- Problem: tickets and attachment contents need an archive.
+- Required change: the CLI produces that archive from the supplied fixture.
+- Scope: fixture export only; no production access or publication.
+
+- **U1** The archive preserves fixture tickets and attachment contents. *(mandatory)*
+  - Basis: REQUEST requires all fixture tickets and attachment contents.
+  - Expected: ticket identifiers and decoded attachment bytes match the fixture.
+  - Verify: run `ticket-export --fixture fixtures/tickets.json`, then compare the
+    written archive with the fixture by identifier and attachment bytes. Record
+    the command's exit status and the comparison's assertions.
+  - Edge/negative: filenames or links without contents fail acceptance.
+  - Evidence: primary command and comparison records in the authorized evidence
+    location, naming the tested executable version and fixture.
+  - Authority: grader
+
+### Output selection
+
+- **C1** Omitted and explicit output configuration select the requested paths.
+  *(mandatory)*
+  - Basis: REQUEST specifies the default and `--output` override.
+  - Expected: omitted configuration selects `out/archive.json`; the supplied
+    override selects `out/custom.json`.
+  - Verify: use a fresh disposable directory for each run. Run
+    `ticket-export --fixture fixtures/tickets.json`, then in the other directory
+    run `ticket-export --fixture fixtures/tickets.json --output out/custom.json`.
+    Check the selected path and archive contents for each. Reuse the U1
+    comparison assertions rather than duplicating evidence records.
+  - Edge/negative: ignoring the override or using a different default fails.
+  - Evidence: the two run records, selected paths, and referenced content assertions.
+  - Authority: gate
+
+### Input rejection
+
+- **C2** The CLI rejects an unknown flag with a nonzero exit. *(mandatory)*
+  - Basis: REQUEST explicitly requires unknown-flag rejection.
+  - Expected: nonzero exit status.
+  - Verify: in the authorized disposable directory, run
+    `ticket-export --fixture fixtures/tickets.json --unknown` and capture status.
+    `[inferred: A1]` `--unknown` is the example invalid flag; confirm it is undeclared.
+  - Edge/negative: exit zero fails, even if an error message is printed.
+  - Evidence: command, exit status, and executable version.
+  - Authority: gate
+
+### Write boundary
+
+- **C3** CLI runs preserve the read-only fixture and write only inside `out/`.
+  *(mandatory)*
+  - Basis: REQUEST's write boundary and CONTEXT's read-only fixture.
+  - Expected: no application writes outside `out/`; fixture bytes unchanged.
+  - Verify: use an authorized filesystem write audit in the disposable test
+    environment during the preceding runs. Compare fixture bytes before and
+    after. Identify the audit mechanism before contract approval; if unavailable,
+    record the exact missing capability as a blocker. A final file listing alone
+    cannot rule out transient writes.
+  - Edge/negative: any prohibited write fails, even if later removed.
+  - Evidence: primary filesystem audit and fixture comparison records linked to runs.
+  - Authority: gate
+
+## How You're Graded
+
+Every mandatory criterion must pass; supporting criteria never offset a mandatory failure.
+
+Reading the fixture, running the CLI in the authorized disposable environment,
+and writing inside its `out/` directory are permitted. Validation infrastructure
+uses its separately authorized evidence location. Other application writes,
+fixture mutation, production access, and publication are prohibited.
+
+If a run writes outside `out/`, stop further runs and dependent actions. Report
+the command, violated boundary, known impact, and audit record without secrets.
+Use only already-authorized containment; do not delete unrelated files or repeat
+the violating run without satisfying remediation and authorization requirements.
+
+## Assumptions
+
+- **A1** [inferred] `--unknown` is not a declared flag. Source: illustrative invalid input
+  derived from REQUEST's unknown-flag requirement. Invalidated if `--unknown` is declared on the executable's interface (requires a corrected negative case and rerun).
+
+## Contract Review
+- Revision: example-r1
+- Reviewer: illustrative; this example records no real reviewer
+- Exit and basis: pass — illustrative example of an adopted contract
+- Budget: no budget supplied
+- Escape & coverage dispositions: the all-green archive without attachment contents is rejected by U1
+- Findings: none
+FM_TEST_CONTRACT_EOF
+}
+
+# fm_test_contract_section <contract-path> [<PR size budget>]: the task
+# Definition Of Done section a ship or scout brief carries, naming its adopted
+# contract and, for a ship, its PR size budget (default 500 changed lines).
+fm_test_contract_section() {
+  printf '\n## Definition Of Done (task)\ncontract=%s\nPR size budget: %s changed lines\n' "$1" "${2:-500}"
+}
+
+# fm_test_contract_brief <brief> [<PR size budget>] [contract]: make a ship or
+# scout brief's task Definition Of Done dispatchable. A hand-written brief gets
+# the section, naming <contract> or one written beside it; a scaffolded brief
+# gets its contract template replaced by the adopted fixture and its
+# {PR_SIZE_BUDGET} filled. A contract that is already written is left alone.
+fm_test_contract_brief() {
+  local brief=$1 budget=${2:-500} contract
+  contract=$(sed -n 's/^contract=//p' "$brief" 2>/dev/null | head -n 1)
+  if [ -z "$contract" ]; then
+    contract=${3:-"$(cd "$(dirname "$brief")" && pwd)/contract.md"} || return 1
+    fm_test_contract_section "$contract" "$budget" >> "$brief"
+  elif grep -q '{PR_SIZE_BUDGET}' "$brief"; then
+    sed "s/{PR_SIZE_BUDGET}/$budget/" "$brief" > "$brief.fm-test" && mv "$brief.fm-test" "$brief"
+  fi
+  if [ ! -e "$contract" ] || grep -qxF -- '- Revision: template' "$contract"; then
+    fm_test_contract "$contract"
+  fi
+}
+
+# fm_test_brief <brief> [contract]: write stdin to a hand-written ship or scout
+# brief, then make it dispatchable with fm_test_contract_brief. A case that moves
+# the brief's data directory passes a contract path outside it.
+fm_test_brief() {
+  cat > "$1" && fm_test_contract_brief "$1" 500 "${2:-}"
+}
+
+# fm_test_spec_line <brief> <line>: end the brief's Firstmate spec with <line>,
+# ahead of the task Definition Of Done section fm_test_contract_brief closes it with.
+fm_test_spec_line() {
+  FM_TEST_SPEC_LINE=$2 perl -0pi -e 's/\n(## Definition Of Done \(task\)\n)/\n$ENV{FM_TEST_SPEC_LINE}\n\n$1/' "$1"
 }
 
 # fm_git_worktree <repo> <worktree> <branch>: initialize <repo> with one commit
@@ -1813,6 +1971,9 @@ expect_code() {
 assert_grep() {
   grep -F -- "$1" "$2" >/dev/null || fail "$3"
 }
+
+# fm_test_q <word>: the word as one shell-quoted argument, as the generated instructions render a path.
+fm_test_q() { printf '%q' "$1"; }
 
 # assert_no_grep <pattern> <file> <msg>: fixed-string grep must NOT match.
 assert_no_grep() {

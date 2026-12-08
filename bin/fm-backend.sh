@@ -330,6 +330,20 @@ fm_backend_required_tool_available() {  # <backend> <tool>
       fm_backend_source cmux >/dev/null 2>&1 || return 1
       fm_backend_cmux_bin >/dev/null 2>&1
       ;;
+    herdr:herdr)
+      if [ -n "${FM_HERDR_BIN:-}" ]; then
+        [ -x "$FM_HERDR_BIN" ]
+      else
+        command -v herdr >/dev/null 2>&1
+      fi
+      ;;
+    *:treehouse)
+      if [ -n "${FM_TREEHOUSE_BIN:-}" ]; then
+        [ -x "$FM_TREEHOUSE_BIN" ]
+      else
+        command -v treehouse >/dev/null 2>&1
+      fi
+      ;;
     *) command -v "$tool" >/dev/null 2>&1 ;;
   esac
 }

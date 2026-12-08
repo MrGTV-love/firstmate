@@ -34,7 +34,7 @@ for key in ('FM_ROOT_OVERRIDE', 'FM_STATE_OVERRIDE', 'FM_DATA_OVERRIDE', 'FM_CON
     env.pop(key, None)
 
 def run(args):
-    return subprocess.run([str(a) for a in args], env=env, text=True, capture_output=True, timeout=120)
+    return subprocess.run([str(a) for a in args], env=env, text=True, capture_output=True)
 
 def out(args):
     done = run(args)

@@ -5,6 +5,7 @@
 # lifecycle and safety suites. This file owns focused delegated-handoff
 # regressions: the multi-line body contract and registry home parsing edge cases.
 set -u
+unset FM_TASKS_AXI_BIN
 
 # shellcheck source=tests/secondmate-helpers.sh disable=SC1091
 . "$(dirname "${BASH_SOURCE[0]}")/secondmate-helpers.sh"
@@ -248,7 +249,7 @@ EOF
 #!/usr/bin/env bash
 if [ "${1:-}" = send-keys ]; then
   touch "$FM_RECONCILE_RACE_ENTERED"
-  while [ ! -f "$FM_RECONCILE_RACE_RELEASE" ] && [ "$SECONDS" -lt "${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ]; do sleep 0.02; done
+  while [ ! -f "$FM_RECONCILE_RACE_RELEASE" ] && [ "$SECONDS" -lt "${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ]; do sleep 0.02; done  # fixed-wait: pacing - stub leak cap (tests/lib.sh); the release file ends it
   exit 1
 fi
 exec "$FM_BASE_TMUX" "$@"
@@ -264,13 +265,7 @@ SH
     "$ROOT/bin/fm-backlog-handoff.sh" design reconcile-race \
     > "$TMP_ROOT/reconcile-race.out" 2>&1 &
   handoff=$!
-  i=0
-  while [ ! -f "$TMP_ROOT/reconcile-race.entered" ]; do
-    kill -0 "$handoff" 2>/dev/null || fail "reconciliation-race handoff exited before backend delivery"
-    i=$((i + 1))
-    [ "$i" -le 250 ] || fail "reconciliation-race handoff never reached backend delivery"
-    sleep 0.02
-  done
+  fm_test_wait_until --while-alive "$handoff" -- test -f "$TMP_ROOT/reconcile-race.entered" || fail "reconciliation-race handoff never reached backend delivery"
   corr=$(cut -d: -f2- "$home/state/.backlog-handoff-design.wake-pending")
   FM_PENDING_REPLY_NOW=9999999999 bash -c '
     . "$1"
@@ -597,7 +592,7 @@ case "$*" in
   *"Firstmate instruction waiting:"*)
     if mkdir "$FM_BLOCK_WAKE_ONCE" 2>/dev/null; then
       touch "$FM_BLOCK_WAKE_ENTERED"
-      while [ ! -f "$FM_BLOCK_WAKE_RELEASE" ] && [ "$SECONDS" -lt "${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ]; do sleep 0.02; done
+      while [ ! -f "$FM_BLOCK_WAKE_RELEASE" ] && [ "$SECONDS" -lt "${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ]; do sleep 0.02; done  # fixed-wait: pacing - stub leak cap (tests/lib.sh); the release file ends it
     fi
     ;;
 esac
@@ -614,13 +609,7 @@ SH
     FM_FAKE_TMUX_CAPTURE="$TMP_ROOT/concurrent-fake/pane.txt" \
     "$ROOT/bin/fm-backlog-handoff.sh" design concurrent-a > "$TMP_ROOT/concurrent-a.out" 2>&1 &
   first=$!
-  i=0
-  while [ ! -f "$TMP_ROOT/concurrent.entered" ]; do
-    kill -0 "$first" 2>/dev/null || fail "first concurrent handoff exited before its blocked wake"
-    i=$((i + 1))
-    [ "$i" -le 250 ] || fail "first concurrent handoff never reached its receiver wake"
-    sleep 0.02
-  done
+  fm_test_wait_until --while-alive "$first" -- test -f "$TMP_ROOT/concurrent.entered" || fail "first concurrent handoff never reached its receiver wake"
   cat > "$home/data/backlog.md" <<'EOF'
 ## Queued
 - [ ] concurrent-b - second routed item (repo: alpha)
@@ -670,7 +659,7 @@ EOF
 case "$*" in
   *"Firstmate instruction waiting:"*)
     touch "$FM_BLOCK_WAKE_ENTERED"
-    while [ ! -f "$FM_BLOCK_WAKE_RELEASE" ] && [ "$SECONDS" -lt "${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ]; do sleep 0.02; done
+    while [ ! -f "$FM_BLOCK_WAKE_RELEASE" ] && [ "$SECONDS" -lt "${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ]; do sleep 0.02; done  # fixed-wait: pacing - stub leak cap (tests/lib.sh); the release file ends it
     ;;
 esac
 exec "$FM_BASE_TMUX" "$@"
@@ -684,13 +673,7 @@ SH
     FM_FAKE_TMUX_CAPTURE="$TMP_ROOT/teardown-race-fake/pane.txt" \
     "$ROOT/bin/fm-backlog-handoff.sh" design teardown-race > "$TMP_ROOT/teardown-race-handoff.out" 2>&1 &
   handoff=$!
-  i=0
-  while [ ! -f "$TMP_ROOT/teardown-race.entered" ]; do
-    kill -0 "$handoff" 2>/dev/null || fail "teardown-race handoff exited before its blocked wake"
-    i=$((i + 1))
-    [ "$i" -le 250 ] || fail "teardown-race handoff never reached its receiver wake"
-    sleep 0.02
-  done
+  fm_test_wait_until --while-alive "$handoff" -- test -f "$TMP_ROOT/teardown-race.entered" || fail "teardown-race handoff never reached its receiver wake"
   PATH="$basebin:$PATH" FM_HOME="$home" FM_ROOT_OVERRIDE="$ROOT" \
     FM_FAKE_TMUX_WINDOW='firstmate:fm-design' \
     FM_FAKE_TMUX_LOG="$TMP_ROOT/teardown-race-tmux.log" \

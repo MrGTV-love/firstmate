@@ -3,21 +3,26 @@
 # --json snapshot validator, and the provider-row join dispatch consumers use.
 # Usage: . bin/fm-quota-axi-lib.sh
 #
-# FM_QUOTA_AXI_MIN follows the axi-family floor policy owned beside the floor
-# constants in bin/fm-bootstrap.sh.
+# FM_QUOTA_AXI_MIN is read from bin/fm-tools.tsv (quota-axi) and follows the
+# axi-family floor policy owned in bin/fm-bootstrap.sh.
 #
-# This file is the single owner of that version number. bin/fm-bootstrap.sh
+# bin/fm-tools.tsv is the single owner of that version number. bin/fm-bootstrap.sh
 # turns a failing check into the operator-facing MISSING diagnostic, which is
 # what keeps an older build from reaching a dispatch intake at all.
 #
 # Snapshot schemas: fm_quota_json_valid accepts quota-axi schema 5 (one row per
 # provider, no accountKey) and schema 6 (every row carries accountKey, unique on
 # provider + accountKey; quota-axi emits it once any provider expands to more
-# than one account). Schema 5 keeps its exact pre-schema-6 rules so an older
-# quota-axi keeps working unchanged. FM_QUOTA_ROW_JQ is the one join used to
-# bind a candidate to its row under either schema.
+# than one account). Schema 5 is not a below-floor legacy branch: current
+# quota-axi builds above the floor still emit schema 5 on single-account hosts.
+# FM_QUOTA_ROW_JQ is the one join used to bind a candidate to its row under
+# either schema.
 
-FM_QUOTA_AXI_MIN=0.1.51
+# shellcheck source=bin/fm-tools-lib.sh disable=SC1091
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/fm-tools-lib.sh"
+
+# shellcheck disable=SC2034  # read by sourcing consumers (bin/fm-dispatch-resolve.sh)
+FM_QUOTA_AXI_MIN=$(fm_tool_version quota-axi 2>/dev/null || true)
 FM_QUOTA_PROVIDER_ID_RE='^[a-z0-9]+(-[a-z0-9]+)*\z'
 
 # The eligibility section of .agents/skills/quota-array-dispatch/SKILL.md
@@ -45,27 +50,32 @@ FM_QUOTA_ROW_JQ='
 '
 
 # fm_quota_axi_version_compatible <version-output>
-# True when the printed `quota-axi --version` text meets FM_QUOTA_AXI_MIN.
-# Callers that already captured a bounded --version pass that text here so they
-# do not launch a second, unbounded version probe.
+# True when the printed `quota-axi --version` text meets the quota-axi floor in
+# bin/fm-tools.tsv. Callers that already captured a bounded --version pass that
+# text here so they do not launch a second, unbounded version probe.
 fm_quota_axi_version_compatible() {
-  local output=${1-} parts major minor patch extra
-  local min_major min_minor min_patch min_extra
-  parts=$(printf '%s\n' "$output" |
-    sed -n 's/.*\([0-9][0-9]*\)\.\([0-9][0-9]*\)\.\([0-9][0-9]*\).*/\1 \2 \3/p' |
-    head -1)
-  IFS=' ' read -r major minor patch extra <<< "$parts"
+  local output=${1-} token floor
+  floor=$(fm_tool_version quota-axi 2>/dev/null) || return 1
+  token=$(LC_ALL=C awk '
+    {
+      for (i = 1; i <= NF; i++) {
+        t = $i
+        sub(/[,;]+$/, "", t)
+        if (t ~ /^[vV]?[0-9]+\.[0-9]+/) {
+          sub(/^V/, "v", t)
+          print t
+          exit
+        }
+      }
+    }
+  ' <<EOF
+$output
+EOF
+  )
   # An unparseable version is incompatible, never assumed current, so a
   # development or vendored build cannot pass a floor it was never checked against.
-  [ -n "$major" ] && [ -n "$minor" ] && [ -n "$patch" ] && [ -z "$extra" ] || return 1
-  # The floor is compared from FM_QUOTA_AXI_MIN so bumping it needs one edit.
-  IFS='.' read -r min_major min_minor min_patch min_extra <<< "$FM_QUOTA_AXI_MIN"
-  [ -n "$min_major" ] && [ -n "$min_minor" ] && [ -n "$min_patch" ] && [ -z "$min_extra" ] || return 1
-  [ "$major" -gt "$min_major" ] && return 0
-  [ "$major" -eq "$min_major" ] || return 1
-  [ "$minor" -gt "$min_minor" ] && return 0
-  [ "$minor" -eq "$min_minor" ] || return 1
-  [ "$patch" -ge "$min_patch" ]
+  [ -n "$token" ] || return 1
+  fm_tool_version_ge "$token" "$floor" || return 1
 }
 
 fm_quota_axi_compatible() {

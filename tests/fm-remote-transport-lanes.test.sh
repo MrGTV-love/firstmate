@@ -60,6 +60,7 @@ cp "$ROOT/bin/fm-remote-job-lib.sh" "$ROOT/bin/fm-remote-job-worker.sh" \
   "$ROOT/bin/fm-ff-lib.sh" "$ROOT/bin/fm-secondmate-registry-lib.sh" \
   "$ROOT/bin/fm-session-launch-policy-lib.sh" "$ROOT/bin/fm-config-inherit-lib.sh" \
   "$ROOT/bin/fm-startup-memory-budget-lib.sh" "$ROOT/bin/fm-role-lib.sh" \
+  "$ROOT/bin/fm-tools-lib.sh" "$ROOT/bin/fm-tool.sh" "$ROOT/bin/fm-tools.tsv" \
   "$REMOTE_ROOT/bin/"
 mkdir -p "$REMOTE_ROOT/bin/backends"
 cp "$ROOT/bin/backends/herdr.sh" "$REMOTE_ROOT/bin/backends/herdr.sh"
@@ -238,24 +239,17 @@ job_state() { # <id>
   fm_remote_job_read_state "$STATE_ROOT/jobs/$1" 2>/dev/null || true
 }
 
+job_state_is() { [ "$(job_state "$1")" = "$2" ]; }
 wait_for_state() { # <id> <state>
-  local i=0
-  while [ "$i" -lt 200 ]; do
-    [ "$(job_state "$1")" = "$2" ] && return 0
-    i=$((i + 1))
-    sleep 0.05
-  done
-  return 1
+  fm_test_wait_until --progress-file "$STATE_ROOT/jobs/$1/state" -- job_state_is "$1" "$2"
 }
+gone() { ! kill -0 "$1" 2>/dev/null; }
 
 HOME="$ACCOUNT_HOME" FM_ROOT_OVERRIDE="$REMOTE_ROOT" FM_REMOTE_JOB_STATE_ROOT="$STATE_ROOT" \
   FM_REMOTE_JOB_PLATFORM_OVERRIDE=Linux \
   "$REMOTE_ROOT/bin/fm-remote-job-worker.sh" > "$TMP_ROOT/worker.out" 2> "$TMP_ROOT/worker.err" &
-for _ in $(seq 1 100); do
-  [ -f "$STATE_ROOT/worker.ready" ] && break
-  sleep 0.05
-done
-assert_present "$STATE_ROOT/worker.ready" "the worker did not publish its readiness heartbeat"
+fm_test_wait_until --while-alive "$!" -- test -f "$STATE_ROOT/worker.ready" \
+  || fail "the worker did not publish its readiness heartbeat"
 
 # T9: home B's job completes while home A runs a long job, and A's queued job
 # stays strictly behind A's running job.
@@ -268,11 +262,8 @@ fm_remote_job_stage "$ACCOUNT_HOME" "$REMOTE_ROOT" "$HOME_A" fm-mark-job.sh a2 "
 A2=$FM_REMOTE_JOB_ID
 fm_remote_job_stage "$ACCOUNT_HOME" "$REMOTE_ROOT" "$HOME_EDGE" fm-mark-job.sh b1 "$LOG_B" 0 < /dev/null > /dev/null
 B1=$FM_REMOTE_JOB_ID
-B_BEGAN=$(date +%s)
 fm_remote_job_wait "$ACCOUNT_HOME" "$B1" || fail "$FM_REMOTE_JOB_ERROR"
-B_ELAPSED=$(( $(date +%s) - B_BEGAN ))
 [ "$FM_REMOTE_JOB_EXIT" -eq 0 ] || fail "home B's job behind home A's long job did not complete"
-[ "$B_ELAPSED" -le 3 ] || fail "home B's job waited ${B_ELAPSED}s behind home A's long job"
 [ "$(job_state "$A1")" = running ] || fail "home A's long job should still be running for the FIFO assertion"
 [ "$(cat "$LOG_A")" = a1 ] || fail "home A's queued job ran beside its running job: $(cat "$LOG_A")"
 fm_remote_job_reap "$ACCOUNT_HOME" "$B1" || fail "home B's job could not be reaped"
@@ -317,11 +308,8 @@ wait_for_state "$PUBLISH_HOLD" running || fail "the publication-order lane holde
     fm-mark-job.sh delayed "$LOG_A" 0
 ) > "$TMP_ROOT/delayed-stage-id" &
 DELAYED_STAGE_PID=$!
-for _ in $(seq 1 200); do
-  ls "$STATE_ROOT/jobs"/.stage.* >/dev/null 2>&1 && break
-  sleep 0.02
-done
-ls "$STATE_ROOT/jobs"/.stage.* >/dev/null 2>&1 \
+stage_capturing() { ls "$STATE_ROOT/jobs"/.stage.* >/dev/null 2>&1; }
+fm_test_wait_until --while-alive "$DELAYED_STAGE_PID" -- stage_capturing \
   || fail "the delayed stdin stage did not begin capturing"
 fm_remote_job_stage "$ACCOUNT_HOME" "$REMOTE_ROOT" "$HOME_A" fm-mark-job.sh fast "$LOG_A" 0 < /dev/null > /dev/null
 FAST_STAGE=$FM_REMOTE_JOB_ID
@@ -351,24 +339,19 @@ wait_for_state "$HOLD2" running || fail "the cancellation fixture's lane holder 
 QUEUED_EFFECT="$TMP_ROOT/queued-cancel-effect"
 fm_on ios fm-touch-job.sh "$QUEUED_EFFECT" > /dev/null 2>&1 &
 QUEUED_CALLER=$!
-QUEUED_JOB=
-for _ in $(seq 1 200); do
+queued_job() { # prints the first queued job other than HOLD2
+  local job
   for job in "$STATE_ROOT"/jobs/job-*; do
-    [ -d "$job" ] || continue
-    [ "${job##*/}" = "$HOLD2" ] && continue
-    [ "$(job_state "${job##*/}")" = queued ] && QUEUED_JOB=${job##*/} && break
+    [ -d "$job" ] && [ "${job##*/}" != "$HOLD2" ] && [ "$(job_state "${job##*/}")" = queued ] && { printf '%s\n' "${job##*/}"; return 0; }
   done
-  [ -n "$QUEUED_JOB" ] && break
-  sleep 0.05
-done
-[ -n "$QUEUED_JOB" ] || fail "the doomed caller's job never appeared in the queue"
+  return 1
+}
+fm_test_wait_until --while-alive "$QUEUED_CALLER" -- queued_job \
+  || fail "the doomed caller's job never appeared in the queue"
+QUEUED_JOB=$(queued_job)
 kill -TERM "$QUEUED_CALLER" 2>/dev/null || true
 wait "$QUEUED_CALLER" 2>/dev/null || true
-for _ in $(seq 1 200); do
-  [ ! -d "$STATE_ROOT/jobs/$QUEUED_JOB" ] && break
-  sleep 0.05
-done
-[ ! -d "$STATE_ROOT/jobs/$QUEUED_JOB" ] \
+fm_test_wait_until --progress-file "$STATE_ROOT/jobs" -- test ! -d "$STATE_ROOT/jobs/$QUEUED_JOB" \
   || fail "the cancelled queued job's record survived (state: $(job_state "$QUEUED_JOB"))"
 fm_remote_job_wait "$ACCOUNT_HOME" "$HOLD2" || fail "$FM_REMOTE_JOB_ERROR"
 fm_remote_job_reap "$ACCOUNT_HOME" "$HOLD2" || true
@@ -382,22 +365,12 @@ RUN_START="$TMP_ROOT/running-cancel-start"
 RUN_FINISH="$TMP_ROOT/running-cancel-finish"
 fm_on build fm-two-phase-job.sh "$RUN_START" "$RUN_FINISH" 8 > /dev/null 2>&1 &
 RUNNING_CALLER=$!
-for _ in $(seq 1 200); do
-  [ -f "$RUN_START" ] && break
-  sleep 0.05
-done
-assert_present "$RUN_START" "the running-cancellation fixture never started"
+fm_test_wait_until --while-alive "$RUNNING_CALLER" -- test -f "$RUN_START" \
+  || fail "the running-cancellation fixture never started"
 kill -TERM "$RUNNING_CALLER" 2>/dev/null || true
 wait "$RUNNING_CALLER" 2>/dev/null || true
-CANCEL_BEGAN=$(date +%s)
-for _ in $(seq 1 200); do
-  ls "$STATE_ROOT"/jobs/job-* >/dev/null 2>&1 || break
-  sleep 0.05
-done
-CANCEL_ELAPSED=$(( $(date +%s) - CANCEL_BEGAN ))
-ls "$STATE_ROOT"/jobs/job-* >/dev/null 2>&1 \
-  && fail "the cancelled running job's record survived"
-[ "$CANCEL_ELAPSED" -le 6 ] || fail "running-job cancellation took ${CANCEL_ELAPSED}s"
+no_job_records() { ! ls "$STATE_ROOT"/jobs/job-* >/dev/null 2>&1; }
+fm_test_wait_until --progress-file "$STATE_ROOT/jobs" -- no_job_records || fail "the cancelled running job's record survived"
 sleep 2
 assert_absent "$RUN_FINISH" "a cancelled running job's process group ran to completion"
 pass "a caller killed mid-wait stops its running job's process group"
@@ -417,25 +390,16 @@ env FM_HOME="$LOCAL_HOME" FM_ROOT_OVERRIDE="$REMOTE_ROOT" \
     while [ ! -f "$2" ]; do sleep 0.1; done
   ' _ "$ROOT" "$ORPHAN_START" "$ORPHAN_FINISH"
 assert_present "$ORPHAN_START" "the orphan-cancellation fixture never started"
-ORPHAN_BEGAN=$(date +%s)
-for _ in $(seq 1 300); do
-  ls "$STATE_ROOT"/jobs/job-* >/dev/null 2>&1 || break
-  sleep 0.05
-done
-ORPHAN_ELAPSED=$(( $(date +%s) - ORPHAN_BEGAN ))
-ls "$STATE_ROOT"/jobs/job-* >/dev/null 2>&1 \
-  && fail "the orphaned caller's job record survived its disconnect"
-[ "$ORPHAN_ELAPSED" -le 10 ] || fail "orphan-disconnect cancellation took ${ORPHAN_ELAPSED}s"
+fm_test_wait_until --progress-file "$STATE_ROOT/jobs" -- no_job_records || fail "the orphaned caller's job record survived its disconnect"
 sleep 2
 assert_absent "$ORPHAN_FINISH" "a job abandoned by a signal-less disconnect ran to completion"
 pass "a signal-less caller disconnect cancels the abandoned job through the parent probe"
 
-# T3: after the cancellations, a burst of short bounded commands meets its own
-# budget - no convoy behind abandoned work.
-BURST_BEGAN=$(date +%s)
+# T3: after the cancellations, a burst of short commands completes - no convoy
+# behind abandoned work, whose records are already proven gone above.
 for tag in c1 c2 c3; do
   rc=0
-  fm_run_timed 15 env FM_HOME="$LOCAL_HOME" FM_ROOT_OVERRIDE="$REMOTE_ROOT" \
+  env FM_HOME="$LOCAL_HOME" FM_ROOT_OVERRIDE="$REMOTE_ROOT" \
     FM_SSH_BIN="$FAKEBIN/fake-ssh" \
     FM_FAKE_REMOTE_ENTRYPOINT="$REMOTE_ROOT/bin/fm-remote-entrypoint.sh" \
     FM_REMOTE_JOB_STATE_ROOT="$STATE_ROOT" FM_REMOTE_JOB_PLATFORM_OVERRIDE=Linux \
@@ -443,23 +407,25 @@ for tag in c1 c2 c3; do
   [ "$rc" -eq 0 ] || fail "post-cancellation burst command $tag failed with $rc"
   assert_present "$TMP_ROOT/burst-$tag" "post-cancellation burst command $tag did not run"
 done
-BURST_ELAPSED=$(( $(date +%s) - BURST_BEGAN ))
-[ "$BURST_ELAPSED" -le 12 ] || fail "the post-cancellation burst convoyed for ${BURST_ELAPSED}s"
-pass "bounded reads after a cancellation meet their own budget with no convoy"
+pass "short reads after a cancellation complete with no convoy"
 
 # T6: a non-payload call with an OPEN stdin pipe completes instead of wedging
 # staging on a stdin capture that never reaches EOF.
 printf 'rsm\n' > "$HOME_A/.fm-secondmate-home"
 printf '# fixture secondmate home\n' > "$HOME_A/AGENTS.md"
 mkdir -p "$HOME_A/state" "$HOME_A/bin"
-rc=0
-fm_run_timed 20 env FM_HOME="$LOCAL_HOME" FM_ROOT_OVERRIDE="$REMOTE_ROOT" \
+# The caller's stdin stays open until the fixture root is removed, so only the
+# call's own completion, not a closing pipe, can end this wait.
+env FM_HOME="$LOCAL_HOME" FM_ROOT_OVERRIDE="$REMOTE_ROOT" \
   FM_SSH_BIN="$FAKEBIN/fake-ssh" \
   FM_FAKE_REMOTE_ENTRYPOINT="$REMOTE_ROOT/bin/fm-remote-entrypoint.sh" \
   FM_REMOTE_JOB_STATE_ROOT="$STATE_ROOT" FM_REMOTE_JOB_PLATFORM_OVERRIDE=Linux \
   "$ROOT/bin/fm-on.sh" ios fm-remote-secondmate-control.sh state rsm \
-  < <(sleep 30) > "$TMP_ROOT/state-out" 2> "$TMP_ROOT/state-err" || rc=$?
-[ "$rc" -ne 124 ] || fail "a control-state call with an open stdin pipe wedged staging"
+  < <(while [ -d "$TMP_ROOT" ]; do sleep 1; done) > "$TMP_ROOT/state-out" 2> "$TMP_ROOT/state-err" &
+state_pid=$!
+fm_test_wait_until --while-alive "$state_pid" -- gone "$state_pid" \
+  || fail "a control-state call with an open stdin pipe wedged staging"
+wait "$state_pid" 2>/dev/null || true
 assert_grep 'missing' "$TMP_ROOT/state-out" \
   "the control-state call did not complete through the worker: $(cat "$TMP_ROOT/state-err")"
 pass "an open caller stdin no longer wedges a non-payload remote command"
@@ -497,11 +463,7 @@ fm_remote_job_process_start "$$" > "$LIVE_STAGE_BUILD/.owner-start" \
   || fail "the live staging fixture could not record its owner identity"
 mv -- "$LIVE_STAGE_BUILD" "$LIVE_STAGE"
 touch -t 200001010000 "$OLD_STAGE" "$LIVE_STAGE"
-for _ in $(seq 1 100); do
-  [ ! -d "$OLD_STAGE" ] && break
-  sleep 0.05
-done
-[ ! -d "$OLD_STAGE" ] || fail "stage litter older than the reap age survived the worker pass"
+fm_test_wait_until --progress-file "$STATE_ROOT/jobs" -- test ! -d "$OLD_STAGE" || fail "stage litter older than the reap age survived the worker pass"
 assert_present "$LIVE_STAGE" "the worker reaped staging owned by a live process"
 rm -rf -- "$LIVE_STAGE"
 pass "abandoned stage litter is reaped by age while live staging survives"

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Teardown foreign-copy and locked own-nested closeout driver tests.
 set -u
+unset FM_TASKS_AXI_BIN
 
 # shellcheck source=tests/fm-teardown-helpers.sh
 . "$(dirname "${BASH_SOURCE[0]}")/fm-teardown-helpers.sh"
@@ -261,7 +262,7 @@ test_task_own_process_inside_foreign_copy_is_ended_and_released() {
     pidfile=$FOREIGN_CASE/child-pid
     teardown_fixture_start "$FOREIGN_SLOT" KILL perl -e "$script" "$pidfile" "$FOREIGN_COPY" "$([ "$shape" = stubborn ] && echo 1 || true)"
     agent=$TEARDOWN_FIXTURE_PID
-    for i in $(seq 100); do [ -s "$pidfile" ] && break; sleep 0.05; done
+    fm_test_wait_until --while-alive "$agent" --progress-file "$pidfile" -- test -s "$pidfile" || fail "incopy-$shape: the session's child did not start"
     child=$(cat "$pidfile")
     cat > "$FOREIGN_CASE/fakebin/lsof" <<SH
 #!/usr/bin/env bash
@@ -513,8 +514,8 @@ test_locked_own_nested_copy_that_is_not_proved_is_refused() {
       dirty) assert_present "$FOREIGN_COPY/untracked.txt" "own-locked-$shape: the file was lost" ;;
     esac
     assert_own_locked_copy_untouched "own-locked-$shape"
-    assert_equals "" "$(git -C "$FOREIGN_CASE/project" for-each-ref 'refs/fm/anchor/*')" \
-      "own-locked-$shape: an anchor was written for a copy that was refused"
+    assert_equals "" "$(git -C "$FOREIGN_CASE/project" for-each-ref 'refs/fm/custody/')" \
+      "own-locked-$shape: a custody ref was written for a copy that was refused"
   done
   pass "a locked own copy with unlanded commits, unsaved files, or a lock that is not Vernant's is refused and nothing changes"
 }

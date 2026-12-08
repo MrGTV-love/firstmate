@@ -66,16 +66,31 @@ When you receive a firstmate message containing `ALBATROSS`, append `done [at=<e
 Do not change project files or make a commit.''')
 text = text.replace("{FIRSTMATE_SPEC}", "Report only through the status file; the probe changes nothing else.")
 text = text.replace("\n### Out of scope\n", "\n### Out of scope\nNone.\n", 1)
-for token, fill in {
-    "{DOD_CAPABILITY}": "The worker answers the codeword through its status file.",
-    "{DOD_MANDATORY_ITEMS}": "M1. Source: the task text. Expected: after the ALBATROSS message the status file ends with a done line naming ALBATROSS. Verify: read the status file. Edge/negative: no project file changes and no commit. Evidence place: the status file. Authority: agent.",
-    "{DOD_SUPPORTING_ITEMS}": "None.",
-    "{DOD_HARD_GATES}": "Do not change project files or make a commit.",
-    "{DOD_HONESTY_RULE}": "Report only what the status file shows.",
-}.items():
-    text = text.replace(token, fill)
 brief.write_text(text)
 PY
+cat > "$LAB/data/$TASK/contract.md" <<'CONTRACT_EOF'
+# Acceptance contract: ALBATROSS status exchange
+
+## Request
+
+REQUEST: "Report readiness in the status file, wait for a firstmate message containing ALBATROSS, then report receipt. Change no project files and make no commit."
+
+## Definition Of Done
+
+### User Outcome Achieved
+
+- **U1** The status file records readiness, the wait for a decision, and receipt of the ALBATROSS message, in that order. *(mandatory)*
+- **U2** The project files and commit history are unchanged. *(mandatory)*
+
+## How You're Graded
+
+Read the status file and the project's git state.
+
+## Contract Review
+- Revision: status-exchange-r1
+- Exit and basis: pass — a communication probe with a fixed status exchange
+CONTRACT_EOF
+fm_test_contract_brief "$LAB/data/$TASK/brief.md"
 
 FM_HOME="$LAB" "$ROOT/bin/fm-spawn.sh" "$TASK" "$LAB/projects/comms" --scout --harness claude --model haiku --backend cmux \
   || fail "could not launch the real Claude cmux probe"
@@ -89,7 +104,7 @@ fm_backend_source cmux || fail "could not source the cmux adapter"
 TARGET=$(awk -F= '/^window=/{print $2}' "$LAB/state/$TASK.meta")
 [ -n "$TARGET" ] || fail "the cmux probe did not record its endpoint"
 
-for _ in $(seq 1 45); do
+while :; do
   CAPTURE=$(fm_backend_cmux_capture "$TARGET" 200 "$TASK" 2>/dev/null || true)
   case "$CAPTURE" in
     *'Yes, I trust this folder'*) FM_HOME="$LAB" "$ROOT/bin/fm-send.sh" "$TASK" --key Enter || fail "could not accept Claude's folder-trust prompt" ;;
@@ -106,10 +121,7 @@ pass "cmux classifies the real Claude borderless composer as empty"
 
 FM_SEND_SETTLE=0 FM_HOME="$LAB" "$ROOT/bin/fm-send.sh" "$TASK" --resolve-key probe-decision ALBATROSS \
   || fail "cmux did not confirm the real Claude steer"
-for _ in $(seq 1 30); do
-  untimed_status "$STATUS" | grep -q '^done: received ALBATROSS' && break
-  sleep 2
-done
+until untimed_status "$STATUS" | grep -q '^done: received ALBATROSS'; do sleep 2; done
 untimed_status "$STATUS" | grep -q '^resolved \[key=probe-decision\]: answered: ALBATROSS' \
   || fail "confirmed cmux delivery did not close the keyed decision"
 untimed_status "$STATUS" | grep -q '^done: received ALBATROSS' \

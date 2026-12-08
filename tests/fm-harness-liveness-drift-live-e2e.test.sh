@@ -102,6 +102,22 @@ resolve_harness_binary() {  # <harness>
 CHECKED=0
 SKIPPED=
 
+state_alive() { [ "$(fm_backend_agent_state tmux "$1")" = alive ]; }
+descent_verdicts() {  # <pane-pid> <pane-tty>
+  local fg_pids=''
+  if [ -n "$2" ]; then
+    fg_pids=$(LC_ALL=C ps -t "${2#/dev/}" -o pid=,pgid=,tpgid= 2>/dev/null \
+      | while read -r fg_pid fg_pgid fg_tpgid; do
+          [ -n "$fg_pid" ] || continue
+          [ "$fg_pgid" = "$fg_tpgid" ] || continue
+          printf '%s ' "$fg_pid"
+        done)
+  fi
+  # shellcheck disable=SC2086  # deliberate: the foreground pids are separate arguments
+  "$ROOT/bin/fm-harness.sh" ancestry-descent "$1" $fg_pids 2>/dev/null || true
+}
+descent_names_comm() { descent_verdicts "$1" "$2" | grep -Fq "comm $3"; }
+
 # The verified adapters, in the order the harness-adapters skill router records
 # them. An adapter that gains a verified launch path belongs here too.
 # muse matters most of all here: its launcher execs a VERSION-SUFFIXED binary,
@@ -131,12 +147,10 @@ for harness in claude codex opencode pi pi-signed grok kimi cursor muse; do
   "$REAL_TMUX" -L "$SOCKET" new-window -d -t "$SESSION:" -n "$harness" -c "$LAB/wt" -- "$bin_path" $launch_args \
     || fail "$harness ($version): could not launch a window for the liveness probe"
 
-  state=
-  for _ in $(seq 1 300); do
-    state=$(fm_backend_agent_state tmux "$target")
-    [ "$state" = alive ] && break
-    sleep 0.2
-  done
+  # No bound on startup: a drifted classifier fails once the harness pane goes quiet.
+  launched_pid=$("$REAL_TMUX" -L "$SOCKET" display-message -p -t "$target" '#{pane_pid}' 2>/dev/null | tr -d ' ')
+  [ -z "$launched_pid" ] || fm_test_wait_until --while-alive "$launched_pid" -- state_alive "$target" || true
+  state=$(fm_backend_agent_state tmux "$target")
 
   title=$(fm_backend_tmux_current_command "$target")
   comms=$(fm_backend_tmux_foreground_comms "$target" | tr '\n' ' ')
@@ -185,22 +199,8 @@ for harness in claude codex opencode pi pi-signed grok kimi cursor muse; do
   # foreign marker.
   # The native binary can take a moment to appear, so poll for it.
   pane_tty=$("$REAL_TMUX" -L "$SOCKET" display-message -p -t "$target" '#{pane_tty}' 2>/dev/null | tr -d ' ')
-  verdicts=
-  for _ in $(seq 1 150); do
-    fg_pids=
-    if [ -n "$pane_tty" ]; then
-      fg_pids=$(LC_ALL=C ps -t "${pane_tty#/dev/}" -o pid=,pgid=,tpgid= 2>/dev/null \
-        | while read -r fg_pid fg_pgid fg_tpgid; do
-            [ -n "$fg_pid" ] || continue
-            [ "$fg_pgid" = "$fg_tpgid" ] || continue
-            printf '%s ' "$fg_pid"
-          done)
-    fi
-    # shellcheck disable=SC2086  # deliberate: the foreground pids are separate arguments
-    verdicts=$("$ROOT/bin/fm-harness.sh" ancestry-descent "$pane_pid" $fg_pids 2>/dev/null || true)
-    case "$verdicts" in *"comm $expect_harness"*) break ;; esac
-    sleep 0.2
-  done
+  fm_test_wait_until --while-alive "$pane_pid" -- descent_names_comm "$pane_pid" "$pane_tty" "$expect_harness" || true
+  verdicts=$(descent_verdicts "$pane_pid" "$pane_tty")
 
   drift_context="Observed process title '$title'; observed foreground process names [$comms]; observed ancestry verdicts [$(printf '%s' "$verdicts" | tr '\n' ';')]."
 

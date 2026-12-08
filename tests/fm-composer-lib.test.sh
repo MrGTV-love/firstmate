@@ -17,7 +17,8 @@ set -u
 
 # shellcheck source=tests/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
-
+# shellcheck source=tests/fm-timing-invariant-helpers.sh
+. "$(dirname "${BASH_SOURCE[0]}")/fm-timing-invariant-helpers.sh"
 # shellcheck source=/dev/null
 . "$ROOT/bin/fm-composer-lib.sh"
 
@@ -1029,7 +1030,7 @@ test_matrix_omp_box_composer() {
 # composer, a draft typed while the turn ran, and the same draft wrapped onto a
 # second row. Reading the border as unknown hid a typed line that never
 # submitted from every busy caller.
-omp_box_busy_top() {  # <spinner> <elapsed>
+omp_box_busy_top() {  # <spinner> <elapsed>  # fixed-wait: pacing - a fixture function signature, not a wait
   printf '╭── %s %s > ◔ GPT-6-Astra 👁 > 🗑 …lab.m13m2O/project > ⑂ fm/fm-omp-lane-wake-unsubmitted *7 > S0.27 + 👁 0.05 ▶─7%%─┃272K───╮' "$1" "$2"
 }
 
@@ -2567,26 +2568,25 @@ test_cursorless_submit_refreshes_pending_before_retry() (
 )
 test_cursorless_submit_refreshes_pending_before_retry
 
-test_glyph_led_continuations_stay_pending_and_bounded() {
-  local screen quoted rows=0 started
+test_glyph_led_continuations_stay_pending_and_bounded() (
+  local dir screen quoted fakebin call_log styled_calls unstyled_calls
+  dir=$(mktemp -d "${TMPDIR:-/tmp}/fm-composer-glyph.XXXXXX")
+  trap 'rm -rf "$dir"' EXIT
   for quoted in '  > quoted' '   > quoted' '  # heading' '  $ command'; do
     screen=$'────────────\n❯ please review\n'"$quoted"$'\n────────────'
     assert_screen "unstyled rule pair keeps glyph-led draft row '$quoted' pending" pending \
       $'styled=0\ncursor=0' "$screen"
   done
-  screen='❯ x'
-  while [ "$rows" -lt 120 ]; do
-    rows=$((rows + 1))
-    screen="$screen"$'\n'"  # heading $rows"
-  done
-  started=$SECONDS
-  [ "$(fm_composer_classify_screen "$CAPS_STYLED_NOID" "$screen")" = pending ] \
-    || fail "glyph-led continuation rows must stay one pending draft"
-  [ "$((SECONDS - started))" -le 10 ] \
-    || fail "120 glyph-led continuation rows took $((SECONDS - started))s to classify"
-  pass "glyph-led continuation rows keep Enter-retry proof and classify without re-walking the draft"
-}
-test_glyph_led_continuations_stay_pending_and_bounded
+  fakebin=$(fm_fakebin "$dir/fakebin")
+  call_log="$dir/calls.log"
+  fm_stub_cmds "$fakebin" "$call_log" passthrough sed awk grep perl python3 tr cut wc head tail
+  styled_calls=$(fm_assert_constant_classify_calls "$call_log" "$fakebin" "$CAPS_STYLED_NOID" pending 30 120) \
+    || fail "glyph-led continuation rows must stay one pending draft with constant external calls ($styled_calls)"
+  unstyled_calls=$(fm_assert_constant_classify_calls "$call_log" "$fakebin" $'styled=0\ncursor=0\nidentity=0' unknown-draft 30 120) \
+    || fail "unstyled glyph-led continuation rows must stay unknown-draft with constant external calls ($unstyled_calls)"
+  pass "glyph-led continuation rows keep Enter-retry proof and classify with O(1) external calls ($styled_calls styled, $unstyled_calls unstyled)"
+)
+test_glyph_led_continuations_stay_pending_and_bounded || exit 1
 
 # --- Antigravity CLI (agy): a rule pair around a plain `>` prompt row --------
 #

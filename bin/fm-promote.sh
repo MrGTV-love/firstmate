@@ -11,10 +11,10 @@
 # bin/fm-dod-lib.sh, the single owner an ordinary ship brief also uses - the
 # mode-specific Definition of done, so a promoted worker receives exactly the same
 # delivery contract as a briefed one, including the no-mistakes mode's ask-user
-# escalation rule, --yes ban and separate verification-plan instructions.
-# The plan is built from the durable brief: it labels the original task DoD and
-# exclusions as scout-time context, says the promoted ship intent governs on
-# conflict, and never treats promotion's build steps as captain intent.
+# escalation rule, --yes ban and contract intent instructions. The contract a
+# promoted no-mistakes run receives is the one the scout's fresh spawn pinned in
+# the task record; a scout with no pin starts runs on the captain's words
+# instead. Promotion writes no new contract.
 # The instructions also carry `# Task` with
 # `## Captain's intent` preserved from the scout brief and promotion's ship-time
 # instructions under `## Firstmate spec`; the scout-time spec remains context but
@@ -275,8 +275,8 @@ PROMOTE_CONSENT_WORDS=
 
 SCOUT_BRIEF="$DATA/$ID/brief.md"
 # Promotion re-checks only the two Task bodies, the scope it has always
-# enforced: the Definition of Done was accepted at the scout's fresh spawn and
-# promotion does not re-litigate it. The helper still lists both leftover
+# enforced: the contract was accepted at the scout's fresh spawn and promotion
+# does not re-litigate it. The helper still lists both leftover
 # bodies in one pass instead of stopping at the first.
 if DISPATCH_PROBLEMS=$(fm_brief_dispatch_problems "$SCOUT_BRIEF" task-only); then
   echo "error: $SCOUT_BRIEF cannot be promoted; every unfinished Task body or malformed input is listed once:" >&2
@@ -349,6 +349,7 @@ fi
 # promoted no-mistakes worker that never received the ask-user escalation rule or
 # the --yes ban is the delivery hole this file used to leave open.
 INSTRUCTIONS="$DATA/$ID/ship-instructions.md"
+CONTRACT_PIN=$(sed -n 's/^contract=//p' "$META" | tail -n 1)
 PROMOTION_ASK_USER_BLOCK=
 if [ "$MODE" = no-mistakes ]; then
   PROMOTION_ASK_USER_BLOCK=$(fm_ask_user_escalation_block "$DATA" "$ID")
@@ -390,6 +391,7 @@ EOF
   fi
   printf '\n'
   fm_dod_block "$MODE" "$ID" "$BRANCH" "$FORGE" "$BASE_BRANCH" "$UPSTREAM_CONSENT" "$SCOUT_BRIEF"
+  [ "$MODE" != no-mistakes ] || fm_brief_intent_section "${CONTRACT_PIN%@*}"
 }
 mkdir -p "$DATA/$ID"
 [ ! -d "$INSTRUCTIONS" ] || { echo "error: ship instructions path is a directory: $INSTRUCTIONS" >&2; exit 1; }

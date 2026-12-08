@@ -7,8 +7,7 @@
 # `tasks-axi update --help` exposes --archive-body for recoverable note rewrites,
 # and `tasks-axi mv --help` exposes [<id>...] for atomic multi-ID moves required
 # by secondmate handoffs.
-# FM_TASKS_AXI_MIN follows the axi-family floor policy owned beside the floor
-# constants in bin/fm-bootstrap.sh.
+# FM_TASKS_AXI_MIN is read from bin/fm-tools.tsv via bin/fm-tools-lib.sh.
 # The feature probes are a separate concern and stay as defense in depth for
 # stripped or forked builds that advertise a current version without those flags.
 # `config/backlog-backend=manual` opts out of tasks-axi for routine firstmate
@@ -24,8 +23,9 @@
 # fm_tasks_axi_backend delegates to that resolver and preserves its status;
 # callers must check it before selecting backend-specific flags or exemptions.
 #
-# This file is the single owner of FM_TASKS_AXI_MIN. bin/fm-bootstrap.sh turns a
-# failing check into the operator-facing MISSING diagnostic.
+# bin/fm-tools.tsv is the single owner of the tasks-axi version; this file
+# reads FM_TASKS_AXI_MIN from it and bin/fm-bootstrap.sh turns a failing check
+# into the operator-facing MISSING diagnostic.
 #
 # COMPATIBILITY VERDICT REUSE. fm_tasks_axi_compatible costs three tasks-axi
 # subprocesses, and one session start needs the same verdict twice: once in
@@ -42,7 +42,16 @@
 # Both layers are bounded by process lifetime, so a tasks-axi install or upgrade
 # is picked up by the next process rather than being cached to disk.
 
-FM_TASKS_AXI_MIN=0.2.6
+_FM_TASKS_AXI_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [ -r "$_FM_TASKS_AXI_LIB_DIR/fm-tools-lib.sh" ]; then
+  # shellcheck source=bin/fm-tools-lib.sh
+  . "$_FM_TASKS_AXI_LIB_DIR/fm-tools-lib.sh"
+fi
+
+FM_TASKS_AXI_MIN=
+if declare -F fm_tool_version >/dev/null 2>&1; then
+  FM_TASKS_AXI_MIN=$(fm_tool_version tasks-axi 2>/dev/null || true)
+fi
 
 FM_TASKS_AXI_COMPATIBLE_MEMO=${FM_TASKS_AXI_COMPATIBLE:-}
 unset FM_TASKS_AXI_COMPATIBLE
@@ -51,13 +60,56 @@ case "$FM_TASKS_AXI_COMPATIBLE_MEMO" in
   *) FM_TASKS_AXI_COMPATIBLE_MEMO= ;;
 esac
 
+fm_tasks_axi_bin() {
+  printf '%s\n' "${FM_TASKS_AXI_BIN:-tasks-axi}"
+}
+
+fm_tasks_axi_resolved_bin() {
+  local bin
+  bin=$(fm_tasks_axi_bin)
+  case "$bin" in
+    */*)
+      [ -f "$bin" ] && [ -x "$bin" ] && printf '%s\n' "$bin"
+      ;;
+    *)
+      command -v "$bin" 2>/dev/null
+      ;;
+  esac
+}
+
 fm_tasks_axi_version_parts() {
-  local output
-  command -v tasks-axi >/dev/null 2>&1 || return 1
-  output=$(tasks-axi --version 2>/dev/null) || return 1
-  printf '%s\n' "$output" |
-    sed -n 's/.*\([0-9][0-9]*\)\.\([0-9][0-9]*\)\.\([0-9][0-9]*\).*/\1 \2 \3/p' |
-    head -1
+  local bin output
+  bin=$(fm_tasks_axi_resolved_bin) || return 1
+  output=$("$bin" --version 2>/dev/null) || return 1
+  printf '%s\n' "$output" | LC_ALL=C awk '
+    {
+      line = $0
+      sub(/^[[:space:]]+/, "", line)
+      sub(/[[:space:]\r]+$/, "", line)
+      if (line == "") next
+      sub(/^tasks-axi[[:space:]]+/, "", line)
+      sub(/^[vV]/, "", line)
+      pre = 0
+      if (line ~ /\+/) {
+        plus = index(line, "+")
+        build = substr(line, plus + 1)
+        if (build !~ /^[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*$/) exit 1
+        line = substr(line, 1, plus - 1)
+      }
+      if (line ~ /-/) {
+        dash = index(line, "-")
+        pr = substr(line, dash + 1)
+        if (pr !~ /^(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*$/) exit 1
+        pre = 1
+        line = substr(line, 1, dash - 1)
+      }
+      if (line !~ /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/) exit 1
+      split(line, p, ".")
+      printf "%s %s %s %d\n", p[1], p[2], p[3], pre
+      found = 1
+      exit 0
+    }
+    END { if (!found) exit 1 }'
 }
 
 fm_tasks_axi_compatible() {
@@ -74,19 +126,24 @@ fm_tasks_axi_compatible() {
 }
 
 fm_tasks_axi_compatible_probe() {
-  local parts major minor patch extra
+  local parts major minor patch pre extra
   local min_major min_minor min_patch min_extra
+  # Fail closed when the registry floor is missing or not an exact x.y.z release.
+  LC_ALL=C awk -v v="${FM_TASKS_AXI_MIN:-}" \
+    'BEGIN { exit !(v ~ /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/) }' \
+    || return 1
   parts=$(fm_tasks_axi_version_parts) || return 1
   [ -n "$parts" ] || return 1
-  IFS=' ' read -r major minor patch extra <<< "$parts"
+  IFS=' ' read -r major minor patch pre extra <<< "$parts"
   # An unparseable version is incompatible, never assumed current, so a
   # development or vendored build cannot pass a floor it was never checked against.
-  [ -n "$major" ] && [ -n "$minor" ] && [ -n "$patch" ] && [ -z "$extra" ] || return 1
+  [ -n "$major" ] && [ -n "$minor" ] && [ -n "$patch" ] && [ -n "$pre" ] && [ -z "$extra" ] || return 1
   IFS='.' read -r min_major min_minor min_patch min_extra <<< "$FM_TASKS_AXI_MIN"
   [ -n "$min_major" ] && [ -n "$min_minor" ] && [ -n "$min_patch" ] && [ -z "$min_extra" ] || return 1
   if [ "$major" -gt "$min_major" ] ||
     { [ "$major" -eq "$min_major" ] && [ "$minor" -gt "$min_minor" ]; } ||
-    { [ "$major" -eq "$min_major" ] && [ "$minor" -eq "$min_minor" ] && [ "$patch" -ge "$min_patch" ]; }; then
+    { [ "$major" -eq "$min_major" ] && [ "$minor" -eq "$min_minor" ] && [ "$patch" -gt "$min_patch" ]; } ||
+    { [ "$major" -eq "$min_major" ] && [ "$minor" -eq "$min_minor" ] && [ "$patch" -eq "$min_patch" ] && [ "$pre" -eq 0 ]; }; then
     fm_tasks_axi_update_has_archive_body && fm_tasks_axi_mv_has_multi_id
     return $?
   fi
@@ -94,16 +151,16 @@ fm_tasks_axi_compatible_probe() {
 }
 
 fm_tasks_axi_update_has_archive_body() {
-  local output
-  command -v tasks-axi >/dev/null 2>&1 || return 1
-  output=$(tasks-axi update --help 2>&1) || return 1
+  local bin output
+  bin=$(fm_tasks_axi_resolved_bin) || return 1
+  output=$("$bin" update --help 2>&1) || return 1
   printf '%s\n' "$output" | grep -F -- '--archive-body' >/dev/null
 }
 
 fm_tasks_axi_mv_has_multi_id() {
-  local output
-  command -v tasks-axi >/dev/null 2>&1 || return 1
-  output=$(tasks-axi mv --help 2>&1) || return 1
+  local bin output
+  bin=$(fm_tasks_axi_resolved_bin) || return 1
+  output=$("$bin" mv --help 2>&1) || return 1
   printf '%s\n' "$output" | grep -F -- '[<id>...]' >/dev/null
 }
 
@@ -201,7 +258,7 @@ fm_tasks_axi_backend_available() {
 
 # Typed public-followup completions (Main 1851 F4, Main 1875 F3). bin/fm-tasks-axi.sh clears a
 # finished obligation's blocked-by edges after `public-followup waive` or `record-delivery`, so
-# it must name the same id tasks-axi completed, in every form tasks-axi 0.2.6 accepts.
+# it must name the same id tasks-axi completed, in every form tasks-axi accepts.
 #
 # fm_typed_completion_resolve <tasks-axi args...>: reads the arguments with tasks-axi's own
 # grammar: an optional leading `task` noun (dist/src/cli.js:82-83); the command

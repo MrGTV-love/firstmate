@@ -1,6 +1,6 @@
 # omp (Oh My Pi)
 
-Minimum supported omp is 18.1.20: session-proof restoration requires [`AgentSession.waitForSessionTransition()` introduced in v18.1.20](https://github.com/can1357/oh-my-pi/blob/v18.1.20/packages/coding-agent/src/session/agent-session.ts#L4368) (tag commit `1bd60c6fbd`), absent in v18.1.19 and v18.1.11.
+The minimum supported `omp` version lives in [`bin/fm-tools.tsv`](../../../bin/fm-tools.tsv): session-proof restoration requires [`AgentSession.waitForSessionTransition()` introduced in v18.1.20](https://github.com/can1357/oh-my-pi/blob/v18.1.20/packages/coding-agent/src/session/agent-session.ts#L4368) (tag commit `1bd60c6fbd`), absent in v18.1.19 and v18.1.11.
 Historical worker and runtime evidence is owned by [runtime verification](../../../docs/verification/runtime-backends.md#oh-my-pi-omp); [supervision verification](../../../docs/verification/supervision.md#omp-oh-my-pi-native-delivery-2026-09-05) owns the primary evidence.
 omp is a Pi fork, so `references/harness/pi.md` is the nearest relative; every difference from Pi is stated here.
 Cross-harness provider and credential identity is owned by `references/common/model-and-effort.md`.

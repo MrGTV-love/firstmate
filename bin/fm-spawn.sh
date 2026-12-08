@@ -37,26 +37,23 @@
 #   classifier: other prose is accepted. Legacy briefs use marked captain words
 #   when present, otherwise their Task body. Relaunches and secondmate charters
 #   do not run this concrete-ask check; bin/fm-dod-lib.sh owns the helper.
-#   A fresh spawn also refuses a leftover `## Definition Of Done (task)` placeholder;
-#   one refusal lists every leftover Task body and DoD token in a single pass,
-#   then prints the repair, including the unfenced `DoD file: <absolute path>`
-#   line inside that section naming a finished criteria file, which is the only
-#   escape. A
-#   fresh spawn of a brief with no such section warns once on stderr and
-#   proceeds. A relaunch re-checks only the Task bodies, because the Definition
-#   of Done was accepted at the fresh spawn; a secondmate
-#   charter never reaches
-#   the check (bin/fm-dod-lib.sh owns it).
+#   A fresh ship or scout spawn also refuses a brief whose
+#   `## Definition Of Done (task)` names no consumable acceptance contract on its
+#   `contract=<absolute path>` line under the data directory: the contract must give every criterion an ID
+#   and a tier, repeat no ID, and record a Contract Review Exit that is not
+#   pending. One refusal lists every leftover Task body and input problem in a
+#   single pass, then prints the repair. An accepted fresh spawn pins the
+#   contract in the task record as `contract=<path>@<sha256>`, which a relaunch
+#   keeps. A relaunch re-checks only the Task bodies, because the contract was
+#   accepted at the fresh spawn; a secondmate charter never reaches the check
+#   (bin/fm-dod-lib.sh owns it).
 #   Ship/scout egress is resolved before provisioning by fm-jev-egress.ts;
 #   docs/configuration.md "Tool coverage and outbound calls" owns the brief
 #   directive, metadata, native find selection, and relaunch contract.
 #   Every ship or scout spawn renders `launch-brief.md`; for a no-mistakes ship
-#   it also carries the current `--intent` contract, the extracted captain
-#   intent and current separate verification-plan instructions, even when the
-#   original brief predates the plan input. A legacy mixed Task is accepted there
-#   only under bin/fm-dod-lib.sh's
-#   provenance-marking rules; unmarked legacy Tasks stop for migration rather
-#   than becoming intent. That library owns the intent rules. When
+#   it also carries the current intent section naming the contract path the
+#   pipeline receives as `--intent-file`. bin/fm-dod-lib.sh owns the intent
+#   rules. When
 #   the explicit mode carries less rigor than the project's standing posture, a
 #   loud one-line deviation notice is printed and the spawn continues.
 #   no-mistakes-prod-only is a registry policy rather than a task mode and is
@@ -232,7 +229,8 @@
 #   workspace, which must then match exactly one. --secondmate is the deliberate
 #   exception: it stands up that secondmate home's own workspace.
 #   Herdr additionally uses a presentation-only layout by default when the
-#   selected client and running server meet the Herdr 0.8.0 floor. The local
+#   selected client and running server meet the herdr-presentation floor
+#   (bin/fm-tools.tsv). The local
 #   config/herdr-presentation-spaces file can say off to disable it or on to
 #   opt in below that floor; an empty file remains the historical opt-in form.
 #   A clean fresh task first writes state/<id>.herdr-presentation atomically,
@@ -625,7 +623,7 @@
 #   cannot be resolved refuses the whole spawn: the copy is leased where it stands and nothing is launched.
 #   One absolute thirty-minute bound covers every get and is read before each get, after the custody scan.
 #   After the move a second snapshot is compared with the first. The copy's own refs (HEAD, the
-#   branch it had at the first snapshot, the branch the move advances, and the one anchor ref
+#   branch it had at the first snapshot, the branch the move advances, and the one custody ref
 #   this task's own preparation creates) must show only the expected move: any other difference
 #   fails the spawn, never reports success. A change to any other ref in the namespace the pool
 #   shares is printed as context, never a refusal. Ignored entries are compared by identity
@@ -1275,6 +1273,12 @@ fm_backlog_directory_present "$STATE" "state directory" || {
 . "$SCRIPT_DIR/fm-claude-memory-lib.sh"
 # shellcheck source=bin/fm-dispatch-capacity-lib.sh
 . "$SCRIPT_DIR/fm-dispatch-capacity-lib.sh"
+# shellcheck source=bin/fm-spawn-harness-launch-lib.sh
+. "$SCRIPT_DIR/fm-spawn-harness-launch-lib.sh"
+# shellcheck source=bin/fm-spawn-harness-delivery-lib.sh
+. "$SCRIPT_DIR/fm-spawn-harness-delivery-lib.sh"
+# shellcheck source=bin/fm-spawn-command-lib.sh
+. "$SCRIPT_DIR/fm-spawn-command-lib.sh"
 # Fail closed before any fleet mutation: a no-mistakes gate agent must never spawn
 # a direct report (see bin/fm-gate-refuse-lib.sh).
 FM_GATE_EVENT_TASK=$SPAWN_GUARD_TASK
@@ -2163,8 +2167,9 @@ SPAWN_BRIEF_DELIVERED=0
 SPAWN_BRIEF_FAILURE_REASON=
 SPAWN_ENDPOINT_CLOSED=0
 SPAWN_TREEHOUSE_ABORT_TARGET=
-# The acquisition endpoint once a copy was passed over: never closed again; an abort settles it instead (spawn_settle_passed_over_pane).
-SPAWN_PASSED_OVER_PANE=
+# Durable treehouse lease acquired by this fresh spawn; cleared once launched,
+# skipped, passed over, or retained by a refusal so only an unlaunched abort releases it.
+SPAWN_LEASED_WORKTREE=
 SPAWN_ROUTING_PAIR=
 
 spawn_fresh_commit_rollback() {
@@ -2295,10 +2300,16 @@ spawn_abort_cleanup() {
       fi
     fi
   fi
-  # After a pass-over the pane is never closed by an abort: closing it proves nothing about a get still running there, so
-  # the get is interrupted in place and proved gone from the pane's process table instead. This never ends the cleanup early.
-  if [ -n "$SPAWN_PASSED_OVER_PANE" ] && [ "$KIND" != secondmate ] && [ "$SPAWN_LAUNCH_SENT" = 0 ]; then
-    spawn_settle_passed_over_pane || status=1
+  # Release a freshly leased copy only on an unlaunched abort that did not
+  # retain, refuse, skip, or pass over the copy. Never force-return here.
+  if [ -n "$SPAWN_LEASED_WORKTREE" ] && [ "$KIND" != secondmate ] &&
+    [ "$RELAUNCH" -eq 0 ] && [ "$SPAWN_LAUNCH_SENT" = 0 ]; then
+    if spawn_treehouse_return_supports_if_holder; then
+      (cd "$PROJ_ABS" && "${FM_TREEHOUSE_BIN:-treehouse}" return "$SPAWN_LEASED_WORKTREE" --if-lease-holder "$ID" </dev/null >/dev/null 2>&1) || true
+    else
+      (cd "$PROJ_ABS" && "${FM_TREEHOUSE_BIN:-treehouse}" return "$SPAWN_LEASED_WORKTREE" </dev/null >/dev/null 2>&1) || true
+    fi
+    SPAWN_LEASED_WORKTREE=
   fi
   if [ "$ORCA_ABORT_CLEANUP" = 1 ]; then
     ORCA_ABORT_CLEANUP=0
@@ -3059,246 +3070,6 @@ else
 fi
 [ -z "$HARNESS_ARG" ] || ARG3=$HARNESS_ARG
 
-shell_quote() {
-  printf "'"
-  printf '%s' "$1" | sed "s/'/'\\\\''/g"
-  printf "'"
-}
-model_flag_for_harness() {
-  local harness=$1 model=$2
-  [ -n "$model" ] && [ "$model" != default ] || return 0
-  case "$harness" in
-  claude | codex | opencode | pi | pi-signed | grok | kimi | cursor | gemini | muse | rovo | omp | agy | devin)
-    printf -- '--model %s ' "$(shell_quote "$model")"
-    ;;
-  esac
-}
-
-resolve_pi_executable() {
-  local candidate dir
-  candidate=$(type -P -- "$1" 2>/dev/null) || return 1
-  [ -x "$candidate" ] || return 1
-  case "$candidate" in
-  /*) printf '%s\n' "$candidate" ;;
-  *)
-    dir=$(cd "$(dirname "$candidate")" 2>/dev/null && pwd -P) || return 1
-    printf '%s/%s\n' "$dir" "$(basename "$candidate")"
-    ;;
-  esac
-}
-
-# Pi's CLI surface is version-dependent, so probe the resolved executable's help
-# before composing the optional regular-TUI flag. An absent or inconclusive probe
-# omits the flag so older Pi versions can still spawn.
-pi_supports_tui_mode() {
-  local executable=$1 help
-  help=$("$executable" --help 2>&1) || return 1
-  grep -Eq -- '(^|[[:space:]])--tui-mode([[:space:]=]|$)' <<<"$help"
-}
-
-# Same help-probe shape as pi_supports_tui_mode for the session-scoped project
-# trust flag. A seeded secondmate home carries tracked .pi/extensions that gate
-# Pi behind "Trust project folder?" on first launch; --approve trusts that
-# launch cwd for the run without rewriting ~/.pi/agent/trust.json.
-pi_supports_approve() {
-  local executable=$1 help
-  help=$("$executable" --help 2>&1) || return 1
-  # Pi prints "--approve, -a"; allow comma (and any non-token char) after the name.
-  grep -Eq -- '(^|[[:space:]])--approve([^[:alnum:]_-]|$)' <<<"$help"
-}
-
-# MODEL_CATALOG_READ is the normalized harness catalog this spawn has already
-# read, an empty catalog when that read failed, and empty when no read happened.
-# The model validators below and the model-index check fill it, so the
-# freshness check compares against it instead of reading the harness again.
-MODEL_CATALOG_READ=
-hold_model_catalog() { # <harness> <raw-listing>
-  MODEL_CATALOG_READ=$(printf '%s\n' "$2" | fm_model_catalog_normalize "$1" 2>/dev/null) || MODEL_CATALOG_READ=
-  [ -n "$MODEL_CATALOG_READ" ] || MODEL_CATALOG_READ='{"models":[]}'
-}
-
-# omp pre-launch validation for non-index-entry literals. `omp models --json`
-# (omp 18.1.11) prints
-# {"models":[{"provider","id","selector":"<provider>/<id>",...}]} for built-in and
-# auto-discovered providers only; it never lists a provider an extension
-# registers at runtime (claude-bridge is the verified example), so the check is
-# scoped exactly to what the listing can prove: a <provider>/<id> whose provider
-# IS listed must be listed too, a provider the listing does not know passes
-# through with a notice, a bare fuzzy pattern is omp's own matcher's job, and an
-# unreadable listing establishes nothing (harness-adapters model-and-effort.md).
-omp_model_validate() { # <omp-bin> <model>
-  local bin=$1 model=$2 provider verdict listing
-  [ -n "$model" ] && [ "$model" != default ] || return 0
-  case "$model" in */*) ;; *) return 0 ;; esac
-  provider=${model%%/*}
-  listing=$(omp_models_listing "$bin")
-  hold_model_catalog omp "$listing"
-  verdict=$(omp_catalog_verdict "$listing" "$model")
-  case "$verdict" in
-  listed | unreadable) return 0 ;;
-  unknown-provider)
-    echo "notice: omp provider '$provider' is not in 'omp models --json' (extension-registered providers are never listed); launching '$model' unvalidated" >&2
-    return 0
-    ;;
-  esac
-  echo "error: omp model '$model' is not listed by 'omp models --json' although provider '$provider' is; choose a listed <provider>/<id> or omit --model" >&2
-  return 1
-}
-
-# The raw `omp models --json` listing, or nothing when it cannot be read or
-# jq is not there to read it.
-omp_models_listing() { # <omp-bin>
-  local listing
-  command -v jq >/dev/null 2>&1 || return 0
-  # shellcheck source=bin/fm-duration-lib.sh
-  . "$SCRIPT_DIR/fm-duration-lib.sh"
-  # shellcheck disable=SC2016 # Positional expansion belongs to the child.
-  listing=$(OMP_SKIP_SETUP=1 fm_duration_timed model-catalog.omp 0 sh -c 'exec "$@" 2>/dev/null' sh "$1" models --json) || return 0
-  printf '%s\n' "$listing"
-}
-
-# Shared catalog verdict for a <provider>/<id> selector against that listing,
-# printed on stdout: listed, unlisted (provider listed, id not),
-# unknown-provider, or unreadable (no jq, no listing, or an empty one - which
-# establishes nothing).
-omp_catalog_verdict() { # <listing> <provider/id>
-  local listing=$1 model=$2 provider providers
-  providers=$(printf '%s' "$listing" | jq -r '.models[]?.provider // empty' 2>/dev/null | sort -u) || { echo unreadable; return 0; }
-  [ -n "$providers" ] || { echo unreadable; return 0; }
-  provider=${model%%/*}
-  if ! grep -qxF -- "$provider" <<<"$providers"; then
-    echo unknown-provider
-  elif printf '%s' "$listing" | jq -e --arg m "$model" '.models[]? | select(.selector == $m)' >/dev/null 2>&1; then
-    echo listed
-  else
-    echo unlisted
-  fi
-}
-
-# Read YAML directly: `omp config get` can layer project settings and initialize
-# writable Settings, so it is not a read-only global-file probe. The header
-# owns the default-role admission contract and points to its regression suite.
-omp_default_role_validate() {
-  local bin=$1 model=$2 raw=${3:-} agent_dir=${4:-} role selector verdict remedy model_flag dependency raw_model
-  if [ -n "$raw" ]; then
-    model_flag=$(model_flag_for_harness omp "$model")
-    raw=${raw//__MODELFLAG__/$model_flag}
-    dependency=$(node --input-type=module - "$SCRIPT_DIR/fm-arm-command-policy.mjs" "$raw" 2>/dev/null <<'JS'
-import { pathToFileURL } from "node:url";
-const { Lexer } = await import(pathToFileURL(process.argv[2]).href);
-class LaunchLexer extends Lexer {
-  readWord() {
-    const start = this.index;
-    const word = super.readWord();
-    if (word) word.source = this.source.slice(start, this.index);
-    return word;
-  }
-}
-const { tokens, error } = new LaunchLexer(process.argv[3]).tokenize();
-const readableToken = token => token.type === "word"
-  ? /^(?:[A-Za-z0-9_./:=,@%+-]|\x27[^\x27]*\x27|\x22[^\x22\x24\x60\\]*\x22)+$/.test(token.source)
-  : token.type === "redir" && [">", ">>", "<", "<>", ">&", "<&"].includes(token.value);
-if (error) process.exit(1);
-const readable = tokens.every(readableToken);
-const words = [];
-for (let i = 0; i < tokens.length; i++) {
-  const token = tokens[i];
-  if (token.type === "redir") {
-    if (!token.inlineTarget) i++;
-    continue;
-  }
-  words.push(token);
-}
-let i = 0;
-let agentDir = "";
-let certain = true;
-while (/^[A-Za-z_][A-Za-z0-9_]*=/.test(words[i]?.value || "")) {
-  const word = words[i++];
-  if (!/^[A-Za-z_][A-Za-z0-9_]*=/.test(word.source)) certain = false;
-  if (word.value.startsWith("PI_CODING_AGENT_DIR=")) {
-    agentDir = word.value.slice("PI_CODING_AGENT_DIR=".length);
-  }
-  if (/^(OMP_PROFILE|PI_PROFILE)=.+/.test(word.value)) certain = false;
-}
-if (!/(^|\/)omp$/.test(words[i]?.value || "")) certain = false;
-let pinned = false;
-const models = [];
-const literalToken = token => token?.type === "word" && token.literal && !token.unquotedExpansion;
-const operandOptions = new Set([
-  "--smol", "--slow", "--goal", "--prewalk-into", "--plan-yolo-into",
-  "--provider", "--api-key", "--system-prompt", "--system-prompt-template",
-  "--append-system-prompt", "--profile", "--alias", "--cwd", "--mode", "--config",
-  "--add-dir", "--session-dir", "--models", "--tools", "--thinking", "--service-tier",
-  "--hook", "--extension", "-e", "--skills", "--export", "--max-time",
-  "--approval-mode", "--plugin-dir", "--prompt",
-]);
-for (i++; i < words.length; i++) {
-  if (words[i].type !== "word" || words[i].value === "--") break;
-  if (!literalToken(words[i])) continue;
-  const option = words[i].value;
-  if (option === "--profile" || option.startsWith("--profile=")) certain = false;
-  if (/^--model=.+/.test(option)) {
-    pinned = true;
-    models.push(option.slice("--model=".length));
-  } else if ((option === "--model" || option === "-m") && words[i + 1]?.type === "word") {
-    pinned = true;
-    if (literalToken(words[i + 1])) models.push(words[i + 1].value);
-    i++;
-  } else if (operandOptions.has(option) && words[i + 1]?.type === "word") {
-    i++;
-  } else if (["--plan", "--resume", "--restore", "-r"].includes(option)
-      && words[i + 1]?.type === "word" && !words[i + 1].value.startsWith("-")) {
-    i++;
-  }
-}
-if (!readable || !certain || !agentDir.startsWith("/") || /[\n\r]/.test(agentDir)) agentDir = "";
-process.stdout.write(JSON.stringify({ pinned, agentDir, models }));
-JS
-    ) || return 0
-    while IFS= read -r raw_model; do
-      fm_omp_api_billing_route_check "$raw_model" || return 1
-    done < <(printf '%s' "$dependency" | jq -r '.models[]' 2>/dev/null)
-    agent_dir=$(printf '%s' "$dependency" | jq -r '.agentDir' 2>/dev/null) || return 0
-    [ "$(printf '%s' "$dependency" | jq -r '.pinned' 2>/dev/null)" = false ] || return 0
-  else
-    { [ -z "$model" ] || [ "$model" = default ]; } || return 0
-  fi
-  [ -z "${OMP_PROFILE:-}" ] && [ -z "${PI_PROFILE:-}" ] || return 0
-  [ -n "$agent_dir" ] || return 0
-  role=$(ruby -ryaml -e '
-config = YAML.safe_load(File.read(File.expand_path(ARGV.fetch(0))), aliases: true)
-config = {} if config.nil?
-exit 1 unless config.is_a?(Hash)
-roles = config["modelRoles"]
-roles = {} if roles.nil?
-exit 1 unless roles.is_a?(Hash)
-role = roles["default"]
-exit 1 unless role.nil? || role.is_a?(String)
-print role.to_s
-' "$agent_dir/config.yml" 2>/dev/null) || return 0
-  remedy="pass --model <provider>/<id> (or a dispatch profile) so this launch stops depending on the shared default, or restore the Default role in omp with /model"
-  if [ -z "$role" ]; then
-    echo "error: omp modelRoles.default is not set in the shared omp config, so an omp launch with no --model would silently run on the first model with credentials (a free-tier model that answers HTTP 429); $remedy" >&2
-    return 1
-  fi
-  selector=$role
-  case "$role" in
-  *:off | *:minimal | *:low | *:medium | *:high | *:xhigh | *:max | *:auto) selector=${role%:*} ;;
-  esac
-  case "$selector" in */*) ;; *) return 0 ;; esac
-  python3 "$SCRIPT_DIR/fm-dsh.py" check omp "$selector" || return 1
-  verdict=$(omp_catalog_verdict "$(PI_CODING_AGENT_DIR="$agent_dir" omp_models_listing "$bin")" "$selector")
-  case "$verdict" in
-  unknown-provider)
-    echo "notice: omp provider '${selector%%/*}' is not in 'omp models --json' (extension-registered providers are never listed); launching '$role' unvalidated" >&2
-    ;;
-  unlisted)
-    echo "error: omp modelRoles.default '$role' is not listed by 'omp models --json' although provider '${selector%%/*}' is, so an omp launch with no --model would silently run on the first model with credentials (a free-tier model that answers HTTP 429); $remedy" >&2
-    return 1
-    ;;
-  esac
-  return 0
-}
 
 # agy pre-launch validation for non-index-entry literals. `agy models`
 # (agy 1.2.0) prints one model per
@@ -3333,6 +3104,9 @@ agy_model_validate() {  # <agy-bin> <model>
   echo "error: agy model '$model' is not listed by 'agy models'; choose a listed id or omit --model" >&2
   return 1
 }
+
+# The verified launch command per adapter. The knowledge half of each adapter
+# (busy-state source, exit command, dialogs, quirks) lives in the harness-adapters skill.
 
 # The verified launch command per adapter. The knowledge half of each adapter
 # (busy-state source, exit command, dialogs, quirks) lives in the harness-adapters skill.
@@ -4166,273 +3940,6 @@ if ! fm_api_key_guard "$HARNESS" "$ALLOW_API_KEY" "$WORKER_ACCOUNT" \
   exit 1
 fi
 
-secondmate_registry_value() {
-  secondmate_registry_field "$DATA/secondmates.md" "$1" "$2"
-}
-
-resolve_kimi_binary() {
-  local candidate dir fallback
-  candidate=$(command -v kimi 2>/dev/null || true)
-  if [ -n "$candidate" ] && [ -x "$candidate" ]; then
-    case "$candidate" in
-    /*)
-      printf '%s\n' "$candidate"
-      return 0
-      ;;
-    *)
-      dir=$(cd "$(dirname "$candidate")" 2>/dev/null && pwd -P) || dir=
-      if [ -n "$dir" ]; then
-        printf '%s/%s\n' "$dir" "$(basename "$candidate")"
-        return 0
-      fi
-      ;;
-    esac
-  fi
-  fallback="${HOME:-}/.kimi-code/bin/kimi"
-  if [ -n "${HOME:-}" ] && [ -x "$fallback" ]; then
-    printf '%s\n' "$fallback"
-    return 0
-  fi
-  echo "error: kimi executable not found; searched PATH for 'kimi' and fallback '$fallback'" >&2
-  return 1
-}
-
-resolve_muse_binary() {
-  local candidate dir
-  candidate=$(command -v muse 2>/dev/null || true)
-  if [ -n "$candidate" ] && [ -x "$candidate" ]; then
-    case "$candidate" in
-    /*)
-      printf '%s\n' "$candidate"
-      return 0
-      ;;
-    *)
-      dir=$(cd "$(dirname "$candidate")" 2>/dev/null && pwd -P) || dir=
-      if [ -n "$dir" ]; then
-        printf '%s/%s\n' "$dir" "$(basename "$candidate")"
-        return 0
-      fi
-      ;;
-    esac
-  fi
-  echo "error: muse executable not found on PATH; install Muse Code or select a different verified harness" >&2
-  return 1
-}
-
-resolve_rovo_binary() {
-  local candidate dir fallback
-  candidate=$(command -v rovo 2>/dev/null || true)
-  if [ -n "$candidate" ] && [ -x "$candidate" ]; then
-    case "$candidate" in
-    /*)
-      printf '%s\n' "$candidate"
-      return 0
-      ;;
-    *)
-      dir=$(cd "$(dirname "$candidate")" 2>/dev/null && pwd -P) || dir=
-      if [ -n "$dir" ]; then
-        printf '%s/%s\n' "$dir" "$(basename "$candidate")"
-        return 0
-      fi
-      ;;
-    esac
-  fi
-  fallback="${HOME:-}/.local/bin/rovo"
-  if [ -n "${HOME:-}" ] && [ -x "$fallback" ]; then
-    printf '%s\n' "$fallback"
-    return 0
-  fi
-  echo "error: rovo executable not found; searched PATH for 'rovo' and fallback '$fallback'" >&2
-  return 1
-}
-
-# muse_credential_present: 0 when a launched muse pane can reach its provider
-# without an interactive login. muse offers exactly two credential paths
-# (verified, muse 0.1.0-R708.1): the META_API_KEY environment variable, which
-# always takes priority, and a stored credential written by `muse auth set` or
-# `muse login` into <config>/muse/auth.json. This is a PREFLIGHT rather than a
-# rendered-screen check because an unauthenticated pane does not exit - it sits
-# on an OAuth device-code prompt ("Sign in at this page ... Waiting for
-# approval...") waiting for a human who is not there, which would look to
-# supervision like a wedged worker rather than a missing credential.
-muse_worker_meta_api_key_present() {
-  local session worker_env
-  case $'\n'"$LAUNCH_ENV_NAMES"$'\n' in
-  *$'\nMETA_API_KEY\n'*) ;;
-  *) return 1 ;;
-  esac
-  [ "$BACKEND" = tmux ] || return 1
-  if [ -n "${TMUX:-}" ]; then
-    session=$(tmux display-message -p '#S' 2>/dev/null) || return 1
-  else
-    tmux has-session -t firstmate 2>/dev/null || return 1
-    session=firstmate
-  fi
-  worker_env=$(tmux show-environment -t "$session" META_API_KEY 2>/dev/null) || return 1
-  case "$worker_env" in
-  META_API_KEY=?*) return 0 ;;
-  esac
-  return 1
-}
-
-muse_credential_present() {
-  local auth=$1
-  [ -s "$auth" ] || muse_worker_meta_api_key_present
-}
-
-# relaunch_resume_args: the launch arguments that keep a RELAUNCH bound to the
-# agent session this endpoint's runtime already reports, so the runtime's own
-# status authority survives the replacement.
-#
-# Why this exists, and why it is relaunch-only: some runtimes bind a pane's
-# agent status to one session identity and ignore reports carrying another (the
-# defect fixed 2026-09-21 for Herdr-backed Pi workers - docs/herdr-backend.md
-# "Agent status authority and relaunch"). A fresh replacement session is
-# exactly such a report, so the pane freezes at the previous agent's last
-# reported state. Passing the SAME session back to the replacement keeps that
-# identity, and the authority with it; no fresh spawn needs this because nothing
-# is bound yet.
-#
-# The reference is read from the endpoint's own runtime record, never guessed
-# from what looks recent, and only for an adapter with a verified resume form
-# whose own agent label reported it
-# (bin/fm-control-lib.sh's fm_control_relaunch_resume_flag owns both rules, and
-# bin/backends/herdr.sh's fm_backend_herdr_pane_agent_session_ref owns the
-# read). Every other combination prints nothing, so the launch stays exactly
-# what it was before this existed: a fresh session.
-#
-# Prints the arguments with the single leading space that appends them to the
-# launch line, so an empty result leaves every other launch byte-identical.
-#
-# Only the Herdr backend is asked: it is the one adapter whose runtime records a
-# per-pane agent session, and on every other backend the pane carries no such
-# identity for a replacement to preserve. An unreadable registration - no
-# agent, a stale one, a malformed reference - degrades to that same
-# fresh-session launch rather than refusing, because nothing here is a safety
-# property; it preserves a display and supervision signal.
-relaunch_resume_args() {  # <harness> <backend> <target>
-  local harness=${1-} backend=${2-} target=${3-} identity agent ref flag
-  [ "$backend" = herdr ] || return 0
-  [ -n "$target" ] || return 0
-  fm_backend_herdr_parse_target "$target" || return 0
-  identity=$(fm_backend_herdr_pane_agent_session_ref "$FM_BACKEND_HERDR_SESSION" "$FM_BACKEND_HERDR_PANE") || return 0
-  agent=${identity%%$'\t'*}
-  ref=${identity#*$'\t'}
-  flag=$(fm_control_relaunch_resume_flag "$harness" "$agent") || return 0
-  [ -n "$flag" ] && [ -n "$ref" ] || return 0
-  printf -- ' %s %s' "$flag" "$(shell_quote "$ref")"
-}
-
-
-effort_flag_for_harness() {
-  local harness=$1 effort=$2 model=${3:-}
-  [ -n "$effort" ] && [ "$effort" != default ] || return 0
-  case "$harness" in
-  claude)
-    case "$effort" in
-    low | medium | high | xhigh | max) printf -- '--effort %s ' "$(shell_quote "$effort")" ;;
-    esac
-    ;;
-  codex)
-    # The installed codex config schema uses model_reasoning_effort. The
-    # installed model catalog supports max for gpt-5.6-luna; keep that level
-    # scoped to the model whose catalog entry advertises it.
-    case "$effort" in
-    low | medium | high | xhigh) printf -- '-c %s ' "$(shell_quote "model_reasoning_effort=\"$effort\"")" ;;
-    max)
-      [ "$model" = gpt-5.6-luna ] || return 0
-      printf -- '-c %s ' "$(shell_quote 'model_reasoning_effort="max"')"
-      ;;
-    esac
-    ;;
-  grok)
-    # grok exposes both --effort and --reasoning-effort; firstmate's profile
-    # axis is the reasoning knob. As of grok 0.2.99, --reasoning-effort accepts
-    # only low|medium|high and rejects both xhigh and max, so omit those rather
-    # than passing a known-bad value.
-    case "$effort" in
-    low | medium | high) printf -- '--reasoning-effort %s ' "$(shell_quote "$effort")" ;;
-    esac
-    ;;
-  agy)
-    # agy 1.2.0 --effort accepts exactly low|medium|high, so xhigh and max are
-    # omitted rather than passed as known-bad values (record-and-omit).
-    case "$effort" in
-    low | medium | high) printf -- '--effort %s ' "$(shell_quote "$effort")" ;;
-    esac
-    ;;
-  pi | pi-signed)
-    # Pi 0.80.6 accepts the full shared effort vocabulary, including max, through
-    # its --thinking flag.
-    case "$effort" in
-    ultra)
-      "$SCRIPT_DIR/fm-harness.sh" validate-native-effort "$harness" "$model" "$effort" || return 1
-      printf -- '--codex-effort %s ' "$(shell_quote ultra)"
-      ;;
-    low | medium | high | xhigh | max) printf -- '--thinking %s ' "$(shell_quote "$effort")" ;;
-    esac
-    ;;
-  omp)
-    # omp 18.1.11 --thinking accepts off|minimal|low|medium|high|xhigh|max|auto,
-    # a superset of the shared vocabulary, so every level maps straight across.
-    case "$effort" in
-    low | medium | high | xhigh | max) printf -- '--thinking %s ' "$(shell_quote "$effort")" ;;
-    esac
-    ;;
-  opencode)
-    # opencode's interactive `opencode --prompt` launch has no effort flag
-    # (`opencode run --variant` is a different, non-interactive mode). Its
-    # config schema (opencode 1.18.32, `opencode debug config` / config.json)
-    # carries per-model reasoning effort as agent.<name>.variant, "Default model
-    # variant for this agent (applies only when using the agent's configured
-    # model)", so the effort rides the OPENCODE_CONFIG_CONTENT JSON the launch
-    # already writes: the default build agent is pinned to the resolved model
-    # and the effort named as its variant, which OpenCode resolves against that
-    # model's own variant list. Those lists are per-provider (anthropic/* expose
-    # high|max, openai/* expose low|medium|high|xhigh), so emit the variant only
-    # when the resolved model's provider is known to expose that effort; any
-    # other provider, or an effort outside its family's list, keeps the
-    # permission-only launch and omits the variant (record-and-omit, as codex
-    # and grok do). Without a resolved model the variant has nothing to key to
-    # and is likewise omitted. The fragment lands inside the launch's
-    # single-quoted assignment, so a literal quote in the model id must close and
-    # reopen that quoting.
-    [ -n "$model" ] && [ "$model" != default ] || return 0
-    case "${model%%/*}:$effort" in
-    anthropic:high | anthropic:max) ;;
-    openai:low | openai:medium | openai:high | openai:xhigh) ;;
-    *) return 0 ;;
-    esac
-    local model_json
-    model_json=$(json_escape "$model")
-    model_json=${model_json//\'/\'\\\'\'}
-    printf ',"agent":{"build":{"model":"%s","variant":"%s"}}' "$model_json" "$effort"
-    ;;
-  muse)
-    # muse 0.1.0-R708.1 --reasoning-effort accepts none|minimal|low|medium|
-    # high|xhigh|ultra and defaults to high, so low..xhigh map straight across.
-    # ultra is muse's max-CLASS level, so firstmate's max maps onto it - but
-    # only ever as an EXPLICIT captain choice, never as a fallback, because
-    # the harness-adapters skill forbids selecting max without captain preference and
-    # the omitted effort here leaves muse on its own high default. muse's extra
-    # none/minimal levels sit below firstmate's shared vocabulary and are
-    # deliberately unreachable rather than remapped onto low.
-    case "$effort" in
-    low | medium | high | xhigh) printf -- '--reasoning-effort %s ' "$(shell_quote "$effort")" ;;
-    max) printf -- '--reasoning-effort %s ' "$(shell_quote ultra)" ;;
-    esac
-    ;;
-    # rovo has no --effort flag on `run`; its effort mapping rides
-    # --config-override, but that flag is single-value (see
-    # rovo_config_override_flag below) so it is built there, merged with the
-    # mandatory allowedExternalPaths grant, rather than here.
-    # kimi provider catalogs expose supported and default effort values, but a
-    # launch flag and mapping have not been live-verified; the requested axis
-    # stays in task metadata but never reaches the launch command. Cursor encodes
-    # effort in model ids such as cursor-grok-4.5-high, so it also receives no
-    # separate effort flag.
-  esac
-}
 
 case "$LAUNCH" in
 *__MUSEBIN__*)
@@ -4478,201 +3985,6 @@ case "$LAUNCH" in
   ;;
 esac
 
-json_escape() {
-  printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'
-}
-
-# rovo confines every file-tool operation (open_files, create_file, grep, ...)
-# to its worktree by default; toolPermissions.allowedExternalPaths
-# (~/.rovo/config.yml) is the only lift, and it must be granted at launch
-# through --config-override since there is no per-session escalation once
-# the process is running. rovo's bash tool is NOT covered by this grant and
-# stays confined to the worktree regardless (confirmed live) - the standard
-# crewmate flow's literal `echo ... >> status file` bash line therefore still
-# fails under rovo, but the worker recovers by falling back to its own file
-# tools for the same append (confirmed live), which the grant below does cover.
-# --config-override itself is single-value (a second occurrence silently
-# discards the first, confirmed live), so this is the ONE place that must
-# also fold in agent.efficiencyLevel when a supported effort was requested.
-# Granted paths are real (symlink-resolved) directories/files under this
-# task's home, matching BRIEF_REAL's own resolution: the brief dir (covers
-# brief.md/launch-brief.md/report.md), the steering inbox directory (covers
-# every steer and its handled/ acknowledgement), and the status file itself.
-rovo_config_override_flag() {
-  local effort=$1 data_dir=$2 state_dir=$3 id=$4
-  local data_real state_real agent_json paths_json config_json
-  data_real=$(cd "$data_dir" && pwd -P) || return 1
-  state_real=$(cd "$state_dir" && pwd -P) || return 1
-  agent_json=
-  case "$effort" in
-  low | medium | high | max) agent_json="\"agent\":{\"efficiencyLevel\":\"$(json_escape "$effort")\"}," ;;
-  esac
-  paths_json=$(printf '"%s","%s","%s"' \
-    "$(json_escape "$data_real/$id")" \
-    "$(json_escape "$state_real/$id.inbox")" \
-    "$(json_escape "$state_real/$id.status")")
-  config_json="{${agent_json}\"toolPermissions\":{\"allowedExternalPaths\":[$paths_json]}}"
-  printf -- '--config-override %s ' "$(shell_quote "$config_json")"
-}
-
-# Claude Code path-checks the Read/Glob/Grep file tools (and an Edit's
-# mandatory prior Read) against its working directories: the pane cwd plus
-# every --add-dir. Since 2.1.257 the first outside read in --permission-mode
-# auto parks the pane on a one-time interactive question instead of reading,
-# and any "Block" answer on the machine lands
-# permissions.blockReadsOutsideWorkingDirectories in user settings, which
-# then refuses the same reads under --dangerously-skip-permissions too. A
-# Firstmate worker always reads outside its cwd - a secondmate's steers live
-# in the PARENT home's state/<id>.inbox, and a ship or scout worker's launch
-# record, steers, and brief live in this home's state/operational-inbox,
-# state/<id>.inbox, and data/<id>, plus the code root's .agents/skills so the
-# worker can read the skill file the launch role names as the fallback for a
-# session where the skill name does not resolve - so every Claude launch,
-# fresh spawn and relaunch, in both permission modes, grants exactly those
-# task-channel directories. The skills grant is that directory, not the
-# checkout root, so the grant does not open the whole checkout. Paths resolve
-# the way rovo_config_override_flag resolves them
-# (real paths under the task's home). The state channel dirs are created
-# lazily by their first record, so they are made here: an --add-dir naming a
-# directory that does not exist at launch would leave the channel created
-# later outside the grant. The grant never covers the whole state/ (watcher
-# internals live there) or anything wider.
-claude_add_dirs_flag() {  # <kind> <state-dir> <data-dir> <code-root> <task-id>
-  local kind=$1 state_dir=$2 data_dir=$3 code_root=$4 id=$5
-  local state_real data_real root_real out='' d
-  local dirs=()
-  state_real=$(cd "$state_dir" && pwd -P) || return 1
-  case "$kind" in
-  secondmate)
-    mkdir -p "$state_real/$id.inbox/handled" || return 1
-    dirs=("$state_real/$id.inbox")
-    ;;
-  *)
-    data_real=$(cd "$data_dir" && pwd -P) || return 1
-    root_real=$(cd "$code_root" && pwd -P) || return 1
-    [ -d "$root_real/.agents/skills" ] || return 1
-    mkdir -p "$state_real/operational-inbox" "$state_real/$id.inbox/handled" "$data_real/$id" || return 1
-    dirs=("$state_real/operational-inbox" "$state_real/$id.inbox" "$data_real/$id" "$root_real/.agents/skills")
-    ;;
-  esac
-  for d in "${dirs[@]}"; do
-    out="$out--add-dir $(shell_quote "$d") "
-  done
-  printf '%s' "$out"
-}
-
-resolved_existing_dir() {
-  local path=$1
-  [ -d "$path" ] || {
-    echo "error: firstmate home does not exist or is not a directory: $path" >&2
-    return 1
-  }
-  cd "$path" && pwd -P
-}
-
-resolve_project_dir_arg() {
-  local path=$1
-  case "$path" in
-  projects/*) printf '%s/%s\n' "$PROJECTS" "${path#projects/}" ;;
-  *) printf '%s\n' "$path" ;;
-  esac
-}
-
-path_is_ancestor_of() {
-  local ancestor=$1 path=$2
-  [ -n "$ancestor" ] || return 1
-  [ -n "$path" ] || return 1
-  [ "$ancestor" != "$path" ] || return 1
-  case "$path" in
-  "$ancestor"/*) return 0 ;;
-  esac
-  return 1
-}
-
-validate_firstmate_home_for_spawn() {
-  local id=$1 home=$2 abs_home abs_active_home abs_root marker_id
-  abs_home=$(resolved_existing_dir "$home") || return 1
-  abs_active_home=$(resolved_existing_dir "$FM_HOME")
-  abs_root=$(resolved_existing_dir "$FM_ROOT")
-  if [ "$abs_home" = "/" ]; then
-    echo "error: secondmate home cannot be the filesystem root: $home" >&2
-    return 1
-  fi
-  if [ "$abs_home" = "$abs_active_home" ]; then
-    echo "error: secondmate home cannot be the active firstmate home: $home" >&2
-    return 1
-  fi
-  if [ "$abs_home" = "$abs_root" ]; then
-    echo "error: secondmate home cannot be the firstmate repo: $home" >&2
-    return 1
-  fi
-  if path_is_ancestor_of "$abs_active_home" "$abs_home"; then
-    echo "error: secondmate home cannot be inside the active firstmate home: $home" >&2
-    return 1
-  fi
-  if path_is_ancestor_of "$abs_root" "$abs_home"; then
-    echo "error: secondmate home cannot be inside the firstmate repo: $home" >&2
-    return 1
-  fi
-  if path_is_ancestor_of "$abs_home" "$abs_active_home"; then
-    echo "error: secondmate home cannot be an ancestor of the active firstmate home: $home" >&2
-    return 1
-  fi
-  if path_is_ancestor_of "$abs_home" "$abs_root"; then
-    echo "error: secondmate home cannot be an ancestor of the firstmate repo: $home" >&2
-    return 1
-  fi
-  validate_firstmate_operational_dirs "$abs_home" "$abs_active_home" "$abs_root" || return 1
-  if [ ! -f "$abs_home/$SUB_HOME_MARKER" ]; then
-    echo "error: firstmate home $home is not a seeded secondmate home" >&2
-    return 1
-  fi
-  marker_id=$(cat "$abs_home/$SUB_HOME_MARKER" 2>/dev/null || true)
-  if [ "$marker_id" != "$id" ]; then
-    echo "error: firstmate home $home is marked for secondmate ${marker_id:-unknown}, expected $id" >&2
-    return 1
-  fi
-  if [ ! -f "$abs_home/AGENTS.md" ]; then
-    echo "error: $home is not a firstmate home (missing AGENTS.md)" >&2
-    return 1
-  fi
-  if [ ! -d "$abs_home/bin" ]; then
-    echo "error: $home is not a firstmate home (missing bin/)" >&2
-    return 1
-  fi
-  printf '%s\n' "$abs_home"
-}
-
-validate_firstmate_operational_dirs() {
-  local abs_home=$1 abs_active_home=$2 abs_root=$3 name dir abs_dir
-  for name in data state config projects; do
-    dir="$abs_home/$name"
-    if [ -L "$dir" ] && [ ! -e "$dir" ]; then
-      echo "error: secondmate $name directory must resolve inside the secondmate home: $dir" >&2
-      return 1
-    fi
-    if [ -d "$dir" ]; then
-      abs_dir=$(cd "$dir" && pwd -P)
-    elif [ -e "$dir" ]; then
-      echo "error: secondmate $name path is not a directory: $dir" >&2
-      return 1
-    else
-      abs_dir="$abs_home/$name"
-    fi
-    if ! path_is_ancestor_of "$abs_home" "$abs_dir"; then
-      echo "error: secondmate $name directory must resolve inside the secondmate home: $dir" >&2
-      return 1
-    fi
-    if [ "$abs_dir" = "$abs_active_home" ] || path_is_ancestor_of "$abs_active_home" "$abs_dir"; then
-      echo "error: secondmate $name directory cannot be inside the active firstmate home: $dir" >&2
-      return 1
-    fi
-    if [ "$abs_dir" = "$abs_root" ] || path_is_ancestor_of "$abs_root" "$abs_dir"; then
-      echo "error: secondmate $name directory cannot be inside the firstmate repo: $dir" >&2
-      return 1
-    fi
-  done
-}
 
 if [ "$KIND" = secondmate ]; then
   if [ -z "$FIRSTMATE_HOME" ] && { [ -e "$STATE/$ID.meta" ] || [ -L "$STATE/$ID.meta" ]; }; then
@@ -5182,51 +4494,49 @@ fi
   exit 1
 }
 # Print the single refusal a dispatch verdict produces: the brief path, every
-# problem in one list, and the repair that clears all of them, including the
-# alternative of pointing the section at a finished criteria file.
+# problem in one list, and the repair that clears all of them.
 print_brief_dispatch_refusal() { # <brief> <problem-lines>
-  local brief=$1 problems=$2 line task_bad=0 dod_bad=0
+  local brief=$1 problems=$2 line
   case "$problems" in
-  *'{TASK}'* | *'{FIRSTMATE_SPEC}'*) task_bad=1 ;;
+  *'{TASK}'* | *'{FIRSTMATE_SPEC}'*)
+    echo "error: $brief still contains {TASK} or {FIRSTMATE_SPEC}; every unfinished item is listed once:" >&2 ;;
+  *)
+    echo "error: $brief cannot be dispatched; every input problem is listed once:" >&2 ;;
   esac
-  case "$problems" in
-  *'{DOD_'*) dod_bad=1 ;;
-  esac
-  if [ "$task_bad" -eq 1 ] && [ "$dod_bad" -eq 1 ]; then
-    echo "error: $brief still contains {TASK} or {FIRSTMATE_SPEC}, and has an unfinished task Definition of Done; every unfinished item is listed once:" >&2
-  elif [ "$dod_bad" -eq 1 ]; then
-    echo "error: $brief has an unfinished task Definition of Done; every unfinished item is listed once:" >&2
-  elif [ "$task_bad" -eq 1 ]; then
-    echo "error: $brief still contains {TASK} or {FIRSTMATE_SPEC}; every unfinished item is listed once:" >&2
-  else
-    echo "error: $brief cannot be dispatched; every input problem is listed once:" >&2
-  fi
   while IFS= read -r line; do
     printf '  %s\n' "$line" >&2
   done <<EOF
 $problems
 EOF
-  printf "error: repair: edit %s and replace {TASK} and {FIRSTMATE_SPEC} in ## Captain's intent and ## Firstmate spec, fill every listed task Definition of Done token, or put an unfenced 'DoD file: <absolute path>' line inside ## Definition Of Done (task) naming a finished criteria file; bin/fm-brief.sh <task> <repo> --mode <mode> scaffolds a complete brief\n" "$brief" >&2
+  case "$problems" in
+    *'{TASK}'* | *'{FIRSTMATE_SPEC}'*)
+      printf "error: repair: edit %s and replace {TASK} and {FIRSTMATE_SPEC} in ## Captain's intent and ## Firstmate spec; bin/fm-brief.sh <task> <repo> --mode <mode> scaffolds a complete brief\n" "$brief" >&2
+      ;;
+  esac
   case "$problems" in
     *'eviewed task record'*)
       printf "error: repair: a 'Reviewed task record: <absolute path>' line under ## Firstmate spec must name a readable, nonempty file, or read 'Reviewed task record: none' when the reviewed work has no task record; bin/fm-brief.sh <task> <repo> --review-of <task-id|none> writes the line\n" >&2
       ;;
   esac
-  if grep -q '^PR size budget' <<<"$problems"; then
-    printf "error: repair: a ship's ## Definition Of Done (task) declares one unfenced line 'PR size budget: <N> changed lines' with N at most %s; %s\n" "$FM_PR_SIZE_CEILING" "$FM_PR_SIZE_SPLIT_HINT" >&2
+  if grep -q '^contract' <<< "$problems"; then
+    printf "error: repair: write the task contract with the define-done-and-grading skill, finish its contract review, and name it on one unfenced 'contract=<absolute path>' line inside ## Definition Of Done (task) of %s; bin/fm-brief.sh <task> <repo> --mode <mode> scaffolds the line and a template at data/<task>/contract.md\n" "$brief" >&2
   fi
 }
 if [ "$KIND" = ship ] || [ "$KIND" = scout ]; then
   # One verdict, one refusal: the helper lists every unfinished Task body and
-  # Definition of Done item, so a half-filled scaffold costs one round trip.
-  # A relaunch re-checks only the Task bodies; the Definition of Done was
-  # accepted at the fresh spawn and is never re-litigated.
+  # input problem, so a half-finished brief costs one round trip. Each guard
+  # decides only on its own problem lines. A relaunch re-checks only the Task
+  # bodies; the contract was accepted and pinned at the fresh spawn.
+  task_placeholders='^## (Captain.s intent|Firstmate spec) still holds '
+  CONTRACT_PIN='' CONTRACT_PATH=''
   if [ "$RELAUNCH" -eq 0 ]; then
     dispatch_scope=all
     [ "$KIND" != ship ] || dispatch_scope=ship
-    if DISPATCH_PROBLEMS=$(fm_brief_dispatch_problems "$BRIEF" "$dispatch_scope"); then
+    if DISPATCH_PROBLEMS=$(fm_brief_dispatch_problems "$BRIEF" "$dispatch_scope" "$DATA/$ID"); then
       print_brief_dispatch_refusal "$BRIEF" "$DISPATCH_PROBLEMS"
-      # A review brief is its own guard: its refusal is not a placeholder refusal.
+      if grep -Eq "$task_placeholders" <<< "$DISPATCH_PROBLEMS"; then
+        "$SCRIPT_DIR/fm-guard-event.sh" spawn-brief-placeholders deny --task "$ID" --source-ok true 2>/dev/null || true
+      fi
       review_source_ok=true
       case "$DISPATCH_PROBLEMS" in
         *'unable to inspect the reviewed task record'*) review_source_ok=false ;;
@@ -5234,39 +4544,53 @@ if [ "$KIND" = ship ] || [ "$KIND" = scout ]; then
       case "$DISPATCH_PROBLEMS" in
         *'eviewed task record'*) "$SCRIPT_DIR/fm-guard-event.sh" spawn-brief-review-record deny --task "$ID" --source-ok "$review_source_ok" 2>/dev/null || true ;;
       esac
-      dod_file_directive='^(conflicting DoD files:|invalid DoD file:|unable to inspect DoD file references)'
-      if grep -Eq "$dod_file_directive" <<<"$DISPATCH_PROBLEMS"; then
-        dod_file_source_ok=true
-        grep -q '^unable to inspect DoD file references' <<<"$DISPATCH_PROBLEMS" && dod_file_source_ok=false
-        "$SCRIPT_DIR/fm-guard-event.sh" dod-file-directive-conflict deny --task "$ID" --source-ok "$dod_file_source_ok" 2>/dev/null || true
-      fi
-      if grep -q '^PR size budget' <<<"$DISPATCH_PROBLEMS"; then
-        "$SCRIPT_DIR/fm-guard-event.sh" spawn-brief-pr-size-budget deny --task "$ID" --source-ok true 2>/dev/null || true
-      fi
-      if grep -q . < <(printf '%s\n' "$DISPATCH_PROBLEMS" | grep -vF 'eviewed task record' | grep -Ev "$dod_file_directive" | grep -v '^PR size budget'); then
-        "$SCRIPT_DIR/fm-guard-event.sh" spawn-brief-dod-placeholders deny --task "$ID" --source-ok true 2>/dev/null || true
+      if grep -q '^contract' <<< "$DISPATCH_PROBLEMS"; then
+        contract_source_ok=true
+        grep -Eq '^contract.*unable to read' <<< "$DISPATCH_PROBLEMS" && contract_source_ok=false
+        "$SCRIPT_DIR/fm-guard-event.sh" spawn-brief-contract deny --task "$ID" --source-ok "$contract_source_ok" 2>/dev/null || true
       fi
       exit 1
     fi
-    "$SCRIPT_DIR/fm-guard-event.sh" spawn-brief-dod-placeholders allow --task "$ID" --cleared-by proceed 2>/dev/null || true
-    if [ "$dispatch_scope" = ship ] && fm_brief_heading_present "$BRIEF" "$FM_TASK_DOD_SECTION_TITLE"; then
-      "$SCRIPT_DIR/fm-guard-event.sh" spawn-brief-pr-size-budget allow --task "$ID" --cleared-by proceed 2>/dev/null || true
+    # Pin the exact bytes of one snapshot: resolve the pointer once, copy that
+    # file, and judge and hash the copy, so a save between reads cannot pin an
+    # unchecked contract.
+    CONTRACT_SNAP="$DATA/$ID/.contract-snapshot.${BASHPID:-$$}"
+    CONTRACT_PATH=$(fm_brief_contract "$BRIEF") &&
+      CONTRACT_REAL=$(python3 -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$CONTRACT_PATH") &&
+      cp -- "$CONTRACT_REAL" "$CONTRACT_SNAP" 2>/dev/null &&
+      CONTRACT_SHA256=$(fm_nm_sha256_file "$CONTRACT_SNAP") && [ -n "$CONTRACT_SHA256" ] || {
+      rm -f -- "$CONTRACT_SNAP"
+      echo "error: task $ID: could not read the contract its brief names; dispatch refused" >&2
+      "$SCRIPT_DIR/fm-guard-event.sh" spawn-brief-contract deny --task "$ID" --source-ok false 2>/dev/null || true
+      exit 1
+    }
+    if CONTRACT_PROBLEMS=$(fm_contract_problems "$CONTRACT_SNAP"); ! fm_contract_within "$CONTRACT_REAL" "$DATA/$ID"; then
+      rm -f -- "$CONTRACT_SNAP"
+      echo "error: task $ID: its contract $CONTRACT_PATH changed during dispatch and is no longer under $DATA/$ID/; dispatch refused" >&2
+      "$SCRIPT_DIR/fm-guard-event.sh" spawn-brief-contract deny --task "$ID" --source-ok true 2>/dev/null || true
+      exit 1
+    elif [ -n "$CONTRACT_PROBLEMS" ]; then
+      rm -f -- "$CONTRACT_SNAP"
+      printf 'error: task %s: its contract changed during dispatch and no longer passes:\n%s\n' "$ID" "${CONTRACT_PROBLEMS//$CONTRACT_SNAP/$CONTRACT_PATH}" >&2
+      "$SCRIPT_DIR/fm-guard-event.sh" spawn-brief-contract deny --task "$ID" --source-ok true 2>/dev/null || true
+      exit 1
     fi
+    rm -f -- "$CONTRACT_SNAP"
+    CONTRACT_PIN="$CONTRACT_PATH@$CONTRACT_SHA256"
+    "$SCRIPT_DIR/fm-guard-event.sh" spawn-brief-placeholders allow --task "$ID" --cleared-by proceed 2>/dev/null || true
+    "$SCRIPT_DIR/fm-guard-event.sh" spawn-brief-contract allow --task "$ID" --cleared-by proceed 2>/dev/null || true
     # The review-record guard decides only for a brief that carries the line.
     if [ -n "$(fm_brief_review_record "$BRIEF")" ]; then
       "$SCRIPT_DIR/fm-guard-event.sh" spawn-brief-review-record allow --task "$ID" --cleared-by proceed 2>/dev/null || true
     fi
-    if ! fm_brief_heading_present "$BRIEF" "$FM_TASK_DOD_SECTION_TITLE"; then
-      if [ "$KIND" = ship ] && [ "$MODE" = no-mistakes ]; then
-        echo "warning: task $ID: $BRIEF has no $FM_TASK_DOD_SECTION_TITLE section, so nothing grades this task; its no-mistakes run cannot build its verification plan until the section is added; spawning anyway" >&2
-      else
-        echo "warning: task $ID: $BRIEF has no $FM_TASK_DOD_SECTION_TITLE section, so nothing grades this task; spawning anyway" >&2
-      fi
-    fi
   elif DISPATCH_PROBLEMS=$(fm_brief_dispatch_problems "$BRIEF" task-only); then
     print_brief_dispatch_refusal "$BRIEF" "$DISPATCH_PROBLEMS"
-    "$SCRIPT_DIR/fm-guard-event.sh" spawn-brief-dod-placeholders deny --task "$ID" --source-ok true 2>/dev/null || true
+    if grep -Eq "$task_placeholders" <<< "$DISPATCH_PROBLEMS"; then
+      "$SCRIPT_DIR/fm-guard-event.sh" spawn-brief-placeholders deny --task "$ID" --source-ok true 2>/dev/null || true
+    fi
     exit 1
+  else
+    "$SCRIPT_DIR/fm-guard-event.sh" spawn-brief-placeholders allow --task "$ID" --cleared-by proceed 2>/dev/null || true
   fi
   if ! fm_brief_task_content_valid "$BRIEF"; then
     echo "error: $BRIEF must contain nonempty ## Captain's intent and ## Firstmate spec subsections (or a nonempty legacy # Task body) before spawn; write the requested change or investigation and the substance of any referenced report, then rerun fm-spawn.sh to complete dispatch" >&2
@@ -5280,20 +4604,17 @@ if [ "$KIND" = ship ] || [ "$KIND" = scout ]; then
     echo "error: $BRIEF ## Captain's intent has an operator-address line: $ADDRESS_LINE; write the captain's actual words without a Captain label or address before spawn, since the heading already records provenance" >&2
     exit 1
   fi
-  if [ "$KIND" = ship ] && [ "$MODE" = no-mistakes ]; then
-    if fm_brief_task_heading_present "$BRIEF" "## Captain's intent"; then
-      CAPTAIN_INTENT=$(fm_brief_task_heading_body "$BRIEF" "## Captain's intent")
-    else
-      LEGACY_TASK_BODY=$(fm_brief_heading_body "$BRIEF" "# Task")
-      CAPTAIN_INTENT=$(fm_brief_marked_captain_words "$LEGACY_TASK_BODY")
-      if [ -z "$(printf '%s' "$CAPTAIN_INTENT" | tr -d '[:space:]')" ]; then
-        echo "error: legacy mixed # Task brief has no provenance-marked captain words for no-mistakes --intent; add [captain] lines or migrate to ## Captain's intent and ## Firstmate spec" >&2
-        exit 1
-      fi
-    fi
-  fi
   if [ "$RELAUNCH" -eq 1 ]; then
     BASE_BRANCH=$(fm_meta_get "$RELAUNCH_META" base_branch)
+    # A relaunch hands the worker the contract pinned at the fresh spawn; a
+    # task dispatched before contracts has no pin, and its intent section
+    # retires the verification plan its brief still asks for.
+    CONTRACT_PIN=$(fm_meta_get "$RELAUNCH_META" contract)
+    CONTRACT_PATH=${CONTRACT_PIN%@*}
+    if [ -n "$CONTRACT_PIN" ] && ! fm_contract_within "$CONTRACT_PATH" "$DATA/$ID"; then
+      echo "error: $ID is pinned to contract $CONTRACT_PATH, outside its task directory $DATA/$ID/, where its worker and PR review can read it; relaunch refused, so keep the contract under that directory" >&2
+      exit 1
+    fi
   elif [ "$BASE_BRANCH_SET" -eq 1 ]; then
     [ -n "$BASE_BRANCH" ] || {
       echo "error: --base-branch requires a branch name" >&2
@@ -5341,7 +4662,7 @@ if [ "$KIND" = ship ] || [ "$KIND" = scout ]; then
         { if [ "$FM_SLOT_ADOPTED" = 1 ]; then fm_slot_contract_adopted "$BRANCH"; elif [ "$FM_SLOT_PROVISIONED" = 1 ]; then fm_slot_contract "$BRANCH"; fi; } &&
         { [ -z "${1:-}" ] || cat "$1"; } &&
         if [ "$KIND" = ship ] && [ "$MODE" = no-mistakes ]; then
-          fm_brief_intent_overlay "$CAPTAIN_INTENT" "$SOURCE_BRIEF" "$BASE_BRANCH"
+          fm_brief_intent_overlay "$CONTRACT_PATH" "$SOURCE_BRIEF" "$BASE_BRANCH"
         fi
     } >"$tmp" || {
       rm -f -- "$tmp"
@@ -5470,7 +4791,7 @@ if [ "$KIND" = ship ]; then
   fi
   # The registry holds the captain's standing posture, so dropping below it is
   # allowed (a current explicit captain instruction wins) but never silent. An
-  # unregistered project resolves to the same no-mistakes standing default, which
+  # unregistered project resolves to the same direct-PR standing default, which
   # is why the notice names the standing posture rather than the registry line. A
   # conditional policy is excluded: both of its legs are legitimate classifications.
   if [ -n "$STANDING_MODE" ] && [ "$STANDING_MODE" != no-mistakes-prod-only ] &&
@@ -5742,7 +5063,7 @@ freshen_spawn_worktree_base() { # <worktree> [<base-branch>]
     fi
     SPAWN_PROVEN_COPY=
     # No ref is written between the proof and the move. The move compares this copy's own refs exactly (HEAD, its
-    # branch, and the anchor this task's own preparation created, fm_slot_prepare_base); other refs in the shared
+    # branch, and the custody ref this task's own preparation created, fm_slot_prepare_base); other refs in the shared
     # namespace are context only. Origin's tracking refs are recorded below, only after a move that succeeded.
     if [ -z "$SPAWN_MOVE_EXPECTED" ]; then
       fm_slot_proof_drop
@@ -6247,90 +5568,6 @@ fi
 # WT_TARGET to $T for them (and for any future backend) - the shared treehouse-get +
 # worktree-detection steps below must never reference an unbound WT_TARGET under set -u.
 : "${WT_TARGET:=$T}"
-spawn_send_text_line() { # <target> <text>
-  case "$BACKEND" in
-  tmux) fm_backend_tmux_send_text_line "$1" "$2" ;;
-  herdr) fm_backend_herdr_send_text_line "$1" "$2" ;;
-  zellij) fm_backend_zellij_send_text_line "$1" "$2" "$W" ;;
-  orca) fm_backend_orca_send_text_line "$1" "$2" ;;
-  cmux) fm_backend_cmux_send_text_line "$1" "$2" "$W" ;;
-  esac
-}
-spawn_current_path() { # <target>
-  case "$BACKEND" in
-  tmux) fm_backend_tmux_current_path "$1" ;;
-  herdr) fm_backend_herdr_current_path "$1" ;;
-  zellij) fm_backend_zellij_current_path "$1" "$W" ;;
-  cmux) fm_backend_cmux_current_path "$1" "$W" ;;
-  esac
-}
-spawn_acquisition_output() { # <target>
-  case "$BACKEND" in
-  tmux) fm_backend_tmux_capture "$1" 200 ;;
-  herdr) fm_backend_herdr_capture "$1" 200 ;;
-  zellij) fm_backend_zellij_capture "$1" 200 "$W" ;;
-  cmux) fm_backend_cmux_capture "$1" 200 "$W" ;;
-  esac
-}
-# What the pane's foreground says about the `treehouse get` just typed into it:
-# running (any foreground process is `treehouse get`), idle (only shells), or
-# unknown (the backend cannot say, the read failed, or a non-shell helper is
-# the only thing listed). zellij and cmux expose no foreground process, so they
-# always read unknown. Only the minute waiting line reads this; path/output
-# progress governs the wait.
-spawn_get_state() { # <target>
-  local lines line first shells=0 other=0
-  case "$BACKEND" in
-  tmux) lines=$(fm_backend_tmux_foreground_args "$1") ;;
-  herdr) lines=$(fm_backend_herdr_foreground_args "$1") ;;
-  *) lines='' ;;
-  esac
-  while IFS= read -r line; do
-    [ -n "$line" ] || continue
-    if [[ "$line" =~ (^|[/[:space:]])treehouse[[:space:]]+get([[:space:]]|$) ]]; then
-      printf 'running'
-      return 0
-    fi
-    first=${line%%[[:space:]]*}
-    if [ "$(fm_agent_process_classify_name "$first")" = shell ]; then
-      shells=$((shells + 1))
-    else
-      other=1
-    fi
-  done <<FOREGROUND
-$lines
-FOREGROUND
-  if [ "$other" = 0 ] && [ "$shells" -gt 0 ]; then printf 'idle'; else printf 'unknown'; fi
-}
-spawn_send_literal() { # <target> <text>
-  case "$BACKEND" in
-  tmux) fm_backend_tmux_send_literal "$1" "$2" ;;
-  herdr) fm_backend_herdr_send_literal "$1" "$2" ;;
-  zellij) fm_backend_zellij_send_literal "$1" "$2" "$W" ;;
-  orca) fm_backend_orca_send_literal "$1" "$2" ;;
-  cmux) fm_backend_cmux_send_literal "$1" "$2" "$W" ;;
-  esac
-}
-spawn_send_key() { # <target> <key>
-  case "$BACKEND" in
-  tmux) fm_backend_tmux_send_key "$1" "$2" ;;
-  herdr) fm_backend_herdr_send_key "$1" "$2" ;;
-  zellij) fm_backend_zellij_send_key "$1" "$2" "$W" ;;
-  orca) fm_backend_orca_send_key "$1" "$2" ;;
-  cmux) fm_backend_cmux_send_key "$1" "$2" "$W" ;;
-  esac
-}
-
-# Run one backend send whose failure ends the spawn. Under `set -e` a failed send
-# would otherwise end the script with exit 1, and a backend wrapper such as
-# Orca's adds no text saying why; name the backend and the send instead.
-spawn_send_or_abort() { # <what> <send-function> <arg>...
-  local what=$1
-  shift
-  "$@" && return 0
-  echo "error: $BACKEND backend send failed for task $ID ($what); spawn aborted" >&2
-  exit 1
-}
 
 # Enter the exact copy recorded for this task immediately before trust setup and
 # launch. Herdr restores a pane's shell cwd from its durable tab layout, so a
@@ -6364,64 +5601,6 @@ spawn_assert_agent_worktree() {
   exit 1
 }
 
-kimi_capture() {
-  fm_backend_capture "$BACKEND" "$T" 120 "$W" 2>/dev/null || true
-}
-
-# Trust decisions read the visible pane only. The dialog is a TUI frame, so a
-# scrollback-backed capture keeps reporting it long after Kimi redrew past it -
-# which would storm Enter into a live composer and then fail an already trusted
-# spawn for a dialog that did clear. There is deliberately no fallback to the
-# bounded capture: the spawn refuses at preflight on a backend that cannot read
-# the viewport, a read that fails outright fails readiness with its exit status
-# and the backend's own error on stderr, and only a successful empty read is
-# absence of evidence, which the poll loop treats as a skipped poll.
-kimi_visible_capture() {
-  fm_backend_visible_capture "$BACKEND" "$T" "$W"
-}
-
-# Kimi launch-readiness and delivery route their composer-emptiness half
-# through the shared classifier (bin/fm-composer-lib.sh via
-# fm_backend_composer_state), the same owner every steer and injection guard
-# reads. This retired a fourth, spawn-local copy of composer shape knowledge -
-# a hardcoded bordered `│ > │` regex that would have silently broken kimi
-# spawn readiness fleet-wide the day kimi's TUI goes borderless the way
-# claude's did. The banner and brief-echo greps below are launch-progress
-# signals, not composer shapes, so they stay here.
-kimi_composer_is_empty() {
-  [ "$(fm_backend_composer_state "$BACKEND" "$T" "$W" 2>/dev/null)" = empty ]
-}
-
-# The navigation hint is matched as its two distinctive tokens rather than as
-# one row: a pane narrower than the row wraps it, and a wrapped hint is still
-# the complete dialog waiting for an answer.
-kimi_trust_dialog_is_visible() { # <plain-pane-capture>
-  local pane=$1
-  case "$pane" in *'Trust this folder?'*) ;; *) return 1 ;; esac
-  case "$pane" in *'↑↓ navigate'*) ;; *) return 1 ;; esac
-  case "$pane" in *'Enter select'*) ;; *) return 1 ;; esac
-  case "$pane" in *'❯ Trust this folder'*) ;; *) return 1 ;; esac
-  case "$pane" in *"Don't trust"*) ;; *) return 1 ;; esac
-}
-
-# The complete dialog above decides whether to press Enter. Any single marker
-# of it on the visible pane decides whether that pane is safe to call ready: a
-# capture caught mid-redraw and one that has painted only the dialog's box
-# title both fail the complete-dialog test while the dialog is still up and
-# waiting, with Kimi's startup banner sitting above it in that same capture.
-# Treating such a pane as ready would type the brief pointer into the dialog
-# and lose it.
-kimi_trust_marker_is_present() { # <plain-pane-capture>
-  case "$1" in *'Trust this folder'* | *"Don't trust"*) return 0 ;; esac
-  return 1
-}
-
-# A successful key send is not evidence that Kimi accepted trust. Only the
-# ordinary readiness signals in a later capture prove advancement.
-kimi_ready_signal_is_present() { # <plain-pane-capture>
-  case "$1" in *'Welcome to Kimi Code!'*) return 0 ;; esac
-  kimi_composer_is_empty
-}
 
 kimi_wait_for_ready() {
   local pane capture_rc i=0 max=${FM_KIMI_READY_POLLS:-60} interval=${FM_KIMI_POLL_INTERVAL:-0.5}
@@ -6488,16 +5667,6 @@ kimi_wait_for_ready() {
   return 1
 }
 
-kimi_delivery_is_confirmed() { # <plain-pane-capture>
-  local pane=$1
-  kimi_composer_is_empty || return 1
-  if { grep -Fq '✨' <<<"$pane" &&
-    grep -Fq 'Read the brief at' <<<"$pane"; } ||
-    grep -qiE 'context:[[:space:]]*(0\.[0-9]*[1-9][0-9]*|[1-9][0-9]*([.][0-9]+)?)[[:space:]]*%' <<<"$pane"; then
-    return 0
-  fi
-  return 1
-}
 
 kimi_wait_for_delivery() {
   local pane i=0 max=${FM_KIMI_DELIVERY_POLLS:-40} interval=${FM_KIMI_POLL_INTERVAL:-0.5}
@@ -6515,18 +5684,6 @@ kimi_wait_for_delivery() {
 # the file and the limit on stderr, and the warning here repeats the file and the
 # exit status, so a lane's failed: or blocked: report that could not land is
 # visible to whoever runs the spawn. A spawn failure path goes on either way.
-spawn_status_append() { # <status-line>
-  local rc=0
-  fm_status_append_line "$STATE/$ID.status" "$1" || rc=$?
-  [ "$rc" -eq 0 ] || echo "warning: could not record the status line in $STATE/$ID.status (exit $rc): $1" >&2
-  return 0
-}
-
-kimi_spawn_fail() { # <detail>
-  SPAWN_BRIEF_FAILURE_REASON=$1
-  spawn_status_append "$(status_stamp_line "failed: $1")"
-  echo "error: $1; inspect window $T" >&2
-}
 
 # rovo mirrors kimi's launch-then-send shape exactly: a positional brief is
 # dead-on-arrival, so rovo launches bare and takes its brief pointer only after a
@@ -6534,13 +5691,6 @@ kimi_spawn_fail() { # <detail>
 # composer-emptiness half through the shared classifier (fm_backend_composer_state)
 # like kimi. The banner and context-usage greps are launch-progress signals, not
 # composer shapes.
-rovo_capture() {
-  fm_backend_capture "$BACKEND" "$T" 120 "$W" 2>/dev/null || true
-}
-
-rovo_composer_is_empty() {
-  [ "$(fm_backend_composer_state "$BACKEND" "$T" "$W" 2>/dev/null)" = empty ]
-}
 
 rovo_wait_for_ready() {
   local pane i=0 max=${FM_ROVO_READY_POLLS:-60} interval=${FM_ROVO_POLL_INTERVAL:-0.5}
@@ -6591,61 +5741,6 @@ rovo_wait_for_delivery() {
   return 1
 }
 
-rovo_spawn_fail() { # <detail>
-  SPAWN_BRIEF_FAILURE_REASON=$1
-  spawn_status_append "$(status_stamp_line "failed: $1")"
-  echo "error: $1; inspect window $T" >&2
-  rovo_endpoint_cleanup
-}
-
-# The launch-then-confirm gates run after the task record is published, when
-# ORCA_ABORT_CLEANUP is already cleared and neither the abort trap nor a
-# teardown owns this endpoint yet, so a gate failure must close the launched
-# process here or it keeps running as an orphaned autonomous agent outside
-# task control. Mirrors fm-teardown.sh's own generic kill call. On orca only
-# the exact terminal is closed: that stops the CLI while its worktree stays
-# for the record's own teardown, which owns worktree deletion.
-rovo_endpoint_cleanup() {
-  if [ "$BACKEND" = orca ]; then
-    fm_backend_kill orca "$T" 2>/dev/null && SPAWN_ENDPOINT_CLOSED=1 || true
-    return 0
-  fi
-  local tab_id=
-  [ "$BACKEND" = zellij ] && tab_id=$ZELLIJ_TAB_ID
-  fm_backend_kill "$BACKEND" "$T" "$tab_id" "fm-$ID" 2>/dev/null && SPAWN_ENDPOINT_CLOSED=1 || true
-}
-
-# agy carries its brief on the launch command, so it needs no delivery gate,
-# but a worktree agy does not trust parks the TUI on the folder-trust dialog
-# and an unanswered dialog sends the turn into agy's scratch directory instead
-# of the worktree. The trust is pre-registered before launch
-# (bin/fm-agy-trust.sh, verified to remove the dialog), and this gate is the
-# backstop in the rovo/kimi launch-then-confirm shape: answer the dialog once
-# with the preselected safe default if it renders anyway, then require
-# positive proof that the brief is being processed - the same verdict the
-# supervisor reads (Herdr's native working state or the pinned `esc to cancel`
-# status row through fm_busy_classify) - before the spawn reports success.
-# The gate is strict about ordering because on Herdr the native working
-# verdict is known to coexist with an unanswered dialog: a busy verdict counts
-# only when the path was pre-registered or the dialog has been seen and
-# answered; on an unregistered path it keeps polling for the dialog instead.
-AGY_TRUST_DIALOG='Do you trust the contents of this project?'
-AGY_TRUST_ANSWERED=0
-
-agy_capture() {
-  fm_backend_rendered_capture "$BACKEND" "$T" 120 "$W" 2>/dev/null || true
-}
-
-agy_pane_shows_trust_dialog() {  # <plain-pane-capture>
-  grep -Fq "$AGY_TRUST_DIALOG" <<<"$1"
-}
-
-agy_pane_is_working() {  # <plain-pane-capture>
-  case "$(fm_busy_classify "$BACKEND" "$T" agy "$ID" "$STATE" "$1" rendered)" in
-    busy*) return 0 ;;
-  esac
-  return 1
-}
 
 agy_wait_for_working() {
   local pane i=0 max=${FM_AGY_READY_POLLS:-60} interval=${FM_AGY_POLL_INTERVAL:-0.5}
@@ -6665,11 +5760,6 @@ agy_wait_for_working() {
   return 1
 }
 
-agy_spawn_fail() {  # <detail>
-  spawn_status_append "$(status_stamp_line "failed: $1")"
-  echo "error: $1; inspect window $T" >&2
-  rovo_endpoint_cleanup
-}
 
 # dsh-tui submits the brief as its opening prompt, so its own durable session
 # log is the start proof, judged by bin/fm-dsh.py start-state on the FIRST turn
@@ -6691,64 +5781,18 @@ agy_spawn_fail() {  # <detail>
 # version command is not proof that a changed frontend remains compatible.
 dsh_wait_for_start() {
   local state pane parse_error identity unaccepted=0 i=0 max=${FM_DSH_START_POLLS:-120} interval=${FM_DSH_START_POLL_INTERVAL:-0.5}
-  local patch=$DSH_RUNTIME/launch.yml window
-  # shellcheck source=bin/fm-composer-lib.sh
-  . "$SCRIPT_DIR/fm-composer-lib.sh"
+  local err rc=0
+  # shellcheck disable=SC2034 # Unused locals preserve existing default line; err/rc hold helper output.
+  state='' pane='' parse_error='' identity='' unaccepted=0 i=0
+  # shellcheck disable=SC2034 # Read by caller on start failure.
   DSH_START_ERROR=
-  window=$(awk -v n="$max" -v s="$interval" 'BEGIN { printf "%g", n * s }')
-  # The launch's recorded model, effort and cwd let the composer check prove
-  # dsh's pre-usage status row; with no readable binding that row stays unproven.
-  identity=$(python3 "$SCRIPT_DIR/fm-dsh.py" status-identity "$STATE_REAL" "$ID" 2>/dev/null) || identity=
-  while [ "$i" -lt "$max" ]; do
-    state=$(python3 "$SCRIPT_DIR/fm-dsh.py" start-state "$STATE_REAL" "$ID" --since "$DSH_START_POSITION" 2>/dev/null) || state='unknown: bin/fm-dsh.py start-state failed'
-    unaccepted=0
-    case "$state" in
-      failed:*)
-        DSH_START_ERROR="dsh: first turn failed: ${state#failed: }"
-        return 1
-        ;;
-      failed)
-        DSH_START_ERROR="dsh: first turn ended in error with no provider text"
-        return 1
-        ;;
-      ended-unaccepted:*)
-        DSH_START_ERROR="dsh: first turn not accepted by the provider: it ended (${state#ended-unaccepted: }) without a response"
-        return 1
-        ;;
-      unaccepted) unaccepted=1 ;;
-      busy | idle)
-        if fm_backend_visible_capture_supported "$BACKEND"; then
-          pane=$(fm_backend_visible_capture "$BACKEND" "$T" "$W" 2>/dev/null) || pane=
-        else
-          pane=$(fm_backend_capture "$BACKEND" "$T" 120 "$W" 2>/dev/null) || pane=
-        fi
-        # Checked after the capture: a launch that has exited never comes
-        # back under the same patch within this loop, so alive now means the
-        # screen just read was not left by a dead launch.
-        if ! fm_dsh_launch_alive "$patch"; then
-          DSH_START_ERROR="dsh: the launched dsh-tui process for $patch is not running"
-        elif parse_error=$(fm_composer_dsh_screen_check "$pane" "$identity" 2>&1); then
-          return 0
-        else
-          DSH_START_ERROR=${parse_error#error: }
-        fi
-        ;;
-      unknown:*) DSH_START_ERROR="dsh-tui session log: ${state#unknown: }" ;;
-    esac
-    i=$((i + 1))
-    [ "$i" -ge "$max" ] || sleep "$interval"
-  done
-  if [ "$unaccepted" = 1 ]; then
-    DSH_START_ERROR="dsh: first turn not accepted by the provider within ${window}s"
-  fi
+  err=$("$SCRIPT_DIR/fm-dsh-start-wait.sh" "$BACKEND" "$T" "${W:-}" "$DSH_RUNTIME" "$STATE_REAL" "$ID" "$DSH_START_POSITION" "$max" "$interval" 2>&1) || rc=$?
+  [ "$rc" -eq 0 ] && return 0
+  # shellcheck disable=SC2034 # Read by caller on start failure.
+  DSH_START_ERROR=$err
   return 1
 }
 
-dsh_spawn_fail() {  # <detail>
-  spawn_status_append "$(status_stamp_line "failed: $1")"
-  echo "error: $1; inspect window $T" >&2
-  rovo_endpoint_cleanup
-}
 
 # The header's Claude start-confirmation section owns the polling contract.
 # Never let retained dialog text override verified progress: a relaunch can
@@ -6809,9 +5853,10 @@ spawn_path_is_prior_copy() { # <path>
   return 1
 }
 
-# Take a pool slot into the pane: type `treehouse get`, wait for the pane to enter an isolated
-# worktree, validate it and claim it for this task. A fresh spawn runs it again after a skipped
-# copy (spawn_skip_copy); the pane then still sits in the skipped copy until the new get moves it.
+# Acquire a durably leased pool slot directly from the spawn process via
+# `treehouse get --lease`, so no pane runs an auto-returning `treehouse get`
+# subshell. A pane exit therefore never resets or returns the copy; only
+# predicate-guarded returns (teardown, merge-prune, or unlaunched abort) do.
 SPAWN_SKIPPED_SLOTS=()
 SPAWN_SKIPPED_INFO=()
 # The copies among SPAWN_SKIPPED_SLOTS that already carried another holder's lease: skipped without a lease of this home.
@@ -6820,7 +5865,7 @@ SPAWN_PROVEN_COPY=
 SPAWN_APPLY_FAILED=0
 SPAWN_ACQUIRE_T0=
 # The pid of the shell this spawn's pane was started with (tmux and herdr report it); nothing for a backend
-# that does not, which makes the holder rule fall back to the `treehouse` launcher (bin/fm-slot-provision-lib.sh).
+# that does not.
 spawn_pane_pid() {
   local out pid=
   case "$BACKEND" in
@@ -6836,99 +5881,12 @@ spawn_pane_pid() {
   [ "$pid" -gt 1 ] || return 0
   printf '%s' "$pid"
 }
-# The pids of <target>'s foreground process group, one per line, from the process table: on tmux the processes of the
-# pane's tty in the tty's foreground group. Nothing on every other backend. Herdr is deliberately absent: its pass-over
-# settlement and its projection branch are untested, so an empty read keeps every Herdr abort reported as not clean.
-spawn_foreground_pids() { # <target>
-  case "$BACKEND" in
-    tmux) fm_backend_tmux_foreground_pids "$1" 2>/dev/null || true ;;
-  esac
+spawn_treehouse_get_supports_json() {
+  command -v jq >/dev/null 2>&1 || return 1
+  grep -Eq '(^|[^[:alnum:]_-])--json([^[:alnum:]_-]|$)' < <("${FM_TREEHOUSE_BIN:-treehouse}" get --help 2>&1 </dev/null)
 }
-# Whether <pid> is a live process the kernel names `treehouse`: the launcher rule of bin/fm-slot-provision-lib.sh.
-spawn_pid_is_treehouse() { # <pid>
-  local comm
-  comm=$(LC_ALL=C ps -p "$1" -o comm= 2>/dev/null) || return 1
-  comm=${comm%"${comm##*[![:space:]]}"}
-  [ "${comm##*/}" = treehouse ]
-}
-# Settle the acquisition pane on an abort after a pass-over, without closing it (the header owns why). A `treehouse get`
-# in the pane's foreground is interrupted through the backend and must then be gone from the process table, and the pane
-# must rest in a copy this spawn passed over or leased in place; a get still alive, a pane resting anywhere else, or a
-# foreground or path the backend cannot read (interrupted all the same) is an error. Only tmux can be proved settled: on
-# Herdr (flat or projected), which is untested here, and on every other backend the outcome is always unobservable. The
-# outcome is recorded and read back in $DATA/<task>/acquisition-pane.tsv (endpoint, outcome, detail, epoch). Returns 1
-# unless the pane was proved settled and recorded. Never exits.
-spawn_settle_passed_over_pane() {
-  local target=$SPAWN_PASSED_OVER_PANE fg pid gets='' alive='' path='' outcome='' detail row i=0
-  fg=$(spawn_foreground_pids "$target")
-  for pid in $fg; do
-    ! spawn_pid_is_treehouse "$pid" || gets="${gets:+$gets }$pid"
-  done
-  # Before launch the foreground is a get or an interactive shell, which an interrupt leaves at its prompt, so a foreground
-  # that cannot be read is interrupted too; only the process table can say the get is gone, so that outcome stays unproved.
-  if [ -n "$gets" ] || [ -z "$fg" ]; then
-    spawn_send_key "$target" C-c >/dev/null 2>&1 || true
-  fi
-  if [ -n "$gets" ]; then
-    while :; do
-      alive=''
-      for pid in $gets; do
-        ! spawn_pid_is_treehouse "$pid" || alive="${alive:+$alive }$pid"
-      done
-      [ -n "$alive" ] && [ "$i" -lt 100 ] || break
-      i=$((i + 1))
-      sleep 0.1
-    done
-  fi
-  if [ -z "$fg" ]; then
-    outcome=unobservable
-    detail="the $BACKEND backend did not report the pane's foreground processes, so an interrupt was sent but no treehouse get in it is proved cancelled"
-  elif [ -n "$alive" ]; then
-    outcome=get-not-cancelled
-    detail="treehouse get process(es) $alive in its foreground were interrupted but are still running and can still take a copy no record names"
-  else
-    # Read again after the interrupt: the foreground must hold no get, and the pane must rest in a recorded copy.
-    fg=$(spawn_foreground_pids "$target")
-    alive=''
-    for pid in $fg; do
-      ! spawn_pid_is_treehouse "$pid" || alive="${alive:+$alive }$pid"
-    done
-    path=$(spawn_current_path "$target" 2>/dev/null) || path=
-    if [ -z "$fg" ] || [ -z "$path" ]; then
-      outcome=unobservable
-      detail="the pane's foreground or current path could not be read after the interrupt, so it is not proved to rest in a copy this spawn passed over or leased in place"
-    elif [ -n "$alive" ]; then
-      outcome=get-not-cancelled
-      detail="treehouse process(es) $alive are in its foreground after the interrupt and can still take a copy no record names"
-    elif ! spawn_slot_skipped "$path"; then
-      outcome=unrecorded-copy
-      if [ "$(fm_meta_get "$STATE/$ID.meta" recovery)" = slot-provision-refused ] &&
-        [ "$(real_path_or_raw "$(fm_meta_get "$STATE/$ID.meta" worktree)")" = "$(real_path_or_raw "$path")" ]; then
-        detail="it rests in $path, which is not a copy this spawn passed over or leased in place: that copy is recorded by the governed refusal in $STATE/$ID.meta, not in skipped-copies.tsv"
-      else
-        detail="it rests in $path, which is not a copy this spawn passed over or leased in place, so a shell there holds that copy outside skipped-copies.tsv"
-      fi
-    elif [ -n "$gets" ]; then
-      outcome=get-cancelled
-      detail="the treehouse get running in it (pid(s) $gets) was interrupted and is gone, and it rests in $path, a copy this spawn passed over or leased in place"
-    else
-      outcome=no-get
-      detail="no treehouse get was running in it, and it rests in $path, a copy this spawn passed over or leased in place"
-    fi
-  fi
-  row=$(printf '%s\t%s\t%s\t%s' "$target" "$outcome" "$(printf '%s' "$detail" | tr '\t\r\n' '   ')" "$(date +%s)")
-  if ! { mkdir -p "$DATA/$ID" && printf '%s\n' "$row" >>"$DATA/$ID/acquisition-pane.tsv" && grep -Fxq -- "$row" "$DATA/$ID/acquisition-pane.tsv"; } 2>/dev/null; then
-    echo "error: acquisition pane $target ($T) is left open after a pass-over and its record could not be written and read back in $DATA/$ID/acquisition-pane.tsv; $detail" >&2
-    return 1
-  fi
-  case "$outcome" in
-    get-cancelled | no-get)
-      echo "notice: acquisition pane $target ($T) is left open so the abort is proved from its process table; $detail (record: $DATA/$ID/acquisition-pane.tsv)" >&2
-      return 0
-      ;;
-  esac
-  echo "error: acquisition pane $target ($T) is left open after a pass-over and is not settled: $detail; this abort is not clean: inspect the pane and the copies it stands in (treehouse status) before closing it (record: $DATA/$ID/acquisition-pane.tsv)" >&2
-  return 1
+spawn_treehouse_return_supports_if_holder() {
+  grep -Eq '(^|[^[:alnum:]_-])--if-lease-holder([^[:alnum:]_-]|$)' < <("${FM_TREEHOUSE_BIN:-treehouse}" return --help 2>&1 </dev/null)
 }
 # What this spawn left leased: each copy it skipped is leased in place to this home (holder
 # firstmate-skipped:<task>) and recorded in $DATA/<task>/skipped-copies.tsv. This only lists them. spawn_release_skipped_copies
@@ -6965,134 +5923,56 @@ spawn_acquire_bound_check() {
   fi
 }
 spawn_acquire_pool_slot() {
+  local th_out th_err th_rc=0 th_detail use_json=0
   spawn_acquire_bound_check
   fm_task_copy_pool_slots_hold_no_current_copy "$PROJ_ABS" "$STATE" || exit 1
-  # The scan above takes time. The bound is read again immediately before the get is sent (Main 1886 N9).
+  # The scan above takes time. The bound is read again immediately before acquisition.
   spawn_acquire_bound_check
-  spawn_send_or_abort "treehouse get" spawn_send_text_line "$WT_TARGET" 'treehouse get'
-
-  # Wait for the treehouse subshell: the pane's cwd moves from the project to the worktree.
-  # Target the stable window id, not the name: if the name is ever lost (e.g. an
-  # automatic-rename slips through), display-message -t <bad-name> falls back to the
-  # active client's window, which would misread firstmate's OWN pane path as the
-  # worktree and tangle a hook into the primary checkout. The window id never lies.
-  # The project comparison is physical: fm_task_copy_isolated screens each
-  # read against the project's physical path, not PROJ_ABS, because a symlinked project prefix
-  # would otherwise make the pane's OS-level cwd read differ from PROJ_ABS on
-  # the very first poll, before the pane has actually moved.
-  #
-  # A single read that already looks isolated is not proof the pane settled
-  # there: on some tmux/WSL setups a brand-new window's pane_current_path
-  # transiently reports an unrelated stale path (seen live as another real git
-  # checkout entirely) before the shell catches up with treehouse get's cd. That
-  # stale path passes fm_task_copy_isolated too (it resolves to a real,
-  # distinct worktree top-level), so accepting it on one read alone silently
-  # records the wrong worktree= in state/<id>.meta. Require two consecutive
-  # reads to agree on the same isolated path before accepting it; a mismatch
-  # just becomes the new candidate rather than resetting the wait, so a pane
-  # that is already settled by the first real read only costs the one existing
-  # inter-poll sleep as confirmation, not a whole extra cycle on top.
-  #
-  # Every candidate is screened with the isolation guard's own predicate, so a
-  # read of the project itself or of the repository primary checkout is treated
-  # as the transient it is and the wait continues, instead of being adopted and
-  # then refused by the guard.
-  # A candidate the screen rejects is never adopted, so a host where the pane
-  # never reaches an isolated worktree waits out the no-progress limit before refusing.
-  # That wait is deliberate - telling a transient apart from a terminal
-  # misconfiguration would need machinery this path does not want - so the
-  # refusal has to be self-explaining instead: carry the last path seen and the
-  # reason it was rejected, and report both at the deadline.
-  #
-  # A loaded host can keep a live get queued for minutes. Refuse only after
-  # ten minutes with neither a new pane path nor changed output, or after the
-  # absolute runaway bound of thirty minutes. Foreground liveness explains
-  # the wait but is not itself progress: a hung get must still end eventually.
-  # The existing acquisition EXIT cleanup retains ownership of any lease.
-  # Sample output at most every five seconds; print a waiting line each minute.
-  acquire_stall=$SPAWN_ACQUIRE_STALL
-  acquire_ceiling=$SPAWN_ACQUIRE_CEILING
-  acquire_notice=60
-  # One absolute bound covers every get this spawn types, not each get alone.
   [ -n "$SPAWN_ACQUIRE_T0" ] || SPAWN_ACQUIRE_T0=$SECONDS
-  acquire_start=$SPAWN_ACQUIRE_T0
-  acquire_progress=$SECONDS
-  acquire_next_output=$SECONDS
-  acquire_next_notice=$((SECONDS + acquire_notice))
-  acquire_output=''
-  acquire_stop=''
-  candidate=""
-  last_seen=""
-  last_reason="the pane reported no path"
-  tick=0
-  while :; do
-    tick=$((tick + 1))
-    # The one absolute bound is read before a copy can be accepted, so a long jump between two agreeing reads
-    # still ends the spawn instead of admitting that copy.
-    if [ $((SECONDS - acquire_start)) -ge "$acquire_ceiling" ]; then
-      acquire_stop="absolute extreme ${acquire_ceiling}s reached"
-      break
-    fi
-    p=$(spawn_current_path "$WT_TARGET" || true)
-    if [ -n "$p" ] && [ "$p" != "$last_seen" ]; then
-      acquire_progress=$SECONDS
-      last_seen="$p"
-    fi
-    p_skipped=0
-    [ -z "$p" ] || ! spawn_slot_skipped "$p" || p_skipped=1
-    if [ "$p_skipped" = 1 ]; then
-      candidate=""
-      last_reason="the pane is still in a copy this spawn skipped"
-    elif [ -n "$p" ] && fm_task_copy_isolated "$p" "$PROJ_ABS"; then
-      p_real=$(real_path_or_raw "$p")
-      last_reason="it is an isolated worktree, but no second read agreed with it"
-      if [ -n "$candidate" ] && [ "$p_real" = "$candidate" ]; then
-        # The bound is read once more, here, immediately before the copy is accepted (Main 1823 D-D).
-        if [ $((SECONDS - acquire_start)) -ge "$acquire_ceiling" ]; then
-          acquire_stop="absolute extreme ${acquire_ceiling}s reached"
-          break
-        fi
-        WT="$p"
-        break
-      fi
-      candidate="$p_real"
-    else
-      candidate=""
-      [ -z "$p" ] || last_reason=$FM_TASK_COPY_REASON
-    fi
-    if [ "$SECONDS" -ge "$acquire_next_output" ]; then
-      if output=$(spawn_acquisition_output "$WT_TARGET" 2>/dev/null) && [ "$output" != "$acquire_output" ]; then
-        acquire_output=$output
-        acquire_progress=$SECONDS
-      fi
-      acquire_next_output=$((SECONDS + 5))
-    fi
-    if [ $((SECONDS - acquire_start)) -ge "$acquire_ceiling" ]; then
-      acquire_stop="absolute extreme ${acquire_ceiling}s reached"
-      break
-    fi
-    if [ $((SECONDS - acquire_progress)) -ge "$acquire_stall" ]; then
-      acquire_stop="no path or output progress for ${acquire_stall}s"
-      break
-    fi
-    if [ "$SECONDS" -ge "$acquire_next_notice" ]; then
-      state=$(spawn_get_state "$WT_TARGET")
-      echo "waiting: treehouse get to enter an isolated worktree; foreground $state; elapsed $((SECONDS - acquire_start))s; no path/output progress for $((SECONDS - acquire_progress))s; last path '${last_seen:-none}' ($last_reason)" >&2
-      acquire_next_notice=$((SECONDS + acquire_notice))
-    fi
-    sleep 1
-  done
+  th_err=$(mktemp "${TMPDIR:-/tmp}/fm-spawn-th-get.XXXXXX") || {
+    echo "error: could not create temporary stderr file for treehouse get --lease" >&2
+    exit 1
+  }
+  if spawn_treehouse_get_supports_json; then
+    use_json=1
+    th_out=$(cd "$PROJ_ABS" && "${FM_TREEHOUSE_BIN:-treehouse}" get --lease --json --lease-holder "$ID" </dev/null 2>"$th_err") || th_rc=$?
+  else
+    th_out=$(cd "$PROJ_ABS" && "${FM_TREEHOUSE_BIN:-treehouse}" get --lease --lease-holder "$ID" </dev/null 2>"$th_err") || th_rc=$?
+  fi
+  th_detail=$(tr '\r\n' '  ' <"$th_err" 2>/dev/null || true)
+  rm -f -- "$th_err"
+  if [ "$th_rc" -ne 0 ]; then
+    echo "error: treehouse get --lease failed with exit $th_rc for project '$PROJ_ABS' (${th_detail:-no stderr}; copies skipped by this spawn: ${SPAWN_SKIPPED_SLOTS[*]:-none}); aborting acquisition" >&2
+    spawn_report_leased_copies >&2
+    exit 1
+  fi
+  if [ "$use_json" = 1 ]; then
+    WT=$(printf '%s' "$th_out" | jq -er '.path // empty' 2>/dev/null) || WT=
+  else
+    WT=$(printf '%s\n' "$th_out" | awk 'NF { line = $0 } END { print line }')
+  fi
   if [ -z "$WT" ]; then
-    echo "error: treehouse get did not enter an isolated worktree after ${tick} polls ($acquire_stop) (last seen '${last_seen:-none}': $last_reason; spawning project '$PROJ_ABS'; copies skipped by this spawn: ${SPAWN_SKIPPED_SLOTS[*]:-none}); aborting acquisition" >&2
+    echo "error: treehouse get --lease did not report a worktree path for project '$PROJ_ABS' (${th_detail:-no stderr}; copies skipped by this spawn: ${SPAWN_SKIPPED_SLOTS[*]:-none}); aborting acquisition" >&2
+    spawn_report_leased_copies >&2
+    exit 1
+  fi
+  if [ -n "$SPAWN_ACQUIRE_T0" ] && [ $((SECONDS - SPAWN_ACQUIRE_T0)) -ge "$SPAWN_ACQUIRE_CEILING" ]; then
+    if spawn_treehouse_return_supports_if_holder; then
+      (cd "$PROJ_ABS" && "${FM_TREEHOUSE_BIN:-treehouse}" return "$WT" --if-lease-holder "$ID" </dev/null >/dev/null 2>&1) || true
+    fi
+    spawn_acquire_bound_check
+  fi
+  if spawn_slot_skipped "$WT"; then
+    echo "error: treehouse get --lease returned copy '$WT' that this spawn already skipped; aborting acquisition" >&2
     spawn_report_leased_copies >&2
     exit 1
   fi
 
-  validate_spawn_worktree "treehouse get" "$T"
+  validate_spawn_worktree "treehouse get --lease" "$T"
 
   # The pool state decides before any claim is written: a copy that already carries another holder's lease is passed over; a
-  # copy whose state cannot be read as one consistent record is refused (the copy may hold work, so its endpoint stays open on
-  # it, untouched, exactly as for a lease that cannot be taken); only a positively unleased copy goes on to the claim.
+  # copy whose state cannot be read as one consistent record is refused; only this task's own durable lease, an unleased copy,
+  # or a non-pool ordinary copy goes on to the claim.
   if [ "$RELAUNCH" -eq 0 ]; then
     spawn_classify_copy "$WT"
     case "$SPAWN_COPY_LEASE_STATE" in
@@ -7106,24 +5986,18 @@ spawn_acquire_pool_slot() {
         HERDR_PROJECTION_ABORT_CLEANUP=0
         ORCA_ABORT_CLEANUP=0
         spawn_report_leased_copies >&2
-        echo "error: the pool state does not show copy $WT as one consistent record (${FM_TASK_COPY_SLOT_REASON:-state ${FM_TASK_COPY_SLOT_STATE:-unknown}}, ${FM_TASK_COPY_SLOT_ROWS:-0} row(s) for it); nothing was written to it and no claim was made, its endpoint $T stays open on it because closing that endpoint would let Treehouse reset it; no worker admitted" >&2
+        echo "error: the pool state does not show copy $WT as one consistent record (${FM_TASK_COPY_SLOT_REASON:-state ${FM_TASK_COPY_SLOT_STATE:-unknown}}, ${FM_TASK_COPY_SLOT_ROWS:-0} row(s) for it); nothing was written to it and no claim was made; no worker admitted" >&2
         exit 1
+        ;;
+      own | ordinary)
+        SPAWN_LEASED_WORKTREE=$WT
         ;;
     esac
   fi
 
-  # Claim the pool slot for this task. The interactive `treehouse get` sent to
-  # the pane above records only a process lease (Treehouse's durable
-  # `get --lease --lease-holder`, which bin/fm-home-seed.sh uses for secondmate
-  # homes, is not this path), so Treehouse cannot say which task a slot belongs
-  # to once that task's worker exits - and that is exactly when the slot is
-  # handed on and this task's worktree= line goes stale. The claim is what lets
-  # bin/fm-teardown.sh leave a slot that has since been reassigned untouched, so
-  # a slot that cannot be claimed is refused here, at the cheapest point, rather
-  # than launching a worker whose slot teardown could later release out from
-  # under its successor.
-  # Written under the Treehouse project lock held from before slot allocation
-  # through metadata publication, so no other spawn or return sees a half-claim.
+  # Claim the pool slot for this task under the Treehouse project lock held from
+  # before slot allocation through metadata publication, so no other spawn or
+  # return sees a half-claim.
   if fm_treehouse_pool_slot "$PROJ_ABS" "$WT"; then
     if ! fm_treehouse_slot_owner_claim "$WT" "$ID" "$FM_HOME"; then
       echo "error: could not claim Treehouse pool slot $WT for task $ID; refusing to launch a worker whose slot cannot later be proved to be its own" >&2
@@ -7136,6 +6010,7 @@ spawn_acquire_pool_slot() {
 # Sets SPAWN_COPY_LEASE_STATE to one of
 #   ordinary  the copy is positively NOT in this project's pool: Treehouse named the pool directory and the copy is not under
 #             it. Handled as before. No other proof is accepted: a lookup that fails is not a proof;
+#   own       the whole state file passed the strict proof, exactly one row is the copy, and it is leased to this task ($ID);
 #   unleased  the whole state file passed the strict proof, exactly one row is the copy and it is not leased: a normal
 #             candidate;
 #   other     the whole state file passed the strict proof, exactly one row is the copy, and it is leased by a holder other
@@ -7209,7 +6084,16 @@ spawn_classify_copy() { # <path>
   [ "$FM_TASK_COPY_SLOT_ROWS" = 1 ] || return 0
   case "$FM_TASK_COPY_SLOT_STATE" in
     unleased) SPAWN_COPY_LEASE_STATE=unleased ;;
-    held | recovered)
+    held)
+      if [ "$FM_TASK_COPY_SLOT_HOLDER" = "$ID" ]; then
+        SPAWN_COPY_LEASE_STATE=own
+      else
+        [ -n "$FM_TASK_COPY_SLOT_HOLDER" ] && [ "$FM_TASK_COPY_SLOT_HOLDER" != "firstmate-skipped:$ID" ] || return 0
+        SPAWN_OTHER_LEASE_HOLDER=$FM_TASK_COPY_SLOT_HOLDER
+        SPAWN_COPY_LEASE_STATE=other
+      fi
+      ;;
+    recovered)
       [ -n "$FM_TASK_COPY_SLOT_HOLDER" ] && [ "$FM_TASK_COPY_SLOT_HOLDER" != "firstmate-skipped:$ID" ] || return 0
       SPAWN_OTHER_LEASE_HOLDER=$FM_TASK_COPY_SLOT_HOLDER
       SPAWN_COPY_LEASE_STATE=other
@@ -7227,10 +6111,7 @@ spawn_classify_copy() { # <path>
 # record that cannot be written and read back refuses the whole spawn.
 spawn_pass_over_copy() {
   local passed=$WT real row reason
-  # From here an abort never closes the pane: it settles it from the pane's process table instead (the header owns why).
-  SPAWN_PASSED_OVER_PANE=$WT_TARGET
-  SPAWN_TREEHOUSE_ABORT_TARGET=
-  HERDR_PROJECTION_ABORT_CLEANUP=0
+  SPAWN_LEASED_WORKTREE=
   real=$(CDPATH='' cd -- "$passed" 2>/dev/null && pwd -P) && [ -n "$real" ] || {
     echo "error: copy '$passed' cannot be resolved to a real path, so its record cannot be trusted; nothing was written to it and the spawn is refused (no worker admitted)" >&2
     exit 1
@@ -7253,7 +6134,8 @@ spawn_pass_over_copy() {
 # the claim this spawn just wrote is released. Then a second `treehouse get` in the same pane
 # hands another slot. A relaunch keeps the copy its task's work lives in, so it never skips.
 spawn_skip_copy() {
-  local skipped=$WT lease_out
+  local skipped=$WT lease_out skip_holder="firstmate-skipped:$ID"
+  SPAWN_LEASED_WORKTREE=
   if [ "$SPAWN_SLOT_CLAIMED" = 1 ]; then
     fm_treehouse_slot_owner_release "$skipped" "$ID" || {
       echo "error: could not release this spawn's claim on skipped copy $skipped; refusing to take another copy" >&2
@@ -7261,20 +6143,20 @@ spawn_skip_copy() {
     }
     SPAWN_SLOT_CLAIMED=0
   fi
-  if ! lease_out=$(treehouse lease --path "$skipped" --lease-holder "firstmate-skipped:$ID" 2>&1 >/dev/null); then
-    # Closing the pane would let Treehouse return, and so reset, a copy that holds work. Keep the
-    # endpoint open on that copy, as a refused governed slot does, and say where it is.
+  if [ "${SPAWN_COPY_LEASE_STATE:-}" = own ]; then
+    skip_holder="$ID"
+  elif ! lease_out=$("${FM_TREEHOUSE_BIN:-treehouse}" lease --path "$skipped" --lease-holder "firstmate-skipped:$ID" 2>&1 >/dev/null); then
     SPAWN_TREEHOUSE_ABORT_TARGET=
     HERDR_PROJECTION_ABORT_CLEANUP=0
     ORCA_ABORT_CLEANUP=0
-    echo "error: could not lease skipped copy $skipped durably ($lease_out); its endpoint $T stays open on it, untouched, because closing that endpoint would let Treehouse reset it; no worker admitted" >&2
+    echo "error: could not lease skipped copy $skipped durably ($lease_out); its endpoint $T stays open on it, untouched; no worker admitted" >&2
     return 1
   fi
   # Rule Q (Main 1886): a copy is skipped, and another taken, only when its record is written AND read back. A path that
   # cannot be canonicalized, or a record that cannot be written or read back, refuses the whole spawn; the copy stays leased.
   local real row
   if ! real=$(CDPATH='' cd -- "$skipped" 2>/dev/null && pwd -P) || [ -z "$real" ]; then
-    echo "error: skipped copy '$skipped' cannot be resolved to a real path, so its record cannot be trusted; it stays leased as firstmate-skipped:$ID, its endpoint $T stays open, and the spawn is refused (no worker admitted)" >&2
+    echo "error: skipped copy '$skipped' cannot be resolved to a real path, so its record cannot be trusted; it stays leased as $skip_holder, its endpoint $T stays open, and the spawn is refused (no worker admitted)" >&2
     exit 1
   fi
   # Named for the end-of-spawn release before the record is written, so a signal between the two still finds the copy; a
@@ -7282,9 +6164,9 @@ spawn_skip_copy() {
   if [ "${SPAWN_SKIP_AND_CONTINUE:-1}" = 1 ] && fm_skipped_copy_task_specific "${FM_SLOT_SKIP_REASON:-}"; then
     SPAWN_RELEASE_PATHS+=("$real")
   fi
-  row=$(printf '%s\t%s\tfirstmate-skipped:%s\t%s\t%s' "$real" "${FM_SLOT_SKIP_REASON:-unknown}" "$ID" "$(date +%s)" "$WT_TARGET")
+  row=$(printf '%s\t%s\t%s\t%s\t%s' "$real" "${FM_SLOT_SKIP_REASON:-unknown}" "$skip_holder" "$(date +%s)" "$WT_TARGET")
   if ! { mkdir -p "$DATA/$ID" && fm_skipped_copy_record_append "$DATA/$ID/skipped-copies.tsv" "$row"; } 2>/dev/null; then
-    echo "error: could not write and read back the record of skipped copy $real in $DATA/$ID/skipped-copies.tsv; the copy stays leased as firstmate-skipped:$ID, its endpoint $T stays open, and the spawn is refused (no worker admitted)" >&2
+    echo "error: could not write and read back the record of skipped copy $real in $DATA/$ID/skipped-copies.tsv; the copy stays leased as $skip_holder, its endpoint $T stays open, and the spawn is refused (no worker admitted)" >&2
     exit 1
   fi
   SPAWN_SKIPPED_SLOTS+=("$real")
@@ -7379,7 +6261,13 @@ spawn_slot_refused() {
   local recovery="$STATE/.$ID.meta.slot-refused.${BASHPID:-$$}" window=$T owned_path update_recovery=0 fresh_ref='' adopt_scope=0 record_prepared=0
   [ "$BACKEND" != orca ] || window=$W
   fm_slot_proof_drop
+  SPAWN_LEASED_WORKTREE=
   SPAWN_TREEHOUSE_ABORT_TARGET=
+  # Move the retained endpoint into the assigned copy so a later relaunch
+  # finds the pane in the recorded worktree rather than the project root.
+  if [ "$RELAUNCH" -eq 0 ] && [ "$BACKEND" != orca ] && [ -n "${WT:-}" ] && [ -n "${WT_TARGET:-}" ]; then
+    spawn_send_text_line "$WT_TARGET" "cd -- $(shell_quote "$WT")" >/dev/null 2>&1 || true
+  fi
   HERDR_PROJECTION_ABORT_CLEANUP=0
   ORCA_ABORT_CLEANUP=0
   SPAWN_SLOT_CLAIMED=0
@@ -7414,6 +6302,7 @@ spawn_slot_refused() {
       [ -z "$WORKER_ACCOUNT_PROVIDER" ] || echo "account_provider=$WORKER_ACCOUNT_PROVIDER"
       echo "jev_guard_policy=$guard_policy"
       echo "egress=$TASK_EGRESS"
+      [ -z "${CONTRACT_PIN:-}" ] || echo "contract=$CONTRACT_PIN"
       # Preserve the entire declared scope, never a valid-looking subset of
       # malformed input that already failed the pre-admission scope check.
       if fm_slot_require_scope ${SLOT_OWNED_PATHS[@]+"${SLOT_OWNED_PATHS[@]}"} >/dev/null 2>&1; then
@@ -7536,6 +6425,7 @@ if [ "$KIND" != secondmate ] && { fm_slot_required "$PROJ_ABS" "$WT" || { [ "$RE
   BRANCH=${BRANCH:-fm/$ID}
   if [ "$RELAUNCH" -eq 0 ]; then
     SLOT_FRESH_BASE=1
+    SPAWN_LEASED_WORKTREE=
     fm_slot_prepare_base "$PROJ_ABS" "$WT" "$ID" || spawn_slot_refused
   elif fm_slot_adopt_route "$RELAUNCH_META" "$RELAUNCH_RELOCATING"; then
     # The task's own recorded manifest is adopted, never re-provisioned (Main 115, rule S): nothing is
@@ -7588,6 +6478,7 @@ done
 # but require the same explicit scope and preparation for a newly governed copy.
 if [ "$KIND" != secondmate ] && [ "$SLOT_GOVERNED" = 0 ] && fm_slot_required "$PROJ_ABS" "$WT"; then
   SLOT_GOVERNED=1
+  SPAWN_LEASED_WORKTREE=
   fm_slot_require_scope ${SLOT_OWNED_PATHS[@]+"${SLOT_OWNED_PATHS[@]}"} || spawn_slot_refused
   BRANCH=${BRANCH:-fm/$ID}
   fm_slot_prepare_base "$PROJ_ABS" "$WT" "$ID" || spawn_slot_refused
@@ -8871,15 +7762,6 @@ else
   SPAWN_FRESH_COMMIT_PENDING=1
 fi
 SPAWN_META_PATH=$SPAWN_META_TMP
-preserve_relaunch_meta() {
-  awk -F= '
-    BEGIN {
-      split("window endpoint_task_id worktree project harness kind mode yolo branch tasktmp slot_manifest slot_base_sha slot_source_ref slot_owned_path slot_prepared_head base_branch upstream_consent model model_stale effort fixed_family omp_no_helpers dispatch_rule dispatch_route account account_provider api_key skill_selection skill_selection_reason skill_selection_picked write_confinement claude_session_id busy_gen spawn_gen launch_proof traceparent backend herdr_session herdr_workspace_id herdr_tab_id herdr_pane_id zellij_session zellij_tab_id zellij_pane_id orca_worktree_id terminal cmux_workspace_id cmux_surface_id home projects control_relaunch_tx recovery", keys, " ")
-      for (i in keys) owned[keys[i]] = 1
-    }
-    !($1 in owned)
-  ' "$RELAUNCH_META"
-}
 {
   echo "window=$META_WINDOW"
   echo "endpoint_task_id=$ID"
@@ -8927,6 +7809,9 @@ preserve_relaunch_meta() {
   if [ "$KIND" != secondmate ] && [ "$RELAUNCH" -eq 0 ]; then
     echo "jev_guard_policy=$guard_policy"
     echo "egress=$TASK_EGRESS"
+    # The adopted acceptance contract, pinned by the sha256 the dispatch
+    # verdict accepted; a relaunch keeps this line.
+    [ -z "${CONTRACT_PIN:-}" ] || echo "contract=$CONTRACT_PIN"
   fi
   [ -z "$SKILL_SELECTION_STATUS" ] || echo "skill_selection=$SKILL_SELECTION_STATUS"
   [ -z "$SKILL_SELECTION_REASON" ] || echo "skill_selection_reason=$SKILL_SELECTION_REASON"
@@ -9015,65 +7900,7 @@ if [ "$RELAUNCH" -eq 0 ]; then
   SPAWN_META_TMP=
 fi
 
-# Commit ordinary dispatch's In-flight transition, or recheck reconciliation's
-# read-only admission (bin/fm-backlog-transition-lib.sh owns the invariant).
-# It runs under this task's own meta lock so a steer or teardown racing the same
-# id stays serialized. Defer it to the final commit point below so every earlier
-# launch-delivery failure remains unwindable.
-spawn_commit_backlog_transition() {
-  [ "$BACKLOG_TRANSITION" = 1 ] || return 0
-  if [ "$RECONCILE_ONLY" = 1 ]; then
-    fm_backlog_relaunch_admission "$CONFIG" "$DATA" "$KIND" "$ID" 1
-    return $?
-  fi
-  fm_backlog_atomic_transition dispatch "$STATE/$ID.meta" "$DATA" "$ID" "$STATE"
-}
 
-# The deferred-signal exit path's preservation report. A claim about preserved
-# state is only trustworthy if that state is read back after the commit: the
-# commit's own exit status has been observed to agree with a row that did not
-# actually move (fm-yi4j evidence, 2026-09-05). This re-reads the paired record
-# and the backlog row under the same per-task lock as the commit, repairs a row
-# the commit believed it moved, and sets SPAWN_PRESERVED_CLAIM to exactly what
-# was verified or attempted - never intent phrased as outcome.
-spawn_report_preserved_state() {
-  local repair_error=
-  if ! fm_backlog_record_present "$STATE/$ID.meta" "task record" "$STATE"; then
-    SPAWN_PRESERVED_CLAIM="preservation could not be verified: its paired task record is missing; close out its backlog item by hand"
-    return 1
-  fi
-  if ! fm_backlog_row_probe "$DATA" "$ID"; then
-    if [ "$FM_BACKLOG_ROW_RESULT" = not_found ]; then
-      SPAWN_PRESERVED_CLAIM="preservation could not be verified: its backlog item was not found; close out its paired task record by hand"
-    else
-      SPAWN_PRESERVED_CLAIM="preservation could not be verified: its backlog item state is unreadable (${FM_BACKLOG_ROW_ERROR:-no error recorded}); close out its paired task record and backlog item by hand"
-    fi
-    return 1
-  fi
-  if [ "$RECONCILE_ONLY" = 1 ]; then
-    if fm_backlog_relaunch_admission "$CONFIG" "$DATA" "$KIND" "$ID" 1; then
-      SPAWN_PRESERVED_CLAIM="verified preserved: reconciliation-only owner with backlog state $FM_BACKLOG_ROW_STATE; no hold or dependency was changed"
-      return 0
-    fi
-    SPAWN_PRESERVED_CLAIM="reconciliation-only preservation could not be verified: $FM_BACKLOG_TRANSITION_ERROR; no backlog repair was attempted"
-    return 1
-  fi
-  if [ "$FM_BACKLOG_ROW_STATE" = "in_flight no no" ]; then
-    SPAWN_PRESERVED_CLAIM="verified preserved: its paired task record is present and its backlog item is In flight"
-    return 0
-  fi
-  # The commit reported success, but the row does not read back In flight:
-  # move it now under the same lock and verify the result before naming it.
-  fm_backlog_start "$DATA" "$ID" || repair_error=$FM_BACKLOG_TRANSITION_ERROR
-  if [ -z "$repair_error" ] &&
-    fm_backlog_row_probe "$DATA" "$ID" &&
-    [ "$FM_BACKLOG_ROW_STATE" = "in_flight no no" ]; then
-    SPAWN_PRESERVED_CLAIM="its backlog item did not read back In flight after the commit; it was moved to In flight now and verified, together with its paired task record"
-    return 0
-  fi
-  SPAWN_PRESERVED_CLAIM="preservation could not be verified: its backlog item reads ${FM_BACKLOG_ROW_STATE:-unreadable}${repair_error:+, and moving it to In flight failed ($repair_error)}; close out its paired task record and backlog item by hand"
-  return 1
-}
 
 if [ "$RELAUNCH" -eq 1 ]; then
   SPAWN_META_PUBLISH_STARTED=1
@@ -9107,319 +7934,7 @@ fi
 "$SCRIPT_DIR/fm-home-summary-refresh.sh" --detach || true
 [ "$BACKEND" = orca ] && ORCA_ABORT_CLEANUP=0
 
-sq_brief=$(shell_quote "$BRIEF")
-sq_turnend=$(shell_quote "$TURNEND")
-sq_piext=$(shell_quote "$STATE/$ID.pi-ext.ts")
-sq_piturnend=$(shell_quote "$PROJ_ABS/.pi/extensions/fm-primary-turnend-guard.ts")
-sq_piwatch=$(shell_quote "$PROJ_ABS/.pi/extensions/fm-primary-pi-watch.ts")
-sq_ompext=$(shell_quote "$STATE/$ID.omp-ext.ts")
-if [ "${ZERO_CONTEXT_SKILLS:-0}" = 1 ]; then
-  sq_ompext="$sq_ompext -e $(shell_quote "$FM_ROOT/extensions/omp-zero-ctx-skill-picker.ts")"
-fi
-sq_ompcfg=$(shell_quote "${OMP_WORKER_CFG:-$FM_ROOT/.omp/fm-worker-overlay.yml}")
-sq_ompsessioncfg=$(shell_quote "${OMP_SESSION_CFG:-$FM_ROOT/.omp/fm-session-overlay.yml}")
-if [ "$HARNESS" = omp ] && [ "$KIND" != secondmate ]; then
-  # Title generation otherwise routes to any credentialed OpenRouter model.
-  sq_ompcfg="$sq_ompcfg --config $(shell_quote "$STATE/$ID.omp-fallback.yml") --no-title"
-  if [ "$OMP_NO_HELPERS" = 1 ]; then
-    sq_ompcfg="$sq_ompcfg --config $(shell_quote "$FM_ROOT/.omp/fm-no-helpers-overlay.yml") --no-extensions --no-skills --no-rules --tools read,bash,edit,write,grep,glob,todo,ask"
-  fi
-fi
-sq_opinput=$(shell_quote "$FM_ROOT/bin/fm-operational-input.sh")
-sq_worktree=$(shell_quote "$WT")
-MODELFLAG=$(model_flag_for_harness "$HARNESS" "$MODEL")
-# A pinned Pi launch confines Pi's model lookup to the declared provider.
-[ -z "$WORKER_ACCOUNT_PROVIDER" ] || MODELFLAG="--provider $(shell_quote "$WORKER_ACCOUNT_PROVIDER") $MODELFLAG"
-EFFORTFLAG=$(effort_flag_for_harness "$HARNESS" "$EFFORT" "$MODEL") || exit 1
-LAUNCH=${LAUNCH//__MODELFLAG__/$MODELFLAG}
-LAUNCH=${LAUNCH//__EFFORTFLAG__/$EFFORTFLAG}
-# Relaunch session continuity. Computed here, where the adopted endpoint (T) is
-# known, and substituted only into the Pi-family template's `__PIRESUME__`
-# placeholder; an empty value leaves every other launch byte-identical.
-RESUME_ARGS=
-if [ "$RELAUNCH" -eq 1 ]; then
-  RESUME_ARGS=$(relaunch_resume_args "$HARNESS" "$BACKEND" "$T") || RESUME_ARGS=
-fi
-LAUNCH=${LAUNCH//__PIRESUME__/$RESUME_ARGS}
-CLAUDE_DEBUG_FLAG=
-[ "$CLAUDE_DEBUG" = 1 ] && CLAUDE_DEBUG_FLAG='--debug '
-LAUNCH=${LAUNCH//__CLAUDEDEBUG__/$CLAUDE_DEBUG_FLAG}
-CLAUDE_SESSION_FLAG=
-[ -z "$CLAUDE_SESSION_ID" ] || CLAUDE_SESSION_FLAG="--session-id $CLAUDE_SESSION_ID "
-LAUNCH=${LAUNCH//__CLAUDESESSION__/$CLAUDE_SESSION_FLAG}
-# Claude writes its shutdown_signal event only to CLAUDE_CODE_DIAGNOSTICS_FILE,
-# not to the --debug log, so a debug launch also names that file.
-# Teardown leaves it in place as evidence of the stop.
-if [ "$CLAUDE_DEBUG" = 1 ]; then
-  LAUNCH="CLAUDE_CODE_DIAGNOSTICS_FILE=$(shell_quote "$STATE_REAL/$ID.claude-diagnostics.jsonl") $LAUNCH"
-fi
-if [ "$ZERO_CONTEXT_SKILLS" = 1 ] && [ "$HARNESS" = claude ] && [ -n "$CLAUDE_SKILL_HANDOFF_DIR" ]; then
-  LAUNCH="FM_TC_ZERO_CTX_SKILLS=1 FM_TC_SKILL_HANDOFF_DIR=$(shell_quote "$CLAUDE_SKILL_HANDOFF_DIR") $LAUNCH"
-fi
-LAUNCH=${LAUNCH//__CLAUDEPERMFLAG__/$CLAUDE_PERM_FLAG}
-# A direct launch keeps the bare word, byte-identical to launches before the
-# launcher setting existed; only the wrapper's path needs quoting.
-[ "$CLAUDE_LAUNCH_BIN" = claude ] || CLAUDE_LAUNCH_BIN=$(shell_quote "$CLAUDE_LAUNCH_BIN")
-LAUNCH=${LAUNCH//__CLAUDEBIN__/$CLAUDE_LAUNCH_BIN}
-LAUNCH=${LAUNCH//__CLAUDEATTEMPTENV__/$CLAUDE_ATTEMPT_ENV}
-case "$LAUNCH" in
-*__CLAUDESETTINGS__*)
-  if [ "$KIND" = secondmate ]; then
-    LAUNCH=${LAUNCH//__CLAUDESETTINGS__/$(shell_quote "$STATE_REAL/$ID.claude-settings.json")}
-  else
-    claude_settings="'{\"feedbackDrafts\":\"off\"__CLAUDEATTRIBUTION____CLAUDEMDEXCLUDES__}'"
-    LAUNCH=${LAUNCH//__CLAUDESETTINGS__/$claude_settings}
-  fi
-  ;;
-esac
-if [ "$KEEP_AI_TRAILERS" = 1 ]; then
-  LAUNCH=${LAUNCH//__CLAUDEATTRIBUTION__/}
-else
-  LAUNCH=${LAUNCH//__CLAUDEATTRIBUTION__/,'"attribution":{"commit":"","pr":"","sessionUrl":false}'}
-fi
-case "$LAUNCH" in
-*__CLAUDEMDEXCLUDES__*)
-  LAUNCH=${LAUNCH//__CLAUDEMDEXCLUDES__/"$(fm_claude_md_excludes_json "$WT")"}
-  ;;
-esac
-if [ "$RAW_LAUNCH" = 1 ] && [ "$HARNESS" = claude ]; then
-  CLAUDE_MD_EXCLUDES=$(fm_claude_md_excludes_json "$WT")
-  CLAUDE_RAW_PREFIX=
-  if [ -n "$CLAUDE_MD_EXCLUDES" ]; then
-    CLAUDE_RAW_PREFIX="bash $(shell_quote "$SCRIPT_DIR/fm-claude-memory-lib.sh") '{${CLAUDE_MD_EXCLUDES#,}}' "
-  fi
-  if [ -n "$CLAUDE_SESSION_ID" ]; then
-    LAUNCH=$(python3 "$SCRIPT_DIR/fm-raw-launch.py" render-claude "$LAUNCH" "$CLAUDE_SESSION_ID" "$CLAUDE_RAW_PREFIX") || exit 1
-  else
-    LAUNCH=${LAUNCH//__CLAUDERAWPREFIX__/"$CLAUDE_RAW_PREFIX"}
-  fi
-fi
-if [ "$HARNESS" = rovo ]; then
-  ROVOCONFIGOVERRIDE=$(rovo_config_override_flag "$EFFORT" "$DATA" "$STATE" "$ID") || {
-    echo "error: could not resolve this task's home paths for rovo's allowedExternalPaths grant" >&2
-    exit 1
-  }
-  LAUNCH=${LAUNCH//__ROVOCONFIGOVERRIDE__/$ROVOCONFIGOVERRIDE}
-fi
-inbox_doorbells=''
-if [ "$KIND" != secondmate ]; then
-  inbox_doorbells=$(fm_task_inbox_doorbells "$STATE" "$ID") || {
-    echo "error: could not announce surviving instruction records for $ID" >&2
-    exit 1
-  }
-  if [ -n "$inbox_doorbells" ]; then
-    printf '\n%s\n' "$inbox_doorbells" >> "$BRIEF" || exit 1
-  fi
-fi
-LAUNCH=${LAUNCH//__BRIEF__/$sq_brief}
-LAUNCH=${LAUNCH//__TURNEND__/$sq_turnend}
-LAUNCH=${LAUNCH//__PIEXT__/$sq_piext}
-LAUNCH=${LAUNCH//__PITURNEND__/$sq_piturnend}
-LAUNCH=${LAUNCH//__PIWATCH__/$sq_piwatch}
-LAUNCH=${LAUNCH//__OMPEXT__/$sq_ompext}
-LAUNCH=${LAUNCH//__OMPWORKERCFG__/$sq_ompcfg}
-LAUNCH=${LAUNCH//__OMPSESSIONCFG__/$sq_ompsessioncfg}
-LAUNCH=${LAUNCH//__OPINPUT__/$sq_opinput}
-case "$HARNESS" in
-dsh)
-  # The launch patch replaces the dsh-tui row config, so it must also carry
-  # the sessionId that the stock profile patch would otherwise take from the
-  # launcher's --resume env. `resume` rewrites it for the task's newest
-  # session and prints nothing when the binding changed or holds no session,
-  # which prepares a fresh one; a binding it cannot read refuses the launch
-  # rather than replace the conversation it holds.
-  DSH_RUNTIME=
-  # Inside a DSH primary or secondmate DSH_HOME is that session's private
-  # runtime; FM_DSH_SOURCE_HOME keeps naming the operator's installed DSH.
-  DSH_SOURCE_HOME=${FM_DSH_SOURCE_HOME:-${DSH_HOME:-$HOME/.dsh}}
-  DSH_OPERATOR_HOME=${FM_DSH_OPERATOR_HOME:-$HOME}
-  DSH_SKILL_ARGS=()
-  if [ "$ZERO_CONTEXT_SKILLS" = 1 ] && [ "$KIND" != secondmate ]; then
-    dsh_cfg_abs=$CONFIG
-    case "$dsh_cfg_abs" in /*) ;; *) dsh_cfg_abs="$PWD/$dsh_cfg_abs" ;; esac
-    dsh_data_abs="$DATA/$ID/skill-picker"
-    case "$dsh_data_abs" in /*) ;; *) dsh_data_abs="$PWD/$dsh_data_abs" ;; esac
-    dsh_sp_json=$(jq -cn \
-      --arg fmRoot "$FM_ROOT" --arg fmHome "$FM_HOME" --arg configDir "$dsh_cfg_abs" \
-      --arg stateDir "$dsh_data_abs" --arg workspace "$WT" --arg taskId "$ID" \
-      --arg operatorHome "$DSH_OPERATOR_HOME" --arg workerKind "$KIND" \
-      --arg taskInbox "$STATE_REAL/$ID.inbox" \
-      '{fmRoot:$fmRoot, fmHome:$fmHome, configDir:$configDir, stateDir:$stateDir, workspace:$workspace, taskId:$taskId, operatorHome:$operatorHome, workerKind:$workerKind, taskInbox:$taskInbox}')
-    DSH_SKILL_ARGS=(--skill-picker-json "$dsh_sp_json")
-  fi
-  if [ "$RELAUNCH" = 1 ] && [ "$RELAUNCH_PRIOR_HARNESS" = dsh ]; then
-    if [ "$KIND" = secondmate ]; then
-      DSH_RUNTIME=$(python3 "$SCRIPT_DIR/fm-dsh.py" resume "$STATE_REAL" "$ID" "$MODEL" "$EFFORT" "$WT" --primary-root "$FM_ROOT") || exit 1
-    else
-      DSH_RUNTIME=$(python3 "$SCRIPT_DIR/fm-dsh.py" resume "$STATE_REAL" "$ID" "$MODEL" "$EFFORT" "$WT" ${DSH_SKILL_ARGS[@]+"${DSH_SKILL_ARGS[@]}"}) || exit 1
-    fi
-  fi
-  if [ -z "$DSH_RUNTIME" ]; then
-    if [ "$KIND" = secondmate ]; then
-      DSH_RUNTIME=$(FM_DSH_OPERATOR_HOME="$DSH_OPERATOR_HOME" python3 "$SCRIPT_DIR/fm-dsh.py" prepare-primary "$STATE_REAL" "$ID" "$SPAWN_GEN" "$DSH_SOURCE_HOME" "$MODEL" "$EFFORT" "$WT" "$FM_ROOT") || exit 1
-    else
-      DSH_RUNTIME=$(python3 "$SCRIPT_DIR/fm-dsh.py" prepare "$STATE_REAL" "$ID" "$SPAWN_GEN" "$DSH_SOURCE_HOME" "$MODEL" "$EFFORT" "$WT" ${DSH_SKILL_ARGS[@]+"${DSH_SKILL_ARGS[@]}"}) || exit 1
-    fi
-  fi
-  DSH_START_POSITION=$(python3 "$SCRIPT_DIR/fm-dsh.py" position "$STATE_REAL" "$ID") || exit 1
-  LAUNCH=${LAUNCH//__DSHHOME__/"$(shell_quote "$DSH_RUNTIME/home")"}
-  LAUNCH=${LAUNCH//__DSHCONFIG__/"$(shell_quote "$DSH_RUNTIME/dsh")"}
-  LAUNCH=${LAUNCH//__DSHSOURCE__/"$(shell_quote "$DSH_SOURCE_HOME")"}
-  LAUNCH=${LAUNCH//__DSHOPERATOR__/"$(shell_quote "$DSH_OPERATOR_HOME")"}
-  LAUNCH=${LAUNCH//__DSHPATCH__/"$(shell_quote "$DSH_RUNTIME/launch.yml")"}
-  LAUNCH=${LAUNCH//__DSHPATH__/"$(shell_quote "$PATH")"}
-  LAUNCH=${LAUNCH//__DSHBIN__/"$(shell_quote "$DSH_BIN")"}
-  ;;
-pi | pi-signed) LAUNCH=${LAUNCH//__PIBIN__/"$(shell_quote "$PI_BIN")"} ;;
-cursor) LAUNCH=${LAUNCH//__CURSORBIN__/"$(shell_quote "$CURSOR_BIN")"} ;;
-gemini) LAUNCH=${LAUNCH//__GEMINISETTINGS__/"$(shell_quote "$STATE_REAL/$ID.gemini-settings.json")"} ;;
-omp)
-  LAUNCH=${LAUNCH//__OMPBIN__/"$(shell_quote "$OMP_BIN")"}
-  if [ "$RAW_LAUNCH" = 0 ]; then
-    if [ "${ZERO_CONTEXT_SKILLS:-0}" = 1 ]; then
-      mkdir -p "$guard_data/skill-picker" || exit 1
-      LAUNCH="FM_HOME=$(shell_quote "$FM_HOME") FM_CONFIG_OVERRIDE=$(shell_quote "$guard_config") FM_SKILL_STATE_DIR=$(shell_quote "$guard_data/skill-picker") FM_SKILL_PICKER_SESSION_ID=$(shell_quote "$ID") FM_SKILL_WORKSPACE=$(shell_quote "$WT") $LAUNCH"
-    fi
-    if [ "${FM_OMP_CODEX_ATTEMPT_CAPTURE:-0}" = 1 ] && [ "$KIND" != secondmate ]; then
-      LAUNCH="FM_OMP_CODEX_ATTEMPT_JOURNAL=$(shell_quote "$TASK_TMP/omp-codex-attempts.$SPAWN_GEN.jsonl") $LAUNCH"
-    else
-      # The pane shell can outlive a task or inherit another capture path.
-      LAUNCH="env -u FM_OMP_CODEX_ATTEMPT_JOURNAL $LAUNCH"
-    fi
-  fi
-  ;;
-devin)
-  LAUNCH=${LAUNCH//__DEVINBIN__/"$(shell_quote "$DEVIN_BIN")"}
-  LAUNCH=${LAUNCH//__DEVINCONFIG__/"$(shell_quote "$STATE_REAL/$ID.devin-config.json")"}
-  ;;
-agy) LAUNCH=${LAUNCH//__AGYBIN__/"$(shell_quote "$AGY_BIN")"} ;;
-esac
-LAUNCH=${LAUNCH//__WORKTREE__/$sq_worktree}
-# A record-backed launch brief is published into the state dir of the pane
-# receiving it, which for a secondmate is its own home, not this primary's.
-case "$LAUNCH" in
-*__BRIEFDOORBELL__*)
-  case "$KIND" in
-    secondmate) brief_opstate="$PROJ_ABS/state" ;;
-    *) brief_opstate=$STATE ;;
-  esac
-  brief_doorbell=$(FM_TASK_ID="$ID" FM_STATE_OVERRIDE="$brief_opstate" "$FM_ROOT/bin/fm-operational-input.sh" record launch-brief <"$BRIEF") || {
-    SPAWN_BRIEF_FAILURE_REASON="could not publish the launch brief as an operational-inbox record"
-    echo "error: could not publish the launch brief for $ID as an operational-inbox record under $brief_opstate; $HARNESS strips the typed operational marker, so the worker was not launched" >&2
-    exit 1
-  }
-  if [ -n "$inbox_doorbells" ]; then
-    brief_doorbell+=$'\n'"$inbox_doorbells"
-  fi
-  LAUNCH=${LAUNCH//__BRIEFDOORBELL__/"$(shell_quote "$brief_doorbell")"}
-  ;;
-esac
-case "$LAUNCH" in
-*__CLAUDEADDDIRS__*)
-  CLAUDE_ADD_DIRS=$(claude_add_dirs_flag "$KIND" "$STATE" "$DATA" "$FM_ROOT" "$ID") || {
-    echo "error: could not resolve the task-channel directories for $ID's claude --add-dir grant" >&2
-    exit 1
-  }
-  LAUNCH=${LAUNCH//__CLAUDEADDDIRS__/$CLAUDE_ADD_DIRS}
-  ;;
-esac
-if [ "$RAW_LAUNCH" = 1 ] && [ "$CLAUDE_LAUNCH_BIN" != claude ]; then
-  LAUNCH="$CLAUDE_LAUNCH_BIN --exec /bin/sh -c $(shell_quote "$LAUNCH")"
-elif [ "$RAW_LAUNCH" = 1 ] && [ "$HARNESS" = claude ] && [ "$WRITE_CONFINEMENT" = seatbelt-v1 ]; then
-  # A confined compound raw claude command can start with a shell keyword env
-  # cannot run, such as `[[`, and it needs the unset below applied to the whole
-  # command; this host shell keeps that on every command inside the seatbelt.
-  # Only the confined route takes it: an unconfined launch keeps exactly the
-  # command its caller wrote, so Bash-only text such as a process substitution
-  # still runs under the pane's own shell instead of this host's /bin/sh.
-  LAUNCH="/bin/sh -c $(shell_quote "$LAUNCH")"
-fi
-# Herdr's native restore has typed a bare `claude --resume` into Firstmate
-# Claude panes after a reboot, bypassing the TeamClaude launch boundary; the
-# registration path, possibly Herdr's Claude integration, is not yet proven.
-# Unset HERDR_ENV only in this child, intended to stop that registration (not
-# yet proven on installed Herdr); keep the pane identity and
-# Firstmate's own busy hooks, and do not alter other panes or session settings.
-if [ "$HARNESS" = claude ]; then
-  if [ "$BACKEND" = herdr ]; then
-    LAUNCH="env -u HERDR_ENV FM_HERDR_RUNTIME=1 $LAUNCH"
-  else
-    LAUNCH="env -u HERDR_ENV -u FM_HERDR_RUNTIME $LAUNCH"
-  fi
-fi
-case "$HARNESS" in
-claude | codex | opencode | pi | pi-signed | grok | kimi | gemini | muse | rovo | agy | devin)
-  LAUNCH="env -u CURSOR_AGENT -u CURSOR_INVOKED_AS -u GEMINI_CLI $LAUNCH"
-  ;;
-esac
-if [ "$HARNESS" = claude ] && { [ "$ALLOW_API_KEY" -eq 0 ] || [ -n "$WORKER_ACCOUNT" ]; }; then
-  LAUNCH="/bin/sh -c $(shell_quote "$LAUNCH")"
-fi
-# Crewmate panes are created by a long-lived tmux/herdr daemon that does not
-# inherit firstmate's current environment, so a bare `claude` in the pane falls
-# back to the default ~/.claude store even when firstmate itself runs under a
-# different CLAUDE_CONFIG_DIR (for example a work-vs-personal subscription split).
-# Forward firstmate's own resolved store onto the claude launch so the crewmate
-# uses the same credential/config firstmate is authenticated with. Only when set;
-# an unset value is the single-store default and needs no prefix.
-# A home's worker account pin replaces that forwarding: the launch names the
-# pinned root (or unsets the variable for the ordinary Claude account) and
-# sheds the environment credentials Claude ranks above the root's login.
-if [ -n "$WORKER_ACCOUNT" ]; then
-  case "$HARNESS" in
-  claude)
-    if [ -n "$WORKER_ACCOUNT_ROOT" ]; then
-      LAUNCH="$(fm_worker_account_claude_shed) CLAUDE_CONFIG_DIR=$(shell_quote "$WORKER_ACCOUNT_ROOT") $LAUNCH"
-    else
-      LAUNCH="$(fm_worker_account_claude_shed) -u CLAUDE_CONFIG_DIR $LAUNCH"
-    fi
-    ;;
-  pi | pi-signed)
-    LAUNCH="PI_CODING_AGENT_DIR=$(shell_quote "$WORKER_ACCOUNT_ROOT") $LAUNCH"
-    ;;
-  esac
-elif [ "$HARNESS" = claude ] && [ -n "${CLAUDE_CONFIG_DIR:-}" ]; then
-  LAUNCH="CLAUDE_CONFIG_DIR=$(shell_quote "$CLAUDE_CONFIG_DIR") $LAUNCH"
-fi
-# A pre-existing pane may have captured credentials absent from the spawning
-# process and tmux server. Shed both variables for a non-opt-in Claude worker;
-# a worker-account pin already applies the same shed to its launch command.
-if [ "$HARNESS" = claude ] && [ "$ALLOW_API_KEY" -eq 0 ] && [ -z "$WORKER_ACCOUNT" ]; then
-  LAUNCH="env -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN $LAUNCH"
-fi
-# The pane's environment comes from the tmux/herdr daemon, not this process, so
-# a TeamClaude launch hands its wrapper the configuration its --check above
-# validated, under names only the wrapper's teamclaude calls read.
-if [ "$CLAUDE_LAUNCH_BIN" != claude ]; then
-  tc_env='env -u FM_TC_XDG_CONFIG_HOME -u FM_TC_TEAMCLAUDE_CONFIG FM_TC_CONFIG_SNAPSHOT=1'
-  for tc_var in XDG_CONFIG_HOME TEAMCLAUDE_CONFIG; do
-    [ "${!tc_var+x}" != x ] || tc_env="$tc_env FM_TC_$tc_var=$(shell_quote "${!tc_var}")"
-  done
-  LAUNCH="$tc_env $LAUNCH"
-fi
-if [ "$KIND" = secondmate ]; then
-  [ "$HARNESS" != omp ] || rm -f "$PROJ_ABS/state/.omp-live-model"
-  sq_home=$(shell_quote "$PROJ_ABS")
-  sq_primary_home=$(shell_quote "$FM_HOME")
-  # Keep this in step with fm_supervision_model (bin/fm-wake-lib.sh).
-  # docs/turnend-guard.md owns the model-aware verdict's hand-offs.
-  # Pi and pi-signed secondmates receive extension to match
-  # fm_supervision_model's own table, so their model-aware consumers treat the
-  # extension hand-off exactly as a Pi primary's do.
-  case "$HARNESS" in
-  claude | cursor | agy) supervision_model=autoarm ;;
-  pi | pi-signed | omp) supervision_model=extension ;;
-  *) supervision_model=persistent ;;
-  esac
-  # Deliver the primary's EFFECTIVE trace-context decision as a normalized on/off
-  # literal (never the raw FM_TRACE_CONTEXT string) so a FM_TRACE_CONTEXT override
-  # on the primary reaches the secondmate's OWN workers, not just the copied
-  # config/trace-context file: otherwise off would not disable them and on would
-  # not enable them across the launch boundary (bin/fm-trace-context-lib.sh header).
-  # Reuse the single frozen decision from the carrier resolution above so the
-  # injected carrier and this on/off snapshot are guaranteed to agree.
-  LAUNCH="FM_ROOT_OVERRIDE= FM_STATE_OVERRIDE= FM_DATA_OVERRIDE= FM_PROJECTS_OVERRIDE= FM_CONFIG_OVERRIDE= FM_PUBLIC_FOLLOWUP_PRIMARY_HOME=$sq_primary_home FM_HOME=$sq_home FM_TRACE_CONTEXT=$SPAWN_TRACE_EFFECTIVE FM_SUPERVISION_MODEL=$supervision_model $LAUNCH"
-fi
+spawn_compose_launch_command "${guard_data:-}" "${guard_config:-}"
 # Select the task Git hook carrier inside every shell that launches the worker:
 # the persistent destination shell (a child cannot unset its stale exports) and
 # again inside the filtered launch shell after env -i, with the pane's own PATH,

@@ -217,9 +217,9 @@ red = cat('red_check')
 assert set(red) == {PR_URL + '7'} and red[PR_URL + '7']['next_action'] == 'diagnose: code or test', red
 assert red[PR_URL + '7']['owner'] == 'worker:covered' and 'unit' in red[PR_URL + '7']['evidence'], red
 open_prs = cat('open_pr')
-assert set(open_prs) == {PR_URL + '8', PR_URL + '9'}, open_prs
-assert open_prs[PR_URL + '8']['owner'] == 'reviewer' and open_prs[PR_URL + '9']['owner'] == 'firstmate', open_prs
-assert open_prs[PR_URL + '9']['age_seconds'] == 3600 and open_prs[PR_URL + '9']['overdue'], open_prs
+assert set(open_prs) == {PR_URL + '8', PR_URL + '9'} and open_prs[PR_URL + '8']['owner'] == 'reviewer' and open_prs[PR_URL + '9']['owner'] == 'firstmate', open_prs
+# An open PR waits at most 30 minutes before it is overdue, the same as other assigned work.
+assert all(row['limit_seconds'] == 1800 for row in open_prs.values()) and open_prs[PR_URL + '9']['age_seconds'] == 3600 and open_prs[PR_URL + '9']['overdue'], open_prs
 # Merge authority for a green PR is AGENTS.md section 7's standing rule: the row points at it and never asks for approval.
 assert 'AGENTS.md section 7' in open_prs[PR_URL + '9']['next_action'], open_prs
 assert 'approv' not in open_prs[PR_URL + '9']['next_action'].lower(), open_prs
@@ -1536,15 +1536,9 @@ fresh = None
 def finish_flight(child):
     if child is None:
         return '', ''
-    try:
-        return child.communicate(timeout=60)
-    except subprocess.TimeoutExpired:
-        os.killpg(child.pid, signal.SIGKILL)
-        child.communicate()
-        raise
+    return child.communicate()
 try:
-    until = time.monotonic() + 60
-    while not (flight_home / 'entered').exists() and time.monotonic() < until:
+    while not (flight_home / 'entered').exists() and first.poll() is None:
         time.sleep(0.01)
     assert (flight_home / 'entered').exists(), 'first scan must reach its source'
     assert (flight_state / '.open-loops.lock').is_file()
@@ -1552,7 +1546,7 @@ try:
     flight_snapshot('newer')
     flight_marker = flight_state / '.open-loops-stale-surfaced'
     flight_marker.write_text('pending incident\n')
-    second = run(flight_command, env=dict(flight_env, FM_OPEN_LOOPS_NOW=str(now)), timeout=60)
+    second = run(flight_command, env=dict(flight_env, FM_OPEN_LOOPS_NOW=str(now)))
     assert second.returncode == 0 and not second.stdout, second
     assert flight_marker.read_text() == 'pending incident\n', 'contended heartbeat must not reset stale suppression'
     fresh = subprocess.Popen(flight_command[:-2] + ['--json'],
@@ -1656,23 +1650,22 @@ for expiry in ('command',):
     shutil.copytree(code / 'bin', timeout_code / 'bin')
     (timeout_home / 'config/open-loops.json').write_text(json.dumps(dict(command_timeout_seconds=30)))
     script(timeout_code / 'bin/fm-fleet-snapshot.sh', r'''#!/usr/bin/env python3
-import os, signal, subprocess, sys, time
+import os, signal, subprocess, sys, threading, time
 from pathlib import Path
 home = Path(os.environ['FM_HOME'])
 identity = subprocess.check_output(['ps', '-p', str(os.getpid()), '-o', 'lstart='], text=True).strip()
 assert identity
 (home / 'source-identity').write_text(identity)
 (home / 'source-pid').write_text(str(os.getpid()))
-body = "import os,signal,subprocess,time;from pathlib import Path;signal.signal(signal.SIGTERM,signal.SIG_IGN);home=Path(os.environ['FM_HOME']);identity=subprocess.check_output(['ps','-p',str(os.getpid()),'-o','lstart='],text=True).strip();assert identity;home.joinpath('descendant-identity').write_text(identity);home.joinpath('descendant-pid').write_text(str(os.getpid()));time.sleep(120)"
+body = "import os,signal,subprocess,threading,time;from pathlib import Path;signal.signal(signal.SIGTERM,signal.SIG_IGN);home=Path(os.environ['FM_HOME']);identity=subprocess.check_output(['ps','-p',str(os.getpid()),'-o','lstart='],text=True).strip();assert identity;home.joinpath('descendant-identity').write_text(identity);home.joinpath('descendant-pid').write_text(str(os.getpid()));threading.Event().wait()"
 subprocess.Popen([sys.executable, '-c', body], start_new_session=True)
-until = time.monotonic() + 20
-while not (home / 'descendant-pid').exists() and time.monotonic() < until:
+while not (home / 'descendant-pid').exists():
     time.sleep(0.01)
-time.sleep(120)
+threading.Event().wait()
 ''')
     try:
         timed = json.loads(out([timeout_code / 'bin/fm-open-loops.sh', '--heartbeat', '--json'],
-                              env=dict(env, FM_HOME=str(timeout_home), EXPIRY=expiry), timeout=60))
+                              env=dict(env, FM_HOME=str(timeout_home), EXPIRY=expiry)))
         assert not timed['complete'] and len(rows(timed, 'coverage')) == 1, timed
         evidence = rows(timed, 'coverage')['ledger degraded']['evidence']
         assert 'fleet snapshot' in evidence, timed
@@ -1680,8 +1673,7 @@ time.sleep(120)
         pids = [(int((timeout_home / (role + '-pid')).read_text()),
                  (timeout_home / (role + '-identity')).read_text().strip())
                 for role in ('source', 'descendant')]
-        until = time.monotonic() + 2
-        while any(process_alive(pid, identity) for pid, identity in pids) and time.monotonic() < until:
+        while any(process_alive(pid, identity) for pid, identity in pids):
             time.sleep(0.01)
         assert not any(process_alive(pid, identity) for pid, identity in pids), (expiry, pids)
     finally:
@@ -1735,10 +1727,8 @@ class RacingChild:
         return None
 zombie = subprocess.Popen([sys.executable, '-c', 'pass'], start_new_session=True)
 try:
-    deadline = time.monotonic() + 30
     while not (states := seam_collector.group_state(zombie.pid)) \
-            or not all(state.startswith(('Z', 'X')) for state in states):
-        assert time.monotonic() < deadline, 'the unreaped leader never became a zombie'
+            or not all(state.startswith(('Z', 'X')) for state in states):  # the unreaped leader becomes a zombie
         time.sleep(0.05)
     with mock.patch.object(os, 'killpg', side_effect=PermissionError(1, 'Operation not permitted')):
         seam_collector.signal_command_group(RacingChild(zombie.pid), signal.SIGSTOP)
@@ -1754,20 +1744,19 @@ for name in ('state', 'data', 'config', 'projects'):
     (interval_home / name).mkdir(parents=True)
 (interval_home / 'config/open-loops.json').write_text(json.dumps(dict(command_timeout_seconds=2)))
 script(world / 'inactive-source.py', r'''#!/usr/bin/env python3
-import os, subprocess, sys, time
+import os, subprocess, sys, threading, time
 from pathlib import Path
 home = Path(os.environ['FM_HOME'])
 identity = subprocess.check_output(['ps', '-p', str(os.getpid()), '-o', 'lstart='], text=True).strip()
 (home / 'source-identity').write_text(identity)
 (home / 'source-pid').write_text(str(os.getpid()))
-body = "import os,signal,subprocess,time;from pathlib import Path;signal.signal(signal.SIGTERM,signal.SIG_IGN);home=Path(os.environ['FM_HOME']);identity=subprocess.check_output(['ps','-p',str(os.getpid()),'-o','lstart='],text=True).strip();home.joinpath('descendant-identity').write_text(identity);home.joinpath('descendant-pid').write_text(str(os.getpid()));time.sleep(120)"
+body = "import os,signal,subprocess,threading,time;from pathlib import Path;signal.signal(signal.SIGTERM,signal.SIG_IGN);home=Path(os.environ['FM_HOME']);identity=subprocess.check_output(['ps','-p',str(os.getpid()),'-o','lstart='],text=True).strip();home.joinpath('descendant-identity').write_text(identity);home.joinpath('descendant-pid').write_text(str(os.getpid()));threading.Event().wait()"
 subprocess.Popen([sys.executable, '-c', body], start_new_session=True)
-until = time.monotonic() + 20
-while not (home / 'descendant-pid').exists() and time.monotonic() < until:
+while not (home / 'descendant-pid').exists():
     time.sleep(0.01)
 print('source-started', flush=True)
 print('source-diagnostic', file=sys.stderr, flush=True)
-time.sleep(120)
+threading.Event().wait()
 ''')
 probe = r'''
 import json, runpy, subprocess, sys, time
@@ -1776,21 +1765,20 @@ text = lambda value: value.decode() if isinstance(value, bytes) else (value or '
 try:
     collector.run([sys.executable, sys.argv[3]])
 except subprocess.TimeoutExpired as error:
-    print(json.dumps(dict(timeout=error.timeout, stdout=text(error.output), stderr=text(error.stderr))))
+    print(json.dumps(dict(timeout=error.timeout, stdout=text(error.output), stderr=text(error.stderr))))  # fixed-wait: product-timeout - reports the product's own expiry under test
 else:
     print(json.dumps(None))
 '''
 try:
     expired = json.loads(out([sys.executable, '-I', '-c', probe, code / 'bin/fm_open_loops.py', interval_home,
-                              world / 'inactive-source.py'], env=dict(env, FM_HOME=str(interval_home)), timeout=60))
+                              world / 'inactive-source.py'], env=dict(env, FM_HOME=str(interval_home))))
     assert expired is not None, 'inactive source must expire'
     assert expired['timeout'] == 2, expired
     assert 'source-started' in expired['stdout'] and 'source-diagnostic' in expired['stderr'], expired
     pids = [(int((interval_home / (role + '-pid')).read_text()),
              (interval_home / (role + '-identity')).read_text().strip())
             for role in ('source', 'descendant')]
-    until = time.monotonic() + 2
-    while any(process_alive(pid, identity) for pid, identity in pids) and time.monotonic() < until:
+    while any(process_alive(pid, identity) for pid, identity in pids):
         time.sleep(0.01)
     assert not any(process_alive(pid, identity) for pid, identity in pids), pids
 finally:

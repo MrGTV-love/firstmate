@@ -4,7 +4,7 @@
 Usage: fm-duration.py record KEY MILLISECONDS EXIT [--sample-id ID] [--uncalibrated] [--timed-out] [--load-start LOAD]
        fm-duration.py record-batch < KEY<TAB>MS<TAB>EXIT<TAB>CALIBRATION<TAB>LOAD_START<TAB>LOAD_END<TAB>TIMED_OUT lines
        fm-duration.py limit KEY [--percentile 95|99] [--margin N] [--fallback SECONDS]
-       fm-duration.py run [--pipeline-priority CLASS] [--max-silent-seconds SECONDS] KEY -- COMMAND [ARGS...]
+       fm-duration.py run [--max-silent-seconds SECONDS] KEY -- COMMAND [ARGS...]
        fm-duration.py gate [--log-fd N] [--wait-file PATH] [--pass-wait-file PATH] [--cpu-file PATH] [--cpu-pass LABEL] [--passes N] KEY -- COMMAND [ARGS...]
        fm-duration.py import-nm DATABASE RUN_ID
        fm-duration.py timeout KEY MILLISECONDS [--event-id ID]
@@ -13,17 +13,8 @@ Usage: fm-duration.py record KEY MILLISECONDS EXIT [--sample-id ID] [--uncalibra
        fm-duration.py progress-check RECORD PID INACTIVITY_SECONDS|default [PATH...] [--while-alive]
        fm-duration.py check-literals [--base REF | --report]
 
-A command that begins a new no-mistakes run, as fm-cpu-pass.py's
-fresh_pipeline_start judges it (a rerun, or axi run with an intent input, behind
-the wrapper forms it models), automatically enters that pipeline-start owner
-before any run clock or sample; under any key, any other command runs with
-that engine's exec interception first on PATH, which admits a fresh no-mistakes the
-command itself reaches. --pipeline-priority chooses merge-train,
-machinery, vernant-build or other (default); docs/cpu-pass-pool.md owns policy.
-The admission owner re-executes this runner once with an internal argument that
-this runner consumes, so only that measured child skips requeueing; the wrapped
-client and its descendants receive no exemption. Reattachments without fresh
-inputs and responses are unchanged. A missing admission source never reads as an empty host.
+run accepts and ignores --pipeline-priority CLASS and --pipeline-admitted, which
+briefs and starts from before no-mistakes run admission was removed still pass.
 run and keep-going export NM_AUTHOR_MODELS to the command as a JSON array: any
 inherited value merged with the FM_TASK_ID task's ship models (current meta,
 launch-models history and relaunch prior, read from FM_STATE_OVERRIDE, else the
@@ -38,7 +29,7 @@ For run, opt-in --max-silent-seconds N (or FM_DURATION_MAX_SILENT_SECS > 0;
 default 0, off) initiates SIGTERM (begin_stop) when COMMAND emits no stdout
 or stderr bytes for N seconds (unless paused on downstream output backpressure),
 even if CPU ticks or telemetry is blind; once stopping begins, run's existing
-cleanup contract (no_progress or FM_DURATION_ABSOLUTE_SECS / 6h) governs SIGKILL.
+cleanup contract (no_progress or FM_DURATION_CLEANUP_SECS / 6h) governs SIGKILL.
 Each nested runner keeps its own bound, so a hung inner read is stopped by its
 own owner and an outer owner sees an inner sampler's CPU only until then.
 Process-tree CPU comes from a readable FM_PROC_ROOT_OVERRIDE or /proc
@@ -126,8 +117,8 @@ COMPACT_AT sample rows; timeout and filed rows are always kept.
 The default margin is 3, and run reports p99 x 3 as a "slower than usual"
 advisory line rather than using it to stop healthy slow work. run stops a
 command only at a true extreme: no output, no runnable descendant and no
-process-tree CPU progress for 15 minutes (FM_DURATION_NO_PROGRESS_SECS), or 6
-hours wall clock overall (FM_DURATION_ABSOLUTE_SECS). For run, CPU is progress
+process-tree CPU progress for 15 minutes (FM_DURATION_NO_PROGRESS_SECS). No
+wall-clock bound stops work that is still progressing. For run, CPU is progress
 only above an idle floor: more than IDLE_CPU_FLOOR_SECS of tree CPU gained
 within the trailing IDLE_CPU_WINDOW_SECS, because sleeping processes keep
 accruing housekeeping CPU (the constants' comment holds the measured creep), so
@@ -135,7 +126,7 @@ a tree blocked on a peer is stopped even while its counters tick. Work that
 uses less CPU than the floor and writes nothing, such as a slow silent network
 read, reads as a stall; it should print progress. The floor can hold the clock
 for up to one window after the last real CPU burst. keep-going keeps any CPU
-growth as progress. On a no-progress or absolute stop, run first writes one
+growth as progress. On a no-progress stop, run first writes one
 read-only process snapshot of the command's group and descendants (pid, ppid,
 state, CPU, elapsed and executable name; never argv or the environment, at
 most SNAPSHOT_ROWS rows) to command-duration-trips/ beside the table, keeping
@@ -150,7 +141,7 @@ the run onward until a stop begins: each sample that cannot read complete
 tree CPU pauses the no-progress clock for the interval it ends, and the CPU window restarts once
 samples return, so CPU gained across the gap is not credited as progress. A
 no-progress stop therefore needs the bound in sighted time; a run that stays
-blind is bounded only by the absolute stop. keep-going keeps its base rule:
+blind is not stopped, because a blind sample is not demonstrated lack of progress. keep-going keeps its base rule:
 it stops nothing while its latest sample is blind. The floor's owner is fm-repair, then Main once the
 repair session hands back: reassess it from the trip snapshots after the first
 5 real run trips, or at once after any reported false trip.
@@ -162,18 +153,18 @@ belongs to the command's owner, such as the C5 corpus driver, which must clean
 them up on its own stop.
 A no-mistakes.<step> key, a wrapped pipeline drive
 call whose client waits quietly on the shared daemon, is exempt from the
-no-progress stop and keeps only the 6 hour absolute stop; a cleanup that a
-forwarded signal or the absolute stop began still follows the cleanup rule
-below for every key. Outside a cleanup, every key also keeps only the 6 hour
-absolute stop while no complete process-tree CPU sample exists (a failed
+no-progress stop, so only its completion or a forwarded signal ends it; a
+cleanup that a forwarded signal began still follows the cleanup rule below for
+every key. Outside a cleanup, run also stops no key while no complete
+process-tree CPU sample exists (a failed
 native root read, ps and fm-proc-info.py both unavailable, or native imports
 that cannot load): run then makes no no-progress decision and prints one
 cpu_telemetry_unavailable line, because a missing sample is neither progress
-nor a stall. Once a forwarded signal or the absolute stop begins a cleanup,
+nor a stall. Once a forwarded signal or a no-progress stop begins a cleanup,
 the cleanup SIGKILL rule below still applies. Polling cadence is observation,
 not a failure deadline, and neither an idle or failed sample nor an elapsed
 read wait kills work. Completion of the command's leader, a forwarded signal,
-or one of those two extremes ends the run; descendants that outlive the
+or the no-progress stop ends the run; descendants that outlive the
 leader and still hold its output streams are neither awaited nor counted as
 live work.
 An expiry or the first forwarded signal sends SIGTERM to the process group and
@@ -183,11 +174,11 @@ the group only when the leader has exited and group members remain, on a second
 forwarded signal, when the cleanup shows no output and no process-tree CPU
 progress (for run, CPU above the same idle floor) for the same no-progress
 interval (counted from the stop, or from the cleanup's last progress), or when
-the cleanup itself has run for the same absolute limit. During a cleanup a blind
+the cleanup itself has run for CLEANUP_LIMIT (6 hours, FM_DURATION_CLEANUP_SECS). During a cleanup a blind
 sample is not progress and does not pause that interval, so a cleanup that
 stays blind is still killed after it. A TERM cleanup that
 waits quietly on another owner, such as a Docker teardown blocked on the
-daemon, should therefore print progress while it waits. A true no-progress or absolute stop still records a timed-out
+daemon, should therefore print progress while it waits. A true no-progress stop still records a timed-out
 sample, so repeated stops file the same repair work as any other real limit.
 run exports FM_DURATION_MANAGED_KEY so a self-instrumented command with the same
 key leaves its one complete wall-time sample to the outer runner.
@@ -306,7 +297,7 @@ that cannot be created, or a guard that cannot be started is reported once) runs
 without a pass, and COMMAND sees FM_CPU_PASS_HELD=0.
 
 A timeout is a real limit that stopped a command, reported by the owner of that
-limit (run's no-progress or absolute stop, fm_run_timed, the lint root bound, the
+limit (run's no-progress stop, fm_run_timed, the lint root bound, the
 per-script bound, or record --timed-out); an exit code of 124 or 137 alone never counts. The second timeout for a
 host/key files a deterministic ship item through the owning home's
 fm-tasks-axi.sh (FM_HOME set to FM_DURATION_HOME when present) with the observed
@@ -370,11 +361,15 @@ KEEP_SAMPLES = 100  # sample-count policy: newest samples kept per host and key
 COMPACT_AT = 200  # sample-count policy: host/key sample rows that trigger compaction
 # run's lifetime is a progress rule, not a duration target: silence for this
 # long with no runnable descendant and no process-tree CPU progress (for run,
-# CPU above the idle floor below; for keep-going, any growth), or this much
-# wall clock overall, is the only extreme that stops a command. Both have
-# environment overrides for tests.
+# CPU above the idle floor below; for keep-going, any growth) is the only
+# extreme that stops a command. No wall-clock bound stops a command that is
+# still making progress.
 NO_PROGRESS_LIMIT = 900
-ABSOLUTE_LIMIT = 6 * 3600
+# Once a stop has begun, a cleanup that ignores SIGTERM is killed after this
+# long, and a detached writer that delivers output or a record after its
+# command ended gives up on a sink blocked this long. Neither stops work that
+# has not already been stopped. Both limits have environment overrides for tests.
+CLEANUP_LIMIT = 6 * 3600
 # run's idle CPU floor: sleeping processes keep accruing housekeeping CPU, so
 # only a tree that gains more than IDLE_CPU_FLOOR_SECS of CPU within the
 # trailing IDLE_CPU_WINDOW_SECS shows CPU progress. A stalled corpus run
@@ -1624,7 +1619,7 @@ def write_cli_error_bounded(stream, text, budget):
                     for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
                         signal.signal(sig, signal.SIG_IGN)
                     _close_unrelated_fds({fd})
-                    end_reg = time.monotonic() + ABSOLUTE_LIMIT
+                    end_reg = time.monotonic() + CLEANUP_LIMIT
                     mv_np = memoryview(raw)
                     ok_np = True
                     while mv_np:
@@ -1707,7 +1702,7 @@ def write_cli_error_bounded(stream, text, budget):
                 for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
                     signal.signal(sig, signal.SIG_IGN)
                 _close_unrelated_fds({fd, ack_w})
-                end_reg = time.monotonic() + ABSOLUTE_LIMIT
+                end_reg = time.monotonic() + CLEANUP_LIMIT
                 mv = memoryview(raw)
                 ok = True
                 while mv:
@@ -4615,10 +4610,10 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
     saved_stderr_budget = _STDERR_WRITE_BUDGET
     saved_active_stderr_pump = _ACTIVE_STDERR_PUMP
     no_progress = positive_override('FM_DURATION_NO_PROGRESS_SECS', NO_PROGRESS_LIMIT) if inactivity is None else inactivity
-    # Operational reads have no wall-clock cutoff: this mode owns only a
+    # Operational reads have no cleanup cutoff: this mode owns only a
     # no-output/no-CPU bound, to recover a genuinely stalled command.
-    absolute = positive_override('FM_DURATION_ABSOLUTE_SECS', ABSOLUTE_LIMIT) if inactivity is None else math.inf
-    pump_limit_bound = max(ABSOLUTE_LIMIT, absolute) if math.isfinite(absolute) else ABSOLUTE_LIMIT
+    cleanup_limit = positive_override('FM_DURATION_CLEANUP_SECS', CLEANUP_LIMIT) if inactivity is None else math.inf
+    pump_limit_bound = max(CLEANUP_LIMIT, cleanup_limit) if math.isfinite(cleanup_limit) else CLEANUP_LIMIT
     relay_lock = threading.Lock()
     stream_errors = []
     relay_drained = set()
@@ -4802,7 +4797,7 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
             except (OSError, ValueError) as error:
                 scalar('calibration_error', f'{error}; running {key} with no measured advisory', sys.stderr)
         pre_signal_cap = (
-            min(PROGRESS_REPORT_AFTER / 40, max(PROGRESS_REPORT_AFTER / 500, min(max_silent, no_progress, absolute) / 11))
+            min(PROGRESS_REPORT_AFTER / 40, max(PROGRESS_REPORT_AFTER / 500, min(max_silent, no_progress) / 11))
             if max_silent > 0
             else None
         )
@@ -5003,8 +4998,6 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
                        f'(--max-silent-seconds={max_silent:g}) for {key}; stopping{suffix}', sys.stderr)
             elif inactivity is not None:
                 scalar('no_progress', f'{key} made no output or CPU progress for {idle:.0f}s; stopping', sys.stderr)
-            elif rule == 'absolute_limit':
-                scalar('absolute_limit', f'{key} reached the {absolute}s absolute limit; stopping; snapshot={snapshot}', sys.stderr)
             else:
                 scalar('no_progress', f'{key} made no output and no CPU progress above the idle floor '
                        f'({IDLE_CPU_FLOOR_SECS}s per {IDLE_CPU_WINDOW_SECS}s) for {idle:.0f}s; stopping; snapshot={snapshot}', sys.stderr)
@@ -5272,22 +5265,21 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
                         bytes_now = bytes_seen
                         out_at = last_output_at
                     if stop_at is None:
-                        abs_hit = now_w - started >= absolute
                         silent_hit = sink_busy == 0 and (now_w - out_at) >= max_silent
-                        if not stopping_pending and (abs_hit or silent_hit):
+                        if not stopping_pending and silent_hit:
                             expired = True
-                            stop_rule = 'absolute_limit' if abs_hit else 'max_silent'
+                            stop_rule = 'max_silent'
                             stop_facts = (now_w, bytes_now, now_w - out_at)
                             stopping_pending = True
                             stopping_pending_since = now_w
                             need_wake = True
                         elif stopping_pending:
                             pending_elapsed = now_w - stopping_pending_since if stopping_pending_since > 0.0 else fallback_grace
-                            preempt_np = stop_facts is None and (abs_hit or silent_hit)
+                            preempt_np = stop_facts is None and silent_hit
                             if pending_elapsed >= fallback_grace or preempt_np:
                                 expired = True
                                 if stop_rule is None and not stop_reported:
-                                    stop_rule = 'absolute_limit' if abs_hit else 'max_silent'
+                                    stop_rule = 'max_silent'
                                     stop_facts = (now_w, bytes_now, now_w - out_at)
                                 if not stopping_since and not interrupted_since:
                                     stopping_since.append(now_w)
@@ -5297,7 +5289,7 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
                                 need_wake = True
                                 start_probe = True
                     elif not killed:
-                        if now_w - stop_at >= absolute:
+                        if now_w - stop_at >= cleanup_limit:
                             killed = True
                             signal_child_group(signal.SIGKILL)
                             kill_active_ps()
@@ -5444,12 +5436,12 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
                     last_progress_snap = last_progress
             if child_running() and stop_at is not None:
                 if max_silent <= 0:
-                    if not killed and (now - stop_at >= absolute or now - max(last_progress, stop_at) >= no_progress):
+                    if not killed and (now - stop_at >= cleanup_limit or now - max(last_progress, stop_at) >= no_progress):
                         killed = True  # once: a repeat on a group that is still exiting is EPERM on Darwin
-                        signal_child_group(signal.SIGKILL)  # the cleanup stalled or outlived the absolute limit
+                        signal_child_group(signal.SIGKILL)  # the cleanup stalled or outlived the cleanup limit
                 else:
                     with stop_state_lock:
-                        should_kill = not killed and (now - stop_at >= absolute or (not sample_busy and now - max(last_progress, stop_at) >= no_progress))
+                        should_kill = not killed and (now - stop_at >= cleanup_limit or (not sample_busy and now - max(last_progress, stop_at) >= no_progress))
                         if should_kill:
                             killed = True
                             signal_child_group(signal.SIGKILL)
@@ -5459,14 +5451,14 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
                 if inactivity is not None and os.getppid() != owner:
                     interrupted.append(signal.SIGTERM)
                     begin_stop()
-                elif now - started >= absolute or (not sample_busy and idle >= no_progress and not key.startswith(QUIET_WAIT_PREFIX) and not blind):
+                elif not sample_busy and idle >= no_progress and not key.startswith(QUIET_WAIT_PREFIX) and not blind:
                     if max_silent <= 0:
                         expired = True
-                        rule = 'absolute_limit' if now - started >= absolute else 'no_progress'
+                        rule = 'no_progress'
                         emit_stop_diagnostic(rule, now, idle, 0.0, output_bytes, cpu, window_gain)
                         begin_stop()
                     else:
-                        rule = 'absolute_limit' if now - started >= absolute else 'no_progress'
+                        rule = 'no_progress'
                         claimed = False
                         with stop_state_lock:
                             if not stopping_since and not interrupted_since and not stopping_pending:
@@ -5482,8 +5474,7 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
                                 busy_np = active_sink_writes + pumps_busy_np
                                 out_at_np = last_output_at
                             rem_silent = math.inf if busy_np > 0 else max(0.0, max_silent - (now - out_at_np))
-                            rem_abs = max(0.0, absolute - (now - started))
-                            np_row_budget = min(pre_signal_cap, max(PROGRESS_REPORT_AFTER / 3000, min(rem_silent, rem_abs) / 2))
+                            np_row_budget = min(pre_signal_cap, max(PROGRESS_REPORT_AFTER / 3000, rem_silent / 2))
                             trigger_max_silent_stop(rule, now, idle, max(0.0, now - out_at_np), output_bytes, cpu, window_gain, np_row_budget)
                 elif advisory and elapsed >= advisory and not slower_reported:
                     slower_reported = True
@@ -5811,29 +5802,6 @@ class Parser(argparse.ArgumentParser):
         self.exit(2)
 
 
-def pipeline_route(args, command):
-    """Whether COMMAND is a fresh pipeline start to admit first; places the exec interception otherwise."""
-    # The admission owner decides what begins a new run, so every route shares one test.
-    engine = importlib.util.spec_from_file_location('fm_cpu_pass', ROOT / 'bin/fm-cpu-pass.py')
-    cpu_pass = importlib.util.module_from_spec(engine)
-    engine.loader.exec_module(cpu_pass)
-    fresh_pipeline = cpu_pass.fresh_pipeline_start(command)
-    if args.pipeline_admitted:
-        # Admitted once already: the admitting pipeline-start chose this command's PATH (with the exec
-        # interception unless the command runs the client directly); its client claims that admission.
-        pass
-    elif not fresh_pipeline:
-        # A command the parser finds no start in (xargs, a script, a variable), whatever its key: a fresh
-        # no-mistakes it reaches through PATH is admitted by the exec interception, in this class.
-        intercepted = cpu_pass.with_intercept(dict(os.environ), args.pipeline_priority)
-        if intercepted is not None:
-            os.environ.clear(); os.environ.update(intercepted)
-        elif not cpu_pass.intercept_unavailable_passes(command):
-            # The interception cannot be placed: a command naming no-mistakes is held as a fresh start.
-            fresh_pipeline = True
-    return fresh_pipeline
-
-
 def main():
     if len(sys.argv) == 2 and sys.argv[1] in ('-v', '-V', '--version'):
         print('1.0.0')
@@ -5863,7 +5831,7 @@ def main():
     lim.add_argument('key'); lim.add_argument('--percentile', type=int, choices=(95, 99), default=95)
     lim.add_argument('--margin', type=float, default=3); lim.add_argument('--fallback', type=nonnegative, default=0)
     runner = commands.add_parser('run')
-    runner.add_argument('--pipeline-priority', default='other')
+    runner.add_argument('--pipeline-priority', help=argparse.SUPPRESS)
     runner.add_argument('--pipeline-admitted', action='store_true', help=argparse.SUPPRESS)
     runner.add_argument('--max-silent-seconds', type=nonnegative_float, default=None,
                         help='stop with exit 124 after N seconds with zero stdout/stderr bytes (default 0, off)')
@@ -5926,21 +5894,6 @@ def main():
         author_models = merged_author_models_value()
         if author_models is not None:
             os.environ['NM_AUTHOR_MODELS'] = author_models
-        fresh_pipeline = False
-        # Every measured command meets the admission owner's test (Main 4938): a fresh start reached through PATH
-        # (a script, xargs, a variable) under any key is admitted by the exec interception. A copy of this tool with
-        # no admission owner beside it (a bare bin/fm-duration.py) runs its command as the base did.
-        if (ROOT / 'bin/fm-cpu-pass.py').exists() or args.pipeline_admitted or any('no-mistakes' in part for part in command):
-            fresh_pipeline = pipeline_route(args, command)
-        if fresh_pipeline and not args.pipeline_admitted:
-            # Admission precedes run(), its absolute/progress clocks and samples.
-            # The existing pool owns priority, native observations and the short
-            # start lock with its pending reservations; reattachments never requeue.
-            extra = ['--max-silent-seconds', f'{args.max_silent_seconds:g}'] if args.max_silent_seconds is not None else []
-            os.execv(sys.executable, [sys.executable, str(ROOT / 'bin/fm-cpu-pass.py'),
-                'pipeline-start', '--priority', args.pipeline_priority, '--',
-                sys.executable, str(Path(__file__).resolve()), 'run', '--pipeline-admitted',
-                '--pipeline-priority', args.pipeline_priority, *extra, args.key, '--'] + command)
         try:
             admission = admit(args.key, 2, None, f'fm-duration run {args.key}', share=True, kind='run')
         except ValueError as error:

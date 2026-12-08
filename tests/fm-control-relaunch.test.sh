@@ -677,8 +677,6 @@ test_relaunch_appends_the_progress_note_to_the_instructions() {
     "the Firstmate-worktree relaunch omitted the worker's exact steering inbox"
   assert_grep 'do not reject it as another home' "$launch_brief" \
     "the Firstmate-worktree relaunch did not distinguish its inbox from cross-home state"
-  [ "$(grep -cF 'use the existing Intent-to-test alignment criteria in the shared review rubric below during implementation and verification' "$launch_brief")" -eq 1 ] \
-    || fail 'relaunch did not deliver the existing-criteria implementation/verification route exactly once'
   pass "fm-control relaunch: progress and the Firstmate-worktree worker identity reach the replacement"
 }
 
@@ -1747,13 +1745,13 @@ test_promoted_scout_relaunch_receives_the_current_delivery_contract() {
   pass "fm-promote/fm-spawn --relaunch: the current ship contract supersedes stale scout delivery text"
 }
 
-# The task Definition of Done check belongs to a fresh spawn. A relaunch of a
-# scaffolded brief whose placeholders are still there, whose DoD file has moved,
+# The task contract check belongs to a fresh spawn. A relaunch of a scaffolded
+# brief whose contract template is still unreviewed, whose contract has moved,
 # or that predates the section is neither refused nor warned about. A preserved
 # pointer-only intent is also exempt from the fresh concrete-ask minimum.
 test_relaunch_never_runs_the_task_definition_of_done_check() {
   local variant dir id home brief out
-  for variant in placeholders moved-file legacy pointer-only; do
+  for variant in placeholders moved-contract legacy pointer-only; do
     id="rl-dod-$variant"
     dir=$(new_case "dodrelaunch-$variant" "$id")
     home="$dir/home"
@@ -1769,7 +1767,7 @@ test_relaunch_never_runs_the_task_definition_of_done_check() {
           "$brief" > "$brief.filled"
         mv "$brief.filled" "$brief"
         if [ "$variant" = pointer-only ]; then
-          cat > "$brief" <<'EOF'
+          fm_test_brief "$brief" <<'EOF'
 # Task
 ## Captain's intent
 See report.md.
@@ -1777,11 +1775,7 @@ See report.md.
 Preserve the already-dispatched task.
 EOF
         fi
-        if [ "$variant" = moved-file ]; then
-          awk -v line="DoD file: $dir/moved-away.md" '{ print } $0 == "## Definition Of Done (task)" { print line }' \
-            "$brief" > "$brief.filled"
-          mv "$brief.filled" "$brief"
-        fi
+        [ "$variant" != moved-contract ] || rm -f "$home/data/$id/contract.md"
         {
           echo "window=fmses:fm-$id"
           echo "endpoint_task_id=$id"
@@ -1789,6 +1783,7 @@ EOF
           echo "project=$dir/proj"
           echo "harness=claude"
           echo "kind=scout"
+          [ "$variant" != moved-contract ] || echo "contract=$home/data/$id/contract.md@0123"
           echo "tasktmp=/tmp/fm-$id"
           echo "model=default"
           echo "effort=default"
@@ -1801,10 +1796,10 @@ EOF
     out=$(run_spawn "$dir" "$id" --relaunch) \
       || fail "$variant: the relaunch should succeed: $out"
     assert_contains "$out" "spawned $id" "$variant: the relaunch did not complete"
-    assert_not_contains "$out" "Definition Of Done" "$variant: the relaunch ran the task Definition of Done check"
+    assert_not_contains "$out" "cannot be dispatched" "$variant: the relaunch ran the task contract check"
     assert_not_contains "$out" 'has no concrete ask' "$variant: the relaunch re-judged existing intent"
   done
-  pass "fm-spawn --relaunch: the task Definition of Done check and its missing-section warning belong to a fresh spawn only"
+  pass "fm-spawn --relaunch: the task contract check belongs to a fresh spawn only"
 }
 
 test_relaunch_refuses_scaffold_spec_placeholder() {
@@ -1812,7 +1807,7 @@ test_relaunch_refuses_scaffold_spec_placeholder() {
   dir=$(new_case spec-placeholder "$id")
   add_ship_task "$dir" "$id" claude
   brief="$dir/home/data/$id/brief.md"
-  cat > "$brief" <<'EOF'
+  fm_test_brief "$brief" <<'EOF'
 # Task
 ## Captain's intent
 See report.md.
@@ -1827,7 +1822,7 @@ EOF
   assert_contains "$out" '## Firstmate spec still holds {FIRSTMATE_SPEC}' 'relaunch lost the shared placeholder verdict'
   assert_not_contains "$out" 'has no concrete ask' 'relaunch re-judged preserved intent'
   [ "$(cat "$dir/fake/command")" = zsh ] || fail 'unfinished spec launched a replacement'
-  cat > "$brief" <<'EOF'
+  fm_test_brief "$brief" <<'EOF'
 # Task
 ## Captain's intent
 See report.md.
@@ -1985,7 +1980,7 @@ test_launch_failure_keeps_the_prior_record_and_reports_it() {
 }
 
 test_prepublication_failure_keeps_concurrent_durable_metadata() {
-  local dir control_pid link_pid link_out rc control_rc deadline
+  local dir control_pid link_pid link_out rc control_rc
   dir=$(new_case rollback-race rl30)
   add_ship_task "$dir" rl30 claude
   printf '%s' "$dir/proj" > "$dir/fake/cwd"
@@ -1995,10 +1990,7 @@ test_prepublication_failure_keeps_concurrent_durable_metadata() {
     run_control "$dir" rl30 relaunch --harness codex --note "preserve concurrent metadata" \
       > "$dir/control.out" &
   control_pid=$!
-  deadline=$((SECONDS + FM_TEST_STUB_MAX_BLOCK_SECONDS))
-  while [ ! -s "$dir/spawn-return-ready" ] && [ "$SECONDS" -lt "$deadline" ] && kill -0 "$control_pid" 2>/dev/null; do
-    /bin/sleep 0.05
-  done
+  fm_test_wait_until --while-alive "$control_pid" -- test -s "$dir/spawn-return-ready" || true
   [ -s "$dir/spawn-return-ready" ] || {
     : > "$dir/spawn-return-release"
     wait_fixture_process "$control_pid" 2>/dev/null || true

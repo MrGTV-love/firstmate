@@ -43,6 +43,10 @@
 # fm_control_relaunch_resume_flag below: a reference the endpoint's runtime
 # bound as its status authority is returned to a replacement with that adapter.
 
+FM_CONTROL_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=bin/fm-tools-lib.sh disable=SC1091
+. "$FM_CONTROL_LIB_DIR/fm-tools-lib.sh"
+
 # The complete control-plane verb allowlist, one per line.
 fm_control_verbs() {
   cat <<'EOF'
@@ -110,23 +114,24 @@ fm_control_harness_family() {  # <recorded-harness>
 }
 
 fm_control_omp_launch_check() {
-  local executable=${1:-} reported version
+  local executable=${1:-} reported version floor
   if [ -z "$executable" ]; then
     executable=$(type -P omp 2>/dev/null) || {
       echo "error: omp executable not found on PATH; install Oh My Pi or select a different verified harness" >&2
       return 1
     }
   fi
+  floor=$(fm_tool_version omp 2>/dev/null) || {
+    echo "error: cannot read minimum supported omp version from $(fm_tools_file)" >&2
+    return 1
+  }
   if reported=$(OMP_SKIP_SETUP=1 "$executable" --version 2>/dev/null); then
     version=${reported#omp/}
-    if [[ "$version" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]] &&
-       (( 10#${BASH_REMATCH[1]} > 18 ||
-          (10#${BASH_REMATCH[1]} == 18 && 10#${BASH_REMATCH[2]} > 1) ||
-          (10#${BASH_REMATCH[1]} == 18 && 10#${BASH_REMATCH[2]} == 1 && 10#${BASH_REMATCH[3]} >= 20) )); then
+    if [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] && fm_tool_version_ge "$version" "$floor"; then
       return 0
     fi
   fi
-  echo "error: installed omp version '${reported:-unknown}' is unsupported; minimum supported version is 18.1.20; run 'omp update' to upgrade before launching or relaunching" >&2
+  echo "error: installed omp version '${reported:-unknown}' is unsupported; minimum supported version is $floor; run 'omp update' to upgrade before launching or relaunching" >&2
   return 1
 }
 
@@ -304,7 +309,7 @@ fm_control_exit_picker_confirm_key() {  # <harness>
 # replacement agent started fresh in that same pane reports a NEW session, so
 # its state reports are ignored and the pane stays frozen at whatever the
 # previous agent last reported: a working crewmate reads idle until its task
-# ends (reproduced and fixed live 2026-09-21, herdr 0.9.1; the read that
+# ends (reproduced and fixed live 2026-09-21; see docs/verification/runtime-backends.md; the read that
 # supplies the reference is
 # bin/backends/herdr.sh's fm_backend_herdr_pane_agent_session_ref).
 #
