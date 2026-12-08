@@ -795,7 +795,7 @@ export async function selectTurn(req, opts = {}) {
 
     // Delivery-time realpath + narrow-root + content SHA-256 revalidation INSIDE selectTurn(),
     // from each target's original entry path. A body is inline unless an earlier, different turn
-    // already injected the same content. For Claude an inline body that would take the whole
+    // already injected the same content from the same folder. For Claude an inline body that would take the whole
     // context past the hook output budget becomes a read_required pointer, and is not recorded
     // as injected; the other parts of the context shrink next, so the whole stays in budget.
     // `fields` holds the result fields that do not come from delivery.
