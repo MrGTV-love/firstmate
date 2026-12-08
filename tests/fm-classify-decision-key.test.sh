@@ -858,17 +858,17 @@ test_dated_decisions_cost_does_not_scale_with_open_keys_times_lines() {
     }
   }'
   : > "$log"
-  out5=$(PATH="$fakebin:$PATH" status_open_decisions_dated "$f5")
+  out5=$(PATH="$fakebin:$PATH" status_open_decisions_dated "$f5") || fail "5-open dated fold exited nonzero"
   calls5=$(wc -l < "$log" | tr -d ' ')
   : > "$log"
-  out25=$(PATH="$fakebin:$PATH" status_open_decisions_dated "$f25")
+  out25=$(PATH="$fakebin:$PATH" status_open_decisions_dated "$f25") || fail "25-open dated fold exited nonzero"
   calls25=$(wc -l < "$log" | tr -d ' ')
   grep25=$(grep -c '^grep$' "$log" || true)
   script25=$(grep -cE '^(awk|python3|sed)$' "$log" || true)
-  out25w=$(status_open_decisions_dated "$f25w")
-  fm_trace_run "$dir/trace5" '+XT ' status_open_decisions_dated "$f5"
-  fm_trace_run "$dir/trace25" '+XT ' status_open_decisions_dated "$f25"
-  fm_trace_run "$dir/trace25w" '+XT ' status_open_decisions_dated "$f25w"
+  out25w=$(status_open_decisions_dated "$f25w") || fail "wide-summary dated fold exited nonzero"
+  fm_trace_run "$dir/trace5" '+XT ' status_open_decisions_dated "$f5" || fail "5-open dated trace exited nonzero"
+  fm_trace_run "$dir/trace25" '+XT ' status_open_decisions_dated "$f25" || fail "25-open dated trace exited nonzero"
+  fm_trace_run "$dir/trace25w" '+XT ' status_open_decisions_dated "$f25w" || fail "wide-summary dated trace exited nonzero"
   steps5=$(grep -cE '^\++XT' "$dir/trace5" || true)
   steps25=$(grep -cE '^\++XT' "$dir/trace25" || true)
   bytes25=$(fm_trace_bytes "$dir/trace25")
@@ -973,13 +973,13 @@ test_fold_cost_does_not_scale_with_multibyte_open_set_width() {
   cmp -s "$dir/expected" "$dir/out_u" || fail "folding 400 transitions over a wide multibyte open set changed the open records under $utf8"
   [ "$calls_u" -eq "$calls_c" ] && [ "$calls_u" -le 4 ] && [ "$scripts_u" -eq 0 ] \
     || fail "folding 400 transitions used $calls_u external calls ($scripts_u scripts) under $utf8 and $calls_c under C; expected constant single-pass work"
-  ( LC_ALL=C; fm_trace_run "$dir/trace_narrow" '+XT ' status_open_decisions "$fnarrow" )
-  ( LC_ALL=C; fm_trace_run "$dir/trace_wide" '+XT ' status_open_decisions "$f" )
+  ( LC_ALL=C; fm_trace_run "$dir/trace_narrow" '+XT ' status_open_decisions "$fnarrow" ) || fail "narrow fold trace exited nonzero"
+  ( LC_ALL=C; fm_trace_run "$dir/trace_wide" '+XT ' status_open_decisions "$f" ) || fail "wide fold trace exited nonzero"
   steps_narrow=$(grep -cE '^\++XT' "$dir/trace_narrow" || true)
   steps_wide=$(grep -cE '^\++XT' "$dir/trace_wide" || true)
   [ "$steps_narrow" -gt 0 ] && [ $((steps_wide * 100)) -le $((steps_narrow * 115)) ] \
     || fail "folding over 40 wide open decisions took $steps_wide shell steps vs $steps_narrow for 4; every transition walks the open set"
-  fm_assert_utf8_fold_bytewise "$dir/trace_utf8" "$utf8" "$fmb" "wide-q01" "wide-q20"
+  fm_assert_utf8_fold_bytewise "$dir/trace_utf8" "$utf8" "$fmb" "wide-q01" "wide-q20" || fail "UTF-8 bytewise fold trace failed"
   pass "folding 400 transitions over a wide multibyte open set is byte-identical and bytewise under $utf8 and C ($calls_u calls)"
 }
 

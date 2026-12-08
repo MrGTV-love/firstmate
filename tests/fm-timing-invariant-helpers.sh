@@ -121,9 +121,13 @@ fm_assert_constant_classify_calls() {
     screen='❯ x'
     for ((i = 1; i <= n; i++)); do screen="$screen"$'\n'"  # heading $i"; done
     : > "$log"
-    [ "$(PATH="$fakebin:$PATH" fm_composer_classify_screen "$caps" "$screen")" = "$expected" ] \
+    local out
+    out=$(PATH="$fakebin:$PATH" fm_composer_classify_screen "$caps" "$screen") \
+      || { echo "$n rows classification exited nonzero"; return 1; }
+    [ "$out" = "$expected" ] \
       || { echo "$n rows did not classify $expected"; return 1; }
-    fm_trace_run "$trace" '+XT ' fm_composer_classify_screen "$caps" "$screen"
+    fm_trace_run "$trace" '+XT ' fm_composer_classify_screen "$caps" "$screen" \
+      || { echo "$n rows trace exited nonzero"; return 1; }
     if [ "$n" = "$5" ]; then
       calls_small=$(wc -l < "$log" | tr -d ' ')
       steps_small=$(grep -cE '^\++XT ' "$trace" || true)
@@ -155,7 +159,7 @@ fm_assert_utf8_fold_bytewise() {
     __fm_mb_p=$'\xc3\xa9'
     # shellcheck disable=SC2016 # PS4 expands at trace time
     fm_xtrace_run "$trace" '+XT:${#__fm_mb_p}: ' status_open_decisions "$status_file"
-  ) || return 1
+  ) || fail "UTF-8 fold trace exited nonzero under $utf8"
   counts=$(LC_ALL=C awk -v k1="$first_key" -v k2="$last_key" '
     function flush(r,   mode, rest) {
       if (r == "" || index(r, k1) == 0 || index(r, k2) == 0) return
@@ -203,7 +207,7 @@ EOF
   done
   printf 'pr=https://github.com/example/repo/pull/16\n' >> "$home/state/large.meta"
   : > "$call_log"
-  out=$(PATH="$countbin:$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --json)
+  out=$(PATH="$countbin:$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --json) || fail "explicit pr= snapshot exited nonzero"
   base_calls=$(wc -l < "$call_log" | tr -d ' ')
   base_grep_large=$(grep -c '^grep .*large\.status' "$call_log" || true)
   base_read_large=$(grep -cE '^(grep|tail|head|sed|awk|perl|python3|cat|dd) .*large\.status' "$call_log" || true)
@@ -215,7 +219,7 @@ EOF
     || fail "explicit pr= touched large.status beyond the one status read and its timestamp ($base_read_large reader calls: $base_head_large head, $base_utime_large utime)"
   fm_write_meta "$home/state/large.meta" "kind=ship" "remote_host=example.invalid"
   : > "$call_log"
-  out=$(PATH="$countbin:$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --json)
+  out=$(PATH="$countbin:$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --json) || fail "absent pr= snapshot exited nonzero"
   disc_calls=$(wc -l < "$call_log" | tr -d ' ')
   disc_grep_large=$(grep -c '^grep .*large\.status' "$call_log" || true)
   disc_read_large=$(grep -cE '^(grep|tail|head|sed|awk|perl|python3|cat|dd) .*large\.status' "$call_log" || true)
@@ -246,7 +250,8 @@ EOF
         _ "$ROOT/bin/fm-classify-lib.sh" "$home/state/large.status" || fail "could not checkpoint $size fixture"
       step_log="$home/steps.$mode.$size"
       : > "$step_log"
-      env BASH_ENV="$debug_env" FM_TEST_STEP_LOG="$step_log" PATH="$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --json > /dev/null 2> /dev/null
+      env BASH_ENV="$debug_env" FM_TEST_STEP_LOG="$step_log" PATH="$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --json > /dev/null 2> /dev/null \
+        || fail "step-traced snapshot ($mode/$size) exited nonzero"
       eval "steps_${mode}_${size}=\$(wc -c < \"\$step_log\" | tr -d ' ')"
     done
   done
