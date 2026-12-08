@@ -670,6 +670,7 @@ def check_contract(
     stage: str = "export",
     diff_from: Path | None = None,
     hard_max_words: int = 4000,
+    logical_path: Path | None = None,
 ) -> dict:
     unsafe_err = _validate_safe_regular_file(contract_path)
     if unsafe_err is not None:
@@ -835,11 +836,15 @@ def check_contract(
                     )
 
         # Scan sibling `*-r<k>.md` predecessors in contract parent directory so omitting --diff-from cannot hide prior rounds/passes
-        stem_base = re.sub(r"[-_]r\d+$", "", contract_path.stem, flags=re.IGNORECASE)
+        context_path = (logical_path if logical_path is not None else contract_path).resolve()
+        resolved_contract = contract_path.resolve()
+        stem_base = re.sub(r"[-_]r\d+$", "", context_path.stem, flags=re.IGNORECASE)
         sibling_revs: list[tuple[int, Path]] = []
-        if contract_path.parent.is_dir():
-            for sib in contract_path.parent.iterdir():
-                if sib == contract_path or sib.suffix.lower() != ".md" or sib.is_symlink():
+        if context_path.parent.is_dir():
+            for sib in context_path.parent.iterdir():
+                if sib.suffix.lower() != ".md" or sib.is_symlink():
+                    continue
+                if sib.resolve() in (context_path, resolved_contract):
                     continue
                 msib = re.match(rf"^{re.escape(stem_base)}[-_]r(\d+)$", sib.stem, re.IGNORECASE)
                 if msib:
@@ -1249,6 +1254,7 @@ def main() -> int:
     parser.add_argument("--max-words", type=int, default=2500, help="Word-count sprawl warning threshold.")
     parser.add_argument("--stage", choices=("pre-review", "export"), default="export", help="Allow Exit: pending only at pre-review.")
     parser.add_argument("--diff-from", type=Path, default=None, help="Prior contract revision to compute <=30%% delta eligibility.")
+    parser.add_argument("--logical-path", type=Path, default=None, help="Logical contract path used for sibling predecessor discovery when checking a snapshot copy.")
     parser.add_argument("--json", action="store_true", help="Emit JSON output.")
     args = parser.parse_args()
 
@@ -1260,6 +1266,7 @@ def main() -> int:
             args.max_words,
             args.stage,
             args.diff_from.resolve() if args.diff_from else None,
+            logical_path=args.logical_path.resolve() if args.logical_path else None,
         )
         for c in args.contracts
     ]

@@ -350,8 +350,9 @@ EOF
 # Print every reason the contract file cannot be consumed and return 0; return
 # 1 and print nothing when it carries all three facts and passes
 # check_contract.py --stage export.
-fm_contract_problems() {  # <contract> [repo-root]
-  local contract=$1 repo_root=${2:-} out checker dod_root export_out
+fm_contract_problems() {  # <contract> [repo-root] [logical-path]
+  local contract=$1 repo_root=${2:-} logical_path=${3:-} out checker dod_root export_out
+  local -a check_args
   if [ ! -f "$contract" ] || [ ! -r "$contract" ]; then
     printf 'contract %s is not a readable file\n' "$contract"
     return 0
@@ -496,11 +497,14 @@ fm_contract_problems() {  # <contract> [repo-root]
     printf 'contract %s: check_contract.py is missing or unreadable (%s)\n' "$contract" "${checker:-unset}"
     return 0
   fi
+  check_args=("$checker" "$contract" --stage export)
   if [ -n "$repo_root" ]; then
-    export_out=$(python3 "$checker" "$contract" --stage export --repo-root "$repo_root" 2>&1) && return 1
-  else
-    export_out=$(python3 "$checker" "$contract" --stage export 2>&1) && return 1
+    check_args+=(--repo-root "$repo_root")
   fi
+  if [ -n "$logical_path" ]; then
+    check_args+=(--logical-path "$logical_path")
+  fi
+  export_out=$(python3 "${check_args[@]}" 2>&1) && return 1
   if [ -n "$export_out" ]; then
     printf 'contract %s: check_contract.py --stage export failed:\n%s\n' "$contract" "$export_out"
   else
