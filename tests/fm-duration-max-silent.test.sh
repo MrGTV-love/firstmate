@@ -505,13 +505,19 @@ np_sil_res = subprocess.run(
 assert np_sil_res.returncode == 124 and term_stamp.exists(), (np_sil_res.returncode, np_sil_res.stderr)
 assert float(term_stamp.read_text()) < 1.85, (term_stamp.read_text(), np_sil_res.stderr)
 
-# 2k. Trip snapshot captures fast-exiting leader + descendant BEFORE SIGTERM on max_silent (clock gated on atomic PID publication).
+# 2k. Trip snapshot captures fast-exiting leader + descendant BEFORE SIGTERM on max_silent and overlapping no_progress (clock gated on atomic PID publication).
 presig_wrapper = tmp / 'presig-wrapper.py'
 presig_wrapper.write_text(
     'import importlib.util, os, sys, threading, time, types\n'
     's = importlib.util.spec_from_file_location("fm_duration", sys.argv[1]); m = importlib.util.module_from_spec(s); sys.modules["fm_duration"] = m; s.loader.exec_module(m)\n'
     'rm, gate, orig, lk, up = time.monotonic, os.environ["FM_TEST_TREE_READY_FILE"], time.monotonic(), threading.Lock(), [None]\n'
-    'def gm():\n    with lk:\n        if up[0] is None:\n            if not os.path.exists(gate): return orig\n            up[0] = rm()\n        return orig + max(0.0, rm() - up[0])\n'
+    'np_ov, wd_id, snap_in, wd_done, wd_n = os.environ.get("FM_TEST_PRESIG_NP_OVERLAP") == "1", [None], threading.Event(), threading.Event(), [0]\n'
+    'if np_ov:\n'
+    '    m.tree_cpu = lambda pid, observed, on_proc=None: (0.0, False); orig_start, orig_rows = m._start_masked_daemon_thread, m.snapshot_rows\n'
+    '    m._start_masked_daemon_thread = lambda fn, *a, **kw: orig_start((lambda *fa, **fkw: (wd_id.__setitem__(0, threading.get_ident()), fn(*fa, **fkw))[1]) if getattr(fn, "__name__", "") == "watchdog_worker" else fn, *a, **kw)\n'
+    '    m.snapshot_rows = lambda pid, *a, **kw: (snap_in.set(), wd_done.wait(), orig_rows(pid, *a, **kw))[2]\n'
+    'def gm():\n    with lk:\n        if up[0] is None:\n            if not os.path.exists(gate): return orig\n            up[0] = rm()\n        el = max(0.0, rm() - up[0])\n'
+    '        if np_ov and threading.get_ident() == wd_id[0]:\n            if not snap_in.is_set(): return orig + min(0.95, el)\n            wd_n[0] += 1; wd_n[0] >= 2 and wd_done.set()\n        return orig + el\n'
     'ns = types.SimpleNamespace(**{k: getattr(time, k) for k in dir(time)}); ns.monotonic = gm; m.time = ns; sys.argv = sys.argv[1:]; sys.exit(m.main())\n'
 )
 tree_child = (
@@ -520,7 +526,8 @@ tree_child = (
     'time.sleep(60)\n'
 )
 for mode_tag, rule_name, max_sil, extra_env in (
-    ('silent', 'max_silent', '1.2', dict(FM_DURATION_NO_PROGRESS_SECS='60', FM_DURATION_ABSOLUTE_SECS='60')),
+    ('silent', 'max_silent', '1.2', dict(FM_DURATION_NO_PROGRESS_SECS='60', FM_DURATION_CLEANUP_SECS='60')),
+    ('np_at_silent', 'no_progress', '1.0', dict(FM_DURATION_NO_PROGRESS_SECS='1', FM_DURATION_CLEANUP_SECS='60', FM_TEST_PRESIG_NP_OVERLAP='1')),
 ):
     pids_file = tmp / f'presig-{mode_tag}.pids'
     pre_res = subprocess.run([sys.executable, str(presig_wrapper), str(helper), 'run', '--max-silent-seconds', max_sil, f'presig.{mode_tag}', '--', sys.executable, '-c', tree_child, str(pids_file), mode_tag], env=dict(env, FM_TEST_TREE_READY_FILE=str(pids_file), **extra_env), cwd=workrepo, capture_output=True, text=True)

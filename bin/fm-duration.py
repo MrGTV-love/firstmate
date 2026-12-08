@@ -5275,7 +5275,12 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
                             need_wake = True
                         elif stopping_pending:
                             pending_elapsed = now_w - stopping_pending_since if stopping_pending_since > 0.0 else fallback_grace
-                            preempt_np = stop_facts is None and silent_hit
+                            preempt_np = (
+                                stop_facts is None
+                                and sink_busy == 0
+                                and (now_w - out_at) >= max_silent + fallback_grace
+                                and pending_elapsed >= PROGRESS_REPORT_AFTER / 3000
+                            )
                             if pending_elapsed >= fallback_grace or preempt_np:
                                 expired = True
                                 if stop_rule is None and not stop_reported:
@@ -5473,8 +5478,8 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
                             with relay_lock:
                                 busy_np = active_sink_writes + pumps_busy_np
                                 out_at_np = last_output_at
-                            rem_silent = math.inf if busy_np > 0 else max(0.0, max_silent - (now - out_at_np))
-                            np_row_budget = min(pre_signal_cap, max(PROGRESS_REPORT_AFTER / 3000, rem_silent / 2))
+                            rem_silent = math.inf if busy_np > 0 else max(0.0, (max_silent + pre_signal_cap) - (now - out_at_np))
+                            np_row_budget = min(pre_signal_cap, max(PROGRESS_REPORT_AFTER / 3000, rem_silent))
                             trigger_max_silent_stop(rule, now, idle, max(0.0, now - out_at_np), output_bytes, cpu, window_gain, np_row_budget)
                 elif advisory and elapsed >= advisory and not slower_reported:
                     slower_reported = True
