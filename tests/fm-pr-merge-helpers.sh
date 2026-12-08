@@ -1317,6 +1317,23 @@ auto_event_file() {  # <case_dir>: the review-lane events the helper printed, as
 }
 auto_notes() { auto_count "$2" "$(auto_event_file "$1")"; }
 
+auto_mixed_authors() {  # <case_dir>: one ship group authored by an OpenAI and an Anthropic model
+  printf 'g2\t\tgpt-5.1-codex\ng1\t\tclaude-opus-5-5\n' > "$1/state/task-x1.launch-models"
+  sed -i.bak 's/^model=.*/model=gpt-5.1-codex/' "$1/state/task-x1.meta"
+  printf 'spawn_gen=g2\n' >> "$1/state/task-x1.meta"
+  printf 'g2\tg1\tgpt-5.1-codex\ng1\t\tclaude-opus-5-5\n' > "$1/state/task-x1.launch-models"
+}
+
+auto_pipeline_author() {  # <case_dir> <model> <provider>: a no-mistakes run on this PR whose agent wrote with that model
+  python3 -c 'import sqlite3, sys
+db = sqlite3.connect(sys.argv[1])
+db.execute("INSERT INTO runs VALUES (?, ?, ?, ?)", ("run", "repo", "fm/fixture", sys.argv[2]))
+db.execute("INSERT INTO agent_invocations VALUES (?, ?, ?, ?)", ("run", "claude", sys.argv[3], sys.argv[4]))
+db.commit()' "$1/user-home/.no-mistakes/state.sqlite" "$AUTO_URL" "$2" "$3"
+}
+
+auto_runner_models() { sed -n 's/^argv: [^|]*|[^|]*|[^|]*|[^|]*|[^|]*|\([^ ]*\) .*/\1/p' "$1/runner.calls" | paste -sd, -; }
+
 # Main's own home configuration, not a task record.
 landing_home_config() {
   mkdir -p "$1/data" "$1/state" "$1/config"

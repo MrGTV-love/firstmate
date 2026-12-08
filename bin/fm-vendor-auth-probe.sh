@@ -28,10 +28,11 @@
 # docs/verification/dispatch-auth.md.
 #
 # Registered probes:
-#   grok   `grok models` - the standalone Grok Build CLI. Verified on grok
-#          0.2.117: the command exits 0 in BOTH the authenticated and the
-#          unauthenticated case, so only the literal first stdout line
-#          discriminates and the exit status is never a verdict.
+#   grok   `grok models` - the standalone Grok Build CLI. Verified against the
+#          grok version recorded in bin/fm-tools.tsv: the command exits 0 in
+#          BOTH the authenticated and the unauthenticated case, so only the
+#          literal first stdout line discriminates and the exit status is never
+#          a verdict.
 #
 # Output: exactly one sanitized `key=value` line on stdout. No token, refresh
 # token, header, path, length, prefix, hash, or raw vendor output is ever
@@ -63,7 +64,11 @@
 #                                  `alarm 0` both mean "no deadline".
 set -u
 
-VERIFIED_GROK_VERSION=0.2.117
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=bin/fm-tools-lib.sh disable=SC1091
+. "$SCRIPT_DIR/fm-tools-lib.sh"
+
+VERIFIED_GROK_VERSION=$(fm_tool_version grok 2>/dev/null || true)
 
 usage() {
   cat <<'EOF'
@@ -134,7 +139,7 @@ esac
 # Exit 124 means the bound was hit.
 # shellcheck source=bin/fm-timeout-lib.sh
 # shellcheck disable=SC1091
-. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/fm-timeout-lib.sh"
+. "$SCRIPT_DIR/fm-timeout-lib.sh"
 
 STATUS=unavailable
 VERSION=none
@@ -149,9 +154,33 @@ emit() {
 # The two argv forms below are literals in this file. Nothing the caller supplies
 # reaches the vendor CLI's argv or stdin.
 grok_version() {
-  local output
+  local output ver
   output=$(fm_run_timed "$TIMEOUT" grok --version 2>/dev/null </dev/null) || { printf 'none\n'; return 0; }
-  printf '%s\n' "$output" | sed -nE 's/.*[^0-9]([0-9]+\.[0-9]+\.[0-9]+).*/\1/p' | head -n 1 | grep . || printf 'none\n'
+  ver=$(LC_ALL=C awk '
+    {
+      line = $0
+      if (match(line, /(^|[^0-9A-Za-z._-])v?[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z._-]+)?/)) {
+        tok = substr(line, RSTART, RLENGTH)
+        sub(/^[^0-9v]*/, "", tok)
+        sub(/^v/, "", tok)
+        after = substr(line, RSTART + RLENGTH, 1)
+        after2 = substr(line, RSTART + RLENGTH + 1, 1)
+        if ((after == "." && after2 ~ /[0-9]/) || after ~ /[0-9A-Za-z_+-]/) {
+          next
+        }
+        print tok
+        exit
+      }
+    }
+  ' <<EOF
+$output
+EOF
+  )
+  if [ -n "$ver" ]; then
+    printf '%s\n' "$ver"
+  else
+    printf 'none\n'
+  fi
 }
 
 probe_grok() {
@@ -161,9 +190,10 @@ probe_grok() {
     printf 'timeout\n'
     return 0
   fi
-  # The exit status is deliberately ignored: grok 0.2.117 exits 0 in both the
-  # authenticated and unauthenticated cases, so only the first stdout line
-  # discriminates. Raw output is classified here and never printed.
+  # The exit status is deliberately ignored: the verified grok build (version
+  # recorded in bin/fm-tools.tsv) exits 0 in both the authenticated and
+  # unauthenticated cases, so only the first stdout line discriminates. Raw
+  # output is classified here and never printed.
   first=$(printf '%s\n' "$output" | head -n 1)
   case "$first" in
     "You are logged in with "*) printf 'authenticated\n' ;;
@@ -176,7 +206,7 @@ case "$PROBE" in
   grok)
     command -v grok >/dev/null 2>&1 || emit
     VERSION=$(grok_version)
-    if [ "$VERSION" = "$VERIFIED_GROK_VERSION" ]; then
+    if [ -n "$VERIFIED_GROK_VERSION" ] && [ "$VERSION" = "$VERIFIED_GROK_VERSION" ]; then
       VERSION_VERIFIED=yes
     else
       VERSION_VERIFIED=no
