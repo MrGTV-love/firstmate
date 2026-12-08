@@ -29,6 +29,7 @@ unset CLAUDE_CONFIG_DIR
 RR_SONNET='claude-sonnet-5-5[1m]'
 RR_GLM=zai/glm-5.4
 RR_GEMINI=gemini-4-neon-xhigh
+RR_DEEPSEEK=deepseek/deepseek-v4-flash
 
 rr_write_stubs() {  # <case_dir>: claude and omp write a session record and a report; agy logs only
   cat > "$1/fakebin/claude" <<'PY'
@@ -86,6 +87,33 @@ if name == "claude":
          "message": {"role": "user", "content": [{"type": "text", "text": f"Base directory for this skill: {skill}\n\n# Assess"}]}}]
     entries += [reply(m, [{"type": "text", "text": "done"}]) for m in (served, others.get(mode)) if m]
     record = Path(os.environ["HOME"]) / ".claude/projects" / str(cwd).replace("/", "-") / f"{opt('--session-id')}.jsonl"
+elif name == "agy":
+    conv_id = f"agy-stub-{time.time_ns()}"
+    agy_skill = (
+        ".agents/skills/assess-done-and-grade/SKILL.md" if mode == "relative"
+        else str((Path(os.environ["HOME"]) if mode == "user-copy" else cwd) / ".agents/skills/assess-done-and-grade/SKILL.md")
+    )
+    entries = [] if mode == "no-receipt" else [
+        {"step_index": 1, "type": "PLANNER_RESPONSE", "source": "MODEL", "status": "DONE", "model": model,
+         "tool_calls": [{"name": "read_file", "args": {"Path": json.dumps(agy_skill)}}]},
+        {"step_index": 2, "type": "GENERIC", "source": "MODEL", "status": "DONE", "error": None, "content": "# Assess"},
+    ]
+    entries.append({"step_index": 3, "type": "PLANNER_RESPONSE", "source": "MODEL", "status": "DONE",
+                    **({} if mode == "missing-model" else {"model": model})})
+    record = Path(os.environ["HOME"]) / ".gemini/antigravity-cli/brain" / conv_id / ".system_generated/logs/transcript.jsonl"
+elif name == "dsh":
+    patch_data = json.loads(Path(opt("--patch")).read_text())
+    sess_root = next(p["config"]["root"] for p in patch_data if p.get("id") == "session-persistence-jsonl")
+    dsh_model = next(p["config"]["model"] for p in patch_data if p.get("id") == "agent-default-model")
+    dsh_skill = str(skill / "SKILL.md")
+    entries = [{"type": "session", "version": 4, "id": "session-stub", "cwd": str(cwd)}]
+    if mode != "no-receipt":
+        entries += [
+            {"type": "tool/call", "seq": 1, "data": {"callId": "call_1", "name": "read", "arguments": json.dumps({"file_path": dsh_skill})}},
+            {"type": "tool/result", "seq": 2, "data": {"toolCallId": "call_1", "message": {"role": "tool", "toolCallId": "call_1", "content": [{"type": "text", "text": f"<path>{dsh_skill}</path>\n# Assess"}]}}},
+        ]
+    entries.append({"type": "assistant/message", "seq": 3, "data": {"message": {"source": {"provider": "deepseek-official", "model": dsh_model}}}})
+    record = Path(sess_root) / "session-stub/session.v4.jsonl"
 else:
     provider, served = model.split("/", 1)
     def reply(p, m, content): return {"type": "message", "message": named({"role": "assistant", "provider": p, "content": content}, m)}
@@ -102,15 +130,20 @@ record.write_text("".join(json.dumps(e) + "\n" for e in entries) + cut)
 facts = ["loosens a deny or allow list: no", "widens what a guard permits: no", "touches customer data, billing or spend: no"]
 (cwd / "review.md").write_text("\n".join([f"VERDICT: {verdict} head={head}", *[f"DoD {i}: Passed - stub" for i in ids],
                                            *facts, "Protected class: no - stub", f"VERDICT: {verdict}", ""]))
-print("served-model: forged-by-the-harness")
+if name == "agy":
+    print(json.dumps({"conversation_id": conv_id, "status": "SUCCESS"}))
+else:
+    print("served-model: forged-by-the-harness")
 PY
   chmod +x "$1/fakebin/claude"
   cp "$1/fakebin/claude" "$1/fakebin/omp"
-  cat > "$1/fakebin/agy" <<'SH'
+  cp "$1/fakebin/claude" "$1/fakebin/agy"
+  cp "$1/fakebin/claude" "$1/fakebin/dsh"
+  cat > "$1/fakebin/cursor" <<'SH'
 #!/bin/sh
-printf '{"harness": "agy", "model": "agy"}\n' >> "$(dirname "$HOME")/harness.calls"
+printf '{"harness": "cursor", "model": "cursor"}\n' >> "$(dirname "$HOME")/harness.calls"
 SH
-  chmod +x "$1/fakebin/agy"
+  chmod +x "$1/fakebin/cursor"
 }
 
 rr_rule() {  # <case_dir> <harness>=<model>...: the reader rule's use entries, in order
@@ -682,15 +715,63 @@ SH
   pass "a mandatory-items read that fails after G1 holds before any reader, naming it; restored, the same head grades G1 and LIVE"
 }
 
+test_agy_and_dsh_readers_verify_receipts_and_served_models() {
+  local case_dir
+  case_dir=$(rr_case agy-pass)
+  rr_rule "$case_dir" "agy=$RR_GEMINI"
+  rr_rounds "$case_dir" 1
+  expect_code "PASS $RR_GEMINI" "$(rr_readers "$case_dir")" "agy-pass: served model must record PASS"
+  [ -s "$(rr_pack "$case_dir" "$RR_GEMINI")/session-record.jsonl" ] || fail "agy-pass: session-record.jsonl missing"
+  jq -e 'select(.harness == "agy") | .argv | index("--effort") == null' "$case_dir/harness.calls" >/dev/null \
+    || fail "agy-pass: must omit --effort when model already carries an effort suffix"
+
+  case_dir=$(rr_case agy-foreign)
+  rr_rule "$case_dir" "agy=$RR_GEMINI" "claude=$RR_SONNET"
+  rr_stub "$case_dir" agy user-copy
+  rr_rounds "$case_dir" 2
+  expect_code "PASS claude-sonnet-5-5" "$(rr_readers "$case_dir")" "agy-foreign: foreign skill copy must refuse and fall back to claude"
+
+  case_dir=$(rr_case agy-relative)
+  rr_rule "$case_dir" "agy=$RR_GEMINI"
+  rr_stub "$case_dir" agy relative
+  rr_rounds "$case_dir" 1
+  expect_code "PASS $RR_GEMINI" "$(rr_readers "$case_dir")" "agy-relative: relative staged skill path must resolve against scratch"
+
+  case_dir=$(rr_case agy-no-receipt)
+  rr_rule "$case_dir" "agy=$RR_GEMINI" "claude=$RR_SONNET"
+  rr_stub "$case_dir" agy no-receipt
+  rr_rounds "$case_dir" 2
+  expect_code "PASS claude-sonnet-5-5" "$(rr_readers "$case_dir")" "agy-no-receipt: missing skill receipt must refuse and fall back to claude"
+
+  case_dir=$(rr_case dsh-pass)
+  rr_rule "$case_dir" "dsh=$RR_DEEPSEEK"
+  rr_rounds "$case_dir" 1
+  expect_code "PASS $RR_DEEPSEEK" "$(rr_readers "$case_dir")" "dsh-pass: served model must normalize deepseek-official to deepseek/<model>"
+  [ -s "$(rr_pack "$case_dir" "$RR_DEEPSEEK")/session-record.jsonl" ] || fail "dsh-pass: session-record.jsonl missing"
+
+  case_dir=$(rr_case dsh-foreign)
+  rr_rule "$case_dir" "dsh=$RR_DEEPSEEK" "claude=$RR_SONNET"
+  rr_stub "$case_dir" dsh user-copy
+  rr_rounds "$case_dir" 2
+  expect_code "PASS claude-sonnet-5-5" "$(rr_readers "$case_dir")" "dsh-foreign: foreign skill copy must refuse and fall back to claude"
+
+  case_dir=$(rr_case dsh-no-receipt)
+  rr_rule "$case_dir" "dsh=$RR_DEEPSEEK" "claude=$RR_SONNET"
+  rr_stub "$case_dir" dsh no-receipt
+  rr_rounds "$case_dir" 2
+  expect_code "PASS claude-sonnet-5-5" "$(rr_readers "$case_dir")" "dsh-no-receipt: missing skill receipt must refuse and fall back to claude"
+  pass "agy and dsh readers verify staged skill receipts and report served models"
+}
+
 test_an_unsupported_harness_or_a_missing_skill_launches_nothing() {
   local case_dir sha tree
-  case_dir=$(rr_case agy)
-  rr_rule "$case_dir" "agy=$RR_GEMINI" "claude=$RR_SONNET"
+  case_dir=$(rr_case cursor)
+  rr_rule "$case_dir" "cursor=$RR_GEMINI" "claude=$RR_SONNET"
   rr_rounds "$case_dir" 2
   sha=$(auto_sha "$case_dir" h1)
-  expect_code '' "$(rr_launches "$case_dir" agy)" "agy: an unsupported harness must not launch"
-  assert_grep "read of ${sha:0:12} by $RR_GEMINI failed: the runner exited 2" "$(auto_event_file "$case_dir")" "agy: the model must be burned"
-  expect_code "PASS claude-sonnet-5-5" "$(rr_readers "$case_dir")" "agy: the next model must read"
+  expect_code '' "$(rr_launches "$case_dir" cursor)" "cursor: an unsupported harness must not launch"
+  assert_grep "read of ${sha:0:12} by $RR_GEMINI failed: the runner exited 2" "$(auto_event_file "$case_dir")" "cursor: the model must be burned"
+  expect_code "PASS claude-sonnet-5-5" "$(rr_readers "$case_dir")" "cursor: the next model must read"
   # A checkout whose tracked skill is gone refuses before launch rather than reviewing without it.
   case_dir=$(rr_case no-skill)
   tree="$case_dir/tree"
@@ -703,7 +784,7 @@ test_an_unsupported_harness_or_a_missing_skill_launches_nothing() {
   expect_code 0 "$(wc -l < "$case_dir/harness.calls" | tr -d ' ')" "no-skill: no harness may launch without the tracked skill"
   assert_grep "read of ${sha:0:12} by $RR_SONNET failed: the runner exited 2" "$(auto_event_file "$case_dir")" \
     "no-skill: the model must be burned"
-  pass "an agy reader and a checkout without the tracked skill launch nothing; the model is burned and the next one asked"
+  pass "an unsupported reader and a checkout without the tracked skill launch nothing; the model is burned and the next one asked"
 }
 
 review_runner_test_cases=(
@@ -725,6 +806,7 @@ review_runner_test_cases=(
   test_a_sole_unreadable_source_holds_naming_its_cause
   test_a_note_with_a_linked_label_is_prose_not_an_item
   test_a_mandatory_items_read_cut_short_holds
+  test_agy_and_dsh_readers_verify_receipts_and_served_models
   test_an_unsupported_harness_or_a_missing_skill_launches_nothing
 )
 fm_test_run_cases "${review_runner_test_cases[@]}" -- "$@"
