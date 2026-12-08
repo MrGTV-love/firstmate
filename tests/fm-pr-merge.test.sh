@@ -283,6 +283,7 @@ PY
       printf 'VERDICT: PASS head=%s\nClaude read of the unknown pipeline commits.\n' "$head" > "$case_dir/outside-ship.md"
       command=${command//OUTSIDE_SHIP_FAMILY_MODEL/claude-opus-5-5}
       command=${command//LOCAL_READER_REPORT/$case_dir/outside-ship.md}
+      command=${command//SKILL_RECEIPT_SHA256/1111111111111111111111111111111111111111111111111111111111111111}
       eval "$command" > "$case_dir/outside-ship.out" 2>&1 || fail "the printed outside-ship command failed: $(cat "$case_dir/outside-ship.out")"
       rc=0
       run_pr_merge "$case_dir" task-x1 "$url" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
@@ -309,6 +310,7 @@ PY
       printf 'VERDICT: PASS head=%s\nClaude read of the FAIL-typed group.\n' "$head" > "$case_dir/typed-report.md"
       command=${command//OUTSIDE_FAMILY_MODEL/claude-opus-5-5}
       command=${command//LOCAL_READER_REPORT/$case_dir/typed-report.md}
+      command=${command//SKILL_RECEIPT_SHA256/1111111111111111111111111111111111111111111111111111111111111111}
       eval "$command" > "$case_dir/typed-record.out" 2>&1 || fail "the printed FAIL recording command failed: $(cat "$case_dir/typed-record.out")"
       rc=0
       run_pr_merge "$case_dir" task-x1 "$url" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
@@ -323,6 +325,7 @@ PY
       printf 'VERDICT: PASS head=%s\nKnown-family reread.\n' "$head" > "$case_dir/reread.md"
       command=${command//KNOWN_FAMILY_MODEL/claude-opus-5-5}
       command=${command//LOCAL_READER_REPORT/$case_dir/reread.md}
+      command=${command//SKILL_RECEIPT_SHA256/1111111111111111111111111111111111111111111111111111111111111111}
       eval "$command" > "$case_dir/reread.out" 2>&1 || fail "the printed reread command failed: $(cat "$case_dir/reread.out")"
       rc=0
       run_pr_merge "$case_dir" task-x1 "$url" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
