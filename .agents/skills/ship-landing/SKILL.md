@@ -25,16 +25,11 @@ A captain instruction to merge is explicit authority; `yolo` (green, in-scope PR
 For the next action on a registered PR, use `bin/fm-pr-auto-review.py`, whose header owns the decision from review evidence to guarded merge.
 An accepted independent PASS is a landing input, not a request for a new review or for the captain's approval.
 `bin/fm-pr-auto-review.py state <id>` reads the current state and `events <id>` the history (nothing is written to the task's status log), and [Automatic review and merge](../../../docs/configuration.md#automatic-review-and-merge-configreview-runner) owns the review runner setting and every state.
-A `fail` or `held:` reading carries a report path or reason for the task's owner, and a merge the pass refuses is retried after ten minutes.
+A `fail` or `held:` reading carries a report path or reason for the task's owner, and a merge the pass refuses is retried on the next pass.
 For any custom `state/<id>.check.sh` you write yourself, keep it an ordinary single-link mode-`0700` file, print one line only when firstmate should wake, print nothing otherwise, never sit silent and CPU-idle for `FM_CHECK_TIMEOUT` (the watcher stops such a check and treats that pass as unknown), then bind its current bytes with `bin/fm-check-register.sh <id>` before the watcher may execute it.
 Retire a custom check only through `bin/fm-check-unregister.sh <id>` (or `bin/fm-teardown.sh` for a spawned task); never hand-compose an `rm` with `$STATE`/`$ID`.
 
-For the tested-tree landing rule and its conservative ancestry fallback, see `github_landing_tree_safe` in [`fm-pr-merge.sh`](../../../bin/fm-pr-merge.sh).
-Build train N+1 on train N's head so its CI already tests the predecessor's files; after train N lands, the guard can prove the successor's landing tree is unchanged without another head push.
-Rebuild successors above any failed or changed train rather than landing their stale combination.
-A non-Actions check run (for example Socket Security) can show only its head commit, not a tested landing tree.
-The rule proves a landing tree only from complete, verified records, so any missing, unreadable, or unverifiable record stays on the ancestry fallback, and so does the rebase method.
-Those cases include a rollup with a legacy commit status; a project whose CI uploads no record; an expired artifact; a recorded base that no longer merges with the head or whose merge does not match its recorded tree; a partial re-run ("Re-run failed jobs") that does not re-run `Plan PR gate`, because CI writes the record only in that job of the attempt that ran it; and bot-authored PRs, because they skip the compliance job, so that check run has no record.
+A PR behind its base still merges when its required checks are green at its exact head, its independent PASS verifies, and GitHub reports it conflict-free; [`fm-pr-merge.sh`](../../../bin/fm-pr-merge.sh)'s header owns the rule, and main's CI after the merge owns the combined tree.
 
 Tear down a ship task only after landing is confirmed, except for the attended recorded-bundle preservation route owned by [`fm-teardown.sh`](../../../bin/fm-teardown.sh)'s header.
 A teardown refusal for uncommitted or unlanded work is a stop-and-investigate result, never an obstacle to bypass.

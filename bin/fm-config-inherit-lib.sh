@@ -696,7 +696,9 @@ fm_session_launch_policy_check_child() {
   fi
   source_bin=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd) || return 1
   for file in fm-session-launch-policy-lib.sh fm-config-inherit-lib.sh \
-    fm-spawn.sh fm-control.sh fm-secondmate-liveness-lib.sh \
+    fm-spawn.sh fm-spawn-harness-launch-lib.sh \
+    fm-spawn-harness-delivery-lib.sh fm-spawn-command-lib.sh \
+    fm-dsh-start-wait.sh fm-control.sh fm-secondmate-liveness-lib.sh \
     fm-session-end-relaunch-lib.sh fm-remote-secondmate-relaunch.sh \
     fm-remote-secondmate-control.sh; do
     if [ ! -f "$home/bin/$file" ] || [ ! -r "$home/bin/$file" ] \

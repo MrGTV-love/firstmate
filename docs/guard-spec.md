@@ -262,9 +262,9 @@ No durable workaround feed exists yet, so the ratio counts escape records only u
 The ratio is undefined (`null`) when there are no denies, rather than zero evidence of escapes.
 Deny-only rows and guards with no recorded events in the fixed 30-day window remain visible without inventing opportunities.
 
-`bin/fm-guard-workarounds.py` owns read-only detection of tree-equal merges and base-merge-only head changes after a task/head-bound refusal.
+`bin/fm-guard-workarounds.py` owns read-only detection of base-merge-only head changes after a task/head-bound refusal.
 Its header owns the bounded first-parent scan, local metadata scope, base resolution and required evidence; JSON output can be supplied to the metrics reader without changing the event log.
-A tree-equal merge is a signature, not proof that a guard caused it, and a base-merge-only signature requires every intervening commit to be a merge from the recorded base lineage.
+A base-merge-only signature requires every intervening commit to be a merge from the recorded base lineage.
 The watcher runs the detector detached and single-flight at each heartbeat, so a slow worktree read cannot hold its poll.
 Each run first removes the previous report, then publishes its own finished report to `state/.guard-workarounds-next` by rename, so the file is absent while a run is in flight or after a failed run.
 That report is file output only: no wake presents it to Main, so a new signature is seen only by reading that file or running the detector.
@@ -288,10 +288,9 @@ These records expose existing escapes; they do not authorize their use or new by
 
 ### Workaround detection
 
-[Instrumentation](#instrumentation) owns the implemented tree-equal merge and base-merge-only detectors.
+[Instrumentation](#instrumentation) owns the implemented base-merge-only detector.
 Heartbeat detection must stay read-only and must also flag:
 
-- A tree-equal merge on a train branch, because the heartbeat scan reads only ship and scout task records.
 - A widening PR, identified by the review record's `--widens-guard yes`.
 
 ### Lint

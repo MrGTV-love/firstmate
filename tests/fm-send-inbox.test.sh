@@ -349,7 +349,6 @@ test_fire_and_forget_unlanded_ring_owes_one_retry() {
   local dir err rc
   dir=$(setup_case faf-retry)
   mkdir -p "$dir/home/config"
-  : > "$dir/home/config/wait-no-turns"
   err="$dir/send.err"
   # The stub lists only window fm-t1, so the secondmate takes it over.
   rm -f "$dir/home/state/t1.meta"
@@ -375,22 +374,22 @@ test_fire_and_forget_unlanded_ring_owes_one_retry() {
   pass "fm-send inbox: a fire-and-forget ring that did not land owes one retry ring"
 }
 
-# Without the flag a skipped fire-and-forget ring is not owed a retry.
+# With the opt-out a skipped fire-and-forget ring is not owed a retry.
 test_fire_and_forget_retry_stays_off_without_the_flag() {
   local dir err rc
   dir=$(setup_case faf-retry-off)
   err="$dir/send.err"
-  [ ! -e "$dir/home/config/wait-no-turns" ]
+  mkdir -p "$dir/home/config" && : > "$dir/home/config/wait-no-turns-off"
   rm -f "$dir/home/state/t1.meta"
   fm_write_secondmate_meta "$dir/home/state/domain.meta" "$dir/home" "sess:fm-t1" alpha claude
   run_send "$dir" "$err" FM_FAKE_TMUX_COMPOSER=pending -- \
     fm-domain --fire-and-forget 0123456789abcdef "reconcile your books"; rc=$?
   expect_code 0 "$rc" "a skipped fire-and-forget ring is still a sent steer"
   [ ! -e "$dir/home/state/domain.inbox/.retry-ring" ] \
-    || fail "an absent flag still owed a fire-and-forget retry"
+    || fail "the opt-out still owed a fire-and-forget retry"
   assert_contains "$(cat "$err")" "the watcher will re-ring" \
-    "an absent flag should keep the ordinary re-ring notice"
-  pass "fm-send inbox: without config/wait-no-turns a fire-and-forget ring is not retried"
+    "the opt-out should keep the ordinary re-ring notice"
+  pass "fm-send inbox: with config/wait-no-turns-off a fire-and-forget ring is not retried"
 }
 
 test_harness_invocations_stay_typed() {

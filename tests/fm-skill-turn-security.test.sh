@@ -603,7 +603,7 @@ if hits:
 PY
 
 SPAWN_SLICE="$TMP_ROOT/fm-spawn-zero-ctx-slice.sh"
-grep -n -C 3 -E 'ZERO_CONTEXT_SKILLS|zero-context-skills|zero_skills|fm-claude-skill-hook\.sh|omp-zero-ctx-skill-picker\.ts|without_ours|skill-picker hooks|kept_hooks|merged_hooks = \{\}|Worker skill selection' "$ROOT/bin/fm-spawn.sh" >"$SPAWN_SLICE"
+grep -n -h -C 3 -E 'ZERO_CONTEXT_SKILLS|zero-context-skills|zero_skills|fm-claude-skill-hook\.sh|omp-zero-ctx-skill-picker\.ts|without_ours|skill-picker hooks|kept_hooks|merged_hooks = \{\}|Worker skill selection' "$ROOT/bin/fm-spawn.sh" "$ROOT/bin/fm-spawn-command-lib.sh" >"$SPAWN_SLICE"
 DOC_SLICE="$TMP_ROOT/configuration-zero-ctx-slice.md"
 awk '/^### Zero-context per-turn skill selection/,/^## /' "$ROOT/docs/configuration.md" >"$DOC_SLICE"
 

@@ -23,6 +23,9 @@
 #     usable record, and prints the repository, branch, and run IDs it aggregated.
 #   - Merges into tests/manifests/weight-hints.tsv: measured scripts update to their new max; unmeasured scripts
 #     retain their existing hint; scripts deleted from tests/ are pruned.
+#   - Keeps a portable-parallel, portable-family-parallel, or real-herdr row only while bin/fm-test-run.sh
+#     --list --lane still places the script in that lane, since no other lane can refresh it.
+#     Portable-serial rows stay for every existing script, because every selection falls back to them.
 #   - Writes the hints file atomically in deterministic sorted order (lane, script), prints
 #     "fm-refresh-test-hints: candidate_written=true", then verifies bin/fm-test-run.sh --check-coverage.
 set -euo pipefail
@@ -88,9 +91,13 @@ esac
 command -v python3 >/dev/null 2>&1 || die "python3 is required"
 
 TMP_DL=""
+LANE_MEMBERS=""
 cleanup() {
   if [ -n "$TMP_DL" ] && [ -d "$TMP_DL" ]; then
     rm -rf "$TMP_DL"
+  fi
+  if [ -n "$LANE_MEMBERS" ]; then
+    rm -f "$LANE_MEMBERS"
   fi
 }
 trap cleanup EXIT
@@ -125,7 +132,24 @@ fi
 
 [ -d "$INPUT_DIR" ] || die "input directory not found: $INPUT_DIR"
 
-python3 - "$ROOT" "$INPUT_DIR" "$HINTS_FILE" "$FROM_GITHUB" <<'PY'
+LANE_MEMBERS=$(mktemp "${TMPDIR:-/tmp}/fm-refresh-lane-members.XXXXXX")
+lanes=$(bash "$ROOT/bin/fm-test-run.sh" --list-lanes) || die "bin/fm-test-run.sh --list-lanes failed"
+while IFS= read -r lane; do
+  case "$lane" in
+    portable-parallel-[0-9]*) hint_lane=portable-parallel ;;
+    portable-family-parallel) hint_lane=portable-family-parallel ;;
+    real-herdr-gated) hint_lane=real-herdr ;;
+    *) continue ;;
+  esac
+  members=$(bash "$ROOT/bin/fm-test-run.sh" --list --lane "$lane") \
+    || die "bin/fm-test-run.sh --list --lane $lane failed"
+  printf '%s\n' "$members" | awk -v lane="$hint_lane" 'NF { print lane "\t" $0 }' >>"$LANE_MEMBERS"
+done <<<"$lanes"
+for hint_lane in portable-parallel portable-family-parallel real-herdr; do
+  grep -q "^$hint_lane$(printf '\t')" "$LANE_MEMBERS" || die "bin/fm-test-run.sh lists no $hint_lane member"
+done
+
+python3 - "$ROOT" "$INPUT_DIR" "$HINTS_FILE" "$FROM_GITHUB" "$LANE_MEMBERS" <<'PY'
 import json
 import os
 import re
@@ -137,6 +161,11 @@ root = Path(sys.argv[1])
 input_dir = Path(sys.argv[2])
 hints_file = Path(sys.argv[3])
 require_each_run = sys.argv[4] == "1"
+lane_members = {
+    tuple(line.split("\t", 1))
+    for line in Path(sys.argv[5]).read_text(encoding="utf-8").splitlines()
+    if line
+}
 
 VALID_LANES = (
     "portable-parallel",
@@ -314,7 +343,7 @@ for key, ms in measured.items():
 
 pruned = 0
 for key in list(merged.keys()):
-    if not (root / key[1]).is_file():
+    if not (root / key[1]).is_file() or (key[0] != "portable-serial" and key not in lane_members):
         del merged[key]
         pruned += 1
 

@@ -26,10 +26,10 @@
 # whose run did not answer (fm-pr-check.sh exit 75) is unknown, never a refusal.
 # A refusal is printed with fm-pr-check.sh's error lines as its reason, queued as
 # one check wake per distinct reason, and
-# retained per task for ten minutes, during which the task is skipped before any
-# forge call; after that it is retried, so a repaired
-# draft, restored tool, transient forge failure or finished pipeline registers
-# without manual action. fm-pr-check.sh keeps its own authority for the named
+# retried on the next pass, so a repaired draft, restored tool, transient forge
+# failure or finished pipeline registers without manual action and without a
+# back-off wait. The per-task refusal marker only keeps a repeated reason from
+# waking twice. fm-pr-check.sh keeps its own authority for the named
 # head. fm-teardown.sh removes the task's marker.
 # The watcher runs this single-flight pass detached under the same stall rule.
 # Persist the cursor before each admission, so even a permanently hung forge
@@ -64,13 +64,6 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
 SCRATCH=$(mktemp "$CACHE/pass.XXXXXX")
-# Back-off between retries of one task's refused registration, so a permanently
-# refused PR costs one forge call per ten minutes instead of one per pass. It is a
-# cadence, not a bound on any work: nothing is cut when it elapses, and a slower
-# host only stretches the gap. Ten minutes is a Firstmate policy choice, not a
-# measurement.
-REFUSAL_RETRY_SECS=600
-
 CREW_STATE_BIN=${FM_CREW_STATE_BIN:-$SCRIPT_DIR/fm-crew-state.sh}
 AUTO_REVIEW_BIN=$SCRIPT_DIR/fm-pr-auto-review.py
 # Seconds the crew-state read of one ship may go silent before it is stopped. The
@@ -120,7 +113,7 @@ record_can_act() {  # <meta>
 # Metadata is read once, without sourcing worker-controlled bytes.
 reconcile_one() {  # <meta> <id>
   local meta=$1 id=$2 line kind='' mode='' pr='' note url=''
-  local ready='' refusal="$CACHE/$2.refused" refused_at output age previous='' rc=0
+  local ready='' refusal="$CACHE/$2.refused" output previous='' rc=0
   if [ ! -f "$meta" ] || [ -L "$meta" ] || [ ! -r "$meta" ]; then
     printf 'pr-ready: %s: unreadable task record; skipped\n' "$id"
     return 0
@@ -144,11 +137,6 @@ reconcile_one() {  # <meta> <id>
       "$AUTO_REVIEW_BIN" step "$id" || rc=$?
     ! fm_timed_out "$rc" || printf 'pr-ready: %s: the review step made no progress for %ss; stopped, read again next pass\n' "$id" "$CREW_STATE_STALL_SECS"
     return 0
-  fi
-  if [ -e "$refusal" ] || [ -L "$refusal" ]; then
-    refused_at=$(_fm_status_file_mtime "$refusal") || refused_at=0
-    age=$(($(date +%s) - ${refused_at:-0}))
-    [ "$age" -lt 0 ] || [ "$age" -ge "$REFUSAL_RETRY_SECS" ] || return 0
   fi
   output=
   if [ -e "$STATE/$id.status" ] || [ -L "$STATE/$id.status" ]; then
@@ -184,8 +172,8 @@ reconcile_one() {  # <meta> <id>
     printf 'pr-ready: %s: registered %s\n' "$id" "$url"
   elif [ "$?" -eq 75 ]; then
     # The run did not answer, so nothing was refused: no new wake, and the last
-    # refusal memo stays as it is, so a repeat of that refusal is not woken twice;
-    # its age is already past the back-off, so the next pass reads it again.
+    # refusal memo stays as it is, so a repeat of that refusal is not woken twice,
+    # and the next pass reads it again.
     printf 'pr-ready: %s: the run did not answer, so registration of %s is unknown; read again next pass\n' "$id" "$url"
   else
     # Only the registrar's own error lines are the reason: the fm-guard.sh
