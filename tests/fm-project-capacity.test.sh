@@ -1872,6 +1872,18 @@ test_dead_missing_and_targetless_records_hold_no_place() {
     "kind=ship" \
     "mode=no-mistakes"
 
+  # While a dispatch holds the per-task meta lock during launch delivery, even
+  # a shell-only (dead) pane keeps its slot fail-closed.
+  local dead_lock
+  dead_lock=$(fm_meta_lock_path "$home/state/dead-a.meta")
+  mkdir -p "$dead_lock"
+  rc=0
+  out=$(spawn_ship "$case_dir" task-new "$case_dir/unused") || rc=$?
+  expect_code "$DEFER_EXIT" "$rc" "dead-a holding its per-task meta lock must still hold its slot: $out"
+  rmdir "$dead_lock"
+
+  # Once the per-task meta lock releases, dead, missing, and targetless records hold no place.
+  rc=0
   out=$(spawn_ship "$case_dir" task-new) || rc=$?
   expect_code 0 "$rc" "dead, missing, or targetless ghost records blocked a fresh spawn: $out"
   assert_contains "$out" "spawned task-new" "fresh spawn did not launch past ghost records"

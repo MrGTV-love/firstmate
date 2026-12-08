@@ -232,9 +232,25 @@ fm_project_capacity_occupants() {  # <project-lock> <project-dir> <first-state> 
       [ -n "$target" ] || continue
       backend=$(fm_meta_get "$meta" backend)
       [ -n "$backend" ] || backend=tmux
-      agent_state=$(fm_backend_agent_state "$backend" "$target" 2>/dev/null || printf 'unverified')
-      if [ "$agent_state" = dead ] || [ "$agent_state" = missing ]; then
+      local meta_lock=
+      if declare -F fm_meta_lock_path >/dev/null 2>&1; then
+        meta_lock=$(fm_meta_lock_path "$meta" 2>/dev/null) || meta_lock=
+      fi
+      if [ -n "$meta_lock" ] && [ -d "$meta_lock" ]; then
+        # A dispatch or relaunch holds the per-task meta lock through launch
+        # delivery; keep the record counted fail-closed until it releases.
+        agent_state=pending-launch
+      else
+        agent_state=$(fm_backend_agent_state "$backend" "$target" 2>/dev/null || printf 'unverified')
+      fi
+      if [ "$agent_state" = dead ]; then
         continue
+      elif [ "$agent_state" = missing ]; then
+        # Tmux inventory is socket-local; only skip missing for the caller's
+        # own home or non-tmux backends whose inventory is not socket-local.
+        if [ "$backend" != tmux ] || [ "$state" = "$first" ]; then
+          continue
+        fi
       fi
       id=$(basename "$meta" .meta)
       label=$id
