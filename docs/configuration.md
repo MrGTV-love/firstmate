@@ -3899,6 +3899,7 @@ When `config/claude-launcher` selects `teamclaude` and the proxy is absent or do
 An opted-in launch does not run `bin/fm-skill-pick.sh` and adds no skill-selection section to the launch instructions.
 Instead, a picker runs before each turn, selects zero or more skills for that turn's prompt, and delivers each selected `SKILL.md` body as turn context, so the session carries no always-loaded skill catalog.
 A skill that stays selected is delivered in full once and then continued by name until a compaction, after which it is delivered in full again.
+Each full delivery begins with the base directory of the skill, the folder where it was found, so the skill's relative references such as `references/` and `scripts/` resolve against that folder and not the working directory.
 
 - omp workers launch with `skills.manualSkills: ["*"]`, `skills.enableSkillCommands: true`, and [`extensions/omp-zero-ctx-skill-picker.ts`](../extensions/omp-zero-ctx-skill-picker.ts).
   omp's native `/skill:<name>` command keeps working and is not delivered a second time.

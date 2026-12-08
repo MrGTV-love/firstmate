@@ -45,6 +45,9 @@
 //             It keeps every prior active skill and deactivates none.
 //   Stage 4:  Delivery-time realpath + narrow-root + SHA-256 revalidation inside selectTurn(),
 //             compaction-aware inline deduplication, and atomic 0600 session-state commit.
+//             An inline body follows a base-directory line naming the folder where the skill was
+//             discovered, resolved to a real path; it is not the SKILL.md realpath, which is the
+//             shared template's folder when SKILL.md is a link.
 //             With --harness claude the whole context stays within 9,500 characters: bodies
 //             that do not fit become delivery="read_required" pointers (largest net reduction
 //             first, skipping bodies already shorter than their pointer), then
@@ -653,6 +656,15 @@ const REFUSED_NOTICE_TEXT =
  * The context text of one turn. `terse` writes the deactivated names once. A continue delivery
  * marked `compact` is named in one shared block. Refused skills are named once per reason code.
  */
+// One renderer for the inline block, used by renderDeliveries and by the budget estimate, so the two
+// never disagree. The folder line lets the agent resolve the skill's relative references (references/,
+// scripts/, assets/); the body below it is untouched and stays hash-verified. The folder is where the
+// skill was discovered, not the SKILL.md realpath: a SKILL.md that links to a shared template keeps
+// its own references/ beside the link.
+function renderInlineBlock(d) {
+  return `<active-skill name="${d.name}" mode="inline">\nBase directory for this skill: ${d.skill_dir} (relative paths in this skill resolve against it, not the working directory)\n${d.body}\n</active-skill>`;
+}
+
 function renderDeliveries(deliveries, nearMissMandatory, degradedBanner, deactivatedNames = [], terse = false, refused = []) {
   const chunks = [];
   if (degradedBanner) {
@@ -671,7 +683,7 @@ function renderDeliveries(deliveries, nearMissMandatory, degradedBanner, deactiv
   }
   for (const d of deliveries) {
     if (d.mode === 'inline') {
-      chunks.push(`<active-skill name="${d.name}" mode="inline">\n${d.body}\n</active-skill>`);
+      chunks.push(renderInlineBlock(d));
     } else if (d.compact) {
       continue;
     } else if (d.mode === 'continue') {
@@ -802,7 +814,13 @@ export async function selectTurn(req, opts = {}) {
         }
         const already = session.injected_skills[t.name];
         const seen = already && already.content_sha256 === auth.sha256 && already.turn_id !== req.turn_id;
-        deliveries.push({ name: t.name, realpath: auth.realpath, content_sha256: auth.sha256, mode: seen ? 'continue' : 'inline', body: auth.body });
+        let skillDir;
+        try {
+          skillDir = fs.realpathSync(path.dirname(t.entry_path));
+        } catch {
+          skillDir = path.dirname(auth.realpath);
+        }
+        deliveries.push({ name: t.name, realpath: auth.realpath, skill_dir: skillDir, content_sha256: auth.sha256, mode: seen ? 'continue' : 'inline', body: auth.body });
       }
       const names = deliveries.map((d) => d.name);
       const deactivated = fields.deactivated_skills ?? session.active_skills.filter((n) => !names.includes(n));
@@ -828,7 +846,7 @@ export async function selectTurn(req, opts = {}) {
         // Savings are measured in the unit of the budget: characters for Claude, bytes for a handoff.
         const size = (text) => (req.harness === 'claude' ? text.length : Buffer.byteLength(text, 'utf8'));
         const inlineSaving = (d) =>
-          size(`<active-skill name="${d.name}" mode="inline">\n${d.body}\n</active-skill>`) -
+          size(renderInlineBlock(d)) -
           size(`<active-skill name="${d.name}" delivery="read_required" path="${d.realpath}">This skill exceeds Claude Code's 10,000-character hook output limit. Read the full file at ${d.realpath} with the Read tool before acting.</active-skill>`);
         const shrinkSteps = [
           () => {

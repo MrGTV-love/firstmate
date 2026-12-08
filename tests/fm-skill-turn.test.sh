@@ -891,6 +891,44 @@ try {
   assert.ok(!keepOutage.json.rendered_context.includes('<deactivated-skills'));
   assert.ok(JSON.parse(fs.readFileSync(sessionFile('s-keep'), 'utf8')).active_skills.includes('tdd'));
 
+  // 32. A skill delivered inline names the folder it was found in, on every route that carries a body,
+  //     so the skill's relative references (references/, scripts/) can be resolved.
+  //     Invariant: the delivered text names a folder that holds the skill's own files, the body arrives
+  //       verbatim, and a SKILL.md that links to a shared template still gets its own folder, not the template's.
+  //     Authority: Claude Code and omp name a skill's base directory when they load it natively; the expected
+  //       folder comes from the fixture layout built here, never from the picker's output.
+  //     Boundary: the public select output (rendered_context, or the TeamClaude handoff payload file).
+  const folderRoot = path.join(TMP, 'folder-skills');
+  const folderOf = (name) => path.join(folderRoot, name);
+  writeSkill(folderRoot, 'plain-folder', 'name: plain-folder\ndescription: Plain folder procedure.', 'Read references/rule.md first.');
+  writeSkill(folderRoot, '.shared-template', 'name: linked-folder\ndescription: Linked folder procedure.', 'Read references/rule.md first.');
+  fs.mkdirSync(folderOf('linked-folder'));
+  fs.symlinkSync('../.shared-template/SKILL.md', path.join(folderOf('linked-folder'), 'SKILL.md'));
+  for (const name of ['plain-folder', 'linked-folder']) {
+    fs.mkdirSync(path.join(folderOf(name), 'references'));
+    fs.writeFileSync(path.join(folderOf(name), 'references', 'rule.md'), 'RULE\n');
+  }
+  const namesFolder = (text, dir) => [dir, fs.realpathSync(dir)].some((p) => text.includes(p));
+  for (const route of ['claude', 'omp', 'claude-proxy']) {
+    for (const name of ['plain-folder', 'linked-folder']) {
+      const handoffDir = path.join(TMP, `folder-handoff-${route}-${name}`);
+      const picked = await runWithRoots(
+        ['--session-id', `s-folder-${route}-${name}`, '--turn-id', 'fd1', '--workspace', REPO, '--harness', route, '--root', `folders=${folderRoot}`,
+          ...(route === 'claude-proxy' ? ['--handoff-dir', handoffDir] : [])],
+        { prompt: `/${name}` }
+      );
+      const delivered = route === 'claude-proxy'
+        ? fs.readFileSync(path.join(handoffDir, fs.readdirSync(handoffDir).find((n) => /^skill-inject-.*\.txt$/.test(n))), 'utf8')
+        : picked.rendered_context;
+      const label = `${route} ${name}`;
+      assert.deepEqual(picked.deliveries.map((d) => [d.name, d.mode]), [[name, 'inline']], `${label}: ${JSON.stringify(picked.deliveries)}`);
+      assert.ok(fs.existsSync(path.join(folderOf(name), 'references', 'rule.md')), `${label}: fixture has the referenced file`);
+      assert.ok(delivered.includes(fs.readFileSync(path.join(folderOf(name), 'SKILL.md'), 'utf8')), `${label}: the body arrives verbatim`);
+      assert.ok(namesFolder(delivered, folderOf(name)), `${label}: the delivered text does not name the skill's folder\n${delivered}`);
+      assert.ok(!namesFolder(delivered, folderOf('.shared-template')), `${label}: the delivered text names the shared template's folder\n${delivered}`);
+    }
+  }
+
   assert.deepEqual(scanLeftovers(), []);
   console.log('RESILIENCE_V4_ALL_OK');
 } finally {
