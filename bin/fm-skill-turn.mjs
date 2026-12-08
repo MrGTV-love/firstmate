@@ -45,6 +45,8 @@
 //             It keeps every prior active skill and deactivates none.
 //   Stage 4:  Delivery-time realpath + narrow-root + SHA-256 revalidation inside selectTurn(),
 //             compaction-aware inline deduplication, and atomic 0600 session-state commit.
+//             A skill already delivered in the session is delivered in full again when its
+//             SKILL.md content or the folder it resolves from changed.
 //             An inline body follows a base-directory line naming the folder where the skill was
 //             discovered, resolved to a real path; it is not the SKILL.md realpath, which is the
 //             shared template's folder when SKILL.md is a link.
@@ -58,7 +60,8 @@
 //             names a selected or refused skill or omits any name.
 //             With --harness claude-proxy (TeamClaude wire injection) or --harness omp,
 //             full SKILL.md bodies are delivered inline without the 9,500-character hook cap.
-//             A skill refused at delivery is named, with its reason code, in a refused notice.
+//             A skill refused at delivery is named, with its reason code, in a refused notice;
+//             skill_folder_unresolvable means the discovery folder could not be resolved.
 //
 // Exit codes: 0 on success/degraded/refused_source, 2 on turn_id conflict, 1 on usage/fatal error.
 
@@ -652,10 +655,6 @@ function renderBoundedOverflowSummary(budget, degraded, deactivatedNames, delive
 const REFUSED_NOTICE_TEXT =
   'The skill picker refused to load these skills, so their procedures are not in this context; do not act as if you had read them';
 
-/**
- * The context text of one turn. `terse` writes the deactivated names once. A continue delivery
- * marked `compact` is named in one shared block. Refused skills are named once per reason code.
- */
 // One renderer for the inline block, used by renderDeliveries and by the budget estimate, so the two
 // never disagree. The folder line lets the agent resolve the skill's relative references (references/,
 // scripts/, assets/); the body below it is untouched and stays hash-verified. The folder is where the
@@ -665,6 +664,10 @@ function renderInlineBlock(d) {
   return `<active-skill name="${d.name}" mode="inline">\nBase directory for this skill: ${d.skill_dir} (relative paths in this skill resolve against it, not the working directory)\n${d.body}\n</active-skill>`;
 }
 
+/**
+ * The context text of one turn. `terse` writes the deactivated names once. A continue delivery
+ * marked `compact` is named in one shared block. Refused skills are named once per reason code.
+ */
 function renderDeliveries(deliveries, nearMissMandatory, degradedBanner, deactivatedNames = [], terse = false, refused = []) {
   const chunks = [];
   if (degradedBanner) {
