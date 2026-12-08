@@ -1088,25 +1088,23 @@ eval_runs_on = lambda do |raw, ctx|
   result.to_s
 end
 
-mk = lambda do |event, head_repo, pr_var, full_var|
+mk = lambda do |event, head_repo, full_var|
   {
     "github.event_name" => event,
     "github.repository" => "MrGTV-love/firstmate",
     "github.event.pull_request.head.repo.full_name" => head_repo,
-    "vars.FM_LINUX_PR_RUNNER" => pr_var,
     "vars.FM_LINUX_FULL_RUNNER" => full_var,
   }
 end
 
 scenarios = [
-  ["both unset on PR", mk.call("pull_request", "MrGTV-love/firstmate", "", ""), "ubuntu-latest", "ubuntu-latest"],
-  ["PR runner set only (default household split)", mk.call("pull_request", "MrGTV-love/firstmate", "fm-linux", ""), "fm-linux", "ubuntu-latest"],
-  ["PR runner set on push", mk.call("push", nil, "fm-linux", ""), "ubuntu-latest", "ubuntu-latest"],
-  ["Full runner set on push", mk.call("push", nil, "fm-linux", "fm-full"), "ubuntu-latest", "fm-full"],
-  ["Full runner set on workflow_dispatch", mk.call("workflow_dispatch", nil, "", "fm-full"), "ubuntu-latest", "fm-full"],
-  ["Both set on same-repo PR", mk.call("pull_request", "MrGTV-love/firstmate", "fm-linux", "fm-full"), "fm-linux", "fm-full"],
-  ["Both set on fork PR", mk.call("pull_request", "outsider/firstmate", "fm-linux", "fm-full"), "ubuntu-latest", "ubuntu-latest"],
-  ["Both set on deleted-fork PR", mk.call("pull_request", nil, "fm-linux", "fm-full"), "ubuntu-latest", "ubuntu-latest"],
+  ["same-repo PR with full runner unset (default split)", mk.call("pull_request", "MrGTV-love/firstmate", ""), "fm-linux", "ubuntu-latest"],
+  ["same-repo PR with full runner set", mk.call("pull_request", "MrGTV-love/firstmate", "fm-full"), "fm-linux", "fm-full"],
+  ["push with full runner unset", mk.call("push", nil, ""), "ubuntu-latest", "ubuntu-latest"],
+  ["push with full runner set", mk.call("push", nil, "fm-full"), "ubuntu-latest", "fm-full"],
+  ["workflow_dispatch with full runner set", mk.call("workflow_dispatch", nil, "fm-full"), "ubuntu-latest", "fm-full"],
+  ["fork PR with full runner set", mk.call("pull_request", "outsider/firstmate", "fm-full"), "ubuntu-latest", "ubuntu-latest"],
+  ["deleted-fork PR with full runner set", mk.call("pull_request", nil, "fm-full"), "ubuntu-latest", "ubuntu-latest"],
 ]
 
 scenarios.each do |name, base_ctx, want_pr_fast, want_full|
@@ -1134,7 +1132,7 @@ scenarios.each do |name, base_ctx, want_pr_fast, want_full|
   end
 end
 RUBY
-  pass "fast PR and full-matrix Linux CI lanes honor FM_LINUX_PR_RUNNER and FM_LINUX_FULL_RUNNER while fork PRs, gates, and cpu-pass stay on ubuntu-latest"
+  pass "lint-pr routes same-repo PRs to literal fm-linux while full-matrix lanes honor FM_LINUX_FULL_RUNNER and fork PRs, gates, and cpu-pass stay on ubuntu-latest"
 }
 
 test_pull_request_uploads_actual_tested_tree
