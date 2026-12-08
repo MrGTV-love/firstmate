@@ -251,6 +251,20 @@ def tool(name):
     return str(repo / 'bin' / name)
 
 
+def fake_tool_env(folder, tool_id, fake):
+    """Registry and cache env that make lint resolve tool_id to a copy of fake.
+
+    Lint never takes a pinned tool from PATH, so a fake reaches it only as a
+    registry entry whose binary digest is the fake's; tests/fm-tool-fake-fixture.sh
+    owns that registration.
+    """
+    registry, cache = folder / 'fm-tools.tsv', folder / 'tools'
+    subprocess.run([str(repo / 'tests' / 'fm-tool-fake-fixture.sh'), str(repo / 'bin' / 'fm-tools.tsv'),
+                    str(registry), str(cache), tool_id, str(fake)],
+                   capture_output=True, text=True, check=True)
+    return dict(FM_TOOLS_FILE=str(registry), FM_TOOLS_DIR=str(cache))
+
+
 class World:
     """One case's private pool, slot directory and worker marker directory."""
 
@@ -613,12 +627,11 @@ def case_padded_marker():
                'the proof did not record the one worker it ran: %s' % proof_markers(world.text('proof', 'out')))
     # Lint.
     lint = World('padded-lint', cores=2)
-    required = subprocess.run(['bash', tool('fm-lint.sh'), '--required-version'], capture_output=True, text=True, check=True).stdout.strip()
     fakebin = lint.folder / 'fakebin'
     fakebin.mkdir()
-    (fakebin / 'shellcheck').write_text('#!/bin/sh\nif [ "$1" = "--version" ]; then printf "ShellCheck\\nversion: %s\\n" "' + required + '"; exit 0; fi\n'
-                                        'exec "$FM_CONC_PYTHON" "$FM_CONC_WORKER" "$FM_CONC_ALIVE" lint 0.4\n')
+    (fakebin / 'shellcheck').write_text('#!/bin/sh\nexec "$FM_CONC_PYTHON" "$FM_CONC_WORKER" "$FM_CONC_ALIVE" lint 0.4\n')
     (fakebin / 'shellcheck').chmod(0o755)
+    fake_env = fake_tool_env(lint.folder, 'shellcheck', fakebin / 'shellcheck')
     roots = []
     for index in range(4):
         script = lint.folder / ('root%d.sh' % index)
@@ -626,7 +639,7 @@ def case_padded_marker():
         roots.append(str(script))
     lint.sample_start()
     run = lint.launch('lint', holder + ['bash', tool('fm-lint.sh'), '--jobs', '2'] + roots,
-                      extra=dict(PATH=str(fakebin) + os.pathsep + lint.env['PATH'], FM_LINT_CACHE_DIR='off', FM_LINT_SLOT_DIR='off', FM_LINT_JOBS='2'))
+                      extra=dict(fake_env, FM_LINT_CACHE_DIR='off', FM_LINT_SLOT_DIR='off', FM_LINT_JOBS='2'))
     lint_code = wait_all([run])
     lint_seen = lint.sample_stop()
     case.measure(lint_sampled_max_shellchecks=lint_seen['peak_total'])
@@ -788,11 +801,9 @@ def case_lint():
     """H2: cold ShellCheck roots of two lint runs share the pool, and the holder list names fm-lint."""
     case = Case('H2 lint', 'two lint runs (--jobs 2) of 4 cold roots each, ShellCheck stub is a busy loop, pool size 2')
     world = World('lint', cores=2)
-    required = subprocess.run(['bash', tool('fm-lint.sh'), '--required-version'], capture_output=True, text=True, check=True).stdout.strip()
     fakebin = world.folder / 'fakebin'
     fakebin.mkdir()
-    (fakebin / 'shellcheck').write_text('#!/bin/sh\nif [ "$1" = "--version" ]; then printf "ShellCheck\\nversion: %s\\n" "' + required + '"; exit 0; fi\n'
-                                        'exec "$FM_CONC_PYTHON" "$FM_CONC_WORKER" "$FM_CONC_ALIVE" lint 0.5\n')
+    (fakebin / 'shellcheck').write_text('#!/bin/sh\nexec "$FM_CONC_PYTHON" "$FM_CONC_WORKER" "$FM_CONC_ALIVE" lint 0.5\n')
     (fakebin / 'shellcheck').chmod(0o755)
     roots = []
     for run in range(2):
@@ -800,7 +811,8 @@ def case_lint():
             script = world.folder / ('root%d-%d.sh' % (run, index))
             script.write_text('#!/usr/bin/env bash\nexit 0\n')
             roots.append(script)
-    extra = dict(PATH=str(fakebin) + os.pathsep + world.env['PATH'], FM_LINT_CACHE_DIR='off', FM_LINT_SLOT_DIR='off', FM_LINT_JOBS='2')
+    extra = dict(fake_tool_env(world.folder, 'shellcheck', fakebin / 'shellcheck'),
+                 FM_LINT_CACHE_DIR='off', FM_LINT_SLOT_DIR='off', FM_LINT_JOBS='2')
     world.sample_start()
     runs = [world.launch('lint%d' % i, ['bash', tool('fm-lint.sh'), '--jobs', '2', '--telemetry', str(world.folder / ('t%d.tsv' % i))]
                          + [str(path) for path in roots[i * 4:(i + 1) * 4]], extra=extra) for i in range(2)]
@@ -813,11 +825,9 @@ def case_lint():
     case.check(any(label.startswith('fm-lint ') for label in seen['labels']), 'holder list never named fm-lint: %s' % seen['labels'])
     # A lint run inside a pass takes none and runs at most that many ShellChecks.
     inner = World('lint-nested', cores=2)
-    (inner.folder / 'fakebin').mkdir()
-    shutil.copy(fakebin / 'shellcheck', inner.folder / 'fakebin' / 'shellcheck')
     inner.sample_start()
     nested = inner.launch('nested', ['bash', tool('fm-cpu-pass.sh'), 'run', '--passes', '1', '--', 'bash', tool('fm-lint.sh'), '--jobs', '2'] + [str(p) for p in roots[:4]],
-                          extra=dict(extra, PATH=str(inner.folder / 'fakebin') + os.pathsep + inner.env['PATH']))
+                          extra=dict(extra, **fake_tool_env(inner.folder, 'shellcheck', fakebin / 'shellcheck')))
     nested_code = wait_all([nested])
     nested_seen = inner.sample_stop()
     case.measure(nested_lint_inside_one_pass_max_workers=nested_seen['peak_total'])

@@ -202,7 +202,7 @@ fm_git_worktree "$PROJECT" "$WORKTREE" "$TASK_ID" \
   || fail "could not create the task worktree"
 "$ROOT/bin/fm-claude-trust.sh" "$WORKTREE" "$PROJECT" >/dev/null \
   || fail "could not pre-register Claude workspace trust for the lab worktree"
-cat > "$CONTROL_HOME/data/$TASK_ID/brief.md" <<'EOF'
+fm_test_brief "$CONTROL_HOME/data/$TASK_ID/brief.md" <<'EOF'
 # Task
 ## Captain's intent
 Verify that an idle titled-border claude worker can be steered and exited safely.

@@ -1045,9 +1045,15 @@ wedge_alarm_via_herdr() {  # <summary>
     0) return 0 ;;
     1) return 1 ;;
   esac
-  command -v herdr >/dev/null 2>&1 || {
-    log "wedge alarm: herdr not found; cannot post a herdr notification"; return 1; }
-  wedge_alarm_run_bounded herdr herdr notification show "${WEDGE_ALARM_TITLE:-$WEDGE_ALARM_TITLE_DEFAULT}" \
+  local herdr_bin=${FM_HERDR_BIN:-herdr}
+  if [ -n "${FM_HERDR_BIN:-}" ]; then
+    [ -x "$FM_HERDR_BIN" ] || {
+      log "wedge alarm: FM_HERDR_BIN is not executable ($FM_HERDR_BIN); cannot post a herdr notification"; return 1; }
+  else
+    command -v herdr >/dev/null 2>&1 || {
+      log "wedge alarm: herdr not found; cannot post a herdr notification"; return 1; }
+  fi
+  wedge_alarm_run_bounded herdr "$herdr_bin" notification show "${WEDGE_ALARM_TITLE:-$WEDGE_ALARM_TITLE_DEFAULT}" \
     --body "$summary" --sound request >/dev/null 2>&1 && return 0
   log "wedge alarm: herdr notification failed"
   return 1

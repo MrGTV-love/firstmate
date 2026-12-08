@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# bin/fm-lint.sh's modes and refusals: CI and fast mode, version pins, the
-# installer's platform, checksum and retry behavior, a missing or wrong
-# ShellCheck, and the policy refusals around direct beads and ambient options.
+# bin/fm-lint.sh's modes and refusals: CI and fast mode, an unresolvable pinned
+# ShellCheck, the pin-literal and retired-owner checks, and the policy refusals
+# around direct beads and ambient options. The resolver itself is tested in
+# tests/fm-tool.test.sh.
 # Changed-file selection lives in tests/fm-lint.test.sh; host slots, scheduling
 # and memory-limit retry in tests/fm-lint-slots.test.sh; memory fallback and
 # evidence, required bounds, the sidecar, seeded parity and CI inputs in
@@ -60,308 +61,153 @@ SH
   pass "fm-lint.sh --fast catches an ordinary shell lint defect"
 }
 
-test_pins_an_explicit_version() {
-  [ -n "$REQUIRED" ] || fail "fm-lint.sh --required-version printed nothing"
-  # The maintained pin: 0.12.0 adds --extended-analysis=local, which keeps the
-  # heaviest roots' dataflow within memory; 0.11.0 retired SC2015.
-  assert_contains "$REQUIRED" "0.12.0" "fm-lint.sh must pin ShellCheck 0.12.0"
-  pass "fm-lint.sh pins an explicit ShellCheck version ($REQUIRED)"
-}
-
-test_installer_retries_transient_download_failure() {
-  local tmp fakebin destination out
-  tmp=$(fm_test_tmproot fm-shellcheck-download)
-  fakebin=$(fm_fakebin "$tmp")
-  destination="$tmp/bin"
-
-  fm_install_stub_uname "$fakebin"
-  fm_install_stub_curl "$fakebin"
-  fm_install_stub_hasher "$fakebin" sha256sum
-  fm_install_stub_tar_shellcheck "$fakebin"
-  fm_install_stub_sleep "$fakebin"
-
-  # Reproduce the CI incident: the release endpoint returned 503 for all three
-  # formerly configured attempts before recovering. Force linux/x86_64 so the
-  # retry path stays the CI archive even when this suite runs on macOS.
-  out=$(CURL_COUNT="$tmp/curl-count" CURL_FAIL_UNTIL=3 \
-    SHA256_STUB_HASH="$SHELLCHECK_SHA_LINUX_X86_64" \
-    FM_TEST_UNAME_S=Linux FM_TEST_UNAME_M=x86_64 \
-    PATH="$fakebin:$PATH" "$INSTALLER" "$destination" 2>&1) \
-    || fail "installer did not recover from a transient download failure"$'\n'"$out"
-  [ "$(cat "$tmp/curl-count")" -eq 4 ] || fail "installer did not recover after three failed downloads"
-  assert_contains "$out" "download attempt 3 failed; retrying" "installer did not disclose its third retry"
-  [ -x "$destination/shellcheck" ] || fail "installer did not install ShellCheck after retrying"
-  pass "ShellCheck installer retries a transient download failure"
-}
-
-test_installer_selects_platform_archive_url_and_checksum() {
-  local tmp fakebin destination out url_log uname_s uname_m archive sha
-  tmp=$(fm_test_tmproot fm-shellcheck-platform)
-  fakebin=$(fm_fakebin "$tmp")
-  destination="$tmp/bin"
-  url_log="$tmp/curl-url.log"
-
-  fm_install_stub_uname "$fakebin"
-  fm_install_stub_curl "$fakebin"
-  fm_install_stub_hasher "$fakebin" sha256sum
-  fm_install_stub_tar_shellcheck "$fakebin"
-  fm_install_stub_sleep "$fakebin"
-
-  while IFS=$'\t' read -r uname_s uname_m archive sha; do
-    [ -n "$uname_s" ] || continue
-    rm -rf "$destination"
-    : > "$url_log"
-    out=$(CURL_URL_LOG="$url_log" SHA256_STUB_HASH="$sha" \
-      FM_TEST_UNAME_S="$uname_s" FM_TEST_UNAME_M="$uname_m" \
-      PATH="$fakebin:$PATH" "$INSTALLER" "$destination" 2>&1) \
-      || fail "installer failed for ${uname_s}/${uname_m}"$'\n'"$out"
-    assert_contains "$(cat "$url_log")" "$archive" \
-      "installer did not download $archive for ${uname_s}/${uname_m}"
-    assert_contains "$(cat "$url_log")" \
-      "https://github.com/koalaman/shellcheck/releases/download/v${REQUIRED}/${archive}" \
-      "installer used the wrong URL for ${uname_s}/${uname_m}"
-    [ -x "$destination/shellcheck" ] || fail "installer did not install ShellCheck for ${uname_s}/${uname_m}"
-  done <<EOF
-Linux	x86_64	shellcheck-v${REQUIRED}.linux.x86_64.tar.xz	$SHELLCHECK_SHA_LINUX_X86_64
-Linux	amd64	shellcheck-v${REQUIRED}.linux.x86_64.tar.xz	$SHELLCHECK_SHA_LINUX_X86_64
-Linux	aarch64	shellcheck-v${REQUIRED}.linux.aarch64.tar.xz	$SHELLCHECK_SHA_LINUX_AARCH64
-Linux	arm64	shellcheck-v${REQUIRED}.linux.aarch64.tar.xz	$SHELLCHECK_SHA_LINUX_AARCH64
-Darwin	x86_64	shellcheck-v${REQUIRED}.darwin.x86_64.tar.xz	$SHELLCHECK_SHA_DARWIN_X86_64
-Darwin	amd64	shellcheck-v${REQUIRED}.darwin.x86_64.tar.xz	$SHELLCHECK_SHA_DARWIN_X86_64
-Darwin	arm64	shellcheck-v${REQUIRED}.darwin.aarch64.tar.xz	$SHELLCHECK_SHA_DARWIN_AARCH64
-Darwin	aarch64	shellcheck-v${REQUIRED}.darwin.aarch64.tar.xz	$SHELLCHECK_SHA_DARWIN_AARCH64
-EOF
-  pass "ShellCheck installer selects the official archive, URL, and checksum per OS/arch"
-}
-
-test_installer_rejects_wrong_checksum() {
-  local tmp fakebin destination out rc
-  tmp=$(fm_test_tmproot fm-shellcheck-badsum)
-  fakebin=$(fm_fakebin "$tmp")
-  destination="$tmp/bin"
-
-  fm_install_stub_uname "$fakebin"
-  fm_install_stub_curl "$fakebin"
-  fm_install_stub_hasher "$fakebin" sha256sum
-  fm_install_stub_tar_shellcheck "$fakebin"
-  fm_install_stub_sleep "$fakebin"
-
-  rc=0
-  out=$(SHA256_STUB_HASH=0000000000000000000000000000000000000000000000000000000000000000 \
-    FM_TEST_UNAME_S=Linux FM_TEST_UNAME_M=x86_64 \
-    PATH="$fakebin:$PATH" "$INSTALLER" "$destination" 2>&1) || rc=$?
-  [ "$rc" -ne 0 ] || fail "installer accepted a wrong checksum"$'\n'"$out"
-  assert_contains "$out" "checksum mismatch" "installer did not report a checksum mismatch"
-  assert_contains "$out" "shellcheck-v${REQUIRED}.linux.x86_64.tar.xz" \
-    "mismatch did not name the selected archive"
-  assert_contains "$out" "$SHELLCHECK_SHA_LINUX_X86_64" \
-    "mismatch did not name the pinned linux/x86_64 checksum"
-  [ ! -e "$destination/shellcheck" ] || fail "installer installed ShellCheck after a checksum mismatch"
-  pass "ShellCheck installer rejects a wrong checksum"
-}
-
-test_installer_falls_back_to_shasum() {
-  local tmp fakebin destination out hasher_log tool
-  tmp=$(fm_test_tmproot fm-shellcheck-shasum)
-  fakebin=$(fm_fakebin "$tmp")
-  destination="$tmp/bin"
-  hasher_log="$tmp/hasher.log"
-
-  for tool in bash dirname mktemp rm awk mkdir install cat chmod; do
-    ln -s "$(command -v "$tool")" "$fakebin/$tool"
-  done
-  fm_install_stub_uname "$fakebin"
-  fm_install_stub_curl "$fakebin"
-  fm_install_stub_hasher "$fakebin" shasum
-  fm_install_stub_tar_shellcheck "$fakebin"
-  fm_install_stub_sleep "$fakebin"
-
-  # Restricted PATH: shasum is present, sha256sum is not.
-  : > "$hasher_log"
-  out=$(CURL_URL_LOG="$tmp/curl-url.log" HASHER_LOG="$hasher_log" \
-    SHA256_STUB_HASH="$SHELLCHECK_SHA_LINUX_X86_64" \
-    FM_TEST_UNAME_S=Linux FM_TEST_UNAME_M=x86_64 \
-    PATH="$fakebin" "$INSTALLER" "$destination" 2>&1) \
-    || fail "installer did not fall back to shasum -a 256"$'\n'"$out"
-  assert_grep 'shasum -a 256' "$hasher_log" "installer did not invoke shasum -a 256"
-  [ -x "$destination/shellcheck" ] || fail "installer did not install ShellCheck via shasum"
-  pass "ShellCheck installer falls back to shasum -a 256 when sha256sum is absent"
-}
-
-test_installer_prefers_sha256sum_over_shasum() {
-  local tmp fakebin destination hasher_log
-  tmp=$(fm_test_tmproot fm-shellcheck-sha256sum-pref)
-  fakebin=$(fm_fakebin "$tmp")
-  destination="$tmp/bin"
-  hasher_log="$tmp/hasher.log"
-
-  fm_install_stub_uname "$fakebin"
-  fm_install_stub_curl "$fakebin"
-  fm_install_stub_hasher "$fakebin" sha256sum
-  fm_install_stub_hasher "$fakebin" shasum
-  fm_install_stub_tar_shellcheck "$fakebin"
-  fm_install_stub_sleep "$fakebin"
-
-  : > "$hasher_log"
-  PATH="$fakebin:$PATH" HASHER_LOG="$hasher_log" \
-    SHA256_STUB_HASH="$SHELLCHECK_SHA_LINUX_X86_64" \
-    FM_TEST_UNAME_S=Linux FM_TEST_UNAME_M=x86_64 \
-    "$INSTALLER" "$destination" >/dev/null \
-    || fail "installer failed when both hashers were present"
-  assert_grep 'sha256sum' "$hasher_log" "installer did not prefer sha256sum"
-  if grep -q 'shasum' "$hasher_log"; then
-    fail "installer invoked shasum even though sha256sum was present"$'\n'"$(cat "$hasher_log")"
-  fi
-  pass "ShellCheck installer prefers sha256sum when both hashers are present"
-}
-
-test_installer_rejects_unsupported_platform() {
-  local tmp fakebin destination out rc
-  tmp=$(fm_test_tmproot fm-shellcheck-unsupported)
-  fakebin=$(fm_fakebin "$tmp")
-  destination="$tmp/bin"
-
-  fm_install_stub_uname "$fakebin"
-  fm_install_stub_curl "$fakebin"
-
-  rc=0
-  out=$(FM_TEST_UNAME_S=FreeBSD FM_TEST_UNAME_M=amd64 \
-    PATH="$fakebin:$PATH" "$INSTALLER" "$destination" 2>&1) || rc=$?
-  [ "$rc" -ne 0 ] || fail "installer accepted an unsupported OS"$'\n'"$out"
-  assert_contains "$out" "unsupported platform" "installer did not name the unsupported platform"
-  assert_contains "$out" "FreeBSD-amd64" "installer did not report the detected OS/arch"
-
-  rc=0
-  out=$(FM_TEST_UNAME_S=Linux FM_TEST_UNAME_M=ppc64le \
-    PATH="$fakebin:$PATH" "$INSTALLER" "$destination" 2>&1) || rc=$?
-  [ "$rc" -ne 0 ] || fail "installer accepted an unsupported architecture"$'\n'"$out"
-  assert_contains "$out" "unsupported platform" "installer did not reject linux/ppc64le"
-  pass "ShellCheck installer rejects an unsupported OS or architecture"
-}
-
-test_missing_shellcheck_fails_closed() {
-  local tmp fakebin out rc tool
+test_unresolvable_shellcheck_fails_closed() {
+  local tmp fakebin out rc
   tmp=$(fm_test_tmproot fm-lint-noshellcheck)
   fakebin=$(fm_fakebin "$tmp")
-  for tool in bash dirname; do
-    ln -s "$(command -v "$tool")" "$fakebin/$tool"
-  done
+  printf '#!/usr/bin/env bash\nexit 7\n' > "$fakebin/curl"
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$fakebin/sleep"
+  chmod +x "$fakebin/curl" "$fakebin/sleep"
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$tmp/root.sh"
   rc=0
-  out=$(PATH="$fakebin" CI=true GITHUB_ACTIONS=true "$LINT" 2>&1) || rc=$?
-  [ "$rc" -eq 1 ] || fail "missing ShellCheck expected exit 1, got $rc"$'\n'"$out"
-  assert_contains "$out" "ShellCheck not found" \
-    "missing ShellCheck did not name the required linter"
-  assert_contains "$out" "$REQUIRED" \
-    "missing ShellCheck did not name the pinned version"
-  assert_contains "$out" "fm-install-shellcheck.sh" \
-    "missing ShellCheck did not name the pinned installer"
-  pass "missing ShellCheck fails closed"
-}
-
-test_strict_version_refuses_wrong_shellcheck() {
-  local tmp fakebin log out rc mode
-  tmp=$(fm_test_tmproot fm-lint-strict-ver)
-  fakebin=$(fm_fakebin "$tmp")
-  log="$tmp/roots"
-  fm_lint_stub_shellcheck "$fakebin" "$log"
-  printf '#!/usr/bin/env bash\ntrue\n' > "$tmp/root.sh"
-  for mode in strict ci; do
-    rc=0
-    case "$mode" in
-      strict)
-        out=$(PATH="$fakebin:$PATH" CI='' GITHUB_ACTIONS='' FM_TEST_SHELLCHECK_VERSION=0.9.9 \
-          "$LINT" --strict-version "$tmp/root.sh" 2>&1) || rc=$?
-        ;;
-      ci)
-        out=$(PATH="$fakebin:$PATH" CI=true GITHUB_ACTIONS=true FM_TEST_SHELLCHECK_VERSION=0.9.9 \
-          "$LINT" "$tmp/root.sh" 2>&1) || rc=$?
-        ;;
-    esac
-    expect_code 1 "$rc" "$mode must refuse a non-pinned ShellCheck: $out"
-    assert_contains "$out" "$REQUIRED" "$mode refusal did not name the pin"
-    assert_contains "$out" "0.9.9" "$mode refusal did not name the resolved version"
-    assert_contains "$out" "fm-install-shellcheck.sh" "$mode refusal did not name the installer"
-  done
-  [ ! -s "$log" ] || fail "a refused version still invoked ShellCheck: $(cat "$log")"
-  pass "fm-lint.sh refuses a non-pinned ShellCheck in strict and CI modes"
-}
-
-test_local_wrong_shellcheck_warns_and_proceeds() {
-  local tmp fakebin log out rc
-  tmp=$(fm_test_tmproot fm-lint-local-ver)
-  fakebin=$(fm_fakebin "$tmp")
-  log="$tmp/roots"
-  fm_lint_stub_shellcheck "$fakebin" "$log"
-  printf '#!/usr/bin/env bash\ntrue\n' > "$tmp/root.sh"
-  rc=0
-  out=$(PATH="$fakebin:$PATH" CI='' GITHUB_ACTIONS='' FM_TEST_SHELLCHECK_VERSION=0.13.0 \
+  out=$(PATH="$fakebin:$PATH" FM_TOOLS_DIR="$tmp/empty-cache" CI='' GITHUB_ACTIONS='' \
     "$LINT" "$tmp/root.sh" 2>&1) || rc=$?
-  expect_code 0 "$rc" "a newer local ShellCheck must not be a wall: $out"
-  assert_contains "$out" "WARNING" "local mismatch did not warn"
-  assert_contains "$out" "0.13.0" "local warning did not name the resolved version"
-  assert_contains "$out" "$REQUIRED" "local warning did not name the CI pin"
-  assert_contains "$out" "fm-install-shellcheck.sh" "local warning did not name the installer"
-  assert_contains "$(cat "$log")" "root.sh" "local mismatch did not proceed to lint"
-  pass "fm-lint.sh warns and proceeds under a newer local ShellCheck"
+  [ "$rc" -eq 1 ] || fail "unresolvable ShellCheck expected exit 1, got $rc"$'\n'"$out"
+  assert_contains "$out" "could not download shellcheck $REQUIRED" \
+    "unresolvable ShellCheck did not name the pinned tool and version"
+  assert_contains "$out" "bin/fm-tool.sh path shellcheck" \
+    "unresolvable ShellCheck did not name the install command"
+  rc=0
+  out=$(PATH="$fakebin:$PATH" FM_TOOLS_DIR="$tmp/list-cache" CI=true GITHUB_ACTIONS='' \
+    "$LINT" --list-files 2>&1) || rc=$?
+  [ "$rc" -eq 0 ] || fail "--list-files needed a linter (exit $rc)"$'\n'"$out"
+  assert_contains "$out" "bin/fm-lint.sh" "--list-files did not list the canonical file set"
+  [ ! -e "$tmp/list-cache" ] || fail "--list-files resolved a linter"
+  pass "an unresolvable ShellCheck fails closed, and --list-files needs no linter"
 }
 
-test_check_version_reports_current_behind_and_unknown() {
-  local tmp fakebin sc al out rc actionlint_pin
-  actionlint_pin=$("$ROOT/bin/fm-lint-workflows.sh" --required-version)
-  [ -n "$actionlint_pin" ] || fail "fm-lint-workflows.sh --required-version printed nothing"
-  tmp=$(fm_test_tmproot fm-lint-currency)
-  fakebin=$(fm_fakebin "$tmp")
-  sc="$tmp/shellcheck.json"
-  al="$tmp/actionlint.json"
-  cat > "$fakebin/curl" <<'SH'
+# fm_lint_pin_fixture <dir>: a minimal checkout with the registry, so the
+# repo-wide pin checks run against planted lines only.
+fm_lint_pin_fixture() {
+  local dir=$1
+  fm_lint_small_repo "$dir"
+  mkdir -p "$dir/.github/workflows" "$dir/docs"
+  git -C "$dir" init -q
+  git -C "$dir" add -A
+}
+
+test_rejects_pin_literals_and_retired_owners() {
+  local tmp repo out rc line retired
+  tmp=$(fm_test_tmproot fm-lint-pin-literals)
+  fm_lint_stub_shellcheck "$(fm_fakebin "$tmp")" "$tmp/log"
+  repo="$tmp/repo"
+  fm_lint_pin_fixture "$repo"
+  rc=0
+  out=$(CI='' GITHUB_ACTIONS='' FM_LINT_JOBS=1 "$repo/bin/fm-lint.sh" 2>&1) || rc=$?
+  [ "$rc" -eq 0 ] || fail "the clean pin fixture failed lint (exit $rc)"$'\n'"$out"
+  for line in "REQUIRED_SHELLCHECK=$REQUIRED" 'SHELLCHECK_VERSION=0.11.0' \
+    "# pins actionlint $("$ROOT/bin/fm-tool.sh" version actionlint)" '# Use ShellCheck 0.12.0.' \
+    'FM_HERDR_CI_VERSION="0.7.3"' "TREEHOUSE_PIN='1.9.0'" \
+    '# needs treehouse v3.1.7-fm or later' '# Herdr pin 0.7.4' \
+    'FM_TASKS_AXI_MIN=0.2.6' 'tasks-axi@0.2.6' \
+    '@earendil-works/pi-coding-agent@1.8.0' 'tsc 7.0.2' 'TSC_VERSION=7.0.2' '@types/node@22.19.19'; do
+    printf '#!/usr/bin/env bash\n%s\n' "$line" > "$repo/bin/planted.sh"
+    git -C "$repo" add -A
+    rc=0
+    out=$(CI='' GITHUB_ACTIONS='' FM_LINT_JOBS=1 "$repo/bin/fm-lint.sh" 2>&1) || rc=$?
+    [ "$rc" -ne 0 ] || fail "lint passed a pinned version written in bin/: $line"
+    assert_contains "$out" "bin/planted.sh" "the pin-literal finding did not name the file for: $line"
+  done
+  # Cross-tool comments attributing versions to another tool (and unrelated tokens
+  # like api) must pass even when a pinned tool name appears earlier on the line.
+  cat > "$repo/bin/planted.sh" <<'SH'
 #!/usr/bin/env bash
-url=${!#}
-[ -z "${CURL_FAIL:-}" ] || exit 22
-case "$url" in
-  */koalaman/shellcheck/*) cat "${SC_JSON:?}" ;;
-  */rhysd/actionlint/*) cat "${AL_JSON:?}" ;;
-  *) exit 22 ;;
-esac
+# ELLIPSIS, not Pi's three ASCII dots (verified byte-level on omp 18.1.2,
+# and -e shape as Pi, verified on omp 18.1.11. The differences are all at
+# Herdr on omp 18.1.11
+# api 1.2.3
 SH
-  chmod +x "$fakebin/curl"
-  # The check must not need, or call, a local linter.
-  cat > "$fakebin/shellcheck" <<'SH'
+  git -C "$repo" add -A
+  rc=0
+  out=$(CI='' GITHUB_ACTIONS='' FM_LINT_JOBS=1 "$repo/bin/fm-lint.sh" 2>&1) || rc=$?
+  [ "$rc" -eq 0 ] || fail "lint rejected legitimate cross-tool or api comments (exit $rc)"$'\n'"$out"
+  rm "$repo/bin/planted.sh"
+  # Allowed non-pin lines: 4-part numbers, mixed-tool attributions in both orders,
+  # filename-only matches (tool name in filename, version only in content), and
+  # GitHub Actions SHA-pinned uses: lines.
+  cat > "$repo/bin/herdr-helper.sh" <<'SH'
 #!/usr/bin/env bash
-exit 99
+FOO=1.2.3
+# Herdr 1.2.3.4 build identifier
+# Herdr on claude 2.1.236
+# claude 2.1.236 on herdr
+exit 0
 SH
-  chmod +x "$fakebin/shellcheck"
-  printf '{"tag_name":"v%s"}\n' "$REQUIRED" > "$sc"
-  printf '{"tag_name":"v%s"}\n' "$actionlint_pin" > "$al"
+  printf 'steps:\n  - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # herdr 0.7.4\n' \
+    > "$repo/.github/workflows/sha-uses.yml"
+  git -C "$repo" add -A
   rc=0
-  out=$(PATH="$fakebin:$PATH" SC_JSON="$sc" AL_JSON="$al" "$LINT" --check-version 2>&1) || rc=$?
-  expect_code 0 "$rc" "current pins must pass the currency check: $out"
-  assert_contains "$out" "shellcheck: pinned $REQUIRED, latest $REQUIRED (current)" \
-    "current ShellCheck pin was not reported"
-  assert_contains "$out" "actionlint: pinned $actionlint_pin, latest $actionlint_pin (current)" \
-    "current actionlint pin was not reported"
-
-  printf '%s\n' '{"tag_name":"v99.0.0"}' > "$sc"
+  out=$(CI='' GITHUB_ACTIONS='' FM_LINT_JOBS=1 "$repo/bin/fm-lint.sh" 2>&1) || rc=$?
+  [ "$rc" -eq 0 ] || fail "lint rejected a 4-part number, mixed-tool line, filename-only match, or SHA uses line (exit $rc)"$'\n'"$out"
+  rm "$repo/bin/herdr-helper.sh" "$repo/.github/workflows/sha-uses.yml"
+  printf 'run: ShellCheck 0.11.0 here\n' > "$repo/.github/workflows/planted.yml"
+  git -C "$repo" add -A
   rc=0
-  out=$(PATH="$fakebin:$PATH" SC_JSON="$sc" AL_JSON="$al" "$LINT" --check-version 2>&1) || rc=$?
-  expect_code 1 "$rc" "a behind ShellCheck pin must fail the currency check: $out"
-  assert_contains "$out" "BEHIND" "behind ShellCheck was not marked BEHIND"
-  assert_contains "$out" "REQUIRED_SHELLCHECK" "behind ShellCheck did not name the pin to bump"
-  assert_contains "$out" "fm-install-shellcheck.sh" "behind ShellCheck did not name the installer"
-
-  printf '{"tag_name":"v%s"}\n' "$REQUIRED" > "$sc"
-  printf '%s\n' '{"tag_name":"v99.0.0"}' > "$al"
+  out=$(CI='' GITHUB_ACTIONS='' FM_LINT_JOBS=1 "$repo/bin/fm-lint.sh" 2>&1) || rc=$?
+  [ "$rc" -ne 0 ] || fail "lint passed a stale ShellCheck version in a workflow"
+  assert_contains "$out" ".github/workflows/planted.yml" "the workflow pin-literal finding did not name the file"
+  rm "$repo/.github/workflows/planted.yml"
+  # Only the registry itself is exempt, not another file that shares its name.
+  printf 'ShellCheck 0.11.0\n' > "$repo/.github/fm-tools.tsv"
+  git -C "$repo" add -A
   rc=0
-  out=$(PATH="$fakebin:$PATH" SC_JSON="$sc" AL_JSON="$al" "$LINT" --check-version 2>&1) || rc=$?
-  expect_code 1 "$rc" "a behind actionlint pin must fail the currency check: $out"
-  assert_contains "$out" "REQUIRED_ACTIONLINT" "behind actionlint did not name the pin to bump"
-  assert_contains "$out" "fm-install-actionlint.sh" "behind actionlint did not name the installer"
-
+  out=$(CI='' GITHUB_ACTIONS='' FM_LINT_JOBS=1 "$repo/bin/fm-lint.sh" 2>&1) || rc=$?
+  [ "$rc" -ne 0 ] || fail "lint exempted a pinned version in a file merely named fm-tools.tsv"
+  assert_contains "$out" ".github/fm-tools.tsv" "the registry-namesake finding did not name the file"
+  rm "$repo/.github/fm-tools.tsv"
+  retired=$(fm_tool_retired | head -n 1)
+  [ -n "$retired" ] || fail "the registry lists no retired owner to plant"
+  # Historical logs under docs/verification/ may mention retired installers,
+  # while active docs/ and bin/ must fail.
+  mkdir -p "$repo/docs/verification"
+  printf 'Historical log: ran %s on 2026-08-01.\n' "$retired" > "$repo/docs/verification/history.md"
+  git -C "$repo" add -A
   rc=0
-  out=$(PATH="$fakebin:$PATH" CURL_FAIL=1 SC_JSON="$sc" AL_JSON="$al" "$LINT" --check-version 2>&1) || rc=$?
-  expect_code 2 "$rc" "an unreachable release API must be unknown, not behind: $out"
-  assert_contains "$out" "UNKNOWN" "a failed fetch was not marked UNKNOWN"
-  assert_not_contains "$out" "BEHIND" "a failed fetch claimed a behind pin"
-  pass "fm-lint.sh --check-version distinguishes current, behind and unknown without a local linter"
+  out=$(CI='' GITHUB_ACTIONS='' FM_LINT_JOBS=1 "$repo/bin/fm-lint.sh" 2>&1) || rc=$?
+  [ "$rc" -eq 0 ] || fail "lint rejected a retired installer mention inside docs/verification/ (exit $rc)"$'\n'"$out"
+  printf 'Install with %s first.\n' "$retired" > "$repo/docs/planted.md"
+  git -C "$repo" add -A
+  rc=0
+  out=$(CI='' GITHUB_ACTIONS='' FM_LINT_JOBS=1 "$repo/bin/fm-lint.sh" 2>&1) || rc=$?
+  [ "$rc" -ne 0 ] || fail "lint passed a reference to a retired installer in active docs/"
+  assert_contains "$out" "$retired was retired" \
+    "the retired-owner finding did not name the retired path"
+  rm "$repo/docs/planted.md" "$repo/docs/verification/history.md"
+  # A sibling-relative spelling names no repository path, only the file.
+  # shellcheck disable=SC2016 # The planted line is literal script text.
+  printf '#!/usr/bin/env bash\n"$SELF_DIR/%s"\n' "${retired##*/}" > "$repo/bin/planted.sh"
+  git -C "$repo" add -A
+  rc=0
+  out=$(CI='' GITHUB_ACTIONS='' FM_LINT_JOBS=1 "$repo/bin/fm-lint.sh" 2>&1) || rc=$?
+  [ "$rc" -ne 0 ] || fail "lint passed a sibling-relative call of a retired installer"
+  assert_contains "$out" "bin/planted.sh" "the sibling-relative finding did not name the file"
+  rm "$repo/bin/planted.sh"
+  # A retired path that survives as a tracked file fails even with zero content references.
+  mkdir -p "$(dirname "$repo/$retired")"
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$repo/$retired"
+  git -C "$repo" add -A
+  rc=0
+  out=$(CI='' GITHUB_ACTIONS='' FM_LINT_JOBS=1 "$repo/bin/fm-lint.sh" 2>&1) || rc=$?
+  [ "$rc" -ne 0 ] || fail "lint passed a tracked retired file with no content references: $retired"
+  assert_contains "$out" "$retired was retired" "the surviving retired file finding did not name the path"
+  git -C "$repo" rm -q -f "$retired"
+  printf 'SHELLCHECK_FIXTURE=0.11.0\n' > "$repo/tests/planted.sh"
+  printf 'ShellCheck 0.11.0 ran on 2026-10-01.\n' > "$repo/docs/planted.md"
+  git -C "$repo" add -A
+  rc=0
+  out=$(CI='' GITHUB_ACTIONS='' FM_LINT_JOBS=1 "$repo/bin/fm-lint.sh" 2>&1) || rc=$?
+  [ "$rc" -eq 0 ] || fail "lint rejected a test fixture or dated record (exit $rc)"$'\n'"$out"
+  pass "lint rejects pinned versions in bin/ and workflows and retired installer references in any spelling, not fixtures or records"
 }
 
 test_catches_a_real_lint_defect() {
@@ -403,6 +249,7 @@ test_rejects_direct_beads_cli_invocations() {
   mkdir -p "$tmp/repo/bin/backends" "$tmp/repo/tests"
   lint_copy="$tmp/repo/bin/fm-lint.sh"
   cp "$LINT" "$lint_copy"
+  fm_lint_copy_resolver "$tmp/repo/bin"
   cp "$ROOT/bin/fm-lint-cache.pl" "$tmp/repo/bin/"
   cat > "$tmp/repo/bin/fm-lint-workflows.sh" <<'SH'
 #!/usr/bin/env bash
@@ -456,6 +303,7 @@ test_rejects_direct_beads_cli_in_explicit_core_path() {
   lint_copy="$tmp/repo/bin/fm-lint.sh"
   target="$tmp/repo/bin/direct-beads.sh"
   cp "$LINT" "$lint_copy"
+  fm_lint_copy_resolver "$tmp/repo/bin"
   cp "$ROOT/bin/fm-lint-cache.pl" "$tmp/repo/bin/"
   printf '#!/usr/bin/env bash\nbd close fm-example\n' > "$target"
   chmod +x "$lint_copy"
@@ -483,6 +331,7 @@ test_rejects_supervision_grace_copies() {
   mkdir -p "$tmp/repo/bin/backends" "$tmp/repo/tests"
   lint_copy="$tmp/repo/bin/fm-lint.sh"
   cp "$LINT" "$lint_copy"
+  fm_lint_copy_resolver "$tmp/repo/bin"
   cp "$ROOT/bin/fm-lint-cache.pl" "$tmp/repo/bin/"
   printf '#!/usr/bin/env bash\nexit 0\n' > "$tmp/repo/bin/fm-lint-workflows.sh"
   printf '#!/usr/bin/env bash\nexit 0\n' > "$tmp/repo/tests/noop.test.sh"
@@ -593,17 +442,8 @@ SH
 fm_lint_test_cases=(
 test_ci_rejects_explicit_fast_mode
 test_fast_mode_catches_a_real_lint_defect
-test_pins_an_explicit_version
-test_installer_retries_transient_download_failure
-test_installer_selects_platform_archive_url_and_checksum
-test_installer_rejects_wrong_checksum
-test_installer_falls_back_to_shasum
-test_installer_prefers_sha256sum_over_shasum
-test_installer_rejects_unsupported_platform
-test_missing_shellcheck_fails_closed
-test_strict_version_refuses_wrong_shellcheck
-test_local_wrong_shellcheck_warns_and_proceeds
-test_check_version_reports_current_behind_and_unknown
+test_unresolvable_shellcheck_fails_closed
+test_rejects_pin_literals_and_retired_owners
 test_catches_a_real_lint_defect
 test_rejects_direct_beads_cli_invocations
 test_rejects_direct_beads_cli_in_explicit_core_path

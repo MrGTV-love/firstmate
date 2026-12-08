@@ -5,6 +5,7 @@
 # lifecycle and safety suites. This file owns focused delegated-handoff
 # regressions: the multi-line body contract and registry home parsing edge cases.
 set -u
+unset FM_TASKS_AXI_BIN
 
 # shellcheck source=tests/secondmate-helpers.sh disable=SC1091
 . "$(dirname "${BASH_SOURCE[0]}")/secondmate-helpers.sh"

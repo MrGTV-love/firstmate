@@ -16,6 +16,7 @@ export FM_TEST_STUB_SUMMARY_REFRESH=1
 brief_with_base() { # <id> <base> [<intent>]
   fm_test_spawn_brief "$HOME_DIR" "$1" ${3:+"$3"}
   printf '\n# Setup\nYou are in a disposable git worktree of project, at a detached HEAD on a clean copy of its base branch.\nBase branch: %s\n' "$2" >> "$HOME_DIR/data/$1/brief.md"
+  fm_test_contract_brief "$HOME_DIR/data/$1/brief.md"
 }
 
 # --- a copy skipped only for this task's own target is released when the spawn ends --------------------------
@@ -253,7 +254,8 @@ test_an_interrupted_spawn_releases_the_copies_it_skipped_for_its_own_target() {
   # Real time: the spawn polls for a third copy that never comes. Its own process group is interrupted once both copies are
   # leased, as a terminal's interrupt would reach it; the end of the spawn then runs the release.
   set -m
-  (run_spawn "$id" --mode direct-PR --yolo off --base-branch feature/hub > "$CASE_DIR/spawn.out" 2>&1 </dev/null) &
+  # shellcheck disable=SC2016 # The hook is evaluated by the fake get, which expands $n there.
+  (FM_TEST_AT_GET='[ "$n" != 3 ] || sleep 60' run_spawn "$id" --mode direct-PR --yolo off --base-branch feature/hub > "$CASE_DIR/spawn.out" 2>&1 </dev/null) &
   pid=$!
   set +m
   n=0
