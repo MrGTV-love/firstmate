@@ -2697,12 +2697,13 @@ test_auto_review_new_head_voids_the_pass_and_held_prs_are_never_merged() {
   grep -q "pr-review:task-x1:.*protected" "$case_dir/state/.wake-queue" || fail "protected-task: silence about a held protected PR"
   assert_grep 'held: protected class destructive' "$(auto_event_file "$case_dir")" "protected-task: the class is not named"
   auto_dump "$case_dir" "G4 protected class from the task meta"
-  # security-sensitive is not a protected class: a task meta naming only it merges like any routine PASS.
+  # security-sensitive is a protected class: a task meta naming it holds the merge and wakes Main.
   case_dir=$(auto_case security-task)
   printf 'protected=security-sensitive\n' >> "$case_dir/state/task-x1.meta"
   auto_step "$case_dir"; auto_wait "$case_dir"; auto_step "$case_dir"
-  expect_code 1 "$(auto_merges "$case_dir")" "security-task: security-sensitive alone must not hold the merge"
-  expect_code 0 "$(auto_count ':protected' "$case_dir/state/.wake-queue")" "security-task: Main must not be woken for a security-sensitive label"
+  expect_code 0 "$(auto_merges "$case_dir")" "security-task: security-sensitive must hold the merge"
+  grep -q "pr-review:task-x1:.*protected" "$case_dir/state/.wake-queue" || fail "security-task: silence about a held security-sensitive PR"
+  assert_grep 'held: protected class security-sensitive' "$(auto_event_file "$case_dir")" "security-task: the class is not named"
   # The report's protected-class answer: yes holds and names its reason.
   case_dir=$(auto_case protected-yes)
   auto_mode "$case_dir" "$AUTO_SONNET" protected-yes
@@ -2736,7 +2737,7 @@ test_auto_review_new_head_voids_the_pass_and_held_prs_are_never_merged() {
   expect_code "$AUTO_SONNET,$AUTO_SONNET,$AUTO_DEEPSEEK" "$(auto_runner_models "$case_dir")" "missing-twice: the next model must be asked after the second miss"
   expect_code 1 "$(auto_merges "$case_dir")" "missing-twice: the next model's answered PASS merges"
   expect_code 0 "$(auto_count ':protected' "$case_dir/state/.wake-queue")" "missing-twice: Main must not be woken"
-  pass "a new head voids the old PASS, a refused merge is retried on every pass, a protected class is held and named, security-sensitive is not a class, and a missing or malformed answer is asked again instead of held"
+  pass "a new head voids the old PASS, a refused merge is retried on every pass, a protected class (including security-sensitive) is held and named, and a missing or malformed answer is asked again instead of held"
 }
 
 test_auto_review_survives_slow_hung_and_killed_readers() {

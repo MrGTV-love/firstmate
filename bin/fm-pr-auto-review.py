@@ -100,8 +100,8 @@ mandatory id due now must be Passed, a mandatory id the contract marks `Stage: a
 Planned, and a supporting id may carry any grade; otherwise the PASS is unusable and the model is burned. A
 recorded PASS names its Planned ids in its event and its sidecar attempt, as evidence still owed. That checks
 the report's form against the contract, never its substance. The runner asks the reader for one line exactly
-`Protected class: yes - <why>` or `Protected class: no - <why>`, the protected classes being destructive and
-irreversible changes. A PASS whose line is missing or malformed is not recorded: the same reader is asked
+`Protected class: yes - <why>` or `Protected class: no - <why>`, the protected classes being destructive,
+irreversible, and security-sensitive changes. A PASS whose line is missing or malformed is not recorded: the same reader is asked
 once more for the line, with a note at the top of contract.md, and a second such read is unusable, so the
 next model is asked. Yes holds the merge for Main, and only no lets a covering PASS merge; a `protected=<class>`
 field in the task's meta naming a protected class also holds it.
@@ -159,7 +159,7 @@ RULE_PREFIX = "Isolated independent quality review"
 PR_URL = re.compile(r"https://github\.com/([A-Za-z0-9-]+)/([A-Za-z0-9._-]+)/pull/([1-9][0-9]*)")
 SHA = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 GREEN_STATES = ("CLEAN", "HAS_HOOKS")
-CLASSES = ("destructive", "irreversible")
+CLASSES = ("destructive", "irreversible", "security-sensitive")
 FACTS = (("loosens_deny_allow_list", r"loosens\s+a\s+deny\s+or\s+allow[\s-]*list"),
          ("widens_guard", r"widens\s+what\s+a\s+guard\s+permits"),
          ("customer_data_billing_spend", r"touches\s+customer\s+data,?\s+billing\s+or\s+spend"))
@@ -1327,7 +1327,7 @@ def request_read(home, task, url, sha, base, side, meta, view, plan, model_id, c
             "",
             f"The previous read of this head returned a PASS whose report could not be used because {reask}.",
             "The report must carry exactly one line `Protected class: yes - <why>` or `Protected class: no - <why>`.",
-            "The protected classes are destructive and irreversible changes.",
+            "The protected classes are destructive, irreversible, and security-sensitive changes.",
         ]) + "\n\n" + contract
     (review_dir / "pr.diff").write_text(diff.stdout, encoding="utf-8")
     (review_dir / "contract.md").write_text(contract, encoding="utf-8")

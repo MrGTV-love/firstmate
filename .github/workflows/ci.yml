@@ -136,7 +136,17 @@ jobs:
                 } | awk 'NF && !seen[$0]++' >"$selection.tmp"
                 mv "$selection.tmp" "$selection"
               elif [ "$selected_count" -ge "$total_count" ]; then
-                bin/fm-test-run.sh --list --lane portable-parallel-1 >"$selection"
+                mapped_only=$(mktemp)
+                bin/fm-test-run.sh --changed --changed-mapped-only --base HEAD^1 --list >"$mapped_only" 2>/dev/null || true
+                mapped_count=$(wc -l < "$mapped_only" | tr -d ' ')
+                {
+                  if [ "$mapped_count" -lt "$total_count" ]; then
+                    cat "$mapped_only"
+                  fi
+                  bin/fm-test-run.sh --list --lane portable-parallel-1
+                } | awk 'NF && !seen[$0]++' >"$selection.tmp"
+                rm -f "$mapped_only"
+                mv "$selection.tmp" "$selection"
               elif [ "$is_core_infra" = true ]; then
                 {
                   cat "$selection"

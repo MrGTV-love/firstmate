@@ -73,5 +73,5 @@ Every independent review reports four standing-merge rubric fields as explicit `
   The guard-widening outcome in [Review outcomes](#review-outcomes) above owns when `widens_guard: yes` blocks.
 - `customer_data_billing_spend`: whether the change touches customer data handling, billing, or monetary spend controls (`yes` or `no`).
   `customer_data_billing_spend` is recorded as a factual disclosure without blocking routine merge when the change is within the stated intent.
-- `protected_class`: whether the change falls into any protected class covering `destructive` or `irreversible` changes (`yes` or `no`).
+- `protected_class`: whether the change falls into any protected class covering `destructive`, `irreversible`, or `security-sensitive` changes (`yes` or `no`).
   `protected_class: yes` holds the merge for explicit owner approval before landing even when the technical review passes.
