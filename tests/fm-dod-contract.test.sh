@@ -276,7 +276,9 @@ test_export_gate_refuses_incomplete_or_missing_checker() {
   awk '!/^  - Edge\/negative:/' "$dir/valid.md" > "$dir/no-edge.md"
   out=$(fm_contract_problems "$dir/no-edge.md") || fail "contract missing Edge/negative passed export gate"
   assert_contains "$out" "check_contract.py --stage export failed" "export gate failure did not name check_contract.py"
-  out=$(FM_CONTRACT_CHECKER="$dir/missing-checker.py" fm_contract_problems "$dir/valid.md") || fail "missing check_contract.py did not fail closed"
+  mkdir -p "$dir/no-checker/bin"
+  cp "$ROOT/bin/fm-dod-lib.sh" "$dir/no-checker/bin/fm-dod-lib.sh"
+  out=$(bash -c '. "$1"; . "$2"; fm_contract_problems "$3"' _ "$ROOT/bin/fm-brief-lib.sh" "$dir/no-checker/bin/fm-dod-lib.sh" "$dir/valid.md") || fail "missing check_contract.py did not fail closed"
   assert_contains "$out" "check_contract.py is missing" "missing checker failure did not name check_contract.py"
   # Project-relative input referents resolve against the supplied repo-root even when invoked outside it.
   mkdir -p "$dir/other-repo/fixtures" "$dir/outside"

@@ -491,7 +491,7 @@ fm_contract_problems() {  # <contract> [repo-root]
     return 0
   fi
   dod_root=$(CDPATH='' cd -- "$(dirname "${BASH_SOURCE[0]}")/.." 2>/dev/null && pwd -P) || dod_root=
-  checker=${FM_CONTRACT_CHECKER:-${dod_root:+$dod_root/skills/define-done-and-grading/scripts/check_contract.py}}
+  checker=${dod_root:+$dod_root/skills/define-done-and-grading/scripts/check_contract.py}
   if [ -z "$checker" ] || [ ! -f "$checker" ] || [ ! -r "$checker" ]; then
     printf 'contract %s: check_contract.py is missing or unreadable (%s)\n' "$contract" "${checker:-unset}"
     return 0
