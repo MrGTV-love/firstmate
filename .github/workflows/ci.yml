@@ -422,8 +422,9 @@ jobs:
           printf '%s\n' "$status"
           version=$(printf '%s' "$status" | jq -r '.client.version // empty')
           protocol=$(printf '%s' "$status" | jq -r '.client.protocol // empty')
-          [ "$version" = "0.7.4" ] || {
-            echo "::error::expected exact Herdr pin 0.7.4, got ${version:-<empty>}"
+          expected=$(bin/fm-tool.sh version herdr)
+          [ "$version" = "$expected" ] || {
+            echo "::error::expected exact Herdr pin $expected, got ${version:-<empty>}"
             exit 1
           }
           case "$protocol" in

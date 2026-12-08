@@ -501,17 +501,19 @@ fm_contract_problems() {  # <contract>
 # problems, 1 when no item and no problem were found, and 2 when any item or
 # parse reported a problem (printing problems to stderr).
 fm_dod_item_ids() {  # <text> <inline|file>
-  local out line found=1 problem=0
-  out=$(printf '%s\n' "$1" | awk '
+  local out line found=1 problem=0 rc=0
+  out=$(printf '%s\n' "$1" | awk -v idre=1 '
     function flush_tiered(   t, m) {
       if (t_id == "") return
       t = t_tier
       if (t == "") {
         printf "ERR\tcanonical item %s needs exactly one mandatory or supporting tier\n", t_id
+        n_errs++
         t_id = ""; t_tier = ""; t_stage = "now"; t_stage_seen = 0
         return
       }
       printf "ITEM\t%s\t%s\t%s\n", t, t_stage, t_id
+      n_items++
       t_id = ""; t_tier = ""; t_stage = "now"; t_stage_seen = 0
     }
     function flush_legacy(   st, n, rest) {
@@ -527,15 +529,19 @@ fm_dod_item_ids() {  # <text> <inline|file>
             st = "after-merge"
           } else {
             printf "ERR\tlegacy item %s has invalid Stage value\n", l_id
+            n_errs++
           }
         } else {
           printf "ERR\tlegacy item %s has invalid Stage value\n", l_id
+          n_errs++
         }
       }
       if (l_body !~ /Source:/ || l_body !~ /Expected:/ || l_body !~ /Verify:/ || l_body !~ /Edge\/negative:/ || l_body !~ /Evidence place:/ || l_body !~ /Authority:/) {
         printf "ERR\tlegacy item %s is missing a required field\n", l_id
+        n_errs++
       }
       printf "ITEM\tmandatory\t%s\t%s\n", st, l_id
+      n_items++
       l_id = ""; l_body = ""
     }
     function flush_all() { flush_tiered(); flush_legacy() }
@@ -592,10 +598,12 @@ fm_dod_item_ids() {  # <text> <inline|file>
           sub(/[ \t]+$/, "", sv)
           if (t_stage_seen++) {
             printf "ERR\tcanonical item %s repeats Stage\n", t_id
+            n_errs++
           } else if (sv == "after-merge") {
             t_stage = "after-merge"
           } else {
             printf "ERR\tcanonical item %s has invalid Stage: %s\n", t_id, sv
+            n_errs++
           }
           next
         }
@@ -608,13 +616,18 @@ fm_dod_item_ids() {  # <text> <inline|file>
         if (raw ~ /^[ \t]+/ || raw ~ /^[ \t]*$/) next
         flush_tiered()
       }
-      # Legacy annotated header: ID *(...)* Source: ...
-      if (raw ~ /^[ \t]*(-[ \t]+)?[A-Za-z][A-Za-z0-9_-]*[ \t]+\*\([^)]+\)\*[ \t]+Source:/) {
+      # Legacy annotated header: ID <annotation> Source: ...
+      if (raw ~ /^[ \t]*(-[ \t]+)?[A-Za-z][A-Za-z0-9_-]*[ \t]+(\*\([^)]+\)\*|[A-Za-z0-9_-]+)[ \t]+Source:/) {
         flush_all()
-        id = raw
-        sub(/^[ \t]*(-[ \t]+)?/, "", id)
+        tmp = raw
+        sub(/^[ \t]*(-[ \t]+)?/, "", tmp)
+        id = tmp
         sub(/[ \t].*$/, "", id)
-        printf "ERR\tlegacy item %s carries an annotation before Source:\n", id
+        ann = tmp
+        sub(/^[A-Za-z][A-Za-z0-9_-]*[ \t]+/, "", ann)
+        sub(/[ \t]+Source:.*$/, "", ann)
+        printf "ERR\tmandatory item %s has %s between its id and Source:, so it cannot be read\n", id, ann
+        n_errs++
         next
       }
       # Legacy item: [ - ] ID Source: ...
@@ -633,11 +646,19 @@ fm_dod_item_ids() {  # <text> <inline|file>
         next
       }
     }
-    END { flush_all() }
-  ') || {
-    printf 'unable to parse Definition Of Done items\n' >&2
+    END {
+      flush_all()
+      if (!n_items && !n_errs) printf "ERR\tno criterion in the shape - **<ID>** <outcome> *(mandatory)*\n"
+      print "fm-dod-parse: complete"
+    }
+  ') || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    if [ "$rc" -eq 1 ] && [ "$out" = "fm-dod-parse: complete" ]; then
+      return 1
+    fi
+    printf 'legacy criteria parser did not finish\n' >&2
     return 2
-  }
+  fi
   while IFS=$'\t' read -r kind a b c; do
     case "$kind" in
       ITEM)

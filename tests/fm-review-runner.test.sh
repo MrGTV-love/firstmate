@@ -412,8 +412,7 @@ test_a_deferred_item_the_contract_does_not_mark_holds_for_main() {
 }
 
 test_a_contract_without_dod_ids_is_held_before_any_reader() {
-  local case_dir n shape
-  shape=$(bash -c '. "$1/bin/fm-dod-lib.sh" && fm_dod_item_shape template' _ "$ROOT")
+  local case_dir n
   case_dir=$(auto_case rr-no-ids)
   auto_write_brief "$case_dir" "$(printf '### Mandatory items\nG1 fixture item, with no item fields.')"
   auto_step "$case_dir"; auto_step "$case_dir"
@@ -421,7 +420,7 @@ test_a_contract_without_dod_ids_is_held_before_any_reader() {
   n=$(find "$case_dir/state/.pr-auto-review/task-x1.d" -maxdepth 1 -name '*.run' 2>/dev/null | wc -l | tr -d ' ')
   expect_code 0 "$n" "no-ids: no request may be written, so no model is burned"
   # The parse reports why it found no item, and the hold carries that report after the no-id reason.
-  expect_code "held: review pack not built: contract has no DoD item ids: no mandatory item in the shape $shape" \
+  expect_code "held: review pack not built: contract has no DoD item ids: no criterion in the shape - **<ID>** <outcome> *(mandatory)*" \
     "$(auto_state "$case_dir")" "no-ids: the head must be held, naming the parse's report"
   expect_code 1 "$(auto_count 'pr-review:task-x1' "$case_dir/state/.wake-queue")" "no-ids: Main must be woken once"
   auto_write_brief "$case_dir" "$(printf '### Mandatory items\n'; auto_dod_item G1 'G1 fixture item.')"
@@ -580,12 +579,10 @@ SH
 }
 
 rr_failing_parse() {  # <case_dir> <legacy|canonical>: that criteria parse of a text holding LIVE fails before it finishes
-  local pattern
-  case $2 in legacy) pattern='*" idre="*' ;; canonical) pattern='*" action=check "*' ;; esac
   cat > "$1/fakebin/awk" <<SH
 #!/usr/bin/env bash
 case " \$* " in
-  $pattern)
+  *" idre="*)
     text=\$(cat)
     case \$text in *LIVE*) exit 1 ;; esac
     printf '%s\\n' "\$text" | "$(command -v awk)" "\$@"
@@ -606,7 +603,7 @@ test_a_sole_unreadable_source_holds_naming_its_cause() {
       canonical) rr_tiered_brief "$case_dir" ;;
     esac
     rr_failing_parse "$case_dir" "$shape"
-    rr_held_naming "$case_dir" "sole-parse-fails-$shape" "contract has no DoD item ids: $shape criteria parser did not finish"
+    rr_held_naming "$case_dir" "sole-parse-fails-$shape" "contract has no DoD item ids: legacy criteria parser did not finish"
     rm "$case_dir/fakebin/awk"
     rr_rounds "$case_dir" 1
     expect_code 1 "$(auto_calls "$case_dir")" "sole-parse-fails-$shape: the same head must be read once the parser is restored"
@@ -654,13 +651,13 @@ test_a_mandatory_items_read_cut_short_holds() {
   cat > "$case_dir/fakebin/awk" <<SH
 #!/usr/bin/env bash
 case " \$* " in
-  *"heading=### Mandatory items "*"mode=body"*) "$(command -v awk)" "\$@" | "$(command -v awk)" '{ print } /^G1 / { exit }'; exit 1 ;;
+  *" idre="*) "$(command -v awk)" "\$@" | "$(command -v awk)" '{ print } /\tG1$/ { exit }'; exit 1 ;;
 esac
 exec "$(command -v awk)" "\$@"
 SH
   chmod +x "$case_dir/fakebin/awk"
   # A read that did not finish yields no id at all, so the no-id hold names it.
-  rr_held_naming "$case_dir" short-read 'contract has no DoD item ids: mandatory items reader did not finish'
+  rr_held_naming "$case_dir" short-read 'contract has no DoD item ids: legacy criteria parser did not finish'
   rm "$case_dir/fakebin/awk"
   rr_rounds "$case_dir" 1
   expect_code 1 "$(auto_calls "$case_dir")" "short-read: the same head must be read once the read finishes"

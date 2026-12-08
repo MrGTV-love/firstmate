@@ -108,7 +108,7 @@ pass "an unwritable log does not fail the caller"
 REPLAY="$TMP/replay.jsonl"
 : >"$REPLAY"
 i=0
-while [ $i -lt 20 ]; do
+while [ "$i" -lt 20 ]; do
   if [ $((i % 5)) -eq 0 ]; then
     "$EVENT" greplay deny --log "$REPLAY" --session "s$i"
   else
@@ -128,7 +128,7 @@ pass "twenty replayed rows parse and count correctly"
 ZERO="$TMP/zero.jsonl"
 : >"$ZERO"
 i=0
-while [ $i -lt 30 ]; do "$EVENT" gquiet allow --log "$ZERO" --session "q$i"; i=$((i + 1)); done
+while [ "$i" -lt 30 ]; do "$EVENT" gquiet allow --log "$ZERO" --session "q$i"; i=$((i + 1)); done
 registry_with_harm "$TMP/rev.json" gquiet reversible
 [ "$(verdict_of "$ZERO" "$TMP/rev.json" gquiet)" = cut ] \
   || fail "a reversible guard with 30 opportunities and no fire must be cut"
@@ -261,7 +261,7 @@ pass "a dated decision stands until the evidence changes and new evidence re-nom
 OVER="$TMP/override.jsonl"
 : >"$OVER"
 i=0
-while [ $i -lt 10 ]; do
+while [ "$i" -lt 10 ]; do
   "$EVENT" gover deny --log "$OVER" --session "o$i"
   "$EVENT" gover allow --log "$OVER" --session "o$i" --cleared-by captain
   i=$((i + 1))
@@ -279,9 +279,9 @@ pass "an override rate above 20% cuts a reversible guard"
 SLOW="$TMP/slow.jsonl"
 : >"$SLOW"
 i=0
-while [ $i -lt 6 ]; do
+while [ "$i" -lt 6 ]; do
   k=0
-  while [ $k -lt 4 ]; do "$EVENT" gslow deny --log "$SLOW" --session "d$i"; k=$((k + 1)); done
+  while [ "$k" -lt 4 ]; do "$EVENT" gslow deny --log "$SLOW" --session "d$i"; k=$((k + 1)); done
   "$EVENT" gslow allow --log "$SLOW" --session "d$i" --cleared-by retry
   i=$((i + 1))
 done

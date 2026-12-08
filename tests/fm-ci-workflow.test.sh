@@ -252,8 +252,9 @@ needs = Array(fm.fetch("needs"))
   raise "full-matrix must wait for #{fast_job} so its slot finishes before full-matrix runs" unless needs.include?(fast_job)
 end
 # On push: main (run_full == true), no other Linux job may run concurrently with full-matrix.
+# tool-assets and cancel-on-failure are gated to pull_request events only.
 concurrent_linux = jobs.select do |name, job|
-  next false if %w[pr-plan test-coverage invariants full-matrix macos-stock-bash tests-timing-aggregate cancel-on-failure ci-gate].include?(name)
+  next false if %w[pr-plan test-coverage invariants full-matrix macos-stock-bash tests-timing-aggregate cancel-on-failure tool-assets ci-gate].include?(name)
   true
 end
 concurrent_linux.each do |name, job|
