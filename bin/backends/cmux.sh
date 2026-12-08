@@ -120,9 +120,8 @@ FM_HOME="${FM_HOME:-${FM_ROOT_OVERRIDE:-$FM_ROOT}}"
 # shellcheck source=bin/fm-composer-lib.sh
 . "$FM_BACKEND_CMUX_ROOT/bin/fm-composer-lib.sh"
 
-# Verified minimum: the version the live pass ran against (docs/cmux-backend.md).
-FM_BACKEND_CMUX_MIN_MAJOR=0
-FM_BACKEND_CMUX_MIN_MINOR=64
+# shellcheck source=bin/fm-tools-lib.sh
+. "$FM_BACKEND_CMUX_ROOT/bin/fm-tools-lib.sh"
 
 # fm_backend_cmux_bin: resolve the cmux CLI binary. cmux does not reliably
 # land on PATH after a plain app install - it ships an OPTIONAL "install CLI"
@@ -188,25 +187,29 @@ fm_backend_cmux_cli() {  # <cmux-subcommand-and-args...>
 # separate from reachability/auth (fm_backend_cmux_ping_state below).
 fm_backend_cmux_version_check() {
   fm_backend_cmux_tool_check || return 1
-  local raw ver major rest minor
+  local raw ver floor cmp_rc=0
+  floor=$(fm_tool_version cmux 2>/dev/null) || {
+    echo "error: cannot read minimum supported cmux version from $(fm_tools_file)" >&2
+    return 1
+  }
+  fm_tool_version_ge "$floor" "$floor" || {
+    echo "error: invalid cmux version floor '$floor' in $(fm_tools_file)" >&2
+    return 1
+  }
   raw=$(fm_backend_cmux_cli version 2>/dev/null) || { echo "error: 'cmux version' failed; is cmux installed correctly?" >&2; return 1; }
-  ver=$(printf '%s' "$raw" | awk '{print $2}')
-  case "$ver" in
-    ''|*[!0-9.]*)
+  ver=$(printf '%s\n' "$raw" | awk 'NR == 1 { print $2 }')
+  fm_tool_version_ge "$ver" "$floor" || cmp_rc=$?
+  case "$cmp_rc" in
+    0) return 0 ;;
+    1)
+      echo "error: cmux $ver is older than the verified minimum $floor; update cmux before using backend=cmux" >&2
+      return 1
+      ;;
+    *)
       echo "error: could not parse a cmux version from '$raw'; refusing to use an unverified cmux build" >&2
       return 1
       ;;
   esac
-  major=${ver%%.*}
-  rest=${ver#*.}
-  minor=${rest%%.*}
-  case "$major" in ''|*[!0-9]*) major=0 ;; esac
-  case "$minor" in ''|*[!0-9]*) minor=0 ;; esac
-  if [ "$major" -lt "$FM_BACKEND_CMUX_MIN_MAJOR" ] || { [ "$major" -eq "$FM_BACKEND_CMUX_MIN_MAJOR" ] && [ "$minor" -lt "$FM_BACKEND_CMUX_MIN_MINOR" ]; }; then
-    echo "error: cmux $ver is older than the verified minimum $FM_BACKEND_CMUX_MIN_MAJOR.$FM_BACKEND_CMUX_MIN_MINOR; update cmux before using backend=cmux" >&2
-    return 1
-  fi
-  return 0
 }
 
 # fm_backend_cmux_ping_state: classify socket reachability/auth from `cmux

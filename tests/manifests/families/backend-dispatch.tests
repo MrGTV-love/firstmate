@@ -33,6 +33,7 @@ fm-spawn-dispatch-profile.test.sh
 fm-spawn-dispatch-record.test.sh
 fm-spawn-git-hook-carrier.test.sh
 fm-spawn-herdr-launch-shell.test.sh
+fm-spawn-leased-copy.test.sh
 fm-spawn-retained-copy.test.sh
 fm-spawn-worktree-settle.test.sh
 fm-teamclaude-launch.test.sh

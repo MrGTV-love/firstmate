@@ -2696,6 +2696,7 @@ families_for_changed_path() {
     bin/fm-tools.tsv|bin/fm-tools-lib.sh|bin/fm-tool.sh)
       printf '%s\n' pure-contract-unit
       printf '%s\n' real-herdr-gated
+      printf '%s\n' session-bootstrap
       retirement_tests_for_reference "$path" || true
       ;;
     bin/fm-ci-install-tools.sh)

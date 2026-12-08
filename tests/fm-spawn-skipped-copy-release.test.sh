@@ -254,7 +254,8 @@ test_an_interrupted_spawn_releases_the_copies_it_skipped_for_its_own_target() {
   # Real time: the spawn polls for a third copy that never comes. Its own process group is interrupted once both copies are
   # leased, as a terminal's interrupt would reach it; the end of the spawn then runs the release.
   set -m
-  (run_spawn "$id" --mode direct-PR --yolo off --base-branch feature/hub > "$CASE_DIR/spawn.out" 2>&1 </dev/null) &
+  # shellcheck disable=SC2016 # The hook is evaluated by the fake get, which expands $n there.
+  (FM_TEST_AT_GET='[ "$n" != 3 ] || sleep 60' run_spawn "$id" --mode direct-PR --yolo off --base-branch feature/hub > "$CASE_DIR/spawn.out" 2>&1 </dev/null) &
   pid=$!
   set +m
   n=0

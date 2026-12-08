@@ -124,11 +124,8 @@ FM_HOME="${FM_HOME:-${FM_ROOT_OVERRIDE:-$FM_ROOT}}"
 # shellcheck source=bin/fm-composer-lib.sh
 . "$FM_BACKEND_ZELLIJ_ROOT/bin/fm-composer-lib.sh"
 
-# Verified minimum: report.md recommends "likely Zellij 0.44 or newer" for
-# returned pane/tab IDs and dump-screen --pane-id; empirically verified
-# against the installed 0.44.0 (docs/zellij-backend.md).
-FM_BACKEND_ZELLIJ_MIN_MAJOR=0
-FM_BACKEND_ZELLIJ_MIN_MINOR=44
+# shellcheck source=bin/fm-tools-lib.sh
+. "$FM_BACKEND_ZELLIJ_ROOT/bin/fm-tools-lib.sh"
 
 # fm_backend_zellij_session: the session name this spawn/op uses.
 # FM_ZELLIJ_SESSION mirrors herdr's HERDR_SESSION ambient-selection knob: an
@@ -178,25 +175,29 @@ fm_backend_zellij_tool_check() {
 # 0.44.0", session-independent - no server/session needs to exist yet).
 fm_backend_zellij_version_check() {
   fm_backend_zellij_tool_check || return 1
-  local raw ver major rest minor
+  local raw ver floor cmp_rc=0
+  floor=$(fm_tool_version zellij 2>/dev/null) || {
+    echo "error: cannot read minimum supported zellij version from $(fm_tools_file)" >&2
+    return 1
+  }
+  fm_tool_version_ge "$floor" "$floor" || {
+    echo "error: invalid zellij version floor '$floor' in $(fm_tools_file)" >&2
+    return 1
+  }
   raw=$(zellij --version 2>/dev/null) || { echo "error: 'zellij --version' failed; is zellij installed correctly?" >&2; return 1; }
-  ver=$(printf '%s' "$raw" | awk '{print $2}')
-  case "$ver" in
-    ''|*[!0-9.]*)
+  ver=$(printf '%s\n' "$raw" | awk 'NR == 1 { print $2 }')
+  fm_tool_version_ge "$ver" "$floor" || cmp_rc=$?
+  case "$cmp_rc" in
+    0) return 0 ;;
+    1)
+      echo "error: zellij $ver is older than the verified minimum $floor; update zellij before using backend=zellij" >&2
+      return 1
+      ;;
+    *)
       echo "error: could not parse a zellij version from '$raw'; refusing to use an unverified zellij build" >&2
       return 1
       ;;
   esac
-  major=${ver%%.*}
-  rest=${ver#*.}
-  minor=${rest%%.*}
-  case "$major" in ''|*[!0-9]*) major=0 ;; esac
-  case "$minor" in ''|*[!0-9]*) minor=0 ;; esac
-  if [ "$major" -lt "$FM_BACKEND_ZELLIJ_MIN_MAJOR" ] || { [ "$major" -eq "$FM_BACKEND_ZELLIJ_MIN_MAJOR" ] && [ "$minor" -lt "$FM_BACKEND_ZELLIJ_MIN_MINOR" ]; }; then
-    echo "error: zellij $ver is older than the verified minimum $FM_BACKEND_ZELLIJ_MIN_MAJOR.$FM_BACKEND_ZELLIJ_MIN_MINOR; update zellij before using backend=zellij" >&2
-    return 1
-  fi
-  return 0
 }
 
 # fm_backend_zellij_cli: run `zellij --session <session> action <args...>`,
