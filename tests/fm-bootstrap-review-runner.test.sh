@@ -1,12 +1,11 @@
 #!/usr/bin/env bash
 # bin/fm-bootstrap.sh's REVIEW_RUNNER diagnostic.
 #
-# When FM_REVIEW_RUNNER and config/review-runner are unset, the tracked
-# bin/fm-review-runner.py provides automatic review, so session start stays
-# silent; when an explicit runner setting is off, relative, unreadable, or not
-# executable while a registered ship PR exists, every session start prints one
-# REVIEW_RUNNER line naming the reason and the tasks, and naming a usable
-# runner (or removing the broken override) silences it.
+# Automatic review is a per-home opt-in, so a home that never named a runner,
+# or wrote `off`, stays silent at session start; when a named runner is
+# relative, unreadable, or not executable while a registered ship PR exists,
+# every session start prints one REVIEW_RUNNER line naming the reason and the
+# tasks, and naming a usable runner (or removing the broken setting) silences it.
 # bin/fm-pr-auto-review.py runner-check owns the rule; this suite drives it
 # through the bootstrap detect-only pass a session start runs.
 set -u
@@ -37,7 +36,7 @@ review_runner_lines() {  # <case_dir> [env options and assignments...]
     bash "$ROOT/bin/fm-bootstrap.sh" 2>/dev/null | grep '^REVIEW_RUNNER:' || true
 }
 
-test_unset_review_runner_is_reported_at_session_start() {
+test_only_a_named_runner_that_cannot_run_is_reported_at_session_start() {
   local case_dir out
   case_dir="$TMP_ROOT/review-runner"
   make_home "$case_dir"
@@ -46,15 +45,14 @@ test_unset_review_runner_is_reported_at_session_start() {
   printf '%s\n' kind=ship mode=direct-PR pr=https://github.com/example/repo/pull/7 > "$case_dir/home/state/ship-a.meta"
   printf '%s\n' kind=scout mode=no-mistakes pr=https://github.com/example/repo/pull/8 > "$case_dir/home/state/scout-b.meta"
   out=$(review_runner_lines "$case_dir" -u FM_REVIEW_RUNNER)
-  [ -z "$out" ] || fail "an unset runner uses the tracked default runner and must stay silent, got: $out"
+  [ -z "$out" ] || fail "a home that never opted in to automatic review must stay silent, got: $out"
   printf '%s\n' off > "$case_dir/home/config/review-runner"
   out=$(review_runner_lines "$case_dir" -u FM_REVIEW_RUNNER)
-  [ "$out" = "REVIEW_RUNNER: review runner unavailable: config/review-runner is off; 1 registered ship PR(s) get no automatic review (ship-a); name an absolute executable runner in FM_REVIEW_RUNNER or config/review-runner" ] \
-    || fail "config/review-runner off with a registered ship PR must be one REVIEW_RUNNER line naming the task, got: $out"
+  [ -z "$out" ] || fail "config/review-runner off is a deliberate opt-out and must stay silent, got: $out"
   printf '%s\n' relative/run-review.sh > "$case_dir/home/config/review-runner"
   out=$(review_runner_lines "$case_dir" -u FM_REVIEW_RUNNER)
-  assert_contains "$out" "REVIEW_RUNNER: review runner unavailable: relative/run-review.sh is not an absolute path" \
-    "a relative runner must be reported too"
+  [ "$out" = "REVIEW_RUNNER: review runner unavailable: relative/run-review.sh is not an absolute path; 1 registered ship PR(s) get no automatic review (ship-a); name an absolute executable runner in FM_REVIEW_RUNNER or config/review-runner" ] \
+    || fail "a relative runner with a registered ship PR must be one REVIEW_RUNNER line naming the task, got: $out"
   printf '#!/bin/sh\nexit 0\n' > "$case_dir/run-review.sh"
   chmod +x "$case_dir/run-review.sh"
   printf '%s\n' "$case_dir/run-review.sh" > "$case_dir/home/config/review-runner"
@@ -63,7 +61,7 @@ test_unset_review_runner_is_reported_at_session_start() {
   rm -f "$case_dir/home/config/review-runner"
   out=$(review_runner_lines "$case_dir" FM_REVIEW_RUNNER="$case_dir/run-review.sh")
   [ -z "$out" ] || fail "a usable FM_REVIEW_RUNNER must silence the diagnostic, got: $out"
-  pass "an off or unusable review runner is a REVIEW_RUNNER line at session start while a registered ship PR exists, and unset uses the tracked default"
+  pass "only a named runner that cannot run is a REVIEW_RUNNER line at session start while a registered ship PR exists; unset and off stay silent"
 }
 
-test_unset_review_runner_is_reported_at_session_start
+test_only_a_named_runner_that_cannot_run_is_reported_at_session_start

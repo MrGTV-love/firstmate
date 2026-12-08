@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The tracked review runner (bin/fm-review-runner.py) and the review lane's runner default, `off`
+# The tracked review runner (bin/fm-review-runner.py) and the review lane's per-home opt-in, `off`
 # switch and Definition Of Done checks (bin/fm-pr-auto-review.py).
 #
 # The real lane, record owner, review diff and merge script run over the shared GitHub mocks in
@@ -8,9 +8,12 @@
 # Nothing here launches a real harness or reads, records or merges a real PR.
 #
 # Contracts (docs/configuration.md "Review runner" and the lane's header own them):
-# - Invariant: a home with no runner configured gets a read by the tracked runner, and only a read
-#   whose session record shows the staged assess-done-and-grade copy can leave a report; `off`
-#   and an unusable path request nothing. Authority: data/review-runner-design.md PR 2, steps 2-6.
+# - Invariant: automatic review is a per-home opt-in, never a default. A home with no runner
+#   configured requests nothing and records `review runner unavailable`; a home that names the
+#   tracked runner gets its read, and only a read whose session record shows the staged
+#   assess-done-and-grade copy can leave a report; `off` and an unusable path request nothing.
+#   Authority: the owner's runner brief ("Turning it on stays a per-home choice in
+#   config/review-runner, never a default") and data/review-runner-design.md PR 2, steps 2-6.
 #   Boundary: the lane's step, its events and state, the review record and the forge merge call.
 # - Invariant: a PASS counts only when it grades every Definition Of Done id once, each mandatory one
 #   Passed unless the contract marks it `Stage: after-merge`, which may also be Planned, in either
@@ -118,10 +121,10 @@ rr_rule() {  # <case_dir> <harness>=<model>...: the reader rule's use entries, i
     "$entries" > "$case_dir/home/config/crew-dispatch.json"
 }
 
-rr_case() {  # <name> [author]: a home with no config/review-runner, the stubs, and Claude then omp GLM readers
+rr_case() {  # <name> [author]: a home opted in to the tracked runner, the stubs, and Claude then omp GLM readers
   local case_dir
   case_dir=$(auto_case "rr-$1" "${2:-gpt-5.1-codex}")
-  rm "$case_dir/home/config/review-runner"
+  printf '%s\n' "$ROOT/bin/fm-review-runner.py" > "$case_dir/home/config/review-runner"
   rr_write_stubs "$case_dir"
   rr_rule "$case_dir" "claude=$RR_SONNET" "omp=$RR_GLM"
   : > "$case_dir/harness.calls"
@@ -138,28 +141,42 @@ rr_rounds() {  # <case_dir> <reads>: request and collect that many reads in turn
   auto_step "$1"
 }
 
-test_unset_home_reads_with_the_tracked_runner_and_merges() {
-  local case_dir sha argv env
+test_unset_home_records_the_runner_unavailable_and_reads_nothing() {
+  local case_dir
   case_dir=$(rr_case unset)
+  rm "$case_dir/home/config/review-runner"
+  auto_step "$case_dir"; auto_step "$case_dir"; auto_step "$case_dir"
+  expect_code 0 "$(wc -l < "$case_dir/harness.calls" | tr -d ' ')" "unset: no harness may launch, the tracked runner included"
+  expect_code 0 "$(auto_calls "$case_dir")" "unset: no runner may run"
+  expect_code 1 "$(auto_notes "$case_dir" 'review runner unavailable: FM_REVIEW_RUNNER and config/review-runner are both unset')" \
+    "unset: one reason line per head"
+  expect_code '' "$(rr_readers "$case_dir")" "unset: no verdict may be recorded"
+  expect_code 0 "$(auto_merges "$case_dir")" "unset: nothing may merge without a read"
+  pass "a home that never opted in records the review runner unavailable once per head, launches nothing and merges nothing"
+}
+
+test_opted_in_home_reads_with_the_tracked_runner_and_merges() {
+  local case_dir sha argv env
+  case_dir=$(rr_case opted-in)
   rr_rounds "$case_dir" 1
   sha=$(auto_sha "$case_dir" h1)
-  expect_code "$RR_SONNET" "$(rr_launches "$case_dir" claude)" "unset: the tracked runner must launch the Claude reader once"
-  expect_code 0 "$(auto_calls "$case_dir")" "unset: no other runner may run"
+  expect_code "$RR_SONNET" "$(rr_launches "$case_dir" claude)" "opted-in: the tracked runner must launch the Claude reader once"
+  expect_code 0 "$(auto_calls "$case_dir")" "opted-in: no other runner may run"
   expect_code "PASS claude-sonnet-5-5" "$(rr_readers "$case_dir")" \
-    "unset: the PASS must be recorded once under the model the session record names, not a line the harness printed"
+    "opted-in: the PASS must be recorded once under the model the session record names, not a line the harness printed"
   jq -e --arg h "$sha" 'select(.kind == "review") | .head == $h' "$case_dir/state/review-records.jsonl" >/dev/null \
-    || fail "unset: the PASS must name the exact head"
-  expect_code 1 "$(auto_merges "$case_dir")" "unset: verify must accept the PASS and the head merge once"
-  [ -s "$(rr_pack "$case_dir" "$RR_SONNET")/session-record.jsonl" ] || fail "unset: the session record is not kept beside the report"
+    || fail "opted-in: the PASS must name the exact head"
+  expect_code 1 "$(auto_merges "$case_dir")" "opted-in: verify must accept the PASS and the head merge once"
+  [ -s "$(rr_pack "$case_dir" "$RR_SONNET")/session-record.jsonl" ] || fail "opted-in: the session record is not kept beside the report"
   argv=$(jq -c 'select(.harness == "claude") | .argv' "$case_dir/harness.calls")
   env=$(jq -c 'select(.harness == "claude") | .env' "$case_dir/harness.calls")
   jq -e 'index("--setting-sources") as $i | .[$i + 1] == "project,local"' <<<"$argv" >/dev/null \
-    || fail "unset: Claude must load project settings only, so no user-level skill copy loads: $argv"
+    || fail "opted-in: Claude must load project settings only, so no user-level skill copy loads: $argv"
   jq -e 'index("--add-dir") == null and (index("--tools") as $i | .[$i + 1] | test("Agent|Task") | not)' <<<"$argv" >/dev/null \
-    || fail "unset: the reader must get no extra directory and no subagent tool: $argv"
+    || fail "opted-in: the reader must get no extra directory and no subagent tool: $argv"
   jq -e 'map(select(test("^(GIT_|FM_|GH_)"))) == [] and index("HOME") != null' <<<"$env" >/dev/null \
-    || fail "unset: the reader's environment must carry no GIT_, FM_ or GH_ variable: $env"
-  pass "a home with no runner configured is read by the tracked runner, which records the exact-head PASS by the served model and merges"
+    || fail "opted-in: the reader's environment must carry no GIT_, FM_ or GH_ variable: $env"
+  pass "a home that names the tracked runner is read by it, which records the exact-head PASS by the served model and merges"
 }
 
 test_off_records_unavailable_and_the_env_runner_wins() {
@@ -680,6 +697,7 @@ test_an_unsupported_harness_or_a_missing_skill_launches_nothing() {
   mkdir -p "$tree/docs"
   cp -R "$ROOT/bin" "$tree/bin"
   cp "$ROOT/docs/review-rubric.md" "$tree/docs/"
+  printf '%s\n' "$tree/bin/fm-review-runner.py" > "$case_dir/home/config/review-runner"
   AUTO_BIN="$tree/bin" rr_rounds "$case_dir" 1
   sha=$(auto_sha "$case_dir" h1)
   expect_code 0 "$(wc -l < "$case_dir/harness.calls" | tr -d ' ')" "no-skill: no harness may launch without the tracked skill"
@@ -689,7 +707,8 @@ test_an_unsupported_harness_or_a_missing_skill_launches_nothing() {
 }
 
 review_runner_test_cases=(
-  test_unset_home_reads_with_the_tracked_runner_and_merges
+  test_unset_home_records_the_runner_unavailable_and_reads_nothing
+  test_opted_in_home_reads_with_the_tracked_runner_and_merges
   test_off_records_unavailable_and_the_env_runner_wins
   test_a_read_without_the_staged_skill_receipt_leaves_nothing
   test_the_served_model_comes_only_from_one_model_in_the_record
