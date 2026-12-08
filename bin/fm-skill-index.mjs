@@ -294,12 +294,15 @@ export function defaultSkillRoots({
   return withAuthorizedRealpaths(roots, { workspace, fmRoot, fmHome, homeDir });
 }
 
-/** True when an already-canonical path lies strictly inside one of the authorized skill directories. */
-export function isInsideAuthorizedRoots(real, authorizedRealRoots) {
+/**
+ * True when an already-canonical path lies strictly inside one of the authorized skill directories,
+ * or, with allowRootItself (for a skill folder, never for a file), is one of them.
+ */
+export function isInsideAuthorizedRoots(real, authorizedRealRoots, { allowRootItself = false } = {}) {
   return authorizedRealRoots.filter(Boolean).some((r) => {
     let root;
     try { root = fs.realpathSync(r); } catch { return false; }
-    return real.startsWith(root + path.sep);
+    return real.startsWith(root + path.sep) || (allowRootItself && real === root);
   });
 }
 

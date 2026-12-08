@@ -962,6 +962,13 @@ try {
   const inward = await runWithRoots(linkArgs('ln2'), { prompt: '/plain-folder' });
   assert.deepEqual(inward.deliveries.map((d) => [d.name, d.mode]), [['plain-folder', 'inline']], JSON.stringify(inward.deliveries));
   assert.ok(namesFolder(inward.rendered_context, folderOf('plain-folder')), inward.rendered_context);
+  // A link whose target is itself an authorized root is inside the policy too.
+  const rootSkillDir = path.join(TMP, 'root-is-skill');
+  writeSkill(TMP, 'root-is-skill', 'name: root-skill\ndescription: Root skill procedure.', 'Read references/rule.md first.');
+  fs.symlinkSync(rootSkillDir, path.join(linkRoot, 'root-skill'));
+  const atRoot = await runWithRoots([...linkArgs('ln3'), '--root', `self=${rootSkillDir}`], { prompt: '/root-skill' });
+  assert.deepEqual(atRoot.deliveries.map((d) => [d.name, d.mode]), [['root-skill', 'inline']], atRoot.rendered_context);
+  assert.ok(namesFolder(atRoot.rendered_context, rootSkillDir), atRoot.rendered_context);
 
   assert.deepEqual(scanLeftovers(), []);
   console.log('RESILIENCE_V4_ALL_OK');

@@ -823,7 +823,7 @@ export async function selectTurn(req, opts = {}) {
           refused.push({ name: t.name, reason: 'skill_folder_unresolvable' });
           continue;
         }
-        if (!isInsideAuthorizedRoots(skillDir, authorizedRoots)) {
+        if (!isInsideAuthorizedRoots(skillDir, authorizedRoots, { allowRootItself: true })) {
           refused.push({ name: t.name, reason: 'skill_folder_outside_authorized_roots' });
           continue;
         }
