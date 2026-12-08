@@ -8,7 +8,7 @@
 # "unused" here.
 # shellcheck disable=SC2034
 set -u
-unset FM_STATE_OVERRIDE FM_DATA_OVERRIDE FM_CONFIG_OVERRIDE FM_PROJECTS_OVERRIDE FM_ROOT_OVERRIDE
+unset FM_STATE_OVERRIDE FM_DATA_OVERRIDE FM_CONFIG_OVERRIDE FM_PROJECTS_OVERRIDE FM_ROOT_OVERRIDE FM_TASKS_AXI_BIN
 
 # shellcheck source=tests/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -370,7 +370,7 @@ add_ship_task() {
   local home="$dir/home" proj="$dir/proj" wt=${5:-"$dir/wt"}
   fm_git_worktree "$proj" "$wt" "task-$id"
   mkdir -p "$home/data/$id"
-  cat > "$home/data/$id/brief.md" <<EOF
+  fm_test_brief "$home/data/$id/brief.md" <<EOF
 # Task
 ## Captain's intent
 Exercise relaunch behavior for $id.
@@ -1186,7 +1186,7 @@ add_herdr_ship_task() {  # <case-dir> <id> <session> [surviving-pane]
     || fail "fixture task or launch temp directory already exists or cannot be claimed for $id"
   fm_git_worktree "$proj" "$wt" "task-$id"
   mkdir -p "$home/data/$id"
-  cat > "$home/data/$id/brief.md" <<EOF
+  fm_test_brief "$home/data/$id/brief.md" <<EOF
 # Task
 ## Captain's intent
 Exercise a herdr reclaim safely.

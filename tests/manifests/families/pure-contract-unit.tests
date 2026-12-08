@@ -17,11 +17,13 @@ fm-captain-hold-lifecycle.test.sh
 fm-captain-hold-reconcile.test.sh
 fm-captain-hold-release-attended.test.sh
 fm-captain-hold-sweep.test.sh
+fm-ci-install-tools.test.sh
 fm-classify-decision-key.test.sh
 fm-composer-ghost.test.sh
 fm-composer-lib.test.sh
 fm-crew-state-terminal-precedence.test.sh
 fm-crew-state.test.sh
+fm-dep-updates.test.sh
 fm-devin-harness.test.sh
 fm-dispatch-capacity.test.sh
 fm-documentation-audiences.test.sh
@@ -38,6 +40,7 @@ fm-friction-ledger.test.sh
 fm-grok-harness.test.sh
 fm-harness-adapter-references.test.sh
 fm-harness-precedence.test.sh
+fm-herdr-ci-lane.test.sh
 fm-herdr-lab.test.sh
 fm-kimi-harness.test.sh
 fm-lint-policy.test.sh
@@ -70,6 +73,8 @@ fm-test-size-guard.test.sh
 fm-test-wait-until.test.sh
 fm-timeout-lib.test.sh
 fm-tmux-submit-busy.test.sh
+fm-tool-cli.test.sh
+fm-tool.test.sh
 fm-trace-context-lib.test.sh
 fm-transition-lib.test.sh
 fm-vendor-auth-probe.test.sh

@@ -136,10 +136,7 @@
     "jev-egress-grant",
     "jev-github-write-op",
     "omp-worker-url-reads-off",
-    "verification-plan-dod-shape",
     "spawn-brief-review-record",
-    "dod-file-directive-conflict",
-    "verification-plan-dod-absent",
     "git-commit-credential-shapes",
     "git-push-credential-shapes",
     "spawn-confinement-coverage",
@@ -184,6 +181,7 @@
     "session-janitor-exit-eligibility",
     "guard-readiness-gate",
     "skill-turn-delivery-source-verified",
+    "spawn-brief-contract",
     "spawn-dispatch-selection-binding",
     "captain-hold-release-attended-only",
     "relaunch-refuses-primary-checkout",
@@ -192,7 +190,11 @@
     "review-no-same-premise-patch-loop",
     "prepush-fast-ci-guards",
     "defaults-owner-ratification",
-    "merge-repair-lane-scope"
+    "merge-repair-lane-scope",
+    "dep-updates-writer-guard",
+    "dep-updates-no-write-replay",
+    "teardown-shared-slot-durable-lease",
+    "herdr-ci-cleanup-owned-lab-only"
   ],
   "guards": [
     {
@@ -690,7 +692,7 @@
         },
         {
           "file": "bin/fm-teardown-nested-lib.sh",
-          "match": "echo \"REFUSED: own nested copy $(fm_refuse_text \"$copy\") has HEAD $head, which is not landed (a refs/fm/anchor ref alone does not land it) and is held by no recorded verified bundle; the task was not closed.\" >&2"
+          "match": "echo \"REFUSED: own nested copy $(fm_refuse_text \"$copy\") has HEAD $head, which is not landed (a custody ref alone does not land it) and is held by no recorded verified bundle; the task was not closed.\" >&2"
         },
         {
           "file": "bin/fm-teardown-nested-lib.sh",
@@ -6374,22 +6376,28 @@
       "proxy_reason": "",
       "precheck_gap": "",
       "exemptions": [],
-      "instrumented": false,
+      "instrumented": true,
       "status": "active",
       "telemetry": "state/guard-events.jsonl",
-      "version": "1",
+      "version": "2",
       "id": "spawn-brief-placeholders",
       "owner": "bin/fm-dod-lib.sh",
+      "sites": [
+        {"file": "bin/fm-spawn.sh", "match": "spawn-brief-placeholders deny", "count": 2}
+      ],
       "invariant": "a dispatch refuses a brief whose Captain's intent or Firstmate spec is still a scaffold placeholder",
       "layer": "runtime-block",
       "source": "brief text of ## Captain's intent and ## Firstmate spec",
       "trigger": "fm_brief_dispatch_problems finds an unfenced standalone scaffold token in its matching Task subsection",
       "remedy": "edit <brief> and replace {TASK} and {FIRSTMATE_SPEC}; bin/fm-brief.sh <task> <repo> --mode <mode> scaffolds a complete brief",
       "budget": 1,
-      "test": "tests/fm-brief.test.sh",
+      "test": "tests/fm-task-delivery-dod.test.sh",
       "tier": "C",
       "harm": "reversible",
-      "remedy_verified": "fixture"
+      "remedy_verified": "fixture",
+      "emitters": [
+        "bin/fm-spawn.sh"
+      ]
     },
     {
       "decision": "deny",
@@ -6402,23 +6410,22 @@
       "status": "active",
       "telemetry": "state/guard-events.jsonl",
       "version": "1",
-      "id": "spawn-brief-dod-placeholders",
-      "retirement_decision": "keep 2026-10-26: 0 denies and 0 warns across 104 opportunities is the designed state for a fail-closed refusal, not evidence it is dead weight; every spawn in the window carried a complete brief, and cutting it would widen what a fresh spawn accepts without a reassessment of that guard's harm model",
+      "id": "spawn-brief-contract",
       "owner": "bin/fm-dod-lib.sh",
       "sites": [
-        {
-          "file": "bin/fm-spawn.sh",
-          "match": "spawn-brief-dod-placeholders deny",
-          "count": 2
-        }
+        {"file": "bin/fm-spawn.sh", "match": "spawn-brief-contract deny", "count": 4},
+        {"file": "bin/fm-spawn.sh", "match": "could not read the contract its brief names", "count": 1},
+        {"file": "bin/fm-spawn.sh", "match": "changed during dispatch and is no longer under", "count": 1},
+        {"file": "bin/fm-spawn.sh", "match": "is pinned to contract $CONTRACT_PATH, outside its task directory", "count": 1},
+        {"file": "bin/fm-control.sh", "match": "it is pinned to contract ${CONTRACT_PIN%@*}, outside its task directory", "count": 1}
       ],
-      "invariant": "a dispatch refuses a brief whose Definition of Done still holds scaffold tokens",
+      "invariant": "a fresh ship or scout dispatch refuses a brief whose task contract is missing, or lacks a criterion tier, a unique criterion ID, or a non-pending contract review Exit",
       "layer": "runtime-block",
-      "source": "brief Definition Of Done section body or its DoD file",
-      "trigger": "any of the five DoD tokens remains in the section or the referenced file",
-      "remedy": "edit <brief> and fill the listed DoD tokens, or add an unfenced line 'DoD file: <absolute path>' to the section; bin/fm-brief.sh <task> <repo> --mode <mode> scaffolds the section",
+      "source": "the contract file named on the unfenced contract= line in the brief ## Definition Of Done (task) section",
+      "trigger": "fm_brief_contract finds no, a relative, or conflicting contract= lines, or fm_contract_problems finds the named contract unreadable, empty, without a criterion, with an untiered or repeated criterion, or with a missing, empty, or pending Exit",
+      "remedy": "write the task contract with the define-done-and-grading skill, finish its contract review, and name it on one unfenced 'contract=<absolute path>' line inside ## Definition Of Done (task) of <brief>; bin/fm-brief.sh <task> <repo> --mode <mode> scaffolds the line and a template",
       "budget": 1,
-      "test": "tests/fm-brief.test.sh",
+      "test": "tests/fm-task-delivery-dod.test.sh",
       "tier": "B",
       "harm": "reversible",
       "remedy_verified": "fixture",
@@ -6453,107 +6460,6 @@
       "remedy": "edit <brief> so its Reviewed task record line names a readable, nonempty file by absolute path or says none; bin/fm-brief.sh <task> <repo> --review-of <task-id|none> writes the line",
       "budget": 1,
       "test": "tests/fm-task-delivery-dod.test.sh",
-      "tier": "C",
-      "harm": "reversible",
-      "remedy_verified": "fixture",
-      "emitters": [
-        "bin/fm-spawn.sh"
-      ]
-    },
-    {
-      "decision": "deny",
-      "fail_direction": "closed",
-      "proxy": false,
-      "proxy_reason": "",
-      "precheck_gap": "",
-      "exemptions": [],
-      "instrumented": false,
-      "status": "active",
-      "telemetry": "state/guard-events.jsonl",
-      "version": "1",
-      "id": "verification-plan-dod-shape",
-      "owner": "bin/fm-dod-lib.sh",
-      "sites": [
-        {
-          "file": "bin/fm-dod-lib.sh",
-          "match": "Use the defining skill tiered schema or the Firstmate shape below",
-          "count": 2
-        }
-      ],
-      "invariant": "a verification plan is never built from a Definition of Done that holds no well-formed mandatory item in either the defining skill tiered schema or the shape fm-dod-lib.sh --shape prints",
-      "layer": "runtime-block",
-      "source": "brief ## Definition Of Done (task) section body or its DoD file",
-      "trigger": "fm_dod_criteria_text_problem finds, in the defining skill tiered schema or the --shape format, an empty section, a mandatory item with no id, a duplicate id, an item with a missing, empty, or invalid field, or the two formats mixed in one contract",
-      "remedy": "edit <brief> so its criteria follow the defining skill tiered schema, or so each mandatory item reads as bash bin/fm-dod-lib.sh --shape prints it; bin/fm-brief.sh <task> <repo> --mode <mode> scaffolds the section",
-      "budget": 1,
-      "test": "tests/fm-dod-contract.test.sh",
-      "tier": "B",
-      "harm": "reversible",
-      "remedy_verified": "fixture"
-    },
-    {
-      "decision": "deny",
-      "fail_direction": "closed",
-      "proxy": false,
-      "proxy_reason": "",
-      "precheck_gap": "",
-      "exemptions": [],
-      "instrumented": false,
-      "status": "active",
-      "telemetry": "state/guard-events.jsonl",
-      "version": "1",
-      "id": "verification-plan-dod-absent",
-      "owner": "bin/fm-dod-lib.sh",
-      "sites": [
-        {
-          "file": "bin/fm-dod-lib.sh",
-          "match": "it has no %s section, so nothing grades this task",
-          "count": 1
-        }
-      ],
-      "invariant": "a verification plan is never built for an unpromoted brief with no task Definition Of Done section",
-      "layer": "runtime-block",
-      "source": "brief headings under # Task",
-      "trigger": "fm_brief_verification_plan finds no ## Definition Of Done (task) heading and no # Current ship Firstmate spec heading",
-      "remedy": "edit <brief> to add a ## Definition Of Done (task) section with at least one mandatory item in the shape bash bin/fm-dod-lib.sh --shape prints; bin/fm-brief.sh <task> <repo> --mode <mode> scaffolds the section",
-      "budget": 1,
-      "test": "tests/fm-dod-contract.test.sh",
-      "tier": "C",
-      "harm": "reversible",
-      "remedy_verified": "fixture"
-    },
-    {
-      "decision": "deny",
-      "fail_direction": "closed",
-      "proxy": false,
-      "proxy_reason": "",
-      "precheck_gap": "",
-      "exemptions": [],
-      "instrumented": true,
-      "status": "active",
-      "telemetry": "state/guard-events.jsonl",
-      "version": "1",
-      "id": "dod-file-directive-conflict",
-      "owner": "bin/fm-dod-lib.sh",
-      "sites": [
-        {
-          "file": "bin/fm-dod-lib.sh",
-          "match": "verification plan refuses %s\\n",
-          "count": 1
-        },
-        {
-          "file": "bin/fm-spawn.sh",
-          "match": "dod-file-directive-conflict deny",
-          "count": 1
-        }
-      ],
-      "invariant": "a brief whose DoD file directive is malformed or names more than one file is refused rather than guessed",
-      "layer": "runtime-block",
-      "source": "unfenced DoD file lines in the brief ## Definition Of Done (task) section",
-      "trigger": "fm_brief_task_dod_file_problem finds a DoD file line without an absolute path, or two that name different files, when fm_brief_verification_plan builds a plan or fm_brief_dispatch_problems judges a fresh spawn",
-      "remedy": "edit <brief> to keep one unfenced 'DoD file: <absolute path>' line inside ## Definition Of Done (task); bash bin/fm-dod-lib.sh --shape prints the item shape that file must hold",
-      "budget": 1,
-      "test": "tests/fm-dod-contract.test.sh",
       "tier": "C",
       "harm": "reversible",
       "remedy_verified": "fixture",
@@ -7064,7 +6970,7 @@
         },
         {
           "file": "bin/fm-teardown.sh",
-          "match": "echo \"REFUSED: returning pool slot $TEARDOWN_RETURN_SLOT would sweep away task $ID's $what $copy, whose HEAD $FM_TASK_COPY_HEAD is neither landed nor held by a refs/fm/anchor/$ID-<sha> preservation anchor; $TEARDOWN_PROOF_OUTCOME.\" >&2"
+          "match": "echo \"REFUSED: returning pool slot $TEARDOWN_RETURN_SLOT would sweep away task $ID's $what $copy, whose HEAD $FM_TASK_COPY_HEAD is neither landed nor held in custody under refs/fm/custody/$ID/; $TEARDOWN_PROOF_OUTCOME.\" >&2"
         },
         {
           "file": "bin/fm-teardown.sh",
@@ -7146,6 +7052,186 @@
       "harm": "irreversible",
       "remedy_verified": "fixture",
       "layer_note": "deny without a guard event: the refusal prints the REFUSED: line, exits 1, and changes no lease; a lease by slot name would hold a same-named copy of the current pool instead"
+    },
+    {
+      "id": "dep-updates-writer-guard",
+      "version": "1",
+      "owner": "bin/fm-dep-updates.py",
+      "invariant": "Dependency-update issue reconciliation writes only to the canonical repository from its current default-branch HEAD, never from forks, feature refs, or stale reruns.",
+      "layer": "runtime-block",
+      "source": "CLI flags (--repo, --expected-repo, --git-ref, --head-sha) and the live default-branch ref SHA from GET /repos/<repo>/git/ref/heads/main.",
+      "trigger": "An invalid --repo syntax, a --repo mismatch against --expected-repo, a non-main --git-ref, an empty --head-sha, or a --head-sha that does not match live refs/heads/main.",
+      "decision": "deny",
+      "fail_direction": "closed",
+      "remedy": "Run dependency-updates.yml on the canonical repository's default branch with a fresh checkout of main, or invoke python3 bin/fm-dep-updates.py sync --repo MrGTV-love/firstmate --git-ref refs/heads/main --head-sha <main-sha> --input <tsv>.",
+      "budget": 1,
+      "budget_reason": "Single pre-write authorization refusal; aborts reconciliation with zero GitHub issue writes.",
+      "telemetry": "Not instrumented under this family id; refusal diagnostics are printed to stderr.",
+      "test": "tests/fm-dep-updates.test.sh",
+      "tier": "C",
+      "harm": "reversible",
+      "proxy": false,
+      "proxy_reason": "",
+      "precheck_gap": "",
+      "exemptions": [],
+      "instrumented": false,
+      "status": "active",
+      "remedy_verified": "fixture",
+      "sites": [
+        {
+          "file": "bin/fm-dep-updates.py",
+          "match": "err(f\"refusing invalid --repo {args.repo!r}\")"
+        },
+        {
+          "file": "bin/fm-dep-updates.py",
+          "match": "f\"writer guard refused: --repo {args.repo!r} does not match --expected-repo {args.expected_repo!r}\""
+        },
+        {
+          "file": "bin/fm-dep-updates.py",
+          "match": "f\"writer guard refused: --git-ref {args.git_ref!r} is not {DEFAULT_GIT_REF!r}\""
+        },
+        {
+          "file": "bin/fm-dep-updates.py",
+          "match": "err(\"writer guard refused: --head-sha must not be empty\")"
+        },
+        {
+          "file": "bin/fm-dep-updates.py",
+          "match": "f\"writer guard refused: --head-sha {args.head_sha} does not match \""
+        }
+      ]
+    },
+    {
+      "id": "dep-updates-no-write-replay",
+      "version": "1",
+      "owner": "bin/fm-dep-updates.py",
+      "invariant": "Ambiguous or failed GitHub POST/PATCH writes are never blindly replayed, preventing duplicate dependency-update issues or comments.",
+      "layer": "runtime-block",
+      "source": "HTTP status, JSON body parse result, or transport exception on non-GET GitHub REST API requests.",
+      "trigger": "Any non-2xx HTTP response, malformed JSON response, or transport error during an issue create, edit, comment, or close write request.",
+      "decision": "deny",
+      "fail_direction": "closed",
+      "remedy": "Inspect the GitHub API error and rerun python3 bin/fm-dep-updates.py sync --repo MrGTV-love/firstmate --input <tsv> from fresh state so existing bot-owned issues are reconciled instead of replaying a POST.",
+      "budget": 1,
+      "budget_reason": "Single fail-closed refusal on the first failed write; zero POST/PATCH retries.",
+      "telemetry": "Not instrumented under this family id; refusal diagnostics are printed to stderr.",
+      "test": "tests/fm-dep-updates.test.sh",
+      "tier": "C",
+      "harm": "reversible",
+      "proxy": false,
+      "proxy_reason": "",
+      "precheck_gap": "",
+      "exemptions": [],
+      "instrumented": false,
+      "status": "active",
+      "remedy_verified": "fixture",
+      "sites": [
+        {
+          "file": "bin/fm-dep-updates.py",
+          "match": "f\"{method} {url} returned HTTP {status}; refusing to replay write\""
+        },
+        {
+          "file": "bin/fm-dep-updates.py",
+          "match": "f\"{method} {url} returned invalid JSON ({exc}); refusing to replay write\""
+        },
+        {
+          "file": "bin/fm-dep-updates.py",
+          "match": "f\"{method} {url} failed with HTTP {exc.code}; refusing to replay write\""
+        },
+        {
+          "file": "bin/fm-dep-updates.py",
+          "match": "f\"{method} {url} transport error ({exc}); refusing to replay ambiguous write\""
+        }
+      ]
+    },
+    {
+      "id": "teardown-shared-slot-durable-lease",
+      "version": "1",
+      "owner": "bin/fm-teardown.sh",
+      "invariant": "Teardown never retires a shared pool slot claimant without proving a durable lease protecting the remaining copies.",
+      "layer": "runtime-block",
+      "source": "Treehouse pool state file, current-pool listing, and slot claim ownership under the project lock.",
+      "trigger": "A shared pool slot is unleased or carries a recovered-state lease when retiring its claimant's task record.",
+      "decision": "deny",
+      "fail_direction": "closed",
+      "remedy": "Keep the task record, claim, and copies in place; establish a durable lease via the printed treehouse lease command (or report the recovered-state slot and treehouse --version for operator recovery), then rerun bin/fm-teardown.sh <task>.",
+      "budget": 1,
+      "budget_reason": "One refusal per teardown invocation until a durable lease is proved; never bypasses with --force.",
+      "telemetry": "Not instrumented under this family id; refusal diagnostics are printed to stderr.",
+      "test": "tests/fm-control-reassociate.test.sh",
+      "tier": "C",
+      "harm": "irreversible",
+      "proxy": false,
+      "proxy_reason": "",
+      "precheck_gap": "",
+      "exemptions": [],
+      "instrumented": false,
+      "status": "active",
+      "remedy_verified": "fixture",
+      "sites": [
+        {
+          "file": "bin/fm-teardown.sh",
+          "match": "echo \"REFUSED: shared pool slot $slot $FM_TASK_COPY_SLOT_REASON; prove a durable lease before retiring its claimant's record, so another allocation cannot reset the remaining copies before reassociation. Nothing was changed.\" >&2"
+        },
+        {
+          "file": "bin/fm-teardown.sh",
+          "match": "echo \"The installed Treehouse has no supported non-forcing route to replace this recovered-state lease: treehouse lease refuses an already-leased slot. Do not return it to change the lease while copies remain.\" >&2"
+        }
+      ]
+    },
+    {
+      "id": "herdr-ci-cleanup-owned-lab-only",
+      "version": "1",
+      "owner": "bin/fm-herdr-ci-cleanup.sh",
+      "invariant": "CI Herdr cleanup only stops or deletes non-default fm-lab-* sessions verified against a snapshot bound to the active Herdr binary and session namespace, and never falls back to ambient PATH in CI.",
+      "layer": "runtime-block",
+      "source": "FM_HERDR_BIN, the bound version-2 pre-suite session snapshot (herdr_bin, namespace, sessions), and fresh herdr session list --json output.",
+      "trigger": "Missing FM_HERDR_BIN in CI, an invalid or mismatched snapshot binary or namespace, a non-lab candidate name, or a candidate whose fresh default flag is not false.",
+      "decision": "deny",
+      "fail_direction": "closed",
+      "remedy": "Ensure bin/fm-tool.sh path herdr exports FM_HERDR_BIN and a matching snapshot is recorded in the job-private XDG_CONFIG_HOME before calling bin/fm-herdr-ci-cleanup.sh teardown.",
+      "budget": 1,
+      "budget_reason": "Single invocation fail-closed guard; refuses any unverified session mutation.",
+      "telemetry": "Not instrumented under this family id; refusal diagnostics are printed to stderr.",
+      "test": "tests/fm-herdr-ci-lane.test.sh",
+      "tier": "B",
+      "harm": "irreversible",
+      "proxy": false,
+      "proxy_reason": "",
+      "precheck_gap": "",
+      "exemptions": [],
+      "instrumented": false,
+      "status": "active",
+      "remedy_verified": "fixture",
+      "sites": [
+        {
+          "file": "bin/fm-herdr-ci-cleanup.sh",
+          "match": "die \"FM_HERDR_BIN is required in CI; refusing ambient PATH fallback\""
+        },
+        {
+          "file": "bin/fm-herdr-ci-cleanup.sh",
+          "match": "' >/dev/null 2>&1 || die \"refusing teardown: invalid or unbound snapshot file $path\""
+        },
+        {
+          "file": "bin/fm-herdr-ci-cleanup.sh",
+          "match": "|| die \"refusing teardown: snapshot herdr_bin '$snap_bin' does not match active '$HERDR_BIN'\""
+        },
+        {
+          "file": "bin/fm-herdr-ci-cleanup.sh",
+          "match": "|| die \"refusing teardown: snapshot namespace '$snap_ns' does not match active '$current_ns'\""
+        },
+        {
+          "file": "bin/fm-herdr-ci-cleanup.sh",
+          "match": "log \"refusing non-lab name from candidate set: $name\""
+        },
+        {
+          "file": "bin/fm-herdr-ci-cleanup.sh",
+          "match": "log \"refusing cleanup of '$name' (default=${flag:-<not found>})\""
+        },
+        {
+          "file": "bin/fm-herdr-ci-cleanup.sh",
+          "match": "log \"refusing delete of '$name' after stop (default=${flag:-<not found>})\""
+        }
+      ]
     },
     {
       "decision": "deny",
@@ -9194,6 +9280,21 @@
       "point": "ship PR size budget dispatch refusal",
       "evidence": "data/problem-statements/green-pr-merge-latency/defaults-inventory.md row F9; data/problem-statements/green-pr-merge-latency/decision-log.md D28",
       "reason": "added after the audit as the ship PR size budget guard, so this retirement stays outside the audited population"
+    },
+    {
+      "point": "conflicting criteria file directive refusal",
+      "evidence": "tests/fm-retired-dod-file-directive-conflict.test.sh; tests/fm-task-delivery-dod.test.sh",
+      "reason": "added after the audit; the directive was replaced by the contract= line, so this retirement stays outside the audited population"
+    },
+    {
+      "point": "verification plan criteria shape refusal",
+      "evidence": "tests/fm-retired-verification-plan-dod-shape.test.sh; tests/fm-task-delivery-dod.test.sh",
+      "reason": "added after the audit; the plan builder was deleted with the inline criteria, so this retirement stays outside the audited population"
+    },
+    {
+      "point": "verification plan missing criteria refusal",
+      "evidence": "tests/fm-retired-verification-plan-dod-absent.test.sh; tests/fm-task-delivery-dod.test.sh",
+      "reason": "added after the audit; the plan builder was deleted with the inline criteria, so this retirement stays outside the audited population"
     }
   ]
 }

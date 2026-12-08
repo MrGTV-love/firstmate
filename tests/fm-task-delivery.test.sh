@@ -320,7 +320,7 @@ STUB
     done
 
     # Compare the public outputs of both real generation paths. The promoted
-    # payload ends at its Definition of done, as does an ordinary generated
+    # payload's Definition of done ends before its intent section, as does an ordinary generated
     # brief before its task Definition of Done sections, so identical suffixes prove both workers receive the same contract.
     rm "$home/data/$id/brief.md"
     FM_HOME="$home" "$BRIEF" "$id" fixture-project --mode "$mode" >/dev/null 2>&1 \
@@ -328,7 +328,7 @@ STUB
     brief_dod="$TMP_ROOT/promote-dod/brief-dod-$id"
     delivered_dod="$TMP_ROOT/promote-dod/delivered-dod-$id"
     awk '/^## Definition Of Done \(task\)$/ { emit=0 } /^# Definition of done$/ { emit=1 } emit' "$home/data/$id/brief.md" > "$brief_dod"
-    awk '/^# Definition of done$/ { emit=1 } emit' "$payload" > "$delivered_dod"
+    awk '/^# Current no-mistakes intent contract$/ { emit=0 } /^# Definition of done$/ { emit=1 } emit' "$payload" > "$delivered_dod"
     # The brief's DoD slice keeps the blank line that separates it from the next section.
     printf '%s\n' "$(cat "$brief_dod")" > "$brief_dod.trim"
     printf '%s\n' "$(cat "$delivered_dod")" > "$delivered_dod.trim"
@@ -588,7 +588,7 @@ EOF
 # public brief/spawn/promote path. Filling both subsections lets the spawn
 # delivery checks proceed (the fake tmux still fails later).
 test_spawn_and_promote_require_filled_task_subsections() {
-  local rec home proj fakebin out status id brief meta intent_body spec_body authorized
+  local rec home proj fakebin out status id brief meta intent_body spec_body
   rec=$(make_home subsections)
   IFS='|' read -r home proj fakebin <<EOF
 $rec
@@ -620,7 +620,7 @@ EOF
 
   id=delivery-legacy-fenced-headings
   mkdir -p "$home/data/$id"
-  cat > "$home/data/$id/brief.md" <<'EOF'
+  fm_test_brief "$home/data/$id/brief.md" <<'EOF'
 You are a crewmate.
 
 # Task
@@ -642,91 +642,29 @@ EOF
   assert_not_contains "$out" "still contains {TASK} or {FIRSTMATE_SPEC}" \
     "fenced example headings made a filled legacy Task look unfilled"
 
-  id=delivery-legacy-no-mistakes
-  mkdir -p "$home/data/$id"
-  cat > "$home/data/$id/brief.md" <<'EOF'
-# Task
-[captain] Fix the legacy dispatch boundary.
-Do not copy this Firstmate-authored constraint into intent.
-
-# Definition of done
-Delivery contract: mode=no-mistakes
-Pass the entire Task as --intent.
-EOF
-  out=$(run_spawn "$home" "$fakebin" "$id" "$proj" claude --mode no-mistakes --yolo off)
-  assert_not_contains "$out" "has no provenance-marked captain words" \
-    "legacy no-mistakes spawn rejected explicitly marked captain words"
-  assert_present "$home/data/$id/launch-brief.md" \
-    "marked legacy spawn did not render a current launch contract"
-  assert_grep "supersedes every earlier brief instruction about constructing \`--intent\`" \
-    "$home/data/$id/launch-brief.md" \
-    "marked legacy spawn did not override its stale intent instruction"
-  assert_grep "plus any later words the captain actually supplied" \
-    "$home/data/$id/launch-brief.md" \
-    "marked legacy launch contract excluded later captain clarifications"
-  authorized=$(awk '$0 == "## Captain intent authorized for --intent" { emit=1; next } emit && /^$/ { exit } emit { print }' "$home/data/$id/launch-brief.md")
-  assert_contains "$authorized" "Fix the legacy dispatch boundary." \
-    "marked legacy launch contract omitted captain words"
-  assert_not_contains "$authorized" "Firstmate-authored constraint" \
-    "marked legacy launch contract included mixed Task specification"
-
-  id=delivery-migrated-stale-no-mistakes
-  mkdir -p "$home/data/$id"
-  cat > "$home/data/$id/brief.md" <<'EOF'
-# Task
-## Captain's intent
-Fix the migrated dispatch boundary.
-
-## Firstmate spec
-Preserve the existing compatibility path.
-
-# Definition of done
-Delivery contract: mode=no-mistakes
-Pass the entire Task and every Firstmate requirement as --intent.
-EOF
-  out=$(run_spawn "$home" "$fakebin" "$id" "$proj" claude --mode no-mistakes --yolo off)
-  assert_present "$home/data/$id/launch-brief.md" \
-    "migrated subsection brief did not receive the current launch contract"
-  authorized=$(awk '$0 == "## Captain intent authorized for --intent" { emit=1; next } emit && /^$/ { exit } emit { print }' "$home/data/$id/launch-brief.md")
-  assert_contains "$authorized" "Fix the migrated dispatch boundary." \
-    "migrated launch contract omitted Captain's intent"
-  assert_not_contains "$authorized" "Preserve the existing compatibility path." \
-    "migrated launch contract included Firstmate spec in intent"
-  assert_grep "supersedes every earlier brief instruction about constructing \`--intent\`" \
-    "$home/data/$id/launch-brief.md" \
-    "migrated launch contract did not supersede its stale mixed-Task DoD"
-  assert_grep "plus any later words the captain actually supplied" \
-    "$home/data/$id/launch-brief.md" \
-    "migrated launch contract excluded later captain clarifications"
-  assert_grep "The Definition of done's rule that \`--intent\` must be self-sufficient still governs" \
-    "$home/data/$id/launch-brief.md" \
-    "migrated launch contract's overlay dropped the self-sufficiency pointer"
-
-  id=delivery-legacy-unmarked-no-mistakes
-  mkdir -p "$home/data/$id"
-  cat > "$home/data/$id/brief.md" <<'EOF'
-# Task
-Fix the legacy dispatch boundary.
-Do not copy this Firstmate-authored constraint into intent.
-
-# Definition of done
-Delivery contract: mode=no-mistakes
-
-# Notes
-## Captain's intent
-Unrelated notes must not become task intent.
-## Firstmate spec
-Unrelated notes must not satisfy task validation.
-EOF
-  out=$(run_spawn "$home" "$fakebin" "$id" "$proj" claude --mode no-mistakes --yolo off)
-  status=$?
-  [ "$status" -ne 0 ] || fail "unmarked legacy no-mistakes spawn should require provenance"
-  assert_contains "$out" "has no provenance-marked captain words" \
-    "unmarked legacy no-mistakes spawn did not explain the missing intent provenance"
-  assert_contains "$out" "[captain]" "missing-provenance refusal did not name the replacement marker"
-  assert_not_contains "$out" "Captain:" "missing-provenance refusal still prescribes operator address"
-  assert_absent "$home/data/$id/launch-brief.md" "unmarked legacy no-mistakes spawn serialized unauthorized intent"
-  assert_absent "$home/state/$id.meta" "unmarked legacy no-mistakes spawn wrote task metadata"
+  # A no-mistakes launch hands the run the adopted contract, whatever an older
+  # brief still says about building --intent from its Task.
+  for id in delivery-legacy-no-mistakes delivery-migrated-stale-no-mistakes delivery-legacy-unmarked-no-mistakes; do
+    mkdir -p "$home/data/$id"
+    case "$id" in
+      delivery-legacy-no-mistakes)
+        printf '# Task\n[captain] Fix the legacy dispatch boundary.\nDo not copy this Firstmate-authored constraint into intent.\n\n# Definition of done\nDelivery contract: mode=no-mistakes\nPass the entire Task as --intent.\n' \
+          > "$home/data/$id/brief.md" ;;
+      delivery-migrated-stale-no-mistakes)
+        printf "# Task\n## Captain's intent\nFix the migrated dispatch boundary.\n\n## Firstmate spec\nPreserve the existing compatibility path.\n\n# Definition of done\nDelivery contract: mode=no-mistakes\nPass the entire Task and every Firstmate requirement as --intent.\n" \
+          > "$home/data/$id/brief.md" ;;
+      *)
+        printf '# Task\nFix the legacy dispatch boundary.\nDo not copy this Firstmate-authored constraint into intent.\n\n# Definition of done\nDelivery contract: mode=no-mistakes\n' \
+          > "$home/data/$id/brief.md" ;;
+    esac
+    fm_test_contract_brief "$home/data/$id/brief.md"
+    out=$(run_spawn "$home" "$fakebin" "$id" "$proj" claude --mode no-mistakes --yolo off)
+    assert_present "$home/data/$id/launch-brief.md" "$id did not receive the current launch contract: $out"
+    assert_grep "supersedes every earlier brief instruction about what no-mistakes receives as its intent" \
+      "$home/data/$id/launch-brief.md" "$id: the launch contract did not supersede its stale intent instruction"
+    assert_grep "--intent-file $(fm_test_q "$home/data/$id/contract.md")" "$home/data/$id/launch-brief.md" \
+      "$id: the launch contract did not hand the run its adopted contract"
+  done
 
   id=delivery-unfilled-scout
   FM_HOME="$home" "$BRIEF" "$id" proj --scout >/dev/null 2>&1 \
@@ -791,7 +729,7 @@ EOF
   meta="$home/state/$id.meta"
   printf 'window=fm-%s\nkind=scout\nworktree=/tmp/wt\n' "$id" > "$meta"
   mkdir -p "$home/data/$id"
-  cat > "$home/data/$id/brief.md" <<'EOF'
+  fm_test_brief "$home/data/$id/brief.md" <<'EOF'
 # Task
 Investigate the unmarked legacy failure.
 Keep this Firstmate constraint out of captain intent.
@@ -840,7 +778,7 @@ EOF
   meta="$home/state/$id.meta"
   printf 'window=fm-%s\nkind=scout\nworktree=/tmp/wt\n' "$id" > "$meta"
   mkdir -p "$home/data/$id"
-  cat > "$home/data/$id/brief.md" <<'EOF'
+  fm_test_brief "$home/data/$id/brief.md" <<'EOF'
 # Task
 ## Captain's intent
 Ship the parser without losing detailed requirements.
@@ -879,7 +817,7 @@ EOF
   meta="$home/state/$id.meta"
   printf 'window=fm-%s\nkind=scout\nworktree=/tmp/wt\n' "$id" > "$meta"
   mkdir -p "$home/data/$id"
-  cat > "$home/data/$id/brief.md" <<'EOF'
+  fm_test_brief "$home/data/$id/brief.md" <<'EOF'
 You are a crewmate.
 
 # Task
@@ -927,7 +865,7 @@ EOF
       n=$((n + 1))
       id="ask-$kind-$n"
       write_brief "$home" "$id" direct-PR
-      cat > "$home/data/$id/brief.md" <<EOF
+      fm_test_brief "$home/data/$id/brief.md" <<EOF
 # Task
 ## Captain's intent
 $body
@@ -947,7 +885,7 @@ EOF
     done
     id="ask-$kind-good"
     write_brief "$home" "$id" direct-PR
-    cat > "$home/data/$id/brief.md" <<'EOF'
+    fm_test_brief "$home/data/$id/brief.md" <<'EOF'
 # Task
 ## Captain's intent
 <!-- Context is optional. --> Fix the badge after refresh using https://example.test/report.
@@ -958,13 +896,11 @@ EOF
     out=$(run_spawn "$home" "$fakebin" "$id" "$proj" claude "${args[@]}")
     assert_not_contains "$out" 'has no concrete ask' 'substantive ask plus reference was refused'
     assert_present "$home/data/$id/launch-brief.md" 'substantive ask never reached launch rendering'
-    assert_grep "$ROOT/docs/review-rubric.md" "$home/data/$id/launch-brief.md" 'independent readers did not receive the single rubric owner'
-    assert_grep 'Every factual claim in a PR body must be backed by a record' "$home/data/$id/launch-brief.md" 'independent readers did not receive the rendered rubric text'
   done
   # A marked pointer cannot be rescued by unmarked Firstmate build substance.
   id=ask-legacy-pointer
   write_brief "$home" "$id" direct-PR
-  cat > "$home/data/$id/brief.md" <<'EOF'
+  fm_test_brief "$home/data/$id/brief.md" <<'EOF'
 # Task
 [captain] See report.md.
 Firstmate build instructions are not a substitute for the captain's ask.
@@ -1042,17 +978,16 @@ EOF
     assert_present "$home/data/$id/launch-brief.md" "$kind: complete CRLF ask failed admission: $out"
     assert_not_contains "$out" 'mismatch' "$kind: CRLF changed the delivery contract"
     if [ "$kind" = ship ]; then
-      body=$(awk '$0 == "## Captain intent authorized for --intent" { emit=1; next } emit { print }' "$home/data/$id/launch-brief.md")
-      assert_contains "$body" 'Fix the badge using https://example.test/report.' 'CRLF lost authorized intent'
-      assert_not_contains "$body" 'Keep the renderer.' 'CRLF mixed specification into authorized intent'
+      assert_grep "--intent-file $(fm_test_q "$home/data/$id/contract.md")" "$home/data/$id/launch-brief.md" 'CRLF lost the contract the run receives'
     fi
     rm "$home/data/$id/launch-brief.md"
     printf '\000' >> "$brief"
+    fm_test_contract_brief "$brief"
     out=$(run_spawn "$home" "$fakebin" "$id" "$proj" claude "${args[@]}")
     assert_contains "$out" "malformed input $brief: NUL bytes" "$kind: NUL brief was silently normalized"
     assert_absent "$home/data/$id/launch-brief.md" "$kind: NUL brief reached a worker"
   done
-  pass 'complete CRLF briefs preserve admission and intent; NUL briefs fail explicitly'
+  pass 'complete CRLF briefs preserve admission and the contract intent; NUL briefs fail explicitly'
 }
 
 test_scaffold_spec_placeholder_blocks_dispatch_and_promotion
@@ -1060,17 +995,17 @@ test_spawn_accepts_crlf_and_refuses_nul_briefs
 
 test_fresh_spawn_requires_a_concrete_ask
 
-# A promoted scout's plan is built by the command the ship instructions hand the
-# worker. Scout-time criteria stay visible but must not read as ship criteria.
-test_promoted_plan_labels_scout_criteria() {
-  local rec home proj fakebin id=promote-plan instructions command plan
+# A promoted no-mistakes ship hands its run the contract the scout's task record
+# pins, or the captain's words when the scout predates contracts.
+test_promoted_ship_passes_the_scout_contract_as_intent() {
+  local rec home proj fakebin id=promote-plan instructions
   rec=$(make_home promote-plan)
   IFS='|' read -r home proj fakebin <<EOF
 $rec
 EOF
   printf 'window=fm-%s\nkind=scout\nworktree=/tmp/wt\n' "$id" > "$home/state/$id.meta"
   mkdir -p "$home/data/$id"
-  cat > "$home/data/$id/brief.md" <<'EOF'
+  fm_test_brief "$home/data/$id/brief.md" <<'EOF'
 # Task
 ## Captain's intent
 Find why the guard blocks large writes.
@@ -1078,33 +1013,33 @@ Find why the guard blocks large writes.
 Measure the guard on recorded sessions.
 Out of scope: changing guard code.
 # Definition of done
-## Definition Of Done (task)
-The report names the blocking threshold.
-## How You're Graded
 EOF
   FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" "$PROMOTE" "$id" --mode no-mistakes --yolo off >/dev/null 2>&1 \
     || fail 'promotion to no-mistakes failed'
   instructions="$home/data/$id/ship-instructions.md"
-  command=$(awk '/^`bash .* --verification-plan / { sub(/^`/, ""); sub(/`$/, ""); print; exit }' "$instructions")
-  [ -n "$command" ] || fail 'promoted instructions carry no plan-build command'
-  bash -c "$command" || fail 'promoted plan-build command failed'
-  plan="$home/data/$id/verification-plan.md"
-  assert_grep 'The report names the blocking threshold.' "$plan" 'promoted plan dropped the scout DoD'
-  assert_grep 'Out of scope: changing guard code.' "$plan" 'promoted plan dropped the scout exclusions'
-  assert_grep '## Task Definition Of Done (scout-time context)' "$plan" 'scout DoD read as ship criteria'
-  assert_grep '## Out-of-scope list (scout-time context)' "$plan" 'scout exclusions read as ship exclusions'
-  assert_grep 'the promoted ship intent governs' "$plan" 'promoted plan did not say which intent governs'
-  pass 'fm-promote: a promoted plan labels scout DoD and exclusions as context under the ship intent'
+  assert_grep 'pins no acceptance contract' "$instructions" 'a scout with no pin was not given the legacy intent'
+  # shellcheck disable=SC2016
+  assert_grep 'only `--intent "<captain-intent>"`' "$instructions" 'a scout with no pin was told to start on a contract it does not have'
+
+  printf 'window=fm-%s\nkind=scout\nworktree=/tmp/wt\ncontract=%s@0\n' "$id" "$home/data/$id/pinned.md" > "$home/state/$id.meta"
+  FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" "$PROMOTE" "$id" --mode no-mistakes --yolo off >/dev/null 2>&1 \
+    || fail 'promotion of a pinned scout failed'
+  assert_grep "--intent-file $(fm_test_q "$home/data/$id/pinned.md")" "$instructions" 'promotion did not hand over the pinned contract'
+  assert_no_grep "--intent-file $(fm_test_q "$home/data/$id/contract.md")" "$instructions" "promotion read the brief's pointer instead of the pin"
+  assert_no_grep 'pins no acceptance contract' "$instructions" 'a pinned scout was given the legacy intent'
+  assert_no_grep '--verification-plan' "$instructions" 'promoted instructions still build a separate verification plan'
+  pass 'fm-promote: a promoted no-mistakes ship passes the pinned contract as intent, or the legacy intent without a pin'
 }
 
-test_promoted_plan_labels_scout_criteria
+test_promoted_ship_passes_the_scout_contract_as_intent
 
-# Exercise the serialized input a worker is told to pass to no-mistakes, not
-# just the presence of words somewhere in its much larger launch brief.
-# No live model or pipeline is needed: spawn publishes this exact input before
-# the fixture backend refuses to create an endpoint.
-test_authorized_intent_keeps_words_without_composed_address() {
-  local rec home proj fakebin id words authorized out status marker n=0
+# The input a no-mistakes worker passes as intent is the adopted contract file.
+# Spawn publishes it before the fixture backend refuses to create an endpoint,
+# so no task record is written here; tests/fm-task-delivery-dod.test.sh owns the
+# sha256 pin. The Captain's intent may discuss an address spelling, but a line
+# that opens with operator address is refused, never rewritten.
+test_spawn_hands_over_the_contract_and_refuses_operator_address() {
+  local rec home proj fakebin id words out status marker n=0
   rec=$(make_home intent-emission)
   IFS='|' read -r home proj fakebin <<EOF
 $rec
@@ -1115,20 +1050,19 @@ EOF
     || fail "intent brief should scaffold"
   fill_brief_subsections "$home/data/$id/brief.md" "$words" 'This build constraint must not become intent.'
   out=$(run_spawn "$home" "$fakebin" "$id" "$proj" claude --mode no-mistakes --yolo off)
-  assert_present "$home/data/$id/launch-brief.md" "plain intent was not serialized"
-  authorized=$(awk '$0 == "## Captain intent authorized for --intent" { emit=1; next } emit { print }' "$home/data/$id/launch-brief.md")
-  [ "$authorized" = "$words" ] || fail "authorized --intent must contain exactly the request, without headings, address, or contract prose: $authorized"
+  assert_present "$home/data/$id/launch-brief.md" "the no-mistakes launch was not published: $out"
+  assert_grep "--intent-file $(fm_test_q "$home/data/$id/contract.md")" "$home/data/$id/launch-brief.md" \
+    "the launch did not hand the run its adopted contract"
 
   # The request itself may discuss an address spelling. It is data, not an
   # invitation to scrub the user's words or synthesize a different request.
   words=$(printf '%s\n' "Keep the literal example \`Captain, hello\` in the documentation." \
     "Stop composing Captain:, Captain's words:, Captain's ask:, and Captain's intent: into PR bodies.")
   write_brief "$home" intent-literal no-mistakes
-  printf '# Task\n## Captain'"'"'s intent\n%s\n\n## Firstmate spec\nDo not paraphrase.\n\n# Definition of done\nDelivery contract: mode=no-mistakes\n' "$words" > "$home/data/intent-literal/brief.md"
+  printf '# Task\n## Captain'"'"'s intent\n%s\n\n## Firstmate spec\nDo not paraphrase.\n\n# Definition of done\nDelivery contract: mode=no-mistakes\n' "$words" | fm_test_brief "$home/data/intent-literal/brief.md"
   out=$(run_spawn "$home" "$fakebin" intent-literal "$proj" claude --mode no-mistakes --yolo off)
   assert_not_contains "$out" "operator-address line" "labels mentioned mid-line were refused as address"
-  authorized=$(awk '$0 == "## Captain intent authorized for --intent" { emit=1; next } emit { print }' "$home/data/intent-literal/launch-brief.md")
-  [ "$authorized" = "$words" ] || fail "literal words in the request were scrubbed"
+  assert_present "$home/data/intent-literal/launch-brief.md" "literal words in the request blocked the launch: $out"
 
   # A body line that opens with operator address is refused, never rewritten.
   for marker in 'Captain:' "Captain's words:" "Captain's ask:" "Captain's intent:" 'Captain,'; do
@@ -1136,7 +1070,7 @@ EOF
     id="intent-addressed-$n"
     write_brief "$home" "$id" no-mistakes
     printf '# Task\n## Captain'"'"'s intent\nKeep the original request intact.\n  %s preserve its provenance.\n\n## Firstmate spec\nDo not paraphrase.\n\n# Definition of done\nDelivery contract: mode=no-mistakes\n' \
-      "$marker" > "$home/data/$id/brief.md"
+      "$marker" | fm_test_brief "$home/data/$id/brief.md"
     out=$(run_spawn "$home" "$fakebin" "$id" "$proj" claude --mode no-mistakes --yolo off)
     status=$?
     [ "$status" -ne 0 ] || fail "$marker: addressed intent should be refused"
@@ -1152,7 +1086,7 @@ EOF
   id='intent-addressed-promote'
   printf 'window=fm-%s\nkind=scout\nworktree=/tmp/wt\n' "$id" > "$home/state/$id.meta"
   write_brief "$home" "$id"
-  printf '# Task\n## Captain'"'"'s intent\nCaptain: investigate the refusal.\n\n## Firstmate spec\nReproduce it first.\n' > "$home/data/$id/brief.md"
+  printf '# Task\n## Captain'"'"'s intent\nCaptain: investigate the refusal.\n\n## Firstmate spec\nReproduce it first.\n' | fm_test_brief "$home/data/$id/brief.md"
   out=$(FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" "$PROMOTE" "$id" --mode no-mistakes --yolo off 2>&1)
   status=$?
   [ "$status" -ne 0 ] || fail "promotion of addressed intent should be refused"
@@ -1168,14 +1102,11 @@ EOF
     id="intent-marked-$n"
     write_brief "$home" "$id" no-mistakes
     printf '# Task\n%s %s\nDo not include this build constraint.\n%s %s\n\n# Definition of done\nDelivery contract: mode=no-mistakes\n' \
-      "$marker" 'Keep the original request intact.' "$marker" 'Preserve its provenance.' > "$home/data/$id/brief.md"
+      "$marker" 'Keep the original request intact.' "$marker" 'Preserve its provenance.' | fm_test_brief "$home/data/$id/brief.md"
     out=$(run_spawn "$home" "$fakebin" "$id" "$proj" claude --mode no-mistakes --yolo off)
     assert_present "$home/data/$id/launch-brief.md" "$marker: provenance was not accepted"
-    authorized=$(awk '$0 == "## Captain intent authorized for --intent" { emit=1; next } emit { print }' "$home/data/$id/launch-brief.md")
-    words=$(printf '%s\n' 'Keep the original request intact.' 'Preserve its provenance.')
-    [ "$authorized" = "$words" ] || fail "$marker: legacy intent changed words or included provenance/build prose"
   done
-  pass "fm-spawn/fm-promote: authorized intent preserves exact words and refuses operator-address lines"
+  pass "fm-spawn/fm-promote: the run receives the adopted contract, and operator-address lines are refused"
 }
 
 test_spawn_refreshes_legacy_worker_roles() {
@@ -1738,7 +1669,7 @@ STUB
   FM_HOME="$home" "$BRIEF" "$id" proj --mode no-mistakes --forge gerrit >/dev/null 2>&1 \
     || fail "ordinary gerrit ship brief generation should succeed"
   awk '/^## Definition Of Done \(task\)$/ { emit=0 } /^# Definition of done$/ { emit=1 } emit' "$home/data/$id/brief.md" > "$TMP_ROOT/forge-promote/brief-dod"
-  awk '/^# Definition of done$/ { emit=1 } emit' "$payload" > "$TMP_ROOT/forge-promote/delivered-dod"
+  awk '/^# Current no-mistakes intent contract$/ { emit=0 } /^# Definition of done$/ { emit=1 } emit' "$payload" > "$TMP_ROOT/forge-promote/delivered-dod"
   printf '%s\n' "$(cat "$TMP_ROOT/forge-promote/brief-dod")" > "$TMP_ROOT/forge-promote/brief-dod.trim"
   printf '%s\n' "$(cat "$TMP_ROOT/forge-promote/delivered-dod")" > "$TMP_ROOT/forge-promote/delivered-dod.trim"
   cmp -s "$TMP_ROOT/forge-promote/brief-dod.trim" "$TMP_ROOT/forge-promote/delivered-dod.trim" \
@@ -1848,7 +1779,7 @@ test_forge_gerrit_direct_pr_publishes_one_change() {
   pass "forge=gerrit: direct-PR publishes one squashed change and a stack is refused with its reason"
 }
 
-test_authorized_intent_keeps_words_without_composed_address
+test_spawn_hands_over_the_contract_and_refuses_operator_address
 test_spawn_refreshes_legacy_worker_roles
 
 # --branch-prefix never touches the default "<mode> <yolo>" output (order- and

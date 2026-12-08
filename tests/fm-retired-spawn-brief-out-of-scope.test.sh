@@ -16,15 +16,9 @@ for kind in ship scout; do
   fm_test_spawn_home "$home" claude
   fakebin=$(make_spawn_fakebin "$TMP_ROOT/$kind/fake" claude)
   fm_git_worktree "$project" "$wt" "wt-$kind"
-  fm_test_spawn_brief "$home" "$id" 'Fix the badge refresh without changing the renderer.'
-  cat >> "$home/data/$id/brief.md" <<EOF
-
-### Out of scope
-
-## Definition Of Done (task)
-### Mandatory items
-$(fm_test_dod_item M1)
-EOF
+  mkdir -p "$home/data/$id"
+  printf "# Task\n## Captain's intent\nFix the badge refresh without changing the renderer.\n\n## Firstmate spec\nExercise the spawn behavior under test.\n\n### Out of scope\n" \
+    | fm_test_brief "$home/data/$id/brief.md"
   args=()
   if [ "$kind" = ship ]; then
     args=(--mode no-mistakes --yolo off)

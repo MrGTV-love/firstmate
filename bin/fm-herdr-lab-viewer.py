@@ -71,8 +71,9 @@ def _child(slave, master, session):
     os.close(master)
     env = {key: value for key, value in os.environ.items() if key not in SCRUBBED_ENV}
     env.setdefault("TERM", "xterm-256color")
+    herdr_bin = env.get("FM_HERDR_BIN") or "herdr"
     try:
-        os.execvpe("herdr", ["herdr", "--session", session], env)
+        os.execvpe(herdr_bin, [herdr_bin, "--session", session], env)
     except OSError:
         pass
     os._exit(127)

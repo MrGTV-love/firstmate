@@ -138,7 +138,7 @@ make_spawn_case() {
   # The default launch keeps no META_API_KEY, so a stored login is the route an
   # ordinary case uses. A credential-refusal case removes it.
   printf '{"schema_version":1}\n' > "$home/xdgconfig/muse/auth.json"
-  cat > "$home/data/$id/brief.md" <<'EOF'
+  fm_test_brief "$home/data/$id/brief.md" <<'EOF'
 # Task
 ## Captain's intent
 Exercise Muse dispatch.

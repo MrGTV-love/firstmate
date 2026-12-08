@@ -522,7 +522,6 @@ The shared Claude-launcher library uses that caller-provided configuration depen
 Spawn also obtains classification and PR helpers through its definition-of-done import, and timeout helpers through its backlog-transition import, instead of duplicating those source graphs with direct imports.
 The policy library's lazy wake import uses the existing canonical-owner analysis boundary, while the wake owner remains in the complete lint inventory.
 `tests/fm-test-run.test.sh` verifies changed status and UTC owners through the runner's authoritative consuming-family map.
-ShellCheck 0.11.0 can treat a dynamically named `printf -v` in a subshell-sourced library as a write to `$!`. The timeout TERM-forwarding and Herdr recovery fixtures annotate only the resulting SC2031 false positives at immediate background-PID captures; launches, waits, and cleanup assertions remain unchanged.
 
 A same-host Darwin cold comparison on 2026-10-04 (UTC), using ShellCheck 0.11.0 with `/usr/bin/time -l "$SHELLCHECK" --norc --external-sources -- <root>`, recorded the following direct analyzer high-water RSS in bytes, wall seconds, and starting 1-minute load.
 The before source was the pre-partition implementation; the after source was the ownership-corrected working copy, not a committed-head or CI validation.
@@ -573,7 +572,7 @@ The bounds sit at true extremes, far above healthy duration, so a loaded runner 
 
 | Tier | Jobs | Bound | Rationale |
 |---|---|---|---|
-| Fast | PR gate planner, CI gate, coverage guard, repo invariants, timing aggregate | 5 minutes | Seconds-long local work, so the tripwire only catches a hung runner. |
+| Fast | PR gate planner, CI gate, coverage guard, repo invariants, timing aggregate, pinned tool release assets | 5 minutes | Seconds-long local work, so the tripwire only catches a hung runner. |
 | Normal | lint partitions, PR changed lint, portable parallel shards, portable family-parallel shards, portable serial shards, CPU pass concurrency proofs, macOS stock Bash | 60 minutes, one value shared by every job in the tier | One shared hang tripwire keeps every ordinary test and lint lane on the same policy instead of allowing per-lane packing estimates or one-off caps to set the bound. |
 | Heavy | Herdr, full-matrix | family-run step 60 minutes under a 120-minute job-level last-resort backstop | Across the last 30 completed `ci.yml` runs (run numbers 425 to 454), the 29 successful family-run steps took 13m51s to 17m12s. Three times the longest is 51m36s, so the step is capped at 60 minutes, an extreme hang tripwire a loaded runner does not reach. It fails a wedged suite while the `always()` cleanup and timing upload still run, and the job cap only catches a hang outside that step. |
 | Watcher | PR cancel job | 360 minutes, GitHub's hosted maximum, as an outer cap only | The job watches until every other job has ended, so their own timeouts end it first, and a Herdr job that starts late and fails near its own limit still triggers the cancel. Reaching the cap means a job was still unfinished after six hours, and CI gate waits on that job anyway. |

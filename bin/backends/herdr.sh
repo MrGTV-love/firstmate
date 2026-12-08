@@ -3,8 +3,8 @@
 #
 # Design: data/fm-backend-design-d7/herdr-addendum.md ("Interface mapping",
 # decisions D1-D6) and the empirical verification recorded in
-# data/fm-backend-design-d7/herdr-verification-p2.md (real herdr v0.7.1,
-# protocol 14, macOS aarch64), refined by docs/herdr-backend.md's
+# data/fm-backend-design-d7/herdr-verification-p2.md (protocol 14, macOS
+# aarch64), refined by docs/herdr-backend.md's
 # "workspace-per-home" pass (AGENTS.md task herdr-sm-spaces-k4). Herdr is a
 # session provider ONLY (D3): the worktree provider stays treehouse, exactly
 # like tmux. Sourced only through bin/fm-backend.sh's fm_backend_source in
@@ -28,13 +28,13 @@
 # duplicate-agent risk is independently absent.
 # Target resolution stays parallel to the tmux adapter in both layouts.
 # Projected create, move, and cleanup operations capture the named session's
-# exact active workspace and tab. On Herdr 0.7.5, an explicit close that
-# empties a non-focused workspace moves focus to that workspace's neighbor
+# exact active workspace and tab. On pre-floor Herdr releases, an explicit close
+# that empties a non-focused workspace moves focus to that workspace's neighbor
 # (upstream discussion #1328, fixed by PR #1877), while a pane-death removal
 # preserves focus exactly when the dying workspace sits behind the focused
 # one or the focused one is last (upstream issue #1621, fixed by PR #1912);
-# both fixes first shipped in Herdr 0.8.0, which is the version floor for
-# default-on projection (FM_BACKEND_HERDR_MIN_PRESENTATION_VERSION). Projected cleanup
+# both fixes first shipped at the herdr-presentation floor in bin/fm-tools.tsv
+# (FM_BACKEND_HERDR_MIN_PRESENTATION_VERSION). Projected cleanup
 # therefore serializes under the session lock, repositions a doomed workspace
 # behind the focused one when needed, and ends its verified lone idle shell
 # so Herdr removes the emptied workspace through the focus-preserving
@@ -93,10 +93,16 @@ FM_HOME="${FM_HOME:-${FM_ROOT_OVERRIDE:-$FM_ROOT}}"
 # shellcheck source=bin/fm-agent-process-lib.sh
 . "$FM_BACKEND_HERDR_ROOT/bin/fm-agent-process-lib.sh"
 
+# Shared tool-version registry reader (bin/fm-tools.tsv is the sole owner of
+# the herdr-presentation floor).
+# shellcheck source=bin/fm-tools-lib.sh
+. "$FM_BACKEND_HERDR_ROOT/bin/fm-tools-lib.sh"
+
 FM_BACKEND_HERDR_MIN_PROTOCOL=14
 # events.subscribe (the native pane.agent_status_changed push stream) and its
-# subscription_event schema first shipped at protocol 16 (verified: herdr
-# 0.7.3). Below this, or with the events surface absent from `herdr api schema`,
+# subscription_event schema first shipped at protocol 16 (see
+# docs/verification/runtime-backends.md). Below this, or with the events surface
+# absent from `herdr api schema`,
 # the event fast-path fails closed to the watcher's poll loop
 # (fm_backend_herdr_events_capable). Distinct from FM_BACKEND_HERDR_MIN_PROTOCOL
 # (14): the adapter's spawn/capture/send primitives work on 14, only the push
@@ -114,16 +120,16 @@ FM_BACKEND_HERDR_MIN_WORKSPACE_MOVE_PROTOCOL=16
 # that shell (gitstatusd, a zsh-async worker, direnv) makes the plan fall back
 # to the plain explicit close, which steals focus on every release without the
 # two upstream focus fixes (PR #1877 commit 165dca45, PR #1912 commit a979916).
-# Herdr 0.8.0 is the first release carrying both, so a home that configured
-# nothing is projected only at or above it. An explicit "on" is still honored
-# below the floor.
+# The herdr-presentation floor row in bin/fm-tools.tsv names the first release
+# carrying both, so a home that configured nothing is projected only at or above
+# it. An explicit "on" is still honored below the floor.
 # Protocol 19 is the structural signal for that floor, measured against the real
 # macOS aarch64 release binaries (docs/verification/runtime-backends.md
-# "Presentation version floor"): 0.7.3 and 0.7.4 report 16, 0.7.5 reports 17,
-# the first post-fix preview reports 18, and 0.8.0 reports 19. No build lacking
-# both fixes reaches 19, and the pre-fix builds top out at 17.
+# "Presentation version floor"): protocol 16 and 17 builds predate the fixes,
+# the first post-fix preview reports 18, and the floor release reports 19. No
+# build lacking both fixes reaches 19, and the pre-fix builds top out at 17.
 FM_BACKEND_HERDR_MIN_PRESENTATION_PROTOCOL=19
-FM_BACKEND_HERDR_MIN_PRESENTATION_VERSION=0.8.0
+FM_BACKEND_HERDR_MIN_PRESENTATION_VERSION=$(fm_tool_version herdr-presentation 2>/dev/null) || FM_BACKEND_HERDR_MIN_PRESENTATION_VERSION=
 # One-warning-per-release dedupe marker prefix, under the state dir. The
 # projection decision is remade on every spawn, so an undeduplicated
 # below-floor warning would repeat on every crewmate; the key is the detected
@@ -180,15 +186,32 @@ fm_backend_herdr_presentation_preference() {  # <config-dir>
   esac
 }
 
+# fm_backend_herdr_valid_dotted_version <value>: 0 when <value> is a non-empty
+# dotted numeric release (no leading, trailing, or empty components).
+fm_backend_herdr_valid_dotted_version() {  # <value>
+  local val=${1:-} part rest
+  case "$val" in
+    ''|.*|*.|*..*|*[!0-9.]*) return 1 ;;
+  esac
+  rest=$val
+  while [ -n "$rest" ]; do
+    part=${rest%%.*}
+    case "$part" in ''|*[!0-9]*) return 1 ;; esac
+    case "$rest" in *.*) rest=${rest#*.} ;; *) rest= ;; esac
+  done
+  return 0
+}
+
 # fm_backend_herdr_version_at_least <candidate> <floor>: numeric dotted-release
 # comparison. Return codes: 0 candidate >= floor, 1 candidate < floor, 2 the
-# candidate is unparseable. Any prerelease or build suffix is stripped first, so
-# a 0.8.0-preview build compares as 0.8.0 (it is built from the 0.8.0 line and
-# carries its fixes) while a 0.7.5-preview build compares as 0.7.5.
+# candidate or floor is missing or unparseable (fail closed). Any prerelease or
+# build suffix on candidate is stripped first, so a preview build compares as
+# its release core.
 fm_backend_herdr_version_at_least() {  # <candidate> <floor>
   local candidate=${1:-} floor=${2:-} c f
   candidate=${candidate%%[-+]*}
-  case "$candidate" in ''|*[!0-9.]*) return 2 ;; esac
+  fm_backend_herdr_valid_dotted_version "$candidate" || return 2
+  fm_backend_herdr_valid_dotted_version "$floor" || return 2
   while [ -n "$floor" ]; do
     c=${candidate%%.*}
     f=${floor%%.*}
@@ -204,14 +227,18 @@ fm_backend_herdr_version_at_least() {  # <candidate> <floor>
 # fm_backend_herdr_release_floor_verdict <protocol> <version>: the pure
 # classifier for the presentation version floor. Return codes: 0 at or above the
 # floor, 1 provably below it, 2 indeterminate.
-# Two independent signals are read so no single field is load-bearing, and
-# either one can carry a positive verdict: the protocol number, which is the
-# structural signal this adapter already uses for every other capability gate,
-# and the release core of the version string. A signal that is unreadable or
-# unparseable simply cannot carry a verdict; a readable protocol below the floor
-# is decisive on its own, and only losing BOTH signals reports indeterminate.
+# If the configured herdr-presentation floor row failed to load or is malformed,
+# fail closed (indeterminate) so default-on projection stays disabled even when
+# protocol >= 19. When the floor is valid, two independent signals are read so
+# no single field is load-bearing, and either one can carry a positive verdict:
+# the protocol number, which is the structural signal this adapter already uses
+# for every other capability gate, and the release core of the version string.
+# A signal that is unreadable or unparseable simply cannot carry a verdict; a
+# readable protocol below the floor is decisive on its own, and only losing BOTH
+# signals reports indeterminate.
 fm_backend_herdr_release_floor_verdict() {  # <protocol> <version>
   local protocol=${1:-} version=${2:-} protocol_known=0 version_status=0
+  fm_backend_herdr_valid_dotted_version "${FM_BACKEND_HERDR_MIN_PRESENTATION_VERSION:-}" || return 2
   case "$protocol" in
     ''|*[!0-9]*) ;;
     *)
@@ -239,7 +266,7 @@ fm_backend_herdr_presentation_release_supported() {  # [<session>]
   local session=${1:-} status running client_protocol client_version client_verdict=0
   local server_protocol server_version server_verdict=0
   FM_BACKEND_HERDR_PRESENTATION_RELEASE="an unreadable release"
-  command -v herdr >/dev/null 2>&1 || return 2
+  fm_backend_herdr_available || return 2
   command -v jq >/dev/null 2>&1 || return 2
   [ -n "$session" ] || session=$(fm_backend_herdr_session)
   status=$(fm_backend_herdr_cli "$session" status --json 2>/dev/null) || return 2
@@ -288,11 +315,15 @@ fm_backend_herdr_presentation_release_supported() {  # [<session>]
 # usable state dir is given. Without one the warning is emitted every call,
 # which is what a one-shot caller wants.
 fm_backend_herdr_presentation_floor_warn() {  # <state-dir> <verdict>
-  local state_dir=${1:-} verdict=${2:-2} release=${FM_BACKEND_HERDR_PRESENTATION_RELEASE:-an unreadable release} key marker reason tmp=""
-  if [ "$verdict" -eq 1 ]; then
-    reason="herdr $release is older than the $FM_BACKEND_HERDR_MIN_PRESENTATION_VERSION floor for presentation spaces, where projected cleanup can steal the active workspace"
+  local state_dir=${1:-} verdict=${2:-2} release=${FM_BACKEND_HERDR_PRESENTATION_RELEASE:-an unreadable release} key marker reason tmp="" floor_label
+  floor_label=${FM_BACKEND_HERDR_MIN_PRESENTATION_VERSION:-}
+  [ -n "$floor_label" ] || floor_label="the configured herdr-presentation floor"
+  if ! fm_backend_herdr_valid_dotted_version "${FM_BACKEND_HERDR_MIN_PRESENTATION_VERSION:-}"; then
+    reason="the herdr-presentation floor in bin/fm-tools.tsv is missing or malformed, so presentation spaces cannot be verified"
+  elif [ "$verdict" -eq 1 ]; then
+    reason="herdr $release is older than the $floor_label floor for presentation spaces, where projected cleanup can steal the active workspace"
   else
-    reason="the selected herdr release could not be read, so the $FM_BACKEND_HERDR_MIN_PRESENTATION_VERSION floor for presentation spaces cannot be verified"
+    reason="the selected herdr release could not be read, so the $floor_label floor for presentation spaces cannot be verified"
   fi
   if [ -n "$state_dir" ] && [ -d "$state_dir" ] && [ ! -L "$state_dir" ]; then
     key=${release//[^a-zA-Z0-9]/-}
@@ -308,7 +339,7 @@ fm_backend_herdr_presentation_floor_warn() {  # <state-dir> <verdict>
       fi
     fi
   fi
-  echo "warning: $reason; using the ordinary flat layout instead. Upgrade herdr to $FM_BACKEND_HERDR_MIN_PRESENTATION_VERSION or newer (herdr update) to restore the projection, or write \"on\" into config/$FM_BACKEND_HERDR_PRESENTATION_CONFIG to force it on this release." >&2
+  echo "warning: $reason; using the ordinary flat layout instead. Upgrade herdr to $floor_label or newer (herdr update) to restore the projection, or write \"on\" into config/$FM_BACKEND_HERDR_PRESENTATION_CONFIG to force it on this release." >&2
   return 0
 }
 
@@ -372,9 +403,9 @@ fm_backend_herdr_workspace_label() {
 # fm_backend_herdr_cli: run `herdr <args...>` scoped to <session>, setting
 # BOTH the HERDR_SESSION env var AND appending a trailing `--session <name>`
 # CLI flag. Verified empirically (docs/herdr-backend.md "Session targeting: the
-# --session flag, not HERDR_SESSION alone"): on the installed herdr 0.7.1
-# client, the HERDR_SESSION env var is NOT reliably honored by CLI subcommands
-# once ANY other herdr server is already bound on the machine - queries
+# --session flag, not HERDR_SESSION alone"): the HERDR_SESSION env var is NOT
+# reliably honored by CLI subcommands once ANY other herdr server is already
+# bound on the machine - queries
 # silently fall back to whatever server IS running (the wrong one) instead of
 # routing to the requested session or refusing. The `--session <name>` global
 # flag (verified in both leading and trailing position; trailing used here to
@@ -385,11 +416,9 @@ fm_backend_herdr_workspace_label() {
 # fm_backend_herdr_version_check, which is intentionally session-independent
 # (reads only .client.* fields).
 fm_backend_herdr_cli() {  # <session> <herdr-subcommand-and-args...>
-  local session=$1 rc=0 err failed_bin selected_bin client_bin=herdr
+  local session=$1 rc=0 err failed_bin selected_bin client_bin
   shift
-  if [ "${FM_BACKEND_HERDR_CLIENT_SESSION:-}" = "$session" ]; then
-    client_bin=$(fm_backend_herdr_bin)
-  fi
+  client_bin=$(fm_backend_herdr_session_client "$session")
   # stderr is buffered (stdout streams untouched) so a protocol_mismatch
   # refusal can be recognized and retried once on a compatible client; see
   # "client selection" below. A failed command's stderr is replayed verbatim.
@@ -401,7 +430,7 @@ fm_backend_herdr_cli() {  # <session> <herdr-subcommand-and-args...>
   fi
   failed_bin=$client_bin
   { err=$(HERDR_SESSION="$session" "$failed_bin" "$@" --session "$session" 2>&1 1>&3 3>&-) || rc=$?; } 3>&1
-  if [ "$rc" -ne 0 ]; then
+  if [ "$rc" -ne 0 ] && [ -z "${FM_HERDR_BIN:-}" ]; then
     case "$err" in
       *protocol_mismatch*)
         fm_backend_herdr_client_select "$session" force
@@ -419,16 +448,18 @@ fm_backend_herdr_cli() {  # <session> <herdr-subcommand-and-args...>
 
 # --- client selection --------------------------------------------------------
 #
-# Every operation routed through fm_backend_herdr_cli starts with the first
-# `herdr` on PATH, or the client already selected for that exact session. A
+# When FM_HERDR_BIN is set, every helper executes that exact binary and never
+# clears it or scans PATH on protocol_mismatch. Otherwise every operation routed
+# through fm_backend_herdr_cli starts with the first `herdr` on PATH, or the
+# client already selected for that exact session. A
 # host can carry more than one herdr client (a self-updated copy in
 # ~/.local/bin next to a package-managed one), and the two PATH orders
 # Firstmate runs under (an interactive login shell, and the fixed remote-job
 # PATH that puts ~/.local/bin first - bin/fm-remote-job-lib.sh) can then resolve
 # DIFFERENT binaries. A client older than the running server is answered with
-# error code protocol_mismatch on operational commands (verified: herdr 0.8.2,
-# protocol 20, against a 0.9.0 server, protocol 22), which the read classifiers
-# correctly refuse to interpret.
+# error code protocol_mismatch on operational commands (verified on protocol 20
+# against a protocol 22 server; see docs/verification/runtime-backends.md),
+# which the read classifiers correctly refuse to interpret.
 #
 # The CLI retry path is reactive, never speculative: its happy path makes no
 # extra call on any host, and fakes that never emit protocol_mismatch never see
@@ -444,7 +475,21 @@ fm_backend_herdr_cli() {  # <session> <herdr-subcommand-and-args...>
 # .server.compatible nor both client and server protocols) always keeps the
 # PATH-first client.
 fm_backend_herdr_bin() {
-  printf '%s' "${FM_BACKEND_HERDR_BIN:-herdr}"
+  if [ -n "${FM_HERDR_BIN:-}" ]; then
+    printf '%s' "$FM_HERDR_BIN"
+  else
+    printf '%s' "${FM_BACKEND_HERDR_BIN:-herdr}"
+  fi
+}
+
+# fm_backend_herdr_available: true when the effective herdr binary is available.
+# When FM_HERDR_BIN is set, requires it to be executable and never falls back to PATH.
+fm_backend_herdr_available() {
+  if [ -n "${FM_HERDR_BIN:-}" ]; then
+    [ -x "$FM_HERDR_BIN" ]
+  else
+    command -v herdr >/dev/null 2>&1
+  fi
 }
 
 # fm_backend_herdr_client_candidates: every distinct executable named herdr on
@@ -482,6 +527,7 @@ fm_backend_herdr_client_status() {  # <bin> <session>
 # fm_backend_herdr_client_select: resolve the client for <session> once per
 # process (pass `force` to redo it), per the contract above.
 fm_backend_herdr_client_select() {  # <session> [force]
+  [ -z "${FM_HERDR_BIN:-}" ] || return 0
   local session=$1 candidates first candidate running compatible
   if [ "${2:-}" != force ]; then
     [ "${FM_BACKEND_HERDR_CLIENT_SESSION:-}" != "$session" ] || return 0
@@ -509,19 +555,20 @@ fm_backend_herdr_client_select() {  # <session> [force]
 
 # fm_backend_herdr_tool_check: refuse loudly if herdr, jq, or python3 is missing.
 fm_backend_herdr_tool_check() {
-  command -v herdr >/dev/null 2>&1 || { echo "error: backend=herdr selected but the 'herdr' CLI is not installed (https://herdr.dev) (dual-licensed AGPL-3.0-or-later/commercial)" >&2; return 1; }
+  fm_backend_herdr_available || { echo "error: backend=herdr selected but the 'herdr' CLI is not installed (https://herdr.dev) (dual-licensed AGPL-3.0-or-later/commercial)" >&2; return 1; }
   command -v jq >/dev/null 2>&1 || { echo "error: backend=herdr selected but 'jq' is not installed (required to parse herdr's JSON output)" >&2; return 1; }
   command -v python3 >/dev/null 2>&1 || { echo "error: backend=herdr selected but 'python3' is not installed (required to read process environments and prove runtime ownership)" >&2; return 1; }
   return 0
 }
 
 # fm_backend_herdr_version_check: refuse loudly on a missing/incompatible
-# herdr client. Verified locally: v0.7.1, protocol 14 (herdr status --json's
-# .client.protocol; client info is session-independent, unlike .server).
+# herdr client. Reads .client.protocol from status --json (session-independent,
+# unlike .server; minimum protocol 14).
 fm_backend_herdr_version_check() {
   fm_backend_herdr_tool_check || return 1
-  local status protocol version
-  status=$(herdr status --json 2>/dev/null) || { echo "error: 'herdr status --json' failed; is herdr installed correctly?" >&2; return 1; }
+  local status protocol version client_bin
+  client_bin=${FM_HERDR_BIN:-herdr}
+  status=$("$client_bin" status --json 2>/dev/null) || { echo "error: 'herdr status --json' failed; is herdr installed correctly?" >&2; return 1; }
   protocol=$(printf '%s' "$status" | jq -r '.client.protocol // empty' 2>/dev/null)
   version=$(printf '%s' "$status" | jq -r '.client.version // empty' 2>/dev/null)
   case "$protocol" in
@@ -933,11 +980,11 @@ fm_backend_herdr_projection_focus_snapshot() {  # <session>
 # fm_backend_herdr_projection_focus_restore: verify that one presentation
 # mutation preserved the exact active workspace and tab captured immediately
 # before it.
-# This is the backstop for every focus-unsafe instant: on Herdr 0.7.5 an
-# explicit pane.close that empties a non-focused workspace moves focus to
-# that workspace's neighbor (upstream #1328/#1877), and a pane-death removal
-# before a non-last focused workspace moves focus to the focused workspace's
-# right neighbor (upstream #1621/#1912); both fixes are unreleased.
+# This is the backstop for every focus-unsafe instant: on pre-floor Herdr
+# releases an explicit pane.close that empties a non-focused workspace moves
+# focus to that workspace's neighbor (upstream #1328/#1877), and a pane-death
+# removal before a non-last focused workspace moves focus to the focused
+# workspace's right neighbor (upstream #1621/#1912).
 # A single tab.focus on the exact response-independent pre-operation tab id
 # restores both the workspace and tab atomically.
 fm_backend_herdr_projection_focus_restore() {  # <session> <snapshot> <operation>
@@ -1022,7 +1069,7 @@ fm_backend_herdr_projection_target_tab_mutation_allowed() {  # <session> <tab-id
 # of changing focus. When no live client is attached, the persisted .focused
 # pointer is not a viewer, so the close proceeds; restore is skipped when the
 # close destroys that persisted tab because there is no live focus to preserve.
-# When the close would empty the target workspace, Herdr 0.7.5's explicit
+# When the close would empty the target workspace, pre-floor Herdr's explicit
 # close moves focus to the workspace's neighbor, so the close is planned by
 # fm_backend_herdr_emptying_close_plan: reposition the doomed workspace
 # behind the focused one when needed, then end the pane's verified lone idle
@@ -1134,8 +1181,8 @@ fm_backend_herdr_projection_close_pane_focus_preserving() {  # <session> <pane-i
   [ "$close_status" -eq 0 ]
 }
 
-# Herdr 0.7.5 workspace-removal focus rules (verified against the installed
-# 0.7.5 binary, its v0.7.5 tag source, and the isolated named lab):
+# Pre-floor Herdr workspace-removal focus rules (verified against pre-floor
+# release builds and the isolated named lab; see docs/verification/runtime-backends.md):
 # - An EXPLICIT close that empties a workspace (API pane.close of its last
 #   pane, tab close, or workspace close) routes through
 #   close_selected_workspace, which assigns focus to the closing workspace's
@@ -1147,7 +1194,8 @@ fm_backend_herdr_projection_close_pane_focus_preserving() {  # <session> <pane-i
 #   sat behind it (or the focused workspace was last), and moves focus to the
 #   focused workspace's right neighbor otherwise (upstream issue #1621, fixed
 #   by PR #1912, commit a979916).
-# Both fixes first shipped in Herdr 0.8.0 (protocol 19), verified 2026-08-05.
+# Both fixes first shipped at the herdr-presentation floor in bin/fm-tools.tsv
+# (protocol 19), verified 2026-08-05.
 # Firstmate therefore removes a doomed non-focused workspace by ending its
 # verified lone idle shell (the pane-death path), repositioning it behind the
 # focused workspace first when needed. Moving it to the end preserves every
@@ -1166,8 +1214,8 @@ fm_backend_herdr_projection_close_pane_focus_preserving() {  # <session> <pane-i
 # supported release or is a home's deliberate below-floor opt-in. Session-start
 # cleanup deliberately retires a leftover projection husk on every release,
 # including below the floor. The accepted exposure is limited to the rare
-# downgrade path where a home projected on Herdr 0.8.0 or newer and then moved
-# to a 0.7.x release, and occurs once per leftover workspace at session start
+# downgrade path where a home projected at or above the floor and then moved
+# to an older release, and occurs once per leftover workspace at session start
 # rather than once per task teardown; the exact prior-tab restore bounds it.
 # Refusing that close below the floor would leak workspaces that nothing else
 # removes and block teardown because fm-teardown treats an unconfirmed close as
@@ -1716,7 +1764,9 @@ fm_backend_herdr_server_ensure_failure() {  # <status> <session>
 # fm_backend_herdr_session_client: the client binary fm_backend_herdr_cli uses
 # for <session>, so the startup helper recognizes that client's server process.
 fm_backend_herdr_session_client() {  # <session>
-  if [ "${FM_BACKEND_HERDR_CLIENT_SESSION:-}" = "$1" ]; then
+  if [ -n "${FM_HERDR_BIN:-}" ]; then
+    printf '%s' "$FM_HERDR_BIN"
+  elif [ "${FM_BACKEND_HERDR_CLIENT_SESSION:-}" = "$1" ]; then
     fm_backend_herdr_bin
   else
     printf 'herdr'
@@ -1773,7 +1823,7 @@ fm_backend_herdr_workspace_find() {  # <session>
 # fm_backend_herdr_launcher_identity: the EXACT herdr workspace that the
 # process making this spawn is itself running in.
 #
-# Herdr 0.7.5 injects HERDR_ENV=1, HERDR_PANE_ID, HERDR_SESSION,
+# Herdr injects HERDR_ENV=1, HERDR_PANE_ID, HERDR_SESSION,
 # HERDR_SOCKET_PATH, HERDR_TAB_ID, and HERDR_WORKSPACE_ID into every process it
 # manages a pane for (docs/verification/runtime-backends.md), and a firstmate
 # or secondmate agent's own tool calls inherit the pane and socket identity
@@ -2173,7 +2223,7 @@ fm_backend_herdr_explicit_close_pane_confirmed() {  # <session> <pane_id>
 #                like a shells-only foreground and settled by the same
 #                descendant-process check below.
 #
-# Verified on Herdr 0.9.0 (docs/verification/runtime-backends.md "Stale agent
+# Verified live (docs/verification/runtime-backends.md "Stale agent
 # registration"): process-info's `.name` is the kernel process name (`node` for
 # Pi, `zsh` for a shell), `.argv0` the argv[0] basename (`pi`), and `.argv` /
 # `.cmdline` the full command line, so Pi is identified by argv[0] exactly as
@@ -2278,7 +2328,7 @@ EOF
 # dead|no-agent|stale-agent|live|unknown, from the JSON body of two read-only
 # calls plus the pane's process-level view - never
 # from process exit status, since a business-logic "not found" response is a
-# normal, expected outcome here, not a call failure (real herdr 0.7.1 exits 1
+# normal, expected outcome here, not a call failure (real herdr exits 1
 # for it; the canned-response test fakes exit 0; parsing only the JSON keeps
 # this function correct against either).
 #
@@ -2367,9 +2417,9 @@ fm_backend_herdr_pane_agent_state() {  # <session> <pane_id>
 # shell), and Herdr then applies only reports carrying the session identity it
 # bound: an agent started fresh in that pane reports a new session and its
 # state reports are ignored, leaving the pane frozen at its pre-relaunch value
-# (measured 2026-09-21: herdr 0.9.1, `pane report-agent-session` and
-# `report-agent` accepted with rc=0 but never applied, and `pane release-agent`
-# ineffective from outside the agent process). Handing the bound reference back
+# (measured 2026-09-21, docs/verification/runtime-backends.md:
+# `pane report-agent-session` and `report-agent` accepted with rc=0 but never
+# applied, and `pane release-agent` ineffective from outside the agent process). Handing the bound reference back
 # to the replacement - Pi's own `--session <path-or-id>` - keeps that identity,
 # and the authority with it.
 #
@@ -3179,7 +3229,7 @@ fm_backend_herdr_send_key() {  # <target> <key>
 # fm-peek.sh's/fm-watch.sh's `tmux capture-pane -p -t T -S -N`. --source recent
 # is the closest herdr analogue to tmux's scrollback-bounded capture.
 #
-# Verified CLI quirk (herdr-verification-p2.md "pane read --lines bug", v0.7.1):
+# Verified CLI quirk (herdr-verification-p2.md "pane read --lines bug"):
 # `pane read --source recent --lines N` returns COMPLETELY EMPTY output when N
 # is smaller than the pane's current viewport height (observed threshold ~23
 # rows for a default-sized pane), instead of clamping to the last N lines - it
@@ -3365,7 +3415,7 @@ fm_backend_herdr_rendered_busy_state() {  # <target> [harness] -> busy|idle|unkn
 # rendered-transition, and queued-Enter eligibility.
 #
 # Native confirmation avoids composer-only false refusals from faint idle
-# suggestions. Live Claude on Herdr 0.8.0 can remain natively idle for a landed
+# suggestions. Live Claude on Herdr can remain natively idle for a landed
 # turn, so native idle is not a swallow: composer clearance is still proof.
 #
 # This also still correctly handles the earlier 2026-07-03 incident (a
@@ -3715,7 +3765,7 @@ fm_backend_herdr_send_text_submit() {  # <target> <text> <retries> <enter-sleep>
 # fm_backend_herdr_kill: remove the task's pane, best-effort (mirrors
 # tmux-kill-window's `|| true` contract). Verified: closing a tab's only pane
 # closes the tab too, so a separate tab close is unnecessary.
-# When the close would empty a non-focused workspace, Herdr 0.7.5's explicit
+# When the close would empty a non-focused workspace, pre-floor Herdr's explicit
 # close moves focus to that workspace's neighbor with no restore anywhere in
 # this path, so the kill follows the same focus-safe removal plan as
 # projected cleanup (a verified pane-death removal with the doomed workspace
@@ -3965,8 +4015,9 @@ fm_backend_herdr_pane_for_tab() {  # <session> <workspace_id> <tab_id>
 # server the way a single tmux server is. Rare path in practice (herdr tasks
 # normally carry meta), best-effort.
 fm_backend_herdr_resolve_bare_selector() {  # <name>
-  local name=$1 sessions session tabs tab_id wsid pane_id
-  sessions=$(herdr session list --json 2>/dev/null | jq -r '.sessions[]? | select(.running == true) | .name' 2>/dev/null)
+  local name=$1 sessions session tabs tab_id wsid pane_id client_bin
+  client_bin=${FM_HERDR_BIN:-herdr}
+  sessions=$("$client_bin" session list --json 2>/dev/null | jq -r '.sessions[]? | select(.running == true) | .name' 2>/dev/null)
   while IFS= read -r session; do
     [ -n "$session" ] || continue
     tabs=$(fm_backend_herdr_cli "$session" tab list 2>/dev/null) || continue
@@ -4029,8 +4080,9 @@ fm_backend_herdr_list_live() {  # <session>
 # session's - verified: default -> ~/.config/herdr/herdr.sock, named ->
 # ~/.config/herdr/sessions/<name>/herdr.sock). Empty on any failure.
 fm_backend_herdr_socket_path() {  # <session>
-  local session=$1
-  herdr session list --json 2>/dev/null \
+  local session=$1 client_bin
+  client_bin=$(fm_backend_herdr_session_client "$session")
+  "$client_bin" session list --json 2>/dev/null \
     | jq -r --arg name "$session" '.sessions[]? | select(.name == $name) | .socket_path // empty' 2>/dev/null \
     | head -1
 }
@@ -4045,7 +4097,7 @@ fm_backend_herdr_socket_path() {  # <session>
 # `api schema` read is ~220KB, so callers (the watcher) memoize this per session
 # for a process lifetime rather than probing every poll.
 fm_backend_herdr_events_capable() {  # <session>
-  local session=$1 protocol schema
+  local session=$1 protocol schema client_bin
   case "${FM_BACKEND_HERDR_EVENTS_FORCE:-}" in
     1) return 0 ;;
     0) return 1 ;;
@@ -4054,10 +4106,11 @@ fm_backend_herdr_events_capable() {  # <session>
   if [ -z "${FM_BACKEND_HERDR_EVENT_READER:-}" ]; then
     command -v python3 >/dev/null 2>&1 || return 1
   fi
-  protocol=$(herdr status --json 2>/dev/null | jq -r '.client.protocol // empty' 2>/dev/null)
+  client_bin=$(fm_backend_herdr_session_client "$session")
+  protocol=$("$client_bin" status --json 2>/dev/null | jq -r '.client.protocol // empty' 2>/dev/null)
   case "$protocol" in ''|*[!0-9]*) return 1 ;; esac
   [ "$protocol" -ge "$FM_BACKEND_HERDR_MIN_EVENTS_PROTOCOL" ] || return 1
-  schema=$(herdr api schema --json 2>/dev/null) || return 1
+  schema=$("$client_bin" api schema --json 2>/dev/null) || return 1
   printf '%s' "$schema" | grep -Fq 'events.subscribe' || return 1
   printf '%s' "$schema" | grep -Fq 'pane.agent_status_changed' || return 1
   return 0

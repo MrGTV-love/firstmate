@@ -12,6 +12,7 @@
 #
 # Usage: bash tests/fm-close-at-merge-helpers.test.sh [case...]
 set -u
+unset FM_TASKS_AXI_BIN
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/fm-close-helpers.XXXXXX") || exit 1
 trap 'chmod -R u+rw -- "$TMP" 2>/dev/null; rm -rf -- "$TMP"' EXIT
@@ -180,10 +181,10 @@ test_f7_an_unreadable_task_record_is_reported() {
 typed_branch() {  # <replay: ok|cut> [args...]
   local replay=$1
   shift
-  bash -c 'branch=$(awk "/^pf_form=0\$/ {copy=1} /^exec tasks-axi / {exit} copy {print}" "$1/bin/fm-tasks-axi.sh")
+  bash -c 'branch=$(awk "/^pf_form=0\$/ {copy=1} /^exec / {exit} copy {print}" "$1/bin/fm-tasks-axi.sh")
     . "$1/bin/fm-tasks-axi-lib.sh"; set -u
     REPLAY=$2; shift 2
-    ARGS=("$@") DATA=/dev/null
+    ARGS=("$@") DATA=/dev/null TASKS_AXI_BIN=tasks-axi
     mktemp() { builtin printf "/dev/null\n"; }
     rm() { :; }
     tasks-axi() { builtin printf "{\"ok\":true}\n"; }
@@ -224,10 +225,10 @@ completion_results() {  # prints the directory with waive.toon, waive.json and a
 typed_branch_result() {  # <result-file> [args...]
   local result=$1
   shift
-  bash -c 'branch=$(awk "/^pf_form=0\$/ {copy=1} /^exec tasks-axi / {exit} copy {print}" "$1/bin/fm-tasks-axi.sh")
+  bash -c 'branch=$(awk "/^pf_form=0\$/ {copy=1} /^exec / {exit} copy {print}" "$1/bin/fm-tasks-axi.sh")
     . "$1/bin/fm-backlog-transition-lib.sh"; . "$1/bin/fm-tasks-axi-lib.sh"; set -u
     RESULT=$2 NODELOG=$3 STORE=$4; shift 4
-    ARGS=("$@") DATA=$STORE/data
+    ARGS=("$@") DATA=$STORE/data TASKS_AXI_BIN=tasks-axi
     tasks-axi() { command cat -- "$RESULT"; }
     node() { builtin printf "%s\n" "$*" >> "$NODELOG"; command node "$@"; }
     fm_backlog_tasks_axi_addressing() { FM_BACKLOG_AXI_ROOT=$STORE FM_BACKLOG_AXI_FILE=$STORE/data/backlog.md; }

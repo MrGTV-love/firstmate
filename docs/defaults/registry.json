@@ -135,6 +135,16 @@
       "owner_quote": "Execute Waves 0 through 6 in data/scale-delivery-reset-20261207/playbook.md in order (Wave 1.1 full-matrix 24-slot cap reserving >= 16 Linux slots for PRs)",
       "owner_date": "2026-12-07",
       "effect": "Caps concurrent full-matrix jobs on main at 24 of 40 account Linux slots so PR checks retain >= 16 slots."
+    },
+    {
+      "id": "home-note-max-bytes",
+      "file": "bin/fm-session-start.sh",
+      "name": "HOME_NOTE_MAX_BYTES",
+      "value": "65536",
+      "provenance": "owner-approved",
+      "owner_quote": "data/digest/*.md print at the end of FLEET STATE; no line cap; a 64 KB runaway-only byte cap with a loud \"NOTE CUT\" line",
+      "owner_date": "2026-12-07",
+      "effect": "Runaway-only 64 KiB byte cap per data/digest/*.md home note in the session-start digest, emitting NOTE CUT when exceeded."
     }
   ]
 }
