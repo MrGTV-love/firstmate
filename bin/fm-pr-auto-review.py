@@ -846,14 +846,15 @@ def collect(home, task, url, sha, base, side, meta):
                         continue
             # The reader read the whole diff, so its verdict names every group; the record owner alone judges what it covers.
             covered = sorted(plan["groups"])
+        elif verdict == "FAIL":
+            # A FAIL counts whatever the reader's families, so it names every group it read.
+            covered = sorted(plan["groups"])
         else:
             covered = covered_groups(plan["groups"], [family(m) for m in served])
-            if not covered and verdict == "PASS":
+            if not covered:
                 reason = f"reader families {','.join(sorted({family(m) for m in served}))} cover none of the author groups"
                 burn(att, model_id, f"read of {sha[:12]} by {named} covers nothing: {reason}", reason)
                 continue
-            # A FAIL counts whatever the reader's family, so it names every group it read.
-            covered = covered or sorted(plan["groups"])
         # One row per served model, each naming the groups covered by the read.
         already = recorded_readers(home, url, sha, report, verdict)
         groups = {g: sorted({a["model"] for a in authors}) for g, authors in plan["groups"].items()}

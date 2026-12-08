@@ -1177,6 +1177,7 @@ case $mode in
   bad-served) served="$MODEL extra"; mode=pass ;;
   two-served) extra=deepseek/deepseek-v4-flash; mode=pass ;;
   two-served-same) extra=openai-codex/gpt-6.1-sol; mode=pass ;;
+  two-served-same-fail) extra=openai-codex/gpt-6.1-sol; mode=fail ;;
   rc17) exit_rc=17; mode=pass ;;
   rc17-fail) exit_rc=17; mode=fail ;;
   dod-*) dod=$mode; mode=pass ;;

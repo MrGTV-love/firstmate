@@ -46,6 +46,7 @@ def opt(flag):
 mode, verdict, model, cwd = setting("mode", "receipt"), setting("verdict", "PASS"), opt("--model"), Path.cwd()
 staged = [".claude/skills/assess-done-and-grade/SKILL.md", "contract.md", "pr.diff", "ci-evidence.md", "review-rubric.md"]
 extras = [p for p in ("records.md", "report.md") if (cwd / p).exists()]
+target_staged = ["target.md"] if (cwd / "target.md").is_file() else []
 evidence_root = cwd / "evidence"
 evidence_files = sorted(str(p.relative_to(evidence_root)) for p in evidence_root.rglob("*") if p.is_file() or p.is_symlink()) if evidence_root.is_dir() else []
 evidence_writable = sorted(str(p.relative_to(cwd)) for p in evidence_root.rglob("*") if not p.is_symlink() and os.access(p, os.W_OK)) if evidence_root.is_dir() else []
@@ -55,8 +56,9 @@ source_writable = sorted(str(p.relative_to(cwd)) for p in source_root.rglob("*")
 with open(case / "harness.calls", "a") as log:
     log.write(json.dumps({"harness": name, "model": model, "argv": args, "env": sorted(os.environ),
                           "proxy": {k: os.environ.get(k) for k in ("HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy")},
-                          "writable": [p for p in staged + extras if os.access(cwd / p, os.W_OK)] + source_writable + evidence_writable,
+                          "writable": [p for p in staged + extras + target_staged if os.access(cwd / p, os.W_OK)] + source_writable + evidence_writable,
                           "extras": extras,
+                          "target_text": (cwd / "target.md").read_text() if target_staged else None,
                           "evidence_files": evidence_files,
                           "source_files": source_files,
                           "source_has_git": (source_root / ".git").exists(),
@@ -273,8 +275,11 @@ test_runner_stages_exact_head_source_and_task_evidence() {
   expect_code 'exact head content' "$(jq -r 'select(.harness == "claude") | .source_unchanged' "$case_dir/harness.calls")" \
     "source-evidence: staged source/ must reflect exact PR head bytes, not later local commits"
   expect_code '[]' "$(jq -c 'select(.harness == "claude") | .writable' "$case_dir/harness.calls")" \
-    "source-evidence: staged source/ and evidence files must be read-only"
+    "source-evidence: staged source/, target.md and evidence files must be read-only"
+  assert_contains "$(jq -r 'select(.harness == "claude") | .target_text' "$case_dir/harness.calls")" "$AUTO_URL" \
+    "source-evidence: target.md from the review pack must be staged into the scratch directory"
   prompt_text=$(jq -r 'select(.harness == "claude") | .argv[(.argv | index("-p")) + 1]' "$case_dir/harness.calls")
+  assert_contains "$prompt_text" "target.md" "source-evidence: prompt must direct reviewer to target.md"
   assert_contains "$prompt_text" "source/" "source-evidence: prompt must direct reviewer to source/"
   assert_contains "$prompt_text" "evidence/" "source-evidence: prompt must direct reviewer to evidence/"
   assert_contains "$prompt_text" "records.md" "source-evidence: prompt must direct reviewer to records.md"
@@ -293,6 +298,8 @@ test_runner_stages_exact_head_source_and_task_evidence() {
     >/dev/null 2>&1 || fail "direct-repo: runner must stage source/ from supplied repo_root"
   expect_code 'exact head content' "$(jq -r 'select(.harness == "claude") | .source_unchanged' "$case_dir/harness.calls")" \
     "direct-repo: staged source/ from repo_root must match exact head"
+  expect_code 'null' "$(jq -r 'select(.harness == "claude") | .target_text' "$case_dir/harness.calls")" \
+    "direct-repo: target.md is omitted when the pack has none"
   # When head is unreachable in repo_root and worktree, runner refuses (exit 2) rather than reviewing without source/.
   case_dir=$(rr_case no-source-evidence)
   pack_dir="$case_dir/standalone-pack"

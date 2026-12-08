@@ -13,7 +13,7 @@ missing tracked skill or rubric exits 2 before anything launches, and the lane t
 
 The read runs in a fresh scratch directory outside the home directory, under TMPDIR or else /tmp, since
 Claude reads a parent directory's .claude/ as project instructions. It holds contract.md, the diff, ci-evidence.md,
-closure-diff.patch when the pack has one, review-rubric.md (docs/review-rubric.md), report-format.md,
+target.md when the pack has one, closure-diff.patch when the pack has one, review-rubric.md (docs/review-rubric.md), report-format.md,
 the tracked skills/assess-done-and-grade staged at .claude/skills/assess-done-and-grade with its sibling
 .claude/skills/define-done-and-grading/OPERATIONAL-BOUNDARIES.md, so the skill's relative link resolves,
 source/ (a clean read-only tree export of exact <head> when reachable in <repo-root> or the task worktree),
@@ -300,7 +300,7 @@ def report_format(head, items):
     ])
 
 
-def prompt(harness, url, head, digest, closure, has_source=False, has_records=False, has_report=False, has_evidence=False):
+def prompt(harness, url, head, digest, closure, has_source=False, has_records=False, has_report=False, has_evidence=False, has_target=False):
     return "\n".join(line for line in (
         f"You are the independent reviewer of the pull request {url} at head {head}; you did not build it.",
         f"Before anything else, {harness.load} and follow it for the whole review.",
@@ -310,6 +310,8 @@ def prompt(harness, url, head, digest, closure, has_source=False, has_records=Fa
         f"  The task's dispatch under that brief is its adoption, and the sha256 of contract.md is {digest};"
         " grade against it as the adopted contract.",
         "- pr.diff is the change at that head, and ci-evidence.md lists its check runs.",
+        "- target.md is the pull request's title and body verbatim at that head, including any guard-harm reassessment."
+        if has_target else "",
         "- closure-diff.patch is the fix since the prior failed head; contract.md opens with the closure-check rules."
         if closure else "",
         f"- source/ is a clean read-only snapshot of the repository tree at exact head {head};"
@@ -419,7 +421,7 @@ def collect_task_evidence(review_dir, home, task):
     if home is not None and task:
         roots.append(home.data / task)
     roots.append(review_dir / "evidence")
-    skip_top = {"brief.md", "contract.md", "pr.diff", "ci-evidence.md", "closure-diff.patch",
+    skip_top = {"brief.md", "contract.md", "pr.diff", "ci-evidence.md", "target.md", "closure-diff.patch",
                 "dod-items.txt", "review.md", "session-record.jsonl"}
     for base in roots:
         if not base.is_dir():
@@ -462,12 +464,16 @@ def stage(review_dir, diff, head, scratch, repo_root="", home=None, worktree="")
     if source_repo is None:
         raise Refused(f"cannot resolve exact-head source tree for {head} in {repo_root or worktree or '(no repo)'}")
     closure = (review_dir / "closure-diff.patch").is_file()
+    has_target = (review_dir / "target.md").is_file()
     sources = {**SKILL_FILES, "review-rubric.md": RUBRIC, "contract.md": review_dir / "contract.md",
                "pr.diff": review_dir / diff, "ci-evidence.md": review_dir / "ci-evidence.md",
+               **({"target.md": review_dir / "target.md"} if has_target else {}),
                **({"closure-diff.patch": review_dir / "closure-diff.patch"} if closure else {})}
     files = {target: source.read_bytes() for target, source in sources.items()}
     task = task_from_review_dir(review_dir)
     extras = set()
+    if has_target:
+        extras.add("target.md")
     for name in ("records.md", "report.md"):
         data = read_evidence(review_dir, home, task, name)
         if data is not None:
@@ -565,7 +571,8 @@ def review(argv):
             scratch, model, str(entry.get("effort") or ""),
             prompt(harness, url, head, staged["contract.md"], closure,
                    has_source="source" in extras, has_records="records.md" in extras,
-                   has_report="report.md" in extras, has_evidence="evidence" in extras),
+                   has_report="report.md" in extras, has_evidence="evidence" in extras,
+                   has_target="target.md" in extras),
         )
         rc, output = launch(command, env, scratch)
         sys.stderr.write(output[-3000:])

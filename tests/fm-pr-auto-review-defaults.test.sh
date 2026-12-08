@@ -70,6 +70,16 @@ test_auto_review_trusts_only_a_structured_served_model() {
     "served-two-same: a read partly served by the author's family must not be recorded as coverage"
   expect_code "$AUTO_SONNET,$AUTO_DEEPSEEK" "$(auto_runner_models "$case_dir")" "served-two-same: the next eligible model must be asked"
   expect_code 1 "$(auto_merges "$case_dir")" "served-two-same: the next model's PASS merges"
+  # A multi-model FAIL on a multi-group PR must record every author group the reader saw, even when one served model shares a group's family.
+  case_dir=$(auto_case served-two-same-fail)
+  auto_pipeline_author "$case_dir" claude-sonnet-5-5 anthropic
+  auto_mode "$case_dir" "$AUTO_DEEPSEEK" two-served-same-fail
+  auto_step "$case_dir"; auto_wait "$case_dir"; auto_step "$case_dir"
+  expect_code 0 "$(auto_merges "$case_dir")" "served-two-same-fail: a FAIL must never merge"
+  expect_code 2 "$(auto_reviews "$case_dir")" "served-two-same-fail: every served model must be recorded on FAIL"
+  expect_code '["no-mistakes:anthropic","ship"]' \
+    "$(jq -c 'select(.kind == "review" and .verdict == "FAIL") | .covered_groups' "$case_dir/state/review-records.jsonl" | sort -u)" \
+    "served-two-same-fail: a multi-model FAIL must cover every author group it read, not drop the shared-family group"
   pass "every 'served-model:' line is recorded and judged; a read naming no model, or partly served by an author family, is replaced by the next model's read, never held"
 }
 
