@@ -11,7 +11,6 @@
 # no worktree allocation, and a backlog item still queued - never by wording
 # alone.
 set -u
-unset FM_TASKS_AXI_BIN
 
 # shellcheck source=tests/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -1853,6 +1852,70 @@ test_healthy_memory_admits_within_declared_capacity() {
   pass "healthy fixture memory admits a spawn into a free declared place inside the private temp root, and never lifts the cap"
 }
 
+# Dead panes, missing windows, and targetless records hold no place under a
+# project cap, while alive and ambiguous/unreadable endpoints keep holding a
+# place fail-closed.
+test_dead_missing_and_targetless_records_hold_no_place() {
+  local case_dir home out rc=0 before worktrees
+  case_dir=$(make_case ghost-capacity task-new task-d task-e)
+  home="$case_dir/home"
+  declare_capacity "$home" "project 1"
+
+  write_live "$home" dead-a "$case_dir/project"
+  printf 'fm-dead-a\n' > "$case_dir/dead-windows"
+
+  write_live "$home" missing-b "$case_dir/project"
+  printf 'fm-missing-b\n' > "$case_dir/missing-windows"
+
+  fm_write_meta "$home/state/targetless-c.meta" \
+    "project=$case_dir/project" \
+    "kind=ship" \
+    "mode=no-mistakes"
+
+  out=$(spawn_ship "$case_dir" task-new) || rc=$?
+  expect_code 0 "$rc" "dead, missing, or targetless ghost records blocked a fresh spawn: $out"
+  assert_contains "$out" "spawned task-new" "fresh spawn did not launch past ghost records"
+  assert_present "$home/state/task-new.meta" "fresh spawn did not publish its record"
+
+  # task-new now has a live (codex) pane, so the next spawn must defer at capacity 1.
+  before=$(call_count "$case_dir")
+  worktrees=$(worktree_list "$case_dir")
+  rc=0
+  out=$(spawn_ship "$case_dir" task-d "$case_dir/unused") || rc=$?
+  expect_code "$DEFER_EXIT" "$rc" "an alive worker did not hold the project place: $out"
+  assert_contains "$out" "1 already hold a place (task-new)" "the deferral did not name only the alive worker"
+  assert_nothing_created "$case_dir" "$home" task-d "$before" "$worktrees"
+
+  # Replace task-new with an ambiguous non-shell foreground process (python3);
+  # it must still hold 1 place fail-closed and defer task-e.
+  rm -f "$home/state/task-new.meta"
+  write_live "$home" ambig-e "$case_dir/project"
+  printf 'fm-ambig-e\n' > "$case_dir/ambiguous-windows"
+
+  before=$(call_count "$case_dir")
+  worktrees=$(worktree_list "$case_dir")
+  rc=0
+  out=$(spawn_ship "$case_dir" task-e "$case_dir/unused") || rc=$?
+  expect_code "$DEFER_EXIT" "$rc" "an ambiguous endpoint did not hold its place fail-closed: $out"
+  assert_contains "$out" "1 already hold a place (ambig-e)" "the deferral did not name the ambiguous worker"
+  assert_nothing_created "$case_dir" "$home" task-e "$before" "$worktrees"
+
+  # An unreadable endpoint state also stays counted fail-closed.
+  rm -f "$home/state/ambig-e.meta"
+  write_live "$home" unread-f "$case_dir/project"
+  printf 'fm-unread-f\n' > "$case_dir/unreadable-windows"
+
+  before=$(call_count "$case_dir")
+  worktrees=$(worktree_list "$case_dir")
+  rc=0
+  out=$(spawn_ship "$case_dir" task-e "$case_dir/unused") || rc=$?
+  expect_code "$DEFER_EXIT" "$rc" "an unreadable endpoint did not hold its place fail-closed: $out"
+  assert_contains "$out" "1 already hold a place (unread-f)" "the deferral did not name the unreadable worker"
+  assert_nothing_created "$case_dir" "$home" task-e "$before" "$worktrees"
+
+  pass "dead, missing, and targetless records hold no place while alive, ambiguous, and unreadable endpoints hold 1 place fail-closed"
+}
+
 test_memory_admission_defers_before_dispatch_then_admits_recovery
 test_healthy_memory_admits_within_declared_capacity
 test_cpu_sampler_portability_and_failure_extreme
@@ -1899,3 +1962,4 @@ test_failed_spawn_after_admission_holds_no_place
 test_unreadable_declaration_refuses_every_spawn
 test_batch_reports_a_deferred_pair
 test_orca_spawn_is_admitted_under_the_shared_project_lock
+test_dead_missing_and_targetless_records_hold_no_place
