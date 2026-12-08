@@ -90,22 +90,91 @@ fm_tools_dir() {
 # fm_tool_row <id>: the tool row's fields after the type, tab-separated:
 # id kind version release-repo probe-args probe-prefix
 fm_tool_row() {
-  local id=$1 file row
+  local id=$1 file row rc=0
   file=$(fm_tools_file)
   [ -r "$file" ] || { fm_tool_err "registry $file is not readable"; return 1; }
-  row=$(awk -F '\t' -v id="$id" '$1 == "tool" && $2 == id {
-      print $2 "\t" $3 "\t" $4 "\t" $5 "\t" $6 "\t" $7 }' "$file")
+  row=$(awk -F '\t' -v id="$id" '
+    $1 == "tool" && $2 == id {
+      if (NF != 7 || $2 == "" || $3 == "" || $4 == "" || $5 == "" || $6 == "" || $7 == "") {
+        bad = 1
+        exit 2
+      }
+      print $2 "\t" $3 "\t" $4 "\t" $5 "\t" $6 "\t" $7
+    }
+    END { if (bad) exit 2 }' "$file") || rc=$?
+  if [ "$rc" -eq 2 ]; then
+    fm_tool_err "tool '$id' row in $file must have 7 non-empty tab-separated fields"
+    return 1
+  elif [ "$rc" -ne 0 ]; then
+    return 1
+  fi
   [ -n "$row" ] || { fm_tool_err "no tool '$id' in $file"; return 1; }
-  # A second row for one key would be silently shadowed; refuse it.
+  # A second row for one key would be silently shadowed; refuse it across all kinds.
   [ "$(printf '%s\n' "$row" | wc -l | tr -d ' ')" -eq 1 ] \
     || { fm_tool_err "tool '$id' has more than one row in $file"; return 1; }
   printf '%s\n' "$row"
 }
 
 # fm_tool_ids [kind]: every tool id, optionally of one kind, in registry order.
+# Validates every tool row's exact field count and unique IDs across all kinds.
 fm_tool_ids() {
-  awk -F '\t' -v kind="${1:-}" '$1 == "tool" && (kind == "" || $3 == kind) { print $2 }' \
-    "$(fm_tools_file)"
+  local kind=${1:-} file out rc=0
+  file=$(fm_tools_file)
+  [ -r "$file" ] || { fm_tool_err "registry $file is not readable"; return 1; }
+  out=$(awk -F '\t' -v kind="$kind" '
+    $1 == "tool" {
+      if (NF != 7 || $2 == "" || $3 == "" || $4 == "" || $5 == "" || $6 == "" || $7 == "") {
+        printf "bad-fields\t%s\n", $2 > "/dev/stderr"
+        bad = 2
+        exit 2
+      }
+      if (++seen[$2] > 1) {
+        printf "duplicate\t%s\n", $2 > "/dev/stderr"
+        bad = 3
+        exit 3
+      }
+      if (kind == "" || $3 == kind) print $2
+    }
+    END { if (bad) exit bad }' "$file" 2>/dev/null) || rc=$?
+  if [ "$rc" -eq 2 ]; then
+    fm_tool_err "malformed tool row in $file (expected 7 non-empty tab-separated fields)"
+    return 1
+  elif [ "$rc" -eq 3 ]; then
+    fm_tool_err "duplicate tool id in $file (tool IDs must be unique across all kinds)"
+    return 1
+  elif [ "$rc" -ne 0 ]; then
+    return 1
+  fi
+  [ -z "$out" ] || printf '%s\n' "$out"
+}
+
+# fm_tool_npm_before: the single npm-before UTC instant in the registry.
+fm_tool_npm_before() {
+  local file out rc=0
+  file=$(fm_tools_file)
+  [ -r "$file" ] || { fm_tool_err "registry $file is not readable"; return 1; }
+  out=$(awk -F '\t' '
+    $1 == "npm-before" {
+      if (NF != 2 || $2 == "") {
+        bad = 2
+        exit 2
+      }
+      count++
+      val = $2
+    }
+    END {
+      if (bad) exit bad
+      if (count == 0) exit 3
+      if (count > 1) exit 4
+      print val
+    }' "$file") || rc=$?
+  case "$rc" in
+    0) printf '%s\n' "$out" ;;
+    2) fm_tool_err "npm-before row in $file must have 2 non-empty tab-separated fields"; return 1 ;;
+    3) fm_tool_err "no npm-before row in $file"; return 1 ;;
+    4) fm_tool_err "more than one npm-before row in $file"; return 1 ;;
+    *) return 1 ;;
+  esac
 }
 
 # fm_tool_retired: every retired pin owner path the registry lists.
@@ -179,8 +248,13 @@ fm_tool_asset() {
 fm_tool_cache_path() {
   local id=$1 kind version platform asset sha dir
   kind=$(fm_tool_kind "$id") || return 1
-  [ "$kind" = exact ] \
-    || { fm_tool_err "tool '$id' has kind '$kind' (only 'exact' pins have a verified cache path)"; return 1; }
+  if [ "$kind" = npm ]; then
+    fm_tool_err "tool '$id' has kind 'npm' (install it with bin/fm-ci-install-tools.sh, not bin/fm-tool.sh path)"
+    return 1
+  elif [ "$kind" != exact ]; then
+    fm_tool_err "tool '$id' has kind '$kind' (only 'exact' pins have a verified cache path)"
+    return 1
+  fi
   version=$(fm_tool_version "$id") || return 1
   platform=$(fm_tool_platform) || return 1
   asset=$(fm_tool_asset "$id" "$platform") || return 1

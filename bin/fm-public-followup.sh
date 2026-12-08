@@ -151,6 +151,8 @@ DATA="${FM_DATA_OVERRIDE:-$FM_HOME/data}"
 
 # shellcheck source=bin/fm-public-followup-lib.sh
 . "$SCRIPT_DIR/fm-public-followup-lib.sh"
+# shellcheck source=bin/fm-tasks-axi-lib.sh
+. "$SCRIPT_DIR/fm-tasks-axi-lib.sh"
 # shellcheck source=bin/fm-secondmate-registry-lib.sh
 . "$SCRIPT_DIR/fm-secondmate-registry-lib.sh"
 
@@ -216,7 +218,7 @@ next_attempt_rfc3339() {
 
 require_tools() {
   command -v jq >/dev/null 2>&1 || die "jq is required" 1
-  command -v tasks-axi >/dev/null 2>&1 || die "tasks-axi is required" 1
+  fm_tasks_axi_resolved_bin >/dev/null 2>&1 || die "tasks-axi is required" 1
 }
 
 # Every tasks-axi call addresses $FM_HOME/data, the home whose backlog owns the
@@ -864,7 +866,7 @@ cmd_pending() {
   local listing id payload delivery task_state summary platform request expires printed=0 loop_state settled stamp_rc
   # An unreadable backlog with registrations present is exactly the silence this
   # whole path exists to prevent, so say so rather than printing nothing.
-  if ! command -v jq >/dev/null 2>&1 || ! command -v tasks-axi >/dev/null 2>&1 \
+  if ! command -v jq >/dev/null 2>&1 || ! fm_tasks_axi_resolved_bin >/dev/null 2>&1 \
       || ! listing=$(tx public-followup list --json 2>/dev/null) || [ -z "$listing" ] \
       || ! printf '%s' "$listing" | jq -e '
         type == "object"
@@ -1369,7 +1371,7 @@ cmd_guard_work() {
 
   # From here the work IS bound to a public promise, so an unreadable state is a
   # blocking answer, not a pass: cleanup must never proceed on a guess.
-  if ! command -v jq >/dev/null 2>&1 || ! command -v tasks-axi >/dev/null 2>&1; then
+  if ! command -v jq >/dev/null 2>&1 || ! fm_tasks_axi_resolved_bin >/dev/null 2>&1; then
     printf 'cannot verify the public commitments bound to %s/%s: jq and tasks-axi are required\n' \
       "$work_home" "$work_id"
     exit 3

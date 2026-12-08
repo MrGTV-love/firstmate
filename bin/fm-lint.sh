@@ -639,31 +639,50 @@ fm_lint_run_workflows() {
 
 # Pinned tool versions live only in bin/fm-tools.tsv. Two repo checks keep it
 # that way. A line under bin/ or .github/ whose content attributes a SemVer
-# N.N.N literal (not a 4-part number) to a registered tool - either via an
-# identifier assignment or via direct tool-to-version phrasing without an
-# intervening unrelated token - fails, so a stale pin fails as well as a copied
-# current one; filenames never contribute a tool match, GitHub Action SHA pins
-# are skipped, and tests/ (deliberate mismatch fixtures) and docs/ (dated
-# records) are out of that scope. Any tracked reference to a retired pin owner
-# the registry lists fails everywhere except historical logs under
-# docs/verification/.
+# N.N.N literal (not a 4-part number) to a registered tool (by tool ID, npm
+# package name, or alias such as tsc) - either via an identifier assignment or
+# via direct tool-to-version phrasing without an intervening unrelated token -
+# fails, so a stale pin fails as well as a copied current one; filenames never
+# contribute a tool match, GitHub Action SHA pins are skipped, and tests/
+# (deliberate mismatch fixtures) and docs/ (dated records) are out of that
+# scope. Any tracked reference to a retired pin owner the registry lists fails
+# everywhere except historical logs under docs/verification/.
 fm_lint_pin_literals() {
   [ "$EXPLICIT_PATHS" -eq 0 ] || return 0
-  local ids findings rc=0 path
-  ids=$(fm_tool_ids)
-  if [ -n "$ids" ]; then
-    findings=$(python3 - "$ids" <<'PY'
+  local tools_file findings rc=0 path
+  tools_file=$(fm_tools_file)
+  if [ -r "$tools_file" ]; then
+    findings=$(python3 - "$tools_file" <<'PY'
 import os
 import re
 import sys
 
-ids = [line.strip() for line in sys.argv[1].splitlines() if line.strip()]
-if not ids:
+tools_file = sys.argv[1]
+tokens = set()
+with open(tools_file, encoding="utf-8") as fh:
+    for raw_line in fh:
+        line = raw_line.rstrip("\r\n")
+        if not line or line.lstrip().startswith("#"):
+            continue
+        fields = line.split("\t")
+        if len(fields) < 7 or fields[0] != "tool":
+            continue
+        tid, kind, pkg = fields[1], fields[2], fields[4]
+        tokens.add(re.escape(tid).replace(r"\-", r"[-_]"))
+        if kind == "npm" and pkg and pkg != "-":
+            tokens.add(re.escape(pkg))
+            if pkg.startswith("@") and "/" in pkg:
+                unscoped = pkg.split("/", 1)[1]
+                if "-" in unscoped:
+                    tokens.add(re.escape(unscoped).replace(r"\-", r"[-_]"))
+        if tid == "typescript":
+            tokens.add("tsc")
+
+if not tokens:
     sys.exit(0)
 
-# Longest first so compound ids (e.g. herdr-presentation) match before base ids.
-tokens = [re.escape(tid).replace(r"\-", r"[-_]") for tid in sorted(set(ids), key=len, reverse=True)]
-tool_alt = "|".join(tokens)
+# Longest first so compound ids and scoped package names match before base ids.
+tool_alt = "|".join(sorted(tokens, key=len, reverse=True))
 
 # SemVer N.N.N (optional leading v and prerelease), rejecting 4-part numbers like 1.2.3.4
 # while still matching sentence-ending versions like "0.12.0.".

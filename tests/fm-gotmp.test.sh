@@ -152,8 +152,10 @@ SH
   # fm-tasks-axi-lib.sh: stub (teardown sources it). Report no backend so the
   # fused backlog close is skipped and the follow-up echo takes the plain-message
   # path; there is no tasks-axi and no backlog in this fixture.
-  cat > "$fake/bin/fm-tasks-axi-lib.sh" <<'SH'
-FM_TASKS_AXI_MIN=0.2.6
+  cat > "$fake/bin/fm-tasks-axi-lib.sh" <<SH
+FM_TASKS_AXI_MIN=$("$ROOT/bin/fm-tool.sh" version tasks-axi)
+fm_tasks_axi_bin() { printf '%s\n' "\${FM_TASKS_AXI_BIN:-tasks-axi}"; }
+fm_tasks_axi_resolved_bin() { return 1; }
 fm_tasks_axi_backend() { printf 'markdown\n'; }
 fm_tasks_axi_backend_available() { return 1; }
 fm_tasks_axi_compatible() { return 1; }

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Teardown foreign-copy and locked own-nested closeout driver tests.
 set -u
+unset FM_TASKS_AXI_BIN
 
 # shellcheck source=tests/fm-teardown-helpers.sh
 . "$(dirname "${BASH_SOURCE[0]}")/fm-teardown-helpers.sh"

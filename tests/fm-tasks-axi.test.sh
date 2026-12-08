@@ -47,9 +47,10 @@ make_split() {  # <name>; prints the case directory
 
 # Run the wrapper from the code root, as firstmate does.
 wrapper_from_code() {  # <case-dir> <tasks-axi args...>
-  local dir=$1
+  local dir=$1 tx_bin=${FM_TASKS_AXI_BIN:-}
   shift
-  (cd "$dir/code" && FM_HOME="$dir/home" FM_ROOT_OVERRIDE="$dir/code" "$WRAPPER" "$@")
+  [ ! -x "$dir/fakebin/tasks-axi" ] || tx_bin="$dir/fakebin/tasks-axi"
+  (cd "$dir/code" && FM_HOME="$dir/home" FM_ROOT_OVERRIDE="$dir/code" FM_TASKS_AXI_BIN="$tx_bin" "$WRAPPER" "$@")
 }
 
 # Only the shadow-backlog lines matter here; the rest of a detect-only local

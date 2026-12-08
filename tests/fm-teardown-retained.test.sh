@@ -1355,7 +1355,8 @@ test_a_held_close_in_a_superseded_pool_folder_refuses_without_lease_path() {
   assert_absent "$FOREIGN_CASE/data/held-foreign-copies.log" "held-superseded-no-path: a refused close wrote a held-copy record"
   held_assert_untouched "held-superseded-no-path" "$FOREIGN_CASE" "$FOREIGN_COPY"
   # Moving treehouse-lease in a private registry moves the refusal version string.
-  printf 'tool\ttreehouse-lease\tfloor\t9.9.9-fm\t-\t--version\tv\n' > "$FOREIGN_CASE/custom-tools.tsv"
+  awk -F '\t' -v OFS='\t' '$1 == "tool" && $2 == "treehouse-lease" { $4 = "9.9.9-fm" } { print }' \
+    "$ROOT/bin/fm-tools.tsv" > "$FOREIGN_CASE/custom-tools.tsv"
   FM_TOOLS_FILE="$FOREIGN_CASE/custom-tools.tsv" run_foreign_teardown rc
   expect_code 1 "$rc" "held-superseded-no-path (custom floor): expected refusal"
   assert_grep "needs treehouse v9.9.9-fm or later (treehouse lease --path)" "$FOREIGN_CASE/stderr" \

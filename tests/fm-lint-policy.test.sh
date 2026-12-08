@@ -108,7 +108,9 @@ test_rejects_pin_literals_and_retired_owners() {
   for line in "REQUIRED_SHELLCHECK=$REQUIRED" 'SHELLCHECK_VERSION=0.11.0' \
     "# pins actionlint $("$ROOT/bin/fm-tool.sh" version actionlint)" '# Use ShellCheck 0.12.0.' \
     'FM_HERDR_CI_VERSION="0.7.3"' "TREEHOUSE_PIN='1.9.0'" \
-    '# needs treehouse v3.1.7-fm or later' '# Herdr pin 0.7.4'; do
+    '# needs treehouse v3.1.7-fm or later' '# Herdr pin 0.7.4' \
+    'FM_TASKS_AXI_MIN=0.2.6' 'tasks-axi@0.2.6' \
+    '@earendil-works/pi-coding-agent@1.8.0' 'tsc 7.0.2' 'TSC_VERSION=7.0.2' '@types/node@22.19.19'; do
     printf '#!/usr/bin/env bash\n%s\n' "$line" > "$repo/bin/planted.sh"
     git -C "$repo" add -A
     rc=0
@@ -116,6 +118,19 @@ test_rejects_pin_literals_and_retired_owners() {
     [ "$rc" -ne 0 ] || fail "lint passed a pinned version written in bin/: $line"
     assert_contains "$out" "bin/planted.sh" "the pin-literal finding did not name the file for: $line"
   done
+  # Cross-tool comments attributing versions to another tool (and unrelated tokens
+  # like api) must pass even when a pinned tool name appears earlier on the line.
+  cat > "$repo/bin/planted.sh" <<'SH'
+#!/usr/bin/env bash
+# ELLIPSIS, not Pi's three ASCII dots (verified byte-level on omp 18.1.2,
+# and -e shape as Pi, verified on omp 18.1.11. The differences are all at
+# Herdr on omp 18.1.11
+# api 1.2.3
+SH
+  git -C "$repo" add -A
+  rc=0
+  out=$(CI='' GITHUB_ACTIONS='' FM_LINT_JOBS=1 "$repo/bin/fm-lint.sh" 2>&1) || rc=$?
+  [ "$rc" -eq 0 ] || fail "lint rejected legitimate cross-tool or api comments (exit $rc)"$'\n'"$out"
   rm "$repo/bin/planted.sh"
   # Allowed non-pin lines: 4-part numbers, mixed-tool attributions in both orders,
   # filename-only matches (tool name in filename, version only in content), and

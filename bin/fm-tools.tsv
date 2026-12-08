@@ -8,12 +8,18 @@
 # one commit, and run bin/fm-tool.sh verify-assets before pushing it.
 #
 # tool  <id>  <kind>  <version>  <release-repo>  <probe-args>  <probe-prefix>
+# npm-before  <UTC-instant>   npm --before resolution cutoff for all npm rows.
 tool	shellcheck	exact	0.12.0	koalaman/shellcheck	--version	version:
 tool	actionlint	exact	1.7.12	rhysd/actionlint	-version	-
 tool	herdr	exact	0.7.4	ogulcancelik/herdr	--version	herdr
 tool	treehouse	exact	2.0.1	kunchenguid/treehouse	--version	v
 tool	herdr-presentation	floor	0.8.0	ogulcancelik/herdr	--version	herdr
 tool	treehouse-lease	floor	3.1.7-fm	-	--version	v
+npm-before	2026-12-04T00:00:00Z
+tool	tasks-axi	npm	0.2.6	tasks-axi	--version	-
+tool	pi	npm	1.8.0	@earendil-works/pi-coding-agent	--version	-
+tool	typescript	npm	7.0.2	typescript	--version	Version
+tool	types-node	npm	22.19.19	@types/node	-	-
 #
 # asset  <id>  <platform>  <asset-name>  <format>  <member>  <max-bytes>  <archive-sha256>  <binary-sha256>
 #

@@ -11,6 +11,7 @@
 # no worktree allocation, and a backlog item still queued - never by wording
 # alone.
 set -u
+unset FM_TASKS_AXI_BIN
 
 # shellcheck source=tests/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"

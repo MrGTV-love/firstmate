@@ -4360,7 +4360,7 @@ effort_flag_for_harness() {
     esac
     ;;
   pi | pi-signed)
-    # Pi 0.80.6 accepts the full shared effort vocabulary, including max, through
+    # Pi accepts the full shared effort vocabulary, including max, through
     # its --thinking flag.
     case "$effort" in
     ultra)

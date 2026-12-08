@@ -116,7 +116,7 @@ jobs:
                 .github/workflows/ci.yml|.no-mistakes.yaml|\
                 bin/fm-test-run.sh|bin/fm-test-isolation-proof.sh|\
                 bin/fm-lint.sh|bin/fm-lint-cache.pl|bin/fm-lint-workflows.sh|\
-                bin/fm-tools.tsv|bin/fm-tools-lib.sh|bin/fm-tool.sh|\
+                bin/fm-tools.tsv|bin/fm-tools-lib.sh|bin/fm-tool.sh|bin/fm-ci-install-tools.sh|\
                 bin/fm-cpu-pass.sh|bin/fm-cpu-pass.py|bin/fm-duration.py|\
                 bin/fm-proc-budget.sh|bin/fm-proc-budget-memory.py|bin/fm-proc-budget-tree.py|\
                 tests/lib.sh|tests/fixtures.sh|tests/fm-cpu-pass-concurrency.py)
@@ -361,8 +361,11 @@ jobs:
       - uses: actions/checkout@v6
         with:
           fetch-depth: 0
-      - name: Install pinned tasks-axi, Pi, and TypeScript
-        run: bin/fm-ci-install-tools.sh tasks-axi pi typescript
+      - name: Install pinned tasks-axi, Pi, TypeScript, and Node types
+        run: |
+          set -eu
+          bin/fm-ci-install-tools.sh --prefix "$RUNNER_TEMP/fm-npm" --github-env tasks-axi pi typescript types-node
+          printf '%s/bin\n' "$RUNNER_TEMP/fm-npm" >> "$GITHUB_PATH"
       - name: Download the PR test selection
         if: needs.pr-plan.outputs.run_full != 'true'
         uses: actions/download-artifact@v4
@@ -403,7 +406,10 @@ jobs:
         with:
           fetch-depth: 0
       - name: Install pinned tasks-axi
-        run: bin/fm-ci-install-tools.sh tasks-axi
+        run: |
+          set -eu
+          bin/fm-ci-install-tools.sh --prefix "$RUNNER_TEMP/fm-npm" --github-env tasks-axi
+          printf '%s/bin\n' "$RUNNER_TEMP/fm-npm" >> "$GITHUB_PATH"
       - name: Download the PR test selection
         if: needs.pr-plan.outputs.run_full != 'true'
         uses: actions/download-artifact@v4
@@ -441,7 +447,10 @@ jobs:
         with:
           fetch-depth: 0
       - name: Install pinned tasks-axi
-        run: bin/fm-ci-install-tools.sh tasks-axi
+        run: |
+          set -eu
+          bin/fm-ci-install-tools.sh --prefix "$RUNNER_TEMP/fm-npm" --github-env tasks-axi
+          printf '%s/bin\n' "$RUNNER_TEMP/fm-npm" >> "$GITHUB_PATH"
       - name: Download the PR test selection
         if: needs.pr-plan.outputs.run_full != 'true'
         uses: actions/download-artifact@v4
@@ -496,7 +505,10 @@ jobs:
           }
           tmux -V
       - name: Install pinned tasks-axi and Pi
-        run: bin/fm-ci-install-tools.sh tasks-axi pi
+        run: |
+          set -eu
+          bin/fm-ci-install-tools.sh --prefix "$RUNNER_TEMP/fm-npm" --github-env tasks-axi pi
+          printf '%s/bin\n' "$RUNNER_TEMP/fm-npm" >> "$GITHUB_PATH"
       - name: Download the PR test selection
         if: needs.pr-plan.outputs.run_full != 'true'
         uses: actions/download-artifact@v4
@@ -558,7 +570,10 @@ jobs:
       # runtime, so without it they gate-skip and pass silently. It is a public
       # npm package and needs no credential, so CI can hold the real thing.
       - name: Install pinned tasks-axi and Pi
-        run: bin/fm-ci-install-tools.sh tasks-axi pi
+        run: |
+          set -eu
+          bin/fm-ci-install-tools.sh --prefix "$RUNNER_TEMP/fm-npm" --github-env tasks-axi pi
+          printf '%s/bin\n' "$RUNNER_TEMP/fm-npm" >> "$GITHUB_PATH"
       - name: Download the PR test selection
         if: needs.pr-plan.outputs.run_full != 'true'
         uses: actions/download-artifact@v4
@@ -638,7 +653,10 @@ jobs:
           printf 'XDG_CONFIG_HOME=%s\n' "$herdr_cfg" >> "$GITHUB_ENV"
           printf 'FM_HERDR_LAB_STATE_DIR=%s\n' "$herdr_lab_state" >> "$GITHUB_ENV"
       - name: Install pinned tasks-axi for recovery regression
-        run: bin/fm-ci-install-tools.sh tasks-axi
+        run: |
+          set -eu
+          bin/fm-ci-install-tools.sh --prefix "$RUNNER_TEMP/fm-npm" --github-env tasks-axi
+          printf '%s/bin\n' "$RUNNER_TEMP/fm-npm" >> "$GITHUB_PATH"
       - name: Assert Herdr and Treehouse pins and protocol floor
         run: |
           set -eu
@@ -857,10 +875,8 @@ jobs:
           [ "$parse_fail" -eq 0 ] || { echo "::error::stock macOS Bash 3.2 parse sweep failed"; exit 1; }
 
           command -v npm >/dev/null || { echo "::error::npm is required to install tasks-axi"; exit 1; }
-          bin/fm-ci-install-tools.sh tasks-axi >/dev/null
-          PATH="$(npm prefix -g)/bin:$PATH"
-          export PATH
-          command -v tasks-axi >/dev/null || { echo "::error::tasks-axi is required for the stock Bash regressions"; exit 1; }
+          eval "$(bin/fm-ci-install-tools.sh --prefix "$RUNNER_TEMP/fm-npm" --print-env tasks-axi)"
+          [ -n "${FM_TASKS_AXI_BIN:-}" ] && [ -x "$FM_TASKS_AXI_BIN" ] || { echo "::error::FM_TASKS_AXI_BIN is required for the stock Bash regressions"; exit 1; }
 
           # The two long single-worker scripts take a pass of the runner's CPU pass pool like any heavy test burst
           # (docs/cpu-pass-pool.md); the pass tool is stock-bash safe, and without python3 it runs the command unpooled.
