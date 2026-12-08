@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Shared fixture and runner module for the bin/fm-pr-merge.sh test groups
-# (test_pr_merge_groups_partition_one_inventory in tests/fm-test-run.test.sh
+# (test_pr_merge_groups_partition_one_inventory in tests/fm-test-run-splits.test.sh
 # lists them). bin/fm-pr-merge.sh is the one path
 # firstmate uses to merge a task's PR, which must record pr= and any available
 # pr_head= into the task's meta so fm-teardown.sh's landed-check has a PR

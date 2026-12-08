@@ -30,7 +30,6 @@ portable-parallel	tests/fm-send-strict.test.sh	9028
 portable-parallel	tests/fm-spawn-batch.test.sh	12002
 portable-parallel	tests/fm-supervision-instructions.test.sh	3723
 portable-parallel	tests/fm-test-run-moved-treehouse.test.sh	15000
-portable-parallel	tests/fm-test-run.test.sh	1356235
 portable-parallel	tests/fm-tmux-submit-busy.test.sh	13804
 portable-parallel	tests/fm-transition-lib.test.sh	1284
 portable-parallel	tests/fm-x-mode.test.sh	47853
@@ -411,7 +410,13 @@ portable-serial	tests/fm-test-fixture-cleanup.test.sh	4736
 portable-serial	tests/fm-test-fixtures.test.sh	18329
 portable-serial	tests/fm-test-isolation-proof.test.sh	4963
 portable-serial	tests/fm-test-reap-orphans.test.sh	21924
-portable-serial	tests/fm-test-run.test.sh	1356235
+portable-serial	tests/fm-test-run-bounds.test.sh	40113
+portable-serial	tests/fm-test-run-changed.test.sh	463553
+portable-serial	tests/fm-test-run-parallel-lanes.test.sh	211851
+portable-serial	tests/fm-test-run-scheduler.test.sh	223885
+portable-serial	tests/fm-test-run-serial-shards.test.sh	359507
+portable-serial	tests/fm-test-run-splits.test.sh	28964
+portable-serial	tests/fm-test-run.test.sh	32334
 portable-serial	tests/fm-test-size-guard.test.sh	3000
 portable-serial	tests/fm-test-sweep.test.sh	26150
 portable-serial	tests/fm-tier1-reap.test.sh	3908
