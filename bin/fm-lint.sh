@@ -2085,16 +2085,18 @@ fm_lint_root_weights() {
 }
 
 fm_lint_select_balanced_subset() { # <want> <total>
-  local want=$1 total=$2 weights_out index path
+  local want=$1 total=$2 weights_out index path partition_count=0
   PARTITION_ROOTS=()
   weights_out=$(set -o pipefail; fm_lint_root_weights | awk -F '\t' '
     NR == FNR { hint[$1]=$2; next }
     { printf "%s\t%s\t%s\n", (($3 in hint) ? hint[$3] : 6000), $2, $3 }
   ' <(fm_lint_partition_weight_hints) -) || return $?
   while IFS="$TAB" read -r index path; do
+    [ -n "$path" ] || continue
     PARTITION_ROOTS+=("$path")
+    partition_count=$((partition_count + 1))
   done < <(printf '%s\n' "$weights_out" | LC_ALL=C sort -t "$TAB" -k1,1nr -k2,2n | awk -F '\t' -v want="$want" -v total="$total" '
-    {
+    NF >= 3 {
       shard=1
       for (candidate=2; candidate<=total; candidate++)
         if (load[candidate] < load[shard]) shard=candidate
@@ -2103,8 +2105,8 @@ fm_lint_select_balanced_subset() { # <want> <total>
     }
   ' | LC_ALL=C sort -t "$TAB" -k1,1n)
   ROOTS=()
-  if [ "${#PARTITION_ROOTS[@]}" -gt 0 ]; then
-    ROOTS=("${PARTITION_ROOTS[@]}")
+  if [ "$partition_count" -gt 0 ]; then
+    ROOTS=(${PARTITION_ROOTS[@]+"${PARTITION_ROOTS[@]}"})
   fi
 }
 
@@ -2123,7 +2125,7 @@ if [ "$LIST_FILES" -eq 1 ]; then
     printf 'fm-lint.sh: --list-files does not accept explicit paths.\n' >&2
     exit 2
   }
-  [ "$ROOT_COUNT" -eq 0 ] || printf '%s\n' "${ROOTS[@]}"
+  [ "$ROOT_COUNT" -eq 0 ] || printf '%s\n' ${ROOTS[@]+"${ROOTS[@]}"}
   exit 0
 fi
 

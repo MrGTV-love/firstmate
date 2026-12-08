@@ -1146,17 +1146,26 @@ SH
   [ "$(cat "$wf_log")" = "1of3" ] \
     || fail "expected auxiliary checks on shard 1of3 only, saw: $(cat "$wf_log")"
 
-  # An empty shard when fewer roots than N change exits 0 without running auxiliary checks.
+  # An empty shard when fewer roots than N change exits 0 without running auxiliary checks
+  # (and stays safe under stock /bin/bash 3.2 with set -u).
   printf '#!/usr/bin/env bash\nprintf "one\\n"\n' > "$repo/bin/only-one.sh"
   git -C "$repo" add bin/only-one.sh
   git -C "$repo" commit -qm one-more
+  local empty_bash=bash
+  [ -x /bin/bash ] && empty_bash=/bin/bash
+  selected=$(cd "$repo" && "$empty_bash" bin/fm-lint.sh --changed-base HEAD^1 --shard 2of3 --list-files 2>&1) \
+    || fail "empty --shard 2of3 --list-files failed: $selected"
+  [ -z "$selected" ] || fail "empty --shard 2of3 --list-files printed unexpected roots: $selected"
   : > "$wf_log"
   fm_lint_stub_shellcheck "$fakebin" "$tmp/empty-shard.roots"
   out=$(cd "$repo" && PATH="$fakebin:$PATH" FM_SHARD_TAG="2of3" \
-    bin/fm-lint.sh --changed-base HEAD^1 --shard 2of3 2>&1) \
+    "$empty_bash" bin/fm-lint.sh --changed-base HEAD^1 --shard 2of3 --telemetry "$tmp/empty2.tsv" 2>&1) \
     || fail "empty --shard 2of3 failed: $out"
   wf_count=$(wc -l < "$wf_log" | tr -d '[:space:]')
   [ "$wf_count" -eq 0 ] || fail "empty --shard 2of3 should skip auxiliary checks"
+  [ ! -s "$tmp/empty-shard.roots" ] || fail "empty --shard 2of3 should not invoke ShellCheck"
+  assert_grep $'root_count\t0' "$tmp/empty2.tsv" "empty --shard 2of3 must record root_count=0 telemetry"
+  assert_present "$tmp/empty2.roots.tsv" "empty --shard 2of3 must create roots sidecar"
 
   # A doc-only change on --shard 1of1 must still run auxiliary checks and write telemetry.
   printf 'doc-only change\n' > "$repo/README.md"
