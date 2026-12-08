@@ -714,7 +714,8 @@ progressing_stale_holder() {
   fm_pid_alive "$pid" || return 1
   fm_watcher_lock_matches_pid "$STATE" "$WATCH" "$pid" "$FM_HOME" || return 1
   if fm_watcher_beacon_fresh "$STATE" "$GRACE"; then
-    healthy_watcher && return 0
+    healthy_watcher
+    return $?
   fi
   fm_progress_check "$STATE/.watchdog-progress" "$pid" "$STALL_BOUND" "$BEAT" || rc=$?
   [ "$rc" -ne 124 ] || return 1
