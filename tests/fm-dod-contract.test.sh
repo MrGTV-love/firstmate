@@ -278,7 +278,12 @@ test_export_gate_refuses_incomplete_or_missing_checker() {
   assert_contains "$out" "check_contract.py --stage export failed" "export gate failure did not name check_contract.py"
   out=$(FM_CONTRACT_CHECKER="$dir/missing-checker.py" fm_contract_problems "$dir/valid.md") || fail "missing check_contract.py did not fail closed"
   assert_contains "$out" "check_contract.py is missing" "missing checker failure did not name check_contract.py"
-  pass "check_contract.py --stage export gate refuses missing fields and fails closed when checker is absent"
+  # Project-relative input referents resolve against the supplied repo-root even when invoked outside it.
+  mkdir -p "$dir/other-repo/fixtures" "$dir/outside"
+  printf '{}\n' > "$dir/other-repo/fixtures/tickets.json"
+  awk '/^## Blockers$/ { skip = 1; next } skip && /^## / { skip = 0 } !skip { print }' "$dir/valid.md" > "$dir/rel-input.md"
+  out=$(cd "$dir/outside" && fm_contract_problems "$dir/rel-input.md" "$dir/other-repo") && fail "project-relative referent failed when repo-root was supplied: $out"
+  pass "check_contract.py --stage export gate refuses missing fields, honors repo-root, and fails closed when checker is absent"
 }
 
 test_review_record_line_is_refused_unless_it_opens

@@ -740,8 +740,8 @@ fm_brief_contract() {  # <brief>
 # The optional second argument `task-only` stops after the two Task bodies,
 # which is the scope a relaunch and scout promotion re-check: the contract was
 # accepted at the fresh spawn.
-fm_brief_dispatch_problems() {  # <brief> [task-only|ship] [task-data-dir]
-  local brief=$1 scope=${2:-all} data=${3:-} intent spec contract more problems=1
+fm_brief_dispatch_problems() {  # <brief> [task-only|ship] [task-data-dir] [repo-root]
+  local brief=$1 scope=${2:-all} data=${3:-} repo_root=${4:-} intent spec contract more problems=1
   [ -f "$brief" ] || return 1
   if more=$(fm_brief_file_problem "$brief"); then
     printf '%s\n' "$more"
@@ -769,7 +769,7 @@ $(fm_brief_task_heading_body "$brief" "## Firstmate spec")")
       printf 'contract %s is outside the task directory %s, the only place the worker and PR review can read it; keep it under that directory\n' "$contract" "$data"
       problems=0
     fi
-    if more=$(fm_contract_problems "$contract"); then
+    if more=$(fm_contract_problems "$contract" "$repo_root"); then
       printf '%s\n' "$more"
       problems=0
     fi
