@@ -42,9 +42,9 @@
 # preflight. A lock another live session holds and a truncated digest are
 # reported inside the digest, while broken GitHub auth arrives through the
 # deferred network result inline or as a wake, for exactly that reason.
-# A fresh clone has no gitignored state dir yet; a root that otherwise
-# qualifies as primary gets one created here before the scope check runs, so
-# the first session takes the helm without a manual `mkdir state`.
+# A fresh clone has no gitignored state dir yet and stays an inert code checkout
+# by default; running bin/fm-init-home.sh stamps .fm-primary-home and creates
+# state/ to opt it in as an operational primary home.
 set -u
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -85,21 +85,12 @@ stand_down() {
   exit 0
 }
 
-# The same eligibility owners the nudge and turn-end wrappers use, so a
-# no-mistakes gate agent, a standalone non-supervisor background job, and an
-# unmarked task worktree can never run a session start for a home they do not
-# own. Pi's preflight-only status preserves that intentional silence without
-# mistaking it for a failed eligible attempt that needs the manual nudge.
-fm_is_gate_agent "$FM_ROOT" && stand_down
-fm_is_non_supervisor_session && stand_down
-if [ ! -d "$STATE" ] && fm_primary_root_matches "$FM_ROOT"; then
-  if ! MKDIR_ERR=$(mkdir -p "$STATE" 2>&1); then
-    printf 'fm-sessionstart-run: startup could not create the state directory %s: %s\n' \
-      "$STATE" "${MKDIR_ERR##*: }" >&2
-    stand_down
-  fi
-fi
-fm_primary_scope_matches "$FM_ROOT" "$STATE" || stand_down
+# Single supervisor-hook eligibility gate shared across tracked hooks: a
+# no-mistakes gate agent, a non-supervisor session, a dev/code-only checkout,
+# an uninitialized fresh clone (no state/), and an unmarked task worktree all
+# stand down cleanly. Pi's preflight-only status preserves that intentional
+# silence without mistaking it for a failed eligible attempt.
+fm_supervisor_hook_active "$FM_ROOT" "$FM_HOME" "$STATE" || stand_down
 
 session_start_completed() {
   local lock_pid completion_pid
