@@ -1118,7 +1118,7 @@ Ship branch: $branch
 This task ships **direct-PR**: you raise the PR yourself, without the no-mistakes pipeline.
 The task is complete only when committed on your branch.
 Before pushing, grep all callers and tests for any changed contract, signature, key, or message string so fail-fast CI is never used as a serial test-fixture finder.
-Run \`bin/fm-prepush-check.sh\` (when present) and only the touched test scripts via \`bin/fm-test-run.sh\` (never broad local sweeps) before pushing.
+Run \`bin/fm-prepush-check.sh\` (when present) and only the touched tests via the project's targeted test command (such as \`bin/fm-test-run.sh\` when present; never broad local sweeps) before pushing.
 When it is implemented and committed, push your branch and open a PR with \`$forge_cli\` (keep the PR body <= 40 lines; put long logs or tables in a file or PR comment) that is ready for review, not a draft$pr_base.
 Before you report done, read the PR back from the forge and confirm it is not a draft $draft_check
 A draft cannot be merged, so a done report on one leaves the merge unasked.
