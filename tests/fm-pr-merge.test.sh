@@ -3094,7 +3094,7 @@ auto_record_external() {  # <case_dir> <report> <PASS|FAIL> <reader-model> <auth
   FM_HOME="$case_dir/home" FM_STATE_OVERRIDE="$case_dir/state" "$ROOT/bin/fm-review-record.py" review \
     --pr "$AUTO_URL" --head "$(cat "$case_dir/github-head")" --verdict "$word" --reader-model "$reader" \
     --author-groups "$groups" --covered-groups "$covered" --loosens-deny-allow-list no --widens-guard no \
-    --customer-data-billing-spend no --report "$report" > "$case_dir/external.out" 2>&1 \
+    --customer-data-billing-spend no --dod-grades-verified --skill-receipt-sha256 1111111111111111111111111111111111111111111111111111111111111111 --report "$report" > "$case_dir/external.out" 2>&1 \
     || fail "recording an external review failed: $(cat "$case_dir/external.out")"
 }
 

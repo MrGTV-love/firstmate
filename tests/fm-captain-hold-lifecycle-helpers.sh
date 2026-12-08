@@ -216,7 +216,7 @@ run_pr_merge() {  # <home> <id> <url>
     --pr "$2" --head 1111111111111111111111111111111111111111 \
     --verdict PASS --reader-model claude-opus-5-5 --author-groups '{"all":["gpt-5.1-codex"]}' \
     --loosens-deny-allow-list yes --widens-guard yes --customer-data-billing-spend yes \
-    --report "$home/review.md" >/dev/null || return
+    --dod-grades-verified --skill-receipt-sha256 1111111111111111111111111111111111111111111111111111111111111111 --report "$home/review.md" >/dev/null || return
   PATH="$home/fakebin:$PATH" FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$home" \
     FM_STATE_OVERRIDE="$home/state" FM_DATA_OVERRIDE="$home/data" \
     FM_CONFIG_OVERRIDE="$home/config" FM_TEST_GH_LOG="$home/gh.log" \
