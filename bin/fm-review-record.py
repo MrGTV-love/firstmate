@@ -1246,7 +1246,8 @@ def verify(records, rows, head, home, pr, task, base, review_only=False, plan=Fa
          and rows[i]["head"] == nm_carried and rows[i]["verdict"] == "FAIL" and i not in fails]
         if nm_carried else []
     )
-    ext_review = next((row for row in reversed(rows) if row["kind"] == "review" and row["head"] == eval_head), None)
+    ext_review = next((row for row in reversed(rows)
+                       if row["kind"] == "review" and row["head"] == eval_head and not row.get("repair_lane")), None)
     # A read of the live head always speaks for it, so carry-over never overrides one.
     can_carry = (not at_word and not plan and not reviewed and review is not None and review["head"] != head
                  and not any(row["kind"] == "review" and row["head"] == head for row in rows))
