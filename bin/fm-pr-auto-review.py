@@ -778,8 +778,11 @@ def collect(home, task, url, sha, base, side, meta):
                         needs[fam] = needs.get(fam, set()) | set(item["known_reader_outside"][fam])
                     elif "reader_outside" in item:
                         needs[f"unknown:{item['group']}"] = set(item["reader_outside"])
-            served_can_cover = served_fam != "unknown" and any(served_fam not in excluded for excluded in needs.values())
-            if served_can_cover and any(served_fam in outside for outside in prefer):
+            # Only reject before recording when served_fam could actually cover an owed read and
+            # thereby bypass an untried preferred reader; an ineligible served_fam (such as a
+            # same-family switch on a single-family PR) is still recorded and burned as covers-nothing.
+            could_cover = served_fam != "unknown" and any(served_fam not in excluded for excluded in needs.values())
+            if could_cover and any(served_fam in outside for outside in prefer):
                 tiers, why_tiers = candidate_models(home)
                 if not tiers:
                     reason = f"cannot verify reader preference after {model_id} switched to {served}: {why_tiers}"

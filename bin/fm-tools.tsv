@@ -3,9 +3,12 @@
 # Tab-separated; "#" starts a comment line; "-" is an empty field.
 # bin/fm-tools-lib.sh is the only parser, and bin/fm-tool.sh is its CLI.
 # An exact pin runs only at its version, from the verified per-version cache;
-# no caller resolves it from PATH. To bump a tool, change its tool row and
-# every asset row (name, member, both digests) from the official release, in
-# one commit, and run bin/fm-tool.sh verify-assets before pushing it.
+# no caller resolves it from PATH. A floor row records the minimum supported
+# version for a host-installed tool; a verified row records the exact version
+# whose external behavior or output discriminators were verified. To bump an
+# exact tool, change its tool row and every asset row (name, member, both
+# digests) from the official release, in one commit, and run
+# bin/fm-tool.sh verify-assets before pushing it.
 #
 # tool  <id>  <kind>  <version>  <release-repo>  <probe-args>  <probe-prefix>
 # npm-before  <UTC-instant>   npm --before resolution cutoff for all npm rows.
@@ -20,6 +23,15 @@ tool	tasks-axi	npm	0.2.6	tasks-axi	--version	-
 tool	pi	npm	1.8.0	@earendil-works/pi-coding-agent	--version	-
 tool	typescript	npm	7.0.2	typescript	--version	Version
 tool	types-node	npm	22.19.19	@types/node	-	-
+tool	no-mistakes	floor	1.46.0	kunchenguid/no-mistakes	--version	-
+tool	gh-axi	floor	0.1.29	-	--version	-
+tool	lavish-axi	floor	0.1.80	-	--version	-
+tool	lavish-axi-board	floor	0.1.77	-	--version	-
+tool	quota-axi	floor	0.1.51	-	--version	-
+tool	grok	verified	0.2.117	-	--version	-
+tool	omp	floor	18.1.20	-	--version	-
+tool	cmux	floor	0.64.0	-	version	-
+tool	zellij	floor	0.44.0	-	--version	-
 #
 # asset  <id>  <platform>  <asset-name>  <format>  <member>  <max-bytes>  <archive-sha256>  <binary-sha256>
 #
