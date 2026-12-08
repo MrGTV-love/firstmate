@@ -6,7 +6,7 @@ set -eu
 . "$ROOT/bin/fm-config-inherit-lib.sh"
 
 TMP_ROOT=$(fm_test_tmproot fm-policy-inherit)
-OWNERS='fm-session-launch-policy-lib.sh fm-config-inherit-lib.sh fm-spawn.sh fm-control.sh fm-secondmate-liveness-lib.sh fm-session-end-relaunch-lib.sh fm-remote-secondmate-relaunch.sh fm-remote-secondmate-control.sh'
+OWNERS='fm-session-launch-policy-lib.sh fm-config-inherit-lib.sh fm-spawn.sh fm-spawn-harness-launch-lib.sh fm-spawn-harness-delivery-lib.sh fm-spawn-command-lib.sh fm-dsh-start-wait.sh fm-control.sh fm-secondmate-liveness-lib.sh fm-session-end-relaunch-lib.sh fm-remote-secondmate-relaunch.sh fm-remote-secondmate-control.sh'
 FM_INHERITABLE_CONFIG='session-launch-policy crew-harness'
 
 new_home() {

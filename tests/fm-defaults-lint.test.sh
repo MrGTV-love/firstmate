@@ -144,8 +144,85 @@ PY
   pass "inline exception passes before expiry and fails once expired"
 }
 
+test_yaml_workflow_structural_context_prevents_swapping_timeouts() {
+  local repo
+  repo=$(make_repo yaml-ctx)
+  cat >"$repo/docs/defaults/registry.json" <<'JSON'
+{
+  "schema_version": 1,
+  "system": "fixture",
+  "defaults": [
+    {
+      "id": "cancel-job",
+      "file": ".github/workflows/ci.yml",
+      "name": "timeout-minutes",
+      "context": "jobs.cancel-on-failure",
+      "value": "360",
+      "provenance": "owner-approved",
+      "owner_quote": "cancel watcher 360m backstop",
+      "owner_date": "2026-12-07"
+    },
+    {
+      "id": "matrix-job",
+      "file": ".github/workflows/ci.yml",
+      "name": "timeout-minutes",
+      "context": "jobs.full-matrix",
+      "value": "120",
+      "provenance": "owner-approved",
+      "owner_quote": "full-matrix 120m backstop",
+      "owner_date": "2026-12-07"
+    },
+    {
+      "id": "matrix-step",
+      "file": ".github/workflows/ci.yml",
+      "name": "timeout-minutes",
+      "context": "jobs.full-matrix.steps",
+      "value": "60",
+      "provenance": "owner-approved",
+      "owner_quote": "full-matrix 60m step tripwire",
+      "owner_date": "2026-12-07"
+    }
+  ]
+}
+JSON
+  cat >"$repo/.github/workflows/ci.yml" <<'YAML'
+name: CI
+jobs:
+  full-matrix:
+    timeout-minutes: 120
+    steps:
+      - name: Run shard
+        timeout-minutes: 60
+        run: echo ok
+  cancel-on-failure:
+    timeout-minutes: 360
+    steps:
+      - run: echo cancel
+YAML
+  python3 "$LINT" --root "$repo" --base main >/dev/null \
+    || fail "structurally matched job and step timeouts must pass"
+
+  # Swapping cancel-on-failure's 360 onto full-matrix must fail even if annotated.
+  cat >"$repo/.github/workflows/ci.yml" <<'YAML'
+name: CI
+jobs:
+  full-matrix:
+    timeout-minutes: 360 # defaults-context: jobs.cancel-on-failure
+    steps:
+      - name: Run shard
+        timeout-minutes: 60
+        run: echo ok
+YAML
+  local rc=0 out
+  out=$(python3 "$LINT" --root "$repo" --base main 2>&1) || rc=$?
+  [ "$rc" -eq 1 ] || fail "swapping 360 onto jobs.full-matrix must fail (rc=$rc): $out"
+  case "$out" in *"structural context 'jobs.full-matrix'"*) ;; *) fail "missing structural context failure: $out" ;; esac
+  pass "YAML workflow structural context binds each timeout to its exact job or step and rejects swapped values"
+}
+
 fm_test_run_cases \
   test_unratified_defaults_fail_across_python_shell_yaml \
   test_ratified_default_passes_and_value_drift_or_agent_provenance_fails \
   test_inline_exception_honors_expiry \
+  test_yaml_workflow_structural_context_prevents_swapping_timeouts \
   -- "$@"

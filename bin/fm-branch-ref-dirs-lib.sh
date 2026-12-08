@@ -9,9 +9,8 @@
 # whose confinement profile has no create grant for those folders then fails its
 # next commit with "unable to create directory for .../refs/heads/<prefix>/<branch>".
 # The firstmate deletes that can empty the folder - the task-branch deletes in
-# bin/fm-teardown.sh and the train-build rollback in bin/fm-landing-loop.py - call this
-# helper right after the delete, whether or not the delete succeeded, so the
-# folders are back before any worker needs them.
+# bin/fm-teardown.sh - call this helper right after the delete, whether or not
+# the delete succeeded, so the folders are back before any worker needs them.
 #
 # The folders are the registered ship-branch prefix up to its last slash, read through the
 # bin/fm-project-mode.sh beside this file (--branch-prefix); it is never hard-coded; and the

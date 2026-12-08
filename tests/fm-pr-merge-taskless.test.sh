@@ -370,27 +370,6 @@ test_taskless_failed_command_records_a_confirmed_merge() {
   pass 'a failed taskless merge command that merged still records the outcome'
 }
 
-test_taskless_landing_uses_code_root_objects_for_the_tested_tree() {
-  local case_dir repo head base tip rc=0
-  case_dir=$(taskless_landing_case taskless-tested-tree)
-  repo="$case_dir/wt"
-  make_tested_train "$case_dir"
-  head=$(cat "$case_dir/github-head")
-  base=$(git -C "$repo" rev-parse "$head~2")
-  tip=$(jq -r .base_commit.sha "$case_dir/compare-responses/final")
-  cp "$case_dir/compare-responses/final" "$case_dir/compare-responses/1"
-  git -C "$repo" checkout -q --detach "$tip"
-  git -C "$repo" commit -q --allow-empty -m 'move tip without changing tree'
-  tip=$(git -C "$repo" rev-parse HEAD)
-  git -C "$repo" checkout -q --detach "$head"
-  write_github_compare "$case_dir" "$tip" "$base" 2
-  taskless_proof "$case_dir" "$head"
-  run_taskless "$case_dir" || rc=$?
-  expect_code 0 "$rc" "an equivalent local tip move still lands taskless: $(cat "$case_dir/stderr")"
-  assert_logged_gh_merge "$case_dir" 9 example/repo --squash
-  pass 'a taskless landing verifies the tested tree from the code root objects'
-}
-
 # A task record created for the id while the taskless merge waits for Main's
 # landing lock means the id now names a task, so the taskless decision is stale.
 test_taskless_landing_refuses_a_task_record_that_appears_while_waiting() (
@@ -444,7 +423,6 @@ test_taskless_landing_refuses_an_unreadable_task_record
 test_taskless_unrecorded_outcome_exits_nonzero
 test_taskless_queued_readback_exits_nonzero
 test_taskless_failed_command_records_a_confirmed_merge
-test_taskless_landing_uses_code_root_objects_for_the_tested_tree
 test_taskless_landing_refuses_a_task_record_that_appears_while_waiting
 )
 pr_merge_run "$@"

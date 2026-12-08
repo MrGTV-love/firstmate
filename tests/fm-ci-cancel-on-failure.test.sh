@@ -31,7 +31,7 @@ raise "only the cancel job may hold a write token, also: #{writers.inspect}" unl
 # The cancel job can start only after the planner and every cheap check have
 # reported, and it waits for no behavior job it is meant to cancel.
 waits_for = lambda { |job| Array(jobs.fetch(job)["needs"]).flat_map { |n| [n] + waits_for.call(n) }.uniq }
-cheap = %w[pr-plan lint lint-pr test-coverage invariants]
+cheap = %w[pr-plan lint-pr test-coverage invariants]
 early = cheap - waits_for.call("cancel-on-failure")
 raise "a behavior failure could cancel #{early.inspect}: the cancel job can start before they report" unless early.empty?
 behavior = Array(jobs.fetch("ci-gate")["needs"]) - cheap - %w[tests-timing-aggregate]
@@ -49,14 +49,11 @@ fail_fast = lambda do |job, event|
   raise "#{job} fail-fast has an unmodeled token: #{value.inspect}" unless expr.gsub(/"[^"]*"|'[^']*'|==|!=|\s/, "").empty?
   eval(expr) # The fixture resolves a workflow expression, not shell source.
 end
-%w[tests-portable-serial tests-portable-family-parallel tests-herdr].each do |job|
+%w[tests-portable-serial tests-portable-family-parallel tests-herdr full-matrix].each do |job|
   %w[push workflow_dispatch].each do |event|
     raise "#{job} must report every shard on #{event}" unless fail_fast.call(job, event) == false
   end
   raise "#{job} must stop its other shards on a pull request's first failure" unless fail_fast.call(job, "pull_request") == true
-end
-%w[push workflow_dispatch pull_request].each do |event|
-  raise "a lint failure must never cancel another partition (#{event})" unless fail_fast.call("lint", event) == false
 end
 
 steps = cancel.fetch("steps")

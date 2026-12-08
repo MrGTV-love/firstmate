@@ -67,11 +67,74 @@
       "id": "F1-cancel-watcher-hosted-max-timeout",
       "file": ".github/workflows/ci.yml",
       "name": "timeout-minutes",
+      "context": "jobs.cancel-on-failure",
       "value": "360",
       "provenance": "owner-approved",
       "owner_quote": "Execute Waves 0 through 6 in data/scale-delivery-reset-20261207/playbook.md in order (PR #608 cancel-on-failure outer GitHub-hosted 360m backstop)",
       "owner_date": "2026-12-07",
       "effect": "Outer GitHub Actions hosted 360-minute job backstop on cancel-on-failure so the watcher outlives every behavior shard without an artificial internal deadline."
+    },
+    {
+      "id": "F8-duration-cleanup-limit",
+      "file": "bin/fm-duration.py",
+      "name": "CLEANUP_LIMIT",
+      "value": "21600",
+      "provenance": "owner-approved",
+      "owner_quote": "yes (defaults-inventory.md F8) + Execute Waves 0 through 6 in data/scale-delivery-reset-20261207/playbook.md in order (PR #639 post-stop cleanup SIGKILL bound)",
+      "owner_date": "2026-12-07",
+      "effect": "Post-stop cleanup SIGKILL extreme in seconds after a stop has already begun; never stops progressing work."
+    },
+    {
+      "id": "F8-duration-cleanup-secs",
+      "file": "bin/fm-duration.py",
+      "name": "FM_DURATION_CLEANUP_SECS",
+      "value": "CLEANUP_LIMIT",
+      "provenance": "owner-approved",
+      "owner_quote": "yes (defaults-inventory.md F8) + Execute Waves 0 through 6 in data/scale-delivery-reset-20261207/playbook.md in order (PR #639 post-stop cleanup SIGKILL env override)",
+      "owner_date": "2026-12-07",
+      "effect": "Env override for post-stop cleanup SIGKILL extreme in seconds, defaulting to CLEANUP_LIMIT."
+    },
+    {
+      "id": "F8-watch-check-absolute-secs",
+      "file": "bin/fm-watch.sh",
+      "name": "FM_CHECK_ABSOLUTE_SECS",
+      "value": "21600",
+      "provenance": "owner-approved",
+      "owner_quote": "yes (defaults-inventory.md F8) + Execute Waves 0 through 6 in data/scale-delivery-reset-20261207/playbook.md in order (PR #639 watcher check extreme)",
+      "owner_date": "2026-12-07",
+      "effect": "Preserved 6-hour watcher-check extreme in seconds after F8 removed ABSOLUTE_LIMIT from bin/fm-duration.py."
+    },
+    {
+      "id": "W1-ci-full-matrix-heavy-timeout",
+      "file": ".github/workflows/ci.yml",
+      "name": "timeout-minutes",
+      "context": "jobs.full-matrix",
+      "value": "120",
+      "provenance": "owner-approved",
+      "owner_quote": "Execute Waves 0 through 6 in data/scale-delivery-reset-20261207/playbook.md in order (Wave 1.1 consolidated full-matrix heavy job backstop)",
+      "owner_date": "2026-12-07",
+      "effect": "Heavy-tier 120-minute job backstop on full-matrix covering Herdr shards."
+    },
+    {
+      "id": "W1-ci-full-matrix-normal-timeout",
+      "file": ".github/workflows/ci.yml",
+      "name": "timeout-minutes",
+      "context": "jobs.full-matrix.steps",
+      "value": "60",
+      "provenance": "owner-approved",
+      "owner_quote": "Execute Waves 0 through 6 in data/scale-delivery-reset-20261207/playbook.md in order (Wave 1.1 consolidated full-matrix normal step tripwire)",
+      "owner_date": "2026-12-07",
+      "effect": "Normal-tier 60-minute step timeout on consolidated full-matrix lint, concurrency, portable, and Herdr steps."
+    },
+    {
+      "id": "W1-ci-full-matrix-max-parallel",
+      "file": ".github/workflows/ci.yml",
+      "name": "max-parallel",
+      "value": "24",
+      "provenance": "owner-approved",
+      "owner_quote": "Execute Waves 0 through 6 in data/scale-delivery-reset-20261207/playbook.md in order (Wave 1.1 full-matrix 24-slot cap reserving >= 16 Linux slots for PRs)",
+      "owner_date": "2026-12-07",
+      "effect": "Caps concurrent full-matrix jobs on main at 24 of 40 account Linux slots so PR checks retain >= 16 slots."
     },
     {
       "id": "home-note-max-bytes",

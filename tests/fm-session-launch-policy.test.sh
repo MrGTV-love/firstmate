@@ -735,7 +735,9 @@ done
 
 for entry in fresh direct control auto; do
   for owner in fm-session-launch-policy-lib.sh fm-config-inherit-lib.sh \
-    fm-spawn.sh fm-control.sh fm-secondmate-liveness-lib.sh \
+    fm-spawn.sh fm-spawn-harness-launch-lib.sh \
+    fm-spawn-harness-delivery-lib.sh fm-spawn-command-lib.sh \
+    fm-dsh-start-wait.sh fm-control.sh fm-secondmate-liveness-lib.sh \
     fm-session-end-relaunch-lib.sh fm-remote-secondmate-relaunch.sh \
     fm-remote-secondmate-control.sh; do
     make_secondmate_case "child-$entry-outdated-${owner%.sh}" omp "$entry"

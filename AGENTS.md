@@ -160,7 +160,7 @@ Load `crew-brief-authoring` before classifying work or resolving its delivery mo
 
 Resolve every ship task's concrete delivery mode and `yolo` merge posture at intake under `task-delivery`.
 A current explicit captain instruction wins; otherwise the project's registry entry is the captain's standing posture, and dropping below its rigor needs a reason you can state.
-All remote-backed ship tasks use the 4-stage `direct-PR` path (build plus caller/test grep and `bin/fm-prepush-check.sh`, parallel PR CI and read-only cross-family review with delta closure, atomic merge via `bin/fm-pr-merge.sh`, and teardown); multi-caller, state-machine, or guard designs still run the pre-code different-family check on `case-plan.json` and `design.md` before coding.
+All remote-backed ship tasks use the 4-stage `direct-PR` path (build plus caller/test grep and `bin/fm-prepush-check.sh`, parallel PR CI and read-only cross-family review with delta closure, atomic merge via `bin/fm-pr-merge.sh`, and teardown); guard designs still run the pre-code different-family check on `case-plan.json` and `design.md` before coding.
 Firstmate never selects or grants `yolo` on its own: a `direct-PR` PR merges autonomously only when a current explicit captain instruction or the project's registry entry already authorizes `yolo`, and otherwise waits for the standing merge rule or captain approval.
 An unregistered project or absent registry resolves to `direct-PR` with `yolo` off, and the registration gap goes to the captain.
 

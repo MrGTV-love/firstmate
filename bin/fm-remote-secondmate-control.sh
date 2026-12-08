@@ -458,11 +458,14 @@ cmd_sync() {
 }
 
 cmd_update() {
-  local id=$1 update_out root_status
+  local id=$1 allow_flag=${2:-} update_out root_status target_commit home_commit root_branch gate_dir gate_err=""
   validate_id "$id"
   validate_home "$id"
+  [ -z "$allow_flag" ] || [ "$allow_flag" = --allow-unverified-main ] || usage
+  local -a update_args=()
+  [ -z "$allow_flag" ] || update_args+=(--allow-unverified-main)
   if ! update_out=$(FM_HOME="$FM_ROOT" FM_ROOT_OVERRIDE="$FM_ROOT" \
-    "$SCRIPT_DIR/fm-update.sh" 2>&1); then
+    "$SCRIPT_DIR/fm-update.sh" "${update_args[@]+"${update_args[@]}"}" 2>&1); then
     [ -z "$update_out" ] || printf '%s\n' "$update_out" >&2
     die "remote code root update failed"
   fi
@@ -474,6 +477,20 @@ cmd_update() {
       die "remote code root did not complete a safe origin update"
       ;;
   esac
+  # Independently verify the remote convergence target commit even when the
+  # remote code root was already checked out at an unverified commit.
+  if [ -z "$allow_flag" ]; then
+    target_commit=$(git -C "$FM_ROOT" rev-parse HEAD 2>/dev/null) || die "remote code root HEAD is unreadable"
+    home_commit=$(git -C "$TARGET_HOME" rev-parse HEAD 2>/dev/null || true)
+    if [ "$home_commit" != "$target_commit" ]; then
+      gate_dir="$FM_ROOT"
+      github_owner_repo "$gate_dir" >/dev/null 2>&1 || gate_dir="$TARGET_HOME"
+      root_branch=$(default_branch "$gate_dir" 2>/dev/null || printf 'main')
+      if ! ALLOW_UNVERIFIED_MAIN=0 gate_err=$(fm_ff_verify_origin_gate "$gate_dir" "$root_branch" "$target_commit"); then
+        die "remote target commit skipped: ${gate_err:-origin/$root_branch CI gate check failed}"
+      fi
+    fi
+  fi
   cmd_sync "$id"
 }
 
@@ -509,7 +526,7 @@ case "${1:-}" in
   capture) shift; [ "$#" -ge 1 ] && [ "$#" -le 2 ] || usage; cmd_capture "$@" ;;
   observe) shift; [ "$#" -eq 1 ] || usage; cmd_observe "$@" ;;
   sync) shift; [ "$#" -ge 1 ] && [ "$#" -le 2 ] || usage; cmd_sync "$@" ;;
-  update) shift; [ "$#" -eq 1 ] || usage; cmd_update "$@" ;;
+  update) shift; [ "$#" -ge 1 ] && [ "$#" -le 2 ] || usage; cmd_update "$@" ;;
   retire) shift; [ "$#" -ge 1 ] && [ "$#" -le 2 ] || usage; cmd_retire "$@" ;;
   ''|-h|--help|help) usage ;;
   *) die "unknown command: $1" ;;

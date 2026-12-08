@@ -205,7 +205,7 @@ test_hand_written_reply_and_forged_note_read_unknown() {
 
 test_child_results_are_off_by_default() {
   local home state mate setting corr rec out expected close
-  for setting in none wait-no-turns fleet-ledger ready-after-green; do
+  for setting in none wait-no-turns-off fleet-ledger ready-after-green; do
     home=$(setup_parent "child-default-$setting")
     state="$home/state"
     mate=$(bind_local_mate "$home" kid)

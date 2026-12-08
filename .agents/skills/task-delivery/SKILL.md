@@ -9,7 +9,7 @@ metadata:
 # Task delivery
 
 All remote-backed ship tasks use the 4-stage `direct-PR` delivery pipeline, while local repositories with no remote use `local-only`.
-Multi-caller, state-machine, or guard designs still run the fast pre-code different-family check on `case-plan.json` and `design.md` before coding, then deliver through the same 4-stage `direct-PR` path.
+Guard designs still run the fast pre-code different-family check on `case-plan.json` and `design.md` before coding, then deliver through the same 4-stage `direct-PR` path.
 Firstmate never selects or grants `yolo` on its own: a `direct-PR` PR merges autonomously only when a current explicit captain instruction or the project registry entry already authorizes `yolo`, and otherwise waits for the standing merge rule or captain approval.
 
 The four stages are:
