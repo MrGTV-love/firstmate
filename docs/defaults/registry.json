@@ -72,6 +72,16 @@
       "owner_quote": "Execute Waves 0 through 6 in data/scale-delivery-reset-20261207/playbook.md in order (PR #608 cancel-on-failure outer GitHub-hosted 360m backstop)",
       "owner_date": "2026-12-07",
       "effect": "Outer GitHub Actions hosted 360-minute job backstop on cancel-on-failure so the watcher outlives every behavior shard without an artificial internal deadline."
+    },
+    {
+      "id": "home-note-max-bytes",
+      "file": "bin/fm-session-start.sh",
+      "name": "HOME_NOTE_MAX_BYTES",
+      "value": "65536",
+      "provenance": "owner-approved",
+      "owner_quote": "data/digest/*.md print at the end of FLEET STATE; no line cap; a 64 KB runaway-only byte cap with a loud \"NOTE CUT\" line",
+      "owner_date": "2026-12-07",
+      "effect": "Runaway-only 64 KiB byte cap per data/digest/*.md home note in the session-start digest, emitting NOTE CUT when exceeded."
     }
   ]
 }

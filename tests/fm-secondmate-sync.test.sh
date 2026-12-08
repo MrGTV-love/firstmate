@@ -27,6 +27,7 @@
 #     host's own copy is never moved, /updatefirstmate's code-root-relative sync
 #     is unchanged, and a launch never re-targets that copy.
 set -u
+unset FM_TASKS_AXI_BIN
 
 # shellcheck source=tests/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"

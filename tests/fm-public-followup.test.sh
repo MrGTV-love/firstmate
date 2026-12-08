@@ -62,7 +62,8 @@ trap 'pf_test_cleanup; exit 130' INT
 trap 'pf_test_cleanup; exit 143' TERM
 
 command -v jq >/dev/null 2>&1 || { echo "skip: jq not found"; exit 0; }
-command -v tasks-axi >/dev/null 2>&1 || { echo "skip: tasks-axi not found"; exit 0; }
+TASKS_AXI_BIN=${FM_TASKS_AXI_BIN:-$(command -v tasks-axi 2>/dev/null || true)}
+[ -n "$TASKS_AXI_BIN" ] && [ -x "$TASKS_AXI_BIN" ] || { echo "skip: tasks-axi not found"; exit 0; }
 
 # A fakebin `curl` standing in for the relay. It logs every call so a test can
 # prove exactly how many public posts happened, and honours FAKE_FOLLOWUP_CODE so
@@ -145,9 +146,10 @@ SH
 }
 
 run_pf() {  # <home> <args...>
-  local home=$1
+  local home=$1 tx_bin=$TASKS_AXI_BIN
   shift
-  PATH="$home/fakebin:$PATH" FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$home" \
+  [ ! -x "$home/fakebin/tasks-axi" ] || tx_bin="$home/fakebin/tasks-axi"
+  PATH="$home/fakebin:$PATH" FM_TASKS_AXI_BIN="$tx_bin" FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$home" \
     FM_STATE_OVERRIDE="$home/state" FAKE_CURL_LOG="${FAKE_CURL_LOG:-}" \
     FAKE_FOLLOWUP_CODE="${FAKE_FOLLOWUP_CODE:-200}" \
     FMX_NOW_OVERRIDE="${FMX_NOW_OVERRIDE:-$PF_TEST_NOW}" "$PF" "$@"
@@ -157,9 +159,10 @@ run_pf() {  # <home> <args...>
 # often resolves to a newer bash where empty-array "${arr[@]}" under set -u is
 # a no-op, so this path is what actually guards the 3.2 unbound-variable crash.
 run_pf_sysbash() {  # <home> <args...>
-  local home=$1
+  local home=$1 tx_bin=$TASKS_AXI_BIN
   shift
-  PATH="$home/fakebin:$PATH" FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$home" \
+  [ ! -x "$home/fakebin/tasks-axi" ] || tx_bin="$home/fakebin/tasks-axi"
+  PATH="$home/fakebin:$PATH" FM_TASKS_AXI_BIN="$tx_bin" FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$home" \
     FM_STATE_OVERRIDE="$home/state" FAKE_CURL_LOG="${FAKE_CURL_LOG:-}" \
     FAKE_FOLLOWUP_CODE="${FAKE_FOLLOWUP_CODE:-200}" \
     FMX_NOW_OVERRIDE="${FMX_NOW_OVERRIDE:-$PF_TEST_NOW}" /bin/bash "$PF" "$@"
@@ -168,7 +171,7 @@ run_pf_sysbash() {  # <home> <args...>
 tasks_in() {  # <home> <tasks-axi args...>
   local home=$1
   shift
-  (cd "$home" && tasks-axi "$@")
+  (cd "$home" && "$TASKS_AXI_BIN" "$@")
 }
 
 # seed_commitment <home> <obligation> <request> <platform> <work-home> <work-id>
@@ -316,10 +319,10 @@ test_ambient_tasks_axi_env_never_reaches_a_real_backlog() {
     . "$1/tests/lib.sh"
     [ -z "${TASKS_AXI_FILE+x}" ] || { echo "TASKS_AXI_FILE survived tests/lib.sh"; exit 1; }
     [ -z "${TASKS_AXI_BACKEND+x}" ] || { echo "TASKS_AXI_BACKEND survived tests/lib.sh"; exit 1; }
-    cd "$2" && tasks-axi public-followup add pf-ambient \
+    cd "$2" && "$3" public-followup add pf-ambient \
       --request-context-file "$2/request.json" --purpose promised-final \
       --expected-final-file "$2/expected.json" --expires-at 2026-10-01T00:00:00Z >/dev/null
-  ' _ "$ROOT" "$home" \
+  ' _ "$ROOT" "$home" "$TASKS_AXI_BIN" \
     || fail "seeding under an ambient tasks-axi override did not reach the fixture backlog"
 
   cmp -s "$decoy" "$decoy.expected" \
@@ -968,7 +971,7 @@ test_secondmate_teardown_durable_record_with_unknown_field_succeeds() {
     "kind=ship" "mode=local-only" "spawn_gen=public-followup-fixture"
 
   rc=0
-  out=$(PATH="$child/fakebin:$PATH" FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$child" \
+  out=$(PATH="$child/fakebin:$PATH" FM_TASKS_AXI_BIN="$child/fakebin/tasks-axi" FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$child" \
     FM_STATE_OVERRIDE="$child/state" FM_DATA_OVERRIDE="$child/data" \
     FM_CONFIG_OVERRIDE="$child/config" FM_PUBLIC_FOLLOWUP_PRIMARY_HOME="$parent_alias" \
     "$TEARDOWN" work-clean 2>&1) || rc=$?
@@ -1132,7 +1135,7 @@ SH
     "kind=ship" "mode=local-only" "spawn_gen=public-followup-fixture"
 
   rc=0
-  out=$(PATH="$home/fakebin:$PATH" FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$home" \
+  out=$(PATH="$home/fakebin:$PATH" FM_TASKS_AXI_BIN="$home/fakebin/tasks-axi" FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$home" \
     FM_STATE_OVERRIDE="$home/state" FM_DATA_OVERRIDE="$home/data" \
     FM_CONFIG_OVERRIDE="$home/config" FAKE_TASKS_AXI_LOG="$tasks_log" \
     "$TEARDOWN" work-disabled 2>&1) || rc=$?
@@ -1168,7 +1171,7 @@ SH
     "kind=ship" "mode=local-only" "spawn_gen=public-followup-fixture"
 
   rc=0
-  out=$(PATH="$child/fakebin:$PATH" FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$child" \
+  out=$(PATH="$child/fakebin:$PATH" FM_TASKS_AXI_BIN="$child/fakebin/tasks-axi" FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$child" \
     FM_STATE_OVERRIDE="$child/state" FM_DATA_OVERRIDE="$child/data" \
     FM_CONFIG_OVERRIDE="$child/config" \
     FM_PUBLIC_FOLLOWUP_PRIMARY_HOME="$parent" FAKE_TASKS_AXI_LOG="$tasks_log" \
@@ -1335,7 +1338,7 @@ SH
   for cmd in "consume" "pending" "guard-work main any-task" "retire anything"; do
     rc=0
     # shellcheck disable=SC2086  # each cmd is a deliberate argument list
-    out=$(PATH="$home/fakebin:$PATH" FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$home" \
+    out=$(PATH="$home/fakebin:$PATH" FM_TASKS_AXI_BIN="$home/fakebin/tasks-axi" FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$home" \
       FM_STATE_OVERRIDE="$home/state" FAKE_TASKS_AXI_LOG="$tasks_log" "$PF" $cmd 2>&1) || rc=$?
     [ "$rc" -eq 0 ] || fail "'$cmd' must be a silent success in a relay-disabled home (rc=$rc)"
     [ -z "$out" ] || fail "'$cmd' must print nothing in a relay-disabled home, got: $out"
@@ -1390,7 +1393,7 @@ SH
   for cmd in "consume" "pending" "guard-work main any-task"; do
     rc=0
     # shellcheck disable=SC2086  # each cmd is a deliberate argument list
-    out=$(PATH="$home/fakebin:$PATH" FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$home" \
+    out=$(PATH="$home/fakebin:$PATH" FM_TASKS_AXI_BIN="$home/fakebin/tasks-axi" FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$home" \
       FM_STATE_OVERRIDE="$home/state" FAKE_TASKS_AXI_LOG="$tasks_log" "$PF" $cmd 2>&1) || rc=$?
     [ "$rc" -eq 0 ] || fail "'$cmd' must be a silent success with no commitments (rc=$rc)"
     [ -z "$out" ] || fail "'$cmd' must print nothing with no commitments, got: $out"

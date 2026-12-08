@@ -229,7 +229,8 @@
 #   workspace, which must then match exactly one. --secondmate is the deliberate
 #   exception: it stands up that secondmate home's own workspace.
 #   Herdr additionally uses a presentation-only layout by default when the
-#   selected client and running server meet the Herdr 0.8.0 floor. The local
+#   selected client and running server meet the herdr-presentation floor
+#   (bin/fm-tools.tsv). The local
 #   config/herdr-presentation-spaces file can say off to disable it or on to
 #   opt in below that floor; an empty file remains the historical opt-in form.
 #   A clean fresh task first writes state/<id>.herdr-presentation atomically,
@@ -4359,7 +4360,7 @@ effort_flag_for_harness() {
     esac
     ;;
   pi | pi-signed)
-    # Pi 0.80.6 accepts the full shared effort vocabulary, including max, through
+    # Pi accepts the full shared effort vocabulary, including max, through
     # its --thinking flag.
     case "$effort" in
     ultra)
@@ -6980,11 +6981,15 @@ spawn_acquire_bound_check() {
   fi
 }
 spawn_acquire_pool_slot() {
+  local get_cmd='treehouse get'
+  if [ -n "${FM_TREEHOUSE_BIN:-}" ]; then
+    printf -v get_cmd '%q get' "$FM_TREEHOUSE_BIN"
+  fi
   spawn_acquire_bound_check
   fm_task_copy_pool_slots_hold_no_current_copy "$PROJ_ABS" "$STATE" || exit 1
   # The scan above takes time. The bound is read again immediately before the get is sent (Main 1886 N9).
   spawn_acquire_bound_check
-  spawn_send_or_abort "treehouse get" spawn_send_text_line "$WT_TARGET" 'treehouse get'
+  spawn_send_or_abort "treehouse get" spawn_send_text_line "$WT_TARGET" "$get_cmd"
 
   # Wait for the treehouse subshell: the pane's cwd moves from the project to the worktree.
   # Target the stable window id, not the name: if the name is ever lost (e.g. an
@@ -7276,7 +7281,7 @@ spawn_skip_copy() {
     }
     SPAWN_SLOT_CLAIMED=0
   fi
-  if ! lease_out=$(treehouse lease --path "$skipped" --lease-holder "firstmate-skipped:$ID" 2>&1 >/dev/null); then
+  if ! lease_out=$("${FM_TREEHOUSE_BIN:-treehouse}" lease --path "$skipped" --lease-holder "firstmate-skipped:$ID" 2>&1 >/dev/null); then
     # Closing the pane would let Treehouse return, and so reset, a copy that holds work. Keep the
     # endpoint open on that copy, as a refused governed slot does, and say where it is.
     SPAWN_TREEHOUSE_ABORT_TARGET=

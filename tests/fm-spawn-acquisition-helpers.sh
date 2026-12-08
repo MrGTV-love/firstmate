@@ -77,7 +77,7 @@ cleanup_acquisition() {
     "$LAB_HOME_HELPER" teardown "$FM_HOME" || rc=1
   fi
   if [ -n "$HERDR_LAB_SESSION" ]; then
-    "$HERDR_LAB_HELPER" teardown "$HERDR_LAB_SESSION" || rc=1
+    FM_HERDR_BIN="${FM_GET_REAL_HERDR:-${FM_HERDR_BIN:-}}" "$HERDR_LAB_HELPER" teardown "$HERDR_LAB_SESSION" || rc=1
   fi
   fm_test_cleanup
   exit "$rc"
@@ -164,6 +164,7 @@ cat > "$FAKEBIN/treehouse" <<SH
 exec -a treehouse '$FAKEBIN/real/treehouse' -c "\$(cat '$FAKEBIN/treehouse.body')" treehouse "\$@"
 SH
 chmod +x "$FAKEBIN/treehouse"
+unset FM_TREEHOUSE_BIN
 fm_test_fake_no_mistakes "$FAKEBIN"
 fm_test_fake_gh "$FAKEBIN"
 fm_test_fake_gh_axi "$FAKEBIN"
@@ -214,6 +215,8 @@ exec '$REAL_TMUX' "\$@"
 SH
   chmod +x "$FAKEBIN/tmux"
 else
+  FM_GET_REAL_HERDR=$(fm_test_herdr_bin) || fail "herdr not found"
+  export FM_GET_REAL_HERDR
   HERDR_LAB_SESSION=$("$HERDR_LAB_HELPER" name fm-spawn-isolation-timeout-leaks-pool-slot) || fail "cannot name Herdr lab"
   "$HERDR_LAB_HELPER" provision "$HERDR_LAB_SESSION" || fail "cannot provision Herdr lab"
   ws=$("$HERDR_LAB_HELPER" run "$HERDR_LAB_SESSION" workspace create --label sentinel | jq -er '.result.workspace.workspace_id') || fail 'cannot create sentinel workspace'
@@ -246,9 +249,10 @@ for ((i=0; i<${#args[@]}; i++)); do
     args[i]="export PATH='$FM_GET_FAKEBIN':\$PATH; treehouse get"
   fi
 done
-PATH="$FM_GET_REAL_PATH" exec "$FM_GET_LAB_HELPER" run "$FM_GET_LAB_SESSION" "${args[@]}"
+FM_HERDR_BIN="$FM_GET_REAL_HERDR" PATH="$FM_GET_REAL_PATH" exec "$FM_GET_LAB_HELPER" run "$FM_GET_LAB_SESSION" "${args[@]}"
 SH
   chmod +x "$FAKEBIN/herdr"
+  export FM_HERDR_BIN="$FAKEBIN/herdr"
 fi
 load_acquisition_herdr() {
   # The adapter is not followed from this test; bin/backends/herdr.sh is still linted as its own root.

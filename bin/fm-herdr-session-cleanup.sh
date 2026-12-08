@@ -293,7 +293,7 @@ fm_herdr_cleanup_one() { # <session> <workspace> <title> <home-real>
 }
 
 fm_herdr_session_cleanup() {
-  local session home_real list candidates workspace title journal found=0
+  local session home_real list candidates workspace title journal found=0 herdr_bin
   [ -d "$STATE" ] && [ ! -L "$STATE" ] || return 0
   for journal in "$STATE"/*"$FM_BACKEND_HERDR_PRESENTATION_JOURNAL_SUFFIX"; do
     if [ -f "$journal" ] && [ ! -L "$journal" ]; then
@@ -302,8 +302,14 @@ fm_herdr_session_cleanup() {
     fi
   done
   [ "$found" -eq 1 ] || return 0
-  command -v herdr >/dev/null 2>&1 \
-    && command -v jq >/dev/null 2>&1 || return 0
+  herdr_bin=${FM_HERDR_BIN:-${FM_BACKEND_HERDR_BIN:-}}
+  if [ -n "$herdr_bin" ]; then
+    [ -x "$herdr_bin" ] || return 0
+    local FM_HERDR_BIN=$herdr_bin
+  else
+    command -v herdr >/dev/null 2>&1 || return 0
+  fi
+  command -v jq >/dev/null 2>&1 || return 0
   home_real=$(fm_herdr_cleanup_home_identity) || {
     fm_herdr_cleanup_warn 'home identity is unreadable; preserving every candidate'
     return 0
