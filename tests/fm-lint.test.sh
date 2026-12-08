@@ -1158,6 +1158,18 @@ SH
   wf_count=$(wc -l < "$wf_log" | tr -d '[:space:]')
   [ "$wf_count" -eq 0 ] || fail "empty --shard 2of3 should skip auxiliary checks"
 
+  # A doc-only change on --shard 1of1 must still run auxiliary checks and write telemetry.
+  printf 'doc-only change\n' > "$repo/README.md"
+  git -C "$repo" add README.md
+  git -C "$repo" commit -qm doc-only
+  : > "$wf_log"
+  out=$(cd "$repo" && PATH="$fakebin:$PATH" FM_SHARD_TAG="1of1" \
+    bin/fm-lint.sh --changed-base HEAD^1 --shard 1of1 --telemetry "$tmp/empty1.tsv" 2>&1) \
+    || fail "empty --shard 1of1 failed: $out"
+  [ "$(cat "$wf_log")" = "1of1" ] || fail "empty --shard 1of1 must run auxiliary checks, saw: $(cat "$wf_log")"
+  assert_grep $'root_count\t0' "$tmp/empty1.tsv" "empty --shard 1of1 must record root_count=0 telemetry"
+  assert_present "$tmp/empty1.roots.tsv" "empty --shard 1of1 must create roots sidecar"
+
   for option in '' 0of3 4of3 1of0 abc; do
     rc=0
     (cd "$repo" && bin/fm-lint.sh --changed-base HEAD^1 --shard "$option" --list-files) > "$tmp/refused" 2>&1 || rc=$?

@@ -878,6 +878,18 @@ test_lint_changed_base_overrides_ci_full_inventory() {
   "$repo/bin/fm-lint.sh" --changed-base HEAD^1 --shard 3of2 --list-files >/dev/null 2>&1 || rc=$?
   [ "$rc" -eq 2 ] || fail "--changed-base + --shard 3of2 should exit 2, got $rc"
 
+  ruby -ryaml - "$CI_WORKFLOW" <<'RUBY' || fail "lint-pr workflow contract"
+lint_pr = YAML.load_file(ARGV[0]).fetch("jobs").fetch("lint-pr")
+strategy = lint_pr.fetch("strategy")
+raise "lint-pr must set fail-fast: true so sibling shards do not delay cancel-on-failure" unless strategy["fail-fast"] == true
+raise "lint-pr matrix must read pr-plan.outputs.lint_matrix" \
+  unless strategy["matrix"].to_s.include?("needs.pr-plan.outputs.lint_matrix")
+lint_step = lint_pr.fetch("steps").find { |s| s["run"].to_s.include?("bin/fm-lint.sh") } or raise "lint-pr step missing"
+raise "lint-pr step must pass --shard matrix.spec" unless lint_step["run"].to_s.include?('--shard "${{ matrix.spec }}"')
+cache_step = lint_pr.fetch("steps").find { |s| s.fetch("uses", "").start_with?("actions/cache@") } or raise "lint-pr cache step missing"
+raise "lint-pr cache key must isolate by matrix.spec" unless cache_step.fetch("with").fetch("key").to_s.include?("${{ matrix.spec }}")
+RUBY
+
   # Conflicting flags, leading-dash refs, and unresolvable refs fail closed with exit 2.
   rc=0
   "$repo/bin/fm-lint.sh" --changed-base HEAD^1 --partition 1of3 --list-files >/dev/null 2>&1 || rc=$?

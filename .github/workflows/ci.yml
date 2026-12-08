@@ -150,7 +150,8 @@ jobs:
           if [ "$run_full" = true ]; then
             lanes=$(bin/fm-test-run.sh --list-lanes)
           else
-            lint_roots=$(bin/fm-lint.sh --changed-base HEAD^1 --list-files | wc -l | tr -d ' ')
+            lint_roots_list=$(bin/fm-lint.sh --changed-base HEAD^1 --list-files)
+            lint_roots=$(printf '%s\n' "$lint_roots_list" | awk 'NF { count++ } END { print count + 0 }')
             if [ "$lint_roots" -gt 120 ]; then
               lint_matrix='{"include":[{"shard":1,"of":3,"spec":"1of3"},{"shard":2,"of":3,"spec":"2of3"},{"shard":3,"of":3,"spec":"3of3"}]}'
             fi
@@ -212,7 +213,7 @@ jobs:
     needs: [pr-plan]
     if: needs.pr-plan.outputs.run_full != 'true'
     strategy:
-      fail-fast: false
+      fail-fast: true
       matrix: ${{ fromJSON(needs.pr-plan.outputs.lint_matrix) }}
     # Normal tier (see the timeout policy above).
     timeout-minutes: 60
@@ -224,9 +225,10 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/fm-lint-cache
-          key: fm-lint-v1-${{ runner.os }}-pr-${{ hashFiles('bin/fm-tools.tsv', 'bin/fm-lint.sh', 'bin/fm-lint-cache.pl') }}-${{ github.sha }}
+          key: fm-lint-v1-${{ runner.os }}-pr-${{ matrix.spec }}-${{ hashFiles('bin/fm-tools.tsv', 'bin/fm-lint.sh', 'bin/fm-lint-cache.pl') }}-${{ github.sha }}
           restore-keys: |
-            fm-lint-v1-${{ runner.os }}-pr-${{ hashFiles('bin/fm-tools.tsv', 'bin/fm-lint.sh', 'bin/fm-lint-cache.pl') }}-
+            fm-lint-v1-${{ runner.os }}-pr-${{ matrix.spec }}-${{ hashFiles('bin/fm-tools.tsv', 'bin/fm-lint.sh', 'bin/fm-lint-cache.pl') }}-
+            fm-lint-v1-${{ runner.os }}-pr-
       - name: Lint changed roots and transitive callers
         env:
           FM_LINT_REQUIRE_BOUNDS: '1'

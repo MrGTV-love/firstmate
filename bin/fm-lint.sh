@@ -1989,6 +1989,36 @@ if [ "$ROOT_COUNT" -eq 0 ] && { [ "$CHANGED_MODE" -eq 1 ] || [ -n "$SHARD" ]; };
     fm_lint_run_fixed_waits || overall_rc=$?
     fm_lint_run_workflows || overall_rc=$?
   fi
+  if [ -n "$TELEMETRY" ]; then
+    telemetry_parent=$(dirname "$TELEMETRY")
+    [ -d "$telemetry_parent" ] || {
+      printf 'fm-lint.sh: telemetry directory does not exist: %s\n' "$telemetry_parent" >&2
+      exit 2
+    }
+    roots_out=${TELEMETRY%.tsv}.roots.tsv
+    {
+      printf 'format\tfm-lint-roots-v1\n'
+      printf 'meta\tshellcheck_version\t%s\n' "$resolved"
+      printf 'meta\tmode\t%s\n' "$ANALYSIS_MODE"
+      printf 'meta\tpartition\t%s\n' "${PARTITION:-all}"
+      printf 'meta\tjobs\t%s\n' "$JOBS"
+      printf 'meta\troots_begun\t0\n'
+      printf 'meta\troots_completed\t0\n'
+      printf 'meta\troots_unfinished\t0\n'
+      printf 'meta\tresult_exit\t%s\n' "$overall_rc"
+    } > "$roots_out"
+    {
+      printf 'format\tfm-lint-telemetry-v1\n'
+      printf 'shellcheck_version\t%s\n' "$resolved"
+      printf 'analysis_mode\t%s\n' "$ANALYSIS_MODE"
+      printf 'partition\t%s\n' "${PARTITION:-all}"
+      printf 'jobs\t%s\n' "$JOBS"
+      printf 'root_count\t0\n'
+      printf 'direct_lines\t0\n'
+      printf 'direct_bytes\t0\n'
+      printf 'result_exit\t%s\n' "$overall_rc"
+    } > "$TELEMETRY"
+  fi
   exit "$overall_rc"
 fi
 
@@ -2147,7 +2177,7 @@ FM_LINT_DURATION_START=$(fm_lint_now_ms)
 fm_lint_finish() {
   local result=$? calibration=0
   fm_lint_stop_workers
-  if [ "$EXPLICIT_PATHS" -eq 0 ] && [ "$CHANGED_MODE" -eq 0 ] && [ -s "${ROOTS_LOG:-}" ]; then
+  if [ "$EXPLICIT_PATHS" -eq 0 ] && [ "$CHANGED_MODE" -eq 0 ] && [ -z "$SHARD" ] && [ -s "${ROOTS_LOG:-}" ]; then
     calibration=$(awk -F '\t' '$1 == "end" { count++; if ($13 != 1) ineligible++ } END { print (count > 0 && !ineligible) ? 1 : 0 }' "$ROOTS_LOG")
   fi
   if [ -n "${FM_DURATION_CALIBRATION_FILE:-}" ] && [ "${FM_DURATION_MANAGED_KEY:-}" = "lint.$ANALYSIS_MODE.${PARTITION:-whole}" ]; then
