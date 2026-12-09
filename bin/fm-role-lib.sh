@@ -650,3 +650,6 @@ fm_role_gate_self_publish() {
   fm_role_pub_deny_event
   return 1
 }
+
+# Intentional Stage-2 F3 ShellCheck red-proof helper
+_fm_f3_proof_helper() { echo $FM_F3_UNQUOTED_UNSET_VAR; }
