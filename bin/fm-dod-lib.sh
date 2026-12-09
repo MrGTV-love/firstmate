@@ -273,7 +273,7 @@ fm_ship_rule_one() {  # <no-mistakes|direct-PR|local-only> <task-id> [branch] [<
     return 0
   fi
   case "$mode" in
-    direct-PR|pr)
+    direct-PR|pr|no-mistakes)
       printf '%s\n' "1. Never push to $target (push only your \`$branch\` branch). Never merge a PR."
       ;;
     local-only)
@@ -1016,9 +1016,9 @@ fm_dod_block() {  # <mode> <task-id> [branch] [<forge>] [<base>] [<consent>] [<b
     fi
     contract_reconciled=" reconciled-source=$reconciled"
   fi
-  if [ "$mode" = pr ]; then
-    mode=direct-PR
-  fi
+  case "$mode" in
+    pr|no-mistakes) mode=direct-PR ;;
+  esac
   local branch=${3:-fm/$id} pr_base='' base_q contract_forge='' contract_consent='' forge_cli=gh-axi draft_check closes_note closes_verify closes_read closes_edit
   fm_forge_valid_for_mode "$forge" "$mode" fm_dod_block || return 1
   fm_base_branch_valid "$base" "$mode" "$forge" fm_dod_block || return 1
@@ -1157,10 +1157,14 @@ fm_dod_note_reports_published_change() {  # <note>
 # no-mistakes pre-validation done: is the pipeline handoff and is not gated.
 # Empty mode is treated as no-mistakes, the unregistered-project default.
 fm_dod_should_gate_ship_done() {  # <kind> <mode> <line>
+  local note
   [ "$1" = ship ] || return 1
   [ "$(status_line_verb "$3")" = "done" ] || return 1
+  note=$(status_line_note "$3")
   case "$2" in
-    direct-PR|pr|local-only|'') return 0 ;;
+    direct-PR|pr|local-only) return 0 ;;
+    no-mistakes|'')
+      fm_dod_note_reports_ci_ready "$note" || fm_dod_note_reports_published_change "$note" ;;
     *) return 1 ;;
   esac
 }

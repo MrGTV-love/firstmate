@@ -145,9 +145,9 @@ done
 }
 case "$MODE" in
   direct-PR|local-only) ;;
-  pr) MODE=direct-PR ;;
-  no-mistakes|no-mistakes-prod-only)
-    echo "error: --mode $MODE has been retired; use direct-PR (or pr)" >&2
+  pr|no-mistakes) MODE=direct-PR ;;
+  no-mistakes-prod-only)
+    echo "error: no-mistakes-prod-only is a registry policy, not a task mode; use direct-PR (or pr)" >&2
     exit 1 ;;
   *) echo "error: --mode must be one of direct-PR, pr, local-only (got '$MODE')" >&2; exit 1 ;;
 esac

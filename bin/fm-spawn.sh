@@ -1637,9 +1637,9 @@ else
     }
     case "$MODE" in
     direct-PR | local-only) ;;
-    pr) MODE=direct-PR ;;
-    no-mistakes | no-mistakes-prod-only)
-      echo "error: --mode $MODE has been retired; use direct-PR (or pr)" >&2
+    pr | no-mistakes) MODE=direct-PR ;;
+    no-mistakes-prod-only)
+      echo "error: no-mistakes-prod-only is a registry policy, not a task mode; use direct-PR (or pr)" >&2
       exit 1
       ;;
     *)
@@ -4698,6 +4698,7 @@ if [ "$KIND" = ship ]; then
   [ -n "$STANDING_FORGE" ] || STANDING_FORGE=none
   STANDING_MODE=$("$FM_ROOT/bin/fm-project-mode.sh" --raw "$PROJ_NAME" 2>/dev/null | cut -d' ' -f1) || STANDING_MODE=
   BRIEF_MODE=$(sed -n 's/^Delivery contract: mode=\([^ ]*\).*$/\1/p' "$BRIEF" | head -n 1)
+  case "$BRIEF_MODE" in pr | no-mistakes) BRIEF_MODE=direct-PR ;; esac
   BRIEF_FORGE=$(sed -n 's/^Delivery contract: mode=[^ ]*.*[[:space:]]forge=\([^ ]*\).*$/\1/p' "$BRIEF" | head -n 1)
   [ -n "$BRIEF_FORGE" ] || BRIEF_FORGE=none
   BRIEF_BRANCH=$(sed -n 's/^Ship branch: //p' "$BRIEF" | head -n 1)

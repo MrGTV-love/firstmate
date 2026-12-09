@@ -1341,37 +1341,14 @@ EOF
 # report ready, and must end at a ready branch instead of a PR with green checks -
 # while the forge-independent half of the pipeline contract is unchanged.
 test_forge_gerrit_changes_what_no_mistakes_means() {
-  local home brief plain
+  local home brief
   home="$TMP_ROOT/forge-dod/home"
   mkdir -p "$home/data" "$home/state"
   FM_HOME="$home" "$BRIEF" forge-dod-g1 review-server-project --mode no-mistakes --forge gerrit >/dev/null \
-    || fail "a gerrit no-mistakes brief should scaffold"
+    || fail "a gerrit brief should scaffold when legacy --mode no-mistakes collapses to direct-PR"
   brief="$home/data/forge-dod-g1/brief.md"
-  grep -qx "Delivery contract: mode=no-mistakes forge=gerrit shape=squash" "$brief" \
-    || fail "the brief did not record the machine-readable forge in its delivery contract"
-
-  # shellcheck disable=SC2016 # Backticks are literal generated Markdown.
-  assert_grep 'Pass `--skip push,pr,ci` on every `no-mistakes axi run` for this task' "$brief" \
-    "the worker was not given the skip vocabulary the forge requires"
-  assert_grep 'skip nothing else' "$brief" "nothing stopped the worker skipping the review itself"
-  assert_grep 'branch_sync.next_action' "$brief" \
-    "the worker was not told where to read whether custody must be recovered"
-  assert_grep 'recover_custody' "$brief" "the worker was not told which state requires recovery"
-  assert_grep 'no-mistakes axi sync --recover' "$brief" \
-    "the worker was not given the recovery command"
-  # The run can also strand the branch with no recovery offered: the pipeline head diverged from the
-  # submitted head and status says inspect_and_reconcile_manually. The worker must stop and report that
-  # code to firstmate, which owns the bind-archive route, instead of resetting, merging or rerunning.
-  assert_grep 'inspect_and_reconcile_manually' "$brief" \
-    "the worker was not told what to do when status offers no recovery for a diverged pipeline head"
-  assert_grep 'bind-archive route' "$brief" \
-    "the worker was not pointed at the route firstmate owns for a diverged pipeline head"
-  assert_grep 'validation-supervision' "$brief" \
-    "the worker was not told which firstmate skill owns the diverged-head route"
-  assert_grep 'You may not publish until you have closed that gap' "$brief" \
-    "custody recovery was offered as advice rather than required before publishing"
-  assert_grep 'how the UNFIXED code reaches review' "$brief" \
-    "the brief did not say what skipping the recovery actually ships"
+  grep -qx "Delivery contract: mode=direct-PR forge=gerrit shape=squash" "$brief" \
+    || fail "the brief did not record the machine-readable forge in its collapsed direct-PR delivery contract"
   # shellcheck disable=SC2016 # Backticks are literal generated Markdown.
   assert_grep 'Run `gerrit-axi publish --squash --json`' "$brief" \
     "the worker was not told to publish through the forge tool"
@@ -1379,49 +1356,12 @@ test_forge_gerrit_changes_what_no_mistakes_means() {
   assert_grep 'Never pass `--stack`' "$brief" "the worker was not kept off an unwatchable stack"
   assert_grep 'done [at=<epoch>]: PR {change url} published for review' "$brief" \
     "the gerrit contract did not end at a published change"
-  assert_grep 'note [at=<epoch>]: pipeline changes: {finding} - {fix it made}' "$brief" \
-    "the gerrit worker was not told to report each pipeline fix the squash hides"
-  assert_grep 'pipeline changes: none' "$brief" \
-    "the gerrit worker was not told what to report when the pipeline fixed nothing"
   assert_no_grep 'done [at=<epoch>]: PR {url} checks green' "$brief" \
     "the gerrit contract still demands a PR with green checks this forge cannot produce"
   # shellcheck disable=SC2016 # Backticks are literal generated Markdown.
   assert_grep 'Never run `gerrit-axi submit`, never vote or review a change by any path' "$brief" \
     "the gerrit worker was not kept from submitting or voting"
-  # shellcheck disable=SC2016 # Backticks are literal generated Markdown.
-  assert_grep 'Run `no-mistakes doctor`' "$brief" \
-    "the gerrit worker lost the pipeline initialization step no-mistakes still needs"
-
-  # The forge changes the contract's head and tail only: how the pipeline is
-  # driven, what --intent may carry, and the two firstmate-specific rules are the
-  # same text a GitHub-forge worker receives.
-  assert_grep 'ask-user findings are never yours to answer: escalate to firstmate' "$brief" \
-    "the gerrit worker lost the ask-user escalation rule"
-  # shellcheck disable=SC2016 # Backticks are literal generated Markdown.
-  assert_grep 'NEVER pass `--yes` (or `-y`)' "$brief" "the gerrit worker lost the --yes ban"
-  FM_HOME="$home" "$BRIEF" forge-dod-n1 other-project --mode no-mistakes >/dev/null \
-    || fail "a default-forge no-mistakes brief should scaffold"
-  plain="$home/data/forge-dod-n1/brief.md"
-  awk '/^You drive no-mistakes by responding to its gates/ { emit = 1 }
-       emit { print }
-       emit && /hard rule violation\.$/ { exit }' "$brief" > "$TMP_ROOT/forge-dod/gerrit-middle"
-  awk '/^You drive no-mistakes by responding to its gates/ { emit = 1 }
-       emit { print }
-       emit && /hard rule violation\.$/ { exit }' "$plain" > "$TMP_ROOT/forge-dod/plain-middle"
-  [ -s "$TMP_ROOT/forge-dod/gerrit-middle" ] || fail "the gerrit brief carries no pipeline-driving section to compare"
-  # Only the two statements about a green PR differ: the ci step is skipped on
-  # this forge, so there is no checks-passed return to wait for.
-  grep -q "reports the green PR" "$TMP_ROOT/forge-dod/plain-middle" \
-    || fail "the default contract lost the green-PR return statement the comparison removes"
-  assert_no_grep "checks-passed" "$TMP_ROOT/forge-dod/gerrit-middle" \
-    "the gerrit worker was told to wait for a checks-passed return its skipped ci step never gives"
-  # shellcheck disable=SC2016 # Backticks are literal generated Markdown.
-  grep -v "reports the green PR" "$TMP_ROOT/forge-dod/plain-middle" \
-    | sed 's/; once checks are green it returns `checks-passed` immediately, and if it refuses/; if it refuses/' \
-    > "$TMP_ROOT/forge-dod/plain-middle-no-pr"
-  cmp -s "$TMP_ROOT/forge-dod/gerrit-middle" "$TMP_ROOT/forge-dod/plain-middle-no-pr" \
-    || fail "the forge changed the forge-independent half of the pipeline contract"
-  pass "forge=gerrit: no-mistakes runs with its forge steps skipped, recovers its fixes, then publishes one change"
+  pass "forge=gerrit: legacy --mode no-mistakes collapses to direct-PR Gerrit publish contract"
 }
 
 # A registered forge is the captain's binding, so the spawn refuses a brief that

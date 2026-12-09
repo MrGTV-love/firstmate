@@ -155,8 +155,10 @@ Update badge check.
 # Definition of done
 EOF
 
-  out=$(FM_HOME="$home" fm_dod_block no-mistakes c6-task fm/c6-task none '' '' "$brief" 2>&1) \
-    && fail 'C6: fm_dod_block must refuse retired mode=no-mistakes'
+  out=$(FM_HOME="$home" fm_dod_block no-mistakes c6-task fm/c6-task none '' '' "$brief") \
+    || fail 'C6: fm_dod_block no-mistakes must collapse to direct-PR'
+  assert_contains "$out" 'Delivery contract: mode=direct-PR' \
+    'C6: legacy mode=no-mistakes must collapse to Delivery contract: mode=direct-PR'
   out=$(FM_HOME="$home" fm_dod_block direct-PR c6-task fm/c6-task none '' '' "$brief") \
     || fail 'C6: fm_dod_block direct-PR failed'
   assert_contains "$out" 'Delivery contract: mode=direct-PR' \
