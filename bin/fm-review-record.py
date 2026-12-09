@@ -1246,7 +1246,8 @@ def verify(records, rows, head, home, pr, task, base, review_only=False, plan=Fa
          and rows[i]["head"] == nm_carried and rows[i]["verdict"] == "FAIL" and i not in fails]
         if nm_carried else []
     )
-    ext_review = next((row for row in reversed(rows) if row["kind"] == "review" and row["head"] == eval_head), None)
+    ext_review = next((row for row in reversed(rows)
+                       if row["kind"] == "review" and row["head"] == eval_head and not row.get("repair_lane")), None)
     # A read of the live head always speaks for it, so carry-over never overrides one.
     can_carry = (not at_word and not plan and not reviewed and review is not None and review["head"] != head
                  and not any(row["kind"] == "review" and row["head"] == head for row in rows))
@@ -1299,7 +1300,8 @@ def verify(records, rows, head, home, pr, task, base, review_only=False, plan=Fa
                  else model(a["model"], "author_groups model")} for a in authors]
 
     def passes_at(window, target_head):
-        return [row for row in window if row["kind"] == "review" and row["head"] == target_head and row["verdict"] == "PASS"]
+        return [row for row in window if row["kind"] == "review" and row["head"] == target_head
+                and row["verdict"] == "PASS" and not row.get("repair_lane")]
 
     def reader_family_of(row):
         if row.get("source") == "no-mistakes":
@@ -1332,7 +1334,8 @@ def verify(records, rows, head, home, pr, task, base, review_only=False, plan=Fa
                            "--author-groups", json.dumps(models, separators=(",", ":")),
                            "--covered-groups", json.dumps(covered),
                            "--loosens-deny-allow-list", "no", "--widens-guard", "no",
-                           "--customer-data-billing-spend", "no", "--report", "LOCAL_READER_REPORT"])
+                           "--customer-data-billing-spend", "no", "--dod-grades-verified",
+                           "--skill-receipt-sha256", "SKILL_RECEIPT_SHA256", "--report", "LOCAL_READER_REPORT"])
 
     ship_families = {a["family"] for a in groups.get("ship", [])}
     pipeline_relief = (derived.get("no-mistakes:unknown") and derived.get("ship")
@@ -1533,12 +1536,15 @@ def verify(records, rows, head, home, pr, task, base, review_only=False, plan=Fa
                                   for group, authors in groups.items()}, "uncovered": owed}
     if nm_status == "rejected" and ext_review is None:
         raise VerificationError(nm_data)
-    unknown_reader = ext_review is not None and model(ext_review["reader_model"], "reader_model") == "unknown"
+    latest_head_review = next((row for row in reversed(rows)
+                               if row["kind"] == "review" and row["head"] == eval_head), None)
+    newest_reader_row = latest_head_review if latest_head_review is not None else ext_review
+    unknown_reader = newest_reader_row is not None and model(newest_reader_row["reader_model"], "reader_model") == "unknown"
     for group, authors in sorted(groups.items(), key=lambda item: ("unknown" not in {a["family"] for a in item[1]}, item[0])):
         missing = uncovered(group, authors, effective_passes)
         if not missing:
             continue
-        reason = f"model family unknown for newest reader {ext_review['reader_model']}; " if unknown_reader else ""
+        reason = f"model family unknown for newest reader {newest_reader_row['reader_model']}; " if unknown_reader else ""
         if "unknown" in missing:
             raise VerificationError(f"{reason}uncovered commit group {group}, family {','.join(missing)}; {unknown_need(group, authors, '', ship_families)}, set each read's actual trigger answers and local report, then record each with: {env} {review_command(unknown_reader_placeholder(group, authors, ship_families), [group], groups)}; or repair the author evidence so every author model has a known family, or {captain_help}")
         raise VerificationError(f"{reason}uncovered commit group {group}, family {','.join(missing)}; each author family needs an exact-head PASS reading this group whose reader_family is known and different from it{mixed_note} (see --help for unknown-pipeline coverage); obtain the named read, set its actual trigger answers and local report, then record it with: {env} {review_command('OUTSIDE_FAMILY_MODEL', [group], groups)}")
@@ -1551,9 +1557,9 @@ def verify(records, rows, head, home, pr, task, base, review_only=False, plan=Fa
     if nm_pass is not None and not ext_covered and not nm_only_covered:
         primary = {**primary, "at": max(row["at"] for row in effective_passes)}
     if (ext_covered or nm_pass is None or not nm_only_covered) and unknown_reader:
-        raise VerificationError(f"model family unknown for newest reader {ext_review['reader_model']}; every group is covered by known-family reads, but the newest review must name a known reader family; obtain a reread from a known-family reader, set its actual trigger answers and local report, then record it with: {env} {review_command('KNOWN_FAMILY_MODEL', sorted(groups), groups)}")
+        raise VerificationError(f"model family unknown for newest reader {newest_reader_row['reader_model']}; every group is covered by known-family reads, but the newest review must name a known reader family; obtain a reread from a known-family reader, set its actual trigger answers and local report, then record it with: {env} {review_command('KNOWN_FAMILY_MODEL', sorted(groups), groups)}")
     if review_only:
-        trigger_rows = [ext_review] if ext_review is not None else []
+        trigger_rows = [row for row in (ext_review, latest_head_review) if row is not None]
         if nm_pass is not None and not ext_covered:
             trigger_rows.append(nm_pass)
         yes = [trigger for trigger in TRIGGERS if any(row.get(trigger) == "yes" for row in trigger_rows)]
@@ -1610,6 +1616,12 @@ def main():
             command.add_argument("--base", required=True)
         if name == "review":
             command.add_argument("--covered-groups", help='JSON list of groups read, or ["all"]; defaults to author-groups keys')
+            command.add_argument("--dod-grades-verified", action="store_true",
+                                 help="assert that every mandatory Definition Of Done criterion was graded Passed")
+            command.add_argument("--skill-receipt-sha256",
+                                 help="64-hex sha256 digest of the verified session-record.jsonl skill receipt")
+            command.add_argument("--repair-lane", action="store_true",
+                                 help="exempt a gate-removal repair-lane PASS from DoD-grade and skill-receipt flags")
             for flag in ("verdict", "reader-model", "author-groups", "report", *(t.replace("_", "-") for t in TRIGGERS)):
                 command.add_argument("--" + flag, required=True)
         if name == "captain-word":
@@ -1646,6 +1658,19 @@ def main():
                     row["covered_groups"] = json.loads(args.covered_groups)
                 except ValueError as exc:
                     raise RecordError("covered_groups must be a JSON list of commit groups read") from exc
+            if args.skill_receipt_sha256 is not None:
+                if not re.fullmatch(r"[0-9a-fA-F]{64}", args.skill_receipt_sha256):
+                    raise RecordError("skill_receipt_sha256 must be a 64-hex sha256 digest")
+                row["skill_receipt_sha256"] = args.skill_receipt_sha256.lower()
+            if args.verdict == "PASS":
+                if args.repair_lane:
+                    row["repair_lane"] = True
+                else:
+                    if not args.dod_grades_verified:
+                        raise RecordError("PASS review requires --dod-grades-verified (or --repair-lane for a gate-removal PR)")
+                    if "skill_receipt_sha256" not in row:
+                        raise RecordError("PASS review requires --skill-receipt-sha256 with a 64-hex sha256 digest (or --repair-lane for a gate-removal PR)")
+                    row["dod_grades_verified"] = True
         elif args.command == "captain-word":
             row.update(head=args.head, words=args.words)
         write = args.command in ("review", "captain-word")

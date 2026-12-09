@@ -345,7 +345,7 @@ test_spawn_ship_native_fallback_authors() {
     [ "${reader#*:}" = both ] || groups="{\"ship\":[\"${reader#*:}\"]}"
     out=$(FM_HOME="$HOME_DIR" FM_STATE_OVERRIDE="$HOME_DIR/state" "$ROOT/bin/fm-review-record.py" review --pr "$url" --head "$head" \
       --verdict PASS --reader-model "${reader%%:*}" --author-groups "$groups" \
-      --loosens-deny-allow-list no --widens-guard no --customer-data-billing-spend no --report "$CASE_DIR/review.md" 2>&1)
+      --loosens-deny-allow-list no --widens-guard no --customer-data-billing-spend no --dod-grades-verified --skill-receipt-sha256 1111111111111111111111111111111111111111111111111111111111111111 --report "$CASE_DIR/review.md" 2>&1)
     expect_code 0 $? "record the $reader read: $out"
     rc=0
     out=$(NM_HOME="$CASE_DIR/no-mistakes" FM_HOME="$HOME_DIR" FM_STATE_OVERRIDE="$HOME_DIR/state" "$ROOT/bin/fm-review-record.py" verify --pr "$url" --head "$head" \

@@ -868,6 +868,12 @@ def collect(home, task, url, sha, base, side, meta):
             command = [sys.executable, str(BIN / "fm-review-record.py"), "review", "--pr", url, "--head", sha,
                        "--verdict", verdict, "--reader-model", served_model, "--author-groups", json.dumps(groups),
                        "--covered-groups", json.dumps(covered), "--report", report]
+            if verdict == "PASS":
+                command.append("--dod-grades-verified")
+                receipt_path = Path(report).parent / "session-record.jsonl"
+                if receipt_path.is_file() and not receipt_path.is_symlink():
+                    receipt_sha = hashlib.sha256(receipt_path.read_bytes()).hexdigest()
+                    command += ["--skill-receipt-sha256", receipt_sha]
             for key, _ in FACTS:
                 command += [f"--{key.replace('_', '-')}", facts[key]]
             recorded = run(command, home)

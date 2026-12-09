@@ -28,7 +28,7 @@ record_review() {  # <case_dir> <head> <verdict> <reader> <authors-json> [extra 
   FM_HOME="$case_dir/home" FM_STATE_OVERRIDE="$case_dir/home/state" "$RECORD" review --pr "$URL" --head "$head" --verdict "$verdict" \
     --reader-model "$reader" --author-groups "$authors" \
     --loosens-deny-allow-list no --widens-guard no --customer-data-billing-spend no \
-    --report "$case_dir/report.md" "$@"
+    --dod-grades-verified --skill-receipt-sha256 1111111111111111111111111111111111111111111111111111111111111111 --report "$case_dir/report.md" "$@"
 }
 
 expect_not_qualified() {  # <json> <message needle> <label>

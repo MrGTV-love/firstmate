@@ -301,8 +301,6 @@ STATE="${FM_STATE_OVERRIDE:-$FM_HOME/state}"
 . "$SCRIPT_DIR/fm-busy-lib.sh"
 # shellcheck source=bin/fm-nm-run-lib.sh
 . "$SCRIPT_DIR/fm-nm-run-lib.sh"
-# shellcheck source=bin/fm-nm-read-cache-lib.sh
-. "$SCRIPT_DIR/fm-nm-read-cache-lib.sh"
 # shellcheck source=bin/fm-pr-lib.sh
 . "$SCRIPT_DIR/fm-pr-lib.sh"
 # shellcheck source=bin/fm-timeout-lib.sh
@@ -1174,12 +1172,10 @@ nm_effective_ci_step_status() {
 # ignores the line the same way, v1.32.2 through v1.79.0). Reading it as
 # not-ready held a green PR at working for as long as main kept advancing.
 nm_ci_checks_state() {
-  local run_id ci_log marker finished_run rc=0
+  local run_id ci_log marker rc=0
   run_id=$(strip_quotes "$(nm_field id)")
   [ -n "$run_id" ] || { printf 'unknown'; return; }
-  # A finished run's ci log cannot change, so only that read is kept for good.
-  fm_nm_run_is_active "$RUN_OUT" && finished_run='' || finished_run=$run_id
-  ci_log=$(fm_nmc_read "ci-$run_id" logs "$finished_run" axi logs --step ci --run "$run_id" --full) || rc=$?
+  ci_log=$(fm_nm_run_checked "$WT" "$NM_TIMEOUT" axi logs --step ci --run "$run_id" --full) || rc=$?
   # This runs in its caller's command substitution, so the caller notes the cut.
   [ "$rc" != 124 ] || { printf 'unknown'; return 124; }
   [ -n "$ci_log" ] || { printf 'unknown'; return; }
@@ -1225,12 +1221,6 @@ nm_runs_list_to() {  # <out-var>
 # run_choice, exactly the values the two separate calls produced. Only a
 # finished run's verdict is stored, so a cached one always has both flags set.
 nm_read_choice() {
-  if fm_nmc_lookup choice; then
-    run_choice=$FM_NMC_BODY
-    overview_ok=1
-    run_overview_present=1
-    return 0
-  fi
   overview_ok=1
   run_overview=$(fm_nm_run_checked "$WT" "$NM_TIMEOUT" axi) || { nm_note_cut $?; overview_ok=0; }
   run_overview_present=1
@@ -1239,9 +1229,6 @@ nm_read_choice() {
     run_choice=$(fm_nm_select_run "$CREW_BRANCH" "$run_overview" "$WT" "$NM_TIMEOUT") || nm_note_cut $?
   else
     run_overview_present=0
-  fi
-  if fm_nmc_classify_choice "$run_choice" "$overview_ok" "$run_overview_present"; then
-    fm_nmc_put choice "$FM_NMC_FIN" "$run_choice"
   fi
 }
 # The ledger is fetched at most once per read into RUNS_LIST: the coarse
@@ -1285,8 +1272,7 @@ SELECTED_RUN_ID=""
 # Scouts and secondmates never drive a no-mistakes validation of their own
 # worktree, so skip the lookup for them and read state from pane/log directly.
 if [ "$KIND" = ship ] && [ -n "$CREW_BRANCH" ] && command -v no-mistakes >/dev/null 2>&1; then
-  fm_nmc_init "$STATE" "$ID" "$WT" "$CREW_BRANCH" "$NM_TIMEOUT"
-  fm_nmc_read_to RUN_OUT status status '' axi status || nm_note_cut $?
+  RUN_OUT=$(fm_nm_run_checked "$WT" "$NM_TIMEOUT" axi status) || nm_note_cut $?
   if [ "$(strip_quotes "$(printf '%s\n' "$RUN_OUT" | sed -n 's/^error: //p')")" = "repo not initialized (run 'no-mistakes init' first)" ]; then
     RUN_OUT=""
   fi
@@ -1309,7 +1295,7 @@ if [ "$KIND" = ship ] && [ -n "$CREW_BRANCH" ] && command -v no-mistakes >/dev/n
         ;;
       selected\|*)
         IFS='|' read -r _ selected_id selected_status candidate_ids <<< "$run_choice"
-        fm_nmc_read_to RUN_OUT "run-$selected_id" status-run "$selected_id" axi status --run "$selected_id" \
+        RUN_OUT=$(fm_nm_run_checked "$WT" "$NM_TIMEOUT" axi status --run "$selected_id") \
           || { nm_note_cut $?; emit unknown run-step "selected run unreadable; run ids: $candidate_ids"; }
         if [ "$(strip_quotes "$(nm_field id)")" != "$selected_id" ] \
           || [ "$(strip_quotes "$(nm_field branch)")" != "$CREW_BRANCH" ]; then
@@ -1565,44 +1551,20 @@ if [ "$HAVE_RUN" = 1 ]; then
   fi
 
   TERMINAL_PR=""
-  # With the read cache on, its database check (fm_nmc_fin_valid in
-  # bin/fm-nm-read-cache-lib.sh) can prove this run is still the newest run for
-  # the branch and still terminal. That is the whole answer the newest ledger
-  # row would give, so the listing is not read: a finished run stays a cached
-  # read. Any doubt, a disabled cache, or an unreadable database reads the
-  # ledger below.
-  TERMINAL_RUN_IS_NEWEST=0
-  case "$RUN_STATE:$ATTRIBUTED_LEDGER_STATUS" in
-    done:completed|done:failed|done:cancelled|failed:completed|failed:failed|failed:cancelled)
-      if [ "$RUN_SOURCE" = full ] && [ -n "$RUN_ID" ] && [ "$FM_NMC_ENABLED" = 1 ] \
-        && [ "$(strip_quotes "$(nm_field branch)")" = "$CREW_BRANCH" ] \
-        && fm_nmc_fin_valid "$RUN_ID"; then
-        TERMINAL_RUN_IS_NEWEST=1
-      fi
-      ;;
-  esac
   case "$RUN_STATE" in
     done|failed)
-      if [ "$TERMINAL_RUN_IS_NEWEST" = 1 ]; then
-        NEWEST_STATUS=$ATTRIBUTED_LEDGER_STATUS
-        NEWEST_SHA=$RUN_HEAD
-        NEWEST_PR=$RUN_PR
-        NEWEST_ROW_AGREES=1
-        LEDGER_STATUS=$ATTRIBUTED_LEDGER_STATUS
-        TERMINAL_PR=$RUN_PR
-      else
-        runs_list_once
-        NEWEST_ROW=$(fm_nm_runs_newest_for_branch "$CREW_BRANCH" "$RUNS_LIST")
-        NEWEST_STATUS=${NEWEST_ROW%%|*}
-        NEWEST_REST=${NEWEST_ROW#*|}
-        NEWEST_SHA=${NEWEST_REST%%|*}
-        NEWEST_PR=${NEWEST_REST#*|}
-        NEWEST_ROW_AGREES=0
-        LEDGER_STATUS=$(fm_nm_runs_status_for_worktree "$WT" "$CREW_BRANCH" "$RUNS_LIST")
-        if [ "$RUN_SOURCE" = full ] && [ -n "$RUN_ID" ] \
-          && [ "$(strip_quotes "$(nm_field branch)")" = "$CREW_BRANCH" ] \
-          && [ "$NEWEST_STATUS" = "$ATTRIBUTED_LEDGER_STATUS" ] \
-          && [ "$NEWEST_PR" = "$RUN_PR" ]; then
+      runs_list_once
+      NEWEST_ROW=$(fm_nm_runs_newest_for_branch "$CREW_BRANCH" "$RUNS_LIST")
+      NEWEST_STATUS=${NEWEST_ROW%%|*}
+      NEWEST_REST=${NEWEST_ROW#*|}
+      NEWEST_SHA=${NEWEST_REST%%|*}
+      NEWEST_PR=${NEWEST_REST#*|}
+      NEWEST_ROW_AGREES=0
+      LEDGER_STATUS=$(fm_nm_runs_status_for_worktree "$WT" "$CREW_BRANCH" "$RUNS_LIST")
+      if [ "$RUN_SOURCE" = full ] && [ -n "$RUN_ID" ] \
+        && [ "$(strip_quotes "$(nm_field branch)")" = "$CREW_BRANCH" ] \
+        && [ "$NEWEST_STATUS" = "$ATTRIBUTED_LEDGER_STATUS" ] \
+        && [ "$NEWEST_PR" = "$RUN_PR" ]; then
           if [ -n "$NEWEST_SHA" ] && [ -n "$RUN_HEAD" ]; then
             case "$RUN_HEAD" in
               "$NEWEST_SHA"*) NEWEST_ROW_AGREES=1 ;;
@@ -1610,13 +1572,12 @@ if [ "$HAVE_RUN" = 1 ]; then
             esac
           fi
         fi
-        if [ "$RUN_SOURCE" = coarse ]; then
-          case "$LEDGER_STATUS" in
-            completed|failed|cancelled) TERMINAL_PR=$NEWEST_PR ;;
-          esac
-        elif [ "$NEWEST_ROW_AGREES" = 1 ] || [ -z "$NEWEST_STATUS" ]; then
-          TERMINAL_PR=$RUN_PR
-        fi
+      if [ "$RUN_SOURCE" = coarse ]; then
+        case "$LEDGER_STATUS" in
+          completed|failed|cancelled) TERMINAL_PR=$NEWEST_PR ;;
+        esac
+      elif [ "$NEWEST_ROW_AGREES" = 1 ] || [ -z "$NEWEST_STATUS" ]; then
+        TERMINAL_PR=$RUN_PR
       fi
       ;;
   esac
