@@ -1210,11 +1210,11 @@ def run_changed_units(
                 f"missing test script {script}",
             )
         if script in CI_ADAPTER_REQUIRED_TESTS and os.environ.get("GITHUB_ACTIONS") == "true":
+            # Match bash `${PI_CODEX_NATIVE_PACKAGE:-$HOME/.pi/agent/packages/pi-codex-native}`
+            # so both unset and empty string fall back to the default adapter path.
             pkg_dir = Path(
-                os.environ.get(
-                    "PI_CODEX_NATIVE_PACKAGE",
-                    str(Path.home() / ".pi/agent/packages/pi-codex-native"),
-                )
+                os.environ.get("PI_CODEX_NATIVE_PACKAGE")
+                or str(Path.home() / ".pi/agent/packages/pi-codex-native")
             )
             if not (pkg_dir / "index.ts").is_file():
                 return make_check(

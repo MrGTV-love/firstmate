@@ -638,9 +638,12 @@ class TestPrGateAggregate(unittest.TestCase):
 
     def test_platform_and_live_routing(self):
         # 1. Native Pi adapter test stays in the plan even on GITHUB_ACTIONS=true,
-        # and availability is evaluated on the executing worker host.
+        # and availability is evaluated on the executing worker host (matching bash
+        # `${PI_CODEX_NATIVE_PACKAGE:-$HOME/.pi/agent/packages/pi-codex-native}` for
+        # unset, empty, nonempty absent, and nonempty present overrides).
         old_gha = os.environ.get("GITHUB_ACTIONS")
         old_pkg = os.environ.get("PI_CODEX_NATIVE_PACKAGE")
+        old_home = os.environ.get("HOME")
         try:
             os.environ["GITHUB_ACTIONS"] = "true"
             os.environ["PI_CODEX_NATIVE_PACKAGE"] = "/nonexistent/pi-codex-native"
@@ -658,17 +661,41 @@ class TestPrGateAggregate(unittest.TestCase):
                 fake_test.chmod(0o755)
                 unit = {"id": "changed:tests/fm-pi-codex-native.test.sh", "script": "tests/fm-pi-codex-native.test.sh", "cases": [], "est_s": 5.0}
 
-                # (a) Executing CI worker lacks adapter -> clean PASS
+                # (a) Nonempty absent override -> clean PASS
                 res_absent = pr_gate.run_changed_units(fake_repo, [unit], 1)
                 self.assertEqual(res_absent[0]["class"], "PASS")
 
-                # (b) Executing CI worker HAS adapter -> actually runs and catches defect
+                # (b) Nonempty present override -> actually runs and catches defect
                 pkg_dir = fake_repo / "adapter"
                 pkg_dir.mkdir()
                 (pkg_dir / "index.ts").write_text("export {};\n", encoding="utf-8")
                 os.environ["PI_CODEX_NATIVE_PACKAGE"] = str(pkg_dir)
                 res_present = pr_gate.run_changed_units(fake_repo, [unit], 1)
                 self.assertEqual(res_present[0]["class"], "PRODUCT_DEFECT")
+
+                # (c) Empty string "" and unset fall back to $HOME/.pi/agent/packages/pi-codex-native
+                fake_home = fake_repo / "home"
+                default_pkg = fake_home / ".pi/agent/packages/pi-codex-native"
+                default_pkg.mkdir(parents=True)
+                (default_pkg / "index.ts").write_text("export {};\n", encoding="utf-8")
+                os.environ["HOME"] = str(fake_home)
+
+                os.environ["PI_CODEX_NATIVE_PACKAGE"] = ""
+                res_empty_present = pr_gate.run_changed_units(fake_repo, [unit], 1)
+                self.assertEqual(res_empty_present[0]["class"], "PRODUCT_DEFECT")
+
+                os.environ.pop("PI_CODEX_NATIVE_PACKAGE", None)
+                res_unset_present = pr_gate.run_changed_units(fake_repo, [unit], 1)
+                self.assertEqual(res_unset_present[0]["class"], "PRODUCT_DEFECT")
+
+                # Remove default index.ts -> unset and empty both skip cleanly on GHA
+                (default_pkg / "index.ts").unlink()
+                os.environ["PI_CODEX_NATIVE_PACKAGE"] = ""
+                res_empty_absent = pr_gate.run_changed_units(fake_repo, [unit], 1)
+                self.assertEqual(res_empty_absent[0]["class"], "PASS")
+                os.environ.pop("PI_CODEX_NATIVE_PACKAGE", None)
+                res_unset_absent = pr_gate.run_changed_units(fake_repo, [unit], 1)
+                self.assertEqual(res_unset_absent[0]["class"], "PASS")
         finally:
             if old_gha is None:
                 os.environ.pop("GITHUB_ACTIONS", None)
@@ -678,6 +705,10 @@ class TestPrGateAggregate(unittest.TestCase):
                 os.environ.pop("PI_CODEX_NATIVE_PACKAGE", None)
             else:
                 os.environ["PI_CODEX_NATIVE_PACKAGE"] = old_pkg
+            if old_home is None:
+                os.environ.pop("HOME", None)
+            else:
+                os.environ["HOME"] = old_home
 
         # 2. Separate canary assertions for workflow and orchestrator edits
         self.assertIn(
