@@ -3,7 +3,6 @@
 The first mate drives these; interactive entrypoints work by hand too, while `*-lib.sh` files are sourced helpers.
 Each row is one purpose clause only: the script's own header comment is the authoritative description of its behavior, flags, and contracts, so read the header before first use.
 If you have changed away from the firstmate home in an interactive shell, invoke these scripts by absolute path through the repo's `bin/` directory; the scripts self-locate internally after they start.
-The shared no-mistakes gate lifecycle boundary is summarized in [architecture.md](architecture.md#no-mistakes-gate-authority-boundary), while `docs/sessionstart-nudge.md` covers the silent session-open hook use; `fm-gate-refuse-lib.sh`'s header owns its exact contract.
 
 | Script                   | Purpose                                                                              |
 | ------------------------ | ------------------------------------------------------------------------------------ |
@@ -35,8 +34,8 @@ The shared no-mistakes gate lifecycle boundary is summarized in [architecture.md
 | `fm-backlog-receive.sh`  | Idempotently ingest one confined remote handoff outbox through tasks-axi             |
 | `fm-captain-hold.sh`     | Hold tasks for the captain, record the captain's answers, withdraw a hold a recorded captain ruling made moot, gate investigation completion, and report record divergence between the status log and the backlog |
 | [`fm-brief.sh`](../bin/fm-brief.sh) | Scaffold ship (explicit `--mode`, plus the project's registered `--forge`), scout, secondmate-charter, and Herdr-lab briefs, with Captain's intent and Firstmate spec subsections on ship/scout; emitted ship/scout briefs own the private-service cleanup rule |
-| [`fm-dod-lib.sh`](../bin/fm-dod-lib.sh) | Own ship/scout worker role scope, ship definitions of done, the [task Definition of Done](configuration.md#task-definition-of-done-ship-and-scout-briefs) section, contract template and the fresh-spawn contract check, the named-head reachability gate on ship `done:` acceptance, and the contract a no-mistakes worker passes as `--intent-file` |
-| [`fm-prepush-check.sh`](../bin/fm-prepush-check.sh) | Before a new no-mistakes run, report the current worktree's changed-line count for the reviewer, check its merge with the base, run the repository's own fast CI guards when it ships them, then run its pre-commit-configured `pre-push` hooks; size never fails the check, and its header owns the base, size report, merge, guard, runner, and skip rules |
+| [`fm-dod-lib.sh`](../bin/fm-dod-lib.sh) | Own ship/scout worker role scope, ship definitions of done, the [task Definition of Done](configuration.md#task-definition-of-done-ship-and-scout-briefs) section, contract template and the fresh-spawn contract check, and the named-head reachability gate on ship `done:` acceptance |
+| [`fm-prepush-check.sh`](../bin/fm-prepush-check.sh) | Before pushing a ship branch, report the current worktree's changed-line count for the reviewer, check its merge with the base, run the repository's own fast CI guards when it ships them, then run its pre-commit-configured `pre-push` hooks; size never fails the check, and its header owns the base, size report, merge, guard, runner, and skip rules |
 | [`fm-brief-heading-lib.sh`](../bin/fm-brief-heading-lib.sh) | Shared brief-section and legacy captain-provenance reader |
 | [`fm-skill-pick.sh`](../bin/fm-skill-pick.sh) | Pick the project skill a ship or scout worker loads at launch ([operator contract](configuration.md#worker-skill-selection)) |
 | [`fm-skill-turn.mjs`](../bin/fm-skill-turn.mjs) | Select and deliver skills before each turn for an opted-in session ([operator contract](configuration.md#zero-context-per-turn-skill-selection-configzero-context-skills)) |
@@ -74,7 +73,7 @@ The shared no-mistakes gate lifecycle boundary is summarized in [architecture.md
 | `fm-guard-lint.sh`       | Validate the guard registry against the nine spec rules, require every refusal site to map to a guard, and enforce the shrink-only allowlist ([spec](guard-spec.md)) |
 | `fm-guard-sites.py`      | Enumerate every refusal site in the runtime code and map each to a registry entry for `fm-guard-lint.sh` ([signatures](guard-spec.md#refusal-sites)) |
 | `fm-guard-refcheck.sh`   | Prove every wired hook path resolves, every registry path exists, and no retired guard is referenced live |
-| [`fm-pr-guards.sh`](../bin/fm-pr-guards.sh) | Run the advisory test-size report and the guard-reference, guard-registry and touched-guard checks as one entrypoint for the no-mistakes lint step and CI's `Test coverage guard` job; its header owns the checks and the base |
+| [`fm-pr-guards.sh`](../bin/fm-pr-guards.sh) | Run the advisory test-size report and the guard-reference, guard-registry and touched-guard checks as one entrypoint for `fm-prepush-check.sh` and CI's `Test coverage guard` job; its header owns the checks and the base |
 | `fm-guard-event.sh`      | Append one guard decision event per call, never influencing the decision it records |
 | `fm-home-write.sh`       | Write one untracked, gitignored record under `$FM_HOME/data/` when a background session's worktree guard refuses Write and Edit there; refuses every other target unchanged |
 | `fm-home-write.py`       | The engine behind `fm-home-write.sh`                                                 |
@@ -130,14 +129,13 @@ The shared no-mistakes gate lifecycle boundary is summarized in [architecture.md
 | `fm-procevent-quota.sh`  | Wake Firstmate when tracked quota drops below a threshold, is exhausted, or cannot be polled |
 | `fm-procevent-proc.sh`   | Run the standing process pile-up detector as a process-event source and wake Firstmate with its captured outcome |
 | `fm-procevent-when.sh`   | Fire a trust-bound deterministic action at most once when its registered condition holds, then wake with the outcome |
-| `fm-gate-refuse-lib.sh`  | Shared gate-context lifecycle boundary for real and lab homes                      |
 | `fm-watch-arm.sh`        | Verified home-scoped watcher arm wrapper with loud cycle endings and bounded lifecycle ledger |
 | `fm-watch-checkpoint.sh` | Run one bounded foreground watcher checkpoint for Codex-style supervision            |
 | `fm-watch.sh`            | Singleton-safe watcher: absorb benign wakes, detect stalled local-secondmate wake queues, and exit on actionable ones |
 | `fm-inactive-reconcile.sh` | Reconcile long-inactive direct crewmate terminal outcomes without forge access |
 | `fm-idle-session-reap.sh` | Report parked sessions (`scan`, `janitor-scan`) and run landed teardown plus bounded pre-landing finished-session release (`reap`) |
 | `fm-idle-reap-lib.sh` | Shared automatic-reap eligibility for scan and locked teardown admission |
-| `fm-session-janitor-lib.sh` | Pre-landing finished-session janitor classification, two-stage lock-verified release, no-mistakes SQLite check, and read-only endpoint absence proofs |
+| `fm-session-janitor-lib.sh` | Pre-landing finished-session janitor classification, two-stage lock-verified release, and read-only endpoint absence proofs |
 | `fm-merge-prune.sh` | Prune a merged task's pool copy right after its PR merges: run teardown unforced, remove the copy teardown returns, retry transient refusals, and keep or remove a refused copy only on live proof |
 | `fm-merge-prune-lib.sh` | Provable-scratch proofs for the merge prune's fallback (clean, landed, scratch-only, unused, nested copies) |
 | `fm-afk-contract.sh`     | Own the away-or-quiet record's posture, schema, entry, read-back, archive, and cross-subsystem authority lock |
@@ -147,8 +145,6 @@ The shared no-mistakes gate lifecycle boundary is summarized in [architecture.md
 | `fm-supervisor-target-lib.sh` | Resolve the shared supervisor target and backend for the daemon and launcher       |
 | `fm-supervise-daemon.sh` | Presence-gated away-mode sub-supervisor: self-handle routine wakes, guard injection by the detected primary harness, escalate batched digests, alert on failed delivery |
 | `fm-crew-state.sh`       | Print one deterministic current-state line for a crew                                |
-| `fm-nm-run-lib.sh`       | Single owner of shared no-mistakes run-attribution primitives and rules             |
-| `fm-pipeline-spend.sh`   | Attribute a task's no-mistakes pipeline spend to the task and keep it in the private spend ledger |
 | `fm-tangle-lib.sh`       | Shared default-branch resolution and primary-checkout tangle classification          |
 | `fm-timeout-lib.sh`      | Single owner of hard-bounded command execution and its fallback watchdog |
 | `fm-scratch-lib.sh`      | Single owner of per-command scratch entries in the shared temp dir: owner-named, released by the command, reaped after a KILL |
@@ -192,14 +188,14 @@ The shared no-mistakes gate lifecycle boundary is summarized in [architecture.md
 | `fm-contributions.sh`    | Observe owned publications, retain exact-head judgments, measure required actors, and wake on maintainer or configured review-bot signals |
 | `fm-pr-check.sh`         | Record validated task `pr=` and `pr_head=` values, then atomically arm a static merge poll that also wakes on degraded ready PR/MR states when `config/pr-degraded-watch` is present; refuses GitHub drafts and persistent secondmate records (see [architecture.md](architecture.md)) |
 | `fm-pr-ready-reconcile.sh` | Run by the watcher and by `fm-landing-loop.py step`: register each ship's declared `PR <url>` ready signal, or its checks-green `fm-crew-state.sh` PR from a full ci log reading skipped for that pass as unknown when it goes silent, through `fm-pr-check.sh` so a missed supervisor step cannot hold a project-capacity place; a refusal raises a check wake and is retried on the next pass; a registered PR is stepped through `fm-pr-auto-review.py` |
-| `fm-pr-auto-review.py` | Called by `fm-pr-ready-reconcile.sh`: check `fm-review-record.py verify` on a green registered PR first, merge through `fm-pr-merge.sh` when it is already covered (including by an in-gate `no-mistakes` certification), and otherwise request the exact-head reads `fm-review-record.py plan` still owes, a reader outside every author family first, record each verdict, and merge on a covering PASS; its header and [Automatic review and merge](configuration.md#automatic-review-and-merge-configreview-runner) own the sequence and the runner setting |
+| `fm-pr-auto-review.py` | Called by `fm-pr-ready-reconcile.sh`: check `fm-review-record.py verify` on a green registered PR first, merge through `fm-pr-merge.sh` when it is already covered, and otherwise request the exact-head reads `fm-review-record.py plan` still owes, a reader outside every author family first, record each verdict, and merge on a covering PASS; its header and [Automatic review and merge](configuration.md#automatic-review-and-merge-configreview-runner) own the sequence and the runner setting |
 | `fm-review-runner.py` | The tracked runner a home opts in to through `config/review-runner`: one exact-head read by a claude or omp reader assessing with the tracked `assess-done-and-grade` skill, kept only on a session-record receipt that the staged copy loaded |
 | `fm-landing-loop.py` | Standalone ready-PR pass: `step` runs `fm-pr-ready-reconcile.sh` under the watcher's stall rule independently of Main's watcher, so registered ready PRs keep stepping through auto-review and the guarded merge while the watcher is down; `status` prints the last pass |
 | `fm-landing-loop-install.sh` | Install, inspect, or remove the macOS `launchd` user agent (`docs/examples/fm-landing-loop.plist`) that runs `fm-landing-loop.py step` on an interval |
 | `fm-pr-merge.sh`         | Record PR metadata, enforce the header's review and live-forge preconditions, and refuse an outcome it cannot prove landed or queued |
 | `fm-pr-close-items.sh`   | Close the backlog items a merged pull request names, run by `fm-pr-merge.sh` and by hand to retry; its header owns the reasons it reports |
 | `fm-pr-closes-lib.sh`    | Own the closes block, the one block of `Closes-backlog-item:` and `Train-member:` lines read from a pull request body |
-| `fm-review-record.py`    | Record reviews and captain merge words, derive author evidence, verify named independent coverage (recorded reviews or in-gate `no-mistakes` certifications) and plan the reads still owed; its header and `--help` own the record and relay interface |
+| `fm-review-record.py`    | Record reviews and captain merge words, derive author evidence, verify named independent coverage and plan the reads still owed; its header and `--help` own the record and relay interface |
 | `fm-pr-state.sh`         | Read-only: print one line per GitHub pull-request blocker it can see, reporting on checks that have reported rather than verdicting merge-readiness |
 | `fm-pr-reviewers.sh`     | Read-only: suggest reviewers from GitHub's own author mapping of recent commits on a pull request's changed files, never requesting one |
 | `fm-merge-outcome-lib.sh` | Publish a confirmed merge's durable, role-routed supervision outcome                 |
@@ -207,7 +203,7 @@ The shared no-mistakes gate lifecycle boundary is summarized in [architecture.md
 | `fm-answered-by-lib.sh` | Derive who answered a decision (home role or recorded source) for the ledger and a captain hold's record |
 | `fm-parent-channel-lib.sh` | Resolve a secondmate home's parent channel and append a captain-facing outcome line to it at most once |
 | `fm-promote.sh`          | Promote a scout task in place to a protected ship task with an explicit delivery mode, write the ship instructions carrying that mode's definition of done, and supersede the task's brief so a later relaunch cannot revive stale scout delivery text |
-| [`fm-teardown.sh`](../bin/fm-teardown.sh) | Fail-closed teardown: return landed ship worktrees, require completed scout deliverables, remove the task's own Docker stacks, reap its custody archive branches once the merged PR proves them carried, retire secondmate homes; its header owns the refusal on no-mistakes launch agents rooted in a copy |
+| [`fm-teardown.sh`](../bin/fm-teardown.sh) | Fail-closed teardown: return landed ship worktrees, require completed scout deliverables, remove the task's own Docker stacks, reap its custody archive branches once the merged PR proves them carried, and retire secondmate homes |
 | `fm-harness.sh`          | Detect the running harness, resolve crew or secondmate harness, model, and effort, and validate the native-only `ultra` effort |
 | `fm-lock.sh`             | Per-home firstmate session lock                                                      |
 | `fm-x-lib.sh`            | Shared Relay config, relay, and reply-threading helpers                              |

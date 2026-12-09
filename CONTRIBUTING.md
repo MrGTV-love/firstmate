@@ -41,7 +41,7 @@ Coordinate any workflow rollback with its required-check names so a retired chec
   See the README's [Two-tier skill layout](README.md#two-tier-skill-layout) for skill audiences and installer discovery.
   `.claude/mods/` holds Claude Code mods, plugins whose behavior lives in one function-hooks module; each is reached through an `.agents/skills/<mod>` symlink because Claude Code adopts project plugins only from `.claude/skills`, carries no `SKILL.md` so every other harness's skill loader ignores that entry, and imports only files physically inside its own folder because Claude Code refuses anything else.
   A module may load through `CLAUDE_CODE_ENABLE_FUNCTION_HOOKS` or Claude Code's `tengu_plugin_hooks_modules` rollout flag, but the Calm mod activates only under the exact opt-in that [`docs/calm.md`](docs/calm.md) owns and is otherwise a complete no-op; Firstmate never sets that variable in any settings file.
-  Everything personal to one captain's fleet (`.env`, `data/`, `state/`, `config/`, `projects/`, `.no-mistakes/`) is gitignored; never commit it.
+  Everything personal to one captain's fleet (`.env`, `data/`, `state/`, `config/`, `projects/`) is gitignored; never commit it.
   The root `.tasks.toml` is tracked `tasks-axi` config for `data/backlog.md`; compatible `tasks-axi` is the default backend for routine backlog mutations, with the compatibility definition owned by [`docs/configuration.md`](docs/configuration.md) ("Backlog backend").
   A local `config/backlog-backend=manual` opt-out forces firstmate's routine backlog updates to hand-editing and stays gitignored; validated secondmate handoffs still delegate through `tasks-axi mv`.
   A local `config/backend` file explicitly overrides runtime auto-detection for new task endpoints and stays gitignored; spawn-supported values are `tmux`, `herdr` (which has its own required CI lane), and `zellij`, `orca`, and `cmux`, which remain experimental with no dedicated real-backend CI lane, while `codex-app` is documented only in `docs/codex-app-backend.md`.
@@ -78,7 +78,7 @@ When supervising live crewmates, keep firstmate's own long validation or build c
 Use `python3 bin/fm-duration.py run <stable-command-key> -- <command...>` for progress-based long commands; its header and `--help` own the host-local duration table, empirical percentiles, explicit calibration fallback, and repeated-timeout backlog ownership.
 `bin/fm-lint.sh` also rejects newly introduced time-limit literals in `bin/` without an adjacent `measured:` note; use `python3 bin/fm-duration.py check-literals --report` to inventory existing limits without changing them.
 Never run broad local test sweeps (`--all`, `--changed`, `--family`, `--lane`, `--proven-isolated`) outside CI; exact-head CI is the regression evidence and `bin/fm-test-run.sh` refuses local sweeps.
-Never hand-commit `.no-mistakes/` paths onto a feature branch; CI rejects them as tracked personal fleet paths.
+Never hand-commit personal fleet paths onto a feature branch; CI rejects tracked personal fleet paths.
 
 Exercise the changed behavior before pushing using `bin/fm-prepush-check.sh` and targeted test scripts only:
 

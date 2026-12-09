@@ -96,7 +96,7 @@ Each effective `FM_HOME` contains private operational directories.
 
 - Project and secondmate registries.
 - Captain preferences and optional shared captain preferences.
-- Learnings, backlog, briefs, scout reports, and the optional per-task no-mistakes pipeline-spend ledger.
+- Learnings, backlog, briefs, and scout reports.
 - Host-local command durations in `command-durations.jsonl` and `run`'s stop-time process snapshots under `command-duration-trips/` beside it, produced by `bin/fm-duration.py`; its header and help own timing calibration, repeated-timeout work publication and snapshot contents and retention.
 - The typed dispatch resolver's result log `dispatch-resolve.jsonl`, produced by `bin/fm-dispatch-resolve.sh`; the typed-resolution "Result log" owns its fields and the measurement.
 - The append-only held-copy record `held-foreign-copies.log`, written by `bin/fm-teardown.sh` once a task has closed beside foreign copies it leaves standing; it lists them and returns nothing, and [Agent control](agent-control.md)'s held-copy rule owns its fields.
@@ -118,7 +118,7 @@ Each effective `FM_HOME` contains private operational directories.
 - Per-task steering-inbox records under `state/<id>.inbox/` (`bin/fm-task-inbox-lib.sh`).
 - The dated open-work ledger `state/open-loops.json`, published by `bin/fm-open-loops.sh --heartbeat`.
 - The heartbeat guard-workaround report `state/.guard-workarounds-next`, written by `bin/fm-watch.sh` as file output only; no wake presents it.
-- The append-only review-verdict and captain-word ledger `state/review-records.jsonl`, written only by `bin/fm-review-record.py`, whose header owns author-evidence derivation, pipeline-only unknown-family relief, mixed-family coverage, named-group coverage, and its format; see [Unrecorded pipeline author families](#unrecorded-pipeline-author-families) and [Mixed-family PRs](#mixed-family-prs) for the gate's harm-model reassessments.
+- The append-only review-verdict and captain-word ledger `state/review-records.jsonl`, written only by `bin/fm-review-record.py`, whose header owns author-evidence derivation, mixed-family coverage, named-group coverage, and its format; see [Mixed-family PRs](#mixed-family-prs) for the gate's harm-model reassessment.
 - The append-only launch author history `state/<id>.launch-models`, published by `bin/fm-spawn.sh`, whose header owns its format and relaunch behavior.
 - The append-only refusal friction ledger `state/friction.jsonl`, written only by `bin/fm-friction-ledger.py`; [Friction ledger](#friction-ledger) owns its schema and privacy contract.
 - The conditional-read ETag cache `state/gh-rest-cache/` and the last-seen GitHub quota buckets `state/gh-ratelimit.<resource>.json`, both owned by `bin/fm-gh-rest.sh`.
@@ -138,46 +138,19 @@ Each effective `FM_HOME` contains private operational directories.
 Firstmate reads these clones, but changes them only through the narrow guarded and concrete captain-approved exceptions in `AGENTS.md`.
 Untracked files and directories whose names begin with `scratchpad` are also gitignored, so temporary scratch does not make porcelain-based secondmate sync guards treat a home as dirty.
 
-### Unrecorded pipeline author families
-
-The review landing gate's coverage contract is owned by [`bin/fm-review-record.py`](../bin/fm-review-record.py)'s header and `--help`, including its bounded single-reader relief for `no-mistakes:unknown` and unchanged two-reader requirement for an unknown builder.
-The relief applies only when the ship group has at least one derived family and every ship family, derived or typed, is known; the sole reader's known family must differ from every ship family, and that reader is never an [in-gate `no-mistakes` certification](#in-gate-no-mistakes-review-certification).
-It also applies only when the pipeline evidence is proven absent: no state database, no matching run or invocation, or an invocation that records no model and no provider.
-Evidence that is present but unusable gets no relief and keeps the two-known-reader-families rule: an unreadable, corrupt or schema-changed database, a relative `NM_HOME`, conflicting provider/model families, or a recorded model of unknown family.
-The verifier reads the verifying host's `NM_HOME/state.sqlite`, so a run performed elsewhere can lack local invocation evidence even when the exact head has already received a known different-builder-family PASS.
-
-#### Guard harm-model reassessment
-
-Two known reader families guarantee that at least one differs from an unknown author, protecting against an author's family-specific blind spot receiving no independent read.
-The pipeline-only relief preserves known-builder independence, not that stronger guarantee for every possible pipeline author.
-The residual case is an unrecorded pipeline family that really equals the sole reader family, leaving pipeline-authored defects without a different-family read; a pipeline author or operator able to withhold run evidence could exploit it.
-Ship launch history, locally available invocation/provider evidence, exact-head report binding, and continued coverage of every known author family narrow the gap but cannot prove an unknown pipeline author's independence.
-One reader different from every ship family is enough for the builder-independence objective and avoids repeat reads caused only by a cross-host evidence gap, while unknown builders receive no relief.
-A ship group that holds any unknown family, even beside a known one, cannot prove that the sole pipeline reader differs from every builder, so its `no-mistakes:unknown` group keeps the two-known-reader-families rule.
-A host that holds the evidence but cannot read it must not get an easier rule than a successful read, which could have named a pipeline family equal to the sole reader's, so a read fault fails closed as before.
-The remaining residual case is therefore limited to a ship group whose families are all known, with the pipeline author family proven absent from the verifying host.
-When that single-reader relief is needed to cover the `no-mistakes:unknown` group in any window the verifier checks, that is the PASS reads after an exact-head FAIL that read the group or all exact-head PASS reads, with fewer than two different known reader families counted for the group in that window, the verifier discloses it on any accepted basis, including a captain-word whose later FAIL the relief cleared, as `pipeline author family not recorded`, and `bin/fm-pr-merge.sh` writes that fact into the existing merge-authority record rather than presenting pipeline independence as proven.
-A second family read before such a FAIL does not suppress the disclosure, because only the reads after the FAIL clear it.
-An unknown pipeline group read by two different known reader families in every checked window proves independence, and a fully known pipeline group needs no disclosure, so neither prints nor records the fact.
-That record is short-lived and is not an archive: the merge poll in `bin/fm-watch.sh` deletes it when it records the merge outcome, the outcome ledger does not keep the fact, and `bin/fm-teardown.sh` deletes any record left at task teardown.
-[`bin/fm-merge-authority-lib.sh`](../bin/fm-merge-authority-lib.sh) owns its optional-line extension and backward-compatible reader; legacy records without the fact remain readable.
-A portable authenticated run-author evidence carrier needs a separate producer, transfer, trust and replay contract and is not provided by this relief.
-The regressions are [`tests/fm-review-record.test.sh`](../tests/fm-review-record.test.sh) and [`tests/fm-pr-merge.test.sh`](../tests/fm-pr-merge.test.sh).
-
 ### Mixed-family PRs
 
 [`bin/fm-review-record.py`](../bin/fm-review-record.py)'s header and `--help` own the rule; this section owns its harm-model reassessment.
 A known author family F is covered by an exact-head PASS from a reader of another family that read F's group.
 On a PR whose derived author groups together hold two or more known families, F is also covered by an exact-head PASS from a reader of family F, but only when that PASS read the whole PR: its covered groups are `all`, or name every current group.
 A same-family PASS that read only part of the PR covers nothing for its own family, even when it also read another family's group.
-Typed author declarations never make a PR mixed, a PR built by one known family keeps the different-family rule, and unknown families keep the two-reader rule and the [unrecorded pipeline relief](#unrecorded-pipeline-author-families).
-The [in-gate `no-mistakes` certification](#in-gate-no-mistakes-review-certification) passes through the same coverage, so both merge paths change together.
+Typed author declarations never make a PR mixed, a PR built by one known family keeps the different-family rule, and unknown families keep the two-reader rule.
 The owner approved this relaxation on 2026-12-06: family separation stays best practice, but it is never the reason a PR goes unreviewed.
 
 #### Guard harm-model reassessment
 
 The guarded harm is a model approving its own family's work with no other family reading it.
-Before this change a PR built by two families needed a third family or two complementary reads, so a home whose reader pool lacked a third family left many such PRs waiting for a person, even when the second family only made `no-mistakes` pipeline fixes.
+Before this change a PR built by two families needed a third family or two complementary reads, so a home whose reader pool lacked a third family left many such PRs waiting for a person.
 When author family X covers its own commits, its PASS read the whole PR, so every other family's commits got an outside read in that same review and only X's own commits got a same-family read.
 A same-family read of part of the PR never covers its own family, so two families that each read only their own group leave both owed, and on a three-family PR a family that read its own group and one other still owes its own.
 The residual case is a family-specific blind spot in X's own commits that no other family reads, because X was the only reader.
@@ -228,18 +201,6 @@ Their sensitivity controls remove only the tree comparison, the graft setting or
 The scratch-repository control shows instead that a proof run in the worktree writes to the task's object store; it shows no acceptance.
 Global configuration and global attributes are each removed by two independent settings, so their control removes the whole isolation rather than one line.
 System configuration and system attributes are removed but not exercised, because a test cannot plant those files.
-
-### In-gate no-mistakes review certification
-
-[`bin/fm-review-record.py`](../bin/fm-review-record.py)'s header owns in-gate `no-mistakes` review certification and reader/writer attribution.
-`bin/fm-review-record.py verify` accepts a passed, unoverridden `no-mistakes` run whose reader the same family coverage counts (see [Mixed-family PRs](#mixed-family-prs)) and whose `reviewed_tree` matches the live PR head's tree (or its clean base-branch merge tree) without a separate post-PR review; the header owns every condition and fail-closed case.
-
-#### Guard harm-model reassessment
-
-The guard prevents unreviewed or single-family-blind-spot changes and helper-phase production drift from merging autonomously.
-Matching `reviewed_tree` against the exact PR head tree (or an isolated `git merge-tree` merge with base-branch content), relying on `no-mistakes` phase write-boundaries, and requiring an unoverridden `review_certified_at` preserve cross-family review independence without spending a duplicate post-PR read.
-Because `<NM_HOME>/state.sqlite` is shared with the local `no-mistakes` CLI and daemon that confined workers execute, `bin/fm-review-record.py` enforces an absolute `NM_HOME`, a regular non-symlink single-link `lstat`, and SQLite `mode=ro`, while hostile same-UID SQLite tampering remains outside this cooperative pipeline store's local trust boundary.
-The in-gate reader never earns the single-reader relief for an unrecorded pipeline writer family (`no-mistakes:unknown`): that writer belongs to the same pipeline as the reader and may share its family, so the group still needs an external read outside every ship family or two different known reader families, one of which may be the in-gate reader.
 
 ### Friction ledger
 
@@ -864,14 +825,9 @@ Role is never inferred from GitHub identity, forge permissions, remotes, reposit
 
 `bin/fm-role-lib.sh` owns the fail-closed parser, self-repository detection, and the gate that `bin/fm-brief.sh`, `bin/fm-spawn.sh`, and `bin/fm-promote.sh` apply.
 The publication target is the repository the task's delivery mode publishes to, and each caller passes that mode.
-A `no-mistakes` task is checked against `origin` alone, because the no-mistakes pipeline opens its pull request against the repository's origin remote whatever other remotes exist.
-The gate also reads, never writes, the no-mistakes registration for the project (`<NM_HOME>/state.sqlite`, default `~/.no-mistakes`), because the pipeline publishes to its registered destination and keeps the prior registration when its run-start refresh from origin fails.
-A registration that names another repository is refused: the denial names origin and the registered destination, and the owner must reconcile the no-mistakes registration.
-A registry that exists but cannot be read is refused too.
-A project with no registration, or a home with no registry database, is checked against `origin` alone.
 A `direct-PR` task, and a caller that names no mode (`bin/fm-role.sh check` without `mode`), publishes through `gh` and is checked against the first configured remote in the order `upstream`, `github`, `origin`.
 A `local-only` task publishes nothing and never reaches the gate.
-A missing `origin` on a `no-mistakes` task is an undeterminable target and is refused; see `bin/fm-role-lib.sh` for URL and local-path normalization.
+See `bin/fm-role-lib.sh` for URL and local-path normalization.
 A task's project counts as the firstmate repository when it shares the code root's lineage - the same git common dir, or a root commit of the code root's history, which every fork, the parent, and any clone of either share - computed offline; undeterminable lineage (for example a shallow clone sharing no root commit) and an undeterminable publication target are refused, even under task consent.
 Secondmate homes inherit the primary's resolved role, never its raw file: a primary file that resolves to user for any reason propagates as revocation.
 In a secondmate home the file is honored only while the inheritance receipt `config/.fm-inherit-firstmate-role.generation` proves the exact bytes the primary last published (`bin/fm-config-inherit-lib.sh`); a role file with no matching receipt or a stale grant authorizes nothing.
@@ -902,7 +858,7 @@ Teardown also ends a job working at the copy root.
 So a job in the task's terminal pane (tmux or herdr) whose working directory is inside the copy keeps it with one wake before teardown runs, too; a shell, the worker's agent, what the agent started, and the processes it runs under do not count here.
 
 A refusal that only means "not now" is retried on later ticks and says nothing.
-That covers the task lease or project lock held by another actor, a teardown stopped because it went silent, a teardown that exits 75 because a no-mistakes read it needed went silent, a worker that is not finished yet, a landing proof that went stale because the copy's HEAD moved while teardown ran, and another lifecycle action already running.
+That covers the task lease or project lock held by another actor, a teardown stopped because it went silent, a worker that is not finished yet, a landing proof that went stale because the copy's HEAD moved while teardown ran, and another lifecycle action already running.
 The retry waits 60 seconds, then doubles up to 3600 seconds.
 One wake is raised if the task is still not pruned after 24 attempts.
 
@@ -993,7 +949,7 @@ The hourly `treehouse prune --all --yes` safety net is unchanged, and the prune 
 
 By default a waiting worker spends no turns until it is answered; the optional local, gitignored `config/wait-no-turns-off` presence flag opts this home out.
 A leftover `config/wait-no-turns` file from the former opt-in is ignored.
-Without the opt-out, ship and scout briefs gain the `# Waiting` section and the foreground no-mistakes drive text, every brief's inbox section keeps the natural-checkpoint check and adds that a waiting worker does not poll or list its inbox because a waiting instruction rings, a pending-reply recovery waits while that mate has its own open decision or blocker, and a fire-and-forget steer whose doorbell did not land gets one later ring.
+Without the opt-out, ship and scout briefs gain the `# Waiting` section, every brief's inbox section keeps the natural-checkpoint check and adds that a waiting worker does not poll or list its inbox because a waiting instruction rings, a pending-reply recovery waits while that mate has its own open decision or blocker, and a fire-and-forget steer whose doorbell did not land gets one later ring.
 With `config/wait-no-turns-off` present, generated briefs omit the waiting section and the no-poll inbox line, the drive text backgrounds the call, recovery sends during an open decision, and a fire-and-forget steer is not owed a retry ring.
 Long-command and pipeline-drive lifetimes remain progress-based in either posture; `bin/fm-duration.py --help` owns the no-progress stop, the cleanup limit after a stop, the measured slower-than-usual report, and calibration fallbacks.
 The flag is a home-local preference and is not inherited by secondmate homes.
@@ -1005,14 +961,6 @@ With the flag present, registration records a degraded/train baseline and each p
 Without the flag, registration performs no baseline read, polls make no GitHub rollup or GitLab JSON, pipeline, or train reads, and the watcher ignores `degraded` and `ontrain` results while retaining the existing merged-PR wake.
 The wake only notifies; merge authority, the automatic review and merge sequence, and `bin/fm-pr-merge.sh`'s live checks are unchanged by the flag.
 The flag is home-local, is not inherited by secondmate homes, and takes effect on the next check sweep.
-
-## No-mistakes pipeline spend (config/pipeline-spend)
-
-The optional local, gitignored `config/pipeline-spend` presence flag opts this home into recording per-task no-mistakes pipeline spend in `data/pipeline-spend.jsonl` during teardown.
-When the flag is absent, teardown skips recording and the recorder exits before reading task metadata, no-mistakes state, or the spend ledger.
-An existing ledger is left untouched while recording is disabled.
-
-[`bin/fm-pipeline-spend.sh`](../bin/fm-pipeline-spend.sh) owns attribution, token accounting, unavailable-source records, and the private ledger schema; totals with unknown token fields are lower bounds, not complete spend estimates.
 
 ## Open-work ledger (config/open-loops.json)
 
@@ -1053,7 +1001,7 @@ They are separate obligations: `completed_task` asks firstmate to start the sele
 A captain hold that parks the `unlanded_commit` row does not park the `completed_task` row.
 An ordinary task whose latest status event or current state is `done` is informational in `silent_report`; its recorded PR or `completed_task` handoff owns the next action, not another worker check-in.
 A report with no status line, acknowledgement, or resolved reply yet starts its clock at its task record's mtime (dispatch), so a new worker is not overdue before its first line.
-A report whose status log holds an open `needs-decision` or `blocked` key it raised about its own work, or whose parked no-mistakes gate carries the `ask-user: authority decision` verdict component, is informational here because firstmate owes the next move and `unanswered_question` or the gate owns it.
+A report whose status log holds an open `needs-decision` or `blocked` key it raised about its own work is informational here because firstmate owes the next move and `unanswered_question` owns it.
 Reserved `pending-reply-`, `remote-reply-continuity-` and `captain-hold-` keys are not the report's own decisions, and a parked gate with only auto-fix findings (`fix_review` or `awaiting_agent`) is owed by the worker, so a silent report in either case stays eligible for a check-in.
 A declared `paused` or verified `captain-held` wait uses `FM_PAUSE_RESURFACE_SECS` and its existing default instead of 900 seconds; an elapsed declared clearing time restores the short cadence.
 An idle secondmate with no routed work in its own backlog's In flight section and no outstanding reply request remains informational and healthy regardless of a standing pause declaration.
@@ -1089,14 +1037,6 @@ A project whose origin is a local filesystem path (an absolute or relative path 
 An existing worker endpoint with reconciled `working` state counts as live when its backend's recovery verdict is `unverified`; other inconclusive liveness adds degraded coverage unless the worker recorded a stop.
 Unknown current task state adds degraded coverage independently of liveness, except when a recorded stop or a confirmed dead or missing agent with `backend target gone:` detail explains it.
 Progress timestamps written after collection started but at or before the source read count at the collection timestamp, while timestamps beyond the read clock remain ignored.
-For ship tasks, pipeline progress uses each task's worktree to resolve a relative `NM_HOME`; unset or empty values select `$HOME/.no-mistakes`, and scouts and secondmates skip pipeline attribution.
-Progress reads one run in that store: the newest run on the task's branch, taken from the worktree symbolic `HEAD` when the worktree is present (so a detached `HEAD` attributes no run) or from task metadata `branch=` when the worktree directory is absent.
-For head-aware stores, `run-step` tasks, and tasks without `branch=` metadata, that run comes from the repository registered first at the worktree root, then its main worktree root (including an absorbed submodule's `core.worktree`).
-For legacy stores without `runs.head_sha`, outside `run-step`, a task whose metadata records `branch=` matches only the configured project root.
-That run counts only while it is executing (`pending`, `running`, `fixing`, or `ci`), no other run on the branch is executing, and, outside `run-step`, its recorded head is the worktree `HEAD` or descends from it.
-Its run and step timestamps count, and a live step without `last_activity_at` also counts its step log mtime.
-When no local `state.sqlite` store exists, other progress is already older than the `stalled_worker` limit, and the ship task's current state comes from a `run-step`, the ledger also reads bounded `no-mistakes axi status` `active_steps` `last_activity` for the task's branch.
-When a ship task's `current_state.source` is `run-step` and the worker holds a standing pause declaration, run and commit activity govern `stalled_worker` rather than the pause declaration's mtime.
 The ledger covers this home's current backlog, direct-report task records, status questions, unhandled captured board answers, interrupted teardown records, and discovered GitHub PRs; each secondmate home runs its own watcher and reports through its own parent channel.
 A recorded PR head that is not a local object in the task's copy cannot be compared, so PR coverage is skipped for that task alone: its unlanded-commit row names the absent head and counts every commit not on the default branch, and the ledger stays complete.
 Commit inspection is limited to recorded ship copies; archive bundles, stashes, recovery refs, canonical-PR landing in another repository, captured-answer routing proofs, and cross-home aggregation are not covered.
@@ -1224,10 +1164,8 @@ With an inbox delivery (`NNN.msg`) naming the row, it binds that delivery and th
 With any other evidence text, which is the reason for the wait, it needs no message to the prerequisite: the proof is the prerequisite's own live state, checked when the wait is recorded and at every presentation and acknowledgement.
 Only a PR row (`open_pr` or `red_check`) takes this reason form; a status question or `unlanded_commit` row is refused and must cite a delivery naming it.
 That wait stands only while the prerequisite is an assigned ship or scout of the same launch generation for which `fm-crew-state.sh` reports a live verdict (`working`, `parked`, `done`, `paused` or `blocked`, never `failed` or `unknown`, which covers a gone, dead, missing or unreadable endpoint with no run verdict to report), whose PR, as described next, has no merge recorded, and that carries no overdue `stalled_worker`, `missing_worker` or `failed_task` row, judged at the time of the check with each published age advanced to now, the same decision the public gate makes, so a row that crossed its limit since the last collection already ends the wait and refuses a new one.
-The task's PR is its recorded `pr=` metadata; for a ship only, the same scope [`bin/fm-pr-ready-reconcile.sh`](../bin/fm-pr-ready-reconcile.sh) registers, it is else the PR URL its `done: PR <url>` note names, else the `pr` field of the no-mistakes run that `no-mistakes axi status` reports for the ship's branch, so a PR the ship opened counts before `bin/fm-pr-check.sh` registers it, while a PR a scout's done note names (for example one it reviewed) is not the scout's own; a done-note or run PR counts only when `fm_pr_url_parse` in [`bin/fm-pr-lib.sh`](../bin/fm-pr-lib.sh) accepts it, so a malformed URL such as one with trailing punctuation is no PR; the merge check uses that same PR: a GitHub PR is read through the ledger's own merge-record marker, and a PR on any other provider that `fm_pr_url_parse` accepts is read through the canonical marker reader `fm_pr_poll_merge_marker_matches` in `bin/fm-pr-lib.sh`, so a landed GitLab merge request ends the wait too; a PR identity `fm_pr_url_parse` does not accept, or a merge record file that fails the canonical private-file check `fm_pr_private_file_valid` (regular, not a symlink, mode 600, same device, one link) or cannot be read, fails closed, so such a prerequisite never admits, keeps or renews a wait; a validated, readable record that does not name this PR continues the scan, and no record at all means the PR is open.
-A run read that stalls or fails (it is judged by progress, not by a fixed limit) gives no answer, while a repository with no no-mistakes setup answers that it has no run, as `fm-crew-state.sh` reads it; a read with no answer leaves the PR source unknown for that pass and never a verdict: a standing wait stays unchanged, the drain notes on stderr that the PR source was unreadable, and the next pass reads again; only a read that answers can show the task has no PR and so has landed, a new wait on a done task whose PR source could not be read is refused until a later read of it answers, and that answering read clears the mark.
+The task's PR is its recorded `pr=` metadata; for a ship only, the same scope [`bin/fm-pr-ready-reconcile.sh`](../bin/fm-pr-ready-reconcile.sh) registers, it is else the PR URL its `done: PR <url>` note names, so a PR the ship opened counts before `bin/fm-pr-check.sh` registers it, while a PR a scout's done note names (for example one it reviewed) is not the scout's own; a done-note PR counts only when `fm_pr_url_parse` in [`bin/fm-pr-lib.sh`](../bin/fm-pr-lib.sh) accepts it, so a malformed URL such as one with trailing punctuation is no PR; the merge check uses that same PR: a GitHub PR is read through the ledger's own merge-record marker, and a PR on any other provider that `fm_pr_url_parse` accepts is read through the canonical marker reader `fm_pr_poll_merge_marker_matches` in `bin/fm-pr-lib.sh`, so a landed GitLab merge request ends the wait too; a PR identity `fm_pr_url_parse` does not accept, or a merge record file that fails the canonical private-file check `fm_pr_private_file_valid` (regular, not a symlink, mode 600, same device, one link) or cannot be read, fails closed, so such a prerequisite never admits, keeps or renews a wait; a validated, readable record that does not name this PR continues the scan, and no record at all means the PR is open.
 A `done` verdict counts as live only while the task has such a PR whose merge is not yet recorded; a `done` task with no PR from any of those sources has landed, because its report is its delivery, so a wait on it re-presents the row on the next pass and a new wait naming it is refused.
-A finished or parked no-mistakes run keeps its run verdict after its agent session ends, so for such a run the live verdict, and the wait, can outlast the session.
 It does not require the prerequisite to be busy right now: a worker idle between turns, or one parked with its PR awaiting review, still carries the wait, because that worker's own rows own its obligations in the meantime.
 Its merging, failing, losing its live verdict, being replaced or stalling re-presents the row without any new collection of the dependent row; an absent or unreadable task record counts as not live, and a wait on a task that is not live is refused.
 Ordinary status lines from a working prerequisite do not end it, every record still needs a recheck within 24 hours, and a renewal is accepted only while the prerequisite is still live.
@@ -1891,25 +1829,10 @@ A waiting copy runs one `ps` call for each holder in its notice and flags a reco
 The 2 seconds absorb the one-second resolution of `ps` start times, so a live holder is never flagged for clock rounding.
 A `flock` that fails for any reason other than a held lock runs the suite without a slot and says so.
 
-## Gate defaults (.no-mistakes.yaml)
+## Local test and shard policy
 
-The tracked `.no-mistakes.yaml` sets `test.evidence.store_in_repo: true` and pins `commands.lint` to `bin/fm-lint.sh && bin/fm-pr-guards.sh`, the same owners CI invokes.
-`bin/fm-pr-guards.sh` runs the guard checks of CI's `Test coverage guard` job, so a violation fails the lint step, where lint auto-fix can repair it before push; its test-size check only reports.
-Storing evidence in the repo publishes each run's test artifacts to the orphan `no-mistakes/evidence` branch and links them from the PR body, instead of keeping them on local disk under the no-mistakes home.
-
-That branch shares no history with code branches, so evidence never enters a pushed feature branch or the default branch; the worktree's `.no-mistakes/` stays local and CI rejects tracked entries under that path.
 The [`firstmate-coding-guidelines` skill](../.agents/skills/firstmate-coding-guidelines/SKILL.md#repo-style-rules) and `AGENTS.md` section 7 own why broad local test sweeps stay disabled outside CI and only targeted local checks run before push.
-
-`commands.test` executes code, so no-mistakes honors it only from the default-branch copy of `.no-mistakes.yaml`; a pushed branch cannot change what the gate runs.
-
-It also sets `rebase: strategy: merge`, so the rebase step merges newer main instead of rewriting the submitted commits; no-mistakes honors that setting only from the default-branch copy, and [`tests/fm-nm-test-contract.test.sh`](../tests/fm-nm-test-contract.test.sh) pins it.
-[Event-driven supervision](architecture.md#event-driven-supervision) owns its effect on run binding and the CI conflict-repair path it does not cover.
-
-It also sets `ci.fast_clean_merge_reattest: true`, so a proven clean two-parent merge of newer main over an already-attested head skips local Review, Test, and Document and runs deterministic Lint, Push, PR re-attestation, and remote CI instead; no-mistakes honors that setting only from the default-branch copy, and [`tests/fm-nm-test-contract.test.sh`](../tests/fm-nm-test-contract.test.sh) pins it.
-
-The tracked `.no-mistakes.yaml` lists no `protected_paths`, so a pipeline agent's edit to `.gitignore` or `.ignore` is reviewed like any other line instead of stopping the run for an operator answer.
 See [CONTRIBUTING.md](../CONTRIBUTING.md) for the firstmate-specific local test policy and entry points.
-
 Portable shard evidence and coverage rules are in [fm-test-portable-shards.md](fm-test-portable-shards.md); [herdr-backend.md](herdr-backend.md#destructive-lab-safety) owns the real-Herdr lane's isolation boundary, and [runtime-backends.md](verification/runtime-backends.md#herdr) owns active evidence.
 
 ## Captain Preferences (data/captain.md / data/captain-shared.md)
@@ -2040,8 +1963,7 @@ Teardown of a leased home fails closed if `treehouse return` cannot release the 
 
 ### Project modes and backlog handoff
 
-Secondmate routes cover `no-mistakes` and `direct-PR` projects; `local-only` projects remain main-firstmate work.
-For `no-mistakes` projects, seeding initializes only projects newly cloned into a secondmate home and refuses to mutate a preexisting clone that is not already initialized.
+Secondmate routes cover `direct-PR` projects; `local-only` projects remain main-firstmate work.
 
 After creating a secondmate, move existing main-backlog queued items that you have judged in-scope with `fm-backlog-handoff.sh <secondmate-id> <item-key>...`; it refuses In flight, Done, or non-secondmate homes, and its [script header](../bin/fm-backlog-handoff.sh) owns route-specific wake outcomes and retries.
 Set `FM_SECONDMATE_CHARTER` to seed from inline charter text when no filled charter brief exists; set `FM_SECONDMATE_SCOPE` when the routing scope should differ from the charter text.
@@ -2426,7 +2348,6 @@ A `contract=` line in a fenced example or anywhere else in the brief is ignored.
 `bin/fm-dod-lib.sh` owns the section, the template, and that parser; a format change in the skill breaks the parser's tests, which is the intended signal.
 An accepted fresh spawn pins the contract in `state/<task-id>.meta` as `contract=<path>@<sha256>`, which a relaunch keeps; a relaunch re-checks only the Task bodies.
 Secondmate charters carry no such section and are never checked.
-A no-mistakes ship passes the contract file to the pipeline as `--intent-file`, so its run reviews the work against the adopted criteria; a changed ask needs an amended contract.
 The supervision sweep reads the contract as the completion criteria and reports a missing contract instead of inventing criteria.
 A brief that assigns an independent review names what is reviewed and the absolute path where its criteria are recorded; `crew-brief-authoring` owns writing one.
 `bin/fm-brief.sh --review-of <task-id>` on a scout brief writes that line with the absolute path of the named task's brief, and `--review-of none` writes `Reviewed task record: none` for work that has no task record; the scaffold refuses a task id whose brief is missing or empty, and a ship or secondmate brief refuses the flag because a review delivers a report, not a PR or a charter.
@@ -2772,7 +2693,7 @@ my-project 2
 ```
 
 [`bin/fm-project-capacity-lib.sh`](../bin/fm-project-capacity-lib.sh) owns declaration syntax, clone-name matching, same-origin occupancy, and the concurrency invariant.
-A PR-ready handoff, or a no-mistakes run that `bin/fm-crew-state.sh` reads as checks green naming its PR (a read that searches the run's full ci log for its newest checks marker, stopped only when it goes silent and then skipped for that pass as unknown), is registered automatically by the watcher's bounded rotating housekeeping pass and frees a place; a refusal raises one `pr-ready-refused:<id>` check wake per distinct reason and is retried on the next pass, and `bin/fm-pr-check.sh <id> <PR url>` by hand remains for a fixed refusal or a lane with neither reading; local-only ships and scouts retain theirs until cleanup.
+A PR-ready handoff is registered automatically by the watcher's bounded rotating housekeeping pass and frees a place; a refusal raises one `pr-ready-refused:<id>` check wake per distinct reason and is retried on the next pass, and `bin/fm-pr-check.sh <id> <PR url>` by hand remains for a fixed refusal or a lane with no reading; local-only ships and scouts retain theirs until cleanup.
 The cap covers local homes on this machine, not workers on a remote host.
 When every place is held, `bin/fm-spawn.sh` launches nothing, creates no record, leaves the backlog item queued, prints one `deferred:` line naming the holders, and exits 75, so Firstmate dispatches the item again once a place frees.
 A malformed or unreadable file refuses every fresh ship or scout spawn until it is fixed, rather than guessing the intended limit, and so does a local home's state directory or task record that cannot be read while counting a capped project's holders.
@@ -2803,7 +2724,6 @@ Exactly the floor admits, and one kilobyte below it refuses.
 The check runs where new work starts:
 
 - A fresh `bin/fm-spawn.sh` ship, scout or new secondmate spawn, beside the memory admission and before any copy, record or brief exists; it measures the project clone, or the secondmate's home.
-- A fresh no-mistakes run start through `bin/fm-mem-guard.sh run`; it measures the starting directory.
 - `bin/fm-stack-start.sh -- <start command...>` for a task's Docker, Compose or Supabase stack; it measures the current directory, or `--path <dir>`, exits 75 below the floor without running the command, and otherwise runs the command unchanged with its own exit status.
   The generated worker brief (rule 10) names it as the way to start a stack, but this is an entry point the briefs name, not an enforcement point, because a project's own start script can still bypass it.
 
@@ -2815,7 +2735,6 @@ Recovery is never refused.
 A relaunch of an existing worker, through `bin/fm-control.sh relaunch` or `bin/fm-spawn.sh --relaunch`, reuses its copy and allocates nothing.
 A respawn of a secondmate whose record the home still holds is the same recovery.
 Every teardown and cleanup path never asks the floor, because freeing space is what a full disk needs.
-Reattaching to an existing no-mistakes run starts nothing new and is never refused.
 The floor refuses new starts only; it never kills or slows running work.
 
 When `df` fails or prints nothing usable, the step is admitted with one `warning:` line, so an unreadable meter cannot stop recovery.
@@ -2829,13 +2748,11 @@ Each decision is recorded as the `disk-free-floor` guard in `state/guard-events.
 On macOS, project capacity is also subject to the [memory guard's admission contract](../bin/fm-mem-guard.sh).
 Its engine header owns the measured signals and every derivation; do not reuse the legacy diagnostic percentage defaults as admission thresholds.
 Every fresh spawn, including a new secondmate, reads host memory once and defers with exit 75 while native memory pressure is level 2 or higher or a required reading is unavailable.
-The generated worker brief names two routes for a new no-mistakes run.
-A start through `bin/fm-mem-guard.sh run -- no-mistakes axi run` takes the same reading and can defer with the same exit 75, and the worker then writes the `paused:` status described below.
 A relaunch, or a respawn of a secondmate whose task record the home still holds, is recovery of existing work and is never refused.
 An unexpected native pressure level below 1 is an unreadable measurement, not a healthy one.
 
 Each reading also records available memory (free, file-backed and purgeable pages, never compressed or swapped memory) and shows this host's measured one-run peak and headroom margin; `admit` refuses no work on either.
-They come only from this host's own records: the root home's watcher probe records, in `state/.memory-calibration.json`, the largest resident process-tree total of every real run it observes, either a Firstmate task or a no-mistakes run, with its sample count, first and last time, largest gap between samples and samples with unreadable resident sizes, and the most available memory it has seen at native pressure 2 or higher.
+They come only from this host's own records: the root home's watcher probe records, in `state/.memory-calibration.json`, the largest resident process-tree total of every real Firstmate task it observes, with its sample count, first and last time, largest gap between samples and samples with unreadable resident sizes, and the most available memory it has seen at native pressure 2 or higher.
 The one-run peak is the largest peak of any run seen in at least two readings, and the margin is that most available memory under pressure; until both exist the reading names the missing inputs, and Firstmate never seeds or guesses either number or ships a universal cap.
 For `admit` these are recordings, not an admission statistic: one pressured sample sets the margin until the host name or RAM size changes, and a run's processes that cannot be attributed or read, such as pipeline work outside the run's worktree or another user's unreadable resident size, are omissions, so a recorded peak is a lower bound.
 No exhaustion experiment or stress run is needed or recommended; the records come from real work.
@@ -2857,9 +2774,6 @@ A pressure deferral, including a fresh spawn's refusal message, names the three 
 Footprints are diagnostic: they never change admission, the alarm or any calibration.
 The records contain process identity, run identity, resident size and physical footprint, not process arguments, environment contents or working directories.
 
-Generated worker instructions name the memory-checked new-run entrypoint; on exit 75 the worker keeps its branch, declares a `paused:` host-memory wait with the refused reading, and waits for firstmate to re-admit it.
-Reattachment and gate responses remain direct so pressure cannot strand running validation.
-This does not intercept independently invoked external no-mistakes binaries outside that entrypoint.
 The watcher presents each queued memory row once, naming non-fleet outliers as observations for investigation, not a diagnosis of a leak or authority to restart a system daemon.
 
 The probe also reports evidence that a collector outside Firstmate writes, such as a root LaunchDaemon that captures a system daemon's memory when it crosses a threshold.
@@ -3033,7 +2947,7 @@ An idle terminal quota error after native rotation is handled by the existing bo
 Launch and successful replacement append the selected route to task status.
 A stand-in the typed dispatch resolution kept as unknown is launched without a route line in the task status.
 A native model fallback appends a `note:` line naming the serving model, and status readers skip that note so the worker's own latest declaration stays the task state.
-Account pins and saved resets are unchanged; reviewer model selection remains owned by no-mistakes, not these worker controls.
+Account pins and saved resets are unchanged.
 
 
 **Fields applied only by typed resolution**
@@ -3061,7 +2975,6 @@ The rule's own predicate support must reach it, replacing the resolver's global 
 Set it high when a wrong pick is costly and low when the rule is a safe runner-up.
 
 `task_horizon_minutes` is a positive number of minutes, 240 when absent: the runway a resolved candidate needs for one task, as described under "Candidate eligibility and evidence" in [typed dispatch resolution](#typed-dispatch-resolution-env-typesafe_api_key).
-The 240-minute default matches the 240-minute single-agent limit no-mistakes applies to one task's agent.
 
 **Rule quota floors**
 
@@ -3118,7 +3031,7 @@ Secondmate homes inherit this file from the primary, so a secondmate's own crewm
 ## Automatic review and merge (config/review-runner)
 
 When a registered ship PR turns green, `bin/fm-pr-auto-review.py` in the watcher's housekeeping pass (or an installed [`bin/fm-landing-loop.py`](../bin/fm-landing-loop.py) `step`, which runs the same pass even while the watcher is down) checks `bin/fm-review-record.py verify` first.
-When an in-gate `no-mistakes` certification with `protected_class=no` (or a recorded or carried PASS) already satisfies `verify`, it calls `bin/fm-pr-merge.sh` directly with zero `config/review-runner` invocations, dispatching `config/review-runner` only when `verify` is not yet satisfied; when `verify` refuses with `error.code=protected_class`, it holds the head for Main with zero `config/review-runner` invocations.
+When a recorded or carried PASS with `protected_class=no` already satisfies `verify`, it calls `bin/fm-pr-merge.sh` directly with zero `config/review-runner` invocations, dispatching `config/review-runner` only when `verify` is not yet satisfied; when `verify` refuses with `error.code=protected_class`, it holds the head for Main with zero `config/review-runner` invocations.
 `bin/fm-pr-auto-review.py`'s header owns the sequence, the counting rule and the report format; this section owns the setting and what it records.
 The merge poll is a static program that prints only `merged`, so it makes no request; the single caller is [`bin/fm-pr-ready-reconcile.sh`](../bin/fm-pr-ready-reconcile.sh), which adds no daemon, check or schedule.
 
@@ -3183,7 +3096,7 @@ The merge poll is a static program that prints only `merged`, so it makes no req
   A PASS whose line is missing or malformed is not recorded: the same reader is asked once more, with a note at the top of `contract.md`, and a second such read is unusable, so the next eligible model is asked.
   `yes` holds the merge and wakes Main; only `no` lets a covering PASS merge. `protected=<class>[,<class>]` in the task meta naming `destructive`, `irreversible`, or `security-sensitive` also holds it with that class named.
 - The decision counts every review recorded for the exact head (for a carried PASS, the head it was carried from), whoever recorded it and in whatever order: a yes, a missing or malformed answer, a report that is gone or changed since it was recorded, and a history that cannot be read each hold, and a later `no` never clears an earlier answer.
-  A recorded routine PASS or in-gate `no-mistakes` certification that `verify` accepts, and whose every report counted above answers `no`, goes to the merge gate whether or not this lane requested it.
+  A recorded routine PASS that `verify` accepts, and whose every report counted above answers `no`, goes to the merge gate whether or not this lane requested it.
   The hold is read again on every pass and wakes Main once per distinct reason.
 
 **Records**
@@ -3230,7 +3143,7 @@ The request also includes the upstream ambiguity, model-tier and reasoning-effor
 The upstream workflow/profile Choice is not asked or applied: human, script and browser workflow labels cannot force dispatch escalation.
 The model never sees quota, catalogs, `why`, `when`, `use`, approvals, or confidence floors.
 The [vendor provenance](../bin/ten-levels/SOURCE.md) distinguishes unchanged upstream questions from Firstmate's adapter policy.
-The task-specific text is the brief's `## Captain's intent` and `## Firstmate spec` sections under `# Task` that `bin/fm-brief.sh` scaffolds, read by the same parser that feeds `fm-spawn.sh` validation and the no-mistakes `--intent` contract; a brief with neither section is sent whole.
+The task-specific text is the brief's `## Captain's intent` and `## Firstmate spec` sections under `# Task` that `bin/fm-brief.sh` scaffolds, read by the same parser that feeds `fm-spawn.sh` validation; a brief with neither section is sent whole.
 Section extraction and the whole-brief fallback both read the brief after any enabled never-send marked regions are removed (see the never-send list below).
 Extraction rewrites the caller's task-text file in place without relaxing its existing permissions.
 
@@ -3531,12 +3444,11 @@ Writes are allowed by default; the profile denies writes to these named protecte
 - every other task's temp roots: `/tmp/fm-<other>` and its `/tmp/fm-<other>+<token>` launch sibling, every other session directory under `/private/tmp/claude-<uid>/`, and every `~/tmp` entry whose name carries another task's id, unless the name also carries this task's longer id;
 - other tasks' branches, loose or packed, the shared `refs/replace` folder, the shared `commondir` file, the shared `reftable` folder, and the primary checkout's own `HEAD` and index, in the shared Git directory;
 - the harness config homes `~/.claude`, `~/.claude.json`, `~/.omp`, `~/.codex`, `~/.dsh`, `~/.pi`, `~/.grok`, `~/.kimi`, `~/.kimi-code`, `~/.cursor`, `~/.gemini`, `~/.rovo`, `~/.rovodev` and opencode's config and data directories, apart from the running harness's measured runtime state below;
-- every other local Firstmate home: the root home and each registered local secondmate home;
-- the no-mistakes gate repository of every other project under `$NM_HOME/repos` (default `~/.no-mistakes/repos`).
+- every other local Firstmate home: the root home and each registered local secondmate home.
 
 Task ids come from the `state/<id>.meta` records of this home and of every other local home.
 Each protected folder, each folder that holds protected entries, and every folder above them also refuses rename and deletion, so moving a parent cannot carry a protected asset away; creating new entries inside them stays allowed.
-In that shared Git directory the task keeps its own declared branch and the two recovery archives of the custody-return route in [`validation-supervision`](../.agents/skills/validation-supervision/SKILL.md), `archive/<task>-submitted-<8 lowercase hex>` and `archive/<task>-pipeline-<8 lowercase hex>`, each with its lock file and reflog.
+In that shared Git directory the task keeps its own declared branch, each with its lock file and reflog.
 Both archive names are anchored at both ends on the whole task id, so another task's archive, including one whose id contains or extends this task's id, stays protected like its other branches.
 That holds for a task created after the profile was built, because the profile names only these two exact shapes and never a prefix.
 Any other archive name, such as `archive/<task>-submitted` without the hex suffix, stays refused.
@@ -3571,7 +3483,7 @@ This config route predates this change and is not closed here.
 Main-owned records of this task include `state/<task>.meta`, `state/<task>.control-relaunch`, the installed `state/<task>.git-hooks` and the launch author history `state/<task>.launch-models`.
 The worker's own records are its status, turn-end marker, busy-state record with its lock and temporary siblings, live-model record, native session proof, task audit log, Claude diagnostics file and inbox, plus, only on a managed Claude launch opted in to [per-turn skill selection](#zero-context-per-turn-skill-selection-configzero-context-skills), its `state/<task>.skill-picker/` directory.
 The worker's own Claude session directory under `/private/tmp/claude-<uid>/` is the one Claude names from its worktree path.
-The task's own gate repository is the one no-mistakes names from the first 12 hex digits of the SHA-256 of the primary checkout path, so a gate push, `no-mistakes init`, the duration ledger, test slots, tool caches, `git fetch` without pruning, `git stash` and `git push -u` keep working.
+The duration ledger, test slots, tool caches, `git fetch` without pruning, `git stash` and `git push -u` keep working.
 Native temp selectors point at the task temporary root.
 A declared nested `.claude/worktrees/fm-*` worktree is treated as the task root, not rejected by its spelling.
 The measured harness contracts are omp and Claude.
@@ -3648,7 +3560,7 @@ The shared process identity in `bin/fm-wake-lib.sh` and the pending-reply recove
 Another user's argv cannot be read without setuid, so for that process the helper prints its short kernel name where `ps` prints the full command, and the two identities differ.
 The 53 test files identified in decision 023 that run `ps` themselves, rather than through these tools, still fail inside a confined worker; that count is historical, and converting them is follow-up work outside this boundary.
 [`tests/fm-write-confinement.test.sh`](../tests/fm-write-confinement.test.sh) builds the omp and Claude profiles over a synthetic home and runs a plain Python process under each, after an unconfined control.
-It checks B3's glob deletion in the shared Claude temp root, B15's aged sweep under `~/tmp`, Python eval unlink, nested-root writes, status isolation, symlink escapes, real busy-state transitions, a gate push through the no-mistakes hooks, a duration record, `ps` refused and, through `bin/fm-proc-info.py`, `bin/fm-duration.py`'s process table, an inactivity stop, a stale slot holder and a zombie process group's completion check, a process identity read inside the sandbox that equals the one `ps` gives outside it for arguments with non-ASCII bytes, a newline, a tab and an empty word, an orphaned test stub stopped by the reaper, a lint CPU sample reported as `unavailable`, a procevent board registered, polled once by its runner and retired, a process budget, a session-lock ancestry walk, a fleet-ledger append, writes to its own `data/<task>/` directory and Claude's `history.jsonl.lock`, a refused rename of this session's transcript container to a writable place, refused creation of the `projects/`, `session-env/`, `file-history/` and `tasks/` folders under a fresh config root, refused planting of the missing transcript container as a symlink or plain file, its creation as a folder with this session's transcript appended inside it while its rename and deletion stay refused, one refused write per protected asset class including Claude's `.claude.json` in both layouts, `data/secondmates.md`, `data/captain.md`, `data/backlog.md` and the `.meta` and `.control-relaunch` records of a task created after the profile was built, refused renames of protected folders and their parents including the shared Git `refs/` and `worktrees/` folders, `~/tmp` ownership for task ids that extend this task's id and that are part of it, and writes to this Claude session's own `session-env/`, `file-history/`, `tasks/` and transcript while another session's are refused.
+It checks B3's glob deletion in the shared Claude temp root, B15's aged sweep under `~/tmp`, Python eval unlink, nested-root writes, status isolation, symlink escapes, real busy-state transitions, a duration record, `ps` refused and, through `bin/fm-proc-info.py`, `bin/fm-duration.py`'s process table, an inactivity stop, a stale slot holder and a zombie process group's completion check, a process identity read inside the sandbox that equals the one `ps` gives outside it for arguments with non-ASCII bytes, a newline, a tab and an empty word, an orphaned test stub stopped by the reaper, a lint CPU sample reported as `unavailable`, a procevent board registered, polled once by its runner and retired, a process budget, a session-lock ancestry walk, a fleet-ledger append, writes to its own `data/<task>/` directory and Claude's `history.jsonl.lock`, a refused rename of this session's transcript container to a writable place, refused creation of the `projects/`, `session-env/`, `file-history/` and `tasks/` folders under a fresh config root, refused planting of the missing transcript container as a symlink or plain file, its creation as a folder with this session's transcript appended inside it while its rename and deletion stay refused, one refused write per protected asset class including Claude's `.claude.json` in both layouts, `data/secondmates.md`, `data/captain.md`, `data/backlog.md` and the `.meta` and `.control-relaunch` records of a task created after the profile was built, refused renames of protected folders and their parents including the shared Git `refs/` and `worktrees/` folders, `~/tmp` ownership for task ids that extend this task's id and that are part of it, and writes to this Claude session's own `session-env/`, `file-history/`, `tasks/` and transcript while another session's are refused.
 [`tests/fm-spawn-worktree-settle.test.sh`](../tests/fm-spawn-worktree-settle.test.sh) also runs a confined raw `CLAUDE_CONFIG_DIR='<root>' claude` launch through the TeamClaude wrapper's `--exec` and checks that the stand-in receives the recorded `--session-id` and the proxy, and, on a root that holds no session folder before the spawn, can write only its own `session-env/`, `file-history/`, `tasks/` and transcript entries under that root.
 It also spawns, in a worktree that holds `src/` and `sub/`, `[ -d src ] && claude --print hi`, `true && claude --print hi`, `[[ -f README.md ]] && claude --print hi`, `env -u FM_UNSET_PROBE claude --print hi` and `bash -c 'claude --print hi'` and checks that each is recorded as a confined `claude` launch whose stand-in runs inside the profile under the recorded `--session-id` and, from its real working directory, writes only its own session entries.
 It checks that `true && claude --print "$(date)"`, its backquoted form, `true && env "$PROGRAM" --print hi; claude --print hi`, `[ -d src ] && cd src; claude --print hi` and `bash -c 'cd sub && claude -p hi'` each refuse with an `error:` line, a `repair:` line and a `spawn-write-confinement` deny event before any launch or task metadata, and that `true && (claude --print hi)` launches unchanged and unconfined, recorded as `write_confinement=unconfined-macos-true`.
@@ -3693,7 +3605,7 @@ Native outbound devices have a separate `DEVICE_EGRESS` table in the same egress
 
 These device writes record `branch=egress`, their destination class and a `jev-egress-grant` deny event for the task whose rule is the canonical routed device, such as `xd://github` for `XD://github` or `xd://github ` too, before any filesystem check or confinement deferral; no destination-class allow shares that rule, so a granted call never counts as clearing a device refusal. Device edits and non-omp invocations remain refused as invocation mismatches.
 Egress is judged only at the tool boundary from each tool's own row; shell commands, read/search paths and write/edit content are not parsed for outbound destinations.
-Shell work such as `gh-axi`, `no-mistakes axi run`, `git push`, `git fetch`, package installs and `npx` therefore needs no egress grant; confining what a process can reach is not this hook's job.
+Shell work such as `gh-axi`, `git push`, `git fetch`, package installs and `npx` therefore needs no egress grant; confining what a process can reach is not this hook's job.
 omp's `read`, `grep` and `ast-grep` would otherwise fetch URL paths, so the worker launch overlay [`.omp/fm-worker-overlay.yml`](../.omp/fm-worker-overlay.yml) sets `fetch.enabled: false` and those calls fail with omp's own `URL reads are disabled by settings.` error; web access requires a `web` grant for a web-classed tool.
 The rule is deterministic and needs neither a model verdict nor a working provider credential.
 Tool coverage and egress-grant refusals apply whether or not the project scope is active, including other or absent project scopes and `--omp-no-helpers` workers.
@@ -3731,7 +3643,7 @@ Tools that move no data and run no worker code, such as Claude `Skill`, `ListAge
 omp `think`, `yield`, `checkpoint`, `rewind`, `context_notes` and `new_context` change only the session's own conversation state, so they are also `local`, and omp `ast_grep` shares the `grep` path-search classification.
 Claude `DesignSync` reads and uploads files in claude.ai design-system projects, so it requires a `remote-storage` grant.
 omp `github` reaches GitHub, so a top-level `github` call requires a `remote-storage` grant, and only its read ops (`repo_view`, `file_read`, `search_issues`, `search_prs`, `search_code`, `search_commits`, `search_repos` and `run_watch`, the ops installed omp 18.12.6 approves as reads) can run under it.
-Every other `github` op, including `pr_checkout`, `pr_create`, `pr_push`, an unknown op or a missing op, writes worktrees, branches, git config, refs or the remote, so it is refused under every grant; the refusal names the op and points to git and the no-mistakes pipeline, or `gh-axi` through the shell for reads, and its terminal audit row records `branch=github-write-op` rather than the `branch=egress` of a missing-grant refusal.
+Every other `github` op, including `pr_checkout`, `pr_create`, `pr_push`, an unknown op or a missing op, writes worktrees, branches, git config, refs or the remote, so it is refused under every grant; the refusal names the op and points to git, or `gh-axi` through the shell for reads, and its terminal audit row records `branch=github-write-op` rather than the `branch=egress` of a missing-grant refusal.
 The `xd://github` device write stays refused by the separate device-egress table under every grant.
 Claude `Monitor` and `PowerShell` run shell commands and share `Bash`'s `shell` classification: no pre-call rule or egress grant applies to that effect.
 Their classification supplies no process or network confinement guarantee; the hook does not parse their command text.
@@ -4016,7 +3928,6 @@ Every home requires:
   Worker skill selection capability-checks imports of its vendored TypeScript client; unsupported TypeScript loading is a runtime prerequisite, while other import failures report a client-loading error.
 - gh, with GitHub authentication through `gh auth login`.
 - python3, because every ship and scout brief scaffold binds its project through `bin/fm-dispatch-project.py`.
-- Compatible `no-mistakes`, meeting the `no-mistakes` floor in `bin/fm-tools.tsv`.
 - Compatible gh-axi.
 - chrome-devtools-axi.
 - Compatible tasks-axi, as specified in "Backlog backend" above.
@@ -4025,7 +3936,7 @@ Every home requires:
 [`bin/fm-tools.tsv`](../bin/fm-tools.tsv) owns the numeric version floors, [`bin/fm-bootstrap.sh`](../bin/fm-bootstrap.sh) owns the axi-family floor policy, and [`bin/fm-tasks-axi-lib.sh`](../bin/fm-tasks-axi-lib.sh) owns the `tasks-axi` feature probes.
 This section is the single owner of that universal toolchain list; backend guides' prerequisites point here and add only their backend-specific tools.
 
-In that list, no-mistakes runs the validation pipeline, gh-axi and chrome-devtools-axi cover GitHub and browser operations, and tasks-axi plus quota-axi back backlog mutations and quota-aware array dispatch.
+In that list, gh-axi and chrome-devtools-axi cover GitHub and browser operations, and tasks-axi plus quota-axi back backlog mutations and quota-aware array dispatch.
 Lavish is a presentation-only dependency for visual decisions and reports; nonvisual work can proceed with plain text when it is unavailable.
 
 **Backend requirements**
@@ -4089,7 +4000,7 @@ It writes the key right after its clone-root check, before the registry, local-o
 It touches only that key, rewrites nothing when the key is already `false`, and leaves `maintenance.auto` alone, so automatic object garbage collection still runs.
 The worker launch carries the same key as one numbered `GIT_CONFIG` entry, or as a `GIT_CONFIG_PARAMETERS` row on a dsh launch, which can use no numbered entry (see the task Git hooks under [commit attribution](#commit-attribution)), because a carrier covers only processes that inherit it.
 `bin/fm-branch-ref-dirs-lib.sh` restores `refs/heads/<folder>` and `logs/refs/heads/<folder>` after each firstmate delete that can remove a last loose ref, the task-branch deletes at `fm-teardown.sh`'s pool return and Orca route, by one non-recursive `mkdir` per component of the registered prefix up to its last slash (`fm/` gives `fm`, `team/fm-` gives `team`, `fm-` gives none) and of the deleted branch up to its last slash (a `fm/<id>` branch in a project that registers `fix/` gives `fm` too), that never follows a link, including a link at `refs`, `logs` or `logs/refs`.
-Not covered: an explicit `git pack-refs`, `git maintenance run --task=pack-refs`, a `git branch -D` typed by hand, any verb of the no-mistakes daemon, and a clone that `fm-fleet-sync.sh` has not yet visited.
+Not covered: an explicit `git pack-refs`, `git maintenance run --task=pack-refs`, a `git branch -D` typed by hand, and a clone that `fm-fleet-sync.sh` has not yet visited.
 
 **Stale Git lock recovery**
 
@@ -4172,7 +4083,7 @@ This section is the single owner of the canonical schema.
 - Each entry needs a `name` and at least one of `command` or `git`; an entry may carry both.
 - A `command` entry gives the `PATH` comparison above, and adding `announce_pattern` also reads the tool's own update announcement, which is how a tool that already reports its own updates is read rather than reimplemented.
 - The announcement counts as `update available` only when the version it names is newer than the newest installed copy found; a version already installed is reported only as `update not in effect`, so one completed install does not report both in the same sweep. An announcement naming no readable version is reported as an available update as before.
-- A tool does not always announce a new release on the command that prints its version: `no-mistakes --version` prints only the version, while its other commands carry the announcement.
+- A tool does not always announce a new release on the command that prints its version: `--version` may print only the version, while another subcommand carries the update announcement.
 - `announce_args` names the command to search for the announcement in that case, and it is asked only of the copy `PATH` resolves; without it the version probe's own output is searched.
 - An `announce_pattern` that is not a usable extended regular expression stops `arm`, and during a sweep it is reported as that one tool's own check failure so one broken pattern never stops the other watched tools from being checked.
 - A `git` entry reports how many commits the local clone is behind its remote branch, and stays silent when the clone is current or ahead.
@@ -5478,7 +5389,7 @@ FM_IDLE_JANITOR_CONTROL_TIMEOUT=60   # no-output/no-process-tree-CPU seconds aft
 FM_IDLE_JANITOR_CONTROL_BIN=   # test seam: the control command the janitor runs instead of bin/fm-control.sh
 FM_MERGE_PRUNE=1   # 0 stops bin/fm-merge-prune.sh from arming a pool-copy prune after a verified merge (see "Pool-copy prune after a merge"); anything else leaves it on
 FM_MERGE_PRUNE_INTERVAL=60   # seconds between the watcher's detached pool-copy prune sweeps while a prune record exists; 0 turns the sweep off; invalid values use 60
-FM_MERGE_PRUNE_TEARDOWN_STALL_SECS=900   # no-output/no-process-tree-CPU seconds after which the prune's teardown is stopped and retried with backoff (the repo-wide quiet interval when unset); a teardown that is slow but working is never cut, and one waiting on a no-mistakes read prints progress, so that read's own FM_TEARDOWN_NM_STALL_SECS judges a silent daemon (teardown then exits 75 and the prune retries)
+FM_MERGE_PRUNE_TEARDOWN_STALL_SECS=900   # no-output/no-process-tree-CPU seconds after which the prune's teardown is stopped and retried with backoff (the repo-wide quiet interval when unset); a teardown that is slow but working is never cut
 FM_MERGE_PRUNE_EXIT_WAIT=10   # seconds the fallback waits for the stopped worker's session to leave the copy, and for the pane's idle shell to exit on SIGHUP, before it keeps the copy; invalid values use 10
 FM_MERGE_PRUNE_BIN=   # test seam: the sweep the watcher launches instead of bin/fm-merge-prune.sh
 FM_MERGE_PRUNE_TEARDOWN_BIN=   # test seam: the teardown the prune runs instead of bin/fm-teardown.sh
@@ -5533,13 +5444,7 @@ FM_PROCEVENT_LAUNCH_CONFIRM_SECONDS=3   # fallback window; see "Confirm detached
 FM_WHEN_OUTPUT_TAIL_BYTES=8192          # bound on the command-output tail inside one condition->action outcome document
 FM_CODEX_WATCH_CHECKPOINT=180   # seconds per foreground watcher checkpoint in Codex primary supervision
 FM_CODEX_WATCH_CHECKPOINT_AWAY=3600  # requested away checkpoint bound on a home that runs the supervision host; longer of this and attended bound, capped at 27000
-FM_CREW_STATE_NM_TIMEOUT=900   # no-output/no-process-tree-CPU seconds per no-mistakes read inside fm-crew-state.sh; slow productive answers remain authoritative (contract owner: bin/fm-crew-state.sh header)
-FM_TEARDOWN_NM_TIMEOUT=10    # wall-clock seconds the one no-mistakes MUTATION inside fm-teardown.sh (axi abort) may wait for its acknowledgement; running out is not a verdict, the status read that follows decides
-FM_TEARDOWN_NM_STALL_SECS=900   # no-output/no-process-tree-CPU seconds per read-only no-mistakes query inside fm-teardown.sh (the repo-wide quiet interval when unset); teardown prints a progress line while a query waits, and a silent query, or a run-record read that outlasts SQLite's 30 s wait for a writer's lock, leaves the answer unknown: teardown exits 75 (retried by the sweeps, never a refusal), except that a --force teardown goes on past an unknown run state and prints and records it in data/<id>/no-mistakes-unknown.log
-FM_CREW_STATE_RUNS_LIMIT=200  # plain runs-ledger rows scanned for fallback attribution; does not change the CLI's AXI overview window (selection owner: bin/fm-nm-run-lib.sh)
-FM_DOD_NM_STALL_SECS=900   # no-output/no-process-tree-CPU seconds per no-mistakes status read in the completion gate (bin/fm-dod-lib.sh; when unset, FM_CREW_STATE_NM_TIMEOUT inside fm-crew-state.sh, 120 inside a bin/fm-inactive-reconcile.sh scan, and the repo-wide quiet interval elsewhere); a silent read leaves the gate unknown (status 2, `state: unknown` in crew-state, exit 75 from bin/fm-pr-check.sh), never a refusal, and makes later status reads in the same process unknown at once; a secondmate's ledger delivery of a child's ship `done:` is then kept for the next poll, and teardown keeps the child's records and exits 75 (retried by the sweeps, never a refusal), except that a --force teardown delivers it marked `(acceptance unknown: no-mistakes read stalled)`, never as accepted
 FM_TEARDOWN_SCAN_DEADLINE_SECS=600   # seconds each read-only walk of the task records in fm-teardown.sh may run while it holds ANY Treehouse project lock, its own or a child project lock that a forced secondmate teardown takes: the copy-clearance scan (and the inner pass of its released-root proof), the shared-slot, peer, registered-lane, docker-stack and misdirected-lease walks, the foreign-copy ownership walk, and the loop over the children of a forced secondmate teardown, checked before each child (read each time; 0 or a non-number means the default; leading zeros are decimal); checked before each task record, so a walk that runs past it refuses with exit 1 and a message naming the scan deadline, releases the lock through the EXIT trap, runs no later step of the teardown, signals nothing, and a retry is safe (steps that ran before the walk are not undone); a walk with no project lock held is not bounded
-FM_TEARDOWN_NM_RUNS_LIMIT=200  # recent no-mistakes run rows scanned to prove an unresolved-head parked run belongs to teardown's task
 FM_TEARDOWN_VERNANT_PYTHON=     # interpreter for Vernant's closeout driver; default <slot>/.venv/bin/python, and the driver step is skipped (and its copy refuses) when it is absent
 FM_CREW_STATE_BIN=bin/fm-crew-state.sh   # test override for the current-state reader used by watcher triage: the working/paused classification, and the wedge timer's parked-gate wait evidence; `fm-control exit` reads it too for the finished-task check on Claude's exit picker
 FM_MAIL_USER=      # mail-plane IMAP/SMTP login, from .env or environment (docs/configuration.md "Mail plane")
