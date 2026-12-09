@@ -636,6 +636,22 @@ class TestPrGateAggregate(unittest.TestCase):
                 [c["id"] for c in v_mis["checks"]],
             )
 
+    def test_platform_and_live_routing(self):
+        self.assertTrue(pr_gate.is_live_only_test("tests/fm-pi-codex-native.test.sh"))
+        units = pr_gate.build_changed_units(
+            REPO_ROOT,
+            [
+                "tests/fm-write-confinement.test.sh",
+                "tests/fm-pi-windows-shell-invocation.test.sh",
+                "tests/fm-project-mode.test.sh",
+            ],
+            {},
+        )
+        by_script = {u["script"]: (u["portable_linux"], u["portable_macos"]) for u in units}
+        self.assertEqual(by_script["tests/fm-write-confinement.test.sh"], (False, True))
+        self.assertEqual(by_script["tests/fm-pi-windows-shell-invocation.test.sh"], (False, False))
+        self.assertEqual(by_script["tests/fm-project-mode.test.sh"], (True, True))
+
 
 if __name__ == "__main__":
     unittest.main()

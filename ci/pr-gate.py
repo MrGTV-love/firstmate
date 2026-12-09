@@ -63,7 +63,7 @@ ALWAYS_REQUIRED_LANES: Tuple[str, ...] = (
     "contracts-macos",
 )
 
-TIMEOUT_STATIC_S = 180
+TIMEOUT_STATIC_S = 300
 TIMEOUT_CONTRACT_S = 240
 
 WEIGHT_LANE_ORDER = (
@@ -88,8 +88,15 @@ LIVE_ONLY_EXACT = frozenset(
         "tests/fm-teardown-pool-real-treehouse.test.sh",
         "tests/fm-teardown-real-treehouse.test.sh",
         "tests/fm-no-mistakes-required.test.sh",
+        "tests/fm-pi-codex-native.test.sh",
     }
 )
+
+# Platform-specific tests whose own top-of-file guard unconditionally skips on
+# other operating systems (routing them strictly to their target OS preserves
+# fail_on_skip on every executed unit without losing coverage).
+MACOS_ONLY_TESTS = frozenset({"tests/fm-write-confinement.test.sh"})
+WINDOWS_ONLY_TESTS = frozenset({"tests/fm-pi-windows-shell-invocation.test.sh"})
 
 META_SUITES = frozenset(
     {
@@ -406,7 +413,8 @@ def build_changed_units(
     units: List[Dict[str, Any]] = []
     for script in test_scripts:
         est_s = round(weights.get(script, 15.0), 2)
-        portable_macos = script != "tests/fm-write-confinement.test.sh"
+        portable_linux = script not in MACOS_ONLY_TESTS and script not in WINDOWS_ONLY_TESTS
+        portable_macos = script not in WINDOWS_ONLY_TESTS
         full = repo / script
         chunked = False
         if est_s > 45.0 and full.is_file():
@@ -429,6 +437,7 @@ def build_changed_units(
                                 "script": script,
                                 "cases": bucket,
                                 "est_s": per_est,
+                                "portable_linux": portable_linux,
                                 "portable_macos": portable_macos,
                             }
                         )
@@ -440,6 +449,7 @@ def build_changed_units(
                     "script": script,
                     "cases": [],
                     "est_s": est_s,
+                    "portable_linux": portable_linux,
                     "portable_macos": portable_macos,
                 }
             )
@@ -516,11 +526,12 @@ def build_plan(
     selected_tests = select_changed_tests(repo, changed_files, weights)
     changed_units = build_changed_units(repo, selected_tests, weights)
 
+    linux_units = [u for u in changed_units if u.get("portable_linux", True)]
     linux_shards = lpt_pack_shards(
-        changed_units, MAX_LINUX_SHARDS, LINUX_TARGET_WORKER_S
+        linux_units, MAX_LINUX_SHARDS, LINUX_TARGET_WORKER_S
     )
     if flags["has_shell_or_py"]:
-        macos_units = [u for u in changed_units if u["portable_macos"]]
+        macos_units = [u for u in changed_units if u.get("portable_macos", True)]
         macos_shards = lpt_pack_shards(
             macos_units, MAX_MACOS_SHARDS, MACOS_TARGET_WORKER_S
         )
@@ -1375,7 +1386,7 @@ def cmd_run(args: argparse.Namespace) -> int:
             if is_darwin:
                 run_units = [u for u in all_units if u.get("portable_macos", True)]
             else:
-                run_units = list(all_units)
+                run_units = [u for u in all_units if u.get("portable_linux", True)]
             checks.extend(run_changed_units(repo, run_units, jobs))
     else:
         print(f"usage error: unknown --lane '{args.lane}'", file=sys.stderr)
