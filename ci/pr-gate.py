@@ -1209,16 +1209,20 @@ def run_changed_units(
                 script,
                 f"missing test script {script}",
             )
-        if script in CI_ADAPTER_REQUIRED_TESTS and os.environ.get("GITHUB_ACTIONS") == "true":
+        unit_env: Optional[Dict[str, str]] = None
+        if script in CI_ADAPTER_REQUIRED_TESTS:
             # Match bash `${PI_CODEX_NATIVE_PACKAGE:-$HOME/.pi/agent/packages/pi-codex-native}`
-            # so both unset and empty string fall back to the default adapter path.
+            # so both unset and empty string fall back to the default adapter path, and
+            # canonicalize relative overrides to an absolute path so child fixture cwds
+            # resolve the exact same adapter directory.
             pkg_dir = Path(
                 os.environ.get("PI_CODEX_NATIVE_PACKAGE")
                 or str(Path.home() / ".pi/agent/packages/pi-codex-native")
             )
             if not pkg_dir.is_absolute():
                 pkg_dir = repo / pkg_dir
-            if not (pkg_dir / "index.ts").is_file():
+            pkg_dir = pkg_dir.resolve()
+            if os.environ.get("GITHUB_ACTIONS") == "true" and not (pkg_dir / "index.ts").is_file():
                 return make_check(
                     unit["id"],
                     "CC1",
@@ -1227,6 +1231,8 @@ def run_changed_units(
                     script,
                     f"skipped on GitHub Actions runner without native Pi adapter ({pkg_dir})",
                 )
+            unit_env = dict(os.environ)
+            unit_env["PI_CODEX_NATIVE_PACKAGE"] = str(pkg_dir)
         cmd = [bash_bin, str(script_path), *cases]
         return run_subprocess_check(
             unit["id"],
@@ -1237,6 +1243,7 @@ def run_changed_units(
             timeout_s=timeout_s,
             fail_on_skip=True,
             remediation=f"Fix failing changed-behavior test {script}",
+            env=unit_env,
         )
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, jobs)) as pool:

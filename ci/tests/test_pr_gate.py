@@ -697,17 +697,29 @@ class TestPrGateAggregate(unittest.TestCase):
                 res_unset_absent = pr_gate.run_changed_units(fake_repo, [unit], 1)
                 self.assertEqual(res_unset_absent[0]["class"], "PASS")
 
-                # (d) Relative PI_CODEX_NATIVE_PACKAGE resolves against repo (cwd of test), not caller cwd
+                # (d) Relative PI_CODEX_NATIVE_PACKAGE resolves against repo (cwd of test)
+                # and is exported as an absolute path so child fixture cwds still find index.ts
                 rel_adapter = fake_repo / "vendor/pi-codex-native"
                 rel_adapter.mkdir(parents=True)
                 (rel_adapter / "index.ts").write_text("export {};\n", encoding="utf-8")
+                marker = fake_repo / "resolved-pkg.txt"
+                fake_test.write_text(
+                    "#!/usr/bin/env bash\n"
+                    "set -eu\n"
+                    "cd /tmp\n"
+                    '[ -f "$PI_CODEX_NATIVE_PACKAGE/index.ts" ] || exit 1\n'
+                    f'printf "%s" "$PI_CODEX_NATIVE_PACKAGE" > "{marker}"\n',
+                    encoding="utf-8",
+                )
                 os.environ["PI_CODEX_NATIVE_PACKAGE"] = "vendor/pi-codex-native"
                 res_rel_present = pr_gate.run_changed_units(fake_repo, [unit], 1)
-                self.assertEqual(res_rel_present[0]["class"], "PRODUCT_DEFECT")
+                self.assertEqual(res_rel_present[0]["class"], "PASS")
+                self.assertEqual(marker.read_text(encoding="utf-8"), str(rel_adapter.resolve()))
 
                 (rel_adapter / "index.ts").unlink()
                 res_rel_absent = pr_gate.run_changed_units(fake_repo, [unit], 1)
                 self.assertEqual(res_rel_absent[0]["class"], "PASS")
+                self.assertIn("skipped on GitHub Actions runner", res_rel_absent[0]["message"])
         finally:
             if old_gha is None:
                 os.environ.pop("GITHUB_ACTIONS", None)
