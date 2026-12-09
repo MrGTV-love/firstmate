@@ -221,15 +221,20 @@ test_separate_prs_do_not_cancel_each_other() {
 }
 
 test_main_pushes_coalesce_to_single_live_run() {
-  local first second pr other_branch
+  local first second dispatch pr other_branch other_dispatch
   first=$(resolve_concurrency push '' 900010 refs/heads/main) || fail "could not resolve main push concurrency"
   second=$(resolve_concurrency push '' 900011 refs/heads/main) || fail "could not resolve main push concurrency"
+  dispatch=$(resolve_concurrency workflow_dispatch '' 900014 refs/heads/main) || fail "could not resolve main workflow_dispatch concurrency"
   [ "$(group_of "$first")" = "ci-main-full" ] \
     || fail "main pushes must use ci-main-full concurrency group, got $(group_of "$first")"
   [ "$(group_of "$first")" = "$(group_of "$second")" ] \
     || fail "every push to main must share ci-main-full, got $(group_of "$first") and $(group_of "$second")"
   [ "$(cancel_of "$first")" = true ] \
     || fail "main pushes must coalesce with cancel-in-progress: true so at most 1 live main run runs at once, got $(cancel_of "$first")"
+  [ "$(group_of "$dispatch")" = "ci-main-full" ] \
+    || fail "workflow_dispatch on main must share ci-main-full with push: main, got $(group_of "$dispatch")"
+  [ "$(cancel_of "$dispatch")" = true ] \
+    || fail "workflow_dispatch on main must set cancel-in-progress: true, got $(cancel_of "$dispatch")"
   pr=$(resolve_concurrency pull_request 108 900012) || fail "could not resolve PR concurrency"
   [ "$(group_of "$first")" != "$(group_of "$pr")" ] \
     || fail "a main push must not share a group with a pull request run ($(group_of "$pr"))"
@@ -238,7 +243,12 @@ test_main_pushes_coalesce_to_single_live_run() {
     || fail "pushes to non-main branches must not share ci-main-full ($(group_of "$other_branch"))"
   [ "$(cancel_of "$other_branch")" = false ] \
     || fail "pushes to non-main branches must keep cancel-in-progress: false, got $(cancel_of "$other_branch")"
-  pass "main pushes coalesce onto ci-main-full with cancel-in-progress: true while non-main pushes stay isolated"
+  other_dispatch=$(resolve_concurrency workflow_dispatch '' 900015 refs/heads/release) || fail "could not resolve release workflow_dispatch concurrency"
+  [ "$(group_of "$first")" != "$(group_of "$other_dispatch")" ] \
+    || fail "workflow_dispatch on non-main branches must not share ci-main-full ($(group_of "$other_dispatch"))"
+  [ "$(cancel_of "$other_dispatch")" = false ] \
+    || fail "workflow_dispatch on non-main branches must keep cancel-in-progress: false, got $(cancel_of "$other_dispatch")"
+  pass "main pushes and workflow_dispatch on main coalesce onto ci-main-full with cancel-in-progress: true while non-main pushes and dispatches stay isolated"
 }
 
 test_main_push_respects_24_slot_cap() {
