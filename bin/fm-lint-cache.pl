@@ -898,14 +898,13 @@ if ($mode eq 'select') {
                 my $body = contents($root);
                 next unless defined $body;
                 my $dir = dirname($root);
-                my $heredoc_end;
-                my $heredoc_strip = 0;
+                my @heredocs;
                 my $matched = 0;
                 for my $line (split /\n/, $body) {
-                    if (defined $heredoc_end) {
+                    if (@heredocs) {
                         my $check = $line;
-                        $check =~ s/^\t+// if $heredoc_strip;
-                        $heredoc_end = undef if $check eq $heredoc_end;
+                        $check =~ s/^\t+// if $heredocs[0][1];
+                        shift @heredocs if $check eq $heredocs[0][0];
                         next;
                     }
                     if ($line =~ /^[ \t]*#[ \t]*shellcheck[ \t]+([^\n]*)/) {
@@ -940,9 +939,12 @@ if ($mode eq 'select') {
                         }
                         next;
                     }
-                    if ($line !~ /^[ \t]*#/ && $line =~ /(?<!<)<<(?!<)(-?)[ \t]*(?:'([^']+)'|"([^"]+)"|\\([A-Za-z_][A-Za-z0-9_]*)|([A-Za-z_][A-Za-z0-9_]*))/) {
-                        $heredoc_strip = ($1 eq '-');
-                        $heredoc_end = defined $2 ? $2 : defined $3 ? $3 : defined $4 ? $4 : $5;
+                    if ($line !~ /^[ \t]*#/) {
+                        while ($line =~ /(?<!<)<<(?!<)(-?)[ \t]*(?:'([^']+)'|"([^"]+)"|\\([A-Za-z_][A-Za-z0-9_]*)|([A-Za-z_][A-Za-z0-9_]*))/g) {
+                            my $strip = ($1 eq '-') ? 1 : 0;
+                            my $delim = defined $2 ? $2 : defined $3 ? $3 : defined $4 ? $4 : $5;
+                            push @heredocs, [$delim, $strip];
+                        }
                     }
                 }
             }
