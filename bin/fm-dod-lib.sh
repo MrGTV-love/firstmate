@@ -1191,6 +1191,9 @@ fm_dod_meta_value() {  # <meta> <key>
 # fetched. A direct-PR worker pushes from its own copy, so its named head stays
 # that copy's HEAD and a later unpushed commit is refused.
 fm_dod_forge_head_is_named_head() {  # <mode>
+  case "$1" in
+    no-mistakes|'') return 0 ;;
+  esac
   return 1
 }
 

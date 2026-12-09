@@ -103,6 +103,7 @@ FORGE=none
 UPSTREAM_CONSENT=
 UPSTREAM_CONSENT_SET=0
 POS=()
+POS_COUNT=0
 want_value=
 for a in "$@"; do
   if [ -n "$want_value" ]; then
@@ -130,11 +131,11 @@ for a in "$@"; do
     --owned-path=*) SLOT_OWNED_PATHS+=("${a#--owned-path=}") ;;
     --upstream-consent) want_value="upstream-consent" ;;
     --upstream-consent=*) UPSTREAM_CONSENT=${a#--upstream-consent=}; UPSTREAM_CONSENT_SET=1 ;;
-    *) POS+=("$a") ;;
+    *) POS+=("$a"); POS_COUNT=$((POS_COUNT + 1)) ;;
   esac
 done
 [ -z "$want_value" ] || { echo "error: --$want_value requires a value" >&2; exit 1; }
-[ "${#POS[@]}" -ge 1 ] || { echo "usage: fm-promote.sh <task-id> --mode <direct-PR|pr|local-only> --yolo <on|off>" >&2; exit 1; }
+[ "$POS_COUNT" -ge 1 ] || { echo "usage: fm-promote.sh <task-id> --mode <direct-PR|pr|local-only> --yolo <on|off>" >&2; exit 1; }
 [ "$MODE_SET" -eq 1 ] || {
   echo "error: promotion requires --mode <direct-PR|pr|local-only>; decide it now from the scout's findings and the project's registered posture in data/projects.md" >&2
   exit 1
