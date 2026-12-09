@@ -61,12 +61,13 @@ and otherwise one read by an author family, which bin/fm-review-record.py counts
 unrecorded pipeline family under the one-reader relief gets one read outside every ship family, and any
 other unknown group gets reads from two different known families, one at a time. Only an unknown group no
 known reader can count toward is held, once per head, as `author family unknown`.
-The review runner is FM_REVIEW_RUNNER, else the first non-comment line of config/review-runner, else the
-tracked bin/fm-review-runner.py. A config line reading `off`, an unreadable config file, or a relative or
-not executable path makes no request and records one `review runner unavailable: <why>` line and check wake
-per head; a path that cannot run never falls through to the tracked runner. `runner-check`, which
-bin/fm-bootstrap.sh runs at every session start, prints a REVIEW_RUNNER diagnostic while any registered
-ship PR has no usable runner.
+The review runner is FM_REVIEW_RUNNER, else the first non-comment line of config/review-runner. Automatic
+reads are a per-home opt-in, never a default: a home turns them on by naming a runner there, such as the
+absolute path of the tracked bin/fm-review-runner.py. With neither set, a config line reading `off`, an
+unreadable config file, or a relative or not executable path, a pass makes no request and records one
+`review runner unavailable: <why>` line and check wake per head. `runner-check`, which bin/fm-bootstrap.sh
+runs at every session start, prints a REVIEW_RUNNER diagnostic only while a runner a home names cannot run
+and registered ship PRs exist; a home that never opted in, or wrote `off`, gets no startup diagnostic.
 
 Everything durable is under <state>/.pr-auto-review/: <task>.json is the sidecar (request, outstanding
 read, verdict, merge attempt, events, next due time) and <task>.d/ holds one directory per request with
@@ -462,7 +463,7 @@ def ready_reason(url, view):
 
 
 def runner_path(home):
-    """(path, why not): FM_REVIEW_RUNNER, else config/review-runner's first non-comment line, else the tracked runner."""
+    """(path, why not): FM_REVIEW_RUNNER, else config/review-runner's first non-comment line; unset is off."""
     path = os.environ.get("FM_REVIEW_RUNNER", "").strip()
     if not path:
         try:
@@ -474,7 +475,8 @@ def runner_path(home):
         path = next((line.strip() for line in lines if line.strip() and not line.lstrip().startswith("#")), "")
         if path == "off":
             return None, "config/review-runner is off"
-        path = path or str(BIN / "fm-review-runner.py")
+    if not path:
+        return None, "FM_REVIEW_RUNNER and config/review-runner are both unset"
     if not os.path.isabs(path):
         return None, f"{path} is not an absolute path"
     if not (os.path.isfile(path) and os.access(path, os.X_OK)):
@@ -491,12 +493,12 @@ def reviewable(meta):
 def runner_check(home):
     """The session-start diagnostic for bin/fm-bootstrap.sh: None, or why this home's registered PRs get no read.
 
-    When FM_REVIEW_RUNNER and config/review-runner are unset, the tracked bin/fm-review-runner.py provides
-    automatic review; when an explicit runner setting is `off`, unreadable, relative, or not executable while
-    registered ship PRs exist, session start reports it besides the per-head event and wake a pass records.
+    Automatic review is a per-home opt-in, so a home with no runner setting, or one reading `off`, gets no
+    diagnostic. A runner setting that cannot run (unreadable, relative, or not executable) while registered
+    ship PRs exist is reported besides the per-head event and wake a pass records.
     """
-    _, why = runner_path(home)
-    if not why:
+    path, why = runner_path(home)
+    if path or why in ("FM_REVIEW_RUNNER and config/review-runner are both unset", "config/review-runner is off"):
         return None
     tasks = sorted(path.stem for path in home.state.glob("*.meta") if reviewable(read_meta(home, path.stem)))
     if not tasks:

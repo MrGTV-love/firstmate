@@ -212,9 +212,48 @@ SH
   pass "fm-dsh-primary.sh clears inherited markers for primary digest without leaking FM_SUPERVISOR=1 to descendants"
 }
 
+test_agy_and_stow_guards_stand_down_for_non_supervisors_and_dev_checkouts() {
+  local root out rc transcript
+  root="$TMP_ROOT/agy-stow-standdown"
+  make_run_primary "$root"
+  : > "$root/config/stow-guard"
+  transcript="$root/transcript.jsonl"
+  printf '{"type":"assistant","message":{"usage":{"input_tokens":500000,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}}}\n' > "$transcript"
+
+  # 1. FM_NON_SUPERVISOR=1 makes fm-turnend-guard-agy.sh allow stop with {} and fm-stow-guard.sh stay silent.
+  rc=0
+  out=$(printf '{"terminationReason":"NO_TOOL_CALL","executionNum":1}' |
+    run_hook_env "$root" FM_NON_SUPERVISOR=1 "$ROOT/bin/fm-turnend-guard-agy.sh" 2>&1) || rc=$?
+  expect_code 0 "$rc" "fm-turnend-guard-agy.sh under FM_NON_SUPERVISOR=1 must exit 0"
+  assert_equals "{}" "$out" "fm-turnend-guard-agy.sh under FM_NON_SUPERVISOR=1 must return {}"
+
+  rc=0
+  out=$(printf '{"session_id":"s1","transcript_path":"%s"}' "$transcript" |
+    run_hook_env "$root" FM_NON_SUPERVISOR=1 "$ROOT/bin/fm-stow-guard.sh" 2>&1) || rc=$?
+  expect_code 0 "$rc" "fm-stow-guard.sh under FM_NON_SUPERVISOR=1 must exit 0"
+  [ -z "$out" ] || fail "fm-stow-guard.sh under FM_NON_SUPERVISOR=1 must stay silent, got: $out"
+
+  # 2. .fm-dev-checkout silences both hooks even when FM_NON_SUPERVISOR is unset.
+  : > "$root/.fm-dev-checkout"
+  rc=0
+  out=$(printf '{"terminationReason":"NO_TOOL_CALL","executionNum":1}' |
+    run_hook_env "$root" "$ROOT/bin/fm-turnend-guard-agy.sh" 2>&1) || rc=$?
+  expect_code 0 "$rc" "fm-turnend-guard-agy.sh under .fm-dev-checkout must exit 0"
+  assert_equals "{}" "$out" "fm-turnend-guard-agy.sh under .fm-dev-checkout must return {}"
+
+  rc=0
+  out=$(printf '{"session_id":"s1","transcript_path":"%s"}' "$transcript" |
+    run_hook_env "$root" "$ROOT/bin/fm-stow-guard.sh" 2>&1) || rc=$?
+  expect_code 0 "$rc" "fm-stow-guard.sh under .fm-dev-checkout must exit 0"
+  [ -z "$out" ] || fail "fm-stow-guard.sh under .fm-dev-checkout must stay silent, got: $out"
+
+  pass "fm-turnend-guard-agy.sh and fm-stow-guard.sh stand down for FM_NON_SUPERVISOR=1 and .fm-dev-checkout"
+}
+
 fm_test_run_cases \
   test_claude_bg_credential_and_non_supervisor_stand_down \
   test_normal_and_explicit_supervisor_override_still_run \
   test_nudge_tier_and_opencode_plugin_stand_down_for_non_supervisors \
   test_dsh_primary_launcher_clears_non_supervisor_markers_and_establishes_supervisor \
+  test_agy_and_stow_guards_stand_down_for_non_supervisors_and_dev_checkouts \
   -- "$@"

@@ -5,6 +5,8 @@ scratchpad*
 .no-mistakes/
 .lavish/
 .fm-adviser-root/
+.fm-primary-home
+.fm-dev-checkout
 .fm-secondmate-home
 .fm-secondmate-parent
 .DS_Store

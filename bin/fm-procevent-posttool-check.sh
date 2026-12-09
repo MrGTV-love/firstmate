@@ -36,8 +36,7 @@ fi
 . "$SCRIPT_DIR/fm-procevent-lib.sh"
 
 PAYLOAD=$(cat 2>/dev/null || true)
-fm_is_non_supervisor_session && exit 0
-fm_primary_scope_matches "$FM_ROOT" "$STATE" || exit 0
+fm_supervisor_hook_active "$FM_ROOT" "$FM_HOME" "$STATE" || exit 0
 fm_claude_fast_owned_by_self "$STATE" || exit 0
 HELPER=0
 printf '%s' "$PAYLOAD" | perl -MJSON::PP=decode_json -e '

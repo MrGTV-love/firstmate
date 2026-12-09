@@ -29,13 +29,9 @@ HOLD="$STATE/.main-eligible-rows.held"
 
 cat >/dev/null 2>&1 || true
 [ -e "$HOLD" ] || exit 0
-# shellcheck source=bin/fm-hook-host-lib.sh
-. "$SCRIPT_DIR/fm-hook-host-lib.sh"
-fm_is_non_supervisor_session && exit 0
-
 # shellcheck source=bin/fm-primary-scope-lib.sh
 . "$SCRIPT_DIR/fm-primary-scope-lib.sh"
-fm_primary_scope_matches "$FM_ROOT" "$STATE" || exit 0
+fm_supervisor_hook_active "$FM_ROOT" "$FM_HOME" "$STATE" || exit 0
 # shellcheck source=bin/fm-wake-lib.sh
 . "$SCRIPT_DIR/fm-wake-lib.sh"
 if [ -r "$SCRIPT_DIR/fm-claude-fast-lock-lib.sh" ]; then

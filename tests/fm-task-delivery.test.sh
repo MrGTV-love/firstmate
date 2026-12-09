@@ -138,7 +138,8 @@ no-mistakes project shipped local-only|- proj [no-mistakes] - fixture (added 202
 no-mistakes project shipped no-mistakes|- proj [no-mistakes] - fixture (added 2026-01-01)|no-mistakes|quiet|no-mistakes
 local-only project shipped no-mistakes|- proj [local-only] - fixture (added 2026-01-01)|no-mistakes|quiet|local-only
 conditional policy shipped direct-PR|- proj [no-mistakes-prod-only] - fixture (added 2026-01-01)|direct-PR|quiet|no-mistakes-prod-only
-unregistered project resolves to the no-mistakes standing default|- other [no-mistakes] - fixture (added 2026-01-01)|direct-PR|notice|no-mistakes
+unregistered project resolves to the direct-PR standing default (quiet on direct-PR)|- other [no-mistakes] - fixture (added 2026-01-01)|direct-PR|quiet|direct-PR
+unregistered project resolves to the direct-PR standing default (notice on local-only)|- other [no-mistakes] - fixture (added 2026-01-01)|local-only|notice|direct-PR
 ROWS
   pass "fm-spawn: a rigor downgrade against the registered posture is announced, never blocked"
 }
@@ -564,12 +565,12 @@ test_project_mode_maps_the_conditional_policy() {
 - typoproj [no-mistakez] - fixture (added 2026-01-01)
 EOF
   out=$(FM_HOME="$home" "$PROJECT_MODE" prodproj 2>/dev/null)
-  [ "$out" = "no-mistakes off" ] || fail "conditional policy did not map to its most rigorous leg (got '$out')"
+  [ "$out" = "direct-PR off" ] || fail "conditional policy did not map to direct-PR (got '$out')"
   err=$(FM_HOME="$home" "$PROJECT_MODE" prodproj 2>&1 >/dev/null)
   [ -z "$err" ] || fail "a registered conditional policy still warned as unknown: $err"
 
   out=$(FM_HOME="$home" "$PROJECT_MODE" yoloproj 2>/dev/null)
-  [ "$out" = "no-mistakes on" ] || fail "conditional policy dropped its +yolo posture (got '$out')"
+  [ "$out" = "direct-PR on" ] || fail "conditional policy dropped its +yolo posture (got '$out')"
 
   out=$(FM_HOME="$home" "$PROJECT_MODE" --raw prodproj 2>/dev/null)
   [ "$out" = "no-mistakes-prod-only off" ] || fail "--raw did not expose the registered annotation (got '$out')"
@@ -578,7 +579,7 @@ EOF
   [ "$out" = "direct-PR off" ] || fail "--raw altered a flat registered mode (got '$out')"
 
   out=$(FM_HOME="$home" "$PROJECT_MODE" typoproj 2>/dev/null)
-  [ "$out" = "no-mistakes off" ] || fail "a typo'd mode no longer falls back to the most rigorous default"
+  [ "$out" = "direct-PR off" ] || fail "a typo'd mode no longer falls back to the direct-PR default"
   err=$(FM_HOME="$home" "$PROJECT_MODE" typoproj 2>&1 >/dev/null)
   assert_contains "$err" "unknown mode" "a typo'd registry mode stopped warning"
   pass "fm-project-mode: the conditional policy is accepted, mapped for mechanical callers, and readable raw"
@@ -1176,15 +1177,15 @@ test_project_mode_binds_the_forge_orthogonally() {
     out=$(FM_HOME="$home" "$PROJECT_MODE" --forge fp 2>/dev/null)
     [ "$out" = "$forge" ] || fail "$label: expected --forge '$forge', got '$out'"
   done <<'ROWS'
-no annotation at all|- fp - fixture (added 2026-01-01)|no-mistakes off|none
+no annotation at all|- fp - fixture (added 2026-01-01)|direct-PR off|none
 mode only|- fp [direct-PR] - fixture (added 2026-01-01)|direct-PR off|none
 forge beside a mode|- fp [no-mistakes forge=gerrit] - fixture (added 2026-01-01)|no-mistakes off|gerrit
-forge as the only token leaves the default mode|- fp [forge=gerrit] - fixture (added 2026-01-01)|no-mistakes off|gerrit
+forge as the only token leaves the default mode|- fp [forge=gerrit] - fixture (added 2026-01-01)|direct-PR off|gerrit
 forge before yolo on a direct-PR project|- fp [direct-PR forge=gerrit +yolo] - fixture (added 2026-01-01)|direct-PR off|gerrit
-forge under the conditional policy|- fp [no-mistakes-prod-only forge=gerrit] - fixture (added 2026-01-01)|no-mistakes off|gerrit
+forge under the conditional policy|- fp [no-mistakes-prod-only forge=gerrit] - fixture (added 2026-01-01)|direct-PR off|gerrit
 a project with no forge keeps yolo|- fp [direct-PR +yolo] - fixture (added 2026-01-01)|direct-PR on|none
 a keyed token that is not the forge is ignored|- fp [direct-PR owner=me] - fixture (added 2026-01-01)|direct-PR off|none
-an unregistered project|- other [direct-PR] - fixture (added 2026-01-01)|no-mistakes off|none
+an unregistered project|- other [direct-PR] - fixture (added 2026-01-01)|direct-PR off|none
 ROWS
 
   printf '%s\n' '- fp [no-mistakes-prod-only forge=gerrit] - fixture (added 2026-01-01)' > "$home/data/projects.md"
@@ -1240,21 +1241,21 @@ a misspelled forge value|- fp [no-mistakes forge=gerit] - fixture (added 2026-01
 an empty forge value|- fp [no-mistakes +yolo forge=] - fixture (added 2026-01-01)|forge=
 ROWS
 
-  while IFS='|' read -r label registry; do
+  while IFS='|' read -r label registry expect; do
     [ -n "$label" ] || continue
     printf '%s\n' "$registry" > "$home/data/projects.md"
     out=$(FM_HOME="$home" "$PROJECT_MODE" fp 2>/dev/null) \
       || fail "$label: a token the parser never read became a refusal"
-    [ "$out" = "no-mistakes off" ] || fail "$label: expected the old tolerant 'no-mistakes off', got '$out'"
+    [ "$out" = "$expect" ] || fail "$label: expected '$expect', got '$out'"
     out=$(FM_HOME="$home" "$PROJECT_MODE" --forge fp 2>/dev/null) \
       || fail "$label: --forge refused a token the parser never read"
     [ "$out" = none ] || fail "$label: an ignored token bound a forge ('$out')"
   done <<'ROWS'
-an unknown token beside the mode|- fp [no-mistakes +tomorrow] - fixture (added 2026-01-01)
-the forge key with a space|- fp [no-mistakes forge gerrit] - fixture (added 2026-01-01)
-a bare forge value in the mode slot|- fp [gerrit] - fixture (added 2026-01-01)
-a keyed token in the mode slot|- fp [owner=me] - fixture (added 2026-01-01)
-an annotation the line never closes|- fp [no-mistakes - fixture (added 2026-01-01)
+an unknown token beside the mode|- fp [no-mistakes +tomorrow] - fixture (added 2026-01-01)|no-mistakes off
+the forge key with a space|- fp [no-mistakes forge gerrit] - fixture (added 2026-01-01)|no-mistakes off
+a bare forge value in the mode slot|- fp [gerrit] - fixture (added 2026-01-01)|direct-PR off
+a keyed token in the mode slot|- fp [owner=me] - fixture (added 2026-01-01)|direct-PR off
+an annotation the line never closes|- fp [no-mistakes - fixture (added 2026-01-01)|no-mistakes off
 ROWS
   printf '%s\n' '- fp [gerrit] - fixture (added 2026-01-01)' > "$home/data/projects.md"
   err=$(FM_HOME="$home" "$PROJECT_MODE" fp 2>&1 >/dev/null)
@@ -1799,7 +1800,7 @@ test_project_mode_resolves_branch_prefix() {
 
 EOF
   out=$(FM_HOME="$home" "$PROJECT_MODE" plainproj 2>/dev/null)
-  [ "$out" = "no-mistakes off" ] || fail "an unrelated branch=<prefix> query must not change the default mode/yolo output (got '$out')"
+  [ "$out" = "direct-PR off" ] || fail "an unrelated branch=<prefix> query must not change the default mode/yolo output (got '$out')"
 
   out=$(FM_HOME="$home" "$PROJECT_MODE" --branch-prefix plainproj 2>/dev/null)
   [ "$out" = "fm/" ] || fail "a project with no branch= annotation must resolve to the legacy fm/ prefix (got '$out')"
@@ -1821,7 +1822,7 @@ EOF
   [ "$out" = "" ] || fail "an empty branch= override must resolve to an empty prefix, not fm/ (got '$out')"
 
   out=$(FM_HOME="$home" "$PROJECT_MODE" typomodeproj 2>/dev/null)
-  [ "$out" = "no-mistakes off" ] || fail "a typo'd mode's registered branch leaked into the mode/yolo output (got '$out')"
+  [ "$out" = "direct-PR off" ] || fail "a typo'd mode's registered branch leaked into the mode/yolo output (got '$out')"
   err=$(FM_HOME="$home" "$PROJECT_MODE" typomodeproj 2>&1 >/dev/null)
   assert_contains "$err" "unknown mode" "a typo'd mode with a branch override stopped warning"
   out=$(FM_HOME="$home" "$PROJECT_MODE" --branch-prefix typomodeproj 2>/dev/null)

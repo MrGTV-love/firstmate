@@ -1898,7 +1898,7 @@ The tracked `.no-mistakes.yaml` sets `test.evidence.store_in_repo: true` and pin
 Storing evidence in the repo publishes each run's test artifacts to the orphan `no-mistakes/evidence` branch and links them from the PR body, instead of keeping them on local disk under the no-mistakes home.
 
 That branch shares no history with code branches, so evidence never enters a pushed feature branch or the default branch; the worktree's `.no-mistakes/` stays local and CI rejects tracked entries under that path.
-The [`firstmate-coding-guidelines` skill](../.agents/skills/firstmate-coding-guidelines/SKILL.md#no-mistakes-test-configuration) owns why `commands.test` stays absent and targeted validation belongs to the evidence path.
+The [`firstmate-coding-guidelines` skill](../.agents/skills/firstmate-coding-guidelines/SKILL.md#repo-style-rules) and `AGENTS.md` section 7 own why broad local test sweeps stay disabled outside CI and only targeted local checks run before push.
 
 `commands.test` executes code, so no-mistakes honors it only from the default-branch copy of `.no-mistakes.yaml`; a pushed branch cannot change what the gate runs.
 
@@ -2803,13 +2803,13 @@ Exactly the floor admits, and one kilobyte below it refuses.
 The check runs where new work starts:
 
 - A fresh `bin/fm-spawn.sh` ship, scout or new secondmate spawn, beside the memory admission and before any copy, record or brief exists; it measures the project clone, or the secondmate's home.
-- A fresh no-mistakes run start through `bin/fm-mem-guard.sh run [--pipeline-priority CLASS]` or `bin/fm-cpu-pass.sh pipeline-start`, which `bin/fm-duration.py run --pipeline-priority CLASS` uses for a fresh run or an authorized rerun; both measure the starting directory.
+- A fresh no-mistakes run start through `bin/fm-mem-guard.sh run`; it measures the starting directory.
 - `bin/fm-stack-start.sh -- <start command...>` for a task's Docker, Compose or Supabase stack; it measures the current directory, or `--path <dir>`, exits 75 below the floor without running the command, and otherwise runs the command unchanged with its own exit status.
   The generated worker brief (rule 10) names it as the way to start a stack, but this is an entry point the briefs name, not an enforcement point, because a project's own start script can still bypass it.
 
 Below the floor, the start exits 75, which means deferred and never failed, and prints one line naming the free GiB, the floor, the path measured and `config/disk-free-floor`.
 A deferred spawn leaves no record, brief, copy or terminal call behind, and its backlog item stays queued, so Firstmate dispatches it again once space is freed.
-A deferred run start never queues in the CPU pass pool and never runs its command.
+A deferred run start never runs its command.
 
 Recovery is never refused.
 A relaunch of an existing worker, through `bin/fm-control.sh relaunch` or `bin/fm-spawn.sh --relaunch`, reuses its copy and allocates nothing.
@@ -2822,7 +2822,7 @@ When `df` fails or prints nothing usable, the step is admitted with one `warning
 Each decision is recorded as the `disk-free-floor` guard in `state/guard-events.jsonl`: `deny` below the floor, `warn` for an unreadable meter or free space below the early-warning floor, and `allow` otherwise.
 `bin/fm-disk-floor-lib.sh free <path>` prints the whole GiB the guard reads for a path.
 
-`tests/fm-disk-floor.test.sh` (including the stack start), `tests/fm-disk-floor-relaunch.test.sh` and the disk-floor cases of `tests/fm-cpu-pass-admission.py` cover these behaviors with a fake `df` first on `PATH`.
+`tests/fm-disk-floor.test.sh` (including the stack start) and `tests/fm-disk-floor-relaunch.test.sh` cover these behaviors with a fake `df` first on `PATH`.
 
 ## Host memory admission
 
@@ -2830,10 +2830,7 @@ On macOS, project capacity is also subject to the [memory guard's admission cont
 Its engine header owns the measured signals and every derivation; do not reuse the legacy diagnostic percentage defaults as admission thresholds.
 Every fresh spawn, including a new secondmate, reads host memory once and defers with exit 75 while native memory pressure is level 2 or higher or a required reading is unavailable.
 The generated worker brief names two routes for a new no-mistakes run.
-A start through `bin/fm-mem-guard.sh run [--pipeline-priority CLASS] -- no-mistakes axi run` takes the same reading and can defer with the same exit 75, and the worker then writes the `paused:` status described below.
-The [CPU pass pool](cpu-pass-pool.md#fresh-pipeline-starts) owns class ordering for both the guard and `bin/fm-duration.py run --pipeline-priority CLASS`.
-When the guard wraps the measured runner, state the same class on both; the guard does not look inside its command for a class and defaults to `other`.
-When the measured runner wraps `fm-mem-guard.sh run -- no-mistakes axi run`, state the class only on the measured runner; the inner guard uses the same admission.
+A start through `bin/fm-mem-guard.sh run -- no-mistakes axi run` takes the same reading and can defer with the same exit 75, and the worker then writes the `paused:` status described below.
 A relaunch, or a respawn of a secondmate whose task record the home still holds, is recovery of existing work and is never refused.
 An unexpected native pressure level below 1 is an unreadable measurement, not a healthy one.
 
@@ -2841,7 +2838,6 @@ Each reading also records available memory (free, file-backed and purgeable page
 They come only from this host's own records: the root home's watcher probe records, in `state/.memory-calibration.json`, the largest resident process-tree total of every real run it observes, either a Firstmate task or a no-mistakes run, with its sample count, first and last time, largest gap between samples and samples with unreadable resident sizes, and the most available memory it has seen at native pressure 2 or higher.
 The one-run peak is the largest peak of any run seen in at least two readings, and the margin is that most available memory under pressure; until both exist the reading names the missing inputs, and Firstmate never seeds or guesses either number or ships a universal cap.
 For `admit` these are recordings, not an admission statistic: one pressured sample sets the margin until the host name or RAM size changes, and a run's processes that cannot be attributed or read, such as pipeline work outside the run's worktree or another user's unreadable resident size, are omissions, so a recorded peak is a lower bound.
-A fresh no-mistakes run start, through either route, uses recorded run peaks and readings through the [CPU pass pool's start admission](cpu-pass-pool.md#fresh-pipeline-starts).
 No exhaustion experiment or stress run is needed or recommended; the records come from real work.
 
 The non-fleet RSS alarm baseline is separate: a missing, invalid or other-host baseline never defers work, and the root home reports that missing calibration once as a check wake.
@@ -3118,12 +3114,14 @@ The merge poll is a static program that prints only `merged`, so it makes no req
 
 **The review runner setting**
 
-- `FM_REVIEW_RUNNER`, else the first non-comment line of `config/review-runner`, else the tracked [`bin/fm-review-runner.py`](../bin/fm-review-runner.py), names the review lane's runner; a path given in either setting must be absolute.
-  A home with no setting therefore gets independent reads by default.
-- `off` as that line turns automatic reads off: each head records `review runner unavailable: config/review-runner is off` and no read is requested.
+- Automatic reads are a per-home opt-in, never a default, because each read launches a paid model session.
+  `FM_REVIEW_RUNNER`, else the first non-comment line of `config/review-runner`, names the review lane's runner; a path given in either setting must be absolute.
+  To use the tracked runner, write the absolute path of this checkout's [`bin/fm-review-runner.py`](../bin/fm-review-runner.py) there.
+- With neither setting, each head records `review runner unavailable: FM_REVIEW_RUNNER and config/review-runner are both unset` and one check wake, and no read is requested.
+- `off` as that line keeps automatic reads off the same way, recording `review runner unavailable: config/review-runner is off`.
   `FM_REVIEW_RUNNER` still wins over `off`.
-- A relative or not executable path, or a `config/review-runner` that cannot be read, makes no request and records one `review runner unavailable: <why>` event and one check wake per head; it never falls through to the tracked runner.
-- While any registered ship PR has an explicit `off`, unreadable, relative, or non-executable runner, every session start prints a `REVIEW_RUNNER:` bootstrap diagnostic naming the reason and the tasks (`bin/fm-pr-auto-review.py runner-check` owns the rule).
+- A relative or not executable path, or a `config/review-runner` that cannot be read, makes no request and records one `review runner unavailable: <why>` event and one check wake per head; it never falls through to another runner.
+- While any registered ship PR exists and a named runner cannot run (unreadable, relative, or not executable), every session start prints a `REVIEW_RUNNER:` bootstrap diagnostic naming the reason and the tasks; a home that never opted in, or wrote `off`, gets none (`bin/fm-pr-auto-review.py runner-check` owns the rule).
 - The runner is called as `<runner> <review-dir> <pr-url> <head> pr.diff <project-path> <model>`; `<review-dir>` holds `contract.md`, `pr.diff`, `ci-evidence.md`, `dod-items.txt` (one `<mandatory|supporting> <now|after-merge> <id>` line per Definition Of Done item), `target.md` (the PR URL, head, base, title and verbatim body the forge reports at the reviewed head) and, when `data/<task>/records.md` exists, a copy of it as `records.md`; the runner writes `review.md` there.
 - When a new head follows a recorded `FAIL` on an earlier head of the same PR without an intervening `PASS` or captain merge word, `contract.md` opens with a closure-check header and the prior `FAIL` report, and `closure-diff.patch` in `<review-dir>` carries the incremental diff from that failed head when it is locally reachable.
 - Failed heads never stop the reads: once `FM_PR_AUTO_REVIEW_MAX_FAIL_ROUNDS` (default 3; `0` turns the notice off) distinct prior heads failed in a row, each newer head still gets its closure-scoped read, and Main gets one informational check wake for that head.

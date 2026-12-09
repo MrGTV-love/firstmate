@@ -86,6 +86,7 @@ Antigravity CLI (`agy`) is verified as a primary too, using a tracked project-lo
 gh auth login
 git clone https://github.com/kunchenguid/firstmate
 cd firstmate
+bin/fm-init-home.sh
 ```
 
 Then launch one of the co-primary harnesses; AGENTS.md takes over from there:

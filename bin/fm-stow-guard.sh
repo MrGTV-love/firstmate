@@ -87,8 +87,8 @@ sid=$(jq -r '.session_id // .sessionId // empty' <<<"$payload" 2>/dev/null || tr
 [ -n "$sid" ] || sid=session
 transcript=$(jq -r '.transcript_path // .transcriptPath // empty' <<<"$payload" 2>/dev/null || true)
 
-fm_primary_scope_matches "$FM_ROOT" "$STATE" || exit 0
-fm_root_is_secondmate_home "$FM_ROOT" && exit 0
+fm_supervisor_hook_active "$FM_ROOT" "$FM_HOME" "$STATE" || exit 0
+fm_root_is_secondmate_home "$FM_HOME" && exit 0
 [ -f "$CONFIG/stow-guard" ] || exit 0
 
 threshold=300000
