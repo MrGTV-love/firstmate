@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import concurrent.futures
 import datetime
+import hashlib
 import json
 import math
 import os
@@ -51,6 +52,12 @@ MAX_MACOS_SHARDS = 4
 LINUX_TARGET_WORKER_S = 720.0
 MACOS_TARGET_WORKER_S = 540.0
 MAX_SHELLCHECK_CALLERS = 8
+
+ALWAYS_REQUIRED_LANES: Tuple[str, ...] = (
+    "plan-policy",
+    "contracts-linux",
+    "contracts-macos",
+)
 
 TIMEOUT_STATIC_S = 180
 TIMEOUT_CONTRACT_S = 240
@@ -318,6 +325,15 @@ def discover_all_non_live_tests(repo: Path) -> List[str]:
 def select_changed_tests(
     repo: Path, changed_files: Sequence[str], weights: Dict[str, float]
 ) -> List[str]:
+    """Select bounded 1-hop changed-behavior tests per solution.md §3.2 B.3 & §4.4.
+
+    For changed ``bin/`` scripts, prefers the direct same-stem test (and
+    ``-lib`` stripped stem) and otherwise falls back to at most 3 smallest
+    non-meta test references. Full transitive closure on shared libraries such
+    as ``bin/fm-wake-lib.sh`` explodes to 448-526 tests and breaks the PR gate
+    latency budget; multi-hop regressions are bounded by rolling ``main`` runs
+    and U5's <= 10% escape-rate pilot.
+    """
     selected = set()
     all_tests: Optional[List[str]] = None
 
@@ -489,7 +505,7 @@ def build_plan(
     repo: Path, base_ref: Optional[str], include_worktree: bool
 ) -> Dict[str, Any]:
     git_id = resolve_git_identity(repo, base_ref)
-    changed_files = list_changed_files(repo, git_id["base_sha"], include_worktree)
+    changed_files = list_changed_files(repo, git_id["merge_base"], include_worktree)
     flags = compute_flags(changed_files)
     shellcheck_targets = compute_shellcheck_targets(repo, changed_files)
     weights = load_weight_hints(repo)
@@ -507,7 +523,7 @@ def build_plan(
     else:
         macos_shards = []
 
-    required_lanes = ["plan-policy", "contracts-linux", "contracts-macos"]
+    required_lanes = list(ALWAYS_REQUIRED_LANES)
     required_lanes.extend(f"changed-linux-{s['lane_id']}" for s in linux_shards)
     required_lanes.extend(f"changed-macos-{s['lane_id']}" for s in macos_shards)
 
@@ -1377,30 +1393,36 @@ def cmd_run(args: argparse.Namespace) -> int:
 
 
 def _lookup_lane_provenance(
-    manifest: Dict[str, Any], lane: str, filename: str
+    manifest: Dict[str, Any], lane: str, filename: str, rel_path: str
 ) -> Optional[Dict[str, Any]]:
     lanes_map = manifest.get("lanes")
     if isinstance(lanes_map, dict) and isinstance(lanes_map.get(lane), dict):
         return lanes_map[lane]
     artifacts_map = manifest.get("artifacts")
-    if isinstance(artifacts_map, dict) and isinstance(artifacts_map.get(filename), dict):
-        return artifacts_map[filename]
+    if isinstance(artifacts_map, dict):
+        if isinstance(artifacts_map.get(rel_path), dict):
+            return artifacts_map[rel_path]
+        if isinstance(artifacts_map.get(filename), dict):
+            return artifacts_map[filename]
     if isinstance(manifest.get(lane), dict):
         return manifest[lane]
-    if isinstance(manifest.get("default"), dict):
-        return manifest["default"]
-    if "workflow_path" in manifest or "run_id" in manifest or "integration_id" in manifest:
-        return manifest
     return None
 
 
 def _verify_producer_provenance(
     lane: str,
-    filename: str,
+    verdict_path: Path,
+    verdicts_dir: Path,
     manifest: Dict[str, Any],
     expected: Dict[str, Any],
 ) -> Optional[Dict[str, Any]]:
-    observed = _lookup_lane_provenance(manifest, lane, filename)
+    filename = verdict_path.name
+    try:
+        rel_path = verdict_path.relative_to(verdicts_dir).as_posix()
+    except ValueError:
+        rel_path = filename
+
+    observed = _lookup_lane_provenance(manifest, lane, filename, rel_path)
     if not isinstance(observed, dict):
         return make_check(
             f"gate:producer-missing-{lane}",
@@ -1420,6 +1442,38 @@ def _verify_producer_provenance(
         else:
             if obs_val != exp_val:
                 mismatches.append(f"{key}={obs_val!r} != expected {exp_val!r}")
+
+    # Verify artifact binding via SHA-256 digest and/or path/filename.
+    has_binding = False
+    exp_sha = observed.get("sha256", observed.get("artifact_sha256"))
+    if exp_sha is not None:
+        has_binding = True
+        try:
+            actual_sha = hashlib.sha256(verdict_path.read_bytes()).hexdigest()
+        except OSError as exc:
+            mismatches.append(f"failed to hash verdict artifact: {exc}")
+        else:
+            if not isinstance(exp_sha, str) or exp_sha.strip().lower() != actual_sha:
+                mismatches.append(f"sha256={exp_sha!r} != actual {actual_sha!r}")
+
+    exp_path = observed.get(
+        "artifact_path", observed.get("path", observed.get("filename"))
+    )
+    if exp_path is not None:
+        has_binding = True
+        if not isinstance(exp_path, str) or exp_path.strip() not in {
+            rel_path,
+            filename,
+        }:
+            mismatches.append(
+                f"artifact_path={exp_path!r} != actual {rel_path!r} ({filename!r})"
+            )
+
+    if not has_binding:
+        mismatches.append(
+            "missing artifact binding (must specify sha256/artifact_sha256 or artifact_path/path/filename)"
+        )
+
     if mismatches:
         return make_check(
             f"gate:producer-unauthorized-{lane}",
@@ -1437,7 +1491,7 @@ def cmd_aggregate(args: argparse.Namespace) -> int:
     t0 = time.monotonic()
     checks: List[Dict[str, Any]] = []
     plan: Optional[Dict[str, Any]] = None
-    required_lanes = ["plan-policy", "contracts-linux", "contracts-macos"]
+    required_lanes = list(ALWAYS_REQUIRED_LANES)
     git_id: Dict[str, str] = {
         "head_commit": "",
         "pr_head_sha": args.expected_head or "",
@@ -1465,7 +1519,6 @@ def cmd_aggregate(args: argparse.Namespace) -> int:
             if not isinstance(loaded, dict) or loaded.get("schema") != "fm-ci-plan.v1":
                 raise ValueError("invalid schema (expected fm-ci-plan.v1)")
             plan = loaded
-            required_lanes = list(plan.get("required_lanes", required_lanes))
             plan_git = plan.get("git", {})
             if isinstance(plan_git, dict):
                 git_id.update({k: str(v) for k, v in plan_git.items()})
@@ -1480,6 +1533,66 @@ def cmd_aggregate(args: argparse.Namespace) -> int:
                     f"invalid plan artifact: {exc}",
                 )
             )
+
+    if plan is not None:
+        raw_req = plan.get("required_lanes")
+        if not isinstance(raw_req, list):
+            checks.append(
+                make_check(
+                    "gate:plan-required-lanes",
+                    "CC4",
+                    "POLICY_REFUSAL",
+                    0,
+                    "aggregate",
+                    "plan.required_lanes must be a list containing all mandatory lanes",
+                    "Regenerate plan.json with a valid required_lanes list",
+                )
+            )
+            for mlane in ALWAYS_REQUIRED_LANES:
+                checks.append(
+                    make_check(
+                        f"gate:plan-missing-mandatory-{mlane}",
+                        "CC4",
+                        "POLICY_REFUSAL",
+                        0,
+                        "aggregate",
+                        f"plan.required_lanes omits always-on mandatory lane '{mlane}'",
+                        "Mandatory lanes (plan-policy, contracts-linux, contracts-macos) cannot be omitted",
+                    )
+                )
+            required_lanes = list(ALWAYS_REQUIRED_LANES)
+        else:
+            bad_entries = [x for x in raw_req if not isinstance(x, str) or not x]
+            if bad_entries:
+                checks.append(
+                    make_check(
+                        "gate:plan-required-lanes",
+                        "CC4",
+                        "POLICY_REFUSAL",
+                        0,
+                        "aggregate",
+                        f"plan.required_lanes contains invalid lane entry: {bad_entries[0]!r}",
+                        "Every entry in plan.required_lanes must be a non-empty string",
+                    )
+                )
+            for mlane in ALWAYS_REQUIRED_LANES:
+                if mlane not in raw_req:
+                    checks.append(
+                        make_check(
+                            f"gate:plan-missing-mandatory-{mlane}",
+                            "CC4",
+                            "POLICY_REFUSAL",
+                            0,
+                            "aggregate",
+                            f"plan.required_lanes omits always-on mandatory lane '{mlane}'",
+                            "Mandatory lanes (plan-policy, contracts-linux, contracts-macos) cannot be omitted",
+                        )
+                    )
+            merged_lanes: List[str] = list(ALWAYS_REQUIRED_LANES)
+            for item in raw_req:
+                if isinstance(item, str) and item and item not in merged_lanes:
+                    merged_lanes.append(item)
+            required_lanes = merged_lanes
 
     expected_head = args.expected_head or git_id.get("pr_head_sha", "")
     expected_tree = args.expected_tree or git_id.get("tested_tree", "")
@@ -1521,6 +1634,24 @@ def cmd_aggregate(args: argparse.Namespace) -> int:
                 )
             )
 
+    missing_prov_flags: List[str] = []
+    if not args.producer_manifest:
+        missing_prov_flags.append("--producer-manifest")
+    if not args.expected_producer_json:
+        missing_prov_flags.append("--expected-producer-json")
+    if missing_prov_flags:
+        checks.append(
+            make_check(
+                "gate:producer-provenance-missing",
+                "CC4",
+                "POLICY_REFUSAL",
+                0,
+                "aggregate",
+                f"required producer provenance flag(s) missing: {', '.join(missing_prov_flags)}",
+                "Supply both --producer-manifest and --expected-producer-json from independently verified CI metadata",
+            )
+        )
+
     expected_producer: Optional[Dict[str, Any]] = None
     if args.expected_producer_json:
         try:
@@ -1559,20 +1690,9 @@ def cmd_aggregate(args: argparse.Namespace) -> int:
                     f"unreadable or malformed --producer-manifest: {exc}",
                 )
             )
-    elif expected_producer is not None:
-        checks.append(
-            make_check(
-                "gate:producer-manifest",
-                "CC4",
-                "POLICY_REFUSAL",
-                0,
-                "aggregate",
-                "--expected-producer-json supplied without --producer-manifest",
-            )
-        )
 
     verdicts_dir = Path(args.verdicts_dir)
-    observed_by_lane: Dict[str, Tuple[Dict[str, Any], str]] = {}
+    observed_by_lane: Dict[str, Tuple[Dict[str, Any], Path]] = {}
     if verdicts_dir.is_dir():
         for vfile in sorted(verdicts_dir.rglob("verdict-*.json")):
             try:
@@ -1609,7 +1729,7 @@ def cmd_aggregate(args: argparse.Namespace) -> int:
                     )
                 )
                 continue
-            observed_by_lane[lane] = (vobj, vfile.name)
+            observed_by_lane[lane] = (vobj, vfile)
     else:
         checks.append(
             make_check(
@@ -1637,10 +1757,10 @@ def cmd_aggregate(args: argparse.Namespace) -> int:
             )
             continue
 
-        vobj, fname = observed_by_lane[req_lane]
+        vobj, vpath = observed_by_lane[req_lane]
         if expected_producer is not None and producer_manifest is not None:
             prov_err = _verify_producer_provenance(
-                req_lane, fname, producer_manifest, expected_producer
+                req_lane, vpath, verdicts_dir, producer_manifest, expected_producer
             )
             if prov_err is not None:
                 checks.append(prov_err)

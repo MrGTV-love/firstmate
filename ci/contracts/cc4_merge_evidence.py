@@ -429,20 +429,32 @@ def check_aggregate_fault_matrix(repo: Path, work_dir: Path) -> None:
         "head_sha": HEAD_SHA,
         "integration_id": 15368,
     }
-    authorized_manifest = {
-        "lanes": {
-            "plan-policy": dict(expected_producer),
-            "contracts-linux": dict(expected_producer),
-            "contracts-macos": dict(expected_producer),
-        }
-    }
-    unauthorized_manifest = {
-        "lanes": {
-            "plan-policy": dict(expected_producer),
-            "contracts-linux": {**expected_producer, "workflow_path": ".github/workflows/untrusted-fork.yml"},
-            "contracts-macos": dict(expected_producer),
-        }
-    }
+    def _write_manifest(
+        vdir: Path,
+        out_path: Path,
+        overrides: Dict[str, Dict[str, Any]] | None = None,
+    ) -> Path:
+        lanes_map: Dict[str, Dict[str, Any]] = {}
+        for p in sorted(vdir.glob("verdict-*.json")):
+            lane_name = p.name[len("verdict-") : -len(".json")]
+            entry: Dict[str, Any] = {
+                **expected_producer,
+                "filename": p.name,
+                "sha256": hashlib.sha256(p.read_bytes()).hexdigest(),
+            }
+            if overrides and lane_name in overrides:
+                entry.update(overrides[lane_name])
+            lanes_map[lane_name] = entry
+        _write_json(out_path, {"lanes": lanes_map})
+        return out_path
+
+    def _prov_args(manifest_path: Path) -> List[str]:
+        return [
+            "--producer-manifest",
+            str(manifest_path),
+            "--expected-producer-json",
+            json.dumps(expected_producer),
+        ]
 
     # Case A + G (F4 constant-receipt producer provenance swap)
     case_a = work_dir / "agg-a"
@@ -452,10 +464,12 @@ def check_aggregate_fault_matrix(repo: Path, work_dir: Path) -> None:
     for lane in ("plan-policy", "contracts-linux", "contracts-macos"):
         _write_json(vdir_a / f"verdict-{lane}.json", _make_verdict(lane))
 
-    auth_manifest_path = case_a / "producer-auth.json"
-    unauth_manifest_path = case_a / "producer-unauth.json"
-    _write_json(auth_manifest_path, authorized_manifest)
-    _write_json(unauth_manifest_path, unauthorized_manifest)
+    auth_manifest_path = _write_manifest(vdir_a, case_a / "producer-auth.json")
+    unauth_manifest_path = _write_manifest(
+        vdir_a,
+        case_a / "producer-unauth.json",
+        overrides={"contracts-linux": {"workflow_path": ".github/workflows/untrusted-fork.yml"}},
+    )
 
     def _receipt_digests(d: Path) -> Dict[str, str]:
         return {
@@ -469,32 +483,43 @@ def check_aggregate_fault_matrix(repo: Path, work_dir: Path) -> None:
         plan_a,
         vdir_a,
         case_a / "out-auth.json",
-        [
-            "--producer-manifest",
-            str(auth_manifest_path),
-            "--expected-producer-json",
-            json.dumps(expected_producer),
-        ],
+        _prov_args(auth_manifest_path),
     )
     if rc != 0 or data.get("class") != "PASS" or data.get("merge_eligible") is not True:
         fail(f"aggregate Case A (all green + authorized producer) failed: rc={rc} data={data}\n{out}")
+
+    # Missing provenance flags must fail closed (20 / POLICY_REFUSAL, merge_eligible=false)
+    for label, p_args in (
+        ("neither provenance flag", []),
+        ("only --producer-manifest", ["--producer-manifest", str(auth_manifest_path)]),
+        ("only --expected-producer-json", ["--expected-producer-json", json.dumps(expected_producer)]),
+    ):
+        rc_m, data_m, out_m = _run_aggregate(
+            pr_gate,
+            plan_a,
+            vdir_a,
+            case_a / f"out-missing-{label.replace(' ', '_')}.json",
+            p_args,
+        )
+        if rc_m != 20 or data_m.get("class") != "POLICY_REFUSAL" or data_m.get("merge_eligible") is not False:
+            fail(
+                f"aggregate missing provenance ({label}) expected 20/POLICY_REFUSAL/merge_eligible=false, "
+                f"got rc={rc_m} class={data_m.get('class')} merge_eligible={data_m.get('merge_eligible')}\n{out_m}"
+            )
+        if not any(c["id"] == "gate:producer-provenance-missing" for c in data_m.get("checks", [])):
+            fail(f"aggregate missing provenance ({label}) missing gate:producer-provenance-missing: {data_m}")
 
     rc_u, data_u, out_u = _run_aggregate(
         pr_gate,
         plan_a,
         vdir_a,
         case_a / "out-unauth.json",
-        [
-            "--producer-manifest",
-            str(unauth_manifest_path),
-            "--expected-producer-json",
-            json.dumps(expected_producer),
-        ],
+        _prov_args(unauth_manifest_path),
     )
     digests_after = _receipt_digests(vdir_a)
     if digests_before != digests_after:
         fail("F4 invariant violated: receipt bytes changed between provenance runs")
-    if rc_u == 0 or data_u.get("class") != "POLICY_REFUSAL":
+    if rc_u == 0 or data_u.get("class") != "POLICY_REFUSAL" or data_u.get("merge_eligible") is not False:
         fail(f"aggregate Case G (F4 unauthorized producer) did not refuse: rc={rc_u} data={data_u}\n{out_u}")
     if not any("producer-unauthorized-contracts-linux" in c["id"] for c in data_u.get("checks", [])):
         fail(f"aggregate Case G missing producer-unauthorized check id: {data_u}")
@@ -504,7 +529,10 @@ def check_aggregate_fault_matrix(repo: Path, work_dir: Path) -> None:
     _write_json(case_b / "plan.json", _make_plan())
     for lane in ("plan-policy", "contracts-linux"):
         _write_json(case_b / "verdicts" / f"verdict-{lane}.json", _make_verdict(lane))
-    rc, data, _ = _run_aggregate(pr_gate, case_b / "plan.json", case_b / "verdicts", case_b / "out.json")
+    m_b = _write_manifest(case_b / "verdicts", case_b / "producer.json")
+    rc, data, _ = _run_aggregate(
+        pr_gate, case_b / "plan.json", case_b / "verdicts", case_b / "out.json", _prov_args(m_b)
+    )
     if rc != 30 or data.get("class") != "CI_OUTAGE":
         fail(f"aggregate Case B (missing lane) expected 30/CI_OUTAGE, got {rc}/{data.get('class')}")
 
@@ -514,7 +542,10 @@ def check_aggregate_fault_matrix(repo: Path, work_dir: Path) -> None:
     _write_json(case_c / "verdicts/verdict-plan-policy.json", _make_verdict("plan-policy"))
     _write_json(case_c / "verdicts/verdict-contracts-linux.json", _make_verdict("contracts-linux", head_sha=STALE_SHA))
     _write_json(case_c / "verdicts/verdict-contracts-macos.json", _make_verdict("contracts-macos"))
-    rc, data, _ = _run_aggregate(pr_gate, case_c / "plan.json", case_c / "verdicts", case_c / "out.json")
+    m_c = _write_manifest(case_c / "verdicts", case_c / "producer.json")
+    rc, data, _ = _run_aggregate(
+        pr_gate, case_c / "plan.json", case_c / "verdicts", case_c / "out.json", _prov_args(m_c)
+    )
     if rc != 20 or data.get("class") != "POLICY_REFUSAL":
         fail(f"aggregate Case C (stale head) expected 20/POLICY_REFUSAL, got {rc}/{data.get('class')}")
 
@@ -524,7 +555,10 @@ def check_aggregate_fault_matrix(repo: Path, work_dir: Path) -> None:
     _write_json(case_d / "verdicts/verdict-plan-policy.json", _make_verdict("plan-policy"))
     _write_json(case_d / "verdicts/verdict-contracts-linux.json", _make_verdict("contracts-linux", tree_sha=DRIFT_TREE_SHA))
     _write_json(case_d / "verdicts/verdict-contracts-macos.json", _make_verdict("contracts-macos"))
-    rc, data, _ = _run_aggregate(pr_gate, case_d / "plan.json", case_d / "verdicts", case_d / "out.json")
+    m_d = _write_manifest(case_d / "verdicts", case_d / "producer.json")
+    rc, data, _ = _run_aggregate(
+        pr_gate, case_d / "plan.json", case_d / "verdicts", case_d / "out.json", _prov_args(m_d)
+    )
     if rc != 30 or data.get("class") != "CI_OUTAGE":
         fail(f"aggregate Case D (drifted tree) expected 30/CI_OUTAGE, got {rc}/{data.get('class')}")
 
@@ -534,7 +568,10 @@ def check_aggregate_fault_matrix(repo: Path, work_dir: Path) -> None:
     _write_json(case_e / "verdicts/verdict-plan-policy.json", _make_verdict("plan-policy"))
     _write_json(case_e / "verdicts/verdict-contracts-linux.json", _make_verdict("contracts-linux", merge_eligible=False))
     _write_json(case_e / "verdicts/verdict-contracts-macos.json", _make_verdict("contracts-macos"))
-    rc, data, _ = _run_aggregate(pr_gate, case_e / "plan.json", case_e / "verdicts", case_e / "out.json")
+    m_e = _write_manifest(case_e / "verdicts", case_e / "producer.json")
+    rc, data, _ = _run_aggregate(
+        pr_gate, case_e / "plan.json", case_e / "verdicts", case_e / "out.json", _prov_args(m_e)
+    )
     if rc != 20 or data.get("class") != "POLICY_REFUSAL":
         fail(f"aggregate Case E (merge_eligible=false) expected 20/POLICY_REFUSAL, got {rc}/{data.get('class')}")
 
@@ -543,7 +580,10 @@ def check_aggregate_fault_matrix(repo: Path, work_dir: Path) -> None:
     _write_json(case_f / "plan.json", _make_plan())
     _write_json(case_f / "verdicts/verdict-plan-policy.json", _make_verdict("plan-policy"))
     _write_json(case_f / "verdicts/verdict-contracts-linux.json", _make_verdict("contracts-linux", verdict_class="PRODUCT_DEFECT"))
-    rc, data, out = _run_aggregate(pr_gate, case_f / "plan.json", case_f / "verdicts", case_f / "out.json")
+    m_f = _write_manifest(case_f / "verdicts", case_f / "producer.json")
+    rc, data, out = _run_aggregate(
+        pr_gate, case_f / "plan.json", case_f / "verdicts", case_f / "out.json", _prov_args(m_f)
+    )
     if rc != 10 or data.get("class") != "PRODUCT_DEFECT":
         fail(f"aggregate Case F (mixed 10+30) expected 10/PRODUCT_DEFECT, got {rc}/{data.get('class')}")
     check_ids = [c["id"] for c in data.get("checks", [])]
