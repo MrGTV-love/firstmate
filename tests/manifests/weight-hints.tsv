@@ -226,7 +226,6 @@ portable-serial	tests/fm-omp-wake-restore-live-e2e.test.sh	1141
 portable-serial	tests/fm-omp-wake-turns.test.sh	320
 portable-serial	tests/fm-on.test.sh	31676
 portable-serial	tests/fm-open-loops-batch.test.sh	64000
-portable-serial	tests/fm-open-loops-calibrated.test.sh	25212
 portable-serial	tests/fm-open-loops-delivery.test.sh	99000
 portable-serial	tests/fm-open-loops-drain.test.sh	117000
 portable-serial	tests/fm-open-loops-inbox.test.sh	105000
@@ -306,7 +305,6 @@ portable-serial	tests/fm-retired-jev-write-remainder-shapes.test.sh	1111
 portable-serial	tests/fm-retired-jev-write-secrets-kind.test.sh	1366
 portable-serial	tests/fm-retired-persistent-cd-guard.test.sh	3784
 portable-serial	tests/fm-retired-spawn-brief-out-of-scope.test.sh	11460
-portable-serial	tests/fm-review-record-calibrated.test.sh	46338
 portable-serial	tests/fm-review-record.test.sh	7000
 portable-serial	tests/fm-rovo-harness.test.sh	22027
 portable-serial	tests/fm-rovo-signals-live-e2e.test.sh	1068
@@ -542,7 +540,6 @@ portable-family-parallel	tests/fm-omp-non-supervisor.test.sh	1594
 portable-family-parallel	tests/fm-omp-session-lock.test.sh	1147
 portable-family-parallel	tests/fm-on.test.sh	32673
 portable-family-parallel	tests/fm-open-loops-batch.test.sh	109787
-portable-family-parallel	tests/fm-open-loops-calibrated.test.sh	5732
 portable-family-parallel	tests/fm-open-loops-delivery.test.sh	214440
 portable-family-parallel	tests/fm-open-loops-drain.test.sh	457223
 portable-family-parallel	tests/fm-open-loops-episodes.test.sh	120095
@@ -593,7 +590,6 @@ portable-family-parallel	tests/fm-remote-secondmate-parent-binding.test.sh	12593
 portable-family-parallel	tests/fm-remote-secondmate-relaunch.test.sh	125155
 portable-family-parallel	tests/fm-remote-secondmate-trace-context.test.sh	1110475
 portable-family-parallel	tests/fm-remote-transport-lanes.test.sh	69979
-portable-family-parallel	tests/fm-review-record-calibrated.test.sh	19477
 portable-family-parallel	tests/fm-review-record-taskless.test.sh	3266
 portable-family-parallel	tests/fm-review-record-zhipu.test.sh	26836
 portable-family-parallel	tests/fm-review-record.test.sh	38370

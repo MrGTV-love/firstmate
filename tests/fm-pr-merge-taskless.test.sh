@@ -26,47 +26,18 @@ taskless_landing_case() {
   printf '%s\n' "$case_dir"
 }
 
-# A certified no-mistakes run bound to the taskless PR at the exact head tree,
-# read by an OpenAI reader. Args: case_dir head
-taskless_certified_run() {
-  local case_dir=$1 head=$2 tree
-  tree=$(git -C "$case_dir/wt" rev-parse "$head^{tree}")
-  rm -f "$case_dir/user-home/.no-mistakes/state.sqlite"
-  python3 - "$case_dir/user-home/.no-mistakes/state.sqlite" "$case_dir/wt" "$TASKLESS_URL" "$head" "$tree" <<'PY'
-import sqlite3, sys
-db_path, wt, url, head, tree = sys.argv[1:]
-with sqlite3.connect(db_path) as db:
-    db.executescript('''
-        CREATE TABLE repos (id TEXT PRIMARY KEY, working_path TEXT);
-        CREATE TABLE runs (
-            id TEXT PRIMARY KEY, repo_id TEXT, branch TEXT, pr_url TEXT, status TEXT, created_at INTEGER,
-            reviewed_head TEXT, review_approved_head_sha TEXT, reviewed_tree TEXT,
-            served_model TEXT, served_model_provider TEXT, loosens_deny_allow_list TEXT, widens_guard TEXT,
-            customer_data_billing_spend TEXT, protected_class TEXT, review_certified_at INTEGER);
-        CREATE TABLE agent_invocations (
-            run_id TEXT, step_name TEXT, agent TEXT, model TEXT, model_provider TEXT, status TEXT, role TEXT);
-        CREATE TABLE step_results (run_id TEXT, step_name TEXT, status TEXT, override_reason TEXT);
-    ''')
-    db.execute('INSERT INTO repos VALUES (?, ?)', ('repo', wt))
-    db.execute('INSERT INTO runs VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-               ('run-repair', 'repo', 'fm/repair', url, 'completed', 1700000100, head, head, tree,
-                'gpt-5.1-codex', 'openai', 'no', 'no', 'no', 'no', 1700000100))
-    db.execute('INSERT INTO agent_invocations VALUES (?, ?, ?, ?, ?, ?, ?)',
-               ('run-repair', 'review', 'codex', 'gpt-5.1-codex', 'openai', 'completed', 'reader'))
-    db.execute('INSERT INTO step_results VALUES (?, ?, ?, ?)', ('run-repair', 'review', 'completed', None))
-PY
-}
-
 # The proof a taskless landing needs. No task record names its builder, so the
 # ship author family is unknown and two known reader families must read the
-# head: the certified no-mistakes run above and one recorded external PASS from
-# an Anthropic reader. Args: case_dir head
+# head: recorded external PASSes from an Anthropic reader and an OpenAI reader.
+# Args: case_dir head
 taskless_proof() {
   local case_dir=$1 head=$2
-  taskless_certified_run "$case_dir" "$head"
   FM_TEST_HOME="$case_dir/wt" FM_TEST_STATE="$case_dir/wt/state" \
     record_review "$case_dir" "$TASKLESS_URL" "$head" --author-groups '{"ship":["unknown"]}' >/dev/null \
-    || fail "could not record the external PASS for the taskless PR"
+    || fail "could not record the first external PASS for the taskless PR"
+  FM_TEST_HOME="$case_dir/wt" FM_TEST_STATE="$case_dir/wt/state" \
+    record_review "$case_dir" "$TASKLESS_URL" "$head" --reader-model gpt-5.1-codex --author-groups '{"ship":["unknown"]}' >/dev/null \
+    || fail "could not record the second external PASS for the taskless PR"
 }
 
 run_taskless() {  # <case_dir>: merge the taskless PR from its landing home
