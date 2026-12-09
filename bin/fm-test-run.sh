@@ -2363,7 +2363,6 @@ families_for_changed_path() {
       fi
       ;;
     bin/fm-open-loops.sh|bin/fm_open_loops.py)
-      printf '%s\n' "__script__:fm-open-loops-nm-activity.test.sh"
       printf '%s\n' "__script__:fm-open-loops-steer-result.test.sh"
       printf '%s\n' "__script__:fm-open-loops-episodes.test.sh"
       printf '%s\n' "__script__:fm-open-loops.test.sh"

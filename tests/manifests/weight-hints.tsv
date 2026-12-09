@@ -540,7 +540,6 @@ portable-family-parallel	tests/fm-open-loops-delivery.test.sh	214440
 portable-family-parallel	tests/fm-open-loops-drain.test.sh	457223
 portable-family-parallel	tests/fm-open-loops-episodes.test.sh	120095
 portable-family-parallel	tests/fm-open-loops-inbox.test.sh	168576
-portable-family-parallel	tests/fm-open-loops-nm-activity.test.sh	30905
 portable-family-parallel	tests/fm-open-loops-silence.test.sh	57069
 portable-family-parallel	tests/fm-open-loops-steer-result.test.sh	56481
 portable-family-parallel	tests/fm-open-loops.test.sh	440057
