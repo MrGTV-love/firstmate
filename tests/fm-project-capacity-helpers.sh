@@ -49,11 +49,70 @@ make_case() {  # <name> [task-id...]
   mkdir -p "$case_dir"
   fakebin=$(fm_fakebin "$case_dir")
   : > "$case_dir/calls.log"
+  printf '%s\n' "$$" > "$case_dir/pane-pid"
   cat > "$fakebin/tmux" <<'SH'
 #!/usr/bin/env bash
-printf '%s\n' "$*" >> "$FM_FAKE_CALL_LOG"
+case_dir=${FM_FAKE_CALL_LOG%/*}
+
+tmux_target_arg() {
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      -t) printf '%s\n' "${2:-}"; return 0 ;;
+      -t*) printf '%s\n' "${1#-t}"; return 0 ;;
+    esac
+    shift
+  done
+}
+
+tmux_target_matches_list() {  # <file> <env-list> <target>
+  local file=$1 env_list=$2 target=$3 wname=${3#*:}
+  if [ -f "$file" ]; then
+    { [ -n "$target" ] && grep -Fqx -- "$target" "$file"; } \
+      || { [ -n "$wname" ] && grep -Fqx -- "$wname" "$file"; } && return 0
+  fi
+  if [ -n "$env_list" ]; then
+    case " $env_list " in
+      *" $target "*|*" $wname "*) return 0 ;;
+    esac
+  fi
+  return 1
+}
+
+tmux_pane_command_for_target() {  # <target>
+  local target=$1
+  if tmux_target_matches_list "$case_dir/unreadable-windows" "${FM_FAKE_UNREADABLE_WINDOWS:-}" "$target"; then
+    return 0
+  elif tmux_target_matches_list "$case_dir/dead-windows" "${FM_FAKE_DEAD_WINDOWS:-}" "$target"; then
+    printf 'zsh\n'
+  elif tmux_target_matches_list "$case_dir/ambiguous-windows" "${FM_FAKE_AMBIGUOUS_WINDOWS:-}" "$target"; then
+    printf 'python3\n'
+  else
+    printf 'codex\n'
+  fi
+}
+
+tmux_list_session_windows() {  # <session>
+  local ses=$1 meta win line wname
+  for meta in "$case_dir"/*/state/*.meta; do
+    [ -f "$meta" ] || continue
+    win=
+    while IFS= read -r line || [ -n "$line" ]; do
+      case "$line" in window=*) win=${line#window=} ;; esac
+    done < "$meta"
+    [ -n "$win" ] || continue
+    case "$win" in
+      "$ses":*)
+        wname=${win#*:}
+        tmux_target_matches_list "$case_dir/missing-windows" "${FM_FAKE_MISSING_WINDOWS:-}" "$win" && continue
+        printf '%s\n' "$wname"
+        ;;
+    esac
+  done
+}
+
 case "$*" in
   *"#{pane_current_path}"*)
+    printf '%s\n' "$*" >> "$FM_FAKE_CALL_LOG"
     # A spawn that is told to hold waits here, after its capacity check and
     # while it still holds the project lock, until the test releases it.
     if [ -n "${FM_FAKE_HOLD:-}" ]; then
@@ -74,7 +133,62 @@ case "$*" in
     exit 0
     ;;
 esac
-case "${1:-}" in display-message) printf 'firstmate\n' ;; esac
+
+case "${1:-}" in
+  list-windows)
+    # Read-only inventory probe: do not log to $FM_FAKE_CALL_LOG.
+    target=$(tmux_target_arg "$@")
+    case "$target" in
+      =*) tmux_list_session_windows "${target#=}" ;;
+    esac
+    exit 0
+    ;;
+  list-panes)
+    # Read-only inventory probe: do not log to $FM_FAKE_CALL_LOG.
+    target=$(tmux_target_arg "$@")
+    case "$*" in
+      *"#{window_name}|#{pane_id}|#{pane_pid}"*)
+        pane_pid=${FM_FAKE_PANE_PID:-}
+        [ -n "$pane_pid" ] || [ ! -f "$case_dir/pane-pid" ] || pane_pid=$(cat "$case_dir/pane-pid")
+        [ -n "$pane_pid" ] || pane_pid=$$
+        while IFS= read -r wname; do
+          [ -n "$wname" ] || continue
+          printf '%s|%%1|%s\n' "$wname" "$pane_pid"
+        done < <(tmux_list_session_windows "${target#=}")
+        ;;
+      *"#{pane_current_command}"*)
+        if tmux_target_matches_list "$case_dir/missing-windows" "${FM_FAKE_MISSING_WINDOWS:-}" "$target"; then
+          echo "can't find window: ${target#*:}" >&2
+          exit 1
+        fi
+        tmux_pane_command_for_target "$target"
+        ;;
+      *"#{pane_pid}"*)
+        if ! tmux_target_matches_list "$case_dir/missing-windows" "${FM_FAKE_MISSING_WINDOWS:-}" "$target"; then
+          pane_pid=${FM_FAKE_PANE_PID:-}
+          [ -n "$pane_pid" ] || [ ! -f "$case_dir/pane-pid" ] || pane_pid=$(cat "$case_dir/pane-pid")
+          printf '%s\n' "${pane_pid:-$$}"
+        fi
+        ;;
+    esac
+    exit 0
+    ;;
+  display-message)
+    # Read-only probe: do not log to $FM_FAKE_CALL_LOG.
+    target=$(tmux_target_arg "$@")
+    case "$*" in
+      *"#{pane_tty}"*) ;;
+      *"#{pane_current_command}"*)
+        tmux_pane_command_for_target "$target"
+        ;;
+      *"#{pane_id}"*) printf '%%1\n' ;;
+      *) printf 'firstmate\n' ;;
+    esac
+    exit 0
+    ;;
+esac
+
+printf '%s\n' "$*" >> "$FM_FAKE_CALL_LOG"
 exit 0
 SH
   cat > "$fakebin/treehouse" <<'SH'

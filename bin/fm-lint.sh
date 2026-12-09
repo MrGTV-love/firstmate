@@ -57,6 +57,17 @@
 #     set skips ShellCheck but still checks backend purity and workflows. A
 #     changed widely sourced library still costs a cold source-aware analysis
 #     of every caller; the cache only reuses identical inputs.
+#   - With --changed-base <ref>, PR lint uses bounded static `# shellcheck source=`
+#     selection (changed canonical roots plus at most 8 smallest direct static
+#     directive callers, without dynamic unknown-import fallback).
+#     Harm-model reassessment (Stage-2 U2): rolling main retains complete
+#     partitioned ShellCheck across every canonical root as the full cross-file
+#     oracle; --changed-base runs only on PRs, where dynamic unknown-import
+#     fallback previously pulled 19 unrelated ~1.6 GB roots on docs/skills diffs
+#     with zero signal on non-shell changes. Bounding PR selection to direct
+#     static callers caps PR lint latency <= 2:00 while catching changed-script
+#     and direct-caller ShellCheck defects, with rolling main covering dynamic
+#     or multi-hop callers.
 # Explicit paths bypass changed-file selection and are linted as given, without
 # the workflow YAML check.
 # Explicit core bin/ and bin/backends/ scripts still receive the
@@ -202,7 +213,7 @@
 #   fm-lint.sh <path>...               lint explicit roots with the same config
 #   fm-lint.sh --jobs <1|2> [path]...  override concurrent worker count
 #   fm-lint.sh --partition <1of3|2of3|3of3> lint one canonical CI partition (see fallback above)
-#   fm-lint.sh --changed-base <ref>    lint changed roots and callers against <ref> (even in CI)
+#   fm-lint.sh --changed-base <ref>    lint changed roots and bounded static callers against <ref> (even in CI)
 #   fm-lint.sh --shard <K>of<N>        lint one balanced shard of selected roots
 #   fm-lint.sh --telemetry <path> ...  write a quiet metrics snapshot
 #   fm-lint.sh --list-files            print the file set that would be linted
@@ -1450,7 +1461,12 @@ else
     changed_list=$(mktemp "${TMPDIR:-/tmp}/fm-lint-changes.XXXXXX") || exit 1
     selected_list=$(mktemp "${TMPDIR:-/tmp}/fm-lint-selection.XXXXXX") || { rm -f "$changed_list"; exit 1; }
     # The dependency scan is one CPU-bound process (measured 8.9 CPU seconds for one path), so it takes a pass too.
+    # Explicit --changed-base uses bounded static # shellcheck source= scoping (at most 8 smallest direct callers)
+    # without dynamic unknown-import fallback so docs-only and skills-only PRs select zero unrelated roots.
     select_command=(perl "$SELF_DIR/fm-lint-cache.pl" select "$ROOT")
+    if [ -n "$CHANGED_BASE" ]; then
+      select_command+=(--bounded-static)
+    fi
     if [ -x "$SELF_DIR/fm-cpu-pass.sh" ] && [ -r "$SELF_DIR/fm-cpu-pass.py" ]; then
       select_command=("$SELF_DIR/fm-cpu-pass.sh" run --label "fm-lint select" --log-fd 8 -- "${select_command[@]}")
     fi
