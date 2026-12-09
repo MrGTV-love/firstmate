@@ -435,7 +435,7 @@ def build(args):
     lines += [f"(deny file-write* {item})" for item in harness_protected]
     # A protected folder, a folder holding protected entries, and every folder
     # above them refuse rename and deletion; creating children stays allowed.
-    anchors = deny + git_shared + claude_children + [state, common, str(gates), home + "/tmp", claude_tmp, worktree]
+    anchors = deny + git_shared + claude_children + [state, common, home + "/tmp", claude_tmp, worktree]
     if wt_claude.is_dir() and not wt_claude.is_symlink():
         anchors.append(str(wt_claude))
     fixed = []

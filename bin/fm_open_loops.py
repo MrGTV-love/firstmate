@@ -901,12 +901,10 @@ class Collector:
             'if status_is_paused "$(status_declared_wait_line "$2" || :)"; then paused=1; else paused=0; fi; '
             'printf "%s\\n%s\\n" "$paused" "$last"',
             BIN / "fm-status-event-lib.sh", status_path)
-        paused_flag, _, declaration = status_out.partition("\n")
-        is_paused = paused_flag.strip() == "1"
+        _, _, declaration = status_out.partition("\n")
         declaration = declaration.strip()
         stamps = list(other_stamps)
-        if not (is_ship and run_step and is_paused):
-            stamps.append(status_stamp)
+        stamps.append(status_stamp)
         since = max((s for s in stamps if s is not None), default=None)
         if since is not None and self.now - since < self.ages["stalled_worker"]:
             return
