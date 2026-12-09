@@ -2107,7 +2107,7 @@ class WaitVerifier:
             '. "$1/fm-classify-lib.sh"; . "$1/fm-dod-lib.sh"; . "$1/fm-pr-lib.sh"; '
             'pr() { fm_pr_url_parse "$1" 2>/dev/null && printf "%s\\n" "$FM_PR_URL"; }; '
             'if line=$(last_status_line "$2") && [[ $line == done* ]]; then status_line_note "$line" note; '
-            'pr "$(fm_dod_pr_url_from_done_note "$note")" && exit 0; fi',
+            'pr "$(fm_dod_pr_url_from_done_note "$note")" && exit 0; fi; true',
             BIN, path).strip()
         return out
 

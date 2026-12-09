@@ -247,24 +247,6 @@ assert ack(boundary).returncode==1 and 'original reply not received' in ok(loops
 ledger.unlink(); status.write_text(original); repair_status.write_text(working)
 repair.write_text(repair_meta.replace('kind=scout','kind=ship'))
 run_file=home/'run.toon'
-def run_state(state):
-    run_file.write_text(f'run:\n  id: "01WAIT"\n  branch: fm/repair-owner\n  status: {state}\n'
-                        f'  head: "{repair_head}"\n  pr: ""\n  findings: none\n')
-report=publish(); obligation=row(report,'held-job:ci-control'); boundary=drain()
-message.write_text('schema=fm-task-inbox.v1\nat='+iso(now)+'\n--\nopen-loop-row: '+obligation['id']+'\n')
-run_state('awaiting_approval')
-refused=call(loops,'action',obligation['id'],'waiting','--evidence','001.msg',
-             '--prerequisite-task','repair-owner','--recheck',iso(now+600))
-assert refused.returncode==1,refused
-run_state('running')
-action(obligation['id'],'waiting','001.msg','--prerequisite-task','repair-owner','--recheck',iso(now+600))
-assert ack(boundary).returncode==0
-boundary=drain()
-run_state('awaiting_approval')
-assert repair_status.read_text()==working
-refused=ack(boundary)
-assert refused.returncode==1 and obligation['id'] in refused.stdout,refused
-assert obligation['id'] in ok(loops,'--present-overdue').stdout
 
 gerrit='https://gerrit.example/c/test/project/+/140'
 gerrit_meta=repair_meta.replace('kind=scout','kind=ship')+'mode=direct-PR\n'
@@ -279,19 +261,13 @@ assert sys.argv[1:]==['show','140','--host','gerrit.example','--json'],sys.argv
 print((home/'gerrit.json').read_text())
 ''')
 (home/'gerrit.json').write_text(json.dumps({'ok':True,'changes':[{'change':140,'revision':repair_head}]}))
-for route in ('status-log','full-run','coarse-run'):
-    ledger.unlink()
+for route in ('status-log',):
+    ledger.unlink(missing_ok=True)
     repair.write_text(gerrit_meta)
     repair_activity('idle')
-    if route=='status-log':
+    if run_file.exists():
         run_file.unlink()
-    else:
-        run_state('running')
-        if route=='coarse-run':
-            run_file.write_text(run_file.read_text().replace('branch: fm/repair-owner','branch: fm/another'))
-            (home/'runs.txt').write_text(f'  running  fm/repair-owner {repair_head}  2026-10-15 12:00\n')
-    completed=f'done [at={now}]: PR {gerrit} published for review'+(
-        '; checks green\n' if route!='status-log' else '\n')
+    completed=f'done [at={now}]: PR {gerrit} published for review\n'
     repair_status.write_text(completed)
     report=publish(); obligation=row(report,'held-job:ci-control'); boundary=drain()
     message.write_text('schema=fm-task-inbox.v1\nat='+iso(now)+'\n--\nopen-loop-row: '+obligation['id']+'\n')

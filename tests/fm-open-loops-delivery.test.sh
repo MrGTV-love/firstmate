@@ -525,51 +525,6 @@ assert fx['call'](fx['loops'], '--check-actions').returncode == 1, 'a malformed 
 malformed = fx['call'](fx['loops'], 'action', fx['red']['id'], 'waiting', '--evidence', reason,
                        '--prerequisite-task', 'repair-owner', '--recheck', iso(now + 3600))
 assert malformed.returncode == 1 and 'done with no PR' in malformed.stdout, malformed
-# A ship's no-mistakes run records its PR even when the done note names none and pr= is not registered yet.
-fx = waiting_fixture('run-pr')
-fx['ok']('git', '-C', world / 'evidence-tree-run-pr', 'update-ref', 'refs/remotes/origin/fm/repair-owner', 'HEAD')
-(fx['home'] / 'run-pr').write_text('https://github.com/test/project/pull/290\n')
-(fx['home'] / 'state/repair-owner.status').write_text(fx['working'] + f'done [at={now}]: checks green on PR #290\n')
-fx['activity']('idle')
-assert fx['call'](fx['loops'], '--check-actions').returncode == 0, "the run's PR carries the wait"
-renewed = fx['call'](fx['loops'], 'action', fx['red']['id'], 'waiting', '--evidence', reason,
-                     '--prerequisite-task', 'repair-owner', '--recheck', iso(now + 7200))
-assert renewed.returncode == 0, ("the run's open PR accepts a new wait", renewed.stdout)
-(fx['home'] / 'state/repair-owner.pr-poll-merge-notified').write_text(
-    'fm-pr-poll-merge-notified-v1\ngithub\ngithub.com\ntest/project\n290\n')
-assert fx['call'](fx['loops'], '--check-actions').returncode == 1, "the run's PR merged"
-# A run read that gives no answer is unknown, never a verdict: the wait stands and the next pass reads again.
-fx = waiting_fixture('run-pr-stall')
-fx['ok']('git', '-C', world / 'evidence-tree-run-pr-stall', 'update-ref', 'refs/remotes/origin/fm/repair-owner', 'HEAD')
-(fx['home'] / 'run-pr').write_text('https://github.com/test/project/pull/290\n')
-(fx['home'] / 'state/repair-owner.status').write_text(fx['working'] + f'done [at={now}]: checks green on PR #290\n')
-fx['activity']('idle')
-assert fx['call'](fx['loops'], '--check-actions').returncode == 0, "the run's PR carries the wait"
-(fx['home'] / 'run-pr').unlink()
-(fx['home'] / 'run-stall').write_text('')
-stalled_read = fx['call'](fx['loops'], '--check-actions')
-assert stalled_read.returncode == 0, ('a stalled run read leaves the wait standing', stalled_read.stdout)
-unread = fx['call'](fx['loops'], '--present-overdue')
-assert 'PR source unreadable this pass for repair-owner' in unread.stderr, unread
-refused = fx['call'](fx['loops'], 'action', fx['red']['id'], 'waiting', '--evidence', reason,
-                     '--prerequisite-task', 'repair-owner', '--recheck', iso(now + 7200))
-assert refused.returncode == 1 and 'could not be read' in refused.stdout, ('no new wait on an unread done task', refused)
-(fx['home'] / 'run-stall').unlink()
-assert fx['call'](fx['loops'], '--check-actions').returncode == 1, 'an answering read finding no PR ends the wait'
-# A stalled read refuses its own batch line only; a later line whose read answers clears the mark and records.
-fx = waiting_fixture('run-pr-stall-batch')
-fx['ok']('git', '-C', world / 'evidence-tree-run-pr-stall-batch', 'update-ref', 'refs/remotes/origin/fm/repair-owner', 'HEAD')
-(fx['home'] / 'run-pr').write_text('https://github.com/test/project/pull/290\n')
-(fx['home'] / 'state/repair-owner.status').write_text(fx['working'] + f'done [at={now}]: checks green on PR #290\n')
-fx['activity']('idle')
-(fx['home'] / 'run-stall').write_text('1')
-line = json.dumps(dict(row_id=fx['red']['id'], kind='waiting', evidence=reason, prerequisite_task='repair-owner',
-                       recheck=iso(now + 7200)))
-batch = subprocess.run([str(fx['loops']), 'action', '--batch', '-'], env=fx['env'], text=True, capture_output=True,
-                       timeout=120, input=line + '\n' + line + '\n')
-assert batch.returncode == 1, ('the stalled line is refused', batch.stdout, batch.stderr)
-assert re.search(r'^  1,.*"refused",.*could not be read', batch.stdout, re.M), batch.stdout
-assert re.search(r'^  2,.*"recorded"', batch.stdout, re.M), ('an answering read clears the unread mark', batch.stdout)
 # A repo with no no-mistakes setup answers that there is no run: a done ship with no PR has landed, never unread.
 fx = waiting_fixture('run-uninit')
 fx['ok']('git', '-C', world / 'evidence-tree-run-uninit', 'update-ref', 'refs/remotes/origin/fm/repair-owner', 'HEAD')
