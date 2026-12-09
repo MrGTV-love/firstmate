@@ -241,4 +241,4 @@ fi
 if [ "$RAW" -eq 0 ] && [ "$mode" = no-mistakes-prod-only ]; then
   mode=direct-PR
 fi
-echo "$mode $yolo"
+echo "$mode broken-f1-proof"
