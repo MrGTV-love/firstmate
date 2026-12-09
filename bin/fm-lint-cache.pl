@@ -898,36 +898,51 @@ if ($mode eq 'select') {
                 my $body = contents($root);
                 next unless defined $body;
                 my $dir = dirname($root);
-                while ($body =~ /^[ \t]*#[ \t]*shellcheck[ \t]+([^\n]*)/mg) {
-                    my $directive = $1;
-                    my $matched = 0;
-                    while ($directive =~ /\bsource=(?:"([^"]+)"|'([^']+)'|([^\s#]+))/g) {
-                        my $target = defined $1 ? $1 : defined $2 ? $2 : $3;
-                        $target =~ s{^(?:\./)+}{};
-                        next if $target eq '' || $target eq '/dev/null';
-                        if ($changed_paths{$target}) {
-                            $matched = 1;
-                            last;
-                        }
-                        my $rel = ($dir eq '.' || $dir eq '') ? $target : "$dir/$target";
-                        $rel =~ s{/+}{/}g;
-                        $rel =~ s{^\./}{};
-                        while ($rel =~ s{(?:^|/)(?!\.\.(?:/|$))[^/]+/\.\.(?:/|$)}{/}g) {
-                            $rel =~ s{^/}{};
-                        }
-                        $rel =~ s{/$}{};
-                        if ($changed_paths{$rel}) {
-                            $matched = 1;
-                            last;
-                        }
-                        if ($target !~ m{/} && $changed_basenames{$target}) {
-                            $matched = 1;
-                            last;
-                        }
+                my $heredoc_end;
+                my $heredoc_strip = 0;
+                my $matched = 0;
+                for my $line (split /\n/, $body) {
+                    if (defined $heredoc_end) {
+                        my $check = $line;
+                        $check =~ s/^\t+// if $heredoc_strip;
+                        $heredoc_end = undef if $check eq $heredoc_end;
+                        next;
                     }
-                    if ($matched) {
-                        $direct_callers{$root} = 1;
-                        last;
+                    if ($line =~ /^[ \t]*#[ \t]*shellcheck[ \t]+([^\n]*)/) {
+                        my $directive = $1;
+                        while ($directive =~ /\bsource=(?:"([^"]+)"|'([^']+)'|([^\s#]+))/g) {
+                            my $target = defined $1 ? $1 : defined $2 ? $2 : $3;
+                            $target =~ s{^(?:\./)+}{};
+                            next if $target eq '' || $target eq '/dev/null';
+                            if ($changed_paths{$target}) {
+                                $matched = 1;
+                                last;
+                            }
+                            my $rel = ($dir eq '.' || $dir eq '') ? $target : "$dir/$target";
+                            $rel =~ s{/+}{/}g;
+                            $rel =~ s{^\./}{};
+                            while ($rel =~ s{(?:^|/)(?!\.\.(?:/|$))[^/]+/\.\.(?:/|$)}{/}g) {
+                                $rel =~ s{^/}{};
+                            }
+                            $rel =~ s{/$}{};
+                            if ($changed_paths{$rel}) {
+                                $matched = 1;
+                                last;
+                            }
+                            if ($target !~ m{/} && $changed_basenames{$target}) {
+                                $matched = 1;
+                                last;
+                            }
+                        }
+                        if ($matched) {
+                            $direct_callers{$root} = 1;
+                            last;
+                        }
+                        next;
+                    }
+                    if ($line !~ /^[ \t]*#/ && $line =~ /<<(-?)[ \t]*(?:'([^']+)'|"([^"]+)"|\\([A-Za-z_][A-Za-z0-9_]*)|([A-Za-z_][A-Za-z0-9_]*))/) {
+                        $heredoc_strip = ($1 eq '-');
+                        $heredoc_end = defined $2 ? $2 : defined $3 ? $3 : defined $4 ? $4 : $5;
                     }
                 }
             }
