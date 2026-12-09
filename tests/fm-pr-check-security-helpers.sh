@@ -431,7 +431,7 @@ seed_merge_review() {
     --head "${FM_TEST_GH_HEAD:-0123456789abcdef0123456789abcdef01234567}" \
     --verdict PASS --reader-model claude-opus-5-5 --author-groups '{"all":["gpt-5.1-codex"]}' \
     --loosens-deny-allow-list yes --widens-guard yes --customer-data-billing-spend yes \
-    --report "$dir/review.md"
+    --dod-grades-verified --skill-receipt-sha256 1111111111111111111111111111111111111111111111111111111111111111 --report "$dir/review.md"
 }
 
 run_merge_entry() {

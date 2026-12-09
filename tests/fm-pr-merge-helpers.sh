@@ -809,12 +809,16 @@ record_review() {
     fi
   done
   printf 'VERDICT: %s head=%s\n' "$verdict" "$head" > "$case_dir/review.md"
+  local -a review_extra=()
+  if [ "$verdict" = PASS ]; then
+    review_extra=(--dod-grades-verified --skill-receipt-sha256 "1111111111111111111111111111111111111111111111111111111111111111")
+  fi
   PATH="$case_dir/fakebin:$PATH" HOME="${FM_TEST_USER_HOME:-$case_dir/user-home}" \
   FM_HOME="${FM_TEST_HOME:-$case_dir/home}" FM_STATE_OVERRIDE="${FM_TEST_STATE:-$case_dir/state}" \
     "$ROOT/bin/fm-review-record.py" review --pr "$url" --head "$head" \
       --verdict PASS --reader-model claude-opus-5-5 --author-groups '{"all":["gpt-5.1-codex"]}' \
       --loosens-deny-allow-list no --widens-guard no --customer-data-billing-spend no \
-      --report "$case_dir/review.md" "$@"
+      --report "$case_dir/review.md" ${review_extra[@]+"${review_extra[@]}"} "$@"
 }
 
 run_pr_merge() {
@@ -1133,6 +1137,7 @@ eol='\n'; [ "$mode" != crlf ] || eol='\r\n'
   esac
   [ "$mode" = fail-truncated ] || printf 'VERDICT: %s\n' "$word"
 } > "$D/review.md"
+printf '{"type":"fixture","model":"%s"}\n' "$MODEL" > "$D/session-record.jsonl"
 [ -z "$served" ] || echo "served-model: $served"
 [ -z "${extra:-}" ] || echo "served-model: $extra"
 echo "rc=${exit_rc:-0} report=$D/review.md"
