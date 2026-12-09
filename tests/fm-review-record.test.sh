@@ -1427,6 +1427,24 @@ test_pass_requires_dod_grades_and_skill_receipt_or_repair_lane() {
   out=$(run_verify "$case_trig" "$HEAD1" --review-only --json 2>&1) || rc=$?
   [ "$rc" -eq 1 ] || fail "later --repair-lane PASS must not mask earlier widens_guard=yes under --review-only: $out"
 
+  # Conversely, a later --repair-lane PASS with a yes trigger must not be ignored under --review-only.
+  local case_trig_rev
+  case_trig_rev=$(make_case pass-repair-later-trigger)
+  printf 'VERDICT: PASS head=%s\nQualified clean review.\n' "$HEAD1" > "$case_trig_rev/qualified.md"
+  FM_HOME="$case_trig_rev/home" "$RECORD" review --pr "$URL" --head "$HEAD1" --verdict PASS \
+    --reader-model claude-sonnet-5-5 --author-groups '{"ship":["gpt-5.1"]}' \
+    --loosens-deny-allow-list no --widens-guard no --customer-data-billing-spend no \
+    --dod-grades-verified --skill-receipt-sha256 "1111111111111111111111111111111111111111111111111111111111111111" \
+    --report "$case_trig_rev/qualified.md" >/dev/null || fail "clean qualified PASS should record"
+  printf 'VERDICT: PASS head=%s\nRepair lane row with trigger.\n' "$HEAD1" > "$case_trig_rev/repair.md"
+  FM_HOME="$case_trig_rev/home" "$RECORD" review --pr "$URL" --head "$HEAD1" --verdict PASS \
+    --reader-model claude-sonnet-5-5 --author-groups '{"ship":["gpt-5.1"]}' \
+    --loosens-deny-allow-list no --widens-guard yes --customer-data-billing-spend no \
+    --repair-lane --report "$case_trig_rev/repair.md" >/dev/null || fail "later --repair-lane PASS with trigger should record"
+  rc=0
+  out=$(run_verify "$case_trig_rev" "$HEAD1" --review-only --json 2>&1) || rc=$?
+  [ "$rc" -eq 1 ] || fail "later --repair-lane PASS with widens_guard=yes must refuse --review-only: $out"
+
   printf 'VERDICT: FAIL head=%s\nMissing criterion.\n' "$HEAD1" > "$case_dir/fail-report.md"
   FM_HOME="$case_dir/home" "$RECORD" review --pr "$URL" --head "$HEAD1" --verdict FAIL \
     --reader-model claude-sonnet-5-5 --author-groups '{"ship":["gpt-5.1"]}' \

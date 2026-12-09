@@ -1556,7 +1556,9 @@ def verify(records, rows, head, home, pr, task, base, review_only=False, plan=Fa
     if (ext_covered or nm_pass is None or not nm_only_covered) and unknown_reader:
         raise VerificationError(f"model family unknown for newest reader {ext_review['reader_model']}; every group is covered by known-family reads, but the newest review must name a known reader family; obtain a reread from a known-family reader, set its actual trigger answers and local report, then record it with: {env} {review_command('KNOWN_FAMILY_MODEL', sorted(groups), groups)}")
     if review_only:
-        trigger_rows = [ext_review] if ext_review is not None else []
+        latest_head_review = next((row for row in reversed(rows)
+                                   if row["kind"] == "review" and row["head"] == eval_head), None)
+        trigger_rows = [row for row in (ext_review, latest_head_review) if row is not None]
         if nm_pass is not None and not ext_covered:
             trigger_rows.append(nm_pass)
         yes = [trigger for trigger in TRIGGERS if any(row.get(trigger) == "yes" for row in trigger_rows)]
