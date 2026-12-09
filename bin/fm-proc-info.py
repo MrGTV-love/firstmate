@@ -9,9 +9,7 @@ memory prints a JSON memory census with PID, PPID, kernel name, start time
 (also as start_us), resident bytes and their rss_source, physical footprint
 bytes (each null when unreadable), fleet attribution, and the run identity
 that attributed it (null otherwise) only. Paired task/inbox markers identify
-run task:<id>; a kernel cwd inside a no-mistakes run worktree
-($NM_HOME or ~/.no-mistakes, then worktrees/<repo>/<run>) identifies run
-no-mistakes:<repo>/<run>; a kernel cwd within FM_MEMORY_FLEET_ROOT attributes
+run task:<id>; a kernel cwd within FM_MEMORY_FLEET_ROOT attributes
 without a run. Names alone never attribute. It prints no arguments,
 environment or cwd.
 
@@ -471,8 +469,8 @@ def mem_watch(root, reader=mem_tree):
 def memory_processes():
     """Kernel RSS census, including other users; never exports argv or environment.
 
-    Fleet attribution needs paired task/inbox markers or a kernel cwd inside a
-    no-mistakes run worktree or the declared home, never a name such as node or
+    Fleet attribution needs paired task/inbox markers or a kernel cwd inside
+    the declared home, never a name such as node or
     python. Descendants inherit ownership in the consumer even when they clear
     their own environment. Missing RSS is explicit.
     Each row also carries start_us, the exact kernel start time in microseconds,
@@ -500,7 +498,6 @@ def memory_processes():
         pass
     rows = []
     fleet_root = os.environ.get("FM_MEMORY_FLEET_ROOT", "")
-    run_root = os.path.join(os.environ.get("NM_HOME") or os.path.expanduser("~/.no-mistakes"), "worktrees")
     vnode = VnodePathInfo()
     for record in kinfos():
         pid = struct.unpack_from("i", record, P_PID)[0]
@@ -533,18 +530,14 @@ def memory_processes():
             run = "task:" + os.fsdecode(task) if fleet else None
         except (OSError, LookupError, struct.error, IndexError):
             pass
-        # A pipeline run's own processes, and supervisors and workers predating
-        # paired markers, are positively attributed by kernel cwd. Never print
-        # cwd or inspect another home's endpoint namespace.
+        # Supervisors and workers predating paired markers are positively
+        # attributed by kernel cwd within the declared home. Never print cwd or
+        # inspect another home's endpoint namespace.
         size = ctypes.sizeof(vnode)
-        if not fleet and libc.proc_pidinfo(pid, 9, ctypes.c_uint64(0), ctypes.byref(vnode), size) == size:
+        if not fleet and os.path.isabs(fleet_root) and libc.proc_pidinfo(pid, 9, ctypes.c_uint64(0), ctypes.byref(vnode), size) == size:
             cwd = os.fsdecode(vnode.cdir.path)
             if os.path.isabs(cwd):
-                parts = os.path.relpath(cwd, run_root).split(os.sep)
-                if os.path.commonpath((run_root, cwd)) == run_root and len(parts) >= 2:
-                    fleet, run = True, "no-mistakes:" + "/".join(parts[:2])
-                elif os.path.isabs(fleet_root):
-                    fleet = os.path.commonpath((fleet_root, cwd)) == fleet_root
+                fleet = os.path.commonpath((fleet_root, cwd)) == fleet_root
         rows.append({"pid": pid, "ppid": struct.unpack_from("i", record, E_PPID)[0],
                      "comm": os.fsdecode(record[P_COMM:P_COMM + 17].split(b"\0", 1)[0]),
                      "started": lstart(record), "start_us": before[0] * 1000000 + before[1],

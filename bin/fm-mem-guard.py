@@ -21,14 +21,13 @@ Recorded admission modes (sample, baseline, admit, probe; wrapper also owns run)
   - Available memory is free plus reclaimable pages: Pages free, File-backed
     pages (the page cache, speculative pages included) and Pages purgeable,
     never compressed or swapped memory.
-  - A run is a Firstmate task (paired markers) or a no-mistakes run (kernel
-    cwd in its run worktree), with its PPID descendants; fm-proc-info.py owns
-    that identity. probe records, in --calibration, each run's largest
-    resident-tree sum with its sample count, first/last time, largest gap
-    between samples, and samples with unreadable RSS (lower bounds), plus the
-    most available memory seen at native pressure 2 or higher. Processes of
-    a run outside both identities, such as other users' unreadable RSS, are
-    omissions. A different host or RAM size starts a new record.
+  - A run is a Firstmate task (paired markers) with its PPID descendants;
+    fm-proc-info.py owns that identity. probe records, in --calibration, each
+    run's largest resident-tree sum with its sample count, first/last time,
+    largest gap between samples, and samples with unreadable RSS (lower bounds),
+    plus the most available memory seen at native pressure 2 or higher.
+    Processes of a run outside that identity, such as other users' unreadable
+    RSS, are omissions. A different host or RAM size starts a new record.
   - Every reading shows this host's one-run peak (the largest peak of any run
     seen in at least two readings) and headroom margin (the most available
     memory recorded under pressure) derived from that record, or the missing
