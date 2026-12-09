@@ -44,10 +44,18 @@
 #     are counted, and
 #   - has no recorded PR handoff: the pr= line bin/fm-pr-check.sh records when a
 #     worker's PR is ready, after which the worker waits on review or merge and
-#     no longer uses local resources.
-# A place therefore frees when a PR-based ship records its ready PR, or when any
-# task is cleaned up and its record removed. A local-only ship and a scout have
-# no recorded handoff and hold their place until cleanup. A worker that is
+#     no longer uses local resources, and
+#   - has a recorded runtime endpoint target (fm_backend_target_of_meta_to) whose
+#     endpoint does not report dead or missing via fm_backend_agent_state.
+# A place therefore frees when a PR-based ship records its ready PR, when its
+# recorded endpoint dies or goes missing, or when any task is cleaned up and its
+# record removed. A record without a runtime endpoint target, or whose endpoint
+# reports dead or missing, holds no place. Endpoints reporting alive,
+# ambiguous, unreadable, or unverified remain counted fail-closed so a
+# transient probe error or unverified backend never undercounts a running
+# worker. A local-only ship and a scout have
+# no recorded handoff and hold their place while their endpoint is not dead or
+# missing until cleanup. A worker that is
 # steered back into work after its PR handoff is not counted again.
 # The declaration is matched by the spawning clone's directory name, so clones
 # of one origin share the cap only when they use that same directory name. A
@@ -69,7 +77,8 @@
 #
 # Requires bin/fm-wake-lib.sh (root home, local homes, project lock path),
 # bin/fm-secondmate-registry-lib.sh (which the local-homes walk reads), and
-# bin/fm-backend.sh (fm_meta_get) to be sourced first. No side effects on source.
+# bin/fm-backend.sh (fm_meta_get, fm_backend_target_of_meta_to,
+# fm_backend_agent_state) to be sourced first. No side effects on source.
 
 # Exit status of a spawn deferred because the project is at capacity: the
 # sysexits "temporary failure" code, so a caller can tell a deferral that leaves
@@ -175,7 +184,7 @@ fm_project_capacity_lookup() {  # <config-dir> <project-name>
 # a state directory or task record in them cannot be read, since skipping it
 # could undercount the holders.
 fm_project_capacity_occupants() {  # <project-lock> <project-dir> <first-state> <own-id>
-  local want=$1 own=$2 first=$3 self=$4 state meta kind project lock id label i
+  local want=$1 own=$2 first=$3 self=$4 state meta kind project lock id label i target backend agent_state
   local -a cache_dirs cache_locks
   FM_PROJECT_CAPACITY_OCCUPANTS=0
   FM_PROJECT_CAPACITY_OCCUPANT_IDS=
@@ -218,6 +227,31 @@ fm_project_capacity_occupants() {  # <project-lock> <project-dir> <first-state> 
         cache_locks+=("$lock")
       fi
       [ -n "$lock" ] && [ "$lock" = "$want" ] || continue
+      target=
+      fm_backend_target_of_meta_to target "$meta" || target=
+      [ -n "$target" ] || continue
+      backend=$(fm_meta_get "$meta" backend)
+      [ -n "$backend" ] || backend=tmux
+      local meta_lock=
+      if declare -F fm_meta_lock_path >/dev/null 2>&1; then
+        meta_lock=$(fm_meta_lock_path "$meta" 2>/dev/null) || meta_lock=
+      fi
+      if [ -n "$meta_lock" ] && [ -d "$meta_lock" ]; then
+        # A dispatch or relaunch holds the per-task meta lock through launch
+        # delivery; keep the record counted fail-closed until it releases.
+        agent_state=pending-launch
+      else
+        agent_state=$(fm_backend_agent_state "$backend" "$target" 2>/dev/null || printf 'unverified')
+      fi
+      if [ "$agent_state" = dead ]; then
+        continue
+      elif [ "$agent_state" = missing ]; then
+        # Tmux inventory is socket-local; only skip missing for the caller's
+        # own home or non-tmux backends whose inventory is not socket-local.
+        if [ "$backend" != tmux ] || [ "$state" = "$first" ]; then
+          continue
+        fi
+      fi
       id=$(basename "$meta" .meta)
       label=$id
       [ "$state" = "$first" ] || label="$id in $(dirname "$state")"
