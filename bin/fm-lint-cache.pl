@@ -715,6 +715,7 @@ sub scan_heredoc_parent_subs {
         $position++;
     }
 }
+my %directive_edges;
 sub scan_program {
     my ($path, $body, $deps, $child_deps, $finite_backend, $parameters, $in_child) = @_;
     my ($position, @words, @heredocs, @cases, @pat_depth, @pat_start, $stdin);
@@ -725,9 +726,14 @@ sub scan_program {
         if ($body =~ /\G(#[^\n]*)/gc) {
             my $comment = $1;
             $position = pos($body);
-            if ($comment =~ /^#\s*shellcheck\s+.*?\bsource=(?:"([^"]+)"|'([^']+)'|([^\s]+))/) {
-                my $source = defined $1 ? $1 : defined $2 ? $2 : $3;
-                ($in_child ? $child_deps : $deps)->{$source} = 1 unless $source eq '/dev/null';
+            if ($comment =~ /^#\s*shellcheck\s+(.*)/) {
+                my $directive = $1;
+                while ($directive =~ /\bsource=(?:"([^"]+)"|'([^']+)'|([^\s#]+))/g) {
+                    my $source = defined $1 ? $1 : defined $2 ? $2 : $3;
+                    next if $source eq '' || $source eq '/dev/null';
+                    ($in_child ? $child_deps : $deps)->{$source} = 1;
+                    $directive_edges{$path}{$source} = 1 unless $in_child;
+                }
             }
             $unknown{$path} = 1 if !$in_child && $comment =~ /^#\s*shellcheck\s+.*\bsource-path=/;
             next;
@@ -896,7 +902,8 @@ if ($mode eq 'select') {
             for my $root (@inventory) {
                 next if $selected{$root};
                 my $dir = dirname($root);
-                for my $target (dependencies($root)) {
+                dependencies($root);
+                for my $target (sort keys %{$directive_edges{$root} || {}}) {
                     $target =~ s{^(?:\./)+}{};
                     next if $target eq '' || $target eq '/dev/null';
                     if ($changed_paths{$target}) {
