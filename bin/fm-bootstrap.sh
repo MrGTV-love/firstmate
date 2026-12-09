@@ -1699,9 +1699,9 @@ detect_local_config() {
   review_runner_check
 }
 
-# When FM_REVIEW_RUNNER and config/review-runner are unset, bin/fm-review-runner.py
-# is used by default; an explicit off or unusable setting with registered ship PRs
-# is surfaced at session start by bin/fm-pr-auto-review.py runner-check.
+# Automatic review is a per-home opt-in through FM_REVIEW_RUNNER or config/review-runner;
+# only a named runner that cannot run while registered ship PRs exist is surfaced at
+# session start by bin/fm-pr-auto-review.py runner-check.
 review_runner_check() {
   local note
   command -v python3 >/dev/null 2>&1 || return 0

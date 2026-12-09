@@ -37,6 +37,7 @@ const manifest = JSON.parse(fs.readFileSync(trigPath, 'utf8'));
 assert.equal(manifest.schema, 'fm-mandatory-triggers.v1');
 assert.ok(Array.isArray(manifest.triggers) && manifest.triggers.length >= 8, 'expected >= 8 triggers');
 
+const externalTriggerSkills = new Set(['no-mistakes', 'quota-axi']);
 const seenIds = new Set();
 for (const t of manifest.triggers) {
   assert.ok(typeof t.id === 'string' && t.id.trim() && !seenIds.has(t.id), `duplicate or empty trigger id: ${t.id}`);
@@ -46,6 +47,10 @@ for (const t of manifest.triggers) {
   assert.ok(Array.isArray(t.skills) && t.skills.length > 0);
   for (const sk of t.skills) {
     assert.ok(typeof sk === 'string' && sk.trim());
+    if (!externalTriggerSkills.has(sk)) {
+      const skillFile = path.join(root, '.agents/skills', sk, 'SKILL.md');
+      assert.ok(fs.existsSync(skillFile), `triggers.json references missing internal skill: ${sk} (${skillFile})`);
+    }
   }
 }
 
@@ -516,9 +521,9 @@ JS
 pass "review regressions: cached triggers, upgraded replay window, and byte-ranked handoff shrink"
 
 REG_STATE="$TMP_ROOT/doorbell-state"
-mkdir -p "$REG_STATE" "$hook_ws/.agents/skills/away-quiet-supervision"
-printf '%s\n' '---' 'name: away-quiet-supervision' 'description: Zzz.' 'user-invocable: false' '---' 'Away.' \
-  >"$hook_ws/.agents/skills/away-quiet-supervision/SKILL.md"
+mkdir -p "$REG_STATE" "$hook_ws/.agents/skills/afk"
+printf '%s\n' '---' 'name: afk' 'description: Zzz.' 'user-invocable: true' '---' 'Away.' \
+  >"$hook_ws/.agents/skills/afk/SKILL.md"
 doorbell_select() {  # <session> <prompt>
   jq -cn --arg s "$1" --arg p "$2" --arg cwd "$hook_ws" '{session_id: $s, prompt_id: "d1", cwd: $cwd, prompt: $p}' |
     FM_HOME="$TMP_ROOT/s2d-home" FM_CONFIG_OVERRIDE="$TMP_ROOT/s2d-home/config" FM_STATE_OVERRIDE="$REG_STATE" \
@@ -531,7 +536,7 @@ doorbell_select() {  # <session> <prompt>
 away_bell=$(printf '%s\n' 'Escalation without any command word' |
   FM_STATE_OVERRIDE="$REG_STATE" bash "$ROOT/bin/fm-operational-input.sh" record away-supervisor)
 away_reg=$(doorbell_select reg-away "$away_bell")
-if jq -e '.hookSpecificOutput.additionalContext | contains("<active-skill name=\"away-quiet-supervision\"")' <<<"$away_reg" >/dev/null; then
+if jq -e '.hookSpecificOutput.additionalContext | contains("<active-skill name=\"afk\"")' <<<"$away_reg" >/dev/null; then
   pass "away-supervisor record keeps its verified kind for the mandatory wake"
 else
   fail "away-supervisor doorbell missed its wake: $away_reg"
@@ -543,7 +548,7 @@ steer_line=": Firstmate instruction waiting: 'x.inbox/002.msg' in \"\$FM_TASK_IN
 for case_name in readable unopened; do
   [ "$case_name" = readable ] || brief_bell=${brief_bell/.msg/-gone.msg}
   relaunch_out=$(doorbell_select "reg-$case_name" "$brief_bell"$'\n'"$steer_line")
-  if jq -e '.hookSpecificOutput.additionalContext | contains("<active-skill name=\"away-quiet-supervision\"")' <<<"$relaunch_out" >/dev/null; then
+  if jq -e '.hookSpecificOutput.additionalContext | contains("<active-skill name=\"afk\"")' <<<"$relaunch_out" >/dev/null; then
     pass "relaunch steering after a $case_name launch-brief doorbell reaches selection"
   else
     fail "relaunch steering after a $case_name launch-brief doorbell was dropped: $relaunch_out"

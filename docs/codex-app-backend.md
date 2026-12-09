@@ -55,3 +55,12 @@ Secondmate support remains out of scope until create, send, read, status return,
 Until then, Codex App remains a blocked backend boundary with a verified host-tool capability record, not a selectable backend.
 
 [`verification/runtime-backends.md`](verification/runtime-backends.md#codex-app-host-tools) owns the active Desktop host-tool smoke without exposing task-specific thread ids or local paths.
+
+## Companion Desktop thread checklist
+
+When running inside Codex Desktop with host tools exposed (`create_thread`, `list_threads`, `read_thread`, `send_message_to_thread`, `archive` or `set_thread_archived`):
+
+- Confirm the target repository is already saved as a Codex Desktop project; do not create projectless threads for repo work or simulate host tools with shell files.
+- Instruct the worker to work inside its Codex-created cwd rather than `cd`ing into the saved project checkout, and reconcile any direct user messages via `read_thread` without undoing them.
+- For a Firstmate-managed task, include an explicit absolute-path instruction to append status lines to `<firstmate-home>/state/<task-id>.status` and verify the file actually updates before treating the thread as supervised; otherwise treat it as an unsupervised companion thread only.
+- Archive companion threads through the Desktop host tool and leave real Firstmate task teardown to the normal Firstmate task flow.

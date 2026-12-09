@@ -34,6 +34,14 @@ When no verified live watcher exists, or the verified watcher has proven no prog
 The bound ledger must be at least as new as the beacon and have no exhausted-failure marker.
 At or beyond that limit, the watchdog reports `stale-watcher` even when `FM_WATCHDOG_STALE_SECS` is larger.
 
+## Memory probe
+
+Before its verdict, each check runs the root home's [host memory probe](configuration.md#host-memory-admission) when it is due.
+The watcher and the watchdog share the probe's one deadline, so readings, memory alarms and evidence-capture reports continue while no session or watcher runs, and the probe never runs more often than the watcher's check cadence.
+The probe's result never changes the verdict.
+A memory wake it queues is an unread wake, which needs a session, so the same check then reads `session-missing` and runs the resume command, and the [wedge alarm](wedge-alarm.md) fires if the session does not come back.
+A secondmate home's probe does nothing.
+
 ## Recovery
 
 The singleton records its PID and process start identity before publishing the lock.
@@ -65,7 +73,8 @@ The `bin/fm-watchdog-install.sh` header owns agent identity, scheduling, and pat
 The agent logs to `state/.watchdog.launchd.log`.
 The check itself logs to `state/.watchdog.log`, and an open episode is recorded in `state/.watchdog-episode`.
 The installer bakes the `PATH` of the shell that runs it into the agent, because launchd starts agents with a minimal one.
-The rendered plist carries only `FM_HOME` and `PATH`, so a home that sets `FM_POLL` above 240 or overrides `FM_GUARD_GRACE` must add the same value to the installed job's `EnvironmentVariables`.
+The rendered plist carries `FM_HOME`, `PATH` and, when set in the installing shell, `FM_CHECK_INTERVAL`, which paces the watchdog's memory probe; a home whose watcher uses a non-default `FM_CHECK_INTERVAL` must install from a shell with the same value or add it to the installed job.
+A home that sets `FM_POLL` above 240 or overrides `FM_GUARD_GRACE` must add the same value to the installed job's `EnvironmentVariables`.
 Otherwise the watchdog judges the beacon with the 300-second default grace.
 
 ## Limits
@@ -75,5 +84,5 @@ Otherwise the watchdog judges the beacon with the 300-second default grace.
 - It does not cover Pi or omp extension supervision, secondmate homes' own supervision, or the away-mode daemon's injection path.
 - The root cause of any particular death is out of scope here.
 
-`tests/fm-watchdog-check.test.sh` covers the fresh, idle, stale-watcher, dead-arm-owner, and missing-session verdicts, the home-scoped stop, the retry interval, the failed-recovery and no-op attempt wording, the alarm threshold, title, and rate limit, and the installer, all against temporary homes.
+`tests/fm-watchdog-check.test.sh` covers the fresh, idle, stale-watcher, dead-arm-owner, and missing-session verdicts, the home-scoped stop, the retry interval, the failed-recovery and no-op attempt wording, the alarm threshold, title, and rate limit, the due memory probe and its bound, and the installer, all against temporary homes.
 `tests/fm-work-progress.test.sh` proves that an old beacon cannot stop a productive watcher, while a genuinely inactive holder is stopped with its evidence logged and a superseded stop proof cannot signal a replacement.

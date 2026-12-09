@@ -54,6 +54,7 @@ jobs:
       run_macos: ${{ steps.plan.outputs.run_macos }}
       full_matrix: ${{ steps.plan.outputs.full_matrix }}
       verify_tools: ${{ steps.plan.outputs.verify_tools }}
+      lint_matrix: ${{ steps.plan.outputs.lint_matrix }}
       # Each lane job's plan is empty when no shard of it is planned.
       parallel_1: ${{ steps.plan.outputs.parallel_1 }}
       parallel_2: ${{ steps.plan.outputs.parallel_2 }}
@@ -77,6 +78,7 @@ jobs:
           is_core_infra=false
           verify_tools=false
           reason=changed-gate
+          lint_matrix='{"include":[{"shard":1,"of":1,"spec":"1of1"}]}'
           selection="$RUNNER_TEMP/fm-test-selection/selected.txt"
 
           if [ "$EVENT_NAME" != pull_request ]; then
@@ -181,6 +183,11 @@ jobs:
               ] | {include: .}')
             lanes=""
           else
+            lint_roots_list=$(bin/fm-lint.sh --changed-base HEAD^1 --list-files)
+            lint_roots=$(printf '%s\n' "$lint_roots_list" | awk 'NF { count++ } END { print count + 0 }')
+            if [ "$lint_roots" -gt 120 ]; then
+              lint_matrix='{"include":[{"shard":1,"of":3,"spec":"1of3"},{"shard":2,"of":3,"spec":"2of3"},{"shard":3,"of":3,"spec":"3of3"}]}'
+            fi
             lanes=$(bin/fm-test-run.sh --list-lanes --only-file "$selection")
           fi
           # The include matrix of one sharded lane's planned shards, or nothing.
@@ -201,6 +208,7 @@ jobs:
             printf 'run_macos=%s\n' "$run_macos"
             printf 'full_matrix=%s\n' "$full_matrix"
             printf 'verify_tools=%s\n' "$verify_tools"
+            printf 'lint_matrix=%s\n' "$lint_matrix"
             printf '%s\n' "$lanes" | sed -n 's/^portable-parallel-\([0-9][0-9]*\)$/parallel_\1=true/p'
             printf 'family_parallel=%s\n' "$family_parallel"
             printf 'serial=%s\n' "$serial"
@@ -234,10 +242,13 @@ jobs:
         run: bin/fm-tool.sh verify-assets
 
   lint-pr:
-    name: Lint (PR changed)
+    name: Lint (PR changed${{ matrix.of > 1 && format(' {0}', matrix.spec) || '' }})
     runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && 'fm-linux' || 'ubuntu-latest' }}
     needs: [pr-plan]
     if: needs.pr-plan.outputs.run_full != 'true'
+    strategy:
+      fail-fast: true
+      matrix: ${{ fromJSON(needs.pr-plan.outputs.lint_matrix) }}
     # Normal tier (see the timeout policy above).
     timeout-minutes: 60
     steps:
@@ -248,9 +259,10 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/fm-lint-cache
-          key: fm-lint-v1-${{ runner.os }}-pr-${{ hashFiles('bin/fm-tools.tsv', 'bin/fm-lint.sh', 'bin/fm-lint-cache.pl') }}-${{ github.sha }}
+          key: fm-lint-v1-${{ runner.os }}-pr-${{ matrix.spec }}-${{ hashFiles('bin/fm-tools.tsv', 'bin/fm-lint.sh', 'bin/fm-lint-cache.pl') }}-${{ github.sha }}
           restore-keys: |
-            fm-lint-v1-${{ runner.os }}-pr-${{ hashFiles('bin/fm-tools.tsv', 'bin/fm-lint.sh', 'bin/fm-lint-cache.pl') }}-
+            fm-lint-v1-${{ runner.os }}-pr-${{ matrix.spec }}-${{ hashFiles('bin/fm-tools.tsv', 'bin/fm-lint.sh', 'bin/fm-lint-cache.pl') }}-
+            fm-lint-v1-${{ runner.os }}-pr-
       - name: Lint changed roots and transitive callers
         env:
           FM_LINT_REQUIRE_BOUNDS: '1'
@@ -262,13 +274,13 @@ jobs:
         run: |
           set -eu
           mkdir -p "$RUNNER_TEMP/fm-lint" "$RUNNER_TEMP/fm-lint-cache"
-          bin/fm-lint.sh --changed-base HEAD^1 \
+          bin/fm-lint.sh --changed-base HEAD^1 --shard "${{ matrix.spec }}" \
             --telemetry "$RUNNER_TEMP/fm-lint/pr-changed.tsv"
       - name: Upload lint telemetry
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: fm-lint-telemetry-pr
+          name: fm-lint-telemetry-pr-${{ matrix.shard }}
           path: |
             ${{ runner.temp }}/fm-lint/pr-changed.tsv
             ${{ runner.temp }}/fm-lint/pr-changed.roots.tsv

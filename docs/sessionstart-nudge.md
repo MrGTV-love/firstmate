@@ -197,10 +197,10 @@ So a truncated digest does neither of these:
   Such a session that runs `bin/fm-session-start.sh` directly is refused the session lock and gets the read-only digest.
 - They share `bin/fm-primary-scope-lib.sh` with `bin/fm-turnend-guard.sh`, so every hook uses one primary-detection owner.
 
-A fresh clone has no gitignored state directory yet.
-When the root otherwise qualifies as primary, the run wrapper creates the state directory before the unchanged scope check, so the first session takes the helm without a manual `mkdir state`.
-If that creation fails, the run wrapper prints one stderr line naming the state directory and the reason, then stands down as it would for any ineligible root.
-The nudge wrapper and every other hook still stand down while the state directory is missing.
+A fresh clone has no gitignored state directory yet and stays an inert code checkout by default.
+Running `bin/fm-init-home.sh` (for the repo root or a separate `FM_HOME` directory) writes `.fm-primary-home` and creates `state/` so the session-start hook activates.
+Adding `.fm-dev-checkout` to any checkout root marks it as code-only even when `state/` already exists, so every supervisor hook stands down cleanly while still allowing an explicit `FM_HOME` pointed at a separate operational home.
+Existing primary homes that already have `state/` and no `.fm-dev-checkout` remain eligible without migration.
 
 The Guard Predicates section of [`turnend-guard.md`](turnend-guard.md#guard-predicates) owns marker validation, plain-checkout detection, and required Firstmate-shaped paths.
 

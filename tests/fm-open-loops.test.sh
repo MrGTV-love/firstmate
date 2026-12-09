@@ -333,6 +333,7 @@ def record_review(head=review_head, verdict='PASS', reader='openai-codex/gpt-6.1
     args = [code / 'bin/fm-review-record.py', 'review', '--pr', pr, '--head', head,
             '--verdict', verdict, '--reader-model', reader,
             '--author-groups', json.dumps(authors or {'all': ['anthropic/claude-sonnet-5']}),
+            '--dod-grades-verified', '--skill-receipt-sha256', '1111111111111111111111111111111111111111111111111111111111111111',
             '--report', str(review_report)]
     for flag, value in flags.items():
         args += ['--' + flag, value]

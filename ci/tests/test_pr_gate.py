@@ -165,8 +165,43 @@ class TestPrGateAggregate(unittest.TestCase):
             "changed_units": [],
             "linux_shards": [],
             "macos_shards": [],
-            "required_lanes": required_lanes or ["plan-policy", "contracts-linux", "contracts-macos"],
+            "required_lanes": (
+                ["plan-policy", "contracts-linux", "contracts-macos"]
+                if required_lanes is None
+                else required_lanes
+            ),
         }
+
+    EXPECTED_PRODUCER = {
+        "workflow_path": ".github/workflows/pr-gate.yml",
+        "run_id": 4242,
+        "integration_id": 15368,
+    }
+
+    def _write_manifest(self, tmp: Path, name: str = "auth.json", overrides=None) -> Path:
+        vdir = tmp / "verdicts"
+        lanes_map = {}
+        for p in sorted(vdir.glob("verdict-*.json")):
+            lane = p.name[len("verdict-") : -len(".json")]
+            entry = {
+                **self.EXPECTED_PRODUCER,
+                "filename": p.name,
+                "sha256": hashlib.sha256(p.read_bytes()).hexdigest(),
+            }
+            if overrides and lane in overrides:
+                entry.update(overrides[lane])
+            lanes_map[lane] = entry
+        mpath = tmp / name
+        mpath.write_text(json.dumps({"lanes": lanes_map}), encoding="utf-8")
+        return mpath
+
+    def _prov_args(self, manifest_path: Path):
+        return [
+            "--producer-manifest",
+            str(manifest_path),
+            "--expected-producer-json",
+            json.dumps(self.EXPECTED_PRODUCER),
+        ]
 
     def _verdict(self, lane, cls="PASS", head=None, tree=None, merge_eligible=True):
         return {
@@ -235,55 +270,25 @@ class TestPrGateAggregate(unittest.TestCase):
                     json.dumps(self._verdict(lane)), encoding="utf-8"
                 )
 
-            expected_prod = {
-                "workflow_path": ".github/workflows/pr-gate.yml",
-                "run_id": 4242,
-                "integration_id": 15368,
-            }
-            auth_manifest = {
-                "lanes": {
-                    "plan-policy": expected_prod,
-                    "contracts-linux": expected_prod,
-                    "contracts-macos": expected_prod,
-                }
-            }
-            unauth_manifest = {
-                "lanes": {
-                    "plan-policy": expected_prod,
-                    "contracts-linux": {**expected_prod, "integration_id": 99999},
-                    "contracts-macos": expected_prod,
-                }
-            }
-            (tmp / "auth.json").write_text(json.dumps(auth_manifest), encoding="utf-8")
-            (tmp / "unauth.json").write_text(json.dumps(unauth_manifest), encoding="utf-8")
+            auth_path = self._write_manifest(tmp, "auth.json")
+            unauth_path = self._write_manifest(
+                tmp,
+                "unauth.json",
+                overrides={"contracts-linux": {"integration_id": 99999}},
+            )
 
             before_hashes = {
                 p.name: hashlib.sha256(p.read_bytes()).hexdigest()
                 for p in sorted(vdir.glob("verdict-*.json"))
             }
 
-            rc_ok, v_ok = self._run_agg(
-                tmp,
-                [
-                    "--producer-manifest",
-                    str(tmp / "auth.json"),
-                    "--expected-producer-json",
-                    json.dumps(expected_prod),
-                ],
-            )
+            rc_ok, v_ok = self._run_agg(tmp, self._prov_args(auth_path))
             self.assertEqual(rc_ok, 0)
             self.assertEqual(v_ok["class"], "PASS")
             self.assertTrue(v_ok["merge_eligible"])
 
-            rc_bad, v_bad = self._run_agg(
-                tmp,
-                [
-                    "--producer-manifest",
-                    str(tmp / "unauth.json"),
-                    "--expected-producer-json",
-                    json.dumps(expected_prod),
-                ],
-            )
+            # (d) identical receipt JSON bytes with unauthorized producer manifest -> refused (20)
+            rc_bad, v_bad = self._run_agg(tmp, self._prov_args(unauth_path))
             after_hashes = {
                 p.name: hashlib.sha256(p.read_bytes()).hexdigest()
                 for p in sorted(vdir.glob("verdict-*.json"))
@@ -292,6 +297,117 @@ class TestPrGateAggregate(unittest.TestCase):
             self.assertEqual(rc_bad, 20)
             self.assertEqual(v_bad["class"], "POLICY_REFUSAL")
             self.assertFalse(v_bad["merge_eligible"])
+
+            # Tampered SHA-256 binding in manifest -> refused (20)
+            bad_sha_path = self._write_manifest(
+                tmp,
+                "bad-sha.json",
+                overrides={"contracts-linux": {"sha256": "0" * 64}},
+            )
+            rc_sha, v_sha = self._run_agg(tmp, self._prov_args(bad_sha_path))
+            self.assertEqual(rc_sha, 20)
+            self.assertEqual(v_sha["class"], "POLICY_REFUSAL")
+            self.assertFalse(v_sha["merge_eligible"])
+
+            # Missing artifact binding (no sha256 or filename/artifact_path) -> refused (20)
+            no_bind_path = tmp / "no-bind.json"
+            no_bind_path.write_text(
+                json.dumps(
+                    {
+                        "lanes": {
+                            lane: dict(self.EXPECTED_PRODUCER)
+                            for lane in ("plan-policy", "contracts-linux", "contracts-macos")
+                        }
+                    }
+                ),
+                encoding="utf-8",
+            )
+            rc_nb, v_nb = self._run_agg(tmp, self._prov_args(no_bind_path))
+            self.assertEqual(rc_nb, 20)
+            self.assertEqual(v_nb["class"], "POLICY_REFUSAL")
+            self.assertFalse(v_nb["merge_eligible"])
+
+    def test_aggregate_requires_both_provenance_flags(self):
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            vdir = tmp / "verdicts"
+            vdir.mkdir()
+            (tmp / "plan.json").write_text(json.dumps(self._plan()), encoding="utf-8")
+            for lane in ("plan-policy", "contracts-linux", "contracts-macos"):
+                (vdir / f"verdict-{lane}.json").write_text(
+                    json.dumps(self._verdict(lane)), encoding="utf-8"
+                )
+            auth_path = self._write_manifest(tmp, "auth.json")
+
+            # (a) neither provenance flag supplied -> refused (20)
+            rc_none, v_none = self._run_agg(tmp)
+            self.assertEqual(rc_none, 20)
+            self.assertEqual(v_none["class"], "POLICY_REFUSAL")
+            self.assertFalse(v_none["merge_eligible"])
+            self.assertIn(
+                "gate:producer-provenance-missing",
+                [c["id"] for c in v_none["checks"]],
+            )
+
+            # (b) only --producer-manifest supplied -> refused (20)
+            rc_m, v_m = self._run_agg(tmp, ["--producer-manifest", str(auth_path)])
+            self.assertEqual(rc_m, 20)
+            self.assertEqual(v_m["class"], "POLICY_REFUSAL")
+            self.assertFalse(v_m["merge_eligible"])
+            self.assertIn(
+                "gate:producer-provenance-missing",
+                [c["id"] for c in v_m["checks"]],
+            )
+
+            # (c) only --expected-producer-json supplied -> refused (20)
+            rc_e, v_e = self._run_agg(
+                tmp, ["--expected-producer-json", json.dumps(self.EXPECTED_PRODUCER)]
+            )
+            self.assertEqual(rc_e, 20)
+            self.assertEqual(v_e["class"], "POLICY_REFUSAL")
+            self.assertFalse(v_e["merge_eligible"])
+            self.assertIn(
+                "gate:producer-provenance-missing",
+                [c["id"] for c in v_e["checks"]],
+            )
+
+    def test_aggregate_rejects_empty_required_lanes_and_enforces_mandatory_lanes(self):
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            vdir = tmp / "verdicts"
+            vdir.mkdir()
+            # Schema-valid plan.json with required_lanes: [] and empty verdicts dir
+            (tmp / "plan.json").write_text(
+                json.dumps(self._plan(required_lanes=[])), encoding="utf-8"
+            )
+            empty_manifest = self._write_manifest(tmp, "empty-auth.json")
+            rc, v = self._run_agg(tmp, self._prov_args(empty_manifest))
+            self.assertEqual(rc, 20)
+            self.assertEqual(v["class"], "POLICY_REFUSAL")
+            self.assertFalse(v["merge_eligible"])
+            ids = [c["id"] for c in v["checks"]]
+            for mlane in ("plan-policy", "contracts-linux", "contracts-macos"):
+                self.assertIn(f"gate:plan-missing-mandatory-{mlane}", ids)
+                self.assertIn(f"gate:missing-{mlane}", ids)
+
+            # Even with all 3 mandatory verdicts green + authorized, omitting one in plan fails closed
+            for lane in ("plan-policy", "contracts-linux", "contracts-macos"):
+                (vdir / f"verdict-{lane}.json").write_text(
+                    json.dumps(self._verdict(lane)), encoding="utf-8"
+                )
+            (tmp / "plan.json").write_text(
+                json.dumps(self._plan(required_lanes=["plan-policy", "contracts-linux"])),
+                encoding="utf-8",
+            )
+            full_manifest = self._write_manifest(tmp, "full-auth.json")
+            rc2, v2 = self._run_agg(tmp, self._prov_args(full_manifest))
+            self.assertEqual(rc2, 20)
+            self.assertEqual(v2["class"], "POLICY_REFUSAL")
+            self.assertFalse(v2["merge_eligible"])
+            self.assertIn(
+                "gate:plan-missing-mandatory-contracts-macos",
+                [c["id"] for c in v2["checks"]],
+            )
 
     def test_aggregate_ineligible_and_mixed_defect_plus_outage(self):
         with tempfile.TemporaryDirectory() as td:
@@ -308,7 +424,8 @@ class TestPrGateAggregate(unittest.TestCase):
             (vdir / "verdict-contracts-macos.json").write_text(
                 json.dumps(self._verdict("contracts-macos")), encoding="utf-8"
             )
-            rc, v = self._run_agg(tmp)
+            m1 = self._write_manifest(tmp, "m1.json")
+            rc, v = self._run_agg(tmp, self._prov_args(m1))
             self.assertEqual(rc, 20)
             self.assertEqual(v["class"], "POLICY_REFUSAL")
 
@@ -317,7 +434,8 @@ class TestPrGateAggregate(unittest.TestCase):
                 json.dumps(self._verdict("contracts-linux", cls="PRODUCT_DEFECT")), encoding="utf-8"
             )
             (vdir / "verdict-contracts-macos.json").unlink()
-            rc_mix, v_mix = self._run_agg(tmp)
+            m2 = self._write_manifest(tmp, "m2.json")
+            rc_mix, v_mix = self._run_agg(tmp, self._prov_args(m2))
             self.assertEqual(rc_mix, 10)
             self.assertEqual(v_mix["class"], "PRODUCT_DEFECT")
             ids = [c["id"] for c in v_mix["checks"]]
@@ -334,9 +452,10 @@ class TestPrGateAggregate(unittest.TestCase):
                 (vdir / f"verdict-{lane}.json").write_text(
                     json.dumps(self._verdict(lane)), encoding="utf-8"
                 )
+            m1 = self._write_manifest(tmp, "m1.json")
             # Mandatory job skipped -> CI_OUTAGE (30)
             needs = json.dumps({"contracts-macos": {"result": "skipped"}})
-            rc, v = self._run_agg(tmp, ["--needs-json", needs])
+            rc, v = self._run_agg(tmp, [*self._prov_args(m1), "--needs-json", needs])
             self.assertEqual(rc, 30)
             self.assertTrue(any(c["id"] == "gate:job-contracts-macos" for c in v["checks"]))
 
@@ -344,8 +463,9 @@ class TestPrGateAggregate(unittest.TestCase):
             (vdir / "verdict-contracts-linux.json").write_text(
                 json.dumps(self._verdict("contracts-linux", cls="PRODUCT_DEFECT")), encoding="utf-8"
             )
+            m2 = self._write_manifest(tmp, "m2.json")
             needs_fail = json.dumps({"contracts-linux": {"result": "failure"}})
-            rc2, v2 = self._run_agg(tmp, ["--needs-json", needs_fail])
+            rc2, v2 = self._run_agg(tmp, [*self._prov_args(m2), "--needs-json", needs_fail])
             self.assertEqual(rc2, 10)
             self.assertFalse(any(c["id"] == "gate:job-contracts-linux" for c in v2["checks"]))
 

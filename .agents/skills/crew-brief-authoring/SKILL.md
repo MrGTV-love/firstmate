@@ -1,6 +1,6 @@
 ---
 name: crew-brief-authoring
-description: Load before creating or changing a ship, scout, or secondmate brief, and before spawning or promoting work from one.
+description: Load before creating or changing a ship, scout, or secondmate brief, before spawning or promoting work from one, and before steering a worker or secondmate, answering a keyed worker decision, retrying an unconfirmed steer, or relaying a changed task request.
 user-invocable: false
 metadata:
   internal: true
@@ -66,3 +66,12 @@ Pass the mode explicitly to the brief, and pass both values explicitly to the sp
 For a ship task whose project is this firstmate repository, pass the project directory to the brief as `--project` and record any captain-approved one-task contribution consent as `--upstream-consent <host>/<owner>/<repo>` on the brief, spawn, and promotion; `bin/fm-spawn.sh` refuses a publishing contract this home's role does not authorize.
 All remote-backed ship tasks default to `direct-PR` unless an explicit captain instruction sets another mode; dispatch independent slices in parallel worktrees rather than serializing them behind one PR's CI timer.
 Record the resulting mode, `yolo` merge posture, and the one-line reason for any deviation in the backlog item note.
+
+## Worker steering and mid-task changes
+
+Steer a worker with ordinary text through fail-closed `fm-send`: the message becomes a durable record in the task's steering inbox (multi-line text is legal, local and remote alike) and the worker's terminal receives only a doorbell line, with the watcher re-ringing an unacknowledged local message and escalating a stuck one (`bin/fm-task-inbox-lib.sh`; `bin/fm-send.sh` owns the typed-plane carve-outs).
+A remote secondmate steer rides the same durable-inbox model through the remote transport; after an unconfirmed delivery, only the exact `FM_PENDING_REPLY_EXISTING_CORR=<id>` resend command printed by `fm-send` is safe because it preserves the request body for remote enqueue deduplication (`bin/fm-send.sh` header).
+When a steer answers an open keyed decision or blocker, pass `fm-send`'s `--resolve-key` so the answer itself closes that decision record at answer time, identically for local and remote workers (`bin/fm-send.sh` header).
+A text steer to a task that has open keyed decisions must state its choice, `--resolve-key <key>` or `--answers-none`, or `fm-send` refuses and lists the open keys (`bin/fm-send.sh` header, "Decision closure").
+For the parent-owned correlation, recovery, and escalation contract on marked secondmate requests, see `bin/fm-pending-reply-lib.sh`.
+When the captain adds or changes an ask mid-task, append the captain's words without added speaker labels or direct address to that brief's `## Captain's intent` and relay those words to the worker; Firstmate build constraints stay in `## Firstmate spec` or the steer.

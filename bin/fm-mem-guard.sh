@@ -24,9 +24,18 @@
 # An alarm episode is keyed by process name; an outlier is not a leak diagnosis
 # or restart authority. Unavailable facts and unavailable alarm calibration
 # each wake once per episode; a reading with errors cannot end one.
+# probe also reports evidence that an outside collector, such as a root
+# LaunchDaemon, writes about memory: each line of the root home's
+# config/memory-evidence-dirs names one absolute directory, optionally followed
+# by a tab and a shell glob of its subfolder names (default *). A matching
+# subfolder that holds a file named COMPLETE queues one memory-health-evidence
+# check wake naming it, the first time a probe sees it, and remembers it permanently (the record
+# grows by one line per capture); a configured directory
+# that is missing or unreadable wakes once until it is readable again. The probe
+# only reads these directories and never judges what a capture shows.
 # The invoking home's state owns memory-readings.jsonl; the root local home's
-# state owns .memory-alarmed, .memory-calibration.json, and the one host
-# .memory-baseline.json, which only the baseline command writes.
+# state owns .memory-alarmed, .memory-evidence-seen, .memory-calibration.json,
+# and the one host .memory-baseline.json, which only the baseline command writes.
 # FM_MEMORY_FIXTURE_DIR supplies sysctl, vm_stat, processes.json and probe's top
 # native facts for isolated tests; every fixture reading is explicitly marked in the log.
 # Off macOS, run takes no memory reading and execs COMMAND after the disk
@@ -90,6 +99,11 @@ fi
 engine_mode=$mode
 [ "$mode" != run ] || engine_mode=admit
 rc=0
+if [ "$mode" = probe ]; then
+  marker="$STATE/.memory-alarmed"
+  fm_lock_acquire_wait "$marker.lock" || exit 75
+  trap 'fm_lock_release "$marker.lock"' EXIT
+fi
 reading=$(FM_MEMORY_FLEET_ROOT="$root" python3 "$SCRIPT_DIR/fm-mem-guard.py" "$engine_mode" \
   --state "$STATE" --baseline "$host_state/.memory-baseline.json" \
   --calibration "$host_state/.memory-calibration.json") || rc=$?
@@ -97,9 +111,6 @@ reading=$(FM_MEMORY_FLEET_ROOT="$root" python3 "$SCRIPT_DIR/fm-mem-guard.py" "$e
 # Use the existing queue owner, not a second notification transport. Queue before
 # recording suppression; a crash may duplicate a notification but never loses it.
 if [ "$mode" = probe ]; then
-  marker="$STATE/.memory-alarmed"
-  fm_lock_acquire_wait "$marker.lock" || exit 75
-  trap 'fm_lock_release "$marker.lock"' EXIT
   previous=$(cat "$marker" 2>/dev/null || true)
   active=
   errors=$(jq -r '.errors | join("; ")' <<<"$reading")
@@ -138,6 +149,42 @@ if [ "$mode" = probe ]; then
   fi
   printf '%s\n' "$active" | sed '/^$/d' | sort -u > "$marker.next.$$"
   mv -f "$marker.next.$$" "$marker"
+  evidence_config="${FM_CONFIG_OVERRIDE:-$FM_HOME/config}/memory-evidence-dirs"
+  if [ -f "$evidence_config" ]; then
+    evidence_seen="$STATE/.memory-evidence-seen"
+    previous=$(cat "$evidence_seen" 2>/dev/null || true)
+    [ -e "$evidence_seen" ] || : > "$evidence_seen"
+    active=
+    while IFS= read -r line || [ -n "$line" ]; do
+      case "$line" in ''|'#'*) continue ;; esac
+      dir=${line%%$'\t'*}
+      glob='*'
+      [ "$dir" = "$line" ] || glob=${line#*$'\t'}
+      if [ "${dir#/}" = "$dir" ] || [ ! -d "$dir" ] || [ ! -r "$dir" ] || [ ! -x "$dir" ]; then
+        key="unreadable:$dir"
+        printf '%s' "$active" | grep -Fx -- "$key" >/dev/null && continue
+        active+="$key"$'\n'
+        if ! printf '%s\n' "$previous" | grep -Fx -- "$key" >/dev/null; then
+          fm_wake_append check memory-health-evidence "check: memory-health: evidence directory $dir from $evidence_config is not an absolute readable directory; captures written there cannot be noticed until it is." || exit 75
+        fi
+        continue
+      fi
+      for entry in "$dir"/* "$dir"/.[!.]* "$dir"/..?*; do
+        name=${entry##*/}
+        case $name in .*) case $glob in .*) ;; *) continue ;; esac ;; esac
+        # shellcheck disable=SC2254 # the configured glob is a pattern by contract
+        case $name in $glob) ;; *) continue ;; esac
+        [ -d "$entry" ] && [ -f "$entry/COMPLETE" ] || continue
+        key="capture:$entry"
+        grep -Fx -- "$key" "$evidence_seen" >/dev/null && continue
+        fm_wake_append check memory-health-evidence "check: memory-health: an outside collector completed the evidence capture $entry; read it before diagnosing memory or disk pressure. It is evidence, not a diagnosis; restarting any system daemon requires the captain's decision." || exit 75
+        printf '%s\n' "$key" >> "$evidence_seen"
+      done
+    done < "$evidence_config"
+    active+=$(grep '^capture:' "$evidence_seen" || true)$'\n'
+    printf '%s\n' "$active" | sed '/^$/d' | sort -u > "$evidence_seen.next.$$"
+    mv -f "$evidence_seen.next.$$" "$evidence_seen"
+  fi
   fm_lock_release "$marker.lock"
   trap - EXIT
 fi

@@ -69,7 +69,7 @@ record_review() {  # <case_dir> <head> <verdict> <reader> <authors-json> [extra 
   FM_HOME="$case_dir/home" "$RECORD" review --pr "$URL" --head "$head" --verdict "$verdict" \
     --reader-model "$reader" --author-groups "$authors" \
     --loosens-deny-allow-list no --widens-guard no --customer-data-billing-spend no \
-    --report "$case_dir/report.md" "$@"
+    --dod-grades-verified --skill-receipt-sha256 1111111111111111111111111111111111111111111111111111111111111111 --report "$case_dir/report.md" "$@"
 }
 
 record_word() {  # <case_dir> <head> <words>

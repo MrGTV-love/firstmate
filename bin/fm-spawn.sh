@@ -4532,7 +4532,7 @@ if [ "$KIND" = ship ] || [ "$KIND" = scout ]; then
   if [ "$RELAUNCH" -eq 0 ]; then
     dispatch_scope=all
     [ "$KIND" != ship ] || dispatch_scope=ship
-    if DISPATCH_PROBLEMS=$(fm_brief_dispatch_problems "$BRIEF" "$dispatch_scope" "$DATA/$ID"); then
+    if DISPATCH_PROBLEMS=$(fm_brief_dispatch_problems "$BRIEF" "$dispatch_scope" "$DATA/$ID" "$PROJ"); then
       print_brief_dispatch_refusal "$BRIEF" "$DISPATCH_PROBLEMS"
       if grep -Eq "$task_placeholders" <<< "$DISPATCH_PROBLEMS"; then
         "$SCRIPT_DIR/fm-guard-event.sh" spawn-brief-placeholders deny --task "$ID" --source-ok true 2>/dev/null || true
@@ -4564,7 +4564,7 @@ if [ "$KIND" = ship ] || [ "$KIND" = scout ]; then
       "$SCRIPT_DIR/fm-guard-event.sh" spawn-brief-contract deny --task "$ID" --source-ok false 2>/dev/null || true
       exit 1
     }
-    if CONTRACT_PROBLEMS=$(fm_contract_problems "$CONTRACT_SNAP"); ! fm_contract_within "$CONTRACT_REAL" "$DATA/$ID"; then
+    if CONTRACT_PROBLEMS=$(fm_contract_problems "$CONTRACT_SNAP" "$PROJ" "$CONTRACT_REAL"); ! fm_contract_within "$CONTRACT_REAL" "$DATA/$ID"; then
       rm -f -- "$CONTRACT_SNAP"
       echo "error: task $ID: its contract $CONTRACT_PATH changed during dispatch and is no longer under $DATA/$ID/; dispatch refused" >&2
       "$SCRIPT_DIR/fm-guard-event.sh" spawn-brief-contract deny --task "$ID" --source-ok true 2>/dev/null || true

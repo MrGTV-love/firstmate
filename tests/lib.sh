@@ -1730,8 +1730,11 @@ the violating run without satisfying remediation and authorization requirements.
 
 ## Assumptions
 
-- **A1** [inferred] `--unknown` is not a declared flag. Source: illustrative invalid input
-  derived from REQUEST's unknown-flag requirement. Invalidated if `--unknown` is declared on the executable's interface (requires a corrected negative case and rerun).
+- **A1** [inferred] `--unknown` is not a declared flag. Source: illustrative invalid input derived from REQUEST's unknown-flag requirement. Invalidated if: `--unknown` is declared on the executable's interface (requires a corrected negative case and rerun).
+
+## Blockers
+
+- **U1, C1, C2**: `fixtures/tickets.json` test fixture provisioned by test harness | Resolver: test suite | Clears when: disposable fixture directory is created
 
 ## Contract Review
 - Revision: example-r1

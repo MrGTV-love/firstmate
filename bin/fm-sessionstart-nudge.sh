@@ -19,9 +19,7 @@ STATE="${FM_STATE_OVERRIDE:-$FM_HOME/state}"
 # shellcheck source=bin/fm-hook-host-lib.sh
 . "$SCRIPT_DIR/fm-hook-host-lib.sh"
 
-fm_is_gate_agent "$FM_ROOT" && exit 0
-fm_is_non_supervisor_session && exit 0
-fm_primary_scope_matches "$FM_ROOT" "$STATE" || exit 0
+fm_supervisor_hook_active "$FM_ROOT" "$FM_HOME" "$STATE" || exit 0
 
 lock_is_in_ancestry() {
   local lock_pid pid=$$ _

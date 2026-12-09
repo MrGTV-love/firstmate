@@ -3859,22 +3859,16 @@ typesafe_health_tick() {
   TYPESAFE_HEALTH_PID=$!
 }
 
-# Native census is single-flight and detached just like account health. Keep
-# the due marker across watcher restarts and reuse the ordinary check cadence.
+# Native census is single-flight and detached just like account health. The
+# due marker survives watcher restarts and is shared with the out-of-session
+# watchdog through fm_memory_health_claim, at the ordinary check cadence.
 memory_health_tick() {
-  local now next
-  fm_epoch_seconds_to now
-  next=0
-  if [ -r "$STATE/.memory-health-next" ]; then
-    IFS= read -r next < "$STATE/.memory-health-next" || next=0
-    case "$next" in ''|*[!0-9]*) next=0 ;; esac
-  fi
-  [ "$now" -ge "$next" ] || return 0
   if [ -n "$MEMORY_HEALTH_PID" ]; then
     kill -0 "$MEMORY_HEALTH_PID" 2>/dev/null && return 0
     wait "$MEMORY_HEALTH_PID" 2>/dev/null || true
+    MEMORY_HEALTH_PID=
   fi
-  printf '%s\n' "$((now + CHECK_INTERVAL))" > "$STATE/.memory-health-next"
+  fm_memory_health_claim "$STATE" "$CHECK_INTERVAL" || return 0
   FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" "$MEMORY_HEALTH_BIN" probe </dev/null >/dev/null 2>&1 &
   MEMORY_HEALTH_PID=$!
 }

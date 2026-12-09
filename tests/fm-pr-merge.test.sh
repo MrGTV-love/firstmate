@@ -235,6 +235,7 @@ PY
       printf 'VERDICT: PASS head=%s\nOpenAI read of the Claude pipeline commits.\n' "$head" > "$case_dir/alias-report.md"
       command=${command//OUTSIDE_FAMILY_MODEL/gpt-5.1-codex}
       command=${command//LOCAL_READER_REPORT/$case_dir/alias-report.md}
+      command=${command//SKILL_RECEIPT_SHA256/1111111111111111111111111111111111111111111111111111111111111111}
       eval "$command" > "$case_dir/alias-record.out" 2>&1 || fail "the printed recording command failed: $(cat "$case_dir/alias-record.out")"
       rc=0
       run_pr_merge "$case_dir" task-x1 "$url" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
@@ -282,6 +283,7 @@ PY
       printf 'VERDICT: PASS head=%s\nClaude read of the unknown pipeline commits.\n' "$head" > "$case_dir/outside-ship.md"
       command=${command//OUTSIDE_SHIP_FAMILY_MODEL/claude-opus-5-5}
       command=${command//LOCAL_READER_REPORT/$case_dir/outside-ship.md}
+      command=${command//SKILL_RECEIPT_SHA256/1111111111111111111111111111111111111111111111111111111111111111}
       eval "$command" > "$case_dir/outside-ship.out" 2>&1 || fail "the printed outside-ship command failed: $(cat "$case_dir/outside-ship.out")"
       rc=0
       run_pr_merge "$case_dir" task-x1 "$url" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
@@ -308,6 +310,7 @@ PY
       printf 'VERDICT: PASS head=%s\nClaude read of the FAIL-typed group.\n' "$head" > "$case_dir/typed-report.md"
       command=${command//OUTSIDE_FAMILY_MODEL/claude-opus-5-5}
       command=${command//LOCAL_READER_REPORT/$case_dir/typed-report.md}
+      command=${command//SKILL_RECEIPT_SHA256/1111111111111111111111111111111111111111111111111111111111111111}
       eval "$command" > "$case_dir/typed-record.out" 2>&1 || fail "the printed FAIL recording command failed: $(cat "$case_dir/typed-record.out")"
       rc=0
       run_pr_merge "$case_dir" task-x1 "$url" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
@@ -322,6 +325,7 @@ PY
       printf 'VERDICT: PASS head=%s\nKnown-family reread.\n' "$head" > "$case_dir/reread.md"
       command=${command//KNOWN_FAMILY_MODEL/claude-opus-5-5}
       command=${command//LOCAL_READER_REPORT/$case_dir/reread.md}
+      command=${command//SKILL_RECEIPT_SHA256/1111111111111111111111111111111111111111111111111111111111111111}
       eval "$command" > "$case_dir/reread.out" 2>&1 || fail "the printed reread command failed: $(cat "$case_dir/reread.out")"
       rc=0
       run_pr_merge "$case_dir" task-x1 "$url" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
@@ -2485,7 +2489,7 @@ test_auto_review_makes_no_request_when_the_pr_is_not_ready() {
   pass "a draft, red, pending, unreported, conflicting, unregistered, local-only, closed or captain-worded PR, or one whose fetched diff is another head's, gets no read and no merge"
 }
 
-# The unset default (the tracked runner) and `off` are tests/fm-review-runner.test.sh's.
+# The unset opt-out, the opted-in tracked runner and `off` are tests/fm-review-runner.test.sh's.
 test_auto_review_unusable_runner_records_one_reason_per_head() {
   local case_dir
   case_dir=$(auto_case runner-missing)
@@ -3094,7 +3098,7 @@ auto_record_external() {  # <case_dir> <report> <PASS|FAIL> <reader-model> <auth
   FM_HOME="$case_dir/home" FM_STATE_OVERRIDE="$case_dir/state" "$ROOT/bin/fm-review-record.py" review \
     --pr "$AUTO_URL" --head "$(cat "$case_dir/github-head")" --verdict "$word" --reader-model "$reader" \
     --author-groups "$groups" --covered-groups "$covered" --loosens-deny-allow-list no --widens-guard no \
-    --customer-data-billing-spend no --report "$report" > "$case_dir/external.out" 2>&1 \
+    --customer-data-billing-spend no --dod-grades-verified --skill-receipt-sha256 1111111111111111111111111111111111111111111111111111111111111111 --report "$report" > "$case_dir/external.out" 2>&1 \
     || fail "recording an external review failed: $(cat "$case_dir/external.out")"
 }
 
@@ -3630,4 +3634,4 @@ test_malformed_url_refuses_before_merge
 test_rejects_unsafe_url_segments_before_recording
 test_repo_override_args_refuse_before_recording
 )
-pr_merge_run "$@"
+fm_test_run_cases "${pr_merge_test_cases[@]}" -- "$@"

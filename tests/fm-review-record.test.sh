@@ -47,11 +47,15 @@ make_case() {  # <name> [ship author model]
 record_review() {  # <case_dir> <head> <verdict> <reader> <authors-json> [extra flags...]
   local case_dir=$1 head=$2 verdict=$3 reader=$4 authors=$5
   shift 5
+  local -a extra=()
+  if [ "$verdict" = PASS ]; then
+    extra=(--dod-grades-verified --skill-receipt-sha256 "1111111111111111111111111111111111111111111111111111111111111111")
+  fi
   printf 'VERDICT: %s head=%s\nIndependent reader evidence.\n' "$verdict" "$head" > "$case_dir/report.md"
   FM_HOME="$case_dir/home" "$RECORD" review --pr "$URL" --head "$head" --verdict "$verdict" \
     --reader-model "$reader" --author-groups "$authors" \
     --loosens-deny-allow-list no --widens-guard no --customer-data-billing-spend no \
-    --report "$case_dir/report.md" "$@"
+    --report "$case_dir/report.md" ${extra[@]+"${extra[@]}"} "$@"
 }
 
 record_word() {  # <case_dir> <head> <words>
@@ -1367,7 +1371,159 @@ test_carry_over_refuses_after_a_rewrite_was_itself_read() {
   pass "once a same-tree rewrite is itself read, updates of either sibling refuse until a reviewed head builds on both"
 }
 
+test_pass_requires_dod_grades_and_skill_receipt_or_repair_lane() {
+  local case_dir out rc=0 ledger
+  case_dir=$(make_case pass-bypass-closure)
+  ledger="$case_dir/home/state/review-records.jsonl"
+  printf 'VERDICT: PASS head=%s\nManual bypass attempt.\n' "$HEAD1" > "$case_dir/report.md"
+
+  out=$(FM_HOME="$case_dir/home" "$RECORD" review --pr "$URL" --head "$HEAD1" --verdict PASS \
+    --reader-model claude-sonnet-5-5 --author-groups '{"ship":["gpt-5.1"]}' \
+    --loosens-deny-allow-list no --widens-guard no --customer-data-billing-spend no \
+    --report "$case_dir/report.md" 2>&1) || rc=$?
+  [ "$rc" -eq 2 ] || fail "PASS without --dod-grades-verified must exit 2, got $rc: $out"
+  assert_contains "$out" "--dod-grades-verified" "missing --dod-grades-verified error"
+  [ ! -e "$ledger" ] || fail "refused PASS must not create review-records.jsonl"
+
+  rc=0
+  out=$(FM_HOME="$case_dir/home" "$RECORD" review --pr "$URL" --head "$HEAD1" --verdict PASS \
+    --reader-model claude-sonnet-5-5 --author-groups '{"ship":["gpt-5.1"]}' \
+    --loosens-deny-allow-list no --widens-guard no --customer-data-billing-spend no \
+    --dod-grades-verified --report "$case_dir/report.md" 2>&1) || rc=$?
+  [ "$rc" -eq 2 ] || fail "PASS without --skill-receipt-sha256 must exit 2, got $rc: $out"
+  assert_contains "$out" "--skill-receipt-sha256" "missing --skill-receipt-sha256 error"
+  [ ! -e "$ledger" ] || fail "refused PASS without receipt must not create review-records.jsonl"
+
+  rc=0
+  out=$(FM_HOME="$case_dir/home" "$RECORD" review --pr "$URL" --head "$HEAD1" --verdict PASS \
+    --reader-model claude-sonnet-5-5 --author-groups '{"ship":["gpt-5.1"]}' \
+    --loosens-deny-allow-list no --widens-guard no --customer-data-billing-spend no \
+    --dod-grades-verified --skill-receipt-sha256 "not-a-sha" --report "$case_dir/report.md" 2>&1) || rc=$?
+  [ "$rc" -eq 2 ] || fail "PASS with malformed --skill-receipt-sha256 must exit 2, got $rc: $out"
+
+  FM_HOME="$case_dir/home" "$RECORD" review --pr "$URL" --head "$HEAD1" --verdict PASS \
+    --reader-model claude-sonnet-5-5 --author-groups '{"ship":["gpt-5.1"]}' \
+    --loosens-deny-allow-list no --widens-guard no --customer-data-billing-spend no \
+    --repair-lane --report "$case_dir/report.md" >/dev/null || fail "--repair-lane PASS should succeed"
+  rc=0
+  out=$(run_verify "$case_dir" "$HEAD1" --json 2>&1) || rc=$?
+  [ "$rc" -eq 1 ] || fail "--repair-lane PASS must not satisfy ordinary verify, got rc=$rc: $out"
+
+  # A later --repair-lane PASS must not replace an earlier qualified PASS or mask its triggers under --review-only.
+  local case_trig
+  case_trig=$(make_case pass-repair-no-mask)
+  printf 'VERDICT: PASS head=%s\nQualified review with trigger.\n' "$HEAD1" > "$case_trig/qualified.md"
+  FM_HOME="$case_trig/home" "$RECORD" review --pr "$URL" --head "$HEAD1" --verdict PASS \
+    --reader-model claude-sonnet-5-5 --author-groups '{"ship":["gpt-5.1"]}' \
+    --loosens-deny-allow-list no --widens-guard yes --customer-data-billing-spend no \
+    --dod-grades-verified --skill-receipt-sha256 "1111111111111111111111111111111111111111111111111111111111111111" \
+    --report "$case_trig/qualified.md" >/dev/null || fail "qualified PASS with trigger should record"
+  printf 'VERDICT: PASS head=%s\nRepair lane row.\n' "$HEAD1" > "$case_trig/repair.md"
+  FM_HOME="$case_trig/home" "$RECORD" review --pr "$URL" --head "$HEAD1" --verdict PASS \
+    --reader-model claude-sonnet-5-5 --author-groups '{"ship":["gpt-5.1"]}' \
+    --loosens-deny-allow-list no --widens-guard no --customer-data-billing-spend no \
+    --repair-lane --report "$case_trig/repair.md" >/dev/null || fail "later --repair-lane PASS should record"
+  rc=0
+  out=$(run_verify "$case_trig" "$HEAD1" --review-only --json 2>&1) || rc=$?
+  [ "$rc" -eq 1 ] || fail "later --repair-lane PASS must not mask earlier widens_guard=yes under --review-only: $out"
+
+  # Conversely, a later --repair-lane PASS with a yes trigger must not be ignored under --review-only.
+  local case_trig_rev
+  case_trig_rev=$(make_case pass-repair-later-trigger)
+  printf 'VERDICT: PASS head=%s\nQualified clean review.\n' "$HEAD1" > "$case_trig_rev/qualified.md"
+  FM_HOME="$case_trig_rev/home" "$RECORD" review --pr "$URL" --head "$HEAD1" --verdict PASS \
+    --reader-model claude-sonnet-5-5 --author-groups '{"ship":["gpt-5.1"]}' \
+    --loosens-deny-allow-list no --widens-guard no --customer-data-billing-spend no \
+    --dod-grades-verified --skill-receipt-sha256 "1111111111111111111111111111111111111111111111111111111111111111" \
+    --report "$case_trig_rev/qualified.md" >/dev/null || fail "clean qualified PASS should record"
+  printf 'VERDICT: PASS head=%s\nRepair lane row with trigger.\n' "$HEAD1" > "$case_trig_rev/repair.md"
+  FM_HOME="$case_trig_rev/home" "$RECORD" review --pr "$URL" --head "$HEAD1" --verdict PASS \
+    --reader-model claude-sonnet-5-5 --author-groups '{"ship":["gpt-5.1"]}' \
+    --loosens-deny-allow-list no --widens-guard yes --customer-data-billing-spend no \
+    --repair-lane --report "$case_trig_rev/repair.md" >/dev/null || fail "later --repair-lane PASS with trigger should record"
+  rc=0
+  out=$(run_verify "$case_trig_rev" "$HEAD1" --review-only --json 2>&1) || rc=$?
+  [ "$rc" -eq 1 ] || fail "later --repair-lane PASS with widens_guard=yes must refuse --review-only: $out"
+
+  # A later --repair-lane PASS from an unknown reader family must still trigger the newest-reader guard.
+  local case_unk
+  case_unk=$(make_case pass-repair-unknown-reader)
+  printf 'VERDICT: PASS head=%s\nQualified clean review.\n' "$HEAD1" > "$case_unk/qualified.md"
+  FM_HOME="$case_unk/home" "$RECORD" review --pr "$URL" --head "$HEAD1" --verdict PASS \
+    --reader-model claude-sonnet-5-5 --author-groups '{"ship":["gpt-5.1"]}' \
+    --loosens-deny-allow-list no --widens-guard no --customer-data-billing-spend no \
+    --dod-grades-verified --skill-receipt-sha256 "1111111111111111111111111111111111111111111111111111111111111111" \
+    --report "$case_unk/qualified.md" >/dev/null || fail "clean qualified PASS should record for unknown-reader check"
+  printf 'VERDICT: PASS head=%s\nRepair lane unknown reader.\n' "$HEAD1" > "$case_unk/repair.md"
+  FM_HOME="$case_unk/home" "$RECORD" review --pr "$URL" --head "$HEAD1" --verdict PASS \
+    --reader-model mystery-model-1 --author-groups '{"ship":["gpt-5.1"]}' \
+    --loosens-deny-allow-list no --widens-guard no --customer-data-billing-spend no \
+    --repair-lane --report "$case_unk/repair.md" >/dev/null || fail "repair-lane unknown-reader PASS should record"
+  rc=0
+  out=$(run_verify "$case_unk" "$HEAD1" --review-only --json 2>&1) || rc=$?
+  [ "$rc" -eq 1 ] || fail "later --repair-lane PASS from unknown reader family must refuse verify: $out"
+  assert_contains "$out" "model family unknown for newest reader mystery-model-1" "unknown-family repair reader error did not name reader"
+
+  # A --repair-lane PASS must not reset the premise-redesign failure streak.
+  local case_streak h_fail h_repair h_pass streak_out
+  case_streak=$(make_case pass-repair-streak)
+  h_fail="1111111111111111111111111111111111111111"
+  h_repair="2222222222222222222222222222222222222222"
+  h_pass="3333333333333333333333333333333333333333"
+  printf 'VERDICT: FAIL head=%s\nPrior failure.\n' "$h_fail" > "$case_streak/fail.md"
+  FM_HOME="$case_streak/home" "$RECORD" review --pr "$URL" --head "$h_fail" --verdict FAIL \
+    --reader-model claude-sonnet-5-5 --author-groups '{"ship":["gpt-5.1"]}' \
+    --loosens-deny-allow-list no --widens-guard no --customer-data-billing-spend no \
+    --report "$case_streak/fail.md" >/dev/null || fail "streak FAIL should record"
+  printf 'VERDICT: PASS head=%s\nRepair lane row.\n' "$h_repair" > "$case_streak/repair.md"
+  FM_HOME="$case_streak/home" "$RECORD" review --pr "$URL" --head "$h_repair" --verdict PASS \
+    --reader-model claude-sonnet-5-5 --author-groups '{"ship":["gpt-5.1"]}' \
+    --loosens-deny-allow-list no --widens-guard no --customer-data-billing-spend no \
+    --repair-lane --report "$case_streak/repair.md" >/dev/null || fail "streak repair-lane PASS should record"
+  streak_out=$(python3 - "$ROOT/bin" "$case_streak/home" "$URL" "$HEAD1" "$h_fail" <<'PY'
+import importlib.util, sys
+from pathlib import Path
+bin_dir, home, url, head1, h_fail = sys.argv[1:6]
+spec = importlib.util.spec_from_file_location("prc", Path(bin_dir) / "fm-premise-redesign-check.py")
+prc = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(prc)
+heads, latest = prc.unified_fail_streak(url, head1, home_path=home, state_dir=Path(home) / "state")
+assert heads == [h_fail] and latest is not None, (heads, latest)
+print("STREAK_PRESERVED")
+PY
+) || fail "premise-redesign streak was reset by repair-lane PASS: $streak_out"
+  assert_contains "$streak_out" "STREAK_PRESERVED" "premise-redesign streak preservation assertion failed"
+  printf 'VERDICT: PASS head=%s\nQualified PASS.\n' "$h_pass" > "$case_streak/pass.md"
+  FM_HOME="$case_streak/home" "$RECORD" review --pr "$URL" --head "$h_pass" --verdict PASS \
+    --reader-model claude-sonnet-5-5 --author-groups '{"ship":["gpt-5.1"]}' \
+    --loosens-deny-allow-list no --widens-guard no --customer-data-billing-spend no \
+    --dod-grades-verified --skill-receipt-sha256 "1111111111111111111111111111111111111111111111111111111111111111" \
+    --report "$case_streak/pass.md" >/dev/null || fail "streak qualified PASS should record"
+  streak_out=$(python3 - "$ROOT/bin" "$case_streak/home" "$URL" "$HEAD1" <<'PY'
+import importlib.util, sys
+from pathlib import Path
+bin_dir, home, url, head1 = sys.argv[1:5]
+spec = importlib.util.spec_from_file_location("prc", Path(bin_dir) / "fm-premise-redesign-check.py")
+prc = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(prc)
+heads, latest = prc.unified_fail_streak(url, head1, home_path=home, state_dir=Path(home) / "state")
+assert heads == [] and latest is None, (heads, latest)
+print("STREAK_RESET")
+PY
+) || fail "qualified PASS did not reset premise-redesign streak: $streak_out"
+  assert_contains "$streak_out" "STREAK_RESET" "premise-redesign streak reset assertion failed"
+
+  printf 'VERDICT: FAIL head=%s\nMissing criterion.\n' "$HEAD1" > "$case_dir/fail-report.md"
+  FM_HOME="$case_dir/home" "$RECORD" review --pr "$URL" --head "$HEAD1" --verdict FAIL \
+    --reader-model claude-sonnet-5-5 --author-groups '{"ship":["gpt-5.1"]}' \
+    --loosens-deny-allow-list no --widens-guard no --customer-data-billing-spend no \
+    --report "$case_dir/fail-report.md" >/dev/null || fail "FAIL should record without --dod-grades-verified"
+
+  pass "PASS review requires --dod-grades-verified and --skill-receipt-sha256 (or --repair-lane)"
+}
+
 fm_test_run_cases \
+  test_pass_requires_dod_grades_and_skill_receipt_or_repair_lane \
   test_carry_over_ignores_global_config_and_global_attributes \
   test_carry_over_scratch_lives_beside_the_review_records \
   test_carry_over_sweeps_dead_pid_scratch_and_keeps_live_scratch \

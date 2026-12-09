@@ -212,9 +212,14 @@ A local skill exists only in this home, so offloading an entry out of `data/capt
 
 1. **Sweep the session for uncaptured durable knowledge.**
    Look for operational learnings, captain preferences expressed in passing, project-intrinsic facts, standing decisions, and undone next steps.
-2. **Route each finding using AGENTS.md's knowledge-routing table.**
-   AGENTS.md section 6 is the source of truth for destinations.
-   Do not re-derive or duplicate that mapping here.
+2. **Route each finding to its most specific owner:**
+   - Home-domain captain preferences and working style belong in `data/captain.md` after inspect-then-update.
+   - Captain preferences shared across secondmate domains belong in the primary home's `data/captain-shared.md` under the `secondmate-provisioning` contract.
+   - Fleet-local operational facts belong in curated, home-local `data/learnings.md`.
+   - Captain-hold delay mistakes belong in the owning home's `data/error-log.jsonl`, written by `bin/fm-captain-hold.sh` (its header owns the record contract).
+   - Task-scoped notes belong with the backlog item, and investigation findings belong in the scout report.
+   - Knowledge useful to almost every contributor to one project belongs in that project's committed `AGENTS.md`, which only deliberate human edits extend (`AGENTS.md` section 6).
+   - Knowledge general to every Firstmate user belongs in this repo's shared tracked surface, which a user/operator home can only reach through an authorized contribution - otherwise it stays in `data/learnings.md` or a local draft for the captain.
 3. **Write within the existing boundaries.**
    - Captain preferences and fleet-local operational facts belong in the destination selected by AGENTS.md after the required whole-file curation pass.
      Create `data/learnings.md` only for a genuinely new local learning with no stronger owner.

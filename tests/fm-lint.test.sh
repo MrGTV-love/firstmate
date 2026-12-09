@@ -1091,6 +1091,108 @@ PY
   pass "canonical partitions balance measured analysis cost rather than equal direct bytes"
 }
 
+test_changed_base_shards_preserve_coverage_and_owner_once() {
+  local tmp repo fakebin all shard selected log wf_log wf_count out rc option
+  tmp=$(fm_test_tmproot fm-lint-shards)
+  repo="$tmp/repo"
+  fakebin="$tmp/bin"
+  mkdir -p "$repo/bin/backends" "$repo/tests" "$fakebin"
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$repo/bin/backends/noop.sh"
+  cp "$LINT" "$repo/bin/fm-lint.sh" && fm_lint_copy_resolver "$repo/bin"
+  cp "$ROOT/bin/fm-lint-cache.pl" "$repo/bin/"
+  wf_log="$tmp/workflow-calls.log"
+  cat > "$repo/bin/fm-lint-workflows.sh" <<SH
+#!/usr/bin/env bash
+printf '%s\n' "\${FM_SHARD_TAG:-run}" >> "$wf_log"
+exit 0
+SH
+  chmod +x "$repo/bin/fm-lint-workflows.sh" "$repo/bin/fm-lint.sh" "$repo/bin/backends/noop.sh"
+
+  git -C "$repo" init -q
+  git -C "$repo" config user.name test
+  git -C "$repo" config user.email test@example.com
+  git -C "$repo" add -A
+  git -C "$repo" commit -qm base
+
+  for name in a b c d e f; do
+    printf '#!/usr/bin/env bash\nprintf "%s\\n"\n' "$name" > "$repo/bin/$name.sh"
+  done
+  git -C "$repo" add -A
+  git -C "$repo" commit -qm change
+
+  all=$(cd "$repo" && CI=true bin/fm-lint.sh --changed-base HEAD^1 --list-files | LC_ALL=C sort)
+  [ "$(cd "$repo" && bin/fm-lint.sh --changed-base HEAD^1 --shard 1of1 --list-files | LC_ALL=C sort)" = "$all" ] \
+    || fail "--shard 1of1 diverged from unsharded --changed-base list"
+
+  : > "$tmp/union"
+  : > "$wf_log"
+  for shard in 1of3 2of3 3of3; do
+    selected=$(cd "$repo" && bin/fm-lint.sh --changed-base HEAD^1 --shard "$shard" --list-files) \
+      || fail "--shard $shard list failed"
+    [ -n "$selected" ] || fail "empty --changed-base shard $shard for 6 changed roots"
+    printf '%s\n' "$selected" >> "$tmp/union"
+    [ "$selected" = "$(cd "$repo" && bin/fm-lint.sh --changed-base HEAD^1 --shard "$shard" --list-files)" ] \
+      || fail "--shard $shard list is nondeterministic"
+    log="$tmp/$shard.roots"
+    fm_lint_stub_shellcheck "$fakebin" "$log"
+    out=$(cd "$repo" && PATH="$fakebin:$PATH" FM_SHARD_TAG="$shard" \
+      bin/fm-lint.sh --changed-base HEAD^1 --shard "$shard" 2>&1) \
+      || fail "--shard $shard execution failed: $out"
+    [ "$(LC_ALL=C sort "$log")" = "$(printf '%s\n' "$selected" | LC_ALL=C sort)" ] \
+      || fail "--shard $shard executed a different root set than it listed"
+  done
+  [ "$(LC_ALL=C sort "$tmp/union")" = "$all" ] \
+    || fail "--changed-base shards lose or duplicate roots"
+  [ "$(cat "$wf_log")" = "1of3" ] \
+    || fail "expected auxiliary checks on shard 1of3 only, saw: $(cat "$wf_log")"
+
+  # An empty shard when fewer roots than N change exits 0 without running auxiliary checks
+  # (and stays safe under stock /bin/bash 3.2 with set -u).
+  printf '#!/usr/bin/env bash\nprintf "one\\n"\n' > "$repo/bin/only-one.sh"
+  git -C "$repo" add bin/only-one.sh
+  git -C "$repo" commit -qm one-more
+  local empty_bash=bash
+  [ -x /bin/bash ] && empty_bash=/bin/bash
+  selected=$(cd "$repo" && "$empty_bash" bin/fm-lint.sh --changed-base HEAD^1 --shard 2of3 --list-files 2>&1) \
+    || fail "empty --shard 2of3 --list-files failed: $selected"
+  [ -z "$selected" ] || fail "empty --shard 2of3 --list-files printed unexpected roots: $selected"
+  : > "$wf_log"
+  fm_lint_stub_shellcheck "$fakebin" "$tmp/empty-shard.roots"
+  out=$(cd "$repo" && PATH="$fakebin:$PATH" FM_SHARD_TAG="2of3" \
+    "$empty_bash" bin/fm-lint.sh --changed-base HEAD^1 --shard 2of3 --telemetry "$tmp/empty2.tsv" 2>&1) \
+    || fail "empty --shard 2of3 failed: $out"
+  wf_count=$(wc -l < "$wf_log" | tr -d '[:space:]')
+  [ "$wf_count" -eq 0 ] || fail "empty --shard 2of3 should skip auxiliary checks"
+  [ ! -s "$tmp/empty-shard.roots" ] || fail "empty --shard 2of3 should not invoke ShellCheck"
+  assert_grep $'root_count\t0' "$tmp/empty2.tsv" "empty --shard 2of3 must record root_count=0 telemetry"
+  assert_present "$tmp/empty2.roots.tsv" "empty --shard 2of3 must create roots sidecar"
+
+  # A doc-only change on --shard 1of1 must still run auxiliary checks and write telemetry.
+  printf 'doc-only change\n' > "$repo/README.md"
+  git -C "$repo" add README.md
+  git -C "$repo" commit -qm doc-only
+  : > "$wf_log"
+  out=$(cd "$repo" && PATH="$fakebin:$PATH" FM_SHARD_TAG="1of1" \
+    bin/fm-lint.sh --changed-base HEAD^1 --shard 1of1 --telemetry "$tmp/empty1.tsv" 2>&1) \
+    || fail "empty --shard 1of1 failed: $out"
+  [ "$(cat "$wf_log")" = "1of1" ] || fail "empty --shard 1of1 must run auxiliary checks, saw: $(cat "$wf_log")"
+  assert_grep $'root_count\t0' "$tmp/empty1.tsv" "empty --shard 1of1 must record root_count=0 telemetry"
+  assert_present "$tmp/empty1.roots.tsv" "empty --shard 1of1 must create roots sidecar"
+
+  for option in '' 0of3 4of3 1of0 abc; do
+    rc=0
+    (cd "$repo" && bin/fm-lint.sh --changed-base HEAD^1 --shard "$option" --list-files) > "$tmp/refused" 2>&1 || rc=$?
+    [ "$rc" = 2 ] || fail "invalid --shard '$option' was not refused (rc=$rc)"
+  done
+  for conflict_args in "--partition 1of3" "--fast" "bin/a.sh"; do
+    rc=0
+    # shellcheck disable=SC2086 # Intentional word splitting of test conflict args.
+    (cd "$repo" && bin/fm-lint.sh --changed-base HEAD^1 --shard 1of3 $conflict_args --list-files) > "$tmp/refused" 2>&1 || rc=$?
+    [ "$rc" = 2 ] || fail "--shard with '$conflict_args' was not refused (rc=$rc)"
+  done
+  pass "--changed-base --shard KofN preserves completeness, disjointness, single-shard owner checks, and input validation"
+}
+
 test_child_shell_strings_stay_outside_shellcheck_read_set() {
   pinned_ready || { pass "SKIP (ShellCheck $REQUIRED not resolved): real ShellCheck child-shell read-set proof"; return; }
   local tmp repo out rc
@@ -1334,7 +1436,8 @@ test_shared_cache_reuses_only_identical_successful_inputs
 test_list_files_reports_the_shell_inventory
 test_canonical_partitions_preserve_full_lint
 test_canonical_partitions_balance_measured_cost
+test_changed_base_shards_preserve_coverage_and_owner_once
 test_child_shell_strings_stay_outside_shellcheck_read_set
 test_relative_root_and_production_child_shell_helpers_stay_cacheable
 )
-fm_lint_run "$@"
+fm_test_run_cases "${fm_lint_test_cases[@]}" -- "$@"
