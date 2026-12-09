@@ -82,7 +82,7 @@ PAYLOAD=$(cat 2>/dev/null || true)
 [ -n "$PAYLOAD" ] || allow_stop
 command -v jq >/dev/null 2>&1 || allow_stop
 
-fm_primary_scope_matches "$FM_ROOT" "$STATE" || allow_stop
+fm_supervisor_hook_active "$FM_ROOT" "$FM_HOME" "$STATE" || allow_stop
 
 TERM_REASON=$(printf '%s' "$PAYLOAD" | jq -r '.terminationReason // empty' 2>/dev/null || true)
 if [ -n "$TERM_REASON" ] && [ "$TERM_REASON" != "NO_TOOL_CALL" ]; then

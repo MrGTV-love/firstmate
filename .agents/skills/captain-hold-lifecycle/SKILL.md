@@ -1,8 +1,8 @@
 ---
 name: captain-hold-lifecycle
 description: >-
-  Agent-only policy for completing investigations and visual reviews without losing unresolved captain calls, and for closing what the captain owns with his actual words.
-  Load before treating an investigation, scout report, structured review, or Lavish review as complete, before ending a visual review that exposed a captain decision, when recording or routing the captain's answer, and on any RECORD DIVERGENCE line the wake drain prints.
+  Agent-only policy for completing investigations, scout outcomes, and visual reviews without losing unresolved captain calls, for filing, holding, updating, archiving, or handing off backlog items and task notes, and for closing what the captain owns with his actual words.
+  Load before treating an investigation, scout report, structured review, or Lavish review as complete, when a scout reports completion, presents a visual artifact, or is being promoted to implementation, before filing, holding, updating, archiving, or handing off backlog items or task notes, on escalated open-work receipts whose output names no captain hold, before ending a visual review that exposed a captain decision, when recording or routing the captain's answer, and on any RECORD DIVERGENCE line the wake drain prints.
 user-invocable: false
 metadata:
   internal: true
@@ -45,7 +45,7 @@ Never close a genuinely unanswered captain call: `bin/fm-captain-hold.sh answer`
 When verified evidence establishes that all answers were already recorded elsewhere or the premise is moot, use the evidence-only reconciliation path rather than inventing new captain words.
 A merge approval uses that existing release path because approval permits the merge to proceed; cleanup closes the work only after it lands and records what shipped.
 Closing a held row at merge approval instead records completion before landing, so the backlog claims completion before the work actually ships.
-When the answer changes what a task must build, follow `worker-steering`'s mid-task ask rule to preserve the captain's words in the brief and steer the worker.
+When the answer changes what a task must build, follow `crew-brief-authoring`'s mid-task ask rule to preserve the captain's words in the brief and steer the worker.
 An unresolved hold, including one filed before boundary fields existed, may be re-held without new boundary fields and retains any fields it already carries.
 When the captain says "later", that is an answer too: re-hold with `bin/fm-captain-hold.sh hold <id> --reason "<reason>" --until <date>` (adding `--owner captain` in a secondmate home) so the item leaves the live Captain's Call and resurfaces on its date, instead of leaving a live-looking card or fabricating a closure.
 "A keyed answer resolves its matching captain-held task" is one capability with one owner, `bin/fm-captain-hold.sh answers`, and every channel that carries a captain answer feeds it the same task id and answer; a channel never maps keys to tasks, records a decision, or resolves anything itself.
@@ -89,3 +89,23 @@ The absence of a routed work item is not a divergence and the guard never requir
 
 `bin/fm-captain-hold.sh --help` owns command syntax, close modes, legacy-identity compatibility, completion attestation, retry behavior, and close ordering.
 `docs/captain-hold-lifecycle.md` records the mechanism and regression evidence without restating this policy.
+
+## Scout outcome and promotion
+
+A completed scout must leave a self-contained report before its scratch worktree can be discarded; read and relay its findings, record the report as the Done artifact, and re-evaluate the queue.
+A report may recommend implementation but does not authorize it, and teardown enforces this skill's completion gate before discarding the scratch worktree.
+When a scout's deliverable is a visual artifact the captain will iterate on, keep it alive and follow the crew-hosted Lavish board contract in `docs/configuration.md` rather than arming or polling the board from firstmate.
+When implementation is separately authorized, promote the existing scout through `bin/fm-promote.sh` rather than creating a duplicate task.
+The promoted worker must inventory scratch state, return to a clean copy of the task's base (its recorded base branch, else the default branch), carry over only intended fix changes, create the ship branch, and follow the project's selected delivery path while leaving scratch commits and debug edits behind and turning a reproduced bug into the regression test.
+
+## Backlog ownership and maintenance
+
+The configured `tasks-axi` backend is the durable queue (tracked default `data/backlog.md`), and `.tasks.toml`, `docs/configuration.md`, and `tasks-axi --help` own its schema, compatibility, retention, and routine CRUD syntax.
+Always invoke compatible `tasks-axi` through `bin/fm-tasks-axi.sh` so the call reaches this home's backlog from any directory, and keep only the configured recent Done entries.
+It tracks work items only, never agents; persistent secondmates never appear as backlog items, and work routed to a secondmate is recorded in that secondmate home's own backlog (`secondmate-provisioning` and `bin/fm-backlog-handoff.sh` own cross-home handoff safety).
+When a main-side thread such as a pending captain decision or relay reminder needs durable tracking, file it as its own work item and hold it through `bin/fm-captain-hold.sh hold`.
+An escalated open-work receipt marked `standing: no` because no captain-held task was named has no proof it reached the captain: its unchanged row stays in the periodic waiting list as `escalated, no proof it reached the captain`, never as waiting on the captain; name the actual captain-held task with `--hold TASK_ID`.
+Keep free-form task notes free of temporary paths, moving versions, ephemeral identifiers, and copied state that will rot; inspect the current note before replacing its considered body, archive the superseded body when recoverability matters rather than appending by default, preserve durable identifiers and completion artifact links, and route reusable knowledge through `AGENTS.md` section 6.
+When the automatic transition gate applies, `bin/fm-spawn.sh` and `bin/fm-teardown.sh` own dispatch and completion transitions and refuse rather than report success without them (`docs/configuration.md` owns gate applicability and the manual-backend exception).
+Work that lands under another task's pull request or a merge train still closes its item when the PR body's one `<!-- firstmate-backlog-closes:begin -->` ... `<!-- firstmate-backlog-closes:end -->` block (beginning on the body's first non-empty line, marker text nowhere else) names `Closes-backlog-item: <item-id>` or `Train-member: <pull request URL>`, and `bin/fm-pr-merge.sh` confirms and records the merge (`bin/fm-pr-closes-lib.sh` owns the syntax and `bin/fm-pr-close-items.sh` owns unclosed reasons).
+Completing an item through `bin/fm-tasks-axi.sh`, teardown, or a captain-hold close also clears it from every other item's blocked-by list (`docs/configuration.md` owns the routes).

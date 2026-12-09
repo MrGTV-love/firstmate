@@ -1141,7 +1141,7 @@ SH
   chmod +x "$1/fake-runner.sh"
 }
 
-# With no runner configured the lane runs the tracked bin/fm-review-runner.py, which launches the
+# A home opted in to the tracked bin/fm-review-runner.py has the lane launch the
 # reader's harness from PATH; these stubs make sure no case can ever reach a real one.
 auto_block_harnesses() {  # <case_dir>
   local name

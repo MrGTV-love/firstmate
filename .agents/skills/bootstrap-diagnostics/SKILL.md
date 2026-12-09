@@ -1,8 +1,8 @@
 ---
 name: bootstrap-diagnostics
 description: >-
-  Agent-only handling playbook for session-start bootstrap diagnostics.
-  Use whenever the session-start digest's bootstrap or network-checks section prints an actionable diagnostic line - MISSING, MISSING_MANUAL, PATH_MISSING, PRESENTATION_UNAVAILABLE, BACKEND_INVALID, NEEDS_GH_AUTH, TANGLE, STARTUP_MEMORY_BUDGET, CREW_DISPATCH invalid, MODEL_FRESHNESS, REVIEW_RUNNER, FLEET_SYNC, NETWORK_CHECKS, HOME_SUMMARY, BACKLOG_RECONCILE, SECONDMATE_SYNC, SECONDMATE_LIVENESS, SECONDMATE_HANDOFF, NUDGE_SECONDMATES, or FMX - or reports that an interrupted backlog cleanup may have left an endpoint or local copy, or when a standalone bin/fm-bootstrap.sh or bin/fm-startup-network.sh run prints one of those lines, or on a `check: home-summary-refresh` wake.
+  Agent-only handling playbook for session-start recovery and bootstrap diagnostics.
+  Use whenever the session-start digest reports unfinished checks, actionable diagnostics, recovery inputs, or output requiring interpretation - including MISSING, MISSING_MANUAL, PATH_MISSING, PRESENTATION_UNAVAILABLE, BACKEND_INVALID, NEEDS_GH_AUTH, TANGLE, STARTUP_MEMORY_BUDGET, CREW_DISPATCH invalid, MODEL_FRESHNESS, REVIEW_RUNNER, FLEET_SYNC, NETWORK_CHECKS, HOME_SUMMARY, BACKLOG_RECONCILE, SECONDMATE_SYNC, SECONDMATE_LIVENESS, SECONDMATE_HANDOFF, NUDGE_SECONDMATES, or FMX - or reports that an interrupted backlog cleanup may have left an endpoint or local copy, or when a standalone bin/fm-bootstrap.sh or bin/fm-startup-network.sh run prints one of those lines, or on a `check: home-summary-refresh` wake.
   A silent bootstrap section, or any other BOOTSTRAP_INFO fact, means no skill load.
 user-invocable: false
 metadata:
@@ -13,7 +13,7 @@ metadata:
 
 Handle each printed line as below, before dispatching work that depends on it.
 The line formats themselves are owned by `bin/fm-bootstrap.sh`'s header; this playbook owns the response to actionable lines.
-The session-start rules in `session-start-recovery` still bind: detect, then consent, then install - never install anything the captain has not approved in this session - and no work is dispatched until the tools it needs are present and GitHub auth is good.
+Bootstrap detects first, asks for consent, and installs only after the captain approves in the current session; do not dispatch work until the essential launch tools it needs are present and GitHub auth is good.
 When any diagnostic needs captain attention, report the plain consequence and requested action using `captain-facing-wording`'s captain-facing translation contract; do not name the diagnostic label unless the captain needs to paste it into a command or issue.
 
 - `PATH_MISSING: <tool> ...` - the executable was found outside the current PATH; this is not an installation or compatibility verdict.
@@ -45,8 +45,8 @@ When any diagnostic needs captain attention, report the plain consequence and re
 - `MODEL_FRESHNESS: <model> on <harness> is older than <newer> in the <harness> catalog` - a model named in `config/crew-dispatch.json` has been passed by a newer model of its family in that harness's own catalog; [`docs/configuration.md`](../../../docs/configuration.md#model-freshness) owns the rule.
   The check is advisory and changed nothing: the captain's standing rules are always current models and no static pins, so bring the captain the stale model, the newer one, and a recommendation instead of dispatching on the stale id as if it were current.
   When the captain rules, change the role in `config/model-index.json` or the dispatch rule in one edit and rerun `bin/fm-model-freshness.sh scan`; a line marked `(other tier: ...)` means only a different tier of the family is newer, so judge fit rather than switching automatically.
-- `REVIEW_RUNNER: review runner unavailable: <why>; <n> registered ship PR(s) get no automatic review (<tasks>); ...` - an explicit `FM_REVIEW_RUNNER` or `config/review-runner` setting is `off`, unreadable, relative, or not executable while this home has registered ship PRs, so none of them gets an automatic exact-head read (and a broken setting never falls back to the tracked default runner).
-  Name an absolute executable runner in `FM_REVIEW_RUNNER` or `config/review-runner`, or remove the broken override to use the tracked default runner, as [Automatic review and merge](../../../docs/configuration.md#automatic-review-and-merge-configreview-runner) describes, or bring the captain the missing runner as a blocker; never treat the line as benign.
+- `REVIEW_RUNNER: review runner unavailable: <why>; <n> registered ship PR(s) get no automatic review (<tasks>); ...` - a runner this home named in `FM_REVIEW_RUNNER` or `config/review-runner` is unreadable, relative, or not executable while this home has registered ship PRs, so none of them gets an automatic exact-head read (automatic review is a per-home opt-in, so an unset or `off` setting prints nothing).
+  Name an absolute executable runner in `FM_REVIEW_RUNNER` or `config/review-runner` (such as this checkout's `bin/fm-review-runner.py`), or write `off` to opt out, as [Automatic review and merge](../../../docs/configuration.md#automatic-review-and-merge-configreview-runner) describes, or bring the captain the missing runner as a blocker; never treat the line as benign.
 - `FLEET_SYNC: <repo>: skipped: <reason>` - a benign one-off skip (offline, no origin, local-only); bootstrap continued, investigate only if it blocks work.
   A skip can also report the bounded fleet-refresh timeout (`FM_FLEET_SYNC_BOOTSTRAP_TIMEOUT`, or a fleet-size-aware default with a 20 second floor); a timeout never blocks startup.
   `skipped: registry entry does not resolve to a delivery posture` is the one skip that is not one-off: the clone is left alone on every bootstrap until `data/projects.md` is corrected, so run the printed `bin/fm-project-mode.sh <repo>` to read the refusal and fix the entry.
@@ -89,3 +89,21 @@ When any diagnostic needs captain attention, report the plain consequence and re
   Inspect the reason, keep the pending marker under `state/.secondmate-nudge-pending/` intact, and rerun session start after the endpoint or metadata issue is fixed so bootstrap can retry the exact same marked send on the same local or remote route.
 - `FMX: X mode on ...` / `FMX: X mode off ...` - bootstrap confirmed or removed the local Relay poll artifacts (`docs/configuration.md` "Relay (.env)"); the emitted line still carries Relay's former `X mode` wording.
   Only when a running watcher needs the cadence transition applied immediately, restart the home-scoped watcher through the emitted harness supervision protocol; bootstrap deliberately never restarts the watcher itself.
+
+## Session-start digest stages and recovery
+
+The digest makes no external-network call and never waits for one; [`bin/fm-startup-network.sh`](../../../bin/fm-startup-network.sh)'s header owns the bounded deferred stage's membership and reporting.
+Use the digest's `NETWORK CHECKS` section for that stage's result and the ordinary durable wake queue for inactive-outcome findings.
+
+1. **Lock** - acquires the per-home session lock before anything mutates shared state, then starts the deferred startup stage.
+2. **Bootstrap** - detect-only checks always run and stay silent on routine confirmation; mutating sweeps and stale Herdr projection cleanup run only when locked ([`bin/fm-bootstrap.sh`](../../../bin/fm-bootstrap.sh) header).
+   The secondmate liveness sweep relaunches only from recovery-grade `dead` or `missing` states and preserves ambiguous or unreachable remote targets (`bin/fm-secondmate-liveness-lib.sh`, `docs/remote-secondmates.md`).
+   A once-a-day `GUARD PASS:` line names any undecided guard retirement nomination from `bin/fm-guard-metrics.sh --undecided`; judge it and record `retirement_decision` in `docs/guards/registry.json` ([field contract](../../../docs/guard-spec.md#fields)).
+3. **Wake queue** - when locked, drains and presents raw wake records plus `OPEN DECISIONS`, one-shot `STATUS OUTCOME BACKSTOP`, unbounded `UNREAD STATUS`, and `RECORD DIVERGENCE` (`captain-hold-lifecycle` owns divergence reconciliation); presented records stay durable until the generation-bound acknowledgement runs.
+   When lock-refused, the queue stays untouched and tangle/watcher-liveness alarms print in read-only advisory mode.
+4. **Supervision operating instructions** - emits one protocol block for the detected primary harness followed by the read-once contract; the script never starts supervision itself.
+5. **Fleet-state digest** - prints compact backlog listing, every `state/<id>.meta`, bounded `state/<id>.status` tails (wake-event history, not current state; use `bin/fm-crew-state.sh <id>` when current state matters), away/quiet posture, and a fast endpoint-presence verdict ([tmux liveness](../../../docs/tmux-backend.md#agent-liveness-probe), [remote reads](../../../docs/remote-secondmates.md#remote-reads)).
+6. **Network checks** - prints the deferred stage's result or what remains unconfirmed; a read-only session runs no network checks.
+7. **Context digest** - prints `data/projects.md`, `data/secondmates.md`, `data/captain.md`, `data/captain-shared.md`, and `data/learnings.md` with explicit `ABSENT` markers for missing files.
+
+`secondmate-provisioning` owns startup secondmate sync, liveness, and inherited local-material convergence.

@@ -60,7 +60,7 @@
       "id": "away-quiet-command",
       "pattern": "(^|\\s)/(afk|quiet)\\b|\\bFIRSTMATE_OP: v1 away-supervisor:",
       "flags": "",
-      "skills": ["away-quiet-supervision"]
+      "skills": ["afk"]
     },
     {
       "id": "fmx-relay-wake",

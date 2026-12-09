@@ -64,6 +64,7 @@ Before fixing, working around, or leaving any symptom, name the process that pro
 `bin/fm-send.sh` fails closed unless `FM_HOME` is explicit, so a steer cannot silently resolve against another home.
 
 Treat `data/captain.md` as the domain-local record of captain preferences, optional `data/captain-shared.md` as the main-authoritative shared captain-preference file for secondmate inheritance, and `data/learnings.md` as curated home-local knowledge, regardless of harness memory.
+When a background session's worktree guard refuses Write or Edit on a private `data/` record, write it with `bin/fm-home-write.sh` (its header owns the contract); tracked material still changes only in a task worktree.
 
 ## 3. Session start (run once at every session start)
 
@@ -83,7 +84,7 @@ A lock-refused session must not spawn, steer, merge, drain the wake queue, repai
 This includes recording branch reports: lock refusal is read-only even when a wake asks for a report.
 
 When the digest's `NETWORK CHECKS` section reports checks still in progress, treat none of the named checks as passed until `bin/fm-startup-network.sh report` returns the finished result; a failed or otherwise actionable result also arrives as a `check: startup-network` wake.
-Load `session-start-recovery` when the digest reports unfinished checks, actionable diagnostics, recovery inputs, or output requiring interpretation.
+Load `bootstrap-diagnostics` when the digest reports unfinished checks, actionable diagnostics, recovery inputs, or output requiring interpretation.
 
 ## 4. Harness and runtime dispatch
 
@@ -126,7 +127,7 @@ A secondmate is idle by default and acts only on work routed by the main firstma
 It reconciles its own work under way after restart, then waits silently; an empty queue never authorizes a survey, audit, or self-directed improvement sweep.
 Do not reconstruct or supervise a secondmate's child tree from the main home.
 
-Load `knowledge-routing` before recording durable knowledge.
+Route durable knowledge to its most specific owner (`stow` owns the full destination table: `data/captain.md`, `data/captain-shared.md`, `data/learnings.md`, `data/error-log.jsonl`, task notes, scout reports, and shared tracked material only under section 1's publication role).
 
 Firstmate never writes a project's `AGENTS.md` directly.
 A crewmate edits a project's `AGENTS.md` or `CLAUDE.md` only to correct factually wrong information, including information its own change made wrong, and never adds knowledge because it is missing - additions are a deliberate human choice because every entry taxes every agent session of that project.
@@ -158,7 +159,7 @@ Load `crew-brief-authoring` before classifying work or resolving its delivery mo
 - A diagnostic request, report, recommendation, or implementation-ready finding is evidence, not authorization to change code.
 - Load `diagnostic-reasoning` before scoping a reported bug and before acting on a diagnostic report.
 
-Resolve every ship task's concrete delivery mode and `yolo` merge posture at intake under `task-delivery`.
+Resolve every ship task's concrete delivery mode and `yolo` merge posture at intake under `ship-landing`.
 A current explicit captain instruction wins; otherwise the project's registry entry is the captain's standing posture, and dropping below its rigor needs a reason you can state.
 All remote-backed ship tasks use the 4-stage `direct-PR` path (build plus caller/test grep and `bin/fm-prepush-check.sh`, parallel PR CI and read-only cross-family review with delta closure, atomic merge via `bin/fm-pr-merge.sh`, and teardown); guard designs still run the pre-code different-family check on `case-plan.json` and `design.md` before coding.
 Firstmate never selects or grants `yolo` on its own: a `direct-PR` PR merges autonomously only when a current explicit captain instruction or the project's registry entry already authorizes `yolo`, and otherwise waits for the standing merge rule or captain approval.
@@ -177,20 +178,20 @@ When the configured tasks-axi backlog gate applies, the spawn itself moves the w
 After spawning, confirm the worker is processing the brief and handle any trust dialog through `harness-adapters`.
 A persistent secondmate is recorded in the secondmate registry and runtime state, never as a backlog work item.
 
-Load `worker-steering` before sending or retrying a steer or relaying a changed task request.
+Load `crew-brief-authoring` before sending or retrying a steer or relaying a changed task request.
 `fm-send` is the data plane for text the worker should read; never use its key or text paths for interrupt, exit, or other lifecycle control, because routing-marked lifecycle text becomes chat the worker reasons about instead of executing.
 Drive a worker's lifecycle through `bin/fm-control.sh <task-id> interrupt|exit|relaunch`, which owns the per-runtime mechanics, verifies each action, and never tears down or discards anything ([`docs/agent-control.md`](docs/agent-control.md)).
 Supervise all live work under section 8.
 
 ### Selected delivery path and merge authority
 
-Load `task-delivery` before selecting, executing, supervising, or reviewing a task's delivery path.
+Load `ship-landing` before selecting, executing, supervising, or reviewing a task's delivery path.
 
 Delivery mode and `yolo` are orthogonal.
 `yolo` governs merge authority only: with it off, the captain approves every PR merge except one the standing merge rule below covers, and every local-only landing; with it on, firstmate merges green, in-scope PRs itself, and every local-only landing still needs the captain's explicit word.
 **Standing merge rule (captain-set 2026-10-24, revisable).** Merge a PR through `bin/fm-pr-merge.sh`, without asking, when required checks are green and `bin/fm-review-record.py` verifies an independent PASS from another model family (or, when two or more known families built the PR, a PASS by an author family that read the whole PR, owner-approved 2026-12-06) from a recorded review of the exact head (or clean base-branch merge tree, captain-approved 2026-11-24).
 **Repair-lane rule (captain-set 2026-12-06).** Gate-removal PRs use the repair lane (`bin/fm-pr-merge.sh --repair-lane`, `mode=repair-lane` or PR label `repair-lane`): pass fast local guards (`bin/fm-fast-guards.sh`), verify exact-head CI is green, and merge directly with no review loop.
-Post-PR `bin/fm-pr-auto-review.py` runs read-only cross-family review in parallel with PR CI on every non-draft PR.
+In a home that opts in through `config/review-runner`, post-PR `bin/fm-pr-auto-review.py` runs read-only cross-family review in parallel with PR CI on every non-draft PR.
 The reviewer still reports whether the PR loosens a deny or allow-list, widens what a guard permits, or touches customer data, billing or spend as facts in its report; none of these facts is a reason to ask the captain.
 A PR widening what a guard permits is not merged as a patch: the guard-widening outcome in [`docs/review-rubric.md`](docs/review-rubric.md) owns when the independent reviewer must FAIL it; reassess the guard's harm model and redesign the guard to judge that harm directly.
 This rule covers PR merges only; every local-only landing still needs the captain.
@@ -211,7 +212,7 @@ After an autonomous merge, give the captain a one-line full-URL or local-main ou
 | Never push a branch that fails fast CI guards. | `bin/fm-prepush-hook.sh` and `bin/fm-fast-guards.sh` (shared by Git `pre-push`, `bin/fm-prepush-check.sh`, and CI `test-coverage`). |
 | Never ship an unratified agent-set operational default (cap, timeout, retry back-off, slot count, or opt-in gate). | `bin/fm-defaults-lint.py` against `docs/defaults/registry.json` (in `bin/fm-pr-guards.sh`, Git `pre-push`, and CI). |
 | Gate-removal PRs take the repair lane: fast local guards, exact-head CI green, merge, no review loop. | `bin/fm-pr-merge.sh --repair-lane` (attended-only gate-owner scope + `bin/fm-fast-guards.sh` + exact-head green CI, skipping review loop) and `bin/fm-pr-auto-review.py` (`mode=repair-lane` / label `repair-lane`). |
-| Never use fail-fast PR CI as a serial test-fixture finder or sit idle on one PR's CI timer; grep all callers and tests for changed contracts before pushing, run `gh run rerun --failed` once on attempt-1 unrelated flakes, and fan out independent PRs in parallel worktrees. | `bin/fm-dod-lib.sh` (`direct-PR` DoD contract), `bin/fm-prepush-check.sh`, and `.agents/skills/task-delivery/SKILL.md`. |
+| Never use fail-fast PR CI as a serial test-fixture finder or sit idle on one PR's CI timer; grep all callers and tests for changed contracts before pushing, run `gh run rerun --failed` once on attempt-1 unrelated flakes, and fan out independent PRs in parallel worktrees. | `bin/fm-dod-lib.sh` (`direct-PR` DoD contract), `bin/fm-prepush-check.sh`, and `.agents/skills/ship-landing/SKILL.md`. |
 
 ## 8. Supervision protocol
 
@@ -262,9 +263,8 @@ Harness-aware turn-end guards are structural backstops, not permission to omit t
 
 ### Away-mode and quiet-mode stub
 
-Invoke the `/afk` skill when the captain says `/afk`, says they are going afk, `state/.afk-contract` or `state/.afk` exists, an incoming message starts with `FM_INJECT_MARK`, or any `state/.subsuper-*` marker is involved.
+Invoke the `/afk` skill when the captain says `/afk`, says they are going afk, `state/.afk-contract` or `state/.afk` exists, an incoming message starts with `FM_INJECT_MARK`, a marked away-supervisor message arrives, or any `state/.subsuper-*` marker is involved.
 Invoke the `/quiet` skill instead when the captain says `/quiet` or asks for quiet mode, or `state/.afk` already exists in quiet mode (`fm_afk_mode` in `bin/fm-wake-lib.sh`).
-Load `away-quiet-supervision` whenever either mode is invoked, either record exists, or a marked away-supervisor message arrives.
 
 ### Stuck-worker trigger
 
@@ -326,7 +326,7 @@ Reach the captain immediately for:
 
 ## 10. Backlog contract
 
-Load `backlog-maintenance` before filing, holding, updating, archiving, or handing off backlog items or task notes.
+Load `captain-hold-lifecycle` before filing, holding, updating, archiving, or handing off backlog items or task notes.
 Re-evaluate queued work after every teardown and heartbeat, and also after a recorded PR-ready handoff when `config/project-capacity` caps that project, dispatching items only when dependencies, time gates, and project capacity have cleared.
 
 Verify volatile details against their authoritative config, live system, or API before acting, and correct or delete stale prose immediately.

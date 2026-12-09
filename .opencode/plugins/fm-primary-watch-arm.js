@@ -110,10 +110,20 @@ function effectivePaths(root) {
 async function isPrimaryRoot(root, home) {
   if (!root) return false;
   if (!existsSync(`${root}/AGENTS.md`) || !existsSync(`${root}/bin`)) return false;
-  if (existsSync(`${root}/.fm-secondmate-home`)) return false;
-  if (home && home !== root && existsSync(`${home}/.fm-secondmate-home`)) return false;
-  const gitDir = await runProcess("git", ["-C", root, "rev-parse", "--git-dir"]);
-  const commonDir = await runProcess("git", ["-C", root, "rev-parse", "--git-common-dir"]);
+  const effectiveHome = home || root;
+  if (existsSync(`${effectiveHome}/.fm-dev-checkout`)) return false;
+  if (existsSync(`${effectiveHome}/.fm-secondmate-home`)) return false;
+  if (home && home !== root && existsSync(`${root}/.fm-secondmate-home`)) return false;
+  if (existsSync(`${effectiveHome}/.fm-primary-home`)) return true;
+  let checkDir = effectiveHome;
+  let gitDir = await runProcess("git", ["-C", checkDir, "rev-parse", "--git-dir"]);
+  if (gitDir.code !== 0) {
+    if (effectiveHome === root || existsSync(`${root}/.fm-dev-checkout`)) return false;
+    if (existsSync(`${root}/.fm-primary-home`)) return true;
+    checkDir = root;
+    gitDir = await runProcess("git", ["-C", checkDir, "rev-parse", "--git-dir"]);
+  }
+  const commonDir = await runProcess("git", ["-C", checkDir, "rev-parse", "--git-common-dir"]);
   if (gitDir.code !== 0 || commonDir.code !== 0) return false;
   return gitDir.stdout.trim() === commonDir.stdout.trim();
 }

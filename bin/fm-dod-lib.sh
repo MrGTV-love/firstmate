@@ -348,9 +348,11 @@ EOF
 }
 
 # Print every reason the contract file cannot be consumed and return 0; return
-# 1 and print nothing when it carries all three facts.
-fm_contract_problems() {  # <contract>
-  local contract=$1 out
+# 1 and print nothing when it carries all three facts and passes
+# check_contract.py --stage export.
+fm_contract_problems() {  # <contract> [repo-root] [logical-path]
+  local contract=$1 repo_root=${2:-} logical_path=${3:-} out checker dod_root export_out
+  local -a check_args
   if [ ! -f "$contract" ] || [ ! -r "$contract" ]; then
     printf 'contract %s is not a readable file\n' "$contract"
     return 0
@@ -485,8 +487,30 @@ fm_contract_problems() {  # <contract>
     printf 'contract %s: unable to read it\n' "$contract"
     return 0
   }
-  [ -n "$out" ] || return 1
-  printf '%s\n' "$out"
+  if [ -n "$out" ]; then
+    printf '%s\n' "$out"
+    return 0
+  fi
+  dod_root=$(CDPATH='' cd -- "$(dirname "${BASH_SOURCE[0]}")/.." 2>/dev/null && pwd -P) || dod_root=
+  checker=${dod_root:+$dod_root/skills/define-done-and-grading/scripts/check_contract.py}
+  if [ -z "$checker" ] || [ ! -f "$checker" ] || [ ! -r "$checker" ]; then
+    printf 'contract %s: check_contract.py is missing or unreadable (%s)\n' "$contract" "${checker:-unset}"
+    return 0
+  fi
+  check_args=("$checker" "$contract" --stage export)
+  if [ -n "$repo_root" ]; then
+    check_args+=(--repo-root "$repo_root")
+  fi
+  if [ -n "$logical_path" ]; then
+    check_args+=(--logical-path "$logical_path")
+  fi
+  export_out=$(python3 "${check_args[@]}" 2>&1) && return 1
+  if [ -n "$export_out" ]; then
+    printf 'contract %s: check_contract.py --stage export failed:\n%s\n' "$contract" "$export_out"
+  else
+    printf 'contract %s: check_contract.py --stage export failed\n' "$contract"
+  fi
+  return 0
 }
 
 # Print `<tier> <stage> <id>` for every Definition Of Done item in <text>
@@ -720,8 +744,8 @@ fm_brief_contract() {  # <brief>
 # The optional second argument `task-only` stops after the two Task bodies,
 # which is the scope a relaunch and scout promotion re-check: the contract was
 # accepted at the fresh spawn.
-fm_brief_dispatch_problems() {  # <brief> [task-only|ship] [task-data-dir]
-  local brief=$1 scope=${2:-all} data=${3:-} intent spec contract more problems=1
+fm_brief_dispatch_problems() {  # <brief> [task-only|ship] [task-data-dir] [repo-root]
+  local brief=$1 scope=${2:-all} data=${3:-} repo_root=${4:-} intent spec contract more problems=1
   [ -f "$brief" ] || return 1
   if more=$(fm_brief_file_problem "$brief"); then
     printf '%s\n' "$more"
@@ -749,7 +773,7 @@ $(fm_brief_task_heading_body "$brief" "## Firstmate spec")")
       printf 'contract %s is outside the task directory %s, the only place the worker and PR review can read it; keep it under that directory\n' "$contract" "$data"
       problems=0
     fi
-    if more=$(fm_contract_problems "$contract"); then
+    if more=$(fm_contract_problems "$contract" "$repo_root"); then
       printf '%s\n' "$more"
       problems=0
     fi

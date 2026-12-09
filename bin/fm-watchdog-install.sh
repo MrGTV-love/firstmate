@@ -54,12 +54,18 @@ render() {  # <interval>
   root=$(xml_escape "$FM_ROOT")
   home=$(xml_escape "$FM_HOME")
   path=$(xml_escape "${PATH:-/usr/bin:/bin}")
+  local extra_env=
+  if [ -n "${FM_CHECK_INTERVAL:-}" ]; then
+    case "$FM_CHECK_INTERVAL" in *[!0-9]*) die "FM_CHECK_INTERVAL must be whole seconds" ;; esac
+    extra_env="    <key>FM_CHECK_INTERVAL</key>
+    <string>$FM_CHECK_INTERVAL</string>"
+  fi
   sed -e "s|@LABEL@|$LABEL|g" \
     -e "s|@INTERVAL@|$interval|g" \
     -e "s|@FM_ROOT@|$(printf '%s' "$root" | sed 's/[|&\\]/\\&/g')|g" \
     -e "s|@FM_HOME@|$(printf '%s' "$home" | sed 's/[|&\\]/\\&/g')|g" \
     -e "s|@PATH@|$(printf '%s' "$path" | sed 's/[|&\\]/\\&/g')|g" \
-    "$TEMPLATE"
+    "$TEMPLATE" | EXTRA_ENV=$extra_env awk '$0 == "    @EXTRA_ENV@" { if (ENVIRON["EXTRA_ENV"] != "") print ENVIRON["EXTRA_ENV"]; next } { print }'
 }
 
 loaded() { "$LAUNCHCTL" print "$DOMAIN/$LABEL" >/dev/null 2>&1; }

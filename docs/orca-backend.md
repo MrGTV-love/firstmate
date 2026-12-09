@@ -2,7 +2,7 @@
 
 Orca is an experimental macOS backend in which the Orca app owns both the task worktree and terminal endpoint.
 The crewmate harness remains the agent process launched inside that endpoint.
-Firstmate agents load [`firstmate-orca`](../.agents/skills/firstmate-orca/SKILL.md) before operating or recovering this backend.
+Firstmate agents load [`harness-adapters`](../.agents/skills/harness-adapters/SKILL.md) for harness-specific launch, interrupt, resume, and trust operations, and follow this document plus `bin/fm-spawn.sh`, `bin/fm-peek.sh`, `bin/fm-send.sh`, `bin/fm-crew-state.sh`, and `bin/fm-teardown.sh` for Orca backend operations and recovery.
 
 ## Setup
 

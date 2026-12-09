@@ -138,6 +138,9 @@
 # The private gate's locking and process-lifetime invariants live in bin/fm-lint-cache.pl.
 # --partition 1of3/2of3/3of3 splits the entire canonical inventory across
 # three CI runners, each with those same concurrency-limited workers.
+# --shard KofN splits context-selected or --changed-base roots across N runners
+# with the same cost-balanced packer while keeping repo-wide auxiliary checks on
+# shard 1.
 # Partitions are complete, disjoint, and measured-duration balanced; --list-files
 # exposes their actual roots. A root without a measured hint gets 6000 ms,
 # rounded above the observed 5352 ms per-root mean; it is never omitted.
@@ -211,6 +214,7 @@
 #   fm-lint.sh --jobs <1|2> [path]...  override concurrent worker count
 #   fm-lint.sh --partition <1of3|2of3|3of3> lint one canonical CI partition (see fallback above)
 #   fm-lint.sh --changed-base <ref>    lint changed roots and bounded static callers against <ref> (even in CI)
+#   fm-lint.sh --shard <K>of<N>        lint one balanced shard of selected roots
 #   fm-lint.sh --telemetry <path> ...  write a quiet metrics snapshot
 #   fm-lint.sh --list-files            print the file set that would be linted
 #   fm-lint.sh --help                  print this usage
@@ -1223,6 +1227,8 @@ FAST=0
 ANALYSIS_MODE=full
 PARTITION=
 PARTITION_REQUESTED=0
+SHARD=
+SHARD_REQUESTED=0
 CHANGED_BASE=
 CHANGED_BASE_REQUESTED=0
 LIST_FILES=0
@@ -1255,6 +1261,17 @@ while [ "$#" -gt 0 ]; do
     --partition=*)
       PARTITION=${1#*=}
       PARTITION_REQUESTED=1
+      shift
+      ;;
+    --shard)
+      [ "$#" -ge 2 ] || { printf 'fm-lint.sh: --shard requires <K>of<N>.\n' >&2; exit 2; }
+      SHARD=$2
+      SHARD_REQUESTED=1
+      shift 2
+      ;;
+    --shard=*)
+      SHARD=${1#*=}
+      SHARD_REQUESTED=1
       shift
       ;;
     --changed-base)
@@ -1330,6 +1347,30 @@ case "$PARTITION" in
     ;;
   *) printf 'fm-lint.sh: --partition must be 1of3, 2of3 or 3of3, got %s.\n' "$PARTITION" >&2; exit 2 ;;
 esac
+
+if [ "$SHARD_REQUESTED" -eq 1 ]; then
+  case "$SHARD" in
+    *[!0-9of]*|'')
+      printf 'fm-lint.sh: --shard must be <K>of<N> with 1 <= K <= N, got %s.\n' "$SHARD" >&2
+      exit 2
+      ;;
+  esac
+  if [[ "$SHARD" =~ ^([1-9][0-9]*)of([1-9][0-9]*)$ ]]; then
+    shard_k=${BASH_REMATCH[1]}
+    shard_n=${BASH_REMATCH[2]}
+    if [ "$shard_k" -gt "$shard_n" ]; then
+      printf 'fm-lint.sh: --shard index %s exceeds total %s.\n' "$shard_k" "$shard_n" >&2
+      exit 2
+    fi
+  else
+    printf 'fm-lint.sh: --shard must be <K>of<N> with 1 <= K <= N, got %s.\n' "$SHARD" >&2
+    exit 2
+  fi
+  if [ -n "$PARTITION" ] || [ "$FAST" -eq 1 ] || [ "$#" -gt 0 ]; then
+    printf 'fm-lint.sh: --shard cannot be combined with --partition, --fast, or explicit paths.\n' >&2
+    exit 2
+  fi
+fi
 
 if [ "$CHANGED_BASE_REQUESTED" -eq 1 ]; then
   if [ -z "$CHANGED_BASE" ]; then
@@ -2042,7 +2083,7 @@ EOF
 
 fm_lint_root_weights() {
   local index=1 path weight
-  for path in "${ROOTS[@]}"; do
+  for path in ${ROOTS[@]+"${ROOTS[@]}"}; do
     case "$path" in
       *"$TAB"*|*$'\n'*)
         printf 'fm-lint.sh: paths containing tabs or newlines are not supported: %s\n' "$path" >&2
@@ -2059,33 +2100,58 @@ fm_lint_root_weights() {
   done
 }
 
-if [ -n "$PARTITION" ]; then
+fm_lint_count_roots() {
+  local path
+  ROOT_COUNT=0
+  for path in ${ROOTS[@]+"${ROOTS[@]}"}; do
+    [ -n "$path" ] || continue
+    ROOT_COUNT=$((ROOT_COUNT + 1))
+  done
+}
+
+fm_lint_select_balanced_subset() { # <want> <total>
+  local want=$1 total=$2 weights_out index path partition_count=0
   PARTITION_ROOTS=()
-  partition_weights=$(set -o pipefail; fm_lint_root_weights | awk -F '\t' '
+  weights_out=$(set -o pipefail; fm_lint_root_weights | awk -F '\t' '
     NR == FNR { hint[$1]=$2; next }
     { printf "%s\t%s\t%s\n", (($3 in hint) ? hint[$3] : 6000), $2, $3 }
-  ' <(fm_lint_partition_weight_hints) -) || exit $?
+  ' <(fm_lint_partition_weight_hints) -) || return $?
   while IFS="$TAB" read -r index path; do
+    [ -n "$path" ] || continue
     PARTITION_ROOTS+=("$path")
-  done < <(printf '%s\n' "$partition_weights" | LC_ALL=C sort -t "$TAB" -k1,1nr -k2,2n | awk -F '\t' -v want="${PARTITION%%of*}" '
-    {
+    partition_count=$((partition_count + 1))
+  done < <(printf '%s\n' "$weights_out" | LC_ALL=C sort -t "$TAB" -k1,1nr -k2,2n | awk -F '\t' -v want="$want" -v total="$total" '
+    NF >= 3 {
       shard=1
-      for (candidate=2; candidate<=3; candidate++)
+      for (candidate=2; candidate<=total; candidate++)
         if (load[candidate] < load[shard]) shard=candidate
       load[shard]+=$1
       if (shard == want) print $2 "\t" $3
     }
   ' | LC_ALL=C sort -t "$TAB" -k1,1n)
-  ROOTS=("${PARTITION_ROOTS[@]}")
+  ROOTS=()
+  ROOT_COUNT=$partition_count
+  if [ "$partition_count" -gt 0 ]; then
+    ROOTS=(${PARTITION_ROOTS[@]+"${PARTITION_ROOTS[@]}"})
+  fi
+}
+
+fm_lint_count_roots
+if [ -n "$PARTITION" ]; then
+  fm_lint_select_balanced_subset "${PARTITION%%of*}" 3 || exit $?
+elif [ -n "$SHARD" ] && [ "$ROOT_COUNT" -gt 0 ]; then
+  shard_n=${SHARD#*"of"}
+  if [ "$shard_n" -gt 1 ]; then
+    fm_lint_select_balanced_subset "${SHARD%%of*}" "$shard_n" || exit $?
+  fi
 fi
-ROOT_COUNT=${#ROOTS[@]}
 
 if [ "$LIST_FILES" -eq 1 ]; then
   [ "$#" -eq 0 ] || {
     printf 'fm-lint.sh: --list-files does not accept explicit paths.\n' >&2
     exit 2
   }
-  [ "$ROOT_COUNT" -eq 0 ] || printf '%s\n' "${ROOTS[@]}"
+  [ "$ROOT_COUNT" -eq 0 ] || printf '%s\n' ${ROOTS[@]+"${ROOTS[@]}"}
   exit 0
 fi
 
@@ -2105,13 +2171,45 @@ else
   printf 'fm-lint.sh: ShellCheck extended analysis enabled, dataflow local to each root\n' >&2
 fi
 
-if [ "$CHANGED_MODE" -eq 1 ] && [ "$ROOT_COUNT" -eq 0 ]; then
+if [ "$ROOT_COUNT" -eq 0 ] && { [ "$CHANGED_MODE" -eq 1 ] || [ -n "$SHARD" ]; }; then
   printf 'fm-lint.sh: no changed lint targets\n'
   overall_rc=0
-  fm_lint_run_backend_purity || overall_rc=$?
-  fm_lint_pin_literals || overall_rc=$?
-  fm_lint_run_fixed_waits || overall_rc=$?
-  fm_lint_run_workflows || overall_rc=$?
+  if [ -z "$SHARD" ] || [ "${SHARD%%of*}" -eq 1 ]; then
+    fm_lint_run_backend_purity || overall_rc=$?
+    fm_lint_pin_literals || overall_rc=$?
+    fm_lint_run_fixed_waits || overall_rc=$?
+    fm_lint_run_workflows || overall_rc=$?
+  fi
+  if [ -n "$TELEMETRY" ]; then
+    telemetry_parent=$(dirname "$TELEMETRY")
+    [ -d "$telemetry_parent" ] || {
+      printf 'fm-lint.sh: telemetry directory does not exist: %s\n' "$telemetry_parent" >&2
+      exit 2
+    }
+    roots_out=${TELEMETRY%.tsv}.roots.tsv
+    {
+      printf 'format\tfm-lint-roots-v1\n'
+      printf 'meta\tshellcheck_version\t%s\n' "$resolved"
+      printf 'meta\tmode\t%s\n' "$ANALYSIS_MODE"
+      printf 'meta\tpartition\t%s\n' "${PARTITION:-all}"
+      printf 'meta\tjobs\t%s\n' "$JOBS"
+      printf 'meta\troots_begun\t0\n'
+      printf 'meta\troots_completed\t0\n'
+      printf 'meta\troots_unfinished\t0\n'
+      printf 'meta\tresult_exit\t%s\n' "$overall_rc"
+    } > "$roots_out"
+    {
+      printf 'format\tfm-lint-telemetry-v1\n'
+      printf 'shellcheck_version\t%s\n' "$resolved"
+      printf 'analysis_mode\t%s\n' "$ANALYSIS_MODE"
+      printf 'partition\t%s\n' "${PARTITION:-all}"
+      printf 'jobs\t%s\n' "$JOBS"
+      printf 'root_count\t0\n'
+      printf 'direct_lines\t0\n'
+      printf 'direct_bytes\t0\n'
+      printf 'result_exit\t%s\n' "$overall_rc"
+    } > "$TELEMETRY"
+  fi
   exit "$overall_rc"
 fi
 
@@ -2234,7 +2332,7 @@ if [ "$SLOT_DIR" != off ]; then
 fi
 
 PROGRESS=0
-if [ -n "$PARTITION" ]; then
+if [ -n "$PARTITION" ] || [ -n "$SHARD" ]; then
   PROGRESS=1
 fi
 
@@ -2272,7 +2370,7 @@ FM_LINT_DURATION_START=$(fm_lint_now_ms)
 fm_lint_finish() {
   local result=$? calibration=0
   fm_lint_stop_workers
-  if [ "$EXPLICIT_PATHS" -eq 0 ] && [ "$CHANGED_MODE" -eq 0 ] && [ -s "${ROOTS_LOG:-}" ]; then
+  if [ "$EXPLICIT_PATHS" -eq 0 ] && [ "$CHANGED_MODE" -eq 0 ] && [ -z "$SHARD" ] && [ -s "${ROOTS_LOG:-}" ]; then
     calibration=$(awk -F '\t' '$1 == "end" { count++; if ($13 != 1) ineligible++ } END { print (count > 0 && !ineligible) ? 1 : 0 }' "$ROOTS_LOG")
   fi
   if [ -n "${FM_DURATION_CALIBRATION_FILE:-}" ] && [ "${FM_DURATION_MANAGED_KEY:-}" = "lint.$ANALYSIS_MODE.${PARTITION:-whole}" ]; then
@@ -2510,18 +2608,20 @@ EOF
   } >> "$ROOTS_LOG"
 fi
 
-purity_rc=0
-fm_lint_run_backend_purity || purity_rc=$?
-fm_lint_pin_literals || purity_rc=$?
-fm_lint_run_fixed_waits || purity_rc=$?
-if [ "$overall_rc" -eq 0 ] && [ "$purity_rc" -ne 0 ]; then
-  overall_rc=$purity_rc
-fi
+if [ -z "$SHARD" ] || [ "${SHARD%%of*}" -eq 1 ]; then
+  purity_rc=0
+  fm_lint_run_backend_purity || purity_rc=$?
+  fm_lint_pin_literals || purity_rc=$?
+  fm_lint_run_fixed_waits || purity_rc=$?
+  if [ "$overall_rc" -eq 0 ] && [ "$purity_rc" -ne 0 ]; then
+    overall_rc=$purity_rc
+  fi
 
-if [ "$overall_rc" -eq 0 ]; then
-  fm_lint_run_workflows || overall_rc=$?
-else
-  fm_lint_run_workflows || true
+  if [ "$overall_rc" -eq 0 ]; then
+    fm_lint_run_workflows || overall_rc=$?
+  else
+    fm_lint_run_workflows || true
+  fi
 fi
 
 if [ -n "$TELEMETRY" ]; then

@@ -156,7 +156,7 @@ ENTRIES='if . == "" or endswith("\n") then .[:-1] else error("unterminated mirro
 writer_in_scope() {
   # shellcheck source=bin/fm-primary-scope-lib.sh
   . "$SCRIPT_DIR/fm-primary-scope-lib.sh"
-  fm_primary_scope_matches "$FM_ROOT" "$STATE" || return 1
+  fm_supervisor_hook_active "$FM_ROOT" "$FM_HOME" "$STATE" || return 1
   if [ "${1:-}" = claude ] && [ -r "$SCRIPT_DIR/fm-claude-fast-lock-lib.sh" ]; then
     # shellcheck source=bin/fm-claude-fast-lock-lib.sh
     . "$SCRIPT_DIR/fm-claude-fast-lock-lib.sh"

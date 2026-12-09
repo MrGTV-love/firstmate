@@ -128,7 +128,7 @@ Each effective `FM_HOME` contains private operational directories.
 - The ready-PR registration pass's single-flight lock, rotating `state/.pr-ready-reconcile/cursor`, and per-task refusal markers `state/.pr-ready-reconcile/<id>.refused` are owned by `bin/fm-pr-ready-reconcile.sh`; `bin/fm-teardown.sh` removes each task's refusal marker, and deleting a marker only makes the next pass retry that task.
 - The [standing GitHub caller accounting](#standing-github-caller-accounting) owner's private directory `state/github-accounting/` (relocated under [host scope](#standing-github-caller-accounting)) and the watcher's failed-start marker `state/.github-accounting-start-failed`.
 - The [TypeSafe account-health](#typesafe-account-health) record `state/.typesafe-health` with its lock, and persistent watcher probe deadline `state/.typesafe-health-next`.
-- The [host memory admission](#host-memory-admission) readings `state/memory-readings.jsonl` and, in the root home only, the alarm episode marker `state/.memory-alarmed`, calibration record `state/.memory-calibration.json` and alarm baseline `state/.memory-baseline.json`, all owned by `bin/fm-mem-guard.sh`; `bin/fm-watch.sh` owns the persistent probe deadline `state/.memory-health-next` and surfaced-row marker `state/.seen-memory-health`.
+- The [host memory admission](#host-memory-admission) readings `state/memory-readings.jsonl` and, in the root home only, the alarm episode marker `state/.memory-alarmed`, evidence-capture record `state/.memory-evidence-seen`, calibration record `state/.memory-calibration.json` and alarm baseline `state/.memory-baseline.json`, all owned by `bin/fm-mem-guard.sh`; `fm_memory_health_claim` in `bin/fm-wake-lib.sh` owns the persistent probe deadline `state/.memory-health-next`, and `bin/fm-watch.sh` owns the surfaced-row marker `state/.seen-memory-health`.
 - Parent-owned secondmate pending-reply records under `state/pending-replies/` (`bin/fm-pending-reply-lib.sh`).
 - The nested-copy sweep's size cache `state/copy-sweep.sizes` and record `state/copy-sweep.record` (the budgets over and the live nested copies named), owned by `bin/fm-copy-sweep.sh`.
 
@@ -389,7 +389,7 @@ These are the bounds set by the captain-approved architecture.
 Every existing captain gate remains unchanged in either posture.
 Homes on other primary harnesses do not load the Pi branch extension; shared per-task lease behavior is owned by `bin/fm-lease-lib.sh`.
 
-The [`operational-home-layout`](../.agents/skills/operational-home-layout/SKILL.md) skill's `state/` inventory routes the branch's runtime files to their format and lifecycle owners.
+The [operational home layout](#operational-home-layout-and-state) section and the owning script headers route the branch's `state/` runtime files to their format and lifecycle owners.
 
 ### Outcome delivery and acknowledgement
 
@@ -2842,7 +2842,8 @@ No exhaustion experiment or stress run is needed or recommended; the records com
 
 The non-fleet RSS alarm baseline is separate: a missing, invalid or other-host baseline never defers work, and the root home reports that missing calibration once as a check wake.
 A reading with unreadable facts judges neither the baseline nor the headroom record, so a transient read failure is reported only as unavailable measurements.
-Only the root local home's watcher runs the periodic probe and publishes memory alarms; every home, including a confined worker's secondmate home, records its own admission readings in its own state and writes no other home's state.
+Only the root local home runs the periodic probe and publishes memory alarms; every home, including a confined worker's secondmate home, records its own admission readings in its own state and writes no other home's state.
+The root home's watcher and, when installed, its [out-of-session watchdog](watchdog.md#memory-probe) share one probe deadline, so readings and memory wakes continue while no session or watcher runs.
 Before running `baseline` from the root home, let its watcher record readings over a known-healthy representative workload.
 The command derives the alarm boundary only from those root probe readings, never from admission, run-start, `sample` or `baseline` readings, because a confined worker's admission cannot read other users' resident sizes and its lower maximum would fake spread and lower the episode floor; it records how many there were, their time span and spread, and how many were incomplete; with fewer than two healthy readings, or readings whose largest non-fleet resident size never varies, it names that missing input instead of writing a baseline, so the alarm waits for real spread.
 An alarm starts when a non-fleet process exceeds the largest non-fleet resident size observed across those readings, and the episode lasts until that process is at or below the smallest per-reading maximum, the low end of the same measured variation, so a process moving around the boundary wakes once.
@@ -2860,6 +2861,15 @@ Generated worker instructions name the memory-checked new-run entrypoint; on exi
 Reattachment and gate responses remain direct so pressure cannot strand running validation.
 This does not intercept independently invoked external no-mistakes binaries outside that entrypoint.
 The watcher presents each queued memory row once, naming non-fleet outliers as observations for investigation, not a diagnosis of a leak or authority to restart a system daemon.
+
+The probe also reports evidence that a collector outside Firstmate writes, such as a root LaunchDaemon that captures a system daemon's memory when it crosses a threshold.
+List each evidence directory in the root home's local, gitignored `config/memory-evidence-dirs`, one absolute path per line, optionally followed by a tab and a shell glob of the capture folder names to report (default `*`); blank lines and lines starting with `#` are ignored.
+A capture folder is reported once, the first time a probe finds it matching and holding a file named `COMPLETE`, which the collector writes when the capture is finished.
+A reported capture is remembered permanently, so the record grows by one line per capture and a folder that disappears and returns, or a directory removed from and re-added to the config, is never reported again.
+A directory that is missing, unreadable or not absolute is reported once until it is readable again.
+The `bin/fm-mem-guard.sh` header owns the exact wake and its record `state/.memory-evidence-seen`.
+Use the glob to leave out reference captures, for example `*-[0-9]g` for threshold captures named by size while healthy `*-baseline` folders stay quiet.
+The probe only notices a capture; reading it and judging what it shows stays with the session that handles the wake.
 No memory observation stops existing work or restarts a process.
 Linux retains the existing diagnostic interface; native admission is currently macOS-only.
 
@@ -3114,12 +3124,14 @@ The merge poll is a static program that prints only `merged`, so it makes no req
 
 **The review runner setting**
 
-- `FM_REVIEW_RUNNER`, else the first non-comment line of `config/review-runner`, else the tracked [`bin/fm-review-runner.py`](../bin/fm-review-runner.py), names the review lane's runner; a path given in either setting must be absolute.
-  A home with no setting therefore gets independent reads by default.
-- `off` as that line turns automatic reads off: each head records `review runner unavailable: config/review-runner is off` and no read is requested.
+- Automatic reads are a per-home opt-in, never a default, because each read launches a paid model session.
+  `FM_REVIEW_RUNNER`, else the first non-comment line of `config/review-runner`, names the review lane's runner; a path given in either setting must be absolute.
+  To use the tracked runner, write the absolute path of this checkout's [`bin/fm-review-runner.py`](../bin/fm-review-runner.py) there.
+- With neither setting, each head records `review runner unavailable: FM_REVIEW_RUNNER and config/review-runner are both unset` and one check wake, and no read is requested.
+- `off` as that line keeps automatic reads off the same way, recording `review runner unavailable: config/review-runner is off`.
   `FM_REVIEW_RUNNER` still wins over `off`.
-- A relative or not executable path, or a `config/review-runner` that cannot be read, makes no request and records one `review runner unavailable: <why>` event and one check wake per head; it never falls through to the tracked runner.
-- While any registered ship PR has an explicit `off`, unreadable, relative, or non-executable runner, every session start prints a `REVIEW_RUNNER:` bootstrap diagnostic naming the reason and the tasks (`bin/fm-pr-auto-review.py runner-check` owns the rule).
+- A relative or not executable path, or a `config/review-runner` that cannot be read, makes no request and records one `review runner unavailable: <why>` event and one check wake per head; it never falls through to another runner.
+- While any registered ship PR exists and a named runner cannot run (unreadable, relative, or not executable), every session start prints a `REVIEW_RUNNER:` bootstrap diagnostic naming the reason and the tasks; a home that never opted in, or wrote `off`, gets none (`bin/fm-pr-auto-review.py runner-check` owns the rule).
 - The runner is called as `<runner> <review-dir> <pr-url> <head> pr.diff <project-path> <model>`; `<review-dir>` holds `contract.md`, `pr.diff`, `ci-evidence.md`, `dod-items.txt` (one `<mandatory|supporting> <now|after-merge> <id>` line per Definition Of Done item), `target.md` (the PR URL, head, base, title and verbatim body the forge reports at the reviewed head) and, when `data/<task>/records.md` exists, a copy of it as `records.md`; the runner writes `review.md` there.
 - When a new head follows a recorded `FAIL` on an earlier head of the same PR without an intervening `PASS` or captain merge word, `contract.md` opens with a closure-check header and the prior `FAIL` report, and `closure-diff.patch` in `<review-dir>` carries the incremental diff from that failed head when it is locally reachable.
 - Failed heads never stop the reads: once `FM_PR_AUTO_REVIEW_MAX_FAIL_ROUNDS` (default 3; `0` turns the notice off) distinct prior heads failed in a row, each newer head still gets its closure-scoped read, and Main gets one informational check wake for that head.
@@ -5474,7 +5486,7 @@ FM_MERGE_PRUNE_CONTROL_BIN=   # test seam: the control command the fallback uses
 FM_TYPESAFE_HEALTH_INTERVAL=600   # seconds between the watcher's detached TypeSafe account-health probes (bin/fm-typesafe-health.sh); 0 turns the probe off; a fresh watcher waits one full interval; invalid values use 600
 FM_TYPESAFE_HEALTH_UNREACHABLE_PROBES=3   # consecutive failed probes before an unreachable wake; credits and auth failures wake at once; invalid or zero values use 3
 FM_TYPESAFE_HEALTH_BIN=   # test seam: the probe the watcher launches instead of bin/fm-typesafe-health.sh
-FM_MEMORY_GUARD_BIN=   # test seam: the guard the watcher's memory probe and bin/fm-spawn.sh's admission run instead of bin/fm-mem-guard.sh
+FM_MEMORY_GUARD_BIN=   # test seam: the guard the watcher's and watchdog's memory probe and bin/fm-spawn.sh's admission run instead of bin/fm-mem-guard.sh
 FM_GITHUB_ACCOUNTING=1   # 0 stops a primary home's watcher from keeping the standing GitHub accounting owner running (see "Standing GitHub caller accounting"); anything else leaves it on
 FM_GITHUB_ACCOUNTING_HOST_SCOPE=   # 1 moves the accounting owner's private directory to a host-wide path when FM_STATE_OVERRIDE is unset or empty (see "Standing GitHub caller accounting")
 FM_GITHUB_ACCOUNTING_FORCE_PS=   # any value other than empty or 0 makes the accounting owner read the process table with ps on Darwin (see "Standing GitHub caller accounting")
@@ -5498,7 +5510,7 @@ FM_HEARTBEAT=600        # base seconds between heartbeat scans; no-change heartb
 FM_HEARTBEAT_MAX=7200   # heartbeat backoff cap
 FM_INACTIVE_RECONCILE_SECS=900  # 60..1800-second watcher cadence and inactivity threshold; locked session start also requests an immediate scan in the deferred worker
 FM_INACTIVE_RECONCILE_BUDGET_SECS=10  # 1..30-second scan deadline, checked between children; the scan itself is stopped only after twice its gate-read FM_DOD_NM_STALL_SECS of no output or process-tree CPU, so a slow but working scan is never cut; its lock waits never block a poll: a held scan lock skips a watcher-poll scan this poll (a session-start --startup scan waits for it at most this budget, then leaves its pass to the next cadence scan), a child whose metadata lock is held (its teardown) is skipped until the scan wraps round to it, and a wake-queue lock wait gives up after this budget for the rest of the scan, whose durable records the next scan retries
-FM_CHECK_INTERVAL=300   # seconds between slow checks (authenticated merge polls, custom checks, or Relay dispatch)
+FM_CHECK_INTERVAL=300   # seconds between slow checks (authenticated merge polls, custom checks, or Relay dispatch) and between host memory probes (the installed watchdog reads it from its plist)
 FM_TASK_INBOX_GRACE_SECS=90   # seconds an unhandled steering-inbox message may sit before the watcher attempts doorbell delivery on an idle pane; also the minimum spacing between attempts
 FM_TASK_INBOX_RING_MAX=3      # watcher delivery attempts without an acknowledgement before the task surfaces as a stale wake for recovery
 FM_TASK_INBOX_BUSY_MAX=2      # consecutive busy-deferred due polls before a stuck-busy stale wake; 1..999999999, at most 9 decimal digits, otherwise 2; policy: bin/fm-task-inbox-lib.sh
