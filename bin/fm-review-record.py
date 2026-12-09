@@ -1536,12 +1536,15 @@ def verify(records, rows, head, home, pr, task, base, review_only=False, plan=Fa
                                   for group, authors in groups.items()}, "uncovered": owed}
     if nm_status == "rejected" and ext_review is None:
         raise VerificationError(nm_data)
-    unknown_reader = ext_review is not None and model(ext_review["reader_model"], "reader_model") == "unknown"
+    latest_head_review = next((row for row in reversed(rows)
+                               if row["kind"] == "review" and row["head"] == eval_head), None)
+    newest_reader_row = latest_head_review if latest_head_review is not None else ext_review
+    unknown_reader = newest_reader_row is not None and model(newest_reader_row["reader_model"], "reader_model") == "unknown"
     for group, authors in sorted(groups.items(), key=lambda item: ("unknown" not in {a["family"] for a in item[1]}, item[0])):
         missing = uncovered(group, authors, effective_passes)
         if not missing:
             continue
-        reason = f"model family unknown for newest reader {ext_review['reader_model']}; " if unknown_reader else ""
+        reason = f"model family unknown for newest reader {newest_reader_row['reader_model']}; " if unknown_reader else ""
         if "unknown" in missing:
             raise VerificationError(f"{reason}uncovered commit group {group}, family {','.join(missing)}; {unknown_need(group, authors, '', ship_families)}, set each read's actual trigger answers and local report, then record each with: {env} {review_command(unknown_reader_placeholder(group, authors, ship_families), [group], groups)}; or repair the author evidence so every author model has a known family, or {captain_help}")
         raise VerificationError(f"{reason}uncovered commit group {group}, family {','.join(missing)}; each author family needs an exact-head PASS reading this group whose reader_family is known and different from it{mixed_note} (see --help for unknown-pipeline coverage); obtain the named read, set its actual trigger answers and local report, then record it with: {env} {review_command('OUTSIDE_FAMILY_MODEL', [group], groups)}")
@@ -1554,10 +1557,8 @@ def verify(records, rows, head, home, pr, task, base, review_only=False, plan=Fa
     if nm_pass is not None and not ext_covered and not nm_only_covered:
         primary = {**primary, "at": max(row["at"] for row in effective_passes)}
     if (ext_covered or nm_pass is None or not nm_only_covered) and unknown_reader:
-        raise VerificationError(f"model family unknown for newest reader {ext_review['reader_model']}; every group is covered by known-family reads, but the newest review must name a known reader family; obtain a reread from a known-family reader, set its actual trigger answers and local report, then record it with: {env} {review_command('KNOWN_FAMILY_MODEL', sorted(groups), groups)}")
+        raise VerificationError(f"model family unknown for newest reader {newest_reader_row['reader_model']}; every group is covered by known-family reads, but the newest review must name a known reader family; obtain a reread from a known-family reader, set its actual trigger answers and local report, then record it with: {env} {review_command('KNOWN_FAMILY_MODEL', sorted(groups), groups)}")
     if review_only:
-        latest_head_review = next((row for row in reversed(rows)
-                                   if row["kind"] == "review" and row["head"] == eval_head), None)
         trigger_rows = [row for row in (ext_review, latest_head_review) if row is not None]
         if nm_pass is not None and not ext_covered:
             trigger_rows.append(nm_pass)

@@ -1445,6 +1445,74 @@ test_pass_requires_dod_grades_and_skill_receipt_or_repair_lane() {
   out=$(run_verify "$case_trig_rev" "$HEAD1" --review-only --json 2>&1) || rc=$?
   [ "$rc" -eq 1 ] || fail "later --repair-lane PASS with widens_guard=yes must refuse --review-only: $out"
 
+  # A later --repair-lane PASS from an unknown reader family must still trigger the newest-reader guard.
+  local case_unk
+  case_unk=$(make_case pass-repair-unknown-reader)
+  printf 'VERDICT: PASS head=%s\nQualified clean review.\n' "$HEAD1" > "$case_unk/qualified.md"
+  FM_HOME="$case_unk/home" "$RECORD" review --pr "$URL" --head "$HEAD1" --verdict PASS \
+    --reader-model claude-sonnet-5-5 --author-groups '{"ship":["gpt-5.1"]}' \
+    --loosens-deny-allow-list no --widens-guard no --customer-data-billing-spend no \
+    --dod-grades-verified --skill-receipt-sha256 "1111111111111111111111111111111111111111111111111111111111111111" \
+    --report "$case_unk/qualified.md" >/dev/null || fail "clean qualified PASS should record for unknown-reader check"
+  printf 'VERDICT: PASS head=%s\nRepair lane unknown reader.\n' "$HEAD1" > "$case_unk/repair.md"
+  FM_HOME="$case_unk/home" "$RECORD" review --pr "$URL" --head "$HEAD1" --verdict PASS \
+    --reader-model mystery-model-1 --author-groups '{"ship":["gpt-5.1"]}' \
+    --loosens-deny-allow-list no --widens-guard no --customer-data-billing-spend no \
+    --repair-lane --report "$case_unk/repair.md" >/dev/null || fail "repair-lane unknown-reader PASS should record"
+  rc=0
+  out=$(run_verify "$case_unk" "$HEAD1" --review-only --json 2>&1) || rc=$?
+  [ "$rc" -eq 1 ] || fail "later --repair-lane PASS from unknown reader family must refuse verify: $out"
+  assert_contains "$out" "model family unknown for newest reader mystery-model-1" "unknown-family repair reader error did not name reader"
+
+  # A --repair-lane PASS must not reset the premise-redesign failure streak.
+  local case_streak h_fail h_repair h_pass streak_out
+  case_streak=$(make_case pass-repair-streak)
+  h_fail="1111111111111111111111111111111111111111"
+  h_repair="2222222222222222222222222222222222222222"
+  h_pass="3333333333333333333333333333333333333333"
+  printf 'VERDICT: FAIL head=%s\nPrior failure.\n' "$h_fail" > "$case_streak/fail.md"
+  FM_HOME="$case_streak/home" "$RECORD" review --pr "$URL" --head "$h_fail" --verdict FAIL \
+    --reader-model claude-sonnet-5-5 --author-groups '{"ship":["gpt-5.1"]}' \
+    --loosens-deny-allow-list no --widens-guard no --customer-data-billing-spend no \
+    --report "$case_streak/fail.md" >/dev/null || fail "streak FAIL should record"
+  printf 'VERDICT: PASS head=%s\nRepair lane row.\n' "$h_repair" > "$case_streak/repair.md"
+  FM_HOME="$case_streak/home" "$RECORD" review --pr "$URL" --head "$h_repair" --verdict PASS \
+    --reader-model claude-sonnet-5-5 --author-groups '{"ship":["gpt-5.1"]}' \
+    --loosens-deny-allow-list no --widens-guard no --customer-data-billing-spend no \
+    --repair-lane --report "$case_streak/repair.md" >/dev/null || fail "streak repair-lane PASS should record"
+  streak_out=$(python3 - "$ROOT/bin" "$case_streak/home" "$URL" "$HEAD1" "$h_fail" <<'PY'
+import importlib.util, sys
+from pathlib import Path
+bin_dir, home, url, head1, h_fail = sys.argv[1:6]
+spec = importlib.util.spec_from_file_location("prc", Path(bin_dir) / "fm-premise-redesign-check.py")
+prc = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(prc)
+heads, latest = prc.unified_fail_streak(url, head1, home_path=home, state_dir=Path(home) / "state")
+assert heads == [h_fail] and latest is not None, (heads, latest)
+print("STREAK_PRESERVED")
+PY
+) || fail "premise-redesign streak was reset by repair-lane PASS: $streak_out"
+  assert_contains "$streak_out" "STREAK_PRESERVED" "premise-redesign streak preservation assertion failed"
+  printf 'VERDICT: PASS head=%s\nQualified PASS.\n' "$h_pass" > "$case_streak/pass.md"
+  FM_HOME="$case_streak/home" "$RECORD" review --pr "$URL" --head "$h_pass" --verdict PASS \
+    --reader-model claude-sonnet-5-5 --author-groups '{"ship":["gpt-5.1"]}' \
+    --loosens-deny-allow-list no --widens-guard no --customer-data-billing-spend no \
+    --dod-grades-verified --skill-receipt-sha256 "1111111111111111111111111111111111111111111111111111111111111111" \
+    --report "$case_streak/pass.md" >/dev/null || fail "streak qualified PASS should record"
+  streak_out=$(python3 - "$ROOT/bin" "$case_streak/home" "$URL" "$HEAD1" <<'PY'
+import importlib.util, sys
+from pathlib import Path
+bin_dir, home, url, head1 = sys.argv[1:5]
+spec = importlib.util.spec_from_file_location("prc", Path(bin_dir) / "fm-premise-redesign-check.py")
+prc = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(prc)
+heads, latest = prc.unified_fail_streak(url, head1, home_path=home, state_dir=Path(home) / "state")
+assert heads == [] and latest is None, (heads, latest)
+print("STREAK_RESET")
+PY
+) || fail "qualified PASS did not reset premise-redesign streak: $streak_out"
+  assert_contains "$streak_out" "STREAK_RESET" "premise-redesign streak reset assertion failed"
+
   printf 'VERDICT: FAIL head=%s\nMissing criterion.\n' "$HEAD1" > "$case_dir/fail-report.md"
   FM_HOME="$case_dir/home" "$RECORD" review --pr "$URL" --head "$HEAD1" --verdict FAIL \
     --reader-model claude-sonnet-5-5 --author-groups '{"ship":["gpt-5.1"]}' \

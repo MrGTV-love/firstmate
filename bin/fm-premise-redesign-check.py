@@ -119,6 +119,8 @@ def unified_fail_streak(url, sha, home_path=None, state_dir=None, sidecar_data=N
         if kind != "review":
             continue
         if row.get("verdict") == "PASS":
+            if row.get("repair_lane"):
+                continue
             reset_at = max(reset_at, int(row.get("at") or 0))
             break
         if row.get("verdict") == "FAIL" and row_head:
