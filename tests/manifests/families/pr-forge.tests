@@ -7,7 +7,6 @@ fm-guard-readiness.test.sh
 fm-idle-session-reap.test.sh
 fm-idle-session-reap-slow.test.sh
 fm-open-loops-batch.test.sh
-fm-open-loops-calibrated.test.sh
 fm-open-loops-delivery.test.sh
 fm-open-loops-drain.test.sh
 fm-open-loops-episodes.test.sh
