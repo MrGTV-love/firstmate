@@ -228,6 +228,13 @@ jobs:
           if-no-files-found: warn
           overwrite: true
 
+  # Attempt-bound artifacts (`-a${{ github.run_attempt }}`) enforce F4 attempt
+  # provenance and prevent stale attempt-1 files from satisfying attempt 2.
+  # Because GitHub's "Re-run failed jobs" does not re-execute already-green
+  # `plan` or `contracts-*` jobs on attempt N+1, `pr-gate` intentionally fails
+  # closed on partial reruns rather than accepting unverified cross-attempt
+  # files. Recover from a transient CI_OUTAGE with a full workflow rerun
+  # (`gh run rerun <run-id>`, without `--failed`) or a new commit push.
   pr-gate:
     name: PR Gate
     runs-on: ubuntu-latest
@@ -250,7 +257,7 @@ jobs:
         with:
           pattern: fm-gate-*-a${{ github.run_attempt }}
           path: ${{ runner.temp }}/fm-gate-artifacts
-          merge-multiple: true
+          merge-multiple: false
       - name: Verify producer provenance and aggregate verdicts
         env:
           GH_TOKEN: ${{ github.token }}
@@ -292,19 +299,34 @@ jobs:
             expected_base=$(git rev-parse 'HEAD^1' 2>/dev/null || true)
           fi
 
-          expected_producer_json=$(python3 - <<'PY'
+          # Derive expected run identity from the GitHub Actions API run payload
+          # (cross-checked against runner context), while pinning workflow_path
+          # to the sole authorized PR Gate workflow file.
+          expected_producer_json=$(RUN_JSON_PATH="$run_json" python3 - <<'PY'
           import json, os
+          from pathlib import Path
+
+          run_path = Path(os.environ["RUN_JSON_PATH"])
+          api_run = {}
+          if run_path.is_file():
+              try:
+                  api_run = json.loads(run_path.read_text(encoding="utf-8"))
+              except (OSError, json.JSONDecodeError):
+                  api_run = {}
+          repo_name = (api_run.get("repository") or {}).get("full_name") or os.environ["GITHUB_REPOSITORY"]
+          run_id = api_run.get("id") if isinstance(api_run.get("id"), int) else int(os.environ["GITHUB_RUN_ID"])
+          run_attempt = api_run.get("run_attempt") if isinstance(api_run.get("run_attempt"), int) else int(os.environ["GITHUB_RUN_ATTEMPT"])
           print(json.dumps({
-              "repository": os.environ["GITHUB_REPOSITORY"],
+              "repository": repo_name,
               "workflow_path": ".github/workflows/pr-gate.yml",
-              "run_id": int(os.environ["GITHUB_RUN_ID"]),
-              "run_attempt": int(os.environ["GITHUB_RUN_ATTEMPT"]),
+              "run_id": run_id,
+              "run_attempt": run_attempt,
           }))
           PY
           )
 
           python3 ci/pr-gate.py aggregate \
-            --plan "$artifacts_dir/plan.json" \
+            --plan "$artifacts_dir/fm-gate-plan-policy-a${GITHUB_RUN_ATTEMPT}/plan.json" \
             --verdicts-dir "$artifacts_dir" \
             --expected-head "$FM_CI_EXPECTED_HEAD" \
             --expected-tree "$expected_tree" \

@@ -400,13 +400,21 @@ def select_changed_tests(
     return sorted(selected)
 
 
+NON_PORTABLE_MACOS_TESTS = frozenset(
+    {
+        "tests/fm-write-confinement.test.sh",
+        "tests/fm-ci-workflow.test.sh",
+    }
+)
+
+
 def build_changed_units(
     repo: Path, test_scripts: Sequence[str], weights: Dict[str, float]
 ) -> List[Dict[str, Any]]:
     units: List[Dict[str, Any]] = []
     for script in test_scripts:
         est_s = round(weights.get(script, 15.0), 2)
-        portable_macos = script != "tests/fm-write-confinement.test.sh"
+        portable_macos = script not in NON_PORTABLE_MACOS_TESTS
         full = repo / script
         chunked = False
         if est_s > 45.0 and full.is_file():
@@ -1953,7 +1961,7 @@ def build_provenance_manifest(
     else:
         raise ValueError("artifacts JSON must be an object or list of page objects")
 
-    verified_attempts: Dict[str, set[int]] = {}
+    verified_artifacts: Dict[str, Tuple[str, int]] = {}
     for page in pages:
         if not isinstance(page, dict):
             continue
@@ -1971,27 +1979,38 @@ def build_provenance_manifest(
                 continue
             base = m.group("base")
             attempt = int(m.group("attempt"))
-            verified_attempts.setdefault(base, set()).add(attempt)
+            verified_artifacts[name] = (base, attempt)
 
     lanes: Dict[str, Dict[str, Any]] = {}
     if artifacts_dir.is_dir():
-        for vfile in sorted(artifacts_dir.rglob("verdict-*.json")):
-            lane = vfile.name[len("verdict-") : -len(".json")]
-            expected_base = (
-                "fm-gate-plan-policy"
-                if lane == "plan-policy"
-                else f"fm-gate-verdict-{lane}"
-            )
-            attempts = verified_attempts.get(expected_base)
-            if not attempts:
+        # Bind each downloaded verdict file strictly to its own per-artifact
+        # directory (`actions/download-artifact` with `merge-multiple: false`),
+        # rejecting unisolated top-level files or files placed inside another
+        # lane's artifact directory.
+        for art_dir in sorted(artifacts_dir.iterdir()):
+            if not art_dir.is_dir():
                 continue
-            api_attempt = max(attempts)
-            lanes[lane] = {
+            art_name = art_dir.name
+            art_meta = verified_artifacts.get(art_name)
+            if art_meta is None:
+                continue
+            base, attempt = art_meta
+            if base == "fm-gate-plan-policy":
+                expected_lane = "plan-policy"
+            elif base.startswith("fm-gate-verdict-"):
+                expected_lane = base[len("fm-gate-verdict-") :]
+            else:
+                continue
+            vfile = art_dir / f"verdict-{expected_lane}.json"
+            if not vfile.is_file():
+                continue
+            lanes[expected_lane] = {
                 "repository": obs_repo,
                 "workflow_path": obs_workflow_path,
                 "run_id": obs_run_id,
-                "run_attempt": api_attempt,
-                "artifact_name": f"{expected_base}-a{api_attempt}",
+                "run_attempt": attempt,
+                "artifact_name": art_name,
+                "artifact_path": f"{art_name}/{vfile.name}",
                 "filename": vfile.name,
                 "sha256": hashlib.sha256(vfile.read_bytes()).hexdigest(),
             }
