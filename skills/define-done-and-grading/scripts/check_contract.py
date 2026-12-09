@@ -1116,6 +1116,7 @@ def check_contract(
 
     # 6. BLOCKERS: Structured `- **<IDs|Adoption>**: <dep> | Resolver: <who> | Clears when: <cond>`
     blocked_files_text: list[str] = []
+    blocked_ids: set[str] = set()
     for ln, line in sections.get("Blockers", []):
         if not BULLET_RE.match(line):
             continue
@@ -1137,11 +1138,28 @@ def check_contract(
             t_ids, bad_t = parse_strict_id_items(targets_raw)
             if bad_t or not t_ids:
                 issues.append(Issue("BLOCKER_BAD_TARGET", "error", ln, None, f"Blocker target '{targets_raw}' names neither 'Adoption' nor valid comma-separated criterion IDs."))
+            blocked_ids.update(t_ids)
             for tid in t_ids:
                 if tid not in known_ids:
                     issues.append(Issue("BLOCKER_UNKNOWN_ID", "error", ln, None, f"Blocker cites unknown criterion ID '{tid}'."))
 
     blocker_blob = "\n".join(blocked_files_text)
+
+    # A `gate` claims a deterministic rule, so its red/green pair must name the command a cold grader runs.
+    for card in cards:
+        if card.cid in blocked_ids or "gate" not in parse_authority_strict(card.fields.get("Authority", ""))[0]:
+            continue
+        pair = card.fields.get("Verify", "") + "\n" + card.fields.get("Edge/negative", "")
+        if not INLINE_CODE_RE.search(pair):
+            issues.append(
+                Issue(
+                    "GATE_NO_EXECUTABLE",
+                    "warning",
+                    card.field_lines.get("Verify", card.line),
+                    card.cid,
+                    f"Card {card.cid} claims Authority 'gate' but Verify and Edge/negative name no backticked command, script, or test; name it, use 'grader', or list the card under ## Blockers.",
+                )
+            )
 
     def _norm_decl_path(p: str) -> str:
         c = p.rstrip(".,;:")
@@ -1208,7 +1226,7 @@ def check_contract(
                 "error",
                 1,
                 None,
-                f"Contract is {word_count} words (>{hard_max_words} hard ceiling). Caching design/test internals causes review non-convergence; point to external sources or record '- Owner-Sprawl-Waiver: <ref>'.",
+                f"Contract is {word_count} words (>{hard_max_words} hard ceiling). Caching design/test internals causes review non-convergence; point to external sources, split independently verifiable subsystems into child contracts under a parent wiring contract, or record '- Owner-Sprawl-Waiver: <ref>'.",
             )
         )
     elif word_count > max_words:
