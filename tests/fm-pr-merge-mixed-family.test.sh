@@ -204,7 +204,7 @@ test_auto_review_recovers_a_partly_covered_mixed_family_pr() {
     "$head" > "$case_dir/external.md"
   review_record_command "$case_dir" review --pr "$AUTO_URL" --head "$head" --verdict PASS --reader-model claude-opus-5-5 \
     --author-groups '{"ship":["gpt-5.1-codex"]}' --covered-groups '["ship"]' --loosens-deny-allow-list no --widens-guard no \
-    --customer-data-billing-spend no --report "$case_dir/external.md" >/dev/null || fail "fam-partial: the ship-only Anthropic PASS was not recorded"
+    --customer-data-billing-spend no --dod-grades-verified --skill-receipt-sha256 "1111111111111111111111111111111111111111111111111111111111111111" --report "$case_dir/external.md" >/dev/null || fail "fam-partial: the ship-only Anthropic PASS was not recorded"
   out=$(review_record_command "$case_dir" plan --pr "$AUTO_URL" --head "$head" --task task-x1 --base "$base") || fail "fam-partial: plan failed: $out"
   "$JQ_BIN" -e '[.uncovered[] | {group, families, known_reader_outside}]
     == [{"group":"no-mistakes:anthropic","families":["anthropic"],"known_reader_outside":{"anthropic":[]}}]' <<<"$out" >/dev/null \
