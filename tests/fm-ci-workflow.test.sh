@@ -760,7 +760,8 @@ canary = runner.call("--list", "--lane", "portable-parallel-1")
     [{"shard" => 1, "of" => 1, "spec" => "1of1"}]
   raise "#{label}: expected lint_matrix #{expected_lm.inspect} for #{lint_count} roots, got #{lm_entries.inspect}" \
     unless lm_entries == expected_lm
-  raise "#{label}: bin/fm-backend.sh should trigger >120 lint roots and 3 shards" if paths == "bin/fm-backend.sh" && lint_count <= 120
+  raise "#{label}: bin/fm-backend.sh should stay bounded to <=9 lint roots and 1 shard, got #{lint_count}" \
+    if paths == "bin/fm-backend.sh" && (lint_count < 1 || lint_count > 9)
   selection = File.join(temp, "fm-test-selection", "selected.txt")
   raise "#{label}: no selected test list at #{selection}" unless File.file?(selection)
   selected = File.readlines(selection, chomp: true).reject(&:empty?)

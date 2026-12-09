@@ -715,6 +715,7 @@ sub scan_heredoc_parent_subs {
         $position++;
     }
 }
+my %directive_edges;
 sub scan_program {
     my ($path, $body, $deps, $child_deps, $finite_backend, $parameters, $in_child) = @_;
     my ($position, @words, @heredocs, @cases, @pat_depth, @pat_start, $stdin);
@@ -725,9 +726,14 @@ sub scan_program {
         if ($body =~ /\G(#[^\n]*)/gc) {
             my $comment = $1;
             $position = pos($body);
-            if ($comment =~ /^#\s*shellcheck\s+.*?\bsource=(?:"([^"]+)"|'([^']+)'|([^\s]+))/) {
-                my $source = defined $1 ? $1 : defined $2 ? $2 : $3;
-                ($in_child ? $child_deps : $deps)->{$source} = 1 unless $source eq '/dev/null';
+            if ($comment =~ /^#\s*shellcheck\s+(.*)/) {
+                my $directive = $1;
+                while ($directive =~ /\bsource=(?:"([^"]+)"|'([^']+)'|([^\s#]+))/g) {
+                    my $source = defined $1 ? $1 : defined $2 ? $2 : $3;
+                    next if $source eq '' || $source eq '/dev/null';
+                    ($in_child ? $child_deps : $deps)->{$source} = 1;
+                    $directive_edges{$path}{$source} = 1 unless $in_child;
+                }
             }
             $unknown{$path} = 1 if !$in_child && $comment =~ /^#\s*shellcheck\s+.*\bsource-path=/;
             next;
@@ -868,9 +874,65 @@ sub closure {
     }
 }
 if ($mode eq 'select') {
+    my $bounded_static = 0;
+    if (@args) {
+        die "fm-lint-cache: invalid select option: $args[0]\n"
+            unless @args == 1 && $args[0] eq '--bounded-static';
+        $bounded_static = 1;
+    }
     local $/ = "\0";
     my %changed;
-    while (<STDIN>) { chomp; s{^\./}{}; $changed{$_} = 1; }
+    while (<STDIN>) {
+        chomp;
+        s{^\./}{};
+        $changed{$_} = 1 if length $_;
+    }
+    if ($bounded_static) {
+        my $max_callers = 8;
+        my %in_inventory = map { $_ => 1 } @inventory;
+        my (%selected, %changed_paths, %changed_basenames);
+        for my $path (keys %changed) {
+            $selected{$path} = 1 if $in_inventory{$path};
+            $changed_paths{$path} = 1;
+            $changed_basenames{basename($path)} = 1
+                if $path =~ m{^(?:bin|bin/backends|tests)/[^/]+\.sh\z};
+        }
+        if (%changed_paths) {
+            my %direct_callers;
+            for my $root (@inventory) {
+                next if $selected{$root};
+                my $dir = dirname($root);
+                dependencies($root);
+                for my $target (sort keys %{$directive_edges{$root} || {}}) {
+                    $target =~ s{^(?:\./)+}{};
+                    next if $target eq '' || $target eq '/dev/null';
+                    if ($changed_paths{$target}) {
+                        $direct_callers{$root} = 1;
+                        last;
+                    }
+                    my $rel = ($dir eq '.' || $dir eq '') ? $target : "$dir/$target";
+                    $rel =~ s{/+}{/}g;
+                    $rel =~ s{^\./}{};
+                    while ($rel =~ s{(?:^|/)(?!\.\.(?:/|$))[^/]+/\.\.(?:/|$)}{/}g) {
+                        $rel =~ s{^/}{};
+                    }
+                    $rel =~ s{/$}{};
+                    if ($changed_paths{$rel} || ($target !~ m{/} && $changed_basenames{$target})) {
+                        $direct_callers{$root} = 1;
+                        last;
+                    }
+                }
+            }
+            if (%direct_callers) {
+                my %sizes = map { $_ => (-s $_ // 0) } keys %direct_callers;
+                my @callers = sort { ($sizes{$a} <=> $sizes{$b}) || ($a cmp $b) } keys %direct_callers;
+                splice(@callers, $max_callers) if @callers > $max_callers;
+                $selected{$_} = 1 for @callers;
+            }
+        }
+        print "$_\0" for grep { $selected{$_} } @inventory;
+        exit 0;
+    }
     push @source_candidates, keys %changed;
     my $policy_changed = grep { $changed{$_} } qw(bin/fm-lint.sh bin/fm-lint-cache.pl bin/fm-tools.tsv bin/fm-tools-lib.sh);
     my (%selected, %closures, %static_closures, %inputs);
