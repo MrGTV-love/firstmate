@@ -118,7 +118,7 @@ Each effective `FM_HOME` contains private operational directories.
 - Per-task steering-inbox records under `state/<id>.inbox/` (`bin/fm-task-inbox-lib.sh`).
 - The dated open-work ledger `state/open-loops.json`, published by `bin/fm-open-loops.sh --heartbeat`.
 - The heartbeat guard-workaround report `state/.guard-workarounds-next`, written by `bin/fm-watch.sh` as file output only; no wake presents it.
-- The append-only review-verdict and captain-word ledger `state/review-records.jsonl`, written only by `bin/fm-review-record.py`, whose header owns author-evidence derivation, pipeline-only unknown-family relief, mixed-family coverage, named-group coverage, and its format; see [Unrecorded pipeline author families](#unrecorded-pipeline-author-families) and [Mixed-family PRs](#mixed-family-prs) for the gate's harm-model reassessments.
+- The append-only review-verdict and captain-word ledger `state/review-records.jsonl`, written only by `bin/fm-review-record.py`, whose header owns author-evidence derivation, mixed-family coverage, named-group coverage, and its format; see [Mixed-family PRs](#mixed-family-prs) for the gate's harm-model reassessment.
 - The append-only launch author history `state/<id>.launch-models`, published by `bin/fm-spawn.sh`, whose header owns its format and relaunch behavior.
 - The append-only refusal friction ledger `state/friction.jsonl`, written only by `bin/fm-friction-ledger.py`; [Friction ledger](#friction-ledger) owns its schema and privacy contract.
 - The conditional-read ETag cache `state/gh-rest-cache/` and the last-seen GitHub quota buckets `state/gh-ratelimit.<resource>.json`, both owned by `bin/fm-gh-rest.sh`.
@@ -138,40 +138,13 @@ Each effective `FM_HOME` contains private operational directories.
 Firstmate reads these clones, but changes them only through the narrow guarded and concrete captain-approved exceptions in `AGENTS.md`.
 Untracked files and directories whose names begin with `scratchpad` are also gitignored, so temporary scratch does not make porcelain-based secondmate sync guards treat a home as dirty.
 
-### Unrecorded pipeline author families
-
-The review landing gate's coverage contract is owned by [`bin/fm-review-record.py`](../bin/fm-review-record.py)'s header and `--help`, including its bounded single-reader relief for `no-mistakes:unknown` and unchanged two-reader requirement for an unknown builder.
-The relief applies only when the ship group has at least one derived family and every ship family, derived or typed, is known; the sole reader's known family must differ from every ship family, and that reader is never an [in-gate `no-mistakes` certification](#in-gate-no-mistakes-review-certification).
-It also applies only when the pipeline evidence is proven absent: no state database, no matching run or invocation, or an invocation that records no model and no provider.
-Evidence that is present but unusable gets no relief and keeps the two-known-reader-families rule: an unreadable, corrupt or schema-changed database, a relative `NM_HOME`, conflicting provider/model families, or a recorded model of unknown family.
-The verifier reads the verifying host's `NM_HOME/state.sqlite`, so a run performed elsewhere can lack local invocation evidence even when the exact head has already received a known different-builder-family PASS.
-
-#### Guard harm-model reassessment
-
-Two known reader families guarantee that at least one differs from an unknown author, protecting against an author's family-specific blind spot receiving no independent read.
-The pipeline-only relief preserves known-builder independence, not that stronger guarantee for every possible pipeline author.
-The residual case is an unrecorded pipeline family that really equals the sole reader family, leaving pipeline-authored defects without a different-family read; a pipeline author or operator able to withhold run evidence could exploit it.
-Ship launch history, locally available invocation/provider evidence, exact-head report binding, and continued coverage of every known author family narrow the gap but cannot prove an unknown pipeline author's independence.
-One reader different from every ship family is enough for the builder-independence objective and avoids repeat reads caused only by a cross-host evidence gap, while unknown builders receive no relief.
-A ship group that holds any unknown family, even beside a known one, cannot prove that the sole pipeline reader differs from every builder, so its `no-mistakes:unknown` group keeps the two-known-reader-families rule.
-A host that holds the evidence but cannot read it must not get an easier rule than a successful read, which could have named a pipeline family equal to the sole reader's, so a read fault fails closed as before.
-The remaining residual case is therefore limited to a ship group whose families are all known, with the pipeline author family proven absent from the verifying host.
-When that single-reader relief is needed to cover the `no-mistakes:unknown` group in any window the verifier checks, that is the PASS reads after an exact-head FAIL that read the group or all exact-head PASS reads, with fewer than two different known reader families counted for the group in that window, the verifier discloses it on any accepted basis, including a captain-word whose later FAIL the relief cleared, as `pipeline author family not recorded`, and `bin/fm-pr-merge.sh` writes that fact into the existing merge-authority record rather than presenting pipeline independence as proven.
-A second family read before such a FAIL does not suppress the disclosure, because only the reads after the FAIL clear it.
-An unknown pipeline group read by two different known reader families in every checked window proves independence, and a fully known pipeline group needs no disclosure, so neither prints nor records the fact.
-That record is short-lived and is not an archive: the merge poll in `bin/fm-watch.sh` deletes it when it records the merge outcome, the outcome ledger does not keep the fact, and `bin/fm-teardown.sh` deletes any record left at task teardown.
-[`bin/fm-merge-authority-lib.sh`](../bin/fm-merge-authority-lib.sh) owns its optional-line extension and backward-compatible reader; legacy records without the fact remain readable.
-A portable authenticated run-author evidence carrier needs a separate producer, transfer, trust and replay contract and is not provided by this relief.
-The regressions are [`tests/fm-review-record.test.sh`](../tests/fm-review-record.test.sh) and [`tests/fm-pr-merge.test.sh`](../tests/fm-pr-merge.test.sh).
-
 ### Mixed-family PRs
 
 [`bin/fm-review-record.py`](../bin/fm-review-record.py)'s header and `--help` own the rule; this section owns its harm-model reassessment.
 A known author family F is covered by an exact-head PASS from a reader of another family that read F's group.
 On a PR whose derived author groups together hold two or more known families, F is also covered by an exact-head PASS from a reader of family F, but only when that PASS read the whole PR: its covered groups are `all`, or name every current group.
 A same-family PASS that read only part of the PR covers nothing for its own family, even when it also read another family's group.
-Typed author declarations never make a PR mixed, a PR built by one known family keeps the different-family rule, and unknown families keep the two-reader rule and the [unrecorded pipeline relief](#unrecorded-pipeline-author-families).
-The [in-gate `no-mistakes` certification](#in-gate-no-mistakes-review-certification) passes through the same coverage, so both merge paths change together.
+Typed author declarations never make a PR mixed, a PR built by one known family keeps the different-family rule, and unknown families keep the two-reader rule.
 The owner approved this relaxation on 2026-12-06: family separation stays best practice, but it is never the reason a PR goes unreviewed.
 
 #### Guard harm-model reassessment
@@ -183,7 +156,7 @@ A same-family read of part of the PR never covers its own family, so two familie
 The residual case is a family-specific blind spot in X's own commits that no other family reads, because X was the only reader.
 The verifier cannot know which readers were available, so it never decides that.
 [`bin/fm-pr-auto-review.py`](../bin/fm-pr-auto-review.py)'s reader preference is the only place availability is decided: a reader outside every author family first, then one outside every ship family, and any known family only when neither is left, in the `prefer_outside` order that `bin/fm-review-record.py plan` names.
-The verifier records the outcome instead: whenever the rule was needed to cover a family in any window it checks, it prints `reviewed by an authoring family (<families>)` on any accepted basis, and `bin/fm-pr-merge.sh` writes that fact into the merge-authority record after `pipeline author family not recorded`, with the short record lifetime described above.
+The verifier records the outcome instead: whenever the rule was needed to cover a family in any window it checks, it prints `reviewed by an authoring family (<families>)` on any accepted basis, and `bin/fm-pr-merge.sh` writes that fact into the merge-authority record.
 Exact-head binding, report validation, the trigger answers and every forge check are unchanged.
 An exact-head FAIL still stands until PASS reads at that head appended after it cover every group it read, and that coverage is this same rule, so on a mixed PR a later whole-PR read by an author family can clear it.
 The owner accepted that residual risk when approving the relaxation.
@@ -228,18 +201,6 @@ Their sensitivity controls remove only the tree comparison, the graft setting or
 The scratch-repository control shows instead that a proof run in the worktree writes to the task's object store; it shows no acceptance.
 Global configuration and global attributes are each removed by two independent settings, so their control removes the whole isolation rather than one line.
 System configuration and system attributes are removed but not exercised, because a test cannot plant those files.
-
-### In-gate no-mistakes review certification
-
-[`bin/fm-review-record.py`](../bin/fm-review-record.py)'s header owns in-gate `no-mistakes` review certification and reader/writer attribution.
-`bin/fm-review-record.py verify` accepts a passed, unoverridden `no-mistakes` run whose reader the same family coverage counts (see [Mixed-family PRs](#mixed-family-prs)) and whose `reviewed_tree` matches the live PR head's tree (or its clean base-branch merge tree) without a separate post-PR review; the header owns every condition and fail-closed case.
-
-#### Guard harm-model reassessment
-
-The guard prevents unreviewed or single-family-blind-spot changes and helper-phase production drift from merging autonomously.
-Matching `reviewed_tree` against the exact PR head tree (or an isolated `git merge-tree` merge with base-branch content), relying on `no-mistakes` phase write-boundaries, and requiring an unoverridden `review_certified_at` preserve cross-family review independence without spending a duplicate post-PR read.
-Because `<NM_HOME>/state.sqlite` is shared with the local `no-mistakes` CLI and daemon that confined workers execute, `bin/fm-review-record.py` enforces an absolute `NM_HOME`, a regular non-symlink single-link `lstat`, and SQLite `mode=ro`, while hostile same-UID SQLite tampering remains outside this cooperative pipeline store's local trust boundary.
-The in-gate reader never earns the single-reader relief for an unrecorded pipeline writer family (`no-mistakes:unknown`): that writer belongs to the same pipeline as the reader and may share its family, so the group still needs an external read outside every ship family or two different known reader families, one of which may be the in-gate reader.
 
 ### Friction ledger
 

@@ -453,11 +453,10 @@ PY2
   fm_test_empty_pipeline_db "$case_dir/nm"
   python3 -c 'import sqlite3, sys; db = sqlite3.connect(sys.argv[1]); db.execute("INSERT INTO runs VALUES (?, ?, ?, ?)", ("r1", "", "", sys.argv[2])); db.executemany("INSERT INTO agent_invocations VALUES (?, ?, ?, ?)", [("r1", "claude", "claude-sonnet-5-5", ""), ("r1", "codex", "", "")]); db.commit()' \
     "$case_dir/nm/state.sqlite" "$URL"
-  record_review "$case_dir" "$base_head" PASS sonnet '{"ship":["gpt-5.1"],"no-mistakes:unknown":["unknown"]}' >/dev/null || fail "record ship PASS"
-  record_review "$case_dir" "$base_head" PASS gpt-5.1 '{"no-mistakes:anthropic":["claude-sonnet-5-5"]}' >/dev/null || fail "record pipeline PASS"
+  record_review "$case_dir" "$base_head" PASS sonnet '{"ship":["gpt-5.1"]}' >/dev/null || fail "record ship PASS"
   rc=0
   out=$(NM_FIXTURE="$case_dir/nm" FM_GUARD_READINESS_CONFIG="$cfg" run_verify "$case_dir" "$base_head" --json) || rc=$?
-  expect_code 0 "$rc" "R15(i): pipeline families must not reject a valid pre-code check: $out"
+  expect_code 0 "$rc" "R15(i): state.sqlite pipeline runs must be ignored and never reject a valid pre-code check: $out"
   pass "R15 verify enforces Strict readiness, rejects cross-home fallback, preserves captain-word/FAIL/carry-over, and R13(e) proves enforcement"
 }
 

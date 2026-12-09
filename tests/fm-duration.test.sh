@@ -17,7 +17,6 @@ import platform
 import re
 import shlex
 import shutil
-import sqlite3
 import subprocess
 import sys
 import time
@@ -170,20 +169,15 @@ stalled = override_run('stall', ['sleep', '30'], FM_DURATION_NO_PROGRESS_SECS='2
 assert stalled.returncode == 124 and 'no_progress' in stalled.stderr, (stalled.returncode, stalled.stderr)
 assert any(r.get('event') == 'timeout' and r['key'] == 'stall' for r in rows())
 
-# A no-mistakes.<step> drive call waits quietly on the shared daemon, so silence
-# alone never stops it, while the same silence under a test.* key still does.
-# No wall-clock limit replaces that stop.
+# Silence without CPU progress stops any key, including former no-mistakes.*
+# keys now that the quiet-wait exemption has been removed.
 quiet_wait = [sys.executable, '-c', 'import time; time.sleep(4)']
-quiet_drive = override_run('no-mistakes.drive', quiet_wait, FM_DURATION_NO_PROGRESS_SECS='1', FM_DURATION_ABSOLUTE_SECS='60')
-assert quiet_drive.returncode == 0 and 'no_progress' not in quiet_drive.stderr, (quiet_drive.returncode, quiet_drive.stderr)
-assert rows()[-1]['key'] == 'no-mistakes.drive' and rows()[-1]['exit'] == 0
-assert not any(r.get('event') == 'timeout' and r['key'] == 'no-mistakes.drive' for r in rows())
 quiet_suite = override_run('test.tests/quiet.test.sh', quiet_wait, FM_DURATION_NO_PROGRESS_SECS='1', FM_DURATION_ABSOLUTE_SECS='60')
 assert quiet_suite.returncode == 124 and 'no_progress' in quiet_suite.stderr, (quiet_suite.returncode, quiet_suite.stderr)
 assert any(r.get('event') == 'timeout' and r['key'] == 'test.tests/quiet.test.sh' for r in rows())
-capped_drive = override_run('no-mistakes.capped', ['sleep', '4'], FM_DURATION_NO_PROGRESS_SECS='1', FM_DURATION_ABSOLUTE_SECS='2')
-assert capped_drive.returncode == 0 and 'absolute_limit' not in capped_drive.stderr and 'no_progress' not in capped_drive.stderr, (capped_drive.returncode, capped_drive.stderr)
-assert not any(r.get('event') == 'timeout' and r['key'] == 'no-mistakes.capped' for r in rows())
+former_quiet = override_run('no-mistakes.drive', quiet_wait, FM_DURATION_NO_PROGRESS_SECS='1', FM_DURATION_ABSOLUTE_SECS='60')
+assert former_quiet.returncode == 124 and 'no_progress' in former_quiet.stderr, (former_quiet.returncode, former_quiet.stderr)
+assert any(r.get('event') == 'timeout' and r['key'] == 'no-mistakes.drive' for r in rows())
 
 # CPU growth is progress even with no output, so a busy command outlives the stall
 # bound. The bound is several times the one-second CPU-time granularity of Linux
@@ -264,12 +258,6 @@ snapshot = trip_snapshot(crept.stderr, 'no_progress')
 assert 'rule: no_progress' in snapshot and 'columns: pid ppid stat cpu elapsed comm' in snapshot, snapshot
 assert any(line.split()[0] == str(crept_pid) for line in snapshot.splitlines() if line[:1].isdigit()), (crept_pid, snapshot)
 assert not any(marker in snapshot for marker in ('MARKER_ARGV0_c5creep', 'MARKER_ARGV_c5creep', 'MARKER_ENV_c5creep')), snapshot
-
-
-# A no-mistakes.<step> key has no stop of its own, creep or not: it runs to completion.
-nm_crept, nm_elapsed, _, _ = creep_run('no-mistakes.creep', 'nm-creep', FM_DURATION_NO_PROGRESS_SECS='2', FM_TEST_CREEP_SECS='6')
-assert nm_crept.returncode == 0 and 'no_progress' not in nm_crept.stderr, (nm_crept.returncode, nm_crept.stderr)
-assert nm_elapsed >= 6, nm_elapsed
 
 # Missing telemetry is never a stall: with no complete CPU sample the creeping
 # child is not stopped and runs to completion.
@@ -885,26 +873,6 @@ except BaseException:
     reap_owned(job, stubborn)
     raise
 
-# Completed no-mistakes step imports are idempotent samples whose historical
-# load is unknown; after five samples the step key has a measured limit.
-database = tmp / 'nm.sqlite'
-with sqlite3.connect(database) as db:
-    db.execute('CREATE TABLE step_results(id TEXT, run_id TEXT, step_name TEXT, duration_ms INTEGER, exit_code INTEGER, completed_at INTEGER)')
-    db.executemany('INSERT INTO step_results VALUES(?,?,?,?,?,?)', [(f's{n}', f'r{n}', 'review', n * 10000, 0, 1) for n in range(1, 6)] + [('s0', 'r1', 'test', 10000, 0, None)])
-cli('import-nm', database, 'r1')
-cli('import-nm', database, 'r1')
-imports = [r for r in rows() if r.get('key') == 'no-mistakes-step.review']
-assert len(imports) == 1 and imports[0]['duration_ms'] == 10000 and imports[0]['load_start'] is None
-assert not any(r.get('key') == 'no-mistakes.review' for r in rows())
-for n in range(2, 6):
-    cli('import-nm', database, f'r{n}')
-assert len([r for r in rows() if r.get('key') == 'no-mistakes-step.review']) == 5
-# Imported step samples are record-only: a wrapped drive call under its own key never inherits them.
-drive = cli('limit', 'no-mistakes.review', '--fallback', 30)
-assert drive.stdout.strip() == '30' and '0 of 5 samples' in drive.stderr, drive
-cli('run', 'no-mistakes.review', '--', 'bash', '-c', 'sleep 2')
-assert rows()[-1]['key'] == 'no-mistakes.review' and rows()[-1]['exit'] == 0 and not any(r.get('event') for r in rows() if r.get('key') == 'no-mistakes.review')
-
 # Retention: once a host/key exceeds the compaction threshold, only its newest
 # samples survive; timeout and filed rows are always kept.
 compact_ledger = tmp / 'compact.jsonl'
@@ -1137,11 +1105,6 @@ if shutil.which('tasks-axi'):
     retry_backlog.mkdir()
     original_env = env
     env = dict(env, FM_HOME=str(retry_home), FM_DATA_OVERRIDE=str(retry_home / 'data'), FM_CONFIG_OVERRIDE=str(retry_home / 'config'), FM_STATE_OVERRIDE=str(retry_home / 'state'))
-    with sqlite3.connect(database) as db:
-        db.executemany('INSERT INTO step_results VALUES(?,?,?,?,?,?)', [('retry1','retry-run','retry',10000,124,1), ('retry2','retry-run','retry',20000,137,1)])
-    cli('import-nm', database, 'retry-run')
-    assert len([r for r in rows() if r.get('key') == 'no-mistakes-step.retry' and 'exit' in r]) == 2
-    assert not any(r.get('key') == 'no-mistakes-step.retry' and 'event' in r for r in rows()), 'an imported exit code was guessed to be a timeout'
     cli('timeout', 'retry.key', 10000, '--event-id', 'retry1')
     cli('timeout', 'retry.key', 20000, '--event-id', 'retry2', expected=1)
     assert len([r for r in rows() if r.get('key') == 'retry.key' and r.get('event') == 'timeout']) == 2

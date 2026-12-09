@@ -7,7 +7,6 @@ fm-guard-readiness.test.sh
 fm-idle-session-reap.test.sh
 fm-idle-session-reap-slow.test.sh
 fm-open-loops-batch.test.sh
-fm-open-loops-calibrated.test.sh
 fm-open-loops-delivery.test.sh
 fm-open-loops-drain.test.sh
 fm-open-loops-episodes.test.sh
@@ -31,7 +30,6 @@ fm-pr-ready-reconcile.test.sh
 fm-pr-reviewers.test.sh
 fm-pr-state.test.sh
 fm-review-diff.test.sh
-fm-review-record-calibrated.test.sh
 fm-review-record-taskless.test.sh
 fm-review-record-zhipu.test.sh
 fm-review-record.test.sh
