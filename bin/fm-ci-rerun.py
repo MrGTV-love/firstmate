@@ -534,8 +534,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     # run_attempt == 1 and v_exit == 30 -> issue single --failed rerun.
     rerun_cmd = ["gh", "run", "rerun", run_id, "--failed"]
-    if explicit_repo:
-        rerun_cmd.extend(["--repo", explicit_repo])
+    if resolved_repo:
+        rerun_cmd.extend(["--repo", resolved_repo])
     cmd_str = " ".join(rerun_cmd)
 
     if args.dry_run:

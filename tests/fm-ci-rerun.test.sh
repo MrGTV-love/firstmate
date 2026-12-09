@@ -280,7 +280,7 @@ test_ci_outage_attempt1_reruns_once_and_attempt2_stops() {
   rerun_calls=$(count_lines "$w/rerun.log")
   [ "$rerun_calls" -eq 1 ] || fail "attempt 1 CI_OUTAGE issued $rerun_calls reruns, expected 1"
   rerun_line=$(cat "$w/rerun.log")
-  [ "$rerun_line" = "run rerun 2005 --failed" ] || fail "unexpected rerun command: $rerun_line"
+  [ "$rerun_line" = "run rerun 2005 --failed --repo example/firstmate" ] || fail "unexpected rerun command: $rerun_line"
   gh_log=$(cat "$w/gh.log")
   assert_contains "$gh_log" "run download 2005 -n fm-gate-verdict-final" "live attempt 1 did not download fm-gate-verdict-final"
   assert_contains "$gh_log" "api repos/example/firstmate/actions/runs/2005" "live attempt 1 did not query run metadata via gh api"
@@ -389,6 +389,22 @@ JSON
   pass "artifact download enforces run binding and invalid or unreadable verdicts fail closed with 0 reruns"
 }
 
+test_env_resolved_repo_passed_to_rerun_command() {
+  local w out rc rerun_line
+  w=$(make_rerun_world env-resolved-repo)
+  write_verdict "$w/artifacts/verdict-final.json" "CI_OUTAGE" 30
+
+  rc=0
+  out=$(PATH="$w/bin:$PATH" GITHUB_REPOSITORY="env-owner/env-repo" \
+    MOCK_GH_LOG="$w/gh.log" MOCK_RERUN_LOG="$w/rerun.log" \
+    MOCK_RUN_ID=3010 MOCK_RUN_ATTEMPT=1 MOCK_ARTIFACT_SRC="$w/artifacts/verdict-final.json" \
+    python3 "$RERUN_BIN" --run-id 3010 --json 2>&1) || rc=$?
+  [ "$rc" -eq 0 ] || fail "env-resolved repo attempt 1 CI_OUTAGE exited $rc, expected 0: $out"
+  rerun_line=$(cat "$w/rerun.log")
+  assert_contains "$rerun_line" "--repo env-owner/env-repo" "gh run rerun omitted GITHUB_REPOSITORY-resolved --repo: $rerun_line"
+  pass "GITHUB_REPOSITORY-resolved repo is passed explicitly to gh run rerun"
+}
+
 fm_ci_rerun_test_cases=(
   test_pass_verdict_no_rerun
   test_product_defect_never_reruns
@@ -398,5 +414,6 @@ fm_ci_rerun_test_cases=(
   test_live_override_flags_rejected
   test_missing_artifact_never_falls_back_to_check_runs
   test_artifact_download_and_fail_closed_invalid_verdicts
+  test_env_resolved_repo_passed_to_rerun_command
 )
 fm_test_run_cases "${fm_ci_rerun_test_cases[@]}" -- "$@"
