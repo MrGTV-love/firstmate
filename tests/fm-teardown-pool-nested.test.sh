@@ -70,12 +70,17 @@ test_shared_nested_copy_concludes_only_its_own_runtime() {
     add_fake_launchctl "$case_dir"
     mkdir -p "$NESTED_SLOT/.claude/nm/h"
     if [ "$ownership" = late ]; then
+      local ready_file="$case_dir/late-trap.ready" i=0
       late="$NESTED_COPY/late.txt"
       teardown_fixture_start "$NESTED_COPY" TERM bash -c \
-        'trap "printf \"late work\\n\" > \"$1\"; exit 0" TERM; while :; do sleep 1; done' \
-        _ "$late"
+        'child=; trap "printf \"late work\\n\" > \"$1\"; [ -z \"\$child\" ] || kill \"\$child\" 2>/dev/null || true; exit 0" TERM; sleep 300 & child=$!; : > "$2"; wait "$child"' \
+        _ "$late" "$ready_file"
       worker_pid=$TEARDOWN_FIXTURE_PID
-      sleep 0.3
+      while [ ! -e "$ready_file" ] && [ "$i" -lt 100 ]; do
+        sleep 0.05
+        i=$((i + 1))
+      done
+      [ -e "$ready_file" ] || fail "shared-nested-runtime-late: late-work fixture never armed its TERM trap"
       cp "$case_dir/state/task-x1.meta" "$case_dir/own.before"
     else
       teardown_fixture_start "$NESTED_COPY" KILL perl -e 'sleep'
