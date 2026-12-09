@@ -805,7 +805,7 @@ VERIFICATION
 
 repair_lane_path_is_gate_owner() {
   case "$1" in
-    docs/guards/*|docs/defaults/*|.github/workflows/*|AGENTS.md|\
+    docs/guards/*|docs/defaults/*|.github/workflows/*|.no-mistakes.yaml|AGENTS.md|\
     bin/fm-*guard*|bin/fm-*lint*|bin/fm-*prepush*|\
     bin/fm-*defaults*|bin/fm-*test-run*|bin/fm-*pr-merge*|bin/fm-*pr-auto-review*|\
     bin/fm-*landing-loop*|bin/fm-*duration*|bin/fm-*cpu-pass*|bin/fm-*tested-tree*|\

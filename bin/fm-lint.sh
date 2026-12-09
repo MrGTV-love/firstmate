@@ -1839,6 +1839,7 @@ tests/fm-model-index.test.sh	5728
 tests/fm-model-picker.test.sh	900
 tests/fm-muse-harness.test.sh	4074
 tests/fm-muse-signals-live-e2e.test.sh	6831
+tests/fm-nm-test-contract.test.sh	667
 tests/fm-no-mistakes-required.test.sh	719
 tests/fm-omp-composer-box-live-e2e.test.sh	2019
 tests/fm-omp-fallback-chain-live-e2e.test.sh	1067

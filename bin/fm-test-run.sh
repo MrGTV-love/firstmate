@@ -2761,7 +2761,7 @@ families_for_changed_path() {
       # firstmate test consumer, so they select no suite instead of refusing
       # as unmapped.
       ;;
-    .github/workflows/ci.yml)
+    .github/workflows/ci.yml|.no-mistakes.yaml)
       printf '%s\n' pure-contract-unit
       printf '%s\n' real-herdr-gated
       # Parses the tests-herdr job timeouts from ci.yml.
