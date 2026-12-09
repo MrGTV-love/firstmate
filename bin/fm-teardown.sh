@@ -7885,10 +7885,8 @@ if [ "$BACKEND" = herdr ]; then
 fi
 if [ "$KIND" != secondmate ]; then
   REPORT_RC=0
-  teardown_nm_beat_start
   FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" FM_DATA_OVERRIDE="$DATA" \
     "$SCRIPT_DIR/fm-inactive-reconcile.sh" report "$ID" ${FORCE:+"$FORCE"} || REPORT_RC=$?
-  teardown_nm_beat_stop
   if [ "$REPORT_RC" -eq "$FM_PROJECT_LOCK_BUSY_EXIT" ]; then
     echo "UNKNOWN: the no-mistakes daemon went silent, so whether $ID's final outcome is accepted is unknown; every durable task record is kept, retry teardown." >&2
     exit "$FM_PROJECT_LOCK_BUSY_EXIT"
