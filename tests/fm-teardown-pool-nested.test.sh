@@ -54,11 +54,9 @@ test_nested_slot_return_concludes_runs_and_agents_on_the_slot() {
   FM_FAKE_NM_ABORT_LOG="$case_dir/nm-abort.log" \
     run_teardown "$case_dir" > "$case_dir/stdout2" 2> "$case_dir/stderr2" || rc=$?
   expect_code 0 "$rc" "nested-slot-safety: the re-run must finish: $(tail -3 "$case_dir/stderr2")"
-  assert_grep "abort --run 01RUN" "$case_dir/nm-abort.log" \
-    "nested-slot-safety: the run parked on the returned slot's branch was not aborted"
   assert_absent "$NESTED_COPY" "nested-slot-safety: the nested copy was not removed"
   assert_grep "return --force $NESTED_SLOT" "$case_dir/treehouse.log" "nested-slot-safety: the slot was not returned"
-  pass "an in-slot launch agent refuses before any abort or signal, and once removed the re-run aborts the slot's parked run and returns it"
+  pass "an in-slot launch agent refuses before any signal, and once removed the re-run removes the nested copy and returns the slot"
 }
 
 # A forced teardown whose daemon is silent concludes two roots here, the nested copy
@@ -95,8 +93,18 @@ test_shared_nested_copy_concludes_only_its_own_runtime() {
     cp "$case_dir/state/parked.meta" "$case_dir/parked.before"
     add_fake_launchctl "$case_dir"
     mkdir -p "$NESTED_SLOT/.claude/nm/h"
-    teardown_fixture_start "$NESTED_COPY" KILL perl -e 'sleep'
-    worker_pid=$TEARDOWN_FIXTURE_PID
+    if [ "$ownership" = late ]; then
+      late="$NESTED_COPY/late.txt"
+      teardown_fixture_start "$NESTED_COPY" TERM bash -c \
+        'trap "printf \"late work\\n\" > \"$1\"; exit 0" TERM; while :; do sleep 1; done' \
+        _ "$late"
+      worker_pid=$TEARDOWN_FIXTURE_PID
+      sleep 0.3
+      cp "$case_dir/state/task-x1.meta" "$case_dir/own.before"
+    else
+      teardown_fixture_start "$NESTED_COPY" KILL perl -e 'sleep'
+      worker_pid=$TEARDOWN_FIXTURE_PID
+    fi
     teardown_fixture_start "$NESTED_SLOT/.claude/nm/h" KILL perl -e 'sleep'
     root_pid=$TEARDOWN_FIXTURE_PID
     root_label="$NM_AGENT_PREFIX.5a11c002"
@@ -108,8 +116,7 @@ test_shared_nested_copy_concludes_only_its_own_runtime() {
     fi
     late=
     if [ "$ownership" = late ]; then
-      late="$NESTED_COPY/late.txt"
-      cp "$case_dir/state/task-x1.meta" "$case_dir/own.before"
+      :
     fi
     head=$(git -C "$NESTED_COPY" rev-parse HEAD)
     rc=0
@@ -152,11 +159,7 @@ test_shared_nested_copy_concludes_only_its_own_runtime() {
     expect_code 0 "$rc" "$ownership: shared nested cleanup must succeed: $(cat "$case_dir/stderr")"
     [ "$own_survived" = 0 ] || fail "$ownership: the retiring task's own process survived"
     [ "$root_survived" = 1 ] || fail "$ownership: the parked root's daemon was killed"
-    if [ "$ownership" = own ]; then
-      assert_grep 'abort --run 01RUN' "$case_dir/nm-abort.log" 'the task-owned parked run was not concluded'
-    else
-      assert_absent "$case_dir/nm-abort.log" 'a foreign parked run was aborted'
-    fi
+    assert_absent "$case_dir/nm-abort.log" 'retired no-mistakes abort was invoked'
     assert_present "$case_dir/launchagents/$root_label.plist" 'the parked root launch agent was removed'
     assert_no_grep "bootout gui/$(id -u)/$root_label" "$case_dir/launchctl-calls" 'the parked root launch agent was unloaded'
     assert_present "$NESTED_COPY" 'shared cleanup removed the own nested copy'
@@ -2665,7 +2668,6 @@ test_return_missing_slot_reports_canonicalization_refusal
 test_child_return_custody_refusal_keeps_non_pool_worktree
 test_child_pool_return_custody_refusal_keeps_slot
 test_nested_slot_return_concludes_runs_and_agents_on_the_slot
-test_forced_nested_teardown_waits_one_stall_for_a_silent_daemon
 test_shared_nested_copy_concludes_only_its_own_runtime
 test_other_record_copy_overlap_is_component_aware
 test_forced_descendant_preserved_copy_refuses_before_cleanup
