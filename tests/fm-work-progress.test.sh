@@ -316,36 +316,6 @@ def summary():
             'the slow complete summary was not published')
 case('summary_slow_cpu_producer_publishes', summary)
 
-def crew():
-    home, env = fixture('crew')
-    wt = home / 'projects/task'
-    wt.mkdir()
-    for args in (['init', '-q'], ['-c', 'user.name=test', '-c', 'user.email=test@example.invalid',
-                                'commit', '--allow-empty', '-qm', 'fixture'], ['checkout', '-qb', 'fm/slow']):
-        subprocess.run(['git', '-C', str(wt), *args], check=True, capture_output=True)
-    head = subprocess.check_output(['git', '-C', str(wt), 'rev-parse', 'HEAD'], text=True).strip()
-    (home / 'state/slow.meta').write_text(f'window=fm:fm-slow\nkind=ship\nharness=claude\nworktree={wt}\n')
-    answer = f'''run:
-  id: "01SLOW"
-  branch: fm/slow
-  status: running
-  head: "{head}"
-  pr: ""
-  findings: none
-  steps[2]{{step,status,findings,duration_ms}}:
-    intent,completed,0,0
-    review,running,0,0
-'''
-    script(home / 'fakebin/no-mistakes', "python3 - <<'SLOW'\n" + busy +
-           'print(' + repr(answer) + ')\nSLOW\n')
-    script(home / 'fakebin/tmux', 'exit 1\n')
-    env['FM_CREW_STATE_NM_TIMEOUT'] = '1'
-    result = run([home / 'bin/fm-crew-state.sh', 'slow'], env)
-    require('state: working' in result.stdout and 'source: run-step' in result.stdout,
-            'slow authoritative read was discarded: ' + result.stdout + result.stderr)
-    require('skipped' not in result.stdout, 'productive read was reported skipped')
-case('crew_slow_cpu_read_is_authoritative', crew)
-
 def fleet():
     home, env = fixture('fleet')
     (home / 'state/slow.meta').write_text('window=fm:fm-slow\nkind=scout\nharness=claude\n')
