@@ -940,7 +940,7 @@ if ($mode eq 'select') {
                         }
                         next;
                     }
-                    if ($line !~ /^[ \t]*#/ && $line =~ /<<(-?)[ \t]*(?:'([^']+)'|"([^"]+)"|\\([A-Za-z_][A-Za-z0-9_]*)|([A-Za-z_][A-Za-z0-9_]*))/) {
+                    if ($line !~ /^[ \t]*#/ && $line =~ /(?<!<)<<(?!<)(-?)[ \t]*(?:'([^']+)'|"([^"]+)"|\\([A-Za-z_][A-Za-z0-9_]*)|([A-Za-z_][A-Za-z0-9_]*))/) {
                         $heredoc_strip = ($1 eq '-');
                         $heredoc_end = defined $2 ? $2 : defined $3 ? $3 : defined $4 ? $4 : $5;
                     }
