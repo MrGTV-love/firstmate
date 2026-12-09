@@ -190,9 +190,8 @@ So a truncated digest does neither of these:
 
 ## Shared wrapper and safety
 
-`bin/fm-sessionstart-run.sh` and `bin/fm-sessionstart-nudge.sh` share the same three eligibility owners.
+`bin/fm-sessionstart-run.sh` and `bin/fm-sessionstart-nudge.sh` share the same two eligibility owners.
 
-- They source `bin/fm-gate-refuse-lib.sh` and stay silent for a no-mistakes gate agent identified by `NO_MISTAKES_GATE` or a `.no-mistakes/repos/*.git` git-common-dir.
 - They stay silent for a [non-supervisor session](turnend-guard.md#non-supervisor-sessions), and the run wrapper then creates no state directory.
   Such a session that runs `bin/fm-session-start.sh` directly is refused the session lock and gets the read-only digest.
 - They share `bin/fm-primary-scope-lib.sh` with `bin/fm-turnend-guard.sh`, so every hook uses one primary-detection owner.

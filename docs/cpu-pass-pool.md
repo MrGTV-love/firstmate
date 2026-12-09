@@ -5,7 +5,7 @@ A test script, a parallel test worker, a lint root, or a load test takes a pass 
 When every pass is held, the next burst waits for one instead of adding to the run queue, and starts by itself when a holder ends.
 
 Burst passes count CPU workers, not agents.
-Interactive agents, lanes and sessions never take a pass, and starting a no-mistakes run never waits on the pool.
+Interactive agents, lanes and sessions never take a pass.
 
 This page owns the cross-repository protocol.
 `bin/fm-cpu-pass.sh` is its reference implementation; the [`bin/fm-cpu-pass.py` header](../bin/fm-cpu-pass.py) owns command behavior, while `bin/fm-cpu-pass.sh --help` lists subcommands and each subcommand's `--help` lists its options.
@@ -86,10 +86,8 @@ Waiting for a pass or a slot is by capacity alone: no elapsed time admits a wait
 
 ## Phase 1 cutover
 
-F6 is installed and live on this host since 2026-10-08 00:54 in the private no-mistakes build `v1.86.1-private.f6.20261008`.
-Its gate overlay disables the omp advisor and eager sub-agents for pipeline agents only.
 This change delivers the Firstmate side of Phase 1: the pool, `fm-test-run.sh` wiring, the cross-repository contract, and the measurement recipe.
-Phase 1 completes only when the Vernant participant lands as a separate Vernant-repository change, tracked as backlog item `vernant-cpu-pass-pool-participation`, alongside this Firstmate change and the live F6 overlay.
+Phase 1 completes only when the Vernant participant lands as a separate Vernant-repository change, tracked as backlog item `vernant-cpu-pass-pool-participation`, alongside this Firstmate change.
 
 ## Judging the pool
 

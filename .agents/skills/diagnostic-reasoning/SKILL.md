@@ -77,7 +77,7 @@ Run the sweep when the captain asks what agents keep getting wrong, or when you 
 Nothing schedules it automatically.
 The sweep reads and files; it never fixes.
 
-1. Read the evidence: `data/learnings.md` and `data/memory-archive.md`, the `state/*.status` events still on disk, scout reports under `data/<id>/report.md`, no-mistakes findings snapshots under `data/<id>/nm-*-findings.txt`, and failed CI runs and review findings on recent task PRs read through `gh-axi`.
+1. Read the evidence: `data/learnings.md` and `data/memory-archive.md`, the `state/*.status` events still on disk, scout reports under `data/<id>/report.md`, recorded review verdicts in `state/review-records.jsonl`, and failed CI runs and review findings on recent task PRs read through `gh-axi`.
 2. Group instances into mistake classes by root cause, using the trigger, masking condition, and symptom separation above, not by matching wording.
 3. Count evidence per class: list every instance with its source and date.
    A class qualifies for a guard at two or more instances from different tasks.

@@ -64,7 +64,7 @@ A forge composes with `direct-PR`, and the registry refuses it on `local-only`, 
 Confirm the source URL, local project name, delivery posture, and autonomy posture, stating the resolved default for each rather than asking the captain to invent one.
 Clone into `projects/<name>` and add the registry entry only after the destination is known to be unused.
 Then run the one step in "After clone or git init" below.
-A `direct-PR` project needs an `origin` remote and installs the fast pre-push guard (`bin/fm-prepush-hook.sh` or repo `pre-commit`), never `no-mistakes init`.
+A `direct-PR` project needs an `origin` remote and installs the fast pre-push guard (`bin/fm-prepush-hook.sh` or repo `pre-commit`).
 A `local-only` project may have no remote.
 Confirm the matching CLI is authenticated for a non-GitHub host: `glab auth login` for a GitLab project, whose merge watch and merge use glab, or a `tea login add` for a `forge=forgejo` project, whose merge watch, merge, and generated ship brief use tea.
 

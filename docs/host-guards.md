@@ -15,7 +15,7 @@ The memory family is `fm-mem-guard`; its engine header owns Linux/macOS diagnost
 It makes no Jev, model, or network call.
 The backend-neutral spawn owner and generated worker new-run instructions call the same admission wrapper; the root home's watcher observes through its existing check cadence and surfaces each already-queued memory payload once without duplicating rows.
 The process census reuses `fm-proc-info.py` for sandbox-safe kernel facts, supplements other-user RSS through `ps` when permitted, and records unreadable resident sizes explicitly rather than substituting zero.
-Paired task markers, a kernel cwd inside a no-mistakes run worktree or the declared local home, and their descendant trees provide fleet and run attribution without relying on process names or publishing cwd and environment contents.
+Paired task markers, a kernel cwd inside a task worktree or the declared local home, and their descendant trees provide fleet and run attribution without relying on process names or publishing cwd and environment contents.
 [Host memory admission](configuration.md#host-memory-admission) owns operator setup; `tests/fm-mem-guard.test.sh`, `tests/fm-project-capacity.test.sh`, and `tests/fm-watch-typesafe-health.test.sh` cover classification, actual admission, and identifying wake delivery.
 
 The process family is `fm-proc-guard`; its engine header owns the count semantics, thresholds, and census document.
