@@ -40,8 +40,9 @@ fm_test_drop_file() {
 # The code root and operational homes must be siblings: secondmate safety
 # correctly refuses homes inside the declared Firstmate repository.
 FIXTURE_ROOT="$TMP_ROOT/firstmate-code"
-mkdir -p "$FIXTURE_ROOT"
+mkdir -p "$FIXTURE_ROOT/skills"
 cp -R "$ROOT/bin" "$FIXTURE_ROOT/bin"
+cp -R "$ROOT/skills/define-done-and-grading" "$FIXTURE_ROOT/skills/define-done-and-grading"
 git -C "$FIXTURE_ROOT" init -q
 # The self-repository publication gate needs a readable code-root history to
 # prove the unrelated fixture projects are not firstmate's own repository.
