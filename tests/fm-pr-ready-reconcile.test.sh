@@ -94,14 +94,47 @@ if [ -f "$FM_READY_CASE/crew-state-burn.$1" ]; then
 fi
 if [ -f "$FM_READY_CASE/crew-state.$1" ]; then cat "$FM_READY_CASE/crew-state.$1"; fi
 SH
-  chmod +x "$FAKEBIN/gh" "$FAKEBIN/tail" "$FAKEBIN/fm-crew-state"
+  cat > "$FAKEBIN/tmux" <<'SH'
+#!/usr/bin/env bash
+case "${1:-}" in
+  list-windows)
+    for meta in "$FM_READY_CASE"/home/state/*.meta; do
+      [ -f "$meta" ] || continue
+      win=$(awk -F= '$1 == "window" { print $2; exit }' "$meta")
+      [ -n "$win" ] && printf '%s\n' "${win#*:}"
+    done
+    ;;
+  list-panes)
+    case "$*" in
+      *"#{window_name}|#{pane_id}|#{pane_pid}"*)
+        for meta in "$FM_READY_CASE"/home/state/*.meta; do
+          [ -f "$meta" ] || continue
+          win=$(awk -F= '$1 == "window" { print $2; exit }' "$meta")
+          [ -n "$win" ] && printf '%s|%%1|%s\n' "${win#*:}" "$$"
+        done
+        ;;
+      *"#{pane_current_command}"*) printf 'codex\n' ;;
+      *"#{pane_pid}"*) printf '%s\n' "$$" ;;
+    esac
+    ;;
+  display-message)
+    case "$*" in
+      *"#{pane_current_command}"*) printf 'codex\n' ;;
+      *"#{pane_id}"*) printf '%%1\n' ;;
+      *) printf 'firstmate\n' ;;
+    esac
+    ;;
+esac
+exit 0
+SH
+  chmod +x "$FAKEBIN/gh" "$FAKEBIN/tail" "$FAKEBIN/fm-crew-state" "$FAKEBIN/tmux"
   : > "$CASE/gh.calls"
 }
 
 write_ship() {  # <id> [kind] [mode]
   local id=$1
   fm_write_meta "$CASE/home/state/$id.meta" "kind=${2:-ship}" "mode=${3:-no-mistakes}" \
-    "project=$CASE/project" "worktree=$CASE/project" "branch=main"
+    "window=firstmate:fm-$id" "project=$CASE/project" "worktree=$CASE/project" "branch=main"
   printf 'done [at=1792479210]: PR %s checks green at %s\n' "$URL" "$HEAD" \
     > "$CASE/home/state/$id.status"
 }
@@ -149,7 +182,7 @@ occupancy() {
   local lock
   FM_HOME="$CASE/home"
   lock=$(fm_treehouse_project_lock_path "$CASE/project")
-  fm_project_capacity_occupants "$lock" "$CASE/project" "$CASE/home/state" ignored || fail "$FM_PROJECT_CAPACITY_ERROR"
+  FM_READY_CASE="$CASE" PATH="$FAKEBIN:$PATH" fm_project_capacity_occupants "$lock" "$CASE/project" "$CASE/home/state" ignored || fail "$FM_PROJECT_CAPACITY_ERROR"
   printf '%s\n' "$FM_PROJECT_CAPACITY_OCCUPANTS"
 }
 

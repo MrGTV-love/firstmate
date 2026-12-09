@@ -1414,6 +1414,210 @@ test_relative_root_and_production_child_shell_helpers_stay_cacheable() {
   pass "relative root canonicalizes and production child-shell test helpers stay cacheable without fan-out"
 }
 
+test_changed_base_docs_and_skills_select_zero_roots() {
+  local tmp repo listed all part selected
+  tmp=$(fm_test_tmproot fm-lint-changed-base-docs-skills)
+  repo="$tmp/repo"
+  fm_lint_small_repo "$repo"
+  mkdir -p "$repo/docs" "$repo/.agents/skills/example/scripts"
+  printf '# Guide\n' > "$repo/docs/guide.md"
+  printf '# Repo\n' > "$repo/README.md"
+  printf '# Skill\n' > "$repo/.agents/skills/example/SKILL.md"
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$repo/.agents/skills/example/scripts/helper.sh"
+  cat > "$repo/bin/dynamic-unknown.sh" <<'SH'
+#!/usr/bin/env bash
+target=${1:-/dev/null}
+# shellcheck source=/dev/null
+. "$target"
+SH
+  git -C "$repo" init -q
+  git -C "$repo" config user.name fixture
+  git -C "$repo" config user.email fixture@example.invalid
+  git -C "$repo" add .
+  git -C "$repo" commit -qm base
+
+  printf 'more docs\n' >> "$repo/docs/guide.md"
+  printf 'readme update\n' >> "$repo/README.md"
+  git -C "$repo" add docs/guide.md README.md
+  git -C "$repo" commit -qm docs-only
+  listed=$(CI=true GITHUB_ACTIONS=true "$repo/bin/fm-lint.sh" --changed-base HEAD^1 --list-files) \
+    || fail "docs-only --changed-base --list-files failed"
+  [ -z "$listed" ] || fail "docs-only diff selected unrelated roots: $listed"
+
+  printf 'skill update\n' >> "$repo/.agents/skills/example/SKILL.md"
+  printf '# skill script update\n' >> "$repo/.agents/skills/example/scripts/helper.sh"
+  git -C "$repo" add .agents/skills/example/SKILL.md .agents/skills/example/scripts/helper.sh
+  git -C "$repo" commit -qm skills-only
+  listed=$(CI=true GITHUB_ACTIONS=true "$repo/bin/fm-lint.sh" --changed-base HEAD^1 --list-files) \
+    || fail "skills-only --changed-base --list-files failed"
+  [ -z "$listed" ] || fail ".agents/skills/-only diff selected unrelated roots: $listed"
+
+  # Partitioned full canonical ShellCheck remains complete and unaffected.
+  all=$(CI=true "$repo/bin/fm-lint.sh" --list-files | LC_ALL=C sort)
+  : > "$tmp/union"
+  for part in 1of3 2of3 3of3; do
+    selected=$(CI=true "$repo/bin/fm-lint.sh" --partition "$part" --list-files) \
+      || fail "partition $part failed"
+    [ -z "$selected" ] || printf '%s\n' "$selected" >> "$tmp/union"
+  done
+  [ "$(LC_ALL=C sort "$tmp/union")" = "$all" ] \
+    || fail "partitions 1of3..3of3 did not cover the full canonical inventory"
+  pass "--changed-base selects zero roots on docs-only and .agents/skills/-only diffs while partitions keep full coverage"
+}
+
+test_changed_base_bounded_static_callers_cap_and_spellings() {
+  local tmp repo listed count idx pad
+  tmp=$(fm_test_tmproot fm-lint-changed-base-cap)
+  repo="$tmp/repo"
+  fm_lint_small_repo "$repo"
+  cat > "$repo/bin/helper.sh" <<'SH'
+#!/usr/bin/env bash
+helper_ping() {
+  printf 'ok\n'
+}
+SH
+  cat > "$repo/bin/dynamic-unknown.sh" <<'SH'
+#!/usr/bin/env bash
+target=${1:-/dev/null}
+# shellcheck source=/dev/null
+. "$target"
+SH
+  # 10 direct static callers with strictly increasing file sizes and varied source= spellings.
+  cat > "$repo/bin/caller-01.sh" <<'SH'
+#!/usr/bin/env bash
+# shellcheck source=bin/helper.sh
+. bin/helper.sh
+helper_ping
+SH
+  cat > "$repo/bin/caller-02.sh" <<'SH'
+#!/usr/bin/env bash
+# shellcheck source="./bin/helper.sh"
+. bin/helper.sh
+helper_ping
+# pad 02
+SH
+  cat > "$repo/bin/caller-03.sh" <<'SH'
+#!/usr/bin/env bash
+# shellcheck source='bin/helper.sh'
+. bin/helper.sh
+helper_ping
+# pad 03 03
+SH
+  cat > "$repo/bin/caller-04.sh" <<'SH'
+#!/usr/bin/env bash
+# shellcheck disable=SC1091 source=./helper.sh
+. bin/helper.sh
+helper_ping
+# pad 04 04 04
+SH
+  cat > "$repo/bin/caller-05.sh" <<'SH'
+#!/usr/bin/env bash
+# shellcheck source=helper.sh
+. bin/helper.sh
+helper_ping
+# pad 05 05 05 05 05
+SH
+  pad="# padding"
+  for idx in 06 07 08 09 10; do
+    pad="$pad padding-$idx-$idx-$idx-$idx"
+    cat > "$repo/bin/caller-$idx.sh" <<SH
+#!/usr/bin/env bash
+# shellcheck source=bin/helper.sh
+. bin/helper.sh
+helper_ping
+$pad
+SH
+  done
+  git -C "$repo" init -q
+  git -C "$repo" config user.name fixture
+  git -C "$repo" config user.email fixture@example.invalid
+  git -C "$repo" add .
+  git -C "$repo" commit -qm base
+
+  printf '# touched\n' >> "$repo/bin/helper.sh"
+  git -C "$repo" add bin/helper.sh
+  git -C "$repo" commit -qm touch-helper
+
+  listed=$(CI=true GITHUB_ACTIONS=true "$repo/bin/fm-lint.sh" --changed-base HEAD^1 --list-files) \
+    || fail "bounded caller --changed-base --list-files failed"
+  assert_contains "$listed" "bin/helper.sh" "changed canonical helper was not selected"
+  for idx in 01 02 03 04 05 06 07 08; do
+    assert_contains "$listed" "bin/caller-$idx.sh" "smallest direct static caller bin/caller-$idx.sh was omitted"
+  done
+  assert_not_contains "$listed" "bin/caller-09.sh" "caller cap exceeded: bin/caller-09.sh should be excluded"
+  assert_not_contains "$listed" "bin/caller-10.sh" "caller cap exceeded: bin/caller-10.sh should be excluded"
+  assert_not_contains "$listed" "bin/dynamic-unknown.sh" "unknown-import root was pulled into bounded --changed-base selection"
+  count=$(printf '%s\n' "$listed" | grep -c .)
+  [ "$count" -eq 9 ] || fail "expected 9 selected roots (helper + 8 callers), got $count: $listed"
+  pass "--changed-base caps direct static # shellcheck source= callers at the 8 smallest across path, quoted, ./, and basename spellings"
+}
+
+test_changed_base_catches_planted_error_in_touched_and_sourced_helper() {
+  pinned_ready || { pass "SKIP (ShellCheck $REQUIRED not resolved): --changed-base planted error check"; return; }
+  local tmp repo out rc
+  tmp=$(fm_test_tmproot fm-lint-changed-base-planted)
+  repo="$tmp/repo"
+  fm_lint_small_repo "$repo"
+  cat > "$repo/bin/helper.sh" <<'SH'
+#!/usr/bin/env bash
+helper_fn() {
+  printf 'initial\n'
+}
+SH
+  cat > "$repo/bin/caller-a.sh" <<'SH'
+#!/usr/bin/env bash
+# shellcheck source="./bin/helper.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helper.sh"
+helper_fn
+SH
+  git -C "$repo" init -q
+  git -C "$repo" config user.name fixture
+  git -C "$repo" config user.email fixture@example.invalid
+  git -C "$repo" add .
+  git -C "$repo" commit -qm base
+
+  # 1) Planted ShellCheck error in a directly touched script.
+  cat >> "$repo/bin/caller-a.sh" <<'SH'
+bad_touched() {
+  local a= b=
+  printf '%s\n' "$a$b"
+}
+bad_touched
+SH
+  git -C "$repo" add bin/caller-a.sh
+  git -C "$repo" commit -qm plant-touched
+  rc=0
+  out=$(CI=true GITHUB_ACTIONS=true FM_LINT_CACHE_DIR=off \
+    "$repo/bin/fm-lint.sh" --changed-base HEAD^1 --jobs 1 2>&1) || rc=$?
+  [ "$rc" -ne 0 ] || fail "--changed-base missed planted error in touched script: $out"
+  assert_contains "$out" SC1007 "--changed-base did not report SC1007 on touched script"
+
+  # 2) Reset caller clean, then plant a cross-file error triggered only via static # shellcheck source= helper.
+  cat > "$repo/bin/caller-a.sh" <<'SH'
+#!/usr/bin/env bash
+# shellcheck source="./bin/helper.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helper.sh"
+helper_fn
+SH
+  git -C "$repo" add bin/caller-a.sh
+  git -C "$repo" commit -qm clean-caller
+  cat > "$repo/bin/helper.sh" <<'SH'
+#!/usr/bin/env bash
+helper_fn() {
+  printf '%s\n' "$1"
+}
+SH
+  git -C "$repo" add bin/helper.sh
+  git -C "$repo" commit -qm plant-helper
+  rc=0
+  out=$(CI=true GITHUB_ACTIONS=true FM_LINT_CACHE_DIR=off \
+    "$repo/bin/fm-lint.sh" --changed-base HEAD^1 --jobs 1 2>&1) || rc=$?
+  [ "$rc" -ne 0 ] || fail "--changed-base missed planted error via static # shellcheck source= helper: $out"
+  assert_contains "$out" SC2119 "--changed-base did not report cross-file SC2119 from static helper caller"
+  assert_contains "$out" "In bin/caller-a.sh line" "--changed-base did not analyze static caller bin/caller-a.sh"
+  pass "--changed-base catches planted ShellCheck errors in touched scripts and statically sourced helpers"
+}
+
 fm_lint_test_cases=(
 test_command_words_exclude_inert_source_text
 test_child_shell_imports_select_and_invalidate_callers
@@ -1439,5 +1643,8 @@ test_canonical_partitions_balance_measured_cost
 test_changed_base_shards_preserve_coverage_and_owner_once
 test_child_shell_strings_stay_outside_shellcheck_read_set
 test_relative_root_and_production_child_shell_helpers_stay_cacheable
+test_changed_base_docs_and_skills_select_zero_roots
+test_changed_base_bounded_static_callers_cap_and_spellings
+test_changed_base_catches_planted_error_in_touched_and_sourced_helper
 )
-fm_lint_run "$@"
+fm_test_run_cases "${fm_lint_test_cases[@]}" -- "$@"
