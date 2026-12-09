@@ -1107,21 +1107,23 @@ RUBY
   pass "lint-pr routes same-repo PRs to literal fm-linux while full-matrix lanes honor FM_LINUX_FULL_RUNNER and fork PRs, gates, and cpu-pass stay on ubuntu-latest"
 }
 
-test_ci_matrices_match_executable_partitions
-test_pr_scope_job_predicates_and_ci_gate
-test_pr_plan_scope_on_fixture_merges
-test_only_file_filters_lanes_to_the_listed_tests
-test_lane_jobs_filter_to_the_selection_on_a_narrow_plan
-test_family_parallel_shards_are_family_pure
-test_lint_changed_base_overrides_ci_full_inventory
-test_pr_pushes_supersede_within_one_pr
-test_separate_prs_do_not_cancel_each_other
-test_main_pushes_coalesce_to_single_live_run
-test_main_push_respects_24_slot_cap
-test_every_job_has_a_finite_timeout
-test_every_job_belongs_to_exactly_one_timeout_tier
-test_fast_tier_shares_one_short_tripwire
-test_normal_tier_shares_one_budget
-test_heavy_tier_keeps_a_step_tripwire_under_a_job_backstop
-test_parallel_lanes_pass_the_modeled_job_count
-test_linux_runner_variables_and_fork_fallback
+fm_test_run_cases \
+  test_ci_matrices_match_executable_partitions \
+  test_pr_scope_job_predicates_and_ci_gate \
+  test_pr_plan_scope_on_fixture_merges \
+  test_only_file_filters_lanes_to_the_listed_tests \
+  test_lane_jobs_filter_to_the_selection_on_a_narrow_plan \
+  test_family_parallel_shards_are_family_pure \
+  test_lint_changed_base_overrides_ci_full_inventory \
+  test_pr_pushes_supersede_within_one_pr \
+  test_separate_prs_do_not_cancel_each_other \
+  test_main_pushes_coalesce_to_single_live_run \
+  test_main_push_respects_24_slot_cap \
+  test_every_job_has_a_finite_timeout \
+  test_every_job_belongs_to_exactly_one_timeout_tier \
+  test_fast_tier_shares_one_short_tripwire \
+  test_normal_tier_shares_one_budget \
+  test_heavy_tier_keeps_a_step_tripwire_under_a_job_backstop \
+  test_parallel_lanes_pass_the_modeled_job_count \
+  test_linux_runner_variables_and_fork_fallback \
+  -- "$@"
