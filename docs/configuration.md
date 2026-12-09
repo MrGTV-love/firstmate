@@ -389,7 +389,7 @@ These are the bounds set by the captain-approved architecture.
 Every existing captain gate remains unchanged in either posture.
 Homes on other primary harnesses do not load the Pi branch extension; shared per-task lease behavior is owned by `bin/fm-lease-lib.sh`.
 
-The [`operational-home-layout`](../.agents/skills/operational-home-layout/SKILL.md) skill's `state/` inventory routes the branch's runtime files to their format and lifecycle owners.
+The [operational home layout](#operational-home-layout-and-state) section and the owning script headers route the branch's `state/` runtime files to their format and lifecycle owners.
 
 ### Outcome delivery and acknowledgement
 
