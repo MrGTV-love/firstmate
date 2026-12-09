@@ -1006,14 +1006,6 @@ Without the flag, registration performs no baseline read, polls make no GitHub r
 The wake only notifies; merge authority, the automatic review and merge sequence, and `bin/fm-pr-merge.sh`'s live checks are unchanged by the flag.
 The flag is home-local, is not inherited by secondmate homes, and takes effect on the next check sweep.
 
-## No-mistakes pipeline spend (config/pipeline-spend)
-
-The optional local, gitignored `config/pipeline-spend` presence flag opts this home into recording per-task no-mistakes pipeline spend in `data/pipeline-spend.jsonl` during teardown.
-When the flag is absent, teardown skips recording and the recorder exits before reading task metadata, no-mistakes state, or the spend ledger.
-An existing ledger is left untouched while recording is disabled.
-
-[`bin/fm-pipeline-spend.sh`](../bin/fm-pipeline-spend.sh) owns attribution, token accounting, unavailable-source records, and the private ledger schema; totals with unknown token fields are lower bounds, not complete spend estimates.
-
 ## Open-work ledger (config/open-loops.json)
 
 `bin/fm-open-loops.sh` reconciles this home's recorded obligations against live worker and delivery evidence.
@@ -1890,24 +1882,6 @@ Each holder records its pid and the epoch at which it took the slot in its slot 
 A waiting copy runs one `ps` call for each holder in its notice and flags a record as stale when its pid is gone or its process started more than 2 seconds after the recorded epoch.
 The 2 seconds absorb the one-second resolution of `ps` start times, so a live holder is never flagged for clock rounding.
 A `flock` that fails for any reason other than a held lock runs the suite without a slot and says so.
-
-## Gate defaults (.no-mistakes.yaml)
-
-The tracked `.no-mistakes.yaml` sets `test.evidence.store_in_repo: true` and pins `commands.lint` to `bin/fm-lint.sh && bin/fm-pr-guards.sh`, the same owners CI invokes.
-`bin/fm-pr-guards.sh` runs the guard checks of CI's `Test coverage guard` job, so a violation fails the lint step, where lint auto-fix can repair it before push; its test-size check only reports.
-Storing evidence in the repo publishes each run's test artifacts to the orphan `no-mistakes/evidence` branch and links them from the PR body, instead of keeping them on local disk under the no-mistakes home.
-
-That branch shares no history with code branches, so evidence never enters a pushed feature branch or the default branch; the worktree's `.no-mistakes/` stays local and CI rejects tracked entries under that path.
-The [`firstmate-coding-guidelines` skill](../.agents/skills/firstmate-coding-guidelines/SKILL.md#repo-style-rules) and `AGENTS.md` section 7 own why broad local test sweeps stay disabled outside CI and only targeted local checks run before push.
-
-`commands.test` executes code, so no-mistakes honors it only from the default-branch copy of `.no-mistakes.yaml`; a pushed branch cannot change what the gate runs.
-
-It also sets `rebase: strategy: merge`, so the rebase step merges newer main instead of rewriting the submitted commits; no-mistakes honors that setting only from the default-branch copy, and [`tests/fm-nm-test-contract.test.sh`](../tests/fm-nm-test-contract.test.sh) pins it.
-[Event-driven supervision](architecture.md#event-driven-supervision) owns its effect on run binding and the CI conflict-repair path it does not cover.
-
-It also sets `ci.fast_clean_merge_reattest: true`, so a proven clean two-parent merge of newer main over an already-attested head skips local Review, Test, and Document and runs deterministic Lint, Push, PR re-attestation, and remote CI instead; no-mistakes honors that setting only from the default-branch copy, and [`tests/fm-nm-test-contract.test.sh`](../tests/fm-nm-test-contract.test.sh) pins it.
-
-The tracked `.no-mistakes.yaml` lists no `protected_paths`, so a pipeline agent's edit to `.gitignore` or `.ignore` is reviewed like any other line instead of stopping the run for an operator answer.
 See [CONTRIBUTING.md](../CONTRIBUTING.md) for the firstmate-specific local test policy and entry points.
 
 Portable shard evidence and coverage rules are in [fm-test-portable-shards.md](fm-test-portable-shards.md); [herdr-backend.md](herdr-backend.md#destructive-lab-safety) owns the real-Herdr lane's isolation boundary, and [runtime-backends.md](verification/runtime-backends.md#herdr) owns active evidence.

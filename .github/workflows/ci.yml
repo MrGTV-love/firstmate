@@ -91,7 +91,7 @@ jobs:
                 bin/fm-tools.tsv) verify_tools=true run_macos=true ;;
               esac
               case "$path" in
-                .github/workflows/ci.yml|.no-mistakes.yaml|\
+                .github/workflows/ci.yml|\
                 bin/fm-test-run.sh|bin/fm-test-isolation-proof.sh|\
                 bin/fm-lint.sh|bin/fm-lint-cache.pl|bin/fm-lint-workflows.sh|\
                 bin/fm-tools.tsv|bin/fm-tools-lib.sh|bin/fm-tool.sh|bin/fm-ci-install-tools.sh|\
