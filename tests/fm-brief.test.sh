@@ -205,12 +205,14 @@ test_ship_modes_generate_clean_briefs() {
   for id_mode in "brief-nomistakes-a1:no-mistakes" "brief-directpr-a2:direct-PR" "brief-localonly-a3:local-only"; do
     id=${id_mode%%:*}
     mode=${id_mode##*:}
+    expected_mode=$mode
+    [ "$mode" != no-mistakes ] || expected_mode=direct-PR
     FM_HOME="$home" "$ROOT/bin/fm-brief.sh" "$id" some-proj --mode "$mode" >/dev/null 2>&1; status=$?
     expect_code 0 "$status" "fm-brief.sh $id --mode $mode should exit 0"
     brief="$home/data/$id/brief.md"
     assert_present "$brief" "$id: brief was not scaffolded"
     assert_grep "# Definition of done" "$brief" "$id: brief missing Definition of done section"
-    grep -qx "Delivery contract: mode=$mode" "$brief" \
+    grep -qx "Delivery contract: mode=$expected_mode" "$brief" \
       || fail "$id: brief did not record its machine-readable delivery contract line"
     assert_grep "{TASK}" "$brief" "$id: brief missing the {TASK} placeholder"
     assert_grep "{FIRSTMATE_SPEC}" "$brief" "$id: brief missing the {FIRSTMATE_SPEC} placeholder"
@@ -304,8 +306,8 @@ test_forge_selection_renders_correct_cli() {
   brief="$home/data/brief-forge-nm/brief.md"
   assert_grep "3. Use tea for Forgejo operations and chrome-devtools-axi for browser operations." "$brief" \
     "a no-mistakes --forge forgejo brief must render the tea Rule 3 line"
-  grep -qx "Delivery contract: mode=no-mistakes forge=forgejo" "$brief" \
-    || fail "a no-mistakes --forge forgejo brief must mark the delivery contract line"
+  grep -qx "Delivery contract: mode=direct-PR forge=forgejo" "$brief" \
+    || fail "a collapsed --forge forgejo brief must mark the delivery contract line"
   # shellcheck disable=SC2016 # Backticks and braces are literal generated brief text.
   assert_grep 'confirm it is not a draft (`tea api --repo <owner>/<repo> /repos/{owner}/{repo}/pulls/<number>` must show `draft` as false' "$brief" \
     "a no-mistakes --forge forgejo DOD must read the draft state back with tea"
@@ -353,8 +355,8 @@ test_ship_mode_is_required_and_closed_set() {
   done <<'ROWS'
 missing --mode||ship briefs require --mode
 empty --mode value|--mode|requires a value
-unknown mode value|--mode nope|must be one of no-mistakes, direct-PR, local-only
-conditional policy is not a task mode|--mode no-mistakes-prod-only|classify this task's surface
+unknown mode value|--mode nope|must be one of direct-PR, pr, local-only
+conditional policy is not a task mode|--mode no-mistakes-prod-only|use direct-PR (or pr)
 ROWS
   pass "fm-brief.sh: ship --mode is required and closed-set validated"
 }
@@ -366,13 +368,11 @@ test_ship_mode_is_explicit_not_registry() {
   local home brief
   home="$TMP_ROOT/explicit-over-registry-home"
   write_registry "$home"
-  FM_HOME="$home" "$ROOT/bin/fm-brief.sh" brief-explicit-a5 direct-proj --mode no-mistakes >/dev/null 2>&1 \
-    || fail "explicit no-mistakes brief on a direct-PR project should scaffold"
+  FM_HOME="$home" "$ROOT/bin/fm-brief.sh" brief-explicit-a5 direct-proj --mode local-only >/dev/null 2>&1 \
+    || fail "explicit local-only brief on a direct-PR project should scaffold"
   brief="$home/data/brief-explicit-a5/brief.md"
-  grep -qx "Delivery contract: mode=no-mistakes" "$brief" \
+  grep -qx "Delivery contract: mode=local-only" "$brief" \
     || fail "registered direct-PR posture overrode the explicit --mode"
-  assert_grep "Firstmate will then instruct you to run /no-mistakes" "$brief" \
-    "explicit no-mistakes brief did not render the pipeline definition of done"
 
   # An unregistered project is not a blocker either, because nothing is looked up.
   FM_HOME="$home" "$ROOT/bin/fm-brief.sh" brief-explicit-a6 never-registered --mode local-only >/dev/null 2>&1 \
@@ -475,39 +475,13 @@ test_no_mistakes_dod_wording() {
   for spelling in 'Captain:' "Captain's words:" "Captain's ask:" "Captain's intent:" 'Captain,'; do
     assert_no_grep "$spelling" "$brief" "rendered intent contract still teaches operator-address labels"
   done
-  assert_grep "no-mistakes itself provides for the mechanics" "$brief" \
-    "no-mistakes DOD lost its guidance-reference sentence"
-  # shellcheck disable=SC2016  # single quotes are deliberate: the backticks must stay literal
-  assert_grep '`no-mistakes axi run --help`' "$brief" \
-    "no-mistakes DOD must render literal backticks around the help command"
-  # shellcheck disable=SC2016  # single quotes are deliberate: the backticks must stay literal
-  assert_grep '`help`' "$brief" \
-    "no-mistakes DOD must render literal backticks around help"
-  assert_grep "pass this task's adopted acceptance contract, the file this brief's \`contract=\` line names, as \`--intent-file <contract>\`" "$brief" \
-    "no-mistakes DOD must hand the run the task contract as its intent"
-  assert_grep "Never pass \`--intent\` text of your own, \`## Firstmate spec\`, or your own decisions and tradeoffs" "$brief" \
-    "no-mistakes DOD must keep the spec and worker tradeoffs out of the intent"
-  assert_grep "If the contract no longer matches what the captain asked, stop and report that to firstmate" "$brief" \
-    "no-mistakes DOD must route a stale contract to firstmate instead of a run"
-
-  # The --yes ban is a fleet-wide prohibition, not a preference, and it must not
-  # claim an enforcement the tool does not provide: this is instruction only.
-  assert_grep "NEVER pass \`--yes\` (or \`-y\`) to \`no-mistakes axi run\` or \`no-mistakes axi respond\`. It is banned fleet-wide." "$brief" \
-    "no-mistakes DOD must state the --yes ban as a prohibition"
-  assert_grep "answering your own ask-user finding is a hard rule violation" "$brief" \
-    "no-mistakes DOD must say why --yes is banned"
-  assert_no_grep "Avoid \`--yes\`" "$brief" \
-    "no-mistakes DOD still states the --yes ban as a preference"
-  assert_no_grep "no-mistakes refuses" "$brief" \
-    "no-mistakes DOD must not claim the tool itself refuses --yes"
-  pass "fm-brief.sh: no-mistakes DOD keeps its apostrophe prose and bans --yes outright"
+  assert_grep "Delivery contract: mode=direct-PR" "$brief" \
+    "legacy --mode no-mistakes must collapse to direct-PR"
+  assert_no_grep "Firstmate will then instruct you to run /no-mistakes" "$brief" \
+    "retired no-mistakes pipeline instructions must not appear in direct-PR brief"
+  pass "fm-brief.sh: legacy --mode no-mistakes collapses to direct-PR with clean wording"
 }
 
-# The green-PR report must not depend on a status poll: `axi status` never
-# reports `checks-passed` while the ci step monitors the PR for merge, so a
-# worker told to wait on it for the next gate or outcome never learned its PR
-# went green (2026-09-22, PR #5317). The rendered DOD must make the drive
-# call's own return the green signal and reattach after a bounded return.
 test_no_mistakes_dod_green_detection() {
   local home id brief
   home="$TMP_ROOT/green-detection-home"
@@ -516,19 +490,9 @@ test_no_mistakes_dod_green_detection() {
   FM_HOME="$home" "$ROOT/bin/fm-brief.sh" "$id" some-proj --mode no-mistakes >/dev/null 2>&1
   brief="$home/data/$id/brief.md"
   assert_present "$brief" "brief was not scaffolded"
-  assert_grep "Only a drive call's return reports the green PR" "$brief" \
-    "no-mistakes DOD must make the drive call's return the green signal"
-  assert_grep "never reports \`checks-passed\` while the ci step is still monitoring the PR for merge" "$brief" \
-    "no-mistakes DOD must say axi status cannot show a green PR in merge monitoring"
-  assert_grep "never wait on a status poll for the next gate or outcome" "$brief" \
-    "no-mistakes DOD must forbid waiting on a status poll"
-  assert_grep "reattach at once by re-running \`no-mistakes axi run\` without flags" "$brief" \
-    "no-mistakes DOD must reattach the drive call after a bounded return"
-  assert_grep "once checks are green it returns \`checks-passed\` immediately" "$brief" \
-    "no-mistakes DOD must say a reattach reports an already-green PR"
-  assert_no_grep "poll \`no-mistakes axi status\` from a separate call" "$brief" \
-    "no-mistakes DOD still makes a status poll the wait for the next gate or outcome"
-  pass "fm-brief.sh: no-mistakes DOD detects a green PR from the drive call, not a status poll"
+  assert_grep "Do NOT run /no-mistakes." "$brief" \
+    "collapsed direct-PR brief must forbid running /no-mistakes"
+  pass "fm-brief.sh: collapsed direct-PR brief forbids /no-mistakes"
 }
 
 test_ask_user_escalation_format() {
@@ -540,29 +504,8 @@ test_ask_user_escalation_format() {
   brief="$home/data/$id/brief.md"
   assert_present "$brief" "brief was not scaffolded"
 
-  # A no-mistakes ask-user gate must escalate its ask-user findings as one status
-  # event plus one verbatim findings snapshot file, using that same shape even
-  # for a single finding, never paraphrased into the status line.
-  assert_grep "escalate all ask-user findings as one event plus one snapshot file" "$brief" \
-    "ship rule 6 lost the one-event-plus-snapshot-file ask-user contract"
-  assert_grep "using that same shape even when the gate holds only a single ask-user finding" "$brief" \
-    "ship rule 6 must require the same shape for a single finding"
-  assert_grep "write only the ask-user findings, verbatim and unparaphrased (id, severity, file, line, description, authority)" "$brief" \
-    "ship rule 6 must limit the verbatim axi slice to ask-user findings"
-  # shellcheck disable=SC2016  # single quotes are deliberate: backticks and the key/findings/file tokens must stay literal
-  assert_grep 'needs-decision [at=<epoch>] [key=nm-<run>-<step>]: ask-user findings=<id1>,<id2>,... file='"$home/data/$id/nm-<run>-findings.txt" "$brief" \
-    "ship rule 6 must render the exact needs-decision ask-user status line"
-  assert_grep "$home/data/$id/nm-<run>-findings.txt" "$brief" \
-    "ship rule 6 must point the snapshot file under this task's own data directory"
-  assert_grep "The status line only points at the file; it never restates or summarizes a finding's content." "$brief" \
-    "ship rule 6 must forbid paraphrasing ask-user findings into the status line"
-
-  # The DOD's own ask-user paragraph must point back at rule 6's format
-  # (one-owner rule) rather than restating or bare-citing it.
-  assert_grep "escalate to firstmate using rule 6's ask-user format" "$brief" \
-    "no-mistakes DOD ask-user paragraph must point at rule 6's format instead of a bare citation"
-  assert_no_grep "escalate to firstmate (rule 6) and stop." "$brief" \
-    "no-mistakes DOD ask-user paragraph still uses the old bare rule-6 pointer"
+  assert_no_grep "nm-<run>-findings.txt" "$brief" \
+    "collapsed ship brief must not receive retired no-mistakes ask-user escalation format"
 
   other_id="brief-no-ask-user-scout"
   FM_HOME="$home" "$ROOT/bin/fm-brief.sh" "$other_id" some-proj --scout >/dev/null 2>&1
@@ -580,7 +523,7 @@ test_ask_user_escalation_format() {
       "$mode brief received a no-mistakes-only decision case"
   done
 
-  pass "fm-brief.sh: no-mistakes ask-user findings use one event plus a verbatim snapshot"
+  pass "fm-brief.sh: retired no-mistakes ask-user snapshot format is omitted across all brief modes"
 }
 
 # The project-memory section bounds crewmate edits of a project's AGENTS.md or
@@ -1185,9 +1128,7 @@ test_workers_wait_without_spending_turns() {
     assert_grep "natural checkpoint" "$brief" "$id: the flag dropped the natural-checkpoint inbox check"
   done
   brief="$home/data/brief-wait-ship/brief.md"
-  assert_grep "issue the same foreground call again" "$brief" \
-    "the no-mistakes DOD must reattach with the same foreground call"
-  assert_no_grep "background the drive call" "$brief" "the no-mistakes DOD still backgrounds the drive call"
+  assert_no_grep "background the drive call" "$brief" "the brief must not background a drive call"
 
   FM_SECONDMATE_CHARTER='Supervise the alpha domain.' \
     FM_HOME="$home" "$ROOT/bin/fm-brief.sh" brief-wait-sm --secondmate --no-projects >/dev/null 2>&1 \
@@ -1211,7 +1152,6 @@ test_wait_no_turns_absent_keeps_the_previous_brief() {
   assert_no_grep "end your turn at once" "$brief" "the opt-out still added the waiting section"
   assert_grep "natural checkpoint" "$brief" "the opt-out dropped the unprompted inbox check"
   assert_no_grep "Do not poll or list the inbox while waiting" "$brief" "the opt-out still added the no-poll inbox line"
-  assert_grep "background the drive call" "$brief" "the opt-out replaced the backgrounded drive text"
   assert_no_grep "issue the same foreground call again" "$brief" \
     "the opt-out still asked for the foreground reattach"
   pass "fm-brief: with config/wait-no-turns-off the brief and drive text stay as they were"
@@ -1324,8 +1264,8 @@ test_base_branch_is_rendered_and_bounded() {
     || fail "no-mistakes --base-branch should scaffold"
   brief="$home/data/brief-base-nm-b2/brief.md"
   # shellcheck disable=SC2016
-  assert_grep 'pass `--base-branch release/1.2` on every `no-mistakes axi run`' "$brief" \
-    "the no-mistakes definition of done does not pass the base branch to the pipeline"
+  assert_grep '(`--base release/1.2`)' "$brief" \
+    "the collapsed direct-PR definition of done does not pass the base branch"
 
   # A base git accepts but the shell would expand is quoted in worker commands.
   # shellcheck disable=SC2016  # the literal $HOTFIX is the point
@@ -1336,8 +1276,8 @@ test_base_branch_is_rendered_and_bounded() {
   base=$(fm_brief_base_branches "$brief")
   [ "$base" = "$meta_base" ] || fail "the brief recorded base '$base', not $meta_base"
   # shellcheck disable=SC2016
-  assert_grep 'pass `--base-branch release/\$HOTFIX` on every' "$brief" \
-    "the no-mistakes command did not shell-quote the base branch"
+  assert_grep '(`--base release/\$HOTFIX`)' "$brief" \
+    "the collapsed direct-PR command did not shell-quote the base branch"
   FM_HOME="$home" "$ROOT/bin/fm-brief.sh" brief-base-meta-b9 some-proj --mode direct-PR --base-branch "$meta_base" >/dev/null 2>&1 \
     || fail "direct-PR --base-branch with a shell metacharacter should scaffold"
   # shellcheck disable=SC2016
@@ -1672,22 +1612,7 @@ test_ship_scaffolds_teach_the_closes_line() {
       assert_grep 'a second or quoted copy of the block' "$brief" "$mode/$forge ship brief did not say a quoted copy refuses the body"
       assert_grep 'if it is not the first thing in the body' "$brief" "$mode/$forge ship brief's body check does not cover a block that is not first"
       assert_no_grep 'a quoted example closes nothing even with its marker lines' "$brief" "$mode/$forge ship brief still claims a quoted block closes nothing"
-      if [ "$mode" = no-mistakes ]; then
-        # The pipeline writes the PR body after the handoff, so the check belongs after the
-        # CI-ready return point and before the CI-ready done, never before the handoff done.
-        handoff=$(grep -n 'is the handoff that starts the pipeline' "$brief" | head -1 | cut -d: -f1)
-        ready=$(grep -n 'After /no-mistakes reports CI green' "$brief" | head -1 | cut -d: -f1)
-        check=$(grep -n 'Before that done, check the PR body' "$brief" | head -1 | cut -d: -f1)
-        final=$(grep -n 'checks green` and stop' "$brief" | head -1 | cut -d: -f1)
-        [ -n "$handoff" ] && [ -n "$ready" ] && [ -n "$check" ] && [ -n "$final" ] \
-          || fail "$mode/$forge brief is missing a stage line the body check is ordered against"
-        [ "$check" -gt "$ready" ] && [ "$check" -lt "$final" ] && [ "$check" -gt "$handoff" ] \
-          || fail "$mode/$forge brief puts the PR body check outside the window after CI green"
-        sed -n "${check}p" "$brief" | grep -q 'one `Train-member:` line per component that landed' \
-          || fail "$mode/$forge brief's post-CI body check does not cover the Train-member: lines"
-      else
-        assert_grep 'as the last step before your final done' "$brief" "$mode/$forge ship brief did not order the body check last"
-      fi
+      assert_grep 'as the last step before your final done' "$brief" "$mode/$forge ship brief did not order the body check last"
     done
     assert_grep 'gh-axi pr edit <number> --body-file' "$home/data/brief-closes-$mode-none/brief.md" "$mode ship brief did not name the GitHub edit route"
     assert_grep 'tea pulls edit <number>' "$home/data/brief-closes-$mode-forgejo/brief.md" "$mode Forgejo brief did not name the Forgejo edit route"
