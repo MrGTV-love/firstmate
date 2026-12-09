@@ -7,6 +7,10 @@ Subcommands:
              contracts-macos, changed) and emit fm-ci-verdict.v1 JSON.
   aggregate  Fail-closed aggregation over plan.json, verdict-*.json artifacts,
              --needs-json, and independently verified workflow-producer provenance.
+  build-provenance-manifest
+             Build a per-lane producer provenance manifest from GitHub Actions
+             run and artifacts API JSON, deriving run_attempt strictly from each
+             API artifact name suffix `-a<N>`.
 """
 
 from __future__ import annotations
@@ -1919,6 +1923,104 @@ def cmd_aggregate(args: argparse.Namespace) -> int:
     return int(verdict["exit_code"])
 
 
+ARTIFACT_ATTEMPT_RE = re.compile(r"^(?P<base>.+)-a(?P<attempt>[1-9][0-9]*)$")
+
+
+def build_provenance_manifest(
+    artifacts_dir: Path,
+    run_data: Dict[str, Any],
+    artifacts_payload: Any,
+    expected_run_id: Optional[int] = None,
+) -> Dict[str, Any]:
+    """Build per-lane provenance manifest from GitHub Actions API responses.
+
+    Each lane's `run_attempt` is derived strictly from the `-a<N>` suffix of
+    non-expired API artifacts whose `workflow_run.id` matches `expected_run_id`
+    (never stamped from `run_data["run_attempt"]` or caller environment).
+    """
+    if not isinstance(run_data, dict):
+        raise ValueError("run JSON must be an object")
+
+    obs_repo = (run_data.get("repository") or {}).get("full_name", "")
+    obs_workflow_path = run_data.get("path", "")
+    obs_run_id = run_data.get("id")
+    target_run_id = expected_run_id if expected_run_id is not None else obs_run_id
+
+    if isinstance(artifacts_payload, dict):
+        pages: List[Any] = [artifacts_payload]
+    elif isinstance(artifacts_payload, list):
+        pages = artifacts_payload
+    else:
+        raise ValueError("artifacts JSON must be an object or list of page objects")
+
+    verified_attempts: Dict[str, set[int]] = {}
+    for page in pages:
+        if not isinstance(page, dict):
+            continue
+        for art in page.get("artifacts", []):
+            if not isinstance(art, dict) or art.get("expired"):
+                continue
+            wrun = art.get("workflow_run") or {}
+            if not isinstance(wrun, dict) or wrun.get("id") != target_run_id:
+                continue
+            name = art.get("name")
+            if not isinstance(name, str) or not name:
+                continue
+            m = ARTIFACT_ATTEMPT_RE.match(name)
+            if not m:
+                continue
+            base = m.group("base")
+            attempt = int(m.group("attempt"))
+            verified_attempts.setdefault(base, set()).add(attempt)
+
+    lanes: Dict[str, Dict[str, Any]] = {}
+    if artifacts_dir.is_dir():
+        for vfile in sorted(artifacts_dir.rglob("verdict-*.json")):
+            lane = vfile.name[len("verdict-") : -len(".json")]
+            expected_base = (
+                "fm-gate-plan-policy"
+                if lane == "plan-policy"
+                else f"fm-gate-verdict-{lane}"
+            )
+            attempts = verified_attempts.get(expected_base)
+            if not attempts:
+                continue
+            api_attempt = max(attempts)
+            lanes[lane] = {
+                "repository": obs_repo,
+                "workflow_path": obs_workflow_path,
+                "run_id": obs_run_id,
+                "run_attempt": api_attempt,
+                "artifact_name": f"{expected_base}-a{api_attempt}",
+                "filename": vfile.name,
+                "sha256": hashlib.sha256(vfile.read_bytes()).hexdigest(),
+            }
+
+    return {"lanes": lanes}
+
+
+def cmd_build_provenance_manifest(args: argparse.Namespace) -> int:
+    try:
+        run_data = json.loads(Path(args.run_json).read_text(encoding="utf-8"))
+        artifacts_payload = json.loads(Path(args.artifacts_json).read_text(encoding="utf-8"))
+        manifest = build_provenance_manifest(
+            Path(args.artifacts_dir),
+            run_data,
+            artifacts_payload,
+            expected_run_id=args.expected_run_id,
+        )
+    except (OSError, json.JSONDecodeError, ValueError) as exc:
+        print(f"ci outage: failed building provenance manifest: {exc}", file=sys.stderr)
+        return EXIT_CI_OUTAGE
+
+    encoded = json.dumps(manifest, indent=2, sort_keys=True) + "\n"
+    if args.out:
+        _write_text(Path(args.out), encoded)
+    else:
+        sys.stdout.write(encoded)
+    return EXIT_PASS
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="ci/pr-gate.py")
     sub = parser.add_subparsers(dest="subcommand", required=True)
@@ -1967,6 +2069,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_agg.add_argument("--out", default=None)
     p_agg.add_argument("--summary-out", default=None)
     p_agg.set_defaults(func=cmd_aggregate)
+
+    p_prov = sub.add_parser("build-provenance-manifest")
+    p_prov.add_argument("--artifacts-dir", required=True)
+    p_prov.add_argument("--run-json", required=True)
+    p_prov.add_argument("--artifacts-json", required=True)
+    p_prov.add_argument("--expected-run-id", type=int, default=None)
+    p_prov.add_argument("--out", default=None)
+    p_prov.set_defaults(func=cmd_build_provenance_manifest)
 
     return parser
 

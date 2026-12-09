@@ -56,7 +56,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: fm-gate-plan-policy
+          name: fm-gate-plan-policy-a${{ github.run_attempt }}
           path: |
             ${{ runner.temp }}/fm-gate/plan.json
             ${{ runner.temp }}/fm-gate/verdict-plan-policy.json
@@ -93,7 +93,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: fm-gate-verdict-contracts-linux
+          name: fm-gate-verdict-contracts-linux-a${{ github.run_attempt }}
           path: ${{ runner.temp }}/fm-gate/verdict-contracts-linux.json
           if-no-files-found: warn
           overwrite: true
@@ -131,7 +131,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: fm-gate-verdict-contracts-macos
+          name: fm-gate-verdict-contracts-macos-a${{ github.run_attempt }}
           path: ${{ runner.temp }}/fm-gate/verdict-contracts-macos.json
           if-no-files-found: warn
           overwrite: true
@@ -153,7 +153,7 @@ jobs:
       - name: Download PR gate plan
         uses: actions/download-artifact@v4
         with:
-          name: fm-gate-plan-policy
+          name: fm-gate-plan-policy-a${{ github.run_attempt }}
           path: ${{ runner.temp }}/fm-gate-plan
       - name: Run Linux changed-behavior shard ${{ matrix.lane_id }}
         env:
@@ -173,7 +173,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: fm-gate-verdict-changed-linux-${{ matrix.lane_id }}
+          name: fm-gate-verdict-changed-linux-${{ matrix.lane_id }}-a${{ github.run_attempt }}
           path: ${{ runner.temp }}/fm-gate/verdict-changed-linux-${{ matrix.lane_id }}.json
           if-no-files-found: warn
           overwrite: true
@@ -202,7 +202,7 @@ jobs:
       - name: Download PR gate plan
         uses: actions/download-artifact@v4
         with:
-          name: fm-gate-plan-policy
+          name: fm-gate-plan-policy-a${{ github.run_attempt }}
           path: ${{ runner.temp }}/fm-gate-plan
       - name: Run macOS Bash 3.2 changed-behavior shard ${{ matrix.lane_id }}
         env:
@@ -223,7 +223,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: fm-gate-verdict-changed-macos-${{ matrix.lane_id }}
+          name: fm-gate-verdict-changed-macos-${{ matrix.lane_id }}-a${{ github.run_attempt }}
           path: ${{ runner.temp }}/fm-gate/verdict-changed-macos-${{ matrix.lane_id }}.json
           if-no-files-found: warn
           overwrite: true
@@ -248,7 +248,7 @@ jobs:
         continue-on-error: true
         uses: actions/download-artifact@v4
         with:
-          pattern: fm-gate-*
+          pattern: fm-gate-*-a${{ github.run_attempt }}
           path: ${{ runner.temp }}/fm-gate-artifacts
           merge-multiple: true
       - name: Verify producer provenance and aggregate verdicts
@@ -263,83 +263,25 @@ jobs:
           mkdir -p "$RUNNER_TEMP/fm-gate"
           manifest_path="$RUNNER_TEMP/fm-gate/producer-manifest.json"
           artifacts_dir="$RUNNER_TEMP/fm-gate-artifacts"
+          run_json="$RUNNER_TEMP/fm-gate/run-api.json"
+          artifacts_json="$RUNNER_TEMP/fm-gate/artifacts-api.json"
 
           # Query GitHub Actions REST API for independent F4 producer provenance.
           # If the API query fails transiently, leave manifest_path absent so
           # ci/pr-gate.py aggregate fails closed with CI_OUTAGE (exit 30) and
           # still emits verdict-final.json.
-          python3 - "$artifacts_dir" "$manifest_path" <<'PY' || true
-          import hashlib
-          import json
-          import os
-          import subprocess
-          import sys
-          from pathlib import Path
-
-          artifacts_dir = Path(sys.argv[1])
-          manifest_path = Path(sys.argv[2])
-          repo = os.environ["GITHUB_REPOSITORY"]
-          run_id = os.environ["GITHUB_RUN_ID"]
-
-          run_proc = subprocess.run(
-              ["gh", "api", f"repos/{repo}/actions/runs/{run_id}"],
-              stdout=subprocess.PIPE,
-              stderr=subprocess.PIPE,
-              text=True,
-              check=False,
-          )
-          if run_proc.returncode != 0:
-              sys.stderr.write(f"warning: failed querying run provenance: {run_proc.stderr}\n")
-              sys.exit(1)
-          run_data = json.loads(run_proc.stdout)
-
-          art_proc = subprocess.run(
-              ["gh", "api", "--paginate", "--slurp", f"repos/{repo}/actions/runs/{run_id}/artifacts?per_page=100"],
-              stdout=subprocess.PIPE,
-              stderr=subprocess.PIPE,
-              text=True,
-              check=False,
-          )
-          if art_proc.returncode != 0:
-              sys.stderr.write(f"warning: failed querying artifact provenance: {art_proc.stderr}\n")
-              sys.exit(1)
-          pages = json.loads(art_proc.stdout)
-          verified_artifacts = set()
-          for page in pages:
-              if not isinstance(page, dict):
-                  continue
-              for art in page.get("artifacts", []):
-                  if not isinstance(art, dict) or art.get("expired"):
-                      continue
-                  wrun = art.get("workflow_run") or {}
-                  if wrun.get("id") == run_data.get("id"):
-                      name = art.get("name")
-                      if isinstance(name, str) and name:
-                          verified_artifacts.add(name)
-
-          obs_repo = (run_data.get("repository") or {}).get("full_name", "")
-          obs_workflow_path = run_data.get("path", "")
-          obs_run_id = run_data.get("id")
-          obs_run_attempt = run_data.get("run_attempt")
-
-          lanes = {}
-          if artifacts_dir.is_dir():
-              for vfile in sorted(artifacts_dir.rglob("verdict-*.json")):
-                  lane = vfile.name[len("verdict-"):-len(".json")]
-                  expected_art = "fm-gate-plan-policy" if lane == "plan-policy" else f"fm-gate-verdict-{lane}"
-                  if expected_art not in verified_artifacts:
-                      continue
-                  lanes[lane] = {
-                      "repository": obs_repo,
-                      "workflow_path": obs_workflow_path,
-                      "run_id": obs_run_id,
-                      "run_attempt": obs_run_attempt,
-                      "filename": vfile.name,
-                      "sha256": hashlib.sha256(vfile.read_bytes()).hexdigest(),
-                  }
-
-          manifest_path.write_text(json.dumps({"lanes": lanes}, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-          PY
+          if gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" > "$run_json" \
+            && gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts?per_page=100" > "$artifacts_json"; then
+            python3 ci/pr-gate.py build-provenance-manifest \
+              --artifacts-dir "$artifacts_dir" \
+              --run-json "$run_json" \
+              --artifacts-json "$artifacts_json" \
+              --expected-run-id "$GITHUB_RUN_ID" \
+              --out "$manifest_path" || rm -f "$manifest_path"
+          else
+            echo "warning: failed querying GitHub Actions run/artifact provenance" >&2
+            rm -f "$manifest_path"
+          fi
 
           expected_tree="${EXPECTED_TREE:-}"
           if [ -z "$expected_tree" ]; then
@@ -376,7 +318,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: fm-gate-verdict-final
+          name: fm-gate-verdict-final-a${{ github.run_attempt }}
           path: ${{ runner.temp }}/fm-gate/verdict-final.json
           if-no-files-found: warn
           overwrite: true

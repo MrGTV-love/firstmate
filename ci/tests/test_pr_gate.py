@@ -469,6 +469,123 @@ class TestPrGateAggregate(unittest.TestCase):
             self.assertEqual(rc2, 10)
             self.assertFalse(any(c["id"] == "gate:job-contracts-linux" for c in v2["checks"]))
 
+    def test_build_provenance_manifest_attempt_and_run_id_end_to_end(self):
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            vdir = tmp / "verdicts"
+            vdir.mkdir()
+            (tmp / "plan.json").write_text(json.dumps(self._plan()), encoding="utf-8")
+            for lane in ("plan-policy", "contracts-linux", "contracts-macos"):
+                (vdir / f"verdict-{lane}.json").write_text(
+                    json.dumps(self._verdict(lane)), encoding="utf-8"
+                )
+
+            run_id = 4242
+            run_json = tmp / "run.json"
+            run_json.write_text(
+                json.dumps(
+                    {
+                        "id": run_id,
+                        "run_attempt": 2,
+                        "path": ".github/workflows/pr-gate.yml",
+                        "repository": {"full_name": "MrGTV-love/firstmate"},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            expected_producer = {
+                "repository": "MrGTV-love/firstmate",
+                "workflow_path": ".github/workflows/pr-gate.yml",
+                "run_id": run_id,
+                "run_attempt": 2,
+            }
+
+            def _build_and_agg(tag: str, artifacts: list):
+                art_json = tmp / f"artifacts-{tag}.json"
+                art_json.write_text(
+                    json.dumps([{"total_count": len(artifacts), "artifacts": artifacts}]),
+                    encoding="utf-8",
+                )
+                manifest_path = tmp / f"manifest-{tag}.json"
+                rc_m = pr_gate.main(
+                    [
+                        "build-provenance-manifest",
+                        "--artifacts-dir",
+                        str(vdir),
+                        "--run-json",
+                        str(run_json),
+                        "--artifacts-json",
+                        str(art_json),
+                        "--expected-run-id",
+                        str(run_id),
+                        "--out",
+                        str(manifest_path),
+                    ]
+                )
+                self.assertEqual(rc_m, 0)
+                rc_a, v_a = self._run_agg(
+                    tmp,
+                    [
+                        "--producer-manifest",
+                        str(manifest_path),
+                        "--expected-producer-json",
+                        json.dumps(expected_producer),
+                    ],
+                )
+                return rc_a, v_a, json.loads(manifest_path.read_text(encoding="utf-8"))
+
+            # (a) Authorized current-attempt artifacts (-a2 for attempt 2, even with -a1 present) -> PASS (0)
+            rc_ok, v_ok, m_ok = _build_and_agg(
+                "ok",
+                [
+                    {"name": "fm-gate-plan-policy-a1", "expired": False, "workflow_run": {"id": run_id}},
+                    {"name": "fm-gate-plan-policy-a2", "expired": False, "workflow_run": {"id": run_id}},
+                    {"name": "fm-gate-verdict-contracts-linux-a1", "expired": False, "workflow_run": {"id": run_id}},
+                    {"name": "fm-gate-verdict-contracts-linux-a2", "expired": False, "workflow_run": {"id": run_id}},
+                    {"name": "fm-gate-verdict-contracts-macos-a2", "expired": False, "workflow_run": {"id": run_id}},
+                ],
+            )
+            self.assertEqual(rc_ok, 0)
+            self.assertEqual(v_ok["class"], "PASS")
+            self.assertTrue(v_ok["merge_eligible"])
+            self.assertEqual(m_ok["lanes"]["contracts-linux"]["run_attempt"], 2)
+
+            # (b) Earlier-attempt artifact (-a1 only when current attempt is 2) -> refused (20, POLICY_REFUSAL)
+            rc_old, v_old, m_old = _build_and_agg(
+                "earlier-attempt",
+                [
+                    {"name": "fm-gate-plan-policy-a2", "expired": False, "workflow_run": {"id": run_id}},
+                    {"name": "fm-gate-verdict-contracts-linux-a1", "expired": False, "workflow_run": {"id": run_id}},
+                    {"name": "fm-gate-verdict-contracts-macos-a2", "expired": False, "workflow_run": {"id": run_id}},
+                ],
+            )
+            self.assertEqual(m_old["lanes"]["contracts-linux"]["run_attempt"], 1)
+            self.assertEqual(rc_old, 20)
+            self.assertEqual(v_old["class"], "POLICY_REFUSAL")
+            self.assertFalse(v_old["merge_eligible"])
+            self.assertIn(
+                "gate:producer-unauthorized-contracts-linux",
+                [c["id"] for c in v_old["checks"]],
+            )
+
+            # (c) Mismatched workflow_run.id on artifact -> refused (20, POLICY_REFUSAL)
+            rc_run, v_run, m_run = _build_and_agg(
+                "wrong-run-id",
+                [
+                    {"name": "fm-gate-plan-policy-a2", "expired": False, "workflow_run": {"id": run_id}},
+                    {"name": "fm-gate-verdict-contracts-linux-a2", "expired": False, "workflow_run": {"id": 999999}},
+                    {"name": "fm-gate-verdict-contracts-macos-a2", "expired": False, "workflow_run": {"id": run_id}},
+                ],
+            )
+            self.assertNotIn("contracts-linux", m_run["lanes"])
+            self.assertEqual(rc_run, 20)
+            self.assertEqual(v_run["class"], "POLICY_REFUSAL")
+            self.assertFalse(v_run["merge_eligible"])
+            self.assertIn(
+                "gate:producer-missing-contracts-linux",
+                [c["id"] for c in v_run["checks"]],
+            )
+
 
 if __name__ == "__main__":
     unittest.main()
