@@ -272,7 +272,7 @@ test_ci_outage_attempt1_reruns_once_and_attempt2_stops() {
 
   # Live attempt 1: downloads fm-gate-verdict-final, queries gh api run_attempt=1, issues 1 rerun.
   rc=0
-  out=$(PATH="$w/bin:$PATH" MOCK_GH_LOG="$w/gh.log" MOCK_RERUN_LOG="$w/rerun.log" \
+  out=$(GITHUB_REPOSITORY="" PATH="$w/bin:$PATH" MOCK_GH_LOG="$w/gh.log" MOCK_RERUN_LOG="$w/rerun.log" \
     MOCK_RUN_ID=2005 MOCK_RUN_ATTEMPT=1 MOCK_ARTIFACT_SRC="$w/verdict.json" \
     python3 "$RERUN_BIN" --run-id 2005 --json 2>&1) || rc=$?
   [ "$rc" -eq 0 ] || fail "attempt 1 CI_OUTAGE exited $rc, expected 0: $out"
