@@ -316,15 +316,6 @@ def load_weight_hints(repo: Path) -> Dict[str, float]:
 def is_live_only_test(rel_path: str) -> bool:
     if rel_path in LIVE_ONLY_EXACT:
         return True
-    if rel_path in CI_ADAPTER_REQUIRED_TESTS and os.environ.get("GITHUB_ACTIONS") == "true":
-        pkg_dir = Path(
-            os.environ.get(
-                "PI_CODEX_NATIVE_PACKAGE",
-                str(Path.home() / ".pi/agent/packages/pi-codex-native"),
-            )
-        )
-        if not (pkg_dir / "index.ts").is_file():
-            return True
     name = os.path.basename(rel_path)
     if name.endswith("-live-e2e.test.sh") or name.endswith("-live.test.sh"):
         return True
@@ -434,6 +425,7 @@ def build_changed_units(
         est_s = round(weights.get(script, 15.0), 2)
         portable_linux = script not in MACOS_ONLY_TESTS and script not in WINDOWS_ONLY_TESTS
         portable_macos = script not in WINDOWS_ONLY_TESTS
+        portable_windows = script not in MACOS_ONLY_TESTS
         full = repo / script
         chunked = False
         if est_s > 45.0 and full.is_file():
@@ -458,6 +450,7 @@ def build_changed_units(
                                 "est_s": per_est,
                                 "portable_linux": portable_linux,
                                 "portable_macos": portable_macos,
+                                "portable_windows": portable_windows,
                             }
                         )
                     chunked = True
@@ -470,9 +463,21 @@ def build_changed_units(
                     "est_s": est_s,
                     "portable_linux": portable_linux,
                     "portable_macos": portable_macos,
+                    "portable_windows": portable_windows,
                 }
             )
     return units
+
+
+def filter_units_for_host(
+    units: Sequence[Dict[str, Any]], sys_name: str
+) -> List[Dict[str, Any]]:
+    norm = sys_name.lower()
+    if norm == "darwin":
+        return [u for u in units if u.get("portable_macos", True)]
+    if norm.startswith("win") or norm.startswith("cygwin") or norm.startswith("msys"):
+        return [u for u in units if u.get("portable_windows", True)]
+    return [u for u in units if u.get("portable_linux", True)]
 
 
 def lpt_pack_shards(
@@ -1204,6 +1209,22 @@ def run_changed_units(
                 script,
                 f"missing test script {script}",
             )
+        if script in CI_ADAPTER_REQUIRED_TESTS and os.environ.get("GITHUB_ACTIONS") == "true":
+            pkg_dir = Path(
+                os.environ.get(
+                    "PI_CODEX_NATIVE_PACKAGE",
+                    str(Path.home() / ".pi/agent/packages/pi-codex-native"),
+                )
+            )
+            if not (pkg_dir / "index.ts").is_file():
+                return make_check(
+                    unit["id"],
+                    "CC1",
+                    "PASS",
+                    0,
+                    script,
+                    f"skipped on GitHub Actions runner without native Pi adapter ({pkg_dir})",
+                )
         cmd = [bash_bin, str(script_path), *cases]
         return run_subprocess_check(
             unit["id"],
@@ -1402,10 +1423,7 @@ def cmd_run(args: argparse.Namespace) -> int:
         checks.extend(run_contracts_lane(repo, plan, jobs))
         if not args.contracts_only:
             all_units = plan.get("changed_units", [])
-            if is_darwin:
-                run_units = [u for u in all_units if u.get("portable_macos", True)]
-            else:
-                run_units = [u for u in all_units if u.get("portable_linux", True)]
+            run_units = filter_units_for_host(all_units, platform.system())
             checks.extend(run_changed_units(repo, run_units, jobs))
     else:
         print(f"usage error: unknown --lane '{args.lane}'", file=sys.stderr)
