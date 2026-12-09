@@ -41,9 +41,9 @@ EOF
 missing both flags||ship spawns require --mode
 missing --yolo|--mode no-mistakes|ship spawns require --yolo
 missing --mode|--yolo off|ship spawns require --mode
-unknown mode|--mode nope --yolo off|must be one of no-mistakes, direct-PR, local-only
+unknown mode|--mode nope --yolo off|must be one of direct-PR, pr, local-only
 unknown yolo|--mode no-mistakes --yolo maybe|--yolo must be on or off
-conditional policy as a task mode|--mode no-mistakes-prod-only --yolo off|classify this task's surface
+conditional policy as a task mode|--mode no-mistakes-prod-only --yolo off|use direct-PR (or pr)
 ROWS
   pass "fm-spawn: a ship spawn requires a valid explicit mode and yolo before anything is created"
 }
@@ -84,12 +84,12 @@ test_spawn_refuses_a_brief_mode_mismatch() {
   IFS='|' read -r home proj fakebin <<EOF
 $rec
 EOF
-  write_brief "$home" delivery-mismatch-b1 no-mistakes
+  write_brief "$home" delivery-mismatch-b1 local-only
   out=$(run_spawn "$home" "$fakebin" delivery-mismatch-b1 "$proj" claude --mode direct-PR --yolo off)
   status=$?
   [ "$status" -ne 0 ] || fail "a brief/spawn mode mismatch should exit non-zero"
   assert_contains "$out" "delivery mismatch for delivery-mismatch-b1" "mismatch refusal did not name the task"
-  assert_contains "$out" "the brief says mode=no-mistakes but this spawn passed --mode direct-PR" \
+  assert_contains "$out" "the brief says mode=local-only but this spawn passed --mode direct-PR" \
     "mismatch refusal did not show both sides of the disagreement"
   assert_absent "$home/state/delivery-mismatch-b1.meta" "mismatched spawn wrote task metadata"
 
@@ -133,8 +133,8 @@ EOF
           "$label: printed a deviation notice that is not a downgrade" ;;
     esac
   done <<'ROWS'
-no-mistakes project shipped direct-PR|- proj [no-mistakes] - fixture (added 2026-01-01)|direct-PR|notice|no-mistakes
-no-mistakes project shipped local-only|- proj [no-mistakes] - fixture (added 2026-01-01)|local-only|notice|no-mistakes
+no-mistakes project shipped direct-PR|- proj [no-mistakes] - fixture (added 2026-01-01)|direct-PR|quiet|direct-PR
+direct-PR project shipped local-only|- proj [direct-PR] - fixture (added 2026-01-01)|local-only|notice|direct-PR
 no-mistakes project shipped no-mistakes|- proj [no-mistakes] - fixture (added 2026-01-01)|no-mistakes|quiet|no-mistakes
 local-only project shipped no-mistakes|- proj [local-only] - fixture (added 2026-01-01)|no-mistakes|quiet|local-only
 conditional policy shipped direct-PR|- proj [no-mistakes-prod-only] - fixture (added 2026-01-01)|direct-PR|quiet|no-mistakes-prod-only
@@ -187,7 +187,7 @@ test_promote_requires_and_records_the_delivery_contract() {
   out=$(FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" "$PROMOTE" promote-d1 --mode no-mistakes-prod-only --yolo off 2>&1)
   status=$?
   [ "$status" -ne 0 ] || fail "promotion on a conditional policy should exit non-zero"
-  assert_contains "$out" "classify this task's surface" "promote did not refuse the conditional policy as a task mode"
+  assert_contains "$out" "use direct-PR (or pr)" "promote did not refuse the conditional policy as a task mode"
 
   blocked_data="$home/data-blocked"
   printf 'not a directory\n' > "$blocked_data"
@@ -291,7 +291,9 @@ STUB
       || fail "$mode: promotion's delivery command did not run"
     assert_present "$payload" "$mode: promotion delivered no message to the worker"
 
-    grep -qx "Delivery contract: mode=$mode" "$payload" \
+    expected_mode=$mode
+    [ "$mode" != no-mistakes ] || expected_mode=direct-PR
+    grep -qx "Delivery contract: mode=$expected_mode" "$payload" \
       || fail "$mode: promoted worker did not receive the machine-readable delivery contract"
     assert_grep "# Definition of done" "$payload" \
       "$mode: promoted worker did not receive a Definition of done"
@@ -336,19 +338,6 @@ STUB
     cmp -s "$brief_dod.trim" "$delivered_dod.trim" \
       || fail "$mode: promotion and ordinary brief generation delivered different Definitions of done"
   done
-
-  payload="$TMP_ROOT/promote-dod/payload-promote-dod-no-mistakes"
-  assert_grep "ask-user findings are never yours to answer: escalate to firstmate" "$payload" \
-    "promoted no-mistakes worker did not receive the ask-user escalation rule"
-  assert_grep "write only the ask-user findings, verbatim and unparaphrased (id, severity, file, line, description, authority)" "$payload" \
-    "promoted no-mistakes worker did not receive the ask-user-only snapshot contract"
-  # shellcheck disable=SC2016  # single quotes are deliberate: the placeholders must stay literal
-  assert_grep 'needs-decision [at=<epoch>] [key=nm-<run>-<step>]: ask-user findings=<id1>,<id2>,... file='"$home/data/promote-dod-no-mistakes/nm-<run>-findings.txt" "$payload" \
-    "promoted no-mistakes worker did not receive the structured escalation event"
-  assert_grep "NEVER pass \`--yes\` (or \`-y\`)" "$payload" \
-    "promoted no-mistakes worker did not receive the --yes prohibition"
-  assert_grep "It is banned fleet-wide" "$payload" \
-    "promoted no-mistakes worker did not receive the fleet-wide ban wording"
 
   payload="$TMP_ROOT/promote-dod/payload-promote-dod-direct-pr"
   assert_grep "supersede the scout delivery rules and report-based Definition of done" "$payload" \
@@ -661,10 +650,8 @@ EOF
     fm_test_contract_brief "$home/data/$id/brief.md"
     out=$(run_spawn "$home" "$fakebin" "$id" "$proj" claude --mode no-mistakes --yolo off)
     assert_present "$home/data/$id/launch-brief.md" "$id did not receive the current launch contract: $out"
-    assert_grep "supersedes every earlier brief instruction about what no-mistakes receives as its intent" \
-      "$home/data/$id/launch-brief.md" "$id: the launch contract did not supersede its stale intent instruction"
-    assert_grep "--intent-file $(fm_test_q "$home/data/$id/contract.md")" "$home/data/$id/launch-brief.md" \
-      "$id: the launch contract did not hand the run its adopted contract"
+    assert_grep "contract=$home/data/$id/contract.md" "$home/data/$id/launch-brief.md" \
+      "$id: the launch contract did not carry its adopted contract"
   done
 
   id=delivery-unfilled-scout
@@ -979,7 +966,7 @@ EOF
     assert_present "$home/data/$id/launch-brief.md" "$kind: complete CRLF ask failed admission: $out"
     assert_not_contains "$out" 'mismatch' "$kind: CRLF changed the delivery contract"
     if [ "$kind" = ship ]; then
-      assert_grep "--intent-file $(fm_test_q "$home/data/$id/contract.md")" "$home/data/$id/launch-brief.md" 'CRLF lost the contract the run receives'
+      assert_grep "contract=$home/data/$id/contract.md" "$home/data/$id/launch-brief.md" 'CRLF lost the contract path in launch-brief'
     fi
     rm "$home/data/$id/launch-brief.md"
     printf '\000' >> "$brief"
@@ -1018,18 +1005,15 @@ EOF
   FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" "$PROMOTE" "$id" --mode no-mistakes --yolo off >/dev/null 2>&1 \
     || fail 'promotion to no-mistakes failed'
   instructions="$home/data/$id/ship-instructions.md"
-  assert_grep 'pins no acceptance contract' "$instructions" 'a scout with no pin was not given the legacy intent'
-  # shellcheck disable=SC2016
-  assert_grep 'only `--intent "<captain-intent>"`' "$instructions" 'a scout with no pin was told to start on a contract it does not have'
+  assert_grep 'Delivery contract: mode=direct-PR' "$instructions" 'promoted ship did not collapse to direct-PR'
+  assert_no_grep '--verification-plan' "$instructions" 'promoted instructions still build a separate verification plan'
 
   printf 'window=fm-%s\nkind=scout\nworktree=/tmp/wt\ncontract=%s@0\n' "$id" "$home/data/$id/pinned.md" > "$home/state/$id.meta"
   FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" "$PROMOTE" "$id" --mode no-mistakes --yolo off >/dev/null 2>&1 \
     || fail 'promotion of a pinned scout failed'
-  assert_grep "--intent-file $(fm_test_q "$home/data/$id/pinned.md")" "$instructions" 'promotion did not hand over the pinned contract'
-  assert_no_grep "--intent-file $(fm_test_q "$home/data/$id/contract.md")" "$instructions" "promotion read the brief's pointer instead of the pin"
-  assert_no_grep 'pins no acceptance contract' "$instructions" 'a pinned scout was given the legacy intent'
+  assert_grep 'Delivery contract: mode=direct-PR' "$instructions" 'promoted pinned scout did not collapse to direct-PR'
   assert_no_grep '--verification-plan' "$instructions" 'promoted instructions still build a separate verification plan'
-  pass 'fm-promote: a promoted no-mistakes ship passes the pinned contract as intent, or the legacy intent without a pin'
+  pass 'fm-promote: a promoted ship collapses legacy --mode no-mistakes to direct-PR'
 }
 
 test_promoted_ship_passes_the_scout_contract_as_intent
@@ -1051,9 +1035,9 @@ EOF
     || fail "intent brief should scaffold"
   fill_brief_subsections "$home/data/$id/brief.md" "$words" 'This build constraint must not become intent.'
   out=$(run_spawn "$home" "$fakebin" "$id" "$proj" claude --mode no-mistakes --yolo off)
-  assert_present "$home/data/$id/launch-brief.md" "the no-mistakes launch was not published: $out"
-  assert_grep "--intent-file $(fm_test_q "$home/data/$id/contract.md")" "$home/data/$id/launch-brief.md" \
-    "the launch did not hand the run its adopted contract"
+  assert_present "$home/data/$id/launch-brief.md" "the launch was not published: $out"
+  assert_grep "contract=$home/data/$id/contract.md" "$home/data/$id/launch-brief.md" \
+    "the launch did not carry its adopted contract"
 
   # The request itself may discuss an address spelling. It is data, not an
   # invitation to scrub the user's words or synthesize a different request.
@@ -1179,7 +1163,7 @@ test_project_mode_binds_the_forge_orthogonally() {
   done <<'ROWS'
 no annotation at all|- fp - fixture (added 2026-01-01)|direct-PR off|none
 mode only|- fp [direct-PR] - fixture (added 2026-01-01)|direct-PR off|none
-forge beside a mode|- fp [no-mistakes forge=gerrit] - fixture (added 2026-01-01)|no-mistakes off|gerrit
+forge beside a mode|- fp [no-mistakes forge=gerrit] - fixture (added 2026-01-01)|direct-PR off|gerrit
 forge as the only token leaves the default mode|- fp [forge=gerrit] - fixture (added 2026-01-01)|direct-PR off|gerrit
 forge before yolo on a direct-PR project|- fp [direct-PR forge=gerrit +yolo] - fixture (added 2026-01-01)|direct-PR off|gerrit
 forge under the conditional policy|- fp [no-mistakes-prod-only forge=gerrit] - fixture (added 2026-01-01)|direct-PR off|gerrit
@@ -1251,11 +1235,11 @@ ROWS
       || fail "$label: --forge refused a token the parser never read"
     [ "$out" = none ] || fail "$label: an ignored token bound a forge ('$out')"
   done <<'ROWS'
-an unknown token beside the mode|- fp [no-mistakes +tomorrow] - fixture (added 2026-01-01)|no-mistakes off
-the forge key with a space|- fp [no-mistakes forge gerrit] - fixture (added 2026-01-01)|no-mistakes off
+an unknown token beside the mode|- fp [no-mistakes +tomorrow] - fixture (added 2026-01-01)|direct-PR off
+the forge key with a space|- fp [no-mistakes forge gerrit] - fixture (added 2026-01-01)|direct-PR off
 a bare forge value in the mode slot|- fp [gerrit] - fixture (added 2026-01-01)|direct-PR off
 a keyed token in the mode slot|- fp [owner=me] - fixture (added 2026-01-01)|direct-PR off
-an annotation the line never closes|- fp [no-mistakes - fixture (added 2026-01-01)|no-mistakes off
+an annotation the line never closes|- fp [no-mistakes - fixture (added 2026-01-01)|direct-PR off
 ROWS
   printf '%s\n' '- fp [gerrit] - fixture (added 2026-01-01)' > "$home/data/projects.md"
   err=$(FM_HOME="$home" "$PROJECT_MODE" fp 2>&1 >/dev/null)
@@ -1283,10 +1267,10 @@ ROWS
     assert_contains "$err" "\"$token\"" "$label: the warning did not name the token"
     assert_contains "$err" 'forge=gerrit' "$label: the warning did not name the forge=gerrit spelling"
   done <<'ROWS'
-a dropped character in the key|- fp [no-mistakes forg=gerrit] - fixture (added 2026-01-01)|forg=gerrit|no-mistakes off
+a dropped character in the key|- fp [no-mistakes forg=gerrit] - fixture (added 2026-01-01)|forg=gerrit|direct-PR off
 a swapped pair in the key|- fp [direct-PR froge=gerrit +yolo] - fixture (added 2026-01-01)|froge=gerrit|direct-PR on
-a transposed key|- fp [no-mistakes frge=gerrit] - fixture (added 2026-01-01)|frge=gerrit|no-mistakes off
-a capitalized key|- fp [no-mistakes Forge=gerrit] - fixture (added 2026-01-01)|Forge=gerrit|no-mistakes off
+a transposed key|- fp [no-mistakes frge=gerrit] - fixture (added 2026-01-01)|frge=gerrit|direct-PR off
+a capitalized key|- fp [no-mistakes Forge=gerrit] - fixture (added 2026-01-01)|Forge=gerrit|direct-PR off
 ROWS
   pass "fm-project-mode: only a malformed forge binding refuses; every other token keeps its old tolerance"
 }
@@ -1302,7 +1286,7 @@ test_forge_gerrit_refuses_yolo() {
   mkdir -p "$home/data"
   printf '%s\n' '- fp [no-mistakes +yolo forge=gerrit] - fixture (added 2026-01-01)' > "$home/data/projects.md"
   out=$(FM_HOME="$home" "$PROJECT_MODE" fp 2>/dev/null)
-  [ "$out" = "no-mistakes off" ] \
+  [ "$out" = "direct-PR off" ] \
     || fail "a registered +yolo survived the gerrit forge (got '$out')"
   err=$(FM_HOME="$home" "$PROJECT_MODE" fp 2>&1 >/dev/null)
   assert_contains "$err" "refused" "the dropped yolo posture was a silent no-op"
@@ -1341,37 +1325,14 @@ EOF
 # report ready, and must end at a ready branch instead of a PR with green checks -
 # while the forge-independent half of the pipeline contract is unchanged.
 test_forge_gerrit_changes_what_no_mistakes_means() {
-  local home brief plain
+  local home brief
   home="$TMP_ROOT/forge-dod/home"
   mkdir -p "$home/data" "$home/state"
   FM_HOME="$home" "$BRIEF" forge-dod-g1 review-server-project --mode no-mistakes --forge gerrit >/dev/null \
-    || fail "a gerrit no-mistakes brief should scaffold"
+    || fail "a gerrit brief should scaffold when legacy --mode no-mistakes collapses to direct-PR"
   brief="$home/data/forge-dod-g1/brief.md"
-  grep -qx "Delivery contract: mode=no-mistakes forge=gerrit shape=squash" "$brief" \
-    || fail "the brief did not record the machine-readable forge in its delivery contract"
-
-  # shellcheck disable=SC2016 # Backticks are literal generated Markdown.
-  assert_grep 'Pass `--skip push,pr,ci` on every `no-mistakes axi run` for this task' "$brief" \
-    "the worker was not given the skip vocabulary the forge requires"
-  assert_grep 'skip nothing else' "$brief" "nothing stopped the worker skipping the review itself"
-  assert_grep 'branch_sync.next_action' "$brief" \
-    "the worker was not told where to read whether custody must be recovered"
-  assert_grep 'recover_custody' "$brief" "the worker was not told which state requires recovery"
-  assert_grep 'no-mistakes axi sync --recover' "$brief" \
-    "the worker was not given the recovery command"
-  # The run can also strand the branch with no recovery offered: the pipeline head diverged from the
-  # submitted head and status says inspect_and_reconcile_manually. The worker must stop and report that
-  # code to firstmate, which owns the bind-archive route, instead of resetting, merging or rerunning.
-  assert_grep 'inspect_and_reconcile_manually' "$brief" \
-    "the worker was not told what to do when status offers no recovery for a diverged pipeline head"
-  assert_grep 'bind-archive route' "$brief" \
-    "the worker was not pointed at the route firstmate owns for a diverged pipeline head"
-  assert_grep 'validation-supervision' "$brief" \
-    "the worker was not told which firstmate skill owns the diverged-head route"
-  assert_grep 'You may not publish until you have closed that gap' "$brief" \
-    "custody recovery was offered as advice rather than required before publishing"
-  assert_grep 'how the UNFIXED code reaches review' "$brief" \
-    "the brief did not say what skipping the recovery actually ships"
+  grep -qx "Delivery contract: mode=direct-PR forge=gerrit shape=squash" "$brief" \
+    || fail "the brief did not record the machine-readable forge in its collapsed direct-PR delivery contract"
   # shellcheck disable=SC2016 # Backticks are literal generated Markdown.
   assert_grep 'Run `gerrit-axi publish --squash --json`' "$brief" \
     "the worker was not told to publish through the forge tool"
@@ -1379,49 +1340,12 @@ test_forge_gerrit_changes_what_no_mistakes_means() {
   assert_grep 'Never pass `--stack`' "$brief" "the worker was not kept off an unwatchable stack"
   assert_grep 'done [at=<epoch>]: PR {change url} published for review' "$brief" \
     "the gerrit contract did not end at a published change"
-  assert_grep 'note [at=<epoch>]: pipeline changes: {finding} - {fix it made}' "$brief" \
-    "the gerrit worker was not told to report each pipeline fix the squash hides"
-  assert_grep 'pipeline changes: none' "$brief" \
-    "the gerrit worker was not told what to report when the pipeline fixed nothing"
   assert_no_grep 'done [at=<epoch>]: PR {url} checks green' "$brief" \
     "the gerrit contract still demands a PR with green checks this forge cannot produce"
   # shellcheck disable=SC2016 # Backticks are literal generated Markdown.
   assert_grep 'Never run `gerrit-axi submit`, never vote or review a change by any path' "$brief" \
     "the gerrit worker was not kept from submitting or voting"
-  # shellcheck disable=SC2016 # Backticks are literal generated Markdown.
-  assert_grep 'Run `no-mistakes doctor`' "$brief" \
-    "the gerrit worker lost the pipeline initialization step no-mistakes still needs"
-
-  # The forge changes the contract's head and tail only: how the pipeline is
-  # driven, what --intent may carry, and the two firstmate-specific rules are the
-  # same text a GitHub-forge worker receives.
-  assert_grep 'ask-user findings are never yours to answer: escalate to firstmate' "$brief" \
-    "the gerrit worker lost the ask-user escalation rule"
-  # shellcheck disable=SC2016 # Backticks are literal generated Markdown.
-  assert_grep 'NEVER pass `--yes` (or `-y`)' "$brief" "the gerrit worker lost the --yes ban"
-  FM_HOME="$home" "$BRIEF" forge-dod-n1 other-project --mode no-mistakes >/dev/null \
-    || fail "a default-forge no-mistakes brief should scaffold"
-  plain="$home/data/forge-dod-n1/brief.md"
-  awk '/^You drive no-mistakes by responding to its gates/ { emit = 1 }
-       emit { print }
-       emit && /hard rule violation\.$/ { exit }' "$brief" > "$TMP_ROOT/forge-dod/gerrit-middle"
-  awk '/^You drive no-mistakes by responding to its gates/ { emit = 1 }
-       emit { print }
-       emit && /hard rule violation\.$/ { exit }' "$plain" > "$TMP_ROOT/forge-dod/plain-middle"
-  [ -s "$TMP_ROOT/forge-dod/gerrit-middle" ] || fail "the gerrit brief carries no pipeline-driving section to compare"
-  # Only the two statements about a green PR differ: the ci step is skipped on
-  # this forge, so there is no checks-passed return to wait for.
-  grep -q "reports the green PR" "$TMP_ROOT/forge-dod/plain-middle" \
-    || fail "the default contract lost the green-PR return statement the comparison removes"
-  assert_no_grep "checks-passed" "$TMP_ROOT/forge-dod/gerrit-middle" \
-    "the gerrit worker was told to wait for a checks-passed return its skipped ci step never gives"
-  # shellcheck disable=SC2016 # Backticks are literal generated Markdown.
-  grep -v "reports the green PR" "$TMP_ROOT/forge-dod/plain-middle" \
-    | sed 's/; once checks are green it returns `checks-passed` immediately, and if it refuses/; if it refuses/' \
-    > "$TMP_ROOT/forge-dod/plain-middle-no-pr"
-  cmp -s "$TMP_ROOT/forge-dod/gerrit-middle" "$TMP_ROOT/forge-dod/plain-middle-no-pr" \
-    || fail "the forge changed the forge-independent half of the pipeline contract"
-  pass "forge=gerrit: no-mistakes runs with its forge steps skipped, recovers its fixes, then publishes one change"
+  pass "forge=gerrit: legacy --mode no-mistakes collapses to direct-PR Gerrit publish contract"
 }
 
 # A registered forge is the captain's binding, so the spawn refuses a brief that
@@ -1445,7 +1369,7 @@ EOF
     "the refusal did not name the authored brief the re-scaffold must replace"
   assert_not_contains "$out" "remove $home/data/forge-agree-a1/launch-brief.md" \
     "the refusal named the generated launch brief instead of the authored one"
-  assert_contains "$out" "fm-brief.sh forge-agree-a1 proj --mode no-mistakes --forge gerrit" \
+  assert_contains "$out" "fm-brief.sh forge-agree-a1 proj --mode direct-PR --forge gerrit" \
     "the refusal did not print a re-scaffold command that can actually run"
   assert_contains "$out" "Captain's intent" \
     "the refusal did not say to preserve the filled subsections the re-scaffold discards"
@@ -1489,7 +1413,7 @@ EOF
   status=$?
   [ "$status" -ne 0 ] || fail "a gerrit brief launched on a project with no registered forge"
   assert_contains "$out" "forge mismatch for forge-agree-a5" "the unbound-project refusal did not name the drift"
-  assert_contains "$out" "fm-brief.sh forge-agree-a5 proj --mode no-mistakes" \
+  assert_contains "$out" "fm-brief.sh forge-agree-a5 proj --mode direct-PR" \
     "the refusal did not print the unbound re-scaffold command"
   assert_absent "$home/state/forge-agree-a5.meta" "the refused spawn still recorded a task"
 
@@ -1654,13 +1578,11 @@ STUB
        eval "$(printf '%s\n' "$out" | sed -n 's/^next: //p' | grep 'fm-send\.sh')" ) \
     || fail "promotion's delivery command did not run"
   assert_present "$payload" "promotion delivered no message to the worker"
-  grep -qx "Delivery contract: mode=no-mistakes forge=gerrit shape=squash" "$payload" \
+  grep -qx "Delivery contract: mode=direct-PR forge=gerrit shape=squash" "$payload" \
     || fail "the promoted worker did not receive the forge in its delivery contract"
   # shellcheck disable=SC2016 # Backticks are literal generated Markdown.
-  assert_grep 'Pass `--skip push,pr,ci` on every `no-mistakes axi run` for this task' "$payload" \
-    "the promoted worker was not given the skip vocabulary the forge requires"
-  assert_grep 'You may not publish until you have closed that gap' "$payload" \
-    "the promoted worker was not required to recover custody before publishing"
+  assert_grep 'Run `gerrit-axi publish --squash --json`' "$payload" \
+    "the promoted worker was not given the Gerrit publish command"
   assert_no_grep 'done [at=<epoch>]: PR {url} checks green' "$payload" \
     "the promoted worker was still told to report a PR with green checks"
 

@@ -221,15 +221,20 @@ test_separate_prs_do_not_cancel_each_other() {
 }
 
 test_main_pushes_coalesce_to_single_live_run() {
-  local first second pr other_branch
+  local first second dispatch pr other_branch other_dispatch
   first=$(resolve_concurrency push '' 900010 refs/heads/main) || fail "could not resolve main push concurrency"
   second=$(resolve_concurrency push '' 900011 refs/heads/main) || fail "could not resolve main push concurrency"
+  dispatch=$(resolve_concurrency workflow_dispatch '' 900014 refs/heads/main) || fail "could not resolve main workflow_dispatch concurrency"
   [ "$(group_of "$first")" = "ci-main-full" ] \
     || fail "main pushes must use ci-main-full concurrency group, got $(group_of "$first")"
   [ "$(group_of "$first")" = "$(group_of "$second")" ] \
     || fail "every push to main must share ci-main-full, got $(group_of "$first") and $(group_of "$second")"
   [ "$(cancel_of "$first")" = true ] \
     || fail "main pushes must coalesce with cancel-in-progress: true so at most 1 live main run runs at once, got $(cancel_of "$first")"
+  [ "$(group_of "$dispatch")" = "ci-main-full" ] \
+    || fail "workflow_dispatch on main must share ci-main-full with push: main, got $(group_of "$dispatch")"
+  [ "$(cancel_of "$dispatch")" = true ] \
+    || fail "workflow_dispatch on main must set cancel-in-progress: true, got $(cancel_of "$dispatch")"
   pr=$(resolve_concurrency pull_request 108 900012) || fail "could not resolve PR concurrency"
   [ "$(group_of "$first")" != "$(group_of "$pr")" ] \
     || fail "a main push must not share a group with a pull request run ($(group_of "$pr"))"
@@ -238,7 +243,12 @@ test_main_pushes_coalesce_to_single_live_run() {
     || fail "pushes to non-main branches must not share ci-main-full ($(group_of "$other_branch"))"
   [ "$(cancel_of "$other_branch")" = false ] \
     || fail "pushes to non-main branches must keep cancel-in-progress: false, got $(cancel_of "$other_branch")"
-  pass "main pushes coalesce onto ci-main-full with cancel-in-progress: true while non-main pushes stay isolated"
+  other_dispatch=$(resolve_concurrency workflow_dispatch '' 900015 refs/heads/release) || fail "could not resolve release workflow_dispatch concurrency"
+  [ "$(group_of "$first")" != "$(group_of "$other_dispatch")" ] \
+    || fail "workflow_dispatch on non-main branches must not share ci-main-full ($(group_of "$other_dispatch"))"
+  [ "$(cancel_of "$other_dispatch")" = false ] \
+    || fail "workflow_dispatch on non-main branches must keep cancel-in-progress: false, got $(cancel_of "$other_dispatch")"
+  pass "main pushes and workflow_dispatch on main coalesce onto ci-main-full with cancel-in-progress: true while non-main pushes and dispatches stay isolated"
 }
 
 test_main_push_respects_24_slot_cap() {
@@ -1098,21 +1108,23 @@ RUBY
   pass "lint-pr routes same-repo PRs to literal fm-linux while full-matrix lanes honor FM_LINUX_FULL_RUNNER and fork PRs, gates, and cpu-pass stay on ubuntu-latest"
 }
 
-test_ci_matrices_match_executable_partitions
-test_pr_scope_job_predicates_and_ci_gate
-test_pr_plan_scope_on_fixture_merges
-test_only_file_filters_lanes_to_the_listed_tests
-test_lane_jobs_filter_to_the_selection_on_a_narrow_plan
-test_family_parallel_shards_are_family_pure
-test_lint_changed_base_overrides_ci_full_inventory
-test_pr_pushes_supersede_within_one_pr
-test_separate_prs_do_not_cancel_each_other
-test_main_pushes_coalesce_to_single_live_run
-test_main_push_respects_24_slot_cap
-test_every_job_has_a_finite_timeout
-test_every_job_belongs_to_exactly_one_timeout_tier
-test_fast_tier_shares_one_short_tripwire
-test_normal_tier_shares_one_budget
-test_heavy_tier_keeps_a_step_tripwire_under_a_job_backstop
-test_parallel_lanes_pass_the_modeled_job_count
-test_linux_runner_variables_and_fork_fallback
+fm_test_run_cases \
+  test_ci_matrices_match_executable_partitions \
+  test_pr_scope_job_predicates_and_ci_gate \
+  test_pr_plan_scope_on_fixture_merges \
+  test_only_file_filters_lanes_to_the_listed_tests \
+  test_lane_jobs_filter_to_the_selection_on_a_narrow_plan \
+  test_family_parallel_shards_are_family_pure \
+  test_lint_changed_base_overrides_ci_full_inventory \
+  test_pr_pushes_supersede_within_one_pr \
+  test_separate_prs_do_not_cancel_each_other \
+  test_main_pushes_coalesce_to_single_live_run \
+  test_main_push_respects_24_slot_cap \
+  test_every_job_has_a_finite_timeout \
+  test_every_job_belongs_to_exactly_one_timeout_tier \
+  test_fast_tier_shares_one_short_tripwire \
+  test_normal_tier_shares_one_budget \
+  test_heavy_tier_keeps_a_step_tripwire_under_a_job_backstop \
+  test_parallel_lanes_pass_the_modeled_job_count \
+  test_linux_runner_variables_and_fork_fallback \
+  -- "$@"

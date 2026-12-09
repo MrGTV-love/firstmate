@@ -6,7 +6,6 @@ Usage: fm-duration.py record KEY MILLISECONDS EXIT [--sample-id ID] [--uncalibra
        fm-duration.py limit KEY [--percentile 95|99] [--margin N] [--fallback SECONDS]
        fm-duration.py run [--max-silent-seconds SECONDS] KEY -- COMMAND [ARGS...]
        fm-duration.py gate [--log-fd N] [--wait-file PATH] [--pass-wait-file PATH] [--cpu-file PATH] [--cpu-pass LABEL] [--passes N] KEY -- COMMAND [ARGS...]
-       fm-duration.py import-nm DATABASE RUN_ID
        fm-duration.py timeout KEY MILLISECONDS [--event-id ID]
        fm-duration.py path
        fm-duration.py keep-going INACTIVITY_SECONDS -- COMMAND [ARGS...]
@@ -93,10 +92,7 @@ the top-level directory name, so one repository's samples never set another's
 ceiling; rows without a repository are not used for limits. Keys stay short.
 Rows carry host, repository, command key, wall milliseconds, exit, timestamp, the 1-minute
 load at start and at end (data only, never a selection rule) and CPU count;
-optional sample ids deduplicate imported no-mistakes steps, whose historical
-load is unknown; import-nm records them under no-mistakes-step.<step>, apart from
-the no-mistakes.<step> key of a wrapped drive call, and they are record-only: no
-run or limit for another key ever reads them. Only successful completed calibration-eligible samples enter
+optional sample ids deduplicate repeated recordings. Only successful completed calibration-eligible samples enter
 nearest-rank percentiles. Cache hits, partial lint selections and memory-fallback
 successes remain recorded with calibration=false and cannot shrink a
 cold-analysis deadline. --uncalibrated records other successful work that is not
@@ -151,11 +147,7 @@ for a cooperative caller (Standard tier). Outside resources the command creates
 excluded from that claim by the policy owner's decision; their containment
 belongs to the command's owner, such as the C5 corpus driver, which must clean
 them up on its own stop.
-A no-mistakes.<step> key, a wrapped pipeline drive
-call whose client waits quietly on the shared daemon, is exempt from the
-no-progress stop, so only its completion or a forwarded signal ends it; a
-cleanup that a forwarded signal began still follows the cleanup rule below for
-every key. Outside a cleanup, run also stops no key while no complete
+Outside a cleanup, run stops no key while no complete
 process-tree CPU sample exists (a failed
 native root read, ps and fm-proc-info.py both unavailable, or native imports
 that cannot load): run then makes no no-progress decision and prints one
@@ -383,7 +375,6 @@ IDLE_CPU_FLOOR_SECS = 0.5
 IDLE_CPU_WINDOW_SECS = 60
 SNAPSHOT_ROWS = 200  # most process rows one trip snapshot keeps
 SNAPSHOT_KEEP = 100  # newest trip snapshots kept beside the duration table
-QUIET_WAIT_PREFIX = 'no-mistakes.'  # a wrapped drive call waits quietly on the shared daemon, so silence is not a stall
 PROGRESS_REPORT_AFTER = 60  # seconds between progress heartbeat lines, not a deadline
 EVENTS = ('timeout', 'filed', 'filing', 'filing_done')
 LOCAL_NOTED = []
@@ -2836,26 +2827,6 @@ def own_timeout(key, milliseconds, event_id=None):
             if not any(mine(r, key) and r.get('event') == 'filed' and r.get('task') == task for r in rows):
                 append(handle, rows, dict(host=HOST, repo=repo(), key=key, event='filed', task=task, previous=previous, recorded_at=now_iso()))
     scalar('timeout_work', task, sys.stderr)
-
-
-def import_nm(database, run_id):
-    # Progress-only execution does not consume SQLite; load it only for statistics.
-    import sqlite3
-
-    try:
-        with contextlib.closing(sqlite3.connect(Path(database).absolute().as_uri() + '?mode=ro', uri=True)) as db:
-            steps = db.execute('SELECT id, step_name, duration_ms, exit_code FROM step_results WHERE run_id = ? AND completed_at IS NOT NULL AND duration_ms > 0 AND exit_code IS NOT NULL', (run_id,)).fetchall()
-    except sqlite3.Error as error:
-        raise RuntimeError(str(error)) from error
-    with ledger() as (handle, rows):
-        known = {r.get('sample_id') for r in rows}
-        for identity, name, duration, code in steps:
-            sample_id = 'nm:' + str(Path(database).absolute()) + ':' + str(identity)
-            if sample_id not in known:
-                # Imported timings have no historical load evidence.
-                append(handle, rows, dict(host=HOST, repo=repo(), key='no-mistakes-step.' + name, duration_ms=duration,
-                                          exit=code, sample_id=sample_id, load_start=None, load_end=None,
-                                          cpus=None, recorded_at=now_iso()))
 
 
 def proc_table_from_root(root, pid):
@@ -5456,7 +5427,7 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
                 if inactivity is not None and os.getppid() != owner:
                     interrupted.append(signal.SIGTERM)
                     begin_stop()
-                elif not sample_busy and idle >= no_progress and not key.startswith(QUIET_WAIT_PREFIX) and not blind:
+                elif not sample_busy and idle >= no_progress and not blind:
                     if max_silent <= 0:
                         expired = True
                         rule = 'no_progress'
@@ -5853,8 +5824,6 @@ def main():
     observer.add_argument('--while-alive', action='store_true')
     gater = commands.add_parser('gate')
     gater.add_argument('key'); gater.add_argument('--log-fd', type=nonnegative, default=2); gater.add_argument('--wait-file'); gater.add_argument('--pass-wait-file'); gater.add_argument('--cpu-file'); gater.add_argument('--cpu-pass', metavar='LABEL'); gater.add_argument('--passes', type=int, default=1); gater.add_argument('command', nargs=argparse.REMAINDER)
-    nm = commands.add_parser('import-nm')
-    nm.add_argument('database'); nm.add_argument('run_id')
     timeout = commands.add_parser('timeout')
     timeout.add_argument('key'); timeout.add_argument('milliseconds', type=nonnegative); timeout.add_argument('--event-id')
     commands.add_parser('path')
@@ -5876,8 +5845,6 @@ def main():
         if path is not None:
             note_local(path)
         print(path or 'off')
-    elif args.action == 'import-nm':
-        import_nm(args.database, args.run_id)
     elif args.action == 'check-literals':
         return check_literals(args.base, args.report)
     elif args.action in ('keep-going', 'progress-check'):

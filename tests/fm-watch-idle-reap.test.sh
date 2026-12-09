@@ -208,9 +208,7 @@ test_stock_lab_watcher_reaps_through_real_teardown() (
   chmod +x "$fakebin/treehouse" "$fakebin/axi"
   home="$dir/home"
   mkdir -p "$home"
-  # shellcheck source=bin/fm-gate-refuse-lib.sh
-  . "$ROOT/bin/fm-gate-refuse-lib.sh"
-  fm_gate_lab_mark "$home" || fail "could not mark the empty lab fixture"
+  printf 'fm-lab-home v1\n' > "$home/.fm-lab-home" || fail "could not mark the empty lab fixture"
   state="$home/state"
   mkdir -p "$state" "$home/data/lab-worker" "$home/config" "$home/projects"
   fm_test_track_watcher_state "$state"

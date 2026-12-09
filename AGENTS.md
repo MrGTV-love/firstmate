@@ -213,6 +213,7 @@ After an autonomous merge, give the captain a one-line full-URL or local-main ou
 | Never ship an unratified agent-set operational default (cap, timeout, retry back-off, slot count, or opt-in gate). | `bin/fm-defaults-lint.py` against `docs/defaults/registry.json` (in `bin/fm-pr-guards.sh`, Git `pre-push`, and CI). |
 | Gate-removal PRs take the repair lane: fast local guards, exact-head CI green, merge, no review loop. | `bin/fm-pr-merge.sh --repair-lane` (attended-only gate-owner scope + `bin/fm-fast-guards.sh` + exact-head green CI, skipping review loop) and `bin/fm-pr-auto-review.py` (`mode=repair-lane` / label `repair-lane`). |
 | Never use fail-fast PR CI as a serial test-fixture finder or sit idle on one PR's CI timer; grep all callers and tests for changed contracts before pushing, run `gh run rerun --failed` once on attempt-1 unrelated flakes, and fan out independent PRs in parallel worktrees. | `bin/fm-dod-lib.sh` (`direct-PR` DoD contract), `bin/fm-prepush-check.sh`, and `.agents/skills/ship-landing/SKILL.md`. |
+| Never add unguarded `"${ARR[@]}"` or `${#ARR[@]}` expansions on empty-initialized arrays in `set -u` shell scripts, accept Python `bool` as `int` in JSON parsers, or drift `CLASSES` between `bin/fm-pr-auto-review.py` and `bin/fm-review-runner.py`. | `bin/fm-correct-lint.py` (in `bin/fm-pr-guards.sh`, Git `pre-push`, and CI). |
 
 ## 8. Supervision protocol
 

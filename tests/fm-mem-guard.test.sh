@@ -337,7 +337,7 @@ with tempfile.TemporaryDirectory(prefix="fm-memory-admission-") as temp:
     print("ok - a secondmate home records only its own admission reading; periodic probes and alarms belong to the root home")
 
     # Run records come from real run trees: a task's paired-marker process with
-    # its unattributed descendants, and a no-mistakes run's worktree process.
+    # its unattributed descendants, alongside another task's process.
     calib = home / "calib"
     (calib / "state").mkdir(parents=True)
     calib_env = {**env, "FM_HOME":str(calib)}
@@ -345,11 +345,11 @@ with tempfile.TemporaryDirectory(prefix="fm-memory-admission-") as temp:
         return [dict(daemon),
                 {"pid":401, "ppid":1, "comm":"omp", "started":"s401", "rss_bytes":2*gib, "fleet":True, "run":"task:a"},
                 {"pid":402, "ppid":401, "comm":"bash", "started":"s402", "rss_bytes":child_rss, "fleet":False, "run":None},
-                {"pid":501, "ppid":1, "comm":"claude", "started":"s501", "rss_bytes":gib, "fleet":True, "run":"no-mistakes:repo/r1"}]
+                {"pid":501, "ppid":1, "comm":"claude", "started":"s501", "rss_bytes":gib, "fleet":True, "run":"task:b"}]
     facts(rss=run_rows(gib), available=20*gib)
     report = call("probe",environ=calib_env)
     assert report["runs"] == {"task:a":{"rss_bytes":3*gib,"processes":2,"unreadable":0},
-                              "no-mistakes:repo/r1":{"rss_bytes":gib,"processes":1,"unreadable":0}}, report["runs"]
+                              "task:b":{"rss_bytes":gib,"processes":1,"unreadable":0}}, report["runs"]
     assert "at least two readings" in report["headroom_calibration"] and "pressure 2" in report["headroom_calibration"]
     facts(rss=run_rows(None), available=20*gib)
     call("probe",environ=calib_env)
@@ -392,8 +392,8 @@ with tempfile.TemporaryDirectory(prefix="fm-memory-admission-") as temp:
     studio_env = {**env, "FM_HOME":str(studio)}
     run_bytes = 701024*page//12
     available = (128*gib//page - 6586830 - 450714 - 440477)*page
-    runs = [{"pid":300+n, "ppid":1, "comm":"no-mistakes", "started":f"start-{300+n}",
-             "rss_bytes":run_bytes, "fleet":True, "run":f"no-mistakes:studio/run-{n}"} for n in range(12)]
+    runs = [{"pid":300+n, "ppid":1, "comm":"claude", "started":f"start-{300+n}",
+             "rss_bytes":run_bytes, "fleet":True, "run":f"task:studio-run-{n}"} for n in range(12)]
     def studio_facts(pressure=1):
         facts(pressure=pressure, total=128*gib, available=available,
               rss=[{**daemon,"rss_bytes":2910176*page}] + [dict(row) for row in runs])

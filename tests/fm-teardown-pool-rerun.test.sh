@@ -453,56 +453,6 @@ test_nested_rerun_gone_copy_needs_its_branch_landed() {
   pass "a removed nested copy is judged by its own branch ref: unlanded refuses, content landed by squash passes"
 }
 
-# The run record proves the nested current copy, not the slot around it. A
-# slot holding a later commit of its own is measured at its own HEAD: it is
-# refused until that commit is anchored or landed, and returned once it is.
-test_nested_slot_is_not_proven_by_the_current_copys_pipeline_input() {
-  local case_dir rc slot_head label=nested-slot-pipeline-input
-  nested_pipeline_input_case "$label"
-  case_dir=$NESTED_CASE
-  printf 'late slot work\n' > "$NESTED_SLOT/late.txt"
-  git -C "$NESTED_SLOT" add late.txt
-  git -C "$NESTED_SLOT" -c user.email=t@t -c user.name=t commit -qm "late slot work"
-  slot_head=$(git -C "$NESTED_SLOT" rev-parse HEAD)
-  rc=0
-  FM_HOME="$case_dir/home" run_teardown "$case_dir" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
-  expect_code 1 "$rc" "$label: the slot's own unanchored commit must stop the return: $(cat "$case_dir/stderr")"
-  assert_grep "claimed pool slot $NESTED_SLOT" "$case_dir/stderr" "$label: the refusal did not name the slot"
-  assert_grep "neither landed nor held" "$case_dir/stderr" "$label: the refusal did not name the reason"
-  assert_no_grep "the ship deliverable is not landed" "$case_dir/stderr" "$label: the current copy's own run record did not prove it"
-  assert_absent "$case_dir/treehouse.log" "$label: the unproved slot was returned"
-  assert_present "$NESTED_COPY" "$label: the refusal removed the nested copy"
-  [ "$(git -C "$NESTED_SLOT" rev-parse HEAD)" = "$slot_head" ] || fail "$label: the slot lost its commit"
-  assert_present "$case_dir/state/task-x1.meta" "$label: the task record was removed"
-
-  git -C "$case_dir/project" update-ref \
-    "refs/fm/custody/task-x1/$slot_head" "$slot_head"
-  rc=0
-  FM_HOME="$case_dir/home" run_teardown "$case_dir" > "$case_dir/stdout2" 2> "$case_dir/stderr2" || rc=$?
-  expect_code 0 "$rc" "$label: an anchored slot around a copy its run record proves must tear down: $(cat "$case_dir/stderr2")"
-  assert_grep "return --force $NESTED_SLOT" "$case_dir/treehouse.log" "$label: the anchored slot was not returned"
-  assert_absent "$case_dir/state/task-x1.meta" "$label: the task record was not removed"
-  pass "the enclosing slot is measured at its own HEAD, not proven by the nested copy's pipeline-input record"
-}
-
-# A nested copy an earlier teardown already removed is judged by its branch ref
-# under every landed-work proof, the run record included: a plain re-run
-# finishes without --force or captain words.
-test_nested_rerun_gone_copy_is_proven_by_its_pipeline_input() {
-  local case_dir rc label=nested-gone-pipeline-input
-  nested_pipeline_input_case "$label"
-  case_dir=$NESTED_CASE
-  git -C "$case_dir/project" worktree remove --force "$NESTED_COPY"
-  assert_absent "$NESTED_COPY" "$label: setup did not remove the nested copy"
-  rc=0
-  FM_HOME="$case_dir/home" run_teardown "$case_dir" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
-  expect_code 0 "$rc" "$label: a removed copy whose branch was the merged run's input must finish with a plain re-run: $(cat "$case_dir/stderr")"
-  assert_grep "return --force $NESTED_SLOT" "$case_dir/treehouse.log" "$label: the slot was not returned"
-  assert_absent "$case_dir/pool/1/.fm-slot-owner" "$label: the slot claim survived the task"
-  assert_absent "$case_dir/state/task-x1.meta" "$label: the task record was not removed"
-  pass "a removed nested copy whose branch was the merged run's input is proven by the run record"
-}
-
 # Endpoint closure refuses before the reserved slot or nested copy is removed.
 # A plain retry finishes once the endpoint closes, returns the slot exactly
 # once and records the landed ship as landed rather than an authorized drop.
@@ -604,8 +554,6 @@ test_gate_409_recorded_case_tears_down
 test_gate_409_recorded_case_refuses_untouched_when_the_slot_is_unlanded
 test_nested_rerun_gone_copy_needs_its_branch_landed
 test_nested_rerun_gone_copy_and_branch_uses_recorded_merged_pr
-test_nested_slot_is_not_proven_by_the_current_copys_pipeline_input
-test_nested_rerun_gone_copy_is_proven_by_its_pipeline_input
 test_nested_rerun_after_endpoint_refusal_records_landed
 test_nested_post_lock_reprove_skips_removed_nested_priors
 )

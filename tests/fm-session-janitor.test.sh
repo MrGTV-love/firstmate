@@ -429,212 +429,6 @@ test_stage2_close_pane_split_and_relaunch() {
   pass "Stage 2 single-pane kill, split-pane/bg-job refusals, CLOSE_PANE=0, semantic busy close refusal, and relaunch work cleanly"
 }
 
-test_nm_sqlite_gateclone_and_markers() {
-  local lab home nm_dir db proj wt workpair out rc
-  lab="$TMP_ROOT/sqlite"
-  home=$(j_make_home nm)
-  nm_dir="$home/.no-mistakes"
-  mkdir -p "$nm_dir"
-  db="$nm_dir/state.sqlite"
-  workpair=$(j_git_worktree "$home" repo1 b-nm)
-  proj=${workpair%%$'\t'*} wt=${workpair#*$'\t'}
-  j_mk_task "$home" t-nm ship idle "done [at=$OLD]: finished" -- "project=$proj" "worktree=$wt" "branch=b-nm"
-
-  # Absent DB -> idle (eligible).
-  (
-    j_source_idle_reap_lib
-    HOME="$home" fm_janitor_nm_branch_active "$wt" b-nm "$proj"; [ $? -eq 1 ]
-  ) || fail "absent DB must treat branch as idle"
-
-  # (a) Running CI-polling run pointing to gate clone -> active.
-  j_seed_nm_sqlite "$db" "$proj" "$nm_dir/worktrees/gate-1" "b-nm" "running" "NULL" 0 "" "NULL" "" \
-    '[{"step":"ci","status":"running","last_activity":"CI checks running"}]'
-  out=$(HOME="$home" FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_DATA_OVERRIDE="$home/data" \
-    "$REAP" janitor-scan) || fail "scan (a) failed"
-  j_expect_class "$out" t-nm janitor-keep "(a) gate-clone running CI kept"
-
-  # (b) Stale green marker followed by CI checks running -> active.
-  rm -f "$db"
-  j_seed_nm_sqlite "$db" "$proj" "$nm_dir/worktrees/gate-2" "b-nm" "running" "2026-12-01T00:00:00Z" 0 "" "NULL" "https://github.com/acme/r/pull/1" \
-    $'[{"step":"test","status":"completed"},{"step":"ci","status":"running","last_activity":"CI checks passed\\nCI checks running"}]'
-  (
-    j_source_idle_reap_lib
-    HOME="$home" fm_janitor_nm_branch_active "$wt" b-nm "$proj"
-  ) || fail "(b) stale green followed by running marker must be active"
-
-  # (c) ci_ready_no_ci=1 with running ci step -> active.
-  rm -f "$db"
-  j_seed_nm_sqlite "$db" "$proj" "$nm_dir/worktrees/gate-3" "b-nm" "running" "2026-12-01T00:00:00Z" 1 "" "NULL" "https://github.com/acme/r/pull/1" \
-    '[{"step":"test","status":"completed"},{"step":"ci","status":"running","last_activity":"no CI checks reported - still monitoring"}]'
-  (
-    j_source_idle_reap_lib
-    HOME="$home" fm_janitor_nm_branch_active "$wt" b-nm "$proj"
-  ) || fail "(c) ci_ready_no_ci=1 with running ci step must be active"
-
-  # (d) Another repo same branch -> idle.
-  rm -f "$db"
-  j_seed_nm_sqlite "$db" "/other/repo" "/other/wt" "b-nm" "running" "NULL" 0 "" "NULL" "" \
-    '[{"step":"ci","status":"running","last_activity":"CI checks running"}]'
-  (
-    j_source_idle_reap_lib
-    HOME="$home" fm_janitor_nm_branch_active "$wt" b-nm "$proj"; [ $? -eq 1 ]
-  ) || fail "(d) another repo same branch must be idle"
-
-  # (e) Two competing live runs -> active.
-  rm -f "$db"
-  j_seed_nm_sqlite "$db" "$proj" "$wt" "b-nm" "running" "2026-12-01T00:00:00Z" 1 "" "NULL" "https://github.com/acme/r/pull/1" '[{"step":"test","status":"completed"}]'
-  j_seed_nm_sqlite "$db" "$proj" "$wt" "b-nm" "running" "2026-12-01T00:00:00Z" 1 "" "NULL" "https://github.com/acme/r/pull/1" '[{"step":"test","status":"completed"}]'
-  (
-    j_source_idle_reap_lib
-    HOME="$home" fm_janitor_nm_branch_active "$wt" b-nm "$proj"
-  ) || fail "(e) competing two live runs must be active"
-
-  # (f) Held-green completed ci step & clean ci_ready_no_ci=1 -> idle; any running ci step fails closed.
-  rm -f "$db"
-  j_seed_nm_sqlite "$db" "$proj" "$nm_dir/worktrees/gate-f" "b-nm" "running" "2026-12-01T00:00:00Z" 0 "" "NULL" "https://github.com/acme/r/pull/1" \
-    '[{"step":"lint","status":"completed"},{"step":"ci","status":"completed"}]'
-  (
-    j_source_idle_reap_lib
-    HOME="$home" fm_janitor_nm_branch_active "$wt" b-nm "$proj"; [ $? -eq 1 ]
-  ) || fail "(f1) held green completed ci step must be idle"
-  rm -f "$db"
-  j_seed_nm_sqlite "$db" "$proj" "$nm_dir/worktrees/gate-f1r" "b-nm" "running" "2026-12-01T00:00:00Z" 0 "" "NULL" "https://github.com/acme/r/pull/1" \
-    '[{"step":"lint","status":"completed"},{"step":"ci","status":"running","last_activity":"CI checks passed"}]'
-  (
-    j_source_idle_reap_lib
-    HOME="$home" fm_janitor_nm_branch_active "$wt" b-nm "$proj"
-  ) || fail "(f1r) a running ci step with green-looking markers must fail closed"
-  rm -f "$db"
-  j_seed_nm_sqlite "$db" "$proj" "$nm_dir/worktrees/gate-f2" "b-nm" "running" "2026-12-01T00:00:00Z" 1 "" "NULL" "https://github.com/acme/r/pull/1" \
-    '[{"step":"lint","status":"completed"}]'
-  (
-    j_source_idle_reap_lib
-    HOME="$home" fm_janitor_nm_branch_active "$wt" b-nm "$proj"; [ $? -eq 1 ]
-  ) || fail "(f2) clean ci_ready_no_ci=1 must be idle"
-
-  # (f3) An invalid ci_ready_no_ci raises inside the reader: interpreter errors fail closed, never idle.
-  rm -f "$db"
-  j_seed_nm_sqlite "$db" "$proj" "$nm_dir/worktrees/gate-f3" "b-nm" "running" "2026-12-01T00:00:00Z" 1 "" "NULL" "https://github.com/acme/r/pull/1" \
-    '[{"step":"lint","status":"completed"}]'
-  python3 -c 'import sqlite3, sys; c = sqlite3.connect(sys.argv[1]); c.execute("UPDATE runs SET ci_ready_no_ci = ?", ("bogus",)); c.commit()' "$db"
-  rc=0
-  (
-    j_source_idle_reap_lib
-    HOME="$home" fm_janitor_nm_branch_active "$wt" b-nm "$proj"
-  ) || rc=$?
-  expect_code 2 "$rc" "(f3) interpreter error must fail closed (rc=2)"
-
-  # (f4) A live run owning this exact worktree on the same branch without a matching repo registration is inconclusive.
-  rm -f "$db"
-  j_seed_nm_sqlite "$db" "/other/repo" "$wt" "b-nm" "running" "2026-12-01T00:00:00Z" 1 "" "NULL" "https://github.com/acme/r/pull/1" \
-    '[{"step":"lint","status":"completed"}]'
-  rc=0
-  (
-    j_source_idle_reap_lib
-    HOME="$home" fm_janitor_nm_branch_active "$wt" b-nm "$proj"
-  ) || rc=$?
-  expect_code 2 "$rc" "(f4) worktree owner without matching repo must fail closed (rc=2)"
-
-  # (f5) NM_HOME with URI metacharacters opens the real database read-only and never creates a truncated sibling.
-  local odd_home="$TMP_ROOT/odd#home?x"
-  mkdir -p "$odd_home/.no-mistakes"
-  j_seed_nm_sqlite "$odd_home/.no-mistakes/state.sqlite" "$proj" "$nm_dir/worktrees/gate-f5" "b-nm" "running" "NULL" 0 "" "NULL" "" '[{"step":"ci","status":"running"}]'
-  rc=0
-  (
-    j_source_idle_reap_lib
-    NM_HOME="$odd_home/.no-mistakes" HOME="$odd_home" fm_janitor_nm_branch_active "$wt" b-nm "$proj"
-  ) || rc=$?
-  expect_code 0 "$rc" "(f5) NM_HOME with # and ? must read the real database (active run)"
-  assert_absent "$TMP_ROOT/odd" "(f5) truncated URI path must not be created"
-
-  # (g) Corrupt & symlinked DB fail closed (return 2).
-  rm -f "$db"
-  printf 'not sqlite\n' > "$db"
-  rc=0
-  (
-    j_source_idle_reap_lib
-    HOME="$home" fm_janitor_nm_branch_active "$wt" b-nm "$proj"
-  ) || rc=$?
-  expect_code 2 "$rc" "(g) corrupt DB must fail closed (rc=2)"
-  rm -f "$db"
-  ln -s "$nm_dir/nowhere.sqlite" "$db"
-  rc=0
-  (
-    j_source_idle_reap_lib
-    HOME="$home" fm_janitor_nm_branch_active "$wt" b-nm "$proj"
-  ) || rc=$?
-  expect_code 2 "$rc" "(g) symlinked DB must fail closed (rc=2)"
-
-  # (h) Synchronized run inserted AFTER scan/reap pre-scan & BEFORE locked Stage 1 admission -> refuses.
-  rm -f "$db"
-  local ctrl_h="$home/ctrl-h.sh"
-  cat > "$ctrl_h" <<SH
-#!/usr/bin/env bash
-export HOME="$home" FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_DATA_OVERRIDE="$home/data"
-# Pre-scan saw absent DB -> right as Stage 1 starts, seed live running row before locked admission checks it!
-python3 - "$db" "$proj" "$nm_dir/worktrees/gate-h" <<'PY'
-import sqlite3, sys
-db, proj, wtd = sys.argv[1:4]
-c = sqlite3.connect(db)
-c.executescript("""CREATE TABLE IF NOT EXISTS repos(id TEXT PRIMARY KEY, working_path TEXT);
-CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY, repo_id TEXT, branch TEXT, status TEXT, worktree_dir TEXT, ci_ready_at TEXT, ci_ready_no_ci INTEGER DEFAULT 0, ci_rerun_state TEXT, awaiting_agent_since TEXT, pr_url TEXT);
-CREATE TABLE IF NOT EXISTS step_results(run_id TEXT, step_name TEXT, status TEXT, last_activity TEXT, log_path TEXT);""")
-c.execute("INSERT INTO repos VALUES ('r1', ?)", (proj,))
-c.execute("INSERT INTO runs VALUES ('run-h','r1','b-nm','running',?,NULL,0,'',NULL,'')", (wtd,))
-c.execute("INSERT INTO step_results VALUES ('run-h','lint','running','','')")
-c.commit()
-PY
-exec "$ROOT/bin/fm-control.sh" "\$@"
-SH
-  chmod +x "$ctrl_h"
-  j_init_tmux "$lab" || { echo "skip: tmux or cc unavailable"; return 0; }
-  j_spawn_tmux_claude "$home" t-nm "$wt" 1 0 fmses
-  out=$(HOME="$home" PATH="$J_TMUX_SHIM:$PATH" FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_DATA_OVERRIDE="$home/data" \
-    FM_IDLE_JANITOR_CONTROL_BIN="$ctrl_h" "$REAP" reap) || fail "(h) reap failed: $out"
-  j_expect_class "$out" t-nm janitor-refused "(h) locked Stage 1 caught newly started NM run"
-  assert_equals "alive" "$(
-    # shellcheck source=bin/fm-backend.sh
-    . "$ROOT/bin/fm-backend.sh"
-    PATH="$J_TMUX_SHIM:$PATH" fm_backend_agent_state tmux fmses:fm-t-nm
-  )" "(h) worker stayed alive"
-
-  # (i) Disclosed non-serialization boundary against separate gate clone: run starts right AFTER Stage 1 read completes.
-  rm -f "$db"
-  local ctrl_i="$home/ctrl-i.sh"
-  cat > "$ctrl_i" <<SH
-#!/usr/bin/env bash
-export HOME="$home" FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_DATA_OVERRIDE="$home/data"
-mkdir -p "$home/state/i-hook"
-cat > "$home/i-hook.sh" <<'HK'
-#!/usr/bin/env bash
-if [ "\${1:-}" = send-keys ] && [ ! -f "$home/i.seeded" ]; then
-  : > "$home/i.seeded"
-  # External gate-clone run begins after Stage 1 SQLite check passed: worker commits/branch stay isolated and clean!
-  python3 - "$db" "$proj" "$nm_dir/worktrees/gate-i" <<'PY'
-import sqlite3, sys
-c = sqlite3.connect(sys.argv[1])
-c.executescript("""CREATE TABLE IF NOT EXISTS repos(id TEXT PRIMARY KEY, working_path TEXT);
-CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY, repo_id TEXT, branch TEXT, status TEXT, worktree_dir TEXT, ci_ready_at TEXT, ci_ready_no_ci INTEGER DEFAULT 0, ci_rerun_state TEXT, awaiting_agent_since TEXT, pr_url TEXT);
-CREATE TABLE IF NOT EXISTS step_results(run_id TEXT, step_name TEXT, status TEXT, last_activity TEXT, log_path TEXT);""")
-c.execute("INSERT OR IGNORE INTO repos VALUES ('r1', ?)", (sys.argv[2],))
-c.execute("INSERT INTO runs VALUES ('run-i','r1','b-nm','running',?,NULL,0,'',NULL,'')", (sys.argv[3],))
-c.commit()
-PY
-fi
-HK
-chmod +x "$home/i-hook.sh"
-FM_JANITOR_TMUX_HOOK="$home/i-hook.sh" exec "$ROOT/bin/fm-control.sh" "\$@"
-SH
-  chmod +x "$ctrl_i"
-  rm -f "$home/state/.idle-reap/t-nm.janitor-refused"
-  out=$(HOME="$home" PATH="$J_TMUX_SHIM:$PATH" FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_DATA_OVERRIDE="$home/data" \
-    FM_IDLE_JANITOR_CONTROL_BIN="$ctrl_i" "$REAP" reap) || fail "(i) reap failed: $out"
-  assert_present "$home/i.seeded" "(i) gate-clone run started after Stage 1 check"
-  [ "$(git -C "$wt" symbolic-ref --short HEAD)" = "b-nm" ] || fail "(i) worker branch must stay intact"
-  [ -z "$(git -C "$wt" status --porcelain)" ] || fail "(i) worker worktree must stay clean"
-  pass "no-mistakes SQLite handles gate clones, held-green, active steps, corrupt/symlink fail-closed, and synchronized races"
-}
-
 test_post_janitor_teardown_merge_prune_crew_and_loops() {
   local lab home nm_dir db workpair proj wt out rc herdr_log
   lab="$TMP_ROOT/post"
@@ -736,8 +530,6 @@ exit 1
 SH
   chmod +x "$lab/nm-bin/no-mistakes" "$lab/nm-bin/gh" "$lab/nm-bin/gh-axi"
   local cs
-  cs=$(HOME="$home" NM_HOME="$nm_dir" PATH="$lab/nm-bin:$J_TMUX_SHIM:$PATH" FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" "$ROOT/bin/fm-crew-state.sh" nm-closed)
-  assert_contains "$cs" "done" "NM-backed janitor task reads done in fm-crew-state"
   cs=$(HOME="$home" NM_HOME="$nm_dir" PATH="$lab/nm-bin:$J_TMUX_SHIM:$PATH" FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" "$ROOT/bin/fm-crew-state.sh" norun-closed)
   assert_contains "$cs" "unknown" "no-run closed-pane janitor task reports unknown in fm-crew-state"
   assert_contains "$cs" "backend target gone" "no-run closed-pane reports backend target gone"
@@ -925,22 +717,14 @@ test_scan_budget_lock_backoff_and_moving_inputs() {
     "$REAP" janitor-scan) || fail "unknown busy-state token scan failed: $out"
   j_expect_class "$out" t-mv janitor-keep "unknown extra token on .busy-state fails closed"
   printf 'v1 gen=g1.1.1 seq=1 state=idle source=claude-hook event=Stop ts=%s\n' "$OLD" > "$mv_home/state/t-mv.busy-state"
-  # Novel non-terminal step status must fail closed (keep).
-  rm -f "$mv_db"
-  j_seed_nm_sqlite "$mv_db" "$mv_proj" "$mv_wt" "b-mv" "running" "2026-12-01T00:00:00Z" 1 "" "NULL" "https://github.com/acme/w/pull/1" \
-    '[{"step":"verify-new","status":"verifying","last_activity":""}]'
-  out=$(PATH="${path_prefix}$PATH" HOME="$mv_home" FM_HOME="$mv_home" FM_STATE_OVERRIDE="$mv_home/state" FM_DATA_OVERRIDE="$mv_home/data" \
-    "$REAP" janitor-scan) || fail "novel step status scan failed"
-  j_expect_class "$out" t-mv janitor-keep "novel non-terminal step status fails closed"
   unset FM_IDLE_JANITOR_CONTROL_BIN FM_IDLE_JANITOR_CLOSE_PANE
-  pass "dry-run scan, budget=3, lock skip, refusal backoff, legacy DB, and extended format inputs verified"
+  pass "dry-run scan, budget=3, lock skip, refusal backoff, and extended format inputs verified"
 }
 
 janitor_test_cases=(
 test_janitor_admission_matrix
 test_stage1_locks_send_orders_and_busy_race
 test_stage2_close_pane_split_and_relaunch
-test_nm_sqlite_gateclone_and_markers
 test_post_janitor_teardown_merge_prune_crew_and_loops
 test_scan_budget_lock_backoff_and_moving_inputs
 )

@@ -12,16 +12,18 @@ permissions:
 
 # Per-PR supersession and main coalescing:
 # - pull_request runs supersede older runs of the same PR.
-# - push runs on main share one group (ci-main-full) with cancel-in-progress
-#   so at most one live main run is active at any time; combined with
-#   full-matrix's max-parallel: 24, main can never consume more than 24 of the
-#   40 account Linux slots, reserving >=16 Linux slots for PR checks.
-# - pushes to other branches share a per-branch group without cancelling.
+# - push and workflow_dispatch runs on main share one group (ci-main-full) with
+#   cancel-in-progress so at most one live main run is active at any time;
+#   combined with full-matrix's max-parallel: 24, main can never consume more
+#   than 24 of the 40 account Linux slots, reserving >=16 Linux slots for PR
+#   checks.
+# - pushes and dispatches on other branches share a per-branch group without
+#   cancelling.
 # The compliance workflow deliberately keeps its own event-specific groups; do
 # not collapse it onto this simpler shape.
 concurrency:
-  group: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'ci-main-full' || format('ci-{0}-{1}-{2}', github.workflow, github.event_name, github.event.pull_request.number || github.ref) }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
+  group: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && 'ci-main-full' || format('ci-{0}-{1}-{2}', github.workflow, github.event_name, github.event.pull_request.number || github.ref) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main') }}
 
 # Timeout policy: docs/fm-test-portable-shards.md "Timeouts" owns the four
 # tiers and their rationale; tests/fm-ci-workflow.test.sh guards this workflow.
@@ -93,7 +95,7 @@ jobs:
                 bin/fm-tools.tsv) verify_tools=true run_macos=true ;;
               esac
               case "$path" in
-                .github/workflows/ci.yml|.no-mistakes.yaml|\
+                .github/workflows/ci.yml|\
                 bin/fm-test-run.sh|bin/fm-test-isolation-proof.sh|\
                 bin/fm-lint.sh|bin/fm-lint-cache.pl|bin/fm-lint-workflows.sh|\
                 bin/fm-tools.tsv|bin/fm-tools-lib.sh|bin/fm-tool.sh|bin/fm-ci-install-tools.sh|\

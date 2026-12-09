@@ -290,40 +290,7 @@ for path, url in rows:
 PY
 }
 
-# fm_role_nm_registration_check <project-dir> <target> - for a no-mistakes
-# task: 0 when no registration exists for the project (no row, or no database at
-# all), so origin stands, or when every registration names <target>, the
-# destination the gate is about to authorize; otherwise 1 with
-# FM_ROLE_PUB_DENIAL. The pipeline opens its pull request against the registered
-# destination, and when its run-start refresh from origin fails (unreadable,
-# ambiguous or invalid remote, or a database write failure) it keeps the prior
-# registration, so a registration that disagrees with origin, or a registry that
-# cannot be read, refuses. The registry is only read, never written. The library
-# holding the registry path loads here, so only this check pays for it.
-fm_role_nm_registration_check() {
-  local proj=$1 target=$2 db='' urls url ident
-  if ! declare -F fm_nm_state_db >/dev/null 2>&1; then
-    # shellcheck source=bin/fm-nm-run-lib.sh
-    . "$(d=${BASH_SOURCE[0]%/*}; [ "$d" != "${BASH_SOURCE[0]}" ] || d=.; cd "${d:-/}" && pwd)/fm-nm-run-lib.sh"
-  fi
-  if ! db=$(fm_nm_state_db "$proj") || ! urls=$(fm_role_nm_registered_urls "$proj" "$db"); then
-    # shellcheck disable=SC2034 # Output global, read by the sourcing caller.
-    FM_ROLE_PUB_DENIAL="cannot read the no-mistakes registration for $proj (registry ${db:-state.sqlite} needs python3 and a readable state.sqlite), so the repository a no-mistakes run would publish to cannot be established; run 'no-mistakes doctor', or set NM_HOME to the registry in use, then dispatch again"
-    return 1
-  fi
-  [ -n "$urls" ] || return 0
-  while IFS= read -r url; do
-    ident=$(fm_role_remote_identity "$url" "$proj")
-    if [ "$ident" != "$target" ]; then
-      # shellcheck disable=SC2034 # Output global, read by the sourcing caller.
-      FM_ROLE_PUB_DENIAL="origin names $target but the no-mistakes registration for $proj publishes to ${ident:-an unreadable destination}; when its run-start refresh from origin fails the pipeline keeps the registered destination, so a run could open its pull request against ${ident:-that destination} instead; the owner must reconcile the no-mistakes registration with origin, then dispatch again"
-      return 1
-    fi
-  done <<EOF
-$urls
-EOF
-  return 0
-}
+# fm_role_nm_registration_check removed: no-mistakes pipeline mode is retired.
 
 # fm_role_shallow <dir> - 0 when <dir> is a shallow git repository.
 fm_role_shallow() {
@@ -576,11 +543,10 @@ fm_role_pub_deny_event() {
   "$dir/fm-guard-event.sh" upstream-publish-role "${1:-deny}" --rule publication-authority --task "${ID:-${FM_TASK_ID:-}}" --source-ok true 2>/dev/null || true
 }
 
-# fm_role_gate_registration <project-dir> <mode> - the registration check, for
-# no-mistakes only; every other mode publishes through gh and has none.
+# fm_role_gate_registration <project-dir> <mode> - no-op now that direct-PR
+# publishes through the configured forge without a separate pipeline registry.
 fm_role_gate_registration() {
-  [ "$2" = no-mistakes ] || return 0
-  fm_role_nm_registration_check "$1" "$FM_ROLE_PUB_TARGET"
+  return 0
 }
 
 # fm_role_gate_self_publish <home> <config-dir> <project-dir> <code-root> [consent] [mode]

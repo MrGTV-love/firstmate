@@ -18,8 +18,8 @@ drop_contract_line() {
 home="$TMP_ROOT/pass/ship/home"
 out=$(fm_test_spawn_contract_case "$TMP_ROOT/pass" ship bare-ship) \
   || fail "a no-mistakes ship with no inline criteria did not spawn: $out"
-assert_contains "$(cat "$home/data/bare-ship/launch-brief.md")" "--intent-file $(fm_test_q "$home/data/bare-ship/contract.md")" \
-  "the no-mistakes launch brief does not hand the run its contract"
+assert_contains "$(cat "$home/data/bare-ship/launch-brief.md")" "contract=$home/data/bare-ship/contract.md" \
+  "the ship launch brief does not carry its adopted contract"
 pass "a no-mistakes ship with no inline criteria dispatches on its contract"
 
 for kind in ship scout; do

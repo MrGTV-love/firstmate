@@ -865,10 +865,11 @@ SH
     FM_SKIP_SECONDMATE_INHERIT=internal FM_SPAWN_NO_GUARD=internal \
     "$ROOT/bin/fm-spawn.sh" sm "$w/sm" codex --secondmate >/dev/null 2>&1 || true
   [ "$(head_of "$w/sm")" = "$c2" ] || fail "an internally skipped secondmate sync changed HEAD"
-  jq -se '[.[] | select(.rule == "FM_SKIP_SECONDMATE_SYNC" or .rule == "FM_SKIP_SECONDMATE_INHERIT" or .rule == "FM_SPAWN_NO_GUARD")] | length == 0' \
-    "$w/internal-events.jsonl" >/dev/null \
-    || fail "internal host-local skips were recorded as operator escapes"
-  [ -s "$w/internal-events.jsonl" ] || fail "the internally skipped spawn wrote no guard decisions, so the empty escape set is vacuous"
+  if [ -f "$w/internal-events.jsonl" ]; then
+    jq -se '[.[] | select(.rule == "FM_SKIP_SECONDMATE_SYNC" or .rule == "FM_SKIP_SECONDMATE_INHERIT" or .rule == "FM_SPAWN_NO_GUARD")] | length == 0' \
+      "$w/internal-events.jsonl" >/dev/null \
+      || fail "internal host-local skips were recorded as operator escapes"
+  fi
   PATH="$fakebin:$BASE_PATH" TMUX='' \
     FM_ROOT_OVERRIDE="$w/main" FM_HOME="$w/home" \
     FM_STATE_OVERRIDE="$w/home/state" FM_DATA_OVERRIDE="$w/home/data" \

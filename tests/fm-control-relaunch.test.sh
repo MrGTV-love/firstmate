@@ -1719,11 +1719,13 @@ test_promoted_scout_relaunch_receives_the_current_delivery_contract() {
     out=$(run_spawn "$dir" "$id" --relaunch) \
       || fail "$mode: promoted scout relaunch should succeed: $out"
     launch="$home/data/$id/launch-brief.md"
-    assert_grep "This task is now kind=ship with mode=$mode" "$launch" \
+    expected_mode=$mode
+    [ "$mode" != no-mistakes ] || expected_mode=direct-PR
+    assert_grep "This task is now kind=ship with mode=$expected_mode" "$launch" \
       "$mode: the replacement launch did not receive the promoted task identity"
     assert_grep 'Any earlier "Never push" or scout-only delivery language in this file is superseded' "$launch" \
       "$mode: the replacement launch left the stale scout prohibition readable at face value"
-    case "$mode" in
+    case "$expected_mode" in
       direct-PR)
         rule="1. Never push to the default branch (push only your \`fm/$id\` branch). Never merge a PR." ;;
       local-only)
@@ -1739,7 +1741,7 @@ test_promoted_scout_relaunch_receives_the_current_delivery_contract() {
       "$mode: the replacement launch did not receive the scratch-state inventory step"
     assert_grep 'Carry over only the intended fix changes' "$launch" \
       "$mode: the replacement launch did not receive the carry-over boundary"
-    assert_grep "Delivery contract: mode=$mode" "$launch" \
+    assert_grep "Delivery contract: mode=$expected_mode" "$launch" \
       "$mode: the replacement launch did not receive the actual ship delivery mode"
   done
   pass "fm-promote/fm-spawn --relaunch: the current ship contract supersedes stale scout delivery text"

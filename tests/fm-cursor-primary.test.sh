@@ -77,7 +77,7 @@ install_scripts() {
            fm-guard-event.sh \
            fm-session-lock-lib.sh fm-omp-process-lib.sh fm-claude-fast-lock-lib.sh fm-proc-chain.py fm-cursor-lib.sh fm-dsh-lib.sh fm-operational-input.sh \
            fm-supervision-instructions.sh fm-harness.sh fm-lock.sh \
-           fm-gate-refuse-lib.sh fm-afk-contract.sh fm-classify-lib.sh fm-timeout-lib.sh \
+           fm-afk-contract.sh fm-classify-lib.sh fm-timeout-lib.sh \
            fm-supervision-engine-lib.sh; do
     cp "$ROOT/bin/$f" "$dir/bin/$f"
   done

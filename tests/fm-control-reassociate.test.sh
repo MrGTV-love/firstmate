@@ -89,22 +89,31 @@ test_happy_path_repoints_record_and_preserves_old_copy() {
 }
 
 test_crew_state_reads_the_replacement_run() {
-  local id=reassoc-crew dir new out
+  local id=reassoc-crew dir new out gen
   dir=$(new_case crew "$id")
   new="$dir/new"
   add_copy "$dir" "$new" "fm/$id-v2"
   printf 'working: carried the work to a fresh copy\n' > "$dir/home/state/$id.status"
-  FM_FAKE_AXI_STATUS=$(run_running "fm/$id-v2" "$(git -C "$new" rev-parse HEAD)")
-  export FM_FAKE_AXI_STATUS
-  out=$(run_crew_state "$dir" "$id")
-  assert_not_contains "$out" "source: run-step" "before the re-point, crew state must not attribute the replacement copy's run to the old copy"
+  gen=$("$ROOT/bin/fm-busy-event.sh" arm "$dir/home/state" "$id")
+  "$ROOT/bin/fm-busy-event.sh" apply "$dir/home/state" "$id" idle --gen "$gen" \
+    --source claude-hook --event stop
+  cat > "$dir/fakebin/tmux" <<SH
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "$dir/fake/endpoint-calls"
+case "\${1:-}" in
+  list-windows) printf 'fm-%s\n' "$id" ;;
+  display-message) printf '%%1\n' ;;
+  capture-pane) printf 'all quiet\n> \n' ;;
+esac
+exit 0
+SH
+  chmod +x "$dir/fakebin/tmux"
   run_control "$dir" "$id" reassociate --worktree "$new" --note "moved" >/dev/null \
     || fail "reassociate failed in the crew-state case"
   out=$(run_crew_state "$dir" "$id")
-  assert_contains "$out" "state: working" "after the re-point, crew state should read the replacement copy's live run"
-  assert_contains "$out" "source: run-step" "after the re-point, crew state should answer from the run, not a status-log guess"
-  unset FM_FAKE_AXI_STATUS
-  pass "fm-crew-state reads the replacement copy's real run after reassociation"
+  assert_contains "$out" "state: working" "after the re-point, crew state should read the replacement copy's live status"
+  assert_contains "$out" "source: status-log" "after the re-point, crew state should read from the status log"
+  pass "fm-crew-state reads the replacement copy's status after reassociation"
 }
 
 test_moving_back_undoes_the_hop() {

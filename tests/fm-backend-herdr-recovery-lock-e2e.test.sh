@@ -369,7 +369,6 @@ decoder = nested.index("fm_lsof_name_to() {")
 decoder_end = nested.index("\n}\n", decoder) + 3
 pathlib.Path(sys.argv[3]).write_text(nested[decoder:decoder_end] + source[start:end])
 PY
-. "$ROOT/bin/fm-nm-run-lib.sh"
 . "$ROOT/bin/fm-backlog-transition-lib.sh"
 STATE="$TEST_DIR/home-primary/state"
 . "$ROOT/bin/fm-wake-lib.sh"
@@ -656,7 +655,7 @@ cp "$FRESH_JOURNAL" "$TEST_DIR/sibling-primary.journal"
 cp "$TEST_DIR/home-bravo/state/$RECOVERY-late.meta" "$TEST_DIR/sibling-bravo.meta"
 cp "$TEST_DIR/home-bravo/state/$RECOVERY-late.herdr-presentation" "$TEST_DIR/sibling-bravo.journal"
 : > "$TEST_DIR/cleanup-release-owners"
-for phase in conclude reap; do
+phase=reap
   : > "$TEST_DIR/mutation-owners"
   lane="owned-$phase"
   id="$RECOVERY-$lane"
@@ -723,7 +722,6 @@ for phase in conclude reap; do
   assert_siblings
   [ "$(cut -f1 "$TEST_DIR/mutation-owners" | sort -u)" = "$(printf '%s\n' "$teardown_owner" "$recover_owner" "$abort_owner" "$fresh_owner" | sort -u)" ] || fail "$phase released cleanup presentation mutations lost exact session-lock ownership"
   echo "ok - recovery and fresh/reclaimed abort cleanup complete beside held actual owned $phase, with task/meta custody, session release and exact sibling focus"
-done
 
 FORCED_PARENT_ID="$RECOVERY-forced-parent"
 FORCED_NESTED_ID="$RECOVERY-forced-nested"
@@ -867,16 +865,15 @@ for phase in conclude reap; do
   if grep -Fx "$lane" "$TEST_DIR/returns" >/dev/null; then fail "$phase wrong-identity startup returned the isolated copy"; fi
   assert_siblings
   cp "$TEST_DIR/$lane-before.meta" "$meta"
-  touch "$TEST_DIR/hold-$phase-$lane"
-  [ "$phase" != conclude ] || touch "$TEST_DIR/run-$lane"
+  touch "$TEST_DIR/hold-reap-$lane"
   FIXTURE_REAP_LANE=$lane teardown primary "$id" >"$TEST_DIR/teardown.out" 2>"$TEST_DIR/teardown.err" &
   TEARDOWN_PID=$!
-  await_marker "$lane-at-$phase" "$TEARDOWN_PID" teardown
-  assert_owned_cleanup_held "$phase" "$lane" "$id" "$TEARDOWN_PID"
+  await_marker "$lane-at-reap" "$TEARDOWN_PID" teardown
+  assert_owned_cleanup_held reap "$lane" "$id" "$TEARDOWN_PID"
   replacement_gen="replaced-$phase"
   awk -v gen="$replacement_gen" '/^spawn_gen=/ { print "spawn_gen=" gen; next } { print }' "$meta" > "$TEST_DIR/$lane-replaced.meta"
   cp "$TEST_DIR/$lane-replaced.meta" "$meta"
-  touch "$TEST_DIR/release-$phase-$lane"
+  touch "$TEST_DIR/release-reap-$lane"
   if wait "$TEARDOWN_PID"; then fail "$phase teardown accepted replaced generation"; fi
   TEARDOWN_PID=
   grep -F 'endpoint metadata or spawn generation changed after admission' "$TEST_DIR/teardown.err" >/dev/null || fail "$phase replaced generation refused outside the exact revalidation boundary: $(cat "$TEST_DIR/teardown.err")"

@@ -374,11 +374,9 @@ EOF
 
   assert_present "$case_dir/order.log" \
     "abort-then-reap-then-remove-order: the destructive worktree return was never invoked"
-  assert_grep "abort-already-happened" "$case_dir/order.log" \
-    "abort-then-reap-then-remove-order: the run was not yet aborted when the worktree return ran"
   assert_grep "reap-already-happened" "$case_dir/order.log" \
     "abort-then-reap-then-remove-order: the leaked process was not yet reaped when the worktree return ran"
-  pass "the run abort and the leaked-process reap both complete before the destructive worktree return"
+  pass "the leaked-process reap completes before the destructive worktree return"
 }
 
 
@@ -1359,9 +1357,6 @@ test_top_level_pipeline_discovery_failures_remain_best_effort() {
     expect_code 0 "$rc" "top-level $failure query failure blocked teardown"
     assert_absent "$case_dir/state/task-x1.meta" "top-level $failure failure retained task"
     assert_absent "$case_dir/nm-abort.log" "top-level $failure failure authorized an abort"
-    if [ "$failure" = ledger ]; then
-      assert_present "$case_dir/nm-runs.log" "top-level ledger failure was not exercised"
-    fi
   done
   pass "top-level status and ledger query failures remain best effort"
 }
@@ -1450,7 +1445,7 @@ test_missing_startup_source_refuses_before_cleanup() {
   case_dir=$(make_case missing-startup-source)
   write_meta "$case_dir" local-only ship
   prepare_teardown_source_copy "$case_dir"
-  rm -f "$case_dir/test-root/bin/fm-nm-run-lib.sh"
+  rm -f "$case_dir/test-root/bin/fm-pr-lib.sh"
   rc=0
   run_copied_teardown "$case_dir" --force --drop-file "$(fm_test_drop_file)" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
   assert_source_refusal_preserved_state "$case_dir" "missing-startup-source"
@@ -1462,10 +1457,10 @@ test_unreadable_startup_source_refuses_before_cleanup() {
   case_dir=$(make_case unreadable-startup-source)
   write_meta "$case_dir" local-only ship
   prepare_teardown_source_copy "$case_dir"
-  rm -f "$case_dir/test-root/bin/fm-nm-run-lib.sh"
-  cp "$ROOT/bin/fm-nm-run-lib.sh" "$case_dir/test-root/bin/fm-nm-run-lib.sh"
-  chmod 000 "$case_dir/test-root/bin/fm-nm-run-lib.sh"
-  if [ -r "$case_dir/test-root/bin/fm-nm-run-lib.sh" ]; then
+  rm -f "$case_dir/test-root/bin/fm-pr-lib.sh"
+  cp "$ROOT/bin/fm-pr-lib.sh" "$case_dir/test-root/bin/fm-pr-lib.sh"
+  chmod 000 "$case_dir/test-root/bin/fm-pr-lib.sh"
+  if [ -r "$case_dir/test-root/bin/fm-pr-lib.sh" ]; then
     pass "unreadable startup source skipped: this user can read mode-000 files"
     return 0
   fi
@@ -1707,7 +1702,7 @@ SH
 test_lane_registry_scan_reads_each_distinct_registry_once() {
   local case_dir variant homes metas h m reads_with='' reads_without=''
   for variant in without with; do
-    case_dir=$(make_case registry-scan-$variant)
+    case_dir=$(make_case registry-scan-"$variant")
     write_meta "$case_dir" local-only ship
     wt_commit_file "$case_dir" feature.txt landed "merged work"
     git -C "$case_dir/project" update-ref refs/heads/main "$(git -C "$case_dir/wt" rev-parse HEAD)"

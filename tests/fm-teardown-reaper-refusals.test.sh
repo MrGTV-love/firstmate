@@ -494,7 +494,7 @@ PY
     rc=0
     SHAPE=$shape TAB=$'\t' TMPX=$tmp ROOT=$ROOT M=$m A=$a D=$d bash -c '
   set +e
-  for l in fm-tasks-axi-lib fm-backlog-transition-lib fm-nm-run-lib fm-task-copy-lib fm-lock-lib fm-refuse-lib fm-teardown-nested-lib; do . "$ROOT/bin/$l.sh" || exit 9; done
+  for l in fm-tasks-axi-lib fm-backlog-transition-lib fm-task-copy-lib fm-lock-lib fm-refuse-lib fm-teardown-nested-lib; do . "$ROOT/bin/$l.sh" || exit 9; done
   STATE=$TMPX/state ID=support-expiry
   . "$TMPX/reaper.sh"
   mid=$(task_process_identity "$M") && aid=$(task_process_identity "$A") && did=$(task_process_identity "$D") || exit 8
@@ -608,11 +608,11 @@ SH
 # still claimed, and the nested copy is removed only once its phase is reached.
 #   prove      the slot has uncommitted work before anything starts
 #   retire     a launch agent is rooted in the slot (no record proves it the task's)
-#   pre-remove a run's abort leaves work in the slot after the first proof
+#   pre-remove a proved worker process writes late work in the slot on SIGTERM
 #   pre-copy   the same, but in the nested copy itself
 #   return     the nested copy is gone and treehouse refuses the return
 test_nested_rerun_matrix_refusal_at_each_phase() {
-  local case_dir rc phase label pid
+  local case_dir rc phase label pid late_file ready_file i
   for phase in prove retire pre-remove pre-copy return; do
     label="nested-matrix-$phase"
     make_nested_slot_case "$label" enclosing .claude/worktrees/x
@@ -628,6 +628,21 @@ test_nested_rerun_matrix_refusal_at_each_phase() {
         sleep 0.3
         add_nm_launch_agent "$case_dir" "7a11e0retire" "$NESTED_SLOT/.claude/nm/h" "$pid"
         ;;
+      pre-remove|pre-copy)
+        late_file="$NESTED_SLOT/late.txt"
+        [ "$phase" = pre-remove ] || late_file="$NESTED_COPY/late.txt"
+        ready_file="$case_dir/late-trap.ready"
+        teardown_fixture_start "$NESTED_COPY" TERM bash -c \
+          'child=; trap "printf \"late work\\n\" > \"$1\"; [ -z \"\$child\" ] || kill \"\$child\" 2>/dev/null || true; exit 0" TERM; sleep 300 & child=$!; : > "$2"; wait "$child"' \
+          _ "$late_file" "$ready_file"
+        pid=$TEARDOWN_FIXTURE_PID
+        i=0
+        while [ ! -e "$ready_file" ] && [ "$i" -lt 100 ]; do
+          sleep 0.05
+          i=$((i + 1))
+        done
+        [ -e "$ready_file" ] || fail "$label: late-work fixture never armed its TERM trap"
+        ;;
       return)
         fail_switch_treehouse "$case_dir"
         : > "$case_dir/fail-return"
@@ -637,18 +652,6 @@ test_nested_rerun_matrix_refusal_at_each_phase() {
     case "$phase" in
       retire)
         FM_HOME="$case_dir/home" FM_LAUNCH_AGENTS_DIR="$case_dir/launchagents" \
-          run_teardown "$case_dir" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
-        ;;
-      pre-remove)
-        FM_HOME="$case_dir/home" \
-          FM_FAKE_AXI_STATUS="$(parked_axi_status_toon fm/task-x1-v2 "$(git -C "$NESTED_COPY" rev-parse HEAD)")" \
-          FM_FAKE_NM_ABORT_LOG="$case_dir/nm-abort.log" FM_FAKE_NM_ABORT_WRITES="$NESTED_SLOT/late.txt" \
-          run_teardown "$case_dir" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
-        ;;
-      pre-copy)
-        FM_HOME="$case_dir/home" \
-          FM_FAKE_AXI_STATUS="$(parked_axi_status_toon fm/task-x1-v2 "$(git -C "$NESTED_COPY" rev-parse HEAD)")" \
-          FM_FAKE_NM_ABORT_LOG="$case_dir/nm-abort.log" FM_FAKE_NM_ABORT_WRITES="$NESTED_COPY/late.txt" \
           run_teardown "$case_dir" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
         ;;
       *)
