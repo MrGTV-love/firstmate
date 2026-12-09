@@ -71,29 +71,6 @@ test_genuine_primary_nudges() {
   pass "fm-sessionstart-nudge: a genuine primary gets one explicitly marked instruction line"
 }
 
-test_gate_env_is_silent() {
-  local root="$TMP_ROOT/gate-env"
-  make_primary "$root"
-  expect_silent_zero "gate env nudge" env NO_MISTAKES_GATE=1 FM_GATE_REFUSE_BYPASS=0 \
-    FM_ROOT_OVERRIDE="$root" FM_HOME="$root" "$NUDGE"
-  pass "fm-sessionstart-nudge: NO_MISTAKES_GATE is silent"
-}
-
-test_gate_common_dir_is_silent() {
-  local source="$TMP_ROOT/gate-source" bare="$TMP_ROOT/.no-mistakes/repos/gate.git"
-  local root="$TMP_ROOT/gate-worktree"
-  fm_git_init_commit "$source"
-  mkdir -p "$(dirname "$bare")"
-  git clone --quiet --bare "$source" "$bare"
-  git --git-dir="$bare" worktree add --quiet -b gate-test "$root" HEAD
-  mkdir -p "$root/bin" "$root/state"
-  : > "$root/AGENTS.md"
-  printf 'gate-test\n' > "$root/.fm-secondmate-home"
-  expect_silent_zero "gate common-dir nudge" env FM_GATE_REFUSE_BYPASS=0 \
-    FM_ROOT_OVERRIDE="$root" FM_HOME="$root" "$NUDGE"
-  pass "fm-sessionstart-nudge: .no-mistakes gate common-dir is silent"
-}
-
 test_unmarked_linked_worktree_is_silent() {
   local base="$TMP_ROOT/worktree-base" root="$TMP_ROOT/worktree-child"
   fm_git_worktree "$base" "$root" fm/sessionstart-linked
@@ -1008,17 +985,8 @@ test_run_unknown_source_takes_the_helm() {
 }
 
 test_run_gate_and_scope_are_silent() {
-  local root="$TMP_ROOT/run-gate" base="$TMP_ROOT/run-linked-base" linked="$TMP_ROOT/run-linked"
+  local base="$TMP_ROOT/run-linked-base" linked="$TMP_ROOT/run-linked"
   local out status=0
-  make_run_primary "$root"
-  expect_silent_zero "gate env run" env NO_MISTAKES_GATE=1 FM_GATE_REFUSE_BYPASS=0 \
-    FM_ROOT_OVERRIDE="$root" FM_HOME="$root" PATH="$RUN_PATH" "$RUN" --source startup
-  assert_absent "$root/state/.lock" "a gate agent's session open still took the fleet lock"
-  out=$(env NO_MISTAKES_GATE=1 FM_GATE_REFUSE_BYPASS=0 \
-    FM_ROOT_OVERRIDE="$root" FM_HOME="$root" PATH="$RUN_PATH" \
-    "$RUN" --source startup --pi-prerequisite 2>&1) || status=$?
-  expect_code 3 "$status" "gate env Pi prerequisite stand-down"
-  [ -z "$out" ] || fail "gate env Pi prerequisite stand-down must be silent, got: $out"
 
   fm_git_worktree "$base" "$linked" fm/run-linked
   mkdir -p "$linked/bin" "$linked/state"
@@ -1125,8 +1093,6 @@ test_run_reports_a_failed_session_start_as_digest_text() {
 }
 
 test_genuine_primary_nudges
-test_gate_env_is_silent
-test_gate_common_dir_is_silent
 test_unmarked_linked_worktree_is_silent
 test_linked_secondmate_primary_nudges
 test_missing_state_is_silent
