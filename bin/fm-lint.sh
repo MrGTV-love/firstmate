@@ -57,6 +57,17 @@
 #     set skips ShellCheck but still checks backend purity and workflows. A
 #     changed widely sourced library still costs a cold source-aware analysis
 #     of every caller; the cache only reuses identical inputs.
+#   - With --changed-base <ref>, PR lint uses bounded static `# shellcheck source=`
+#     selection (changed canonical roots plus at most 8 smallest direct static
+#     directive callers, without dynamic unknown-import fallback).
+#     Harm-model reassessment (Stage-2 U2): rolling main retains complete
+#     partitioned ShellCheck across every canonical root as the full cross-file
+#     oracle; --changed-base runs only on PRs, where dynamic unknown-import
+#     fallback previously pulled 19 unrelated ~1.6 GB roots on docs/skills diffs
+#     with zero signal on non-shell changes. Bounding PR selection to direct
+#     static callers caps PR lint latency <= 2:00 while catching changed-script
+#     and direct-caller ShellCheck defects, with rolling main covering dynamic
+#     or multi-hop callers.
 # Explicit paths bypass changed-file selection and are linted as given, without
 # the workflow YAML check.
 # Explicit core bin/ and bin/backends/ scripts still receive the

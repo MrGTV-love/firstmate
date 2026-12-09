@@ -952,7 +952,7 @@ if ($mode eq 'select') {
         $closures{$path} = \%all_seen;
         $inputs{$_} = 1 for keys %all_seen;
     }
-    my $source_changed = grep { $inputs{$_} || m{^(?:bin|bin/backends|tests)/[^/]+\.sh\z} } keys %changed;
+    my $source_changed = grep { $inputs{$_} || /\.sh\z/ } keys %changed;
     for my $path (@inventory) {
         my $seen = $closures{$path};
         my $static_seen = $static_closures{$path};
