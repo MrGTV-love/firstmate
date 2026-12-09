@@ -268,9 +268,44 @@ test_indented_top_level_card_needs_id_and_tier() {
   pass "indented top-level criterion cards are validated and nested bullets are not criteria"
 }
 
+test_export_gate_refuses_incomplete_or_missing_checker() {
+  local dir="$TMP_ROOT/export-gate" out
+  mkdir -p "$dir"
+  fm_test_contract "$dir/valid.md"
+  out=$(fm_contract_problems "$dir/valid.md") && fail "valid export contract was refused: $out"
+  awk '!/^  - Edge\/negative:/' "$dir/valid.md" > "$dir/no-edge.md"
+  out=$(fm_contract_problems "$dir/no-edge.md") || fail "contract missing Edge/negative passed export gate"
+  assert_contains "$out" "check_contract.py --stage export failed" "export gate failure did not name check_contract.py"
+  mkdir -p "$dir/no-checker/bin"
+  ln -s "$ROOT"/bin/*.sh "$dir/no-checker/bin/"
+  rm -f "$dir/no-checker/bin/fm-dod-lib.sh"
+  cp "$ROOT/bin/fm-dod-lib.sh" "$dir/no-checker/bin/fm-dod-lib.sh"
+  out=$(bash -c '. "$1"; fm_contract_problems "$2"' _ "$dir/no-checker/bin/fm-dod-lib.sh" "$dir/valid.md" 2>&1) || fail "missing check_contract.py did not fail closed"
+  assert_contains "$out" "check_contract.py is missing" "missing checker failure did not name check_contract.py"
+  assert_not_contains "$out" "command not found" "missing checker test hit missing helper functions: $out"
+  # Project-relative input referents resolve against the supplied repo-root even when invoked outside it.
+  mkdir -p "$dir/other-repo/fixtures" "$dir/outside"
+  printf '{}\n' > "$dir/other-repo/fixtures/tickets.json"
+  awk '/^## Blockers$/ { skip = 1; next } skip && /^## / { skip = 0 } !skip { print }' "$dir/valid.md" > "$dir/rel-input.md"
+  out=$(cd "$dir/outside" && fm_contract_problems "$dir/rel-input.md" "$dir/other-repo") && fail "project-relative referent failed when repo-root was supplied: $out"
+  # Checking a snapshot copy with logical-path preserves predecessor sibling checks (POST_PASS_REENTRY).
+  mkdir -p "$dir/reentry"
+  fm_test_contract "$dir/reentry/contract-r1.md"
+  fm_test_contract "$dir/reentry/contract.md"
+  awk '/^- Exit and basis:/ { print "- Amendment: A-1 approved by owner"; print; next } { print }' "$dir/reentry/contract.md" > "$dir/reentry/amended.md"
+  mv "$dir/reentry/amended.md" "$dir/reentry/contract.md"
+  cp "$dir/reentry/contract.md" "$dir/reentry/.contract-snapshot.1"
+  out=$(fm_contract_problems "$dir/reentry/.contract-snapshot.1" "" "$dir/reentry/contract.md") && fail "amended contract snapshot with passed predecessor was refused: $out"
+  fm_test_contract "$dir/reentry/.contract-snapshot.2"
+  out=$(fm_contract_problems "$dir/reentry/.contract-snapshot.2" "" "$dir/reentry/contract.md") || fail "unamended snapshot with passed predecessor bypassed POST_PASS_REENTRY"
+  assert_contains "$out" "POST_PASS_REENTRY" "unamended snapshot did not report POST_PASS_REENTRY: $out"
+  pass "check_contract.py --stage export gate refuses missing fields, honors repo-root and snapshot logical-path, and fails closed when checker is absent"
+}
+
 test_review_record_line_is_refused_unless_it_opens
 test_intent_contract_and_author_model_forwarding
 test_contract_sections_end_at_a_top_level_heading
 test_indented_top_level_card_needs_id_and_tier
+test_export_gate_refuses_incomplete_or_missing_checker
 
 echo "all fm-dod-contract tests passed"
