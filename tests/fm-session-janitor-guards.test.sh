@@ -205,61 +205,6 @@ test_treehouse_get_pane_stays_open_while_a_plain_shell_pane_closes() {
   pass "Stage 2 rejects a treehouse get pane as non-shell-only and closes a plain shell pane"
 }
 
-test_ci_running_marker_or_step_keeps_both_stages() {
-  local home out proj wt pair db shape steps stage id spid run_status
-  home=$(j_make_home ci-marker)
-  # t-run is a live idle worker (Stage 1); t-ci has exited with a bound receipt (Stage 2).
-  mk_exited_herdr "$home" t-ci p-2
-  pair=$(j_git_worktree "$home" p-run b-run)
-  j_mk_task "$home" t-run ship idle "done [at=$OLD]: awaiting" -- \
-    "project=${pair%%$'\t'*}" "worktree=${pair#*$'\t'}" "branch=b-run" "pr=https://github.com/acme/w/pull/1"
-  spid=$(j_idle_shell "$home/shell.fifo")
-  J_SHELL_PIDS+=("$spid")
-  j_setup_herdr_pane_stub "$home/hbin" "$home/hstate" p-2 "$spid"
-  db="$home/.no-mistakes/state.sqlite"
-  mkdir -p "$home/.no-mistakes"
-  printf 'CI checks passed\nCI checks running\n' > "$home/ci.log"
-  mkdir -p "$home/.no-mistakes/logs"
-  cp "$home/ci.log" "$home/.no-mistakes/rel-ci.log"
-  for shape in activity log step fixing ci-status relative standard; do
-    run_status=running
-    rm -rf "$home/.no-mistakes/logs"
-    case "$shape" in
-      activity) steps='[{"step":"ci","status":"completed","last_activity":"CI checks passed\nCI checks running"}]' ;;
-      log) steps="[{\"step\":\"ci\",\"status\":\"completed\",\"log_path\":\"$home/ci.log\"}]" ;;
-      step) steps='[{"step":"ci","status":"running","last_activity":"CI checks passed"}]' ;;
-      fixing|ci-status) run_status=${shape%-status} steps='[{"step":"ci","status":"completed","last_activity":"CI checks passed"}]' ;;
-      relative) steps='[{"step":"ci","status":"completed","last_activity":"CI checks passed","log_path":"rel-ci.log"}]' ;;
-      standard) steps='[{"step":"ci","status":"completed","last_activity":"CI checks passed"}]' ;;
-    esac
-    for stage in exit close-pane; do
-      id='t-run'
-      [ "$stage" = exit ] || id='t-ci'
-      proj="$home/projects/p-run" wt="$home/wt-p-run-b-run"
-      [ "$id" = t-run ] || { proj="$home/projects/p-t-ci"; wt="$home/wt-p-t-ci-b-t-ci"; }
-      rm -f "$db"
-      if [ "$shape" = standard ]; then
-        mkdir -p "$home/.no-mistakes/logs/run-$(git -C "$wt" symbolic-ref --short HEAD)-1"
-        cp "$home/ci.log" "$home/.no-mistakes/logs/run-$(git -C "$wt" symbolic-ref --short HEAD)-1/ci.log"
-      fi
-      j_seed_nm_sqlite "$db" "$proj" "$home/gate" "$(git -C "$wt" symbolic-ref --short HEAD)" "$run_status" "2026-12-01T00:00:00Z" 0 "" NULL \
-        "https://github.com/acme/w/pull/1" "$steps"
-      out=$(
-        export HOME="$home" FM_HOME="$home" PATH="$home/hbin:$PATH"
-        j_source_idle_reap_lib
-        fm_janitor_classify "$home" "$home/state" "$home/data" "$id" "$stage"
-        printf '%s|%s' "$JANITOR_CLASS" "$JANITOR_REASON"
-      )
-      case "$out" in
-        'janitor-keep|nm-active:'*) ;;
-        *) fail "$shape marker must keep stage $stage, got $out" ;;
-      esac
-    done
-  done
-  assert_absent "$home/hstate/closed" "no pane closed while CI is running"
-  pass "a running CI step or a latest running CI marker keeps both janitor stages"
-}
-
 test_stale_receipt_and_grace_floor() {
   local home pair out
   home=$(j_make_home stale)
@@ -282,20 +227,6 @@ test_stale_receipt_and_grace_floor() {
     j_expect_class "$out" t-stale "$want" "relaunch journal phase ${phase%:*}"
   done
   rm -f "$home/state/t-stale.control-relaunch"
-
-  if [ "$(id -u)" -ne 0 ]; then
-    mkdir -p "$home/locked/nm"
-    : > "$home/locked/nm/state.sqlite"
-    chmod 000 "$home/locked"
-    out=$(NM_HOME="$home/locked/nm" FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_DATA_OVERRIDE="$home/data" \
-      "$REAP" janitor-scan)
-    chmod 700 "$home/locked"
-    j_expect_class "$out" t-stale janitor-keep "an inaccessible state.sqlite must not read as absent"
-  fi
-
-  out=$(NM_HOME="$home/$(printf 'x%.0s' {1..300})" FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_DATA_OVERRIDE="$home/data" \
-    "$REAP" janitor-scan)
-  j_expect_class "$out" t-stale janitor-keep "a failed state.sqlite lookup must not read as absent"
 
   mv "$home/state/t-stale.busy-state" "$home/busy-state.saved"
   out=$(FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_DATA_OVERRIDE="$home/data" "$REAP" janitor-scan) \
@@ -395,16 +326,12 @@ test_loading_janitor_preserves_lease_bookkeeping() {
 }
 
 test_stage2_gate_refusal_and_lease_lock_contention() {
-  local home spid out rc=0
+  local home spid out
   home=$(j_make_home gate)
   mk_exited_herdr "$home" t-gate p-2
   spid=$(j_idle_shell "$home/shell.fifo")
   J_SHELL_PIDS+=("$spid")
   j_setup_herdr_pane_stub "$home/hbin" "$home/hstate" p-2 "$spid"
-  out=$(env -u FM_GATE_REFUSE_BYPASS NO_MISTAKES_GATE=1 PATH="$home/hbin:$PATH" FM_HOME="$home" \
-    FM_STATE_OVERRIDE="$home/state" FM_DATA_OVERRIDE="$home/data" "$REAP" reap 2>&1) || rc=$?
-  expect_code 3 "$rc" "a gate agent must not drive the janitor against a real home: $out"
-  assert_absent "$home/hstate/closed" "gate refusal precedes pane closure"
 
   sleep 60 &
   spid=$!
@@ -415,7 +342,7 @@ test_stage2_gate_refusal_and_lease_lock_contention() {
     "$REAP" reap) || fail "a held lease lock must not fail the sweep: $out"
   j_expect_class "$out" t-gate janitor-lock-skipped "held lease lock is a retryable skip"
   assert_absent "$home/hstate/closed" "no closure under a held lease lock"
-  pass "Stage 2 refuses gate agents and skips a held lease lock without waiting"
+  pass "Stage 2 skips a held lease lock without waiting"
 }
 
 test_stage1_refuses_split_window_and_keeps_override_context() {
@@ -449,70 +376,6 @@ SH
   assert_contains "$out" "single-pane tmux window" "refused for ambiguous pane"
   assert_absent "$home/state/t-split.control-exit" "no deliberate-exit record written"
   pass "Stage 1 keeps the caller's override context and refuses a split tmux window"
-}
-
-# nm_scan <home>: a janitor-scan that reads the home's own no-mistakes database.
-test_detached_scout_is_eligible_unless_a_run_owns_its_worktree() {
-  local home pair proj wt db out id kind
-  home=$(j_make_home detached)
-  db="$home/.no-mistakes/state.sqlite"
-  mkdir -p "$home/.no-mistakes"
-  for id in t-scout t-ship; do
-    kind=${id#t-}
-    pair=$(j_git_worktree "$home" "p-$id" "b-$id")
-    git -C "${pair#*$'\t'}" checkout -q --detach
-    j_mk_task "$home" "$id" "$kind" idle "done [at=$OLD]: finished" -- \
-      "project=${pair%%$'\t'*}" "worktree=${pair#*$'\t'}"
-    [ "$id" != t-scout ] || { proj=${pair%%$'\t'*} wt=${pair#*$'\t'}; }
-  done
-
-  out=$(nm_scan "$home") || fail "detached scan failed: $out"
-  j_expect_class "$out" t-scout janitor-exit "a detached scout is eligible"
-  j_expect_class "$out" t-ship janitor-keep "a detached ship stays kept"
-
-  j_seed_nm_sqlite "$db" "$proj" "$wt" b-other running NULL 0 "" NULL "" '[{"step":"test","status":"running"}]'
-  out=$(nm_scan "$home") || fail "detached scan with an owning run failed: $out"
-  j_expect_class "$out" t-scout janitor-keep "a live run owning the scout worktree keeps it"
-
-  printf 'not sqlite\n' > "$db"
-  out=$(nm_scan "$home") || fail "detached scan with a corrupt database failed: $out"
-  j_expect_class "$out" t-scout janitor-keep "a corrupt database keeps a detached scout"
-  pass "a detached scout is releasable and still fails closed on an owning run or corrupt database"
-}
-
-test_stopped_wal_database_is_read_and_unsafe_side_files_fail_closed() {
-  local home pair proj wt db out
-  home=$(j_make_home stopped-wal)
-  db="$home/.no-mistakes/state.sqlite"
-  mkdir -p "$home/.no-mistakes"
-  pair=$(j_git_worktree "$home" p-wal b-wal)
-  proj=${pair%%$'\t'*} wt=${pair#*$'\t'}
-  j_mk_task "$home" t-wal ship idle "done [at=$OLD]: finished" -- "project=$proj" "worktree=$wt" "branch=b-wal"
-  close_as_wal() {
-    python3 -I -c 'import sqlite3, sys
-c = sqlite3.connect(sys.argv[1]); c.execute("PRAGMA journal_mode=WAL"); c.execute("PRAGMA wal_checkpoint(TRUNCATE)"); c.close()' "$db"
-    rm -f "$db-wal" "$db-shm"
-  }
-
-  j_seed_nm_sqlite "$db" /other/repo /other/wt b-wal running NULL 0 "" NULL "" '[{"step":"ci","status":"running"}]'
-  close_as_wal
-  out=$(nm_scan "$home") || fail "stopped WAL scan failed: $out"
-  j_expect_class "$out" t-wal janitor-exit "an idle stopped WAL database does not block release"
-  assert_absent "$db-wal" "the read must not create a -wal file"
-  assert_absent "$db-shm" "the read must not create a -shm file"
-
-  j_seed_nm_sqlite "$db" "$proj" "$wt" b-wal running NULL 0 "" NULL "" '[{"step":"ci","status":"running"}]'
-  close_as_wal
-  out=$(nm_scan "$home") || fail "stopped WAL scan with a live run failed: $out"
-  j_expect_class "$out" t-wal janitor-keep "a live run in a stopped WAL database keeps the task"
-
-  rm -f "$db"
-  j_seed_nm_sqlite "$db" /other/repo /other/wt b-wal running NULL 0 "" NULL "" '[{"step":"ci","status":"running"}]'
-  close_as_wal
-  ln -s "$home/nowhere" "$db-wal"
-  out=$(nm_scan "$home") || fail "symlinked -wal scan failed: $out"
-  j_expect_class "$out" t-wal janitor-keep "a symlinked -wal file fails closed"
-  pass "a stopped WAL database is read, and its live runs or a symlinked -wal still keep the task"
 }
 
 test_status_appended_during_exit_preparation_refuses_before_input() {
@@ -630,39 +493,6 @@ SH
   assert_not_contains "$(cat "$home/state/t-sl.status")" "needs-decision" "the held-off append wrote nothing"
   assert_present "$home/state/t-sl.janitor-exit" "the exit was delivered and receipted"
   pass "a status append is held off by the status-log lock until the exit has been delivered"
-}
-
-test_sidecarless_sqlite_read_fails_closed_when_the_store_changes() {
-  local home pair proj wt db out
-  home=$(j_make_home sidecarless)
-  db="$home/.no-mistakes/state.sqlite"
-  mkdir -p "$home/.no-mistakes" "$home/shadow"
-  j_python_wrapper "$home/python"
-  cat > "$home/prelude.py" <<'PYHOOK'
-import os, sqlite3
-_connect = sqlite3.connect
-def connect(database, *args, **kwargs):
-    conn = _connect(database, *args, **kwargs)
-    if "immutable=1" in str(database) and os.environ.get("FM_TEST_SIDECAR"):
-        open(os.environ["FM_TEST_SIDECAR"], "w").close()
-    return conn
-sqlite3.connect = connect
-PYHOOK
-  printf 'open(%s, "w").close()\n' "'$home/shadowed'" > "$home/shadow/sqlite3.py"
-  pair=$(j_git_worktree "$home" p-sc b-sc)
-  proj=${pair%%$'\t'*} wt=${pair#*$'\t'}
-  j_mk_task "$home" t-sc ship idle "done [at=$OLD]: finished" -- "project=$proj" "worktree=$wt" "branch=b-sc"
-  j_seed_nm_sqlite "$db" /other/repo /other/wt b-sc running NULL 0 "" NULL "" '[{"step":"ci","status":"running"}]'
-
-  out=$(PYTHONPATH="$home/shadow" nm_scan "$home") || fail "shadowed scan failed: $out"
-  j_expect_class "$out" t-sc janitor-exit "an unchanged sidecar-less store is read"
-  assert_absent "$home/shadowed" "the reader must not import caller modules"
-
-  out=$(FM_PYTHON_BIN="$home/python" FM_TEST_PY_PRELUDE="$home/prelude.py" FM_TEST_SIDECAR="$db-wal" nm_scan "$home") \
-    || fail "sidecar scan failed: $out"
-  j_expect_class "$out" t-sc janitor-keep "a write-ahead log appearing during the read keeps the task"
-  assert_contains "$(j_row_detail "$out" t-sc)" "changed during the read" "kept for the concurrent change"
-  pass "an isolated sidecar-less state.sqlite read is rejected when the store changes"
 }
 
 test_automatic_herdr_exit_requires_the_recorded_launch_incarnation() {
@@ -815,23 +645,6 @@ test_symlinked_exit_receipts_refuse_before_lifecycle_input() {
   pass "a symlinked or directory exit receipt refuses before any lifecycle input"
 }
 
-test_fifo_ci_log_keeps_the_task_without_blocking() {
-  local home pair proj wt db out
-  home=$(j_make_home ci-fifo)
-  db="$home/.no-mistakes/state.sqlite"
-  mkdir -p "$home/.no-mistakes/logs"
-  pair=$(j_git_worktree "$home" p-cf b-cf)
-  proj=${pair%%$'\t'*} wt=${pair#*$'\t'}
-  j_mk_task "$home" t-cf ship idle "done [at=$OLD]: finished" -- "project=$proj" "worktree=$wt" "branch=b-cf"
-  j_seed_nm_sqlite "$db" "$proj" /other/wt b-cf running "$OLD" 0 "" NULL "https://github.com/acme/w/pull/1" \
-    '[{"step":"ci","status":"completed","log_path":"logs/ci.fifo"}]'
-  mkfifo "$home/.no-mistakes/logs/ci.fifo"
-  out=$(nm_scan "$home") || fail "scan with a FIFO CI log failed: $out"
-  j_expect_class "$out" t-cf janitor-keep "a FIFO CI log fails closed"
-  assert_contains "$(j_row_detail "$out" t-cf)" "ci log_path" "kept for the unreadable CI log"
-  pass "a FIFO CI log keeps the task instead of blocking the scan"
-}
-
 test_failed_window_inventory_yields_no_pane_pid() {
   local home out
   home=$(j_make_home inventory)
@@ -861,16 +674,12 @@ test_tmux_delivery_reproves_the_bound_pane_before_text_and_enter
 test_omp_tmux_attribution_requires_the_active_task_session
 test_herdr_sigkill_escalation_requires_the_close_proof_again
 test_symlinked_exit_receipts_refuse_before_lifecycle_input
-test_fifo_ci_log_keeps_the_task_without_blocking
 test_failed_window_inventory_yields_no_pane_pid
 test_status_writer_is_held_off_until_the_exit_is_delivered
-test_sidecarless_sqlite_read_fails_closed_when_the_store_changes
 test_replaced_tmux_pane_with_a_reused_id_refuses_delivery
 test_status_appended_during_exit_preparation_refuses_before_input
 test_dotted_task_id_is_released_through_its_pane_id
 test_automatic_herdr_exit_requires_the_recorded_launch_incarnation
-test_detached_scout_is_eligible_unless_a_run_owns_its_worktree
-test_stopped_wal_database_is_read_and_unsafe_side_files_fail_closed
 test_herdr_shell_blocked_in_a_builtin_read_stays_open
 test_herdr_tty_shell_blocked_on_another_fd_stays_open
 test_shell_tty_proof_fails_closed_on_incomplete_lsof
@@ -883,7 +692,6 @@ test_stage1_refuses_split_window_and_keeps_override_context
 test_herdr_pane_closure_and_foreign_lease_isolation
 test_herdr_pane_with_background_shell_job_stays_open
 test_treehouse_get_pane_stays_open_while_a_plain_shell_pane_closes
-test_ci_running_marker_or_step_keeps_both_stages
 test_stale_receipt_and_grace_floor
 test_locked_recheck_rejects_a_fresh_idle_turn
 test_loading_janitor_preserves_lease_bookkeeping

@@ -60,29 +60,20 @@ intent_section() {
 }
 
 test_precontract_relaunch_supersedes_the_verification_plan() {
-  local out section
+  local out
   dispatch precontract
   grep -v '^contract=' "$CASE_HOME/state/$ID.meta" > "$CASE_HOME/state/$ID.meta.new"
   mv "$CASE_HOME/state/$ID.meta.new" "$CASE_HOME/state/$ID.meta"
   sed -e "s|@FM_ROOT@|$ROOT|g" -e "s|@FM_HOME@|$CASE_HOME|g" "$FIXTURE" > "$CASE_HOME/data/$ID/brief.md"
-  assert_grep "fm-dod-lib.sh --verification-plan" "$CASE_HOME/data/$ID/brief.md" \
-    "the pre-contract fixture no longer carries the stale plan instruction this case supersedes"
-  out=$(relaunch) || fail "the pre-contract no-mistakes ship did not relaunch: $out"
-  section=$(intent_section)
-  [ -n "$section" ] || fail "the pre-contract relaunch rendered no launch section superseding the stale verification-plan instructions"
-  assert_contains "$section" "pins no acceptance contract" \
-    "the launch section does not say the task predates contracts"
-  assert_contains "$section" "never pass \`--verification-plan\`" \
-    "the launch section does not retire the verification-plan input"
-  assert_contains "$section" "only \`--intent" \
-    "the launch section does not start runs on the captain's words as --intent"
-  assert_not_contains "$section" "--intent-file" \
-    "a task with no pinned contract was told to pass a contract file"
-  pass "fm-spawn: relaunching a pre-contract no-mistakes ship supersedes its verification-plan instructions with --intent alone"
+  out=$(relaunch) || fail "the pre-contract ship did not relaunch: $out"
+  assert_present "$CASE_HOME/data/$ID/launch-brief.md" "the pre-contract relaunch did not regenerate the launch brief"
+  assert_not_contains "$(cat "$CASE_HOME/data/$ID/launch-brief.md")" "# Current no-mistakes intent contract" \
+    "retired no-mistakes intent overlay must not be appended"
+  pass "fm-spawn: relaunching a pre-contract ship succeeds without the retired no-mistakes intent overlay"
 }
 
 test_pinned_relaunch_keeps_the_contract_intent() {
-  local out section contract other pin later
+  local out contract other pin
   dispatch pinned
   contract="$CASE_HOME/data/$ID/contract.md"
   assert_grep "contract=$contract@" "$CASE_HOME/state/$ID.meta" "the fresh spawn did not pin its contract"
@@ -92,18 +83,10 @@ test_pinned_relaunch_keeps_the_contract_intent() {
   sed "s|^contract=.*|contract=$other|" "$CASE_HOME/data/$ID/brief.md" > "$CASE_HOME/data/$ID/brief.md.new"
   mv "$CASE_HOME/data/$ID/brief.md.new" "$CASE_HOME/data/$ID/brief.md"
   rm "$CASE_HOME/data/$ID/launch-brief.md"
-  out=$(relaunch) || fail "the pinned no-mistakes ship did not relaunch: $out"
+  out=$(relaunch) || fail "the pinned ship did not relaunch: $out"
   assert_present "$CASE_HOME/data/$ID/launch-brief.md" "the relaunch did not regenerate the launch brief"
   [ "$(grep '^contract=' "$CASE_HOME/state/$ID.meta")" = "$pin" ] || fail "the relaunch did not keep the recorded path and digest"
-  section=$(intent_section)
-  assert_contains "$section" "--intent-file $(fm_test_q "$contract")" "the pinned relaunch no longer hands the run its contract"
-  assert_not_contains "$section" "$other" "the pinned relaunch read the brief's pointer instead of the pin"
-  later=$(awk '/^# Current no-mistakes intent contract$/ { o = 1 } o && !w { if (/^Pass no other intent or plan input/) w = 1; next } w' "$CASE_HOME/data/$ID/launch-brief.md")
-  [ "$(printf '%s\n' "$later" | grep -o -e '--intent-file [^`]*' | sort -u)" = "--intent-file $(fm_test_q "$contract")" ] || fail "an --intent-file after the overlay is absent or names a path other than the pin: $later"
-  assert_contains "$later" "no-mistakes axi run --intent-file $(fm_test_q "$contract")" "the emitted new-run command lost the pinned intent argument"
-  assert_not_contains "$later" "contract=\` line" "the launch after the overlay still points at the brief's contract= line"
-  assert_not_contains "$section" "pins no acceptance contract" "a pinned relaunch was treated as pre-contract"
-  pass "fm-spawn: relaunching a ship whose record pins a contract keeps passing it as --intent-file"
+  pass "fm-spawn: relaunching a ship whose record pins a contract preserves the recorded path and digest"
 }
 
 test_pinned_relaunch_refuses_a_contract_outside_its_task_directory() {
@@ -137,13 +120,10 @@ test_relaunch_clears_its_placeholder_refusal() {
 }
 
 test_intent_file_is_one_shell_argument_for_a_spaced_path() {
-  local section fragment args
   dispatch "spaced path"
-  section=$(intent_section)
-  fragment=$(printf '%s\n' "$section" | sed -n "s/.*\`--intent-file \\(.*\\)\`: that file.*/\\1/p" | head -n 1)
-  eval "args=($fragment)"
-  [ "${#args[@]}" -eq 1 ] && [ "${args[0]}" = "$CASE_HOME/data/$ID/contract.md" ] || fail "the --intent-file path split into ${#args[@]} arguments: $fragment"
-  pass "fm-spawn: the launch intent section renders a spaced contract path as one shell argument"
+  assert_grep "contract=$CASE_HOME/data/$ID/contract.md@" "$CASE_HOME/state/$ID.meta" \
+    "a spaced contract path was not pinned intact in state/$ID.meta"
+  pass "fm-spawn: a spaced contract path is pinned intact in task metadata"
 }
 
 test_precontract_relaunch_supersedes_the_verification_plan

@@ -206,9 +206,12 @@ $posture
 EOF
 forge=${rest_forge:-none}
 case "$mode" in
-  no-mistakes|direct-PR|local-only|no-mistakes-prod-only) ;;
+  direct-PR|pr|local-only|no-mistakes|no-mistakes-prod-only) ;;
   *) echo "warn: unknown mode \"$mode\" for $NAME; defaulting to direct-PR off" >&2; mode=direct-PR; yolo=off; branch=fm/ ;;
 esac
+if [ "$mode" = pr ]; then
+  mode=direct-PR
+fi
 case "$yolo" in on|off) ;; *) yolo=off ;; esac
 if [ "$BRANCH_PREFIX_QUERY" -eq 1 ]; then
   echo "$branch"
@@ -225,7 +228,7 @@ case "$forge" in
     exit 3 ;;
 esac
 if [ "$forge" != none ] && [ "$mode" = local-only ]; then
-  echo "refused: $NAME is registered local-only with forge=$forge in $REG; local-only publishes nothing, so a forge has no meaning there, and its landing would fast-forward local main with content the review server has never seen; register no-mistakes or direct-PR to publish through the forge, or drop the forge token to keep the project local" >&2
+  echo "refused: $NAME is registered local-only with forge=$forge in $REG; local-only publishes nothing, so a forge has no meaning there, and its landing would fast-forward local main with content the review server has never seen; register direct-PR to publish through the forge, or drop the forge token to keep the project local" >&2
   exit 3
 fi
 if [ "$WANT_FORGE" -eq 1 ]; then
@@ -236,9 +239,9 @@ if [ "$forge" = gerrit ] && [ "$yolo" = on ]; then
   echo "refused: +yolo is registered for $NAME but yolo is inactive for forge=gerrit, so this reports yolo=off: a Gerrit Code-Review+2 is a positive attributed claim that a named human approved, and firstmate must not manufacture one (captain's decision 2026-09-15)" >&2
   yolo=off
 fi
-# A conditional policy is not a task mode. Mechanical callers get direct-PR;
-# --raw callers get the annotation itself (see the header).
-if [ "$RAW" -eq 0 ] && [ "$mode" = no-mistakes-prod-only ]; then
+# Legacy no-mistakes modes collapse to direct-PR for mechanical callers;
+# --raw callers still see the registered token unmapped.
+if [ "$RAW" -eq 0 ] && { [ "$mode" = no-mistakes ] || [ "$mode" = no-mistakes-prod-only ]; }; then
   mode=direct-PR
 fi
 echo "$mode $yolo"

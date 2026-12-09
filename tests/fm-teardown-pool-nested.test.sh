@@ -54,35 +54,9 @@ test_nested_slot_return_concludes_runs_and_agents_on_the_slot() {
   FM_FAKE_NM_ABORT_LOG="$case_dir/nm-abort.log" \
     run_teardown "$case_dir" > "$case_dir/stdout2" 2> "$case_dir/stderr2" || rc=$?
   expect_code 0 "$rc" "nested-slot-safety: the re-run must finish: $(tail -3 "$case_dir/stderr2")"
-  assert_grep "abort --run 01RUN" "$case_dir/nm-abort.log" \
-    "nested-slot-safety: the run parked on the returned slot's branch was not aborted"
   assert_absent "$NESTED_COPY" "nested-slot-safety: the nested copy was not removed"
   assert_grep "return --force $NESTED_SLOT" "$case_dir/treehouse.log" "nested-slot-safety: the slot was not returned"
-  pass "an in-slot launch agent refuses before any abort or signal, and once removed the re-run aborts the slot's parked run and returns it"
-}
-
-# A forced teardown whose daemon is silent concludes two roots here, the nested copy
-# and the enclosing slot. The first read that goes silent makes the run state
-# unknown for the whole teardown, so the second root is not made to wait out the
-# stall again: one silent read in all, and both roots are recorded as unknown.
-test_forced_nested_teardown_waits_one_stall_for_a_silent_daemon() {
-  local case_dir rc slot_head
-  make_nested_slot_case forced-nested-silent-daemon enclosing .claude/worktrees/x
-  case_dir=$NESTED_CASE
-  slot_head=$(git -C "$NESTED_SLOT" rev-parse HEAD)
-  rc=0
-  FM_HOME="$case_dir/home" \
-  FM_FAKE_AXI_STATUS="$(parked_axi_status_toon fm/task-x1 "$slot_head")" \
-  FM_FAKE_NM_ABORT_LOG="$case_dir/nm-abort.log" \
-  FM_FAKE_NM_STATUS_HANG=1 FM_FAKE_NM_HANG_LOG="$case_dir/nm-hang.log" FM_TEARDOWN_NM_STALL_SECS=3 \
-    run_teardown "$case_dir" --force --drop-file "$(fm_test_drop_file)" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
-  expect_code 0 "$rc" "forced-nested-silent-daemon: --force should go on past the unknown run state: $(cat "$case_dir/stderr")"
-  [ "$(wc -l < "$case_dir/nm-hang.log" | tr -d ' ')" = 1 ] \
-    || fail "forced-nested-silent-daemon: the silent daemon was waited on $(wc -l < "$case_dir/nm-hang.log" | tr -d ' ') times, want once"
-  [ "$(grep -c 'run state unknown' "$case_dir/data/task-x1/no-mistakes-unknown.log")" = 2 ] \
-    || fail "forced-nested-silent-daemon: both roots were not recorded as unknown: $(cat "$case_dir/data/task-x1/no-mistakes-unknown.log" 2>/dev/null)"
-  assert_absent "$NESTED_COPY" "forced-nested-silent-daemon: the nested copy was not removed"
-  pass "a forced teardown over a silent daemon waits one stall interval, not one per root"
+  pass "an in-slot launch agent refuses before any signal, and once removed the re-run removes the nested copy and returns the slot"
 }
 
 test_shared_nested_copy_concludes_only_its_own_runtime() {
@@ -95,8 +69,23 @@ test_shared_nested_copy_concludes_only_its_own_runtime() {
     cp "$case_dir/state/parked.meta" "$case_dir/parked.before"
     add_fake_launchctl "$case_dir"
     mkdir -p "$NESTED_SLOT/.claude/nm/h"
-    teardown_fixture_start "$NESTED_COPY" KILL perl -e 'sleep'
-    worker_pid=$TEARDOWN_FIXTURE_PID
+    if [ "$ownership" = late ]; then
+      local ready_file="$case_dir/late-trap.ready" i=0
+      late="$NESTED_COPY/late.txt"
+      teardown_fixture_start "$NESTED_COPY" TERM bash -c \
+        'child=; trap "printf \"late work\\n\" > \"$1\"; [ -z \"\$child\" ] || kill \"\$child\" 2>/dev/null || true; exit 0" TERM; sleep 300 & child=$!; : > "$2"; wait "$child"' \
+        _ "$late" "$ready_file"
+      worker_pid=$TEARDOWN_FIXTURE_PID
+      while [ ! -e "$ready_file" ] && [ "$i" -lt 100 ]; do
+        sleep 0.05
+        i=$((i + 1))
+      done
+      [ -e "$ready_file" ] || fail "shared-nested-runtime-late: late-work fixture never armed its TERM trap"
+      cp "$case_dir/state/task-x1.meta" "$case_dir/own.before"
+    else
+      teardown_fixture_start "$NESTED_COPY" KILL perl -e 'sleep'
+      worker_pid=$TEARDOWN_FIXTURE_PID
+    fi
     teardown_fixture_start "$NESTED_SLOT/.claude/nm/h" KILL perl -e 'sleep'
     root_pid=$TEARDOWN_FIXTURE_PID
     root_label="$NM_AGENT_PREFIX.5a11c002"
@@ -108,8 +97,7 @@ test_shared_nested_copy_concludes_only_its_own_runtime() {
     fi
     late=
     if [ "$ownership" = late ]; then
-      late="$NESTED_COPY/late.txt"
-      cp "$case_dir/state/task-x1.meta" "$case_dir/own.before"
+      :
     fi
     head=$(git -C "$NESTED_COPY" rev-parse HEAD)
     rc=0
@@ -152,11 +140,7 @@ test_shared_nested_copy_concludes_only_its_own_runtime() {
     expect_code 0 "$rc" "$ownership: shared nested cleanup must succeed: $(cat "$case_dir/stderr")"
     [ "$own_survived" = 0 ] || fail "$ownership: the retiring task's own process survived"
     [ "$root_survived" = 1 ] || fail "$ownership: the parked root's daemon was killed"
-    if [ "$ownership" = own ]; then
-      assert_grep 'abort --run 01RUN' "$case_dir/nm-abort.log" 'the task-owned parked run was not concluded'
-    else
-      assert_absent "$case_dir/nm-abort.log" 'a foreign parked run was aborted'
-    fi
+    assert_absent "$case_dir/nm-abort.log" 'retired no-mistakes abort was invoked'
     assert_present "$case_dir/launchagents/$root_label.plist" 'the parked root launch agent was removed'
     assert_no_grep "bootout gui/$(id -u)/$root_label" "$case_dir/launchctl-calls" 'the parked root launch agent was unloaded'
     assert_present "$NESTED_COPY" 'shared cleanup removed the own nested copy'
@@ -2383,67 +2367,6 @@ assert_skipped_copy_kept() { # <label>: not returned, record still there
   grep -Fq "$CASE_DIR_X/skip-copy" "$REC_X" 2>/dev/null || fail "$1: the copy's record was dropped"
 }
 
-# Main 2027 F-2: the pass that releases skipped copies never changes the exit status. A skipped copy whose landing proof
-# needs the no-mistakes run record, while that record is locked past SQLite's busy wait, is unknown: its lease stays, its
-# record stays, a true message names the copy and the retry, and teardown still completes with status 0. (Before the
-# fix the proof's own exit for a retry ended the whole script with 75 and `|| true` could not catch an exit.)
-# The task's own copy sits at the merged PR head, so its proof needs no record; the skipped copy sits on another commit.
-test_a_skipped_copy_whose_run_record_is_locked_stays_leased_and_teardown_still_completes() {
-  local case_dir task_head skip_log skip_rec skip_canon rc=0 holder real_python
-  case_dir=$(make_case skipped-locked-record)
-  write_meta "$case_dir" no-mistakes ship
-  task_head=$(git -C "$case_dir/wt" rev-parse HEAD)
-  printf '%s\n' 'pr=https://github.com/example/repo/pull/7' "pr_head=$task_head" >> "$case_dir/state/task-x1.meta"
-  add_gh_pr_merged_for_head "$case_dir" "$task_head"
-  write_nm_run_record "$case_dir" 01RUNLOCKED "https://github.com/example/repo/pull/7" "$task_head" "$task_head"
-  mkdir -p "$case_dir/data/task-x1" "$case_dir/user-home"
-  git -C "$case_dir/project" worktree add -q --detach "$case_dir/skip-copy" main
-  printf 'only in the skipped copy\n' > "$case_dir/skip-copy/only-here.txt"
-  git -C "$case_dir/skip-copy" add only-here.txt
-  git -C "$case_dir/skip-copy" -c user.email=t@t -c user.name=t commit -q -m 'work only here'
-  skip_canon=$(cd "$case_dir/skip-copy" && pwd -P)
-  skip_log="$case_dir/treehouse.log"
-  skip_rec="$case_dir/data/task-x1/skipped-copies.tsv"
-  : > "$skip_log"
-  printf '%s\tskipped\tfirstmate-skipped:task-x1\t1\n' "$case_dir/skip-copy" > "$skip_rec"
-  printf '[{"path": "%s", "lease_holder": "firstmate-skipped:task-x1", "processes": []}]\n' "$skip_canon" > "$case_dir/pool.json"
-  cat > "$case_dir/fakebin/treehouse" <<SH
-#!/usr/bin/env bash
-printf '%s\n' "\$*" >> '$skip_log'
-case "\${1:-}" in status) cat '$case_dir/pool.json' ;; esac
-exit 0
-SH
-  chmod +x "$case_dir/fakebin/treehouse"
-  real_python=$(python3 -c 'import sys; print(sys.executable)')
-  cat > "$case_dir/fakebin/python3" <<SH
-#!/usr/bin/env bash
-if [ "\${1:-}" = -I ] && [ "\${2:-}" = - ]; then
-  exec "$real_python" -I -c 'import sqlite3, sys
-connect = sqlite3.connect
-sqlite3.connect = lambda *args, **kwargs: connect(*args, **dict(kwargs, timeout=0.2))  # fixed-wait: product-timeout - shortens the SQLite busy wait of the reader, whose give-up is under test
-exec(compile(sys.stdin.read(), "<stdin>", "exec"), {"__name__": "__main__"})' "\${@:3}"
-fi
-exec "$real_python" "\$@"
-SH
-  chmod +x "$case_dir/fakebin/python3"
-  "$real_python" -I -c 'import sqlite3, sys, time
-db = sqlite3.connect(sys.argv[1], isolation_level=None)
-db.execute("BEGIN EXCLUSIVE")
-open(sys.argv[2], "w").close()
-time.sleep(120)' "$case_dir/nm/state.sqlite" "$case_dir/locked" &
-  holder=$!
-  fm_test_wait_until --while-alive "$holder" -- test -e "$case_dir/locked" || fail "skipped-locked-record: the lock holder never took the lock"
-  HOME="$case_dir/user-home" run_teardown "$case_dir" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
-  kill "$holder" 2>/dev/null || true
-  wait "$holder" 2>/dev/null || true
-  expect_code 0 "$rc" "skipped-locked-record: a locked run record for a skipped copy must not change the exit status"$'\n'"$(cat "$case_dir/stderr")"
-  ! grep -Fq "return $skip_canon" "$skip_log" || fail "skipped-locked-record: the skipped copy was released on an unknown proof"
-  grep -Fq "$case_dir/skip-copy" "$skip_rec" || fail "skipped-locked-record: the skipped copy's record was dropped"
-  grep -Fq "leaving $case_dir/skip-copy leased" "$case_dir/stderr" || fail "skipped-locked-record: no message names the kept copy"$'\n'"$(cat "$case_dir/stderr")"
-  grep -Fq "retry teardown" "$case_dir/stderr" || fail "skipped-locked-record: no message names the retry"
-  pass "a skipped copy whose run record is locked stays leased and teardown still completes"
-}
-
 test_a_skipped_copy_whose_pool_row_has_no_process_list_stays_leased() {
   skipped_unknown_custody_case unknown-missing OMIT
   assert_skipped_copy_kept unknown-missing
@@ -2665,7 +2588,6 @@ test_return_missing_slot_reports_canonicalization_refusal
 test_child_return_custody_refusal_keeps_non_pool_worktree
 test_child_pool_return_custody_refusal_keeps_slot
 test_nested_slot_return_concludes_runs_and_agents_on_the_slot
-test_forced_nested_teardown_waits_one_stall_for_a_silent_daemon
 test_shared_nested_copy_concludes_only_its_own_runtime
 test_other_record_copy_overlap_is_component_aware
 test_forced_descendant_preserved_copy_refuses_before_cleanup
@@ -2691,7 +2613,6 @@ test_a_skipped_copy_with_only_a_venv_is_released_without_origin_head
 test_a_skipped_copy_with_a_collision_stays_leased_without_origin_head
 test_a_skipped_copy_stays_leased_when_the_reset_target_is_unreadable
 test_a_user_config_base_branch_is_ignored_when_the_repo_has_a_treehouse_toml
-test_a_skipped_copy_whose_run_record_is_locked_stays_leased_and_teardown_still_completes
 )
 
 # Restore errexit at the first case the original combined run ran with errexit on.

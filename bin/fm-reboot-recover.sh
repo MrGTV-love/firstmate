@@ -39,9 +39,6 @@ while [ "$#" -gt 0 ]; do
   shift
 done
 [ -n "${FM_HOME:-}" ] && [ -d "$FM_HOME" ] || { echo 'error: FM_HOME must name an explicit home' >&2; exit 1; }
-# shellcheck source=bin/fm-gate-refuse-lib.sh
-. "$SCRIPT_DIR/fm-gate-refuse-lib.sh"
-fm_refuse_if_gate_agent
 STATE=${FM_STATE_OVERRIDE:-$FM_HOME/state}
 [ -d "$STATE" ] || exit 0
 # shellcheck source=bin/fm-backend.sh

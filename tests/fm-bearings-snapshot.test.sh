@@ -3327,9 +3327,10 @@ test_large_local_snapshot_overlaps_local_reads_without_projection_drift() {
   fm_git_init_commit "$worktree"
   git -C "$worktree" checkout -qb fm/synthetic-large-local
   fakebin=$(make_fakebin "$home")
-  cat > "$fakebin/no-mistakes" <<'SH'
+  mv "$fakebin/tmux" "$fakebin/tmux.orig"
+  cat > "$fakebin/tmux" <<'SH'
 #!/usr/bin/env bash
-if [ "$*" = "axi status" ] && [ "${FAKE_NM_DELAY:-0}" = 1 ]; then
+if [ "${1:-}" = "capture-pane" ] && [ "${FAKE_NM_DELAY:-0}" = 1 ]; then
   : > "$FAKE_NM_READERS/$$"
   : > "$FAKE_NM_READERS/.entered"
   trap 'rm -f "$FAKE_NM_READERS/$$"' EXIT
@@ -3346,9 +3347,9 @@ if [ "$*" = "axi status" ] && [ "${FAKE_NM_DELAY:-0}" = 1 ]; then
     sleep 1
   fi
 fi
-exit 0
+exec "$(dirname "${BASH_SOURCE[0]}")/tmux.orig" "$@"
 SH
-  chmod +x "$fakebin/no-mistakes"
+  chmod +x "$fakebin/tmux"
 
   {
     printf '## In flight\n'

@@ -973,7 +973,7 @@ The optional local, gitignored `config/pipeline-spend` presence flag opts this h
 When the flag is absent, teardown skips recording and the recorder exits before reading task metadata, no-mistakes state, or the spend ledger.
 An existing ledger is left untouched while recording is disabled.
 
-[`bin/fm-pipeline-spend.sh`](../bin/fm-pipeline-spend.sh) owns attribution, token accounting, unavailable-source records, and the private ledger schema; totals with unknown token fields are lower bounds, not complete spend estimates.
+Legacy `bin/fm-pipeline-spend.sh` (retired with `--mode no-mistakes`) previously owned pipeline spend attribution.
 
 ## Open-work ledger (config/open-loops.json)
 
@@ -1863,10 +1863,10 @@ The [`firstmate-coding-guidelines` skill](../.agents/skills/firstmate-coding-gui
 
 `commands.test` executes code, so no-mistakes honors it only from the default-branch copy of `.no-mistakes.yaml`; a pushed branch cannot change what the gate runs.
 
-It also sets `rebase: strategy: merge`, so the rebase step merges newer main instead of rewriting the submitted commits; no-mistakes honors that setting only from the default-branch copy, and [`tests/fm-nm-test-contract.test.sh`](../tests/fm-nm-test-contract.test.sh) pins it.
+It also set `rebase: strategy: merge` while `.no-mistakes.yaml` was active (retired with `--mode no-mistakes`).
 [Event-driven supervision](architecture.md#event-driven-supervision) owns its effect on run binding and the CI conflict-repair path it does not cover.
 
-It also sets `ci.fast_clean_merge_reattest: true`, so a proven clean two-parent merge of newer main over an already-attested head skips local Review, Test, and Document and runs deterministic Lint, Push, PR re-attestation, and remote CI instead; no-mistakes honors that setting only from the default-branch copy, and [`tests/fm-nm-test-contract.test.sh`](../tests/fm-nm-test-contract.test.sh) pins it.
+It also set `ci.fast_clean_merge_reattest: true` while `.no-mistakes.yaml` was active (retired with `--mode no-mistakes`).
 
 The tracked `.no-mistakes.yaml` lists no `protected_paths`, so a pipeline agent's edit to `.gitignore` or `.ignore` is reviewed like any other line instead of stopping the run for an operator answer.
 See [CONTRIBUTING.md](../CONTRIBUTING.md) for the firstmate-specific local test policy and entry points.
@@ -3497,7 +3497,7 @@ Writes are allowed by default; the profile denies writes to these named protecte
 
 Task ids come from the `state/<id>.meta` records of this home and of every other local home.
 Each protected folder, each folder that holds protected entries, and every folder above them also refuses rename and deletion, so moving a parent cannot carry a protected asset away; creating new entries inside them stays allowed.
-In that shared Git directory the task keeps its own declared branch and the two recovery archives of the custody-return route in [`validation-supervision`](../.agents/skills/validation-supervision/SKILL.md), `archive/<task>-submitted-<8 lowercase hex>` and `archive/<task>-pipeline-<8 lowercase hex>`, each with its lock file and reflog.
+In that shared Git directory the task keeps its own declared branch, each with its lock file and reflog.
 Both archive names are anchored at both ends on the whole task id, so another task's archive, including one whose id contains or extends this task's id, stays protected like its other branches.
 That holds for a task created after the profile was built, because the profile names only these two exact shapes and never a prefix.
 Any other archive name, such as `archive/<task>-submitted` without the hex suffix, stays refused.

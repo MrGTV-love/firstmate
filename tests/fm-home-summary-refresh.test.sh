@@ -46,14 +46,6 @@ command -v jq >/dev/null 2>&1 || { echo "skip: jq not found"; exit 0; }
 
 cat > "$FAKEBIN/tmux" <<'SH'
 #!/usr/bin/env bash
-case "${1:-}" in
-  display-message) printf '%%1\n' ;;
-  capture-pane) printf 'fixture pane\n> \n' ;;
-esac
-exit 0
-SH
-cat > "$FAKEBIN/no-mistakes" <<'SH'
-#!/usr/bin/env bash
 if [ -n "${FM_TEST_NM_COUNT:-}" ]; then
   printf '.\n' >> "$FM_TEST_NM_COUNT"
 fi
@@ -65,6 +57,14 @@ if [ -n "${FM_TEST_NM_MARKER:-}" ]; then
   printf '%s\n' "$$" > "$FM_TEST_NM_MARKER"
   sleep "${FM_TEST_NM_SLEEP:-30}"
 fi
+case "${1:-}" in
+  display-message) printf '%%1\n' ;;
+  capture-pane) printf 'fixture pane\n> \n' ;;
+esac
+exit 0
+SH
+cat > "$FAKEBIN/no-mistakes" <<'SH'
+#!/usr/bin/env bash
 exit 0
 SH
 chmod +x "$FAKEBIN/tmux" "$FAKEBIN/no-mistakes"

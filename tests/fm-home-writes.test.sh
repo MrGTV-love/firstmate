@@ -176,7 +176,7 @@ fm_write_meta "$home/state/cwd-promote.meta" 'kind=scout' \
 run_home fm-promote.sh cwd-promote --mode no-mistakes --yolo off > "$TMP_ROOT/promote.out" 2>&1 \
   || fail "foreign-directory promotion failed: $(cat "$TMP_ROOT/promote.out")"
 assert_grep 'kind=ship' "$home/state/cwd-promote.meta" "promotion did not change the home task contract"
-assert_grep 'mode=no-mistakes' "$home/data/cwd-promote/ship-instructions.md" \
+assert_grep 'mode=direct-PR' "$home/data/cwd-promote/ship-instructions.md" \
   "promotion did not publish home ship instructions"
 
 run_home fm-captain-hold.sh hold cwd-call --title 'Choose a home-owned option' \

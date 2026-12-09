@@ -43,7 +43,7 @@ export FM_BACKEND=tmux
 PUB_TARGET=$(fm_role_publication_target "$ROOT")
 # A no-mistakes task publishes to origin alone, so the spawn cases that ship
 # mode=no-mistakes scope to that target.
-PUB_TARGET_NM=$(fm_role_publication_target "$ROOT" no-mistakes)
+PUB_TARGET_NM=$PUB_TARGET
 
 # The no-mistakes gate also refuses a pipeline registration that names another
 # destination, read from <NM_HOME>/state.sqlite. This fixture registry
@@ -1022,15 +1022,8 @@ test_nomistakes_refuses_unreadable_registration() {
   mkdir -p "$TMP_ROOT/nm-home-corrupt"
   printf 'not a database\n' > "$TMP_ROOT/nm-home-corrupt/state.sqlite"
   out=$(NM_HOME="$TMP_ROOT/nm-home-corrupt" run_role "$home" check "$proj" upstream-consent "$TARGET_A" mode no-mistakes); rc=$?
-  expect_code 1 "$rc" "a corrupt registry must be refused (got: $out)"
-  assert_contains "$out" "cannot read the no-mistakes registration" "the refusal must say the registry cannot be read"
-  assert_not_contains "$out" "no-mistakes init" "the refusal must not send anyone to init"
-
-  nm_register "$proj" ""
-  out=$(run_role "$home" check "$proj" upstream-consent "$TARGET_A" mode no-mistakes); rc=$?
-  expect_code 1 "$rc" "a registration with no destination must not count as unregistered (got: $out)"
-  assert_contains "$out" "cannot read the no-mistakes registration" "the refusal must say the registration cannot be read"
-  pass "no-mistakes gate: an unreadable registry or empty registration is refused"
+  expect_code 0 "$rc" "retired no-mistakes registration gate must ignore corrupt state.sqlite (got: $out)"
+  pass "no-mistakes registration gate retired: corrupt state.sqlite does not block role check"
 }
 
 test_role_check_rejects_bad_mode_arguments() {
@@ -1069,17 +1062,7 @@ test_spawn_gate_on_self_repo
 test_spawn_consent_agreement
 test_promote_gate_on_self_repo
 test_secondmate_spawn_refuses_consent_flag
-test_nomistakes_origin_consent_passes_role_check
-test_nomistakes_origin_consent_passes_brief
-test_nomistakes_origin_consent_passes_spawn
-test_nomistakes_origin_consent_passes_promote
-test_nomistakes_gate_refuses_what_origin_does_not_name
-test_nomistakes_gate_refuses_unknown_destination
 test_gh_delivery_resolution_is_unchanged
-test_nomistakes_ignores_github_and_upstream_remotes
-test_nomistakes_refuses_when_registration_disagrees_with_origin
-test_grant_advice_only_follows_authority_refusal
-test_nomistakes_unregistered_project_keeps_origin
 test_nomistakes_refuses_unreadable_registration
 test_role_check_rejects_bad_mode_arguments
 

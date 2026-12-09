@@ -45,7 +45,6 @@ Neither profile denies reads of dotenv files, alternate credential loaders,
 renamed copies or hard-link aliases of secret files.
 """
 import argparse
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -220,12 +219,6 @@ def build(args):
     deny += primaries
     for primary in dict.fromkeys(primaries + [canonical(args.home)]):
         deny += [path for path in worktrees(primary) if path != worktree]
-    # Gate repositories are named as no-mistakes names them: the first 12 hex
-    # digits of the SHA-256 of the project's primary checkout path.
-    gates = Path(os.environ.get("NM_HOME") or Path(home) / ".no-mistakes") / "repos"
-    own_gate = hashlib.sha256(str(Path(common).parent).encode()).hexdigest()[:12] + ".git"
-    if gates.is_dir():
-        deny += [canonical(gate) for gate in gates.iterdir() if gate.name.endswith(".git") and gate.name != own_gate]
     others = [task for task in dict.fromkeys(task_ids(state) + [t for h in protect for t in task_ids(Path(h) / "state")]) if task != args.task]
 
     runtime, created, runtime_denied = [], [], []
@@ -415,20 +408,6 @@ def build(args):
             path.parent.mkdir(parents=True, exist_ok=True)
             for suffix in ("", ".lock"):
                 lines.append(f"(allow file-write* (literal {quoted(str(path) + suffix)}))")
-    # The custody-return route makes this task's own recovery archives:
-    # archive/<task>-{submitted,pipeline}-<8 lowercase hex>, the names
-    # bin/fm-teardown.sh reaps. Both names are anchored on the whole id, so a
-    # task id that contains or extends this one never matches. Git may create
-    # each parent only as that exact folder, never rename or delete it.
-    for parent in ("refs/heads/archive", "logs/refs/heads/archive"):
-        folder = Path(common) / parent
-        try:
-            folder.mkdir(parents=True, exist_ok=True)
-        except FileExistsError:
-            continue
-        created.append(f"(require-all (literal {quoted(folder)}) (vnode-type DIRECTORY))")
-        lines.append("(allow file-write* " + under(
-            common, re.escape(parent) + "/" + re.escape(args.task) + "-(submitted|pipeline)-" + "[0-9a-f]" * 8 + r"(\.lock)?") + ")")
     lines.append("(deny file-write* " + under(common, r"(logs/)?refs/fm/custody(/.*)?") + ")")
     custody_root = regex("^" + re.escape(common) + "/(logs/)?refs/fm/custody$")
     lines.append(f"(allow file-write-create (require-all {custody_root} (vnode-type DIRECTORY)))")
@@ -456,7 +435,7 @@ def build(args):
     lines += [f"(deny file-write* {item})" for item in harness_protected]
     # A protected folder, a folder holding protected entries, and every folder
     # above them refuse rename and deletion; creating children stays allowed.
-    anchors = deny + git_shared + claude_children + [state, common, str(gates), home + "/tmp", claude_tmp, worktree]
+    anchors = deny + git_shared + claude_children + [state, common, home + "/tmp", claude_tmp, worktree]
     if wt_claude.is_dir() and not wt_claude.is_symlink():
         anchors.append(str(wt_claude))
     fixed = []

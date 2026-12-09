@@ -185,12 +185,11 @@ test_spawn_pins_the_adopted_contract_in_task_metadata() {
     assert_grep "contract=$contract@$sha" "$home/state/$id.meta" "the $kind task record did not pin its contract's sha256"
     if [ "$kind" = ship ]; then
       launch=$(cat "$home/data/$id/launch-brief.md")
-      assert_contains "$launch" "--intent-file $(fm_test_q "$contract")" "the no-mistakes launch brief did not pass the contract as --intent"
-      assert_contains "$launch" "no-mistakes axi run --intent-file $(fm_test_q "$contract")" "the no-mistakes launch brief's new-run command lost the contract argument"
-      assert_not_contains "$launch" "--verification-plan" "the no-mistakes launch brief still builds a separate verification plan"
+      assert_not_contains "$launch" "--verification-plan" "the launch brief still builds a separate verification plan"
+      assert_not_contains "$launch" "# Current no-mistakes intent contract" "the launch brief still carries the retired no-mistakes intent overlay"
     fi
   done
-  pass "fm-spawn: the adopted contract is pinned by sha256 and handed to no-mistakes as --intent"
+  pass "fm-spawn: the adopted contract is pinned by sha256 without the retired no-mistakes intent overlay"
 }
 
 # The contract= line counts only unfenced inside the task Definition Of Done

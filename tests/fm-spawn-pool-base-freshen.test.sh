@@ -734,7 +734,7 @@ brief_with_base() { # <id> <base> [<intent>]
 }
 
 test_named_base_branch_starts_from_that_branch() {
-  local rec id out status kind stale parent preflight
+  local rec id out status kind stale parent
   for kind in ship scout; do
     id="pool-named-base-$kind-r1"
     rec=$(make_case "named-base-$kind" "$id")
@@ -776,11 +776,11 @@ test_named_base_branch_starts_from_that_branch() {
   printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "%s"\n' "$CASE_DIR/prepush.log" > "$CASE_DIR/prepush-bin/pre-commit"
   printf '#!/usr/bin/env bash\nexit 1\n' > "$CASE_DIR/prepush-bin/uv"
   chmod +x "$CASE_DIR/prepush-bin/pre-commit" "$CASE_DIR/prepush-bin/uv"
-  # shellcheck disable=SC2016 # Backticks are literal markdown in the brief.
-  preflight=$(sed -n 's/^1\. Run `\(.*fm-prepush-check\.sh.*\)` in this worktree.*/\1/p' "$HOME_DIR/data/$id/launch-brief.md")
-  [ -n "$preflight" ] || fail "the launch brief emitted no preflight command"
-  out=$(cd "$POOL_DIR" && PATH="$CASE_DIR/prepush-bin:$PATH" bash -c "$preflight" 2>&1)
-  expect_code 0 "$?" "the emitted preflight should pass"$'\n'"$out"
+  assert_contains "$(cat "$HOME_DIR/data/$id/launch-brief.md")" "Base branch: feature/hub" \
+    "the launch brief did not carry Base branch: feature/hub"
+  out=$(cd "$POOL_DIR" && PATH="$CASE_DIR/prepush-bin:$PATH" bash -c \
+    "git fetch --quiet --refmap= origin refs/heads/feature/hub && bash '$ROOT/bin/fm-prepush-check.sh' --base FETCH_HEAD" 2>&1)
+  expect_code 0 "$?" "the prepush check against FETCH_HEAD should pass"$'\n'"$out"
   assert_contains "$(cat "$CASE_DIR/prepush.log")" "--from-ref $parent --to-ref $(git -C "$POOL_DIR" rev-parse HEAD)" \
     "the preflight did not check against the rewritten parent"
   [ "$(git -C "$POOL_DIR" rev-parse origin/feature/hub)" = "$stale" ] \

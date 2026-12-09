@@ -961,7 +961,6 @@ for _teardown_source in \
   fm-file-identity-lib.sh \
   fm-status-cap-lib.sh \
   fm-utc-lib.sh \
-  fm-gate-refuse-lib.sh \
   fm-pr-lib.sh \
   fm-public-followup-lib.sh \
   fm-x-lib.sh \
@@ -974,7 +973,6 @@ for _teardown_source in \
   fm-tmux-lib.sh \
   fm-composer-lib.sh \
   fm-cursor-lib.sh \
-  fm-nm-run-lib.sh \
   fm-wake-lib.sh \
   fm-project-lock-lib.sh \
   fm-path-lib.sh \
@@ -1001,8 +999,6 @@ unset _teardown_source
 . "$SCRIPT_DIR/fm-lock-lib.sh"
 # shellcheck source=bin/fm-classify-lib.sh
 . "$SCRIPT_DIR/fm-classify-lib.sh"
-# shellcheck source=bin/fm-gate-refuse-lib.sh
-. "$SCRIPT_DIR/fm-gate-refuse-lib.sh"
 # shellcheck source=bin/fm-pr-lib.sh
 . "$SCRIPT_DIR/fm-pr-lib.sh"
 # shellcheck source=bin/fm-public-followup-lib.sh
@@ -1013,8 +1009,6 @@ unset _teardown_source
 . "$SCRIPT_DIR/fm-secondmate-parent-lib.sh"
 # shellcheck source=bin/fm-pending-reply-lib.sh
 . "$SCRIPT_DIR/fm-pending-reply-lib.sh"
-# shellcheck source=bin/fm-nm-run-lib.sh
-. "$SCRIPT_DIR/fm-nm-run-lib.sh"
 # --copy <path> [--record-id <id>] is the by-path mode in this script's header.
 # It reads no task record: the request becomes an ordinary-looking one for a
 # placeholder id, and teardown_by_path_prepare (bin/fm-teardown-nested-lib.sh)
@@ -1602,9 +1596,6 @@ fm_lock_try_acquire "$CONTROL_LOCK" || {
   exit 1
 }
 CONTROL_LOCK_HELD=1
-# Fail closed before any fleet mutation: a no-mistakes gate agent must never tear
-# down a worktree (see bin/fm-gate-refuse-lib.sh).
-fm_refuse_if_gate_agent
 FM_LOCK_LOG_PREFIX=teardown
 
 fm_backlog_record_present "$META" "task record" "$STATE" || {
@@ -2303,7 +2294,7 @@ elif [ "$TREEHOUSE_SLOT_LOCK_REQUIRED" = 1 ]; then
   exit 1
 fi
 MODE=$(grep '^mode=' "$META" | cut -d= -f2- || true)
-[ -n "$MODE" ] || MODE=no-mistakes
+[ -n "$MODE" ] || MODE=direct-PR
 BASE_BRANCH=$(grep '^base_branch=' "$META" | cut -d= -f2- || true)
 
 teardown_preserves_reassociated_copy() {
@@ -3166,114 +3157,7 @@ TEARDOWN_PIPELINE_INPUT_REASON=
 # that pushed some other head; each missing record is named. Commit subjects and
 # times never count.
 pipeline_input_is_local_head() {  # <merged pr head> <merged pr url>
-  local pr_head=$1 pr_url=$2 current db rows kind id submitted pushed
-  local stall=${NM_TEARDOWN_STALL_SECS:-} runs=0 tied=0 reasons='' read_rc=0
-  case "$stall" in ''|*[!0-9]*|0*) stall=$(fm_progress_quiet_secs) ;; esac
-  local dir=${TEARDOWN_LANDED_DIR:-$WT} ref=${TEARDOWN_LANDED_REF:-HEAD}
-  TEARDOWN_PIPELINE_INPUT_REASON=
-  current=$(git -C "$dir" rev-parse --verify "$ref" 2>/dev/null) || current=
-  if [ -z "$current" ]; then
-    TEARDOWN_PIPELINE_INPUT_REASON="this copy's HEAD cannot be read"
-    return 1
-  fi
-  if [ -z "$pr_url" ]; then
-    TEARDOWN_PIPELINE_INPUT_REASON="the merged PR's URL is not known, so no run record can be tied to it"
-    return 1
-  fi
-  db=$(fm_nm_state_db "$dir")
-  if [ ! -f "$db" ]; then
-    TEARDOWN_PIPELINE_INPUT_REASON="no no-mistakes state database at $db, so no run record ties this copy to $pr_url"
-    return 1
-  fi
-  if ! command -v python3 >/dev/null 2>&1; then
-    TEARDOWN_PIPELINE_INPUT_REASON="python3 is not available, so the no-mistakes run record for $pr_url cannot be read"
-    return 1
-  fi
-  # A read-only query against the daemon's database, stopped only by silence: a
-  # reader blocked on a lock burns no CPU and prints nothing, a slow one on a busy
-  # host does, so how long it takes says nothing about whether it is hung. The
-  # 30 s is SQLite's busy wait for a writer's lock, the one wait this reader cannot
-  # watch; running out of it is answered as busy, an unknown like silence.
-  FM_NM_READ_STALLED=0 teardown_nm_read rows fm_nm_bounded "$dir" "$stall" python3 -I - "$db" "$pr_url" <<'PY' || read_rc=$?
-import re
-import sqlite3
-import sys
-from contextlib import closing
-from pathlib import Path
-
-database, pr_url = sys.argv[1:]
-needed = ("id", "pr_url", "submitted_head_sha", "last_pushed_sha")
-try:
-    with closing(sqlite3.connect(Path(database).as_uri() + "?mode=ro", uri=True, timeout=30)) as db:
-        have = {row[1] for row in db.execute("PRAGMA table_info(runs)")}
-        missing = [name for name in needed if name not in have]
-        if missing:
-            print("missing-column|" + ",".join(missing))
-        else:
-            rows = db.execute(
-                "SELECT id, submitted_head_sha, last_pushed_sha FROM runs WHERE pr_url = ? "
-                "ORDER BY created_at, id", (pr_url,)
-            ).fetchall()
-            for row in rows:
-                values = ["" if value is None else str(value) for value in row]
-                if re.fullmatch(r"[A-Za-z0-9_-]+", values[0]):
-                    print("run|" + "|".join(values))
-except sqlite3.OperationalError as error:
-    print("busy|" if "locked" in str(error) else "unreadable|")
-except (OSError, ValueError, sqlite3.Error):
-    print("unreadable|")
-PY
-  if [ "$read_rc" -ne 0 ]; then
-    # Silence is not an answer: work_is_landed reports the proof unknown.
-    [ "$read_rc" -ne 124 ] || TEARDOWN_NM_RECORD_SILENT=1
-    TEARDOWN_PIPELINE_INPUT_REASON="the no-mistakes run record for $pr_url could not be read from $db"
-    return 1
-  fi
-  while IFS='|' read -r kind id submitted pushed; do
-    case "$kind" in
-      missing-column)
-        TEARDOWN_PIPELINE_INPUT_REASON="the no-mistakes run table in $db is missing column(s) $id, so no run record ties this copy to $pr_url"
-        return 1
-        ;;
-      unreadable)
-        TEARDOWN_PIPELINE_INPUT_REASON="the no-mistakes run record for $pr_url could not be read from $db"
-        return 1
-        ;;
-      busy)
-        TEARDOWN_NM_RECORD_SILENT=1
-        TEARDOWN_PIPELINE_INPUT_REASON="the no-mistakes run record for $pr_url could not be read from $db"
-        return 1
-        ;;
-      run) ;;
-      *) continue ;;
-    esac
-    runs=$((runs + 1))
-    if [ -z "$pushed" ]; then
-      reasons="${reasons}run $id records no pushed head (last_pushed_sha), so it cannot be tied to the merged PR head ${pr_head:0:12}"$'\n'
-      continue
-    fi
-    if [ "$pushed" != "$pr_head" ]; then
-      reasons="${reasons}run $id pushed ${pushed:0:12}, not the merged PR head ${pr_head:0:12}"$'\n'
-      continue
-    fi
-    tied=$((tied + 1))
-    if ! fm_pr_head_valid "$submitted"; then
-      reasons="${reasons}run $id records no input head (submitted_head_sha), so this copy's HEAD cannot be placed in what the run started from"$'\n'
-      continue
-    fi
-    if [ "$submitted" = "$current" ]; then
-      return 0
-    fi
-    reasons="${reasons}run $id started from ${submitted:0:12}; this copy's HEAD ${current:0:12} is not that head, so this copy is not the input the run started from"$'\n'
-  done <<EOF
-$rows
-EOF
-  if [ "$runs" -eq 0 ]; then
-    reasons="no no-mistakes run record names the merged PR $pr_url"$'\n'
-  elif [ "$tied" -eq 0 ]; then
-    reasons="${reasons}no recorded run pushed the merged PR head ${pr_head:0:12}"$'\n'
-  fi
-  TEARDOWN_PIPELINE_INPUT_REASON=${reasons%$'\n'}
+  TEARDOWN_PIPELINE_INPUT_REASON="no-mistakes pipeline mode is retired"
   return 1
 }
 
@@ -4545,220 +4429,8 @@ teardown_reprove_reassigned_slot() {
   teardown_restage_backlog_close
 }
 
-# Fix 1 (see script header): does the active-or-most-recent no-mistakes run in
-# worktree $1 belong to THIS task, and is it parked at a gate awaiting an agent
-# that is about to be removed? Prints nothing; returns 0 only on a genuine
-# match so the caller knows it is safe to abort - never a guess. Identity
-# binds through the strict object-local head rule, with bin/fm-nm-run-lib.sh's
-# shared ledger-anchored continuation rule as the only recognition for a head
-# this copy cannot resolve at all.
-# Wall-clock seconds the one MUTATION below (axi abort) may wait for its
-# acknowledgement. Harm: a hung client holding teardown. Expiry is not a verdict:
-# the daemon takes the abort when it receives it, so the status read that follows
-# is what decides, and that read is stopped by silence only (NM_TEARDOWN_STALL_SECS).
-NM_TEARDOWN_TIMEOUT=${FM_TEARDOWN_NM_TIMEOUT:-10}
-case "$NM_TEARDOWN_TIMEOUT" in ''|*[!0-9]*) NM_TEARDOWN_TIMEOUT=10 ;; esac
-# Seconds a read-only no-mistakes query may go without output or process-tree CPU
-# progress before teardown stops it and treats the answer as unknown (the repo-wide
-# quiet interval unless FM_TEARDOWN_NM_STALL_SECS names another).
-NM_TEARDOWN_STALL_SECS=${FM_TEARDOWN_NM_STALL_SECS:-}
-case "$NM_TEARDOWN_STALL_SECS" in ''|*[!0-9]*|0*) NM_TEARDOWN_STALL_SECS=$(fm_progress_quiet_secs) ;; esac
-# 1 when the last parked-run lookup went silent: whether a run is parked is then
-# unknown, which is not the same as "no run is parked".
-TASK_NM_READ_UNKNOWN=0
-
-# One read-only no-mistakes query into <variable>, stopped by its own stall
-# interval (FM_NM_READ_PROGRESS) with its stderr discarded, returning its status.
-# While it waits, a progress line goes to teardown's stderr every tenth of the
-# repo-wide quiet interval, so a sweep that stops a silent teardown never stops
-# one that is only waiting on a live read.
-teardown_nm_read() {  # <variable> <command> [args...]
-  local _var=$1 _out _rc=0
-  shift
-  teardown_nm_beat_start
-  _out=$(FM_NM_READ_PROGRESS=1 "$@" 2>/dev/null) || _rc=$?
-  teardown_nm_beat_stop
-  printf -v "$_var" '%s' "$_out"
-  return "$_rc"
-}
-
-# The progress line above, around a call that keeps its own output.
-TEARDOWN_NM_BEAT=
-teardown_nm_beat_start() {
-  local _every
-  _every=$(( $(fm_progress_quiet_secs) / 10 ))
-  [ "$_every" -gt 0 ] || _every=1
-  (
-    s=
-    trap 'kill "$s" 2>/dev/null; exit 0' TERM
-    while kill -0 "$$" 2>/dev/null; do
-      sleep "$_every" 2>/dev/null & s=$!
-      wait "$s"
-      echo "teardown: $ID is still waiting on a no-mistakes read" >&2
-    done
-  ) >/dev/null &
-  TEARDOWN_NM_BEAT=$!
-}
-
-teardown_nm_beat_stop() {
-  kill "$TEARDOWN_NM_BEAT" 2>/dev/null || true
-  wait "$TEARDOWN_NM_BEAT" 2>/dev/null || true
-  TEARDOWN_NM_BEAT=
-}
-
-# The status of one run with its error text, which names a run that is gone.
-teardown_nm_run_status_merged() {  # <worktree> <stall-secs> <args...>
-  fm_nm_run_bounded "$@" 2>&1
-}
-
-# A silent read about this task's own run: without --force nothing is closed and
-# teardown exits for a retry; the captain's --force discard goes on, and says and
-# records that the run state is unknown.
-teardown_nm_run_unknown() {  # <what is unknown>
-  local why="the no-mistakes daemon went silent (no output or CPU progress for ${NM_TEARDOWN_STALL_SECS}s), so $1"
-  if [ "$FORCE" != "--force" ]; then
-    echo "UNKNOWN: $why; nothing more was closed, retry teardown." >&2
-    exit "$FM_PROJECT_LOCK_BUSY_EXIT"
-  fi
-  echo "warning: $why; --force goes on with the no-mistakes run state unknown." >&2
-  FM_NM_READ_STALLED=1
-  export FM_NM_READ_STALLED
-  if [ ! -L "$DATA/$ID" ] && mkdir -p "$DATA/$ID" 2>/dev/null \
-      && printf '%s forced teardown went on with the no-mistakes run state unknown: %s\n' \
-        "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$why" >> "$DATA/$ID/no-mistakes-unknown.log" 2>/dev/null; then
-    echo "teardown: recorded the unknown no-mistakes run state in $DATA/$ID/no-mistakes-unknown.log" >&2
-  else
-    echo "warning: could not record the unknown no-mistakes run state in $DATA/$ID/no-mistakes-unknown.log" >&2
-  fi
-}
-# How many of the most recent `no-mistakes runs` rows the parked-run
-# continuation proof may scan, mirroring bin/fm-crew-state.sh's limit posture
-# (generous: rows of other branches interleave freely in the real ledger).
-NM_TEARDOWN_RUNS_LIMIT=${FM_TEARDOWN_NM_RUNS_LIMIT:-200}
-case "$NM_TEARDOWN_RUNS_LIMIT" in ''|*[!0-9]*) NM_TEARDOWN_RUNS_LIMIT=200 ;; esac
-TASK_RUN_ID=
-task_status_is_own_parked_run() {  # <worktree> <axi-status-output>
-  local wt=$1 out=$2 branch run_id run_branch run_head status outcome awaiting has_gate ledger ledger_rc
-  TASK_RUN_ID=
-  branch=$(git -C "$wt" symbolic-ref --quiet --short HEAD 2>/dev/null) || return 1
-  [ -n "$branch" ] || return 1
-  [ -n "$out" ] || return 1
-  run_id=$(fm_nm_strip_quotes "$(fm_nm_field "$out" id)")
-  [ -n "$run_id" ] || return 1
-  run_branch=$(fm_nm_strip_quotes "$(fm_nm_field "$out" branch)")
-  [ -n "$run_branch" ] && [ "$run_branch" = "$branch" ] || return 1
-  run_head=$(fm_nm_strip_quotes "$(fm_nm_field "$out" head)")
-  outcome=$(fm_nm_strip_quotes "$(fm_nm_field "$out" outcome)")
-  [ -z "$outcome" ] || return 1
-  status=$(fm_nm_strip_quotes "$(fm_nm_field "$out" status)")
-  [ -n "$status" ] || return 1
-  case "$status" in
-    completed|failed|cancelled|passed|checks-passed|running|fixing|ci) return 1 ;;
-  esac
-  if ! fm_nm_head_matches_worktree "$wt" "$run_head"; then
-    # The strict object-local rule rejected this run head. That rejection is
-    # final when the head object resolves in this copy (diverged or rewritten
-    # tips are genuine mismatches), but when the object is absent entirely -
-    # the pipeline committed its fix round in its own repo and this copy
-    # never fetched it - the ONE shared runs-ledger rule in
-    # bin/fm-nm-run-lib.sh owns the only remaining recognition, and it prints
-    # nothing for any ledger shape it cannot prove, so the run stays
-    # untouched unless the ledger proves this exact continuation. Cleanup
-    # consumes only an explicitly active (`running`) proved word: a terminal
-    # newest row is finished history, never this parked run's abort
-    # authorization (the read path classifies the same owner's answer; the
-    # abort here must never fire for a run that already ended).
-    [ -n "$run_head" ] || return 1
-    [ -z "$(fm_nm_resolve_commit "$wt" "$run_head")" ] || return 1
-    ledger_rc=0
-    teardown_nm_read ledger fm_nm_run_checked "$wt" "$NM_TEARDOWN_STALL_SECS" runs --limit "$NM_TEARDOWN_RUNS_LIMIT" || ledger_rc=$?
-    if [ "$ledger_rc" -eq 124 ]; then
-      TASK_NM_READ_UNKNOWN=1
-      return 1
-    fi
-    [ "$(fm_nm_runs_status_for_worktree "$wt" "$branch" "$ledger" "$run_head")" = running ] || return 1
-  fi
-  awaiting=$(printf '%s\n' "$out" | grep -E '^[[:space:]]*awaiting_agent:' | head -1 || true)
-  has_gate=$(grep -Eq '^[[:space:]]*gate:[[:space:]]*' <<<"$out" && echo 1 || echo 0)
-  case "$status" in
-    awaiting_approval|fix_review) TASK_RUN_ID=$run_id; return 0 ;;
-  esac
-  if [ -n "$awaiting" ] || [ "$has_gate" = 1 ]; then
-    TASK_RUN_ID=$run_id
-    return 0
-  fi
-  return 1
-}
-
-task_run_is_own_parked_run() {  # <worktree>
-  local wt=$1 out rc=0
-  TASK_NM_READ_UNKNOWN=0
-  # Accepted best-effort residual: a query that fails outright stays fail-open,
-  # because making no-mistakes availability a prerequisite would block ship tasks
-  # with no run. A daemon that goes silent has not answered "no run is parked": it
-  # leaves that unknown, and conclude_task_no_mistakes_run exits for a retry,
-  # except under --force, where the captain's authorized discard goes on and the
-  # unknown run state is printed and recorded (teardown_nm_run_unknown).
-  teardown_nm_read out fm_nm_run_checked "$wt" "$NM_TEARDOWN_STALL_SECS" axi status || rc=$?
-  if [ "$rc" -eq 124 ]; then
-    TASK_NM_READ_UNKNOWN=1
-    return 1
-  fi
-  task_status_is_own_parked_run "$wt" "$out"
-}
-
-task_status_is_terminal_run() {  # <axi-status-output> <run-id>
-  local out=$1 expected_id=$2 run_id outcome
-  run_id=$(fm_nm_strip_quotes "$(fm_nm_field "$out" id)")
-  [ "$run_id" = "$expected_id" ] || return 1
-  outcome=$(fm_nm_strip_quotes "$(fm_nm_field "$out" outcome)")
-  case "$outcome" in
-    cancelled|failed|passed|checks-passed|passed-with-override|passed-with-skips) return 0 ;;
-  esac
-  return 1
-}
-
-task_status_is_run_not_found() {  # <status-error> <run-id>
-  local actual expected
-  actual=$(fm_nm_trim "$1")
-  expected=$(printf 'error: "run \\"%s\\" not found"' "$2")
-  [ "$actual" = "$expected" ]
-}
-
-# Abort THIS task's own parked no-mistakes run before the worker that would
-# have answered its gate is removed, so no run is left orphaned holding a
-# fleet slot. Only KIND=ship drives a no-mistakes validation of its own
-# worktree (scouts and secondmates never do, mirroring bin/fm-crew-state.sh);
-# a run not attributed to this exact branch+head is left completely alone.
 conclude_task_no_mistakes_run() {  # <worktree>
-  local wt=$1 out run_id verify_rc
-  [ "$KIND" = ship ] || return 0
-  [ -d "$wt" ] || return 0
-  command -v no-mistakes >/dev/null 2>&1 || return 0
-  if ! task_run_is_own_parked_run "$wt"; then
-    [ "$TASK_NM_READ_UNKNOWN" = 1 ] || return 0
-    teardown_nm_run_unknown "whether a run for $ID is parked at a gate is unknown"
-    return 0
-  fi
-  run_id=$TASK_RUN_ID
-  echo "teardown: no-mistakes run for $ID is parked at a gate; aborting before the worker is removed" >&2
-  # Accepted best-effort residual: abort supports run-id targeting but no atomic
-  # live-state condition; fully closing the resume race needs upstream compare-and-cancel.
-  fm_nm_run_checked "$wt" "$NM_TEARDOWN_TIMEOUT" axi abort --run "$run_id" >/dev/null 2>&1 || true
-  verify_rc=0
-  teardown_nm_read out teardown_nm_run_status_merged "$wt" "$NM_TEARDOWN_STALL_SECS" axi status --run "$run_id" || verify_rc=$?
-  if [ "$verify_rc" -eq 0 ]; then
-    task_status_is_terminal_run "$out" "$run_id" && return 0
-  elif [ "$verify_rc" -eq 124 ]; then
-    # The abort was sent; only the confirming read went silent. That is not "still
-    # parked", so it is unknown and a later teardown confirms it.
-    teardown_nm_run_unknown "whether run $run_id for $ID stopped after the abort is unknown"
-    return 0
-  elif task_status_is_run_not_found "$out" "$run_id"; then
-    return 0
-  fi
-  echo "REFUSED: no-mistakes run for $ID is still parked after axi abort; confirm it stopped (no-mistakes axi status) or abort it manually (no-mistakes axi abort --run <id>) before retrying teardown." >&2
-  return 1
+  return 0
 }
 
 # Fix 2 ownership anchor (see script header): classifies the task's validated
@@ -4882,7 +4554,8 @@ task_process_identity() {  # <pid>
     return 0
   fi
   value=$(LC_ALL=C ps -p "$pid" -o lstart= 2>/dev/null) || return 1
-  value=$(fm_nm_trim "$value")
+  value=${value#"${value%%[![:space:]]*}"}
+  value=${value%"${value##*[![:space:]]}"}
   [ -n "$value" ] || return 1
   case "$value" in *$'\n'*|*$'\r'*) return 1 ;; esac
   printf 'lstart=%s\n' "$value"
@@ -7996,12 +7669,6 @@ elif [ "$KIND" != secondmate ]; then
     echo "teardown: leaving the tasktmp process(es) named above running in $TASK_TMP and continuing; nothing there was signalled after the refusal" >&2
   fi
 fi
-if [ "$KIND" = ship ] && teardown_owns_worktree && [ -e "$CONFIG/pipeline-spend" ]; then
-  FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" FM_DATA_OVERRIDE="$DATA" FM_CONFIG_OVERRIDE="$CONFIG" \
-    "$SCRIPT_DIR/fm-pipeline-spend.sh" record "$ID" >/dev/null \
-    || echo "warning: could not record $ID's no-mistakes pipeline spend; cleanup continues" >&2
-fi
-
 # Fix 4 (see script header): keep task identity records and the worktree until
 # Docker cleanup succeeds, so a partial removal can be retried.
 if [ "$KIND" != secondmate ] && ! teardown_docker_stacks "$ID" "$META" "$STATE" "$TEARDOWN_SLOT_REASSIGNED"; then
@@ -8218,10 +7885,8 @@ if [ "$BACKEND" = herdr ]; then
 fi
 if [ "$KIND" != secondmate ]; then
   REPORT_RC=0
-  teardown_nm_beat_start
   FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" FM_DATA_OVERRIDE="$DATA" \
     "$SCRIPT_DIR/fm-inactive-reconcile.sh" report "$ID" ${FORCE:+"$FORCE"} || REPORT_RC=$?
-  teardown_nm_beat_stop
   if [ "$REPORT_RC" -eq "$FM_PROJECT_LOCK_BUSY_EXIT" ]; then
     echo "UNKNOWN: the no-mistakes daemon went silent, so whether $ID's final outcome is accepted is unknown; every durable task record is kept, retry teardown." >&2
     exit "$FM_PROJECT_LOCK_BUSY_EXIT"

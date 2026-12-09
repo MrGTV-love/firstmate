@@ -257,8 +257,14 @@ esac
 
 refuse() { echo "error: refusing to pre-register Claude trust: $1" >&2; exit 1; }
 
-# shellcheck source=bin/fm-gate-refuse-lib.sh
-. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/fm-gate-refuse-lib.sh"
+FM_GATE_LAB_MARKER='.fm-lab-home'
+FM_GATE_LAB_TOKEN='fm-lab-home v1'
+fm_gate_lab_home() {
+  local home=${1:-}
+  [ -n "$home" ] || return 1
+  [ -f "$home/$FM_GATE_LAB_MARKER" ] || return 1
+  [ "$(sed -n '1p' "$home/$FM_GATE_LAB_MARKER" 2>/dev/null || true)" = "$FM_GATE_LAB_TOKEN" ]
+}
 
 real_dir() { (cd -P -- "$1" 2>/dev/null && pwd -P); }
 

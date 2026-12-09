@@ -330,7 +330,6 @@ SH
     rc=0
     PATH="$tmp/fakebin:$PATH" ROOT=$ROOT F="$tmp/fn.sh" H="$home" bash -c '
       . "$ROOT/bin/fm-backend.sh" >/dev/null 2>&1 || exit 9
-      . "$ROOT/bin/fm-nm-run-lib.sh" >/dev/null 2>&1 || exit 9
       . "$F"
       ID=task-x1 T= BACKEND=tmux
       TASK_ANCHOR_READ=0 TASK_ANCHOR_STATE= TASK_ANCHOR_PID= TASK_ANCHOR_IDENTITY= TASK_ANCHOR_NOTE=

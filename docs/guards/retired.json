@@ -234,5 +234,27 @@
     "evidence": "tests/fm-retired-verification-plan-dod-absent.test.sh; tests/fm-task-delivery-dod.test.sh",
     "replaced_by": "spawn-brief-contract: a fresh ship or scout spawn refuses a task contract that lacks a criterion tier, a unique criterion ID, or a non-pending contract review Exit, including a brief that names no contract",
     "retirement_test": "tests/fm-retired-verification-plan-dod-absent.test.sh"
+  },
+  {
+    "id": "gate-agent-containment",
+    "system": "firstmate",
+    "invariant": "a no-mistakes gate agent never drives the real fleet",
+    "retired": "2026-12-09",
+    "tier": "C",
+    "why": "no-mistakes pipeline mode (--mode no-mistakes) and .no-mistakes.yaml are retired in the same atomic change, so no no-mistakes gate agent runs against firstmate checkouts; non-supervisor session containment remains owned by bin/fm-hook-host-lib.sh and bin/fm-primary-scope-lib.sh",
+    "evidence": "bin/fm-fast-guards.sh; tests/fm-guard-audit-closure.test.sh; tests/fm-lab-home-lifetime.test.sh",
+    "replaced_by": "none: no-mistakes gate agent surface removed with --mode no-mistakes retirement",
+    "retirement_test": "tests/fm-retired-gate-agent-containment.test.sh"
+  },
+  {
+    "id": "nm-run-stopped-first",
+    "system": "firstmate",
+    "invariant": "teardown stops a task-owned parked no-mistakes run before removing its worker",
+    "retired": "2026-12-09",
+    "tier": "B",
+    "why": "--mode no-mistakes and bin/fm-nm-run-lib.sh are retired in the same atomic change, so ship tasks no longer drive no-mistakes pipeline runs",
+    "evidence": "tests/fm-retired-nm-run-stopped-first.test.sh; bin/fm-fast-guards.sh",
+    "replaced_by": "none: no-mistakes pipeline mode retired; direct-PR workers own no pipeline runs",
+    "retirement_test": "tests/fm-retired-nm-run-stopped-first.test.sh"
   }
 ]

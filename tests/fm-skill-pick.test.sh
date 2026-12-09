@@ -483,9 +483,7 @@ assert_contains "$out" "skill selection for pick-ship: picked (alpha)" "the spaw
 launch="$SPAWN_HOME/data/pick-ship/launch-brief.md"
 assert_contains "$(cat "$launch")" "- Picked for this task: alpha - read $SPAWN_POOL/.agents/skills/alpha/SKILL.md" "the pick is in the launch instructions, inside the task copy"
 section=$(grep -n '^# Skill selection$' "$launch" | cut -d: -f1)
-overlay=$(grep -n '^# Current no-mistakes intent contract$' "$launch" | cut -d: -f1)
-[ -n "$section" ] && [ -n "$overlay" ] && [ "$section" -lt "$overlay" ] \
-  || fail "the skill section precedes the intent overlay, so it never becomes --intent text"
+[ -n "$section" ] || fail "the launch brief is missing the # Skill selection section"
 grep -qx 'skill_selection=picked' "$SPAWN_HOME/state/pick-ship.meta" || fail "the task record carries the status"
 grep -qx 'skill_selection_picked=alpha' "$SPAWN_HOME/state/pick-ship.meta" || fail "the task record carries the pick"
 pick_gen=$(sed -n 's/^spawn_gen=//p' "$SPAWN_HOME/state/pick-ship.meta")

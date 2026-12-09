@@ -497,8 +497,6 @@ test_slot_claim_and_copy_ownership_table() {
             || fail "$label: the backlog row was not closed"
           if [ "$own_owned" = 1 ]; then
             [ "$own_alive" = 0 ] || fail "$label: the retiring task's own leaked process survived"
-            assert_grep 'abort --run 01RUN' "$case_dir/nm-abort.log" \
-              "$label: the retiring task's parked run was not concluded"
           else
             [ "$own_alive" = 1 ] || fail "$label: the claimant's process was reaped"
             assert_absent "$case_dir/nm-abort.log" "$label: a run on the claimant's slot was aborted"

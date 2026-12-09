@@ -425,7 +425,7 @@ SH
     done
   done
   for changed in bin/fm-operational-input.sh bin/fm-tmux-lib.sh \
-    bin/fm-supervise-daemon.sh bin/fm-gate-refuse-lib.sh; do
+    bin/fm-supervise-daemon.sh; do
     fm_lint_write_diff_file "$diff_file" "$changed"
     perl "$ROOT/bin/fm-lint-cache.pl" select "$ROOT" < "$diff_file" > "$selection" \
       || fail "assigned-variable consumer selection failed"
@@ -438,7 +438,6 @@ SH
         assert_contains "$listed" $'\n''tests/fm-afk-inject-herdr-e2e.test.sh'$'\n' \
           "daemon change omitted its Herdr sourcing consumer"
         caller=tests/fm-afk-inject-e2e.test.sh ;;
-      bin/fm-gate-refuse-lib.sh) caller=tests/fm-gate-refuse.test.sh ;;
     esac
     assert_contains "$listed" $'\n'"$caller"$'\n' "assigned source omitted $caller"
   done
