@@ -1,0 +1,142 @@
+#!/usr/bin/env bash
+# Behavior tests for bin/fm-correct-lint.py.
+#
+# Invariant: new/modified lines in bin/*.sh cannot add unguarded "${ARR[@]}" or
+# ${#ARR[@]} on empty-initialized arrays under set -u; new/modified lines in
+# JSON-parsing bin/*.py or ci/*.py cannot use isinstance(..., int) without
+# excluding bool; and bin/fm-pr-auto-review.py CLASSES stays aligned with
+# bin/fm-review-runner.py protected-class prompt wording.
+# Authority: AGENTS.md Process-correction rules and PRs #606, #628, #659.
+# Boundary: bin/fm-correct-lint.py run against disposable git repositories.
+set -euo pipefail
+
+# shellcheck source=tests/lib.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+
+TMP=$(fm_test_tmproot fm-correct-lint)
+LINT="$ROOT/bin/fm-correct-lint.py"
+
+make_repo() {
+  local dir="$TMP/$1"
+  mkdir -p "$dir/bin"
+  cat >"$dir/bin/sample.sh" <<'SH'
+#!/usr/bin/env bash
+set -u
+ITEMS=()
+SH
+  cat >"$dir/bin/parser.py" <<'PY'
+#!/usr/bin/env python3
+import json
+PY
+  cat >"$dir/bin/fm-pr-auto-review.py" <<'PY'
+CLASSES = ("destructive", "irreversible", "security-sensitive")
+PY
+  cat >"$dir/bin/fm-review-runner.py" <<'PY'
+PROMPT = "Protected classes are destructive, irreversible, and security-sensitive."
+PY
+  git -C "$dir" init -q -b main
+  git -C "$dir" add -A
+  git -C "$dir" -c user.name=f -c user.email=f@example.invalid commit -q -m base
+  git -C "$dir" checkout -q -b topic
+  printf '%s\n' "$dir"
+}
+
+test_bash32_empty_array_ratchet() {
+  local repo out rc
+  repo=$(make_repo bash32)
+
+  # Red case: unguarded ${#ITEMS[@]} and "${ITEMS[@]}" on new lines must fail.
+  cat >>"$repo/bin/sample.sh" <<'SH'
+if [ "${#ITEMS[@]}" -gt 0 ]; then
+  printf '%s\n' "${ITEMS[@]}"
+fi
+SH
+  rc=0
+  out=$(python3 "$LINT" --root "$repo" --base main 2>&1) || rc=$?
+  [ "$rc" -eq 1 ] || fail "expected exit 1 on unguarded Bash 3.2 empty-array expansion, got $rc: $out"
+  # shellcheck disable=SC2016
+  case "$out" in
+    *'${ITEMS[@]+"${ITEMS[@]}"}'*) ;;
+    *) fail "expected error naming Bash 3.2 safe idiom, got: $out" ;;
+  esac
+
+  # Green case: Bash 3.2-safe expansion passes.
+  cat >"$repo/bin/sample.sh" <<'SH'
+#!/usr/bin/env bash
+set -u
+ITEMS=()
+for item in ${ITEMS[@]+"${ITEMS[@]}"}; do
+  printf '%s\n' "$item"
+done
+SH
+  python3 "$LINT" --root "$repo" --base main >/dev/null \
+    || fail "expected exit 0 on Bash 3.2-safe empty-array loop"
+  pass "bash32 empty-array ratchet rejects unguarded expansions and accepts safe idiom"
+}
+
+test_strict_int_json_ratchet() {
+  local repo out rc
+  repo=$(make_repo strictint)
+
+  # Red case: isinstance(v, int) without bool exclusion in JSON parser fails.
+  cat >>"$repo/bin/parser.py" <<'PY'
+def parse(raw: str) -> int:
+    val = json.loads(raw).get("exit")
+    if not isinstance(val, int):
+        raise ValueError("bad")
+    return val
+PY
+  rc=0
+  out=$(python3 "$LINT" --root "$repo" --base main 2>&1) || rc=$?
+  [ "$rc" -eq 1 ] || fail "expected exit 1 on isinstance(..., int) without bool check, got $rc: $out"
+  case "$out" in
+    *'not isinstance(v, bool)'*) ;;
+    *) fail "expected error naming bool exclusion, got: $out" ;;
+  esac
+
+  # Green case: excluding bool passes.
+  cat >"$repo/bin/parser.py" <<'PY'
+#!/usr/bin/env python3
+import json
+
+def parse(raw: str) -> int:
+    val = json.loads(raw).get("exit")
+    if isinstance(val, bool) or not isinstance(val, int):
+        raise ValueError("bad")
+    return val
+PY
+  python3 "$LINT" --root "$repo" --base main >/dev/null \
+    || fail "expected exit 0 when bool is excluded from int check"
+  pass "strict-int JSON ratchet rejects bool-accepting isinstance and accepts bool-excluded check"
+}
+
+test_protected_classes_drift() {
+  local repo out rc
+  repo=$(make_repo drift)
+
+  # Red case: removing security-sensitive from auto-review while runner still prompts it fails.
+  cat >"$repo/bin/fm-pr-auto-review.py" <<'PY'
+CLASSES = ("destructive", "irreversible")
+PY
+  rc=0
+  out=$(python3 "$LINT" --root "$repo" --base main 2>&1) || rc=$?
+  [ "$rc" -eq 1 ] || fail "expected exit 1 on protected-class drift, got $rc: $out"
+  case "$out" in
+    *'protected-class drift'*) ;;
+    *) fail "expected protected-class drift error, got: $out" ;;
+  esac
+
+  # Green case: aligned classes pass.
+  cat >"$repo/bin/fm-pr-auto-review.py" <<'PY'
+CLASSES = ("destructive", "irreversible", "security-sensitive")
+PY
+  python3 "$LINT" --root "$repo" --base main >/dev/null \
+    || fail "expected exit 0 when protected classes match"
+  pass "protected-class check rejects drift and passes when aligned"
+}
+
+fm_test_run_cases \
+  test_bash32_empty_array_ratchet \
+  test_strict_int_json_ratchet \
+  test_protected_classes_drift \
+  -- "$@"
