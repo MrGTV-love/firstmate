@@ -199,7 +199,7 @@
 #   fm-lint.sh <path>...               lint explicit roots with the same config
 #   fm-lint.sh --jobs <1|2> [path]...  override concurrent worker count
 #   fm-lint.sh --partition <1of3|2of3|3of3> lint one canonical CI partition (see fallback above)
-#   fm-lint.sh --changed-base <ref>    lint changed roots and callers against <ref> (even in CI)
+#   fm-lint.sh --changed-base <ref>    lint changed roots and bounded static callers against <ref> (even in CI)
 #   fm-lint.sh --telemetry <path> ...  write a quiet metrics snapshot
 #   fm-lint.sh --list-files            print the file set that would be linted
 #   fm-lint.sh --help                  print this usage
@@ -1409,7 +1409,12 @@ else
     changed_list=$(mktemp "${TMPDIR:-/tmp}/fm-lint-changes.XXXXXX") || exit 1
     selected_list=$(mktemp "${TMPDIR:-/tmp}/fm-lint-selection.XXXXXX") || { rm -f "$changed_list"; exit 1; }
     # The dependency scan is one CPU-bound process (measured 8.9 CPU seconds for one path), so it takes a pass too.
+    # Explicit --changed-base uses bounded static # shellcheck source= scoping (at most 8 smallest direct callers)
+    # without dynamic unknown-import fallback so docs-only and skills-only PRs select zero unrelated roots.
     select_command=(perl "$SELF_DIR/fm-lint-cache.pl" select "$ROOT")
+    if [ -n "$CHANGED_BASE" ]; then
+      select_command+=(--bounded-static)
+    fi
     if [ -x "$SELF_DIR/fm-cpu-pass.sh" ] && [ -r "$SELF_DIR/fm-cpu-pass.py" ]; then
       select_command=("$SELF_DIR/fm-cpu-pass.sh" run --label "fm-lint select" --log-fd 8 -- "${select_command[@]}")
     fi
