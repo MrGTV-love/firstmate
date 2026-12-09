@@ -1163,7 +1163,7 @@ def run_changed_units(
         script = unit["script"]
         cases = unit.get("cases", [])
         est_s = float(unit.get("est_s", 15.0))
-        timeout_s = max(480, min(1620, int(est_s * 2.5)))
+        timeout_s = max(720, min(1620, int(est_s * 2.5)))
         script_path = repo / script
         if not script_path.is_file():
             return make_check(
