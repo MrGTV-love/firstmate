@@ -1,0 +1,346 @@
+name: PR Gate
+
+"on":
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: pr-gate-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  plan:
+    name: Plan and policy
+    runs-on: ubuntu-latest
+    # defaults-lint: allow reason=stage2-pr-gate-plan-5m-timeout-per-stage2-ci-upgrades-plan expires=2027-01-07 approved-by=MrGTV-love
+    timeout-minutes: 5
+    outputs:
+      tested_tree: ${{ steps.plan.outputs.tested_tree }}
+      base_sha: ${{ steps.plan.outputs.base_sha }}
+      pr_head_sha: ${{ steps.plan.outputs.pr_head_sha }}
+      linux_shards: ${{ steps.plan.outputs.linux_shards }}
+      macos_shards: ${{ steps.plan.outputs.macos_shards }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 2
+      - name: Compute PR gate plan
+        id: plan
+        env:
+          FM_CI_EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -eu
+          mkdir -p "$RUNNER_TEMP/fm-gate"
+          python3 ci/pr-gate.py plan \
+            --base HEAD^1 \
+            --out "$RUNNER_TEMP/fm-gate/plan.json" \
+            --github-output "$GITHUB_OUTPUT"
+      - name: Run plan-policy lane
+        env:
+          FM_CI_EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -eu
+          bin/fm-tool.sh path actionlint >/dev/null
+          python3 ci/pr-gate.py run \
+            --lane plan-policy \
+            --base HEAD^1 \
+            --plan "$RUNNER_TEMP/fm-gate/plan.json" \
+            --out "$RUNNER_TEMP/fm-gate/verdict-plan-policy.json" \
+            --summary-out "$GITHUB_STEP_SUMMARY"
+      - name: Upload plan and policy verdict
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fm-gate-plan-policy-a${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/fm-gate/plan.json
+            ${{ runner.temp }}/fm-gate/verdict-plan-policy.json
+          if-no-files-found: warn
+          overwrite: true
+
+  contracts-linux:
+    name: Contracts (Linux)
+    runs-on: ubuntu-latest
+    # defaults-lint: allow reason=stage2-pr-gate-contracts-linux-15m-timeout-per-stage2-ci-upgrades-plan expires=2027-01-07 approved-by=MrGTV-love
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 2
+      - name: Ensure pinned tools
+        run: |
+          set -eu
+          bin/fm-tool.sh path shellcheck >/dev/null
+          bin/fm-tool.sh path actionlint >/dev/null
+      - name: Run Linux coverage contracts
+        env:
+          FM_CI_EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -eu
+          mkdir -p "$RUNNER_TEMP/fm-gate"
+          python3 ci/pr-gate.py run \
+            --lane contracts-linux \
+            --base HEAD^1 \
+            --jobs 4 \
+            --out "$RUNNER_TEMP/fm-gate/verdict-contracts-linux.json" \
+            --summary-out "$GITHUB_STEP_SUMMARY"
+      - name: Upload Linux contracts verdict
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fm-gate-verdict-contracts-linux-a${{ github.run_attempt }}
+          path: ${{ runner.temp }}/fm-gate/verdict-contracts-linux.json
+          if-no-files-found: warn
+          overwrite: true
+
+  contracts-macos:
+    name: Contracts (macOS Bash 3.2)
+    runs-on: macos-latest
+    # defaults-lint: allow reason=stage2-pr-gate-contracts-macos-15m-timeout-per-stage2-ci-upgrades-plan expires=2027-01-07 approved-by=MrGTV-love
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 2
+      - name: Ensure tmux
+        run: |
+          set -eu
+          if ! command -v tmux >/dev/null 2>&1; then
+            brew install tmux
+          fi
+          tmux -V
+      - name: Run macOS Bash 3.2 coverage contracts
+        env:
+          PATH: /bin:/usr/bin:/usr/sbin:/sbin:/usr/local/bin:/opt/homebrew/bin
+          FM_CI_EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -eu
+          mkdir -p "$RUNNER_TEMP/fm-gate"
+          python3 ci/pr-gate.py run \
+            --lane contracts-macos \
+            --base HEAD^1 \
+            --jobs 3 \
+            --out "$RUNNER_TEMP/fm-gate/verdict-contracts-macos.json" \
+            --summary-out "$GITHUB_STEP_SUMMARY"
+      - name: Upload macOS contracts verdict
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fm-gate-verdict-contracts-macos-a${{ github.run_attempt }}
+          path: ${{ runner.temp }}/fm-gate/verdict-contracts-macos.json
+          if-no-files-found: warn
+          overwrite: true
+
+  changed-linux:
+    name: Changed (Linux ${{ matrix.lane_id }})
+    runs-on: ubuntu-latest
+    # defaults-lint: allow reason=stage2-pr-gate-changed-linux-30m-timeout-per-stage2-ci-upgrades-plan expires=2027-01-07 approved-by=MrGTV-love
+    timeout-minutes: 30
+    needs: [plan]
+    if: needs.plan.outputs.linux_shards != ''
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.linux_shards) }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 2
+      - name: Download PR gate plan
+        uses: actions/download-artifact@v4
+        with:
+          name: fm-gate-plan-policy-a${{ github.run_attempt }}
+          path: ${{ runner.temp }}/fm-gate-plan
+      - name: Run Linux changed-behavior shard ${{ matrix.lane_id }}
+        env:
+          FM_CI_EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -eu
+          mkdir -p "$RUNNER_TEMP/fm-gate"
+          python3 ci/pr-gate.py run \
+            --lane changed \
+            --base HEAD^1 \
+            --plan "$RUNNER_TEMP/fm-gate-plan/plan.json" \
+            --shard "${{ matrix.lane_id }}" \
+            --jobs 4 \
+            --out "$RUNNER_TEMP/fm-gate/verdict-changed-linux-${{ matrix.lane_id }}.json" \
+            --summary-out "$GITHUB_STEP_SUMMARY"
+      - name: Upload Linux changed-behavior verdict
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fm-gate-verdict-changed-linux-${{ matrix.lane_id }}-a${{ github.run_attempt }}
+          path: ${{ runner.temp }}/fm-gate/verdict-changed-linux-${{ matrix.lane_id }}.json
+          if-no-files-found: warn
+          overwrite: true
+
+  changed-macos:
+    name: Changed (macOS Bash 3.2 ${{ matrix.lane_id }})
+    runs-on: macos-latest
+    # defaults-lint: allow reason=stage2-pr-gate-changed-macos-30m-timeout-per-stage2-ci-upgrades-plan expires=2027-01-07 approved-by=MrGTV-love
+    timeout-minutes: 30
+    needs: [plan]
+    if: needs.plan.outputs.macos_shards != ''
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.macos_shards) }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 2
+      - name: Ensure tmux
+        run: |
+          set -eu
+          if ! command -v tmux >/dev/null 2>&1; then
+            brew install tmux
+          fi
+          tmux -V
+      - name: Download PR gate plan
+        uses: actions/download-artifact@v4
+        with:
+          name: fm-gate-plan-policy-a${{ github.run_attempt }}
+          path: ${{ runner.temp }}/fm-gate-plan
+      - name: Run macOS Bash 3.2 changed-behavior shard ${{ matrix.lane_id }}
+        env:
+          PATH: /bin:/usr/bin:/usr/sbin:/sbin:/usr/local/bin:/opt/homebrew/bin
+          FM_CI_EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -eu
+          mkdir -p "$RUNNER_TEMP/fm-gate"
+          python3 ci/pr-gate.py run \
+            --lane changed \
+            --base HEAD^1 \
+            --plan "$RUNNER_TEMP/fm-gate-plan/plan.json" \
+            --shard "${{ matrix.lane_id }}" \
+            --jobs 3 \
+            --out "$RUNNER_TEMP/fm-gate/verdict-changed-macos-${{ matrix.lane_id }}.json" \
+            --summary-out "$GITHUB_STEP_SUMMARY"
+      - name: Upload macOS changed-behavior verdict
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fm-gate-verdict-changed-macos-${{ matrix.lane_id }}-a${{ github.run_attempt }}
+          path: ${{ runner.temp }}/fm-gate/verdict-changed-macos-${{ matrix.lane_id }}.json
+          if-no-files-found: warn
+          overwrite: true
+
+  # Attempt-bound artifacts (`-a${{ github.run_attempt }}`) enforce F4 attempt
+  # provenance and prevent stale attempt-1 files from satisfying attempt 2.
+  # Because GitHub's "Re-run failed jobs" does not re-execute already-green
+  # `plan` or `contracts-*` jobs on attempt N+1, `pr-gate` intentionally fails
+  # closed on partial reruns rather than accepting unverified cross-attempt
+  # files. Recover from a transient CI_OUTAGE with a full workflow rerun
+  # (`gh run rerun <run-id>`, without `--failed`) or a new commit push.
+  pr-gate:
+    name: PR Gate
+    runs-on: ubuntu-latest
+    # defaults-lint: allow reason=stage2-pr-gate-aggregate-5m-timeout-per-stage2-ci-upgrades-plan expires=2027-01-07 approved-by=MrGTV-love
+    timeout-minutes: 5
+    needs:
+      - plan
+      - contracts-linux
+      - contracts-macos
+      - changed-linux
+      - changed-macos
+    if: always()
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 2
+      - name: Download lane artifacts
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          pattern: fm-gate-*-a${{ github.run_attempt }}
+          path: ${{ runner.temp }}/fm-gate-artifacts
+          merge-multiple: false
+      - name: Verify producer provenance and aggregate verdicts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FM_CI_EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+          EXPECTED_TREE: ${{ needs.plan.outputs.tested_tree }}
+          EXPECTED_BASE: ${{ needs.plan.outputs.base_sha }}
+          NEEDS_JSON: ${{ toJSON(needs) }}
+        run: |
+          set -eu
+          mkdir -p "$RUNNER_TEMP/fm-gate"
+          manifest_path="$RUNNER_TEMP/fm-gate/producer-manifest.json"
+          artifacts_dir="$RUNNER_TEMP/fm-gate-artifacts"
+          run_json="$RUNNER_TEMP/fm-gate/run-api.json"
+          artifacts_json="$RUNNER_TEMP/fm-gate/artifacts-api.json"
+
+          # Query GitHub Actions REST API for independent F4 producer provenance.
+          # If the API query fails transiently, leave manifest_path absent so
+          # ci/pr-gate.py aggregate fails closed with CI_OUTAGE (exit 30) and
+          # still emits verdict-final.json.
+          if gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" > "$run_json" \
+            && gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts?per_page=100" > "$artifacts_json"; then
+            python3 ci/pr-gate.py build-provenance-manifest \
+              --artifacts-dir "$artifacts_dir" \
+              --run-json "$run_json" \
+              --artifacts-json "$artifacts_json" \
+              --expected-run-id "$GITHUB_RUN_ID" \
+              --out "$manifest_path" || rm -f "$manifest_path"
+          else
+            echo "warning: failed querying GitHub Actions run/artifact provenance" >&2
+            rm -f "$manifest_path"
+          fi
+
+          expected_tree="${EXPECTED_TREE:-}"
+          if [ -z "$expected_tree" ]; then
+            expected_tree=$(git rev-parse 'HEAD^{tree}')
+          fi
+          expected_base="${EXPECTED_BASE:-}"
+          if [ -z "$expected_base" ]; then
+            expected_base=$(git rev-parse 'HEAD^1' 2>/dev/null || true)
+          fi
+
+          # Derive expected run identity from the GitHub Actions API run payload
+          # (cross-checked against runner context), while pinning workflow_path
+          # to the sole authorized PR Gate workflow file.
+          expected_producer_json=$(RUN_JSON_PATH="$run_json" python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+
+          run_path = Path(os.environ["RUN_JSON_PATH"])
+          api_run = {}
+          if run_path.is_file():
+              try:
+                  api_run = json.loads(run_path.read_text(encoding="utf-8"))
+              except (OSError, json.JSONDecodeError):
+                  api_run = {}
+          repo_name = (api_run.get("repository") or {}).get("full_name") or os.environ["GITHUB_REPOSITORY"]
+          run_id = api_run.get("id") if isinstance(api_run.get("id"), int) else int(os.environ["GITHUB_RUN_ID"])
+          run_attempt = api_run.get("run_attempt") if isinstance(api_run.get("run_attempt"), int) else int(os.environ["GITHUB_RUN_ATTEMPT"])
+          print(json.dumps({
+              "repository": repo_name,
+              "workflow_path": ".github/workflows/pr-gate.yml",
+              "run_id": run_id,
+              "run_attempt": run_attempt,
+          }))
+          PY
+          )
+
+          python3 ci/pr-gate.py aggregate \
+            --plan "$artifacts_dir/fm-gate-plan-policy-a${GITHUB_RUN_ATTEMPT}/plan.json" \
+            --verdicts-dir "$artifacts_dir" \
+            --expected-head "$FM_CI_EXPECTED_HEAD" \
+            --expected-tree "$expected_tree" \
+            --expected-base "$expected_base" \
+            --needs-json "$NEEDS_JSON" \
+            --producer-manifest "$manifest_path" \
+            --expected-producer-json "$expected_producer_json" \
+            --out "$RUNNER_TEMP/fm-gate/verdict-final.json" \
+            --summary-out "$GITHUB_STEP_SUMMARY"
+      - name: Upload final PR Gate verdict
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fm-gate-verdict-final-a${{ github.run_attempt }}
+          path: ${{ runner.temp }}/fm-gate/verdict-final.json
+          if-no-files-found: warn
+          overwrite: true

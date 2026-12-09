@@ -170,6 +170,18 @@ def check_live_pr_merge(repo: Path, work_dir: Path) -> None:
     if not merge_script.is_file():
         outage(f"missing {merge_script}")
 
+    # Provide a non-shallow synthetic code root via FM_ROOT_OVERRIDE so
+    # fm_role_self_repo can prove the synthetic task copy has unrelated lineage
+    # even when --repo itself is a shallow checkout (e.g. fetch-depth: 2 on CI).
+    code_root = work_dir / "code-root"
+    code_root.mkdir(parents=True, exist_ok=True)
+    subprocess.run(["git", "-C", str(code_root), "init", "-q", "-b", "main"], check=True)
+    subprocess.run(["git", "-C", str(code_root), "config", "user.email", "cc4@example.com"], check=True)
+    subprocess.run(["git", "-C", str(code_root), "config", "user.name", "CC4"], check=True)
+    (code_root / "README.md").write_text("firstmate-code-root\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(code_root), "add", "README.md"], check=True)
+    subprocess.run(["git", "-C", str(code_root), "commit", "-q", "-m", "root"], check=True)
+
     for scenario in ("red", "missing"):
         sdir = work_dir / f"merge-{scenario}"
         home = sdir / "home"
@@ -216,6 +228,7 @@ def check_live_pr_merge(repo: Path, work_dir: Path) -> None:
 
         env = os.environ.copy()
         env["PATH"] = f"{fakebin}:{env.get('PATH', '')}"
+        env["FM_ROOT_OVERRIDE"] = str(code_root)
         env["FM_HOME"] = str(home)
         env["FM_GATE_REFUSE_BYPASS"] = "1"
         env["FM_MERGE_PRUNE"] = "0"
