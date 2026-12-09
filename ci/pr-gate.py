@@ -88,9 +88,13 @@ LIVE_ONLY_EXACT = frozenset(
         "tests/fm-teardown-pool-real-treehouse.test.sh",
         "tests/fm-teardown-real-treehouse.test.sh",
         "tests/fm-no-mistakes-required.test.sh",
-        "tests/fm-pi-codex-native.test.sh",
     }
 )
+
+# Native Pi adapter test runs on any capable host where the adapter package is
+# installed; on hosted GitHub Actions runners without that package it is
+# excluded rather than false-failing as a CI_OUTAGE.
+CI_ADAPTER_REQUIRED_TESTS = frozenset({"tests/fm-pi-codex-native.test.sh"})
 
 # Platform-specific tests whose own top-of-file guard unconditionally skips on
 # other operating systems (routing them strictly to their target OS preserves
@@ -312,6 +316,15 @@ def load_weight_hints(repo: Path) -> Dict[str, float]:
 def is_live_only_test(rel_path: str) -> bool:
     if rel_path in LIVE_ONLY_EXACT:
         return True
+    if rel_path in CI_ADAPTER_REQUIRED_TESTS and os.environ.get("GITHUB_ACTIONS") == "true":
+        pkg_dir = Path(
+            os.environ.get(
+                "PI_CODEX_NATIVE_PACKAGE",
+                str(Path.home() / ".pi/agent/packages/pi-codex-native"),
+            )
+        )
+        if not (pkg_dir / "index.ts").is_file():
+            return True
     name = os.path.basename(rel_path)
     if name.endswith("-live-e2e.test.sh") or name.endswith("-live.test.sh"):
         return True
@@ -349,6 +362,12 @@ def select_changed_tests(
     all_tests: Optional[List[str]] = None
 
     for rel in changed_files:
+        if rel in (".github/workflows/pr-gate.yml", "ci/pr-gate.py"):
+            canary = "tests/fm-ci-rerun.test.sh"
+            if (repo / canary).is_file() and not is_live_only_test(canary):
+                selected.add(canary)
+            continue
+
         if rel.startswith("tests/") and rel.endswith(".test.sh"):
             if (repo / rel).is_file() and not is_live_only_test(rel):
                 selected.add(rel)

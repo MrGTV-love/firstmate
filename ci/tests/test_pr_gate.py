@@ -637,7 +637,29 @@ class TestPrGateAggregate(unittest.TestCase):
             )
 
     def test_platform_and_live_routing(self):
-        self.assertTrue(pr_gate.is_live_only_test("tests/fm-pi-codex-native.test.sh"))
+        old_gha = os.environ.get("GITHUB_ACTIONS")
+        old_pkg = os.environ.get("PI_CODEX_NATIVE_PACKAGE")
+        try:
+            os.environ.pop("GITHUB_ACTIONS", None)
+            self.assertFalse(pr_gate.is_live_only_test("tests/fm-pi-codex-native.test.sh"))
+            os.environ["GITHUB_ACTIONS"] = "true"
+            os.environ["PI_CODEX_NATIVE_PACKAGE"] = "/nonexistent/pi-codex-native"
+            self.assertTrue(pr_gate.is_live_only_test("tests/fm-pi-codex-native.test.sh"))
+        finally:
+            if old_gha is None:
+                os.environ.pop("GITHUB_ACTIONS", None)
+            else:
+                os.environ["GITHUB_ACTIONS"] = old_gha
+            if old_pkg is None:
+                os.environ.pop("PI_CODEX_NATIVE_PACKAGE", None)
+            else:
+                os.environ["PI_CODEX_NATIVE_PACKAGE"] = old_pkg
+
+        selected = pr_gate.select_changed_tests(
+            REPO_ROOT, [".github/workflows/pr-gate.yml", "ci/pr-gate.py"], {}
+        )
+        self.assertIn("tests/fm-ci-rerun.test.sh", selected)
+
         units = pr_gate.build_changed_units(
             REPO_ROOT,
             [
