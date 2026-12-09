@@ -696,6 +696,18 @@ class TestPrGateAggregate(unittest.TestCase):
                 os.environ.pop("PI_CODEX_NATIVE_PACKAGE", None)
                 res_unset_absent = pr_gate.run_changed_units(fake_repo, [unit], 1)
                 self.assertEqual(res_unset_absent[0]["class"], "PASS")
+
+                # (d) Relative PI_CODEX_NATIVE_PACKAGE resolves against repo (cwd of test), not caller cwd
+                rel_adapter = fake_repo / "vendor/pi-codex-native"
+                rel_adapter.mkdir(parents=True)
+                (rel_adapter / "index.ts").write_text("export {};\n", encoding="utf-8")
+                os.environ["PI_CODEX_NATIVE_PACKAGE"] = "vendor/pi-codex-native"
+                res_rel_present = pr_gate.run_changed_units(fake_repo, [unit], 1)
+                self.assertEqual(res_rel_present[0]["class"], "PRODUCT_DEFECT")
+
+                (rel_adapter / "index.ts").unlink()
+                res_rel_absent = pr_gate.run_changed_units(fake_repo, [unit], 1)
+                self.assertEqual(res_rel_absent[0]["class"], "PASS")
         finally:
             if old_gha is None:
                 os.environ.pop("GITHUB_ACTIONS", None)

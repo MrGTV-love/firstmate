@@ -1216,6 +1216,8 @@ def run_changed_units(
                 os.environ.get("PI_CODEX_NATIVE_PACKAGE")
                 or str(Path.home() / ".pi/agent/packages/pi-codex-native")
             )
+            if not pkg_dir.is_absolute():
+                pkg_dir = repo / pkg_dir
             if not (pkg_dir / "index.ts").is_file():
                 return make_check(
                     unit["id"],
