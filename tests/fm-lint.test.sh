@@ -1337,4 +1337,4 @@ test_canonical_partitions_balance_measured_cost
 test_child_shell_strings_stay_outside_shellcheck_read_set
 test_relative_root_and_production_child_shell_helpers_stay_cacheable
 )
-fm_lint_run "$@"
+fm_test_run_cases "${fm_lint_test_cases[@]}" -- "$@"

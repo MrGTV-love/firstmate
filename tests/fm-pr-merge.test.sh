@@ -3630,4 +3630,4 @@ test_malformed_url_refuses_before_merge
 test_rejects_unsafe_url_segments_before_recording
 test_repo_override_args_refuse_before_recording
 )
-pr_merge_run "$@"
+fm_test_run_cases "${pr_merge_test_cases[@]}" -- "$@"
