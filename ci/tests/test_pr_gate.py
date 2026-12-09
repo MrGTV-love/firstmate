@@ -636,14 +636,6 @@ class TestPrGateAggregate(unittest.TestCase):
                 [c["id"] for c in v_mis["checks"]],
             )
 
-    def test_ci_workflow_suite_marked_linux_only(self):
-        units = pr_gate.build_changed_units(
-            REPO_ROOT, ["tests/fm-ci-workflow.test.sh", "tests/fm-project-mode.test.sh"], {}
-        )
-        by_script = {u["script"]: u["portable_macos"] for u in units}
-        self.assertFalse(by_script["tests/fm-ci-workflow.test.sh"])
-        self.assertTrue(by_script["tests/fm-project-mode.test.sh"])
-
 
 if __name__ == "__main__":
     unittest.main()

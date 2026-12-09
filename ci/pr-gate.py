@@ -400,21 +400,13 @@ def select_changed_tests(
     return sorted(selected)
 
 
-NON_PORTABLE_MACOS_TESTS = frozenset(
-    {
-        "tests/fm-write-confinement.test.sh",
-        "tests/fm-ci-workflow.test.sh",
-    }
-)
-
-
 def build_changed_units(
     repo: Path, test_scripts: Sequence[str], weights: Dict[str, float]
 ) -> List[Dict[str, Any]]:
     units: List[Dict[str, Any]] = []
     for script in test_scripts:
         est_s = round(weights.get(script, 15.0), 2)
-        portable_macos = script not in NON_PORTABLE_MACOS_TESTS
+        portable_macos = script != "tests/fm-write-confinement.test.sh"
         full = repo / script
         chunked = False
         if est_s > 45.0 and full.is_file():
