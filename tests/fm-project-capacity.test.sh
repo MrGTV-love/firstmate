@@ -1876,7 +1876,8 @@ test_dead_missing_and_targetless_records_hold_no_place() {
   # While a dispatch holds the per-task meta lock during launch delivery, even
   # a shell-only (dead) pane keeps its slot fail-closed.
   local dead_lock
-  dead_lock=$(fm_meta_lock_path "$home/state/dead-a.meta")
+  dead_lock=$(. "$ROOT/bin/fm-wake-lib.sh" && fm_meta_lock_path "$home/state/dead-a.meta")
+  [ -n "$dead_lock" ] || fail "fm_meta_lock_path returned empty path"
   mkdir -p "$dead_lock"
   rc=0
   out=$(spawn_ship "$case_dir" task-new "$case_dir/unused") || rc=$?
