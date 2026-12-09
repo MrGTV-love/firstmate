@@ -20,7 +20,7 @@ The four stages are:
 2. **Stage 2 - Parallel PR CI and read-only cross-family review.**
    Launch read-only cross-family review immediately on PR open in parallel with PR CI, never waiting for CI to turn green first (`bin/fm-review-record.py`'s header owns the family rule, including the [mixed-family relaxation](../../../docs/configuration.md#mixed-family-prs)).
    After a `FAIL`, re-review follows [the rubric's scoped delta-closure rules](../../../docs/review-rubric.md) (check only prior open finding IDs plus the incremental fix diff).
-   On a Stage-2 CI failure, route any attempt-1 `CI_OUTAGE` (exit `30`) rerun through `bin/fm-ci-rerun.py --run-id <run-id>` once on the same SHA without pushing a new commit or triggering a re-review; never auto-rerun `PRODUCT_DEFECT` (exit `10`), `POLICY_REFUSAL` (exit `20`), or `run_attempt >= 2`.
+   On an attempt-1 unrelated CI flake, run `gh run rerun <run-id> --failed` once on the same SHA without pushing a new commit or triggering a re-review.
 3. **Stage 3 - Atomic merge on green.**
    Follow [Ship landing](../ship-landing/SKILL.md) to merge via `bin/fm-pr-merge.sh` once required CI checks are green and an exact-head qualifying `PASS` is recorded.
 4. **Stage 4 - Teardown and parallel throughput.**

@@ -31,6 +31,14 @@ if [ "${1:-}" = "api" ]; then
         "${MOCK_RUN_ID:-123456}" "${MOCK_RUN_ATTEMPT:-1}"
       exit 0
       ;;
+    repos/*/commits/*/check-runs)
+      if [ "${MOCK_CHECK_RUN_OUTAGE:-0}" = "1" ]; then
+        printf '{"check_runs":[{"name":"other-run","output":{"summary":"{\\"schema\\":\\"fm-ci-verdict.v1\\",\\"class\\":\\"CI_OUTAGE\\",\\"exit_code\\":30}"}}]}\n'
+        exit 0
+      fi
+      printf '{"check_runs":[]}\n'
+      exit 0
+      ;;
   esac
 fi
 if [ "${1:-}" = "repo" ] && [ "${2:-}" = "view" ]; then
@@ -109,7 +117,7 @@ test_pass_verdict_no_rerun() {
 
   rc=0
   out=$(PATH="$w/bin:$PATH" MOCK_GH_LOG="$w/gh.log" MOCK_RERUN_LOG="$w/rerun.log" \
-    python3 "$RERUN_BIN" --run-id 1001 --verdict "$w/verdict.json" --attempt 1 --json 2>&1) || rc=$?
+    python3 "$RERUN_BIN" --run-id 1001 --verdict "$w/verdict.json" --attempt 1 --dry-run --json 2>&1) || rc=$?
   [ "$rc" -eq 0 ] || fail "PASS verdict exited $rc, expected 0: $out"
   assert_contains "$out" '"action": "none"' "PASS verdict did not report action=none"
   rerun_calls=$(count_lines "$w/rerun.log")
@@ -124,7 +132,7 @@ test_product_defect_never_reruns() {
 
   rc=0
   out=$(PATH="$w/bin:$PATH" MOCK_GH_LOG="$w/gh.log" MOCK_RERUN_LOG="$w/rerun.log" \
-    python3 "$RERUN_BIN" --run-id 1002 --verdict "$w/verdict.json" --attempt 1 --json 2>&1) || rc=$?
+    python3 "$RERUN_BIN" --run-id 1002 --verdict "$w/verdict.json" --attempt 1 --dry-run --json 2>&1) || rc=$?
   [ "$rc" -eq 10 ] || fail "PRODUCT_DEFECT exited $rc, expected 10: $out"
   assert_contains "$out" '"action": "refuse-product-defect"' "PRODUCT_DEFECT did not report refuse-product-defect"
   rerun_calls=$(count_lines "$w/rerun.log")
@@ -139,7 +147,7 @@ test_policy_refusal_never_reruns() {
 
   rc=0
   out=$(PATH="$w/bin:$PATH" MOCK_GH_LOG="$w/gh.log" MOCK_RERUN_LOG="$w/rerun.log" \
-    python3 "$RERUN_BIN" --run-id 1003 --verdict "$w/verdict.json" --attempt 1 --json 2>&1) || rc=$?
+    python3 "$RERUN_BIN" --run-id 1003 --verdict "$w/verdict.json" --attempt 1 --dry-run --json 2>&1) || rc=$?
   [ "$rc" -eq 20 ] || fail "POLICY_REFUSAL exited $rc, expected 20: $out"
   assert_contains "$out" '"action": "refuse-policy"' "POLICY_REFUSAL did not report refuse-policy"
   rerun_calls=$(count_lines "$w/rerun.log")
@@ -239,7 +247,7 @@ JSON
 
   rc=0
   out=$(PATH="$w/bin:$PATH" MOCK_GH_LOG="$w/gh.log" MOCK_RERUN_LOG="$w/rerun.log" \
-    python3 "$RERUN_BIN" --run-id 1004 --verdict "$w/final-verdict.json" --attempt 1 --json 2>&1) || rc=$?
+    python3 "$RERUN_BIN" --run-id 1004 --verdict "$w/final-verdict.json" --attempt 1 --dry-run --json 2>&1) || rc=$?
   [ "$rc" -eq 10 ] || fail "mixed 10+30 verdict exited $rc, expected 10: $out"
   assert_contains "$out" '"action": "refuse-product-defect"' "mixed 10+30 did not refuse as product defect"
   rerun_calls=$(count_lines "$w/rerun.log")
@@ -248,7 +256,7 @@ JSON
 }
 
 test_ci_outage_attempt1_reruns_once_and_attempt2_stops() {
-  local w out rc rerun_calls rerun_line
+  local w out rc rerun_calls rerun_line gh_log
   w=$(make_rerun_world outage-f5)
   write_verdict "$w/verdict.json" "CI_OUTAGE" 30
 
@@ -262,28 +270,75 @@ test_ci_outage_attempt1_reruns_once_and_attempt2_stops() {
   rerun_calls=$(count_lines "$w/rerun.log")
   [ "$rerun_calls" -eq 0 ] || fail "dry-run issued $rerun_calls reruns, expected 0"
 
-  # Live attempt 1 (run_attempt=1 resolved from mock gh api) issues exactly 1 rerun.
+  # Live attempt 1: downloads fm-gate-verdict-final, queries gh api run_attempt=1, issues 1 rerun.
   rc=0
   out=$(PATH="$w/bin:$PATH" MOCK_GH_LOG="$w/gh.log" MOCK_RERUN_LOG="$w/rerun.log" \
-    MOCK_RUN_ID=2005 MOCK_RUN_ATTEMPT=1 \
-    python3 "$RERUN_BIN" --run-id 2005 --verdict "$w/verdict.json" --json 2>&1) || rc=$?
+    MOCK_RUN_ID=2005 MOCK_RUN_ATTEMPT=1 MOCK_ARTIFACT_SRC="$w/verdict.json" \
+    python3 "$RERUN_BIN" --run-id 2005 --json 2>&1) || rc=$?
   [ "$rc" -eq 0 ] || fail "attempt 1 CI_OUTAGE exited $rc, expected 0: $out"
   assert_contains "$out" '"action": "rerun-issued"' "attempt 1 CI_OUTAGE did not report rerun-issued"
   rerun_calls=$(count_lines "$w/rerun.log")
   [ "$rerun_calls" -eq 1 ] || fail "attempt 1 CI_OUTAGE issued $rerun_calls reruns, expected 1"
   rerun_line=$(cat "$w/rerun.log")
   [ "$rerun_line" = "run rerun 2005 --failed" ] || fail "unexpected rerun command: $rerun_line"
+  gh_log=$(cat "$w/gh.log")
+  assert_contains "$gh_log" "run download 2005 -n fm-gate-verdict-final" "live attempt 1 did not download fm-gate-verdict-final"
+  assert_contains "$gh_log" "api repos/example/firstmate/actions/runs/2005" "live attempt 1 did not query run metadata via gh api"
 
-  # F5: Attempt 2 on the same revision (run_attempt=2) stops with cap-reached and 0 additional reruns.
+  # F5: Live attempt 2 on the same revision (gh api returns run_attempt=2) stops with cap-reached and 0 additional reruns.
   rc=0
   out=$(PATH="$w/bin:$PATH" MOCK_GH_LOG="$w/gh.log" MOCK_RERUN_LOG="$w/rerun.log" \
-    MOCK_RUN_ID=2005 MOCK_RUN_ATTEMPT=2 \
-    python3 "$RERUN_BIN" --run-id 2005 --verdict "$w/verdict.json" --json 2>&1) || rc=$?
+    MOCK_RUN_ID=2005 MOCK_RUN_ATTEMPT=2 MOCK_ARTIFACT_SRC="$w/verdict.json" \
+    python3 "$RERUN_BIN" --run-id 2005 --json 2>&1) || rc=$?
   [ "$rc" -eq 30 ] || fail "attempt 2 CI_OUTAGE exited $rc, expected 30: $out"
   assert_contains "$out" '"action": "cap-reached"' "attempt 2 CI_OUTAGE did not report cap-reached"
   rerun_calls=$(count_lines "$w/rerun.log")
   [ "$rerun_calls" -eq 1 ] || fail "attempt 2 CI_OUTAGE increased total reruns to $rerun_calls, expected 1 total"
-  pass "CI_OUTAGE (exit 30) issues exactly 1 rerun on attempt 1 and stops with cap-reached on attempt 2 (F5)"
+  pass "CI_OUTAGE (exit 30) live 2-attempt sequence reruns once on attempt 1 and stops with cap-reached on attempt 2 (F5)"
+}
+
+test_live_override_flags_rejected() {
+  local w out rc rerun_calls
+  w=$(make_rerun_world live-overrides)
+  write_verdict "$w/verdict.json" "CI_OUTAGE" 30
+
+  # Passing --attempt without --dry-run is rejected with exit 2 and 0 reruns.
+  rc=0
+  out=$(PATH="$w/bin:$PATH" MOCK_GH_LOG="$w/gh.log" MOCK_RERUN_LOG="$w/rerun.log" \
+    MOCK_RUN_ID=4001 MOCK_RUN_ATTEMPT=2 MOCK_ARTIFACT_SRC="$w/verdict.json" \
+    python3 "$RERUN_BIN" --run-id 4001 --attempt 1 --json 2>&1) || rc=$?
+  [ "$rc" -eq 2 ] || fail "--attempt without --dry-run exited $rc, expected 2: $out"
+  assert_contains "$out" "--dry-run" "--attempt rejection did not mention --dry-run"
+
+  # Passing --verdict without --dry-run is rejected with exit 2 and 0 reruns.
+  rc=0
+  out=$(PATH="$w/bin:$PATH" MOCK_GH_LOG="$w/gh.log" MOCK_RERUN_LOG="$w/rerun.log" \
+    MOCK_RUN_ID=4001 MOCK_RUN_ATTEMPT=1 \
+    python3 "$RERUN_BIN" --run-id 4001 --verdict "$w/verdict.json" --json 2>&1) || rc=$?
+  [ "$rc" -eq 2 ] || fail "--verdict without --dry-run exited $rc, expected 2: $out"
+  assert_contains "$out" "--dry-run" "--verdict rejection did not mention --dry-run"
+
+  rerun_calls=$(count_lines "$w/rerun.log")
+  [ "$rerun_calls" -eq 0 ] || fail "rejected override flags triggered $rerun_calls reruns, expected 0"
+  pass "live --attempt and --verdict overrides without --dry-run are rejected (exit 2, 0 reruns)"
+}
+
+test_missing_artifact_never_falls_back_to_check_runs() {
+  local w out rc rerun_calls gh_log
+  w=$(make_rerun_world no-checkrun-fallback)
+
+  # Artifact missing for run 4002 while another check run on the same head SHA has CI_OUTAGE.
+  rc=0
+  out=$(PATH="$w/bin:$PATH" MOCK_GH_LOG="$w/gh.log" MOCK_RERUN_LOG="$w/rerun.log" \
+    MOCK_RUN_ID=4002 MOCK_RUN_ATTEMPT=1 MOCK_CHECK_RUN_OUTAGE=1 \
+    python3 "$RERUN_BIN" --run-id 4002 --repo example/firstmate --json 2>&1) || rc=$?
+  [ "$rc" -eq 30 ] || fail "missing artifact exited $rc, expected 30: $out"
+  assert_contains "$out" '"action": "refuse-unreadable-verdict"' "missing artifact did not report refuse-unreadable-verdict"
+  rerun_calls=$(count_lines "$w/rerun.log")
+  [ "$rerun_calls" -eq 0 ] || fail "missing artifact triggered $rerun_calls reruns, expected 0"
+  gh_log=$(cat "$w/gh.log")
+  assert_not_contains "$gh_log" "check-runs" "handler queried unbound check-runs endpoint on missing artifact"
+  pass "missing fm-gate-verdict-final refuses rerun and never falls back to other check runs on the SHA"
 }
 
 test_artifact_download_and_fail_closed_invalid_verdicts() {
@@ -301,26 +356,37 @@ test_artifact_download_and_fail_closed_invalid_verdicts() {
   rerun_calls=$(count_lines "$w/rerun.log")
   [ "$rerun_calls" -eq 1 ] || fail "artifact-backed CI_OUTAGE issued $rerun_calls reruns, expected 1"
 
+  # Artifact with mismatched run_id fails closed with 0 additional reruns.
+  cat > "$w/wrong-run.json" <<'JSON'
+{"schema": "fm-ci-verdict.v1", "class": "CI_OUTAGE", "exit_code": 30, "run_id": 9999}
+JSON
+  rc=0
+  out=$(PATH="$w/bin:$PATH" MOCK_GH_LOG="$w/gh.log" MOCK_RERUN_LOG="$w/rerun.log" \
+    MOCK_RUN_ID=3007 MOCK_RUN_ATTEMPT=1 MOCK_ARTIFACT_SRC="$w/wrong-run.json" \
+    python3 "$RERUN_BIN" --run-id 3007 --repo example/firstmate --json 2>&1) || rc=$?
+  [ "$rc" -eq 20 ] || fail "mismatched run_id verdict exited $rc, expected 20: $out"
+  assert_contains "$out" '"action": "refuse-invalid-verdict"' "mismatched run_id did not report refuse-invalid-verdict"
+
   # Wrong schema fails closed with 0 additional reruns.
   cat > "$w/bad-schema.json" <<'JSON'
 {"schema": "other.v0", "class": "CI_OUTAGE", "exit_code": 30}
 JSON
   rc=0
   out=$(PATH="$w/bin:$PATH" MOCK_GH_LOG="$w/gh.log" MOCK_RERUN_LOG="$w/rerun.log" \
-    python3 "$RERUN_BIN" --run-id 3007 --verdict "$w/bad-schema.json" --attempt 1 --json 2>&1) || rc=$?
+    python3 "$RERUN_BIN" --run-id 3008 --verdict "$w/bad-schema.json" --attempt 1 --dry-run --json 2>&1) || rc=$?
   [ "$rc" -eq 20 ] || fail "wrong-schema verdict exited $rc, expected 20: $out"
   assert_contains "$out" '"action": "refuse-invalid-verdict"' "wrong-schema did not report refuse-invalid-verdict"
 
   # Missing/unreadable verdict fails closed with 0 additional reruns.
   rc=0
   out=$(PATH="$w/bin:$PATH" MOCK_GH_LOG="$w/gh.log" MOCK_RERUN_LOG="$w/rerun.log" \
-    python3 "$RERUN_BIN" --run-id 3008 --verdict "$w/does-not-exist.json" --attempt 1 --json 2>&1) || rc=$?
+    python3 "$RERUN_BIN" --run-id 3009 --verdict "$w/does-not-exist.json" --attempt 1 --dry-run --json 2>&1) || rc=$?
   [ "$rc" -eq 30 ] || fail "missing verdict exited $rc, expected 30: $out"
   assert_contains "$out" '"action": "refuse-unreadable-verdict"' "missing verdict did not report refuse-unreadable-verdict"
 
   rerun_calls=$(count_lines "$w/rerun.log")
   [ "$rerun_calls" -eq 1 ] || fail "invalid/unreadable verdicts triggered reruns (total=$rerun_calls, expected 1)"
-  pass "artifact download works and invalid or unreadable verdicts fail closed with 0 reruns"
+  pass "artifact download enforces run binding and invalid or unreadable verdicts fail closed with 0 reruns"
 }
 
 fm_ci_rerun_test_cases=(
@@ -329,6 +395,8 @@ fm_ci_rerun_test_cases=(
   test_policy_refusal_never_reruns
   test_mixed_defect_and_outage_from_pr_gate_aggregate_never_reruns
   test_ci_outage_attempt1_reruns_once_and_attempt2_stops
+  test_live_override_flags_rejected
+  test_missing_artifact_never_falls_back_to_check_runs
   test_artifact_download_and_fail_closed_invalid_verdicts
 )
 fm_test_run_cases "${fm_ci_rerun_test_cases[@]}" -- "$@"

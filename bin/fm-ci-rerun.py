@@ -8,7 +8,11 @@ issues `gh run rerun <run-id> --failed` ONLY when:
   - run_attempt == 1
 
 Fail-closed guarantees:
-  - Unreadable, missing, or non-fm-ci-verdict.v1 verdicts never rerun.
+  - Live runs always fetch fm-gate-verdict-final and run_attempt directly from
+    GitHub for the exact requested --run-id; --verdict and --attempt are
+    permitted only with --dry-run.
+  - Unreadable, missing, unbound, or non-fm-ci-verdict.v1 verdicts never rerun
+    and never fall back to check runs from other workflow runs on the same SHA.
   - PASS (exit 0) -> no rerun (exit 0, action=none).
   - PRODUCT_DEFECT (exit 10, including mixed 10+30 runs) -> never rerun (exit 10).
   - POLICY_REFUSAL (exit 20) -> never rerun (exit 20).
@@ -188,33 +192,40 @@ def fetch_run_metadata(repo: str, run_id: str) -> Tuple[Optional[Dict[str, Any]]
     return parsed, None
 
 
-def _extract_verdict_from_text(text: str) -> Optional[Dict[str, Any]]:
-    if VERDICT_SCHEMA not in text:
-        return None
-    decoder = json.JSONDecoder()
-    idx = 0
-    while True:
-        start = text.find("{", idx)
-        if start == -1:
-            return None
-        try:
-            obj, end = decoder.raw_decode(text, start)
-        except json.JSONDecodeError:
-            idx = start + 1
-            continue
-        if isinstance(obj, dict) and obj.get("schema") == VERDICT_SCHEMA:
-            return obj
-        idx = end
+def verify_verdict_run_binding(
+    verdict: Dict[str, Any],
+    run_id: str,
+    run_attempt: Optional[int] = None,
+) -> Optional[str]:
+    raw_run_id = verdict.get("run_id")
+    if raw_run_id is not None:
+        if isinstance(raw_run_id, bool) or str(raw_run_id).strip() != run_id:
+            return (
+                f"verdict run_id {raw_run_id!r} does not match requested "
+                f"run_id {run_id!r}"
+            )
+
+    raw_attempt = verdict.get("run_attempt")
+    if raw_attempt is not None:
+        if isinstance(raw_attempt, bool) or not isinstance(raw_attempt, int) or raw_attempt < 1:
+            return f"verdict run_attempt must be a positive integer, got {raw_attempt!r}"
+        if run_attempt is not None and raw_attempt != run_attempt:
+            return (
+                f"verdict run_attempt {raw_attempt} does not match "
+                f"run_attempt {run_attempt}"
+            )
+
+    return None
 
 
 def fetch_verdict_via_gh(
     run_id: str,
     repo: Optional[str],
-    run_meta: Optional[Dict[str, Any]],
-) -> Tuple[Optional[Dict[str, Any]], Optional[Dict[str, Any]], Optional[str], int]:
-    """Retrieve fm-ci-verdict.v1 from artifact fm-gate-verdict-final or check-runs.
+) -> Tuple[Optional[Dict[str, Any]], Optional[str], int]:
+    """Retrieve fm-ci-verdict.v1 strictly from artifact fm-gate-verdict-final of run_id.
 
-    Returns (verdict, updated_run_meta, error_message, failure_exit_code).
+    Never falls back to other runs or check runs on the same head SHA.
+    Returns (verdict, error_message, failure_exit_code).
     """
     with tempfile.TemporaryDirectory(prefix="fm-ci-rerun-") as tmp:
         tmp_path = Path(tmp)
@@ -239,52 +250,19 @@ def fetch_verdict_via_gh(
             for jf in preferred:
                 verdict, err, fail_rc = load_verdict_from_file(jf)
                 if verdict is not None:
-                    return verdict, run_meta, None, EXIT_PASS
+                    return verdict, None, EXIT_PASS
                 if fail_rc == EXIT_POLICY_REFUSAL:
-                    return None, run_meta, f"invalid verdict artifact {jf.name}: {err}", EXIT_POLICY_REFUSAL
+                    return None, f"invalid verdict artifact {jf.name}: {err}", EXIT_POLICY_REFUSAL
             return (
                 None,
-                run_meta,
                 f"artifact {DEFAULT_ARTIFACT_NAME} contained no {VERDICT_SCHEMA} JSON",
                 EXIT_POLICY_REFUSAL,
             )
 
-    # Fallback: check-run metadata via gh api if repo is known.
-    if repo:
-        if run_meta is None:
-            run_meta, _ = fetch_run_metadata(repo, run_id)
-        head_sha = str((run_meta or {}).get("head_sha", "")).strip()
-        if head_sha:
-            rc, out, _ = _run_cmd(
-                ["gh", "api", f"repos/{repo}/commits/{head_sha}/check-runs"]
-            )
-            if rc == 0 and out.strip():
-                try:
-                    cr_data = json.loads(out)
-                except json.JSONDecodeError:
-                    cr_data = None
-                if isinstance(cr_data, dict) and isinstance(cr_data.get("check_runs"), list):
-                    for cr in cr_data["check_runs"]:
-                        if not isinstance(cr, dict):
-                            continue
-                        output = cr.get("output")
-                        if not isinstance(output, dict):
-                            continue
-                        for field in ("text", "summary"):
-                            blob = output.get(field)
-                            if isinstance(blob, str):
-                                found = _extract_verdict_from_text(blob)
-                                if found is not None:
-                                    verdict, err = validate_verdict(found)
-                                    if verdict is not None:
-                                        return verdict, run_meta, None, EXIT_PASS
-                                    return None, run_meta, err, EXIT_POLICY_REFUSAL
-
     detail = dl_err.strip() if dl_err.strip() else f"artifact {DEFAULT_ARTIFACT_NAME} unavailable"
     return (
         None,
-        run_meta,
-        f"cannot retrieve {VERDICT_SCHEMA} verdict for run {run_id}: {detail}",
+        f"cannot retrieve {DEFAULT_ARTIFACT_NAME} artifact for run {run_id}: {detail}",
         EXIT_CI_OUTAGE,
     )
 
@@ -332,13 +310,13 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--verdict",
         default=None,
-        help="Optional local fm-ci-verdict.v1 JSON path (skips artifact download).",
+        help="Optional local fm-ci-verdict.v1 JSON path (only permitted with --dry-run).",
     )
     parser.add_argument(
         "--attempt",
         type=int,
         default=None,
-        help="Optional run_attempt override (otherwise queried via gh api).",
+        help="Optional run_attempt override (only permitted with --dry-run; live runs always query gh api).",
     )
     parser.add_argument(
         "--dry-run",
@@ -368,6 +346,18 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     if args.repo is not None and not REPO_SLUG_RE.match(args.repo.strip()):
         print(f"usage error: --repo must be owner/repo, got {args.repo!r}", file=sys.stderr)
+        return EXIT_USAGE
+
+    if not args.dry_run and (args.attempt is not None or args.verdict is not None):
+        bad_flags: List[str] = []
+        if args.verdict is not None:
+            bad_flags.append("--verdict")
+        if args.attempt is not None:
+            bad_flags.append("--attempt")
+        print(
+            f"usage error: {', '.join(bad_flags)} may only be used with --dry-run",
+            file=sys.stderr,
+        )
         return EXIT_USAGE
 
     explicit_repo = args.repo.strip() if args.repo else None
@@ -406,9 +396,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     else:
         if resolved_repo is None:
             resolved_repo = resolve_repo(None)
-        verdict, run_meta, err, fail_rc = fetch_verdict_via_gh(
-            run_id, resolved_repo, run_meta
-        )
+        verdict, err, fail_rc = fetch_verdict_via_gh(run_id, resolved_repo)
 
     if verdict is None:
         action = (
@@ -419,6 +407,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         res = make_result(action, fail_rc, err or "unreadable verdict")
         emit_result(res, args.json)
         return fail_rc
+
+    binding_err = verify_verdict_run_binding(verdict, run_id)
+    if binding_err is not None:
+        res = make_result("refuse-invalid-verdict", EXIT_POLICY_REFUSAL, binding_err)
+        emit_result(res, args.json)
+        return EXIT_POLICY_REFUSAL
 
     v_exit = int(verdict["exit_code"])
     v_class = str(verdict["class"])
@@ -486,6 +480,20 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 emit_result(res, args.json)
                 return EXIT_CI_OUTAGE
 
+        raw_meta_id = run_meta.get("id")
+        if raw_meta_id is not None and (
+            isinstance(raw_meta_id, bool) or str(raw_meta_id).strip() != run_id
+        ):
+            res = make_result(
+                "refuse-unknown-attempt",
+                EXIT_CI_OUTAGE,
+                f"GitHub API returned run id {raw_meta_id!r} != requested {run_id!r}; no rerun issued",
+                verdict_class=v_class,
+                verdict_exit_code=v_exit,
+            )
+            emit_result(res, args.json)
+            return EXIT_CI_OUTAGE
+
         raw_attempt = run_meta.get("run_attempt")
         if isinstance(raw_attempt, bool) or not isinstance(raw_attempt, int) or raw_attempt < 1:
             res = make_result(
@@ -498,6 +506,19 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             emit_result(res, args.json)
             return EXIT_CI_OUTAGE
         run_attempt = raw_attempt
+
+    attempt_binding_err = verify_verdict_run_binding(verdict, run_id, run_attempt)
+    if attempt_binding_err is not None:
+        res = make_result(
+            "refuse-invalid-verdict",
+            EXIT_POLICY_REFUSAL,
+            attempt_binding_err,
+            verdict_class=v_class,
+            verdict_exit_code=v_exit,
+            run_attempt=run_attempt,
+        )
+        emit_result(res, args.json)
+        return EXIT_POLICY_REFUSAL
 
     if run_attempt >= 2:
         res = make_result(
