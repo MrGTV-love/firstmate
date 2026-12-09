@@ -83,17 +83,8 @@
 set -u
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-
-FM_LAB_HOME_MARKER='.fm-lab-home'
-FM_LAB_HOME_TOKEN='fm-lab-home v1'
-
-fm_lab_home_mark() {
-  local home=${1:-} listing
-  [ -n "$home" ] && [ -d "$home" ] || return 1
-  listing=$(find "$home" -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null) || return 1
-  [ -z "$listing" ] || return 1
-  printf '%s\n' "$FM_LAB_HOME_TOKEN" > "$home/$FM_LAB_HOME_MARKER"
-}
+# shellcheck source=bin/fm-gate-refuse-lib.sh
+. "$SCRIPT_DIR/fm-gate-refuse-lib.sh"
 
 fm_lab_home_error() {
   echo "fm-lab-home: $*" >&2
@@ -337,7 +328,7 @@ case "${1:-}" in
     fi
     mkdir -p "$dir" || exit 1
     dir=$(cd -P -- "$dir" && pwd -P) || exit 1
-    fm_lab_home_mark "$dir" || {
+    fm_gate_lab_mark "$dir" || {
       fm_lab_home_error "refusing '$dir': a lab marker is only ever stamped on a fresh empty dir"
       exit 1
     }

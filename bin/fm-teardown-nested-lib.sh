@@ -3556,6 +3556,7 @@ teardown_by_path_driver_ready() {  # <clone> <copy>
 teardown_by_path_run() {
   local copy=$TEARDOWN_BY_PATH_COPY head proof rc
   teardown_by_path_init || return 1
+  fm_refuse_if_gate_agent
   CONTROL_LOCK="$STATE/.teardown-copy-$TEARDOWN_BY_PATH_HASH.lock"
   trap teardown_release_locks EXIT
   fm_lock_try_acquire "$CONTROL_LOCK" || {

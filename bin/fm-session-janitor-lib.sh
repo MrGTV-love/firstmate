@@ -27,6 +27,8 @@ FM_SESSION_JANITOR_LIB_DIR="$(d=${BASH_SOURCE[0]%/*}; [ "$d" != "${BASH_SOURCE[0
 . "$FM_SESSION_JANITOR_LIB_DIR/fm-timeout-lib.sh"
 # shellcheck source=bin/fm-lease-lib.sh
 declare -F fm_lease_guard >/dev/null 2>&1 || . "$FM_SESSION_JANITOR_LIB_DIR/fm-lease-lib.sh"
+# shellcheck source=bin/fm-gate-refuse-lib.sh
+. "$FM_SESSION_JANITOR_LIB_DIR/fm-gate-refuse-lib.sh"
 
 JANITOR_CLASS=
 JANITOR_REASON=
@@ -1185,6 +1187,7 @@ fm_janitor_sweep() {  # <home> <state> <data> <task-id...>
   shift 3
   JANITOR_RESULTS=()
   [ "${FM_IDLE_JANITOR:-1}" = 1 ] || return 0
+  fm_refuse_if_gate_agent
   fm_janitor_prune_refusals "$state"
   budget=$(fm_janitor_budget)
   for id in "$@"; do

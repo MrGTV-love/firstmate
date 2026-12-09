@@ -395,12 +395,16 @@ test_loading_janitor_preserves_lease_bookkeeping() {
 }
 
 test_stage2_gate_refusal_and_lease_lock_contention() {
-  local home spid out
+  local home spid out rc=0
   home=$(j_make_home gate)
   mk_exited_herdr "$home" t-gate p-2
   spid=$(j_idle_shell "$home/shell.fifo")
   J_SHELL_PIDS+=("$spid")
   j_setup_herdr_pane_stub "$home/hbin" "$home/hstate" p-2 "$spid"
+  out=$(env -u FM_GATE_REFUSE_BYPASS NO_MISTAKES_GATE=1 PATH="$home/hbin:$PATH" FM_HOME="$home" \
+    FM_STATE_OVERRIDE="$home/state" FM_DATA_OVERRIDE="$home/data" "$REAP" reap 2>&1) || rc=$?
+  expect_code 3 "$rc" "a gate agent must not drive the janitor against a real home: $out"
+  assert_absent "$home/hstate/closed" "gate refusal precedes pane closure"
 
   sleep 60 &
   spid=$!
@@ -411,7 +415,7 @@ test_stage2_gate_refusal_and_lease_lock_contention() {
     "$REAP" reap) || fail "a held lease lock must not fail the sweep: $out"
   j_expect_class "$out" t-gate janitor-lock-skipped "held lease lock is a retryable skip"
   assert_absent "$home/hstate/closed" "no closure under a held lease lock"
-  pass "Stage 2 skips a held lease lock without waiting"
+  pass "Stage 2 refuses gate agents and skips a held lease lock without waiting"
 }
 
 test_stage1_refuses_split_window_and_keeps_override_context() {

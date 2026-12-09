@@ -1242,6 +1242,8 @@ fm_backlog_directory_present "$STATE" "state directory" || {
 . "$SCRIPT_DIR/fm-dsh-lib.sh"
 # shellcheck source=bin/fm-control-worktree-lib.sh
 . "$SCRIPT_DIR/fm-control-worktree-lib.sh"
+# shellcheck source=bin/fm-gate-refuse-lib.sh
+. "$SCRIPT_DIR/fm-gate-refuse-lib.sh"
 # shellcheck source=bin/fm-busy-lib.sh
 . "$SCRIPT_DIR/fm-busy-lib.sh"
 # shellcheck source=bin/fm-status-event-lib.sh
@@ -1277,6 +1279,10 @@ fm_backlog_directory_present "$STATE" "state directory" || {
 . "$SCRIPT_DIR/fm-spawn-harness-delivery-lib.sh"
 # shellcheck source=bin/fm-spawn-command-lib.sh
 . "$SCRIPT_DIR/fm-spawn-command-lib.sh"
+# Fail closed before any fleet mutation: a no-mistakes gate agent must never spawn
+# a direct report (see bin/fm-gate-refuse-lib.sh).
+FM_GATE_EVENT_TASK=$SPAWN_GUARD_TASK
+fm_refuse_if_gate_agent
 # The watcher guard runs after the read-only session launch policy preflight.
 KIND=ship
 KIND_SET=0

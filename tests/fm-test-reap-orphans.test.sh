@@ -215,8 +215,10 @@ LAB_WATCH=$(cat "$TMP_ROOT/lab-watch.pid")
 assert_contains "$(cat "$LAB_ROOT/.fm-lab-home")" "owner_pid=$LAB_OWNER" "the lab marker must retain its creating caller"
 out=$("$REAPER" --tmpdir "$SCAN" 2>&1) || fail "the lab scan failed: $out"
 alive "$LAB_WATCH" || fail "the reaper stopped a live creator's scratch-copy watcher"
-[ "$(sed -n '1p' "$LAB_ROOT/.fm-lab-home" 2>/dev/null || true)" = "fm-lab-home v1" ] \
-  || fail "provenance changed the lab marker contract"
+# shellcheck disable=SC2016 # Expanded by the child shell.
+env FM_TEST_GATE_LIB="$ROOT/bin/fm-gate-refuse-lib.sh" FM_TEST_LAB_ROOT="$LAB_ROOT" \
+  bash -c '. "$FM_TEST_GATE_LIB"; fm_gate_lab_home "$FM_TEST_LAB_ROOT"' \
+  || fail "provenance changed the lab gate marker contract"
 kill -KILL "$LAB_OWNER" 2>/dev/null || true
 wait "$LAB_OWNER" 2>/dev/null || true
 out=$("$REAPER" --tmpdir "$SCAN" 2>&1) || fail "the ended lab scan failed: $out"

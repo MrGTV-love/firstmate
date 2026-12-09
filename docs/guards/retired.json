@@ -234,15 +234,5 @@
     "evidence": "tests/fm-retired-verification-plan-dod-absent.test.sh; tests/fm-task-delivery-dod.test.sh",
     "replaced_by": "spawn-brief-contract: a fresh ship or scout spawn refuses a task contract that lacks a criterion tier, a unique criterion ID, or a non-pending contract review Exit, including a brief that names no contract",
     "retirement_test": "tests/fm-retired-verification-plan-dod-absent.test.sh"
-  },
-  {
-    "id": "gate-agent-containment",
-    "system": "firstmate",
-    "invariant": "a no-mistakes gate agent never drives the real fleet",
-    "retired": "2026-12-09",
-    "tier": "C",
-    "why": "no-mistakes is retired as Firstmate's delivery gate (Wave 6.1); there is no longer a no-mistakes gate agent running inside this repository, so bin/fm-gate-refuse-lib.sh and its lifecycle-entrypoint hooks are dead code",
-    "replaced_by": "nothing; disposable lab homes remain isolated by bin/fm-lab-home.sh and non-supervisor session-start hooks remain guarded by FM_SESSION_ROLE",
-    "retirement_test": "tests/fm-lab-home-lifetime.test.sh"
   }
 ]

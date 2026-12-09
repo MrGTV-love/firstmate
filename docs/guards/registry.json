@@ -5232,7 +5232,7 @@
       "budget": 1,
       "budget_reason": "One refused invocation before owner reconciliation; no per-family cross-invocation counter is currently implemented, so repeated invocations can refuse again. Do not turn that into an automatic retry loop.",
       "telemetry": "Not instrumented under this family id; existing refusal diagnostics remain in the caller output. This registration adds no event emitter to state/guard-events.jsonl.",
-      "test": "tests/fm-lab-home-lifetime.test.sh",
+      "test": "tests/fm-gate-refuse.test.sh",
       "tier": "B",
       "harm": "reversible",
       "proxy": false,
@@ -5263,7 +5263,7 @@
       "budget": 1,
       "budget_reason": "One refused invocation before owner reconciliation; no per-family cross-invocation counter is currently implemented, so repeated invocations can refuse again. Do not turn that into an automatic retry loop.",
       "telemetry": "Not instrumented under this family id; existing refusal diagnostics remain in the caller output. This registration adds no event emitter to state/guard-events.jsonl.",
-      "test": "tests/fm-lab-home-lifetime.test.sh",
+      "test": "tests/fm-gate-refuse.test.sh",
       "tier": "B",
       "harm": "irreversible",
       "proxy": false,
@@ -5293,7 +5293,7 @@
       "budget": 1,
       "budget_reason": "One refused invocation before owner reconciliation; no per-family cross-invocation counter is currently implemented, so repeated invocations can refuse again. Do not turn that into an automatic retry loop.",
       "telemetry": "Not instrumented under this family id; existing refusal diagnostics remain in the caller output. This registration adds no event emitter to state/guard-events.jsonl.",
-      "test": "tests/fm-lab-home-lifetime.test.sh",
+      "test": "tests/fm-gate-refuse.test.sh",
       "tier": "C",
       "harm": "reversible",
       "proxy": false,
@@ -5323,7 +5323,7 @@
       "budget": 1,
       "budget_reason": "One refused invocation before owner reconciliation; no per-family cross-invocation counter is currently implemented, so repeated invocations can refuse again. Do not turn that into an automatic retry loop.",
       "telemetry": "Not instrumented under this family id; existing refusal diagnostics remain in the caller output. This registration adds no event emitter to state/guard-events.jsonl.",
-      "test": "tests/fm-lab-home-lifetime.test.sh",
+      "test": "tests/fm-gate-refuse.test.sh",
       "tier": "B",
       "harm": "irreversible",
       "proxy": false,
@@ -5353,7 +5353,7 @@
       "budget": 1,
       "budget_reason": "One refused invocation before owner reconciliation; no per-family cross-invocation counter is currently implemented, so repeated invocations can refuse again. Do not turn that into an automatic retry loop.",
       "telemetry": "Not instrumented under this family id; existing refusal diagnostics remain in the caller output. This registration adds no event emitter to state/guard-events.jsonl.",
-      "test": "tests/fm-lab-home-lifetime.test.sh",
+      "test": "tests/fm-gate-refuse.test.sh",
       "tier": "B",
       "harm": "reversible",
       "proxy": false,
@@ -6421,6 +6421,81 @@
       "emitters": [
         "bin/fm-spawn.sh"
       ]
+    },
+    {
+      "decision": "deny",
+      "fail_direction": "closed",
+      "proxy": false,
+      "proxy_reason": "",
+      "precheck_gap": "",
+      "exemptions": [],
+      "instrumented": true,
+      "status": "active",
+      "telemetry": "state/guard-events.jsonl",
+      "version": "1",
+      "id": "gate-agent-containment",
+      "owner": "bin/fm-gate-refuse-lib.sh",
+      "sites": [
+        {
+          "file": "bin/fm-gate-refuse-lib.sh",
+          "match": "gate-agent-containment \"${1:-deny}\""
+        },
+        {
+          "file": "bin/fm-gate-refuse-lib.sh",
+          "match": "refusing fleet lifecycle from inside a no-mistakes gate worktree"
+        },
+        {
+          "file": "bin/fm-control.sh",
+          "match": "fm_refuse_if_gate_agent"
+        },
+        {
+          "file": "bin/fm-reboot-recover.sh",
+          "match": "fm_refuse_if_gate_agent"
+        },
+        {
+          "file": "bin/fm-session-janitor-lib.sh",
+          "match": "fm_refuse_if_gate_agent"
+        },
+        {
+          "file": "bin/fm-send.sh",
+          "match": "fm_refuse_if_gate_agent"
+        },
+        {
+          "file": "bin/fm-spawn.sh",
+          "match": "fm_refuse_if_gate_agent"
+        },
+        {
+          "file": "bin/fm-teardown.sh",
+          "match": "fm_refuse_if_gate_agent"
+        },
+        {
+          "file": "bin/fm-teardown-nested-lib.sh",
+          "match": "fm_refuse_if_gate_agent"
+        },
+        {
+          "file": "bin/fm-gate-refuse-lib.sh",
+          "match": "fm_gate_refuse_event",
+          "count": 4
+        },
+        {
+          "file": "bin/fm-watch-arm.sh",
+          "match": "fm_gate_refuse_event"
+        },
+        {
+          "file": "bin/fm-watch-arm.sh",
+          "match": "echo \"watcher: FAILED - refusing to arm from a disposable validation checkout: $SCRIPT_DIR\""
+        }
+      ],
+      "invariant": "a no-mistakes gate agent never drives the real fleet",
+      "layer": "runtime-block",
+      "source": "NO_MISTAKES_GATE env, git-common-dir under .no-mistakes/repos, lab-home marker",
+      "trigger": "the process is a gate agent and FM_HOME carries no lab marker",
+      "remedy": "eval \"$(bin/fm-lab-home.sh env)\" to mint the permitted lab home and export FM_HOME, then re-run the call (a real home is intentionally unavailable to a gate agent)",
+      "budget": 1,
+      "test": "tests/fm-gate-refuse.test.sh",
+      "tier": "C",
+      "harm": "irreversible",
+      "remedy_verified": "fixture"
     },
     {
       "decision": "deny",

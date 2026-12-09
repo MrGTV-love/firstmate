@@ -1505,6 +1505,7 @@ bin/fm-fleet-snapshot.sh	15453
 bin/fm-fleet-sync.sh	568
 bin/fm-fleet-view.sh	115
 bin/fm-forge-detect.sh	116
+bin/fm-gate-refuse-lib.sh	167
 bin/fm-gemini-lib.sh	165
 bin/fm-gh-rest.sh	7983
 bin/fm-git-strip-ai-trailers.sh	217
@@ -1554,6 +1555,7 @@ bin/fm-parent-channel-lib.sh	316
 bin/fm-path-lib.sh	115
 bin/fm-peek.sh	868
 bin/fm-pending-reply-lib.sh	20007
+bin/fm-pipeline-spend.sh	2720
 bin/fm-pr-check.sh	23619
 bin/fm-pr-lib.sh	1718
 bin/fm-pr-merge.sh	32592
@@ -1784,6 +1786,7 @@ tests/fm-fleet-snapshot-view.test.sh	9835
 tests/fm-fleet-sync.test.sh	1318
 tests/fm-forge-detect.test.sh	768
 tests/fm-fork-free-helpers.test.sh	817
+tests/fm-gate-refuse.test.sh	1419
 tests/fm-gemini-harness.test.sh	1119
 tests/fm-gh-rest.test.sh	1267
 tests/fm-git-strip-ai-trailers.test.sh	3174
@@ -1864,6 +1867,7 @@ tests/fm-pi-seeded-home-trust-live-e2e.test.sh	818
 tests/fm-pi-watch-extension.test.sh	2420
 tests/fm-pi-watch-loader-live.test.sh	717
 tests/fm-pi-windows-shell-invocation.test.sh	716
+tests/fm-pipeline-spend.test.sh	968
 tests/fm-pr-check-security.test.sh	13798
 tests/fm-pr-merge-checks.test.sh	1280
 tests/fm-pr-merge-forges.test.sh	1250

@@ -430,9 +430,61 @@ jq -e '[.rules[] | select(.id == "gops")] | length == 3 and all(.[]; .allows == 
   || fail "each rule row must keep its own allow"
 pass "one guarded operation counts once at guard level and once per rule"
 
+# A relaunch child records no second gate allow for the operation its
+# fm-control parent already recorded.
+(
+  cd "$TMP" || exit 111
+  unset FM_GATE_REFUSE_BYPASS NO_MISTAKES_GATE FM_HOME
+  # shellcheck disable=SC2030 # This subshell owns its own gate environment.
+  export FM_GUARD_EVENT_LOG="$TMP/relaunch-child.jsonl" FM_CONTROL_RELAUNCH_TX=fixture-tx
+  # shellcheck source=bin/fm-gate-refuse-lib.sh
+  . "$ROOT/bin/fm-gate-refuse-lib.sh"
+  fm_refuse_if_gate_agent
+) || fail "the relaunch child's gate check refused outside a gate"
+[ ! -s "$TMP/relaunch-child.jsonl" ] || fail "a relaunch child recorded a second gate allow: $(cat "$TMP/relaunch-child.jsonl")"
+
+# A clearing allow comes from the deny's actor class, through the real gate check.
+ACTOR_LAB=$("$ROOT/bin/fm-lab-home.sh" create "$TMP/actor-lab") || fail "could not create the actor lab home"
+gate_check_as() {  # <log> <gate|main|lab>
+  (
+    cd "$TMP" || exit 111
+    for override in "${!FM_@}"; do
+      case "$override" in *_OVERRIDE) unset "$override" ;; esac
+    done
+    unset FM_GATE_REFUSE_BYPASS NO_MISTAKES_GATE FM_TASK_ID FM_HOME ID
+    # shellcheck disable=SC2030,SC2031 # This subshell owns its own gate environment.
+    export FM_GUARD_EVENT_LOG="$1" FM_GATE_EVENT_TASK=actor-task
+    # shellcheck disable=SC2030,SC2031
+    case "$2" in
+      gate) export NO_MISTAKES_GATE=1 ;;
+      lab) export NO_MISTAKES_GATE=1 FM_HOME="$ACTOR_LAB" ;;
+    esac
+    # shellcheck source=bin/fm-gate-refuse-lib.sh
+    . "$ROOT/bin/fm-gate-refuse-lib.sh"
+    fm_refuse_if_gate_agent
+  ) >/dev/null 2>&1
+}
 recurrences_of() {  # <log> <guard>
   "$METRICS" --log "$1" --json | jq -e --arg guard "$2" '.guards[] | select(.id == $guard) | .recurrences'
 }
+CROSS="$TMP/cross-actor.jsonl"
+rc=0; gate_check_as "$CROSS" gate || rc=$?
+[ "$rc" = 3 ] || fail "a gate call must be refused, got exit $rc"
+gate_check_as "$CROSS" main || fail "a call by Main must be allowed"
+rc=0; gate_check_as "$CROSS" gate || rc=$?
+[ "$rc" = 3 ] || fail "a repeated gate call must be refused, got exit $rc"
+jq -se '[.[].decision] == ["deny","allow","deny"] and [.[].actor] == ["gate","main","gate"]
+  and all(.[]; .task == "actor-task")' "$CROSS" >/dev/null || fail "gate decisions lost their actor class: $(cat "$CROSS")"
+[ "$(recurrences_of "$CROSS" gate-agent-containment)" = 0 ] \
+  || fail "an allow by Main must not clear a gate agent's deny"
+SAME="$TMP/same-actor.jsonl"
+rc=0; gate_check_as "$SAME" gate || rc=$?
+[ "$rc" = 3 ] || fail "a gate call must be refused, got exit $rc"
+gate_check_as "$SAME" lab || fail "a gate call against a marked lab home must be allowed"
+rc=0; gate_check_as "$SAME" gate || rc=$?
+[ "$rc" = 3 ] || fail "a repeated gate call must be refused, got exit $rc"
+[ "$(recurrences_of "$SAME" gate-agent-containment)" = 1 ] \
+  || fail "an allow by the same actor class must still clear a deny"
 WORKER="$TMP/worker-actor.jsonl"
 FM_TASK_ID=worker-task "$EVENT" gsend deny --rule explicit-home --task target --log "$WORKER"
 "$EVENT" gsend allow --rule explicit-home --task target --log "$WORKER"
@@ -457,6 +509,9 @@ EMITTERS="$TMP/emitters.jsonl"
     || fail "an unused --allow-api-key recorded an escape"
   ANTHROPIC_API_KEY=fixture-not-a-credential fm_api_key_guard claude 1 '' 0 '' '' \
     || fail "existing explicit billing option was refused"
+  # shellcheck source=bin/fm-gate-refuse-lib.sh
+  . "$ROOT/bin/fm-gate-refuse-lib.sh"
+  FM_GATE_REFUSE_BYPASS=1 fm_refuse_if_gate_agent
   # shellcheck source=bin/fm-compact-adviser-lib.sh
   . "$ROOT/bin/fm-compact-adviser-lib.sh"
   [ "$(FM_COMPACT_ADVISER_DISABLE=' True ' fm_compact_adviser_force_off)" = 1 ] || fail "compact disable result changed"
@@ -474,10 +529,11 @@ EMITTERS="$TMP/emitters.jsonl"
 )
 jq -se 'any(.[]; .guard == "claude-api-billing" and .decision == "allow" and .override == false)
   and any(.[]; .guard == "claude-api-billing" and .decision == "allow" and .override == true)
+  and any(.[]; .rule == "FM_GATE_REFUSE_BYPASS" and .decision == "bypass" and .override == true)
   and any(.[]; .rule == "FM_COMPACT_ADVISER_DISABLE" and .decision == "bypass")
   and any(.[]; .guard == "backlog-transition" and .decision == "bypass")
   and all(.[]; .task == "emitter-task")' "$EMITTERS" >/dev/null || fail "existing allows and escapes were not attributed"
-pass "real billing, compact, and manual-backlog paths emit without changing their results"
+pass "real billing, containment, compact, and manual-backlog paths emit without changing their results"
 
 # Real Git history, not a stub: a redundant base merge is distinguishable
 # from an implementation commit after a refusal, and reads preserve all refs.
