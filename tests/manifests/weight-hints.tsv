@@ -307,7 +307,6 @@ portable-serial	tests/fm-retired-jev-write-remainder-shapes.test.sh	1111
 portable-serial	tests/fm-retired-jev-write-secrets-kind.test.sh	1366
 portable-serial	tests/fm-retired-persistent-cd-guard.test.sh	3784
 portable-serial	tests/fm-retired-spawn-brief-out-of-scope.test.sh	11460
-portable-serial	tests/fm-review-record-calibrated.test.sh	46338
 portable-serial	tests/fm-review-record.test.sh	7000
 portable-serial	tests/fm-rovo-harness.test.sh	22027
 portable-serial	tests/fm-rovo-signals-live-e2e.test.sh	1068
@@ -594,7 +593,6 @@ portable-family-parallel	tests/fm-remote-secondmate-parent-binding.test.sh	12593
 portable-family-parallel	tests/fm-remote-secondmate-relaunch.test.sh	125155
 portable-family-parallel	tests/fm-remote-secondmate-trace-context.test.sh	1110475
 portable-family-parallel	tests/fm-remote-transport-lanes.test.sh	69979
-portable-family-parallel	tests/fm-review-record-calibrated.test.sh	19477
 portable-family-parallel	tests/fm-review-record-taskless.test.sh	3266
 portable-family-parallel	tests/fm-review-record-zhipu.test.sh	26836
 portable-family-parallel	tests/fm-review-record.test.sh	38370

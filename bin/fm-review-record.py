@@ -23,103 +23,23 @@ with replacement objects disabled. fm-pr-merge.sh supplies --base as the live
 forge's exact full 40- or 64-hex base SHA, never a stale local target ref. verify requires
 --task and --base; --task selects state/<task>.meta unless --taskless (below) says
 the id names no task record. Fetch the exact base and full head locally first.
-Group ship exists whenever any commit lacks the no-mistakes(
-prefix or the current incarnation has a ship model, even when every subject
-starts no-mistakes(. It uses the current meta,
-any state/<task>.control-relaunch.meta-prior, and every model in the
-append-only state/<task>.launch-models history reached from the current meta's
-spawn_gen through prior links, so a reused task id never inherits an earlier
-incarnation. fm-spawn.sh owns history publication. Legacy tasks without
-history use the available meta evidence; default stays unknown.
+Group ship is derived from the current meta, any
+state/<task>.control-relaunch.meta-prior, and every model in the append-only
+state/<task>.launch-models history reached from the current meta's spawn_gen
+through prior links, so a reused task id never inherits an earlier incarnation.
+fm-spawn.sh owns history publication. Legacy tasks without history use the
+available meta evidence; default stays unknown.
 verify --taskless reads no task record, launch-model history or control-relaunch
 prior: an id whose state/<task>.meta exists is invalid input, and otherwise it
 derives the subject that record would supply.
 FM_HOME is the worktree, because bin/fm-pr-merge.sh passes --taskless only from
 Main's landing home for a GitHub PR on a remote of that home's own repository;
 the builder is the unknown model, because no supervisor-written record names it,
-so group ship always exists and the two-reader rule below covers it whatever the
-commit subjects say; no branch is recorded, so pipeline runs match by this PR's
-URL alone, as for a landing-record task; and the guard readiness gate reads
-data/<task> like a ship task's.
-Pipeline authorship has one rule for the whole PR, whatever the commit
-subjects, ranges or step names: every no-mistakes run matching this PR (its
-pr_url) or this task's repository and branch contributes the model of every
-agent invocation it recorded, and those models form no-mistakes:<family>
-groups. Attribution is conservative; a rebase or later clean replay never
-drops an earlier run's author family. Runs and agent_invocations are read from
-<NM_HOME>/state.sqlite (default ~/.no-mistakes), opened with SQLite mode=ro after
-verifying <NM_HOME> is absolute and state.sqlite passes an os.lstat check as a
-regular, non-symlink, single-link file; repo working_path lookups match both raw
-and os.path.realpath paths. When agent_invocations includes a role column,
-role='reader' and role='observer' invocations are excluded from
-no-mistakes:<family> author groups while role='writer' and legacy NULL rows are
-attributed as pipeline authors. A database that exists but cannot be opened or
-queried, or a relative NM_HOME, adds an unreadable family unknown in author
-derivation and never clears evidence already read; a symlinked or multi-link
-state.sqlite adds it only when a subject starts no-mistakes( or the recorded
-mode is no-mistakes. An agent_invocations table without agent, model and
-model_provider columns is such a fault. Any such fault earns no in-gate certification credit; a
-symlinked or multi-link state.sqlite leaves verify to the review rows, and any
-other fault makes verify unavailable when no review row exists. A proven-absent database adds an absent
-family unknown when any subject starts exactly no-mistakes( or the task's
-recorded delivery mode is no-mistakes (an unrecorded mode counts as
-no-mistakes); a direct-PR or local-only task without either has no pipeline
-group. When a subject starts no-mistakes( but no matching run recorded any
-invocation, the pipeline group is absent unknown.
-In-gate no-mistakes review certification (see docs/configuration.md 'In-gate
-no-mistakes review certification' for the guard harm-model reassessment): only
-when runs exposes status, review_approved_head_sha and the certification columns
-(reviewed_head, reviewed_tree, served_model, loosens_deny_allow_list,
-widens_guard, customer_data_billing_spend, protected_class, review_certified_at)
-and step_results exposes run_id, step_name, status and override_reason, verify
-and plan read the newest matching
-certified run for the PR/branch (pr_url names this PR, or pr_url is empty and
-the repository and branch match; a run bound to another PR never counts)
-ordered newest-first whose status
-is running, completed, or ci_monitor_interrupted, whose review_certified_at is a
-nonnegative epoch integer, whose reviewed_head matches review_approved_head_sha, whose
-review step in step_results has at least one row and every
-row is completed with no override_reason, and whose reviewed_head matches live
-head H (with reviewed_tree == H's tree and every other recorded review head in
-rows an ancestor of reviewed_head) or carries across a clean same-tree rewrite or
-base merge via carry_over_refusal when no external review names H. A newer run
-whose review step was overridden is never skipped past: no older run at its
-reviewed_head is credited, and one at H stops the search. If any certified run for the PR/branch answered protected_class='yes'
-for H's tree, for a reviewed_head whose clean base-branch merge is H's tree
-(whatever that run's status, review step or the review rows), for the selected
-run's reviewed_tree, or for the tree of a carried external review's head once
-its carry proof succeeds (a later no never clears an earlier yes) and no valid
-captain-word at H applies, verify fails with error.kind='not-qualified' and
-error.code='protected_class', before reporting any standing external FAIL, so
-callers hold without dispatching external reads.
-If widens_guard='yes', served_model is empty or of unknown family or conflicts
-with an exact-family served_model_provider, or any rubric field is outside
-yes/no, the run earns no routine credit. When no review row names H and the run
-is not credited or alone does not cover every derived group, verify still tries
-the review carry-over below for the newest review, unless the run carries from a
-reviewed_head that a review row names. Otherwise it folds in as an independent PASS covering all derived groups
-while standing external FAILs in review-records.jsonl at H, carried reviewed_head,
-or any non-ancestor head in others still block until cleared by a later external
-PASS or captain-word. A run carried from reviewed_head R is judged with the
-review rows, author declarations and PASS reads at R, while guard readiness
-stays bound to H. The run's reader never earns the single-reader
-no-mistakes:unknown relief below: an unrecorded writer of its own pipeline may
-share its family, so that group needs an external read too. When the run is the
-credited read, verify --json emits source='no-mistakes',
-report='no-mistakes:<run-id>', protected_class='no', and carried_from when
-carried (including same-tree rewrites); an external PASS at the carried head
-that covers alone is credited instead, with that carried_from; when the run and external PASS reads
-cover only together, at is the newest contributing read's time. Under --review-only, any yes trigger on
-the newest review at the read head or on the contributing no-mistakes run still
-refuses.
-A recorded provider, matched exactly as a canonical family name or a Zhipu
-route name, can resolve an otherwise unknown author model alias, except that no
-provider fills a non-ASCII id, or a malformed or non-GLM id with a glm, zhipu,
-zhipuai, zai or z-ai segment; conflicting provider/model families are unreadable unknown. An invocation that records no
-model and no provider is absent unknown unless its agent is exactly claude. Every invocation counts, including
-cancelled and errored ones. An invocation with an empty model takes a family
-from its agent only when the agent is exactly claude (anthropic); any other
-agent, such as acp:omp, stays unknown. It never creates a database.
+so group ship always exists and the two-reader rule below covers it; and the
+guard readiness gate reads data/<task> like a ship task's.
+state/review-records.jsonl plus .launch-models is the single source of truth for
+exact-head cross-family review verification; no external pipeline database is
+read or credited.
 review records only the reader's declaration, not an attribution snapshot;
 verify always rereads authoritative evidence, including for historical records.
 A typed model id exactly matching a model derived for that same named group
@@ -151,8 +71,7 @@ but only when that PASS read the whole PR: its covered groups are all, or name
 every current group. A same-family PASS that read only part of the PR covers
 nothing for its own family, even when it also read another family's group.
 Typed declarations never make a PR mixed; a PR built by one known family keeps
-the different-family rule, unknown families and the pipeline relief keep the
-rules below, and the in-gate no-mistakes PASS passes through the same coverage.
+the different-family rule, and unknown families keep the two-reader rule below.
 The verifier cannot know which readers were available: the review lane's
 reader preference is the only place that is decided, and verify records the
 fact below instead. When that rule was needed to cover a known
@@ -160,40 +79,10 @@ family in any window verify checks (the PASS reads after an exact-head FAIL that
 read the group, or all exact-head PASS reads), an accepted verify prints the
 fact 'reviewed by an authoring family (<families>)', naming each family it
 covered that way; --json includes it in facts, and fm-pr-merge.sh writes it
-into its merge-authority record beside the pipeline fact below. Unknown ship authors and other unknown constraints require exact-head
+into its merge-authority record. Unknown ship authors and other unknown constraints require exact-head
 PASS reads of their group from at least two different known reader families:
 whatever that unknown family really is, at least one reader differs from it.
-Only the derived no-mistakes:unknown group may instead use one such PASS whose
-known reader family differs from EVERY ship family, provided every derived
-item of that group is absent evidence (no state database, no matching run or
-invocation, or an invocation with no model and no provider), the ship group
-has at least one derived family and every ship family, derived or typed, is
-known. A typed or FAIL-recorded unknown author other than that absent evidence
-owed in the group also removes the relief. A ship group with no derived family or with any unknown family gives
-the pipeline group no relief, so it keeps the two-reader rule. Unreadable,
-corrupt or schema-changed databases, a relative NM_HOME, conflicting
-provider/model families and recorded models of unknown family are evidence
-present but unusable: they give no relief and keep the two-reader rule, so a
-read fault is never easier than a successful read. Unknown ship
-constraints still need two different known reader families. Multiple reads may
-collectively cover known author families.
-An accepted verify, independent review or captain-word, prints 'pipeline
-author family not recorded' when the single-reader rule above was needed to cover the derived
-no-mistakes:unknown group in any window verify checks: the PASS reads after an
-exact-head FAIL that read the group, or all exact-head PASS reads. In that
-window the rule applies and fewer than two different known reader families read
-the group, so a second family read before the FAIL never suppresses the fact; --json includes that string in optional
-facts. fm-pr-merge.sh writes each fact into its merge-authority record from the same
-verification read. That record is short-lived: the merge poll in fm-watch.sh
-deletes it when it records the merge outcome, whose ledger does not keep the
-fact, and fm-teardown.sh deletes any record left at teardown.
-An unknown pipeline group read by two different known reader families in every
-window that checks it, and every known pipeline group, emit no fact.
-This preserves known-builder independence but not the former guarantee for
-all possible pipeline authors: the unrecorded pipeline family may actually
-match the sole reader. Local invocation evidence and ship launch history
-narrow, but do not eliminate, that risk. See docs/configuration.md's
-'Unrecorded pipeline author families' harm-model reassessment.
+Multiple reads may collectively cover known author families.
 Exact-head binding, report validation, captain-word/away rules and every live
 forge/hold check remain mandatory.
 Review carry-over: when the newest review names an earlier head R, no review
@@ -243,9 +132,7 @@ reporting any group with an unknown author family before known-family groups.
 For known families they print a review recording command; substitute the actual
 reader, local report and trigger answers. An unknown-family refusal prints
 that command with the same substitutions and asks for two different known
-reader families; when the pipeline-only rule above applies to the group, it
-names the ship families and says one PASS from a known reader family outside
-all of them is enough instead. It also offers repaired author evidence or the
+reader families. It also offers repaired author evidence or the
 exact-head captain-word command, whose words must be the captain's actual fresh
 instruction. When every group is covered but the newest reader is unknown, the
 refusal names that reader and prints a known-family reread command.
@@ -255,11 +142,7 @@ captain words, stands until PASS reads at that head appended after it cover ever
 group the FAIL read (its covered groups, or every group for all), with each author
 family covered by the rules above, including the mixed-family rule; otherwise only fresh
 exact-head captain words appended after it clear it. Reviews of other heads never
-clear it. A no-mistakes:<family> group the FAIL read is followed by its recorded
-model ids into the derived pipeline groups that now hold them, so a family
-reclassification does not strand the FAIL; any of those ids in no derived
-pipeline group stays owed as an author under the group name the FAIL recorded,
-also when the FAIL read all. Without captain words, a review must name the live
+clear it. Without captain words, a review must name the live
 head (a later row for another head does not hide it), and the newest review of
 the live head must have a known reader family. Trigger answers remain required,
 recorded and printed by latest, but yes answers alone do not require captain
@@ -293,11 +176,9 @@ review: PASS (plus one review: <fact> line for each fact above that applies)
 or review: captain-word (plus the same fact lines when applicable); a refusal prints an error: line and exits 1.
 plan prints one fm-review-plan.v1 object and decides nothing: the derived author groups of the exact head
 with each model's family, and every group family that the recorded exact-head PASS reads leave uncovered under
-the same coverage rule verify applies, including its one-reader relief for an unrecorded pipeline author family,
-whether or not any review or captain-word exists. An uncovered item whose families include unknown
+the same coverage rule verify applies, whether or not any review or captain-word exists. An uncovered item whose families include unknown
 also names reader_outside, the families a known reader must lie outside for its exact-head PASS of that
-group to count toward that rule: the known readers already counted, or with none counted every ship family
-under the one-reader relief and no family under the two-reader rule. An unknown item without reader_outside
+group to count toward that rule: the known readers already counted, or no family with none counted. An unknown item without reader_outside
 is one no known reader can count toward. Every uncovered item also names known_reader_outside, which
 maps each of its known families to the families a known reader must lie outside for an exact-head PASS
 that reads every group (as bin/fm-pr-auto-review.py records one) to cover that family: the family itself
@@ -327,7 +208,6 @@ from pathlib import Path
 import re
 import shlex
 import shutil
-import sqlite3
 import stat
 import subprocess
 import sys
@@ -343,9 +223,8 @@ FAMILIES = {"anthropic": "anthropic", "claude": "anthropic",
             "deepseek": "deepseek", "xai": "xai", "grok": "xai",
             "moonshot": "moonshot", "kimi": "moonshot", "meta": "meta", "llama": "meta",
             "glm": "zhipu"}
-# Only canonical provider names plus explicit Zhipu provider route spellings
-# map from agent_invocations.model_provider and runs.served_model_provider;
-# model aliases (e.g. gpt, sonnet) are never trusted as provider names.
+# Canonical provider names plus explicit Zhipu provider route spellings used by
+# rejected_id() to reject malformed or foreign-family Zhipu-routed model IDs.
 PROVIDER_FAMILIES = {family: family for family in set(FAMILIES.values())} | {
     "zai": "zhipu",
     "z-ai": "zhipu",
@@ -612,84 +491,6 @@ def git(worktree, *args):
     return result.stdout.strip()
 
 
-def git_rev_parse_tree(worktree, rev):
-    result = git_run(worktree, "rev-parse", "--verify", f"{rev}^{{tree}}")
-    if result.returncode:
-        return None
-    tree = result.stdout.strip()
-    return tree if re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", tree) else None
-
-
-class DatabaseIntegrityError(UnavailableError):
-    """The no-mistakes SQLite file fails regular non-symlink single-link checks."""
-
-
-CERT_COLS = {
-    "reviewed_head", "reviewed_tree", "served_model",
-    "loosens_deny_allow_list", "widens_guard",
-    "customer_data_billing_spend", "protected_class", "review_certified_at",
-}
-STEP_COLS = {"run_id", "step_name", "status", "override_reason"}
-
-
-def nm_db_path():
-    root = Path(os.environ.get("NM_HOME") or Path.home() / ".no-mistakes")
-    if not root.is_absolute():
-        raise UnavailableError(f"relative NM_HOME {root} is not author evidence")
-    db_path = root / "state.sqlite"
-    try:
-        info = os.lstat(db_path)
-    except FileNotFoundError:
-        return None
-    except OSError as exc:
-        raise UnavailableError(f"cannot inspect no-mistakes database {db_path}: {exc}") from exc
-    if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
-        raise DatabaseIntegrityError(f"no-mistakes database {db_path} must be an ordinary single-link regular file")
-    return db_path
-
-
-def nm_sqlite_uri(db_path):
-    return (db_path.parent.resolve() / db_path.name).as_uri() + "?mode=ro"
-
-
-def table_columns(db, table):
-    exists = db.execute(
-        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
-        (table,),
-    ).fetchone()
-    if not exists:
-        return set()
-    return {row[1] for row in db.execute(f"PRAGMA table_info({table})").fetchall()}
-
-
-def repo_working_paths(worktree, meta):
-    paths = []
-    for raw in (str(worktree), meta.get("project", "")):
-        if raw:
-            paths.append(raw)
-            try:
-                real = os.path.realpath(raw)
-                if real:
-                    paths.append(real)
-            except OSError:
-                pass
-    return list(dict.fromkeys(paths))
-
-
-def provider_family(provider):
-    return PROVIDER_FAMILIES.get(provider, "") if isinstance(provider, str) else ""
-
-
-def resolve_served_reader(served_model, provider):
-    if not isinstance(served_model, str) or not re.fullmatch(r"[^\s\x00]+", served_model):
-        return None, "unknown"
-    fam = model(served_model, "served_model")
-    pf = provider_family(provider)
-    if pf and fam != pf:
-        fam = "unknown"
-    return served_model, fam
-
-
 # The subject verify --taskless derived in main(); None reads state/<task>.meta.
 TASKLESS_SUBJECT = None
 
@@ -752,61 +553,7 @@ def derived_authors(home, pr, head, task, base):
             models.append(fields.get("model") or "unknown")
     except (OSError, UnicodeError) as exc:
         raise RecordError(f"cannot read ship launch-model evidence for {task}") from exc
-    if meta.get("model") or len(models) > 1 or any(not subject.startswith("no-mistakes(") for _, subject in commits):
-        groups["ship"] = [modelled(value or "unknown", "ship model") for value in sorted(set(models))]
-    prefixed = any(subject.startswith("no-mistakes(") for _, subject in commits)
-    models = []
-    unknown = modelled("unknown", "pipeline model")
-    absent = {**unknown, "origin": "absent"}
-    try:
-        db_path = nm_db_path()
-        if db_path is None:
-            if prefixed or (meta.get("mode") or "no-mistakes") == "no-mistakes":
-                models.append(absent)
-        else:
-            with contextlib.closing(sqlite3.connect(nm_sqlite_uri(db_path), uri=True)) as db:
-                ai_cols = table_columns(db, "agent_invocations")
-                if not ai_cols or not table_columns(db, "runs"):
-                    raise sqlite3.OperationalError("no-mistakes database lacks runs or agent_invocations")
-                has_role = "role" in ai_cols
-                wp_list = repo_working_paths(worktree, meta)
-                placeholders = ", ".join("?" for _ in wp_list)
-                runs = db.execute(
-                    f"SELECT id FROM runs WHERE pr_url = ? "
-                    f"OR (branch = ? AND repo_id IN (SELECT id FROM repos WHERE working_path IN ({placeholders})))",
-                    (pr, meta.get("branch", ""), *wp_list),
-                ).fetchall()
-                sel = "agent, model, model_provider" + (", role" if has_role else "")
-                for (run_id,) in runs:
-                    for row in db.execute(f"SELECT {sel} FROM agent_invocations WHERE run_id = ?", (run_id,)).fetchall():
-                        agent, exact_model, provider = row[:3]
-                        role = row[3] if has_role else None
-                        if role in ("reader", "observer"):
-                            continue
-                        if not exact_model and not provider and agent != "claude":
-                            models.append(absent)
-                            continue
-                        item = modelled(exact_model or ("claude" if agent == "claude" else "unknown"), "pipeline model")
-                        # Only fresh database evidence supplies a provider; typed
-                        # declarations and historical family fields never do.
-                        # No provider fills an id that rejected_id() rejects.
-                        pf = provider_family(provider)
-                        if pf:
-                            if item["family"] == "unknown":
-                                if not rejected_id(exact_model):
-                                    item["family"] = pf
-                            elif item["family"] != pf:
-                                item["family"] = "unknown"
-                        models.append(item)
-    except DatabaseIntegrityError:
-        if prefixed or (meta.get("mode") or "no-mistakes") == "no-mistakes":
-            models.append(unknown)
-    except (UnavailableError, sqlite3.Error, OSError):
-        models.append(unknown)
-    if prefixed and not models:
-        models.append(absent)
-    for item in {(item["model"], item["family"], item.get("origin")): item for item in models}.values():
-        groups.setdefault(f"no-mistakes:{item['family']}", []).append(item)
+    groups["ship"] = [modelled(value or "unknown", "ship model") for value in sorted(set(models))]
     return task, groups
 
 
@@ -944,143 +691,6 @@ def carry_over_refusal(home, task, head, reviewed, base, others):
     if lines[0] != live.stdout.strip():
         return "the live head's tree differs from the reviewed head merged with its base, so it holds changes no PASS read"
     return None
-
-
-def inspect_nm_reviews(home, pr, head, task, base, rows):
-    """Inspect <NM_HOME>/state.sqlite for the newest certified tree-matching review for head."""
-    _, meta = task_metadata(home, task)
-    worktree = Path(nonempty(meta.get("worktree"), "task worktree"))
-    has_external_at_head = any(row["kind"] == "review" and row["head"] == head for row in rows)
-    try:
-        db_path = nm_db_path()
-        if db_path is None:
-            return "absent", None, {}
-        with contextlib.closing(sqlite3.connect(nm_sqlite_uri(db_path), uri=True)) as db:
-            run_cols = table_columns(db, "runs")
-            ai_cols = table_columns(db, "agent_invocations")
-            if not run_cols or not {"agent", "model", "model_provider"} <= ai_cols:
-                raise sqlite3.OperationalError("no-mistakes database lacks runs or agent_invocations author columns")
-            if not (CERT_COLS | {"status", "review_approved_head_sha"} <= run_cols
-                    and STEP_COLS <= table_columns(db, "step_results")):
-                return "absent", None, {}
-            select_cols = [
-                "id", "reviewed_head", "reviewed_tree", "served_model",
-                "loosens_deny_allow_list", "widens_guard",
-                "customer_data_billing_spend", "protected_class", "review_certified_at",
-                "status", "review_approved_head_sha",
-            ]
-            if "served_model_provider" in run_cols:
-                select_cols.append("served_model_provider")
-            order_clause = "created_at DESC, rowid DESC" if "created_at" in run_cols else "rowid DESC"
-            wp_list = repo_working_paths(worktree, meta)
-            placeholders = ", ".join("?" for _ in wp_list)
-            candidates = [dict(zip(select_cols, row)) for row in db.execute(
-                f"SELECT {', '.join(select_cols)} FROM runs "
-                f"WHERE pr_url = ? OR ((pr_url IS NULL OR TRIM(pr_url) = '') AND branch = ? "
-                f"AND repo_id IN (SELECT id FROM repos WHERE working_path IN ({placeholders}))) "
-                f"ORDER BY {order_clause}",
-                (pr, meta.get("branch", ""), *wp_list),
-            ).fetchall()]
-            protected, protected_runs = {}, []
-            for rec in candidates:
-                cert_at = rec["review_certified_at"]
-                if rec["protected_class"] == "yes" and type(cert_at) is int and cert_at >= 0:
-                    held = {"run_id": rec["id"], "reviewed_head": rec["reviewed_head"]}
-                    protected.setdefault(rec["reviewed_tree"], held)
-                    protected_runs.append(held)
-            live_tree = git_rev_parse_tree(worktree, head)
-            if live_tree is None:
-                return "absent", None, protected
-            if live_tree in protected:
-                return "protected", protected[live_tree], protected
-            for held in protected_runs:
-                r_head = held["reviewed_head"]
-                if (isinstance(r_head, str) and re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", r_head)
-                        and carry_over_refusal(home, task, head, r_head, base, set()) is None):
-                    return "protected", held, protected
-            overridden_heads = set()
-            for rec in candidates:
-                run_id = rec["id"]
-                sr_rows = db.execute(
-                    "SELECT status, override_reason FROM step_results WHERE run_id = ? AND step_name = 'review'",
-                    (run_id,),
-                ).fetchall()
-                overridden = any(sr[1] not in (None, "") for sr in sr_rows)
-                if overridden and rec["reviewed_head"] == head:
-                    return "absent", None, protected
-                if rec["reviewed_head"] in overridden_heads:
-                    continue
-                if overridden:
-                    overridden_heads.add(rec["reviewed_head"])
-                if rec["status"] not in ("running", "completed", "ci_monitor_interrupted"):
-                    continue
-                cert_at = rec["review_certified_at"]
-                if type(cert_at) is not int or cert_at < 0:
-                    continue
-                r_head = rec["reviewed_head"]
-                r_tree = rec["reviewed_tree"]
-                if not isinstance(r_head, str) or not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", r_head):
-                    continue
-                if r_head != rec["review_approved_head_sha"]:
-                    continue
-                if not isinstance(r_tree, str) or not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", r_tree):
-                    continue
-                if not sr_rows or overridden or any(sr[0] != "completed" for sr in sr_rows):
-                    continue
-                has_rhead = git_run(worktree, "cat-file", "-e", f"{r_head}^{{commit}}").returncode == 0
-                rhead_tree = git_rev_parse_tree(worktree, r_head) if has_rhead else None
-                others = {r["head"] for r in rows if r["kind"] == "review" and r["head"] != r_head}
-                if r_head == head:
-                    if r_tree != live_tree:
-                        continue
-                    if any(
-                        git_run(worktree, "cat-file", "-e", f"{other}^{{commit}}").returncode
-                        or git_run(worktree, "merge-base", "--is-ancestor", other, r_head).returncode
-                        for other in sorted(others)
-                    ):
-                        continue
-                    carried_from = None
-                else:
-                    if has_external_at_head or not has_rhead or rhead_tree != r_tree:
-                        continue
-                    if carry_over_refusal(home, task, head, r_head, base, others) is not None:
-                        continue
-                    carried_from = r_head
-                if r_tree in protected:
-                    return "protected", protected[r_tree], protected
-                rubric = (
-                    rec["loosens_deny_allow_list"],
-                    rec["widens_guard"],
-                    rec["customer_data_billing_spend"],
-                    rec["protected_class"],
-                )
-                if any(val not in ("yes", "no") for val in rubric):
-                    return "rejected", f"invalid rubric field value in no-mistakes run {run_id} at {r_head}; all four rubric fields must be yes or no", protected
-                if rec["widens_guard"] == "yes":
-                    return "rejected", f"widens_guard is yes in no-mistakes run {run_id} at {r_head}; requires independent review of a cited harm-model reassessment or captain-word", protected
-                s_model, r_family = resolve_served_reader(rec["served_model"], rec.get("served_model_provider"))
-                if not s_model or r_family == "unknown":
-                    return "rejected", f"served model {rec['served_model'] or '(empty)'} has unknown reader family in no-mistakes run {run_id} at {r_head}; obtain an independent known-family review", protected
-                return "qualified", {
-                    "run_id": run_id,
-                    "reviewed_head": r_head,
-                    "reviewed_tree": r_tree,
-                    "served_model": s_model,
-                    "reader_family": r_family,
-                    "loosens_deny_allow_list": rec["loosens_deny_allow_list"],
-                    "widens_guard": rec["widens_guard"],
-                    "customer_data_billing_spend": rec["customer_data_billing_spend"],
-                    "protected_class": rec["protected_class"],
-                    "review_certified_at": cert_at,
-                    "carried_from": carried_from,
-                }, protected
-            return "absent", None, protected
-    except DatabaseIntegrityError:
-        return "absent", None, {}
-    except (UnavailableError, sqlite3.Error, OSError) as exc:
-        if any(row["kind"] == "review" for row in rows):
-            return "absent", None, {}
-        raise UnavailableError(f"cannot read no-mistakes database: {exc}") from exc
 
 
 def check_readiness_for_verify(home, task, base, head, derived_families, pr=""):
@@ -1237,17 +847,8 @@ def verify(records, rows, head, home, pr, task, base, review_only=False, plan=Fa
              and rows[i]["head"] == read_head and rows[i]["verdict"] == "FAIL"]
     if at_word and not fails:
         return "captain-word", word
-    nm_status, nm_data, nm_protected = (("absent", None, {}) if reviewed is not None
-                                        else inspect_nm_reviews(home, pr, head, task, base, rows))
-    nm_carried = nm_data["carried_from"] if nm_status == "qualified" else None
-    eval_head = nm_carried or read_head
-    extra_fails = (
-        [i for i in range(start, len(rows)) if rows[i]["kind"] == "review"
-         and rows[i]["head"] == nm_carried and rows[i]["verdict"] == "FAIL" and i not in fails]
-        if nm_carried else []
-    )
-    ext_review = next((row for row in reversed(rows)
-                       if row["kind"] == "review" and row["head"] == eval_head and not row.get("repair_lane")), None)
+    head_review = next((row for row in reversed(rows)
+                        if row["kind"] == "review" and row["head"] == read_head and not row.get("repair_lane")), None)
     # A read of the live head always speaks for it, so carry-over never overrides one.
     can_carry = (not at_word and not plan and not reviewed and review is not None and review["head"] != head
                  and not any(row["kind"] == "review" and row["head"] == head for row in rows))
@@ -1259,13 +860,6 @@ def verify(records, rows, head, home, pr, task, base, review_only=False, plan=Fa
         refusal = carry_over_refusal(home, task, head, review["head"], base, others)
         if refusal:
             raise VerificationError(f"{mismatch} (no carry-over: {refusal})")
-        _, meta = task_metadata(home, task)
-        held = nm_protected.get(git_rev_parse_tree(Path(nonempty(meta.get("worktree"), "task worktree")), review["head"]))
-        if held:
-            raise VerificationError(
-                f"protected class is yes in no-mistakes run {held['run_id']} at {held['reviewed_head']}, the tree of carried review head {review['head']}; Main/captain merge authority required",
-                code="protected_class",
-            )
         try:
             basis, evidence = verify({**records, "captain-word": None}, rows, head, home, pr, task, base,
                                      review_only, reviewed=review["head"])
@@ -1274,17 +868,12 @@ def verify(records, rows, head, home, pr, task, base, review_only=False, plan=Fa
         return basis, {**evidence, "carried_from": review["head"],
                        "facts": [*evidence.get("facts", []), CARRIED_FACT.format(head=review["head"])]}
 
-    if not at_word and not plan and nm_status == "protected":
-        raise VerificationError(
-            f"protected class is yes in no-mistakes run {nm_data['run_id']} at {nm_data['reviewed_head']}; Main/captain merge authority required",
-            code="protected_class",
-        )
-    if not at_word and not plan and nm_status == "absent":
+    if not at_word and not plan:
         if review is None and review_only:
             raise VerificationError(f"no independent review record at live head {head}; --review-only requires a PASS recorded with fm-review-record.py review, and a captain-word is not a substitute")
         if review is None:
             raise VerificationError("review record is missing; relay the review with fm-review-record.py review --pr URL, or record explicit captain merge words at the live head with fm-review-record.py captain-word (see --help), then retry the merge")
-        if ext_review is None:
+        if head_review is None:
             if not can_carry:
                 raise VerificationError(mismatch)
             return carry()
@@ -1303,12 +892,7 @@ def verify(records, rows, head, home, pr, task, base, review_only=False, plan=Fa
         return [row for row in window if row["kind"] == "review" and row["head"] == target_head
                 and row["verdict"] == "PASS" and not row.get("repair_lane")]
 
-    def reader_family_of(row):
-        if row.get("source") == "no-mistakes":
-            return row["reader_family"]
-        return model(row["reader_model"], "reader_model")
-
-    passes = passes_at(rows, eval_head)
+    passes = passes_at(rows, read_head)
     # Typed groups can only add author constraints, never erase the derived ones.
     for row in passes:
         for group, authors in row["author_groups"].items():
@@ -1338,22 +922,10 @@ def verify(records, rows, head, home, pr, task, base, review_only=False, plan=Fa
                            "--skill-receipt-sha256", "SKILL_RECEIPT_SHA256", "--report", "LOCAL_READER_REPORT"])
 
     ship_families = {a["family"] for a in groups.get("ship", [])}
-    pipeline_relief = (derived.get("no-mistakes:unknown") and derived.get("ship")
-                       and all(a.get("origin") == "absent" for a in derived["no-mistakes:unknown"]))
 
-    def relieved(group, authors, ships):
-        return bool(group == "no-mistakes:unknown" and pipeline_relief and "unknown" not in ships
-                    and all(a["model"] == "unknown" for a in authors if a["family"] == "unknown"))
-
-    def unknown_need(group, authors, later, ships):
+    def unknown_need(later):
         two = f"{later}exact-head PASS reads of {'that' if later else 'this'} group from two different known reader families"
-        if relieved(group, authors, ships):
-            return (f"model family unknown needs one {later}exact-head PASS of {'that' if later else 'this'} group from a known reader family "
-                    f"outside every ship family ({','.join(sorted(ships))}), or {two}; obtain the reads one of those rules needs")
         return f"model family unknown needs {two}; obtain reads until both families count"
-
-    def unknown_reader_placeholder(group, authors, ships):
-        return "OUTSIDE_SHIP_FAMILY_MODEL" if relieved(group, authors, ships) else "SECOND_KNOWN_FAMILY_MODEL"
 
     def fail_scope(failed):
         named = failed.get("covered_groups", list(failed["author_groups"]))
@@ -1361,30 +933,21 @@ def verify(records, rows, head, home, pr, task, base, review_only=False, plan=Fa
         if "all" in named:
             scope = {group: list(groups[group]) for group in sorted(groups)}
             named = list(failed["author_groups"])
-        pipeline = {group: {a["model"] for a in values} for group, values in derived.items()
-                    if group.startswith("no-mistakes:")}
         current = {a["model"] for values in groups.values() for a in values
                    if a["model"] != "unknown" or a["family"] == "unknown"}
         for name in named:
-            if name != "all" and not name.startswith("no-mistakes:"):
+            if name != "all":
                 scope.setdefault(name, list(groups.get(name, [])))
             for author in declared(name, failed["author_groups"].get(name, [])):
                 homes = [name]
                 if name == "all":
                     homes = [] if author["model"] in current else ["declared:all"]
-                elif name.startswith("no-mistakes:") and author["model"] not in pipeline.get(name, ()):
-                    moved = [group for group, models in pipeline.items()
-                             if author["model"] != "unknown" and author["model"] in models]
-                    for group in moved:
-                        scope.setdefault(group, list(groups[group]))
-                    homes = [] if moved else [name]
                 for home in homes:
                     owed = scope.setdefault(home, list(groups.get(home, [])))
                     if author not in owed:
                         owed.append(author)
         return scope
 
-    relief_used = []
     unknown_outside = {}
     authoring_read = set()
     # Two or more known families in the derived evidence make a mixed PR; typed
@@ -1399,7 +962,7 @@ def verify(records, rows, head, home, pr, task, base, review_only=False, plan=Fa
         return "all" in named or set(groups) <= set(named)
 
     def with_facts(row):
-        facts = ["pipeline author family not recorded"] if relief_used else []
+        facts = []
         if authoring_read:
             facts.append(AUTHORING_FACT.format(families=",".join(sorted(authoring_read))))
         if row.get("carried_from"):
@@ -1410,22 +973,17 @@ def verify(records, rows, head, home, pr, task, base, review_only=False, plan=Fa
         """The known reader family when row is a usable read of group, else None."""
         named = row.get("covered_groups", list(row["author_groups"]))
         key = group if group in row["author_groups"] else "all"
-        declared_families = (
-            {a["family"] for a in row["author_groups"].get(key, [])}
-            if row.get("source") == "no-mistakes"
-            else {a["family"] for a in declared(key, row["author_groups"].get(key, []))}
-        )
-        reader = reader_family_of(row)
+        declared_families = {a["family"] for a in declared(key, row["author_groups"].get(key, []))}
+        reader = model(row["reader_model"], "reader_model")
         # An 'all' read is usable only when its typed evidence includes every
         # derived family; the old OpenAI-only declaration cannot hide Claude.
         required = derived_families | families if key == "all" else families
         usable = (group in named or "all" in named) and required <= declared_families and reader != "unknown"
         return reader if usable else None
 
-    def uncovered(group, authors, reads, ships=ship_families):
+    def uncovered(group, authors, reads):
         families = {a["family"] for a in authors}
         readers = set()
-        external_readers = set()
         # Readers whose usable read of this group was part of a read of the whole
         # PR; on a mixed PR only they may cover their own family.
         self_readers = set()
@@ -1434,93 +992,41 @@ def verify(records, rows, head, home, pr, task, base, review_only=False, plan=Fa
             if reader is None:
                 continue
             readers.add(reader)
-            if row.get("source") != "no-mistakes":
-                external_readers.add(reader)
             if mixed and reads_whole_pr(row):
                 self_readers.add(reader)
         # Known authors retain different-family coverage, except that in a mixed
         # PR a whole-PR read by an authoring family covers that family too.
-        # Unknown builders and other unknown groups retain the two-reader
-        # guarantee; only a derived unknown pipeline group whose ship families
-        # are all known may use builder-independent single coverage.
-        pipeline_read = relieved(group, authors, ships) and external_readers - ships
-        if "unknown" in families and pipeline_read and len(readers) < 2:
-            relief_used.append(group)
+        # Unknown builders and other unknown groups retain the two-reader guarantee.
         authoring_read.update(f for f in families - {"unknown"} if not readers - {f} and f in self_readers)
-        missing = sorted(f for f in families if (len(readers) < 2 and not pipeline_read
+        missing = sorted(f for f in families if (len(readers) < 2
                                                  if f == "unknown" else not readers - {f} and f not in self_readers))
         if "unknown" in missing:
-            unknown_outside[group] = readers or (ships if relieved(group, authors, ships) else set())
+            unknown_outside[group] = readers
         return missing
 
-    nm_pass = None
-    if nm_status == "qualified":
-        nm_pass = {
-            "schema": "fm-review-record.v1",
-            "kind": "review",
-            "source": "no-mistakes",
-            "pr": pr,
-            "at": nm_data["review_certified_at"],
-            "head": nm_data["reviewed_head"],
-            "verdict": "PASS",
-            "reader_model": nm_data["served_model"],
-            "reader_family": nm_data["reader_family"],
-            "author_groups": {group: [{"model": a["model"], "family": a["family"]} for a in authors]
-                              for group, authors in derived.items()},
-            "covered_groups": ["all"],
-            "loosens_deny_allow_list": nm_data["loosens_deny_allow_list"],
-            "widens_guard": nm_data["widens_guard"],
-            "customer_data_billing_spend": nm_data["customer_data_billing_spend"],
-            "protected_class": nm_data["protected_class"],
-            "report": f"no-mistakes:{nm_data['run_id']}",
-            "carried_from": nm_data["carried_from"],
-        }
-    ext_covered = False
-    if ext_review is not None and not plan and model(ext_review["reader_model"], "reader_model") != "unknown":
-        ext_covered = all(
-            not uncovered(group, authors, passes)
-            for group, authors in sorted(groups.items(), key=lambda item: ("unknown" not in {a["family"] for a in item[1]}, item[0]))
-        )
-    nm_only_covered = False
-    if nm_pass is not None and not ext_covered:
-        relief_used.clear()
-        unknown_outside.clear()
-        authoring_read.clear()
-        nm_only_covered = all(
-            not uncovered(group, authors, [nm_pass])
-            for group, authors in sorted(groups.items(), key=lambda item: ("unknown" not in {a["family"] for a in item[1]}, item[0]))
-        )
-    relief_used.clear()
-    unknown_outside.clear()
-    authoring_read.clear()
-    if can_carry and not nm_only_covered and not (nm_carried and ext_review is not None):
-        return carry()
-
     # A FAIL stands until later exact-head PASS reads cover every group it read.
-    for index in ([] if plan else fails + extra_fails):
+    for index in ([] if plan else fails):
         failed = rows[index]
         failed_head = failed["head"]
         scope = fail_scope(failed)
-        ships = ship_families | {a["family"] for a in scope.get("ship", [])}
         for group, authors in scope.items():
-            missing = uncovered(group, authors, passes_at(rows[index + 1:], failed_head), ships)
+            missing = uncovered(group, authors, passes_at(rows[index + 1:], failed_head))
             if not missing:
                 continue
             reason = (f"verdict is FAIL at {'live head ' + head if failed_head == head else failed_head} (reader {failed['reader_model']}, report {failed['report']}); "
                       f"no later exact-head PASS covers group {group}, family {','.join(missing)}, that this FAIL read; ")
             if "unknown" in missing:
-                raise VerificationError(f"{reason}{unknown_need(group, authors, 'later ', ships)}, set each read's actual trigger answers and local report, then record each with: {env} {review_command(unknown_reader_placeholder(group, authors, ships), [group], {**groups, group: authors})}; or {captain_help}")
+                raise VerificationError(f"{reason}{unknown_need('later ')}, set each read's actual trigger answers and local report, then record each with: {env} {review_command('SECOND_KNOWN_FAMILY_MODEL', [group], {**groups, group: authors})}; or {captain_help}")
             raise VerificationError(f"{reason}record later exact-head PASS reads of that group from readers outside each of its families{mixed_note} with: {env} {review_command('OUTSIDE_FAMILY_MODEL', [group], {**groups, group: authors})}; or {captain_help}")
     if at_word:
         return "captain-word", with_facts(word)
-    effective_passes = passes if ext_covered else (passes + ([nm_pass] if nm_pass else []))
     if plan:
         owed = []
         # The reader preference, best first: outside every author family, then outside every ship family.
         prefer = [sorted({a["family"] for authors in groups.values() for a in authors} - {"unknown"}),
                   sorted(ship_families - {"unknown"})]
         for group, authors in sorted(groups.items(), key=lambda item: ("unknown" not in {a["family"] for a in item[1]}, item[0])):
-            missing = uncovered(group, authors, effective_passes)
+            missing = uncovered(group, authors, passes)
             if not missing:
                 continue
             item = {"group": group, "families": missing}
@@ -1534,38 +1040,29 @@ def verify(records, rows, head, home, pr, task, base, review_only=False, plan=Fa
             owed.append(item)
         return "plan", {"groups": {group: [{"model": a["model"], "family": a["family"]} for a in authors]
                                   for group, authors in groups.items()}, "uncovered": owed}
-    if nm_status == "rejected" and ext_review is None:
-        raise VerificationError(nm_data)
     latest_head_review = next((row for row in reversed(rows)
-                               if row["kind"] == "review" and row["head"] == eval_head), None)
-    newest_reader_row = latest_head_review if latest_head_review is not None else ext_review
+                               if row["kind"] == "review" and row["head"] == read_head), None)
+    newest_reader_row = latest_head_review if latest_head_review is not None else head_review
     unknown_reader = newest_reader_row is not None and model(newest_reader_row["reader_model"], "reader_model") == "unknown"
     for group, authors in sorted(groups.items(), key=lambda item: ("unknown" not in {a["family"] for a in item[1]}, item[0])):
-        missing = uncovered(group, authors, effective_passes)
+        missing = uncovered(group, authors, passes)
         if not missing:
             continue
         reason = f"model family unknown for newest reader {newest_reader_row['reader_model']}; " if unknown_reader else ""
         if "unknown" in missing:
-            raise VerificationError(f"{reason}uncovered commit group {group}, family {','.join(missing)}; {unknown_need(group, authors, '', ship_families)}, set each read's actual trigger answers and local report, then record each with: {env} {review_command(unknown_reader_placeholder(group, authors, ship_families), [group], groups)}; or repair the author evidence so every author model has a known family, or {captain_help}")
-        raise VerificationError(f"{reason}uncovered commit group {group}, family {','.join(missing)}; each author family needs an exact-head PASS reading this group whose reader_family is known and different from it{mixed_note} (see --help for unknown-pipeline coverage); obtain the named read, set its actual trigger answers and local report, then record it with: {env} {review_command('OUTSIDE_FAMILY_MODEL', [group], groups)}")
-    if nm_pass is not None and not ext_covered:
-        primary = nm_pass
-    else:
-        primary = {**ext_review, "carried_from": nm_carried,
-                   "author_groups": {group: declared(group, authors)
-                                     for group, authors in ext_review["author_groups"].items()}}
-    if nm_pass is not None and not ext_covered and not nm_only_covered:
-        primary = {**primary, "at": max(row["at"] for row in effective_passes)}
-    if (ext_covered or nm_pass is None or not nm_only_covered) and unknown_reader:
+            raise VerificationError(f"{reason}uncovered commit group {group}, family {','.join(missing)}; {unknown_need('')}, set each read's actual trigger answers and local report, then record each with: {env} {review_command('SECOND_KNOWN_FAMILY_MODEL', [group], groups)}; or repair the author evidence so every author model has a known family, or {captain_help}")
+        raise VerificationError(f"{reason}uncovered commit group {group}, family {','.join(missing)}; each author family needs an exact-head PASS reading this group whose reader_family is known and different from it{mixed_note}; obtain the named read, set its actual trigger answers and local report, then record it with: {env} {review_command('OUTSIDE_FAMILY_MODEL', [group], groups)}")
+    primary = {**head_review,
+               "author_groups": {group: declared(group, authors)
+                                 for group, authors in head_review["author_groups"].items()}}
+    if unknown_reader:
         raise VerificationError(f"model family unknown for newest reader {newest_reader_row['reader_model']}; every group is covered by known-family reads, but the newest review must name a known reader family; obtain a reread from a known-family reader, set its actual trigger answers and local report, then record it with: {env} {review_command('KNOWN_FAMILY_MODEL', sorted(groups), groups)}")
     if review_only:
-        trigger_rows = [row for row in (ext_review, latest_head_review) if row is not None]
-        if nm_pass is not None and not ext_covered:
-            trigger_rows.append(nm_pass)
+        trigger_rows = [row for row in (head_review, latest_head_review) if row is not None]
         yes = [trigger for trigger in TRIGGERS if any(row.get(trigger) == "yes" for row in trigger_rows)]
         if yes:
             raise VerificationError(f"{', '.join(yes)} is yes at live head {head}; --review-only requires an independent PASS with no escalation trigger, and a captain-word is not a substitute")
-    # Readiness binds to the live head even on carry-over and in-gate certifications; the worker refreshes it per head.
+    # Readiness binds to the live head even on carry-over; the worker refreshes it per head.
     check_readiness_for_verify(home, task, base, head, {a["family"] for a in derived.get("ship", [])}, pr=pr)
     return "independent-review", with_facts(primary)
 
@@ -1576,17 +1073,14 @@ def verification_json(pr, head, basis, row):
     if basis == "captain-word":
         evidence["words"] = row["words"]
     else:
-        external = row.get("source") != "no-mistakes"
         evidence.update(
             reader_model=row["reader_model"],
-            reader_family=model(row["reader_model"], "reader_model") if external else row["reader_family"],
+            reader_family=model(row["reader_model"], "reader_model"),
             author_groups={group: [{"model": author["model"], "family": author["family"]}
                                    for author in authors]
                            for group, authors in row["author_groups"].items()},
             report=row["report"])
-        if not external:
-            evidence.update(source="no-mistakes", protected_class=row["protected_class"])
-        elif isinstance(row.get("report_sha256"), str) and row["report_sha256"]:
+        if isinstance(row.get("report_sha256"), str) and row["report_sha256"]:
             evidence["report_sha256"] = row["report_sha256"]
         if row.get("carried_from"):
             evidence["carried_from"] = row["carried_from"]
