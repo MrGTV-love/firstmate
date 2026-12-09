@@ -2084,6 +2084,15 @@ fm_lint_root_weights() {
   done
 }
 
+fm_lint_count_roots() {
+  local path
+  ROOT_COUNT=0
+  for path in ${ROOTS[@]+"${ROOTS[@]}"}; do
+    [ -n "$path" ] || continue
+    ROOT_COUNT=$((ROOT_COUNT + 1))
+  done
+}
+
 fm_lint_select_balanced_subset() { # <want> <total>
   local want=$1 total=$2 weights_out index path partition_count=0
   PARTITION_ROOTS=()
@@ -2105,20 +2114,21 @@ fm_lint_select_balanced_subset() { # <want> <total>
     }
   ' | LC_ALL=C sort -t "$TAB" -k1,1n)
   ROOTS=()
+  ROOT_COUNT=$partition_count
   if [ "$partition_count" -gt 0 ]; then
     ROOTS=(${PARTITION_ROOTS[@]+"${PARTITION_ROOTS[@]}"})
   fi
 }
 
+fm_lint_count_roots
 if [ -n "$PARTITION" ]; then
   fm_lint_select_balanced_subset "${PARTITION%%of*}" 3 || exit $?
-elif [ -n "$SHARD" ] && [ "${#ROOTS[@]}" -gt 0 ]; then
+elif [ -n "$SHARD" ] && [ "$ROOT_COUNT" -gt 0 ]; then
   shard_n=${SHARD#*"of"}
   if [ "$shard_n" -gt 1 ]; then
     fm_lint_select_balanced_subset "${SHARD%%of*}" "$shard_n" || exit $?
   fi
 fi
-ROOT_COUNT=${#ROOTS[@]}
 
 if [ "$LIST_FILES" -eq 1 ]; then
   [ "$#" -eq 0 ] || {
