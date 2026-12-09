@@ -369,7 +369,6 @@ decoder = nested.index("fm_lsof_name_to() {")
 decoder_end = nested.index("\n}\n", decoder) + 3
 pathlib.Path(sys.argv[3]).write_text(nested[decoder:decoder_end] + source[start:end])
 PY
-. "$ROOT/bin/fm-nm-run-lib.sh"
 . "$ROOT/bin/fm-backlog-transition-lib.sh"
 STATE="$TEST_DIR/home-primary/state"
 . "$ROOT/bin/fm-wake-lib.sh"

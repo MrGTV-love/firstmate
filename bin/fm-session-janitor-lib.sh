@@ -21,14 +21,10 @@ FM_SESSION_JANITOR_LIB_DIR="$(d=${BASH_SOURCE[0]%/*}; [ "$d" != "${BASH_SOURCE[0
 . "$FM_SESSION_JANITOR_LIB_DIR/fm-control-lib.sh"
 # shellcheck source=bin/fm-merge-prune-lib.sh
 . "$FM_SESSION_JANITOR_LIB_DIR/fm-merge-prune-lib.sh"
-# shellcheck source=bin/fm-nm-run-lib.sh
-. "$FM_SESSION_JANITOR_LIB_DIR/fm-nm-run-lib.sh"
 # shellcheck source=bin/fm-timeout-lib.sh
 . "$FM_SESSION_JANITOR_LIB_DIR/fm-timeout-lib.sh"
 # shellcheck source=bin/fm-lease-lib.sh
 declare -F fm_lease_guard >/dev/null 2>&1 || . "$FM_SESSION_JANITOR_LIB_DIR/fm-lease-lib.sh"
-# shellcheck source=bin/fm-gate-refuse-lib.sh
-. "$FM_SESSION_JANITOR_LIB_DIR/fm-gate-refuse-lib.sh"
 
 JANITOR_CLASS=
 JANITOR_REASON=
@@ -155,307 +151,6 @@ fm_janitor_frozen_blocked() {  # <home> <state> <data> <id>
     *)
       JANITOR_REASON="project freeze check unreadable ($last)"
       return 0
-      ;;
-  esac
-}
-
-# Read-only no-mistakes SQLite activity check for a worker worktree.
-# Return codes:
-#   0  active run executing, any running CI step, or a non-green latest CI marker -> keep
-#   1  idle (no DB, no matching live run, or valid held-green waiting on merge)
-#   2  unreadable, corrupt, symlinked DB, or branch/repo ambiguity -> fail closed
-# A scout works at a detached HEAD, so it has no branch to attribute by: any
-# live run owning its worktree keeps it.
-fm_janitor_nm_branch_active() {  # <worktree> [meta-branch] [meta-project] [meta-kind]
-  local wt=$1 meta_branch=${2:-} meta_project=${3:-} meta_kind=${4:-} branch db common_dir py_bin out rc=0
-  [ -d "$wt" ] && [ ! -L "$wt" ] || { JANITOR_REASON="nm-unreadable: missing worktree"; return 2; }
-  branch=$(git -C "$wt" symbolic-ref -q --short HEAD 2>/dev/null) || rc=$?
-  if [ "$rc" -ne 0 ]; then
-    # symbolic-ref -q exits 1 only for a detached HEAD.
-    if [ "$rc" -ne 1 ] || [ "$meta_kind" != scout ] \
-      || ! git -C "$wt" rev-parse -q --verify HEAD >/dev/null 2>&1; then
-      JANITOR_REASON="nm-unreadable: detached or unreadable git branch"
-      return 2
-    fi
-    branch=
-    rc=0
-  fi
-  if [ -n "$meta_branch" ] && [ "$branch" != "$meta_branch" ]; then
-    JANITOR_REASON="nm-unreadable: git branch '$branch' mismatches metadata '$meta_branch'"
-    return 2
-  fi
-  db=$(fm_nm_state_db "$wt")
-  py_bin=${FM_PYTHON_BIN:-python3}
-  command -v "$py_bin" >/dev/null 2>&1 || {
-    JANITOR_REASON="nm-unreadable: python3 unavailable"
-    return 2
-  }
-  "$py_bin" -I -c 'import os, sys
-try:
-    os.lstat(sys.argv[1])
-except (FileNotFoundError, NotADirectoryError):
-    sys.exit(10)
-except OSError:
-    sys.exit(2)' "$db" >/dev/null 2>&1 || rc=$?
-  case "$rc" in
-    0) ;;
-    10) return 1 ;;
-    *)
-      JANITOR_REASON="nm-unreadable: cannot confirm $db is absent"
-      return 2
-      ;;
-  esac
-  if [ -L "$db" ] || [ ! -f "$db" ] || [ ! -r "$db" ]; then
-    JANITOR_REASON="nm-unreadable: $db is missing, symlinked, or unreadable"
-    return 2
-  fi
-  common_dir=$(git -C "$wt" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)
-  out=$("$py_bin" -I - "$db" "$wt" "$common_dir" "$branch" "$meta_project" <<'PY' 2>&1
-import os
-import re
-import sqlite3
-import stat
-import sys
-from pathlib import Path
-
-db_path, wt, common_dir, target_branch, project_path = sys.argv[1:6]
-
-def norm(p):
-    if not p:
-        return ""
-    return p.rstrip("/") or "/"
-
-def real(p):
-    if not p:
-        return ""
-    try:
-        return norm(os.path.realpath(p))
-    except OSError:
-        return norm(p)
-
-cand_roots = {norm(wt), real(wt)}
-if common_dir:
-    cand_roots.add(norm(common_dir))
-    cand_roots.add(real(common_dir))
-    if common_dir.rstrip("/").endswith("/.git"):
-        parent = os.path.dirname(common_dir.rstrip("/"))
-        cand_roots.add(norm(parent))
-        cand_roots.add(real(parent))
-if project_path:
-    cand_roots.add(norm(project_path))
-    cand_roots.add(real(project_path))
-cand_roots.discard("")
-
-def open_regular(path):
-    if not stat.S_ISREG(os.lstat(path).st_mode):
-        raise OSError(f"{path} is not a regular file")
-    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-    if not stat.S_ISREG(os.fstat(fd).st_mode):
-        os.close(fd)
-        raise OSError(f"{path} is not a regular file")
-    return fd
-
-try:
-    os.close(open_regular(db_path))
-except OSError as exc:
-    print(f"nm-unreadable: cannot open {db_path}: {exc}")
-    sys.exit(2)
-
-MARKER_RE = re.compile(
-    r"CI checks passed|no CI checks reported - still monitoring|no CI checks reported yet|checks failed|issues detected|CI checks running"
-)
-
-def last_marker(text):
-    if not text:
-        return None
-    found = None
-    for line in str(text).splitlines():
-        m = MARKER_RE.search(line)
-        if m:
-            found = line.strip()
-    return found
-
-def is_green_marker(line):
-    return ("checks passed" in line) or ("no CI checks reported - still monitoring" in line)
-
-def read_ci_log_markers(log_path):
-    try:
-        with os.fdopen(open_regular(log_path), "r", encoding="utf-8", errors="replace") as fh:
-            return last_marker(fh.read()), True
-    except FileNotFoundError:
-        return None, True
-    except OSError:
-        return None, False
-
-def connect(query):
-    # measured: value=2 date=2026-12-02 host=Mac-Studio.local margin=354.8x (10 live state.sqlite mode=ro schema, repos, and runs reads: p50 3.558ms, max 5.638ms)
-    return sqlite3.connect(Path(db_path).absolute().as_uri() + query, uri=True, timeout=2, isolation_level=None)
-
-def store_sig():
-    st = os.stat(db_path)
-    fd = open_regular(db_path)
-    try:
-        header = os.read(fd, 100)
-    finally:
-        os.close(fd)
-    sides = sidecar_stats()
-    wal = sides.get("-wal")
-    wal_sig = (wal.st_ino, wal.st_mtime_ns, wal.st_size) if wal else None
-    return (st.st_ino, st.st_mtime_ns, st.st_size, header, tuple(sorted(sides)), wal_sig)
-
-def sidecar_stats():
-    found = {}
-    for side in ("-wal", "-shm", "-journal"):
-        try:
-            side_st = os.lstat(db_path + side)
-        except FileNotFoundError:
-            continue
-        if not stat.S_ISREG(side_st.st_mode):
-            print(f"nm-unreadable: {db_path}{side} is symlinked or not a regular file")
-            sys.exit(2)
-        found[side] = side_st
-    return found
-
-conn = None
-before_sig = None
-try:
-    before_sig = store_sig()
-    sides = before_sig[4]
-    if sides not in ((), ("-shm", "-wal")):
-        print(f"nm-unreadable: {db_path} side files {' '.join(sides)} cannot be read without writing")
-        sys.exit(2)
-    conn = connect("?mode=ro" if sides else "?mode=ro&immutable=1")
-    conn.execute("BEGIN")
-    tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-    conn.row_factory = sqlite3.Row
-    for req in ("repos", "runs", "step_results"):
-        if req not in tables:
-            print(f"nm-unreadable: state.sqlite missing table {req}")
-            sys.exit(2)
-
-    repo_ids = []
-    for row in conn.execute("SELECT id, working_path FROM repos"):
-        wp = row["working_path"]
-        if not wp:
-            continue
-        if norm(wp) in cand_roots or real(wp) in cand_roots:
-            repo_ids.append(row["id"])
-
-    if len(repo_ids) > 1:
-        print(f"nm-unreadable: ambiguous matching repos in state.sqlite ({len(repo_ids)})")
-        sys.exit(2)
-
-    run_cols = {r["name"] for r in conn.execute("PRAGMA table_info(runs)")}
-    no_ci_col = "ci_ready_no_ci" if "ci_ready_no_ci" in run_cols else "0 AS ci_ready_no_ci"
-
-    step_cols = {r["name"] for r in conn.execute("PRAGMA table_info(step_results)")}
-    log_col = "log_path" if "log_path" in step_cols else "'' AS log_path"
-    act_col = "last_activity" if "last_activity" in step_cols else "'' AS last_activity"
-
-    live_rows = conn.execute(
-        f"SELECT id, repo_id, branch, status, worktree_dir, ci_ready_at, {no_ci_col}, ci_rerun_state, awaiting_agent_since, pr_url "
-        "FROM runs WHERE COALESCE(status, '') NOT IN ('completed', 'failed', 'cancelled', 'ci_monitor_interrupted')"
-    ).fetchall()
-
-    wt_canon = real(wt)
-    for r in live_rows:
-        r_wt = real(r["worktree_dir"])
-        if r_wt != wt_canon:
-            continue
-        if not target_branch or r["branch"] != target_branch:
-            print(f"nm-active: live run {r['id']} owns worktree under branch {r['branch']}")
-            sys.exit(3)
-        if not repo_ids or r["repo_id"] != repo_ids[0]:
-            print(f"nm-unreadable: live run {r['id']} owns worktree without a matching repo registration")
-            sys.exit(2)
-
-    if not repo_ids:
-        sys.exit(10)
-
-    branch_runs = [r for r in live_rows if r["repo_id"] == repo_ids[0] and r["branch"] == target_branch]
-    if not branch_runs:
-        sys.exit(10)
-    if len(branch_runs) > 1:
-        print(f"nm-active: multiple live runs ({len(branch_runs)}) for branch {target_branch}")
-        sys.exit(3)
-
-    run = branch_runs[0]
-    if run["status"] != "running":
-        print(f"nm-active: run {run['id']} status={run['status']}")
-        sys.exit(3)
-    if run["ci_ready_at"] is None or str(run["ci_ready_at"]).strip() == "":
-        print(f"nm-active: run {run['id']} ci_ready_at is null")
-        sys.exit(3)
-    if (run["ci_rerun_state"] or "").strip() != "":
-        print(f"nm-active: run {run['id']} ci_rerun_state={run['ci_rerun_state']}")
-        sys.exit(3)
-    if run["awaiting_agent_since"] is not None and str(run["awaiting_agent_since"]).strip() != "":
-        print(f"nm-active: run {run['id']} awaiting_agent_since set")
-        sys.exit(3)
-    if (run["pr_url"] or "").strip() == "":
-        print(f"nm-active: run {run['id']} pr_url empty")
-        sys.exit(3)
-
-    steps = conn.execute(
-        f"SELECT step_name, status, {act_col}, {log_col} FROM step_results WHERE run_id = ?",
-        (run["id"],),
-    ).fetchall()
-    if not steps:
-        print(f"nm-active: run {run['id']} has empty step_results")
-        sys.exit(3)
-
-    for s in steps:
-        if s["status"] not in ("completed", "skipped"):
-            print(f"nm-active: run {run['id']} step {s['step_name']} status={s['status']}")
-            sys.exit(3)
-
-    for s in steps:
-        if s["step_name"] != "ci":
-            continue
-        log_path = (s["log_path"] or "").strip() or os.path.join("logs", str(run["id"]), "ci.log")
-        log_m, log_ok = read_ci_log_markers(os.path.join(os.path.dirname(os.path.abspath(db_path)), log_path))
-        if not log_ok:
-            print(f"nm-active: run {run['id']} unreadable/symlinked ci log_path")
-            sys.exit(3)
-        tails = [m for m in (last_marker(s["last_activity"]), log_m) if m]
-        if not all(is_green_marker(m) for m in tails):
-            print(f"nm-active: run {run['id']} ci marker not green")
-            sys.exit(3)
-
-    if int(run["ci_ready_no_ci"] or 0) != 1 and not any(s["step_name"] == "ci" for s in steps):
-        print(f"nm-active: run {run['id']} missing ci step")
-        sys.exit(3)
-
-    sys.exit(10)
-except sqlite3.Error as exc:
-    print(f"nm-unreadable: sqlite error: {exc}")
-    sys.exit(2)
-except OSError as exc:
-    print(f"nm-unreadable: os error: {exc}")
-    sys.exit(2)
-finally:
-    if conn is not None:
-        conn.close()
-    if before_sig is not None:
-        try:
-            changed = store_sig() != before_sig
-        except OSError:
-            changed = True
-        if changed:
-            print("nm-unreadable: state.sqlite changed during the read")
-            sys.exit(2)
-PY
-) || rc=$?
-  out=$(printf '%s' "$out" | tail -n 1)
-  case "$rc" in
-    3)
-      JANITOR_REASON=${out:-nm-active}
-      return 0
-      ;;
-    10) return 1 ;;
-    *)
-      JANITOR_REASON=${out:-nm-unreadable}
-      return 2
       ;;
   esac
 }
@@ -715,7 +410,7 @@ fm_janitor_busy_record_age_ok() {  # <state> <id> <grace> <now>
 
 fm_janitor_classify() {  # <home> <state> <data> <id> [any|exit|close-pane]
   local home=$1 state=$2 data=$3 id=$4 stage=${5:-any}
-  local meta="$state/$id.meta" kind backend target wt sg meta_branch grace now=0 done_at je ce_gen nm_rc=0 busy_live bound journal
+  local meta="$state/$id.meta" kind backend target wt sg grace now=0 done_at je ce_gen busy_live bound journal
   JANITOR_CLASS=janitor-keep
   JANITOR_REASON="unclassified"
   JANITOR_AGE=-
@@ -752,7 +447,6 @@ fm_janitor_classify() {  # <home> <state> <data> <id> [any|exit|close-pane]
   esac
   wt=$(fm_meta_get "$meta" worktree)
   sg=$(fm_meta_get "$meta" spawn_gen)
-  meta_branch=$(fm_meta_get "$meta" branch)
   [ -n "$wt" ] && [ -d "$wt" ] && [ ! -L "$wt" ] || {
     JANITOR_REASON="missing or symlinked worktree"
     return 0
@@ -803,12 +497,6 @@ fm_janitor_classify() {  # <home> <state> <data> <id> [any|exit|close-pane]
     if [ "$bound" = 1 ]; then
       if fm_janitor_frozen_blocked "$home" "$state" "$data" "$id"; then
         return 0
-      fi
-      if fm_janitor_nm_branch_active "$wt" "$meta_branch" "$(fm_meta_get "$meta" project)" "$kind"; then
-        return 0
-      else
-        nm_rc=$?
-        [ "$nm_rc" -eq 1 ] || return 0
       fi
       if [ "$FM_JANITOR_REC_STAGE" = pane-closed ]; then
         if fm_janitor_endpoint_gone_readonly "$backend" "$target" "$wt"; then
@@ -871,12 +559,6 @@ fm_janitor_classify() {  # <home> <state> <data> <id> [any|exit|close-pane]
   fi
   if fm_janitor_frozen_blocked "$home" "$state" "$data" "$id"; then
     return 0
-  fi
-  if fm_janitor_nm_branch_active "$wt" "$meta_branch" "$(fm_meta_get "$meta" project)" "$kind"; then
-    return 0
-  else
-    nm_rc=$?
-    [ "$nm_rc" -eq 1 ] || return 0
   fi
   JANITOR_CLASS=janitor-exit
   JANITOR_REASON="finished idle >= ${grace}s; eligible for agent exit"
@@ -1187,7 +869,6 @@ fm_janitor_sweep() {  # <home> <state> <data> <task-id...>
   shift 3
   JANITOR_RESULTS=()
   [ "${FM_IDLE_JANITOR:-1}" = 1 ] || return 0
-  fm_refuse_if_gate_agent
   fm_janitor_prune_refusals "$state"
   budget=$(fm_janitor_budget)
   for id in "$@"; do

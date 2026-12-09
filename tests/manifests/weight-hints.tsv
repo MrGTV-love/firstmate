@@ -146,7 +146,6 @@ portable-serial	tests/fm-fleet-sync.test.sh	92809
 portable-serial	tests/fm-forge-detect.test.sh	1167
 portable-serial	tests/fm-fork-free-helpers.test.sh	2044
 portable-serial	tests/fm-friction-ledger.test.sh	2620
-portable-serial	tests/fm-gate-refuse.test.sh	16047
 portable-serial	tests/fm-gemini-harness.test.sh	2793
 portable-serial	tests/fm-gh-rest.test.sh	21486
 portable-serial	tests/fm-git-hook-carrier-live-e2e.test.sh	824
@@ -211,7 +210,6 @@ portable-serial	tests/fm-model-picker-shadow.test.sh	11040
 portable-serial	tests/fm-model-picker.test.sh	8365
 portable-serial	tests/fm-muse-harness.test.sh	60385
 portable-serial	tests/fm-muse-signals-live-e2e.test.sh	1144
-portable-serial	tests/fm-nm-test-contract.test.sh	1359
 portable-serial	tests/fm-no-mistakes-required.test.sh	769
 portable-serial	tests/fm-omp-composer-box-live-e2e.test.sh	491
 portable-serial	tests/fm-omp-fallback-chain-live-e2e.test.sh	885
@@ -247,7 +245,6 @@ portable-serial	tests/fm-pi-seeded-home-trust-live-e2e.test.sh	1871
 portable-serial	tests/fm-pi-watch-extension.test.sh	118002
 portable-serial	tests/fm-pi-watch-loader-live.test.sh	1032
 portable-serial	tests/fm-pi-windows-shell-invocation.test.sh	5121
-portable-serial	tests/fm-pipeline-spend.test.sh	3091
 portable-serial	tests/fm-pr-check-security.test.sh	436331
 portable-serial	tests/fm-pr-close-items.test.sh	800638
 portable-serial	tests/fm-pr-guards.test.sh	135094
@@ -512,7 +509,6 @@ portable-family-parallel	tests/fm-fleet-sync.test.sh	39504
 portable-family-parallel	tests/fm-forge-detect.test.sh	1278
 portable-family-parallel	tests/fm-fork-free-helpers.test.sh	3366
 portable-family-parallel	tests/fm-friction-ledger.test.sh	3675
-portable-family-parallel	tests/fm-gate-refuse.test.sh	32614
 portable-family-parallel	tests/fm-gitignore-config.test.sh	378
 portable-family-parallel	tests/fm-gotmp.test.sh	5614
 portable-family-parallel	tests/fm-guard-readiness-merge.test.sh	84961
@@ -560,7 +556,6 @@ portable-family-parallel	tests/fm-pending-reply.test.sh	66015
 portable-family-parallel	tests/fm-pi-branch-extension.test.sh	103294
 portable-family-parallel	tests/fm-pi-watch-extension.test.sh	151294
 portable-family-parallel	tests/fm-pi-watch-non-supervisor.test.sh	2479
-portable-family-parallel	tests/fm-pipeline-spend.test.sh	4472
 portable-family-parallel	tests/fm-pr-check-refresh.test.sh	3170
 portable-family-parallel	tests/fm-pr-check-security.test.sh	626419
 portable-family-parallel	tests/fm-pr-degraded-arming.test.sh	124651

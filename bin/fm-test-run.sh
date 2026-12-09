@@ -2420,7 +2420,7 @@ families_for_changed_path() {
       ;;
     bin/fm-session-start.sh|bin/fm-fleet-sync.sh|\
     bin/fm-sessionstart-nudge.sh|bin/fm-startup-network.sh|bin/fm-tangle*|bin/fm-update.sh|\
-    bin/fm-gate-refuse*|bin/fm-lock*)
+    bin/fm-lock*)
       printf '%s\n' session-bootstrap
       ;;
     bin/fm-bootstrap.sh)
@@ -2612,7 +2612,7 @@ families_for_changed_path() {
       printf '%s\n' "__script__:fm-merge-prune.test.sh"
       ;;
     bin/fm-pr-*|bin/fm-guard-readiness.py|bin/fm-merge-local.sh|bin/fm-teardown.sh|bin/fm-teardown-nested-lib.sh|bin/fm-idle-session-reap.sh|bin/fm-review-diff.sh|\
-    bin/fm-x-*|bin/fm-check*|bin/fm-pipeline-spend.sh)
+    bin/fm-x-*|bin/fm-check*)
       printf '%s\n' pr-forge
       printf '%s\n' real-treehouse
       ;;
@@ -2622,14 +2622,6 @@ families_for_changed_path() {
       printf '%s\n' pr-forge
       printf '%s\n' real-treehouse
       printf '%s\n' live-harness-optin
-      ;;
-    bin/fm-nm-run-lib.sh)
-      # Shared no-mistakes run-attribution primitives, sourced by both
-      # bin/fm-crew-state.sh (pure-contract-unit) and bin/fm-teardown.sh's
-      # pre-teardown run abort (pr-forge).
-      printf '%s\n' pure-contract-unit
-      printf '%s\n' pr-forge
-      printf '%s\n' real-treehouse
       ;;
     bin/fm-task-copy-lib.sh)
       # Which local copy a task record may name: fm-spawn's isolation guard
@@ -2761,7 +2753,7 @@ families_for_changed_path() {
       # firstmate test consumer, so they select no suite instead of refusing
       # as unmapped.
       ;;
-    .github/workflows/ci.yml|.no-mistakes.yaml)
+    .github/workflows/ci.yml)
       printf '%s\n' pure-contract-unit
       printf '%s\n' real-herdr-gated
       # Parses the tests-herdr job timeouts from ci.yml.

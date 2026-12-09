@@ -881,170 +881,6 @@ class Collector:
                 return True
         return False
 
-    def pipeline_progress(self, raw_worktree, worktree, branch, project_root, has_meta_branch, run_step):
-        """Latest recorded activity and active step for the task's attributed pipeline run; no store is not a failure."""
-        nm_root = Path(os.environ.get("NM_HOME") or Path.home() / ".no-mistakes")
-        if not nm_root.is_absolute():
-            if not raw_worktree:
-                raise ValueError("relative NM_HOME requires a task worktree")
-            nm_root = Path(raw_worktree) / nm_root
-        resolved_root = nm_root.resolve()
-        database = resolved_root / "state.sqlite"
-        if not database.exists():
-            return False, None, None
-        worktree_roots = self.worktree_repo_roots(worktree) if worktree else []
-        sidecars = tuple(Path(str(database) + side) for side in ("-wal", "-shm", "-journal"))
-
-        def store_sig():
-            st = database.stat()
-            with database.open("rb") as fh:
-                hdr = fh.read(100)
-            return (st.st_ino, st.st_mtime_ns, st.st_size, hdr)
-
-        def query_store(uri):
-            # measured: value=2 date=2026-11-30 host=Mac-Studio.local margin=42.6x (10 live state.sqlite mode=ro schema and repos reads: p50 0.426 ms, slowest 47.0 ms)
-            with sqlite3.connect(uri, uri=True, timeout=2) as db:
-                db.row_factory = sqlite3.Row
-                step_cols = {c[1] for c in db.execute("PRAGMA table_info(step_results)")}
-                fields = [k for k in ("started_at", "round_started_at", "completed_at", "last_activity_at") if k in step_cols]
-                if not fields:
-                    raise ValueError("pipeline step progress fields unavailable")
-                step = next((name for name in ("step", "step_name", "name") if name in step_cols), None)
-                has_log_path = "log_path" in step_cols
-                has_step_status = "status" in step_cols
-                selected = (fields + ([step] if step else []) + (["log_path"] if has_log_path else [])
-                            + (["status AS step_status"] if has_step_status else []))
-                run_cols = {c[1] for c in db.execute("PRAGMA table_info(runs)")}
-                has_run_status = "status" in run_cols
-                has_head_sha = "head_sha" in run_cols
-                has_submitted_head = "submitted_head_sha" in run_cols
-                repo_roots = worktree_roots if (has_head_sha or run_step or not has_meta_branch) else (
-                    [project_root] if project_root else [])
-                registered = {str(Path(path).resolve()) for (path,) in db.execute("SELECT working_path FROM repos")
-                              if isinstance(path, str) and path}
-                target_repo = next((root for root in repo_roots if root in registered), None)
-                if target_repo is None:
-                    return None
-                query = ("SELECT repos.working_path, runs.created_at, runs.id AS run_id, "
-                         + ("runs.status AS run_status, " if has_run_status else "")
-                         + ("runs.head_sha AS run_head_sha, " if has_head_sha else "")
-                         + ("runs.submitted_head_sha AS run_submitted_head_sha, " if has_submitted_head else "")
-                         + ", ".join("step_results." + f for f in selected)
-                         + " FROM runs JOIN repos ON runs.repo_id = repos.id"
-                         " LEFT JOIN step_results ON step_results.run_id = runs.id"
-                         " WHERE runs.branch = ?")
-                grouped = {}
-                for row in db.execute(query, (branch,)):
-                    if not row["working_path"] or str(Path(row["working_path"]).resolve()) != target_repo:
-                        continue
-                    grouped.setdefault(row["run_id"], []).append(row)
-                return (fields, step, has_log_path, has_step_status,
-                        has_run_status, has_head_sha, has_submitted_head, grouped)
-
-        # mode=ro sees concurrent WAL commits but can fail on a WAL store that lacks a -shm it may not create.
-        # immutable=1 ignores other writers, so it serves only a sidecar-less store whose header and stat
-        # are unchanged across the read; any sidecar or change re-reads through mode=ro.
-        ro_uri = database.as_uri() + "?mode=ro"
-        try:
-            loaded = query_store(ro_uri)
-        except sqlite3.OperationalError as exc:
-            msg = str(exc).lower()
-            if "unable to open database file" not in msg and "readonly database" not in msg:
-                raise
-            before_sig = store_sig()
-            if any(p.exists() for p in sidecars):
-                loaded = query_store(ro_uri)
-            else:
-                loaded = query_store(database.as_uri() + "?mode=ro&immutable=1")
-                if any(p.exists() for p in sidecars) or store_sig() != before_sig:
-                    try:
-                        loaded = query_store(ro_uri)
-                    except sqlite3.OperationalError as retry_exc:
-                        raise sqlite3.OperationalError(
-                            "pipeline store changed during sidecar-less read") from retry_exc
-        if loaded is None:
-            return True, None, None
-        (fields, step, has_log_path, has_step_status,
-         has_run_status, has_head_sha, has_submitted_head, grouped) = loaded
-        if not grouped:
-            return True, None, None
-
-        def run_sort_key(item):
-            run_id, rrows = item
-            created = epoch(rrows[0]["created_at"])
-            id_key = (1, run_id) if isinstance(run_id, int) else (0, str(run_id))
-            return (created if created is not None else -1, id_key)
-
-        ordered = [item[1] for item in sorted(grouped.items(), key=run_sort_key, reverse=True)]
-        target_rows = ordered[0]
-        if has_run_status:
-            if target_rows[0]["run_status"] not in EXECUTING_RUN_STATUSES:
-                return True, None, None
-            if sum(1 for rrows in ordered if rrows[0]["run_status"] in EXECUTING_RUN_STATUSES) > 1:
-                return True, None, None
-        if not run_step and worktree and (has_head_sha or has_submitted_head):
-            head_val = target_rows[0]["run_head_sha"] if has_head_sha else None
-            sub_val = target_rows[0]["run_submitted_head_sha"] if has_submitted_head else None
-            if not self.head_matches_worktree(worktree, head_val, sub_val):
-                return True, None, None
-        best = None
-        active_step = None
-        for row in target_rows:
-            stamps = [self.observed_epoch(row["created_at"])] + [self.observed_epoch(row[f]) for f in fields]
-            completed = row["completed_at"] if "completed_at" in fields else None
-            last_act = row["last_activity_at"] if "last_activity_at" in fields else None
-            started = self.observed_epoch(row["started_at"]) if "started_at" in fields else None
-            step_live = (row["step_status"] in ("running", "fixing")) if has_step_status else (started is not None)
-            if completed is None and last_act is None and step_live:
-                if has_log_path and row["log_path"]:
-                    log_candidate = Path(row["log_path"])
-                    if not log_candidate.is_absolute():
-                        log_candidate = resolved_root / log_candidate
-                    stamps.append(self.observed_epoch(mtime(log_candidate)))
-                if step and row[step]:
-                    stamps.append(self.observed_epoch(
-                        mtime(resolved_root / "logs" / str(row["run_id"]) / f"{row[step]}.log")))
-            valid = [s for s in stamps if s is not None]
-            if valid:
-                row_max = max(valid)
-                best = row_max if best is None or row_max > best else best
-            if has_run_status and row["run_status"] in EXECUTING_RUN_STATUSES \
-                    and step and "completed_at" in fields and completed is None \
-                    and step_live and row[step] and started is not None:
-                if active_step is None or started > active_step[1]:
-                    active_step = (row[step], started)
-        return True, best, active_step
-
-    def axi_active_step_progress(self, worktree, branch):
-        """Bounded axi status active_steps fallback when an active run owns the task without a local store."""
-        out = self.bash(
-            '. "$1/fm-nm-run-lib.sh"; '
-            '[ -n "$2" ] && [ -d "$2" ] && command -v no-mistakes >/dev/null 2>&1 || exit 0; '
-            'out=$(FM_NM_READ_PROGRESS=1 fm_nm_run_bounded "$2" "$3" axi status 2>/dev/null) || { '
-            'err=$(fm_nm_strip_quotes "$(fm_nm_field "$out" error)"); '
-            '[ "$err" = "repo not initialized (run \'no-mistakes init\' first)" ] && exit 0; '
-            'printf "ERROR\\t%s\\n" "${err:-no-mistakes axi status failed}"; exit 0; }; '
-            'fm_nm_run_is_executing "$out" || exit 0; '
-            '[ "$(fm_nm_strip_quotes "$(fm_nm_field "$out" branch)")" = "$4" ] || exit 0; '
-            'printf "%s\\n" "$out"',
-            BIN, worktree, str(self.timeout), branch)
-        if out.startswith("ERROR\t"):
-            raise RuntimeError(out.split("\t", 1)[1].splitlines()[0][:200])
-        if not out.strip():
-            return None, None
-        obs_now = self.read_clock()
-        best_fresh = None
-        step_name = None
-        for name, _status, age in parse_axi_active_steps(out):
-            if name and step_name is None:
-                step_name = name
-            if age is None:
-                continue
-            stamp = self.observed_epoch(obs_now - age)
-            if stamp is not None and self.now - stamp < self.ages["stalled_worker"]:
-                best_fresh = stamp if best_fresh is None or stamp > best_fresh else best_fresh
-        return best_fresh, step_name
-
     def stalled(self, task):
         status_path = self.state / (task["id"] + ".status")
         status_stamp = self.observed_epoch(mtime(status_path))
@@ -1055,37 +891,10 @@ class Collector:
             # The reflog stamps when a commit was observed, not when it was authored.
             other_stamps.append(self.observed_epoch(
                 mtime(Path(self.git(worktree, "rev-parse", "--absolute-git-dir")) / "logs/HEAD")))
-        active_step = None
-        axi_step_name = None
-        store_checked = False
-        raw_worktree = task["paths"]["worktree"].get("path")
-        is_ship = task.get("kind") == "ship"
-        run_step = task["current_state"].get("source") == "run-step"
-        branch = self.task_branch(task, worktree)
-        project_root = str(Path(task["project"]).resolve()) if task.get("project") else ""
-        has_meta_branch = bool(task.get("branch"))
-        if is_ship and (worktree or project_root) and branch:
-            progress = self.source("no-mistakes run store " + task["id"], self.pipeline_progress,
-                                   raw_worktree, worktree, branch, project_root, has_meta_branch, run_step)
-            if progress is None:
-                store_checked = True
-            else:
-                store_checked, run_stamp, active_step = progress
-                other_stamps.append(run_stamp)
         other_since = max((s for s in other_stamps if s is not None), default=None)
-        if not store_checked and (other_since is None or self.now - other_since >= self.ages["stalled_worker"]) \
-                and is_ship and run_step and worktree and branch:
-            axi_progress = self.source("no-mistakes axi status " + task["id"],
-                                       self.axi_active_step_progress, worktree, branch)
-            if axi_progress:
-                axi_stamp, axi_step_name = axi_progress
-                if axi_stamp is not None:
-                    other_stamps.append(axi_stamp)
-                    other_since = max((s for s in other_stamps if s is not None), default=None)
         if other_since is not None and self.now - other_since < self.ages["stalled_worker"]:
             return
-        if not (is_ship and run_step) and status_stamp is not None \
-                and self.now - status_stamp < self.ages["stalled_worker"]:
+        if status_stamp is not None and self.now - status_stamp < self.ages["stalled_worker"]:
             return
         status_out = self.bash(
             '. "$1"; last=$(last_status_line "$2" || :); '
@@ -1108,10 +917,6 @@ class Collector:
         wait = (waits[-1] if waits else declaration)[:150]
         if re.fullmatch(r"(?:harness |agent )?busy[.!]?", declaration.split(":", 1)[-1].strip(), re.I) and not waits:
             wait = ""
-        if active_step:
-            wait = f"pipeline step {str(active_step[0])[:100]}; step started at {active_step[1]}"
-        elif axi_step_name:
-            wait = f"pipeline step {str(axi_step_name)[:100]}"
         # Elapsed time belongs in age_seconds, not in the evidence identity: time
         # passing alone must not turn the same stalled obligation into changed work.
         progress = "last progress unknown" if since is None else f"last progress at {since}"
@@ -2301,19 +2106,12 @@ class WaitVerifier:
         if fields.get("kind") != "ship":
             return ""
         out = self.collector.bash(
-            '. "$1/fm-classify-lib.sh"; . "$1/fm-dod-lib.sh"; . "$1/fm-pr-lib.sh"; . "$1/fm-nm-run-lib.sh"; '
+            '. "$1/fm-classify-lib.sh"; . "$1/fm-dod-lib.sh"; . "$1/fm-pr-lib.sh"; '
             'pr() { fm_pr_url_parse "$1" 2>/dev/null && printf "%s\\n" "$FM_PR_URL"; }; '
             'if line=$(last_status_line "$2") && [[ $line == done* ]]; then status_line_note "$line" note; '
-            'pr "$(fm_dod_pr_url_from_done_note "$note")" && exit 0; fi; '
-            '[ -n "$3" ] && [ -d "$3" ] && command -v no-mistakes >/dev/null 2>&1 || exit 0; '
-            'branch=$(git -C "$3" symbolic-ref --quiet --short HEAD 2>/dev/null) || exit 0; '
-            'out=$(FM_NM_READ_PROGRESS=1 fm_nm_run_bounded "$3" "$4" axi status 2>/dev/null) || '
-            "{ [ \"$(fm_nm_strip_quotes \"$(fm_nm_field \"$out\" error)\")\" = \"repo not initialized (run 'no-mistakes init' first)\" ] "
-            '|| echo "?"; exit 0; }; '
-            '[ "$(fm_nm_strip_quotes "$(fm_nm_field "$out" branch)")" = "$branch" ] || exit 0; '
-            'pr "$(fm_nm_strip_quotes "$(fm_nm_field "$out" pr)")" || :',
-            BIN, path, fields.get("worktree", ""), str(self.collector.timeout)).strip()
-        return None if out == "?" else out
+            'pr "$(fm_dod_pr_url_from_done_note "$note")" && exit 0; fi',
+            BIN, path).strip()
+        return out
 
     def verify_source(self, source):
         if isinstance(source, dict) and source.get("kind") != "captain_hold" and not source.get("generation"):

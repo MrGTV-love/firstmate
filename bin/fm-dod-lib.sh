@@ -150,10 +150,18 @@
 . "$(d=${BASH_SOURCE[0]%/*}; [ "$d" != "${BASH_SOURCE[0]}" ] || d=.; cd "${d:-/}" && pwd)/fm-pr-lib.sh"
 # shellcheck source=bin/fm-classify-lib.sh
 . "$(d=${BASH_SOURCE[0]%/*}; [ "$d" != "${BASH_SOURCE[0]}" ] || d=.; cd "${d:-/}" && pwd)/fm-classify-lib.sh"
-# shellcheck source=bin/fm-nm-run-lib.sh
-. "$(d=${BASH_SOURCE[0]%/*}; [ "$d" != "${BASH_SOURCE[0]}" ] || d=.; cd "${d:-/}" && pwd)/fm-nm-run-lib.sh"
 # shellcheck source=bin/fm-brief-heading-lib.sh
 . "$(d=${BASH_SOURCE[0]%/*}; [ "$d" != "${BASH_SOURCE[0]}" ] || d=.; cd "${d:-/}" && pwd)/fm-brief-heading-lib.sh"
+
+fm_sha256_file() {  # <file>
+  if command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 "$1" 2>/dev/null | awk '{print $1}'
+  elif command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$1" 2>/dev/null | awk '{print $1}'
+  else
+    return 1
+  fi
+}
 
 fm_brief_worker_role() {  # <state-dir> <task-id> <code-root>
   local state=$1 task_id=$2 root=$3
@@ -265,14 +273,11 @@ fm_ship_rule_one() {  # <no-mistakes|direct-PR|local-only> <task-id> [branch] [<
     return 0
   fi
   case "$mode" in
-    direct-PR)
+    direct-PR|pr)
       printf '%s\n' "1. Never push to $target (push only your \`$branch\` branch). Never merge a PR."
       ;;
     local-only)
       printf '%s\n' "1. Never push to any remote and never open a PR. Work only on your \`$branch\` branch; firstmate handles the merge into local \`main\`."
-      ;;
-    no-mistakes)
-      printf '%s\n' "1. Never push to $target. Never merge a PR."
       ;;
     *)
       echo "error: fm_ship_rule_one: unknown delivery mode '$mode'" >&2
@@ -851,34 +856,6 @@ $(fm_brief_heading_body "$1" "# Task")" \
 # promoted: the section keeps the captain's words as --intent and retires the
 # verification plan and contract file, leaving the preflight and start commands
 # otherwise intact.
-fm_brief_intent_section() {  # <contract>
-  printf '\n# Current no-mistakes intent contract\n'
-  if [ -z "$1" ]; then
-    # shellcheck disable=SC2016 # Backticks are literal markdown in the brief.
-    printf '%s\n' \
-      'This task was dispatched before acceptance contracts, so its task record pins no acceptance contract; this section supersedes every earlier brief instruction to build a verification plan, pass one to no-mistakes, or pass a contract file as its intent.' \
-      'The verification-plan builder those instructions name was removed: skip the plan build step, never pass `--verification-plan`, and drop it and any contract-file input from every new-run command while keeping the rest of each command as written.' \
-      'Start every new no-mistakes run with only `--intent "<captain-intent>"`: the body of this brief'"'"'s `## Captain'"'"'s intent` subsection, or for a legacy brief only its words on lines marked `[captain] `, plus any later words the captain actually said, made self-sufficient as this brief already requires; omit it when reattaching to an existing run.' \
-      'If this brief has neither, stop and report that to firstmate instead of starting a run.' ''
-    return 0
-  fi
-  printf 'This section supersedes every earlier brief instruction about what no-mistakes receives as its intent.\n'
-  local path_q
-  printf -v path_q '%q' "$1"
-  # shellcheck disable=SC2016 # Backticks are literal markdown in the brief.
-  printf 'Start every new no-mistakes run with `--intent-file %s`: that file is this task'"'"'s adopted acceptance contract, pinned by sha256 in the task record when this task was dispatched.\n' "$path_q"
-  # shellcheck disable=SC2016 # Backticks are literal markdown in the brief.
-  printf 'Wherever an earlier instruction says `<contract>` or names this brief'"'"'s `contract=` line, it means that path.\n'
-  printf 'Pass no other intent or plan input, and never edit the contract; if it no longer matches what the captain asked, stop and report that to firstmate.\n\n'
-}
-
-fm_brief_intent_overlay() {  # <contract> <brief> [base-branch]
-  fm_brief_intent_section "$1"
-  [ -z "$1" ] || fm_nm_preflight_block "$2" "${3:-}" "$1"
-}
-
-# Succeed when text has a line other than blank lines and ATX headings, so a
-# scaffolded subheading alone never counts as content.
 fm_brief_text_has_content() {  # <text>
   printf '%s\n' "$1" | grep -Evq '^ {0,3}#{1,6}([[:space:]]|$)|^[[:space:]]*$'
 }
@@ -1010,101 +987,6 @@ fm_ask_user_escalation_block() {  # <data-dir> <task-id>
 EOF
 }
 
-# The no-mistakes new-run preflight and start path: the PR size and merge check
-# against a freshly fetched base, the contract passed as --intent-file, and the
-# memory-guarded admission.
-fm_nm_preflight_block() {  # <brief> [base-branch] [contract]
-  local root memory_q home_q prepush_q base_q contract_q contract_where
-  root=$(d=${BASH_SOURCE[0]%/*}; [ "$d" != "${BASH_SOURCE[0]}" ] || d=.; cd "${d:-/}/.." && pwd)
-  printf -v prepush_q '%q' "$root/bin/fm-prepush-check.sh"
-  printf -v memory_q '%q' "$root/bin/fm-mem-guard.sh"
-  printf -v home_q '%q' "${FM_HOME:-$root}"
-  # The base is fetched fresh into FETCH_HEAD, never into a shared tracking ref,
-  # so the size and merge checks judge the branch against current base.
-  base_q=HEAD
-  [ -z "${2:-}" ] || printf -v base_q '%q' "refs/heads/$2"
-  contract_q='<contract>'
-  contract_where="where \`<contract>\` is the absolute path on this brief's \`contract=\` line"
-  if [ -n "${3:-}" ]; then
-    printf -v contract_q '%q' "$3"
-    contract_where="the absolute path pinned for this task"
-  fi
-  cat <<EOF
-Before starting a new no-mistakes run, complete two fast local preflights so push-gate parks and unwired seams do not burn full pipeline rounds:
-1. Run \`git fetch --quiet --refmap= origin $base_q && bash $prepush_q --base FETCH_HEAD\` in this worktree. It reports your diff's changed-line count and largest files for the reviewer, checks that your branch merges cleanly with the freshly fetched base, runs any fast CI guards the repository ships, then runs any configured local \`pre-push\` hooks against \`merge-base..HEAD\`; fix any failure locally before starting the run.
-2. If your implementation spanned multiple layers or parallel subagent tracks, run a caller-wiring and boundary seam audit: verify every new writer, RPC or handler, schema field, and scope filter has a live production caller and an end-to-end boundary test exercising the seam, not just per-track unit tests.
-Pass \`--intent-file $contract_q\` when starting the run, $contract_where: the task's adopted acceptance contract, which the run grades the work against. Omit it when reattaching to an existing run.
-Start each NEW run through \`FM_HOME=$home_q $memory_q run -- no-mistakes axi run --intent-file $contract_q\`, keeping any unchanged base-branch or profile flags, not the bare run command.
-That path records a fresh host memory reading immediately before exec and refuses the new run with exit 75 while native memory pressure is high or its readings are unavailable; it never stops existing work.
-If it exits 75, do not retry it on your own: keep your branch and commits, append one \`paused:\` status line that quotes the printed reading's \`pressure_level\`, \`available_bytes\`, \`unused_bytes\`, \`compressor_bytes\`, \`swap_used_bytes\` and \`reasons\` as an external host-memory wait for firstmate to re-admit, then end your turn and start the run again only when firstmate tells you to.
-Reattach to existing runs and answer gates directly with no-mistakes; those calls must remain usable under pressure.
-
-EOF
-}
-
-# The forge-independent middle of the no-mistakes contract: how a worker drives
-# the pipeline, what it receives as intent, and the two firstmate-specific rules.
-# Written once; only the two sentences about a green PR depend on the forge,
-# because on gerrit the ci step is skipped and there is no PR to report.
-fm_nm_driving_block() {  # <forge>
-  local pr_return_line='' pr_reattach_clause=';' drive_block wait_cfg measured_runner
-  measured_runner=$(d=${BASH_SOURCE[0]%/*}; [ "$d" != "${BASH_SOURCE[0]}" ] || d=.; cd "${d:-/}" && pwd)/fm-duration.py
-  printf -v measured_runner '%q' "$measured_runner"
-  if [ "$1" != gerrit ]; then
-    pr_return_line="Only a drive call's return reports the green PR: \`no-mistakes axi status\` shows progress but never reports \`checks-passed\` while the ci step is still monitoring the PR for merge, so never wait on a status poll for the next gate or outcome.
-"
-    pr_reattach_clause="; once checks are green it returns \`checks-passed\` immediately, and"
-  fi
-  # Unless config/wait-no-turns-off opts out, select the foreground drive.
-  wait_cfg=${CONFIG:-${FM_CONFIG_OVERRIDE:-${FM_HOME:-}/config}}
-  if [ ! -e "$wait_cfg/wait-no-turns-off" ]; then
-    drive_block="Drive the run with ONE foreground \`no-mistakes axi run\` and let it block.
-It bounds its own hold for you: \`--wait\` (default 8m) exists precisely so a harness with a ten-minute command cap gets a structured return instead of being killed mid-hold.
-Declare that wait using the brief's status-reporting rule before the foreground drive call.
-Never background a wait, and never arm a timer to stand in for one: a backgrounded call returns in milliseconds, so it does not wait at all, and every timer left behind fires later as a paid wake for nothing.
-${pr_return_line}Whenever a drive call returns without a gate or an outcome - its own wait elapsed, or it was killed or timed out - that is not a failure: reattach at once by re-running \`no-mistakes axi run\` without flags, and issue the same foreground call again, one at a time, until a gate or outcome comes back${pr_reattach_clause} if it refuses because no run is active, read the finished outcome from \`no-mistakes axi status\`, unless that call was a fresh start and status shows no run created since it began, which the fresh-start rule above re-issues."
-  else
-    drive_block="One drive call blocks until the next gate or outcome, which routinely outlives what your harness lets a single command run: Claude Code kills a command at ten minutes maximum, while one fix round is capped around thirty minutes and up to three rounds chain.
-So background the drive call instead of sitting in one blocking hold your harness will kill, and read its return when it finishes.
-Declare that wait using the brief's status-reporting rule before waiting on the backgrounded drive call.
-Where a harness's own command limit is not established, assume it bounds commands and use that same backgrounded shape.
-${pr_return_line}Whenever a drive call returns without a gate or an outcome - its own wait elapsed, or it was killed or timed out - reattach at once by re-running \`no-mistakes axi run\` without flags, backgrounded the same way${pr_reattach_clause} if it refuses because no run is active, read the finished outcome from \`no-mistakes axi status\`, unless that call was a fresh start and status shows no run created since it began, which the fresh-start rule above re-issues."
-  fi
-  drive_block="$drive_block
-A drive call's own wait ending, or your harness's command bound passing, never kills the run, proves failure, or permits a final timeout blocker: the measured-command instructions above own long-command limits and progress checks, so judge continued work by output growth and cumulative process-tree CPU time.
-The helper never stops a wrapped drive call for silence, because the client waits quietly on the shared daemon; only the 6 hour wall clock limit stops one. Its measured p99 x 3 for the wrapped call's own key is only a slower_than_usual report line, not a stop and not a guessed tool wait.
-The per-step durations the helper imports from completed pipeline runs are record-only under \`no-mistakes-step.<step>\` and never set a drive call's ceiling."
-  cat <<EOF
-You drive no-mistakes by responding to its gates, not by implementing fixes.
-Follow the guidance no-mistakes itself provides for the mechanics: it loads when you invoke /no-mistakes, and \`no-mistakes axi run --help\` plus the \`help\` lines in each \`axi\` response are authoritative and version-matched to the installed binary.
-When starting no-mistakes, pass this task's adopted acceptance contract, the file this brief's \`contract=\` line names, as \`--intent-file <contract>\`.
-Never pass \`--intent\` text of your own, \`## Firstmate spec\`, or your own decisions and tradeoffs: the contract already resolves the captain's ask into self-sufficient criteria, so the no-mistakes skill's advice to enrich the intent with decisions and tradeoffs does not apply to Firstmate-dispatched work.
-If the contract no longer matches what the captain asked, stop and report that to firstmate instead of starting no-mistakes.
-Do not hand-edit, commit, or fix findings yourself while a run is active - the pipeline applies every fix.
-
-Start every fresh/new run through \`python3 $measured_runner run no-mistakes.run -- no-mistakes axi run --intent-file <contract> [<other new-run inputs>]\`; when a rerun is expressly authorized, issue it through the same runner as \`python3 $measured_runner run no-mistakes.run -- no-mistakes rerun\`, never as \`axi run\`.
-The measured runner and the memory guard may wrap each other in either order.
-Keep the original intent-file, base and profile arguments unchanged.
-Reattach and respond to the existing run normally, without new-run inputs.
-If a fresh-start call ends - killed, timed out, or by its harness bound - and a reattach refuses because no run is active and \`no-mistakes axi status\` shows no run created since the fresh-start call began, that start created no run, so issue it again through the measured runner the same way; when status shows such a run, read its outcome and never start another.
-
-$drive_block
-A killed or timed-out call is never evidence the daemon died: the daemon accepts your response immediately and runs the round in the background, so the call was only ever waiting for a read while the run kept working.
-Reattach and keep going rather than reporting the pipeline blocked; rule 7 owns the checks that decide when a pipeline block is real.
-
-Two firstmate-specific rules layer on top of that guidance:
-- ask-user findings are never yours to answer: escalate to firstmate using rule 6's ask-user format and stop.
-  Firstmate applies \`ask-user-authority\` and obtains any required captain decision.
-  When the decision comes back, feed it to the gate with \`no-mistakes axi respond\` and let the pipeline apply it - do not route the question to "the user" or implement the fix yourself.
-- NEVER pass \`--yes\` (or \`-y\`) to \`no-mistakes axi run\` or \`no-mistakes axi respond\`. It is banned fleet-wide.
-  It auto-resolves every gate including ask-user findings with no escalation, and answering your own ask-user finding is a hard rule violation.
-EOF
-}
-
-# How a worker on a forge=gerrit project publishes, shared by both publishing
-# modes so the one push, the Change-Id rule, and the ready report are written
-# once. gerrit-axi owns the squash mechanics; this names the one call and what
-# to read back from it.
 fm_gerrit_publish_block() {
   cat <<EOF
 Publish from this copy with \`gerrit-axi\`, never with \`git push\`:
@@ -1124,7 +1006,7 @@ EOF
 }
 
 fm_dod_block() {  # <mode> <task-id> [branch] [<forge>] [<base>] [<consent>] [<brief>] [<reconciled-source-sha256>]
-  local mode=$1 id=$2 forge=${4:-none} base=${5:-} consent=${6:-} brief=${7:-} reconciled=${8:-} contract_reconciled=''
+  local mode=$1 id=$2 forge=${4:-none} base=${5:-} consent=${6:-} reconciled=${8:-} contract_reconciled=''
   # The eighth argument binds a local-only task to the exact reconciled-successor
   # declaration bin/fm-spawn.sh --reconciled-source judges; it exists only there.
   if [ -n "$reconciled" ]; then
@@ -1134,11 +1016,10 @@ fm_dod_block() {  # <mode> <task-id> [branch] [<forge>] [<base>] [<consent>] [<b
     fi
     contract_reconciled=" reconciled-source=$reconciled"
   fi
-  if [ "$mode" = no-mistakes ] && [ -z "$brief" ]; then
-    echo "error: fm_dod_block: mode=no-mistakes needs the durable task brief its preflight checks" >&2
-    return 1
+  if [ "$mode" = pr ]; then
+    mode=direct-PR
   fi
-  local branch=${3:-fm/$id} pr_base='' nm_base='' base_q contract_forge='' contract_consent='' forge_cli=gh-axi draft_check closes_note closes_note_nm closes_check_nm closes_verify closes_read closes_edit
+  local branch=${3:-fm/$id} pr_base='' base_q contract_forge='' contract_consent='' forge_cli=gh-axi draft_check closes_note closes_verify closes_read closes_edit
   fm_forge_valid_for_mode "$forge" "$mode" fm_dod_block || return 1
   fm_base_branch_valid "$base" "$mode" "$forge" fm_dod_block || return 1
   if [ -n "$consent" ]; then
@@ -1165,16 +1046,10 @@ fm_dod_block() {  # <mode> <task-id> [branch] [<forge>] [<base>] [<consent>] [<b
   closes_verify="Read the PR body back with $closes_read. It must open with exactly one closes block: its first non-empty line must be the line \`<!-- firstmate-backlog-closes:begin -->\`, then only exact \`Closes-backlog-item: <item-id>\` lines, exact \`Train-member: <PR URL>\` lines (a GitHub, GitLab or Forgejo pull request URL, any repository) and empty lines, each with one space after the colon, nothing after the value and only plain printable ASCII (no tabs), then the line \`<!-- firstmate-backlog-closes:end -->\`, with the marker text \`firstmate-backlog-closes:\` on no other line of the body. If the block is missing, if it is not the first thing in the body, if any \`Closes-backlog-item:\` line is missing from it, or (for a merge train) any \`Train-member:\` line for a component that landed, or if the body holds a second block (for example one copied from your commit message), $closes_edit, then read the body again and confirm each of those lines is there, inside exactly one closes block, because a line outside the block closes nothing, and any text above the block, a quoted copy of the block, a missing end line, any other line inside the block or the marker text anywhere else makes the merge refuse the whole body: it closes nothing from it and reports every item id and pull request link it names."
   closes_note="Name the backlog items your change finishes in one closes block: the line \`<!-- firstmate-backlog-closes:begin -->\`, then \`Closes-backlog-item: $id\` and one such line for each other queued backlog item the change fixes, each exactly that form with nothing else on the line, then the line \`<!-- firstmate-backlog-closes:end -->\`. Put that block in your commit message and in the PR body, and keep exactly one closes block in the PR body. Put the block at the very top of the PR body: its begin line must be the body's first non-empty line, and each line inside it must be exactly one of those forms, one space after the colon, nothing after the value, plain printable ASCII, a \`Train-member:\` URL being a GitHub, GitLab or Forgejo pull request URL. Only the lines inside that block close anything: prose, a table or a line outside the block closes nothing. Any text above the block, a second or quoted copy of the block (even as an example in a code span, a fence or an element), or the marker text anywhere else makes the merge refuse the whole body and close nothing from it, so never write the marker text anywhere else in the body. If your PR is a merge train, add one \`Train-member: <PR URL>\` line inside the block for each component pull request that landed in it, and keep every one of them through the pipeline's body rewrite: a train body that loses its member lines closes no member item. A merge that bin/fm-pr-merge.sh confirms and records itself closes each named item (a queued, --auto or externally seen merge does not; backlog item fm-pr-close-items-queued-and-polled-merges owns that gap). The pipeline can rewrite the PR body after your commit, so as the last step before your final done, $closes_verify
 "
-  closes_note_nm="Name the backlog items your change finishes in one closes block: the line \`<!-- firstmate-backlog-closes:begin -->\`, then \`Closes-backlog-item: $id\` and one such line for each other queued backlog item the change fixes, each exactly that form with nothing else on the line, then the line \`<!-- firstmate-backlog-closes:end -->\`. Put that block in your commit message; the PR body must end up with exactly one closes block. Put the block at the very top of the PR body: its begin line must be the body's first non-empty line, and each line inside it must be exactly one of those forms, one space after the colon, nothing after the value, plain printable ASCII, a \`Train-member:\` URL being a GitHub, GitLab or Forgejo pull request URL. Only the lines inside that block close anything: prose, a table or a line outside the block closes nothing. Any text above the block, a second or quoted copy of the block (even as an example in a code span, a fence or an element), or the marker text anywhere else makes the merge refuse the whole body and close nothing from it, so never write the marker text anywhere else in the body. If your PR is a merge train, add one \`Train-member: <PR URL>\` line inside the block for each component pull request that landed in it, and keep every one of them through the pipeline's body rewrite: a train body that loses its member lines closes no member item. A merge that bin/fm-pr-merge.sh confirms and records itself closes each named item from the PR body (a queued, --auto or externally seen merge does not; backlog item fm-pr-close-items-queued-and-polled-merges owns that gap). The pipeline writes the PR body after this handoff, so you check the body only after /no-mistakes reports CI green, as described below.
-"
-  closes_check_nm="Before that done, check the PR body for the lines that close backlog items (at least \`Closes-backlog-item: $id\`) and, for a merge train, for one \`Train-member:\` line per component that landed, because the pipeline wrote the body after your commit. $closes_verify This edits only the PR body: commit nothing.
-"
-  [ "$forge" != gerrit ] || { closes_note=; closes_note_nm=; closes_check_nm=; }
+  [ "$forge" != gerrit ] || closes_note=
   if [ -n "$base" ]; then
     printf -v base_q '%q' "$base"
     pr_base=", against the base branch \`$base\` (\`--base $base_q\`), not the repository default"
-    nm_base="This task's base branch is \`$base\`, not the repository default: pass \`--base-branch $base_q\` on every \`no-mistakes axi run\` that starts a run, so the pipeline integrates newer commits from, opens its PR against, and watches CI for that branch.
-"
   fi
   case "$mode:$forge" in
     direct-PR:gerrit)
@@ -1191,42 +1066,6 @@ EOF
       cat <<EOF
 Do NOT run /no-mistakes.
 EOF
-      ;;
-    no-mistakes:gerrit)
-      cat <<EOF
-# Definition of done
-Delivery contract: mode=no-mistakes forge=gerrit shape=squash$contract_consent
-Ship branch: $branch
-This project's review server is Gerrit: it has no pull requests and no forge CI the pipeline can watch, so **no-mistakes runs here as a review pass that ends at a ready branch**, and you then publish that branch as one change.
-Pass \`--skip push,pr,ci\` on every \`no-mistakes axi run\` for this task, and skip nothing else: \`review\`, \`test\`, \`document\`, and \`lint\` are the whole point of the run.
-Those three are the only steps that reach a forge, and skipping them is a supported outcome, not a degraded one.
-The task is complete only when committed on your branch.
-When you believe it is complete, append \`done [at=<epoch>]: {summary}\` to the status file and stop.
-Firstmate will then instruct you to run /no-mistakes to validate.
-That first \`done:\` is the handoff that starts the pipeline; it is not a request to publish.
-
-EOF
-      fm_nm_preflight_block "$brief" "${base:-}"
-      fm_nm_driving_block "$forge"
-      cat <<EOF
-
-Because \`push\` is skipped, the pipeline's fixes DO NOT arrive in your checkout: each fix round commits onto a branch inside no-mistakes' own local gate repository, and with no push nothing carries those commits back to you.
-Your tree never goes dirty and nothing interrupts you, so a passed run whose fixes are still in the gate looks exactly like a passed run whose fixes you already have.
-You may not publish until you have closed that gap:
-1. After the run reaches its outcome, read \`branch_sync.next_action\` from \`no-mistakes axi status\`.
-2. When its code is \`recover_custody\`, run the exact command that status prints - \`no-mistakes axi sync --recover\` - and confirm \`branch_sync.state\` comes back \`custody_returned\` on a clean tree. The printed command is authoritative if it differs. The \`run_pipeline\` next action status reports after recovery is not an instruction to run again: the recovered head is the one the passed run validated, so publish it.
-   When its code is \`inspect_and_reconcile_manually\` instead, the pipeline head diverged from your submitted head and status offers no recovery yet.
-   Append \`blocked [at=<epoch>]: inspect_and_reconcile_manually\` and stop.
-   Firstmate returns custody through its bind-archive route (the \`validation-supervision\` skill) and sends you the exact steps; never reset, merge, cherry-pick, or start another run yourself. After a passing outcome, that route adopts the validated pipeline head and returns you to step 3 to publish without another run.
-3. Confirm with \`git log\` that \`$branch\` now carries every fix commit the run made, whether or not step 2 was needed.
-An unrecovered fix round is an unfinished task, never housekeeping: publishing without it is how the UNFIXED code reaches review.
-Your ready report is refused while the run still holds your branch, while its outcome is missing or not passing, or while your HEAD's tree differs from the run's result.
-
-When the run's outcome is passed, passed-with-skips, or passed-with-override and step 3 holds, publish.
-The squashed change carries only the oldest commit's message, so the pipeline's own fix commits never reach the reviewer's description; your report is how they reach the captain.
-After publishing and immediately before your ready report, append one line \`note [at=<epoch>]: pipeline changes: {finding} - {fix it made}; {finding} - {fix it made}\` to the status file, one short clause per finding the run fixed, taken from the run's \`fixes\` table and the gate findings its drive calls returned (\`no-mistakes axi logs --step <step> --full\` has the detail); write \`note [at=<epoch>]: pipeline changes: none\` when it fixed nothing.
-EOF
-      fm_gerrit_publish_block
       ;;
     direct-PR:*)
       cat <<EOF
@@ -1259,28 +1098,6 @@ A \`done:\` is accepted when the named head is on this project's shared local br
 Keep your branch a clean fast-forward onto the current default branch - if \`main\` has advanced, rebase onto it so the eventual merge stays a fast-forward.
 When it is implemented and committed, append \`done [at=<epoch>]: ready in branch $branch\` to the status file and stop.
 The configured merge authority approves the ready branch, then firstmate merges it into local \`main\` through the guarded fast-forward path.
-EOF
-      ;;
-    no-mistakes:*)
-      cat <<EOF
-# Definition of done
-Delivery contract: mode=no-mistakes$contract_forge$contract_consent
-Ship branch: $branch
-The task is complete only when committed on your branch.
-When you believe it is complete, append \`done [at=<epoch>]: {summary}\` to the status file and stop.
-Firstmate will then instruct you to run /no-mistakes to validate and ship a PR.
-That first \`done:\` is the handoff that starts the pipeline, which owns the push; it is not a request to push from this copy.
-${closes_note_nm}${nm_base}
-EOF
-      fm_nm_preflight_block "$brief" "${base:-}"
-      fm_nm_driving_block "$forge"
-      cat <<EOF
-
-After /no-mistakes reports CI green (the CI-ready return point - do not wait for it to keep monitoring in the background until merge), read the PR back from the forge and confirm it is not a draft $draft_check
-A draft cannot be merged, so a done report on one leaves the merge unasked.
-${closes_check_nm}Then append \`done [at=<epoch>]: PR {url} checks green\` and stop. You are finished.
-That CI-ready \`done:\` is accepted only when this copy's HEAD - your latest commit - is one the /no-mistakes run pushed, so commit nothing after the run; the check tests that commit, not merely that a branch moved.
-If you deliberately keep the PR a draft, append \`paused [at=<epoch>]: {why the draft is held}\` instead of done.
 EOF
       ;;
     *)
@@ -1340,14 +1157,10 @@ fm_dod_note_reports_published_change() {  # <note>
 # no-mistakes pre-validation done: is the pipeline handoff and is not gated.
 # Empty mode is treated as no-mistakes, the unregistered-project default.
 fm_dod_should_gate_ship_done() {  # <kind> <mode> <line>
-  local note
   [ "$1" = ship ] || return 1
   [ "$(status_line_verb "$3")" = "done" ] || return 1
-  note=$(status_line_note "$3")
   case "$2" in
-    direct-PR|local-only) return 0 ;;
-    no-mistakes|'')
-      fm_dod_note_reports_ci_ready "$note" || fm_dod_note_reports_published_change "$note" ;;
+    direct-PR|pr|local-only|'') return 0 ;;
     *) return 1 ;;
   esac
 }
@@ -1374,9 +1187,6 @@ fm_dod_meta_value() {  # <meta> <key>
 # fetched. A direct-PR worker pushes from its own copy, so its named head stays
 # that copy's HEAD and a later unpushed commit is refused.
 fm_dod_forge_head_is_named_head() {  # <mode>
-  case "$1" in
-    no-mistakes|'') return 0 ;;
-  esac
   return 1
 }
 
@@ -1471,71 +1281,6 @@ fm_dod_gerrit_change_carries_head() {  # <worktree> <url>
 # the read went silent, which is unknown rather than a failed run (the caller
 # says so, sets FM_NM_READ_STALLED so later reads in its process are unknown at
 # once, and the read is tried again later); 1 when the status is unreadable.
-fm_dod_nm_status_out() {  # <worktree>
-  local wt=$1 out rc=0 stall=${FM_DOD_NM_STALL_SECS:-}
-  case "$stall" in ''|*[!0-9]*|0*) stall=$(fm_progress_quiet_secs) ;; esac
-  out=$(FM_NM_READ_PROGRESS=1 fm_nm_run_checked "$wt" "$stall" axi status) || rc=$?
-  [ "$rc" -ne 124 ] || return 2
-  if [ "$rc" -ne 0 ] || ! printf '%s\n' "$out" | grep -q '^run:'; then
-    return 1
-  fi
-  printf '%s\n' "$out"
-}
-
-# Reason line for a status read that went silent: unknown, not a verdict.
-fm_dod_nm_unanswered() {  # <what the read was for>
-  printf '%s\n' "the no-mistakes run for this copy did not answer (no output or CPU progress), so $1 is unknown, not a verdict; read it again"
-}
-
-# 0 when the worker copy holds the result of its own passed no-mistakes run:
-# the run's outcome is passed, passed-with-skips or passed-with-override (the
-# passing set bin/fm-crew-state.sh reads), that pipeline owns no unreturned work (branch_sync.next_action.code is neither
-# recover_custody nor continue_active_run) and HEAD's tree equals the tree of the
-# pipeline's current head resolved in this copy. On a Gerrit project push is
-# skipped, so a fix round's commits stay in the gate until custody is recovered,
-# and a copy that publishes before recovering has a server patch set that agrees
-# with its own unfixed HEAD - the published-tree check alone accepts it. Trees
-# are compared rather than ancestry because the publish stamps a Change-Id and
-# rewrites the branch's messages. An unreadable status refuses, as an unreadable
-# change does. 1 when refused; stdout then holds a one-line reason.
-fm_dod_nm_custody_returned() {  # <worktree>
-  local wt=$1 out outcome code pipeline_head head_tree pipeline_tree rc=0
-  out=$(fm_dod_nm_status_out "$wt") || rc=$?
-  if [ "$rc" -eq 2 ]; then
-    FM_NM_READ_STALLED=1
-    fm_dod_nm_unanswered "whether its fixes are recovered"
-    return 2
-  elif [ "$rc" -ne 0 ]; then
-    printf '%s\n' "the no-mistakes run for this copy could not be read, so its fixes cannot be proven recovered"
-    return 1
-  fi
-  outcome=$(fm_nm_strip_quotes "$(fm_nm_field "$out" outcome)")
-  case "$outcome" in
-    passed|passed-with-skips|passed-with-override) ;;
-    *)
-      printf '%s\n' "the no-mistakes run for this copy has outcome ${outcome:-(none)}, not a pass, so the published work is not validated"
-      return 1 ;;
-  esac
-  code=$(fm_nm_branch_sync_nested "$out" next_action code)
-  case "$code" in
-    recover_custody|continue_active_run)
-      printf '%s\n' "the no-mistakes run still holds this copy's branch (next action $code), so its fixes are not recovered into the published work"
-      return 1 ;;
-  esac
-  pipeline_head=$(fm_nm_branch_sync_nested "$out" pipeline current_head)
-  [ -n "$pipeline_head" ] || pipeline_head=$(fm_nm_strip_quotes "$(fm_nm_field "$out" head_sha)")
-  head_tree=$(git -C "$wt" rev-parse --verify --quiet 'HEAD^{tree}' 2>/dev/null) || head_tree=
-  pipeline_tree=
-  if fm_pr_head_valid "$pipeline_head"; then
-    pipeline_tree=$(git -C "$wt" rev-parse --verify --quiet "$pipeline_head^{tree}" 2>/dev/null) || pipeline_tree=
-  fi
-  if [ -z "$head_tree" ] || [ -z "$pipeline_tree" ] || [ "$head_tree" != "$pipeline_tree" ]; then
-    printf '%s\n' "this copy's HEAD does not carry the no-mistakes run's result ${pipeline_head:-(unknown head)}, so the pipeline's fixes are not in the published work"
-    return 1
-  fi
-  return 0
-}
-
 # Refreshes <repo>'s remote-tracking refs from every remote except the local
 # no-mistakes gate, which is a validation copy on this machine: fetching it
 # would count work that no real remote holds. When <project> is given, its
@@ -1701,10 +1446,6 @@ fm_dod_accept_ship_done() {  # <kind> <mode> <worktree> <project> <line> [<state
       printf '%s\n' "named head $sha cannot be verified locally: forge read skipped"
       return 1
     fi
-    case "$mode" in
-      no-mistakes|'')
-        fm_dod_nm_custody_returned "$wt" || return $? ;;
-    esac
   fi
   if [ -n "$url" ] && fm_dod_recorded_pr_on_forge "$state" "$id" "$meta" "$mode" "$url"; then
     return 0

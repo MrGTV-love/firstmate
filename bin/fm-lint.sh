@@ -1546,7 +1546,6 @@ bin/fm-fleet-snapshot.sh	15453
 bin/fm-fleet-sync.sh	568
 bin/fm-fleet-view.sh	115
 bin/fm-forge-detect.sh	116
-bin/fm-gate-refuse-lib.sh	167
 bin/fm-gemini-lib.sh	165
 bin/fm-gh-rest.sh	7983
 bin/fm-git-strip-ai-trailers.sh	217
@@ -1588,7 +1587,6 @@ bin/fm-merge-outcome-lib.sh	10238
 bin/fm-model-catalog-lib.sh	467
 bin/fm-model-freshness.sh	617
 bin/fm-model-index.sh	717
-bin/fm-nm-run-lib.sh	566
 bin/fm-on.sh	468
 bin/fm-open-loops.sh	114
 bin/fm-operational-input.sh	368
@@ -1596,7 +1594,6 @@ bin/fm-parent-channel-lib.sh	316
 bin/fm-path-lib.sh	115
 bin/fm-peek.sh	868
 bin/fm-pending-reply-lib.sh	20007
-bin/fm-pipeline-spend.sh	2720
 bin/fm-pr-check.sh	23619
 bin/fm-pr-lib.sh	1718
 bin/fm-pr-merge.sh	32592
@@ -1827,7 +1824,6 @@ tests/fm-fleet-snapshot-view.test.sh	9835
 tests/fm-fleet-sync.test.sh	1318
 tests/fm-forge-detect.test.sh	768
 tests/fm-fork-free-helpers.test.sh	817
-tests/fm-gate-refuse.test.sh	1419
 tests/fm-gemini-harness.test.sh	1119
 tests/fm-gh-rest.test.sh	1267
 tests/fm-git-strip-ai-trailers.test.sh	3174
@@ -1880,7 +1876,6 @@ tests/fm-model-index.test.sh	5728
 tests/fm-model-picker.test.sh	900
 tests/fm-muse-harness.test.sh	4074
 tests/fm-muse-signals-live-e2e.test.sh	6831
-tests/fm-nm-test-contract.test.sh	667
 tests/fm-no-mistakes-required.test.sh	719
 tests/fm-omp-composer-box-live-e2e.test.sh	2019
 tests/fm-omp-fallback-chain-live-e2e.test.sh	1067
@@ -1909,7 +1904,6 @@ tests/fm-pi-seeded-home-trust-live-e2e.test.sh	818
 tests/fm-pi-watch-extension.test.sh	2420
 tests/fm-pi-watch-loader-live.test.sh	717
 tests/fm-pi-windows-shell-invocation.test.sh	716
-tests/fm-pipeline-spend.test.sh	968
 tests/fm-pr-check-security.test.sh	13798
 tests/fm-pr-merge-checks.test.sh	1280
 tests/fm-pr-merge-forges.test.sh	1250

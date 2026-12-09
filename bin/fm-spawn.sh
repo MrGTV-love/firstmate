@@ -1242,8 +1242,6 @@ fm_backlog_directory_present "$STATE" "state directory" || {
 . "$SCRIPT_DIR/fm-dsh-lib.sh"
 # shellcheck source=bin/fm-control-worktree-lib.sh
 . "$SCRIPT_DIR/fm-control-worktree-lib.sh"
-# shellcheck source=bin/fm-gate-refuse-lib.sh
-. "$SCRIPT_DIR/fm-gate-refuse-lib.sh"
 # shellcheck source=bin/fm-busy-lib.sh
 . "$SCRIPT_DIR/fm-busy-lib.sh"
 # shellcheck source=bin/fm-status-event-lib.sh
@@ -1279,10 +1277,6 @@ fm_backlog_directory_present "$STATE" "state directory" || {
 . "$SCRIPT_DIR/fm-spawn-harness-delivery-lib.sh"
 # shellcheck source=bin/fm-spawn-command-lib.sh
 . "$SCRIPT_DIR/fm-spawn-command-lib.sh"
-# Fail closed before any fleet mutation: a no-mistakes gate agent must never spawn
-# a direct report (see bin/fm-gate-refuse-lib.sh).
-FM_GATE_EVENT_TASK=$SPAWN_GUARD_TASK
-fm_refuse_if_gate_agent
 # The watcher guard runs after the read-only session launch policy preflight.
 KIND=ship
 KIND_SET=0
@@ -1634,7 +1628,7 @@ else
   # and record no delivery posture; secondmate spawns hardcode theirs.
   if [ "$KIND" = ship ]; then
     [ "$MODE_SET" -eq 1 ] || {
-      echo "error: ship spawns require --mode <no-mistakes|direct-PR|local-only>; resolve it at intake from the captain's instruction and the project's registered posture in data/projects.md" >&2
+      echo "error: ship spawns require --mode <direct-PR|pr|local-only>; resolve it at intake from the captain's instruction and the project's registered posture in data/projects.md" >&2
       exit 1
     }
     [ "$YOLO_SET" -eq 1 ] || {
@@ -1642,13 +1636,14 @@ else
       exit 1
     }
     case "$MODE" in
-    no-mistakes | direct-PR | local-only) ;;
-    no-mistakes-prod-only)
-      echo "error: no-mistakes-prod-only is a registry policy, not a task mode; classify this task's surface and resolve it to no-mistakes or direct-PR at intake" >&2
+    direct-PR | local-only) ;;
+    pr) MODE=direct-PR ;;
+    no-mistakes | no-mistakes-prod-only)
+      echo "error: --mode $MODE has been retired; use direct-PR (or pr)" >&2
       exit 1
       ;;
     *)
-      echo "error: --mode must be one of no-mistakes, direct-PR, local-only (got '$MODE')" >&2
+      echo "error: --mode must be one of direct-PR, pr, local-only (got '$MODE')" >&2
       exit 1
       ;;
     esac
@@ -4558,7 +4553,7 @@ if [ "$KIND" = ship ] || [ "$KIND" = scout ]; then
     CONTRACT_PATH=$(fm_brief_contract "$BRIEF") &&
       CONTRACT_REAL=$(python3 -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$CONTRACT_PATH") &&
       cp -- "$CONTRACT_REAL" "$CONTRACT_SNAP" 2>/dev/null &&
-      CONTRACT_SHA256=$(fm_nm_sha256_file "$CONTRACT_SNAP") && [ -n "$CONTRACT_SHA256" ] || {
+      CONTRACT_SHA256=$(fm_sha256_file "$CONTRACT_SNAP") && [ -n "$CONTRACT_SHA256" ] || {
       rm -f -- "$CONTRACT_SNAP"
       echo "error: task $ID: could not read the contract its brief names; dispatch refused" >&2
       "$SCRIPT_DIR/fm-guard-event.sh" spawn-brief-contract deny --task "$ID" --source-ok false 2>/dev/null || true
@@ -4660,10 +4655,7 @@ if [ "$KIND" = ship ] || [ "$KIND" = scout ]; then
         awk '{ sub(/\r$/, ""); print }' "$SOURCE_BRIEF" &&
         printf '\n# Dispatch egress capabilities\nRecorded destination classes: %s.\nNative semantic find is available only with semantic-search authorization and existing project/helper eligibility; otherwise it is absent.\nNever write or enlarge the task grant from a worker.\n' "$TASK_EGRESS" &&
         { if [ "$FM_SLOT_ADOPTED" = 1 ]; then fm_slot_contract_adopted "$BRANCH"; elif [ "$FM_SLOT_PROVISIONED" = 1 ]; then fm_slot_contract "$BRANCH"; fi; } &&
-        { [ -z "${1:-}" ] || cat "$1"; } &&
-        if [ "$KIND" = ship ] && [ "$MODE" = no-mistakes ]; then
-          fm_brief_intent_overlay "$CONTRACT_PATH" "$SOURCE_BRIEF" "$BASE_BRANCH"
-        fi
+        { [ -z "${1:-}" ] || cat "$1"; }
     } >"$tmp" || {
       rm -f -- "$tmp"
       echo "error: could not render current launch contract for $SOURCE_BRIEF" >&2
@@ -4678,10 +4670,9 @@ if [ "$KIND" = ship ] || [ "$KIND" = scout ]; then
   render_launch_brief || exit 1
 fi
 
-delivery_rigor_rank() { # <mode> -> 3 (most rigor) .. 1 (least); 0 = not a task mode
+delivery_rigor_rank() { # <mode> -> 2 (most rigor) .. 1 (least); 0 = not a task mode
   case "$1" in
-  no-mistakes) echo 3 ;;
-  direct-PR) echo 2 ;;
+  direct-PR | pr) echo 2 ;;
   local-only) echo 1 ;;
   *) echo 0 ;;
   esac
@@ -4794,7 +4785,7 @@ if [ "$KIND" = ship ]; then
   # unregistered project resolves to the same direct-PR standing default, which
   # is why the notice names the standing posture rather than the registry line. A
   # conditional policy is excluded: both of its legs are legitimate classifications.
-  if [ -n "$STANDING_MODE" ] && [ "$STANDING_MODE" != no-mistakes-prod-only ] &&
+  if [ -n "$STANDING_MODE" ] &&
     [ "$(delivery_rigor_rank "$MODE")" -lt "$(delivery_rigor_rank "$STANDING_MODE")" ]; then
     echo "notice: $ID ships mode=$MODE while the standing posture for $PROJ_NAME is $STANDING_MODE - less rigor than the captain's standing posture; proceed only on a current explicit captain instruction or an intake judgment you can state" >&2
   fi

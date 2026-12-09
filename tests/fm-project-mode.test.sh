@@ -42,7 +42,7 @@ run_forge() {
 [ "$(run_forge flagged)" = "none" ] || fail "mode and +yolo with no forge token must report forge none: $(run_forge flagged)"
 pass "fm-project-mode: an entry with no forge token reports forge none and keeps its two-word default output"
 
-[ "$(run_mode lab)" = "no-mistakes off" ] || fail "lab entry's mode output changed: $(run_mode lab)"
+[ "$(run_mode lab)" = "direct-PR off" ] || fail "lab entry's mode output changed: $(run_mode lab)"
 [ "$(run_forge lab)" = "forgejo" ] || fail "forge=forgejo after the mode token did not resolve: $(run_forge lab)"
 err=$(FM_DATA_OVERRIDE="$DATA" "$PROJECT_MODE" lab 2>&1 >/dev/null)
 [ -z "$err" ] || fail "a registered forge=forgejo warned: $err"
@@ -63,7 +63,7 @@ for flag in "" --forge; do
 done
 pass "fm-project-mode: forge=forgejo on local-only is refused like every forge"
 
-[ "$(run_mode colon)" = "no-mistakes off" ] || fail "a colon-spelled token changed the posture: $(run_mode colon)"
+[ "$(run_mode colon)" = "direct-PR off" ] || fail "a colon-spelled token changed the posture: $(run_mode colon)"
 [ "$(run_forge colon)" = "none" ] || fail "forge:forgejo must not bind a forge; only forge=forgejo does: $(run_forge colon)"
 pass "fm-project-mode: the colon spelling forge:forgejo is not a forge binding"
 

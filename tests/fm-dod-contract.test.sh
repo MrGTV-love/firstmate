@@ -155,10 +155,12 @@ Update badge check.
 # Definition of done
 EOF
 
-  out=$(FM_HOME="$home" fm_dod_block no-mistakes c6-task fm/c6-task none '' '' "$brief") \
-    || fail 'C6: fm_dod_block no-mistakes failed'
-  assert_contains "$out" 'no-mistakes axi run --intent-file <contract>' \
-    'C6: worker launch instructions must start no-mistakes axi run with the task contract as --intent-file'
+  out=$(FM_HOME="$home" fm_dod_block no-mistakes c6-task fm/c6-task none '' '' "$brief" 2>&1) \
+    && fail 'C6: fm_dod_block must refuse retired mode=no-mistakes'
+  out=$(FM_HOME="$home" fm_dod_block direct-PR c6-task fm/c6-task none '' '' "$brief") \
+    || fail 'C6: fm_dod_block direct-PR failed'
+  assert_contains "$out" 'Delivery contract: mode=direct-PR' \
+    'C6: direct-PR block must declare mode=direct-PR'
   assert_not_contains "$out" '--verification-plan' \
     'C6: worker launch instructions still pass a separate verification plan'
 

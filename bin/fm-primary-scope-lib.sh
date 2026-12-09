@@ -89,18 +89,10 @@ fm_primary_scope_matches() {
 # already present).
 fm_supervisor_hook_active() {
   local root=$1 home=$2 state=$3
-  if ! declare -F fm_is_gate_agent >/dev/null 2>&1 \
-    && [ -r "$_FM_PRIMARY_SCOPE_DIR/fm-gate-refuse-lib.sh" ]; then
-    # shellcheck source=bin/fm-gate-refuse-lib.sh
-    . "$_FM_PRIMARY_SCOPE_DIR/fm-gate-refuse-lib.sh"
-  fi
   if ! declare -F fm_is_non_supervisor_session >/dev/null 2>&1 \
     && [ -r "$_FM_PRIMARY_SCOPE_DIR/fm-hook-host-lib.sh" ]; then
     # shellcheck source=bin/fm-hook-host-lib.sh
     . "$_FM_PRIMARY_SCOPE_DIR/fm-hook-host-lib.sh"
-  fi
-  if declare -F fm_is_gate_agent >/dev/null 2>&1; then
-    fm_is_gate_agent "$root" && return 1
   fi
   if declare -F fm_is_non_supervisor_session >/dev/null 2>&1; then
     fm_is_non_supervisor_session && return 1

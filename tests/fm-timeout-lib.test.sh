@@ -460,9 +460,9 @@ test_nm_bounded_perl_bound_reaches_a_child_slow_to_start() {
   done
   fm_test_track_process "$fixture/pid" "$stub"
   (
-    . "$ROOT/bin/fm-nm-run-lib.sh"
+    . "$ROOT/bin/fm-timeout-lib.sh"
     PATH="$fixture/bin" PERL5LIB="$SLOW_PGRP" PERL5OPT=-MSlowPgrp FM_STUB_PIDFILE="$fixture/pid" \
-      fm_nm_run_bounded "$fixture" 1 axi status
+      fm_run_timed 1 "$stub"
   ) >/dev/null 2>&1 || rc=$?
   [ "$rc" -eq 124 ] || fail "the expired no-mistakes bound did not report 124 (rc=$rc)"
   assert_stub_never_ran_or_is_gone "$fixture/pid" "$stub" "a no-mistakes call slow to start"
@@ -524,8 +524,8 @@ SH
     . "$ROOT/bin/fm-timeout-lib.sh"
     PATH="$PERL_ONLY" PERL5LIB="$dir" PERL5OPT=-MSlowStop FM_STUB_PIDFILE="$dir/pid" \
       fm_run_timed 1 bash -c '
-        . "$1/bin/fm-nm-run-lib.sh"
-        FM_TEST_SLOW_STOP=1 fm_nm_bounded "$2" 30 "$3"
+        . "$1/bin/fm-timeout-lib.sh"
+        FM_TEST_SLOW_STOP=1 fm_run_timed 30 "$3"
       ' _ "$ROOT" "$dir" "$stub"
   ) || rc=$?
   elapsed=$((SECONDS - started))
