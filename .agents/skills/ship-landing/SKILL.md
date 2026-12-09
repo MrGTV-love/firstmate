@@ -12,7 +12,7 @@ For PR-based ship tasks, the ready signal is `done [at=<epoch>]: PR <url>` immed
 `bin/fm-pr-ready-reconcile.sh` registers the ready signal from `bin/fm-crew-state.sh <id> --ready-pr`.
 If registration is refused, clear the named reason and let the next retry register it, or run `bin/fm-pr-check.sh <id> <PR url>` by hand.
 With `config/pr-degraded-watch` present, the armed merge poll also wakes the supervisor once when the ready PR/MR later degrades (failing check, failed head pipeline, merge-train drop) so the worker can be steered to fix it; [`docs/configuration.md`](../../../docs/configuration.md#degraded-pr-watch-configpr-degraded-watch) owns the rule.
-On an attempt-1 unrelated CI flake, run `gh run rerun <run-id> --failed` once on the same SHA without pushing a new commit or triggering a re-review.
+On a Stage-2 CI failure, route any attempt-1 `CI_OUTAGE` (exit `30`) rerun through `bin/fm-ci-rerun.py --run-id <run-id>` once on the same SHA without pushing a new commit or triggering a re-review; never auto-rerun `PRODUCT_DEFECT` (exit `10`), `POLICY_REFUSAL` (exit `20`), or `run_attempt >= 2`.
 `bin/fm-dod-lib.sh` owns the named-head gate on that ready signal: a ship `done:` whose named head exists only in the worker's disposable copy is not ready (`bin/fm-crew-state.sh` reports blocked, `bin/fm-pr-check.sh` refuses to register, and a secondmate does not publish that done upstream).
 Of those readers only `bin/fm-pr-check.sh` fetches the copy's remotes before it decides; register the PR before steering if a remote refresh is needed.
 A refusal that says it could not refresh a remote decided on the last-known refs, so retry it once that remote is reachable.
