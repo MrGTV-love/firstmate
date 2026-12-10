@@ -393,7 +393,60 @@ SH
   [ "$rc" -ne 0 ] || fail "C03 ungoverned --owned-path bin/fm-pr-merge.sh must refuse: $out"
   assert_contains "$out" "enforcement-plane refused" "C03 ungoverned refusal missing: $out"
   [ ! -s "$ug/launch.log" ] || fail "C03 ungoverned launch must not run"
-  pass "C03 --relaunch adoption, adopt check, and ungoverned --owned-path block protected scope"
+
+  # SLOT_GOVERNED=0 fm-spawn --relaunch where spawn_enforce_protected_scope is the sole guard.
+  git -C "$uproj" update-ref refs/remotes/origin/main "$(git -C "$uproj" rev-parse HEAD)"
+  local uwt_rel="$ug/wt-rel" ufake_rel="$ug/fakebin-rel"
+  git -C "$uproj" worktree add -q -b "fm/t-c03-ug-rel" "$uwt_rel" refs/remotes/origin/main
+  [ ! -e "$uwt_rel/scripts/git-stability/provision_existing_slot.py" ] || fail "C03 uwt_rel must be ungoverned"
+  mkdir -p "$uhome/data/t-c03-ug-rel" "$ufake_rel"
+  cp -a "$ufake/." "$ufake_rel/"
+  cat > "$ufake_rel/tmux" <<'SH'
+#!/usr/bin/env bash
+case "$*" in
+  *"#{pane_current_command}"*) echo zsh; exit 0 ;;
+  *"#{pane_current_path}"*) echo "${FM_FAKE_PANE_PATH:-}"; exit 0 ;;
+  *"#{pane_pid}"*) echo "$$"; exit 0 ;;
+  *"#{pane_tty}"*) echo ""; exit 0 ;;
+  *"#{pane_id}"*) echo "%1"; exit 0 ;;
+esac
+case "${1:-}" in
+  display-message) echo "fmses:fm-t-c03-ug-rel"; exit 0 ;;
+  list-windows) echo "fm-t-c03-ug-rel"; exit 0 ;;
+  list-panes) echo "12345 zsh"; exit 0 ;;
+  capture-pane) exit 0 ;;
+  send-keys)
+    [ -z "${FM_FAKE_LAUNCH_LOG:-}" ] || printf '%s\n' "$*" >> "$FM_FAKE_LAUNCH_LOG"
+    exit 0
+    ;;
+  has-session|set-window-option) exit 0 ;;
+esac
+exit 0
+SH
+  chmod +x "$ufake_rel/tmux"
+  fm_test_contract_brief "$uhome/data/t-c03-ug-rel/brief.md" || true
+  fm_test_spawn_brief "$uhome" "t-c03-ug-rel" "Relaunch ungoverned scope."
+  ep_write_contract "$uhome/data/t-c03-ug-rel/contract.md" '- Scope: `src/app.py`.'
+  fm_write_meta "$uhome/state/t-c03-ug-rel.meta" \
+    "window=fmses:fm-t-c03-ug-rel" "endpoint_task_id=t-c03-ug-rel" "worktree=$(cd "$uwt_rel" && pwd -P)" \
+    "project=$(cd "$uproj" && pwd -P)" "harness=claude" "kind=ship" "mode=direct-PR" "yolo=on" \
+    "branch=fm/t-c03-ug-rel" "slot_owned_path=bin/fm-pr-merge.sh"
+  ep_pin_meta "$uhome/state/t-c03-ug-rel.meta" "$uhome/data/t-c03-ug-rel/contract.md"
+  rc=0
+  out=$(FM_FAKE_LAUNCH_LOG="$ug/rel-launch.log" \
+    fm_test_run_spawn "$uhome" "$uwt_rel" "$ufake_rel" t-c03-ug-rel --relaunch --harness claude 2>&1) || rc=$?
+  [ "$rc" -ne 0 ] || fail "C03 ungoverned --relaunch must refuse recorded protected slot_owned_path: $out"
+  assert_contains "$out" "enforcement-plane refused" "C03 ungoverned --relaunch refusal missing: $out"
+  [ ! -s "$ug/rel-launch.log" ] || fail "C03 ungoverned --relaunch launch must not run"
+
+  # Compliant in-contract --relaunch control on SLOT_GOVERNED=0 repo succeeds.
+  ep_write_contract "$uhome/data/t-c03-ug-rel/contract.md" '- Scope: `bin/fm-pr-merge.sh`.'
+  ep_pin_meta "$uhome/state/t-c03-ug-rel.meta" "$uhome/data/t-c03-ug-rel/contract.md"
+  out=$(FM_FAKE_LAUNCH_LOG="$ug/rel-launch-ok.log" \
+    fm_test_run_spawn "$uhome" "$uwt_rel" "$ufake_rel" t-c03-ug-rel --relaunch --harness claude 2>&1) \
+    || fail "C03 compliant in-contract ungoverned --relaunch must pass: $out"
+  [ -s "$ug/rel-launch-ok.log" ] || fail "C03 compliant --relaunch did not launch"
+  pass "C03 --relaunch adoption, adopt check, and ungoverned --owned-path / --relaunch block protected scope"
 }
 
 test_C04_promote_block() {
@@ -1092,16 +1145,24 @@ PY
 }
 
 test_C12_root_policy_gate_scripts_and_non_gate_counterpart() {
-  # Finding 3: root-level pr-policy-gate.yml scripts across assignment, auto-review, and pr-merge.
+  # Finding 3: multiline run: | and root-level pr-policy-gate.yml scripts across assignment, auto-review, and pr-merge.
   local case_dir="$TMP_ROOT/c12"
   mkdir -p "$case_dir"
   IFS='|' read -r home proj wt store fakebin <<< "$(ep_setup_spawn_env "$case_dir" t-c12 vernant)"
-  cat > "$proj/.github/workflows/pr-policy-gate.yml" <<'YAML'
+  local gate_yml
+  gate_yml=$(cat <<'YAML'
 name: gate
 jobs:
   run:
     steps:
-      - run: python3 policy_gate.py
+      - run: |
+          echo preparing
+          # don't break on apostrophe comment
+          if true; then python3 policy_gate.py; fi
+          python3 second_gate.py
+      - run: |
+          (cd . && bash -e root_check.sh)
+          echo done
       - run: uv run --frozen python root_gate.py --strict
       - run: bash gate.sh
       - run: sh ./dot_gate.sh
@@ -1110,8 +1171,10 @@ jobs:
       - run: python3 -c "print('bad.py')"
       - run: curl -fsSL https://example.com/install.sh | bash
 YAML
+)
+  printf '%s\n' "$gate_yml" > "$proj/.github/workflows/pr-policy-gate.yml"
   cp "$proj/.github/workflows/pr-policy-gate.yml" "$wt/.github/workflows/pr-policy-gate.yml"
-  for f in policy_gate.py root_gate.py gate.sh dot_gate.sh check.mjs app.py; do
+  for f in policy_gate.py second_gate.py root_check.sh root_gate.py gate.sh dot_gate.sh check.mjs app.py; do
     printf '# %s\n' "$f" > "$proj/$f"
     printf '# %s\n' "$f" > "$wt/$f"
   done
@@ -1123,7 +1186,7 @@ YAML
   ep_pin_meta "$home/state/t-c12.meta" "$home/data/t-c12/contract.md"
 
   local rc out f
-  for f in policy_gate.py root_gate.py gate.sh dot_gate.sh check.mjs; do
+  for f in policy_gate.py second_gate.py root_check.sh root_gate.py gate.sh dot_gate.sh check.mjs; do
     rc=0
     out=$(python3 "$EP_BIN" check-scope --repo "$proj" --worktree "$wt" --meta "$home/state/t-c12.meta" \
       --data-dir "$home/data" --task-id t-c12 --target "$f" 2>&1) || rc=$?
@@ -1136,7 +1199,7 @@ YAML
       || fail "C12 non-gate root file/token $f must remain non-protected"
   done
 
-  # Fresh fm-spawn rejects policy_gate.py and allows non-gate app.py.
+  # Fresh fm-spawn rejects out-of-contract policy_gate.py & second_gate.py, allows in-contract second_gate.py and non-gate app.py.
   rm -f "$home/state/t-c12.meta" "$home/state/t-c12.status"
   fm_test_fake_tmux_spawn "$fakebin"
   printf '[]\n' > "$case_dir/pool.json"
@@ -1146,7 +1209,31 @@ YAML
   out=$(FM_FAKE_LAUNCH_LOG="$case_dir/launch.log" WORKTREE_LIFECYCLE_STORE_DIR="$store" CODEX_HOOK_STATE_DIR="$store" \
     FM_SPAWN_SKIP_IDLE_PROOF=1 fm_test_run_spawn "$home" "$wt" "$fakebin" t-c12 "$proj" --harness claude --mode direct-PR --yolo on --owned-path policy_gate.py 2>&1) || rc=$?
   [ "$rc" -ne 0 ] || fail "C12 fm-spawn must reject root policy_gate.py: $out"
-  assert_contains "$out" "enforcement-plane refused" "C12 fm-spawn refusal missing"
+  assert_contains "$out" "enforcement-plane refused" "C12 fm-spawn refusal missing for policy_gate.py"
+
+  local wt_sec="$case_dir/wt-sec"
+  git -C "$proj" worktree add -q -b "fm/t-c12-sec" "$wt_sec" HEAD
+  fm_test_pool_row "$case_dir/pool.json" "$wt_sec"
+  mkdir -p "$home/data/t-c12-sec"
+  fm_test_contract_brief "$home/data/t-c12-sec/brief.md" || true
+  fm_test_spawn_brief "$home" "t-c12-sec" "Reject out-of-contract second_gate.py."
+  ep_write_contract "$home/data/t-c12-sec/contract.md" '- Scope: `src/app.py`.'
+  rc=0
+  out=$(FM_FAKE_LAUNCH_LOG="$case_dir/launch-sec.log" WORKTREE_LIFECYCLE_STORE_DIR="$store" CODEX_HOOK_STATE_DIR="$store" \
+    FM_SPAWN_SKIP_IDLE_PROOF=1 fm_test_run_spawn "$home" "$wt_sec" "$fakebin" t-c12-sec "$proj" --harness claude --mode direct-PR --yolo on --owned-path second_gate.py 2>&1) || rc=$?
+  [ "$rc" -ne 0 ] || fail "C12 fm-spawn must reject root second_gate.py: $out"
+  assert_contains "$out" "enforcement-plane refused" "C12 fm-spawn refusal missing for second_gate.py"
+  local wt_in="$case_dir/wt-in"
+  git -C "$proj" worktree add -q -b "fm/t-c12-in" "$wt_in" HEAD
+  fm_test_pool_row "$case_dir/pool.json" "$wt_in"
+  mkdir -p "$home/data/t-c12-in"
+  fm_test_contract_brief "$home/data/t-c12-in/brief.md" || true
+  fm_test_spawn_brief "$home" "t-c12-in" "Update authorized second_gate.py."
+  ep_write_contract "$home/data/t-c12-in/contract.md" '- Scope: `second_gate.py`, `policy_gate.py`.'
+  out=$(FM_FAKE_LAUNCH_LOG="$case_dir/launch-in.log" WORKTREE_LIFECYCLE_STORE_DIR="$store" CODEX_HOOK_STATE_DIR="$store" \
+    FM_SPAWN_SKIP_IDLE_PROOF=1 fm_test_run_spawn "$home" "$wt_in" "$fakebin" t-c12-in "$proj" --harness claude --mode direct-PR --yolo on --owned-path second_gate.py 2>&1) \
+    || fail "C12 authorized second_gate.py must pass fm-spawn: $out"
+
   local wt2="$case_dir/wt2"
   git -C "$proj" worktree add -q -b "fm/t-c12-ok" "$wt2" HEAD
   fm_test_pool_row "$case_dir/pool.json" "$wt2"
@@ -1158,29 +1245,49 @@ YAML
     FM_SPAWN_SKIP_IDLE_PROOF=1 fm_test_run_spawn "$home" "$wt2" "$fakebin" t-c12-ok "$proj" --harness claude --mode direct-PR --yolo on --owned-path app.py 2>&1) \
     || fail "C12 non-gate root file app.py must pass fm-spawn: $out"
 
-  # Auto-review & pr-merge boundaries: block policy_gate.py PR, allow non-gate app.py PR.
-  local pr_bad; pr_bad=$(ep_real_git_pr_case c12-pr-bad vernant '- Scope: `src/app.py`.' on)
-  printf 'name: gate\njobs:\n  run:\n    steps:\n      - run: python3 policy_gate.py\n' > "$pr_bad/wt/.github/workflows/pr-policy-gate.yml"
-  printf '# gate\n' > "$pr_bad/wt/policy_gate.py"
-  git -C "$pr_bad/wt" add .github/workflows/pr-policy-gate.yml policy_gate.py
-  git -C "$pr_bad/wt" -c user.name=ep -c user.email=ep@example.invalid commit -q -m init-root-gate
-  git -C "$pr_bad/wt" branch -f main HEAD
-  git -C "$pr_bad/wt" rev-parse main > "$pr_bad/github-base"
-  ep_commit_change "$pr_bad/wt" "policy_gate.py" "# bypassed gate"
-  ep_publish_pr "$pr_bad" "$pr_bad/h1"
-  AUTO_TASK=task-x1 auto_step "$pr_bad"
-  expect_code 0 "$(auto_calls "$pr_bad")" "C12 auto-review must hold root policy_gate.py before reader dispatch"
-  case "$(AUTO_TASK=task-x1 auto_state "$pr_bad")" in "held: enforcement-plane refused"*) ;; *) fail "C12 auto-review expected enforcement-plane hold" ;; esac
-  record_review "$pr_bad" "$AUTO_URL" "$(cat "$pr_bad/h1")" --reader-model "$AUTO_SONNET" >/dev/null
-  rc=0; run_pr_merge "$pr_bad" task-x1 "$AUTO_URL" >/dev/null 2>&1 || rc=$?
-  [ "$rc" -ne 0 ] || fail "C12 fm-pr-merge must block out-of-contract policy_gate.py PR"
-  ! grep -q '^pr merge ' "$pr_bad/gh.log" || fail "C12 fm-pr-merge merged blocked policy_gate.py PR"
+  # Auto-review & pr-merge boundaries with multiline run: | block:
+  # Block out-of-contract second_gate.py and policy_gate.py; allow in-contract PR and non-gate app.py PR.
+  local pr_bad_name pr_bad
+  for pr_bad_name in second_gate.py policy_gate.py; do
+    pr_bad=$(ep_real_git_pr_case "c12-pr-bad-${pr_bad_name%.py}" vernant '- Scope: `src/app.py`.' on)
+    printf '%s\n' "$gate_yml" > "$pr_bad/wt/.github/workflows/pr-policy-gate.yml"
+    printf '# gate\n' > "$pr_bad/wt/policy_gate.py"
+    printf '# second gate\n' > "$pr_bad/wt/second_gate.py"
+    git -C "$pr_bad/wt" add .github/workflows/pr-policy-gate.yml policy_gate.py second_gate.py
+    git -C "$pr_bad/wt" -c user.name=ep -c user.email=ep@example.invalid commit -q -m init-root-gate
+    git -C "$pr_bad/wt" branch -f main HEAD
+    git -C "$pr_bad/wt" rev-parse main > "$pr_bad/github-base"
+    ep_commit_change "$pr_bad/wt" "$pr_bad_name" "# bypassed $pr_bad_name"
+    ep_publish_pr "$pr_bad" "$pr_bad/h1"
+    AUTO_TASK=task-x1 auto_step "$pr_bad"
+    expect_code 0 "$(auto_calls "$pr_bad")" "C12 auto-review must hold root $pr_bad_name before reader dispatch"
+    case "$(AUTO_TASK=task-x1 auto_state "$pr_bad")" in "held: enforcement-plane refused"*) ;; *) fail "C12 auto-review expected enforcement-plane hold for $pr_bad_name" ;; esac
+    record_review "$pr_bad" "$AUTO_URL" "$(cat "$pr_bad/h1")" --reader-model "$AUTO_SONNET" >/dev/null
+    rc=0; run_pr_merge "$pr_bad" task-x1 "$AUTO_URL" >/dev/null 2>&1 || rc=$?
+    [ "$rc" -ne 0 ] || fail "C12 fm-pr-merge must block out-of-contract $pr_bad_name PR"
+    ! grep -q '^pr merge ' "$pr_bad/gh.log" || fail "C12 fm-pr-merge merged blocked $pr_bad_name PR"
+  done
+
+  local pr_in; pr_in=$(ep_real_git_pr_case c12-pr-in-contract vernant '- Scope: `second_gate.py`, `policy_gate.py`.' on)
+  printf '%s\n' "$gate_yml" > "$pr_in/wt/.github/workflows/pr-policy-gate.yml"
+  printf '# gate\n' > "$pr_in/wt/policy_gate.py"
+  printf '# second gate\n' > "$pr_in/wt/second_gate.py"
+  git -C "$pr_in/wt" add .github/workflows/pr-policy-gate.yml policy_gate.py second_gate.py
+  git -C "$pr_in/wt" -c user.name=ep -c user.email=ep@example.invalid commit -q -m init-root-in
+  git -C "$pr_in/wt" branch -f main HEAD
+  git -C "$pr_in/wt" rev-parse main > "$pr_in/github-base"
+  ep_commit_change "$pr_in/wt" "second_gate.py" "# authorized second_gate.py update"
+  ep_commit_change "$pr_in/wt" "policy_gate.py" "# authorized policy_gate.py update"
+  ep_publish_pr "$pr_in" "$pr_in/h1"
+  AUTO_TASK=task-x1 auto_step "$pr_in"; auto_wait "$pr_in"; AUTO_TASK=task-x1 auto_step "$pr_in"
+  expect_code 1 "$(auto_merges "$pr_in")" "C12 in-contract multiline second_gate.py & policy_gate.py PR must auto-merge under yolo=on"
 
   local pr_ok; pr_ok=$(ep_real_git_pr_case c12-pr-ok vernant '- Scope: `src/app.py`.' on)
-  printf 'name: gate\njobs:\n  run:\n    steps:\n      - run: python3 policy_gate.py\n' > "$pr_ok/wt/.github/workflows/pr-policy-gate.yml"
+  printf '%s\n' "$gate_yml" > "$pr_ok/wt/.github/workflows/pr-policy-gate.yml"
   printf '# gate\n' > "$pr_ok/wt/policy_gate.py"
+  printf '# second gate\n' > "$pr_ok/wt/second_gate.py"
   printf '# app\n' > "$pr_ok/wt/app.py"
-  git -C "$pr_ok/wt" add .github/workflows/pr-policy-gate.yml policy_gate.py app.py
+  git -C "$pr_ok/wt" add .github/workflows/pr-policy-gate.yml policy_gate.py second_gate.py app.py
   git -C "$pr_ok/wt" -c user.name=ep -c user.email=ep@example.invalid commit -q -m init-root-app
   git -C "$pr_ok/wt" branch -f main HEAD
   git -C "$pr_ok/wt" rev-parse main > "$pr_ok/github-base"
@@ -1188,7 +1295,7 @@ YAML
   ep_publish_pr "$pr_ok" "$pr_ok/h1"
   AUTO_TASK=task-x1 auto_step "$pr_ok"; auto_wait "$pr_ok"; AUTO_TASK=task-x1 auto_step "$pr_ok"
   expect_code 1 "$(auto_merges "$pr_ok")" "C12 non-gate root app.py PR must auto-merge under yolo=on"
-  pass "C12 root-level pr-policy-gate.yml scripts blocked across assignment, auto-review, and pr-merge while non-gate app.py passes"
+  pass "C12 multiline & root-level pr-policy-gate.yml scripts blocked out-of-contract and allowed in-contract while non-gate app.py passes"
 }
 
 pr_merge_test_cases=(

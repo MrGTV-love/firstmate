@@ -147,6 +147,10 @@ SHELL_SAFE_CMD_PATH_RE = re.compile(
 SHELL_INTERPRETER_RE = re.compile(
     r"^(?:python(?:\d+(?:\.\d+)*)?|bash|sh|zsh|dash|ksh|node|bun|deno|tsx|ts-node|ruby|perl|source|\.)$"
 )
+SHELL_RESERVED_WORDS = frozenset({
+    "if", "then", "elif", "else", "do", "while", "until", "!", "{", "}",
+})
+POSIX_SHELLS = frozenset({"sh", "bash", "zsh", "dash", "ksh"})
 ENV_ASSIGN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=.*$")
 URL_RE = re.compile(r"https?://\S+")
 
@@ -276,30 +280,163 @@ def _o_nofollow_open_under_root(root_dir: str | Path, rel_path: str) -> bytes | 
             os.close(cur_fd)
 
 
+def _strip_yaml_comment(text: str) -> str:
+    """Strip an unquoted YAML inline comment (# preceded by whitespace)."""
+    in_sq = False
+    in_dq = False
+    i = 0
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if in_sq:
+            if ch == "'":
+                if i + 1 < n and text[i + 1] == "'":
+                    i += 2
+                    continue
+                in_sq = False
+        elif in_dq:
+            if ch == "\\" and i + 1 < n:
+                i += 2
+                continue
+            if ch == '"':
+                in_dq = False
+        else:
+            if ch == "'":
+                in_sq = True
+            elif ch == '"':
+                in_dq = True
+            elif ch == "#" and (i == 0 or text[i - 1] in (" ", "\t")):
+                return text[:i]
+        i += 1
+    return text
+
+
+def _unquote_yaml_scalar(val: str) -> str:
+    if len(val) >= 2 and val[0] == "'" and val[-1] == "'":
+        return val[1:-1].replace("''", "'")
+    if len(val) >= 2 and val[0] == '"' and val[-1] == '"':
+        return val[1:-1].replace('\\"', '"').replace("\\\\", "\\")
+    return val
+
+
+def _preprocess_shell_command(cmd_text: str) -> str:
+    """Resolve POSIX line continuations outside single quotes and strip unquoted # comments."""
+    text = cmd_text.replace("\r\n", "\n").replace("\r", "\n")
+    out: list[str] = []
+    i = 0
+    n = len(text)
+    in_sq = False
+    in_dq = False
+    at_boundary = True
+    while i < n:
+        ch = text[i]
+        if in_sq:
+            out.append(ch)
+            if ch == "'":
+                in_sq = False
+                at_boundary = False
+            i += 1
+            continue
+        if in_dq:
+            if ch == "\\" and i + 1 < n:
+                nxt = text[i + 1]
+                if nxt == "\n":
+                    i += 2
+                    continue
+                out.append(ch)
+                out.append(nxt)
+                i += 2
+                continue
+            out.append(ch)
+            if ch == '"':
+                in_dq = False
+                at_boundary = False
+            i += 1
+            continue
+        if ch == "\\" and i + 1 < n:
+            nxt = text[i + 1]
+            if nxt == "\n":
+                out.append(" ")
+                at_boundary = True
+                i += 2
+                continue
+            out.append(ch)
+            out.append(nxt)
+            at_boundary = False
+            i += 2
+            continue
+        if ch == "#" and at_boundary:
+            while i < n and text[i] != "\n":
+                i += 1
+            continue
+        out.append(ch)
+        if ch == "'":
+            in_sq = True
+            at_boundary = False
+        elif ch == '"':
+            in_dq = True
+            at_boundary = False
+        elif ch in (" ", "\t", "\n", ";", "&", "|", "(", ")"):
+            at_boundary = True
+        elif ch in ("{", "}") and at_boundary:
+            at_boundary = True
+        else:
+            at_boundary = False
+        i += 1
+    return "".join(out)
+
+
+def _split_with_shlex(text: str) -> list[list[str]]:
+    lexer = shlex.shlex(text, posix=True, punctuation_chars=";&|\n()")
+    lexer.whitespace = " \t\r"
+    lexer.whitespace_split = True
+    cmds: list[list[str]] = []
+    cur: list[str] = []
+    for tok in lexer:
+        if tok and all(ch in ";&|\n()" for ch in tok):
+            if cur:
+                cmds.append(cur)
+                cur = []
+        else:
+            cur.append(tok)
+    if cur:
+        cmds.append(cur)
+    return cmds
+
+
 def _split_shell_commands(cmd_text: str) -> list[list[str]]:
     """Split shell command text into token lists for each simple command."""
-    joined = re.sub(r"\\\r?\n", " ", cmd_text)
-    cmds: list[list[str]] = []
+    joined = _preprocess_shell_command(cmd_text)
     try:
-        lexer = shlex.shlex(joined, posix=True, punctuation_chars=";&|\n")
-        lexer.whitespace_split = True
-        cur: list[str] = []
-        for tok in lexer:
-            if tok in (";", "&", "&&", "|", "||", "\n", ";;"):
-                if cur:
-                    cmds.append(cur)
-                    cur = []
-            else:
-                cur.append(tok)
-        if cur:
-            cmds.append(cur)
-        return cmds
+        return _split_with_shlex(joined)
     except ValueError:
-        for line in joined.splitlines():
-            for seg in re.split(r"\s*(?:&&|\|\||[;|&])\s*", line.strip()):
-                parts = [p.strip("\"'") for p in seg.split() if p.strip("\"'")]
-                if parts:
-                    cmds.append(parts)
+        cmds: list[list[str]] = []
+        raw_lines = cmd_text.replace("\r\n", "\n").replace("\r", "\n").splitlines()
+        merged_lines: list[str] = []
+        buf = ""
+        for raw_line in raw_lines:
+            candidate = f"{buf} {raw_line}" if buf else raw_line
+            stripped = candidate.rstrip()
+            if stripped.endswith("\\") and not stripped.lstrip().startswith("#"):
+                bs_count = len(stripped) - len(stripped.rstrip("\\"))
+                if bs_count % 2 == 1:
+                    buf = stripped[:-1]
+                    continue
+            merged_lines.append(candidate)
+            buf = ""
+        if buf:
+            merged_lines.append(buf)
+        for line in merged_lines:
+            prep_line = _preprocess_shell_command(line)
+            if not prep_line.strip():
+                continue
+            try:
+                cmds.extend(_split_with_shlex(prep_line))
+            except ValueError:
+                for seg in re.split(r"\s*(?:&&|\|\||;;|[;|&()])\s*", prep_line.strip()):
+                    parts = [p.strip("\"'") for p in seg.split() if p.strip("\"'")]
+                    if parts:
+                        cmds.append(parts)
         return cmds
 
 
@@ -307,9 +444,24 @@ def _extract_scripts_from_shell_command(cmd_text: str) -> list[str]:
     """Extract repo-relative gate scripts (including root-level scripts) from run: shell commands."""
     found: list[str] = []
     runner_value_flags = {
-        "-w", "-x", "-q", "-r", "--require", "--config", "--import-map",
+        "-w", "-x", "-q", "-r", "-W", "--require", "--config", "--import-map",
         "--env-file", "--with", "-p", "--python", "--directory", "--project",
         "--from", "--index", "--group", "--only-group", "--extra", "--package",
+        "-C", "--chdir",
+    }
+    xargs_value_flags = {
+        "-I", "-J", "-L", "-n", "-P", "-s", "-E", "-d", "-a",
+        "--arg-file", "--max-args", "--max-procs", "--replace",
+        "--delimiter", "--eof", "--max-lines", "--max-chars",
+        "--process-slot-var",
+    }
+    wrapper_value_flags = {
+        "env": {"-u", "-C", "--unset", "--chdir"},
+        "sudo": {"-u", "-g", "-h", "-p", "-C", "-r", "-t", "-U", "--user", "--group", "--host", "--prompt", "--role", "--type"},
+        "exec": {"-a"},
+        "command": set(),
+        "nohup": set(),
+        "time": set(),
     }
     for tokens in _split_shell_commands(cmd_text):
         i = 0
@@ -317,15 +469,42 @@ def _extract_scripts_from_shell_command(cmd_text: str) -> list[str]:
         used_wrapper = False
         while i < n:
             tok = tokens[i]
+            if tok in SHELL_RESERVED_WORDS:
+                i += 1
+                continue
             if ENV_ASSIGN_RE.fullmatch(tok):
                 i += 1
                 continue
             base = os.path.basename(tok).lower()
-            if base in ("env", "exec", "command", "nohup", "sudo", "time"):
+            if base in wrapper_value_flags:
                 used_wrapper = True
+                val_flags = wrapper_value_flags[base]
                 i += 1
                 while i < n and tokens[i].startswith("-"):
-                    if tokens[i] in ("-u", "-C", "--unset", "--chdir") and i + 1 < n:
+                    flag = tokens[i]
+                    if flag == "--":
+                        i += 1
+                        break
+                    if base == "env" and flag in ("-S", "--split-string") and i + 1 < n:
+                        found.extend(_extract_scripts_from_shell_command(tokens[i + 1]))
+                        i = n
+                        break
+                    if flag in val_flags and i + 1 < n:
+                        i += 2
+                    else:
+                        i += 1
+                continue
+            if base == "xargs":
+                used_wrapper = True
+                i += 1
+                while i < n:
+                    flag = tokens[i]
+                    if flag == "--":
+                        i += 1
+                        break
+                    if not flag.startswith("-"):
+                        break
+                    if flag in xargs_value_flags and i + 1 < n:
                         i += 2
                     else:
                         i += 1
@@ -334,20 +513,27 @@ def _extract_scripts_from_shell_command(cmd_text: str) -> list[str]:
                 used_wrapper = True
                 i += 1
                 while i < n and (tokens[i].startswith("-") or re.fullmatch(r"\d+(?:\.\d+)?[smhd]?", tokens[i])):
-                    if tokens[i] in ("-n", "-s", "--signal", "-k") and i + 1 < n:
+                    if tokens[i] in ("-n", "-s", "--signal", "-k", "--kill-after", "--adjustment") and i + 1 < n:
                         i += 2
                     else:
                         i += 1
                 continue
-            if base in ("uv", "poetry", "pdm", "pipenv", "hatch") and i + 1 < n and tokens[i + 1] == "run":
-                used_wrapper = True
-                i += 2
-                while i < n and tokens[i].startswith("-"):
-                    if tokens[i].lower() in runner_value_flags and i + 1 < n:
-                        i += 2
+            if base in ("uv", "poetry", "pdm", "pipenv", "hatch"):
+                k = i + 1
+                while k < n and tokens[k].startswith("-"):
+                    if tokens[k].lower() in runner_value_flags and k + 1 < n:
+                        k += 2
                     else:
-                        i += 1
-                continue
+                        k += 1
+                if k < n and tokens[k] == "run":
+                    used_wrapper = True
+                    i = k + 1
+                    while i < n and tokens[i].startswith("-"):
+                        if tokens[i].lower() in runner_value_flags and i + 1 < n:
+                            i += 2
+                        else:
+                            i += 1
+                    continue
             if base in ("npx", "bunx"):
                 used_wrapper = True
                 i += 1
@@ -377,6 +563,7 @@ def _extract_scripts_from_shell_command(cmd_text: str) -> list[str]:
         j = i + 1
         if base in ("deno", "bun") and j < n and tokens[j] in ("run", "test", "check", "bundle", "compile", "x"):
             j += 1
+        is_posix_shell = base in POSIX_SHELLS
         stop_flags = False
         while j < n:
             arg = tokens[j]
@@ -384,11 +571,20 @@ def _extract_scripts_from_shell_command(cmd_text: str) -> list[str]:
                 stop_flags = True
                 j += 1
                 continue
-            if not stop_flags and arg.startswith("-"):
+            if not stop_flags and (arg.startswith("-") or (is_posix_shell and arg.startswith("+"))):
                 arg_low = arg.lower()
-                if arg_low in ("-c", "--command") and base in ("sh", "bash", "zsh", "dash", "ksh") and j + 1 < n:
-                    found.extend(_extract_scripts_from_shell_command(tokens[j + 1]))
-                    break
+                if is_posix_shell:
+                    if arg_low in ("-c", "--command") or (
+                        arg_low.startswith("-") and not arg_low.startswith("--") and "c" in arg_low[1:]
+                    ):
+                        if j + 1 < n:
+                            found.extend(_extract_scripts_from_shell_command(tokens[j + 1]))
+                        break
+                    if arg_low in ("-o", "+o") and j + 1 < n:
+                        j += 2
+                        continue
+                    j += 1
+                    continue
                 if (
                     arg_low in ("-m", "-c", "--module", "--command", "-e", "--eval", "-p", "--print")
                     or arg_low.startswith("-m")
@@ -424,15 +620,15 @@ def _extract_gate_scripts_from_yaml(text: str, source_label: str) -> set[str]:
         if not stripped or stripped.startswith("#"):
             idx += 1
             continue
-        code = URL_RE.sub("", stripped.split(" #", 1)[0])
+        code = URL_RE.sub("", _strip_yaml_comment(stripped))
         candidates = set(POLICY_SCRIPT_EXT_RE.findall(code))
         candidates.update(POLICY_RUNNER_RE.findall(code))
 
         m_run = YAML_RUN_KEY_RE.match(raw_line)
         if m_run:
             key_col = len(m_run.group(1))
-            val = m_run.group(2).split(" #", 1)[0].strip()
-            if YAML_BLOCK_SCALAR_RE.fullmatch(val):
+            val_raw = _strip_yaml_comment(m_run.group(2)).strip()
+            if YAML_BLOCK_SCALAR_RE.fullmatch(val_raw):
                 block_lines: list[str] = []
                 idx += 1
                 while idx < total:
@@ -445,16 +641,15 @@ def _extract_gate_scripts_from_yaml(text: str, source_label: str) -> set[str]:
                     nxt_indent = len(nxt) - len(nxt.lstrip(" \t"))
                     if nxt_indent <= key_col:
                         break
-                    if not nxt_strip.startswith("#"):
-                        block_lines.append(nxt.split(" #", 1)[0])
+                    block_lines.append(nxt)
                     idx += 1
                 block_text = "\n".join(block_lines)
-                candidates.update(POLICY_SCRIPT_EXT_RE.findall(URL_RE.sub("", block_text)))
-                candidates.update(POLICY_RUNNER_RE.findall(URL_RE.sub("", block_text)))
+                clean_block = URL_RE.sub("", _preprocess_shell_command(block_text))
+                candidates.update(POLICY_SCRIPT_EXT_RE.findall(clean_block))
+                candidates.update(POLICY_RUNNER_RE.findall(clean_block))
                 candidates.update(_extract_scripts_from_shell_command(block_text))
             else:
-                if len(val) >= 2 and val[0] == val[-1] and val[0] in ("'", '"'):
-                    val = val[1:-1]
+                val = _unquote_yaml_scalar(val_raw)
                 candidates.update(_extract_scripts_from_shell_command(val))
                 idx += 1
         else:

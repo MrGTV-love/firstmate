@@ -6663,7 +6663,12 @@ spawn_enforce_protected_scope() {
     targets+=("$path")
     has_target=1
   done
-  if [ "$SLOT_ADOPT" = 1 ] && [ -f "$meta_path" ]; then
+  if { [ "$SLOT_ADOPT" = 1 ] || [ "$RELAUNCH" = 1 ]; } && [ -f "$meta_path" ]; then
+    if [ "$RELAUNCH" = 1 ] && [ "$SLOT_GOVERNED" = 0 ]; then
+      while IFS= read -r path; do
+        [ -z "$path" ] || { targets+=("$path"); has_target=1; }
+      done < <(sed -n 's/^slot_owned_path=//p' "$meta_path")
+    fi
     manifest=$(fm_meta_get "$meta_path" slot_manifest)
     if [ -n "$manifest" ] && [ -f "$manifest" ] && [ ! -L "$manifest" ]; then
       while IFS= read -r path; do
