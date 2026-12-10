@@ -548,6 +548,12 @@ def compute_subtree_sha256(repo: Path, subpath: str, *, ref: str | None = None, 
                 continue
             meta, path_b = rec.split(b"\t", 1)
             parts = meta.decode("ascii").split()
+            if len(parts) != 3 or parts[2] != "0":
+                stage = parts[2] if len(parts) >= 3 else "unknown"
+                raise ReceiptError(
+                    "not-qualified",
+                    f"locked_tests_tree_sha: unmerged index entry (stage {stage}) at {path_b.decode('utf-8', errors='replace')!r}",
+                )
             mode, blob = parts[0], parts[1]
             entries.append((path_b.decode("utf-8"), mode, blob))
     else:

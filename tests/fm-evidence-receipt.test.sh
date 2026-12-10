@@ -437,7 +437,23 @@ FM_HOME="$FM_HOME" GIT_INDEX_FILE="$TMP/nonexistent-clean-index" python3 "$VERIF
   --receipt "$TMP/valid.json" --sig "$TMP/valid.sig" >/dev/null 2>&1 || rc=$?
 assert_rc 1 "$rc" "GIT_INDEX_FILE override cannot hide a tampered real git index"
 
-# Restore clean index before testing non-Ed25519 key and FM_OPENSSL_BIN isolation.
+# Restore clean index before testing stage-2 unmerged index entry, non-Ed25519 key, and FM_OPENSSL_BIN isolation.
+git -C "$REPO" reset --hard -q "$HEAD_SHA"
+
+# 11c. Replacing a stage-0 locked test entry with a stage-2 unmerged entry of the same blob fails closed.
+LOCKED_BLOB=$(git -C "$REPO" rev-parse "${HEAD_SHA}:tests/test_fee.py")
+printf '0 0000000000000000000000000000000000000000\ttests/test_fee.py\n100644 %s 2\ttests/test_fee.py\n' "$LOCKED_BLOB" \
+  | git -C "$REPO" update-index --index-info
+rc=0
+stage2_out=$(FM_HOME="$FM_HOME" python3 "$VERIFIER" verify \
+  --pr "https://github.com/MrGTV-love/vernant/pull/9999" \
+  --head "$HEAD_SHA" --repo "$REPO" --locked-tests-sha "$TESTS_SHA" \
+  --receipt "$TMP/valid.json" --sig "$TMP/valid.sig" 2>&1) || rc=$?
+assert_rc 1 "$rc" "unmerged stage-2 locked tests index entry fails closed"
+case "$stage2_out" in
+  *"unmerged index entry (stage 2)"*) ok "stage-2 index failure reports unmerged entry" ;;
+  *) fail "stage-2 index failure reports unmerged entry (got: $stage2_out)" ;;
+esac
 git -C "$REPO" reset --hard -q "$HEAD_SHA"
 
 # 12. Non-Ed25519 public key (EC P-256) is rejected before openssl verify.
