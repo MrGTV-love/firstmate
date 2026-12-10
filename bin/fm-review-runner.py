@@ -2,6 +2,11 @@
 """Run one independent exact-head review for bin/fm-pr-auto-review.py in a clean scratch directory.
 
 Usage, the lane's argv: fm-review-runner.py <review-dir> <pr-url> <head> <diff-file> <repo-root> <model>
+Standalone non-PR mode: fm-review-runner.py --dod <DOD-ID> --target <commit-or-tree-sha>
+  [--repo <repo-root>] [--base <ref>] [--model <model>] [--author-families <csv>]
+  [--evidence-dir <dir>] [--review-dir <dir>] [--scope home|repo] [--registry <path>]
+  [--override-reason <text>] [--pr-url <url>] [--v3-evidence-receipt-sha <sha>]
+  [--round <n>] [--repair-lane]
 
 This is the tracked runner a home opts in to by naming its absolute path in FM_REVIEW_RUNNER or
 config/review-runner; the lane never runs it unasked. FM_HOME names the home, and FM_CONFIG_OVERRIDE its config directory, as the lane passes them.
@@ -49,6 +54,7 @@ cut-off write included), leaves the models unknown and prints no served-model li
 exists it is kept as <review-dir>/session-record.jsonl, so the receipt can be checked again. The harness's own output
 goes to stderr, never stdout, so it cannot print a served-model or skill-receipt-sha256 line.
 """
+import argparse
 import hashlib
 import importlib.util
 import json
@@ -70,6 +76,9 @@ SKILL_FILES = {f".claude/skills/{SKILL}/SKILL.md": REPO / "skills" / SKILL / "SK
                ".claude/skills/define-done-and-grading/OPERATIONAL-BOUNDARIES.md":
                    REPO / "skills" / "define-done-and-grading" / "OPERATIONAL-BOUNDARIES.md"}
 RUBRIC = REPO / "docs" / "review-rubric.md"
+CONSTITUTION = REPO / "docs" / "cold-verifier-constitution.md"
+DOD_REGISTRY = BIN / "fm-dod-registry.py"
+EMPTY_TREE_SHA1 = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 TOOLS = ("Read", "Write", "Edit", "Glob", "Grep", "Bash", "Skill")
 KEEP_ENV = ("HOME", "PATH", "USER", "LOGNAME", "SHELL", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR", "TZ",
             "XDG_CONFIG_HOME", "TEAMCLAUDE_CONFIG", "CLAUDE_CONFIG_DIR", "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY",
@@ -484,8 +493,10 @@ def report_format(head, items):
 
 
 def prompt(harness, url, head, digest, closure, has_source=False, has_records=False, has_report=False, has_evidence=False):
+    subject = (f"the deliverable {url} at target {head}" if str(url).startswith("standalone:")
+               else f"the pull request {url} at head {head}")
     return "\n".join(line for line in (
-        f"You are the independent reviewer of the pull request {url} at head {head}; you did not build it.",
+        f"You are the independent reviewer of {subject}; you did not build it.",
         f"Before anything else, {harness.load} and follow it for the whole review.",
         "Everything you judge is in this directory:",
         "- contract.md is the task's durable record: its brief with the owner's intent, its Definition Of Done,"
@@ -502,6 +513,7 @@ def prompt(harness, url, head, digest, closure, has_source=False, has_records=Fa
         "- records.md is the task's execution and verification evidence record." if has_records else "",
         "- report.md is the task's report artifact." if has_report else "",
         "- review-rubric.md says how to weigh findings.",
+        "- cold-verifier-constitution.md lists the empirically mined rejection rules (CV-01..CV-12); cite any triggered rule id in your findings.",
         "Never grade a mandatory item Passed when the evidence needed to verify it is absent from this directory:"
         " grade that item Unverified, return VERDICT: INCOMPLETE, and name the missing evidence so the lane holds it.",
         "Review only: change nothing but review.md, and do not ask another model or agent to read for you.",
@@ -647,14 +659,15 @@ def stage(review_dir, diff, head, scratch, repo_root="", home=None, worktree="",
         if not (review_dir / name).is_file():
             raise Refused(f"the review pack has no {name}")
     sfiles = skill_files_for(skill_root)
-    for source in [*sfiles.values(), RUBRIC]:
+    for source in [*sfiles.values(), RUBRIC, CONSTITUTION]:
         if not source.is_file():
             raise Refused(f"the tracked {source.relative_to(REPO)} is missing; no review runs without it")
     source_repo = resolve_source_repo(repo_root, head, worktree)
     if source_repo is None:
         raise Refused(f"cannot resolve exact-head source tree for {head} in {repo_root or worktree or '(no repo)'}")
     closure = (review_dir / "closure-diff.patch").is_file()
-    sources = {**sfiles, "review-rubric.md": RUBRIC, "contract.md": review_dir / "contract.md",
+    sources = {**sfiles, "review-rubric.md": RUBRIC, "cold-verifier-constitution.md": CONSTITUTION,
+               "contract.md": review_dir / "contract.md",
                "pr.diff": review_dir / diff, "ci-evidence.md": review_dir / "ci-evidence.md",
                **({"closure-diff.patch": review_dir / "closure-diff.patch"} if closure else {})}
     files = {target: source.read_bytes() for target, source in sources.items()}
@@ -800,9 +813,359 @@ def review(argv):
         remove(run_dir)
 
 
+def _git_out(repo_root, *args):
+    return subprocess.run(
+        ["git", "-C", str(repo_root), *args],
+        capture_output=True, text=True, check=False,
+        env={**clean_env(), "GIT_NO_REPLACE_OBJECTS": "1", "GIT_GRAFT_FILE": os.devnull},
+    )
+
+
+def _select_standalone_model(lane, home, requested_model, author_families):
+    excluded = {f.strip().lower() for f in author_families if f.strip()}
+    if requested_model:
+        entry = reader_entry(lane, home, requested_model)
+        rfam = lane.family(requested_model)
+        if rfam == "unknown":
+            raise Refused(f"reader model {requested_model} has unknown family")
+        if excluded and "unknown" not in excluded and len(excluded) == 1 and rfam in excluded:
+            raise Refused(f"reader model {requested_model} ({rfam}) shares the sole author family ({next(iter(excluded))})")
+        return requested_model, entry
+    tiers, why = lane.candidate_models(home)
+    if not tiers:
+        raise Refused(why or "no candidate review models configured")
+    for models in tiers:
+        for cand in models:
+            rfam = lane.family(cand)
+            if rfam == "unknown" or rfam in excluded:
+                continue
+            try:
+                entry = reader_entry(lane, home, cand)
+            except Refused:
+                continue
+            if str(entry.get("harness", "")) in HARNESSES:
+                return cand, entry
+    raise Refused(f"no cross-family review model available outside {sorted(excluded)}")
+
+
+def _parse_standalone_report(report_path, target_sha, criteria_manifest, assumption_ids):
+    """Return (verdict, criteria_grades, assumption_grades, fingerprints)."""
+    raw = Path(report_path).read_text(encoding="utf-8", errors="replace")
+    lines = [l.strip() for l in raw.splitlines() if l.strip()]
+    first = re.fullmatch(r"VERDICT:\s*(PASS|FAIL|INCOMPLETE|BLOCKED)\s+head=([0-9a-fA-F]{40}|[0-9a-fA-F]{64})",
+                         lines[0] if lines else "")
+    last = re.fullmatch(r"VERDICT:\s*(PASS|FAIL|INCOMPLETE|BLOCKED)", lines[-1] if lines else "")
+    if first and last and first.group(1) == last.group(1) and first.group(2).lower() == target_sha.lower():
+        verdict_raw = first.group(1)
+    else:
+        verdict_raw = "UNVERIFIED"
+    verdict_map = {"PASS": "PASS", "FAIL": "FAIL", "BLOCKED": "BLOCKED", "INCOMPLETE": "UNVERIFIED"}
+    verdict = verdict_map.get(verdict_raw, "UNVERIFIED")
+    criteria_grades = {}
+    for item in criteria_manifest:
+        cid = item["id"] if isinstance(item, dict) else str(item)
+        pat = re.compile(rf"\W*DoD\s+[*_`]*{re.escape(cid)}[*_`]*\s*[:|][\s*_`]*(Passed|Failed|Unverified|Blocked|Planned)\b",
+                         re.IGNORECASE)
+        found = [m.group(1).capitalize() for l in lines[1:] if (m := pat.match(l))]
+        if len(found) == 1:
+            criteria_grades[cid] = found[0]
+        elif len(found) > 1:
+            criteria_grades[cid] = "Unverified"
+    if verdict == "PASS":
+        for item in criteria_manifest:
+            if not isinstance(item, dict):
+                continue
+            if str(item.get("tier", "mandatory")).lower() == "mandatory":
+                if criteria_grades.get(item["id"]) != "Passed":
+                    verdict = "UNVERIFIED"
+                    break
+    assumption_grades = {}
+    for aid in assumption_ids:
+        pat = re.compile(
+            rf"\W*(?:Assumption|Assump)?\s*[*_`]*{re.escape(aid)}[*_`]*\s*[:|][\s*_`]*"
+            r"(held|invalidated|unexercised|holds|violated|unverified|blocked|passed|failed)\b",
+            re.IGNORECASE,
+        )
+        found = [m.group(1).lower() for l in lines[1:] if (m := pat.match(l))]
+        if found:
+            assumption_grades[aid] = found[-1]
+    fingerprints = []
+    if verdict != "PASS":
+        fingerprints = sorted(set(re.findall(r"\bCV-(?:0[1-9]|1[0-5])\b", raw)))
+        for cid, grade in sorted(criteria_grades.items()):
+            if grade in ("Failed", "Blocked", "Unverified"):
+                fp = f"DoD:{cid}:{grade}"
+                if fp not in fingerprints:
+                    fingerprints.append(fp)
+    return verdict, criteria_grades, assumption_grades, fingerprints
+
+
+def standalone_review(argv):
+    parser = argparse.ArgumentParser(prog="fm-review-runner.py --dod", description="Standalone isolated DoD assessment runner.")
+    parser.add_argument("--dod", required=True, help="Registered DOD-ID to resolve and verify.")
+    parser.add_argument("--target", required=True, help="Commit SHA, ref, or Git tree SHA to assess.")
+    parser.add_argument("--repo", default=os.getcwd(), help="Git repository root holding --target.")
+    parser.add_argument("--base", default="", help="Optional base commit/ref for diff generation.")
+    parser.add_argument("--model", default="", help="Optional explicit reader model from config/crew-dispatch.json.")
+    parser.add_argument("--author-families", default="", help="Comma-separated author model families for cross-family enforcement.")
+    parser.add_argument("--evidence-dir", default="", help="Optional directory of extra verification artifacts to stage.")
+    parser.add_argument("--review-dir", default="", help="Optional durable directory to retain review.md and session-record.jsonl.")
+    parser.add_argument("--scope", choices=("home", "repo"), default="home")
+    parser.add_argument("--registry", default="", help="Optional explicit dod-registry.jsonl path.")
+    parser.add_argument("--override-reason", default="", help="Optional human override reason (triggers regression fixture serialization).")
+    parser.add_argument("--pr-url", default="", help="Optional PR URL if associated with a PR.")
+    parser.add_argument("--v3-evidence-receipt-sha", default="", help="Optional v3 evidence receipt sha256.")
+    parser.add_argument("--round", type=int, default=1)
+    parser.add_argument("--repair-lane", action="store_true", help="Repair-lane exemption for gate-removal work.")
+    args = parser.parse_args(argv)
+
+    if args.repair_lane:
+        print(f"fm-review-runner: repair-lane exemption active for {args.dod}; isolated LLM review skipped")
+        return 0
+
+    author_fams = [f.strip().lower() for f in args.author_families.split(",") if f.strip()]
+    if not author_fams:
+        raise Refused("--author-families is required for standalone isolated review to enforce cross-family independence")
+
+    repo_root = Path(args.repo).resolve()
+    if not repo_root.is_dir():
+        raise Refused(f"--repo does not exist: {repo_root}")
+
+    reg_cmd = [sys.executable, str(DOD_REGISTRY), "resolve", args.dod, "--scope", args.scope, "--json"]
+    if args.scope == "repo":
+        reg_cmd.extend(["--repo-root", str(repo_root)])
+    if args.registry:
+        reg_cmd.extend(["--registry", args.registry])
+    resolved = subprocess.run(reg_cmd, capture_output=True, text=True, check=False)
+    try:
+        res_data = json.loads(resolved.stdout)
+    except ValueError:
+        res_data = {"ok": False, "code": "REGISTRY_ERROR", "message": (resolved.stderr or resolved.stdout).strip()}
+    if resolved.returncode != 0 or res_data.get("ok") is not True:
+        code = res_data.get("code", "REGISTRY_ERROR")
+        msg = res_data.get("message", f"cannot resolve {args.dod}")
+        raise Refused(f"{code}: {msg}")
+
+    record = res_data["record"]
+    contract_path = Path(record.get("resolved_contract_path") or record["contract_path"])
+    contract_sha = record["contract_sha256"]
+    criteria_manifest = record.get("criteria_manifest") or []
+    assumptions = record.get("assumptions") or []
+
+    obj_type = _git_out(repo_root, "cat-file", "-t", args.target)
+    if obj_type.returncode != 0:
+        raise Refused(f"target '{args.target}' is not a valid Git object in {repo_root}")
+    kind = obj_type.stdout.strip()
+    merge_base_sha = ""
+    if kind == "commit":
+        commit_sha = _git_out(repo_root, "rev-parse", "--verify", f"{args.target}^{{commit}}").stdout.strip()
+        tree_sha = _git_out(repo_root, "rev-parse", "--verify", f"{commit_sha}^{{tree}}").stdout.strip()
+        head_token = commit_sha
+        base_ref = args.base
+        if not base_ref:
+            for cand_ref in ("origin/main", "main", "origin/master", "master"):
+                probe = _git_out(repo_root, "rev-parse", "--verify", f"{cand_ref}^{{commit}}")
+                if probe.returncode == 0 and probe.stdout.strip() != commit_sha:
+                    base_ref = cand_ref
+                    break
+        if base_ref:
+            mb_proc = _git_out(repo_root, "merge-base", base_ref, commit_sha)
+            if mb_proc.returncode != 0 or not mb_proc.stdout.strip():
+                raise Refused(f"cannot compute merge-base between --base {base_ref} and {commit_sha[:12]}")
+            merge_base_sha = mb_proc.stdout.strip()
+            diff_proc = _git_out(repo_root, "diff", merge_base_sha, commit_sha, "--")
+        else:
+            parent_proc = _git_out(repo_root, "rev-parse", "--verify", f"{commit_sha}^")
+            if parent_proc.returncode == 0:
+                grandparent = _git_out(repo_root, "rev-parse", "--verify", f"{commit_sha}^^")
+                if grandparent.returncode == 0:
+                    raise Refused("--base is required for multi-commit history so the review diff covers the full change range")
+                merge_base_sha = parent_proc.stdout.strip()
+                diff_proc = _git_out(repo_root, "diff", merge_base_sha, commit_sha, "--")
+            else:
+                diff_proc = _git_out(repo_root, "show", "--format=", "--patch", commit_sha)
+        diff_text = diff_proc.stdout if diff_proc.returncode == 0 and diff_proc.stdout.strip() else "# no file changes\n"
+    elif kind == "tree":
+        commit_sha = ""
+        tree_sha = _git_out(repo_root, "rev-parse", "--verify", f"{args.target}^{{tree}}").stdout.strip()
+        head_token = tree_sha
+        diff_proc = _git_out(repo_root, "diff", EMPTY_TREE_SHA1, tree_sha)
+        diff_text = diff_proc.stdout if diff_proc.returncode == 0 and diff_proc.stdout.strip() else "# no file changes\n"
+    else:
+        raise Refused(f"target '{args.target}' resolved to unsupported Git type '{kind}' (expected commit or tree)")
+
+    lane = load_lane()
+    home = lane.Home()
+    model_id, entry = _select_standalone_model(lane, home, args.model, author_fams)
+    harness_name = str(entry.get("harness", ""))
+    if harness_name not in HARNESSES:
+        raise Refused(f"harness {harness_name or '(none)'} for {model_id} is unsupported")
+
+    if args.review_dir:
+        review_dir = Path(args.review_dir).resolve()
+        review_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    else:
+        review_dir = (home.data / "dod" / "reviews" / f"{args.dod}-{head_token[:12]}-{uuid.uuid4().hex[:8]}").resolve()
+        review_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+
+    # Clear any stale report or receipt before running so a failed read can never reuse an earlier PASS.
+    for stale_name in ("review.md", "session-record.jsonl"):
+        stale_path = review_dir / stale_name
+        if os.path.lexists(stale_path):
+            stale_path.unlink()
+
+    shutil.copyfile(contract_path, review_dir / "contract.md")
+    (review_dir / "pr.diff").write_text(diff_text, encoding="utf-8")
+    (review_dir / "ci-evidence.md").write_text(
+        "\n".join([
+            f"# Standalone verification target: {args.dod}",
+            f"- Repo: {repo_root}",
+            f"- Commit SHA: {commit_sha or '(tree-only target)'}",
+            f"- Merge Base SHA: {merge_base_sha or '(root/tree target)'}",
+            f"- Surface Tree SHA: {tree_sha}",
+            f"- Author Families: {', '.join(author_fams)}",
+            f"- Registered Contract SHA-256: {contract_sha}",
+            "",
+        ]),
+        encoding="utf-8",
+    )
+    (review_dir / "dod-items.txt").write_text(
+        "".join(f"{c.get('tier', 'mandatory')} now {c['id']}\n" for c in criteria_manifest),
+        encoding="utf-8",
+    )
+    if args.evidence_dir:
+        ev_src = Path(args.evidence_dir).resolve()
+        if not ev_src.is_dir():
+            raise Refused(f"--evidence-dir does not exist: {ev_src}")
+        ev_dst = review_dir / "evidence"
+        if ev_dst.exists():
+            shutil.rmtree(ev_dst)
+        shutil.copytree(ev_src, ev_dst)
+
+    run_dir = Path(tempfile.mkdtemp(prefix="fm-review-dod-", dir=scratch_root()))
+    try:
+        scratch = run_dir / "review"
+        scratch.mkdir(mode=0o700)
+        harness = HARNESSES[harness_name](home, run_dir)
+        closure, staged, extras = stage(
+            review_dir, "pr.diff", head_token, scratch, repo_root=str(repo_root), home=home,
+            worktree="", skill_root=harness.skill_root,
+        )
+        command, env = harness.command(
+            scratch, model_id, str(entry.get("effort") or ""),
+            prompt(harness, f"standalone:{args.dod}", head_token, staged["contract.md"], closure,
+                   has_source="source" in extras, has_records="records.md" in extras,
+                   has_report="report.md" in extras, has_evidence="evidence" in extras),
+        )
+        rc, output = launch(command, env, scratch)
+        sys.stderr.write(output[-3000:])
+        session_file = harness.record(output)
+        entries, complete = read_jsonl(session_file) if session_file else (None, False)
+        receipt_dest = review_dir / "session-record.jsonl"
+        if entries is not None:
+            shutil.copyfile(session_file, receipt_dest)
+        altered = changed(scratch, staged)
+        if altered:
+            print(f"fm-review-runner: no skill receipt: the read changed staged {', '.join(altered)}", file=sys.stderr)
+            return 3
+        if entries is None:
+            print(f"fm-review-runner: no skill receipt: no session record for the read by {model_id}", file=sys.stderr)
+            return 3
+        paths = harness.loads(entries)
+        skill_dir = scratch / harness.skill_root / SKILL
+        wanted = skill_dir / "SKILL.md" if harness.loads_file else skill_dir
+        foreign = [p for p in paths if not same_path(p, wanted, scratch)]
+        if not paths or foreign:
+            why = (f"the record shows {SKILL} loaded from {foreign[0]}, not the staged copy" if foreign else
+                   f"the record shows no {SKILL} load through the harness's skill mechanism")
+            print(f"fm-review-runner: no skill receipt: {why} ({session_file})", file=sys.stderr)
+            return 3
+        receipt_sha = hashlib.sha256(receipt_dest.read_bytes()).hexdigest()
+        served = harness.served(entries) if complete else None
+        served_list = sorted(served) if served else []
+        if not served_list:
+            print("fm-review-runner: no served-model found in session record", file=sys.stderr)
+            return 3
+        report_dest = review_dir / "review.md"
+        if not (scratch / "review.md").is_file():
+            print("fm-review-runner: reader produced no review.md", file=sys.stderr)
+            return 3
+        shutil.copyfile(scratch / "review.md", report_dest)
+
+        verdict, c_grades, a_grades, fingerprints = _parse_standalone_report(
+            report_dest, head_token, criteria_manifest, assumptions
+        )
+        # Re-check served model cross-family independence before recording a PASS.
+        if verdict == "PASS" and author_fams and len(set(author_fams) - {"unknown"}) == 1:
+            sole_author = next(iter(set(author_fams) - {"unknown"}))
+            if all(lane.family(sm) == sole_author for sm in served_list):
+                print(f"fm-review-runner: served model(s) {served_list} match sole author family {sole_author}", file=sys.stderr)
+                return 3
+
+        rec_cmd = [
+            sys.executable, str(DOD_REGISTRY), "record-outcome",
+            "--dod-id", args.dod,
+            "--verdict", verdict,
+            "--repo", (record.get("work_ref") or {}).get("repo") or repo_root.name,
+            "--commit-sha", commit_sha,
+            "--surface-tree-sha", tree_sha,
+            "--reader-model", served_list[0],
+            "--author-families", ",".join(author_fams),
+            "--isolated",
+            "--skill-receipt-sha256", receipt_sha,
+            "--round", str(args.round),
+            "--criteria-grades", json.dumps(c_grades, separators=(",", ":")),
+            "--assumption-grades", json.dumps(a_grades, separators=(",", ":")),
+            "--failure-fingerprints", json.dumps(fingerprints, separators=(",", ":")),
+            "--report-path", str(report_dest),
+            "--diff-path", str(review_dir / "pr.diff"),
+            "--scope", args.scope,
+            "--json",
+        ]
+        if merge_base_sha:
+            rec_cmd.extend(["--base-sha", merge_base_sha])
+        if args.scope == "repo":
+            rec_cmd.extend(["--repo-root", str(repo_root)])
+        if args.registry:
+            rec_cmd.extend(["--registry", args.registry])
+        if args.pr_url:
+            rec_cmd.extend(["--pr-url", args.pr_url])
+        if args.v3_evidence_receipt_sha:
+            rec_cmd.extend(["--v3-evidence-receipt-sha", args.v3_evidence_receipt_sha])
+        if args.override_reason:
+            rec_cmd.extend(["--override-reason", args.override_reason])
+
+        rec_proc = subprocess.run(rec_cmd, capture_output=True, text=True, check=False)
+        if rec_proc.returncode != 0:
+            print(f"fm-review-runner: failed to record assessed outcome: {(rec_proc.stderr or rec_proc.stdout).strip()}", file=sys.stderr)
+            return 1
+        rec_out = json.loads(rec_proc.stdout)
+        rec_row = rec_out.get("record") or {}
+
+        print(f"dod-id: {args.dod}")
+        print(f"contract-sha256: {contract_sha}")
+        print(f"surface-tree-sha: {tree_sha}")
+        print(f"verdict: {verdict}")
+        print(f"skill-receipt-sha256: {receipt_sha}")
+        for sm in served_list:
+            print(f"served-model: {sm}")
+        print(f"report-path: {report_dest}")
+        if rec_row.get("regression_fixture_path"):
+            print(f"regression-fixture-path: {rec_row['regression_fixture_path']}")
+        return rc if verdict == "PASS" else (rc if rc != 0 else 1)
+    finally:
+        remove(run_dir)
+
+
 def main(argv):
+    if len(argv) >= 2 and argv[1].startswith("--"):
+        try:
+            return standalone_review(argv[1:])
+        except Refused as exc:
+            print(f"fm-review-runner: {exc}", file=sys.stderr)
+            return 2
     if len(argv) != 7:
-        print("usage: fm-review-runner.py <review-dir> <pr-url> <head> <diff-file> <repo-root> <model>", file=sys.stderr)
+        print("usage: fm-review-runner.py <review-dir> <pr-url> <head> <diff-file> <repo-root> <model> | --dod <DOD-ID> --target <sha> ...", file=sys.stderr)
         return 2
     try:
         return review(argv[1:])

@@ -188,7 +188,8 @@
     "dep-updates-writer-guard",
     "dep-updates-no-write-replay",
     "teardown-shared-slot-durable-lease",
-    "herdr-ci-cleanup-owned-lab-only"
+    "herdr-ci-cleanup-owned-lab-only",
+    "dod-registry-carryover-standing-fail"
   ],
   "guards": [
     {
@@ -8929,6 +8930,36 @@
           "file": "bin/fm-pr-auto-review.py",
           "match": "repair-lane merge refused",
           "count": 3
+        }
+      ]
+    },
+    {
+      "id": "dod-registry-carryover-standing-fail",
+      "version": "1",
+      "owner": "bin/fm-dod-registry.py",
+      "invariant": "Exact-tree review carry-over from dod-registry.jsonl is accepted only when no standing FAIL assessment supersedes an isolated PASS on that exact (contract_sha256, surface_tree_sha) pair.",
+      "layer": "runtime-block",
+      "source": "append-only event=assessed records in dod-registry.jsonl read under shared flock by cmd_verify_carryover in bin/fm-dod-registry.py",
+      "trigger": "the newest event=assessed row for the matching (contract_sha256, surface_tree_sha) has verdict FAIL",
+      "decision": "deny",
+      "fail_direction": "closed",
+      "remedy": "Fix the failing findings, re-run isolated bin/fm-review-runner.py --dod <DOD-ID> --target <sha>, and obtain a fresh isolated PASS before carry-over.",
+      "budget": 1,
+      "budget_reason": "Single fail-closed verification check per carry-over query; no retry loop.",
+      "telemetry": "Emits typed CARRYOVER_STANDING_FAIL JSON and stderr diagnostics; appends no separate guard-events.jsonl row.",
+      "test": "tests/fm-dod-registry.test.sh",
+      "tier": "B",
+      "harm": "reversible",
+      "proxy": false,
+      "proxy_reason": "",
+      "precheck_gap": "",
+      "exemptions": [],
+      "instrumented": false,
+      "status": "active",
+      "sites": [
+        {
+          "file": "bin/fm-dod-registry.py",
+          "match": "is FAIL; carry-over refused"
         }
       ]
     }

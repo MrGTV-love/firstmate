@@ -433,6 +433,14 @@
       "audience": "operator-current"
     },
     {
+      "path": "docs/cold-verifier-constitution.md",
+      "audience": "agent-runtime"
+    },
+    {
+      "path": "docs/guards/dod-carryover-reassessment.md",
+      "audience": "operator-current"
+    },
+    {
       "path": "docs/review-rubric.md",
       "audience": "agent-runtime"
     },
