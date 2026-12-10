@@ -243,9 +243,9 @@ test_merge_with_current_base() {
   pass "fm-prepush-check: merge conflict with current base fails; clean merge prints its tree"
 }
 
-# The preflight a no-mistakes brief renders fetches origin's current default
-# branch, reports the diff size, and passes without any budget.
-test_rendered_preflight_reports_size_against_fetched_base() {
+# The preflight a direct-PR brief renders reports the diff size against the
+# base, runs the merge check, and passes without any budget.
+test_rendered_direct_pr_preflight_reports_size_against_base() {
   local home="$TMP_ROOT/render-home" origin="$TMP_ROOT/render-origin.git" dir="$TMP_ROOT/render-work"
   local brief preflight out rc
   git init -q --bare -b main "$origin"
@@ -257,19 +257,17 @@ test_rendered_preflight_reports_size_against_fetched_base() {
   git -C "$dir" checkout -q -b feature/render
   commit_lines "$dir" work.txt 5
   mkdir -p "$home/data"
-  FM_HOME="$home" bash "$ROOT/bin/fm-brief.sh" render-preflight demo --mode no-mistakes >/dev/null \
-    || fail "fm-brief.sh no-mistakes scaffold failed"
+  FM_HOME="$home" bash "$ROOT/bin/fm-brief.sh" render-preflight demo --mode direct-PR >/dev/null \
+    || fail "fm-brief.sh direct-PR scaffold failed"
   brief="$home/data/render-preflight/brief.md"
   # shellcheck disable=SC2016 # Backticks are literal markdown in the brief.
-  preflight=$(sed -n 's/^1\. Run `\(.*fm-prepush-check\.sh.*\)` in this worktree.*/\1/p' "$brief")
+  preflight=$(sed -n 's/^Run `\(.*fm-prepush-check\.sh\)` (when present).*/\1/p' "$brief")
   [ -n "$preflight" ] || fail "the brief rendered no preflight command"
-  out=$(cd "$dir" && bash -c "$preflight" 2>&1); rc=$?
+  out=$(cd "$dir" && bash "$ROOT/$preflight" 2>&1); rc=$?
   expect_code 0 "$rc" "the rendered preflight must pass (got: $out)"
   assert_contains "$out" "changed lines 5 (" "the rendered preflight must report the diff size"
   assert_contains "$out" "merge_tree=" "the rendered preflight must run the merge check"
-  [ "$(git -C "$dir" rev-parse FETCH_HEAD)" = "$(git -C "$origin" rev-parse main)" ] \
-    || fail "the rendered preflight must fetch origin's current default branch"
-  pass "fm-prepush-check: the rendered no-mistakes preflight reports size against the fetched base"
+  pass "fm-prepush-check: the rendered direct-PR preflight reports size against the base"
 }
 
 # A repository that ships the fast CI guards gets each one run against the
@@ -324,24 +322,24 @@ test_uv_runner_is_preferred_without_project_files
 test_explicit_base_ref
 test_size_is_reported_and_never_fails
 test_merge_with_current_base
-test_rendered_preflight_reports_size_against_fetched_base
+test_rendered_direct_pr_preflight_reports_size_against_base
 test_ci_guards_run_against_merge_base
 
-test_no_mistakes_preflight_prepush_and_seam_audit() {
+test_direct_pr_preflight_and_caller_grep() {
   local brief_home="$TMP_ROOT/brief-home" default_brief stacked_brief
   mkdir -p "$brief_home/data"
-  FM_HOME="$brief_home" bash "$ROOT/bin/fm-brief.sh" preflight-default demo --mode no-mistakes >/dev/null \
-    || fail "fm-brief.sh default no-mistakes scaffold failed"
+  FM_HOME="$brief_home" bash "$ROOT/bin/fm-brief.sh" preflight-default demo --mode direct-PR >/dev/null \
+    || fail "fm-brief.sh default direct-PR scaffold failed"
   default_brief="$brief_home/data/preflight-default/brief.md"
-  assert_contains "$(cat "$default_brief")" "fm-prepush-check.sh" "no-mistakes brief should require local pre-push check"
-  assert_contains "$(cat "$default_brief")" "caller-wiring and boundary seam audit" "no-mistakes brief should require multi-layer seam audit"
+  assert_contains "$(cat "$default_brief")" "bin/fm-prepush-check.sh" "direct-PR brief should require local pre-push check"
+  assert_contains "$(cat "$default_brief")" "grep all callers and tests for any changed contract" "direct-PR brief should require caller and test grep before pushing"
 
-  FM_HOME="$brief_home" bash "$ROOT/bin/fm-brief.sh" preflight-stacked demo --mode no-mistakes --base-branch feat/seam-1 >/dev/null \
-    || fail "fm-brief.sh stacked no-mistakes scaffold failed"
+  FM_HOME="$brief_home" bash "$ROOT/bin/fm-brief.sh" preflight-stacked demo --mode direct-PR --base-branch feat/seam-1 >/dev/null \
+    || fail "fm-brief.sh stacked direct-PR scaffold failed"
   stacked_brief="$brief_home/data/preflight-stacked/brief.md"
-  assert_contains "$(cat "$stacked_brief")" "git fetch --quiet --refmap= origin refs/heads/feat/seam-1 && bash " "stacked no-mistakes brief should fetch its base before the pre-push check"
-  assert_contains "$(cat "$stacked_brief")" "fm-prepush-check.sh --base FETCH_HEAD" "stacked no-mistakes brief should check against the fetched base"
-  pass "fm-prepush-check: no-mistakes briefs include local pre-push check and seam audit"
+  assert_contains "$(cat "$stacked_brief")" "bin/fm-prepush-check.sh" "stacked direct-PR brief should require local pre-push check"
+  assert_contains "$(cat "$stacked_brief")" "--base feat/seam-1" "stacked direct-PR brief should target its base branch"
+  pass "fm-prepush-check: direct-PR briefs include local pre-push check, caller grep, and stacked base"
 }
 
-test_no_mistakes_preflight_prepush_and_seam_audit
+test_direct_pr_preflight_and_caller_grep

@@ -72,10 +72,10 @@ test_clean_branch_passes_every_guard() {
   run_guards
   [ "$RC" -eq 0 ] || fail "a clean branch must pass (rc=$RC): $OUT"
   local check
-  for check in size refcheck sweep defaults enforce touched; do
+  for check in size refcheck sweep defaults correct enforce touched; do
     expect_in_out "clean branch" "PR_GUARD $check rc=0"
   done
-  expect_in_out "clean branch" "PR_GUARDS_SUMMARY checks=6 failed=0 base=$(gitc rev-parse main)"
+  expect_in_out "clean branch" "PR_GUARDS_SUMMARY checks=7 failed=0 base=$(gitc rev-parse main)"
   pass "a clean branch passes every guard against the default base"
 }
 
@@ -87,7 +87,7 @@ test_oversized_test_file_is_reported_not_failed() {
   [ "$RC" -eq 0 ] || fail "an oversized test file must not fail the guards (rc=$RC): $OUT"
   expect_in_out "size advisory" "advisory: tests/fm-fixture-oversized.test.sh: 1005 lines is over the 1000-line target"
   expect_in_out "size advisory" "PR_GUARD size rc=0"
-  expect_in_out "size advisory" "PR_GUARDS_SUMMARY checks=6 failed=0"
+  expect_in_out "size advisory" "PR_GUARDS_SUMMARY checks=7 failed=0"
   case "$OUT" in *"advisory: tests/fm-backend-herdr.test.sh"*) fail "an untouched oversized file must not be reported: $OUT" ;; esac
   pass "an oversized test file the branch adds is reported and every guard passes"
 }
@@ -101,7 +101,7 @@ test_unmapped_refusal_site_fails() {
   expect_in_out "unmapped site" "VIOLATION S1 site:bin/fm-fixture-skill-picker.mjs:"
   expect_in_out "unmapped site" "PR_GUARD enforce rc=1"
   expect_in_out "unmapped site" "PR_GUARD touched rc=1"
-  expect_in_out "unmapped site" "PR_GUARDS_SUMMARY checks=6 failed=2"
+  expect_in_out "unmapped site" "PR_GUARDS_SUMMARY checks=7 failed=2"
   pass "a refusal site in a new runtime file that maps to no guard fails"
 }
 
