@@ -32,7 +32,7 @@
 # mistakes are not detected. The local brief and the worker's instructions
 # keep the marked text; docs/configuration.md "Never-send list" owns the full
 # contract.
-# Usage: fm-brief.sh <task-id> <repo-name> --mode <no-mistakes|direct-PR|local-only> [--branch-prefix <prefix>] [--base-branch <branch>] [--forge <none|gerrit|forgejo> [--shape squash]] [--herdr-lab]
+# Usage: fm-brief.sh <task-id> <repo-name> --mode <no-mistakes|direct-PR|local-only> [--role <ship|spec|builder>] [--branch-prefix <prefix>] [--base-branch <branch>] [--forge <none|gerrit|forgejo> [--shape squash]] [--herdr-lab]
 #        fm-brief.sh <task-id> <repo-name> --scout [--base-branch <branch>] [--herdr-lab]
 #        fm-brief.sh <task-id> --secondmate {<project>...|--no-projects}
 #   --scout writes the scout contract instead: the deliverable is a report at
@@ -263,6 +263,8 @@ HERDR_LAB=0
 NO_PROJECTS=0
 MODE=
 MODE_SET=0
+ROLE=ship
+ROLE_SET=0
 BRANCH_PREFIX=fm/
 BRANCH_PREFIX_SET=0
 BASE_BRANCH=
@@ -289,6 +291,7 @@ for a in "$@"; do
     esac
     case "$want_value" in
       mode) MODE=$a; MODE_SET=1 ;;
+      role) ROLE=$a; ROLE_SET=1 ;;
       branch-prefix) BRANCH_PREFIX=$a; BRANCH_PREFIX_SET=1 ;;
       base-branch) BASE_BRANCH=$a; BASE_BRANCH_SET=1 ;;
       review-of) REVIEW_OF=$a; REVIEW_OF_SET=1 ;;
@@ -309,6 +312,8 @@ for a in "$@"; do
     --no-projects) NO_PROJECTS=1 ;;
     --mode) want_value=mode ;;
     --mode=*) MODE=${a#--mode=}; MODE_SET=1 ;;
+    --role) want_value=role ;;
+    --role=*) ROLE=${a#--role=}; ROLE_SET=1 ;;
     --branch-prefix) want_value="branch-prefix" ;;
     --branch-prefix=*) BRANCH_PREFIX=${a#--branch-prefix=}; BRANCH_PREFIX_SET=1 ;;
     --base-branch) want_value="base-branch" ;;
@@ -349,8 +354,15 @@ if [ "$KIND" = ship ]; then
       exit 1 ;;
     *) echo "error: --mode must be one of direct-PR, pr, local-only (got '$MODE')" >&2; exit 1 ;;
   esac
+  case "$ROLE" in
+    ship|spec|builder) ;;
+    *) echo "error: --role must be one of ship, spec, builder (got '$ROLE')" >&2; exit 1 ;;
+  esac
 elif [ "$MODE_SET" -eq 1 ]; then
   echo "error: --mode applies only to ship briefs; a scout delivers a report and a secondmate charter is not a delivery contract" >&2
+  exit 1
+elif [ "$ROLE_SET" -eq 1 ]; then
+  echo "error: --role applies only to ship briefs; a scout or secondmate does not use ship role confinement" >&2
   exit 1
 fi
 
@@ -942,6 +954,11 @@ fi
 # bin/fm-spawn.sh checks against its own explicit --mode and the project's
 # registered forge before launching.
 SETUP2=""
+if [ "$ROLE" = builder ]; then
+  SETUP2=$'\n\nWorker role: builder\nYour macOS write-confinement profile denies writes, renames, and deletes under `tests/`, `vernant_engine/tests/`, `specs/`, `.github/`, and `scripts/ci/` while keeping `tests/` and `specs/` readable. Implement only in production source paths.'
+elif [ "$ROLE" = spec ]; then
+  SETUP2=$'\n\nWorker role: spec\nYour macOS write-confinement profile denies writes, renames, and deletes under `src/`, `vernant_engine/` (outside `vernant_engine/tests/`), `.github/`, and `scripts/ci/`. Author specifications and tests only.'
+fi
 RULE1=$(fm_ship_rule_one "$MODE" "$ID" "$BRANCH" "$FORGE" "$BASE_BRANCH") || exit 1
 DOD=$(fm_dod_block "$MODE" "$ID" "$BRANCH" "$FORGE" "$BASE_BRANCH" "$UPSTREAM_CONSENT" "$BRIEF" "$RECONCILED_SOURCE_SHA256") || exit 1
 DOD_TASK=$(fm_task_contract_section "$CONTRACT" ship)

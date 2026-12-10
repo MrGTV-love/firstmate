@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Spawn a direct report: a crewmate in a treehouse or Orca worktree, or a
 # secondmate in its isolated firstmate home.
-# Usage: fm-spawn.sh <task-id> <project-dir> --mode <no-mistakes|direct-PR|local-only> --yolo <on|off> [--branch-prefix <prefix>] [--base-branch <branch> | --reconciled-source <declaration>] [--owned-path <tracked-path>]... [--harness <name>|harness|launch-command] [--model <name>] [--effort <level>] [--dispatch-override <reason>] [--backend <name>] [--herdr-resume-lock-wait]
+# Usage: fm-spawn.sh <task-id> <project-dir> --mode <no-mistakes|direct-PR|local-only> --yolo <on|off> [--role <ship|spec|builder>] [--branch-prefix <prefix>] [--base-branch <branch> | --reconciled-source <declaration>] [--owned-path <tracked-path>]... [--harness <name>|harness|launch-command] [--model <name>] [--effort <level>] [--dispatch-override <reason>] [--backend <name>] [--herdr-resume-lock-wait]
 #        fm-spawn.sh <task-id> <project-dir> --scout [--fixed-family] [--base-branch <branch>] [--owned-path <tracked-path>]... [--harness <name>|harness|launch-command] [--model <name>] [--effort <level>] [--dispatch-override <reason>] [--backend <name>] [--herdr-resume-lock-wait]
 #        fm-spawn.sh <task-id> [<firstmate-home>] [--harness <name>|harness|launch-command] [--model <name>] [--effort <level>] [--backend <name>] --secondmate
 #   Every fresh spawn reads host memory once through fm-mem-guard.sh; its
@@ -1300,6 +1300,8 @@ EFFORT_SET=0
 BACKEND_SET=0
 MODE_SET=0
 YOLO_SET=0
+ROLE=ship
+ROLE_SET=0
 BRANCH_PREFIX_SET=0
 BASE_BRANCH=
 BASE_BRANCH_SET=0
@@ -1361,6 +1363,10 @@ for a in "$@"; do
     yolo)
       YOLO=$a
       YOLO_SET=1
+      ;;
+    role)
+      ROLE=$a
+      ROLE_SET=1
       ;;
     branch-prefix)
       BRANCH_PREFIX=$a
@@ -1449,6 +1455,11 @@ for a in "$@"; do
   --yolo=*)
     YOLO=${a#--yolo=}
     YOLO_SET=1
+    ;;
+  --role) want_value=role ;;
+  --role=*)
+    ROLE=${a#--role=}
+    ROLE_SET=1
     ;;
   --branch-prefix) want_value="branch-prefix" ;;
   --branch-prefix=*)
@@ -1593,6 +1604,10 @@ if [ "$RELAUNCH" -eq 1 ]; then
     echo "error: --relaunch reuses the task's recorded yolo posture; --yolo cannot override it" >&2
     exit 1
   }
+  [ "$ROLE_SET" -eq 0 ] || {
+    echo "error: --relaunch reuses the task's recorded role; --role cannot override it" >&2
+    exit 1
+  }
   [ "$BRANCH_PREFIX_SET" -eq 0 ] || {
     echo "error: --relaunch reuses the task's recorded ship branch; --branch-prefix cannot override it" >&2
     exit 1
@@ -1654,6 +1669,13 @@ else
       exit 1
       ;;
     esac
+    case "$ROLE" in
+    ship | spec | builder) ;;
+    *)
+      echo "error: --role must be one of ship, spec, builder (got '$ROLE')" >&2
+      exit 1
+      ;;
+    esac
     if [ "$UPSTREAM_CONSENT_SET" -eq 1 ]; then
       if [ "$MODE" = local-only ]; then
         echo "error: --upstream-consent is meaningless on local-only, which publishes nothing; drop it" >&2
@@ -1686,6 +1708,10 @@ else
     }
     [ "$YOLO_SET" -eq 0 ] || {
       echo "error: --yolo applies only to ship spawns; a scout delivers a report and a secondmate records its own fixed posture" >&2
+      exit 1
+    }
+    [ "$ROLE_SET" -eq 0 ] || {
+      echo "error: --role applies only to ship spawns; a scout or secondmate does not use ship role confinement" >&2
       exit 1
     }
     [ "$BRANCH_PREFIX_SET" -eq 0 ] || {
@@ -2932,6 +2958,15 @@ if [ "$RELAUNCH" -eq 1 ]; then
   fi
   MODE=$(fm_meta_get "$RELAUNCH_META" mode)
   YOLO=$(fm_meta_get "$RELAUNCH_META" yolo)
+  ROLE=$(fm_meta_get "$RELAUNCH_META" role)
+  [ -n "$ROLE" ] || ROLE=ship
+  case "$ROLE" in
+  ship | spec | builder) ;;
+  *)
+    echo "error: task $ID has an invalid recorded role '$ROLE'" >&2
+    exit 1
+    ;;
+  esac
   UPSTREAM_CONSENT=$(fm_meta_get "$RELAUNCH_META" upstream_consent)
   # A retained reconciled-successor admission keeps its recorded identities, so
   # the brief binding and a governed owner see the same kind, never local-default.
@@ -7037,7 +7072,7 @@ if [ "$KIND" != secondmate ]; then
       python3 "$SCRIPT_DIR/fm-write-confinement.py" --worktree "$WT" --home "$FM_HOME" \
         --config "$CONFIG" --projects "$PROJECTS" \
         --data "$DATA/$ID" --state "$STATE_REAL" --task "$ID" \
-        --harness "$HARNESS" --profile "$WRITE_CONFINEMENT_PROFILE" \
+        --harness "$HARNESS" --role "$ROLE" --profile "$WRITE_CONFINEMENT_PROFILE" \
         ${confinement_args[@]+"${confinement_args[@]}"} || {
         confinement_refuse false "cannot derive the protected-asset write profile"
         "$SCRIPT_DIR/fm-guard-event.sh" spawn-shell-startup-confinement deny --source-ok false \
@@ -7764,6 +7799,7 @@ SPAWN_META_PATH=$SPAWN_META_TMP
   [ "$RECONCILE_ONLY" = 0 ] || echo "recovery=reconcile-only"
   [ -z "$MODE" ] || echo "mode=$MODE"
   [ -z "$YOLO" ] || echo "yolo=$YOLO"
+  [ "$KIND" != ship ] || echo "role=$ROLE"
   [ -z "${BRANCH:-}" ] || echo "branch=$BRANCH"
   echo "tasktmp=$TASK_TMP"
   echo "write_confinement=$WRITE_CONFINEMENT"
