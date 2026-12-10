@@ -350,19 +350,57 @@ def validate_receipt_document(doc: Any, principal_pubkeys: list[bytes]) -> dict[
     rows = survivors.get("rows")
     if not isinstance(rows, list):
         raise ReceiptError("not-qualified", "survivors.rows: must be a list")
+    row_keys = frozenset(
+        {
+            "obligation_id",
+            "mutant_id",
+            "mutant_sha256",
+            "bucket",
+            "reason",
+            "principal_waiver_id",
+            "principal_attestation",
+        }
+    )
     evidence_gaps = 0
     principal_waived = 0
     for idx, row in enumerate(rows):
         if not isinstance(row, dict):
             raise ReceiptError("not-qualified", f"survivors.rows[{idx}]: must be an object")
-        bucket = row.get("bucket")
+        if set(row.keys()) != row_keys:
+            missing = sorted(row_keys - set(row.keys()))
+            extra = sorted(set(row.keys()) - row_keys)
+            raise ReceiptError(
+                "not-qualified",
+                f"survivors.rows[{idx}]: key mismatch (missing={missing}, extra={extra})",
+            )
+        _require_non_empty_str(row["obligation_id"], f"survivors.rows[{idx}].obligation_id")
+        _require_non_empty_str(row["mutant_id"], f"survivors.rows[{idx}].mutant_id")
+        _require_digest(
+            row["mutant_sha256"],
+            f"survivors.rows[{idx}].mutant_sha256",
+            _SHA256,
+            "64-char lowercase hex SHA-256",
+        )
+        _require_non_empty_str(row["reason"], f"survivors.rows[{idx}].reason")
+        bucket = row["bucket"]
         if bucket not in _SURVIVOR_BUCKETS:
             raise ReceiptError("not-qualified", f"survivors.rows[{idx}].bucket: invalid bucket {bucket!r}")
-        if bucket == "evidence_gap":
-            evidence_gaps += 1
-        elif bucket == "principal_waived":
+        if bucket == "principal_waived":
             _verify_principal_waiver_row(row, idx, principal_pubkeys)
             principal_waived += 1
+        else:
+            if row["principal_waiver_id"] is not None:
+                raise ReceiptError(
+                    "not-qualified",
+                    f"survivors.rows[{idx}].principal_waiver_id: must be null when bucket is {bucket!r}",
+                )
+            if row["principal_attestation"] is not None:
+                raise ReceiptError(
+                    "not-qualified",
+                    f"survivors.rows[{idx}].principal_attestation: must be null when bucket is {bucket!r}",
+                )
+            if bucket == "evidence_gap":
+                evidence_gaps += 1
     if evidence_gaps > 0:
         raise ReceiptError(
             "not-qualified",
@@ -384,11 +422,31 @@ def validate_receipt_document(doc: Any, principal_pubkeys: list[bytes]) -> dict[
     barriers = interleaving.get("barriers")
     if not isinstance(barriers, list):
         raise ReceiptError("not-qualified", "interleaving.barriers: must be a list")
+    barrier_keys = frozenset({"barrier_id", "passed", "violations"})
     for b_idx, barrier in enumerate(barriers):
         if not isinstance(barrier, dict):
             raise ReceiptError("not-qualified", f"interleaving.barriers[{b_idx}]: must be an object")
-        b_viol = _require_int(barrier.get("violations"), f"interleaving.barriers[{b_idx}].violations", minimum=0)
-        if b_viol > 0:
+        if set(barrier.keys()) != barrier_keys:
+            missing = sorted(barrier_keys - set(barrier.keys()))
+            extra = sorted(set(barrier.keys()) - barrier_keys)
+            raise ReceiptError(
+                "not-qualified",
+                f"interleaving.barriers[{b_idx}]: key mismatch (missing={missing}, extra={extra})",
+            )
+        _require_non_empty_str(barrier["barrier_id"], f"interleaving.barriers[{b_idx}].barrier_id")
+        passed = barrier["passed"]
+        if not isinstance(passed, bool):
+            raise ReceiptError(
+                "not-qualified",
+                f"interleaving.barriers[{b_idx}].passed: must be a boolean, got {passed!r}",
+            )
+        b_viol = _require_int(barrier["violations"], f"interleaving.barriers[{b_idx}].violations", minimum=0)
+        if passed != (b_viol == 0):
+            raise ReceiptError(
+                "not-qualified",
+                f"interleaving.barriers[{b_idx}].passed: inconsistent with violations={b_viol}",
+            )
+        if not passed or b_viol > 0:
             raise ReceiptError(
                 "not-qualified",
                 f"interleaving.barriers[{b_idx}].violations: {b_viol} violation(s) block merge",
@@ -555,7 +613,7 @@ def _strip_fenced_blocks(text: str) -> str:
 def _cmd_check_contract(args: argparse.Namespace) -> int:
     contract_path: Path = args.contract
     if not contract_path.exists():
-        if args.require_exists:
+        if args.require_exists or args.require_v3:
             print(f"error: contract not found: {contract_path}", file=sys.stderr)
             return 2
         return 3
@@ -565,7 +623,8 @@ def _cmd_check_contract(args: argparse.Namespace) -> int:
     except (ReceiptError, UnicodeDecodeError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
-    if not _CONTRACT_REQUIRED_RE.search(text):
+    declared = _CONTRACT_REQUIRED_RE.search(text) is not None
+    if not declared and not args.require_v3:
         return 3
     if args.expected_sha256 is not None:
         if _SHA256.fullmatch(args.expected_sha256) is None:
@@ -578,6 +637,12 @@ def _cmd_check_contract(args: argparse.Namespace) -> int:
                 file=sys.stderr,
             )
             return 2
+    if not declared:
+        print(
+            f"error: task metadata pins v3_evidence_receipt=required, but contract {contract_path} lacks declaration",
+            file=sys.stderr,
+        )
+        return 2
     matches = _CONTRACT_LOCKED_TESTS_LINE_RE.findall(text)
     if matches:
         val = matches[-1].strip()
@@ -721,6 +786,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_cc = sub.add_parser("check-contract", help="Check whether a contract file requires v3-evidence-receipt.")
     p_cc.add_argument("--contract", required=True, type=Path, help="Path to contract.md")
     p_cc.add_argument("--require-exists", action="store_true", help="Fail closed (exit 2) when --contract does not exist")
+    p_cc.add_argument("--require-v3", action="store_true", help="Fail closed (exit 2) when trusted task metadata pins v3 receipt requirement")
     p_cc.add_argument("--expected-sha256", default=None, help="Verify pinned 64-hex SHA-256 of the contract file")
     p_cc.set_defaults(func=_cmd_check_contract)
 

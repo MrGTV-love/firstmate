@@ -3290,7 +3290,7 @@ doc = {
     },
     "interleaving": {
         "schema_version": "v3-interleaving.v1",
-        "barriers": [{"barrier_id": "b-1", "schedules_run": 1, "violations": 0}],
+        "barriers": [{"barrier_id": "b-1", "passed": True, "violations": 0}],
         "schedules_explored": 1,
         "violations": 0,
         "replay_seeds": [1],
@@ -3367,7 +3367,7 @@ doc = {
     "obligation_registry_sha": reg_sha,
     "pure_core": {"schema_version": "v3-partition-witness.v1", "witness_counts": {"P-1": 1}},
     "survivors": {"schema_version": "v3-mutant-survivors.v1", "rows": [row]},
-    "interleaving": {"schema_version": "v3-interleaving.v1", "barriers": [{"barrier_id": "b-1", "schedules_run": 1, "violations": 0}], "schedules_explored": 1, "violations": 0, "replay_seeds": [1]},
+    "interleaving": {"schema_version": "v3-interleaving.v1", "barriers": [{"barrier_id": "b-1", "passed": True, "violations": 0}], "schedules_explored": 1, "violations": 0, "replay_seeds": [1]},
     "residual_risk_disclosures": {"large_instance_optimality_gap": "Bounded.", "shared_spec_builder_blind_spot": "Shared assumptions.", "sampling_and_schedule_bound": "Enumerated schedules."},
 }
 Path(out_p).write_bytes(canonical(doc))
@@ -3487,7 +3487,35 @@ PY
     > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
   expect_code 0 "$rc" "v3-receipt: non-v3 contract with fenced example must merge without receipt: $(cat "$case_dir/stderr")"
 
-  pass "fm-pr-merge enforces Ed25519 v3 evidence receipt (DoD-scoped contract, trusted keys, real worktree index, fenced non-v3)"
+  # Ordinary non-v3 task with missing or amended pinned contract still merges unchanged.
+  plain_sha=$(shasum -a 256 "$plain_contract" | awk '{print $1}')
+  printf 'contract=%s@%s\n' "$plain_contract" "$plain_sha" >> "$case_dir/state/task-x1.meta"
+  printf '# Amended non-v3 contract\n- no receipt required\n' > "$plain_contract"
+  rc=0
+  run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/51 \
+    > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
+  expect_code 0 "$rc" "v3-receipt: amended non-v3 pinned contract must still merge without receipt: $(cat "$case_dir/stderr")"
+
+  rm -f "$plain_contract"
+  rc=0
+  run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/51 \
+    > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
+  expect_code 0 "$rc" "v3-receipt: missing non-v3 pinned contract must still merge without receipt: $(cat "$case_dir/stderr")"
+
+  # Adopted v3 task pinned via v3_evidence_receipt=required cannot bypass gate by stripping or deleting contract.
+  printf 'v3_evidence_receipt=required\n' >> "$case_dir/state/task-x1.meta"
+  rc=0
+  run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/51 \
+    > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
+  expect_code 1 "$rc" "v3-receipt: pinned v3 task with deleted contract must fail closed"
+
+  printf '# Stripped contract\n- declaration removed\n' > "$plain_contract"
+  rc=0
+  run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/51 \
+    > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
+  expect_code 1 "$rc" "v3-receipt: pinned v3 task with stripped declaration must fail closed"
+
+  pass "fm-pr-merge enforces Ed25519 v3 evidence receipt (pinned v3 non-bypass, strict schema, non-v3 preservation)"
 }
 
 pr_merge_test_cases=(

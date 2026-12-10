@@ -804,13 +804,14 @@ VERIFICATION
 }
 
 require_v3_evidence_receipt() {
-  local meta_contract="" brief_contract="" pinned_path="" pinned_sha="" default_contract contract_path=""
+  local meta_contract="" meta_v3_required="" brief_contract="" pinned_path="" pinned_sha="" default_contract contract_path=""
   local brief_file cc_out="" cc_status=0 receipt_file sig_file receipt_repo="" verify_out verify_status=0
   local locked_tests_sha="" pubkey_file
   local cc_args=() verify_args=()
   default_contract="$FM_HOME/data/$ID/contract.md"
   if [ "$TASKLESS" = false ] && [ -f "$META" ]; then
     meta_contract=$(grep '^contract=' "$META" | tail -1 | cut -d= -f2- || true)
+    meta_v3_required=$(grep '^v3_evidence_receipt=' "$META" | tail -1 | cut -d= -f2- || true)
   fi
   if [ -z "$meta_contract" ] && [ "$TASKLESS" = false ]; then
     for brief_file in "$FM_HOME/data/$ID/brief.md" "$FM_HOME/data/$ID/launch-brief.md"; do
@@ -838,14 +839,17 @@ require_v3_evidence_receipt() {
         ;;
     esac
     contract_path="$pinned_path"
-    cc_args=(check-contract --contract "$contract_path" --require-exists)
+    cc_args=(check-contract --contract "$contract_path")
     [ -z "$pinned_sha" ] || cc_args+=(--expected-sha256 "$pinned_sha")
   elif [ -n "$brief_contract" ]; then
     contract_path="$brief_contract"
-    cc_args=(check-contract --contract "$contract_path" --require-exists)
+    cc_args=(check-contract --contract "$contract_path")
   else
     contract_path="$default_contract"
     cc_args=(check-contract --contract "$contract_path")
+  fi
+  if [ "$meta_v3_required" = "required" ]; then
+    cc_args+=(--require-v3 --require-exists)
   fi
   cc_out=$(python3 "$SCRIPT_DIR/fm-evidence-receipt.py" ${cc_args[@]+"${cc_args[@]}"}) || cc_status=$?
   if [ "$cc_status" -eq 3 ]; then

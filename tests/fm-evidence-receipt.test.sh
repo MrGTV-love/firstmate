@@ -109,6 +109,22 @@ elif mode == "principal_waived":
     }
     rows.append(row)
 
+elif mode == "malformed_survivor":
+    rows.append({
+        "bucket": "machine_equivalent",
+        "principal_attestation": {
+            "principal_approved_by": "untrusted@example.com",
+            "waiver_sha256": "c" * 64,
+            "waiver_signature_b64": base64.b64encode(b"\x00" * 64).decode("ascii"),
+        },
+    })
+
+barrier = (
+    {"barrier_id": "b-1", "schedules_run": 4, "violations": 0}
+    if mode == "malformed_barrier"
+    else {"barrier_id": "b-1", "passed": mode != "violations", "violations": 1 if mode == "violations" else 0}
+)
+
 doc = {
     "schema_version": "v3-evidence-receipt.v1",
     "candidate_tree_sha": ("0" * 40) if mode == "stale_tree" else tree_sha,
@@ -124,7 +140,7 @@ doc = {
     },
     "interleaving": {
         "schema_version": "v3-interleaving.v1",
-        "barriers": [{"barrier_id": "b-1", "schedules_run": 4, "violations": 1 if mode == "violations" else 0}],
+        "barriers": [barrier],
         "schedules_explored": 4,
         "violations": 1 if mode == "violations" else 0,
         "replay_seeds": [1, 2, 3, 4],
@@ -321,6 +337,31 @@ FM_HOME="$FM_HOME" FM_OPENSSL_BIN=/usr/bin/true python3 "$VERIFIER" verify \
   --head "$HEAD_SHA" --repo "$REPO" --locked-tests-sha "$TESTS_SHA" \
   --receipt "$TMP/valid.json" --sig "$TMP/bad.sig" >/dev/null 2>&1 || rc=$?
 assert_rc 1 "$rc" "FM_OPENSSL_BIN=/usr/bin/true cannot authenticate a corrupted signature"
+
+# 14. Signed malformed receipts (unknown/missing survivor or barrier keys) fail closed.
+make_receipt "$TMP/malformed-survivor.json" "$TMP/malformed-survivor.sig" "$TMP/signer.key" malformed_survivor
+rc=0
+FM_HOME="$FM_HOME" python3 "$VERIFIER" verify \
+  --pr "https://github.com/MrGTV-love/vernant/pull/9999" \
+  --head "$HEAD_SHA" --repo "$REPO" --locked-tests-sha "$TESTS_SHA" \
+  --receipt "$TMP/malformed-survivor.json" --sig "$TMP/malformed-survivor.sig" >/dev/null 2>&1 || rc=$?
+assert_rc 1 "$rc" "signed malformed survivor row fails closed"
+
+make_receipt "$TMP/malformed-barrier.json" "$TMP/malformed-barrier.sig" "$TMP/signer.key" malformed_barrier
+rc=0
+FM_HOME="$FM_HOME" python3 "$VERIFIER" verify \
+  --pr "https://github.com/MrGTV-love/vernant/pull/9999" \
+  --head "$HEAD_SHA" --repo "$REPO" --locked-tests-sha "$TESTS_SHA" \
+  --receipt "$TMP/malformed-barrier.json" --sig "$TMP/malformed-barrier.sig" >/dev/null 2>&1 || rc=$?
+assert_rc 1 "$rc" "signed malformed barrier fails closed"
+
+# 15. check-contract --require-v3 fails closed when declaration is stripped or file is missing.
+rc=0
+python3 "$VERIFIER" check-contract --contract "$TMP/plain-contract.md" --require-v3 >/dev/null 2>&1 || rc=$?
+assert_rc 2 "$rc" "check-contract --require-v3 refuses declaration-stripped contract"
+rc=0
+python3 "$VERIFIER" check-contract --contract "$TMP/missing-contract.md" --require-v3 >/dev/null 2>&1 || rc=$?
+assert_rc 2 "$rc" "check-contract --require-v3 refuses missing contract"
 
 printf 'summary: passed=%d failed=%d\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]
