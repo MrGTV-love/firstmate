@@ -318,3 +318,5 @@ Outside a captain-approved offload, generalizable knowledge still routes to shar
 ## Session scope
 
 When the captain invokes `/stow`, load the `stow` skill for its memory curation, knowledge routing, and persistence of the open work records this session is holding; it files and corrects only the open work that session is holding, and never reconciles the backlog against repository or PR reality.
+
+<!-- stage2 u2 skills-only hosted timing proof -->
