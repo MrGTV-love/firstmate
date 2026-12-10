@@ -1679,7 +1679,8 @@ def merge_repair_lane(home, task, url, sha, side, meta):
         return
     detail = ((done.stderr or "") + (done.stdout or "")).strip().splitlines()
     summary = detail[-1][:200] if detail else f"exit {done.returncode}"
-    head["merge_next"] = int(time.time()) + MERGE_RETRY
+    # Retry on the next pass at the ratified review cadence, like every other refused merge.
+    head["merge_next"] = int(time.time()) + INTERVAL
     phase(side, sha, "waiting", f"repair-lane merge refused: {summary}")
     emit(home, task, side, sha, f"repair-lane-merge-refused:{summary[:80]}",
          f"waiting: repair-lane merge refused at {sha[:12]}: {summary}",
