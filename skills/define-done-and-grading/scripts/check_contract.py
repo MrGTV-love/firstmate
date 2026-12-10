@@ -53,17 +53,9 @@ CARD_CANDIDATE_RE = re.compile(r"^ {0,3}-\s+\*\*(?P<id>[A-Za-z][A-Za-z0-9_-]*)\*
 FIELD_RE = re.compile(r"^\s{2,7}-\s+(?P<name>[A-Za-z][A-Za-z /_-]*?):\s*(?P<val>.*)$")
 BULLET_RE = re.compile(r"^-\s+(.+)$")
 INLINE_CODE_RE = re.compile(r"`([^`\n]+)`")
-# A grader named as doing part of a check, e.g. "plus grader review" or "the grader confirms"
-# or, actor last, "reviewed by the grader". "human-readable" and "read-only" name no actor's act.
-_HYBRID_ACTOR = r"\b(?:grader|reviewer|human)s?\b(?![- ]readable)"
-_HYBRID_JUDGE = (
-    r"review|check|inspect|judg|compar|confirm|verif|validat|evaluat|assess(?!ment)|approv|examin"
-    r"|decid|determin(?!is)|agree|sign-?off"
-)
+# A second evaluator named in a check: "plus grader review", "assessment by the reviewer", "checked by a human"
 HYBRID_GRADER_RE = re.compile(
-    _HYBRID_ACTOR + r"[^.;\n]{0,40}?\b(?:" + _HYBRID_JUDGE
-    + r"|scan|render|spot|notes|read(?!-only|able)|open|recomput)\w*"
-    r"|\b(?:" + _HYBRID_JUDGE + r")\w*[^.;\n]{0,20}?\b(?:by|from)\s+(?:[\w-]+\s+){0,3}?" + _HYBRID_ACTOR,
+    r"\b(?:grader|reviewer|evaluator|assessor)s?\b|\bby\s+(?:an?\s+|the\s+)?humans?\b(?![- ]readable)",
     re.IGNORECASE,
 )
 
@@ -1174,7 +1166,7 @@ def check_contract(
                 )
             )
 
-    # A `gate` passes on its command alone; a Verify that also hands part of the check to a grader needs both authorities.
+    # A `gate` passes on its command alone; a Verify that names a second evaluator may also need `grader`.
     for card in cards:
         authorities = parse_authority_strict(card.fields.get("Authority", ""))[0]
         if "gate" not in authorities or "grader" in authorities:
@@ -1187,7 +1179,7 @@ def check_contract(
                     "warning",
                     card.field_lines.get("Verify", card.line),
                     card.cid,
-                    f"Card {card.cid} claims Authority 'gate' alone but Verify also relies on a judgment ('{m_hybrid.group(0)}'); list 'gate, grader' or split the card.",
+                    f"Card {card.cid} claims Authority 'gate' alone but Verify names '{m_hybrid.group(0)}'; if that judgment decides any part of the card, list 'gate, grader' or split the card.",
                 )
             )
 
