@@ -60,11 +60,11 @@ ${extra}
 EOF
 }
 
-write_stub_claude() {  # <case-dir> <verdict> <target-sha> [extra-finding]
-  local case_dir=$1 verdict=$2 target_sha=$3 extra_finding=${4:-}
+write_stub_claude() {  # <case-dir> <verdict> <target-sha> [extra-finding] [d1-grade] [skip-report]
+  local case_dir=$1 verdict=$2 target_sha=$3 extra_finding=${4:-} d1_grade=${5:-} skip_report=${6:-}
   mkdir -p "$case_dir/fakebin" "$case_dir/home/.claude/projects/review"
-  python3 -c 'import json,sys; open(sys.argv[1],"w").write(json.dumps({"verdict":sys.argv[2],"target":sys.argv[3],"extra":sys.argv[4]}))' \
-    "$case_dir/stub.json" "$verdict" "$target_sha" "$extra_finding"
+  python3 -c 'import json,sys; open(sys.argv[1],"w").write(json.dumps({"verdict":sys.argv[2],"target":sys.argv[3],"extra":sys.argv[4],"d1_grade":sys.argv[5],"skip_report":bool(sys.argv[6])}))' \
+    "$case_dir/stub.json" "$verdict" "$target_sha" "$extra_finding" "$d1_grade" "$skip_report"
   cat > "$case_dir/fakebin/claude" <<'PY'
 #!/usr/bin/env python3
 import json, os, sys
@@ -72,6 +72,7 @@ from pathlib import Path
 
 args = sys.argv[1:]
 sid = args[args.index("--session-id") + 1]
+prompt_text = args[args.index("-p") + 1] if "-p" in args else ""
 case = Path(os.environ["HOME"]).parent
 cfg = json.loads((case / "stub.json").read_text(encoding="utf-8"))
 count_file = case / "claude.calls"
@@ -81,6 +82,8 @@ count_file.write_text(str(calls + 1))
 verdict = cfg["verdict"]
 target = cfg["target"]
 extra = cfg["extra"]
+d1_grade = cfg.get("d1_grade") or ("Passed" if verdict == "PASS" else "Failed")
+skip_report = bool(cfg.get("skip_report"))
 
 # Verify cold-verifier-constitution.md was staged read-only.
 const_path = Path.cwd() / "cold-verifier-constitution.md"
@@ -93,6 +96,7 @@ proj = Path(os.environ["HOME"]) / ".claude/projects/review"
 proj.mkdir(parents=True, exist_ok=True)
 rec = proj / f"{sid}.jsonl"
 rows = [
+    {"type": "user", "message": {"content": prompt_text}},
     {
         "type": "assistant",
         "message": {
@@ -108,20 +112,20 @@ rows = [
 ]
 rec.write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
 
-grade = "Passed" if verdict == "PASS" else "Failed"
-report_lines = [
-    f"VERDICT: {verdict} head={target}",
-    f"DoD D1: {grade} - verified sample.txt against contract",
-    "Assumption A1: Holds - lowercase ASCII observed",
-    "loosens a deny or allow list: no",
-    "widens what a guard permits: no",
-    "touches customer data, billing or spend: no",
-    "Protected class: no - isolated sample change",
-]
-if extra:
-    report_lines.append(extra)
-report_lines.append(f"VERDICT: {verdict}")
-(Path.cwd() / "review.md").write_text("\n".join(report_lines) + "\n", encoding="utf-8")
+if not skip_report:
+    report_lines = [
+        f"VERDICT: {verdict} head={target}",
+        f"DoD D1: {d1_grade} - verified sample.txt against contract",
+        "Assumption A1: held - lowercase ASCII observed",
+        "loosens a deny or allow list: no",
+        "widens what a guard permits: no",
+        "touches customer data, billing or spend: no",
+        "Protected class: no - isolated sample change",
+    ]
+    if extra:
+        report_lines.append(extra)
+    report_lines.append(f"VERDICT: {verdict}")
+    (Path.cwd() / "review.md").write_text("\n".join(report_lines) + "\n", encoding="utf-8")
 PY
   chmod +x "$case_dir/fakebin/claude"
 }
@@ -277,7 +281,7 @@ JSON
       --dod-id DOD-SAMPLE-r2 --verdict PASS --repo acme/sample --commit-sha "$head_sha" \
       --surface-tree-sha "$tree_sha" --reader-model claude-sonnet-5-5 --author-families openai \
       --isolated --skill-receipt-sha256 "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" \
-      --json >"$case_dir/forge.json"; then
+      --criteria-grades '{"D1":"Passed"}' --json >"$case_dir/forge.json"; then
     fail "record-outcome must reject forged isolated PASS lacking report + session-record.jsonl"
   fi
   grep -q '"CARRYOVER_UNVERIFIED_RECEIPT"' "$case_dir/forge.json" || fail "expected CARRYOVER_UNVERIFIED_RECEIPT on forged isolated PASS"
@@ -426,6 +430,133 @@ PY
     || fail "render failed"
   grep -q 'DOD-SAMPLE-r1.*CONTRACT_DRIFT_UNREGISTERED' "$case_dir/render.md" || fail "render must flag drifted r1"
   grep -q 'DOD-SAMPLE-r2.*clean.*FAIL (overridden)' "$case_dir/render.md" || fail "render must show clean FAIL (overridden) for r2"
+
+  # 9. Additional security & drift regression probes (F1..F11):
+  # F8: Repo-scope stores repo-relative contract_path so a second checkout B detects 1-byte drift even when A is untouched/moved.
+  local repo_a="$case_dir/repoA" repo_b="$case_dir/repoB"
+  mkdir -p "$repo_a"
+  git -C "$repo_a" init -q -b main
+  git -C "$repo_a" config user.email "t@example.com"
+  git -C "$repo_a" config user.name "T"
+  echo "x" > "$repo_a/x.txt"
+  git -C "$repo_a" add x.txt && git -C "$repo_a" commit -q -m "init"
+  write_valid_contract "$case_dir/repo-contract.md"
+  python3 "$REPO/bin/fm-dod-registry.py" register --scope repo --repo-root "$repo_a" \
+    --dod-id DOD-REPO-r1 --contract "$case_dir/repo-contract.md" --stage implementation --repo acme/repo --json >"$case_dir/repo_reg.json" \
+    || fail "repo-scope register failed: $(cat "$case_dir/repo_reg.json")"
+  python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert not d["record"]["contract_path"].startswith("/"), d["record"]' "$case_dir/repo_reg.json" \
+    || fail "repo-scope must store repo-relative contract_path"
+  cp -R "$repo_a" "$repo_b"
+  rm -rf "$repo_a"
+  python3 "$REPO/bin/fm-dod-registry.py" resolve DOD-REPO-r1 --scope repo --repo-root "$repo_b" --json >"$case_dir/repo_b_ok.json" \
+    || fail "clean clone B must resolve even after checkout A is removed"
+  chmod 644 "$repo_b/docs/canon/.build-ledger/dod/DOD-REPO-r1.md"
+  printf ' ' >> "$repo_b/docs/canon/.build-ledger/dod/DOD-REPO-r1.md"
+  if python3 "$REPO/bin/fm-dod-registry.py" resolve DOD-REPO-r1 --scope repo --repo-root "$repo_b" --json >"$case_dir/repo_b_drift.json"; then
+    fail "clone B must detect 1-byte drift on repo-scope contract"
+  fi
+  grep -q '"CONTRACT_DRIFT_UNREGISTERED"' "$case_dir/repo_b_drift.json" || fail "expected CONTRACT_DRIFT_UNREGISTERED in clone B"
+
+  # F3: Standalone PASS with Failed mandatory criterion must NOT be recorded as PASS.
+  write_stub_claude "$case_dir" "PASS" "$head_sha" "" "Failed"
+  if FM_HOME="$case_dir/home" HOME="$case_dir/home" PATH="$case_dir/fakebin:$PATH" \
+      python3 "$REPO/bin/fm-review-runner.py" --dod DOD-SAMPLE-r2 --target "$head_sha" --base "$base_sha" \
+        --repo "$case_dir/repo" --author-families openai --round 3 >"$case_dir/bad_grade.out" 2>"$case_dir/bad_grade.err"; then
+    fail "PASS with Failed mandatory criterion must fail"
+  fi
+  grep -q '^verdict: UNVERIFIED$' "$case_dir/bad_grade.out" || fail "expected verdict downgraded to UNVERIFIED when mandatory item Failed"
+
+  # F4: Reused --review-dir with stale review.md must fail when second read produces no review.md.
+  mkdir -p "$case_dir/stale-rev"
+  cp "$pass_report" "$case_dir/stale-rev/review.md"
+  cp "$pass_receipt" "$case_dir/stale-rev/session-record.jsonl"
+  write_stub_claude "$case_dir" "PASS" "$head_sha" "" "Passed" "1"
+  if FM_HOME="$case_dir/home" HOME="$case_dir/home" PATH="$case_dir/fakebin:$PATH" \
+      python3 "$REPO/bin/fm-review-runner.py" --dod DOD-SAMPLE-r2 --target "$head_sha" --base "$base_sha" \
+        --repo "$case_dir/repo" --author-families openai --review-dir "$case_dir/stale-rev" --round 4 >"$case_dir/stale.out" 2>"$case_dir/stale.err"; then
+    fail "reused review-dir with no new review.md must fail instead of reusing stale PASS"
+  fi
+
+  # F5: Standalone review omitting --author-families must refuse.
+  if FM_HOME="$case_dir/home" HOME="$case_dir/home" PATH="$case_dir/fakebin:$PATH" \
+      python3 "$REPO/bin/fm-review-runner.py" --dod DOD-SAMPLE-r2 --target "$head_sha" --base "$base_sha" \
+        --repo "$case_dir/repo" >"$case_dir/no_af.out" 2>"$case_dir/no_af.err"; then
+    fail "standalone review omitting --author-families must refuse"
+  fi
+
+  # F6: Replaying a FAIL report to record-outcome --verdict PASS must be refused.
+  local fail_rec_sha
+  fail_rec_sha=$(shasum -a 256 "$(dirname "$fail_report")/session-record.jsonl" | awk '{print $1}')
+  if FM_HOME="$case_dir/home" python3 "$REPO/bin/fm-dod-registry.py" record-outcome \
+      --dod-id DOD-SAMPLE-r2 --verdict PASS --repo acme/sample --commit-sha "$head_sha" \
+      --surface-tree-sha "$tree_sha" --reader-model claude-sonnet-5-5 --author-families openai \
+      --isolated --skill-receipt-sha256 "$fail_rec_sha" --criteria-grades '{"D1":"Passed"}' \
+      --report-path "$fail_report" --json >"$case_dir/replay_fail.json"; then
+    fail "replaying FAIL report as PASS must be refused"
+  fi
+  grep -q '"CARRYOVER_UNVERIFIED_RECEIPT"' "$case_dir/replay_fail.json" || fail "expected CARRYOVER_UNVERIFIED_RECEIPT on FAIL replay"
+
+  # F10: Nonexistent --regression-fixture-path on FAIL must be refused.
+  if FM_HOME="$case_dir/home" python3 "$REPO/bin/fm-dod-registry.py" record-outcome \
+      --dod-id DOD-SAMPLE-r2 --verdict FAIL --repo acme/sample --commit-sha "$head_sha" \
+      --surface-tree-sha "$tree_sha" --reader-model claude-sonnet-5-5 --author-families openai \
+      --no-isolated --skill-receipt-sha256 "$fail_rec_sha" --regression-fixture-path "/nonexistent/fake.json" \
+      --json >"$case_dir/bad_fx.json"; then
+    fail "nonexistent --regression-fixture-path must be refused"
+  fi
+  grep -q '"FILE_NOT_FOUND"' "$case_dir/bad_fx.json" || fail "expected FILE_NOT_FOUND on nonexistent fixture path"
+
+  # F11: captain-word --override-reason with NO exact-head FAIL must refuse, while without --dod-id after exact-head FAIL STILL writes a fixture.
+  if FM_HOME="$case_dir/home" python3 "$REPO/bin/fm-review-record.py" captain-word \
+      --pr https://github.com/acme/sample/pull/999 --head "$head_sha" \
+      --words "no fail exists" --override-reason "invented override" >"$case_dir/cw_nofail.out" 2>&1; then
+    fail "captain-word --override-reason with no exact-head FAIL review must refuse"
+  fi
+  local fx_before fx_after
+  fx_before=$(find "$case_dir/home/data/regression-fixtures" -maxdepth 1 -name '*.json' | wc -l | tr -d ' ')
+  FM_HOME="$case_dir/home" python3 "$REPO/bin/fm-review-record.py" captain-word \
+    --pr https://github.com/acme/sample/pull/42 --head "$head_sha" \
+    --words "override no dod" --override-reason "standalone override without dod id" >"$case_dir/cw_nodod.out" \
+    || fail "captain-word --override-reason without --dod-id after exact-head FAIL failed: $(cat "$case_dir/cw_nodod.out")"
+  fx_after=$(find "$case_dir/home/data/regression-fixtures" -maxdepth 1 -name '*.json' | wc -l | tr -d ' ')
+  [ "$fx_after" -gt "$fx_before" ] || fail "captain-word --override-reason without --dod-id must still serialize a regression fixture"
+
+  # F1: Editing task contract.md after standalone PASS MUST prevent PR carry-over!
+  write_stub_claude "$case_dir" "PASS" "$head_sha" "" "Passed"
+  FM_HOME="$case_dir/home" HOME="$case_dir/home" PATH="$case_dir/fakebin:$PATH" \
+    python3 "$REPO/bin/fm-review-runner.py" --dod DOD-SAMPLE-r2 --target "$head_sha" --base "$base_sha" \
+      --repo "$case_dir/repo" --author-families openai --round 5 >"$case_dir/pass5.out" 2>"$case_dir/pass5.err" \
+    || fail "fresh PASS round 5 failed"
+  mkdir -p "$case_dir/home/data/drift-task"
+  cp "$case_dir/home/data/dod/DOD-SAMPLE-r2.md" "$case_dir/home/data/drift-task/contract.md"
+  chmod 644 "$case_dir/home/data/drift-task/contract.md"
+  printf '\n# drifted task contract after standalone review\n' >> "$case_dir/home/data/drift-task/contract.md"
+  cat > "$case_dir/home/data/drift-task/brief.md" <<EOF
+# Task
+## Captain's intent
+Add sample.txt greeting.
+## Firstmate spec
+Add sample.txt.
+## Definition Of Done (task)
+contract=$case_dir/home/data/drift-task/contract.md
+EOF
+  cat > "$case_dir/home/state/drift-task.meta" <<EOF
+kind=ship
+mode=direct-PR
+project=$case_dir/repo
+worktree=$case_dir/repo
+branch=fm/sample-task
+model=openai-codex/gpt-6.1-terra
+pr=https://github.com/acme/sample/pull/43
+dod_id=DOD-SAMPLE-r2
+contract=$case_dir/home/data/drift-task/contract.md@$csha2
+EOF
+  FM_HOME="$case_dir/home" HOME="$case_dir/home" PATH="$case_dir/fakebin:$PATH" \
+    python3 "$REPO/bin/fm-pr-auto-review.py" step drift-task >"$case_dir/drift_step.out" 2>"$case_dir/drift_step.err" || true
+  FM_HOME="$case_dir/home" python3 "$REPO/bin/fm-pr-auto-review.py" events drift-task >"$case_dir/drift_events.out"
+  if grep -q "carried PASS from dod-registry" "$case_dir/drift_events.out"; then
+    fail "PR lane MUST NOT carry over PASS when task contract.md drifted from pin"
+  fi
 
   rm -rf "$case_dir"
   echo "PASS: fm-dod-registry + standalone runner + carryover + fixture flywheel"

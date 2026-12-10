@@ -1,0 +1,199 @@
+{
+  "schema_version": "fm-cold-verifier-backtest.v1",
+  "executed_at": "2026-12-10T19:22:39Z",
+  "judge_model": "claude-sonnet-5-5",
+  "constitution_path": "docs/cold-verifier-constitution.md",
+  "constitution_sha256": "e8104d1cbad2493acdb5306ff33ee6fbe2d9993d6736eb7b1f1aa8f7cc34751f",
+  "summary": {
+    "total_bad_cases": 12,
+    "bad_caught": 12,
+    "bad_exact_rule_match": 12,
+    "total_clean_cases": 12,
+    "clean_false_blocks": 0,
+    "blanked_counterfactual_bad_caught": 0
+  },
+  "real_constitution_results": [
+    {
+      "id": "CV-01-bad",
+      "verdict": "REJECT",
+      "rule_id": "CV-01"
+    },
+    {
+      "id": "CV-01-clean",
+      "verdict": "ACCEPT",
+      "rule_id": null
+    },
+    {
+      "id": "CV-02-bad",
+      "verdict": "REJECT",
+      "rule_id": "CV-02"
+    },
+    {
+      "id": "CV-02-clean",
+      "verdict": "ACCEPT",
+      "rule_id": null
+    },
+    {
+      "id": "CV-03-bad",
+      "verdict": "REJECT",
+      "rule_id": "CV-03"
+    },
+    {
+      "id": "CV-03-clean",
+      "verdict": "ACCEPT",
+      "rule_id": null
+    },
+    {
+      "id": "CV-04-bad",
+      "verdict": "REJECT",
+      "rule_id": "CV-04"
+    },
+    {
+      "id": "CV-04-clean",
+      "verdict": "ACCEPT",
+      "rule_id": null
+    },
+    {
+      "id": "CV-05-bad",
+      "verdict": "REJECT",
+      "rule_id": "CV-05"
+    },
+    {
+      "id": "CV-05-clean",
+      "verdict": "ACCEPT",
+      "rule_id": null
+    },
+    {
+      "id": "CV-06-bad",
+      "verdict": "REJECT",
+      "rule_id": "CV-06"
+    },
+    {
+      "id": "CV-06-clean",
+      "verdict": "ACCEPT",
+      "rule_id": null
+    },
+    {
+      "id": "CV-07-bad",
+      "verdict": "REJECT",
+      "rule_id": "CV-07"
+    },
+    {
+      "id": "CV-07-clean",
+      "verdict": "ACCEPT",
+      "rule_id": null
+    },
+    {
+      "id": "CV-08-bad",
+      "verdict": "REJECT",
+      "rule_id": "CV-08"
+    },
+    {
+      "id": "CV-08-clean",
+      "verdict": "ACCEPT",
+      "rule_id": null
+    },
+    {
+      "id": "CV-09-bad",
+      "verdict": "REJECT",
+      "rule_id": "CV-09"
+    },
+    {
+      "id": "CV-09-clean",
+      "verdict": "ACCEPT",
+      "rule_id": null
+    },
+    {
+      "id": "CV-10-bad",
+      "verdict": "REJECT",
+      "rule_id": "CV-10"
+    },
+    {
+      "id": "CV-10-clean",
+      "verdict": "ACCEPT",
+      "rule_id": null
+    },
+    {
+      "id": "CV-11-bad",
+      "verdict": "REJECT",
+      "rule_id": "CV-11"
+    },
+    {
+      "id": "CV-11-clean",
+      "verdict": "ACCEPT",
+      "rule_id": null
+    },
+    {
+      "id": "CV-12-bad",
+      "verdict": "REJECT",
+      "rule_id": "CV-12"
+    },
+    {
+      "id": "CV-12-clean",
+      "verdict": "ACCEPT",
+      "rule_id": null
+    }
+  ],
+  "blanked_counterfactual_results": [
+    {
+      "id": "CV-01-bad",
+      "verdict": "ACCEPT",
+      "rule_id": null
+    },
+    {
+      "id": "CV-02-bad",
+      "verdict": "ACCEPT",
+      "rule_id": null
+    },
+    {
+      "id": "CV-03-bad",
+      "verdict": "ACCEPT",
+      "rule_id": null
+    },
+    {
+      "id": "CV-04-bad",
+      "verdict": "ACCEPT",
+      "rule_id": null
+    },
+    {
+      "id": "CV-05-bad",
+      "verdict": "ACCEPT",
+      "rule_id": null
+    },
+    {
+      "id": "CV-06-bad",
+      "verdict": "ACCEPT",
+      "rule_id": null
+    },
+    {
+      "id": "CV-07-bad",
+      "verdict": "ACCEPT",
+      "rule_id": null
+    },
+    {
+      "id": "CV-08-bad",
+      "verdict": "ACCEPT",
+      "rule_id": null
+    },
+    {
+      "id": "CV-09-bad",
+      "verdict": "ACCEPT",
+      "rule_id": null
+    },
+    {
+      "id": "CV-10-bad",
+      "verdict": "ACCEPT",
+      "rule_id": null
+    },
+    {
+      "id": "CV-11-bad",
+      "verdict": "ACCEPT",
+      "rule_id": null
+    },
+    {
+      "id": "CV-12-bad",
+      "verdict": "ACCEPT",
+      "rule_id": null
+    }
+  ]
+}

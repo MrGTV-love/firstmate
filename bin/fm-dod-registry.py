@@ -118,13 +118,34 @@ def _load_review_runner():
     return _REVIEW_RUNNER_MOD[0]
 
 
+def verify_mandatory_pass_grades(reg_row: dict, criteria_grades: dict[str, str]) -> None:
+    """Require every mandatory criterion in the registered contract to be graded Passed."""
+    missing_or_failed = []
+    for item in reg_row.get("criteria_manifest") or []:
+        cid = item.get("id", "")
+        tier = str(item.get("tier", "")).lower()
+        if not cid or tier != "mandatory":
+            continue
+        grade = str((criteria_grades or {}).get(cid, "")).strip()
+        if grade != "Passed":
+            missing_or_failed.append(f"{cid}={grade or 'missing'}")
+    if missing_or_failed:
+        raise RegistryError(
+            "CARRYOVER_MANDATORY_CRITERION_NOT_PASSED",
+            f"PASS outcome invalid because mandatory criteria did not pass: {', '.join(missing_or_failed)}",
+            1,
+        )
+
+
 def verify_isolated_pass_artifacts(
     report_path_str: str,
     expected_receipt_sha: str,
     reader_model: str,
     expected_report_sha: str = "",
+    expected_contract_sha: str = "",
+    expected_target_shas: tuple[str, ...] = (),
 ) -> tuple[str, str, str]:
-    """Re-hash report.md and sibling session-record.jsonl and verify real assess-done-and-grade skill load + served model."""
+    """Re-hash report.md and sibling session-record.jsonl and verify PASS verdict, target/contract binding, skill load, and served model."""
     if not report_path_str:
         raise RegistryError(
             "CARRYOVER_UNVERIFIED_RECEIPT",
@@ -150,6 +171,27 @@ def verify_isolated_pass_artifacts(
             1,
         )
 
+    # Bind report verdict and head to the claimed PASS target (prevents replaying a FAIL or another tree's report).
+    report_lines = [ln.strip() for ln in report_bytes.decode("utf-8", errors="replace").splitlines() if ln.strip()]
+    if not report_lines:
+        raise RegistryError("CARRYOVER_REPORT_TAMPERED", f"isolated review report is blank: {report_path}", 1)
+    m_first = re.match(r"^VERDICT:\s*PASS\s+head=([0-9a-f]{40}|[0-9a-f]{64})$", report_lines[0], re.IGNORECASE)
+    m_last = re.match(r"^VERDICT:\s*PASS$", report_lines[-1], re.IGNORECASE)
+    if not m_first or not m_last:
+        raise RegistryError(
+            "CARRYOVER_UNVERIFIED_RECEIPT",
+            f"review report at {report_path} does not carry VERDICT: PASS head=<sha> ... VERDICT: PASS",
+            1,
+        )
+    report_head = m_first.group(1).lower()
+    norm_targets = {s.lower() for s in expected_target_shas if s}
+    if norm_targets and report_head not in norm_targets:
+        raise RegistryError(
+            "CARRYOVER_UNVERIFIED_RECEIPT",
+            f"review report head={report_head[:12]} does not match target binding {sorted(t[:12] for t in norm_targets)}",
+            1,
+        )
+
     receipt_path = report_path.parent / "session-record.jsonl"
     try:
         receipt_bytes = read_regular_file_bytes(receipt_path, "session-record.jsonl skill receipt")
@@ -169,9 +211,10 @@ def verify_isolated_pass_artifacts(
             1,
         )
 
+    receipt_text = receipt_bytes.decode("utf-8", errors="replace")
     entries = []
     try:
-        for raw_line in receipt_bytes.decode("utf-8").splitlines():
+        for raw_line in receipt_text.splitlines():
             if not raw_line.strip():
                 continue
             obj = json.loads(raw_line)
@@ -182,6 +225,19 @@ def verify_isolated_pass_artifacts(
         raise RegistryError("CARRYOVER_UNVERIFIED_RECEIPT", f"session-record.jsonl is malformed JSONL: {exc}", 1) from exc
     if not entries:
         raise RegistryError("CARRYOVER_UNVERIFIED_RECEIPT", f"session-record.jsonl has no JSON records: {receipt_path}", 1)
+
+    if expected_contract_sha and expected_contract_sha.lower() not in receipt_text.lower():
+        raise RegistryError(
+            "CARRYOVER_UNVERIFIED_RECEIPT",
+            f"session-record.jsonl is not bound to contract sha256 {expected_contract_sha[:12]}",
+            1,
+        )
+    if norm_targets and not any(t in receipt_text.lower() for t in norm_targets):
+        raise RegistryError(
+            "CARRYOVER_UNVERIFIED_RECEIPT",
+            f"session-record.jsonl is not bound to target {sorted(t[:12] for t in norm_targets)}",
+            1,
+        )
 
     runner_mod = _load_review_runner()
     expected_family = derive_model_family(reader_model)
@@ -521,11 +577,38 @@ def serialize_regression_fixture(
     return dest
 
 
-def resolve_registered(rows: list[dict], dod_id: str) -> dict:
+def resolve_contract_disk_path(
+    stored_path: str,
+    repo_root: Path | None = None,
+    registry_path: Path | None = None,
+) -> Path:
+    """Resolve stored contract_path: repo-relative paths resolve against --repo-root or the repo ledger root."""
+    cpath = Path(stored_path)
+    if cpath.is_absolute():
+        return cpath
+    if repo_root is not None:
+        return (repo_root / cpath).resolve()
+    if registry_path is not None:
+        parts = registry_path.resolve().parts
+        if len(parts) >= 5 and parts[-4:-1] == ("docs", "canon", ".build-ledger") or (
+            len(parts) >= 5 and parts[-5:-1] == ("docs", "canon", ".build-ledger", "dod")
+        ):
+            inferred_root = registry_path.resolve().parents[4]
+            return (inferred_root / cpath).resolve()
+        return (registry_path.resolve().parent / cpath).resolve()
+    return cpath.resolve()
+
+
+def resolve_registered(
+    rows: list[dict],
+    dod_id: str,
+    repo_root: Path | None = None,
+    registry_path: Path | None = None,
+) -> dict:
     reg = next((r for r in rows if r.get("event") == "registered" and r.get("dod_id") == dod_id), None)
     if reg is None:
         raise RegistryError("DOD_NOT_REGISTERED", f"DOD-ID '{dod_id}' is not registered in dod-registry.jsonl", 1)
-    cpath = Path(reg["contract_path"])
+    cpath = resolve_contract_disk_path(reg["contract_path"], repo_root=repo_root, registry_path=registry_path)
     try:
         current_bytes = read_regular_file_bytes(cpath, f"registered contract for {dod_id}")
     except RegistryError as exc:
@@ -542,7 +625,9 @@ def resolve_registered(rows: list[dict], dod_id: str) -> dict:
             f"CONTRACT_DRIFT_UNREGISTERED: {dod_id} at {cpath} changed on disk (expected {expected_sha}, got {actual_sha}); register a new -r<N> revision with --supersedes-dod-id {dod_id}",
             1,
         )
-    return reg
+    resolved = dict(reg)
+    resolved["resolved_contract_path"] = str(cpath)
+    return resolved
 
 
 def check_cross_family_coverage(reader_families: list[str], author_families: list[str]) -> tuple[bool, str]:
@@ -621,6 +706,13 @@ def cmd_register(args) -> dict:
         else:
             os.chmod(str(dest_path), 0o444)
 
+        stored_contract_path = str(dest_path)
+        if args.scope == "repo" and repo_root_path is not None:
+            try:
+                stored_contract_path = dest_path.relative_to(repo_root_path).as_posix()
+            except ValueError:
+                stored_contract_path = str(dest_path)
+
         contract_sha = sha256_bytes(raw_bytes)
         row = {
             "schema_version": SCHEMA_VERSION,
@@ -634,7 +726,7 @@ def cmd_register(args) -> dict:
                 "slice_id": args.slice_id or "",
             },
             "stage": args.stage,
-            "contract_path": str(dest_path),
+            "contract_path": stored_contract_path,
             "contract_sha256": contract_sha,
             "criteria_manifest": criteria_manifest,
             "assumptions": assumptions,
@@ -660,10 +752,11 @@ def cmd_register(args) -> dict:
 def cmd_resolve(args) -> dict:
     if not DOD_ID_RE.fullmatch(args.dod_id):
         raise RegistryError("INVALID_INPUT", f"invalid dod_id '{args.dod_id}'", 2)
+    repo_root_path = Path(args.repo_root).resolve() if args.repo_root else None
     _, registry_path, _ = resolve_storage_paths(args.scope, args.repo_root, args.registry)
     with open_registry(registry_path, write=False) as fd:
         rows = read_all_rows(fd)
-        reg = resolve_registered(rows, args.dod_id)
+        reg = resolve_registered(rows, args.dod_id, repo_root=repo_root_path, registry_path=registry_path)
         assessments = [
             r for r in rows
             if r.get("event") == "assessed" and r.get("dod_id") == args.dod_id
@@ -685,6 +778,8 @@ def cmd_record_outcome(args) -> dict:
         raise RegistryError("INVALID_INPUT", f"invalid --verdict '{args.verdict}'", 2)
     if args.commit_sha and not HEX_SHA_RE.fullmatch(args.commit_sha.lower()):
         raise RegistryError("INVALID_INPUT", "--commit-sha must be a 40- or 64-hex commit SHA", 2)
+    if args.base_sha and not HEX_SHA_RE.fullmatch(args.base_sha.lower()):
+        raise RegistryError("INVALID_INPUT", "--base-sha must be a 40- or 64-hex commit SHA", 2)
     if not HEX_SHA_RE.fullmatch(args.surface_tree_sha.lower()):
         raise RegistryError("INVALID_INPUT", "--surface-tree-sha must be a 40- or 64-hex Git tree SHA", 2)
     if not HEX_SHA64_RE.fullmatch(args.skill_receipt_sha256.lower()):
@@ -699,24 +794,31 @@ def cmd_record_outcome(args) -> dict:
     criteria_grades = parse_json_dict(args.criteria_grades, "--criteria-grades")
     assumption_grades = parse_json_dict(args.assumption_grades, "--assumption-grades")
     fingerprints = parse_csv_or_json_list(args.failure_fingerprints)
-
-    report_sha256 = ""
-    session_record_path = ""
-    if args.verdict == "PASS" and bool(args.isolated):
-        report_sha256, session_record_path, _ = verify_isolated_pass_artifacts(
-            args.report_path,
-            args.skill_receipt_sha256.lower(),
-            args.reader_model,
-        )
-    elif args.report_path:
-        rp = Path(args.report_path)
-        if rp.is_file() and not rp.is_symlink():
-            report_sha256 = sha256_bytes(read_regular_file_bytes(rp, "review report"))
+    repo_root_path = Path(args.repo_root).resolve() if args.repo_root else None
 
     _, registry_path, fixtures_dir = resolve_storage_paths(args.scope, args.repo_root, args.registry)
     with open_registry(registry_path, write=True) as fd:
         rows = read_all_rows(fd)
-        reg = resolve_registered(rows, args.dod_id)
+        reg = resolve_registered(rows, args.dod_id, repo_root=repo_root_path, registry_path=registry_path)
+
+        if args.verdict == "PASS":
+            verify_mandatory_pass_grades(reg, criteria_grades)
+
+        report_sha256 = ""
+        session_record_path = ""
+        target_shas = tuple(s for s in (args.commit_sha.lower(), args.surface_tree_sha.lower()) if s)
+        if args.verdict == "PASS" and bool(args.isolated):
+            report_sha256, session_record_path, _ = verify_isolated_pass_artifacts(
+                args.report_path,
+                args.skill_receipt_sha256.lower(),
+                args.reader_model,
+                expected_contract_sha=reg["contract_sha256"],
+                expected_target_shas=target_shas,
+            )
+        elif args.report_path:
+            rp = Path(args.report_path)
+            if rp.is_file() and not rp.is_symlink():
+                report_sha256 = sha256_bytes(read_regular_file_bytes(rp, "review report"))
 
         reviewer_receipt = {
             "reader_model": args.reader_model,
@@ -731,18 +833,22 @@ def cmd_record_outcome(args) -> dict:
         if session_record_path:
             reviewer_receipt["session_record_path"] = session_record_path
 
+        target_binding = {
+            "repo": args.repo,
+            "commit_sha": (args.commit_sha or "").lower(),
+            "surface_tree_sha": args.surface_tree_sha.lower(),
+            "pr_url": args.pr_url or "",
+            "v3_evidence_receipt_sha": (args.v3_evidence_receipt_sha or "").lower(),
+        }
+        if args.base_sha:
+            target_binding["base_sha"] = args.base_sha.lower()
+
         row = {
             "schema_version": SCHEMA_VERSION,
             "event": "assessed",
             "dod_id": args.dod_id,
             "contract_sha256": reg["contract_sha256"],
-            "target_binding": {
-                "repo": args.repo,
-                "commit_sha": (args.commit_sha or "").lower(),
-                "surface_tree_sha": args.surface_tree_sha.lower(),
-                "pr_url": args.pr_url or "",
-                "v3_evidence_receipt_sha": (args.v3_evidence_receipt_sha or "").lower(),
-            },
+            "target_binding": target_binding,
             "reviewer_receipt": reviewer_receipt,
             "verdict": args.verdict,
             "grades": {
@@ -762,11 +868,20 @@ def cmd_record_outcome(args) -> dict:
             or args.verdict == "FAIL"
             or bool(row["override_reason"])
         )
-        if need_fixture and not row["regression_fixture_path"]:
-            fixture_path = serialize_regression_fixture(
-                fixtures_dir, reg, row, report_path=args.report_path, diff_path=args.diff_path
-            )
-            row["regression_fixture_path"] = str(fixture_path)
+        if need_fixture:
+            if row["regression_fixture_path"]:
+                fx_bytes = read_regular_file_bytes(Path(row["regression_fixture_path"]), "regression fixture")
+                try:
+                    fx_doc = json.loads(fx_bytes.decode("utf-8"))
+                except (UnicodeError, ValueError) as exc:
+                    raise RegistryError("FIXTURE_INVALID", f"supplied --regression-fixture-path is invalid JSON: {exc}", 2) from exc
+                if not isinstance(fx_doc, dict) or fx_doc.get("schema_version") != FIXTURE_SCHEMA_VERSION:
+                    raise RegistryError("FIXTURE_INVALID", "supplied --regression-fixture-path lacks fm-regression-fixture.v1 schema", 2)
+            else:
+                fixture_path = serialize_regression_fixture(
+                    fixtures_dir, reg, row, report_path=args.report_path, diff_path=args.diff_path
+                )
+                row["regression_fixture_path"] = str(fixture_path)
 
         append_row(fd, row)
     return {"ok": True, "record": row, "registry_path": str(registry_path)}
@@ -777,6 +892,8 @@ def cmd_verify_carryover(args) -> dict:
         raise RegistryError("INVALID_INPUT", "supply --dod-id or --contract-sha256", 2)
     if args.contract_sha256 and not HEX_SHA64_RE.fullmatch(args.contract_sha256.lower()):
         raise RegistryError("INVALID_INPUT", "--contract-sha256 must be a 64-hex sha256 digest", 2)
+    if args.base_sha and not HEX_SHA_RE.fullmatch(args.base_sha.lower()):
+        raise RegistryError("INVALID_INPUT", "--base-sha must be a 40- or 64-hex commit SHA", 2)
 
     tree_sha = (args.surface_tree_sha or "").lower()
     if not tree_sha:
@@ -793,11 +910,12 @@ def cmd_verify_carryover(args) -> dict:
             "verify-carryover requires non-empty --author-families to prove cross-family independence",
             1,
         )
+    repo_root_path = Path(args.repo_root).resolve() if args.repo_root else None
     _, registry_path, _ = resolve_storage_paths(args.scope, args.repo_root, args.registry)
     with open_registry(registry_path, write=False) as fd:
         rows = read_all_rows(fd)
         if args.dod_id:
-            reg = resolve_registered(rows, args.dod_id)
+            reg = resolve_registered(rows, args.dod_id, repo_root=repo_root_path, registry_path=registry_path)
             target_contract_sha = reg["contract_sha256"]
             if args.contract_sha256 and args.contract_sha256.lower() != target_contract_sha:
                 raise RegistryError(
@@ -813,8 +931,8 @@ def cmd_verify_carryover(args) -> dict:
             for r in rows:
                 if r.get("event") == "registered" and r.get("contract_sha256") == target_contract_sha:
                     try:
-                        resolve_registered(rows, r["dod_id"])
-                        matching_regs[r["dod_id"]] = r
+                        resolved_r = resolve_registered(rows, r["dod_id"], repo_root=repo_root_path, registry_path=registry_path)
+                        matching_regs[r["dod_id"]] = resolved_r
                     except RegistryError as exc:
                         if exc.code == "CONTRACT_DRIFT_UNREGISTERED":
                             saw_drift_exc = exc
@@ -854,11 +972,20 @@ def cmd_verify_carryover(args) -> dict:
         post_fail = matching_outcomes[last_fail_idx + 1:]
         qualifying_passes = []
         last_verify_exc = None
+        req_base = args.base_sha.lower() if args.base_sha else ""
         for row in post_fail:
             if row.get("verdict") != "PASS":
                 continue
             rcpt = row.get("reviewer_receipt") or {}
             if rcpt.get("isolated") is not True:
+                continue
+            tb = row.get("target_binding") or {}
+            if req_base and (tb.get("base_sha") or "").lower() != req_base:
+                last_verify_exc = RegistryError(
+                    "CARRYOVER_BASE_MISMATCH",
+                    f"isolated PASS for {row['dod_id']} reviewed base {(tb.get('base_sha') or 'none')[:12]}, not required merge-base {req_base[:12]}",
+                    1,
+                )
                 continue
             receipt_sha = str(rcpt.get("skill_receipt_sha256", ""))
             report_sha = str(rcpt.get("report_sha256", ""))
@@ -874,11 +1001,15 @@ def cmd_verify_carryover(args) -> dict:
             if re_fam == "unknown":
                 continue
             try:
+                verify_mandatory_pass_grades(matching_regs[row["dod_id"]], (row.get("grades") or {}).get("criteria") or {})
+                target_shas = tuple(s for s in (str(tb.get("commit_sha", "")).lower(), tree_sha) if s)
                 verify_isolated_pass_artifacts(
                     report_path_str,
                     receipt_sha,
                     str(rcpt.get("reader_model", "")),
                     expected_report_sha=report_sha,
+                    expected_contract_sha=target_contract_sha,
+                    expected_target_shas=target_shas,
                 )
             except RegistryError as exc:
                 last_verify_exc = exc
@@ -919,6 +1050,7 @@ def cmd_verify_carryover(args) -> dict:
 
 
 def cmd_render(args) -> dict:
+    repo_root_path = Path(args.repo_root).resolve() if args.repo_root else None
     _, registry_path, _ = resolve_storage_paths(args.scope, args.repo_root, args.registry)
     with open_registry(registry_path, write=False) as fd:
         rows = read_all_rows(fd)
@@ -931,7 +1063,7 @@ def cmd_render(args) -> dict:
     items = []
     for reg in regs:
         dod_id = reg["dod_id"]
-        cpath = Path(reg["contract_path"])
+        cpath = resolve_contract_disk_path(reg["contract_path"], repo_root=repo_root_path, registry_path=registry_path)
         try:
             actual_sha = sha256_bytes(read_regular_file_bytes(cpath, dod_id))
             drift = "clean" if actual_sha == reg["contract_sha256"] else "CONTRACT_DRIFT_UNREGISTERED"
@@ -1015,6 +1147,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_rec.add_argument("--verdict", required=True, choices=VALID_VERDICTS)
     p_rec.add_argument("--repo", required=True)
     p_rec.add_argument("--commit-sha", default="")
+    p_rec.add_argument("--base-sha", default="")
     p_rec.add_argument("--surface-tree-sha", required=True)
     p_rec.add_argument("--pr-url", default="")
     p_rec.add_argument("--v3-evidence-receipt-sha", default="")
@@ -1037,6 +1170,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_cov.add_argument("--dod-id", default="")
     p_cov.add_argument("--contract-sha256", default="")
     p_cov.add_argument("--surface-tree-sha", default="")
+    p_cov.add_argument("--base-sha", default="")
     p_cov.add_argument("--commit", default="")
     p_cov.add_argument("--author-families", default="")
 

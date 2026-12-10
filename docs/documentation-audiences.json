@@ -433,6 +433,10 @@
       "audience": "agent-runtime"
     },
     {
+      "path": "docs/guards/dod-carryover-reassessment.md",
+      "audience": "operator-current"
+    },
+    {
       "path": "docs/review-rubric.md",
       "audience": "agent-runtime"
     },

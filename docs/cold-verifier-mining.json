@@ -1,6 +1,7 @@
 {
   "schema_version": "fm-cold-verifier-mining.v1",
   "mined_on": "2026-12-10",
+  "method": "Stripped standard rubric header/verdict/DoD lines before classifying blocking findings text across all 84 public FAIL reports.",
   "corpus": {
     "source": "state/review-records.jsonl (sanitized public-PR aggregate across firstmate and vernant)",
     "total_review_records": 259,
@@ -13,91 +14,198 @@
     {
       "id": "CV-01",
       "title": "Fail closed over narrow CI or guard speed",
-      "fail_report_hits": 84,
-      "unique_fail_prs": 40,
-      "rework_cost_rounds": 84,
+      "fail_report_hits": 26,
+      "unique_fail_prs": 15,
+      "rework_cost_rounds": 35,
       "cited_prs": [
-        "firstmate#632",
         "firstmate#650",
-        "firstmate#608",
         "vernant#3594",
-        "vernant#3694",
-        "vernant#3738"
+        "vernant#3738",
+        "firstmate#364",
+        "firstmate#628",
+        "firstmate#379"
+      ],
+      "sample_findings": [
+        {
+          "pr": "vernant#3594",
+          "head": "9bbfe4e48b26",
+          "reader_model": "gpt-6.1-sol",
+          "matched_finding_excerpt": "- Guard widening: **none found**. Completion-dependent checks acquire prerequisites; required cold-reopen, rollback and full-Case outcomes remain. R2\u2019s corrected separation does no"
+        },
+        {
+          "pr": "firstmate#364",
+          "head": "c9187b1bebdc",
+          "reader_model": "openai-codex/gpt-6.1-terra",
+          "matched_finding_excerpt": "- **Guard widening:** Yes. Unknown author families can now qualify by two known-family exact-head PASS reads, including after a FAIL. The PR cites the recorded reassessment and the"
+        },
+        {
+          "pr": "firstmate#373",
+          "head": "8a63f4d43c0f",
+          "reader_model": "openai-codex/gpt-6.1-sol",
+          "matched_finding_excerpt": "No production deny/allow list is loosened. No production guard permits more than before. The changed readiness helper is test-only, strengthens producer ownership, and removes a fi"
+        }
       ]
     },
     {
       "id": "CV-02",
       "title": "No optional provenance or caller-supplied authority bypasses",
-      "fail_report_hits": 28,
-      "unique_fail_prs": 18,
-      "rework_cost_rounds": 43,
+      "fail_report_hits": 15,
+      "unique_fail_prs": 9,
+      "rework_cost_rounds": 18,
       "cited_prs": [
-        "firstmate#650",
-        "vernant#3594",
         "vernant#3694",
-        "vernant#3738",
         "firstmate#364",
-        "firstmate#610"
+        "firstmate#679",
+        "firstmate#624",
+        "firstmate#625",
+        "firstmate#373"
+      ],
+      "sample_findings": [
+        {
+          "pr": "firstmate#364",
+          "head": "c9187b1bebdc",
+          "reader_model": "openai-codex/gpt-6.1-terra",
+          "matched_finding_excerpt": "`inputs/pr.json` identifies the expected PR, exact head, base and branch `fm/guard-unknown-family-fix-20261102`; it reports `state=open`, `draft=false`, `merged_at=null` and `merge"
+        },
+        {
+          "pr": "firstmate#373",
+          "head": "8a63f4d43c0f",
+          "reader_model": "openai-codex/gpt-6.1-sol",
+          "matched_finding_excerpt": "Post-test blob verification confirms all 13 reviewed changed files remain byte-identical to the target head. No changes to pipeline-owned captured records, stash/discard operation "
+        },
+        {
+          "pr": "firstmate#444",
+          "head": "0707ddde1f6b",
+          "reader_model": "gemini-4-neon-xhigh",
+          "matched_finding_excerpt": "- Default `~/.claude`, bypass mode: **`guard-design` reachable** via `~/.claude/skills/guard-design` ([bin/fm-spawn.sh:3154-3165](file:///Volumes/Mac-HD-extension/treehouse/.treeho"
+        }
       ]
     },
     {
       "id": "CV-03",
       "title": "Migrate or retire every active consumer before deleting a guard",
-      "fail_report_hits": 31,
-      "unique_fail_prs": 18,
-      "rework_cost_rounds": 43,
+      "fail_report_hits": 3,
+      "unique_fail_prs": 2,
+      "rework_cost_rounds": 4,
       "cited_prs": [
-        "firstmate#632",
-        "vernant#3594",
-        "vernant#3694",
-        "vernant#3738",
-        "firstmate#364",
-        "firstmate#379"
+        "firstmate#680",
+        "vernant#3739"
+      ],
+      "sample_findings": [
+        {
+          "pr": "vernant#3739",
+          "head": "285b7d285404",
+          "reader_model": "openai-codex/gpt-6.1-terra",
+          "matched_finding_excerpt": "1. **Unassessed guard removal.** Deleting `.no-mistakes.yaml` removes the automated `push-checks-start`, `push-checks-review`, and `push-checks-test` gates. Runs that those checks "
+        },
+        {
+          "pr": "firstmate#680",
+          "head": "161fe3f61158",
+          "reader_model": "openai-codex/gpt-6.1-terra",
+          "matched_finding_excerpt": "2. **Teardown silently loses attribution for existing opted-in runs.** Removing the recorder call from `bin/fm-teardown.sh` means a home with `config/pipeline-spend` no longer reco"
+        }
       ]
     },
     {
       "id": "CV-04",
       "title": "Loud halt over silent coercion or unconditional cleanup",
-      "fail_report_hits": 29,
-      "unique_fail_prs": 19,
-      "rework_cost_rounds": 43,
+      "fail_report_hits": 6,
+      "unique_fail_prs": 4,
+      "rework_cost_rounds": 11,
       "cited_prs": [
-        "firstmate#650",
-        "firstmate#608",
         "vernant#3594",
         "vernant#3738",
-        "firstmate#364",
-        "firstmate#610"
+        "firstmate#626",
+        "vernant#3741"
+      ],
+      "sample_findings": [
+        {
+          "pr": "vernant#3594",
+          "head": "9bbfe4e48b26",
+          "reader_model": "gpt-6.1-sol",
+          "matched_finding_excerpt": "| Preserve original heads/unlanded work; no force push, closure, merge or cleanup | **Passed on available custody and predecessor records.** No contradictory action is evidenced. |"
+        },
+        {
+          "pr": "firstmate#626",
+          "head": "6ee1c870e881",
+          "reader_model": "openai-codex/gpt-6.1-terra",
+          "matched_finding_excerpt": "2. **Malformed legacy items can be silently dropped from the grade check.** In `fm_dod_criteria_problem`, an invalid item prefix is reported only when the text after its first word"
+        },
+        {
+          "pr": "vernant#3738",
+          "head": "470637c0775d",
+          "reader_model": "openai-codex/gpt-6.1-terra",
+          "matched_finding_excerpt": "1. **Unassessed widening of the PR Policy Gate** - `.github/workflows/pr-policy-gate.yml:199-236` replaces the unconditional regression run with path-based selection. A PR changing"
+        }
       ]
     },
     {
       "id": "CV-05",
       "title": "No unbound fallback binding across trust boundaries",
-      "fail_report_hits": 45,
-      "unique_fail_prs": 24,
-      "rework_cost_rounds": 54,
+      "fail_report_hits": 5,
+      "unique_fail_prs": 5,
+      "rework_cost_rounds": 8,
       "cited_prs": [
-        "firstmate#650",
-        "vernant#3594",
-        "vernant#3694",
-        "vernant#3738",
-        "firstmate#364",
-        "firstmate#610"
+        "firstmate#379",
+        "firstmate#663",
+        "vernant#3693",
+        "firstmate#444",
+        "vernant#3692"
+      ],
+      "sample_findings": [
+        {
+          "pr": "firstmate#379",
+          "head": "a68cc82fbfc5",
+          "reader_model": "claude-opus-5-5",
+          "matched_finding_excerpt": "| 40-link symlink chain to a `@deepseek-ai/dsh/lib/bin.js` fixture | accept |"
+        },
+        {
+          "pr": "firstmate#444",
+          "head": "0707ddde1f6b",
+          "reader_model": "gemini-4-neon-xhigh",
+          "matched_finding_excerpt": "- `<home>`: symlink -> `../../.agents/skills/guard-design` (resolves to `b34f65bb986c...`)."
+        },
+        {
+          "pr": "vernant#3692",
+          "head": "123d295af06b",
+          "reader_model": "openai/gpt-6.2-sol",
+          "matched_finding_excerpt": "2. **P1 \u00b7 Canary's per-probe SSH check accepts keys the base refused.** The base reopened the identity through no-follow ancestor traversal and checked effective GID, single-link c"
+        }
       ]
     },
     {
       "id": "CV-06",
       "title": "No unverified half-wired producer/consumer seams",
-      "fail_report_hits": 20,
-      "unique_fail_prs": 16,
-      "rework_cost_rounds": 31,
+      "fail_report_hits": 8,
+      "unique_fail_prs": 8,
+      "rework_cost_rounds": 12,
       "cited_prs": [
-        "firstmate#650",
         "vernant#3594",
-        "firstmate#364",
-        "firstmate#679",
-        "firstmate#379",
-        "firstmate#618"
+        "vernant#3693",
+        "firstmate#609",
+        "vernant#3690",
+        "vernant#3692",
+        "vernant#3698"
+      ],
+      "sample_findings": [
+        {
+          "pr": "vernant#3594",
+          "head": "9bbfe4e48b26",
+          "reader_model": "claude-opus-5-5",
+          "matched_finding_excerpt": "- The unchanged 06:564 has B2 answer them \"inside the design\" and record the answers in the row's first PR, going to Main only if an answer changes Needs or a seam contract."
+        },
+        {
+          "pr": "vernant#3692",
+          "head": "123d295af06b",
+          "reader_model": "openai/gpt-6.2-sol",
+          "matched_finding_excerpt": "3. **P2 \u00b7 Canary rollback can skip a required redeploy.** If source connect updates the configured tag but leaves a different tag with the same manifest running, the seam reports a"
+        },
+        {
+          "pr": "vernant#3693",
+          "head": "6c529a1c4f09",
+          "reader_model": "openai/gpt-6.2-sol",
+          "matched_finding_excerpt": "| Interface \u00a74 | Fail | The production provision adapter passes callable supersedence ports through `ProvisionOptions`. The spec reserves callable injection for private test seams."
+        }
       ]
     },
     {
@@ -108,81 +216,170 @@
       "rework_cost_rounds": 2,
       "cited_prs": [
         "firstmate#659"
+      ],
+      "sample_findings": [
+        {
+          "pr": "firstmate#659",
+          "head": "5342775f8e38",
+          "reader_model": "openai-codex/gpt-6.1-terra",
+          "matched_finding_excerpt": "The sharding design preserves the selected root set and assigns auxiliary checks to shard 1. Empty shards, however, are not safe under Bash 3.2 with `set -u`."
+        }
       ]
     },
     {
       "id": "CV-08",
       "title": "Explicit ownership and server-derived state over client convenience",
-      "fail_report_hits": 52,
-      "unique_fail_prs": 29,
-      "rework_cost_rounds": 66,
+      "fail_report_hits": 18,
+      "unique_fail_prs": 8,
+      "rework_cost_rounds": 21,
       "cited_prs": [
-        "firstmate#632",
-        "firstmate#650",
         "vernant#3594",
         "vernant#3694",
-        "vernant#3738",
-        "firstmate#364"
+        "firstmate#364",
+        "firstmate#628",
+        "firstmate#379",
+        "firstmate#618"
+      ],
+      "sample_findings": [
+        {
+          "pr": "vernant#3594",
+          "head": "9bbfe4e48b26",
+          "reader_model": "gpt-6.1-sol",
+          "matched_finding_excerpt": "`cf3833b1bda4d73e31ac602aabbd287344b672ecdc896d6e9f3ec79e5f8b4036`"
+        },
+        {
+          "pr": "firstmate#364",
+          "head": "c9187b1bebdc",
+          "reader_model": "openai-codex/gpt-6.1-terra",
+          "matched_finding_excerpt": "- Adopted sources: the task brief's intent, Firstmate spec and exclusions, M1-M5, S1-S2, hard gates and honesty rule; the recorded guard harm-model reassessment; one-task publicati"
+        },
+        {
+          "pr": "firstmate#373",
+          "head": "8a63f4d43c0f",
+          "reader_model": "openai-codex/gpt-6.1-sol",
+          "matched_finding_excerpt": "No production deny/allow list is loosened. No production guard permits more than before. The changed readiness helper is test-only, strengthens producer ownership, and removes a fi"
+        }
       ]
     },
     {
       "id": "CV-09",
       "title": "No accept-only, deselected, source-pinned, or sleep-gated tests",
-      "fail_report_hits": 11,
-      "unique_fail_prs": 9,
-      "rework_cost_rounds": 23,
+      "fail_report_hits": 6,
+      "unique_fail_prs": 5,
+      "rework_cost_rounds": 9,
       "cited_prs": [
-        "firstmate#650",
-        "vernant#3594",
-        "vernant#3738",
-        "firstmate#610",
-        "firstmate#606",
-        "vernant#3739"
+        "firstmate#364",
+        "firstmate#379",
+        "firstmate#624",
+        "firstmate#373",
+        "firstmate#609"
+      ],
+      "sample_findings": [
+        {
+          "pr": "firstmate#364",
+          "head": "c9187b1bebdc",
+          "reader_model": "openai-codex/gpt-6.1-terra",
+          "matched_finding_excerpt": "- **M1 - UNRESOLVED.** The behavior is independently supported: `bin/fm-review-record.py:457-503` filters exact-head PASS records and counts distinct known reader families; the exa"
+        },
+        {
+          "pr": "firstmate#373",
+          "head": "8a63f4d43c0f",
+          "reader_model": "openai-codex/gpt-6.1-sol",
+          "matched_finding_excerpt": "Read scenario records support filled/unfilled plans, duplicate-cue rejection, owned producer negatives, promotion identity control/mutant and broken-anchor refusal. Recovery collid"
+        },
+        {
+          "pr": "firstmate#379",
+          "head": "a68cc82fbfc5",
+          "reader_model": "openai-codex/gpt-6.1-sol",
+          "matched_finding_excerpt": "**D4: Unverified, blocking acceptance.** verification-plan.md:15 requires a real harmless worker result automatically reaching the same original idle conversation once, with causal"
+        }
       ]
     },
     {
       "id": "CV-10",
       "title": "Halt on spec/test contradiction, unsigned inference, or scope expansion",
-      "fail_report_hits": 12,
-      "unique_fail_prs": 7,
-      "rework_cost_rounds": 15,
+      "fail_report_hits": 9,
+      "unique_fail_prs": 5,
+      "rework_cost_rounds": 12,
       "cited_prs": [
         "vernant#3594",
         "firstmate#364",
         "firstmate#379",
-        "firstmate#606",
         "firstmate#618",
-        "firstmate#373"
+        "firstmate#444"
+      ],
+      "sample_findings": [
+        {
+          "pr": "vernant#3594",
+          "head": "9bbfe4e48b26",
+          "reader_model": "gpt-6.1-sol",
+          "matched_finding_excerpt": "| Preserve original heads/unlanded work; no force push, closure, merge or cleanup | **Passed on available custody and predecessor records.** No contradictory action is evidenced. |"
+        },
+        {
+          "pr": "firstmate#364",
+          "head": "c9187b1bebdc",
+          "reader_model": "openai-codex/gpt-6.1-terra",
+          "matched_finding_excerpt": "4. **F4 - PR-body factual claim, blocking publication accuracy.** The unqualified three-file current-`HEAD` claim at `inputs/pr-body.md:500` contradicts the four-file head diff. **"
+        },
+        {
+          "pr": "firstmate#379",
+          "head": "a68cc82fbfc5",
+          "reader_model": "claude-opus-5-5",
+          "matched_finding_excerpt": "- Contradicting evidence: `.dsh/fm-primary.mjs:398` acquires on attach. The SDK case passes for free and dead acquire and for recovery after a failed release. The ruling already ma"
+        }
       ]
     },
     {
       "id": "CV-11",
       "title": "Never infer PASS from missing mandatory evidence",
-      "fail_report_hits": 28,
-      "unique_fail_prs": 15,
-      "rework_cost_rounds": 35,
+      "fail_report_hits": 21,
+      "unique_fail_prs": 10,
+      "rework_cost_rounds": 26,
       "cited_prs": [
         "firstmate#650",
         "vernant#3594",
         "vernant#3694",
         "firstmate#364",
-        "firstmate#610",
-        "firstmate#379"
+        "firstmate#379",
+        "firstmate#606"
+      ],
+      "sample_findings": [
+        {
+          "pr": "vernant#3594",
+          "head": "9bbfe4e48b26",
+          "reader_model": "gpt-6.1-sol",
+          "matched_finding_excerpt": "| Selected validation path and authority requirements | **Unverified at the required all-green boundary**, hence acceptance-blocking under F1. No validator was changed by this PR. "
+        },
+        {
+          "pr": "firstmate#364",
+          "head": "c9187b1bebdc",
+          "reader_model": "openai-codex/gpt-6.1-terra",
+          "matched_finding_excerpt": "- The author's linked merge and guard driver transcripts contain 38 and 20 `PASS` lines respectively and end `DRIVER FAILURES: 0`. The merge-suite log contains 152 `ok` lines and r"
+        },
+        {
+          "pr": "firstmate#373",
+          "head": "8a63f4d43c0f",
+          "reader_model": "openai-codex/gpt-6.1-sol",
+          "matched_finding_excerpt": "- **D4 Unverified overall; scope/import population supported.** Actual diff is limited to the 13 listed paths: no Graft, Storage or Vernant implementation, new policy subsystem, pr"
+        }
       ]
     },
     {
       "id": "CV-12",
       "title": "Exact content-hash binding over convenience reuse",
-      "fail_report_hits": 37,
-      "unique_fail_prs": 23,
-      "rework_cost_rounds": 51,
+      "fail_report_hits": 1,
+      "unique_fail_prs": 1,
+      "rework_cost_rounds": 2,
       "cited_prs": [
-        "firstmate#650",
-        "firstmate#608",
-        "vernant#3594",
-        "vernant#3694",
-        "firstmate#364",
-        "firstmate#610"
+        "firstmate#379"
+      ],
+      "sample_findings": [
+        {
+          "pr": "firstmate#379",
+          "head": "a68cc82fbfc5",
+          "reader_model": "claude-opus-5-5",
+          "matched_finding_excerpt": "- Context: the `bin/fm-gate-refuse-lib.sh` header calls removal of that marker tampering."
+        }
       ]
     }
   ]

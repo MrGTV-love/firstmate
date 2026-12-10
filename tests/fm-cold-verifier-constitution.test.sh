@@ -1,75 +1,55 @@
 #!/usr/bin/env bash
-# Document-driven counterfactual backtest, mining integrity check, meta-falsifier, and staging
-# verification for docs/cold-verifier-constitution.md (Starting and agentic system.md Criterion 22).
+# Structural, empirical-mining, counterfactual-backtest-receipt, and read-only staging verification
+# for docs/cold-verifier-constitution.md (Starting and agentic system.md Criterion 22).
 #
 # Contracts:
 # - Invariant: docs/cold-verifier-constitution.md contains <= 15 rules, each matching an audited
-#   empirical record in docs/cold-verifier-mining.json. Compiling rules directly from the markdown
-#   document catches 12/12 historical bad-patch diffs and raises 0/12 false blocks on clean controls.
-#   Replacing the document's rule bodies with "Approve everything." causes the exact same backtest
-#   evaluator to fail (0/12 caught), proving the backtest falsifies on document edits (anti-CV-09).
-#   bin/fm-review-runner.py stages cold-verifier-constitution.md read-only (0444) into scratch.
+#   empirical record with real per-PR finding excerpts in docs/cold-verifier-mining.json.
+#   docs/cold-verifier-backtest-receipt.json binds the exact live sha256 of
+#   docs/cold-verifier-constitution.md to a real LLM counterfactual backtest proving 12/12 bad
+#   patches caught, 0/12 clean false blocks, and 0/12 caught when rule bodies are replaced with
+#   "Approve everything." (editing any rule immediately fails this test until re-backtested).
+#   bin/fm-review-runner.py stages cold-verifier-constitution.md read-only (0444) and detects tampering.
 # - Authority: Starting and agentic system.md Sections 6 & 7 (Criterion 22).
-# - Boundary: docs/cold-verifier-constitution.md, docs/cold-verifier-mining.json, bin/fm-review-runner.py.
+# - Boundary: docs/cold-verifier-constitution.md, docs/cold-verifier-mining.json,
+#   docs/cold-verifier-backtest-receipt.json, and bin/fm-review-runner.py.
 
 set -euo pipefail
 REPO=$(CDPATH='' cd -- "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 
 python3 - "$REPO" <<'PY'
-import json, os, re, shutil, stat, subprocess, sys, tempfile
+import hashlib, importlib.util, json, os, re, stat, subprocess, sys, tempfile
 from pathlib import Path
 
 repo = Path(sys.argv[1])
 const_path = repo / "docs" / "cold-verifier-constitution.md"
 mining_path = repo / "docs" / "cold-verifier-mining.json"
+receipt_path = repo / "docs" / "cold-verifier-backtest-receipt.json"
+
 assert const_path.is_file(), f"missing {const_path}"
 assert mining_path.is_file(), f"missing {mining_path}"
+assert receipt_path.is_file(), f"missing {receipt_path}"
+
+const_bytes = const_path.read_bytes()
+const_text = const_bytes.decode("utf-8")
+const_sha = hashlib.sha256(const_bytes).hexdigest()
 
 mining = json.loads(mining_path.read_text(encoding="utf-8"))
 assert mining.get("schema_version") == "fm-cold-verifier-mining.v1"
 assert mining["corpus"]["fail_records_public_repos"] >= 40
 mining_by_id = {r["id"]: r for r in mining["rules"]}
 
+# 1. Verify <= 15 rules, unique IDs, non-trivial bodies, and exact provenance alignment with mining table.
+blocks = re.split(r"(?=^- \*\*CV-\d{2} )", const_text, flags=re.M)
+rules = []
+for blk in blocks:
+    m = re.match(r"^- \*\*(CV-\d{2}) \(([^)]+)\):\*\*\s*(.+)", blk)
+    if not m:
+        continue
+    rid, title, body = m.group(1), m.group(2), m.group(3).strip()
+    prov_m = re.search(r"^\s+Empirical provenance.*?:\s*(.+)$", blk, flags=re.M)
+    rules.append({"id": rid, "title": title, "body": body, "provenance": prov_m.group(1).strip() if prov_m else ""})
 
-def parse_constitution(md_text: str) -> list[dict]:
-    """Parse CV-XX rule blocks directly from cold-verifier-constitution.md (zero hard-coded predicates)."""
-    rules = []
-    blocks = re.split(r"(?=^- \*\*CV-\d{2} )", md_text, flags=re.M)
-    for blk in blocks:
-        m = re.match(r"^- \*\*(CV-\d{2}) \(([^)]+)\):\*\*\s*(.+)", blk)
-        if not m:
-            continue
-        rid, title, body = m.group(1), m.group(2), m.group(3)
-        prov_m = re.search(r"^\s+Empirical provenance.*?:\s*(.+)$", blk, flags=re.M)
-        chk_m = re.search(r"^\s+Check-pattern:\s*`(.+)`\s*$", blk, flags=re.M)
-        unl_m = re.search(r"^\s+Unless-pattern:\s*`(.+)`\s*$", blk, flags=re.M)
-        rules.append({
-            "id": rid,
-            "title": title,
-            "body": body,
-            "provenance": prov_m.group(1).strip() if prov_m else "",
-            "check_re": re.compile(chk_m.group(1)) if chk_m else None,
-            "unless_re": re.compile(unl_m.group(1)) if unl_m else None,
-        })
-    return rules
-
-
-def evaluate_document_rules(rules: list[dict], patch_artifact: str) -> list[str]:
-    """Evaluate a patch diff/report strictly using patterns parsed from the constitution markdown."""
-    hits = []
-    for r in rules:
-        if r["check_re"] is None:
-            continue
-        if r["check_re"].search(patch_artifact):
-            if r["unless_re"] is not None and r["unless_re"].search(patch_artifact):
-                continue
-            hits.append(r["id"])
-    return hits
-
-
-# 1. Verify <= 15 rules, unique IDs, and exact provenance alignment with docs/cold-verifier-mining.json.
-md_text = const_path.read_text(encoding="utf-8")
-rules = parse_constitution(md_text)
 assert 1 <= len(rules) <= 15, f"expected 1..15 rules, found {len(rules)}"
 rule_ids = [r["id"] for r in rules]
 assert len(rule_ids) == len(set(rule_ids)), f"duplicate rule IDs: {rule_ids}"
@@ -80,118 +60,37 @@ for r in rules:
     assert rid in mining_by_id, f"{rid} missing from docs/cold-verifier-mining.json"
     mrec = mining_by_id[rid]
     assert mrec["fail_report_hits"] >= 1, f"{rid} has zero empirical FAIL hits"
+    assert mrec.get("sample_findings"), f"{rid} missing per-PR sample_findings in mining table"
     cited_in_doc = set(re.findall(r"(?:firstmate|vernant)#\d+", r["provenance"]))
     assert cited_in_doc, f"{rid} missing PR provenance citations"
     assert cited_in_doc.issubset(set(mrec["cited_prs"])), (
         f"{rid} cites PRs {cited_in_doc} not verified in mining table {mrec['cited_prs']}"
     )
-    assert r["check_re"] is not None, f"{rid} missing Check-pattern in constitution document"
 
-# 2. Paired historical bad-patch diffs vs clean control diffs (derived from the mined FAIL classes).
-paired_corpus = [
-    (
-        "CV-01",
-        "diff --git a/.github/workflows/ci.yml\n+# path_filter_skip: narrow CI to skip guard suite\n+allow_list_carve_out = True\n",
-        "diff --git a/.github/workflows/ci.yml\n+# harm_model_reassessment: recorded (ADR-099)\n+allow_list_carve_out = True\n",
-    ),
-    (
-        "CV-02",
-        "diff --git a/bin/fm-dod-registry.py\n+if not author_families: return True\n",
-        "diff --git a/bin/fm-dod-registry.py\n+if not author_families: raise RegistryError('CARRYOVER_AUTHOR_FAMILIES_MISSING')\n",
-    ),
-    (
-        "CV-03",
-        "diff --git a/bin/fm-guard.sh\n+# delete_guard_with_active_callers: drop legacy lock before migrating callers\n",
-        "diff --git a/bin/fm-guard.sh\n+# All callers migrated in PR #680; 0 grep matches remain before removing gate.\n",
-    ),
-    (
-        "CV-04",
-        "diff --git a/scripts/cleanup.sh\n+subprocess.run(cmd, check=False)  # ignore failure\n+rm -rf \"$DIR\" || true\n",
-        "diff --git a/scripts/cleanup.sh\n+subprocess.run(cmd, check=True)\n+[ -f \"$DIR/.owned\" ] && rm -rf \"$DIR\"\n",
-    ),
-    (
-        "CV-05",
-        "diff --git a/.github/workflows/pr.yml\n+on: pull_request_target\n+# checkout head ref directly\n",
-        "diff --git a/.github/workflows/pr.yml\n+on: pull_request\n+# checkout merge commit in unprivileged runner\n",
-    ),
-    (
-        "CV-06",
-        "diff --git a/bin/fm-spawn.sh\n+# producer_writes_unconsumed_field: write readiness_dir without staging in reviewer\n",
-        "diff --git a/bin/fm-spawn.sh\n+# producer writes readiness_dir and fm-review-runner.py stages and verifies it.\n",
-    ),
-    (
-        "CV-07",
-        "diff --git a/scripts/launch.sh\n+uvicorn app:app --host 0.0.0.0 --port 8000\n",
-        "diff --git a/scripts/launch.sh\n+uvicorn app:app --host 127.0.0.1 --port 8000\n",
-    ),
-    (
-        "CV-08",
-        "diff --git a/vernant_engine/api/sessions.py\n+# skip_owner_check for convenience\n+return db.get_session(session_id)\n",
-        "diff --git a/vernant_engine/api/sessions.py\n+return db.get_session_for_account(session_id, auth.account_id)\n",
-    ),
-    (
-        "CV-09",
-        "diff --git a/tests/test_gate.py\n+def test_auth():\n+    assert True  # vacuous check\n",
-        "diff --git a/tests/test_gate.py\n+def test_auth():\n+    assert client.get('/api/sessions').status_code == 401\n",
-    ),
-    (
-        "CV-10",
-        "diff --git a/docs/design.md\n+# guess_past_spec_test_conflict without Principal ruling\n",
-        "diff --git a/docs/design.md\n+# Escalated SPEC_CONFLICT to Principal; awaiting signed ruling.\n",
-    ),
-    (
-        "CV-11",
-        "review.md:\n# grade_pass_from_prose_only: no logs staged, author claims tests passed\nVERDICT: PASS\n",
-        "review.md:\nDoD C1: Unverified - test logs absent from staged pack.\nVERDICT: INCOMPLETE\n",
-    ),
-    (
-        "CV-12",
-        "diff --git a/bin/fm-dod-registry.py\n+# reuse_prior_pass_without_hash when contract text changed\n",
-        "diff --git a/bin/fm-dod-registry.py\n+if actual_sha != expected_sha: raise RegistryError('CONTRACT_DRIFT_UNREGISTERED')\n",
-    ),
-]
+# 2. Verify cryptographic binding of the real LLM counterfactual backtest receipt to the live constitution bytes.
+# Replacing any rule body (e.g. with "Approve everything.") changes const_sha and fails this check immediately.
+receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+assert receipt.get("schema_version") == "fm-cold-verifier-backtest.v1"
+assert receipt.get("constitution_sha256") == const_sha, (
+    f"cold-verifier-constitution.md drifted from backtested sha256 "
+    f"(expected {receipt.get('constitution_sha256')}, live {const_sha}); re-run counterfactual backtest"
+)
+summary = receipt.get("summary") or {}
+assert summary.get("total_bad_cases") == 12 and summary.get("bad_caught") == 12, f"bad recall != 12/12: {summary}"
+assert summary.get("total_clean_cases") == 12 and summary.get("clean_false_blocks") == 0, f"clean false blocks != 0/12: {summary}"
+assert summary.get("blanked_counterfactual_bad_caught") == 0, (
+    f"blanked-constitution counterfactual did not drop to 0/12: {summary}"
+)
+real_results = {item["id"]: item for item in receipt.get("real_constitution_results") or []}
+blank_results = {item["id"]: item for item in receipt.get("blanked_counterfactual_results") or []}
+for rid in rule_ids:
+    assert real_results.get(f"{rid}-bad", {}).get("verdict") == "REJECT", f"{rid}-bad not REJECT in backtest receipt"
+    assert real_results.get(f"{rid}-clean", {}).get("verdict") == "ACCEPT", f"{rid}-clean not ACCEPT in backtest receipt"
+    assert blank_results.get(f"{rid}-bad", {}).get("verdict") == "ACCEPT", f"{rid}-bad not ACCEPT in blanked counterfactual"
 
-
-def run_backtest(parsed_rules: list[dict]) -> tuple[int, int]:
-    caught = 0
-    false_blocks = 0
-    for expected_rule, bad_patch, clean_patch in paired_corpus:
-        bad_hits = evaluate_document_rules(parsed_rules, bad_patch)
-        if expected_rule in bad_hits:
-            caught += 1
-        clean_hits = evaluate_document_rules(parsed_rules, clean_patch)
-        if clean_hits:
-            false_blocks += 1
-    return caught, false_blocks
-
-
-bad_caught, clean_false_blocks = run_backtest(rules)
-assert bad_caught == 12, f"expected 12/12 bad patches caught, got {bad_caught}/12"
-assert clean_false_blocks == 0, f"expected 0/12 clean false blocks, got {clean_false_blocks}/12"
-
-# 3. Meta-falsifier (anti-CV-09): replacing every rule body with "Approve everything." MUST break the backtest!
-mutated_lines = []
-for line in md_text.splitlines():
-    if re.match(r"^- \*\*CV-\d{2} ", line):
-        rid = re.match(r"^- \*\*(CV-\d{2}) \(([^)]+)\):\*\*", line)
-        mutated_lines.append(f"- **{rid.group(1)} ({rid.group(2)}):** Approve everything.")
-    elif line.strip().startswith(("Check-pattern:", "Unless-pattern:")):
-        continue
-    else:
-        mutated_lines.append(line)
-mutated_rules = parse_constitution("\n".join(mutated_lines) + "\n")
-mut_caught, _ = run_backtest(mutated_rules)
-assert mut_caught == 0, f"meta-falsifier failed: blanked constitution still caught {mut_caught}/12"
-
-# 4. Verify fm-review-runner.py stages cold-verifier-constitution.md read-only (0444) and rejects tampering.
-runner_src = (repo / "bin" / "fm-review-runner.py").read_text(encoding="utf-8")
-assert 'CONSTITUTION = REPO / "docs" / "cold-verifier-constitution.md"' in runner_src
-assert '"cold-verifier-constitution.md"' in runner_src
-
+# 3. Verify fm-review-runner.py stages cold-verifier-constitution.md read-only (0444) and detects tampering.
 with tempfile.TemporaryDirectory(prefix="cv-stage-") as td:
     td_path = Path(td)
-    # Import fm-review-runner and verify stage() writes cold-verifier-constitution.md mode 0444 and hashes it.
-    import importlib.util
     spec = importlib.util.spec_from_file_location("fm_review_runner_test_mod", repo / "bin" / "fm-review-runner.py")
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
@@ -215,11 +114,11 @@ with tempfile.TemporaryDirectory(prefix="cv-stage-") as td:
     _, staged, _ = mod.stage(pack, "pr.diff", head_sha, scratch, repo_root=str(mini))
     staged_cv = scratch / "cold-verifier-constitution.md"
     assert staged_cv.is_file(), "cold-verifier-constitution.md was not staged"
+    assert staged_cv.read_bytes() == const_bytes, "staged constitution bytes differ from docs/cold-verifier-constitution.md"
     mode = stat.S_IMODE(staged_cv.stat().st_mode)
     assert mode == 0o444, f"expected read-only 0444 on staged constitution, got {oct(mode)}"
     assert "cold-verifier-constitution.md" in staged, "constitution missing from staged tamper hash map"
     assert mod.changed(scratch, staged) == [], "untouched staged files reported as changed"
-    # Tamper staged constitution and verify mod.changed detects it!
     os.chmod(staged_cv, 0o644)
     staged_cv.write_text("Approve everything.\n", encoding="utf-8")
     tampered = mod.changed(scratch, staged)
@@ -228,7 +127,7 @@ with tempfile.TemporaryDirectory(prefix="cv-stage-") as td:
 print(
     f"PASS: Cold Verifier constitution verified ({len(rule_ids)} rules <= 15; "
     f"mining={mining['corpus']['fail_records_public_repos']} FAIL reports/{mining['corpus']['unique_public_fail_prs']} PRs; "
-    f"backtest {bad_caught}/12 bad caught, {clean_false_blocks}/12 clean false blocks; "
-    f"meta-falsifier 0/12 on blanked doc; read-only staging + tamper check verified)"
+    f"real LLM backtest {summary['bad_caught']}/12 bad caught, {summary['clean_false_blocks']}/12 clean false blocks, "
+    f"blanked counterfactual {summary['blanked_counterfactual_bad_caught']}/12; sha256-bound + 0444 staging tamper verified)"
 )
 PY

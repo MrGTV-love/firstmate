@@ -848,35 +848,55 @@ def _select_standalone_model(lane, home, requested_model, author_families):
     raise Refused(f"no cross-family review model available outside {sorted(excluded)}")
 
 
-def _parse_standalone_report(report_path, target_sha, criteria_ids, assumption_ids):
+def _parse_standalone_report(report_path, target_sha, criteria_manifest, assumption_ids):
     """Return (verdict, criteria_grades, assumption_grades, fingerprints)."""
     raw = Path(report_path).read_text(encoding="utf-8", errors="replace")
     lines = [l.strip() for l in raw.splitlines() if l.strip()]
     first = re.fullmatch(r"VERDICT:\s*(PASS|FAIL|INCOMPLETE|BLOCKED)\s+head=([0-9a-fA-F]{40}|[0-9a-fA-F]{64})",
                          lines[0] if lines else "")
-    verdict_raw = first.group(1) if first and first.group(2).lower() == target_sha.lower() else "UNVERIFIED"
+    last = re.fullmatch(r"VERDICT:\s*(PASS|FAIL|INCOMPLETE|BLOCKED)", lines[-1] if lines else "")
+    if first and last and first.group(1) == last.group(1) and first.group(2).lower() == target_sha.lower():
+        verdict_raw = first.group(1)
+    else:
+        verdict_raw = "UNVERIFIED"
     verdict_map = {"PASS": "PASS", "FAIL": "FAIL", "BLOCKED": "BLOCKED", "INCOMPLETE": "UNVERIFIED"}
     verdict = verdict_map.get(verdict_raw, "UNVERIFIED")
     criteria_grades = {}
-    for cid in criteria_ids:
+    for item in criteria_manifest:
+        cid = item["id"] if isinstance(item, dict) else str(item)
         pat = re.compile(rf"\W*DoD\s+[*_`]*{re.escape(cid)}[*_`]*\s*[:|][\s*_`]*(Passed|Failed|Unverified|Blocked|Planned)\b",
                          re.IGNORECASE)
         found = [m.group(1).capitalize() for l in lines[1:] if (m := pat.match(l))]
-        if found:
-            criteria_grades[cid] = found[-1]
+        if len(found) == 1:
+            criteria_grades[cid] = found[0]
+        elif len(found) > 1:
+            criteria_grades[cid] = "Unverified"
+    if verdict == "PASS":
+        for item in criteria_manifest:
+            if not isinstance(item, dict):
+                continue
+            if str(item.get("tier", "mandatory")).lower() == "mandatory":
+                if criteria_grades.get(item["id"]) != "Passed":
+                    verdict = "UNVERIFIED"
+                    break
     assumption_grades = {}
     for aid in assumption_ids:
-        pat = re.compile(rf"\W*(?:Assumption|Assump)\s+[*_`]*{re.escape(aid)}[*_`]*\s*[:|][\s*_`]*(Holds|Violated|Unverified|Blocked|Passed|Failed)\b",
-                         re.IGNORECASE)
-        found = [m.group(1).capitalize() for l in lines[1:] if (m := pat.match(l))]
+        pat = re.compile(
+            rf"\W*(?:Assumption|Assump)?\s*[*_`]*{re.escape(aid)}[*_`]*\s*[:|][\s*_`]*"
+            r"(held|invalidated|unexercised|holds|violated|unverified|blocked|passed|failed)\b",
+            re.IGNORECASE,
+        )
+        found = [m.group(1).lower() for l in lines[1:] if (m := pat.match(l))]
         if found:
             assumption_grades[aid] = found[-1]
-    fingerprints = sorted(set(re.findall(r"\bCV-(?:0[1-9]|1[0-5])\b", raw)))
-    for cid, grade in sorted(criteria_grades.items()):
-        if grade in ("Failed", "Blocked", "Unverified"):
-            fp = f"DoD:{cid}:{grade}"
-            if fp not in fingerprints:
-                fingerprints.append(fp)
+    fingerprints = []
+    if verdict != "PASS":
+        fingerprints = sorted(set(re.findall(r"\bCV-(?:0[1-9]|1[0-5])\b", raw)))
+        for cid, grade in sorted(criteria_grades.items()):
+            if grade in ("Failed", "Blocked", "Unverified"):
+                fp = f"DoD:{cid}:{grade}"
+                if fp not in fingerprints:
+                    fingerprints.append(fp)
     return verdict, criteria_grades, assumption_grades, fingerprints
 
 
@@ -903,6 +923,10 @@ def standalone_review(argv):
         print(f"fm-review-runner: repair-lane exemption active for {args.dod}; isolated LLM review skipped")
         return 0
 
+    author_fams = [f.strip().lower() for f in args.author_families.split(",") if f.strip()]
+    if not author_fams:
+        raise Refused("--author-families is required for standalone isolated review to enforce cross-family independence")
+
     repo_root = Path(args.repo).resolve()
     if not repo_root.is_dir():
         raise Refused(f"--repo does not exist: {repo_root}")
@@ -923,7 +947,7 @@ def standalone_review(argv):
         raise Refused(f"{code}: {msg}")
 
     record = res_data["record"]
-    contract_path = Path(record["contract_path"])
+    contract_path = Path(record.get("resolved_contract_path") or record["contract_path"])
     contract_sha = record["contract_sha256"]
     criteria_manifest = record.get("criteria_manifest") or []
     assumptions = record.get("assumptions") or []
@@ -932,16 +956,34 @@ def standalone_review(argv):
     if obj_type.returncode != 0:
         raise Refused(f"target '{args.target}' is not a valid Git object in {repo_root}")
     kind = obj_type.stdout.strip()
+    merge_base_sha = ""
     if kind == "commit":
         commit_sha = _git_out(repo_root, "rev-parse", "--verify", f"{args.target}^{{commit}}").stdout.strip()
         tree_sha = _git_out(repo_root, "rev-parse", "--verify", f"{commit_sha}^{{tree}}").stdout.strip()
         head_token = commit_sha
-        if args.base:
-            diff_proc = _git_out(repo_root, "diff", f"{args.base}..{commit_sha}", "--")
-        elif _git_out(repo_root, "rev-parse", "--verify", f"{commit_sha}^").returncode == 0:
-            diff_proc = _git_out(repo_root, "diff", f"{commit_sha}^..{commit_sha}", "--")
+        base_ref = args.base
+        if not base_ref:
+            for cand_ref in ("origin/main", "main", "origin/master", "master"):
+                probe = _git_out(repo_root, "rev-parse", "--verify", f"{cand_ref}^{{commit}}")
+                if probe.returncode == 0 and probe.stdout.strip() != commit_sha:
+                    base_ref = cand_ref
+                    break
+        if base_ref:
+            mb_proc = _git_out(repo_root, "merge-base", base_ref, commit_sha)
+            if mb_proc.returncode != 0 or not mb_proc.stdout.strip():
+                raise Refused(f"cannot compute merge-base between --base {base_ref} and {commit_sha[:12]}")
+            merge_base_sha = mb_proc.stdout.strip()
+            diff_proc = _git_out(repo_root, "diff", merge_base_sha, commit_sha, "--")
         else:
-            diff_proc = _git_out(repo_root, "show", "--format=", "--patch", commit_sha)
+            parent_proc = _git_out(repo_root, "rev-parse", "--verify", f"{commit_sha}^")
+            if parent_proc.returncode == 0:
+                grandparent = _git_out(repo_root, "rev-parse", "--verify", f"{commit_sha}^^")
+                if grandparent.returncode == 0:
+                    raise Refused("--base is required for multi-commit history so the review diff covers the full change range")
+                merge_base_sha = parent_proc.stdout.strip()
+                diff_proc = _git_out(repo_root, "diff", merge_base_sha, commit_sha, "--")
+            else:
+                diff_proc = _git_out(repo_root, "show", "--format=", "--patch", commit_sha)
         diff_text = diff_proc.stdout if diff_proc.returncode == 0 and diff_proc.stdout.strip() else "# no file changes\n"
     elif kind == "tree":
         commit_sha = ""
@@ -954,7 +996,6 @@ def standalone_review(argv):
 
     lane = load_lane()
     home = lane.Home()
-    author_fams = [f.strip().lower() for f in args.author_families.split(",") if f.strip()]
     model_id, entry = _select_standalone_model(lane, home, args.model, author_fams)
     harness_name = str(entry.get("harness", ""))
     if harness_name not in HARNESSES:
@@ -967,6 +1008,12 @@ def standalone_review(argv):
         review_dir = (home.data / "dod" / "reviews" / f"{args.dod}-{head_token[:12]}-{uuid.uuid4().hex[:8]}").resolve()
         review_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
 
+    # Clear any stale report or receipt before running so a failed read can never reuse an earlier PASS.
+    for stale_name in ("review.md", "session-record.jsonl"):
+        stale_path = review_dir / stale_name
+        if os.path.lexists(stale_path):
+            stale_path.unlink()
+
     shutil.copyfile(contract_path, review_dir / "contract.md")
     (review_dir / "pr.diff").write_text(diff_text, encoding="utf-8")
     (review_dir / "ci-evidence.md").write_text(
@@ -974,7 +1021,9 @@ def standalone_review(argv):
             f"# Standalone verification target: {args.dod}",
             f"- Repo: {repo_root}",
             f"- Commit SHA: {commit_sha or '(tree-only target)'}",
+            f"- Merge Base SHA: {merge_base_sha or '(root/tree target)'}",
             f"- Surface Tree SHA: {tree_sha}",
+            f"- Author Families: {', '.join(author_fams)}",
             f"- Registered Contract SHA-256: {contract_sha}",
             "",
         ]),
@@ -1038,14 +1087,13 @@ def standalone_review(argv):
             print("fm-review-runner: no served-model found in session record", file=sys.stderr)
             return 3
         report_dest = review_dir / "review.md"
-        if (scratch / "review.md").is_file():
-            shutil.copyfile(scratch / "review.md", report_dest)
-        if not report_dest.is_file():
+        if not (scratch / "review.md").is_file():
             print("fm-review-runner: reader produced no review.md", file=sys.stderr)
             return 3
+        shutil.copyfile(scratch / "review.md", report_dest)
 
         verdict, c_grades, a_grades, fingerprints = _parse_standalone_report(
-            report_dest, head_token, [c["id"] for c in criteria_manifest], assumptions
+            report_dest, head_token, criteria_manifest, assumptions
         )
         # Re-check served model cross-family independence before recording a PASS.
         if verdict == "PASS" and author_fams and len(set(author_fams) - {"unknown"}) == 1:
@@ -1074,6 +1122,8 @@ def standalone_review(argv):
             "--scope", args.scope,
             "--json",
         ]
+        if merge_base_sha:
+            rec_cmd.extend(["--base-sha", merge_base_sha])
         if args.scope == "repo":
             rec_cmd.extend(["--repo-root", str(repo_root)])
         if args.registry:

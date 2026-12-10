@@ -1213,32 +1213,20 @@ def main():
             records, rows = newest(fd, pr)
             if write:
                 override_cmd = None
-                if args.command == "captain-word" and args.override_reason and args.dod_id:
-                    dod_reg = BIN / "fm-dod-registry.py"
-                    if not dod_reg.is_file():
-                        raise UnavailableError(f"fm-dod-registry.py is missing at {dod_reg}; cannot record override fixture")
-                    # Pre-verify DOD-ID is registered and clean before appending to review-records.jsonl.
-                    res_chk = subprocess.run(
-                        [sys.executable, str(dod_reg), "resolve", args.dod_id, "--json"],
-                        capture_output=True, text=True, check=False,
-                        env={**os.environ, "FM_HOME": str(home)},
-                    )
-                    if res_chk.returncode != 0:
-                        detail = (res_chk.stderr.strip() or res_chk.stdout.strip() or f"exit {res_chk.returncode}")[:300]
-                        raise RecordError(f"cannot record override for --dod-id {args.dod_id}: {detail}")
+                standalone_override_fixture = None
+                if args.command == "captain-word" and args.override_reason:
                     prior_fail = next(
-                        (r for r in reversed(rows) if r.get("kind") == "review" and r.get("verdict") == "FAIL" and r.get("head") == args.head),
+                        (
+                            r for r in reversed(rows)
+                            if r.get("kind") == "review"
+                            and r.get("verdict") == "FAIL"
+                            and r.get("head") == args.head
+                        ),
                         None,
-                    ) or next(
-                        (r for r in reversed(rows) if r.get("kind") == "review" and r.get("verdict") == "FAIL"),
-                        None,
-                    ) or (records.get("review") or {})
-                    tree_sha = (args.surface_tree_sha or prior_fail.get("surface_tree_sha") or "").lower()
-                    if not tree_sha and args.worktree:
-                        tree_sha = git(Path(args.worktree), "rev-parse", "--verify", f"{args.head}^{{tree}}").lower()
-                    if not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", tree_sha):
+                    )
+                    if prior_fail is None:
                         raise RecordError(
-                            "captain-word override with --dod-id requires exact Git tree SHA via --surface-tree-sha, --worktree, or prior review surface_tree_sha"
+                            f"captain-word --override-reason requires an existing FAIL review for exact head {args.head[:12]}"
                         )
                     pr_repo_match = re.search(r"github\.com/([^/]+/[^/]+)/pull/\d+", pr)
                     repo_slug = pr_repo_match.group(1) if pr_repo_match else pr
@@ -1254,28 +1242,59 @@ def main():
                         if cand_rec.is_file() and not cand_rec.is_symlink():
                             receipt_sha = hashlib.sha256(cand_rec.read_bytes()).hexdigest()
                     receipt_sha = receipt_sha.lower() if re.fullmatch(r"[0-9a-fA-F]{64}", receipt_sha) else ("0" * 64)
-                    override_verdict = prior_fail.get("verdict") if prior_fail.get("verdict") in ("FAIL", "BLOCKED", "UNVERIFIED") else "FAIL"
                     override_reader = prior_fail.get("reader_model") or "unknown"
-                    override_cmd = [
-                        sys.executable, str(dod_reg), "record-outcome",
-                        "--dod-id", args.dod_id,
-                        "--verdict", override_verdict,
-                        "--repo", repo_slug,
-                        "--commit-sha", args.head,
-                        "--surface-tree-sha", tree_sha,
-                        "--pr-url", pr,
-                        "--reader-model", override_reader,
-                        "--author-families", "",
-                        "--no-isolated",
-                        "--skill-receipt-sha256", receipt_sha,
-                        "--override-reason", args.override_reason,
-                        "--serialize-fixture",
-                        "--json",
-                    ]
-                    if report_path:
-                        override_cmd.extend(["--report-path", report_path])
-                    if diff_path:
-                        override_cmd.extend(["--diff-path", diff_path])
+                    tree_sha = (args.surface_tree_sha or prior_fail.get("surface_tree_sha") or "").lower()
+                    if not tree_sha and args.worktree:
+                        tree_sha = git(Path(args.worktree), "rev-parse", "--verify", f"{args.head}^{{tree}}").lower()
+
+                    if args.dod_id:
+                        dod_reg = BIN / "fm-dod-registry.py"
+                        if not dod_reg.is_file():
+                            raise UnavailableError(f"fm-dod-registry.py is missing at {dod_reg}; cannot record override fixture")
+                        res_chk = subprocess.run(
+                            [sys.executable, str(dod_reg), "resolve", args.dod_id, "--json"],
+                            capture_output=True, text=True, check=False,
+                            env={**os.environ, "FM_HOME": str(home)},
+                        )
+                        if res_chk.returncode != 0:
+                            detail = (res_chk.stderr.strip() or res_chk.stdout.strip() or f"exit {res_chk.returncode}")[:300]
+                            raise RecordError(f"cannot record override for --dod-id {args.dod_id}: {detail}")
+                        if not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", tree_sha):
+                            raise RecordError(
+                                "captain-word override with --dod-id requires exact Git tree SHA via --surface-tree-sha, --worktree, or prior review surface_tree_sha"
+                            )
+                        override_cmd = [
+                            sys.executable, str(dod_reg), "record-outcome",
+                            "--dod-id", args.dod_id,
+                            "--verdict", "FAIL",
+                            "--repo", repo_slug,
+                            "--commit-sha", args.head,
+                            "--surface-tree-sha", tree_sha,
+                            "--pr-url", pr,
+                            "--reader-model", override_reader,
+                            "--author-families", "",
+                            "--no-isolated",
+                            "--skill-receipt-sha256", receipt_sha,
+                            "--override-reason", args.override_reason,
+                            "--serialize-fixture",
+                            "--json",
+                        ]
+                        if report_path:
+                            override_cmd.extend(["--report-path", report_path])
+                        if diff_path:
+                            override_cmd.extend(["--diff-path", diff_path])
+                    else:
+                        rep_excerpt = Path(report_path).read_text(encoding="utf-8", errors="replace")[:8192] if report_path and Path(report_path).is_file() else ""
+                        diff_excerpt = Path(diff_path).read_text(encoding="utf-8", errors="replace")[:8192] if diff_path and Path(diff_path).is_file() else ""
+                        standalone_override_fixture = {
+                            "schema_version": "fm-regression-fixture.v1",
+                            "dod_id": f"pr:{repo_slug}",
+                            "contract": {"contract_path": "", "contract_sha256": "", "stage": "implementation", "criteria_manifest": []},
+                            "input_state": {"repo": repo_slug, "commit_sha": args.head, "surface_tree_sha": tree_sha, "pr_url": pr, "diff_excerpt": diff_excerpt},
+                            "bad_output": {"verdict": "FAIL", "grades": {}, "failure_fingerprints": sorted(set(re.findall(r"\bCV-(?:0[1-9]|1[0-5])\b", rep_excerpt))), "reader_model": override_reader, "skill_receipt_sha256": receipt_sha, "report_excerpt": rep_excerpt},
+                            "override_reason": args.override_reason,
+                            "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                        }
                 data = (json.dumps(row, separators=(",", ":"), ensure_ascii=True) + "\n").encode("ascii")
                 if os.write(fd, data) != len(data):
                     raise UnavailableError("partial review record append; preserve history for reconciliation before retrying")
@@ -1289,6 +1308,18 @@ def main():
                     if ovr.returncode != 0:
                         detail = (ovr.stderr.strip() or ovr.stdout.strip() or f"exit {ovr.returncode}")[:300]
                         raise UnavailableError(f"captain-word recorded, but DoD override fixture capture failed: {detail}")
+                elif standalone_override_fixture is not None:
+                    fx_dir = Path(home) / "data" / "regression-fixtures"
+                    fx_dir.mkdir(mode=0o755, parents=True, exist_ok=True)
+                    raw_fx = (json.dumps(standalone_override_fixture, indent=2, sort_keys=True) + "\n").encode("utf-8")
+                    tag = hashlib.sha256(raw_fx).hexdigest()[:10]
+                    safe_slug = re.sub(r"[^A-Za-z0-9._-]", "_", repo_slug)
+                    fx_dest = fx_dir / f"{safe_slug}-{args.head[:12]}-override-{tag}.json"
+                    if not fx_dest.exists():
+                        tmp_fx = fx_dest.with_name(f".{fx_dest.name}.{os.getpid()}.tmp")
+                        tmp_fx.write_bytes(raw_fx)
+                        os.chmod(str(tmp_fx), 0o444)
+                        os.replace(str(tmp_fx), str(fx_dest))
                 print(f"recorded: {args.command}")
             elif args.command == "latest":
                 print(json.dumps(records, separators=(",", ":")))
