@@ -328,6 +328,7 @@ printf '# Contract\n<!--\n```\n-->\n- v3-evidence-receipt: required\n- v3-locked
 printf '# Contract\n+ v3-evidence-receipt: required\n+ v3-locked-tests-sha: %s\n' "$TESTS_SHA" > "$TMP/plus-v3.md"
 printf '# Contract\n1. v3-evidence-receipt: required\n2. v3-locked-tests-sha: %s\n' "$TESTS_SHA" > "$TMP/numbered-v3.md"
 printf '# Contract\n    ```\n\n- v3-evidence-receipt: required\n- v3-locked-tests-sha: %s\n' "$TESTS_SHA" > "$TMP/indented-fence-v3.md"
+printf '# Contract\n    <!--\n\n- v3-evidence-receipt: required\n- v3-locked-tests-sha: %s\n' "$TESTS_SHA" > "$TMP/indented-comment-v3.md"
 printf '# Contract\n- ordinary PR\n\n    v3-evidence-receipt: required\n' > "$TMP/indented-non-v3.md"
 printf '# Contract\n- ordinary PR\n' > "$TMP/plain-contract.md"
 rc=0
@@ -354,6 +355,9 @@ assert_rc 0 "$rc" "check-contract detects numbered list marker v3 declaration"
 rc=0
 python3 "$VERIFIER" check-contract --contract "$TMP/indented-fence-v3.md" >/dev/null || rc=$?
 assert_rc 0 "$rc" "check-contract detects active declaration after 4-space indented code fence"
+rc=0
+python3 "$VERIFIER" check-contract --contract "$TMP/indented-comment-v3.md" >/dev/null || rc=$?
+assert_rc 0 "$rc" "check-contract detects active declaration after 4-space indented HTML comment start"
 rc=0
 python3 "$VERIFIER" check-contract --contract "$TMP/indented-non-v3.md" || rc=$?
 assert_rc 3 "$rc" "check-contract ignores 4-space indented code example in non-v3 contract"

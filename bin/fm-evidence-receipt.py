@@ -619,6 +619,8 @@ def _strip_fenced_blocks(text: str) -> str:
                 continue
             cleaned = cleaned[end_idx + 3 :]
             in_comment = False
+        if cleaned.startswith("    ") or cleaned.startswith("\t"):
+            continue
         while "<!--" in cleaned:
             start_idx = cleaned.find("<!--")
             end_idx = cleaned.find("-->", start_idx + 4)
@@ -627,8 +629,6 @@ def _strip_fenced_blocks(text: str) -> str:
                 in_comment = True
                 break
             cleaned = cleaned[:start_idx] + cleaned[end_idx + 3 :]
-        if cleaned.startswith("    ") or cleaned.startswith("\t"):
-            continue
         indent = len(cleaned) - len(cleaned.lstrip(" "))
         if indent <= 3:
             stripped = cleaned[indent:]
