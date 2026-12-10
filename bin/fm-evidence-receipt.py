@@ -335,11 +335,11 @@ def validate_receipt_document(doc: Any, principal_pubkeys: list[bytes]) -> dict[
     if pure_core.get("schema_version") != PARTITION_WITNESS_SCHEMA:
         raise ReceiptError("not-qualified", f"pure_core.schema_version: expected {PARTITION_WITNESS_SCHEMA!r}")
     witness_counts = pure_core.get("witness_counts")
-    if not isinstance(witness_counts, dict) or not witness_counts:
-        raise ReceiptError("not-qualified", "pure_core.witness_counts: must be a non-empty object")
+    if not isinstance(witness_counts, dict):
+        raise ReceiptError("not-qualified", "pure_core.witness_counts: must be an object")
     for part_id, count in witness_counts.items():
         _require_non_empty_str(part_id, "pure_core.witness_counts")
-        _require_int(count, f"pure_core.witness_counts.{part_id}", minimum=1)
+        _require_int(count, f"pure_core.witness_counts.{part_id}", minimum=0)
 
     # 2. survivors (v3_schema.MutantSurvivorTable)
     survivors = doc["survivors"]
@@ -362,6 +362,7 @@ def validate_receipt_document(doc: Any, principal_pubkeys: list[bytes]) -> dict[
     )
     evidence_gaps = 0
     principal_waived = 0
+    seen_mutants: set[str] = set()
     for idx, row in enumerate(rows):
         if not isinstance(row, dict):
             raise ReceiptError("not-qualified", f"survivors.rows[{idx}]: must be an object")
@@ -372,7 +373,10 @@ def validate_receipt_document(doc: Any, principal_pubkeys: list[bytes]) -> dict[
                 "not-qualified",
                 f"survivors.rows[{idx}]: key mismatch (missing={missing}, extra={extra})",
             )
-        _require_non_empty_str(row["mutant_id"], f"survivors.rows[{idx}].mutant_id")
+        mutant_id = _require_non_empty_str(row["mutant_id"], f"survivors.rows[{idx}].mutant_id")
+        if mutant_id in seen_mutants:
+            raise ReceiptError("not-qualified", f"survivors.rows[{idx}].mutant_id: duplicate mutant_id {mutant_id!r}")
+        seen_mutants.add(mutant_id)
         _require_non_empty_str(row["obligation_id"], f"survivors.rows[{idx}].obligation_id")
         if row["mutant_sha256"] is not None:
             _require_digest(
@@ -422,6 +426,7 @@ def validate_receipt_document(doc: Any, principal_pubkeys: list[bytes]) -> dict[
     if not isinstance(barriers, list):
         raise ReceiptError("not-qualified", "interleaving.barriers: must be a list")
     barrier_keys = frozenset({"barrier_id", "passed", "violations"})
+    seen_barriers: set[str] = set()
     for b_idx, barrier in enumerate(barriers):
         if not isinstance(barrier, dict):
             raise ReceiptError("not-qualified", f"interleaving.barriers[{b_idx}]: must be an object")
@@ -432,7 +437,13 @@ def validate_receipt_document(doc: Any, principal_pubkeys: list[bytes]) -> dict[
                 "not-qualified",
                 f"interleaving.barriers[{b_idx}]: key mismatch (missing={missing}, extra={extra})",
             )
-        _require_non_empty_str(barrier["barrier_id"], f"interleaving.barriers[{b_idx}].barrier_id")
+        barrier_id = _require_non_empty_str(barrier["barrier_id"], f"interleaving.barriers[{b_idx}].barrier_id")
+        if barrier_id in seen_barriers:
+            raise ReceiptError(
+                "not-qualified",
+                f"interleaving.barriers[{b_idx}].barrier_id: duplicate barrier_id {barrier_id!r}",
+            )
+        seen_barriers.add(barrier_id)
         passed = barrier["passed"]
         if not isinstance(passed, bool):
             raise ReceiptError(

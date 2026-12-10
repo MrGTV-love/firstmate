@@ -4558,7 +4558,7 @@ if [ "$KIND" = ship ] || [ "$KIND" = scout ]; then
   # decides only on its own problem lines. A relaunch re-checks only the Task
   # bodies; the contract was accepted and pinned at the fresh spawn.
   task_placeholders='^## (Captain.s intent|Firstmate spec) still holds '
-  CONTRACT_PIN='' CONTRACT_PATH=''
+  CONTRACT_PIN='' CONTRACT_PATH='' CONTRACT_V3_RECEIPT=''
   if [ "$RELAUNCH" -eq 0 ]; then
     dispatch_scope=all
     [ "$KIND" != ship ] || dispatch_scope=ship
@@ -6343,6 +6343,7 @@ spawn_slot_refused() {
       echo "jev_guard_policy=$guard_policy"
       echo "egress=$TASK_EGRESS"
       [ -z "${CONTRACT_PIN:-}" ] || echo "contract=$CONTRACT_PIN"
+      [ -z "${CONTRACT_V3_RECEIPT:-}" ] || echo "v3_evidence_receipt=$CONTRACT_V3_RECEIPT"
       # Preserve the entire declared scope, never a valid-looking subset of
       # malformed input that already failed the pre-admission scope check.
       if fm_slot_require_scope ${SLOT_OWNED_PATHS[@]+"${SLOT_OWNED_PATHS[@]}"} >/dev/null 2>&1; then

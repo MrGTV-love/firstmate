@@ -116,6 +116,11 @@ elif mode == "principal_waived":
     }
     rows.append(row)
 
+elif mode == "dup_mutant":
+    rows.extend([
+        {"mutant_id": "m-dup", "obligation_id": "OBL-1", "bucket": "machine_equivalent", "mutant_sha256": None, "principal_waiver_id": None, "principal_attestation": None},
+        {"mutant_id": "m-dup", "obligation_id": "OBL-1", "bucket": "out_of_scope", "mutant_sha256": None, "principal_waiver_id": None, "principal_attestation": None},
+    ])
 elif mode == "malformed_survivor":
     rows.append({
         "bucket": "machine_equivalent",
@@ -126,11 +131,19 @@ elif mode == "malformed_survivor":
         },
     })
 
-barrier = (
-    {"barrier_id": "b-1", "schedules_run": 4, "violations": 0}
+barriers = (
+    [{"barrier_id": "b-1", "schedules_run": 4, "violations": 0}]
     if mode == "malformed_barrier"
-    else {"barrier_id": "b-1", "passed": mode != "violations", "violations": 1 if mode == "violations" else 0}
+    else (
+        [
+            {"barrier_id": "b-dup", "passed": True, "violations": 0},
+            {"barrier_id": "b-dup", "passed": True, "violations": 0},
+        ]
+        if mode == "dup_barrier"
+        else [{"barrier_id": "b-1", "passed": mode != "violations", "violations": 1 if mode == "violations" else 0}]
+    )
 )
+witness_counts = {} if mode == "empty_witnesses" else {"P-1": 0 if mode == "zero_witness" else 1}
 
 doc = {
     "schema_version": "v3-evidence-receipt.v1",
@@ -139,7 +152,7 @@ doc = {
     "obligation_registry_sha": reg_sha,
     "pure_core": {
         "schema_version": "v3-partition-witness.v1",
-        "witness_counts": {"P-1": 0 if mode == "missing_partition" else 1},
+        "witness_counts": witness_counts,
     },
     "survivors": {
         "schema_version": "v3-mutant-survivors.v1",
@@ -147,7 +160,7 @@ doc = {
     },
     "interleaving": {
         "schema_version": "v3-interleaving.v1",
-        "barriers": [barrier],
+        "barriers": barriers,
         "schedules_explored": 4,
         "violations": 1 if mode == "violations" else 0,
         "replay_seeds": [1, 2, 3, 4],
@@ -378,6 +391,39 @@ assert_rc 2 "$rc" "check-contract --require-v3 refuses declaration-stripped cont
 rc=0
 python3 "$VERIFIER" check-contract --contract "$TMP/missing-contract.md" --require-v3 >/dev/null 2>&1 || rc=$?
 assert_rc 2 "$rc" "check-contract --require-v3 refuses missing contract"
+
+# 16. Duplicate mutant_id or barrier_id fails closed; schema-valid empty/zero witness_counts pass.
+make_receipt "$TMP/dup-mutant.json" "$TMP/dup-mutant.sig" "$TMP/signer.key" dup_mutant
+rc=0
+FM_HOME="$FM_HOME" python3 "$VERIFIER" verify \
+  --pr "https://github.com/MrGTV-love/vernant/pull/9999" \
+  --head "$HEAD_SHA" --repo "$REPO" --locked-tests-sha "$TESTS_SHA" \
+  --receipt "$TMP/dup-mutant.json" --sig "$TMP/dup-mutant.sig" >/dev/null 2>&1 || rc=$?
+assert_rc 1 "$rc" "signed duplicate mutant_id fails closed"
+
+make_receipt "$TMP/dup-barrier.json" "$TMP/dup-barrier.sig" "$TMP/signer.key" dup_barrier
+rc=0
+FM_HOME="$FM_HOME" python3 "$VERIFIER" verify \
+  --pr "https://github.com/MrGTV-love/vernant/pull/9999" \
+  --head "$HEAD_SHA" --repo "$REPO" --locked-tests-sha "$TESTS_SHA" \
+  --receipt "$TMP/dup-barrier.json" --sig "$TMP/dup-barrier.sig" >/dev/null 2>&1 || rc=$?
+assert_rc 1 "$rc" "signed duplicate barrier_id fails closed"
+
+make_receipt "$TMP/empty-witnesses.json" "$TMP/empty-witnesses.sig" "$TMP/signer.key" empty_witnesses
+rc=0
+FM_HOME="$FM_HOME" python3 "$VERIFIER" verify \
+  --pr "https://github.com/MrGTV-love/vernant/pull/9999" \
+  --head "$HEAD_SHA" --repo "$REPO" --locked-tests-sha "$TESTS_SHA" \
+  --receipt "$TMP/empty-witnesses.json" --sig "$TMP/empty-witnesses.sig" >/dev/null 2>&1 || rc=$?
+assert_rc 0 "$rc" "schema-valid empty witness_counts passes"
+
+make_receipt "$TMP/zero-witness.json" "$TMP/zero-witness.sig" "$TMP/signer.key" zero_witness
+rc=0
+FM_HOME="$FM_HOME" python3 "$VERIFIER" verify \
+  --pr "https://github.com/MrGTV-love/vernant/pull/9999" \
+  --head "$HEAD_SHA" --repo "$REPO" --locked-tests-sha "$TESTS_SHA" \
+  --receipt "$TMP/zero-witness.json" --sig "$TMP/zero-witness.sig" >/dev/null 2>&1 || rc=$?
+assert_rc 0 "$rc" "schema-valid zero witness_counts passes"
 
 printf 'summary: passed=%d failed=%d\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]
