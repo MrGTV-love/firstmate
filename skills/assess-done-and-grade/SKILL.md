@@ -15,7 +15,7 @@ Review in a qualified context separate from building and fixing, reasoning from 
 
 Use the existing validation path. Combine review obligations only when the qualified independent review actually covers their inputs, substantive judgments, and final revision; retain separate review for uncovered obligations. Patch correctness is not delivered-outcome acceptance without evidence of that outcome. Review consolidation preserves governing qualifications, re-review requirements, and merge authority.
 
-Keep the deliverable unchanged. Verify within existing access, environment, data, and budget limits, preferably in faithful isolation. An unspecified budget is not unlimited authority.
+Keep the deliverable unchanged: run fault injection and `red` witnesses on a fixture or disposable copy. Verify within existing access, environment, data, and budget limits, preferably in faithful isolation. An unspecified budget is not unlimited authority.
 
 Return findings through the owning workflow. Firstmate workers report to their owning Firstmate. Neither this review nor its grade authorizes implementation, production access, publication, spending, release, merge, deployment, task closure, or destructive action. Existing acceptance gates remain binding.
 
@@ -33,7 +33,7 @@ Use existing formats and durable identifiers. Cite requirements rather than recr
 
 When the record is a Firstmate task's own durable brief, it carries neither a revision identifier nor an adoption entry: record the digest of the named sections yourself, treat that task's dispatch under the brief as its adoption, and state both in the report.
 
-Resolve missing inputs, ambiguities, contradictions, and objective/rubric mismatches through governing records, then the owner. Derive requirements from adopted sources, not inferred implementation or test behavior. Scope changes, criteria changes, and waivers require authorized contract decisions.
+Resolve missing inputs, ambiguities, contradictions, and objective/rubric mismatches through governing records, then the owner. Derive requirements from adopted sources, not inferred implementation or test behavior. Scope changes, criteria changes, and waivers require authorized contract decisions. An item of a referenced audit or defect inventory that an adopted decision or amendment supersedes is retired: its recheck cites the decision ID.
 
 For fixes or contract revisions, establish the delta under [Reassessment](#reassessment) before selecting checks.
 
@@ -45,7 +45,7 @@ Map **every criterion**, including qualitative judgments and mandatory condition
 
 Set verification depth by requirements, risk, and governing instructions. Probe intended use, consequential uncertainty, boundaries, and plausible false passes. Share scenarios where they cover multiple criteria.
 
-Exercise user-visible requirements through the real user path. Reproduce reported bugs and blockers under their original conditions as faithfully as authorized. For non-code deliverables, inspect usefulness, accuracy, and support against the contract.
+Exercise user-visible requirements through the real user path. Reproduce reported bugs and blockers under their original conditions as faithfully as authorized. For non-code deliverables, inspect usefulness, accuracy, and support against the contract. Where `Verify` pairs a command with a judgment, perform both: a green command is the floor, and either half failing fails the criterion whatever `Authority` says.
 
 For code, assess consequential implementation choices for robustness and maintainability within the reviewed scope using `codebase-design` (deep modules with small interfaces at real seams, flagging pass-through wrappers or hypothetical one-adapter seams) and architecture invariants: single source of truth instead of independently maintained hardcoded values, hand-synced lists, or scattered conditionals (**model the domain**), parse and validate external inputs once at the boundary into typed models with pure core logic (**boundary and type discipline**), separate actor state before locking and converge cleanly on retries (**idempotency and shared-state discipline**), and delete superseded internal APIs with their callers. Name the affected code, a concrete intended use or plausible maintenance scenario, and the observed or inferred consequence. A fixed value or a large module alone is not a defect. Tie blocking judgments to adopted requirements or necessary usability and safety; route other material quality concerns to the owner without inventing a mandatory refactor. Reuse qualifying pipeline review and test evidence, and examine the substantive gaps rather than repeating equivalent checks.
 
@@ -72,11 +72,13 @@ Reuse evidence when its provenance, scope, required independence, revision (incl
 
 Distinguish product defects, validator defects, evidence gaps, environment or authority limitations, and contract questions. Name the affected component, adopted requirement and clearing condition before recommending a repair. If an outcome is already forbidden but its check misses it, report a validator gap, not an additional product requirement. Findings may span categories.
 
+A defect that leaves the contract's intended outcome intact and that no adopted criterion, population, or necessary usability and safety condition covers is a **proposed amendment**: report it for the owner to adopt in a later revision, and grade this revision on the criteria it was adopted with.
+
 A defective validator leaves the requirement intact. Obtain alternative valid evidence where authorized; replacing explicitly mandated evidence requires the proper contract decision.
 
 Apply the rubric's vocabulary, scoring, weights, aggregation, thresholds, mandatory conditions, and judgment authority. Award credit only for measures it rewards. Keep qualitative grading qualitative. Without a rubric, assess the supplied acceptance conditions and leave any requested grade unresolved.
 
-Mandatory failures survive aggregation. Separate demonstrated noncompliance from unassessed criteria; apply missing-evidence rules without relabeling observations. Keep acceptance and grade distinct where the contract does.
+Mandatory failures survive aggregation, including one on an in-scope surface the contract's units leave unassigned; report that partition gap as a contract question. Separate demonstrated noncompliance from unassessed criteria; apply missing-evidence rules without relabeling observations. Keep acceptance and grade distinct where the contract does.
 
 Judge each criterion Passed, Failed, Unverified, or Blocked (for multi-stage contracts, parts belonging to a future stage remain Planned beside the current stage's verdict rather than failing early). A failed criterion calls for correcting what failed: the work for demonstrated noncompliance, or, through its owner, a defective validator or criterion. An unverified criterion calls for obtaining the missing evidence, not an implementation repair; an unverified or blocked mandatory criterion still prevents acceptance. The absence of a demonstrated defect is not acceptance evidence. Judge an outcome and a separate mandatory process obligation separately; a process failure does not by itself show an implementation defect.
 
@@ -93,6 +95,7 @@ Return a proportionate report on the task-owned surface:
 - Contract and target revisions, environment, known reviewer identity and qualifications, and material limitations.
 - Criterion references, evidence, assumption closeout statuses (`held | invalidated | unexercised`), judgments, reasoning, and overall acceptance and grade, or the exact unresolved conclusions.
 - Findings with affected requirements, observations, consequences, reproduction or evidence, clearing conditions, and known owners. Ask the task owner to route unowned findings.
+- Proposed amendments, apart from findings, for the owner to adopt or reject.
 - Material unverified claims and what would resolve them.
 - For accepted interventions whose ongoing operational use is authorized, the monitoring owner and evidence source, agreed regression thresholds, and review or reconsideration triggers within that authorization. Report missing arrangements to the owner; this review does not authorize monitoring access or operational action.
 

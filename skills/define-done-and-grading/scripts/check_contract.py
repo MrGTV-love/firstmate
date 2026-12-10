@@ -53,6 +53,11 @@ CARD_CANDIDATE_RE = re.compile(r"^ {0,3}-\s+\*\*(?P<id>[A-Za-z][A-Za-z0-9_-]*)\*
 FIELD_RE = re.compile(r"^\s{2,7}-\s+(?P<name>[A-Za-z][A-Za-z /_-]*?):\s*(?P<val>.*)$")
 BULLET_RE = re.compile(r"^-\s+(.+)$")
 INLINE_CODE_RE = re.compile(r"`([^`\n]+)`")
+# A second evaluator named in a check: "plus grader review", "assessment by the reviewer", "checked by a human"
+HYBRID_GRADER_RE = re.compile(
+    r"\b(?:grader|reviewer|evaluator|assessor)s?\b|\bby\s+(?:an?\s+|the\s+)?humans?\b(?![- ]readable)",
+    re.IGNORECASE,
+)
 
 # Keyed inference tags: `[inferred: A1]` or `[inferred:A1]`; bare `[inferred...]` caught separately
 KEYED_INFERRED_RE = re.compile(r"\[inferred\s*:\s*([A-Za-z][A-Za-z0-9_-]*)\]", re.IGNORECASE)
@@ -1158,6 +1163,23 @@ def check_contract(
                     card.field_lines.get("Verify", card.line),
                     card.cid,
                     f"Card {card.cid} claims Authority 'gate' but Verify and Edge/negative name no backticked command, script, or test; name it, use 'grader', or list the card under ## Blockers.",
+                )
+            )
+
+    # A `gate` passes on its command alone; a Verify that names a second evaluator may also need `grader`.
+    for card in cards:
+        authorities = parse_authority_strict(card.fields.get("Authority", ""))[0]
+        if "gate" not in authorities or "grader" in authorities:
+            continue
+        m_hybrid = HYBRID_GRADER_RE.search(card.fields.get("Verify", ""))
+        if m_hybrid:
+            issues.append(
+                Issue(
+                    "HYBRID_GATE_AUTHORITY",
+                    "warning",
+                    card.field_lines.get("Verify", card.line),
+                    card.cid,
+                    f"Card {card.cid} claims Authority 'gate' alone but Verify names '{m_hybrid.group(0)}'; if that judgment decides any part of the card, list 'gate, grader' or split the card.",
                 )
             )
 
