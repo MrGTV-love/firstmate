@@ -169,6 +169,16 @@ PRIOR_REPORT_MAX_BYTES = 65536
 
 _RECORD_MODULE = []
 _REDESIGN_MODULE = []
+_ENFORCEMENT_PLANE_MODULE = []
+
+
+def load_enforcement_plane_module():
+    if not _ENFORCEMENT_PLANE_MODULE:
+        spec = importlib.util.spec_from_file_location("fm_enforcement_plane", BIN / "fm-enforcement-plane.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        _ENFORCEMENT_PLANE_MODULE.append(module)
+    return _ENFORCEMENT_PLANE_MODULE[0]
 
 
 def load_record_module():
@@ -1586,6 +1596,16 @@ def try_dod_registry_carryover(home, task, url, sha, base, meta, side, plan):
     Returns True when a qualifying isolated PASS was verified and recorded into state/review-records.jsonl
     so no duplicate LLM review runs.
     """
+    ep_err = check_enforcement_plane_diff(home, task, sha, base, meta)
+    if ep_err:
+        if side is not None:
+            phase(side, sha, "held", ep_err[:240])
+            emit(
+                home, task, side, sha, "enforcement-plane-scope",
+                f"held: {ep_err[:240]}",
+                f"{ep_err} at {sha[:12]}",
+            )
+        return False
     dod_reg = BIN / "fm-dod-registry.py"
     if not dod_reg.is_file():
         return False
@@ -1698,6 +1718,31 @@ def try_dod_registry_carryover(home, task, url, sha, base, meta, side, plan):
     return True
 
 
+def check_enforcement_plane_diff(home, task, sha, base, meta):
+    """Check merge_base..sha PR diff against pinned contract Scope:; return error string or None."""
+    ep = load_enforcement_plane_module()
+    worktree = ((meta or {}).get("worktree") or (meta or {}).get("project") or "").strip()
+    if not worktree or not os.path.isdir(worktree):
+        return ep.format_remedy(
+            "GIT_REPO_UNAVAILABLE",
+            f"missing task worktree/project checkout {worktree!r}",
+            [],
+            task,
+        )
+    try:
+        ep.check_git_diff(
+            repo_dir=worktree,
+            base_ref=base,
+            head=sha,
+            meta_path=home.state / f"{task}.meta",
+            data_dir=home.data,
+            taskless=False,
+        )
+        return None
+    except ep.EnforcementPlaneError as exc:
+        return ep.format_remedy(exc.code, exc.message, exc.targets, task)
+
+
 def advance(home, task, url, meta, side):
     flush_wakes(home, task, side)
     head_sha = side.data.get("phase", {}).get("head")
@@ -1746,6 +1791,15 @@ def advance(home, task, url, meta, side):
     if reason:
         phase(side, sha, "waiting", reason)
         side.save()
+        return
+    ep_err = check_enforcement_plane_diff(home, task, sha, base, meta)
+    if ep_err:
+        phase(side, sha, "held", ep_err[:240])
+        emit(
+            home, task, side, sha, "enforcement-plane-scope",
+            f"held: {ep_err[:240]}",
+            f"{ep_err} at {sha[:12]}",
+        )
         return
     if is_repair_lane(meta, view):
         merge_repair_lane(home, task, url, sha, side, meta)

@@ -2150,6 +2150,7 @@ SPAWN_META_LOCK=
 SPAWN_META_LOCK_HELD=0
 SPAWN_META_PUBLISH_STARTED=0
 SPAWN_FRESH_COMMIT_PENDING=0
+SPAWN_PROVISIONAL_META=0
 SPAWN_TASK_SET_LOCK=
 SPAWN_TASK_SET_LOCK_HELD=0
 SPAWN_TREEHOUSE_PROJECT_LOCK=
@@ -2339,7 +2340,11 @@ spawn_abort_cleanup() {
     fi
     if [ -n "${ORCA_WORKTREE_ID:-}" ]; then
       if ! fm_backend_remove_worktree orca "$ORCA_WORKTREE_ID" 2>/dev/null; then
-        if [ "$SPAWN_FRESH_COMMIT_PENDING" = 1 ]; then
+        if [ "$SPAWN_PROVISIONAL_META" = 1 ] && [ "$SPAWN_META_LOCK_HELD" = 1 ]; then
+    SPAWN_PROVISIONAL_META=0
+    fm_backlog_atomic_transition remove "$STATE/$ID.meta" "provisional task record" "$STATE" >/dev/null 2>&1 || rm -f -- "$STATE/$ID.meta" 2>/dev/null || true
+  fi
+  if [ "$SPAWN_FRESH_COMMIT_PENDING" = 1 ]; then
           if ! spawn_fresh_commit_rollback; then
             status=1
           fi
@@ -2375,6 +2380,10 @@ spawn_abort_cleanup() {
   if [ "$SPAWN_TASK_LOCK_HELD" = 1 ]; then
     SPAWN_TASK_LOCK_HELD=0
     fm_lock_release "$SPAWN_TASK_LOCK" || true
+  fi
+  if [ "$SPAWN_PROVISIONAL_META" = 1 ] && [ "$SPAWN_META_LOCK_HELD" = 1 ]; then
+    SPAWN_PROVISIONAL_META=0
+    fm_backlog_atomic_transition remove "$STATE/$ID.meta" "provisional task record" "$STATE" >/dev/null 2>&1 || rm -f -- "$STATE/$ID.meta" 2>/dev/null || true
   fi
   if [ "$SPAWN_FRESH_COMMIT_PENDING" = 1 ]; then
     if ! spawn_fresh_commit_rollback; then
@@ -6299,6 +6308,7 @@ fi
 # ordinary acquisition-abort cleanup must not release its lease or remove it.
 spawn_slot_refused() {
   local recovery="$STATE/.$ID.meta.slot-refused.${BASHPID:-$$}" window=$T owned_path update_recovery=0 fresh_ref='' adopt_scope=0 record_prepared=0
+  SPAWN_PROVISIONAL_META=0
   [ "$BACKEND" != orca ] || window=$W
   fm_slot_proof_drop
   SPAWN_LEASED_WORKTREE=
@@ -6616,12 +6626,78 @@ spawn_slot_run_in_pane() { # <project> <report> <provisioner> <arg>...
   [ "$rc" -le 255 ] || { echo 'error: assigned-copy provisioner completion status is out of range' >&2; return 1; }
   return "$rc"
 }
+spawn_publish_provisional_meta() {
+  local has_owned=0 path prov_tmp
+  [ "$RELAUNCH" -eq 0 ] || return 0
+  case "$KIND" in ship|scout) ;; *) return 0 ;; esac
+  for path in ${SLOT_OWNED_PATHS[@]+"${SLOT_OWNED_PATHS[@]}"}; do has_owned=1; break; done
+  if [ "$SLOT_GOVERNED" != 1 ] && [ "$has_owned" != 1 ]; then
+    return 0
+  fi
+  if [ -e "$STATE/$ID.meta" ] || [ -L "$STATE/$ID.meta" ]; then
+    echo "error: fresh spawn of $ID found an unexpected pre-existing task record at $STATE/$ID.meta" >&2
+    return 1
+  fi
+  mkdir -p -- "$STATE" || return 1
+  prov_tmp="$STATE/.$ID.meta.prov.${BASHPID:-$$}"
+  {
+    echo "endpoint_task_id=$ID"
+    echo "project=$PROJ_ABS"
+    echo "kind=$KIND"
+    echo "recovery=slot-provision-pending"
+    [ -z "${CONTRACT_PIN:-}" ] || echo "contract=$CONTRACT_PIN"
+  } >"$prov_tmp" || return 1
+  if ! fm_backlog_atomic_transition publish "$prov_tmp" "$STATE/$ID.meta" "provisional task record" "$STATE"; then
+    rm -f -- "$prov_tmp"
+    return 1
+  fi
+  SPAWN_PROVISIONAL_META=1
+}
+
+spawn_enforce_protected_scope() {
+  local meta_path="$STATE/$ID.meta" manifest path has_target=0
+  local -a check_args=() targets=()
+  [ "$RELAUNCH" -eq 0 ] || meta_path=$RELAUNCH_META
+  case "$KIND" in ship|scout) ;; *) return 0 ;; esac
+  for path in ${SLOT_OWNED_PATHS[@]+"${SLOT_OWNED_PATHS[@]}"}; do
+    targets+=("$path")
+    has_target=1
+  done
+  if [ "$SLOT_ADOPT" = 1 ] && [ -f "$meta_path" ]; then
+    manifest=$(fm_meta_get "$meta_path" slot_manifest)
+    if [ -n "$manifest" ] && [ -f "$manifest" ] && [ ! -L "$manifest" ]; then
+      while IFS= read -r path; do
+        [ -z "$path" ] || { targets+=("$path"); has_target=1; }
+      done < <(python3 - "$manifest" 2>/dev/null <<'PY' || true
+import json, sys
+try:
+    doc = json.load(open(sys.argv[1], encoding="utf-8"))
+    for p in (doc.get("owned_paths") if isinstance(doc, dict) else []) or []:
+        if isinstance(p, str) and p:
+            print(p)
+except Exception:
+    pass
+PY
+)
+    fi
+  fi
+  [ "$has_target" = 1 ] || return 0
+  check_args=(check-scope --repo "$PROJ_ABS" --worktree "${WT:-$PROJ_ABS}" --task-id "$ID" --meta "$meta_path" --data-dir "$DATA")
+  for path in ${targets[@]+"${targets[@]}"}; do
+    check_args+=(--target "$path")
+  done
+  python3 "$SCRIPT_DIR/fm-enforcement-plane.py" "${check_args[@]+"${check_args[@]}"}"
+}
+
+spawn_publish_provisional_meta || exit 1
 [ "$RELAUNCH" -eq 0 ] || ! fm_slot_primary_route_allowed "$RELAUNCH_META" || FM_SLOT_PRIMARY_PROVISIONER=1
 if [ "$SLOT_GOVERNED" = 1 ] && [ "$SLOT_ADOPT" = 1 ]; then
+  spawn_enforce_protected_scope || spawn_slot_refused
   fm_slot_adopt_check "$PROJ_ABS" "$WT" "$ID" "$BRANCH" "$RELAUNCH_META" "$STATE" || spawn_slot_refused
   fm_slot_drift_report "$WT" "$ID" "$BRANCH" "$FM_SLOT_BASE_SHA" "${SLOT_OWNED_PATHS[@]}"
   render_launch_brief || exit 1
 elif [ "$SLOT_GOVERNED" = 1 ]; then
+  spawn_enforce_protected_scope || spawn_slot_refused
   # A relaunch that provisions a manifest on its own copy asks the adoption's custody owner first: a clean copy another
   # task holds is refused by name and the provisioner is not run (D7 (e)). A fresh spawn and a relocation keep their routes.
   [ "$RELAUNCH" -eq 0 ] || [ "$RELAUNCH_RELOCATING" = 1 ] ||
@@ -6635,6 +6711,8 @@ elif [ "$SLOT_GOVERNED" = 1 ]; then
   fm_slot_provision spawn_slot_run_in_pane "$PROJ_ABS" "$WT" "$ID" "$BRANCH" \
     "$DATA/$ID/slot-provision-spawn.${BASHPID:-$$}.json" "$SLOT_SOURCE_REF" "$SLOT_SOURCE_SHA" "${SLOT_OWNED_PATHS[@]}" || spawn_slot_refused
   render_launch_brief || exit 1
+else
+  spawn_enforce_protected_scope || exit 1
 fi
 
 # Re-assert the durable task copy after either treehouse acquisition or endpoint
@@ -7940,6 +8018,7 @@ fi
   exit 1
 }
 if [ "$RELAUNCH" -eq 0 ]; then
+  SPAWN_PROVISIONAL_META=0
   if ! fm_backlog_atomic_transition publish "$SPAWN_META_TMP" "$STATE/$ID.meta" "task record" "$STATE"; then
     echo "error: task record for $ID could not be published ($FM_BACKLOG_TRANSITION_ERROR)" >&2
     exit 1

@@ -923,6 +923,44 @@ repair_lane_path_is_gate_owner() {
   return 1
 }
 
+require_enforcement_plane_scope() {
+  local repo_dir='' project='' data_dir=''
+  local -a args=()
+  if [ "$TASKLESS" = false ] && [ -n "${MERGE_WORKTREE:-}" ] && git -C "$MERGE_WORKTREE" rev-parse --git-dir >/dev/null 2>&1; then
+    repo_dir=$MERGE_WORKTREE
+  elif [ "$TASKLESS" = false ] && [ -f "$META" ]; then
+    project=$(grep '^project=' "$META" | tail -1 | cut -d= -f2- || true)
+    if [ -n "$project" ] && git -C "$project" rev-parse --git-dir >/dev/null 2>&1; then
+      repo_dir=$project
+    fi
+  fi
+  if [ -z "$repo_dir" ] && git -C "$FM_HOME" rev-parse --git-dir >/dev/null 2>&1; then
+    repo_dir=$FM_HOME
+  elif [ -z "$repo_dir" ] && git -C "$FM_ROOT" rev-parse --git-dir >/dev/null 2>&1; then
+    repo_dir=$FM_ROOT
+  fi
+  if [ -z "$repo_dir" ]; then
+    printf 'error: enforcement-plane refused (GIT_REPO_UNAVAILABLE): no local git checkout found to inspect PR diff %s..%s\n' \
+      "${FM_PR_MERGE_BASE:-unknown}" "${FM_PR_MERGE_HEAD:-unknown}" >&2
+    return 1
+  fi
+  data_dir=${FM_DATA_OVERRIDE:-$FM_HOME/data}
+  args=(
+    check-diff
+    --repo "$repo_dir"
+    --base "$FM_PR_MERGE_BASE"
+    --head "$FM_PR_MERGE_HEAD"
+    --task-id "$ID"
+    --data-dir "$data_dir"
+  )
+  if [ "$TASKLESS" = true ]; then
+    args+=(--taskless)
+  else
+    args+=(--meta "$META")
+  fi
+  python3 "$SCRIPT_DIR/fm-enforcement-plane.py" "${args[@]+"${args[@]}"}"
+}
+
 verify_repair_lane_ready() {
   local check_root='' cand head_sha rel has_gate_owner=false has_label=false fast_runner='' meta_wt=''
   if [ "$FM_PR_AWAY_POSTURE" = true ]; then
@@ -2386,9 +2424,11 @@ case "$PROVIDER" in
     refuse_taskless_async_merge || exit 1
     merge_status=0
     if [ "$REPAIR_LANE" = true ]; then
+      require_enforcement_plane_scope || exit 1
       verify_repair_lane_ready || exit 1
     else
       require_recorded_review || exit 1
+      require_enforcement_plane_scope || exit 1
     fi
     require_v3_evidence_receipt || exit 1
     # Off a merge queue, --auto lands now only in a state where gh merges at
@@ -2505,6 +2545,7 @@ case "$PROVIDER" in
       gitlab_merge_args=(--auto-merge=false)
     fi
     require_recorded_review || exit 1
+    require_enforcement_plane_scope || exit 1
     require_v3_evidence_receipt || exit 1
     record_attended_override "$@"
     GITLAB_HOST="$FM_PR_HOST" glab mr merge "$PR_NUMBER" -R "$PROJECT_URL" \
@@ -2540,6 +2581,7 @@ case "$PROVIDER" in
     # exposes no such flag on its own merge subcommand, so the API is called
     # directly through "tea api" instead.
     require_recorded_review || exit 1
+    require_enforcement_plane_scope || exit 1
     require_v3_evidence_receipt || exit 1
     merge_output=$(tea api --login "$FORGEJO_LOGIN" --repo "$PR_OWNER/$PR_REPO" \
       -X POST "/repos/{owner}/{repo}/pulls/$PR_NUMBER/merge" \

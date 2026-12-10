@@ -313,11 +313,92 @@ fi
 # Attest before publishing any ship instructions or changing kind=. Existing
 # scouts retain the same owner, branch, and explicit scope; any incompatible
 # declaration is the provisioner's refusal, not permission to replace a record.
+promote_enforce_protected_scope() {
+  local manifest path base_ref='' base_sha='' has_target=0
+  local -a targets=() check_args=()
+  for path in ${SLOT_OWNED_PATHS[@]+"${SLOT_OWNED_PATHS[@]}"}; do
+    targets+=("$path")
+    has_target=1
+  done
+  while IFS= read -r path; do
+    [ -z "$path" ] || { targets+=("$path"); has_target=1; }
+  done < <(sed -n 's/^slot_owned_path=//p' "$META")
+  manifest=$(sed -n 's/^slot_manifest=//p' "$META" | head -n 1)
+  if [ -n "$manifest" ] && [ -f "$manifest" ] && [ ! -L "$manifest" ]; then
+    while IFS= read -r path; do
+      [ -z "$path" ] || { targets+=("$path"); has_target=1; }
+    done < <(python3 - "$manifest" 2>/dev/null <<'PY' || true
+import json, sys
+try:
+    doc = json.load(open(sys.argv[1], encoding="utf-8"))
+    for p in (doc.get("owned_paths") if isinstance(doc, dict) else []) or []:
+        if isinstance(p, str) and p:
+            print(p)
+except Exception:
+    pass
+PY
+)
+  fi
+  if [ -n "${PROMOTE_WORKTREE:-}" ] && [ -d "$PROMOTE_WORKTREE" ] &&
+    git -C "$PROMOTE_WORKTREE" rev-parse --git-dir >/dev/null 2>&1; then
+    while IFS= read -r path; do
+      [ -z "$path" ] || { targets+=("$path"); has_target=1; }
+    done < <(python3 - "$PROMOTE_WORKTREE" 2>/dev/null <<'PY' || true
+import subprocess, sys
+wt = sys.argv[1]
+proc = subprocess.run(
+    ["git", "-C", wt, "status", "--porcelain=v1", "--untracked-files=all", "-z"],
+    capture_output=True, check=False,
+)
+if proc.returncode == 0 and proc.stdout:
+    items = proc.stdout.split(b"\x00")
+    i = 0
+    while i < len(items):
+        entry = items[i]
+        i += 1
+        if len(entry) < 4:
+            continue
+        xy = entry[:2].decode("ascii", errors="replace")
+        rel = entry[3:].decode("utf-8", errors="replace")
+        if rel:
+            print(rel)
+        if ("R" in xy or "C" in xy) and i < len(items):
+            orig = items[i].decode("utf-8", errors="replace")
+            i += 1
+            if orig:
+                print(orig)
+PY
+)
+    base_sha=$(sed -n 's/^slot_base_sha=//p' "$META" | tail -n 1)
+    if [ -n "$base_sha" ]; then
+      base_ref=$base_sha
+    elif [ -n "${BASE_BRANCH:-}" ] && git -C "$PROMOTE_WORKTREE" rev-parse --verify --quiet "origin/$BASE_BRANCH^{commit}" >/dev/null 2>&1; then
+      base_ref="origin/$BASE_BRANCH"
+    elif git -C "$PROMOTE_WORKTREE" rev-parse --verify --quiet "origin/main^{commit}" >/dev/null 2>&1; then
+      base_ref="origin/main"
+    elif git -C "$PROMOTE_WORKTREE" rev-parse --verify --quiet "refs/heads/main^{commit}" >/dev/null 2>&1; then
+      base_ref="refs/heads/main"
+    fi
+    if [ -n "$base_ref" ]; then
+      python3 "$SCRIPT_DIR/fm-enforcement-plane.py" check-diff \
+        --repo "$PROMOTE_WORKTREE" --base "$base_ref" --head HEAD \
+        --task-id "$ID" --meta "$META" --data-dir "$DATA" --no-fetch || return 1
+    fi
+  fi
+  [ "$has_target" = 1 ] || return 0
+  check_args=(check-scope --repo "$PROMOTE_PROJECT" --worktree "${PROMOTE_WORKTREE:-$PROMOTE_PROJECT}" --task-id "$ID" --meta "$META" --data-dir "$DATA")
+  for path in ${targets[@]+"${targets[@]}"}; do
+    check_args+=(--target "$path")
+  done
+  python3 "$SCRIPT_DIR/fm-enforcement-plane.py" "${check_args[@]+"${check_args[@]}"}"
+}
+
 PROMOTE_WORKTREE=$(sed -n 's/^worktree=//p' "$META" | head -n 1)
 if [ "${#SLOT_OWNED_PATHS[@]}" -gt 0 ] && grep -q '^slot_owned_path=' "$META"; then
   echo "error: task $ID already records slot scope; --owned-path cannot override it" >&2
   exit 1
 fi
+promote_enforce_protected_scope || exit 1
 if fm_slot_required "$PROMOTE_PROJECT" "$PROMOTE_WORKTREE" || grep -q '^slot_manifest=' "$META"; then
   if [ "${#SLOT_OWNED_PATHS[@]}" -eq 0 ]; then
     while IFS= read -r owned_path; do SLOT_OWNED_PATHS+=("$owned_path"); done < <(sed -n 's/^slot_owned_path=//p' "$META")

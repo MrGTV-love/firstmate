@@ -189,7 +189,8 @@
     "dep-updates-no-write-replay",
     "teardown-shared-slot-durable-lease",
     "herdr-ci-cleanup-owned-lab-only",
-    "dod-registry-carryover-standing-fail"
+    "dod-registry-carryover-standing-fail",
+    "enforcement-plane-owned-paths-guard"
   ],
   "guards": [
     {
@@ -8960,6 +8961,45 @@
         {
           "file": "bin/fm-dod-registry.py",
           "match": "is FAIL; carry-over refused"
+        }
+      ]
+    },
+    {
+      "id": "enforcement-plane-owned-paths-guard",
+      "version": "1",
+      "owner": "bin/fm-enforcement-plane.py",
+      "invariant": "Protected Vernant and Firstmate enforcement-plane paths, gate registries, enclosing parent directories, and PR merge_base..head diffs cannot be claimed in owned_paths, adopted/promoted/rerecorded, carried over from dod-registry, or auto-reviewed/merged unless authorized in the immutable state/<task-id>.meta pinned contract=<path>@<sha256> Scope:.",
+      "layer": "runtime-block",
+      "source": "state/<task-id>.meta contract=<path>@<sha256>, component-wise O_NOFOLLOW verified contract Scope: and Excluded:/Out of scope, pr-policy-gate.yml scripts, and sanitized git merge_base..head --no-renames diff",
+      "trigger": "any scope assignment, promotion, relaunch adoption, rerecord-slot, PR auto-review/dod-registry carryover, or PR merge (including taskless and --repair-lane across GitHub/GitLab/Forgejo) touches a protected enforcement-plane path outside the pinned SHA-256 contract Scope:, or uses a missing/symlinked/tampered/ambiguous/excluded contract",
+      "decision": "deny",
+      "fail_direction": "closed",
+      "remedy": "Do not widen protected enforcement-plane paths mid-flight or via hold-answers/captain-word/inbox overrides; run bin/fm-captain-hold.sh hold <task-id> to escalate in plain English, and once approved have the supervisor amend contract Scope: and update state/ contract=<path>@<new_sha256>.",
+      "budget": 1,
+      "budget_reason": "Single deterministic fail-closed verification per invocation; retries succeed only after supervisor amends and re-pins the contract.",
+      "telemetry": "Not instrumented under a separate telemetry family id; emits structured stderr diagnostics and auto-review enforcement-plane-scope holds.",
+      "test": "tests/fm-enforcement-plane-owned-paths.test.sh",
+      "tier": "A",
+      "harm": "irreversible",
+      "proxy": false,
+      "proxy_reason": "",
+      "precheck_gap": "",
+      "exemptions": [],
+      "instrumented": false,
+      "status": "active",
+      "sites": [
+        {
+          "file": "bin/fm-enforcement-plane.py",
+          "match": "enforcement-plane refused ({code}):"
+        },
+        {
+          "file": "bin/fm-pr-merge.sh",
+          "match": "error: enforcement-plane refused (GIT_REPO_UNAVAILABLE):"
+        },
+        {
+          "file": "bin/fm-control.sh",
+          "match": "rerecord_refuse",
+          "within": "control_enforce_rerecord_scope"
         }
       ]
     }

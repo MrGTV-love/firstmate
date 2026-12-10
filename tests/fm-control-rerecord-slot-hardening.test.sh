@@ -534,6 +534,12 @@ test_S4_scope_verdict() {
   for id in H6 H7 H8 H17 N14 N15 N16; do
     "rr_setup_$id" "S4-$id"
     rr_shim_allow fm_slot_rerecord_scope_verdict ok
+    # N14's ../outside entry is also rejected by fm-enforcement-plane.py; stub only the copied
+    # shim's script for N14 so S4 isolates fm_slot_rerecord_scope_verdict cleanly.
+    if [ "$id" = N14 ]; then
+      printf '#!/usr/bin/env python3\nimport sys\nsys.exit(0)\n' > "$RR_DIR/shim-root/bin/fm-enforcement-plane.py"
+      chmod +x "$RR_DIR/shim-root/bin/fm-enforcement-plane.py"
+    fi
     rr_control_run S4 "$id"
   done
   rr_ok S4 "H6, H7, H8, H17, N14, N15 and N16 under the allow: each wrong scope was published"
