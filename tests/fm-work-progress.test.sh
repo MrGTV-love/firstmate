@@ -512,19 +512,38 @@ def default_run_root_native_failure():
 case('default_run_mode_treats_failed_native_root_reads_as_blind_and_keeps_busy_silent_work', default_run_root_native_failure)
 
 def unavailable_ctypes():
-    home, env = fixture('unavailable-ctypes')
-    modules = home / 'modules'
-    modules.mkdir()
-    (modules / 'ctypes.py').write_text('raise ImportError("fixture: ctypes unavailable")\n')
-    # Exercise the Darwin-only import boundary portably, before any native call.
-    (modules / 'sitecustomize.py').write_text('import sys\nsys.platform = "darwin"\n')
-    env.update(PYTHONPATH=str(modules), FM_PROC_ROOT_OVERRIDE=str(home / 'no-proc'))
-    result = run([sys.executable, home / 'bin/fm-duration.py', 'keep-going', '1', '--',
-                  sys.executable, '-c', busy + 'print("productive source completed")'], env)
-    require(result.returncode == 0 and result.stdout == 'productive source completed\n',
-            f'missing ctypes killed productive work: {result.returncode} {result.stdout} {result.stderr}')
-    require(result.stderr.count('cpu_telemetry_unavailable:') == 1,
-            'missing ctypes did not enter the one-warning blind-telemetry path: ' + result.stderr)
+    # Exercise both the Darwin native-waitid path (Python 3.13+) and the
+    # pre-3.13 missing-os.waitid + missing-ctypes fallback path.
+    for variant, hide_waitid in (('native-waitid', False), ('no-waitid', True)):
+        home, env = fixture(f'unavailable-ctypes-{variant}')
+        modules = home / 'modules'
+        modules.mkdir()
+        (modules / 'ctypes.py').write_text('raise ImportError("fixture: ctypes unavailable")\n')
+        site = 'import sys\nsys.platform = "darwin"\n'
+        if hide_waitid:
+            site = 'import os, sys\nsys.platform = "darwin"\nif hasattr(os, "waitid"):\n    delattr(os, "waitid")\n'
+        (modules / 'sitecustomize.py').write_text(site)
+        env.update(PYTHONPATH=str(modules), FM_PROC_ROOT_OVERRIDE=str(home / 'no-proc'))
+        result = run([sys.executable, home / 'bin/fm-duration.py', 'keep-going', '1', '--',
+                      sys.executable, '-c', busy + 'print("productive source completed")'], env)
+        require(result.returncode == 0 and result.stdout == 'productive source completed\n',
+                f'missing ctypes ({variant}) killed productive work: {result.returncode} {result.stdout} {result.stderr}')
+        require(result.stderr.count('cpu_telemetry_unavailable:') == 1,
+                f'missing ctypes ({variant}) did not enter the one-warning blind-telemetry path: ' + result.stderr)
+    # When fallback child.poll() has already reaped the leader (returncode is
+    # not None), signal_group() must never signal the unreserved numeric PGID.
+    spec = importlib.util.spec_from_file_location('fm_dur_reaped_guard', root / 'bin/fm-duration.py')
+    dur_mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(dur_mod)
+    killpg_calls = []
+    orig_killpg = dur_mod.os.killpg
+    try:
+        dur_mod.os.killpg = lambda pgid, sig: killpg_calls.append((pgid, sig))
+        reaped = type('Reaped', (), {'pid': 999999, 'returncode': 0})()
+        dur_mod.signal_group(reaped, 9)
+    finally:
+        dur_mod.os.killpg = orig_killpg
+    require(not killpg_calls, f'signal_group signalled an already-reaped leader: {killpg_calls}')
 case('unavailable_ctypes_preserves_productive_work_with_blind_telemetry', unavailable_ctypes)
 
 # Git Bash/MSYS: a /proc-only host whose ps cannot sample. Each fixture process
@@ -638,8 +657,10 @@ import select
 def holder_fixture(name, stale, program='while True: sum(i*i for i in range(1000))'):
     home, env = fixture(name)
     # Beacon ages are whole seconds, so a one-second grace can call a beacon
-    # touched milliseconds ago stale. Stale fixtures date theirs to the epoch.
-    env.update(FM_GUARD_GRACE='60', FM_WATCHER_STALE_GRACE='1', FM_WATCHER_STALL_BOUND='1',
+    # touched moments ago stale (and fm_watcher_stale_grace prefers
+    # FM_WATCHER_STALE_GRACE over FM_GUARD_GRACE). Stale fixtures date theirs to
+    # the epoch.
+    env.update(FM_GUARD_GRACE='60', FM_WATCHER_STALE_GRACE='60', FM_WATCHER_STALL_BOUND='1',
                FM_ARM_CONFIRM_TIMEOUT='1', FM_ARM_ATTACH_POLL='0.1', FM_POLL='1',
                FM_SIGNAL_GRACE='0', FM_CHECK_INTERVAL='999999', FM_HEARTBEAT='999999',
                FM_WATCH_HANDLING_SUCCESSOR='1')

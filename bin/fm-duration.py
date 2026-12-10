@@ -3733,27 +3733,33 @@ def progress_check(path, pid, inactivity, paths, while_alive=False):
 
 @functools.lru_cache(maxsize=1)
 def _darwin_waitid_binding():
-    import ctypes
+    try:
+        import ctypes
 
-    class _DarwinSiginfo(ctypes.Structure):
-        _fields_ = [
-            ('si_signo', ctypes.c_int),
-            ('si_errno', ctypes.c_int),
-            ('si_code', ctypes.c_int),
-            ('si_pid', ctypes.c_int),
-            ('si_uid', ctypes.c_uint),
-            ('si_status', ctypes.c_int),
-            ('_pad', ctypes.c_byte * 128),
-        ]
+        class _DarwinSiginfo(ctypes.Structure):
+            _fields_ = [
+                ('si_signo', ctypes.c_int),
+                ('si_errno', ctypes.c_int),
+                ('si_code', ctypes.c_int),
+                ('si_pid', ctypes.c_int),
+                ('si_uid', ctypes.c_uint),
+                ('si_status', ctypes.c_int),
+                ('_pad', ctypes.c_byte * 128),
+            ]
 
-    libc = ctypes.CDLL('/usr/lib/libSystem.B.dylib', use_errno=True)
-    libc.waitid.argtypes = [ctypes.c_int, ctypes.c_uint, ctypes.POINTER(_DarwinSiginfo), ctypes.c_int]
-    libc.waitid.restype = ctypes.c_int
-    return ctypes, libc, _DarwinSiginfo
+        libc = ctypes.CDLL('/usr/lib/libSystem.B.dylib', use_errno=True)
+        libc.waitid.argtypes = [ctypes.c_int, ctypes.c_uint, ctypes.POINTER(_DarwinSiginfo), ctypes.c_int]
+        libc.waitid.restype = ctypes.c_int
+        return ctypes, libc, _DarwinSiginfo
+    except (ImportError, OSError, AttributeError):
+        return None
 
 
 def _darwin_libc_waitid_unreaped(pid, nohang=True):
-    ctypes, libc, siginfo_cls = _darwin_waitid_binding()
+    binding = _darwin_waitid_binding()
+    if binding is None:
+        return None
+    ctypes, libc, siginfo_cls = binding
     opts = 0x04 | 0x20 | (0x01 if nohang else 0)  # WEXITED | WNOWAIT | WNOHANG
     while True:
         info = siginfo_cls()
@@ -3771,7 +3777,9 @@ def _darwin_libc_waitid_unreaped(pid, nohang=True):
 
 
 def _has_unreaped_waitid():
-    return (hasattr(os, 'waitid') and hasattr(os, 'WNOWAIT')) or sys.platform == 'darwin'
+    if hasattr(os, 'waitid') and hasattr(os, 'WNOWAIT'):
+        return True
+    return sys.platform == 'darwin' and _darwin_waitid_binding() is not None
 
 
 def _waitid_unreaped_status(pid, nohang=True):
@@ -3856,6 +3864,10 @@ def _darwin_pgid_all_exited(pgid):
 def signal_group(child, sig):
     # Never reap child here: keeping an exited leader as an unreaped zombie via
     # WNOWAIT until finally:'s child.wait() reserves child.pid against OS PID/PGID reuse.
+    # If the leader was already reaped (for example via fallback child.poll() when
+    # waitid is unavailable), its numeric PID/PGID is no longer reserved; never signal it.
+    if child.returncode is not None:
+        return
     try:
         os.killpg(child.pid, sig)
     except ProcessLookupError:
@@ -4698,12 +4710,38 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
     orig_sigmask = signal.pthread_sigmask(signal.SIG_BLOCK, ()) if hasattr(signal, 'pthread_sigmask') else None
 
     def child_running():
+        nonlocal child_reaped
         with child_reap_lock:
-            return child is not None and not child_reaped and not _child_exited_unreaped(child)
+            if child is None or child_reaped or child.returncode is not None:
+                return False
+            if not _has_unreaped_waitid():
+                if threading.current_thread() is not threading.main_thread():
+                    # Never reap child from a background thread: forward() runs on
+                    # the main thread without child_reap_lock, so keeping fallback
+                    # child.poll() reaps on the main thread (with guarded signals
+                    # masked across poll) serializes reaping with forward().
+                    return True
+                prev_mask = None
+                if (
+                    saved_handlers
+                    and not handlers_restored
+                    and not signals_masked_for_exit
+                    and hasattr(signal, 'pthread_sigmask')
+                ):
+                    prev_mask = signal.pthread_sigmask(signal.SIG_BLOCK, guarded_signals)
+                try:
+                    exited = _child_exited_unreaped(child)
+                    if child.returncode is not None:
+                        child_reaped = True
+                finally:
+                    if prev_mask is not None:
+                        signal.pthread_sigmask(signal.SIG_SETMASK, prev_mask)
+                return not exited
+            return not _child_exited_unreaped(child)
 
     def signal_child_group(sig):
         with child_reap_lock:
-            if child is not None and not child_reaped:
+            if child is not None and not child_reaped and child.returncode is None:
                 signal_group(child, sig)
 
     def block_guarded_signals_and_drain():
@@ -4735,7 +4773,7 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
         nonlocal child_reaped, group_swept_after_exit
         with child_reap_lock:
             if child is not None and not child_reaped:
-                if (not run_completed and not for_bookkeeping) or not _child_exited_unreaped(child) or ((stopping_since or interrupted_since) and not group_swept_after_exit):
+                if child.returncode is None and ((not run_completed and not for_bookkeeping) or not _child_exited_unreaped(child) or ((stopping_since or interrupted_since) and not group_swept_after_exit)):
                     signal_group(child, signal.SIGKILL)
                     group_swept_after_exit = True
                 child_reaped = True
@@ -5295,16 +5333,12 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
         while child_running():
             if max_silent <= 0:
                 if not streams.get_map():
-                    if _has_unreaped_waitid():
-                        poll_end = time.monotonic() + cadence
-                        while child_running():
-                            rem_c = poll_end - time.monotonic()
-                            if rem_c <= 0:
-                                break
-                            time.sleep(min(rem_c, PROGRESS_REPORT_AFTER / 3000))
-                    else:
-                        with contextlib.suppress(subprocess.TimeoutExpired):
-                            child.wait(cadence)  # observation cadence, not a deadline
+                    poll_end = time.monotonic() + cadence
+                    while child_running():
+                        rem_c = poll_end - time.monotonic()
+                        if rem_c <= 0:
+                            break
+                        time.sleep(min(rem_c, PROGRESS_REPORT_AFTER / 3000))
                 for ready, _ in streams.select(cadence) if streams.get_map() else ():
                     if not relay(ready.fileobj, ready.data, 65536):
                         streams.unregister(ready.fileobj)
