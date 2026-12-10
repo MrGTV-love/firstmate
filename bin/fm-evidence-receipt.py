@@ -696,7 +696,7 @@ def _strip_fenced_blocks(text: str) -> str:
                         continue
                     if indent <= fence_max_indent:
                         stripped = expanded[indent:]
-                        if stripped.startswith(fence_char * fence_len) and stripped.strip(fence_char).strip() == "":
+                        if stripped.startswith(fence_char * fence_len) and stripped.lstrip(fence_char).strip(" \t") == "":
                             fence_char = ""
                             fence_len = 0
                             fence_max_indent = 3

@@ -368,6 +368,10 @@ printf '# Contract\n  ```text\n    ```\n  ```\n- v3-evidence-receipt: required\n
 printf '# Contract\n  ```text\n    ```\n- v3-evidence-receipt: required\n  ```\n' > "$TMP/two-space-fence-non-v3.md"
 # shellcheck disable=SC2016
 printf '# Contract\n- ```text\n  example\n- v3-evidence-receipt: required\n- v3-locked-tests-sha: %s\n' "$TESTS_SHA" > "$TMP/list-fence-container-exit-v3.md"
+# shellcheck disable=SC2016
+printf '# Contract\n```text\n``` ```\n```\nv3-evidence-receipt: required\n- v3-locked-tests-sha: %s\n' "$TESTS_SHA" > "$TMP/two-run-fence-v3.md"
+# shellcheck disable=SC2016
+printf '# Contract\n```text\n``` ```\nv3-evidence-receipt: required\n```\n' > "$TMP/two-run-fence-non-v3.md"
 printf '# Contract\n- ordinary PR\n\n    v3-evidence-receipt: required\n' > "$TMP/indented-non-v3.md"
 printf '# Contract\n- v3-evidence-receipt:\n  required\n' > "$TMP/wrapped-non-v3.md"
 printf '# Contract\n- ordinary PR\n' > "$TMP/plain-contract.md"
@@ -446,6 +450,12 @@ assert_rc 3 "$rc" "check-contract ignores declaration inside 2-space fence after
 rc=0
 python3 "$VERIFIER" check-contract --contract "$TMP/list-fence-container-exit-v3.md" >/dev/null || rc=$?
 assert_rc 0 "$rc" "check-contract detects active declaration after unclosed list-contained fence exits container"
+rc=0
+python3 "$VERIFIER" check-contract --contract "$TMP/two-run-fence-v3.md" >/dev/null || rc=$?
+assert_rc 0 "$rc" "check-contract detects active declaration after fence containing two backtick runs"
+rc=0
+python3 "$VERIFIER" check-contract --contract "$TMP/two-run-fence-non-v3.md" || rc=$?
+assert_rc 3 "$rc" "check-contract ignores declaration inside fence after two-backtick-run content line"
 rc=0
 python3 "$VERIFIER" check-contract --contract "$TMP/indented-non-v3.md" || rc=$?
 assert_rc 3 "$rc" "check-contract ignores 4-space indented code example in non-v3 contract"
