@@ -352,16 +352,7 @@ jobs:
           if [ -f "$expected_producer_path" ]; then
             expected_producer_json=$(cat "$expected_producer_path")
           else
-            expected_producer_json=$(python3 - <<'PY'
-            import json, os
-            print(json.dumps({
-                "repository": os.environ["GITHUB_REPOSITORY"],
-                "workflow_path": ".github/workflows/pr-gate.yml",
-                "run_id": int(os.environ["GITHUB_RUN_ID"]),
-                "run_attempt": int(os.environ["GITHUB_RUN_ATTEMPT"]),
-            }))
-            PY
-            )
+            expected_producer_json=$(python3 -c 'import json, os; print(json.dumps({"repository": os.environ["GITHUB_REPOSITORY"], "workflow_path": ".github/workflows/pr-gate.yml", "run_id": int(os.environ["GITHUB_RUN_ID"]), "run_attempt": int(os.environ["GITHUB_RUN_ATTEMPT"])}))')
           fi
 
           python3 ci/pr-gate.py aggregate \
