@@ -535,7 +535,10 @@ def compute_flags(changed_files: Sequence[str]) -> Dict[str, bool]:
         "touches_workflows": any(
             p.startswith(".github/workflows/") for p in changed_files
         ),
-        "has_shell_or_py": any(p.endswith((".sh", ".py")) for p in changed_files),
+        "has_shell_or_py": any(
+            p.endswith((".sh", ".py")) or p == ".github/workflows/pr-gate.yml"
+            for p in changed_files
+        ),
     }
 
 
