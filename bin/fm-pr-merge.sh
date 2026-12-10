@@ -806,7 +806,7 @@ VERIFICATION
 require_v3_evidence_receipt() {
   local meta_contract="" brief_contract="" pinned_path="" pinned_sha="" default_contract contract_path=""
   local brief_file cc_out="" cc_status=0 receipt_file sig_file receipt_repo="" verify_out verify_status=0
-  local locked_tests_path locked_tests_sha="" pubkey_file
+  local locked_tests_sha="" pubkey_file
   local cc_args=() verify_args=()
   default_contract="$FM_HOME/data/$ID/contract.md"
   if [ "$TASKLESS" = false ] && [ -f "$META" ]; then
@@ -816,8 +816,11 @@ require_v3_evidence_receipt() {
     for brief_file in "$FM_HOME/data/$ID/brief.md" "$FM_HOME/data/$ID/launch-brief.md"; do
       [ -f "$brief_file" ] || continue
       brief_contract=$(awk '
-        /^```/ { in_fence = !in_fence; next }
-        !in_fence && /^contract=/ { val = substr($0, 10) }
+        /^[[:space:]]*```|^[[:space:]]*~~~/ { in_fence = !in_fence; next }
+        in_fence { next }
+        /^## Definition Of Done \(task\)[[:space:]]*$/ { in_dod = 1; next }
+        /^## / { in_dod = 0; next }
+        in_dod && /^contract=/ { val = substr($0, 10) }
         END { print val }
       ' "$brief_file")
       [ -z "$brief_contract" ] || break
@@ -840,32 +843,20 @@ require_v3_evidence_receipt() {
   elif [ -n "$brief_contract" ]; then
     contract_path="$brief_contract"
     cc_args=(check-contract --contract "$contract_path" --require-exists)
-  elif [ -n "${FM_EVIDENCE_CONTRACT:-}" ]; then
-    contract_path="$FM_EVIDENCE_CONTRACT"
-    cc_args=(check-contract --contract "$contract_path" --require-exists)
   else
     contract_path="$default_contract"
     cc_args=(check-contract --contract "$contract_path")
   fi
   cc_out=$(python3 "$SCRIPT_DIR/fm-evidence-receipt.py" ${cc_args[@]+"${cc_args[@]}"}) || cc_status=$?
-  if [ "$cc_status" -eq 3 ] && [ -z "$meta_contract" ] && [ -z "$brief_contract" ] && [ -n "${FM_EVIDENCE_CONTRACT:-}" ] && [ -f "$default_contract" ]; then
-    cc_status=0
-    cc_out=$(python3 "$SCRIPT_DIR/fm-evidence-receipt.py" check-contract --contract "$default_contract") || cc_status=$?
-  fi
   if [ "$cc_status" -eq 3 ]; then
     return 0
   fi
   if [ "$cc_status" -ne 0 ]; then
     return 1
   fi
-  receipt_file="${FM_EVIDENCE_RECEIPT_FILE:-$FM_HOME/data/$ID/evidence-receipt.json}"
-  sig_file="${FM_EVIDENCE_SIG_FILE:-$FM_HOME/data/$ID/evidence-receipt.sig}"
-  locked_tests_path="${FM_EVIDENCE_LOCKED_TESTS_PATH:-tests}"
-  if [ -n "${FM_EVIDENCE_REPO:-}" ]; then
-    if [ -d "$FM_EVIDENCE_REPO" ] && git -C "$FM_EVIDENCE_REPO" --no-replace-objects rev-parse --verify "${FM_PR_MERGE_HEAD}^{tree}" >/dev/null 2>&1; then
-      receipt_repo="$FM_EVIDENCE_REPO"
-    fi
-  elif [ "$TASKLESS" = false ] && [ -n "${MERGE_WORKTREE:-}" ]; then
+  receipt_file="$FM_HOME/data/$ID/evidence-receipt.json"
+  sig_file="$FM_HOME/data/$ID/evidence-receipt.sig"
+  if [ "$TASKLESS" = false ] && [ -n "${MERGE_WORKTREE:-}" ]; then
     if [ -d "$MERGE_WORKTREE" ] && git -C "$MERGE_WORKTREE" --no-replace-objects rev-parse --verify "${FM_PR_MERGE_HEAD}^{tree}" >/dev/null 2>&1; then
       receipt_repo="$MERGE_WORKTREE"
     fi
@@ -878,11 +869,7 @@ require_v3_evidence_receipt() {
     printf 'error: v3-evidence-receipt is required, but the task repository does not hold exact head %s\n' "$FM_PR_MERGE_HEAD" >&2
     return 1
   fi
-  if [ -n "$cc_out" ]; then
-    locked_tests_sha="$cc_out"
-  elif [ -n "${FM_EVIDENCE_LOCKED_TESTS_SHA:-}" ]; then
-    locked_tests_sha="$FM_EVIDENCE_LOCKED_TESTS_SHA"
-  fi
+  locked_tests_sha="$cc_out"
   if [ -z "$locked_tests_sha" ]; then
     printf 'error: v3-evidence-receipt is required, but contract pins no authoritative v3-locked-tests-sha\n' >&2
     return 1
@@ -896,10 +883,8 @@ require_v3_evidence_receipt() {
     --receipt "$receipt_file"
     --sig "$sig_file"
     --locked-tests-sha "$locked_tests_sha"
-    --locked-tests-path "$locked_tests_path"
+    --locked-tests-path tests
   )
-  [ -z "${FM_EVIDENCE_PUBKEY:-}" ] || verify_args+=(--pubkey "$FM_EVIDENCE_PUBKEY")
-  [ -z "${FM_EVIDENCE_PRINCIPAL_PUBKEY:-}" ] || verify_args+=(--principal-pubkey "$FM_EVIDENCE_PRINCIPAL_PUBKEY")
   if [ -f "$FM_HOME/config/v3-principal-pubkey.pem" ] && [ ! -L "$FM_HOME/config/v3-principal-pubkey.pem" ]; then
     verify_args+=(--principal-pubkey "$FM_HOME/config/v3-principal-pubkey.pem")
   fi

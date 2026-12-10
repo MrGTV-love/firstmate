@@ -390,9 +390,24 @@ def validate_receipt_document(doc: Any, principal_pubkeys: list[bytes]) -> dict[
     }
 
 
+_GIT_STRIP_ENV_KEYS = frozenset(
+    {
+        "GIT_INDEX_FILE",
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_COMMON_DIR",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+        "GIT_REPLACE_REF_BASE",
+    }
+)
+
+
 def _git_stdout(repo: Path, args: list[str], *, binary: bool = False) -> bytes:
+    clean_env = {k: v for k, v in os.environ.items() if k not in _GIT_STRIP_ENV_KEYS}
     proc = subprocess.run(
         ["git", "-C", str(repo), "--no-replace-objects", *args],
+        env=clean_env,
         capture_output=True,
         check=False,
     )
@@ -476,6 +491,29 @@ def _append_audit_record(state_dir: Path, record: dict[str, Any]) -> None:
             os.close(fd)
 
 
+def _strip_fenced_blocks(text: str) -> str:
+    """Remove Markdown fenced code blocks (``` or ~~~) so examples are ignored."""
+    out: list[str] = []
+    fence_char = ""
+    fence_len = 0
+    for line in text.splitlines():
+        stripped = line.lstrip()
+        if not fence_char:
+            if stripped.startswith("```") or stripped.startswith("~~~"):
+                ch = stripped[0]
+                run = len(stripped) - len(stripped.lstrip(ch))
+                if run >= 3:
+                    fence_char = ch
+                    fence_len = run
+                    continue
+            out.append(line)
+        else:
+            if stripped.startswith(fence_char * fence_len) and stripped.strip(fence_char).strip() == "":
+                fence_char = ""
+                fence_len = 0
+    return "\n".join(out)
+
+
 def _cmd_check_contract(args: argparse.Namespace) -> int:
     contract_path: Path = args.contract
     if not contract_path.exists():
@@ -485,31 +523,31 @@ def _cmd_check_contract(args: argparse.Namespace) -> int:
         return 3
     try:
         raw = _read_regular_file(contract_path, "contract")
-        if args.expected_sha256 is not None:
-            if _SHA256.fullmatch(args.expected_sha256) is None:
-                print(f"error: invalid pinned contract sha256: {args.expected_sha256!r}", file=sys.stderr)
-                return 2
-            actual = _sha256_hex(raw)
-            if actual != args.expected_sha256:
-                print(
-                    f"error: contract sha256 mismatch for {contract_path}: expected {args.expected_sha256}, got {actual}",
-                    file=sys.stderr,
-                )
-                return 2
-        text = raw.decode("utf-8")
+        text = _strip_fenced_blocks(raw.decode("utf-8"))
     except (ReceiptError, UnicodeDecodeError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
-    if _CONTRACT_REQUIRED_RE.search(text):
-        matches = _CONTRACT_LOCKED_TESTS_LINE_RE.findall(text)
-        if matches:
-            val = matches[-1].strip()
-            if _SHA256.fullmatch(val) is None:
-                print(f"error: malformed v3-locked-tests-sha in {contract_path}: {val!r}", file=sys.stderr)
-                return 2
-            print(val)
-        return 0
-    return 3
+    if not _CONTRACT_REQUIRED_RE.search(text):
+        return 3
+    if args.expected_sha256 is not None:
+        if _SHA256.fullmatch(args.expected_sha256) is None:
+            print(f"error: invalid pinned contract sha256: {args.expected_sha256!r}", file=sys.stderr)
+            return 2
+        actual = _sha256_hex(raw)
+        if actual != args.expected_sha256:
+            print(
+                f"error: contract sha256 mismatch for {contract_path}: expected {args.expected_sha256}, got {actual}",
+                file=sys.stderr,
+            )
+            return 2
+    matches = _CONTRACT_LOCKED_TESTS_LINE_RE.findall(text)
+    if matches:
+        val = matches[-1].strip()
+        if _SHA256.fullmatch(val) is None:
+            print(f"error: malformed v3-locked-tests-sha in {contract_path}: {val!r}", file=sys.stderr)
+            return 2
+        print(val)
+    return 0
 
 
 def _cmd_tree_sha256(args: argparse.Namespace) -> int:

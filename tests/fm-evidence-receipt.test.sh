@@ -277,9 +277,10 @@ case "$err_out" in
     ;;
 esac
 
-# 11. check-contract detects v3-evidence-receipt: required, malformed lock, and skips non-v3 contracts.
+# 11. check-contract detects v3-evidence-receipt: required, malformed lock, ignores fenced examples, and skips non-v3 contracts.
 printf '# Contract\n- v3-evidence-receipt: required\n- v3-locked-tests-sha: %s\n' "$TESTS_SHA" > "$TMP/v3-contract.md"
 printf '# Contract\n- v3-evidence-receipt: required\n- v3-locked-tests-sha: not-a-sha\n' > "$TMP/bad-lock-contract.md"
+printf '# Contract\n- ordinary PR\n~~~\nv3-evidence-receipt: required\n~~~\n' > "$TMP/fenced-non-v3.md"
 printf '# Contract\n- ordinary PR\n' > "$TMP/plain-contract.md"
 rc=0
 python3 "$VERIFIER" check-contract --contract "$TMP/v3-contract.md" >/dev/null || rc=$?
@@ -288,8 +289,22 @@ rc=0
 python3 "$VERIFIER" check-contract --contract "$TMP/bad-lock-contract.md" >/dev/null 2>&1 || rc=$?
 assert_rc 2 "$rc" "check-contract rejects malformed v3-locked-tests-sha"
 rc=0
+python3 "$VERIFIER" check-contract --contract "$TMP/fenced-non-v3.md" || rc=$?
+assert_rc 3 "$rc" "check-contract ignores fenced v3-evidence-receipt example"
+rc=0
 python3 "$VERIFIER" check-contract --contract "$TMP/plain-contract.md" || rc=$?
 assert_rc 3 "$rc" "check-contract returns 3 when not required"
+
+# 11b. GIT_INDEX_FILE cannot substitute a clean index when the repo's real index is tampered.
+rc=0
+FM_HOME="$FM_HOME" GIT_INDEX_FILE="$TMP/nonexistent-clean-index" python3 "$VERIFIER" verify \
+  --pr "https://github.com/MrGTV-love/vernant/pull/9999" \
+  --head "$HEAD_SHA" --repo "$REPO" --locked-tests-sha "$TESTS_SHA" \
+  --receipt "$TMP/valid.json" --sig "$TMP/valid.sig" >/dev/null 2>&1 || rc=$?
+assert_rc 1 "$rc" "GIT_INDEX_FILE override cannot hide a tampered real git index"
+
+# Restore clean index before testing non-Ed25519 key and FM_OPENSSL_BIN isolation.
+git -C "$REPO" reset --hard -q "$HEAD_SHA"
 
 # 12. Non-Ed25519 public key (EC P-256) is rejected before openssl verify.
 openssl ecparam -name prime256v1 -genkey -noout -out "$TMP/ec.key" 2>/dev/null

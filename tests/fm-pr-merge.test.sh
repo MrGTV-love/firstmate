@@ -3260,13 +3260,6 @@ test_v3_evidence_receipt_merge_gate() {
   openssl genpkey -algorithm ED25519 -out "$case_dir/signer.key" 2>/dev/null
   openssl pkey -in "$case_dir/signer.key" -pubout -out "$case_dir/home/config/v3-receipt-pubkey.pem" 2>/dev/null
 
-  # Missing explicit FM_EVIDENCE_CONTRACT override fails closed.
-  rc=0
-  FM_EVIDENCE_CONTRACT="$case_dir/does-not-exist.md" \
-    run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/51 \
-    > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
-  expect_code 1 "$rc" "v3-receipt: missing FM_EVIDENCE_CONTRACT override must fail closed"
-
   # Missing receipt blocks merge on both normal and --repair-lane paths (clean index).
   rc=0
   run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/51 \
@@ -3446,22 +3439,58 @@ PY
     > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
   expect_code 0 "$rc" "v3-receipt: alternate pinned contract with valid lock must permit merge: $(cat "$case_dir/stderr")"
 
-  # Brief-named contract pointer (when meta has no contract= pin and default contract.md is absent) is also enforced.
+  # Brief-named contract pointer (scoped strictly to ## Definition Of Done (task), ignoring later out-of-section contract= lines) is enforced.
+  local plain_contract attacker_sig clean_clone
+  plain_contract="$case_dir/plain-contract.md"
+  printf '# Non-v3 Contract\n~~~\nv3-evidence-receipt: required\n~~~\n' > "$plain_contract"
   grep -v '^contract=' "$case_dir/state/task-x1.meta" > "$case_dir/state/task-x1.meta.tmp"
   mv "$case_dir/state/task-x1.meta.tmp" "$case_dir/state/task-x1.meta"
-  printf '## Definition Of Done (task)\ncontract=%s\n' "$alt_contract" > "$case_dir/home/data/task-x1/brief.md"
+  printf '## Definition Of Done (task)\ncontract=%s\n\n## Notes\ncontract=%s\n' "$alt_contract" "$plain_contract" > "$case_dir/home/data/task-x1/brief.md"
   mv "$case_dir/home/data/task-x1/evidence-receipt.json" "$case_dir/saved-receipt.json"
   rc=0
   run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/51 \
     > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
-  expect_code 1 "$rc" "v3-receipt: brief-named required contract with missing receipt must block merge"
+  expect_code 1 "$rc" "v3-receipt: DoD brief pointer must ignore later out-of-section contract= and block missing receipt"
   mv "$case_dir/saved-receipt.json" "$case_dir/home/data/task-x1/evidence-receipt.json"
   rc=0
   run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/51 \
     > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
   expect_code 0 "$rc" "v3-receipt: brief-named required contract with valid receipt must permit merge: $(cat "$case_dir/stderr")"
 
-  pass "fm-pr-merge enforces Ed25519 v3 evidence receipt (pinned/brief contract, immutable lock, index check, principal waivers, repair-lane)"
+  # Caller FM_EVIDENCE_PUBKEY substitution cannot authenticate an untrusted signer.
+  openssl genpkey -algorithm ED25519 -out "$case_dir/attacker.key" 2>/dev/null
+  openssl pkey -in "$case_dir/attacker.key" -pubout -out "$case_dir/attacker.pub.pem" 2>/dev/null
+  attacker_sig="$case_dir/attacker.sig"
+  openssl pkeyutl -sign -inkey "$case_dir/attacker.key" -rawin \
+    -in "$case_dir/home/data/task-x1/evidence-receipt.json" -out "$attacker_sig"
+  cp "$case_dir/home/data/task-x1/evidence-receipt.sig" "$case_dir/saved-valid.sig"
+  cp "$attacker_sig" "$case_dir/home/data/task-x1/evidence-receipt.sig"
+  rc=0
+  FM_EVIDENCE_PUBKEY="$case_dir/attacker.pub.pem" \
+    run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/51 \
+    > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
+  expect_code 1 "$rc" "v3-receipt: FM_EVIDENCE_PUBKEY override must be ignored at merge gate"
+  cp "$case_dir/saved-valid.sig" "$case_dir/home/data/task-x1/evidence-receipt.sig"
+
+  # Caller FM_EVIDENCE_REPO / GIT_INDEX_FILE substitution cannot bypass a tampered task worktree index.
+  clean_clone="$case_dir/clean-clone"
+  git clone -q "$case_dir/wt" "$clean_clone"
+  git -C "$case_dir/wt" update-index --cacheinfo "100644,${tamper_blob},tests/test_ok.py"
+  rc=0
+  FM_EVIDENCE_REPO="$clean_clone" GIT_INDEX_FILE="$clean_clone/.git/index" \
+    run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/51 \
+    > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
+  expect_code 1 "$rc" "v3-receipt: FM_EVIDENCE_REPO and GIT_INDEX_FILE must not hide tampered worktree index"
+
+  # Non-v3 contract with fenced v3-evidence-receipt example merges cleanly without any receipt.
+  printf '## Definition Of Done (task)\ncontract=%s\n' "$plain_contract" > "$case_dir/home/data/task-x1/brief.md"
+  rm -f "$case_dir/home/data/task-x1/evidence-receipt.json" "$case_dir/home/data/task-x1/evidence-receipt.sig"
+  rc=0
+  run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/51 \
+    > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
+  expect_code 0 "$rc" "v3-receipt: non-v3 contract with fenced example must merge without receipt: $(cat "$case_dir/stderr")"
+
+  pass "fm-pr-merge enforces Ed25519 v3 evidence receipt (DoD-scoped contract, trusted keys, real worktree index, fenced non-v3)"
 }
 
 pr_merge_test_cases=(
