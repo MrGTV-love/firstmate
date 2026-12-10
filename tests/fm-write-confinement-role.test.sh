@@ -462,16 +462,15 @@ print(json.dumps({
 PY
 
 # 4. End-to-end fm-spawn.sh role persistence, relaunch preservation, and unconfined refusal
-install_fake_omp() {
-  cat > "$1/omp" <<'SH'
+install_fake_claude() {
+  cat > "$1/claude" <<'SH'
 #!/usr/bin/env bash
 case "${1:-}" in
-  --version) printf 'omp/18.1.20\n' ;;
-  usage) printf '{}\n' ;;
+  --version) printf '2.1.0 (Claude Code)\n' ;;
 esac
 exit 0
 SH
-  chmod +x "$1/omp"
+  chmod +x "$1/claude"
 }
 
 if [ "$(uname -s)" = Darwin ]; then
@@ -479,8 +478,8 @@ if [ "$(uname -s)" = Darwin ]; then
   S_DIR="$TMP_ROOT/e2e-ship"
   mkdir -p "$S_DIR"
   S_FAKE=$(fm_test_make_spawn_fakebin "$S_DIR/fake")
-  install_fake_omp "$S_FAKE"
-  fm_test_spawn_home "$S_DIR/home" omp
+  install_fake_claude "$S_FAKE"
+  fm_test_spawn_home "$S_DIR/home" claude
   fm_git_worktree "$S_DIR/proj" "$S_DIR/wt" "wt-ship"
   fm_test_spawn_brief "$S_DIR/home" "role-e2e-ship"
   fm_test_run_spawn "$S_DIR/home" "$S_DIR/wt" "$S_FAKE" "role-e2e-ship" "$S_DIR/proj" \
@@ -492,8 +491,8 @@ if [ "$(uname -s)" = Darwin ]; then
   B_DIR="$TMP_ROOT/e2e-builder"
   mkdir -p "$B_DIR"
   B_FAKE=$(fm_test_make_spawn_fakebin "$B_DIR/fake")
-  install_fake_omp "$B_FAKE"
-  fm_test_spawn_home "$B_DIR/home" omp
+  install_fake_claude "$B_FAKE"
+  fm_test_spawn_home "$B_DIR/home" claude
   fm_git_worktree "$B_DIR/proj" "$B_DIR/wt" "wt-builder"
   fm_test_spawn_brief "$B_DIR/home" "role-e2e-builder"
   printf '\nWorker role: builder\n' >> "$B_DIR/home/data/role-e2e-builder/brief.md"
