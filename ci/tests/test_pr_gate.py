@@ -1009,6 +1009,97 @@ class TestPrGateAggregate(unittest.TestCase):
                 {"plan-policy": 1, "contracts-linux": 2, "contracts-macos": 3},
             )
 
+    def test_aggregate_preserves_lane_ci_outage_exit_30(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="fm-pg-outage-") as td:
+            tmp = Path(td)
+            plan_path = tmp / "plan.json"
+            vdir = tmp / "verdicts"
+            vdir.mkdir()
+            head = "a" * 40
+            tree = "c" * 40
+            lanes = ["plan-policy", "contracts-linux", "contracts-macos"]
+            plan_path.write_text(
+                json.dumps(
+                    {
+                        "schema": "fm-ci-plan.v1",
+                        "git": {"pr_head_sha": head, "tested_tree": tree, "base_sha": "0" * 40},
+                        "required_lanes": lanes,
+                        "changed_shards": {"linux": [], "macos": []},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            for lane in lanes:
+                is_outage = lane == "contracts-linux"
+                cls = "CI_OUTAGE" if is_outage else "PASS"
+                (vdir / f"verdict-{lane}.json").write_text(
+                    json.dumps(
+                        {
+                            "schema": "fm-ci-verdict.v1",
+                            "lane": lane,
+                            "git": {"pr_head_sha": head, "tested_tree": tree, "base_sha": "0" * 40},
+                            "class": cls,
+                            "exit_code": 30 if is_outage else 0,
+                            "merge_eligible": not is_outage,
+                            "duration_ms": 10,
+                            "checks": [
+                                {
+                                    "id": f"chk:{lane}",
+                                    "contract": "CC1",
+                                    "class": cls,
+                                    "duration_ms": 10,
+                                    "message": "outage" if is_outage else "ok",
+                                }
+                            ],
+                        }
+                    ),
+                    encoding="utf-8",
+                )
+            expected_producer = {
+                "repository": "MrGTV-love/firstmate",
+                "workflow_path": ".github/workflows/pr-gate.yml",
+                "run_id": 999001,
+                "run_attempt": 1,
+                "head_sha": head,
+                "integration_id": 15368,
+            }
+            lanes_map = {}
+            for lane in lanes:
+                p = vdir / f"verdict-{lane}.json"
+                lanes_map[lane] = {
+                    **expected_producer,
+                    "filename": p.name,
+                    "sha256": hashlib.sha256(p.read_bytes()).hexdigest(),
+                }
+            manifest_path = tmp / "manifest.json"
+            manifest_path.write_text(json.dumps({"lanes": lanes_map}), encoding="utf-8")
+            out_v = tmp / "verdict-final.json"
+            rc = pr_gate.main(
+                [
+                    "aggregate",
+                    "--plan",
+                    str(plan_path),
+                    "--verdicts-dir",
+                    str(vdir),
+                    "--expected-head",
+                    head,
+                    "--expected-tree",
+                    tree,
+                    "--producer-manifest",
+                    str(manifest_path),
+                    "--expected-producer-json",
+                    json.dumps(expected_producer),
+                    "--out",
+                    str(out_v),
+                    "--summary-out",
+                    str(tmp / "summary.md"),
+                ]
+            )
+            data = json.loads(out_v.read_text(encoding="utf-8"))
+            self.assertEqual(rc, 30)
+            self.assertEqual(data["class"], "CI_OUTAGE")
+            self.assertFalse(data["merge_eligible"])
+
 
 if __name__ == "__main__":
     unittest.main()
