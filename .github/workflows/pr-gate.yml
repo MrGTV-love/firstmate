@@ -325,7 +325,7 @@ jobs:
           # still emits verdict-final.json.
           if gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" > "$run_json" \
             && gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts?per_page=100" > "$artifacts_json" \
-            && gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/jobs?per_page=100" > "$jobs_json"; then
+            && gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/jobs?filter=all&per_page=100" > "$jobs_json"; then
             python3 ci/pr-gate.py build-provenance-manifest \
               --artifacts-dir "$raw_artifacts_dir" \
               --run-json "$run_json" \

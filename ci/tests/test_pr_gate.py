@@ -833,35 +833,21 @@ class TestPrGateAggregate(unittest.TestCase):
                 encoding="utf-8",
             )
             jobs_json = tmp / "jobs.json"
-            # Realistic GitHub Actions /jobs payload on attempt 2: carried-over
-            # successful jobs report run_attempt=2 with original started_at < run_started_at,
-            # while re-executed contracts-macos has started_at >= run_started_at.
+            # Realistic GitHub Actions /jobs?filter=all payload on attempt 2:
+            # plan-policy & contracts-linux share their attempt-1 started_at across
+            # attempts 1 and 2 (exact execution attempt = 1); contracts-macos has a
+            # newer started_at on attempt 2 (exact execution attempt = 2).
             jobs_json.write_text(
                 json.dumps(
                     [
                         {
                             "jobs": [
-                                {
-                                    "name": "Plan and policy",
-                                    "run_id": run_id,
-                                    "run_attempt": 2,
-                                    "conclusion": "success",
-                                    "started_at": "2026-12-10T01:52:03Z",
-                                },
-                                {
-                                    "name": "Contracts (Linux)",
-                                    "run_id": run_id,
-                                    "run_attempt": 2,
-                                    "conclusion": "success",
-                                    "started_at": "2026-12-10T01:51:49Z",
-                                },
-                                {
-                                    "name": "Contracts (macOS Bash 3.2)",
-                                    "run_id": run_id,
-                                    "run_attempt": 2,
-                                    "conclusion": "success",
-                                    "started_at": "2026-12-10T01:57:45Z",
-                                },
+                                {"name": "Plan and policy", "run_id": run_id, "run_attempt": 1, "conclusion": "success", "started_at": "2026-12-10T01:52:03Z"},
+                                {"name": "Contracts (Linux)", "run_id": run_id, "run_attempt": 1, "conclusion": "success", "started_at": "2026-12-10T01:51:49Z"},
+                                {"name": "Contracts (macOS Bash 3.2)", "run_id": run_id, "run_attempt": 1, "conclusion": "failure", "started_at": "2026-12-10T01:52:05Z"},
+                                {"name": "Plan and policy", "run_id": run_id, "run_attempt": 2, "conclusion": "success", "started_at": "2026-12-10T01:52:03Z"},
+                                {"name": "Contracts (Linux)", "run_id": run_id, "run_attempt": 2, "conclusion": "success", "started_at": "2026-12-10T01:51:49Z"},
+                                {"name": "Contracts (macOS Bash 3.2)", "run_id": run_id, "run_attempt": 2, "conclusion": "success", "started_at": "2026-12-10T01:57:45Z"},
                             ]
                         }
                     ]
@@ -993,11 +979,34 @@ class TestPrGateAggregate(unittest.TestCase):
             )
             self.assertEqual(
                 pr_gate.derive_lane_run_attempts(
-                    {"jobs": [{"name": "Plan and policy", "run_id": 7777, "run_attempt": 1}]},
+                    {"jobs": [{"name": "Plan and policy", "run_id": 7777, "run_attempt": 1, "conclusion": "success", "started_at": "2026-12-10T01:52:03Z"}]},
                     expected_run_id=7777,
                     max_attempt=2,
                 ),
                 {"plan-policy": 1},
+            )
+
+            # Three-attempt falsifier (F1): contracts-linux passed on attempt 1,
+            # re-ran on attempt 2, and was carried over into attempt 3.
+            # Exact derived attempt MUST be 2 (single int, NOT [1, 2]), so an
+            # attempt-1 artifact is refused when attempt-2 artifact is absent.
+            three_attempt_jobs = {
+                "jobs": [
+                    {"name": "Plan and policy", "run_id": 7777, "run_attempt": 1, "conclusion": "success", "started_at": "2026-12-10T01:00:00Z"},
+                    {"name": "Contracts (Linux)", "run_id": 7777, "run_attempt": 1, "conclusion": "success", "started_at": "2026-12-10T01:00:01Z"},
+                    {"name": "Contracts (macOS Bash 3.2)", "run_id": 7777, "run_attempt": 1, "conclusion": "failure", "started_at": "2026-12-10T01:00:02Z"},
+                    {"name": "Plan and policy", "run_id": 7777, "run_attempt": 2, "conclusion": "success", "started_at": "2026-12-10T01:00:00Z"},
+                    {"name": "Contracts (Linux)", "run_id": 7777, "run_attempt": 2, "conclusion": "success", "started_at": "2026-12-10T01:05:00Z"},
+                    {"name": "Contracts (macOS Bash 3.2)", "run_id": 7777, "run_attempt": 2, "conclusion": "failure", "started_at": "2026-12-10T01:05:01Z"},
+                    {"name": "Plan and policy", "run_id": 7777, "run_attempt": 3, "conclusion": "success", "started_at": "2026-12-10T01:00:00Z"},
+                    {"name": "Contracts (Linux)", "run_id": 7777, "run_attempt": 3, "conclusion": "success", "started_at": "2026-12-10T01:05:00Z"},
+                    {"name": "Contracts (macOS Bash 3.2)", "run_id": 7777, "run_attempt": 3, "conclusion": "success", "started_at": "2026-12-10T01:10:00Z"},
+                ]
+            }
+            derived_3 = pr_gate.derive_lane_run_attempts(three_attempt_jobs, expected_run_id=7777, max_attempt=3)
+            self.assertEqual(
+                derived_3,
+                {"plan-policy": 1, "contracts-linux": 2, "contracts-macos": 3},
             )
 
 

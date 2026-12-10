@@ -2028,21 +2028,20 @@ def derive_lane_run_attempts(
     expected_run_id: int,
     max_attempt: int,
     run_started_at: Optional[str] = None,
-) -> Dict[str, Any]:
-    """Derive per-lane expected run_attempt from GitHub Actions API /jobs payload.
+) -> Dict[str, int]:
+    """Derive each lane's exact latest execution run_attempt from /jobs?filter=all.
 
     On a partial rerun (`gh run rerun --failed` or `--job`), GitHub Actions
-    clones carried-over successful attempt-1 jobs onto the new `run_attempt`
-    while preserving their original `started_at < run.run_started_at`.
-    - Any job that executed in `max_attempt` (`started_at >= run_started_at`,
-      missing timestamps, `max_attempt == 1`, or `conclusion != "success"`)
-      strictly requires `max_attempt`.
-    - A carried-over successful job (`conclusion == "success"` and
-      `started_at < run_started_at` with `max_attempt > 1`) permits an artifact
-      from `1 .. max_attempt - 1` within the same immutable `run_id`.
-    Only jobs whose `run_id` is a strict non-bool int matching `expected_run_id`
-    and whose `run_attempt` is a strict non-bool int in `[1, max_attempt]` are
-    accepted.
+    clones carried-over successful jobs onto the new `run_attempt` while
+    preserving their original `started_at`. Across all attempt records for a
+    lane (`filter=all`), the lane's exact latest execution attempt is the
+    minimum `run_attempt` whose `started_at` equals the lane's latest
+    `started_at` (a single integer, never a permissive range).
+    - If a lane's latest record is not `conclusion == "success"` or lacks a
+      parseable `started_at`, fail closed to `max_attempt`.
+    - Only jobs whose `run_id` is a strict non-bool int matching
+      `expected_run_id` and whose `run_attempt` is a strict non-bool int in
+      `[1, max_attempt]` are accepted.
     """
     if isinstance(jobs_payload, dict):
         pages: List[Any] = [jobs_payload]
@@ -2051,8 +2050,8 @@ def derive_lane_run_attempts(
     else:
         raise ValueError("jobs JSON must be an object or list of page objects")
 
-    run_start_ts = _parse_iso_ts(run_started_at)
-    lane_attempts: Dict[str, Any] = {}
+    del run_started_at  # exact per-attempt history from filter=all supersedes timestamp heuristic
+    records_by_lane: Dict[str, List[Tuple[int, Optional[float], str]]] = {}
     for page in pages:
         if not isinstance(page, dict):
             continue
@@ -2071,22 +2070,23 @@ def derive_lane_run_attempts(
             lane = _job_name_to_lane(jname)
             if not lane:
                 continue
-            job_start_ts = _parse_iso_ts(job.get("started_at"))
-            if (
-                max_attempt > 1
-                and job.get("conclusion") == "success"
-                and run_start_ts is not None
-                and job_start_ts is not None
-                and job_start_ts < run_start_ts
-            ):
-                # Carried-over job that succeeded before this attempt started.
-                if lane not in lane_attempts:
-                    lane_attempts[lane] = list(range(1, max_attempt))
-            else:
-                # Re-executed (or non-success) job must match its exact attempt.
-                prev = lane_attempts.get(lane)
-                if not _is_strict_int(prev) or attempt > prev:
-                    lane_attempts[lane] = attempt
+            records_by_lane.setdefault(lane, []).append(
+                (attempt, _parse_iso_ts(job.get("started_at")), str(job.get("conclusion") or ""))
+            )
+
+    lane_attempts: Dict[str, int] = {}
+    for lane, recs in records_by_lane.items():
+        # Find the highest run_attempt record for this lane.
+        latest_attempt = max(r[0] for r in recs)
+        latest_recs = [r for r in recs if r[0] == latest_attempt]
+        latest_ts = max((r[1] for r in latest_recs if r[1] is not None), default=None)
+        latest_ok = all(r[2] == "success" for r in latest_recs)
+        if latest_ts is None or not latest_ok:
+            lane_attempts[lane] = max_attempt
+            continue
+        # Exact execution attempt is the smallest run_attempt that shares latest_ts.
+        matching_attempts = [r[0] for r in recs if r[1] == latest_ts]
+        lane_attempts[lane] = min(matching_attempts) if matching_attempts else max_attempt
     return lane_attempts
 
 
