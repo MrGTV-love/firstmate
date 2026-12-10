@@ -27,7 +27,7 @@ COMMUNICATE_PROGRESS = PROGRESS_API["communicate_progress"]
 GH_REST = BIN / "fm-gh-rest.sh"  # conditional REST reads and the shared quota floor
 DEFAULT_AGES = {
     "missing_worker": 600, "ready_not_started": 1800, "unanswered_question": 1800,
-    "unhandled_board_answer": 300, "interrupted_teardown": 1800,
+    "spec_conflict": 0, "unhandled_board_answer": 300, "interrupted_teardown": 1800,
     "failed_task": 1800, "completed_task": 1800, "stalled_worker": 3600, "unlanded_commit": 86400,
     "open_pr": 1800, "review_pass_not_merged": 600, "red_check": 0, "coverage": 0, "silent_report": 900,
 }
@@ -49,7 +49,7 @@ REPLY_ID = re.compile(r"[0-9a-fA-F]{16}")  # bin/fm-pending-reply-lib.sh correla
 PREREQUISITE_TROUBLE = ("stalled_worker", "missing_worker", "failed_task")
 ELAPSED_TIME = re.compile(r"\b\d+(?:[.]\d+)?[hms](?: ?\d+(?:[.]\d+)?[hms])*\b")
 # Categories a captain decision can park: the same set a question-bound dependency wait may bind.
-CAPTAIN_PARKABLE = ("open_pr", "unanswered_question", "unlanded_commit")
+CAPTAIN_PARKABLE = ("open_pr", "unanswered_question", "spec_conflict", "unlanded_commit")
 # A wait on a named live task may also bind a red PR whose worker is parked until that task lands.
 TASK_WAITABLE = CAPTAIN_PARKABLE + ("red_check",)
 # Only a PR row may wait on a named task by reason alone; other rows need a delivery naming them.
@@ -612,7 +612,7 @@ class Collector:
                         'printf "%s\\n" "$(status_line_at_epoch "$last" || :)" '
                         '"$(status_line_verb "$last")"; '
                         'own=$(status_own_open_decisions "$2") || exit 1; '
-                        'printf "%s\\n" "$own" | awk -F"\\t" \'$2 == "needs-decision" || $2 == "blocked" '
+                        'printf "%s\\n" "$own" | awk -F"\\t" \'$2 == "needs-decision" || $2 == "blocked" || $2 == "spec-conflict" '
                         '{ n = 1 } END { print n + 0 }\'; '
                         'wait=$(status_declared_wait_line "$2"); '
                         'if status_is_paused_or_captain_held "$wait" && [ -n "$(status_line_note "$wait")" ]; then '
@@ -1378,12 +1378,22 @@ class Collector:
                 continue
             for decision in decisions:
                 key, opened = decision["key"], decision["opened"]
-                self.add("unanswered_question", f"{status.stem}:{key}",
-                         "answer or close this question, or record why it no longer applies",
-                         int(opened) if opened.isdigit() else None,
-                         evidence=f"{decision['verb']}: {decision['summary']}", opening=decision["identity"],
-                         source=self.source("question provenance " + status.name,
-                                            self.decision_source, status.stem, decision["identity"]))
+                if decision["verb"] == "spec-conflict":
+                    row = self.add("spec_conflict", f"{status.stem}:{key}",
+                                   "resolve the spec/test conflict via captain-hold answer or fm-send --resolve-key",
+                                   int(opened) if opened.isdigit() else None, owner="captain",
+                                   evidence=f"spec-conflict [key={key}]: {decision['summary']}",
+                                   opening=decision["identity"],
+                                   source=self.source("question provenance " + status.name,
+                                                      self.decision_source, status.stem, decision["identity"]))
+                    row["captain_visible"] = True
+                else:
+                    self.add("unanswered_question", f"{status.stem}:{key}",
+                             "answer or close this question, or record why it no longer applies",
+                             int(opened) if opened.isdigit() else None,
+                             evidence=f"{decision['verb']}: {decision['summary']}", opening=decision["identity"],
+                             source=self.source("question provenance " + status.name,
+                                                self.decision_source, status.stem, decision["identity"]))
 
     def board_answer_rows(self):
         inbox = self.state / "procevent-inbox"

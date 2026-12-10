@@ -983,5 +983,48 @@ test_fold_cost_does_not_scale_with_multibyte_open_set_width() {
   pass "folding 400 transitions over a wide multibyte open set is byte-identical and bytewise under $utf8 and C ($calls_u calls)"
 }
 
+test_spec_conflict_lifecycle() {
+  local dir f open
+  dir=$(mktemp -d "$TMP_ROOT/spec-conflict.XXXXXX")
+  f="$dir/t1.status"
+  printf 'kind=ship\nmode=direct-PR\nyolo=off\n' > "$dir/t1.meta"
+
+  # 1. spec-conflict with concrete input-trace payload opens a blocking key.
+  printf 'spec-conflict [at=1700000100] [key=c1]: input={a:1,b:1} spec=A test=B\n' > "$f"
+  open=$(status_open_decisions "$f")
+  [ "$open" = "c1"$'\t'"spec-conflict"$'\t'"input={a:1,b:1} spec=A test=B" ] \
+    || fail "spec-conflict with trace did not open blocking key: $open"
+
+  # 2. A subsequent done: without resolution does NOT clear spec-conflict.
+  printf 'done [at=1700000200]: worked around it\n' >> "$f"
+  open=$(status_open_decisions "$f")
+  [ "$open" = "c1"$'\t'"spec-conflict"$'\t'"input={a:1,b:1} spec=A test=B" ] \
+    || fail "done: cleared an unresolved spec-conflict: $open"
+
+  # 3. resolved [key=c1]: closes the spec-conflict key.
+  printf 'resolved [at=1700000300] [key=c1]: captain picked spec=A\n' >> "$f"
+  open=$(status_open_decisions "$f")
+  [ -z "$open" ] || fail "resolved [key=c1] did not close spec-conflict: $open"
+
+  # 3b. captain-held [key=c2]: also closes the spec-conflict key.
+  printf 'spec-conflict [at=1700000400] [key=c2]: input={x:0} spec=err test=ok\n' >> "$f"
+  printf 'captain-held [at=1700000500] [key=c2]: held for captain\n' >> "$f"
+  open=$(status_open_decisions "$f")
+  [ -z "$open" ] || fail "captain-held [key=c2] did not close spec-conflict: $open"
+
+  # 4. spec-conflict without a trace payload is flagged malformed and does not open.
+  local bad='spec-conflict [at=1700000600] [key=empty]:   '
+  status_spec_conflict_malformed "$bad" || fail "empty-trace spec-conflict must be flagged malformed"
+  if status_spec_conflict_malformed 'spec-conflict [at=1700000600] [key=ok]: input={a:1}'; then
+    fail "non-empty-trace spec-conflict must not be flagged malformed"
+  fi
+  printf '%s\n' "$bad" >> "$f"
+  open=$(status_open_decisions "$f")
+  [ -z "$open" ] || fail "malformed empty-trace spec-conflict opened a key: $open"
+
+  pass "spec-conflict opens with trace, survives done:, closes on resolved/captain-held, and flags empty trace malformed"
+}
+
 test_dated_summary_never_ends_in_a_tab
 test_fold_cost_does_not_scale_with_multibyte_open_set_width
+test_spec_conflict_lifecycle

@@ -32,7 +32,7 @@ fi
 # even at a now-valid boundary and must be rebuilt from byte 0.
 # 11: include parsing locales in the shared signature so a checkpoint folded
 # under another character or collation interpretation is rebuilt from byte 0.
-FM_OPEN_DECISIONS_FOLD_VERSION=11
+FM_OPEN_DECISIONS_FOLD_VERSION=12
 
 # The resolution verb and durable-backlog-transfer verb that CLOSE a keyed
 # status decision opened by needs-decision or blocked are
@@ -342,6 +342,32 @@ _fm_status_kind() {  # <status-file> [<kind>] [<out-var>]
   if [ -n "${3:-}" ]; then printf -v "$3" '%s' "$__fm_kind"; else printf '%s' "$__fm_kind"; fi
 }
 
+_fm_decision_retain_spec_conflicts() {  # <open-set> <out-var>
+  local __fm_rs_line __fm_rs_verb __fm_rs_keep=''
+  while IFS= read -r __fm_rs_line || [ -n "$__fm_rs_line" ]; do
+    [ -n "$__fm_rs_line" ] || continue
+    __fm_rs_verb=${__fm_rs_line#*$'\t'}
+    __fm_rs_verb=${__fm_rs_verb%%$'\t'*}
+    if [ "$__fm_rs_verb" = spec-conflict ]; then
+      [[ -n $__fm_rs_keep ]] && __fm_rs_keep+=$'\n'
+      __fm_rs_keep+="$__fm_rs_line"
+    fi
+  done <<EOF
+$1
+EOF
+  printf -v "$2" '%s' "$__fm_rs_keep"
+}
+
+# 0 when a status line is a malformed spec-conflict declaration (missing concrete trace payload).
+status_spec_conflict_malformed() {  # <status-line>
+  local __fm_sc_verb __fm_sc_unstamped __fm_sc_note
+  status_line_verb "$1" __fm_sc_verb
+  [ "$__fm_sc_verb" = spec-conflict ] || return 1
+  _fm_status_unstamped "$1" __fm_sc_unstamped
+  status_line_note "$1" __fm_sc_note "$__fm_sc_unstamped"
+  [ -z "$(printf '%s' "$__fm_sc_note" | tr -d '[:space:]')" ]
+}
+
 _fm_decision_fold_line_into() {  # <open-set> <status-line> <resolve-verb> <held-verb> <kind> <out-var> [<note-id> <note-var>]
   local __fm_fl_open __fm_fl_verb __fm_fl_key __fm_fl_note __fm_fl_unstamped
   # Match the old command substitution, including on non-transition returns.
@@ -355,7 +381,7 @@ _fm_decision_fold_line_into() {  # <open-set> <status-line> <resolve-verb> <held
   status_line_verb "$2" __fm_fl_verb
   # Only an opener can change an empty set; routine closes need no key/note parse.
   case "$__fm_fl_verb" in
-    needs-decision|blocked) ;;
+    needs-decision|blocked|spec-conflict) ;;
     *) [[ -n $__fm_fl_open ]] || return 0 ;;
   esac
   # Normalize once for the colon guards and both key/note readers; repeating
@@ -379,20 +405,27 @@ _fm_decision_fold_line_into() {  # <open-set> <status-line> <resolve-verb> <held
   esac
   case "$__fm_fl_unstamped" in
     *:*) case "$__fm_fl_verb:$5" in
-      done:ship|done:scout|failed:ship|failed:scout) printf -v "$6" '%s' ''; return 0 ;;
+      done:ship|done:scout)
+        _fm_decision_retain_spec_conflicts "$__fm_fl_open" "$6"
+        return 0
+        ;;
+      failed:ship|failed:scout) printf -v "$6" '%s' ''; return 0 ;;
     esac ;;
   esac
   case "$__fm_fl_verb" in
-    needs-decision|blocked|"$3"|"$4") ;;
+    needs-decision|blocked|spec-conflict|"$3"|"$4") ;;
     *) return 0 ;;
   esac
   _fm_decision_key_into "$2" default __fm_fl_key "$__fm_fl_unstamped" || return 0
   status_line_note "$2" __fm_fl_note "$__fm_fl_unstamped"
   while [[ "$__fm_fl_note" == *$'\n' ]]; do __fm_fl_note=${__fm_fl_note%$'\n'}; done
+  if [ "$__fm_fl_verb" = spec-conflict ] && [ -z "$(printf '%s' "$__fm_fl_note" | tr -d '[:space:]')" ]; then
+    return 0
+  fi
   _fm_decision_key_transition_allowed "$__fm_fl_key" "$__fm_fl_note" || return 0
   _fm_decision_drop "$__fm_fl_open" "$__fm_fl_key" __fm_fl_open
   case "$__fm_fl_verb" in
-    needs-decision|blocked)
+    needs-decision|blocked|spec-conflict)
       [[ -n $__fm_fl_open ]] && __fm_fl_open+=$'\n'
       __fm_fl_open+="${__fm_fl_key}"$'\t'"${__fm_fl_verb}"$'\t'"${7-$__fm_fl_note}"
       [ "$#" -lt 8 ] || printf -v "$8" '%s' "$__fm_fl_note"
@@ -462,12 +495,12 @@ status_open_decisions() {  # <status-file> [<kind>] [<out-var>] [<tick-command>]
   if [ "$seeded" -eq 1 ]; then
     [ "$offset" -lt "$_FM_ODC_SIZE" ] || { _fm_emit_value "$out" "$open"; return 0; }
     if span=$(_fm_status_read_span "$f" "$offset" "$((_FM_ODC_SIZE - offset))" 0 2>/dev/null \
-      | _fm_status_lines_with needs-decision blocked 'done' failed "$resolve" "$held"; exit "${PIPESTATUS[0]}"); then
+      | _fm_status_lines_with needs-decision blocked spec-conflict 'done' failed "$resolve" "$held"; exit "${PIPESTATUS[0]}"); then
       while IFS= read -r line || [ -n "$line" ]; do
         [ -z "$tick" ] || "$tick"
         status_line_verb "$line" verb
         case "$verb" in
-          needs-decision|blocked|done|failed|"$resolve"|"$held")
+          needs-decision|blocked|spec-conflict|done|failed|"$resolve"|"$held")
             _fm_decision_fold_line_into "$open" "$line" "$resolve" "$held" "$kind" open
             ;;
         esac
@@ -494,13 +527,13 @@ EOF
   # A whole-log fold reads the log exactly, up to the read limits
   # (bin/fm-status-cap-lib.sh). A log past them is refused with status 2 and one line on
   # stderr, never folded from a clipped copy and never answered as an empty set.
-  text=$(fm_status_cat "$f" | _fm_status_lines_with needs-decision blocked 'done' failed "$resolve" "$held"; exit "${PIPESTATUS[0]}") \
+  text=$(fm_status_cat "$f" | _fm_status_lines_with needs-decision blocked spec-conflict 'done' failed "$resolve" "$held"; exit "${PIPESTATUS[0]}") \
     || { rc=$?; [ "$rc" -ne 2 ] || return 2; text=''; }
   while IFS= read -r line || [ -n "$line" ]; do
     [ -z "$tick" ] || "$tick"
     status_line_verb "$line" verb
     case "$verb" in
-      needs-decision|blocked|done|failed|"$resolve"|"$held")
+      needs-decision|blocked|spec-conflict|done|failed|"$resolve"|"$held")
         _fm_decision_fold_line_into "$open" "$line" "$resolve" "$held" "$kind" open
         ;;
     esac
@@ -570,7 +603,7 @@ status_open_decisions_dated() {  # <status-file> [<kind>] [--with-opening|--with
     text=$(fm_status_cat "$f" --with-identity | {
       IFS= read -r stream || exit 1
       printf '%s\n' "$stream"
-      _fm_status_lines_with needs-decision blocked 'done' failed "$resolve" "$held"
+      _fm_status_lines_with needs-decision blocked spec-conflict 'done' failed "$resolve" "$held"
     }; exit "${PIPESTATUS[0]}") || return $?
     stream=${text%%$'\n'*}
     device=${stream%%:*}; inode=${stream#*:}
@@ -579,13 +612,13 @@ status_open_decisions_dated() {  # <status-file> [<kind>] [--with-opening|--with
     [ "$stream" = "$device:$inode" ] || return 1
     if [ "$text" = "$stream" ]; then text=''; else text=${text#*$'\n'}; fi
   else
-    text=$(fm_status_cat "$f" | _fm_status_lines_with needs-decision blocked 'done' failed "$resolve" "$held"; exit "${PIPESTATUS[0]}") \
+    text=$(fm_status_cat "$f" | _fm_status_lines_with needs-decision blocked spec-conflict 'done' failed "$resolve" "$held"; exit "${PIPESTATUS[0]}") \
       || { rc=$?; [ "$rc" -ne 2 ] || return 2; text=''; }
   fi
   while IFS= read -r line || [ -n "$line" ]; do
     status_line_verb "$line" verb
     case "$verb" in
-      needs-decision|blocked|done|failed|"$resolve"|"$held") ;;
+      needs-decision|blocked|spec-conflict|done|failed|"$resolve"|"$held") ;;
       *) continue ;;
     esac
     _fm_decision_fold_line_into "$open" "$line" "$resolve" "$held" "$kind" open "$index" summary

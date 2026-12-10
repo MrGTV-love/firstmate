@@ -215,6 +215,45 @@ test_over_long_decision_note_is_capped_with_a_marker() {
   pass "an over-long open decision is cut to its per-item budget with the shared truncation marker"
 }
 
+test_spec_conflict_surfaces_and_blocks_ack() {
+  local home state out now
+  home=$(mktemp -d "$TMP_ROOT/spec-conflict-live.XXXXXX")
+  state="$home/state"
+  mkdir -p "$state" "$home/data" "$home/config"
+  now=$(date +%s)
+  printf 'kind=ship\nmode=direct-PR\nyolo=off\nwindow=tmux:fm-t1\nworktree=/tmp/wt-t1\nproject=/tmp/proj\n' > "$state/t1.meta"
+  printf 'spec-conflict [at=%s] [key=tie-break]: input={a:1,b:1} spec=A test=B\n' "$now" > "$state/t1.status"
+
+  out="$home/drain.out"
+  FM_STATE_OVERRIDE="$state" "$DRAIN" > "$out" || fail "drain failed on open spec-conflict"
+  grep -F 't1 [key=tie-break] spec-conflict: input={a:1,b:1} spec=A test=B' "$out" >/dev/null \
+    || fail "drain did not surface open spec-conflict: $(cat "$out")"
+
+  # fm_open_loops.py emits an overdue, captain-visible row naming key=tie-break and --check-actions refuses ack.
+  local loops_json
+  loops_json=$(FM_HOME="$home" FM_BACKLOG_BACKEND=manual python3 "$ROOT/bin/fm_open_loops.py" --json) \
+    || fail "fm_open_loops.py --json failed on open spec-conflict"
+  python3 - "$loops_json" <<'PY' || fail "fm_open_loops.py did not emit overdue captain-visible spec_conflict row"
+import json, sys
+data = json.loads(sys.argv[1])
+rows = [r for r in data.get("rows", []) if r.get("category") == "spec_conflict" and r.get("subject") == "t1:tie-break"]
+assert len(rows) == 1, rows
+row = rows[0]
+assert row.get("owner") == "captain", row
+assert row.get("captain_visible") is True, row
+assert row.get("overdue") is True, row
+assert "key=tie-break" in row.get("evidence", ""), row
+PY
+
+  FM_HOME="$home" FM_BACKLOG_BACKEND=manual python3 "$ROOT/bin/fm_open_loops.py" --heartbeat >/dev/null
+  FM_HOME="$home" FM_BACKLOG_BACKEND=manual python3 "$ROOT/bin/fm_open_loops.py" --present-overdue >/dev/null
+  if FM_HOME="$home" FM_BACKLOG_BACKEND=manual python3 "$ROOT/bin/fm_open_loops.py" --check-actions >/dev/null 2>&1; then
+    fail "fm_open_loops.py --check-actions must refuse acknowledgement while spec-conflict is unactioned"
+  fi
+
+  pass "spec-conflict surfaces in wake drain, emits overdue captain-visible open-loop row, and blocks --check-actions"
+}
+
 test_buried_decision_still_surfaces
 test_over_long_decision_note_is_capped_with_a_marker
 test_explicit_resolution_closes_it
@@ -224,3 +263,4 @@ test_no_open_decisions_prints_nothing
 test_open_decision_surfaces_even_with_an_unrelated_queued_wake
 test_buried_decision_surfaces_on_the_empty_queue_fast_path
 test_status_symlink_is_not_followed
+test_spec_conflict_surfaces_and_blocks_ack
