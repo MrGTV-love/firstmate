@@ -597,66 +597,84 @@ def _append_audit_record(state_dir: Path, record: dict[str, Any]) -> None:
             os.close(fd)
 
 
-def _strip_html_comments_outside_code(
-    line: str, in_comment: bool, code_ticks: str
-) -> tuple[str, bool, str]:
-    """Strip HTML comments on one line while tracking single- or multi-line backtick code spans."""
+def _find_closing_backticks(text: str, pos: int, tick_len: int) -> int:
+    """Return index immediately after the matching closing backtick run, or -1 if unmatched."""
+    n = len(text)
+    k = pos
+    while k < n:
+        if text[k] == "`":
+            m = k
+            while m < n and text[m] == "`":
+                m += 1
+            if m - k == tick_len:
+                return m
+            k = m
+            continue
+        k += 1
+    return -1
+
+
+def _strip_html_comments_in_para(para: str) -> tuple[str, bool]:
+    """Strip HTML comments in one paragraph while preserving matched inline backtick code spans."""
     out: list[str] = []
     i = 0
-    n = len(line)
+    n = len(para)
+    in_comment = False
     while i < n:
         if in_comment:
-            end_idx = line.find("-->", i)
+            end_idx = para.find("-->", i)
             if end_idx == -1:
-                return "".join(out), True, code_ticks
+                return "".join(out), True
             i = end_idx + 3
             in_comment = False
             continue
-        if code_ticks:
-            if line[i] == "`":
-                j = i
-                while j < n and line[j] == "`":
-                    j += 1
-                ticks = line[i:j]
-                out.append(ticks)
-                if ticks == code_ticks:
-                    code_ticks = ""
-                i = j
-                continue
-            out.append(line[i])
-            i += 1
-            continue
-        if line[i] == "\\" and i + 1 < n:
-            out.append(line[i : i + 2])
+        if para[i] == "\\" and i + 1 < n:
+            out.append(para[i : i + 2])
             i += 2
             continue
-        if line[i] == "`":
+        if para[i] == "`":
             j = i
-            while j < n and line[j] == "`":
+            while j < n and para[j] == "`":
                 j += 1
-            ticks = line[i:j]
-            out.append(ticks)
-            code_ticks = ticks
-            i = j
+            tick_len = j - i
+            close_end = _find_closing_backticks(para, j, tick_len)
+            if close_end != -1:
+                out.append(para[i:close_end])
+                i = close_end
+            else:
+                out.append(para[i:j])
+                i = j
             continue
-        if line.startswith("<!--", i):
+        if para.startswith("<!--", i):
             in_comment = True
             i += 4
             continue
-        out.append(line[i])
+        out.append(para[i])
         i += 1
-    return "".join(out), in_comment, code_ticks
+    return "".join(out), in_comment
 
 
 def _strip_fenced_blocks(text: str) -> str:
-    """Remove CommonMark fenced code blocks, indented code blocks, and HTML comments (outside inline code)."""
+    """Remove CommonMark fenced code blocks, indented code blocks, and HTML comments (outside matched code spans)."""
     out: list[str] = []
+    para_lines: list[str] = []
     fence_char = ""
     fence_len = 0
     fence_max_indent = 3
     in_comment = False
-    code_ticks = ""
     list_marker_re = re.compile(r"^(?:[-*+]|\d+[.)])[ \t]+")
+    atx_heading_re = re.compile(r"^ {0,3}#{1,6}(?:[ \t]|$)")
+
+    def flush_para() -> None:
+        nonlocal in_comment
+        if not para_lines:
+            return
+        cleaned, in_comment = _strip_html_comments_in_para("\n".join(para_lines))
+        para_lines.clear()
+        for cl in cleaned.splitlines():
+            if cl.strip() and not cl.expandtabs(4).startswith("    "):
+                out.append(cl)
+
     for line in text.splitlines():
         if fence_char:
             expanded = line.expandtabs(4)
@@ -668,33 +686,53 @@ def _strip_fenced_blocks(text: str) -> str:
                     fence_len = 0
                     fence_max_indent = 3
             continue
-        if not line.strip():
-            code_ticks = ""
-            continue
-        if not in_comment and not code_ticks:
-            raw_expanded = line.expandtabs(4)
-            if raw_expanded.startswith("    "):
+        if in_comment:
+            end_idx = line.find("-->")
+            if end_idx == -1:
                 continue
-            raw_indent = len(raw_expanded) - len(raw_expanded.lstrip(" "))
-            raw_stripped = raw_expanded[raw_indent:]
-            m_list = list_marker_re.match(raw_stripped)
-            content_offset = raw_indent + (len(m_list.group(0)) if m_list else 0)
-            candidate = raw_stripped[len(m_list.group(0)) :] if m_list else raw_stripped
-            if candidate.startswith("```") or candidate.startswith("~~~"):
-                ch = candidate[0]
-                run = len(candidate) - len(candidate.lstrip(ch))
-                info = candidate[run:]
-                if run >= 3 and (ch != "`" or "`" not in info):
-                    fence_char = ch
-                    fence_len = run
-                    fence_max_indent = content_offset + 3
+            line = line[end_idx + 3 :]
+            in_comment = False
+            if not line.strip():
+                continue
+        if not line.strip():
+            flush_para()
+            continue
+        raw_expanded = line.expandtabs(4)
+        if not para_lines and raw_expanded.startswith("    "):
+            continue
+        raw_indent = len(raw_expanded) - len(raw_expanded.lstrip(" "))
+        raw_stripped = raw_expanded[raw_indent:]
+        m_list = list_marker_re.match(raw_stripped)
+        content_offset = raw_indent + (len(m_list.group(0)) if m_list else 0)
+        candidate = raw_stripped[len(m_list.group(0)) :] if m_list else raw_stripped
+        if candidate.startswith("```") or candidate.startswith("~~~"):
+            ch = candidate[0]
+            run = len(candidate) - len(candidate.lstrip(ch))
+            info = candidate[run:]
+            if run >= 3 and (ch != "`" or "`" not in info):
+                flush_para()
+                if in_comment:
+                    end_idx = line.find("-->")
+                    if end_idx != -1:
+                        in_comment = False
                     continue
-        cleaned, in_comment, code_ticks = _strip_html_comments_outside_code(line, in_comment, code_ticks)
-        if not cleaned.strip():
+                fence_char = ch
+                fence_len = run
+                fence_max_indent = content_offset + 3
+                continue
+        if atx_heading_re.match(raw_expanded):
+            flush_para()
+            if in_comment:
+                end_idx = line.find("-->")
+                if end_idx != -1:
+                    in_comment = False
+                continue
+            cleaned, in_comment = _strip_html_comments_in_para(line)
+            if cleaned.strip():
+                out.append(cleaned)
             continue
-        if not code_ticks and cleaned.expandtabs(4).startswith("    "):
-            continue
-        out.append(cleaned)
+        para_lines.append(line)
+    flush_para()
     return "\n".join(out)
 
 
