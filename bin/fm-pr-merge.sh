@@ -861,8 +861,13 @@ require_v3_evidence_receipt() {
   receipt_file="$FM_HOME/data/$ID/evidence-receipt.json"
   sig_file="$FM_HOME/data/$ID/evidence-receipt.sig"
   if [ "$TASKLESS" = false ] && [ -n "${MERGE_WORKTREE:-}" ]; then
-    if [ -d "$MERGE_WORKTREE" ] && git -C "$MERGE_WORKTREE" --no-replace-objects rev-parse --verify "${FM_PR_MERGE_HEAD}^{tree}" >/dev/null 2>&1; then
-      receipt_repo="$MERGE_WORKTREE"
+    if [ -d "$MERGE_WORKTREE" ]; then
+      if ! git -C "$MERGE_WORKTREE" --no-replace-objects rev-parse --verify "${FM_PR_MERGE_HEAD}^{tree}" >/dev/null 2>&1; then
+        git -C "$MERGE_WORKTREE" fetch -q --no-tags origin "$FM_PR_MERGE_HEAD" >/dev/null 2>&1 || true
+      fi
+      if git -C "$MERGE_WORKTREE" --no-replace-objects rev-parse --verify "${FM_PR_MERGE_HEAD}^{tree}" >/dev/null 2>&1; then
+        receipt_repo="$MERGE_WORKTREE"
+      fi
     fi
   else
     if [ -n "$FM_HOME" ] && [ -d "$FM_HOME" ] && git -C "$FM_HOME" --no-replace-objects rev-parse --verify "${FM_PR_MERGE_HEAD}^{tree}" >/dev/null 2>&1; then

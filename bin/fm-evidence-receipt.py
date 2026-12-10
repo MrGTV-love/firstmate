@@ -626,10 +626,12 @@ def _strip_fenced_blocks(text: str) -> str:
             if "-->" not in stripped[4:]:
                 in_comment = True
             continue
-        if stripped.startswith("```") or stripped.startswith("~~~"):
-            ch = stripped[0]
-            run = len(stripped) - len(stripped.lstrip(ch))
-            if run >= 3:
+        fence_candidate = re.sub(r"^(?:[-*+]|\d+[.)])[ \t]+", "", stripped)
+        if fence_candidate.startswith("```") or fence_candidate.startswith("~~~"):
+            ch = fence_candidate[0]
+            run = len(fence_candidate) - len(fence_candidate.lstrip(ch))
+            info = fence_candidate[run:]
+            if run >= 3 and (ch != "`" or "`" not in info):
                 fence_char = ch
                 fence_len = run
                 continue
