@@ -638,8 +638,10 @@ import select
 def holder_fixture(name, stale, program='while True: sum(i*i for i in range(1000))'):
     home, env = fixture(name)
     # Beacon ages are whole seconds, so a one-second grace can call a beacon
-    # touched milliseconds ago stale. Stale fixtures date theirs to the epoch.
-    env.update(FM_GUARD_GRACE='60', FM_WATCHER_STALE_GRACE='1', FM_WATCHER_STALL_BOUND='1',
+    # touched moments ago stale (and fm_watcher_stale_grace prefers
+    # FM_WATCHER_STALE_GRACE over FM_GUARD_GRACE). Stale fixtures date theirs to
+    # the epoch.
+    env.update(FM_GUARD_GRACE='60', FM_WATCHER_STALE_GRACE='60', FM_WATCHER_STALL_BOUND='1',
                FM_ARM_CONFIRM_TIMEOUT='1', FM_ARM_ATTACH_POLL='0.1', FM_POLL='1',
                FM_SIGNAL_GRACE='0', FM_CHECK_INTERVAL='999999', FM_HEARTBEAT='999999',
                FM_WATCH_HANDLING_SUCCESSOR='1')
