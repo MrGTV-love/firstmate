@@ -16,6 +16,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import stat
 import subprocess
 import sys
@@ -104,6 +105,7 @@ ALLOWED_SCOPE_CONNECTORS = frozenset({
 })
 
 SAFE_PATH_RE = re.compile(r"^[A-Za-z0-9._/*?-]+$")
+SAFE_EXCL_PATH_RE = re.compile(r"^[A-Za-z0-9._/*?\[\]^!-]+$")
 ROOT_FILENAME_RE = re.compile(r"^\.?[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)+$")
 HEX64_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 COMMIT_SHA_RE = re.compile(r"^[0-9a-fA-F]{40}$|^[0-9a-fA-F]{64}$")
@@ -129,11 +131,24 @@ INLINE_EXCL_SPLIT_RE = re.compile(
 )
 
 POLICY_SCRIPT_EXT_RE = re.compile(
-    r"(?<![A-Za-z0-9_./-])(?:\./)?([A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+\.(?:py|sh|bash|ts|js|mjs|rb|pl))(?![A-Za-z0-9_./-])"
+    r"(?<![A-Za-z0-9_./-])(?:\./)?([A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+\.(?:py|sh|bash|ts|js|mjs|cjs|rb|pl))(?![A-Za-z0-9_./-])"
 )
 POLICY_RUNNER_RE = re.compile(
-    r"\b(?:python3?|bash|sh|node|bun|deno)(?:\s+-\S+)*\s+(?:\./)?([A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+)"
+    r"\b(?:python(?:\d+(?:\.\d+)*)?|bash|sh|node|bun|deno)(?:\s+(?!-[mc]\b)-\S+)*\s+(?:\./)?([A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+)"
 )
+YAML_RUN_KEY_RE = re.compile(r"^([ \t]*(?:-[ \t]+)?)run[ \t]*:[ \t]*(.*)$")
+YAML_BLOCK_SCALAR_RE = re.compile(r"^[|>][0-9+-]*$")
+SHELL_SCRIPT_EXT_RE = re.compile(
+    r"^(?:\./)?[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*\.(?:py|sh|bash|ts|js|mjs|cjs|rb|pl)$"
+)
+SHELL_SAFE_CMD_PATH_RE = re.compile(
+    r"^(?:\./)?[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*$"
+)
+SHELL_INTERPRETER_RE = re.compile(
+    r"^(?:python(?:\d+(?:\.\d+)*)?|bash|sh|zsh|dash|ksh|node|bun|deno|tsx|ts-node|ruby|perl|source|\.)$"
+)
+ENV_ASSIGN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=.*$")
+URL_RE = re.compile(r"https?://\S+")
 
 
 class EnforcementPlaneError(Exception):
@@ -261,15 +276,190 @@ def _o_nofollow_open_under_root(root_dir: str | Path, rel_path: str) -> bytes | 
             os.close(cur_fd)
 
 
+def _split_shell_commands(cmd_text: str) -> list[list[str]]:
+    """Split shell command text into token lists for each simple command."""
+    joined = re.sub(r"\\\r?\n", " ", cmd_text)
+    cmds: list[list[str]] = []
+    try:
+        lexer = shlex.shlex(joined, posix=True, punctuation_chars=";&|\n")
+        lexer.whitespace_split = True
+        cur: list[str] = []
+        for tok in lexer:
+            if tok in (";", "&", "&&", "|", "||", "\n", ";;"):
+                if cur:
+                    cmds.append(cur)
+                    cur = []
+            else:
+                cur.append(tok)
+        if cur:
+            cmds.append(cur)
+        return cmds
+    except ValueError:
+        for line in joined.splitlines():
+            for seg in re.split(r"\s*(?:&&|\|\||[;|&])\s*", line.strip()):
+                parts = [p.strip("\"'") for p in seg.split() if p.strip("\"'")]
+                if parts:
+                    cmds.append(parts)
+        return cmds
+
+
+def _extract_scripts_from_shell_command(cmd_text: str) -> list[str]:
+    """Extract repo-relative gate scripts (including root-level scripts) from run: shell commands."""
+    found: list[str] = []
+    runner_value_flags = {
+        "-w", "-x", "-q", "-r", "--require", "--config", "--import-map",
+        "--env-file", "--with", "-p", "--python", "--directory", "--project",
+        "--from", "--index", "--group", "--only-group", "--extra", "--package",
+    }
+    for tokens in _split_shell_commands(cmd_text):
+        i = 0
+        n = len(tokens)
+        used_wrapper = False
+        while i < n:
+            tok = tokens[i]
+            if ENV_ASSIGN_RE.fullmatch(tok):
+                i += 1
+                continue
+            base = os.path.basename(tok).lower()
+            if base in ("env", "exec", "command", "nohup", "sudo", "time"):
+                used_wrapper = True
+                i += 1
+                while i < n and tokens[i].startswith("-"):
+                    if tokens[i] in ("-u", "-C", "--unset", "--chdir") and i + 1 < n:
+                        i += 2
+                    else:
+                        i += 1
+                continue
+            if base in ("nice", "timeout"):
+                used_wrapper = True
+                i += 1
+                while i < n and (tokens[i].startswith("-") or re.fullmatch(r"\d+(?:\.\d+)?[smhd]?", tokens[i])):
+                    if tokens[i] in ("-n", "-s", "--signal", "-k") and i + 1 < n:
+                        i += 2
+                    else:
+                        i += 1
+                continue
+            if base in ("uv", "poetry", "pdm", "pipenv", "hatch") and i + 1 < n and tokens[i + 1] == "run":
+                used_wrapper = True
+                i += 2
+                while i < n and tokens[i].startswith("-"):
+                    if tokens[i].lower() in runner_value_flags and i + 1 < n:
+                        i += 2
+                    else:
+                        i += 1
+                continue
+            if base in ("npx", "bunx"):
+                used_wrapper = True
+                i += 1
+                while i < n and tokens[i].startswith("-"):
+                    if tokens[i].lower() in ("-p", "--package", "-c") and i + 1 < n:
+                        i += 2
+                    else:
+                        i += 1
+                continue
+            break
+        if i >= n:
+            continue
+        cmd = tokens[i]
+        if "://" in cmd or "$" in cmd or ">" in cmd or "<" in cmd or cmd.startswith("/") or cmd.startswith("~"):
+            continue
+        if cmd.startswith("./") and len(cmd) > 2 and not cmd.endswith("/") and SHELL_SAFE_CMD_PATH_RE.fullmatch(cmd):
+            found.append(cmd)
+            continue
+        if SHELL_SCRIPT_EXT_RE.fullmatch(cmd):
+            found.append(cmd)
+            continue
+        base = os.path.basename(cmd).lower()
+        if not SHELL_INTERPRETER_RE.fullmatch(base):
+            if used_wrapper and "/" in cmd and not cmd.endswith("/") and SHELL_SAFE_CMD_PATH_RE.fullmatch(cmd):
+                found.append(cmd)
+            continue
+        j = i + 1
+        if base in ("deno", "bun") and j < n and tokens[j] in ("run", "test", "check", "bundle", "compile", "x"):
+            j += 1
+        stop_flags = False
+        while j < n:
+            arg = tokens[j]
+            if not stop_flags and arg == "--":
+                stop_flags = True
+                j += 1
+                continue
+            if not stop_flags and arg.startswith("-"):
+                arg_low = arg.lower()
+                if arg_low in ("-c", "--command") and base in ("sh", "bash", "zsh", "dash", "ksh") and j + 1 < n:
+                    found.extend(_extract_scripts_from_shell_command(tokens[j + 1]))
+                    break
+                if (
+                    arg_low in ("-m", "-c", "--module", "--command", "-e", "--eval", "-p", "--print")
+                    or arg_low.startswith("-m")
+                    or arg_low.startswith("-c")
+                    or arg_low.startswith("-e")
+                ):
+                    break
+                if arg_low in runner_value_flags and j + 1 < n:
+                    j += 2
+                else:
+                    j += 1
+                continue
+            if "://" in arg or "$" in arg or ">" in arg or "<" in arg or arg.startswith("/") or arg.startswith("~"):
+                break
+            if arg.startswith("./") and len(arg) > 2 and not arg.endswith("/") and SHELL_SAFE_CMD_PATH_RE.fullmatch(arg):
+                found.append(arg)
+            elif SHELL_SCRIPT_EXT_RE.fullmatch(arg):
+                found.append(arg)
+            elif "/" in arg and not arg.endswith("/") and SHELL_SAFE_CMD_PATH_RE.fullmatch(arg):
+                found.append(arg)
+            break
+    return found
+
+
 def _extract_gate_scripts_from_yaml(text: str, source_label: str) -> set[str]:
     scripts: set[str] = set()
-    for raw_line in text.splitlines():
+    lines = text.splitlines()
+    idx = 0
+    total = len(lines)
+    while idx < total:
+        raw_line = lines[idx]
         stripped = raw_line.strip()
         if not stripped or stripped.startswith("#"):
+            idx += 1
             continue
-        code = stripped.split(" #", 1)[0]
+        code = URL_RE.sub("", stripped.split(" #", 1)[0])
         candidates = set(POLICY_SCRIPT_EXT_RE.findall(code))
         candidates.update(POLICY_RUNNER_RE.findall(code))
+
+        m_run = YAML_RUN_KEY_RE.match(raw_line)
+        if m_run:
+            key_col = len(m_run.group(1))
+            val = m_run.group(2).split(" #", 1)[0].strip()
+            if YAML_BLOCK_SCALAR_RE.fullmatch(val):
+                block_lines: list[str] = []
+                idx += 1
+                while idx < total:
+                    nxt = lines[idx]
+                    nxt_strip = nxt.strip()
+                    if not nxt_strip:
+                        block_lines.append("")
+                        idx += 1
+                        continue
+                    nxt_indent = len(nxt) - len(nxt.lstrip(" \t"))
+                    if nxt_indent <= key_col:
+                        break
+                    if not nxt_strip.startswith("#"):
+                        block_lines.append(nxt.split(" #", 1)[0])
+                    idx += 1
+                block_text = "\n".join(block_lines)
+                candidates.update(POLICY_SCRIPT_EXT_RE.findall(URL_RE.sub("", block_text)))
+                candidates.update(POLICY_RUNNER_RE.findall(URL_RE.sub("", block_text)))
+                candidates.update(_extract_scripts_from_shell_command(block_text))
+            else:
+                if len(val) >= 2 and val[0] == val[-1] and val[0] in ("'", '"'):
+                    val = val[1:-1]
+                candidates.update(_extract_scripts_from_shell_command(val))
+                idx += 1
+        else:
+            idx += 1
+
         for cand in candidates:
             norm, low, _ = normalize_repo_path(cand)
             if norm == ".":
@@ -329,10 +519,105 @@ def _collect_pr_policy_gate_scripts(
     return scripts
 
 
-def _dir_has_vernant_markers(repo_dirs: list[str | Path]) -> tuple[bool, set[str]]:
-    """Detect Vernant repository markers and tracked baseline/allowlist paths."""
+def _is_baseline_or_allowlist(low_path: str) -> bool:
+    return "baseline" in low_path or "allowlist" in low_path
+
+
+def _add_ancestor_dirs(enclosing_dirs: set[str], low_path: str) -> None:
+    parts = [p for p in low_path.split("/") if p]
+    for i in range(1, len(parts)):
+        enclosing_dirs.add("/".join(parts[:i]))
+
+
+def _record_repo_rel_path(
+    rel: str,
+    has_vernant: bool,
+    extra_dirs: set[str],
+    extra_files: set[str],
+) -> bool:
+    clean = rel.replace("\\", "/").strip("/")
+    if not clean:
+        return has_vernant
+    low = clean.lower()
+    if (
+        low == "scripts/ci"
+        or low.startswith("scripts/ci/")
+        or low == ".github/v3"
+        or low.startswith(".github/v3/")
+        or low == ".github/workflows/pr-policy-gate.yml"
+    ):
+        has_vernant = True
+    if (
+        _is_baseline_or_allowlist(low)
+        or low in FM_PROTECTED_FILES
+        or any(low == gp or low.startswith(gp + "/") for gp in STATIC_GATE_PREFIXES)
+    ):
+        extra_files.add(low)
+        _add_ancestor_dirs(extra_dirs, low)
+    return has_vernant
+
+
+def _target_static_prefixes(targets: list[str]) -> list[str]:
+    prefixes: list[str] = []
+    for raw in targets:
+        try:
+            norm, _, _ = normalize_repo_path(raw, allow_glob=True)
+        except EnforcementPlaneError:
+            continue
+        if norm == ".":
+            continue
+        static_parts: list[str] = []
+        for seg in norm.split("/"):
+            if "*" in seg or "?" in seg or "[" in seg:
+                break
+            static_parts.append(seg)
+        if static_parts:
+            pref = "/".join(static_parts)
+            if pref not in prefixes:
+                prefixes.append(pref)
+    return prefixes
+
+
+def _walk_repo_dir(
+    root_dir: Path,
+    sub_prefix: str,
+    has_vernant: bool,
+    extra_dirs: set[str],
+    extra_files: set[str],
+) -> bool:
+    start = root_dir / sub_prefix if sub_prefix else root_dir
+    if os.path.islink(str(start)) or not os.path.isdir(str(start)):
+        return has_vernant
+    skip_dirs = {".git", "node_modules", "__pycache__", ".venv"}
+    for cur_root, dirnames, filenames in os.walk(str(start), followlinks=False):
+        kept_dirs: list[str] = []
+        for dname in dirnames:
+            if dname in skip_dirs:
+                continue
+            dpath = os.path.join(cur_root, dname)
+            if os.path.islink(dpath) or os.path.lexists(os.path.join(dpath, ".git")):
+                continue
+            rel_d = os.path.relpath(dpath, str(root_dir)).replace(os.sep, "/")
+            has_vernant = _record_repo_rel_path(rel_d, has_vernant, extra_dirs, extra_files)
+            kept_dirs.append(dname)
+        dirnames[:] = kept_dirs
+        for fname in filenames:
+            fpath = os.path.join(cur_root, fname)
+            rel_f = os.path.relpath(fpath, str(root_dir)).replace(os.sep, "/")
+            has_vernant = _record_repo_rel_path(rel_f, has_vernant, extra_dirs, extra_files)
+    return has_vernant
+
+
+def _dir_has_vernant_markers(
+    repo_dirs: list[str | Path],
+    targets: list[str] | None = None,
+    refs: list[str] | None = None,
+) -> tuple[bool, set[str], set[str]]:
+    """Detect Vernant repository markers and repo-wide tracked/local protected paths."""
     has_vernant = False
     extra_dirs: set[str] = set()
+    extra_files: set[str] = set()
+    target_prefixes = _target_static_prefixes(targets or [])
     for d in repo_dirs:
         if not d or not os.path.isdir(os.fspath(d)):
             continue
@@ -340,23 +625,40 @@ def _dir_has_vernant_markers(repo_dirs: list[str | Path]) -> tuple[bool, set[str
         for marker in ("scripts/ci", ".github/v3", ".github/workflows/pr-policy-gate.yml"):
             if os.path.lexists(str(p / marker)):
                 has_vernant = True
-        listed = _git_run(p, "ls-files", "-z", "--", "scripts", ".github")
-        if listed.returncode == 0 and listed.stdout:
-            for rel in listed.stdout.split("\x00"):
-                if not rel:
+        listed = _git_run(p, "ls-files", "-z", decode=False)
+        if listed.returncode == 0:
+            if listed.stdout:
+                for raw_rel in listed.stdout.split(b"\x00"):
+                    if not raw_rel:
+                        continue
+                    rel = raw_rel.decode("utf-8", errors="replace")
+                    has_vernant = _record_repo_rel_path(rel, has_vernant, extra_dirs, extra_files)
+            if target_prefixes:
+                untracked = _git_run(
+                    p, "ls-files", "-z", "--others", "--exclude-standard", "--", *target_prefixes, decode=False
+                )
+                if untracked.returncode == 0 and untracked.stdout:
+                    for raw_rel in untracked.stdout.split(b"\x00"):
+                        if not raw_rel:
+                            continue
+                        rel = raw_rel.decode("utf-8", errors="replace")
+                        has_vernant = _record_repo_rel_path(rel, has_vernant, extra_dirs, extra_files)
+                for pref in target_prefixes:
+                    has_vernant = _walk_repo_dir(p, pref, has_vernant, extra_dirs, extra_files)
+        else:
+            has_vernant = _walk_repo_dir(p, "", has_vernant, extra_dirs, extra_files)
+        if refs:
+            for ref in refs:
+                if not ref or re.fullmatch(r"0+", ref):
                     continue
-                low = rel.lower()
-                if (
-                    low.startswith("scripts/ci/")
-                    or low.startswith(".github/v3/")
-                    or low == ".github/workflows/pr-policy-gate.yml"
-                ):
-                    has_vernant = True
-                if "baseline" in low or "allowlist" in low:
-                    parts = low.split("/")
-                    for i in range(1, len(parts)):
-                        extra_dirs.add("/".join(parts[:i]))
-    return has_vernant, extra_dirs
+                tree = _git_run(p, "ls-tree", "-r", "-z", "--name-only", ref, decode=False)
+                if tree.returncode == 0 and tree.stdout:
+                    for raw_rel in tree.stdout.split(b"\x00"):
+                        if not raw_rel:
+                            continue
+                        rel = raw_rel.decode("utf-8", errors="replace")
+                        has_vernant = _record_repo_rel_path(rel, has_vernant, extra_dirs, extra_files)
+    return has_vernant, extra_dirs, extra_files
 
 
 def _target_looks_like_dir(norm: str, is_dir: bool, repo_dirs: list[str | Path], known_dirs: set[str]) -> bool:
@@ -368,16 +670,20 @@ def _target_looks_like_dir(norm: str, is_dir: bool, repo_dirs: list[str | Path],
     return False
 
 
-def _match_prefix_wildcard(low_target: str, known_dirs: set[str]) -> bool:
+def _match_prefix_wildcard(
+    low_target: str,
+    known_dirs: set[str],
+    protected_files: set[str] | frozenset[str] = FM_PROTECTED_FILES,
+) -> bool:
     if "*" not in low_target and "?" not in low_target:
         return False
     segs = low_target.split("/")
     for d in known_dirs:
         if d == ".":
-            return True
+            continue
         if _segment_glob_match(segs, d.split("/")):
             return True
-    for pf in FM_PROTECTED_FILES:
+    for pf in protected_files:
         if _segment_glob_match(segs, pf.split("/")):
             return True
     for gp in STATIC_GATE_PREFIXES:
@@ -395,26 +701,29 @@ def classify_enforcement_paths(
 ) -> dict[str, object]:
     """Classify repo-relative targets against Vernant and Firstmate enforcement-plane classes."""
     repo_dirs = [d for d in (repo_dir, worktree_dir) if d]
+    normalized_targets = [normalize_repo_path(raw, allow_glob=True) for raw in targets]
     gate_scripts = _collect_pr_policy_gate_scripts(repo_dirs, refs)
-    has_vernant, extra_dirs = _dir_has_vernant_markers(repo_dirs)
+    has_vernant, extra_dirs, extra_files = _dir_has_vernant_markers(
+        repo_dirs, targets=targets, refs=refs
+    )
 
     enclosing_dirs = set(STATIC_ENCLOSING_DIRS) | extra_dirs
+    for pf in FM_PROTECTED_FILES:
+        _add_ancestor_dirs(enclosing_dirs, pf)
     for script in gate_scripts:
-        parts = script.split("/")
-        for i in range(1, len(parts)):
-            enclosing_dirs.add("/".join(parts[:i]))
-        if parts[0] == "scripts":
+        _add_ancestor_dirs(enclosing_dirs, script)
+        if script.split("/", 1)[0] == "scripts":
             has_vernant = True
     if has_vernant:
         enclosing_dirs.add("scripts")
 
     protected_exact = set(FM_PROTECTED_FILES) | gate_scripts
+    all_protected_files = protected_exact | extra_files
     results = []
     protected_targets = []
     dir_targets = set()
 
-    for raw in targets:
-        norm, low, is_dir = normalize_repo_path(raw, allow_glob=True)
+    for raw, (norm, low, is_dir) in zip(targets, normalized_targets):
         treat_as_dir = _target_looks_like_dir(norm, is_dir, repo_dirs, enclosing_dirs)
         reason = None
         if norm == ".":
@@ -423,11 +732,11 @@ def classify_enforcement_paths(
             reason = "protected_file_or_gate_script"
         elif any(low == p or low.startswith(p + "/") for p in STATIC_GATE_PREFIXES):
             reason = "protected_subtree"
-        elif "baseline" in low or "allowlist" in low:
+        elif _is_baseline_or_allowlist(low):
             reason = "protected_baseline_or_allowlist"
         elif low in enclosing_dirs and treat_as_dir:
             reason = "protected_parent_dir"
-        elif _match_prefix_wildcard(low, enclosing_dirs):
+        elif _match_prefix_wildcard(low, enclosing_dirs, all_protected_files):
             reason = "protected_wildcard_target"
         elif any(low.startswith(s + "/") for s in gate_scripts):
             reason = "protected_gate_script"
@@ -447,7 +756,7 @@ def classify_enforcement_paths(
     return {
         "entries": results,
         "protected": protected_targets,
-        "dir_targets": dir_targets,
+        "dir_targets": sorted(dir_targets),
         "gate_scripts": sorted(gate_scripts),
         "enclosing_dirs": sorted(enclosing_dirs),
     }
@@ -706,7 +1015,7 @@ def _extract_excluded_spec(tok: str, was_backticked: bool) -> tuple[str, bool] |
     raw = tok if was_backticked else tok.rstrip(".,;:!?")
     if not raw or raw in (".", "./", "..") or "\\" in raw or "//" in raw:
         return None
-    if not SAFE_PATH_RE.fullmatch(raw) or raw.startswith("/") or raw.startswith("~"):
+    if not SAFE_EXCL_PATH_RE.fullmatch(raw) or raw.startswith("/") or raw.startswith("~"):
         return None
     is_dir_spec = raw.endswith("/")
     trimmed = raw.rstrip("/")
@@ -719,6 +1028,7 @@ def _extract_excluded_spec(tok: str, was_backticked: bool) -> tuple[str, bool] |
         or "/" in low
         or "*" in low
         or "?" in low
+        or ("[" in low and "]" in low)
         or ROOT_FILENAME_RE.fullmatch(low)
         or low in EXCLUSION_TOP_DIRS
     ):
@@ -783,12 +1093,226 @@ def _segment_glob_match(pat_segs: list[str], path_segs: list[str]) -> bool:
     return dfs(0, 0)
 
 
+def _parse_seg_glob(pat: str) -> list[tuple[str, object]]:
+    """Parse a single segment glob (*, ?, [...]) into NFA tokens matching fnmatchcase."""
+    tokens: list[tuple[str, object]] = []
+    i = 0
+    n = len(pat)
+    while i < n:
+        ch = pat[i]
+        if ch == "*":
+            if not tokens or tokens[-1][0] != "*":
+                tokens.append(("*", None))
+            i += 1
+        elif ch == "?":
+            tokens.append(("?", None))
+            i += 1
+        elif ch == "[":
+            j = i + 1
+            if j < n and pat[j] == "!":
+                j += 1
+            if j < n and pat[j] == "]":
+                j += 1
+            while j < n and pat[j] != "]":
+                j += 1
+            if j >= n:
+                tokens.append(("lit", "["))
+                i += 1
+            else:
+                body = pat[i + 1 : j]
+                neg = False
+                if body.startswith("!"):
+                    neg = True
+                    body = body[1:]
+                chars: set[str] = set()
+                ranges: list[tuple[int, int]] = []
+                k = 0
+                blen = len(body)
+                while k < blen:
+                    if k + 2 < blen and body[k + 1] == "-":
+                        lo, hi = ord(body[k]), ord(body[k + 2])
+                        if lo <= hi:
+                            ranges.append((lo, hi))
+                        k += 3
+                    else:
+                        chars.add(body[k])
+                        k += 1
+                tokens.append(("cls", (neg, frozenset(chars), tuple(ranges))))
+                i = j + 1
+        else:
+            tokens.append(("lit", ch))
+            i += 1
+    return tokens
+
+
+def _token_matches_char(tok: tuple[str, object], ch: str) -> bool:
+    kind, data = tok
+    if kind in ("*", "?"):
+        return True
+    if kind == "lit":
+        return ch == data
+    neg, chars, ranges = data  # type: ignore[misc]
+    hit = ch in chars or any(lo <= ord(ch) <= hi for lo, hi in ranges)
+    return (not hit) if neg else hit
+
+
+def _tokens_char_overlap(t1: tuple[str, object], t2: tuple[str, object]) -> tuple[bool, bool]:
+    """Return (can_match_dot, can_match_non_dot_valid_char) for two segment NFA tokens."""
+    can_dot = _token_matches_char(t1, ".") and _token_matches_char(t2, ".")
+    if t1[0] in ("*", "?") and t2[0] in ("*", "?"):
+        return True, True
+    cands: list[str] = ["a", "z", "0", "9", "_", "-", "A", "Z", "~"]
+    for tok in (t1, t2):
+        if tok[0] == "lit":
+            cands.append(tok[1])  # type: ignore[arg-type]
+        elif tok[0] == "cls":
+            _, chars, ranges = tok[1]  # type: ignore[misc]
+            cands.extend(chars)
+            for lo, hi in ranges:
+                cands.append(chr(lo))
+                cands.append(chr(hi))
+                if hi > lo:
+                    cands.append(chr(lo + 1))
+                if lo > 1:
+                    cands.append(chr(lo - 1))
+                if hi < 0x10FFFF:
+                    cands.append(chr(hi + 1))
+    for code in range(33, 127):
+        ch = chr(code)
+        if ch not in ("/", ".") and ch not in cands:
+            cands.append(ch)
+            break
+    can_non_dot = any(
+        ch not in ("/", "\x00", ".")
+        and _token_matches_char(t1, ch)
+        and _token_matches_char(t2, ch)
+        for ch in cands
+    )
+    return can_dot, can_non_dot
+
+
+def _single_seg_globs_overlap(p: str, q: str) -> bool:
+    """True if segment globs p and q can match a common valid non-empty segment (not . or ..)."""
+    p_has = any(ch in p for ch in "*?[")
+    q_has = any(ch in q for ch in "*?[")
+    if not p_has and not q_has:
+        return p == q and p not in ("", ".", "..")
+    if not p_has:
+        return p not in ("", ".", "..") and fnmatch.fnmatchcase(p, q)
+    if not q_has:
+        return q not in ("", ".", "..") and fnmatch.fnmatchcase(q, p)
+
+    tp = _parse_seg_glob(p)
+    tq = _parse_seg_glob(q)
+    lp, lq = len(tp), len(tq)
+    table = [[_tokens_char_overlap(tp[ip], tq[iq]) for iq in range(lq)] for ip in range(lp)]
+
+    start = (0, 0, 0)
+    queue = [start]
+    seen = {start}
+    while queue:
+        ip, iq, dot_state = queue.pop()
+        if ip == lp and iq == lq and dot_state == 3:
+            return True
+        if ip < lp and tp[ip][0] == "*":
+            nxt = (ip + 1, iq, dot_state)
+            if nxt not in seen:
+                seen.add(nxt)
+                queue.append(nxt)
+        if iq < lq and tq[iq][0] == "*":
+            nxt = (ip, iq + 1, dot_state)
+            if nxt not in seen:
+                seen.add(nxt)
+                queue.append(nxt)
+        if ip < lp and iq < lq:
+            nip = ip if tp[ip][0] == "*" else ip + 1
+            niq = iq if tq[iq][0] == "*" else iq + 1
+            can_dot, can_non_dot = table[ip][iq]
+            if can_dot:
+                ndot = 1 if dot_state == 0 else (2 if dot_state == 1 else 3)
+                nxt = (nip, niq, ndot)
+                if nxt not in seen:
+                    seen.add(nxt)
+                    queue.append(nxt)
+            if can_non_dot:
+                nxt = (nip, niq, 3)
+                if nxt not in seen:
+                    seen.add(nxt)
+                    queue.append(nxt)
+    return False
+
+
+def _segments_globs_overlap(a_segs: list[str], b_segs: list[str]) -> bool:
+    """True if segment globs a_segs and b_segs can match a common non-empty repo path."""
+    na, nb = len(a_segs), len(b_segs)
+    start = (0, 0, False)
+    queue = [start]
+    seen = {start}
+    while queue:
+        ia, ib, non_empty = queue.pop()
+        if ia == na and ib == nb and non_empty:
+            return True
+        if ia < na and a_segs[ia] == "**":
+            nxt = (ia + 1, ib, non_empty)
+            if nxt not in seen:
+                seen.add(nxt)
+                queue.append(nxt)
+        if ib < nb and b_segs[ib] == "**":
+            nxt = (ia, ib + 1, non_empty)
+            if nxt not in seen:
+                seen.add(nxt)
+                queue.append(nxt)
+        if ia < na and ib < nb:
+            sa, sb = a_segs[ia], b_segs[ib]
+            if sa == "**" and sb == "**":
+                nxt = (ia, ib, True)
+                if nxt not in seen:
+                    seen.add(nxt)
+                    queue.append(nxt)
+            elif sa == "**":
+                if _single_seg_globs_overlap(sb, "*"):
+                    nxt = (ia, ib + 1, True)
+                    if nxt not in seen:
+                        seen.add(nxt)
+                        queue.append(nxt)
+            elif sb == "**":
+                if _single_seg_globs_overlap(sa, "*"):
+                    nxt = (ia + 1, ib, True)
+                    if nxt not in seen:
+                        seen.add(nxt)
+                        queue.append(nxt)
+            elif _single_seg_globs_overlap(sa, sb):
+                nxt = (ia + 1, ib + 1, True)
+                if nxt not in seen:
+                    seen.add(nxt)
+                    queue.append(nxt)
+    return False
+
+
+def _exclusion_seg_patterns(excl: str, is_dir_spec: bool) -> list[list[str]]:
+    segs = excl.split("/")
+    has_glob = any(ch in excl for ch in "*?[")
+    if is_dir_spec or not has_glob:
+        return [segs + ["**"]]
+    if "/" not in excl:
+        return [["**", excl, "**"]]
+    return [segs]
+
+
+def _exclusion_matches_file(excl: str, is_dir_spec: bool, target_low: str) -> bool:
+    target_segs = target_low.split("/")
+    return any(
+        _segment_glob_match(esegs, target_segs)
+        for esegs in _exclusion_seg_patterns(excl, is_dir_spec)
+    )
+
+
 def _pattern_matches_file(pattern: str, is_dir_spec: bool, target_low: str) -> bool:
     if pattern == target_low:
         return True
-    if "*" not in pattern and "?" not in pattern:
+    if "*" not in pattern and "?" not in pattern and "[" not in pattern:
         return target_low.startswith(pattern + "/")
-    if is_dir_spec and target_low.startswith(pattern + "/"):
+    if is_dir_spec and _segment_glob_match(pattern.split("/") + ["**"], target_low.split("/")):
         return True
     return _segment_glob_match(pattern.split("/"), target_low.split("/"))
 
@@ -799,7 +1323,7 @@ def _pattern_covers_directory(pattern: str, is_dir_spec: bool, dir_low: str) -> 
         return False
     if pattern == dir_low or pattern == f"{dir_low}/**":
         return True
-    if "*" not in pattern and "?" not in pattern:
+    if "*" not in pattern and "?" not in pattern and "[" not in pattern:
         return dir_low.startswith(pattern + "/")
     dir_segs = dir_low.split("/")
     pat_segs = pattern.split("/")
@@ -814,13 +1338,38 @@ def _pattern_covers_directory(pattern: str, is_dir_spec: bool, dir_low: str) -> 
     )
 
 
-def _exclusion_blocks_directory(excl: str, is_dir_spec: bool, dir_low: str) -> bool:
+def _pattern_covers_glob_target(pattern: str, is_dir_spec: bool, target_low: str) -> bool:
+    if pattern == target_low:
+        return True
+    static_parts: list[str] = []
+    for seg in target_low.split("/"):
+        if "*" in seg or "?" in seg or "[" in seg:
+            break
+        static_parts.append(seg)
+    if static_parts:
+        return _pattern_covers_directory(pattern, is_dir_spec, "/".join(static_parts))
+    return False
+
+
+def _exclusion_blocks_directory(
+    excl: str,
+    is_dir_spec: bool,
+    dir_low: str,
+    known_descendants: set[str] | None = None,
+) -> bool:
     if dir_low == ".":
         return True
     if excl == dir_low or excl.startswith(dir_low + "/"):
         return True
-    return _pattern_covers_directory(excl, is_dir_spec, dir_low) or _pattern_matches_file(
-        excl, is_dir_spec, dir_low
+    if known_descendants:
+        prefix = dir_low + "/"
+        for kp in known_descendants:
+            if (kp == dir_low or kp.startswith(prefix)) and _exclusion_matches_file(excl, is_dir_spec, kp):
+                return True
+    dir_segs = dir_low.split("/") + ["**"]
+    return any(
+        _segments_globs_overlap(dir_segs, esegs)
+        for esegs in _exclusion_seg_patterns(excl, is_dir_spec)
     )
 
 
@@ -829,12 +1378,25 @@ def _pattern_list_covers_target(
     excluded_patterns: list[tuple[str, bool]],
     target_low: str,
     treat_as_dir: bool,
+    known_protected_paths: set[str] | None = None,
 ) -> bool:
     if treat_as_dir:
-        if any(_exclusion_blocks_directory(ep, ed, target_low) for ep, ed in excluded_patterns):
+        if any(
+            _exclusion_blocks_directory(ep, ed, target_low, known_protected_paths)
+            for ep, ed in excluded_patterns
+        ):
             return False
         return any(_pattern_covers_directory(sp, sd, target_low) for sp, sd in scope_patterns)
-    if any(_pattern_matches_file(ep, ed, target_low) for ep, ed in excluded_patterns):
+    if any(ch in target_low for ch in "*?["):
+        target_segs = target_low.split("/")
+        if any(
+            _segments_globs_overlap(target_segs, esegs)
+            for ep, ed in excluded_patterns
+            for esegs in _exclusion_seg_patterns(ep, ed)
+        ):
+            return False
+        return any(_pattern_covers_glob_target(sp, sd, target_low) for sp, sd in scope_patterns)
+    if any(_exclusion_matches_file(ep, ed, target_low) for ep, ed in excluded_patterns):
         return False
     return any(_pattern_matches_file(sp, sd, target_low) for sp, sd in scope_patterns)
 
@@ -1072,12 +1634,21 @@ def verify_contract_pin_scope(
     raw_bytes = _open_verified_contract_bytes(pin, resolved_data)
     scope_patterns, excluded_patterns = parse_contract_scope_bytes(raw_bytes)
 
+    known_protected_paths = (
+        set(FM_PROTECTED_FILES)
+        | set(classified["gate_scripts"])  # type: ignore[arg-type]
+        | set(classified["enclosing_dirs"])  # type: ignore[arg-type]
+    )
     unauthorized = []
     for entry in classified["entries"]:
         if not entry["protected"]:
             continue
         if not _pattern_list_covers_target(
-            scope_patterns, excluded_patterns, entry["low"], entry["is_dir"]
+            scope_patterns,
+            excluded_patterns,
+            entry["low"],
+            entry["is_dir"],
+            known_protected_paths=known_protected_paths,
         ):
             unauthorized.append(entry["norm"])
 

@@ -249,6 +249,83 @@ test_C02_firstmate_complete_inventory_and_parent_dir_block() {
   rc=0; python3 "$EP_BIN" check-scope --repo "$vproj" --worktree "$vproj" --meta "$home/state/t-c02.meta" \
     --data-dir "$home/data" --task-id t-c02 --target "scripts" >/dev/null 2>&1 || rc=$?
   [ "$rc" -ne 0 ] || fail "C02 Vernant scripts parent dir must require full scripts/ scope"
+
+  # Finding 1: repo-wide tracked & local allowlist/baseline ancestors outside scripts/ and .github/.
+  rc=0; python3 "$EP_BIN" check-scope --repo "$ROOT" --meta "$home/state/t-c02.meta" \
+    --data-dir "$home/data" --task-id t-c02 --target "tests/fixtures/slack" >/dev/null 2>&1 || rc=$?
+  [ "$rc" -ne 0 ] || fail "C02 repo-wide allowlist parent tests/fixtures/slack must be protected"
+  python3 "$EP_BIN" check-scope --repo "$ROOT" --meta "$home/state/t-c02.meta" \
+    --data-dir "$home/data" --task-id t-c02 --target "tests/fm-enforcement-plane-owned-paths.test.sh" >/dev/null 2>&1 \
+    || fail "C02 unrelated test file in tests/ must remain non-protected"
+
+  local al_dir="$TMP_ROOT/c02-anc"
+  mkdir -p "$al_dir"
+  IFS='|' read -r ahome aproj awt astore afake <<< "$(ep_setup_spawn_env "$al_dir" t-c02-anc nonprot)"
+  mkdir -p "$aproj/policies/ratchets" "$aproj/policies/docs" "$awt/policies/ratchets" "$awt/policies/docs"
+  printf '{}\n' > "$aproj/policies/ratchets/size_baseline.json"
+  printf '{}\n' > "$aproj/policies/ratchets/allowlist.json"
+  printf '# docs\n' > "$aproj/policies/docs/readme.md"
+  printf '{}\n' > "$awt/policies/ratchets/size_baseline.json"
+  printf '{}\n' > "$awt/policies/ratchets/allowlist.json"
+  printf '# docs\n' > "$awt/policies/docs/readme.md"
+  git -C "$aproj" add policies && git -C "$aproj" -c user.name=ep -c user.email=ep@example.invalid commit -q -m policies
+  git -C "$aproj" update-ref refs/remotes/origin/main "$(git -C "$aproj" rev-parse HEAD)"
+  git -C "$awt" add policies && git -C "$awt" -c user.name=ep -c user.email=ep@example.invalid commit -q -m policies
+  ep_write_contract "$ahome/data/t-c02-anc/contract.md" '- Scope: `src/app.py`.'
+  fm_write_meta "$ahome/state/t-c02-anc.meta" "window=fm-t-c02-anc" "worktree=$awt" "project=$aproj" "kind=ship"
+  ep_pin_meta "$ahome/state/t-c02-anc.meta" "$ahome/data/t-c02-anc/contract.md"
+  for target in policies policies/ratchets; do
+    rc=0
+    out=$(bash -c '
+      source "$1/bin/fm-wake-lib.sh"; source "$1/bin/fm-backend.sh"; source "$1/bin/fm-control-lib.sh"
+      source "$1/bin/fm-task-copy-lib.sh"; source "$1/bin/fm-slot-provision-lib.sh"
+      STATE="$2" DATA="$3" FM_HOME="$4" WORKTREE_LIFECYCLE_STORE_DIR="$5" CODEX_HOOK_STATE_DIR="$5" \
+        fm_slot_provision fm_slot_run_local "$6" "$7" t-c02-anc fm/t-c02-anc "$8/r.json" "" "" "$9"
+    ' _ "$ROOT" "$ahome/state" "$ahome/data" "$ahome" "$astore" "$aproj" "$awt" "$al_dir" "$target" 2>&1) || rc=$?
+    [ "$rc" -ne 0 ] || fail "C02 direct provision must block allowlist/baseline parent $target"
+    assert_contains "$out" "enforcement-plane refused" "C02 missing refusal for $target: $out"
+  done
+  # Fresh fm-spawn rejects policies/ratchets and allows non-protected sibling policies/docs.
+  rm -f "$ahome/state/t-c02-anc.meta" "$ahome/state/t-c02-anc.status"
+  fm_test_fake_tmux_spawn "$afake"
+  printf '[]\n' > "$al_dir/pool.json"
+  fm_test_pool_treehouse "$afake" "$al_dir/pool.json" "$al_dir/pool.log"
+  fm_test_pool_row "$al_dir/pool.json" "$awt"
+  rc=0
+  out=$(FM_FAKE_LAUNCH_LOG="$al_dir/launch.log" WORKTREE_LIFECYCLE_STORE_DIR="$astore" CODEX_HOOK_STATE_DIR="$astore" \
+    FM_SPAWN_SKIP_IDLE_PROOF=1 fm_test_run_spawn "$ahome" "$awt" "$afake" t-c02-anc "$aproj" --harness claude --mode direct-PR --yolo on --owned-path policies/ratchets 2>&1) || rc=$?
+  [ "$rc" -ne 0 ] || fail "C02 fm-spawn must reject out-of-contract policies/ratchets"
+  assert_contains "$out" "enforcement-plane refused" "C02 spawn refusal missing for policies/ratchets: $out"
+  # Also verify fm-promote blocks policies/ratchets when out-of-contract.
+  mkdir -p "$ahome/data/t-c02-prom"
+  fm_test_contract_brief "$ahome/data/t-c02-prom/brief.md" || true
+  fm_test_spawn_brief "$ahome" "t-c02-prom" "Scout policies."
+  ep_write_contract "$ahome/data/t-c02-prom/contract.md" '- Scope: `src/app.py`.'
+  fm_write_meta "$ahome/state/t-c02-prom.meta" "window=fm-t-c02-prom" "endpoint_task_id=t-c02-prom" "worktree=$awt" "project=$aproj" "harness=claude" "kind=scout" "branch=fm/t-c02-prom"
+  ep_pin_meta "$ahome/state/t-c02-prom.meta" "$ahome/data/t-c02-prom/contract.md"
+  rc=0; out=$(FM_HOME="$ahome" FM_STATE_OVERRIDE="$ahome/state" FM_DATA_OVERRIDE="$ahome/data" FM_CONFIG_OVERRIDE="$ahome/config" \
+    "$PROMOTE_BIN" t-c02-prom --mode direct-PR --yolo on --owned-path policies/ratchets 2>&1) || rc=$?
+  [ "$rc" -ne 0 ] || fail "C02 fm-promote must reject out-of-contract policies/ratchets"
+  assert_contains "$out" "enforcement-plane refused" "C02 promote refusal missing for policies/ratchets: $out"
+
+  local awt2="$al_dir/wt2"
+  git -C "$aproj" worktree add -q -b "fm/t-c02-ok" "$awt2" HEAD
+  fm_test_pool_row "$al_dir/pool.json" "$awt2"
+  mkdir -p "$ahome/data/t-c02-ok"
+  fm_test_contract_brief "$ahome/data/t-c02-ok/brief.md" || true
+  fm_test_spawn_brief "$ahome" "t-c02-ok" "Update non-protected docs."
+  ep_write_contract "$ahome/data/t-c02-ok/contract.md" '- Scope: `src/app.py`.'
+  out=$(FM_FAKE_LAUNCH_LOG="$al_dir/launch-ok.log" WORKTREE_LIFECYCLE_STORE_DIR="$astore" CODEX_HOOK_STATE_DIR="$astore" \
+    FM_SPAWN_SKIP_IDLE_PROOF=1 fm_test_run_spawn "$ahome" "$awt2" "$afake" t-c02-ok "$aproj" --harness claude --mode direct-PR --yolo on --owned-path policies/docs 2>&1) \
+    || fail "C02 non-protected sibling policies/docs must pass fm-spawn: $out"
+  # Non-git disk-walk fallback also blocks policies/ratchets and allows policies/docs.
+  mkdir -p "$al_dir/nongit/policies/ratchets" "$al_dir/nongit/policies/docs"
+  printf '{}\n' > "$al_dir/nongit/policies/ratchets/allowlist.json"
+  printf '# docs\n' > "$al_dir/nongit/policies/docs/readme.md"
+  rc=0; python3 "$EP_BIN" check-scope --repo "$al_dir/nongit" --target policies/ratchets >/dev/null 2>&1 || rc=$?
+  [ "$rc" -ne 0 ] || fail "C02 non-git fallback must block policies/ratchets"
+  python3 "$EP_BIN" check-scope --repo "$al_dir/nongit" --target policies/docs >/dev/null 2>&1 \
+    || fail "C02 non-git fallback must allow policies/docs"
   pass "C02 Firstmate #709 gate closure, parent dirs, partial scopes, and APFS case variants enforced"
 }
 
@@ -266,16 +343,6 @@ JSON
     "harness=claude" "kind=ship" "mode=direct-PR" "yolo=on" "branch=fm/t-c03" \
     "slot_manifest=$store/manifest.json" "slot_base_sha=$base" "slot_owned_path=.github/workflows/ci.yml"
   ep_pin_meta "$home/state/t-c03.meta" "$home/data/t-c03/contract.md"
-
-  local rc=0 out
-  out=$(bash -c '
-    source "$1/bin/fm-wake-lib.sh"; source "$1/bin/fm-backend.sh"; source "$1/bin/fm-control-lib.sh"
-    source "$1/bin/fm-task-copy-lib.sh"; source "$1/bin/fm-slot-provision-lib.sh"
-    WORKTREE_LIFECYCLE_STORE_DIR="$2" CODEX_HOOK_STATE_DIR="$2" DATA="$3/data" \
-      fm_slot_adopt_check "$4" "$5" t-c03 fm/t-c03 "$3/state/t-c03.meta" "$3/state"
-  ' _ "$ROOT" "$store" "$home" "$proj" "$wt" 2>&1) || rc=$?
-  [ "$rc" -ne 0 ] || fail "C03 fm_slot_adopt_check must reject excluded manifest"
-  assert_contains "$out" "enforcement-plane refused" "C03 adopt check missing message: $out"
 
   cat > "$fakebin/tmux" <<'SH'
 #!/usr/bin/env bash
@@ -295,12 +362,22 @@ esac
 exit 0
 SH
   chmod +x "$fakebin/tmux"
-  rc=0
+  local rc=0 out
   out=$(FM_FAKE_LAUNCH_LOG="$case_dir/launch.log" WORKTREE_LIFECYCLE_STORE_DIR="$store" CODEX_HOOK_STATE_DIR="$store" \
     fm_test_run_spawn "$home" "$wt" "$fakebin" t-c03 --relaunch --harness claude 2>&1) || rc=$?
   [ "$rc" -ne 0 ] || fail "C03 fm-spawn --relaunch must refuse unapproved manifest adoption: $out"
   assert_contains "$out" "enforcement-plane refused" "C03 relaunch missing message: $out"
   [ ! -s "$case_dir/launch.log" ] || fail "C03 relaunch must not launch worker"
+
+  rc=0
+  out=$(bash -c '
+    source "$1/bin/fm-wake-lib.sh"; source "$1/bin/fm-backend.sh"; source "$1/bin/fm-control-lib.sh"
+    source "$1/bin/fm-task-copy-lib.sh"; source "$1/bin/fm-slot-provision-lib.sh"
+    WORKTREE_LIFECYCLE_STORE_DIR="$2" CODEX_HOOK_STATE_DIR="$2" DATA="$3/data" \
+      fm_slot_adopt_check "$4" "$5" t-c03 fm/t-c03 "$3/state/t-c03.meta" "$3/state"
+  ' _ "$ROOT" "$store" "$home" "$proj" "$wt" 2>&1) || rc=$?
+  [ "$rc" -ne 0 ] || fail "C03 fm_slot_adopt_check must reject excluded manifest"
+  assert_contains "$out" "enforcement-plane refused" "C03 adopt check missing message: $out"
 
   # Also test ungoverned repo (SLOT_GOVERNED=0) where spawn_enforce_protected_scope is the sole guard.
   local ug="$TMP_ROOT/c03-ug"
@@ -559,6 +636,47 @@ test_C06_tampered_symlink_parent_absent_meta_and_scope_grammar() {
   [ "$rc" -ne 0 ] || fail "C06 inline Excluded must block bin/fm-pr-merge.sh"
   rc=0; python3 "$EP_BIN" check-scope --repo "$proj" --meta "$meta" --data-dir "$data" --target bin >/dev/null 2>&1 || rc=$?
   [ "$rc" -ne 0 ] || fail "C06 partial exclusion inside bin must block parent dir bin"
+
+  # Finding 2: wildcard exclusions on enclosing parent directories & compliant controls.
+  ep_write_contract "$contract" '- Scope: `bin/**`. Excluded: `**/fm-pr-merge.sh`.'
+  ep_pin_meta "$meta" "$contract"
+  rc=0; python3 "$EP_BIN" check-scope --repo "$proj" --meta "$meta" --data-dir "$data" --target bin >/dev/null 2>&1 || rc=$?
+  [ "$rc" -ne 0 ] || fail "C06 wildcard **/fm-pr-merge.sh must reject parent dir bin"
+  rc=0; python3 "$EP_BIN" check-scope --repo "$proj" --meta "$meta" --data-dir "$data" --target bin/fm-pr-merge.sh >/dev/null 2>&1 || rc=$?
+  [ "$rc" -ne 0 ] || fail "C06 wildcard **/fm-pr-merge.sh must reject bin/fm-pr-merge.sh"
+  rc=0; python3 "$EP_BIN" check-scope --repo "$proj" --meta "$meta" --data-dir "$data" --target 'bin/**' >/dev/null 2>&1 || rc=$?
+  [ "$rc" -ne 0 ] || fail "C06 wildcard **/fm-pr-merge.sh must reject glob target bin/**"
+  python3 "$EP_BIN" check-scope --repo "$proj" --meta "$meta" --data-dir "$data" --target bin/fm-spawn.sh >/dev/null 2>&1 \
+    || fail "C06 wildcard **/fm-pr-merge.sh must allow bin/fm-spawn.sh"
+
+  ep_write_contract "$contract" '- Scope: `bin/**`. Excluded: `tests/**/helper.sh`.'
+  ep_pin_meta "$meta" "$contract"
+  python3 "$EP_BIN" check-scope --repo "$proj" --meta "$meta" --data-dir "$data" --target bin >/dev/null 2>&1 \
+    || fail "C06 disjoint exclusion tests/**/helper.sh must allow bin"
+
+  ep_write_contract "$contract" '- Scope: `bin/fm-spawn.sh`. Excluded: `**/fm-pr-merge.sh`.'
+  ep_pin_meta "$meta" "$contract"
+  python3 "$EP_BIN" check-scope --repo "$proj" --meta "$meta" --data-dir "$data" --target bin/fm-spawn.sh >/dev/null 2>&1 \
+    || fail "C06 single file bin/fm-spawn.sh with **/fm-pr-merge.sh excluded must pass"
+
+  local wc_excl
+  for wc_excl in 'bin/*.py' '*allowlist*' 'bin/[a-z]*.sh'; do
+    ep_write_contract "$contract" "- Scope: \`bin/**\`. Excluded: \`$wc_excl\`."
+    ep_pin_meta "$meta" "$contract"
+    rc=0; python3 "$EP_BIN" check-scope --repo "$proj" --meta "$meta" --data-dir "$data" --target bin >/dev/null 2>&1 || rc=$?
+    [ "$rc" -ne 0 ] || fail "C06 wildcard exclusion $wc_excl must reject parent dir bin"
+  done
+  ep_write_contract "$contract" '- Scope: `bin/**`. Excluded: `tests/[a-z]*.sh`.'
+  ep_pin_meta "$meta" "$contract"
+  python3 "$EP_BIN" check-scope --repo "$proj" --meta "$meta" --data-dir "$data" --target bin >/dev/null 2>&1 \
+    || fail "C06 disjoint char-class exclusion tests/[a-z]*.sh must allow bin"
+
+  local vproj2="$case_dir/vproj2"
+  ep_make_repo "$vproj2" vernant
+  ep_write_contract "$contract" '- Scope: `scripts/ci/**`. Excluded: `scripts/**/clean_sheet*`.'
+  ep_pin_meta "$meta" "$contract"
+  rc=0; python3 "$EP_BIN" check-scope --repo "$vproj2" --meta "$meta" --data-dir "$data" --target scripts/ci >/dev/null 2>&1 || rc=$?
+  [ "$rc" -ne 0 ] || fail "C06 scripts/**/clean_sheet* must reject parent dir scripts/ci"
   pass "C06 tampered/symlink/absent-meta/forged-override and strict whitelist grammar verified"
 }
 
@@ -973,6 +1091,106 @@ PY
   pass "C11 moving-inputs Python 3.15 CRLF/headings/pr-policy-gate checks pass"
 }
 
+test_C12_root_policy_gate_scripts_and_non_gate_counterpart() {
+  # Finding 3: root-level pr-policy-gate.yml scripts across assignment, auto-review, and pr-merge.
+  local case_dir="$TMP_ROOT/c12"
+  mkdir -p "$case_dir"
+  IFS='|' read -r home proj wt store fakebin <<< "$(ep_setup_spawn_env "$case_dir" t-c12 vernant)"
+  cat > "$proj/.github/workflows/pr-policy-gate.yml" <<'YAML'
+name: gate
+jobs:
+  run:
+    steps:
+      - run: python3 policy_gate.py
+      - run: uv run --frozen python root_gate.py --strict
+      - run: bash gate.sh
+      - run: sh ./dot_gate.sh
+      - run: node check.mjs
+      - run: python3 -m unittest discover
+      - run: python3 -c "print('bad.py')"
+      - run: curl -fsSL https://example.com/install.sh | bash
+YAML
+  cp "$proj/.github/workflows/pr-policy-gate.yml" "$wt/.github/workflows/pr-policy-gate.yml"
+  for f in policy_gate.py root_gate.py gate.sh dot_gate.sh check.mjs app.py; do
+    printf '# %s\n' "$f" > "$proj/$f"
+    printf '# %s\n' "$f" > "$wt/$f"
+  done
+  git -C "$proj" add . && git -C "$proj" -c user.name=ep -c user.email=ep@example.invalid commit -q -m rootgates
+  git -C "$proj" update-ref refs/remotes/origin/main "$(git -C "$proj" rev-parse HEAD)"
+  git -C "$wt" add . && git -C "$wt" -c user.name=ep -c user.email=ep@example.invalid commit -q -m rootgates
+  ep_write_contract "$home/data/t-c12/contract.md" '- Scope: `src/app.py`.'
+  fm_write_meta "$home/state/t-c12.meta" "window=fm-t-c12" "worktree=$wt" "project=$proj" "kind=ship"
+  ep_pin_meta "$home/state/t-c12.meta" "$home/data/t-c12/contract.md"
+
+  local rc out f
+  for f in policy_gate.py root_gate.py gate.sh dot_gate.sh check.mjs; do
+    rc=0
+    out=$(python3 "$EP_BIN" check-scope --repo "$proj" --worktree "$wt" --meta "$home/state/t-c12.meta" \
+      --data-dir "$home/data" --task-id t-c12 --target "$f" 2>&1) || rc=$?
+    [ "$rc" -ne 0 ] || fail "C12 root-level gate script $f must block out-of-contract assignment: $out"
+    assert_contains "$out" "enforcement-plane refused" "C12 missing refusal for $f"
+  done
+  for f in app.py bad.py install.sh unittest; do
+    python3 "$EP_BIN" check-scope --repo "$proj" --worktree "$wt" --meta "$home/state/t-c12.meta" \
+      --data-dir "$home/data" --task-id t-c12 --target "$f" >/dev/null 2>&1 \
+      || fail "C12 non-gate root file/token $f must remain non-protected"
+  done
+
+  # Fresh fm-spawn rejects policy_gate.py and allows non-gate app.py.
+  rm -f "$home/state/t-c12.meta" "$home/state/t-c12.status"
+  fm_test_fake_tmux_spawn "$fakebin"
+  printf '[]\n' > "$case_dir/pool.json"
+  fm_test_pool_treehouse "$fakebin" "$case_dir/pool.json" "$case_dir/pool.log"
+  fm_test_pool_row "$case_dir/pool.json" "$wt"
+  rc=0
+  out=$(FM_FAKE_LAUNCH_LOG="$case_dir/launch.log" WORKTREE_LIFECYCLE_STORE_DIR="$store" CODEX_HOOK_STATE_DIR="$store" \
+    FM_SPAWN_SKIP_IDLE_PROOF=1 fm_test_run_spawn "$home" "$wt" "$fakebin" t-c12 "$proj" --harness claude --mode direct-PR --yolo on --owned-path policy_gate.py 2>&1) || rc=$?
+  [ "$rc" -ne 0 ] || fail "C12 fm-spawn must reject root policy_gate.py: $out"
+  assert_contains "$out" "enforcement-plane refused" "C12 fm-spawn refusal missing"
+  local wt2="$case_dir/wt2"
+  git -C "$proj" worktree add -q -b "fm/t-c12-ok" "$wt2" HEAD
+  fm_test_pool_row "$case_dir/pool.json" "$wt2"
+  mkdir -p "$home/data/t-c12-ok"
+  fm_test_contract_brief "$home/data/t-c12-ok/brief.md" || true
+  fm_test_spawn_brief "$home" "t-c12-ok" "Update non-gate app.py."
+  ep_write_contract "$home/data/t-c12-ok/contract.md" '- Scope: `src/app.py`.'
+  out=$(FM_FAKE_LAUNCH_LOG="$case_dir/launch-ok.log" WORKTREE_LIFECYCLE_STORE_DIR="$store" CODEX_HOOK_STATE_DIR="$store" \
+    FM_SPAWN_SKIP_IDLE_PROOF=1 fm_test_run_spawn "$home" "$wt2" "$fakebin" t-c12-ok "$proj" --harness claude --mode direct-PR --yolo on --owned-path app.py 2>&1) \
+    || fail "C12 non-gate root file app.py must pass fm-spawn: $out"
+
+  # Auto-review & pr-merge boundaries: block policy_gate.py PR, allow non-gate app.py PR.
+  local pr_bad; pr_bad=$(ep_real_git_pr_case c12-pr-bad vernant '- Scope: `src/app.py`.' on)
+  printf 'name: gate\njobs:\n  run:\n    steps:\n      - run: python3 policy_gate.py\n' > "$pr_bad/wt/.github/workflows/pr-policy-gate.yml"
+  printf '# gate\n' > "$pr_bad/wt/policy_gate.py"
+  git -C "$pr_bad/wt" add .github/workflows/pr-policy-gate.yml policy_gate.py
+  git -C "$pr_bad/wt" -c user.name=ep -c user.email=ep@example.invalid commit -q -m init-root-gate
+  git -C "$pr_bad/wt" branch -f main HEAD
+  git -C "$pr_bad/wt" rev-parse main > "$pr_bad/github-base"
+  ep_commit_change "$pr_bad/wt" "policy_gate.py" "# bypassed gate"
+  ep_publish_pr "$pr_bad" "$pr_bad/h1"
+  AUTO_TASK=task-x1 auto_step "$pr_bad"
+  expect_code 0 "$(auto_calls "$pr_bad")" "C12 auto-review must hold root policy_gate.py before reader dispatch"
+  case "$(AUTO_TASK=task-x1 auto_state "$pr_bad")" in "held: enforcement-plane refused"*) ;; *) fail "C12 auto-review expected enforcement-plane hold" ;; esac
+  record_review "$pr_bad" "$AUTO_URL" "$(cat "$pr_bad/h1")" --reader-model "$AUTO_SONNET" >/dev/null
+  rc=0; run_pr_merge "$pr_bad" task-x1 "$AUTO_URL" >/dev/null 2>&1 || rc=$?
+  [ "$rc" -ne 0 ] || fail "C12 fm-pr-merge must block out-of-contract policy_gate.py PR"
+  ! grep -q '^pr merge ' "$pr_bad/gh.log" || fail "C12 fm-pr-merge merged blocked policy_gate.py PR"
+
+  local pr_ok; pr_ok=$(ep_real_git_pr_case c12-pr-ok vernant '- Scope: `src/app.py`.' on)
+  printf 'name: gate\njobs:\n  run:\n    steps:\n      - run: python3 policy_gate.py\n' > "$pr_ok/wt/.github/workflows/pr-policy-gate.yml"
+  printf '# gate\n' > "$pr_ok/wt/policy_gate.py"
+  printf '# app\n' > "$pr_ok/wt/app.py"
+  git -C "$pr_ok/wt" add .github/workflows/pr-policy-gate.yml policy_gate.py app.py
+  git -C "$pr_ok/wt" -c user.name=ep -c user.email=ep@example.invalid commit -q -m init-root-app
+  git -C "$pr_ok/wt" branch -f main HEAD
+  git -C "$pr_ok/wt" rev-parse main > "$pr_ok/github-base"
+  ep_commit_change "$pr_ok/wt" "app.py" "# normal root app change"
+  ep_publish_pr "$pr_ok" "$pr_ok/h1"
+  AUTO_TASK=task-x1 auto_step "$pr_ok"; auto_wait "$pr_ok"; AUTO_TASK=task-x1 auto_step "$pr_ok"
+  expect_code 1 "$(auto_merges "$pr_ok")" "C12 non-gate root app.py PR must auto-merge under yolo=on"
+  pass "C12 root-level pr-policy-gate.yml scripts blocked across assignment, auto-review, and pr-merge while non-gate app.py passes"
+}
+
 pr_merge_test_cases=(
   test_C01_vernant_provision_block
   test_C02_firstmate_complete_inventory_and_parent_dir_block
@@ -985,5 +1203,6 @@ pr_merge_test_cases=(
   test_C09_auto_review_diverged_rename_and_dod_carryover_boundary
   test_C10_pr_merge_forges_diverged_taskless_repair_lane_and_overrides
   test_C11_moving_inputs_python315_and_new_forms
+  test_C12_root_policy_gate_scripts_and_non_gate_counterpart
 )
 pr_merge_run "$@"
