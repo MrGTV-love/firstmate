@@ -89,9 +89,7 @@ elif mode == "principal_waived":
     binding = canonical({
         "schema_version": "v3-principal-waiver.v1",
         "obligation_id": row["obligation_id"],
-        "mutant_id": row["mutant_id"],
         "mutant_sha256": row["mutant_sha256"],
-        "reason": row["reason"],
         "principal_waiver_id": row["principal_waiver_id"],
         "principal_approved_by": "principal@vernant",
     })
@@ -107,7 +105,7 @@ elif mode == "principal_waived":
     row["principal_attestation"] = {
         "principal_approved_by": "principal@vernant",
         "waiver_sha256": hashlib.sha256(binding).hexdigest(),
-        "signature_b64": sig_b64,
+        "waiver_signature_b64": sig_b64,
     }
     rows.append(row)
 
@@ -118,19 +116,18 @@ doc = {
     "obligation_registry_sha": reg_sha,
     "pure_core": {
         "schema_version": "v3-partition-witness.v1",
-        "witnesses": [{"obligation_id": "OBL-1", "partition_id": "P-1", "test_nodeid": "tests/test_fee.py::test_fee"}],
-        "missing_partitions": ["P-2"] if mode == "missing_partition" else [],
+        "witness_counts": {"P-1": 0 if mode == "missing_partition" else 1},
     },
     "survivors": {
         "schema_version": "v3-mutant-survivors.v1",
-        "total_mutants": 3,
-        "killed": 3 if not rows else 2,
         "rows": rows,
     },
     "interleaving": {
         "schema_version": "v3-interleaving.v1",
-        "schedules_run": 4,
+        "barriers": [{"barrier_id": "b-1", "schedules_run": 4, "violations": 1 if mode == "violations" else 0}],
+        "schedules_explored": 4,
         "violations": 1 if mode == "violations" else 0,
+        "replay_seeds": [1, 2, 3, 4],
     },
     "residual_risk_disclosures": {
         "large_instance_optimality_gap": "" if mode == "empty_disclosure" else "Bounded to small-instance oracle checks.",

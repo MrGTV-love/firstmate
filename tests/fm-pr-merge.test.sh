@@ -3282,19 +3282,18 @@ doc = {
     "obligation_registry_sha": reg_sha,
     "pure_core": {
         "schema_version": "v3-partition-witness.v1",
-        "witnesses": [{"obligation_id": "OBL-1", "partition_id": "P-1", "test_nodeid": "tests/test_ok.py::test_ok"}],
-        "missing_partitions": [],
+        "witness_counts": {"P-1": 1},
     },
     "survivors": {
         "schema_version": "v3-mutant-survivors.v1",
-        "total_mutants": 1,
-        "killed": 1,
         "rows": [],
     },
     "interleaving": {
         "schema_version": "v3-interleaving.v1",
-        "schedules_run": 1,
+        "barriers": [{"barrier_id": "b-1", "schedules_run": 1, "violations": 0}],
+        "schedules_explored": 1,
         "violations": 0,
+        "replay_seeds": [1],
     },
     "residual_risk_disclosures": {
         "large_instance_optimality_gap": "Bounded.",
@@ -3346,9 +3345,7 @@ row = {
 binding = canonical({
     "schema_version": "v3-principal-waiver.v1",
     "obligation_id": row["obligation_id"],
-    "mutant_id": row["mutant_id"],
     "mutant_sha256": row["mutant_sha256"],
-    "reason": row["reason"],
     "principal_waiver_id": row["principal_waiver_id"],
     "principal_approved_by": "principal@vernant",
 })
@@ -3361,16 +3358,16 @@ with tempfile.TemporaryDirectory() as td:
 row["principal_attestation"] = {
     "principal_approved_by": "principal@vernant",
     "waiver_sha256": hashlib.sha256(binding).hexdigest(),
-    "signature_b64": sig_b64,
+    "waiver_signature_b64": sig_b64,
 }
 doc = {
     "schema_version": "v3-evidence-receipt.v1",
     "candidate_tree_sha": tree_sha,
     "test_suite_sha": tests_sha,
     "obligation_registry_sha": reg_sha,
-    "pure_core": {"schema_version": "v3-partition-witness.v1", "witnesses": [{"obligation_id": "OBL-1", "partition_id": "P-1", "test_nodeid": "tests/test_ok.py::test_ok"}], "missing_partitions": []},
-    "survivors": {"schema_version": "v3-mutant-survivors.v1", "total_mutants": 1, "killed": 0, "rows": [row]},
-    "interleaving": {"schema_version": "v3-interleaving.v1", "schedules_run": 1, "violations": 0},
+    "pure_core": {"schema_version": "v3-partition-witness.v1", "witness_counts": {"P-1": 1}},
+    "survivors": {"schema_version": "v3-mutant-survivors.v1", "rows": [row]},
+    "interleaving": {"schema_version": "v3-interleaving.v1", "barriers": [{"barrier_id": "b-1", "schedules_run": 1, "violations": 0}], "schedules_explored": 1, "violations": 0, "replay_seeds": [1]},
     "residual_risk_disclosures": {"large_instance_optimality_gap": "Bounded.", "shared_spec_builder_blind_spot": "Shared assumptions.", "sampling_and_schedule_bound": "Enumerated schedules."},
 }
 Path(out_p).write_bytes(canonical(doc))

@@ -238,9 +238,7 @@ def _principal_waiver_binding(row: dict[str, Any]) -> bytes:
     payload = {
         "schema_version": PRINCIPAL_WAIVER_BINDING_SCHEMA,
         "obligation_id": row["obligation_id"],
-        "mutant_id": row["mutant_id"],
         "mutant_sha256": row["mutant_sha256"],
-        "reason": row["reason"],
         "principal_waiver_id": row["principal_waiver_id"],
         "principal_approved_by": row["principal_attestation"]["principal_approved_by"],
     }
@@ -256,8 +254,23 @@ def _verify_principal_waiver_row(row: dict[str, Any], index: int, principal_pubk
     att = row.get("principal_attestation")
     if not isinstance(att, dict):
         raise ReceiptError("not-qualified", f"survivors.rows[{index}]: missing principal_attestation")
+    if set(att.keys()) != {"principal_approved_by", "waiver_sha256", "waiver_signature_b64"}:
+        raise ReceiptError(
+            "not-qualified",
+            f"survivors.rows[{index}].principal_attestation: invalid key set",
+        )
+    _require_non_empty_str(row.get("obligation_id"), f"survivors.rows[{index}].obligation_id")
+    _require_digest(
+        row.get("mutant_sha256"),
+        f"survivors.rows[{index}].mutant_sha256",
+        _SHA256,
+        "64-char lowercase hex SHA-256",
+    )
     _require_non_empty_str(row.get("principal_waiver_id"), f"survivors.rows[{index}].principal_waiver_id")
-    _require_non_empty_str(att.get("principal_approved_by"), f"survivors.rows[{index}].principal_attestation.principal_approved_by")
+    _require_non_empty_str(
+        att.get("principal_approved_by"),
+        f"survivors.rows[{index}].principal_attestation.principal_approved_by",
+    )
     waiver_sha = _require_digest(
         att.get("waiver_sha256"),
         f"survivors.rows[{index}].principal_attestation.waiver_sha256",
@@ -265,16 +278,21 @@ def _verify_principal_waiver_row(row: dict[str, Any], index: int, principal_pubk
         "64-char lowercase hex SHA-256",
     )
     sig_b64 = _require_non_empty_str(
-        att.get("signature_b64"),
-        f"survivors.rows[{index}].principal_attestation.signature_b64",
+        att.get("waiver_signature_b64"),
+        f"survivors.rows[{index}].principal_attestation.waiver_signature_b64",
     )
     try:
         sig_bytes = base64.b64decode(sig_b64, validate=True)
     except (binascii.Error, ValueError):
         raise ReceiptError(
             "not-qualified",
-            f"survivors.rows[{index}].principal_attestation.signature_b64: invalid base64",
+            f"survivors.rows[{index}].principal_attestation.waiver_signature_b64: invalid base64",
         ) from None
+    if len(sig_bytes) != 64 or base64.b64encode(sig_bytes).decode("ascii") != sig_b64:
+        raise ReceiptError(
+            "not-qualified",
+            f"survivors.rows[{index}].principal_attestation.waiver_signature_b64: must be canonical base64 of 64 bytes",
+        )
     binding = _principal_waiver_binding(row)
     if _sha256_hex(binding) != waiver_sha:
         raise ReceiptError(
@@ -310,28 +328,23 @@ def validate_receipt_document(doc: Any, principal_pubkeys: list[bytes]) -> dict[
     _require_digest(doc["test_suite_sha"], "test_suite_sha", _SHA256, "64-char lowercase hex SHA-256")
     _require_digest(doc["obligation_registry_sha"], "obligation_registry_sha", _SHA256, "64-char lowercase hex SHA-256")
 
-    # 1. pure_core
+    # 1. pure_core (v3_schema.PartitionWitnessReport)
     pure_core = doc["pure_core"]
-    if not isinstance(pure_core, dict):
-        raise ReceiptError("not-qualified", "pure_core: must be an object")
+    if not isinstance(pure_core, dict) or set(pure_core.keys()) != {"schema_version", "witness_counts"}:
+        raise ReceiptError("not-qualified", "pure_core: must have exact keys schema_version and witness_counts")
     if pure_core.get("schema_version") != PARTITION_WITNESS_SCHEMA:
         raise ReceiptError("not-qualified", f"pure_core.schema_version: expected {PARTITION_WITNESS_SCHEMA!r}")
-    missing_parts = pure_core.get("missing_partitions")
-    if not isinstance(missing_parts, list):
-        raise ReceiptError("not-qualified", "pure_core.missing_partitions: must be a list")
-    if missing_parts:
-        raise ReceiptError(
-            "not-qualified",
-            f"pure_core.missing_partitions: non-empty ({len(missing_parts)} missing partition(s))",
-        )
-    witnesses = pure_core.get("witnesses")
-    if not isinstance(witnesses, list) or not witnesses:
-        raise ReceiptError("not-qualified", "pure_core.witnesses: must be a non-empty list")
+    witness_counts = pure_core.get("witness_counts")
+    if not isinstance(witness_counts, dict) or not witness_counts:
+        raise ReceiptError("not-qualified", "pure_core.witness_counts: must be a non-empty object")
+    for part_id, count in witness_counts.items():
+        _require_non_empty_str(part_id, "pure_core.witness_counts")
+        _require_int(count, f"pure_core.witness_counts.{part_id}", minimum=1)
 
-    # 2. survivors
+    # 2. survivors (v3_schema.MutantSurvivorTable)
     survivors = doc["survivors"]
-    if not isinstance(survivors, dict):
-        raise ReceiptError("not-qualified", "survivors: must be an object")
+    if not isinstance(survivors, dict) or set(survivors.keys()) != {"schema_version", "rows"}:
+        raise ReceiptError("not-qualified", "survivors: must have exact keys schema_version and rows")
     if survivors.get("schema_version") != MUTANT_SURVIVORS_SCHEMA:
         raise ReceiptError("not-qualified", f"survivors.schema_version: expected {MUTANT_SURVIVORS_SCHEMA!r}")
     rows = survivors.get("rows")
@@ -356,13 +369,38 @@ def validate_receipt_document(doc: Any, principal_pubkeys: list[bytes]) -> dict[
             f"survivors.rows: {evidence_gaps} unwaived evidence_gap survivor(s) block merge",
         )
 
-    # 3. interleaving
+    # 3. interleaving (v3_schema.InterleavingReport)
     interleaving = doc["interleaving"]
-    if not isinstance(interleaving, dict):
-        raise ReceiptError("not-qualified", "interleaving: must be an object")
+    if not isinstance(interleaving, dict) or set(interleaving.keys()) != {
+        "schema_version",
+        "barriers",
+        "schedules_explored",
+        "violations",
+        "replay_seeds",
+    }:
+        raise ReceiptError("not-qualified", "interleaving: invalid key set")
     if interleaving.get("schema_version") != INTERLEAVING_SCHEMA:
         raise ReceiptError("not-qualified", f"interleaving.schema_version: expected {INTERLEAVING_SCHEMA!r}")
-    schedules_run = _require_int(interleaving.get("schedules_run"), "interleaving.schedules_run", minimum=1)
+    barriers = interleaving.get("barriers")
+    if not isinstance(barriers, list):
+        raise ReceiptError("not-qualified", "interleaving.barriers: must be a list")
+    for b_idx, barrier in enumerate(barriers):
+        if not isinstance(barrier, dict):
+            raise ReceiptError("not-qualified", f"interleaving.barriers[{b_idx}]: must be an object")
+        b_viol = _require_int(barrier.get("violations"), f"interleaving.barriers[{b_idx}].violations", minimum=0)
+        if b_viol > 0:
+            raise ReceiptError(
+                "not-qualified",
+                f"interleaving.barriers[{b_idx}].violations: {b_viol} violation(s) block merge",
+            )
+    replay_seeds = interleaving.get("replay_seeds")
+    if not isinstance(replay_seeds, list):
+        raise ReceiptError("not-qualified", "interleaving.replay_seeds: must be a list")
+    for s_idx, seed in enumerate(replay_seeds):
+        _require_int(seed, f"interleaving.replay_seeds[{s_idx}]", minimum=0)
+    schedules_explored = _require_int(
+        interleaving.get("schedules_explored"), "interleaving.schedules_explored", minimum=0
+    )
     violations = _require_int(interleaving.get("violations"), "interleaving.violations", minimum=0)
     if violations > 0:
         raise ReceiptError(
@@ -383,10 +421,10 @@ def validate_receipt_document(doc: Any, principal_pubkeys: list[bytes]) -> dict[
         "candidate_tree_sha": doc["candidate_tree_sha"],
         "test_suite_sha": doc["test_suite_sha"],
         "obligation_registry_sha": doc["obligation_registry_sha"],
-        "witness_count": len(witnesses),
+        "witness_count": len(witness_counts),
         "survivor_rows": len(rows),
         "principal_waived_verified": principal_waived,
-        "schedules_run": schedules_run,
+        "schedules_explored": schedules_explored,
     }
 
 
