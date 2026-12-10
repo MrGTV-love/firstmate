@@ -671,28 +671,29 @@ def _strip_fenced_blocks(text: str) -> str:
         if not line.strip():
             code_ticks = ""
             continue
-        if not in_comment and not code_ticks and line.expandtabs(4).startswith("    "):
-            continue
+        if not in_comment and not code_ticks:
+            raw_expanded = line.expandtabs(4)
+            if raw_expanded.startswith("    "):
+                continue
+            raw_indent = len(raw_expanded) - len(raw_expanded.lstrip(" "))
+            raw_stripped = raw_expanded[raw_indent:]
+            m_list = list_marker_re.match(raw_stripped)
+            content_offset = raw_indent + (len(m_list.group(0)) if m_list else 0)
+            candidate = raw_stripped[len(m_list.group(0)) :] if m_list else raw_stripped
+            if candidate.startswith("```") or candidate.startswith("~~~"):
+                ch = candidate[0]
+                run = len(candidate) - len(candidate.lstrip(ch))
+                info = candidate[run:]
+                if run >= 3 and (ch != "`" or "`" not in info):
+                    fence_char = ch
+                    fence_len = run
+                    fence_max_indent = content_offset + 3
+                    continue
         cleaned, in_comment, code_ticks = _strip_html_comments_outside_code(line, in_comment, code_ticks)
         if not cleaned.strip():
             continue
-        expanded = cleaned.expandtabs(4)
-        if not code_ticks and expanded.startswith("    "):
+        if not code_ticks and cleaned.expandtabs(4).startswith("    "):
             continue
-        indent = len(expanded) - len(expanded.lstrip(" "))
-        stripped = expanded[indent:]
-        m_list = list_marker_re.match(stripped)
-        content_offset = indent + (len(m_list.group(0)) if m_list else 0)
-        candidate = stripped[len(m_list.group(0)) :] if m_list else stripped
-        if not code_ticks and (candidate.startswith("```") or candidate.startswith("~~~")):
-            ch = candidate[0]
-            run = len(candidate) - len(candidate.lstrip(ch))
-            info = candidate[run:]
-            if run >= 3 and (ch != "`" or "`" not in info):
-                fence_char = ch
-                fence_len = run
-                fence_max_indent = content_offset + 3
-                continue
         out.append(cleaned)
     return "\n".join(out)
 
