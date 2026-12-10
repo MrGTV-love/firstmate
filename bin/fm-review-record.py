@@ -1116,10 +1116,15 @@ def main():
                                  help="64-hex sha256 digest of the verified session-record.jsonl skill receipt")
             command.add_argument("--repair-lane", action="store_true",
                                  help="exempt a gate-removal repair-lane PASS from DoD-grade and skill-receipt flags")
+            command.add_argument("--dod-id", default="", help="optional registered DOD-ID carried into review-records.jsonl")
+            command.add_argument("--surface-tree-sha", default="", help="optional exact Git tree SHA bound to this review")
+            command.add_argument("--override-reason", default="", help="optional human override reason recorded for calibration")
             for flag in ("verdict", "reader-model", "author-groups", "report", *(t.replace("_", "-") for t in TRIGGERS)):
                 command.add_argument("--" + flag, required=True)
         if name == "captain-word":
             command.add_argument("--words", required=True)
+            command.add_argument("--dod-id", default="", help="optional registered DOD-ID for override regression-fixture capture")
+            command.add_argument("--override-reason", default="", help="explicit reason when overriding a failed review or cold-verifier finding")
         if name == "verify":
             command.add_argument("--taskless", action="store_true", help="verify a PR whose id names no task record; see the taskless paragraph above")
             command.add_argument("--review-only", action="store_true", help="require the recorded independent PASS itself; a captain-word is not a substitute")
@@ -1156,6 +1161,14 @@ def main():
                 if not re.fullmatch(r"[0-9a-fA-F]{64}", args.skill_receipt_sha256):
                     raise RecordError("skill_receipt_sha256 must be a 64-hex sha256 digest")
                 row["skill_receipt_sha256"] = args.skill_receipt_sha256.lower()
+            if args.dod_id:
+                row["dod_id"] = args.dod_id
+            if args.surface_tree_sha:
+                if not re.fullmatch(r"[0-9a-fA-F]{40}|[0-9a-fA-F]{64}", args.surface_tree_sha):
+                    raise RecordError("surface_tree_sha must be a 40- or 64-hex Git tree SHA")
+                row["surface_tree_sha"] = args.surface_tree_sha.lower()
+            if args.override_reason:
+                row["override_reason"] = args.override_reason
             if args.verdict == "PASS":
                 if args.repair_lane:
                     row["repair_lane"] = True
@@ -1167,6 +1180,10 @@ def main():
                     row["dod_grades_verified"] = True
         elif args.command == "captain-word":
             row.update(head=args.head, words=args.words)
+            if args.dod_id:
+                row["dod_id"] = args.dod_id
+            if args.override_reason:
+                row["override_reason"] = args.override_reason
         write = args.command in ("review", "captain-word")
         if write:
             validate(row)
@@ -1191,6 +1208,32 @@ def main():
                 if os.write(fd, data) != len(data):
                     raise UnavailableError("partial review record append; preserve history for reconciliation before retrying")
                 os.fsync(fd)
+                if args.command == "captain-word" and args.override_reason and args.dod_id:
+                    dod_reg = BIN / "fm-dod-registry.py"
+                    if dod_reg.is_file():
+                        prior_rev = records.get("review") or {}
+                        tree_sha = prior_rev.get("surface_tree_sha") or args.head
+                        receipt_sha = prior_rev.get("skill_receipt_sha256") or ("0" * 64)
+                        subprocess.run(
+                            [
+                                sys.executable, str(dod_reg), "record-outcome",
+                                "--dod-id", args.dod_id,
+                                "--verdict", "PASS",
+                                "--repo", pr,
+                                "--commit-sha", args.head,
+                                "--surface-tree-sha", tree_sha,
+                                "--pr-url", pr,
+                                "--reader-model", prior_rev.get("reader_model") or "captain-override",
+                                "--author-families", "",
+                                "--no-isolated",
+                                "--skill-receipt-sha256", receipt_sha,
+                                "--override-reason", args.override_reason,
+                                "--serialize-fixture",
+                                "--json",
+                            ],
+                            capture_output=True, text=True, check=False,
+                            env={**os.environ, "FM_HOME": str(home)},
+                        )
                 print(f"recorded: {args.command}")
             elif args.command == "latest":
                 print(json.dumps(records, separators=(",", ":")))

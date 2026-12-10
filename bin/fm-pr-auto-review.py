@@ -754,6 +754,32 @@ def collect(home, task, url, sha, base, side, meta):
         head["outcome"] = {"kind": "fail", "detail": report}
         phase(side, sha, "fail", f"report {report}")
         ran = f"; the runner exited {att['exited']}" if att.get("exited") else ""
+        dod_id = (meta or {}).get("dod_id", "").strip()
+        if dod_id and report and (BIN / "fm-dod-registry.py").is_file():
+            worktree = (meta or {}).get("worktree", "")
+            tree_proc = run(["git", "-C", worktree, "rev-parse", "--verify", f"{sha}^{{tree}}"]) if worktree and os.path.isdir(worktree) else None
+            tree_sha = tree_proc.stdout.strip() if tree_proc and tree_proc.returncode == 0 else ""
+            if SHA.fullmatch(tree_sha):
+                receipt_sha = "0" * 64
+                rec_file = Path(report).parent / "session-record.jsonl"
+                if rec_file.is_file() and not rec_file.is_symlink():
+                    receipt_sha = hashlib.sha256(rec_file.read_bytes()).hexdigest()
+                run([
+                    sys.executable, str(BIN / "fm-dod-registry.py"), "record-outcome",
+                    "--dod-id", dod_id,
+                    "--verdict", "FAIL",
+                    "--repo", (meta or {}).get("project", "") or url,
+                    "--commit-sha", sha,
+                    "--surface-tree-sha", tree_sha,
+                    "--pr-url", url,
+                    "--reader-model", actual.split(",")[0].strip() or "unknown",
+                    "--isolated",
+                    "--skill-receipt-sha256", receipt_sha,
+                    "--report-path", report,
+                    "--diff-path", str(Path(report).parent / "pr.diff"),
+                    "--serialize-fixture",
+                    "--json",
+                ], home)
         emit(home, task, side, sha, "fail", f"fail: {sha[:12]} read by {actual}, report {report}" + (f" (not recorded: {why})" if why else "") + ran,
              f"FAIL at {sha[:12]} read by {actual}; findings are in {report}{ran}")
 
@@ -1495,6 +1521,121 @@ def step(home, task):
         guard.close()
 
 
+def _resolve_pinned_contract_sha256(home, task, meta):
+    """Return (dod_id, contract_sha256) from task meta or data/dod/<task>.md when present."""
+    dod_id = (meta or {}).get("dod_id", "").strip()
+    pinned = (meta or {}).get("contract", "").strip()
+    if "@" in pinned:
+        cpath, _, csha = pinned.rpartition("@")
+        if re.fullmatch(r"[0-9a-fA-F]{64}", csha):
+            return dod_id, csha.lower()
+        if cpath and Path(cpath).is_file() and not Path(cpath).is_symlink():
+            return dod_id, hashlib.sha256(Path(cpath).read_bytes()).hexdigest()
+    for candidate in (home.data / task / "contract.md", home.data / "dod" / f"{dod_id or task}.md"):
+        if candidate.is_file() and not candidate.is_symlink():
+            return dod_id, hashlib.sha256(candidate.read_bytes()).hexdigest()
+    return dod_id, ""
+
+
+def try_dod_registry_carryover(home, task, url, sha, base, meta, side, plan):
+    """Carry over an exact (contract_sha256, surface_tree_sha) isolated PASS from dod-registry.jsonl.
+
+    Returns True when a qualifying isolated PASS was verified and recorded into state/review-records.jsonl
+    so no duplicate LLM review runs.
+    """
+    dod_reg = BIN / "fm-dod-registry.py"
+    if not dod_reg.is_file():
+        return False
+    worktree = (meta or {}).get("worktree", "")
+    if not worktree or not os.path.isdir(worktree):
+        return False
+    dod_id, contract_sha = _resolve_pinned_contract_sha256(home, task, meta)
+    if not dod_id and not contract_sha:
+        return False
+    tree_proc = run(["git", "-C", worktree, "rev-parse", "--verify", f"{sha}^{{tree}}"])
+    if tree_proc.returncode != 0 or not SHA.fullmatch(tree_proc.stdout.strip()):
+        return False
+    tree_sha = tree_proc.stdout.strip()
+    author_fams = sorted({
+        a["family"]
+        for authors in (plan.get("groups") or {}).values()
+        for a in authors
+        if isinstance(a, dict) and a.get("family")
+    })
+    cmd = [
+        sys.executable, str(dod_reg), "verify-carryover",
+        "--surface-tree-sha", tree_sha,
+        "--author-families", ",".join(author_fams),
+        "--json",
+    ]
+    if dod_id:
+        cmd.extend(["--dod-id", dod_id])
+    if contract_sha:
+        cmd.extend(["--contract-sha256", contract_sha])
+    cov = run(cmd, home)
+    if cov.returncode != 0:
+        return False
+    try:
+        payload = json.loads(cov.stdout)
+    except ValueError:
+        return False
+    if not isinstance(payload, dict) or payload.get("ok") is not True:
+        return False
+    orig_report = Path(payload.get("report_path") or "")
+    if not orig_report.is_file() or orig_report.is_symlink():
+        return False
+    orig_sha = payload.get("commit_sha") or payload.get("surface_tree_sha") or ""
+    verdict, facts, protected, problem = parse_report(orig_report, orig_sha) if orig_sha else (None, {}, None, "missing sha")
+    if problem or verdict != "PASS" or len(facts) < 3 or protected in ("missing", "malformed"):
+        return False
+    dod_texts = []
+    _, absent, _ = contract_text_with_brief(home, task, dod_texts)
+    if absent:
+        return False
+    dod_ids, unreadable = dod_item_ids(dod_texts)
+    if unreadable or not dod_ids:
+        return False
+    grade_problem, _ = dod_grades(orig_report, dod_ids)
+    if grade_problem:
+        return False
+    # Write a head-bound carry-over report under the task's auto-review directory preserving the original report body.
+    carried_dir = home.root / f"{task}.d" / f"{sha[:12]}-dod-carryover"
+    carried_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    orig_lines = orig_report.read_text(encoding="utf-8", errors="replace").splitlines()
+    carried_text = "\n".join([
+        f"VERDICT: PASS head={sha}",
+        f"<!-- carried-over from dod-registry dod_id={payload['dod_id']} contract_sha256={payload['contract_sha256']} surface_tree_sha={tree_sha} -->",
+        *orig_lines[1:],
+    ]) + "\n"
+    carried_report = carried_dir / "review.md"
+    carried_report.write_text(carried_text, encoding="utf-8")
+
+    groups = {g: sorted({a["model"] for a in authors}) for g, authors in plan["groups"].items()}
+    covered = sorted(plan["groups"])
+    rec_cmd = [
+        sys.executable, str(BIN / "fm-review-record.py"), "review",
+        "--pr", url, "--head", sha, "--verdict", "PASS",
+        "--reader-model", payload["reader_model"],
+        "--author-groups", json.dumps(groups),
+        "--covered-groups", json.dumps(covered),
+        "--report", str(carried_report),
+        "--dod-grades-verified",
+        "--skill-receipt-sha256", payload["skill_receipt_sha256"],
+        "--dod-id", payload["dod_id"],
+        "--surface-tree-sha", tree_sha,
+    ]
+    for key, _ in FACTS:
+        rec_cmd.extend([f"--{key.replace('_', '-')}", facts[key]])
+    rec = run(rec_cmd, home)
+    if rec.returncode != 0:
+        return False
+    emit(
+        home, task, side, sha, f"dod-carryover:{payload['dod_id']}",
+        f"carried PASS from dod-registry {payload['dod_id']} (tree {tree_sha[:12]}, reader {payload['reader_model']}); skipped duplicate LLM review",
+    )
+    return True
+
+
 def advance(home, task, url, meta, side):
     flush_wakes(home, task, side)
     head_sha = side.data.get("phase", {}).get("head")
@@ -1603,6 +1744,12 @@ def advance(home, task, url, meta, side):
         phase(side, sha, "held", reason)
         emit(home, task, side, sha, "nothing-to-read", f"held: {reason} at {sha[:12]}",
              f"{reason} at {sha[:12]}, yet verify does not accept it: {str(error.get('message', ''))[:160]}")
+        return
+    if try_dod_registry_carryover(home, task, url, sha, base, meta, side, plan):
+        outcome = verify(home, task, url, sha, base)
+        if outcome.get("ok") is True and outcome.get("basis") == "independent-review":
+            merge(home, task, url, sha, side, meta, outcome.get("carried_from") or sha)
+        side.save()
         return
     failed_heads, prior_fail = prior_fail_streak(home, url, sha, side=side)
     redesign_check = load_redesign_module().check_redesign(

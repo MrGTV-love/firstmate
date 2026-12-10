@@ -429,6 +429,10 @@
       "audience": "operator-current"
     },
     {
+      "path": "docs/cold-verifier-constitution.md",
+      "audience": "agent-runtime"
+    },
+    {
       "path": "docs/review-rubric.md",
       "audience": "agent-runtime"
     },
