@@ -530,7 +530,7 @@ _fm_status_open_decision_origins() {  # <status-text> <status-file> <kind> <out-
     verb=$(status_line_verb "$line")
     note=$(status_line_note "$line")
     case "$verb" in
-      needs-decision|blocked)
+      needs-decision|blocked|spec-conflict)
         if _fm_open_set_has "$after" "$key" \
           && [ "$(_fm_open_set_verb "$after" "$key")" = "$verb" ]; then
           case "$after" in
@@ -541,6 +541,20 @@ _fm_status_open_decision_origins() {  # <status-text> <status-file> <kind> <out-
               ;;
           esac
         fi
+        ;;
+      done|failed)
+        local __fm_o_line __fm_o_key __fm_o_kept=''
+        while IFS= read -r __fm_o_line || [ -n "$__fm_o_line" ]; do
+          [ -n "$__fm_o_line" ] || continue
+          __fm_o_key=${__fm_o_line%%$'\t'*}
+          if _fm_open_set_has "$after" "$__fm_o_key"; then
+            [ -n "$__fm_o_kept" ] && __fm_o_kept="${__fm_o_kept}"$'\n'
+            __fm_o_kept="${__fm_o_kept}${__fm_o_line}"
+          fi
+        done <<STATUS_ORIGIN_PRUNE
+$origins
+STATUS_ORIGIN_PRUNE
+        origins=$__fm_o_kept
         ;;
       "$resolve"|"$held")
         _fm_open_set_has "$after" "$key" || origins=$(_fm_decision_origin_drop "$origins" "$key")
@@ -594,11 +608,18 @@ status_span_first_actionable_record() {  # <status-file> <start-offset> [record-
     status_is_captain_relevant "$line" || continue
     verb=$(status_line_verb "$line")
     case "$verb" in
-      needs-decision|blocked)
+      needs-decision|blocked|spec-conflict)
+        if [ "$verb" = spec-conflict ] && status_spec_conflict_malformed "$line"; then
+          [ -n "$events" ] && events="${events} ; "
+          events="${events}malformed-spec-conflict: ${line}"
+          _fm_span_needs_decision=1
+          rc=0
+          continue
+        fi
         key=$(_fm_decision_key "$line") || {
           [ -n "$events" ] && events="${events} ; "
           events="${events}${line}"
-          [ "$verb" = needs-decision ] && _fm_span_needs_decision=1
+          [ "$verb" = needs-decision ] || [ "$verb" = spec-conflict ] && _fm_span_needs_decision=1
           rc=0
           continue
         }
@@ -610,7 +631,7 @@ status_span_first_actionable_record() {  # <status-file> <start-offset> [record-
         _fm_decision_key_transition_allowed "$key" "$(status_line_note "$line")" || {
           [ -n "$events" ] && events="${events} ; "
           events="${events}reconciliation-required: ${line}"
-          [ "$verb" = needs-decision ] && _fm_span_needs_decision=1
+          [ "$verb" = needs-decision ] || [ "$verb" = spec-conflict ] && _fm_span_needs_decision=1
           rc=0
           continue
         }
@@ -627,7 +648,7 @@ EOF
         [ -n "$live_line" ] && [ "$line_number" -eq "$live_line" ] || continue
         [ -n "$events" ] && events="${events} ; "
         events="${events}${line}"
-        if [ "$verb" = needs-decision ] || { [ "$verb" = blocked ] &&
+        if [ "$verb" = needs-decision ] || [ "$verb" = spec-conflict ] || { [ "$verb" = blocked ] &&
           _fm_is_pending_reply_escalation "$key" "$(status_line_note "$line")"; }; then
           _fm_span_needs_decision=1
         fi

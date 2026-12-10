@@ -983,5 +983,88 @@ test_fold_cost_does_not_scale_with_multibyte_open_set_width() {
   pass "folding 400 transitions over a wide multibyte open set is byte-identical and bytewise under $utf8 and C ($calls_u calls)"
 }
 
+test_spec_conflict_lifecycle() {
+  local dir f open
+  dir=$(mktemp -d "$TMP_ROOT/spec-conflict.XXXXXX")
+  f="$dir/t1.status"
+  printf 'kind=ship\nmode=direct-PR\nyolo=off\n' > "$dir/t1.meta"
+
+  # 1. spec-conflict with concrete input-trace payload opens a blocking key.
+  printf 'spec-conflict [at=1700000100] [key=c1]: input={a:1,b:1} spec=A test=B\n' > "$f"
+  open=$(status_open_decisions "$f")
+  [ "$open" = "c1"$'\t'"spec-conflict"$'\t'"input={a:1,b:1} spec=A test=B" ] \
+    || fail "spec-conflict with trace did not open blocking key: $open"
+
+  # 2. Subsequent done:, failed:, blocked [key=c1]:, or needs-decision [key=c1]: do NOT clear/replace spec-conflict.
+  printf 'done [at=1700000200]: worked around it\n' >> "$f"
+  open=$(status_open_decisions "$f")
+  [ "$open" = "c1"$'\t'"spec-conflict"$'\t'"input={a:1,b:1} spec=A test=B" ] \
+    || fail "done: cleared an unresolved spec-conflict: $open"
+  printf 'failed [at=1700000210]: interrupted\n' >> "$f"
+  open=$(status_open_decisions "$f")
+  [ "$open" = "c1"$'\t'"spec-conflict"$'\t'"input={a:1,b:1} spec=A test=B" ] \
+    || fail "failed: cleared an unresolved spec-conflict: $open"
+  printf 'blocked [at=1700000220] [key=c1]: waiting\n' >> "$f"
+  printf 'needs-decision [at=1700000230] [key=c1]: question\n' >> "$f"
+  open=$(status_open_decisions "$f")
+  [ "$open" = "c1"$'\t'"spec-conflict"$'\t'"input={a:1,b:1} spec=A test=B" ] \
+    || fail "blocked/needs-decision overwrote an unresolved spec-conflict: $open"
+
+  # 3. resolved [key=c1]: closes the spec-conflict key.
+  printf 'resolved [at=1700000300] [key=c1]: captain picked spec=A\n' >> "$f"
+  open=$(status_open_decisions "$f")
+  [ -z "$open" ] || fail "resolved [key=c1] did not close spec-conflict: $open"
+
+  # 3b. captain-held [key=c2]: also closes the spec-conflict key.
+  printf 'spec-conflict [at=1700000400] [key=c2]: input={x:0} spec=err test=ok\n' >> "$f"
+  printf 'captain-held [at=1700000500] [key=c2]: held for captain\n' >> "$f"
+  open=$(status_open_decisions "$f")
+  [ -z "$open" ] || fail "captain-held [key=c2] did not close spec-conflict: $open"
+
+  # 4. spec-conflict without a trace payload (empty after colon OR colonless) is flagged malformed and does not open.
+  local bad='spec-conflict [at=1700000600] [key=empty]:   '
+  local bad_colonless='spec-conflict [key=colonless]'
+  local bad_colonless_at='spec-conflict [at=1700000605] [key=colonless2]'
+  status_spec_conflict_malformed "$bad" || fail "empty-trace spec-conflict must be flagged malformed"
+  status_spec_conflict_malformed "$bad_colonless" || fail "colonless spec-conflict must be flagged malformed"
+  status_spec_conflict_malformed "$bad_colonless_at" || fail "stamped colonless spec-conflict must be flagged malformed"
+  if status_spec_conflict_malformed 'spec-conflict [at=1700000600] [key=ok]: input={a:1}'; then
+    fail "non-empty-trace spec-conflict must not be flagged malformed"
+  fi
+  printf '%s\n%s\n%s\n' "$bad" "$bad_colonless" "$bad_colonless_at" >> "$f"
+  open=$(status_open_decisions "$f")
+  [ -z "$open" ] || fail "malformed empty/colonless spec-conflict opened a key: $open"
+
+  # 5. fm-status-append.sh reserve allows spec-conflict past ordinary cap, and refuses at cap+reserve.
+  local cap_file="$dir/cap-task.status"
+  printf 'working: 123456789012345678901234567890123456789012345678901234567890\n' > "$cap_file"
+  if FM_STATUS_CAP_BYTES=64 FM_STATUS_CAP_RESERVE_BYTES=128 \
+      "$ROOT/bin/fm-status-append.sh" "$cap_file" "working: should be refused at cap" >/dev/null 2>&1; then
+    fail "working: was not refused at ordinary status cap"
+  fi
+  FM_STATUS_CAP_BYTES=64 FM_STATUS_CAP_RESERVE_BYTES=128 \
+    "$ROOT/bin/fm-status-append.sh" "$cap_file" "spec-conflict [key=cap1]: input={x:1} spec=A test=B" >/dev/null \
+    || fail "spec-conflict was refused when reserve bytes were available"
+  grep -q 'spec-conflict \[key=cap1\]: input={x:1} spec=A test=B' "$cap_file" \
+    || fail "spec-conflict line missing after reserve append"
+  if FM_STATUS_CAP_BYTES=64 FM_STATUS_CAP_RESERVE_BYTES=128 \
+      "$ROOT/bin/fm-status-append.sh" "$cap_file" "spec-conflict [key=cap2]: 01234567890123456789012345678901234567890123456789012345678901234567890123456789" >/dev/null 2>&1; then
+    fail "spec-conflict was not refused once cap+reserve was exhausted"
+  fi
+
+  # 6. Custom FM_CAPTAIN_RE cannot swallow spec-conflict while keeping custom-regex filtering for other verbs.
+  (
+    FM_CAPTAIN_RE='^(needs-decision|blocked):'
+    status_is_captain_relevant 'spec-conflict [at=1700000700] [key=c3]: input={a:1} spec=A test=B' \
+      || fail "custom FM_CAPTAIN_RE swallowed spec-conflict"
+    if status_is_captain_relevant 'done: finished'; then
+      fail "custom FM_CAPTAIN_RE lost its filtering on done:"
+    fi
+  )
+
+  pass "spec-conflict opens with trace, survives done:, closes on resolved/captain-held, flags empty/colonless malformed, uses cap reserve, and survives custom FM_CAPTAIN_RE"
+}
+
 test_dated_summary_never_ends_in_a_tab
 test_fold_cost_does_not_scale_with_multibyte_open_set_width
+test_spec_conflict_lifecycle

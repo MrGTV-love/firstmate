@@ -290,7 +290,7 @@ fm_status_is_capped_append() {  # <pid>
 
 # The verbs whose line may use the reserve, space-separated, into <out-var>.
 _fm_status_reserve_verbs() {  # <out-var>
-  printf -v "$1" '%s' "needs-decision blocked done failed ${FM_CLASSIFY_RESOLVE_VERB:-$FM_CLASSIFY_RESOLVE_VERB_DEFAULT} ${FM_CLASSIFY_PAUSED_VERB:-$FM_CLASSIFY_PAUSED_VERB_DEFAULT} ${FM_CLASSIFY_CAPTAIN_HELD_VERB:-$FM_CLASSIFY_CAPTAIN_HELD_VERB_DEFAULT}"
+  printf -v "$1" '%s' "needs-decision blocked spec-conflict done failed ${FM_CLASSIFY_RESOLVE_VERB:-$FM_CLASSIFY_RESOLVE_VERB_DEFAULT} ${FM_CLASSIFY_PAUSED_VERB:-$FM_CLASSIFY_PAUSED_VERB_DEFAULT} ${FM_CLASSIFY_CAPTAIN_HELD_VERB:-$FM_CLASSIFY_CAPTAIN_HELD_VERB_DEFAULT}"
 }
 
 # Append <line>... to <status-file> through the cap above. Each line is one status

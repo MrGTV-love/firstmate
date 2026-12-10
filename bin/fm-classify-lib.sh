@@ -205,7 +205,7 @@ status_key_closing_verb() {  # <status-file> <key>
   resolve=${FM_CLASSIFY_RESOLVE_VERB:-$FM_CLASSIFY_RESOLVE_VERB_DEFAULT}
   held=${FM_CLASSIFY_CAPTAIN_HELD_VERB:-$FM_CLASSIFY_CAPTAIN_HELD_VERB_DEFAULT}
   candidates=$(fm_status_cat "$f" 2>/dev/null | grep -a -E \
-    "^[[:space:]]*(needs-decision|blocked|done|failed|$resolve|$held)[[:space:]:[]") \
+    "^[[:space:]]*(needs-decision|blocked|spec-conflict|done|failed|$resolve|$held)[[:space:]:[]") \
     || [ "$?" -eq 1 ] || candidates=$(fm_status_cat "$f" 2>/dev/null)
   while IFS= read -r line || [ -n "$line" ]; do
     status_line_verb "$line" event
@@ -213,7 +213,7 @@ status_key_closing_verb() {  # <status-file> <key>
       done:ship|done:scout|failed:ship|failed:scout) ;;
       *)
         case "$event" in
-          needs-decision|blocked|"$resolve"|"$held") ;;
+          needs-decision|blocked|spec-conflict|"$resolve"|"$held") ;;
           *) continue ;;
         esac
         if [ "$want" != default ]; then
@@ -427,11 +427,11 @@ status_open_decisions_incremental() {  # <status-file> [<captured-end-offset>] [
     held=${FM_CLASSIFY_CAPTAIN_HELD_VERB:-$FM_CLASSIFY_CAPTAIN_HELD_VERB_DEFAULT}
     # The shell loop walks only the lines that hold a decision verb, so routine and
     # non-event lines cost it nothing.
-    chunk=$(printf '%s' "$chunk" | _fm_status_lines_with needs-decision blocked 'done' failed "$resolve" "$held")
+    chunk=$(printf '%s' "$chunk" | _fm_status_lines_with needs-decision blocked spec-conflict 'done' failed "$resolve" "$held")
     while IFS= read -r line || [ -n "$line" ]; do
       status_line_verb "$line" verb
       case "$verb" in
-        needs-decision|blocked)
+        needs-decision|blocked|spec-conflict)
           if [ "$timed" = timed ]; then
             status_line_note "$line" timed_note
             while [[ "$timed_note" == *$'\n' ]]; do timed_note=${timed_note%$'\n'}; done
@@ -955,7 +955,7 @@ _fm_status_open_activities_stream() {
         [ -n "$open" ] && open="${open}"$'\n'
         open="${open}${key}"$'\t'"${verb}"$'\t'"${note}"$'\n'
         ;;
-      done|failed|needs-decision|blocked|"$resolve"|"$held")
+      done|failed|needs-decision|blocked|spec-conflict|"$resolve"|"$held")
         _fm_decision_drop "$open" "$key" open
         [ -n "$open" ] && open="${open}"$'\n'
         ;;
@@ -972,7 +972,7 @@ status_open_activities() {  # <status-file-or-dash>
   fi
   [ -f "$f" ] || return 0
   text=$(fm_status_cat "$f" | _fm_status_lines_with working "${FM_CLASSIFY_PAUSED_VERB:-$FM_CLASSIFY_PAUSED_VERB_DEFAULT}" \
-    'done' failed needs-decision blocked "${FM_CLASSIFY_RESOLVE_VERB:-$FM_CLASSIFY_RESOLVE_VERB_DEFAULT}" \
+    'done' failed needs-decision blocked spec-conflict "${FM_CLASSIFY_RESOLVE_VERB:-$FM_CLASSIFY_RESOLVE_VERB_DEFAULT}" \
     "${FM_CLASSIFY_CAPTAIN_HELD_VERB:-$FM_CLASSIFY_CAPTAIN_HELD_VERB_DEFAULT}"; exit "${PIPESTATUS[0]}") \
     || { rc=$?; [ "$rc" -ne 2 ] || return 2; text=''; }
   _fm_status_open_activities_stream <<EOF

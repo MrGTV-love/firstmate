@@ -1094,14 +1094,14 @@ task_json_one() {  # <captured-meta> - prints one task record
     --argjson endpoint_exists "$endpoint_exists" \
     '($current_state.state // "") as $current_state_name
      | ($current_state.source // "") as $current_source
-     | (if $kind != "secondmate" and
+     | ($kind != "secondmate" and
           ((($current_source == "run-step" or $current_source == "pane")
             and $current_state_name != "parked" and $current_state_name != "blocked")
-           or ($current_state_name == "done" or $current_state_name == "failed"))
-        then "" else $open_decisions_tsv end) as $decisions_tsv
-     | [ $decisions_tsv | splits("\n") | select(length > 0)
+           or ($current_state_name == "done" or $current_state_name == "failed"))) as $drop_non_conflict
+     | [ $open_decisions_tsv | splits("\n") | select(length > 0)
          | (capture("^(?<key>[^\t]*)\t(?<verb>[^\t]*)\t(?<summary>.*)$")?)
-         | select(. != null) ] as $open_decisions
+         | select(. != null)
+         | select(.verb == "spec-conflict" or ($drop_non_conflict | not)) ] as $open_decisions
      | {
       id:$id,
       kind:$kind,
@@ -1329,7 +1329,7 @@ secondmate_home_summary_json() {  # <backlog-json-file> <tasks-json-file>
             reason:((.hold_reason // .blocked_reason // "blocked") | trunc(120)),source:"backlog"} ]
        + [ $owned_in_flight[] as $work
            | $tasks[]
-           | select(.id == $work.id and (.current_state.state == "parked" or .current_state.state == "paused" or .current_state.state == "blocked"))
+           | select(.id == $work.id and (.current_state.state == "parked" or .current_state.state == "paused" or .current_state.state == "blocked" or .current_state.state == "spec-conflict"))
            | select(($work.hold_reason != null and $work.hold_kind != null) | not)
            | {id,title:((.backlog.title // .id) | trunc(90)),blocked_by:null,
               blocked_by_ids:[],unresolved_blocker_ids:[],
@@ -1352,7 +1352,7 @@ secondmate_home_summary_json() {  # <backlog-json-file> <tasks-json-file>
                or (["orphan_in_flight","unowned_current","terminal_in_flight"]
                    | index($invalidity.kind) | not))
        then "unknown"
-       elif any($decisions_all[]; .verb == "needs-decision" or .verb == "captain-hold") then "captain_decision"
+       elif any($decisions_all[]; .verb == "needs-decision" or .verb == "captain-hold" or .verb == "spec-conflict") then "captain_decision"
        elif ($active_all | length) > 0 then "active_child_work"
        elif ($holds_all | length) > 0 then "externally_held"
        else "no_active_work" end) as $state

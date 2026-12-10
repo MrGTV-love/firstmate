@@ -26,7 +26,7 @@ FM_CLASSIFY_EVENT_WINDOW_LINES=200
 # declaration cannot disappear behind an earlier recognized line. Continuation
 # prose is not a prefix and stays off that path. Recognized verbs keep the
 # classification below.
-FM_CLASSIFY_CAPTAIN_RE_DEFAULT='done:|needs-decision:|blocked:|failed:|PR ready|checks green|ready in branch|merged'
+FM_CLASSIFY_CAPTAIN_RE_DEFAULT='done:|needs-decision:|blocked:|spec-conflict:|failed:|PR ready|checks green|ready in branch|merged'
 
 # The declared-wait verb. A crew (or firstmate steering it) appends
 #   paused: <reason>
@@ -86,7 +86,7 @@ last_status_line() {  # <status-file> [<previous-event-var>]
 # is not added.
 _fm_status_event_candidates() {  # [numbered <base>]
   FM_STATUS_EVENT_CANDIDATE_RE="(${FM_CAPTAIN_RE:-$FM_CLASSIFY_CAPTAIN_RE_DEFAULT})" \
-    FM_STATUS_EVENT_CANDIDATE_VERBS="working needs-decision blocked done failed note ${FM_CLASSIFY_PAUSED_VERB:-$FM_CLASSIFY_PAUSED_VERB_DEFAULT} ${FM_CLASSIFY_RESOLVE_VERB:-$FM_CLASSIFY_RESOLVE_VERB_DEFAULT} ${FM_CLASSIFY_CAPTAIN_HELD_VERB:-$FM_CLASSIFY_CAPTAIN_HELD_VERB_DEFAULT}" \
+    FM_STATUS_EVENT_CANDIDATE_VERBS="working needs-decision blocked spec-conflict done failed note ${FM_CLASSIFY_PAUSED_VERB:-$FM_CLASSIFY_PAUSED_VERB_DEFAULT} ${FM_CLASSIFY_RESOLVE_VERB:-$FM_CLASSIFY_RESOLVE_VERB_DEFAULT} ${FM_CLASSIFY_CAPTAIN_HELD_VERB:-$FM_CLASSIFY_CAPTAIN_HELD_VERB_DEFAULT}" \
     LC_ALL=C awk -v numbered="${1:+1}" -v base="${2:-0}" '
     BEGIN {
       re = "^[[:space:]]*" tolower(ENVIRON["FM_STATUS_EVENT_CANDIDATE_RE"])
@@ -152,7 +152,7 @@ _fm_status_event_history() {  # <status-file>
 # 0 when <verb> is exactly one recognized status verb, with no leftover token.
 _fm_status_verb_recognized() {  # <verb>
   case "$1" in
-    working|needs-decision|blocked|done|failed|note|\
+    working|needs-decision|blocked|spec-conflict|done|failed|note|\
     "${FM_CLASSIFY_PAUSED_VERB:-$FM_CLASSIFY_PAUSED_VERB_DEFAULT}"|\
     "${FM_CLASSIFY_RESOLVE_VERB:-$FM_CLASSIFY_RESOLVE_VERB_DEFAULT}"|\
     "${FM_CLASSIFY_CAPTAIN_HELD_VERB:-$FM_CLASSIFY_CAPTAIN_HELD_VERB_DEFAULT}")
@@ -264,7 +264,7 @@ status_is_terminal_verb() {
   [ -n "$line" ] || return 1
   verb=$(status_line_verb "$line")
   case "$verb" in
-    done|needs-decision|blocked|failed) return 0 ;;
+    done|needs-decision|blocked|spec-conflict|failed) return 0 ;;
     *) return 1 ;;
   esac
 }
@@ -291,6 +291,7 @@ status_is_captain_relevant() {
   # recognized nonterminal verbs, so working, paused, resolved, and captain-held
   # keep their existing non-relevant classification.
   status_prefix_unrecognized "$line" && return 0
+  [ "$verb" = spec-conflict ] && return 0
   if [ -z "${FM_CAPTAIN_RE+x}" ]; then
     case "$verb" in
       done|needs-decision|blocked|failed) return 0 ;;

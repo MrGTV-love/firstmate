@@ -3052,11 +3052,11 @@ key_opening_line() {  # <status-file> <key>
     line=${line#*:}
     status_line_verb "$line" verb
     case "$verb" in
-      needs-decision|blocked|done|failed|"$resolve"|"$held")
+      needs-decision|blocked|spec-conflict|done|failed|"$resolve"|"$held")
         _fm_decision_fold_line_into "$open" "$line" "$resolve" "$held" "$kind" open "$n"
         ;;
     esac
-  done < <(fm_status_cat "$f" | LC_ALL=C grep -naF -e needs-decision -e blocked -e 'done' -e failed -e "$resolve" -e "$held")
+  done < <(fm_status_cat "$f" | LC_ALL=C grep -naF -e needs-decision -e blocked -e spec-conflict -e 'done' -e failed -e "$resolve" -e "$held")
   while IFS= read -r row; do
     case "$row" in
       "$key$tab"*) row=${row#*"$tab"}; printf '%s' "${row#*"$tab"}"; return 0 ;;

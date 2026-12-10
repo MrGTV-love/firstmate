@@ -450,6 +450,7 @@ map_log_state() {  # <line>
     working)        echo working ;;
     needs-decision) echo parked ;;
     blocked)        echo blocked ;;
+    spec-conflict)  echo spec-conflict ;;
     done)           echo "done" ;;
     failed)         echo failed ;;
     *)              echo unknown ;;
