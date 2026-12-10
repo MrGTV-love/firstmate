@@ -4712,12 +4712,32 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
     def child_running():
         nonlocal child_reaped
         with child_reap_lock:
-            if child is None or child_reaped:
+            if child is None or child_reaped or child.returncode is not None:
                 return False
-            exited = _child_exited_unreaped(child)
-            if child.returncode is not None:
-                child_reaped = True
-            return not exited
+            if not _has_unreaped_waitid():
+                if threading.current_thread() is not threading.main_thread():
+                    # Never reap child from a background thread: forward() runs on
+                    # the main thread without child_reap_lock, so keeping fallback
+                    # child.poll() reaps on the main thread (with guarded signals
+                    # masked across poll) serializes reaping with forward().
+                    return True
+                unblock_mask = bool(
+                    saved_handlers
+                    and not handlers_restored
+                    and not signals_masked_for_exit
+                    and hasattr(signal, 'pthread_sigmask')
+                )
+                if unblock_mask:
+                    signal.pthread_sigmask(signal.SIG_BLOCK, guarded_signals)
+                try:
+                    exited = _child_exited_unreaped(child)
+                    if child.returncode is not None:
+                        child_reaped = True
+                finally:
+                    if unblock_mask:
+                        signal.pthread_sigmask(signal.SIG_UNBLOCK, guarded_signals)
+                return not exited
+            return not _child_exited_unreaped(child)
 
     def signal_child_group(sig):
         with child_reap_lock:
@@ -5313,16 +5333,12 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
         while child_running():
             if max_silent <= 0:
                 if not streams.get_map():
-                    if _has_unreaped_waitid():
-                        poll_end = time.monotonic() + cadence
-                        while child_running():
-                            rem_c = poll_end - time.monotonic()
-                            if rem_c <= 0:
-                                break
-                            time.sleep(min(rem_c, PROGRESS_REPORT_AFTER / 3000))
-                    else:
-                        with contextlib.suppress(subprocess.TimeoutExpired):
-                            child.wait(cadence)  # observation cadence, not a deadline
+                    poll_end = time.monotonic() + cadence
+                    while child_running():
+                        rem_c = poll_end - time.monotonic()
+                        if rem_c <= 0:
+                            break
+                        time.sleep(min(rem_c, PROGRESS_REPORT_AFTER / 3000))
                 for ready, _ in streams.select(cadence) if streams.get_map() else ():
                     if not relay(ready.fileobj, ready.data, 65536):
                         streams.unregister(ready.fileobj)
