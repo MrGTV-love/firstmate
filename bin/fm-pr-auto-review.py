@@ -688,6 +688,34 @@ def dod_grades(path, ids):
     return (f"PASS report does not pass every DoD item: {'; '.join(problems)}" if problems else None), planned
 
 
+def verified_skill_receipt_sha256(report, outcome):
+    """Return (sha256, error) for the read's verified session-record.jsonl skill receipt.
+
+    When the runner emitted a skill-receipt-sha256 line on stdout, session-record.jsonl beside the
+    report must exist as a non-empty regular file whose sha256 matches that digest. When a custom
+    runner omitted the stdout line, a non-empty regular session-record.jsonl beside the report is
+    hashed directly. Any missing, empty, symlinked, malformed, or mismatched receipt returns an error.
+    """
+    if outcome.get("skill_receipt_invalid"):
+        return None, "the runner printed a malformed or conflicting skill-receipt-sha256 line"
+    emitted = outcome.get("skill_receipt_sha256")
+    if emitted is not None and not (isinstance(emitted, str) and re.fullmatch(r"[0-9a-f]{64}", emitted)):
+        return None, "the runner recorded a malformed skill_receipt_sha256"
+    receipt_path = Path(report).parent / "session-record.jsonl"
+    if not receipt_path.is_file() or receipt_path.is_symlink():
+        return None, "missing session-record.jsonl skill receipt beside the report"
+    try:
+        data = receipt_path.read_bytes()
+    except OSError:
+        return None, "session-record.jsonl skill receipt is unreadable"
+    if not data.strip():
+        return None, "session-record.jsonl skill receipt is empty"
+    actual = hashlib.sha256(data).hexdigest()
+    if emitted is not None and actual != emitted:
+        return None, f"session-record.jsonl sha256 ({actual[:12]}) does not match runner skill-receipt-sha256 ({emitted[:12]})"
+    return actual, None
+
+
 def read_status(att):
     """'running' while the detached reader holds its lock, 'done' once it wrote its result, else why it ended without one."""
     adir = Path(att["dir"]).parent / (Path(att["dir"]).name + ".run")
@@ -798,10 +826,20 @@ def collect(home, task, url, sha, base, side, meta):
                 att.update(state="reask", reason=reason)
                 emit(home, task, side, sha, f"reask:{model_id}", f"read of {sha[:12]} by {named}: {reason}; asking {model_id} again for it")
             continue
-        reason, planned = dod_grades(report, att.get("dod")) if verdict == "PASS" else (None, [])
-        if reason:
-            burn(att, model_id, f"read of {sha[:12]} by {named} unusable: {reason}", reason)
-            continue
+        dod_verified = False
+        receipt_sha = None
+        if verdict == "PASS":
+            reason, planned = dod_grades(report, att.get("dod"))
+            if reason:
+                burn(att, model_id, f"read of {sha[:12]} by {named} unusable: {reason}", reason)
+                continue
+            dod_verified = True
+            receipt_sha, receipt_err = verified_skill_receipt_sha256(report, outcome)
+            if receipt_err:
+                burn(att, model_id, f"read of {sha[:12]} by {named} unusable: {receipt_err}", receipt_err)
+                continue
+        else:
+            planned = []
         plan, why = author_plan(home, task, url, sha, base)
         if plan is None:
             if verdict == "FAIL":
@@ -863,10 +901,9 @@ def collect(home, task, url, sha, base, side, meta):
                        "--verdict", verdict, "--reader-model", served_model, "--author-groups", json.dumps(groups),
                        "--covered-groups", json.dumps(covered), "--report", report]
             if verdict == "PASS":
-                command.append("--dod-grades-verified")
-                receipt_path = Path(report).parent / "session-record.jsonl"
-                if receipt_path.is_file() and not receipt_path.is_symlink():
-                    receipt_sha = hashlib.sha256(receipt_path.read_bytes()).hexdigest()
+                if dod_verified:
+                    command.append("--dod-grades-verified")
+                if receipt_sha:
                     command += ["--skill-receipt-sha256", receipt_sha]
             for key, _ in FACTS:
                 command += [f"--{key.replace('_', '-')}", facts[key]]
@@ -1419,10 +1456,22 @@ def read_worker(run_dir, fd):
                           pass_fds=(int(fd),))
     out = (done.stdout or "") + (done.stderr or "")
     served = list(dict.fromkeys(re.findall(r"(?m)^served-model: (\S+)$", done.stdout or "")))
+    receipt_lines = [line.split(":", 1)[1].strip() for line in (done.stdout or "").splitlines()
+                     if line.startswith("skill-receipt-sha256:")]
+    receipt_shas = list(dict.fromkeys(v.lower() for v in receipt_lines if re.fullmatch(r"[0-9a-fA-F]{64}", v)))
+    receipt_invalid = bool(receipt_lines) and (
+        len(receipt_shas) != 1 or any(not re.fullmatch(r"[0-9a-fA-F]{64}", v) for v in receipt_lines)
+    )
     report = Path(request["dir"]) / "review.md"
-    write_atomic(run_dir / "result.json", json.dumps({
+    result = {
         "rc": done.returncode, "served_models": served, "tail": out[-3000:],
-        "report": str(report) if report.is_file() and report.stat().st_size else ""}) + "\n")
+        "report": str(report) if report.is_file() and report.stat().st_size else "",
+    }
+    if receipt_invalid:
+        result["skill_receipt_invalid"] = True
+    elif len(receipt_shas) == 1:
+        result["skill_receipt_sha256"] = receipt_shas[0]
+    write_atomic(run_dir / "result.json", json.dumps(result) + "\n")
 
 
 def step(home, task):
