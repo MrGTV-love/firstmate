@@ -597,8 +597,10 @@ def _append_audit_record(state_dir: Path, record: dict[str, Any]) -> None:
             os.close(fd)
 
 
-def _strip_html_comments_outside_code(line: str, in_comment: bool) -> tuple[str, bool]:
-    """Strip HTML comments on one line while ignoring backtick inline-code spans."""
+def _strip_html_comments_outside_code(
+    line: str, in_comment: bool, code_ticks: str
+) -> tuple[str, bool, str]:
+    """Strip HTML comments on one line while tracking single- or multi-line backtick code spans."""
     out: list[str] = []
     i = 0
     n = len(line)
@@ -606,21 +608,35 @@ def _strip_html_comments_outside_code(line: str, in_comment: bool) -> tuple[str,
         if in_comment:
             end_idx = line.find("-->", i)
             if end_idx == -1:
-                return "".join(out), True
+                return "".join(out), True, code_ticks
             i = end_idx + 3
             in_comment = False
+            continue
+        if code_ticks:
+            if line[i] == "`":
+                j = i
+                while j < n and line[j] == "`":
+                    j += 1
+                ticks = line[i:j]
+                out.append(ticks)
+                if ticks == code_ticks:
+                    code_ticks = ""
+                i = j
+                continue
+            out.append(line[i])
+            i += 1
+            continue
+        if line[i] == "\\" and i + 1 < n:
+            out.append(line[i : i + 2])
+            i += 2
             continue
         if line[i] == "`":
             j = i
             while j < n and line[j] == "`":
                 j += 1
             ticks = line[i:j]
-            close_idx = line.find(ticks, j)
-            if close_idx != -1:
-                out.append(line[i : close_idx + len(ticks)])
-                i = close_idx + len(ticks)
-                continue
             out.append(ticks)
+            code_ticks = ticks
             i = j
             continue
         if line.startswith("<!--", i):
@@ -629,7 +645,7 @@ def _strip_html_comments_outside_code(line: str, in_comment: bool) -> tuple[str,
             continue
         out.append(line[i])
         i += 1
-    return "".join(out), in_comment
+    return "".join(out), in_comment, code_ticks
 
 
 def _strip_fenced_blocks(text: str) -> str:
@@ -639,6 +655,7 @@ def _strip_fenced_blocks(text: str) -> str:
     fence_len = 0
     fence_max_indent = 3
     in_comment = False
+    code_ticks = ""
     list_marker_re = re.compile(r"^(?:[-*+]|\d+[.)])[ \t]+")
     for line in text.splitlines():
         if fence_char:
@@ -651,20 +668,23 @@ def _strip_fenced_blocks(text: str) -> str:
                     fence_len = 0
                     fence_max_indent = 3
             continue
-        if not in_comment and line.expandtabs(4).startswith("    "):
+        if not line.strip():
+            code_ticks = ""
             continue
-        cleaned, in_comment = _strip_html_comments_outside_code(line, in_comment)
+        if not in_comment and not code_ticks and line.expandtabs(4).startswith("    "):
+            continue
+        cleaned, in_comment, code_ticks = _strip_html_comments_outside_code(line, in_comment, code_ticks)
         if not cleaned.strip():
             continue
         expanded = cleaned.expandtabs(4)
-        if expanded.startswith("    "):
+        if not code_ticks and expanded.startswith("    "):
             continue
         indent = len(expanded) - len(expanded.lstrip(" "))
         stripped = expanded[indent:]
         m_list = list_marker_re.match(stripped)
         content_offset = indent + (len(m_list.group(0)) if m_list else 0)
         candidate = stripped[len(m_list.group(0)) :] if m_list else stripped
-        if candidate.startswith("```") or candidate.startswith("~~~"):
+        if not code_ticks and (candidate.startswith("```") or candidate.startswith("~~~")):
             ch = candidate[0]
             run = len(candidate) - len(candidate.lstrip(ch))
             info = candidate[run:]
