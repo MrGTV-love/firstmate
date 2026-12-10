@@ -726,7 +726,7 @@ def _strip_fenced_blocks(text: str) -> str:
                         continue
                     fence_char = ch
                     fence_len = run
-                    fence_max_indent = content_offset + 3
+                    fence_max_indent = (content_offset + 3) if m_list else 3
                     break
             if atx_heading_re.match(raw_expanded):
                 flush_para()

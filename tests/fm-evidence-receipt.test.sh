@@ -171,7 +171,7 @@ doc = {
         "schema_version": "v3-interleaving.v1",
         "barriers": barriers,
         "schedules_explored": 4,
-        "violations": 1 if mode == "violations" else 0,
+        "violations": 1 if mode in ("violations", "aggregate_violations") else 0,
         "replay_seeds": [1, 2, 3, 4],
     },
     "residual_risk_disclosures": {
@@ -251,14 +251,26 @@ FM_HOME="$FM_HOME" python3 "$VERIFIER" verify \
   --receipt "$TMP/gap.json" --sig "$TMP/gap.sig" >/dev/null 2>&1 || rc=$?
 assert_rc 1 "$rc" "evidence_gap survivor fails closed"
 
-# 7. interleaving violations > 0 fails closed.
+# 7. interleaving violations > 0 fails closed (both barrier violation and aggregate-only violation).
 make_receipt "$TMP/viol.json" "$TMP/viol.sig" "$TMP/signer.key" violations
 rc=0
 FM_HOME="$FM_HOME" python3 "$VERIFIER" verify \
   --pr "https://github.com/MrGTV-love/vernant/pull/9999" \
   --head "$HEAD_SHA" --repo "$REPO" --locked-tests-sha "$TESTS_SHA" \
   --receipt "$TMP/viol.json" --sig "$TMP/viol.sig" >/dev/null 2>&1 || rc=$?
-assert_rc 1 "$rc" "interleaving violations > 0 fails closed"
+assert_rc 1 "$rc" "interleaving barrier violation fails closed"
+
+make_receipt "$TMP/agg-viol.json" "$TMP/agg-viol.sig" "$TMP/signer.key" aggregate_violations
+rc=0
+agg_viol_out=$(FM_HOME="$FM_HOME" python3 "$VERIFIER" verify \
+  --pr "https://github.com/MrGTV-love/vernant/pull/9999" \
+  --head "$HEAD_SHA" --repo "$REPO" --locked-tests-sha "$TESTS_SHA" \
+  --receipt "$TMP/agg-viol.json" --sig "$TMP/agg-viol.sig" 2>&1) || rc=$?
+assert_rc 1 "$rc" "interleaving aggregate violations > 0 with passing barriers fails closed"
+case "$agg_viol_out" in
+  *"interleaving.violations"*) ok "aggregate interleaving failure reports interleaving.violations" ;;
+  *) fail "aggregate interleaving failure reports interleaving.violations (got: $agg_viol_out)" ;;
+esac
 
 # 8. Empty residual-risk disclosure fails closed.
 make_receipt "$TMP/empty.json" "$TMP/empty.sig" "$TMP/signer.key" empty_disclosure
@@ -350,6 +362,10 @@ printf '# Contract\nA literal ` character is used here.\n```text\nv3-evidence-re
 printf '# Contract\nNotes about examples\n    ```\nv3-evidence-receipt: required\n- v3-locked-tests-sha: %s\n' "$TESTS_SHA" > "$TMP/prose-indented-fence-v3.md"
 printf '# Contract\nNotes about examples\n    <!--\nv3-evidence-receipt: required\n- v3-locked-tests-sha: %s\n' "$TESTS_SHA" > "$TMP/prose-indented-comment-v3.md"
 printf '# Contract\n<!--\n    -->\nv3-evidence-receipt: required\n- v3-locked-tests-sha: %s\n' "$TESTS_SHA" > "$TMP/indented-close-comment-v3.md"
+# shellcheck disable=SC2016
+printf '# Contract\n  ```text\n    ```\n  ```\n- v3-evidence-receipt: required\n- v3-locked-tests-sha: %s\n' "$TESTS_SHA" > "$TMP/two-space-fence-v3.md"
+# shellcheck disable=SC2016
+printf '# Contract\n  ```text\n    ```\n- v3-evidence-receipt: required\n  ```\n' > "$TMP/two-space-fence-non-v3.md"
 printf '# Contract\n- ordinary PR\n\n    v3-evidence-receipt: required\n' > "$TMP/indented-non-v3.md"
 printf '# Contract\n- v3-evidence-receipt:\n  required\n' > "$TMP/wrapped-non-v3.md"
 printf '# Contract\n- ordinary PR\n' > "$TMP/plain-contract.md"
@@ -419,6 +435,12 @@ assert_rc 0 "$rc" "check-contract detects active declaration after prose + 4-spa
 rc=0
 python3 "$VERIFIER" check-contract --contract "$TMP/indented-close-comment-v3.md" >/dev/null || rc=$?
 assert_rc 0 "$rc" "check-contract detects active declaration after HTML comment with indented closing delimiter"
+rc=0
+python3 "$VERIFIER" check-contract --contract "$TMP/two-space-fence-v3.md" >/dev/null || rc=$?
+assert_rc 0 "$rc" "check-contract detects active declaration after 2-space fence with 4-space inner backticks"
+rc=0
+python3 "$VERIFIER" check-contract --contract "$TMP/two-space-fence-non-v3.md" || rc=$?
+assert_rc 3 "$rc" "check-contract ignores declaration inside 2-space fence after 4-space inner backticks"
 rc=0
 python3 "$VERIFIER" check-contract --contract "$TMP/indented-non-v3.md" || rc=$?
 assert_rc 3 "$rc" "check-contract ignores 4-space indented code example in non-v3 contract"
