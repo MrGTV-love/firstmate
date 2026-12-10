@@ -158,18 +158,35 @@ jobs:
       - name: Download PR gate plan
         uses: actions/download-artifact@v4
         with:
-          name: fm-gate-plan-policy-a${{ github.run_attempt }}
+          pattern: fm-gate-plan-policy-a*
           path: ${{ runner.temp }}/fm-gate-plan
+          merge-multiple: false
       - name: Run Linux changed-behavior shard ${{ matrix.lane_id }}
         env:
           FM_CI_EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           set -eu
           mkdir -p "$RUNNER_TEMP/fm-gate"
+          plan_file=$(python3 - "$RUNNER_TEMP/fm-gate-plan" "$GITHUB_RUN_ATTEMPT" <<'PY'
+          import re, sys
+          from pathlib import Path
+          root, max_a = Path(sys.argv[1]), int(sys.argv[2])
+          best = None
+          for d in root.iterdir():
+              m = re.match(r"^fm-gate-plan-policy-a([1-9][0-9]*)$", d.name)
+              if m and int(m.group(1)) <= max_a and (d / "plan.json").is_file():
+                  cand = (int(m.group(1)), str(d / "plan.json"))
+                  if best is None or cand[0] > best[0]:
+                      best = cand
+          if best is None:
+              sys.exit("error: no verified plan.json artifact found")
+          print(best[1])
+          PY
+          )
           python3 ci/pr-gate.py run \
             --lane changed \
             --base HEAD^1 \
-            --plan "$RUNNER_TEMP/fm-gate-plan/plan.json" \
+            --plan "$plan_file" \
             --shard "${{ matrix.lane_id }}" \
             --jobs 4 \
             --out "$RUNNER_TEMP/fm-gate/verdict-changed-linux-${{ matrix.lane_id }}.json" \
@@ -212,8 +229,9 @@ jobs:
       - name: Download PR gate plan
         uses: actions/download-artifact@v4
         with:
-          name: fm-gate-plan-policy-a${{ github.run_attempt }}
+          pattern: fm-gate-plan-policy-a*
           path: ${{ runner.temp }}/fm-gate-plan
+          merge-multiple: false
       - name: Run macOS Bash 3.2 changed-behavior shard ${{ matrix.lane_id }}
         env:
           PATH: ${{ runner.temp }}/fm-npm/bin:/bin:/usr/bin:/usr/sbin:/sbin:/usr/local/bin:/opt/homebrew/bin
@@ -221,10 +239,26 @@ jobs:
         run: |
           set -eu
           mkdir -p "$RUNNER_TEMP/fm-gate"
+          plan_file=$(python3 - "$RUNNER_TEMP/fm-gate-plan" "$GITHUB_RUN_ATTEMPT" <<'PY'
+          import re, sys
+          from pathlib import Path
+          root, max_a = Path(sys.argv[1]), int(sys.argv[2])
+          best = None
+          for d in root.iterdir():
+              m = re.match(r"^fm-gate-plan-policy-a([1-9][0-9]*)$", d.name)
+              if m and int(m.group(1)) <= max_a and (d / "plan.json").is_file():
+                  cand = (int(m.group(1)), str(d / "plan.json"))
+                  if best is None or cand[0] > best[0]:
+                      best = cand
+          if best is None:
+              sys.exit("error: no verified plan.json artifact found")
+          print(best[1])
+          PY
+          )
           python3 ci/pr-gate.py run \
             --lane changed \
             --base HEAD^1 \
-            --plan "$RUNNER_TEMP/fm-gate-plan/plan.json" \
+            --plan "$plan_file" \
             --shard "${{ matrix.lane_id }}" \
             --jobs 3 \
             --out "$RUNNER_TEMP/fm-gate/verdict-changed-macos-${{ matrix.lane_id }}.json" \
@@ -239,12 +273,11 @@ jobs:
           overwrite: true
 
   # Attempt-bound artifacts (`-a${{ github.run_attempt }}`) enforce F4 attempt
-  # provenance and prevent stale attempt-1 files from satisfying attempt 2.
-  # Because GitHub's "Re-run failed jobs" does not re-execute already-green
-  # `plan` or `contracts-*` jobs on attempt N+1, `pr-gate` intentionally fails
-  # closed on partial reruns rather than accepting unverified cross-attempt
-  # files. Recover from a transient CI_OUTAGE with a full workflow rerun
-  # (`gh run rerun <run-id>`, without `--failed`) or a new commit push.
+  # provenance and prevent stale attempt-1 files from satisfying a job that
+  # re-executed on attempt N > 1. On a partial rerun (`gh run rerun --failed`),
+  # `build-provenance-manifest` queries GitHub Actions `/jobs` API so already-green
+  # attempt-1 jobs bind strictly to `-a1` while every re-executed job binds
+  # strictly to `-a<job.run_attempt>` (same run_id, head_sha, and tested_tree).
   pr-gate:
     name: PR Gate
     runs-on: ubuntu-latest
@@ -265,8 +298,8 @@ jobs:
         continue-on-error: true
         uses: actions/download-artifact@v4
         with:
-          pattern: fm-gate-*-a${{ github.run_attempt }}
-          path: ${{ runner.temp }}/fm-gate-artifacts
+          pattern: fm-gate-*-a*
+          path: ${{ runner.temp }}/fm-gate-artifacts-raw
           merge-multiple: false
       - name: Verify producer provenance and aggregate verdicts
         env:
@@ -279,24 +312,31 @@ jobs:
           set -eu
           mkdir -p "$RUNNER_TEMP/fm-gate"
           manifest_path="$RUNNER_TEMP/fm-gate/producer-manifest.json"
-          artifacts_dir="$RUNNER_TEMP/fm-gate-artifacts"
+          expected_producer_path="$RUNNER_TEMP/fm-gate/expected-producer.json"
+          raw_artifacts_dir="$RUNNER_TEMP/fm-gate-artifacts-raw"
+          staged_dir="$RUNNER_TEMP/fm-gate-artifacts"
           run_json="$RUNNER_TEMP/fm-gate/run-api.json"
           artifacts_json="$RUNNER_TEMP/fm-gate/artifacts-api.json"
+          jobs_json="$RUNNER_TEMP/fm-gate/jobs-api.json"
 
           # Query GitHub Actions REST API for independent F4 producer provenance.
           # If the API query fails transiently, leave manifest_path absent so
           # ci/pr-gate.py aggregate fails closed with CI_OUTAGE (exit 30) and
           # still emits verdict-final.json.
           if gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" > "$run_json" \
-            && gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts?per_page=100" > "$artifacts_json"; then
+            && gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts?per_page=100" > "$artifacts_json" \
+            && gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/jobs?filter=all&per_page=100" > "$jobs_json"; then
             python3 ci/pr-gate.py build-provenance-manifest \
-              --artifacts-dir "$artifacts_dir" \
+              --artifacts-dir "$raw_artifacts_dir" \
               --run-json "$run_json" \
               --artifacts-json "$artifacts_json" \
+              --jobs-json "$jobs_json" \
               --expected-run-id "$GITHUB_RUN_ID" \
+              --stage-dir "$staged_dir" \
+              --expected-producer-out "$expected_producer_path" \
               --out "$manifest_path" || rm -f "$manifest_path"
           else
-            echo "warning: failed querying GitHub Actions run/artifact provenance" >&2
+            echo "warning: failed querying GitHub Actions run/artifact/jobs provenance" >&2
             rm -f "$manifest_path"
           fi
 
@@ -309,35 +349,15 @@ jobs:
             expected_base=$(git rev-parse 'HEAD^1' 2>/dev/null || true)
           fi
 
-          # Derive expected run identity from the GitHub Actions API run payload
-          # (cross-checked against runner context), while pinning workflow_path
-          # to the sole authorized PR Gate workflow file.
-          expected_producer_json=$(RUN_JSON_PATH="$run_json" python3 - <<'PY'
-          import json, os
-          from pathlib import Path
-
-          run_path = Path(os.environ["RUN_JSON_PATH"])
-          api_run = {}
-          if run_path.is_file():
-              try:
-                  api_run = json.loads(run_path.read_text(encoding="utf-8"))
-              except (OSError, json.JSONDecodeError):
-                  api_run = {}
-          repo_name = (api_run.get("repository") or {}).get("full_name") or os.environ["GITHUB_REPOSITORY"]
-          run_id = api_run.get("id") if isinstance(api_run.get("id"), int) else int(os.environ["GITHUB_RUN_ID"])
-          run_attempt = api_run.get("run_attempt") if isinstance(api_run.get("run_attempt"), int) else int(os.environ["GITHUB_RUN_ATTEMPT"])
-          print(json.dumps({
-              "repository": repo_name,
-              "workflow_path": ".github/workflows/pr-gate.yml",
-              "run_id": run_id,
-              "run_attempt": run_attempt,
-          }))
-          PY
-          )
+          if [ -f "$expected_producer_path" ]; then
+            expected_producer_json=$(cat "$expected_producer_path")
+          else
+            expected_producer_json=$(python3 -c 'import json, os; print(json.dumps({"repository": os.environ["GITHUB_REPOSITORY"], "workflow_path": ".github/workflows/pr-gate.yml", "run_id": int(os.environ["GITHUB_RUN_ID"]), "run_attempt": int(os.environ["GITHUB_RUN_ATTEMPT"])}))')
+          fi
 
           python3 ci/pr-gate.py aggregate \
-            --plan "$artifacts_dir/fm-gate-plan-policy-a${GITHUB_RUN_ATTEMPT}/plan.json" \
-            --verdicts-dir "$artifacts_dir" \
+            --plan "$staged_dir/plan.json" \
+            --verdicts-dir "$staged_dir" \
             --expected-head "$FM_CI_EXPECTED_HEAD" \
             --expected-tree "$expected_tree" \
             --expected-base "$expected_base" \

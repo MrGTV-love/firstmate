@@ -767,6 +767,248 @@ class TestPrGateAggregate(unittest.TestCase):
             ["tests/fm-pi-windows-shell-invocation.test.sh", "tests/fm-project-mode.test.sh"],
         )
 
+    def test_partial_rerun_per_job_attempt_provenance(self):
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            raw = tmp / "raw"
+            staged = tmp / "staged"
+            raw.mkdir()
+
+            run_id = 7777
+            run_json = tmp / "run.json"
+            run_json.write_text(
+                json.dumps(
+                    {
+                        "id": run_id,
+                        "run_attempt": 2,
+                        "run_started_at": "2026-12-10T01:57:11Z",
+                        "path": ".github/workflows/pr-gate.yml",
+                        "repository": {"full_name": "MrGTV-love/firstmate"},
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            # Attempt 1 succeeded for plan-policy & contracts-linux; contracts-macos
+            # failed on attempt 1 (verdict-final-a1 also present) and re-ran on attempt 2.
+            (raw / "fm-gate-plan-policy-a1").mkdir()
+            (raw / "fm-gate-plan-policy-a1/plan.json").write_text(
+                json.dumps(self._plan()), encoding="utf-8"
+            )
+            (raw / "fm-gate-plan-policy-a1/verdict-plan-policy.json").write_text(
+                json.dumps(self._verdict("plan-policy")), encoding="utf-8"
+            )
+            (raw / "fm-gate-verdict-contracts-linux-a1").mkdir()
+            (raw / "fm-gate-verdict-contracts-linux-a1/verdict-contracts-linux.json").write_text(
+                json.dumps(self._verdict("contracts-linux")), encoding="utf-8"
+            )
+            (raw / "fm-gate-verdict-contracts-macos-a1").mkdir()
+            (raw / "fm-gate-verdict-contracts-macos-a1/verdict-contracts-macos.json").write_text(
+                json.dumps(self._verdict("contracts-macos", cls="CI_OUTAGE")), encoding="utf-8"
+            )
+            (raw / "fm-gate-verdict-contracts-macos-a2").mkdir()
+            (raw / "fm-gate-verdict-contracts-macos-a2/verdict-contracts-macos.json").write_text(
+                json.dumps(self._verdict("contracts-macos")), encoding="utf-8"
+            )
+            (raw / "fm-gate-verdict-final-a1").mkdir()
+            (raw / "fm-gate-verdict-final-a1/verdict-final.json").write_text(
+                json.dumps(self._verdict("pr-gate", cls="CI_OUTAGE")), encoding="utf-8"
+            )
+
+            art_json = tmp / "artifacts.json"
+            art_json.write_text(
+                json.dumps(
+                    [
+                        {
+                            "artifacts": [
+                                {"name": "fm-gate-plan-policy-a1", "expired": False, "workflow_run": {"id": run_id}},
+                                {"name": "fm-gate-verdict-contracts-linux-a1", "expired": False, "workflow_run": {"id": run_id}},
+                                {"name": "fm-gate-verdict-contracts-macos-a1", "expired": False, "workflow_run": {"id": run_id}},
+                                {"name": "fm-gate-verdict-contracts-macos-a2", "expired": False, "workflow_run": {"id": run_id}},
+                                {"name": "fm-gate-verdict-final-a1", "expired": False, "workflow_run": {"id": run_id}},
+                            ]
+                        }
+                    ]
+                ),
+                encoding="utf-8",
+            )
+            jobs_json = tmp / "jobs.json"
+            # Realistic GitHub Actions /jobs?filter=all payload on attempt 2:
+            # plan-policy & contracts-linux share their attempt-1 started_at across
+            # attempts 1 and 2 (exact execution attempt = 1); contracts-macos has a
+            # newer started_at on attempt 2 (exact execution attempt = 2).
+            jobs_json.write_text(
+                json.dumps(
+                    [
+                        {
+                            "jobs": [
+                                {"name": "Plan and policy", "run_id": run_id, "run_attempt": 1, "conclusion": "success", "started_at": "2026-12-10T01:52:03Z"},
+                                {"name": "Contracts (Linux)", "run_id": run_id, "run_attempt": 1, "conclusion": "success", "started_at": "2026-12-10T01:51:49Z"},
+                                {"name": "Contracts (macOS Bash 3.2)", "run_id": run_id, "run_attempt": 1, "conclusion": "failure", "started_at": "2026-12-10T01:52:05Z"},
+                                {"name": "Plan and policy", "run_id": run_id, "run_attempt": 2, "conclusion": "success", "started_at": "2026-12-10T01:52:03Z"},
+                                {"name": "Contracts (Linux)", "run_id": run_id, "run_attempt": 2, "conclusion": "success", "started_at": "2026-12-10T01:51:49Z"},
+                                {"name": "Contracts (macOS Bash 3.2)", "run_id": run_id, "run_attempt": 2, "conclusion": "success", "started_at": "2026-12-10T01:57:45Z"},
+                            ]
+                        }
+                    ]
+                ),
+                encoding="utf-8",
+            )
+
+            manifest_path = tmp / "manifest.json"
+            expected_path = tmp / "expected.json"
+            rc_m = pr_gate.main(
+                [
+                    "build-provenance-manifest",
+                    "--artifacts-dir",
+                    str(raw),
+                    "--run-json",
+                    str(run_json),
+                    "--artifacts-json",
+                    str(art_json),
+                    "--jobs-json",
+                    str(jobs_json),
+                    "--expected-run-id",
+                    str(run_id),
+                    "--stage-dir",
+                    str(staged),
+                    "--expected-producer-out",
+                    str(expected_path),
+                    "--out",
+                    str(manifest_path),
+                ]
+            )
+            self.assertEqual(rc_m, 0)
+            out_verdict = tmp / "verdict-final.json"
+            rc_a = pr_gate.main(
+                [
+                    "aggregate",
+                    "--plan",
+                    str(staged / "plan.json"),
+                    "--verdicts-dir",
+                    str(staged),
+                    "--expected-head",
+                    "a" * 40,
+                    "--expected-tree",
+                    "c" * 40,
+                    "--expected-base",
+                    "e" * 40,
+                    "--producer-manifest",
+                    str(manifest_path),
+                    "--expected-producer-json",
+                    expected_path.read_text(encoding="utf-8"),
+                    "--out",
+                    str(out_verdict),
+                ]
+            )
+            v_ok = json.loads(out_verdict.read_text(encoding="utf-8"))
+            self.assertEqual(rc_a, 0)
+            self.assertEqual(v_ok["class"], "PASS")
+            self.assertTrue(v_ok["merge_eligible"])
+
+            # Now remove -a2 for contracts-macos while its job ran on attempt 2 -> MUST FAIL CLOSED (20)
+            shutil.rmtree(raw / "fm-gate-verdict-contracts-macos-a2")
+            rc_m2 = pr_gate.main(
+                [
+                    "build-provenance-manifest",
+                    "--artifacts-dir",
+                    str(raw),
+                    "--run-json",
+                    str(run_json),
+                    "--artifacts-json",
+                    str(art_json),
+                    "--jobs-json",
+                    str(jobs_json),
+                    "--expected-run-id",
+                    str(run_id),
+                    "--stage-dir",
+                    str(staged),
+                    "--expected-producer-out",
+                    str(expected_path),
+                    "--out",
+                    str(manifest_path),
+                ]
+            )
+            self.assertEqual(rc_m2, 0)
+            rc_stale = pr_gate.main(
+                [
+                    "aggregate",
+                    "--plan",
+                    str(staged / "plan.json"),
+                    "--verdicts-dir",
+                    str(staged),
+                    "--expected-head",
+                    "a" * 40,
+                    "--expected-tree",
+                    "c" * 40,
+                    "--expected-base",
+                    "e" * 40,
+                    "--producer-manifest",
+                    str(manifest_path),
+                    "--expected-producer-json",
+                    expected_path.read_text(encoding="utf-8"),
+                    "--out",
+                    str(out_verdict),
+                ]
+            )
+            v_stale = json.loads(out_verdict.read_text(encoding="utf-8"))
+            self.assertEqual(rc_stale, 20)
+            self.assertEqual(v_stale["class"], "POLICY_REFUSAL")
+            self.assertFalse(v_stale["merge_eligible"])
+            self.assertIn(
+                "gate:producer-unauthorized-contracts-macos",
+                [c["id"] for c in v_stale["checks"]],
+            )
+
+            # Strict non-bool int validation on run_id in derive_lane_run_attempts
+            self.assertEqual(
+                pr_gate.derive_lane_run_attempts(
+                    {"jobs": [{"name": "Plan and policy", "run_id": 7777.0, "run_attempt": 1}]},
+                    expected_run_id=7777,
+                    max_attempt=2,
+                ),
+                {},
+            )
+            self.assertEqual(
+                pr_gate.derive_lane_run_attempts(
+                    {"jobs": [{"name": "Plan and policy", "run_id": True, "run_attempt": 1}]},
+                    expected_run_id=1,
+                    max_attempt=2,
+                ),
+                {},
+            )
+            self.assertEqual(
+                pr_gate.derive_lane_run_attempts(
+                    {"jobs": [{"name": "Plan and policy", "run_id": 7777, "run_attempt": 1, "conclusion": "success", "started_at": "2026-12-10T01:52:03Z"}]},
+                    expected_run_id=7777,
+                    max_attempt=2,
+                ),
+                {"plan-policy": 1},
+            )
+
+            # Three-attempt falsifier (F1): contracts-linux passed on attempt 1,
+            # re-ran on attempt 2, and was carried over into attempt 3.
+            # Exact derived attempt MUST be 2 (single int, NOT [1, 2]), so an
+            # attempt-1 artifact is refused when attempt-2 artifact is absent.
+            three_attempt_jobs = {
+                "jobs": [
+                    {"name": "Plan and policy", "run_id": 7777, "run_attempt": 1, "conclusion": "success", "started_at": "2026-12-10T01:00:00Z"},
+                    {"name": "Contracts (Linux)", "run_id": 7777, "run_attempt": 1, "conclusion": "success", "started_at": "2026-12-10T01:00:01Z"},
+                    {"name": "Contracts (macOS Bash 3.2)", "run_id": 7777, "run_attempt": 1, "conclusion": "failure", "started_at": "2026-12-10T01:00:02Z"},
+                    {"name": "Plan and policy", "run_id": 7777, "run_attempt": 2, "conclusion": "success", "started_at": "2026-12-10T01:00:00Z"},
+                    {"name": "Contracts (Linux)", "run_id": 7777, "run_attempt": 2, "conclusion": "success", "started_at": "2026-12-10T01:05:00Z"},
+                    {"name": "Contracts (macOS Bash 3.2)", "run_id": 7777, "run_attempt": 2, "conclusion": "failure", "started_at": "2026-12-10T01:05:01Z"},
+                    {"name": "Plan and policy", "run_id": 7777, "run_attempt": 3, "conclusion": "success", "started_at": "2026-12-10T01:00:00Z"},
+                    {"name": "Contracts (Linux)", "run_id": 7777, "run_attempt": 3, "conclusion": "success", "started_at": "2026-12-10T01:05:00Z"},
+                    {"name": "Contracts (macOS Bash 3.2)", "run_id": 7777, "run_attempt": 3, "conclusion": "success", "started_at": "2026-12-10T01:10:00Z"},
+                ]
+            }
+            derived_3 = pr_gate.derive_lane_run_attempts(three_attempt_jobs, expected_run_id=7777, max_attempt=3)
+            self.assertEqual(
+                derived_3,
+                {"plan-policy": 1, "contracts-linux": 2, "contracts-macos": 3},
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1495,7 +1495,12 @@ def _verify_producer_provenance(
             "Supply complete per-lane producer provenance from GitHub Actions API",
         )
     mismatches: List[str] = []
+    lane_attempts = expected.get("lane_run_attempts")
     for key, exp_val in expected.items():
+        if key == "lane_run_attempts":
+            continue
+        if key == "run_attempt" and isinstance(lane_attempts, dict) and lane in lane_attempts:
+            exp_val = lane_attempts[lane]
         obs_val = observed.get(key)
         if isinstance(exp_val, list):
             if obs_val not in exp_val:
@@ -1756,6 +1761,8 @@ def cmd_aggregate(args: argparse.Namespace) -> int:
     observed_by_lane: Dict[str, Tuple[Dict[str, Any], Path]] = {}
     if verdicts_dir.is_dir():
         for vfile in sorted(verdicts_dir.rglob("verdict-*.json")):
+            if vfile.name == "verdict-final.json":
+                continue
             try:
                 vobj = json.loads(vfile.read_text(encoding="utf-8"))
                 if (
@@ -1983,17 +1990,121 @@ def cmd_aggregate(args: argparse.Namespace) -> int:
 ARTIFACT_ATTEMPT_RE = re.compile(r"^(?P<base>.+)-a(?P<attempt>[1-9][0-9]*)$")
 
 
+JOB_NAME_CHANGED_LINUX_RE = re.compile(r"^Changed \(Linux (?P<lane_id>[A-Za-z0-9._-]+)\)$")
+JOB_NAME_CHANGED_MACOS_RE = re.compile(r"^Changed \(macOS Bash 3\.2 (?P<lane_id>[A-Za-z0-9._-]+)\)$")
+
+
+def _job_name_to_lane(name: str) -> Optional[str]:
+    if name == "Plan and policy":
+        return "plan-policy"
+    if name == "Contracts (Linux)":
+        return "contracts-linux"
+    if name == "Contracts (macOS Bash 3.2)":
+        return "contracts-macos"
+    m = JOB_NAME_CHANGED_LINUX_RE.match(name)
+    if m:
+        return f"changed-linux-{m.group('lane_id')}"
+    m = JOB_NAME_CHANGED_MACOS_RE.match(name)
+    if m:
+        return f"changed-macos-{m.group('lane_id')}"
+    return None
+
+
+def _is_strict_int(val: Any) -> bool:
+    return isinstance(val, int) and not isinstance(val, bool)
+
+
+def _parse_iso_ts(val: Any) -> Optional[float]:
+    if not isinstance(val, str) or not val:
+        return None
+    try:
+        return datetime.datetime.fromisoformat(val.replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
+
+
+def derive_lane_run_attempts(
+    jobs_payload: Any,
+    expected_run_id: int,
+    max_attempt: int,
+    run_started_at: Optional[str] = None,
+) -> Dict[str, int]:
+    """Derive each lane's exact latest execution run_attempt from /jobs?filter=all.
+
+    On a partial rerun (`gh run rerun --failed` or `--job`), GitHub Actions
+    clones carried-over successful jobs onto the new `run_attempt` while
+    preserving their original `started_at`. Across all attempt records for a
+    lane (`filter=all`), the lane's exact latest execution attempt is the
+    minimum `run_attempt` whose `started_at` equals the lane's latest
+    `started_at` (a single integer, never a permissive range).
+    - If a lane's latest record is not `conclusion == "success"` or lacks a
+      parseable `started_at`, fail closed to `max_attempt`.
+    - Only jobs whose `run_id` is a strict non-bool int matching
+      `expected_run_id` and whose `run_attempt` is a strict non-bool int in
+      `[1, max_attempt]` are accepted.
+    """
+    if isinstance(jobs_payload, dict):
+        pages: List[Any] = [jobs_payload]
+    elif isinstance(jobs_payload, list):
+        pages = jobs_payload
+    else:
+        raise ValueError("jobs JSON must be an object or list of page objects")
+
+    del run_started_at  # exact per-attempt history from filter=all supersedes timestamp heuristic
+    records_by_lane: Dict[str, List[Tuple[int, Optional[float], str]]] = {}
+    for page in pages:
+        if not isinstance(page, dict):
+            continue
+        for job in page.get("jobs", []):
+            if not isinstance(job, dict):
+                continue
+            j_run_id = job.get("run_id")
+            if not _is_strict_int(j_run_id) or j_run_id != expected_run_id:
+                continue
+            jname = job.get("name")
+            attempt = job.get("run_attempt")
+            if not isinstance(jname, str) or not _is_strict_int(attempt):
+                continue
+            if attempt < 1 or attempt > max_attempt:
+                continue
+            lane = _job_name_to_lane(jname)
+            if not lane:
+                continue
+            records_by_lane.setdefault(lane, []).append(
+                (attempt, _parse_iso_ts(job.get("started_at")), str(job.get("conclusion") or ""))
+            )
+
+    lane_attempts: Dict[str, int] = {}
+    for lane, recs in records_by_lane.items():
+        # Find the highest run_attempt record for this lane.
+        latest_attempt = max(r[0] for r in recs)
+        latest_recs = [r for r in recs if r[0] == latest_attempt]
+        latest_ts = max((r[1] for r in latest_recs if r[1] is not None), default=None)
+        latest_ok = all(r[2] == "success" for r in latest_recs)
+        if latest_ts is None or not latest_ok:
+            lane_attempts[lane] = max_attempt
+            continue
+        # Exact execution attempt is the smallest run_attempt that shares latest_ts.
+        matching_attempts = [r[0] for r in recs if r[1] == latest_ts]
+        lane_attempts[lane] = min(matching_attempts) if matching_attempts else max_attempt
+    return lane_attempts
+
+
 def build_provenance_manifest(
     artifacts_dir: Path,
     run_data: Dict[str, Any],
     artifacts_payload: Any,
     expected_run_id: Optional[int] = None,
+    stage_dir: Optional[Path] = None,
 ) -> Dict[str, Any]:
     """Build per-lane provenance manifest from GitHub Actions API responses.
 
     Each lane's `run_attempt` is derived strictly from the `-a<N>` suffix of
     non-expired API artifacts whose `workflow_run.id` matches `expected_run_id`
     (never stamped from `run_data["run_attempt"]` or caller environment).
+    When multiple verified attempts exist for a lane (e.g. after `--failed`),
+    selects the highest verified attempt <= current run_attempt and optionally
+    stages only the selected per-lane artifact directories into `stage_dir`.
     """
     if not isinstance(run_data, dict):
         raise ValueError("run JSON must be an object")
@@ -2002,6 +2113,9 @@ def build_provenance_manifest(
     obs_workflow_path = run_data.get("path", "")
     obs_run_id = run_data.get("id")
     target_run_id = expected_run_id if expected_run_id is not None else obs_run_id
+    max_attempt = run_data.get("run_attempt")
+    if not _is_strict_int(max_attempt) or max_attempt < 1:
+        max_attempt = None
 
     if isinstance(artifacts_payload, dict):
         pages: List[Any] = [artifacts_payload]
@@ -2018,7 +2132,8 @@ def build_provenance_manifest(
             if not isinstance(art, dict) or art.get("expired"):
                 continue
             wrun = art.get("workflow_run") or {}
-            if not isinstance(wrun, dict) or wrun.get("id") != target_run_id:
+            wrun_id = wrun.get("id") if isinstance(wrun, dict) else None
+            if not _is_strict_int(wrun_id) or wrun_id != target_run_id:
                 continue
             name = art.get("name")
             if not isinstance(name, str) or not name:
@@ -2028,9 +2143,14 @@ def build_provenance_manifest(
                 continue
             base = m.group("base")
             attempt = int(m.group("attempt"))
+            if base == "fm-gate-verdict-final":
+                continue
+            if max_attempt is not None and attempt > max_attempt:
+                continue
             verified_artifacts[name] = (base, attempt)
 
     lanes: Dict[str, Dict[str, Any]] = {}
+    selected_dirs: Dict[str, Tuple[int, Path]] = {}
     if artifacts_dir.is_dir():
         # Bind each downloaded verdict file strictly to its own per-artifact
         # directory (`actions/download-artifact` with `merge-multiple: false`),
@@ -2053,6 +2173,10 @@ def build_provenance_manifest(
             vfile = art_dir / f"verdict-{expected_lane}.json"
             if not vfile.is_file():
                 continue
+            prev = selected_dirs.get(expected_lane)
+            if prev is not None and attempt <= prev[0]:
+                continue
+            selected_dirs[expected_lane] = (attempt, art_dir)
             lanes[expected_lane] = {
                 "repository": obs_repo,
                 "workflow_path": obs_workflow_path,
@@ -2064,6 +2188,16 @@ def build_provenance_manifest(
                 "sha256": hashlib.sha256(vfile.read_bytes()).hexdigest(),
             }
 
+    if stage_dir is not None:
+        if stage_dir.exists():
+            shutil.rmtree(stage_dir)
+        stage_dir.mkdir(parents=True, exist_ok=True)
+        for lane_key, (_, src_dir) in sorted(selected_dirs.items()):
+            dst_dir = stage_dir / src_dir.name
+            shutil.copytree(src_dir, dst_dir)
+            if lane_key == "plan-policy" and (src_dir / "plan.json").is_file():
+                shutil.copy2(src_dir / "plan.json", stage_dir / "plan.json")
+
     return {"lanes": lanes}
 
 
@@ -2071,12 +2205,39 @@ def cmd_build_provenance_manifest(args: argparse.Namespace) -> int:
     try:
         run_data = json.loads(Path(args.run_json).read_text(encoding="utf-8"))
         artifacts_payload = json.loads(Path(args.artifacts_json).read_text(encoding="utf-8"))
+        stage_path = Path(args.stage_dir) if args.stage_dir else None
         manifest = build_provenance_manifest(
             Path(args.artifacts_dir),
             run_data,
             artifacts_payload,
             expected_run_id=args.expected_run_id,
+            stage_dir=stage_path,
         )
+        if args.expected_producer_out:
+            obs_repo = (run_data.get("repository") or {}).get("full_name", "")
+            obs_run_id = run_data.get("id")
+            obs_attempt = run_data.get("run_attempt")
+            expected_producer: Dict[str, Any] = {
+                "repository": obs_repo,
+                "workflow_path": ".github/workflows/pr-gate.yml",
+                "run_id": obs_run_id,
+                "run_attempt": obs_attempt,
+            }
+            if args.jobs_json and _is_strict_int(obs_run_id) and _is_strict_int(obs_attempt):
+                jobs_payload = json.loads(Path(args.jobs_json).read_text(encoding="utf-8"))
+                target_run_id = args.expected_run_id if args.expected_run_id is not None else obs_run_id
+                lane_attempts = derive_lane_run_attempts(
+                    jobs_payload,
+                    target_run_id,
+                    obs_attempt,
+                    run_started_at=run_data.get("run_started_at"),
+                )
+                if lane_attempts:
+                    expected_producer["lane_run_attempts"] = lane_attempts
+            _write_text(
+                Path(args.expected_producer_out),
+                json.dumps(expected_producer, indent=2, sort_keys=True) + "\n",
+            )
     except (OSError, json.JSONDecodeError, ValueError) as exc:
         print(f"ci outage: failed building provenance manifest: {exc}", file=sys.stderr)
         return EXIT_CI_OUTAGE
@@ -2142,7 +2303,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_prov.add_argument("--artifacts-dir", required=True)
     p_prov.add_argument("--run-json", required=True)
     p_prov.add_argument("--artifacts-json", required=True)
+    p_prov.add_argument("--jobs-json", default=None)
     p_prov.add_argument("--expected-run-id", type=int, default=None)
+    p_prov.add_argument("--stage-dir", default=None)
+    p_prov.add_argument("--expected-producer-out", default=None)
     p_prov.add_argument("--out", default=None)
     p_prov.set_defaults(func=cmd_build_provenance_manifest)
 
