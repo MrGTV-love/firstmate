@@ -319,7 +319,35 @@ SH
   printf '%s\n' "$crew_state_out" | grep -q 'state: spec-conflict' \
     || fail "fm-crew-state.sh did not map spec-conflict task to spec-conflict: $crew_state_out"
 
-  pass "spec-conflict surfaces in wake drain, maps to spec-conflict in fm-crew-state, emits overdue captain-visible open-loop row, and blocks --check-actions"
+  # Live watcher-to-wake regression: fm-status-append.sh -> premature done: -> fm-watch.sh --once -> .wake-queue + drain.
+  local wh="$TMP_ROOT/spec-conflict-watch"
+  mkdir -p "$wh/state" "$wh/config" "$wh/data" "$wh/wt" "$wh/fakebin"
+  git -C "$wh/wt" init -q
+  printf 'kind=ship\nmode=direct-PR\nyolo=off\nharness=grok\nbackend=tmux\nwindow=firstmate:fm-tw\nworktree=%s\n' "$wh/wt" > "$wh/state/tw.meta"
+  cat > "$wh/fakebin/tmux" <<'SH'
+#!/usr/bin/env bash
+case "$*" in
+  *list-windows*) printf 'fm-tw\n' ;;
+  *display-message*) printf '%%1\n' ;;
+  *capture-pane*) printf 'all quiet\n> \n' ;;
+esac
+exit 0
+SH
+  chmod +x "$wh/fakebin/tmux"
+  "$ROOT/bin/fm-status-append.sh" "$wh/state/tw.status" "spec-conflict [at=$now] [key=kw1]: input={a:1} spec=A test=B" >/dev/null \
+    || fail "fm-status-append.sh failed for spec-conflict"
+  "$ROOT/bin/fm-status-append.sh" "$wh/state/tw.status" "done [at=$now]: premature workaround" >/dev/null \
+    || fail "fm-status-append.sh failed for premature done"
+  FM_HOME="$wh" FM_BACKLOG_BACKEND=manual PATH="$wh/fakebin:$PATH" "$ROOT/bin/fm-watch.sh" --once >/dev/null 2>&1 || true
+  grep -q 'tw\.status' "$wh/state/.wake-queue" \
+    || fail "live fm-watch.sh --once did not enqueue a wake for spec-conflict"
+  local watch_drain_out
+  watch_drain_out=$(FM_HOME="$wh" FM_BACKLOG_BACKEND=manual "$DRAIN" 2>/dev/null) \
+    || fail "drain failed after live fm-watch.sh --once"
+  grep -F 'tw [key=kw1] spec-conflict: input={a:1} spec=A test=B' <<<"$watch_drain_out" >/dev/null \
+    || fail "drain after live watcher did not preserve spec-conflict across premature done: $watch_drain_out"
+
+  pass "spec-conflict surfaces in wake drain, maps to spec-conflict in fm-crew-state, emits overdue captain-visible open-loop row, blocks --check-actions, and wakes via live watcher"
 }
 
 test_buried_decision_still_surfaces
