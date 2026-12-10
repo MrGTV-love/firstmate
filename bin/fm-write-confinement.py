@@ -96,7 +96,7 @@ def ci_subpath_regex(root, rel):
     return under(root, "/".join(parts) + r"(/.*)?")
 
 
-def check_role_path_no_alias(worktree, rel, role):
+def check_role_path_no_alias(worktree, rel, role, skip_subtrees=()):
     current = Path(worktree)
     for segment in rel.split("/"):
         current = current / segment
@@ -108,6 +108,25 @@ def check_role_path_no_alias(worktree, rel, role):
         return
     if stat.S_ISREG(st.st_mode) and st.st_nlink > 1:
         raise ValueError(f"role {role} protected path {current} has hard link count {st.st_nlink}")
+    if stat.S_ISDIR(st.st_mode):
+        skip_abs = {str(Path(worktree) / s) for s in skip_subtrees}
+        for dirpath, dirnames, filenames in os.walk(current, followlinks=False):
+            kept_dirs = []
+            for dname in dirnames:
+                dpath = os.path.join(dirpath, dname)
+                if dpath in skip_abs:
+                    continue
+                if os.path.islink(dpath):
+                    raise ValueError(f"role {role} protected subtree {current} contains symlink {dpath} -> {os.readlink(dpath)}")
+                kept_dirs.append(dname)
+            dirnames[:] = kept_dirs
+            for fname in filenames:
+                fpath = os.path.join(dirpath, fname)
+                fst = os.lstat(fpath)
+                if stat.S_ISLNK(fst.st_mode):
+                    raise ValueError(f"role {role} protected subtree {current} contains symlink {fpath} -> {os.readlink(fpath)}")
+                if stat.S_ISREG(fst.st_mode) and fst.st_nlink > 1:
+                    raise ValueError(f"role {role} protected file {fpath} has hard link count {fst.st_nlink}")
 
 
 def role_confinement_rules(worktree, role):
@@ -123,7 +142,9 @@ def role_confinement_rules(worktree, role):
         raise ValueError(f"unknown worker role: {role}")
     rules = []
     anchors = []
-    for rel in protected + allowed:
+    for rel in protected:
+        check_role_path_no_alias(worktree, rel, role, skip_subtrees=allowed)
+    for rel in allowed:
         check_role_path_no_alias(worktree, rel, role)
     for rel in protected:
         target = worktree + "/" + rel

@@ -3,8 +3,8 @@
 # fm-brief.sh, and fm-spawn.sh. Runs CLI/profile/symlink checks on all platforms and
 # live macOS Seatbelt kernel probes on Darwin.
 set -euo pipefail
-# shellcheck source=tests/lib.sh
-. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+# shellcheck source=tests/fixtures.sh
+. "$(dirname "${BASH_SOURCE[0]}")/fixtures.sh"
 
 TMP_ROOT=$(fm_test_tmproot fm-write-confinement-role)
 HOME_DIR="$TMP_ROOT/home"
@@ -130,6 +130,17 @@ finally:
     (wt / "vernant_engine/tests").mkdir()
     (wt / "vernant_engine/tests/existing.py").write_text("assert True\n")
 
+# Hard-link alias refusal inside a protected directory (tests/existing.py <-> src/alias.py)
+alias_path = wt / "src/alias.py"
+os.link(wt / "tests/existing.py", alias_path)
+try:
+    res, _ = build("builder", "bad-hardlink.sb")
+    assert res.returncode != 0 and "hard link" in res.stderr, (res.returncode, res.stderr)
+finally:
+    alias_path.unlink()
+res_clean, _ = build("builder", "clean-after-hardlink.sb")
+assert res_clean.returncode == 0, f"builder build after unlinking hard link failed: {res_clean.stderr}"
+
 if sys.platform == "darwin":
     probe = r'''
 import json, sys
@@ -209,4 +220,91 @@ print(json.dumps({
     }, ("role=spec", spec_res)
 PY
 
-pass "role confinement (--role ship/builder/spec), symlink-escape refusals, and CLI validation"
+# 4. End-to-end fm-spawn.sh role persistence, relaunch preservation, and unconfined refusal
+install_fake_omp() {
+  cat > "$1/omp" <<'SH'
+#!/usr/bin/env bash
+case "${1:-}" in
+  --version) printf 'omp/18.1.20\n' ;;
+  usage) printf '{}\n' ;;
+esac
+exit 0
+SH
+  chmod +x "$1/omp"
+}
+
+if [ "$(uname -s)" = Darwin ]; then
+  # 4a. Default ship role persists role=ship
+  S_DIR="$TMP_ROOT/e2e-ship"
+  mkdir -p "$S_DIR"
+  S_FAKE=$(fm_test_make_spawn_fakebin "$S_DIR/fake")
+  install_fake_omp "$S_FAKE"
+  fm_test_spawn_home "$S_DIR/home" omp
+  fm_git_worktree "$S_DIR/proj" "$S_DIR/wt" "wt-ship"
+  fm_test_spawn_brief "$S_DIR/home" "role-e2e-ship"
+  fm_test_run_spawn "$S_DIR/home" "$S_DIR/wt" "$S_FAKE" "role-e2e-ship" "$S_DIR/proj" \
+    --mode direct-PR --yolo off >/dev/null
+  grep -qx 'role=ship' "$S_DIR/home/state/role-e2e-ship.meta" \
+    || fail "default ship spawn did not persist role=ship in .meta"
+
+  # 4b. --role builder persists role=builder, applies builder Seatbelt profile, and survives --relaunch
+  B_DIR="$TMP_ROOT/e2e-builder"
+  mkdir -p "$B_DIR"
+  B_FAKE=$(fm_test_make_spawn_fakebin "$B_DIR/fake")
+  install_fake_omp "$B_FAKE"
+  fm_test_spawn_home "$B_DIR/home" omp
+  fm_git_worktree "$B_DIR/proj" "$B_DIR/wt" "wt-builder"
+  fm_test_spawn_brief "$B_DIR/home" "role-e2e-builder"
+  fm_test_run_spawn "$B_DIR/home" "$B_DIR/wt" "$B_FAKE" "role-e2e-builder" "$B_DIR/proj" \
+    --mode direct-PR --yolo off --role builder >/dev/null
+  grep -qx 'role=builder' "$B_DIR/home/state/role-e2e-builder.meta" \
+    || fail "builder spawn did not persist role=builder in .meta"
+  grep -q 'deny file-write\* (subpath .*/tests"' "$B_DIR/home/state/role-e2e-builder.write-confinement.sb" \
+    || fail "builder spawn profile missing tests deny rule"
+
+  # Relaunch refuses --role override
+  if FM_HOME="$B_DIR/home" PATH="$B_FAKE:$PATH" \
+      "$ROOT/bin/fm-spawn.sh" --relaunch role-e2e-builder --role spec >/dev/null 2>&1; then
+    fail "--relaunch accepted --role override"
+  fi
+
+  # Relaunch preserves role=builder and regenerates builder profile (strict exit 0)
+  B_RL_BIN="$B_DIR/relaunch-bin"
+  mkdir -p "$B_RL_BIN"
+  cat > "$B_RL_BIN/tmux" <<SH
+#!/usr/bin/env bash
+case "\$*" in
+  *pane_current_command*) printf 'zsh\n'; exit 0 ;;
+esac
+exec "$B_FAKE/tmux" "\$@"
+SH
+  chmod +x "$B_RL_BIN/tmux"
+  rm -f "$B_DIR/home/state/role-e2e-builder.write-confinement.sb"
+  FM_FAKE_DUPLICATE_WINDOW="$(sed -n 's/^window=[^:]*://p' "$B_DIR/home/state/role-e2e-builder.meta")" \
+    fm_test_run_spawn "$B_DIR/home" "$B_DIR/wt" "$B_RL_BIN:$B_FAKE" "role-e2e-builder" --relaunch >/dev/null \
+    || fail "--relaunch failed for role-e2e-builder"
+  grep -qx 'role=builder' "$B_DIR/home/state/role-e2e-builder.meta" \
+    || fail "relaunch lost role=builder in .meta"
+  grep -q 'deny file-write\* (subpath .*/tests"' "$B_DIR/home/state/role-e2e-builder.write-confinement.sb" \
+    || fail "relaunch did not regenerate builder Seatbelt profile"
+
+  # 4c. --role builder on an unconfined harness (codex) fails closed
+  U_DIR="$TMP_ROOT/e2e-unconfined"
+  mkdir -p "$U_DIR"
+  U_FAKE=$(fm_test_make_spawn_fakebin "$U_DIR/fake")
+  cat > "$U_FAKE/codex" <<'SH'
+#!/usr/bin/env bash
+printf 'codex 0.1.0\n'
+exit 0
+SH
+  chmod +x "$U_FAKE/codex"
+  fm_test_spawn_home "$U_DIR/home" codex
+  fm_git_worktree "$U_DIR/proj" "$U_DIR/wt" "wt-unconfined"
+  fm_test_spawn_brief "$U_DIR/home" "role-e2e-unconfined"
+  unconfined_out=$(fm_test_run_spawn "$U_DIR/home" "$U_DIR/wt" "$U_FAKE" "role-e2e-unconfined" "$U_DIR/proj" \
+    --mode direct-PR --yolo off --harness codex --role builder 2>&1) && fail "builder role launched on unconfined codex harness"
+  printf '%s\n' "$unconfined_out" | grep -q "requires macOS Seatbelt write confinement" \
+    || fail "unconfined builder refusal missing expected reason: $unconfined_out"
+fi
+
+pass "role confinement (--role ship/builder/spec), symlink/hard-link alias refusals, e2e persistence, and unconfined refusal"

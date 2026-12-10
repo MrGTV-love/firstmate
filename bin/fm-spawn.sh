@@ -7103,6 +7103,10 @@ if [ "$KIND" != secondmate ]; then
     Linux:*) WRITE_CONFINEMENT=unconfined-linux ;;
     *) WRITE_CONFINEMENT="unconfined-other-os-$HARNESS" ;;
   esac
+  if [ "$ROLE" != ship ] && [ "$WRITE_CONFINEMENT" != seatbelt-v1 ]; then
+    confinement_refuse false "role '$ROLE' requires macOS Seatbelt write confinement (harness omp or claude on Darwin); refusing unconfined launch ($WRITE_CONFINEMENT)"
+    exit 1
+  fi
   confinement_coverage_decision=warn
   [ "$WRITE_CONFINEMENT" != seatbelt-v1 ] || confinement_coverage_decision=allow
   "$SCRIPT_DIR/fm-guard-event.sh" spawn-confinement-coverage "$confinement_coverage_decision" --source-ok true \
