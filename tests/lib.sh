@@ -2204,7 +2204,7 @@ fm_test_wait_until() (
     esac
   done
   [ "$#" -gt 0 ] || return 2
-  [ "$pid" -gt 0 ] || [ "${#paths[@]}" -gt 0 ] || return 2
+  [ "$pid" -gt 0 ] || { [ -n "${paths+set}" ] && [ "${#paths[@]}" -gt 0 ]; } || return 2
   read_count() {
     count=0
     [ ! -e "$tally" ] || count=$(cat "$tally" 2>/dev/null) || count=''
@@ -2215,7 +2215,7 @@ fm_test_wait_until() (
   progress_record=$(mktemp "$FM_TEST_TMPDIR/.fm-test-wait.XXXXXX") || return 2
   trap 'rm -f "$progress_record"' EXIT
   observer=(python3 "$ROOT/bin/fm-duration.py" progress-check "$progress_record" "$pid" "$inactivity")
-  [ "${#paths[@]}" -eq 0 ] || observer+=("${paths[@]}")
+  [ -z "${paths+set}" ] || [ "${#paths[@]}" -eq 0 ] || observer+=("${paths[@]}")
   [ "$pid" -eq 0 ] || observer+=(--while-alive)
   [ "$inactivity" = default ] \
     || cadence=$(awk -v seconds="$inactivity" 'BEGIN { ticks = int(seconds * 2.5); print (ticks < 1 ? 1 : (ticks > 10 ? 10 : ticks)) }') \
