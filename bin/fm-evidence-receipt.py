@@ -605,9 +605,10 @@ def _strip_fenced_blocks(text: str) -> str:
     in_comment = False
     for line in text.splitlines():
         if fence_char:
-            indent = len(line) - len(line.lstrip(" "))
-            if indent <= 3 and not line.startswith("\t"):
-                stripped = line[indent:]
+            expanded = line.expandtabs(4)
+            indent = len(expanded) - len(expanded.lstrip(" "))
+            if indent <= 3:
+                stripped = expanded[indent:]
                 if stripped.startswith(fence_char * fence_len) and stripped.strip(fence_char).strip() == "":
                     fence_char = ""
                     fence_len = 0
@@ -619,7 +620,7 @@ def _strip_fenced_blocks(text: str) -> str:
                 continue
             cleaned = cleaned[end_idx + 3 :]
             in_comment = False
-        if cleaned.startswith("    ") or cleaned.startswith("\t"):
+        if cleaned.expandtabs(4).startswith("    "):
             continue
         while "<!--" in cleaned:
             start_idx = cleaned.find("<!--")
@@ -629,9 +630,10 @@ def _strip_fenced_blocks(text: str) -> str:
                 in_comment = True
                 break
             cleaned = cleaned[:start_idx] + cleaned[end_idx + 3 :]
-        indent = len(cleaned) - len(cleaned.lstrip(" "))
+        expanded = cleaned.expandtabs(4)
+        indent = len(expanded) - len(expanded.lstrip(" "))
         if indent <= 3:
-            stripped = cleaned[indent:]
+            stripped = expanded[indent:]
             if stripped.startswith("```") or stripped.startswith("~~~"):
                 ch = stripped[0]
                 run = len(stripped) - len(stripped.lstrip(ch))
