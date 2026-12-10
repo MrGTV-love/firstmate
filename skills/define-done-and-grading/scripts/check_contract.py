@@ -54,9 +54,16 @@ FIELD_RE = re.compile(r"^\s{2,7}-\s+(?P<name>[A-Za-z][A-Za-z /_-]*?):\s*(?P<val>
 BULLET_RE = re.compile(r"^-\s+(.+)$")
 INLINE_CODE_RE = re.compile(r"`([^`\n]+)`")
 # A grader named as doing part of a check, e.g. "plus grader review" or "the grader confirms"
+# or, actor last, "reviewed by the grader". "human-readable" and "read-only" name no actor's act.
+_HYBRID_ACTOR = r"\b(?:grader|reviewer|human)s?\b(?![- ]readable)"
+_HYBRID_JUDGE = (
+    r"review|check|inspect|judg|compar|confirm|verif|validat|evaluat|assess(?!ment)|approv|examin"
+    r"|decid|determin(?!is)|agree|sign-?off"
+)
 HYBRID_GRADER_RE = re.compile(
-    r"\b(?:grader|reviewer|human)s?\b[^.;\n]{0,40}?"
-    r"\b(?:review|check|scan|inspect|render|spot|notes|judg|compar|read|open|confirm|recomput)\w*",
+    _HYBRID_ACTOR + r"[^.;\n]{0,40}?\b(?:" + _HYBRID_JUDGE
+    + r"|scan|render|spot|notes|read(?!-only|able)|open|recomput)\w*"
+    r"|\b(?:" + _HYBRID_JUDGE + r")\w*[^.;\n]{0,20}?\b(?:by|from)\s+(?:[\w-]+\s+){0,3}?" + _HYBRID_ACTOR,
     re.IGNORECASE,
 )
 

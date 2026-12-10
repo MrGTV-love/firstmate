@@ -72,7 +72,7 @@ Reuse evidence when its provenance, scope, required independence, revision (incl
 
 Distinguish product defects, validator defects, evidence gaps, environment or authority limitations, and contract questions. Name the affected component, adopted requirement and clearing condition before recommending a repair. If an outcome is already forbidden but its check misses it, report a validator gap, not an additional product requirement. Findings may span categories.
 
-A defect that no adopted criterion, population, or necessary usability and safety condition covers is a **proposed amendment**: report it for the owner to adopt in a later revision, and grade this revision on the criteria it was adopted with.
+A defect that leaves the contract's intended outcome intact and that no adopted criterion, population, or necessary usability and safety condition covers is a **proposed amendment**: report it for the owner to adopt in a later revision, and grade this revision on the criteria it was adopted with.
 
 A defective validator leaves the requirement intact. Obtain alternative valid evidence where authorized; replacing explicitly mandated evidence requires the proper contract decision.
 
