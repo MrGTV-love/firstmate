@@ -241,3 +241,5 @@ If you have changed away from the firstmate home in an interactive shell, invoke
 The worker Docker instructions rendered by [`fm-brief.sh`](../bin/fm-brief.sh) own how ship and scout workers mark resources and isolate Supabase configuration.
 
 [`tests/fm-teardown-docker.test.sh`](../tests/fm-teardown-docker.test.sh) provides portable regression coverage; [`tests/fm-task-docker-live-e2e.test.sh`](../tests/fm-task-docker-live-e2e.test.sh) checks the library against a real Docker daemon and declares its prerequisites through [`fm_live_gate`](../tests/lib.sh).
+
+<!-- stage2 u2 docs-only hosted timing proof -->
