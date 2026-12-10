@@ -3239,6 +3239,89 @@ PY
   pass "auto-review ignores no-mistakes state.sqlite and requires a recorded review-records.jsonl PASS"
 }
 
+test_v3_evidence_receipt_merge_gate() {
+  local case_dir rc head_sha tree_sha tests_sha reg_sha
+  case_dir=$(make_case github-v3-evidence-receipt)
+  mkdir -p "$case_dir/wt/tests" "$case_dir/home/config" "$case_dir/home/data/task-x1"
+  git -C "$case_dir/wt" init -q
+  git -C "$case_dir/wt" config user.email "test@example.com"
+  git -C "$case_dir/wt" config user.name "Test"
+  printf 'def test_ok():\n    assert True\n' > "$case_dir/wt/tests/test_ok.py"
+  git -C "$case_dir/wt" add tests/test_ok.py
+  git -C "$case_dir/wt" commit -q -m "v3 head"
+  head_sha=$(git -C "$case_dir/wt" rev-parse HEAD)
+  tree_sha=$(git -C "$case_dir/wt" rev-parse "${head_sha}^{tree}")
+  tests_sha=$(python3 "$ROOT/bin/fm-evidence-receipt.py" tree-sha256 --repo "$case_dir/wt" --subpath tests --ref "$head_sha")
+  reg_sha=$(printf 'reg-v1' | openssl dgst -sha256 | awk '{print $NF}')
+  add_gh_mocks "$case_dir" "$head_sha"
+  : > "$case_dir/gh-axi.log"
+
+  printf '# Contract\n- v3-evidence-receipt: required\n' > "$case_dir/home/data/task-x1/contract.md"
+  openssl genpkey -algorithm ED25519 -out "$case_dir/signer.key" 2>/dev/null
+  openssl pkey -in "$case_dir/signer.key" -pubout -out "$case_dir/home/config/v3-receipt-pubkey.pem" 2>/dev/null
+
+  rc=0
+  run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/51 \
+    > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
+  expect_code 1 "$rc" "v3-receipt: missing receipt must block merge"
+
+  python3 - "$case_dir/home/data/task-x1/evidence-receipt.json" "$tree_sha" "$tests_sha" "$reg_sha" <<'PY'
+import json, sys
+from pathlib import Path
+out_p, tree_sha, tests_sha, reg_sha = sys.argv[1:5]
+doc = {
+    "schema_version": "v3-evidence-receipt.v1",
+    "candidate_tree_sha": tree_sha,
+    "test_suite_sha": tests_sha,
+    "obligation_registry_sha": reg_sha,
+    "pure_core": {
+        "schema_version": "v3-partition-witness.v1",
+        "witnesses": [{"obligation_id": "OBL-1", "partition_id": "P-1", "test_nodeid": "tests/test_ok.py::test_ok"}],
+        "missing_partitions": [],
+    },
+    "survivors": {
+        "schema_version": "v3-mutant-survivors.v1",
+        "total_mutants": 1,
+        "killed": 1,
+        "rows": [],
+    },
+    "interleaving": {
+        "schema_version": "v3-interleaving.v1",
+        "schedules_run": 1,
+        "violations": 0,
+    },
+    "residual_risk_disclosures": {
+        "large_instance_optimality_gap": "Bounded.",
+        "shared_spec_builder_blind_spot": "Shared assumptions.",
+        "sampling_and_schedule_bound": "Enumerated schedules.",
+    },
+}
+Path(out_p).write_bytes(json.dumps(doc, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("ascii"))
+PY
+  openssl pkeyutl -sign -inkey "$case_dir/signer.key" -rawin \
+    -in "$case_dir/home/data/task-x1/evidence-receipt.json" \
+    -out "$case_dir/home/data/task-x1/evidence-receipt.sig"
+  cp "$case_dir/home/data/task-x1/evidence-receipt.sig" "$case_dir/good.sig"
+  python3 -c 'from pathlib import Path; p=Path("'"$case_dir/home/data/task-x1/evidence-receipt.sig"'"); b=bytearray(p.read_bytes()); b[0]^=0xFF; p.write_bytes(bytes(b))'
+
+  rc=0
+  run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/51 \
+    > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
+  expect_code 1 "$rc" "v3-receipt: bad signature must block merge"
+
+  cp "$case_dir/good.sig" "$case_dir/home/data/task-x1/evidence-receipt.sig"
+  rc=0
+  FM_EVIDENCE_LOCKED_TESTS_SHA="$tests_sha" \
+    run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/51 \
+    > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
+  expect_code 0 "$rc" "v3-receipt: valid receipt must permit merge: $(cat "$case_dir/stderr")"
+  assert_grep 'evidence-receipt: PASS' "$case_dir/stderr" \
+    "v3-receipt: expected PASS line on stderr"
+  assert_grep '"schema":"fm-evidence-receipt-audit.v1"' "$case_dir/state/evidence-receipts.jsonl" \
+    "v3-receipt: audit ledger missing verified entry"
+  pass "fm-pr-merge enforces Ed25519 v3 evidence receipt when required by contract"
+}
+
 pr_merge_test_cases=(
 test_auto_review_ignores_nm_sqlite_and_requires_review_records
 test_auto_review_green_uncovered_pr_is_read_recorded_and_merged
@@ -3332,5 +3415,6 @@ test_missing_meta_refuses_before_merge
 test_malformed_url_refuses_before_merge
 test_rejects_unsafe_url_segments_before_recording
 test_repo_override_args_refuse_before_recording
+test_v3_evidence_receipt_merge_gate
 )
 fm_test_run_cases "${pr_merge_test_cases[@]}" -- "$@"

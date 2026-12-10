@@ -1,0 +1,277 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+VERIFIER="$ROOT/bin/fm-evidence-receipt.py"
+
+TMP="$(mktemp -d "${TMPDIR:-/tmp}/fm-evidence-receipt.XXXXXX")"
+trap 'rm -rf "$TMP"' EXIT
+
+PASS=0
+FAIL=0
+
+ok() {
+  PASS=$((PASS + 1))
+  printf 'ok - %s\n' "$1"
+}
+
+fail() {
+  FAIL=$((FAIL + 1))
+  printf 'not ok - %s\n' "$1" >&2
+}
+
+assert_rc() {
+  local want="$1" got="$2" label="$3"
+  if [ "$got" -eq "$want" ]; then
+    ok "$label"
+  else
+    fail "$label (want exit $want, got $got)"
+  fi
+}
+
+# Set up an isolated FM_HOME and a real git repo with /tests.
+FM_HOME="$TMP/home"
+REPO="$TMP/repo"
+mkdir -p "$FM_HOME/config" "$FM_HOME/state" "$FM_HOME/data/demo" "$REPO/tests" "$REPO/src"
+
+git -C "$REPO" init -q
+git -C "$REPO" config user.email "test@example.com"
+git -C "$REPO" config user.name "Test"
+printf 'def fee(x):\n    return x\n' > "$REPO/src/fee.py"
+printf 'def test_fee():\n    assert True\n' > "$REPO/tests/test_fee.py"
+git -C "$REPO" add src/fee.py tests/test_fee.py
+git -C "$REPO" commit -q -m "initial"
+
+HEAD_SHA="$(git -C "$REPO" rev-parse HEAD)"
+TREE_SHA="$(git -C "$REPO" rev-parse "${HEAD_SHA}^{tree}")"
+TESTS_SHA="$(python3 "$VERIFIER" tree-sha256 --repo "$REPO" --subpath tests --ref "$HEAD_SHA")"
+REG_SHA="$(printf 'registry-v1' | openssl dgst -sha256 | awk '{print $NF}')"
+
+# Generate Ed25519 keypairs via openssl (signer, wrong signer, principal).
+openssl genpkey -algorithm ED25519 -out "$TMP/signer.key" 2>/dev/null
+openssl pkey -in "$TMP/signer.key" -pubout -out "$FM_HOME/config/v3-receipt-pubkey.pem" 2>/dev/null
+openssl genpkey -algorithm ED25519 -out "$TMP/wrong.key" 2>/dev/null
+openssl pkey -in "$TMP/wrong.key" -pubout -out "$TMP/wrong.pub.pem" 2>/dev/null
+openssl genpkey -algorithm ED25519 -out "$TMP/principal.key" 2>/dev/null
+openssl pkey -in "$TMP/principal.key" -pubout -out "$TMP/principal.pub.pem" 2>/dev/null
+
+make_receipt() {
+  local out_json="$1" out_sig="$2" key_file="$3" mode="${4:-valid}"
+  python3 - "$out_json" "$TREE_SHA" "$TESTS_SHA" "$REG_SHA" "$mode" "$TMP/principal.key" <<'PY'
+import base64, hashlib, json, subprocess, sys, tempfile
+from pathlib import Path
+
+out_json, tree_sha, tests_sha, reg_sha, mode, principal_key = sys.argv[1:7]
+
+def canonical(obj):
+    return json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=True, allow_nan=False).encode("ascii")
+
+rows = []
+if mode == "evidence_gap":
+    rows.append({
+        "obligation_id": "OBL-1",
+        "mutant_id": "m-1",
+        "mutant_sha256": "a" * 64,
+        "bucket": "evidence_gap",
+        "reason": "untested branch",
+        "principal_waiver_id": None,
+        "principal_attestation": None,
+    })
+elif mode == "principal_waived":
+    row = {
+        "obligation_id": "OBL-1",
+        "mutant_id": "m-2",
+        "mutant_sha256": "b" * 64,
+        "bucket": "principal_waived",
+        "reason": "equivalent decimal rounding",
+        "principal_waiver_id": "PW-001",
+    }
+    binding = canonical({
+        "schema_version": "v3-principal-waiver.v1",
+        "obligation_id": row["obligation_id"],
+        "mutant_id": row["mutant_id"],
+        "mutant_sha256": row["mutant_sha256"],
+        "reason": row["reason"],
+        "principal_waiver_id": row["principal_waiver_id"],
+        "principal_approved_by": "principal@vernant",
+    })
+    with tempfile.TemporaryDirectory() as td:
+        msg_p = Path(td) / "binding.bin"
+        sig_p = Path(td) / "binding.sig"
+        msg_p.write_bytes(binding)
+        subprocess.run(
+            ["openssl", "pkeyutl", "-sign", "-inkey", principal_key, "-rawin", "-in", str(msg_p), "-out", str(sig_p)],
+            check=True,
+        )
+        sig_b64 = base64.b64encode(sig_p.read_bytes()).decode("ascii")
+    row["principal_attestation"] = {
+        "principal_approved_by": "principal@vernant",
+        "waiver_sha256": hashlib.sha256(binding).hexdigest(),
+        "signature_b64": sig_b64,
+    }
+    rows.append(row)
+
+doc = {
+    "schema_version": "v3-evidence-receipt.v1",
+    "candidate_tree_sha": ("0" * 40) if mode == "stale_tree" else tree_sha,
+    "test_suite_sha": ("1" * 64) if mode == "bad_tests_sha" else tests_sha,
+    "obligation_registry_sha": reg_sha,
+    "pure_core": {
+        "schema_version": "v3-partition-witness.v1",
+        "witnesses": [{"obligation_id": "OBL-1", "partition_id": "P-1", "test_nodeid": "tests/test_fee.py::test_fee"}],
+        "missing_partitions": ["P-2"] if mode == "missing_partition" else [],
+    },
+    "survivors": {
+        "schema_version": "v3-mutant-survivors.v1",
+        "total_mutants": 3,
+        "killed": 3 if not rows else 2,
+        "rows": rows,
+    },
+    "interleaving": {
+        "schema_version": "v3-interleaving.v1",
+        "schedules_run": 4,
+        "violations": 1 if mode == "violations" else 0,
+    },
+    "residual_risk_disclosures": {
+        "large_instance_optimality_gap": "" if mode == "empty_disclosure" else "Bounded to small-instance oracle checks.",
+        "shared_spec_builder_blind_spot": "Spec and builder share upstream domain assumptions.",
+        "sampling_and_schedule_bound": "Interleaving checks cover enumerated schedules only.",
+    },
+}
+Path(out_json).write_bytes(canonical(doc))
+PY
+  openssl pkeyutl -sign -inkey "$key_file" -rawin -in "$out_json" -out "$out_sig"
+}
+
+# 1. Valid receipt passes and writes audit record.
+make_receipt "$TMP/valid.json" "$TMP/valid.sig" "$TMP/signer.key" valid
+rc=0
+out="$(FM_HOME="$FM_HOME" python3 "$VERIFIER" verify \
+  --pr "https://github.com/MrGTV-love/vernant/pull/9999" \
+  --head "$HEAD_SHA" --task demo --repo "$REPO" \
+  --receipt "$TMP/valid.json" --sig "$TMP/valid.sig" \
+  --locked-tests-sha "$TESTS_SHA" --locked-tests-path tests --check-index 2>&1)" || rc=$?
+assert_rc 0 "$rc" "valid receipt verifies at exact head and locked tests tree"
+case "$out" in
+  *"evidence-receipt: PASS"*) ok "valid receipt prints PASS summary" ;;
+  *) fail "valid receipt missing PASS summary: $out" ;;
+esac
+if grep -q '"schema":"fm-evidence-receipt-audit.v1"' "$FM_HOME/state/evidence-receipts.jsonl"; then
+  ok "audit ledger records verified receipt"
+else
+  fail "audit ledger missing verified receipt"
+fi
+
+# 2. Bad signature fails closed.
+cp "$TMP/valid.sig" "$TMP/bad.sig"
+python3 -c 'from pathlib import Path; p=Path("'"$TMP/bad.sig"'"); b=bytearray(p.read_bytes()); b[0]^=0xFF; p.write_bytes(bytes(b))'
+rc=0
+FM_HOME="$FM_HOME" python3 "$VERIFIER" verify \
+  --pr "https://github.com/MrGTV-love/vernant/pull/9999" \
+  --head "$HEAD_SHA" --repo "$REPO" \
+  --receipt "$TMP/valid.json" --sig "$TMP/bad.sig" >/dev/null 2>&1 || rc=$?
+assert_rc 1 "$rc" "corrupted signature fails closed"
+
+# 3. Wrong public key fails closed.
+rc=0
+FM_HOME="$FM_HOME" python3 "$VERIFIER" verify \
+  --pr "https://github.com/MrGTV-love/vernant/pull/9999" \
+  --head "$HEAD_SHA" --repo "$REPO" \
+  --pubkey "$TMP/wrong.pub.pem" \
+  --receipt "$TMP/valid.json" --sig "$TMP/valid.sig" >/dev/null 2>&1 || rc=$?
+assert_rc 1 "$rc" "wrong public key fails closed"
+
+# 4. Stale candidate_tree_sha fails closed.
+make_receipt "$TMP/stale.json" "$TMP/stale.sig" "$TMP/signer.key" stale_tree
+rc=0
+FM_HOME="$FM_HOME" python3 "$VERIFIER" verify \
+  --pr "https://github.com/MrGTV-love/vernant/pull/9999" \
+  --head "$HEAD_SHA" --repo "$REPO" \
+  --receipt "$TMP/stale.json" --sig "$TMP/stale.sig" >/dev/null 2>&1 || rc=$?
+assert_rc 1 "$rc" "stale candidate_tree_sha fails closed"
+
+# 5. Mismatched locked_tests_tree_sha fails closed.
+make_receipt "$TMP/badtests.json" "$TMP/badtests.sig" "$TMP/signer.key" bad_tests_sha
+rc=0
+FM_HOME="$FM_HOME" python3 "$VERIFIER" verify \
+  --pr "https://github.com/MrGTV-love/vernant/pull/9999" \
+  --head "$HEAD_SHA" --repo "$REPO" \
+  --locked-tests-sha "$TESTS_SHA" \
+  --receipt "$TMP/badtests.json" --sig "$TMP/badtests.sig" >/dev/null 2>&1 || rc=$?
+assert_rc 1 "$rc" "mismatched locked_tests_tree_sha fails closed"
+
+# 6. evidence_gap > 0 fails closed.
+make_receipt "$TMP/gap.json" "$TMP/gap.sig" "$TMP/signer.key" evidence_gap
+rc=0
+FM_HOME="$FM_HOME" python3 "$VERIFIER" verify \
+  --pr "https://github.com/MrGTV-love/vernant/pull/9999" \
+  --head "$HEAD_SHA" --repo "$REPO" \
+  --receipt "$TMP/gap.json" --sig "$TMP/gap.sig" >/dev/null 2>&1 || rc=$?
+assert_rc 1 "$rc" "evidence_gap survivor fails closed"
+
+# 7. interleaving violations > 0 fails closed.
+make_receipt "$TMP/viol.json" "$TMP/viol.sig" "$TMP/signer.key" violations
+rc=0
+FM_HOME="$FM_HOME" python3 "$VERIFIER" verify \
+  --pr "https://github.com/MrGTV-love/vernant/pull/9999" \
+  --head "$HEAD_SHA" --repo "$REPO" \
+  --receipt "$TMP/viol.json" --sig "$TMP/viol.sig" >/dev/null 2>&1 || rc=$?
+assert_rc 1 "$rc" "interleaving violations > 0 fails closed"
+
+# 8. Empty residual-risk disclosure fails closed.
+make_receipt "$TMP/empty.json" "$TMP/empty.sig" "$TMP/signer.key" empty_disclosure
+rc=0
+FM_HOME="$FM_HOME" python3 "$VERIFIER" verify \
+  --pr "https://github.com/MrGTV-love/vernant/pull/9999" \
+  --head "$HEAD_SHA" --repo "$REPO" \
+  --receipt "$TMP/empty.json" --sig "$TMP/empty.sig" >/dev/null 2>&1 || rc=$?
+assert_rc 1 "$rc" "empty residual-risk disclosure fails closed"
+
+# 9. principal_waived requires trusted principal pubkey, and passes with it.
+make_receipt "$TMP/waived.json" "$TMP/waived.sig" "$TMP/signer.key" principal_waived
+rc=0
+FM_HOME="$FM_HOME" python3 "$VERIFIER" verify \
+  --pr "https://github.com/MrGTV-love/vernant/pull/9999" \
+  --head "$HEAD_SHA" --repo "$REPO" \
+  --receipt "$TMP/waived.json" --sig "$TMP/waived.sig" >/dev/null 2>&1 || rc=$?
+assert_rc 1 "$rc" "principal_waived without principal pubkey fails closed"
+
+rc=0
+FM_HOME="$FM_HOME" python3 "$VERIFIER" verify \
+  --pr "https://github.com/MrGTV-love/vernant/pull/9999" \
+  --head "$HEAD_SHA" --repo "$REPO" \
+  --principal-pubkey "$TMP/principal.pub.pem" \
+  --receipt "$TMP/waived.json" --sig "$TMP/waived.sig" >/dev/null 2>&1 || rc=$?
+assert_rc 0 "$rc" "principal_waived with trusted principal pubkey passes"
+
+# 10. git update-index tampering on /tests fails closed with locked_tests_tree_sha mismatch.
+TAMPER_BLOB="$(printf 'def test_fee():\n    assert False  # tampered\n' | git -C "$REPO" hash-object -w --stdin)"
+git -C "$REPO" update-index --cacheinfo "100644,${TAMPER_BLOB},tests/test_fee.py"
+rc=0
+err_out="$(FM_HOME="$FM_HOME" python3 "$VERIFIER" verify \
+  --pr "https://github.com/MrGTV-love/vernant/pull/9999" \
+  --head "$HEAD_SHA" --repo "$REPO" \
+  --locked-tests-path tests --check-index \
+  --receipt "$TMP/valid.json" --sig "$TMP/valid.sig" 2>&1)" || rc=$?
+assert_rc 1 "$rc" "git update-index mutation of /tests fails closed"
+case "$err_out" in
+  *"locked_tests_tree_sha mismatch"*)
+    ok "git update-index failure reports locked_tests_tree_sha mismatch"
+    ;;
+  *)
+    fail "git update-index failure did not report locked_tests_tree_sha mismatch: $err_out"
+    ;;
+esac
+
+# 11. check-contract detects v3-evidence-receipt: required and skips non-v3 contracts.
+printf '# Contract\n- v3-evidence-receipt: required\n' > "$TMP/v3-contract.md"
+printf '# Contract\n- ordinary PR\n' > "$TMP/plain-contract.md"
+rc=0
+python3 "$VERIFIER" check-contract --contract "$TMP/v3-contract.md" || rc=$?
+assert_rc 0 "$rc" "check-contract returns 0 when v3-evidence-receipt: required"
+rc=0
+python3 "$VERIFIER" check-contract --contract "$TMP/plain-contract.md" || rc=$?
+assert_rc 3 "$rc" "check-contract returns 3 when not required"
+
+printf 'summary: passed=%d failed=%d\n' "$PASS" "$FAIL"
+[ "$FAIL" -eq 0 ]

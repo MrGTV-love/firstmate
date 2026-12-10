@@ -803,13 +803,53 @@ $verification
 VERIFICATION
 }
 
+require_v3_evidence_receipt() {
+  local contract_path cc_status=0 receipt_file sig_file receipt_repo="" cand verify_out verify_status=0
+  local verify_args=()
+  contract_path="${FM_EVIDENCE_CONTRACT:-$FM_HOME/data/$ID/contract.md}"
+  python3 "$SCRIPT_DIR/fm-evidence-receipt.py" check-contract --contract "$contract_path" || cc_status=$?
+  if [ "$cc_status" -eq 3 ]; then
+    return 0
+  fi
+  if [ "$cc_status" -ne 0 ]; then
+    return 1
+  fi
+  receipt_file="${FM_EVIDENCE_RECEIPT_FILE:-$FM_HOME/data/$ID/evidence-receipt.json}"
+  sig_file="${FM_EVIDENCE_SIG_FILE:-$FM_HOME/data/$ID/evidence-receipt.sig}"
+  for cand in "${FM_EVIDENCE_REPO:-}" "${MERGE_WORKTREE:-}" "$FM_HOME"; do
+    [ -n "$cand" ] && [ -d "$cand" ] || continue
+    if git -C "$cand" --no-replace-objects rev-parse --verify "${FM_PR_MERGE_HEAD}^{tree}" >/dev/null 2>&1; then
+      receipt_repo="$cand"
+      break
+    fi
+  done
+  verify_args=(
+    verify
+    --pr "$URL"
+    --head "$FM_PR_MERGE_HEAD"
+    --task "$ID"
+    --require-repo
+    --receipt "$receipt_file"
+    --sig "$sig_file"
+  )
+  [ -z "$receipt_repo" ] || verify_args+=(--repo "$receipt_repo")
+  [ -z "${FM_EVIDENCE_PUBKEY:-}" ] || verify_args+=(--pubkey "$FM_EVIDENCE_PUBKEY")
+  [ -z "${FM_EVIDENCE_LOCKED_TESTS_SHA:-}" ] || verify_args+=(--locked-tests-sha "$FM_EVIDENCE_LOCKED_TESTS_SHA")
+  [ -z "${FM_EVIDENCE_LOCKED_TESTS_PATH:-}" ] || verify_args+=(--locked-tests-path "$FM_EVIDENCE_LOCKED_TESTS_PATH" --check-index)
+  verify_out=$(FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" \
+    python3 "$SCRIPT_DIR/fm-evidence-receipt.py" ${verify_args[@]+"${verify_args[@]}"} 2>&1) || verify_status=$?
+  printf '%s\n' "$verify_out" >&2
+  [ "$verify_status" -eq 0 ] || return "$verify_status"
+  return 0
+}
+
 repair_lane_path_is_gate_owner() {
   case "$1" in
     docs/guards/*|docs/defaults/*|.github/workflows/*|.no-mistakes.yaml|AGENTS.md|\
     bin/fm-*guard*|bin/fm-*lint*|bin/fm-*prepush*|\
     bin/fm-*defaults*|bin/fm-*test-run*|bin/fm-*pr-merge*|bin/fm-*pr-auto-review*|\
     bin/fm-*landing-loop*|bin/fm-*duration*|bin/fm-*cpu-pass*|bin/fm-*tested-tree*|\
-    bin/fm-*dod*|bin/fm-*premise-redesign*|bin/fm-review-record.py)
+    bin/fm-*dod*|bin/fm-*premise-redesign*|bin/fm-review-record.py|bin/fm-evidence-receipt.py)
       return 0
       ;;
   esac
@@ -2282,6 +2322,7 @@ case "$PROVIDER" in
       verify_repair_lane_ready || exit 1
     else
       require_recorded_review || exit 1
+      require_v3_evidence_receipt || exit 1
     fi
     # Off a merge queue, --auto lands now only in a state where gh merges at
     # once; in any other state GitHub arms auto-merge, which lands later,
@@ -2397,6 +2438,7 @@ case "$PROVIDER" in
       gitlab_merge_args=(--auto-merge=false)
     fi
     require_recorded_review || exit 1
+    require_v3_evidence_receipt || exit 1
     record_attended_override "$@"
     GITLAB_HOST="$FM_PR_HOST" glab mr merge "$PR_NUMBER" -R "$PROJECT_URL" \
       --sha "$FM_PR_MERGE_HEAD" --yes "$@" "${gitlab_merge_args[@]+"${gitlab_merge_args[@]}"}" || merge_status=$?
@@ -2431,6 +2473,7 @@ case "$PROVIDER" in
     # exposes no such flag on its own merge subcommand, so the API is called
     # directly through "tea api" instead.
     require_recorded_review || exit 1
+    require_v3_evidence_receipt || exit 1
     merge_output=$(tea api --login "$FORGEJO_LOGIN" --repo "$PR_OWNER/$PR_REPO" \
       -X POST "/repos/{owner}/{repo}/pulls/$PR_NUMBER/merge" \
       -f "Do=$forgejo_method" -f "head_commit_id=$FM_PR_MERGE_HEAD" 2>&1) || true
