@@ -6028,6 +6028,10 @@
         },
         {
           "file": "bin/fm-spawn.sh",
+          "match": "confinement_refuse false \"role '$ROLE' requires macOS Seatbelt write confinement (harness omp or claude on Darwin); refusing unconfined launch ($WRITE_CONFINEMENT)\""
+        },
+        {
+          "file": "bin/fm-spawn.sh",
           "match": "[ -n \"$confinement_claude_dirs\" ] || { confinement_refuse false \"cannot read the Claude config root $confinement_claude_root\"; exit 1; }"
         },
         {

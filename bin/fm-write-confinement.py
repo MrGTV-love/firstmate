@@ -4,6 +4,7 @@
 Usage: fm-write-confinement.py --worktree DIR --home DIR --config DIR
        --projects DIR --data DIR --state DIR --task ID
        --harness {omp,claude} --profile FILE
+       [--role {ship,spec,builder}]
        [--agent-dir DIR] [--branch NAME] [--protect DIR ...]
        [--claude-session UUID]
        fm-write-confinement.py --check-active STATE TASK
@@ -87,6 +88,98 @@ def regex(pattern):
 
 def under(root, pattern):
     return regex("^" + re.escape(root) + "/" + pattern + "$")
+
+
+def ci_subpath_regex(root, rel):
+    parts = ["".join(f"[{c.lower()}{c.upper()}]" if c.isalpha() else re.escape(c) for c in seg)
+             for seg in rel.split("/")]
+    return under(root, "/".join(parts) + r"(/.*)?")
+
+
+def check_role_path_no_alias(worktree, rel, role, skip_subtrees=()):
+    current = Path(worktree)
+    for segment in rel.split("/"):
+        current = current / segment
+        if current.is_symlink():
+            raise ValueError(f"role {role} protected path {current} is a symlink -> {os.readlink(current)}")
+    try:
+        st = current.lstat()
+    except FileNotFoundError:
+        return
+    if stat.S_ISREG(st.st_mode) and st.st_nlink > 1:
+        raise ValueError(f"role {role} protected path {current} has hard link count {st.st_nlink}")
+    if stat.S_ISDIR(st.st_mode):
+        skip_abs = {str(Path(worktree) / s) for s in skip_subtrees}
+        def _raise_walk_error(err):
+            raise ValueError(f"role {role} protected subtree {current} cannot be scanned: {err}") from err
+        for dirpath, dirnames, filenames in os.walk(current, followlinks=False, onerror=_raise_walk_error):
+            kept_dirs = []
+            for dname in dirnames:
+                dpath = os.path.join(dirpath, dname)
+                if dpath in skip_abs:
+                    continue
+                if os.path.islink(dpath):
+                    raise ValueError(f"role {role} protected subtree {current} contains symlink {dpath} -> {os.readlink(dpath)}")
+                kept_dirs.append(dname)
+            dirnames[:] = kept_dirs
+            for fname in filenames:
+                fpath = os.path.join(dirpath, fname)
+                fst = os.lstat(fpath)
+                if stat.S_ISLNK(fst.st_mode):
+                    raise ValueError(f"role {role} protected subtree {current} contains symlink {fpath} -> {os.readlink(fpath)}")
+                if stat.S_ISREG(fst.st_mode) and fst.st_nlink > 1:
+                    raise ValueError(f"role {role} protected file {fpath} has hard link count {fst.st_nlink}")
+
+
+def role_confinement_rules(worktree, role):
+    if role == "ship":
+        return [], []
+    if role == "builder":
+        protected = ("tests", "vernant_engine/tests", "specs", ".github", "scripts/ci")
+        allowed = ()
+    elif role == "spec":
+        protected = ("src", "vernant_engine", ".github", "scripts/ci")
+        allowed = ("vernant_engine/tests",)
+    else:
+        raise ValueError(f"unknown worker role: {role}")
+    rules = []
+    anchors = []
+    for rel in protected:
+        check_role_path_no_alias(worktree, rel, role, skip_subtrees=allowed)
+    for rel in allowed:
+        check_role_path_no_alias(worktree, rel, role)
+    for rel in protected:
+        target = worktree + "/" + rel
+        rules.append(f"(deny file-write* (subpath {quoted(target)}))")
+        rules.append("(deny file-write* " + ci_subpath_regex(worktree, rel) + ")")
+        rules.append(f"(deny file-link (subpath {quoted(target)}))")
+        current = Path(worktree)
+        segments = rel.split("/")
+        for idx, segment in enumerate(segments):
+            current = current / segment
+            if idx < len(segments) - 1 and not current.exists() and not current.is_symlink():
+                # Pre-create absent intermediate parent directories (invisible to
+                # git status) and anchor them against rename/delete/replacement,
+                # matching the existing <worktree>/.claude pattern, while keeping
+                # allowed sibling children (e.g. vernant_engine/domain or
+                # vernant_engine/tests) freely creatable.
+                current.mkdir(parents=True, exist_ok=True)
+            if current.is_dir() and not current.is_symlink():
+                anchors.append(str(current))
+    for rel in allowed:
+        parent = Path(worktree)
+        for segment in rel.split("/")[:-1]:
+            parent = parent / segment
+            if not parent.exists() and not parent.is_symlink():
+                parent.mkdir(parents=True, exist_ok=True)
+            if parent.is_dir() and not parent.is_symlink():
+                anchors.append(str(parent))
+        target = worktree + "/" + rel
+        rules.append(f"(allow file-write* (subpath {quoted(target)}))")
+        target_path = Path(target)
+        if target_path.is_dir() and not target_path.is_symlink():
+            anchors.append(str(target_path))
+    return rules, anchors
 
 
 def startup_read_rules(home):
@@ -391,6 +484,8 @@ def build(args):
         lines.append(f"(deny file-write* (subpath {quoted(path)}))")
     lines.append("(deny file-write* " + under(
         worktree, r"\.[Cc][Ll][Aa][Uu][Dd][Ee]/[Ww][Oo][Rr][Kk][Tt][Rr][Ee][Ee][Ss](/.*)?") + ")")
+    role_rules, role_anchors = role_confinement_rules(worktree, getattr(args, "role", "ship"))
+    lines += role_rules
     # The home duration ledger, its lock and its compaction scratch file.
     for name in ("", ".lock", ".compact"):
         lines.append(f"(allow file-write* (literal {quoted(data_root + '/command-durations.jsonl' + name)}))")
@@ -435,7 +530,7 @@ def build(args):
     lines += [f"(deny file-write* {item})" for item in harness_protected]
     # A protected folder, a folder holding protected entries, and every folder
     # above them refuse rename and deletion; creating children stays allowed.
-    anchors = deny + git_shared + claude_children + [state, common, home + "/tmp", claude_tmp, worktree]
+    anchors = deny + git_shared + claude_children + [state, common, home + "/tmp", claude_tmp, worktree] + role_anchors
     if wt_claude.is_dir() and not wt_claude.is_symlink():
         anchors.append(str(wt_claude))
     fixed = []
@@ -483,6 +578,7 @@ def main():
     for name in ("worktree", "home", "config", "projects", "data", "state", "task", "profile"):
         parser.add_argument("--" + name, required=True)
     parser.add_argument("--harness", choices=("omp", "claude"), required=True)
+    parser.add_argument("--role", choices=("ship", "spec", "builder"), default="ship")
     parser.add_argument("--agent-dir")
     parser.add_argument("--branch", default="")
     parser.add_argument("--claude-session")
