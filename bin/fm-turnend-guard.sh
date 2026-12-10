@@ -263,8 +263,25 @@ SUP_EPISODE_UNHEALTHY=0
 # Guard telemetry (docs/guard-spec.md "Instrumentation"). bin/fm-guard-event.sh
 # is the single writer and always exits 0, and both calls are best-effort, so
 # telemetry can never change this guard's decision or output.
+# Every row carries the supervision need as its rule, from a fixed set and in
+# the precedence the refusal text names it, so metrics can split blocks by
+# cause; a recovery allow carries the same rule, because bin/fm-guard-metrics.sh
+# pairs an allow only with denies of its own rule.
+need_rule() {
+  if [ "${FM_SUP_IN_FLIGHT:-0}" -gt 0 ]; then
+    printf 'tasks-in-flight'
+  elif [ "${FM_SUP_SOURCES:-0}" -gt 0 ]; then
+    printf 'process-event-sources'
+  elif [ "${FM_SUP_CHECKS:-0}" -gt 0 ]; then
+    printf 'custom-checks'
+  elif [ "${FM_SUP_QUEUE_PENDING:-false}" = true ]; then
+    printf 'queued-wakes'
+  else
+    printf 'relay-polling'
+  fi
+}
 guard_event() {
-  "$SCRIPT_DIR/fm-guard-event.sh" turnend-supervision-block "$@" --session "$SESSION_ID" 2>/dev/null || true
+  "$SCRIPT_DIR/fm-guard-event.sh" turnend-supervision-block "$@" --rule "$(need_rule)" --session "$SESSION_ID" 2>/dev/null || true
 }
 
 # An allow is a recovery only when this episode was unhealthy earlier: either
