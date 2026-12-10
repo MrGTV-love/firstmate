@@ -598,20 +598,23 @@ def _append_audit_record(state_dir: Path, record: dict[str, Any]) -> None:
 
 
 def _strip_fenced_blocks(text: str) -> str:
-    """Remove CommonMark fenced code blocks, indented code blocks, and block HTML comments (type 2)."""
+    """Remove CommonMark fenced code blocks, indented code blocks, and block HTML comments (including list-contained)."""
     out: list[str] = []
     fence_char = ""
     fence_len = 0
+    fence_max_indent = 3
     in_comment = False
+    list_marker_re = re.compile(r"^(?:[-*+]|\d+[.)])[ \t]+")
     for line in text.splitlines():
         if fence_char:
             expanded = line.expandtabs(4)
             indent = len(expanded) - len(expanded.lstrip(" "))
-            if indent <= 3:
+            if indent <= fence_max_indent:
                 stripped = expanded[indent:]
                 if stripped.startswith(fence_char * fence_len) and stripped.strip(fence_char).strip() == "":
                     fence_char = ""
                     fence_len = 0
+                    fence_max_indent = 3
             continue
         if in_comment:
             if "-->" in line:
@@ -622,18 +625,21 @@ def _strip_fenced_blocks(text: str) -> str:
             continue
         indent = len(expanded) - len(expanded.lstrip(" "))
         stripped = expanded[indent:]
-        if stripped.startswith("<!--"):
-            if "-->" not in stripped[4:]:
+        m_list = list_marker_re.match(stripped)
+        content_offset = indent + (len(m_list.group(0)) if m_list else 0)
+        candidate = stripped[len(m_list.group(0)) :] if m_list else stripped
+        if candidate.startswith("<!--"):
+            if "-->" not in candidate[4:]:
                 in_comment = True
             continue
-        fence_candidate = re.sub(r"^(?:[-*+]|\d+[.)])[ \t]+", "", stripped)
-        if fence_candidate.startswith("```") or fence_candidate.startswith("~~~"):
-            ch = fence_candidate[0]
-            run = len(fence_candidate) - len(fence_candidate.lstrip(ch))
-            info = fence_candidate[run:]
+        if candidate.startswith("```") or candidate.startswith("~~~"):
+            ch = candidate[0]
+            run = len(candidate) - len(candidate.lstrip(ch))
+            info = candidate[run:]
             if run >= 3 and (ch != "`" or "`" not in info):
                 fence_char = ch
                 fence_len = run
+                fence_max_indent = content_offset + 3
                 continue
         out.append(line)
     return "\n".join(out)
