@@ -348,7 +348,20 @@ SH
   grep -F 'tw [key=kw1] spec-conflict: input={a:1} spec=A test=B' <<<"$watch_drain_out" >/dev/null \
     || fail "drain after live watcher did not preserve spec-conflict across premature done: $watch_drain_out"
 
-  pass "spec-conflict surfaces in wake drain, maps to spec-conflict in fm-crew-state, emits overdue captain-visible open-loop row, blocks --check-actions, and wakes via live watcher"
+  # Fleet-snapshot projection: busy pane retains spec-conflict in open_decisions, and resolved clears it.
+  local snap_busy snap_resolved
+  snap_busy=$(FM_HOME="$wh" FM_BACKLOG_BACKEND=manual PATH="$wh/fakebin:$PATH" "$ROOT/bin/fm-fleet-snapshot.sh" 2>/dev/null) \
+    || fail "fm-fleet-snapshot.sh failed on busy spec-conflict task"
+  printf '%s\n' "$snap_busy" | grep -q '"verb": *"spec-conflict"' \
+    || fail "fm-fleet-snapshot.sh dropped spec-conflict from busy-pane open_decisions: $snap_busy"
+  "$ROOT/bin/fm-status-append.sh" "$wh/state/tw.status" "resolved [at=$now] [key=kw1]: captain chose spec=A" >/dev/null
+  snap_resolved=$(FM_HOME="$wh" FM_BACKLOG_BACKEND=manual PATH="$wh/fakebin:$PATH" "$ROOT/bin/fm-fleet-snapshot.sh" 2>/dev/null) \
+    || fail "fm-fleet-snapshot.sh failed after resolving spec-conflict"
+  if printf '%s\n' "$snap_resolved" | grep -q '"verb": *"spec-conflict"'; then
+    fail "fm-fleet-snapshot.sh retained spec-conflict after resolved [key=kw1]"
+  fi
+
+  pass "spec-conflict surfaces in wake drain, maps to spec-conflict in fm-crew-state, emits overdue captain-visible open-loop row, blocks --check-actions, wakes via live watcher, and survives fleet snapshot"
 }
 
 test_buried_decision_still_surfaces
