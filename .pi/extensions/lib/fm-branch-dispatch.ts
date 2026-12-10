@@ -400,7 +400,7 @@ function spanIsDecisionOwned(
   const before = openDecisions(presented, resolveVerb, heldVerb, reservedPrefixes);
   for (const line of span) {
     const verb = statusLineVerb(line);
-    if (["needs-decision", "blocked", heldVerb].includes(verb)) return true;
+    if (["needs-decision", "blocked", "spec-conflict", heldVerb].includes(verb)) return true;
     const resolved = verb === resolveVerb ? decisionKey(line) : null;
     const wasOpen = resolved !== null && before.has(resolved);
     openDecisions([line], resolveVerb, heldVerb, reservedPrefixes, before);
@@ -567,7 +567,7 @@ export function scopeForUnreadWake(state: string, heartbeat: boolean, afk = fals
                 heldVerb,
                 reservedPrefixes,
               )
-              : [...open.values()].includes("needs-decision") || statusLineVerb(statusLines.at(-1) ?? "") === heldVerb;
+              : [...open.values()].some((v) => v === "needs-decision" || v === "spec-conflict") || statusLineVerb(statusLines.at(-1) ?? "") === heldVerb;
             staleDecisionCache.set(ownershipKey, { version, config, decisionOwned });
             if (staleDecisionCache.size > 512) {
               staleDecisionCache.delete(staleDecisionCache.keys().next().value!);
