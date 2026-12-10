@@ -3864,6 +3864,10 @@ def _darwin_pgid_all_exited(pgid):
 def signal_group(child, sig):
     # Never reap child here: keeping an exited leader as an unreaped zombie via
     # WNOWAIT until finally:'s child.wait() reserves child.pid against OS PID/PGID reuse.
+    # If the leader was already reaped (for example via fallback child.poll() when
+    # waitid is unavailable), its numeric PID/PGID is no longer reserved; never signal it.
+    if child.returncode is not None:
+        return
     try:
         os.killpg(child.pid, sig)
     except ProcessLookupError:
@@ -4706,12 +4710,18 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
     orig_sigmask = signal.pthread_sigmask(signal.SIG_BLOCK, ()) if hasattr(signal, 'pthread_sigmask') else None
 
     def child_running():
+        nonlocal child_reaped
         with child_reap_lock:
-            return child is not None and not child_reaped and not _child_exited_unreaped(child)
+            if child is None or child_reaped:
+                return False
+            exited = _child_exited_unreaped(child)
+            if child.returncode is not None:
+                child_reaped = True
+            return not exited
 
     def signal_child_group(sig):
         with child_reap_lock:
-            if child is not None and not child_reaped:
+            if child is not None and not child_reaped and child.returncode is None:
                 signal_group(child, sig)
 
     def block_guarded_signals_and_drain():
@@ -4743,7 +4753,7 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
         nonlocal child_reaped, group_swept_after_exit
         with child_reap_lock:
             if child is not None and not child_reaped:
-                if (not run_completed and not for_bookkeeping) or not _child_exited_unreaped(child) or ((stopping_since or interrupted_since) and not group_swept_after_exit):
+                if child.returncode is None and ((not run_completed and not for_bookkeeping) or not _child_exited_unreaped(child) or ((stopping_since or interrupted_since) and not group_swept_after_exit)):
                     signal_group(child, signal.SIGKILL)
                     group_swept_after_exit = True
                 child_reaped = True
