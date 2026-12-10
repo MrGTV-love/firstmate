@@ -2014,15 +2014,35 @@ def _is_strict_int(val: Any) -> bool:
     return isinstance(val, int) and not isinstance(val, bool)
 
 
+def _parse_iso_ts(val: Any) -> Optional[float]:
+    if not isinstance(val, str) or not val:
+        return None
+    try:
+        return datetime.datetime.fromisoformat(val.replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
+
+
 def derive_lane_run_attempts(
-    jobs_payload: Any, expected_run_id: int, max_attempt: int
-) -> Dict[str, int]:
+    jobs_payload: Any,
+    expected_run_id: int,
+    max_attempt: int,
+    run_started_at: Optional[str] = None,
+) -> Dict[str, Any]:
     """Derive per-lane expected run_attempt from GitHub Actions API /jobs payload.
 
-    On a partial rerun (`gh run rerun --failed`), jobs that succeeded in attempt 1
-    report `run_attempt: 1`, while re-executed jobs report `run_attempt: 2`.
-    Only jobs whose `run_id` matches `expected_run_id` and whose `run_attempt` is
-    within `[1, max_attempt]` are accepted.
+    On a partial rerun (`gh run rerun --failed` or `--job`), GitHub Actions
+    clones carried-over successful attempt-1 jobs onto the new `run_attempt`
+    while preserving their original `started_at < run.run_started_at`.
+    - Any job that executed in `max_attempt` (`started_at >= run_started_at`,
+      missing timestamps, `max_attempt == 1`, or `conclusion != "success"`)
+      strictly requires `max_attempt`.
+    - A carried-over successful job (`conclusion == "success"` and
+      `started_at < run_started_at` with `max_attempt > 1`) permits an artifact
+      from `1 .. max_attempt - 1` within the same immutable `run_id`.
+    Only jobs whose `run_id` is a strict non-bool int matching `expected_run_id`
+    and whose `run_attempt` is a strict non-bool int in `[1, max_attempt]` are
+    accepted.
     """
     if isinstance(jobs_payload, dict):
         pages: List[Any] = [jobs_payload]
@@ -2031,7 +2051,8 @@ def derive_lane_run_attempts(
     else:
         raise ValueError("jobs JSON must be an object or list of page objects")
 
-    lane_attempts: Dict[str, int] = {}
+    run_start_ts = _parse_iso_ts(run_started_at)
+    lane_attempts: Dict[str, Any] = {}
     for page in pages:
         if not isinstance(page, dict):
             continue
@@ -2050,9 +2071,22 @@ def derive_lane_run_attempts(
             lane = _job_name_to_lane(jname)
             if not lane:
                 continue
-            prev = lane_attempts.get(lane, 0)
-            if attempt > prev:
-                lane_attempts[lane] = attempt
+            job_start_ts = _parse_iso_ts(job.get("started_at"))
+            if (
+                max_attempt > 1
+                and job.get("conclusion") == "success"
+                and run_start_ts is not None
+                and job_start_ts is not None
+                and job_start_ts < run_start_ts
+            ):
+                # Carried-over job that succeeded before this attempt started.
+                if lane not in lane_attempts:
+                    lane_attempts[lane] = list(range(1, max_attempt))
+            else:
+                # Re-executed (or non-success) job must match its exact attempt.
+                prev = lane_attempts.get(lane)
+                if not _is_strict_int(prev) or attempt > prev:
+                    lane_attempts[lane] = attempt
     return lane_attempts
 
 
@@ -2192,7 +2226,12 @@ def cmd_build_provenance_manifest(args: argparse.Namespace) -> int:
             if args.jobs_json and _is_strict_int(obs_run_id) and _is_strict_int(obs_attempt):
                 jobs_payload = json.loads(Path(args.jobs_json).read_text(encoding="utf-8"))
                 target_run_id = args.expected_run_id if args.expected_run_id is not None else obs_run_id
-                lane_attempts = derive_lane_run_attempts(jobs_payload, target_run_id, obs_attempt)
+                lane_attempts = derive_lane_run_attempts(
+                    jobs_payload,
+                    target_run_id,
+                    obs_attempt,
+                    run_started_at=run_data.get("run_started_at"),
+                )
                 if lane_attempts:
                     expected_producer["lane_run_attempts"] = lane_attempts
             _write_text(

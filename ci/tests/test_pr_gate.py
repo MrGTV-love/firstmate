@@ -781,6 +781,7 @@ class TestPrGateAggregate(unittest.TestCase):
                     {
                         "id": run_id,
                         "run_attempt": 2,
+                        "run_started_at": "2026-12-10T01:57:11Z",
                         "path": ".github/workflows/pr-gate.yml",
                         "repository": {"full_name": "MrGTV-love/firstmate"},
                     }
@@ -832,14 +833,35 @@ class TestPrGateAggregate(unittest.TestCase):
                 encoding="utf-8",
             )
             jobs_json = tmp / "jobs.json"
+            # Realistic GitHub Actions /jobs payload on attempt 2: carried-over
+            # successful jobs report run_attempt=2 with original started_at < run_started_at,
+            # while re-executed contracts-macos has started_at >= run_started_at.
             jobs_json.write_text(
                 json.dumps(
                     [
                         {
                             "jobs": [
-                                {"name": "Plan and policy", "run_id": run_id, "run_attempt": 1},
-                                {"name": "Contracts (Linux)", "run_id": run_id, "run_attempt": 1},
-                                {"name": "Contracts (macOS Bash 3.2)", "run_id": run_id, "run_attempt": 2},
+                                {
+                                    "name": "Plan and policy",
+                                    "run_id": run_id,
+                                    "run_attempt": 2,
+                                    "conclusion": "success",
+                                    "started_at": "2026-12-10T01:52:03Z",
+                                },
+                                {
+                                    "name": "Contracts (Linux)",
+                                    "run_id": run_id,
+                                    "run_attempt": 2,
+                                    "conclusion": "success",
+                                    "started_at": "2026-12-10T01:51:49Z",
+                                },
+                                {
+                                    "name": "Contracts (macOS Bash 3.2)",
+                                    "run_id": run_id,
+                                    "run_attempt": 2,
+                                    "conclusion": "success",
+                                    "started_at": "2026-12-10T01:57:45Z",
+                                },
                             ]
                         }
                     ]
