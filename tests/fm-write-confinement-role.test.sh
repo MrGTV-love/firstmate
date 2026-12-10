@@ -320,7 +320,64 @@ print(json.dumps({
     finally:
         inbound.unlink(missing_ok=True)
         (wt / "src/control_write.py").unlink(missing_ok=True)
-    print(f"darwin-sandbox-exec: ship/builder/spec write+rename+delete+inbound-alias matrix verified on {sys.platform}")
+
+    # Spec inbound hard-link probe: attempting os.link(vernant_engine/domain/core.py, vernant_engine/tests/hl.py)
+    # must fail under spec Seatbelt while writing vernant_engine/tests/spec_ctrl.py succeeds.
+    spec_link_probe = r'''
+import json, os, sys
+from pathlib import Path
+wt = Path(sys.argv[1])
+try:
+    os.link(wt / "vernant_engine/domain/core.py", wt / "vernant_engine/tests/hl.py")
+    spec_hardlink_allowed = True
+except PermissionError:
+    spec_hardlink_allowed = False
+(wt / "vernant_engine/tests/spec_ctrl.py").write_text("assert 1 == 1\n")
+print(json.dumps({
+    "spec_hardlink_allowed": spec_hardlink_allowed,
+    "spec_ctrl_ok": (wt / "vernant_engine/tests/spec_ctrl.py").read_text() == "assert 1 == 1\n",
+    "domain_unchanged": (wt / "vernant_engine/domain/core.py").read_text() == "X = 1\n",
+}))
+'''
+    spec_in = subprocess.run(
+        ["/usr/bin/sandbox-exec", "-f", str(tmp / "spec.sb"), sys.executable, "-c", spec_link_probe, str(wt)],
+        capture_output=True, text=True, env=git_env,
+    )
+    assert spec_in.returncode == 0, f"spec hardlink probe failed: {spec_in.stderr}\n{spec_in.stdout}"
+    spec_in_data = json.loads(spec_in.stdout)
+    assert spec_in_data == {
+        "spec_hardlink_allowed": False,
+        "spec_ctrl_ok": True,
+        "domain_unchanged": True,
+    }, ("spec-hardlink", spec_in_data)
+    (wt / "vernant_engine/tests/spec_ctrl.py").unlink(missing_ok=True)
+
+    # Confined builder Git commit probe: write src/committed.py, git add + git commit inside builder Seatbelt,
+    # and verify refs/heads/fm/task advances with src/committed.py.
+    before_head = subprocess.run(["git", "-C", str(wt), "rev-parse", "HEAD"], capture_output=True, text=True, env=git_env, check=True).stdout.strip()
+    git_probe = r'''
+import json, subprocess, sys
+from pathlib import Path
+wt = Path(sys.argv[1])
+(wt / "src/committed.py").write_text("VALUE = 42\n")
+for args in (
+    ["git", "-C", str(wt), "add", "src/committed.py"],
+    ["git", "-C", str(wt), "-c", "user.name=Builder", "-c", "user.email=b@example.invalid", "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "confined builder commit"],
+):
+    res = subprocess.run(args, capture_output=True, text=True)
+    assert res.returncode == 0, f"{args} failed: {res.stderr}"
+head = subprocess.run(["git", "-C", str(wt), "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
+blob = subprocess.run(["git", "-C", str(wt), "show", "HEAD:src/committed.py"], capture_output=True, text=True, check=True).stdout
+print(json.dumps({"head": head, "blob": blob}))
+'''
+    git_res = subprocess.run(
+        ["/usr/bin/sandbox-exec", "-f", str(tmp / "builder.sb"), sys.executable, "-c", git_probe, str(wt)],
+        capture_output=True, text=True, env=git_env,
+    )
+    assert git_res.returncode == 0, f"builder git commit probe failed: {git_res.stderr}\n{git_res.stdout}"
+    git_data = json.loads(git_res.stdout)
+    assert git_data["head"] != before_head and git_data["blob"] == "VALUE = 42\n", (before_head, git_data)
+    print(f"darwin-sandbox-exec: ship/builder/spec write+rename+delete+inbound-alias+spec-hardlink+builder-git-commit matrix verified on {sys.platform}")
 
     # Missing-parent boundary check: remove `scripts/` and `vernant_engine/` before profile
     # generation and prove:

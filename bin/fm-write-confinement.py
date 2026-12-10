@@ -174,7 +174,6 @@ def role_confinement_rules(worktree, role):
                 anchors.append(str(parent))
         target = worktree + "/" + rel
         rules.append(f"(allow file-write* (subpath {quoted(target)}))")
-        rules.append(f"(allow file-link (subpath {quoted(target)}))")
         target_path = Path(target)
         if target_path.is_dir() and not target_path.is_symlink():
             anchors.append(str(target_path))
