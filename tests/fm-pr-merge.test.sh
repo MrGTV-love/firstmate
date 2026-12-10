@@ -3252,6 +3252,14 @@ test_v3_evidence_receipt_merge_gate() {
   head_sha=$(git -C "$case_dir/wt" rev-parse HEAD)
   tree_sha=$(git -C "$case_dir/wt" rev-parse "${head_sha}^{tree}")
   tests_sha=$(python3 "$ROOT/bin/fm-evidence-receipt.py" tree-sha256 --repo "$case_dir/wt" --subpath tests --ref "$head_sha")
+  local _ossl_dir=""
+  for _ossl_dir in /opt/homebrew/opt/openssl@3/bin /usr/local/opt/openssl@3/bin; do
+    if [ -x "$_ossl_dir/openssl" ]; then
+      PATH="$_ossl_dir:$PATH"
+      export PATH
+      break
+    fi
+  done
   reg_sha=$(printf 'reg-v1' | openssl dgst -sha256 | awk '{print $NF}')
   add_gh_mocks "$case_dir" "$head_sha"
   : > "$case_dir/gh-axi.log"

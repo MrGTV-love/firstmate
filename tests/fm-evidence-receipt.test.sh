@@ -47,6 +47,15 @@ TREE_SHA="$(git -C "$REPO" rev-parse "${HEAD_SHA}^{tree}")"
 TESTS_SHA="$(python3 "$VERIFIER" tree-sha256 --repo "$REPO" --subpath tests --ref "$HEAD_SHA")"
 REG_SHA="$(printf 'registry-v1' | openssl dgst -sha256 | awk '{print $NF}')"
 
+# Prefer Homebrew OpenSSL 3 over macOS LibreSSL 3.3 (which lacks Ed25519 -rawin).
+for _ossl_dir in /opt/homebrew/opt/openssl@3/bin /usr/local/opt/openssl@3/bin; do
+  if [ -x "$_ossl_dir/openssl" ]; then
+    PATH="$_ossl_dir:$PATH"
+    export PATH
+    break
+  fi
+done
+
 # Generate Ed25519 keypairs via openssl (signer, wrong signer, principal).
 openssl genpkey -algorithm ED25519 -out "$TMP/signer.key" 2>/dev/null
 openssl pkey -in "$TMP/signer.key" -pubout -out "$FM_HOME/config/v3-receipt-pubkey.pem" 2>/dev/null
