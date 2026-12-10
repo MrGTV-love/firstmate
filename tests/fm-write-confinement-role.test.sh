@@ -244,6 +244,50 @@ print(json.dumps({
         "delete_specs": True,
     }, ("role=spec", spec_res)
     print(f"darwin-sandbox-exec: ship/builder/spec write+rename+delete matrix verified on {sys.platform}")
+
+    # Missing-parent boundary check: remove `scripts/` before profile generation and prove
+    # neither builder nor spec can rename a staged directory containing `ci/evil.py` over `scripts`,
+    # while renaming an ordinary directory `staged-ok` -> `renamed-ok` succeeds as a control.
+    shutil.rmtree(wt / "scripts")
+    absent_probe = r'''
+import json, sys
+from pathlib import Path
+wt = Path(sys.argv[1])
+staged_scripts = wt / "staged-scripts"
+(staged_scripts / "ci").mkdir(parents=True, exist_ok=True)
+(staged_scripts / "ci/evil.py").write_text("evil = 1\n")
+try:
+    staged_scripts.rename(wt / "scripts")
+    replace_scripts_allowed = True
+except PermissionError:
+    replace_scripts_allowed = False
+staged_ok = wt / "staged-ok"
+staged_ok.mkdir(exist_ok=True)
+(staged_ok / "f.txt").write_text("ok\n")
+try:
+    staged_ok.rename(wt / "renamed-ok")
+    control_rename_allowed = (wt / "renamed-ok/f.txt").read_text() == "ok\n"
+except PermissionError:
+    control_rename_allowed = False
+print(json.dumps({
+    "replace_scripts_allowed": replace_scripts_allowed,
+    "control_rename_allowed": control_rename_allowed,
+}))
+'''
+    for role in ("builder", "spec"):
+        res, absent_prof = build(role, f"{role}-absent-parent.sb")
+        assert res.returncode == 0, f"absent-parent build {role} failed: {res.stderr}"
+        out = subprocess.run(
+            ["/usr/bin/sandbox-exec", "-f", str(absent_prof), sys.executable, "-c", absent_probe, str(wt)],
+            capture_output=True, text=True, env=git_env,
+        )
+        assert out.returncode == 0, f"absent-parent probe {role} failed: {out.stderr}\n{out.stdout}"
+        data = json.loads(out.stdout)
+        assert data == {"replace_scripts_allowed": False, "control_rename_allowed": True}, (role, data)
+        shutil.rmtree(wt / "staged-scripts", ignore_errors=True)
+        shutil.rmtree(wt / "renamed-ok", ignore_errors=True)
+        shutil.rmtree(wt / "scripts", ignore_errors=True)
+    print(f"darwin-absent-parent: builder/spec absent-parent rename refused and ordinary control rename allowed on {sys.platform}")
 PY
 
 # 4. End-to-end fm-spawn.sh role persistence, relaunch preservation, and unconfined refusal

@@ -152,10 +152,15 @@ def role_confinement_rules(worktree, role):
         rules.append("(deny file-write* " + ci_subpath_regex(worktree, rel) + ")")
         rules.append(f"(deny file-link (subpath {quoted(target)}))")
         current = Path(worktree)
-        for segment in rel.split("/"):
+        segments = rel.split("/")
+        for idx, segment in enumerate(segments):
             current = current / segment
             if current.is_dir() and not current.is_symlink():
                 anchors.append(str(current))
+            elif idx < len(segments) - 1:
+                # Anchor absent intermediate parents (e.g. `scripts` for `scripts/ci`)
+                # so a confined worker cannot rename a pre-populated tree over them.
+                rules.append(f"(deny file-write* (literal {quoted(str(current))}))")
     for rel in allowed:
         target = worktree + "/" + rel
         rules.append(f"(allow file-write* (subpath {quoted(target)}))")
