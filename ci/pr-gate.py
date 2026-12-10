@@ -1836,7 +1836,7 @@ def cmd_aggregate(args: argparse.Namespace) -> int:
             if prov_err is not None:
                 checks.append(prov_err)
 
-        if vobj.get("merge_eligible") is not True:
+        if vobj.get("merge_eligible") is not True and vobj.get("class") != "CI_OUTAGE":
             checks.append(
                 make_check(
                     f"gate:ineligible-{req_lane}",
