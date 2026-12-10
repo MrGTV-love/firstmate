@@ -18,6 +18,8 @@ Usage:
 
 Exit: 0 clean; 1 violation; 2 usage or git error.
 """
+from __future__ import annotations
+
 import argparse
 import os
 import re
