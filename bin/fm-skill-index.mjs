@@ -256,31 +256,32 @@ function withAuthorizedRealpaths(roots, bounds) {
 
 /**
  * Reads optional operator-configured skill roots from <configDir>/skill-roots (one absolute path
- * per line; blank lines and # comments ignored). Refuses symlinked config directories, symlinked
- * skill-roots files, and relative paths; narrowRootRealpath still enforces non-symlinked narrow
- * directories on every returned entry.
+ * per line; blank lines and # comments ignored), returning { digest, entries } so any byte change
+ * to skill-roots invalidates the compiled index signature. Refuses symlinked config directories,
+ * symlinked skill-roots files, and relative paths; narrowRootRealpath still enforces non-symlinked
+ * narrow directories on every returned entry.
  */
-export function loadConfiguredSkillRoots(configDir) {
-  if (!configDir) return [];
+export function loadConfiguredSkillRootsInfo(configDir) {
+  if (!configDir) return { digest: 'absent', entries: [] };
   const cfgDir = path.resolve(configDir);
   try {
     const dirSt = fs.lstatSync(cfgDir);
-    if (!dirSt.isDirectory() || dirSt.isSymbolicLink()) return [];
+    if (!dirSt.isDirectory() || dirSt.isSymbolicLink()) return { digest: 'invalid_dir', entries: [] };
   } catch {
-    return [];
+    return { digest: 'absent', entries: [] };
   }
   const filePath = path.join(cfgDir, 'skill-roots');
   try {
     const st = fs.lstatSync(filePath);
-    if (!st.isFile() || st.isSymbolicLink()) return [];
+    if (!st.isFile() || st.isSymbolicLink()) return { digest: 'invalid_file', entries: [] };
   } catch {
-    return [];
+    return { digest: 'absent', entries: [] };
   }
   let raw;
   try {
     raw = fs.readFileSync(filePath, 'utf8');
   } catch {
-    return [];
+    return { digest: 'unreadable', entries: [] };
   }
   const entries = [];
   for (const rawLine of raw.split(/\r?\n/)) {
@@ -289,7 +290,11 @@ export function loadConfiguredSkillRoots(configDir) {
     if (!path.isAbsolute(line)) continue;
     entries.push({ label: `config_skill_root_${entries.length}`, scope: 'user', path: path.resolve(line) });
   }
-  return entries;
+  return { digest: `sha256:${sha256Text(raw)}`, entries };
+}
+
+export function loadConfiguredSkillRoots(configDir) {
+  return loadConfiguredSkillRootsInfo(configDir).entries;
 }
 
 /**
@@ -504,16 +509,20 @@ export function buildSkillIndex({
   cachePath = null,
   useCache = true,
 } = {}) {
+  const resolvedConfigDir = configDir || process.env.FM_CONFIG_OVERRIDE || path.join(path.resolve(fmHome), 'config');
+  const configRootsDigest = rootsOverride ? 'override' : loadConfiguredSkillRootsInfo(resolvedConfigDir).digest;
   const roots = rootsOverride
     ? withAuthorizedRealpaths(
         rootsOverride.map((r) => ({ label: r.label, scope: r.scope || 'custom', path: path.resolve(r.path) })),
         { workspace, fmRoot, fmHome, homeDir }
       )
-    : defaultSkillRoots({ workspace, fmRoot, fmHome, configDir, homeDir, extraRoots });
+    : defaultSkillRoots({ workspace, fmRoot, fmHome, configDir: resolvedConfigDir, homeDir, extraRoots });
 
   const authorizedRealRoots = [...new Set(roots.map((r) => r.realpath).filter(Boolean))];
   const triggerTable = loadMandatoryTriggerTable(fmRoot);
-  const signature = sha256Text(`${computeRootsSignature(roots)}\ntriggers:${triggerTable.path}:${triggerTable.content_sha256}`);
+  const signature = sha256Text(
+    `${computeRootsSignature(roots)}\nconfig_roots:${resolvedConfigDir}:${configRootsDigest}\ntriggers:${triggerTable.path}:${triggerTable.content_sha256}`
+  );
   const resolvedCachePath = cachePath || defaultCachePath(homeDir);
 
   if (useCache && resolvedCachePath && fs.existsSync(resolvedCachePath)) {

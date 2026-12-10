@@ -662,12 +662,16 @@ try {
   assert.ok(!rExt.rendered_context.includes('EXTERNAL_HOME_DATA_BODY'));
 
   // 16c. Operator-owned <config>/skill-roots authorizes symlinks inside ~/.agents/skills that
-  //      resolve into a narrow real directory, while rejecting relative paths, broad directories,
-  //      symlinked path components, and symlinked skill-roots files, and invalidating cache on removal.
+  //      resolve into a narrow real directory, while rejecting populated relative paths, populated
+  //      broad directories, symlinked path components, and symlinked skill-roots files, and
+  //      invalidating the cache on any byte edit to config/skill-roots.
   const cfgFmHome = path.join(TMP, 'cfg-roots-fm-home');
   const cfgUserHome = path.join(TMP, 'cfg-roots-user-home');
   const cfgWs = path.join(TMP, 'cfg-roots-ws');
   const canonicalRepoSkills = path.join(TMP, 'canonical-skills-repo', 'skills');
+  const relativePopulatedSkills = path.join(TMP, 'relative-populated-skills');
+  const relativeFromCwd = path.relative(process.cwd(), relativePopulatedSkills);
+  assert.ok(!path.isAbsolute(relativeFromCwd), `expected relative path from cwd, got ${relativeFromCwd}`);
   const symlinkHopParent = path.join(TMP, 'canonical-hop-link');
   const outsideTarget = path.join(TMP, 'outside-untrusted-skills');
   const cfgCache = path.join(TMP, 'cfg-roots-index.v1.json');
@@ -675,10 +679,30 @@ try {
   fs.mkdirSync(path.join(cfgUserHome, '.agents', 'skills'), { recursive: true });
   fs.mkdirSync(cfgWs, { recursive: true });
   fs.mkdirSync(path.join(canonicalRepoSkills, 'eval-design'), { recursive: true });
+  fs.mkdirSync(path.join(relativePopulatedSkills, 'rel-skill'), { recursive: true });
+  fs.mkdirSync(path.join(cfgUserHome, 'home-broad-skill'), { recursive: true });
+  fs.mkdirSync(path.join(cfgWs, 'ws-broad-skill'), { recursive: true });
+  fs.mkdirSync(path.join(cfgFmHome, 'fmhome-broad-skill'), { recursive: true });
   fs.mkdirSync(path.join(outsideTarget, 'sneaky-skill'), { recursive: true });
   fs.writeFileSync(
     path.join(canonicalRepoSkills, 'eval-design', 'SKILL.md'),
     '---\nname: eval-design\ndescription: Calibrate evaluation suites red and green.\n---\nCANONICAL_EVAL_DESIGN_BODY\n'
+  );
+  fs.writeFileSync(
+    path.join(relativePopulatedSkills, 'rel-skill', 'SKILL.md'),
+    '---\nname: rel-skill\ndescription: Populated relative root must be rejected.\n---\nREL_SKILL_BODY\n'
+  );
+  fs.writeFileSync(
+    path.join(cfgUserHome, 'home-broad-skill', 'SKILL.md'),
+    '---\nname: home-broad-skill\ndescription: Populated broad user-home child must be rejected.\n---\nHOME_BROAD_BODY\n'
+  );
+  fs.writeFileSync(
+    path.join(cfgWs, 'ws-broad-skill', 'SKILL.md'),
+    '---\nname: ws-broad-skill\ndescription: Populated broad workspace child must be rejected.\n---\nWS_BROAD_BODY\n'
+  );
+  fs.writeFileSync(
+    path.join(cfgFmHome, 'fmhome-broad-skill', 'SKILL.md'),
+    '---\nname: fmhome-broad-skill\ndescription: Populated broad fmHome child must be rejected.\n---\nFMHOME_BROAD_BODY\n'
   );
   fs.writeFileSync(
     path.join(outsideTarget, 'sneaky-skill', 'SKILL.md'),
@@ -694,14 +718,15 @@ try {
     path.join(cfgUserHome, '.agents', 'skills', 'sneaky-skill')
   );
 
-  // Valid narrow root passes, while relative, broad, and symlinked-component lines in the same file fail closed
+  // Valid narrow root passes, while populated relative, populated broad, and symlinked-component entries fail closed
+  const cfgSkillRootsFile = path.join(cfgFmHome, 'config', 'skill-roots');
   fs.writeFileSync(
-    path.join(cfgFmHome, 'config', 'skill-roots'),
+    cfgSkillRootsFile,
     [
       '# Canonical methodology skills checkout',
       '',
       canonicalRepoSkills,
-      '../relative-not-allowed',
+      relativeFromCwd,
       cfgUserHome,
       cfgWs,
       cfgFmHome,
@@ -713,8 +738,25 @@ try {
     '--workspace', cfgWs, '--home', cfgUserHome, '--fm-root', emptyDir, '--fm-home', cfgFmHome,
     '--cache', cfgCache, '--json',
   ])).stdout);
+  assert.equal(cfgIdxAllowed.cache_hit, false);
   assert.deepEqual(cfgIdxAllowed.skills.map((s) => s.name), ['eval-design']);
   assert.equal(cfgIdxAllowed.skills[0].first_catalog, 'user_agents');
+
+  // Unchanged second build hits cache; appending even a comment line to config/skill-roots invalidates cache
+  const cfgIdxCached = JSON.parse((await execFileAsync(process.execPath, [
+    path.join(ROOT, 'bin/fm-skill-index.mjs'), 'build',
+    '--workspace', cfgWs, '--home', cfgUserHome, '--fm-root', emptyDir, '--fm-home', cfgFmHome,
+    '--cache', cfgCache, '--json',
+  ])).stdout);
+  assert.equal(cfgIdxCached.cache_hit, true);
+  fs.appendFileSync(cfgSkillRootsFile, '# comment edit invalidates cache\n');
+  const cfgIdxCommentEdit = JSON.parse((await execFileAsync(process.execPath, [
+    path.join(ROOT, 'bin/fm-skill-index.mjs'), 'build',
+    '--workspace', cfgWs, '--home', cfgUserHome, '--fm-root', emptyDir, '--fm-home', cfgFmHome,
+    '--cache', cfgCache, '--json',
+  ])).stdout);
+  assert.equal(cfgIdxCommentEdit.cache_hit, false);
+  assert.deepEqual(cfgIdxCommentEdit.skills.map((s) => s.name), ['eval-design']);
 
   const rCfgTurn = await new Promise((resolve, reject) => {
     const child = execFile(process.execPath, [
@@ -732,13 +774,14 @@ try {
   // Replacing config/skill-roots with a symlink fails closed and invalidates the cached index
   const externalRootsList = path.join(TMP, 'external-roots-list');
   fs.writeFileSync(externalRootsList, `${canonicalRepoSkills}\n`);
-  fs.unlinkSync(path.join(cfgFmHome, 'config', 'skill-roots'));
-  fs.symlinkSync(externalRootsList, path.join(cfgFmHome, 'config', 'skill-roots'));
+  fs.unlinkSync(cfgSkillRootsFile);
+  fs.symlinkSync(externalRootsList, cfgSkillRootsFile);
   const cfgIdxSymlinkFile = JSON.parse((await execFileAsync(process.execPath, [
     path.join(ROOT, 'bin/fm-skill-index.mjs'), 'build',
     '--workspace', cfgWs, '--home', cfgUserHome, '--fm-root', emptyDir, '--fm-home', cfgFmHome,
     '--cache', cfgCache, '--json',
   ])).stdout);
+  assert.equal(cfgIdxSymlinkFile.cache_hit, false);
   assert.deepEqual(cfgIdxSymlinkFile.skills.map((s) => s.name), [], 'symlinked config/skill-roots must not authorize roots');
 
   // 17. Alias expansion does not depend on what was tokenized before: "ci/cd" in the last catalog
