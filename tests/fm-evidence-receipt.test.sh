@@ -69,21 +69,28 @@ def canonical(obj):
 rows = []
 if mode == "evidence_gap":
     rows.append({
-        "obligation_id": "OBL-1",
         "mutant_id": "m-1",
-        "mutant_sha256": "a" * 64,
+        "obligation_id": "OBL-1",
         "bucket": "evidence_gap",
-        "reason": "untested branch",
+        "mutant_sha256": None,
+        "principal_waiver_id": None,
+        "principal_attestation": None,
+    })
+elif mode == "machine_equivalent":
+    rows.append({
+        "mutant_id": "m-eq",
+        "obligation_id": "OBL-1",
+        "bucket": "machine_equivalent",
+        "mutant_sha256": None,
         "principal_waiver_id": None,
         "principal_attestation": None,
     })
 elif mode == "principal_waived":
     row = {
-        "obligation_id": "OBL-1",
         "mutant_id": "m-2",
-        "mutant_sha256": "b" * 64,
+        "obligation_id": "OBL-1",
         "bucket": "principal_waived",
-        "reason": "equivalent decimal rounding",
+        "mutant_sha256": "b" * 64,
         "principal_waiver_id": "PW-001",
     }
     binding = canonical({
@@ -338,7 +345,16 @@ FM_HOME="$FM_HOME" FM_OPENSSL_BIN=/usr/bin/true python3 "$VERIFIER" verify \
   --receipt "$TMP/valid.json" --sig "$TMP/bad.sig" >/dev/null 2>&1 || rc=$?
 assert_rc 1 "$rc" "FM_OPENSSL_BIN=/usr/bin/true cannot authenticate a corrupted signature"
 
-# 14. Signed malformed receipts (unknown/missing survivor or barrier keys) fail closed.
+# 14. Signed malformed receipts (unknown/missing survivor or barrier keys) fail closed,
+#     while a schema-valid machine_equivalent row with null mutant_sha256 passes.
+make_receipt "$TMP/machine-eq.json" "$TMP/machine-eq.sig" "$TMP/signer.key" machine_equivalent
+rc=0
+FM_HOME="$FM_HOME" python3 "$VERIFIER" verify \
+  --pr "https://github.com/MrGTV-love/vernant/pull/9999" \
+  --head "$HEAD_SHA" --repo "$REPO" --locked-tests-sha "$TESTS_SHA" \
+  --receipt "$TMP/machine-eq.json" --sig "$TMP/machine-eq.sig" >/dev/null 2>&1 || rc=$?
+assert_rc 0 "$rc" "schema-valid machine_equivalent row with null mutant_sha256 passes"
+
 make_receipt "$TMP/malformed-survivor.json" "$TMP/malformed-survivor.sig" "$TMP/signer.key" malformed_survivor
 rc=0
 FM_HOME="$FM_HOME" python3 "$VERIFIER" verify \

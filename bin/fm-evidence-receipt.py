@@ -352,11 +352,10 @@ def validate_receipt_document(doc: Any, principal_pubkeys: list[bytes]) -> dict[
         raise ReceiptError("not-qualified", "survivors.rows: must be a list")
     row_keys = frozenset(
         {
-            "obligation_id",
             "mutant_id",
-            "mutant_sha256",
+            "obligation_id",
             "bucket",
-            "reason",
+            "mutant_sha256",
             "principal_waiver_id",
             "principal_attestation",
         }
@@ -373,15 +372,15 @@ def validate_receipt_document(doc: Any, principal_pubkeys: list[bytes]) -> dict[
                 "not-qualified",
                 f"survivors.rows[{idx}]: key mismatch (missing={missing}, extra={extra})",
             )
-        _require_non_empty_str(row["obligation_id"], f"survivors.rows[{idx}].obligation_id")
         _require_non_empty_str(row["mutant_id"], f"survivors.rows[{idx}].mutant_id")
-        _require_digest(
-            row["mutant_sha256"],
-            f"survivors.rows[{idx}].mutant_sha256",
-            _SHA256,
-            "64-char lowercase hex SHA-256",
-        )
-        _require_non_empty_str(row["reason"], f"survivors.rows[{idx}].reason")
+        _require_non_empty_str(row["obligation_id"], f"survivors.rows[{idx}].obligation_id")
+        if row["mutant_sha256"] is not None:
+            _require_digest(
+                row["mutant_sha256"],
+                f"survivors.rows[{idx}].mutant_sha256",
+                _SHA256,
+                "64-char lowercase hex SHA-256",
+            )
         bucket = row["bucket"]
         if bucket not in _SURVIVOR_BUCKETS:
             raise ReceiptError("not-qualified", f"survivors.rows[{idx}].bucket: invalid bucket {bucket!r}")
@@ -618,9 +617,13 @@ def _cmd_check_contract(args: argparse.Namespace) -> int:
             return 2
         return 3
     try:
-        raw = _read_regular_file(contract_path, "contract")
+        # Follow supported in-task symlinks accepted by fm-dod-lib.sh / fm-spawn.sh.
+        resolved = contract_path.resolve(strict=True)
+        if not resolved.is_file():
+            raise ReceiptError("invalid-input", f"contract: {contract_path} must be a regular file")
+        raw = resolved.read_bytes()
         text = _strip_fenced_blocks(raw.decode("utf-8"))
-    except (ReceiptError, UnicodeDecodeError) as exc:
+    except (ReceiptError, OSError, UnicodeDecodeError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
     declared = _CONTRACT_REQUIRED_RE.search(text) is not None

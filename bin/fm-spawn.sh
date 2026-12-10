@@ -4605,6 +4605,14 @@ if [ "$KIND" = ship ] || [ "$KIND" = scout ]; then
       "$SCRIPT_DIR/fm-guard-event.sh" spawn-brief-contract deny --task "$ID" --source-ok true 2>/dev/null || true
       exit 1
     fi
+    CONTRACT_V3_RECEIPT=""
+    if [ -f "$SCRIPT_DIR/fm-evidence-receipt.py" ]; then
+      v3_cc_rc=0
+      python3 "$SCRIPT_DIR/fm-evidence-receipt.py" check-contract --contract "$CONTRACT_SNAP" >/dev/null 2>&1 || v3_cc_rc=$?
+      if [ "$v3_cc_rc" -ne 3 ]; then
+        CONTRACT_V3_RECEIPT="required"
+      fi
+    fi
     rm -f -- "$CONTRACT_SNAP"
     CONTRACT_PIN="$CONTRACT_PATH@$CONTRACT_SHA256"
     "$SCRIPT_DIR/fm-guard-event.sh" spawn-brief-placeholders allow --task "$ID" --cleared-by proceed 2>/dev/null || true
@@ -7849,6 +7857,7 @@ SPAWN_META_PATH=$SPAWN_META_TMP
     # The adopted acceptance contract, pinned by the sha256 the dispatch
     # verdict accepted; a relaunch keeps this line.
     [ -z "${CONTRACT_PIN:-}" ] || echo "contract=$CONTRACT_PIN"
+    [ -z "${CONTRACT_V3_RECEIPT:-}" ] || echo "v3_evidence_receipt=$CONTRACT_V3_RECEIPT"
   fi
   [ -z "$SKILL_SELECTION_STATUS" ] || echo "skill_selection=$SKILL_SELECTION_STATUS"
   [ -z "$SKILL_SELECTION_REASON" ] || echo "skill_selection_reason=$SKILL_SELECTION_REASON"

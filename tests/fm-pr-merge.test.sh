@@ -3335,11 +3335,10 @@ out_p, tree_sha, tests_sha, reg_sha, pkey = sys.argv[1:6]
 def canonical(o):
     return json.dumps(o, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("ascii")
 row = {
-    "obligation_id": "OBL-1",
     "mutant_id": "m-1",
-    "mutant_sha256": "c" * 64,
+    "obligation_id": "OBL-1",
     "bucket": "principal_waived",
-    "reason": "equivalent boundary",
+    "mutant_sha256": "c" * 64,
     "principal_waiver_id": "PW-1",
 }
 binding = canonical({
@@ -3486,6 +3485,17 @@ PY
   run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/51 \
     > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
   expect_code 0 "$rc" "v3-receipt: non-v3 contract with fenced example must merge without receipt: $(cat "$case_dir/stderr")"
+
+  # Ordinary non-v3 task with symlinked contract still merges unchanged.
+  printf '# Symlinked non-v3 contract\n- ordinary PR\n' > "$case_dir/home/data/task-x1/target-contract.md"
+  ln -sf "$case_dir/home/data/task-x1/target-contract.md" "$case_dir/home/data/task-x1/symlink-contract.md"
+  grep -v '^contract=' "$case_dir/state/task-x1.meta" > "$case_dir/state/task-x1.meta.tmp"
+  mv "$case_dir/state/task-x1.meta.tmp" "$case_dir/state/task-x1.meta"
+  printf 'contract=%s\n' "$case_dir/home/data/task-x1/symlink-contract.md" >> "$case_dir/state/task-x1.meta"
+  rc=0
+  run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/51 \
+    > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
+  expect_code 0 "$rc" "v3-receipt: symlinked non-v3 contract must still merge without receipt: $(cat "$case_dir/stderr")"
 
   # Ordinary non-v3 task with missing or amended pinned contract still merges unchanged.
   plain_sha=$(shasum -a 256 "$plain_contract" | awk '{print $1}')
