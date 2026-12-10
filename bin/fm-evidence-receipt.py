@@ -28,7 +28,6 @@ import hashlib
 import json
 import os
 import re
-import shutil
 import stat
 import subprocess
 import sys
@@ -158,26 +157,23 @@ def _require_digest(value: Any, field: str, pattern: re.Pattern[str], what: str)
 _OPENSSL_BIN_CACHE: str | None = None
 
 
+_TRUSTED_OPENSSL_PATHS = (
+    "/opt/homebrew/opt/openssl@3/bin/openssl",
+    "/usr/local/opt/openssl@3/bin/openssl",
+    "/usr/bin/openssl",
+    "/bin/openssl",
+)
+
+
 def _find_openssl_bin() -> str:
     global _OPENSSL_BIN_CACHE
     if _OPENSSL_BIN_CACHE is not None:
         return _OPENSSL_BIN_CACHE
-    env_bin = os.environ.get("FM_OPENSSL_BIN")
-    if env_bin:
-        _OPENSSL_BIN_CACHE = env_bin
-        return env_bin
-    for preferred in (
-        "/opt/homebrew/opt/openssl@3/bin/openssl",
-        "/usr/local/opt/openssl@3/bin/openssl",
-    ):
+    for preferred in _TRUSTED_OPENSSL_PATHS:
         if os.path.isfile(preferred) and os.access(preferred, os.X_OK):
             _OPENSSL_BIN_CACHE = preferred
             return preferred
-    which_bin = shutil.which("openssl")
-    if which_bin:
-        _OPENSSL_BIN_CACHE = which_bin
-        return which_bin
-    raise ReceiptError("unavailable", "openssl binary not found on PATH")
+    raise ReceiptError("unavailable", "trusted system openssl binary not found")
 
 
 def _assert_ed25519_pubkey_pem(pubkey_pem: bytes, label: str) -> None:
@@ -233,7 +229,7 @@ def _require_openssl_ed25519_verify(pubkey_pem: bytes, message: bytes, signature
             )
         except FileNotFoundError:
             raise ReceiptError("unavailable", "openssl binary not found on PATH") from None
-        if proc.returncode != 0:
+        if proc.returncode != 0 or "Signature Verified Successfully" not in proc.stdout:
             detail = (proc.stderr or proc.stdout).strip() or f"exit {proc.returncode}"
             raise ReceiptError("not-qualified", f"{label}: Ed25519 signature verification failed ({detail})")
 

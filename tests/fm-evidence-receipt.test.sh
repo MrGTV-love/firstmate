@@ -302,5 +302,13 @@ FM_HOME="$FM_HOME" python3 "$VERIFIER" verify \
   --receipt "$TMP/valid.json" --sig "$TMP/valid.sig" >/dev/null 2>&1 || rc=$?
 assert_rc 1 "$rc" "non-Ed25519 public key fails closed"
 
+# 13. Caller-supplied FM_OPENSSL_BIN=/usr/bin/true is ignored and cannot forge verification.
+rc=0
+FM_HOME="$FM_HOME" FM_OPENSSL_BIN=/usr/bin/true python3 "$VERIFIER" verify \
+  --pr "https://github.com/MrGTV-love/vernant/pull/9999" \
+  --head "$HEAD_SHA" --repo "$REPO" --locked-tests-sha "$TESTS_SHA" \
+  --receipt "$TMP/valid.json" --sig "$TMP/bad.sig" >/dev/null 2>&1 || rc=$?
+assert_rc 1 "$rc" "FM_OPENSSL_BIN=/usr/bin/true cannot authenticate a corrupted signature"
+
 printf 'summary: passed=%d failed=%d\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

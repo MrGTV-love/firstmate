@@ -804,13 +804,24 @@ VERIFICATION
 }
 
 require_v3_evidence_receipt() {
-  local meta_contract="" pinned_path="" pinned_sha="" default_contract contract_path=""
-  local cc_out="" cc_status=0 receipt_file sig_file receipt_repo="" verify_out verify_status=0
+  local meta_contract="" brief_contract="" pinned_path="" pinned_sha="" default_contract contract_path=""
+  local brief_file cc_out="" cc_status=0 receipt_file sig_file receipt_repo="" verify_out verify_status=0
   local locked_tests_path locked_tests_sha="" pubkey_file
   local cc_args=() verify_args=()
   default_contract="$FM_HOME/data/$ID/contract.md"
   if [ "$TASKLESS" = false ] && [ -f "$META" ]; then
     meta_contract=$(grep '^contract=' "$META" | tail -1 | cut -d= -f2- || true)
+  fi
+  if [ -z "$meta_contract" ] && [ "$TASKLESS" = false ]; then
+    for brief_file in "$FM_HOME/data/$ID/brief.md" "$FM_HOME/data/$ID/launch-brief.md"; do
+      [ -f "$brief_file" ] || continue
+      brief_contract=$(awk '
+        /^```/ { in_fence = !in_fence; next }
+        !in_fence && /^contract=/ { val = substr($0, 10) }
+        END { print val }
+      ' "$brief_file")
+      [ -z "$brief_contract" ] || break
+    done
   fi
   if [ -n "$meta_contract" ]; then
     case "$meta_contract" in
@@ -826,6 +837,9 @@ require_v3_evidence_receipt() {
     contract_path="$pinned_path"
     cc_args=(check-contract --contract "$contract_path" --require-exists)
     [ -z "$pinned_sha" ] || cc_args+=(--expected-sha256 "$pinned_sha")
+  elif [ -n "$brief_contract" ]; then
+    contract_path="$brief_contract"
+    cc_args=(check-contract --contract "$contract_path" --require-exists)
   elif [ -n "${FM_EVIDENCE_CONTRACT:-}" ]; then
     contract_path="$FM_EVIDENCE_CONTRACT"
     cc_args=(check-contract --contract "$contract_path" --require-exists)
@@ -834,7 +848,7 @@ require_v3_evidence_receipt() {
     cc_args=(check-contract --contract "$contract_path")
   fi
   cc_out=$(python3 "$SCRIPT_DIR/fm-evidence-receipt.py" ${cc_args[@]+"${cc_args[@]}"}) || cc_status=$?
-  if [ "$cc_status" -eq 3 ] && [ -z "$meta_contract" ] && [ -n "${FM_EVIDENCE_CONTRACT:-}" ] && [ -f "$default_contract" ]; then
+  if [ "$cc_status" -eq 3 ] && [ -z "$meta_contract" ] && [ -z "$brief_contract" ] && [ -n "${FM_EVIDENCE_CONTRACT:-}" ] && [ -f "$default_contract" ]; then
     cc_status=0
     cc_out=$(python3 "$SCRIPT_DIR/fm-evidence-receipt.py" check-contract --contract "$default_contract") || cc_status=$?
   fi

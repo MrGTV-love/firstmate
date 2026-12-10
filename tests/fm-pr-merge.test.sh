@@ -3446,7 +3446,22 @@ PY
     > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
   expect_code 0 "$rc" "v3-receipt: alternate pinned contract with valid lock must permit merge: $(cat "$case_dir/stderr")"
 
-  pass "fm-pr-merge enforces Ed25519 v3 evidence receipt (pinned contract, immutable lock, index check, principal waivers, repair-lane)"
+  # Brief-named contract pointer (when meta has no contract= pin and default contract.md is absent) is also enforced.
+  grep -v '^contract=' "$case_dir/state/task-x1.meta" > "$case_dir/state/task-x1.meta.tmp"
+  mv "$case_dir/state/task-x1.meta.tmp" "$case_dir/state/task-x1.meta"
+  printf '## Definition Of Done (task)\ncontract=%s\n' "$alt_contract" > "$case_dir/home/data/task-x1/brief.md"
+  mv "$case_dir/home/data/task-x1/evidence-receipt.json" "$case_dir/saved-receipt.json"
+  rc=0
+  run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/51 \
+    > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
+  expect_code 1 "$rc" "v3-receipt: brief-named required contract with missing receipt must block merge"
+  mv "$case_dir/saved-receipt.json" "$case_dir/home/data/task-x1/evidence-receipt.json"
+  rc=0
+  run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/51 \
+    > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
+  expect_code 0 "$rc" "v3-receipt: brief-named required contract with valid receipt must permit merge: $(cat "$case_dir/stderr")"
+
+  pass "fm-pr-merge enforces Ed25519 v3 evidence receipt (pinned/brief contract, immutable lock, index check, principal waivers, repair-lane)"
 }
 
 pr_merge_test_cases=(
