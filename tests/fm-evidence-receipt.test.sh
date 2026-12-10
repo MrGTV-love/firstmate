@@ -346,6 +346,9 @@ printf '# Contract\nExample `literal\n<!--` text\nv3-evidence-receipt: required\
 printf '# Contract\nA literal ` character is used here.\n<!--\nv3-evidence-receipt: required\n-->\n' > "$TMP/unmatched-tick-comment-non-v3.md"
 # shellcheck disable=SC2016
 printf '# Contract\nA literal ` character is used here.\n```text\nv3-evidence-receipt: required\n```\n' > "$TMP/unmatched-tick-fence-non-v3.md"
+# shellcheck disable=SC2016
+printf '# Contract\nNotes about examples\n    ```\nv3-evidence-receipt: required\n- v3-locked-tests-sha: %s\n' "$TESTS_SHA" > "$TMP/prose-indented-fence-v3.md"
+printf '# Contract\nNotes about examples\n    <!--\nv3-evidence-receipt: required\n- v3-locked-tests-sha: %s\n' "$TESTS_SHA" > "$TMP/prose-indented-comment-v3.md"
 printf '# Contract\n- ordinary PR\n\n    v3-evidence-receipt: required\n' > "$TMP/indented-non-v3.md"
 printf '# Contract\n- v3-evidence-receipt:\n  required\n' > "$TMP/wrapped-non-v3.md"
 printf '# Contract\n- ordinary PR\n' > "$TMP/plain-contract.md"
@@ -406,6 +409,12 @@ assert_rc 3 "$rc" "check-contract ignores HTML-commented v3 example after unmatc
 rc=0
 python3 "$VERIFIER" check-contract --contract "$TMP/unmatched-tick-fence-non-v3.md" || rc=$?
 assert_rc 3 "$rc" "check-contract ignores fenced v3 example after unmatched backtick"
+rc=0
+python3 "$VERIFIER" check-contract --contract "$TMP/prose-indented-fence-v3.md" >/dev/null || rc=$?
+assert_rc 0 "$rc" "check-contract detects active declaration after prose + 4-space indented fence"
+rc=0
+python3 "$VERIFIER" check-contract --contract "$TMP/prose-indented-comment-v3.md" >/dev/null || rc=$?
+assert_rc 0 "$rc" "check-contract detects active declaration after prose + 4-space indented comment"
 rc=0
 python3 "$VERIFIER" check-contract --contract "$TMP/indented-non-v3.md" || rc=$?
 assert_rc 3 "$rc" "check-contract ignores 4-space indented code example in non-v3 contract"

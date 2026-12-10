@@ -698,7 +698,8 @@ def _strip_fenced_blocks(text: str) -> str:
             flush_para()
             continue
         raw_expanded = line.expandtabs(4)
-        if not para_lines and raw_expanded.startswith("    "):
+        if raw_expanded.startswith("    "):
+            flush_para()
             continue
         raw_indent = len(raw_expanded) - len(raw_expanded.lstrip(" "))
         raw_stripped = raw_expanded[raw_indent:]
