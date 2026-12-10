@@ -952,6 +952,32 @@ class TestPrGateAggregate(unittest.TestCase):
                 [c["id"] for c in v_stale["checks"]],
             )
 
+            # Strict non-bool int validation on run_id in derive_lane_run_attempts
+            self.assertEqual(
+                pr_gate.derive_lane_run_attempts(
+                    {"jobs": [{"name": "Plan and policy", "run_id": 7777.0, "run_attempt": 1}]},
+                    expected_run_id=7777,
+                    max_attempt=2,
+                ),
+                {},
+            )
+            self.assertEqual(
+                pr_gate.derive_lane_run_attempts(
+                    {"jobs": [{"name": "Plan and policy", "run_id": True, "run_attempt": 1}]},
+                    expected_run_id=1,
+                    max_attempt=2,
+                ),
+                {},
+            )
+            self.assertEqual(
+                pr_gate.derive_lane_run_attempts(
+                    {"jobs": [{"name": "Plan and policy", "run_id": 7777, "run_attempt": 1}]},
+                    expected_run_id=7777,
+                    max_attempt=2,
+                ),
+                {"plan-policy": 1},
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

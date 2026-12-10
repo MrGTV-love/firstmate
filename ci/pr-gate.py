@@ -2038,7 +2038,8 @@ def derive_lane_run_attempts(
         for job in page.get("jobs", []):
             if not isinstance(job, dict):
                 continue
-            if job.get("run_id") != expected_run_id:
+            j_run_id = job.get("run_id")
+            if not _is_strict_int(j_run_id) or j_run_id != expected_run_id:
                 continue
             jname = job.get("name")
             attempt = job.get("run_attempt")
@@ -2097,7 +2098,8 @@ def build_provenance_manifest(
             if not isinstance(art, dict) or art.get("expired"):
                 continue
             wrun = art.get("workflow_run") or {}
-            if not isinstance(wrun, dict) or wrun.get("id") != target_run_id:
+            wrun_id = wrun.get("id") if isinstance(wrun, dict) else None
+            if not _is_strict_int(wrun_id) or wrun_id != target_run_id:
                 continue
             name = art.get("name")
             if not isinstance(name, str) or not name:
