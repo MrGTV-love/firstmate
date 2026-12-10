@@ -667,6 +667,7 @@ def _strip_fenced_blocks(text: str) -> str:
     fence_char = ""
     fence_len = 0
     fence_max_indent = 3
+    fence_container_indent = 0
     in_comment = False
     list_marker_re = re.compile(r"^(?:[-*+]|\d+[.)])[ \t]+")
     atx_heading_re = re.compile(r"^ {0,3}#{1,6}(?:[ \t]|$)")
@@ -685,13 +686,21 @@ def _strip_fenced_blocks(text: str) -> str:
         while True:
             if fence_char:
                 expanded = line.expandtabs(4)
-                indent = len(expanded) - len(expanded.lstrip(" "))
-                if indent <= fence_max_indent:
-                    stripped = expanded[indent:]
-                    if stripped.startswith(fence_char * fence_len) and stripped.strip(fence_char).strip() == "":
+                if expanded.strip():
+                    indent = len(expanded) - len(expanded.lstrip(" "))
+                    if fence_container_indent > 0 and indent < fence_container_indent:
                         fence_char = ""
                         fence_len = 0
                         fence_max_indent = 3
+                        fence_container_indent = 0
+                        continue
+                    if indent <= fence_max_indent:
+                        stripped = expanded[indent:]
+                        if stripped.startswith(fence_char * fence_len) and stripped.strip(fence_char).strip() == "":
+                            fence_char = ""
+                            fence_len = 0
+                            fence_max_indent = 3
+                            fence_container_indent = 0
                 break
             if in_comment:
                 end_idx = line.find("-->")
@@ -727,6 +736,7 @@ def _strip_fenced_blocks(text: str) -> str:
                     fence_char = ch
                     fence_len = run
                     fence_max_indent = (content_offset + 3) if m_list else 3
+                    fence_container_indent = content_offset if m_list else 0
                     break
             if atx_heading_re.match(raw_expanded):
                 flush_para()
