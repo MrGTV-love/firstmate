@@ -995,11 +995,20 @@ test_spec_conflict_lifecycle() {
   [ "$open" = "c1"$'\t'"spec-conflict"$'\t'"input={a:1,b:1} spec=A test=B" ] \
     || fail "spec-conflict with trace did not open blocking key: $open"
 
-  # 2. A subsequent done: without resolution does NOT clear spec-conflict.
+  # 2. Subsequent done:, failed:, blocked [key=c1]:, or needs-decision [key=c1]: do NOT clear/replace spec-conflict.
   printf 'done [at=1700000200]: worked around it\n' >> "$f"
   open=$(status_open_decisions "$f")
   [ "$open" = "c1"$'\t'"spec-conflict"$'\t'"input={a:1,b:1} spec=A test=B" ] \
     || fail "done: cleared an unresolved spec-conflict: $open"
+  printf 'failed [at=1700000210]: interrupted\n' >> "$f"
+  open=$(status_open_decisions "$f")
+  [ "$open" = "c1"$'\t'"spec-conflict"$'\t'"input={a:1,b:1} spec=A test=B" ] \
+    || fail "failed: cleared an unresolved spec-conflict: $open"
+  printf 'blocked [at=1700000220] [key=c1]: waiting\n' >> "$f"
+  printf 'needs-decision [at=1700000230] [key=c1]: question\n' >> "$f"
+  open=$(status_open_decisions "$f")
+  [ "$open" = "c1"$'\t'"spec-conflict"$'\t'"input={a:1,b:1} spec=A test=B" ] \
+    || fail "blocked/needs-decision overwrote an unresolved spec-conflict: $open"
 
   # 3. resolved [key=c1]: closes the spec-conflict key.
   printf 'resolved [at=1700000300] [key=c1]: captain picked spec=A\n' >> "$f"

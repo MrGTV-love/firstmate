@@ -405,11 +405,10 @@ _fm_decision_fold_line_into() {  # <open-set> <status-line> <resolve-verb> <held
   esac
   case "$__fm_fl_unstamped" in
     *:*) case "$__fm_fl_verb:$5" in
-      done:ship|done:scout)
+      done:ship|done:scout|failed:ship|failed:scout)
         _fm_decision_retain_spec_conflicts "$__fm_fl_open" "$6"
         return 0
         ;;
-      failed:ship|failed:scout) printf -v "$6" '%s' ''; return 0 ;;
     esac ;;
   esac
   case "$__fm_fl_verb" in
@@ -423,6 +422,13 @@ _fm_decision_fold_line_into() {  # <open-set> <status-line> <resolve-verb> <held
     return 0
   fi
   _fm_decision_key_transition_allowed "$__fm_fl_key" "$__fm_fl_note" || return 0
+  case "$__fm_fl_verb" in
+    needs-decision|blocked)
+      case $'\n'"$__fm_fl_open"$'\n' in
+        *$'\n'"${__fm_fl_key}"$'\t'"spec-conflict"$'\t'*) return 0 ;;
+      esac
+      ;;
+  esac
   _fm_decision_drop "$__fm_fl_open" "$__fm_fl_key" __fm_fl_open
   case "$__fm_fl_verb" in
     needs-decision|blocked|spec-conflict)

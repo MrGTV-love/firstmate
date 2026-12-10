@@ -1829,6 +1829,8 @@ def captain_visible(action, row, now):
     refusal makes the mark, so a refused row never prints false. Both count only on the unchanged work the
     action observed (same_work), so a changed row is new work with a fresh allowance.
     """
+    if row.get("category") == "spec_conflict":
+        return True
     return same_work(action, row, now) and (bool(action.get("captain_visible")) or (
         action.get("deferrals", 0) >= 1 and not deferral_stands(action, row, now)))
 

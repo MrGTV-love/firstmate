@@ -246,7 +246,15 @@ assert "key=tie-break" in row.get("evidence", ""), row
 PY
 
   FM_HOME="$home" FM_BACKLOG_BACKEND=manual python3 "$ROOT/bin/fm_open_loops.py" --heartbeat >/dev/null
-  FM_HOME="$home" FM_BACKLOG_BACKEND=manual python3 "$ROOT/bin/fm_open_loops.py" --present-overdue >/dev/null
+  local pres_out report_out
+  pres_out=$(FM_HOME="$home" FM_BACKLOG_BACKEND=manual python3 "$ROOT/bin/fm_open_loops.py" --present-overdue) \
+    || fail "fm_open_loops.py --present-overdue failed"
+  grep -q '"t1:tie-break".*,true$' <<<"$pres_out" \
+    || fail "--present-overdue lost captain_visible=true for unactioned spec-conflict: $pres_out"
+  report_out=$(FM_HOME="$home" FM_BACKLOG_BACKEND=manual python3 "$ROOT/bin/fm_open_loops.py" --report) \
+    || fail "fm_open_loops.py --report failed"
+  grep -q '"t1:tie-break".*,true$' <<<"$report_out" \
+    || fail "--report lost captain_visible=true for unactioned spec-conflict: $report_out"
   if FM_HOME="$home" FM_BACKLOG_BACKEND=manual python3 "$ROOT/bin/fm_open_loops.py" --check-actions >/dev/null 2>&1; then
     fail "fm_open_loops.py --check-actions must refuse acknowledgement while spec-conflict is unactioned"
   fi
