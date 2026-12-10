@@ -339,6 +339,7 @@ printf '# Contract\n- ```text\n  v3-evidence-receipt: required\n  ```\n' > "$TMP
 # shellcheck disable=SC2016
 printf '# Contract\n10. ```text\n    example\n    ```\n\nv3-evidence-receipt: required\n- v3-locked-tests-sha: %s\n' "$TESTS_SHA" > "$TMP/num-list-fence-v3.md"
 printf '# Contract\n- <!--\n  v3-evidence-receipt: required\n  -->\n' > "$TMP/list-comment-non-v3.md"
+printf '# Contract\nNotes <!--\nv3-evidence-receipt: required\n-->\n' > "$TMP/prose-comment-non-v3.md"
 printf '# Contract\n- ordinary PR\n\n    v3-evidence-receipt: required\n' > "$TMP/indented-non-v3.md"
 printf '# Contract\n- v3-evidence-receipt:\n  required\n' > "$TMP/wrapped-non-v3.md"
 printf '# Contract\n- ordinary PR\n' > "$TMP/plain-contract.md"
@@ -387,6 +388,9 @@ assert_rc 0 "$rc" "check-contract detects active declaration after numbered-list
 rc=0
 python3 "$VERIFIER" check-contract --contract "$TMP/list-comment-non-v3.md" || rc=$?
 assert_rc 3 "$rc" "check-contract ignores v3 example inside list-contained HTML comment"
+rc=0
+python3 "$VERIFIER" check-contract --contract "$TMP/prose-comment-non-v3.md" || rc=$?
+assert_rc 3 "$rc" "check-contract ignores v3 example inside prose-started multiline HTML comment"
 rc=0
 python3 "$VERIFIER" check-contract --contract "$TMP/indented-non-v3.md" || rc=$?
 assert_rc 3 "$rc" "check-contract ignores 4-space indented code example in non-v3 contract"

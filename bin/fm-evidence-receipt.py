@@ -597,8 +597,43 @@ def _append_audit_record(state_dir: Path, record: dict[str, Any]) -> None:
             os.close(fd)
 
 
+def _strip_html_comments_outside_code(line: str, in_comment: bool) -> tuple[str, bool]:
+    """Strip HTML comments on one line while ignoring backtick inline-code spans."""
+    out: list[str] = []
+    i = 0
+    n = len(line)
+    while i < n:
+        if in_comment:
+            end_idx = line.find("-->", i)
+            if end_idx == -1:
+                return "".join(out), True
+            i = end_idx + 3
+            in_comment = False
+            continue
+        if line[i] == "`":
+            j = i
+            while j < n and line[j] == "`":
+                j += 1
+            ticks = line[i:j]
+            close_idx = line.find(ticks, j)
+            if close_idx != -1:
+                out.append(line[i : close_idx + len(ticks)])
+                i = close_idx + len(ticks)
+                continue
+            out.append(ticks)
+            i = j
+            continue
+        if line.startswith("<!--", i):
+            in_comment = True
+            i += 4
+            continue
+        out.append(line[i])
+        i += 1
+    return "".join(out), in_comment
+
+
 def _strip_fenced_blocks(text: str) -> str:
-    """Remove CommonMark fenced code blocks, indented code blocks, and block HTML comments (including list-contained)."""
+    """Remove CommonMark fenced code blocks, indented code blocks, and HTML comments (outside inline code)."""
     out: list[str] = []
     fence_char = ""
     fence_len = 0
@@ -616,11 +651,12 @@ def _strip_fenced_blocks(text: str) -> str:
                     fence_len = 0
                     fence_max_indent = 3
             continue
-        if in_comment:
-            if "-->" in line:
-                in_comment = False
+        if not in_comment and line.expandtabs(4).startswith("    "):
             continue
-        expanded = line.expandtabs(4)
+        cleaned, in_comment = _strip_html_comments_outside_code(line, in_comment)
+        if not cleaned.strip():
+            continue
+        expanded = cleaned.expandtabs(4)
         if expanded.startswith("    "):
             continue
         indent = len(expanded) - len(expanded.lstrip(" "))
@@ -628,10 +664,6 @@ def _strip_fenced_blocks(text: str) -> str:
         m_list = list_marker_re.match(stripped)
         content_offset = indent + (len(m_list.group(0)) if m_list else 0)
         candidate = stripped[len(m_list.group(0)) :] if m_list else stripped
-        if candidate.startswith("<!--"):
-            if "-->" not in candidate[4:]:
-                in_comment = True
-            continue
         if candidate.startswith("```") or candidate.startswith("~~~"):
             ch = candidate[0]
             run = len(candidate) - len(candidate.lstrip(ch))
@@ -641,7 +673,7 @@ def _strip_fenced_blocks(text: str) -> str:
                 fence_len = run
                 fence_max_indent = content_offset + 3
                 continue
-        out.append(line)
+        out.append(cleaned)
     return "\n".join(out)
 
 
