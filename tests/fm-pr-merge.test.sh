@@ -3239,6 +3239,303 @@ PY
   pass "auto-review ignores no-mistakes state.sqlite and requires a recorded review-records.jsonl PASS"
 }
 
+test_v3_evidence_receipt_merge_gate() {
+  local case_dir rc head_sha tree_sha tests_sha reg_sha
+  case_dir=$(make_case github-v3-evidence-receipt)
+  mkdir -p "$case_dir/wt/tests" "$case_dir/home/config" "$case_dir/home/data/task-x1"
+  git -C "$case_dir/wt" init -q
+  git -C "$case_dir/wt" config user.email "test@example.com"
+  git -C "$case_dir/wt" config user.name "Test"
+  printf 'def test_ok():\n    assert True\n' > "$case_dir/wt/tests/test_ok.py"
+  git -C "$case_dir/wt" add tests/test_ok.py
+  git -C "$case_dir/wt" commit -q -m "v3 head"
+  head_sha=$(git -C "$case_dir/wt" rev-parse HEAD)
+  tree_sha=$(git -C "$case_dir/wt" rev-parse "${head_sha}^{tree}")
+  tests_sha=$(python3 "$ROOT/bin/fm-evidence-receipt.py" tree-sha256 --repo "$case_dir/wt" --subpath tests --ref "$head_sha")
+  local _ossl_dir=""
+  for _ossl_dir in /opt/homebrew/opt/openssl@3/bin /usr/local/opt/openssl@3/bin; do
+    if [ -x "$_ossl_dir/openssl" ]; then
+      PATH="$_ossl_dir:$PATH"
+      export PATH
+      break
+    fi
+  done
+  reg_sha=$(printf 'reg-v1' | openssl dgst -sha256 | awk '{print $NF}')
+  add_gh_mocks "$case_dir" "$head_sha"
+  : > "$case_dir/gh-axi.log"
+
+  printf '# Contract\n- v3-evidence-receipt: required\n- v3-locked-tests-sha: %s\n' "$tests_sha" > "$case_dir/home/data/task-x1/contract.md"
+  openssl genpkey -algorithm ED25519 -out "$case_dir/signer.key" 2>/dev/null
+  openssl pkey -in "$case_dir/signer.key" -pubout -out "$case_dir/home/config/v3-receipt-pubkey.pem" 2>/dev/null
+
+  # Missing receipt blocks merge on both normal and --repair-lane paths (clean index).
+  rc=0
+  run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/51 \
+    > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
+  expect_code 1 "$rc" "v3-receipt: missing receipt must block merge"
+
+  rc=0
+  run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/51 --repair-lane \
+    > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
+  expect_code 1 "$rc" "v3-receipt: --repair-lane with clean index and missing receipt must fail closed"
+
+  python3 - "$case_dir/home/data/task-x1/evidence-receipt.json" "$tree_sha" "$tests_sha" "$reg_sha" <<'PY'
+import json, sys
+from pathlib import Path
+out_p, tree_sha, tests_sha, reg_sha = sys.argv[1:5]
+doc = {
+    "schema_version": "v3-evidence-receipt.v1",
+    "candidate_tree_sha": tree_sha,
+    "test_suite_sha": tests_sha,
+    "obligation_registry_sha": reg_sha,
+    "pure_core": {
+        "schema_version": "v3-partition-witness.v1",
+        "witness_counts": {"P-1": 1},
+    },
+    "survivors": {
+        "schema_version": "v3-mutant-survivors.v1",
+        "rows": [],
+    },
+    "interleaving": {
+        "schema_version": "v3-interleaving.v1",
+        "barriers": [{"barrier_id": "b-1", "passed": True, "violations": 0}],
+        "schedules_explored": 1,
+        "violations": 0,
+        "replay_seeds": [1],
+    },
+    "residual_risk_disclosures": {
+        "large_instance_optimality_gap": "Bounded.",
+        "shared_spec_builder_blind_spot": "Shared assumptions.",
+        "sampling_and_schedule_bound": "Enumerated schedules.",
+    },
+}
+Path(out_p).write_bytes(json.dumps(doc, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("ascii"))
+PY
+  openssl pkeyutl -sign -inkey "$case_dir/signer.key" -rawin \
+    -in "$case_dir/home/data/task-x1/evidence-receipt.json" \
+    -out "$case_dir/home/data/task-x1/evidence-receipt.sig"
+  cp "$case_dir/home/data/task-x1/evidence-receipt.sig" "$case_dir/good.sig"
+  python3 -c 'from pathlib import Path; p=Path("'"$case_dir/home/data/task-x1/evidence-receipt.sig"'"); b=bytearray(p.read_bytes()); b[0]^=0xFF; p.write_bytes(bytes(b))'
+
+  rc=0
+  run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/51 \
+    > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
+  expect_code 1 "$rc" "v3-receipt: bad signature must block merge"
+
+  # Valid receipt with default merge-gate flags (no env overrides) permits merge.
+  cp "$case_dir/good.sig" "$case_dir/home/data/task-x1/evidence-receipt.sig"
+  rc=0
+  run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/51 \
+    > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
+  expect_code 0 "$rc" "v3-receipt: valid receipt must permit merge: $(cat "$case_dir/stderr")"
+  assert_grep 'evidence-receipt: PASS' "$case_dir/stderr" \
+    "v3-receipt: expected PASS line on stderr"
+  assert_grep '"schema":"fm-evidence-receipt-audit.v1"' "$case_dir/state/evidence-receipts.jsonl" \
+    "v3-receipt: audit ledger missing verified entry"
+
+  # Principal-waived receipt blocks merge without trusted principal pubkey, and passes with config/v3-principal-pubkey.pem.
+  openssl genpkey -algorithm ED25519 -out "$case_dir/principal.key" 2>/dev/null
+  openssl pkey -in "$case_dir/principal.key" -pubout -out "$case_dir/principal.pub.pem" 2>/dev/null
+  python3 - "$case_dir/home/data/task-x1/evidence-receipt.json" "$tree_sha" "$tests_sha" "$reg_sha" "$case_dir/principal.key" <<'PY'
+import base64, hashlib, json, subprocess, sys, tempfile
+from pathlib import Path
+out_p, tree_sha, tests_sha, reg_sha, pkey = sys.argv[1:6]
+def canonical(o):
+    return json.dumps(o, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("ascii")
+row = {
+    "mutant_id": "m-1",
+    "obligation_id": "OBL-1",
+    "bucket": "principal_waived",
+    "mutant_sha256": "c" * 64,
+    "principal_waiver_id": "PW-1",
+}
+binding = canonical({
+    "schema_version": "v3-principal-waiver.v1",
+    "obligation_id": row["obligation_id"],
+    "mutant_sha256": row["mutant_sha256"],
+    "principal_waiver_id": row["principal_waiver_id"],
+    "principal_approved_by": "principal@vernant",
+})
+with tempfile.TemporaryDirectory() as td:
+    mp = Path(td) / "b.bin"
+    sp = Path(td) / "b.sig"
+    mp.write_bytes(binding)
+    subprocess.run(["openssl", "pkeyutl", "-sign", "-inkey", pkey, "-rawin", "-in", str(mp), "-out", str(sp)], check=True)
+    sig_b64 = base64.b64encode(sp.read_bytes()).decode("ascii")
+row["principal_attestation"] = {
+    "principal_approved_by": "principal@vernant",
+    "waiver_sha256": hashlib.sha256(binding).hexdigest(),
+    "waiver_signature_b64": sig_b64,
+}
+doc = {
+    "schema_version": "v3-evidence-receipt.v1",
+    "candidate_tree_sha": tree_sha,
+    "test_suite_sha": tests_sha,
+    "obligation_registry_sha": reg_sha,
+    "pure_core": {"schema_version": "v3-partition-witness.v1", "witness_counts": {"P-1": 1}},
+    "survivors": {"schema_version": "v3-mutant-survivors.v1", "rows": [row]},
+    "interleaving": {"schema_version": "v3-interleaving.v1", "barriers": [{"barrier_id": "b-1", "passed": True, "violations": 0}], "schedules_explored": 1, "violations": 0, "replay_seeds": [1]},
+    "residual_risk_disclosures": {"large_instance_optimality_gap": "Bounded.", "shared_spec_builder_blind_spot": "Shared assumptions.", "sampling_and_schedule_bound": "Enumerated schedules."},
+}
+Path(out_p).write_bytes(canonical(doc))
+PY
+  openssl pkeyutl -sign -inkey "$case_dir/signer.key" -rawin \
+    -in "$case_dir/home/data/task-x1/evidence-receipt.json" \
+    -out "$case_dir/home/data/task-x1/evidence-receipt.sig"
+  rc=0
+  run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/51 \
+    > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
+  expect_code 1 "$rc" "v3-receipt: unauthenticated principal_waived must block merge"
+
+  cp "$case_dir/principal.pub.pem" "$case_dir/home/config/v3-principal-pubkey.pem"
+  rc=0
+  run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/51 \
+    > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
+  expect_code 0 "$rc" "v3-receipt: authenticated principal_waived must permit merge: $(cat "$case_dir/stderr")"
+
+  # Signed candidate whose tests+index agree with each other but differ from authoritative v3-locked-tests-sha fails closed.
+  printf '# Contract\n- v3-evidence-receipt: required\n- v3-locked-tests-sha: %s\n' "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff" \
+    > "$case_dir/home/data/task-x1/contract.md"
+  rc=0
+  run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/51 \
+    > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
+  expect_code 1 "$rc" "v3-receipt: signed candidate differing from locked baseline must block merge"
+  assert_grep 'locked_tests_tree_sha mismatch' "$case_dir/stderr" \
+    "v3-receipt: baseline mismatch must report locked_tests_tree_sha mismatch"
+
+  # Restore matching baseline, then mutate tests/test_ok.py via git update-index -> blocks merge by default.
+  printf '# Contract\n- v3-evidence-receipt: required\n- v3-locked-tests-sha: %s\n' "$tests_sha" \
+    > "$case_dir/home/data/task-x1/contract.md"
+  local tamper_blob
+  tamper_blob=$(printf 'def test_ok():\n    assert False\n' | git -C "$case_dir/wt" hash-object -w --stdin)
+  git -C "$case_dir/wt" update-index --cacheinfo "100644,${tamper_blob},tests/test_ok.py"
+  rc=0
+  run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/51 \
+    > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
+  expect_code 1 "$rc" "v3-receipt: git update-index mutation must block merge by default"
+  assert_grep 'locked_tests_tree_sha mismatch' "$case_dir/stderr" \
+    "v3-receipt: git update-index refusal must report locked_tests_tree_sha mismatch"
+
+  # Alternate contract path pinned in task metadata (with no default data/<id>/contract.md) is honored and enforced.
+  local alt_contract alt_sha
+  alt_contract="$case_dir/alt-contract.md"
+  printf '# Alt Contract\n- v3-evidence-receipt: required\n' > "$alt_contract"
+  alt_sha=$(shasum -a 256 "$alt_contract" | awk '{print $1}')
+  rm -f "$case_dir/home/data/task-x1/contract.md"
+  printf 'contract=%s@%s\n' "$alt_contract" "$alt_sha" >> "$case_dir/state/task-x1.meta"
+  # Required contract with no v3-locked-tests-sha fails closed (never substitutes moving forge base).
+  rc=0
+  run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/51 \
+    > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
+  expect_code 1 "$rc" "v3-receipt: alternate pinned contract without v3-locked-tests-sha must fail closed"
+  assert_grep 'no authoritative v3-locked-tests-sha' "$case_dir/stderr" \
+    "v3-receipt: missing v3-locked-tests-sha must report authoritative lock refusal"
+
+  # Restore clean index and pin valid v3-locked-tests-sha in alternate contract -> permits merge.
+  git -C "$case_dir/wt" reset --hard -q "$head_sha"
+  printf '# Alt Contract\n- v3-evidence-receipt: required\n- v3-locked-tests-sha: %s\n' "$tests_sha" > "$alt_contract"
+  alt_sha=$(shasum -a 256 "$alt_contract" | awk '{print $1}')
+  grep -v '^contract=' "$case_dir/state/task-x1.meta" > "$case_dir/state/task-x1.meta.tmp"
+  mv "$case_dir/state/task-x1.meta.tmp" "$case_dir/state/task-x1.meta"
+  printf 'contract=%s@%s\n' "$alt_contract" "$alt_sha" >> "$case_dir/state/task-x1.meta"
+  rc=0
+  run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/51 \
+    > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
+  expect_code 0 "$rc" "v3-receipt: alternate pinned contract with valid lock must permit merge: $(cat "$case_dir/stderr")"
+
+  # Brief-named contract pointer (scoped strictly to ## Definition Of Done (task), ignoring later out-of-section contract= lines) is enforced.
+  local plain_contract attacker_sig clean_clone
+  plain_contract="$case_dir/plain-contract.md"
+  printf '# Non-v3 Contract\n~~~\nv3-evidence-receipt: required\n~~~\n' > "$plain_contract"
+  grep -v '^contract=' "$case_dir/state/task-x1.meta" > "$case_dir/state/task-x1.meta.tmp"
+  mv "$case_dir/state/task-x1.meta.tmp" "$case_dir/state/task-x1.meta"
+  printf '## Definition Of Done (task)\ncontract=%s\n\n## Notes\ncontract=%s\n' "$alt_contract" "$plain_contract" > "$case_dir/home/data/task-x1/brief.md"
+  mv "$case_dir/home/data/task-x1/evidence-receipt.json" "$case_dir/saved-receipt.json"
+  rc=0
+  run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/51 \
+    > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
+  expect_code 1 "$rc" "v3-receipt: DoD brief pointer must ignore later out-of-section contract= and block missing receipt"
+  mv "$case_dir/saved-receipt.json" "$case_dir/home/data/task-x1/evidence-receipt.json"
+  rc=0
+  run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/51 \
+    > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
+  expect_code 0 "$rc" "v3-receipt: brief-named required contract with valid receipt must permit merge: $(cat "$case_dir/stderr")"
+
+  # Caller FM_EVIDENCE_PUBKEY substitution cannot authenticate an untrusted signer.
+  openssl genpkey -algorithm ED25519 -out "$case_dir/attacker.key" 2>/dev/null
+  openssl pkey -in "$case_dir/attacker.key" -pubout -out "$case_dir/attacker.pub.pem" 2>/dev/null
+  attacker_sig="$case_dir/attacker.sig"
+  openssl pkeyutl -sign -inkey "$case_dir/attacker.key" -rawin \
+    -in "$case_dir/home/data/task-x1/evidence-receipt.json" -out "$attacker_sig"
+  cp "$case_dir/home/data/task-x1/evidence-receipt.sig" "$case_dir/saved-valid.sig"
+  cp "$attacker_sig" "$case_dir/home/data/task-x1/evidence-receipt.sig"
+  rc=0
+  FM_EVIDENCE_PUBKEY="$case_dir/attacker.pub.pem" \
+    run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/51 \
+    > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
+  expect_code 1 "$rc" "v3-receipt: FM_EVIDENCE_PUBKEY override must be ignored at merge gate"
+  cp "$case_dir/saved-valid.sig" "$case_dir/home/data/task-x1/evidence-receipt.sig"
+
+  # Caller FM_EVIDENCE_REPO / GIT_INDEX_FILE substitution cannot bypass a tampered task worktree index.
+  clean_clone="$case_dir/clean-clone"
+  git clone -q "$case_dir/wt" "$clean_clone"
+  git -C "$case_dir/wt" update-index --cacheinfo "100644,${tamper_blob},tests/test_ok.py"
+  rc=0
+  FM_EVIDENCE_REPO="$clean_clone" GIT_INDEX_FILE="$clean_clone/.git/index" \
+    run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/51 \
+    > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
+  expect_code 1 "$rc" "v3-receipt: FM_EVIDENCE_REPO and GIT_INDEX_FILE must not hide tampered worktree index"
+
+  # Non-v3 contract with fenced v3-evidence-receipt example merges cleanly without any receipt.
+  printf '## Definition Of Done (task)\ncontract=%s\n' "$plain_contract" > "$case_dir/home/data/task-x1/brief.md"
+  rm -f "$case_dir/home/data/task-x1/evidence-receipt.json" "$case_dir/home/data/task-x1/evidence-receipt.sig"
+  rc=0
+  run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/51 \
+    > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
+  expect_code 0 "$rc" "v3-receipt: non-v3 contract with fenced example must merge without receipt: $(cat "$case_dir/stderr")"
+
+  # Ordinary non-v3 task with symlinked contract still merges unchanged.
+  printf '# Symlinked non-v3 contract\n- ordinary PR\n' > "$case_dir/home/data/task-x1/target-contract.md"
+  ln -sf "$case_dir/home/data/task-x1/target-contract.md" "$case_dir/home/data/task-x1/symlink-contract.md"
+  grep -v '^contract=' "$case_dir/state/task-x1.meta" > "$case_dir/state/task-x1.meta.tmp"
+  mv "$case_dir/state/task-x1.meta.tmp" "$case_dir/state/task-x1.meta"
+  printf 'contract=%s\n' "$case_dir/home/data/task-x1/symlink-contract.md" >> "$case_dir/state/task-x1.meta"
+  rc=0
+  run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/51 \
+    > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
+  expect_code 0 "$rc" "v3-receipt: symlinked non-v3 contract must still merge without receipt: $(cat "$case_dir/stderr")"
+
+  # Ordinary non-v3 task with missing or amended pinned contract still merges unchanged.
+  plain_sha=$(shasum -a 256 "$plain_contract" | awk '{print $1}')
+  printf 'contract=%s@%s\n' "$plain_contract" "$plain_sha" >> "$case_dir/state/task-x1.meta"
+  printf '# Amended non-v3 contract\n- no receipt required\n' > "$plain_contract"
+  rc=0
+  run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/51 \
+    > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
+  expect_code 0 "$rc" "v3-receipt: amended non-v3 pinned contract must still merge without receipt: $(cat "$case_dir/stderr")"
+
+  rm -f "$plain_contract"
+  rc=0
+  run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/51 \
+    > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
+  expect_code 0 "$rc" "v3-receipt: missing non-v3 pinned contract must still merge without receipt: $(cat "$case_dir/stderr")"
+
+  # Adopted v3 task pinned via v3_evidence_receipt=required cannot bypass gate by stripping or deleting contract.
+  printf 'v3_evidence_receipt=required\n' >> "$case_dir/state/task-x1.meta"
+  rc=0
+  run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/51 \
+    > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
+  expect_code 1 "$rc" "v3-receipt: pinned v3 task with deleted contract must fail closed"
+
+  printf '# Stripped contract\n- declaration removed\n' > "$plain_contract"
+  rc=0
+  run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/51 \
+    > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
+  expect_code 1 "$rc" "v3-receipt: pinned v3 task with stripped declaration must fail closed"
+
+  pass "fm-pr-merge enforces Ed25519 v3 evidence receipt (pinned v3 non-bypass, strict schema, non-v3 preservation)"
+}
+
 pr_merge_test_cases=(
 test_auto_review_ignores_nm_sqlite_and_requires_review_records
 test_auto_review_green_uncovered_pr_is_read_recorded_and_merged
@@ -3332,5 +3629,6 @@ test_missing_meta_refuses_before_merge
 test_malformed_url_refuses_before_merge
 test_rejects_unsafe_url_segments_before_recording
 test_repo_override_args_refuse_before_recording
+test_v3_evidence_receipt_merge_gate
 )
 fm_test_run_cases "${pr_merge_test_cases[@]}" -- "$@"

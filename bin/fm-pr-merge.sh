@@ -803,6 +803,113 @@ $verification
 VERIFICATION
 }
 
+require_v3_evidence_receipt() {
+  local meta_contract="" meta_v3_required="" brief_contract="" pinned_path="" pinned_sha="" default_contract contract_path=""
+  local brief_file cc_out="" cc_status=0 receipt_file sig_file receipt_repo="" verify_out verify_status=0
+  local locked_tests_sha="" pubkey_file
+  local cc_args=() verify_args=()
+  default_contract="$FM_HOME/data/$ID/contract.md"
+  if [ "$TASKLESS" = false ] && [ -f "$META" ]; then
+    meta_contract=$(grep '^contract=' "$META" | tail -1 | cut -d= -f2- || true)
+    meta_v3_required=$(grep '^v3_evidence_receipt=' "$META" | tail -1 | cut -d= -f2- || true)
+  fi
+  if [ -z "$meta_contract" ] && [ "$TASKLESS" = false ]; then
+    for brief_file in "$FM_HOME/data/$ID/brief.md" "$FM_HOME/data/$ID/launch-brief.md"; do
+      [ -f "$brief_file" ] || continue
+      brief_contract=$(awk '
+        /^[[:space:]]*```|^[[:space:]]*~~~/ { in_fence = !in_fence; next }
+        in_fence { next }
+        /^## Definition Of Done \(task\)[[:space:]]*$/ { in_dod = 1; next }
+        /^## / { in_dod = 0; next }
+        in_dod && /^contract=/ { val = substr($0, 10) }
+        END { print val }
+      ' "$brief_file")
+      [ -z "$brief_contract" ] || break
+    done
+  fi
+  if [ -n "$meta_contract" ]; then
+    case "$meta_contract" in
+      *@*)
+        pinned_path="${meta_contract%@*}"
+        pinned_sha="${meta_contract##*@}"
+        ;;
+      *)
+        pinned_path="$meta_contract"
+        pinned_sha=""
+        ;;
+    esac
+    contract_path="$pinned_path"
+    cc_args=(check-contract --contract "$contract_path")
+    [ -z "$pinned_sha" ] || cc_args+=(--expected-sha256 "$pinned_sha")
+  elif [ -n "$brief_contract" ]; then
+    contract_path="$brief_contract"
+    cc_args=(check-contract --contract "$contract_path")
+  else
+    contract_path="$default_contract"
+    cc_args=(check-contract --contract "$contract_path")
+  fi
+  if [ "$meta_v3_required" = "required" ]; then
+    cc_args+=(--require-v3 --require-exists)
+  fi
+  cc_out=$(python3 "$SCRIPT_DIR/fm-evidence-receipt.py" ${cc_args[@]+"${cc_args[@]}"}) || cc_status=$?
+  if [ "$cc_status" -eq 3 ]; then
+    return 0
+  fi
+  if [ "$cc_status" -ne 0 ]; then
+    return 1
+  fi
+  receipt_file="$FM_HOME/data/$ID/evidence-receipt.json"
+  sig_file="$FM_HOME/data/$ID/evidence-receipt.sig"
+  if [ "$TASKLESS" = false ] && [ -n "${MERGE_WORKTREE:-}" ]; then
+    if [ -d "$MERGE_WORKTREE" ]; then
+      if ! git -C "$MERGE_WORKTREE" --no-replace-objects rev-parse --verify "${FM_PR_MERGE_HEAD}^{tree}" >/dev/null 2>&1; then
+        git -C "$MERGE_WORKTREE" fetch -q --no-tags origin "$FM_PR_MERGE_HEAD" >/dev/null 2>&1 || true
+      fi
+      if git -C "$MERGE_WORKTREE" --no-replace-objects rev-parse --verify "${FM_PR_MERGE_HEAD}^{tree}" >/dev/null 2>&1; then
+        receipt_repo="$MERGE_WORKTREE"
+      fi
+    fi
+  else
+    if [ -n "$FM_HOME" ] && [ -d "$FM_HOME" ] && git -C "$FM_HOME" --no-replace-objects rev-parse --verify "${FM_PR_MERGE_HEAD}^{tree}" >/dev/null 2>&1; then
+      receipt_repo="$FM_HOME"
+    fi
+  fi
+  if [ -z "$receipt_repo" ]; then
+    printf 'error: v3-evidence-receipt is required, but the task repository does not hold exact head %s\n' "$FM_PR_MERGE_HEAD" >&2
+    return 1
+  fi
+  locked_tests_sha="$cc_out"
+  if [ -z "$locked_tests_sha" ]; then
+    printf 'error: v3-evidence-receipt is required, but contract pins no authoritative v3-locked-tests-sha\n' >&2
+    return 1
+  fi
+  verify_args=(
+    verify
+    --pr "$URL"
+    --head "$FM_PR_MERGE_HEAD"
+    --task "$ID"
+    --repo "$receipt_repo"
+    --receipt "$receipt_file"
+    --sig "$sig_file"
+    --locked-tests-sha "$locked_tests_sha"
+    --locked-tests-path tests
+  )
+  if [ -f "$FM_HOME/config/v3-principal-pubkey.pem" ] && [ ! -L "$FM_HOME/config/v3-principal-pubkey.pem" ]; then
+    verify_args+=(--principal-pubkey "$FM_HOME/config/v3-principal-pubkey.pem")
+  fi
+  if [ -d "$FM_HOME/config/v3-principal-pubkeys" ]; then
+    for pubkey_file in "$FM_HOME/config/v3-principal-pubkeys"/*.pem; do
+      [ -f "$pubkey_file" ] && [ ! -L "$pubkey_file" ] || continue
+      verify_args+=(--principal-pubkey "$pubkey_file")
+    done
+  fi
+  verify_out=$(FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" \
+    python3 "$SCRIPT_DIR/fm-evidence-receipt.py" ${verify_args[@]+"${verify_args[@]}"} 2>&1) || verify_status=$?
+  printf '%s\n' "$verify_out" >&2
+  [ "$verify_status" -eq 0 ] || return "$verify_status"
+  return 0
+}
+
 repair_lane_path_is_gate_owner() {
   case "$1" in
     docs/guards/*|docs/defaults/*|.github/workflows/*|.no-mistakes.yaml|AGENTS.md|\
@@ -2283,6 +2390,7 @@ case "$PROVIDER" in
     else
       require_recorded_review || exit 1
     fi
+    require_v3_evidence_receipt || exit 1
     # Off a merge queue, --auto lands now only in a state where gh merges at
     # once; in any other state GitHub arms auto-merge, which lands later,
     # outside this run's hold, away-authority and outcome checks.
@@ -2397,6 +2505,7 @@ case "$PROVIDER" in
       gitlab_merge_args=(--auto-merge=false)
     fi
     require_recorded_review || exit 1
+    require_v3_evidence_receipt || exit 1
     record_attended_override "$@"
     GITLAB_HOST="$FM_PR_HOST" glab mr merge "$PR_NUMBER" -R "$PROJECT_URL" \
       --sha "$FM_PR_MERGE_HEAD" --yes "$@" "${gitlab_merge_args[@]+"${gitlab_merge_args[@]}"}" || merge_status=$?
@@ -2431,6 +2540,7 @@ case "$PROVIDER" in
     # exposes no such flag on its own merge subcommand, so the API is called
     # directly through "tea api" instead.
     require_recorded_review || exit 1
+    require_v3_evidence_receipt || exit 1
     merge_output=$(tea api --login "$FORGEJO_LOGIN" --repo "$PR_OWNER/$PR_REPO" \
       -X POST "/repos/{owner}/{repo}/pulls/$PR_NUMBER/merge" \
       -f "Do=$forgejo_method" -f "head_commit_id=$FM_PR_MERGE_HEAD" 2>&1) || true

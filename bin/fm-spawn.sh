@@ -4558,7 +4558,7 @@ if [ "$KIND" = ship ] || [ "$KIND" = scout ]; then
   # decides only on its own problem lines. A relaunch re-checks only the Task
   # bodies; the contract was accepted and pinned at the fresh spawn.
   task_placeholders='^## (Captain.s intent|Firstmate spec) still holds '
-  CONTRACT_PIN='' CONTRACT_PATH=''
+  CONTRACT_PIN='' CONTRACT_PATH='' CONTRACT_V3_RECEIPT=''
   if [ "$RELAUNCH" -eq 0 ]; then
     dispatch_scope=all
     [ "$KIND" != ship ] || dispatch_scope=ship
@@ -4604,6 +4604,14 @@ if [ "$KIND" = ship ] || [ "$KIND" = scout ]; then
       printf 'error: task %s: its contract changed during dispatch and no longer passes:\n%s\n' "$ID" "${CONTRACT_PROBLEMS//$CONTRACT_SNAP/$CONTRACT_PATH}" >&2
       "$SCRIPT_DIR/fm-guard-event.sh" spawn-brief-contract deny --task "$ID" --source-ok true 2>/dev/null || true
       exit 1
+    fi
+    CONTRACT_V3_RECEIPT=""
+    if [ -f "$SCRIPT_DIR/fm-evidence-receipt.py" ]; then
+      v3_cc_rc=0
+      python3 "$SCRIPT_DIR/fm-evidence-receipt.py" check-contract --contract "$CONTRACT_SNAP" >/dev/null 2>&1 || v3_cc_rc=$?
+      if [ "$v3_cc_rc" -ne 3 ]; then
+        CONTRACT_V3_RECEIPT="required"
+      fi
     fi
     rm -f -- "$CONTRACT_SNAP"
     CONTRACT_PIN="$CONTRACT_PATH@$CONTRACT_SHA256"
@@ -6335,6 +6343,7 @@ spawn_slot_refused() {
       echo "jev_guard_policy=$guard_policy"
       echo "egress=$TASK_EGRESS"
       [ -z "${CONTRACT_PIN:-}" ] || echo "contract=$CONTRACT_PIN"
+      [ -z "${CONTRACT_V3_RECEIPT:-}" ] || echo "v3_evidence_receipt=$CONTRACT_V3_RECEIPT"
       # Preserve the entire declared scope, never a valid-looking subset of
       # malformed input that already failed the pre-admission scope check.
       if fm_slot_require_scope ${SLOT_OWNED_PATHS[@]+"${SLOT_OWNED_PATHS[@]}"} >/dev/null 2>&1; then
@@ -7849,6 +7858,7 @@ SPAWN_META_PATH=$SPAWN_META_TMP
     # The adopted acceptance contract, pinned by the sha256 the dispatch
     # verdict accepted; a relaunch keeps this line.
     [ -z "${CONTRACT_PIN:-}" ] || echo "contract=$CONTRACT_PIN"
+    [ -z "${CONTRACT_V3_RECEIPT:-}" ] || echo "v3_evidence_receipt=$CONTRACT_V3_RECEIPT"
   fi
   [ -z "$SKILL_SELECTION_STATUS" ] || echo "skill_selection=$SKILL_SELECTION_STATUS"
   [ -z "$SKILL_SELECTION_REASON" ] || echo "skill_selection_reason=$SKILL_SELECTION_REASON"
