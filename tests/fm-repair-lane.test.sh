@@ -124,8 +124,30 @@ test_auto_review_skips_review_loop_for_repair_lane() {
   pass "bin/fm-pr-auto-review.py skips the review loop on mode=repair-lane and merges on green CI"
 }
 
+test_auto_review_records_a_refused_repair_lane_merge() {
+  local case_dir head
+  case_dir=$(auto_case repair-lane-auto-refused)
+  # Failing fast local guards make bin/fm-pr-merge.sh --repair-lane refuse the merge.
+  setup_repair_worktree "$case_dir" "bin/fm-test-size-guard.sh" 1
+  auto_publish_head "$case_dir" h_repair
+  head=$(auto_sha "$case_dir" h_repair)
+  fm_write_meta "$case_dir/state/task-x1.meta" "window=fm-task-x1" "worktree=$case_dir/wt" \
+    "project=$case_dir/project" "kind=ship" "model=gpt-5.1-codex" "branch=fm/fixture" "mode=repair-lane" "pr=$AUTO_URL"
+  auto_step "$case_dir"
+  expect_code 0 "$(auto_calls "$case_dir")" "a refused repair-lane merge must dispatch zero review reads"
+  expect_code 0 "$(auto_merges "$case_dir")" "a refused repair-lane merge must not reach gh pr merge"
+  case "$(auto_state "$case_dir")" in
+    "waiting: repair-lane merge refused: "*) ;;
+    *) fail "a refused repair-lane merge must record a waiting state with the refusal: $(auto_state "$case_dir")" ;;
+  esac
+  grep -rqs '"merge_next"' "$case_dir/state/.pr-auto-review" \
+    || fail "a refused repair-lane merge must record its retry time for head ${head:0:12}"
+  pass "bin/fm-pr-auto-review.py records a refused repair-lane merge as a waiting retry instead of raising"
+}
+
 fm_test_run_cases \
   test_repair_lane_merges_gate_removal_without_review_loop \
   test_repair_lane_refuses_failing_fast_guards_and_out_of_scope_and_red_ci_and_away \
   test_auto_review_skips_review_loop_for_repair_lane \
+  test_auto_review_records_a_refused_repair_lane_merge \
   -- "$@"
