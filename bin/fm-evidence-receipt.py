@@ -598,26 +598,43 @@ def _append_audit_record(state_dir: Path, record: dict[str, Any]) -> None:
 
 
 def _strip_fenced_blocks(text: str) -> str:
-    """Remove Markdown fenced code blocks (``` or ~~~) so examples are ignored."""
+    """Remove Markdown fenced code blocks and HTML comments in one pass without cross-nesting."""
     out: list[str] = []
     fence_char = ""
     fence_len = 0
+    in_comment = False
     for line in text.splitlines():
-        stripped = line.lstrip()
-        if not fence_char:
-            if stripped.startswith("```") or stripped.startswith("~~~"):
-                ch = stripped[0]
-                run = len(stripped) - len(stripped.lstrip(ch))
-                if run >= 3:
-                    fence_char = ch
-                    fence_len = run
-                    continue
-            out.append(line)
-        else:
+        if fence_char:
+            stripped = line.lstrip()
             if stripped.startswith(fence_char * fence_len) and stripped.strip(fence_char).strip() == "":
                 fence_char = ""
                 fence_len = 0
-    return re.sub(r"<!--.*?-->", "", "\n".join(out), flags=re.DOTALL)
+            continue
+        cleaned = line
+        if in_comment:
+            end_idx = cleaned.find("-->")
+            if end_idx == -1:
+                continue
+            cleaned = cleaned[end_idx + 3 :]
+            in_comment = False
+        while "<!--" in cleaned:
+            start_idx = cleaned.find("<!--")
+            end_idx = cleaned.find("-->", start_idx + 4)
+            if end_idx == -1:
+                cleaned = cleaned[:start_idx]
+                in_comment = True
+                break
+            cleaned = cleaned[:start_idx] + cleaned[end_idx + 3 :]
+        stripped = cleaned.lstrip()
+        if stripped.startswith("```") or stripped.startswith("~~~"):
+            ch = stripped[0]
+            run = len(stripped) - len(stripped.lstrip(ch))
+            if run >= 3:
+                fence_char = ch
+                fence_len = run
+                continue
+        out.append(cleaned)
+    return "\n".join(out)
 
 
 def _cmd_check_contract(args: argparse.Namespace) -> int:

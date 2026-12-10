@@ -324,6 +324,7 @@ printf '# Contract\n- v3-evidence-receipt: required\n- v3-locked-tests-sha: %s\n
 printf '# Contract\n- v3-evidence-receipt: required\n- v3-locked-tests-sha: not-a-sha\n' > "$TMP/bad-lock-contract.md"
 printf '# Contract\n- ordinary PR\n~~~\nv3-evidence-receipt: required\n~~~\n' > "$TMP/fenced-non-v3.md"
 printf '# Contract\n- ordinary PR\n<!--\nv3-evidence-receipt: required\n-->\n' > "$TMP/commented-non-v3.md"
+printf '# Contract\n<!--\n```\n-->\n- v3-evidence-receipt: required\n- v3-locked-tests-sha: %s\n' "$TESTS_SHA" > "$TMP/commented-fence-v3.md"
 printf '# Contract\n- ordinary PR\n' > "$TMP/plain-contract.md"
 rc=0
 python3 "$VERIFIER" check-contract --contract "$TMP/v3-contract.md" >/dev/null || rc=$?
@@ -337,6 +338,9 @@ assert_rc 3 "$rc" "check-contract ignores fenced v3-evidence-receipt example"
 rc=0
 python3 "$VERIFIER" check-contract --contract "$TMP/commented-non-v3.md" || rc=$?
 assert_rc 3 "$rc" "check-contract ignores HTML-commented v3-evidence-receipt example"
+rc=0
+python3 "$VERIFIER" check-contract --contract "$TMP/commented-fence-v3.md" >/dev/null || rc=$?
+assert_rc 0 "$rc" "check-contract detects active declaration after HTML-commented fence"
 rc=0
 python3 "$VERIFIER" check-contract --contract "$TMP/plain-contract.md" || rc=$?
 assert_rc 3 "$rc" "check-contract returns 3 when not required"
