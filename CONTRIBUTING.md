@@ -7,7 +7,7 @@ Thanks for wanting to contribute.
 2. Make your changes and grep all callers and tests for any changed contract, signature, or message string before pushing.
 3. Run `bin/fm-prepush-check.sh` (fast static guards and changed-root lint) plus only the touched test scripts via `bin/fm-test-run.sh tests/<subject>.test.sh`.
 4. Commit your changes, push your branch, and open a concise non-draft pull request (`<= 40` lines in the body) targeting `main`.
-5. Wait for `CI gate` and the parallel independent cross-family review to pass; if an unrelated attempt-1 CI flake fails, rerun failed jobs once on the same SHA without pushing a new commit.
+5. Wait for `PR Gate` and the parallel independent cross-family review to pass; on a failed `PR Gate` run, invoke `bin/fm-ci-rerun.py --run-id <run-id>` (retries `--failed` once on attempt-1 exit `30` `CI_OUTAGE` only, without pushing a new commit).
 
 ## Agent-driven contributions
 
@@ -21,11 +21,9 @@ Add required status checks with `strict_required_status_checks_policy: false`; a
 Bind the checks to the GitHub Actions app already producing them, rather than accepting the same context from any integration.
 No new app installation or manual runner setup is needed for that setting.
 
-Require one job context: `CI gate`.
-`CI gate` needs every other `ci.yml` job, runs even when they fail, and fails when any of them failed or was cancelled, when `Plan PR gate`, `Test coverage guard` or `Repo invariants` did not succeed, when the planned lint (`Lint (PR changed)` on a narrow plan, every `Lint` partition on a full one) did not succeed, or when a test shard lane the plan named did not succeed.
-Ordinary PRs run `Lint (PR changed)` and only the test shards that hold one of the PR's selected tests, each shard filtered to those tests, plus stock macOS Bash when shell files change.
-Pushes to `main`, `workflow_dispatch`, and PRs that carry the `full-ci` label, touch core CI or runner files, or change a path no changed-test mapping covers run the complete suite instead.
-Adding the `full-ci` label alone starts no run; push a commit or re-open the PR to apply it.
+Require one job context: `PR Gate` (produced by `.github/workflows/pr-gate.yml`, GitHub Actions `integration_id: 15368`).
+`PR Gate` aggregates the always-on `t = 0` Linux and stock macOS Bash 3.2 `CC1`-`CC4` contract lanes, bounded static `# shellcheck source=` lint, and changed-behavior shards, verifying PR head SHA, tested merge-tree (`HEAD^{tree}`), and authorized workflow-producer provenance.
+Pushes to `main` and `workflow_dispatch` runs execute `.github/workflows/ci.yml` (`ci-main-full`, `max-parallel: 24`) to run the complete rolling-`main` behavioral matrix and all three full ShellCheck partitions.
 Do not require the per-lane contexts, because a lane that the chosen scope skips never reports.
 
 Apply the approved rule change only after the corresponding workflow is green and landed, confirming exact names and the Actions integration id from real checks first.
