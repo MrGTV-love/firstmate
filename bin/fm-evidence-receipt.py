@@ -45,8 +45,8 @@ AUDIT_SCHEMA = "fm-evidence-receipt-audit.v1"
 
 _GIT_SHA1 = re.compile(r"^[0-9a-f]{40}$")
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
-_CONTRACT_REQUIRED_RE = re.compile(r"(?im)^\s*(?:(?:[-*+]|\d+[.)])\s+)?v3-evidence-receipt\s*:\s*required\s*$")
-_CONTRACT_LOCKED_TESTS_LINE_RE = re.compile(r"(?im)^\s*(?:(?:[-*+]|\d+[.)])\s+)?v3-locked-tests-sha\s*:(.*)$")
+_CONTRACT_REQUIRED_RE = re.compile(r"(?im)^ {0,3}(?:(?:[-*+]|\d+[.)])\s+)?v3-evidence-receipt\s*:\s*required\s*$")
+_CONTRACT_LOCKED_TESTS_LINE_RE = re.compile(r"(?im)^ {0,3}(?:(?:[-*+]|\d+[.)])\s+)?v3-locked-tests-sha\s*:(.*)$")
 _ED25519_SPKI_PREFIX = bytes.fromhex("302a300506032b6570032100")
 
 _RECEIPT_KEYS = frozenset(
@@ -598,17 +598,19 @@ def _append_audit_record(state_dir: Path, record: dict[str, Any]) -> None:
 
 
 def _strip_fenced_blocks(text: str) -> str:
-    """Remove Markdown fenced code blocks and HTML comments in one pass without cross-nesting."""
+    """Remove Markdown fenced code blocks, indented code blocks (>=4 spaces/tab), and HTML comments in one pass."""
     out: list[str] = []
     fence_char = ""
     fence_len = 0
     in_comment = False
     for line in text.splitlines():
         if fence_char:
-            stripped = line.lstrip()
-            if stripped.startswith(fence_char * fence_len) and stripped.strip(fence_char).strip() == "":
-                fence_char = ""
-                fence_len = 0
+            indent = len(line) - len(line.lstrip(" "))
+            if indent <= 3 and not line.startswith("\t"):
+                stripped = line[indent:]
+                if stripped.startswith(fence_char * fence_len) and stripped.strip(fence_char).strip() == "":
+                    fence_char = ""
+                    fence_len = 0
             continue
         cleaned = line
         if in_comment:
@@ -625,14 +627,18 @@ def _strip_fenced_blocks(text: str) -> str:
                 in_comment = True
                 break
             cleaned = cleaned[:start_idx] + cleaned[end_idx + 3 :]
-        stripped = cleaned.lstrip()
-        if stripped.startswith("```") or stripped.startswith("~~~"):
-            ch = stripped[0]
-            run = len(stripped) - len(stripped.lstrip(ch))
-            if run >= 3:
-                fence_char = ch
-                fence_len = run
-                continue
+        if cleaned.startswith("    ") or cleaned.startswith("\t"):
+            continue
+        indent = len(cleaned) - len(cleaned.lstrip(" "))
+        if indent <= 3:
+            stripped = cleaned[indent:]
+            if stripped.startswith("```") or stripped.startswith("~~~"):
+                ch = stripped[0]
+                run = len(stripped) - len(stripped.lstrip(ch))
+                if run >= 3:
+                    fence_char = ch
+                    fence_len = run
+                    continue
         out.append(cleaned)
     return "\n".join(out)
 
