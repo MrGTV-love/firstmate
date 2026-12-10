@@ -329,18 +329,19 @@ SH
 case "$*" in
   *list-windows*) printf 'fm-tw\n' ;;
   *display-message*) printf '%%1\n' ;;
-  *capture-pane*) printf 'all quiet\n> \n' ;;
+  *capture-pane*) printf 'working\nesc to interrupt\n' ;;
 esac
 exit 0
 SH
   chmod +x "$wh/fakebin/tmux"
   "$ROOT/bin/fm-status-append.sh" "$wh/state/tw.status" "spec-conflict [at=$now] [key=kw1]: input={a:1} spec=A test=B" >/dev/null \
     || fail "fm-status-append.sh failed for spec-conflict"
+  FM_HOME="$wh" FM_BACKLOG_BACKEND=manual PATH="$wh/fakebin:$PATH" "$ROOT/bin/fm-watch.sh" --once >/dev/null 2>&1 \
+    || fail "live fm-watch.sh --once failed on standalone spec-conflict"
+  grep -q 'tw\.status.*needs-decision:' "$wh/state/.wake-queue" \
+    || fail "live fm-watch.sh --once did not enqueue a decision-owned wake for standalone spec-conflict: $(cat "$wh/state/.wake-queue" 2>/dev/null)"
   "$ROOT/bin/fm-status-append.sh" "$wh/state/tw.status" "done [at=$now]: premature workaround" >/dev/null \
     || fail "fm-status-append.sh failed for premature done"
-  FM_HOME="$wh" FM_BACKLOG_BACKEND=manual PATH="$wh/fakebin:$PATH" "$ROOT/bin/fm-watch.sh" --once >/dev/null 2>&1 || true
-  grep -q 'tw\.status' "$wh/state/.wake-queue" \
-    || fail "live fm-watch.sh --once did not enqueue a wake for spec-conflict"
   local watch_drain_out
   watch_drain_out=$(FM_HOME="$wh" FM_BACKLOG_BACKEND=manual "$DRAIN" 2>/dev/null) \
     || fail "drain failed after live fm-watch.sh --once"
