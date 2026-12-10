@@ -150,7 +150,7 @@ out="$(FM_HOME="$FM_HOME" python3 "$VERIFIER" verify \
   --pr "https://github.com/MrGTV-love/vernant/pull/9999" \
   --head "$HEAD_SHA" --task demo --repo "$REPO" \
   --receipt "$TMP/valid.json" --sig "$TMP/valid.sig" \
-  --locked-tests-sha "$TESTS_SHA" --locked-tests-path tests --check-index 2>&1)" || rc=$?
+  --locked-tests-sha "$TESTS_SHA" --locked-tests-path tests 2>&1)" || rc=$?
 assert_rc 0 "$rc" "valid receipt verifies at exact head and locked tests tree"
 case "$out" in
   *"evidence-receipt: PASS"*) ok "valid receipt prints PASS summary" ;;
@@ -168,7 +168,7 @@ python3 -c 'from pathlib import Path; p=Path("'"$TMP/bad.sig"'"); b=bytearray(p.
 rc=0
 FM_HOME="$FM_HOME" python3 "$VERIFIER" verify \
   --pr "https://github.com/MrGTV-love/vernant/pull/9999" \
-  --head "$HEAD_SHA" --repo "$REPO" \
+  --head "$HEAD_SHA" --repo "$REPO" --locked-tests-sha "$TESTS_SHA" \
   --receipt "$TMP/valid.json" --sig "$TMP/bad.sig" >/dev/null 2>&1 || rc=$?
 assert_rc 1 "$rc" "corrupted signature fails closed"
 
@@ -176,7 +176,7 @@ assert_rc 1 "$rc" "corrupted signature fails closed"
 rc=0
 FM_HOME="$FM_HOME" python3 "$VERIFIER" verify \
   --pr "https://github.com/MrGTV-love/vernant/pull/9999" \
-  --head "$HEAD_SHA" --repo "$REPO" \
+  --head "$HEAD_SHA" --repo "$REPO" --locked-tests-sha "$TESTS_SHA" \
   --pubkey "$TMP/wrong.pub.pem" \
   --receipt "$TMP/valid.json" --sig "$TMP/valid.sig" >/dev/null 2>&1 || rc=$?
 assert_rc 1 "$rc" "wrong public key fails closed"
@@ -186,7 +186,7 @@ make_receipt "$TMP/stale.json" "$TMP/stale.sig" "$TMP/signer.key" stale_tree
 rc=0
 FM_HOME="$FM_HOME" python3 "$VERIFIER" verify \
   --pr "https://github.com/MrGTV-love/vernant/pull/9999" \
-  --head "$HEAD_SHA" --repo "$REPO" \
+  --head "$HEAD_SHA" --repo "$REPO" --locked-tests-sha "$TESTS_SHA" \
   --receipt "$TMP/stale.json" --sig "$TMP/stale.sig" >/dev/null 2>&1 || rc=$?
 assert_rc 1 "$rc" "stale candidate_tree_sha fails closed"
 
@@ -205,7 +205,7 @@ make_receipt "$TMP/gap.json" "$TMP/gap.sig" "$TMP/signer.key" evidence_gap
 rc=0
 FM_HOME="$FM_HOME" python3 "$VERIFIER" verify \
   --pr "https://github.com/MrGTV-love/vernant/pull/9999" \
-  --head "$HEAD_SHA" --repo "$REPO" \
+  --head "$HEAD_SHA" --repo "$REPO" --locked-tests-sha "$TESTS_SHA" \
   --receipt "$TMP/gap.json" --sig "$TMP/gap.sig" >/dev/null 2>&1 || rc=$?
 assert_rc 1 "$rc" "evidence_gap survivor fails closed"
 
@@ -214,7 +214,7 @@ make_receipt "$TMP/viol.json" "$TMP/viol.sig" "$TMP/signer.key" violations
 rc=0
 FM_HOME="$FM_HOME" python3 "$VERIFIER" verify \
   --pr "https://github.com/MrGTV-love/vernant/pull/9999" \
-  --head "$HEAD_SHA" --repo "$REPO" \
+  --head "$HEAD_SHA" --repo "$REPO" --locked-tests-sha "$TESTS_SHA" \
   --receipt "$TMP/viol.json" --sig "$TMP/viol.sig" >/dev/null 2>&1 || rc=$?
 assert_rc 1 "$rc" "interleaving violations > 0 fails closed"
 
@@ -223,7 +223,7 @@ make_receipt "$TMP/empty.json" "$TMP/empty.sig" "$TMP/signer.key" empty_disclosu
 rc=0
 FM_HOME="$FM_HOME" python3 "$VERIFIER" verify \
   --pr "https://github.com/MrGTV-love/vernant/pull/9999" \
-  --head "$HEAD_SHA" --repo "$REPO" \
+  --head "$HEAD_SHA" --repo "$REPO" --locked-tests-sha "$TESTS_SHA" \
   --receipt "$TMP/empty.json" --sig "$TMP/empty.sig" >/dev/null 2>&1 || rc=$?
 assert_rc 1 "$rc" "empty residual-risk disclosure fails closed"
 
@@ -232,17 +232,31 @@ make_receipt "$TMP/waived.json" "$TMP/waived.sig" "$TMP/signer.key" principal_wa
 rc=0
 FM_HOME="$FM_HOME" python3 "$VERIFIER" verify \
   --pr "https://github.com/MrGTV-love/vernant/pull/9999" \
-  --head "$HEAD_SHA" --repo "$REPO" \
+  --head "$HEAD_SHA" --repo "$REPO" --locked-tests-sha "$TESTS_SHA" \
   --receipt "$TMP/waived.json" --sig "$TMP/waived.sig" >/dev/null 2>&1 || rc=$?
 assert_rc 1 "$rc" "principal_waived without principal pubkey fails closed"
 
 rc=0
 FM_HOME="$FM_HOME" python3 "$VERIFIER" verify \
   --pr "https://github.com/MrGTV-love/vernant/pull/9999" \
-  --head "$HEAD_SHA" --repo "$REPO" \
+  --head "$HEAD_SHA" --repo "$REPO" --locked-tests-sha "$TESTS_SHA" \
   --principal-pubkey "$TMP/principal.pub.pem" \
   --receipt "$TMP/waived.json" --sig "$TMP/waived.sig" >/dev/null 2>&1 || rc=$?
 assert_rc 0 "$rc" "principal_waived with trusted principal pubkey passes"
+
+# 9b. Omitting --repo or --locked-tests-sha fails closed (mandatory bindings).
+rc=0
+FM_HOME="$FM_HOME" python3 "$VERIFIER" verify \
+  --pr "https://github.com/MrGTV-love/vernant/pull/9999" \
+  --head "$HEAD_SHA" --locked-tests-sha "$TESTS_SHA" \
+  --receipt "$TMP/valid.json" --sig "$TMP/valid.sig" >/dev/null 2>&1 || rc=$?
+assert_rc 2 "$rc" "omitting --repo fails closed"
+rc=0
+FM_HOME="$FM_HOME" python3 "$VERIFIER" verify \
+  --pr "https://github.com/MrGTV-love/vernant/pull/9999" \
+  --head "$HEAD_SHA" --repo "$REPO" \
+  --receipt "$TMP/valid.json" --sig "$TMP/valid.sig" >/dev/null 2>&1 || rc=$?
+assert_rc 2 "$rc" "omitting --locked-tests-sha fails closed"
 
 # 10. git update-index tampering on /tests fails closed with locked_tests_tree_sha mismatch.
 TAMPER_BLOB="$(printf 'def test_fee():\n    assert False  # tampered\n' | git -C "$REPO" hash-object -w --stdin)"
@@ -251,7 +265,7 @@ rc=0
 err_out="$(FM_HOME="$FM_HOME" python3 "$VERIFIER" verify \
   --pr "https://github.com/MrGTV-love/vernant/pull/9999" \
   --head "$HEAD_SHA" --repo "$REPO" \
-  --locked-tests-path tests --check-index \
+  --locked-tests-sha "$TESTS_SHA" --locked-tests-path tests \
   --receipt "$TMP/valid.json" --sig "$TMP/valid.sig" 2>&1)" || rc=$?
 assert_rc 1 "$rc" "git update-index mutation of /tests fails closed"
 case "$err_out" in

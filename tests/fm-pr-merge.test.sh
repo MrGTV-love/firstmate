@@ -3256,14 +3256,27 @@ test_v3_evidence_receipt_merge_gate() {
   add_gh_mocks "$case_dir" "$head_sha"
   : > "$case_dir/gh-axi.log"
 
-  printf '# Contract\n- v3-evidence-receipt: required\n' > "$case_dir/home/data/task-x1/contract.md"
+  printf '# Contract\n- v3-evidence-receipt: required\n- v3-locked-tests-sha: %s\n' "$tests_sha" > "$case_dir/home/data/task-x1/contract.md"
   openssl genpkey -algorithm ED25519 -out "$case_dir/signer.key" 2>/dev/null
   openssl pkey -in "$case_dir/signer.key" -pubout -out "$case_dir/home/config/v3-receipt-pubkey.pem" 2>/dev/null
 
+  # Missing explicit FM_EVIDENCE_CONTRACT override fails closed.
+  rc=0
+  FM_EVIDENCE_CONTRACT="$case_dir/does-not-exist.md" \
+    run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/51 \
+    > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
+  expect_code 1 "$rc" "v3-receipt: missing FM_EVIDENCE_CONTRACT override must fail closed"
+
+  # Missing receipt blocks merge on both normal and --repair-lane paths (clean index).
   rc=0
   run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/51 \
     > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
   expect_code 1 "$rc" "v3-receipt: missing receipt must block merge"
+
+  rc=0
+  run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/51 --repair-lane \
+    > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
+  expect_code 1 "$rc" "v3-receipt: --repair-lane with clean index and missing receipt must fail closed"
 
   python3 - "$case_dir/home/data/task-x1/evidence-receipt.json" "$tree_sha" "$tests_sha" "$reg_sha" <<'PY'
 import json, sys
@@ -3383,7 +3396,19 @@ PY
     > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
   expect_code 0 "$rc" "v3-receipt: authenticated principal_waived must permit merge: $(cat "$case_dir/stderr")"
 
-  # Mutating tests/test_ok.py in git index via git update-index blocks merge by default (no env vars).
+  # Signed candidate whose tests+index agree with each other but differ from authoritative v3-locked-tests-sha fails closed.
+  printf '# Contract\n- v3-evidence-receipt: required\n- v3-locked-tests-sha: %s\n' "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff" \
+    > "$case_dir/home/data/task-x1/contract.md"
+  rc=0
+  run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/51 \
+    > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
+  expect_code 1 "$rc" "v3-receipt: signed candidate differing from locked baseline must block merge"
+  assert_grep 'locked_tests_tree_sha mismatch' "$case_dir/stderr" \
+    "v3-receipt: baseline mismatch must report locked_tests_tree_sha mismatch"
+
+  # Restore matching baseline, then mutate tests/test_ok.py via git update-index -> blocks merge by default.
+  printf '# Contract\n- v3-evidence-receipt: required\n- v3-locked-tests-sha: %s\n' "$tests_sha" \
+    > "$case_dir/home/data/task-x1/contract.md"
   local tamper_blob
   tamper_blob=$(printf 'def test_ok():\n    assert False\n' | git -C "$case_dir/wt" hash-object -w --stdin)
   git -C "$case_dir/wt" update-index --cacheinfo "100644,${tamper_blob},tests/test_ok.py"
@@ -3394,13 +3419,7 @@ PY
   assert_grep 'locked_tests_tree_sha mismatch' "$case_dir/stderr" \
     "v3-receipt: git update-index refusal must report locked_tests_tree_sha mismatch"
 
-  # --repair-lane cannot bypass a required evidence receipt.
-  rc=0
-  run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/51 --repair-lane \
-    > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
-  expect_code 1 "$rc" "v3-receipt: --repair-lane must not bypass required receipt"
-
-  pass "fm-pr-merge enforces Ed25519 v3 evidence receipt (default index check, principal waivers, repair-lane)"
+  pass "fm-pr-merge enforces Ed25519 v3 evidence receipt (baseline lock, default index check, principal waivers, repair-lane)"
 }
 
 pr_merge_test_cases=(

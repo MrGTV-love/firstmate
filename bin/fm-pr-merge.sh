@@ -804,11 +804,22 @@ VERIFICATION
 }
 
 require_v3_evidence_receipt() {
-  local contract_path cc_status=0 receipt_file sig_file receipt_repo="" cand verify_out verify_status=0
-  local locked_tests_path pubkey_file
-  local verify_args=()
-  contract_path="${FM_EVIDENCE_CONTRACT:-$FM_HOME/data/$ID/contract.md}"
-  python3 "$SCRIPT_DIR/fm-evidence-receipt.py" check-contract --contract "$contract_path" || cc_status=$?
+  local default_contract contract_path cc_out cc_status=0 receipt_file sig_file receipt_repo="" cand verify_out verify_status=0
+  local locked_tests_path locked_tests_sha="" pubkey_file
+  local cc_args=() verify_args=()
+  default_contract="$FM_HOME/data/$ID/contract.md"
+  if [ -n "${FM_EVIDENCE_CONTRACT:-}" ]; then
+    contract_path="$FM_EVIDENCE_CONTRACT"
+    cc_args=(check-contract --contract "$contract_path" --require-exists)
+  else
+    contract_path="$default_contract"
+    cc_args=(check-contract --contract "$contract_path")
+  fi
+  cc_out=$(python3 "$SCRIPT_DIR/fm-evidence-receipt.py" ${cc_args[@]+"${cc_args[@]}"}) || cc_status=$?
+  if [ "$cc_status" -eq 3 ] && [ -n "${FM_EVIDENCE_CONTRACT:-}" ] && [ -f "$default_contract" ]; then
+    cc_status=0
+    cc_out=$(python3 "$SCRIPT_DIR/fm-evidence-receipt.py" check-contract --contract "$default_contract") || cc_status=$?
+  fi
   if [ "$cc_status" -eq 3 ]; then
     return 0
   fi
@@ -825,20 +836,34 @@ require_v3_evidence_receipt() {
       break
     fi
   done
+  if [ -z "$receipt_repo" ]; then
+    printf 'error: v3-evidence-receipt is required, but no local git repo holds exact head %s\n' "$FM_PR_MERGE_HEAD" >&2
+    return 1
+  fi
+  if [ -n "$cc_out" ]; then
+    locked_tests_sha="$cc_out"
+  elif [ -n "${FM_EVIDENCE_LOCKED_TESTS_SHA:-}" ]; then
+    locked_tests_sha="$FM_EVIDENCE_LOCKED_TESTS_SHA"
+  elif [ -n "${FM_PR_MERGE_BASE:-}" ]; then
+    locked_tests_sha=$(python3 "$SCRIPT_DIR/fm-evidence-receipt.py" tree-sha256 \
+      --repo "$receipt_repo" --subpath "$locked_tests_path" --ref "$FM_PR_MERGE_BASE") || return 1
+  fi
+  if [ -z "$locked_tests_sha" ]; then
+    printf 'error: v3-evidence-receipt is required, but no authoritative locked tests SHA could be resolved\n' >&2
+    return 1
+  fi
   verify_args=(
     verify
     --pr "$URL"
     --head "$FM_PR_MERGE_HEAD"
     --task "$ID"
-    --require-repo
+    --repo "$receipt_repo"
     --receipt "$receipt_file"
     --sig "$sig_file"
+    --locked-tests-sha "$locked_tests_sha"
     --locked-tests-path "$locked_tests_path"
-    --check-index
   )
-  [ -z "$receipt_repo" ] || verify_args+=(--repo "$receipt_repo")
   [ -z "${FM_EVIDENCE_PUBKEY:-}" ] || verify_args+=(--pubkey "$FM_EVIDENCE_PUBKEY")
-  [ -z "${FM_EVIDENCE_LOCKED_TESTS_SHA:-}" ] || verify_args+=(--locked-tests-sha "$FM_EVIDENCE_LOCKED_TESTS_SHA")
   [ -z "${FM_EVIDENCE_PRINCIPAL_PUBKEY:-}" ] || verify_args+=(--principal-pubkey "$FM_EVIDENCE_PRINCIPAL_PUBKEY")
   if [ -f "$FM_HOME/config/v3-principal-pubkey.pem" ] && [ ! -L "$FM_HOME/config/v3-principal-pubkey.pem" ]; then
     verify_args+=(--principal-pubkey "$FM_HOME/config/v3-principal-pubkey.pem")

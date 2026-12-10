@@ -47,6 +47,7 @@ AUDIT_SCHEMA = "fm-evidence-receipt-audit.v1"
 _GIT_SHA1 = re.compile(r"^[0-9a-f]{40}$")
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 _CONTRACT_REQUIRED_RE = re.compile(r"(?im)^\s*(?:[-*]\s*)?v3-evidence-receipt\s*:\s*required\s*$")
+_CONTRACT_LOCKED_TESTS_SHA_RE = re.compile(r"(?im)^\s*(?:[-*]\s*)?v3-locked-tests-sha\s*:\s*([0-9a-f]{64})\s*$")
 
 _RECEIPT_KEYS = frozenset(
     {
@@ -464,6 +465,9 @@ def _append_audit_record(state_dir: Path, record: dict[str, Any]) -> None:
 def _cmd_check_contract(args: argparse.Namespace) -> int:
     contract_path: Path = args.contract
     if not contract_path.exists():
+        if args.require_exists:
+            print(f"error: contract not found: {contract_path}", file=sys.stderr)
+            return 2
         return 3
     try:
         text = _read_regular_file(contract_path, "contract").decode("utf-8")
@@ -471,6 +475,9 @@ def _cmd_check_contract(args: argparse.Namespace) -> int:
         print(f"error: {exc}", file=sys.stderr)
         return 2
     if _CONTRACT_REQUIRED_RE.search(text):
+        m = _CONTRACT_LOCKED_TESTS_SHA_RE.search(text)
+        if m:
+            print(m.group(1))
         return 0
     return 3
 
@@ -514,54 +521,45 @@ def _cmd_verify(args: argparse.Namespace) -> int:
         _require_openssl_ed25519_verify(pubkey_pem, canonical, sig_raw, "evidence-receipt")
 
         # Verify candidate_tree_sha == live PR head^{tree}.
-        if args.require_repo and args.repo is None:
+        head_tree_sha = resolve_commit_tree_sha(args.repo, args.head)
+        if summary["candidate_tree_sha"] != head_tree_sha:
             raise ReceiptError(
-                "unavailable",
-                f"v3-evidence-receipt is required, but no local git repo holds exact head {args.head}",
+                "not-qualified",
+                f"candidate_tree_sha mismatch: receipt has {summary['candidate_tree_sha']}, "
+                f"head {args.head} tree is {head_tree_sha}",
             )
-        if args.repo is not None:
-            head_tree_sha = resolve_commit_tree_sha(args.repo, args.head)
-            if summary["candidate_tree_sha"] != head_tree_sha:
-                raise ReceiptError(
-                    "not-qualified",
-                    f"candidate_tree_sha mismatch: receipt has {summary['candidate_tree_sha']}, "
-                    f"head {args.head} tree is {head_tree_sha}",
-                )
 
-        # Verify locked /tests digest when supplied explicitly or checked against the git index/tree.
-        if args.locked_tests_sha is not None:
-            expected_tests = _require_digest(
-                args.locked_tests_sha,
-                "--locked-tests-sha",
-                _SHA256,
-                "64-char lowercase hex SHA-256",
+        # Verify authoritative locked /tests digest, HEAD subtree, and live git index.
+        expected_tests = _require_digest(
+            args.locked_tests_sha,
+            "--locked-tests-sha",
+            _SHA256,
+            "64-char lowercase hex SHA-256",
+        )
+        if summary["test_suite_sha"] != expected_tests:
+            raise ReceiptError(
+                "not-qualified",
+                f"locked_tests_tree_sha mismatch: receipt has {summary['test_suite_sha']}, "
+                f"expected {expected_tests}",
             )
-            if summary["test_suite_sha"] != expected_tests:
-                raise ReceiptError(
-                    "not-qualified",
-                    f"locked_tests_tree_sha mismatch: receipt has {summary['test_suite_sha']}, "
-                    f"expected {expected_tests}",
-                )
+        actual_head_tests = compute_subtree_sha256(args.repo, args.locked_tests_path, ref=args.head)
+        if summary["test_suite_sha"] != actual_head_tests:
+            raise ReceiptError(
+                "not-qualified",
+                f"locked_tests_tree_sha mismatch at {args.head}:{args.locked_tests_path}: "
+                f"receipt has {summary['test_suite_sha']}, tree has {actual_head_tests}",
+            )
+        actual_index_tests = compute_subtree_sha256(args.repo, args.locked_tests_path, from_index=True)
+        if summary["test_suite_sha"] != actual_index_tests:
+            raise ReceiptError(
+                "not-qualified",
+                f"locked_tests_tree_sha mismatch in git index for {args.locked_tests_path}: "
+                f"receipt has {summary['test_suite_sha']}, index has {actual_index_tests}",
+            )
 
-        if args.locked_tests_path is not None:
-            if args.repo is None:
-                raise ReceiptError("invalid-input", "--locked-tests-path requires --repo")
-            actual_head_tests = compute_subtree_sha256(args.repo, args.locked_tests_path, ref=args.head)
-            if summary["test_suite_sha"] != actual_head_tests:
-                raise ReceiptError(
-                    "not-qualified",
-                    f"locked_tests_tree_sha mismatch at {args.head}:{args.locked_tests_path}: "
-                    f"receipt has {summary['test_suite_sha']}, tree has {actual_head_tests}",
-                )
-            if args.check_index:
-                actual_index_tests = compute_subtree_sha256(args.repo, args.locked_tests_path, from_index=True)
-                if summary["test_suite_sha"] != actual_index_tests:
-                    raise ReceiptError(
-                        "not-qualified",
-                        f"locked_tests_tree_sha mismatch in git index for {args.locked_tests_path}: "
-                        f"receipt has {summary['test_suite_sha']}, index has {actual_index_tests}",
-                    )
-
+        state_dir = _resolve_state_dir()
+        if state_dir is None:
+            raise ReceiptError("invalid-input", "FM_HOME or FM_STATE_OVERRIDE must be set to record audit ledger")
         audit_record = {
             "schema": AUDIT_SCHEMA,
             "at": int(time.time()),
@@ -576,9 +574,7 @@ def _cmd_verify(args: argparse.Namespace) -> int:
             "pubkey_sha256": _sha256_hex(pubkey_pem),
             "principal_waived_verified": summary["principal_waived_verified"],
         }
-        state_dir = _resolve_state_dir()
-        if state_dir is not None and not args.no_audit:
-            _append_audit_record(state_dir, audit_record)
+        _append_audit_record(state_dir, audit_record)
 
         result = {"ok": True, **audit_record}
         if args.json:
@@ -608,19 +604,17 @@ def build_parser() -> argparse.ArgumentParser:
     p_verify.add_argument("--receipt", required=True, type=Path, help="Path to evidence-receipt.json")
     p_verify.add_argument("--sig", required=True, type=Path, help="Path to 64-byte raw Ed25519 evidence-receipt.sig")
     p_verify.add_argument("--pubkey", type=Path, default=None, help="Ed25519 public key PEM (default: $FM_HOME/config/v3-receipt-pubkey.pem)")
-    p_verify.add_argument("--repo", type=Path, default=None, help="Git repository path for exact head^{tree} verification")
-    p_verify.add_argument("--require-repo", action="store_true", help="Fail closed when --repo is omitted")
-    p_verify.add_argument("--locked-tests-sha", default=None, help="Expected 64-hex SHA-256 of locked /tests tree")
-    p_verify.add_argument("--locked-tests-path", default=None, help="Subtree path in --repo to compare against test_suite_sha")
-    p_verify.add_argument("--check-index", action="store_true", help="Also compare git index for --locked-tests-path against test_suite_sha")
+    p_verify.add_argument("--repo", required=True, type=Path, help="Git repository path for exact head^{tree} and index verification")
+    p_verify.add_argument("--locked-tests-sha", required=True, help="Authoritative 64-hex SHA-256 of locked /tests tree")
+    p_verify.add_argument("--locked-tests-path", default="tests", help="Subtree path in --repo checked against test_suite_sha in HEAD and git index")
     p_verify.add_argument("--principal-pubkey", type=Path, action="append", default=[], help="Trusted Principal Ed25519 public key PEM (repeatable)")
     p_verify.add_argument("--task", default="", help="Optional task ID for audit ledger")
-    p_verify.add_argument("--no-audit", action="store_true", help="Do not append to state/evidence-receipts.jsonl")
     p_verify.add_argument("--json", action="store_true", help="Emit structured JSON output")
     p_verify.set_defaults(func=_cmd_verify)
 
     p_cc = sub.add_parser("check-contract", help="Check whether a contract file requires v3-evidence-receipt.")
     p_cc.add_argument("--contract", required=True, type=Path, help="Path to contract.md")
+    p_cc.add_argument("--require-exists", action="store_true", help="Fail closed (exit 2) when --contract does not exist")
     p_cc.set_defaults(func=_cmd_check_contract)
 
     p_tree = sub.add_parser("tree-sha256", help="Compute deterministic SHA-256 of a git subtree.")
