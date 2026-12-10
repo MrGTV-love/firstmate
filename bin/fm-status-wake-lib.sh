@@ -530,7 +530,7 @@ _fm_status_open_decision_origins() {  # <status-text> <status-file> <kind> <out-
     verb=$(status_line_verb "$line")
     note=$(status_line_note "$line")
     case "$verb" in
-      needs-decision|blocked)
+      needs-decision|blocked|spec-conflict)
         if _fm_open_set_has "$after" "$key" \
           && [ "$(_fm_open_set_verb "$after" "$key")" = "$verb" ]; then
           case "$after" in
@@ -594,11 +594,11 @@ status_span_first_actionable_record() {  # <status-file> <start-offset> [record-
     status_is_captain_relevant "$line" || continue
     verb=$(status_line_verb "$line")
     case "$verb" in
-      needs-decision|blocked)
+      needs-decision|blocked|spec-conflict)
         key=$(_fm_decision_key "$line") || {
           [ -n "$events" ] && events="${events} ; "
           events="${events}${line}"
-          [ "$verb" = needs-decision ] && _fm_span_needs_decision=1
+          [ "$verb" = needs-decision ] || [ "$verb" = spec-conflict ] && _fm_span_needs_decision=1
           rc=0
           continue
         }
@@ -610,7 +610,7 @@ status_span_first_actionable_record() {  # <status-file> <start-offset> [record-
         _fm_decision_key_transition_allowed "$key" "$(status_line_note "$line")" || {
           [ -n "$events" ] && events="${events} ; "
           events="${events}reconciliation-required: ${line}"
-          [ "$verb" = needs-decision ] && _fm_span_needs_decision=1
+          [ "$verb" = needs-decision ] || [ "$verb" = spec-conflict ] && _fm_span_needs_decision=1
           rc=0
           continue
         }
@@ -627,7 +627,7 @@ EOF
         [ -n "$live_line" ] && [ "$line_number" -eq "$live_line" ] || continue
         [ -n "$events" ] && events="${events} ; "
         events="${events}${line}"
-        if [ "$verb" = needs-decision ] || { [ "$verb" = blocked ] &&
+        if [ "$verb" = needs-decision ] || [ "$verb" = spec-conflict ] || { [ "$verb" = blocked ] &&
           _fm_is_pending_reply_escalation "$key" "$(status_line_note "$line")"; }; then
           _fm_span_needs_decision=1
         fi

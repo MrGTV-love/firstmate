@@ -262,6 +262,11 @@ PY
   grep -q 't1:tie-break' <<<"$check_out" \
     || fail "--check-actions refusal did not name t1:tie-break: $check_out"
 
+  # Verify status-wake span classification marks spec-conflict as needs-decision (main-owned).
+  local span_nd
+  span_nd=$(bash -c '. "$1/bin/fm-status-wake-lib.sh"; rec=""; nd=0; status_span_first_actionable_record "$2" 0 rec nd; printf "%s" "$nd"' _ "$ROOT" "$state/t1.status")
+  [ "$span_nd" = 1 ] || fail "status_span_first_actionable_record did not mark spec-conflict as decision-owned (nd=$span_nd)"
+
   pass "spec-conflict surfaces in wake drain, emits overdue captain-visible open-loop row, and blocks --check-actions"
 }
 

@@ -322,20 +322,27 @@ function openDecisions(
   resolveVerb: string,
   heldVerb: string,
   reservedPrefixes: readonly string[],
-  open = new Map<string, "needs-decision" | "blocked">(),
-): Map<string, "needs-decision" | "blocked"> {
+  open = new Map<string, "needs-decision" | "blocked" | "spec-conflict">(),
+): Map<string, "needs-decision" | "blocked" | "spec-conflict"> {
   for (const line of lines) {
     const unstamped = statusLineUnstamped(line);
     if (!unstamped.includes(":") && !/\[key=.*\]/.test(unstamped)) continue;
     const verb = statusLineVerb(line);
-    if (!["needs-decision", "blocked", resolveVerb, heldVerb].includes(verb)) continue;
+    if (!["needs-decision", "blocked", "spec-conflict", resolveVerb, heldVerb].includes(verb)) continue;
     const key = decisionKey(line);
     if (!key) continue;
     const note = statusLineNote(line);
+    if (verb === "spec-conflict" && !note.trim()) continue;
     const reservedPrefix = reservedPrefixes.find((prefix) => key.startsWith(prefix));
     if (reservedPrefix && !(note.startsWith(reservedPrefix) && note.slice(reservedPrefix.length).includes(":"))) continue;
-    if (verb === "needs-decision" || verb === "blocked") open.set(key, verb);
-    else open.delete(key);
+    if (verb === "needs-decision" || verb === "blocked") {
+      if (open.get(key) === "spec-conflict") continue;
+      open.set(key, verb);
+    } else if (verb === "spec-conflict") {
+      open.set(key, verb);
+    } else {
+      open.delete(key);
+    }
   }
   return open;
 }
@@ -487,7 +494,7 @@ export function scopeForUnreadWake(state: string, heartbeat: boolean, afk = fals
     let task = "";
     if (kind === "signal") {
       const payload = fields[4] ?? "";
-      if (/^needs-decision:/.test(payload)) {
+      if (/^(?:needs-decision|spec-conflict):/.test(payload)) {
         // Main-owned exactly like a check-kind row above while attended: a
         // needs-decision status append surfaced through the actionable signal
         // path is excluded from what the branch may claim without vetoing the
