@@ -742,21 +742,30 @@ try {
   assert.deepEqual(cfgIdxAllowed.skills.map((s) => s.name), ['eval-design']);
   assert.equal(cfgIdxAllowed.skills[0].first_catalog, 'user_agents');
 
-  // Unchanged second build hits cache; appending even a comment line to config/skill-roots invalidates cache
+  // Unchanged second build hits cache; appending a comment or changing raw non-UTF-8 bytes invalidates cache
   const cfgIdxCached = JSON.parse((await execFileAsync(process.execPath, [
     path.join(ROOT, 'bin/fm-skill-index.mjs'), 'build',
     '--workspace', cfgWs, '--home', cfgUserHome, '--fm-root', emptyDir, '--fm-home', cfgFmHome,
     '--cache', cfgCache, '--json',
   ])).stdout);
   assert.equal(cfgIdxCached.cache_hit, true);
-  fs.appendFileSync(cfgSkillRootsFile, '# comment edit invalidates cache\n');
-  const cfgIdxCommentEdit = JSON.parse((await execFileAsync(process.execPath, [
+  fs.appendFileSync(cfgSkillRootsFile, Buffer.from([0x23, 0x20, 0xff, 0x0a]));
+  const cfgIdxByteEdit1 = JSON.parse((await execFileAsync(process.execPath, [
     path.join(ROOT, 'bin/fm-skill-index.mjs'), 'build',
     '--workspace', cfgWs, '--home', cfgUserHome, '--fm-root', emptyDir, '--fm-home', cfgFmHome,
     '--cache', cfgCache, '--json',
   ])).stdout);
-  assert.equal(cfgIdxCommentEdit.cache_hit, false);
-  assert.deepEqual(cfgIdxCommentEdit.skills.map((s) => s.name), ['eval-design']);
+  assert.equal(cfgIdxByteEdit1.cache_hit, false);
+  const currentRootsBuf = fs.readFileSync(cfgSkillRootsFile);
+  currentRootsBuf[currentRootsBuf.length - 2] = 0xfe;
+  fs.writeFileSync(cfgSkillRootsFile, currentRootsBuf);
+  const cfgIdxByteEdit2 = JSON.parse((await execFileAsync(process.execPath, [
+    path.join(ROOT, 'bin/fm-skill-index.mjs'), 'build',
+    '--workspace', cfgWs, '--home', cfgUserHome, '--fm-root', emptyDir, '--fm-home', cfgFmHome,
+    '--cache', cfgCache, '--json',
+  ])).stdout);
+  assert.equal(cfgIdxByteEdit2.cache_hit, false);
+  assert.deepEqual(cfgIdxByteEdit2.skills.map((s) => s.name), ['eval-design']);
 
   const rCfgTurn = await new Promise((resolve, reject) => {
     const child = execFile(process.execPath, [

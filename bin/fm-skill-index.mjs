@@ -277,12 +277,13 @@ export function loadConfiguredSkillRootsInfo(configDir) {
   } catch {
     return { digest: 'absent', entries: [] };
   }
-  let raw;
+  let rawBytes;
   try {
-    raw = fs.readFileSync(filePath, 'utf8');
+    rawBytes = fs.readFileSync(filePath);
   } catch {
     return { digest: 'unreadable', entries: [] };
   }
+  const raw = rawBytes.toString('utf8');
   const entries = [];
   for (const rawLine of raw.split(/\r?\n/)) {
     const line = rawLine.trim();
@@ -290,7 +291,8 @@ export function loadConfiguredSkillRootsInfo(configDir) {
     if (!path.isAbsolute(line)) continue;
     entries.push({ label: `config_skill_root_${entries.length}`, scope: 'user', path: path.resolve(line) });
   }
-  return { digest: `sha256:${sha256Text(raw)}`, entries };
+  const rawDigest = createHash('sha256').update(rawBytes).digest('hex');
+  return { digest: `sha256:${rawDigest}`, entries };
 }
 
 export function loadConfiguredSkillRoots(configDir) {
