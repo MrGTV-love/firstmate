@@ -262,10 +262,17 @@ PY
   grep -q 't1:tie-break' <<<"$check_out" \
     || fail "--check-actions refusal did not name t1:tie-break: $check_out"
 
-  # Verify status-wake span classification marks spec-conflict as needs-decision (main-owned).
-  local span_nd
+  # Verify status-wake span classification marks spec-conflict as needs-decision (main-owned),
+  # and flags an empty-trace spec-conflict as malformed-spec-conflict without opening a key.
+  local span_nd mal_rec
   span_nd=$(bash -c '. "$1/bin/fm-status-wake-lib.sh"; rec=""; nd=0; status_span_first_actionable_record "$2" 0 rec nd; printf "%s" "$nd"' _ "$ROOT" "$state/t1.status")
   [ "$span_nd" = 1 ] || fail "status_span_first_actionable_record did not mark spec-conflict as decision-owned (nd=$span_nd)"
+  printf 'spec-conflict [at=%s] [key=empty-trace]:   \n' "$now" > "$state/t-mal.status"
+  mal_rec=$(bash -c '. "$1/bin/fm-status-wake-lib.sh"; rec=""; nd=0; status_span_first_actionable_record "$2" 0 rec nd; printf "%s|%s" "$nd" "$rec"' _ "$ROOT" "$state/t-mal.status")
+  case "$mal_rec" in
+    1\|*malformed-spec-conflict:*) ;;
+    *) fail "status_span_first_actionable_record did not flag empty-trace spec-conflict as malformed: $mal_rec" ;;
+  esac
 
   pass "spec-conflict surfaces in wake drain, emits overdue captain-visible open-loop row, and blocks --check-actions"
 }

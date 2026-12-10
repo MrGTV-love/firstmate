@@ -595,6 +595,13 @@ status_span_first_actionable_record() {  # <status-file> <start-offset> [record-
     verb=$(status_line_verb "$line")
     case "$verb" in
       needs-decision|blocked|spec-conflict)
+        if [ "$verb" = spec-conflict ] && status_spec_conflict_malformed "$line"; then
+          [ -n "$events" ] && events="${events} ; "
+          events="${events}malformed-spec-conflict: ${line}"
+          _fm_span_needs_decision=1
+          rc=0
+          continue
+        fi
         key=$(_fm_decision_key "$line") || {
           [ -n "$events" ] && events="${events} ; "
           events="${events}${line}"
