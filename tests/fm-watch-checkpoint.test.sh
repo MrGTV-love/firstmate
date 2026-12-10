@@ -179,7 +179,11 @@ test_group_killed_checkpoint_still_stops_its_watcher() {
   started=$(monotonic_ms)
   kill -KILL -- "-$checkpoint_pid"
   wait "$checkpoint_pid" 2>/dev/null || true
-  fm_test_wait_until --while-alive "$watcher_pid" -- pids_gone "$watcher_pid" || {
+  # Wait on the lock file rather than --while-alive "$watcher_pid": once the
+  # watcher exits and briefly sits as a zombie awaiting Perl's waitpid tick,
+  # --while-alive treats the zombie as a dead peer (rc 3) while kill -0 still
+  # reports it alive.
+  fm_test_wait_until --progress-file "$home/state/.watch.lock/pid" -- pids_gone "$watcher_pid" || {
     kill -KILL "$watcher_pid" 2>/dev/null || true
     fail "the watcher outlived its group-killed checkpoint ($(($(monotonic_ms) - started))ms)"
   }
@@ -319,7 +323,7 @@ test_cancelled_checkpoint_lets_its_watcher_release_the_lock() {
   watcher_pid=$(cat "$home/state/.watch.lock/pid")
   kill -TERM -- "-$checkpoint_pid" || fail "could not signal the checkpoint's process group"
   wait "$checkpoint_pid" 2>/dev/null || true
-  fm_test_wait_until --while-alive "$watcher_pid" --progress-file "$home/state/.watch.lock/pid" \
+  fm_test_wait_until --progress-file "$home/state/.watch.lock/pid" \
     -- lock_released "$watcher_pid" "$home" || true
   if kill -0 "$watcher_pid" 2>/dev/null; then
     fail "the watcher outlived its cancelled checkpoint"

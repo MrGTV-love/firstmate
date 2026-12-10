@@ -348,10 +348,11 @@ test_killed_install_never_blocks_the_next() {
     || fail "the install never created its staging"
   kill -TERM -- "-$pid" 2>/dev/null || fail "could not terminate the install"
   wait "$pid" 2>/dev/null
-  # The install subshell cleans up as it exits, which can trail its parent.
-  fm_test_wait_until --progress-file "$w/curl.log" -- fm_tool_killed_staging_gone \
-    || fail "a terminated install left its staging"
-  [ -z "$(find "$w/cache" -type f)" ] || fail "a terminated install published a file"
+  # Both the install subshell (.stage.*) and its parent resolver subshell
+  # (.registry.*) clean up as they exit, which can trail the outer process.
+  fm_test_wait_until --progress-file "$w/curl.log" -- fm_tool_killed_requester_settled \
+    || fail "a terminated install left its staging or registry snapshot"
+  [ -z "$(find "$w/cache" -type f)" ] || fail "a terminated install published a file: $(find "$w/cache" -type f)"
   # A supervisor may signal only the requester's PID. Its install subshell
   # outlives it, so the install must notice and abandon, and the resolver must
   # still remove its registry snapshot.
