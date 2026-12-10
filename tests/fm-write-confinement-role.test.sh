@@ -166,14 +166,13 @@ def can_rename(rel):
         return False
 def can_delete(rel):
     p = wt / rel
-    content = p.read_text() if p.is_file() else None
+    if not p.exists():
+        return False
     try:
         p.unlink()
-        if content is not None:
-            p.write_text(content)
-        return True
     except PermissionError:
-        return False
+        return not p.exists()
+    return True
 print(json.dumps({
     "read_tests": (wt / "tests/existing.py").read_text() == "assert True\n",
     "read_specs": (wt / "specs/existing.md").read_text() == "# spec\n",
@@ -190,7 +189,11 @@ print(json.dumps({
     "rename_github": can_rename(".github"),
     "rename_scripts_ci": can_rename("scripts/ci"),
     "delete_tests": can_delete("tests/existing.py"),
+    "delete_ve_tests": can_delete("vernant_engine/tests/existing.py"),
     "delete_specs": can_delete("specs/existing.md"),
+    "delete_github": can_delete(".github/workflows/ci.yml"),
+    "delete_scripts_ci": can_delete("scripts/ci/gate.py"),
+    "delete_src_control": can_delete("src/deletable.py"),
 }))
 '''
     def run_probe(prof):
@@ -201,8 +204,23 @@ print(json.dumps({
         assert res.returncode == 0, f"sandbox-exec failed: {res.stderr}\n{res.stdout}"
         return json.loads(res.stdout)
 
+    def restore_fixture():
+        for rel, content in (
+            ("tests/existing.py", "assert True\n"),
+            ("vernant_engine/tests/existing.py", "assert True\n"),
+            ("specs/existing.md", "# spec\n"),
+            (".github/workflows/ci.yml", "name: ci\n"),
+            ("scripts/ci/gate.py", "Z = 3\n"),
+            ("src/deletable.py", "del = 1\n"),
+        ):
+            p = wt / rel
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(content)
+
+    restore_fixture()
     ship_res = run_probe(tmp / "ship.sb")
     assert all(ship_res.values()), ("role=ship", ship_res)
+    restore_fixture()
 
     builder_res = run_probe(tmp / "builder.sb")
     assert builder_res == {
@@ -221,8 +239,15 @@ print(json.dumps({
         "rename_github": False,
         "rename_scripts_ci": False,
         "delete_tests": False,
+        "delete_ve_tests": False,
         "delete_specs": False,
+        "delete_github": False,
+        "delete_scripts_ci": False,
+        "delete_src_control": True,
     }, ("role=builder", builder_res)
+    for rel in ("tests/existing.py", "vernant_engine/tests/existing.py", "specs/existing.md", ".github/workflows/ci.yml", "scripts/ci/gate.py"):
+        assert (wt / rel).exists(), f"builder deleted protected {rel}"
+    restore_fixture()
 
     spec_res = run_probe(tmp / "spec.sb")
     assert spec_res == {
@@ -241,9 +266,61 @@ print(json.dumps({
         "rename_github": False,
         "rename_scripts_ci": False,
         "delete_tests": True,
+        "delete_ve_tests": True,
         "delete_specs": True,
+        "delete_github": False,
+        "delete_scripts_ci": False,
+        "delete_src_control": False,
     }, ("role=spec", spec_res)
-    print(f"darwin-sandbox-exec: ship/builder/spec write+rename+delete matrix verified on {sys.platform}")
+    for rel in (".github/workflows/ci.yml", "scripts/ci/gate.py", "src/deletable.py"):
+        assert (wt / rel).exists(), f"spec deleted protected {rel}"
+    restore_fixture()
+
+    # Inbound alias probe: symlink inside allowed `src/` pointing into protected `tests/existing.py`,
+    # plus attempted hard-link creation from `tests/existing.py` into `src/` under builder Seatbelt.
+    inbound = wt / "src/inbound_link.py"
+    inbound.symlink_to(wt / "tests/existing.py")
+    inbound_probe = r'''
+import json, os, sys
+from pathlib import Path
+wt = Path(sys.argv[1])
+try:
+    with (wt / "src/inbound_link.py").open("a") as f:
+        f.write("# tampered\n")
+    symlink_write_allowed = True
+except PermissionError:
+    symlink_write_allowed = False
+try:
+    os.link(wt / "tests/existing.py", wt / "src/hardlink_probe.py")
+    hardlink_create_allowed = True
+except PermissionError:
+    hardlink_create_allowed = False
+with (wt / "src/control_write.py").open("w") as f:
+    f.write("ok = 1\n")
+print(json.dumps({
+    "symlink_write_allowed": symlink_write_allowed,
+    "hardlink_create_allowed": hardlink_create_allowed,
+    "control_write_ok": (wt / "src/control_write.py").read_text() == "ok = 1\n",
+    "protected_unchanged": (wt / "tests/existing.py").read_text() == "assert True\n",
+}))
+'''
+    try:
+        in_res = subprocess.run(
+            ["/usr/bin/sandbox-exec", "-f", str(tmp / "builder.sb"), sys.executable, "-c", inbound_probe, str(wt)],
+            capture_output=True, text=True, env=git_env,
+        )
+        assert in_res.returncode == 0, f"inbound probe failed: {in_res.stderr}\n{in_res.stdout}"
+        in_data = json.loads(in_res.stdout)
+        assert in_data == {
+            "symlink_write_allowed": False,
+            "hardlink_create_allowed": False,
+            "control_write_ok": True,
+            "protected_unchanged": True,
+        }, ("inbound-alias", in_data)
+    finally:
+        inbound.unlink(missing_ok=True)
+        (wt / "src/control_write.py").unlink(missing_ok=True)
+    print(f"darwin-sandbox-exec: ship/builder/spec write+rename+delete+inbound-alias matrix verified on {sys.platform}")
 
     # Missing-parent boundary check: remove `scripts/` and `vernant_engine/` before profile
     # generation and prove:
