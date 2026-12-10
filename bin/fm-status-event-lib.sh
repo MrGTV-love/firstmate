@@ -291,9 +291,10 @@ status_is_captain_relevant() {
   # recognized nonterminal verbs, so working, paused, resolved, and captain-held
   # keep their existing non-relevant classification.
   status_prefix_unrecognized "$line" && return 0
+  [ "$verb" = spec-conflict ] && return 0
   if [ -z "${FM_CAPTAIN_RE+x}" ]; then
     case "$verb" in
-      done|needs-decision|blocked|spec-conflict|failed) return 0 ;;
+      done|needs-decision|blocked|failed) return 0 ;;
     esac
   fi
   _fm_status_unstamped "$line" unstamped

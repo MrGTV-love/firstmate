@@ -1052,7 +1052,17 @@ test_spec_conflict_lifecycle() {
     fail "spec-conflict was not refused once cap+reserve was exhausted"
   fi
 
-  pass "spec-conflict opens with trace, survives done:, closes on resolved/captain-held, flags empty/colonless malformed, and uses cap reserve"
+  # 6. Custom FM_CAPTAIN_RE cannot swallow spec-conflict while keeping custom-regex filtering for other verbs.
+  (
+    FM_CAPTAIN_RE='^(needs-decision|blocked):'
+    status_is_captain_relevant 'spec-conflict [at=1700000700] [key=c3]: input={a:1} spec=A test=B' \
+      || fail "custom FM_CAPTAIN_RE swallowed spec-conflict"
+    if status_is_captain_relevant 'done: finished'; then
+      fail "custom FM_CAPTAIN_RE lost its filtering on done:"
+    fi
+  )
+
+  pass "spec-conflict opens with trace, survives done:, closes on resolved/captain-held, flags empty/colonless malformed, uses cap reserve, and survives custom FM_CAPTAIN_RE"
 }
 
 test_dated_summary_never_ends_in_a_tab
