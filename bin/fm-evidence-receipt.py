@@ -676,63 +676,62 @@ def _strip_fenced_blocks(text: str) -> str:
                 out.append(cl)
 
     for line in text.splitlines():
-        if fence_char:
-            expanded = line.expandtabs(4)
-            indent = len(expanded) - len(expanded.lstrip(" "))
-            if indent <= fence_max_indent:
-                stripped = expanded[indent:]
-                if stripped.startswith(fence_char * fence_len) and stripped.strip(fence_char).strip() == "":
-                    fence_char = ""
-                    fence_len = 0
-                    fence_max_indent = 3
-            continue
-        if in_comment:
-            end_idx = line.find("-->")
-            if end_idx == -1:
-                continue
-            line = line[end_idx + 3 :]
-            in_comment = False
-            if not line.strip():
-                continue
-        if not line.strip():
-            flush_para()
-            continue
-        raw_expanded = line.expandtabs(4)
-        if raw_expanded.startswith("    "):
-            flush_para()
-            continue
-        raw_indent = len(raw_expanded) - len(raw_expanded.lstrip(" "))
-        raw_stripped = raw_expanded[raw_indent:]
-        m_list = list_marker_re.match(raw_stripped)
-        content_offset = raw_indent + (len(m_list.group(0)) if m_list else 0)
-        candidate = raw_stripped[len(m_list.group(0)) :] if m_list else raw_stripped
-        if candidate.startswith("```") or candidate.startswith("~~~"):
-            ch = candidate[0]
-            run = len(candidate) - len(candidate.lstrip(ch))
-            info = candidate[run:]
-            if run >= 3 and (ch != "`" or "`" not in info):
-                flush_para()
-                if in_comment:
-                    end_idx = line.find("-->")
-                    if end_idx != -1:
-                        in_comment = False
-                    continue
-                fence_char = ch
-                fence_len = run
-                fence_max_indent = content_offset + 3
-                continue
-        if atx_heading_re.match(raw_expanded):
-            flush_para()
+        while True:
+            if fence_char:
+                expanded = line.expandtabs(4)
+                indent = len(expanded) - len(expanded.lstrip(" "))
+                if indent <= fence_max_indent:
+                    stripped = expanded[indent:]
+                    if stripped.startswith(fence_char * fence_len) and stripped.strip(fence_char).strip() == "":
+                        fence_char = ""
+                        fence_len = 0
+                        fence_max_indent = 3
+                break
             if in_comment:
                 end_idx = line.find("-->")
-                if end_idx != -1:
-                    in_comment = False
+                if end_idx == -1:
+                    break
+                line = line[end_idx + 3 :]
+                in_comment = False
+                if not line.strip():
+                    break
                 continue
-            cleaned, in_comment = _strip_html_comments_in_para(line)
-            if cleaned.strip():
-                out.append(cleaned)
-            continue
-        para_lines.append(line)
+            if not line.strip():
+                flush_para()
+                break
+            raw_expanded = line.expandtabs(4)
+            if raw_expanded.startswith("    "):
+                flush_para()
+                if in_comment:
+                    continue
+                break
+            raw_indent = len(raw_expanded) - len(raw_expanded.lstrip(" "))
+            raw_stripped = raw_expanded[raw_indent:]
+            m_list = list_marker_re.match(raw_stripped)
+            content_offset = raw_indent + (len(m_list.group(0)) if m_list else 0)
+            candidate = raw_stripped[len(m_list.group(0)) :] if m_list else raw_stripped
+            if candidate.startswith("```") or candidate.startswith("~~~"):
+                ch = candidate[0]
+                run = len(candidate) - len(candidate.lstrip(ch))
+                info = candidate[run:]
+                if run >= 3 and (ch != "`" or "`" not in info):
+                    flush_para()
+                    if in_comment:
+                        continue
+                    fence_char = ch
+                    fence_len = run
+                    fence_max_indent = content_offset + 3
+                    break
+            if atx_heading_re.match(raw_expanded):
+                flush_para()
+                if in_comment:
+                    continue
+                cleaned, in_comment = _strip_html_comments_in_para(line)
+                if cleaned.strip():
+                    out.append(cleaned)
+                break
+            para_lines.append(line)
+            break
     flush_para()
     return "\n".join(out)
 
