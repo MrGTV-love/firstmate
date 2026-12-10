@@ -141,6 +141,19 @@ finally:
 res_clean, _ = build("builder", "clean-after-hardlink.sb")
 assert res_clean.returncode == 0, f"builder build after unlinking hard link failed: {res_clean.stderr}"
 
+# Unreadable protected subdirectory must fail closed (cannot silently skip hard-link scan)
+unreadable_dir = wt / "tests/unreadable-sub"
+unreadable_dir.mkdir(parents=True, exist_ok=True)
+os.chmod(unreadable_dir, 0o000)
+try:
+    res_unreadable, _ = build("builder", "bad-unreadable.sb")
+    assert res_unreadable.returncode != 0 and "cannot be scanned" in res_unreadable.stderr, (
+        res_unreadable.returncode, res_unreadable.stderr
+    )
+finally:
+    os.chmod(unreadable_dir, 0o755)
+    shutil.rmtree(unreadable_dir)
+
 if sys.platform == "darwin":
     probe = r'''
 import json, sys

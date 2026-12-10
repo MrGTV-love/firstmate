@@ -110,7 +110,9 @@ def check_role_path_no_alias(worktree, rel, role, skip_subtrees=()):
         raise ValueError(f"role {role} protected path {current} has hard link count {st.st_nlink}")
     if stat.S_ISDIR(st.st_mode):
         skip_abs = {str(Path(worktree) / s) for s in skip_subtrees}
-        for dirpath, dirnames, filenames in os.walk(current, followlinks=False):
+        def _raise_walk_error(err):
+            raise ValueError(f"role {role} protected subtree {current} cannot be scanned: {err}") from err
+        for dirpath, dirnames, filenames in os.walk(current, followlinks=False, onerror=_raise_walk_error):
             kept_dirs = []
             for dname in dirnames:
                 dpath = os.path.join(dirpath, dname)
