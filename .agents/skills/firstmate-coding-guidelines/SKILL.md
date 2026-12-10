@@ -99,7 +99,7 @@ Before writing or changing a hook, guard, or automated test, record these three 
 
 Derive expectations from the authority, never from the implementation under test.
 Source-analysis rows and examples apply to linters and guards whose checked input is source; automated tests still exercise behavior and never assert implementation-source bytes, as the [repo style rules](#repo-style-rules) require.
-Use `hook-design` for harness lifecycle proof, `guard-design` for protection proof, and `hook-audit` when assessing an existing control's operational value.
+Use `hook-design` for harness lifecycle proof, `guard-design` for protection proof, `hook-audit` when assessing an existing control's operational value, and `eval-design` before building, changing, or trusting an evaluation suite, benchmark, or scorer.
 This guide does not replace those proof requirements.
 
 #### Choose the simplest faithful check
