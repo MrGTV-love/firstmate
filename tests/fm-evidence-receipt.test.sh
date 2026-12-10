@@ -277,15 +277,30 @@ case "$err_out" in
     ;;
 esac
 
-# 11. check-contract detects v3-evidence-receipt: required and skips non-v3 contracts.
-printf '# Contract\n- v3-evidence-receipt: required\n' > "$TMP/v3-contract.md"
+# 11. check-contract detects v3-evidence-receipt: required, malformed lock, and skips non-v3 contracts.
+printf '# Contract\n- v3-evidence-receipt: required\n- v3-locked-tests-sha: %s\n' "$TESTS_SHA" > "$TMP/v3-contract.md"
+printf '# Contract\n- v3-evidence-receipt: required\n- v3-locked-tests-sha: not-a-sha\n' > "$TMP/bad-lock-contract.md"
 printf '# Contract\n- ordinary PR\n' > "$TMP/plain-contract.md"
 rc=0
-python3 "$VERIFIER" check-contract --contract "$TMP/v3-contract.md" || rc=$?
+python3 "$VERIFIER" check-contract --contract "$TMP/v3-contract.md" >/dev/null || rc=$?
 assert_rc 0 "$rc" "check-contract returns 0 when v3-evidence-receipt: required"
+rc=0
+python3 "$VERIFIER" check-contract --contract "$TMP/bad-lock-contract.md" >/dev/null 2>&1 || rc=$?
+assert_rc 2 "$rc" "check-contract rejects malformed v3-locked-tests-sha"
 rc=0
 python3 "$VERIFIER" check-contract --contract "$TMP/plain-contract.md" || rc=$?
 assert_rc 3 "$rc" "check-contract returns 3 when not required"
+
+# 12. Non-Ed25519 public key (EC P-256) is rejected before openssl verify.
+openssl ecparam -name prime256v1 -genkey -noout -out "$TMP/ec.key" 2>/dev/null
+openssl pkey -in "$TMP/ec.key" -pubout -out "$TMP/ec.pub.pem" 2>/dev/null
+rc=0
+FM_HOME="$FM_HOME" python3 "$VERIFIER" verify \
+  --pr "https://github.com/MrGTV-love/vernant/pull/9999" \
+  --head "$HEAD_SHA" --repo "$REPO" --locked-tests-sha "$TESTS_SHA" \
+  --pubkey "$TMP/ec.pub.pem" \
+  --receipt "$TMP/valid.json" --sig "$TMP/valid.sig" >/dev/null 2>&1 || rc=$?
+assert_rc 1 "$rc" "non-Ed25519 public key fails closed"
 
 printf 'summary: passed=%d failed=%d\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

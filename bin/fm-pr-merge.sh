@@ -804,11 +804,29 @@ VERIFICATION
 }
 
 require_v3_evidence_receipt() {
-  local default_contract contract_path cc_out cc_status=0 receipt_file sig_file receipt_repo="" cand verify_out verify_status=0
+  local meta_contract="" pinned_path="" pinned_sha="" default_contract contract_path=""
+  local cc_out="" cc_status=0 receipt_file sig_file receipt_repo="" verify_out verify_status=0
   local locked_tests_path locked_tests_sha="" pubkey_file
   local cc_args=() verify_args=()
   default_contract="$FM_HOME/data/$ID/contract.md"
-  if [ -n "${FM_EVIDENCE_CONTRACT:-}" ]; then
+  if [ "$TASKLESS" = false ] && [ -f "$META" ]; then
+    meta_contract=$(grep '^contract=' "$META" | tail -1 | cut -d= -f2- || true)
+  fi
+  if [ -n "$meta_contract" ]; then
+    case "$meta_contract" in
+      *@*)
+        pinned_path="${meta_contract%@*}"
+        pinned_sha="${meta_contract##*@}"
+        ;;
+      *)
+        pinned_path="$meta_contract"
+        pinned_sha=""
+        ;;
+    esac
+    contract_path="$pinned_path"
+    cc_args=(check-contract --contract "$contract_path" --require-exists)
+    [ -z "$pinned_sha" ] || cc_args+=(--expected-sha256 "$pinned_sha")
+  elif [ -n "${FM_EVIDENCE_CONTRACT:-}" ]; then
     contract_path="$FM_EVIDENCE_CONTRACT"
     cc_args=(check-contract --contract "$contract_path" --require-exists)
   else
@@ -816,7 +834,7 @@ require_v3_evidence_receipt() {
     cc_args=(check-contract --contract "$contract_path")
   fi
   cc_out=$(python3 "$SCRIPT_DIR/fm-evidence-receipt.py" ${cc_args[@]+"${cc_args[@]}"}) || cc_status=$?
-  if [ "$cc_status" -eq 3 ] && [ -n "${FM_EVIDENCE_CONTRACT:-}" ] && [ -f "$default_contract" ]; then
+  if [ "$cc_status" -eq 3 ] && [ -z "$meta_contract" ] && [ -n "${FM_EVIDENCE_CONTRACT:-}" ] && [ -f "$default_contract" ]; then
     cc_status=0
     cc_out=$(python3 "$SCRIPT_DIR/fm-evidence-receipt.py" check-contract --contract "$default_contract") || cc_status=$?
   fi
@@ -829,27 +847,30 @@ require_v3_evidence_receipt() {
   receipt_file="${FM_EVIDENCE_RECEIPT_FILE:-$FM_HOME/data/$ID/evidence-receipt.json}"
   sig_file="${FM_EVIDENCE_SIG_FILE:-$FM_HOME/data/$ID/evidence-receipt.sig}"
   locked_tests_path="${FM_EVIDENCE_LOCKED_TESTS_PATH:-tests}"
-  for cand in "${FM_EVIDENCE_REPO:-}" "${MERGE_WORKTREE:-}" "$FM_HOME"; do
-    [ -n "$cand" ] && [ -d "$cand" ] || continue
-    if git -C "$cand" --no-replace-objects rev-parse --verify "${FM_PR_MERGE_HEAD}^{tree}" >/dev/null 2>&1; then
-      receipt_repo="$cand"
-      break
+  if [ -n "${FM_EVIDENCE_REPO:-}" ]; then
+    if [ -d "$FM_EVIDENCE_REPO" ] && git -C "$FM_EVIDENCE_REPO" --no-replace-objects rev-parse --verify "${FM_PR_MERGE_HEAD}^{tree}" >/dev/null 2>&1; then
+      receipt_repo="$FM_EVIDENCE_REPO"
     fi
-  done
+  elif [ "$TASKLESS" = false ] && [ -n "${MERGE_WORKTREE:-}" ]; then
+    if [ -d "$MERGE_WORKTREE" ] && git -C "$MERGE_WORKTREE" --no-replace-objects rev-parse --verify "${FM_PR_MERGE_HEAD}^{tree}" >/dev/null 2>&1; then
+      receipt_repo="$MERGE_WORKTREE"
+    fi
+  else
+    if [ -n "$FM_HOME" ] && [ -d "$FM_HOME" ] && git -C "$FM_HOME" --no-replace-objects rev-parse --verify "${FM_PR_MERGE_HEAD}^{tree}" >/dev/null 2>&1; then
+      receipt_repo="$FM_HOME"
+    fi
+  fi
   if [ -z "$receipt_repo" ]; then
-    printf 'error: v3-evidence-receipt is required, but no local git repo holds exact head %s\n' "$FM_PR_MERGE_HEAD" >&2
+    printf 'error: v3-evidence-receipt is required, but the task repository does not hold exact head %s\n' "$FM_PR_MERGE_HEAD" >&2
     return 1
   fi
   if [ -n "$cc_out" ]; then
     locked_tests_sha="$cc_out"
   elif [ -n "${FM_EVIDENCE_LOCKED_TESTS_SHA:-}" ]; then
     locked_tests_sha="$FM_EVIDENCE_LOCKED_TESTS_SHA"
-  elif [ -n "${FM_PR_MERGE_BASE:-}" ]; then
-    locked_tests_sha=$(python3 "$SCRIPT_DIR/fm-evidence-receipt.py" tree-sha256 \
-      --repo "$receipt_repo" --subpath "$locked_tests_path" --ref "$FM_PR_MERGE_BASE") || return 1
   fi
   if [ -z "$locked_tests_sha" ]; then
-    printf 'error: v3-evidence-receipt is required, but no authoritative locked tests SHA could be resolved\n' >&2
+    printf 'error: v3-evidence-receipt is required, but contract pins no authoritative v3-locked-tests-sha\n' >&2
     return 1
   fi
   verify_args=(

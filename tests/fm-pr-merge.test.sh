@@ -3419,7 +3419,34 @@ PY
   assert_grep 'locked_tests_tree_sha mismatch' "$case_dir/stderr" \
     "v3-receipt: git update-index refusal must report locked_tests_tree_sha mismatch"
 
-  pass "fm-pr-merge enforces Ed25519 v3 evidence receipt (baseline lock, default index check, principal waivers, repair-lane)"
+  # Alternate contract path pinned in task metadata (with no default data/<id>/contract.md) is honored and enforced.
+  local alt_contract alt_sha
+  alt_contract="$case_dir/alt-contract.md"
+  printf '# Alt Contract\n- v3-evidence-receipt: required\n' > "$alt_contract"
+  alt_sha=$(shasum -a 256 "$alt_contract" | awk '{print $1}')
+  rm -f "$case_dir/home/data/task-x1/contract.md"
+  printf 'contract=%s@%s\n' "$alt_contract" "$alt_sha" >> "$case_dir/state/task-x1.meta"
+  # Required contract with no v3-locked-tests-sha fails closed (never substitutes moving forge base).
+  rc=0
+  run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/51 \
+    > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
+  expect_code 1 "$rc" "v3-receipt: alternate pinned contract without v3-locked-tests-sha must fail closed"
+  assert_grep 'no authoritative v3-locked-tests-sha' "$case_dir/stderr" \
+    "v3-receipt: missing v3-locked-tests-sha must report authoritative lock refusal"
+
+  # Restore clean index and pin valid v3-locked-tests-sha in alternate contract -> permits merge.
+  git -C "$case_dir/wt" reset --hard -q "$head_sha"
+  printf '# Alt Contract\n- v3-evidence-receipt: required\n- v3-locked-tests-sha: %s\n' "$tests_sha" > "$alt_contract"
+  alt_sha=$(shasum -a 256 "$alt_contract" | awk '{print $1}')
+  grep -v '^contract=' "$case_dir/state/task-x1.meta" > "$case_dir/state/task-x1.meta.tmp"
+  mv "$case_dir/state/task-x1.meta.tmp" "$case_dir/state/task-x1.meta"
+  printf 'contract=%s@%s\n' "$alt_contract" "$alt_sha" >> "$case_dir/state/task-x1.meta"
+  rc=0
+  run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/51 \
+    > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
+  expect_code 0 "$rc" "v3-receipt: alternate pinned contract with valid lock must permit merge: $(cat "$case_dir/stderr")"
+
+  pass "fm-pr-merge enforces Ed25519 v3 evidence receipt (pinned contract, immutable lock, index check, principal waivers, repair-lane)"
 }
 
 pr_merge_test_cases=(

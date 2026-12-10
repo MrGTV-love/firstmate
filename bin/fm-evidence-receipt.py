@@ -47,7 +47,8 @@ AUDIT_SCHEMA = "fm-evidence-receipt-audit.v1"
 _GIT_SHA1 = re.compile(r"^[0-9a-f]{40}$")
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 _CONTRACT_REQUIRED_RE = re.compile(r"(?im)^\s*(?:[-*]\s*)?v3-evidence-receipt\s*:\s*required\s*$")
-_CONTRACT_LOCKED_TESTS_SHA_RE = re.compile(r"(?im)^\s*(?:[-*]\s*)?v3-locked-tests-sha\s*:\s*([0-9a-f]{64})\s*$")
+_CONTRACT_LOCKED_TESTS_LINE_RE = re.compile(r"(?im)^\s*(?:[-*]\s*)?v3-locked-tests-sha\s*:(.*)$")
+_ED25519_SPKI_PREFIX = bytes.fromhex("302a300506032b6570032100")
 
 _RECEIPT_KEYS = frozenset(
     {
@@ -179,7 +180,24 @@ def _find_openssl_bin() -> str:
     raise ReceiptError("unavailable", "openssl binary not found on PATH")
 
 
+def _assert_ed25519_pubkey_pem(pubkey_pem: bytes, label: str) -> None:
+    try:
+        text = pubkey_pem.decode("ascii")
+    except UnicodeDecodeError:
+        raise ReceiptError("not-qualified", f"{label}: public key is not ASCII PEM") from None
+    lines = [ln.strip() for ln in text.strip().splitlines() if ln.strip()]
+    if len(lines) < 3 or lines[0] != "-----BEGIN PUBLIC KEY-----" or lines[-1] != "-----END PUBLIC KEY-----":
+        raise ReceiptError("not-qualified", f"{label}: public key must be a PEM SubjectPublicKeyInfo block")
+    try:
+        der = base64.b64decode("".join(lines[1:-1]), validate=True)
+    except (binascii.Error, ValueError):
+        raise ReceiptError("not-qualified", f"{label}: invalid base64 in PEM public key") from None
+    if len(der) != 44 or not der.startswith(_ED25519_SPKI_PREFIX):
+        raise ReceiptError("not-qualified", f"{label}: public key is not an Ed25519 SPKI key")
+
+
 def _require_openssl_ed25519_verify(pubkey_pem: bytes, message: bytes, signature: bytes, label: str) -> None:
+    _assert_ed25519_pubkey_pem(pubkey_pem, label)
     if len(signature) != 64:
         raise ReceiptError("not-qualified", f"{label}: Ed25519 signature must be 64 raw bytes, got {len(signature)}")
     openssl_bin = _find_openssl_bin()
@@ -470,14 +488,30 @@ def _cmd_check_contract(args: argparse.Namespace) -> int:
             return 2
         return 3
     try:
-        text = _read_regular_file(contract_path, "contract").decode("utf-8")
+        raw = _read_regular_file(contract_path, "contract")
+        if args.expected_sha256 is not None:
+            if _SHA256.fullmatch(args.expected_sha256) is None:
+                print(f"error: invalid pinned contract sha256: {args.expected_sha256!r}", file=sys.stderr)
+                return 2
+            actual = _sha256_hex(raw)
+            if actual != args.expected_sha256:
+                print(
+                    f"error: contract sha256 mismatch for {contract_path}: expected {args.expected_sha256}, got {actual}",
+                    file=sys.stderr,
+                )
+                return 2
+        text = raw.decode("utf-8")
     except (ReceiptError, UnicodeDecodeError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
     if _CONTRACT_REQUIRED_RE.search(text):
-        m = _CONTRACT_LOCKED_TESTS_SHA_RE.search(text)
-        if m:
-            print(m.group(1))
+        matches = _CONTRACT_LOCKED_TESTS_LINE_RE.findall(text)
+        if matches:
+            val = matches[-1].strip()
+            if _SHA256.fullmatch(val) is None:
+                print(f"error: malformed v3-locked-tests-sha in {contract_path}: {val!r}", file=sys.stderr)
+                return 2
+            print(val)
         return 0
     return 3
 
@@ -615,6 +649,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_cc = sub.add_parser("check-contract", help="Check whether a contract file requires v3-evidence-receipt.")
     p_cc.add_argument("--contract", required=True, type=Path, help="Path to contract.md")
     p_cc.add_argument("--require-exists", action="store_true", help="Fail closed (exit 2) when --contract does not exist")
+    p_cc.add_argument("--expected-sha256", default=None, help="Verify pinned 64-hex SHA-256 of the contract file")
     p_cc.set_defaults(func=_cmd_check_contract)
 
     p_tree = sub.add_parser("tree-sha256", help="Compute deterministic SHA-256 of a git subtree.")
