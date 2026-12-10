@@ -3309,17 +3309,98 @@ PY
     > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
   expect_code 1 "$rc" "v3-receipt: bad signature must block merge"
 
+  # Valid receipt with default merge-gate flags (no env overrides) permits merge.
   cp "$case_dir/good.sig" "$case_dir/home/data/task-x1/evidence-receipt.sig"
   rc=0
-  FM_EVIDENCE_LOCKED_TESTS_SHA="$tests_sha" \
-    run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/51 \
+  run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/51 \
     > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
   expect_code 0 "$rc" "v3-receipt: valid receipt must permit merge: $(cat "$case_dir/stderr")"
   assert_grep 'evidence-receipt: PASS' "$case_dir/stderr" \
     "v3-receipt: expected PASS line on stderr"
   assert_grep '"schema":"fm-evidence-receipt-audit.v1"' "$case_dir/state/evidence-receipts.jsonl" \
     "v3-receipt: audit ledger missing verified entry"
-  pass "fm-pr-merge enforces Ed25519 v3 evidence receipt when required by contract"
+
+  # Principal-waived receipt blocks merge without trusted principal pubkey, and passes with config/v3-principal-pubkey.pem.
+  openssl genpkey -algorithm ED25519 -out "$case_dir/principal.key" 2>/dev/null
+  openssl pkey -in "$case_dir/principal.key" -pubout -out "$case_dir/principal.pub.pem" 2>/dev/null
+  python3 - "$case_dir/home/data/task-x1/evidence-receipt.json" "$tree_sha" "$tests_sha" "$reg_sha" "$case_dir/principal.key" <<'PY'
+import base64, hashlib, json, subprocess, sys, tempfile
+from pathlib import Path
+out_p, tree_sha, tests_sha, reg_sha, pkey = sys.argv[1:6]
+def canonical(o):
+    return json.dumps(o, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("ascii")
+row = {
+    "obligation_id": "OBL-1",
+    "mutant_id": "m-1",
+    "mutant_sha256": "c" * 64,
+    "bucket": "principal_waived",
+    "reason": "equivalent boundary",
+    "principal_waiver_id": "PW-1",
+}
+binding = canonical({
+    "schema_version": "v3-principal-waiver.v1",
+    "obligation_id": row["obligation_id"],
+    "mutant_id": row["mutant_id"],
+    "mutant_sha256": row["mutant_sha256"],
+    "reason": row["reason"],
+    "principal_waiver_id": row["principal_waiver_id"],
+    "principal_approved_by": "principal@vernant",
+})
+with tempfile.TemporaryDirectory() as td:
+    mp = Path(td) / "b.bin"
+    sp = Path(td) / "b.sig"
+    mp.write_bytes(binding)
+    subprocess.run(["openssl", "pkeyutl", "-sign", "-inkey", pkey, "-rawin", "-in", str(mp), "-out", str(sp)], check=True)
+    sig_b64 = base64.b64encode(sp.read_bytes()).decode("ascii")
+row["principal_attestation"] = {
+    "principal_approved_by": "principal@vernant",
+    "waiver_sha256": hashlib.sha256(binding).hexdigest(),
+    "signature_b64": sig_b64,
+}
+doc = {
+    "schema_version": "v3-evidence-receipt.v1",
+    "candidate_tree_sha": tree_sha,
+    "test_suite_sha": tests_sha,
+    "obligation_registry_sha": reg_sha,
+    "pure_core": {"schema_version": "v3-partition-witness.v1", "witnesses": [{"obligation_id": "OBL-1", "partition_id": "P-1", "test_nodeid": "tests/test_ok.py::test_ok"}], "missing_partitions": []},
+    "survivors": {"schema_version": "v3-mutant-survivors.v1", "total_mutants": 1, "killed": 0, "rows": [row]},
+    "interleaving": {"schema_version": "v3-interleaving.v1", "schedules_run": 1, "violations": 0},
+    "residual_risk_disclosures": {"large_instance_optimality_gap": "Bounded.", "shared_spec_builder_blind_spot": "Shared assumptions.", "sampling_and_schedule_bound": "Enumerated schedules."},
+}
+Path(out_p).write_bytes(canonical(doc))
+PY
+  openssl pkeyutl -sign -inkey "$case_dir/signer.key" -rawin \
+    -in "$case_dir/home/data/task-x1/evidence-receipt.json" \
+    -out "$case_dir/home/data/task-x1/evidence-receipt.sig"
+  rc=0
+  run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/51 \
+    > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
+  expect_code 1 "$rc" "v3-receipt: unauthenticated principal_waived must block merge"
+
+  cp "$case_dir/principal.pub.pem" "$case_dir/home/config/v3-principal-pubkey.pem"
+  rc=0
+  run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/51 \
+    > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
+  expect_code 0 "$rc" "v3-receipt: authenticated principal_waived must permit merge: $(cat "$case_dir/stderr")"
+
+  # Mutating tests/test_ok.py in git index via git update-index blocks merge by default (no env vars).
+  local tamper_blob
+  tamper_blob=$(printf 'def test_ok():\n    assert False\n' | git -C "$case_dir/wt" hash-object -w --stdin)
+  git -C "$case_dir/wt" update-index --cacheinfo "100644,${tamper_blob},tests/test_ok.py"
+  rc=0
+  run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/51 \
+    > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
+  expect_code 1 "$rc" "v3-receipt: git update-index mutation must block merge by default"
+  assert_grep 'locked_tests_tree_sha mismatch' "$case_dir/stderr" \
+    "v3-receipt: git update-index refusal must report locked_tests_tree_sha mismatch"
+
+  # --repair-lane cannot bypass a required evidence receipt.
+  rc=0
+  run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/51 --repair-lane \
+    > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
+  expect_code 1 "$rc" "v3-receipt: --repair-lane must not bypass required receipt"
+
+  pass "fm-pr-merge enforces Ed25519 v3 evidence receipt (default index check, principal waivers, repair-lane)"
 }
 
 pr_merge_test_cases=(

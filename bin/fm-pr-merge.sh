@@ -805,6 +805,7 @@ VERIFICATION
 
 require_v3_evidence_receipt() {
   local contract_path cc_status=0 receipt_file sig_file receipt_repo="" cand verify_out verify_status=0
+  local locked_tests_path pubkey_file
   local verify_args=()
   contract_path="${FM_EVIDENCE_CONTRACT:-$FM_HOME/data/$ID/contract.md}"
   python3 "$SCRIPT_DIR/fm-evidence-receipt.py" check-contract --contract "$contract_path" || cc_status=$?
@@ -816,6 +817,7 @@ require_v3_evidence_receipt() {
   fi
   receipt_file="${FM_EVIDENCE_RECEIPT_FILE:-$FM_HOME/data/$ID/evidence-receipt.json}"
   sig_file="${FM_EVIDENCE_SIG_FILE:-$FM_HOME/data/$ID/evidence-receipt.sig}"
+  locked_tests_path="${FM_EVIDENCE_LOCKED_TESTS_PATH:-tests}"
   for cand in "${FM_EVIDENCE_REPO:-}" "${MERGE_WORKTREE:-}" "$FM_HOME"; do
     [ -n "$cand" ] && [ -d "$cand" ] || continue
     if git -C "$cand" --no-replace-objects rev-parse --verify "${FM_PR_MERGE_HEAD}^{tree}" >/dev/null 2>&1; then
@@ -831,11 +833,22 @@ require_v3_evidence_receipt() {
     --require-repo
     --receipt "$receipt_file"
     --sig "$sig_file"
+    --locked-tests-path "$locked_tests_path"
+    --check-index
   )
   [ -z "$receipt_repo" ] || verify_args+=(--repo "$receipt_repo")
   [ -z "${FM_EVIDENCE_PUBKEY:-}" ] || verify_args+=(--pubkey "$FM_EVIDENCE_PUBKEY")
   [ -z "${FM_EVIDENCE_LOCKED_TESTS_SHA:-}" ] || verify_args+=(--locked-tests-sha "$FM_EVIDENCE_LOCKED_TESTS_SHA")
-  [ -z "${FM_EVIDENCE_LOCKED_TESTS_PATH:-}" ] || verify_args+=(--locked-tests-path "$FM_EVIDENCE_LOCKED_TESTS_PATH" --check-index)
+  [ -z "${FM_EVIDENCE_PRINCIPAL_PUBKEY:-}" ] || verify_args+=(--principal-pubkey "$FM_EVIDENCE_PRINCIPAL_PUBKEY")
+  if [ -f "$FM_HOME/config/v3-principal-pubkey.pem" ] && [ ! -L "$FM_HOME/config/v3-principal-pubkey.pem" ]; then
+    verify_args+=(--principal-pubkey "$FM_HOME/config/v3-principal-pubkey.pem")
+  fi
+  if [ -d "$FM_HOME/config/v3-principal-pubkeys" ]; then
+    for pubkey_file in "$FM_HOME/config/v3-principal-pubkeys"/*.pem; do
+      [ -f "$pubkey_file" ] && [ ! -L "$pubkey_file" ] || continue
+      verify_args+=(--principal-pubkey "$pubkey_file")
+    done
+  fi
   verify_out=$(FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" \
     python3 "$SCRIPT_DIR/fm-evidence-receipt.py" ${verify_args[@]+"${verify_args[@]}"} 2>&1) || verify_status=$?
   printf '%s\n' "$verify_out" >&2
@@ -849,7 +862,7 @@ repair_lane_path_is_gate_owner() {
     bin/fm-*guard*|bin/fm-*lint*|bin/fm-*prepush*|\
     bin/fm-*defaults*|bin/fm-*test-run*|bin/fm-*pr-merge*|bin/fm-*pr-auto-review*|\
     bin/fm-*landing-loop*|bin/fm-*duration*|bin/fm-*cpu-pass*|bin/fm-*tested-tree*|\
-    bin/fm-*dod*|bin/fm-*premise-redesign*|bin/fm-review-record.py|bin/fm-evidence-receipt.py)
+    bin/fm-*dod*|bin/fm-*premise-redesign*|bin/fm-review-record.py)
       return 0
       ;;
   esac
@@ -2322,8 +2335,8 @@ case "$PROVIDER" in
       verify_repair_lane_ready || exit 1
     else
       require_recorded_review || exit 1
-      require_v3_evidence_receipt || exit 1
     fi
+    require_v3_evidence_receipt || exit 1
     # Off a merge queue, --auto lands now only in a state where gh merges at
     # once; in any other state GitHub arms auto-merge, which lands later,
     # outside this run's hold, away-authority and outcome checks.
