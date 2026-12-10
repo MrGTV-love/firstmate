@@ -45,8 +45,8 @@ AUDIT_SCHEMA = "fm-evidence-receipt-audit.v1"
 
 _GIT_SHA1 = re.compile(r"^[0-9a-f]{40}$")
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
-_CONTRACT_REQUIRED_RE = re.compile(r"(?im)^ {0,3}(?:(?:[-*+]|\d+[.)])\s+)?v3-evidence-receipt\s*:\s*required\s*$")
-_CONTRACT_LOCKED_TESTS_LINE_RE = re.compile(r"(?im)^ {0,3}(?:(?:[-*+]|\d+[.)])\s+)?v3-locked-tests-sha\s*:(.*)$")
+_CONTRACT_REQUIRED_RE = re.compile(r"(?im)^ {0,3}(?:(?:[-*+]|\d+[.)])[ \t]+)?v3-evidence-receipt[ \t]*:[ \t]*required[ \t]*$")
+_CONTRACT_LOCKED_TESTS_LINE_RE = re.compile(r"(?im)^ {0,3}(?:(?:[-*+]|\d+[.)])[ \t]+)?v3-locked-tests-sha[ \t]*:([^\r\n]*)$")
 _ED25519_SPKI_PREFIX = bytes.fromhex("302a300506032b6570032100")
 
 _RECEIPT_KEYS = frozenset(
