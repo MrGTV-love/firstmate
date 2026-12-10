@@ -364,6 +364,10 @@ status_spec_conflict_malformed() {  # <status-line>
   status_line_verb "$1" __fm_sc_verb
   [ "$__fm_sc_verb" = spec-conflict ] || return 1
   _fm_status_unstamped "$1" __fm_sc_unstamped
+  case "$__fm_sc_unstamped" in
+    *:*) ;;
+    *) return 0 ;;
+  esac
   status_line_note "$1" __fm_sc_note "$__fm_sc_unstamped"
   [ -z "$(printf '%s' "$__fm_sc_note" | tr -d '[:space:]')" ]
 }
@@ -418,8 +422,14 @@ _fm_decision_fold_line_into() {  # <open-set> <status-line> <resolve-verb> <held
   _fm_decision_key_into "$2" default __fm_fl_key "$__fm_fl_unstamped" || return 0
   status_line_note "$2" __fm_fl_note "$__fm_fl_unstamped"
   while [[ "$__fm_fl_note" == *$'\n' ]]; do __fm_fl_note=${__fm_fl_note%$'\n'}; done
-  if [ "$__fm_fl_verb" = spec-conflict ] && [ -z "$(printf '%s' "$__fm_fl_note" | tr -d '[:space:]')" ]; then
-    return 0
+  if [ "$__fm_fl_verb" = spec-conflict ]; then
+    case "$__fm_fl_unstamped" in
+      *:*) ;;
+      *) return 0 ;;
+    esac
+    if [ -z "$(printf '%s' "$__fm_fl_note" | tr -d '[:space:]')" ]; then
+      return 0
+    fi
   fi
   _fm_decision_key_transition_allowed "$__fm_fl_key" "$__fm_fl_note" || return 0
   case "$__fm_fl_verb" in

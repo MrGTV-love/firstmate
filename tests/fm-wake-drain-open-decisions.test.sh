@@ -300,7 +300,26 @@ print(m.row_digest(row))
   [ -n "$d1" ] && [ -n "$d2" ] && [ "$d1" != "$d2" ] \
     || fail "reopened identical spec-conflict reused row_digest ($d1 == $d2)"
 
-  pass "spec-conflict surfaces in wake drain, emits overdue captain-visible open-loop row, and blocks --check-actions"
+  # Live fm-crew-state.sh mapping: an idle worker with an open spec-conflict maps to spec-conflict.
+  mkdir -p "$home/wt" "$home/fakebin"
+  git -C "$home/wt" init -q
+  printf 'kind=ship\nmode=direct-PR\nyolo=off\nharness=grok\nbackend=tmux\nwindow=firstmate:fm-t1\nworktree=%s\n' "$home/wt" > "$state/t1.meta"
+  cat > "$home/fakebin/tmux" <<'SH'
+#!/usr/bin/env bash
+case "${1:-}" in
+  list-windows) printf 'fm-t1\n' ;;
+  display-message) printf '%%1\n' ;;
+  capture-pane) printf 'all quiet\n> \n' ;;
+esac
+exit 0
+SH
+  chmod +x "$home/fakebin/tmux"
+  local crew_state_out
+  crew_state_out=$(FM_HOME="$home" PATH="$home/fakebin:$PATH" "$ROOT/bin/fm-crew-state.sh" t1 2>/dev/null)
+  printf '%s\n' "$crew_state_out" | grep -q 'state: spec-conflict' \
+    || fail "fm-crew-state.sh did not map spec-conflict task to spec-conflict: $crew_state_out"
+
+  pass "spec-conflict surfaces in wake drain, maps to spec-conflict in fm-crew-state, emits overdue captain-visible open-loop row, and blocks --check-actions"
 }
 
 test_buried_decision_still_surfaces

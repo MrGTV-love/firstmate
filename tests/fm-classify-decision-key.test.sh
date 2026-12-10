@@ -1021,17 +1021,38 @@ test_spec_conflict_lifecycle() {
   open=$(status_open_decisions "$f")
   [ -z "$open" ] || fail "captain-held [key=c2] did not close spec-conflict: $open"
 
-  # 4. spec-conflict without a trace payload is flagged malformed and does not open.
+  # 4. spec-conflict without a trace payload (empty after colon OR colonless) is flagged malformed and does not open.
   local bad='spec-conflict [at=1700000600] [key=empty]:   '
+  local bad_colonless='spec-conflict [key=colonless]'
+  local bad_colonless_at='spec-conflict [at=1700000605] [key=colonless2]'
   status_spec_conflict_malformed "$bad" || fail "empty-trace spec-conflict must be flagged malformed"
+  status_spec_conflict_malformed "$bad_colonless" || fail "colonless spec-conflict must be flagged malformed"
+  status_spec_conflict_malformed "$bad_colonless_at" || fail "stamped colonless spec-conflict must be flagged malformed"
   if status_spec_conflict_malformed 'spec-conflict [at=1700000600] [key=ok]: input={a:1}'; then
     fail "non-empty-trace spec-conflict must not be flagged malformed"
   fi
-  printf '%s\n' "$bad" >> "$f"
+  printf '%s\n%s\n%s\n' "$bad" "$bad_colonless" "$bad_colonless_at" >> "$f"
   open=$(status_open_decisions "$f")
-  [ -z "$open" ] || fail "malformed empty-trace spec-conflict opened a key: $open"
+  [ -z "$open" ] || fail "malformed empty/colonless spec-conflict opened a key: $open"
 
-  pass "spec-conflict opens with trace, survives done:, closes on resolved/captain-held, and flags empty trace malformed"
+  # 5. fm-status-append.sh reserve allows spec-conflict past ordinary cap, and refuses at cap+reserve.
+  local cap_file="$dir/cap-task.status"
+  printf 'working: 123456789012345678901234567890123456789012345678901234567890\n' > "$cap_file"
+  if FM_STATUS_CAP_BYTES=64 FM_STATUS_CAP_RESERVE_BYTES=128 \
+      "$ROOT/bin/fm-status-append.sh" "$cap_file" "working: should be refused at cap" >/dev/null 2>&1; then
+    fail "working: was not refused at ordinary status cap"
+  fi
+  FM_STATUS_CAP_BYTES=64 FM_STATUS_CAP_RESERVE_BYTES=128 \
+    "$ROOT/bin/fm-status-append.sh" "$cap_file" "spec-conflict [key=cap1]: input={x:1} spec=A test=B" >/dev/null \
+    || fail "spec-conflict was refused when reserve bytes were available"
+  grep -q 'spec-conflict \[key=cap1\]: input={x:1} spec=A test=B' "$cap_file" \
+    || fail "spec-conflict line missing after reserve append"
+  if FM_STATUS_CAP_BYTES=64 FM_STATUS_CAP_RESERVE_BYTES=128 \
+      "$ROOT/bin/fm-status-append.sh" "$cap_file" "spec-conflict [key=cap2]: 01234567890123456789012345678901234567890123456789012345678901234567890123456789" >/dev/null 2>&1; then
+    fail "spec-conflict was not refused once cap+reserve was exhausted"
+  fi
+
+  pass "spec-conflict opens with trace, survives done:, closes on resolved/captain-held, flags empty/colonless malformed, and uses cap reserve"
 }
 
 test_dated_summary_never_ends_in_a_tab
