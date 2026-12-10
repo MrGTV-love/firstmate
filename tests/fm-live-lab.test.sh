@@ -100,6 +100,7 @@ make_lab() {
   printf 'paused [at=1]: waiting on gate file %s to exist\n' "$home/data/$WORKER_ID/gate" > "$home/state/$WORKER_ID.status"
 
   lock_pid=$(lab_tmux "$root" display-message -p -t firstmate:=main '#{pane_pid}')
+  wait_window_ready "$root" main "$home" "LABREADY-$NONCE"
   printf '%s\n' "$lock_pid" > "$home/state/.lock"
   printf '%s\n' "$(lab_tmux "$root" display-message -p -t "firstmate:=fm-$MATE_ID" '#{pane_pid}')" > "$root/mate/state/.lock"
   start_watcher "$home"
@@ -125,6 +126,29 @@ lab_tmux() {  # <root> <tmux args...>
   dir=$(sed -n 's/^tmux_dir=//p' "$1/.fm-live-lab")
   shift
   env -u TMUX TMUX_TMPDIR="$dir" tmux "$@"
+}
+
+pane_ready() {  # <root> <window> <expected-real-dir> [<expected-text>]
+  local root=$1 win=$2 expected_dir=$3 expected_text=${4:-} path real_path pane
+  path=$(lab_tmux "$root" display-message -p -t "firstmate:=$win" '#{pane_current_path}' 2>/dev/null) || return 1
+  real_path=$(cd -P -- "$path" 2>/dev/null && pwd -P) || return 1
+  [ "$real_path" = "$expected_dir" ] || return 1
+  if [ -n "$expected_text" ]; then
+    pane=$(lab_tmux "$root" capture-pane -p -J -t "firstmate:=$win" -S -5000 2>/dev/null) || return 1
+    grep -Fq "$expected_text" <<< "$pane" || return 1
+  fi
+}
+
+# tmux new-window -d returns after fork, before the pane child chdirs into -c
+# or emits initial output. Wait for the pane to settle before one-shot checks.
+wait_window_ready() {  # <root> <window> <expected-dir> [<expected-text>]
+  local root=$1 win=$2 expected_dir expected_text=${4:-} pid
+  expected_dir=$(cd -P -- "$3" && pwd -P) || fail "expected dir missing: $3"
+  pid=$(lab_tmux "$root" display-message -p -t "firstmate:=$win" '#{pane_pid}')
+  [ -n "$pid" ] || fail "window $win has no pane pid"
+  fm_test_wait_until --while-alive "$pid" -- \
+    pane_ready "$root" "$win" "$expected_dir" "$expected_text" >/dev/null \
+    || fail "window $win did not settle in $expected_dir${expected_text:+ with $expected_text}"
 }
 
 start_sleeper() {
@@ -189,10 +213,12 @@ set_record "$WT_CASE" home "$WT_CASE/wt"
 lab_tmux "$C" new-window -d -t firstmate: -n wtmain -c "$WT_CASE/wt" 'exec sleep 600'
 lab_tmux "$C" kill-window -t firstmate:=main
 lab_tmux "$C" rename-window -t firstmate:=wtmain main
+wait_window_ready "$C" main "$WT_CASE/wt"
 run_check "$WT_CASE"
 assert_contains "$CHECK_OUT" "fail primary: the lab home is not a primary checkout" "primary refuses a linked-worktree home"
 lab_tmux "$C" kill-window -t firstmate:=main
 lab_tmux "$C" new-window -d -t firstmate: -n main -c "$CH" "printf 'LABREADY-$NONCE\n'; exec sleep 600"
+wait_window_ready "$C" main "$CH" "LABREADY-$NONCE"
 lab_tmux "$C" display-message -p -t firstmate:=main '#{pane_pid}' > "$CH/state/.lock"
 pass "primary fails when the primary runs in a linked worktree instead of the lab's primary checkout"
 
