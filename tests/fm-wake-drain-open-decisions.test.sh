@@ -274,6 +274,32 @@ PY
     *) fail "status_span_first_actionable_record did not flag empty-trace spec-conflict as malformed: $mal_rec" ;;
   esac
 
+  # Reopening an identical unstamped spec-conflict must produce a distinct row_digest (invalidating prior receipts).
+  local reopen_home="$home/reopen"
+  mkdir -p "$reopen_home/state" "$reopen_home/data" "$reopen_home/config"
+  printf 'kind=ship\nmode=direct-PR\nyolo=off\nwindow=tmux:fm-r1\nworktree=/tmp/wt-r1\nproject=/tmp/proj\n' > "$reopen_home/state/r1.meta"
+  printf 'spec-conflict [key=c1]: input=x spec=A test=B\n' > "$reopen_home/state/r1.status"
+  local d1 d2
+  d1=$(FM_HOME="$reopen_home" FM_BACKLOG_BACKEND=manual python3 -c '
+import json, subprocess, sys
+sys.path.insert(0, sys.argv[1])
+import fm_open_loops as m
+data = json.loads(subprocess.check_output(["python3", sys.argv[1] + "/fm_open_loops.py", "--json"], text=True))
+row = [r for r in data["rows"] if r["category"] == "spec_conflict"][0]
+print(m.row_digest(row))
+' "$ROOT/bin")
+  printf 'resolved [key=c1]: clarified\nspec-conflict [key=c1]: input=x spec=A test=B\n' >> "$reopen_home/state/r1.status"
+  d2=$(FM_HOME="$reopen_home" FM_BACKLOG_BACKEND=manual python3 -c '
+import json, subprocess, sys
+sys.path.insert(0, sys.argv[1])
+import fm_open_loops as m
+data = json.loads(subprocess.check_output(["python3", sys.argv[1] + "/fm_open_loops.py", "--json"], text=True))
+row = [r for r in data["rows"] if r["category"] == "spec_conflict"][0]
+print(m.row_digest(row))
+' "$ROOT/bin")
+  [ -n "$d1" ] && [ -n "$d2" ] && [ "$d1" != "$d2" ] \
+    || fail "reopened identical spec-conflict reused row_digest ($d1 == $d2)"
+
   pass "spec-conflict surfaces in wake drain, emits overdue captain-visible open-loop row, and blocks --check-actions"
 }
 

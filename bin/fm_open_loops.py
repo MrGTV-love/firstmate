@@ -1799,7 +1799,7 @@ def row_digest(row):
     # Waiting also verifies its full collected source and dependency live.
     fields = [row.get(f) for f in ("category", "subject", "owner", "next_action", "evidence")]
     source, opening = row.get("source"), row.get("opening")
-    if row.get("category") == "unanswered_question":
+    if row.get("category") in ("unanswered_question", "spec_conflict"):
         if not isinstance(opening, dict) and isinstance(source, dict) and source.get("kind") == "status":
             opening = source  # an already identified receipt from before identity was retained separately
         if isinstance(opening, dict):

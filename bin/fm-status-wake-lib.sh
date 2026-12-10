@@ -542,6 +542,20 @@ _fm_status_open_decision_origins() {  # <status-text> <status-file> <kind> <out-
           esac
         fi
         ;;
+      done|failed)
+        local __fm_o_line __fm_o_key __fm_o_kept=''
+        while IFS= read -r __fm_o_line || [ -n "$__fm_o_line" ]; do
+          [ -n "$__fm_o_line" ] || continue
+          __fm_o_key=${__fm_o_line%%$'\t'*}
+          if _fm_open_set_has "$after" "$__fm_o_key"; then
+            [ -n "$__fm_o_kept" ] && __fm_o_kept="${__fm_o_kept}"$'\n'
+            __fm_o_kept="${__fm_o_kept}${__fm_o_line}"
+          fi
+        done <<STATUS_ORIGIN_PRUNE
+$origins
+STATUS_ORIGIN_PRUNE
+        origins=$__fm_o_kept
+        ;;
       "$resolve"|"$held")
         _fm_open_set_has "$after" "$key" || origins=$(_fm_decision_origin_drop "$origins" "$key")
         ;;
