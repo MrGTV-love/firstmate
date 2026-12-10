@@ -137,6 +137,10 @@
       "audience": "maintainer-verification"
     },
     {
+      "path": ".agents/skills/verify-vernant-dispatch/SKILL.md",
+      "audience": "maintainer-verification"
+    },
+    {
       "path": ".agents/skills/verify-wake-queue/SKILL.md",
       "audience": "maintainer-verification"
     },
