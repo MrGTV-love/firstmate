@@ -598,7 +598,7 @@ def _append_audit_record(state_dir: Path, record: dict[str, Any]) -> None:
 
 
 def _strip_fenced_blocks(text: str) -> str:
-    """Remove Markdown fenced code blocks, indented code blocks (>=4 spaces/tab), and HTML comments in one pass."""
+    """Remove CommonMark fenced code blocks, indented code blocks, and block HTML comments (type 2)."""
     out: list[str] = []
     fence_char = ""
     fence_len = 0
@@ -613,35 +613,27 @@ def _strip_fenced_blocks(text: str) -> str:
                     fence_char = ""
                     fence_len = 0
             continue
-        cleaned = line
         if in_comment:
-            end_idx = cleaned.find("-->")
-            if end_idx == -1:
-                continue
-            cleaned = cleaned[end_idx + 3 :]
-            in_comment = False
-        if cleaned.expandtabs(4).startswith("    "):
+            if "-->" in line:
+                in_comment = False
             continue
-        while "<!--" in cleaned:
-            start_idx = cleaned.find("<!--")
-            end_idx = cleaned.find("-->", start_idx + 4)
-            if end_idx == -1:
-                cleaned = cleaned[:start_idx]
-                in_comment = True
-                break
-            cleaned = cleaned[:start_idx] + cleaned[end_idx + 3 :]
-        expanded = cleaned.expandtabs(4)
+        expanded = line.expandtabs(4)
+        if expanded.startswith("    "):
+            continue
         indent = len(expanded) - len(expanded.lstrip(" "))
-        if indent <= 3:
-            stripped = expanded[indent:]
-            if stripped.startswith("```") or stripped.startswith("~~~"):
-                ch = stripped[0]
-                run = len(stripped) - len(stripped.lstrip(ch))
-                if run >= 3:
-                    fence_char = ch
-                    fence_len = run
-                    continue
-        out.append(cleaned)
+        stripped = expanded[indent:]
+        if stripped.startswith("<!--"):
+            if "-->" not in stripped[4:]:
+                in_comment = True
+            continue
+        if stripped.startswith("```") or stripped.startswith("~~~"):
+            ch = stripped[0]
+            run = len(stripped) - len(stripped.lstrip(ch))
+            if run >= 3:
+                fence_char = ch
+                fence_len = run
+                continue
+        out.append(line)
     return "\n".join(out)
 
 
