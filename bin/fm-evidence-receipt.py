@@ -617,7 +617,7 @@ def _strip_fenced_blocks(text: str) -> str:
             if stripped.startswith(fence_char * fence_len) and stripped.strip(fence_char).strip() == "":
                 fence_char = ""
                 fence_len = 0
-    return "\n".join(out)
+    return re.sub(r"<!--.*?-->", "", "\n".join(out), flags=re.DOTALL)
 
 
 def _cmd_check_contract(args: argparse.Namespace) -> int:
