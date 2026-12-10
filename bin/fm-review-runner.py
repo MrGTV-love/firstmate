@@ -40,13 +40,14 @@ every such load resolved to the staged copy. A changed or removed staged file, o
 such as a user-level one, is no receipt. The hashes are taken once the harness exits, so a file changed and
 restored mid-read is not seen; the read-only modes make that a deliberate act. Without a receipt the runner
 keeps no report and exits 3, so the lane burns the model and nothing is recorded, a FAIL included.
-With a receipt, the runner prints one `served-model: <model>` line on stdout for each model that served
+With a receipt, the runner prints `skill-receipt-sha256: <sha256>` for the kept session record and one
+`served-model: <model>` line on stdout for each model that served
 any main-chain assistant entry of the session record, ignoring the harness's own `<synthetic>` entries
 whatever provider they carry; an entry with no model, or a record line that is not a JSON object (a
-cut-off write included), leaves the models unknown and prints nothing. It copies the reader's review.md to
+cut-off write included), leaves the models unknown and prints no served-model line. It copies the reader's review.md to
 <review-dir>/review.md and exits with the harness's status. Whenever a session record
 exists it is kept as <review-dir>/session-record.jsonl, so the receipt can be checked again. The harness's own output
-goes to stderr, never stdout, so it cannot print a served-model line.
+goes to stderr, never stdout, so it cannot print a served-model or skill-receipt-sha256 line.
 """
 import hashlib
 import importlib.util
@@ -737,6 +738,7 @@ def review(argv):
     review_dir, url, head, diff, repo_root, model = argv
     review_dir = Path(review_dir)
     (review_dir / "review.md").unlink(missing_ok=True)
+    (review_dir / "session-record.jsonl").unlink(missing_ok=True)
     lane = load_lane()
     home = lane.Home()
     entry = reader_entry(lane, home, model)
@@ -765,8 +767,9 @@ def review(argv):
         sys.stderr.write(output[-3000:])
         record = harness.record(output)
         entries, complete = read_jsonl(record) if record else (None, False)
+        receipt_dest = review_dir / "session-record.jsonl"
         if entries is not None:
-            shutil.copyfile(record, review_dir / "session-record.jsonl")
+            shutil.copyfile(record, receipt_dest)
         altered = changed(scratch, staged)
         if altered:
             print(f"fm-review-runner: no skill receipt: the read changed staged {', '.join(altered)}", file=sys.stderr)
@@ -783,7 +786,9 @@ def review(argv):
                    f"the record shows no {SKILL} load through the harness's skill mechanism")
             print(f"fm-review-runner: no skill receipt: {why} ({record})", file=sys.stderr)
             return 3
-        print(f"fm-review-runner: skill receipt: {record}, kept as {review_dir / 'session-record.jsonl'}", file=sys.stderr)
+        receipt_sha = hashlib.sha256(receipt_dest.read_bytes()).hexdigest()
+        print(f"fm-review-runner: skill receipt: {record}, kept as {receipt_dest} (sha256={receipt_sha})", file=sys.stderr)
+        print(f"skill-receipt-sha256: {receipt_sha}")
         served = harness.served(entries) if complete else None
         if served:
             for model_name in sorted(served):
