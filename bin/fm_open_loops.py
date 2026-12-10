@@ -391,6 +391,8 @@ class Collector:
         self.ages.update(supplied)
         if any(type(v) is not int or v < 0 for v in self.ages.values()):
             raise ValueError("age limits must be non-negative integer seconds")
+        # spec_conflict is always an immediate captain-visible obligation (limit 0).
+        self.ages["spec_conflict"] = 0
         self.timeout = config.get("command_timeout_seconds", PROGRESS_API["NO_PROGRESS_LIMIT"])
         if type(self.timeout) is not int or not 1 <= self.timeout <= PROGRESS_API["NO_PROGRESS_LIMIT"]:
             raise ValueError("command_timeout_seconds must be 1..900 (no-progress seconds)")

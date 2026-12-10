@@ -229,7 +229,8 @@ test_spec_conflict_surfaces_and_blocks_ack() {
   grep -F 't1 [key=tie-break] spec-conflict: input={a:1,b:1} spec=A test=B' "$out" >/dev/null \
     || fail "drain did not surface open spec-conflict: $(cat "$out")"
 
-  # fm_open_loops.py emits an overdue, captain-visible row naming key=tie-break and --check-actions refuses ack.
+  # Even if open-loops.json attempts to raise spec_conflict age limit, limit_seconds stays 0 and overdue stays True.
+  printf '{"age_limits_seconds":{"spec_conflict":3600}}\n' > "$home/config/open-loops.json"
   local loops_json
   loops_json=$(FM_HOME="$home" FM_BACKLOG_BACKEND=manual python3 "$ROOT/bin/fm_open_loops.py" --json) \
     || fail "fm_open_loops.py --json failed on open spec-conflict"
@@ -241,12 +242,13 @@ assert len(rows) == 1, rows
 row = rows[0]
 assert row.get("owner") == "captain", row
 assert row.get("captain_visible") is True, row
+assert row.get("limit_seconds") == 0, row
 assert row.get("overdue") is True, row
 assert "key=tie-break" in row.get("evidence", ""), row
 PY
 
   FM_HOME="$home" FM_BACKLOG_BACKEND=manual python3 "$ROOT/bin/fm_open_loops.py" --heartbeat >/dev/null
-  local pres_out report_out
+  local pres_out report_out check_out
   pres_out=$(FM_HOME="$home" FM_BACKLOG_BACKEND=manual python3 "$ROOT/bin/fm_open_loops.py" --present-overdue) \
     || fail "fm_open_loops.py --present-overdue failed"
   grep -q '"t1:tie-break".*,true$' <<<"$pres_out" \
@@ -255,9 +257,10 @@ PY
     || fail "fm_open_loops.py --report failed"
   grep -q '"t1:tie-break".*,true$' <<<"$report_out" \
     || fail "--report lost captain_visible=true for unactioned spec-conflict: $report_out"
-  if FM_HOME="$home" FM_BACKLOG_BACKEND=manual python3 "$ROOT/bin/fm_open_loops.py" --check-actions >/dev/null 2>&1; then
-    fail "fm_open_loops.py --check-actions must refuse acknowledgement while spec-conflict is unactioned"
-  fi
+  check_out=$(FM_HOME="$home" FM_BACKLOG_BACKEND=manual python3 "$ROOT/bin/fm_open_loops.py" --check-actions 2>&1) \
+    && fail "fm_open_loops.py --check-actions must refuse acknowledgement while spec-conflict is unactioned"
+  grep -q 't1:tie-break' <<<"$check_out" \
+    || fail "--check-actions refusal did not name t1:tie-break: $check_out"
 
   pass "spec-conflict surfaces in wake drain, emits overdue captain-visible open-loop row, and blocks --check-actions"
 }
