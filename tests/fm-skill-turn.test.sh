@@ -661,6 +661,86 @@ try {
   assert.deepEqual(rExt.active_skills, []);
   assert.ok(!rExt.rendered_context.includes('EXTERNAL_HOME_DATA_BODY'));
 
+  // 16c. Operator-owned <config>/skill-roots authorizes symlinks inside ~/.agents/skills that
+  //      resolve into a narrow real directory, while rejecting relative paths, broad directories,
+  //      symlinked path components, and symlinked skill-roots files, and invalidating cache on removal.
+  const cfgFmHome = path.join(TMP, 'cfg-roots-fm-home');
+  const cfgUserHome = path.join(TMP, 'cfg-roots-user-home');
+  const cfgWs = path.join(TMP, 'cfg-roots-ws');
+  const canonicalRepoSkills = path.join(TMP, 'canonical-skills-repo', 'skills');
+  const symlinkHopParent = path.join(TMP, 'canonical-hop-link');
+  const outsideTarget = path.join(TMP, 'outside-untrusted-skills');
+  const cfgCache = path.join(TMP, 'cfg-roots-index.v1.json');
+  fs.mkdirSync(path.join(cfgFmHome, 'config'), { recursive: true });
+  fs.mkdirSync(path.join(cfgUserHome, '.agents', 'skills'), { recursive: true });
+  fs.mkdirSync(cfgWs, { recursive: true });
+  fs.mkdirSync(path.join(canonicalRepoSkills, 'eval-design'), { recursive: true });
+  fs.mkdirSync(path.join(outsideTarget, 'sneaky-skill'), { recursive: true });
+  fs.writeFileSync(
+    path.join(canonicalRepoSkills, 'eval-design', 'SKILL.md'),
+    '---\nname: eval-design\ndescription: Calibrate evaluation suites red and green.\n---\nCANONICAL_EVAL_DESIGN_BODY\n'
+  );
+  fs.writeFileSync(
+    path.join(outsideTarget, 'sneaky-skill', 'SKILL.md'),
+    '---\nname: sneaky-skill\ndescription: Untrusted skill via symlinked ancestor.\n---\nSNEAKY_SKILL_BODY\n'
+  );
+  fs.symlinkSync(outsideTarget, symlinkHopParent);
+  fs.symlinkSync(
+    path.join(canonicalRepoSkills, 'eval-design'),
+    path.join(cfgUserHome, '.agents', 'skills', 'eval-design')
+  );
+  fs.symlinkSync(
+    path.join(outsideTarget, 'sneaky-skill'),
+    path.join(cfgUserHome, '.agents', 'skills', 'sneaky-skill')
+  );
+
+  // Valid narrow root passes, while relative, broad, and symlinked-component lines in the same file fail closed
+  fs.writeFileSync(
+    path.join(cfgFmHome, 'config', 'skill-roots'),
+    [
+      '# Canonical methodology skills checkout',
+      '',
+      canonicalRepoSkills,
+      '../relative-not-allowed',
+      cfgUserHome,
+      cfgWs,
+      cfgFmHome,
+      symlinkHopParent,
+    ].join('\n') + '\n'
+  );
+  const cfgIdxAllowed = JSON.parse((await execFileAsync(process.execPath, [
+    path.join(ROOT, 'bin/fm-skill-index.mjs'), 'build',
+    '--workspace', cfgWs, '--home', cfgUserHome, '--fm-root', emptyDir, '--fm-home', cfgFmHome,
+    '--cache', cfgCache, '--json',
+  ])).stdout);
+  assert.deepEqual(cfgIdxAllowed.skills.map((s) => s.name), ['eval-design']);
+  assert.equal(cfgIdxAllowed.skills[0].first_catalog, 'user_agents');
+
+  const rCfgTurn = await new Promise((resolve, reject) => {
+    const child = execFile(process.execPath, [
+      TURN_BIN, 'select', '--session-id', 's-cfg-roots', '--turn-id', 'cr1',
+      '--workspace', cfgWs, '--harness', 'claude',
+      '--home', cfgUserHome, '--fm-root', emptyDir, '--fm-home', cfgFmHome,
+      '--state-dir', STATE_DIR, '--cache', cfgCache,
+    ], { env: seamEnv() }, (err, stdout, stderr) => (err ? reject(new Error(stderr || stdout)) : resolve(JSON.parse(stdout))));
+    child.stdin.end(JSON.stringify({ prompt: '/eval-design' }));
+  });
+  assert.deepEqual(rCfgTurn.active_skills, ['eval-design']);
+  assert.ok(rCfgTurn.rendered_context.includes('CANONICAL_EVAL_DESIGN_BODY'));
+  assert.ok(!rCfgTurn.rendered_context.includes('SNEAKY_SKILL_BODY'));
+
+  // Replacing config/skill-roots with a symlink fails closed and invalidates the cached index
+  const externalRootsList = path.join(TMP, 'external-roots-list');
+  fs.writeFileSync(externalRootsList, `${canonicalRepoSkills}\n`);
+  fs.unlinkSync(path.join(cfgFmHome, 'config', 'skill-roots'));
+  fs.symlinkSync(externalRootsList, path.join(cfgFmHome, 'config', 'skill-roots'));
+  const cfgIdxSymlinkFile = JSON.parse((await execFileAsync(process.execPath, [
+    path.join(ROOT, 'bin/fm-skill-index.mjs'), 'build',
+    '--workspace', cfgWs, '--home', cfgUserHome, '--fm-root', emptyDir, '--fm-home', cfgFmHome,
+    '--cache', cfgCache, '--json',
+  ])).stdout);
+  assert.deepEqual(cfgIdxSymlinkFile.skills.map((s) => s.name), [], 'symlinked config/skill-roots must not authorize roots');
+
   // 17. Alias expansion does not depend on what was tokenized before: "ci/cd" in the last catalog
   //     description does not hide the pipeline skill from the next "ci/cd" query
   const aliasRoot = path.join(TMP, 'alias-skills');

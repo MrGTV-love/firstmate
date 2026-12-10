@@ -34,6 +34,8 @@ A brief that does neither leaves the reviewer with nothing to grade against, and
 Keep additions task-specific rather than repeating lifecycle instructions, and alter generated sections only when the task genuinely differs from the standard shape.
 For work that adds or changes hooks, guards, or automated tests, give the builder a readable pointer to the [contract validation guide](../firstmate-coding-guidelines/SKILL.md#contract-validation) in the Firstmate spec.
 For those changes and for validators, write the contract's criteria two-sided: each names the behavior that must pass and the regression that must fail, without expanding the captain's intent.
+When a ship or scout task builds, changes, or runs an evaluation suite, benchmark, dataset, rubric, or scorer that informs a model, prompt, skill, or system decision, require the worker in `## Firstmate spec` to load `eval-design` (or read `~/.agents/skills/eval-design/SKILL.md` when it does not load by name) and calibrate every scorer on red and green witnesses before trusting candidate scores.
+For a Strict-tier evaluation in `eval-design`'s table, also require the frozen pre-run `eval-plan.json` and `eval-plan.sha256` outside the candidate workspace and a passing `check_evidence.py` receipt when a workflow gates promotion or merge on the result.
 
 Load `secondmate-provisioning` before creating or using a charter brief and preserve its idle-by-default and marked-return-channel contracts.
 Status appends are sparse supervisor-actionable events, not routine progress; `bin/fm-status-decision-lib.sh` owns keyed open and resolved semantics.

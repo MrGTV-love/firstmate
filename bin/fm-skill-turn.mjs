@@ -784,6 +784,7 @@ export async function selectTurn(req, opts = {}) {
       workspace: req.workspace,
       fmRoot: opts.fmRoot || DEFAULT_FM_ROOT,
       fmHome,
+      configDir,
       homeDir: opts.homeDir || os.homedir(),
       rootsOverride: opts.onlyRoots ? opts.extraRoots || [] : null,
       extraRoots: opts.onlyRoots ? [] : opts.extraRoots || [],

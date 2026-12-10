@@ -3906,6 +3906,7 @@ An omp or `dsh` worker's picker state lives under `data/<task>/skill-picker/`; a
 Under [write confinement](#worker-os-write-confinement) the hook shares the worker's sandbox, so that worker's whole process tree can write its own picker directory, while other tasks' picker directories stay protected.
 The [never-send list](#typed-dispatch-resolution-env-typesafe_api_key) owns what the per-turn request may send and when it stops.
 The optional `config/skill-picker.json` tunes selection with `profile` (`recall`, the default, or `precision`) and numeric `mandatory_threshold` and `optional_threshold` overrides.
+The optional `config/skill-roots` lists additional operator-owned skill directories, one absolute path per line (`#` comments and blank lines ignored), so symlinks inside `~/.agents/skills` or `~/.claude/skills` resolving into a local skill repository verify under `bin/fm-skill-index.mjs` without file copies.
 Deterministic wake triggers are owned in [`triggers.json`](../.agents/skills/agent-skill-trigger-index/triggers.json) and compiled into the skill index by `bin/fm-skill-index.mjs`, which uses its built-in copy when that manifest is missing or invalid.
 Each session keeps replay state for its most recent 200 turns; reusing the id of an older, evicted turn is reported as a conflict and selects nothing.
 

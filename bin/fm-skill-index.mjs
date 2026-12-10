@@ -1,14 +1,15 @@
 #!/usr/bin/env node
 // Compiled zero-context skill catalog indexer for Firstmate's per-turn skill picker.
 // Usage:
-//   node bin/fm-skill-index.mjs build [--workspace <dir>] [--fm-root <dir>] [--fm-home <dir>] [--home <dir>]
+//   node bin/fm-skill-index.mjs build [--workspace <dir>] [--fm-root <dir>] [--fm-home <dir>] [--config-dir <dir>] [--home <dir>]
 //        [--root <label>=<dir>]... [--only-roots] [--cache <path>] [--no-cache] [--json]
-//   node bin/fm-skill-index.mjs roots [--workspace <dir>] [--fm-root <dir>] [--fm-home <dir>] [--home <dir>]
+//   node bin/fm-skill-index.mjs roots [--workspace <dir>] [--fm-root <dir>] [--fm-home <dir>] [--config-dir <dir>] [--home <dir>]
 //        [--root <label>=<dir>]... [--only-roots]
 //   node bin/fm-skill-index.mjs --help
 //
 // Discovers valid SKILL.md entries across authorized local skill roots (workspace, user,
-// Firstmate, Gemini, and omp managed skills), following symlinks ONLY when the resolved
+// Firstmate, Gemini, omp managed skills, and absolute directories listed in <config>/skill-roots),
+// following symlinks ONLY when the resolved
 // realpath is a regular file named SKILL.md inside an authorized skill root.
 // Never trusts broad repository roots, symlinked root ancestors, or external symlink targets.
 // A root that is itself a symlink, or whose ancestor under its base is a symlink, counts only
@@ -254,19 +255,61 @@ function withAuthorizedRealpaths(roots, bounds) {
 }
 
 /**
- * Resolves the 7 default authorized local skill roots for a workspace.
+ * Reads optional operator-configured skill roots from <configDir>/skill-roots (one absolute path
+ * per line; blank lines and # comments ignored). Refuses symlinked config directories, symlinked
+ * skill-roots files, and relative paths; narrowRootRealpath still enforces non-symlinked narrow
+ * directories on every returned entry.
+ */
+export function loadConfiguredSkillRoots(configDir) {
+  if (!configDir) return [];
+  const cfgDir = path.resolve(configDir);
+  try {
+    const dirSt = fs.lstatSync(cfgDir);
+    if (!dirSt.isDirectory() || dirSt.isSymbolicLink()) return [];
+  } catch {
+    return [];
+  }
+  const filePath = path.join(cfgDir, 'skill-roots');
+  try {
+    const st = fs.lstatSync(filePath);
+    if (!st.isFile() || st.isSymbolicLink()) return [];
+  } catch {
+    return [];
+  }
+  let raw;
+  try {
+    raw = fs.readFileSync(filePath, 'utf8');
+  } catch {
+    return [];
+  }
+  const entries = [];
+  for (const rawLine of raw.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('#')) continue;
+    if (!path.isAbsolute(line)) continue;
+    entries.push({ label: `config_skill_root_${entries.length}`, scope: 'user', path: path.resolve(line) });
+  }
+  return entries;
+}
+
+/**
+ * Resolves the default authorized local skill roots for a workspace (including any valid
+ * operator-configured <config>/skill-roots entries).
  * Order determines first-seen priority on duplicate skill names.
  */
 export function defaultSkillRoots({
   workspace = process.cwd(),
   fmRoot = DEFAULT_FM_ROOT,
   fmHome = process.env.FM_HOME || fmRoot,
+  configDir = null,
   homeDir = os.homedir(),
   extraRoots = [],
 } = {}) {
   const ws = path.resolve(workspace);
   const fm = path.resolve(fmRoot);
   const home = path.resolve(homeDir);
+  const resolvedConfigDir = configDir || process.env.FM_CONFIG_OVERRIDE || path.join(path.resolve(fmHome), 'config');
+  const configuredRoots = loadConfiguredSkillRoots(resolvedConfigDir);
   const raw = [
     { label: 'workspace_claude', scope: 'workspace', base: ws, rel: ['.claude', 'skills'], path: path.join(ws, '.claude', 'skills') },
     { label: 'workspace_agents', scope: 'workspace', base: ws, rel: ['.agents', 'skills'], path: path.join(ws, '.agents', 'skills') },
@@ -275,6 +318,7 @@ export function defaultSkillRoots({
     { label: 'fm_agents', scope: 'firstmate', base: fm, rel: ['.agents', 'skills'], path: path.join(fm, '.agents', 'skills') },
     { label: 'user_gemini', scope: 'user', base: home, rel: ['.gemini', 'skills'], path: path.join(home, '.gemini', 'skills') },
     { label: 'omp_managed', scope: 'user', base: home, rel: ['.omp', 'agent', 'managed-skills'], path: path.join(home, '.omp', 'agent', 'managed-skills') },
+    ...configuredRoots,
     ...extraRoots.map((r) => ({
       label: r.label,
       scope: r.scope || 'custom',
@@ -453,6 +497,7 @@ export function buildSkillIndex({
   workspace = process.cwd(),
   fmRoot = DEFAULT_FM_ROOT,
   fmHome = process.env.FM_HOME || fmRoot,
+  configDir = null,
   homeDir = os.homedir(),
   rootsOverride = null,
   extraRoots = [],
@@ -464,7 +509,7 @@ export function buildSkillIndex({
         rootsOverride.map((r) => ({ label: r.label, scope: r.scope || 'custom', path: path.resolve(r.path) })),
         { workspace, fmRoot, fmHome, homeDir }
       )
-    : defaultSkillRoots({ workspace, fmRoot, fmHome, homeDir, extraRoots });
+    : defaultSkillRoots({ workspace, fmRoot, fmHome, configDir, homeDir, extraRoots });
 
   const authorizedRealRoots = [...new Set(roots.map((r) => r.realpath).filter(Boolean))];
   const triggerTable = loadMandatoryTriggerTable(fmRoot);
@@ -575,9 +620,9 @@ export function buildSkillIndex({
 function printHelp() {
   process.stdout.write(
     'Usage:\n' +
-    '  node bin/fm-skill-index.mjs build [--workspace <dir>] [--fm-root <dir>] [--fm-home <dir>] [--home <dir>]\n' +
+    '  node bin/fm-skill-index.mjs build [--workspace <dir>] [--fm-root <dir>] [--fm-home <dir>] [--config-dir <dir>] [--home <dir>]\n' +
     '       [--root <label>=<dir>]... [--only-roots] [--cache <path>] [--no-cache] [--json]\n' +
-    '  node bin/fm-skill-index.mjs roots [--workspace <dir>] [--fm-root <dir>] [--fm-home <dir>] [--home <dir>]\n' +
+    '  node bin/fm-skill-index.mjs roots [--workspace <dir>] [--fm-root <dir>] [--fm-home <dir>] [--config-dir <dir>] [--home <dir>]\n' +
     '       [--root <label>=<dir>]... [--only-roots]\n'
   );
 }
@@ -590,6 +635,7 @@ function parseCliArgs(argv) {
     workspace: process.cwd(),
     fmRoot: DEFAULT_FM_ROOT,
     fmHome: null,
+    configDir: null,
     homeDir: os.homedir(),
     extraRoots: [],
     onlyRoots: false,
@@ -602,6 +648,7 @@ function parseCliArgs(argv) {
     if (a === '--workspace') opts.workspace = argv[++i];
     else if (a === '--fm-root') opts.fmRoot = argv[++i];
     else if (a === '--fm-home') opts.fmHome = argv[++i];
+    else if (a === '--config-dir') opts.configDir = argv[++i];
     else if (a === '--home') opts.homeDir = argv[++i];
     else if (a === '--cache') opts.cachePath = argv[++i];
     else if (a === '--no-cache') opts.useCache = false;
@@ -632,6 +679,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === __filename) {
       workspace: opts.workspace,
       fmRoot: opts.fmRoot,
       fmHome: opts.fmHome || process.env.FM_HOME || opts.fmRoot,
+      configDir: opts.configDir,
       homeDir: opts.homeDir,
       rootsOverride: opts.onlyRoots ? opts.extraRoots : null,
       extraRoots: opts.onlyRoots ? [] : opts.extraRoots,
@@ -641,7 +689,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === __filename) {
     if (opts.cmd === 'roots') {
       const roots = opts.onlyRoots
         ? buildOpts.rootsOverride
-        : defaultSkillRoots({ workspace: opts.workspace, fmRoot: opts.fmRoot, fmHome: buildOpts.fmHome, homeDir: opts.homeDir, extraRoots: opts.extraRoots });
+        : defaultSkillRoots({ workspace: opts.workspace, fmRoot: opts.fmRoot, fmHome: buildOpts.fmHome, configDir: opts.configDir, homeDir: opts.homeDir, extraRoots: opts.extraRoots });
       process.stdout.write(JSON.stringify(roots, null, 2) + '\n');
     } else if (opts.cmd === 'build') {
       const idx = buildSkillIndex(buildOpts);
