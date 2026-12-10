@@ -12,7 +12,7 @@ For PR-based ship tasks, the ready signal is `done [at=<epoch>]: PR <url>` immed
 `bin/fm-pr-ready-reconcile.sh` registers the ready signal from `bin/fm-crew-state.sh <id> --ready-pr`.
 If registration is refused, clear the named reason and let the next retry register it, or run `bin/fm-pr-check.sh <id> <PR url>` by hand.
 With `config/pr-degraded-watch` present, the armed merge poll also wakes the supervisor once when the ready PR/MR later degrades (failing check, failed head pipeline, merge-train drop) so the worker can be steered to fix it; [`docs/configuration.md`](../../../docs/configuration.md#degraded-pr-watch-configpr-degraded-watch) owns the rule.
-On an attempt-1 unrelated CI flake, run `gh run rerun <run-id> --failed` once on the same SHA without pushing a new commit or triggering a re-review.
+On a failed PR Gate run, invoke `bin/fm-ci-rerun.py --run-id <run-id>` (which reruns `--failed` once on the same SHA ONLY for attempt-1 exit `30` `CI_OUTAGE` and refuses exit `10`/`20` or attempt `>= 2`, without pushing a new commit or triggering a re-review).
 `bin/fm-dod-lib.sh` owns the named-head gate on that ready signal: a ship `done:` whose named head exists only in the worker's disposable copy is not ready (`bin/fm-crew-state.sh` reports blocked, `bin/fm-pr-check.sh` refuses to register, and a secondmate does not publish that done upstream).
 Of those readers only `bin/fm-pr-check.sh` fetches the copy's remotes before it decides; register the PR before steering if a remote refresh is needed.
 A refusal that says it could not refresh a remote decided on the last-known refs, so retry it once that remote is reachable.
@@ -71,7 +71,7 @@ The four stages are:
 2. **Stage 2 - Parallel PR CI and read-only cross-family review.**
    Launch read-only cross-family review immediately on PR open in parallel with PR CI, never waiting for CI to turn green first (`bin/fm-review-record.py`'s header owns the family rule, including the [mixed-family relaxation](../../../docs/configuration.md#mixed-family-prs)).
    After a `FAIL`, re-review follows [the rubric's scoped delta-closure rules](../../../docs/review-rubric.md) (check only prior open finding IDs plus the incremental fix diff).
-   On an attempt-1 unrelated CI flake, run `gh run rerun <run-id> --failed` once on the same SHA without pushing a new commit or triggering a re-review.
+   On a failed PR Gate run, invoke `bin/fm-ci-rerun.py --run-id <run-id>` (which reruns `--failed` once on the same SHA ONLY for attempt-1 exit `30` `CI_OUTAGE` and refuses exit `10`/`20` or attempt `>= 2`, without pushing a new commit or triggering a re-review).
 3. **Stage 3 - Atomic merge on green.**
    Merge via `bin/fm-pr-merge.sh` once required CI checks are green and an exact-head qualifying `PASS` is recorded.
 4. **Stage 4 - Teardown and parallel throughput.**

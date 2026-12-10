@@ -1083,7 +1083,7 @@ A draft cannot be merged, so a done report on one leaves the merge unasked.
 ${closes_note}Then append \`done [at=<epoch>]: PR {url}\` to the status file and stop.
 That \`done:\` is accepted only when this copy's HEAD - your latest commit - is pushed to your PR branch; the check tests that commit, not merely that a branch moved.
 If you deliberately keep the PR a draft, append \`paused [at=<epoch>]: {why the draft is held}\` instead of done.
-On an attempt-1 unrelated CI flake, run \`gh run rerun <run-id> --failed\` once on the same SHA without pushing a new commit or triggering a re-review.
+On a failed PR Gate run, invoke \`bin/fm-ci-rerun.py --run-id <run-id>\` (which reruns \`--failed\` once on the same SHA ONLY for attempt-1 exit \`30\` \`CI_OUTAGE\` and refuses exit \`10\`/\`20\` or attempt \`>= 2\`, without pushing a new commit or triggering a re-review).
 Do NOT run /no-mistakes. The configured merge authority decides whether to merge the PR; firstmate relays the outcome.
 EOF
       ;;
