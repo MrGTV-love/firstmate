@@ -3733,27 +3733,33 @@ def progress_check(path, pid, inactivity, paths, while_alive=False):
 
 @functools.lru_cache(maxsize=1)
 def _darwin_waitid_binding():
-    import ctypes
+    try:
+        import ctypes
 
-    class _DarwinSiginfo(ctypes.Structure):
-        _fields_ = [
-            ('si_signo', ctypes.c_int),
-            ('si_errno', ctypes.c_int),
-            ('si_code', ctypes.c_int),
-            ('si_pid', ctypes.c_int),
-            ('si_uid', ctypes.c_uint),
-            ('si_status', ctypes.c_int),
-            ('_pad', ctypes.c_byte * 128),
-        ]
+        class _DarwinSiginfo(ctypes.Structure):
+            _fields_ = [
+                ('si_signo', ctypes.c_int),
+                ('si_errno', ctypes.c_int),
+                ('si_code', ctypes.c_int),
+                ('si_pid', ctypes.c_int),
+                ('si_uid', ctypes.c_uint),
+                ('si_status', ctypes.c_int),
+                ('_pad', ctypes.c_byte * 128),
+            ]
 
-    libc = ctypes.CDLL('/usr/lib/libSystem.B.dylib', use_errno=True)
-    libc.waitid.argtypes = [ctypes.c_int, ctypes.c_uint, ctypes.POINTER(_DarwinSiginfo), ctypes.c_int]
-    libc.waitid.restype = ctypes.c_int
-    return ctypes, libc, _DarwinSiginfo
+        libc = ctypes.CDLL('/usr/lib/libSystem.B.dylib', use_errno=True)
+        libc.waitid.argtypes = [ctypes.c_int, ctypes.c_uint, ctypes.POINTER(_DarwinSiginfo), ctypes.c_int]
+        libc.waitid.restype = ctypes.c_int
+        return ctypes, libc, _DarwinSiginfo
+    except (ImportError, OSError, AttributeError):
+        return None
 
 
 def _darwin_libc_waitid_unreaped(pid, nohang=True):
-    ctypes, libc, siginfo_cls = _darwin_waitid_binding()
+    binding = _darwin_waitid_binding()
+    if binding is None:
+        return None
+    ctypes, libc, siginfo_cls = binding
     opts = 0x04 | 0x20 | (0x01 if nohang else 0)  # WEXITED | WNOWAIT | WNOHANG
     while True:
         info = siginfo_cls()
@@ -3771,7 +3777,9 @@ def _darwin_libc_waitid_unreaped(pid, nohang=True):
 
 
 def _has_unreaped_waitid():
-    return (hasattr(os, 'waitid') and hasattr(os, 'WNOWAIT')) or sys.platform == 'darwin'
+    if hasattr(os, 'waitid') and hasattr(os, 'WNOWAIT'):
+        return True
+    return sys.platform == 'darwin' and _darwin_waitid_binding() is not None
 
 
 def _waitid_unreaped_status(pid, nohang=True):

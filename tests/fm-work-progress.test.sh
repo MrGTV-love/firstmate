@@ -516,8 +516,14 @@ def unavailable_ctypes():
     modules = home / 'modules'
     modules.mkdir()
     (modules / 'ctypes.py').write_text('raise ImportError("fixture: ctypes unavailable")\n')
-    # Exercise the Darwin-only import boundary portably, before any native call.
-    (modules / 'sitecustomize.py').write_text('import sys\nsys.platform = "darwin"\n')
+    # Exercise the Darwin-only ctypes boundaries portably (both CPU telemetry
+    # and the pre-3.13 libc waitid fallback when os.waitid is absent).
+    (modules / 'sitecustomize.py').write_text(
+        'import os, sys\n'
+        'sys.platform = "darwin"\n'
+        'if hasattr(os, "waitid"):\n'
+        '    delattr(os, "waitid")\n'
+    )
     env.update(PYTHONPATH=str(modules), FM_PROC_ROOT_OVERRIDE=str(home / 'no-proc'))
     result = run([sys.executable, home / 'bin/fm-duration.py', 'keep-going', '1', '--',
                   sys.executable, '-c', busy + 'print("productive source completed")'], env)
