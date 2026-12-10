@@ -4721,21 +4721,21 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
                     # child.poll() reaps on the main thread (with guarded signals
                     # masked across poll) serializes reaping with forward().
                     return True
-                unblock_mask = bool(
+                prev_mask = None
+                if (
                     saved_handlers
                     and not handlers_restored
                     and not signals_masked_for_exit
                     and hasattr(signal, 'pthread_sigmask')
-                )
-                if unblock_mask:
-                    signal.pthread_sigmask(signal.SIG_BLOCK, guarded_signals)
+                ):
+                    prev_mask = signal.pthread_sigmask(signal.SIG_BLOCK, guarded_signals)
                 try:
                     exited = _child_exited_unreaped(child)
                     if child.returncode is not None:
                         child_reaped = True
                 finally:
-                    if unblock_mask:
-                        signal.pthread_sigmask(signal.SIG_UNBLOCK, guarded_signals)
+                    if prev_mask is not None:
+                        signal.pthread_sigmask(signal.SIG_SETMASK, prev_mask)
                 return not exited
             return not _child_exited_unreaped(child)
 
