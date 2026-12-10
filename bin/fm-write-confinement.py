@@ -155,13 +155,23 @@ def role_confinement_rules(worktree, role):
         segments = rel.split("/")
         for idx, segment in enumerate(segments):
             current = current / segment
+            if idx < len(segments) - 1 and not current.exists() and not current.is_symlink():
+                # Pre-create absent intermediate parent directories (invisible to
+                # git status) and anchor them against rename/delete/replacement,
+                # matching the existing <worktree>/.claude pattern, while keeping
+                # allowed sibling children (e.g. vernant_engine/domain or
+                # vernant_engine/tests) freely creatable.
+                current.mkdir(parents=True, exist_ok=True)
             if current.is_dir() and not current.is_symlink():
                 anchors.append(str(current))
-            elif idx < len(segments) - 1:
-                # Anchor absent intermediate parents (e.g. `scripts` for `scripts/ci`)
-                # so a confined worker cannot rename a pre-populated tree over them.
-                rules.append(f"(deny file-write* (literal {quoted(str(current))}))")
     for rel in allowed:
+        parent = Path(worktree)
+        for segment in rel.split("/")[:-1]:
+            parent = parent / segment
+            if not parent.exists() and not parent.is_symlink():
+                parent.mkdir(parents=True, exist_ok=True)
+            if parent.is_dir() and not parent.is_symlink():
+                anchors.append(str(parent))
         target = worktree + "/" + rel
         rules.append(f"(allow file-write* (subpath {quoted(target)}))")
         rules.append(f"(allow file-link (subpath {quoted(target)}))")

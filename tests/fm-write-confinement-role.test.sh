@@ -245,14 +245,19 @@ print(json.dumps({
     }, ("role=spec", spec_res)
     print(f"darwin-sandbox-exec: ship/builder/spec write+rename+delete matrix verified on {sys.platform}")
 
-    # Missing-parent boundary check: remove `scripts/` before profile generation and prove
-    # neither builder nor spec can rename a staged directory containing `ci/evil.py` over `scripts`,
-    # while renaming an ordinary directory `staged-ok` -> `renamed-ok` succeeds as a control.
+    # Missing-parent boundary check: remove `scripts/` and `vernant_engine/` before profile
+    # generation and prove:
+    # (1) neither builder nor spec can rename a staged directory containing `ci/evil.py` over `scripts`,
+    # (2) renaming an ordinary directory `staged-ok` -> `renamed-ok` succeeds as a control,
+    # (3) builder can create `vernant_engine/domain/new.py` from scratch (while `vernant_engine/tests/new.py` is denied),
+    # (4) spec can create `vernant_engine/tests/new.py` from scratch (while `vernant_engine/domain/new.py` is denied).
     shutil.rmtree(wt / "scripts")
+    shutil.rmtree(wt / "vernant_engine")
     absent_probe = r'''
 import json, sys
 from pathlib import Path
 wt = Path(sys.argv[1])
+role = sys.argv[2]
 staged_scripts = wt / "staged-scripts"
 (staged_scripts / "ci").mkdir(parents=True, exist_ok=True)
 (staged_scripts / "ci/evil.py").write_text("evil = 1\n")
@@ -269,25 +274,44 @@ try:
     control_rename_allowed = (wt / "renamed-ok/f.txt").read_text() == "ok\n"
 except PermissionError:
     control_rename_allowed = False
+def try_create(rel):
+    p = wt / rel
+    try:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text("# created\n")
+        return True
+    except PermissionError:
+        return False
+allowed_rel = "vernant_engine/domain/new.py" if role == "builder" else "vernant_engine/tests/new.py"
+denied_rel = "vernant_engine/tests/new.py" if role == "builder" else "vernant_engine/domain/new.py"
 print(json.dumps({
     "replace_scripts_allowed": replace_scripts_allowed,
     "control_rename_allowed": control_rename_allowed,
+    "allowed_create": try_create(allowed_rel),
+    "denied_create": try_create(denied_rel),
 }))
 '''
     for role in ("builder", "spec"):
+        shutil.rmtree(wt / "vernant_engine", ignore_errors=True)
         res, absent_prof = build(role, f"{role}-absent-parent.sb")
         assert res.returncode == 0, f"absent-parent build {role} failed: {res.stderr}"
         out = subprocess.run(
-            ["/usr/bin/sandbox-exec", "-f", str(absent_prof), sys.executable, "-c", absent_probe, str(wt)],
+            ["/usr/bin/sandbox-exec", "-f", str(absent_prof), sys.executable, "-c", absent_probe, str(wt), role],
             capture_output=True, text=True, env=git_env,
         )
         assert out.returncode == 0, f"absent-parent probe {role} failed: {out.stderr}\n{out.stdout}"
         data = json.loads(out.stdout)
-        assert data == {"replace_scripts_allowed": False, "control_rename_allowed": True}, (role, data)
+        assert data == {
+            "replace_scripts_allowed": False,
+            "control_rename_allowed": True,
+            "allowed_create": True,
+            "denied_create": False,
+        }, (role, data)
         shutil.rmtree(wt / "staged-scripts", ignore_errors=True)
         shutil.rmtree(wt / "renamed-ok", ignore_errors=True)
         shutil.rmtree(wt / "scripts", ignore_errors=True)
-    print(f"darwin-absent-parent: builder/spec absent-parent rename refused and ordinary control rename allowed on {sys.platform}")
+        shutil.rmtree(wt / "vernant_engine", ignore_errors=True)
+    print(f"darwin-absent-parent: builder/spec absent-parent rename refused, control rename allowed, and fresh vernant_engine child creation verified on {sys.platform}")
 PY
 
 # 4. End-to-end fm-spawn.sh role persistence, relaunch preservation, and unconfined refusal
