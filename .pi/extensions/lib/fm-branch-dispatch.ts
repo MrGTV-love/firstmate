@@ -332,7 +332,7 @@ function openDecisions(
     const key = decisionKey(line);
     if (!key) continue;
     const note = statusLineNote(line);
-    if (verb === "spec-conflict" && !note.trim()) continue;
+    if (verb === "spec-conflict" && (!unstamped.includes(":") || !note.trim())) continue;
     const reservedPrefix = reservedPrefixes.find((prefix) => key.startsWith(prefix));
     if (reservedPrefix && !(note.startsWith(reservedPrefix) && note.slice(reservedPrefix.length).includes(":"))) continue;
     if (verb === "needs-decision" || verb === "blocked") {
