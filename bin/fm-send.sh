@@ -850,7 +850,9 @@ if [ -n "$RESOLVE_KEYS" ]; then
   RESOLVE_IS_DECISION=0
   [ -z "$RESOLVE_HOLD_KEYS" ] || RESOLVE_IS_DECISION=1
   for k in $RESOLVE_STATUS_KEYS; do
-    [ "$(_fm_open_set_verb "$resolve_open_set" "$k")" = needs-decision ] && RESOLVE_IS_DECISION=1
+    case "$(_fm_open_set_verb "$resolve_open_set" "$k")" in
+      needs-decision | spec-conflict) RESOLVE_IS_DECISION=1 ;;
+    esac
   done
   if [ "$RESOLVE_IS_DECISION" -eq 1 ]; then
     fm_lease_forbid_branch "decision answer (fm-send --resolve-key)" --away-relocated

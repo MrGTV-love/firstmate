@@ -64,7 +64,7 @@ PIPELINE_ENDED = {"completed", "failed", "cancelled", "aborted"}
 EXECUTING_RUN_STATUSES = {"pending", "running", "fixing", "ci"}
 STOP_STATES = {"done", "parked", "paused"}
 # fm-crew-state.sh verdicts of a live session; unknown covers a gone, dead or unreadable one.
-LIVE_STATES = {"working", "blocked"} | STOP_STATES
+LIVE_STATES = {"working", "blocked", "spec-conflict"} | STOP_STATES
 SIGNATURE = re.compile(r"usage.?limit|rate.?limit|quota|auth|unauthorized|login|network|connection"
                        r"|timed? ?out|ECONN|ENOTFOUND|\b(?:error|failure|failed|exception|fatal)\b"
                        r"|\b(?-i:E[A-Z][A-Z0-9_]{2,})\b", re.I)
