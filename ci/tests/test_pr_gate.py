@@ -636,6 +636,137 @@ class TestPrGateAggregate(unittest.TestCase):
                 [c["id"] for c in v_mis["checks"]],
             )
 
+    def test_platform_and_live_routing(self):
+        # 1. Native Pi adapter test stays in the plan even on GITHUB_ACTIONS=true,
+        # and availability is evaluated on the executing worker host (matching bash
+        # `${PI_CODEX_NATIVE_PACKAGE:-$HOME/.pi/agent/packages/pi-codex-native}` for
+        # unset, empty, nonempty absent, and nonempty present overrides).
+        old_gha = os.environ.get("GITHUB_ACTIONS")
+        old_pkg = os.environ.get("PI_CODEX_NATIVE_PACKAGE")
+        old_home = os.environ.get("HOME")
+        try:
+            os.environ["GITHUB_ACTIONS"] = "true"
+            os.environ["PI_CODEX_NATIVE_PACKAGE"] = "/nonexistent/pi-codex-native"
+            self.assertFalse(pr_gate.is_live_only_test("tests/fm-pi-codex-native.test.sh"))
+            selected_native = pr_gate.select_changed_tests(
+                REPO_ROOT, ["tests/fm-pi-codex-native.test.sh"], {}
+            )
+            self.assertIn("tests/fm-pi-codex-native.test.sh", selected_native)
+
+            with tempfile.TemporaryDirectory() as td:
+                fake_repo = Path(td)
+                (fake_repo / "tests").mkdir()
+                fake_test = fake_repo / "tests/fm-pi-codex-native.test.sh"
+                fake_test.write_text("#!/usr/bin/env bash\necho 'defect' >&2\nexit 1\n", encoding="utf-8")
+                fake_test.chmod(0o755)
+                unit = {"id": "changed:tests/fm-pi-codex-native.test.sh", "script": "tests/fm-pi-codex-native.test.sh", "cases": [], "est_s": 5.0}
+
+                # (a) Nonempty absent override -> clean PASS
+                res_absent = pr_gate.run_changed_units(fake_repo, [unit], 1)
+                self.assertEqual(res_absent[0]["class"], "PASS")
+
+                # (b) Nonempty present override -> actually runs and catches defect
+                pkg_dir = fake_repo / "adapter"
+                pkg_dir.mkdir()
+                (pkg_dir / "index.ts").write_text("export {};\n", encoding="utf-8")
+                os.environ["PI_CODEX_NATIVE_PACKAGE"] = str(pkg_dir)
+                res_present = pr_gate.run_changed_units(fake_repo, [unit], 1)
+                self.assertEqual(res_present[0]["class"], "PRODUCT_DEFECT")
+
+                # (c) Empty string "" and unset fall back to $HOME/.pi/agent/packages/pi-codex-native
+                fake_home = fake_repo / "home"
+                default_pkg = fake_home / ".pi/agent/packages/pi-codex-native"
+                default_pkg.mkdir(parents=True)
+                (default_pkg / "index.ts").write_text("export {};\n", encoding="utf-8")
+                os.environ["HOME"] = str(fake_home)
+
+                os.environ["PI_CODEX_NATIVE_PACKAGE"] = ""
+                res_empty_present = pr_gate.run_changed_units(fake_repo, [unit], 1)
+                self.assertEqual(res_empty_present[0]["class"], "PRODUCT_DEFECT")
+
+                os.environ.pop("PI_CODEX_NATIVE_PACKAGE", None)
+                res_unset_present = pr_gate.run_changed_units(fake_repo, [unit], 1)
+                self.assertEqual(res_unset_present[0]["class"], "PRODUCT_DEFECT")
+
+                # Remove default index.ts -> unset and empty both skip cleanly on GHA
+                (default_pkg / "index.ts").unlink()
+                os.environ["PI_CODEX_NATIVE_PACKAGE"] = ""
+                res_empty_absent = pr_gate.run_changed_units(fake_repo, [unit], 1)
+                self.assertEqual(res_empty_absent[0]["class"], "PASS")
+                os.environ.pop("PI_CODEX_NATIVE_PACKAGE", None)
+                res_unset_absent = pr_gate.run_changed_units(fake_repo, [unit], 1)
+                self.assertEqual(res_unset_absent[0]["class"], "PASS")
+
+                # (d) Relative PI_CODEX_NATIVE_PACKAGE resolves against repo (cwd of test)
+                # and is exported as an absolute path so child fixture cwds still find index.ts
+                rel_adapter = fake_repo / "vendor/pi-codex-native"
+                rel_adapter.mkdir(parents=True)
+                (rel_adapter / "index.ts").write_text("export {};\n", encoding="utf-8")
+                marker = fake_repo / "resolved-pkg.txt"
+                fake_test.write_text(
+                    "#!/usr/bin/env bash\n"
+                    "set -eu\n"
+                    "cd /tmp\n"
+                    '[ -f "$PI_CODEX_NATIVE_PACKAGE/index.ts" ] || exit 1\n'
+                    f'printf "%s" "$PI_CODEX_NATIVE_PACKAGE" > "{marker}"\n',
+                    encoding="utf-8",
+                )
+                os.environ["PI_CODEX_NATIVE_PACKAGE"] = "vendor/pi-codex-native"
+                res_rel_present = pr_gate.run_changed_units(fake_repo, [unit], 1)
+                self.assertEqual(res_rel_present[0]["class"], "PASS")
+                self.assertEqual(marker.read_text(encoding="utf-8"), str(rel_adapter.resolve()))
+
+                (rel_adapter / "index.ts").unlink()
+                res_rel_absent = pr_gate.run_changed_units(fake_repo, [unit], 1)
+                self.assertEqual(res_rel_absent[0]["class"], "PASS")
+                self.assertIn("skipped on GitHub Actions runner", res_rel_absent[0]["message"])
+        finally:
+            if old_gha is None:
+                os.environ.pop("GITHUB_ACTIONS", None)
+            else:
+                os.environ["GITHUB_ACTIONS"] = old_gha
+            if old_pkg is None:
+                os.environ.pop("PI_CODEX_NATIVE_PACKAGE", None)
+            else:
+                os.environ["PI_CODEX_NATIVE_PACKAGE"] = old_pkg
+            if old_home is None:
+                os.environ.pop("HOME", None)
+            else:
+                os.environ["HOME"] = old_home
+
+        # 2. Separate canary assertions for workflow and orchestrator edits
+        self.assertIn(
+            "tests/fm-ci-rerun.test.sh",
+            pr_gate.select_changed_tests(REPO_ROOT, [".github/workflows/pr-gate.yml"], {}),
+        )
+        self.assertIn(
+            "tests/fm-ci-rerun.test.sh",
+            pr_gate.select_changed_tests(REPO_ROOT, ["ci/pr-gate.py"], {}),
+        )
+
+        # 3. Host-target filtering across Linux, macOS, and Windows
+        units = pr_gate.build_changed_units(
+            REPO_ROOT,
+            [
+                "tests/fm-write-confinement.test.sh",
+                "tests/fm-pi-windows-shell-invocation.test.sh",
+                "tests/fm-project-mode.test.sh",
+            ],
+            {},
+        )
+        linux_scripts = [u["script"] for u in pr_gate.filter_units_for_host(units, "Linux")]
+        macos_scripts = [u["script"] for u in pr_gate.filter_units_for_host(units, "Darwin")]
+        win_scripts = [u["script"] for u in pr_gate.filter_units_for_host(units, "Windows")]
+        self.assertEqual(linux_scripts, ["tests/fm-project-mode.test.sh"])
+        self.assertEqual(
+            macos_scripts,
+            ["tests/fm-write-confinement.test.sh", "tests/fm-project-mode.test.sh"],
+        )
+        self.assertEqual(
+            win_scripts,
+            ["tests/fm-pi-windows-shell-invocation.test.sh", "tests/fm-project-mode.test.sh"],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

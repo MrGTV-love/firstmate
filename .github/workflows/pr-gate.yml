@@ -149,7 +149,12 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          fetch-depth: 2
+          fetch-depth: 0
+      - name: Install pinned tasks-axi and Pi
+        run: |
+          set -eu
+          bin/fm-ci-install-tools.sh --prefix "$RUNNER_TEMP/fm-npm" --github-env tasks-axi pi
+          printf '%s/bin\n' "$RUNNER_TEMP/fm-npm" >> "$GITHUB_PATH"
       - name: Download PR gate plan
         uses: actions/download-artifact@v4
         with:
@@ -191,7 +196,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          fetch-depth: 2
+          fetch-depth: 0
       - name: Ensure tmux
         run: |
           set -eu
@@ -199,6 +204,11 @@ jobs:
             brew install tmux
           fi
           tmux -V
+      - name: Install pinned tasks-axi and Pi
+        run: |
+          set -eu
+          bin/fm-ci-install-tools.sh --prefix "$RUNNER_TEMP/fm-npm" --github-env tasks-axi pi
+          printf '%s/bin\n' "$RUNNER_TEMP/fm-npm" >> "$GITHUB_PATH"
       - name: Download PR gate plan
         uses: actions/download-artifact@v4
         with:
@@ -206,7 +216,7 @@ jobs:
           path: ${{ runner.temp }}/fm-gate-plan
       - name: Run macOS Bash 3.2 changed-behavior shard ${{ matrix.lane_id }}
         env:
-          PATH: /bin:/usr/bin:/usr/sbin:/sbin:/usr/local/bin:/opt/homebrew/bin
+          PATH: ${{ runner.temp }}/fm-npm/bin:/bin:/usr/bin:/usr/sbin:/sbin:/usr/local/bin:/opt/homebrew/bin
           FM_CI_EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           set -eu

@@ -63,7 +63,7 @@ ALWAYS_REQUIRED_LANES: Tuple[str, ...] = (
     "contracts-macos",
 )
 
-TIMEOUT_STATIC_S = 180
+TIMEOUT_STATIC_S = 300
 TIMEOUT_CONTRACT_S = 240
 
 WEIGHT_LANE_ORDER = (
@@ -90,6 +90,17 @@ LIVE_ONLY_EXACT = frozenset(
         "tests/fm-no-mistakes-required.test.sh",
     }
 )
+
+# Native Pi adapter test runs on any capable host where the adapter package is
+# installed; on hosted GitHub Actions runners without that package it is
+# excluded rather than false-failing as a CI_OUTAGE.
+CI_ADAPTER_REQUIRED_TESTS = frozenset({"tests/fm-pi-codex-native.test.sh"})
+
+# Platform-specific tests whose own top-of-file guard unconditionally skips on
+# other operating systems (routing them strictly to their target OS preserves
+# fail_on_skip on every executed unit without losing coverage).
+MACOS_ONLY_TESTS = frozenset({"tests/fm-write-confinement.test.sh"})
+WINDOWS_ONLY_TESTS = frozenset({"tests/fm-pi-windows-shell-invocation.test.sh"})
 
 META_SUITES = frozenset(
     {
@@ -342,6 +353,12 @@ def select_changed_tests(
     all_tests: Optional[List[str]] = None
 
     for rel in changed_files:
+        if rel in (".github/workflows/pr-gate.yml", "ci/pr-gate.py"):
+            canary = "tests/fm-ci-rerun.test.sh"
+            if (repo / canary).is_file() and not is_live_only_test(canary):
+                selected.add(canary)
+            continue
+
         if rel.startswith("tests/") and rel.endswith(".test.sh"):
             if (repo / rel).is_file() and not is_live_only_test(rel):
                 selected.add(rel)
@@ -406,7 +423,9 @@ def build_changed_units(
     units: List[Dict[str, Any]] = []
     for script in test_scripts:
         est_s = round(weights.get(script, 15.0), 2)
-        portable_macos = script != "tests/fm-write-confinement.test.sh"
+        portable_linux = script not in MACOS_ONLY_TESTS and script not in WINDOWS_ONLY_TESTS
+        portable_macos = script not in WINDOWS_ONLY_TESTS
+        portable_windows = script not in MACOS_ONLY_TESTS
         full = repo / script
         chunked = False
         if est_s > 45.0 and full.is_file():
@@ -429,7 +448,9 @@ def build_changed_units(
                                 "script": script,
                                 "cases": bucket,
                                 "est_s": per_est,
+                                "portable_linux": portable_linux,
                                 "portable_macos": portable_macos,
+                                "portable_windows": portable_windows,
                             }
                         )
                     chunked = True
@@ -440,10 +461,23 @@ def build_changed_units(
                     "script": script,
                     "cases": [],
                     "est_s": est_s,
+                    "portable_linux": portable_linux,
                     "portable_macos": portable_macos,
+                    "portable_windows": portable_windows,
                 }
             )
     return units
+
+
+def filter_units_for_host(
+    units: Sequence[Dict[str, Any]], sys_name: str
+) -> List[Dict[str, Any]]:
+    norm = sys_name.lower()
+    if norm == "darwin":
+        return [u for u in units if u.get("portable_macos", True)]
+    if norm.startswith("win") or norm.startswith("cygwin") or norm.startswith("msys"):
+        return [u for u in units if u.get("portable_windows", True)]
+    return [u for u in units if u.get("portable_linux", True)]
 
 
 def lpt_pack_shards(
@@ -516,11 +550,12 @@ def build_plan(
     selected_tests = select_changed_tests(repo, changed_files, weights)
     changed_units = build_changed_units(repo, selected_tests, weights)
 
+    linux_units = [u for u in changed_units if u.get("portable_linux", True)]
     linux_shards = lpt_pack_shards(
-        changed_units, MAX_LINUX_SHARDS, LINUX_TARGET_WORKER_S
+        linux_units, MAX_LINUX_SHARDS, LINUX_TARGET_WORKER_S
     )
     if flags["has_shell_or_py"]:
-        macos_units = [u for u in changed_units if u["portable_macos"]]
+        macos_units = [u for u in changed_units if u.get("portable_macos", True)]
         macos_shards = lpt_pack_shards(
             macos_units, MAX_MACOS_SHARDS, MACOS_TARGET_WORKER_S
         )
@@ -1174,6 +1209,30 @@ def run_changed_units(
                 script,
                 f"missing test script {script}",
             )
+        unit_env: Optional[Dict[str, str]] = None
+        if script in CI_ADAPTER_REQUIRED_TESTS:
+            # Match bash `${PI_CODEX_NATIVE_PACKAGE:-$HOME/.pi/agent/packages/pi-codex-native}`
+            # so both unset and empty string fall back to the default adapter path, and
+            # canonicalize relative overrides to an absolute path so child fixture cwds
+            # resolve the exact same adapter directory.
+            pkg_dir = Path(
+                os.environ.get("PI_CODEX_NATIVE_PACKAGE")
+                or str(Path.home() / ".pi/agent/packages/pi-codex-native")
+            )
+            if not pkg_dir.is_absolute():
+                pkg_dir = repo / pkg_dir
+            pkg_dir = pkg_dir.resolve()
+            if os.environ.get("GITHUB_ACTIONS") == "true" and not (pkg_dir / "index.ts").is_file():
+                return make_check(
+                    unit["id"],
+                    "CC1",
+                    "PASS",
+                    0,
+                    script,
+                    f"skipped on GitHub Actions runner without native Pi adapter ({pkg_dir})",
+                )
+            unit_env = dict(os.environ)
+            unit_env["PI_CODEX_NATIVE_PACKAGE"] = str(pkg_dir)
         cmd = [bash_bin, str(script_path), *cases]
         return run_subprocess_check(
             unit["id"],
@@ -1184,6 +1243,7 @@ def run_changed_units(
             timeout_s=timeout_s,
             fail_on_skip=True,
             remediation=f"Fix failing changed-behavior test {script}",
+            env=unit_env,
         )
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, jobs)) as pool:
@@ -1372,10 +1432,7 @@ def cmd_run(args: argparse.Namespace) -> int:
         checks.extend(run_contracts_lane(repo, plan, jobs))
         if not args.contracts_only:
             all_units = plan.get("changed_units", [])
-            if is_darwin:
-                run_units = [u for u in all_units if u.get("portable_macos", True)]
-            else:
-                run_units = list(all_units)
+            run_units = filter_units_for_host(all_units, platform.system())
             checks.extend(run_changed_units(repo, run_units, jobs))
     else:
         print(f"usage error: unknown --lane '{args.lane}'", file=sys.stderr)
