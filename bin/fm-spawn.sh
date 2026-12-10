@@ -4761,6 +4761,11 @@ if [ "$KIND" = ship ]; then
     echo "error: delivery mismatch for $ID: the brief says mode=$BRIEF_MODE but this spawn passed --mode $MODE; correct the flag or re-scaffold the brief so the worker's instructions and the task record agree" >&2
     exit 1
   fi
+  BRIEF_ROLE=$(sed -n 's/^Worker role: \([^ ]*\)$/\1/p' "$BRIEF" | head -n 1)
+  if [ -n "$BRIEF_ROLE" ] && [ "$BRIEF_ROLE" != "$ROLE" ]; then
+    echo "error: role mismatch for $ID: the brief says role=$BRIEF_ROLE but this spawn selected role=$ROLE; pass --role $BRIEF_ROLE or re-scaffold the brief so instructions and confinement agree" >&2
+    exit 1
+  fi
   # A firstmate-repository contribution records its one-task publication consent
   # as an upstream-consent= token on that same line; like mode and forge, the
   # brief and the spawn flag must agree so the worker's contract and the task

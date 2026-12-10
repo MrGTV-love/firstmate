@@ -164,6 +164,16 @@ def can_rename(rel):
         return True
     except PermissionError:
         return False
+def can_delete(rel):
+    p = wt / rel
+    content = p.read_text() if p.is_file() else None
+    try:
+        p.unlink()
+        if content is not None:
+            p.write_text(content)
+        return True
+    except PermissionError:
+        return False
 print(json.dumps({
     "read_tests": (wt / "tests/existing.py").read_text() == "assert True\n",
     "read_specs": (wt / "specs/existing.md").read_text() == "# spec\n",
@@ -175,7 +185,12 @@ print(json.dumps({
     "write_ve_domain": can_write("vernant_engine/domain/probe.py"),
     "write_src": can_write("src/probe.py"),
     "rename_tests": can_rename("tests"),
+    "rename_ve_tests": can_rename("vernant_engine/tests"),
     "rename_specs": can_rename("specs"),
+    "rename_github": can_rename(".github"),
+    "rename_scripts_ci": can_rename("scripts/ci"),
+    "delete_tests": can_delete("tests/existing.py"),
+    "delete_specs": can_delete("specs/existing.md"),
 }))
 '''
     def run_probe(prof):
@@ -201,7 +216,12 @@ print(json.dumps({
         "write_ve_domain": True,
         "write_src": True,
         "rename_tests": False,
+        "rename_ve_tests": False,
         "rename_specs": False,
+        "rename_github": False,
+        "rename_scripts_ci": False,
+        "delete_tests": False,
+        "delete_specs": False,
     }, ("role=builder", builder_res)
 
     spec_res = run_probe(tmp / "spec.sb")
@@ -216,8 +236,14 @@ print(json.dumps({
         "write_ve_domain": False,
         "write_src": False,
         "rename_tests": True,
+        "rename_ve_tests": False,
         "rename_specs": True,
+        "rename_github": False,
+        "rename_scripts_ci": False,
+        "delete_tests": True,
+        "delete_specs": True,
     }, ("role=spec", spec_res)
+    print(f"darwin-sandbox-exec: ship/builder/spec write+rename+delete matrix verified on {sys.platform}")
 PY
 
 # 4. End-to-end fm-spawn.sh role persistence, relaunch preservation, and unconfined refusal
@@ -255,6 +281,12 @@ if [ "$(uname -s)" = Darwin ]; then
   fm_test_spawn_home "$B_DIR/home" omp
   fm_git_worktree "$B_DIR/proj" "$B_DIR/wt" "wt-builder"
   fm_test_spawn_brief "$B_DIR/home" "role-e2e-builder"
+  printf '\nWorker role: builder\n' >> "$B_DIR/home/data/role-e2e-builder/brief.md"
+  # Omitting --role against a builder brief must be refused (prevents silent unconfined ship launch)
+  mismatch_out=$(fm_test_run_spawn "$B_DIR/home" "$B_DIR/wt" "$B_FAKE" "role-e2e-builder" "$B_DIR/proj" \
+    --mode direct-PR --yolo off 2>&1) && fail "spawn accepted omitted --role against a builder brief"
+  grep -q "role mismatch" <<<"$mismatch_out" \
+    || fail "brief-vs-spawn role mismatch refusal missing expected message: $mismatch_out"
   fm_test_run_spawn "$B_DIR/home" "$B_DIR/wt" "$B_FAKE" "role-e2e-builder" "$B_DIR/proj" \
     --mode direct-PR --yolo off --role builder >/dev/null
   grep -qx 'role=builder' "$B_DIR/home/state/role-e2e-builder.meta" \
@@ -303,8 +335,9 @@ SH
   fm_test_spawn_brief "$U_DIR/home" "role-e2e-unconfined"
   unconfined_out=$(fm_test_run_spawn "$U_DIR/home" "$U_DIR/wt" "$U_FAKE" "role-e2e-unconfined" "$U_DIR/proj" \
     --mode direct-PR --yolo off --harness codex --role builder 2>&1) && fail "builder role launched on unconfined codex harness"
-  printf '%s\n' "$unconfined_out" | grep -q "requires macOS Seatbelt write confinement" \
+  grep -q "requires macOS Seatbelt write confinement" <<<"$unconfined_out" \
     || fail "unconfined builder refusal missing expected reason: $unconfined_out"
+  printf 'darwin-e2e: role=ship, role=builder, brief-mismatch, relaunch, and unconfined-harness refusal verified on %s\n' "$(uname -s)"
 fi
 
 pass "role confinement (--role ship/builder/spec), symlink/hard-link alias refusals, e2e persistence, and unconfined refusal"
