@@ -1125,6 +1125,8 @@ def main():
             command.add_argument("--words", required=True)
             command.add_argument("--dod-id", default="", help="optional registered DOD-ID for override regression-fixture capture")
             command.add_argument("--override-reason", default="", help="explicit reason when overriding a failed review or cold-verifier finding")
+            command.add_argument("--surface-tree-sha", default="", help="exact Git tree SHA of --head when recording an override fixture")
+            command.add_argument("--worktree", default="", help="optional git worktree to derive exact surface_tree_sha for --head")
         if name == "verify":
             command.add_argument("--taskless", action="store_true", help="verify a PR whose id names no task record; see the taskless paragraph above")
             command.add_argument("--review-only", action="store_true", help="require the recorded independent PASS itself; a captain-word is not a substitute")
@@ -1181,9 +1183,15 @@ def main():
         elif args.command == "captain-word":
             row.update(head=args.head, words=args.words)
             if args.dod_id:
+                if not args.override_reason:
+                    raise RecordError("captain-word with --dod-id requires a non-empty --override-reason")
                 row["dod_id"] = args.dod_id
             if args.override_reason:
                 row["override_reason"] = args.override_reason
+            if args.surface_tree_sha:
+                if not re.fullmatch(r"[0-9a-fA-F]{40}|[0-9a-fA-F]{64}", args.surface_tree_sha):
+                    raise RecordError("surface_tree_sha must be a 40- or 64-hex Git tree SHA")
+                row["surface_tree_sha"] = args.surface_tree_sha.lower()
         write = args.command in ("review", "captain-word")
         if write:
             validate(row)
@@ -1204,36 +1212,83 @@ def main():
         with ledger(write, home) as fd:
             records, rows = newest(fd, pr)
             if write:
+                override_cmd = None
+                if args.command == "captain-word" and args.override_reason and args.dod_id:
+                    dod_reg = BIN / "fm-dod-registry.py"
+                    if not dod_reg.is_file():
+                        raise UnavailableError(f"fm-dod-registry.py is missing at {dod_reg}; cannot record override fixture")
+                    # Pre-verify DOD-ID is registered and clean before appending to review-records.jsonl.
+                    res_chk = subprocess.run(
+                        [sys.executable, str(dod_reg), "resolve", args.dod_id, "--json"],
+                        capture_output=True, text=True, check=False,
+                        env={**os.environ, "FM_HOME": str(home)},
+                    )
+                    if res_chk.returncode != 0:
+                        detail = (res_chk.stderr.strip() or res_chk.stdout.strip() or f"exit {res_chk.returncode}")[:300]
+                        raise RecordError(f"cannot record override for --dod-id {args.dod_id}: {detail}")
+                    prior_fail = next(
+                        (r for r in reversed(rows) if r.get("kind") == "review" and r.get("verdict") == "FAIL" and r.get("head") == args.head),
+                        None,
+                    ) or next(
+                        (r for r in reversed(rows) if r.get("kind") == "review" and r.get("verdict") == "FAIL"),
+                        None,
+                    ) or (records.get("review") or {})
+                    tree_sha = (args.surface_tree_sha or prior_fail.get("surface_tree_sha") or "").lower()
+                    if not tree_sha and args.worktree:
+                        tree_sha = git(Path(args.worktree), "rev-parse", "--verify", f"{args.head}^{{tree}}").lower()
+                    if not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", tree_sha):
+                        raise RecordError(
+                            "captain-word override with --dod-id requires exact Git tree SHA via --surface-tree-sha, --worktree, or prior review surface_tree_sha"
+                        )
+                    pr_repo_match = re.search(r"github\.com/([^/]+/[^/]+)/pull/\d+", pr)
+                    repo_slug = pr_repo_match.group(1) if pr_repo_match else pr
+                    report_path = prior_fail.get("report") or ""
+                    diff_path = ""
+                    if report_path:
+                        cand_diff = Path(report_path).parent / "pr.diff"
+                        if cand_diff.is_file() and not cand_diff.is_symlink():
+                            diff_path = str(cand_diff)
+                    receipt_sha = prior_fail.get("skill_receipt_sha256") or ""
+                    if not re.fullmatch(r"[0-9a-fA-F]{64}", receipt_sha) and report_path:
+                        cand_rec = Path(report_path).parent / "session-record.jsonl"
+                        if cand_rec.is_file() and not cand_rec.is_symlink():
+                            receipt_sha = hashlib.sha256(cand_rec.read_bytes()).hexdigest()
+                    receipt_sha = receipt_sha.lower() if re.fullmatch(r"[0-9a-fA-F]{64}", receipt_sha) else ("0" * 64)
+                    override_verdict = prior_fail.get("verdict") if prior_fail.get("verdict") in ("FAIL", "BLOCKED", "UNVERIFIED") else "FAIL"
+                    override_reader = prior_fail.get("reader_model") or "unknown"
+                    override_cmd = [
+                        sys.executable, str(dod_reg), "record-outcome",
+                        "--dod-id", args.dod_id,
+                        "--verdict", override_verdict,
+                        "--repo", repo_slug,
+                        "--commit-sha", args.head,
+                        "--surface-tree-sha", tree_sha,
+                        "--pr-url", pr,
+                        "--reader-model", override_reader,
+                        "--author-families", "",
+                        "--no-isolated",
+                        "--skill-receipt-sha256", receipt_sha,
+                        "--override-reason", args.override_reason,
+                        "--serialize-fixture",
+                        "--json",
+                    ]
+                    if report_path:
+                        override_cmd.extend(["--report-path", report_path])
+                    if diff_path:
+                        override_cmd.extend(["--diff-path", diff_path])
                 data = (json.dumps(row, separators=(",", ":"), ensure_ascii=True) + "\n").encode("ascii")
                 if os.write(fd, data) != len(data):
                     raise UnavailableError("partial review record append; preserve history for reconciliation before retrying")
                 os.fsync(fd)
-                if args.command == "captain-word" and args.override_reason and args.dod_id:
-                    dod_reg = BIN / "fm-dod-registry.py"
-                    if dod_reg.is_file():
-                        prior_rev = records.get("review") or {}
-                        tree_sha = prior_rev.get("surface_tree_sha") or args.head
-                        receipt_sha = prior_rev.get("skill_receipt_sha256") or ("0" * 64)
-                        subprocess.run(
-                            [
-                                sys.executable, str(dod_reg), "record-outcome",
-                                "--dod-id", args.dod_id,
-                                "--verdict", "PASS",
-                                "--repo", pr,
-                                "--commit-sha", args.head,
-                                "--surface-tree-sha", tree_sha,
-                                "--pr-url", pr,
-                                "--reader-model", prior_rev.get("reader_model") or "captain-override",
-                                "--author-families", "",
-                                "--no-isolated",
-                                "--skill-receipt-sha256", receipt_sha,
-                                "--override-reason", args.override_reason,
-                                "--serialize-fixture",
-                                "--json",
-                            ],
-                            capture_output=True, text=True, check=False,
-                            env={**os.environ, "FM_HOME": str(home)},
-                        )
+                if override_cmd is not None:
+                    ovr = subprocess.run(
+                        override_cmd,
+                        capture_output=True, text=True, check=False,
+                        env={**os.environ, "FM_HOME": str(home)},
+                    )
+                    if ovr.returncode != 0:
+                        detail = (ovr.stderr.strip() or ovr.stdout.strip() or f"exit {ovr.returncode}")[:300]
+                        raise UnavailableError(f"captain-word recorded, but DoD override fixture capture failed: {detail}")
                 print(f"recorded: {args.command}")
             elif args.command == "latest":
                 print(json.dumps(records, separators=(",", ":")))

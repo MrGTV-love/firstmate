@@ -1,0 +1,189 @@
+{
+  "schema_version": "fm-cold-verifier-mining.v1",
+  "mined_on": "2026-12-10",
+  "corpus": {
+    "source": "state/review-records.jsonl (sanitized public-PR aggregate across firstmate and vernant)",
+    "total_review_records": 259,
+    "pass_records": 172,
+    "fail_records_total": 87,
+    "fail_records_public_repos": 84,
+    "unique_public_fail_prs": 40
+  },
+  "rules": [
+    {
+      "id": "CV-01",
+      "title": "Fail closed over narrow CI or guard speed",
+      "fail_report_hits": 84,
+      "unique_fail_prs": 40,
+      "rework_cost_rounds": 84,
+      "cited_prs": [
+        "firstmate#632",
+        "firstmate#650",
+        "firstmate#608",
+        "vernant#3594",
+        "vernant#3694",
+        "vernant#3738"
+      ]
+    },
+    {
+      "id": "CV-02",
+      "title": "No optional provenance or caller-supplied authority bypasses",
+      "fail_report_hits": 28,
+      "unique_fail_prs": 18,
+      "rework_cost_rounds": 43,
+      "cited_prs": [
+        "firstmate#650",
+        "vernant#3594",
+        "vernant#3694",
+        "vernant#3738",
+        "firstmate#364",
+        "firstmate#610"
+      ]
+    },
+    {
+      "id": "CV-03",
+      "title": "Migrate or retire every active consumer before deleting a guard",
+      "fail_report_hits": 31,
+      "unique_fail_prs": 18,
+      "rework_cost_rounds": 43,
+      "cited_prs": [
+        "firstmate#632",
+        "vernant#3594",
+        "vernant#3694",
+        "vernant#3738",
+        "firstmate#364",
+        "firstmate#379"
+      ]
+    },
+    {
+      "id": "CV-04",
+      "title": "Loud halt over silent coercion or unconditional cleanup",
+      "fail_report_hits": 29,
+      "unique_fail_prs": 19,
+      "rework_cost_rounds": 43,
+      "cited_prs": [
+        "firstmate#650",
+        "firstmate#608",
+        "vernant#3594",
+        "vernant#3738",
+        "firstmate#364",
+        "firstmate#610"
+      ]
+    },
+    {
+      "id": "CV-05",
+      "title": "No unbound fallback binding across trust boundaries",
+      "fail_report_hits": 45,
+      "unique_fail_prs": 24,
+      "rework_cost_rounds": 54,
+      "cited_prs": [
+        "firstmate#650",
+        "vernant#3594",
+        "vernant#3694",
+        "vernant#3738",
+        "firstmate#364",
+        "firstmate#610"
+      ]
+    },
+    {
+      "id": "CV-06",
+      "title": "No unverified half-wired producer/consumer seams",
+      "fail_report_hits": 20,
+      "unique_fail_prs": 16,
+      "rework_cost_rounds": 31,
+      "cited_prs": [
+        "firstmate#650",
+        "vernant#3594",
+        "firstmate#364",
+        "firstmate#679",
+        "firstmate#379",
+        "firstmate#618"
+      ]
+    },
+    {
+      "id": "CV-07",
+      "title": "No Bash 3.2, symlink, or wildcard-bind host hazards",
+      "fail_report_hits": 2,
+      "unique_fail_prs": 1,
+      "rework_cost_rounds": 2,
+      "cited_prs": [
+        "firstmate#659"
+      ]
+    },
+    {
+      "id": "CV-08",
+      "title": "Explicit ownership and server-derived state over client convenience",
+      "fail_report_hits": 52,
+      "unique_fail_prs": 29,
+      "rework_cost_rounds": 66,
+      "cited_prs": [
+        "firstmate#632",
+        "firstmate#650",
+        "vernant#3594",
+        "vernant#3694",
+        "vernant#3738",
+        "firstmate#364"
+      ]
+    },
+    {
+      "id": "CV-09",
+      "title": "No accept-only, deselected, source-pinned, or sleep-gated tests",
+      "fail_report_hits": 11,
+      "unique_fail_prs": 9,
+      "rework_cost_rounds": 23,
+      "cited_prs": [
+        "firstmate#650",
+        "vernant#3594",
+        "vernant#3738",
+        "firstmate#610",
+        "firstmate#606",
+        "vernant#3739"
+      ]
+    },
+    {
+      "id": "CV-10",
+      "title": "Halt on spec/test contradiction, unsigned inference, or scope expansion",
+      "fail_report_hits": 12,
+      "unique_fail_prs": 7,
+      "rework_cost_rounds": 15,
+      "cited_prs": [
+        "vernant#3594",
+        "firstmate#364",
+        "firstmate#379",
+        "firstmate#606",
+        "firstmate#618",
+        "firstmate#373"
+      ]
+    },
+    {
+      "id": "CV-11",
+      "title": "Never infer PASS from missing mandatory evidence",
+      "fail_report_hits": 28,
+      "unique_fail_prs": 15,
+      "rework_cost_rounds": 35,
+      "cited_prs": [
+        "firstmate#650",
+        "vernant#3594",
+        "vernant#3694",
+        "firstmate#364",
+        "firstmate#610",
+        "firstmate#379"
+      ]
+    },
+    {
+      "id": "CV-12",
+      "title": "Exact content-hash binding over convenience reuse",
+      "fail_report_hits": 37,
+      "unique_fail_prs": 23,
+      "rework_cost_rounds": 51,
+      "cited_prs": [
+        "firstmate#650",
+        "firstmate#608",
+        "vernant#3594",
+        "vernant#3694",
+        "firstmate#364",
+        "firstmate#610"
+      ]
+    }
+  ]
+}

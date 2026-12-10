@@ -253,6 +253,58 @@ JSON
   fi
   grep -q '"CARRYOVER_UNCOVERED_FAMILY"' "$case_dir/cov_same.json" || fail "expected CARRYOVER_UNCOVERED_FAMILY"
 
+  # verify-carryover refuses missing --author-families (CV-02).
+  if FM_HOME="$case_dir/home" python3 "$REPO/bin/fm-dod-registry.py" verify-carryover \
+      --contract-sha256 "$csha2" --surface-tree-sha "$tree_sha" --json >"$case_dir/cov_no_af.json"; then
+    fail "verify-carryover must refuse missing --author-families"
+  fi
+  grep -q '"CARRYOVER_AUTHOR_FAMILIES_MISSING"' "$case_dir/cov_no_af.json" || fail "expected CARRYOVER_AUTHOR_FAMILIES_MISSING"
+
+  # verify-carryover refuses mutated/unknown tree SHA and drifted contract (CV-12).
+  if FM_HOME="$case_dir/home" python3 "$REPO/bin/fm-dod-registry.py" verify-carryover \
+      --dod-id DOD-SAMPLE-r2 --surface-tree-sha "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" --author-families openai --json >"$case_dir/cov_tree.json"; then
+    fail "verify-carryover must refuse unknown tree SHA"
+  fi
+  grep -q '"CARRYOVER_NOT_FOUND"' "$case_dir/cov_tree.json" || fail "expected CARRYOVER_NOT_FOUND"
+  if FM_HOME="$case_dir/home" python3 "$REPO/bin/fm-dod-registry.py" verify-carryover \
+      --dod-id DOD-SAMPLE-r1 --surface-tree-sha "$tree_sha" --author-families openai --json >"$case_dir/cov_drift.json"; then
+    fail "verify-carryover must refuse drifted contract"
+  fi
+  grep -q '"CONTRACT_DRIFT_UNREGISTERED"' "$case_dir/cov_drift.json" || fail "expected CONTRACT_DRIFT_UNREGISTERED"
+
+  # Forged isolated PASS via record-outcome without real report + session-record.jsonl MUST be rejected (F1).
+  if FM_HOME="$case_dir/home" python3 "$REPO/bin/fm-dod-registry.py" record-outcome \
+      --dod-id DOD-SAMPLE-r2 --verdict PASS --repo acme/sample --commit-sha "$head_sha" \
+      --surface-tree-sha "$tree_sha" --reader-model claude-sonnet-5-5 --author-families openai \
+      --isolated --skill-receipt-sha256 "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" \
+      --json >"$case_dir/forge.json"; then
+    fail "record-outcome must reject forged isolated PASS lacking report + session-record.jsonl"
+  fi
+  grep -q '"CARRYOVER_UNVERIFIED_RECEIPT"' "$case_dir/forge.json" || fail "expected CARRYOVER_UNVERIFIED_RECEIPT on forged isolated PASS"
+
+  # Tampering review.md or session-record.jsonl AFTER isolated PASS MUST invalidate verify-carryover (F1).
+  local pass_report pass_receipt
+  pass_report=$(awk -F': ' '/^report-path: /{print $2}' "$case_dir/pass.out")
+  pass_receipt="$(dirname "$pass_report")/session-record.jsonl"
+  cp "$pass_report" "$case_dir/pass_report.bak"
+  cp "$pass_receipt" "$case_dir/pass_receipt.bak"
+
+  printf '\n<!-- tampered -->\n' >> "$pass_report"
+  if FM_HOME="$case_dir/home" python3 "$REPO/bin/fm-dod-registry.py" verify-carryover \
+      --dod-id DOD-SAMPLE-r2 --surface-tree-sha "$tree_sha" --author-families openai --json >"$case_dir/cov_rep_tamp.json"; then
+    fail "verify-carryover must reject tampered review.md"
+  fi
+  grep -q '"CARRYOVER_REPORT_TAMPERED"' "$case_dir/cov_rep_tamp.json" || fail "expected CARRYOVER_REPORT_TAMPERED"
+  cp "$case_dir/pass_report.bak" "$pass_report"
+
+  printf '{"type":"tampered"}\n' >> "$pass_receipt"
+  if FM_HOME="$case_dir/home" python3 "$REPO/bin/fm-dod-registry.py" verify-carryover \
+      --dod-id DOD-SAMPLE-r2 --surface-tree-sha "$tree_sha" --author-families openai --json >"$case_dir/cov_rec_tamp.json"; then
+    fail "verify-carryover must reject tampered session-record.jsonl"
+  fi
+  grep -q '"CARRYOVER_RECEIPT_MISMATCH"' "$case_dir/cov_rec_tamp.json" || fail "expected CARRYOVER_RECEIPT_MISMATCH"
+  cp "$case_dir/pass_receipt.bak" "$pass_receipt"
+
   # Repair-lane exemption skips LLM review cleanly.
   local before_calls after_calls
   before_calls=$(cat "$case_dir/claude.calls")
@@ -326,21 +378,54 @@ PY
     || fail "fm-review-record verify failed after carryover: $(cat "$case_dir/ver.json")"
   grep -q '"ok":true' "$case_dir/ver.json" || fail "expected ok:true from verify"
 
-  # 7. Override reason capture on captain-word serializes an override regression fixture.
+  # 7. Override reason capture on captain-word fails loudly on unregistered DOD-ID and captures real overridden FAIL.
+  if FM_HOME="$case_dir/home" python3 "$REPO/bin/fm-review-record.py" captain-word \
+      --pr https://github.com/acme/sample/pull/42 --head "$head_sha" \
+      --words "bad dod" --dod-id DOD-UNREGISTERED-r1 --override-reason "should fail" --surface-tree-sha "$tree_sha" >"$case_dir/cw_bad.out" 2>&1; then
+    fail "captain-word with unregistered --dod-id must fail loudly"
+  fi
+
+  # Record a FAIL review for PR #42 first so captain-word override captures the real overridden FAIL output.
+  local fail_report
+  fail_report=$(awk -F': ' '/^report-path: /{print $2}' "$case_dir/fail.out")
+  FM_HOME="$case_dir/home" python3 "$REPO/bin/fm-review-record.py" review \
+    --pr https://github.com/acme/sample/pull/42 --head "$head_sha" --verdict FAIL \
+    --reader-model claude-sonnet-5-5 --author-groups '{"ship":["openai-codex/gpt-6.1-terra"]}' \
+    --report "$fail_report" --loosens-deny-allow-list no --widens-guard yes --customer-data-billing-spend no \
+    --dod-id DOD-SAMPLE-r2 --surface-tree-sha "$tree_sha" >"$case_dir/fail_rec.out" \
+    || fail "recording prior FAIL review failed"
+
   FM_HOME="$case_dir/home" python3 "$REPO/bin/fm-review-record.py" captain-word \
     --pr https://github.com/acme/sample/pull/42 --head "$head_sha" \
-    --words "override approved" --dod-id DOD-SAMPLE-r2 --override-reason "emergency hotfix override" >"$case_dir/cw.out" \
-    || fail "captain-word with override-reason failed"
+    --words "override approved" --dod-id DOD-SAMPLE-r2 --override-reason "emergency hotfix override" \
+    --surface-tree-sha "$tree_sha" >"$case_dir/cw.out" \
+    || fail "captain-word with override-reason failed: $(cat "$case_dir/cw.out")"
   grep -q '"override_reason":"emergency hotfix override"' "$case_dir/home/state/review-records.jsonl" \
     || fail "override_reason not persisted in review-records.jsonl"
   grep -q '"override_reason":"emergency hotfix override"' "$case_dir/home/data/dod/dod-registry.jsonl" \
     || fail "override_reason not recorded in dod-registry.jsonl"
 
-  # 8. Render produces receipt-computed status table.
+  # Verify override fixture holds the REAL overridden FAIL output, real tree SHA, repo slug, and non-empty diff/report excerpts (F3).
+  python3 - "$case_dir/home/data/dod/dod-registry.jsonl" "$tree_sha" <<'PY'
+import json, pathlib, sys
+rows = [json.loads(line) for line in pathlib.Path(sys.argv[1]).read_text().splitlines() if line.strip()]
+ovr = [r for r in rows if r.get("override_reason") == "emergency hotfix override"][-1]
+assert ovr["verdict"] == "FAIL", f"override row must record overridden FAIL verdict, got {ovr['verdict']}"
+fx = json.loads(pathlib.Path(ovr["regression_fixture_path"]).read_text())
+assert fx["override_reason"] == "emergency hotfix override"
+assert fx["input_state"]["repo"] == "acme/sample", fx["input_state"]
+assert fx["input_state"]["surface_tree_sha"] == sys.argv[2], fx["input_state"]
+assert fx["input_state"]["diff_excerpt"].strip(), "override fixture missing diff_excerpt"
+assert fx["bad_output"]["verdict"] == "FAIL", fx["bad_output"]
+assert fx["bad_output"]["reader_model"] == "claude-sonnet-5-5", fx["bad_output"]
+assert "CV-01" in fx["bad_output"]["report_excerpt"], fx["bad_output"]
+PY
+
+  # 8. Render produces receipt-computed status table (showing FAIL (overridden) cleanly).
   FM_HOME="$case_dir/home" python3 "$REPO/bin/fm-dod-registry.py" render >"$case_dir/render.md" \
     || fail "render failed"
   grep -q 'DOD-SAMPLE-r1.*CONTRACT_DRIFT_UNREGISTERED' "$case_dir/render.md" || fail "render must flag drifted r1"
-  grep -q 'DOD-SAMPLE-r2.*clean.*PASS' "$case_dir/render.md" || fail "render must show clean PASS for r2"
+  grep -q 'DOD-SAMPLE-r2.*clean.*FAIL (overridden)' "$case_dir/render.md" || fail "render must show clean FAIL (overridden) for r2"
 
   rm -rf "$case_dir"
   echo "PASS: fm-dod-registry + standalone runner + carryover + fixture flywheel"

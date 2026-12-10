@@ -68,6 +68,7 @@ HEX_SHA64_RE = re.compile(r"^[0-9a-f]{64}$")
 
 _CHECK_CONTRACT_MOD = []
 _REVIEW_RECORD_MOD = []
+_REVIEW_RUNNER_MOD = []
 
 
 class RegistryError(Exception):
@@ -102,6 +103,107 @@ def _load_review_record():
         spec.loader.exec_module(module)
         _REVIEW_RECORD_MOD.append(module)
     return _REVIEW_RECORD_MOD[0]
+
+
+def _load_review_runner():
+    if not _REVIEW_RUNNER_MOD:
+        rr = BIN / "fm-review-runner.py"
+        if not rr.is_file():
+            raise RegistryError("REVIEW_RUNNER_MISSING", f"fm-review-runner.py is missing at {rr}", 2)
+        spec = importlib.util.spec_from_file_location("fm_review_runner_for_dod", rr)
+        module = importlib.util.module_from_spec(spec)
+        sys.modules["fm_review_runner_for_dod"] = module
+        spec.loader.exec_module(module)
+        _REVIEW_RUNNER_MOD.append(module)
+    return _REVIEW_RUNNER_MOD[0]
+
+
+def verify_isolated_pass_artifacts(
+    report_path_str: str,
+    expected_receipt_sha: str,
+    reader_model: str,
+    expected_report_sha: str = "",
+) -> tuple[str, str, str]:
+    """Re-hash report.md and sibling session-record.jsonl and verify real assess-done-and-grade skill load + served model."""
+    if not report_path_str:
+        raise RegistryError(
+            "CARRYOVER_UNVERIFIED_RECEIPT",
+            "isolated PASS requires a readable --report-path beside session-record.jsonl",
+            1,
+        )
+    report_path = Path(report_path_str)
+    try:
+        report_bytes = read_regular_file_bytes(report_path, "review report")
+    except RegistryError as exc:
+        raise RegistryError(
+            "CARRYOVER_REPORT_TAMPERED",
+            f"isolated review report is missing or unreadable at {report_path}: {exc}",
+            1,
+        ) from exc
+    if not report_bytes.strip():
+        raise RegistryError("CARRYOVER_REPORT_TAMPERED", f"isolated review report is empty: {report_path}", 1)
+    report_sha = sha256_bytes(report_bytes)
+    if expected_report_sha and report_sha != expected_report_sha.lower():
+        raise RegistryError(
+            "CARRYOVER_REPORT_TAMPERED",
+            f"review report {report_path} changed after PASS (expected {expected_report_sha[:12]}, got {report_sha[:12]})",
+            1,
+        )
+
+    receipt_path = report_path.parent / "session-record.jsonl"
+    try:
+        receipt_bytes = read_regular_file_bytes(receipt_path, "session-record.jsonl skill receipt")
+    except RegistryError as exc:
+        raise RegistryError(
+            "CARRYOVER_UNVERIFIED_RECEIPT",
+            f"missing or unreadable session-record.jsonl beside {report_path}: {exc}",
+            1,
+        ) from exc
+    if not receipt_bytes.strip():
+        raise RegistryError("CARRYOVER_UNVERIFIED_RECEIPT", f"session-record.jsonl is empty: {receipt_path}", 1)
+    actual_receipt_sha = sha256_bytes(receipt_bytes)
+    if actual_receipt_sha != expected_receipt_sha.lower():
+        raise RegistryError(
+            "CARRYOVER_RECEIPT_MISMATCH",
+            f"session-record.jsonl sha256 ({actual_receipt_sha[:12]}) does not match recorded skill_receipt_sha256 ({expected_receipt_sha[:12]})",
+            1,
+        )
+
+    entries = []
+    try:
+        for raw_line in receipt_bytes.decode("utf-8").splitlines():
+            if not raw_line.strip():
+                continue
+            obj = json.loads(raw_line)
+            if not isinstance(obj, dict):
+                raise RegistryError("CARRYOVER_UNVERIFIED_RECEIPT", f"session-record.jsonl contains non-object entry: {receipt_path}", 1)
+            entries.append(obj)
+    except (UnicodeError, ValueError) as exc:
+        raise RegistryError("CARRYOVER_UNVERIFIED_RECEIPT", f"session-record.jsonl is malformed JSONL: {exc}", 1) from exc
+    if not entries:
+        raise RegistryError("CARRYOVER_UNVERIFIED_RECEIPT", f"session-record.jsonl has no JSON records: {receipt_path}", 1)
+
+    runner_mod = _load_review_runner()
+    expected_family = derive_model_family(reader_model)
+    verified_harness = False
+    served_seen: list[str] = []
+    for harness_cls in runner_mod.HARNESSES.values():
+        loads = harness_cls.loads(entries)
+        served = harness_cls.served(entries)
+        if served:
+            served_seen.extend(served)
+        if loads and served:
+            served_fams = {derive_model_family(m) for m in served}
+            if reader_model in served or (expected_family != "unknown" and expected_family in served_fams):
+                verified_harness = True
+                break
+    if not verified_harness:
+        raise RegistryError(
+            "CARRYOVER_UNVERIFIED_RECEIPT",
+            f"session-record.jsonl does not prove assess-done-and-grade load by {reader_model} (served={sorted(set(served_seen))})",
+            1,
+        )
+    return report_sha, str(receipt_path), actual_receipt_sha
 
 
 def derive_model_family(model_id: str) -> str:
@@ -512,8 +614,10 @@ def cmd_register(args) -> dict:
                     f"--supersedes-dod-id '{args.supersedes_dod_id}' is not registered",
                     2,
                 )
+        created_dest = False
         if src_path != dest_path:
             write_immutable_contract(dest_path, raw_bytes)
+            created_dest = True
         else:
             os.chmod(str(dest_path), 0o444)
 
@@ -542,7 +646,14 @@ def cmd_register(args) -> dict:
             },
             "registered_at": utc_now_iso(),
         }
-        append_row(fd, row)
+        try:
+            append_row(fd, row)
+        except Exception:
+            if created_dest:
+                with contextlib.suppress(OSError):
+                    os.chmod(str(dest_path), 0o644)
+                    os.unlink(str(dest_path))
+            raise
     return {"ok": True, "record": row, "registry_path": str(registry_path)}
 
 
@@ -589,10 +700,36 @@ def cmd_record_outcome(args) -> dict:
     assumption_grades = parse_json_dict(args.assumption_grades, "--assumption-grades")
     fingerprints = parse_csv_or_json_list(args.failure_fingerprints)
 
+    report_sha256 = ""
+    session_record_path = ""
+    if args.verdict == "PASS" and bool(args.isolated):
+        report_sha256, session_record_path, _ = verify_isolated_pass_artifacts(
+            args.report_path,
+            args.skill_receipt_sha256.lower(),
+            args.reader_model,
+        )
+    elif args.report_path:
+        rp = Path(args.report_path)
+        if rp.is_file() and not rp.is_symlink():
+            report_sha256 = sha256_bytes(read_regular_file_bytes(rp, "review report"))
+
     _, registry_path, fixtures_dir = resolve_storage_paths(args.scope, args.repo_root, args.registry)
     with open_registry(registry_path, write=True) as fd:
         rows = read_all_rows(fd)
         reg = resolve_registered(rows, args.dod_id)
+
+        reviewer_receipt = {
+            "reader_model": args.reader_model,
+            "reader_family": reader_family,
+            "author_families": author_families,
+            "isolated": bool(args.isolated),
+            "skill_receipt_sha256": args.skill_receipt_sha256.lower(),
+            "round": args.round,
+        }
+        if report_sha256:
+            reviewer_receipt["report_sha256"] = report_sha256
+        if session_record_path:
+            reviewer_receipt["session_record_path"] = session_record_path
 
         row = {
             "schema_version": SCHEMA_VERSION,
@@ -606,14 +743,7 @@ def cmd_record_outcome(args) -> dict:
                 "pr_url": args.pr_url or "",
                 "v3_evidence_receipt_sha": (args.v3_evidence_receipt_sha or "").lower(),
             },
-            "reviewer_receipt": {
-                "reader_model": args.reader_model,
-                "reader_family": reader_family,
-                "author_families": author_families,
-                "isolated": bool(args.isolated),
-                "skill_receipt_sha256": args.skill_receipt_sha256.lower(),
-                "round": args.round,
-            },
+            "reviewer_receipt": reviewer_receipt,
             "verdict": args.verdict,
             "grades": {
                 "criteria": criteria_grades,
@@ -657,6 +787,12 @@ def cmd_verify_carryover(args) -> dict:
         raise RegistryError("INVALID_INPUT", "--surface-tree-sha must be a 40- or 64-hex Git tree SHA", 2)
 
     author_families = parse_csv_or_json_list(args.author_families)
+    if not author_families:
+        raise RegistryError(
+            "CARRYOVER_AUTHOR_FAMILIES_MISSING",
+            "verify-carryover requires non-empty --author-families to prove cross-family independence",
+            1,
+        )
     _, registry_path, _ = resolve_storage_paths(args.scope, args.repo_root, args.registry)
     with open_registry(registry_path, write=False) as fd:
         rows = read_all_rows(fd)
@@ -717,20 +853,41 @@ def cmd_verify_carryover(args) -> dict:
             )
         post_fail = matching_outcomes[last_fail_idx + 1:]
         qualifying_passes = []
+        last_verify_exc = None
         for row in post_fail:
             if row.get("verdict") != "PASS":
                 continue
             rcpt = row.get("reviewer_receipt") or {}
             if rcpt.get("isolated") is not True:
                 continue
-            if not HEX_SHA64_RE.fullmatch(str(rcpt.get("skill_receipt_sha256", ""))):
+            receipt_sha = str(rcpt.get("skill_receipt_sha256", ""))
+            report_sha = str(rcpt.get("report_sha256", ""))
+            report_path_str = str(row.get("report_path", ""))
+            if not HEX_SHA64_RE.fullmatch(receipt_sha) or not HEX_SHA64_RE.fullmatch(report_sha) or not report_path_str:
+                last_verify_exc = RegistryError(
+                    "CARRYOVER_UNVERIFIED_RECEIPT",
+                    f"isolated PASS for {row['dod_id']} lacks hash-bound report_path and session-record.jsonl receipt",
+                    1,
+                )
                 continue
             re_fam = derive_model_family(str(rcpt.get("reader_model", "")))
             if re_fam == "unknown":
                 continue
+            try:
+                verify_isolated_pass_artifacts(
+                    report_path_str,
+                    receipt_sha,
+                    str(rcpt.get("reader_model", "")),
+                    expected_report_sha=report_sha,
+                )
+            except RegistryError as exc:
+                last_verify_exc = exc
+                continue
             qualifying_passes.append((row, re_fam))
 
         if not qualifying_passes:
+            if last_verify_exc is not None:
+                raise last_verify_exc
             raise RegistryError(
                 "CARRYOVER_NO_ISOLATED_PASS",
                 f"no isolated skill-receipt-verified PASS exists for surface_tree_sha={tree_sha[:12]}",
@@ -784,6 +941,9 @@ def cmd_render(args) -> dict:
         latest = outs[-1] if outs else None
         fixtures = [o["regression_fixture_path"] for o in outs if o.get("regression_fixture_path")]
         overrides = [o["override_reason"] for o in outs if o.get("override_reason")]
+        latest_verdict = "UNASSESSED"
+        if latest:
+            latest_verdict = f"{latest['verdict']} (overridden)" if latest.get("override_reason") else latest["verdict"]
         items.append({
             "dod_id": dod_id,
             "repo": (reg.get("work_ref") or {}).get("repo", ""),
@@ -791,7 +951,7 @@ def cmd_render(args) -> dict:
             "contract_sha256": reg["contract_sha256"],
             "contract_status": drift,
             "criteria_count": len(reg.get("criteria_manifest") or []),
-            "latest_verdict": latest["verdict"] if latest else "UNASSESSED",
+            "latest_verdict": latest_verdict,
             "latest_tree_sha": (latest.get("target_binding") or {}).get("surface_tree_sha", "") if latest else "",
             "latest_reader": (latest.get("reviewer_receipt") or {}).get("reader_model", "") if latest else "",
             "assessments": len(outs),

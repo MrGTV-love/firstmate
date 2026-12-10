@@ -764,7 +764,8 @@ def collect(home, task, url, sha, base, side, meta):
                 rec_file = Path(report).parent / "session-record.jsonl"
                 if rec_file.is_file() and not rec_file.is_symlink():
                     receipt_sha = hashlib.sha256(rec_file.read_bytes()).hexdigest()
-                run([
+                reader_name = actual.split(",")[0].strip() or "unknown"
+                rec_out = run([
                     sys.executable, str(BIN / "fm-dod-registry.py"), "record-outcome",
                     "--dod-id", dod_id,
                     "--verdict", "FAIL",
@@ -772,7 +773,7 @@ def collect(home, task, url, sha, base, side, meta):
                     "--commit-sha", sha,
                     "--surface-tree-sha", tree_sha,
                     "--pr-url", url,
-                    "--reader-model", actual.split(",")[0].strip() or "unknown",
+                    "--reader-model", reader_name,
                     "--isolated",
                     "--skill-receipt-sha256", receipt_sha,
                     "--report-path", report,
@@ -780,6 +781,9 @@ def collect(home, task, url, sha, base, side, meta):
                     "--serialize-fixture",
                     "--json",
                 ], home)
+                if rec_out.returncode != 0:
+                    err_detail = (rec_out.stderr.strip() or rec_out.stdout.strip() or f"exit {rec_out.returncode}")[:180]
+                    why = f"{why}; dod-registry capture failed: {err_detail}" if why else f"dod-registry capture failed: {err_detail}"
         emit(home, task, side, sha, "fail", f"fail: {sha[:12]} read by {actual}, report {report}" + (f" (not recorded: {why})" if why else "") + ran,
              f"FAIL at {sha[:12]} read by {actual}; findings are in {report}{ran}")
 
@@ -1562,6 +1566,8 @@ def try_dod_registry_carryover(home, task, url, sha, base, meta, side, plan):
         for a in authors
         if isinstance(a, dict) and a.get("family")
     })
+    if not author_fams:
+        return False
     cmd = [
         sys.executable, str(dod_reg), "verify-carryover",
         "--surface-tree-sha", tree_sha,
@@ -1583,6 +1589,11 @@ def try_dod_registry_carryover(home, task, url, sha, base, meta, side, plan):
         return False
     orig_report = Path(payload.get("report_path") or "")
     if not orig_report.is_file() or orig_report.is_symlink():
+        return False
+    verified_receipt, receipt_err = verified_skill_receipt_sha256(
+        orig_report, {"skill_receipt_sha256": payload.get("skill_receipt_sha256")}
+    )
+    if receipt_err or not verified_receipt:
         return False
     orig_sha = payload.get("commit_sha") or payload.get("surface_tree_sha") or ""
     verdict, facts, protected, problem = parse_report(orig_report, orig_sha) if orig_sha else (None, {}, None, "missing sha")
@@ -1620,7 +1631,7 @@ def try_dod_registry_carryover(home, task, url, sha, base, meta, side, plan):
         "--covered-groups", json.dumps(covered),
         "--report", str(carried_report),
         "--dod-grades-verified",
-        "--skill-receipt-sha256", payload["skill_receipt_sha256"],
+        "--skill-receipt-sha256", verified_receipt,
         "--dod-id", payload["dod_id"],
         "--surface-tree-sha", tree_sha,
     ]
