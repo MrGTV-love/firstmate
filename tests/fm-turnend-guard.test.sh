@@ -113,6 +113,172 @@ test_hook_claude_mode_emits_allow_after_an_unhealthy_episode() {
   pass "fm-turnend-guard: a recovery allow carries cleared-by continue and a healthy start emits nothing"
 }
 
+# need_fixture <dir> <need>: give a primary home exactly one supervision need,
+# named by the stable rule id its guard events must carry.
+need_fixture() {
+  local dir=$1 need=$2
+  case "$need" in
+    tasks-in-flight) : > "$dir/state/task1.meta" ;;
+    process-event-sources)
+      mkdir -p "$dir/state/procevent"
+      : > "$dir/state/procevent/source-only.source" ;;
+    custom-checks) register_custom_check "$dir/state" issue-comments ;;
+    queued-wakes)
+      printf '%s\t1\tcheck\tprocevent:lavish-final:1\tcheck: procevent lavish lavish-final 1\n' \
+        "$(date +%s)" > "$dir/state/.wake-queue" ;;
+    relay-polling) : > "$dir/state/x-watch.check.sh" ;;
+    *) fail "need_fixture: unknown need $need" ;;
+  esac
+}
+
+TURNEND_NEED_RULES='tasks-in-flight process-event-sources custom-checks queued-wakes relay-polling'
+
+# assert_deny_rule <need>: a blocked stop whose only need is <need> writes one
+# deny row whose rule names that need - never free text, a task, path or count.
+assert_deny_rule() {
+  local need=$1 dir log status rules
+  dir=$(make_primary_dir "$TMP_ROOT/hook-deny-rule-$need")
+  need_fixture "$dir" "$need"
+  log="$dir/events.jsonl"
+  printf '{"stop_hook_active":false}' \
+    | PATH="$BLIND_BIN:$PATH" FM_HOME="$dir" FM_GUARD_EVENT_LOG="$log" bash "$dir/bin/fm-turnend-guard.sh" >/dev/null 2>&1
+  status=$?
+  expect_code 2 "$status" "the $need stop must still block"
+  rules=$(jq -r 'select(.guard == "turnend-supervision-block" and .decision == "deny") | .rule' "$log")
+  [ "$rules" = "$need" ] || fail "the $need deny row must carry rule $need, got: $(cat "$log" 2>/dev/null)"
+  pass "fm-turnend-guard: a $need block records rule $need"
+}
+
+test_hook_deny_rule_tasks_in_flight() { assert_deny_rule tasks-in-flight; }
+test_hook_deny_rule_process_event_sources() { assert_deny_rule process-event-sources; }
+test_hook_deny_rule_custom_checks() { assert_deny_rule custom-checks; }
+test_hook_deny_rule_queued_wakes() { assert_deny_rule queued-wakes; }
+test_hook_deny_rule_relay_polling() { assert_deny_rule relay-polling; }
+
+# Precedence: the rule names the same need the refusal text names, the first in
+# tasks, sources, checks, queued wakes, relay order.
+test_hook_deny_rule_follows_refusal_precedence() {
+  local dir log out rules
+  dir=$(make_primary_dir "$TMP_ROOT/hook-deny-rule-precedence")
+  for need in $TURNEND_NEED_RULES; do need_fixture "$dir" "$need"; done
+  log="$dir/events.jsonl"
+  out=$(printf '{"stop_hook_active":false}' \
+    | PATH="$BLIND_BIN:$PATH" FM_HOME="$dir" FM_GUARD_EVENT_LOG="$log" bash "$dir/bin/fm-turnend-guard.sh" 2>&1)
+  assert_contains "$out" '1 task(s) in flight' "with every need present the refusal must name tasks in flight"
+  rules=$(jq -r 'select(.decision == "deny") | .rule' "$log")
+  [ "$rules" = tasks-in-flight ] || fail "with every need present the deny rule must be tasks-in-flight, got: $rules"
+  pass "fm-turnend-guard: the deny rule follows the refusal text's need precedence"
+}
+
+# Metrics pair a recovery allow with the denies it clears only by rule
+# (bin/fm-guard-metrics.sh), so the Claude path's deny, budget-exhausted warn,
+# budget-unavailable warn and recovery allow all carry the same need rule.
+test_hook_claude_mode_every_event_carries_the_need_rule() {
+  local dir log pid identity i bad
+  dir=$(make_primary_dir "$TMP_ROOT/hook-claude-event-rules")
+  : > "$dir/state/task1.meta"
+  log="$dir/state/guard-events.jsonl"
+  for i in 1 2 3 4; do
+    PATH="$BLIND_BIN:$PATH" FM_GUARD_EVENT_LOG="$log" FM_CLAUDE_AUTOARM_SYNC_WAIT_MS=0 run_hook_claude "$dir" true >/dev/null 2>&1
+  done
+  [ "$(jq -c 'select(.decision == "deny")' "$log" | wc -l | tr -d ' ')" = 3 ] || fail "expected three charged denies: $(cat "$log")"
+  [ "$(jq -c 'select(.decision == "warn" and .cleared_by == "budget-exhausted")' "$log" | wc -l | tr -d ' ')" = 1 ] \
+    || fail "expected one budget-exhausted warn: $(cat "$log")"
+  sleep 60 &
+  pid=$!
+  identity=$(watcher_identity "$dir" "$pid") || {
+    kill "$pid" 2>/dev/null || true
+    wait "$pid" 2>/dev/null || true
+    fail "could not identify the recovery watcher"
+  }
+  record_watcher_lock "$dir" "$pid" "$identity"
+  touch "$dir/state/.last-watcher-beat"
+  PATH="$BLIND_BIN:$PATH" FM_GUARD_EVENT_LOG="$log" FM_CLAUDE_AUTOARM_SYNC_WAIT_MS=0 run_hook_claude "$dir" false >/dev/null 2>&1
+  kill "$pid" 2>/dev/null || true
+  wait "$pid" 2>/dev/null || true
+  [ "$(jq -c 'select(.decision == "allow" and .cleared_by == "continue")' "$log" | wc -l | tr -d ' ')" = 1 ] \
+    || fail "expected one recovery allow: $(cat "$log")"
+  # The unwritable-budget warn takes its own home.
+  dir=$(make_primary_dir "$TMP_ROOT/hook-claude-event-rules-unbudgeted")
+  : > "$dir/state/task1.meta"
+  mkdir "$dir/state/.turnend-claude-blocks"
+  PATH="$BLIND_BIN:$PATH" FM_GUARD_EVENT_LOG="$log" FM_CLAUDE_AUTOARM_SYNC_WAIT_MS=0 run_hook_claude "$dir" true >/dev/null 2>&1
+  [ "$(jq -c 'select(.decision == "warn" and .cleared_by == "budget-unavailable")' "$log" | wc -l | tr -d ' ')" = 1 ] \
+    || fail "expected one budget-unavailable warn: $(cat "$log")"
+  bad=$(jq -c 'select(.rule != "tasks-in-flight")' "$log")
+  [ -z "$bad" ] || fail "every turn-end event for a tasks-in-flight home must carry rule tasks-in-flight: $bad"
+  pass "fm-turnend-guard: deny, both warns and the recovery allow carry the same need rule"
+}
+
+# guard_outcome <guard-script> <home> <log> [claude]: exit code, then stdout,
+# then stderr, for one stop of a home that has no live supervision.
+guard_outcome() {
+  local guard=$1 home=$2 log=$3 mode=${4:-} out err status
+  out=$(mktemp "$TMP_ROOT/outcome.XXXXXX")
+  err=$(mktemp "$TMP_ROOT/outcome.XXXXXX")
+  if [ "$mode" = claude ]; then
+    printf '{"stop_hook_active":true,"session_id":"sess-claude-mode"}' \
+      | PATH="$BLIND_BIN:$PATH" CLAUDECODE=1 FM_HOME="$home" FM_GUARD_EVENT_LOG="$log" FM_CLAUDE_AUTOARM_SYNC_WAIT_MS=0 \
+        bash "$guard" --claude >"$out" 2>"$err"
+  else
+    printf '{"stop_hook_active":false}' \
+      | PATH="$BLIND_BIN:$PATH" FM_HOME="$home" FM_GUARD_EVENT_LOG="$log" bash "$guard" >"$out" 2>"$err"
+  fi
+  status=$?
+  printf 'exit=%s\n--stdout--\n%s\n--stderr--\n%s\n' "$status" "$(cat "$out")" "$(cat "$err")"
+  rm -f "$out" "$err"
+}
+
+# outcome_series <copy> <mode> <n>: run stops 1..n of one home copy and print
+# each stop's outcome in order, with the copy's own path made neutral.
+outcome_series() {
+  local copy=$1 mode=$2 n=$3 home k out
+  home=$(cd "$copy" && pwd)
+  for k in $(seq 1 "$n"); do
+    out=$(guard_outcome "$copy/bin/fm-turnend-guard.sh" "$home" "$copy/events.jsonl" "$mode")
+    printf 'stop %s %s\n' "$k" "${out//$home/<home>}"
+  done
+}
+
+# Telemetry only: for every need, on the default path and through the Claude
+# path's three charged blocks and budget-exhausted warn, the guard's exit code,
+# stdout and stderr match (a) the same stops with a broken event writer, which
+# no telemetry argument can reach, and (b) while this branch still diverges from
+# main, the guard as it was at the merge-base.
+test_hook_event_rule_leaves_decision_and_refusal_unchanged() {
+  local need mode last dir base ref want got compared=0
+  base=''
+  for ref in origin/main refs/remotes/origin/main main refs/heads/main; do
+    git -C "$ROOT" rev-parse --verify -q "$ref^{commit}" >/dev/null || continue
+    base=$(git -C "$ROOT" merge-base HEAD "$ref" 2>/dev/null) && break
+  done
+  [ "$base" != "$(git -C "$ROOT" rev-parse HEAD)" ] || base=''
+  for need in $TURNEND_NEED_RULES; do
+    for mode in default claude; do
+      last=1
+      [ "$mode" = default ] || last=4
+      dir=$(make_primary_dir "$TMP_ROOT/hook-identical-$need-$mode")
+      need_fixture "$dir" "$need"
+      cp -R "$dir" "$dir.broken"
+      printf '#!/usr/bin/env bash\nexit 1\n' > "$dir.broken/bin/fm-guard-event.sh"
+      want=$(outcome_series "$dir" "${mode#default}" "$last")
+      got=$(outcome_series "$dir.broken" "${mode#default}" "$last")
+      [ "$got" = "$want" ] \
+        || fail "$need/$mode: the guard's output depends on its event writer"$'\n'"with writer: $want"$'\n'"broken writer: $got"
+      if [ -n "$base" ]; then
+        dir=$(make_primary_dir "$TMP_ROOT/hook-identical-$need-$mode-base")
+        need_fixture "$dir" "$need"
+        git -C "$ROOT" show "$base:bin/fm-turnend-guard.sh" > "$dir/bin/fm-turnend-guard.sh"
+        got=$(outcome_series "$dir" "${mode#default}" "$last")
+        [ "$got" = "$want" ] \
+          || fail "$need/$mode: the guard's output differs from the merge-base guard"$'\n'"head: $want"$'\n'"base: $got"
+        compared=$((compared + 1))
+      fi
+    done
+  done
+  pass "fm-turnend-guard: the event rule leaves exit code, stdout and stderr unchanged ($compared merge-base comparisons)"
+}
+
 test_repair_line_names_the_exact_arm_commands() {
   local home render out
   home="$TMP_ROOT/repair-line-home"
@@ -3076,6 +3242,8 @@ test_hook_no_afk_daemon_lock_blocks_within_poll_derived_grace() {
   pass "fm-turnend-guard: with away mode off, a daemon lock blocks even inside the poll-derived grace"
 }
 
+fm_test_only
+
 test_predicate_healthy_no_inflight
 test_predicate_unhealthy_no_beacon
 test_predicate_unhealthy_stale_beacon
@@ -3099,6 +3267,14 @@ test_liveness_unknown_for_unreadable_state_dir
 test_liveness_away_daemon_owns_between_watcher_cycles
 test_hook_emits_one_deny_event_per_blocked_stop
 test_hook_claude_mode_emits_allow_after_an_unhealthy_episode
+test_hook_deny_rule_tasks_in_flight
+test_hook_deny_rule_process_event_sources
+test_hook_deny_rule_custom_checks
+test_hook_deny_rule_queued_wakes
+test_hook_deny_rule_relay_polling
+test_hook_deny_rule_follows_refusal_precedence
+test_hook_claude_mode_every_event_carries_the_need_rule
+test_hook_event_rule_leaves_decision_and_refusal_unchanged
 test_repair_line_names_the_exact_arm_commands
 test_hook_silent_when_no_work_in_flight
 test_hook_blocks_when_fresh_beacon_has_no_live_lock
