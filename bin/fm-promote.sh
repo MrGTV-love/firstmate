@@ -507,14 +507,14 @@ ex = next((r for r in rows if r.get("event") == "registered" and r.get("dod_id")
 if ex is not None:
     if ex.get("contract_sha256") != actual_sha:
         _fail(f"CONTRACT_DRIFT_UNREGISTERED: {cpath} ({actual_sha[:12]}) drifted from {cand_did} ({ex.get('contract_sha256', '')[:12]})")
-    print(f"{cand_did}\t{cpath}\t{actual_sha}\t1\t")
+    print(f"{cand_did}\x1f{cpath}\x1f{actual_sha}\x1f1\x1f")
 else:
     prior = [r.get("dod_id", "") for r in rows if r.get("event") == "registered" and (r.get("work_ref") or {}).get("task_id") == tid and r.get("dod_id")]
-    print(f"{cand_did}\t{cpath}\t{actual_sha}\t0\t{prior[-1] if prior else ''}")
+    print(f"{cand_did}\x1f{cpath}\x1f{actual_sha}\x1f0\x1f{prior[-1] if prior else ''}")
 PY
     ) || py_rc=$?
     [ "$py_rc" -eq 0 ] || return 1
-    IFS=$'\t' read -r PROMOTE_DOD_ID PROMOTE_CONTRACT_FILE PROMOTE_CONTRACT_SHA PROMOTE_DOD_ALREADY_REGISTERED PROMOTE_DOD_SUPERSEDES <<EOF
+    IFS=$'\x1f' read -r PROMOTE_DOD_ID PROMOTE_CONTRACT_FILE PROMOTE_CONTRACT_SHA PROMOTE_DOD_ALREADY_REGISTERED PROMOTE_DOD_SUPERSEDES <<EOF
 $out
 EOF
     return 0
@@ -542,7 +542,7 @@ def _fail(msg: str) -> None:
 raw_bytes = store.read_regular_file_bytes(Path(cpath), f"contract for {tid}")
 raw_text = raw_bytes.decode("utf-8", errors="replace")
 if re.search(r"^-\s+\*{0,2}Revision\*{0,2}:\s*template\s*$", raw_text, re.MULTILINE | re.IGNORECASE) and "pending" in raw_text.lower():
-    print("\t\t\t1\t")
+    print("\x1f\x1f\x1f1\x1f")
     raise SystemExit(0)
 
 checker = Path(script_dir).parent / "skills" / "define-done-and-grading" / "scripts" / "check_contract.py"
@@ -573,14 +573,14 @@ ex = next((r for r in rows if r.get("event") == "registered" and r.get("dod_id")
 if ex is not None:
     if ex.get("contract_sha256") != actual_sha:
         _fail(f"CONTRACT_DRIFT_UNREGISTERED: {cpath} ({actual_sha[:12]}) drifted from {cand_did} ({ex.get('contract_sha256', '')[:12]})")
-    print(f"{cand_did}\t{cpath}\t{actual_sha}\t1\t")
+    print(f"{cand_did}\x1f{cpath}\x1f{actual_sha}\x1f1\x1f")
 else:
     prior = [r.get("dod_id", "") for r in rows if r.get("event") == "registered" and (r.get("work_ref") or {}).get("task_id") == tid and r.get("dod_id")]
-    print(f"{cand_did}\t{cpath}\t{actual_sha}\t0\t{prior[-1] if prior else ''}")
+    print(f"{cand_did}\x1f{cpath}\x1f{actual_sha}\x1f0\x1f{prior[-1] if prior else ''}")
 PY
   ) || py_rc=$?
   [ "$py_rc" -eq 0 ] || return 1
-  IFS=$'\t' read -r PROMOTE_DOD_ID PROMOTE_CONTRACT_FILE PROMOTE_CONTRACT_SHA PROMOTE_DOD_ALREADY_REGISTERED PROMOTE_DOD_SUPERSEDES <<EOF
+  IFS=$'\x1f' read -r PROMOTE_DOD_ID PROMOTE_CONTRACT_FILE PROMOTE_CONTRACT_SHA PROMOTE_DOD_ALREADY_REGISTERED PROMOTE_DOD_SUPERSEDES <<EOF
 $out
 EOF
   if [ -n "$PROMOTE_DOD_ID" ] && [ -n "$PROMOTE_CONTRACT_FILE" ]; then

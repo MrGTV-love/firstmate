@@ -4724,16 +4724,16 @@ if existing is not None:
     res_p = subprocess.run(res_cmd, capture_output=True, text=True, check=False)
     if res_p.returncode != 0:
         _fail(f"task {tid}: {candidate_did} resolution failed: {(res_p.stderr or res_p.stdout).strip()}")
-    print(f"{candidate_did}\t1\t")
+    print(f"{candidate_did}\x1f1\x1f")
     raise SystemExit(0)
 
 prior = [r.get("dod_id", "") for r in rows if r.get("event") == "registered" and (r.get("work_ref") or {}).get("task_id") == tid and r.get("dod_id")]
 supersedes = prior[-1] if prior else ""
-print(f"{candidate_did}\t0\t{supersedes}")
+print(f"{candidate_did}\x1f0\x1f{supersedes}")
 PY
   ) || rc=$?
   [ "$rc" -eq 0 ] || return 1
-  IFS=$'\t' read -r SPAWN_VERIFIED_DOD_ID SPAWN_DOD_ALREADY_REGISTERED SPAWN_SUPERSEDES_DOD_ID <<EOF
+  IFS=$'\x1f' read -r SPAWN_VERIFIED_DOD_ID SPAWN_DOD_ALREADY_REGISTERED SPAWN_SUPERSEDES_DOD_ID <<EOF
 $out
 EOF
   [ -n "$SPAWN_VERIFIED_DOD_ID" ] || return 1
@@ -4871,7 +4871,7 @@ if [ "$KIND" = ship ] || [ "$KIND" = scout ]; then
       echo "error: $ID is pinned to contract $CONTRACT_PATH, outside its task directory $DATA/$ID/, where its worker and PR review can read it; relaunch refused, so keep the contract under that directory" >&2
       exit 1
     fi
-    if [ -n "$CONTRACT_PIN" ]; then
+    if [ -n "$CONTRACT_PIN" ] && [ -n "$CONTRACT_DOD_ID" ]; then
       spawn_verify_dod_hash "$ID" "$CONTRACT_PATH" "${CONTRACT_PIN##*@}" "$PROJ" "$CONTRACT_DOD_ID" || exit 1
     fi
   elif [ "$BASE_BRANCH_SET" -eq 1 ]; then
