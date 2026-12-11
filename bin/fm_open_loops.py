@@ -20,21 +20,17 @@ import subprocess
 import sys
 import tempfile
 import time
-import weakref
 
 BIN = Path(__file__).resolve().parent
 PROGRESS_API = runpy.run_path(str(BIN / "fm-duration.py"))
 COMMUNICATE_PROGRESS = PROGRESS_API["communicate_progress"]
-META_API = runpy.run_path(str(BIN / "fm_open_loops_meta.py"))
-MetaPathError = META_API["MetaPathError"]
 GH_REST = BIN / "fm-gh-rest.sh"  # conditional REST reads and the shared quota floor
 DEFAULT_AGES = {
-    "orphan_in_flight": 0, "missing_worker": 600, "ready_not_started": 1800, "unanswered_question": 1800,
+    "missing_worker": 600, "ready_not_started": 1800, "unanswered_question": 1800,
     "spec_conflict": 0, "unhandled_board_answer": 300, "interrupted_teardown": 1800,
     "failed_task": 1800, "completed_task": 1800, "stalled_worker": 3600, "unlanded_commit": 86400,
     "open_pr": 1800, "review_pass_not_merged": 600, "red_check": 0, "coverage": 0, "silent_report": 900,
 }
-INVALID_WORKER_CATEGORIES = {"missing_worker", "failed_task", "completed_task", "stalled_worker", "silent_report"}
 CHECK_IN_TEXT = ("Check in: report progress, blockers, and cross-workstream dependencies that need resolution. "
                  "Reply through your supervised status/report channel before acknowledging this inbox message; "
                  "secondmates must preserve the request correlation in their parent-channel reply. "
@@ -128,16 +124,17 @@ def home_input_max_age():
 
 def live_task_generations(state):
     """Map each live state/*.meta task to its spawn_gen; None when any cannot be identified."""
-    if type(state) is int:
-        return META_API["live_task_generations_fd"](state, lambda txt: Collector.spawn_gen(None, txt))
+    generations = {}
     try:
-        sfd, _ = META_API["open_dir_nofollow"](state)
-    except (OSError, MetaPathError):
+        for meta in state.iterdir():
+            if meta.name.startswith(".") or not meta.name.endswith(".meta"):
+                continue
+            if not stat.S_ISREG(os.lstat(meta).st_mode):
+                return None
+            generations[meta.name[:-len(".meta")]] = Collector.spawn_gen(meta)
+    except (OSError, ValueError):
         return None
-    try:
-        return META_API["live_task_generations_fd"](sfd, lambda txt: Collector.spawn_gen(None, txt))
-    finally:
-        os.close(sfd)
+    return generations
 
 
 def _opt(value, kind):
@@ -154,7 +151,7 @@ def _valid_cached_record(record):
     if not record["structured"]:
         return _opt(record.get("raw"), str) and _opt(record.get("state"), str)
     since = record.get("since")
-    return (isinstance(record.get("id"), str) and META_API["valid_task_id"](record["id"])
+    return (isinstance(record.get("id"), str) and bool(record["id"])
             and isinstance(record.get("state"), str)
             and all(_opt(record.get(key), str) for key in (
                 "hold_kind", "hold_bucket", "hold_set", "hold_reason", "hold_until", "pr_url", "title"))
@@ -167,8 +164,8 @@ def _valid_cached_record(record):
 
 
 def _valid_cached_task(task):
-    if not isinstance(task, dict) or not isinstance(task.get("id"), str) \
-            or not META_API["valid_task_id"](task["id"]) or not isinstance(task.get("kind"), str):
+    if not isinstance(task, dict) or not isinstance(task.get("id"), str) or not task["id"] \
+            or not isinstance(task.get("kind"), str):
         return False
     if not all(_opt(task.get(key), str) for key in ("project", "branch", "backend", "spawn_gen")):
         return False
@@ -202,9 +199,62 @@ def _valid_cached_snapshot_shapes(snap):
 
 def try_read_cached_home_input(state, data, home, now, max_age):
     """Read and validate state/.home-input.json when fresh for this home; return None on any miss."""
-    return META_API["verify_cached_home_input"](
-        state, data, home, now, max_age, _valid_cached_snapshot_shapes, lambda txt: Collector.spawn_gen(None, txt)
-    )
+    path = state / ".home-input.json"
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    try:
+        if not stat.S_ISREG(os.lstat(path).st_mode):
+            return None
+        fd = os.open(path, flags)
+    except OSError:
+        return None
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return None
+        with os.fdopen(fd, "r", encoding="utf-8") as stream:
+            fd = None
+            snap = json.load(stream)
+    except (OSError, ValueError, UnicodeDecodeError):
+        return None
+    finally:
+        if fd is not None:
+            os.close(fd)
+    if not isinstance(snap, dict) or snap.get("schema") != "fm-fleet-home-input.v1":
+        return None
+    fm_home = snap.get("fm_home")
+    if not isinstance(fm_home, str) or not fm_home:
+        return None
+    try:
+        if Path(fm_home).resolve() != home.resolve():
+            return None
+    except (OSError, ValueError, RuntimeError):
+        return None
+    generated_epoch = snap.get("generated_epoch")
+    if type(generated_epoch) is not int:
+        return None
+    age = now - generated_epoch
+    if age < 0 or age > max_age:
+        return None
+    backlog = snap.get("backlog")
+    tasks = snap.get("tasks")
+    if not isinstance(backlog, dict) or not isinstance(backlog.get("present"), bool) \
+            or (not backlog["present"] and (data / "backlog.md").exists()) \
+            or not isinstance(backlog.get("records"), list):
+        return None
+    if not _valid_cached_snapshot_shapes(snap):
+        return None
+    backlog_path = backlog.get("path")
+    if not isinstance(backlog_path, str) or not backlog_path:
+        return None
+    try:
+        if Path(backlog_path).resolve() != (data / "backlog.md").resolve():
+            return None
+    except (OSError, ValueError, RuntimeError):
+        return None
+    generations = live_task_generations(state)
+    if generations is None or len(generations) != len(tasks) \
+            or generations != {task["id"]: task.get("spawn_gen") or "" for task in tasks}:
+        return None
+    return snap
 
 
 COMPACT_DURATION = re.compile(r"^(?:(\d+)d)?(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?$")
@@ -274,26 +324,17 @@ def parse_axi_active_steps(toon_text):
 
 
 class Collector:
-    def __init__(self, home, now, heartbeat=False, _roots=None):
-        raw_home = Path(os.path.abspath(str(home)))
-        raw_state = Path(os.environ.get("FM_STATE_OVERRIDE") or raw_home / "state")
-        raw_data = Path(os.environ.get("FM_DATA_OVERRIDE") or raw_home / "data")
-        raw_cfg = Path(os.environ.get("FM_CONFIG_OVERRIDE") or raw_home / "config")
-        raw_proj = Path(os.environ.get("FM_PROJECTS_OVERRIDE") or raw_home / "projects")
-        self._roots = _roots if _roots is not None else META_API["pin_collector_roots"](
-            raw_home, raw_state, raw_data, raw_proj, create_state=False)
-        self._staged_temp_dirs = []
-        self._finalizer = weakref.finalize(self, self._cleanup_resources, self._roots, self._staged_temp_dirs)
-        self.home = Path(self._roots["home_phys"] or str(raw_home))
+    def __init__(self, home, now, heartbeat=False):
+        self.home = Path(home).resolve()
         self.now = now
         self.heartbeat = bool(heartbeat)
         self.home_input_source = "fresh" if self.heartbeat else None
         self.home_input_generated_epoch = None
         self.fixed_now = "FM_OPEN_LOOPS_NOW" in os.environ
-        self.state = Path(self._roots["state_phys"] or (os.environ.get("FM_STATE_OVERRIDE") or self.home / "state"))
-        self.data = Path(self._roots["data_phys"] or (os.environ.get("FM_DATA_OVERRIDE") or self.home / "data"))
-        self.config = raw_cfg
-        self.projects_dir = Path(self._roots["projects_phys"] or (os.environ.get("FM_PROJECTS_OVERRIDE") or self.home / "projects"))
+        self.state = Path(os.environ.get("FM_STATE_OVERRIDE") or self.home / "state")
+        self.data = Path(os.environ.get("FM_DATA_OVERRIDE") or self.home / "data")
+        self.config = Path(os.environ.get("FM_CONFIG_OVERRIDE") or self.home / "config")
+        self.projects_dir = Path(os.environ.get("FM_PROJECTS_OVERRIDE") or self.home / "projects")
         self.load_config()
         self.required = {}
         self.env = dict(os.environ, FM_HOME=str(self.home), FM_STATE_OVERRIDE=str(self.state),
@@ -316,33 +357,16 @@ class Collector:
         self.state_files = []
         self.owned_urls = set()
         self.owned_branches = set()
-        self.invalid_meta_subjects = set()
-        self._invalid_ship_targets = []
-        self.snapshot_backlog_complete = False
-        self.backlog_verified = False
-        self._staged_objects_cache = {}
         self.lane = self.is_secondmate_home()
-
-    @staticmethod
-    def _cleanup_resources(roots, temps):
-        META_API["close_roots"](roots)
-        for td in temps:
-            try:
-                td.cleanup()
-            except OSError:
-                pass
-
-    def close(self):
-        self._cleanup_resources(self._roots, self._staged_temp_dirs)
 
     def is_secondmate_home(self):
         """A genuine secondmate-home marker: a regular file holding a valid id (fm-primary-scope-lib.sh)."""
-        hfd = self._roots.get("home_fd")
-        if hfd is None:
-            return False
+        marker = self.home / ".fm-secondmate-home"
         try:
-            first = META_API["read_regular_text"](".fm-secondmate-home", hfd).splitlines()[:1]
-        except (OSError, UnicodeDecodeError, MetaPathError):
+            if marker.is_symlink() or not marker.is_file():
+                return False
+            first = marker.read_text().splitlines()[:1]
+        except (OSError, UnicodeDecodeError):
             return False
         ident = re.sub(r"\s", "", first[0]) if first else ""
         return bool(ident) and re.fullmatch(r"[A-Za-z0-9._-]+", ident) is not None
@@ -523,10 +547,7 @@ class Collector:
     # -- sources ---------------------------------------------------------------------------------
 
     def read_state_inventory(self):
-        sfd = self._roots.get("state_fd")
-        if sfd is None:
-            raise MetaPathError(self._roots.get("state_err") or "state directory unavailable")
-        self.state_files = [self.state / n for n in sorted(os.listdir(sfd))]
+        self.state_files = sorted(self.state.iterdir())
 
     def _consume_snapshot(self, snap, cached=False):
         if cached and not _valid_cached_snapshot_shapes(snap):
@@ -549,7 +570,6 @@ class Collector:
         self.direct_reports = direct_reports
         self.tasks = tasks
         self.backlog = backlog
-        self.snapshot_backlog_complete = not unstructured
         self.degraded.extend(unstructured)
 
     def read_snapshot(self):
@@ -565,25 +585,27 @@ class Collector:
                     pass
             self.home_input_source = "fresh"
             self.home_input_generated_epoch = None
-        try:
-            snap = json.loads(self.run([BIN / "fm-fleet-snapshot.sh", "--home-input"]))
-            if not isinstance(snap, dict) or snap.get("schema") != "fm-fleet-home-input.v1":
-                raise ValueError("unsupported fleet snapshot")
-            if self.heartbeat and type(snap.get("generated_epoch")) is int:
-                self.home_input_generated_epoch = snap["generated_epoch"]
-            self._consume_snapshot(snap)
-        except SOURCE_ERRORS as err:
-            META_API["read_backlog_only_snapshot"](self, BIN, err)
+        snap = json.loads(self.run([BIN / "fm-fleet-snapshot.sh", "--home-input"]))
+        if not isinstance(snap, dict) or snap.get("schema") != "fm-fleet-home-input.v1":
+            raise ValueError("unsupported fleet snapshot")
+        if self.heartbeat and type(snap.get("generated_epoch")) is int:
+            self.home_input_generated_epoch = snap["generated_epoch"]
+        self._consume_snapshot(snap)
 
     def reply_records(self, task_id):
         if self.reply_by_task is None:
-            self.reply_by_task = META_API["load_reply_records"](self._roots.get("state_fd"), self.read_fields)
+            directory = self.state / "pending-replies"
+            grouped = {}
+            for path in directory.iterdir() if directory.exists() else ():
+                if re.fullmatch(r"[a-fA-F0-9]{16}", path.name) and path.is_file():
+                    record = self.read_fields(path)
+                    grouped.setdefault(record.get("task_id"), []).append(record)
+            self.reply_by_task = grouped
         return self.reply_by_task.get(task_id, [])
 
     @staticmethod
-    def read_fields(path, dir_fd=None):
-        txt = META_API["read_regular_text"](path, dir_fd) if dir_fd is not None else META_API["read_regular_path_text"](path)
-        return dict(line.split("=", 1) for line in txt.splitlines() if "=" in line)
+    def read_fields(path):
+        return dict(line.split("=", 1) for line in path.read_text().splitlines() if "=" in line)
 
     def report_status(self, task_id):
         # The shared parser owns stamps, logical events and standing pause declarations.
@@ -630,8 +652,6 @@ class Collector:
 
     def silent_report(self, task):
         ident = task["id"]
-        if ident in self.invalid_meta_subjects:
-            return
         if task["current_state"].get("detail") == "task generation changed during snapshot":
             raise ValueError("task generation changed during snapshot")
         if task["endpoint"].get("exists") is False or task["endpoint"].get("agent_alive") in ("dead", "missing"):
@@ -647,7 +667,7 @@ class Collector:
                         if r.get("phase") == "resolved" and r.get("resolved_epoch", "").isdigit()
                         and int(r["resolved_epoch"]) <= self.now), default=None)
         stamps = [s for s in (status_at, ack_at, reply_at) if s is not None and s <= self.now]
-        dispatched = mtime(self.state / META_API["safe_state_name"](ident, ".meta"))
+        dispatched = mtime(self.state / (ident + ".meta"))
         since = max(stamps, default=dispatched if dispatched is not None and dispatched <= self.now else None)
         evidence = f"last heard: status={status_at}; inbox acknowledgement={ack_at}; resolved reply={reply_at}"
         excluded = None
@@ -721,32 +741,27 @@ class Collector:
         return self.bash('. "$1"; status_line_verb "$(last_status_line "$2")"', BIN / "fm-status-event-lib.sh",
                          self.state / (task_id + ".status")).strip() == "done"
 
-    def _emit_captain_hold(self, record):
-        if record.get("hold_kind") == "captain" and record.get("hold_bucket") in ("live", "aged"):
-            self.add("unanswered_question", record["id"] + ":captain-hold",
-                     "resolve the captain hold or record its next decision date",
-                     epoch(record.get("hold_set") or record.get("since")), owner="captain",
-                     evidence=record.get("hold_reason") or record.get("title") or "",
-                     source=self.hold_source(record))
-            return True
-        return False
-
-    def backlog_rows(self, local_only=False):
+    def backlog_rows(self):
+        by_id = {t["id"]: t for t in self.tasks}
+        dispatched = {p.name.rsplit(".", 1)[0] for p in self.state_files if p.name.endswith((".meta", ".status"))}
         today = dt.datetime.fromtimestamp(self.now, dt.timezone.utc).strftime("%Y-%m-%d")
-        META_API["collect_backlog_rows"](self, epoch, today, local_only=local_only)
-
-    def invalid_ship_custody_rows(self, allow_forge=True):
-        for record, task in self._invalid_ship_targets:
-            try:
-                res = META_API["readonly_custody_check"](self, record, task, allow_forge=allow_forge)
-            except QuotaLow:
-                raise
-            except SOURCE_ERRORS as error:
-                self.degraded.append(f"unlanded custody {record['id']}: {str(error)[:160]}")
-                continue
-            if res is not None:
-                self.add("unlanded_commit", record["id"], "land this work through its PR, or obtain the captain's drop",
-                         res["oldest"], evidence=res["evidence"], source=res["source"])
+        for record in self.backlog:
+            since = epoch(record.get("since"))
+            task = by_id.get(record["id"])
+            if record["state"] == "in_flight" and record.get("requires_child_metadata"):
+                if not task or (task["endpoint"].get("exists") is False and not self.recorded_stop(task)):
+                    self.add("missing_worker", record["id"], "recover the assigned worker without discarding work",
+                             since)
+            elif (record["state"] == "queued" and not record.get("hold_kind")
+                  and not record.get("unresolved_blocker_ids")
+                  and (not record.get("hold_until") or record["hold_until"] <= today)):
+                # Only work whose dispatch began (a task record or status log exists) is an obligation;
+                # the rest of the queue is the captain's backlog, shown but never overdue.
+                selected = record["id"] in by_id or record["id"] in dispatched
+                self.add("ready_not_started", record["id"],
+                         "dispatch the dependency-cleared work" if selected
+                         else "informational: queued and not selected for dispatch",
+                         since, informational=not selected)
 
     def liveness(self, task):
         alive = task["endpoint"].get("agent_alive")
@@ -762,10 +777,7 @@ class Collector:
         return alive
 
     def worker_rows(self):
-        self.invalid_ship_custody_rows(allow_forge=True)
         for task in self.tasks:
-            if task["id"] in self.invalid_meta_subjects:
-                continue
             stopped = self.source("worker stop " + task["id"], self.recorded_stop, task)
             if stopped:  # a recorded stop explains an unreadable endpoint; it never degrades coverage
                 try:
@@ -1093,10 +1105,49 @@ class Collector:
             (((head.get("repo") or {}).get("full_name") or "").casefold(), head.get("ref")) in self.owned_branches
 
     def repo_slugs(self):
-        return META_API["confined_repo_slugs"](self, GITHUB_PR, GITHUB_ORIGIN, is_local_origin, SOURCE_ERRORS)
+        paths = {t["project"] for t in self.tasks if t.get("project")}
+        if not self.lane:  # a lane's shared clones are not its obligations; only the main home surveys them
+            if (self.home / ".git").exists():
+                paths.add(str(self.home))
+            if self.projects_dir.is_dir():
+                projects = self.source("projects inventory", lambda: list(self.projects_dir.iterdir())) or []
+                paths |= {str(p) for p in projects if (p / ".git").exists()}
+        slugs = set()
+        for url in self.owned_urls:
+            match = GITHUB_PR.fullmatch(url)
+            if match:
+                slugs.add(match[1])
+        for task in self.tasks:
+            url = task["pr"].get("url")
+            if not url:
+                continue
+            match = GITHUB_PR.fullmatch(url)
+            if match:
+                slugs.add(match[1])
+            else:
+                self.pr_state(url)
+        for path in sorted(paths):
+            origin = self.source("project origin " + path, self.repo_origin, path)
+            if not origin:
+                continue
+            match = GITHUB_ORIGIN.fullmatch(origin)
+            if match:
+                slugs.add(match[1])
+                self.owned_branches.update((match[1].casefold(), t["branch"]) for t in self.tasks
+                                           if t.get("project") == path and t.get("branch"))
+            elif is_local_origin(origin):  # a local path has no forge to read
+                self.add("coverage", "no forge coverage: " + Path(path).name,
+                         "none: this project's origin is a local path, so it has no forge pull requests to collect",
+                         None, evidence=f"{path}: local origin {origin}", informational=True)
+            else:
+                self.add("coverage", "no forge coverage: " + Path(path).name,
+                         "none: this project's origin is not GitHub, so its pull requests are outside this ledger's scope",
+                         None, evidence=f"{path}: unsupported non-GitHub origin {origin}", informational=True)
+        return sorted(slugs)
 
     def repo_origin(self, path):
-        return META_API["confined_repo_origin"](path)
+        self.git(path, "rev-parse", "--git-dir")
+        return self.run(["git", "-C", path, "config", "--get", "remote.origin.url"], missing_ok=True).strip()
 
     def latest_checks(self, slug, sha):
         runs = [c for page in self.forge(f"/repos/{slug}/commits/{sha}/check-runs?per_page=100")
@@ -1255,36 +1306,17 @@ class Collector:
                 self.source(f"PR {slug}#{pr.get('number', '?')}", self.pr_row, slug, pr)
 
     def source_context(self):
-        cfg_str = str(self.config)
-        try:
-            cfd, cphys = META_API["open_dir_nofollow"](self.config)
-            os.close(cfd)
-            cfg_str = cphys
-        except (OSError, MetaPathError):
-            pass
-        return {
-            "home": self._roots.get("home_phys") or str(self.home),
-            "state": self._roots.get("state_phys") or str(self.state),
-            "data": self._roots.get("data_phys") or str(self.data),
-            "config": cfg_str,
-        }
+        return {name: str(path.resolve()) for name, path in
+                (("home", self.home), ("state", self.state), ("data", self.data), ("config", self.config))}
 
     def task_source(self, task):
         source = dict(self.source_context(), task=task)
-        meta_name = META_API["safe_state_name"](task, ".meta")
-        sfd = self._roots.get("state_fd")
-        if sfd is None:
-            raise MetaPathError(self._roots.get("state_err") or "state directory unavailable")
-        try:
-            txt = META_API["read_regular_text"](meta_name, sfd)
-            source["generation"] = fingerprint(txt)
-        except FileNotFoundError:
-            source["generation"] = None
-        except MetaPathError as error:
-            msg = str(error)
-            if "symbolic link" in msg:
-                raise ValueError(f"task metadata {meta_name} must not be a symbolic link") from error
-            raise ValueError(f"task metadata {meta_name} must be a regular file") from error
+        meta = self.state / (task + ".meta")
+        if meta.is_symlink():
+            raise ValueError(f"task metadata {meta.name} must not be a symbolic link")
+        if meta.exists() and not meta.is_file():
+            raise ValueError(f"task metadata {meta.name} must be a regular file")
+        source["generation"] = fingerprint(meta.read_text()) if meta.is_file() else None
         return source
 
     @staticmethod
@@ -1331,6 +1363,13 @@ class Collector:
                          "hold_until", "unresolved_blocker_ids", "body_lines")}))
 
     def question_rows(self):
+        for record in self.backlog:
+            if record.get("hold_kind") == "captain" and record.get("hold_bucket") in ("live", "aged"):
+                self.add("unanswered_question", record["id"] + ":captain-hold",
+                         "resolve the captain hold or record its next decision date",
+                         epoch(record.get("hold_set") or record.get("since")), owner="captain",
+                         evidence=record.get("hold_reason") or record.get("title") or "",
+                         source=self.hold_source(record))
         for status in (p for p in self.state_files if p.name.endswith(".status")):
             if status.is_symlink():
                 continue
@@ -1392,50 +1431,65 @@ class Collector:
                      mtime(result), evidence=result)
 
     @staticmethod
-    def spawn_gen(path, text=None):
+    def spawn_gen(path):
         """The last spawn_gen= value, as bin/fm-wake-lib.sh's fm_teardown_return_pending reads it."""
-        content = text if text is not None else META_API["read_regular_path_text"](path)
         value = ""
-        for line in content.splitlines():
+        for line in path.read_text().splitlines():
             if line.startswith("spawn_gen="):
                 value = line[len("spawn_gen="):]
         return value
 
-    def linked_record_text(self, marker_name, task_id):
-        hfd, sfd = self._roots.get("home_fd"), self._roots.get("state_fd")
-        if hfd is None or sfd is None:
+    def linked_record_text(self, marker, task_id):
+        """The evidence text of a linked return-pending record, which counts as pending whatever it holds.
+
+        The target is read only when it is a regular file of at most LINKED_RECORD_MAX_BYTES and is not
+        another task's record; a FIFO, device, directory, oversized, missing or unreadable target, or another
+        task's record, gives empty text, the same outcome as an unreadable record.
+        """
+        try:
+            target = marker.resolve(strict=True)
+            if not stat.S_ISREG(os.lstat(target).st_mode):
+                return ""
+        except (OSError, RuntimeError, ValueError):
             return ""
-        name = marker_name.name if isinstance(marker_name, Path) else str(marker_name)
-        return META_API["read_linked_record"](
-            name, task_id, hfd, self._roots["home_phys"], sfd, self._roots["state_phys"], LINKED_RECORD_MAX_BYTES)
+        own = task_id + ".teardown-return-pending"
+        prefix = target.name.split(".", 1)[0]
+        if target.name.endswith(".teardown-return-pending") and target.name != own:
+            return ""
+        if prefix != task_id and (self.state / (prefix + ".meta")).exists():
+            return ""
+        try:
+            fd = os.open(target, os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0))
+        except OSError:
+            return ""
+        try:
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode) or info.st_size > LINKED_RECORD_MAX_BYTES:
+                return ""
+            data = os.read(fd, LINKED_RECORD_MAX_BYTES + 1)
+        except OSError:
+            return ""
+        finally:
+            os.close(fd)
+        if len(data) > LINKED_RECORD_MAX_BYTES:
+            return ""
+        return data.decode("utf-8", "replace")
 
     def interrupted_teardown_rows(self):
         """A teardown that closed a pool task but has not returned its slot leaves a record naming that task."""
-        sfd = self._roots.get("state_fd")
-        if sfd is None:
-            return
         for marker in self.state_files:
             if not marker.name.endswith(".teardown-return-pending"):
                 continue
+            linked = marker.is_symlink()
+            if not linked and not marker.is_file():
+                continue
             task_id = marker.name[:-len(".teardown-return-pending")]
-            if not META_API["valid_task_id"](task_id):
+            meta = self.state / (task_id + ".meta")
+            if meta.is_symlink() or not meta.is_file():
                 continue
-            kind = META_API["probe_teardown_marker"](marker.name, sfd)
-            if kind not in ("symlink", "reg"):
+            if not linked and self.spawn_gen(marker) != self.spawn_gen(meta):
                 continue
-            try:
-                meta_txt = META_API["read_regular_text"](task_id + ".meta", sfd)
-            except (OSError, MetaPathError, UnicodeDecodeError):
-                continue
-            try:
-                if kind == "reg":
-                    text = META_API["read_regular_text"](marker.name, sfd)
-                    if self.spawn_gen(None, text) != self.spawn_gen(None, meta_txt):
-                        continue
-                else:
-                    text = self.linked_record_text(marker.name, task_id)
-            except (OSError, MetaPathError, UnicodeDecodeError):
-                continue
+            text = self.linked_record_text(marker, task_id) if linked else marker.read_text()
             fields = dict(line.split("=", 1) for line in text.splitlines() if "=" in line)
             child = f" for child {fields['child']}" if fields.get("child") else ""
             self.add("interrupted_teardown", task_id,
@@ -1472,28 +1526,44 @@ class Collector:
             self.add("coverage", "ledger degraded", "restore the unreadable sources and rerun the reconciler",
                      None, evidence="; ".join(self.degraded))
 
-    def _row_obsolete(self, row, current_ids):
-        if row.get("subject") in self.invalid_meta_subjects and row.get("category") in INVALID_WORKER_CATEGORIES:
-            return True
-        return bool(self.backlog_verified and row.get("id") not in current_ids and (
-            row.get("category") == "orphan_in_flight" or META_API["is_backlog_captain_hold"](row)))
-
     def hold_last(self, reason):
         """Quota is below the floor: keep the last published rows, each marked stale, and say when it resets."""
-        META_API["apply_hold_last"](self, reason, read_ledger)
+        self.stale_reason = reason
+        self.rows = {}
+        self.degraded = []
+        previous = None
+        try:
+            target = self.state / "open-loops.json"
+            if not target.is_symlink():
+                previous = json.loads(target.read_text())
+            if not (isinstance(previous, dict) and previous.get("schema") == "fm-open-loops.v1"
+                    and isinstance(previous.get("rows"), list) and isinstance(previous.get("generated_epoch"), int) and not isinstance(previous.get("generated_epoch"), bool)):
+                previous = None
+        except (OSError, ValueError):
+            previous = None
+        if previous is None:  # nothing to hold: say so rather than read as "nothing owed"
+            self.degraded.append(reason)
+            self.add("coverage", "ledger degraded", "restore the unreadable sources and rerun the reconciler",
+                     None, evidence=reason)
+            return
+        self.stale_generated = previous["generated_epoch"]
+        for row in previous["rows"]:
+            if isinstance(row, dict) and isinstance(row.get("id"), str) and row.get("subject") != "ledger stale":
+                self.rows[row["id"]] = dict(row, stale=True)
+        self.add("coverage", "ledger stale", "wait for the GitHub quota window to reset; the next run refreshes every row",
+                 None, evidence=reason, informational=True)
 
     def consumer_observations(self):
         """Reuse this collection's liveness, bound to the captured task generation."""
         observations = {}
-        sfd = self._roots.get("state_fd")
-        if sfd is None:
-            return observations
         for task in self.direct_reports:
             if not task.get("spawn_gen") or task["current_state"].get("detail") == "task generation changed during snapshot":
                 continue
+            meta = self.state / (task["id"] + ".meta")
             try:
-                mname = META_API["safe_state_name"](task["id"], ".meta")
-                text = META_API["read_regular_text"](mname, sfd)
+                if meta.is_symlink() or not meta.is_file():
+                    continue
+                text = meta.read_text()
                 fields = dict(line.split("=", 1) for line in text.splitlines() if "=" in line)
                 if fields.get("spawn_gen") != task["spawn_gen"]:
                     continue
@@ -1534,15 +1604,8 @@ class Collector:
         return report
 
     def publish(self):
-        if self._roots.get("state_err"):
-            raise MetaPathError(self._roots["state_err"])
-        sfd = self._roots.get("state_fd")
-        if sfd is None:
-            sfd, sphys = META_API["open_state_dir"](self.state, create=True)
-            self._roots["state_fd"] = sfd
-            self._roots["state_phys"] = sphys
-            self.state = Path(sphys)
-        lock_fd = META_API["open_lock_fd"](sfd)
+        self.state.mkdir(parents=True, exist_ok=True)
+        lock_fd = os.open(self.state / ".open-loops.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
         try:
             fcntl.lockf(lock_fd, fcntl.LOCK_EX, 1, 1)
             return self.publish_locked()
@@ -1550,11 +1613,13 @@ class Collector:
             os.close(lock_fd)
 
     def publish_locked(self):
-        sfd = self._roots["state_fd"]
+        target = self.state / "open-loops.json"
+        if target.is_symlink():
+            raise ValueError("open-loop ledger must not be a symbolic link")
         consumers = self.consumer_observations()
         report = self.result(consumers)
         try:
-            previous = read_ledger(sfd)
+            previous = read_ledger(self.state)
         except (OSError, ValueError):  # an unreadable ledger has no handling to keep; this publication replaces it
             previous = None
         if previous and "handling" in previous:
@@ -1620,8 +1685,6 @@ class Collector:
             if not report["complete"]:
                 presented = {ident for actor in handling["presentations"].values() for ident in actor}
                 for row in previous["rows"]:
-                    if self._row_obsolete(row, current):
-                        continue
                     # Unconfirmed either way: shown stale, never an overdue obligation needing a receipt.
                     seen = row.get("last_seen", previous["generated_epoch"])
                     if row["id"] in presented and row["id"] not in current and self.now - seen < DAY_SECONDS:
@@ -1648,9 +1711,9 @@ class Collector:
             if steer_needs_followup(action, row, self.now):
                 action["requires_followup"] = True
             row["current_identity"] = notification_identity(row, action, self.now)
-        write_ledger(sfd, report)
+        write_ledger(self.state, report)
         try:
-            os.unlink(".open-loops-stale-surfaced", dir_fd=sfd)
+            (self.state / ".open-loops-stale-surfaced").unlink()
         except FileNotFoundError:
             pass
         return report
@@ -1671,26 +1734,51 @@ def render(report):
 
 
 def read_ledger(state):
-    if type(state) is int:
-        return META_API["read_ledger_fd"](state)
-    try:
-        sfd, _ = META_API["open_state_dir"](state, create=False)
-    except FileNotFoundError:
+    path = state / "open-loops.json"
+    if path.is_symlink():
+        raise ValueError("open-loop ledger must not be a symbolic link")
+    if not path.exists():
         return None
-    try:
-        return META_API["read_ledger_fd"](sfd)
-    finally:
-        os.close(sfd)
+    report = json.loads(path.read_text())
+    handling = report.get("handling", {}) if isinstance(report, dict) else None
+    if not isinstance(report, dict) or report.get("schema") != "fm-open-loops.v1" \
+            or type(report.get("generated_epoch")) is not int or not isinstance(report.get("rows"), list) \
+            or any(not isinstance(row, dict) or not isinstance(row.get("id"), str) for row in report["rows"]) \
+            or not isinstance(handling, dict) or handling and (
+                type(handling.get("sequence")) is not int
+                or not isinstance(handling.get("actions"), dict) or not isinstance(handling.get("presentations"), dict)
+                or not isinstance(handling.get("presented_at", {}), dict)
+                or not isinstance(handling.get("episodes", {}), dict)
+                or any(not isinstance(v, dict) for v in handling.get("episodes", {}).values())
+                or not isinstance(handling.get("completed", {}), dict)
+                or any(type(v) is not int for v in handling.get("completed", {}).values())
+                or any(not isinstance(v, dict) for v in handling.get("presented_at", {}).values())
+                or any(not isinstance(v, dict) for v in [*handling["actions"].values(),
+                                                         *handling["presentations"].values()])):
+        raise ValueError("unsupported open-loop ledger")
+    return report
 
 
 def write_ledger(state, report, receipt=False):
-    if type(state) is int:
-        return META_API["write_ledger_fd"](state, report, receipt=receipt)
-    sfd, _ = META_API["open_state_dir"](state, create=False)
+    target = state / "open-loops.json"
+    if target.is_symlink():
+        raise ValueError("open-loop ledger must not be a symbolic link")
+    publication = target.stat() if receipt else None
+    fd, temp = tempfile.mkstemp(prefix=".open-loops-", dir=state)
     try:
-        return META_API["write_ledger_fd"](sfd, report, receipt=receipt)
+        with os.fdopen(fd, "w") as stream:
+            json.dump(report, stream)
+            stream.write("\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        if publication is not None:
+            # The watcher dates reconciler freshness from the heartbeat's mtime;
+            # recording an action must not conceal a stopped collector.
+            os.utime(temp, ns=(publication.st_atime_ns, publication.st_mtime_ns))
+        os.replace(temp, target)
     finally:
-        os.close(sfd)
+        if os.path.exists(temp):
+            os.unlink(temp)
 
 
 def overdue_rows(report, now):
@@ -1815,11 +1903,9 @@ def answered_at(action):
 class WaitVerifier:
     """Verify explicit per-obligation dependencies against this home's existing source owners."""
     def __init__(self, report, state, now):
-        home = Path(os.path.abspath(os.environ.get("FM_HOME") or os.environ.get("FM_ROOT_OVERRIDE") or str(BIN.parent)))
+        home = Path(os.environ.get("FM_HOME") or os.environ.get("FM_ROOT_OVERRIDE") or BIN.parent).resolve()
         self.collector = Collector(home, now)
-        state_phys = self.collector._roots.get("state_phys")
-        if self.collector._roots.get("state_err") or not META_API["same_pinned_path"](str(state), state_phys or "") \
-                or report.get("home") != str(self.collector.home):
+        if self.collector.state.resolve() != state.resolve() or report.get("home") != str(home):
             raise ValueError("waiting requires a current ledger collected for the effective home and state directory")
         self.stale = bool(report.get("stale"))
         self.rows = {row["id"]: row for row in report["rows"]}
@@ -2305,11 +2391,10 @@ def render_overdue(rows, actions=None, now=None):
     return "\n".join(lines)
 
 
-def ledger_action(args, state, now, batch=(), state_fd=None):
+def ledger_action(args, state, now, batch=()):
     """Receipts and per-actor presentations share the ledger's short publication lock range."""
-    ledger_ref = state_fd if state_fd is not None else state
     try:
-        report = read_ledger(ledger_ref)
+        report = read_ledger(state)
     except (OSError, ValueError) as error:
         if args.command == "action" or args.report:
             raise
@@ -2373,7 +2458,7 @@ def ledger_action(args, state, now, batch=(), state_fd=None):
             if not current or action.get("sequence", 0) > pending[ident]:
                 pending[ident] = controls["sequence"]
                 stamps.setdefault(actor, {})[ident] = now
-        write_ledger(ledger_ref, report, receipt=True)
+        write_ledger(state, report, receipt=True)
         if waits is not None and waits.unread:
             print("note: PR source unreadable this pass for " + ", ".join(sorted(waits.unread))
                   + "; its standing wait is unchanged and the read repeats next pass", file=sys.stderr)
@@ -2392,7 +2477,7 @@ def ledger_action(args, state, now, batch=(), state_fd=None):
         # Only a successful wake acknowledgement closes this actor's handling turn.
         # Receipts stay available to other actors and to later standing checks.
         controls.setdefault("completed", {})[actor] = controls["sequence"]
-        write_ledger(ledger_ref, report, receipt=True)
+        write_ledger(state, report, receipt=True)
         return 0
     if args.check_actions:
         def presentation_answered(ident):
@@ -2418,8 +2503,8 @@ def ledger_action(args, state, now, batch=(), state_fd=None):
         print(render_overdue(rows, actions, now) if rows else "OVERDUE: none")
         return 0
     if args.batch:
-        return record_batch(batch, state, now, report, waits, waits_error, state_fd=state_fd)
-    message = record_action(args, state, now, report, waits, waits_error, state_fd=state_fd)
+        return record_batch(batch, state, now, report, waits, waits_error)
+    message = record_action(args, state, now, report, waits, waits_error)
     print("action: " + json.dumps(args.row_id) + "\nkind: " + args.kind)
     if message:
         print("standing: " + message)
@@ -2431,7 +2516,7 @@ def read_batch(path):
     return (sys.stdin.buffer.read() if path == "-" else Path(path).read_bytes()).splitlines()
 
 
-def record_batch(lines, state, now, report, waits, waits_error, state_fd=None):
+def record_batch(lines, state, now, report, waits, waits_error):
     """JSONL input; each row commits independently under one lock and one cached backlog read."""
     defaults = dict(row_id=None, kind=None, evidence=None, recheck=None, hold=None,
                     prerequisite=None, prerequisite_task=None)
@@ -2451,7 +2536,7 @@ def record_batch(lines, state, now, report, waits, waits_error, state_fd=None):
             if record.get("prerequisite") and record.get("prerequisite_task"):
                 raise ValueError("select only one prerequisite option")
             args = argparse.Namespace(**(defaults | record))
-            message = record_action(args, state, now, report, waits, waits_error, state_fd=state_fd)
+            message = record_action(args, state, now, report, waits, waits_error)
             results.append((line, ident, kind, "recorded", message))
         except SOURCE_ERRORS as error:
             results.append((line, ident, kind, "refused", str(error)))
@@ -2461,9 +2546,8 @@ def record_batch(lines, state, now, report, waits, waits_error, state_fd=None):
     return int(any(result[3] == "refused" for result in results))
 
 
-def record_action(args, state, now, report, waits, waits_error, state_fd=None):
+def record_action(args, state, now, report, waits, waits_error):
     """The single-row and batch forms use identical evidence validation and shared snapshot state."""
-    ledger_ref = state_fd if state_fd is not None else state
     controls = report["handling"]
     stamps, actions = controls["presented_at"], controls["actions"]
     actor = os.environ.get("FM_SUPERVISION_ACTOR") or "main"
@@ -2538,12 +2622,12 @@ def record_action(args, state, now, report, waits, waits_error, state_fd=None):
             for marked in stamps.values():
                 if ident in marked:
                     marked[ident] = now
-            write_ledger(ledger_ref, report, receipt=True)
+            write_ledger(state, report, receipt=True)
             category = by_id[ident]["category"]
             remedy = ("merge, wait on a named live task or escalate it" if category in REASON_WAITABLE
                       else "wait on a task through a delivery naming the row or escalate it"
                       if category in TASK_WAITABLE else "merge or escalate it")
-            if by_id[ident].get("limit_seconds") != 0 and category != "orphan_in_flight":
+            if by_id[ident].get("limit_seconds") != 0:
                 remedy = "steer, " + remedy
             raise ValueError("second deferral refused; row is captain-visible; " + remedy)
         if recheck is None or recheck <= now or recheck > now + DAY_SECONDS:
@@ -2605,7 +2689,7 @@ def record_action(args, state, now, report, waits, waits_error, state_fd=None):
                 row["captain_visible"] = True
             else:
                 row.pop("captain_visible", None)
-    write_ledger(ledger_ref, report, receipt=True)
+    write_ledger(state, report, receipt=True)
     message = ""
     if parked:
         if hold:
@@ -2673,71 +2757,52 @@ def main():
     if args.check_in and not os.environ.get("FM_HOME"):
         print('error: "FM_HOME is required for a check-in"')
         return 1
-    raw_home = Path(os.path.abspath(os.environ.get("FM_HOME") or os.environ.get("FM_ROOT_OVERRIDE") or str(BIN.parent)))
-    raw_state = Path(os.environ.get("FM_STATE_OVERRIDE") or raw_home / "state")
-    raw_data = Path(os.environ.get("FM_DATA_OVERRIDE") or raw_home / "data")
-    raw_proj = Path(os.environ.get("FM_PROJECTS_OVERRIDE") or raw_home / "projects")
-    need_state_lock = bool(args.heartbeat or args.check_in or receipt_mode)
-    roots = META_API["pin_collector_roots"](raw_home, raw_state, raw_data, raw_proj, create_state=need_state_lock)
-    lock_fd = None
-    collector = None
-    receipt_rc = None
+    home = Path(os.environ.get("FM_HOME") or os.environ.get("FM_ROOT_OVERRIDE") or BIN.parent).resolve()
     try:
-        if roots["home_err"] or (need_state_lock and (roots["state_err"] or roots["state_fd"] is None)):
-            raise ValueError(roots["home_err"] or roots["state_err"] or "state directory unavailable")
         batch = read_batch(args.batch) if args.command == "action" and args.batch else ()
+        lock_dir = Path(os.environ.get("FM_STATE_OVERRIDE") or home / "state").resolve()
+        lock_dir.mkdir(parents=True, exist_ok=True)
+        lock_fd = os.open(lock_dir / ".open-loops.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
         now = int(os.environ.get("FM_OPEN_LOOPS_NOW", time.time()))
-        if roots["state_fd"] is not None:
-            lock_fd = META_API["open_lock_fd"](roots["state_fd"])
-            if receipt_mode:
-                fcntl.lockf(lock_fd, fcntl.LOCK_EX, 1, 1)
-                receipt_rc = ledger_action(args, Path(roots["state_phys"]), now, batch, state_fd=roots["state_fd"])
-            else:
-                try:
-                    fcntl.lockf(lock_fd, fcntl.LOCK_EX | (fcntl.LOCK_NB if args.heartbeat else 0), 1, 0)
-                except (BlockingIOError, PermissionError):
-                    receipt_rc = 0
-        if receipt_rc is None:
-            collector = Collector(raw_home, now, heartbeat=bool(args.heartbeat and not args.check_in), _roots=roots)
-    except (OSError, ValueError) as error:
-        if lock_fd is not None:
+        if receipt_mode:
+            # Byte 0 excludes concurrent collections; byte 1 serializes only
+            # atomic publication and receipts on the same existing lock file.
+            fcntl.lockf(lock_fd, fcntl.LOCK_EX, 1, 1)
+            return ledger_action(args, lock_dir, now, batch)
+        try:
+            fcntl.lockf(lock_fd, fcntl.LOCK_EX | (fcntl.LOCK_NB if args.heartbeat else 0), 1, 0)
+        except (BlockingIOError, PermissionError):
             os.close(lock_fd)
-        META_API["close_roots"](roots)
+            return 0
+        collector = Collector(home, now, heartbeat=bool(args.heartbeat and not args.check_in))
+    except (OSError, ValueError) as error:
         print("error: " + json.dumps(str(error)))
         return 1
-    if receipt_rc is not None:
-        if lock_fd is not None:
-            os.close(lock_fd)
-        META_API["close_roots"](roots)
-        return receipt_rc
 
+    # Source commands own no-progress detection. An overall alarm would kill
+    # a productive collection merely because several valid reads took time.
     try:
-        try:
-            collector.collect()
-        except QuotaLow as low:
-            collector.hold_last(str(low))
-        except SOURCE_ERRORS as error:
-            collector.degraded.insert(0, "reconciler: " + str(error)[:160])
-            collector.add("coverage", "ledger degraded", "restore the unreadable sources and rerun the reconciler",
-                          None, evidence="; ".join(collector.degraded))
-        try:
-            if args.check_in:
-                if collector.stale_reason:
-                    raise ValueError("cannot send a check-in from retained stale ledger evidence")
-                outcome = collector.check_in(args.check_in)
-                print(json.dumps(outcome) if args.json else "\n".join(
-                    key + ": " + json.dumps(value) for key, value in outcome.items()))
-                return 0
-            report = collector.publish() if args.heartbeat else collector.result()
-        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
-            print("error: " + json.dumps(str(error)))
-            return 1
-        print(json.dumps(report) if args.json else render(report))
-        return 0
-    finally:
-        collector.close()
-        if lock_fd is not None:
-            os.close(lock_fd)
+        collector.collect()
+    except QuotaLow as low:
+        collector.hold_last(str(low))
+    except SOURCE_ERRORS as error:
+        collector.degraded.insert(0, "reconciler: " + str(error)[:160])
+        collector.add("coverage", "ledger degraded", "restore the unreadable sources and rerun the reconciler",
+                      None, evidence="; ".join(collector.degraded))
+    try:
+        if args.check_in:
+            if collector.stale_reason:
+                raise ValueError("cannot send a check-in from retained stale ledger evidence")
+            outcome = collector.check_in(args.check_in)
+            print(json.dumps(outcome) if args.json else "\n".join(
+                key + ": " + json.dumps(value) for key, value in outcome.items()))
+            return 0
+        report = collector.publish() if args.heartbeat else collector.result()
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
+        print("error: " + json.dumps(str(error)))
+        return 1
+    print(json.dumps(report) if args.json else render(report))
+    return 0
 
 
 if __name__ == "__main__":

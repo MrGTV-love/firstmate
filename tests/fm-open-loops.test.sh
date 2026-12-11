@@ -190,8 +190,7 @@ cat = lambda c: rows(report, c)
 assert report['schema'] == 'fm-open-loops.v1' and report['complete'] is True, report
 
 # Workers: a dead endpoint, an orphan in-flight item, a failed task, and the stalled-but-alive worker.
-assert {'gone'} <= set(cat('missing_worker')), cat('missing_worker')
-assert 'orphan' in set(cat('orphan_in_flight')) and 'orphan' not in set(cat('missing_worker')), report
+assert {'gone', 'orphan'} <= set(cat('missing_worker')), cat('missing_worker')
 assert 'broken' in cat('failed_task')
 stall = cat('stalled_worker')
 assert set(stall) == {'stalled'} and 'usage limit' in stall['stalled']['evidence'] and stall['stalled']['overdue'], stall
@@ -1270,7 +1269,6 @@ def stopped_task(name, last_event, state='unknown', detail='backend target gone:
     if status_text is None:
         status_text = f'{last_event}: stopped\n' if last_event else ''
     (home / 'state' / (name + '.status')).write_text(status_text)
-    (home / 'state' / (name + '.meta')).write_text(f'kind=ship\nspawn_gen=fixture-{name}\n')
     return item
 recorded = [stopped_task('stopped-done', 'done'),
             stopped_task('stopped-paused-gone', 'paused', alive='dead'),
@@ -1314,7 +1312,6 @@ assert not any(t['id'] in degraded_text for t in recorded if t['id'].startswith(
 assert all(state + '-unverified-after-pause' in degraded_text for state in ('working', 'blocked')), stopped_report
 for item in recorded:
     (home / 'state' / (item['id'] + '.status')).unlink()
-    (home / 'state' / (item['id'] + '.meta')).unlink()
 custom_paused = stopped_task('custom-paused', 'resolved',
                             status_text='awaiting: waiting for CI\nThe check is still running.\n'
                                         'resolved [key=choice]: answered\n')
@@ -1329,7 +1326,6 @@ try:
 finally:
     for item in (custom_paused, literal_paused):
         (home / 'state' / (item['id'] + '.status')).unlink()
-        (home / 'state' / (item['id'] + '.meta')).unlink()
 fixture(tasks, backlog)
 print('PASS: standing pauses survive unrelated answers; resumption and authoritative current states override them', flush=True)
 
@@ -1348,7 +1344,7 @@ for event, status_text in (
         evidence = rows(invalidated, 'coverage')['ledger degraded']['evidence']
         assert 'worker liveness ' + item['id'] in evidence, invalidated
         assert 'worker current state ' + item['id'] + ': task generation changed during snapshot' in evidence, invalidated
-        assert not rows(invalidated, 'missing_worker') and not rows(invalidated, 'orphan_in_flight'), invalidated
+        assert not rows(invalidated, 'missing_worker'), invalidated
         assert json.loads((home / 'state/open-loops.json').read_text()) == invalidated
         item['current_state']['detail'] = 'backend target gone: gone'
         item['endpoint'].update(exists=False, agent_alive='missing')
@@ -1357,7 +1353,6 @@ for event, status_text in (
         assert coherent_stop['complete'] and not rows(coherent_stop, 'missing_worker'), coherent_stop
     finally:
         (home / 'state' / (item['id'] + '.status')).unlink()
-        (home / 'state' / (item['id'] + '.meta')).unlink()
 fixture(tasks, backlog)
 print('PASS: generation-invalidated snapshots retain coverage failures despite live stop events', flush=True)
 

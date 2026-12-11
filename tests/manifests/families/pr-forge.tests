@@ -14,7 +14,6 @@ fm-open-loops-delivery.test.sh
 fm-open-loops-drain.test.sh
 fm-open-loops-episodes.test.sh
 fm-open-loops-inbox.test.sh
-fm-open-loops-orphan.test.sh
 fm-open-loops-silence.test.sh
 fm-open-loops-steer-result.test.sh
 fm-open-loops.test.sh
