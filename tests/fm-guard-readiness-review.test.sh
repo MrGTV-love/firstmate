@@ -141,6 +141,44 @@ import os, sys
 for p in sys.argv[1:]:
     os.utime(p, (1600000000, 1600000000))
 PY
+  local home_root st_dir task_name pre_sha sess_file sess_sha
+  home_root=$(dirname "$(dirname "$dir")")
+  st_dir="$home_root/state"
+  task_name=$(basename "$dir")
+  if [ -f "$st_dir/$task_name.meta" ]; then
+    pre_sha=$(sha256_of "$dir/pre-code-check.md")
+    sess_file="$st_dir/$task_name.pre-code-session-r1.jsonl"
+    python3 - "$sess_file" "$task_name" "$plan_sha" "$design_sha" "$reviewer" <<'PY'
+import json, sys
+p, tid, psha, dsha, rev = sys.argv[1:6]
+rows = [
+    {"type": "user", "message": {"role": "user", "content": f"task={tid} Plan-SHA256: {psha} Design-SHA256: {dsha}"}},
+    {"type": "assistant", "message": {"role": "assistant", "model": rev, "content": [{"type": "text", "text": "Verdict: PASS"}]}},
+]
+open(p, "w", encoding="utf-8").write("\n".join(json.dumps(r) for r in rows) + "\n")
+PY
+    sess_sha=$(sha256_of "$sess_file")
+    cat > "$st_dir/$task_name.pre-code-seal.json" <<JSON
+{
+  "schema": "fm-pre-code-seal.v1",
+  "task_id": "$task_name",
+  "seal_kind": "pre-code",
+  "base_sha_at_seal": "$base",
+  "head_commits_at_seal": 0,
+  "pre_code_clean_worktree": true,
+  "sealed_epoch": 1600000600,
+  "case_plan_sha256": "$plan_sha",
+  "eval_plan_sha256": "",
+  "design_sha256": "$design_sha",
+  "pre_code_check_sha256": "$pre_sha",
+  "round": 1,
+  "pre_code_verdict": "PASS",
+  "authenticated_served_models": ["$reviewer"],
+  "session_receipt_path": "$sess_file",
+  "session_receipt_sha256": "$sess_sha"
+}
+JSON
+  fi
   cat > "$dir/readiness.json" <<JSON
 {
   "schema": "fm-guard-readiness.v1",

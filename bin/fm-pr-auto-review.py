@@ -141,6 +141,7 @@ import json
 import os
 from pathlib import Path
 import re
+import secrets
 import shutil
 import stat
 import subprocess
@@ -246,6 +247,25 @@ def read_meta_scope(home, task):
     return (scopes[0] if scopes else ""), None
 
 
+def read_meta_all_scopes(home, task):
+    """Read guard_design_scope, eval_design_scope, and hook_design_scope from regular non-symlink state/<id>.meta."""
+    meta_path = home.state / f"{task}.meta"
+    try:
+        st = os.lstat(str(meta_path))
+        if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
+            return None, "task metadata must be a regular non-symlink file"
+        lines = meta_path.read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeError):
+        return None, "task metadata unavailable"
+    out = {}
+    for key in ("guard_design_scope", "eval_design_scope", "hook_design_scope"):
+        vals = [line.split("=", 1)[1].strip().lower() for line in lines if line.startswith(f"{key}=")]
+        if len(vals) > 1:
+            return None, f"task metadata has duplicate or conflicting {key} entries"
+        out[key] = vals[0] if vals else ""
+    return out, None
+
+
 def write_atomic(path, text):
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
@@ -326,7 +346,8 @@ def flush_wakes(home, task, side):
 
 def gh_view(url):
     fields = "state,isDraft,mergeable,mergeStateStatus,headRefOid,baseRefName,baseRefOid,statusCheckRollup,title,body,labels"
-    result = run(["gh", "pr", "view", url, "--json", fields])
+    gh_bin = os.environ.get("FM_PR_GH_BIN") or "gh"
+    result = run([gh_bin, "pr", "view", url, "--json", fields])
     try:
         view = json.loads(result.stdout) if result.returncode == 0 else None
     except ValueError:
@@ -959,35 +980,96 @@ def collect(home, task, url, sha, base, side, meta):
             # A FAIL counts whatever the reader's family, so it names every group it read.
             covered = covered or sorted(plan["groups"])
         # One row per served model, each naming the groups covered by the read.
-        already = recorded_readers(home, url, sha, report, verdict)
         groups = {g: sorted({a["model"] for a in authors}) for g, authors in plan["groups"].items()}
         why = ""
         recorded_now = False
-        for served_model in served:
-            if served_model in already:
+        worktree = (meta or {}).get("worktree", "")
+        in_scope_snap = None
+        if verdict == "PASS":
+            in_scope_snap = verify_non_repair_readiness(
+                home, task, url, sha, base, side, meta, None,
+                author_families={a["family"] for gl in (plan.get("groups") or {}).values() for a in gl if isinstance(a, dict) and a.get("family")},
+                freeze=True,
+            )
+            if not in_scope_snap["ok"]:
+                reason = in_scope_snap["error"]
+                phase(side, sha, "held", f"review pack not built: {reason[:200]}")
+                emit(home, task, side, sha, f"pack:{reason[:120]}", f"held: review pack not built for {sha[:12]}: {reason}",
+                     f"review pack not built for {sha[:12]}: {reason}")
                 continue
-            recorded_now = True
-            command = [sys.executable, str(BIN / "fm-review-record.py"), "review", "--pr", url, "--head", sha,
-                       "--verdict", verdict, "--reader-model", served_model, "--author-groups", json.dumps(groups),
-                       "--covered-groups", json.dumps(covered), "--report", report]
-            if verdict == "PASS":
-                if dod_verified:
-                    command.append("--dod-grades-verified")
-                if receipt_sha:
-                    command += ["--skill-receipt-sha256", receipt_sha]
-            for key, _ in FACTS:
-                command += [f"--{key.replace('_', '-')}", facts[key]]
-            recorded = run(command, home)
-            if recorded.returncode != 0:
-                why = f"the record owner did not record it: {(recorded.stdout or recorded.stderr).strip()[:200]}"
-                break
-        if why:
-            if verdict == "FAIL":
-                stand_failed(att, named, report, why)
+        if verdict == "PASS" and in_scope_snap and in_scope_snap.get("in_scope"):
+            snap_nonce = in_scope_snap["snapshot_nonce"]
+            snap_sha = in_scope_snap["snapshot_sha256"]
+            orig_lines = Path(report).read_text(encoding="utf-8", errors="replace").splitlines()
+            snap_marker = f"<!-- verified-snapshot: {snap_sha} nonce={snap_nonce} -->"
+            if len(orig_lines) >= 2:
+                final_lines = [orig_lines[0], snap_marker, *orig_lines[1:]]
             else:
-                burn(att, model_id, f"read of {sha[:12]} by {named} unusable: {why}", why, "record:PASS",
-                     f"could not record the PASS of {sha[:12]} by {named}: {why}")
-            continue
+                final_lines = [*orig_lines, snap_marker]
+            report_bytes = ("\n".join(final_lines) + "\n").encode("utf-8")
+            final_report_path = home.state / f"{task}.readiness-verified" / sha / f"review-{slug(model_id)}-{snap_nonce}.md"
+            already = recorded_readers(home, url, sha, str(final_report_path), verdict)
+
+            def build_collect_cmds(frep_path):
+                cmds = []
+                for served_model in served:
+                    if served_model in already:
+                        continue
+                    command = [sys.executable, str(BIN / "fm-review-record.py"), "review", "--pr", url, "--head", sha,
+                               "--verdict", verdict, "--reader-model", served_model, "--author-groups", json.dumps(groups),
+                               "--covered-groups", json.dumps(covered), "--report", frep_path]
+                    if dod_verified:
+                        command.append("--dod-grades-verified")
+                    if receipt_sha:
+                        command += ["--skill-receipt-sha256", receipt_sha]
+                    for key, _ in FACTS:
+                        command += [f"--{key.replace('_', '-')}", facts[key]]
+                    cmds.append(command)
+                return cmds
+
+            recorded_now = any(sm not in already for sm in served)
+            ok_tx, status_tx, detail_tx = _commit_snapshot_pass_review(
+                home, task, url, sha, base, worktree, in_scope_snap, final_report_path, report_bytes, build_collect_cmds
+            )
+            if not ok_tx:
+                if status_tx == "revoked":
+                    att.update(state="returned", reason=detail_tx)
+                    phase(side, sha, "held", f"readiness snapshot drift during PASS commit: {detail_tx[:180]}")
+                    emit(home, task, side, sha, f"revoked:{sha[:12]}", f"held: {detail_tx[:200]}", f"{detail_tx} at {sha[:12]}")
+                    outstanding = True
+                else:
+                    burn(att, model_id, f"read of {sha[:12]} by {named} unusable: {detail_tx}", detail_tx, "record:PASS",
+                         f"could not record the PASS of {sha[:12]} by {named}: {detail_tx}")
+                continue
+            report = str(final_report_path)
+            att["report"] = report
+        else:
+            already = recorded_readers(home, url, sha, report, verdict)
+            for served_model in served:
+                if served_model in already:
+                    continue
+                recorded_now = True
+                command = [sys.executable, str(BIN / "fm-review-record.py"), "review", "--pr", url, "--head", sha,
+                           "--verdict", verdict, "--reader-model", served_model, "--author-groups", json.dumps(groups),
+                           "--covered-groups", json.dumps(covered), "--report", report]
+                if verdict == "PASS":
+                    if dod_verified:
+                        command.append("--dod-grades-verified")
+                    if receipt_sha:
+                        command += ["--skill-receipt-sha256", receipt_sha]
+                for key, _ in FACTS:
+                    command += [f"--{key.replace('_', '-')}", facts[key]]
+                recorded = run(command, home)
+                if recorded.returncode != 0:
+                    why = f"the record owner did not record it: {(recorded.stdout or recorded.stderr).strip()[:200]}"
+                    break
+            if why:
+                if verdict == "FAIL":
+                    stand_failed(att, named, report, why)
+                else:
+                    burn(att, model_id, f"read of {sha[:12]} by {named} unusable: {why}", why, "record:PASS",
+                         f"could not record the PASS of {sha[:12]} by {named}: {why}")
+                continue
         if verdict == "FAIL":
             stand_failed(att, named, report)
             continue
@@ -1097,15 +1179,22 @@ def _verify_live_readiness_digests(home, task, record_dir, readiness_result, exp
     config_path = readiness_result.get("config_path")
     if not isinstance(expected, dict) or not config_path:
         return "guard readiness gate failed: missing input_digests or config_path"
-    live_scope, scope_err = read_meta_scope(home, task)
+    scopes, scope_err = read_meta_all_scopes(home, task)
     if scope_err:
         return f"guard readiness gate failed: {scope_err} before dispatch"
-    if live_scope != expected_scope:
+    live_scope = scopes.get("guard_design_scope", "")
+    if isinstance(expected_scope, dict):
+        for k, ev in expected_scope.items():
+            if scopes.get(k, "") != ev:
+                return f"guard readiness inputs changed before dispatch: {k}"
+    elif live_scope != expected_scope:
         return "guard readiness inputs changed before dispatch: guard_design_scope"
     all_paths = {
         "case_plan": (record_dir / "case-plan.json", False),
         "case_plan_md": (record_dir / "case-plan.md", False),
         "case_plan_sha": (record_dir / "case-plan.sha256", True),
+        "eval_plan": (record_dir / "eval-plan.json", False),
+        "eval_plan_sha": (record_dir / "eval-plan.sha256", True),
         "design": (record_dir / "design.md", False),
         "pre_code_check": (record_dir / "pre-code-check.md", True),
         "readiness": (record_dir / "readiness.json", False),
@@ -1386,27 +1475,38 @@ def closure_pack_section(worktree, sha, review_dir, prior_fail):
     ])
 
 
-def check_guard_readiness(home, task, worktree, base, sha, author_families):
+def check_guard_readiness(home, task, worktree, base, sha, author_families, record_dir=None, extra_args=()):
     """Run bin/fm-guard-readiness.py --auto --json fail-closed; returns (result_dict, scope_str, error_string)."""
-    scope_meta, scope_err = read_meta_scope(home, task)
+    scopes, scope_err = read_meta_all_scopes(home, task)
     if scope_err:
         return None, "", f"guard readiness gate failed: {scope_err}"
-    record_dir = home.data / task
+    scope_meta = scopes.get("guard_design_scope", "")
+    eval_meta = scopes.get("eval_design_scope", "")
+    hook_meta = scopes.get("hook_design_scope", "")
+    rdir = Path(record_dir) if record_dir else (home.data / task)
     cmd = [
         sys.executable, str(BIN / "fm-guard-readiness.py"), "check",
         "--auto", "--json",
-        "--record-dir", str(record_dir),
+        "--record-dir", str(rdir),
         "--repo-dir", str(worktree),
         "--base", base,
         "--head", sha,
+        "--task-id", task,
+        "--state-dir", str(home.state),
     ]
     if scope_meta:
         cmd.extend(["--scope", scope_meta])
+    if eval_meta:
+        cmd.extend(["--eval-scope", eval_meta])
+    if hook_meta:
+        cmd.extend(["--hook-scope", hook_meta])
     if author_families:
         cmd.extend(["--derived-author-families", ",".join(sorted(author_families))])
     cfg_override = os.environ.get("FM_GUARD_READINESS_CONFIG")
     if cfg_override:
         cmd.extend(["--config-file", cfg_override])
+    if extra_args:
+        cmd.extend(list(extra_args))
     result = run(cmd, home)
     try:
         parsed = json.loads(result.stdout)
@@ -1423,17 +1523,432 @@ def check_guard_readiness(home, task, worktree, base, sha, author_families):
     return parsed, scope_meta, None
 
 
+_HELD_READINESS_LOCKS = set()
+
+
+class _ReadinessLock:
+    """Non-blocking cross-process flock on <state>/.pr-auto-review/<task>.readiness.lock with intra-process reentrancy."""
+
+    def __init__(self, home, task):
+        self.path = home.root / f"{task}.readiness.lock"
+        self.key = os.path.realpath(str(self.path))
+        self.fd = None
+        self.owned = False
+        self.busy = False
+
+    def __enter__(self):
+        if self.key in _HELD_READINESS_LOCKS:
+            return self
+        self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        self.fd = open(self.path, "a+")
+        try:
+            fcntl.flock(self.fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            self.fd.close()
+            self.fd = None
+            self.busy = True
+            return self
+        self.owned = True
+        _HELD_READINESS_LOCKS.add(self.key)
+        return self
+
+    def __exit__(self, *_exc):
+        if self.owned:
+            _HELD_READINESS_LOCKS.discard(self.key)
+            self.owned = False
+        if self.fd is not None:
+            try:
+                fcntl.flock(self.fd, fcntl.LOCK_UN)
+            except OSError:
+                pass
+            try:
+                self.fd.close()
+            except OSError:
+                pass
+            self.fd = None
+
+
+def _write_readonly_atomic(path, data_bytes, mode=0o444):
+    path = Path(path)
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.{secrets.token_hex(4)}.tmp")
+    tmp.write_bytes(data_bytes)
+    os.chmod(tmp, mode)
+    os.replace(tmp, path)
+
+
+def _append_ledger_json_entry(path, new_entry):
+    path = Path(path)
+    entries = []
+    if os.path.lexists(str(path)):
+        st = os.lstat(str(path))
+        if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
+            raise OSError(f"{path} is not a regular non-symlink file")
+        loaded = json.loads(path.read_text(encoding="utf-8"))
+        entries = list(loaded.get("entries") if isinstance(loaded, dict) else loaded)
+    entries.append(new_entry)
+    payload = (json.dumps({"entries": entries}, indent=2, sort_keys=True) + "\n").encode("utf-8")
+    _write_readonly_atomic(path, payload, mode=0o444)
+
+
+def _read_regular_file_nonblocking(path):
+    """Read regular non-symlink file using O_RDONLY|O_NOFOLLOW|O_NONBLOCK. Returns (status, bytes, st) where status is ok|absent|fifo|bad."""
+    if not os.path.lexists(str(path)):
+        return "absent", None, None
+    try:
+        st0 = os.lstat(str(path))
+    except OSError:
+        return "bad", None, None
+    if stat.S_ISLNK(st0.st_mode):
+        return "bad", None, None
+    if stat.S_ISFIFO(st0.st_mode):
+        return "fifo", None, None
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    fd = -1
+    try:
+        fd = os.open(str(path), flags)
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            return ("fifo" if stat.S_ISFIFO(st.st_mode) else "bad"), None, None
+        with os.fdopen(fd, "rb", closefd=True) as fh:
+            fd = -1
+            data = fh.read()
+        return "ok", data, st
+    except OSError:
+        return "bad", None, None
+    finally:
+        if fd >= 0:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+
+
+def _promote_data_to_pack(home, task, sha, pack_dir, strict_declared):
+    """Promote regular data/<task>/* files into immutable 0444 <head>.pack/ BEFORE validating."""
+    rec_dir = home.data / task
+    if not os.path.lexists(str(rec_dir)) or os.path.islink(str(rec_dir)):
+        if os.path.islink(str(rec_dir)):
+            return None, "task data directory cannot be a symlink"
+    pack_dir = Path(pack_dir)
+    stage_dir = pack_dir.with_name(f".{pack_dir.name}.{os.getpid()}.{secrets.token_hex(4)}.tmp")
+    shutil.rmtree(stage_dir, ignore_errors=True)
+    stage_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    core_names = [
+        "readiness.json", "case-plan.json", "case-plan.md", "case-plan.sha256",
+        "eval-plan.json", "eval-plan.sha256", "design.md", "pre-code-check.md",
+        "brief.md", "contract.md",
+    ]
+    if os.path.isdir(str(rec_dir)):
+        for fn in sorted(os.listdir(str(rec_dir))):
+            if fn.startswith("pre-code-check-r") and fn.endswith(".md") and fn not in core_names:
+                core_names.append(fn)
+    unreadable_seen = []
+    for name in core_names:
+        src = rec_dir / name
+        status, raw, st = _read_regular_file_nonblocking(src)
+        if status == "absent":
+            continue
+        if status == "fifo" and not strict_declared and name != "readiness.json" and not os.path.lexists(str(rec_dir / "readiness.json")):
+            continue
+        if status != "ok" or raw is None:
+            unreadable_seen.append(name)
+            continue
+        dest = stage_dir / name
+        dest.write_bytes(raw)
+        if st is not None:
+            try:
+                os.utime(dest, ns=(st.st_atime_ns, st.st_mtime_ns))
+            except OSError:
+                pass
+        os.chmod(dest, 0o444)
+    # Preserve brief's explicit contract pointer inside home.data if distinct from data/<task>/contract.md.
+    brief_pack = stage_dir / "brief.md"
+    if brief_pack.is_file():
+        m_con = re.search(r"^contract=(.+)$", brief_pack.read_text(encoding="utf-8", errors="replace"), re.MULTILINE)
+        if m_con:
+            cpath = Path(m_con.group(1).strip())
+            if os.path.lexists(str(cpath)) and not (stage_dir / "contract.md").exists():
+                cst, craw, cstat = _read_regular_file_nonblocking(cpath)
+                if cst == "ok" and craw is not None:
+                    cdest = stage_dir / "contract.md"
+                    cdest.write_bytes(craw)
+                    if cstat is not None:
+                        try:
+                            os.utime(cdest, ns=(cstat.st_atime_ns, cstat.st_mtime_ns))
+                        except OSError:
+                            pass
+                    os.chmod(cdest, 0o444)
+    shutil.rmtree(pack_dir, ignore_errors=True)
+    os.replace(stage_dir, pack_dir)
+    os.chmod(pack_dir, 0o700)
+    return unreadable_seen, None
+
+
+def _ensure_rv_clean_for_head(home, task, sha):
+    rv_dir = home.state / f"{task}.readiness-verified"
+    if not os.path.lexists(str(rv_dir)):
+        return None
+    if os.path.islink(str(rv_dir)) or not os.path.isdir(str(rv_dir)):
+        return f"readiness-verified dir {rv_dir} must be a regular non-symlink directory"
+    if os.path.lexists(str(rv_dir / f"{sha}.revoked.json")):
+        return f"revoked readiness review record exists for {sha[:12]}"
+    if list(rv_dir.glob(f"{sha}.pending.*.json")):
+        return f"pending uncommitted readiness review transaction exists for {sha[:12]}"
+    return None
+
+
+def verify_non_repair_readiness(home, task, url, sha, base, side, meta, view=None, author_families=None, freeze=True):
+    """Promote data/<task>/* into immutable state/<task>.readiness-verified/<head>.pack/ BEFORE validating, and freeze <head>.json."""
+    worktree = (meta or {}).get("worktree", "")
+    if not worktree or not os.path.isdir(worktree):
+        return {"ok": False, "error": "diff unavailable: task metadata missing valid worktree"}
+    with _ReadinessLock(home, task) as rlock:
+        if rlock.busy:
+            return {"ok": False, "error": "readiness lock busy: another pass holds readiness.lock"}
+        scopes, scope_err = read_meta_all_scopes(home, task)
+        if scope_err:
+            return {"ok": False, "error": f"guard readiness gate failed: {scope_err}"}
+        guard_sc = scopes.get("guard_design_scope", "")
+        eval_sc = scopes.get("eval_design_scope", "")
+        hook_sc = scopes.get("hook_design_scope", "")
+        if guard_sc == "exempt-p12" and eval_sc != "strict" and hook_sc != "strict":
+            res, _, err = check_guard_readiness(home, task, worktree, base, sha, author_families)
+            if err:
+                return {"ok": False, "error": err}
+            return {"ok": True, "in_scope": False, "parsed": res}
+
+        rv_dir = home.state / f"{task}.readiness-verified"
+        rv_created = not os.path.lexists(str(rv_dir))
+        if not rv_created and (os.path.islink(str(rv_dir)) or not os.path.isdir(str(rv_dir))):
+            return {"ok": False, "error": "guard readiness gate failed: readiness-verified directory is symlink or non-dir"}
+        rv_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        err_head = _ensure_rv_clean_for_head(home, task, sha)
+        if err_head:
+            return {"ok": False, "error": f"guard readiness gate failed: {err_head}"}
+
+        snap_path = rv_dir / f"{sha}.json"
+        pack_dir = rv_dir / f"{sha}.pack"
+        if os.path.lexists(str(snap_path)):
+            # Verify existing immutable snapshot rather than silently replacing committed/active state.
+            res, _, err = check_guard_readiness(home, task, worktree, base, sha, author_families)
+            if err:
+                return {"ok": False, "error": err}
+            snap_bytes = snap_path.read_bytes()
+            snap_doc = json.loads(snap_bytes.decode("utf-8"))
+            live_err = _verify_live_readiness_digests(home, task, home.data / task, res, scopes)
+            if live_err:
+                return {"ok": False, "error": live_err}
+            return {
+                "ok": True,
+                "in_scope": bool(res.get("in_scope")),
+                "snapshot_path": str(snap_path),
+                "snapshot_sha256": hashlib.sha256(snap_bytes).hexdigest(),
+                "snapshot_nonce": snap_doc.get("snapshot_nonce", ""),
+                "pack_dir": str(pack_dir),
+                "author_families": sorted(author_families) if author_families else [],
+                "parsed": res,
+            }
+
+        strict_decl = any(v == "strict" for v in (guard_sc, eval_sc, hook_sc))
+        unreadable, prom_err = _promote_data_to_pack(home, task, sha, pack_dir, strict_decl)
+        if prom_err:
+            if rv_created:
+                shutil.rmtree(rv_dir, ignore_errors=True)
+            return {"ok": False, "error": f"guard readiness gate failed: {prom_err}"}
+
+        if unreadable:
+            shutil.rmtree(pack_dir, ignore_errors=True)
+            if rv_created and not any(rv_dir.iterdir()):
+                shutil.rmtree(rv_dir, ignore_errors=True)
+            return {"ok": False, "error": f"guard readiness gate failed: unreadable or symlinked input(s): {', '.join(unreadable)}"}
+
+        nonce = secrets.token_hex(16)
+        tmp_snap = rv_dir / f".{sha}.json.{os.getpid()}.{nonce[:8]}.tmp"
+        extra = []
+        if freeze:
+            extra = [
+                "--freeze-snapshot", str(tmp_snap),
+                "--pr-url", url,
+                "--base-tip", base,
+                "--live-data-dir", str(home.data / task),
+                "--snapshot-nonce", nonce,
+            ]
+        res, _, err = check_guard_readiness(home, task, worktree, base, sha, author_families, record_dir=pack_dir, extra_args=extra)
+        if err:
+            tmp_snap.unlink(missing_ok=True)
+            shutil.rmtree(pack_dir, ignore_errors=True)
+            if rv_created and not any(rv_dir.iterdir()):
+                shutil.rmtree(rv_dir, ignore_errors=True)
+            return {"ok": False, "error": err}
+
+        if not res.get("in_scope"):
+            tmp_snap.unlink(missing_ok=True)
+            shutil.rmtree(pack_dir, ignore_errors=True)
+            if rv_created and not any(rv_dir.iterdir()):
+                shutil.rmtree(rv_dir, ignore_errors=True)
+            return {"ok": True, "in_scope": False, "parsed": res}
+
+        live_err = _verify_live_readiness_digests(home, task, home.data / task, res, scopes)
+        if live_err:
+            tmp_snap.unlink(missing_ok=True)
+            shutil.rmtree(pack_dir, ignore_errors=True)
+            if rv_created and not any(rv_dir.iterdir()):
+                shutil.rmtree(rv_dir, ignore_errors=True)
+            return {"ok": False, "error": live_err}
+        live_view = gh_view(url)
+        if not live_view or live_view.get("headRefOid") != sha or live_view.get("baseRefOid") != base:
+            tmp_snap.unlink(missing_ok=True)
+            shutil.rmtree(pack_dir, ignore_errors=True)
+            return {"ok": False, "error": "PR head or base moved while readiness snapshot was verified"}
+
+        if freeze and tmp_snap.exists():
+            os.chmod(tmp_snap, 0o444)
+            os.replace(tmp_snap, snap_path)
+            snap_sha = hashlib.sha256(snap_path.read_bytes()).hexdigest()
+        else:
+            snap_sha = ""
+        return {
+            "ok": True,
+            "in_scope": True,
+            "snapshot_path": str(snap_path),
+            "snapshot_sha256": snap_sha,
+            "snapshot_nonce": nonce,
+            "pack_dir": str(pack_dir),
+            "author_families": sorted(author_families) if author_families else [],
+            "parsed": res,
+        }
+
+
+def _commit_snapshot_pass_review(home, task, url, sha, base, worktree, snap_info, final_report_path, report_bytes, build_record_cmds):
+    """Two-phase pending-before-record authorization protocol (<head>.pending.<nonce>.json -> <head>.committed.json)."""
+    with _ReadinessLock(home, task) as rlock:
+        if rlock.busy:
+            return False, "busy", "readiness lock busy during review commit"
+        rv_dir = home.state / f"{task}.readiness-verified"
+        snap_path = rv_dir / f"{sha}.json"
+        if not snap_path.is_file() or snap_path.is_symlink():
+            return False, "missing-snapshot", f"missing frozen readiness snapshot {snap_path}"
+        nonce = snap_info.get("snapshot_nonce") or secrets.token_hex(12)
+        snap_sha = snap_info.get("snapshot_sha256") or hashlib.sha256(snap_path.read_bytes()).hexdigest()
+        _write_readonly_atomic(final_report_path, report_bytes, mode=0o444)
+        rep_sha = hashlib.sha256(report_bytes).hexdigest()
+        tx_nonce = f"{nonce}-{secrets.token_hex(4)}"
+        pending_path = rv_dir / f"{sha}.pending.{tx_nonce}.json"
+        pending_doc = {
+            "schema": "fm-readiness-pending.v1",
+            "head": sha,
+            "nonce": nonce,
+            "tx_nonce": tx_nonce,
+            "report_path": str(final_report_path),
+            "report_sha256": rep_sha,
+            "snapshot_sha256": snap_sha,
+        }
+        _write_readonly_atomic(pending_path, (json.dumps(pending_doc, indent=2, sort_keys=True) + "\n").encode("utf-8"), mode=0o444)
+
+        cmds = build_record_cmds(str(final_report_path))
+        for cmd in cmds:
+            done = run(cmd, home)
+            if done.returncode != 0:
+                detail = (done.stdout or done.stderr).strip()[:200]
+                try:
+                    _append_ledger_json_entry(
+                        rv_dir / f"{sha}.revoked.json",
+                        {"report_path": str(final_report_path), "report_sha256": rep_sha, "snapshot_sha256": snap_sha, "reason": f"record-failed: {detail}"},
+                    )
+                    pending_path.unlink(missing_ok=True)
+                except OSError:
+                    pass
+                return False, "record-failed", detail
+
+        # Re-verify live forge, live data/<task>/*, and immutable snapshot before committing authorization.
+        drift_reason = None
+        live_view = gh_view(url)
+        if not live_view or live_view.get("headRefOid") != sha or live_view.get("baseRefOid") != base:
+            drift_reason = f"PR head/base moved during review commit ({live_view.get('baseRefOid') if live_view else 'unreadable'})"
+        else:
+            scopes, scope_err = read_meta_all_scopes(home, task)
+            if scope_err:
+                drift_reason = scope_err
+            else:
+                parsed = snap_info.get("parsed")
+                if parsed:
+                    drift_reason = _verify_live_readiness_digests(home, task, home.data / task, parsed, scopes)
+                orig_snap = None
+                if not drift_reason:
+                    try:
+                        snap_now_bytes = snap_path.read_bytes()
+                        if hashlib.sha256(snap_now_bytes).hexdigest() != snap_sha:
+                            drift_reason = "frozen readiness snapshot digest changed during review commit"
+                        else:
+                            orig_snap = json.loads(snap_now_bytes.decode("utf-8"))
+                    except (OSError, UnicodeError, ValueError) as exc:
+                        drift_reason = f"frozen readiness snapshot unreadable during review commit: {exc}"
+                if not drift_reason and (rv_dir / f"{sha}.revoked.json").exists():
+                    drift_reason = "revoked readiness review record appeared during commit"
+                if not drift_reason:
+                    with tempfile.TemporaryDirectory(prefix="fm-reverify-") as tmp_dir:
+                        tmp_reverify = Path(tmp_dir) / "reverify.json"
+                        reverify_args = [
+                            "--freeze-snapshot", str(tmp_reverify),
+                            "--pr-url", url,
+                            "--base-tip", base,
+                            "--live-data-dir", str(home.data / task),
+                            "--snapshot-nonce", nonce,
+                        ]
+                        res2, _, err2 = check_guard_readiness(
+                            home, task, worktree, base, sha,
+                            snap_info.get("author_families") or None,
+                            record_dir=Path(snap_info["pack_dir"]),
+                            extra_args=reverify_args,
+                        )
+                        if err2 or not res2 or not res2.get("ok") or not tmp_reverify.is_file():
+                            drift_reason = err2 or "post-record readiness check failed"
+                        elif parsed and res2.get("inputs_sha256") != parsed.get("inputs_sha256"):
+                            drift_reason = "readiness inputs_sha256 drifted during review commit"
+                        else:
+                            try:
+                                new_snap = json.loads(tmp_reverify.read_text(encoding="utf-8"))
+                            except (OSError, UnicodeError, ValueError) as exc:
+                                drift_reason = f"post-record snapshot unreadable: {exc}"
+                            else:
+                                for cmp_key in ("head_sha", "base_sha", "base_tip_sha", "surface_tree_sha", "pack_digests", "input_digests", "live_input_digests"):
+                                    if new_snap.get(cmp_key) != orig_snap.get(cmp_key):
+                                        drift_reason = f"readiness snapshot {cmp_key} drifted during review commit"
+                                        break
+                        if tmp_reverify.exists():
+                            try:
+                                os.chmod(tmp_reverify, 0o600)
+                            except OSError:
+                                pass
+
+        if drift_reason:
+            _append_ledger_json_entry(
+                rv_dir / f"{sha}.revoked.json",
+                {"report_path": str(final_report_path), "report_sha256": rep_sha, "snapshot_sha256": snap_sha, "reason": drift_reason},
+            )
+            pending_path.unlink(missing_ok=True)
+            snap_path.unlink(missing_ok=True)
+            return False, "revoked", drift_reason
+
+        _append_ledger_json_entry(
+            rv_dir / f"{sha}.committed.json",
+            {"report_path": str(final_report_path), "report_sha256": rep_sha, "snapshot_sha256": snap_sha, "nonce": nonce},
+        )
+        pending_path.unlink(missing_ok=True)
+        return True, "", ""
+
+
 def request_read(home, task, url, sha, base, side, meta, view, plan, model_id, covers, prior_fail=None, reask=""):
     worktree, number = meta.get("worktree", ""), PR_URL.fullmatch(url).group(3)
     if not os.path.isabs(worktree):
         return "diff unavailable: the task records no absolute worktree"
     author_families = {a["family"] for a in (plan.get("groups") or {}).get("ship", []) if isinstance(a, dict) and a.get("family")}
-    readiness_first = None
-    scope_first = ""
+    snap_first = None
     if prior_fail is None:
-        readiness_first, scope_first, problem = check_guard_readiness(home, task, worktree, base, sha, author_families)
-        if problem:
-            return problem
+        snap_first = verify_non_repair_readiness(home, task, url, sha, base, side, meta, view, author_families=author_families, freeze=True)
+        if not snap_first["ok"]:
+            return snap_first["error"]
     dod_texts = []
     contract, absent, packed_brief_sha = contract_text_with_brief(home, task, dod_texts)
     if absent:
@@ -1474,35 +1989,44 @@ def request_read(home, task, url, sha, base, side, meta, view, plan, model_id, c
     (review_dir / "dod-items.txt").write_text(
         "".join(f"{item['tier']} {item['stage']} {ident}\n" for ident, item in dod_ids.items()), encoding="utf-8")
     again = gh_view(url)
-    if not again or again["headRefOid"] != sha:
-        return "the head moved while the review pack was built"
+    if not again or again["headRefOid"] != sha or again.get("baseRefOid") != base:
+        return "the head or base moved while the review pack was built"
     (review_dir / "target.md").write_text(target_text(url, sha, again), encoding="utf-8")
     copy_records(home, task, review_dir)
-    # Cooperative-writer pre-dispatch freshness check (no blocking lock so exempt-p12
-    # and read-only task dirs are never delayed or broken; unsynchronized external OS
-    # writers racing Popen are outside userspace scope).
     if prior_fail is None:
         record_dir = home.data / task
-        readiness_second, scope_second, problem = check_guard_readiness(home, task, worktree, base, sha, author_families)
+        scopes_now, s_err = read_meta_all_scopes(home, task)
+        if s_err:
+            return f"guard readiness gate failed: {s_err}"
+        rdir_check = Path(snap_first["pack_dir"]) if snap_first.get("in_scope") else record_dir
+        readiness_second, scope_second, problem = check_guard_readiness(home, task, worktree, base, sha, author_families, record_dir=rdir_check)
         if problem:
             return problem
-        if scope_second != scope_first or readiness_second["inputs_sha256"] != readiness_first["inputs_sha256"]:
+        readiness_first = snap_first["parsed"]
+        if readiness_second["inputs_sha256"] != readiness_first["inputs_sha256"]:
             return "guard readiness inputs changed while the review pack was built"
         contract_after, absent_after, brief_sha_after = contract_text_with_brief(home, task)
         if absent_after or contract_after != contract_base or brief_sha_after != packed_brief_sha:
             return "contract sources changed while the review pack was built"
-        live_err = _verify_live_readiness_digests(home, task, record_dir, readiness_second, scope_second)
+        live_err = _verify_live_readiness_digests(home, task, record_dir, readiness_first, scopes_now)
         if live_err:
             return live_err
     run_dir = review_dir.parent / (review_dir.name + ".run")
     run_dir.mkdir(mode=0o700, exist_ok=True)
-    request = {"at": int(time.time()), "model": model_id, "dir": str(review_dir), "head": sha, "covers": covers,
+    request = {"at": int(time.time()), "model": model_id, "dir": str(review_dir), "head": sha, "base": base, "covers": covers,
                "runner": runner, "pr": url, "root": meta.get("project", ""), "argv_model": model_id,
                "closure_of": prior_fail["head"] if prior_fail is not None else None}
+    if snap_first and snap_first.get("in_scope"):
+        request["verified_snapshot_sha256"] = snap_first["snapshot_sha256"]
+        request["snapshot_nonce"] = snap_first["snapshot_nonce"]
+        request["verified_pack_dir"] = snap_first["pack_dir"]
     write_atomic(run_dir / "request.json", json.dumps(request, indent=1) + "\n")
     head = side.head(sha)
     head["attempts"][model_id] = {"state": "requested", "at": request["at"], "dir": str(review_dir), "covers": covers,
                                   "dod": dod_ids}
+    if snap_first and snap_first.get("in_scope"):
+        head["attempts"][model_id]["verified_snapshot_sha256"] = snap_first["snapshot_sha256"]
+        head["attempts"][model_id]["snapshot_nonce"] = snap_first["snapshot_nonce"]
     side.save()
     lock = open(run_dir / "lock", "a+")
     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -1593,8 +2117,8 @@ def _resolve_pinned_contract_sha256(home, task, meta):
 def try_dod_registry_carryover(home, task, url, sha, base, meta, side, plan):
     """Carry over an exact (contract_sha256, merge_base_sha, surface_tree_sha) isolated PASS from dod-registry.jsonl.
 
-    Returns True when a qualifying isolated PASS was verified and recorded into state/review-records.jsonl
-    so no duplicate LLM review runs.
+    Returns 'carried' when a qualifying isolated PASS was verified and committed, 'held' when
+    enforcement-plane or design-gate readiness refused/drifted, or 'none' when no carryover applies.
     """
     ep_err = check_enforcement_plane_diff(home, task, sha, base, meta)
     if ep_err:
@@ -1605,117 +2129,168 @@ def try_dod_registry_carryover(home, task, url, sha, base, meta, side, plan):
                 f"held: {ep_err[:240]}",
                 f"{ep_err} at {sha[:12]}",
             )
-        return False
-    dod_reg = BIN / "fm-dod-registry.py"
-    if not dod_reg.is_file():
-        return False
+        return "held"
     worktree = (meta or {}).get("worktree", "")
     if not worktree or not os.path.isdir(worktree):
-        return False
-    dod_id, contract_sha = _resolve_pinned_contract_sha256(home, task, meta)
-    if not contract_sha:
-        return False
-    # If rulings or steering notes exist for this task, do not carry over a pre-ruling standalone PASS.
-    for ruling_cand in (home.data / task / "rulings.md", home.state / f"{task}.rulings", home.state / f"{task}.steering"):
-        try:
-            if ruling_cand.is_file() and not ruling_cand.is_symlink():
-                if ruling_cand.read_text(encoding="utf-8", errors="replace").strip():
-                    return False
-        except OSError:
-            return False
-    tree_proc = run(["git", "-C", worktree, "rev-parse", "--verify", f"{sha}^{{tree}}"])
-    if tree_proc.returncode != 0 or not SHA.fullmatch(tree_proc.stdout.strip()):
-        return False
-    tree_sha = tree_proc.stdout.strip()
-    mb_proc = run(["git", "-C", worktree, "merge-base", base, sha])
-    if mb_proc.returncode != 0 or not SHA.fullmatch(mb_proc.stdout.strip()):
-        return False
-    merge_base_sha = mb_proc.stdout.strip()
+        return "none"
     author_fams = sorted({
         a["family"]
         for authors in (plan.get("groups") or {}).values()
         for a in authors
         if isinstance(a, dict) and a.get("family")
     })
-    if not author_fams:
-        return False
-    cmd = [
-        sys.executable, str(dod_reg), "verify-carryover",
-        "--surface-tree-sha", tree_sha,
-        "--base-sha", merge_base_sha,
-        "--contract-sha256", contract_sha,
-        "--author-families", ",".join(author_fams),
-        "--json",
-    ]
-    if dod_id:
-        cmd.extend(["--dod-id", dod_id])
-    cov = run(cmd, home)
-    if cov.returncode != 0:
-        return False
-    try:
-        payload = json.loads(cov.stdout)
-    except ValueError:
-        return False
-    if not isinstance(payload, dict) or payload.get("ok") is not True:
-        return False
-    orig_report = Path(payload.get("report_path") or "")
-    if not orig_report.is_file() or orig_report.is_symlink():
-        return False
-    verified_receipt, receipt_err = verified_skill_receipt_sha256(
-        orig_report, {"skill_receipt_sha256": payload.get("skill_receipt_sha256")}
-    )
-    if receipt_err or not verified_receipt:
-        return False
-    orig_sha = payload.get("commit_sha") or payload.get("surface_tree_sha") or ""
-    verdict, facts, protected, problem = parse_report(orig_report, orig_sha) if orig_sha else (None, {}, None, "missing sha")
-    if problem or verdict != "PASS" or len(facts) < 3 or protected in ("missing", "malformed"):
-        return False
-    dod_texts = []
-    _, absent, _ = contract_text_with_brief(home, task, dod_texts)
-    if absent:
-        return False
-    dod_ids, unreadable = dod_item_ids(dod_texts)
-    if unreadable or not dod_ids:
-        return False
-    grade_problem, _ = dod_grades(orig_report, dod_ids)
-    if grade_problem:
-        return False
-    # Write a head-bound carry-over report under the task's auto-review directory preserving the original report body.
-    carried_dir = home.root / f"{task}.d" / f"{sha[:12]}-dod-carryover"
-    carried_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
-    orig_lines = orig_report.read_text(encoding="utf-8", errors="replace").splitlines()
-    carried_text = "\n".join([
-        f"VERDICT: PASS head={sha}",
-        f"<!-- carried-over from dod-registry dod_id={payload['dod_id']} contract_sha256={payload['contract_sha256']} surface_tree_sha={tree_sha} -->",
-        *orig_lines[1:],
-    ]) + "\n"
-    carried_report = carried_dir / "review.md"
-    carried_report.write_text(carried_text, encoding="utf-8")
+    with _ReadinessLock(home, task) as rlock:
+        if rlock.busy:
+            if side is not None:
+                phase(side, sha, "held", "readiness lock busy during dod-registry carryover")
+                emit(home, task, side, sha, "readiness-lock-busy", "held: readiness lock busy during dod-registry carryover")
+            return "held"
+        snap = verify_non_repair_readiness(home, task, url, sha, base, side, meta, None, author_families=author_fams, freeze=True)
+        if not snap["ok"]:
+            if side is not None:
+                reason = f"review pack not built: {snap['error'][:200]}"
+                phase(side, sha, "held", reason)
+                emit(home, task, side, sha, f"pack:{snap['error'][:120]}", f"held: {reason}", f"{reason} at {sha[:12]}")
+            return "held"
 
-    groups = {g: sorted({a["model"] for a in authors}) for g, authors in plan["groups"].items()}
-    covered = sorted(plan["groups"])
-    rec_cmd = [
-        sys.executable, str(BIN / "fm-review-record.py"), "review",
-        "--pr", url, "--head", sha, "--verdict", "PASS",
-        "--reader-model", payload["reader_model"],
-        "--author-groups", json.dumps(groups),
-        "--covered-groups", json.dumps(covered),
-        "--report", str(carried_report),
-        "--dod-grades-verified",
-        "--skill-receipt-sha256", verified_receipt,
-        "--dod-id", payload["dod_id"],
-        "--surface-tree-sha", tree_sha,
-    ]
-    for key, _ in FACTS:
-        rec_cmd.extend([f"--{key.replace('_', '-')}", facts[key]])
-    rec = run(rec_cmd, home)
-    if rec.returncode != 0:
-        return False
-    emit(
-        home, task, side, sha, f"dod-carryover:{payload['dod_id']}",
-        f"carried PASS from dod-registry {payload['dod_id']} (tree {tree_sha[:12]}, reader {payload['reader_model']}); skipped duplicate LLM review",
-    )
-    return True
+        dod_reg = BIN / "fm-dod-registry.py"
+        if not dod_reg.is_file():
+            return "none"
+        dod_id, contract_sha = _resolve_pinned_contract_sha256(home, task, meta)
+        if not contract_sha or not author_fams:
+            return "none"
+        # If rulings or steering notes exist for this task, do not carry over a pre-ruling standalone PASS.
+        for ruling_cand in (home.data / task / "rulings.md", home.state / f"{task}.rulings", home.state / f"{task}.steering"):
+            try:
+                if ruling_cand.is_file() and not ruling_cand.is_symlink():
+                    if ruling_cand.read_text(encoding="utf-8", errors="replace").strip():
+                        return "none"
+            except OSError:
+                return "none"
+        tree_proc = run(["git", "-C", worktree, "rev-parse", "--verify", f"{sha}^{{tree}}"])
+        if tree_proc.returncode != 0 or not SHA.fullmatch(tree_proc.stdout.strip()):
+            return "none"
+        tree_sha = tree_proc.stdout.strip()
+        mb_proc = run(["git", "-C", worktree, "merge-base", base, sha])
+        if mb_proc.returncode != 0 or not SHA.fullmatch(mb_proc.stdout.strip()):
+            return "none"
+        merge_base_sha = mb_proc.stdout.strip()
+        cmd = [
+            sys.executable, str(dod_reg), "verify-carryover",
+            "--surface-tree-sha", tree_sha,
+            "--base-sha", merge_base_sha,
+            "--contract-sha256", contract_sha,
+            "--author-families", ",".join(author_fams),
+            "--json",
+        ]
+        if dod_id:
+            cmd.extend(["--dod-id", dod_id])
+        cov = run(cmd, home)
+        if cov.returncode != 0:
+            return "none"
+        try:
+            payload = json.loads(cov.stdout)
+        except ValueError:
+            return "none"
+        if not isinstance(payload, dict) or payload.get("ok") is not True:
+            return "none"
+        orig_report = Path(payload.get("report_path") or "")
+        if not orig_report.is_file() or orig_report.is_symlink():
+            return "none"
+        verified_receipt, receipt_err = verified_skill_receipt_sha256(
+            orig_report, {"skill_receipt_sha256": payload.get("skill_receipt_sha256")}
+        )
+        if receipt_err or not verified_receipt:
+            return "none"
+        orig_sha = payload.get("commit_sha") or payload.get("surface_tree_sha") or ""
+        verdict, facts, protected, problem = parse_report(orig_report, orig_sha) if orig_sha else (None, {}, None, "missing sha")
+        if problem or verdict != "PASS" or len(facts) < 3 or protected in ("missing", "malformed"):
+            return "none"
+        dod_texts = []
+        _, absent, _ = contract_text_with_brief(home, task, dod_texts)
+        if absent:
+            return "none"
+        dod_ids, unreadable = dod_item_ids(dod_texts)
+        if unreadable or not dod_ids:
+            return "none"
+        grade_problem, _ = dod_grades(orig_report, dod_ids)
+        if grade_problem:
+            return "none"
+
+        orig_lines = orig_report.read_text(encoding="utf-8", errors="replace").splitlines()
+        groups = {g: sorted({a["model"] for a in authors}) for g, authors in plan["groups"].items()}
+        covered = sorted(plan["groups"])
+
+        if snap.get("in_scope"):
+            snap_nonce = snap["snapshot_nonce"]
+            snap_sha = snap["snapshot_sha256"]
+            carried_text = "\n".join([
+                f"VERDICT: PASS head={sha}",
+                f"<!-- verified-snapshot: {snap_sha} nonce={snap_nonce} base_tip_sha={base} surface_tree_sha={tree_sha} -->",
+                f"<!-- carried-over from dod-registry dod_id={payload['dod_id']} contract_sha256={payload['contract_sha256']} surface_tree_sha={tree_sha} -->",
+                *orig_lines[1:],
+            ]) + "\n"
+            final_report_path = home.state / f"{task}.readiness-verified" / sha / f"dod-carryover-review-{snap_nonce}.md"
+
+            def build_carry_cmds(frep_path):
+                rec_cmd = [
+                    sys.executable, str(BIN / "fm-review-record.py"), "review",
+                    "--pr", url, "--head", sha, "--verdict", "PASS",
+                    "--reader-model", payload["reader_model"],
+                    "--author-groups", json.dumps(groups),
+                    "--covered-groups", json.dumps(covered),
+                    "--report", frep_path,
+                    "--dod-grades-verified",
+                    "--skill-receipt-sha256", verified_receipt,
+                    "--dod-id", payload["dod_id"],
+                    "--surface-tree-sha", tree_sha,
+                ]
+                for key, _ in FACTS:
+                    rec_cmd.extend([f"--{key.replace('_', '-')}", facts[key]])
+                return [rec_cmd]
+
+            ok_tx, _, detail_tx = _commit_snapshot_pass_review(
+                home, task, url, sha, base, worktree, snap, final_report_path,
+                carried_text.encode("utf-8"), build_carry_cmds,
+            )
+            if not ok_tx:
+                if side is not None:
+                    reason = f"dod-registry carryover readiness drift: {detail_tx[:180]}"
+                    phase(side, sha, "held", reason)
+                    emit(home, task, side, sha, f"dod-carryover-held:{payload['dod_id']}", f"held: {reason}", f"{reason} at {sha[:12]}")
+                return "held"
+        else:
+            carried_dir = home.root / f"{task}.d" / f"{sha[:12]}-dod-carryover"
+            carried_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+            carried_text = "\n".join([
+                f"VERDICT: PASS head={sha}",
+                f"<!-- carried-over from dod-registry dod_id={payload['dod_id']} contract_sha256={payload['contract_sha256']} surface_tree_sha={tree_sha} -->",
+                *orig_lines[1:],
+            ]) + "\n"
+            carried_report = carried_dir / "review.md"
+            carried_report.write_text(carried_text, encoding="utf-8")
+            rec_cmd = [
+                sys.executable, str(BIN / "fm-review-record.py"), "review",
+                "--pr", url, "--head", sha, "--verdict", "PASS",
+                "--reader-model", payload["reader_model"],
+                "--author-groups", json.dumps(groups),
+                "--covered-groups", json.dumps(covered),
+                "--report", str(carried_report),
+                "--dod-grades-verified",
+                "--skill-receipt-sha256", verified_receipt,
+                "--dod-id", payload["dod_id"],
+                "--surface-tree-sha", tree_sha,
+            ]
+            for key, _ in FACTS:
+                rec_cmd.extend([f"--{key.replace('_', '-')}", facts[key]])
+            rec = run(rec_cmd, home)
+            if rec.returncode != 0:
+                return "none"
+        emit(
+            home, task, side, sha, f"dod-carryover:{payload['dod_id']}",
+            f"carried PASS from dod-registry {payload['dod_id']} (tree {tree_sha[:12]}, reader {payload['reader_model']}); skipped duplicate LLM review",
+        )
+        return "carried"
 
 
 def check_enforcement_plane_diff(home, task, sha, base, meta):
@@ -1804,6 +2379,30 @@ def advance(home, task, url, meta, side):
     if is_repair_lane(meta, view):
         merge_repair_lane(home, task, url, sha, side, meta)
         return
+    rv_err = _ensure_rv_clean_for_head(home, task, sha)
+    if rv_err:
+        phase(side, sha, "held", rv_err)
+        emit(home, task, side, sha, f"readiness-tx:{sha[:12]}", f"held: {rv_err}", f"{rv_err} at {sha[:12]}")
+        return
+    has_existing_pass = False
+    try:
+        record = load_record_module()
+        with record.ledger(False, home.home) as fd:
+            _, ledger_rows = record.newest(fd, record.canonical_pr(url))
+        has_existing_pass = any(
+            r.get("kind") == "review" and r.get("verdict") == "PASS" and not r.get("repair_lane")
+            for r in ledger_rows
+        )
+    except Exception:
+        has_existing_pass = False
+    rv_dir = home.state / f"{task}.readiness-verified"
+    if has_existing_pass and not (rv_dir / f"{sha}.json").exists():
+        snap_pre = verify_non_repair_readiness(home, task, url, sha, base, side, meta, view, freeze=True)
+        if not snap_pre["ok"]:
+            reason = f"review pack not built: {snap_pre['error'][:200]}"
+            phase(side, sha, "held", reason)
+            emit(home, task, side, sha, f"pack:{snap_pre['error'][:120]}", f"held: {reason}", f"{reason} at {sha[:12]}")
+            return
     outcome = verify(home, task, url, sha, base)
     error = outcome.get("error") or {}
     if outcome.get("ok") is True:
@@ -1861,13 +2460,22 @@ def advance(home, task, url, meta, side):
         emit(home, task, side, sha, "nothing-to-read", f"held: {reason} at {sha[:12]}",
              f"{reason} at {sha[:12]}, yet verify does not accept it: {str(error.get('message', ''))[:160]}")
         return
-    if try_dod_registry_carryover(home, task, url, sha, base, meta, side, plan):
-        outcome = verify(home, task, url, sha, base)
-        if outcome.get("ok") is True and outcome.get("basis") == "independent-review":
-            merge(home, task, url, sha, side, meta, outcome.get("carried_from") or sha)
-        side.save()
-        return
     failed_heads, prior_fail = prior_fail_streak(home, url, sha, side=side)
+    if prior_fail is None:
+        carry_res = try_dod_registry_carryover(home, task, url, sha, base, meta, side, plan)
+        if carry_res == "held":
+            side.save()
+            return
+        if carry_res == "carried":
+            outcome = verify(home, task, url, sha, base)
+            if outcome.get("ok") is True and outcome.get("basis") == "independent-review":
+                merge(home, task, url, sha, side, meta, outcome.get("carried_from") or sha)
+            else:
+                reason = "dod-registry carryover failed post-record verify"
+                phase(side, sha, "held", reason)
+                emit(home, task, side, sha, "dod-carryover-unverified", f"held: {reason} at {sha[:12]}")
+            side.save()
+            return
     redesign_check = load_redesign_module().check_redesign(
         url=url,
         sha=sha,
@@ -2004,6 +2612,22 @@ def carried_note(carry):
 
 def merge(home, task, url, sha, side, meta, read_sha):
     head = side.head(sha)
+    rv_dir = home.state / f"{task}.readiness-verified"
+    if (rv_dir / f"{sha}.json").exists() or (rv_dir / f"{read_sha}.json").exists() or rv_dir.exists():
+        live_view = gh_view(url)
+        if not live_view or live_view.get("headRefOid") != sha:
+            reason = "live PR head moved before merge dispatch"
+            phase(side, sha, "held", reason)
+            emit(home, task, side, sha, "pre-merge-head-moved", f"held: {reason} at {sha[:12]}")
+            return
+        worktree = (meta or {}).get("worktree", "")
+        if worktree and os.path.isdir(worktree):
+            _, _, r_err = check_guard_readiness(home, task, worktree, live_view["baseRefOid"], sha, None)
+            if r_err:
+                phase(side, sha, "held", r_err[:240])
+                emit(home, task, side, sha, f"pre-merge-readiness:{hashlib.sha256(r_err.encode()).hexdigest()[:12]}",
+                     f"held: {r_err[:240]}", f"{r_err} at {sha[:12]}")
+                return
     reasons = protected_reasons(url, read_sha, meta)
     if reasons:
         # Not terminal: the evidence is read again every pass, so a readable report or a repaired history is judged anew.

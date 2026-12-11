@@ -183,6 +183,39 @@ PY
   }]
 }
 JSON
+  local pre_sha sess_file sess_sha
+  pre_sha=$(python3 -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$rec/pre-code-check.md")
+  sess_file="$case_dir/state/task-x1.pre-code-session-r1.jsonl"
+  python3 - "$sess_file" "task-x1" "$plan_sha" "$design_sha" "$reviewer" <<'PY'
+import json, sys
+p, tid, psha, dsha, rev = sys.argv[1:6]
+rows = [
+    {"type": "user", "message": {"role": "user", "content": f"task={tid} Plan-SHA256: {psha} Design-SHA256: {dsha}"}},
+    {"type": "assistant", "message": {"role": "assistant", "model": rev, "content": [{"type": "text", "text": "Verdict: PASS"}]}},
+]
+open(p, "w", encoding="utf-8").write("\n".join(json.dumps(r) for r in rows) + "\n")
+PY
+  sess_sha=$(python3 -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$sess_file")
+  cat > "$case_dir/state/task-x1.pre-code-seal.json" <<JSON
+{
+  "schema": "fm-pre-code-seal.v1",
+  "task_id": "task-x1",
+  "seal_kind": "pre-code",
+  "base_sha_at_seal": "$base",
+  "head_commits_at_seal": 0,
+  "pre_code_clean_worktree": true,
+  "sealed_epoch": 1600000600,
+  "case_plan_sha256": "$plan_sha",
+  "eval_plan_sha256": "",
+  "design_sha256": "$design_sha",
+  "pre_code_check_sha256": "$pre_sha",
+  "round": 1,
+  "pre_code_verdict": "PASS",
+  "authenticated_served_models": ["$reviewer"],
+  "session_receipt_path": "$sess_file",
+  "session_receipt_sha256": "$sess_sha"
+}
+JSON
 }
 
 test_auto_review_guard_readiness_gate() {
@@ -313,9 +346,16 @@ SH
     FM_GUARD_READINESS_CONFIG="$explicit" auto_step "$case_dir"
     expect_code 0 "$(auto_calls "$case_dir")" "R17(c) $scenario: mid-pack mutation must abort dispatch (0 readers)"
     want="held: review pack not built: guard readiness"
-    [ "$scenario" != case_plan_md ] || want="$want inputs changed while the review pack was built"
-    case $(auto_state "$case_dir") in "$want"*) ;;
-      *) fail "R17(c) $scenario: expected '$want' hold, got: $(auto_state "$case_dir")" ;; esac
+    case $(auto_state "$case_dir") in
+      "$want"*) ;;
+      *) fail "R17(c) $scenario: expected '$want' hold, got: $(auto_state "$case_dir")" ;;
+    esac
+    if [ "$scenario" = case_plan_md ]; then
+      case $(auto_state "$case_dir") in
+        *"inputs changed while the review pack was built"*|*"live data input case-plan.md changed after readiness snapshot was frozen"*) ;;
+        *) fail "R17(c) $scenario: expected case-plan.md change hold, got: $(auto_state "$case_dir")" ;;
+      esac
+    fi
     if [ -n "$target" ]; then
       cp -p "$case_dir/pristine" "$target"
       # R13(f) behavioral sensitivity control (no source-byte pinning, quote-safe sibling path lookup):
@@ -502,8 +542,8 @@ if not any("cannot alias brief.md" in item for item in absent):
     raise SystemExit(f"expected alias refusal, got absent={absent}")
 PY
 
-  # A pre-recorded cross-family PASS under guard_design_scope=strict must STILL hold on missing readiness (0 readers, 0 merges),
-  # then auto-merge with 0 additional readers once valid readiness.json is written.
+  # A pre-recorded cross-family PASS outside kernel-denied readiness-verified/ stays held even once readiness.json exists;
+  # a supervisor-committed snapshot PASS in state/task-x1.readiness-verified/ auto-merges cleanly with 0 extra readers.
   case_dir=$(auto_case gr-prerecorded-strict claude-opus-4-6)
   cfg="$case_dir/guard-cfg.md"; printf '# cfg\n' > "$cfg"
   printf 'guard_design_scope=strict\n' >> "$case_dir/state/task-x1.meta"
@@ -521,9 +561,58 @@ PY
     *) fail "prerecorded strict hold expected readiness hold, got: $(auto_state "$case_dir")" ;; esac
   auto_write_strict_readiness "$case_dir" "$cfg" "$base" "$h1" "claude-opus-4-6" "gpt-5.4"
   FM_GUARD_READINESS_CONFIG="$cfg" auto_step "$case_dir"
-  expect_code 0 "$(auto_calls "$case_dir")" "prerecorded strict merge after readiness must still dispatch 0 additional readers"
+  expect_code 0 "$(auto_calls "$case_dir")" "uncommitted external PASS must still dispatch 0 readers and refuse merge"
+  case $(auto_state "$case_dir") in "held: review pack not built: guard readiness gate failed:"*) ;;
+    *) fail "uncommitted external PASS expected readiness hold even with readiness.json, got: $(auto_state "$case_dir")" ;; esac
+
+  case_dir=$(auto_case gr-prerecorded-committed claude-opus-4-6)
+  cfg="$case_dir/guard-cfg.md"; printf '# cfg\n' > "$cfg"
+  printf 'guard_design_scope=strict\n' >> "$case_dir/state/task-x1.meta"
+  base=$(cat "$case_dir/github-base"); h1=$(auto_sha "$case_dir" h1)
+  auto_write_strict_readiness "$case_dir" "$cfg" "$base" "$h1" "claude-opus-4-6" "gpt-5.4"
+  FM_HOME="$case_dir/home" FM_STATE_OVERRIDE="$case_dir/state" FM_DATA_OVERRIDE="$case_dir/home/data" \
+    FM_PR_GH_BIN="$case_dir/fakebin/gh" FM_GUARD_READINESS_CONFIG="$cfg" \
+    FM_TEST_GH_VIEW_JSON="$case_dir/github-view.json" FM_TEST_GH_VIEW_CURRENT="$case_dir/github-view-current.json" \
+    FM_TEST_GH_HEAD="$case_dir/github-head" FM_TEST_GH_LOG="$case_dir/gh.log" PATH="$case_dir/fakebin:$PATH" \
+    python3 - "$ROOT" "$case_dir" "$cfg" "$base" "$h1" "$AUTO_URL" <<'PY' || fail "failed to commit supervisor PASS fixture"
+import importlib.util, json, os, sys
+from pathlib import Path
+root, cdir, cfg, base, h1, url = sys.argv[1:7]
+spec = importlib.util.spec_from_file_location("ar", os.path.join(root, "bin/fm-pr-auto-review.py"))
+ar = importlib.util.module_from_spec(spec); spec.loader.exec_module(ar)
+home = ar.Home()
+meta = ar.read_meta(home, "task-x1")
+side = ar.Sidecar(home, "task-x1", url)
+snap = ar.verify_non_repair_readiness(home, "task-x1", url, h1, base, side, meta, freeze=True)
+assert snap["ok"] and snap["in_scope"], snap
+nonce, snap_sha = snap["snapshot_nonce"], snap["snapshot_sha256"]
+rep_path = home.state / "task-x1.readiness-verified" / h1 / f"review-gpt-5.4-{nonce}.md"
+rep_bytes = (
+    f"VERDICT: PASS head={h1}\n"
+    f"<!-- verified-snapshot: {snap_sha} nonce={nonce} -->\n"
+    "- Loosens a deny or allow list: no\n"
+    "- Widens what a guard permits: no\n"
+    "- Touches customer data, billing or spend: no\n"
+    "Protected class: no - routine\n"
+    "VERDICT: PASS\n"
+).encode("utf-8")
+ok_tx, status_tx, detail_tx = ar._commit_snapshot_pass_review(
+    home, "task-x1", url, h1, base, meta["worktree"], snap, rep_path, rep_bytes,
+    lambda fp: [[
+        sys.executable, os.path.join(root, "bin/fm-review-record.py"), "review",
+        "--pr", url, "--head", h1, "--verdict", "PASS", "--reader-model", "gpt-5.4",
+        "--author-groups", json.dumps({"ship": ["claude-opus-4-6"]}),
+        "--covered-groups", json.dumps(["ship"]), "--report", fp,
+        "--loosens-deny-allow-list", "no", "--widens-guard", "no", "--customer-data-billing-spend", "no",
+        "--dod-grades-verified", "--skill-receipt-sha256", "1" * 64,
+    ]]
+)
+assert ok_tx, (status_tx, detail_tx)
+PY
+  FM_GUARD_READINESS_CONFIG="$cfg" auto_step "$case_dir"
+  expect_code 0 "$(auto_calls "$case_dir")" "supervisor-committed strict merge after readiness must still dispatch 0 additional readers"
   [ "$(auto_state "$case_dir")" = "merged $AUTO_URL" ] \
-    || fail "prerecorded strict merge after readiness expected merged, got: $(auto_state "$case_dir")"
+    || fail "supervisor-committed strict merge expected merged, got: $(auto_state "$case_dir")"
 
   pass "R1/R2/R3/R11/R17(b,c)/R13(f) auto-review readiness gate, exemptions, closure preservation, fail-closed and TOCTOU hold"
 }

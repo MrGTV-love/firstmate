@@ -27,17 +27,25 @@ node - "$ROOT" "$TMP_ROOT" <<'JS'
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { pathToFileURL } = require('node:url');
 const { execFileSync } = require('node:child_process');
 
+(async () => {
 const root = process.argv[2];
 const tmpRoot = process.argv[3];
+const { EXTERNAL_TRIGGER_SKILLS, loadMandatoryTriggerTable } = await import(
+  pathToFileURL(path.join(root, 'bin/fm-skill-index.mjs')).href
+);
 const trigPath = path.join(root, '.agents/skills/agent-skill-trigger-index/triggers.json');
 const manifest = JSON.parse(fs.readFileSync(trigPath, 'utf8'));
 
 assert.equal(manifest.schema, 'fm-mandatory-triggers.v1');
 assert.ok(Array.isArray(manifest.triggers) && manifest.triggers.length >= 8, 'expected >= 8 triggers');
 
-const externalTriggerSkills = new Set(['no-mistakes', 'quota-axi']);
+const externalTriggerSkills = new Set(EXTERNAL_TRIGGER_SKILLS);
+for (const expectedExternal of ['no-mistakes', 'quota-axi', 'guard-design', 'eval-design', 'hook-design', 'hook-audit']) {
+  assert.ok(externalTriggerSkills.has(expectedExternal), `EXTERNAL_TRIGGER_SKILLS missing ${expectedExternal}`);
+}
 const seenIds = new Set();
 for (const t of manifest.triggers) {
   assert.ok(typeof t.id === 'string' && t.id.trim() && !seenIds.has(t.id), `duplicate or empty trigger id: ${t.id}`);
@@ -64,6 +72,70 @@ assert.ok(Array.isArray(built.mandatory_triggers), 'compiled index must include 
 assert.equal(built.mandatory_triggers.length, manifest.triggers.length);
 assert.ok(built.mandatory_triggers.some((t) => t.id === 'secondmate' && t.skills.includes('secondmate-provisioning')));
 assert.ok(built.mandatory_triggers.some((t) => t.id === 'diagnostic-reasoning-repeat' && t.skills.includes('diagnostic-reasoning')));
+assert.ok(built.mandatory_triggers.some((t) => t.id === 'guard-design-gate' && t.skills.includes('guard-design')));
+assert.ok(built.mandatory_triggers.some((t) => t.id === 'eval-design-gate' && t.skills.includes('eval-design')));
+assert.ok(built.mandatory_triggers.some((t) => t.id === 'hook-design-gate' && t.skills.includes('hook-design')));
+assert.ok(
+  built.mandatory_triggers.some(
+    (t) => t.id === 'guard-hook-audit-scout' && t.skills.includes('guard-design') && t.skills.includes('hook-audit') && !t.skills.includes('ship-landing')
+  )
+);
+
+// Verify unknown external skill under a real fmRoot catalog triggers fallback (never trusting spoofed external names),
+// and forward-compatible extra fields on valid triggers compile cleanly.
+const compatRoot = path.join(tmpRoot, 'compat-trig-root');
+fs.mkdirSync(path.join(compatRoot, '.agents/skills/agent-skill-trigger-index'), { recursive: true });
+for (const t of manifest.triggers) {
+  for (const sk of t.skills) {
+    if (!externalTriggerSkills.has(sk)) {
+      fs.mkdirSync(path.join(compatRoot, '.agents/skills', sk), { recursive: true });
+      fs.writeFileSync(path.join(compatRoot, '.agents/skills', sk, 'SKILL.md'), `---\nname: ${sk}\n---\n`);
+    }
+  }
+}
+const compatDoc = {
+  ...manifest,
+  extra_top_level: { version: 2 },
+  triggers: manifest.triggers.map((t) => ({ ...t, future_meta: 'allowed' })),
+};
+fs.writeFileSync(path.join(compatRoot, '.agents/skills/agent-skill-trigger-index/triggers.json'), JSON.stringify(compatDoc));
+const compatLoaded = loadMandatoryTriggerTable(compatRoot);
+assert.ok(!compatLoaded.content_sha256.startsWith('fallback:'), `forward-compatible fields must load cleanly, got ${compatLoaded.content_sha256}`);
+
+const badExtDoc = {
+  ...manifest,
+  triggers: [...manifest.triggers, { id: 'evil-ext', pattern: '\\bevil\\b', flags: '', skills: ['unregistered-external-skill'] }],
+};
+const badExtRoot = path.join(tmpRoot, 'bad-ext-root');
+fs.mkdirSync(path.join(badExtRoot, '.agents/skills/agent-skill-trigger-index'), { recursive: true });
+for (const t of manifest.triggers) {
+  for (const sk of t.skills) {
+    if (!externalTriggerSkills.has(sk)) {
+      fs.mkdirSync(path.join(badExtRoot, '.agents/skills', sk), { recursive: true });
+      fs.writeFileSync(path.join(badExtRoot, '.agents/skills', sk, 'SKILL.md'), `---\nname: ${sk}\n---\n`);
+    }
+  }
+}
+fs.writeFileSync(path.join(badExtRoot, '.agents/skills/agent-skill-trigger-index/triggers.json'), JSON.stringify(badExtDoc));
+const badExtLoaded = loadMandatoryTriggerTable(badExtRoot);
+assert.equal(badExtLoaded.content_sha256, 'fallback:unknown_skill');
+
+const missingGateDoc = {
+  ...manifest,
+  triggers: manifest.triggers.filter((t) => t.id !== 'guard-design-gate'),
+};
+fs.writeFileSync(path.join(badExtRoot, '.agents/skills/agent-skill-trigger-index/triggers.json'), JSON.stringify(missingGateDoc));
+const missingGateLoaded = loadMandatoryTriggerTable(badExtRoot);
+assert.equal(missingGateLoaded.content_sha256, 'fallback:missing_gate_triggers');
+
+// Symlinked triggers.json falls back cleanly to built-in triggers.
+const symRoot = path.join(tmpRoot, 'sym-trig-root');
+fs.mkdirSync(path.join(symRoot, '.agents/skills/agent-skill-trigger-index'), { recursive: true });
+const extTarget = path.join(tmpRoot, 'ext-triggers.json');
+fs.writeFileSync(extTarget, fs.readFileSync(trigPath, 'utf8'));
+fs.symlinkSync(extTarget, path.join(symRoot, '.agents/skills/agent-skill-trigger-index/triggers.json'));
+const symLoaded = loadMandatoryTriggerTable(symRoot);
+assert.equal(symLoaded.content_sha256, 'fallback:absent');
 
 // Empty triggers array, non-string flags, empty pattern, or mixed invalid skill entries fall back cleanly.
 for (const badDoc of [
@@ -82,6 +154,37 @@ for (const badDoc of [
   ], { encoding: 'utf8' }));
   assert.ok(fb.mandatory_triggers.length >= 7 && fb.mandatory_triggers.some((t) => t.id === 'stale-wake'), 'malformed triggers.json must fall back to built-in wake triggers');
 }
+
+// Runtime prompt routing: Row 1-3 mutating prompts select design skills, while read-only audit selects guard-design + hook-audit (never ship-landing).
+const r1Ws = path.join(tmpRoot, 'r1-ws');
+const r1Home = path.join(tmpRoot, 'r1-home');
+const r1State = path.join(tmpRoot, 'r1-state');
+for (const sk of ['guard-design', 'eval-design', 'hook-design', 'hook-audit', 'ship-landing']) {
+  fs.mkdirSync(path.join(r1Ws, '.agents/skills', sk), { recursive: true });
+  fs.writeFileSync(path.join(r1Ws, '.agents/skills', sk, 'SKILL.md'), `---\nname: ${sk}\ndescription: Test ${sk} procedure.\nuser-invocable: false\n---\n# ${sk}\n`);
+}
+fs.mkdirSync(path.join(r1Home, 'config'), { recursive: true });
+const runPromptTurn = (turnId, prompt) => JSON.parse(execFileSync('node', [
+  path.join(root, 'bin/fm-skill-turn.mjs'), 'select',
+  '--session-id', `r1-${turnId}`, '--turn-id', turnId,
+  '--workspace', r1Ws, '--harness', 'claude-proxy',
+  '--fm-home', r1Home, '--fm-root', root, '--config-dir', path.join(r1Home, 'config'), '--state-dir', r1State,
+  '--root', `ws=${path.join(r1Ws, '.agents/skills')}`, '--only-roots',
+  '--cache', path.join(tmpRoot, 'r1-idx.json'), '--force-privacy-degraded', 'test_local',
+], { input: JSON.stringify({ prompt, assistant_summary: '' }), encoding: 'utf8' }));
+
+const r1Guard = runPromptTurn('g1', 'Update .github/workflows/ci.yml and tighten guard allowlist');
+assert.ok(r1Guard.active_skills.includes('guard-design'), `expected guard-design for Row 1 prompt, got ${r1Guard.active_skills}`);
+const r1Eval = runPromptTurn('e1', 'Build a new eval benchmark scorer and check_evidence.py gate');
+assert.ok(r1Eval.active_skills.includes('eval-design'), `expected eval-design for Row 2 prompt, got ${r1Eval.active_skills}`);
+const r1Hook = runPromptTurn('h1', 'Add a PreToolUse hook in .claude/settings.json');
+assert.ok(r1Hook.active_skills.includes('hook-design'), `expected hook-design for Row 3 prompt, got ${r1Hook.active_skills}`);
+const r1Audit = runPromptTurn('a1', 'Audit existing hooks and guards for usefulness, noise, and false trips without editing code');
+assert.ok(r1Audit.active_skills.includes('guard-design'), `expected guard-design on audit prompt, got ${r1Audit.active_skills}`);
+assert.ok(r1Audit.active_skills.includes('hook-audit'), `expected hook-audit on audit prompt, got ${r1Audit.active_skills}`);
+assert.equal(r1Audit.active_skills.includes('ship-landing'), false, 'audit prompt must never trigger ship-landing');
+assert.equal(r1Audit.active_skills.includes('hook-design'), false, 'read-only audit prompt must not trigger hook-design');
+})().catch((e) => { console.error(e); process.exit(1); });
 JS
 pass "S2-B single-owner triggers.json compiles into index.v1.json and matches agent-skill-trigger-index/SKILL.md"
 

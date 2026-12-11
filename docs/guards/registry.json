@@ -6068,6 +6068,16 @@
           "file": "bin/fm-spawn.sh",
           "match": "confinement_refuse false \"cannot derive the protected-asset write profile\"",
           "count": 1
+        },
+        {
+          "file": "bin/fm-spawn.sh",
+          "match": "confinement_refuse false \"cannot append Row 2 Seatbelt custody read-deny rules\"",
+          "count": 1
+        },
+        {
+          "file": "bin/fm-spawn.sh",
+          "match": "confinement_refuse false \"Row 2 eval-design requires macOS Seatbelt held-out custody read isolation (harness omp or claude on Darwin); refusing unconfined launch ($WRITE_CONFINEMENT)\"",
+          "count": 1
         }
       ],
       "emitters": [
@@ -8506,7 +8516,9 @@
       "emitters": [
         "bin/fm-guard-readiness.py",
         "bin/fm-pr-auto-review.py",
-        "bin/fm-review-record.py"
+        "bin/fm-prepush-check.sh",
+        "bin/fm-review-record.py",
+        "bin/fm-spawn.sh"
       ],
       "invariant": "In-scope Strict-tier guard PRs never dispatch an independent first review or pass independent review verification without valid pre-review readiness proof.",
       "layer": "runtime-block",
@@ -8537,6 +8549,26 @@
         {
           "file": "bin/fm-guard-readiness.py",
           "match": "REFUSED: guard=guard-readiness-gate rule=strict-pre-review-readiness missing=",
+          "count": 1
+        },
+        {
+          "file": "bin/fm-guard-readiness.py",
+          "match": "return isinstance(dec, str) and dec.strip().lower() in (\"deny\", \"refuse\", \"block\")",
+          "count": 1
+        },
+        {
+          "file": "bin/fm-guard-readiness.py",
+          "match": "print(f\"REFUSED: {res.get('reason')}\", file=sys.stderr)",
+          "count": 1
+        },
+        {
+          "file": "bin/fm-guard-readiness.py",
+          "match": "print(f\"REFUSED: {res.get('reason') or res.get('checker_output')}\", file=sys.stderr)",
+          "count": 1
+        },
+        {
+          "file": "bin/fm-prepush-check.sh",
+          "match": "echo \"fm-prepush-check: FAIL: design-gate readiness refused push: $check_err\" >&2",
           "count": 1
         }
       ]

@@ -1,49 +1,32 @@
 #!/usr/bin/env python3
-"""Deterministic pre-review readiness gate for Strict-tier non-P12 guard/hook/machinery work.
+"""Deterministic readiness, custody, and verification gate for Rows 1-3 design gates.
 
 Usage:
   fm-guard-readiness.py check --record-dir DIR --repo-dir REPO --base SHA --head SHA
-      [--scope SCOPE] [--require-scope] [--config-file PATH]
-      [--derived-author-families CSV] [--auto] [--json]
-
-Single owner of the mechanical pre-review readiness contract (guard-design Step 3 and Step 4):
-  1. Scope resolution (--auto): uses structured metadata (--scope strict|standard|exempt-p12),
-     presence of `<record-dir>/readiness.json`, and `docs/guards/registry.json` diff for
-     `irreversible` or `tier: "A"` guards (an edit that changes only ROUTINE_REGISTRY_FIELDS
-     bookkeeping is not a trigger). `exempt-p12` opts P12 work out immediately
-     (zero delay, no readiness-file wait). Cross-home non-ship records (--require-scope)
-     fail closed unless `readiness.json` is present or an explicit non-Strict scope is given.
-  2. Target, config, plan-hash, probe, and timing binding: validates regular non-symlink
-     artifacts (`case-plan.json`, `case-plan.sha256`, `pre-code-check.md`, `readiness.json`),
-     exact SHA-256 digests (`plan_sha256`, `config_sha256`), exact `head_sha == head` and
-     `base_sha == merge-base(base, head)`, non-empty `pre_code_probe`, and cooperative
-     pre-code timing for `case-plan.sha256` and `pre-code-check.md` (allowing `late_plan: true`
-     with reason and `late_plan_disclosed: true` in `case-plan.json`).
-  3. Pre-code different-family check: verifies `pre-code-check.md` starts with an unfenced,
-     unindented header block (`Model:`, `Verdict:`, `Plan-SHA256:`, and `Design-SHA256:` when
-     `design.md` exists; optional leading blank lines or `# Heading` permitted), contains no
-     conflicting standalone `Verdict:` line anywhere in the file (strict attestation rule, no
-     Markdown code-block exemption in the body), carries `Verdict: PASS` or
-     `Verdict: PASS WITH NOTES`, and names a known reviewer family strictly outside all known
-     author families (reconciled against `--derived-author-families`), using
-     `bin/fm-review-record.py` as the single owner of model-family derivation.
-  4. Strict JSON inventory reconciliation: parses `case-plan.json` (`schema: "fm-case-plan.v1"`)
-     with `json.loads()`, requires non-empty `callers`, `routes`, and `states` lists whose
-     every entry is a non-blank string or an object with a non-blank string value,
-     verifies `criteria_trace` covers every ID in `contract_criteria`
-     and every row in `required_cases`, and verifies `decision_point_faults` covers every
-     atomic decision ID in `decision_points` at its exact `<repo-relative-path>::<symbol>`
-     location present in `<head>` and modified in `merge_base..head`.
-
-Written limit (cooperative-agent model): file freshness checks bind validated content,
-the `case-plan.md` bytes, and timing mtimes across the check and pre-dispatch boundary;
-an unsynchronized external OS writer mutating files in the window between the final read
-and process spawn is outside userspace scope.
+      [--scope SCOPE] [--eval-scope SCOPE] [--hook-scope SCOPE] [--require-scope]
+      [--config-file PATH] [--derived-author-families CSV] [--meta-file PATH]
+      [--seal-file PATH] [--state-dir DIR] [--task-id ID] [--require-seal]
+      [--trusted-eval-receipt PATH] [--expect-eval-run ID] [--eval-custody-dir DIR]
+      [--eval-checker-sha256 HEX] [--freeze-snapshot PATH] [--pr-url URL]
+      [--base-tip SHA] [--snapshot-nonce NONCE] [--live-data-dir DIR]
+      [--auto] [--json]
+  fm-guard-readiness.py classify-diff --repo-dir REPO --base SHA --head SHA [--json]
+  fm-guard-readiness.py classify-intake --brief PATH [--contract PATH]
+      [--repo-dir REPO] [--owned-path PATH]... [--json]
+  fm-guard-readiness.py run-pre-code-check --task-id ID --record-dir DIR --repo-dir REPO
+      --base SHA [--head REF] [--state-dir DIR] [--config-dir DIR]
+      [--author-models CSV] [--model MODEL] [--round N]
+      [--eval-custody-dir DIR] [--eval-checker-sha256 HEX]
+      [--allow-late --late-reason TEXT] [--json]
+  fm-guard-readiness.py run-eval --task-id ID --record-dir DIR --repo-dir REPO
+      --head SHA [--base SHA] [--config-dir DIR] [--state-dir DIR]
+      --candidate-cmd CMD [--config-id CFG] [--run-id RUN]
+      [--eval-custody-dir DIR] [--eval-checker-sha256 HEX] [--json]
 
 Exit codes:
-  0  ready (or out of scope under --auto)
-  1  blocked or unreadable/malformed evidence
-  2  usage or invalid CLI input
+  0  ready / passed (or out of scope under --auto)
+  1  blocked, refused, or unreadable/malformed evidence
+  2  usage, removed flag/subcommand, or invalid CLI input
 """
 import argparse
 import ast
@@ -51,11 +34,18 @@ import hashlib
 import importlib.util
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+import pwd
 import re
+import secrets
+import shlex
+import shutil
 import stat
 import subprocess
 import sys
+import tempfile
+import time
+import unicodedata
 
 BIN = Path(__file__).resolve().parent
 DEFAULT_GUARD_DESIGN_SKILL = Path.home() / ".agents" / "skills" / "guard-design" / "SKILL.md"
@@ -63,11 +53,31 @@ SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 COMMIT_SHA_RE = re.compile(r"^[0-9a-f]{40}$|^[0-9a-f]{64}$")
 ID_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_.-]*$")
 LOCATION_RE = re.compile(r"^([^:\s][^:]*)::([A-Za-z_][A-Za-z0-9_]*)$")
+PR_URL_RE = re.compile(r"^https://github\.com/([A-Za-z0-9-]+)/([A-Za-z0-9._-]+)/pull/([1-9][0-9]*)/?$")
 VALID_SCOPES = {"strict", "standard", "exempt-p12"}
+VALID_EVAL_HOOK_SCOPES = {"strict", "standard"}
 VALID_FAULT_KINDS = {"absent", "unreadable", "failed", "stale", "malformed", "forged"}
 VALID_VERDICTS = {"PASS", "PASS WITH NOTES"}
+HOOK_MODES_REQ = ("intended_event", "nearby_non_event", "failure_and_interruption", "repeat_and_composition", "cost_and_side_effects")
+ROUTINE_REGISTRY_FIELDS = frozenset({"sites", "test", "layer_note", "telemetry_note", "fail_direction_note", "budget_reason", "remedy_verified", "emitters", "version"})
+HOOK_MANIFEST_EXACT = frozenset({
+    ".claude/settings.json",
+    ".claude/settings.local.json",
+    ".agents/hooks.json",
+    ".codex/hooks.json",
+    ".cursor/hooks.json",
+    ".gemini/settings.json",
+    ".pre-commit-config.yaml",
+    ".pre-commit-config.yml",
+    ".pre-commit-hooks.yaml",
+})
+HOOK_MANIFEST_RE = (
+    re.compile(r"^\.claude/mods/.+/hooks/hooks\.json$"),
+    re.compile(r"^\.grok/hooks/[^/]+\.json$"),
+)
 
 _RECORD_MODULE = []
+_RUNNER_MODULE = []
 
 
 def load_record_module():
@@ -79,6 +89,15 @@ def load_record_module():
     return _RECORD_MODULE[0]
 
 
+def load_runner_module():
+    if not _RUNNER_MODULE:
+        spec = importlib.util.spec_from_file_location("fm_review_runner", BIN / "fm-review-runner.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        _RUNNER_MODULE.append(module)
+    return _RUNNER_MODULE[0]
+
+
 def derive_model_family(model_id):
     mod = load_record_module()
     try:
@@ -88,22 +107,39 @@ def derive_model_family(model_id):
 
 
 def clean_git_env():
-    env = {k: v for k, v in os.environ.items()
-           if k not in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR")}
+    strip_exact = {
+        "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR",
+        "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+        "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT", "GIT_CONFIG_GLOBAL",
+        "GIT_CONFIG_SYSTEM",
+    }
+    env = {
+        k: v for k, v in os.environ.items()
+        if k not in strip_exact and not k.startswith(("GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_"))
+    }
     env["GIT_NO_REPLACE_OBJECTS"] = "1"
     env["GIT_GRAFT_FILE"] = os.devnull
     return env
 
 
 def git_run(repo_dir, *args):
-    return subprocess.run(["git", "-C", str(repo_dir), *args],
-                          capture_output=True, text=True, check=False, env=clean_git_env())
+    return subprocess.run(
+        ["git", "-C", str(repo_dir), *args],
+        capture_output=True, text=True, check=False, env=clean_git_env(),
+    )
+
+
+def git_run_bytes(repo_dir, *args):
+    return subprocess.run(
+        ["git", "-C", str(repo_dir), *args],
+        capture_output=True, check=False, env=clean_git_env(),
+    )
 
 
 def read_regular_file_stat(path):
     """Open a regular, non-symlink file with O_NOFOLLOW|O_NONBLOCK and return (bytes, mtime, mtime_ns)."""
     try:
-        fd = os.open(str(path), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        fd = os.open(str(path), os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
     except OSError as exc:
         raise OSError(f"{path} cannot be opened as a regular non-symlink file ({exc.strerror or exc})") from exc
     try:
@@ -120,7 +156,6 @@ def read_regular_file_stat(path):
 
 
 def read_regular_file(path):
-    """Open a regular, non-symlink file with O_NOFOLLOW and return (bytes, mtime)."""
     data, mtime, _ = read_regular_file_stat(path)
     return data, mtime
 
@@ -163,6 +198,138 @@ def strict_json_loads(text):
     )
 
 
+def _atomic_write_readonly(path, content_bytes, mode=0o444):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if path.exists() and not path.is_symlink():
+        try:
+            os.chmod(path, 0o600)
+        except OSError:
+            pass
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.{secrets.token_hex(4)}.tmp")
+    fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode)
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            fd = -1
+            handle.write(content_bytes)
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    finally:
+        if fd >= 0:
+            os.close(fd)
+        if tmp.exists():
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+
+
+def _is_symlink_free_dir(path, root_boundary=None):
+    """Verify path exists as a directory with zero symlink components from root_boundary (or /)."""
+    p = Path(os.path.abspath(str(path)))
+    stop = Path(os.path.abspath(str(root_boundary))) if root_boundary else None
+    cur = p
+    chain = []
+    while True:
+        chain.append(cur)
+        if stop is not None and cur == stop:
+            break
+        if cur.parent == cur:
+            break
+        cur = cur.parent
+    for comp in reversed(chain):
+        try:
+            st = os.lstat(str(comp))
+        except OSError as exc:
+            return False, f"{comp} is unreadable or absent ({exc})"
+        if stat.S_ISLNK(st.st_mode):
+            if sys.platform == "darwin" and str(comp) in ("/var", "/tmp"):
+                continue
+            return False, f"{comp} is a symlink"
+        if not stat.S_ISDIR(st.st_mode):
+            return False, f"{comp} is not a directory"
+    return True, None
+
+
+def _is_under_any(path_real, roots):
+    p_str = os.path.realpath(str(path_real))
+    for r in roots:
+        if not r:
+            continue
+        r_str = os.path.realpath(str(r))
+        if p_str == r_str or p_str.startswith(r_str.rstrip("/") + "/"):
+            return True
+    return False
+
+
+def _strict_int_nonneg(val):
+    return isinstance(val, int) and not isinstance(val, bool) and val >= 0
+
+
+def normalize_repo_path(raw_path):
+    """Normalize repo path to NFC lowercase POSIX form, preserving leading dots on dotfiles."""
+    p = unicodedata.normalize("NFC", raw_path).replace("\\", "/")
+    while p.startswith("./"):
+        p = p[2:]
+    p = p.lstrip("/")
+    return p.lower()
+
+
+def _iter_repo_tree(repo_dir, ref):
+    res = git_run_bytes(repo_dir, "ls-tree", "-r", "-z", ref)
+    if res.returncode != 0:
+        err = res.stderr.decode("utf-8", errors="replace").strip()
+        return None, f"git ls-tree failed for {ref}: {err or f'exit {res.returncode}'}"
+    tree = {}
+    for entry in res.stdout.split(b"\x00"):
+        if not entry:
+            continue
+        head_part, sep, raw_path_b = entry.partition(b"\t")
+        if not sep:
+            return None, f"malformed ls-tree entry at {ref}"
+        parts = head_part.decode("ascii", errors="replace").split(" ")
+        if len(parts) != 3:
+            return None, f"malformed ls-tree metadata at {ref}"
+        mode, obj_type, oid = parts
+        raw_path = raw_path_b.decode("utf-8", errors="surrogateescape")
+        tree[normalize_repo_path(raw_path)] = (mode, obj_type, oid, raw_path)
+    return tree, None
+
+
+def _read_blob_from_entry(repo_dir, ref, entry):
+    if entry is None:
+        return None, None
+    mode, obj_type, oid, orig_path = entry
+    if mode == "120000":
+        return None, f"{ref}:{orig_path} is a symlink (mode 120000)"
+    if obj_type != "blob":
+        return None, f"{ref}:{orig_path} is not a blob (type={obj_type})"
+    cat = git_run_bytes(repo_dir, "cat-file", "blob", oid)
+    if cat.returncode != 0:
+        err = cat.stderr.decode("utf-8", errors="replace").strip()
+        return None, f"git cat-file blob failed for {ref}:{orig_path} ({oid}): {err or f'exit {cat.returncode}'}"
+    return cat.stdout, None
+
+
+def _read_git_path_strict(repo_dir, ref, rel_path):
+    res = git_run_bytes(repo_dir, "ls-tree", "-z", ref, "--", rel_path)
+    if res.returncode != 0:
+        err = res.stderr.decode("utf-8", errors="replace").strip()
+        return False, None, f"git ls-tree failed on {ref}:{rel_path}: {err or f'exit {res.returncode}'}"
+    if not res.stdout:
+        return False, None, None
+    first = next((item for item in res.stdout.split(b"\x00") if item), None)
+    if not first or b"\t" not in first:
+        return True, None, f"malformed ls-tree output on {ref}:{rel_path}"
+    meta_b, _, orig_b = first.partition(b"\t")
+    parts = meta_b.decode("ascii", errors="replace").split(" ")
+    if len(parts) != 3:
+        return True, None, f"malformed ls-tree entry on {ref}:{rel_path}"
+    mode, obj_type, oid = parts
+    raw_bytes, err = _read_blob_from_entry(repo_dir, ref, (mode, obj_type, oid, orig_b.decode("utf-8", errors="replace")))
+    return True, raw_bytes, err
+
+
 def _is_strict_guard_entry(entry):
     if not isinstance(entry, dict):
         return False
@@ -173,7 +340,11 @@ def _is_strict_guard_entry(entry):
     )
 
 
-ROUTINE_REGISTRY_FIELDS = frozenset({"sites", "test", "layer_note", "telemetry_note", "fail_direction_note", "budget_reason", "remedy_verified", "emitters", "version"})
+def _is_dynamic_row1_guard(entry):
+    if _is_strict_guard_entry(entry):
+        return True
+    dec = entry.get("decision")
+    return isinstance(dec, str) and dec.strip().lower() in ("deny", "refuse", "block")
 
 
 def _guard_contract(entry):
@@ -182,47 +353,53 @@ def _guard_contract(entry):
     return json.dumps(entry, sort_keys=True)
 
 
-def parse_scope_token(raw_scope):
-    """Normalize structured --scope metadata token; refuse unrecognized non-empty tokens."""
+def parse_row_scope_token(raw_scope, field_name="guard_design_scope", valid_values=VALID_SCOPES):
+    """Normalize structured Row 1-3 --scope metadata token; refuse unrecognized non-empty tokens."""
     val = (raw_scope or "").strip().lower()
     if not val:
         return None, None
-    if val not in VALID_SCOPES:
-        return "invalid", f"guard_design_scope has unrecognized value {val!r}"
+    if val not in valid_values:
+        return "invalid", f"{field_name} has unrecognized value {val!r}"
     return val, None
 
 
+def parse_scope_token(raw_scope):
+    """Normalize structured Row 1 --scope metadata token; refuse unrecognized non-empty tokens."""
+    return parse_row_scope_token(raw_scope, "guard_design_scope", VALID_SCOPES)
+
+
 def registry_has_strict_diff(repo_dir, merge_base, head):
-    """True when merge_base..head adds or deletes an irreversible or tier-A guard in docs/guards/registry.json, or changes a guard-contract field (anything but routine bookkeeping fields) on an entry that is Strict before or after."""
-    diff = git_run(repo_dir, "diff", "--name-only", "-z", "--no-renames", merge_base, head, "--", "docs/guards/registry.json")
+    """True when merge_base..head adds or deletes an irreversible or tier-A guard in docs/guards/registry.json, or changes a non-routine contract field on one."""
+    diff = git_run_bytes(repo_dir, "diff", "--name-only", "-z", "--no-renames", merge_base, head, "--", "docs/guards/registry.json")
     if diff.returncode != 0:
         return True, "cannot inspect docs/guards/registry.json diff"
     if not diff.stdout:
         return False, None
     base_guards = {}
-    base_parse_err = False
-    base_show = git_run(repo_dir, "show", f"{merge_base}:docs/guards/registry.json")
-    if base_show.returncode == 0:
+    base_found, base_raw, base_err = _read_git_path_strict(repo_dir, merge_base, "docs/guards/registry.json")
+    if base_err:
+        return True, f"base docs/guards/registry.json at merge-base unreadable: {base_err}"
+    if base_found:
         try:
-            base_reg = strict_json_loads(base_show.stdout)
+            base_reg = strict_json_loads(base_raw.decode("utf-8"))
             if isinstance(base_reg, dict) and isinstance(base_reg.get("guards"), list):
                 for entry in base_reg["guards"]:
                     if isinstance(entry, dict) and isinstance(entry.get("id"), str) and entry["id"].strip():
                         base_guards[entry["id"]] = entry
             else:
-                base_parse_err = True
-        except (ValueError, TypeError, AttributeError):
-            base_parse_err = True
-    if base_parse_err:
-        return True, "base docs/guards/registry.json at merge-base could not be parsed as strict JSON"
-    head_show = git_run(repo_dir, "show", f"{head}:docs/guards/registry.json")
-    if head_show.returncode != 0:
+                return True, "base docs/guards/registry.json at merge-base could not be parsed as strict JSON"
+        except (ValueError, UnicodeError, TypeError, AttributeError):
+            return True, "base docs/guards/registry.json at merge-base could not be parsed as strict JSON"
+    head_found, head_raw, head_err = _read_git_path_strict(repo_dir, head, "docs/guards/registry.json")
+    if head_err:
+        return True, f"modified docs/guards/registry.json at head unreadable: {head_err}"
+    if not head_found:
         if any(_is_strict_guard_entry(bentry) for bentry in base_guards.values()):
             return True, None
         return False, None
     try:
-        head_reg = strict_json_loads(head_show.stdout)
-    except ValueError:
+        head_reg = strict_json_loads(head_raw.decode("utf-8"))
+    except (ValueError, UnicodeError):
         return True, "modified docs/guards/registry.json at head is not valid JSON"
     if not isinstance(head_reg, dict) or not isinstance(head_reg.get("guards"), list):
         return True, "modified docs/guards/registry.json at head has invalid guards list"
@@ -254,45 +431,664 @@ def registry_has_strict_diff(repo_dir, merge_base, head):
         if _is_strict_guard_entry(entry) or _is_strict_guard_entry(base_entry):
             strict_found = True
     for gid, bentry in base_guards.items():
-        if gid in head_guards:
-            continue
-        if _is_strict_guard_entry(bentry):
+        if gid not in head_guards and _is_strict_guard_entry(bentry):
             strict_found = True
     return strict_found, None
 
 
-def resolve_scope_cross_home(require_scope, scope_token, has_readiness):
-    """Cross-home non-ship records require readiness.json or an explicit guard_design_scope."""
-    if not require_scope:
-        return None
-    if has_readiness or scope_token in VALID_SCOPES:
-        return None
-    return "cross-home landing requires originating readiness_dir with readiness.json or explicit guard_design_scope=standard|exempt-p12"
+def _is_hook_manifest_path(norm_path):
+    if norm_path in HOOK_MANIFEST_EXACT:
+        return True
+    return any(p.match(norm_path) for p in HOOK_MANIFEST_RE)
 
 
-def resolve_scope_exempt(scope_token):
-    """P12 exemption opts out before Strict checks (zero delay to P12)."""
-    return scope_token == "exempt-p12"
+def _strip_script_comments(text, parent_norm):
+    """Drop comment-only lines so prose references (for example `# ... bin/fm-spawn.sh`) do not pollute helper discovery."""
+    low = parent_norm.lower()
+    if low.endswith((".sh", ".bash", ".py", ".yaml", ".yml", ".toml", ".conf")):
+        return "\n".join(ln for ln in text.splitlines() if not ln.lstrip().startswith("#"))
+    if low.endswith((".mjs", ".js", ".ts")):
+        return "\n".join(ln for ln in text.splitlines() if not ln.lstrip().startswith("//"))
+    return text
 
 
-def resolve_scope_conflict(scope_token, strict_registry_diff):
-    """A standard scope declaration conflicts with a Strict-guard registry diff."""
-    if scope_token == "standard" and strict_registry_diff:
-        return "conflicting scope: guard_design_scope declares standard while diff adds, modifies, or deletes an irreversible or tier-A guard in docs/guards/registry.json"
-    return None
+def _extract_script_tokens(text, parent_norm):
+    """Extract repo-relative script or helper paths referenced in a manifest or wrapper script."""
+    text = _strip_script_comments(text, parent_norm)
+    out = set()
+    parent_dir = str(PurePosixPath(parent_norm).parent)
+    for m in re.finditer(r"(?:\$\{?(?:ROOT|FM_ROOT|SCRIPT_DIR|BIN|FM_HOME|CLAUDE_PROJECT_DIR)[^/\"'\s]*\}?/)?(bin/[A-Za-z0-9_.-]+\.(?:sh|py|mjs|js|ts|pl))", text):
+        out.add(normalize_repo_path(m.group(1)))
+    for m in re.finditer(r"(?:\$\{?(?:SCRIPT_DIR|BIN)\}?|dirname[^)]*\))[)\"'\s]*/([A-Za-z0-9_.-]+\.(?:sh|py|mjs|js|ts|pl))", text):
+        cand = f"{parent_dir}/{m.group(1)}" if parent_dir != "." else m.group(1)
+        out.add(normalize_repo_path(cand))
+    for m in re.finditer(r"(?:^|[\s\"'=(])(\.(?:/|\.\./)[A-Za-z0-9_./-]+\.(?:sh|py|mjs|js|ts|pl))", text):
+        joined = str(PurePosixPath(parent_dir).joinpath(m.group(1))) if parent_dir != "." else m.group(1)
+        parts = []
+        for seg in joined.split("/"):
+            if seg in ("", "."):
+                continue
+            if seg == ".." and parts:
+                parts.pop()
+            elif seg != "..":
+                parts.append(seg)
+        if parts:
+            out.add(normalize_repo_path("/".join(parts)))
+    for m in re.finditer(r"(?:^|[\s\"'=(])([A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+\.(?:sh|py|mjs|js|ts|pl))", text):
+        cand = normalize_repo_path(m.group(1))
+        if not cand.startswith("tests/"):
+            out.add(cand)
+    return out
 
 
-def resolve_scope_readiness_file(record_dir, snap=None):
-    """Presence of readiness.json (even as a symlink) puts the task in scope for validation."""
-    if snap is not None:
-        return snap[0]
-    return os.path.lexists(str(Path(record_dir) / "readiness.json"))
+def _collect_json_strings(obj, out):
+    if isinstance(obj, str):
+        out.append(obj)
+    elif isinstance(obj, list):
+        for item in obj:
+            _collect_json_strings(item, out)
+    elif isinstance(obj, dict):
+        for v in obj.values():
+            _collect_json_strings(v, out)
 
 
-def resolve_effective_config_path(explicit_config):
-    if explicit_config:
-        return Path(explicit_config), True
-    return DEFAULT_GUARD_DESIGN_SKILL, False
+def _expand_one_hop_helpers(repo_dir, ref, tree, seed_paths):
+    expanded = set(seed_paths)
+    for norm_p in sorted(seed_paths):
+        entry = tree.get(norm_p)
+        if entry is None:
+            continue
+        blob, err = _read_blob_from_entry(repo_dir, ref, entry)
+        if err:
+            return None, err
+        text = blob.decode("utf-8", errors="replace")
+        for tok in _extract_script_tokens(text, norm_p):
+            if tok in tree or tok.startswith("bin/"):
+                expanded.add(tok)
+    return expanded, None
+
+
+def _dynamic_inventory_at_ref(repo_dir, ref):
+    tree, err = _iter_repo_tree(repo_dir, ref)
+    if err:
+        return None, None, err
+    row1, row3 = set(), set()
+    reg_entry = tree.get("docs/guards/registry.json")
+    if reg_entry is not None:
+        raw, rerr = _read_blob_from_entry(repo_dir, ref, reg_entry)
+        if rerr:
+            return None, None, rerr
+        try:
+            reg = strict_json_loads(raw.decode("utf-8"))
+        except (ValueError, UnicodeError) as exc:
+            return None, None, f"{ref}:docs/guards/registry.json invalid JSON: {exc}"
+        if not isinstance(reg, dict) or not isinstance(reg.get("guards"), list):
+            return None, None, f"{ref}:docs/guards/registry.json missing guards list"
+        for entry in reg["guards"]:
+            if not isinstance(entry, dict) or not _is_dynamic_row1_guard(entry):
+                continue
+            owner = entry.get("owner")
+            if isinstance(owner, str):
+                for part in owner.split(","):
+                    tok = normalize_repo_path(part.strip())
+                    if tok:
+                        row1.add(tok)
+            for key in ("sites", "emitters"):
+                items = entry.get(key)
+                if isinstance(items, list):
+                    for item in items:
+                        fp = item.get("file") if isinstance(item, dict) else (item if isinstance(item, str) else None)
+                        if isinstance(fp, str) and fp.strip():
+                            row1.add(normalize_repo_path(fp.strip()))
+    for norm_m, m_entry in tree.items():
+        if not _is_hook_manifest_path(norm_m):
+            continue
+        m_raw, merr = _read_blob_from_entry(repo_dir, ref, m_entry)
+        if merr:
+            return None, None, merr
+        m_text = m_raw.decode("utf-8", errors="replace")
+        if norm_m.endswith(".json"):
+            try:
+                parsed = strict_json_loads(m_text)
+            except (ValueError, UnicodeError) as exc:
+                return None, None, f"{ref}:{norm_m} invalid JSON: {exc}"
+            strings = []
+            _collect_json_strings(parsed, strings)
+            for s in strings:
+                row3.update(_extract_script_tokens(s, norm_m))
+        else:
+            row3.update(_extract_script_tokens(m_text, norm_m))
+    row1, err1 = _expand_one_hop_helpers(repo_dir, ref, tree, row1)
+    if err1:
+        return None, None, err1
+    row3, err3 = _expand_one_hop_helpers(repo_dir, ref, tree, row3)
+    if err3:
+        return None, None, err3
+    return row1, row3, None
+
+
+def _is_non_test_non_doc_path(norm_p):
+    if norm_p.startswith("tests/") or "/templates/" in f"/{norm_p}" or norm_p.startswith("templates/"):
+        return False
+    return not norm_p.endswith(".md")
+
+
+def _classify_single_path(norm_p, row1_dyn, row3_dyn, strict_reg_diff):
+    """Classify one normalized repo path into triggered design-gate rows."""
+    if norm_p.startswith("tests/") or "/templates/" in f"/{norm_p}" or norm_p.startswith("templates/"):
+        return set()
+    rows = set()
+    # Row 1: guard-design
+    if norm_p in row1_dyn:
+        rows.add("guard")
+    elif norm_p == "docs/guards/registry.json":
+        if strict_reg_diff:
+            rows.add("guard")
+    elif (
+        re.match(r"^\.github/(workflows|v3)/", norm_p)
+        or norm_p.startswith("scripts/ci/")
+        or norm_p.startswith("docs/guards/")
+        or re.match(r"^bin/fm-.*guard.*\.(py|sh|mjs|js|ts)$", norm_p)
+        or re.match(
+            r"^bin/fm-(prepush-check\.sh|pr-auto-review\.py|pr-merge\.sh|merge-local\.sh|"
+            r"dod-lib\.sh|dod-registry\.py|review-record\.py|review-runner\.py|role-lib\.sh|"
+            r"write-confinement\.py|slot-provision-lib\.sh|enforcement-plane\.py)$",
+            norm_p,
+        )
+        or norm_p == ".agents/skills/agent-skill-trigger-index/triggers.json"
+        or (
+            _is_non_test_non_doc_path(norm_p)
+            and (
+                re.match(r"^(?:.*/)?[^/]*(?:baseline|allowlist)[^/]*\.(json|ya?ml|toml|txt|tsv|csv|py|sh|mjs|js|ts)$", norm_p)
+                or re.match(r"^config/.*(baseline|allowlist)", norm_p)
+            )
+        )
+    ):
+        rows.add("guard")
+    # Row 2: eval-design
+    if (
+        re.search(r"(^|/)(eval-plan\.json|eval-plan\.sha256|runner-receipt\.json|check_evidence\.py)$", norm_p)
+        or re.search(r"(^|/)(eval|evals|evaluation|evaluations|benchmark|benchmarks|scorer|scorers)/", norm_p)
+        or re.match(r"^docs/(review-rubric\.md|cold-verifier-constitution\.md|cold-verifier-backtest-.*\.json)$", norm_p)
+        or (
+            re.match(r"^(bin|scripts|src|\.agents/skills)/", norm_p)
+            and re.search(r"(^|/)(.*[-_])?(eval|benchmark|scorer|rubric)([-_.][a-z0-9_-]+)?\.(py|sh|mjs|js|ts|json|ya?ml|toml)$", norm_p)
+        )
+    ):
+        rows.add("eval")
+    # Row 3: hook-design
+    if norm_p in row3_dyn or (
+        re.match(r"^\.pre-commit-(config|hooks)\.ya?ml$", norm_p)
+        or norm_p.startswith(".githooks/")
+        or re.match(r"^\.(claude|codex|cursor|gemini|grok|agents)/hooks(\.json|/)", norm_p)
+        or re.match(r"^\.claude/(settings(\.local)?\.json|mods/.*/hooks/)", norm_p)
+        or re.match(r"^\.(omp|pi)/extensions/", norm_p)
+        or norm_p.startswith(".opencode/plugins/")
+        or re.match(r"^bin/fm-.*(hook|rewake|pretool|posttool|turnend|sessionstart|stop-autoarm|hold-release).*\.(sh|py|mjs|js|ts)$", norm_p)
+    ):
+        rows.add("hook")
+    return rows
+
+
+def classify_diff_paths(repo_dir, merge_base, head):
+    """Classify merge_base..head changed/renamed/deleted paths into Rows 1-3 using clean Git env, dot-preserving normalization, and dynamic inventory."""
+    diff = git_run_bytes(repo_dir, "diff", "--name-only", "-z", "--no-renames", merge_base, head, "--")
+    if diff.returncode != 0:
+        err = diff.stderr.decode("utf-8", errors="replace").strip()
+        return {"ok": False, "error": f"git diff failed: {err or f'exit {diff.returncode}'}"}
+    raw_paths = [p.decode("utf-8", errors="surrogateescape") for p in diff.stdout.split(b"\x00") if p]
+    strict_reg_diff, reg_err = registry_has_strict_diff(repo_dir, merge_base, head)
+    if reg_err:
+        return {"ok": False, "error": reg_err}
+    b_r1, b_r3, b_err = _dynamic_inventory_at_ref(repo_dir, merge_base)
+    if b_err:
+        return {"ok": False, "error": b_err}
+    h_r1, h_r3, h_err = _dynamic_inventory_at_ref(repo_dir, head)
+    if h_err:
+        return {"ok": False, "error": h_err}
+    row1_dyn = b_r1 | h_r1
+    row3_dyn = b_r3 | h_r3
+    by_row = {"guard": [], "eval": [], "hook": []}
+    norm_paths = []
+    for rp in raw_paths:
+        np = normalize_repo_path(rp)
+        norm_paths.append(np)
+        for row in _classify_single_path(np, row1_dyn, row3_dyn, strict_reg_diff):
+            by_row[row].append(np)
+    rows = sorted(r for r, plist in by_row.items() if plist)
+    return {
+        "ok": True,
+        "paths": norm_paths,
+        "rows": rows,
+        "by_row": by_row,
+        "strict_registry_diff": strict_reg_diff,
+    }
+
+
+def _extract_intake_text(brief_text, contract_text):
+    """Extract only Captain's intent, Firstmate spec (before Out of scope), Design gates, and contract Scope."""
+    chunks = []
+    lines = brief_text.splitlines()
+    section = None
+    for raw in lines:
+        s = raw.strip()
+        if s.startswith("# ") or s == "## Definition Of Done (task)":
+            if s != "# Task":
+                section = None
+            continue
+        if s == "## Captain's intent":
+            section = "intent"
+            continue
+        if s == "## Firstmate spec":
+            section = "spec"
+            continue
+        if s.startswith("### Out of scope") or s.startswith("Egress needs:"):
+            if section in ("intent", "spec"):
+                section = None
+            continue
+        if s.startswith("Design gates:"):
+            chunks.append(s)
+            continue
+        if section in ("intent", "spec") and s not in ("{TASK}", "{FIRSTMATE_SPEC}"):
+            chunks.append(raw)
+    if contract_text:
+        in_scope = False
+        for raw in contract_text.splitlines():
+            s = raw.strip()
+            if s.startswith("### Out of scope"):
+                in_scope = False
+                continue
+            if re.match(r"^(?:-\s*)?Scope\s*:", s, re.IGNORECASE) or re.match(r"^##\s+Scope\b", s, re.IGNORECASE):
+                if "### Out of scope" in s and "is outside this task" in s:
+                    continue
+                in_scope = True
+                chunks.append(raw)
+                continue
+            if s.startswith("## "):
+                in_scope = False
+                continue
+            if in_scope:
+                chunks.append(raw)
+    return "\n".join(chunks)
+
+
+def _extract_design_gate_markers(brief_text):
+    declared = {}
+    for line in brief_text.splitlines():
+        if line.startswith("Design gates:"):
+            for key in ("guard", "eval", "hook"):
+                m = re.search(rf"\b{key}=(strict|standard|exempt-p12)\b", line)
+                if m:
+                    declared[key] = m.group(1).lower()
+    return declared
+
+
+def classify_intake(brief_path, contract_path=None, repo_dir=None, owned_paths=()):
+    """Classify a pending ship brief/contract/owned_paths into Rows 1-3 before worktree allocation."""
+    try:
+        brief_bytes, _ = read_regular_file(brief_path)
+        brief_text = brief_bytes.decode("utf-8")
+    except (OSError, UnicodeError) as exc:
+        return {"ok": False, "error": f"brief unreadable: {exc}"}
+    contract_text = ""
+    if contract_path and os.path.lexists(str(contract_path)):
+        try:
+            cbytes, _ = read_regular_file(contract_path)
+            contract_text = cbytes.decode("utf-8")
+        except (OSError, UnicodeError) as exc:
+            return {"ok": False, "error": f"contract unreadable: {exc}"}
+    elif not contract_path:
+        m_con = re.search(r"^contract=(.+)$", brief_text, re.MULTILINE)
+        if m_con:
+            c_cand = Path(m_con.group(1).strip())
+            if os.path.lexists(str(c_cand)):
+                try:
+                    cbytes, _ = read_regular_file(c_cand)
+                    contract_text = cbytes.decode("utf-8")
+                except (OSError, UnicodeError) as exc:
+                    return {"ok": False, "error": f"contract {c_cand} unreadable: {exc}"}
+    declared = _extract_design_gate_markers(brief_text)
+    intake_text = _extract_intake_text(brief_text, contract_text)
+    row1_dyn, row3_dyn = set(), set()
+    if repo_dir and git_run(repo_dir, "cat-file", "-e", "HEAD^{tree}").returncode == 0:
+        r1, r3, derr = _dynamic_inventory_at_ref(repo_dir, "HEAD")
+        if derr:
+            return {"ok": False, "error": derr}
+        row1_dyn, row3_dyn = r1, r3
+    matched = {"guard": [], "eval": [], "hook": []}
+    for op in owned_paths:
+        np = normalize_repo_path(op)
+        for r in _classify_single_path(np, row1_dyn, row3_dyn, True):
+            matched[r].append(np)
+    for m in re.finditer(r"[`\s\"'(]([A-Za-z0-9_.*-]+(?:/[A-Za-z0-9_.*-]+)+)[`\s\"'),;.]?", intake_text):
+        np = normalize_repo_path(m.group(1))
+        for r in _classify_single_path(np, row1_dyn, row3_dyn, True):
+            if np not in matched[r]:
+                matched[r].append(np)
+    path_triggers = (
+        ("guard", re.compile(r"\bguard-design\b|--guard-design\b|docs/guards/|\.github/(workflows|v3)/|scripts/ci/|triggers\.json|\b(guard|ratchet|enforcement[- ]plane|enforcement[- ]gate|merge[- ]gate|pre-?push check|allowlist|deny[- ]?list|pre-code seal)\b", re.I)),
+        ("eval", re.compile(r"\beval-design\b|--eval-design\b|check_evidence\.py|eval-plan\.json|eval-custody|review-rubric\.md|cold-verifier-constitution\.md|\b(eval[-_ ]?(suite|plan|scorer|rubric|benchmark|gate)|calibration witness(?:es)?|min_itt_pass_rate|held[-_ ]out (?:corpus|cases|dataset))\b", re.I)),
+        ("hook", re.compile(r"\bhook-design\b|--hook-design\b|\.pre-commit-(?:config|hooks)\.ya?ml|\.githooks/|\.(?:claude|codex|cursor|gemini|grok|agents)/hooks|\.(?:claude/settings|claude/mods/[^/\s]+/hooks)|\.omp/extensions/|\.pi/extensions/|\.opencode/plugins/|bin/fm-agy-rewake\.sh|\b(PreToolUse|PostToolUse|SessionStart|SessionEnd|TurnEnd|UserPromptSubmit|hook handler|harness hook)\b", re.I)),
+    )
+    for row, rx in path_triggers:
+        hit = rx.search(intake_text)
+        if hit and hit.group(0) not in matched[row]:
+            matched[row].append(hit.group(0))
+    rows = sorted(r for r, mlist in matched.items() if mlist)
+    return {"ok": True, "rows": rows, "declared_scopes": declared, "matched_tokens": matched}
+
+
+def _resolve_state_context(args):
+    """Resolve (state_dir, config_dir, task_id, seal_path, meta_path, receipt_path, require_seal)."""
+    rdir = Path(args.record_dir)
+    task_id = getattr(args, "task_id", "") or ""
+    explicit_state = getattr(args, "state_dir", "") or ""
+    explicit_meta = getattr(args, "meta_file", "") or ""
+    explicit_seal = getattr(args, "seal_file", "") or ""
+    explicit_receipt = getattr(args, "trusted_eval_receipt", "") or ""
+    req_seal_flag = bool(getattr(args, "require_seal", False))
+
+    state_dir = Path(explicit_state) if explicit_state else None
+    if state_dir is None:
+        if rdir.parent.name.endswith(".readiness-verified"):
+            task_id = task_id or rdir.parent.name[:-len(".readiness-verified")]
+            state_dir = rdir.parent.parent
+        elif rdir.parent.name == "data":
+            task_id = task_id or rdir.name
+            env_st = os.environ.get("FM_STATE_OVERRIDE") or (
+                str(Path(os.environ["FM_HOME"]) / "state") if os.environ.get("FM_HOME") else ""
+            )
+            sib_st = rdir.parent.parent / "state"
+            if env_st and any(
+                os.path.lexists(str(Path(env_st) / f"{task_id}{suf}"))
+                for suf in (".meta", ".pre-code-seal.json", ".eval-runner-receipt.json", ".readiness-verified")
+            ):
+                state_dir = Path(env_st)
+            elif os.path.isdir(str(sib_st)):
+                state_dir = sib_st
+            elif env_st and req_seal_flag:
+                state_dir = Path(env_st)
+    if not task_id and rdir.parent.name == "data":
+        task_id = rdir.name
+
+    meta_path = Path(explicit_meta) if explicit_meta else (state_dir / f"{task_id}.meta" if state_dir and task_id else None)
+    seal_path = Path(explicit_seal) if explicit_seal else (state_dir / f"{task_id}.pre-code-seal.json" if state_dir and task_id else None)
+    receipt_path = Path(explicit_receipt) if explicit_receipt else (state_dir / f"{task_id}.eval-runner-receipt.json" if state_dir and task_id else None)
+    config_dir = Path(os.environ["FM_CONFIG_OVERRIDE"]) if os.environ.get("FM_CONFIG_OVERRIDE") else (
+        state_dir.parent / "config" if state_dir is not None else (
+            Path(os.environ["FM_HOME"]) / "config" if os.environ.get("FM_HOME") else None
+        )
+    )
+    seal_needed = bool(
+        req_seal_flag
+        or explicit_seal
+        or explicit_meta
+        or (meta_path is not None and os.path.lexists(str(meta_path)))
+        or (seal_path is not None and os.path.lexists(str(seal_path)))
+    )
+    return {
+        "task_id": task_id,
+        "state_dir": state_dir,
+        "config_dir": config_dir,
+        "meta_path": meta_path,
+        "seal_path": seal_path,
+        "receipt_path": receipt_path,
+        "require_seal": seal_needed,
+    }
+
+
+def _read_meta_scopes_strict(meta_path):
+    """Read guard/eval/hook scope and pre_code_seal/pr keys from regular non-symlink state/<id>.meta."""
+    if meta_path is None or not os.path.lexists(str(meta_path)):
+        return {}, None
+    try:
+        raw, _ = read_regular_file(meta_path)
+        lines = raw.decode("utf-8").splitlines()
+    except (OSError, UnicodeError) as exc:
+        return None, f"task metadata {meta_path} unavailable: {exc}"
+    vals = {}
+    for key in ("guard_design_scope", "eval_design_scope", "hook_design_scope", "pre_code_seal", "pr", "kind", "mode", "worktree"):
+        matches = [ln.split("=", 1)[1].strip() for ln in lines if ln.startswith(f"{key}=")]
+        if key in ("guard_design_scope", "eval_design_scope", "hook_design_scope", "pre_code_seal", "pr"):
+            if len(matches) > 1:
+                return None, f"task metadata {meta_path} has duplicate or conflicting {key} entries"
+        if matches:
+            vals[key] = matches[-1]
+    return vals, None
+
+
+def resolve_active_rows(args, record_dir, repo_dir, merge_base, head, snap_fn, meta_vals=None):
+    """Reconcile Row 1-3 scope declarations, P12 exemptions, scope conflicts, and diff-triggered rows."""
+    scope_token, scope_err = parse_scope_token(getattr(args, "scope", "") or (meta_vals or {}).get("guard_design_scope", ""))
+    if scope_err:
+        return False, True, set(), {}, [scope_err]
+    eval_raw = getattr(args, "eval_scope", "") or (meta_vals or {}).get("eval_design_scope", "")
+    eval_token, eval_err = parse_row_scope_token(eval_raw, "eval_design_scope", VALID_EVAL_HOOK_SCOPES)
+    if eval_err:
+        return False, True, set(), {}, [eval_err]
+    hook_raw = getattr(args, "hook_scope", "") or (meta_vals or {}).get("hook_design_scope", "")
+    hook_token, hook_err = parse_row_scope_token(hook_raw, "hook_design_scope", VALID_EVAL_HOOK_SCOPES)
+    if hook_err:
+        return False, True, set(), {}, [hook_err]
+
+    if args.auto and scope_token == "exempt-p12" and eval_token != "strict" and hook_token != "strict":
+        return True, False, set(), {"guard": scope_token, "eval": eval_token, "hook": hook_token}, []
+
+    readiness_snap = snap_fn("readiness")
+    has_readiness = readiness_snap[0]
+    require_scope = bool(getattr(args, "require_scope", False))
+    if require_scope and not has_readiness and scope_token not in VALID_SCOPES and eval_token != "strict" and hook_token != "strict":
+        return False, True, set(), {}, [
+            "cross-home landing requires originating readiness_dir with readiness.json or explicit guard_design_scope=standard|exempt-p12"
+        ]
+
+    diff_info = classify_diff_paths(repo_dir, merge_base, head)
+    if not diff_info.get("ok"):
+        return False, True, set(), {}, [diff_info.get("error") or "diff classification failed"]
+    diff_rows = set(diff_info["rows"])
+    strict_reg_diff = bool(diff_info.get("strict_registry_diff"))
+
+    if scope_token == "standard" and ("guard" in diff_rows or strict_reg_diff):
+        return False, True, set(), {}, [
+            "conflicting scope: guard_design_scope declares standard while diff adds, modifies, or deletes a Row 1 strict guard, workflow, or gate"
+        ]
+    if eval_token == "standard" and "eval" in diff_rows:
+        return False, True, set(), {}, [
+            "conflicting scope: eval_design_scope declares standard while diff touches Row 2 eval/benchmark/scorer surface"
+        ]
+    if hook_token == "standard" and "hook" in diff_rows:
+        return False, True, set(), {}, [
+            "conflicting scope: hook_design_scope declares standard while diff touches Row 3 harness hook surface"
+        ]
+
+    eval_plan_exists = os.path.lexists(str(Path(record_dir) / "eval-plan.json"))
+    active = set()
+    if scope_token == "strict" or "guard" in diff_rows or strict_reg_diff:
+        active.add("guard")
+    if eval_token == "strict" or "eval" in diff_rows or eval_plan_exists:
+        active.add("eval")
+    if hook_token == "strict" or "hook" in diff_rows:
+        active.add("hook")
+    if has_readiness and not active:
+        active.add("guard")
+
+    if args.auto and not active:
+        return True, False, set(), {"guard": scope_token, "eval": eval_token, "hook": hook_token}, []
+    if not args.auto and not active:
+        active.add("guard")
+    return True, True, active, {"guard": scope_token, "eval": eval_token, "hook": hook_token, "diff": diff_info}, []
+
+
+def _leading_indent_cols(s):
+    col = 0
+    for ch in s:
+        if ch == " ":
+            col += 1
+        elif ch == "\t":
+            col += 4 - (col % 4)
+        else:
+            break
+    return col
+
+
+def _parse_single_header_block(lines, start_idx):
+    header_re = re.compile(r"^\s*(Model|Verdict|Plan-SHA256|Eval-Plan-SHA256|Design-SHA256|Round):\s*(.+?)\s*$", re.IGNORECASE)
+    heading_re = re.compile(r"^[ ]{0,3}#{1,6}(?:[ \t]+.*|[ \t]*)$")
+    idx = start_idx
+    started = False
+    fields = {"model": [], "verdict": [], "plan-sha256": [], "eval-plan-sha256": [], "design-sha256": [], "round": []}
+    while idx < len(lines):
+        raw_line = lines[idx]
+        s = raw_line.strip()
+        if not s:
+            idx += 1
+            if started:
+                break
+            continue
+        if not started and _leading_indent_cols(raw_line) >= 4:
+            break
+        if not started and heading_re.match(raw_line):
+            idx += 1
+            continue
+        m = header_re.match(raw_line)
+        if not m:
+            break
+        started = True
+        idx += 1
+        key = m.group(1).lower()
+        val = m.group(2).strip()
+        fields[key].append(val)
+    return fields, idx, started
+
+
+def parse_pre_code_headers(
+    pre_check_path,
+    expected_plan_sha,
+    design_path,
+    check_snap=None,
+    design_snap=None,
+    expected_eval_sha=None,
+    return_meta=False,
+):
+    """Parse 1-round or append-only 2-round (Round 1/2 -> Round 2/2) pre-code-check.md."""
+    def _ret(reasons_list, models_list, mtime_val, extra=None):
+        if return_meta:
+            return reasons_list, models_list, mtime_val, extra or {}
+        return reasons_list, models_list, mtime_val
+
+    try:
+        if check_snap is not None:
+            exists, raw, check_mtime, exc, _ = check_snap
+            if not exists:
+                raise FileNotFoundError(str(pre_check_path))
+            if exc is not None or raw is None:
+                raise exc or OSError("unreadable")
+        else:
+            raw, check_mtime = read_regular_file(pre_check_path)
+        text = raw.decode("utf-8")
+    except (OSError, UnicodeError) as exc:
+        return _ret([f"pre-code-check.md unavailable: {exc}"], [], None)
+
+    lines = text.splitlines()
+    r1_fields, r1_body_start, r1_started = _parse_single_header_block(lines, 0)
+    fence_re = re.compile(r"^\s*(?:```|~~~)")
+    col0_round_re = re.compile(r"^Round:\s*([0-9]+)\s*/\s*([0-9]+)\s*$", re.IGNORECASE)
+    any_round_re = re.compile(r"^\s*Round:\s*([0-9]+)\s*/\s*([0-9]+)\s*$", re.IGNORECASE)
+    body_verdict_re = re.compile(r"^Verdict:\s*(.+?)\s*$", re.IGNORECASE)
+
+    # Reject fenced Round headers anywhere after r1_body_start or before.
+    in_fence = False
+    round_markers = []
+    for i, raw_line in enumerate(lines):
+        if fence_re.match(raw_line):
+            in_fence = not in_fence
+            continue
+        if i >= r1_body_start:
+            rm_any = any_round_re.match(raw_line)
+            if rm_any:
+                if in_fence or not col0_round_re.match(raw_line):
+                    return _ret([f"pre-code-check.md has indented or fenced Round header at line {i + 1}"], [], check_mtime)
+                round_markers.append((i, int(rm_any.group(1)), int(rm_any.group(2))))
+
+    reasons = []
+    rounds_to_check = []
+    if r1_started and r1_fields["round"]:
+        if len(r1_fields["round"]) != 1:
+            return _ret(["pre-code-check.md Round 1 header has duplicate Round: lines"], [], check_mtime)
+        rm1 = col0_round_re.match(f"Round: {r1_fields['round'][0]}")
+        if not rm1 or int(rm1.group(1)) != 1 or int(rm1.group(2)) != 2:
+            return _ret([f"pre-code-check.md initial Round header must be 'Round: 1/2', got {r1_fields['round'][0]!r}"], [], check_mtime)
+        if not round_markers:
+            rounds_to_check.append((1, r1_fields, lines[r1_body_start:], True))
+        else:
+            if len(round_markers) > 1 or round_markers[0][1] != 2 or round_markers[0][2] != 2:
+                return _ret(["pre-code-check.md only permits append-only Round 1/2 followed by Round 2/2"], [], check_mtime)
+            r2_marker = round_markers[0][0]
+            header_re = re.compile(r"^\s*(Model|Verdict|Plan-SHA256|Eval-Plan-SHA256|Design-SHA256|Round):\s*(.+?)\s*$", re.IGNORECASE)
+            r2_start = r2_marker
+            while r2_start > r1_body_start and lines[r2_start - 1].strip() and header_re.match(lines[r2_start - 1]):
+                r2_start -= 1
+            rounds_to_check.append((1, r1_fields, lines[r1_body_start:r2_start], False))
+            r2_fields, r2_body_start, r2_started = _parse_single_header_block(lines, r2_start)
+            if not r2_started or len(r2_fields["round"]) != 1:
+                return _ret(["pre-code-check.md Round 2/2 header block malformed"], [], check_mtime)
+            rounds_to_check.append((2, r2_fields, lines[r2_body_start:], True))
+    else:
+        if round_markers:
+            return _ret(["pre-code-check.md cannot append Round 2/2 without leading Round: 1/2 header"], [], check_mtime)
+        rounds_to_check.append((1, r1_fields, lines[r1_body_start:], True))
+
+    auth_models = []
+    auth_verdict = None
+    auth_round = 1
+    for rnum, fields, body_lines, is_final in rounds_to_check:
+        models = fields["model"]
+        h_verdicts = [v.upper() for v in fields["verdict"]]
+        b_verdicts = []
+        for ln in body_lines:
+            vm = body_verdict_re.match(ln.strip())
+            if vm:
+                b_verdicts.append(vm.group(1).strip().upper())
+        p_shas = [v.lower() for v in fields["plan-sha256"]]
+        e_shas = [v.lower() for v in fields["eval-plan-sha256"]]
+        d_shas = [v.lower() for v in fields["design-sha256"]]
+        if not models:
+            reasons.append("pre-code-check.md missing Model: header")
+        if not h_verdicts:
+            reasons.append("pre-code-check.md missing Verdict: header")
+        else:
+            all_v = h_verdicts + b_verdicts
+            allowed_v = VALID_VERDICTS if is_final else (VALID_VERDICTS | {"FAIL"})
+            bad = [v for v in all_v if v not in allowed_v]
+            if bad or len(set(all_v)) > 1:
+                reasons.append(f"pre-code-check.md has invalid or conflicting Verdict headers: {all_v}")
+        if is_final:
+            if not p_shas or len(set(p_shas)) != 1 or (expected_plan_sha and p_shas[0] != expected_plan_sha):
+                reasons.append("pre-code-check.md Plan-SHA256 header missing or does not match case-plan.json")
+            if expected_eval_sha:
+                if not e_shas or len(set(e_shas)) != 1 or e_shas[0] != expected_eval_sha:
+                    reasons.append("pre-code-check.md Eval-Plan-SHA256 header missing or does not match eval-plan.json")
+            design_exists = design_snap[0] if design_snap is not None else os.path.lexists(str(design_path))
+            if design_exists:
+                try:
+                    if design_snap is not None:
+                        _, dbytes, _, dexc, _ = design_snap
+                        if dexc is not None or dbytes is None:
+                            raise dexc or OSError("unreadable")
+                    else:
+                        dbytes, _ = read_regular_file(design_path)
+                    exp_d = hashlib.sha256(dbytes).hexdigest()
+                    if not d_shas or len(set(d_shas)) != 1 or d_shas[0] != exp_d:
+                        reasons.append("pre-code-check.md Design-SHA256 header missing or does not match design.md")
+                except OSError as exc:
+                    reasons.append(f"design.md unreadable: {exc}")
+            auth_models = models
+            auth_verdict = h_verdicts[0] if h_verdicts else None
+            auth_round = rnum
+        else:
+            if not p_shas or any(not SHA256_RE.match(s) for s in p_shas):
+                reasons.append("pre-code-check.md Round 1 Plan-SHA256 header missing or invalid")
+    return _ret(reasons, auth_models, check_mtime, {"round": auth_round, "verdict": auth_verdict})
 
 
 def verify_plan_hash(record_dir, readiness, plan_snap=None, sha_snap=None):
@@ -346,7 +1142,6 @@ def verify_plan_hash(record_dir, readiness, plan_snap=None, sha_snap=None):
 
 
 def verify_config_hash(readiness, config_path, explicit, config_snap=None):
-    """Check readiness.config_sha256 against the resolved effective config file."""
     reasons = []
     declared = readiness.get("config_sha256")
     if not isinstance(declared, str) or not SHA256_RE.match(declared):
@@ -394,7 +1189,6 @@ def verify_base_binding(readiness, merge_base):
 
 
 def verify_plan_timing(sha_mtime, earliest_author_epoch, readiness, plan_obj):
-    """Verify case-plan.sha256 predates earliest commit author time unless late_plan is explicitly disclosed."""
     if sha_mtime is None or earliest_author_epoch is None:
         return []
     late_plan = readiness.get("late_plan")
@@ -412,129 +1206,22 @@ def verify_plan_timing(sha_mtime, earliest_author_epoch, readiness, plan_obj):
     return [f"case-plan.sha256 mtime ({int(sha_mtime)}) is after earliest commit author time ({earliest_author_epoch}); set late_plan=true with late_reason and late_plan_disclosed=true in case-plan.json"]
 
 
-def parse_pre_code_headers(pre_check_path, expected_plan_sha, design_path, check_snap=None, design_snap=None):
-    """Parse structured header block at top of pre-code-check.md (before first blank line)."""
-    reasons = []
-    models = []
-    header_verdicts = []
-    body_verdicts = []
-    plan_shas = []
-    design_shas = []
-    check_mtime = None
-    try:
-        if check_snap is not None:
-            exists, raw, check_mtime, exc, _ = check_snap
-            if not exists:
-                raise FileNotFoundError(str(pre_check_path))
-            if exc is not None or raw is None:
-                raise exc or OSError("unreadable")
-        else:
-            raw, check_mtime = read_regular_file(pre_check_path)
-        text = raw.decode("utf-8")
-    except (OSError, UnicodeError) as exc:
-        return [f"pre-code-check.md unavailable: {exc}"], [], None
-
-    def leading_indent_cols(s):
-        col = 0
-        for ch in s:
-            if ch == " ":
-                col += 1
-            elif ch == "\t":
-                col += 4 - (col % 4)
-            else:
-                break
-        return col
-
-    header_re = re.compile(r"^\s*(Model|Verdict|Plan-SHA256|Design-SHA256):\s*(.+?)\s*$", re.IGNORECASE)
-    heading_re = re.compile(r"^[ ]{0,3}#{1,6}(?:[ \t]+.*|[ \t]*)$")
-    body_verdict_re = re.compile(r"^Verdict:\s*(.+?)\s*$", re.IGNORECASE)
-    lines = text.splitlines()
-    idx = 0
-    body_start = len(lines)
-    started = False
-    # Parse only the leading unfenced header block (allowing leading blank lines or ATX
-    # headings before the first header, never fences, prose, or a 4-column indented block as
-    # the first header line); stop at the first blank or non-header line once headers begin.
-    while idx < len(lines):
-        raw_line = lines[idx]
-        s = raw_line.strip()
-        if not s:
-            idx += 1
-            if started:
-                body_start = idx
-                break
-            continue
-        if not started and leading_indent_cols(raw_line) >= 4:
-            body_start = idx
-            break
-        if not started and heading_re.match(raw_line):
-            idx += 1
-            continue
-        m = header_re.match(raw_line)
-        if not m:
-            body_start = idx
-            break
-        started = True
-        idx += 1
-        key, val = m.group(1).lower(), m.group(2).strip()
-        if key == "model":
-            models.append(val)
-        elif key == "verdict":
-            header_verdicts.append(val.upper())
-        elif key == "plan-sha256":
-            plan_shas.append(val.lower())
-        elif key == "design-sha256":
-            design_shas.append(val.lower())
-    # Strict attestation rule (no hand-rolled Markdown block parser): ANY standalone
-    # `Verdict:` line anywhere in the body (regardless of fences, lists, or indentation)
-    # is collected and must not conflict with the passing header verdict. Mentioning a
-    # verdict inline in prose (e.g. `` `Verdict: FAIL` ``) does not start a line.
-    for line in lines[body_start:]:
-        vm = body_verdict_re.match(line.strip())
-        if vm:
-            body_verdicts.append(vm.group(1).strip().upper())
-
-    if not models:
-        reasons.append("pre-code-check.md missing Model: header")
-    if not header_verdicts:
-        reasons.append("pre-code-check.md missing Verdict: header")
-    else:
-        all_verdicts = header_verdicts + body_verdicts
-        bad = [v for v in all_verdicts if v not in VALID_VERDICTS]
-        if bad or len(set(all_verdicts)) > 1:
-            reasons.append(f"pre-code-check.md has invalid or conflicting Verdict headers: {all_verdicts}")
-    if not plan_shas or len(set(plan_shas)) != 1 or (expected_plan_sha and plan_shas[0] != expected_plan_sha):
-        reasons.append("pre-code-check.md Plan-SHA256 header missing or does not match case-plan.json")
-    design_exists = design_snap[0] if design_snap is not None else os.path.lexists(str(design_path))
-    if design_exists:
-        try:
-            if design_snap is not None:
-                _, dbytes, _, dexc, _ = design_snap
-                if dexc is not None or dbytes is None:
-                    raise dexc or OSError("unreadable")
-            else:
-                dbytes, _ = read_regular_file(design_path)
-            expected_design = hashlib.sha256(dbytes).hexdigest()
-            if not design_shas or len(set(design_shas)) != 1 or design_shas[0] != expected_design:
-                reasons.append("pre-code-check.md Design-SHA256 header missing or does not match design.md")
-        except OSError as exc:
-            reasons.append(f"design.md unreadable: {exc}")
-    return reasons, models, check_mtime
-
-
 def verify_pre_code_timing(check_mtime, earliest_author_epoch, readiness, plan_obj):
-    """Pre-code check mtime must predate earliest commit author time unless the late plan is fully disclosed."""
     if check_mtime is None or earliest_author_epoch is None or check_mtime <= earliest_author_epoch:
         return []
     reason = readiness.get("late_reason")
-    if (readiness.get("late_plan") is True and isinstance(reason, str) and reason.strip()
-            and isinstance(plan_obj, dict) and plan_obj.get("late_plan_disclosed") is True):
+    if (
+        readiness.get("late_plan") is True
+        and isinstance(reason, str)
+        and reason.strip()
+        and isinstance(plan_obj, dict)
+        and plan_obj.get("late_plan_disclosed") is True
+    ):
         return []
     return [f"pre-code-check.md mtime ({int(check_mtime)}) is after earliest commit author time ({earliest_author_epoch}); pre-code check must run before first implementation commit unless late_plan=true with late_reason and late_plan_disclosed=true in case-plan.json"]
 
 
 def verify_reviewer_independence(reviewer_models, author_models, derived_author_families):
-    """Verify pre-code reviewer family is known and strictly outside all known author families."""
     reasons = []
     if not isinstance(author_models, list) or not author_models:
         return ["readiness.json author_models must be a non-empty list"]
@@ -577,10 +1264,555 @@ def verify_reviewer_independence(reviewer_models, author_models, derived_author_
     return reasons
 
 
-def _valid_inventory_entry(item):
-    if isinstance(item, str):
-        return bool(item.strip())
-    return isinstance(item, dict) and any(isinstance(v, str) and v.strip() for v in item.values())
+def _extract_session_served_models_and_prompts(jsonl_bytes):
+    """Parse child session-record.jsonl extracting non-<synthetic> served models and user prompt strings."""
+    try:
+        text = jsonl_bytes.decode("utf-8")
+    except UnicodeError:
+        return None, None, "session-record.jsonl is not valid UTF-8"
+    entries = []
+    for raw_ln in text.splitlines():
+        if not raw_ln.strip():
+            continue
+        try:
+            obj = strict_json_loads(raw_ln)
+        except ValueError as exc:
+            return None, None, f"session-record.jsonl contains malformed line: {exc}"
+        if not isinstance(obj, dict):
+            return None, None, "session-record.jsonl line is not a JSON object"
+        entries.append(obj)
+    if not entries:
+        return None, None, "session-record.jsonl is empty"
+
+    rr = load_runner_module()
+    served = set()
+    prompts = []
+    saw_model_field = False
+    has_missing_model = False
+
+    for entry in entries:
+        etype = entry.get("type")
+        msg = entry.get("message") if isinstance(entry.get("message"), dict) else {}
+        if etype == "user" or msg.get("role") == "user":
+            content = msg.get("content")
+            if isinstance(content, str):
+                prompts.append(content)
+            elif isinstance(content, list):
+                for blk in content:
+                    if isinstance(blk, dict) and isinstance(blk.get("text"), str):
+                        prompts.append(blk["text"])
+        if etype == "assistant" and not entry.get("isSidechain"):
+            saw_model_field = True
+            nm = rr.served_name(msg.get("model"))
+            if nm is None:
+                has_missing_model = True
+            elif nm:
+                served.add(nm)
+        elif etype == "message" and msg.get("role") == "assistant":
+            saw_model_field = True
+            nm = rr.served_name(msg.get("model"), msg.get("provider"))
+            if nm is None:
+                has_missing_model = True
+            elif nm:
+                served.add(nm)
+        elif etype == "PLANNER_RESPONSE" and entry.get("source") == "MODEL":
+            saw_model_field = True
+            nm = rr.served_name(entry.get("model"))
+            if nm is None:
+                has_missing_model = True
+            elif nm:
+                served.add(nm)
+            if isinstance(entry.get("prompt"), str):
+                prompts.append(entry["prompt"])
+        elif etype == "assistant/message":
+            saw_model_field = True
+            src = ((entry.get("data") or {}).get("message") or {}).get("source") or {}
+            prov = src.get("provider")
+            if prov == "deepseek-official":
+                prov = "deepseek"
+            nm = rr.served_name(src.get("model"), prov)
+            if nm is None:
+                has_missing_model = True
+            elif nm:
+                served.add(nm)
+        if isinstance(entry.get("prompt"), str):
+            prompts.append(entry["prompt"])
+
+    if not saw_model_field or has_missing_model or not served:
+        return None, None, "session-record.jsonl lacks authenticated non-<synthetic> served model entries"
+    return sorted(served), prompts, None
+
+
+def verify_pre_code_seal_and_timing(
+    repo_dir,
+    merge_base,
+    head,
+    commit_times,
+    ctx,
+    readiness,
+    plan_obj,
+    plan_sha,
+    eval_sha,
+    design_bytes,
+    pre_check_bytes,
+    pre_check_models,
+    check_mtime,
+    sha_mtime,
+):
+    """Verify supervisor state/<id>.pre-code-seal.json custody, session record binding, commit timestamps, and timing."""
+    reasons = []
+    now_epoch = time.time()
+    future_skew_s = 300
+    for at_epoch, ct_epoch in commit_times:
+        if at_epoch > now_epoch + future_skew_s or ct_epoch > now_epoch + future_skew_s:
+            return [f"commit timestamp ({max(at_epoch, ct_epoch)}) is unreasonably in the future (> now + {future_skew_s}s)"]
+    min_commit_epoch = min(min(at_epoch, ct_epoch) for at_epoch, ct_epoch in commit_times)
+
+    if not ctx["require_seal"]:
+        reasons.extend(verify_plan_timing(sha_mtime, min_commit_epoch, readiness, plan_obj))
+        reasons.extend(verify_pre_code_timing(check_mtime, min_commit_epoch, readiness, plan_obj))
+        return reasons
+
+    seal_path = ctx["seal_path"]
+    if seal_path is None or not os.path.lexists(str(seal_path)):
+        return ["missing supervisor state/<id>.pre-code-seal.json for sealed task"]
+    try:
+        seal_bytes, _ = read_regular_file(seal_path)
+        seal = strict_json_loads(seal_bytes.decode("utf-8"))
+    except (OSError, UnicodeError, ValueError) as exc:
+        return [f"supervisor seal {seal_path} unavailable or invalid: {exc}"]
+    if not isinstance(seal, dict) or seal.get("schema") != "fm-pre-code-seal.v1":
+        return ["supervisor pre-code-seal schema must be 'fm-pre-code-seal.v1'"]
+    if seal.get("task_id") and ctx["task_id"] and seal.get("task_id") != ctx["task_id"]:
+        reasons.append(f"pre-code-seal task_id ({seal.get('task_id')!r}) does not match {ctx['task_id']!r}")
+    if plan_sha and seal.get("case_plan_sha256") != plan_sha:
+        reasons.append("pre-code-seal case_plan_sha256 does not match case-plan.json")
+    if eval_sha and seal.get("eval_plan_sha256") != eval_sha:
+        reasons.append("pre-code-seal eval_plan_sha256 does not match eval-plan.json")
+    if design_bytes is not None:
+        d_sha = hashlib.sha256(design_bytes).hexdigest()
+        if seal.get("design_sha256") != d_sha:
+            reasons.append("pre-code-seal design_sha256 does not match design.md")
+    if pre_check_bytes is not None:
+        c_sha = hashlib.sha256(pre_check_bytes).hexdigest()
+        if seal.get("pre_code_check_sha256") != c_sha:
+            reasons.append("pre-code-seal pre_code_check_sha256 does not match pre-code-check.md")
+
+    seal_kind = seal.get("seal_kind")
+    if seal_kind not in ("pre-code", "late-plan"):
+        reasons.append(f"pre-code-seal seal_kind must be 'pre-code' or 'late-plan', got {seal_kind!r}")
+
+    base_at_seal = seal.get("base_sha_at_seal", "")
+    if not isinstance(base_at_seal, str) or not COMMIT_SHA_RE.match(base_at_seal):
+        reasons.append("pre-code-seal missing valid base_sha_at_seal")
+    else:
+        anc = git_run(repo_dir, "merge-base", "--is-ancestor", base_at_seal, merge_base)
+        if anc.returncode != 0:
+            anc_h = git_run(repo_dir, "merge-base", "--is-ancestor", base_at_seal, head)
+            if anc_h.returncode != 0:
+                reasons.append(f"pre-code-seal base_sha_at_seal {base_at_seal[:12]} is not an ancestor of {merge_base[:12]}")
+
+    sealed_epoch = seal.get("sealed_epoch")
+    if not _strict_int_nonneg(sealed_epoch):
+        reasons.append("pre-code-seal sealed_epoch must be a non-negative integer")
+    elif seal_kind == "pre-code":
+        if seal.get("head_commits_at_seal") != 0 or seal.get("pre_code_clean_worktree") is not True:
+            reasons.append("pre-code-seal must record head_commits_at_seal=0 and pre_code_clean_worktree=true for seal_kind='pre-code'")
+        if min_commit_epoch < sealed_epoch:
+            reasons.append(f"commit timestamp ({min_commit_epoch}) predates supervisor pre-code seal ({sealed_epoch})")
+        if readiness.get("late_plan") is True:
+            reasons.append("readiness.json sets late_plan=true while supervisor seal is 'pre-code'")
+    elif seal_kind == "late-plan":
+        if readiness.get("late_plan") is not True or not isinstance(readiness.get("late_reason"), str) or not readiness["late_reason"].strip():
+            reasons.append("supervisor seal is 'late-plan' but readiness.json omits late_plan=true or late_reason")
+        if not isinstance(plan_obj, dict) or plan_obj.get("late_plan_disclosed") is not True:
+            reasons.append("supervisor seal is 'late-plan' but case-plan.json omits late_plan_disclosed=true")
+
+    state_dir = ctx["state_dir"]
+    rec_rel_str = seal.get("session_receipt_path")
+    rec_sha = seal.get("session_receipt_sha256")
+    if not isinstance(rec_rel_str, str) or not rec_rel_str.strip() or not isinstance(rec_sha, str) or not SHA256_RE.match(rec_sha):
+        reasons.append("pre-code-seal missing session_receipt_path or session_receipt_sha256")
+        return reasons
+    rec_path = Path(rec_rel_str)
+    if not rec_path.is_absolute() and state_dir is not None:
+        rec_path = state_dir / rec_rel_str
+    if state_dir is None or not _is_under_any(rec_path, [state_dir]) or not rec_path.name.startswith(f"{ctx['task_id'] or ''}"):
+        reasons.append(f"pre-code-seal session_receipt_path {rec_rel_str!r} must reside strictly inside supervisor state_dir")
+        return reasons
+    if rec_path.is_symlink():
+        reasons.append("session-record.jsonl receipt cannot be a symlink")
+        return reasons
+    try:
+        sess_bytes, _ = read_regular_file(rec_path)
+    except OSError as exc:
+        reasons.append(f"archived pre-code session receipt {rec_path} unavailable: {exc}")
+        return reasons
+    if hashlib.sha256(sess_bytes).hexdigest() != rec_sha:
+        reasons.append("archived pre-code session receipt sha256 mismatch against supervisor seal")
+        return reasons
+    served, prompts, sess_err = _extract_session_served_models_and_prompts(sess_bytes)
+    if sess_err:
+        reasons.append(sess_err)
+        return reasons
+    auth_served = seal.get("authenticated_served_models")
+    if not isinstance(auth_served, list) or sorted(auth_served) != served:
+        reasons.append("pre-code-seal authenticated_served_models does not match archived session receipt")
+    header_fams = {derive_model_family(m) for m in pre_check_models}
+    served_fams = {derive_model_family(m) for m in served}
+    if "unknown" in served_fams or not (served_fams & header_fams):
+        reasons.append(f"pre-code-check.md Model families ({sorted(header_fams)}) do not match authenticated served_models ({served})")
+    joined_prompts = "\n".join(prompts)
+    missing_bindings = []
+    if ctx["task_id"] and ctx["task_id"] not in joined_prompts:
+        missing_bindings.append("task_id")
+    if plan_sha and plan_sha not in joined_prompts:
+        missing_bindings.append("Plan-SHA256")
+    if eval_sha and eval_sha not in joined_prompts:
+        missing_bindings.append("Eval-Plan-SHA256")
+    if design_bytes is not None:
+        d_sha = hashlib.sha256(design_bytes).hexdigest()
+        if d_sha not in joined_prompts:
+            missing_bindings.append("Design-SHA256")
+    if missing_bindings:
+        reasons.append(f"archived pre-code session receipt lacks prompt-digest binding for: {', '.join(missing_bindings)}")
+    return reasons
+
+
+def _check_safe_owner_mode(path_obj, require_uid0=False):
+    cur = Path(os.path.abspath(str(path_obj)))
+    my_uid = os.getuid()
+    while True:
+        try:
+            st = os.lstat(str(cur))
+        except OSError as exc:
+            return False, f"{cur} cannot be stat'd ({exc})"
+        if stat.S_ISLNK(st.st_mode):
+            if sys.platform == "darwin" and str(cur) in ("/var", "/tmp"):
+                cur = cur.parent
+                continue
+            return False, f"{cur} is a symlink"
+        if (st.st_mode & 0o022) != 0:
+            return False, f"{cur} is group- or world-writable ({oct(st.st_mode & 0o777)})"
+        if require_uid0 and st.st_uid != 0:
+            return False, f"{cur} is not owned by uid 0"
+        if st.st_uid not in (0, my_uid):
+            return False, f"{cur} has untrusted owner uid {st.st_uid}"
+        if cur.parent == cur:
+            break
+        cur = cur.parent
+    return True, None
+
+
+def _resolve_protected_eval_checker(repo_dir, record_dir, data_dir=None, expected_sha=None):
+    """Resolve canonical check_evidence.py ignoring $HOME completely and enforcing sha256 pinning."""
+    if os.environ.get("FM_EVAL_CHECK_EVIDENCE"):
+        return None, None, "FM_EVAL_CHECK_EVIDENCE override is forbidden; check_evidence.py must come from protected supervisor or system installation"
+    pw_dir = Path(pwd.getpwuid(os.getuid()).pw_dir)
+    forbidden = [repo_dir, record_dir, data_dir, "/tmp", "/private/tmp", "/var/tmp", os.environ.get("TMPDIR", ""), str(pw_dir / "tmp")]
+    candidates = [
+        (Path("/usr/local/share/firstmate/skills/eval-design/check_evidence.py"), True),
+        (BIN.parent / "skills" / "eval-design" / "check_evidence.py", False),
+        (BIN.parent / ".agents" / "skills" / "eval-design" / "check_evidence.py", False),
+        (pw_dir / ".agents" / "skills" / "eval-design" / "check_evidence.py", False),
+        (pw_dir / ".gemini" / "skills" / "eval-design" / "check_evidence.py", False),
+    ]
+    for cand, req_uid0 in candidates:
+        if not os.path.lexists(str(cand)):
+            continue
+        if _is_under_any(cand, [repo_dir, record_dir, data_dir]):
+            return None, None, f"checker candidate {cand} resides inside worker-writable tree"
+        try:
+            real_cand = Path(os.path.realpath(str(cand)))
+        except OSError as exc:
+            return None, None, f"checker {cand} cannot be resolved: {exc}"
+        if _is_under_any(real_cand, forbidden):
+            return None, None, f"resolved checker {real_cand} sits inside forbidden writable directory"
+        if cand.is_symlink():
+            ok_p, err_p = _check_safe_owner_mode(cand.parent, require_uid0=req_uid0)
+            if not ok_p:
+                return None, None, f"checker symlink parent unsafe: {err_p}"
+        ok_r, err_r = _check_safe_owner_mode(real_cand, require_uid0=req_uid0)
+        if not ok_r:
+            return None, None, f"checker permission check failed: {err_r}"
+        try:
+            raw, _ = read_regular_file(real_cand)
+        except OSError as exc:
+            return None, None, f"checker {real_cand} unreadable: {exc}"
+        actual_sha = hashlib.sha256(raw).hexdigest()
+        if expected_sha and actual_sha != expected_sha.lower():
+            return None, None, f"check_evidence.py SHA-256 ({actual_sha}) does not match pinned {expected_sha.lower()}"
+        return real_cand, actual_sha, None
+    return None, None, "protected canonical check_evidence.py not found in system or pw_dir skill installation"
+
+
+def _hash_calibration_dir(calib_dir):
+    ok_d, err_d = _is_symlink_free_dir(calib_dir, root_boundary=calib_dir.parent)
+    if not ok_d:
+        return None, err_d
+    entries = []
+    for cur_root, dirs, files in os.walk(str(calib_dir), followlinks=False):
+        dirs.sort()
+        files.sort()
+        for dn in dirs:
+            dp = Path(cur_root) / dn
+            if dp.is_symlink():
+                return None, f"symlink in calibration dir: {dp}"
+        for fn in files:
+            fp = Path(cur_root) / fn
+            try:
+                raw, _ = read_regular_file(fp)
+            except OSError as exc:
+                return None, f"unreadable calibration file {fp}: {exc}"
+            rel = str(fp.relative_to(calib_dir)).replace("\\", "/")
+            entries.append((rel, hashlib.sha256(raw).hexdigest()))
+    if not entries:
+        return None, f"calibration directory {calib_dir} is empty"
+    manifest = json.dumps(sorted(entries), separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(manifest).hexdigest(), None
+
+
+def _load_eval_custody(custody_root, eval_id, repo_dir, record_dir, head):
+    """Verify symlink-free config/eval-custody/<eval_id>, compute custody digests, and check anti-contamination."""
+    if not eval_id or not ID_RE.match(eval_id):
+        return None, f"invalid eval_id {eval_id!r}"
+    if custody_root is None:
+        return None, "missing config/eval-custody directory"
+    ok_root, err_root = _is_symlink_free_dir(custody_root, root_boundary=custody_root.parent)
+    if not ok_root:
+        return None, f"unsafe eval-custody root: {err_root}"
+    cdir = custody_root / eval_id
+    ok_cdir, err_cdir = _is_symlink_free_dir(cdir, root_boundary=custody_root)
+    if not ok_cdir:
+        return None, f"unsafe eval custody directory {cdir}: {err_cdir}"
+    digests = {}
+    raws = {}
+    for key, fname in (("held_out_digest", "held-out-cases.jsonl"), ("answer_key_sha256", "answer-key.json"), ("rubric_sha256", "rubric.md")):
+        fp = cdir / fname
+        try:
+            st = os.lstat(str(fp))
+        except OSError as exc:
+            return None, f"eval custody missing {fp}: {exc}"
+        if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode) or st.st_nlink > 1:
+            return None, f"eval custody file {fp} must be a single-link regular non-symlink file"
+        raw, _ = read_regular_file(fp)
+        digests[key] = hashlib.sha256(raw).hexdigest()
+        raws[key] = raw
+    calib_sha, calib_err = _hash_calibration_dir(cdir / "calibration")
+    if calib_err:
+        return None, calib_err
+    digests["calibration_digest"] = calib_sha
+    forbidden_hashes = {digests["held_out_digest"], digests["answer_key_sha256"], digests["rubric_sha256"]}
+
+    tree, terr = _iter_repo_tree(repo_dir, head)
+    if terr:
+        return None, terr
+    for norm_p, entry in tree.items():
+        if "config/eval-custody" in norm_p or "eval-custody/" in norm_p:
+            return None, f"anti-contamination refusal: custody path committed in repo at {norm_p}"
+        blob, berr = _read_blob_from_entry(repo_dir, head, entry)
+        if berr:
+            return None, berr
+        if hashlib.sha256(blob).hexdigest() in forbidden_hashes:
+            return None, f"anti-contamination refusal: custody file contents committed at {norm_p}"
+    for item in Path(record_dir).iterdir():
+        if os.path.lexists(str(item)) and not item.is_dir():
+            try:
+                rbytes, _ = read_regular_file(item)
+            except OSError:
+                continue
+            if hashlib.sha256(rbytes).hexdigest() in forbidden_hashes:
+                return None, f"anti-contamination refusal: custody contents leaked into {item}"
+    return {"dir": cdir, "digests": digests, "raws": raws}, None
+
+
+def _load_pinned_checker_sha(config_dir, explicit_sha, seal):
+    pins = []
+    if explicit_sha:
+        if not SHA256_RE.match(explicit_sha.lower()):
+            return None, "--eval-checker-sha256 must be 64-hex"
+        pins.append(explicit_sha.lower())
+    if config_dir is not None:
+        pin_file = config_dir / "eval-checker.sha256"
+        if os.path.lexists(str(pin_file)):
+            try:
+                pbytes, _ = read_regular_file(pin_file)
+                tok = pbytes.decode("utf-8").split()[0].lower()
+                if not SHA256_RE.match(tok):
+                    return None, f"{pin_file} does not hold a valid 64-hex sha256"
+                pins.append(tok)
+            except (OSError, UnicodeError, IndexError) as exc:
+                return None, f"config/eval-checker.sha256 unreadable: {exc}"
+    if isinstance(seal, dict) and seal.get("eval_checker_sha256"):
+        pins.append(str(seal["eval_checker_sha256"]).lower())
+    if len(set(pins)) > 1:
+        return None, f"conflicting eval_checker_sha256 pins: {sorted(set(pins))}"
+    return (pins[0] if pins else None), None
+
+
+def verify_eval_readiness(args, record_dir, repo_dir, head, ctx, readiness, seal_obj):
+    """Verify Row 2 eval-design pre-code plan, held-out custody, anti-contamination, supervisor receipt, and protected check_evidence.py."""
+    reasons = []
+    ep_path = Path(record_dir) / "eval-plan.json"
+    ep_sha_path = Path(record_dir) / "eval-plan.sha256"
+    try:
+        ep_bytes, _ = read_regular_file(ep_path)
+        ep_sha = hashlib.sha256(ep_bytes).hexdigest()
+        eval_plan = strict_json_loads(ep_bytes.decode("utf-8"))
+        if not isinstance(eval_plan, dict):
+            raise ValueError("eval-plan.json must be a JSON object")
+    except (OSError, UnicodeError, ValueError) as exc:
+        return [f"eval-plan.json unavailable or invalid: {exc}"], None
+    try:
+        sh_bytes, _ = read_regular_file(ep_sha_path)
+        rec_sha = sh_bytes.decode("utf-8").split()[0].lower()
+        if rec_sha != ep_sha:
+            reasons.append("eval-plan.sha256 does not match eval-plan.json bytes")
+    except (OSError, UnicodeError, IndexError) as exc:
+        reasons.append(f"eval-plan.sha256 unavailable: {exc}")
+        rec_sha = ""
+    if readiness.get("eval_plan_sha256") != ep_sha:
+        reasons.append("readiness.json eval_plan_sha256 does not match eval-plan.json")
+
+    pw_tmp = str(Path(pwd.getpwuid(os.getuid()).pw_dir) / "tmp")
+    data_dir = record_dir.parent if record_dir.parent.name == "data" else None
+    custody_dir_arg = getattr(args, "eval_custody_dir", "") or ""
+    custody_root = Path(custody_dir_arg) if custody_dir_arg else (
+        (ctx["config_dir"] / "eval-custody") if ctx["config_dir"] is not None else None
+    )
+    if custody_dir_arg and _is_under_any(custody_dir_arg, [repo_dir, record_dir, data_dir, "/tmp", "/private/tmp", "/var/tmp", os.environ.get("TMPDIR", ""), pw_tmp]):
+        reasons.append("standalone --eval-custody-dir cannot reside inside worker-writable or temporary directories")
+    pinned_checker_sha, pin_err = _load_pinned_checker_sha(
+        ctx["config_dir"], getattr(args, "eval_checker_sha256", "") or "", seal_obj
+    )
+    if pin_err:
+        reasons.append(pin_err)
+    elif ctx["require_seal"] and not pinned_checker_sha:
+        reasons.append("Row 2 strict verification requires config/eval-checker.sha256 pin")
+
+    checker_path, checker_sha, chk_err = _resolve_protected_eval_checker(
+        repo_dir, record_dir, data_dir=data_dir,
+        expected_sha=pinned_checker_sha,
+    )
+    if chk_err:
+        reasons.append(chk_err)
+
+    custody_info, cust_err = _load_eval_custody(custody_root, eval_plan.get("eval_id"), repo_dir, record_dir, head)
+    if cust_err:
+        reasons.append(cust_err)
+    else:
+        dig = custody_info["digests"]
+        for k in ("held_out_digest", "answer_key_sha256", "rubric_sha256", "calibration_digest"):
+            if eval_plan.get(k) != dig[k]:
+                reasons.append(f"eval-plan.json {k} does not match supervisor custody")
+            if isinstance(seal_obj, dict) and seal_obj.get(k) != dig[k]:
+                reasons.append(f"pre-code-seal {k} does not match supervisor custody")
+
+    receipt_path = ctx["receipt_path"]
+    if receipt_path is None or not os.path.lexists(str(receipt_path)):
+        reasons.append("supervisor eval runner receipt (state/<id>.eval-runner-receipt.json) is missing")
+        return reasons, ep_sha
+    explicit_rec = bool(getattr(args, "trusted_eval_receipt", "") or "")
+    forbidden_rec = [repo_dir, record_dir, data_dir, "/tmp", "/private/tmp", "/var/tmp"]
+    if explicit_rec:
+        forbidden_rec.extend([os.environ.get("TMPDIR", ""), pw_tmp])
+    if _is_under_any(receipt_path, forbidden_rec):
+        reasons.append(f"eval runner receipt {receipt_path} cannot sit inside worker-writable or temp paths")
+        return reasons, ep_sha
+    try:
+        rec_bytes, _ = read_regular_file(receipt_path)
+        receipt = strict_json_loads(rec_bytes.decode("utf-8"))
+        if not isinstance(receipt, dict):
+            raise ValueError("receipt must be a JSON object")
+    except (OSError, UnicodeError, ValueError) as exc:
+        reasons.append(f"eval runner receipt unavailable or invalid: {exc}")
+        return reasons, ep_sha
+
+    # Reject worker-forged data/<id>/runner-receipt.json mismatching supervisor receipt.
+    local_rec = Path(record_dir) / "runner-receipt.json"
+    if os.path.lexists(str(local_rec)):
+        try:
+            lr_bytes, _ = read_regular_file(local_rec)
+            if hashlib.sha256(lr_bytes).hexdigest() != hashlib.sha256(rec_bytes).hexdigest():
+                reasons.append("data/<id>/runner-receipt.json diverges from authoritative supervisor eval-runner-receipt.json")
+        except OSError:
+            reasons.append("data/<id>/runner-receipt.json is unreadable or a symlink")
+
+    tree_proc = git_run(repo_dir, "rev-parse", "--verify", f"{head}^{{tree}}")
+    head_tree = tree_proc.stdout.strip() if tree_proc.returncode == 0 else ""
+    if receipt.get("exit_status") != 0:
+        reasons.append(f"eval runner receipt recorded non-zero candidate exit_status {receipt.get('exit_status')!r}")
+    if receipt.get("surface_tree_sha") != head_tree:
+        reasons.append("eval runner receipt surface_tree_sha does not match target head tree")
+    neg_ctrls = receipt.get("calibration_negative_controls")
+    if not isinstance(neg_ctrls, dict) or neg_ctrls.get("ok") is not True:
+        reasons.append("eval runner receipt failed calibration_negative_controls")
+    expected_cfg = eval_plan.get("expected_config") or receipt.get("config")
+    expected_run = getattr(args, "expect_eval_run", "") or readiness.get("eval_run_id")
+    if not isinstance(expected_run, str) or not expected_run.strip():
+        reasons.append("readiness.json missing eval_run_id (or --expect-eval-run)")
+    elif receipt.get("run_id") != expected_run:
+        reasons.append(f"eval runner receipt run_id ({receipt.get('run_id')!r}) does not match expected {expected_run!r}")
+    if not isinstance(expected_cfg, str) or not expected_cfg.strip() or receipt.get("config") != expected_cfg:
+        reasons.append("eval runner receipt config does not match expected_config")
+
+    if not reasons and checker_path is not None and custody_info is not None:
+        cmd = [
+            sys.executable, str(checker_path), str(ep_path), str(receipt_path),
+            "--expect-plan", ep_sha,
+            "--expect-revision", head,
+            "--expect-config", expected_cfg,
+            "--expect-held-out", custody_info["digests"]["held_out_digest"],
+            "--expect-run", expected_run,
+        ]
+        chk = subprocess.run(cmd, capture_output=True, text=True, check=False)
+        if chk.returncode != 0:
+            msg = (chk.stderr or chk.stdout).strip().replace("\n", "; ")
+            reasons.append(f"check_evidence.py blocked Row 2 readiness: {msg[:300]}")
+    return reasons, ep_sha
+
+
+def verify_hook_surface(plan_obj, readiness):
+    """Enforce pre-code Row 3 hook_surface metadata and failure-mode criteria trace in case-plan.json."""
+    if not isinstance(plan_obj, dict):
+        return ["case-plan.json unavailable for hook_surface check"]
+    hs = plan_obj.get("hook_surface")
+    if not isinstance(hs, dict):
+        return ["Row 3 hook-design requires case-plan.json hook_surface object"]
+    reasons = []
+    for k in ("harness", "event", "registration", "role", "timeout_disposition"):
+        val = hs.get(k)
+        if not isinstance(val, str) or not val.strip():
+            reasons.append(f"case-plan.json hook_surface.{k} must be a non-empty string")
+    fmc = hs.get("failure_mode_cases")
+    nar = hs.get("not_applicable_reasons") if isinstance(hs.get("not_applicable_reasons"), dict) else {}
+    if not isinstance(fmc, dict):
+        reasons.append("case-plan.json hook_surface.failure_mode_cases must be an object")
+        return reasons
+    declared_cases = {
+        c.get("id") for c in (plan_obj.get("required_cases") or []) if isinstance(c, dict) and isinstance(c.get("id"), str)
+    }
+    passing_rows = {
+        t.get("plan_row")
+        for t in (readiness.get("criteria_trace") or [])
+        if isinstance(t, dict) and t.get("result") == "pass" and isinstance(t.get("plan_row"), str)
+    }
+    for cat in HOOK_MODES_REQ:
+        na_msg = nar.get(cat)
+        if isinstance(na_msg, str) and na_msg.strip():
+            continue
+        ref = fmc.get(cat)
+        ids = [ref] if isinstance(ref, str) else (ref if isinstance(ref, list) else [])
+        ids = [x for x in ids if isinstance(x, str) and x.strip()]
+        if not ids:
+            reasons.append(f"hook_surface.failure_mode_cases missing case or not_applicable_reasons for {cat!r}")
+            continue
+        for cid in ids:
+            if cid not in declared_cases:
+                reasons.append(f"hook_surface.failure_mode_cases[{cat}] references undeclared required_case {cid!r}")
+            elif cid not in passing_rows:
+                reasons.append(f"hook_surface.failure_mode_cases[{cat}] case {cid!r} lacks passing criteria_trace")
+    return reasons
 
 
 def check_criteria_trace(plan_obj, readiness):
@@ -590,7 +1822,10 @@ def check_criteria_trace(plan_obj, readiness):
         return ["case-plan.json invalid; cannot reconcile criteria_trace"]
     for key in ("callers", "routes", "states"):
         items = plan_obj.get(key)
-        if not isinstance(items, list) or not items or not all(_valid_inventory_entry(item) for item in items):
+        if not isinstance(items, list) or not items or not all(
+            (isinstance(it, str) and it.strip()) or (isinstance(it, dict) and any(isinstance(v, str) and v.strip() for v in it.values()))
+            for it in items
+        ):
             reasons.append(f"case-plan.json {key} must be a non-empty list of non-empty entries")
     raw_criteria = plan_obj.get("contract_criteria")
     raw_cases = plan_obj.get("required_cases")
@@ -600,8 +1835,7 @@ def check_criteria_trace(plan_obj, readiness):
     if not isinstance(raw_cases, list) or not raw_cases:
         reasons.append("case-plan.json required_cases must be a non-empty list")
         raw_cases = []
-    declared_criteria = []
-    seen_c = set()
+    declared_criteria, seen_c = [], set()
     for idx, item in enumerate(raw_criteria):
         cid = item.get("id") if isinstance(item, dict) else None
         if not isinstance(cid, str) or not ID_RE.match(cid):
@@ -612,8 +1846,7 @@ def check_criteria_trace(plan_obj, readiness):
             continue
         seen_c.add(cid)
         declared_criteria.append(cid)
-    declared_cases = []
-    seen_r = set()
+    declared_cases, seen_r = [], set()
     for idx, item in enumerate(raw_cases):
         rid = item.get("id") if isinstance(item, dict) else None
         if not isinstance(rid, str) or not ID_RE.match(rid):
@@ -629,19 +1862,13 @@ def check_criteria_trace(plan_obj, readiness):
     if not isinstance(trace, list) or not trace:
         reasons.append("readiness.json criteria_trace must be a non-empty list")
         return reasons
-    seen_pairs = set()
-    covered_criteria = set()
-    covered_cases = set()
+    seen_pairs, covered_criteria, covered_cases = set(), set(), set()
     case_set = set(declared_cases)
     for idx, item in enumerate(trace):
         if not isinstance(item, dict):
             reasons.append(f"criteria_trace[{idx}] must be an object")
             continue
-        cid = item.get("id")
-        prow = item.get("plan_row")
-        cmd = item.get("test_command")
-        obs = item.get("observed")
-        res = item.get("result")
+        cid, prow, cmd, obs, res = item.get("id"), item.get("plan_row"), item.get("test_command"), item.get("observed"), item.get("result")
         for fname, fval in (("id", cid), ("plan_row", prow), ("test_command", cmd), ("observed", obs)):
             if not isinstance(fval, str) or not fval.strip():
                 reasons.append(f"criteria_trace[{idx}].{fname} must be a non-empty string")
@@ -668,21 +1895,16 @@ def check_criteria_trace(plan_obj, readiness):
 
 
 def blob_contains_symbol(path_str, content, symbol):
-    """Verify the named symbol exists in the candidate blob."""
     if path_str.endswith(".py"):
         try:
             tree = ast.parse(content)
         except SyntaxError:
             return False
-        for node in ast.walk(tree):
-            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and node.name == symbol:
-                return True
-        return False
+        return any(isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and n.name == symbol for n in ast.walk(tree))
     return re.search(rf"(?<![A-Za-z0-9_]){re.escape(symbol)}(?![A-Za-z0-9_])", content) is not None
 
 
 def check_decision_faults(plan_obj, readiness, repo_dir, merge_base, head):
-    """Reconcile decision_point_faults against every atomic ID and <path>::<symbol> in case-plan.json."""
     reasons = []
     if not isinstance(plan_obj, dict):
         return ["case-plan.json invalid; cannot reconcile decision_point_faults"]
@@ -695,8 +1917,7 @@ def check_decision_faults(plan_obj, readiness, repo_dir, merge_base, head):
         if not isinstance(item, dict):
             reasons.append(f"case-plan.json decision_points[{idx}] must be an object")
             continue
-        did = item.get("id")
-        loc = item.get("location")
+        did, loc = item.get("id"), item.get("location")
         if not isinstance(did, str) or not ID_RE.match(did):
             reasons.append(f"case-plan.json decision_points[{idx}] has invalid id {did!r}")
             continue
@@ -711,36 +1932,20 @@ def check_decision_faults(plan_obj, readiness, repo_dir, merge_base, head):
     if not isinstance(faults, list) or not faults:
         reasons.append("readiness.json decision_point_faults must be a non-empty list")
         return reasons
-    diff = git_run(repo_dir, "diff", "--name-only", "-z", "--no-renames", "--diff-filter=AM", merge_base, head)
+    diff = git_run_bytes(repo_dir, "diff", "--name-only", "-z", "--no-renames", "--diff-filter=AM", merge_base, head)
     if diff.returncode != 0:
-        reasons.append("cannot compute changed files in merge_base..head")
-        return reasons
-    changed_files = {p for p in diff.stdout.split("\x00") if p}
+        return ["cannot compute changed files in merge_base..head"]
+    changed_files = {p.decode("utf-8", errors="surrogateescape") for p in diff.stdout.split(b"\x00") if p}
     blob_cache = {}
     covered = set()
     for idx, item in enumerate(faults):
         if not isinstance(item, dict):
             reasons.append(f"decision_point_faults[{idx}] must be an object")
             continue
-        did = item.get("decision_id")
-        loc = item.get("location")
-        branch = item.get("branch")
-        fkind = item.get("fault_kind")
-        tcmd = item.get("test_command")
-        obs = item.get("observed")
-        res = item.get("result")
-        ccmd = item.get("control_command")
-        cobs = item.get("control_observed")
+        did, loc, branch, fkind = item.get("decision_id"), item.get("location"), item.get("branch"), item.get("fault_kind")
+        tcmd, obs, res, ccmd, cobs = item.get("test_command"), item.get("observed"), item.get("result"), item.get("control_command"), item.get("control_observed")
         entry_ok = True
-        for fname, fval in (
-            ("decision_id", did),
-            ("location", loc),
-            ("branch", branch),
-            ("test_command", tcmd),
-            ("observed", obs),
-            ("control_command", ccmd),
-            ("control_observed", cobs),
-        ):
+        for fname, fval in (("decision_id", did), ("location", loc), ("branch", branch), ("test_command", tcmd), ("observed", obs), ("control_command", ccmd), ("control_observed", cobs)):
             if not isinstance(fval, str) or not fval.strip():
                 reasons.append(f"decision_point_faults[{idx}].{fname} must be a non-empty string")
                 entry_ok = False
@@ -757,19 +1962,16 @@ def check_decision_faults(plan_obj, readiness, repo_dir, merge_base, head):
             reasons.append(f"decision_point_faults[{idx}] location {loc!r} does not match declared {declared[did]!r} for {did!r}")
             continue
         m = LOCATION_RE.match(loc)
-        if not m:
-            reasons.append(f"decision_point_faults[{idx}] invalid location {loc!r}")
-            continue
         rel_path, symbol = m.group(1), m.group(2)
         if rel_path not in changed_files:
             reasons.append(f"decision {did!r} path {rel_path!r} is not added or modified in {merge_base[:12]}..{head[:12]}")
             continue
         if rel_path not in blob_cache:
-            show = git_run(repo_dir, "show", f"{head}:{rel_path}")
-            blob_cache[rel_path] = show.stdout if show.returncode == 0 else None
+            found, blob_b, berr = _read_git_path_strict(repo_dir, head, rel_path)
+            blob_cache[rel_path] = None if (not found or berr) else blob_b.decode("utf-8", errors="replace")
         blob = blob_cache[rel_path]
         if blob is None:
-            reasons.append(f"decision {did!r} path {rel_path!r} does not exist in {head[:12]}")
+            reasons.append(f"decision {did!r} path {rel_path!r} unreadable or missing in {head[:12]}")
             continue
         if not blob_contains_symbol(rel_path, blob, symbol):
             reasons.append(f"decision {did!r} symbol {symbol!r} not found in {head[:12]}:{rel_path}")
@@ -782,15 +1984,330 @@ def check_decision_faults(plan_obj, readiness, repo_dir, merge_base, head):
     return reasons
 
 
+def _load_ledger_rows_for_pr(state_dir, pr_url):
+    ledger_path = Path(state_dir) / "review-records.jsonl"
+    if not os.path.lexists(str(ledger_path)):
+        return [], None
+    try:
+        raw, _ = read_regular_file(ledger_path)
+        text = raw.decode("utf-8")
+    except (OSError, UnicodeError) as exc:
+        return None, f"review-records.jsonl unreadable: {exc}"
+    canon = pr_url.rstrip("/")
+    rows = []
+    for ln in text.splitlines():
+        if not ln.strip():
+            continue
+        try:
+            obj = strict_json_loads(ln)
+        except ValueError as exc:
+            return None, f"review-records.jsonl malformed row: {exc}"
+        if not isinstance(obj, dict):
+            return None, "review-records.jsonl non-object row"
+        if str(obj.get("pr", "")).rstrip("/") == canon:
+            rows.append(obj)
+    return rows, None
+
+
+def _gh_pr_view_live(pr_url):
+    gh_bin = os.environ.get("FM_PR_GH_BIN") or "gh"
+    proc = subprocess.run(
+        [gh_bin, "pr", "view", pr_url, "--json", "state,isDraft,mergeStateStatus,headRefOid,baseRefOid"],
+        capture_output=True, text=True, check=False,
+    )
+    if proc.returncode != 0:
+        return None, f"gh pr view failed for {pr_url}: {(proc.stderr or proc.stdout).strip()[:160]}"
+    try:
+        view = strict_json_loads(proc.stdout)
+    except ValueError as exc:
+        return None, f"gh pr view returned invalid JSON: {exc}"
+    if not isinstance(view, dict) or not COMMIT_SHA_RE.match(str(view.get("headRefOid", ""))):
+        return None, "gh pr view missing valid headRefOid"
+    return view, None
+
+
+def _load_committed_revoked_pending(rv_dir, sha):
+    committed_pairs = set()
+    committed_p = rv_dir / f"{sha}.committed.json"
+    if os.path.lexists(str(committed_p)):
+        try:
+            cb, _ = read_regular_file(committed_p)
+            cobj = strict_json_loads(cb.decode("utf-8"))
+            entries = cobj.get("entries") if isinstance(cobj, dict) else (cobj if isinstance(cobj, list) else None)
+            if not isinstance(entries, list):
+                return None, None, None, f"{committed_p} invalid committed entries list"
+            for item in entries:
+                if not isinstance(item, dict) or not SHA256_RE.match(str(item.get("report_sha256", ""))) or not SHA256_RE.match(str(item.get("snapshot_sha256", ""))):
+                    return None, None, None, f"{committed_p} malformed entry"
+                committed_pairs.add((item["report_sha256"], item["snapshot_sha256"]))
+        except (OSError, UnicodeError, ValueError) as exc:
+            return None, None, None, f"{committed_p} unreadable or corrupt: {exc}"
+    revoked_shas = set()
+    revoked_p = rv_dir / f"{sha}.revoked.json"
+    if os.path.lexists(str(revoked_p)):
+        try:
+            rb, _ = read_regular_file(revoked_p)
+            robj = strict_json_loads(rb.decode("utf-8"))
+            entries = robj.get("entries") if isinstance(robj, dict) else (robj if isinstance(robj, list) else None)
+            if not isinstance(entries, list):
+                return None, None, None, f"{revoked_p} invalid revoked entries list"
+            for item in entries:
+                if isinstance(item, dict) and isinstance(item.get("report_sha256"), str):
+                    revoked_shas.add(item["report_sha256"])
+        except (OSError, UnicodeError, ValueError) as exc:
+            return None, None, None, f"{revoked_p} unreadable or corrupt: {exc}"
+    pending_shas = set()
+    pending_uncommitted = False
+    for pfile in sorted(rv_dir.glob(f"{sha}.pending.*.json")):
+        pending_uncommitted = True
+        try:
+            pb, _ = read_regular_file(pfile)
+            pobj = strict_json_loads(pb.decode("utf-8"))
+            if isinstance(pobj, dict) and isinstance(pobj.get("report_sha256"), str):
+                pending_shas.add(pobj["report_sha256"])
+        except (OSError, UnicodeError, ValueError) as exc:
+            return None, None, None, f"{pfile} unreadable or corrupt: {exc}"
+    return committed_pairs, revoked_shas, (pending_shas, pending_uncommitted), None
+
+
+def verify_readiness_snapshot(
+    ctx,
+    repo_dir,
+    record_dir,
+    base_arg,
+    merge_base,
+    head,
+    active_rows,
+    meta_vals,
+    freeze_path=None,
+    args=None,
+    built_result=None,
+):
+    """Freeze immutable <head>.json snapshot or verify snapshot, live gh pr view base, and all contributing read_head PASS rows."""
+    tree_proc = git_run(repo_dir, "rev-parse", "--verify", f"{head}^{{tree}}")
+    if tree_proc.returncode != 0 or not COMMIT_SHA_RE.match(tree_proc.stdout.strip()):
+        return ["cannot resolve surface_tree_sha at head"]
+    head_tree = tree_proc.stdout.strip()
+
+    if freeze_path:
+        snap_nonce = (getattr(args, "snapshot_nonce", "") or "") or secrets.token_hex(16)
+        pr_url = (getattr(args, "pr_url", "") or (meta_vals or {}).get("pr", "")).strip()
+        base_tip = (getattr(args, "base_tip", "") or base_arg).strip()
+        pack_real = os.path.realpath(str(record_dir))
+        pack_digests = {}
+        for item in sorted(Path(pack_real).iterdir()):
+            if os.path.lexists(str(item)):
+                if item.is_symlink() or not item.is_file():
+                    return [f"frozen pack contains invalid entry {item}"]
+                b, _ = read_regular_file(item)
+                pack_digests[item.name] = hashlib.sha256(b).hexdigest()
+        live_dir = (getattr(args, "live_data_dir", "") or "").strip()
+        live_digests = {}
+        if live_dir:
+            for k in sorted((built_result or {}).get("input_digests", {}).keys()):
+                if k == "config":
+                    continue
+                fname = {
+                    "case_plan": "case-plan.json",
+                    "case_plan_md": "case-plan.md",
+                    "case_plan_sha": "case-plan.sha256",
+                    "eval_plan": "eval-plan.json",
+                    "eval_plan_sha": "eval-plan.sha256",
+                    "design": "design.md",
+                    "pre_code_check": "pre-code-check.md",
+                    "readiness": "readiness.json",
+                }.get(k)
+                if fname:
+                    _, _, _, _, dmark = snapshot_input(Path(live_dir) / fname, include_mtime=k in ("case_plan_sha", "pre_code_check"))
+                    live_digests[k] = dmark
+        snap_doc = {
+            "schema": "fm-readiness-snapshot.v1",
+            "task_id": ctx["task_id"],
+            "pr_url": pr_url,
+            "snapshot_nonce": snap_nonce,
+            "base_tip_sha": base_tip,
+            "base_sha": merge_base,
+            "head_sha": head,
+            "surface_tree_sha": head_tree,
+            "pack_dir": pack_real,
+            "pack_digests": pack_digests,
+            "live_data_dir": live_dir,
+            "input_digests": dict((built_result or {}).get("input_digests") or {}),
+            "live_input_digests": live_digests,
+            "active_rows": sorted(active_rows),
+        }
+        snap_bytes = (json.dumps(snap_doc, sort_keys=True, indent=2) + "\n").encode("utf-8")
+        _atomic_write_readonly(freeze_path, snap_bytes, mode=0o444)
+        built_result["snapshot_sha256"] = hashlib.sha256(snap_bytes).hexdigest()
+        built_result["snapshot_nonce"] = snap_nonce
+        return []
+
+    state_dir = ctx["state_dir"]
+    task_id = ctx["task_id"]
+    if state_dir is None or not task_id:
+        return []
+    rv_dir = state_dir / f"{task_id}.readiness-verified"
+    rv_exists = os.path.lexists(str(rv_dir))
+    pr_meta = ((meta_vals or {}).get("pr") or "").strip()
+    pr_is_gh = bool(PR_URL_RE.match(pr_meta))
+    all_rows, lerr = _load_ledger_rows_for_pr(state_dir, pr_meta) if pr_is_gh else ([], None)
+    if lerr:
+        return [lerr]
+    read_head = head
+    if any(r.get("kind") == "review" and r.get("head") == head and not r.get("repair_lane") for r in all_rows):
+        read_head = head
+    else:
+        prev = next((r for r in reversed(all_rows) if r.get("kind") == "review" and not r.get("repair_lane")), None)
+        if prev and isinstance(prev.get("head"), str) and prev["head"] != head:
+            prev_head = prev["head"]
+            if git_run(repo_dir, "cat-file", "-e", f"{prev_head}^{{commit}}").returncode == 0:
+                mt = git_run(repo_dir, "merge-tree", "--write-tree", "--no-messages", merge_base, prev_head)
+                if mt.returncode == 0 and mt.stdout.strip() == head_tree:
+                    read_head = prev_head
+    pass_rows = [
+        r for r in all_rows
+        if r.get("kind") == "review" and r.get("head") == read_head and r.get("verdict") == "PASS" and not r.get("repair_lane")
+    ]
+    if not rv_exists and not (bool(active_rows) and pr_is_gh and bool(pass_rows)):
+        return []
+
+    ok_rv, err_rv = _is_symlink_free_dir(rv_dir, root_boundary=state_dir)
+    if not ok_rv:
+        return [f"readiness-verified custody error: {err_rv}"]
+    snap_path = rv_dir / f"{head}.json"
+    if not os.path.lexists(str(snap_path)):
+        return [f"missing frozen readiness snapshot {snap_path}"]
+    try:
+        snap_bytes, _ = read_regular_file(snap_path)
+        snap = strict_json_loads(snap_bytes.decode("utf-8"))
+        if not isinstance(snap, dict) or snap.get("schema") != "fm-readiness-snapshot.v1":
+            raise ValueError("invalid snapshot schema")
+    except (OSError, UnicodeError, ValueError) as exc:
+        return [f"readiness snapshot {snap_path} unreadable or invalid: {exc}"]
+    snap_sha = hashlib.sha256(snap_bytes).hexdigest()
+    if snap.get("head_sha") != head or snap.get("base_sha") != merge_base or snap.get("surface_tree_sha") != head_tree:
+        return ["readiness snapshot head_sha, base_sha, or surface_tree_sha does not match current target"]
+
+    pr_url = str(snap.get("pr_url") or pr_meta or "").strip()
+    if not PR_URL_RE.match(pr_url):
+        return ["readiness snapshot missing valid GitHub pr_url"]
+    view, verr = _gh_pr_view_live(pr_url)
+    if verr:
+        return [verr]
+    live_head = str(view.get("headRefOid", ""))
+    live_base = str(view.get("baseRefOid", ""))
+    if live_head != head:
+        return [f"live PR head {live_head} moved away from snapshot head {head}"]
+    if live_base != snap.get("base_tip_sha") or (COMMIT_SHA_RE.match(base_arg) and live_base != base_arg):
+        return [f"live PR base {live_base} moved after snapshot capture (expected {snap.get('base_tip_sha')})"]
+
+    pack_dir = Path(str(snap.get("pack_dir") or ""))
+    expected_pack = os.path.realpath(str(rv_dir / f"{head}.pack"))
+    if os.path.realpath(str(pack_dir)) != expected_pack or not _is_symlink_free_dir(pack_dir, root_boundary=rv_dir)[0]:
+        return [f"snapshot pack_dir {pack_dir} is missing or outside {expected_pack}"]
+    for fname, exp_dig in (snap.get("pack_digests") or {}).items():
+        fp = pack_dir / fname
+        try:
+            fb, _ = read_regular_file(fp)
+        except OSError as exc:
+            return [f"snapshot pack file {fp} missing or unreadable: {exc}"]
+        if hashlib.sha256(fb).hexdigest() != exp_dig:
+            return [f"snapshot pack file {fp} digest changed"]
+
+    live_root = Path(str(snap.get("live_data_dir") or "")) if snap.get("live_data_dir") else (
+        record_dir if record_dir.parent.name == "data" else None
+    )
+    if live_root and os.path.lexists(str(live_root)):
+        if os.path.islink(str(live_root)):
+            return [f"live task data directory {live_root} cannot be a symlink"]
+        file_map = {
+            "case_plan": "case-plan.json",
+            "case_plan_md": "case-plan.md",
+            "case_plan_sha": "case-plan.sha256",
+            "eval_plan": "eval-plan.json",
+            "eval_plan_sha": "eval-plan.sha256",
+            "design": "design.md",
+            "pre_code_check": "pre-code-check.md",
+            "readiness": "readiness.json",
+        }
+        for key, exp_val in (snap.get("input_digests") or {}).items():
+            if key not in file_map:
+                continue
+            _, _, _, _, live_val = snapshot_input(live_root / file_map[key], include_mtime=key in ("case_plan_sha", "pre_code_check"))
+            if live_val != exp_val:
+                return [f"live data input {file_map[key]} changed after readiness snapshot was frozen"]
+
+    read_snap_path = rv_dir / f"{read_head}.json"
+    if not os.path.lexists(str(read_snap_path)):
+        return [f"missing readiness snapshot {read_snap_path} for reviewed head {read_head}"]
+    try:
+        rs_bytes, _ = read_regular_file(read_snap_path)
+        read_snap = strict_json_loads(rs_bytes.decode("utf-8"))
+        read_snap_sha = hashlib.sha256(rs_bytes).hexdigest()
+    except (OSError, UnicodeError, ValueError) as exc:
+        return [f"reviewed head snapshot {read_snap_path} unreadable: {exc}"]
+
+    committed_pairs, revoked_shas, pending_info, st_err = _load_committed_revoked_pending(rv_dir, read_head)
+    if st_err:
+        return [st_err]
+    pending_shas, pending_uncommitted = pending_info
+    if pending_uncommitted and not pass_rows:
+        return [f"pending uncommitted review transaction present for {read_head}"]
+
+    if not pass_rows:
+        return []
+
+    expected_rep_dir = os.path.realpath(str(rv_dir / read_head))
+    reasons = []
+    for row in pass_rows:
+        rep_str = str(row.get("report") or "")
+        row_rep_sha = str(row.get("report_sha256") or "")
+        if not rep_str or not SHA256_RE.match(row_rep_sha):
+            reasons.append(f"PASS row at {read_head[:12]} missing report path or digest")
+            continue
+        rep_p = Path(rep_str)
+        if rep_p.is_symlink() or os.path.realpath(str(rep_p.parent)) != expected_rep_dir:
+            reasons.append(f"PASS report {rep_str} sits outside kernel-denied {expected_rep_dir}")
+            continue
+        try:
+            rep_bytes, _ = read_regular_file(rep_p)
+        except OSError as exc:
+            reasons.append(f"PASS report {rep_str} unreadable: {exc}")
+            continue
+        actual_rep_sha = hashlib.sha256(rep_bytes).hexdigest()
+        if actual_rep_sha != row_rep_sha:
+            reasons.append(f"PASS report {rep_str} digest mismatch against review-records.jsonl")
+            continue
+        if actual_rep_sha in pending_shas:
+            reasons.append(f"PASS report {rep_p.name} is still uncommitted in pending transaction")
+            continue
+        if actual_rep_sha in revoked_shas:
+            reasons.append(f"PASS report {rep_p.name} was revoked due to snapshot drift")
+            continue
+        if (actual_rep_sha, read_snap_sha) not in committed_pairs:
+            reasons.append(f"PASS report {rep_p.name} is missing post-record authorization in {read_head}.committed.json")
+            continue
+        emb = re.search(r"<!--\s*verified-snapshot:\s*([0-9a-f]{64})\s+nonce=([A-Za-z0-9._-]+)\s*-->", rep_bytes.decode("utf-8", errors="replace"))
+        if not emb or emb.group(1) != read_snap_sha or emb.group(2) != str(read_snap.get("snapshot_nonce", "")):
+            reasons.append(f"PASS report {rep_p.name} lacks matching verified-snapshot attestation")
+            continue
+        if read_head == head and read_snap_sha != snap_sha:
+            reasons.append(f"PASS report {rep_p.name} snapshot digest does not match live head snapshot")
+    return reasons
+
+
 def run_check(args):
     record_dir = Path(args.record_dir)
     repo_dir = Path(args.repo_dir)
     base = args.base
     head = args.head
-    config_path, explicit_config = resolve_effective_config_path(args.config_file)
+    config_path = Path(args.config_file) if getattr(args, "config_file", "") else DEFAULT_GUARD_DESIGN_SKILL
+    explicit_config = bool(getattr(args, "config_file", ""))
     design_path = record_dir / "design.md"
     plan_path = record_dir / "case-plan.json"
     sha_path = record_dir / "case-plan.sha256"
+    eval_plan_path = record_dir / "eval-plan.json"
+    eval_sha_path = record_dir / "eval-plan.sha256"
     pre_check_path = record_dir / "pre-code-check.md"
     readiness_path = record_dir / "readiness.json"
 
@@ -798,6 +2315,8 @@ def run_check(args):
         "case_plan": (plan_path, False),
         "case_plan_md": (record_dir / "case-plan.md", False),
         "case_plan_sha": (sha_path, True),
+        "eval_plan": (eval_plan_path, False),
+        "eval_plan_sha": (eval_sha_path, False),
         "design": (design_path, False),
         "pre_code_check": (pre_check_path, True),
         "readiness": (readiness_path, False),
@@ -814,7 +2333,7 @@ def run_check(args):
             start_digests[name] = snap[4]
         return snaps[name]
 
-    def build_result(ok, in_scope, reasons, plan_sha="", readiness_sha="", watch_keys=None):
+    def build_result(ok, in_scope, reasons, plan_sha="", readiness_sha="", watch_keys=None, active_rows=()):
         final_ok = ok
         final_reasons = list(reasons)
         keys_to_watch = list(watch_keys) if watch_keys is not None else list(start_digests.keys())
@@ -829,12 +2348,13 @@ def run_check(args):
         watched_digests = {name: start_digests[name] for name in keys_to_watch if name in start_digests}
         vec = dict(watched_digests)
         vec["in_scope"] = in_scope
-        vec["scope"] = (args.scope or "").strip().lower()
+        vec["scope"] = (getattr(args, "scope", "") or "").strip().lower()
         inputs_sha = hashlib.sha256(json.dumps(vec, sort_keys=True, separators=(",", ":")).encode("ascii")).hexdigest()
         return {
             "schema": "fm-guard-readiness-result.v1",
             "ok": final_ok,
             "in_scope": in_scope,
+            "active_rows": sorted(active_rows),
             "reasons": final_reasons,
             "plan_sha256": plan_sha,
             "readiness_sha256": readiness_sha,
@@ -843,12 +2363,22 @@ def run_check(args):
             "config_path": str(config_path),
         }
 
-    # Resolve P12 exemption before reading ANY readiness file or running git diffs (zero delay to P12).
+    ctx = _resolve_state_context(args)
+    if getattr(args, "require_scope", False) and not getattr(args, "meta_file", ""):
+        meta_vals, meta_err = {}, None
+    else:
+        meta_vals, meta_err = _read_meta_scopes_strict(ctx["meta_path"])
+        if meta_err:
+            return build_result(False, True, [meta_err], watch_keys=())
+
+    # Fast exempt-p12 opt-out before reading readiness files or running git diffs.
     if args.auto:
-        scope_token, scope_err = parse_scope_token(args.scope)
-        if scope_err:
-            return build_result(False, True, [scope_err], watch_keys=())
-        if resolve_scope_exempt(scope_token):
+        early_tok, early_err = parse_scope_token(getattr(args, "scope", "") or (meta_vals or {}).get("guard_design_scope", ""))
+        if early_err:
+            return build_result(False, True, [early_err], watch_keys=())
+        early_eval = (getattr(args, "eval_scope", "") or (meta_vals or {}).get("eval_design_scope", "")).strip().lower()
+        early_hook = (getattr(args, "hook_scope", "") or (meta_vals or {}).get("hook_design_scope", "")).strip().lower()
+        if early_tok == "exempt-p12" and early_eval != "strict" and early_hook != "strict":
             return build_result(True, False, [], watch_keys=())
 
     for label, ref in (("base", base), ("head", head)):
@@ -859,24 +2389,20 @@ def run_check(args):
         return build_result(False, True, [f"cannot compute merge-base of {base} and {head} in {repo_dir}"], watch_keys=())
     merge_base = mb_res.stdout.strip()
 
-    in_scope = True
-    if args.auto:
-        readiness_snap = get_snap("readiness")
-        has_readiness = resolve_scope_readiness_file(record_dir, snap=readiness_snap)
-        xh_err = resolve_scope_cross_home(args.require_scope, scope_token, has_readiness)
-        if xh_err:
-            return build_result(False, True, [xh_err], watch_keys=("readiness",))
-        reg_strict, reg_err = registry_has_strict_diff(repo_dir, merge_base, head)
-        if reg_err:
-            return build_result(False, True, [reg_err], watch_keys=("readiness",))
-        conflict = resolve_scope_conflict(scope_token, reg_strict)
-        if conflict:
-            return build_result(False, True, [conflict], watch_keys=("readiness",))
-        in_scope = (scope_token == "strict") or has_readiness or reg_strict
-        if not in_scope:
-            return build_result(True, False, [], watch_keys=("readiness",))
+    ok_res, in_scope, active_rows, _, row_reasons = resolve_active_rows(
+        args, record_dir, repo_dir, merge_base, head, get_snap, meta_vals=meta_vals
+    )
+    if not ok_res:
+        return build_result(False, True, row_reasons, watch_keys=("readiness",))
+    if not in_scope:
+        if not getattr(args, "freeze_snapshot", ""):
+            snap_reasons = verify_readiness_snapshot(
+                ctx, repo_dir, record_dir, base, merge_base, head, active_rows, meta_vals
+            )
+            if snap_reasons:
+                return build_result(False, True, snap_reasons, watch_keys=("readiness",))
+        return build_result(True, False, [], watch_keys=("readiness",), active_rows=active_rows)
 
-    # Only now that the task is confirmed in-scope do we snapshot all readiness artifacts.
     readiness_snap = get_snap("readiness")
     plan_snap = get_snap("case_plan")
     get_snap("case_plan_md")
@@ -884,14 +2410,20 @@ def run_check(args):
     design_snap = get_snap("design")
     pre_check_snap = get_snap("pre_code_check")
     config_snap = get_snap("config")
+    if "eval" in active_rows:
+        get_snap("eval_plan")
+        get_snap("eval_plan_sha")
 
-    log_res = git_run(repo_dir, "log", "--format=%at", f"{merge_base}..{head}")
+    log_res = git_run(repo_dir, "log", "--format=%at %ct", f"{merge_base}..{head}")
     if log_res.returncode != 0:
-        return build_result(False, True, [f"cannot read commit log for {merge_base}..{head}"])
-    author_times = [int(t) for t in log_res.stdout.splitlines() if t.strip().isdigit()]
-    if not author_times:
-        return build_result(False, True, [f"commit range {merge_base}..{head} is empty"])
-    earliest_author = min(author_times)
+        return build_result(False, True, [f"cannot read commit log for {merge_base}..{head}"], active_rows=active_rows)
+    commit_times = []
+    for line in log_res.stdout.splitlines():
+        parts = line.strip().split()
+        if len(parts) == 2 and parts[0].isdigit() and parts[1].isdigit():
+            commit_times.append((int(parts[0]), int(parts[1])))
+    if not commit_times:
+        return build_result(False, True, [f"commit range {merge_base}..{head} is empty"], active_rows=active_rows)
 
     reasons = []
     try:
@@ -905,7 +2437,7 @@ def run_check(args):
         if not isinstance(readiness, dict):
             raise ValueError("top-level JSON must be an object")
     except (OSError, UnicodeError, ValueError) as exc:
-        return build_result(False, True, [f"readiness.json unavailable or invalid: {exc}"])
+        return build_result(False, True, [f"readiness.json unavailable or invalid: {exc}"], active_rows=active_rows)
 
     if readiness.get("schema") != "fm-guard-readiness.v1":
         reasons.append(f"readiness.json schema must be 'fm-guard-readiness.v1', got {readiness.get('schema')!r}")
@@ -915,9 +2447,13 @@ def run_check(args):
     if not isinstance(harm, str) or not harm.strip():
         reasons.append("readiness.json harm_record must be a non-empty string")
     probe = readiness.get("pre_code_probe")
-    if (not isinstance(probe, dict)
-            or not isinstance(probe.get("command"), str) or not probe["command"].strip()
-            or not isinstance(probe.get("observed"), str) or not probe["observed"].strip()):
+    if (
+        not isinstance(probe, dict)
+        or not isinstance(probe.get("command"), str)
+        or not probe["command"].strip()
+        or not isinstance(probe.get("observed"), str)
+        or not probe["observed"].strip()
+    ):
         reasons.append("readiness.json pre_code_probe must include non-empty command and observed")
 
     plan_reasons, plan_obj, plan_sha, sha_mtime = verify_plan_hash(record_dir, readiness, plan_snap=plan_snap, sha_snap=sha_snap)
@@ -925,19 +2461,649 @@ def run_check(args):
     reasons.extend(verify_config_hash(readiness, config_path, explicit_config, config_snap=config_snap))
     reasons.extend(verify_head_binding(readiness, head))
     reasons.extend(verify_base_binding(readiness, merge_base))
-    reasons.extend(verify_plan_timing(sha_mtime, earliest_author, readiness, plan_obj))
+
+    seal_obj = None
+    if ctx["seal_path"] is not None and os.path.lexists(str(ctx["seal_path"])):
+        try:
+            sb, _ = read_regular_file(ctx["seal_path"])
+            seal_obj = strict_json_loads(sb.decode("utf-8"))
+        except (OSError, UnicodeError, ValueError):
+            seal_obj = None
+
+    eval_sha = None
+    if "eval" in active_rows:
+        eval_reasons, eval_sha = verify_eval_readiness(args, record_dir, repo_dir, head, ctx, readiness, seal_obj)
+        reasons.extend(eval_reasons)
+
+    if "hook" in active_rows:
+        reasons.extend(verify_hook_surface(plan_obj, readiness))
 
     check_reasons, reviewer_models, check_mtime = parse_pre_code_headers(
-        pre_check_path, plan_sha, design_path, check_snap=pre_check_snap, design_snap=design_snap)
+        pre_check_path, plan_sha, design_path, check_snap=pre_check_snap, design_snap=design_snap,
+        expected_eval_sha=eval_sha,
+    )
     reasons.extend(check_reasons)
-    reasons.extend(verify_pre_code_timing(check_mtime, earliest_author, readiness, plan_obj))
 
-    derived_families = args.derived_author_families.split(",") if args.derived_author_families else []
+    design_bytes = design_snap[1] if design_snap[0] and design_snap[3] is None else None
+    pre_check_bytes = pre_check_snap[1] if pre_check_snap[0] and pre_check_snap[3] is None else None
+    reasons.extend(verify_pre_code_seal_and_timing(
+        repo_dir, merge_base, head, commit_times, ctx, readiness, plan_obj, plan_sha, eval_sha,
+        design_bytes, pre_check_bytes, reviewer_models, check_mtime, sha_mtime,
+    ))
+
+    derived_raw = getattr(args, "derived_author_families", "") or ""
+    derived_families = derived_raw.split(",") if derived_raw else []
     reasons.extend(verify_reviewer_independence(reviewer_models, readiness.get("author_models"), derived_families))
     reasons.extend(check_criteria_trace(plan_obj, readiness))
     reasons.extend(check_decision_faults(plan_obj, readiness, repo_dir, merge_base, head))
 
-    return build_result(not reasons, True, reasons, plan_sha=plan_sha or "", readiness_sha=readiness_sha)
+    res = build_result(not reasons, True, reasons, plan_sha=plan_sha or "", readiness_sha=readiness_sha, active_rows=active_rows)
+    if res["ok"]:
+        snap_reasons = verify_readiness_snapshot(
+            ctx, repo_dir, record_dir, base, merge_base, head, active_rows, meta_vals,
+            freeze_path=getattr(args, "freeze_snapshot", "") or None,
+            args=args, built_result=res,
+        )
+        if snap_reasons:
+            res["ok"] = False
+            res["reasons"].extend(snap_reasons)
+    return res
+
+
+def _ensure_unconfined_supervisor(state_dir, task_id):
+    if sys.platform == "darwin" and (BIN / "fm-write-confinement.py").is_file() and state_dir and task_id:
+        chk = subprocess.run(
+            [sys.executable, str(BIN / "fm-write-confinement.py"), "--check-active", str(state_dir), task_id],
+            capture_output=True, text=True, check=False,
+        )
+        if chk.returncode == 0:
+            return "worker write confinement is active; pre-code seals and eval runs are supervisor-only"
+    if state_dir is None or os.path.islink(str(state_dir)):
+        return "supervisor state_dir missing or symlinked"
+    try:
+        Path(state_dir).mkdir(parents=True, exist_ok=True, mode=0o700)
+        probe = Path(state_dir) / f".sup-probe-{os.getpid()}-{secrets.token_hex(4)}"
+        fd = os.open(str(probe), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        os.close(fd)
+        os.unlink(str(probe))
+    except OSError as exc:
+        return f"state_dir {state_dir} not writable by supervisor ({exc})"
+    return None
+
+
+def _check_pre_code_worktree_clean(repo_dir, record_dir, allow_late=False):
+    if allow_late:
+        return None
+    repo_real = os.path.realpath(str(repo_dir))
+    rec_real = os.path.realpath(str(record_dir))
+    rec_in_repo = rec_real == repo_real or rec_real.startswith(repo_real.rstrip("/") + "/")
+    allowed_doc_names = {
+        "case-plan.json", "case-plan.md", "case-plan.sha256",
+        "eval-plan.json", "eval-plan.sha256", "design.md", "contract.md",
+        "pre-code-check.md",
+    }
+    st_proc = git_run_bytes(
+        repo_dir, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignored=matching", "--ignore-submodules=none"
+    )
+    if st_proc.returncode != 0:
+        return f"git status failed in {repo_dir}"
+
+    def _allowed_ignored_file(rel_posix):
+        abs_p = Path(repo_real) / rel_posix
+        try:
+            st = os.lstat(str(abs_p))
+        except OSError:
+            return False
+        if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
+            return False
+        p_obj = PurePosixPath(rel_posix)
+        if p_obj.name == ".DS_Store":
+            return True
+        if p_obj.parent.name == "__pycache__" and p_obj.suffix in (".pyc", ".pyo"):
+            return True
+        if rec_in_repo and _is_under_any(abs_p, [rec_real]) and (st.st_mode & 0o111) == 0 and p_obj.name in allowed_doc_names:
+            return True
+        return False
+
+    for token in st_proc.stdout.split(b"\x00"):
+        if not token:
+            continue
+        line = token.decode("utf-8", errors="surrogateescape")
+        if len(line) < 4:
+            return f"unexpected git status token: {line!r}"
+        code = line[:2]
+        rel = line[3:]
+        if code != "!!":
+            abs_p = Path(repo_real) / rel
+            if code == "??" and rec_in_repo and _is_under_any(abs_p, [rec_real]) and _allowed_ignored_file(rel):
+                continue
+            return f"worktree has uncommitted or untracked changes before seal: {line!r}"
+        target = Path(repo_real) / rel
+        if os.path.islink(str(target)):
+            return f"ignored symlink forbidden in pre-seal worktree: {rel}"
+        if target.is_dir():
+            walk_err = []
+            def _on_walk_err(exc):
+                walk_err.append(str(exc))
+            for cur_root, dirs, files in os.walk(str(target), followlinks=False, onerror=_on_walk_err):
+                for dn in dirs:
+                    dp = Path(cur_root) / dn
+                    if dp.is_symlink():
+                        return f"symlink directory inside ignored path {dp}"
+                for fn in files:
+                    fp = Path(cur_root) / fn
+                    rel_child = str(fp.relative_to(repo_real)).replace("\\", "/")
+                    if not _allowed_ignored_file(rel_child):
+                        return f"non-bytecode ignored file inside {rel}: {rel_child}"
+            if walk_err:
+                return f"unreadable ignored directory {rel}: {walk_err[0]}"
+        elif not _allowed_ignored_file(rel):
+            return f"disallowed ignored file in pre-seal worktree: {rel}"
+    return None
+
+
+def _select_pre_code_reviewer(config_dir, author_models, explicit_model=""):
+    rr = load_runner_module()
+    if config_dir is None:
+        return None, "missing supervisor config_dir"
+    try:
+        rules = strict_json_loads((config_dir / "crew-dispatch.json").read_text(encoding="utf-8")).get("rules", [])
+    except (OSError, UnicodeError, ValueError) as exc:
+        return None, f"config/crew-dispatch.json unreadable: {exc}"
+    matching = [r for r in rules if isinstance(r, dict) and str(r.get("when", "")).startswith("Isolated independent quality review")]
+    if len(matching) != 1:
+        return None, f"config/crew-dispatch.json missing unique isolated quality review rule"
+    entries = [e for tier in ("use", "fallback") for e in (matching[0].get(tier) or []) if isinstance(e, dict) and isinstance(e.get("model"), str)]
+    author_fams = {derive_model_family(m) for m in author_models if m}
+    for entry in entries:
+        m = entry["model"]
+        if explicit_model and m != explicit_model:
+            continue
+        fam = derive_model_family(m)
+        if fam == "unknown" or fam in author_fams:
+            continue
+        if entry.get("harness") in rr.HARNESSES:
+            return entry, None
+    return None, "no cross-family reviewer entry in config/crew-dispatch.json"
+
+
+def _copy_if_regular(src, dest, mode=0o444):
+    if not os.path.lexists(str(src)):
+        return None, None
+    raw, _ = read_regular_file(src)
+    _atomic_write_readonly(dest, raw, mode=mode)
+    return raw, hashlib.sha256(raw).hexdigest()
+
+
+def run_pre_code_check(args):
+    """Sole supervisor producer of authenticated pre-code-check.md and state/<id>.pre-code-seal.json."""
+    task_id = args.task_id
+    record_dir = Path(args.record_dir)
+    repo_dir = Path(args.repo_dir)
+    state_dir = Path(args.state_dir) if args.state_dir else (record_dir.parent.parent / "state")
+    config_dir = Path(args.config_dir) if args.config_dir else (state_dir.parent / "config")
+
+    err = _ensure_unconfined_supervisor(state_dir, task_id)
+    if err:
+        return {"ok": False, "reason": err}
+    if args.allow_late and not (args.late_reason or "").strip():
+        return {"ok": False, "reason": "--allow-late requires non-empty --late-reason"}
+    if not os.path.isdir(str(repo_dir)) or os.path.islink(str(repo_dir)):
+        return {"ok": False, "reason": f"repo_dir {repo_dir} unavailable"}
+    mb = git_run(repo_dir, "merge-base", args.base, args.head)
+    hd = git_run(repo_dir, "rev-parse", "--verify", f"{args.head}^{{commit}}")
+    if mb.returncode != 0 or hd.returncode != 0:
+        return {"ok": False, "reason": f"cannot resolve base {args.base} or head {args.head}"}
+    merge_base, head_sha = mb.stdout.strip(), hd.stdout.strip()
+    cnt_res = git_run(repo_dir, "rev-list", "--count", f"{merge_base}..{head_sha}")
+    commit_count = int(cnt_res.stdout.strip()) if cnt_res.returncode == 0 and cnt_res.stdout.strip().isdigit() else -1
+    if not args.allow_late and commit_count != 0:
+        return {"ok": False, "reason": f"pre-code seal requires 0 commits between {merge_base[:12]} and {head_sha[:12]} (found {commit_count})"}
+
+    dirty_err = _check_pre_code_worktree_clean(repo_dir, record_dir, allow_late=args.allow_late)
+    if dirty_err:
+        return {"ok": False, "reason": dirty_err}
+
+    plan_bytes, _ = read_regular_file(record_dir / "case-plan.json")
+    plan_sha = hashlib.sha256(plan_bytes).hexdigest()
+    plan_obj = strict_json_loads(plan_bytes.decode("utf-8"))
+    if not isinstance(plan_obj, dict) or plan_obj.get("schema") != "fm-case-plan.v1":
+        return {"ok": False, "reason": "case-plan.json invalid or wrong schema"}
+    sha_bytes, _ = read_regular_file(record_dir / "case-plan.sha256")
+    if sha_bytes.decode("utf-8").split()[0].lower() != plan_sha:
+        return {"ok": False, "reason": "case-plan.sha256 mismatch"}
+
+    eval_bytes = eval_sha = eval_plan_obj = None
+    eval_fields = {}
+    if os.path.lexists(str(record_dir / "eval-plan.json")):
+        eval_bytes, _ = read_regular_file(record_dir / "eval-plan.json")
+        eval_sha = hashlib.sha256(eval_bytes).hexdigest()
+        eval_plan_obj = strict_json_loads(eval_bytes.decode("utf-8"))
+        ep_sh, _ = read_regular_file(record_dir / "eval-plan.sha256")
+        if ep_sh.decode("utf-8").split()[0].lower() != eval_sha:
+            return {"ok": False, "reason": "eval-plan.sha256 mismatch"}
+        custody_root = Path(args.eval_custody_dir) if args.eval_custody_dir else (config_dir / "eval-custody")
+        cinfo, cerr = _load_eval_custody(custody_root, eval_plan_obj.get("eval_id"), repo_dir, record_dir, head_sha)
+        if cerr:
+            return {"ok": False, "reason": cerr}
+        pinned_sha, perr = _load_pinned_checker_sha(config_dir, args.eval_checker_sha256, None)
+        if perr:
+            return {"ok": False, "reason": perr}
+        _, checker_sha, chk_err = _resolve_protected_eval_checker(repo_dir, record_dir, expected_sha=pinned_sha)
+        if chk_err:
+            return {"ok": False, "reason": chk_err}
+        eval_fields = {**cinfo["digests"], "eval_checker_sha256": checker_sha, "expected_config": eval_plan_obj.get("expected_config", "")}
+
+    meta_vals, _ = _read_meta_scopes_strict(state_dir / f"{task_id}.meta")
+    authors = [a.strip() for a in (args.author_models or "").split(",") if a.strip()]
+    if not authors and meta_vals and meta_vals.get("model"):
+        authors = [meta_vals["model"]]
+    if not authors:
+        authors = ["claude-opus-4-6"]
+    rev_entry, rerr = _select_pre_code_reviewer(config_dir, authors, explicit_model=args.model)
+    if rerr:
+        return {"ok": False, "reason": rerr}
+
+    round_num = args.round
+    if round_num not in (1, 2):
+        return {"ok": False, "reason": "--round must be 1 or 2"}
+    existing_pre = record_dir / "pre-code-check.md"
+    existing_pre_text = ""
+    if round_num == 2:
+        if not os.path.lexists(str(existing_pre)):
+            return {"ok": False, "reason": "--round 2 requires existing Round 1/2 pre-code-check.md"}
+        raw_ep, _ = read_regular_file(existing_pre)
+        existing_pre_text = raw_ep.decode("utf-8")
+
+    staging = state_dir / f"{task_id}.pre-code-staging-{os.getpid()}"
+    if os.path.lexists(str(staging)):
+        shutil.rmtree(staging, ignore_errors=True)
+    staging.mkdir(parents=True, mode=0o700)
+    rr = load_runner_module()
+    scratch = Path(tempfile.mkdtemp(prefix=f"fm-precode-{task_id}-"))
+    try:
+        _copy_if_regular(record_dir / "case-plan.json", staging / "case-plan.json")
+        _copy_if_regular(record_dir / "case-plan.sha256", staging / "case-plan.sha256")
+        design_bytes, design_sha = _copy_if_regular(record_dir / "design.md", staging / "design.md")
+        _copy_if_regular(record_dir / "contract.md", staging / "contract.md")
+        if eval_bytes is not None:
+            _copy_if_regular(record_dir / "eval-plan.json", staging / "eval-plan.json")
+            _copy_if_regular(record_dir / "eval-plan.sha256", staging / "eval-plan.sha256")
+        for sf in staging.iterdir():
+            shutil.copy2(sf, scratch / sf.name)
+            os.chmod(scratch / sf.name, 0o444)
+
+        prompt_lines = [
+            f"Pre-code review for task_id: {task_id} (Round: {round_num}/2)",
+            f"Plan-SHA256: {plan_sha}",
+            f"Eval-Plan-SHA256: {eval_sha}" if eval_sha else "",
+            f"Design-SHA256: {design_sha}" if design_sha else "",
+            "Review staged case-plan.json, eval-plan.json (if present), design.md, and contract.md.",
+            "Write pre-code-check.md in this directory with leading headers:",
+            f"Model: {rev_entry['model']}",
+            f"Round: {round_num}/2" if (round_num == 2 or existing_pre_text) else "",
+            "Verdict: PASS | PASS WITH NOTES | FAIL",
+            f"Plan-SHA256: {plan_sha}",
+            f"Eval-Plan-SHA256: {eval_sha}" if eval_sha else "",
+            f"Design-SHA256: {design_sha}" if design_sha else "",
+        ]
+        prompt_text = "\n".join(ln for ln in prompt_lines if ln)
+        harness_cls = rr.HARNESSES[rev_entry["harness"]]
+        home_ns = argparse.Namespace(home=state_dir.parent, config=config_dir, state=state_dir, data=record_dir.parent)
+        harness = harness_cls(home_ns, scratch)
+        cmd, env = harness.command(scratch, rev_entry["model"], rev_entry.get("effort", ""), prompt_text)
+        proc = subprocess.run(cmd, cwd=str(scratch), env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, check=False)
+        rec_file = harness.record(proc.stdout or "")
+        if rec_file is None or not os.path.lexists(str(rec_file)) or Path(rec_file).is_symlink():
+            return {"ok": False, "reason": f"pre-code reviewer child left no valid session record (rc={proc.returncode})"}
+        sess_bytes, _ = read_regular_file(rec_file)
+        served, prompts, sess_err = _extract_session_served_models_and_prompts(sess_bytes)
+        if sess_err:
+            return {"ok": False, "reason": sess_err}
+        if verify_reviewer_independence(served, authors, []):
+            return {"ok": False, "reason": f"child served_models {served} failed cross-family independence against {authors}"}
+        joined_p = "\n".join(prompts)
+        if task_id not in joined_p or plan_sha not in joined_p or (design_sha and design_sha not in joined_p) or (eval_sha and eval_sha not in joined_p):
+            return {"ok": False, "reason": "child session transcript missing prompt-digest binding"}
+
+        cand_md = None
+        for cname in ("pre-code-check.md", "review.md"):
+            if os.path.lexists(str(scratch / cname)):
+                raw_c, _ = read_regular_file(scratch / cname)
+                cand_md = raw_c.decode("utf-8")
+                break
+        if cand_md is None:
+            return {"ok": False, "reason": "pre-code reviewer produced no pre-code-check.md"}
+
+        combined_md = cand_md if round_num == 1 else (existing_pre_text.rstrip() + "\n\n" + cand_md.lstrip())
+        tmp_check = staging / "pre-code-check.md"
+        _atomic_write_readonly(tmp_check, combined_md.encode("utf-8"), mode=0o600)
+        p_reasons, p_models, _, p_meta = parse_pre_code_headers(
+            tmp_check, plan_sha, staging / "design.md", expected_eval_sha=eval_sha, return_meta=True
+        )
+        if p_reasons and p_meta.get("verdict") != "FAIL":
+            return {"ok": False, "reason": "; ".join(p_reasons)}
+        if p_meta.get("verdict") in VALID_VERDICTS and ({derive_model_family(m) for m in p_models} != {derive_model_family(m) for m in served}):
+            return {"ok": False, "reason": "pre-code-check.md Model header family mismatches child served_models"}
+
+        dirty_after = _check_pre_code_worktree_clean(repo_dir, record_dir, allow_late=args.allow_late)
+        if dirty_after:
+            return {"ok": False, "reason": f"worktree dirtied during pre-code review: {dirty_after}"}
+        if not args.allow_late:
+            cnt2 = git_run(repo_dir, "rev-list", "--count", f"{merge_base}..{head_sha}")
+            if cnt2.returncode != 0 or int(cnt2.stdout.strip() or "-1") != 0:
+                return {"ok": False, "reason": "commits landed during pre-code check"}
+
+        sess_dest = state_dir / f"{task_id}.pre-code-session-r{round_num}.jsonl"
+        _atomic_write_readonly(sess_dest, sess_bytes, mode=0o444)
+        _atomic_write_readonly(existing_pre, combined_md.encode("utf-8"), mode=0o644)
+        tree_at_seal = git_run(repo_dir, "rev-parse", "--verify", "HEAD^{tree}").stdout.strip()
+        seal_doc = {
+            "schema": "fm-pre-code-seal.v1",
+            "task_id": task_id,
+            "seal_kind": "late-plan" if args.allow_late else "pre-code",
+            "late_reason": (args.late_reason or "").strip(),
+            "base_sha_at_seal": merge_base,
+            "head_commits_at_seal": commit_count,
+            "pre_code_clean_worktree": True,
+            "worktree_tree_sha": tree_at_seal,
+            "sealed_epoch": int(time.time()),
+            "case_plan_sha256": plan_sha,
+            "eval_plan_sha256": eval_sha or "",
+            "design_sha256": design_sha or "",
+            "pre_code_check_sha256": hashlib.sha256(combined_md.encode("utf-8")).hexdigest(),
+            "round": round_num,
+            "pre_code_verdict": p_meta.get("verdict") or ("FAIL" if p_reasons else "PASS"),
+            "authenticated_served_models": served,
+            "session_receipt_path": str(sess_dest),
+            "session_receipt_sha256": hashlib.sha256(sess_bytes).hexdigest(),
+            **eval_fields,
+        }
+        seal_dest = state_dir / f"{task_id}.pre-code-seal.json"
+        _atomic_write_readonly(seal_dest, (json.dumps(seal_doc, indent=2, sort_keys=True) + "\n").encode("utf-8"), mode=0o444)
+        return {"ok": True, "seal_path": str(seal_dest), "session_receipt_path": str(sess_dest), "round": round_num, "verdict": seal_doc["pre_code_verdict"]}
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
+        shutil.rmtree(scratch, ignore_errors=True)
+
+
+def _export_readonly_git_archive(repo_dir, head_sha, dest_dir):
+    dest_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    arch = subprocess.run(
+        ["git", "-C", str(repo_dir), "archive", "--format=tar", head_sha],
+        capture_output=True, check=False, env=clean_git_env(),
+    )
+    if arch.returncode != 0:
+        return f"git archive failed for {head_sha}"
+    ext = subprocess.run(["tar", "-xf", "-", "-C", str(dest_dir)], input=arch.stdout, capture_output=True, check=False)
+    if ext.returncode != 0:
+        return "tar extract failed for git archive"
+    for root_p, dirs, files in os.walk(str(dest_dir), followlinks=False):
+        for fn in files:
+            fp = Path(root_p) / fn
+            if not fp.is_symlink():
+                os.chmod(fp, 0o444)
+        for dn in dirs:
+            dp = Path(root_p) / dn
+            if not dp.is_symlink():
+                os.chmod(dp, 0o555)
+    os.chmod(dest_dir, 0o555)
+    return None
+
+
+def _run_confined_candidate(cmd_str, sandbox_in, sandbox_out, source_dir, deny_paths, env_extra):
+    sb_profile = sandbox_in.parent / "candidate.sb"
+    argv = ["/bin/bash", "-c", cmd_str]
+    if sys.platform == "darwin":
+        if not os.path.exists("/usr/bin/sandbox-exec"):
+            return None, "Darwin sandbox-exec unavailable for Row 2 candidate confinement"
+
+        def _sb_rx(pat):
+            return "(regex #" + json.dumps(pat, ensure_ascii=False).replace("\\\\", "\\") + ")"
+
+        rules = [
+            "(version 1)",
+            "(allow default)",
+            "(deny network-outbound)",
+            "(deny file-write* (subpath \"/\"))",
+            f"(allow file-write* (literal \"/dev/null\") (subpath {json.dumps(os.path.abspath(str(sandbox_out)))}) (subpath {json.dumps(os.path.realpath(str(sandbox_out)))}))",
+        ]
+        for dp in deny_paths:
+            if not dp:
+                continue
+            for dp_form in dict.fromkeys([os.path.abspath(str(dp)), os.path.realpath(str(dp))]):
+                rules.append(f"(deny file-read* (subpath {json.dumps(dp_form)}))")
+                dp_p = Path(dp_form)
+                if dp_p.name and dp_p.parent != dp_p:
+                    ci_tail = "".join(f"[{c.lower()}{c.upper()}]" if c.isalpha() else re.escape(c) for c in dp_p.name)
+                    rules.append("(deny file-read* " + _sb_rx("^" + re.escape(str(dp_p.parent)) + "/" + ci_tail + r"(/.*)?$") + ")")
+        sb_profile.write_text("\n".join(rules) + "\n", encoding="utf-8")
+        run_cmd = ["/usr/bin/sandbox-exec", "-f", str(sb_profile), *argv]
+    elif sys.platform.startswith("linux"):
+        if not shutil.which("bwrap"):
+            return None, "bwrap unavailable on Linux for Row 2 candidate confinement"
+        run_cmd = [
+            "bwrap", "--unshare-net", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc",
+            "--bind", str(sandbox_out), str(sandbox_out),
+        ]
+        for dp in deny_paths:
+            if dp and os.path.exists(str(dp)):
+                run_cmd.extend(["--tmpfs", str(dp)])
+        run_cmd.extend(argv)
+    else:
+        return None, f"unsupported platform {sys.platform} for Row 2 candidate confinement"
+
+    env = {
+        "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "FM_EVAL_INPUT_DIR": str(sandbox_in),
+        "FM_EVAL_OUTPUT_DIR": str(sandbox_out),
+        "FM_EVAL_SOURCE_DIR": str(source_dir),
+        **env_extra,
+    }
+    proc = subprocess.run(run_cmd, cwd=str(source_dir), env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, check=False)
+    return proc, None
+
+
+def run_eval_suite(args):
+    """Privilege-separated Row 2 eval runner: confined candidate execution + supervisor custody scoring and receipt minting."""
+    task_id = args.task_id
+    record_dir = Path(args.record_dir)
+    repo_dir = Path(args.repo_dir)
+    state_dir = Path(args.state_dir) if args.state_dir else (record_dir.parent.parent / "state")
+    config_dir = Path(args.config_dir) if args.config_dir else (state_dir.parent / "config")
+
+    sup_err = _ensure_unconfined_supervisor(state_dir, task_id)
+    if sup_err:
+        return {"ok": False, "reason": sup_err}
+    hd = git_run(repo_dir, "rev-parse", "--verify", f"{args.head}^{{commit}}")
+    if hd.returncode != 0:
+        return {"ok": False, "reason": f"head {args.head} unreachable"}
+    head_sha = hd.stdout.strip()
+    head_tree = git_run(repo_dir, "rev-parse", "--verify", f"{head_sha}^{{tree}}").stdout.strip()
+
+    ep_bytes, _ = read_regular_file(record_dir / "eval-plan.json")
+    ep_sha = hashlib.sha256(ep_bytes).hexdigest()
+    eval_plan = strict_json_loads(ep_bytes.decode("utf-8"))
+    ep_sh, _ = read_regular_file(record_dir / "eval-plan.sha256")
+    if ep_sh.decode("utf-8").split()[0].lower() != ep_sha:
+        return {"ok": False, "reason": "eval-plan.sha256 mismatch"}
+
+    seal_path = state_dir / f"{task_id}.pre-code-seal.json"
+    if not os.path.lexists(str(seal_path)):
+        return {"ok": False, "reason": "pre-code seal required before run-eval"}
+    seal_obj = strict_json_loads(read_regular_file(seal_path)[0].decode("utf-8"))
+    if seal_obj.get("eval_plan_sha256") != ep_sha:
+        return {"ok": False, "reason": "eval-plan.json diverges from supervisor pre-code seal"}
+
+    custody_root = Path(args.eval_custody_dir) if args.eval_custody_dir else (config_dir / "eval-custody")
+    cinfo, cerr = _load_eval_custody(custody_root, eval_plan["eval_id"], repo_dir, record_dir, head_sha)
+    if cerr:
+        return {"ok": False, "reason": cerr}
+    dig = cinfo["digests"]
+    for k in ("held_out_digest", "answer_key_sha256", "rubric_sha256", "calibration_digest"):
+        if eval_plan.get(k) != dig[k] or seal_obj.get(k) != dig[k]:
+            return {"ok": False, "reason": f"eval custody {k} mismatch against plan or seal"}
+
+    pinned_sha, perr = _load_pinned_checker_sha(config_dir, args.eval_checker_sha256, seal_obj)
+    if perr:
+        return {"ok": False, "reason": perr}
+    checker_path, _, chk_err = _resolve_protected_eval_checker(repo_dir, record_dir, expected_sha=pinned_sha)
+    if chk_err:
+        return {"ok": False, "reason": chk_err}
+
+    run_id = args.run_id or f"eval-run-{secrets.token_hex(6)}"
+    cfg_id = args.config_id or eval_plan.get("expected_config") or "default"
+    work_root = Path(tempfile.mkdtemp(prefix=f"fm-eval-run-{task_id}-"))
+    source_dir = work_root / "source"
+    sandbox_in = work_root / "sandbox-in"
+    sandbox_out = work_root / "sandbox-out"
+    sandbox_in.mkdir(parents=True, mode=0o755)
+    sandbox_out.mkdir(parents=True, mode=0o700)
+
+    try:
+        arch_err = _export_readonly_git_archive(repo_dir, head_sha, source_dir)
+        if arch_err:
+            return {"ok": False, "reason": arch_err}
+        strip_keys = {"expected", "answer", "ground_truth", "label", "rubric"}
+        unlabeled_cases = []
+        for raw_ln in cinfo["raws"]["held_out_digest"].decode("utf-8").splitlines():
+            if not raw_ln.strip():
+                continue
+            obj = strict_json_loads(raw_ln)
+            unlabeled_cases.append({k: v for k, v in obj.items() if k not in strip_keys})
+        (sandbox_in / "held-out-prompts.jsonl").write_text(
+            "".join(json.dumps(c) + "\n" for c in unlabeled_cases), encoding="utf-8"
+        )
+        os.chmod(sandbox_in / "held-out-prompts.jsonl", 0o444)
+
+        answer_key = strict_json_loads(cinfo["raws"]["answer_key_sha256"].decode("utf-8"))
+        cal_cfg = answer_key.get("calibration") or {}
+        cal_inputs = []
+        cdir = cinfo["dir"] / "calibration"
+        for cname in sorted(os.listdir(str(cdir))):
+            cp = cdir / cname
+            if cp.is_file() and cname.endswith((".json", ".jsonl")):
+                txt = read_regular_file(cp)[0].decode("utf-8")
+                if cname.endswith(".jsonl"):
+                    for ln in txt.splitlines():
+                        if ln.strip():
+                            row = strict_json_loads(ln)
+                            cal_inputs.append({k: v for k, v in row.items() if k not in strip_keys})
+        (sandbox_in / "calibration-inputs.jsonl").write_text(
+            "".join(json.dumps(c) + "\n" for c in cal_inputs), encoding="utf-8"
+        )
+        os.chmod(sandbox_in / "calibration-inputs.jsonl", 0o444)
+
+        deny_paths = [custody_root, state_dir, record_dir, record_dir.parent if record_dir.parent.name == "data" else None]
+        proc, sb_err = _run_confined_candidate(
+            args.candidate_cmd, sandbox_in, sandbox_out, source_dir, deny_paths,
+            {"FM_EVAL_REVISION": head_sha, "FM_EVAL_CONFIG": cfg_id, "FM_EVAL_EVAL_ID": eval_plan["eval_id"]},
+        )
+        if sb_err:
+            return {"ok": False, "reason": sb_err}
+
+        cal_out_path = sandbox_out / "calibration-outputs.json"
+        ho_out_path = sandbox_out / "held-out-outputs.json"
+        cal_outputs = strict_json_loads(read_regular_file(cal_out_path)[0].decode("utf-8")) if os.path.lexists(str(cal_out_path)) else {}
+        ho_outputs = strict_json_loads(read_regular_file(ho_out_path)[0].decode("utf-8")) if os.path.lexists(str(ho_out_path)) else {}
+
+        calibration_result = {}
+        cal_ok = proc.returncode == 0
+        for scorer in eval_plan["scorers"]:
+            sc_cal = cal_cfg.get(scorer) or {}
+            sc_got = (cal_outputs.get(scorer) if isinstance(cal_outputs, dict) else {}) or {}
+            g_ok = sc_got.get("green_ref") == sc_cal.get("green_ref", "pass") and sc_got.get("green_alt_ref") == sc_cal.get("green_alt_ref", "pass")
+            r_ok = sc_got.get("red_ref") == sc_cal.get("red_ref", "reject") and sc_got.get("red_superficial_ref") == sc_cal.get("red_superficial_ref", "reject")
+            if not (g_ok and r_ok):
+                cal_ok = False
+            calibration_result[scorer] = {
+                "green_status": "pass" if g_ok else "fail",
+                "green_ref": f"{run_id}#{scorer}-green-ref",
+                "green_alt_ref": f"{run_id}#{scorer}-green-alt-ref",
+                "red_status": "reject" if r_ok else "accept",
+                "red_ref": f"{run_id}#{scorer}-red-ref",
+                "red_superficial_ref": f"{run_id}#{scorer}-red-superficial-ref",
+            }
+        neg_expected = answer_key.get("calibration_negative_controls") or []
+        neg_got = (cal_outputs.get("negative_controls") if isinstance(cal_outputs, dict) else {}) or {}
+        neg_failures = [nc for nc in neg_expected if neg_got.get(nc) != "reject"]
+        neg_controls_res = {"ok": not neg_failures and proc.returncode == 0, "checked": len(neg_expected), "failures": neg_failures}
+
+        cases_expected = answer_key.get("cases") or {}
+        assigned = len(cases_expected)
+        completed, passing, errors = 0, 0, 0
+        results = {}
+        for cid, exp_obj in cases_expected.items():
+            got = ho_outputs.get(cid) if isinstance(ho_outputs, dict) else None
+            if proc.returncode != 0 or not isinstance(got, dict) or got.get("error") or got.get("status") == "error":
+                errors += 1
+                results[cid] = {"status": "fail", "observation": f"candidate error or crash (rc={proc.returncode})", "run_ref": f"{run_id}#{cid}"}
+                continue
+            completed += 1
+            want_verdict = exp_obj.get("expected")
+            passed_case = got.get("prediction") == want_verdict
+            if passed_case:
+                passing += 1
+            results[cid] = {
+                "status": "pass" if passed_case else "fail",
+                "observation": str(got.get("observation") or f"prediction={got.get('prediction')!r}, expected={want_verdict!r}"),
+                "run_ref": f"{run_id}#{cid}",
+            }
+
+        req_ok = all(results.get(rc_id, {}).get("status") == "pass" for rc_id in eval_plan["required_cases"])
+        itt_rate = (passing / assigned) if assigned > 0 else 0.0
+        promote_ok = bool(cal_ok and neg_controls_res["ok"] and req_ok and assigned > 0 and itt_rate >= float(eval_plan["min_itt_pass_rate"]))
+        receipt_doc = {
+            "schema": "fm-eval-runner-receipt.v1",
+            "eval_id": eval_plan["eval_id"],
+            "plan_sha256": ep_sha,
+            "revision": head_sha,
+            "surface_tree_sha": head_tree,
+            "config": cfg_id,
+            "held_out_digest": dig["held_out_digest"],
+            "answer_key_sha256": dig["answer_key_sha256"],
+            "rubric_sha256": dig["rubric_sha256"],
+            "calibration_digest": dig["calibration_digest"],
+            "run_id": run_id,
+            "exit_status": proc.returncode,
+            "stderr_tail": (proc.stderr or "")[-500:],
+            "contaminated": False,
+            "assigned_runs": assigned,
+            "completed_runs": completed,
+            "passing_runs": passing,
+            "error_runs": errors,
+            "decision_verdict": "promote" if promote_ok else "reject",
+            "calibration": calibration_result,
+            "calibration_negative_controls": neg_controls_res,
+            "results": results,
+        }
+        receipt_dest = state_dir / f"{task_id}.eval-runner-receipt.json"
+        _atomic_write_readonly(receipt_dest, (json.dumps(receipt_doc, indent=2, sort_keys=True) + "\n").encode("utf-8"), mode=0o444)
+        chk = subprocess.run(
+            [
+                sys.executable, str(checker_path), str(record_dir / "eval-plan.json"), str(receipt_dest),
+                "--expect-plan", ep_sha, "--expect-revision", head_sha, "--expect-config", cfg_id,
+                "--expect-held-out", dig["held_out_digest"], "--expect-run", run_id,
+            ],
+            capture_output=True, text=True, check=False,
+        )
+        return {
+            "ok": promote_ok and chk.returncode == 0,
+            "receipt_path": str(receipt_dest),
+            "run_id": run_id,
+            "decision_verdict": receipt_doc["decision_verdict"],
+            "checker_exit": chk.returncode,
+            "checker_output": (chk.stderr or chk.stdout).strip(),
+        }
+    finally:
+        for root_p, dirs, files in os.walk(str(work_root), followlinks=False):
+            for dp in dirs:
+                try:
+                    os.chmod(Path(root_p) / dp, 0o700)
+                except OSError:
+                    pass
+        shutil.rmtree(work_root, ignore_errors=True)
 
 
 def emit_outcome(result, as_json, record_dir):
@@ -952,31 +3118,160 @@ def emit_outcome(result, as_json, record_dir):
         print(f"completing-command: python3 bin/fm-guard-readiness.py check --record-dir {record_dir} --repo-dir <worktree> --base <base> --head <head>")
 
 
+def _reject_removed_args(argv):
+    removed = {"--eval-checker", "--runner", "--session-record", "--staged-manifest"}
+    for tok in argv:
+        flag = tok.split("=", 1)[0]
+        if flag in removed:
+            return f"removed override flag {flag} is forbidden for security custody"
+    return None
+
+
 def main(argv=None):
+    raw_argv = list(sys.argv[1:] if argv is None else argv)
+    if raw_argv and raw_argv[0] == "seal":
+        msg = "seal subcommand has been removed; use supervisor run-pre-code-check"
+        if "--json" in raw_argv:
+            print(json.dumps({"schema": "fm-guard-readiness-result.v1", "ok": False, "in_scope": True, "reasons": [msg]}, separators=(",", ":")))
+        else:
+            print(f"error: {msg}", file=sys.stderr)
+        return 2
+    rem_err = _reject_removed_args(raw_argv)
+    if rem_err:
+        if "--json" in raw_argv:
+            print(json.dumps({"schema": "fm-guard-readiness-result.v1", "ok": False, "in_scope": True, "reasons": [rem_err]}, separators=(",", ":")))
+        else:
+            print(f"error: {rem_err}", file=sys.stderr)
+        return 2
+
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
-    chk = sub.add_parser("check", help="validate Strict-tier pre-review guard readiness")
+
+    chk = sub.add_parser("check", help="validate Strict-tier Rows 1-3 readiness records")
     chk.add_argument("--record-dir", required=True)
     chk.add_argument("--repo-dir", required=True)
     chk.add_argument("--base", required=True)
     chk.add_argument("--head", required=True)
     chk.add_argument("--scope", default="")
+    chk.add_argument("--eval-scope", default="")
+    chk.add_argument("--hook-scope", default="")
     chk.add_argument("--require-scope", action="store_true")
     chk.add_argument("--config-file", default="")
     chk.add_argument("--derived-author-families", default="")
+    chk.add_argument("--meta-file", default="")
+    chk.add_argument("--seal-file", default="")
+    chk.add_argument("--state-dir", default="")
+    chk.add_argument("--task-id", default="")
+    chk.add_argument("--require-seal", action="store_true")
+    chk.add_argument("--trusted-eval-receipt", default="")
+    chk.add_argument("--expect-eval-run", default="")
+    chk.add_argument("--eval-custody-dir", default="")
+    chk.add_argument("--eval-checker-sha256", default="")
+    chk.add_argument("--freeze-snapshot", default="")
+    chk.add_argument("--pr-url", default="")
+    chk.add_argument("--base-tip", default="")
+    chk.add_argument("--snapshot-nonce", default="")
+    chk.add_argument("--live-data-dir", default="")
     chk.add_argument("--auto", action="store_true")
     chk.add_argument("--json", action="store_true")
-    args = parser.parse_args(argv)
-    if not COMMIT_SHA_RE.match(args.base) or not COMMIT_SHA_RE.match(args.head):
-        msg = "base and head must be full 40- or 64-hex commit SHAs"
-        if args.json:
-            print(json.dumps({"schema": "fm-guard-readiness-result.v1", "ok": False, "in_scope": True, "reasons": [msg]}, separators=(",", ":")))
+
+    cdiff = sub.add_parser("classify-diff", help="classify git merge_base..head paths into Rows 1-3")
+    cdiff.add_argument("--repo-dir", required=True)
+    cdiff.add_argument("--base", required=True)
+    cdiff.add_argument("--head", required=True)
+    cdiff.add_argument("--json", action="store_true")
+
+    cint = sub.add_parser("classify-intake", help="classify brief/contract/owned-paths into Rows 1-3")
+    cint.add_argument("--brief", required=True)
+    cint.add_argument("--contract", default="")
+    cint.add_argument("--repo-dir", default="")
+    cint.add_argument("--owned-path", action="append", default=[])
+    cint.add_argument("--json", action="store_true")
+
+    rpc = sub.add_parser("run-pre-code-check", help="run authenticated supervisor pre-code review and write state seal")
+    rpc.add_argument("--task-id", required=True)
+    rpc.add_argument("--record-dir", required=True)
+    rpc.add_argument("--repo-dir", required=True)
+    rpc.add_argument("--base", required=True)
+    rpc.add_argument("--head", default="HEAD")
+    rpc.add_argument("--state-dir", default="")
+    rpc.add_argument("--config-dir", default="")
+    rpc.add_argument("--author-models", default="")
+    rpc.add_argument("--model", default="")
+    rpc.add_argument("--round", type=int, default=1)
+    rpc.add_argument("--eval-custody-dir", default="")
+    rpc.add_argument("--eval-checker-sha256", default="")
+    rpc.add_argument("--allow-late", action="store_true")
+    rpc.add_argument("--late-reason", default="")
+    rpc.add_argument("--json", action="store_true")
+
+    reval = sub.add_parser("run-eval", help="run privilege-separated confined Row 2 evaluation suite")
+    reval.add_argument("--task-id", required=True)
+    reval.add_argument("--record-dir", required=True)
+    reval.add_argument("--repo-dir", required=True)
+    reval.add_argument("--head", required=True)
+    reval.add_argument("--base", default="")
+    reval.add_argument("--config-dir", default="")
+    reval.add_argument("--state-dir", default="")
+    reval.add_argument("--candidate-cmd", required=True)
+    reval.add_argument("--config-id", default="")
+    reval.add_argument("--run-id", default="")
+    reval.add_argument("--eval-custody-dir", default="")
+    reval.add_argument("--eval-checker-sha256", default="")
+    reval.add_argument("--json", action="store_true")
+
+    args = parser.parse_args(raw_argv)
+    if args.command == "check":
+        if not COMMIT_SHA_RE.match(args.base) or not COMMIT_SHA_RE.match(args.head):
+            msg = "base and head must be full 40- or 64-hex commit SHAs"
+            if args.json:
+                print(json.dumps({"schema": "fm-guard-readiness-result.v1", "ok": False, "in_scope": True, "reasons": [msg]}, separators=(",", ":")))
+            else:
+                print(f"error: {msg}", file=sys.stderr)
+            return 2
+        result = run_check(args)
+        emit_outcome(result, args.json, args.record_dir)
+        return 0 if result["ok"] else 1
+    if args.command == "classify-diff":
+        if not COMMIT_SHA_RE.match(args.base) or not COMMIT_SHA_RE.match(args.head):
+            print("error: base and head must be full commit SHAs", file=sys.stderr)
+            return 2
+        mb = git_run(args.repo_dir, "merge-base", args.base, args.head)
+        if mb.returncode != 0:
+            res = {"ok": False, "error": "cannot compute merge-base"}
         else:
-            print(f"error: {msg}", file=sys.stderr)
-        return 2
-    result = run_check(args)
-    emit_outcome(result, args.json, args.record_dir)
-    return 0 if result["ok"] else 1
+            res = classify_diff_paths(args.repo_dir, mb.stdout.strip(), args.head)
+        if args.json:
+            print(json.dumps(res, separators=(",", ":")))
+        else:
+            print(f"rows={','.join(res.get('rows', [])) or 'none'}")
+        return 0 if res.get("ok") else 1
+    if args.command == "classify-intake":
+        res = classify_intake(args.brief, contract_path=args.contract or None, repo_dir=args.repo_dir or None, owned_paths=args.owned_path)
+        if args.json:
+            print(json.dumps(res, separators=(",", ":")))
+        else:
+            print(f"rows={','.join(res.get('rows', [])) or 'none'}")
+        return 0 if res.get("ok") else 1
+    if args.command == "run-pre-code-check":
+        res = run_pre_code_check(args)
+        if args.json:
+            print(json.dumps(res, separators=(",", ":")))
+        elif not res.get("ok"):
+            print(f"REFUSED: {res.get('reason')}", file=sys.stderr)
+        else:
+            print(f"pre-code-seal: {res.get('seal_path')}")
+        return 0 if res.get("ok") else 1
+    if args.command == "run-eval":
+        res = run_eval_suite(args)
+        if args.json:
+            print(json.dumps(res, separators=(",", ":")))
+        elif not res.get("ok"):
+            print(f"REFUSED: {res.get('reason') or res.get('checker_output')}", file=sys.stderr)
+        else:
+            print(f"eval-receipt: {res.get('receipt_path')}")
+        return 0 if res.get("ok") else 1
+    return 2
 
 
 if __name__ == "__main__":

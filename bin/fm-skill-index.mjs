@@ -439,6 +439,23 @@ export function defaultCachePath(homeDir = os.homedir()) {
   return path.join(homeDir, '.cache', 'fm-skills', 'index.v1.json');
 }
 
+export const EXTERNAL_TRIGGER_SKILLS = Object.freeze([
+  'no-mistakes',
+  'quota-axi',
+  'guard-design',
+  'eval-design',
+  'hook-design',
+  'hook-audit',
+]);
+
+const EXTERNAL_TRIGGER_SKILL_SET = new Set(EXTERNAL_TRIGGER_SKILLS);
+const REQUIRED_DESIGN_GATE_TRIGGER_IDS = [
+  'guard-design-gate',
+  'eval-design-gate',
+  'hook-design-gate',
+  'guard-hook-audit-scout',
+];
+
 const FALLBACK_MANDATORY_TRIGGERS = [
   { id: 'stale-wake', pattern: '\\bstale:', flags: 'i', skills: ['stuck-crewmate-recovery'] },
   { id: 'check-wake', pattern: '\\bcheck:', flags: 'i', skills: ['check-result-handling'] },
@@ -452,10 +469,35 @@ const FALLBACK_MANDATORY_TRIGGERS = [
     skills: ['bootstrap-diagnostics'],
   },
   { id: 'quota-array-dispatch', pattern: '\\b(quota-axi|spendPriority)\\b', flags: 'i', skills: ['quota-axi', 'quota-array-dispatch'] },
+  {
+    id: 'guard-design-gate',
+    pattern: '\\bguard-design\\b|--guard-design\\b|docs/guards/|\\.github/(workflows|v3)/|scripts/ci/|triggers\\.json|\\b(add|change|modify|update|tighten|weaken|remove|loosen|enforce|implement|ship|build|write)\\b[^\\n]{0,80}\\b(guards?|ratchets?|enforcement[- ]gates?|merge[- ]gates?|pre-?push|allowlists?|deny[- ]?lists?|baseline)\\b',
+    flags: 'i',
+    skills: ['guard-design'],
+  },
+  {
+    id: 'eval-design-gate',
+    pattern: '\\beval-design\\b|--eval-design\\b|check_evidence\\.py|eval-plan\\.json|eval-custody|\\b(eval[-_ ]?(suite|plan|scorer|rubric|benchmark|gate)|calibration\\s+witness(?:es)?|min_itt_pass_rate)\\b|\\b(add|build|change|update|modify|calibrate|write|implement|ship|tune)\\b[^\\n]{0,80}\\b(eval(?:uation)?\\b|benchmark|scorers?|rubrics?)',
+    flags: 'i',
+    skills: ['eval-design'],
+  },
+  {
+    id: 'hook-design-gate',
+    pattern: '\\bhook-design\\b|--hook-design\\b|\\.pre-commit-(?:config|hooks)\\.ya?ml|\\.githooks/|\\.(?:claude|codex|cursor|gemini|grok|agents)/hooks(?:\\.json|/)|\\.claude/(?:settings(?:\\.local)?\\.json|mods/[^\\s]+/hooks/)|\\.(?:omp|pi)/extensions/|\\.opencode/plugins/|\\b(add|build|change|create|implement|modify|register|ship|update|wire|write)\\b[^\\n]{0,80}\\b(hooks?|PreToolUse|PostToolUse|SessionStart|SessionEnd|TurnEnd|UserPromptSubmit|rewake|autoarm|hold-release)\\b',
+    flags: 'i',
+    skills: ['hook-design'],
+  },
+  {
+    id: 'guard-hook-audit-scout',
+    pattern: '\\bhook-audit\\b|\\b(audit|assess|usefulness|false[- ]?trips?|missed\\s+trips?|rarely\\s+trips?|never\\s+trips?|keep,?\\s+change,?\\s+or\\s+remove)\\b[^\\n]{0,80}\\b(existing\\s+)?(hooks?|guards?)\\b|\\b(read-only|scout)\\b[^\\n]{0,80}\\b(review|inspect|check|audit)\\b[^\\n]{0,60}\\b(hooks?|guards?)\\b',
+    flags: 'i',
+    skills: ['guard-design', 'hook-audit'],
+  },
 ];
 
 export function loadMandatoryTriggerTable(fmRoot = DEFAULT_FM_ROOT) {
-  const triggerPath = path.join(path.resolve(fmRoot), '.agents', 'skills', 'agent-skill-trigger-index', 'triggers.json');
+  const resolvedFmRoot = path.resolve(fmRoot);
+  const triggerPath = path.join(resolvedFmRoot, '.agents', 'skills', 'agent-skill-trigger-index', 'triggers.json');
   const fallback = (reason) => ({
     path: triggerPath,
     content_sha256: `fallback:${reason}`,
@@ -468,6 +510,8 @@ export function loadMandatoryTriggerTable(fmRoot = DEFAULT_FM_ROOT) {
   } catch {
     return fallback('absent');
   }
+  const internalSkillsRoot = path.join(resolvedFmRoot, '.agents', 'skills');
+  const hasInternalSkillsCatalog = fs.existsSync(path.join(internalSkillsRoot, 'check-result-handling', 'SKILL.md'));
   try {
     const raw = fs.readFileSync(triggerPath, 'utf8');
     const parsed = JSON.parse(raw);
@@ -488,8 +532,22 @@ export function loadMandatoryTriggerTable(fmRoot = DEFAULT_FM_ROOT) {
         return fallback('invalid_skills');
       }
       const skills = entry.skills.map((s) => s.trim());
-      if (compiled.some((c) => c.id === entry.id.trim())) return fallback('duplicate_id');
-      compiled.push({ id: entry.id.trim(), pattern: entry.pattern, flags, skills });
+      if (hasInternalSkillsCatalog) {
+        for (const sk of skills) {
+          if (!EXTERNAL_TRIGGER_SKILL_SET.has(sk) && !fs.existsSync(path.join(internalSkillsRoot, sk, 'SKILL.md'))) {
+            return fallback('unknown_skill');
+          }
+        }
+      }
+      const id = entry.id.trim();
+      if (compiled.some((c) => c.id === id)) return fallback('duplicate_id');
+      compiled.push({ id, pattern: entry.pattern, flags, skills });
+    }
+    if (hasInternalSkillsCatalog) {
+      const compiledIds = new Set(compiled.map((c) => c.id));
+      for (const reqId of REQUIRED_DESIGN_GATE_TRIGGER_IDS) {
+        if (!compiledIds.has(reqId)) return fallback('missing_gate_triggers');
+      }
     }
     return { path: triggerPath, content_sha256: sha256Text(raw), triggers: compiled };
   } catch {
