@@ -26,7 +26,7 @@ LIST_FLAGS = re.compile(r"(?:^|\s)--(?:list|list-scheduled|list-lanes|check-cove
 TEST_WILDCARD = re.compile(r"(?:^|[\s'\"`/])tests/[A-Za-z0-9._-]*\*[A-Za-z0-9._*-]*\.test\.sh\b")
 ALLOW_OVERRIDE_RE = re.compile(r"\bFM_TEST_ALLOW_LOCAL_SWEEP\s*=\s*1\b")
 DOCKER_SWEEP_RE = re.compile(
-    r"\bdocker(?:[\s-]+compose)?\b[^\n;|&]*\b(?:pytest|unittest|parity|shard|integration|e2e|test-all|full-suite|run[-_]?tests?|vitest|jest|(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?test(?::[A-Za-z0-9_.-]+)?|(?:go|cargo)\s+test)\b",
+    r"\bdocker(?:[\s-]+compose)?\b[^\n;|&]*(?:\b(?:pytest|unittest|parity|shard|integration|e2e|vitest|jest|tests?)\b|run[-_]?tests?)",
     re.I,
 )
 EXPLICIT_TEST_PATH_RE = re.compile(r"(?:^|[\s'\"`/])tests/[A-Za-z0-9._/-]+\.test\.sh\b")
@@ -103,6 +103,12 @@ def check_brief(path):
     findings = []
     for lineno, raw in enumerate(lines, 1):
         line = raw.rstrip("\r\n")
+        if ALLOW_OVERRIDE_RE.search(line):
+            findings.append((
+                path,
+                lineno,
+                "brief sets FM_TEST_ALLOW_LOCAL_SWEEP=1; Stage 1 workers must run only touched unit tests locally and rely on exact-head CI for sweeps",
+            ))
         if "sweep-lint: allow" in line:
             continue
         m = SWEEP_FLAGS.search(line)
@@ -119,12 +125,6 @@ def check_brief(path):
                 path,
                 lineno,
                 f"brief instructs wildcard test sweep ({w.group(0).strip()}); name only the specific touched tests/<subject>.test.sh scripts and rely on exact-head CI for sweeps",
-            ))
-        if ALLOW_OVERRIDE_RE.search(line):
-            findings.append((
-                path,
-                lineno,
-                "brief sets FM_TEST_ALLOW_LOCAL_SWEEP=1; Stage 1 workers must run only touched unit tests locally and rely on exact-head CI for sweeps",
             ))
         if DOCKER_SWEEP_RE.search(line):
             findings.append((

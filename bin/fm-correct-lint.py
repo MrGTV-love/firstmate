@@ -52,7 +52,7 @@ ALLOW_PR_MATRIX_RE = re.compile(
     r"correct-lint:\s*allow-pr-matrix\s+reason=(\S+.*?)\s+expires=(\d{4}-\d{2}-\d{2})\s+approved-by=([A-Za-z0-9._-]+)"
 )
 INLINE_ON_PR_RE = re.compile(r"^\s*['\"]?on['\"]?\s*:\s*.*?\bpull_request(?:_target)?\b")
-PR_TRIGGER_LINE_RE = re.compile(r"^\s*['\"]?pull_request(?:_target)?['\"]?\s*:")
+PR_TRIGGER_LINE_RE = re.compile(r"^\s*(?:-\s*)?['\"]?pull_request(?:_target)?['\"]?(?:\s*:|\s*$)")
 KNOWN_PROTECTED_CLASSES = ("destructive", "irreversible", "security-sensitive")
 
 
@@ -218,16 +218,17 @@ def check_review_runner_no_shell_tools(root: Path) -> list[str]:
             for idx, elt in enumerate(elts[:-1]):
                 if isinstance(elt, ast.Constant) and elt.value == "--tools":
                     nxt = elts[idx + 1]
-                    vals = [
-                        sub.value
-                        for sub in ast.walk(nxt)
-                        if isinstance(sub, ast.Constant) and isinstance(sub.value, str)
-                    ]
-                    bad: list[str] = []
-                    for val in vals:
-                        for token in re.split(r"[\s,]+", val):
-                            if token.strip().lower() in banned and token.strip() not in bad:
-                                bad.append(token.strip())
+                    if isinstance(nxt, ast.Name) and nxt.id == "tools":
+                        # Claude passes "--tools", tools where tools = ",".join(TOOLS), checked by the TOOLS AST rule above.
+                        continue
+                    if not (isinstance(nxt, ast.Constant) and isinstance(nxt.value, str)):
+                        findings.append(
+                            "bin/fm-review-runner.py: Omp --tools must be a literal string allowlist with no shell tools; "
+                            "non-literal expressions fail closed so bash cannot be composed dynamically"
+                        )
+                        continue
+                    omp_tools = [t.strip() for t in nxt.value.split(",") if t.strip()]
+                    bad = [t for t in omp_tools if t.lower() in banned]
                     if bad:
                         findings.append(
                             f"bin/fm-review-runner.py: Omp --tools grants shell tool(s) ({', '.join(bad)}) to Stage 2 reviewers; "
@@ -299,20 +300,26 @@ def check_no_heavy_pr_matrix_workflow(root: Path, today: datetime.date) -> list[
         in_on_flow = False
         for idx, line in enumerate(lines, 1):
             code = line.split("#", 1)[0].rstrip()
-            if INLINE_ON_PR_RE.match(code) or PR_TRIGGER_LINE_RE.match(code):
-                trigger_lines.append(idx)
+            if not code.strip():
+                continue
             indent = len(code) - len(code.lstrip(" "))
-            if code.strip() and indent == 0:
+            if indent == 0:
+                if INLINE_ON_PR_RE.match(code):
+                    trigger_lines.append(idx)
                 in_on = bool(re.match(r"^['\"]?on['\"]?\s*:", code))
                 in_on_flow = in_on and "[" in code and "]" not in code
-            elif in_on and code.strip():
-                if not in_on_flow and "[" in code:
-                    in_on_flow = True
-                if in_on_flow:
-                    if re.search(r"\bpull_request(?:_target)?\b", code) and idx not in trigger_lines:
-                        trigger_lines.append(idx)
-                    if "]" in code:
-                        in_on_flow = False
+                continue
+            if not in_on:
+                continue
+            if not in_on_flow and "[" in code:
+                in_on_flow = True
+            if in_on_flow:
+                if re.search(r"\bpull_request(?:_target)?\b", code) and idx not in trigger_lines:
+                    trigger_lines.append(idx)
+                if "]" in code:
+                    in_on_flow = False
+            elif PR_TRIGGER_LINE_RE.match(code) and idx not in trigger_lines:
+                trigger_lines.append(idx)
         if not trigger_lines:
             # Fail closed when pull_request is detected by YAML parsing without a matching line;
             # never fall back to line 1 where an unrelated comment could live.

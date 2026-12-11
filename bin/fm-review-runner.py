@@ -226,8 +226,8 @@ class Claude:
             for block in content:
                 if not isinstance(block, dict) or block.get("type") != "tool_result" or not block.get("is_error"):
                     continue
-                text = str(block.get("content") or "")
-                if "No such tool available" in text or "disabled for this session" in text:
+                text = str(block.get("content") or "").strip()
+                if text.startswith("<tool_use_error>") and ("No such tool available:" in text or "disabled for this session" in text):
                     tid = block.get("tool_use_id")
                     if tid:
                         blocked_ids.add(tid)
