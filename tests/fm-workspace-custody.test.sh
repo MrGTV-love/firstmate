@@ -316,13 +316,17 @@ def rgit(cwd, *args):
     return subprocess.run(["git", "-C", str(cwd), *args], capture_output=True, text=True, check=True, env=env).stdout.strip()
 
 def expect_refused(fn, code_prefix, msg):
-    try:
-        fn()
+    try: fn()
     except WorkspaceRefusedError as exc:
-        if code_prefix and not exc.code.startswith(code_prefix):
-            raise AssertionError(f"{msg}: expected {code_prefix}, got {exc.code}: {exc.detail}")
+        if code_prefix and not exc.code.startswith(code_prefix): raise AssertionError(f"{msg}: expected {code_prefix}, got {exc.code}: {exc.detail}")
         return exc
     raise AssertionError(f"{msg}: expected refusal {code_prefix}, got success")
+
+def assert_bare_only_worktree_list(bare_d, label):
+    wt_out = rgit(bare_d, "worktree", "list")
+    wt_lines = [ln for ln in wt_out.splitlines() if ln.strip()]
+    assert len(wt_lines) == 1 and wt_lines[0].endswith(" (bare)"), f"{label}: unexpected worktree list in {bare_d}: {wt_out!r}"
+    assert os.path.samefile(wt_lines[0][:-len(" (bare)")], str(bare_d)), f"{label}: bare path mismatch {wt_lines[0]!r} vs {bare_d!r}"
 
 def make_upstream(name):
     up = work / f"{name}-upstream.git"
@@ -455,13 +459,14 @@ try:
     assert (foreign_wt / "sentinel.txt").read_text(encoding="utf-8") == "keep intact\n"
     assert not (foreign_wt / ".fm-slot-env.json").exists()
     assert not (foreign_wt / ".venv").exists()
-    assert rgit(cswap.bare_dir, "worktree", "list") == f"{cswap.bare_dir} (bare)"
+    assert_bare_only_worktree_list(cswap.bare_dir, "wt-symlink-redirect")
     assert not (cswap.bare_dir / "worktrees" / "swap-redir--g1").exists()
     assert subprocess.run([real_git, "-C", str(cswap.bare_dir), "show-ref", "--verify", "--quiet", "refs/heads/fm/swap-redir"]).returncode != 0
 
     shim_state.write_text("wt-parent-swap", encoding="utf-8")
     expect_refused(lambda: cswap.acquire("swap-par", branch="fm/swap-par"), "mount_device_changed", "parent rename swap")
-    assert rgit(cswap.bare_dir, "worktree", "list") == f"{cswap.bare_dir} (bare)"
+    assert_bare_only_worktree_list(cswap.bare_dir, "wt-parent-swap")
+    assert not (cswap.bare_dir / "worktrees" / "swap-par--g1").exists()
     assert (foreign_wt / "sentinel.txt").read_text(encoding="utf-8") == "keep intact\n"
     # Restore workspaces dir for next swap test
     ws_p = swap_root / "workspaces" / "vernant"
@@ -518,8 +523,7 @@ procs = [
     for i in range(4)
 ]
 outs = [p.communicate() for p in procs]
-for p, (so, se) in zip(procs, outs):
-    assert p.returncode == 0, f"child acquire failed: {se}"
+for p, (so, se) in zip(procs, outs): assert p.returncode == 0, f"child acquire failed: {se}"
 rows = [json.loads(so) for so, _ in outs]
 assert len({r["port"] for r in rows}) == 4 and len({r["db"] for r in rows}) == 4 and len({r["tmp"] for r in rows}) == 4
 assert rgit(cmp.bare_dir, "rev-parse", "refs/remotes/origin/main") == newer_sha
@@ -557,17 +561,30 @@ with zipfile.ZipFile(whl_path, "w") as zf:
     zf.writestr("slotcli-1.0.0.dist-info/RECORD", "\n".join(rec_lines) + "\n")
 
 def pip_seed_builder(tmp_seed, _bare, _base_sha, deps_key):
+    import configparser, importlib.util, zipfile
     venv_dir = tmp_seed / ".venv"
     subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(venv_dir)], check=True)
-    # Grab bundled pip wheel from stdlib ensurepip._bundled (zero network!)
-    import ensurepip
-    bundled = pathlib.Path(ensurepip.__file__).resolve().parent / "_bundled"
-    pip_whl = next(bundled.glob("pip-*.whl"))
     vpy = str(venv_dir / "bin" / "python3")
-    subprocess.run([vpy, f"{pip_whl}/pip", "install", "--quiet", "--no-index", "--no-deps", str(whl_path)], check=True)
-    for fp in (venv_dir / "lib").rglob("*"):
-        if fp.is_file():
-            os.chmod(fp, 0o444)
+    installed = False
+    if importlib.util.find_spec("ensurepip") is not None:
+        import ensurepip
+        for d in (pathlib.Path(ensurepip.__file__).resolve().parent / "_bundled", getattr(ensurepip, "_WHEEL_PKG_DIR", None), "/usr/share/python-wheels"):
+            for pip_whl in (sorted(pathlib.Path(d).glob("pip-*.whl")) if d and pathlib.Path(d).is_dir() else []):
+                if subprocess.run([vpy, f"{pip_whl}/pip", "install", "--quiet", "--no-index", "--no-deps", str(whl_path)], capture_output=True).returncode == 0:
+                    installed = True; break
+            if installed: break
+    if not installed:
+        sp = next(p for lb in ("lib", "lib64") for p in (venv_dir / lb).glob("python*/site-packages"))
+        with zipfile.ZipFile(whl_path) as zf: zf.extractall(sp)
+        ep = configparser.ConfigParser(); ep.read(next(sp.glob("*.dist-info/entry_points.txt")), encoding="utf-8")
+        for name, spec in ep.items("console_scripts"):
+            mod, fn = spec.strip().split(":", 1)
+            scr = venv_dir / "bin" / name
+            scr.write_text(f"#!{vpy}\nimport sys\nfrom {mod} import {fn}\nsys.exit({fn}())\n", encoding="utf-8"); os.chmod(scr, 0o755)
+    for lb in ("lib", "lib64"):
+        if (venv_dir / lb).is_dir():
+            for fp in (venv_dir / lb).rglob("*"):
+                if fp.is_file(): os.chmod(fp, 0o444)
 
 up5, auth5 = make_upstream("c05pep")
 c5_root = work / "c05-root"
@@ -580,9 +597,7 @@ r5 = c5.acquire("pep-t1")
 bad_py_dir = work / "bad-py-bin"
 bad_py_dir.mkdir()
 for nm in ("python3", "python"):
-    p = bad_py_dir / nm
-    p.write_text("#!/bin/sh\nexit 99\n", encoding="utf-8")
-    os.chmod(p, 0o755)
+    p = bad_py_dir / nm; p.write_text("#!/bin/sh\nexit 99\n", encoding="utf-8"); os.chmod(p, 0o755)
 slot5 = pathlib.Path(r5.worktree_path)
 cli_bin = slot5 / ".venv" / "bin" / "fm-slot-cli"
 cli_head = cli_bin.read_bytes().splitlines()[0]
@@ -622,8 +637,11 @@ seed_sub = next(c6.seeds_dir.glob("*/.venv/lib/python*/site-packages/pkg_00/__in
 sa_sub = next(pathlib.Path(s6a.worktree_path).glob(".venv/lib/python*/site-packages/pkg_00/__init__.py"))
 sb_sub = next(pathlib.Path(s6b.worktree_path).glob(".venv/lib/python*/site-packages/pkg_00/__init__.py"))
 orig_bytes = sb_sub.read_text(encoding="utf-8")
-os.chmod(sa_sub, 0o644)
-sa_sub.write_text("# mutated in slot A\n", encoding="utf-8")
+if s6a.seed_strategy == "apfs_clonefile_cow":
+    os.chmod(sa_sub, 0o644); sa_sub.write_text("# mutated in slot A\n", encoding="utf-8")
+else:
+    assert (sa_sub.stat().st_mode & 0o777) == 0o444
+    sa_sub.unlink(); sa_sub.write_text("# replaced in slot A\n", encoding="utf-8")
 assert sb_sub.read_text(encoding="utf-8") == orig_bytes and seed_sub.read_text(encoding="utf-8") == orig_bytes
 
 # WSL2Ext4Adapter 0o444 hardlink isolation + sweep unlink-only mode preservation
@@ -946,9 +964,9 @@ for fname, (fn_mod, old_s, new_s) in fault_patches.items():
     else:
         tp.write_text(txt.replace(old_s, new_s), encoding="utf-8")
     check_snippet = {
-        "unsealed-seed-admit": "import hashlib; key = hashlib.sha256(b'default-lock').hexdigest()[:16]; unsealed = w / 'home' / 'seeds' / 'vernant' / key; (unsealed / '.venv' / 'bin').mkdir(parents=True, exist_ok=True); (unsealed / '.venv' / 'lib' / 'python3.13' / 'site-packages' / 'pkg_00').mkdir(parents=True, exist_ok=True); (unsealed / '.venv' / 'pyvenv.cfg').write_text('include-system-site-packages = false\\n'); (unsealed / '.venv' / 'lib' / 'python3.13' / 'site-packages' / 'pkg_00' / '__init__.py').write_text('X=1'); (unsealed / '.venv' / 'bin' / 'python3').symlink_to(sys.executable); fm = unsealed / '.venv' / 'bin' / 'fm-slot-probe'; fm.write_text('#!/usr/bin/env python3\\nimport sys; print(sys.executable)\\n'); os.chmod(fm, 0o755)\nr = c.acquire('u1'); bp = w / 'badbin'; bp.mkdir(); b3 = bp / 'python3'; b3.write_text('#!/bin/sh\\nexit 99\\n'); os.chmod(b3, 0o755)\nres = subprocess.run([str(pathlib.Path(r.worktree_path) / '.venv/bin/fm-slot-probe')], env=dict(os.environ, PATH=str(bp)+':/bin:/usr/bin'))\nif res.returncode != 0 or not (unsealed / '.sealed').is_file(): sys.exit(1)",
-        "cow-sibling-isolation": "ra = c.acquire('a'); rb = c.acquire('b'); fa = next(pathlib.Path(ra.worktree_path).glob('.venv/lib/python*/site-packages/pkg_00/__init__.py')); fb = next(pathlib.Path(rb.worktree_path).glob('.venv/lib/python*/site-packages/pkg_00/__init__.py')); os.chmod(fa, 0o644); fa.write_text('X');\nif fb.read_text() == 'X': sys.exit(1)",
-        "writable-hardlink": "def s644(ts, _b, _s, _k):\n    sp = ts / '.venv' / 'lib' / 'python3.13' / 'site-packages' / 'pkg_00'; sp.mkdir(parents=True); (ts / '.venv' / 'bin').mkdir(parents=True)\n    (ts / '.venv' / 'pyvenv.cfg').write_text('include-system-site-packages = false\\n'); (ts / '.venv' / 'bin' / 'python3').symlink_to(sys.executable)\n    fp0 = sp / '__init__.py'; fp0.write_text('X=1'); os.chmod(fp0, 0o644)\nc = WorkspaceCustody(w / 'home', str(up), config=CustodyConfig(seed_builder=s644))\nr = c.acquire('wh', proc_mounts_text='r / ext4 rw 0 0\\n', platform_override='linux'); fp = next(pathlib.Path(r.worktree_path).glob('.venv/lib/python*/site-packages/pkg_00/__init__.py'))\ntry:\n    fp.write_text('X'); sys.exit(1)\nexcept PermissionError: pass",
+        "unsealed-seed-admit": "import hashlib; pyv = f'python{sys.version_info.major}.{sys.version_info.minor}'; key = hashlib.sha256(b'default-lock').hexdigest()[:16]; unsealed = w / 'home' / 'seeds' / 'vernant' / key; (unsealed / '.venv' / 'bin').mkdir(parents=True, exist_ok=True); (unsealed / '.venv' / 'lib' / pyv / 'site-packages' / 'pkg_00').mkdir(parents=True, exist_ok=True); (unsealed / '.venv' / 'pyvenv.cfg').write_text('include-system-site-packages = false\\n'); (unsealed / '.venv' / 'lib' / pyv / 'site-packages' / 'pkg_00' / '__init__.py').write_text('X=1'); (unsealed / '.venv' / 'bin' / 'python3').symlink_to(sys.executable); fm = unsealed / '.venv' / 'bin' / 'fm-slot-probe'; fm.write_text('#!/usr/bin/env python3\\nimport sys; print(sys.executable)\\n'); os.chmod(fm, 0o755)\nr = c.acquire('u1'); bp = w / 'badbin'; bp.mkdir(); b3 = bp / 'python3'; b3.write_text('#!/bin/sh\\nexit 99\\n'); os.chmod(b3, 0o755)\nres = subprocess.run([str(pathlib.Path(r.worktree_path) / '.venv/bin/fm-slot-probe')], env=dict(os.environ, PATH=str(bp)+':/bin:/usr/bin'))\nif res.returncode != 0 or not (unsealed / '.sealed').is_file(): sys.exit(1)",
+        "cow-sibling-isolation": "kw = {} if sys.platform == 'darwin' else {'platform_override': 'darwin'}; ra = c.acquire('a', **kw); rb = c.acquire('b', **kw); fa = next(pathlib.Path(ra.worktree_path).glob('.venv/lib/python*/site-packages/pkg_00/__init__.py')); fb = next(pathlib.Path(rb.worktree_path).glob('.venv/lib/python*/site-packages/pkg_00/__init__.py')); (os.chmod(fa, 0o644), fa.write_text('X')) if sys.platform == 'darwin' else (fa.unlink(), fa.write_text('X'));\nif fb.read_text() == 'X': sys.exit(1)",
+        "writable-hardlink": "pyv = f'python{sys.version_info.major}.{sys.version_info.minor}'\ndef s644(ts, _b, _s, _k):\n    sp = ts / '.venv' / 'lib' / pyv / 'site-packages' / 'pkg_00'; sp.mkdir(parents=True); (ts / '.venv' / 'bin').mkdir(parents=True)\n    (ts / '.venv' / 'pyvenv.cfg').write_text('include-system-site-packages = false\\n'); (ts / '.venv' / 'bin' / 'python3').symlink_to(sys.executable)\n    fp0 = sp / '__init__.py'; fp0.write_text('X=1'); os.chmod(fp0, 0o644)\nc = WorkspaceCustody(w / 'home', str(up), config=CustodyConfig(seed_builder=s644))\nr = c.acquire('wh', proc_mounts_text='r / ext4 rw 0 0\\n', platform_override='linux'); fp = next(pathlib.Path(r.worktree_path).glob('.venv/lib/python*/site-packages/pkg_00/__init__.py'))\ntry:\n    fp.write_text('X'); sys.exit(1)\nexcept PermissionError: pass",
         "colliding-slot-env": "r1 = c.acquire('c1'); r2 = c.acquire('c2')\nif r1.port_base == r2.port_base: sys.exit(1)",
         "verify-ready-check": "r = c.acquire('vr'); (pathlib.Path(r.worktree_path)/'.fm-slot-env.json').unlink(); c.verify_ready(r); sys.exit(1)",
         "discard-unlanded": "dp = subprocess.Popen([sys.executable, '-c', 'pass']); dp.wait(); r = c.acquire('du', holder_pid=dp.pid); (pathlib.Path(r.worktree_path)/'x').write_text('1'); rgit(r.worktree_path,'add','.'); rgit(r.worktree_path,'commit','-m','u'); c.sweep()\nif not rgit(c.bare_dir, 'for-each-ref', 'refs/fm/quarantine'): sys.exit(1)",
