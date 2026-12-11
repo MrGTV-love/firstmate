@@ -126,7 +126,15 @@ class TestPrGateCore(unittest.TestCase):
         self.assertFalse(pr_gate.is_live_only_test("tests/fm-project-mode.test.sh"))
 
     def test_plan_schema_and_flags_on_real_repo(self):
-        plan = pr_gate.build_plan(REPO_ROOT, "main", include_worktree=False)
+        base_ref = next(
+            (
+                cand
+                for cand in ("origin/main", "main", "HEAD^1")
+                if pr_gate.run_git(REPO_ROOT, ["rev-parse", "--verify", f"{cand}^{{commit}}"])[0] == 0
+            ),
+            None,
+        )
+        plan = pr_gate.build_plan(REPO_ROOT, base_ref, include_worktree=False)
         self.assertEqual(plan["schema"], "fm-ci-plan.v1")
         for key in ("git", "changed_files", "shellcheck_targets", "flags", "changed_units", "linux_shards", "macos_shards", "required_lanes"):
             self.assertIn(key, plan)
@@ -1188,6 +1196,83 @@ class TestPrGateAggregate(unittest.TestCase):
             self.assertEqual(rc, 30)
             self.assertEqual(data["class"], "CI_OUTAGE")
             self.assertFalse(data["merge_eligible"])
+
+    def test_plan_policy_wiring_and_fail_closed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            subprocess.run(["git", "-C", str(root), "init", "-q", "-b", "main"], check=True)
+            subprocess.run(["git", "-C", str(root), "config", "user.name", "t"], check=True)
+            subprocess.run(["git", "-C", str(root), "config", "user.email", "t@example.invalid"], check=True)
+            (root / "CLAUDE.md").write_text("@AGENTS.md\n", encoding="utf-8")
+            (root / ".agents/skills").mkdir(parents=True)
+            (root / ".claude").mkdir()
+            (root / ".claude/skills").symlink_to("../.agents/skills")
+            (root / "bin").mkdir()
+            (root / "tests").mkdir()
+            for rel in (
+                "bin/fm-lint-workflows.sh",
+                "bin/fm-fast-guards.sh",
+                *pr_gate.REQUIRED_FAST_GUARD_DEPS,
+            ):
+                p = root / rel
+                p.write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
+                p.chmod(0o755)
+            (root / "ci/tests").mkdir(parents=True)
+            (root / "ci/tests/test_pr_gate.py").write_text(
+                "import unittest\nclass T(unittest.TestCase):\n    def test_ok(self):\n        self.assertTrue(True)\n",
+                encoding="utf-8",
+            )
+            subprocess.run(["git", "-C", str(root), "add", "."], check=True)
+            subprocess.run(["git", "-C", str(root), "commit", "-q", "-m", "init"], check=True)
+
+            plan = {
+                "git": {"merge_base": "HEAD"},
+                "changed_files": [],
+                "flags": {"touches_tests": False, "touches_bin_or_guards": False},
+            }
+            orig_resolve = pr_gate.resolve_pinned_tool
+            pr_gate.resolve_pinned_tool = lambda r, t, v: ("/bin/true", v, None)
+            try:
+                # 1. Both fast-guards and test_pr_gate.py pass unconditionally without redundant subset IDs.
+                checks = pr_gate.run_plan_policy_checks(root, plan)
+                by_id = {c["id"]: c for c in checks}
+                self.assertEqual(by_id["policy:fast-guards"]["class"], "PASS")
+                self.assertEqual(by_id["policy:pr-gate-self-tests"]["class"], "PASS")
+                for removed in ("policy:doc-audience", "policy:test-size-guard", "policy:guard-refcheck", "policy:guard-lint-touched"):
+                    self.assertNotIn(removed, by_id)
+
+                # 1b. Missing or non-executable required guard dependency fails closed with POLICY_REFUSAL.
+                for dep in ("bin/fm-pr-guards.sh", "bin/fm-doc-audience-check.sh", "bin/fm-fast-guards.sh"):
+                    dp = root / dep
+                    dp.chmod(0o644)
+                    nonexec = {c["id"]: c for c in pr_gate.run_plan_policy_checks(root, plan)}
+                    self.assertEqual(nonexec["policy:fast-guards"]["class"], "POLICY_REFUSAL", dep)
+                    dp.chmod(0o755)
+                    if dep != "bin/fm-fast-guards.sh":
+                        dp.unlink()
+                        missing_dep = {c["id"]: c for c in pr_gate.run_plan_policy_checks(root, plan)}
+                        self.assertEqual(missing_dep["policy:fast-guards"]["class"], "POLICY_REFUSAL", dep)
+                        dp.write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
+                        dp.chmod(0o755)
+
+                # 2. Seeded fast-guards exit 1 -> POLICY_REFUSAL; unittest failure -> PRODUCT_DEFECT.
+                (root / "bin/fm-fast-guards.sh").write_text("#!/usr/bin/env bash\nexit 1\n", encoding="utf-8")
+                (root / "ci/tests/test_pr_gate.py").write_text(
+                    "import unittest\nclass T(unittest.TestCase):\n    def test_bad(self):\n        self.fail('boom')\n",
+                    encoding="utf-8",
+                )
+                bad = {c["id"]: c for c in pr_gate.run_plan_policy_checks(root, plan)}
+                self.assertEqual(bad["policy:fast-guards"]["class"], "POLICY_REFUSAL")
+                self.assertEqual(bad["policy:pr-gate-self-tests"]["class"], "PRODUCT_DEFECT")
+
+                # 3. Deleted fast-guards or test_pr_gate.py -> CI_OUTAGE (never skipped).
+                (root / "bin/fm-fast-guards.sh").unlink()
+                (root / "ci/tests/test_pr_gate.py").unlink()
+                absent = {c["id"]: c for c in pr_gate.run_plan_policy_checks(root, plan)}
+                self.assertEqual(absent["policy:fast-guards"]["class"], "CI_OUTAGE")
+                self.assertEqual(absent["policy:pr-gate-self-tests"]["class"], "CI_OUTAGE")
+            finally:
+                pr_gate.resolve_pinned_tool = orig_resolve
 
 
 if __name__ == "__main__":

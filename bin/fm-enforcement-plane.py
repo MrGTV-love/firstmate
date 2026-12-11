@@ -2,11 +2,20 @@
 """Authoritative Vernant & Firstmate enforcement-plane path classifier and scope guard.
 
 Single owner of:
-  - Protected enforcement-plane path classification (Vernant & Firstmate + enclosing dirs).
+  - Protected enforcement-plane path classification (Vernant & Firstmate + enclosing dirs,
+    plus dynamic gate scripts invoked in `.github/workflows/pr-policy-gate.yml`).
   - Component-wise O_NOFOLLOW regular-file contract validation under data/<task>/
     and single-read SHA-256 verification against state/<task-id>.meta contract=<path>@<sha256>.
-  - Strict fail-closed whitelist grammar for Scope: and Excluded:/Out of scope overrides.
+  - Fail-closed Scope: parser (`strict=True` required whenever any protected path is
+    present; non-protected prose/template contracts reconcile to empty scope only when
+    strict is not True and zero protected paths, dynamic/gate script tokens, or overbroad wildcards appear).
+  - Connector normalization (`and`, `or`, `only`, etc., including trailing punctuation).
   - Sanitized merge_base..head git diff enforcement (--no-renames, zero two-dot misses).
+
+CLI usage:
+  bin/fm-enforcement-plane.py classify --target <path> [--repo DIR] [--worktree DIR] [--json]
+  bin/fm-enforcement-plane.py check-scope --meta META --target <path> [--repo DIR] [--json]
+  bin/fm-enforcement-plane.py check-diff --repo DIR --base SHA --head SHA [--meta META | --taskless] [--json]
 """
 from __future__ import annotations
 
@@ -157,6 +166,9 @@ SHELL_RESERVED_WORDS = frozenset({
 POSIX_SHELLS = frozenset({"sh", "bash", "zsh", "dash", "ksh"})
 ENV_ASSIGN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=.*$")
 URL_RE = re.compile(r"https?://\S+")
+DYNAMIC_GATE_TOKEN_RE = re.compile(
+    r"(?:^|/)[a-z0-9_.-]*(?:gate|guard|hook)[a-z0-9_.-]*\.(?:py|sh|bash|ts|js|mjs|cjs|rb|pl)\b"
+)
 
 
 class EnforcementPlaneError(Exception):
@@ -672,7 +684,7 @@ def _extract_gate_scripts_from_yaml(text: str, source_label: str) -> set[str]:
 
 def _collect_pr_policy_gate_scripts(
     repo_dirs: list[str | Path],
-    refs: list[str] | None,
+    refs: list[str] | None = None,
 ) -> set[str]:
     gate_rel = ".github/workflows/pr-policy-gate.yml"
     scripts: set[str] = set()
@@ -1235,7 +1247,133 @@ def _extract_excluded_spec(tok: str, was_backticked: bool) -> tuple[str, bool] |
     return None
 
 
-def parse_contract_scope_bytes(raw_bytes: bytes) -> tuple[list[tuple[str, bool]], list[tuple[str, bool]]]:
+def _assert_non_protected_prose_safe(
+    scope_text: str,
+    strict_err: EnforcementPlaneError,
+    *,
+    repo_root: str | Path | None = None,
+) -> None:
+    """Permit prose/template Scope: fallback only when strict is not True and zero protected, dynamic gate, or overbroad tokens appear."""
+    if not scope_text.strip():
+        raise EnforcementPlaneError(
+            "CONTRACT_SCOPE_EMPTY",
+            "contract Scope: contains zero authorized file or directory patterns",
+        )
+    if scope_text.count("`") % 2 != 0:
+        raise EnforcementPlaneError("CONTRACT_SCOPE_AMBIGUOUS", "unbalanced backticks in Scope:") from strict_err
+
+    # Check raw whitespace tokens before bullet-stripping so `- Scope: * ...` never disguises `*` as a list bullet.
+    for raw_ws in scope_text.split():
+        cand_ws = raw_ws.strip("`()[]{}\"'")
+        if cand_ws in (".", "./", "..", ".*", "*."):
+            raise EnforcementPlaneError(
+                "CONTRACT_SCOPE_OVERBROAD",
+                f"overbroad wildcard/root token {raw_ws!r} in Scope:",
+            )
+        cand_stripped = cand_ws.rstrip(".,;:!?")
+        if cand_stripped in (".", "./", "..", ".*", "*."):
+            raise EnforcementPlaneError(
+                "CONTRACT_SCOPE_OVERBROAD",
+                f"overbroad wildcard/root token {raw_ws!r} in Scope:",
+            )
+        seg0_ws = cand_stripped.lstrip("./").split("/", 1)[0] if cand_stripped else ""
+        if "*" in seg0_ws or "?" in seg0_ws:
+            raise EnforcementPlaneError(
+                "CONTRACT_SCOPE_OVERBROAD",
+                f"unanchored wildcard or overbroad first segment {raw_ws!r} in Scope:",
+            )
+
+    dynamic_gates: set[str] = set()
+    probe_dirs: list[str | Path] = []
+    if repo_root:
+        probe_dirs.append(repo_root)
+    else:
+        cwd = Path.cwd()
+        if (cwd / ".github" / "workflows" / "pr-policy-gate.yml").is_file():
+            probe_dirs.append(cwd)
+    if probe_dirs:
+        try:
+            dynamic_gates = _collect_pr_policy_gate_scripts(probe_dirs, None)
+        except EnforcementPlaneError as exc:
+            raise strict_err from exc
+
+    # Also scan full prose text for embedded protected paths, dynamic gate scripts/dirs, or static prefixes inside parens/paths.
+    dynamic_enclosing_dirs: set[str] = set()
+    for dg in dynamic_gates:
+        _add_ancestor_dirs(dynamic_enclosing_dirs, dg)
+        if dg.split("/", 1)[0] == "scripts":
+            dynamic_enclosing_dirs.add("scripts")
+    enclosing_non_root = {d for d in (STATIC_ENCLOSING_DIRS | dynamic_enclosing_dirs) if d != "."}
+
+    prose_low = scope_text.replace("\\", "/").lower()
+    if "pr-policy-gate" in prose_low:
+        raise strict_err
+    for pf in FM_PROTECTED_FILES:
+        if pf in prose_low:
+            raise strict_err
+    for dg in dynamic_gates:
+        if re.search(rf"(?<![a-z0-9_.-]){re.escape(dg)}(?![a-z0-9_.-])", prose_low):
+            raise strict_err
+    if DYNAMIC_GATE_TOKEN_RE.search(prose_low):
+        raise strict_err
+    for gp in (*STATIC_GATE_PREFIXES, "scripts/hooks"):
+        if re.search(rf"(?<![a-z0-9_-]){re.escape(gp)}(?:/|\b)", prose_low):
+            raise strict_err
+    for d in sorted(enclosing_non_root):
+        if re.search(rf"(?<![a-z0-9_.-]){re.escape(d)}/(?!(?:[a-z0-9_-]|\.[a-z0-9_-]))", prose_low):
+            raise strict_err
+    for tok, was_bt in _tokenize_scope_text(scope_text, strict_mode=False):
+        raw = tok if was_bt else tok.strip("()[]{}\"'")
+        if not raw:
+            continue
+        if not was_bt and raw in (".", "./", "..", ".*", "*."):
+            raise EnforcementPlaneError(
+                "CONTRACT_SCOPE_OVERBROAD",
+                f"overbroad wildcard/root token {tok!r} in Scope:",
+            )
+        if not was_bt:
+            raw = raw.rstrip(".,;:!?")
+            if raw in (".", "./", "..", ".*", "*."):
+                raise EnforcementPlaneError(
+                    "CONTRACT_SCOPE_OVERBROAD",
+                    f"overbroad wildcard/root token {tok!r} in Scope:",
+                )
+        if not raw:
+            continue
+        clean = raw.replace("\\", "/")
+        while clean.startswith("./") and len(clean) > 2:
+            clean = clean[2:]
+        trimmed = clean.rstrip("/")
+        segs = trimmed.split("/") if trimmed else []
+        if segs and ("*" in segs[0] or "?" in segs[0] or segs[0] in (".", "..", ".*")):
+            raise EnforcementPlaneError(
+                "CONTRACT_SCOPE_OVERBROAD",
+                f"unanchored wildcard or overbroad first segment {tok!r} in Scope:",
+            )
+        if "*" in clean or "?" in clean:
+            if _match_prefix_wildcard(trimmed.lower(), enclosing_non_root, FM_PROTECTED_FILES | dynamic_gates):
+                raise strict_err
+            continue
+        low = trimmed.lower()
+        if (
+            low in FM_PROTECTED_FILES
+            or low in dynamic_gates
+            or any(low.startswith(dg + "/") for dg in dynamic_gates)
+            or any(low == gp or low.startswith(gp + "/") for gp in (*STATIC_GATE_PREFIXES, "scripts/hooks"))
+            or low in enclosing_non_root
+            or "pr-policy-gate" in low
+            or bool(DYNAMIC_GATE_TOKEN_RE.search(low))
+            or _is_baseline_or_allowlist(low)
+        ):
+            raise strict_err
+
+
+def parse_contract_scope_bytes(
+    raw_bytes: bytes,
+    *,
+    strict: bool | None = None,
+    repo_root: str | Path | None = None,
+) -> tuple[list[tuple[str, bool]], list[tuple[str, bool]]]:
     """Decode and parse Scope: and Excluded:/Out of scope from exact contract bytes."""
     if b"\x00" in raw_bytes:
         raise EnforcementPlaneError("CONTRACT_UNREADABLE", "contract contains NUL bytes")
@@ -1247,24 +1385,30 @@ def parse_contract_scope_bytes(raw_bytes: bytes) -> tuple[list[tuple[str, bool]]
     cleaned = _strip_fences_and_comments(text)
     scope_text, excluded_blocks = _extract_scope_and_excluded_blocks(cleaned)
 
-    scope_patterns: list[tuple[str, bool]] = []
-    for tok, was_bt in _tokenize_scope_text(scope_text, strict_mode=True):
-        if not was_bt and tok.lower() in ALLOWED_SCOPE_CONNECTORS:
-            continue
-        scope_patterns.append(_validate_scope_path_spec(tok, was_bt))
-
-    if not scope_patterns:
-        raise EnforcementPlaneError(
-            "CONTRACT_SCOPE_EMPTY",
-            "contract Scope: contains zero authorized file or directory patterns",
-        )
-
     excluded_patterns: list[tuple[str, bool]] = []
     for block in excluded_blocks:
         for tok, was_bt in _tokenize_scope_text(block, strict_mode=False):
             spec = _extract_excluded_spec(tok, was_bt)
             if spec is not None:
                 excluded_patterns.append(spec)
+
+    scope_patterns: list[tuple[str, bool]] = []
+    try:
+        for tok, was_bt in _tokenize_scope_text(scope_text, strict_mode=True):
+            if not was_bt and tok != "." and tok.rstrip(".,;:!?").lower() in ALLOWED_SCOPE_CONNECTORS:
+                continue
+            scope_patterns.append(_validate_scope_path_spec(tok, was_bt))
+        if not scope_patterns:
+            raise EnforcementPlaneError(
+                "CONTRACT_SCOPE_EMPTY",
+                "contract Scope: contains zero authorized file or directory patterns",
+            )
+    except EnforcementPlaneError as exc:
+        if strict is True:
+            raise
+        _assert_non_protected_prose_safe(scope_text, exc, repo_root=repo_root)
+        return [], excluded_patterns
+
     return scope_patterns, excluded_patterns
 
 
@@ -1831,7 +1975,11 @@ def verify_contract_pin_scope(
     pin = _read_authoritative_meta_contract(meta_path)
     resolved_data = _resolve_meta_data_dir(meta_path, data_dir)
     raw_bytes = _open_verified_contract_bytes(pin, resolved_data)
-    scope_patterns, excluded_patterns = parse_contract_scope_bytes(raw_bytes)
+    scope_patterns, excluded_patterns = parse_contract_scope_bytes(
+        raw_bytes,
+        strict=True,
+        repo_root=repo_dir or worktree_dir,
+    )
 
     known_protected_paths = (
         set(FM_PROTECTED_FILES)
@@ -1930,7 +2078,16 @@ def check_git_diff(
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Firstmate enforcement-plane owned-paths and PR-diff guard")
+    parser = argparse.ArgumentParser(
+        description="Firstmate enforcement-plane owned-paths and PR-diff guard.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=(
+            "Modes & guarantees:\n"
+            "  classify     Classify repo-relative targets (Firstmate, Vernant, enclosing dirs, dynamic workflow gates).\n"
+            "  check-scope  Verify requested paths against O_NOFOLLOW + SHA-256 pinned contract Scope: (strict=True on protected targets).\n"
+            "  check-diff   Inspect merge_base..head with --no-renames and enforce pinned contract Scope: on changed files.\n"
+        ),
+    )
     sub = parser.add_subparsers(dest="cmd", required=True)
 
     p_cls = sub.add_parser("classify", help="Classify target paths")
