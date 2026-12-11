@@ -12,6 +12,9 @@ error messages that name the exact fix:
   3. Protected-class single-source drift (always-on): verifies
      bin/fm-pr-auto-review.py CLASSES matches the protected classes named in
      bin/fm-review-runner.py.
+  4. Stage 2 read-only reviewer capability boundary (always-on): verifies
+     bin/fm-review-runner.py never grants shell execution tools (Bash/bash) to
+     isolated reviewers.
 
 Usage:
   fm-correct-lint.py [--root DIR] [--base REF] [-h|--help]
@@ -31,6 +34,8 @@ SET_U_RE = re.compile(r"(?m)^\s*set\s+-[a-zA-Z]*u\b")
 EMPTY_ARRAY_INIT_RE = re.compile(r"(?m)\b([A-Za-z_][A-Za-z0-9_]*)=\(\s*\)")
 ISINSTANCE_INT_RE = re.compile(r"isinstance\([^,]+,\s*(\([^)]*\bint\b[^)]*\)|int)\)")
 CLASSES_TUPLE_RE = re.compile(r"CLASSES\s*=\s*\(([^)]+)\)")
+TOOLS_TUPLE_RE = re.compile(r"(?m)^TOOLS\s*=\s*\(([^)]+)\)")
+OMP_TOOLS_RE = re.compile(r'"--tools"\s*,\s*"([^"]+)"')
 KNOWN_PROTECTED_CLASSES = ("destructive", "irreversible", "security-sensitive")
 
 
@@ -160,6 +165,28 @@ def check_protected_classes_alignment(root: Path) -> list[str]:
     return []
 
 
+def check_review_runner_no_shell_tools(root: Path) -> list[str]:
+    runner_path = root / "bin/fm-review-runner.py"
+    if not runner_path.is_file():
+        return []
+    src = runner_path.read_text(encoding="utf-8", errors="replace")
+    findings: list[str] = []
+    m = TOOLS_TUPLE_RE.search(src)
+    if m:
+        tools = {a or b for a, b in re.findall(r'"([^"]+)"|\'([^\']+)\'', m.group(1))}
+        if "Bash" in tools or "bash" in tools:
+            findings.append(
+                "bin/fm-review-runner.py: TOOLS grants Bash to Stage 2 reviewers; remove Bash so isolated reviewers stay read-only and cannot run test suites"
+            )
+    for omp_m in OMP_TOOLS_RE.finditer(src):
+        omp_tools = {t.strip().lower() for t in omp_m.group(1).split(",") if t.strip()}
+        if "bash" in omp_tools or "shell" in omp_tools:
+            findings.append(
+                "bin/fm-review-runner.py: Omp --tools grants bash/shell to Stage 2 reviewers; remove bash so isolated reviewers stay read-only"
+            )
+    return findings
+
+
 def resolve_base(root: Path, explicit_base: str | None) -> str:
     if explicit_base:
         base_ref = explicit_base
@@ -209,6 +236,7 @@ def main(argv: list[str] | None = None) -> int:
     findings.extend(check_bash32_empty_array(root, changed_shell))
     findings.extend(check_strict_int_json(root, changed_py))
     findings.extend(check_protected_classes_alignment(root))
+    findings.extend(check_review_runner_no_shell_tools(root))
 
     if findings:
         for item in findings:

@@ -32,6 +32,8 @@ PY
 CLASSES = ("destructive", "irreversible", "security-sensitive")
 PY
   cat >"$dir/bin/fm-review-runner.py" <<'PY'
+TOOLS = ("Read", "Write", "Edit", "Glob", "Grep", "Skill")
+OMP_CMD = ["--tools", "read,write,edit,grep,glob"]
 PROMPT = "Protected classes are destructive, irreversible, and security-sensitive."
 PY
   git -C "$dir" init -q -b main
@@ -135,8 +137,38 @@ PY
   pass "protected-class check rejects drift and passes when aligned"
 }
 
+test_review_runner_no_shell_tools() {
+  local repo out rc
+  repo=$(make_repo runner-noshell)
+
+  # Red case (firstmate#720): granting Bash to Claude or bash to Omp must fail.
+  cat >"$repo/bin/fm-review-runner.py" <<'PY'
+TOOLS = ("Read", "Write", "Edit", "Glob", "Grep", "Bash", "Skill")
+OMP_CMD = ["--tools", "read,bash,write,edit,grep,glob"]
+PROMPT = "Protected classes are destructive, irreversible, and security-sensitive."
+PY
+  rc=0
+  out=$(python3 "$LINT" --root "$repo" --base main 2>&1) || rc=$?
+  [ "$rc" -eq 1 ] || fail "expected exit 1 when fm-review-runner grants Bash/bash, got $rc: $out"
+  case "$out" in
+    *'TOOLS grants Bash'*'Omp --tools grants bash/shell'*) ;;
+    *) fail "expected errors for both Claude TOOLS and Omp --tools, got: $out" ;;
+  esac
+
+  # Green case: read-only tools without Bash/bash pass.
+  cat >"$repo/bin/fm-review-runner.py" <<'PY'
+TOOLS = ("Read", "Write", "Edit", "Glob", "Grep", "Skill")
+OMP_CMD = ["--tools", "read,write,edit,grep,glob"]
+PROMPT = "Protected classes are destructive, irreversible, and security-sensitive."
+PY
+  python3 "$LINT" --root "$repo" --base main >/dev/null \
+    || fail "expected exit 0 when fm-review-runner omits Bash/bash"
+  pass "review-runner check rejects Bash/bash tool grants and passes read-only tools"
+}
+
 fm_test_run_cases \
   test_bash32_empty_array_ratchet \
   test_strict_int_json_ratchet \
   test_protected_classes_drift \
+  test_review_runner_no_shell_tools \
   -- "$@"
