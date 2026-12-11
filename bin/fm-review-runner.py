@@ -216,13 +216,30 @@ class Claude:
 
     @staticmethod
     def shell_calls(entries):
+        blocked_ids = set()
+        for entry in entries:
+            if entry.get("type") != "user":
+                continue
+            content = (entry.get("message") or {}).get("content")
+            if not isinstance(content, list):
+                continue
+            for block in content:
+                if not isinstance(block, dict) or block.get("type") != "tool_result" or not block.get("is_error"):
+                    continue
+                text = str(block.get("content") or "")
+                if "No such tool available" in text or "disabled for this session" in text:
+                    tid = block.get("tool_use_id")
+                    if tid:
+                        blocked_ids.add(tid)
         found = []
         for entry in entries:
             message = entry.get("message") or {}
             if entry.get("type") != "assistant" or not isinstance(message.get("content"), list):
                 continue
             for block in message["content"]:
-                if isinstance(block, dict) and block.get("type") == "tool_use" and str(block.get("name", "")).lower() in SHELL_TOOLS:
+                if (isinstance(block, dict) and block.get("type") == "tool_use"
+                        and str(block.get("name", "")).lower() in SHELL_TOOLS
+                        and block.get("id") not in blocked_ids):
                     found.append(str(block.get("name")))
         return found
 

@@ -88,6 +88,11 @@ if name == "claude":
     entries += [reply(m, [{"type": "text", "text": "done"}]) for m in (served, others.get(mode)) if m]
     if mode == "shell-call":
         entries.append(reply(served, [{"type": "tool_use", "id": "toolu_bash_720", "name": "Bash", "input": {"command": "bash tests/fm-guard-readiness-merge.test.sh"}}]))
+    elif mode == "shell-blocked":
+        entries += [
+            reply(served, [{"type": "tool_use", "id": "toolu_bash_blocked", "name": "Bash", "input": {"command": "ls"}}]),
+            {"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_bash_blocked", "is_error": True, "content": "<tool_use_error>Error: No such tool available: Bash. Bash is disabled for this session.</tool_use_error>"}]}},
+        ]
     record = Path(os.environ["HOME"]) / ".claude/projects" / str(cwd).replace("/", "-") / f"{opt('--session-id')}.jsonl"
 elif name == "agy":
     conv_id = f"agy-stub-{time.time_ns()}"
@@ -116,6 +121,8 @@ elif name == "dsh":
             {"type": "tool/result", "seq": 2, "data": {"toolCallId": "call_1", "message": {"role": "tool", "toolCallId": "call_1", "content": [{"type": "text", "text": f"<path>{dsh_skill}</path>\n# Assess"}]}}},
         ]
     entries.append({"type": "assistant/message", "seq": 3, "data": {"message": {"source": {"provider": "deepseek-official", "model": dsh_model}}}})
+    if mode == "shell-call":
+        entries.append({"type": "tool/call", "seq": 4, "data": {"callId": "call_bash_720", "name": "bash", "arguments": json.dumps({"command": "bash tests/fm-guard-readiness-merge.test.sh"})}})
     record = Path(sess_root) / "session-stub/session.v4.jsonl"
 else:
     provider, served = model.split("/", 1)
@@ -877,8 +884,8 @@ test_read_only_reviewer_omits_bash_and_rejects_shell_tool_calls() {
   jq -e 'index("--tools") as $i | .[$i + 1] | split(",") | index("bash") == null' <<<"$omp_argv" >/dev/null \
     || fail "omp-no-bash: Omp reviewer must not receive bash tool: $omp_argv"
 
-  # 2. Replay firstmate#720 incident: reviewer invokes Bash/run_command to run a test suite.
-  for harness_case in "claude:$RR_SONNET" "agy:$RR_GEMINI"; do
+  # 2. Replay firstmate#720 incident across all four harnesses: reviewer invokes shell tool.
+  for harness_case in "claude:$RR_SONNET" "omp:$RR_GLM" "agy:$RR_GEMINI" "dsh:$RR_DEEPSEEK"; do
     local h_name=${harness_case%%:*}
     local h_model=${harness_case#*:}
     case_dir=$(rr_case "shell-call-$h_name")
@@ -900,7 +907,25 @@ test_read_only_reviewer_omits_bash_and_rejects_shell_tool_calls() {
       "shell-call-$h_name: stderr must name shell-tool capability violation"
     [ ! -e "$pack_dir/review.md" ] || fail "shell-call-$h_name: rejected shell-calling read must not keep review.md"
   done
-  pass "Stage 2 reviewers omit Bash/bash tools and reject any session record that invokes a shell tool"
+
+  # 3. A Claude Bash attempt that the harness itself blocked as disabled must NOT burn a valid receipt.
+  case_dir=$(rr_case shell-blocked-claude)
+  rr_rule "$case_dir" "claude=$RR_SONNET"
+  rr_stub "$case_dir" claude shell-blocked
+  sha=$(auto_sha "$case_dir" h1)
+  pack_dir="$case_dir/direct-pack"
+  mkdir -p "$pack_dir"
+  printf '# Contract\n' > "$pack_dir/contract.md"
+  printf 'diff --git a/a b/a\n' > "$pack_dir/pr.diff"
+  printf 'checks ok\n' > "$pack_dir/ci-evidence.md"
+  printf 'mandatory now G1\n' > "$pack_dir/dod-items.txt"
+  rc=0
+  out=$(HOME="$case_dir/home" FM_HOME="$case_dir/home" FM_CONFIG_OVERRIDE="$case_dir/home/config" \
+    FM_STATE_OVERRIDE="$case_dir/state" PATH="$case_dir/fakebin:$PATH" \
+    "$ROOT/bin/fm-review-runner.py" "$pack_dir" "$AUTO_URL" "$sha" pr.diff "$case_dir/wt" "$RR_SONNET" 2>&1) || rc=$?
+  expect_code 0 "$rc" "shell-blocked-claude: harness-blocked Bash attempt must not burn valid read-only receipt: $out"
+  [ -f "$pack_dir/review.md" ] || fail "shell-blocked-claude: valid read-only review.md must be kept"
+  pass "Stage 2 reviewers omit Bash/bash tools, reject executed shell calls across all harnesses, and allow harness-blocked attempts"
 }
 
 review_runner_test_cases=(

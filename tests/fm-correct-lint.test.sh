@@ -271,6 +271,21 @@ YAML
   out=$(python3 "$LINT" --root "$repo" --base main --today 2026-12-11 2>&1) || rc=$?
   [ "$rc" -eq 1 ] || fail "expected exit 1 on inline on: [push, pull_request], got $rc: $out"
 
+  # Red case: multiline flow sequence with unrelated exception on line 1 must still fail on the trigger line.
+  cat >"$repo/.github/workflows/ci.yml" <<'YAML'
+# correct-lint: allow-pr-matrix reason=unrelated expires=2026-12-18 approved-by=MrGTV-love
+name: CI
+on: [push,
+  pull_request]
+YAML
+  rc=0
+  out=$(python3 "$LINT" --root "$repo" --base main --today 2026-12-11 2>&1) || rc=$?
+  [ "$rc" -eq 1 ] || fail "expected exit 1 on multiline flow on: [push, pull_request] with unrelated line-1 comment, got $rc: $out"
+  case "$out" in
+    *'.github/workflows/ci.yml:4: heavy rolling-main workflow defines pull_request'*) ;;
+    *) fail "expected error on line 4 for multiline flow pull_request, got: $out" ;;
+  esac
+
   # Green case 1: non-expired dated human-approved exception passes.
   cat >"$repo/.github/workflows/ci.yml" <<'YAML'
 name: CI

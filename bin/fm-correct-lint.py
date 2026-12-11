@@ -285,11 +285,21 @@ def check_no_heavy_pr_matrix_workflow(root: Path, today: datetime.date) -> list[
             continue
         lines = src.splitlines()
         rel = path.relative_to(root).as_posix()
-        trigger_lines = [
-            idx
-            for idx, line in enumerate(lines, 1)
-            if PR_TRIGGER_LINE_RE.match(line) or INLINE_ON_PR_RE.match(line)
-        ]
+        trigger_lines: list[int] = []
+        in_on_flow = False
+        for idx, line in enumerate(lines, 1):
+            code = line.split("#", 1)[0].rstrip()
+            if INLINE_ON_PR_RE.match(code) or PR_TRIGGER_LINE_RE.match(code):
+                trigger_lines.append(idx)
+            indent = len(code) - len(code.lstrip(" "))
+            if code.strip() and indent == 0:
+                in_on = bool(re.match(r"^['\"]?on['\"]?\s*:", code))
+                in_on_flow = in_on and "[" in code and "]" not in code
+            elif in_on_flow and code.strip():
+                if re.search(r"\bpull_request(?:_target)?\b", code) and idx not in trigger_lines:
+                    trigger_lines.append(idx)
+                if "]" in code:
+                    in_on_flow = False
         if not trigger_lines:
             trigger_lines = [1]
         for pr_lineno in trigger_lines:

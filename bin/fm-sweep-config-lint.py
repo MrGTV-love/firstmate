@@ -26,7 +26,7 @@ LIST_FLAGS = re.compile(r"(?:^|\s)--(?:list|list-scheduled|list-lanes|check-cove
 TEST_WILDCARD = re.compile(r"(?:^|[\s'\"`/])tests/[A-Za-z0-9._-]*\*[A-Za-z0-9._*-]*\.test\.sh\b")
 ALLOW_OVERRIDE_RE = re.compile(r"\bFM_TEST_ALLOW_LOCAL_SWEEP\s*=\s*1\b")
 DOCKER_SWEEP_RE = re.compile(
-    r"\bdocker(?:[\s-]+compose)?\b[^\n;|&]*\b(?:pytest|parity|shard|integration|e2e|test-all|full-suite|vitest|jest|(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?test(?::[A-Za-z0-9_.-]+)?|(?:go|cargo)\s+test)\b",
+    r"\bdocker(?:[\s-]+compose)?\b[^\n;|&]*\b(?:pytest|unittest|parity|shard|integration|e2e|test-all|full-suite|vitest|jest|(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?test(?::[A-Za-z0-9_.-]+)?|(?:go|cargo)\s+test)\b",
     re.I,
 )
 EXPLICIT_TEST_PATH_RE = re.compile(r"(?:^|[\s'\"`/])tests/[A-Za-z0-9._/-]+\.test\.sh\b")
@@ -133,11 +133,11 @@ def check_brief(path):
                 "brief instructs a local Docker test/shard sweep; run only touched unit tests in Stage 1 and rely on hosted CI for Docker/shard suites",
             ))
         explicit_tests = EXPLICIT_TEST_PATH_RE.findall(line)
-        if "fm-test-run.sh" in line and len(explicit_tests) > 8:
+        if len(explicit_tests) > 8:
             findings.append((
                 path,
                 lineno,
-                f"brief lists {len(explicit_tests)} explicit test scripts in one fm-test-run.sh command; keep Stage 1 local runs to touched unit tests (<=8) and rely on exact-head CI",
+                f"brief lists {len(explicit_tests)} explicit test scripts in one command; keep Stage 1 local runs to touched unit tests (<=8) and rely on exact-head CI",
             ))
     return findings
 
