@@ -181,6 +181,24 @@ test_d2_spawn_and_promote_mint_dod_id_and_reject_drift() {
   assert_grep "\"dod_id\":\"DOD-${sid2}-r1\"" "$scout_home/data/dod/dod-registry.jsonl" \
     "fm-promote.sh did not register DOD-${sid2}-r1 in registry"
 
+  # Scout whose meta ALREADY carries a registered dod_id= and matching contract sha -> fm-promote.sh must succeed without re-registering
+  sid3=promote-pinned
+  scout3_home="$TMP_ROOT/promote-pinned/home"
+  scout3_wt="$TMP_ROOT/promote-pinned/wt"
+  mkdir -p "$scout3_home/state" "$scout3_home/data/$sid3" "$scout3_home/config" "$scout3_wt"
+  fm_test_spawn_brief "$scout3_home" "$sid3" "Investigate already-registered scout contract."
+  c3_sha=$(shasum -a 256 "$scout3_home/data/$sid3/contract.md" | awk '{print $1}')
+  FM_HOME="$scout3_home" FM_STATE_OVERRIDE="$scout3_home/state" FM_DATA_OVERRIDE="$scout3_home/data" \
+    python3 "$ROOT/bin/fm-dod-registry.py" register --dod-id "DOD-${sid3}-r1" \
+    --contract "$scout3_home/data/$sid3/contract.md" --stage implementation --repo firstmate --task-id "$sid3" --json >/dev/null \
+    || fail "could not pre-register DOD-${sid3}-r1"
+  printf 'window=fm-%s\nkind=scout\nworktree=%s\ndod_id=DOD-%s-r1\ncontract=%s/data/%s/contract.md@%s\n' \
+    "$sid3" "$scout3_wt" "$sid3" "$scout3_home" "$sid3" "$c3_sha" > "$scout3_home/state/$sid3.meta"
+  out=$(FM_HOME="$scout3_home" FM_STATE_OVERRIDE="$scout3_home/state" FM_DATA_OVERRIDE="$scout3_home/data" \
+    FM_CONFIG_OVERRIDE="$scout3_home/config" "$ROOT/bin/fm-promote.sh" "$sid3" --mode direct-PR --yolo off 2>&1) \
+    || fail "pinned-dod_id scout promotion failed: $out"
+  grep -Fxq "dod_id=DOD-${sid3}-r1" "$scout3_home/state/$sid3.meta" || fail "fm-promote.sh lost dod_id= on pinned scout"
+
   # Fresh virgin seed for sp-id fault control so brief/worktree/git-hooks start completely clean
   fm_test_spawn_home "$TMP_ROOT/sp-id-seed/home" claude >/dev/null
   make_spawn_fakebin "$TMP_ROOT/sp-id-seed/fake" claude >/dev/null

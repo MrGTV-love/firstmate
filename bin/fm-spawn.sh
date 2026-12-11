@@ -4684,7 +4684,7 @@ if existing_did:
         _fail(f"task {tid}: invalid resolve response for {existing_did}: {exc}")
     if reg_sha != actual_sha:
         _fail(f"task {tid}: contract {cfile} sha ({actual_sha[:12]}) does not match {existing_did} ({reg_sha[:12]})")
-    print(f"{existing_did}\t1\t")
+    print(f"{existing_did}\x1f1\x1f")
     raise SystemExit(0)
 
 if not checker.is_file():

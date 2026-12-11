@@ -476,7 +476,7 @@ if meta_did:
     if actual_sha and reg_sha != actual_sha:
         _fail(f"CONTRACT_DRIFT_UNREGISTERED: pinned contract sha ({actual_sha[:12]}) != {meta_did} ({reg_sha[:12]})")
     resolved_path = rdoc.get("resolved_contract_path", cpath)
-    print(f"{meta_did}\t{cpath or resolved_path}\t{actual_sha or reg_sha}\t1\t")
+    print(f"{meta_did}\x1f{cpath or resolved_path}\x1f{actual_sha or reg_sha}\x1f1\x1f")
     raise SystemExit(0)
 
 # meta had contract= without dod_id=; verify against export/registry & compute dod_id
