@@ -2384,8 +2384,7 @@ families_for_changed_path() {
         printf '%s\n' "__script__:fm-afk-launch.test.sh"
       fi
       ;;
-    bin/fm-open-loops.sh|bin/fm_open_loops.py|bin/fm_open_loops_meta.py)
-      printf '%s\n' "__script__:fm-open-loops-orphan.test.sh"
+    bin/fm-open-loops.sh|bin/fm_open_loops.py)
       printf '%s\n' "__script__:fm-open-loops-steer-result.test.sh"
       printf '%s\n' "__script__:fm-open-loops-episodes.test.sh"
       printf '%s\n' "__script__:fm-open-loops.test.sh"
@@ -2715,7 +2714,6 @@ families_for_changed_path() {
     bin/fm-home-summary-refresh.sh)
       printf '%s\n' snapshot-bearings
       if [ "$path" = bin/fm-fleet-snapshot.sh ]; then
-        printf '%s\n' __script__:fm-open-loops-orphan.test.sh
         printf '%s\n' __script__:fm-open-loops.test.sh
         printf '%s\n' __script__:fm-open-loops-silence.test.sh
         printf '%s\n' __script__:fm-open-loops-inbox.test.sh

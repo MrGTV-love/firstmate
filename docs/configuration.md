@@ -974,8 +974,7 @@ For a non-informational row, an unknown age stays `null` and counts as overdue, 
 
 | Category | A row exists when | Default limit |
 | --- | --- | --- |
-| `orphan_in_flight` | an In flight backlog item without a live or aged captain hold has missing, non-regular, unreadable, or unconfined `state/<id>.meta` | 0 s |
-| `missing_worker` | an In flight item's regular `state/<id>.meta` or an ordinary task's worker has a confirmed missing endpoint or dead agent without a recorded stop | 600 s |
+| `missing_worker` | an In flight item requiring child metadata lacks a task record, or its worker or an ordinary task's worker has a confirmed missing endpoint or dead agent without a recorded stop | 600 s |
 | `ready_not_started` | a Queued item has no hold kind or unresolved blocker, and its optional hold date is absent or due; unselected items are informational | 1800 s |
 | `unanswered_question` | a `needs-decision` or `blocked` status key is still open, or a current captain-held backlog row is in the `live` or `aged` hold bucket | 1800 s |
 | `unhandled_board_answer` | this home's `state/procevent-inbox/*.result` has a `lavish` `.adapter` sibling and no `.handled` sibling; captures from other adapters never appear; firstmate owns routing, the next action names the captured board-answer file and its `.owner-task` value (or an unknown owner), and age comes from the result's mtime regardless of a parked, dead, or missing owner task; a result whose owner task is a current, live `working` task is an informational row owned by `worker:<id>` whose action says that worker holds the round | 300 s |
@@ -991,7 +990,6 @@ For a non-informational row, an unknown age stays `null` and counts as overdue, 
 | `coverage` | a source is unreadable, so coverage is incomplete; an unsupported forge is instead an informational skip | 0 s |
 
 Each home reports only what it owns.
-An In flight backlog row with missing, non-regular, unreadable, or path-escaping `state/<id>.meta` emits `orphan_in_flight` immediately (default limit 0 s, suppressed by live or aged captain holds, while non-dropped ships still report unlanded commits via confined read-only custody checks).
 The `silent_report` clock is the newest nonfuture time among the last logical status event's canonical `[at=...]` stamp (or status-file mtime when unstamped), the latest acknowledgement move into the report's steering inbox `handled/`, and a pending-reply record's `resolved_epoch` for that report.
 The handled-directory mtime records the latest move when it contains handled messages, because a rename preserves the message's send mtime.
 Pane activity, commits, pipeline progress, request creation, and transport delivery do not reset this clock.
