@@ -253,6 +253,8 @@ da_seed_plan_policy_repo() {
   printf '#!/usr/bin/env bash\nexit 0\n' > "$dst/bin/fm-guard-lint.sh"
   printf '#!/usr/bin/env bash\nexit 0\n' > "$dst/bin/fm-guard-refcheck.sh"
   printf '#!/usr/bin/env bash\nexit 0\n' > "$dst/bin/fm-doc-audience-check.sh"
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$dst/bin/fm-test-run.sh"
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$dst/tests/fm-test-run-splits.test.sh"
   printf '{"schema_version":1,"defaults":[]}\n' > "$dst/docs/defaults/registry.json"
   cp "$ROOT/docs/guards/registry.json" "$dst/docs/guards/registry.json"
   cat > "$dst/bin/stub-actionlint.sh" <<'SH'
@@ -266,7 +268,7 @@ if [ "${1:-}" = "version" ]; then echo "1.7.12"; exit 0; fi
 SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 printf '%s\n' "$SELF_DIR/stub-actionlint.sh"
 SH
-  chmod +x "$dst/bin/"*.sh "$dst/bin/"*.py "$dst/ci/pr-gate.py"
+  chmod +x "$dst/bin/"*.sh "$dst/bin/"*.py "$dst/ci/pr-gate.py" "$dst/tests/fm-test-run-splits.test.sh"
   mkdir -p "$dst/.github/workflows"
   printf 'name: pr\n"on": pull_request\n' > "$dst/.github/workflows/pr-gate.yml"
   git -C "$dst" init -q -b main
@@ -307,6 +309,13 @@ SH
 echo "debug"
 var=1
 return 0 2>/dev/null || exit 0
+SH
+  cat > "$case_dir/wt/bin/fm-demo-guard.sh" <<'SH'
+#!/usr/bin/env bash
+set -eu
+log() { printf '%s\n' "$*" >&2; }
+log "refuse"
+exit 1
 SH
   cat > "$case_dir/wt/.github/workflows/ci.yml" <<'YAML'
 name: ci
@@ -437,13 +446,16 @@ PY
   chmod +x "$stub/bin/"*.sh
   git -C "$stub" init -q -b main && git -C "$stub" add -A
   git -C "$stub" -c user.name=da -c user.email=da@example.invalid commit -q -m stub
-  bash "$stub/bin/fm-fast-guards.sh" --root "$stub" --base main --ci >/dev/null \
-    || fail "T02 minimal stub repo without test-runner must pass"
+  bash "$stub/bin/fm-fast-guards.sh" --root "$stub" --base main --skip-lint >/dev/null \
+    || fail "T02 minimal non-CI stub repo without test-runner must pass"
+  rc=0; bash "$stub/bin/fm-fast-guards.sh" --root "$stub" --base main --ci >/dev/null 2>&1 || rc=$?
+  [ "$rc" -ne 0 ] || fail "T02 minimal stub missing required deps must fail under --ci"
 
   local pol="$TMP_ROOT/t02-policy/repo" vdir="$TMP_ROOT/t02-policy/verdicts" exp_json
   da_seed_plan_policy_repo "$pol"
   mkdir -p "$vdir"
   printf '#!/usr/bin/env bash\nexit 0\n' > "$pol/bin/fm-fast-guards.sh"
+  chmod +x "$pol/bin/fm-fast-guards.sh"
   cat > "$pol/ci/tests/test_pr_gate.py" <<'PY'
 import unittest
 class S(unittest.TestCase):
@@ -470,28 +482,51 @@ PY
   da_assert_merge_eligible "$TMP_ROOT/t02-policy/agg-fg.json" false
 
   cp "$DA_FAST" "$pol/bin/fm-fast-guards.sh"
-  cat > "$pol/bin/fm-dummy.sh" <<'SH'
-#!/usr/bin/env bash
-FM_TIMEOUT_SECS=${FM_TIMEOUT_SECS:-99}
-SH
+  chmod +x "$pol/bin/fm-fast-guards.sh"
+  for req_dep in bin/fm-pr-guards.sh bin/fm-doc-audience-check.sh; do
+    chmod -x "$pol/$req_dep"
+    rc=0; bash "$pol/bin/fm-fast-guards.sh" --root "$pol" --base main --ci >/dev/null 2>&1 || rc=$?
+    [ "$rc" -ne 0 ] || fail "T02 non-executable $req_dep must fail fm-fast-guards --ci"
+    rc=0; pol_out=$(python3 "$pol/ci/pr-gate.py" run --repo "$pol" --lane plan-policy --base main --plan "$TMP_ROOT/t02-policy/plan.json" --out "$vdir/verdict-plan-policy.json" 2>&1) || rc=$?
+    [ "$rc" -eq 20 ] || fail "T02 non-executable $req_dep must fail plan-policy with 20, got $rc: $pol_out"
+    cp "$pol/$req_dep" "$TMP_ROOT/t02-policy/saved_dep"
+    rm "$pol/$req_dep"
+    rc=0; bash "$pol/bin/fm-fast-guards.sh" --root "$pol" --base main --ci >/dev/null 2>&1 || rc=$?
+    [ "$rc" -ne 0 ] || fail "T02 missing $req_dep must fail fm-fast-guards --ci"
+    rc=0; pol_out=$(python3 "$pol/ci/pr-gate.py" run --repo "$pol" --lane plan-policy --base main --plan "$TMP_ROOT/t02-policy/plan.json" --out "$vdir/verdict-plan-policy.json" 2>&1) || rc=$?
+    [ "$rc" -eq 20 ] || fail "T02 missing $req_dep must fail plan-policy with 20, got $rc: $pol_out"
+    mv "$TMP_ROOT/t02-policy/saved_dep" "$pol/$req_dep" && chmod +x "$pol/$req_dep"
+  done
+
+  assert_policy_fault() {
+    local want_rc=$1 label=$2 tmp_tag=$3 p_out='' g_rc=0
+    python3 "$pol/ci/pr-gate.py" plan --repo "$pol" --base main --out "$TMP_ROOT/t02-policy/plan.json" >/dev/null
+    p_out=$(python3 "$pol/ci/pr-gate.py" run --repo "$pol" --lane plan-policy --base main --plan "$TMP_ROOT/t02-policy/plan.json" --out "$vdir/verdict-plan-policy.json" 2>&1) || g_rc=$?
+    [ "$g_rc" -eq "$want_rc" ] || fail "T02 $label must exit $want_rc, got $g_rc: $p_out"
+    exp_json=$(da_write_agg_fixture "$TMP_ROOT/t02-policy" "$TMP_ROOT/t02-policy/plan.json" "$vdir")
+    g_rc=0; da_run_agg "$TMP_ROOT/t02-policy/plan.json" "$vdir" "$TMP_ROOT/t02-policy/manifest.json" "$exp_json" "$TMP_ROOT/t02-policy/$tmp_tag.json" || g_rc=$?
+    [ "$g_rc" -eq "$want_rc" ] || fail "T02 $label aggregate must exit $want_rc, got $g_rc"
+    da_assert_merge_eligible "$TMP_ROOT/t02-policy/$tmp_tag.json" false
+  }
+
+  printf '#!/usr/bin/env bash\nFM_TIMEOUT_SECS=${FM_TIMEOUT_SECS:-99}\n' > "$pol/bin/fm-dummy.sh"
   git -C "$pol" add bin/fm-dummy.sh && git -C "$pol" -c user.name=da -c user.email=da@example.invalid commit -q -m "unratified default"
-  python3 "$pol/ci/pr-gate.py" plan --repo "$pol" --base main --out "$TMP_ROOT/t02-policy/plan.json" >/dev/null
-  rc=0; pol_out=$(python3 "$pol/ci/pr-gate.py" run --repo "$pol" --lane plan-policy --base main --plan "$TMP_ROOT/t02-policy/plan.json" --out "$vdir/verdict-plan-policy.json" 2>&1) || rc=$?
-  [ "$rc" -eq 20 ] || fail "T02 unratified defaults fault must exit 20 POLICY_REFUSAL, got $rc: $pol_out"
-  exp_json=$(da_write_agg_fixture "$TMP_ROOT/t02-policy" "$TMP_ROOT/t02-policy/plan.json" "$vdir")
-  rc=0; da_run_agg "$TMP_ROOT/t02-policy/plan.json" "$vdir" "$TMP_ROOT/t02-policy/manifest.json" "$exp_json" "$TMP_ROOT/t02-policy/agg-def.json" || rc=$?
-  [ "$rc" -eq 20 ] || fail "T02 defaults-lint failure aggregate must exit 20, got $rc"
-  da_assert_merge_eligible "$TMP_ROOT/t02-policy/agg-def.json" false
+  assert_policy_fault 20 "unratified defaults fault" "agg-def"
 
   git -C "$pol" rm -q bin/fm-dummy.sh && git -C "$pol" -c user.name=da -c user.email=da@example.invalid commit -q -m "clean dummy"
-  python3 "$pol/ci/pr-gate.py" plan --repo "$pol" --base main --out "$TMP_ROOT/t02-policy/plan.json" >/dev/null
+  printf '#!/usr/bin/env bash\nset -eu\nitems=()\necho "${items[@]}"\n' > "$pol/bin/fm-bad-correct.sh"
+  chmod +x "$pol/bin/fm-bad-correct.sh"
+  git -C "$pol" add bin/fm-bad-correct.sh && git -C "$pol" -c user.name=da -c user.email=da@example.invalid commit -q -m "bad bash32 array"
+  assert_policy_fault 20 "correct-lint fault" "agg-cor"
+
+  git -C "$pol" rm -q bin/fm-bad-correct.sh && git -C "$pol" -c user.name=da -c user.email=da@example.invalid commit -q -m "clean bad correct"
+  printf 'commands:\n  test: bash bin/fm-test-run.sh --all\n' > "$pol/.no-mistakes.yaml"
+  git -C "$pol" add .no-mistakes.yaml && git -C "$pol" -c user.name=da -c user.email=da@example.invalid commit -q -m "bad sweep config"
+  assert_policy_fault 20 "sweep-config-lint fault" "agg-swp"
+
+  git -C "$pol" rm -q .no-mistakes.yaml && git -C "$pol" -c user.name=da -c user.email=da@example.invalid commit -q -m "restore nm"
   printf 'import unittest\nclass Bad(unittest.TestCase):\n    def test_x(self):\n        self.fail("boom")\n' > "$pol/ci/tests/test_pr_gate.py"
-  rc=0; pol_out=$(python3 "$pol/ci/pr-gate.py" run --repo "$pol" --lane plan-policy --base main --plan "$TMP_ROOT/t02-policy/plan.json" --out "$vdir/verdict-plan-policy.json" 2>&1) || rc=$?
-  [ "$rc" -eq 10 ] || fail "T02 failing test_pr_gate must exit 10 PRODUCT_DEFECT, got $rc: $pol_out"
-  exp_json=$(da_write_agg_fixture "$TMP_ROOT/t02-policy" "$TMP_ROOT/t02-policy/plan.json" "$vdir")
-  rc=0; da_run_agg "$TMP_ROOT/t02-policy/plan.json" "$vdir" "$TMP_ROOT/t02-policy/manifest.json" "$exp_json" "$TMP_ROOT/t02-policy/agg-test.json" || rc=$?
-  [ "$rc" -eq 10 ] || fail "T02 failing test_pr_gate aggregate must exit 10, got $rc"
-  da_assert_merge_eligible "$TMP_ROOT/t02-policy/agg-test.json" false
+  assert_policy_fault 10 "failing test_pr_gate" "agg-test"
 
   rm "$pol/ci/tests/test_pr_gate.py"
   rc=0; pol_out=$(python3 "$pol/ci/pr-gate.py" run --repo "$pol" --lane plan-policy --base main --plan "$TMP_ROOT/t02-policy/plan.json" --out "$vdir/verdict-plan-policy.json" 2>&1) || rc=$?
@@ -518,16 +553,39 @@ for chunk in raw.split(b"\x00"):
     elif sp.is_file():
         shutil.copy2(sp, dp)
 PY
-  git -C "$src" init -q -b main && git -C "$src" config user.name da && git -C "$src" config user.email da@example.invalid
+  cp "$src/README.md" "$base/orig_README.md"
+  cp "$src/CONTRIBUTING.md" "$base/orig_CONTRIBUTING.md"
+  git -C "$src" init -q -b _snap && git -C "$src" config user.name da && git -C "$src" config user.email da@example.invalid
+  git -C "$src" add -A && git -C "$src" commit -q -m "delivered snapshot"
+  local expected_tree root_head_tree dirty_tracked dirty_untracked
+  expected_tree=$(git -C "$src" rev-parse "HEAD^{tree}")
+  dirty_tracked=$(git -C "$ROOT" status --porcelain --untracked-files=no)
+  dirty_untracked=$(git -C "$ROOT" ls-files --others --exclude-standard)
+  if [ -z "$dirty_tracked" ] && [ -z "$dirty_untracked" ]; then
+    root_head_tree=$(git -C "$ROOT" rev-parse "HEAD^{tree}")
+    [ "$expected_tree" = "$root_head_tree" ] || fail "T03 snapshot tree $expected_tree != ROOT HEAD^{tree} $root_head_tree"
+  fi
+  git -C "$src" checkout -q --orphan main
+  printf '<!-- t03 base contributing marker -->\n' >> "$src/CONTRIBUTING.md"
   git -C "$src" add -A && git -C "$src" commit -q -m "c1 root"
-  printf '<!-- c2 -->\n' >> "$src/README.md" && git -C "$src" add README.md && git -C "$src" commit -q -m "c2 main"
-  git -C "$src" branch side HEAD
-  printf '<!-- c3 linear -->\n' >> "$src/README.md" && git -C "$src" add README.md && git -C "$src" commit -q -m "c3 linear tip"
-  git -C "$src" checkout -q -b feat side
-  printf '<!-- c4 feat -->\n' >> "$src/CONTRIBUTING.md" && git -C "$src" add CONTRIBUTING.md && git -C "$src" commit -q -m "c4 feat"
-  git -C "$src" checkout -q side && git -C "$src" merge -q --no-ff feat -m "c5 merge pr"
+  printf '<!-- t03 base readme marker -->\n' >> "$src/README.md"
+  git -C "$src" add README.md && git -C "$src" commit -q -m "c2 base"
+  git -C "$src" branch -D _snap >/dev/null
+  git -C "$src" checkout -q -b linear main
+  cp "$base/orig_README.md" "$src/README.md"
+  cp "$base/orig_CONTRIBUTING.md" "$src/CONTRIBUTING.md"
+  git -C "$src" add README.md CONTRIBUTING.md && git -C "$src" commit -q -m "c3 linear exact tree"
+  git -C "$src" checkout -q -b feat main
+  cp "$base/orig_CONTRIBUTING.md" "$src/CONTRIBUTING.md"
+  git -C "$src" add CONTRIBUTING.md && git -C "$src" commit -q -m "c4 feat exact contributing"
+  git -C "$src" checkout -q -b merge main
+  cp "$base/orig_README.md" "$src/README.md"
+  git -C "$src" add README.md && git -C "$src" commit -q -m "c4 side exact readme"
+  git -C "$src" merge -q --no-ff feat -m "c5 merge exact tree"
+  [ "$(git -C "$src" rev-parse "linear^{tree}")" = "$expected_tree" ] || fail "T03 linear source tree mismatch"
+  [ "$(git -C "$src" rev-parse "merge^{tree}")" = "$expected_tree" ] || fail "T03 merge source tree mismatch"
   git init -q --bare "$origin"
-  git -C "$src" push -q "$origin" main:refs/heads/linear side:refs/heads/merge
+  git -C "$src" push -q "$origin" linear:refs/heads/linear merge:refs/heads/merge
 
   local shape sha
   for shape in linear merge; do
@@ -540,21 +598,32 @@ PY
       [ -n "$ref" ] || continue
       git -C "$clone" update-ref -d "$ref"
     done < <(git -C "$clone" for-each-ref --format='%(refname)')
-    local rc_main=0
+    local rc_main=0 rc_orig=0 rc_sym=0 clone_tree fg_rc=0 fg_out=''
     git -C "$clone" rev-parse --verify "main^{commit}" >/dev/null 2>&1 || rc_main=$?
     [ "$rc_main" -eq 128 ] || fail "T03 $shape main ref must be absent (rc=128), got $rc_main"
+    git -C "$clone" rev-parse --verify "origin/main^{commit}" >/dev/null 2>&1 || rc_orig=$?
+    [ "$rc_orig" -eq 128 ] || fail "T03 $shape origin/main ref must be absent (rc=128), got $rc_orig"
+    git -C "$clone" symbolic-ref -q HEAD >/dev/null 2>&1 || rc_sym=$?
+    [ "$rc_sym" -eq 1 ] || fail "T03 $shape HEAD must be detached (rc=1), got $rc_sym"
     expect_code "true" "$(git -C "$clone" rev-parse --is-shallow-repository)" "T03 $shape must be shallow"
+    clone_tree=$(git -C "$clone" rev-parse "HEAD^{tree}")
+    [ "$clone_tree" = "$expected_tree" ] || fail "T03 $shape HEAD^{tree} ($clone_tree) != delivered ($expected_tree)"
 
+    fg_out=$(bash "$clone/bin/fm-fast-guards.sh" --root "$clone" --base HEAD^1 --ci 2>&1) || fg_rc=$?
+    [ "$fg_rc" -eq 0 ] || fail "T03 $shape standalone fm-fast-guards --ci failed (rc=$fg_rc): $fg_out"
+    assert_contains "$fg_out" "failed=0" "T03 $shape fast-guards missing failed=0"
     (cd "$clone" && python3 -m unittest ci/tests/test_pr_gate.py >/dev/null) \
       || fail "T03 $shape unittest ci/tests/test_pr_gate.py failed"
     python3 "$clone/ci/pr-gate.py" plan --repo "$clone" --base HEAD^1 --out "$out/plan.json" >/dev/null
-    if [ "$shape" = merge ]; then
-      python3 - "$out/plan.json" <<'PY'
+    local want_merge="false"
+    [ "$shape" = merge ] && want_merge="true"
+    python3 - "$out/plan.json" "$want_merge" "$expected_tree" "$(git -C "$clone" rev-parse HEAD^1)" <<'PY'
 import json, sys
 p = json.load(open(sys.argv[1]))
-assert p["git"]["is_merge_commit"] == "true", f"expected is_merge_commit=true, got {p['git']}"
+assert p["git"]["is_merge_commit"] == sys.argv[2], f"is_merge_commit mismatch: {p['git']}"
+assert p["git"]["tested_tree"] == sys.argv[3], f"tested_tree mismatch: {p['git']}"
+assert p["git"]["merge_base"] == sys.argv[4], f"merge_base mismatch: {p['git']}"
 PY
-    fi
     local pp_out='' pp_rc=0
     pp_out=$(python3 "$clone/ci/pr-gate.py" run --repo "$clone" --lane plan-policy --base HEAD^1 --plan "$out/plan.json" --out "$vdir/verdict-plan-policy.json" 2>&1) || pp_rc=$?
     [ "$pp_rc" -eq 0 ] || fail "T03 $shape plan-policy failed (rc=$pp_rc): $pp_out"
@@ -562,6 +631,8 @@ PY
     exp_json=$(da_write_agg_fixture "$out" "$out/plan.json" "$vdir")
     da_run_agg "$out/plan.json" "$vdir" "$out/manifest.json" "$exp_json" "$out/agg.json" || fail "T03 $shape aggregate failed"
     da_assert_merge_eligible "$out/agg.json" true
+    printf 'T03_SHALLOW_RECEIPT shape=%s head=%s tree=%s shallow=true detached_rc=%s main_rc=%s origin_main_rc=%s is_merge=%s fast_guards_rc=%s plan_policy_rc=%s\n' \
+      "$shape" "$sha" "$clone_tree" "$rc_sym" "$rc_main" "$rc_orig" "$want_merge" "$fg_rc" "$pp_rc"
 
     if [ "$shape" = linear ]; then
       python3 - "$clone/ci/tests/test_pr_gate.py" <<'PY'
@@ -714,6 +785,48 @@ YAML
   da_publish_rl "$cprose" '[]'
   assert_blocked_rl "$cprose" "prose-only guard doc edit"
 
+  local clog; clog=$(da_make_rl_case t04-log-only)
+  cat > "$clog/wt/bin/fm-demo-guard.sh" <<'SH'
+#!/usr/bin/env bash
+set -eu
+log() { printf '%s\n' "$*" >&2; }
+exit 1
+SH
+  git -C "$clog/wt" add bin/fm-demo-guard.sh && git -C "$clog/wt" -c user.name=da -c user.email=da@example.invalid commit -q -m "rm log only"
+  da_publish_rl "$clog" '[]'
+  local clog_out='' clog_rc=0
+  clog_out=$(run_pr_merge "$clog" task-x1 "$URL" --repair-lane 2>&1) || clog_rc=$?
+  [ "$clog_rc" -ne 0 ] || fail "T04 log-only deletion must deny"
+  assert_contains "$clog_out" "PR removes no check, gate, guard" "T04 log-only must fail semantic gate removal"
+  ! grep -q '^pr merge ' "$clog/gh.log" || fail "T04 log-only invoked gh pr merge"
+
+  local cpylog; cpylog=$(da_make_rl_case t04-py-log-only)
+  printf 'import logging\ndef gate():\n    logging.error("deny")\n    return 1\n' > "$cpylog/wt/bin/fm-py-guard.py"
+  git -C "$cpylog/wt" add bin/fm-py-guard.py && git -C "$cpylog/wt" -c user.name=da -c user.email=da@example.invalid commit -q -m "base py guard"
+  git -C "$cpylog/wt" branch -f main HEAD && git -C "$cpylog/wt" update-ref refs/remotes/origin/main HEAD && git -C "$cpylog/wt" rev-parse HEAD > "$cpylog/github-base"
+  printf 'import logging\ndef gate():\n    return 1\n' > "$cpylog/wt/bin/fm-py-guard.py"
+  git -C "$cpylog/wt" add bin/fm-py-guard.py && git -C "$cpylog/wt" -c user.name=da -c user.email=da@example.invalid commit -q -m "rm py logging only"
+  da_publish_rl "$cpylog" '[]'
+  clog_out=''; clog_rc=0
+  clog_out=$(run_pr_merge "$cpylog" task-x1 "$URL" --repair-lane 2>&1) || clog_rc=$?
+  [ "$clog_rc" -ne 0 ] || fail "T04 py logging-only deletion must deny"
+  assert_contains "$clog_out" "PR removes no check, gate, guard" "T04 py logging-only must fail semantic gate removal"
+  ! grep -q '^pr merge ' "$cpylog/gh.log" || fail "T04 py logging-only invoked gh pr merge"
+
+  local clogok; clogok=$(da_make_rl_case t04-log-real-rm)
+  cat > "$clogok/wt/bin/fm-demo-guard.sh" <<'SH'
+#!/usr/bin/env bash
+set -eu
+log() { printf '%s\n' "$*" >&2; }
+log "refuse"
+SH
+  git -C "$clogok/wt" add bin/fm-demo-guard.sh && git -C "$clogok/wt" -c user.name=da -c user.email=da@example.invalid commit -q -m "rm real exit 1"
+  da_publish_rl "$clogok" '[]'
+  local clogok_out='' clogok_rc=0
+  clogok_out=$(run_pr_merge "$clogok" task-x1 "$URL" --repair-lane 2>&1) || clogok_rc=$?
+  [ "$clogok_rc" -eq 0 ] || fail "T04 genuine exit 1 removal with log kept must pass (rc=$clogok_rc): $clogok_out"
+  assert_logged_gh_merge "$clogok" 632 example/project --squash
+
   local cok1; cok1=$(da_make_rl_case t04-ok-exit1)
   printf '#!/usr/bin/env bash\nset -eu\necho "checking"\n# gate removed\n' > "$cok1/wt/bin/fm-test-size-guard.sh"
   git -C "$cok1/wt" add bin/fm-test-size-guard.sh && git -C "$cok1/wt" -c user.name=da -c user.email=da@example.invalid commit -q -m "remove exit 1"
@@ -783,13 +896,15 @@ for bad in (
     b"# C\n- Scope: `scripts/ci/v3_schema.py` only; everything in `### Out of scope` excluded.\n",
     b"# C\n- Scope: `.github/workflows/parity-gate.yml` and coupled CI validator files; rest excluded.\n",
     b"# C\n- Scope: Read-only audit across (`bin/`, `scripts/ci/`, `.github/workflows/`).\n",
+    b"- Scope: Update `tools/v3_gate.py` and other policy prose.\n",
+    b"- Scope: Update `scripts/hooks/commit_intent.py` and other copy.\n",
 ):
     for mode in (None, True):
         try:
             ep.parse_contract_scope_bytes(bad, strict=mode)
             raise AssertionError(f"mixed-prose protected target must fail closed (strict={mode}): {bad!r}")
-        except ep.EnforcementPlaneError:
-            pass
+        except ep.EnforcementPlaneError as exc:
+            assert exc.code == "CONTRACT_SCOPE_AMBIGUOUS", f"expected CONTRACT_SCOPE_AMBIGUOUS, got {exc.code}"
 
 for wild in ("*", "**", "**/*", "*/workflows/**", "**/ci.yml", "*.py", ".", "./", "..", ".*"):
     for mode in (None, True):
@@ -822,6 +937,18 @@ PY
   python3 "$DA_EP" check-scope --repo "$proj" --worktree "$wt" --meta "$home/state/t-d6.meta" \
     --data-dir "$home/data" --task-id t-d6 --target src/app.py >/dev/null 2>&1 \
     || fail "T05 non-protected src/app.py must pass"
+  python3 - "$DA_EP" "$proj" <<'PY'
+import importlib.util, pathlib, sys
+spec = importlib.util.spec_from_file_location("ep", sys.argv[1])
+ep = importlib.util.module_from_spec(spec); spec.loader.exec_module(ep)
+proj = pathlib.Path(sys.argv[2])
+(proj / ".github/workflows/pr-policy-gate.yml").write_text("name: gate\njobs:\n  run:\n    steps:\n      - run: python3 tools/custom_validator.py\n", encoding="utf-8")
+try:
+    ep.parse_contract_scope_bytes(b"- Scope: Update `tools/custom_validator.py` and copy.\n", repo_root=proj)
+    raise AssertionError("dynamic repo_root gate script in prose must fail closed")
+except ep.EnforcementPlaneError as exc:
+    assert exc.code == "CONTRACT_SCOPE_AMBIGUOUS"
+PY
 
   rm -f "$home/state/t-d6.meta" "$home/state/t-d6.status"
   fm_test_fake_tmux_spawn "$fakebin"

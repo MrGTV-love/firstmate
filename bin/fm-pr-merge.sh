@@ -1231,12 +1231,24 @@ for raw_line in patch_proc.stdout.splitlines():
 flush_hunk()
 
 LITERAL_SENTINEL_RE = re.compile(r"^(?:return\s+0|exit\s+0|true|pass|:|if:\s*false)\s*(?:#.*)?$")
-NONZERO_EXIT_RE = re.compile(r"\b(?:exit|return)\s+(?:[1-9]\d*|\$)|sys\.exit\(\s*(?!0\s*\))[^)]+\)")
+NONZERO_EXIT_RE = re.compile(
+    r"\b(?:exit|return)\s+(?:[1-9]\d*|__FM_VAR__|\$)|sys\.exit\(\s*(?!0\s*\))[^)]+\)"
+)
 GATE_KEYWORD_RE = re.compile(r"\b(?:raise|assert|die|fail|deny|block|enforce|require_[A-Za-z0-9_]+|refu" + r"s(?:e|ed|es))\b")
 GATE_CALL_RE = re.compile(
     r"(?<![A-Za-z0-9_])(?:bin/fm-[A-Za-z0-9_-]*(?:guard|lint|gate|verify|audit|check)[A-Za-z0-9_.-]*|"
     r"[a-z0-9_]*(?:guard|lint|gate|verify|audit)[a-z0-9_]*(?:\s*\(|\s+[^=]|\s*$)|"
     r"check_[a-z0-9_]+(?:\s*\(|\s+[^=]|\s*$))"
+)
+EXPLICIT_GATE_SCRIPT_RE = re.compile(
+    r"(?:bin/|\$SCRIPT_DIR/|scripts/ci/|tools/)fm-[A-Za-z0-9_.-]+\.(?:sh|py)\b"
+)
+NONTERM_LOG_RE = re.compile(
+    r"^(?:(?:then|else|elif|do|!)\s+)*"
+    r"(?:"
+    r"(?:echo|printf|log(?:_(?:info|warn(?:ing)?|debug|err(?:or)?|msg|note|trace))?|warn(?:ing)?|info|debug|trace|err|error|note|msg)(?:\s|\(|$)|"
+    r"(?:print|logger\.[A-Za-z0-9_]+|logging\.[A-Za-z0-9_]+|sys\.(?:stderr|stdout)\.write|console\.[A-Za-z0-9_]+)\s*\("
+    r")"
 )
 WORKFLOW_GATE_CMD_RE = re.compile(
     r"bin/fm-(?:fast-guards|pr-guards|guard-lint|guard-refcheck|guard-readiness|"
@@ -1244,7 +1256,7 @@ WORKFLOW_GATE_CMD_RE = re.compile(
     r"doc-audience-check|test-run|test-fixed-waits|enforcement-plane|"
     r"pr-merge|pr-auto-review|pr-check|review-record|test-size-guard)\b|"
     r"ci/pr-gate\.py\b|skills/define-done-and-grading/scripts/check_contract\.py\b|"
-    r"\b(?:actionlint|shellcheck)\b|\bexit\s+(?:[1-9]\d*|\$)"
+    r"\b(?:actionlint|shellcheck)\b|\bexit\s+(?:[1-9]\d*|__FM_VAR__|\$)"
 )
 WORKFLOW_GATE_NEEDS_RE = re.compile(r"^\s*(?:needs|if)\s*:.*\b(?:plan-policy|full-matrix|ci-gate|lint|fast-guards)\b")
 REGISTRY_REMOVAL_RE = re.compile(
@@ -1262,22 +1274,113 @@ def is_non_comment_line(rel: str, line: str) -> bool:
     return not s.startswith("#")
 
 
+def strip_unquoted_comment(line: str) -> str:
+    in_sq = False
+    in_dq = False
+    i = 0
+    n = len(line)
+    while i < n:
+        ch = line[i]
+        if ch == "\\" and in_dq and i + 1 < n:
+            i += 2
+            continue
+        if ch == "'" and not in_dq:
+            in_sq = not in_sq
+        elif ch == '"' and not in_sq:
+            in_dq = not in_dq
+        elif ch == "#" and not in_sq and not in_dq and (i == 0 or line[i - 1].isspace()):
+            return line[:i]
+        i += 1
+    return line
+
+
+def split_outside_quotes(line: str) -> list[str]:
+    segs: list[str] = []
+    buf: list[str] = []
+    in_sq = False
+    in_dq = False
+    i = 0
+    n = len(line)
+    while i < n:
+        ch = line[i]
+        if ch == "\\" and in_dq and i + 1 < n:
+            buf.append(line[i : i + 2])
+            i += 2
+            continue
+        if ch == "'" and not in_dq:
+            in_sq = not in_sq
+            buf.append(ch)
+            i += 1
+            continue
+        if ch == '"' and not in_sq:
+            in_dq = not in_dq
+            buf.append(ch)
+            i += 1
+            continue
+        if not in_sq and not in_dq:
+            if line[i : i + 2] in ("&&", "||"):
+                segs.append("".join(buf))
+                buf = []
+                i += 2
+                continue
+            if ch == ";":
+                segs.append("".join(buf))
+                buf = []
+                i += 1
+                continue
+        buf.append(ch)
+        i += 1
+    segs.append("".join(buf))
+    return segs
+
+
+def mask_quoted_strings(seg: str) -> str:
+    out: list[str] = []
+    i = 0
+    n = len(seg)
+    while i < n:
+        ch = seg[i]
+        if ch == "'":
+            j = i + 1
+            while j < n and seg[j] != "'":
+                j += 1
+            out.append('""')
+            i = j + 1 if j < n else n
+            continue
+        if ch == '"':
+            j = i + 1
+            while j < n:
+                if seg[j] == "\\" and j + 1 < n:
+                    j += 2
+                    continue
+                if seg[j] == '"':
+                    break
+                j += 1
+            inner = seg[i + 1 : j]
+            if re.fullmatch(r"\$\{?[A-Za-z0-9_@*#?-]+\}?", inner):
+                out.append("__FM_VAR__")
+            else:
+                out.append('""')
+            i = j + 1 if j < n else n
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
 def strip_echo_printf(line: str) -> str:
-    # Neutralize quoted arguments passed to echo/printf/print without hiding real gate commands inside run: "...".
+    # Neutralize quoted arguments passed to non-terminating logging commands without hiding real gate commands inside run: "...".
     def scrub_stmt(seg: str) -> str:
         s = seg.lstrip()
         prefix = ""
         if s.startswith("run:"):
             prefix = "run: "
             s = s[4:].lstrip()
-        if re.match(r"^(?:echo|printf)\b", s) or re.match(r"^print\s*\(", s):
-            return prefix + re.sub(r'"(?:[^"\\]|\\.)*"|\'[^\']*\'', '""', s)
+        if NONTERM_LOG_RE.match(s):
+            return prefix + mask_quoted_strings(s)
         return seg
 
-    out = []
-    for part in re.split(r"(&&|\|\||;)", line):
-        out.append(part if part in ("&&", "||", ";") else scrub_stmt(part))
-    return "".join(out)
+    return ";".join(scrub_stmt(part) for part in split_outside_quotes(line))
 
 
 def hunk_removed_removes_gate(rel: str, removed: list[str]) -> bool:
@@ -1296,11 +1399,17 @@ def hunk_removed_removes_gate(rel: str, removed: list[str]) -> bool:
     if is_doc_only_gate_owner(rel) or low.endswith(".md"):
         return False
     for line in code_lines:
-        cleaned = strip_echo_printf(line)
-        if NONZERO_EXIT_RE.search(cleaned) or GATE_KEYWORD_RE.search(cleaned):
-            return True
-        if GATE_CALL_RE.search(cleaned) and not re.match(r"^\s*[A-Za-z_][A-Za-z0-9_]*=", cleaned):
-            return True
+        no_comment = strip_unquoted_comment(line)
+        for seg in split_outside_quotes(no_comment):
+            stripped = seg.strip()
+            if not stripped or NONTERM_LOG_RE.match(stripped):
+                continue
+            masked = mask_quoted_strings(stripped)
+            if NONZERO_EXIT_RE.search(masked) or GATE_KEYWORD_RE.search(masked):
+                return True
+            if not re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", stripped):
+                if GATE_CALL_RE.search(masked) or EXPLICIT_GATE_SCRIPT_RE.search(stripped):
+                    return True
     return False
 
 

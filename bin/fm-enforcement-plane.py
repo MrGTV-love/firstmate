@@ -8,7 +8,7 @@ Single owner of:
     and single-read SHA-256 verification against state/<task-id>.meta contract=<path>@<sha256>.
   - Fail-closed Scope: parser (`strict=True` required whenever any protected path is
     present; non-protected prose/template contracts reconcile to empty scope only when
-    strict is not True and zero protected paths or overbroad wildcards appear).
+    strict is not True and zero protected paths, dynamic/gate script tokens, or overbroad wildcards appear).
   - Connector normalization (`and`, `or`, `only`, etc., including trailing punctuation).
   - Sanitized merge_base..head git diff enforcement (--no-renames, zero two-dot misses).
 
@@ -166,6 +166,9 @@ SHELL_RESERVED_WORDS = frozenset({
 POSIX_SHELLS = frozenset({"sh", "bash", "zsh", "dash", "ksh"})
 ENV_ASSIGN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=.*$")
 URL_RE = re.compile(r"https?://\S+")
+DYNAMIC_GATE_TOKEN_RE = re.compile(
+    r"(?:^|/)[a-z0-9_.-]*(?:gate|guard|hook)[a-z0-9_.-]*\.(?:py|sh|bash|ts|js|mjs|cjs|rb|pl)\b"
+)
 
 
 class EnforcementPlaneError(Exception):
@@ -681,7 +684,7 @@ def _extract_gate_scripts_from_yaml(text: str, source_label: str) -> set[str]:
 
 def _collect_pr_policy_gate_scripts(
     repo_dirs: list[str | Path],
-    refs: list[str] | None,
+    refs: list[str] | None = None,
 ) -> set[str]:
     gate_rel = ".github/workflows/pr-policy-gate.yml"
     scripts: set[str] = set()
@@ -1244,8 +1247,13 @@ def _extract_excluded_spec(tok: str, was_backticked: bool) -> tuple[str, bool] |
     return None
 
 
-def _assert_non_protected_prose_safe(scope_text: str, strict_err: EnforcementPlaneError) -> None:
-    """Permit prose/template Scope: fallback only when strict is not True and zero protected or overbroad tokens appear."""
+def _assert_non_protected_prose_safe(
+    scope_text: str,
+    strict_err: EnforcementPlaneError,
+    *,
+    repo_root: str | Path | None = None,
+) -> None:
+    """Permit prose/template Scope: fallback only when strict is not True and zero protected, dynamic gate, or overbroad tokens appear."""
     if not scope_text.strip():
         raise EnforcementPlaneError(
             "CONTRACT_SCOPE_EMPTY",
@@ -1275,14 +1283,33 @@ def _assert_non_protected_prose_safe(scope_text: str, strict_err: EnforcementPla
                 f"unanchored wildcard or overbroad first segment {raw_ws!r} in Scope:",
             )
 
-    # Also scan full prose text for embedded protected paths or static prefixes inside parens/paths.
+    dynamic_gates: set[str] = set()
+    probe_dirs: list[str | Path] = []
+    if repo_root:
+        probe_dirs.append(repo_root)
+    else:
+        cwd = Path.cwd()
+        if (cwd / ".github" / "workflows" / "pr-policy-gate.yml").is_file():
+            probe_dirs.append(cwd)
+    if probe_dirs:
+        try:
+            dynamic_gates = _collect_pr_policy_gate_scripts(probe_dirs, None)
+        except EnforcementPlaneError as exc:
+            raise strict_err from exc
+
+    # Also scan full prose text for embedded protected paths, dynamic gate scripts, or static prefixes inside parens/paths.
     prose_low = scope_text.replace("\\", "/").lower()
     if "pr-policy-gate" in prose_low:
         raise strict_err
     for pf in FM_PROTECTED_FILES:
         if pf in prose_low:
             raise strict_err
-    for gp in STATIC_GATE_PREFIXES:
+    for dg in dynamic_gates:
+        if re.search(rf"(?<![a-z0-9_.-]){re.escape(dg)}(?![a-z0-9_.-])", prose_low):
+            raise strict_err
+    if DYNAMIC_GATE_TOKEN_RE.search(prose_low):
+        raise strict_err
+    for gp in (*STATIC_GATE_PREFIXES, "scripts/hooks"):
         if re.search(rf"(?<![a-z0-9_-]){re.escape(gp)}(?:/|\b)", prose_low):
             raise strict_err
     for d in STATIC_ENCLOSING_DIRS:
@@ -1319,15 +1346,18 @@ def _assert_non_protected_prose_safe(scope_text: str, strict_err: EnforcementPla
                 f"unanchored wildcard or overbroad first segment {tok!r} in Scope:",
             )
         if "*" in clean or "?" in clean:
-            if _match_prefix_wildcard(trimmed.lower(), enclosing_non_root, FM_PROTECTED_FILES):
+            if _match_prefix_wildcard(trimmed.lower(), enclosing_non_root, FM_PROTECTED_FILES | dynamic_gates):
                 raise strict_err
             continue
         low = trimmed.lower()
         if (
             low in FM_PROTECTED_FILES
-            or any(low == gp or low.startswith(gp + "/") for gp in STATIC_GATE_PREFIXES)
+            or low in dynamic_gates
+            or any(low.startswith(dg + "/") for dg in dynamic_gates)
+            or any(low == gp or low.startswith(gp + "/") for gp in (*STATIC_GATE_PREFIXES, "scripts/hooks"))
             or low in enclosing_non_root
             or "pr-policy-gate" in low
+            or bool(DYNAMIC_GATE_TOKEN_RE.search(low))
             or _is_baseline_or_allowlist(low)
         ):
             raise strict_err
@@ -1337,6 +1367,7 @@ def parse_contract_scope_bytes(
     raw_bytes: bytes,
     *,
     strict: bool | None = None,
+    repo_root: str | Path | None = None,
 ) -> tuple[list[tuple[str, bool]], list[tuple[str, bool]]]:
     """Decode and parse Scope: and Excluded:/Out of scope from exact contract bytes."""
     if b"\x00" in raw_bytes:
@@ -1370,7 +1401,7 @@ def parse_contract_scope_bytes(
     except EnforcementPlaneError as exc:
         if strict is True:
             raise
-        _assert_non_protected_prose_safe(scope_text, exc)
+        _assert_non_protected_prose_safe(scope_text, exc, repo_root=repo_root)
         return [], excluded_patterns
 
     return scope_patterns, excluded_patterns
@@ -1939,7 +1970,11 @@ def verify_contract_pin_scope(
     pin = _read_authoritative_meta_contract(meta_path)
     resolved_data = _resolve_meta_data_dir(meta_path, data_dir)
     raw_bytes = _open_verified_contract_bytes(pin, resolved_data)
-    scope_patterns, excluded_patterns = parse_contract_scope_bytes(raw_bytes, strict=True)
+    scope_patterns, excluded_patterns = parse_contract_scope_bytes(
+        raw_bytes,
+        strict=True,
+        repo_root=repo_dir or worktree_dir,
+    )
 
     known_protected_paths = (
         set(FM_PROTECTED_FILES)

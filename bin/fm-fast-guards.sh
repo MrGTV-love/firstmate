@@ -14,6 +14,8 @@
 #   doc-audience  bin/fm-doc-audience-check.sh
 #   lint-changed  bin/fm-lint.sh --fast <changed-shell-files> and workflow lint
 #                 (skipped with --ci or --skip-lint; CI runs its own lint jobs)
+#   --ci          Fail closed unless every required fast-guard script exists and
+#                 is executable inside --root (no silent skips in CI/plan-policy).
 #
 # Output:
 #   FAST_GUARD <check> rc=<n>
@@ -70,13 +72,39 @@ run_check() {  # <name> <command...>
   printf 'FAST_GUARD %s rc=%s\n' "$name" "$rc"
 }
 
+if [ "$ci_mode" -eq 1 ]; then
+  missing_ci_deps=""
+  for dep in \
+    bin/fm-test-run.sh \
+    bin/fm-pr-guards.sh \
+    bin/fm-doc-audience-check.sh \
+    bin/fm-test-size-guard.sh \
+    bin/fm-guard-refcheck.sh \
+    bin/fm-sweep-config-lint.py \
+    bin/fm-defaults-lint.py \
+    bin/fm-correct-lint.py \
+    bin/fm-guard-lint.sh \
+    tests/fm-test-run-splits.test.sh
+  do
+    if [ ! -f "$ROOT/$dep" ] || [ ! -x "$ROOT/$dep" ]; then
+      missing_ci_deps="${missing_ci_deps:+$missing_ci_deps }$dep"
+    fi
+  done
+  if [ -n "$missing_ci_deps" ]; then
+    checks=$((checks + 1))
+    failed=$((failed + 1))
+    printf 'fm-fast-guards: --ci requires executable guard dependencies: %s\n' "$missing_ci_deps" >&2
+    printf 'FAST_GUARD ci-deps rc=1\n'
+  fi
+fi
+
 if [ -x "$ROOT/bin/fm-test-run.sh" ]; then
   run_check coverage bash "$ROOT/bin/fm-test-run.sh" --check-coverage
 fi
 
 if [ -x "$ROOT/bin/fm-pr-guards.sh" ]; then
   run_check pr-guards bash "$ROOT/bin/fm-pr-guards.sh" --base "$base_ref"
-elif [ -x "$SCRIPT_DIR/fm-pr-guards.sh" ]; then
+elif [ "$ci_mode" -eq 0 ] && [ -x "$SCRIPT_DIR/fm-pr-guards.sh" ]; then
   # Older branch without fm-pr-guards.sh: run individual guards against $ROOT.
   if [ -x "$ROOT/bin/fm-test-size-guard.sh" ]; then
     run_check pr-size bash "$ROOT/bin/fm-test-size-guard.sh" --root "$ROOT"

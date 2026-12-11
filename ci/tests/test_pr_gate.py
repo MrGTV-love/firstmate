@@ -1208,8 +1208,15 @@ class TestPrGateAggregate(unittest.TestCase):
             (root / ".claude").mkdir()
             (root / ".claude/skills").symlink_to("../.agents/skills")
             (root / "bin").mkdir()
-            (root / "bin/fm-lint-workflows.sh").write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
-            (root / "bin/fm-fast-guards.sh").write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
+            (root / "tests").mkdir()
+            for rel in (
+                "bin/fm-lint-workflows.sh",
+                "bin/fm-fast-guards.sh",
+                *pr_gate.REQUIRED_FAST_GUARD_DEPS,
+            ):
+                p = root / rel
+                p.write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
+                p.chmod(0o755)
             (root / "ci/tests").mkdir(parents=True)
             (root / "ci/tests/test_pr_gate.py").write_text(
                 "import unittest\nclass T(unittest.TestCase):\n    def test_ok(self):\n        self.assertTrue(True)\n",
@@ -1233,6 +1240,20 @@ class TestPrGateAggregate(unittest.TestCase):
                 self.assertEqual(by_id["policy:pr-gate-self-tests"]["class"], "PASS")
                 for removed in ("policy:doc-audience", "policy:test-size-guard", "policy:guard-refcheck", "policy:guard-lint-touched"):
                     self.assertNotIn(removed, by_id)
+
+                # 1b. Missing or non-executable required guard dependency fails closed with POLICY_REFUSAL.
+                for dep in ("bin/fm-pr-guards.sh", "bin/fm-doc-audience-check.sh", "bin/fm-fast-guards.sh"):
+                    dp = root / dep
+                    dp.chmod(0o644)
+                    nonexec = {c["id"]: c for c in pr_gate.run_plan_policy_checks(root, plan)}
+                    self.assertEqual(nonexec["policy:fast-guards"]["class"], "POLICY_REFUSAL", dep)
+                    dp.chmod(0o755)
+                    if dep != "bin/fm-fast-guards.sh":
+                        dp.unlink()
+                        missing_dep = {c["id"]: c for c in pr_gate.run_plan_policy_checks(root, plan)}
+                        self.assertEqual(missing_dep["policy:fast-guards"]["class"], "POLICY_REFUSAL", dep)
+                        dp.write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
+                        dp.chmod(0o755)
 
                 # 2. Seeded fast-guards exit 1 -> POLICY_REFUSAL; unittest failure -> PRODUCT_DEFECT.
                 (root / "bin/fm-fast-guards.sh").write_text("#!/usr/bin/env bash\nexit 1\n", encoding="utf-8")

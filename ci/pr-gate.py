@@ -850,6 +850,20 @@ def check_workflow_actionlint(repo: Path) -> Dict[str, Any]:
     )
 
 
+REQUIRED_FAST_GUARD_DEPS = (
+    "bin/fm-pr-guards.sh",
+    "bin/fm-doc-audience-check.sh",
+    "bin/fm-guard-lint.sh",
+    "bin/fm-guard-refcheck.sh",
+    "bin/fm-defaults-lint.py",
+    "bin/fm-correct-lint.py",
+    "bin/fm-sweep-config-lint.py",
+    "bin/fm-test-size-guard.sh",
+    "bin/fm-test-run.sh",
+    "tests/fm-test-run-splits.test.sh",
+)
+
+
 def run_plan_policy_checks(repo: Path, plan: Dict[str, Any]) -> List[Dict[str, Any]]:
     checks: List[Dict[str, Any]] = []
     checks.append(check_repo_invariants(repo))
@@ -873,18 +887,42 @@ def run_plan_policy_checks(repo: Path, plan: Dict[str, Any]) -> List[Dict[str, A
             )
         )
     else:
-        checks.append(
-            run_subprocess_check(
-                "policy:fast-guards",
-                "CC4",
-                ["bash", str(fg_helper), "--root", str(repo), "--base", merge_base, "--ci"],
-                repo,
-                "POLICY_REFUSAL",
-                timeout_s=180,
-                fail_on_skip=True,
-                remediation="Fix fast-guards, partition, coverage, defaults, correct, sweep, or guard-lint failures",
+        missing_or_nonexec: List[str] = []
+        if (fg_helper.stat().st_mode & 0o111) == 0 or not os.access(fg_helper, os.X_OK):
+            missing_or_nonexec.append("bin/fm-fast-guards.sh (non-executable)")
+        for dep in REQUIRED_FAST_GUARD_DEPS:
+            dep_path = repo / dep
+            if not dep_path.is_file():
+                missing_or_nonexec.append(f"{dep} (missing)")
+            elif (dep_path.stat().st_mode & 0o111) == 0 or not os.access(dep_path, os.X_OK):
+                missing_or_nonexec.append(f"{dep} (non-executable)")
+        if missing_or_nonexec:
+            detail = ", ".join(missing_or_nonexec)
+            checks.append(
+                make_check(
+                    "policy:fast-guards",
+                    "CC4",
+                    "POLICY_REFUSAL",
+                    0,
+                    "bin/fm-fast-guards.sh --ci",
+                    f"missing or non-executable required guard dependencies: {detail}",
+                    "Restore all executable fast-guard dependencies required by plan-policy",
+                    detail,
+                )
             )
-        )
+        else:
+            checks.append(
+                run_subprocess_check(
+                    "policy:fast-guards",
+                    "CC4",
+                    ["bash", str(fg_helper), "--root", str(repo), "--base", merge_base, "--ci"],
+                    repo,
+                    "POLICY_REFUSAL",
+                    timeout_s=180,
+                    fail_on_skip=True,
+                    remediation="Fix fast-guards, partition, coverage, defaults, correct, sweep, or guard-lint failures",
+                )
+            )
 
     pg_test = repo / "ci/tests/test_pr_gate.py"
     if not pg_test.is_file():
