@@ -855,33 +855,63 @@ def run_plan_policy_checks(repo: Path, plan: Dict[str, Any]) -> List[Dict[str, A
     checks.append(check_repo_invariants(repo))
     checks.append(check_workflow_actionlint(repo))
 
-    always_helpers = (
-        ("policy:doc-audience", "bin/fm-doc-audience-check.sh", ["bash"], "POLICY_REFUSAL", 60),
-        ("policy:test-size-guard", "bin/fm-test-size-guard.sh", ["bash"], "POLICY_REFUSAL", 60),
-        ("policy:guard-refcheck", "bin/fm-guard-refcheck.sh", ["bash"], "POLICY_REFUSAL", 60),
-    )
-    for cid, rel_helper, runner, fail_cls, timeout_s in always_helpers:
-        helper_path = repo / rel_helper
-        if not helper_path.is_file():
-            checks.append(
-                make_check(cid, "CC4", "CI_OUTAGE", 0, rel_helper, f"missing helper {rel_helper}")
-            )
-            continue
-        checks.append(
-            run_subprocess_check(
-                cid,
-                "CC4",
-                [*runner, str(helper_path)],
-                repo,
-                fail_cls,
-                timeout_s=timeout_s,
-                fail_on_skip=True,
-            )
-        )
-
     flags = plan.get("flags", {})
     changed_files = plan.get("changed_files", [])
     merge_base = plan.get("git", {}).get("merge_base", "HEAD")
+
+    fg_helper = repo / "bin/fm-fast-guards.sh"
+    if not fg_helper.is_file():
+        checks.append(
+            make_check(
+                "policy:fast-guards",
+                "CC4",
+                "CI_OUTAGE",
+                0,
+                "bin/fm-fast-guards.sh",
+                "missing helper bin/fm-fast-guards.sh",
+                "Restore executable bin/fm-fast-guards.sh so fast CI guards execute",
+            )
+        )
+    else:
+        checks.append(
+            run_subprocess_check(
+                "policy:fast-guards",
+                "CC4",
+                ["bash", str(fg_helper), "--root", str(repo), "--base", merge_base, "--ci"],
+                repo,
+                "POLICY_REFUSAL",
+                timeout_s=180,
+                fail_on_skip=True,
+                remediation="Fix fast-guards, partition, coverage, defaults, correct, sweep, or guard-lint failures",
+            )
+        )
+
+    pg_test = repo / "ci/tests/test_pr_gate.py"
+    if not pg_test.is_file():
+        checks.append(
+            make_check(
+                "policy:pr-gate-self-tests",
+                "CC4",
+                "CI_OUTAGE",
+                0,
+                "ci/tests/test_pr_gate.py",
+                "missing unit suite ci/tests/test_pr_gate.py",
+                "Restore ci/tests/test_pr_gate.py so PR Gate self-tests run",
+            )
+        )
+    else:
+        checks.append(
+            run_subprocess_check(
+                "policy:pr-gate-self-tests",
+                "CC4",
+                [sys.executable, "-m", "unittest", "ci/tests/test_pr_gate.py"],
+                repo,
+                "PRODUCT_DEFECT",
+                timeout_s=120,
+                fail_on_skip=True,
+                remediation="Fix failing unit tests in ci/tests/test_pr_gate.py",
+            )
+        )
 
     if flags.get("touches_tests"):
         existing_changed_tests = [
@@ -937,31 +967,6 @@ def run_plan_policy_checks(repo: Path, plan: Dict[str, Any]) -> List[Dict[str, A
                     repo,
                     "POLICY_REFUSAL",
                     timeout_s=60,
-                    fail_on_skip=True,
-                )
-            )
-
-        gl_helper = repo / "bin/fm-guard-lint.sh"
-        if not gl_helper.is_file():
-            checks.append(
-                make_check(
-                    "policy:guard-lint-touched",
-                    "CC4",
-                    "CI_OUTAGE",
-                    0,
-                    "bin/fm-guard-lint.sh",
-                    "missing helper bin/fm-guard-lint.sh",
-                )
-            )
-        else:
-            checks.append(
-                run_subprocess_check(
-                    "policy:guard-lint-touched",
-                    "CC4",
-                    ["bash", str(gl_helper), "--mode", "new-or-touched", "--base", merge_base],
-                    repo,
-                    "POLICY_REFUSAL",
-                    timeout_s=120,
                     fail_on_skip=True,
                 )
             )
