@@ -134,6 +134,38 @@ class TestPrGateCore(unittest.TestCase):
         self.assertIn("contracts-linux", plan["required_lanes"])
         self.assertIn("contracts-macos", plan["required_lanes"])
 
+    def test_contracts_macos_defers_shellcheck_while_default_runs_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "bin").mkdir()
+            (root / "ci/contracts").mkdir(parents=True)
+            (root / "bin/bad.sh").write_text("#!/usr/bin/env bash\necho $UNQUOTED_VAR\n", encoding="utf-8")
+            for name in ("cc1_startup_platform.sh", "cc2_task_isolation.sh", "cc3_restart_retry.sh"):
+                p = root / "ci/contracts" / name
+                p.write_text("#!/usr/bin/env bash\necho ok\n", encoding="utf-8")
+                p.chmod(0o755)
+            (root / "ci/contracts/cc4_merge_evidence.py").write_text("print('ok')\n", encoding="utf-8")
+            plan = {"shellcheck_targets": ["bin/bad.sh"]}
+
+            deferred = pr_gate.run_contracts_lane(root, plan, jobs=1, skip_shellcheck=True)
+            sc_deferred = next(c for c in deferred if c["id"] == "static:scoped-shellcheck")
+            self.assertEqual(sc_deferred["class"], "PASS")
+            self.assertIn("contracts-linux", sc_deferred["message"])
+
+            called = []
+            orig_sc = pr_gate.check_scoped_shellcheck
+            try:
+                def fake_sc(r, p, j):
+                    called.append((r, p, j))
+                    return pr_gate.make_check("static:scoped-shellcheck", "CC1", "PRODUCT_DEFECT", 1, "shellcheck", "defect")
+                pr_gate.check_scoped_shellcheck = fake_sc
+                enforced = pr_gate.run_contracts_lane(root, plan, jobs=1, skip_shellcheck=False)
+            finally:
+                pr_gate.check_scoped_shellcheck = orig_sc
+            self.assertEqual(len(called), 1)
+            sc_enforced = next(c for c in enforced if c["id"] == "static:scoped-shellcheck")
+            self.assertEqual(sc_enforced["class"], "PRODUCT_DEFECT")
+
 
 class TestPrGateAggregate(unittest.TestCase):
     HEAD = "a" * 40

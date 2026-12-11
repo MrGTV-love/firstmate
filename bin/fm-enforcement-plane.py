@@ -71,6 +71,7 @@ FM_PROTECTED_FILES = frozenset({
     "bin/fm-premise-redesign-check.py",
     "bin/fm-evidence-receipt.py",
     "bin/fm-merge-authority-lib.sh",
+    "ci/pr-gate.py",
     "docs/cold-verifier-constitution.md",
     "docs/guards/registry.json",
     "docs/defaults/registry.json",
@@ -80,6 +81,7 @@ FM_PROTECTED_FILES = frozenset({
 STATIC_GATE_PREFIXES = (
     ".github/workflows",
     ".github/v3",
+    "ci/contracts",
     "scripts/ci",
 )
 
@@ -88,6 +90,8 @@ STATIC_ENCLOSING_DIRS = frozenset({
     ".github",
     ".github/workflows",
     ".github/v3",
+    "ci",
+    "ci/contracts",
     "scripts/ci",
     "bin",
     "docs",
@@ -98,7 +102,7 @@ STATIC_ENCLOSING_DIRS = frozenset({
     ".agents/skills/agent-skill-trigger-index",
 })
 
-EXCLUSION_TOP_DIRS = frozenset({"bin", "docs", "scripts", ".github", ".agents"})
+EXCLUSION_TOP_DIRS = frozenset({"bin", "ci", "docs", "scripts", ".github", ".agents"})
 
 ALLOWED_SCOPE_CONNECTORS = frozenset({
     "and", "or", "only", "limited", "to", "files", "paths", "in", "under",

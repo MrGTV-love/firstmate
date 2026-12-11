@@ -221,9 +221,10 @@ test_C02_firstmate_complete_inventory_and_parent_dir_block() {
 
   local target rc out
   for target in bin/fm-pr-auto-review.py bin/fm-pr-check.sh bin/fm-guard-refcheck.sh \
-                bin/fm-dod-registry.py bin/fm-review-runner.py docs/guards/registry.json \
+                bin/fm-dod-registry.py bin/fm-review-runner.py ci/pr-gate.py \
+                ci/contracts/cc1_startup_platform.sh docs/guards/registry.json \
                 docs/cold-verifier-constitution.md .agents/skills/agent-skill-trigger-index/triggers.json \
-                . .github bin docs docs/guards .agents .agents/skills \
+                . .github bin ci ci/contracts docs docs/guards .agents .agents/skills \
                 BIN/FM-GUARD-READINESS.PY .GITHUB/WORKFLOWS/CI.YML; do
     rc=0
     out=$(python3 "$EP_BIN" check-scope --repo "$proj" --worktree "$wt" --meta "$home/state/t-c02.meta" \
