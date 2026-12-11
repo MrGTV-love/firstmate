@@ -32,9 +32,13 @@
 # mistakes are not detected. The local brief and the worker's instructions
 # keep the marked text; docs/configuration.md "Never-send list" owns the full
 # contract.
-# Usage: fm-brief.sh <task-id> <repo-name> --mode <no-mistakes|direct-PR|local-only> [--role <ship|spec|builder>] [--branch-prefix <prefix>] [--base-branch <branch>] [--forge <none|gerrit|forgejo> [--shape squash]] [--herdr-lab]
+# Usage: fm-brief.sh <task-id> <repo-name> --mode <no-mistakes|direct-PR|local-only> [--role <ship|spec|builder>] [--branch-prefix <prefix>] [--base-branch <branch>] [--forge <none|gerrit|forgejo> [--shape squash]] [--guard-design [strict|standard|exempt-p12]] [--eval-design [strict|standard]] [--hook-design [strict|standard]] [--herdr-lab]
 #        fm-brief.sh <task-id> <repo-name> --scout [--base-branch <branch>] [--herdr-lab]
 #        fm-brief.sh <task-id> --secondmate {<project>...|--no-projects}
+#   --guard-design, --eval-design, and --hook-design mark Row 1-3 design-gate
+#   ship scopes on the brief (defaulting to strict when passed without a value)
+#   and emit pre-code seal, custody, and evidence guidance. Refused on --scout
+#   and --secondmate: read-only audits deliver report.md without ship-landing.
 #   --scout writes the scout contract instead: the deliverable is a report at
 #   data/<task-id>/report.md (no branch, no push, no PR) and the worktree is scratch.
 #   It offers the Lavish review loop only when `fm-bootstrap.sh lavish-compatible`
@@ -282,9 +286,18 @@ RECONCILED_SOURCE=
 RECONCILED_SOURCE_COUNT=0
 PROJECT_DIR=
 PROJECT_DIR_SET=0
+GUARD_DESIGN_SCOPE=
+GUARD_DESIGN_SET=0
+EVAL_DESIGN_SCOPE=
+EVAL_DESIGN_SET=0
+HOOK_DESIGN_SCOPE=
+HOOK_DESIGN_SET=0
 POS=()
+POS_COUNT=0
 want_value=
-for a in "$@"; do
+while [ $# -gt 0 ]; do
+  a=$1
+  shift
   if [ -n "$want_value" ]; then
     case "$a" in
       --*) echo "error: --$want_value requires a value" >&2; exit 1 ;;
@@ -330,14 +343,105 @@ for a in "$@"; do
     --reconciled-source=*) RECONCILED_SOURCE=${a#--reconciled-source=}; RECONCILED_SOURCE_COUNT=$((RECONCILED_SOURCE_COUNT + 1)) ;;
     --project) want_value="project" ;;
     --project=*) PROJECT_DIR=${a#--project=}; PROJECT_DIR_SET=1 ;;
+    --guard-design)
+      GUARD_DESIGN_SET=1
+      if [ $# -gt 0 ]; then
+        case "$1" in
+          strict|standard|exempt-p12) GUARD_DESIGN_SCOPE=$1; shift ;;
+          -*) GUARD_DESIGN_SCOPE=strict ;;
+          *)
+            if [ "$POS_COUNT" -ge 2 ]; then
+              GUARD_DESIGN_SCOPE=$1; shift
+            else
+              GUARD_DESIGN_SCOPE=strict
+            fi
+            ;;
+        esac
+      else
+        GUARD_DESIGN_SCOPE=strict
+      fi
+      ;;
+    --guard-design=*) GUARD_DESIGN_SCOPE=${a#--guard-design=}; GUARD_DESIGN_SET=1 ;;
+    --eval-design)
+      EVAL_DESIGN_SET=1
+      if [ $# -gt 0 ]; then
+        case "$1" in
+          strict|standard) EVAL_DESIGN_SCOPE=$1; shift ;;
+          -*) EVAL_DESIGN_SCOPE=strict ;;
+          *)
+            if [ "$POS_COUNT" -ge 2 ]; then
+              EVAL_DESIGN_SCOPE=$1; shift
+            else
+              EVAL_DESIGN_SCOPE=strict
+            fi
+            ;;
+        esac
+      else
+        EVAL_DESIGN_SCOPE=strict
+      fi
+      ;;
+    --eval-design=*) EVAL_DESIGN_SCOPE=${a#--eval-design=}; EVAL_DESIGN_SET=1 ;;
+    --hook-design)
+      HOOK_DESIGN_SET=1
+      if [ $# -gt 0 ]; then
+        case "$1" in
+          strict|standard) HOOK_DESIGN_SCOPE=$1; shift ;;
+          -*) HOOK_DESIGN_SCOPE=strict ;;
+          *)
+            if [ "$POS_COUNT" -ge 2 ]; then
+              HOOK_DESIGN_SCOPE=$1; shift
+            else
+              HOOK_DESIGN_SCOPE=strict
+            fi
+            ;;
+        esac
+      else
+        HOOK_DESIGN_SCOPE=strict
+      fi
+      ;;
+    --hook-design=*) HOOK_DESIGN_SCOPE=${a#--hook-design=}; HOOK_DESIGN_SET=1 ;;
     # yolo never reaches the worker: it is firstmate's merge authority, not a
     # brief input. Refuse it loudly so it is never silently dropped here and then
     # believed to have been recorded.
     --yolo|--yolo=*) echo "error: --yolo is not a brief input; pass it to bin/fm-spawn.sh, which records the task's merge posture" >&2; exit 1 ;;
-    *) POS+=("$a") ;;
+    *) POS+=("$a"); POS_COUNT=$((POS_COUNT + 1)) ;;
   esac
 done
 [ -z "$want_value" ] || { echo "error: --$want_value requires a value" >&2; exit 1; }
+
+validate_design_gate_flags() {
+  if [ "$KIND" != ship ]; then
+    if [ "$GUARD_DESIGN_SET" -eq 1 ] || [ "$EVAL_DESIGN_SET" -eq 1 ] || [ "$HOOK_DESIGN_SET" -eq 1 ]; then
+      if [ "$KIND" = scout ]; then
+        echo "error: --guard-design, --eval-design, and --hook-design apply only to mutating ship briefs; for read-only guard or hook audits scaffold with --scout (using guard-design and hook-audit skills, delivering data/<task-id>/report.md without ship-landing or readiness.json)" >&2
+      else
+        echo "error: --guard-design, --eval-design, and --hook-design apply only to ship briefs; a secondmate charter is not a delivery contract" >&2
+      fi
+      exit 1
+    fi
+    return 0
+  fi
+  if [ "$GUARD_DESIGN_SET" -eq 1 ]; then
+    case "$GUARD_DESIGN_SCOPE" in
+      strict|standard|exempt-p12) ;;
+      *) echo "error: --guard-design must be one of strict, standard, exempt-p12 (got '$GUARD_DESIGN_SCOPE')" >&2; exit 1 ;;
+    esac
+  fi
+  if [ "$EVAL_DESIGN_SET" -eq 1 ]; then
+    case "$EVAL_DESIGN_SCOPE" in
+      strict|standard) ;;
+      *) echo "error: --eval-design must be one of strict, standard (got '$EVAL_DESIGN_SCOPE')" >&2; exit 1 ;;
+    esac
+  fi
+  if [ "$HOOK_DESIGN_SET" -eq 1 ]; then
+    case "$HOOK_DESIGN_SCOPE" in
+      strict|standard) ;;
+      *) echo "error: --hook-design must be one of strict, standard (got '$HOOK_DESIGN_SCOPE')" >&2; exit 1 ;;
+    esac
+  fi
+}
+
+validate_design_gate_flags
 
 # Ship delivery mode is an explicit per-task decision (AGENTS.md section 7). A
 # missing or invalid value stops the scaffold rather than silently defaulting.
@@ -776,6 +880,13 @@ if [ "$REVIEW_OF_SET" -eq 1 ]; then
   REVIEW_RECORD_LINE=$REVIEW_RECORD_LINE$'\n'
 fi
 
+DESIGN_GATES_META=
+[ "$GUARD_DESIGN_SET" -eq 0 ] || DESIGN_GATES_META="${DESIGN_GATES_META}${DESIGN_GATES_META:+ }guard=$GUARD_DESIGN_SCOPE"
+[ "$EVAL_DESIGN_SET" -eq 0 ] || DESIGN_GATES_META="${DESIGN_GATES_META}${DESIGN_GATES_META:+ }eval=$EVAL_DESIGN_SCOPE"
+[ "$HOOK_DESIGN_SET" -eq 0 ] || DESIGN_GATES_META="${DESIGN_GATES_META}${DESIGN_GATES_META:+ }hook=$HOOK_DESIGN_SCOPE"
+DESIGN_GATES_LINE=
+[ -z "$DESIGN_GATES_META" ] || DESIGN_GATES_LINE="Design gates: $DESIGN_GATES_META"$'\n\n'
+
 IFS= read -r -d '' TASK_SECTION <<EOF || true
 # Task
 ## Captain's intent
@@ -784,7 +895,7 @@ IFS= read -r -d '' TASK_SECTION <<EOF || true
 ## Firstmate spec
 ${REVIEW_RECORD_LINE}{FIRSTMATE_SPEC}
 
-Egress needs: []
+${DESIGN_GATES_LINE}Egress needs: []
 
 ### Out of scope
 EOF
@@ -963,6 +1074,23 @@ RULE1=$(fm_ship_rule_one "$MODE" "$ID" "$BRANCH" "$FORGE" "$BASE_BRANCH") || exi
 DOD=$(fm_dod_block "$MODE" "$ID" "$BRANCH" "$FORGE" "$BASE_BRANCH" "$UPSTREAM_CONSENT" "$BRIEF" "$RECONCILED_SOURCE_SHA256") || exit 1
 DOD_TASK=$(fm_task_contract_section "$CONTRACT" ship)
 
+DESIGN_GATE_BLOCK=
+if [ "$GUARD_DESIGN_SCOPE" = strict ] || [ "$EVAL_DESIGN_SCOPE" = strict ] || [ "$HOOK_DESIGN_SCOPE" = strict ]; then
+  DESIGN_GATE_BLOCK=$'## Design-gate pre-code and evidence contract\n'
+  DESIGN_GATE_BLOCK+="Declared scopes: ${DESIGN_GATES_META}."$'\n'
+  # shellcheck disable=SC2016  # Backticks are literal Markdown instructions for the reading worker.
+  DESIGN_GATE_BLOCK+='Before any edit or commit, complete the pre-code plan (`design.md`, `case-plan.md`, `case-plan.json`, `case-plan.sha256` and for Row 2 `eval-plan.json`, `eval-plan.sha256`) and obtain supervisor-minted pre-code attestation (`bin/fm-guard-readiness.py run-pre-code-check`, never forge `pre-code-check.md` or `state/<id>.pre-code-seal.json`).'$'\n'
+  if [ "$EVAL_DESIGN_SCOPE" = strict ]; then
+    # shellcheck disable=SC2016  # Backticks are literal Markdown instructions for the reading worker.
+    DESIGN_GATE_BLOCK+='Row 2 (`eval-design`) held-out cases, answer key, rubric, and calibration assets reside under supervisor-protected `config/eval-custody/<eval_id>/` (read-denied to the worker); request supervisor `bin/fm-guard-readiness.py run-eval` to produce `state/<id>.eval-runner-receipt.json` before verification with canonical `check_evidence.py`.'$'\n'
+  fi
+  if [ "$HOOK_DESIGN_SCOPE" = strict ]; then
+    # shellcheck disable=SC2016  # Backticks are literal Markdown instructions for the reading worker.
+    DESIGN_GATE_BLOCK+='Row 3 (`hook-design`) requires `hook_surface` (harness, event interception surface, registration, role, timeout_disposition, and `failure_mode_cases` across all five categories mapped to `criteria_trace`) in `case-plan.json`.'$'\n'
+  fi
+  DESIGN_GATE_BLOCK+=$'\n'
+fi
+
 cat > "$BRIEF" <<EOF
 $DISPATCH_PROJECT
 
@@ -1023,7 +1151,7 @@ $WAIT_BLOCK$INBOX_SECTION
 A project's \`AGENTS.md\` or \`CLAUDE.md\` is loaded into every agent session in that project, so edit it only to correct information that is factually wrong - including information your own change made wrong - and never to add knowledge because it is missing.
 A correction edits only the wrong text: do not run \`$FM_ROOT/bin/fm-ensure-agents-md.sh\`, create either file, or add sections, headings, or pointers alongside it.
 
-$DOD
+$DESIGN_GATE_BLOCK$DOD
 
 $DOD_TASK
 EOF
