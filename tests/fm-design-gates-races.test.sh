@@ -440,6 +440,64 @@ JSON
     assert_contains "$out" "protected canonical check_evidence.py not found" "FM_TEST_SEAM=0 refusal missing expected diagnostic"
   fi
 
+  # Promoted readiness-verified pack check also passes cleanly under TMPDIR=/tmp
+  local pack_dir="$home/state/t-r6.readiness-verified/$head.pack"
+  mkdir -p "$pack_dir"
+  cp "$rec/case-plan.json" "$rec/case-plan.sha256" "$rec/design.md" "$rec/pre-code-check.md" \
+    "$rec/eval-plan.json" "$rec/eval-plan.sha256" "$rec/readiness.json" "$pack_dir/"
+  out=$(HOME="$TMP_ROOT/spoof-home" FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" \
+    python3 "$GATE" check --auto --json --record-dir "$pack_dir" --live-data-dir "$rec" --repo-dir "$repo" --base "$base" --head "$head" \
+    --task-id t-r6 --state-dir "$home/state" --eval-scope strict --config-file "$cfg" --require-seal \
+    --freeze-snapshot "$home/state/t-r6.readiness-verified/$head.json" --pr-url "$AUTO_URL" --base-tip "$base" --snapshot-nonce "0123456789abcdef0123456789abcdef") \
+    || fail "R6 promoted readiness-verified pack check must pass: $out"
+  "$JQ_BIN" -e '.ok == true and (.active_rows | index("eval") != null)' <<<"$out" >/dev/null \
+    || fail "R6 promoted pack check expected ok:true + eval row: $out"
+  rm -rf "$home/state/t-r6.readiness-verified"
+
+  # Explicit --trusted-eval-receipt inside temp path, arbitrary temp --state-dir, worker-writable fm-<task_id>*, and repo/record receipts must refuse
+  rc=0
+  out=$(FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" \
+    python3 "$GATE" check --auto --json --record-dir "$rec" --repo-dir "$repo" --base "$base" --head "$head" \
+    --task-id t-r6 --state-dir "$home/state" --trusted-eval-receipt "$home/state/t-r6.eval-runner-receipt.json" \
+    --eval-scope strict --config-file "$cfg" --require-seal 2>&1) || rc=$?
+  [ "$rc" -ne 0 ] || fail "explicit --trusted-eval-receipt in temp path must refuse"
+  assert_contains "$out" "cannot sit inside worker-writable or temp paths" "explicit temp receipt refusal missing expected diagnostic"
+
+  mkdir -p "$cdir/evil-state"
+  cp "$home/state/t-r6.eval-runner-receipt.json" "$cdir/evil-state/t-r6.eval-runner-receipt.json"
+  cp "$home/state/t-r6.pre-code-seal.json" "$cdir/evil-state/t-r6.pre-code-seal.json"
+  cp "$home/state/t-r6.pre-code-session-r1.jsonl" "$cdir/evil-state/t-r6.pre-code-session-r1.jsonl"
+  rc=0
+  out=$(FM_HOME="$home" FM_STATE_OVERRIDE="$cdir/evil-state" FM_CONFIG_OVERRIDE="$home/config" \
+    python3 "$GATE" check --auto --json --record-dir "$rec" --repo-dir "$repo" --base "$base" --head "$head" \
+    --task-id t-r6 --state-dir "$cdir/evil-state" --eval-scope strict --config-file "$cfg" --require-seal 2>&1) || rc=$?
+  [ "$rc" -ne 0 ] || fail "arbitrary temp --state-dir outside sibling home/state must refuse"
+  assert_contains "$out" "cannot sit inside worker-writable or temp paths" "arbitrary temp state_dir refusal missing expected diagnostic"
+
+  local wtmp_home="$cdir/fm-t-r6/home"
+  mkdir -p "$wtmp_home/data"
+  cp -R "$rec" "$wtmp_home/data/t-r6"
+  cp -R "$home/state" "$wtmp_home/state"
+  cp -R "$home/config" "$wtmp_home/config"
+  rc=0
+  out=$(TMPDIR="$cdir" FM_HOME="$wtmp_home" FM_STATE_OVERRIDE="$wtmp_home/state" FM_CONFIG_OVERRIDE="$wtmp_home/config" \
+    python3 "$GATE" check --auto --json --record-dir "$wtmp_home/data/t-r6" --repo-dir "$repo" --base "$base" --head "$head" \
+    --task-id t-r6 --state-dir "$wtmp_home/state" --eval-scope strict --config-file "$cfg" --require-seal 2>&1) || rc=$?
+  [ "$rc" -ne 0 ] || fail "worker-writable fm-<task_id> receipt must refuse"
+  assert_contains "$out" "cannot sit inside worker-writable or temp paths" "fm-<task_id> receipt refusal missing expected diagnostic"
+
+  cp "$home/state/t-r6.eval-runner-receipt.json" "$rec/t-r6.eval-runner-receipt.json"
+  cp "$home/state/t-r6.eval-runner-receipt.json" "$repo/t-r6.eval-runner-receipt.json"
+  for bad_rcpt in "$rec/t-r6.eval-runner-receipt.json" "$repo/t-r6.eval-runner-receipt.json"; do
+    rc=0
+    out=$(FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" \
+      python3 "$GATE" check --auto --json --record-dir "$rec" --repo-dir "$repo" --base "$base" --head "$head" \
+      --task-id t-r6 --state-dir "$home/state" --trusted-eval-receipt "$bad_rcpt" --eval-scope strict --config-file "$cfg" --require-seal 2>&1) || rc=$?
+    [ "$rc" -ne 0 ] || fail "receipt inside worker-writable $bad_rcpt must refuse"
+    assert_contains "$out" "cannot sit inside worker-writable or temp paths" "worker-writable receipt refusal missing expected diagnostic"
+  done
+  rm -f "$rec/t-r6.eval-runner-receipt.json" "$repo/t-r6.eval-runner-receipt.json"
+
   # Contaminated repo commit containing held-out-cases.jsonl fails closed
   cp "$cust_dir/held-out-cases.jsonl" "$repo/leak.jsonl"
   r6_git "$repo" add leak.jsonl

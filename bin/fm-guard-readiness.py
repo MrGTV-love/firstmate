@@ -262,6 +262,85 @@ def _is_under_any(path_real, roots):
     return False
 
 
+def _temp_root_paths(pw_tmp):
+    """Return configured and OS temporary root directory paths."""
+    return [r for r in ("/tmp", "/private/tmp", "/var/tmp", os.environ.get("TMPDIR", ""), pw_tmp) if r and r != "/"]
+
+
+def _is_worker_writable_task_temp(path_obj, task_id, temp_roots, pw_tmp):
+    """Return True when path_obj resides inside a worker-writable task or harness temp tree."""
+    pw_tmp_real = os.path.realpath(pw_tmp) if pw_tmp else ""
+    uid_claude_prefix = f"claude-{os.getuid()}"
+    for cand_raw in dict.fromkeys([os.path.abspath(str(path_obj)), os.path.realpath(str(path_obj))]):
+        cand_p = Path(cand_raw)
+        for tr in temp_roots:
+            for tr_form in dict.fromkeys([os.path.abspath(str(tr)), os.path.realpath(str(tr))]):
+                if tr_form == "/":
+                    continue
+                if cand_raw != tr_form and not cand_raw.startswith(tr_form.rstrip("/") + "/"):
+                    continue
+                rel_parts = cand_p.relative_to(tr_form).parts
+                if not rel_parts or rel_parts[0] == uid_claude_prefix:
+                    return True
+                if task_id:
+                    if tr_form in (pw_tmp, pw_tmp_real) and task_id in rel_parts[0]:
+                        return True
+                    if any(seg.startswith(f"fm-{task_id}") for seg in rel_parts):
+                        return True
+    return False
+
+
+def _is_isolated_test_home_state_receipt(receipt_path, ctx, record_dir, temp_roots):
+    """Permit temp-located receipt only at canonical <home>/state/<task>.eval-runner-receipt.json."""
+    state_dir = ctx.get("state_dir")
+    task_id = ctx.get("task_id") or ""
+    if state_dir is None or not task_id or state_dir.name != "state":
+        return False
+    rdir = Path(os.path.abspath(str(record_dir)))
+    if (
+        os.path.islink(str(state_dir))
+        or os.path.islink(str(receipt_path))
+        or os.path.islink(str(rdir))
+        or os.path.islink(str(rdir.parent))
+    ):
+        return False
+    try:
+        expected_receipt = state_dir / f"{task_id}.eval-runner-receipt.json"
+        if os.path.realpath(str(receipt_path)) != os.path.realpath(str(expected_receipt)):
+            return False
+        state_parent_real = os.path.realpath(str(state_dir.parent))
+        rdir_real = Path(os.path.realpath(str(rdir)))
+    except OSError:
+        return False
+    if state_parent_real in {os.path.realpath(str(t)) for t in temp_roots}:
+        return False
+    if rdir_real.parent.name == "data":
+        return rdir_real.name == task_id and os.path.realpath(str(state_dir)) == os.path.realpath(str(rdir_real.parent.parent / "state"))
+    if rdir_real.parent.name == f"{task_id}.readiness-verified":
+        return os.path.realpath(str(state_dir)) == os.path.realpath(str(rdir_real.parent.parent))
+    return False
+
+
+def _is_forbidden_eval_receipt(receipt_path, ctx, repo_dir, record_dir, data_dir, pw_tmp, explicit_rec, live_data_dir=None):
+    """Return True when eval receipt sits inside worker-writable, explicit temp, or non-sibling temp paths."""
+    state_dir = ctx.get("state_dir")
+    state_data_dir = (state_dir.parent / "data") if state_dir is not None else None
+    live_data_parent = Path(live_data_dir).parent if live_data_dir and Path(live_data_dir).parent.name == "data" else None
+    worker_roots = [repo_dir, record_dir, data_dir, live_data_dir, live_data_parent, state_data_dir]
+    if _is_under_any(receipt_path, worker_roots):
+        return True
+    if os.path.islink(str(receipt_path)) or (not explicit_rec and state_dir is not None and os.path.islink(str(state_dir))):
+        return True
+    temp_roots = _temp_root_paths(pw_tmp)
+    if not _is_under_any(receipt_path, temp_roots):
+        return False
+    if explicit_rec:
+        return True
+    if _is_worker_writable_task_temp(receipt_path, ctx.get("task_id") or "", temp_roots, pw_tmp):
+        return True
+    return not _is_isolated_test_home_state_receipt(receipt_path, ctx, record_dir, temp_roots)
+
+
 def _strict_int_nonneg(val):
     return isinstance(val, int) and not isinstance(val, bool) and val >= 0
 
@@ -1715,10 +1794,10 @@ def verify_eval_readiness(args, record_dir, repo_dir, head, ctx, readiness, seal
         reasons.append("supervisor eval runner receipt (state/<id>.eval-runner-receipt.json) is missing")
         return reasons, ep_sha
     explicit_rec = bool(getattr(args, "trusted_eval_receipt", "") or "")
-    forbidden_rec = [repo_dir, record_dir, data_dir, "/tmp", "/private/tmp", "/var/tmp"]
-    if explicit_rec:
-        forbidden_rec.extend([os.environ.get("TMPDIR", ""), pw_tmp])
-    if _is_under_any(receipt_path, forbidden_rec):
+    live_data_dir = getattr(args, "live_data_dir", "") or ""
+    if _is_forbidden_eval_receipt(
+        receipt_path, ctx, repo_dir, record_dir, data_dir, pw_tmp, explicit_rec, live_data_dir=live_data_dir
+    ):
         reasons.append(f"eval runner receipt {receipt_path} cannot sit inside worker-writable or temp paths")
         return reasons, ep_sha
     try:
