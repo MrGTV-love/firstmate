@@ -401,7 +401,8 @@ class Dsh:
             {"id": "tool-subagent-control", "disabled": True},
             {"id": "tool-subagent-list-agents", "disabled": True},
             {"id": "tool-bash", "disabled": True},
-            {"id": "tool-shell", "disabled": True},
+            {"id": "tool-pwsh", "disabled": True},
+            {"id": "tool-jobs", "disabled": True},
         ]
         self.patch.write_text(json.dumps(patch_doc) + "\n", encoding="utf-8")
         env = {**clean_env(), "DSH_PERMISSION_MODE": "danger-full-access", "DSH_TUI_NO_LAUNCHPAD": "1"}
@@ -487,7 +488,7 @@ class Dsh:
             if entry.get("type") != "tool/call":
                 continue
             name = str((entry.get("data") or {}).get("name", ""))
-            if name in ("bash", "Bash", "shell", "exec"):
+            if name in ("bash", "Bash", "pwsh", "shell", "exec"):
                 found.append(name)
         return found
 

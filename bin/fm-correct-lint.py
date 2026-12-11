@@ -50,7 +50,7 @@ OMP_TOOLS_RE = re.compile(r'"--tools"\s*,\s*"([^"]+)"')
 ALLOW_PR_MATRIX_RE = re.compile(
     r"correct-lint:\s*allow-pr-matrix\s+reason=(\S+.*?)\s+expires=(\d{4}-\d{2}-\d{2})\s+approved-by=([A-Za-z0-9._-]+)"
 )
-PR_TRIGGER_LINE_RE = re.compile(r"^\s*['\"]?pull_request['\"]?\s*:")
+PR_TRIGGER_LINE_RE = re.compile(r"^\s*['\"]?pull_request(?:_target)?['\"]?\s*:")
 KNOWN_PROTECTED_CLASSES = ("destructive", "irreversible", "security-sensitive")
 
 
@@ -213,11 +213,11 @@ def _workflow_has_pull_request_trigger(text: str) -> bool:
             if triggers is None and True in doc:
                 triggers = doc[True]
             if isinstance(triggers, dict):
-                return "pull_request" in triggers
+                return "pull_request" in triggers or "pull_request_target" in triggers
             if isinstance(triggers, list):
-                return "pull_request" in triggers
+                return "pull_request" in triggers or "pull_request_target" in triggers
             if isinstance(triggers, str):
-                return triggers == "pull_request"
+                return triggers in ("pull_request", "pull_request_target")
             return False
     in_on = False
     for raw in text.splitlines():
