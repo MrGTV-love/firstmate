@@ -115,11 +115,16 @@ class TestPrGateCore(unittest.TestCase):
         self.assertIn("tests/fm-test-run-splits.test.sh", sel_t)
         sel_m = pr_gate.select_changed_tests(REPO_ROOT, ["tests/manifests/families/pr-forge.tests"], weights)
         self.assertIn("tests/fm-test-run-splits.test.sh", sel_m)
-        # Negative scoping: docs-only or unrelated bin/ edits do not widen to splits or spawn guard
+        sel_h = pr_gate.select_changed_tests(REPO_ROOT, ["tests/fm-pr-merge-helpers.sh"], weights)
+        self.assertIn("tests/fm-test-run-splits.test.sh", sel_h)
+        # Negative scoping: docs-only or unrelated bin/ edits do not widen to splits or companions
         sel_doc = pr_gate.select_changed_tests(REPO_ROOT, ["README.md"], weights)
         self.assertEqual(sel_doc, [])
         sel_other = pr_gate.select_changed_tests(REPO_ROOT, ["bin/fm-lint.sh"], weights)
         self.assertNotIn("tests/fm-spawn-claude-api-key-guard.test.sh", sel_other)
+        self.assertNotIn("tests/fm-pr-merge-checks.test.sh", sel_other)
+        self.assertNotIn("tests/fm-pr-merge-forges.test.sh", sel_other)
+        self.assertNotIn("tests/fm-pr-close-items.test.sh", sel_other)
         self.assertNotIn("tests/fm-test-run-splits.test.sh", sel_other)
 
     def test_fail_on_skip_converts_exit_0_to_ci_outage(self):

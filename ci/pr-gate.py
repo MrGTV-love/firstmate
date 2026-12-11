@@ -448,6 +448,9 @@ def select_changed_tests(
             cand = f"tests/{stem}.test.sh"
             if (repo / cand).is_file() and not is_live_only_test(cand):
                 selected.add(cand)
+            splits = "tests/fm-test-run-splits.test.sh"
+            if (repo / splits).is_file() and not is_live_only_test(splits):
+                selected.add(splits)
 
     return sorted(selected)
 
