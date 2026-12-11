@@ -323,10 +323,10 @@ def expect_refused(fn, code_prefix, msg):
     raise AssertionError(f"{msg}: expected refusal {code_prefix}, got success")
 
 def assert_bare_only_worktree_list(bare_d, label):
-    wt_out = rgit(bare_d, "worktree", "list")
-    wt_lines = [ln for ln in wt_out.splitlines() if ln.strip()]
-    assert len(wt_lines) == 1 and wt_lines[0].endswith(" (bare)"), f"{label}: unexpected worktree list in {bare_d}: {wt_out!r}"
-    assert os.path.samefile(wt_lines[0][:-len(" (bare)")], str(bare_d)), f"{label}: bare path mismatch {wt_lines[0]!r} vs {bare_d!r}"
+    wt_out = rgit(bare_d, "worktree", "list", "--porcelain")
+    wt_blocks = [b.splitlines() for b in wt_out.strip().split("\n\n") if b.strip()]
+    assert len(wt_blocks) == 1 and wt_blocks[0][0].startswith("worktree ") and "bare" in wt_blocks[0], f"{label}: unexpected worktree list in {bare_d}: {wt_out!r}"
+    assert os.path.samefile(wt_blocks[0][0][len("worktree "):], str(bare_d)), f"{label}: bare path mismatch {wt_blocks[0]!r} vs {bare_d!r}"
 
 def make_upstream(name):
     up = work / f"{name}-upstream.git"
