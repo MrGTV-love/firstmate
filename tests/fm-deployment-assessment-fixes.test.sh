@@ -67,7 +67,7 @@ PY
     printf 'name: ci\n' > "$dir/.github/workflows/ci.yml"
     for f in bin/fm-pr-merge.sh bin/fm-pr-auto-review.py bin/fm-pr-check.sh bin/fm-fast-guards.sh bin/fm-test-size-guard.sh docs/guards/registry.json; do
       mkdir -p "$dir/$(dirname "$f")"
-      printf '#!/usr/bin/env bash\nexit 0\n' > "$dir/$f"
+      [ "$f" = docs/guards/registry.json ] && printf '{"guards":[]}\n' > "$dir/$f" || printf '#!/usr/bin/env bash\nexit 0\n' > "$dir/$f"
     done
   fi
   git -C "$dir" add .
@@ -123,7 +123,7 @@ SH
 }
 
 da_pr_case() {
-  local name=$1 repo_mode=${2:-firstmate} scope_line=${3:-'- Scope: `src/app.py`.'} yolo=${4:-off}
+  local name=$1 repo_mode=${2:-firstmate} scope_line=${3:-'- Scope: `src/app.py`.'} yolo=${4:-off} extra_meta=${5:-}
   local case_dir sha
   case_dir=$(make_case "$name")
   rm -rf "$case_dir/wt" "$case_dir/project" "$case_dir/fakebin/git"
@@ -142,7 +142,7 @@ da_pr_case() {
   fm_write_meta "$case_dir/state/task-x1.meta" \
     "window=fm-task-x1" "endpoint_task_id=task-x1" "worktree=$case_dir/wt" "project=$case_dir/project" \
     "kind=ship" "model=gpt-5.1-codex" "branch=fm/fixture" "mode=direct-PR" "yolo=$yolo" \
-    "pr=$AUTO_URL" "contract=$case_dir/home/data/task-x1/contract.md@$sha"
+    "pr=$AUTO_URL" "contract=$case_dir/home/data/task-x1/contract.md@$sha" ${extra_meta:+"$extra_meta"}
   auto_write_brief "$case_dir" "$(printf 'contract=%s/home/data/task-x1/contract.md\n### Mandatory items\n' "$case_dir"; auto_dod_item U1 'U1.' ; auto_dod_item C1 'C1.'; auto_dod_item C2 'C2.'; auto_dod_item C3 'C3.')"
   cat > "$case_dir/home/config/crew-dispatch.json" <<JSON
 {"rules":[{"when":"Isolated independent quality review of a specific pull request","use":[{"harness":"omp","model":"$AUTO_TERRA"},{"harness":"claude","model":"$AUTO_SONNET"}],"fallback":[{"harness":"dsh","model":"$AUTO_DEEPSEEK"}]}]}
@@ -969,17 +969,18 @@ PY
     --data-dir "$home/data" --task-id t-d6 --target bin/fm-pr-merge.sh >/dev/null 2>&1 || rc=$?
   [ "$rc" -ne 0 ] || fail "T05 Excluded: bin/fm-pr-merge.sh must fail closed"
 
-  local cpr; cpr=$(da_pr_case t05-pr-tmpl vernant '- Scope: `src/app.py`.' on)
+  local cpr cpr_out=''; cpr=$(da_pr_case t05-pr-tmpl vernant '- Scope: `src/app.py`.' on guard_design_scope=exempt-p12)
   printf '%s\n' "$tmpl_bytes" > "$cpr/home/data/task-x1/contract.md"
   da_pin_meta "$cpr/state/task-x1.meta" "$cpr/home/data/task-x1/contract.md"
   da_commit_file "$cpr/wt" ".github/workflows/ci.yml" "# unapproved"
   da_publish_pr "$cpr" "$cpr/h1"
   record_review "$cpr" "$AUTO_URL" "$(cat "$cpr/h1")" --reader-model "$AUTO_SONNET" >/dev/null
-  rc=0; run_pr_merge "$cpr" task-x1 "$AUTO_URL" >/dev/null 2>&1 || rc=$?
+  rc=0; cpr_out=$(run_pr_merge "$cpr" task-x1 "$AUTO_URL" 2>&1) || rc=$?
   [ "$rc" -ne 0 ] || fail "T05 fm-pr-merge must reject template contract on .github/workflows/ci.yml"
+  assert_contains "$cpr_out" "enforcement-plane refused" "T05 blocked template PR wrong reason: $cpr_out"
   ! grep -q '^pr merge ' "$cpr/gh.log" || fail "T05 blocked PR invoked gh pr merge"
 
-  local cpr_ok; cpr_ok=$(da_pr_case t05-pr-only-dot firstmate '- Scope: `bin/fm-pr-merge.sh` only.' on)
+  local cpr_ok; cpr_ok=$(da_pr_case t05-pr-only-dot firstmate '- Scope: `bin/fm-pr-merge.sh` only.' on guard_design_scope=exempt-p12)
   da_commit_file "$cpr_ok/wt" "bin/fm-pr-merge.sh" "# authorized fix"
   da_publish_pr "$cpr_ok" "$cpr_ok/h1"
   record_review "$cpr_ok" "$AUTO_URL" "$(cat "$cpr_ok/h1")" --reader-model "$AUTO_SONNET" >/dev/null
