@@ -8821,6 +8821,10 @@
       "sites": [
         {
           "file": "bin/fm-test-run.sh",
+          "match": "die \"refused: local broad test sweep override (FM_TEST_ALLOW_LOCAL_SWEEP=1) is disabled for task worker"
+        },
+        {
+          "file": "bin/fm-test-run.sh",
           "match": "die \"refused: local broad test sweep (--$MODE, $script_count script(s)) is disabled outside CI"
         },
         {

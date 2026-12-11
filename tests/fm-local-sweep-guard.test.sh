@@ -166,10 +166,17 @@ test_explicit_multi_script_and_worker_override_refuse() {
     PROBE_LOG="$TMP/ran.log" bash bin/fm-test-run.sh --changed --base HEAD 2>&1) || RC=$?
   [ "$RC" -ne 0 ] || fail "worker FM_TASK_ID + FM_TEST_ALLOW_LOCAL_SWEEP=1 --changed must refuse, got rc=0: $OUT"
   case "$OUT" in
-    *"task worker FM_TASK_ID=worker-718 cannot override locally"*) ;;
+    *"FM_TEST_ALLOW_LOCAL_SWEEP=1"*"FM_TASK_ID=worker-718"*) ;;
     *) fail "worker refusal lacked worker-override denial message: $OUT" ;;
   esac
   [ ! -e "$TMP/ran.log" ] || fail "worker refused --changed must not execute any script"
+
+  # Even a single explicit script must refuse when a worker sets FM_TEST_ALLOW_LOCAL_SWEEP=1.
+  RC=0
+  OUT=$(cd "$wt" && env -u CI -u GITHUB_ACTIONS FM_TASK_ID=worker-718 FM_TEST_ALLOW_LOCAL_SWEEP=1 \
+    PROBE_LOG="$TMP/ran.log" bash bin/fm-test-run.sh tests/fm-probe.test.sh 2>&1) || RC=$?
+  [ "$RC" -ne 0 ] || fail "worker FM_TASK_ID + FM_TEST_ALLOW_LOCAL_SWEEP=1 on 1 script must refuse, got rc=0: $OUT"
+  [ ! -e "$TMP/ran.log" ] || fail "worker refused override on 1 script must not execute any script"
 
   RC=0
   OUT=$(cd "$wt" && env -u CI -u GITHUB_ACTIONS FM_TASK_ID=worker-718 FM_TEST_ALLOW_LOCAL_SWEEP=1 \
@@ -181,7 +188,7 @@ test_explicit_multi_script_and_worker_override_refuse() {
   local cfg_dir="$TMP/cfg-3754"
   mkdir -p "$cfg_dir"
   cat >"$cfg_dir/bad-3754.md" <<'MD'
-Run `FM_TEST_ALLOW_LOCAL_SWEEP=1 bash bin/fm-test-run.sh --all` or `docker compose run --rm api pytest tests/parity/` locally.
+Run `FM_TEST_ALLOW_LOCAL_SWEEP=1 bash bin/fm-test-run.sh --all` or `docker compose run --rm api npm test` locally.
 MD
   RC=0
   OUT=$(python3 "$ROOT/bin/fm-sweep-config-lint.py" --root "$ROOT" --brief "$cfg_dir/bad-3754.md" 2>&1) || RC=$?

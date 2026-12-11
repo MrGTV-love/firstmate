@@ -507,6 +507,9 @@ refuse_local_sweep() {
     script_count=$((script_count + 1))
   done
   if [ -n "$worker_id" ]; then
+    if [ "${FM_TEST_ALLOW_LOCAL_SWEEP:-0}" = 1 ]; then
+      die "refused: local broad test sweep override (FM_TEST_ALLOW_LOCAL_SWEEP=1) is disabled for task worker FM_TASK_ID=$worker_id outside CI; run only targeted touched scripts without the override or push for exact-head CI"
+    fi
     override_hint=" (task worker FM_TASK_ID=$worker_id cannot override locally)"
   elif [ "${FM_TEST_ALLOW_LOCAL_SWEEP:-0}" = 1 ]; then
     return 0

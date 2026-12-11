@@ -141,17 +141,17 @@ test_review_runner_no_shell_tools() {
   local repo out rc
   repo=$(make_repo runner-noshell)
 
-  # Red case (firstmate#720): granting Bash to Claude or bash to Omp must fail.
+  # Red case (firstmate#720): granting Bash to Claude (tuple or list) or bash to Omp (double or single quotes) must fail.
   cat >"$repo/bin/fm-review-runner.py" <<'PY'
-TOOLS = ("Read", "Write", "Edit", "Glob", "Grep", "Bash", "Skill")
-OMP_CMD = ["--tools", "read,bash,write,edit,grep,glob"]
+TOOLS = ["Read", "Write", "Edit", "Glob", "Grep", "Bash", "Skill"]
+OMP_CMD = ['--tools', 'read,bash,write,edit,grep,glob']
 PROMPT = "Protected classes are destructive, irreversible, and security-sensitive."
 PY
   rc=0
   out=$(python3 "$LINT" --root "$repo" --base main 2>&1) || rc=$?
   [ "$rc" -eq 1 ] || fail "expected exit 1 when fm-review-runner grants Bash/bash, got $rc: $out"
   case "$out" in
-    *'TOOLS grants Bash'*'Omp --tools grants bash/shell'*) ;;
+    *'TOOLS grants shell tool(s) (Bash)'*'Omp --tools grants shell tool(s) (bash)'*) ;;
     *) fail "expected errors for both Claude TOOLS and Omp --tools, got: $out" ;;
   esac
 
@@ -213,6 +213,35 @@ YAML
     *'allow-pr-matrix exception expired on 2026-12-10'*) ;;
     *) fail "expected expired exception error, got: $out" ;;
   esac
+
+  # Red case: excepted pull_request followed by unapproved pull_request_target fails.
+  cat >"$repo/.github/workflows/ci.yml" <<'YAML'
+name: CI
+on:
+  push:
+    branches: [main]
+  # correct-lint: allow-pr-matrix reason=stage2-u5-rollback expires=2026-12-18 approved-by=MrGTV-love
+  pull_request:
+    branches: [main]
+  pull_request_target:
+    branches: [main]
+YAML
+  rc=0
+  out=$(python3 "$LINT" --root "$repo" --base main --today 2026-12-11 2>&1) || rc=$?
+  [ "$rc" -eq 1 ] || fail "expected exit 1 on unapproved pull_request_target after excepted pull_request, got $rc: $out"
+  case "$out" in
+    *'.github/workflows/ci.yml:8: heavy rolling-main workflow defines pull_request'*) ;;
+    *) fail "expected error on line 8 for unapproved pull_request_target, got: $out" ;;
+  esac
+
+  # Red case: inline on: [push, pull_request] fails.
+  cat >"$repo/.github/workflows/ci.yml" <<'YAML'
+name: CI
+on: [push, pull_request]
+YAML
+  rc=0
+  out=$(python3 "$LINT" --root "$repo" --base main --today 2026-12-11 2>&1) || rc=$?
+  [ "$rc" -eq 1 ] || fail "expected exit 1 on inline on: [push, pull_request], got $rc: $out"
 
   # Green case 1: non-expired dated human-approved exception passes.
   cat >"$repo/.github/workflows/ci.yml" <<'YAML'

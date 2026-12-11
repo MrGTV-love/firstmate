@@ -80,6 +80,7 @@ CONSTITUTION = REPO / "docs" / "cold-verifier-constitution.md"
 DOD_REGISTRY = BIN / "fm-dod-registry.py"
 EMPTY_TREE_SHA1 = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 TOOLS = ("Read", "Write", "Edit", "Glob", "Grep", "Skill")
+SHELL_TOOLS = frozenset({"bash", "shell", "exec", "pwsh", "run_command"})
 KEEP_ENV = ("HOME", "PATH", "USER", "LOGNAME", "SHELL", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR", "TZ",
             "XDG_CONFIG_HOME", "TEAMCLAUDE_CONFIG", "CLAUDE_CONFIG_DIR", "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY",
             "https_proxy", "http_proxy", "no_proxy", "SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS")
@@ -221,7 +222,7 @@ class Claude:
             if entry.get("type") != "assistant" or entry.get("isSidechain") or not isinstance(message.get("content"), list):
                 continue
             for block in message["content"]:
-                if isinstance(block, dict) and block.get("type") == "tool_use" and str(block.get("name", "")) in ("Bash", "bash"):
+                if isinstance(block, dict) and block.get("type") == "tool_use" and str(block.get("name", "")).lower() in SHELL_TOOLS:
                     found.append(str(block.get("name")))
         return found
 
@@ -283,7 +284,7 @@ class Omp:
             if message.get("role") != "assistant" or not isinstance(message.get("content"), list):
                 continue
             for block in message["content"]:
-                if isinstance(block, dict) and block.get("type") == "toolCall" and str(block.get("name", "")) in ("bash", "Bash", "shell"):
+                if isinstance(block, dict) and block.get("type") == "toolCall" and str(block.get("name", "")).lower() in SHELL_TOOLS:
                     found.append(str(block.get("name")))
         return found
 
@@ -377,7 +378,7 @@ class Agy:
             if not isinstance(tool_calls, list):
                 continue
             for tc in tool_calls:
-                if isinstance(tc, dict) and str(tc.get("name", "")) in ("run_command", "bash", "Bash"):
+                if isinstance(tc, dict) and str(tc.get("name", "")).lower() in SHELL_TOOLS:
                     found.append(str(tc.get("name")))
         return found
 
@@ -488,7 +489,7 @@ class Dsh:
             if entry.get("type") != "tool/call":
                 continue
             name = str((entry.get("data") or {}).get("name", ""))
-            if name in ("bash", "Bash", "pwsh", "shell", "exec"):
+            if name.lower() in SHELL_TOOLS:
                 found.append(name)
         return found
 

@@ -29,6 +29,7 @@ Exit: 0 clean; 1 violation; 2 usage or git error.
 from __future__ import annotations
 
 import argparse
+import ast
 import datetime
 import os
 import re
@@ -50,6 +51,7 @@ OMP_TOOLS_RE = re.compile(r'"--tools"\s*,\s*"([^"]+)"')
 ALLOW_PR_MATRIX_RE = re.compile(
     r"correct-lint:\s*allow-pr-matrix\s+reason=(\S+.*?)\s+expires=(\d{4}-\d{2}-\d{2})\s+approved-by=([A-Za-z0-9._-]+)"
 )
+INLINE_ON_PR_RE = re.compile(r"^\s*['\"]?on['\"]?\s*:\s*.*?\bpull_request(?:_target)?\b")
 PR_TRIGGER_LINE_RE = re.compile(r"^\s*['\"]?pull_request(?:_target)?['\"]?\s*:")
 KNOWN_PROTECTED_CLASSES = ("destructive", "irreversible", "security-sensitive")
 
@@ -186,19 +188,40 @@ def check_review_runner_no_shell_tools(root: Path) -> list[str]:
         return []
     src = runner_path.read_text(encoding="utf-8", errors="replace")
     findings: list[str] = []
-    m = TOOLS_TUPLE_RE.search(src)
-    if m:
-        tools = {a or b for a, b in re.findall(r'"([^"]+)"|\'([^\']+)\'', m.group(1))}
-        if "Bash" in tools or "bash" in tools:
-            findings.append(
-                "bin/fm-review-runner.py: TOOLS grants Bash to Stage 2 reviewers; remove Bash so isolated reviewers stay read-only and cannot run test suites"
-            )
-    for omp_m in OMP_TOOLS_RE.finditer(src):
-        omp_tools = {t.strip().lower() for t in omp_m.group(1).split(",") if t.strip()}
-        if "bash" in omp_tools or "shell" in omp_tools:
-            findings.append(
-                "bin/fm-review-runner.py: Omp --tools grants bash/shell to Stage 2 reviewers; remove bash so isolated reviewers stay read-only"
-            )
+    banned = {"bash", "shell", "exec", "pwsh", "run_command"}
+    try:
+        tree = ast.parse(src, filename=str(runner_path))
+    except SyntaxError as exc:
+        return [f"bin/fm-review-runner.py: cannot parse Python AST to verify read-only reviewer tools: {exc}"]
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign):
+            for target in node.targets:
+                if isinstance(target, ast.Name) and target.id == "TOOLS":
+                    if isinstance(node.value, (ast.Tuple, ast.List, ast.Set)):
+                        vals = [
+                            elt.value
+                            for elt in node.value.elts
+                            if isinstance(elt, ast.Constant) and isinstance(elt.value, str)
+                        ]
+                        bad = [v for v in vals if v.lower() in banned]
+                        if bad:
+                            findings.append(
+                                f"bin/fm-review-runner.py: TOOLS grants shell tool(s) ({', '.join(bad)}) to Stage 2 reviewers; "
+                                "remove Bash so isolated reviewers stay read-only and cannot run test suites"
+                            )
+        elif isinstance(node, (ast.List, ast.Tuple)):
+            elts = node.elts
+            for idx, elt in enumerate(elts[:-1]):
+                if isinstance(elt, ast.Constant) and elt.value == "--tools":
+                    nxt = elts[idx + 1]
+                    if isinstance(nxt, ast.Constant) and isinstance(nxt.value, str):
+                        omp_tools = [t.strip() for t in nxt.value.split(",") if t.strip()]
+                        bad = [t for t in omp_tools if t.lower() in banned]
+                        if bad:
+                            findings.append(
+                                f"bin/fm-review-runner.py: Omp --tools grants shell tool(s) ({', '.join(bad)}) to Stage 2 reviewers; "
+                                "remove bash so isolated reviewers stay read-only"
+                            )
     return findings
 
 
@@ -226,6 +249,8 @@ def _workflow_has_pull_request_trigger(text: str) -> bool:
             continue
         indent = len(code) - len(code.lstrip(" "))
         if indent == 0:
+            if INLINE_ON_PR_RE.match(code):
+                return True
             in_on = bool(re.match(r"^['\"]?on['\"]?\s*:", code))
             continue
         if in_on and PR_TRIGGER_LINE_RE.match(code):
@@ -248,37 +273,38 @@ def check_no_heavy_pr_matrix_workflow(root: Path, today: datetime.date) -> list[
         if not _workflow_has_pull_request_trigger(src):
             continue
         lines = src.splitlines()
-        pr_lineno = None
-        for idx, line in enumerate(lines, 1):
-            if PR_TRIGGER_LINE_RE.match(line):
-                pr_lineno = idx
-                break
-        window = ""
-        if pr_lineno is not None:
+        rel = path.relative_to(root).as_posix()
+        trigger_lines = [
+            idx
+            for idx, line in enumerate(lines, 1)
+            if PR_TRIGGER_LINE_RE.match(line) or INLINE_ON_PR_RE.match(line)
+        ]
+        if not trigger_lines:
+            trigger_lines = [1]
+        for pr_lineno in trigger_lines:
             start = max(0, pr_lineno - 2)
             window = "\n".join(lines[start:pr_lineno])
-        rel = path.relative_to(root).as_posix()
-        m = ALLOW_PR_MATRIX_RE.search(window)
-        if not m:
-            findings.append(
-                f"{rel}:{pr_lineno or 1}: heavy rolling-main workflow defines pull_request while .github/workflows/pr-gate.yml is active; "
-                f"keep pull_request on .github/workflows/pr-gate.yml (or add a dated exception: "
-                f"# correct-lint: allow-pr-matrix reason=<why> expires=YYYY-MM-DD approved-by=<human>)"
-            )
-            continue
-        expires_str = m.group(2)
-        try:
-            expires = datetime.date.fromisoformat(expires_str)
-        except ValueError:
-            findings.append(
-                f"{rel}:{pr_lineno or 1}: invalid allow-pr-matrix expiry date '{expires_str}'; use YYYY-MM-DD"
-            )
-            continue
-        if expires < today:
-            findings.append(
-                f"{rel}:{pr_lineno or 1}: allow-pr-matrix exception expired on {expires_str}; "
-                f"remove pull_request from {rel} and use .github/workflows/pr-gate.yml"
-            )
+            m = ALLOW_PR_MATRIX_RE.search(window)
+            if not m:
+                findings.append(
+                    f"{rel}:{pr_lineno}: heavy rolling-main workflow defines pull_request while .github/workflows/pr-gate.yml is active; "
+                    f"keep pull_request on .github/workflows/pr-gate.yml (or add a dated exception: "
+                    f"# correct-lint: allow-pr-matrix reason=<why> expires=YYYY-MM-DD approved-by=<human>)"
+                )
+                continue
+            expires_str = m.group(2)
+            try:
+                expires = datetime.date.fromisoformat(expires_str)
+            except ValueError:
+                findings.append(
+                    f"{rel}:{pr_lineno}: invalid allow-pr-matrix expiry date '{expires_str}'; use YYYY-MM-DD"
+                )
+                continue
+            if expires < today:
+                findings.append(
+                    f"{rel}:{pr_lineno}: allow-pr-matrix exception expired on {expires_str}; "
+                    f"remove pull_request from {rel} and use .github/workflows/pr-gate.yml"
+                )
     return findings
 
 
