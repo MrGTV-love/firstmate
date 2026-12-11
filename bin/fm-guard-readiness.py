@@ -761,6 +761,14 @@ def classify_diff_paths(repo_dir, merge_base, head):
         err = diff.stderr.decode("utf-8", errors="replace").strip()
         return {"ok": False, "error": f"git diff failed: {err or f'exit {diff.returncode}'}"}
     raw_paths = [p.decode("utf-8", errors="surrogateescape") for p in diff.stdout.split(b"\x00") if p]
+    if not raw_paths:
+        return {
+            "ok": True,
+            "paths": [],
+            "rows": [],
+            "by_row": {"guard": [], "eval": [], "hook": []},
+            "strict_registry_diff": False,
+        }
     strict_reg_diff, reg_err = registry_has_strict_diff(repo_dir, merge_base, head)
     if reg_err:
         return {"ok": False, "error": reg_err}
@@ -1070,16 +1078,56 @@ def _derive_repo_state_candidates(repo_dir_str, repo_real):
     return enc + rep
 
 
-def _scan_state_dir_for_worktree(st_dir, repo_real):
+def _co_resident_downgrade_error(repo_real, probe_match, matches):
+    """Return an error string if selecting probe_match beside co-resident matches relaxes kind or Row 1-3 scope."""
+    _, ptid, _, pvals = probe_match
+    pkind = (pvals.get("kind") or "").strip().lower()
+    pguard = (pvals.get("guard_design_scope") or "").strip().lower()
+    peval = (pvals.get("eval_design_scope") or "").strip().lower()
+    phook = (pvals.get("hook_design_scope") or "").strip().lower()
+    for _, otid, _, ovals in matches:
+        if otid == ptid:
+            continue
+        okind = (ovals.get("kind") or "").strip().lower()
+        oguard = (ovals.get("guard_design_scope") or "").strip().lower()
+        oeval = (ovals.get("eval_design_scope") or "").strip().lower()
+        ohook = (ovals.get("hook_design_scope") or "").strip().lower()
+        if pkind == "scout" and okind != "scout":
+            return f"multiple state/*.meta entries claim worktree {repo_real}"
+        if (
+            (oguard == "strict" and pguard != "strict")
+            or (oeval == "strict" and peval != "strict")
+            or (ohook == "strict" and phook != "strict")
+        ):
+            return f"multiple state/*.meta entries claim worktree {repo_real}"
+        if pguard == "exempt-p12" and okind != "scout" and oguard != "exempt-p12":
+            return f"multiple state/*.meta entries claim worktree {repo_real}"
+    return None
+
+
+def _is_unrelaxed_ship_meta(vals):
+    kind = (vals.get("kind") or "").strip().lower()
+    guard = (vals.get("guard_design_scope") or "").strip().lower()
+    ev = (vals.get("eval_design_scope") or "").strip().lower()
+    hk = (vals.get("hook_design_scope") or "").strip().lower()
+    return kind in ("", "ship") and guard not in ("standard", "exempt-p12") and ev != "standard" and hk != "standard"
+
+
+def _scan_state_dir_for_worktree(st_dir, repo_real, allow_same_home_tid=""):
     """Return ([(st_dir, tid, meta_path, vals)], error)."""
     if not st_dir or os.path.islink(str(st_dir)) or not os.path.isdir(str(st_dir)) or not repo_real:
         return [], None
     matches = []
+    first_unreadable_other = None
     for fn in sorted(os.listdir(str(st_dir))):
         if not fn.endswith(".meta"):
             continue
+        tid = fn[:-5]
         cand_m = Path(st_dir) / fn
+        is_probe = bool(allow_same_home_tid and tid == allow_same_home_tid)
         if os.path.islink(str(cand_m)):
+            if is_probe:
+                return [], f"task metadata {cand_m} must not be a symlink"
             try:
                 raw_txt = cand_m.read_text(encoding="utf-8", errors="replace")
             except OSError:
@@ -1090,20 +1138,40 @@ def _scan_state_dir_for_worktree(st_dir, repo_real):
         vals, verr = _read_meta_scopes_strict(cand_m)
         if verr or not vals:
             if verr:
+                if is_probe:
+                    return [], verr
                 try:
                     raw, _ = read_regular_file(cand_m)
                     for ln in raw.decode("utf-8", errors="replace").splitlines():
                         if ln.startswith("worktree=") and os.path.realpath(ln.split("=", 1)[1].strip()) == repo_real:
                             return [], verr
                 except OSError:
-                    pass
+                    if first_unreadable_other is None:
+                        first_unreadable_other = verr
             continue
         mw = vals.get("worktree", "")
         if mw and os.path.realpath(mw) == repo_real:
-            matches.append((Path(st_dir), fn[:-5], cand_m, vals))
+            matches.append((Path(st_dir), tid, cand_m, vals))
+    if not allow_same_home_tid:
+        if first_unreadable_other is not None:
+            return [], first_unreadable_other
+        if len(matches) > 1:
+            return [], f"multiple state/*.meta entries claim worktree {repo_real}"
+        return matches, None
+    probe_match = next((m for m in matches if m[1] == allow_same_home_tid), None)
+    if probe_match is None:
+        if first_unreadable_other is not None:
+            return [], first_unreadable_other
+        if len(matches) > 1:
+            return [], f"multiple state/*.meta entries claim worktree {repo_real}"
+        return matches, None
+    if first_unreadable_other is not None and not _is_unrelaxed_ship_meta(probe_match[3]):
+        return [], first_unreadable_other
     if len(matches) > 1:
-        return [], f"multiple state/*.meta entries claim worktree {repo_real}"
-    return matches, None
+        dw_err = _co_resident_downgrade_error(repo_real, probe_match, matches)
+        if dw_err:
+            return [], dw_err
+    return [probe_match], None
 
 
 def _resolve_state_context(args):
@@ -1149,17 +1217,33 @@ def _resolve_state_context(args):
         enc_states, rep_states, has_pool_seg, drv_err = _derive_repo_state_groups(repo_dir_str, repo_real)
         if drv_err:
             context_error = drv_err
+        existing_state_keys = set()
+        for c in (
+            explicit_state,
+            state_ovr,
+            fm_home_st,
+            str(rec_sib_st) if rec_sib_st is not None else "",
+            *(str(s) for s in rep_states),
+        ):
+            if not c:
+                continue
+            c_abs = os.path.abspath(str(c))
+            if os.path.islink(c_abs):
+                existing_state_keys.add(f"symlink:{c_abs}")
+            elif os.path.isdir(c_abs):
+                existing_state_keys.add(_canon_path(c_abs))
+        same_home_tid = probe_tid if (not has_pool_seg and not enc_states and probe_tid and len(existing_state_keys) <= 1) else ""
         enc_matches, rep_matches = [], []
         if not context_error:
             for st in enc_states:
-                ms, merr = _scan_state_dir_for_worktree(st, repo_real)
+                ms, merr = _scan_state_dir_for_worktree(st, repo_real, allow_same_home_tid="")
                 if merr:
                     context_error = merr
                     break
                 enc_matches.extend(ms)
         if not context_error:
             for st in rep_states:
-                ms, merr = _scan_state_dir_for_worktree(st, repo_real)
+                ms, merr = _scan_state_dir_for_worktree(st, repo_real, allow_same_home_tid=same_home_tid)
                 if merr:
                     context_error = merr
                     break
@@ -1257,7 +1341,7 @@ def _resolve_state_context(args):
                 if not context_error:
                     wt_matches = []
                     for st_cand in cand_dirs:
-                        ms, merr = _scan_state_dir_for_worktree(st_cand, repo_real)
+                        ms, merr = _scan_state_dir_for_worktree(st_cand, repo_real, allow_same_home_tid=same_home_tid)
                         if merr:
                             context_error = merr
                             break
@@ -2602,6 +2686,15 @@ def _load_committed_revoked_pending(rv_dir, sha):
     return committed_pairs, revoked_shas, (pending_shas, pending_uncommitted), None
 
 
+def _resolve_head_tree_sha(repo_dir, head):
+    """Resolve commit head's tree SHA under clean Git env, returning (sha, error)."""
+    tree_proc = git_run(repo_dir, "rev-parse", "--verify", f"{head}^{{tree}}")
+    head_tree = tree_proc.stdout.strip()
+    if tree_proc.returncode != 0 or not COMMIT_SHA_RE.match(head_tree):
+        return "", "cannot resolve surface_tree_sha at head"
+    return head_tree, None
+
+
 def verify_readiness_snapshot(
     ctx,
     repo_dir,
@@ -2616,12 +2709,10 @@ def verify_readiness_snapshot(
     built_result=None,
 ):
     """Freeze immutable <head>.json snapshot or verify snapshot, live gh pr view base, and all contributing read_head PASS rows."""
-    tree_proc = git_run(repo_dir, "rev-parse", "--verify", f"{head}^{{tree}}")
-    if tree_proc.returncode != 0 or not COMMIT_SHA_RE.match(tree_proc.stdout.strip()):
-        return ["cannot resolve surface_tree_sha at head"]
-    head_tree = tree_proc.stdout.strip()
-
     if freeze_path:
+        head_tree, tree_err = _resolve_head_tree_sha(repo_dir, head)
+        if tree_err:
+            return [tree_err]
         snap_nonce = (getattr(args, "snapshot_nonce", "") or "") or secrets.token_hex(16)
         pr_url = (getattr(args, "pr_url", "") or (meta_vals or {}).get("pr", "")).strip()
         base_tip = (getattr(args, "base_tip", "") or base_arg).strip()
@@ -2680,6 +2771,11 @@ def verify_readiness_snapshot(
         return []
     rv_dir = state_dir / f"{task_id}.readiness-verified"
     rv_exists = os.path.lexists(str(rv_dir))
+    if not rv_exists and not bool(active_rows):
+        return []
+    head_tree, tree_err = _resolve_head_tree_sha(repo_dir, head)
+    if tree_err:
+        return [tree_err]
     pr_meta = ((meta_vals or {}).get("pr") or "").strip()
     pr_is_gh = bool(PR_URL_RE.match(pr_meta))
     all_rows, lerr = _load_ledger_rows_for_pr(state_dir, pr_meta) if pr_is_gh else ([], None)
