@@ -1109,9 +1109,10 @@ def check_scoped_shellcheck(repo: Path, plan: Dict[str, Any], jobs: int) -> Dict
         except OSError as exc:
             return rel, "CI_OUTAGE", f"{rel}: shellcheck execution error: {exc}"
 
+    sc_workers = 1 if is_darwin else max(1, jobs)
     defects: List[str] = []
     outages: List[str] = []
-    with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, jobs)) as pool:
+    with concurrent.futures.ThreadPoolExecutor(max_workers=sc_workers) as pool:
         for rel, status, output in pool.map(_run_one, targets):
             if status == "PRODUCT_DEFECT":
                 defects.append(output.strip())
@@ -1152,25 +1153,11 @@ def check_scoped_shellcheck(repo: Path, plan: Dict[str, Any], jobs: int) -> Dict
     )
 
 
-def run_contracts_lane(
-    repo: Path, plan: Dict[str, Any], jobs: int, *, skip_shellcheck: bool = False
-) -> List[Dict[str, Any]]:
+def run_contracts_lane(repo: Path, plan: Dict[str, Any], jobs: int) -> List[Dict[str, Any]]:
     bash_bin = "/bin/bash" if os.path.isfile("/bin/bash") else (shutil.which("bash") or "bash")
-    shellcheck_result = (
-        make_check(
-            "static:scoped-shellcheck",
-            "CC1",
-            "PASS",
-            0,
-            "shellcheck (contracts-macos deferred to required contracts-linux)",
-            "ok (pinned shellcheck 0.12.0 is enforced by required contracts-linux lane on identical tested_tree)",
-        )
-        if skip_shellcheck
-        else check_scoped_shellcheck(repo, plan, jobs)
-    )
     checks: List[Dict[str, Any]] = [
         check_bash_syntax_sweep(repo),
-        shellcheck_result,
+        check_scoped_shellcheck(repo, plan, jobs),
     ]
 
     contract_specs = (
@@ -1423,14 +1410,7 @@ def cmd_run(args: argparse.Namespace) -> int:
     if args.lane == "plan-policy":
         checks.extend(run_plan_policy_checks(repo, plan))
     elif args.lane in ("contracts", "contracts-linux", "contracts-macos"):
-        checks.extend(
-            run_contracts_lane(
-                repo,
-                plan,
-                jobs,
-                skip_shellcheck=(args.lane == "contracts-macos"),
-            )
-        )
+        checks.extend(run_contracts_lane(repo, plan, jobs))
     elif args.lane == "changed":
         shard_list = plan.get("macos_shards" if is_darwin else "linux_shards", [])
         shard_obj = next((s for s in shard_list if s.get("lane_id") == args.shard), None)

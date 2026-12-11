@@ -134,37 +134,46 @@ class TestPrGateCore(unittest.TestCase):
         self.assertIn("contracts-linux", plan["required_lanes"])
         self.assertIn("contracts-macos", plan["required_lanes"])
 
-    def test_contracts_macos_defers_shellcheck_while_default_runs_it(self):
+    def test_darwin_scoped_shellcheck_serializes_workers_without_skipping_checks(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "bin").mkdir()
-            (root / "ci/contracts").mkdir(parents=True)
-            (root / "bin/bad.sh").write_text("#!/usr/bin/env bash\necho $UNQUOTED_VAR\n", encoding="utf-8")
-            for name in ("cc1_startup_platform.sh", "cc2_task_isolation.sh", "cc3_restart_retry.sh"):
-                p = root / "ci/contracts" / name
-                p.write_text("#!/usr/bin/env bash\necho ok\n", encoding="utf-8")
-                p.chmod(0o755)
-            (root / "ci/contracts/cc4_merge_evidence.py").write_text("print('ok')\n", encoding="utf-8")
-            plan = {"shellcheck_targets": ["bin/bad.sh"]}
-
-            deferred = pr_gate.run_contracts_lane(root, plan, jobs=1, skip_shellcheck=True)
-            sc_deferred = next(c for c in deferred if c["id"] == "static:scoped-shellcheck")
-            self.assertEqual(sc_deferred["class"], "PASS")
-            self.assertIn("contracts-linux", sc_deferred["message"])
-
-            called = []
-            orig_sc = pr_gate.check_scoped_shellcheck
+            for name in ("a.sh", "b.sh", "c.sh"):
+                (root / "bin" / name).write_text("#!/usr/bin/env bash\necho ok\n", encoding="utf-8")
+            plan = {"shellcheck_targets": ["bin/a.sh", "bin/b.sh", "bin/c.sh"]}
+            active = 0
+            peak = 0
+            seen = []
+            lock = pr_gate.threading.Lock() if hasattr(pr_gate, "threading") else __import__("threading").Lock()
+            orig_sys = pr_gate.platform.system
+            orig_res = pr_gate.resolve_pinned_tool
+            orig_run = pr_gate.subprocess.run
             try:
-                def fake_sc(r, p, j):
-                    called.append((r, p, j))
-                    return pr_gate.make_check("static:scoped-shellcheck", "CC1", "PRODUCT_DEFECT", 1, "shellcheck", "defect")
-                pr_gate.check_scoped_shellcheck = fake_sc
-                enforced = pr_gate.run_contracts_lane(root, plan, jobs=1, skip_shellcheck=False)
+                pr_gate.platform.system = lambda: "Darwin"
+                pr_gate.resolve_pinned_tool = lambda r, tool, ver: ("/fake/shellcheck", ver, None)
+
+                def fake_run(cmd, **kwargs):
+                    nonlocal active, peak
+                    with lock:
+                        active += 1
+                        peak = max(peak, active)
+                        seen.append(cmd[-1])
+                    __import__("time").sleep(0.02)
+                    with lock:
+                        active -= 1
+                    res = __import__("types").SimpleNamespace(returncode=1 if cmd[-1] == "bin/b.sh" else 0, stdout="SC2086 defect\n" if cmd[-1] == "bin/b.sh" else "")
+                    return res
+
+                pr_gate.subprocess.run = fake_run
+                chk = pr_gate.check_scoped_shellcheck(root, plan, jobs=3)
             finally:
-                pr_gate.check_scoped_shellcheck = orig_sc
-            self.assertEqual(len(called), 1)
-            sc_enforced = next(c for c in enforced if c["id"] == "static:scoped-shellcheck")
-            self.assertEqual(sc_enforced["class"], "PRODUCT_DEFECT")
+                pr_gate.platform.system = orig_sys
+                pr_gate.resolve_pinned_tool = orig_res
+                pr_gate.subprocess.run = orig_run
+
+            self.assertEqual(peak, 1)
+            self.assertEqual(sorted(seen), ["bin/a.sh", "bin/b.sh", "bin/c.sh"])
+            self.assertEqual(chk["class"], "PRODUCT_DEFECT")
 
 
 class TestPrGateAggregate(unittest.TestCase):
