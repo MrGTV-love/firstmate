@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Spawn a direct report: a crewmate in a treehouse or Orca worktree, or a
 # secondmate in its isolated firstmate home.
-# Usage: fm-spawn.sh <task-id> <project-dir> --mode <no-mistakes|direct-PR|local-only> --yolo <on|off> [--role <ship|spec|builder>] [--branch-prefix <prefix>] [--base-branch <branch> | --reconciled-source <declaration>] [--owned-path <tracked-path>]... [--harness <name>|harness|launch-command] [--model <name>] [--effort <level>] [--dispatch-override <reason>] [--backend <name>] [--herdr-resume-lock-wait]
+# Usage: fm-spawn.sh <task-id> <project-dir> --mode <no-mistakes|direct-PR|local-only> --yolo <on|off> [--role <ship|spec|builder>] [--guard-design-scope <strict|standard|exempt-p12>] [--eval-design-scope <strict|standard>] [--hook-design-scope <strict|standard>] [--branch-prefix <prefix>] [--base-branch <branch> | --reconciled-source <declaration>] [--owned-path <tracked-path>]... [--harness <name>|harness|launch-command] [--model <name>] [--effort <level>] [--dispatch-override <reason>] [--backend <name>] [--herdr-resume-lock-wait]
 #        fm-spawn.sh <task-id> <project-dir> --scout [--fixed-family] [--base-branch <branch>] [--owned-path <tracked-path>]... [--harness <name>|harness|launch-command] [--model <name>] [--effort <level>] [--dispatch-override <reason>] [--backend <name>] [--herdr-resume-lock-wait]
 #        fm-spawn.sh <task-id> [<firstmate-home>] [--harness <name>|harness|launch-command] [--model <name>] [--effort <level>] [--backend <name>] --secondmate
 #   Every fresh spawn reads host memory once through fm-mem-guard.sh; its
@@ -1309,6 +1309,12 @@ SLOT_OWNED_PATHS=()
 SLOT_ADOPT=0
 UPSTREAM_CONSENT=
 UPSTREAM_CONSENT_SET=0
+GUARD_DESIGN_SCOPE=
+GUARD_DESIGN_SCOPE_SET=0
+EVAL_DESIGN_SCOPE=
+EVAL_DESIGN_SCOPE_SET=0
+HOOK_DESIGN_SCOPE=
+HOOK_DESIGN_SCOPE_SET=0
 RECONCILED_SOURCE=
 RECONCILED_SOURCE_COUNT=0
 CAPTAIN_MODEL_PIN=
@@ -1382,6 +1388,18 @@ for a in "$@"; do
     upstream-consent)
       UPSTREAM_CONSENT=$a
       UPSTREAM_CONSENT_SET=1
+      ;;
+    guard-design-scope)
+      GUARD_DESIGN_SCOPE=$a
+      GUARD_DESIGN_SCOPE_SET=1
+      ;;
+    eval-design-scope)
+      EVAL_DESIGN_SCOPE=$a
+      EVAL_DESIGN_SCOPE_SET=1
+      ;;
+    hook-design-scope)
+      HOOK_DESIGN_SCOPE=$a
+      HOOK_DESIGN_SCOPE_SET=1
       ;;
     reconciled-source)
       RECONCILED_SOURCE=$a
@@ -1483,6 +1501,21 @@ for a in "$@"; do
     UPSTREAM_CONSENT=${a#--upstream-consent=}
     UPSTREAM_CONSENT_SET=1
     ;;
+  --guard-design-scope) want_value="guard-design-scope" ;;
+  --guard-design-scope=*)
+    GUARD_DESIGN_SCOPE=${a#--guard-design-scope=}
+    GUARD_DESIGN_SCOPE_SET=1
+    ;;
+  --eval-design-scope) want_value="eval-design-scope" ;;
+  --eval-design-scope=*)
+    EVAL_DESIGN_SCOPE=${a#--eval-design-scope=}
+    EVAL_DESIGN_SCOPE_SET=1
+    ;;
+  --hook-design-scope) want_value="hook-design-scope" ;;
+  --hook-design-scope=*)
+    HOOK_DESIGN_SCOPE=${a#--hook-design-scope=}
+    HOOK_DESIGN_SCOPE_SET=1
+    ;;
   --captain-model-pin) want_value="captain-model-pin" ;;
   --captain-model-pin=*)
     CAPTAIN_MODEL_PIN=${a#--captain-model-pin=}
@@ -1533,6 +1566,18 @@ done
 }
 [ "$UPSTREAM_CONSENT_SET" -eq 0 ] || [ -n "$UPSTREAM_CONSENT" ] || {
   echo "error: --upstream-consent requires a non-empty <host>/<owner>/<repo> value" >&2
+  exit 1
+}
+[ "$GUARD_DESIGN_SCOPE_SET" -eq 0 ] || [ -n "$GUARD_DESIGN_SCOPE" ] || {
+  echo "error: --guard-design-scope requires a non-empty value" >&2
+  exit 1
+}
+[ "$EVAL_DESIGN_SCOPE_SET" -eq 0 ] || [ -n "$EVAL_DESIGN_SCOPE" ] || {
+  echo "error: --eval-design-scope requires a non-empty value" >&2
+  exit 1
+}
+[ "$HOOK_DESIGN_SCOPE_SET" -eq 0 ] || [ -n "$HOOK_DESIGN_SCOPE" ] || {
+  echo "error: --hook-design-scope requires a non-empty value" >&2
   exit 1
 }
 # A reconciled-successor declaration is a source choice, so it is never
@@ -1620,6 +1665,10 @@ if [ "$RELAUNCH" -eq 1 ]; then
     echo "error: --relaunch reuses the task's recorded upstream consent; --upstream-consent cannot override it" >&2
     exit 1
   }
+  if [ "$GUARD_DESIGN_SCOPE_SET" -eq 1 ] || [ "$EVAL_DESIGN_SCOPE_SET" -eq 1 ] || [ "$HOOK_DESIGN_SCOPE_SET" -eq 1 ]; then
+    echo "error: --relaunch reuses the task's recorded design-gate scopes; --guard-design-scope/--eval-design-scope/--hook-design-scope cannot override them" >&2
+    exit 1
+  fi
   [ "$RECONCILED_SOURCE_COUNT" -eq 0 ] || {
     echo "error: --relaunch reuses the task's recorded copy and source; --reconciled-source applies only to a fresh local-only ship" >&2
     exit 1
@@ -1676,6 +1725,36 @@ else
       exit 1
       ;;
     esac
+    if [ "$GUARD_DESIGN_SCOPE_SET" -eq 1 ]; then
+      GUARD_DESIGN_SCOPE=$(printf '%s' "$GUARD_DESIGN_SCOPE" | tr '[:upper:]' '[:lower:]')
+      case "$GUARD_DESIGN_SCOPE" in
+      strict | standard | exempt-p12) ;;
+      *)
+        echo "error: --guard-design-scope must be one of strict, standard, exempt-p12 (got '$GUARD_DESIGN_SCOPE')" >&2
+        exit 1
+        ;;
+      esac
+    fi
+    if [ "$EVAL_DESIGN_SCOPE_SET" -eq 1 ]; then
+      EVAL_DESIGN_SCOPE=$(printf '%s' "$EVAL_DESIGN_SCOPE" | tr '[:upper:]' '[:lower:]')
+      case "$EVAL_DESIGN_SCOPE" in
+      strict | standard) ;;
+      *)
+        echo "error: --eval-design-scope must be one of strict, standard (got '$EVAL_DESIGN_SCOPE')" >&2
+        exit 1
+        ;;
+      esac
+    fi
+    if [ "$HOOK_DESIGN_SCOPE_SET" -eq 1 ]; then
+      HOOK_DESIGN_SCOPE=$(printf '%s' "$HOOK_DESIGN_SCOPE" | tr '[:upper:]' '[:lower:]')
+      case "$HOOK_DESIGN_SCOPE" in
+      strict | standard) ;;
+      *)
+        echo "error: --hook-design-scope must be one of strict, standard (got '$HOOK_DESIGN_SCOPE')" >&2
+        exit 1
+        ;;
+      esac
+    fi
     if [ "$UPSTREAM_CONSENT_SET" -eq 1 ]; then
       if [ "$MODE" = local-only ]; then
         echo "error: --upstream-consent is meaningless on local-only, which publishes nothing; drop it" >&2
@@ -1726,6 +1805,10 @@ else
       echo "error: --upstream-consent applies only to ship spawns; a scout publishes nothing and a secondmate records no delivery contract" >&2
       exit 1
     }
+    if [ "$GUARD_DESIGN_SCOPE_SET" -eq 1 ] || [ "$EVAL_DESIGN_SCOPE_SET" -eq 1 ] || [ "$HOOK_DESIGN_SCOPE_SET" -eq 1 ]; then
+      echo "error: --guard-design-scope, --eval-design-scope, and --hook-design-scope apply only to ship spawns; a scout delivers a report and a secondmate records its own charter" >&2
+      exit 1
+    fi
   fi
 fi
 
@@ -4858,6 +4941,76 @@ if [ "$KIND" = ship ]; then
   fi
 fi
 
+enforce_ship_design_gate_intake() {
+  [ "$KIND" = ship ] || return 0
+  local reconcile_out eval_check_out owned_path os_name
+  local -a intake_args=()
+  if [ "$RELAUNCH" -eq 1 ]; then
+    GUARD_DESIGN_SCOPE=$(fm_meta_get "$RELAUNCH_META" guard_design_scope)
+    EVAL_DESIGN_SCOPE=$(fm_meta_get "$RELAUNCH_META" eval_design_scope)
+    HOOK_DESIGN_SCOPE=$(fm_meta_get "$RELAUNCH_META" hook_design_scope)
+  else
+    intake_args=(--brief "${SOURCE_BRIEF:-$BRIEF}" --repo-dir "$PROJ_ABS")
+    [ -z "${CONTRACT_PATH:-}" ] || [ ! -e "${CONTRACT_PATH:-}" ] || intake_args+=(--contract "$CONTRACT_PATH")
+    for owned_path in ${SLOT_OWNED_PATHS[@]+"${SLOT_OWNED_PATHS[@]}"}; do
+      intake_args+=(--owned-path "$owned_path")
+    done
+    if ! reconcile_out=$(python3 "$SCRIPT_DIR/fm-guard-readiness.py" classify-intake \
+      "${intake_args[@]+"${intake_args[@]}"}" \
+      --reconcile "--task-id=$ID" \
+      "--guard-scope=$GUARD_DESIGN_SCOPE" \
+      "--eval-scope=$EVAL_DESIGN_SCOPE" \
+      "--hook-scope=$HOOK_DESIGN_SCOPE" 2>&1); then
+      echo "error: Design-gate refusal for $ID: $reconcile_out" >&2
+      return 1
+    fi
+    IFS='|' read -r GUARD_DESIGN_SCOPE EVAL_DESIGN_SCOPE HOOK_DESIGN_SCOPE <<<"$reconcile_out"
+  fi
+  if [ "$EVAL_DESIGN_SCOPE" = strict ]; then
+    os_name=$(uname -s) || os_name=unknown
+    if [ "$os_name" != Darwin ] || { [ "$HARNESS" != omp ] && [ "$HARNESS" != claude ]; } || [ ! -x /usr/bin/sandbox-exec ]; then
+      echo "error: Design-gate refusal for $ID: Row 2 eval-design requires kernel held-out custody read-isolation (Darwin with harness omp or claude and /usr/bin/sandbox-exec; got os=$os_name harness=$HARNESS)" >&2
+      return 1
+    fi
+    if ! eval_check_out=$(python3 - "$SCRIPT_DIR/fm-guard-readiness.py" "$PROJ_ABS" "$DATA/$ID" "$DATA" "$CONFIG" <<'PY' 2>&1
+import importlib.util, os, stat, sys
+from pathlib import Path
+spec = importlib.util.spec_from_file_location("fm_gr_preflight", sys.argv[1])
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+repo_dir, rec_dir, data_dir, cfg_dir = sys.argv[2:6]
+cfg = Path(cfg_dir)
+cust = cfg / "eval-custody"
+if os.path.lexists(str(cust)):
+    ok_c, err_c = mod._is_symlink_free_dir(cust, root_boundary=cfg)
+    if not ok_c:
+        raise SystemExit(f"unsafe eval-custody root {cust}: {err_c}")
+    for root, dirs, files in os.walk(str(cust), followlinks=False):
+        for dn in dirs:
+            dp = Path(root) / dn
+            if dp.is_symlink():
+                raise SystemExit(f"symlink inside eval-custody: {dp}")
+        for fn in files:
+            fp = Path(root) / fn
+            st = os.lstat(str(fp))
+            if stat.S_ISLNK(st.st_mode) or (stat.S_ISREG(st.st_mode) and st.st_nlink > 1):
+                raise SystemExit(f"symlink or multi-link inside eval-custody: {fp}")
+pinned, pin_err = mod._load_pinned_checker_sha(cfg, "", None)
+if pin_err:
+    raise SystemExit(pin_err)
+chk, sha, chk_err = mod._resolve_protected_eval_checker(repo_dir, rec_dir, data_dir=data_dir, expected_sha=pinned)
+if chk_err:
+    raise SystemExit(chk_err)
+PY
+); then
+      echo "error: Design-gate refusal for $ID: Row 2 eval-design preflight failed: $eval_check_out" >&2
+      return 1
+    fi
+  fi
+}
+
+enforce_ship_design_gate_intake || exit 1
+
 BRIEF_DIR_REAL=$(cd "$(dirname "$BRIEF")" && pwd -P)
 BRIEF_REAL="$BRIEF_DIR_REAL/$(basename "$BRIEF")"
 
@@ -7166,6 +7319,39 @@ if [ "$KIND" != secondmate ]; then
       for confinement_home_state in "${FM_LOCAL_FIRSTMATE_STATES[@]:1}"; do
         confinement_args+=(--protect "${confinement_home_state%/state}")
       done
+      if [ "$EVAL_DESIGN_SCOPE" = strict ]; then
+        while IFS= read -r confinement_eval_dir; do
+          [ -z "$confinement_eval_dir" ] || confinement_args+=(--protect "$confinement_eval_dir")
+        done < <(python3 - "$WT" "$SCRIPT_DIR" "${FM_TEST_SEAM:-0}" <<'PY' 2>/dev/null || true
+import os, pwd, sys
+from pathlib import Path
+wt_real = os.path.realpath(sys.argv[1])
+script_dir = Path(sys.argv[2]).resolve()
+test_seam = sys.argv[3] == "1"
+pw_dir = Path(pwd.getpwuid(os.getuid()).pw_dir)
+always_cands = [
+    pw_dir / ".agents",
+    pw_dir / ".gemini",
+    pw_dir / ".agents" / "skills" / "eval-design",
+    pw_dir / ".gemini" / "skills" / "eval-design",
+]
+cands = [(c, True) for c in always_cands]
+if test_seam:
+    cands.append((script_dir.parent / "tests" / "fixtures" / "eval-design", False))
+seen = set()
+for c, always in cands:
+    for p in (c, Path(os.path.realpath(str(c)))):
+        s = str(p)
+        if not s or s in seen:
+            continue
+        if s == wt_real or s.startswith(wt_real + os.sep):
+            continue
+        if always or os.path.exists(s):
+            seen.add(s)
+            print(s)
+PY
+)
+      fi
       python3 "$SCRIPT_DIR/fm-write-confinement.py" --worktree "$WT" --home "$FM_HOME" \
         --config "$CONFIG" --projects "$PROJECTS" \
         --data "$DATA/$ID" --state "$STATE_REAL" --task "$ID" \
@@ -7176,6 +7362,47 @@ if [ "$KIND" != secondmate ]; then
           --elapsed-ms "$(((SECONDS - confinement_started) * 1000))" --task "$ID" 2>/dev/null || true
         exit 1
       }
+      if [ "$EVAL_DESIGN_SCOPE" = strict ]; then
+        python3 - "$WRITE_CONFINEMENT_PROFILE" "$CONFIG" "$STATE_REAL" "$ID" "${FM_LOCAL_FIRSTMATE_STATES[@]:1}" <<'PY' || { confinement_refuse false "cannot append Row 2 Seatbelt custody read-deny rules"; exit 1; }
+import json, os, re, sys
+from pathlib import Path
+
+profile = Path(sys.argv[1])
+config_dir = sys.argv[2]
+state_real = sys.argv[3]
+task_id = sys.argv[4]
+other_states = sys.argv[5:]
+
+def q(v):
+    return json.dumps(str(v), ensure_ascii=False)
+
+def rx(pat):
+    return "(regex #" + q(pat).replace("\\\\", "\\") + ")"
+
+def ci_subpath(root, rel):
+    segs = ["".join(f"[{c.lower()}{c.upper()}]" if c.isalpha() else re.escape(c) for c in seg) for seg in rel.split("/")]
+    return rx("^" + re.escape(root) + "/" + "/".join(segs) + r"(/.*)?$")
+
+extra = []
+cfg_roots = [config_dir] + [os.path.join(os.path.dirname(st.rstrip("/")), "config") for st in other_states if st]
+for cr in dict.fromkeys(cfg_roots):
+    for cr_form in dict.fromkeys([os.path.abspath(cr), os.path.realpath(cr)]):
+        cust = os.path.join(cr_form, "eval-custody")
+        extra.append(f"(deny file-read* (subpath {q(cust)}))")
+        extra.append("(deny file-read* " + ci_subpath(cr_form, "eval-custody") + ")")
+for st_form in dict.fromkeys([os.path.abspath(state_real), os.path.realpath(state_real)]):
+    for rel_pat in (
+        re.escape(task_id) + r"\.eval-runner-receipt\.json",
+        re.escape(task_id) + r"\.pre-code-seal\.json",
+        re.escape(task_id) + r"\.pre-code-session-r[^/]*\.jsonl",
+        re.escape(task_id) + r"\.readiness-verified(/.*)?",
+    ):
+        extra.append("(deny file-read* " + rx("^" + re.escape(st_form) + "/" + rel_pat + "$") + ")")
+
+existing = profile.read_text(encoding="utf-8")
+profile.write_text(existing.rstrip("\n") + "\n" + "\n".join(extra) + "\n", encoding="utf-8")
+PY
+      fi
       # The profile grants only this session's entries, so the session folders
       # above them are created here, outside the profile.
       if [ "$HARNESS" = claude ]; then
@@ -7202,6 +7429,10 @@ if [ "$KIND" != secondmate ]; then
   esac
   if [ "$ROLE" != ship ] && [ "$WRITE_CONFINEMENT" != seatbelt-v1 ]; then
     confinement_refuse false "role '$ROLE' requires macOS Seatbelt write confinement (harness omp or claude on Darwin); refusing unconfined launch ($WRITE_CONFINEMENT)"
+    exit 1
+  fi
+  if [ "$EVAL_DESIGN_SCOPE" = strict ] && [ "$WRITE_CONFINEMENT" != seatbelt-v1 ]; then
+    confinement_refuse false "Row 2 eval-design requires macOS Seatbelt held-out custody read isolation (harness omp or claude on Darwin); refusing unconfined launch ($WRITE_CONFINEMENT)"
     exit 1
   fi
   confinement_coverage_decision=warn
@@ -7942,6 +8173,12 @@ SPAWN_META_PATH=$SPAWN_META_TMP
     # verdict accepted; a relaunch keeps this line.
     [ -z "${CONTRACT_PIN:-}" ] || echo "contract=$CONTRACT_PIN"
     [ -z "${CONTRACT_V3_RECEIPT:-}" ] || echo "v3_evidence_receipt=$CONTRACT_V3_RECEIPT"
+    [ -z "${GUARD_DESIGN_SCOPE:-}" ] || echo "guard_design_scope=$GUARD_DESIGN_SCOPE"
+    [ -z "${EVAL_DESIGN_SCOPE:-}" ] || echo "eval_design_scope=$EVAL_DESIGN_SCOPE"
+    [ -z "${HOOK_DESIGN_SCOPE:-}" ] || echo "hook_design_scope=$HOOK_DESIGN_SCOPE"
+    if [ "${GUARD_DESIGN_SCOPE:-}" = strict ] || [ "${EVAL_DESIGN_SCOPE:-}" = strict ] || [ "${HOOK_DESIGN_SCOPE:-}" = strict ]; then
+      echo "pre_code_seal=required"
+    fi
   fi
   [ -z "$SKILL_SELECTION_STATUS" ] || echo "skill_selection=$SKILL_SELECTION_STATUS"
   [ -z "$SKILL_SELECTION_REASON" ] || echo "skill_selection_reason=$SKILL_SELECTION_REASON"

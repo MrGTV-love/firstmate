@@ -36,7 +36,7 @@ make_case() {
   fm_test_spawn_home "$home" "$harness"
   fm_git_worktree "$proj" "$wt" "wt-$name"
   for id in "$@"; do
-    fm_test_spawn_brief "$home" "$id"
+    fm_test_spawn_brief "$home" "$id" 'Exercise Claude launch credential filtering.'
   done
   printf '%s\n' "$case_dir|$home|$proj|$wt|$fakebin|$launchlog|$panelog"
 }

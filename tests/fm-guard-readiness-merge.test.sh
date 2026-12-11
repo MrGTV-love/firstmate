@@ -183,6 +183,39 @@ PY
   }]
 }
 JSON
+  local pre_sha sess_file sess_sha
+  pre_sha=$(python3 -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$rec/pre-code-check.md")
+  sess_file="$case_dir/state/task-x1.pre-code-session-r1.jsonl"
+  python3 - "$sess_file" "task-x1" "$plan_sha" "$design_sha" "$reviewer" <<'PY'
+import json, sys
+p, tid, psha, dsha, rev = sys.argv[1:6]
+rows = [
+    {"type": "user", "message": {"role": "user", "content": f"task={tid} Plan-SHA256: {psha} Design-SHA256: {dsha}"}},
+    {"type": "assistant", "message": {"role": "assistant", "model": rev, "content": [{"type": "text", "text": "Verdict: PASS"}]}},
+]
+open(p, "w", encoding="utf-8").write("\n".join(json.dumps(r) for r in rows) + "\n")
+PY
+  sess_sha=$(python3 -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$sess_file")
+  cat > "$case_dir/state/task-x1.pre-code-seal.json" <<JSON
+{
+  "schema": "fm-pre-code-seal.v1",
+  "task_id": "task-x1",
+  "seal_kind": "pre-code",
+  "base_sha_at_seal": "$base",
+  "head_commits_at_seal": 0,
+  "pre_code_clean_worktree": true,
+  "sealed_epoch": 1600000600,
+  "case_plan_sha256": "$plan_sha",
+  "eval_plan_sha256": "",
+  "design_sha256": "$design_sha",
+  "pre_code_check_sha256": "$pre_sha",
+  "round": 1,
+  "pre_code_verdict": "PASS",
+  "authenticated_served_models": ["$reviewer"],
+  "session_receipt_path": "$sess_file",
+  "session_receipt_sha256": "$sess_sha"
+}
+JSON
 }
 
 test_auto_review_guard_readiness_gate() {
@@ -313,9 +346,16 @@ SH
     FM_GUARD_READINESS_CONFIG="$explicit" auto_step "$case_dir"
     expect_code 0 "$(auto_calls "$case_dir")" "R17(c) $scenario: mid-pack mutation must abort dispatch (0 readers)"
     want="held: review pack not built: guard readiness"
-    [ "$scenario" != case_plan_md ] || want="$want inputs changed while the review pack was built"
-    case $(auto_state "$case_dir") in "$want"*) ;;
-      *) fail "R17(c) $scenario: expected '$want' hold, got: $(auto_state "$case_dir")" ;; esac
+    case $(auto_state "$case_dir") in
+      "$want"*) ;;
+      *) fail "R17(c) $scenario: expected '$want' hold, got: $(auto_state "$case_dir")" ;;
+    esac
+    if [ "$scenario" = case_plan_md ]; then
+      case $(auto_state "$case_dir") in
+        *"inputs changed while the review pack was built"*|*"live data input case-plan.md changed after readiness snapshot was frozen"*) ;;
+        *) fail "R17(c) $scenario: expected case-plan.md change hold, got: $(auto_state "$case_dir")" ;;
+      esac
+    fi
     if [ -n "$target" ]; then
       cp -p "$case_dir/pristine" "$target"
       # R13(f) behavioral sensitivity control (no source-byte pinning, quote-safe sibling path lookup):
@@ -502,8 +542,8 @@ if not any("cannot alias brief.md" in item for item in absent):
     raise SystemExit(f"expected alias refusal, got absent={absent}")
 PY
 
-  # A pre-recorded cross-family PASS under guard_design_scope=strict must STILL hold on missing readiness (0 readers, 0 merges),
-  # then auto-merge with 0 additional readers once valid readiness.json is written.
+  # A pre-recorded cross-family PASS outside kernel-denied readiness-verified/ stays held even once readiness.json exists;
+  # a supervisor-committed snapshot PASS in state/task-x1.readiness-verified/ auto-merges cleanly with 0 extra readers.
   case_dir=$(auto_case gr-prerecorded-strict claude-opus-4-6)
   cfg="$case_dir/guard-cfg.md"; printf '# cfg\n' > "$cfg"
   printf 'guard_design_scope=strict\n' >> "$case_dir/state/task-x1.meta"
@@ -521,14 +561,355 @@ PY
     *) fail "prerecorded strict hold expected readiness hold, got: $(auto_state "$case_dir")" ;; esac
   auto_write_strict_readiness "$case_dir" "$cfg" "$base" "$h1" "claude-opus-4-6" "gpt-5.4"
   FM_GUARD_READINESS_CONFIG="$cfg" auto_step "$case_dir"
-  expect_code 0 "$(auto_calls "$case_dir")" "prerecorded strict merge after readiness must still dispatch 0 additional readers"
+  expect_code 0 "$(auto_calls "$case_dir")" "uncommitted external PASS must still dispatch 0 readers and refuse merge"
+  case $(auto_state "$case_dir") in "held: review pack not built: guard readiness gate failed:"*) ;;
+    *) fail "uncommitted external PASS expected readiness hold even with readiness.json, got: $(auto_state "$case_dir")" ;; esac
+
+  case_dir=$(auto_case gr-prerecorded-committed claude-opus-4-6)
+  cfg="$case_dir/guard-cfg.md"; printf '# cfg\n' > "$cfg"
+  printf 'guard_design_scope=strict\n' >> "$case_dir/state/task-x1.meta"
+  base=$(cat "$case_dir/github-base"); h1=$(auto_sha "$case_dir" h1)
+  auto_write_strict_readiness "$case_dir" "$cfg" "$base" "$h1" "claude-opus-4-6" "gpt-5.4"
+  FM_HOME="$case_dir/home" FM_STATE_OVERRIDE="$case_dir/state" FM_DATA_OVERRIDE="$case_dir/home/data" \
+    FM_PR_GH_BIN="$case_dir/fakebin/gh" FM_GUARD_READINESS_CONFIG="$cfg" \
+    FM_TEST_GH_VIEW_JSON="$case_dir/github-view.json" FM_TEST_GH_VIEW_CURRENT="$case_dir/github-view-current.json" \
+    FM_TEST_GH_HEAD="$case_dir/github-head" FM_TEST_GH_LOG="$case_dir/gh.log" PATH="$case_dir/fakebin:$PATH" \
+    python3 - "$ROOT" "$case_dir" "$cfg" "$base" "$h1" "$AUTO_URL" <<'PY' || fail "failed to commit supervisor PASS fixture"
+import importlib.util, json, os, sys
+from pathlib import Path
+root, cdir, cfg, base, h1, url = sys.argv[1:7]
+spec = importlib.util.spec_from_file_location("ar", os.path.join(root, "bin/fm-pr-auto-review.py"))
+ar = importlib.util.module_from_spec(spec); spec.loader.exec_module(ar)
+home = ar.Home()
+meta = ar.read_meta(home, "task-x1")
+side = ar.Sidecar(home, "task-x1", url)
+snap = ar.verify_non_repair_readiness(home, "task-x1", url, h1, base, side, meta, freeze=True)
+assert snap["ok"] and snap["in_scope"], snap
+nonce, snap_sha = snap["snapshot_nonce"], snap["snapshot_sha256"]
+rep_path = home.state / "task-x1.readiness-verified" / h1 / f"review-gpt-5.4-{nonce}.md"
+rep_bytes = (
+    f"VERDICT: PASS head={h1}\n"
+    f"<!-- verified-snapshot: {snap_sha} nonce={nonce} -->\n"
+    "- Loosens a deny or allow list: no\n"
+    "- Widens what a guard permits: no\n"
+    "- Touches customer data, billing or spend: no\n"
+    "Protected class: no - routine\n"
+    "VERDICT: PASS\n"
+).encode("utf-8")
+ok_tx, status_tx, detail_tx = ar._commit_snapshot_pass_review(
+    home, "task-x1", url, h1, base, meta["worktree"], snap, rep_path, rep_bytes,
+    lambda fp: [[
+        sys.executable, os.path.join(root, "bin/fm-review-record.py"), "review",
+        "--pr", url, "--head", h1, "--verdict", "PASS", "--reader-model", "gpt-5.4",
+        "--author-groups", json.dumps({"ship": ["claude-opus-4-6"]}),
+        "--covered-groups", json.dumps(["ship"]), "--report", fp,
+        "--loosens-deny-allow-list", "no", "--widens-guard", "no", "--customer-data-billing-spend", "no",
+        "--dod-grades-verified", "--skill-receipt-sha256", "1" * 64,
+    ]]
+)
+assert ok_tx, (status_tx, detail_tx)
+PY
+  FM_GUARD_READINESS_CONFIG="$cfg" auto_step "$case_dir"
+  expect_code 0 "$(auto_calls "$case_dir")" "supervisor-committed strict merge after readiness must still dispatch 0 additional readers"
   [ "$(auto_state "$case_dir")" = "merged $AUTO_URL" ] \
-    || fail "prerecorded strict merge after readiness expected merged, got: $(auto_state "$case_dir")"
+    || fail "supervisor-committed strict merge expected merged, got: $(auto_state "$case_dir")"
 
   pass "R1/R2/R3/R11/R17(b,c)/R13(f) auto-review readiness gate, exemptions, closure preservation, fail-closed and TOCTOU hold"
 }
 
+test_zero_diff_and_symbolic_head_shortcircuit() {
+  local case_dir cdir base h1 wt out rc ls_n reg_n rev_n cfg real_git
+  real_git=$(command -v git)
+  case_dir=$(auto_case gr-zero-diff claude-opus-4-6)
+  base=$(cat "$case_dir/github-base"); h1=$(auto_sha "$case_dir" h1); wt="$case_dir/wt"
+  cdir="$TMP_ROOT/gr-zero-matrix"; mkdir -p "$cdir" "$cdir/wrapbin" "$cdir/faildiff" "$cdir/failtree"
+  cfg="$cdir/guard-cfg.md"; printf '# cfg\n' > "$cfg"
+
+  # 1. C1/C2: Wrapper logging all git subcommands around fm_fake_ship_review_history symbolic-SHA fixture.
+  cat > "$cdir/wrapbin/git" <<'SH'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$FM_TEST_GIT_CALLS"
+exec "$FM_TEST_NEXT_GIT" "$@"
+SH
+  chmod +x "$cdir/wrapbin/git"
+  : > "$cdir/git.calls"
+  out=$(PATH="$cdir/wrapbin:$case_dir/fakebin:$BASE_PATH" FM_TEST_GIT_CALLS="$cdir/git.calls" \
+    FM_TEST_NEXT_GIT="$case_dir/fakebin/git" \
+    python3 "$ROOT/bin/fm-guard-readiness.py" classify-diff \
+      --repo-dir "$wt" --base 0000000000000000000000000000000000000000 --head "$h1" --json) || fail "C1 symbolic classify-diff failed: $out"
+  "$JQ_BIN" -e '.ok == true and (.rows | length) == 0 and .strict_registry_diff == false' >/dev/null <<<"$out" \
+    || fail "C1 unexpected classify-diff json: $out"
+  ls_n=$(grep -c 'ls-tree' "$cdir/git.calls" || true); reg_n=$(grep -c 'docs/guards/registry.json' "$cdir/git.calls" || true)
+  expect_code 0 "$ls_n" "C1 zero-diff classify-diff must run 0 ls-tree calls"
+  expect_code 0 "$reg_n" "C1 zero-diff classify-diff must run 0 registry diff calls"
+
+  : > "$cdir/git.calls"
+  out=$(PATH="$cdir/wrapbin:$case_dir/fakebin:$BASE_PATH" FM_TEST_GIT_CALLS="$cdir/git.calls" \
+    FM_TEST_NEXT_GIT="$case_dir/fakebin/git" FM_GUARD_READINESS_CONFIG="$cfg" \
+    FM_HOME="$case_dir/home" FM_STATE_OVERRIDE="$case_dir/state" \
+    python3 "$ROOT/bin/fm-guard-readiness.py" check --auto --json \
+      --record-dir "$case_dir/home/data/task-x1" --repo-dir "$wt" \
+      --base 0000000000000000000000000000000000000000 --head "$h1") || fail "C1/C2 symbolic check --auto failed: $out"
+  "$JQ_BIN" -e '.ok == true and .in_scope == false' >/dev/null <<<"$out" || fail "C1/C2 unexpected check --auto: $out"
+  ls_n=$(grep -c 'ls-tree' "$cdir/git.calls" || true); rev_n=$(grep -c '\^{tree}' "$cdir/git.calls" || true)
+  expect_code 0 "$ls_n" "C1 check --auto zero-diff must run 0 ls-tree calls"
+  expect_code 0 "$rev_n" "C2 out-of-scope check --auto must run 0 head^{tree} calls"
+
+  # Real equal commits (HEAD..HEAD) also short-circuit with 0 ls-tree / registry diff calls; legacy verify passes.
+  : > "$cdir/git.calls"
+  out=$(PATH="$cdir/wrapbin:$BASE_PATH" FM_TEST_GIT_CALLS="$cdir/git.calls" FM_TEST_NEXT_GIT="$real_git" \
+    python3 "$ROOT/bin/fm-guard-readiness.py" classify-diff --repo-dir "$wt" --base "$h1" --head "$h1" --json) \
+    || fail "C1 real equal-commit classify-diff failed: $out"
+  ls_n=$(grep -c 'ls-tree' "$cdir/git.calls" || true); reg_n=$(grep -c 'docs/guards/registry.json' "$cdir/git.calls" || true)
+  expect_code 0 "$ls_n" "C1 equal-commit classify-diff must run 0 ls-tree calls"
+  expect_code 0 "$reg_n" "C1 equal-commit classify-diff must run 0 registry diff calls"
+
+  local sym_dir sym_err
+  sym_dir=$(make_case gr-sym-legacy)
+  printf 'VERDICT: PASS head=%s\nProtected class: no - routine\nVERDICT: PASS\n' "$FJ_HEAD" > "$cdir/sym-pass.md"
+  review_record_command "$sym_dir" review --pr "$FJ_URL" --head "$FJ_HEAD" --verdict PASS --reader-model "$AUTO_SONNET" \
+    --author-groups '{"all":["gpt-5.1-codex"]}' --loosens-deny-allow-list no --widens-guard no \
+    --customer-data-billing-spend no --dod-grades-verified \
+    --skill-receipt-sha256 "1111111111111111111111111111111111111111111111111111111111111111" \
+    --report "$cdir/sym-pass.md" >/dev/null || fail "C2 record review failed"
+  : > "$cdir/git.calls"
+  sym_err=$(PATH="$cdir/wrapbin:$sym_dir/fakebin:$BASE_PATH" FM_TEST_GIT_CALLS="$cdir/git.calls" \
+    FM_TEST_NEXT_GIT="$sym_dir/fakebin/git" FM_GUARD_READINESS_CONFIG="$cfg" \
+    FM_HOME="$sym_dir/home" FM_STATE_OVERRIDE="$sym_dir/state" \
+    python3 "$ROOT/bin/fm-review-record.py" verify --pr "$FJ_URL" --head "$FJ_HEAD" --task task-x1 \
+      --base 0000000000000000000000000000000000000000 2>&1) || fail "C2 symbolic verify failed: $sym_err"
+  rev_n=$(grep -c '\^{tree}' "$cdir/git.calls" || true)
+  expect_code 0 "$rev_n" "C2 symbolic fm-review-record.py verify must run 0 head^{tree} calls"
+
+  # C1 negative: failing git diff shim (rc=128, empty stdout) fails closed in classify-diff and check --auto.
+  printf '#!/usr/bin/env bash\nREAL_GIT=%q\n' "$real_git" > "$cdir/faildiff/git"
+  cat >> "$cdir/faildiff/git" <<'SH'
+if [ "${GIT_NO_REPLACE_OBJECTS:-}" = 1 ] && [ "${3:-} ${4:-}" = "diff --name-only" ]; then echo "fatal: diff error" >&2; exit 128; fi
+exec "$REAL_GIT" "$@"
+SH
+  chmod +x "$cdir/faildiff/git"
+  rc=0; out=$(PATH="$cdir/faildiff:$BASE_PATH" python3 "$ROOT/bin/fm-guard-readiness.py" classify-diff --repo-dir "$wt" --base "$base" --head "$h1" --json 2>&1) || rc=$?
+  [ "$rc" -ne 0 ] && case $out in *"git diff failed"*) ;; *) fail "C1 expected git diff failed, got: $out" ;; esac
+  rc=0; out=$(PATH="$cdir/faildiff:$BASE_PATH" FM_GUARD_READINESS_CONFIG="$cfg" FM_HOME="$case_dir/home" FM_STATE_OVERRIDE="$case_dir/state" \
+    python3 "$ROOT/bin/fm-guard-readiness.py" check --auto --json --record-dir "$case_dir/home/data/task-x1" --repo-dir "$wt" --base "$base" --head "$h1" 2>&1) || rc=$?
+  [ "$rc" -ne 0 ] || fail "C1 check --auto must fail closed on failing git diff: $out"
+
+  # 2. C1 Row 1-3 unready diffs, C2 custody/dangling-symlink/direct verify_readiness_snapshot, and C5 D3 shared-worktree matrix.
+  python3 - "$ROOT" "$cdir" "$cfg" "$AUTO_URL" "$AUTO_SONNET" <<'PY' || fail "zero-diff/C2/C5 Python regression matrix failed"
+import importlib.util, json, os, shutil, subprocess, sys
+root, cdir, cfg, url, sonnet = sys.argv[1:6]
+spec = importlib.util.spec_from_file_location("gr", os.path.join(root, "bin/fm-guard-readiness.py"))
+gr = importlib.util.module_from_spec(spec); spec.loader.exec_module(gr)
+
+def run_git(repo, *a):
+    p = subprocess.run(["git", "-C", str(repo), *a], capture_output=True, text=True, check=False)
+    assert p.returncode == 0, (a, p.stdout, p.stderr)
+    return p.stdout.strip()
+
+def mkrepo(path, fname, content="ok\n"):
+    os.makedirs(path, exist_ok=True)
+    run_git(path, "init", "-q", "-b", "main")
+    run_git(path, "config", "user.name", "fmtest")
+    run_git(path, "config", "user.email", "fmtest@example.invalid")
+    open(os.path.join(path, "README.md"), "w").write("base\n")
+    run_git(path, "add", "README.md")
+    run_git(path, "commit", "-q", "-m", "base")
+    b = run_git(path, "rev-parse", "HEAD")
+    full = os.path.join(path, fname)
+    os.makedirs(os.path.dirname(full), exist_ok=True)
+    open(full, "w").write(content)
+    run_git(path, "add", fname)
+    run_git(path, "commit", "-q", "-m", "chg")
+    h = run_git(path, "rev-parse", "HEAD")
+    return b, h
+
+def run_check(repo, rec, st, base, head, home=None, task_id=None, auto=True, extra_args=()):
+    env = {k: v for k, v in os.environ.items() if k not in ("FM_HOME", "FM_STATE_OVERRIDE", "FM_DATA_OVERRIDE", "FM_TASK_ID")}
+    env["FM_GUARD_READINESS_CONFIG"] = cfg
+    if home: env["FM_HOME"] = home
+    if st: env["FM_STATE_OVERRIDE"] = st
+    cmd = [sys.executable, os.path.join(root, "bin/fm-guard-readiness.py"), "check",
+           *(["--auto"] if auto else []), "--json", "--config-file", cfg,
+           "--record-dir", rec, "--repo-dir", repo, "--base", base, "--head", head]
+    if task_id: cmd += ["--task-id", task_id]
+    cmd.extend(extra_args)
+    p = subprocess.run(cmd, capture_output=True, text=True, env=env, check=False)
+    return p.returncode, p.stdout + p.stderr
+
+# C1 negative: non-empty Row 1, Row 2, and Row 3 diffs without readiness.json must fail closed.
+for row_i, rel in enumerate((".github/workflows/ci.yml", "evals/score.py", ".claude/hooks.json"), 1):
+    rp = os.path.join(cdir, f"row{row_i}")
+    rb, rh = mkrepo(rp, rel, "{}\n" if rel.endswith(".json") else "name: x\n")
+    hm = os.path.join(cdir, f"row{row_i}-home")
+    os.makedirs(os.path.join(hm, "state"), exist_ok=True); os.makedirs(os.path.join(hm, "data", f"t-r{row_i}"), exist_ok=True)
+    open(os.path.join(hm, "state", f"t-r{row_i}.meta"), "w").write(f"kind=ship\nworktree={rp}\n")
+    rc, out = run_check(rp, os.path.join(hm, "data", f"t-r{row_i}"), os.path.join(hm, "state"), rb, rh, home=hm)
+    assert rc != 0, f"Row {row_i} diff {rel} passed without readiness: {out}"
+
+# C2 custody: active strict task with PR + PASS row & NO .readiness-verified fails with custody error;
+# out-of-scope task WITH .readiness-verified (dangling symlink, missing snapshot, bad head^{tree}) fails closed.
+rp2 = os.path.join(cdir, "c2-custody"); cb, ch = mkrepo(rp2, "docs/note.md", "hi\n")
+hm2 = os.path.join(cdir, "c2-home"); st2 = os.path.join(hm2, "state"); rec2 = os.path.join(hm2, "data", "t-c2")
+os.makedirs(st2, exist_ok=True); os.makedirs(rec2, exist_ok=True)
+open(os.path.join(st2, "t-c2.meta"), "w").write(f"kind=ship\nworktree={rp2}\nguard_design_scope=strict\npr={url}\n")
+open(os.path.join(st2, "review-records.jsonl"), "w").write(json.dumps({"kind": "review", "pr": url, "head": ch, "verdict": "PASS"}) + "\n")
+# Build valid strict readiness.json + seal for real commit rp2 using direct check helper fixtures:
+import hashlib, time
+cfg_sha = hashlib.sha256(open(cfg, "rb").read()).hexdigest()
+open(os.path.join(rec2, "design.md"), "w").write("# Design\nHarm: x\n")
+open(os.path.join(rec2, "case-plan.md"), "w").write("# Plan\n")
+plan = {"schema": "fm-case-plan.v1", "callers": ["a"], "routes": ["b"], "states": ["c"],
+        "contract_criteria": [{"id": "C1", "description": "d"}], "required_cases": [{"id": "R1", "source": "C1"}],
+        "decision_points": [{"id": "D1", "location": "docs/note.md::hi", "branch": "hi"}]}
+open(os.path.join(rec2, "case-plan.json"), "w").write(json.dumps(plan))
+psha = hashlib.sha256(open(os.path.join(rec2, "case-plan.json"), "rb").read()).hexdigest()
+dsha = hashlib.sha256(open(os.path.join(rec2, "design.md"), "rb").read()).hexdigest()
+open(os.path.join(rec2, "case-plan.sha256"), "w").write(f"{psha}  case-plan.json\n")
+open(os.path.join(rec2, "pre-code-check.md"), "w").write(f"Model: {sonnet}\nVerdict: PASS\nPlan-SHA256: {psha}\nDesign-SHA256: {dsha}\n")
+for fn in ("case-plan.json", "case-plan.sha256", "design.md", "pre-code-check.md"):
+    os.utime(os.path.join(rec2, fn), (1600000000, 1600000000))
+presha = hashlib.sha256(open(os.path.join(rec2, "pre-code-check.md"), "rb").read()).hexdigest()
+sf = os.path.join(st2, "t-c2.pre-code-session-r1.jsonl")
+open(sf, "w").write(json.dumps({"type": "user", "message": {"role": "user", "content": f"t-c2 {psha} {dsha}"}}) + "\n" +
+                    json.dumps({"type": "assistant", "message": {"role": "assistant", "model": sonnet, "content": [{"type": "text", "text": "PASS"}]}}) + "\n")
+open(os.path.join(st2, "t-c2.pre-code-seal.json"), "w").write(json.dumps({
+    "schema": "fm-pre-code-seal.v1", "task_id": "t-c2", "seal_kind": "pre-code", "base_sha_at_seal": cb,
+    "head_commits_at_seal": 0, "pre_code_clean_worktree": True, "sealed_epoch": 1600000000,
+    "case_plan_sha256": psha, "eval_plan_sha256": "", "design_sha256": dsha, "pre_code_check_sha256": presha,
+    "round": 1, "pre_code_verdict": "PASS", "authenticated_served_models": [sonnet],
+    "session_receipt_path": sf, "session_receipt_sha256": hashlib.sha256(open(sf, "rb").read()).hexdigest()}))
+open(os.path.join(rec2, "readiness.json"), "w").write(json.dumps({
+    "schema": "fm-guard-readiness.v1", "tier": "strict", "base_sha": cb, "head_sha": ch, "plan_sha256": psha,
+    "config_sha256": cfg_sha, "harm_record": "design.md:2", "author_models": ["google/gemini-3.1-pro"], "late_plan": False, "late_reason": "",
+    "pre_code_probe": {"command": "true", "observed": "ok"},
+    "criteria_trace": [{"id": "C1", "plan_row": "R1", "test_command": "true", "observed": "ok", "result": "pass"}],
+    "decision_point_faults": [{"decision_id": "D1", "location": "docs/note.md::hi", "branch": "hi", "fault_kind": "absent",
+                               "test_command": "true", "observed": "ok", "result": "pass", "control_command": "false", "control_observed": "fail"}]}))
+rc, out = run_check(rp2, rec2, st2, cb, ch, home=hm2, auto=True)
+assert rc != 0 and "readiness-verified custody error" in out, f"C2(b) expected custody error, got ({rc}): {out}"
+
+# C2(c): out-of-scope task WITH .readiness-verified (dangling symlink, missing snapshot, bad head^{tree}) fails closed.
+st_oos = os.path.join(cdir, "oos-home", "state"); rec_oos = os.path.join(cdir, "oos-home", "data", "t-oos")
+os.makedirs(st_oos, exist_ok=True); os.makedirs(rec_oos, exist_ok=True)
+open(os.path.join(st_oos, "t-oos.meta"), "w").write(f"kind=ship\nworktree={rp2}\n")
+rv_oos = os.path.join(st_oos, "t-oos.readiness-verified")
+os.symlink(os.path.join(cdir, "nonexistent-rv-target"), rv_oos)
+rc, out = run_check(rp2, rec_oos, st_oos, cb, ch, home=os.path.join(cdir, "oos-home"), auto=True)
+assert rc != 0 and "readiness-verified custody error" in out, f"C2(c) dangling symlink must fail: {out}"
+os.unlink(rv_oos); os.makedirs(rv_oos)
+rc, out = run_check(rp2, rec_oos, st_oos, cb, ch, home=os.path.join(cdir, "oos-home"), auto=True)
+assert rc != 0 and "missing frozen readiness snapshot" in out, f"C2(c) missing snapshot must fail: {out}"
+bad_ctx = {"state_dir": gr.Path(st_oos), "task_id": "t-oos"}
+res_bad_tree = gr.verify_readiness_snapshot(bad_ctx, rp2, gr.Path(rec_oos), cb, cb, "deadbeef" * 5, set(), {})
+assert res_bad_tree == ["cannot resolve surface_tree_sha at head"], res_bad_tree
+
+# C2(d) & R5 direct verify_readiness_snapshot checks.
+assert gr.verify_readiness_snapshot({"state_dir": None, "task_id": "t"}, rp2, gr.Path(rec_oos), cb, cb, "deadbeef" * 5, {"guard"}, {}) == []
+assert gr.verify_readiness_snapshot({"state_dir": gr.Path(st_oos), "task_id": ""}, rp2, gr.Path(rec_oos), cb, cb, "deadbeef" * 5, {"guard"}, {}) == []
+assert gr.verify_readiness_snapshot({"state_dir": None, "task_id": "t"}, rp2, gr.Path(rec_oos), cb, cb, "deadbeef" * 5, {"guard"}, {}, freeze_path=os.path.join(cdir, "s.json")) == ["cannot resolve surface_tree_sha at head"]
+assert gr.verify_readiness_snapshot({"state_dir": gr.Path(st2), "task_id": "t-c2"}, rp2, gr.Path(rec2), cb, cb, "deadbeef" * 5, {"guard"}, {}) == ["cannot resolve surface_tree_sha at head"]
+assert gr.verify_readiness_snapshot({"state_dir": gr.Path(st_oos), "task_id": "t-oos-pre"}, rp2, gr.Path(rec_oos), cb, cb, ch, {"guard"}, {}) == []
+
+# C5 (D3): shared-worktree positives & negatives (without --require-scope).
+from pathlib import Path as _P
+sh_repo = os.path.join(cdir, "shared-repo"); sb, sh = mkrepo(sh_repo, "docs/a.md", "hi\n")
+row1_repo = os.path.join(cdir, "shared-r1"); r1b, r1h = mkrepo(row1_repo, ".github/workflows/ci.yml", "name: z\n")
+def setup_home(tag, files, repo=sh_repo):
+    h = os.path.join(cdir, f"d3-{tag}"); st = os.path.join(h, "state")
+    shutil.rmtree(h, ignore_errors=True); os.makedirs(st, exist_ok=True)
+    for k, body in files.items():
+        os.makedirs(os.path.join(h, "data", k), exist_ok=True)
+        open(os.path.join(st, f"{k}.meta"), "w").write(body.format(repo=repo))
+    return h, st
+
+h, st = setup_home("pos", {"t1": "kind=ship\nworktree={repo}\n", "t2": "kind=ship\nworktree={repo}\n", "td": "kind=docs\nworktree={repo}\n"})
+for probe in ("t1", "t2"):
+    rc, out = run_check(sh_repo, os.path.join(h, "data", probe), st, sb, sh, home=h)
+    assert rc == 0, f"D3 positive {probe} failed: {out}"
+h1, st1 = setup_home("docs-r1", {"t1": "kind=ship\nworktree={repo}\n", "td": "kind=docs\nworktree={repo}\n"}, repo=row1_repo)
+rc, out = run_check(row1_repo, os.path.join(h1, "data", "td"), st1, r1b, r1h, home=h1)
+assert rc != 0 and "readiness.json" in out, f"docs probe on Row 1 diff must fail custody: {out}"
+
+for seg in (".pool", ".treehouse"):
+    ph = os.path.join(cdir, f"conf-{seg[1:]}"); pwt = os.path.join(ph, seg, "slot1")
+    os.makedirs(os.path.join(ph, "state"), exist_ok=True); os.makedirs(os.path.join(ph, "data", "a"), exist_ok=True)
+    pb, phead = mkrepo(pwt, "docs/p.md", "p\n")
+    open(os.path.join(ph, "state", "a.meta"), "w").write(f"kind=ship\nworktree={pwt}\n")
+    open(os.path.join(ph, "state", "b.meta"), "w").write(f"kind=ship\nworktree={pwt}\n")
+    rc, out = run_check(pwt, os.path.join(ph, "data", "a"), os.path.join(ph, "state"), pb, phead, home=ph, task_id="a")
+    assert rc != 0 and "multiple state/*.meta entries claim worktree" in out, f"{seg} collision failed: {out}"
+
+ch_a, st_a = setup_home("cross-a", {"a": "kind=ship\nworktree={repo}\n"})
+ch_b, st_b = setup_home("cross-b", {"b": "kind=ship\nworktree={repo}\n"})
+rc, out = run_check(sh_repo, os.path.join(ch_b, "data", "b"), None, sb, sh, home=ch_a)
+assert rc != 0, f"cross-home collision must fail: {out}"
+
+neg_cases = [
+    ("scout", {"a": "kind=scout\nworktree={repo}\n", "b": "kind=ship\nworktree={repo}\n"}, "a", "multiple state/*.meta"),
+    ("r1-std", {"a": "kind=ship\nworktree={repo}\nguard_design_scope=standard\n", "b": "kind=ship\nworktree={repo}\nguard_design_scope=strict\n"}, "a", "multiple state/*.meta"),
+    ("r1-p12", {"a": "kind=ship\nworktree={repo}\nguard_design_scope=exempt-p12\n", "b": "kind=ship\nworktree={repo}\nguard_design_scope=strict\n"}, "a", "multiple state/*.meta"),
+    ("r1-omit", {"a": "kind=ship\nworktree={repo}\n", "b": "kind=ship\nworktree={repo}\nguard_design_scope=strict\n"}, "a", "multiple state/*.meta"),
+    ("docs-strict", {"a": "kind=docs\nworktree={repo}\n", "b": "kind=ship\nworktree={repo}\nguard_design_scope=strict\n"}, "a", "multiple state/*.meta"),
+    ("r2-std", {"a": "kind=ship\nworktree={repo}\neval_design_scope=standard\n", "b": "kind=ship\nworktree={repo}\neval_design_scope=strict\n"}, "a", "multiple state/*.meta"),
+    ("r2-omit", {"a": "kind=ship\nworktree={repo}\n", "b": "kind=ship\nworktree={repo}\neval_design_scope=strict\n"}, "a", "multiple state/*.meta"),
+    ("r3-omit", {"a": "kind=ship\nworktree={repo}\n", "b": "kind=ship\nworktree={repo}\nhook_design_scope=strict\n"}, "a", "multiple state/*.meta"),
+    ("r3-xrow", {"a": "kind=ship\nworktree={repo}\nguard_design_scope=strict\n", "b": "kind=ship\nworktree={repo}\nhook_design_scope=strict\n"}, "a", "multiple state/*.meta"),
+    ("p12-ship", {"a": "kind=ship\nworktree={repo}\nguard_design_scope=exempt-p12\n", "b": "kind=ship\nworktree={repo}\n"}, "a", "multiple state/*.meta"),
+    ("dup-key", {"a": "kind=ship\nworktree={repo}\n", "b": "kind=ship\nworktree={repo}\nguard_design_scope=strict\nguard_design_scope=standard\n"}, "a", "has duplicate or conflicting"),
+]
+for tag, files, ptid, msg in neg_cases:
+    nh, nst = setup_home(tag, files)
+    rc, out = run_check(sh_repo, os.path.join(nh, "data", ptid), nst, sb, sh, home=nh)
+    assert rc != 0 and msg in out, f"C5 negative {tag} expected {msg!r}, got ({rc}): {out}"
+
+# Empty probe_tid on >1 meta and symlinked meta.
+eh, est = setup_home("empty-probe", {"a": "kind=ship\nworktree={repo}\n", "b": "kind=ship\nworktree={repo}\n"})
+rec_plain = os.path.join(eh, "plain-rec"); os.makedirs(rec_plain, exist_ok=True)
+rc, out = run_check(sh_repo, rec_plain, est, sb, sh, home=eh)
+assert rc != 0 and "multiple state/*.meta" in out, f"empty probe_tid must fail: {out}"
+
+sh_sym, sst_sym = setup_home("sym", {"a": "kind=ship\nworktree={repo}\n"})
+sym_t = os.path.join(sh_sym, "target.meta"); open(sym_t, "w").write(f"kind=ship\nworktree={sh_repo}\n")
+os.symlink(sym_t, os.path.join(sst_sym, "b.meta"))
+rc, out = run_check(sh_repo, os.path.join(sh_sym, "data", "a"), sst_sym, sb, sh, home=sh_sym)
+assert rc != 0 and "must not be a symlink" in out, f"symlink co-resident must fail: {out}"
+sh_sym2, sst_sym2 = setup_home("sym-probe", {"b": "kind=ship\nworktree={repo}\n"})
+os.makedirs(os.path.join(sh_sym2, "data", "a"), exist_ok=True)
+os.symlink(os.path.join(cdir, "dangling-meta-target"), os.path.join(sst_sym2, "a.meta"))
+rc, out = run_check(sh_repo, os.path.join(sh_sym2, "data", "a"), sst_sym2, sb, sh, home=sh_sym2)
+assert rc != 0 and "must not be a symlink" in out, f"symlink probe_tid must fail: {out}"
+
+# Unreadable chmod 000 checks (root-uid-safe).
+if os.geteuid() != 0:
+    uh, ust = setup_home("unr-pos", {"a": "kind=ship\nworktree={repo}\n", "r9": "kind=docs\nworktree={repo}\n"})
+    os.chmod(os.path.join(ust, "r9.meta"), 0o000)
+    try:
+        rc, out = run_check(sh_repo, os.path.join(uh, "data", "a"), ust, sb, sh, home=uh)
+        assert rc == 0, f"unrelaxed ship alongside unreadable r9.meta must pass (r9-reads parity): {out}"
+    finally:
+        os.chmod(os.path.join(ust, "r9.meta"), 0o600)
+
+    for tag, pmeta in (("probe", "kind=ship\nworktree={repo}\n"), ("scout", "kind=scout\nworktree={repo}\n"),
+                       ("std", "kind=ship\nworktree={repo}\nguard_design_scope=standard\n"),
+                       ("p12", "kind=ship\nworktree={repo}\nguard_design_scope=exempt-p12\n"),
+                       ("docs", "kind=docs\nworktree={repo}\n")):
+        chm, cst = setup_home(f"unr-{tag}", {"a": pmeta, "locked": "kind=ship\nworktree={repo}\n"})
+        target_m = os.path.join(cst, ("a.meta" if tag == "probe" else "locked.meta"))
+        os.chmod(target_m, 0o000)
+        try:
+            rc, out = run_check(sh_repo, os.path.join(chm, "data", "a"), cst, sb, sh, home=chm)
+            assert rc != 0 and "unavailable" in out and os.path.basename(target_m) in out, f"chmod000 {tag} failed ({rc}): {out}"
+        finally:
+            os.chmod(target_m, 0o600)
+else:
+    print("note - skipped chmod 000 checks under uid 0", file=sys.stderr)
+PY
+
+  pass "C1/C2/C5 zero-diff short-circuit, snapshot custody deferral, and shared-worktree matrix hold"
+}
+
 pr_merge_test_cases=(
 test_auto_review_guard_readiness_gate
+test_zero_diff_and_symbolic_head_shortcircuit
 )
 pr_merge_run "$@"

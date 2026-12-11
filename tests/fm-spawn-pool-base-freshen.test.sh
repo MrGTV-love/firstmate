@@ -769,9 +769,10 @@ test_named_base_branch_starts_from_that_branch() {
   out=$(run_spawn "$id" --mode no-mistakes --yolo off --base-branch feature/hub)
   status=$?
   expect_code 0 "$status" "a no-mistakes spawn with a matching base branch should launch"$'\n'"$out"
-  printf 'repos: []\n' > "$POOL_DIR/.pre-commit-config.yaml"
-  git -C "$POOL_DIR" add .pre-commit-config.yaml
+  printf 'child\n' > "$POOL_DIR/child.txt"
+  git -C "$POOL_DIR" add child.txt
   git -C "$POOL_DIR" -c user.name='Firstmate Tests' -c user.email='tests@example.invalid' commit -qm child
+  printf 'repos: []\n' > "$POOL_DIR/.pre-commit-config.yaml"
   mkdir -p "$CASE_DIR/prepush-bin"
   printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "%s"\n' "$CASE_DIR/prepush.log" > "$CASE_DIR/prepush-bin/pre-commit"
   printf '#!/usr/bin/env bash\nexit 1\n' > "$CASE_DIR/prepush-bin/uv"

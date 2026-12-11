@@ -149,9 +149,10 @@ test_explicit_base_ref() {
   parent_sha=$(git -C "$dir" rev-parse HEAD)
 
   git -C "$dir" checkout -q -b stacked/child
-  printf 'repos:\n  - repo: local\n    hooks:\n      - id: sample\n        stages: [pre-push]\n' > "$dir/.pre-commit-config.yaml"
-  git -C "$dir" add .pre-commit-config.yaml
+  printf 'child\n' > "$dir/child.txt"
+  git -C "$dir" add child.txt
   git -C "$dir" commit -q -m "child seam"
+  printf 'repos:\n  - repo: local\n    hooks:\n      - id: sample\n        stages: [pre-push]\n' > "$dir/.pre-commit-config.yaml"
 
   make_runner_bin "$fakebin" "$log"
 

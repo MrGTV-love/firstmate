@@ -61,7 +61,11 @@ PY
              bin/fm-test-size-guard.sh docs/guards/registry.json docs/cold-verifier-constitution.md \
              .agents/skills/agent-skill-trigger-index/triggers.json bin/a.py bin/b.py; do
       mkdir -p "$dir/$(dirname "$f")"
-      printf '#!/usr/bin/env bash\nexit 0\n' > "$dir/$f"
+      case "$f" in
+        docs/guards/registry.json) printf '{"guards":[]}\n' > "$dir/$f" ;;
+        *.json) printf '{}\n' > "$dir/$f" ;;
+        *) printf '#!/usr/bin/env bash\nexit 0\n' > "$dir/$f" ;;
+      esac
     done
   fi
   git -C "$dir" add .
@@ -204,7 +208,7 @@ test_C01_vernant_provision_block() {
   fm_test_pool_treehouse "$fakebin" "$case_dir/pool.json" "$case_dir/pool.log"
   fm_test_pool_row "$case_dir/pool.json" "$wt"
   sp_out=$(FM_FAKE_LAUNCH_LOG="$case_dir/launch.log" WORKTREE_LIFECYCLE_STORE_DIR="$store" CODEX_HOOK_STATE_DIR="$store" \
-    FM_SPAWN_SKIP_IDLE_PROOF=1 fm_test_run_spawn "$home" "$wt" "$fakebin" t-c01 "$proj" --harness claude --mode direct-PR --yolo on --owned-path .github/workflows/ci.yml 2>&1) || sp_rc=$?
+    FM_SPAWN_SKIP_IDLE_PROOF=1 fm_test_run_spawn "$home" "$wt" "$fakebin" t-c01 "$proj" --harness claude --mode direct-PR --yolo on --guard-design-scope exempt-p12 --owned-path .github/workflows/ci.yml 2>&1) || sp_rc=$?
   [ "$sp_rc" -ne 0 ] || fail "C01 fresh fm-spawn must block out-of-contract Vernant path: $sp_out"
   assert_contains "$sp_out" "enforcement-plane refused" "C01 spawn refusal missing message: $sp_out"
   [ ! -s "$case_dir/launch.log" ] || fail "C01 spawn launched worker on blocked path"
@@ -390,7 +394,7 @@ SH
   fm_test_fake_tmux_spawn "$ufake"
   rc=0
   out=$(FM_FAKE_LAUNCH_LOG="$ug/launch.log" FM_SPAWN_SKIP_IDLE_PROOF=1 \
-    fm_test_run_spawn "$uhome" "$uwt" "$ufake" t-c03-ug "$uproj" --harness claude --mode direct-PR --yolo on --owned-path bin/fm-pr-merge.sh 2>&1) || rc=$?
+    fm_test_run_spawn "$uhome" "$uwt" "$ufake" t-c03-ug "$uproj" --harness claude --mode direct-PR --yolo on --guard-design-scope exempt-p12 --owned-path bin/fm-pr-merge.sh 2>&1) || rc=$?
   [ "$rc" -ne 0 ] || fail "C03 ungoverned --owned-path bin/fm-pr-merge.sh must refuse: $out"
   assert_contains "$out" "enforcement-plane refused" "C03 ungoverned refusal missing: $out"
   [ ! -s "$ug/launch.log" ] || fail "C03 ungoverned launch must not run"
@@ -747,7 +751,7 @@ test_C07_in_contract_yolo_and_nonprotected_green() {
   # Fresh fm-spawn.sh from NO pre-existing state/t-c07.meta with yolo=on & in-contract protected path.
   local sp_out
   sp_out=$(FM_FAKE_LAUNCH_LOG="$case_dir/launch.log" WORKTREE_LIFECYCLE_STORE_DIR="$store" CODEX_HOOK_STATE_DIR="$store" \
-    FM_SPAWN_SKIP_IDLE_PROOF=1 fm_test_run_spawn "$home" "$wt" "$fakebin" t-c07 "$proj" --harness claude --mode direct-PR --yolo on --owned-path .github/workflows/ci.yml 2>&1) \
+    FM_SPAWN_SKIP_IDLE_PROOF=1 fm_test_run_spawn "$home" "$wt" "$fakebin" t-c07 "$proj" --harness claude --mode direct-PR --yolo on --guard-design-scope exempt-p12 --owned-path .github/workflows/ci.yml 2>&1) \
     || fail "C07 fresh in-contract yolo=on spawn failed: $sp_out"
   grep -qx 'yolo=on' "$home/state/t-c07.meta" || fail "C07 lost yolo=on"
   grep -q '^contract=' "$home/state/t-c07.meta" || fail "C07 lost contract pin"
@@ -835,7 +839,7 @@ exit 0
 SH
   chmod +x "$f4/tmux"
   local ab_rc=0
-  FM_SPAWN_SKIP_IDLE_PROOF=1 fm_test_run_spawn "$h4" "$w4" "$f4" t-ab07 "$p4" --harness claude --mode direct-PR --yolo on --owned-path bin/fm-pr-merge.sh >/dev/null 2>&1 || ab_rc=$?
+  FM_SPAWN_SKIP_IDLE_PROOF=1 fm_test_run_spawn "$h4" "$w4" "$f4" t-ab07 "$p4" --harness claude --mode direct-PR --yolo on --guard-design-scope exempt-p12 --owned-path bin/fm-pr-merge.sh >/dev/null 2>&1 || ab_rc=$?
   [ "$ab_rc" -ne 0 ] || fail "C07 aborted spawn expected failure"
   [ ! -e "$h4/state/t-ab07.meta" ] || fail "C07 aborted spawn left orphaned provisional meta"
   pass "C07 fresh spawn (with provisional meta & abort rollback), adopt, promote, rerecord, and non-protected succeed"
@@ -868,6 +872,7 @@ JSON
 
   # Unconfined supervisor updates state/<id>.meta to new SHA-256 -> succeeds cleanly; sibling still blocked!
   ep_pin_meta "$case_dir/state/task-x1.meta" "$case_dir/home/data/task-x1/contract.md"
+  printf 'guard_design_scope=exempt-p12\n' >> "$case_dir/state/task-x1.meta"
   rc=0; python3 "$EP_BIN" check-scope --repo "$case_dir/wt" --meta "$case_dir/state/task-x1.meta" \
     --data-dir "$case_dir/home/data" --target scripts/ci/other.py >/dev/null 2>&1 || rc=$?
   [ "$rc" -ne 0 ] || fail "C08 unapproved sibling scripts/ci/other.py must still stay blocked"
@@ -964,7 +969,7 @@ meta = ar.read_meta(home, "task-x1")
 plan = {"groups": {"ship": [{"model": "gpt-5.1-codex", "family": "openai"}]}}
 side = ar.Sidecar(home, "task-x1", url)
 carried = ar.try_dod_registry_carryover(home, "task-x1", url, h3, bsha, meta, side, plan)
-assert carried is False, "carryover must fail on out-of-contract protected diff"
+assert carried == "held", f"carryover must hold on out-of-contract protected diff, got {carried!r}"
 assert not (pathlib.Path(c3) / "state" / "review-records.jsonl").exists()
 PY
   AUTO_TASK=task-x1 auto_step "$c3"
@@ -972,6 +977,7 @@ PY
 
   # 4. In-contract yolo=on auto-merges cleanly after cross-family PASS.
   local c4; c4=$(ep_real_git_pr_case c09-ok firstmate '- Scope: `bin/fm-pr-merge.sh`.' on)
+  printf 'guard_design_scope=exempt-p12\n' >> "$c4/state/task-x1.meta"
   ep_commit_change "$c4/wt" "bin/fm-pr-merge.sh" "# authorized gate fix"
   ep_publish_pr "$c4" "$c4/h1"
   AUTO_TASK=task-x1 auto_step "$c4"; auto_wait "$c4"; AUTO_TASK=task-x1 auto_step "$c4"
@@ -1036,6 +1042,7 @@ SH
 JSON
   write_mr_json "$gl_bad/mr-post.json" state=merged
   record_review "$gl_bad" "$MR_URL" "$gl_head" --reader-model "$AUTO_SONNET" >/dev/null
+  printf 'guard_design_scope=exempt-p12\n' >> "$gl_bad/state/task-x1.meta"
   rc=0; gl_out=$(run_pr_merge "$gl_bad" task-x1 "$MR_URL" 2>&1) || rc=$?
   [ "$rc" -ne 0 ] || fail "C10 GitLab out-of-contract protected diff must refuse"
   assert_contains "$gl_out" "enforcement-plane refused" "C10 GitLab refused for wrong reason: $gl_out"
@@ -1061,6 +1068,7 @@ JSON
   write_forgejo_status_json "$fj_bad/tea-status.json"
   printf '%s\n' "$fj_head" > "$fj_bad/tea-expected-head"
   record_review "$fj_bad" "$FJ_URL" "$fj_head" --reader-model "$AUTO_SONNET" >/dev/null
+  printf 'guard_design_scope=exempt-p12\n' >> "$fj_bad/state/task-x1.meta"
   rc=0; fj_out=$(run_pr_merge "$fj_bad" task-x1 "$FJ_URL" 2>&1) || rc=$?
   [ "$rc" -ne 0 ] || fail "C10 Forgejo out-of-contract protected diff must refuse"
   assert_contains "$fj_out" "enforcement-plane refused" "C10 Forgejo refused for wrong reason: $fj_out"

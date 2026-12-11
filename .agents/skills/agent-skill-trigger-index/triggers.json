@@ -67,6 +67,30 @@
       "pattern": "\\b(x-mention|x-mode-error|public-followup)\\b",
       "flags": "i",
       "skills": ["fmx-respond"]
+    },
+    {
+      "id": "guard-design-gate",
+      "pattern": "\\bguard-design\\b|--guard-design\\b|docs/guards/|\\.github/(workflows|v3)/|scripts/ci/|bin/fm-(?:pr-merge|pr-auto-review|guard-readiness|prepush-check|dod-registry|dod-lib|review-record|review-runner|role-lib|write-confinement|slot-provision-lib|arm-pretool-check|arm-command-policy)|triggers\\.json|\\b(guard|guards|ratchet|ratchets|enforcement[- ]plane|enforcement[- ]gate|merge[- ]gate|pre-?push(?:\\s+check)?|allowlist|deny[- ]?list|blocklist|confinement|pre-code\\s+seal)\\b[^\\n]{0,80}\\b(add|change|create|design|establish|fix|harden|modify|refactor|update|tighten|weaken|remove|loosen|bypass|enforce|protect|gate|ship|implement|build|write)\\b|\\b(add|change|create|design|establish|fix|harden|modify|refactor|update|tighten|weaken|remove|loosen|enforce|implement|ship|build|write)\\b[^\\n]{0,80}\\b(guards?|ratchets?|enforcement[- ]gates?|merge[- ]gates?|pre-?push|allowlists?|deny[- ]?lists?|baseline)\\b",
+      "flags": "i",
+      "skills": ["guard-design"]
+    },
+    {
+      "id": "eval-design-gate",
+      "pattern": "\\beval-design\\b|--eval-design\\b|check_evidence\\.py|eval-plan\\.json|eval-custody|review-rubric\\.md|cold-verifier-constitution\\.md|\\b(eval[-_ ]?(suite|plan|scorer|rubric|benchmark|gate)|calibration\\s+witness(?:es)?|min_itt_pass_rate|held[-_ ]out\\s+(corpus|cases|dataset))\\b|\\b(benchmarks?|scorers?|rubrics?)\\b[^\\n]{0,80}\\b(add|build|change|create|design|establish|fix|harden|update|modify|refactor|calibrate|promot(?:e|ion)|gate|regression|ship|tune|write|implement)\\b|\\b(add|build|change|create|design|establish|fix|harden|update|modify|refactor|calibrate|write|implement|ship|tune|wire)\\b[^\\n]{0,80}\\b(eval(?:uation)?s?\\b|benchmarks?|scorers?|rubrics?|evals?/)",
+      "flags": "i",
+      "skills": ["eval-design"]
+    },
+    {
+      "id": "hook-design-gate",
+      "pattern": "\\bhook-design\\b|--hook-design\\b|\\.pre-commit-(?:config|hooks)\\.ya?ml|\\.githooks/|\\.(?:claude|codex|cursor|gemini|grok|agents)/hooks(?:\\.json|/)|\\.claude/(?:settings(?:\\.local)?\\.json|mods/[^\\s]+/hooks/)|\\.(?:omp|pi)/extensions/|\\.opencode/plugins/|bin/fm-agy-rewake\\.sh|\\b(add|build|change|create|design|establish|fix|harden|implement|modify|refactor|register|ship|update|wire|write)\\b[^\\n]{0,80}\\b(hooks?|PreToolUse|PostToolUse|SessionStart|SessionEnd|TurnEnd|UserPromptSubmit|rewake|autoarm|hold-release)\\b|\\b(hooks?|PreToolUse|PostToolUse|SessionStart|SessionEnd|TurnEnd|UserPromptSubmit)\\b[^\\n]{0,80}\\b(add|build|change|create|design|establish|fix|harden|implement|modify|refactor|register|ship|update|wire|write)\\b",
+      "flags": "i",
+      "skills": ["hook-design"]
+    },
+    {
+      "id": "guard-hook-audit-scout",
+      "pattern": "\\bhook-audit\\b|\\b(audit|assess|usefulness|false[- ]?trips?|missed\\s+trips?|rarely\\s+trips?|never\\s+trips?|keep,?\\s+change,?\\s+or\\s+remove)\\b[^\\n]{0,80}\\b(existing\\s+)?(hooks?|guards?)\\b|\\b(hooks?|guards?)\\b[^\\n]{0,80}\\b(audit|usefulness|false[- ]?trips?|missed\\s+trips?|noise|rarely\\s+trips?|never\\s+trips?|keep,?\\s+change,?\\s+or\\s+remove)\\b|\\b(read-only|scout)\\b[^\\n]{0,80}\\b(review|inspect|check|audit)\\b[^\\n]{0,60}\\b(hooks?|guards?)\\b|\\b(review|inspect)\\b[^\\n]{0,40}\\bexisting\\s+(hooks?|guards?)\\b",
+      "flags": "i",
+      "skills": ["guard-design", "hook-audit"]
     }
   ]
 }
