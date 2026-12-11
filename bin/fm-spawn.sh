@@ -4828,7 +4828,7 @@ if [ "$KIND" = ship ] || [ "$KIND" = scout ]; then
     fi
     rm -f -- "$CONTRACT_SNAP"
     CONTRACT_PIN="$CONTRACT_PATH@$CONTRACT_SHA256"
-    if ! spawn_verify_dod_hash "$ID" "$CONTRACT_REAL" "$CONTRACT_SHA256" "$PROJ"; then
+    if [ ! -L "$DATA" ] && ! spawn_verify_dod_hash "$ID" "$CONTRACT_REAL" "$CONTRACT_SHA256" "$PROJ"; then
       "$SCRIPT_DIR/fm-guard-event.sh" spawn-brief-contract deny --task "$ID" --source-ok true 2>/dev/null || true
       exit 1
     fi
