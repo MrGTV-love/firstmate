@@ -190,7 +190,8 @@
     "teardown-shared-slot-durable-lease",
     "herdr-ci-cleanup-owned-lab-only",
     "dod-registry-carryover-standing-fail",
-    "enforcement-plane-owned-paths-guard"
+    "enforcement-plane-owned-paths-guard",
+    "workspace-custody-mount-and-slot-guard"
   ],
   "guards": [
     {
@@ -9032,6 +9033,64 @@
           "file": "bin/fm-control.sh",
           "match": "rerecord_refuse",
           "within": "control_enforce_rerecord_scope"
+        }
+      ]
+    },
+    {
+      "id": "workspace-custody-mount-and-slot-guard",
+      "version": "1",
+      "owner": "bin/fm_workspace_custody.py, bin/fm_workspace_custody_fs.py, bin/fm_workspace_custody_ops.py, bin/fm-task-copy-lib.sh",
+      "invariant": "Host workspaces, bare caches, immutable .venv slots, and worker crash leases must verify local APFS/ext4/btrfs/xfs mounts via O_NOFOLLOW pathname-to-descriptor binding, lockfile-hashed seeds, and generation-fenced PID/bundle custody before admission or cleanup.",
+      "layer": "runtime-block",
+      "source": "WorkspaceCustody dir_fd O_NOFOLLOW pathname walks, Linux /proc/mounts octal decoding, Darwin fstatfs64, FM_WORKSPACE_PROVIDER toggle, strict JSON lease files, and OS PID liveness",
+      "trigger": "verify_filesystem, ensure_bare_cache, acquire, sweep, or fm_task_copy_isolated under FM_WORKSPACE_PROVIDER=custody-cow encounters DrvFs/9P/UNC mounts, unapproved filesystems, unreadable /proc/mounts, pre/post-git symlink or device swaps, local main branch refs, unsealed or un-relocatable seeds, corrupt leases, or invalid provider values",
+      "decision": "deny",
+      "fail_direction": "closed",
+      "remedy": "Run python3 bin/fm_workspace_custody.py --verify-mount <path> on a local APFS/ext4/btrfs/xfs filesystem, set FM_WORKSPACE_PROVIDER=treehouse|custody-cow, and inspect tests/fm-workspace-custody.test.sh for mount, seed, and lease quarantine requirements.",
+      "budget": 1,
+      "budget_reason": "Single fail-closed custody check per invocation; callers must relocate onto a verified local filesystem or resolve active/quarantined leases.",
+      "telemetry": "Not instrumented under a separate telemetry family id; emits structured stderr diagnostics and typed WorkspaceRefusedError reason codes.",
+      "test": "tests/fm-workspace-custody.test.sh",
+      "tier": "A",
+      "harm": "irreversible",
+      "proxy": false,
+      "proxy_reason": "",
+      "precheck_gap": "",
+      "exemptions": [],
+      "instrumented": false,
+      "status": "active",
+      "sites": [
+        {
+          "file": "bin/fm-task-copy-lib.sh",
+          "match": "unsupported FM_WORKSPACE_PROVIDER"
+        },
+        {
+          "file": "bin/fm-task-copy-lib.sh",
+          "match": "workspace custody helper"
+        },
+        {
+          "file": "bin/fm-task-copy-lib.sh",
+          "match": "python3 is unavailable; workspace custody verification refused"
+        },
+        {
+          "file": "bin/fm-task-copy-lib.sh",
+          "match": "filesystem verification failed for '$target'; workspace custody refused"
+        },
+        {
+          "file": "bin/fm_workspace_custody.py",
+          "match": "workspace-custody refused ({exc.code}): {exc.detail}"
+        },
+        {
+          "file": "bin/fm_workspace_custody_fs.py",
+          "match": "refusing cleanup across foreign mount"
+        },
+        {
+          "file": "bin/fm_workspace_custody_fs.py",
+          "match": "refusing cleanup across submount"
+        },
+        {
+          "file": "bin/fm_workspace_custody_fs.py",
+          "match": "refusing cleanup across foreign entry"
         }
       ]
     }
