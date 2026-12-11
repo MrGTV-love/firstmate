@@ -789,13 +789,23 @@ YAML
   assert_blocked_rl "$cpylog" "py logging-only deletion" "PR removes no check, gate, guard"
 
   local cfmt; cfmt=$(da_make_rl_case t04-non-gate-fmt)
-  printf '#!/usr/bin/env bash\nset -eu\nbash bin/fm-format.sh\nbash bin/fm-copy-sweep.sh\nexit 1\n' > "$cfmt/wt/bin/fm-demo-guard.sh"
-  git -C "$cfmt/wt" add bin/fm-demo-guard.sh && git -C "$cfmt/wt" -c user.name=da -c user.email=da@example.invalid commit -q -m "base fmt+copy-sweep"
+  printf '#!/usr/bin/env bash\nset -eu\nbash bin/fm-format.sh\nbash bin/fm-copy-sweep.sh\nbash bin/fm-test-run.sh --list --all\nbash bin/fm-test-run.sh --list-lanes --only-file tests/fm-repair-lane.test.sh\nexit 1\n' > "$cfmt/wt/bin/fm-demo-guard.sh"
+  git -C "$cfmt/wt" add bin/fm-demo-guard.sh && git -C "$cfmt/wt" -c user.name=da -c user.email=da@example.invalid commit -q -m "base fmt+copy-sweep+list"
   git -C "$cfmt/wt" branch -f main HEAD && git -C "$cfmt/wt" update-ref refs/remotes/origin/main HEAD && git -C "$cfmt/wt" rev-parse HEAD > "$cfmt/github-base"
   printf '#!/usr/bin/env bash\nset -eu\nexit 1\n' > "$cfmt/wt/bin/fm-demo-guard.sh"
-  git -C "$cfmt/wt" add bin/fm-demo-guard.sh && git -C "$cfmt/wt" -c user.name=da -c user.email=da@example.invalid commit -q -m "rm fm-format+copy-sweep only"
+  git -C "$cfmt/wt" add bin/fm-demo-guard.sh && git -C "$cfmt/wt" -c user.name=da -c user.email=da@example.invalid commit -q -m "rm non-gate+info only"
   da_publish_rl "$cfmt" '[]'
-  assert_blocked_rl "$cfmt" "non-gate helpers fm-format & fm-copy-sweep removal" "PR removes no check, gate, guard"
+  assert_blocked_rl "$cfmt" "non-gate helpers and --list fm-test-run removal" "PR removes no check, gate, guard"
+
+  local ctrun; ctrun=$(da_make_rl_case t04-ok-test-run)
+  printf '#!/usr/bin/env bash\nset -eu\nbash bin/fm-test-run.sh tests/fm-repair-lane.test.sh\nexit 1\n' > "$ctrun/wt/bin/fm-demo-guard.sh"
+  git -C "$ctrun/wt" add bin/fm-demo-guard.sh && git -C "$ctrun/wt" -c user.name=da -c user.email=da@example.invalid commit -q -m "base test-run"
+  git -C "$ctrun/wt" branch -f main HEAD && git -C "$ctrun/wt" update-ref refs/remotes/origin/main HEAD && git -C "$ctrun/wt" rev-parse HEAD > "$ctrun/github-base"
+  printf '#!/usr/bin/env bash\nset -eu\nexit 1\n' > "$ctrun/wt/bin/fm-demo-guard.sh"
+  git -C "$ctrun/wt" add bin/fm-demo-guard.sh && git -C "$ctrun/wt" -c user.name=da -c user.email=da@example.invalid commit -q -m "rm fm-test-run suite check"
+  da_publish_rl "$ctrun" '[]'
+  run_pr_merge "$ctrun" task-x1 "$URL" --repair-lane >/dev/null 2>&1 || fail "T04 genuine fm-test-run.sh suite execution removal must pass"
+  assert_logged_gh_merge "$ctrun" 632 example/project --squash
 
   local clogok; clogok=$(da_make_rl_case t04-log-real-rm)
   printf '#!/usr/bin/env bash\nset -eu\nlog() { printf '\''%%s\\n'\'' "$*" >&2; }\nlog "refuse"\n' > "$clogok/wt/bin/fm-demo-guard.sh"

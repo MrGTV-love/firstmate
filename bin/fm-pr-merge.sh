@@ -1250,9 +1250,19 @@ EXPLICIT_GATE_SCRIPT_RE = re.compile(
     r"enforcement-plane|pr-merge|pr-auto-review|review-record|review-runner|"
     r"test-fixed-waits|git-secrets|main-checkout-hook|write-confinement)|"
     r"[A-Za-z0-9_.-]*(?:guard|guards|lint|gate|verify)[A-Za-z0-9_.-]*)\.(?:sh|py)\b|"
-    r"(?:bin|\$SCRIPT_DIR)/fm-test-run\.sh\s+[^\n]*--check-coverage\b|"
     r"(?:bin|\$SCRIPT_DIR)/fm-duration\.py\s+[^\n]*\bcheck-literals\b|"
-    r"ci/pr-gate\.py\b)"
+    r"ci/pr-gate\.py\b|"
+    r"(?:^|\s)(?:bash|sh|zsh)\s+[^\n]*(?:tests/|\./tests/)[A-Za-z0-9_./-]*\.test\.sh\b|"
+    r"(?:^|\s)python(?:\d+(?:\.\d+)*)?\s+-m\s+(?:unittest|pytest)\b)"
+)
+TEST_RUNNER_RE = re.compile(r"(?:^|[/\s\"'])fm-test-run\.sh\b")
+TEST_RUNNER_INFO_RE = re.compile(
+    r"(?:^|\s)(?:--list(?:-(?:scheduled|families|concurrent-safe-families|lanes))?|"
+    r"--concurrent-safe-family-jobs-max|--aggregate-json|--help|-h|--version)(?:\s|=|$)"
+)
+TEST_RUNNER_EXEC_RE = re.compile(
+    r"(?:--check-coverage|--all|--family|--changed|--lane|--proven-isolated)\b|"
+    r"(?:tests/|\./tests/)?[A-Za-z0-9_./-]+\.test\.sh\b"
 )
 NONTERM_LOG_RE = re.compile(
     r"^(?:(?:then|else|elif|do|!)\s+)*"
@@ -1419,7 +1429,13 @@ def hunk_removed_removes_gate(rel: str, removed: list[str]) -> bool:
             if NONZERO_EXIT_RE.search(masked) or GATE_KEYWORD_RE.search(masked):
                 return True
             if not re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", stripped):
-                if GATE_CALL_RE.search(masked) or EXPLICIT_GATE_SCRIPT_RE.search(stripped):
+                if TEST_RUNNER_RE.search(stripped):
+                    if not TEST_RUNNER_INFO_RE.search(stripped) and TEST_RUNNER_EXEC_RE.search(stripped):
+                        return True
+                elif (
+                    not re.search(r"(?:^|\s)(?:--help|-h|--version)(?:\s|=|$)", stripped)
+                    and (GATE_CALL_RE.search(masked) or EXPLICIT_GATE_SCRIPT_RE.search(stripped))
+                ):
                     return True
     return False
 
