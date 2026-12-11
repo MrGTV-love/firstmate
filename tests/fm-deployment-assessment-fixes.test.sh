@@ -556,7 +556,7 @@ PY
   cp "$src/README.md" "$base/orig_README.md"
   cp "$src/CONTRIBUTING.md" "$base/orig_CONTRIBUTING.md"
   git -C "$src" init -q -b _snap && git -C "$src" config user.name da && git -C "$src" config user.email da@example.invalid
-  git -C "$src" add -A && git -C "$src" commit -q -m "delivered snapshot"
+  git -C "$src" add -f -A && git -C "$src" commit -q -m "delivered snapshot"
   local expected_tree root_head_tree dirty_tracked dirty_untracked
   expected_tree=$(git -C "$src" rev-parse "HEAD^{tree}")
   dirty_tracked=$(git -C "$ROOT" status --porcelain --untracked-files=no)
@@ -567,7 +567,7 @@ PY
   fi
   git -C "$src" checkout -q --orphan main
   printf '<!-- t03 base contributing marker -->\n' >> "$src/CONTRIBUTING.md"
-  git -C "$src" add -A && git -C "$src" commit -q -m "c1 root"
+  git -C "$src" add -f -A && git -C "$src" commit -q -m "c1 root"
   printf '<!-- t03 base readme marker -->\n' >> "$src/README.md"
   git -C "$src" add README.md && git -C "$src" commit -q -m "c2 base"
   git -C "$src" branch -D _snap >/dev/null
