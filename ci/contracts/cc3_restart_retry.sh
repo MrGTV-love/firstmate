@@ -25,7 +25,12 @@ TRUE_BIN="$(command -v true)"
 
 WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/fm-cc3.XXXXXX")"
 cleanup() {
-  rm -rf "$WORK_DIR"
+  local rc=$?
+  rm -rf "$WORK_DIR" 2>/dev/null || {
+    sleep 0.2
+    rm -rf "$WORK_DIR" 2>/dev/null || true
+  }
+  return "$rc"
 }
 trap cleanup EXIT
 
