@@ -3,6 +3,8 @@ name: PR Gate
 "on":
   pull_request:
     branches: [main]
+  merge_group:
+    types: [checks_requested]
   workflow_dispatch:
 
 permissions:
@@ -10,7 +12,7 @@ permissions:
   actions: read
 
 concurrency:
-  group: pr-gate-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  group: pr-gate-${{ github.event_name }}-${{ (github.event_name == 'merge_group' && (github.event.merge_group.head_sha || github.run_id)) || (github.event_name != 'merge_group' && (github.event.pull_request.number || github.ref)) }}
   cancel-in-progress: true
 
 jobs:
@@ -19,6 +21,8 @@ jobs:
     runs-on: ubuntu-latest
     # defaults-lint: allow reason=stage2-pr-gate-plan-5m-timeout-per-stage2-ci-upgrades-plan expires=2027-01-07 approved-by=MrGTV-love
     timeout-minutes: 5
+    env:
+      FM_CI_EXPECTED_HEAD: ${{ (github.event_name == 'merge_group' && (github.event.merge_group.head_sha || '')) || (github.event_name != 'merge_group' && (github.event.pull_request.head.sha || github.sha)) || '' }}
     outputs:
       tested_tree: ${{ steps.plan.outputs.tested_tree }}
       base_sha: ${{ steps.plan.outputs.base_sha }}
@@ -28,27 +32,68 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          fetch-depth: 2
+          fetch-depth: ${{ github.event_name == 'merge_group' && 0 || 2 }}
+      - name: Verify merge_group expected head
+        id: mg_head_plan
+        run: |
+          set -eu
+          if [ "${GITHUB_EVENT_NAME:-}" = "merge_group" ]; then
+            head_sha=$(printf '%s' "${FM_CI_EXPECTED_HEAD:-}" | tr -d '[:space:]')
+            if [ -z "$head_sha" ]; then
+              echo "error: merge_group requires non-empty FM_CI_EXPECTED_HEAD" >&2
+              exit 1
+            fi
+            actual_head=$(git rev-parse HEAD)
+            if [ "$head_sha" != "$actual_head" ]; then
+              echo "error: merge_group FM_CI_EXPECTED_HEAD ($head_sha) != HEAD ($actual_head)" >&2
+              exit 1
+            fi
+          fi
+      - name: Resolve and verify base commit
+        id: mg_base_plan
+        env:
+          MERGE_GROUP_BASE_SHA: ${{ (github.event_name == 'merge_group' && (github.event.merge_group.base_sha || '')) || '' }}
+        run: |
+          set -eu
+          if [ "${GITHUB_EVENT_NAME:-}" = "merge_group" ]; then
+            base_sha=$(printf '%s' "${MERGE_GROUP_BASE_SHA:-}" | tr -d '[:space:]')
+            if [ -z "$base_sha" ]; then
+              echo "error: merge_group requires non-empty merge_group.base_sha" >&2
+              exit 1
+            fi
+            if ! git cat-file -e "${base_sha}^{commit}" 2>/dev/null || ! git merge-base --is-ancestor "$base_sha" HEAD 2>/dev/null; then
+              if [ "$(git rev-parse --is-shallow-repository 2>/dev/null || echo false)" = "true" ]; then
+                git fetch --no-tags --unshallow origin 2>/dev/null || git fetch --no-tags --deepen=200 origin 2>/dev/null || true
+              fi
+              if ! git cat-file -e "${base_sha}^{commit}" 2>/dev/null; then
+                git fetch --no-tags origin "$base_sha" 2>/dev/null || true
+              fi
+            fi
+            git cat-file -e "${base_sha}^{commit}"
+            if ! git merge-base --is-ancestor "$base_sha" HEAD; then
+              echo "error: merge_group base_sha ($base_sha) is not an ancestor of HEAD" >&2
+              exit 1
+            fi
+          else
+            base_sha="HEAD^1"
+          fi
+          printf 'base_sha=%s\n' "$base_sha" >> "$GITHUB_OUTPUT"
       - name: Compute PR gate plan
         id: plan
-        env:
-          FM_CI_EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           set -eu
           mkdir -p "$RUNNER_TEMP/fm-gate"
           python3 ci/pr-gate.py plan \
-            --base HEAD^1 \
+            --base "${{ steps.mg_base_plan.outputs.base_sha }}" \
             --out "$RUNNER_TEMP/fm-gate/plan.json" \
             --github-output "$GITHUB_OUTPUT"
       - name: Run plan-policy lane
-        env:
-          FM_CI_EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           set -eu
           bin/fm-tool.sh path actionlint >/dev/null
           python3 ci/pr-gate.py run \
             --lane plan-policy \
-            --base HEAD^1 \
+            --base "${{ steps.mg_base_plan.outputs.base_sha }}" \
             --plan "$RUNNER_TEMP/fm-gate/plan.json" \
             --out "$RUNNER_TEMP/fm-gate/verdict-plan-policy.json" \
             --summary-out "$GITHUB_STEP_SUMMARY"
@@ -68,24 +113,69 @@ jobs:
     runs-on: ubuntu-latest
     # defaults-lint: allow reason=stage2-pr-gate-contracts-linux-15m-timeout-per-stage2-ci-upgrades-plan expires=2027-01-07 approved-by=MrGTV-love
     timeout-minutes: 15
+    env:
+      FM_CI_EXPECTED_HEAD: ${{ (github.event_name == 'merge_group' && (github.event.merge_group.head_sha || '')) || (github.event_name != 'merge_group' && (github.event.pull_request.head.sha || github.sha)) || '' }}
     steps:
       - uses: actions/checkout@v6
         with:
-          fetch-depth: 2
+          fetch-depth: ${{ github.event_name == 'merge_group' && 0 || 2 }}
+      - name: Verify merge_group expected head
+        id: mg_head_contracts_linux
+        run: |
+          set -eu
+          if [ "${GITHUB_EVENT_NAME:-}" = "merge_group" ]; then
+            head_sha=$(printf '%s' "${FM_CI_EXPECTED_HEAD:-}" | tr -d '[:space:]')
+            if [ -z "$head_sha" ]; then
+              echo "error: merge_group requires non-empty FM_CI_EXPECTED_HEAD" >&2
+              exit 1
+            fi
+            actual_head=$(git rev-parse HEAD)
+            if [ "$head_sha" != "$actual_head" ]; then
+              echo "error: merge_group FM_CI_EXPECTED_HEAD ($head_sha) != HEAD ($actual_head)" >&2
+              exit 1
+            fi
+          fi
+      - name: Resolve and verify base commit
+        id: mg_base_contracts_linux
+        env:
+          MERGE_GROUP_BASE_SHA: ${{ (github.event_name == 'merge_group' && (github.event.merge_group.base_sha || '')) || '' }}
+        run: |
+          set -eu
+          if [ "${GITHUB_EVENT_NAME:-}" = "merge_group" ]; then
+            base_sha=$(printf '%s' "${MERGE_GROUP_BASE_SHA:-}" | tr -d '[:space:]')
+            if [ -z "$base_sha" ]; then
+              echo "error: merge_group requires non-empty merge_group.base_sha" >&2
+              exit 1
+            fi
+            if ! git cat-file -e "${base_sha}^{commit}" 2>/dev/null || ! git merge-base --is-ancestor "$base_sha" HEAD 2>/dev/null; then
+              if [ "$(git rev-parse --is-shallow-repository 2>/dev/null || echo false)" = "true" ]; then
+                git fetch --no-tags --unshallow origin 2>/dev/null || git fetch --no-tags --deepen=200 origin 2>/dev/null || true
+              fi
+              if ! git cat-file -e "${base_sha}^{commit}" 2>/dev/null; then
+                git fetch --no-tags origin "$base_sha" 2>/dev/null || true
+              fi
+            fi
+            git cat-file -e "${base_sha}^{commit}"
+            if ! git merge-base --is-ancestor "$base_sha" HEAD; then
+              echo "error: merge_group base_sha ($base_sha) is not an ancestor of HEAD" >&2
+              exit 1
+            fi
+          else
+            base_sha="HEAD^1"
+          fi
+          printf 'base_sha=%s\n' "$base_sha" >> "$GITHUB_OUTPUT"
       - name: Ensure pinned tools
         run: |
           set -eu
           bin/fm-tool.sh path shellcheck >/dev/null
           bin/fm-tool.sh path actionlint >/dev/null
       - name: Run Linux coverage contracts
-        env:
-          FM_CI_EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           set -eu
           mkdir -p "$RUNNER_TEMP/fm-gate"
           python3 ci/pr-gate.py run \
             --lane contracts-linux \
-            --base HEAD^1 \
+            --base "${{ steps.mg_base_contracts_linux.outputs.base_sha }}" \
             --jobs 4 \
             --out "$RUNNER_TEMP/fm-gate/verdict-contracts-linux.json" \
             --summary-out "$GITHUB_STEP_SUMMARY"
@@ -103,10 +193,57 @@ jobs:
     runs-on: macos-latest
     # defaults-lint: allow reason=stage2-pr-gate-contracts-macos-15m-timeout-per-stage2-ci-upgrades-plan expires=2027-01-07 approved-by=MrGTV-love
     timeout-minutes: 15
+    env:
+      FM_CI_EXPECTED_HEAD: ${{ (github.event_name == 'merge_group' && (github.event.merge_group.head_sha || '')) || (github.event_name != 'merge_group' && (github.event.pull_request.head.sha || github.sha)) || '' }}
     steps:
       - uses: actions/checkout@v6
         with:
-          fetch-depth: 2
+          fetch-depth: ${{ github.event_name == 'merge_group' && 0 || 2 }}
+      - name: Verify merge_group expected head
+        id: mg_head_contracts_macos
+        run: |
+          set -eu
+          if [ "${GITHUB_EVENT_NAME:-}" = "merge_group" ]; then
+            head_sha=$(printf '%s' "${FM_CI_EXPECTED_HEAD:-}" | tr -d '[:space:]')
+            if [ -z "$head_sha" ]; then
+              echo "error: merge_group requires non-empty FM_CI_EXPECTED_HEAD" >&2
+              exit 1
+            fi
+            actual_head=$(git rev-parse HEAD)
+            if [ "$head_sha" != "$actual_head" ]; then
+              echo "error: merge_group FM_CI_EXPECTED_HEAD ($head_sha) != HEAD ($actual_head)" >&2
+              exit 1
+            fi
+          fi
+      - name: Resolve and verify base commit
+        id: mg_base_contracts_macos
+        env:
+          MERGE_GROUP_BASE_SHA: ${{ (github.event_name == 'merge_group' && (github.event.merge_group.base_sha || '')) || '' }}
+        run: |
+          set -eu
+          if [ "${GITHUB_EVENT_NAME:-}" = "merge_group" ]; then
+            base_sha=$(printf '%s' "${MERGE_GROUP_BASE_SHA:-}" | tr -d '[:space:]')
+            if [ -z "$base_sha" ]; then
+              echo "error: merge_group requires non-empty merge_group.base_sha" >&2
+              exit 1
+            fi
+            if ! git cat-file -e "${base_sha}^{commit}" 2>/dev/null || ! git merge-base --is-ancestor "$base_sha" HEAD 2>/dev/null; then
+              if [ "$(git rev-parse --is-shallow-repository 2>/dev/null || echo false)" = "true" ]; then
+                git fetch --no-tags --unshallow origin 2>/dev/null || git fetch --no-tags --deepen=200 origin 2>/dev/null || true
+              fi
+              if ! git cat-file -e "${base_sha}^{commit}" 2>/dev/null; then
+                git fetch --no-tags origin "$base_sha" 2>/dev/null || true
+              fi
+            fi
+            git cat-file -e "${base_sha}^{commit}"
+            if ! git merge-base --is-ancestor "$base_sha" HEAD; then
+              echo "error: merge_group base_sha ($base_sha) is not an ancestor of HEAD" >&2
+              exit 1
+            fi
+          else
+            base_sha="HEAD^1"
+          fi
+          printf 'base_sha=%s\n' "$base_sha" >> "$GITHUB_OUTPUT"
       - name: Ensure tmux and bun
         run: |
           set -eu
@@ -121,13 +258,12 @@ jobs:
       - name: Run macOS Bash 3.2 coverage contracts
         env:
           PATH: /bin:/usr/bin:/usr/sbin:/sbin:/usr/local/bin:/opt/homebrew/bin
-          FM_CI_EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           set -eu
           mkdir -p "$RUNNER_TEMP/fm-gate"
           python3 ci/pr-gate.py run \
             --lane contracts-macos \
-            --base HEAD^1 \
+            --base "${{ steps.mg_base_contracts_macos.outputs.base_sha }}" \
             --jobs 3 \
             --out "$RUNNER_TEMP/fm-gate/verdict-contracts-macos.json" \
             --summary-out "$GITHUB_STEP_SUMMARY"
@@ -145,6 +281,8 @@ jobs:
     runs-on: ubuntu-latest
     # defaults-lint: allow reason=stage2-pr-gate-changed-linux-30m-timeout-per-stage2-ci-upgrades-plan expires=2027-01-07 approved-by=MrGTV-love
     timeout-minutes: 30
+    env:
+      FM_CI_EXPECTED_HEAD: ${{ (github.event_name == 'merge_group' && (github.event.merge_group.head_sha || '')) || (github.event_name != 'merge_group' && (github.event.pull_request.head.sha || github.sha)) || '' }}
     needs: [plan]
     if: needs.plan.outputs.linux_shards != ''
     strategy:
@@ -154,6 +292,51 @@ jobs:
       - uses: actions/checkout@v6
         with:
           fetch-depth: 0
+      - name: Verify merge_group expected head
+        id: mg_head_changed_linux
+        run: |
+          set -eu
+          if [ "${GITHUB_EVENT_NAME:-}" = "merge_group" ]; then
+            head_sha=$(printf '%s' "${FM_CI_EXPECTED_HEAD:-}" | tr -d '[:space:]')
+            if [ -z "$head_sha" ]; then
+              echo "error: merge_group requires non-empty FM_CI_EXPECTED_HEAD" >&2
+              exit 1
+            fi
+            actual_head=$(git rev-parse HEAD)
+            if [ "$head_sha" != "$actual_head" ]; then
+              echo "error: merge_group FM_CI_EXPECTED_HEAD ($head_sha) != HEAD ($actual_head)" >&2
+              exit 1
+            fi
+          fi
+      - name: Resolve and verify base commit
+        id: mg_base_changed_linux
+        env:
+          MERGE_GROUP_BASE_SHA: ${{ (github.event_name == 'merge_group' && (github.event.merge_group.base_sha || '')) || '' }}
+        run: |
+          set -eu
+          if [ "${GITHUB_EVENT_NAME:-}" = "merge_group" ]; then
+            base_sha=$(printf '%s' "${MERGE_GROUP_BASE_SHA:-}" | tr -d '[:space:]')
+            if [ -z "$base_sha" ]; then
+              echo "error: merge_group requires non-empty merge_group.base_sha" >&2
+              exit 1
+            fi
+            if ! git cat-file -e "${base_sha}^{commit}" 2>/dev/null || ! git merge-base --is-ancestor "$base_sha" HEAD 2>/dev/null; then
+              if [ "$(git rev-parse --is-shallow-repository 2>/dev/null || echo false)" = "true" ]; then
+                git fetch --no-tags --unshallow origin 2>/dev/null || git fetch --no-tags --deepen=200 origin 2>/dev/null || true
+              fi
+              if ! git cat-file -e "${base_sha}^{commit}" 2>/dev/null; then
+                git fetch --no-tags origin "$base_sha" 2>/dev/null || true
+              fi
+            fi
+            git cat-file -e "${base_sha}^{commit}"
+            if ! git merge-base --is-ancestor "$base_sha" HEAD; then
+              echo "error: merge_group base_sha ($base_sha) is not an ancestor of HEAD" >&2
+              exit 1
+            fi
+          else
+            base_sha="HEAD^1"
+          fi
+          printf 'base_sha=%s\n' "$base_sha" >> "$GITHUB_OUTPUT"
       - name: Install pinned tasks-axi and Pi
         run: |
           set -eu
@@ -166,8 +349,6 @@ jobs:
           path: ${{ runner.temp }}/fm-gate-plan
           merge-multiple: false
       - name: Run Linux changed-behavior shard ${{ matrix.lane_id }}
-        env:
-          FM_CI_EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           set -eu
           mkdir -p "$RUNNER_TEMP/fm-gate"
@@ -189,7 +370,7 @@ jobs:
           )
           python3 ci/pr-gate.py run \
             --lane changed \
-            --base HEAD^1 \
+            --base "${{ steps.mg_base_changed_linux.outputs.base_sha }}" \
             --plan "$plan_file" \
             --shard "${{ matrix.lane_id }}" \
             --jobs 4 \
@@ -209,6 +390,8 @@ jobs:
     runs-on: macos-latest
     # defaults-lint: allow reason=stage2-pr-gate-changed-macos-30m-timeout-per-stage2-ci-upgrades-plan expires=2027-01-07 approved-by=MrGTV-love
     timeout-minutes: 30
+    env:
+      FM_CI_EXPECTED_HEAD: ${{ (github.event_name == 'merge_group' && (github.event.merge_group.head_sha || '')) || (github.event_name != 'merge_group' && (github.event.pull_request.head.sha || github.sha)) || '' }}
     needs: [plan]
     if: needs.plan.outputs.macos_shards != ''
     strategy:
@@ -218,6 +401,51 @@ jobs:
       - uses: actions/checkout@v6
         with:
           fetch-depth: 0
+      - name: Verify merge_group expected head
+        id: mg_head_changed_macos
+        run: |
+          set -eu
+          if [ "${GITHUB_EVENT_NAME:-}" = "merge_group" ]; then
+            head_sha=$(printf '%s' "${FM_CI_EXPECTED_HEAD:-}" | tr -d '[:space:]')
+            if [ -z "$head_sha" ]; then
+              echo "error: merge_group requires non-empty FM_CI_EXPECTED_HEAD" >&2
+              exit 1
+            fi
+            actual_head=$(git rev-parse HEAD)
+            if [ "$head_sha" != "$actual_head" ]; then
+              echo "error: merge_group FM_CI_EXPECTED_HEAD ($head_sha) != HEAD ($actual_head)" >&2
+              exit 1
+            fi
+          fi
+      - name: Resolve and verify base commit
+        id: mg_base_changed_macos
+        env:
+          MERGE_GROUP_BASE_SHA: ${{ (github.event_name == 'merge_group' && (github.event.merge_group.base_sha || '')) || '' }}
+        run: |
+          set -eu
+          if [ "${GITHUB_EVENT_NAME:-}" = "merge_group" ]; then
+            base_sha=$(printf '%s' "${MERGE_GROUP_BASE_SHA:-}" | tr -d '[:space:]')
+            if [ -z "$base_sha" ]; then
+              echo "error: merge_group requires non-empty merge_group.base_sha" >&2
+              exit 1
+            fi
+            if ! git cat-file -e "${base_sha}^{commit}" 2>/dev/null || ! git merge-base --is-ancestor "$base_sha" HEAD 2>/dev/null; then
+              if [ "$(git rev-parse --is-shallow-repository 2>/dev/null || echo false)" = "true" ]; then
+                git fetch --no-tags --unshallow origin 2>/dev/null || git fetch --no-tags --deepen=200 origin 2>/dev/null || true
+              fi
+              if ! git cat-file -e "${base_sha}^{commit}" 2>/dev/null; then
+                git fetch --no-tags origin "$base_sha" 2>/dev/null || true
+              fi
+            fi
+            git cat-file -e "${base_sha}^{commit}"
+            if ! git merge-base --is-ancestor "$base_sha" HEAD; then
+              echo "error: merge_group base_sha ($base_sha) is not an ancestor of HEAD" >&2
+              exit 1
+            fi
+          else
+            base_sha="HEAD^1"
+          fi
+          printf 'base_sha=%s\n' "$base_sha" >> "$GITHUB_OUTPUT"
       - name: Ensure tmux and bun
         run: |
           set -eu
@@ -243,7 +471,6 @@ jobs:
       - name: Run macOS Bash 3.2 changed-behavior shard ${{ matrix.lane_id }}
         env:
           PATH: ${{ runner.temp }}/fm-npm/bin:/bin:/usr/bin:/usr/sbin:/sbin:/usr/local/bin:/opt/homebrew/bin
-          FM_CI_EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           set -eu
           mkdir -p "$RUNNER_TEMP/fm-gate"
@@ -265,7 +492,7 @@ jobs:
           )
           python3 ci/pr-gate.py run \
             --lane changed \
-            --base HEAD^1 \
+            --base "${{ steps.mg_base_changed_macos.outputs.base_sha }}" \
             --plan "$plan_file" \
             --shard "${{ matrix.lane_id }}" \
             --jobs 3 \
@@ -291,6 +518,9 @@ jobs:
     runs-on: ubuntu-latest
     # defaults-lint: allow reason=stage2-pr-gate-aggregate-5m-timeout-per-stage2-ci-upgrades-plan expires=2027-01-07 approved-by=MrGTV-love
     timeout-minutes: 5
+    env:
+      FM_CI_EXPECTED_HEAD: ${{ (github.event_name == 'merge_group' && (github.event.merge_group.head_sha || '')) || (github.event_name != 'merge_group' && (github.event.pull_request.head.sha || github.sha)) || '' }}
+      EXPECTED_BASE: ${{ (github.event_name == 'merge_group' && (github.event.merge_group.base_sha || '')) || (github.event_name != 'merge_group' && needs.plan.outputs.base_sha) || '' }}
     needs:
       - plan
       - contracts-linux
@@ -301,7 +531,52 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          fetch-depth: 2
+          fetch-depth: ${{ github.event_name == 'merge_group' && 0 || 2 }}
+      - name: Verify merge_group expected head
+        id: mg_head_pr_gate
+        run: |
+          set -eu
+          if [ "${GITHUB_EVENT_NAME:-}" = "merge_group" ]; then
+            head_sha=$(printf '%s' "${FM_CI_EXPECTED_HEAD:-}" | tr -d '[:space:]')
+            if [ -z "$head_sha" ]; then
+              echo "error: merge_group requires non-empty FM_CI_EXPECTED_HEAD" >&2
+              exit 1
+            fi
+            actual_head=$(git rev-parse HEAD)
+            if [ "$head_sha" != "$actual_head" ]; then
+              echo "error: merge_group FM_CI_EXPECTED_HEAD ($head_sha) != HEAD ($actual_head)" >&2
+              exit 1
+            fi
+          fi
+      - name: Resolve and verify base commit
+        id: mg_base_pr_gate
+        env:
+          MERGE_GROUP_BASE_SHA: ${{ (github.event_name == 'merge_group' && (github.event.merge_group.base_sha || '')) || '' }}
+        run: |
+          set -eu
+          if [ "${GITHUB_EVENT_NAME:-}" = "merge_group" ]; then
+            base_sha=$(printf '%s' "${MERGE_GROUP_BASE_SHA:-}" | tr -d '[:space:]')
+            if [ -z "$base_sha" ]; then
+              echo "error: merge_group requires non-empty merge_group.base_sha" >&2
+              exit 1
+            fi
+            if ! git cat-file -e "${base_sha}^{commit}" 2>/dev/null || ! git merge-base --is-ancestor "$base_sha" HEAD 2>/dev/null; then
+              if [ "$(git rev-parse --is-shallow-repository 2>/dev/null || echo false)" = "true" ]; then
+                git fetch --no-tags --unshallow origin 2>/dev/null || git fetch --no-tags --deepen=200 origin 2>/dev/null || true
+              fi
+              if ! git cat-file -e "${base_sha}^{commit}" 2>/dev/null; then
+                git fetch --no-tags origin "$base_sha" 2>/dev/null || true
+              fi
+            fi
+            git cat-file -e "${base_sha}^{commit}"
+            if ! git merge-base --is-ancestor "$base_sha" HEAD; then
+              echo "error: merge_group base_sha ($base_sha) is not an ancestor of HEAD" >&2
+              exit 1
+            fi
+          else
+            base_sha=$(printf '%s' "${EXPECTED_BASE:-}" | tr -d '[:space:]')
+          fi
+          printf 'base_sha=%s\n' "$base_sha" >> "$GITHUB_OUTPUT"
       - name: Download lane artifacts
         continue-on-error: true
         uses: actions/download-artifact@v4
@@ -312,9 +587,7 @@ jobs:
       - name: Verify producer provenance and aggregate verdicts
         env:
           GH_TOKEN: ${{ github.token }}
-          FM_CI_EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
           EXPECTED_TREE: ${{ needs.plan.outputs.tested_tree }}
-          EXPECTED_BASE: ${{ needs.plan.outputs.base_sha }}
           NEEDS_JSON: ${{ toJSON(needs) }}
         run: |
           set -eu
@@ -352,8 +625,13 @@ jobs:
           if [ -z "$expected_tree" ]; then
             expected_tree=$(git rev-parse 'HEAD^{tree}')
           fi
-          expected_base="${EXPECTED_BASE:-}"
-          if [ -z "$expected_base" ]; then
+          expected_base=$(printf '%s' "${EXPECTED_BASE:-}" | tr -d '[:space:]')
+          if [ "${GITHUB_EVENT_NAME:-}" = "merge_group" ]; then
+            if [ -z "$expected_base" ]; then
+              echo "error: merge_group requires non-empty EXPECTED_BASE" >&2
+              exit 1
+            fi
+          elif [ -z "$expected_base" ]; then
             expected_base=$(git rev-parse 'HEAD^1' 2>/dev/null || true)
           fi
 
