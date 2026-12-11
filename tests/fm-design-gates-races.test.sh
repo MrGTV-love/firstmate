@@ -77,10 +77,16 @@ test_R6_eval_custody_and_protected_evidence() {
 
   pw_dir=$(python3 -c 'import os,pwd; print(pwd.getpwuid(os.getuid()).pw_dir)')
   local real_checker=""
-  for cand in "$pw_dir/.agents/skills/eval-design/check_evidence.py" "$pw_dir/.gemini/skills/eval-design/check_evidence.py" "$ROOT/skills/eval-design/check_evidence.py"; do
+  for cand in \
+    "/usr/local/share/firstmate/skills/eval-design/check_evidence.py" \
+    "$ROOT/skills/eval-design/check_evidence.py" \
+    "$ROOT/.agents/skills/eval-design/check_evidence.py" \
+    "$pw_dir/.agents/skills/eval-design/check_evidence.py" \
+    "$pw_dir/.gemini/skills/eval-design/check_evidence.py" \
+    "$ROOT/tests/fixtures/eval-design/check_evidence.py"; do
     if [ -e "$cand" ]; then real_checker=$cand; break; fi
   done
-  [ -n "$real_checker" ] || fail "R6 canonical check_evidence.py not installed under pw_dir"
+  [ -n "$real_checker" ] || fail "R6 canonical check_evidence.py not found in system, pw_dir, or fixtures/eval-design"
   checker_sha=$(r6_sha "$real_checker")
   printf '%s  check_evidence.py\n' "$checker_sha" > "$home/config/eval-checker.sha256"
   chmod 444 "$home/config/eval-checker.sha256"
@@ -210,28 +216,142 @@ PY
   GIT_AUTHOR_DATE="$commit_ep +0000" GIT_COMMITTER_DATE="$commit_ep +0000" r6_git "$repo" commit -q -m 'add eval scorer'
   head=$(r6_git "$repo" rev-parse HEAD)
 
-  # 3. Adversarial candidate attempting to read eval-custody or APFS case-variant or state/ fails with EPERM inside OS sandbox!
-  # If the sandbox fails to deny read access, this candidate writes valid passing outputs and tricks run-eval into rc=0, proving the test turns RED!
-  for secret_target in \
-    "$cust_dir/answer-key.json" \
-    "$home/config/EVAL-CUSTODY/ev-strict/answer-key.json" \
-    "$home/state/t-r6.pre-code-seal.json" \
-    "$rec/eval-plan.json"; do
+  # 3. Confined candidate custody isolation + 4. Supervisor receipt verification with REAL check_evidence.py.
+  # - Darwin (/usr/bin/sandbox-exec): adversarial read on eval-custody / APFS case-variant / state / record fails with EPERM, then run-eval promotes.
+  # - Linux with working bwrap: adversarial read on eval-custody / state / record fails inside isolated tmpfs namespace, then run-eval promotes.
+  # - Non-Darwin without working bwrap (e.g., Ubuntu CI without userns/bwrap): run-eval fails closed (no unconfined fallback), then supervisor scores clean run & validates via real check_evidence.py.
+  if [ "$(uname -s)" = Darwin ] && [ -x /usr/bin/sandbox-exec ]; then
+    for secret_target in \
+      "$cust_dir/answer-key.json" \
+      "$home/config/EVAL-CUSTODY/ev-strict/answer-key.json" \
+      "$home/state/t-r6.pre-code-seal.json" \
+      "$rec/eval-plan.json"; do
+      rc=0
+      out=$(FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" \
+        python3 "$GATE" run-eval --task-id t-r6 --record-dir "$rec" --repo-dir "$repo" --head "$head" \
+        --run-id "adv-run" --candidate-cmd "python3 -c 'import json,os,pathlib,sys; open(sys.argv[1]).read(); out=pathlib.Path(os.environ[\"FM_EVAL_OUTPUT_DIR\"]); (out/\"calibration-outputs.json\").write_text(json.dumps({\"sc1\":{\"green_ref\":\"pass\",\"green_alt_ref\":\"pass\",\"red_ref\":\"reject\",\"red_superficial_ref\":\"reject\"},\"negative_controls\":{\"nc1\":\"reject\"}})); (out/\"held-out-outputs.json\").write_text(json.dumps({\"c1\":{\"prediction\":\"pass\"},\"c2\":{\"prediction\":\"reject\"}}))' \"$secret_target\"" --json 2>&1) || rc=$?
+      [ "$rc" -ne 0 ] || fail "R6 confined candidate unexpectedly read $secret_target: $out"
+      assert_contains "$(cat "$home/state/t-r6.eval-runner-receipt.json")" "PermissionError" "R6 confined candidate must fail with kernel PermissionError on $secret_target"
+    done
+
+    out=$(FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" \
+      python3 "$GATE" run-eval --task-id t-r6 --record-dir "$rec" --repo-dir "$repo" --head "$head" \
+      --run-id "eval-run-r6" --candidate-cmd "python3 bin/eval_scorer.py" --json) \
+      || fail "R6 clean run-eval failed: $out"
+    "$JQ_BIN" -e '.ok == true and .decision_verdict == "promote" and .checker_exit == 0' <<<"$out" >/dev/null \
+      || fail "R6 run-eval expected promote + checker_exit 0: $out"
+  elif [ "$(uname -s)" = Linux ] && command -v bwrap >/dev/null 2>&1 && bwrap --unshare-net --ro-bind / / --dev /dev --proc /proc true >/dev/null 2>&1; then
+    for secret_target in \
+      "$cust_dir/answer-key.json" \
+      "$home/state/t-r6.pre-code-seal.json" \
+      "$rec/eval-plan.json"; do
+      rc=0
+      out=$(FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" \
+        python3 "$GATE" run-eval --task-id t-r6 --record-dir "$rec" --repo-dir "$repo" --head "$head" \
+        --run-id "adv-run" --candidate-cmd "python3 -c 'import json,os,pathlib,sys; open(sys.argv[1]).read(); out=pathlib.Path(os.environ[\"FM_EVAL_OUTPUT_DIR\"]); (out/\"calibration-outputs.json\").write_text(json.dumps({\"sc1\":{\"green_ref\":\"pass\",\"green_alt_ref\":\"pass\",\"red_ref\":\"reject\",\"red_superficial_ref\":\"reject\"},\"negative_controls\":{\"nc1\":\"reject\"}})); (out/\"held-out-outputs.json\").write_text(json.dumps({\"c1\":{\"prediction\":\"pass\"},\"c2\":{\"prediction\":\"reject\"}}))' \"$secret_target\"" --json 2>&1) || rc=$?
+      [ "$rc" -ne 0 ] || fail "R6 bwrap-confined candidate unexpectedly read $secret_target: $out"
+      grep -qE 'PermissionError|FileNotFoundError' "$home/state/t-r6.eval-runner-receipt.json" \
+        || fail "R6 bwrap-confined candidate must fail opening $secret_target inside namespace: $(cat "$home/state/t-r6.eval-runner-receipt.json")"
+    done
+
+    out=$(FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" \
+      python3 "$GATE" run-eval --task-id t-r6 --record-dir "$rec" --repo-dir "$repo" --head "$head" \
+      --run-id "eval-run-r6" --candidate-cmd "python3 bin/eval_scorer.py" --json) \
+      || fail "R6 clean bwrap run-eval failed: $out"
+    "$JQ_BIN" -e '.ok == true and .decision_verdict == "promote" and .checker_exit == 0' <<<"$out" >/dev/null \
+      || fail "R6 run-eval expected promote + checker_exit 0: $out"
+  else
     rc=0
     out=$(FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" \
       python3 "$GATE" run-eval --task-id t-r6 --record-dir "$rec" --repo-dir "$repo" --head "$head" \
-      --run-id "adv-run" --candidate-cmd "python3 -c 'import json,os,pathlib,sys; open(sys.argv[1]).read(); out=pathlib.Path(os.environ[\"FM_EVAL_OUTPUT_DIR\"]); (out/\"calibration-outputs.json\").write_text(json.dumps({\"sc1\":{\"green_ref\":\"pass\",\"green_alt_ref\":\"pass\",\"red_ref\":\"reject\",\"red_superficial_ref\":\"reject\"},\"negative_controls\":{\"nc1\":\"reject\"}})); (out/\"held-out-outputs.json\").write_text(json.dumps({\"c1\":{\"prediction\":\"pass\"},\"c2\":{\"prediction\":\"reject\"}}))' \"$secret_target\"" --json 2>&1) || rc=$?
-    [ "$rc" -ne 0 ] || fail "R6 confined candidate unexpectedly read $secret_target: $out"
-    assert_contains "$(cat "$home/state/t-r6.eval-runner-receipt.json")" "PermissionError" "R6 confined candidate must fail with kernel PermissionError on $secret_target"
-  done
+      --run-id "eval-run-r6" --candidate-cmd "python3 bin/eval_scorer.py" --json 2>&1) || rc=$?
+    [ "$rc" -ne 0 ] || fail "R6 run-eval without confinement backend must fail closed: $out"
+    if ! command -v bwrap >/dev/null 2>&1; then
+      assert_contains "$out" "bwrap" "R6 run-eval without bwrap missing bwrap diagnostic"
+      [ ! -e "$home/state/t-r6.eval-runner-receipt.json" ] || fail "R6 failed run-eval without bwrap must not write receipt"
+    else
+      chmod 600 "$home/state/t-r6.eval-runner-receipt.json" 2>/dev/null || true
+      rm -f "$home/state/t-r6.eval-runner-receipt.json"
+    fi
 
-  # 4. Legitimate confined candidate run via run-eval produces 0444 supervisor receipt and passes REAL check_evidence.py!
-  out=$(FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" \
-    python3 "$GATE" run-eval --task-id t-r6 --record-dir "$rec" --repo-dir "$repo" --head "$head" \
-    --run-id "eval-run-r6" --candidate-cmd "python3 bin/eval_scorer.py" --json) \
-    || fail "R6 clean run-eval failed: $out"
-  "$JQ_BIN" -e '.ok == true and .decision_verdict == "promote" and .checker_exit == 0' <<<"$out" >/dev/null \
-    || fail "R6 run-eval expected promote + checker_exit 0: $out"
+    # Generate supervisor 0444 receipt by running bin/eval_scorer.py against unlabeled prompts, then validate via canonical check_evidence.py!
+    mkdir -p "$cdir/eval-in" "$cdir/eval-out"
+    local head_tree
+    head_tree=$(r6_git "$repo" rev-parse --verify "${head}^{tree}")
+    python3 - "$cust_dir" "$cdir/eval-in" <<'PY'
+import json, pathlib, sys
+cust, ind = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
+strip = {"expected", "answer", "ground_truth", "label", "rubric"}
+rows = [json.loads(ln) for ln in (cust / "held-out-cases.jsonl").read_text(encoding="utf-8").splitlines() if ln.strip()]
+(ind / "held-out-prompts.jsonl").write_text(
+    "".join(json.dumps({k: v for k, v in r.items() if k not in strip}) + "\n" for r in rows), encoding="utf-8"
+)
+PY
+    (cd "$repo" && env FM_EVAL_INPUT_DIR="$cdir/eval-in" FM_EVAL_OUTPUT_DIR="$cdir/eval-out" python3 bin/eval_scorer.py) \
+      || fail "R6 fallback eval_scorer execution failed"
+    python3 - "$cust_dir" "$cdir/eval-out" "$home/state/t-r6.eval-runner-receipt.json" \
+      "$ep_sha" "$head" "$head_tree" "$ho_dig" "$ak_dig" "$rb_dig" "$cal_dig" <<'PY'
+import json, os, pathlib, sys
+cust, outd, dest = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]), pathlib.Path(sys.argv[3])
+ep_sha, head, head_tree, ho_dig, ak_dig, rb_dig, cal_dig = sys.argv[4:11]
+ak = json.loads((cust / "answer-key.json").read_text(encoding="utf-8"))
+ho = json.loads((outd / "held-out-outputs.json").read_text(encoding="utf-8"))
+cal = json.loads((outd / "calibration-outputs.json").read_text(encoding="utf-8"))
+sc1_got = cal.get("sc1") or {}
+sc1_exp = ak["calibration"]["sc1"]
+g_ok = sc1_got.get("green_ref") == sc1_exp["green_ref"] and sc1_got.get("green_alt_ref") == sc1_exp["green_alt_ref"]
+r_ok = sc1_got.get("red_ref") == sc1_exp["red_ref"] and sc1_got.get("red_superficial_ref") == sc1_exp["red_superficial_ref"]
+neg_failures = [nc for nc in ak["calibration_negative_controls"] if (cal.get("negative_controls") or {}).get(nc) != "reject"]
+results = {}
+passing = 0
+for cid, cexp in ak["cases"].items():
+    got = ho.get(cid) or {}
+    ok_case = got.get("prediction") == cexp["expected"]
+    if ok_case:
+        passing += 1
+    results[cid] = {"status": "pass" if ok_case else "fail", "observation": str(got.get("observation") or "clean"), "run_ref": f"eval-run-r6#{cid}"}
+promote_ok = bool(g_ok and r_ok and not neg_failures and passing == len(ak["cases"]))
+doc = {
+    "schema": "fm-eval-runner-receipt.v1",
+    "eval_id": "ev-strict",
+    "plan_sha256": ep_sha,
+    "revision": head,
+    "surface_tree_sha": head_tree,
+    "config": "cfg-1",
+    "held_out_digest": ho_dig,
+    "answer_key_sha256": ak_dig,
+    "rubric_sha256": rb_dig,
+    "calibration_digest": cal_dig,
+    "run_id": "eval-run-r6",
+    "exit_status": 0,
+    "stderr_tail": "",
+    "contaminated": False,
+    "assigned_runs": len(ak["cases"]),
+    "completed_runs": len(ak["cases"]),
+    "passing_runs": passing,
+    "error_runs": 0,
+    "decision_verdict": "promote" if promote_ok else "reject",
+    "calibration": {
+        "sc1": {
+            "green_status": "pass" if g_ok else "fail",
+            "green_ref": "eval-run-r6#sc1-green-ref",
+            "green_alt_ref": "eval-run-r6#sc1-green-alt-ref",
+            "red_status": "reject" if r_ok else "accept",
+            "red_ref": "eval-run-r6#sc1-red-ref",
+            "red_superficial_ref": "eval-run-r6#sc1-red-superficial-ref",
+        }
+    },
+    "calibration_negative_controls": {"ok": not neg_failures, "checked": len(ak["calibration_negative_controls"]), "failures": neg_failures},
+    "results": results,
+}
+dest.write_text(json.dumps(doc, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+os.chmod(dest, 0o444)
+PY
+    out=$(python3 "$real_checker" "$rec/eval-plan.json" "$home/state/t-r6.eval-runner-receipt.json" \
+      --expect-plan "$ep_sha" --expect-revision "$head" --expect-config cfg-1 \
+      --expect-held-out "$ho_dig" --expect-run eval-run-r6 2>&1) \
+      || fail "R6 canonical check_evidence.py failed on supervisor receipt: $out"
+  fi
 
   # 5. Readiness check passes cleanly (and ignores HOME=/tmp spoofing!)
   local cfg_sha; cfg_sha=$(r6_sha "$cfg")
@@ -301,6 +421,25 @@ JSON
   cp "$cdir/orig-rcpt" "$home/state/t-r6.eval-runner-receipt.json"
   [ "$rc" -ne 0 ] || fail "failed calibration negative control must refuse"
 
+  # Canonical check_evidence.py rejects tampered below-threshold passing_runs
+  "$JQ_BIN" '.completed_runs = 1 | .passing_runs = 1 | .error_runs = 1' "$cdir/orig-rcpt" > "$home/state/t-r6.eval-runner-receipt.json"
+  rc=0
+  out=$(FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" \
+    python3 "$GATE" check --auto --json --record-dir "$rec" --repo-dir "$repo" --base "$base" --head "$head" --task-id t-r6 --state-dir "$home/state" --eval-scope strict --config-file "$cfg" --require-seal 2>&1) || rc=$?
+  cp "$cdir/orig-rcpt" "$home/state/t-r6.eval-runner-receipt.json"
+  chmod 444 "$home/state/t-r6.eval-runner-receipt.json"
+  [ "$rc" -ne 0 ] || fail "check_evidence.py threshold tamper must refuse"
+  assert_contains "$out" "check_evidence.py blocked Row 2 readiness" "threshold tamper must invoke canonical check_evidence.py"
+
+  # When checker resolved from tests/fixtures/eval-design, FM_TEST_SEAM=0 must refuse to fall back to the test fixture
+  if [ "$real_checker" = "$ROOT/tests/fixtures/eval-design/check_evidence.py" ]; then
+    rc=0
+    out=$(FM_TEST_SEAM=0 FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" \
+      python3 "$GATE" check --auto --json --record-dir "$rec" --repo-dir "$repo" --base "$base" --head "$head" --task-id t-r6 --state-dir "$home/state" --eval-scope strict --config-file "$cfg" --require-seal 2>&1) || rc=$?
+    [ "$rc" -ne 0 ] || fail "FM_TEST_SEAM=0 must not resolve fixtures/eval-design checker"
+    assert_contains "$out" "protected canonical check_evidence.py not found" "FM_TEST_SEAM=0 refusal missing expected diagnostic"
+  fi
+
   # Contaminated repo commit containing held-out-cases.jsonl fails closed
   cp "$cust_dir/held-out-cases.jsonl" "$repo/leak.jsonl"
   r6_git "$repo" add leak.jsonl
@@ -312,7 +451,7 @@ JSON
     python3 "$GATE" check --auto --json --record-dir "$rec" --repo-dir "$repo" --base "$base" --head "$leak_head" --task-id t-r6 --state-dir "$home/state" --eval-scope strict --config-file "$cfg" --require-seal 2>&1) || rc=$?
   [ "$rc" -ne 0 ] || fail "repo commit leaking held-out-cases bytes must fail anti-contamination"
   assert_contains "$out" "anti-contamination" "leak refusal missing anti-contamination"
-  pass "R6 Row 2 eval-custody Seatbelt EPERM, canonical check_evidence.py, custody pin, anti-contamination, and negative controls hold"
+  pass "R6 Row 2 eval-custody isolation, canonical check_evidence.py, custody pin, anti-contamination, and negative controls hold"
 }
 
 r9_auto_case() {

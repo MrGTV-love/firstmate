@@ -4992,13 +4992,13 @@ for row, cli_val, br_val, bflag, sflag, label in specs:
     out[row] = eff
 if problems:
     raise SystemExit("; ".join(problems))
-print("\t".join([out["guard"], out["eval"], out["hook"]]))
+print("|".join([out["guard"], out["eval"], out["hook"]]))
 PY
 ); then
       echo "error: Design-gate refusal for $ID: $reconcile_out" >&2
       return 1
     fi
-    IFS=$'\t' read -r GUARD_DESIGN_SCOPE EVAL_DESIGN_SCOPE HOOK_DESIGN_SCOPE <<<"$reconcile_out"
+    IFS='|' read -r GUARD_DESIGN_SCOPE EVAL_DESIGN_SCOPE HOOK_DESIGN_SCOPE <<<"$reconcile_out"
   fi
   if [ "$EVAL_DESIGN_SCOPE" = strict ]; then
     os_name=$(uname -s) || os_name=unknown
@@ -7356,26 +7356,31 @@ if [ "$KIND" != secondmate ]; then
       if [ "$EVAL_DESIGN_SCOPE" = strict ]; then
         while IFS= read -r confinement_eval_dir; do
           [ -z "$confinement_eval_dir" ] || confinement_args+=(--protect "$confinement_eval_dir")
-        done < <(python3 - "$WT" <<'PY' 2>/dev/null || true
+        done < <(python3 - "$WT" "$SCRIPT_DIR" "${FM_TEST_SEAM:-0}" <<'PY' 2>/dev/null || true
 import os, pwd, sys
 from pathlib import Path
 wt_real = os.path.realpath(sys.argv[1])
+script_dir = Path(sys.argv[2]).resolve()
+test_seam = sys.argv[3] == "1"
 pw_dir = Path(pwd.getpwuid(os.getuid()).pw_dir)
-cands = [
+always_cands = [
     pw_dir / ".agents",
     pw_dir / ".gemini",
     pw_dir / ".agents" / "skills" / "eval-design",
     pw_dir / ".gemini" / "skills" / "eval-design",
 ]
+cands = [(c, True) for c in always_cands]
+if test_seam:
+    cands.append((script_dir.parent / "tests" / "fixtures" / "eval-design", False))
 seen = set()
-for c in cands:
+for c, always in cands:
     for p in (c, Path(os.path.realpath(str(c)))):
         s = str(p)
         if not s or s in seen:
             continue
         if s == wt_real or s.startswith(wt_real + os.sep):
             continue
-        if os.path.exists(s):
+        if always or os.path.exists(s):
             seen.add(s)
             print(s)
 PY

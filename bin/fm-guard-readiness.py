@@ -1517,6 +1517,8 @@ def _resolve_protected_eval_checker(repo_dir, record_dir, data_dir=None, expecte
         (pw_dir / ".agents" / "skills" / "eval-design" / "check_evidence.py", False),
         (pw_dir / ".gemini" / "skills" / "eval-design" / "check_evidence.py", False),
     ]
+    if os.environ.get("FM_TEST_SEAM") == "1":
+        candidates.append((BIN.parent / "tests" / "fixtures" / "eval-design" / "check_evidence.py", False))
     for cand, req_uid0 in candidates:
         if not os.path.lexists(str(cand)):
             continue
@@ -2886,9 +2888,20 @@ def _run_confined_candidate(cmd_str, sandbox_in, sandbox_out, source_dir, deny_p
             "bwrap", "--unshare-net", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc",
             "--bind", str(sandbox_out), str(sandbox_out),
         ]
+        norm_denies = []
         for dp in deny_paths:
-            if dp and os.path.exists(str(dp)):
-                run_cmd.extend(["--tmpfs", str(dp)])
+            if not dp:
+                continue
+            for dp_form in dict.fromkeys([os.path.abspath(str(dp)), os.path.realpath(str(dp))]):
+                if os.path.exists(dp_form) and dp_form not in norm_denies:
+                    norm_denies.append(dp_form)
+        norm_denies.sort(key=lambda p: (len(Path(p).parts), p))
+        mounted_denies = []
+        for dp_form in norm_denies:
+            if any(dp_form == m or dp_form.startswith(m.rstrip("/") + "/") for m in mounted_denies):
+                continue
+            mounted_denies.append(dp_form)
+            run_cmd.extend(["--tmpfs", dp_form])
         run_cmd.extend(argv)
     else:
         return None, f"unsupported platform {sys.platform} for Row 2 candidate confinement"

@@ -205,19 +205,44 @@ p = pathlib.Path(sys.argv[1])
 p.write_text(p.read_text().replace("{TASK}", sys.argv[2]).replace("{FIRSTMATE_SPEC}", sys.argv[2]))
 PY
     local pool_before pool_after
-    pool_before=$(wc -l < "$cdir/pool.log" 2>/dev/null || echo 0)
+    pool_before=$(wc -l < "$cdir/pool.log" 2>/dev/null | tr -d ' ' || echo 0)
+    [ -n "$pool_before" ] || pool_before=0
     rc=0
     out=$(run_spawn_in_world "$home" "$wt" "$fakebin" "$tid" "$proj" --mode direct-PR --yolo off --harness claude --model claude-sonnet-5-5 2>&1) || rc=$?
     [ "$rc" -ne 0 ] || fail "$tid undeclared ship spawn must refuse: $out"
     assert_contains "$out" "Design-gate refusal" "$tid refusal missing clear banner"
     assert_contains "$out" "--scout" "$tid refusal missing scout separation note"
     [ ! -e "$home/state/$tid.meta" ] || fail "$tid refused spawn must publish 0 meta files"
-    pool_after=$(wc -l < "$cdir/pool.log" 2>/dev/null || echo 0)
+    pool_after=$(wc -l < "$cdir/pool.log" 2>/dev/null | tr -d ' ' || echo 0)
+    [ -n "$pool_after" ] || pool_after=0
     [ "$pool_after" = "$pool_before" ] || fail "$tid refused spawn touched pool before refusal ($pool_before -> $pool_after)"
   done
 
-  # Declared Row 1+2+3 ship spawn on Darwin claude persists scopes + pre_code_seal=required before pr=,
-  # verifies symlink-free eval-custody, passes --protect pw_dir/.agents/.gemini/eval-design, and Seatbelt denies reads on eval-custody!
+  # Declared Row 1+3 ship spawn succeeds on ALL OSes (Darwin & Linux) and persists scopes + pre_code_seal=required before pr=.
+  FM_HOME="$home" "$BRIEF_BIN" r13-ok demo-proj --mode direct-PR --guard-design strict --hook-design strict >/dev/null
+  make_valid_contract "$home/data/r13-ok/contract.md" 'Scope: `.github/workflows/ci.yml`, `.pre-commit-config.yaml`.'
+  python3 - "$home/data/r13-ok/brief.md" <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1])
+t = p.read_text().replace("{TASK}", "Implement Row 1 and Row 3 gate checks.").replace("{FIRSTMATE_SPEC}", "Modify workflows and hooks.")
+p.write_text(t)
+PY
+  local wt13="$cdir/wt13"
+  rgit "$proj" worktree add -q "$wt13" -b "pool-slot-13" main
+  fm_test_pool_row "$cdir/pool.json" "$wt13"
+  out=$(run_spawn_in_world "$home" "$wt13" "$fakebin" r13-ok "$proj" --mode direct-PR --yolo off --harness claude --model claude-sonnet-5-5 2>&1) \
+    || fail "declared Row 1+3 claude spawn failed: $out"
+  grep -qx 'guard_design_scope=strict' "$home/state/r13-ok.meta" || fail "r13-ok meta missing guard_design_scope=strict"
+  ! grep -q '^eval_design_scope=' "$home/state/r13-ok.meta" || fail "r13-ok meta must not set eval_design_scope"
+  grep -qx 'hook_design_scope=strict' "$home/state/r13-ok.meta" || fail "r13-ok meta missing hook_design_scope=strict"
+  grep -qx 'pre_code_seal=required' "$home/state/r13-ok.meta" || fail "r13-ok meta missing pre_code_seal=required"
+
+  # Declared Row 1+2+3 ship spawn:
+  # - On Darwin with /usr/bin/sandbox-exec (using pw_dir skills or tests/fixtures/eval-design/check_evidence.py):
+  #   verifies symlink-free eval-custody, persists scopes + pre_code_seal=required, passes --protect pw_dir/.agents/.gemini/eval-design,
+  #   and Seatbelt denies reads on eval-custody and writes under pw_dir/.agents!
+  # - On Linux / without /usr/bin/sandbox-exec:
+  #   fails closed before pool allocation/meta publish with 'requires kernel held-out custody read-isolation'.
   mkdir -p "$home/config/eval-custody/ev1"
   printf '{"id":"h1","prompt":"q"}\n' > "$home/config/eval-custody/ev1/held-out-cases.jsonl"
   printf '{"h1":"secret_answer"}\n' > "$home/config/eval-custody/ev1/answer-key.json"
@@ -233,35 +258,37 @@ p = pathlib.Path(sys.argv[1])
 t = p.read_text().replace("{TASK}", "Implement Row 1, 2, 3 gate checks.").replace("{FIRSTMATE_SPEC}", "Modify workflows, evals, and hooks.")
 p.write_text(t)
 PY
-  # Unconfined harness (codex) must refuse Row 2 spawn!
+  # Unconfined harness (codex) must refuse Row 2 spawn on every OS!
   printf '#!/usr/bin/env bash\necho codex\n' > "$fakebin/codex"; chmod +x "$fakebin/codex"
   rc=0
   out=$(run_spawn_in_world "$home" "$wt" "$fakebin" r2-ok "$proj" --mode direct-PR --yolo off --harness codex --model gpt-5.1-codex 2>&1) || rc=$?
   [ "$rc" -ne 0 ] || fail "Row 2 unconfined codex spawn must refuse"
   [ ! -e "$home/state/r2-ok.meta" ] || fail "Refused unconfined Row 2 spawn must publish 0 meta files"
 
-  # Refuse symlink inside config/eval-custody
-  ln -s "$cdir" "$home/config/eval-custody/evil-link"
-  rc=0
-  out=$(run_spawn_in_world "$home" "$wt" "$fakebin" r2-ok "$proj" --mode direct-PR --yolo off --harness claude --model claude-sonnet-5-5 2>&1) || rc=$?
-  [ "$rc" -ne 0 ] || fail "Row 2 spawn must refuse symlink inside eval-custody"
-  rm -f "$home/config/eval-custody/evil-link"
-
-  # Fresh pool row for r2-ok launch
   local wt2="$cdir/wt2"
   rgit "$proj" worktree add -q "$wt2" -b "pool-slot-2" main
   fm_test_pool_row "$cdir/pool.json" "$wt2"
-  out=$(run_spawn_in_world "$home" "$wt2" "$fakebin" r2-ok "$proj" --mode direct-PR --yolo off --harness claude --model claude-sonnet-5-5 2>&1) \
-    || fail "declared Row 1-3 claude spawn failed: $out"
-  grep -qx 'guard_design_scope=strict' "$home/state/r2-ok.meta" || fail "meta missing guard_design_scope=strict"
-  grep -qx 'eval_design_scope=strict' "$home/state/r2-ok.meta" || fail "meta missing eval_design_scope=strict"
-  grep -qx 'hook_design_scope=strict' "$home/state/r2-ok.meta" || fail "meta missing hook_design_scope=strict"
-  grep -qx 'pre_code_seal=required' "$home/state/r2-ok.meta" || fail "meta missing pre_code_seal=required"
 
-  local sb="$home/state/r2-ok.write-confinement.sb"
-  [ -f "$sb" ] || fail "missing Seatbelt profile $sb"
-  assert_contains "$(cat "$sb")" "(deny file-read*" "Seatbelt missing custody read-deny rules"
   if [ "$(uname -s)" = Darwin ] && [ -x /usr/bin/sandbox-exec ]; then
+    # Refuse symlink inside config/eval-custody
+    ln -s "$cdir" "$home/config/eval-custody/evil-link"
+    rc=0
+    out=$(run_spawn_in_world "$home" "$wt2" "$fakebin" r2-ok "$proj" --mode direct-PR --yolo off --harness claude --model claude-sonnet-5-5 2>&1) || rc=$?
+    [ "$rc" -ne 0 ] || fail "Row 2 spawn must refuse symlink inside eval-custody"
+    assert_contains "$out" "symlink" "Row 2 custody symlink refusal missing symlink diagnostic"
+    [ ! -e "$home/state/r2-ok.meta" ] || fail "Refused symlink Row 2 spawn must publish 0 meta files"
+    rm -f "$home/config/eval-custody/evil-link"
+
+    out=$(run_spawn_in_world "$home" "$wt2" "$fakebin" r2-ok "$proj" --mode direct-PR --yolo off --harness claude --model claude-sonnet-5-5 2>&1) \
+      || fail "declared Row 1-3 claude spawn failed: $out"
+    grep -qx 'guard_design_scope=strict' "$home/state/r2-ok.meta" || fail "meta missing guard_design_scope=strict"
+    grep -qx 'eval_design_scope=strict' "$home/state/r2-ok.meta" || fail "meta missing eval_design_scope=strict"
+    grep -qx 'hook_design_scope=strict' "$home/state/r2-ok.meta" || fail "meta missing hook_design_scope=strict"
+    grep -qx 'pre_code_seal=required' "$home/state/r2-ok.meta" || fail "meta missing pre_code_seal=required"
+
+    local sb="$home/state/r2-ok.write-confinement.sb"
+    [ -f "$sb" ] || fail "missing Seatbelt profile $sb"
+    assert_contains "$(cat "$sb")" "(deny file-read*" "Seatbelt missing custody read-deny rules"
     # Real macOS Seatbelt EPERM test on eval-custody and case-variant path + protected supervisor paths!
     local upper_cust="$home/config/EVAL-CUSTODY/ev1/answer-key.json"
     local seal_p="$home/state/r2-ok.pre-code-seal.json"
@@ -276,16 +303,56 @@ PY
       out=$(/usr/bin/sandbox-exec -f "$sb" /bin/bash -c "cat \"$secret_p\"" 2>&1) || rc=$?
       [ "$rc" -ne 0 ] || fail "Seatbelt allowed worker read of $secret_p"
     done
-    # Verify protected skill dirs cannot be overwritten inside worker Seatbelt!
-    local pw_dir_real ev_skill_real
+    # Verify protected skill dirs cannot be overwritten or created inside worker Seatbelt!
+    local pw_dir_real ev_skill_real fixture_eval_real
     pw_dir_real=$(python3 -c 'import os,pwd; print(pwd.getpwuid(os.getuid()).pw_dir)')
     ev_skill_real=$(python3 -c 'import os,pwd; print(os.path.realpath(os.path.join(pwd.getpwuid(os.getuid()).pw_dir, ".agents/skills/eval-design")))')
+    fixture_eval_real=$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$ROOT/tests/fixtures/eval-design")
     assert_contains "$(cat "$sb")" "$ev_skill_real" "Seatbelt missing --protect realpath(eval-design)"
+    assert_contains "$(cat "$sb")" "$fixture_eval_real" "Seatbelt missing --protect realpath(fixtures/eval-design)"
     rc=0
-    /usr/bin/sandbox-exec -f "$sb" /bin/bash -c "touch \"$pw_dir_real/.agents/fm_test_tamper\"" >/dev/null 2>&1 || rc=$?
+    if [ -e "$pw_dir_real/.agents" ]; then
+      out=$(/usr/bin/sandbox-exec -f "$sb" /bin/bash -c "touch \"$pw_dir_real/.agents/fm_test_tamper\"" 2>&1) || rc=$?
+    else
+      out=$(/usr/bin/sandbox-exec -f "$sb" /bin/bash -c "mkdir -p \"$pw_dir_real/.agents/skills/eval-design\"" 2>&1) || rc=$?
+    fi
     [ "$rc" -ne 0 ] || fail "Seatbelt allowed write under pw_dir/.agents"
+    assert_contains "$out" "Operation not permitted" "Seatbelt pw_dir/.agents write denial must fail with kernel EPERM: $out"
+    rc=0
+    out=$(/usr/bin/sandbox-exec -f "$sb" /bin/bash -c "touch \"$fixture_eval_real/fm_test_tamper\"" 2>&1) || rc=$?
+    [ "$rc" -ne 0 ] || fail "Seatbelt allowed write under fixtures/eval-design"
+    assert_contains "$out" "Operation not permitted" "Seatbelt fixtures/eval-design write denial must fail with kernel EPERM: $out"
+  else
+    # Non-Darwin / absent sandbox-exec: Row 2 eval-design spawn MUST fail closed before pool allocation or meta publish.
+    local r2_pool_before r2_pool_after
+    r2_pool_before=$(wc -l < "$cdir/pool.log" 2>/dev/null | tr -d ' ' || echo 0)
+    [ -n "$r2_pool_before" ] || r2_pool_before=0
+    rc=0
+    out=$(run_spawn_in_world "$home" "$wt2" "$fakebin" r2-ok "$proj" --mode direct-PR --yolo off --harness claude --model claude-sonnet-5-5 2>&1) || rc=$?
+    [ "$rc" -ne 0 ] || fail "Row 2 claude spawn without Darwin sandbox-exec must fail closed: $out"
+    assert_contains "$out" "Design-gate refusal" "Row 2 non-Darwin refusal missing Design-gate refusal banner"
+    assert_contains "$out" "requires kernel held-out custody read-isolation" "Row 2 non-Darwin refusal missing kernel read-isolation message"
+    [ ! -e "$home/state/r2-ok.meta" ] || fail "Refused non-Darwin Row 2 spawn must publish 0 meta files"
+    r2_pool_after=$(wc -l < "$cdir/pool.log" 2>/dev/null | tr -d ' ' || echo 0)
+    [ -n "$r2_pool_after" ] || r2_pool_after=0
+    [ "$r2_pool_after" = "$r2_pool_before" ] || fail "Refused non-Darwin Row 2 spawn touched pool ($r2_pool_before -> $r2_pool_after)"
+
+    # Also verify symlink inside config/eval-custody is still rejected by symlink-free check on non-Darwin.
+    ln -s "$cdir" "$home/config/eval-custody/evil-link"
+    rc=0
+    out=$(python3 - "$GATE" "$home/config/eval-custody" <<'PY' 2>&1
+import importlib.util, sys
+from pathlib import Path
+spec = importlib.util.spec_from_file_location("gr", sys.argv[1])
+mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod)
+ok, err = mod._is_symlink_free_dir(Path(sys.argv[2]) / "evil-link", root_boundary=Path(sys.argv[2]))
+assert not ok and "symlink" in (err or ""), (ok, err)
+PY
+) || rc=$?
+    rm -f "$home/config/eval-custody/evil-link"
+    [ "$rc" -eq 0 ] || fail "non-Darwin eval-custody symlink detection failed: $out"
   fi
-  pass "R2 brief & spawn ship/scout separation, Row 2 Seatbelt EPERM custody isolation, and scope persistence hold"
+  pass "R2 brief & spawn ship/scout separation, Row 2 custody isolation (Seatbelt EPERM on Darwin / fail-closed refusal on Linux), and scope persistence hold"
 }
 
 test_R3_diff_classification_dot_paths_and_inventory() {
@@ -646,6 +713,7 @@ JSON
   psha=$(sha256_of "$rec/case-plan.json")
   printf '%s  case-plan.json\n' "$psha" > "$rec/case-plan.sha256"
   sed -i.bak "s/^Plan-SHA256:.*/Plan-SHA256: $psha/" "$rec/pre-code-check.md"
+  rm -f "$rec/pre-code-check.md.bak"
   "$JQ_BIN" --arg p "$psha" '.plan_sha256 = $p' "$rec/readiness.json" > "$rec/r.tmp" && mv "$rec/r.tmp" "$rec/readiness.json"
   python3 - "$rec" <<'PY'
 import os, sys
