@@ -56,13 +56,44 @@ class TestPrGateCore(unittest.TestCase):
         ]
         linux = pr_gate.lpt_pack_shards(units, pr_gate.MAX_LINUX_SHARDS, pr_gate.LINUX_TARGET_WORKER_S)
         macos = pr_gate.lpt_pack_shards(units, pr_gate.MAX_MACOS_SHARDS, pr_gate.MACOS_TARGET_WORKER_S)
-        self.assertLessEqual(len(linux), 8)
-        self.assertLessEqual(len(macos), 4)
+        self.assertLessEqual(len(linux), 6)
+        self.assertLessEqual(len(macos), 6)
         # Total PR jobs: plan + contracts-linux + contracts-macos + linux + macos + pr-gate <= 16
         self.assertLessEqual(4 + len(linux) + len(macos), 16)
         # Every unit assigned exactly once
         linux_ids = [u for s in linux for u in s["units"]]
         self.assertEqual(sorted(linux_ids), sorted(u["id"] for u in units))
+
+    def test_macos_calibration_splits_medium_linux_workload(self):
+        # 450s Linux workload (~1035s on macOS) must split into >=3 macOS shards so each finishes <600s.
+        units = [
+            {
+                "id": f"changed:tests/m{i}.test.sh",
+                "script": f"tests/m{i}.test.sh",
+                "cases": [],
+                "est_s": 150.0,
+                "portable_macos": True,
+            }
+            for i in range(3)
+        ]
+        macos = pr_gate.lpt_pack_shards(units, pr_gate.MAX_MACOS_SHARDS, pr_gate.MACOS_TARGET_WORKER_S)
+        self.assertEqual(len(macos), 3)
+
+    def test_critical_companion_and_splits_selection(self):
+        weights = pr_gate.load_weight_hints(REPO_ROOT)
+        # bin/fm-guard-readiness.py must pull in fast CC1 merge-gate companions
+        sel_gr = pr_gate.select_changed_tests(REPO_ROOT, ["bin/fm-guard-readiness.py"], weights)
+        self.assertIn("tests/fm-pr-merge-checks.test.sh", sel_gr)
+        self.assertIn("tests/fm-pr-merge-forges.test.sh", sel_gr)
+        self.assertIn("tests/fm-pr-close-items.test.sh", sel_gr)
+        # bin/fm-spawn.sh must pull in CC4 spawn API-key guard test
+        sel_sp = pr_gate.select_changed_tests(REPO_ROOT, ["bin/fm-spawn.sh"], weights)
+        self.assertIn("tests/fm-spawn-claude-api-key-guard.test.sh", sel_sp)
+        # Any touched test script or manifest must pull in tests/fm-test-run-splits.test.sh
+        sel_t = pr_gate.select_changed_tests(REPO_ROOT, ["tests/fm-enforcement-plane-owned-paths.test.sh"], weights)
+        self.assertIn("tests/fm-test-run-splits.test.sh", sel_t)
+        sel_m = pr_gate.select_changed_tests(REPO_ROOT, ["tests/manifests/families/pr-forge.tests"], weights)
+        self.assertIn("tests/fm-test-run-splits.test.sh", sel_m)
 
     def test_fail_on_skip_converts_exit_0_to_ci_outage(self):
         with tempfile.TemporaryDirectory() as tmp:

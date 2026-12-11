@@ -51,11 +51,34 @@ CLASS_PRECEDENCE = {
     "PRODUCT_DEFECT": 3,
 }
 
-MAX_LINUX_SHARDS = 8
-MAX_MACOS_SHARDS = 4
+MAX_LINUX_SHARDS = 6
+MAX_MACOS_SHARDS = 6
 LINUX_TARGET_WORKER_S = 720.0
-MACOS_TARGET_WORKER_S = 540.0
+# weight-hints.tsv stores Linux durations; macOS Bash 3.2 runners execute ~2.3x slower.
+MACOS_TARGET_WORKER_S = 180.0
 MAX_SHELLCHECK_CALLERS = 8
+
+# Subprocess / security-boundary companion suites that must run alongside critical
+# entrypoints (closes CC1/CC4 multi-hop escapes without widening to the full suite).
+CRITICAL_COMPANION_TESTS: Dict[str, Tuple[str, ...]] = {
+    "bin/fm-guard-readiness.py": (
+        "tests/fm-pr-merge-checks.test.sh",
+        "tests/fm-pr-merge-forges.test.sh",
+        "tests/fm-pr-close-items.test.sh",
+    ),
+    "bin/fm-pr-merge.sh": (
+        "tests/fm-pr-merge-checks.test.sh",
+        "tests/fm-pr-merge-forges.test.sh",
+        "tests/fm-pr-close-items.test.sh",
+    ),
+    "bin/fm-pr-auto-review.py": (
+        "tests/fm-pr-merge-checks.test.sh",
+        "tests/fm-pr-merge-forges.test.sh",
+    ),
+    "bin/fm-spawn.sh": (
+        "tests/fm-spawn-claude-api-key-guard.test.sh",
+    ),
+}
 
 ALWAYS_REQUIRED_LANES: Tuple[str, ...] = (
     "plan-policy",
@@ -362,9 +385,21 @@ def select_changed_tests(
         if rel.startswith("tests/") and rel.endswith(".test.sh"):
             if (repo / rel).is_file() and not is_live_only_test(rel):
                 selected.add(rel)
+            splits = "tests/fm-test-run-splits.test.sh"
+            if (repo / splits).is_file() and not is_live_only_test(splits):
+                selected.add(splits)
+            continue
+
+        if rel.startswith("tests/manifests/"):
+            splits = "tests/fm-test-run-splits.test.sh"
+            if (repo / splits).is_file() and not is_live_only_test(splits):
+                selected.add(splits)
             continue
 
         if rel.startswith("bin/"):
+            for comp in CRITICAL_COMPANION_TESTS.get(rel, ()):
+                if (repo / comp).is_file() and not is_live_only_test(comp):
+                    selected.add(comp)
             base = os.path.basename(rel)
             stem = base.rsplit(".", 1)[0] if "." in base else base
             direct_candidates = [f"tests/{stem}.test.sh"]
