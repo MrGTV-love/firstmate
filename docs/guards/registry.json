@@ -8801,8 +8801,8 @@
       "owner": "bin/fm-test-run.sh",
       "invariant": "Broad test sweeps never execute locally outside CI when exact-head CI is the regression evidence.",
       "layer": "runtime-block",
-      "source": "GITHUB_ACTIONS, CI, FM_TEST_ALLOW_LOCAL_SWEEP, and the selected mode in bin/fm-test-run.sh",
-      "trigger": "executing --all, --changed, --family, --lane, or --proven-isolated outside CI without FM_TEST_ALLOW_LOCAL_SWEEP=1",
+      "source": "GITHUB_ACTIONS, CI, FM_TASK_ID, FM_TEST_ALLOW_LOCAL_SWEEP, selected mode, and script count in bin/fm-test-run.sh",
+      "trigger": "executing --all, --changed, --family, --lane, --proven-isolated, or >8 explicit scripts outside CI (or any broad sweep under FM_TASK_ID even with FM_TEST_ALLOW_LOCAL_SWEEP=1)",
       "decision": "deny",
       "fail_direction": "closed",
       "remedy": "Run only targeted test scripts with bash bin/fm-test-run.sh <suite> or inspect with --list, then push for exact-head CI (override: FM_TEST_ALLOW_LOCAL_SWEEP=1).",
@@ -8821,7 +8821,11 @@
       "sites": [
         {
           "file": "bin/fm-test-run.sh",
-          "match": "die \"refused: local broad test sweep (--$MODE, ${#SCRIPTS[@]} script(s)) is disabled outside CI"
+          "match": "die \"refused: local broad test sweep (--$MODE, $script_count script(s)) is disabled outside CI"
+        },
+        {
+          "file": "bin/fm-test-run.sh",
+          "match": "die \"refused: local broad test sweep ($script_count explicit script(s)) is disabled outside CI"
         },
         {
           "file": "bin/fm-test-run.sh",
