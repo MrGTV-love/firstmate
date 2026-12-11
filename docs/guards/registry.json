@@ -167,6 +167,7 @@
     "teardown-by-path",
     "home-state-write",
     "spawn-reconciled-source",
+    "application-role-intake",
     "backpass-core-role-inputs",
     "main-checkout-commit",
     "disk-free-floor",
@@ -8441,6 +8442,37 @@
       "instrumented": false,
       "status": "active",
       "layer_note": "Every refusal precedes copy assignment or, at the second locked checkpoint, copy preparation; the spawn's existing exit trap releases its own PROJECT lock and a dead holder is recovered by the existing lock owner."
+    },
+    {
+      "id": "application-role-intake",
+      "version": "1",
+      "owner": "bin/fm-application-roles.py",
+      "sites": [
+        {
+          "file": "bin/fm-application-roles.py",
+          "match": "REFUSED: application-role-intake:"
+        }
+      ],
+      "invariant": "Application roles require current route-specific admission before model use.",
+      "layer": "runtime-block",
+      "source": "bin/fm-model-index.sh catalog, quota-axi, bin/fm-dispatch-capacity.sh and tc status --json",
+      "trigger": "application role selection, catalog or capacity evidence is missing, invalid or ineligible",
+      "decision": "deny",
+      "fail_direction": "closed",
+      "remedy": "repeat application intake with current catalog and quota evidence using bin/fm-application-roles.py --help",
+      "budget": 1,
+      "budget_reason": "one admission for the pending role set before any model launch",
+      "telemetry": "application-role-intake diagnostic on stderr and per-run evidence on success",
+      "test": "tests/fm-application-roles.test.sh, tests/fm-backpass.test.sh",
+      "tier": "C",
+      "harm": "reversible",
+      "remedy_verified": "fixture",
+      "proxy": false,
+      "proxy_reason": "",
+      "precheck_gap": "",
+      "exemptions": [],
+      "instrumented": false,
+      "status": "active"
     },
     {
       "id": "backpass-core-role-inputs",

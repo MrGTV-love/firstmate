@@ -41,7 +41,7 @@ fm_model_catalog_normalize() {  # <harness>; stdin: raw discovery output
     codex)
       jq '{models: [.models[] | {id: .slug}]}'
       ;;
-    claude)
+    claude|teamclaude)
       jq -s '{models: [ .[] | select(.type == "control_response" and .response.request_id == "model-index" and .response.subtype == "success") |
         .response.response.models[] | {id: .value, resolved_id: .resolvedModel}, {id: .resolvedModel} ] | unique_by(.id)}'
       ;;
@@ -100,11 +100,13 @@ fm_model_catalog_read() {  # <harness> <scratch-dir>; bound supplied by wrapper
     codex)
       raw=$(cat "${CODEX_HOME:-$HOME/.codex}/models_cache.json") || return $?
       ;;
-    claude)
+    claude|teamclaude)
+      local -a launcher=(claude)
+      if [ "$h" = teamclaude ]; then launcher=(tc run --); fi
       printf '%s\n' '{"type":"control_request","request_id":"model-index","request":{"subtype":"initialize"}}' > "$scratch/initialize.json"
       # Timed runners may detach stdin; reopen the protocol input in the child.
       # shellcheck disable=SC2016 # Positional expansion belongs to the child.
-      raw=$(fm_run_timed "$bound" bash -c 'exec claude -p --input-format stream-json --output-format stream-json --verbose --no-session-persistence --setting-sources "" < "$1"' _ "$scratch/initialize.json") || return $?
+      raw=$(fm_run_timed "$bound" bash -c 'input=$1; shift; exec "$@" -p --input-format stream-json --output-format stream-json --verbose --no-session-persistence --setting-sources "" < "$input"' _ "$scratch/initialize.json" "${launcher[@]}") || return $?
       ;;
     omp)
       raw=$(OMP_SKIP_SETUP=1 fm_run_timed "$bound" omp models --json </dev/null) || return $?
