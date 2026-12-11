@@ -53,6 +53,11 @@ CLASS_PRECEDENCE = {
 
 MAX_LINUX_SHARDS = 8
 MAX_MACOS_SHARDS = 8
+# GitHub's account macOS pool runs ~4-5 concurrent jobs across all PRs; cap
+# concurrent pull_request runs at 2 macOS shards (each runs --jobs 3 internally,
+# 4 fixed + 8 Linux + 2 macOS <= 14 <= 16 PR jobs) while serialized merge_group
+# keeps MAX_MACOS_SHARDS=8.
+PR_MAX_MACOS_SHARDS = 2
 LINUX_TARGET_WORKER_S = 420.0
 # weight-hints.tsv stores Linux durations; macOS Bash 3.2 runners execute ~2.3x slower.
 MACOS_TARGET_WORKER_S = 180.0
@@ -828,8 +833,9 @@ def build_plan(
     )
     if flags["has_shell_or_py"]:
         macos_units = [u for u in changed_units if u.get("portable_macos", True)]
+        macos_cap = MAX_MACOS_SHARDS if merge_group else PR_MAX_MACOS_SHARDS
         macos_shards = lpt_pack_shards(
-            macos_units, MAX_MACOS_SHARDS, MACOS_TARGET_WORKER_S
+            macos_units, macos_cap, MACOS_TARGET_WORKER_S
         )
     else:
         macos_shards = []
