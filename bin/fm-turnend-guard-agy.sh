@@ -276,7 +276,7 @@ if [ "$ACTIONABLE" -eq 1 ]; then
       printf '%s\t%s\t%s\n' "$UNACKED_CONV" "$EXEC_NUM" "$WAKE_HEAD_SIG" > "$UNACKED_FILE" 2>/dev/null || true
       allow_stop
     fi
-    printf '%s\t%s\t%s\n' "$UNACKED_CONV" "${EXEC_NUM:-0}" "$WAKE_HEAD_SIG" > "$UNACKED_FILE" 2>/dev/null || true
+    printf '%s\t%s\t%s\n' "$UNACKED_CONV" "$EXEC_NUM" "$WAKE_HEAD_SIG" > "$UNACKED_FILE" 2>/dev/null || true
   else
     rm -f "$UNACKED_FILE" 2>/dev/null || true
   fi
