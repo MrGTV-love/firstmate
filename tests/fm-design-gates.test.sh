@@ -864,12 +864,7 @@ JSON
     psha=$(sha256_of "$tgt_rec/case-plan.json"); dsha=$(sha256_of "$tgt_rec/design.md"); csha=$(sha256_of "$cfg")
     printf '%s  case-plan.json\n' "$psha" > "$tgt_rec/case-plan.sha256"
     printf 'Model: openai-codex/gpt-6.1-terra\nVerdict: PASS\nPlan-SHA256: %s\nDesign-SHA256: %s\n' "$psha" "$dsha" > "$tgt_rec/pre-code-check.md"
-    python3 - "$tgt_rec" <<'PY'
-import os, sys
-from pathlib import Path
-for n in ("case-plan.json", "case-plan.sha256", "design.md", "pre-code-check.md"):
-    os.utime(Path(sys.argv[1]) / n, (1700000500, 1700000500))
-PY
+    python3 -c 'import os,sys; [os.utime(os.path.join(sys.argv[1],n),(1700000500,1700000500)) for n in ("case-plan.json","case-plan.sha256","design.md","pre-code-check.md")]' "$tgt_rec"
     cat > "$tgt_rec/readiness.json" <<JSON
 {"schema":"fm-guard-readiness.v1","tier":"strict","base_sha":"$base","head_sha":"$head","plan_sha256":"$psha","config_sha256":"$csha","harm_record":"design.md:2","author_models":["claude-sonnet-5-5"],"late_plan":false,"late_reason":"","pre_code_probe":{"command":"true","observed":"ok"},"criteria_trace":[{"id":"C1","plan_row":"R1","test_command":"t","observed":"ok","result":"pass"}],"decision_point_faults":[{"decision_id":"D1","location":".github/workflows/ci.yml::name","branch":"ci","fault_kind":"absent","test_command":"t","observed":"ok","result":"pass","control_command":"c","control_observed":"ok"}]}
 JSON
@@ -895,25 +890,41 @@ JSON
   local psha dsha presha sess_f sess_sha
   psha=$(sha256_of "$rec_w/case-plan.json"); dsha=$(sha256_of "$rec_w/design.md"); presha=$(sha256_of "$rec_w/pre-code-check.md")
   sess_f="$home/state/t-w1.pre-code-session-r1.jsonl"
-  python3 - "$sess_f" "$psha" "$dsha" <<'PY'
-import json, sys
-p, ps, ds = sys.argv[1:4]
-open(p, "w", encoding="utf-8").write("\n".join([
-    json.dumps({"type": "user", "message": {"role": "user", "content": f"task=t-w1 Plan-SHA256: {ps} Design-SHA256: {ds}"}}),
-    json.dumps({"type": "assistant", "message": {"role": "assistant", "model": "openai-codex/gpt-6.1-terra", "content": [{"type": "text", "text": "PASS"}]}}),
-]) + "\n")
-PY
+  python3 -c 'import json,sys; p,ps,ds=sys.argv[1:4]; open(p,"w").write("\n".join([json.dumps({"type":"user","message":{"role":"user","content":f"task=t-w1 Plan-SHA256: {ps} Design-SHA256: {ds}"}}),json.dumps({"type":"assistant","message":{"role":"assistant","model":"openai-codex/gpt-6.1-terra","content":[{"type":"text","text":"PASS"}]}})])+"\n")' "$sess_f" "$psha" "$dsha"
   sess_sha=$(sha256_of "$sess_f")
   cat > "$home/state/t-w1.pre-code-seal.json" <<JSON
 {"schema":"fm-pre-code-seal.v1","task_id":"t-w1","seal_kind":"pre-code","base_sha_at_seal":"$base","head_commits_at_seal":0,"pre_code_clean_worktree":true,"sealed_epoch":1700000500,"case_plan_sha256":"$psha","eval_plan_sha256":"","design_sha256":"$dsha","pre_code_check_sha256":"$presha","round":1,"pre_code_verdict":"PASS","authenticated_served_models":["openai-codex/gpt-6.1-terra"],"session_receipt_path":"$sess_f","session_receipt_sha256":"$sess_sha"}
 JSON
   rm -f "$hook_log"
-  (cd "$wt_w" && FM_HOME="$home" FM_TASK_ID=t-w1 FM_GUARD_READINESS_CONFIG="$cfg" PATH="$cdir/bin:$PATH" "$PREPUSH_BIN" --base origin/main >/dev/null 2>&1) \
-    || fail "F3: legitimate sealed control with FM_TASK_ID=t-w1 must pass"
+  (cd "$wt_w" && FM_HOME="$home" FM_TASK_ID=t-w1 FM_GUARD_READINESS_CONFIG="$cfg" PATH="$cdir/bin:$PATH" "$PREPUSH_BIN" --base origin/main >/dev/null 2>&1) || fail "F3: sealed FM_TASK_ID=t-w1 must pass"
   rm -f "$hook_log"
-  (cd "$wt_w" && env -u FM_TASK_ID -u FM_HOME FM_GUARD_READINESS_CONFIG="$cfg" PATH="$cdir/bin:$PATH" "$PREPUSH_BIN" --base origin/main >/dev/null 2>&1) \
-    || fail "F3: legitimate sealed control with env -u FM_TASK_ID inside .pool/ must pass"
+  (cd "$wt_w" && env -u FM_TASK_ID -u FM_HOME FM_GUARD_READINESS_CONFIG="$cfg" PATH="$cdir/bin:$PATH" "$PREPUSH_BIN" --base origin/main >/dev/null 2>&1) || fail "F3: sealed unset FM_TASK_ID inside .pool/ must pass"
   [ -s "$hook_log" ] || fail "F3: sealed control must run pre-commit"
+
+  # F3(N1): Caller --record-dir sibling state or FM_STATE_OVERRIDE claiming kind=scout/worktree must fail closed inside .pool ship AND non-.pool multi-state conflict; real .pool scout passes.
+  local fake_sc="$cdir/fake-scout" stand_r="$cdir/stand-real" sc_h="$cdir/scout-home" sc_p="$cdir/scout-proj" sc_wt="$cdir/scout-home/.pool/slot-s"
+  mkdir -p "$fake_sc/state" "$fake_sc/data/t-fake" "$stand_r/state" "$sc_h/state" "$sc_h/.pool"
+  printf 'kind=scout\nworktree=%s\n' "$wt_w" > "$fake_sc/state/t-fake.meta"
+  rm -f "$hook_log"; rc=0; out=$(cd "$wt_w" && env -u FM_HOME -u FM_TASK_ID FM_GUARD_READINESS_CONFIG="$cfg" PATH="$cdir/bin:$PATH" "$PREPUSH_BIN" --base origin/main --record-dir "$fake_sc/data/t-fake" 2>&1) || rc=$?
+  [ "$rc" -ne 0 ] && [ ! -e "$hook_log" ] || fail "F3(N1): --record-dir sibling fake scout must fail closed inside .pool: $out"
+  rm -f "$hook_log"; rc=0; out=$(cd "$wt_w" && env -u FM_HOME -u FM_TASK_ID FM_STATE_OVERRIDE="$fake_sc/state" FM_GUARD_READINESS_CONFIG="$cfg" PATH="$cdir/bin:$PATH" "$PREPUSH_BIN" --base origin/main 2>&1) || rc=$?
+  [ "$rc" -ne 0 ] && [ ! -e "$hook_log" ] || fail "F3(N1): FM_STATE_OVERRIDE fake scout must fail closed inside .pool: $out"
+  rc=0; out=$(FM_STATE_OVERRIDE="$fake_sc/state" python3 "$GATE" check --auto --json --record-dir "$rec_w" --repo-dir "$wt_w" --base "$base" --head "$head" --config-file "$cfg" 2>&1) || rc=$?
+  [ "$rc" -ne 0 ] || fail "F3(N1): fm-guard-readiness.py must refuse mismatched FM_STATE_OVERRIDE inside .pool: $out"
+  rc=0; out=$(env -u FM_HOME -u FM_TASK_ID python3 "$GATE" check --auto --json --record-dir "$fake_sc/data/t-fake" --repo-dir "$wt_w" --base "$base" --head "$head" --config-file "$cfg" 2>&1) || rc=$?
+  [ "$rc" -ne 0 ] || fail "F3(N1): fm-guard-readiness.py must refuse forged --record-dir inside .pool: $out"
+  rc=0; out=$(python3 "$GATE" check --auto --json --record-dir "$rec_w" --state-dir "$fake_sc/state" --repo-dir "$wt_w" --base "$base" --head "$head" --config-file "$cfg" 2>&1) || rc=$?
+  [ "$rc" -ne 0 ] || fail "F3(N1): fm-guard-readiness.py must refuse mismatched --state-dir inside .pool: $out"
+  rgit "$repo" checkout -q -b fm/stand main; mkdir -p "$repo/.github/workflows"; printf 'name: st\n' > "$repo/.github/workflows/ci.yml"; rgit "$repo" add .github/workflows/ci.yml; rgit "$repo" commit -q -m 'stand wf'
+  printf 'kind=ship\nworktree=%s\n' "$repo" > "$stand_r/state/t-real.meta"; printf 'kind=scout\nworktree=%s\n' "$repo" > "$fake_sc/state/t-fake.meta"
+  rm -f "$hook_log"; rc=0; out=$(cd "$repo" && FM_HOME="$stand_r" PATH="$cdir/bin:$PATH" "$PREPUSH_BIN" --base origin/main --record-dir "$fake_sc/data/t-fake" 2>&1) || rc=$?
+  [ "$rc" -ne 0 ] && [ ! -e "$hook_log" ] || fail "F3(N1): non-.pool multi-state conflict must fail closed: $out"
+  make_git_repo "$sc_p"; rgit "$sc_p" checkout -q main; printf 'repos: []\n' > "$sc_p/.pre-commit-config.yaml"; rgit "$sc_p" add .pre-commit-config.yaml
+  rgit "$sc_p" commit -q -m 'base'; rgit "$sc_p" update-ref refs/remotes/origin/main HEAD; rgit "$sc_p" worktree add -q "$sc_wt" -b fm/t-s main
+  mkdir -p "$sc_wt/.github/workflows"; printf 'name: s\n' > "$sc_wt/.github/workflows/ci.yml"; rgit "$sc_wt" add .github/workflows/ci.yml; rgit "$sc_wt" commit -q -m 'scout wf'
+  printf 'kind=scout\nworktree=%s\n' "$sc_wt" > "$sc_h/state/t-s.meta"
+  out=$(cd "$sc_wt" && env -u FM_TASK_ID -u FM_HOME PATH="$cdir/bin:$PATH" "$PREPUSH_BIN" --base origin/main 2>&1) || fail "F3(N1): real .pool scout must pass: $out"
+  assert_contains "$out" "exempted for kind=scout" "F3(N1): real .pool scout did not report exemption"
   pass "F2 P12 Row 2/3 pre-push isolation and F3 authoritative worker worktree seal enforcement hold"
 }
 

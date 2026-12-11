@@ -992,5 +992,5 @@ PY
   expect_code 1 "$(r9_merges "$c_car")" "F2 clean-base H2 with refreshed Row 3 readiness must auto-merge"
   pass "R9 held flock, auto-review collect, #709 carryover SIGKILL/restore, split-coverage H1, B0->B1, and F2 P12/existing/carried routes hold"
 }
-pr_merge_test_cases=(test_R6_eval_custody_and_protected_evidence test_R9_auto_review_locks_and_races)
-pr_merge_run "$@"
+design_gates_races_cases=(test_R6_eval_custody_and_protected_evidence test_R9_auto_review_locks_and_races)
+fm_test_run_cases "${design_gates_races_cases[@]}" -- "$@"

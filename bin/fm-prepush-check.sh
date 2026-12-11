@@ -207,46 +207,20 @@ check_diff_design_readiness() {
   common_parent=""
   [ -z "$common_dir" ] || common_parent=${common_dir%/*}
 
-  if ! resolved_info=$("$py_bin" - "$TOPLEVEL" "$RECORD_DIR" "${FM_TASK_ID:-}" "${FM_HOME:-}" "${FM_STATE_OVERRIDE:-}" "${FM_DATA_OVERRIDE:-}" "$common_parent" "$branch_short" "$SCRIPT_DIR" "${FM_WRITE_CONFINEMENT:-}" <<'PY'
+  if ! resolved_info=$("$py_bin" - "$TOPLEVEL" "$RECORD_DIR" "${FM_TASK_ID:-}" "${FM_HOME:-}" "${FM_STATE_OVERRIDE:-}" "${FM_DATA_OVERRIDE:-}" "${FM_CONFIG_OVERRIDE:-}" "$common_parent" "$branch_short" "${FM_WRITE_CONFINEMENT:-}" <<'PY'
 import json, os, stat, sys
 from pathlib import Path
 
-toplevel, exp_rec, env_tid, fm_home, state_ovr, data_ovr, common_parent, branch, script_dir, write_conf = sys.argv[1:11]
+toplevel, exp_rec, env_tid, fm_home, state_ovr, data_ovr, cfg_ovr, common_parent, branch, write_conf = sys.argv[1:11]
 wt_real = os.path.realpath(toplevel)
-script_parent = str(Path(script_dir).resolve().parent) if script_dir else ""
 in_confined_wt = bool(write_conf.strip()) or any(seg in (".pool", ".treehouse") for seg in Path(wt_real).parts)
 
-cand_states = []
-if state_ovr:
-    cand_states.append(state_ovr)
-if fm_home:
-    cand_states.append(os.path.join(fm_home, "state"))
-if exp_rec:
-    rpath_cand = Path(os.path.abspath(exp_rec))
-    if rpath_cand.parent.name == "data":
-        cand_states.append(str(rpath_cand.parent.parent / "state"))
-for par in Path(wt_real).parents:
-    if par.name in (".pool", ".treehouse", ".repair-worktrees") and os.path.isdir(str(par.parent / "state")):
-        cand_states.append(str(par.parent / "state"))
-if common_parent:
-    cand_states.append(os.path.join(common_parent, "state"))
-    if Path(common_parent).parent.name == "projects":
-        cand_states.append(str(Path(common_parent).parent.parent / "state"))
-if not fm_home and not state_ovr and script_parent and os.path.isdir(os.path.join(script_parent, "state")):
-    cand_states.append(os.path.join(script_parent, "state"))
+def canon_path(p):
+    return os.path.realpath(os.path.abspath(str(p)))
 
-ordered_states, seen_states = [], set()
-for st_cand in cand_states:
-    if not st_cand:
-        continue
-    key = os.path.realpath(st_cand) if os.path.exists(st_cand) else os.path.abspath(st_cand)
-    if key not in seen_states:
-        seen_states.add(key)
-        ordered_states.append(st_cand)
-
-home_cand = fm_home or common_parent
-state_dir = ordered_states[0] if ordered_states else (state_ovr or (os.path.join(home_cand, "state") if home_cand else ""))
-data_dir = data_ovr or (os.path.join(home_cand, "data") if home_cand else "")
+def fail(msg):
+    print(f"ERROR:{msg}", file=sys.stderr)
+    sys.exit(1)
 
 def read_meta_kv(path):
     st = os.lstat(path)
@@ -260,91 +234,260 @@ def read_meta_kv(path):
             kv[k] = v.strip()
     return kv
 
-rec_dir = os.path.abspath(exp_rec) if exp_rec else ""
-env_tid = env_tid.strip()
-task_id = ""
-explicit_tid = bool(env_tid)
-meta_file = ""
-seal_file = ""
-kind = ""
-mode = ""
+def peek_worktree_line(path):
+    try:
+        raw = Path(path).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+    for ln in raw.splitlines():
+        if ln.startswith("worktree="):
+            return ln.split("=", 1)[1].strip()
+    return ""
 
-# 1. Scan candidate state directories for an authoritative worktree match FIRST, regardless of FM_TASK_ID.
-for cand_st in ordered_states:
-    if not os.path.isdir(cand_st):
-        continue
+def scan_state_for_worktree(cand_st):
+    if not cand_st or os.path.islink(str(cand_st)) or not os.path.isdir(str(cand_st)):
+        return []
     matches = []
-    for fn in sorted(os.listdir(cand_st)):
+    for fn in sorted(os.listdir(str(cand_st))):
         if not fn.endswith(".meta"):
             continue
-        cand_m = os.path.join(cand_st, fn)
+        cand_m = os.path.join(str(cand_st), fn)
+        if os.path.islink(cand_m):
+            mw = peek_worktree_line(cand_m)
+            if mw and canon_path(mw) == wt_real:
+                fail(f"task metadata {cand_m} must not be a symlink")
+            continue
         try:
-            st = os.lstat(cand_m)
-            if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
-                continue
             kv = read_meta_kv(cand_m)
-        except (OSError, UnicodeError, ValueError):
+        except (OSError, UnicodeError, ValueError) as exc:
+            mw = peek_worktree_line(cand_m)
+            if mw and canon_path(mw) == wt_real:
+                fail(str(exc))
             continue
         mw = kv.get("worktree", "")
         if mw and os.path.realpath(mw) == wt_real:
-            matches.append((fn[:-5], cand_m, kv))
+            matches.append((str(cand_st), fn[:-5], cand_m, kv))
     if len(matches) > 1:
-        print(f"ERROR:multiple state/*.meta entries claim worktree {wt_real}", file=sys.stderr)
-        sys.exit(1)
-    if len(matches) == 1:
-        auth_tid, meta_file, kv = matches[0]
+        fail(f"multiple state/*.meta entries claim worktree {wt_real}")
+    return matches
+
+# 1. Derive enclosing (.pool/.treehouse) and repo-derived (git-common-dir/.repair-worktrees) supervisor state dirs FIRST.
+enclosed_states, enc_keys = [], set()
+repo_states, rep_keys = [], set()
+has_pool_seg = False
+for par in Path(wt_real).parents:
+    if par.name in (".pool", ".treehouse"):
+        has_pool_seg = True
+        cand = par.parent / "state"
+        if os.path.islink(str(cand)):
+            fail(f"enclosing worker state directory {cand} must not be a symlink")
+        if os.path.isdir(str(cand)):
+            k = canon_path(cand)
+            if k not in enc_keys:
+                enc_keys.add(k)
+                enclosed_states.append(str(cand))
+    elif par.name == ".repair-worktrees":
+        cand = par.parent / "state"
+        if os.path.islink(str(cand)):
+            fail(f"derived state directory {cand} must not be a symlink")
+        if os.path.isdir(str(cand)):
+            k = canon_path(cand)
+            if k not in enc_keys and k not in rep_keys:
+                rep_keys.add(k)
+                repo_states.append(str(cand))
+if common_parent:
+    cp_path = Path(common_parent)
+    for cand in (cp_path / "state", cp_path.parent.parent / "state" if cp_path.parent.name == "projects" else None):
+        if cand is None:
+            continue
+        if os.path.islink(str(cand)):
+            fail(f"derived state directory {cand} must not be a symlink")
+        if os.path.isdir(str(cand)):
+            k = canon_path(cand)
+            if k not in enc_keys and k not in rep_keys:
+                rep_keys.add(k)
+                repo_states.append(str(cand))
+
+enc_matches = []
+for st in enclosed_states:
+    enc_matches.extend(scan_state_for_worktree(st))
+rep_matches = []
+for st in repo_states:
+    rep_matches.extend(scan_state_for_worktree(st))
+
+if len({(canon_path(m[0]), m[1]) for m in (enc_matches + rep_matches)}) > 1:
+    fail(f"conflicting state/*.meta entries claim worktree {wt_real}")
+
+auth_state = ""
+auth_home = ""
+auth_tid = ""
+auth_meta = ""
+auth_kv = {}
+if enclosed_states:
+    if len(enclosed_states) > 1 and enc_matches:
+        auth_state = enc_matches[0][0]
+    else:
+        auth_state = enc_matches[0][0] if enc_matches else enclosed_states[0]
+    auth_home = str(Path(auth_state).parent)
+    if enc_matches:
+        _, auth_tid, auth_meta, auth_kv = enc_matches[0]
+    elif rep_matches:
+        fail(f"repository state metadata conflicts with enclosing worker state {auth_state}")
+elif has_pool_seg:
+    fail(f"enclosing worker worktree {wt_real} lacks authoritative supervisor state directory")
+elif rep_matches:
+    auth_state, auth_tid, auth_meta, auth_kv = rep_matches[0]
+    auth_home = str(Path(auth_state).parent)
+
+rec_dir = os.path.abspath(exp_rec) if exp_rec else ""
+env_tid = env_tid.strip()
+state_ovr = state_ovr.strip()
+fm_home = fm_home.strip()
+data_ovr = data_ovr.strip()
+cfg_ovr = cfg_ovr.strip()
+
+rec_sib_st = ""
+if rec_dir:
+    rpath_cand = Path(rec_dir)
+    if rpath_cand.parent.name.endswith(".readiness-verified"):
+        rec_sib_st = str(rpath_cand.parent.parent)
+    elif rpath_cand.parent.name == "data":
+        rec_sib_st = str(rpath_cand.parent.parent / "state")
+
+fm_home_st = os.path.join(fm_home, "state") if fm_home else ""
+
+if auth_state:
+    auth_st_real = canon_path(auth_state)
+    auth_home_real = canon_path(auth_home)
+    auth_data_real = canon_path(os.path.join(auth_home, "data"))
+    auth_cfg_real = canon_path(os.path.join(auth_home, "config"))
+    if state_ovr and canon_path(state_ovr) != auth_st_real:
+        fail(f"FM_STATE_OVERRIDE={state_ovr!r} mismatches authoritative supervisor state {auth_state!r}")
+    if fm_home and canon_path(fm_home) != auth_home_real:
+        fail(f"FM_HOME={fm_home!r} mismatches authoritative supervisor home {auth_home!r}")
+    if data_ovr and canon_path(data_ovr) != auth_data_real:
+        fail(f"FM_DATA_OVERRIDE={data_ovr!r} mismatches authoritative supervisor data {os.path.join(auth_home, 'data')!r}")
+    if cfg_ovr and canon_path(cfg_ovr) != auth_cfg_real:
+        fail(f"FM_CONFIG_OVERRIDE={cfg_ovr!r} mismatches authoritative supervisor config {os.path.join(auth_home, 'config')!r}")
+    if auth_tid and env_tid and env_tid != auth_tid:
+        fail(f"FM_TASK_ID={env_tid!r} mismatches authoritative worktree task {auth_tid!r} ({auth_meta})")
+    eff_t = auth_tid or env_tid
+    if exp_rec:
+        rec_real = canon_path(exp_rec)
+        rec_p = Path(rec_real)
+        is_data_child = (rec_p.parent == Path(auth_data_real)) and (not eff_t or rec_p.name == eff_t)
+        is_rv_pack = (
+            rec_p.parent == (Path(auth_st_real) / f"{eff_t}.readiness-verified")
+            if eff_t else (rec_p.parent.parent == Path(auth_st_real) and rec_p.parent.name.endswith(".readiness-verified"))
+        )
+        if not (is_data_child or is_rv_pack):
+            fail(f"--record-dir {exp_rec!r} is outside authoritative supervisor home {auth_home!r}")
+        if rec_sib_st and canon_path(rec_sib_st) != auth_st_real:
+            fail(f"--record-dir sibling state {rec_sib_st!r} mismatches authoritative supervisor state {auth_state!r}")
+    state_dir = auth_state
+    data_dir = os.path.join(auth_home, "data")
+    task_id = auth_tid
+    meta_file = auth_meta
+    kind = auth_kv.get("kind", "")
+    mode = auth_kv.get("mode", "")
+    explicit_tid = bool(auth_tid or env_tid)
+else:
+    if repo_states:
+        rep_key_set = {canon_path(s) for s in repo_states}
+        for label, s_val in (("FM_STATE_OVERRIDE", state_ovr), ("FM_HOME state", fm_home_st), ("--record-dir sibling state", rec_sib_st)):
+            if s_val and os.path.isdir(s_val) and canon_path(s_val) not in rep_key_set:
+                fail(f"{label} {s_val!r} conflicts with repository state {repo_states[0]!r}")
+    if rec_sib_st and os.path.isdir(rec_sib_st):
+        for label, s_val in (("FM_STATE_OVERRIDE", state_ovr), ("FM_HOME state", fm_home_st)):
+            if s_val and os.path.isdir(s_val) and canon_path(s_val) != canon_path(rec_sib_st):
+                fail(f"--record-dir sibling state {rec_sib_st!r} conflicts with {label} {s_val!r}")
+
+    cand_states = [state_ovr, fm_home_st, rec_sib_st] + repo_states
+    ordered_states, seen_states = [], set()
+    for st_cand in cand_states:
+        if not st_cand:
+            continue
+        if os.path.islink(os.path.abspath(st_cand)):
+            fail(f"state directory {st_cand!r} must not be a symlink")
+        key = canon_path(st_cand)
+        if key not in seen_states:
+            seen_states.add(key)
+            ordered_states.append(st_cand)
+
+    all_matches = []
+    for cand_st in ordered_states:
+        all_matches.extend(scan_state_for_worktree(cand_st))
+    if len(all_matches) > 1:
+        fail(f"conflicting state/*.meta entries claim worktree {wt_real}")
+
+    home_cand = fm_home or common_parent
+    state_dir = next((s for s in ordered_states if os.path.isdir(s)), "") or (ordered_states[0] if ordered_states else (state_ovr or (os.path.join(home_cand, "state") if home_cand else "")))
+    data_dir = data_ovr or (os.path.join(home_cand, "data") if home_cand else "")
+    task_id = ""
+    explicit_tid = bool(env_tid)
+    meta_file = ""
+    kind = ""
+    mode = ""
+    if len(all_matches) == 1:
+        matched_st, auth_tid, meta_file, kv = all_matches[0]
         if env_tid and env_tid != auth_tid:
-            print(f"ERROR:FM_TASK_ID={env_tid!r} mismatches authoritative worktree task {auth_tid!r} ({meta_file})", file=sys.stderr)
-            sys.exit(1)
+            fail(f"FM_TASK_ID={env_tid!r} mismatches authoritative worktree task {auth_tid!r} ({meta_file})")
         if exp_rec:
             rp = Path(rec_dir)
             if rp.parent.name == "data" and rp.name != auth_tid:
-                print(f"ERROR:--record-dir task {rp.name!r} mismatches authoritative worktree task {auth_tid!r}", file=sys.stderr)
-                sys.exit(1)
+                fail(f"--record-dir task {rp.name!r} mismatches authoritative worktree task {auth_tid!r}")
         task_id = auth_tid
-        state_dir = cand_st
-        data_dir = data_ovr or str(Path(cand_st).parent / "data")
+        state_dir = matched_st
+        data_dir = data_ovr or str(Path(matched_st).parent / "data")
         kind = kv.get("kind", "")
         mode = kv.get("mode", "")
         explicit_tid = True
-        break
 
 if not meta_file:
     task_id = env_tid
-    if rec_dir:
+    if rec_dir and not auth_state:
         rpath = Path(rec_dir)
         if rpath.parent.name == "data":
             if env_tid and rpath.name != env_tid:
-                print(f"ERROR:FM_TASK_ID={env_tid!r} mismatches --record-dir task {rpath.name!r}", file=sys.stderr)
-                sys.exit(1)
+                fail(f"FM_TASK_ID={env_tid!r} mismatches --record-dir task {rpath.name!r}")
             task_id = task_id or rpath.name
             if not state_dir:
                 cand_st = rpath.parent.parent / "state"
                 if os.path.isdir(str(cand_st)):
                     state_dir = str(cand_st)
     if task_id:
-        for cand_st in ([state_dir] if state_dir else []) + ordered_states:
+        search_states = [auth_state] if auth_state else (([state_dir] if state_dir else []) + ordered_states)
+        found_by_tid = []
+        seen_t_keys = set()
+        for cand_st in search_states:
             if not cand_st:
                 continue
+            sk = canon_path(cand_st)
+            if sk in seen_t_keys:
+                continue
+            seen_t_keys.add(sk)
             m = os.path.join(cand_st, f"{task_id}.meta")
             if os.path.lexists(m):
                 try:
                     kv = read_meta_kv(m)
                 except (OSError, UnicodeError, ValueError) as exc:
-                    print(f"ERROR:{exc}", file=sys.stderr)
-                    sys.exit(1)
+                    fail(str(exc))
                 mw = kv.get("worktree", "")
                 if mw and os.path.realpath(mw) != wt_real:
-                    print(f"ERROR:task {task_id!r} metadata belongs to worktree {mw!r}, not {wt_real!r}", file=sys.stderr)
-                    sys.exit(1)
-                kind = kv.get("kind", "")
-                mode = kv.get("mode", "")
-                meta_file = m
-                state_dir = cand_st
+                    fail(f"task {task_id!r} metadata belongs to worktree {mw!r}, not {wt_real!r}")
+                found_by_tid.append((cand_st, m, kv))
+        if len(found_by_tid) > 1:
+            fail(f"conflicting {task_id}.meta files across candidate state directories")
+        if len(found_by_tid) == 1:
+            cand_st, meta_file, kv = found_by_tid[0]
+            kind = kv.get("kind", "")
+            mode = kv.get("mode", "")
+            state_dir = cand_st
+            if not auth_state:
                 data_dir = data_ovr or str(Path(cand_st).parent / "data")
-                explicit_tid = True
-                break
+            explicit_tid = True
 
+seal_file = ""
 if not rec_dir:
     if task_id and data_dir and os.path.isdir(os.path.join(data_dir, task_id)):
         rec_dir = os.path.join(data_dir, task_id)
