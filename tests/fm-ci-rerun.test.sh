@@ -187,8 +187,11 @@ JSON
   "exit_code": 0,
   "duration_ms": 10,
   "git": {
+    "head_commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
     "pr_head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-    "tested_tree": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    "tested_tree": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "base_sha": "cccccccccccccccccccccccccccccccccccccccc",
+    "merge_base": "cccccccccccccccccccccccccccccccccccccccc"
   },
   "checks": [
     {"id": "policy:repo-invariants", "contract": "CC4", "class": "PASS", "exit_code": 0, "duration_ms": 10, "command": "ok", "message": "ok"}
@@ -207,8 +210,11 @@ JSON
   "exit_code": 10,
   "duration_ms": 50,
   "git": {
+    "head_commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
     "pr_head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-    "tested_tree": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    "tested_tree": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "base_sha": "cccccccccccccccccccccccccccccccccccccccc",
+    "merge_base": "cccccccccccccccccccccccccccccccccccccccc"
   },
   "checks": [
     {"id": "contract:cc1-startup-platform", "contract": "CC1", "class": "PRODUCT_DEFECT", "exit_code": 10, "duration_ms": 50, "command": "cc1", "message": "planted regression"}
@@ -227,8 +233,11 @@ JSON
   "exit_code": 30,
   "duration_ms": 50,
   "git": {
+    "head_commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
     "pr_head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-    "tested_tree": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    "tested_tree": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "base_sha": "cccccccccccccccccccccccccccccccccccccccc",
+    "merge_base": "cccccccccccccccccccccccccccccccccccccccc"
   },
   "checks": [
     {"id": "contract:cc1-startup-platform", "contract": "CC1", "class": "CI_OUTAGE", "exit_code": 30, "duration_ms": 50, "command": "cc1", "message": "runner stall"}
