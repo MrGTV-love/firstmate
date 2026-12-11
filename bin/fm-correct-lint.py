@@ -15,20 +15,31 @@ error messages that name the exact fix:
   4. Stage 2 read-only reviewer capability boundary (always-on): verifies
      bin/fm-review-runner.py never grants shell execution tools (Bash/bash) to
      isolated reviewers.
+  5. Heavy pull_request workflow matrix guard (always-on): when
+     .github/workflows/pr-gate.yml exists, refuses pull_request triggers on
+     .github/workflows/ci.yml (or any ci-main-full rolling-main matrix) unless
+     the pull_request line carries a non-expired human-approved exception:
+     # correct-lint: allow-pr-matrix reason=<...> expires=<YYYY-MM-DD> approved-by=<human>
 
 Usage:
-  fm-correct-lint.py [--root DIR] [--base REF] [-h|--help]
+  fm-correct-lint.py [--root DIR] [--base REF] [--today YYYY-MM-DD] [-h|--help]
 
 Exit: 0 clean; 1 violation; 2 usage or git error.
 """
 from __future__ import annotations
 
 import argparse
+import datetime
 import os
 import re
 import subprocess
 import sys
 from pathlib import Path
+
+try:
+    import yaml
+except ImportError:  # pragma: no cover
+    yaml = None
 
 SET_U_RE = re.compile(r"(?m)^\s*set\s+-[a-zA-Z]*u\b")
 EMPTY_ARRAY_INIT_RE = re.compile(r"(?m)\b([A-Za-z_][A-Za-z0-9_]*)=\(\s*\)")
@@ -36,6 +47,10 @@ ISINSTANCE_INT_RE = re.compile(r"isinstance\([^,]+,\s*(\([^)]*\bint\b[^)]*\)|int
 CLASSES_TUPLE_RE = re.compile(r"CLASSES\s*=\s*\(([^)]+)\)")
 TOOLS_TUPLE_RE = re.compile(r"(?m)^TOOLS\s*=\s*\(([^)]+)\)")
 OMP_TOOLS_RE = re.compile(r'"--tools"\s*,\s*"([^"]+)"')
+ALLOW_PR_MATRIX_RE = re.compile(
+    r"correct-lint:\s*allow-pr-matrix\s+reason=(\S+.*?)\s+expires=(\d{4}-\d{2}-\d{2})\s+approved-by=([A-Za-z0-9._-]+)"
+)
+PR_TRIGGER_LINE_RE = re.compile(r"^\s*['\"]?pull_request['\"]?\s*:")
 KNOWN_PROTECTED_CLASSES = ("destructive", "irreversible", "security-sensitive")
 
 
@@ -187,6 +202,86 @@ def check_review_runner_no_shell_tools(root: Path) -> list[str]:
     return findings
 
 
+def _workflow_has_pull_request_trigger(text: str) -> bool:
+    if yaml is not None:
+        try:
+            doc = yaml.safe_load(text)
+        except Exception:
+            doc = None
+        if isinstance(doc, dict):
+            triggers = doc.get("on")
+            if triggers is None and True in doc:
+                triggers = doc[True]
+            if isinstance(triggers, dict):
+                return "pull_request" in triggers
+            if isinstance(triggers, list):
+                return "pull_request" in triggers
+            if isinstance(triggers, str):
+                return triggers == "pull_request"
+            return False
+    in_on = False
+    for raw in text.splitlines():
+        code = raw.split("#", 1)[0].rstrip()
+        if not code.strip():
+            continue
+        indent = len(code) - len(code.lstrip(" "))
+        if indent == 0:
+            in_on = bool(re.match(r"^['\"]?on['\"]?\s*:", code))
+            continue
+        if in_on and PR_TRIGGER_LINE_RE.match(code):
+            return True
+    return False
+
+
+def check_no_heavy_pr_matrix_workflow(root: Path, today: datetime.date) -> list[str]:
+    wf_dir = root / ".github/workflows"
+    if not wf_dir.is_dir() or not (wf_dir / "pr-gate.yml").is_file():
+        return []
+    findings: list[str] = []
+    for path in sorted(wf_dir.glob("*.y*ml")):
+        if path.name == "pr-gate.yml":
+            continue
+        src = path.read_text(encoding="utf-8", errors="replace")
+        is_heavy_main = path.name == "ci.yml" or "ci-main-full" in src
+        if not is_heavy_main:
+            continue
+        if not _workflow_has_pull_request_trigger(src):
+            continue
+        lines = src.splitlines()
+        pr_lineno = None
+        for idx, line in enumerate(lines, 1):
+            if PR_TRIGGER_LINE_RE.match(line):
+                pr_lineno = idx
+                break
+        window = ""
+        if pr_lineno is not None:
+            start = max(0, pr_lineno - 2)
+            window = "\n".join(lines[start:pr_lineno])
+        rel = path.relative_to(root).as_posix()
+        m = ALLOW_PR_MATRIX_RE.search(window)
+        if not m:
+            findings.append(
+                f"{rel}:{pr_lineno or 1}: heavy rolling-main workflow defines pull_request while .github/workflows/pr-gate.yml is active; "
+                f"keep pull_request on .github/workflows/pr-gate.yml (or add a dated exception: "
+                f"# correct-lint: allow-pr-matrix reason=<why> expires=YYYY-MM-DD approved-by=<human>)"
+            )
+            continue
+        expires_str = m.group(2)
+        try:
+            expires = datetime.date.fromisoformat(expires_str)
+        except ValueError:
+            findings.append(
+                f"{rel}:{pr_lineno or 1}: invalid allow-pr-matrix expiry date '{expires_str}'; use YYYY-MM-DD"
+            )
+            continue
+        if expires < today:
+            findings.append(
+                f"{rel}:{pr_lineno or 1}: allow-pr-matrix exception expired on {expires_str}; "
+                f"remove pull_request from {rel} and use .github/workflows/pr-gate.yml"
+            )
+    return findings
+
+
 def resolve_base(root: Path, explicit_base: str | None) -> str:
     if explicit_base:
         base_ref = explicit_base
@@ -217,7 +312,14 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Lint recurring Firstmate quality, boundary, and coupling mistakes.")
     parser.add_argument("--root", default=None, help="Repository root directory")
     parser.add_argument("--base", default=None, help="Git ref to ratchet new/modified lines against")
+    parser.add_argument("--today", default=None, help="Override current date (YYYY-MM-DD) for exception expiry checks")
     args = parser.parse_args(argv)
+
+    try:
+        today = datetime.date.fromisoformat(args.today) if args.today else datetime.date.today()
+    except ValueError:
+        print(f"fm-correct-lint: invalid --today date '{args.today}' (expected YYYY-MM-DD)", file=sys.stderr)
+        return 2
 
     root = Path(args.root).resolve() if args.root else Path(__file__).resolve().parent.parent
     if not root.is_dir():
@@ -237,6 +339,7 @@ def main(argv: list[str] | None = None) -> int:
     findings.extend(check_strict_int_json(root, changed_py))
     findings.extend(check_protected_classes_alignment(root))
     findings.extend(check_review_runner_no_shell_tools(root))
+    findings.extend(check_no_heavy_pr_matrix_workflow(root, today))
 
     if findings:
         for item in findings:

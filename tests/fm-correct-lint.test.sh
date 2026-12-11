@@ -166,9 +166,85 @@ PY
   pass "review-runner check rejects Bash/bash tool grants and passes read-only tools"
 }
 
+test_heavy_pr_matrix_workflow_guard() {
+  local repo out rc
+  repo=$(make_repo pr-matrix)
+  mkdir -p "$repo/.github/workflows"
+  cat >"$repo/.github/workflows/pr-gate.yml" <<'YAML'
+name: PR Gate
+on:
+  pull_request:
+    branches: [main]
+YAML
+
+  # Red case (firstmate#722): re-enabling pull_request on ci.yml without an exception fails.
+  cat >"$repo/.github/workflows/ci.yml" <<'YAML'
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+YAML
+  rc=0
+  out=$(python3 "$LINT" --root "$repo" --base main --today 2026-12-11 2>&1) || rc=$?
+  [ "$rc" -eq 1 ] || fail "expected exit 1 on unapproved ci.yml pull_request trigger, got $rc: $out"
+  case "$out" in
+    *'.github/workflows/ci.yml:5: heavy rolling-main workflow defines pull_request'*'pr-gate.yml'*) ;;
+    *) fail "expected error naming ci.yml line and pr-gate.yml, got: $out" ;;
+  esac
+
+  # Red case: expired inline exception fails.
+  cat >"$repo/.github/workflows/ci.yml" <<'YAML'
+name: CI
+on:
+  push:
+    branches: [main]
+  # correct-lint: allow-pr-matrix reason=old-rollback expires=2026-12-10 approved-by=MrGTV-love
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+YAML
+  rc=0
+  out=$(python3 "$LINT" --root "$repo" --base main --today 2026-12-11 2>&1) || rc=$?
+  [ "$rc" -eq 1 ] || fail "expected exit 1 on expired allow-pr-matrix exception, got $rc: $out"
+  case "$out" in
+    *'allow-pr-matrix exception expired on 2026-12-10'*) ;;
+    *) fail "expected expired exception error, got: $out" ;;
+  esac
+
+  # Green case 1: non-expired dated human-approved exception passes.
+  cat >"$repo/.github/workflows/ci.yml" <<'YAML'
+name: CI
+on:
+  push:
+    branches: [main]
+  # correct-lint: allow-pr-matrix reason=stage2-u5-rollback expires=2026-12-18 approved-by=MrGTV-love
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+YAML
+  python3 "$LINT" --root "$repo" --base main --today 2026-12-11 >/dev/null \
+    || fail "expected exit 0 on non-expired dated allow-pr-matrix exception"
+
+  # Green case 2: ci.yml without pull_request passes.
+  cat >"$repo/.github/workflows/ci.yml" <<'YAML'
+name: CI
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+YAML
+  python3 "$LINT" --root "$repo" --base main --today 2026-12-11 >/dev/null \
+    || fail "expected exit 0 when ci.yml retires pull_request"
+  pass "heavy PR matrix workflow check rejects unapproved/expired pull_request triggers and accepts retired or validly excepted ci.yml"
+}
+
 fm_test_run_cases \
   test_bash32_empty_array_ratchet \
   test_strict_int_json_ratchet \
   test_protected_classes_drift \
   test_review_runner_no_shell_tools \
+  test_heavy_pr_matrix_workflow_guard \
   -- "$@"
