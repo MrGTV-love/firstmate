@@ -836,9 +836,118 @@ test_external_forge_brief_is_not_published() {
   pass "external-forge direct-PR instructions are refused without publishing a brief"
 }
 
+test_d2_no_git_fallback_and_single_parser() {
+  python3 - "$ROOT" "$TMP_ROOT" <<'PY' || fail "D2 --no-git-fallback and single parser checks failed"
+import pathlib, shutil, subprocess, sys
+
+root = pathlib.Path(sys.argv[1])
+tmp = pathlib.Path(sys.argv[2])
+d = tmp / "d2-lib"
+d.mkdir(parents=True, exist_ok=True)
+origin = d / "origin.git"
+wt = d / "wt"
+subprocess.run(["git", "init", "-q", "--bare", str(origin)], check=True)
+subprocess.run(["git", "init", "-q", "-b", "main", str(wt)], check=True)
+for k, v in (("user.name", "Tests"), ("user.email", "tests@example.invalid")):
+    subprocess.run(["git", "-C", str(wt), "config", k, v], check=True)
+(wt / "README.md").write_text("# Repo\n", encoding="utf-8")
+subprocess.run(["git", "-C", str(wt), "add", "README.md"], check=True)
+subprocess.run(["git", "-C", str(wt), "commit", "-q", "-m", "base"], check=True)
+(wt / "src").mkdir()
+(wt / "src" / "missing_local.txt").write_text("from origin\n", encoding="utf-8")
+subprocess.run(["git", "-C", str(wt), "add", "src/missing_local.txt"], check=True)
+subprocess.run(["git", "-C", str(wt), "commit", "-q", "-m", "origin commit"], check=True)
+subprocess.run(["git", "-C", str(wt), "remote", "add", "origin", str(origin)], check=True)
+subprocess.run(["git", "-C", str(wt), "push", "-q", "origin", "main"], check=True)
+subprocess.run(["git", "-C", str(wt), "fetch", "-q", "origin"], check=True)
+subprocess.run(["git", "-C", str(wt), "remote", "set-head", "origin", "main"], check=True)
+subprocess.run(["git", "-C", str(wt), "reset", "-q", "--hard", "HEAD~1"], check=True)
+
+contract = d / "contract.md"
+contract.write_text("""# Acceptance Contract
+
+## Context
+
+CONTEXT: Read `src/missing_local.txt` and `README.md`.
+
+## Definition Of Done
+
+### User Outcome Achieved
+
+- Problem: Need unified parser and strict no-git-fallback opt-out.
+- Required change: Verify both.
+- Scope: Limited to `README.md`.
+
+- **D1** Local work *(mandatory)*
+  - Basis: Reads `src/missing_local.txt` [inferred: A1].
+  - Expected: Pass.
+  - Verify: `test -s README.md`
+  - Edge/negative: Empty fails.
+  - Evidence: `README.md`
+  - Authority: gate
+
+- **D2** Post-merge check *(supporting)*
+  - Stage: after-merge
+  - Basis: Reads `README.md` [inferred: A1].
+  - Expected: Deferred check.
+  - Verify: `test -s README.md`
+  - Edge/negative: Missing fails.
+  - Evidence: `README.md`
+  - Authority: grader
+
+## Assumptions
+
+- **A1** [inferred] File exists on origin. Source: repo. Invalidated if: Removed.
+
+## How You're Graded
+
+Every mandatory criterion must pass; supporting criteria never offset a mandatory failure.
+
+## Contract Review
+
+- Revision: r1
+- Reviewer: openai-codex/gpt-6.1-terra
+- Exit and basis: pass - reviewed
+- Budget: 1 round
+""", encoding="utf-8")
+
+# 1) Default fm_contract_problems accepts lagging wt (rc=1 -> 0 problems)
+r_def = subprocess.run(["bash", "-c", '. "$1/bin/fm-dod-lib.sh" && fm_contract_problems "$2" "$3"', "_", str(root), str(contract), str(wt)], capture_output=True, text=True)
+assert r_def.returncode == 1 and r_def.stdout.strip() == "", f"default fallback failed: rc={r_def.returncode} {r_def.stdout} {r_def.stderr}"
+
+# 2) --no-git-fallback refuses lagging wt (rc=0 -> prints REF_UNRESOLVED problem)
+r_nofb = subprocess.run(["bash", "-c", '. "$1/bin/fm-dod-lib.sh" && fm_contract_problems --no-git-fallback "$2" "$3"', "_", str(root), str(contract), str(wt)], capture_output=True, text=True)
+assert r_nofb.returncode == 0 and "missing_local.txt" in r_nofb.stdout, f"--no-git-fallback did not refuse: rc={r_nofb.returncode} {r_nofb.stdout} {r_nofb.stderr}"
+
+# 3) RC-D2-F3a-opt sensitivity control: dropping --no-git-fallback forwarding in fm-dod-lib.sh flips rc 0 -> 1
+mut_root = d / "mut-opt"
+(mut_root / "bin").mkdir(parents=True)
+(mut_root / "skills").symlink_to(root / "skills")
+lib_txt = (root / "bin" / "fm-dod-lib.sh").read_text(encoding="utf-8")
+old_opt = '[ "$no_git_fallback" -eq 0 ] || check_args+=(--no-git-fallback)'
+assert old_opt in lib_txt
+for f in (root / "bin").iterdir():
+    if f.name == "fm-dod-lib.sh":
+        (mut_root / "bin" / f.name).write_text(lib_txt.replace(old_opt, "true", 1), encoding="utf-8")
+    elif not (mut_root / "bin" / f.name).exists():
+        (mut_root / "bin" / f.name).symlink_to(f)
+r_opt = subprocess.run(["bash", "-c", '. "$1/bin/fm-dod-lib.sh" && fm_contract_problems --no-git-fallback "$2" "$3"', "_", str(mut_root), str(contract), str(wt)], capture_output=True, text=True)
+assert r_opt.returncode == 1, f"RC-D2-F3a-opt control failed to flip: rc={r_opt.returncode} {r_opt.stdout}"
+
+# 4) RC-D2-F3d-parser-retire: fm_dod_item_ids delegates stage/tier parsing directly to check_contract.py --parse-items
+r_items = subprocess.run(["bash", "-c", '. "$1/bin/fm-dod-lib.sh" && fm_dod_item_ids "$(cat "$2")" file', "_", str(root), str(contract)], capture_output=True, text=True)
+assert r_items.returncode == 0, f"fm_dod_item_ids failed: {r_items.stderr}"
+lines = [l.strip() for l in r_items.stdout.splitlines() if l.strip()]
+assert lines == ["mandatory now D1", "supporting after-merge D2"], f"unexpected item output: {lines}"
+assert "extract_contract_metadata" not in lib_txt and "fm-dod-canonical.awk" not in lib_txt, "legacy stage/AWK parser leaked in fm-dod-lib.sh"
+PY
+  pass "D2 fm_contract_problems --no-git-fallback, RC-D2-F3a-opt control, and single-parser fm_dod_item_ids verified"
+}
+
 test_external_forge_direct_pr_is_refused
 test_external_forge_brief_is_not_published
 test_worker_role_names_skill_and_fallback_file
+test_d2_no_git_fallback_and_single_parser
 
 
 echo "all fm-dod-lib tests passed"

@@ -4644,13 +4644,134 @@ EOF
     printf "error: repair: write the task contract with the define-done-and-grading skill, finish its contract review, and name it on one unfenced 'contract=<absolute path>' line inside ## Definition Of Done (task) of %s; bin/fm-brief.sh <task> <repo> --mode <mode> scaffolds the line and a template at data/<task>/contract.md\n" "$brief" >&2
   fi
 }
+
+spawn_verify_dod_hash() {  # <task-id> <contract-file> <expected-sha256> [<repo-root>] [<existing-dod-id>]
+  local tid=$1 cfile=$2 expected_sha=$3 repo_root=${4:-} existing_did=${5:-} out rc=0
+  out=$(FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" FM_DATA_OVERRIDE="$DATA" \
+    python3 - "$SCRIPT_DIR" "$tid" "$cfile" "$expected_sha" "$repo_root" "$existing_did" <<'PY'
+import hashlib, json, os, re, subprocess, sys
+from pathlib import Path
+
+script_dir, tid, cfile, expected_sha, repo_root, existing_did = sys.argv[1:7]
+sys.path.insert(0, script_dir)
+import fm_dod_store as store
+
+def _fail(msg: str) -> None:
+    print(f"error: {msg}", file=sys.stderr)
+    raise SystemExit(1)
+
+checker = Path(script_dir).parent / "skills" / "define-done-and-grading" / "scripts" / "check_contract.py"
+if not Path(cfile).is_file() or Path(cfile).is_symlink():
+    _fail(f"task {tid}: pinned contract missing or symlink at {cfile}")
+try:
+    disk_bytes = store.read_regular_file_bytes(Path(cfile), f"contract for {tid}")
+except store.RegistryError as exc:
+    _fail(f"task {tid}: {exc}")
+actual_sha = hashlib.sha256(disk_bytes).hexdigest()
+if expected_sha and actual_sha != expected_sha:
+    _fail(f"task {tid}: contract {cfile} drifted on disk (pinned {expected_sha[:12]}, got {actual_sha[:12]})")
+
+if existing_did:
+    cmd = [sys.executable, str(Path(script_dir) / "fm-dod-registry.py"), "resolve", existing_did, "--json"]
+    if repo_root:
+        cmd.extend(["--repo-root", repo_root])
+    res_p = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    if res_p.returncode != 0:
+        _fail(f"task {tid}: registered DoD {existing_did} failed verification: {(res_p.stderr or res_p.stdout).strip()}")
+    try:
+        reg_sha = json.loads(res_p.stdout)["record"]["contract_sha256"]
+    except (ValueError, KeyError, TypeError) as exc:
+        _fail(f"task {tid}: invalid resolve response for {existing_did}: {exc}")
+    if reg_sha != actual_sha:
+        _fail(f"task {tid}: contract {cfile} sha ({actual_sha[:12]}) does not match {existing_did} ({reg_sha[:12]})")
+    print(f"{existing_did}\t1\t")
+    raise SystemExit(0)
+
+if not checker.is_file():
+    _fail(f"task {tid}: check_contract.py missing at {checker}")
+exp_cmd = [sys.executable, str(checker), cfile, "--stage", "export", "--json"]
+if repo_root:
+    exp_cmd.extend(["--repo-root", repo_root])
+exp_p = subprocess.run(exp_cmd, capture_output=True, text=True, check=False)
+try:
+    exp_doc = json.loads(exp_p.stdout)
+except ValueError as exc:
+    _fail(f"task {tid}: check_contract.py --stage export failed: {exc}")
+rev_raw = str(((exp_doc.get("contract_review") or {}).get("revision")) or "").strip()
+m_rev = re.search(r"(?:^|[-_])(r\d+)\b", rev_raw, re.I)
+rev_tag = f"r{int(m_rev.group(1)[1:])}" if m_rev else "r1"
+safe_tid = re.sub(r"[^A-Za-z0-9._-]", "-", tid).strip("-") or "task"
+candidate_did = f"DOD-{safe_tid}-{rev_tag}"
+
+fm_home_val = os.environ.get("FM_HOME", "") or None
+_, reg_path, _ = store.resolve_storage_paths("home", None, None, fm_home_val)
+try:
+    with store._acquire_custody_locks(fm_home_val, reg_path, exclusive=False, use_state_lock=True) as (_, dfd):
+        rows = store.read_all_rows(dfd)
+except store.RegistryError as exc:
+    _fail(f"task {tid}: {exc}")
+
+existing = next((r for r in rows if r.get("event") == "registered" and r.get("dod_id") == candidate_did), None)
+if existing is not None:
+    if existing.get("contract_sha256") != actual_sha:
+        _fail(
+            f"task {tid}: CONTRACT_DRIFT_UNREGISTERED: contract {cfile} ({actual_sha[:12]}) drifted from "
+            f"registered {candidate_did} ({existing.get('contract_sha256', '')[:12]}) without bumping - Revision: to -r<N>"
+        )
+    res_cmd = [sys.executable, str(Path(script_dir) / "fm-dod-registry.py"), "resolve", candidate_did, "--json"]
+    if repo_root:
+        res_cmd.extend(["--repo-root", repo_root])
+    res_p = subprocess.run(res_cmd, capture_output=True, text=True, check=False)
+    if res_p.returncode != 0:
+        _fail(f"task {tid}: {candidate_did} resolution failed: {(res_p.stderr or res_p.stdout).strip()}")
+    print(f"{candidate_did}\t1\t")
+    raise SystemExit(0)
+
+prior = [r.get("dod_id", "") for r in rows if r.get("event") == "registered" and (r.get("work_ref") or {}).get("task_id") == tid and r.get("dod_id")]
+supersedes = prior[-1] if prior else ""
+print(f"{candidate_did}\t0\t{supersedes}")
+PY
+  ) || rc=$?
+  [ "$rc" -eq 0 ] || return 1
+  IFS=$'\t' read -r SPAWN_VERIFIED_DOD_ID SPAWN_DOD_ALREADY_REGISTERED SPAWN_SUPERSEDES_DOD_ID <<EOF
+$out
+EOF
+  [ -n "$SPAWN_VERIFIED_DOD_ID" ] || return 1
+  return 0
+}
+
+spawn_register_dod_contract() {  # <contract-file> <repo-root>
+  local cfile=$1 repo_root=${2:-} repo_name reg_err
+  local -a reg_args
+  if ! spawn_verify_dod_hash "$ID" "$cfile" "$CONTRACT_SHA256" "$repo_root" >/dev/null; then
+    return 1
+  fi
+  if [ "${SPAWN_DOD_ALREADY_REGISTERED:-0}" -ne 0 ]; then
+    CONTRACT_DOD_ID=$SPAWN_VERIFIED_DOD_ID
+    return 0
+  fi
+  repo_name=$(basename "${repo_root:-unknown}")
+  reg_args=(register --dod-id "$SPAWN_VERIFIED_DOD_ID" --contract "$cfile" --stage implementation --repo "$repo_name" --task-id "$ID" --approved-by main-dispatch --json)
+  [ -z "$repo_root" ] || reg_args+=(--repo-root "$repo_root")
+  [ -z "${SPAWN_SUPERSEDES_DOD_ID:-}" ] || reg_args+=(--supersedes-dod-id "$SPAWN_SUPERSEDES_DOD_ID")
+  if ! reg_err=$(FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" FM_DATA_OVERRIDE="$DATA" \
+    python3 "$SCRIPT_DIR/fm-dod-registry.py" "${reg_args[@]}" 2>&1 >/dev/null); then
+    printf 'error: task %s: could not register contract %s: %s\n' "$ID" "$SPAWN_VERIFIED_DOD_ID" "$reg_err" >&2
+    return 1
+  fi
+  SPAWN_DOD_ALREADY_REGISTERED=1
+  CONTRACT_DOD_ID=$SPAWN_VERIFIED_DOD_ID
+  return 0
+}
+
 if [ "$KIND" = ship ] || [ "$KIND" = scout ]; then
   # One verdict, one refusal: the helper lists every unfinished Task body and
   # input problem, so a half-finished brief costs one round trip. Each guard
   # decides only on its own problem lines. A relaunch re-checks only the Task
   # bodies; the contract was accepted and pinned at the fresh spawn.
   task_placeholders='^## (Captain.s intent|Firstmate spec) still holds '
-  CONTRACT_PIN='' CONTRACT_PATH='' CONTRACT_V3_RECEIPT=''
+  CONTRACT_PIN='' CONTRACT_PATH='' CONTRACT_V3_RECEIPT='' CONTRACT_DOD_ID=''
+  SPAWN_VERIFIED_DOD_ID='' SPAWN_DOD_ALREADY_REGISTERED=0 SPAWN_SUPERSEDES_DOD_ID=''
   if [ "$RELAUNCH" -eq 0 ]; then
     dispatch_scope=all
     [ "$KIND" != ship ] || dispatch_scope=ship
@@ -4707,6 +4828,10 @@ if [ "$KIND" = ship ] || [ "$KIND" = scout ]; then
     fi
     rm -f -- "$CONTRACT_SNAP"
     CONTRACT_PIN="$CONTRACT_PATH@$CONTRACT_SHA256"
+    if ! spawn_verify_dod_hash "$ID" "$CONTRACT_REAL" "$CONTRACT_SHA256" "$PROJ"; then
+      "$SCRIPT_DIR/fm-guard-event.sh" spawn-brief-contract deny --task "$ID" --source-ok true 2>/dev/null || true
+      exit 1
+    fi
     "$SCRIPT_DIR/fm-guard-event.sh" spawn-brief-placeholders allow --task "$ID" --cleared-by proceed 2>/dev/null || true
     "$SCRIPT_DIR/fm-guard-event.sh" spawn-brief-contract allow --task "$ID" --cleared-by proceed 2>/dev/null || true
     # The review-record guard decides only for a brief that carries the line.
@@ -4740,10 +4865,14 @@ if [ "$KIND" = ship ] || [ "$KIND" = scout ]; then
     # task dispatched before contracts has no pin, and its intent section
     # retires the verification plan its brief still asks for.
     CONTRACT_PIN=$(fm_meta_get "$RELAUNCH_META" contract)
+    CONTRACT_DOD_ID=$(fm_meta_get "$RELAUNCH_META" dod_id)
     CONTRACT_PATH=${CONTRACT_PIN%@*}
     if [ -n "$CONTRACT_PIN" ] && ! fm_contract_within "$CONTRACT_PATH" "$DATA/$ID"; then
       echo "error: $ID is pinned to contract $CONTRACT_PATH, outside its task directory $DATA/$ID/, where its worker and PR review can read it; relaunch refused, so keep the contract under that directory" >&2
       exit 1
+    fi
+    if [ -n "$CONTRACT_PIN" ]; then
+      spawn_verify_dod_hash "$ID" "$CONTRACT_PATH" "${CONTRACT_PIN##*@}" "$PROJ" "$CONTRACT_DOD_ID" || exit 1
     fi
   elif [ "$BASE_BRANCH_SET" -eq 1 ]; then
     [ -n "$BASE_BRANCH" ] || {
@@ -6477,6 +6606,9 @@ spawn_slot_refused() {
   # A refusal does nothing (Main 1886 CUT): the copy stays exactly where the refusal found it, on whatever branch or
   # commit that is, and the refusal record names it. No checkout, no switch of HEAD, no deletion, no undo.
   if [ "$RELAUNCH" -eq 0 ]; then
+    if [ "$KIND" != secondmate ] && [ -n "${CONTRACT_REAL:-}" ]; then
+      spawn_register_dod_contract "$CONTRACT_REAL" "$PROJ" || return 1
+    fi
     {
       echo "window=$window"
       echo "endpoint_task_id=$ID"
@@ -6505,6 +6637,7 @@ spawn_slot_refused() {
       [ -z "$WORKER_ACCOUNT_PROVIDER" ] || echo "account_provider=$WORKER_ACCOUNT_PROVIDER"
       echo "jev_guard_policy=$guard_policy"
       echo "egress=$TASK_EGRESS"
+      [ -z "${CONTRACT_DOD_ID:-}" ] || echo "dod_id=$CONTRACT_DOD_ID"
       [ -z "${CONTRACT_PIN:-}" ] || echo "contract=$CONTRACT_PIN"
       [ -z "${CONTRACT_V3_RECEIPT:-}" ] || echo "v3_evidence_receipt=$CONTRACT_V3_RECEIPT"
       # Preserve the entire declared scope, never a valid-looking subset of
@@ -6792,12 +6925,16 @@ spawn_publish_provisional_meta() {
     return 1
   fi
   mkdir -p -- "$STATE" || return 1
+  if [ "$KIND" != secondmate ] && [ -n "${CONTRACT_REAL:-}" ]; then
+    spawn_register_dod_contract "$CONTRACT_REAL" "$PROJ" || return 1
+  fi
   prov_tmp="$STATE/.$ID.meta.prov.${BASHPID:-$$}"
   {
     echo "endpoint_task_id=$ID"
     echo "project=$PROJ_ABS"
     echo "kind=$KIND"
     echo "recovery=slot-provision-pending"
+    [ -z "${CONTRACT_DOD_ID:-}" ] || echo "dod_id=$CONTRACT_DOD_ID"
     [ -z "${CONTRACT_PIN:-}" ] || echo "contract=$CONTRACT_PIN"
   } >"$prov_tmp" || return 1
   if ! fm_backlog_atomic_transition publish "$prov_tmp" "$STATE/$ID.meta" "provisional task record" "$STATE"; then
@@ -8119,6 +8256,9 @@ if [ "$RELAUNCH" -eq 1 ]; then
 else
   SPAWN_META_TMP="$STATE/.$ID.meta.spawn.${BASHPID:-$$}"
   SPAWN_FRESH_COMMIT_PENDING=1
+  if [ "$KIND" != secondmate ] && [ -n "${CONTRACT_REAL:-}" ]; then
+    spawn_register_dod_contract "$CONTRACT_REAL" "$PROJ" || exit 1
+  fi
 fi
 SPAWN_META_PATH=$SPAWN_META_TMP
 {
@@ -8169,6 +8309,7 @@ SPAWN_META_PATH=$SPAWN_META_TMP
   if [ "$KIND" != secondmate ] && [ "$RELAUNCH" -eq 0 ]; then
     echo "jev_guard_policy=$guard_policy"
     echo "egress=$TASK_EGRESS"
+    [ -z "${CONTRACT_DOD_ID:-}" ] || echo "dod_id=$CONTRACT_DOD_ID"
     # The adopted acceptance contract, pinned by the sha256 the dispatch
     # verdict accepted; a relaunch keeps this line.
     [ -z "${CONTRACT_PIN:-}" ] || echo "contract=$CONTRACT_PIN"

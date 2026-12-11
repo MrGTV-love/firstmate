@@ -1008,7 +1008,10 @@ EOF
   assert_grep 'Delivery contract: mode=direct-PR' "$instructions" 'promoted ship did not collapse to direct-PR'
   assert_no_grep '--verification-plan' "$instructions" 'promoted instructions still build a separate verification plan'
 
-  printf 'window=fm-%s\nkind=scout\nworktree=/tmp/wt\ncontract=%s@0\n' "$id" "$home/data/$id/pinned.md" > "$home/state/$id.meta"
+  local pinned_sha
+  fm_test_contract "$home/data/$id/pinned.md"
+  pinned_sha=$(shasum -a 256 "$home/data/$id/pinned.md" | awk '{ print $1 }')
+  printf 'window=fm-%s\nkind=scout\nworktree=/tmp/wt\ncontract=%s@%s\n' "$id" "$home/data/$id/pinned.md" "$pinned_sha" > "$home/state/$id.meta"
   FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" "$PROMOTE" "$id" --mode no-mistakes --yolo off >/dev/null 2>&1 \
     || fail 'promotion of a pinned scout failed'
   assert_grep 'Delivery contract: mode=direct-PR' "$instructions" 'promoted pinned scout did not collapse to direct-PR'

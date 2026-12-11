@@ -394,10 +394,226 @@ PY
 }
 
 PROMOTE_WORKTREE=$(sed -n 's/^worktree=//p' "$META" | head -n 1)
+PROMOTE_DOD_ID=
+PROMOTE_CONTRACT_FILE=
+PROMOTE_CONTRACT_SHA=
+PROMOTE_CONTRACT_PIN=
+PROMOTE_DOD_ALREADY_REGISTERED=0
+PROMOTE_DOD_SUPERSEDES=
+PROMOTE_WRITE_CONTRACT_PIN=0
+
+promote_verify_dod_drift() {
+  local meta_contract meta_dod_id brief_contract="" brief_rc=0 out="" py_rc=0
+  meta_contract=$(sed -n 's/^contract=//p' "$META" | tail -n 1)
+  meta_dod_id=$(sed -n 's/^dod_id=//p' "$META" | tail -n 1)
+  if brief_contract=$(fm_brief_contract "$SCOUT_BRIEF" 2>/dev/null); then
+    brief_rc=0
+  else
+    brief_rc=$?
+    if [ "$brief_rc" -eq 2 ]; then
+      fm_brief_contract "$SCOUT_BRIEF" >&2 || true
+      return 1
+    fi
+    brief_contract=
+  fi
+
+  if [ -n "$meta_contract" ] || [ -n "$meta_dod_id" ]; then
+    local cpath="" csha=""
+    if [ -n "$meta_contract" ]; then
+      cpath=${meta_contract%@*}
+      csha=${meta_contract##*@}
+      if [ "$cpath" = "$meta_contract" ] || [ -z "$cpath" ] || [ -z "$csha" ]; then
+        echo "error: promotion of $ID refused: malformed pinned contract line in $META" >&2
+        return 1
+      fi
+    fi
+    out=$(FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" FM_DATA_OVERRIDE="$DATA" \
+      python3 - "$SCRIPT_DIR" "$ID" "$cpath" "$csha" "$meta_dod_id" "${PROMOTE_PROJECT:-}" "$brief_contract" <<'PY'
+import hashlib, json, os, re, subprocess, sys
+from pathlib import Path
+
+script_dir, tid, cpath, expected_sha, meta_did, proj_dir, brief_cpath = sys.argv[1:8]
+sys.path.insert(0, script_dir)
+import fm_dod_store as store
+
+def _fail(msg: str) -> None:
+    print(f"error: promotion of {tid} refused: {msg}", file=sys.stderr)
+    raise SystemExit(1)
+
+actual_sha = ""
+if cpath:
+    cp = Path(cpath)
+    if cp.is_symlink() or not cp.is_file():
+        _fail(f"CONTRACT_DRIFT_UNREGISTERED: pinned contract missing or symlink at {cpath}")
+    try:
+        actual_sha = hashlib.sha256(store.read_regular_file_bytes(cp, f"pinned contract {tid}")).hexdigest()
+    except store.RegistryError as exc:
+        _fail(f"{exc}")
+    if expected_sha and actual_sha != expected_sha:
+        _fail(f"CONTRACT_DRIFT_UNREGISTERED: pinned contract {cpath} drifted on disk (expected {expected_sha[:12]}, got {actual_sha[:12]})")
+
+if brief_cpath and cpath and os.path.realpath(brief_cpath) != os.path.realpath(cpath):
+    bp = Path(brief_cpath)
+    try:
+        bsha = hashlib.sha256(store.read_regular_file_bytes(bp, f"brief contract {tid}")).hexdigest()
+    except store.RegistryError as exc:
+        _fail(f"brief contract mismatch: {exc}")
+    if bsha != actual_sha:
+        _fail(f"CONTRACT_DRIFT_UNREGISTERED: brief contract {brief_cpath} differs from pinned {cpath}")
+
+if meta_did:
+    cmd = [sys.executable, str(Path(script_dir) / "fm-dod-registry.py"), "resolve", meta_did, "--json"]
+    if proj_dir and Path(proj_dir).is_dir():
+        cmd.extend(["--repo-root", proj_dir])
+    rp = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    if rp.returncode != 0:
+        _fail(f"{(rp.stderr or rp.stdout).strip()}")
+    try:
+        rdoc = json.loads(rp.stdout)["record"]
+    except (ValueError, KeyError, TypeError) as exc:
+        _fail(f"invalid resolve payload for {meta_did}: {exc}")
+    reg_sha = rdoc.get("contract_sha256", "")
+    if actual_sha and reg_sha != actual_sha:
+        _fail(f"CONTRACT_DRIFT_UNREGISTERED: pinned contract sha ({actual_sha[:12]}) != {meta_did} ({reg_sha[:12]})")
+    resolved_path = rdoc.get("resolved_contract_path", cpath)
+    print(f"{meta_did}\t{cpath or resolved_path}\t{actual_sha or reg_sha}\t1\t")
+    raise SystemExit(0)
+
+# meta had contract= without dod_id=; verify against export/registry & compute dod_id
+checker = Path(script_dir).parent / "skills" / "define-done-and-grading" / "scripts" / "check_contract.py"
+if not checker.is_file():
+    _fail(f"check_contract.py missing at {checker}")
+ecmd = [sys.executable, str(checker), cpath, "--stage", "export", "--json"]
+if proj_dir and Path(proj_dir).is_dir():
+    ecmd.extend(["--repo-root", proj_dir])
+ep = subprocess.run(ecmd, capture_output=True, text=True, check=False)
+try:
+    edoc = json.loads(ep.stdout)
+except ValueError as exc:
+    _fail(f"check_contract.py --stage export failed: {exc}")
+if ep.returncode != 0 or edoc.get("ok") is not True:
+    errs = [f"{i.get('code')}: {i.get('message')}" for i in edoc.get("issues", []) if i.get("severity") == "error"]
+    _fail(f"contract export check failed: {'; '.join(errs[:4])}")
+rev_raw = str(((edoc.get("contract_review") or {}).get("revision")) or "").strip()
+m_rev = re.search(r"(?:^|[-_])(r\d+)\b", rev_raw, re.I)
+rev_tag = f"r{int(m_rev.group(1)[1:])}" if m_rev else "r1"
+safe_tid = re.sub(r"[^A-Za-z0-9._-]", "-", tid).strip("-") or "task"
+cand_did = f"DOD-{safe_tid}-{rev_tag}"
+fm_home_val = os.environ.get("FM_HOME", "") or None
+_, reg_path, _ = store.resolve_storage_paths("home", None, None, fm_home_val)
+with store._acquire_custody_locks(fm_home_val, reg_path, exclusive=False, use_state_lock=True) as (_, dfd):
+    rows = store.read_all_rows(dfd)
+ex = next((r for r in rows if r.get("event") == "registered" and r.get("dod_id") == cand_did), None)
+if ex is not None:
+    if ex.get("contract_sha256") != actual_sha:
+        _fail(f"CONTRACT_DRIFT_UNREGISTERED: {cpath} ({actual_sha[:12]}) drifted from {cand_did} ({ex.get('contract_sha256', '')[:12]})")
+    print(f"{cand_did}\t{cpath}\t{actual_sha}\t1\t")
+else:
+    prior = [r.get("dod_id", "") for r in rows if r.get("event") == "registered" and (r.get("work_ref") or {}).get("task_id") == tid and r.get("dod_id")]
+    print(f"{cand_did}\t{cpath}\t{actual_sha}\t0\t{prior[-1] if prior else ''}")
+PY
+    ) || py_rc=$?
+    [ "$py_rc" -eq 0 ] || return 1
+    IFS=$'\t' read -r PROMOTE_DOD_ID PROMOTE_CONTRACT_FILE PROMOTE_CONTRACT_SHA PROMOTE_DOD_ALREADY_REGISTERED PROMOTE_DOD_SUPERSEDES <<EOF
+$out
+EOF
+    return 0
+  fi
+
+  # Legacy/manual scout meta without contract= or dod_id=: check brief contract when present.
+  [ -n "$brief_contract" ] || return 0
+  [ -f "$brief_contract" ] && [ ! -L "$brief_contract" ] || {
+    echo "error: promotion of $ID refused: brief contract missing or symlink at $brief_contract" >&2
+    return 1
+  }
+  out=$(FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" FM_DATA_OVERRIDE="$DATA" \
+    python3 - "$SCRIPT_DIR" "$ID" "$brief_contract" "${PROMOTE_PROJECT:-}" <<'PY'
+import hashlib, json, os, re, subprocess, sys
+from pathlib import Path
+
+script_dir, tid, cpath, proj_dir = sys.argv[1:5]
+sys.path.insert(0, script_dir)
+import fm_dod_store as store
+
+def _fail(msg: str) -> None:
+    print(f"error: promotion of {tid} refused: {msg}", file=sys.stderr)
+    raise SystemExit(1)
+
+raw_bytes = store.read_regular_file_bytes(Path(cpath), f"contract for {tid}")
+raw_text = raw_bytes.decode("utf-8", errors="replace")
+if re.search(r"^-\s+\*{0,2}Revision\*{0,2}:\s*template\s*$", raw_text, re.MULTILINE | re.IGNORECASE) and "pending" in raw_text.lower():
+    print("\t\t\t1\t")
+    raise SystemExit(0)
+
+checker = Path(script_dir).parent / "skills" / "define-done-and-grading" / "scripts" / "check_contract.py"
+if not checker.is_file():
+    _fail(f"check_contract.py missing at {checker}")
+ecmd = [sys.executable, str(checker), cpath, "--stage", "export", "--json"]
+if proj_dir and Path(proj_dir).is_dir():
+    ecmd.extend(["--repo-root", proj_dir])
+ep = subprocess.run(ecmd, capture_output=True, text=True, check=False)
+try:
+    edoc = json.loads(ep.stdout)
+except ValueError as exc:
+    _fail(f"check_contract.py --stage export failed: {exc}")
+if ep.returncode != 0 or edoc.get("ok") is not True:
+    errs = [f"{i.get('code')}: {i.get('message')}" for i in edoc.get("issues", []) if i.get("severity") == "error"]
+    _fail(f"contract export check failed: {'; '.join(errs[:4])}")
+actual_sha = hashlib.sha256(raw_bytes).hexdigest()
+rev_raw = str(((edoc.get("contract_review") or {}).get("revision")) or "").strip()
+m_rev = re.search(r"(?:^|[-_])(r\d+)\b", rev_raw, re.I)
+rev_tag = f"r{int(m_rev.group(1)[1:])}" if m_rev else "r1"
+safe_tid = re.sub(r"[^A-Za-z0-9._-]", "-", tid).strip("-") or "task"
+cand_did = f"DOD-{safe_tid}-{rev_tag}"
+fm_home_val = os.environ.get("FM_HOME", "") or None
+_, reg_path, _ = store.resolve_storage_paths("home", None, None, fm_home_val)
+with store._acquire_custody_locks(fm_home_val, reg_path, exclusive=False, use_state_lock=True) as (_, dfd):
+    rows = store.read_all_rows(dfd)
+ex = next((r for r in rows if r.get("event") == "registered" and r.get("dod_id") == cand_did), None)
+if ex is not None:
+    if ex.get("contract_sha256") != actual_sha:
+        _fail(f"CONTRACT_DRIFT_UNREGISTERED: {cpath} ({actual_sha[:12]}) drifted from {cand_did} ({ex.get('contract_sha256', '')[:12]})")
+    print(f"{cand_did}\t{cpath}\t{actual_sha}\t1\t")
+else:
+    prior = [r.get("dod_id", "") for r in rows if r.get("event") == "registered" and (r.get("work_ref") or {}).get("task_id") == tid and r.get("dod_id")]
+    print(f"{cand_did}\t{cpath}\t{actual_sha}\t0\t{prior[-1] if prior else ''}")
+PY
+  ) || py_rc=$?
+  [ "$py_rc" -eq 0 ] || return 1
+  IFS=$'\t' read -r PROMOTE_DOD_ID PROMOTE_CONTRACT_FILE PROMOTE_CONTRACT_SHA PROMOTE_DOD_ALREADY_REGISTERED PROMOTE_DOD_SUPERSEDES <<EOF
+$out
+EOF
+  if [ -n "$PROMOTE_DOD_ID" ] && [ -n "$PROMOTE_CONTRACT_FILE" ]; then
+    PROMOTE_CONTRACT_PIN="$PROMOTE_CONTRACT_FILE@$PROMOTE_CONTRACT_SHA"
+    PROMOTE_WRITE_CONTRACT_PIN=1
+  fi
+  return 0
+}
+
+promote_register_dod_contract() {
+  local repo_name reg_err
+  local -a reg_args
+  [ -n "${PROMOTE_DOD_ID:-}" ] || return 0
+  [ "${PROMOTE_DOD_ALREADY_REGISTERED:-0}" -eq 0 ] || return 0
+  repo_name=$(basename "${PROMOTE_PROJECT:-unknown}")
+  reg_args=(register --dod-id "$PROMOTE_DOD_ID" --contract "$PROMOTE_CONTRACT_FILE" --stage implementation --repo "$repo_name" --task-id "$ID" --approved-by main-promote --json)
+  if [ -n "${PROMOTE_PROJECT:-}" ] && [ -d "$PROMOTE_PROJECT" ]; then
+    reg_args+=(--repo-root "$PROMOTE_PROJECT")
+  fi
+  [ -z "${PROMOTE_DOD_SUPERSEDES:-}" ] || reg_args+=(--supersedes-dod-id "$PROMOTE_DOD_SUPERSEDES")
+  if ! reg_err=$(FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" FM_DATA_OVERRIDE="$DATA" \
+    python3 "$SCRIPT_DIR/fm-dod-registry.py" "${reg_args[@]}" 2>&1 >/dev/null); then
+    printf 'error: promotion of %s refused: could not register contract %s: %s\n' "$ID" "$PROMOTE_DOD_ID" "$reg_err" >&2
+    return 1
+  fi
+  return 0
+}
+
 if [ "${#SLOT_OWNED_PATHS[@]}" -gt 0 ] && grep -q '^slot_owned_path=' "$META"; then
   echo "error: task $ID already records slot scope; --owned-path cannot override it" >&2
   exit 1
 fi
+promote_verify_dod_drift || exit 1
 promote_enforce_protected_scope || exit 1
 if fm_slot_required "$PROMOTE_PROJECT" "$PROMOTE_WORKTREE" || grep -q '^slot_manifest=' "$META"; then
   if [ "${#SLOT_OWNED_PATHS[@]}" -eq 0 ]; then
@@ -468,6 +684,7 @@ EOF
 }
 mkdir -p "$DATA/$ID"
 [ ! -d "$INSTRUCTIONS" ] || { echo "error: ship instructions path is a directory: $INSTRUCTIONS" >&2; exit 1; }
+promote_register_dod_contract || exit 1
 TMP="$DATA/$ID/.ship-instructions.md.${BASHPID:-$$}"
 {
   cat <<EOF
@@ -517,12 +734,18 @@ fi
 BRIEF_REPLACEMENT=
 
 TMP="$STATE/.$ID.meta.promote.${BASHPID:-$$}"
-grep -v -e '^kind=' -e '^mode=' -e '^yolo=' -e '^branch=' -e '^upstream_consent=' -e '^fixed_family=' -e '^slot_manifest=' -e '^slot_base_sha=' -e '^slot_owned_path=' "$META" > "$TMP"
+if [ "$PROMOTE_WRITE_CONTRACT_PIN" = 1 ]; then
+  grep -v -e '^kind=' -e '^mode=' -e '^yolo=' -e '^branch=' -e '^upstream_consent=' -e '^fixed_family=' -e '^slot_manifest=' -e '^slot_base_sha=' -e '^slot_owned_path=' -e '^dod_id=' -e '^contract=' "$META" > "$TMP"
+else
+  grep -v -e '^kind=' -e '^mode=' -e '^yolo=' -e '^branch=' -e '^upstream_consent=' -e '^fixed_family=' -e '^slot_manifest=' -e '^slot_base_sha=' -e '^slot_owned_path=' -e '^dod_id=' "$META" > "$TMP"
+fi
 {
   echo "kind=ship"
   echo "mode=$MODE"
   echo "yolo=$YOLO"
   echo "branch=$BRANCH"
+  [ -z "${PROMOTE_DOD_ID:-}" ] || echo "dod_id=$PROMOTE_DOD_ID"
+  [ "$PROMOTE_WRITE_CONTRACT_PIN" != 1 ] || [ -z "${PROMOTE_CONTRACT_PIN:-}" ] || echo "contract=$PROMOTE_CONTRACT_PIN"
   if [ "$FM_SLOT_PROVISIONED" = 1 ]; then
     echo "slot_manifest=$FM_SLOT_MANIFEST"
     echo "slot_base_sha=$FM_SLOT_BASE_SHA"

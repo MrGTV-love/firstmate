@@ -17,6 +17,50 @@
 # shellcheck source=tests/fm-pr-merge-helpers.sh
 . "$(dirname "${BASH_SOURCE[0]}")/fm-pr-merge-helpers.sh"
 
+pty_pr_merge() {
+  local saved=$PR_MERGE wrapper="$TMP_ROOT/.pty-pr-merge-main.py" rc=0
+  if [ ! -x "$wrapper" ]; then
+    cat > "$wrapper" <<'PY'
+#!/usr/bin/env python3
+import os, pty, subprocess, sys
+master, slave = pty.openpty()
+try:
+    proc = subprocess.Popen([os.environ["FM_PTY_REAL_PR_MERGE"], *sys.argv[1:]], stdin=slave)
+    os.close(slave); slave = -1; rc = proc.wait()
+finally:
+    if slave >= 0: os.close(slave)
+    os.close(master)
+raise SystemExit(rc)
+PY
+    chmod +x "$wrapper"
+  fi
+  PR_MERGE="$wrapper"
+  FM_PTY_REAL_PR_MERGE="$saved" run_pr_merge "$@" || rc=$?
+  PR_MERGE=$saved
+  return "$rc"
+}
+
+pty_captain_word() {  # <case_dir> [captain-word args...]
+  local case_dir=$1
+  shift
+  NM_HOME="${NM_FIXTURE:-${FM_TEST_USER_HOME:-$case_dir/user-home}/.no-mistakes}" \
+    HOME="${FM_TEST_USER_HOME:-$case_dir/user-home}" FM_ROOT_OVERRIDE="$ROOT" \
+    FM_HOME="${FM_TEST_HOME:-$case_dir/home}" \
+    FM_STATE_OVERRIDE="${FM_TEST_STATE:-$case_dir/state}" \
+    python3 - "$ROOT/bin/fm-review-record.py" "$@" <<'PY'
+import os, pty, subprocess, sys
+rec_bin, *argv = sys.argv[1:]
+master, slave = pty.openpty()
+try:
+    proc = subprocess.Popen([sys.executable, rec_bin, "captain-word", *argv, "--interactive-override"], stdin=slave)
+    os.close(slave); slave = -1; rc = proc.wait()
+finally:
+    if slave >= 0: os.close(slave)
+    os.close(master)
+raise SystemExit(rc)
+PY
+}
+
 test_derived_author_coverage() {
   local scenario case_dir head url rc groups expected command
   url=https://github.com/example/repo/pull/9
@@ -96,6 +140,8 @@ test_derived_author_coverage() {
       assert_grep 'no later exact-head PASS covers group commit-group, family openai, that this FAIL read' "$case_dir/stderr" 'the FAIL-typed group is named'
       command=$(sed -n 's/.*from readers outside each of its families with: //p' "$case_dir/stderr")
       command=${command%%; or obtain a fresh explicit captain merge instruction*}
+      command=${command%%; or --review-only requires*}
+      command=${command%; inspect review-records.jsonl in the PR task home before retrying}
       [ -n "$command" ] || fail "FAIL refusal printed no recording command: $(cat "$case_dir/stderr")"
       printf 'VERDICT: PASS head=%s\nClaude read of the FAIL-typed group.\n' "$head" > "$case_dir/typed-report.md"
       command=${command//OUTSIDE_FAMILY_MODEL/claude-opus-5-5}
@@ -244,9 +290,9 @@ test_identical_captain_words_follow_append_order() {
   case_dir=$(make_case repeated-captain-word)
   head=1111111111111111111111111111111111111111
   url=https://github.com/example/repo/pull/9
-  review_record_command "$case_dir" captain-word --pr "$url" --head "$head" --words 'Merge this exact PR.' >/dev/null || fail 'record first word'
+  pty_captain_word "$case_dir" --pr "$url" --head "$head" --words 'Merge this exact PR.' >/dev/null || fail 'record first word'
   record_review "$case_dir" "$url" "$head" --verdict FAIL >/dev/null || fail 'record intervening FAIL'
-  review_record_command "$case_dir" captain-word --pr "$url" --head "$head" --words 'Merge this exact PR.' >/dev/null || fail 'record renewed word'
+  pty_captain_word "$case_dir" --pr "$url" --head "$head" --words 'Merge this exact PR.' --override-reason 'Second exact-word override after FAIL' >/dev/null || fail 'record renewed word'
   # Same-second records are legal; append position must distinguish identical words.
   "$JQ_BIN" -c '.at = 1' "$case_dir/state/review-records.jsonl" > "$case_dir/same-second.jsonl"
   mv "$case_dir/same-second.jsonl" "$case_dir/state/review-records.jsonl"
@@ -305,7 +351,7 @@ test_captain_fail_triggered_independent_pass_merges() {
     case_dir=$(make_case "captain-fail-pass-$trigger")
     : > "$case_dir/explicit-review"
     add_gh_mocks "$case_dir" "$head"
-    review_record_command "$case_dir" captain-word --pr "$url" --head "$head" --words 'Merge this PR.' >/dev/null \
+    pty_captain_word "$case_dir" --pr "$url" --head "$head" --words 'Merge this PR.' >/dev/null \
       || fail "could not record the original captain-word"
     record_review "$case_dir" "$url" "$head" --verdict FAIL >/dev/null || fail "could not record FAIL"
     record_review "$case_dir" "$url" "$head" "--$trigger" yes >/dev/null || fail "could not record triggered PASS"
@@ -427,7 +473,7 @@ test_attended_override_without_review_refuses() {
     esac
     : > "$case_dir/explicit-review"
     rc=0
-    run_pr_merge "$case_dir" task-x1 "$url" --attended-override \
+    pty_pr_merge "$case_dir" task-x1 "$url" --attended-override \
       > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
     expect_code 1 "$rc" "$forge attended override must not bypass missing review evidence"
     assert_grep 'review record is missing' "$case_dir/stderr" "$forge attended override must reach the review gate"
@@ -462,7 +508,7 @@ test_gitlab_and_forgejo_missing_review_record_refuse() {
   rc=0
   run_pr_merge "$case_dir" task-x1 "$MR_URL" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
   expect_code 1 "$rc" "gitlab missing review record must refuse"
-  assert_grep 'review record is missing' "$case_dir/stderr" "gitlab missing review refusal names the field"
+  assert_grep 'independent review record' "$case_dir/stderr" "gitlab missing review refusal names the field"
   assert_grep 'fm-review-record.py' "$case_dir/stderr" "gitlab missing review refusal names completing step"
   [ -z "$(glab_merge_line "$case_dir/glab.log")" ] || fail "gitlab missing review must not reach glab mr merge"
   case_dir=$(make_forgejo_case forgejo-missing-review-record)
@@ -470,7 +516,7 @@ test_gitlab_and_forgejo_missing_review_record_refuse() {
   rc=0
   run_pr_merge "$case_dir" task-x1 "$FJ_URL" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
   expect_code 1 "$rc" "forgejo missing review record must refuse"
-  assert_grep 'review record is missing' "$case_dir/stderr" "forgejo missing review refusal names the field"
+  assert_grep 'independent review record' "$case_dir/stderr" "forgejo missing review refusal names the field"
   assert_grep 'fm-review-record.py' "$case_dir/stderr" "forgejo missing review refusal names completing step"
   [ -z "$(tea_merge_line "$case_dir/tea.log")" ] || fail "forgejo missing review must not POST the merge"
   pass "gitlab and forgejo refuse a missing review record before their forge merge"
@@ -488,8 +534,13 @@ test_captain_word_refused_while_away() {
       quiet) FM_AFK_MODE=quiet write_away_record "$case_dir" ;;
     esac
     rc=0
-    review_record_command "$case_dir" captain-word --pr "$url" --head "$head" --words 'merge PR 9 when green' \
-      > "$case_dir/out" 2>&1 || rc=$?
+    if [ "$posture" = none ]; then
+      pty_captain_word "$case_dir" --pr "$url" --head "$head" --words 'merge PR 9 when green' \
+        > "$case_dir/out" 2>&1 || rc=$?
+    else
+      review_record_command "$case_dir" captain-word --pr "$url" --head "$head" --words 'merge PR 9 when green' \
+        > "$case_dir/out" 2>&1 || rc=$?
+    fi
     if [ "$posture" = away ]; then
       expect_code 2 "$rc" "captain-word must refuse under an away record"
       assert_grep "away-posture record $case_dir/state/.afk-contract exists" "$case_dir/out" "away refusal names the record"
@@ -555,6 +606,10 @@ SH
       assert_grep 'held listing unavailable: missing/../data/backlog.md' "$case_dir/return-invalid" "return brief discloses unreadable missing/../data instead of switching to ./data"
       assert_grep 'foreign queue row' "$case_dir/polluted-state/foreign.queue" "ambient FM_WAKE_QUEUE in caller shell must stay untouched"
       [ ! -e "$case_dir/state/review-records.jsonl" ] || fail "an away refusal must not append a captain-word"
+    elif [ "$posture" = quiet ]; then
+      expect_code 2 "$rc" "captain-word must refuse under quiet mode: $(cat "$case_dir/out")"
+      assert_grep 'quiet mode is active' "$case_dir/out" "quiet refusal names quiet mode"
+      [ ! -e "$case_dir/state/review-records.jsonl" ] || fail "quiet mode refusal must not append a captain-word"
     else
       expect_code 0 "$rc" "captain-word must record under posture $posture: $(cat "$case_dir/out")"
       review_record_command "$case_dir" verify --pr "$url" --head "$head" > "$case_dir/verify" \
@@ -566,15 +621,23 @@ SH
   : > "$case_dir/explicit-review"
   add_gh_mocks "$case_dir" "$head"
   printf '\nyolo=on\n' >> "$case_dir/state/task-x1.meta"
-  review_record_command "$case_dir" captain-word --pr "$url" --head "$head" --words 'Merge PR 9.' >/dev/null \
+  pty_captain_word "$case_dir" --pr "$url" --head "$head" --words 'Merge PR 9.' >/dev/null \
     || fail "captain-word before /afk must record"
   write_away_record "$case_dir" --words 'merge PR 9 when green'
+  review_record_command "$case_dir" verify --pr "$url" --head "$head" --json > "$case_dir/verify-preaway.json" \
+    || fail "pre-away captain-word still verifies: $(cat "$case_dir/verify-preaway.json")"
+  "$JQ_BIN" -e '.ok == true and .basis == "captain-word"' "$case_dir/verify-preaway.json" >/dev/null \
+    || fail "pre-away verify JSON lost captain-word basis"
   rc=0
   run_pr_merge "$case_dir" task-x1 "$url" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
-  expect_code 0 "$rc" "a captain-word recorded before /afk must still verify while away: $(cat "$case_dir/stderr")"
-  assert_grep 'review: captain-word' "$case_dir/stderr" "pre-away captain-word is the verified evidence"
-  assert_logged_gh_merge "$case_dir" 9 example/repo --squash
-  pass "captain-word refuses under an away record, records under quiet or no record, and pre-away words stay valid"
+  expect_code 1 "$rc" "default fm-pr-merge (--review-only) must refuse captain-word while away: $(cat "$case_dir/stderr")"
+  assert_grep 'captain-word is not a substitute' "$case_dir/stderr" "default merge refusal names review-only boundary"
+  rc=0
+  pty_pr_merge "$case_dir" task-x1 "$url" --allow-captain-word > "$case_dir/stdout-away" 2> "$case_dir/stderr-away" || rc=$?
+  expect_code 2 "$rc" "away posture must refuse --allow-captain-word even for pre-away words"
+  assert_grep 'attended override refused while away posture' "$case_dir/stderr-away" "away attended refusal names away posture"
+  assert_no_grep 'pr merge' "$case_dir/gh.log" "refused merges must never reach gh"
+  pass "captain-word refuses under away and quiet records, records under no record, and default/away merges never consume pre-away captain-word"
 }
 
 test_review_record_validation_and_latest() {
@@ -695,7 +758,7 @@ test_recorded_review_merge_conditions() {
       unknown-reader) record_review "$case_dir" "$url" "$head" --reader-model mistral-large >/dev/null; expected='model family unknown for newest reader mistral-large' ;;
       unknown-author-captain)
         record_review "$case_dir" "$url" "$head" --author-groups '{"all":["mistral-large"]}' >/dev/null
-        review_record_command "$case_dir" captain-word --pr "$url" --head "$head" --words 'Merge PR 9 despite the unknown author family.' >/dev/null ;;
+        pty_captain_word "$case_dir" --pr "$url" --head "$head" --words 'Merge PR 9 despite the unknown author family.' >/dev/null ;;
       fail) record_review "$case_dir" "$url" "$head" --verdict FAIL >/dev/null; expected=verdict ;;
       newest-fail)
         record_review "$case_dir" "$url" "$head" >/dev/null
@@ -708,29 +771,29 @@ test_recorded_review_merge_conditions() {
           --reader-model gpt-5.1-codex >/dev/null
         expected=reader_family
         if [ "$scenario" = other-pr ]; then
-          review_record_command "$case_dir" captain-word --pr https://github.com/example/repo/pull/10 --head "$head" --words 'Merge this PR.' >/dev/null
+          pty_captain_word "$case_dir" --pr https://github.com/example/repo/pull/10 --head "$head" --words 'Merge this PR.' >/dev/null
         elif [ "$scenario" = stale-captain-word ]; then
-          review_record_command "$case_dir" captain-word --pr "$url" --head 2222222222222222222222222222222222222222 --words 'Merge this PR.' >/dev/null
+          pty_captain_word "$case_dir" --pr "$url" --head 2222222222222222222222222222222222222222 --words 'Merge this PR.' >/dev/null
         elif [ "$scenario" = captain-word ]; then
-          review_record_command "$case_dir" captain-word --pr "$url" --head "$head" --words 'Merge this PR despite the spend trigger.' >/dev/null
+          pty_captain_word "$case_dir" --pr "$url" --head "$head" --words 'Merge this PR despite the spend trigger.' >/dev/null
           review_record_command "$case_dir" latest --pr "$url" > "$case_dir/latest"
           "$JQ_BIN" -e '.["captain-word"].words == "Merge this PR despite the spend trigger."' "$case_dir/latest" >/dev/null \
             || fail "captain exact words not preserved"
         fi ;;
-      captain-only) review_record_command "$case_dir" captain-word --pr "$url" --head "$head" --words 'Merge the approved pull request.' >/dev/null ;;
+      captain-only) pty_captain_word "$case_dir" --pr "$url" --head "$head" --words 'Merge the approved pull request.' >/dev/null ;;
       stale-captain-only)
-        review_record_command "$case_dir" captain-word --pr "$url" --head 2222222222222222222222222222222222222222 --words 'Merge the approved pull request.' >/dev/null
-        expected='review record is missing' ;;
+        pty_captain_word "$case_dir" --pr "$url" --head 2222222222222222222222222222222222222222 --words 'Merge the approved pull request.' >/dev/null
+        expected='captain-word is not a substitute' ;;
       valid) record_review "$case_dir" "$url" "$head" >/dev/null ;;
       captain-then-fail|captain-fail-stale-pass|captain-fail-stale-fail|captain-fail-unknown-pass|captain-fail-same-family-pass)
-        review_record_command "$case_dir" captain-word --pr "$url" --head "$head" --words 'Merge PR 9.' >/dev/null
+        pty_captain_word "$case_dir" --pr "$url" --head "$head" --words 'Merge PR 9.' >/dev/null
         record_review "$case_dir" "$url" "$head" --verdict FAIL >/dev/null
         expected='verdict is FAIL at live head' ;;
       fail-then-captain)
         record_review "$case_dir" "$url" "$head" --verdict FAIL >/dev/null
-        review_record_command "$case_dir" captain-word --pr "$url" --head "$head" --words 'Merge PR 9 despite the FAIL.' >/dev/null ;;
+        pty_captain_word "$case_dir" --pr "$url" --head "$head" --words 'Merge PR 9 despite the FAIL.' --override-reason 'Reviewed FAIL override rationale' >/dev/null ;;
       captain-fail-pass)
-        review_record_command "$case_dir" captain-word --pr "$url" --head "$head" --words 'Merge PR 9.' >/dev/null
+        pty_captain_word "$case_dir" --pr "$url" --head "$head" --words 'Merge PR 9.' >/dev/null
         record_review "$case_dir" "$url" "$head" --verdict FAIL >/dev/null
         record_review "$case_dir" "$url" "$head" >/dev/null ;;
     esac
@@ -743,8 +806,16 @@ test_recorded_review_merge_conditions() {
     rc=0
     run_pr_merge "$case_dir" task-x1 "$url" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
     case "$scenario" in
-      valid|trigger-list|trigger-guard|trigger-data|captain-word|captain-only|cross-family-model|unknown-author-captain|fail-then-captain|captain-fail-pass)
+      valid|trigger-list|trigger-guard|trigger-data|cross-family-model|captain-fail-pass)
         expect_code 0 "$rc" "$scenario must merge"
+        assert_logged_gh_merge "$case_dir" 9 example/repo --squash ;;
+      captain-word|captain-only|unknown-author-captain|fail-then-captain)
+        expect_code 1 "$rc" "$scenario default call must enforce --review-only and refuse captain-word"
+        assert_grep 'captain-word is not a substitute' "$case_dir/stderr" "$scenario default refusal names review-only"
+        assert_no_grep '^pr merge ' "$case_dir/gh.log" "$scenario default must never merge"
+        rc=0
+        pty_pr_merge "$case_dir" task-x1 "$url" --allow-captain-word > "$case_dir/stdout-cw" 2> "$case_dir/stderr-cw" || rc=$?
+        expect_code 0 "$rc" "$scenario with interactive --allow-captain-word must merge: $(cat "$case_dir/stderr-cw")"
         assert_logged_gh_merge "$case_dir" 9 example/repo --squash ;;
       *)
         expect_code 1 "$rc" "$scenario must refuse"
@@ -1191,7 +1262,7 @@ test_github_accepted_queue_flags_do_not_echo_back_the_same_command() {
   : > "$case_dir/gh.log"
 
   rc=0
-  run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/68 --attended-override -- --auto --merge \
+  pty_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/68 --attended-override -- --auto --merge \
     > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
 
   expect_code 1 "$rc" "github-accepted-queue-flags: an unproved merge must still fail"
@@ -1220,7 +1291,7 @@ test_github_mismatched_queue_flags_still_name_the_retry() {
   : > "$case_dir/gh.log"
 
   rc=0
-  run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/69 --attended-override -- --auto --merge \
+  pty_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/69 --attended-override -- --auto --merge \
     > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
 
   expect_code 1 "$rc" "github-mismatched-queue-flags: an unproved merge must still fail"
@@ -1377,7 +1448,7 @@ test_github_auto_merge_without_queue_refuses_legibly() {
     : > "$case_dir/gh.log"
 
     rc=0
-    run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/66 \
+    pty_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/66 \
       --attended-override -- "$spelling" --merge \
       > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
 
@@ -1410,7 +1481,7 @@ test_github_failed_merge_never_claims_armed_auto_merge() {
   : > "$case_dir/gh.log"
 
   rc=0
-  run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/67 --attended-override -- --auto --merge \
+  pty_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/67 --attended-override -- --auto --merge \
     > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
 
   expect_code 1 "$rc" "github-auto-merge-command-fails: the forge failure must still fail the wrapper"
@@ -1439,7 +1510,7 @@ test_github_failed_merge_with_queue_flags_never_claims_acceptance() {
   : > "$case_dir/gh.log"
 
   rc=0
-  run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/74 --attended-override -- --auto --merge \
+  pty_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/74 --attended-override -- --auto --merge \
     > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
 
   expect_code 1 "$rc" "github-failed-merge-queue-flags: the forge failure must still fail the wrapper"
@@ -1655,7 +1726,7 @@ test_github_queued_outcome_is_verified() {
   : > "$case_dir/gh.log"
 
   rc=0
-  run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/53 --attended-override -- --auto --merge \
+  pty_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/53 --attended-override -- --auto --merge \
     > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
 
   expect_code 0 "$rc" "github-verified-queued: a queued PR should succeed"
@@ -1714,7 +1785,7 @@ test_extra_merge_args_forwarded() {
   case_dir=$(make_case extra-args-attended)
   mkdir -p "$case_dir/wt"
   add_gh_mocks "$case_dir" 2222222222222222222222222222222222222222
-  run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/15 \
+  pty_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/15 \
     --attended-override -- --squash --delete-branch \
     > "$case_dir/stdout" 2> "$case_dir/stderr" || fail "extra-args-attended: attended override should merge"
   assert_logged_gh_merge "$case_dir" 15 example/repo --squash --delete-branch
@@ -2214,7 +2285,7 @@ test_auto_review_makes_no_request_when_the_pr_is_not_ready() {
       unregistered) grep -v '^pr=' "$case_dir/state/task-x1.meta" > "$case_dir/m" && mv "$case_dir/m" "$case_dir/state/task-x1.meta" ;;
       local-only) sed -i.bak 's/^mode=.*/mode=local-only/' "$case_dir/state/task-x1.meta" ;;
       closed) jq '.state = "CLOSED"' "$case_dir/github-view.json" > "$case_dir/v" && mv "$case_dir/v" "$case_dir/github-view.json" ;;
-      covered-by-captain-word) review_record_command "$case_dir" captain-word --pr "$AUTO_URL" --head "$(auto_sha "$case_dir" h1)" --words 'Merge it.' >/dev/null ;;
+      covered-by-captain-word) pty_captain_word "$case_dir" --pr "$AUTO_URL" --head "$(auto_sha "$case_dir" h1)" --words 'Merge it.' >/dev/null ;;
       # The forge names a head that the PR ref fm-review-diff.sh fetches does not hold.
       stale-diff) write_github_live_json "$case_dir" 3333333333333333333333333333333333333333 ;;
     esac
@@ -2762,16 +2833,31 @@ test_auto_review_carries_a_pass_across_a_clean_base_update() {
     fi
     auto_publish_head "$case_dir" h2
     if [ "$scenario" = word ] || [ "$scenario" = word-direct ]; then
-      # A captain word at h2 is recorded after the lane's own verify and before
-      # fm-pr-merge.sh's verify, so the merge call's basis is that word, not the carry.
+      # Even if an interactive captain-word is appended at h2 before autonomous fm-pr-merge.sh runs,
+      # D1 --review-only default keeps autonomous fm-pr-auto-review anchored to the carried PASS
+      # (and autonomous --allow-captain-word would refuse).
       AUTO_BIN="$case_dir/word-bin"
       cp -R "$ROOT/bin" "$AUTO_BIN"
       mv "$AUTO_BIN/fm-pr-merge.sh" "$AUTO_BIN/fm-pr-merge.real.sh"
       cat > "$AUTO_BIN/fm-pr-merge.sh" <<'SH'
 #!/usr/bin/env bash
 here=$(cd "$(dirname "$0")" && pwd)
-python3 "$here/fm-review-record.py" captain-word --pr "$2" --head "$(cat "$FM_AUTO_CASE/h2")" \
-  --words 'Merge PR 9 at this head' >/dev/null || exit 70
+python3 - "$here/fm-review-record.py" "$2" "$(cat "$FM_AUTO_CASE/h2")" <<'PY' >/dev/null || exit 70
+import os, pty, subprocess, sys
+rec_bin, pr, head = sys.argv[1:4]
+env = {k: v for k, v in os.environ.items() if k not in ("FM_AUTONOMOUS_LOOP", "FM_PR_AUTO_REVIEW_ACTIVE")}
+master, slave = pty.openpty()
+try:
+    proc = subprocess.Popen([sys.executable, rec_bin, "captain-word", "--pr", pr, "--head", head, "--words", "Merge PR 9 at this head", "--interactive-override"], stdin=slave, env=env)
+    os.close(slave); slave = -1; rc = proc.wait()
+finally:
+    if slave >= 0: os.close(slave)
+    os.close(master)
+raise SystemExit(rc)
+PY
+auto_cw_rc=0
+"$here/fm-pr-merge.real.sh" "$@" --allow-captain-word >/dev/null 2>&1 || auto_cw_rc=$?
+[ "$auto_cw_rc" -eq 2 ] || exit 71
 exec "$here/fm-pr-merge.real.sh" "$@"
 SH
       chmod +x "$AUTO_BIN/fm-pr-merge.sh"
@@ -2798,16 +2884,13 @@ SH
       expect_code 1 "$(auto_merges "$case_dir")" "carry-queued: still one merge call"
     elif [ "$scenario" = word ]; then
       expect_code "queued $AUTO_URL" "$(auto_state "$case_dir")" "carry-word: the head is queued"
-      assert_grep "queued: $AUTO_URL at $h2 is in the merge queue" "$(auto_event_file "$case_dir")" "carry-word: the queue is recorded"
-      assert_no_grep "carried from" "$(auto_event_file "$case_dir")" "carry-word: a merge call on a captain word must not name a carry"
+      assert_grep "queued: $AUTO_URL at $h2 is in the merge queue on the PASS carried from $h1" "$(auto_event_file "$case_dir")" "carry-word: default --review-only keeps autonomous queue on carried PASS"
       jq '.state = "MERGED"' "$case_dir/github-view.json" > "$case_dir/v" && mv "$case_dir/v" "$case_dir/github-view.json"
       auto_step "$case_dir"
-      assert_grep "merged: $AUTO_URL at $h2" "$(auto_event_file "$case_dir")" "carry-word: the merge is recorded"
-      assert_no_grep "carried from" "$(auto_event_file "$case_dir")" "carry-word: the merged event must not name a carry either"
+      assert_grep "merged: $AUTO_URL at $h2; this lane queued it on the PASS carried from $h1" "$(auto_event_file "$case_dir")" "carry-word: the merge records the carried basis"
     elif [ "$scenario" = word-direct ]; then
       expect_code "merged $AUTO_URL" "$(auto_state "$case_dir")" "carry-word-direct: the head merges directly"
-      assert_grep "merged: $AUTO_URL at $h2" "$(auto_event_file "$case_dir")" "carry-word-direct: the merge is recorded"
-      assert_no_grep "carried from" "$(auto_event_file "$case_dir")" "carry-word-direct: a direct merge on a captain word must not name a carry"
+      assert_grep "merged: $AUTO_URL at $h2 on the PASS carried from $h1" "$(auto_event_file "$case_dir")" "carry-word-direct: default --review-only keeps autonomous merge on carried PASS"
     elif [ "$scenario" = left ]; then
       assert_grep "queued: $AUTO_URL at $h2 is in the merge queue on the PASS carried from $h1" "$(auto_event_file "$case_dir")" "carry-left: the queued event names the carried head"
       write_github_outcome "$case_dir" OPEN false false main
