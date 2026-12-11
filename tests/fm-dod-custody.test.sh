@@ -7,6 +7,7 @@ set -u
 
 # shellcheck source=tests/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+fm_git_identity
 
 REG="$ROOT/bin/fm-dod-registry.py"
 REC="$ROOT/bin/fm-review-record.py"
@@ -463,7 +464,7 @@ subprocess.run([sys.executable, reg_bin, "register", "--dod-id", "DOD-RET", "--c
                 "--stage", "implementation", "--repo", "example/repo", "--repo-root", str(wt_c)], check=True, env=ret_env)
 for n in range(1, 5):
     pr_n = f"https://github.com/example/repo/pull/{20 + n}"
-    c_n = subprocess.check_output(["git", "-C", str(wt_c), "commit-tree", tree1, "-p", head1, "-m", f"pr-{n}"], text=True).strip()
+    c_n = subprocess.check_output(["git", "-C", str(wt_c), "-c", "user.name=Tests", "-c", "user.email=tests@example.invalid", "commit-tree", tree1, "-p", head1, "-m", f"pr-{n}"], text=True).strip()
     rep_n = case / f"rep-{n}.md"; rep_n.write_text(f"VERDICT: FAIL head={c_n}\nFAIL {n}\n")
     subprocess.run([sys.executable, rec_bin, "review", "--pr", pr_n, "--head", c_n, "--verdict", "FAIL",
                     "--reader-model", "claude-sonnet-5-5", "--author-groups", '{"ship":["gpt-5.1"]}',
