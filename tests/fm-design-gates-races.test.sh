@@ -922,11 +922,75 @@ SH
   rc=0; FM_GUARD_READINESS_CONFIG="$cfg" run_pr_merge "$c_e" task-x1 "$AUTO_URL" >/dev/null 2>&1 || rc=$?
   [ "$rc" -ne 0 ] || fail "race-e B0 -> B1 forge base advance must refuse at :2391 require_recorded_review"
   expect_code 0 "$(r9_merges "$c_e")" "race-e must not merge when base advanced B0 -> B1"
-  pass "R9 held flock, auto-review collect, #709 carryover SIGKILL/restore, split-coverage H1, and B0->B1 races hold"
-}
 
-pr_merge_test_cases=(
-  test_R6_eval_custody_and_protected_evidence
-  test_R9_auto_review_locks_and_races
-)
+  # 6. F2 (exempt-p12 + undeclared Row 3 hook diff across ALL 4 auto-review routes) + existing-PASS & clean-base carried-PASS enforcement:
+  local c_p12 cp12_sha bsha_p12 tsha_p12 rsha_p12 c_car h2_c base_c b1_c
+  _r9_p12_hook() {
+    mkdir -p "$1/wt/.claude"
+    printf '{"hooks":{"PreToolUse":[{"matcher":"Bash"}]}}\n' > "$1/wt/.claude/settings.json"
+    git -C "$1/wt" add .claude/settings.json
+    GIT_AUTHOR_DATE='1600001200 +0000' GIT_COMMITTER_DATE='1600001200 +0000' git -C "$1/wt" commit -q -m 'add row3 hook'
+    git -C "$1/wt" push -q -f origin "HEAD:refs/pull/9/head"
+    python3 - "$1/home/data/task-x1/contract.md" "$1/state/task-x1.meta" <<'PY'
+import hashlib, pathlib, sys
+cp, mp = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
+cp.write_text("\n".join("- Scope: `.github/workflows/ci.yml`, `.claude/settings.json`." if l.startswith("- Scope:") else l for l in cp.read_text().splitlines()) + "\n")
+csha = hashlib.sha256(cp.read_bytes()).hexdigest()
+mp.write_text("\n".join((f"contract={cp}@{csha}" if l.startswith("contract=") else l) for l in mp.read_text().splitlines()) + "\nguard_design_scope=exempt-p12\n")
+PY
+  }
+  c_p12=$(r9_auto_case p12-hook gpt-5.1-codex); _r9_p12_hook "$c_p12"; h1=$(git -C "$c_p12/wt" rev-parse HEAD); write_github_live_json "$c_p12" "$h1"
+  FM_GUARD_READINESS_CONFIG="$cfg" r9_step "$c_p12"
+  expect_code 0 "$(r9_calls "$c_p12")" "F2 request_read with exempt-p12 + Row 3 diff must dispatch 0 readers"
+  cp12_sha=$(r6_sha "$c_p12/home/data/task-x1/contract.md"); tsha_p12=$(git -C "$c_p12/wt" rev-parse "$h1^{tree}"); bsha_p12=$(git -C "$c_p12/wt" merge-base main "$h1")
+  mkdir -p "$c_p12/rep"; printf 'dod_id=DOD-P12\n' >> "$c_p12/state/task-x1.meta"
+  printf 'VERDICT: PASS head=%s\nDoD U1: Passed - ok\nDoD C1: Passed - ok\nDoD C2: Passed - ok\nDoD C3: Passed - ok\nProtected class: no - ok\n- Loosens a deny or allow list: no - ok\n- Widens what a guard permits: no - ok\n- Touches customer data, billing or spend: no - ok\nVERDICT: PASS\n' "$tsha_p12" > "$c_p12/rep/review.md"
+  printf '{"type":"user","message":{"content":"contract=%s target=%s"}}\n{"type":"assistant","message":{"model":"%s","content":[{"type":"tool_use","id":"1","name":"Skill","input":{"skill":"assess-done-and-grade"}}]}}\n{"type":"user","sourceToolUseID":"1","message":{"content":"Base directory for this skill: /r/.claude/skills/assess-done-and-grade\\n"}}\n' "$cp12_sha" "$tsha_p12" "$AUTO_SONNET" > "$c_p12/rep/session-record.jsonl"
+  rsha_p12=$(r6_sha "$c_p12/rep/session-record.jsonl")
+  FM_HOME="$c_p12/home" FM_STATE_OVERRIDE="$c_p12/state" FM_CONFIG_OVERRIDE="$c_p12/home/config" python3 "$ROOT/bin/fm-dod-registry.py" register --dod-id DOD-P12 --contract "$c_p12/home/data/task-x1/contract.md" --stage implementation --repo example/repo --repo-root "$c_p12/wt" >/dev/null
+  FM_HOME="$c_p12/home" FM_STATE_OVERRIDE="$c_p12/state" FM_CONFIG_OVERRIDE="$c_p12/home/config" python3 "$ROOT/bin/fm-dod-registry.py" record-outcome --dod-id DOD-P12 --verdict PASS --repo example/repo --commit-sha "$tsha_p12" --base-sha "$bsha_p12" --surface-tree-sha "$tsha_p12" --reader-model "$AUTO_SONNET" --author-families openai --isolated --skill-receipt-sha256 "$rsha_p12" --criteria-grades '{"U1":"Passed","C1":"Passed","C2":"Passed","C3":"Passed"}' --report-path "$c_p12/rep/review.md" >/dev/null
+  _r9_ar_py() {
+    local d=$1; shift
+    FM_HOME="$d/home" FM_STATE_OVERRIDE="$d/state" FM_DATA_OVERRIDE="$d/home/data" FM_CONFIG_OVERRIDE="$d/home/config" FM_PR_GH_BIN="$d/fakebin/gh" FM_GUARD_READINESS_CONFIG="$cfg" FM_TEST_GH_VIEW_JSON="$d/github-view.json" FM_TEST_GH_VIEW_CURRENT="$d/github-view-current.json" FM_TEST_GH_HEAD="$d/github-head" FM_TEST_GH_LOG="$d/gh.log" PATH="$d/fakebin:$PATH" python3 "$@"
+  }
+  _r9_ar_py "$c_p12" -c 'import importlib.util,os,sys; ar=importlib.util.module_from_spec(s:=importlib.util.spec_from_file_location("ar",os.path.join(sys.argv[1],"bin/fm-pr-auto-review.py"))); s.loader.exec_module(ar); home=ar.Home(); assert ar.try_dod_registry_carryover(home,"task-x1",sys.argv[2],sys.argv[3],sys.argv[4],ar.read_meta(home,"task-x1"),ar.Sidecar(home,"task-x1",sys.argv[2]),{"groups":{"ship":[{"model":"gpt-5.1-codex","family":"openai"}]}})=="held"' "$ROOT" "$AUTO_URL" "$h1" "$bsha_p12" || fail "F2 #709 carryover on exempt-p12 + Row 3 must return 'held'"
+  printf 'VERDICT: PASS head=%s\n- Loosens a deny or allow list: no\n- Widens what a guard permits: no\n- Touches customer data, billing or spend: no\nProtected class: no - ext\nVERDICT: PASS\n' "$h1" > "$c_p12/ext-pass.md"
+  FM_HOME="$c_p12/home" FM_STATE_OVERRIDE="$c_p12/state" python3 "$REC_BIN" review --pr "$AUTO_URL" --head "$h1" --verdict PASS --reader-model "$AUTO_SONNET" --author-groups '{"ship":["gpt-5.1-codex"]}' --covered-groups '["ship"]' --loosens-deny-allow-list no --widens-guard no --customer-data-billing-spend no --dod-grades-verified --skill-receipt-sha256 "$rsha_p12" --report "$c_p12/ext-pass.md" >/dev/null
+  FM_GUARD_READINESS_CONFIG="$cfg" r9_step "$c_p12"
+  expect_code 0 "$(r9_merges "$c_p12")" "F2/D11 existing-PASS without Row 3 readiness must not merge"
+  case $(cat "$c_p12/state/.pr-auto-review/task-x1.json") in *"review pack not built"*) ;; *) fail "F2/D11 existing-PASS must hold with review pack not built" ;; esac
+  c_car=$(r9_auto_case car-p12 gpt-5.1-codex); _r9_p12_hook "$c_car"; h1=$(git -C "$c_car/wt" rev-parse HEAD); base_c=$(cat "$c_car/github-base")
+  r9_write_readiness "$c_car" "$cfg" "$base_c" "$h1" gpt-5.1-codex "$AUTO_SONNET"
+  python3 - "$c_car/home/data/task-x1" "$c_car/state" "$AUTO_SONNET" <<'PY'
+import hashlib, json, os, pathlib, sys
+rec, st, rev = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]), sys.argv[3]
+pl = json.loads((rec / "case-plan.json").read_text())
+pl["hook_surface"] = {"harness":"claude","event":"PreToolUse","registration":".claude/settings.json","role":"guard","timeout_disposition":"fail-closed","failure_mode_cases":{"intended_event":["R1"],"nearby_non_event":["R1"],"failure_and_interruption":["R1"],"repeat_and_composition":["R1"],"cost_and_side_effects":["R1"]}}
+(rec / "case-plan.json").write_text(json.dumps(pl)); psha, dsha = hashlib.sha256((rec / "case-plan.json").read_bytes()).hexdigest(), hashlib.sha256((rec / "design.md").read_bytes()).hexdigest()
+(rec / "case-plan.sha256").write_text(f"{psha}  case-plan.json\n"); (rec / "pre-code-check.md").write_text(f"Model: {rev}\nVerdict: PASS\nPlan-SHA256: {psha}\nDesign-SHA256: {dsha}\n")
+for n in ("case-plan.json","case-plan.sha256","design.md","pre-code-check.md"): os.utime(rec / n, (1600000000, 1600000000))
+rd = json.loads((rec / "readiness.json").read_text()); rd["plan_sha256"] = psha; (rec / "readiness.json").write_text(json.dumps(rd))
+sf = st / "task-x1.pre-code-session-r1.jsonl"; sf.write_text("\n".join([json.dumps({"type":"user","message":{"role":"user","content":f"task=task-x1 Plan-SHA256: {psha} Design-SHA256: {dsha}"}}), json.dumps({"type":"assistant","message":{"role":"assistant","model":rev,"content":[{"type":"text","text":"PASS"}]}})]) + "\n")
+sl = json.loads((st / "task-x1.pre-code-seal.json").read_text()); sl.update({"case_plan_sha256": psha, "pre_code_check_sha256": hashlib.sha256((rec / "pre-code-check.md").read_bytes()).hexdigest(), "session_receipt_sha256": hashlib.sha256(sf.read_bytes()).hexdigest(), "authenticated_served_models": [rev]}); (st / "task-x1.pre-code-seal.json").write_text(json.dumps(sl))
+PY
+  write_github_live_json "$c_car" "$h1"; FM_GUARD_READINESS_CONFIG="$cfg" r9_step "$c_car"; r9_wait "$c_car"
+  "$JQ_BIN" '.statusCheckRollup[0].status = "IN_PROGRESS" | .statusCheckRollup[0].conclusion = null' "$c_car/github-view.json" > "$c_car/v.tmp" && mv "$c_car/v.tmp" "$c_car/github-view.json"
+  FM_GUARD_READINESS_CONFIG="$cfg" r9_step "$c_car"; [ -e "$c_car/state/task-x1.readiness-verified/$h1.committed.json" ] || fail "car-p12 H1 did not commit"
+  git -C "$c_car/wt" checkout -q main && printf 'trunk B1\n' > "$c_car/wt/trunk.txt" && git -C "$c_car/wt" add trunk.txt && GIT_AUTHOR_DATE='1600001500 +0000' GIT_COMMITTER_DATE='1600001500 +0000' git -C "$c_car/wt" commit -q -m 'b1'
+  b1_c=$(git -C "$c_car/wt" rev-parse HEAD); git -C "$c_car/wt" push -q origin main && printf '%s\n' "$b1_c" > "$c_car/github-base"
+  git -C "$c_car/wt" checkout -q fm/fixture && GIT_AUTHOR_DATE='1600001600 +0000' GIT_COMMITTER_DATE='1600001600 +0000' git -C "$c_car/wt" merge -q --no-edit main
+  git -C "$c_car/wt" push -q -f origin "HEAD:refs/pull/9/head" && h2_c=$(git -C "$c_car/wt" rev-parse HEAD); write_github_live_json "$c_car" "$h2_c"
+  FM_GUARD_READINESS_CONFIG="$cfg" r9_step "$c_car"
+  expect_code 1 "$(r9_calls "$c_car")" "F2/D12 clean-base H2 without refreshed readiness must dispatch 0 extra readers"
+  expect_code 0 "$(r9_merges "$c_car")" "F2/D12 clean-base H2 without refreshed readiness must not merge"
+  "$JQ_BIN" --arg b "$b1_c" --arg h "$h2_c" '.base_sha = $b | .head_sha = $h' "$c_car/home/data/task-x1/readiness.json" > "$c_car/r.tmp" && mv "$c_car/r.tmp" "$c_car/home/data/task-x1/readiness.json"
+  mv "$c_car/home/data/task-x1/readiness.json" "$c_car/r.saved"
+  _r9_ar_py "$c_car" -c 'import importlib.util,os,sys; ar=importlib.util.module_from_spec(s:=importlib.util.spec_from_file_location("ar",os.path.join(sys.argv[1],"bin/fm-pr-auto-review.py"))); s.loader.exec_module(ar); home=ar.Home(); ar.merge(home,"task-x1",sys.argv[2],sys.argv[3],ar.Sidecar(home,"task-x1",sys.argv[2]),ar.read_meta(home,"task-x1"),sys.argv[4])' "$ROOT" "$AUTO_URL" "$h2_c" "$h1" || fail "D12 carried merge() with missing live readiness must hold"
+  expect_code 0 "$(r9_merges "$c_car")" "D12 carried merge() with unready live readiness must not merge"
+  mv "$c_car/r.saved" "$c_car/home/data/task-x1/readiness.json"; FM_GUARD_READINESS_CONFIG="$cfg" r9_step "$c_car"
+  expect_code 1 "$(r9_calls "$c_car")" "F2 clean-base H2 with refreshed readiness must carry H1 PASS with 0 extra readers"
+  expect_code 1 "$(r9_merges "$c_car")" "F2 clean-base H2 with refreshed Row 3 readiness must auto-merge"
+  pass "R9 held flock, auto-review collect, #709 carryover SIGKILL/restore, split-coverage H1, B0->B1, and F2 P12/existing/carried routes hold"
+}
+pr_merge_test_cases=(test_R6_eval_custody_and_protected_evidence test_R9_auto_review_locks_and_races)
 pr_merge_run "$@"

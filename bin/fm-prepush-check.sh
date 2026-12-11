@@ -207,15 +207,45 @@ check_diff_design_readiness() {
   common_parent=""
   [ -z "$common_dir" ] || common_parent=${common_dir%/*}
 
-  if ! resolved_info=$("$py_bin" - "$TOPLEVEL" "$RECORD_DIR" "${FM_TASK_ID:-}" "${FM_HOME:-}" "${FM_STATE_OVERRIDE:-}" "${FM_DATA_OVERRIDE:-}" "$common_parent" "$branch_short" <<'PY'
-import os, stat, sys
+  if ! resolved_info=$("$py_bin" - "$TOPLEVEL" "$RECORD_DIR" "${FM_TASK_ID:-}" "${FM_HOME:-}" "${FM_STATE_OVERRIDE:-}" "${FM_DATA_OVERRIDE:-}" "$common_parent" "$branch_short" "$SCRIPT_DIR" "${FM_WRITE_CONFINEMENT:-}" <<'PY'
+import json, os, stat, sys
 from pathlib import Path
 
-toplevel, exp_rec, env_tid, fm_home, state_ovr, data_ovr, common_parent, branch = sys.argv[1:9]
+toplevel, exp_rec, env_tid, fm_home, state_ovr, data_ovr, common_parent, branch, script_dir, write_conf = sys.argv[1:11]
 wt_real = os.path.realpath(toplevel)
+script_parent = str(Path(script_dir).resolve().parent) if script_dir else ""
+in_confined_wt = bool(write_conf.strip()) or any(seg in (".pool", ".treehouse") for seg in Path(wt_real).parts)
+
+cand_states = []
+if state_ovr:
+    cand_states.append(state_ovr)
+if fm_home:
+    cand_states.append(os.path.join(fm_home, "state"))
+if exp_rec:
+    rpath_cand = Path(os.path.abspath(exp_rec))
+    if rpath_cand.parent.name == "data":
+        cand_states.append(str(rpath_cand.parent.parent / "state"))
+for par in Path(wt_real).parents:
+    if par.name in (".pool", ".treehouse", ".repair-worktrees") and os.path.isdir(str(par.parent / "state")):
+        cand_states.append(str(par.parent / "state"))
+if common_parent:
+    cand_states.append(os.path.join(common_parent, "state"))
+    if Path(common_parent).parent.name == "projects":
+        cand_states.append(str(Path(common_parent).parent.parent / "state"))
+if not fm_home and not state_ovr and script_parent and os.path.isdir(os.path.join(script_parent, "state")):
+    cand_states.append(os.path.join(script_parent, "state"))
+
+ordered_states, seen_states = [], set()
+for st_cand in cand_states:
+    if not st_cand:
+        continue
+    key = os.path.realpath(st_cand) if os.path.exists(st_cand) else os.path.abspath(st_cand)
+    if key not in seen_states:
+        seen_states.add(key)
+        ordered_states.append(st_cand)
 
 home_cand = fm_home or common_parent
-state_dir = state_ovr or (os.path.join(home_cand, "state") if home_cand else "")
+state_dir = ordered_states[0] if ordered_states else (state_ovr or (os.path.join(home_cand, "state") if home_cand else ""))
 data_dir = data_ovr or (os.path.join(home_cand, "data") if home_cand else "")
 
 def read_meta_kv(path):
@@ -231,39 +261,23 @@ def read_meta_kv(path):
     return kv
 
 rec_dir = os.path.abspath(exp_rec) if exp_rec else ""
-task_id = env_tid.strip()
+env_tid = env_tid.strip()
+task_id = ""
+explicit_tid = bool(env_tid)
 meta_file = ""
 seal_file = ""
 kind = ""
 mode = ""
 
-if rec_dir:
-    rpath = Path(rec_dir)
-    if rpath.parent.name == "data":
-        task_id = task_id or rpath.name
-        if not state_dir:
-            cand_st = rpath.parent.parent / "state"
-            if os.path.isdir(str(cand_st)):
-                state_dir = str(cand_st)
-
-if task_id and state_dir:
-    m = os.path.join(state_dir, f"{task_id}.meta")
-    if os.path.lexists(m):
-        try:
-            kv = read_meta_kv(m)
-            kind = kv.get("kind", "")
-            mode = kv.get("mode", "")
-            meta_file = m
-        except (OSError, UnicodeError, ValueError) as exc:
-            print(f"ERROR:{exc}", file=sys.stderr)
-            sys.exit(1)
-
-if not meta_file and not env_tid and state_dir and os.path.isdir(state_dir):
+# 1. Scan candidate state directories for an authoritative worktree match FIRST, regardless of FM_TASK_ID.
+for cand_st in ordered_states:
+    if not os.path.isdir(cand_st):
+        continue
     matches = []
-    for fn in sorted(os.listdir(state_dir)):
+    for fn in sorted(os.listdir(cand_st)):
         if not fn.endswith(".meta"):
             continue
-        cand_m = os.path.join(state_dir, fn)
+        cand_m = os.path.join(cand_st, fn)
         try:
             st = os.lstat(cand_m)
             if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
@@ -274,10 +288,62 @@ if not meta_file and not env_tid and state_dir and os.path.isdir(state_dir):
         mw = kv.get("worktree", "")
         if mw and os.path.realpath(mw) == wt_real:
             matches.append((fn[:-5], cand_m, kv))
+    if len(matches) > 1:
+        print(f"ERROR:multiple state/*.meta entries claim worktree {wt_real}", file=sys.stderr)
+        sys.exit(1)
     if len(matches) == 1:
-        task_id, meta_file, kv = matches[0]
+        auth_tid, meta_file, kv = matches[0]
+        if env_tid and env_tid != auth_tid:
+            print(f"ERROR:FM_TASK_ID={env_tid!r} mismatches authoritative worktree task {auth_tid!r} ({meta_file})", file=sys.stderr)
+            sys.exit(1)
+        if exp_rec:
+            rp = Path(rec_dir)
+            if rp.parent.name == "data" and rp.name != auth_tid:
+                print(f"ERROR:--record-dir task {rp.name!r} mismatches authoritative worktree task {auth_tid!r}", file=sys.stderr)
+                sys.exit(1)
+        task_id = auth_tid
+        state_dir = cand_st
+        data_dir = data_ovr or str(Path(cand_st).parent / "data")
         kind = kv.get("kind", "")
         mode = kv.get("mode", "")
+        explicit_tid = True
+        break
+
+if not meta_file:
+    task_id = env_tid
+    if rec_dir:
+        rpath = Path(rec_dir)
+        if rpath.parent.name == "data":
+            if env_tid and rpath.name != env_tid:
+                print(f"ERROR:FM_TASK_ID={env_tid!r} mismatches --record-dir task {rpath.name!r}", file=sys.stderr)
+                sys.exit(1)
+            task_id = task_id or rpath.name
+            if not state_dir:
+                cand_st = rpath.parent.parent / "state"
+                if os.path.isdir(str(cand_st)):
+                    state_dir = str(cand_st)
+    if task_id:
+        for cand_st in ([state_dir] if state_dir else []) + ordered_states:
+            if not cand_st:
+                continue
+            m = os.path.join(cand_st, f"{task_id}.meta")
+            if os.path.lexists(m):
+                try:
+                    kv = read_meta_kv(m)
+                except (OSError, UnicodeError, ValueError) as exc:
+                    print(f"ERROR:{exc}", file=sys.stderr)
+                    sys.exit(1)
+                mw = kv.get("worktree", "")
+                if mw and os.path.realpath(mw) != wt_real:
+                    print(f"ERROR:task {task_id!r} metadata belongs to worktree {mw!r}, not {wt_real!r}", file=sys.stderr)
+                    sys.exit(1)
+                kind = kv.get("kind", "")
+                mode = kv.get("mode", "")
+                meta_file = m
+                state_dir = cand_st
+                data_dir = data_ovr or str(Path(cand_st).parent / "data")
+                explicit_tid = True
+                break
 
 if not rec_dir:
     if task_id and data_dir and os.path.isdir(os.path.join(data_dir, task_id)):
@@ -294,16 +360,19 @@ if task_id and state_dir:
     s_cand = os.path.join(state_dir, f"{task_id}.pre-code-seal.json")
     if os.path.lexists(s_cand):
         seal_file = s_cand
+        explicit_tid = True
 
-import json
+require_seal = bool(meta_file or seal_file or env_tid or explicit_tid or in_confined_wt)
+
 print(json.dumps({
     "record_dir": rec_dir,
     "state_dir": state_dir,
-    "task_id": task_id,
+    "task_id": task_id if explicit_tid else "",
     "meta_file": meta_file,
     "seal_file": seal_file,
     "kind": kind,
     "mode": mode,
+    "require_seal": require_seal,
 }))
 PY
 ); then
@@ -322,6 +391,7 @@ for k, v in (
     ("seal_file", d.get("seal_file", "")),
     ("kind", d.get("kind", "")),
     ("mode", d.get("mode", "")),
+    ("require_seal", "1" if d.get("require_seal") else ""),
 ):
     print(f"{k}={shlex.quote(str(v))}")
 PY
@@ -341,9 +411,7 @@ PY
   [ -z "$state_dir" ] || check_args+=(--state-dir "$state_dir")
   [ -z "$meta_file" ] || check_args+=(--meta-file "$meta_file")
   [ -z "$seal_file" ] || check_args+=(--seal-file "$seal_file")
-  if [ -n "$meta_file" ] || [ -n "$seal_file" ]; then
-    check_args+=(--require-seal)
-  fi
+  [ -z "$require_seal" ] || check_args+=(--require-seal)
   if [ -n "${FM_GUARD_READINESS_CONFIG:-}" ]; then
     check_args+=(--config-file "$FM_GUARD_READINESS_CONFIG")
   fi

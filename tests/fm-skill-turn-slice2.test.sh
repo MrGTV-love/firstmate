@@ -177,8 +177,18 @@ const r1Guard = runPromptTurn('g1', 'Update .github/workflows/ci.yml and tighten
 assert.ok(r1Guard.active_skills.includes('guard-design'), `expected guard-design for Row 1 prompt, got ${r1Guard.active_skills}`);
 const r1Eval = runPromptTurn('e1', 'Build a new eval benchmark scorer and check_evidence.py gate');
 assert.ok(r1Eval.active_skills.includes('eval-design'), `expected eval-design for Row 2 prompt, got ${r1Eval.active_skills}`);
+const r1Bench = runPromptTurn('e2', 'Build a new benchmark for model selection.');
+assert.ok(r1Bench.active_skills.includes('eval-design'), `expected eval-design for plain benchmark prompt, got ${r1Bench.active_skills}`);
+const r1Scorer = runPromptTurn('e3', 'Create a new scorer for classification.');
+assert.ok(r1Scorer.active_skills.includes('eval-design'), `expected eval-design for scorer prompt, got ${r1Scorer.active_skills}`);
+const r1BenchCtrl = runPromptTurn('e4', 'Benchmark startup latency before and after patch.');
+assert.equal(r1BenchCtrl.active_skills.includes('eval-design'), false, 'perf benchmark control must not trigger eval-design');
 const r1Hook = runPromptTurn('h1', 'Add a PreToolUse hook in .claude/settings.json');
 assert.ok(r1Hook.active_skills.includes('hook-design'), `expected hook-design for Row 3 prompt, got ${r1Hook.active_skills}`);
+const r1PlainHook = runPromptTurn('h2', 'Implement a new hook to intercept command execution.');
+assert.ok(r1PlainHook.active_skills.includes('hook-design'), `expected hook-design for plain hook prompt, got ${r1PlainHook.active_skills}`);
+const r1HookCtrl = runPromptTurn('h3', 'Hook up retry backoff on network timeout.');
+assert.equal(r1HookCtrl.active_skills.includes('hook-design'), false, 'idiomatic hook-up control must not trigger hook-design');
 const r1Audit = runPromptTurn('a1', 'Audit existing hooks and guards for usefulness, noise, and false trips without editing code');
 assert.ok(r1Audit.active_skills.includes('guard-design'), `expected guard-design on audit prompt, got ${r1Audit.active_skills}`);
 assert.ok(r1Audit.active_skills.includes('hook-audit'), `expected hook-audit on audit prompt, got ${r1Audit.active_skills}`);

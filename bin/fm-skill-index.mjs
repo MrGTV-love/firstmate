@@ -471,19 +471,19 @@ const FALLBACK_MANDATORY_TRIGGERS = [
   { id: 'quota-array-dispatch', pattern: '\\b(quota-axi|spendPriority)\\b', flags: 'i', skills: ['quota-axi', 'quota-array-dispatch'] },
   {
     id: 'guard-design-gate',
-    pattern: '\\bguard-design\\b|--guard-design\\b|docs/guards/|\\.github/(workflows|v3)/|scripts/ci/|triggers\\.json|\\b(add|change|modify|update|tighten|weaken|remove|loosen|enforce|implement|ship|build|write)\\b[^\\n]{0,80}\\b(guards?|ratchets?|enforcement[- ]gates?|merge[- ]gates?|pre-?push|allowlists?|deny[- ]?lists?|baseline)\\b',
+    pattern: '\\bguard-design\\b|--guard-design\\b|docs/guards/|\\.github/(workflows|v3)/|scripts/ci/|triggers\\.json|\\b(add|change|create|design|establish|fix|harden|modify|refactor|update|tighten|weaken|remove|loosen|enforce|implement|ship|build|write)\\b[^\\n]{0,80}\\b(guards?|ratchets?|enforcement[- ]gates?|merge[- ]gates?|pre-?push|allowlists?|deny[- ]?lists?|baseline)\\b',
     flags: 'i',
     skills: ['guard-design'],
   },
   {
     id: 'eval-design-gate',
-    pattern: '\\beval-design\\b|--eval-design\\b|check_evidence\\.py|eval-plan\\.json|eval-custody|\\b(eval[-_ ]?(suite|plan|scorer|rubric|benchmark|gate)|calibration\\s+witness(?:es)?|min_itt_pass_rate)\\b|\\b(add|build|change|update|modify|calibrate|write|implement|ship|tune)\\b[^\\n]{0,80}\\b(eval(?:uation)?\\b|benchmark|scorers?|rubrics?)',
+    pattern: '\\beval-design\\b|--eval-design\\b|check_evidence\\.py|eval-plan\\.json|eval-custody|\\b(eval[-_ ]?(suite|plan|scorer|rubric|benchmark|gate)|calibration\\s+witness(?:es)?|min_itt_pass_rate)\\b|\\b(benchmarks?|scorers?|rubrics?)\\b[^\\n]{0,80}\\b(add|build|change|create|design|establish|fix|harden|update|modify|refactor|calibrate|promot(?:e|ion)|gate|regression|ship|tune|write|implement)\\b|\\b(add|build|change|create|design|establish|fix|harden|update|modify|refactor|calibrate|write|implement|ship|tune|wire)\\b[^\\n]{0,80}\\b(eval(?:uation)?s?\\b|benchmarks?|scorers?|rubrics?)',
     flags: 'i',
     skills: ['eval-design'],
   },
   {
     id: 'hook-design-gate',
-    pattern: '\\bhook-design\\b|--hook-design\\b|\\.pre-commit-(?:config|hooks)\\.ya?ml|\\.githooks/|\\.(?:claude|codex|cursor|gemini|grok|agents)/hooks(?:\\.json|/)|\\.claude/(?:settings(?:\\.local)?\\.json|mods/[^\\s]+/hooks/)|\\.(?:omp|pi)/extensions/|\\.opencode/plugins/|\\b(add|build|change|create|implement|modify|register|ship|update|wire|write)\\b[^\\n]{0,80}\\b(hooks?|PreToolUse|PostToolUse|SessionStart|SessionEnd|TurnEnd|UserPromptSubmit|rewake|autoarm|hold-release)\\b',
+    pattern: '\\bhook-design\\b|--hook-design\\b|\\.pre-commit-(?:config|hooks)\\.ya?ml|\\.githooks/|\\.(?:claude|codex|cursor|gemini|grok|agents)/hooks(?:\\.json|/)|\\.claude/(?:settings(?:\\.local)?\\.json|mods/[^\\s]+/hooks/)|\\.(?:omp|pi)/extensions/|\\.opencode/plugins/|\\b(add|build|change|create|design|establish|fix|harden|implement|modify|refactor|register|ship|update|wire|write)\\b[^\\n]{0,80}\\b(hooks?|PreToolUse|PostToolUse|SessionStart|SessionEnd|TurnEnd|UserPromptSubmit|rewake|autoarm|hold-release)\\b',
     flags: 'i',
     skills: ['hook-design'],
   },

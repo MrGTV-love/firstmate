@@ -11,6 +11,9 @@ BRIEF_BIN="$ROOT/bin/fm-brief.sh"
 PREPUSH_BIN="$ROOT/bin/fm-prepush-check.sh"
 JQ_BIN=$(command -v jq) || fail "test needs jq"
 TMP_ROOT=$(fm_test_tmproot fm-design-gates)
+_tmp_parent=$(dirname "$TMP_ROOT")
+_tmp_parent_real=$(cd "$_tmp_parent" && pwd -P 2>/dev/null || printf '%s' "$_tmp_parent")
+export GIT_CEILING_DIRECTORIES="${GIT_CEILING_DIRECTORIES:+$GIT_CEILING_DIRECTORIES:}$_tmp_parent:$_tmp_parent_real"
 
 rgit() {
   local repo=$1; shift
@@ -191,11 +194,23 @@ PY
   grep -qx 'kind=scout' "$home/state/ord-scout.meta" || fail "scout meta missing kind=scout"
   ! grep -q '^pre_code_seal=' "$home/state/ord-scout.meta" || fail "scout must not record pre_code_seal"
 
-  # Undeclared Row 1, Row 2, and Row 3 ship spawns refuse BEFORE worktree allocation and meta publish!
+  # Ordinary non-Row-1/2/3 ship task admits cleanly without Design gates scope or pre_code_seal.
+  local wt_ord="$cdir/wt-ord"
+  rgit "$proj" worktree add -q "$wt_ord" -b "pool-slot-ord" main
+  fm_test_pool_row "$cdir/pool.json" "$wt_ord"
+  out=$(run_spawn_in_world "$home" "$wt_ord" "$fakebin" ord-ship "$proj" --mode direct-PR --yolo off --harness claude --model claude-sonnet-5-5 2>&1) \
+    || fail "ordinary non-gate ship spawn must succeed without readiness.json: $out"
+  [ -f "$home/state/ord-ship.meta" ] || fail "ord-ship meta missing"
+  ! grep -q '^pre_code_seal=' "$home/state/ord-ship.meta" || fail "ord-ship must not set pre_code_seal"
+  ! grep -q '_design_scope=' "$home/state/ord-ship.meta" || fail "ord-ship must not set design_scope"
+
+  # Undeclared Row 1, Row 2, and Row 3 ship spawns (including plain-language benchmark & hook descriptions) refuse BEFORE worktree allocation and meta publish!
   for row_spec in \
     "undec-r1|Scope: \`.github/workflows/ci.yml\`.|Harden CI workflow guard." \
     "undec-r2|Scope: \`eval-plan.json\`.|Tune eval-design scorer with held-out corpus." \
-    "undec-r3|Scope: \`.pre-commit-config.yaml\`.|Add PreToolUse hook handler."; do
+    "undec-r2-plain|Scope: \`README.md\`.|Build a new benchmark for model selection." \
+    "undec-r3|Scope: \`.pre-commit-config.yaml\`.|Add PreToolUse hook handler." \
+    "undec-r3-plain|Scope: \`README.md\`.|Implement a new hook to intercept command execution."; do
     IFS='|' read -r tid sc ask <<< "$row_spec"
     FM_HOME="$home" "$BRIEF_BIN" "$tid" demo-proj --mode direct-PR >/dev/null
     make_valid_contract "$home/data/$tid/contract.md" "$sc"
@@ -760,6 +775,148 @@ test_R10_moving_inputs_and_sha256_git() {
   pass "R10 SHA-256 64-hex Git repo, forward-compatible JSON schemas, and disposable workspace tool checks hold"
 }
 
+test_F2_p12_isolation_and_F3_worker_prepush_seal() {
+  local cdir="$TMP_ROOT/f2f3" out rc cfg hook_log home repo wt_w forged rec_w base head
+  mkdir -p "$cdir/bin" "$cdir/no-rec"
+  cfg="$cdir/cfg.md"; printf '# cfg\n' > "$cfg"
+  hook_log="$cdir/precommit.log"
+  printf '#!/usr/bin/env bash\necho ran >> "%s"\n' "$hook_log" > "$cdir/bin/pre-commit"; chmod +x "$cdir/bin/pre-commit"
+  printf '#!/usr/bin/env bash\nexit 1\n' > "$cdir/bin/uv"; chmod +x "$cdir/bin/uv"
+
+  # F2(a): --scope exempt-p12 --auto must validate repo/base/head before diff classification (no early opt-out).
+  rc=0
+  out=$(python3 "$GATE" check --scope exempt-p12 --auto --json --record-dir "$cdir/no-rec" \
+    --repo-dir "$cdir/no-such-repo" --base 0000000000000000000000000000000000000000 \
+    --head 1111111111111111111111111111111111111111 2>&1) || rc=$?
+  [ "$rc" -ne 0 ] || fail "F2: --scope exempt-p12 --auto must fail on nonexistent repo/commit inputs"
+
+  # F2(b): P12 exempts Row 1 only; undeclared Row 3 hook or Row 2 eval diff still refuses in fm-prepush-check.sh.
+  local p12_home="$cdir/p12-home" p12_proj="$cdir/p12-proj" p12_wt="$cdir/p12-home/.pool/slot-p12"
+  mkdir -p "$p12_home/state" "$p12_home/data/t-p12" "$p12_home/.pool"
+  make_git_repo "$p12_proj"
+  rgit "$p12_proj" checkout -q main
+  printf 'repos: []\n' > "$p12_proj/.pre-commit-config.yaml"
+  rgit "$p12_proj" add .pre-commit-config.yaml
+  GIT_AUTHOR_DATE='1700000000 +0000' GIT_COMMITTER_DATE='1700000000 +0000' rgit "$p12_proj" commit -q -m 'base config'
+  rgit "$p12_proj" update-ref refs/remotes/origin/main HEAD
+  rgit "$p12_proj" worktree add -q "$p12_wt" -b fm/t-p12 main
+  printf '{"schema_version":1,"guards":[{"id":"p12-g","tier":"B","harm":"irreversible"}]}\n' > "$p12_wt/docs/guards/registry.json"
+  rgit "$p12_wt" add docs/guards/registry.json
+  GIT_AUTHOR_DATE='1700001000 +0000' GIT_COMMITTER_DATE='1700001000 +0000' rgit "$p12_wt" commit -q -m 'row1 p12 guard'
+  cat > "$p12_home/state/t-p12.meta" <<META
+kind=ship
+mode=direct-PR
+worktree=$p12_wt
+guard_design_scope=exempt-p12
+META
+  : > "$p12_home/state/t-p12.pre-code-seal.json"
+  rm -f "$hook_log"
+  (cd "$p12_wt" && FM_HOME="$p12_home" FM_TASK_ID=t-p12 PATH="$cdir/bin:$PATH" "$PREPUSH_BIN" --base origin/main >/dev/null 2>&1) \
+    || fail "F2: P12 task touching ONLY Row 1 guard must pass pre-push cleanly"
+  [ -s "$hook_log" ] || fail "F2: Row 1 P12 pass should run pre-commit"
+
+  # Adding Row 3 hook or Row 2 eval edit under exempt-p12 must refuse BEFORE pre-commit runs.
+  printf '{"hooks":{"PreToolUse":[{"matcher":"Bash"}]}}\n' > "$p12_wt/.claude/settings.json"
+  rgit "$p12_wt" add .claude/settings.json
+  GIT_AUTHOR_DATE='1700001100 +0000' GIT_COMMITTER_DATE='1700001100 +0000' rgit "$p12_wt" commit -q -m 'undeclared row3 hook'
+  rm -f "$hook_log"; rc=0
+  out=$(cd "$p12_wt" && FM_HOME="$p12_home" FM_TASK_ID=t-p12 PATH="$cdir/bin:$PATH" "$PREPUSH_BIN" --base origin/main 2>&1) || rc=$?
+  [ "$rc" -ne 0 ] || fail "F2: exempt-p12 + undeclared Row 3 hook diff must refuse at pre-push: $out"
+  [ ! -e "$hook_log" ] || fail "F2: pre-commit must not run when exempt-p12 fails Row 3 gate"
+  rgit "$p12_wt" reset -q --hard HEAD~1
+  printf '# modified eval checker\n' > "$p12_wt/check_evidence.py"
+  rgit "$p12_wt" add check_evidence.py
+  GIT_AUTHOR_DATE='1700001150 +0000' GIT_COMMITTER_DATE='1700001150 +0000' rgit "$p12_wt" commit -q -m 'undeclared row2 eval'
+  rm -f "$hook_log"; rc=0
+  out=$(cd "$p12_wt" && FM_HOME="$p12_home" FM_TASK_ID=t-p12 PATH="$cdir/bin:$PATH" "$PREPUSH_BIN" --base origin/main 2>&1) || rc=$?
+  [ "$rc" -ne 0 ] || fail "F2: exempt-p12 + undeclared Row 2 eval diff must refuse at pre-push: $out"
+  [ ! -e "$hook_log" ] || fail "F2: pre-commit must not run when exempt-p12 fails Row 2 gate"
+
+  # F3: Registered worker worktree rejects spoofed FM_TASK_ID AND unset FM_TASK_ID with forged backdated record-dir, while valid sealed control passes.
+  home="$cdir/f3-home"; repo="$cdir/f3-proj"; wt_w="$home/.pool/slot-w"; forged="$cdir/forged"; rec_w="$home/data/t-w1"
+  mkdir -p "$home/state" "$home/config" "$home/.pool" "$forged" "$rec_w"
+  make_git_repo "$repo"
+  rgit "$repo" checkout -q main
+  printf 'repos: []\n' > "$repo/.pre-commit-config.yaml"
+  rgit "$repo" add .pre-commit-config.yaml
+  GIT_AUTHOR_DATE='1700000000 +0000' GIT_COMMITTER_DATE='1700000000 +0000' rgit "$repo" commit -q -m 'base'
+  rgit "$repo" update-ref refs/remotes/origin/main HEAD
+  base=$(rgit "$repo" rev-parse main)
+  rgit "$repo" worktree add -q "$wt_w" -b fm/t-w1 main
+  mkdir -p "$wt_w/.github/workflows"
+  printf 'name: gate\n' > "$wt_w/.github/workflows/ci.yml"
+  rgit "$wt_w" add .github/workflows/ci.yml
+  GIT_AUTHOR_DATE='1700001000 +0000' GIT_COMMITTER_DATE='1700001000 +0000' rgit "$wt_w" commit -q -m 'row1 change'
+  head=$(rgit "$wt_w" rev-parse HEAD)
+  cat > "$home/state/t-w1.meta" <<META
+kind=ship
+mode=direct-PR
+worktree=$wt_w
+branch=fm/t-w1
+META
+  for tgt_rec in "$forged" "$rec_w"; do
+    printf '# Design\nHarm: irreversible.\n' > "$tgt_rec/design.md"
+    printf '# Case plan\nR1.\n' > "$tgt_rec/case-plan.md"
+    cat > "$tgt_rec/case-plan.json" <<'JSON'
+{"schema":"fm-case-plan.v1","callers":[".github/workflows/ci.yml"],"routes":["CI"],"states":["absent"],"contract_criteria":[{"id":"C1","description":"Gate"}],"required_cases":[{"id":"R1","source":"C1"}],"decision_points":[{"id":"D1","location":".github/workflows/ci.yml::name","branch":"ci"}]}
+JSON
+    local psha dsha csha
+    psha=$(sha256_of "$tgt_rec/case-plan.json"); dsha=$(sha256_of "$tgt_rec/design.md"); csha=$(sha256_of "$cfg")
+    printf '%s  case-plan.json\n' "$psha" > "$tgt_rec/case-plan.sha256"
+    printf 'Model: openai-codex/gpt-6.1-terra\nVerdict: PASS\nPlan-SHA256: %s\nDesign-SHA256: %s\n' "$psha" "$dsha" > "$tgt_rec/pre-code-check.md"
+    python3 - "$tgt_rec" <<'PY'
+import os, sys
+from pathlib import Path
+for n in ("case-plan.json", "case-plan.sha256", "design.md", "pre-code-check.md"):
+    os.utime(Path(sys.argv[1]) / n, (1700000500, 1700000500))
+PY
+    cat > "$tgt_rec/readiness.json" <<JSON
+{"schema":"fm-guard-readiness.v1","tier":"strict","base_sha":"$base","head_sha":"$head","plan_sha256":"$psha","config_sha256":"$csha","harm_record":"design.md:2","author_models":["claude-sonnet-5-5"],"late_plan":false,"late_reason":"","pre_code_probe":{"command":"true","observed":"ok"},"criteria_trace":[{"id":"C1","plan_row":"R1","test_command":"t","observed":"ok","result":"pass"}],"decision_point_faults":[{"decision_id":"D1","location":".github/workflows/ci.yml::name","branch":"ci","fault_kind":"absent","test_command":"t","observed":"ok","result":"pass","control_command":"c","control_observed":"ok"}]}
+JSON
+  done
+
+  # Test both spoofed FM_TASK_ID=bogus AND unset FM_TASK_ID (both with FM_HOME set and unset inside .pool/!) against forged backdated record-dir.
+  rm -f "$hook_log"
+  for env_case in "FM_HOME=$home FM_TASK_ID=bogus" "FM_TASK_ID=bogus" "FM_HOME=$home" ""; do
+    rc=0
+    if [ -n "$env_case" ]; then
+      # shellcheck disable=SC2086 # Intentional split of fixture env vars.
+      out=$(cd "$wt_w" && env -u FM_TASK_ID -u FM_HOME $env_case FM_GUARD_READINESS_CONFIG="$cfg" PATH="$cdir/bin:$PATH" \
+        "$PREPUSH_BIN" --base origin/main --record-dir "$forged" 2>&1) || rc=$?
+    else
+      out=$(cd "$wt_w" && env -u FM_TASK_ID -u FM_HOME FM_GUARD_READINESS_CONFIG="$cfg" PATH="$cdir/bin:$PATH" \
+        "$PREPUSH_BIN" --base origin/main --record-dir "$forged" 2>&1) || rc=$?
+    fi
+    [ "$rc" -ne 0 ] || fail "F3: unsealed forged pre-push ($env_case) must fail closed: $out"
+    [ ! -e "$hook_log" ] || fail "F3: pre-commit must not run on unsealed worker pre-push ($env_case)"
+  done
+
+  # Legitimate sealed control passes under BOTH FM_TASK_ID=t-w1 and env -u FM_TASK_ID!
+  local psha dsha presha sess_f sess_sha
+  psha=$(sha256_of "$rec_w/case-plan.json"); dsha=$(sha256_of "$rec_w/design.md"); presha=$(sha256_of "$rec_w/pre-code-check.md")
+  sess_f="$home/state/t-w1.pre-code-session-r1.jsonl"
+  python3 - "$sess_f" "$psha" "$dsha" <<'PY'
+import json, sys
+p, ps, ds = sys.argv[1:4]
+open(p, "w", encoding="utf-8").write("\n".join([
+    json.dumps({"type": "user", "message": {"role": "user", "content": f"task=t-w1 Plan-SHA256: {ps} Design-SHA256: {ds}"}}),
+    json.dumps({"type": "assistant", "message": {"role": "assistant", "model": "openai-codex/gpt-6.1-terra", "content": [{"type": "text", "text": "PASS"}]}}),
+]) + "\n")
+PY
+  sess_sha=$(sha256_of "$sess_f")
+  cat > "$home/state/t-w1.pre-code-seal.json" <<JSON
+{"schema":"fm-pre-code-seal.v1","task_id":"t-w1","seal_kind":"pre-code","base_sha_at_seal":"$base","head_commits_at_seal":0,"pre_code_clean_worktree":true,"sealed_epoch":1700000500,"case_plan_sha256":"$psha","eval_plan_sha256":"","design_sha256":"$dsha","pre_code_check_sha256":"$presha","round":1,"pre_code_verdict":"PASS","authenticated_served_models":["openai-codex/gpt-6.1-terra"],"session_receipt_path":"$sess_f","session_receipt_sha256":"$sess_sha"}
+JSON
+  rm -f "$hook_log"
+  (cd "$wt_w" && FM_HOME="$home" FM_TASK_ID=t-w1 FM_GUARD_READINESS_CONFIG="$cfg" PATH="$cdir/bin:$PATH" "$PREPUSH_BIN" --base origin/main >/dev/null 2>&1) \
+    || fail "F3: legitimate sealed control with FM_TASK_ID=t-w1 must pass"
+  rm -f "$hook_log"
+  (cd "$wt_w" && env -u FM_TASK_ID -u FM_HOME FM_GUARD_READINESS_CONFIG="$cfg" PATH="$cdir/bin:$PATH" "$PREPUSH_BIN" --base origin/main >/dev/null 2>&1) \
+    || fail "F3: legitimate sealed control with env -u FM_TASK_ID inside .pool/ must pass"
+  [ -s "$hook_log" ] || fail "F3: sealed control must run pre-commit"
+  pass "F2 P12 Row 2/3 pre-push isolation and F3 authoritative worker worktree seal enforcement hold"
+}
+
 fm_test_run_cases \
   test_R2_brief_and_spawn_ship_vs_scout \
   test_R3_diff_classification_dot_paths_and_inventory \
@@ -767,4 +924,5 @@ fm_test_run_cases \
   test_R5_precode_seal_and_append_only_rounds \
   test_R7_hook_surface_and_R8_prepush \
   test_R10_moving_inputs_and_sha256_git \
+  test_F2_p12_isolation_and_F3_worker_prepush_seal \
   -- "$@"

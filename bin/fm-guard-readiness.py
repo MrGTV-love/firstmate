@@ -48,6 +48,7 @@ import time
 import unicodedata
 
 BIN = Path(__file__).resolve().parent
+TRIGGERS_JSON = BIN.parent / ".agents" / "skills" / "agent-skill-trigger-index" / "triggers.json"
 DEFAULT_GUARD_DESIGN_SKILL = Path.home() / ".agents" / "skills" / "guard-design" / "SKILL.md"
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 COMMIT_SHA_RE = re.compile(r"^[0-9a-f]{40}$|^[0-9a-f]{64}$")
@@ -802,8 +803,77 @@ def _extract_design_gate_markers(brief_text):
     return declared
 
 
+_TRIGGERS_ROW_MAP = {
+    "guard-design-gate": "guard",
+    "eval-design-gate": "eval",
+    "hook-design-gate": "hook",
+}
+_FALLBACK_DESIGN_TRIGGERS = {
+    "guard": (
+        r"\bguard-design\b|--guard-design\b|docs/guards/|\.github/(workflows|v3)/|scripts/ci/|triggers\.json|"
+        r"\b(add|change|create|design|establish|fix|harden|modify|refactor|update|tighten|weaken|remove|loosen|enforce|implement|ship|build|write)\b"
+        r"[^\n]{0,80}\b(guards?|ratchets?|enforcement[- ]gates?|merge[- ]gates?|pre-?push|allowlists?|deny[- ]?lists?|baseline)\b",
+        "i",
+    ),
+    "eval": (
+        r"\beval-design\b|--eval-design\b|check_evidence\.py|eval-plan\.json|eval-custody|"
+        r"\b(eval[-_ ]?(suite|plan|scorer|rubric|benchmark|gate)|calibration\s+witness(?:es)?|min_itt_pass_rate)\b|"
+        r"\b(benchmarks?|scorers?|rubrics?)\b[^\n]{0,80}\b(add|build|change|create|design|establish|fix|harden|update|modify|refactor|calibrate|promot(?:e|ion)|gate|regression|ship|tune|write|implement)\b|"
+        r"\b(add|build|change|create|design|establish|fix|harden|update|modify|refactor|calibrate|write|implement|ship|tune|wire)\b"
+        r"[^\n]{0,80}\b(eval(?:uation)?s?\b|benchmarks?|scorers?|rubrics?|evals?/)",
+        "i",
+    ),
+    "hook": (
+        r"\bhook-design\b|--hook-design\b|\.pre-commit-(?:config|hooks)\.ya?ml|\.githooks/|"
+        r"\.(?:claude|codex|cursor|gemini|grok|agents)/hooks(?:\.json|/)|\.claude/(?:settings(?:\.local)?\.json|mods/[^\s]+/hooks/)|"
+        r"\.(?:omp|pi)/extensions/|\.opencode/plugins/|bin/fm-agy-rewake\.sh|"
+        r"\b(add|build|change|create|design|establish|fix|harden|implement|modify|refactor|register|ship|update|wire|write)\b"
+        r"[^\n]{0,80}\b(hooks?|PreToolUse|PostToolUse|SessionStart|SessionEnd|TurnEnd|UserPromptSubmit|rewake|autoarm|hold-release)\b",
+        "i",
+    ),
+}
+
+
+def _load_design_gate_triggers():
+    """Compile Row 1-3 mandatory trigger regexes from triggers.json (or embedded fallback when triggers.json is absent)."""
+    if not os.path.lexists(str(TRIGGERS_JSON)):
+        return {
+            row: re.compile(pat, re.I if "i" in flags else 0)
+            for row, (pat, flags) in _FALLBACK_DESIGN_TRIGGERS.items()
+        }, None
+    try:
+        raw, _ = read_regular_file(TRIGGERS_JSON)
+        doc = strict_json_loads(raw.decode("utf-8"))
+    except (OSError, UnicodeError, ValueError) as exc:
+        return None, f"triggers.json unavailable or invalid: {exc}"
+    if not isinstance(doc, dict) or doc.get("schema") != "fm-mandatory-triggers.v1" or not isinstance(doc.get("triggers"), list):
+        return None, "triggers.json must declare schema 'fm-mandatory-triggers.v1' with a triggers list"
+    compiled = {}
+    for entry in doc["triggers"]:
+        if not isinstance(entry, dict):
+            continue
+        row = _TRIGGERS_ROW_MAP.get(entry.get("id"))
+        if not row:
+            continue
+        pat = entry.get("pattern")
+        flags_raw = entry.get("flags", "")
+        if not isinstance(pat, str) or not pat.strip() or not isinstance(flags_raw, str):
+            return None, f"triggers.json entry {entry.get('id')!r} has invalid pattern or flags"
+        try:
+            compiled[row] = re.compile(pat, re.I if "i" in flags_raw else 0)
+        except re.error as exc:
+            return None, f"triggers.json entry {entry.get('id')!r} failed to compile: {exc}"
+    missing = [tid for tid, row in _TRIGGERS_ROW_MAP.items() if row not in compiled]
+    if missing:
+        return None, f"triggers.json missing required design-gate trigger(s): {', '.join(missing)}"
+    return compiled, None
+
+
 def classify_intake(brief_path, contract_path=None, repo_dir=None, owned_paths=()):
     """Classify a pending ship brief/contract/owned_paths into Rows 1-3 before worktree allocation."""
+    trigger_rxs, trig_err = _load_design_gate_triggers()
+    if trig_err:
+        return {"ok": False, "error": trig_err}
     try:
         brief_bytes, _ = read_regular_file(brief_path)
         brief_text = brief_bytes.decode("utf-8")
@@ -844,10 +914,14 @@ def classify_intake(brief_path, contract_path=None, repo_dir=None, owned_paths=(
         for r in _classify_single_path(np, row1_dyn, row3_dyn, True):
             if np not in matched[r]:
                 matched[r].append(np)
+    for row in ("guard", "eval", "hook"):
+        hit = trigger_rxs[row].search(intake_text)
+        if hit and hit.group(0) not in matched[row]:
+            matched[row].append(hit.group(0))
     path_triggers = (
         ("guard", re.compile(r"\bguard-design\b|--guard-design\b|docs/guards/|\.github/(workflows|v3)/|scripts/ci/|triggers\.json|\b(guard|ratchet|enforcement[- ]plane|enforcement[- ]gate|merge[- ]gate|pre-?push check|allowlist|deny[- ]?list|pre-code seal)\b", re.I)),
-        ("eval", re.compile(r"\beval-design\b|--eval-design\b|check_evidence\.py|eval-plan\.json|eval-custody|review-rubric\.md|cold-verifier-constitution\.md|\b(eval[-_ ]?(suite|plan|scorer|rubric|benchmark|gate)|calibration witness(?:es)?|min_itt_pass_rate|held[-_ ]out (?:corpus|cases|dataset))\b", re.I)),
-        ("hook", re.compile(r"\bhook-design\b|--hook-design\b|\.pre-commit-(?:config|hooks)\.ya?ml|\.githooks/|\.(?:claude|codex|cursor|gemini|grok|agents)/hooks|\.(?:claude/settings|claude/mods/[^/\s]+/hooks)|\.omp/extensions/|\.pi/extensions/|\.opencode/plugins/|bin/fm-agy-rewake\.sh|\b(PreToolUse|PostToolUse|SessionStart|SessionEnd|TurnEnd|UserPromptSubmit|hook handler|harness hook)\b", re.I)),
+        ("eval", re.compile(r"\beval-design\b|--eval-design\b|check_evidence\.py|eval-plan\.json|eval-custody|review-rubric\.md|cold-verifier-constitution\.md|\b(eval[-_ ]?(suite|plan|scorer|rubric|benchmark|gate)|calibration witness(?:es)?|min_itt_pass_rate|held[-_ ]out (?:corpus|cases|dataset))\b|\b(?:a|an|the|new|custom|model|release|eval(?:uation)?)\s+(?:benchmarks?|scorers?|rubrics?)\b|\b(?:benchmark|scorer|rubric)\s+(?:for|suite|harness|runner|pipeline)\b", re.I)),
+        ("hook", re.compile(r"\bhook-design\b|--hook-design\b|\.pre-commit-(?:config|hooks)\.ya?ml|\.githooks/|\.(?:claude|codex|cursor|gemini|grok|agents)/hooks|\.(?:claude/settings|claude/mods/[^/\s]+/hooks)|\.omp/extensions/|\.pi/extensions/|\.opencode/plugins/|bin/fm-agy-rewake\.sh|\b(PreToolUse|PostToolUse|SessionStart|SessionEnd|TurnEnd|UserPromptSubmit|hook handler|harness hook)\b|\b(?:a|an|the|new|custom|pre[- ]?commit|post[- ]?commit|pre[- ]?push|git|harness|claude|codex|omp|pi|opencode|turn[- ]?end|session[- ]?start|session[- ]?end)\s+hooks?\b|\bhooks?\s+(?:to|that|for)\s+(?:intercept|block|deny|enforce|rewake|arm|validate|guard)\b", re.I)),
     )
     for row, rx in path_triggers:
         hit = rx.search(intake_text)
@@ -857,40 +931,124 @@ def classify_intake(brief_path, contract_path=None, repo_dir=None, owned_paths=(
     return {"ok": True, "rows": rows, "declared_scopes": declared, "matched_tokens": matched}
 
 
+def _derive_repo_state_candidates(repo_dir_str, repo_real):
+    cands = []
+    if repo_real:
+        for par in Path(repo_real).parents:
+            if par.name in (".pool", ".treehouse", ".repair-worktrees"):
+                cand = par.parent / "state"
+                if os.path.isdir(str(cand)):
+                    cands.append(cand)
+        if repo_dir_str and git_run(repo_dir_str, "rev-parse", "--is-inside-work-tree").returncode == 0:
+            cd_res = git_run(repo_dir_str, "rev-parse", "--path-format=absolute", "--git-common-dir")
+            if cd_res.returncode == 0 and cd_res.stdout.strip():
+                c_parent = Path(cd_res.stdout.strip()).parent
+                for cand in (c_parent / "state", c_parent.parent.parent / "state" if c_parent.parent.name == "projects" else None):
+                    if cand is not None and os.path.isdir(str(cand)):
+                        cands.append(cand)
+    out, seen = [], set()
+    for c in cands:
+        key = os.path.realpath(str(c))
+        if key not in seen:
+            seen.add(key)
+            out.append(c)
+    return out
+
+
 def _resolve_state_context(args):
-    """Resolve (state_dir, config_dir, task_id, seal_path, meta_path, receipt_path, require_seal)."""
+    """Resolve (state_dir, config_dir, task_id, seal_path, meta_path, receipt_path, require_seal, error)."""
     rdir = Path(args.record_dir)
-    task_id = getattr(args, "task_id", "") or ""
-    explicit_state = getattr(args, "state_dir", "") or ""
-    explicit_meta = getattr(args, "meta_file", "") or ""
-    explicit_seal = getattr(args, "seal_file", "") or ""
-    explicit_receipt = getattr(args, "trusted_eval_receipt", "") or ""
+    arg_tid = (getattr(args, "task_id", "") or "").strip()
+    env_tid = (os.environ.get("FM_TASK_ID") or "").strip()
+    explicit_state = (getattr(args, "state_dir", "") or "").strip()
+    explicit_meta = (getattr(args, "meta_file", "") or "").strip()
+    explicit_seal = (getattr(args, "seal_file", "") or "").strip()
+    explicit_receipt = (getattr(args, "trusted_eval_receipt", "") or "").strip()
     req_seal_flag = bool(getattr(args, "require_seal", False))
+    require_scope = bool(getattr(args, "require_scope", False))
+    repo_dir_str = (getattr(args, "repo_dir", "") or "").strip()
+    repo_real = os.path.realpath(repo_dir_str) if repo_dir_str and os.path.exists(repo_dir_str) else ""
+    in_confined_wt = bool(os.environ.get("FM_WRITE_CONFINEMENT", "").strip()) or (
+        bool(repo_real) and any(seg in (".pool", ".treehouse") for seg in Path(repo_real).parts)
+    )
+
+    env_st = os.environ.get("FM_STATE_OVERRIDE") or (
+        str(Path(os.environ["FM_HOME"]) / "state") if os.environ.get("FM_HOME") else ""
+    )
+    derived_from_record = rdir.parent.name[:-len(".readiness-verified")] if rdir.parent.name.endswith(".readiness-verified") else (
+        rdir.name if rdir.parent.name == "data" else ""
+    )
+    probe_tid = arg_tid or env_tid or derived_from_record
 
     state_dir = Path(explicit_state) if explicit_state else None
     if state_dir is None:
         if rdir.parent.name.endswith(".readiness-verified"):
-            task_id = task_id or rdir.parent.name[:-len(".readiness-verified")]
             state_dir = rdir.parent.parent
         elif rdir.parent.name == "data":
-            task_id = task_id or rdir.name
-            env_st = os.environ.get("FM_STATE_OVERRIDE") or (
-                str(Path(os.environ["FM_HOME"]) / "state") if os.environ.get("FM_HOME") else ""
-            )
             sib_st = rdir.parent.parent / "state"
             if env_st and any(
-                os.path.lexists(str(Path(env_st) / f"{task_id}{suf}"))
+                os.path.lexists(str(Path(env_st) / f"{probe_tid}{suf}"))
                 for suf in (".meta", ".pre-code-seal.json", ".eval-runner-receipt.json", ".readiness-verified")
             ):
                 state_dir = Path(env_st)
             elif os.path.isdir(str(sib_st)):
                 state_dir = sib_st
-            elif env_st and req_seal_flag:
+            elif env_st and (req_seal_flag or arg_tid or env_tid or os.path.isdir(env_st)):
                 state_dir = Path(env_st)
-    if not task_id and rdir.parent.name == "data":
-        task_id = rdir.name
+        elif env_st and (os.path.isdir(env_st) or req_seal_flag or arg_tid or env_tid):
+            state_dir = Path(env_st)
+        else:
+            repo_cands = _derive_repo_state_candidates(repo_dir_str, repo_real)
+            if repo_cands:
+                state_dir = repo_cands[0]
 
-    meta_path = Path(explicit_meta) if explicit_meta else (state_dir / f"{task_id}.meta" if state_dir and task_id else None)
+    context_error = None
+    auth_tid = ""
+    auth_meta = None
+    if not explicit_meta and not require_scope and state_dir is not None and os.path.isdir(str(state_dir)) and repo_real:
+        wt_matches = []
+        for fn in sorted(os.listdir(str(state_dir))):
+            if not fn.endswith(".meta"):
+                continue
+            cand_m = state_dir / fn
+            vals, _ = _read_meta_scopes_strict(cand_m)
+            if not vals:
+                continue
+            mw = vals.get("worktree", "")
+            if mw and os.path.realpath(mw) == repo_real:
+                wt_matches.append((fn[:-5], cand_m))
+        if len(wt_matches) > 1:
+            context_error = f"multiple state/*.meta entries claim worktree {repo_real}"
+        elif len(wt_matches) == 1:
+            auth_tid, auth_meta = wt_matches[0]
+            if arg_tid and arg_tid != auth_tid:
+                context_error = f"--task-id {arg_tid!r} mismatches authoritative worktree task {auth_tid!r}"
+            elif env_tid and env_tid != auth_tid:
+                context_error = f"FM_TASK_ID {env_tid!r} mismatches authoritative worktree task {auth_tid!r}"
+
+    if not context_error and env_tid and arg_tid and env_tid != arg_tid and not explicit_meta and not require_scope:
+        context_error = f"FM_TASK_ID {env_tid!r} mismatches --task-id {arg_tid!r}"
+
+    task_id = auth_tid or arg_tid or env_tid or derived_from_record
+    meta_path = Path(explicit_meta) if explicit_meta else (
+        auth_meta if auth_meta is not None else (state_dir / f"{task_id}.meta" if state_dir and task_id else None)
+    )
+    if (
+        not context_error
+        and not explicit_meta
+        and not require_scope
+        and auth_meta is None
+        and (arg_tid or env_tid)
+        and meta_path is not None
+        and os.path.lexists(str(meta_path))
+        and repo_real
+    ):
+        vals, verr = _read_meta_scopes_strict(meta_path)
+        if verr:
+            context_error = verr
+        elif vals and vals.get("worktree") and os.path.realpath(vals["worktree"]) != repo_real:
+            context_error = f"task {task_id!r} metadata belongs to worktree {vals['worktree']!r}, not {repo_real!r}"
+
     seal_path = Path(explicit_seal) if explicit_seal else (state_dir / f"{task_id}.pre-code-seal.json" if state_dir and task_id else None)
     receipt_path = Path(explicit_receipt) if explicit_receipt else (state_dir / f"{task_id}.eval-runner-receipt.json" if state_dir and task_id else None)
     config_dir = Path(os.environ["FM_CONFIG_OVERRIDE"]) if os.environ.get("FM_CONFIG_OVERRIDE") else (
@@ -902,6 +1060,9 @@ def _resolve_state_context(args):
         req_seal_flag
         or explicit_seal
         or explicit_meta
+        or bool(arg_tid)
+        or bool(env_tid)
+        or in_confined_wt
         or (meta_path is not None and os.path.lexists(str(meta_path)))
         or (seal_path is not None and os.path.lexists(str(seal_path)))
     )
@@ -913,6 +1074,7 @@ def _resolve_state_context(args):
         "seal_path": seal_path,
         "receipt_path": receipt_path,
         "require_seal": seal_needed,
+        "error": context_error,
     }
 
 
@@ -950,17 +1112,6 @@ def resolve_active_rows(args, record_dir, repo_dir, merge_base, head, snap_fn, m
     if hook_err:
         return False, True, set(), {}, [hook_err]
 
-    if args.auto and scope_token == "exempt-p12" and eval_token != "strict" and hook_token != "strict":
-        return True, False, set(), {"guard": scope_token, "eval": eval_token, "hook": hook_token}, []
-
-    readiness_snap = snap_fn("readiness")
-    has_readiness = readiness_snap[0]
-    require_scope = bool(getattr(args, "require_scope", False))
-    if require_scope and not has_readiness and scope_token not in VALID_SCOPES and eval_token != "strict" and hook_token != "strict":
-        return False, True, set(), {}, [
-            "cross-home landing requires originating readiness_dir with readiness.json or explicit guard_design_scope=standard|exempt-p12"
-        ]
-
     diff_info = classify_diff_paths(repo_dir, merge_base, head)
     if not diff_info.get("ok"):
         return False, True, set(), {}, [diff_info.get("error") or "diff classification failed"]
@@ -982,17 +1133,30 @@ def resolve_active_rows(args, record_dir, repo_dir, merge_base, head, snap_fn, m
 
     eval_plan_exists = os.path.lexists(str(Path(record_dir) / "eval-plan.json"))
     active = set()
-    if scope_token == "strict" or "guard" in diff_rows or strict_reg_diff:
+    if scope_token != "exempt-p12" and (scope_token == "strict" or "guard" in diff_rows or strict_reg_diff):
         active.add("guard")
     if eval_token == "strict" or "eval" in diff_rows or eval_plan_exists:
         active.add("eval")
     if hook_token == "strict" or "hook" in diff_rows:
         active.add("hook")
+
+    # P12 exempts only Row 1 (guard-design); never suppress Row 2 or Row 3 diff gates or readiness checks when active.
+    if args.auto and scope_token == "exempt-p12" and not active:
+        return True, False, set(), {"guard": scope_token, "eval": eval_token, "hook": hook_token, "diff": diff_info}, []
+
+    readiness_snap = snap_fn("readiness")
+    has_readiness = readiness_snap[0]
+    require_scope = bool(getattr(args, "require_scope", False))
+    if require_scope and not has_readiness and scope_token not in VALID_SCOPES and eval_token != "strict" and hook_token != "strict":
+        return False, True, set(), {}, [
+            "cross-home landing requires originating readiness_dir with readiness.json or explicit guard_design_scope=standard|exempt-p12"
+        ]
+
     if has_readiness and not active:
         active.add("guard")
 
     if args.auto and not active:
-        return True, False, set(), {"guard": scope_token, "eval": eval_token, "hook": hook_token}, []
+        return True, False, set(), {"guard": scope_token, "eval": eval_token, "hook": hook_token, "diff": diff_info}, []
     if not args.auto and not active:
         active.add("guard")
     return True, True, active, {"guard": scope_token, "eval": eval_token, "hook": hook_token, "diff": diff_info}, []
@@ -2445,22 +2609,14 @@ def run_check(args):
         }
 
     ctx = _resolve_state_context(args)
+    if ctx.get("error"):
+        return build_result(False, True, [ctx["error"]], watch_keys=())
     if getattr(args, "require_scope", False) and not getattr(args, "meta_file", ""):
         meta_vals, meta_err = {}, None
     else:
         meta_vals, meta_err = _read_meta_scopes_strict(ctx["meta_path"])
         if meta_err:
             return build_result(False, True, [meta_err], watch_keys=())
-
-    # Fast exempt-p12 opt-out before reading readiness files or running git diffs.
-    if args.auto:
-        early_tok, early_err = parse_scope_token(getattr(args, "scope", "") or (meta_vals or {}).get("guard_design_scope", ""))
-        if early_err:
-            return build_result(False, True, [early_err], watch_keys=())
-        early_eval = (getattr(args, "eval_scope", "") or (meta_vals or {}).get("eval_design_scope", "")).strip().lower()
-        early_hook = (getattr(args, "hook_scope", "") or (meta_vals or {}).get("hook_design_scope", "")).strip().lower()
-        if early_tok == "exempt-p12" and early_eval != "strict" and early_hook != "strict":
-            return build_result(True, False, [], watch_keys=())
 
     for label, ref in (("base", base), ("head", head)):
         if git_run(repo_dir, "cat-file", "-e", f"{ref}^{{commit}}").returncode != 0:
@@ -2473,16 +2629,17 @@ def run_check(args):
     ok_res, in_scope, active_rows, _, row_reasons = resolve_active_rows(
         args, record_dir, repo_dir, merge_base, head, get_snap, meta_vals=meta_vals
     )
+    ok_watch = ("readiness",) if "readiness" in start_digests else ()
     if not ok_res:
-        return build_result(False, True, row_reasons, watch_keys=("readiness",))
+        return build_result(False, True, row_reasons, watch_keys=ok_watch)
     if not in_scope:
         if not getattr(args, "freeze_snapshot", ""):
             snap_reasons = verify_readiness_snapshot(
                 ctx, repo_dir, record_dir, base, merge_base, head, active_rows, meta_vals
             )
             if snap_reasons:
-                return build_result(False, True, snap_reasons, watch_keys=("readiness",))
-        return build_result(True, False, [], watch_keys=("readiness",), active_rows=active_rows)
+                return build_result(False, True, snap_reasons, watch_keys=ok_watch)
+        return build_result(True, False, [], watch_keys=ok_watch, active_rows=active_rows)
 
     readiness_snap = get_snap("readiness")
     plan_snap = get_snap("case_plan")

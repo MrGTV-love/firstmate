@@ -1712,11 +1712,6 @@ def verify_non_repair_readiness(home, task, url, sha, base, side, meta, view=Non
         guard_sc = scopes.get("guard_design_scope", "")
         eval_sc = scopes.get("eval_design_scope", "")
         hook_sc = scopes.get("hook_design_scope", "")
-        if guard_sc == "exempt-p12" and eval_sc != "strict" and hook_sc != "strict":
-            res, _, err = check_guard_readiness(home, task, worktree, base, sha, author_families)
-            if err:
-                return {"ok": False, "error": err}
-            return {"ok": True, "in_scope": False, "parsed": res}
 
         rv_dir = home.state / f"{task}.readiness-verified"
         rv_created = not os.path.lexists(str(rv_dir))
