@@ -316,10 +316,41 @@ fm_task_copy_preserve() {  # <project> <task> <copy> <write> [<nested-copy>...]
 # rejected path failed, both for refusal messages.
 FM_TASK_COPY_TOP=
 FM_TASK_COPY_REASON=
+FM_TASK_COPY_PROVIDER=
+fm_task_copy_provider() {
+  local raw=${FM_WORKSPACE_PROVIDER:-}
+  FM_TASK_COPY_PROVIDER=
+  case "$raw" in
+    ''|treehouse) FM_TASK_COPY_PROVIDER=treehouse ;;
+    custody-cow) FM_TASK_COPY_PROVIDER=custody-cow ;;
+    *)
+      FM_TASK_COPY_REASON="unsupported FM_WORKSPACE_PROVIDER '$raw' (expected treehouse or custody-cow); workspace isolation refused"
+      return 1
+      ;;
+  esac
+}
+
+fm_task_copy_verify_filesystem() {  # <path>
+  local target=$1 helper="$FM_TASK_COPY_LIB_DIR/fm_workspace_custody.py" out
+  if [ ! -f "$helper" ] || [ -L "$helper" ]; then
+    FM_TASK_COPY_REASON="workspace custody helper '$helper' is missing or symlinked; filesystem verification refused"
+    return 1
+  fi
+  if ! command -v python3 >/dev/null 2>&1; then
+    FM_TASK_COPY_REASON="python3 is unavailable; workspace custody verification refused"
+    return 1
+  fi
+  if ! out=$(python3 "$helper" --verify-mount "$target" 2>&1); then
+    FM_TASK_COPY_REASON=${out:-"filesystem verification failed for '$target'; workspace custody refused"}
+    return 1
+  fi
+}
+
 fm_task_copy_isolated() {  # <path> <project>
   local path=$1 project=$2 wt_real wt_top_real wt_git_dir proj_real proj_common
   FM_TASK_COPY_TOP=
   FM_TASK_COPY_REASON=
+  fm_task_copy_provider || return 1
   wt_real=
   if ! wt_real=$(cd "$path" 2>/dev/null && pwd -P); then
     wt_real=
@@ -369,6 +400,7 @@ fm_task_copy_isolated() {  # <path> <project>
     FM_TASK_COPY_REASON="it is the repository's primary checkout (its git dir is the project's common git dir)"
     return 1
   fi
+  [ "$FM_TASK_COPY_PROVIDER" != custody-cow ] || fm_task_copy_verify_filesystem "$wt_real" || return 1
   return 0
 }
 
