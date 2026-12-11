@@ -981,6 +981,13 @@ test_turnend_guard_agy_unacked_repeat_breaker() {
   decision=$(printf '%s' "$out" | jq -r '.decision // empty' 2>/dev/null)
   assert_equals "continue" "$decision" "advancing wake-queue head must reset the breaker"
 
+  # Clearing the queue removes state/.agy-unacked-loop so future wakes are never suppressed.
+  rm -f "$dir/state/.wake-queue"
+  out=$(run_agy_stop "$dir" "$payload")
+  decision=$(printf '%s' "$out" | jq -r '.decision // empty' 2>/dev/null)
+  assert_equals "continue" "$decision" "empty wake-queue must still deliver actionable wake"
+  [ ! -e "$dir/state/.agy-unacked-loop" ] || fail "empty wake-queue must clear state/.agy-unacked-loop"
+
   pass "fm-turnend-guard-agy: repeated identical unacked wakes yield cleanly instead of hot-looping"
 }
 

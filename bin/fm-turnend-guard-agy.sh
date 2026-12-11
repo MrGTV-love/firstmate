@@ -112,6 +112,7 @@ fi
 
 if ! fm_supervision_needed "$STATE"; then
   fm_agy_repair_budget_reset_when "$STATE" fm_agy_not fm_supervision_needed "$STATE"
+  rm -f "$STATE/.agy-unacked-loop" 2>/dev/null || true
   allow_stop
 fi
 
@@ -245,6 +246,7 @@ done
 # The need may have vanished while parked: nothing left to supervise.
 if ! fm_supervision_needed "$STATE"; then
   fm_agy_repair_budget_reset_when "$STATE" fm_agy_not fm_supervision_needed "$STATE"
+  rm -f "$STATE/.agy-unacked-loop" 2>/dev/null || true
   allow_stop
 fi
 
