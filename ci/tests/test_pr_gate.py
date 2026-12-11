@@ -66,6 +66,44 @@ class TestPrGateCore(unittest.TestCase):
         # Every unit assigned exactly once
         linux_ids = [u for s in linux for u in s["units"]]
         self.assertEqual(sorted(linux_ids), sorted(u["id"] for u in units))
+        # Concurrent pull_request runs cap macOS shards at PR_MAX_MACOS_SHARDS=2
+        # so total PR jobs stay <= 16 (4 fixed + 8 Linux + 2 macOS = 14) without
+        # starving GitHub's ~4-slot macOS pool.
+        pr_macos = pr_gate.lpt_pack_shards(units, pr_gate.PR_MAX_MACOS_SHARDS, pr_gate.MACOS_TARGET_WORKER_S)
+        self.assertEqual(pr_gate.PR_MAX_MACOS_SHARDS, 2)
+        self.assertLessEqual(len(pr_macos), 2)
+        self.assertLessEqual(4 + len(linux) + len(pr_macos), 16)
+        pr_macos_ids = [u for s in pr_macos for u in s["units"]]
+        self.assertEqual(sorted(pr_macos_ids), sorted(u["id"] for u in units))
+
+    def test_build_plan_caps_macos_shards_on_pull_request_only(self):
+        from unittest import mock
+        fake_git = {
+            "base_ref": "HEAD",
+            "merge_base": "a" * 40,
+            "pr_head_sha": "b" * 40,
+            "tested_tree": "c" * 40,
+            "head_is_dirty": False,
+        }
+        # Exercise real load_weight_hints, select_changed_tests, build_changed_units,
+        # lpt_pack_shards, and check_merge_group_budget on a real heavy suite.
+        with mock.patch.object(pr_gate, "resolve_git_identity", return_value=fake_git), \
+             mock.patch.object(
+                 pr_gate,
+                 "list_changed_files",
+                 return_value=["tests/fm-slack-watch-edge.test.sh"],
+             ):
+            with mock.patch.dict(os.environ, {"GITHUB_EVENT_NAME": "pull_request"}, clear=False):
+                pr_plan = pr_gate.build_plan(REPO_ROOT, None, False)
+            with mock.patch.dict(os.environ, {"GITHUB_EVENT_NAME": "merge_group"}, clear=False):
+                mg_plan = pr_gate.build_plan(REPO_ROOT, None, False)
+        self.assertEqual(len(pr_plan["macos_shards"]), 2)
+        self.assertGreater(len(mg_plan["macos_shards"]), 2)
+        self.assertLessEqual(len(mg_plan["macos_shards"]), 8)
+        self.assertLessEqual(4 + len(pr_plan["linux_shards"]) + len(pr_plan["macos_shards"]), 16)
+        pr_ids = sorted(u for s in pr_plan["macos_shards"] for u in s["units"])
+        mg_ids = sorted(u for s in mg_plan["macos_shards"] for u in s["units"])
+        self.assertEqual(pr_ids, mg_ids)
 
     def test_macos_calibration_splits_medium_and_heavy_linux_workloads(self):
         self.assertEqual(pr_gate.MACOS_TARGET_WORKER_S, 180.0)
