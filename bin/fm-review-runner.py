@@ -28,7 +28,7 @@ pack's dod-items.txt. Every staged file is written read-only from the bytes read
 tracked checkout, the staged directories and source/ tree are read-only, and the runner keeps each file's sha256;
 only the scratch root stays writable, for review.md. The harness starts there in a new session with an allow-listed
 environment (no GIT_* variable, no proxy setting that carries user:password@, and no credential the harness
-does not read from its own login), a fixed tool list with no subagent, web or other-model tool, and never
+does not read from its own login), a fixed read-only tool list with no shell, subagent, web or other-model tool, and never
 with --add-dir:
   claude: launched through fm_claude_launcher_select (config/claude-launcher) in print mode with
           --setting-sources project,local, so no user-level skill, setting, rule or CLAUDE.md loads, and a
@@ -79,7 +79,8 @@ RUBRIC = REPO / "docs" / "review-rubric.md"
 CONSTITUTION = REPO / "docs" / "cold-verifier-constitution.md"
 DOD_REGISTRY = BIN / "fm-dod-registry.py"
 EMPTY_TREE_SHA1 = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
-TOOLS = ("Read", "Write", "Edit", "Glob", "Grep", "Bash", "Skill")
+TOOLS = ("Read", "Write", "Edit", "Glob", "Grep", "Skill")
+SHELL_TOOLS = frozenset({"bash", "shell", "exec", "pwsh", "run_command"})
 KEEP_ENV = ("HOME", "PATH", "USER", "LOGNAME", "SHELL", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR", "TZ",
             "XDG_CONFIG_HOME", "TEAMCLAUDE_CONFIG", "CLAUDE_CONFIG_DIR", "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY",
             "https_proxy", "http_proxy", "no_proxy", "SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS")
@@ -213,6 +214,35 @@ class Claude:
         return served_models(served_name((e.get("message") or {}).get("model")) for e in entries
                              if e.get("type") == "assistant" and not e.get("isSidechain"))
 
+    @staticmethod
+    def shell_calls(entries):
+        blocked_ids = set()
+        for entry in entries:
+            if entry.get("type") != "user":
+                continue
+            content = (entry.get("message") or {}).get("content")
+            if not isinstance(content, list):
+                continue
+            for block in content:
+                if not isinstance(block, dict) or block.get("type") != "tool_result" or not block.get("is_error"):
+                    continue
+                text = str(block.get("content") or "").strip()
+                if text.startswith("<tool_use_error>") and ("No such tool available:" in text or "disabled for this session" in text):
+                    tid = block.get("tool_use_id")
+                    if tid:
+                        blocked_ids.add(tid)
+        found = []
+        for entry in entries:
+            message = entry.get("message") or {}
+            if entry.get("type") != "assistant" or not isinstance(message.get("content"), list):
+                continue
+            for block in message["content"]:
+                if (isinstance(block, dict) and block.get("type") == "tool_use"
+                        and str(block.get("name", "")).lower() in SHELL_TOOLS
+                        and block.get("id") not in blocked_ids):
+                    found.append(str(block.get("name")))
+        return found
+
 
 class Omp:
     load = f"read skill://{SKILL}"
@@ -234,7 +264,7 @@ class Omp:
         return (["omp", "-p", "--cwd", str(scratch), "--session-dir", str(self.sessions), "--model", model,
                  *(["--thinking", effort] if effort else []), "--config", str(REPO / ".omp" / "fm-no-helpers-overlay.yml"),
                  "--config", str(self.overlay), "--no-extensions", "--no-rules", "--no-context-files", "--no-title",
-                 "--auto-approve", "--skills", SKILL, "--tools", "read,bash,write,edit,grep,glob", prompt],
+                 "--auto-approve", "--skills", SKILL, "--tools", "read,write,edit,grep,glob", prompt],
                 {**clean_env(), "OMP_SKIP_SETUP": "1"})
 
     def record(self, output=""):
@@ -262,6 +292,18 @@ class Omp:
     def served(entries):
         return served_models(served_name(m.get("model"), m.get("provider"))
                              for m in (e.get("message") or {} for e in entries) if m.get("role") == "assistant")
+
+    @staticmethod
+    def shell_calls(entries):
+        found = []
+        for entry in entries:
+            message = entry.get("message") or {}
+            if message.get("role") != "assistant" or not isinstance(message.get("content"), list):
+                continue
+            for block in message["content"]:
+                if isinstance(block, dict) and block.get("type") == "toolCall" and str(block.get("name", "")).lower() in SHELL_TOOLS:
+                    found.append(str(block.get("name")))
+        return found
 
 
 class Agy:
@@ -343,6 +385,20 @@ class Agy:
         return served_models(served_name(e.get("model")) for e in entries
                              if e.get("type") == "PLANNER_RESPONSE" and e.get("source") == "MODEL")
 
+    @staticmethod
+    def shell_calls(entries):
+        found = []
+        for entry in entries:
+            if entry.get("type") != "PLANNER_RESPONSE" or entry.get("source") != "MODEL":
+                continue
+            tool_calls = entry.get("tool_calls")
+            if not isinstance(tool_calls, list):
+                continue
+            for tc in tool_calls:
+                if isinstance(tc, dict) and str(tc.get("name", "")).lower() in SHELL_TOOLS:
+                    found.append(str(tc.get("name")))
+        return found
+
 
 class Dsh:
     load = f"read .claude/skills/{SKILL}/SKILL.md"
@@ -362,6 +418,9 @@ class Dsh:
             {"id": "tool-subagent", "disabled": True},
             {"id": "tool-subagent-control", "disabled": True},
             {"id": "tool-subagent-list-agents", "disabled": True},
+            {"id": "tool-bash", "disabled": True},
+            {"id": "tool-pwsh", "disabled": True},
+            {"id": "tool-jobs", "disabled": True},
         ]
         self.patch.write_text(json.dumps(patch_doc) + "\n", encoding="utf-8")
         env = {**clean_env(), "DSH_PERMISSION_MODE": "danger-full-access", "DSH_TUI_NO_LAUNCHPAD": "1"}
@@ -440,6 +499,17 @@ class Dsh:
             names.append(served_name(src.get("model"), provider))
         return served_models(names)
 
+    @staticmethod
+    def shell_calls(entries):
+        found = []
+        for entry in entries:
+            if entry.get("type") != "tool/call":
+                continue
+            name = str((entry.get("data") or {}).get("name", ""))
+            if name.lower() in SHELL_TOOLS:
+                found.append(name)
+        return found
+
 
 HARNESSES = {"claude": Claude, "omp": Omp, "agy": Agy, "dsh": Dsh}
 
@@ -516,7 +586,9 @@ def prompt(harness, url, head, digest, closure, has_source=False, has_records=Fa
         "- cold-verifier-constitution.md lists the empirically mined rejection rules (CV-01..CV-12); cite any triggered rule id in your findings.",
         "Never grade a mandatory item Passed when the evidence needed to verify it is absent from this directory:"
         " grade that item Unverified, return VERDICT: INCOMPLETE, and name the missing evidence so the lane holds it.",
-        "Review only: change nothing but review.md, and do not ask another model or agent to read for you.",
+        "Review only: change nothing but review.md, run no shell commands or test suites"
+        " (grade strictly from pr.diff, source/, ci-evidence.md, and staged evidence),"
+        " and do not ask another model or agent to read for you.",
         "Write your report to review.md in exactly the format report-format.md gives.",
     ) if line)
 
@@ -789,6 +861,11 @@ def review(argv):
             return 3
         if entries is None:
             print(f"fm-review-runner: no skill receipt: no session record for the read by {model}", file=sys.stderr)
+            return 3
+        shell_used = harness.shell_calls(entries)
+        if shell_used:
+            print(f"fm-review-runner: no skill receipt: read-only reviewer invoked shell tool(s) ({', '.join(shell_used[:5])}); "
+                  f"Stage 2 review must grade diff and CI evidence read-only without running test suites ({record})", file=sys.stderr)
             return 3
         paths = harness.loads(entries)
         skill_dir = scratch / harness.skill_root / SKILL
@@ -1070,6 +1147,11 @@ def standalone_review(argv):
             return 3
         if entries is None:
             print(f"fm-review-runner: no skill receipt: no session record for the read by {model_id}", file=sys.stderr)
+            return 3
+        shell_used = harness.shell_calls(entries)
+        if shell_used:
+            print(f"fm-review-runner: no skill receipt: read-only reviewer invoked shell tool(s) ({', '.join(shell_used[:5])}); "
+                  f"Stage 2 review must grade diff and CI evidence read-only without running test suites ({session_file})", file=sys.stderr)
             return 3
         paths = harness.loads(entries)
         skill_dir = scratch / harness.skill_root / SKILL
