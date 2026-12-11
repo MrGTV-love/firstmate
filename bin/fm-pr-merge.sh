@@ -1236,16 +1236,23 @@ NONZERO_EXIT_RE = re.compile(
 )
 GATE_KEYWORD_RE = re.compile(r"\b(?:raise|assert|die|fail|deny|block|enforce|require_[A-Za-z0-9_]+|refu" + r"s(?:e|ed|es))\b")
 GATE_CALL_RE = re.compile(
-    r"(?<![A-Za-z0-9_])(?:bin/fm-[A-Za-z0-9_-]*(?:guard|lint|gate|verify|audit|check)[A-Za-z0-9_.-]*|"
+    r"(?<![A-Za-z0-9_])(?:bin/fm-[A-Za-z0-9_-]*(?:guard|lint|gate|verify)[A-Za-z0-9_.-]*|"
     r"[a-z0-9_]*(?:guard|lint|gate|verify|audit)[a-z0-9_]*(?:\s*\(|\s+[^=]|\s*$)|"
     r"check_[a-z0-9_]+(?:\s*\(|\s+[^=]|\s*$))"
 )
 EXPLICIT_GATE_SCRIPT_RE = re.compile(
-    r"(?:bin/|\$SCRIPT_DIR/|scripts/ci/|tools/)"
-    r"(?:fm-[A-Za-z0-9_.-]*(?:guard|lint|gate|verify|audit|check|defaults|correct|sweep|"
-    r"prepush|test-run|review-record|enforcement-plane|pr-merge|pr-auto-review|pr-check|"
-    r"test-size|doc-audience|fast-guards|pr-guards|duration)[A-Za-z0-9_.-]*|"
-    r"[A-Za-z0-9_.-]*(?:guard|lint|gate|verify|audit|check)[A-Za-z0-9_.-]*)\.(?:sh|py)\b"
+    r"(?:(?:bin|\$SCRIPT_DIR|scripts/ci|tools)/"
+    r"(?:fm-(?:fast-guards|pr-guards|guard-[A-Za-z0-9_-]+|test-size-guard|status-cap-guard|stow-guard|"
+    r"mem-guard|proc-guard|turnend-guard(?:-[A-Za-z0-9_-]+)?|jev-guard(?:-hook)?|"
+    r"defaults-lint|correct-lint|sweep-config-lint|lint(?:-workflows)?|"
+    r"doc-audience-check|prepush-check|pr-check|startup-growth-check|premise-redesign-check|"
+    r"arm-pretool-check|procevent-posttool-check|"
+    r"enforcement-plane|pr-merge|pr-auto-review|review-record|review-runner|"
+    r"test-fixed-waits|git-secrets|main-checkout-hook|write-confinement)|"
+    r"[A-Za-z0-9_.-]*(?:guard|guards|lint|gate|verify)[A-Za-z0-9_.-]*)\.(?:sh|py)\b|"
+    r"(?:bin|\$SCRIPT_DIR)/fm-test-run\.sh\s+[^\n]*--check-coverage\b|"
+    r"(?:bin|\$SCRIPT_DIR)/fm-duration\.py\s+[^\n]*\bcheck-literals\b|"
+    r"ci/pr-gate\.py\b)"
 )
 NONTERM_LOG_RE = re.compile(
     r"^(?:(?:then|else|elif|do|!)\s+)*"

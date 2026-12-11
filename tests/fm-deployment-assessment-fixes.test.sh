@@ -789,13 +789,13 @@ YAML
   assert_blocked_rl "$cpylog" "py logging-only deletion" "PR removes no check, gate, guard"
 
   local cfmt; cfmt=$(da_make_rl_case t04-non-gate-fmt)
-  printf '#!/usr/bin/env bash\nset -eu\nbash bin/fm-format.sh\nexit 1\n' > "$cfmt/wt/bin/fm-demo-guard.sh"
-  git -C "$cfmt/wt" add bin/fm-demo-guard.sh && git -C "$cfmt/wt" -c user.name=da -c user.email=da@example.invalid commit -q -m "base fmt"
+  printf '#!/usr/bin/env bash\nset -eu\nbash bin/fm-format.sh\nbash bin/fm-copy-sweep.sh\nexit 1\n' > "$cfmt/wt/bin/fm-demo-guard.sh"
+  git -C "$cfmt/wt" add bin/fm-demo-guard.sh && git -C "$cfmt/wt" -c user.name=da -c user.email=da@example.invalid commit -q -m "base fmt+copy-sweep"
   git -C "$cfmt/wt" branch -f main HEAD && git -C "$cfmt/wt" update-ref refs/remotes/origin/main HEAD && git -C "$cfmt/wt" rev-parse HEAD > "$cfmt/github-base"
   printf '#!/usr/bin/env bash\nset -eu\nexit 1\n' > "$cfmt/wt/bin/fm-demo-guard.sh"
-  git -C "$cfmt/wt" add bin/fm-demo-guard.sh && git -C "$cfmt/wt" -c user.name=da -c user.email=da@example.invalid commit -q -m "rm fm-format only"
+  git -C "$cfmt/wt" add bin/fm-demo-guard.sh && git -C "$cfmt/wt" -c user.name=da -c user.email=da@example.invalid commit -q -m "rm fm-format+copy-sweep only"
   da_publish_rl "$cfmt" '[]'
-  assert_blocked_rl "$cfmt" "non-gate helper fm-format removal" "PR removes no check, gate, guard"
+  assert_blocked_rl "$cfmt" "non-gate helpers fm-format & fm-copy-sweep removal" "PR removes no check, gate, guard"
 
   local clogok; clogok=$(da_make_rl_case t04-log-real-rm)
   printf '#!/usr/bin/env bash\nset -eu\nlog() { printf '\''%%s\\n'\'' "$*" >&2; }\nlog "refuse"\n' > "$clogok/wt/bin/fm-demo-guard.sh"
@@ -932,6 +932,8 @@ try:
                 raise AssertionError(f"dynamic gate/dir prose must fail closed ({kw}): {bad_scope!r}")
             except ep.EnforcementPlaneError as exc:
                 assert exc.code == "CONTRACT_SCOPE_AMBIGUOUS"
+    assert ep.parse_contract_scope_bytes(b"- Scope: Update `tools/app.py` and other prose.\n", repo_root=proj) == ([], [])
+    assert ep.parse_contract_scope_bytes(b"- Scope: Update `tools/app.py` and other prose.\n") == ([], [])
     assert ep.parse_contract_scope_bytes(b"- Scope: Update `src/app.py` and helper copy.\n", repo_root=proj) == ([], [])
     assert ep.parse_contract_scope_bytes(b"- Scope: Update `src/app.py` and helper copy.\n") == ([], [])
 finally:

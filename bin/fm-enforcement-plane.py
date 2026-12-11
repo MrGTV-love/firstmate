@@ -1320,7 +1320,7 @@ def _assert_non_protected_prose_safe(
         if re.search(rf"(?<![a-z0-9_-]){re.escape(gp)}(?:/|\b)", prose_low):
             raise strict_err
     for d in sorted(enclosing_non_root):
-        if re.search(rf"(?<![a-z0-9_.-]){re.escape(d)}/", prose_low):
+        if re.search(rf"(?<![a-z0-9_.-]){re.escape(d)}/(?!(?:[a-z0-9_-]|\.[a-z0-9_-]))", prose_low):
             raise strict_err
     for tok, was_bt in _tokenize_scope_text(scope_text, strict_mode=False):
         raw = tok if was_bt else tok.strip("()[]{}\"'")
