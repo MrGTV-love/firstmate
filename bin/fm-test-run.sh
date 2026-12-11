@@ -519,8 +519,9 @@ refuse_local_sweep() {
       die "refused: local broad test sweep (--$MODE, $script_count script(s)) is disabled outside CI because exact-head CI is the regression evidence; run only targeted scripts (bash bin/fm-test-run.sh tests/<subject>.test.sh), inspect with --list --$MODE, or push for CI$override_hint"
       ;;
     scripts)
-      if [ "$script_count" -gt 8 ]; then
-        die "refused: local broad test sweep ($script_count explicit script(s)) is disabled outside CI because exact-head CI is the regression evidence; run only targeted touched scripts (<=8 per invocation) or push for CI$override_hint"
+      local explicit_count=${EXPLICIT_SCRIPT_COUNT:-$script_count}
+      if [ "$explicit_count" -gt 8 ]; then
+        die "refused: local broad test sweep ($explicit_count explicit script(s)) is disabled outside CI because exact-head CI is the regression evidence; run only targeted touched scripts (<=8 per invocation) or push for CI$override_hint"
       fi
       ;;
   esac
@@ -3460,8 +3461,12 @@ case "${MODE:-}" in
     # Normalize and re-add through add_script for consistent paths.
     raw=("${SCRIPTS[@]+"${SCRIPTS[@]}"}")
     SCRIPTS=()
+    EXPLICIT_SCRIPT_COUNT=0
     for s in "${raw[@]}"; do
       add_script "$s"
+    done
+    for _s in ${SCRIPTS[@]+"${SCRIPTS[@]}"}; do
+      EXPLICIT_SCRIPT_COUNT=$((EXPLICIT_SCRIPT_COUNT + 1))
     done
     SELECTION_DESC="scripts"
     ;;

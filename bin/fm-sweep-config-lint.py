@@ -26,7 +26,7 @@ LIST_FLAGS = re.compile(r"(?:^|\s)--(?:list|list-scheduled|list-lanes|check-cove
 TEST_WILDCARD = re.compile(r"(?:^|[\s'\"`/])tests/[A-Za-z0-9._-]*\*[A-Za-z0-9._*-]*\.test\.sh\b")
 ALLOW_OVERRIDE_RE = re.compile(r"\bFM_TEST_ALLOW_LOCAL_SWEEP\s*=\s*1\b")
 DOCKER_SWEEP_RE = re.compile(
-    r"\bdocker(?:[\s-]+compose)?\b[^\n;|&]*(?:\b(?:pytest|unittest|parity|shard|integration|e2e|vitest|jest|tests?)\b|run[-_]?tests?)",
+    r"\bdocker(?:[\s-]+compose)?\b[^\n;|&]*(?:(?:^|[\s/_.-])(?:pytest|unittest|parity|shard|integration|e2e|vitest|jest|tests?)(?:$|[\s/_.:-])|run[-_]?tests?)",
     re.I,
 )
 EXPLICIT_TEST_PATH_RE = re.compile(r"(?:^|[\s'\"`/])tests/[A-Za-z0-9._/-]+\.test\.sh\b")

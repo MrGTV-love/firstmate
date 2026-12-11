@@ -165,7 +165,20 @@ PY
   out=$(python3 "$LINT" --root "$repo" --base main 2>&1) || rc=$?
   [ "$rc" -eq 1 ] || fail "expected exit 1 on TOOLS += (\"Bash\",), got $rc: $out"
 
-  # Green case: read-only tools without Bash/bash pass.
+  # Red case: non-literal Omp --tools (even named `tools`) must fail closed outside class Claude.
+  cat >"$repo/bin/fm-review-runner.py" <<'PY'
+TOOLS = ("Read", "Write", "Edit", "Glob", "Grep", "Skill")
+class Omp:
+    def command(self):
+        tools = "read,bash"
+        return ["omp", "--tools", tools]
+PROMPT = "Protected classes are destructive, irreversible, and security-sensitive."
+PY
+  rc=0
+  out=$(python3 "$LINT" --root "$repo" --base main 2>&1) || rc=$?
+  [ "$rc" -eq 1 ] || fail "expected exit 1 on non-literal Omp --tools variable, got $rc: $out"
+
+  # Green case: read-only tools without Bash/bash pass (including Claude's tools variable).
   cat >"$repo/bin/fm-review-runner.py" <<'PY'
 TOOLS = ("Read", "Write", "Edit", "Glob", "Grep", "Skill")
 OMP_CMD = ["--tools", "read,write,edit,grep,glob"]
@@ -285,6 +298,20 @@ YAML
     *'.github/workflows/ci.yml:4: heavy rolling-main workflow defines pull_request'*) ;;
     *) fail "expected error on line 4 for multiline flow pull_request, got: $out" ;;
   esac
+
+  # Red case: bot-attributed approved-by=github-actions[bot] must fail.
+  cat >"$repo/.github/workflows/ci.yml" <<'YAML'
+name: CI
+on:
+  push:
+    branches: [main]
+  # correct-lint: allow-pr-matrix reason=bot-try expires=2026-12-18 approved-by=github-actions[bot]
+  pull_request:
+    branches: [main]
+YAML
+  rc=0
+  out=$(python3 "$LINT" --root "$repo" --base main --today 2026-12-11 2>&1) || rc=$?
+  [ "$rc" -eq 1 ] || fail "expected exit 1 on bot-attributed approved-by=github-actions[bot], got $rc: $out"
 
   # Green case 1: non-expired dated human-approved exception passes.
   cat >"$repo/.github/workflows/ci.yml" <<'YAML'

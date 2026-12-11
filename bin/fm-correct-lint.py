@@ -49,8 +49,11 @@ CLASSES_TUPLE_RE = re.compile(r"CLASSES\s*=\s*\(([^)]+)\)")
 TOOLS_TUPLE_RE = re.compile(r"(?m)^TOOLS\s*=\s*\(([^)]+)\)")
 OMP_TOOLS_RE = re.compile(r'"--tools"\s*,\s*"([^"]+)"')
 ALLOW_PR_MATRIX_RE = re.compile(
-    r"correct-lint:\s*allow-pr-matrix\s+reason=(\S+.*?)\s+expires=(\d{4}-\d{2}-\d{2})\s+approved-by=([A-Za-z0-9._-]+)"
+    r"correct-lint:\s*allow-pr-matrix\s+reason=(\S+.*?)\s+expires=(\d{4}-\d{2}-\d{2})\s+approved-by=([A-Za-z0-9._-]+)(?:\s|$)"
 )
+DISALLOWED_APPROVERS = frozenset({
+    "bot", "agent", "claude", "codex", "gemini", "github-actions", "dependabot", "renovate",
+})
 INLINE_ON_PR_RE = re.compile(r"^\s*['\"]?on['\"]?\s*:\s*.*?\bpull_request(?:_target)?\b")
 PR_TRIGGER_LINE_RE = re.compile(r"^\s*(?:-\s*)?['\"]?pull_request(?:_target)?['\"]?(?:\s*:|\s*$)")
 KNOWN_PROTECTED_CLASSES = ("destructive", "irreversible", "security-sensitive")
@@ -193,7 +196,11 @@ def check_review_runner_no_shell_tools(root: Path) -> list[str]:
         tree = ast.parse(src, filename=str(runner_path))
     except SyntaxError as exc:
         return [f"bin/fm-review-runner.py: cannot parse Python AST to verify read-only reviewer tools: {exc}"]
-    for node in ast.walk(tree):
+    def walk_tools(node: ast.AST, enclosing_class: str | None) -> None:
+        if isinstance(node, ast.ClassDef):
+            for child in ast.iter_child_nodes(node):
+                walk_tools(child, node.name)
+            return
         tools_expr = None
         if isinstance(node, ast.Assign):
             if any(isinstance(t, ast.Name) and t.id == "TOOLS" for t in node.targets):
@@ -218,7 +225,7 @@ def check_review_runner_no_shell_tools(root: Path) -> list[str]:
             for idx, elt in enumerate(elts[:-1]):
                 if isinstance(elt, ast.Constant) and elt.value == "--tools":
                     nxt = elts[idx + 1]
-                    if isinstance(nxt, ast.Name) and nxt.id == "tools":
+                    if enclosing_class == "Claude" and isinstance(nxt, ast.Name) and nxt.id == "tools":
                         # Claude passes "--tools", tools where tools = ",".join(TOOLS), checked by the TOOLS AST rule above.
                         continue
                     if not (isinstance(nxt, ast.Constant) and isinstance(nxt.value, str)):
@@ -234,6 +241,10 @@ def check_review_runner_no_shell_tools(root: Path) -> list[str]:
                             f"bin/fm-review-runner.py: Omp --tools grants shell tool(s) ({', '.join(bad)}) to Stage 2 reviewers; "
                             "remove bash so isolated reviewers stay read-only"
                         )
+        for child in ast.iter_child_nodes(node):
+            walk_tools(child, enclosing_class)
+
+    walk_tools(tree, None)
     return findings
 
 
@@ -344,6 +355,13 @@ def check_no_heavy_pr_matrix_workflow(root: Path, today: datetime.date) -> list[
                 )
                 continue
             expires_str = m.group(2)
+            approver = m.group(3)
+            if approver.lower() in DISALLOWED_APPROVERS or approver.lower().endswith("-bot"):
+                findings.append(
+                    f"{rel}:{pr_lineno}: allow-pr-matrix approver '{approver}' is not a human approver; "
+                    f"record a real human approver in approved-by=<human>"
+                )
+                continue
             try:
                 expires = datetime.date.fromisoformat(expires_str)
             except ValueError:

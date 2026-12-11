@@ -8829,7 +8829,7 @@
         },
         {
           "file": "bin/fm-test-run.sh",
-          "match": "die \"refused: local broad test sweep ($script_count explicit script(s)) is disabled outside CI"
+          "match": "die \"refused: local broad test sweep ($explicit_count explicit script(s)) is disabled outside CI"
         },
         {
           "file": "bin/fm-test-run.sh",
