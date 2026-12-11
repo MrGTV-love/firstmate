@@ -218,14 +218,21 @@ def check_review_runner_no_shell_tools(root: Path) -> list[str]:
             for idx, elt in enumerate(elts[:-1]):
                 if isinstance(elt, ast.Constant) and elt.value == "--tools":
                     nxt = elts[idx + 1]
-                    if isinstance(nxt, ast.Constant) and isinstance(nxt.value, str):
-                        omp_tools = [t.strip() for t in nxt.value.split(",") if t.strip()]
-                        bad = [t for t in omp_tools if t.lower() in banned]
-                        if bad:
-                            findings.append(
-                                f"bin/fm-review-runner.py: Omp --tools grants shell tool(s) ({', '.join(bad)}) to Stage 2 reviewers; "
-                                "remove bash so isolated reviewers stay read-only"
-                            )
+                    vals = [
+                        sub.value
+                        for sub in ast.walk(nxt)
+                        if isinstance(sub, ast.Constant) and isinstance(sub.value, str)
+                    ]
+                    bad: list[str] = []
+                    for val in vals:
+                        for token in re.split(r"[\s,]+", val):
+                            if token.strip().lower() in banned and token.strip() not in bad:
+                                bad.append(token.strip())
+                    if bad:
+                        findings.append(
+                            f"bin/fm-review-runner.py: Omp --tools grants shell tool(s) ({', '.join(bad)}) to Stage 2 reviewers; "
+                            "remove bash so isolated reviewers stay read-only"
+                        )
     return findings
 
 
@@ -259,6 +266,8 @@ def _workflow_has_pull_request_trigger(text: str) -> bool:
             in_on = bool(re.match(r"^['\"]?on['\"]?\s*:", code))
             in_on_flow = in_on and "[" in code and "]" not in code
             continue
+        if in_on and not in_on_flow and "[" in code:
+            in_on_flow = True
         if in_on_flow:
             if re.search(r"\bpull_request(?:_target)?\b", code):
                 return True
@@ -286,6 +295,7 @@ def check_no_heavy_pr_matrix_workflow(root: Path, today: datetime.date) -> list[
         lines = src.splitlines()
         rel = path.relative_to(root).as_posix()
         trigger_lines: list[int] = []
+        in_on = False
         in_on_flow = False
         for idx, line in enumerate(lines, 1):
             code = line.split("#", 1)[0].rstrip()
@@ -295,13 +305,23 @@ def check_no_heavy_pr_matrix_workflow(root: Path, today: datetime.date) -> list[
             if code.strip() and indent == 0:
                 in_on = bool(re.match(r"^['\"]?on['\"]?\s*:", code))
                 in_on_flow = in_on and "[" in code and "]" not in code
-            elif in_on_flow and code.strip():
-                if re.search(r"\bpull_request(?:_target)?\b", code) and idx not in trigger_lines:
-                    trigger_lines.append(idx)
-                if "]" in code:
-                    in_on_flow = False
+            elif in_on and code.strip():
+                if not in_on_flow and "[" in code:
+                    in_on_flow = True
+                if in_on_flow:
+                    if re.search(r"\bpull_request(?:_target)?\b", code) and idx not in trigger_lines:
+                        trigger_lines.append(idx)
+                    if "]" in code:
+                        in_on_flow = False
         if not trigger_lines:
-            trigger_lines = [1]
+            # Fail closed when pull_request is detected by YAML parsing without a matching line;
+            # never fall back to line 1 where an unrelated comment could live.
+            findings.append(
+                f"{rel}:1: heavy rolling-main workflow defines pull_request while .github/workflows/pr-gate.yml is active; "
+                f"keep pull_request on .github/workflows/pr-gate.yml (or add a dated exception: "
+                f"# correct-lint: allow-pr-matrix reason=<why> expires=YYYY-MM-DD approved-by=<human>)"
+            )
+            continue
         for pr_lineno in trigger_lines:
             own_line = lines[pr_lineno - 1]
             prev_line = lines[pr_lineno - 2] if pr_lineno >= 2 else ""
