@@ -54,6 +54,7 @@ export async function main(args, { roleDefaults, validateRoles }) {
 JS
 cat > "$FAKEBIN/quota-axi" <<'SH'
 #!/usr/bin/env bash
+if [ "${1:-}" = --version ]; then echo 'quota-axi 99.0.0'; exit; fi
 printf 'quota\n' >> "$PROBES"
 [ "$#" -eq 0 ] || exit 2
 cat <<TOON
@@ -128,6 +129,11 @@ jq -n --arg repo "$LAB/bound" --arg policy "$LAB/policy" \
   '{firstmateBackpassRepository:$repo,firstmateBackpassPolicyHome:$policy}' > "$PREFIX/package.json"
 SIBLING=0 refuses 'pool|exhaust|capacity' analyze "${explicit[@]}"
 cd "$LAB/bound"
+jq '.models += [{id:"openai-codex/gpt-6.8-sol-preview"},{id:"openai-codex/gpt-6.9-sol"}]' "$CATALOG" > "$LAB/expanded"
+mv "$LAB/expanded" "$CATALOG"
+printf '%s\n' '{"version":1,"roles":{},"retired":["gpt-6.9-sol"]}' > "$FM_CONFIG_OVERRIDE/model-index.json"
+admits analyze --analysis-effort high
+jq -e --arg sol "$SOL" '.roles.analysis | .model == $sol and .effortSource == "explicit"' "$LAB/err" >/dev/null || fail 'explicit high was treated as a default or the eligible release was rejected'
 refuses 'current eligible Sol' analyze --analysis-agent omp --analysis-model "$LUNA" --analysis-effort high
 admits
 jq -e --arg sol "$SOL" '{agent:"omp",model:$sol,effort:"high"} as $role | . == {analysis:$role,consolidation:$role,synthesis:$role}' "$LAUNCH" >/dev/null || fail 'full run did not preserve bound Sol/high'

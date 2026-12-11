@@ -24,7 +24,8 @@ with tempfile.TemporaryDirectory() as tmp:
         path.chmod(0o700)
 
     tool('tc', 'test "$1" = status || exit 3; cat "$FM_HOME/pool"')
-    tool('quota-axi', '''echo "${1:-default}" >> "$FM_HOME/calls"
+    tool('quota-axi', '''if [ "$1" = --version ]; then echo "quota-axi ${TEST_VERSION:-99.0.0}"; exit; fi
+echo "${1:-default}" >> "$FM_HOME/calls"
 case "$1" in --json) cat "$FM_HOME/fallback";; '') cat "$FM_HOME/toon";; *) exit 2;; esac''')
     def catalog(name, *ids):
         (home / (name + '.json')).write_text(json.dumps({'models':[{'id':x} for x in ids]}))
@@ -72,6 +73,10 @@ attention[0]:
     assert facts['first']['capacity']['provider'] == 'teamclaude'
     assert facts['second']['capacity']['bounds'][0]['spendPriority'] == 1.1
     check(receipt, 'saved proof')
+    env['TEST_VERSION']='0.0.1'
+    check(request, 'version')
+    del env['TEST_VERSION']
+    check({'roles':{'second':dict(roles['second'],effort='high')}},'Gemini effort')
     check({'roles':{'first':dict(roles['first'],effort='')}},'incomplete')
     check({'roles':{'first':dict(roles['first'],model='openrouter/other')}},'unsupported')
     quota.write_text(toon.replace('gemini,45','gemini,0'))
@@ -95,6 +100,19 @@ attention[0]:
     check(dict(request,horizonSeconds=61),'runway')
     check(dict(request,horizonSeconds=60))
     assert (home / 'calls').read_text().splitlines()[-2:] == ['default','--json']
+    scope = 'model:' + panel['second']['model']
+    attention = f'''attention[1]{{provider,accountKey,scope,kind,detail,remedy}}:
+  agy,default,{scope},headroom_unknown,unmeasurable,check'''
+    quota.write_text(toon.replace('attention[0]:', attention))
+    row['runway'] = {'status':'through_reset'}
+    fallback()
+    check(request,'previously reported scope')
+    provider['quotaSemantics']['effectiveAvailability'].append({'scope':scope,'status':'unknown'})
+    fallback()
+    check(request,'runway')
+    provider['quotaSemantics']['effectiveAvailability'][1] = dict(row,scope=scope)
+    fallback()
+    assert len(check(request)['evidence']['roles']['second']['capacity']['bounds']) == 2
     quota.write_text(toon)
     pool['accounts'][0]['quota']['unified7d']=1
     (home / 'pool').write_text(json.dumps(pool))

@@ -50,7 +50,9 @@ def read_json(*args, data=""):
 # tier is not a substitute; aliases and an empty listing never prove support.
 CURRENT = '''include "fm-model-family";
     ($model | parse) as $want |
-    [.models[] | (.resolved_id // .id)] as $ids |
+    [.models[] | (.resolved_id // .id) | parse |
+        select(if $agent == "omp" then .unadorned and .variant == ""
+               else (.variant // "" | test("preview|experimental|exp|latest") | not) end) | .raw] as $ids |
     ($want.version | length) > 0 and
     any($ids[]; . == $model or ($agent == "claude" and . == ($model | sub("\\\\[1m\\\\]$"; "")))) and
     all($ids[] | parse; .prov != $want.prov or .family != $want.family or
@@ -73,8 +75,12 @@ def check_model(role, selection, catalogs):
     prefix = {"omp": "openai-codex/", "agy": "gemini-", "claude": "claude-"}.get(agent)
     if not catalog or not model.startswith(prefix) or ":" in model or "/" in model[len(prefix):]:
         raise AdmissionError(f"{role}: unsupported application route")
+    if agent == "agy":
+        suffix = re.search(r"-(low|medium|high|xhigh|max)$", model)
+        if (suffix and suffix[1] != selection["effort"]) or (not suffix and selection["effort"] not in ("low", "medium", "high")):
+            raise AdmissionError(f"{role}: Gemini effort must match the advertised model or a supported effort flag")
     if catalog not in catalogs:
-        catalogs[catalog] = run(BIN / "fm-model-index.sh", "catalog", catalog)
+        catalogs[catalog] = run(BIN / "fm-model-index.sh", "catalog", catalog, "--active")
     # Check retired selectors even when an export includes one.
     run(BIN / "fm-model-index.sh", "check", agent, model)
     current = read_json("jq", "-L", str(BIN), "--arg", "model", model, "--arg", "agent", agent,
@@ -139,7 +145,10 @@ def check_quota(selection, snapshots, horizon):
                        or not number(row.get("selection", {}).get("spendPriority")) for row in rows):
         if len(snapshots) == 1:
             snapshots.append(snapshot("--json"))
-        rows = gemini_rows(snapshots[1], model)
+        resolved = gemini_rows(snapshots[1], model)
+        if {r["scope"] for r in rows} - {r["scope"] for r in resolved}:
+            raise AdmissionError("missing Gemini quota for a previously reported scope")
+        rows = resolved
     if not rows:
         raise AdmissionError("missing Gemini quota for the selected account")
     evidence = []
@@ -170,7 +179,11 @@ def resolve(request):
     catalogs, evidence = {}, {}
     for role, selection in roles.items():
         catalog = check_model(role, selection, catalogs)
-        evidence[role] = {"discovery": f"fm-model-index.sh catalog {catalog}", "current": selection["model"]}
+        evidence[role] = {"discovery": f"fm-model-index.sh catalog {catalog} --active", "current": selection["model"]}
+    try:
+        run("bash", "-c", '. "$1" && fm_quota_axi_compatible', "_", BIN / "fm-quota-axi-lib.sh")
+    except AdmissionError as exc:
+        raise AdmissionError("quota-axi version unavailable or below the required floor") from exc
     snapshots = [snapshot()]
     capacities = {}
     for role, selection in roles.items():

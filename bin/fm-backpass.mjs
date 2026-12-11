@@ -87,7 +87,8 @@ try {
   if (core.APPLICATION_ROLE_INPUT_VERSION !== 2) {
     throw new Error("the adopted Backpass core does not support validated application role inputs; refusing an older core");
   }
-  process.exitCode = await core.main(process.argv.slice(2), {
+  const args = process.argv.slice(2);
+  process.exitCode = await core.main(args, {
     roleDefaults: async ({ roles, repoRoot }) => {
       if (repoRoot == null || !inBoundScope(repoRoot, boundDirectory("firstmateBackpassRepository"))) return {};
       const model = await currentModel();
@@ -115,10 +116,12 @@ try {
         if (typeof effort !== "string" || !effort.trim()) {
           throw new Error(`the ${role} role has no explicit effort; pass --${role}-effort <level>`);
         }
+        const flag = `--${role}-effort`;
+        const overridden = args.some(arg => arg === flag || arg.startsWith(`${flag}=`));
         intent[role] = {
           agent, model, effort,
           reasoning: model.endsWith("-luna") ? "fast" : "powerful",
-          effortSource: defaults[role]?.effort === effort ? "application" : "explicit",
+          effortSource: !overridden && defaults[role]?.effort === effort ? "application" : "explicit",
         };
       }
       admitRoles(intent, requiredModel ? policyEnv : process.env);

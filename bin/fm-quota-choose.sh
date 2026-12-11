@@ -197,6 +197,8 @@ else
           {scope: .scope, status: "unknown", runway: {status: "exhausted_now"}}
         else error("invalid exhausted headroom attention")
         end
+      elif .kind == "headroom_unknown" then
+        {scope: .scope, status: "unknown", runway: {status: "unknown"}}
       else empty
       end;
     def unknown_providers($entries):
