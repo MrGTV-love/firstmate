@@ -56,13 +56,76 @@ class TestPrGateCore(unittest.TestCase):
         ]
         linux = pr_gate.lpt_pack_shards(units, pr_gate.MAX_LINUX_SHARDS, pr_gate.LINUX_TARGET_WORKER_S)
         macos = pr_gate.lpt_pack_shards(units, pr_gate.MAX_MACOS_SHARDS, pr_gate.MACOS_TARGET_WORKER_S)
-        self.assertLessEqual(len(linux), 8)
-        self.assertLessEqual(len(macos), 4)
+        self.assertLessEqual(len(linux), 6)
+        self.assertLessEqual(len(macos), 6)
         # Total PR jobs: plan + contracts-linux + contracts-macos + linux + macos + pr-gate <= 16
         self.assertLessEqual(4 + len(linux) + len(macos), 16)
         # Every unit assigned exactly once
         linux_ids = [u for s in linux for u in s["units"]]
         self.assertEqual(sorted(linux_ids), sorted(u["id"] for u in units))
+
+    def test_macos_calibration_splits_medium_and_heavy_linux_workloads(self):
+        self.assertEqual(pr_gate.MACOS_TARGET_WORKER_S, 180.0)
+        # 450s Linux workload (~1035s on macOS) splits into 3 macOS shards
+        med_units = [
+            {
+                "id": f"changed:tests/m{i}.test.sh",
+                "script": f"tests/m{i}.test.sh",
+                "cases": [],
+                "est_s": 150.0,
+                "portable_macos": True,
+            }
+            for i in range(3)
+        ]
+        self.assertEqual(
+            len(pr_gate.lpt_pack_shards(med_units, pr_gate.MAX_MACOS_SHARDS, pr_gate.MACOS_TARGET_WORKER_S)),
+            3,
+        )
+        # 750s Linux workload (~1725s on macOS) splits into 5 macOS shards
+        heavy_units = [
+            {
+                "id": f"changed:tests/h{i}.test.sh",
+                "script": f"tests/h{i}.test.sh",
+                "cases": [],
+                "est_s": 150.0,
+                "portable_macos": True,
+            }
+            for i in range(5)
+        ]
+        self.assertEqual(
+            len(pr_gate.lpt_pack_shards(heavy_units, pr_gate.MAX_MACOS_SHARDS, pr_gate.MACOS_TARGET_WORKER_S)),
+            5,
+        )
+
+    def test_critical_companion_and_splits_selection(self):
+        weights = pr_gate.load_weight_hints(REPO_ROOT)
+        # All four CRITICAL_COMPANION_TESTS mappings
+        for path in ("bin/fm-guard-readiness.py", "bin/fm-pr-merge.sh"):
+            sel = pr_gate.select_changed_tests(REPO_ROOT, [path], weights)
+            self.assertIn("tests/fm-pr-merge-checks.test.sh", sel)
+            self.assertIn("tests/fm-pr-merge-forges.test.sh", sel)
+            self.assertIn("tests/fm-pr-close-items.test.sh", sel)
+        sel_rev = pr_gate.select_changed_tests(REPO_ROOT, ["bin/fm-pr-auto-review.py"], weights)
+        self.assertIn("tests/fm-pr-merge-checks.test.sh", sel_rev)
+        self.assertIn("tests/fm-pr-merge-forges.test.sh", sel_rev)
+        sel_sp = pr_gate.select_changed_tests(REPO_ROOT, ["bin/fm-spawn.sh"], weights)
+        self.assertIn("tests/fm-spawn-claude-api-key-guard.test.sh", sel_sp)
+        # Any touched test script or manifest pulls in tests/fm-test-run-splits.test.sh
+        sel_t = pr_gate.select_changed_tests(REPO_ROOT, ["tests/fm-enforcement-plane-owned-paths.test.sh"], weights)
+        self.assertIn("tests/fm-test-run-splits.test.sh", sel_t)
+        sel_m = pr_gate.select_changed_tests(REPO_ROOT, ["tests/manifests/families/pr-forge.tests"], weights)
+        self.assertIn("tests/fm-test-run-splits.test.sh", sel_m)
+        sel_h = pr_gate.select_changed_tests(REPO_ROOT, ["tests/fm-pr-merge-helpers.sh"], weights)
+        self.assertIn("tests/fm-test-run-splits.test.sh", sel_h)
+        # Negative scoping: docs-only or unrelated bin/ edits do not widen to splits or companions
+        sel_doc = pr_gate.select_changed_tests(REPO_ROOT, ["README.md"], weights)
+        self.assertEqual(sel_doc, [])
+        sel_other = pr_gate.select_changed_tests(REPO_ROOT, ["bin/fm-lint.sh"], weights)
+        self.assertNotIn("tests/fm-spawn-claude-api-key-guard.test.sh", sel_other)
+        self.assertNotIn("tests/fm-pr-merge-checks.test.sh", sel_other)
+        self.assertNotIn("tests/fm-pr-merge-forges.test.sh", sel_other)
+        self.assertNotIn("tests/fm-pr-close-items.test.sh", sel_other)
+        self.assertNotIn("tests/fm-test-run-splits.test.sh", sel_other)
 
     def test_fail_on_skip_converts_exit_0_to_ci_outage(self):
         with tempfile.TemporaryDirectory() as tmp:
