@@ -476,7 +476,7 @@ test_retained_collector_survives_watcher_restart_without_overlap() {
   dir=$(make_case ledger-retained-collector)
   state="$dir/state"; fakebin="$dir/fakebin"; out="$dir/watch.out"
   mkdir -p "$dir/collector-bin" "$dir/data" "$dir/config" "$dir/projects" "$dir/nm"
-  cp "$ROOT/bin/fm-open-loops.sh" "$ROOT/bin/fm_open_loops.py" "$ROOT/bin/fm-duration.py" "$ROOT/bin/fm-gh-rest.sh" "$dir/collector-bin/"
+  cp "$ROOT/bin/fm-open-loops.sh" "$ROOT/bin/fm_open_loops.py" "$ROOT/bin/fm_open_loops_meta.py" "$ROOT/bin/fm-duration.py" "$ROOT/bin/fm-gh-rest.sh" "$dir/collector-bin/"
   cat > "$dir/collector-bin/fm-fleet-snapshot.sh" <<'SH'
 #!/usr/bin/env bash
 [ "${1:-}" = --home-input ] || exit 2
@@ -518,7 +518,7 @@ SH
   # Collection and delivery have separate milestones, just as the synchronous real
   # collector fixtures below do. Do not charge collection to the watcher-exit wait,
   # or mistake an old ledger or a degraded coverage row for the retained publication.
-  fm_test_wait_until --progress-file "$state/open-loops.json" -- jq -e '.complete == true and any(.rows[]; .subject == "retained-obligation" and .category == "missing_worker" and .overdue)' \
+  fm_test_wait_until --progress-file "$state/open-loops.json" -- jq -e '.complete == true and any(.rows[]; .subject == "retained-obligation" and .category == "orphan_in_flight" and .overdue)' \
     "$state/open-loops.json" \
     || { watch_wait_diagnostics "$pid"; reap "$pid"; fail "the retained scan did not publish its actual owned obligation"; }
   wait_watch_exit "$pid" \
@@ -527,7 +527,7 @@ SH
   [ "$scans" -eq 1 ] || fail "watcher restart overlapped $scans collectors before publication"
   [ "$(wc -l < "$dir/.collector-pids" | tr -d '[:space:]')" -eq 1 ] \
     || fail "a queued collector scanned after the retained publication"
-  jq -e '.complete == true and any(.rows[]; .subject == "retained-obligation" and .category == "missing_worker" and .overdue)' \
+  jq -e '.complete == true and any(.rows[]; .subject == "retained-obligation" and .category == "orphan_in_flight" and .overdue)' \
     "$state/open-loops.json" >/dev/null || fail "the retained scan did not publish its actual owned obligation"
   grep -q 'open-loop-ledger' "$state/.wake-queue" || fail "the retained scan publication was not surfaced durably"
   pass "a retained collector survives watcher exit, rejects overlapping restart scans, and publishes without starvation"
@@ -667,7 +667,7 @@ test_real_publication_rearms_stale_incidents_without_resetting_overdue() {
     dir=$(make_case "ledger-recovery-$second")
     state="$dir/state"; fakebin="$dir/fakebin"; out="$dir/watch.out"
     mkdir -p "$dir/collector-bin" "$dir/data" "$dir/config" "$dir/projects" "$dir/nm"
-    cp "$ROOT/bin/fm-open-loops.sh" "$ROOT/bin/fm_open_loops.py" "$ROOT/bin/fm-duration.py" "$ROOT/bin/fm-gh-rest.sh" "$dir/collector-bin/"
+    cp "$ROOT/bin/fm-open-loops.sh" "$ROOT/bin/fm_open_loops.py" "$ROOT/bin/fm_open_loops_meta.py" "$ROOT/bin/fm-duration.py" "$ROOT/bin/fm-gh-rest.sh" "$dir/collector-bin/"
     cat > "$dir/collector-bin/fm-fleet-snapshot.sh" <<'SH'
 #!/usr/bin/env bash
 [ "${1:-}" = --home-input ] || exit 2
@@ -731,7 +731,7 @@ test_fresh_observation_rearms_recovery_during_blocked_stale_append() {
     dir=$(make_case "ledger-blocked-recovery-$kind")
     state="$dir/state"; fakebin="$dir/fakebin"; out="$dir/watch.out"
     mkdir -p "$dir/collector-bin" "$dir/data" "$dir/config" "$dir/projects" "$dir/nm"
-    cp "$ROOT/bin/fm-open-loops.sh" "$ROOT/bin/fm_open_loops.py" "$ROOT/bin/fm-duration.py" "$ROOT/bin/fm-gh-rest.sh" "$dir/collector-bin/"
+    cp "$ROOT/bin/fm-open-loops.sh" "$ROOT/bin/fm_open_loops.py" "$ROOT/bin/fm_open_loops_meta.py" "$ROOT/bin/fm-duration.py" "$ROOT/bin/fm-gh-rest.sh" "$dir/collector-bin/"
     cat > "$dir/collector-bin/fm-fleet-snapshot.sh" <<'SH'
 #!/usr/bin/env bash
 [ "${1:-}" = --home-input ] || exit 2
