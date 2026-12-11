@@ -75,6 +75,7 @@ SKILL = review_staging.SKILL
 DOD_REGISTRY = BIN / "fm-dod-registry.py"
 EMPTY_TREE_SHA1 = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 TOOLS = review_staging.TOOLS
+SHELL_TOOLS = review_staging.SHELL_TOOLS
 # Keep protected-class list aligned with bin/fm-pr-auto-review.py (fm-correct-lint.py):
 # destructive, irreversible, security-sensitive
 HEX_SHA = review_staging.HEX_SHA

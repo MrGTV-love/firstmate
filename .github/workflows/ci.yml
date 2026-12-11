@@ -3,6 +3,7 @@ name: CI
 on:
   push:
     branches: [main]
+  # correct-lint: allow-pr-matrix reason=stage2-u5-rollback-pr722-pending-ruleset-cutover expires=2026-12-18 approved-by=MrGTV-love
   pull_request:
     branches: [main]
   workflow_dispatch:

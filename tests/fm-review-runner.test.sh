@@ -86,6 +86,13 @@ if name == "claude":
         {"type": "user", "sourceToolUseID": "toolu_1", "isMeta": True,
          "message": {"role": "user", "content": [{"type": "text", "text": f"Base directory for this skill: {skill}\n\n# Assess"}]}}]
     entries += [reply(m, [{"type": "text", "text": "done"}]) for m in (served, others.get(mode)) if m]
+    if mode == "shell-call":
+        entries.append(reply(served, [{"type": "tool_use", "id": "toolu_bash_720", "name": "Bash", "input": {"command": "bash tests/fm-guard-readiness-merge.test.sh"}}]))
+    elif mode == "shell-blocked":
+        entries += [
+            reply(served, [{"type": "tool_use", "id": "toolu_bash_blocked", "name": "Bash", "input": {"command": "ls"}}]),
+            {"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_bash_blocked", "is_error": True, "content": "<tool_use_error>Error: No such tool available: Bash. Bash is disabled for this session.</tool_use_error>"}]}},
+        ]
     record = Path(os.environ["HOME"]) / ".claude/projects" / str(cwd).replace("/", "-") / f"{opt('--session-id')}.jsonl"
 elif name == "agy":
     conv_id = f"agy-stub-{time.time_ns()}"
@@ -99,7 +106,8 @@ elif name == "agy":
         {"step_index": 2, "type": "GENERIC", "source": "MODEL", "status": "DONE", "error": None, "content": "# Assess"},
     ]
     entries.append({"step_index": 3, "type": "PLANNER_RESPONSE", "source": "MODEL", "status": "DONE",
-                    **({} if mode == "missing-model" else {"model": model})})
+                    **({} if mode == "missing-model" else {"model": model}),
+                    **({"tool_calls": [{"name": "run_command", "args": {"CommandLine": "bash tests/fm-guard-readiness-merge.test.sh"}}]} if mode == "shell-call" else {})})
     record = Path(os.environ["HOME"]) / ".gemini/antigravity-cli/brain" / conv_id / ".system_generated/logs/transcript.jsonl"
 elif name == "dsh":
     patch_data = json.loads(Path(opt("--patch")).read_text())
@@ -113,6 +121,8 @@ elif name == "dsh":
             {"type": "tool/result", "seq": 2, "data": {"toolCallId": "call_1", "message": {"role": "tool", "toolCallId": "call_1", "content": [{"type": "text", "text": f"<path>{dsh_skill}</path>\n# Assess"}]}}},
         ]
     entries.append({"type": "assistant/message", "seq": 3, "data": {"message": {"source": {"provider": "deepseek-official", "model": dsh_model}}}})
+    if mode == "shell-call":
+        entries.append({"type": "tool/call", "seq": 4, "data": {"callId": "call_bash_720", "name": "bash", "arguments": json.dumps({"command": "bash tests/fm-guard-readiness-merge.test.sh"})}})
     record = Path(sess_root) / "session-stub/session.v4.jsonl"
 else:
     provider, served = model.split("/", 1)
@@ -122,6 +132,8 @@ else:
         {"type": "message", "message": {"role": "toolResult", "toolCallId": "call_1", "toolName": "read",
                                         "details": {"resolvedPath": str(skill / "SKILL.md")}}}]
     entries += [reply(provider, served, [{"type": "text", "text": "done"}])]
+    if mode == "shell-call":
+        entries.append(reply(provider, served, [{"type": "toolCall", "id": "call_bash_720", "name": "bash", "arguments": {"command": "bash tests/fm-guard-readiness-merge.test.sh"}}]))
     entries += [reply("anthropic", others[mode], []) for _ in [0] if mode in others]
     record = Path(opt("--session-dir")) / f"{time.time_ns()}_stub.jsonl"
 record.parent.mkdir(parents=True, exist_ok=True)
@@ -215,8 +227,8 @@ test_opted_in_home_reads_with_the_tracked_runner_and_merges() {
   env=$(jq -c 'select(.harness == "claude") | .env' "$case_dir/harness.calls")
   jq -e 'index("--setting-sources") as $i | .[$i + 1] == "project,local"' <<<"$argv" >/dev/null \
     || fail "opted-in: Claude must load project settings only, so no user-level skill copy loads: $argv"
-  jq -e 'index("--add-dir") == null and (index("--tools") as $i | .[$i + 1] | test("Agent|Task") | not)' <<<"$argv" >/dev/null \
-    || fail "opted-in: the reader must get no extra directory and no subagent tool: $argv"
+  jq -e 'index("--add-dir") == null and (index("--tools") as $i | .[$i + 1] | test("Agent|Task|Bash") | not) and (index("--allowed-tools") as $j | .[$j + 1] | test("Agent|Task|Bash") | not)' <<<"$argv" >/dev/null \
+    || fail "opted-in: the reader must get no extra directory, no subagent tool, and no Bash tool: $argv"
   jq -e 'map(select(test("^(GIT_|FM_|GH_)"))) == [] and index("HOME") != null' <<<"$env" >/dev/null \
     || fail "opted-in: the reader's environment must carry no GIT_, FM_ or GH_ variable: $env"
   pass "a home that names the tracked runner is read by it, which records the exact-head PASS by the served model and merges"
@@ -964,6 +976,60 @@ PY
   pass "D2 Stage: after-merge Planned acceptance, PR/standalone rubric parity, and RC-D2-F3b/F3b-stg controls verified"
 }
 
+test_read_only_reviewer_omits_bash_and_rejects_shell_tool_calls() {
+  local case_dir sha pack_dir out rc argv omp_argv
+  # 1. Verify Omp launch argv omits bash from --tools.
+  case_dir=$(rr_case omp-no-bash)
+  rr_rule "$case_dir" "omp=$RR_GLM"
+  rr_rounds "$case_dir" 1
+  omp_argv=$(jq -c 'select(.harness == "omp") | .argv' "$case_dir/harness.calls")
+  jq -e 'index("--tools") as $i | .[$i + 1] | split(",") | index("bash") == null' <<<"$omp_argv" >/dev/null \
+    || fail "omp-no-bash: Omp reviewer must not receive bash tool: $omp_argv"
+
+  # 2. Replay firstmate#720 incident across all four harnesses: reviewer invokes shell tool.
+  for harness_case in "claude:$RR_SONNET" "omp:$RR_GLM" "agy:$RR_GEMINI" "dsh:$RR_DEEPSEEK"; do
+    local h_name=${harness_case%%:*}
+    local h_model=${harness_case#*:}
+    case_dir=$(rr_case "shell-call-$h_name")
+    rr_rule "$case_dir" "$h_name=$h_model"
+    rr_stub "$case_dir" "$h_name" shell-call
+    sha=$(auto_sha "$case_dir" h1)
+    pack_dir="$case_dir/direct-pack"
+    mkdir -p "$pack_dir"
+    printf '# Contract\n' > "$pack_dir/contract.md"
+    printf 'diff --git a/a b/a\n' > "$pack_dir/pr.diff"
+    printf 'checks ok\n' > "$pack_dir/ci-evidence.md"
+    printf 'mandatory now G1\n' > "$pack_dir/dod-items.txt"
+    rc=0
+    out=$(HOME="$case_dir/home" FM_HOME="$case_dir/home" FM_CONFIG_OVERRIDE="$case_dir/home/config" \
+      FM_STATE_OVERRIDE="$case_dir/state" PATH="$case_dir/fakebin:$PATH" \
+      "$ROOT/bin/fm-review-runner.py" "$pack_dir" "$AUTO_URL" "$sha" pr.diff "$case_dir/wt" "$h_model" 2>&1) || rc=$?
+    expect_code 3 "$rc" "shell-call-$h_name: reviewer invoking shell tool must fail with exit 3: $out"
+    assert_contains "$out" "read-only reviewer invoked shell tool(s)" \
+      "shell-call-$h_name: stderr must name shell-tool capability violation"
+    [ ! -e "$pack_dir/review.md" ] || fail "shell-call-$h_name: rejected shell-calling read must not keep review.md"
+  done
+
+  # 3. A Claude Bash attempt that the harness itself blocked as disabled must NOT burn a valid receipt.
+  case_dir=$(rr_case shell-blocked-claude)
+  rr_rule "$case_dir" "claude=$RR_SONNET"
+  rr_stub "$case_dir" claude shell-blocked
+  sha=$(auto_sha "$case_dir" h1)
+  pack_dir="$case_dir/direct-pack"
+  mkdir -p "$pack_dir"
+  printf '# Contract\n' > "$pack_dir/contract.md"
+  printf 'diff --git a/a b/a\n' > "$pack_dir/pr.diff"
+  printf 'checks ok\n' > "$pack_dir/ci-evidence.md"
+  printf 'mandatory now G1\n' > "$pack_dir/dod-items.txt"
+  rc=0
+  out=$(HOME="$case_dir/home" FM_HOME="$case_dir/home" FM_CONFIG_OVERRIDE="$case_dir/home/config" \
+    FM_STATE_OVERRIDE="$case_dir/state" PATH="$case_dir/fakebin:$PATH" \
+    "$ROOT/bin/fm-review-runner.py" "$pack_dir" "$AUTO_URL" "$sha" pr.diff "$case_dir/wt" "$RR_SONNET" 2>&1) || rc=$?
+  expect_code 0 "$rc" "shell-blocked-claude: harness-blocked Bash attempt must not burn valid read-only receipt: $out"
+  [ -f "$pack_dir/review.md" ] || fail "shell-blocked-claude: valid read-only review.md must be kept"
+  pass "Stage 2 reviewers omit Bash/bash tools, reject executed shell calls across all harnesses, and allow harness-blocked attempts"
+}
+
 review_runner_test_cases=(
   test_unset_home_records_the_runner_unavailable_and_reads_nothing
   test_opted_in_home_reads_with_the_tracked_runner_and_merges
@@ -987,5 +1053,6 @@ review_runner_test_cases=(
   test_skill_receipt_sha256_is_emitted_verified_and_checked_on_pass
   test_an_unsupported_harness_or_a_missing_skill_launches_nothing
   test_after_merge_stage_dod_items_and_planned_parity
+  test_read_only_reviewer_omits_bash_and_rejects_shell_tool_calls
 )
 fm_test_run_cases "${review_runner_test_cases[@]}" -- "$@"
