@@ -1241,7 +1241,11 @@ GATE_CALL_RE = re.compile(
     r"check_[a-z0-9_]+(?:\s*\(|\s+[^=]|\s*$))"
 )
 EXPLICIT_GATE_SCRIPT_RE = re.compile(
-    r"(?:bin/|\$SCRIPT_DIR/|scripts/ci/|tools/)fm-[A-Za-z0-9_.-]+\.(?:sh|py)\b"
+    r"(?:bin/|\$SCRIPT_DIR/|scripts/ci/|tools/)"
+    r"(?:fm-[A-Za-z0-9_.-]*(?:guard|lint|gate|verify|audit|check|defaults|correct|sweep|"
+    r"prepush|test-run|review-record|enforcement-plane|pr-merge|pr-auto-review|pr-check|"
+    r"test-size|doc-audience|fast-guards|pr-guards|duration)[A-Za-z0-9_.-]*|"
+    r"[A-Za-z0-9_.-]*(?:guard|lint|gate|verify|audit|check)[A-Za-z0-9_.-]*)\.(?:sh|py)\b"
 )
 NONTERM_LOG_RE = re.compile(
     r"^(?:(?:then|else|elif|do|!)\s+)*"

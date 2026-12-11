@@ -249,12 +249,9 @@ da_seed_plan_policy_repo() {
     "$ROOT/bin/fm-guard-sites.py" "$ROOT/bin/fm-guard-registry-lib.sh" \
     "$ROOT/bin/fm-cpu-pass.sh" "$ROOT/bin/fm-cpu-pass.py" \
     "$dst/bin/"
-  printf '#!/usr/bin/env bash\nexit 0\n' > "$dst/bin/fm-lint-workflows.sh"
-  printf '#!/usr/bin/env bash\nexit 0\n' > "$dst/bin/fm-guard-lint.sh"
-  printf '#!/usr/bin/env bash\nexit 0\n' > "$dst/bin/fm-guard-refcheck.sh"
-  printf '#!/usr/bin/env bash\nexit 0\n' > "$dst/bin/fm-doc-audience-check.sh"
-  printf '#!/usr/bin/env bash\nexit 0\n' > "$dst/bin/fm-test-run.sh"
-  printf '#!/usr/bin/env bash\nexit 0\n' > "$dst/tests/fm-test-run-splits.test.sh"
+  for f in bin/fm-lint-workflows.sh bin/fm-guard-lint.sh bin/fm-guard-refcheck.sh bin/fm-doc-audience-check.sh bin/fm-test-run.sh tests/fm-test-run-splits.test.sh; do
+    printf '#!/usr/bin/env bash\nexit 0\n' > "$dst/$f"
+  done
   printf '{"schema_version":1,"defaults":[]}\n' > "$dst/docs/defaults/registry.json"
   cp "$ROOT/docs/guards/registry.json" "$dst/docs/guards/registry.json"
   cat > "$dst/bin/stub-actionlint.sh" <<'SH'
@@ -285,38 +282,11 @@ da_make_rl_case() {
   : > "$case_dir/explicit-review"
   rm -rf "$case_dir/fakebin/git"
   mkdir -p "$case_dir/wt/bin" "$case_dir/wt/.github/workflows" "$case_dir/wt/docs/guards" "$case_dir/wt/src"
-  cat > "$case_dir/wt/bin/fm-fast-guards.sh" <<'SH'
-#!/usr/bin/env bash
-exit 0
-SH
-  cat > "$case_dir/wt/bin/fm-test-size-guard.sh" <<'SH'
-#!/usr/bin/env bash
-set -eu
-echo "checking"
-exit 1
-SH
-  cat > "$case_dir/wt/bin/fm-extra-guard.sh" <<'SH'
-#!/usr/bin/env bash
-set -eu
-mode=enforce
-if [ "$mode" = enforce ]; then
-  echo "checking extra"
-fi
-exit 1
-SH
-  cat > "$case_dir/wt/bin/fm-multi-guard.sh" <<'SH'
-#!/usr/bin/env bash
-echo "debug"
-var=1
-return 0 2>/dev/null || exit 0
-SH
-  cat > "$case_dir/wt/bin/fm-demo-guard.sh" <<'SH'
-#!/usr/bin/env bash
-set -eu
-log() { printf '%s\n' "$*" >&2; }
-log "refuse"
-exit 1
-SH
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$case_dir/wt/bin/fm-fast-guards.sh"
+  printf '#!/usr/bin/env bash\nset -eu\necho "checking"\nexit 1\n' > "$case_dir/wt/bin/fm-test-size-guard.sh"
+  printf '#!/usr/bin/env bash\nset -eu\nmode=enforce\nif [ "$mode" = enforce ]; then\n  echo "checking extra"\nfi\nexit 1\n' > "$case_dir/wt/bin/fm-extra-guard.sh"
+  printf '#!/usr/bin/env bash\necho "debug"\nvar=1\nreturn 0 2>/dev/null || exit 0\n' > "$case_dir/wt/bin/fm-multi-guard.sh"
+  printf '#!/usr/bin/env bash\nset -eu\nlog() { printf '\''%%s\\n'\'' "$*" >&2; }\nlog "refuse"\nexit 1\n' > "$case_dir/wt/bin/fm-demo-guard.sh"
   cat > "$case_dir/wt/.github/workflows/ci.yml" <<'YAML'
 name: ci
 jobs:
@@ -448,8 +418,14 @@ PY
   git -C "$stub" -c user.name=da -c user.email=da@example.invalid commit -q -m stub
   bash "$stub/bin/fm-fast-guards.sh" --root "$stub" --base main --skip-lint >/dev/null \
     || fail "T02 minimal non-CI stub repo without test-runner must pass"
+  bash "$stub/bin/fm-fast-guards.sh" --root "$stub" --base main --ci >/dev/null \
+    || fail "T02 minimal 2-file CI stub with fm-pr-guards.sh must pass"
+  chmod -x "$stub/bin/fm-pr-guards.sh"
   rc=0; bash "$stub/bin/fm-fast-guards.sh" --root "$stub" --base main --ci >/dev/null 2>&1 || rc=$?
-  [ "$rc" -ne 0 ] || fail "T02 minimal stub missing required deps must fail under --ci"
+  [ "$rc" -ne 0 ] || fail "T02 minimal CI stub with non-executable fm-pr-guards.sh must fail"
+  rm "$stub/bin/fm-pr-guards.sh"
+  rc=0; bash "$stub/bin/fm-fast-guards.sh" --root "$stub" --base main --ci >/dev/null 2>&1 || rc=$?
+  [ "$rc" -ne 0 ] || fail "T02 minimal CI stub missing fm-pr-guards.sh must fail"
 
   local pol="$TMP_ROOT/t02-policy/repo" vdir="$TMP_ROOT/t02-policy/verdicts" exp_json
   da_seed_plan_policy_repo "$pol"
@@ -525,6 +501,11 @@ PY
   assert_policy_fault 20 "sweep-config-lint fault" "agg-swp"
 
   git -C "$pol" rm -q .no-mistakes.yaml && git -C "$pol" -c user.name=da -c user.email=da@example.invalid commit -q -m "restore nm"
+  printf '#!/usr/bin/env bash\necho "broken partition" >&2\nexit 1\n' > "$pol/tests/fm-test-run-splits.test.sh"
+  chmod +x "$pol/tests/fm-test-run-splits.test.sh"
+  assert_policy_fault 20 "partition-check fault" "agg-part"
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$pol/tests/fm-test-run-splits.test.sh"
+  chmod +x "$pol/tests/fm-test-run-splits.test.sh"
   printf 'import unittest\nclass Bad(unittest.TestCase):\n    def test_x(self):\n        self.fail("boom")\n' > "$pol/ci/tests/test_pr_gate.py"
   assert_policy_fault 10 "failing test_pr_gate" "agg-test"
 
@@ -599,6 +580,9 @@ PY
       git -C "$clone" update-ref -d "$ref"
     done < <(git -C "$clone" for-each-ref --format='%(refname)')
     local rc_main=0 rc_orig=0 rc_sym=0 clone_tree fg_rc=0 fg_out=''
+    local show_refs rev_count want_count roots boundary verdict_summary
+    show_refs=$(git -C "$clone" show-ref || true)
+    [ -z "$show_refs" ] || fail "T03 $shape show-ref must be empty, got: $show_refs"
     git -C "$clone" rev-parse --verify "main^{commit}" >/dev/null 2>&1 || rc_main=$?
     [ "$rc_main" -eq 128 ] || fail "T03 $shape main ref must be absent (rc=128), got $rc_main"
     git -C "$clone" rev-parse --verify "origin/main^{commit}" >/dev/null 2>&1 || rc_orig=$?
@@ -608,6 +592,16 @@ PY
     expect_code "true" "$(git -C "$clone" rev-parse --is-shallow-repository)" "T03 $shape must be shallow"
     clone_tree=$(git -C "$clone" rev-parse "HEAD^{tree}")
     [ "$clone_tree" = "$expected_tree" ] || fail "T03 $shape HEAD^{tree} ($clone_tree) != delivered ($expected_tree)"
+    want_count=2
+    boundary=$(git -C "$clone" rev-parse HEAD^1)
+    if [ "$shape" = merge ]; then
+      want_count=3
+      boundary=$(printf '%s\n%s\n' "$(git -C "$clone" rev-parse HEAD^1)" "$(git -C "$clone" rev-parse HEAD^2)" | sort | paste -sd, -)
+    fi
+    rev_count=$(git -C "$clone" rev-list --count HEAD)
+    [ "$rev_count" -eq "$want_count" ] || fail "T03 $shape rev-list --count HEAD expected $want_count, got $rev_count"
+    roots=$(git -C "$clone" rev-list --max-parents=0 HEAD | sort | paste -sd, -)
+    [ "$roots" = "$boundary" ] || fail "T03 $shape shallow roots ($roots) != boundary ($boundary)"
 
     fg_out=$(bash "$clone/bin/fm-fast-guards.sh" --root "$clone" --base HEAD^1 --ci 2>&1) || fg_rc=$?
     [ "$fg_rc" -eq 0 ] || fail "T03 $shape standalone fm-fast-guards --ci failed (rc=$fg_rc): $fg_out"
@@ -627,12 +621,23 @@ PY
     local pp_out='' pp_rc=0
     pp_out=$(python3 "$clone/ci/pr-gate.py" run --repo "$clone" --lane plan-policy --base HEAD^1 --plan "$out/plan.json" --out "$vdir/verdict-plan-policy.json" 2>&1) || pp_rc=$?
     [ "$pp_rc" -eq 0 ] || fail "T03 $shape plan-policy failed (rc=$pp_rc): $pp_out"
+    verdict_summary=$(python3 - "$vdir/verdict-plan-policy.json" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+assert d["class"] == "PASS" and d["merge_eligible"] is True, f"bad verdict: {d}"
+by_id = {c["id"]: c["class"] for c in d.get("checks", [])}
+req = ("policy:repo-invariants", "static:workflow-actionlint", "policy:fast-guards", "policy:pr-gate-self-tests")
+for cid in req:
+    assert by_id.get(cid) == "PASS", f"{cid} class={by_id.get(cid)}"
+print(f"class={d['class']} merge_eligible={d['merge_eligible']} checks=" + ",".join(f"{k}={v}" for k, v in sorted(by_id.items())))
+PY
+)
     local exp_json
     exp_json=$(da_write_agg_fixture "$out" "$out/plan.json" "$vdir")
     da_run_agg "$out/plan.json" "$vdir" "$out/manifest.json" "$exp_json" "$out/agg.json" || fail "T03 $shape aggregate failed"
     da_assert_merge_eligible "$out/agg.json" true
-    printf 'T03_SHALLOW_RECEIPT shape=%s head=%s tree=%s shallow=true detached_rc=%s main_rc=%s origin_main_rc=%s is_merge=%s fast_guards_rc=%s plan_policy_rc=%s\n' \
-      "$shape" "$sha" "$clone_tree" "$rc_sym" "$rc_main" "$rc_orig" "$want_merge" "$fg_rc" "$pp_rc"
+    printf 'T03_SHALLOW_RECEIPT shape=%s head=%s tree=%s shallow=true show_ref_empty=true rev_count=%s roots=%s boundary=%s detached_rc=%s main_rc=%s origin_main_rc=%s is_merge=%s fast_guards_rc=%s plan_policy_rc=%s %s\n' \
+      "$shape" "$sha" "$clone_tree" "$rev_count" "$roots" "$boundary" "$rc_sym" "$rc_main" "$rc_orig" "$want_merge" "$fg_rc" "$pp_rc" "$verdict_summary"
 
     if [ "$shape" = linear ]; then
       python3 - "$clone/ci/tests/test_pr_gate.py" <<'PY'
@@ -659,9 +664,10 @@ PY
 
 test_T04_d3_repair_lane_caller_label_and_semantic_diff() {
   assert_blocked_rl() {
-    local cdir=$1 label=$2 rc=0
-    run_pr_merge "$cdir" task-x1 "$URL" --repair-lane >/dev/null 2>&1 || rc=$?
+    local cdir=$1 label=$2 want_msg=${3:-} rc=0 out=''
+    out=$(run_pr_merge "$cdir" task-x1 "$URL" --repair-lane 2>&1) || rc=$?
     [ "$rc" -ne 0 ] || fail "T04 $label must deny --repair-lane merge"
+    [ -z "$want_msg" ] || assert_contains "$out" "$want_msg" "T04 $label missing expected refusal"
     ! grep -q '^pr merge ' "$cdir/gh.log" || fail "T04 $label invoked gh pr merge"
   }
 
@@ -722,37 +728,19 @@ PY
   assert_blocked_rl "$cdel2" "deleted guard + unrelated edit in 2nd gate file"
 
   local cungr; cungr=$(da_make_rl_case t04-ungrounded-ret0)
-  cat > "$cungr/wt/bin/fm-extra-guard.sh" <<'SH'
-#!/usr/bin/env bash
-set -eu
-mode=enforce
-return 0
-if [ "$mode" = enforce ]; then
-  echo "checking extra"
-fi
-SH
+  printf '#!/usr/bin/env bash\nset -eu\nmode=enforce\nreturn 0\nif [ "$mode" = enforce ]; then\n  echo "checking extra"\nfi\n' > "$cungr/wt/bin/fm-extra-guard.sh"
   git -C "$cungr/wt" add bin/fm-extra-guard.sh && git -C "$cungr/wt" -c user.name=da -c user.email=da@example.invalid commit -q -m "ungrounded return 0"
   da_publish_rl "$cungr" '[]'
   assert_blocked_rl "$cungr" "ungrounded return 0 in separate hunk"
 
   local cdl; cdl=$(da_make_rl_case t04-defaults-smuggle)
-  cat > "$cdl/wt/bin/fm-test-size-guard.sh" <<'SH'
-#!/usr/bin/env bash
-set -eu
-echo "checking"
-FEATURE_KNOB=999 # defaults-lint: allow reason=x expires=2027-01-01 approved-by=h
-SH
+  printf '#!/usr/bin/env bash\nset -eu\necho "checking"\nFEATURE_KNOB=999 # defaults-lint: allow reason=x expires=2027-01-01 approved-by=h\n' > "$cdl/wt/bin/fm-test-size-guard.sh"
   git -C "$cdl/wt" add bin/fm-test-size-guard.sh && git -C "$cdl/wt" -c user.name=da -c user.email=da@example.invalid commit -q -m "smuggle allow"
   da_publish_rl "$cdl" '[]'
   assert_blocked_rl "$cdl" "defaults-lint: allow smuggling"
 
   local ccomp; ccomp=$(da_make_rl_case t04-compensating)
-  cat > "$ccomp/wt/bin/fm-test-size-guard.sh" <<'SH'
-#!/usr/bin/env bash
-set -eu
-echo "checking"
-EXTRA_FEATURE=1
-SH
+  printf '#!/usr/bin/env bash\nset -eu\necho "checking"\nEXTRA_FEATURE=1\n' > "$ccomp/wt/bin/fm-test-size-guard.sh"
   git -C "$ccomp/wt" add bin/fm-test-size-guard.sh && git -C "$ccomp/wt" -c user.name=da -c user.email=da@example.invalid commit -q -m "compensating"
   da_publish_rl "$ccomp" '[]'
   assert_blocked_rl "$ccomp" "compensating addition + exit 1 removal"
@@ -786,19 +774,10 @@ YAML
   assert_blocked_rl "$cprose" "prose-only guard doc edit"
 
   local clog; clog=$(da_make_rl_case t04-log-only)
-  cat > "$clog/wt/bin/fm-demo-guard.sh" <<'SH'
-#!/usr/bin/env bash
-set -eu
-log() { printf '%s\n' "$*" >&2; }
-exit 1
-SH
+  printf '#!/usr/bin/env bash\nset -eu\nlog() { printf '\''%%s\\n'\'' "$*" >&2; }\nexit 1\n' > "$clog/wt/bin/fm-demo-guard.sh"
   git -C "$clog/wt" add bin/fm-demo-guard.sh && git -C "$clog/wt" -c user.name=da -c user.email=da@example.invalid commit -q -m "rm log only"
   da_publish_rl "$clog" '[]'
-  local clog_out='' clog_rc=0
-  clog_out=$(run_pr_merge "$clog" task-x1 "$URL" --repair-lane 2>&1) || clog_rc=$?
-  [ "$clog_rc" -ne 0 ] || fail "T04 log-only deletion must deny"
-  assert_contains "$clog_out" "PR removes no check, gate, guard" "T04 log-only must fail semantic gate removal"
-  ! grep -q '^pr merge ' "$clog/gh.log" || fail "T04 log-only invoked gh pr merge"
+  assert_blocked_rl "$clog" "log-only deletion" "PR removes no check, gate, guard"
 
   local cpylog; cpylog=$(da_make_rl_case t04-py-log-only)
   printf 'import logging\ndef gate():\n    logging.error("deny")\n    return 1\n' > "$cpylog/wt/bin/fm-py-guard.py"
@@ -807,19 +786,19 @@ SH
   printf 'import logging\ndef gate():\n    return 1\n' > "$cpylog/wt/bin/fm-py-guard.py"
   git -C "$cpylog/wt" add bin/fm-py-guard.py && git -C "$cpylog/wt" -c user.name=da -c user.email=da@example.invalid commit -q -m "rm py logging only"
   da_publish_rl "$cpylog" '[]'
-  clog_out=''; clog_rc=0
-  clog_out=$(run_pr_merge "$cpylog" task-x1 "$URL" --repair-lane 2>&1) || clog_rc=$?
-  [ "$clog_rc" -ne 0 ] || fail "T04 py logging-only deletion must deny"
-  assert_contains "$clog_out" "PR removes no check, gate, guard" "T04 py logging-only must fail semantic gate removal"
-  ! grep -q '^pr merge ' "$cpylog/gh.log" || fail "T04 py logging-only invoked gh pr merge"
+  assert_blocked_rl "$cpylog" "py logging-only deletion" "PR removes no check, gate, guard"
+
+  local cfmt; cfmt=$(da_make_rl_case t04-non-gate-fmt)
+  printf '#!/usr/bin/env bash\nset -eu\nbash bin/fm-format.sh\nexit 1\n' > "$cfmt/wt/bin/fm-demo-guard.sh"
+  git -C "$cfmt/wt" add bin/fm-demo-guard.sh && git -C "$cfmt/wt" -c user.name=da -c user.email=da@example.invalid commit -q -m "base fmt"
+  git -C "$cfmt/wt" branch -f main HEAD && git -C "$cfmt/wt" update-ref refs/remotes/origin/main HEAD && git -C "$cfmt/wt" rev-parse HEAD > "$cfmt/github-base"
+  printf '#!/usr/bin/env bash\nset -eu\nexit 1\n' > "$cfmt/wt/bin/fm-demo-guard.sh"
+  git -C "$cfmt/wt" add bin/fm-demo-guard.sh && git -C "$cfmt/wt" -c user.name=da -c user.email=da@example.invalid commit -q -m "rm fm-format only"
+  da_publish_rl "$cfmt" '[]'
+  assert_blocked_rl "$cfmt" "non-gate helper fm-format removal" "PR removes no check, gate, guard"
 
   local clogok; clogok=$(da_make_rl_case t04-log-real-rm)
-  cat > "$clogok/wt/bin/fm-demo-guard.sh" <<'SH'
-#!/usr/bin/env bash
-set -eu
-log() { printf '%s\n' "$*" >&2; }
-log "refuse"
-SH
+  printf '#!/usr/bin/env bash\nset -eu\nlog() { printf '\''%%s\\n'\'' "$*" >&2; }\nlog "refuse"\n' > "$clogok/wt/bin/fm-demo-guard.sh"
   git -C "$clogok/wt" add bin/fm-demo-guard.sh && git -C "$clogok/wt" -c user.name=da -c user.email=da@example.invalid commit -q -m "rm real exit 1"
   da_publish_rl "$clogok" '[]'
   local clogok_out='' clogok_rc=0
@@ -938,16 +917,25 @@ PY
     --data-dir "$home/data" --task-id t-d6 --target src/app.py >/dev/null 2>&1 \
     || fail "T05 non-protected src/app.py must pass"
   python3 - "$DA_EP" "$proj" <<'PY'
-import importlib.util, pathlib, sys
+import importlib.util, os, pathlib, sys
 spec = importlib.util.spec_from_file_location("ep", sys.argv[1])
 ep = importlib.util.module_from_spec(spec); spec.loader.exec_module(ep)
 proj = pathlib.Path(sys.argv[2])
 (proj / ".github/workflows/pr-policy-gate.yml").write_text("name: gate\njobs:\n  run:\n    steps:\n      - run: python3 tools/custom_validator.py\n", encoding="utf-8")
+old_cwd = pathlib.Path.cwd()
 try:
-    ep.parse_contract_scope_bytes(b"- Scope: Update `tools/custom_validator.py` and copy.\n", repo_root=proj)
-    raise AssertionError("dynamic repo_root gate script in prose must fail closed")
-except ep.EnforcementPlaneError as exc:
-    assert exc.code == "CONTRACT_SCOPE_AMBIGUOUS"
+    os.chdir(proj)
+    for bad_scope in (b"- Scope: Update `tools/custom_validator.py` and copy.\n", b"- Scope: Update `tools/` and other policy prose.\n"):
+        for kw in ({"repo_root": proj}, {}):
+            try:
+                ep.parse_contract_scope_bytes(bad_scope, **kw)
+                raise AssertionError(f"dynamic gate/dir prose must fail closed ({kw}): {bad_scope!r}")
+            except ep.EnforcementPlaneError as exc:
+                assert exc.code == "CONTRACT_SCOPE_AMBIGUOUS"
+    assert ep.parse_contract_scope_bytes(b"- Scope: Update `src/app.py` and helper copy.\n", repo_root=proj) == ([], [])
+    assert ep.parse_contract_scope_bytes(b"- Scope: Update `src/app.py` and helper copy.\n") == ([], [])
+finally:
+    os.chdir(old_cwd)
 PY
 
   rm -f "$home/state/t-d6.meta" "$home/state/t-d6.status"

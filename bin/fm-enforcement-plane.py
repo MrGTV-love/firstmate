@@ -1297,7 +1297,14 @@ def _assert_non_protected_prose_safe(
         except EnforcementPlaneError as exc:
             raise strict_err from exc
 
-    # Also scan full prose text for embedded protected paths, dynamic gate scripts, or static prefixes inside parens/paths.
+    # Also scan full prose text for embedded protected paths, dynamic gate scripts/dirs, or static prefixes inside parens/paths.
+    dynamic_enclosing_dirs: set[str] = set()
+    for dg in dynamic_gates:
+        _add_ancestor_dirs(dynamic_enclosing_dirs, dg)
+        if dg.split("/", 1)[0] == "scripts":
+            dynamic_enclosing_dirs.add("scripts")
+    enclosing_non_root = {d for d in (STATIC_ENCLOSING_DIRS | dynamic_enclosing_dirs) if d != "."}
+
     prose_low = scope_text.replace("\\", "/").lower()
     if "pr-policy-gate" in prose_low:
         raise strict_err
@@ -1312,11 +1319,9 @@ def _assert_non_protected_prose_safe(
     for gp in (*STATIC_GATE_PREFIXES, "scripts/hooks"):
         if re.search(rf"(?<![a-z0-9_-]){re.escape(gp)}(?:/|\b)", prose_low):
             raise strict_err
-    for d in STATIC_ENCLOSING_DIRS:
-        if d != "." and re.search(rf"(?<![a-z0-9_.-]){re.escape(d)}/", prose_low):
+    for d in sorted(enclosing_non_root):
+        if re.search(rf"(?<![a-z0-9_.-]){re.escape(d)}/", prose_low):
             raise strict_err
-
-    enclosing_non_root = {d for d in STATIC_ENCLOSING_DIRS if d != "."}
     for tok, was_bt in _tokenize_scope_text(scope_text, strict_mode=False):
         raw = tok if was_bt else tok.strip("()[]{}\"'")
         if not raw:

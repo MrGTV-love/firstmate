@@ -74,22 +74,27 @@ run_check() {  # <name> <command...>
 
 if [ "$ci_mode" -eq 1 ]; then
   missing_ci_deps=""
-  for dep in \
-    bin/fm-test-run.sh \
-    bin/fm-pr-guards.sh \
-    bin/fm-doc-audience-check.sh \
-    bin/fm-test-size-guard.sh \
-    bin/fm-guard-refcheck.sh \
-    bin/fm-sweep-config-lint.py \
-    bin/fm-defaults-lint.py \
-    bin/fm-correct-lint.py \
-    bin/fm-guard-lint.sh \
-    tests/fm-test-run-splits.test.sh
-  do
-    if [ ! -f "$ROOT/$dep" ] || [ ! -x "$ROOT/$dep" ]; then
-      missing_ci_deps="${missing_ci_deps:+$missing_ci_deps }$dep"
-    fi
-  done
+  if [ ! -f "$ROOT/bin/fm-pr-guards.sh" ] || [ ! -x "$ROOT/bin/fm-pr-guards.sh" ]; then
+    missing_ci_deps="bin/fm-pr-guards.sh"
+  fi
+  if [ -f "$ROOT/ci/pr-gate.py" ] || [ -f "$ROOT/bin/fm-test-run.sh" ] \
+    || [ -f "$ROOT/tests/fm-test-run-helpers.sh" ] || [ -f "$ROOT/bin/fm-doc-audience-check.sh" ]; then
+    for dep in \
+      bin/fm-test-run.sh \
+      bin/fm-doc-audience-check.sh \
+      bin/fm-test-size-guard.sh \
+      bin/fm-guard-refcheck.sh \
+      bin/fm-sweep-config-lint.py \
+      bin/fm-defaults-lint.py \
+      bin/fm-correct-lint.py \
+      bin/fm-guard-lint.sh \
+      tests/fm-test-run-splits.test.sh
+    do
+      if [ ! -f "$ROOT/$dep" ] || [ ! -x "$ROOT/$dep" ]; then
+        missing_ci_deps="${missing_ci_deps:+$missing_ci_deps }$dep"
+      fi
+    done
+  fi
   if [ -n "$missing_ci_deps" ]; then
     checks=$((checks + 1))
     failed=$((failed + 1))
