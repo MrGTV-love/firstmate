@@ -633,7 +633,56 @@ test_changed_omp_composer_captures_select_their_consumers() {
   expect_code 0 "$rc" "an unrelated flat capture must select the complete suite"
   assert_contains "$(cat "$tmp/err")" "tests/fixtures/unmapped.ansi" \
     "the complete-suite selection must identify the unrelated capture"
+  rm -rf "$tmp"
   pass "changed omp captures select their exact consumers, and an unrelated capture the complete suite"
+}
+
+test_changed_verify_vernant_dispatch_routing_and_prose_readers() {
+  local tmp repo listed rel
+  tmp=$(fm_test_tmproot fm-test-run-vernant-dispatch)
+  repo="$tmp/repo"
+  init_changed_fixture_repo "$repo"
+  mkdir -p "$repo/.agents/skills/verify-vernant-dispatch/variants"
+  : >"$repo/.agents/skills/verify-vernant-dispatch/VernantDispatch.tla"
+  : >"$repo/.agents/skills/verify-vernant-dispatch/VernantDispatch.cfg"
+  : >"$repo/.agents/skills/verify-vernant-dispatch/variants/broken-lock.cfg"
+  : >"$repo/.agents/skills/verify-vernant-dispatch/check.sh"
+  : >"$repo/.agents/skills/verify-vernant-dispatch/view.mjs"
+  : >"$repo/.agents/skills/verify-vernant-dispatch/SKILL.md"
+  printf '#!/usr/bin/env bash\n# reads .agents/skills/verify-vernant-dispatch/\n' \
+    >"$repo/tests/fm-vernant-dispatch-doc-reader.test.sh"
+  chmod +x "$repo/tests/fm-vernant-dispatch-doc-reader.test.sh"
+  git -C "$repo" add .agents/skills/verify-vernant-dispatch tests/fm-vernant-dispatch-doc-reader.test.sh
+  git -C "$repo" -c user.name=test -c user.email=test@example.invalid commit -qm vernant-dispatch-baseline
+
+  for rel in \
+    VernantDispatch.tla \
+    VernantDispatch.cfg \
+    variants/broken-lock.cfg \
+    check.sh \
+    view.mjs; do
+    printf '\n' >>"$repo/.agents/skills/verify-vernant-dispatch/$rel"
+    (cd "$repo" && bin/fm-test-run.sh --list --changed --base HEAD) >"$tmp/out" 2>"$tmp/err" \
+      || fail "verify-vernant-dispatch/$rel failed changed selection"
+    [ ! -s "$tmp/out" ] \
+      || fail "verify-vernant-dispatch/$rel must select zero shell suites, got: $(cat "$tmp/out")"
+    assert_not_contains "$(cat "$tmp/err")" "no changed-test mapping" \
+      "verify-vernant-dispatch/$rel logged an unmapped fallback"
+    assert_not_contains "$(cat "$tmp/err")" "selecting the complete suite" \
+      "verify-vernant-dispatch/$rel triggered select_all"
+    git -C "$repo" add ".agents/skills/verify-vernant-dispatch/$rel"
+    git -C "$repo" -c user.name=test -c user.email=test@example.invalid commit -qm "touch-$rel"
+  done
+
+  printf '\n' >>"$repo/.agents/skills/verify-vernant-dispatch/SKILL.md"
+  listed=$(cd "$repo" && bin/fm-test-run.sh --list --changed --base HEAD) \
+    || fail "verify-vernant-dispatch/SKILL.md failed prose_readers selection"
+  assert_contains "$listed" "tests/fm-vernant-dispatch-doc-reader.test.sh" \
+    "verify-vernant-dispatch/SKILL.md did not select its prose_readers consumer"
+  assert_not_contains "$listed" "tests/fm-backend-orca.test.sh" \
+    "verify-vernant-dispatch/SKILL.md widened past its prose_readers consumer"
+  rm -rf "$tmp"
+  pass "verify-vernant-dispatch model/runner edits avoid select_all while SKILL.md keeps prose_readers"
 }
 
 runner_test_cases=(
@@ -649,5 +698,6 @@ test_changed_status_owners_select_all_consuming_tests
 test_changed_bin_reference_selects_per_script_not_per_family
 test_changed_shared_fixture_selects_its_readers
 test_changed_omp_composer_captures_select_their_consumers
+test_changed_verify_vernant_dispatch_routing_and_prose_readers
 )
 runner_cases_run "$@"

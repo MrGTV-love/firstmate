@@ -413,17 +413,23 @@ test_ci_forces_full_lint_even_with_empty_diff() {
   tmp=$(fm_test_tmproot fm-lint-ci-inventory)
   repo="$tmp/repo"
   fm_lint_small_repo "$repo"
+  mkdir -p "$repo/.agents/skills/example"
   printf '#!/usr/bin/env bash\nexit 0\n' > "$repo/bin/backends/fixture.sh"
   printf '#!/usr/bin/env bash\nexit 0\n' > "$repo/tests/fixture.test.sh"
-  chmod +x "$repo/bin/backends/fixture.sh" "$repo/tests/fixture.test.sh"
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$repo/.agents/skills/example/check.sh"
+  chmod +x "$repo/bin/backends/fixture.sh" "$repo/tests/fixture.test.sh" "$repo/.agents/skills/example/check.sh"
   fakebin=$(fm_fakebin "$tmp")
   fm_lint_stub_git "$fakebin"
   log="$tmp/shellcheck.log"
   fm_lint_stub_shellcheck "$fakebin" "$log"
   diff_file="$tmp/diff.nul"
   : > "$diff_file"
-  expected=$(find "$repo/bin" "$repo/bin/backends" "$repo/tests" -maxdepth 1 -type f -name '*.sh' -print \
-    | while IFS= read -r path; do printf '%s\n' "${path#"$repo/"}"; done | LC_ALL=C sort)
+  expected=$(
+    {
+      find "$repo/bin" "$repo/bin/backends" "$repo/tests" -maxdepth 1 -type f -name '*.sh' -print
+      [ ! -d "$repo/.agents/skills" ] || find "$repo/.agents/skills" -mindepth 2 -maxdepth 2 \( -type f -o -type l \) -name 'check.sh' -print
+    } | while IFS= read -r path; do printf '%s\n' "${path#"$repo/"}"; done | LC_ALL=C sort
+  )
   listed=$(PATH="$fakebin:$PATH" CI=true GITHUB_ACTIONS='' FM_TEST_GIT_DIFF_FILE="$diff_file" \
     "$repo/bin/fm-lint.sh" --list-files)
   [ "$(printf '%s\n' "$listed" | LC_ALL=C sort)" = "$expected" ] \
@@ -453,9 +459,16 @@ test_main_branch_forces_full_lint() {
   # not the ambient CI signal a real CI run would otherwise supply.
   listed=$(PATH="$fakebin:$PATH" GITHUB_ACTIONS='' CI='' \
     FM_TEST_GIT_BRANCH=main "$LINT" --list-files)
-  expected=$(find bin bin/backends tests -maxdepth 1 -type f -name '*.sh' -print | LC_ALL=C sort)
+  expected=$(
+    {
+      find bin bin/backends tests -maxdepth 1 -type f -name '*.sh' -print
+      [ ! -d .agents/skills ] || find .agents/skills -mindepth 2 -maxdepth 2 \( -type f -o -type l \) -name 'check.sh' -print
+    } | LC_ALL=C sort
+  )
   [ "$(printf '%s\n' "$listed" | LC_ALL=C sort)" = "$expected" ] \
     || fail "fm-lint.sh did not force a full lint when HEAD is on main"
+  assert_contains "$listed" ".agents/skills/verify-vernant-dispatch/check.sh" \
+    "fm-lint.sh on main omitted skill check.sh scripts"
   pass "fm-lint.sh forces a full lint when HEAD is on main"
 }
 
@@ -601,6 +614,36 @@ test_explicit_path_keeps_external_sources() {
   pass "fm-lint.sh explicit paths keep source following"
 }
 
+test_skill_check_canonical_and_changed_base_inventory() {
+  local tmp repo listed
+  tmp=$(fm_test_tmproot fm-lint-skill-check-report)
+  repo="$tmp/repo"
+  fm_lint_small_repo "$repo"
+  listed=$(CI=true "$repo/bin/fm-lint.sh" --list-files) \
+    || fail "minimal repo without .agents/skills failed --list-files"
+  assert_not_contains "$listed" "*" \
+    "minimal repo without .agents/skills emitted an unexpanded glob: $listed"
+
+  mkdir -p "$repo/.agents/skills/example"
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$repo/.agents/skills/example/check.sh"
+  chmod +x "$repo/.agents/skills/example/check.sh"
+  git -C "$repo" init -q
+  git -C "$repo" config user.name fixture
+  git -C "$repo" config user.email fixture@example.invalid
+  git -C "$repo" add .
+  git -C "$repo" commit -qm base
+
+  printf '# touch check\n' >> "$repo/.agents/skills/example/check.sh"
+  git -C "$repo" add .agents/skills/example/check.sh
+  git -C "$repo" commit -qm touch-skill-check
+
+  listed=$(CI=true "$repo/bin/fm-lint.sh" --changed-base HEAD^1 --list-files) \
+    || fail "--changed-base --list-files failed for skill check.sh"
+  [ "$listed" = ".agents/skills/example/check.sh" ] \
+    || fail "changed skill check.sh was not selected via @inventory: $listed"
+  pass "canonical and --changed-base inventory handles absent and present skill check.sh cleanly"
+}
+
 fm_lint_test_cases=(
 test_memory_fallback_spends_only_the_remaining_root_deadline
 test_memory_evidence_outranks_findings_and_signal_reasons
@@ -619,5 +662,6 @@ test_ci_keeps_external_sources_without_local_exclusions
 test_main_branch_keeps_external_sources
 test_merge_base_less_keeps_external_sources
 test_explicit_path_keeps_external_sources
+test_skill_check_canonical_and_changed_base_inventory
 )
 fm_lint_run "$@"

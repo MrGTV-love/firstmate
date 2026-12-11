@@ -403,7 +403,7 @@ die "fm-lint-cache: invalid private invocation\n" unless defined $root && ($mode
 chdir $root or die "fm-lint-cache: chdir $root: $!\n";
 my $canonical_root = abs_path('.');
 $root = $canonical_root if defined $canonical_root;
-my @inventory = sort map { glob $_ } qw(bin/*.sh bin/backends/*.sh tests/*.sh);
+my @inventory = sort map { glob $_ } qw(bin/*.sh bin/backends/*.sh tests/*.sh .agents/skills/*/check.sh);
 my @source_candidates = @inventory;
 my (%text, %edges, %select_edges, %unknown);
 sub contents {
