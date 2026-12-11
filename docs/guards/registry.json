@@ -192,7 +192,8 @@
     "dod-registry-carryover-standing-fail",
     "enforcement-plane-owned-paths-guard",
     "workspace-custody-mount-and-slot-guard",
-    "merge-attended-override-context"
+    "merge-attended-override-context",
+    "pr-gate-merge-group-cumulative-identity"
   ],
   "guards": [
     {
@@ -9161,6 +9162,31 @@
           "match": "echo \"error: attended override refused inside confined seatbelt sandbox\" >&2"
         }
       ]
+    },
+    {
+      "id": "pr-gate-merge-group-cumulative-identity",
+      "version": "1",
+      "owner": "ci/pr-gate.py",
+      "invariant": "On GitHub merge_group events and cumulative gate aggregation, ci/pr-gate.py and .github/workflows/pr-gate.yml fail closed unless the expected head matches FM_CI_EXPECTED_HEAD, merge_group.base_sha is an explicit reachable non-divergent ancestor of HEAD, plan and lane verdicts bind identical git identity and attempt provenance, and modeled merge_group critical-path turnaround stays within the 1320s ceiling.",
+      "layer": "runtime-block",
+      "source": "GITHUB_EVENT_NAME, FM_CI_EXPECTED_HEAD, MERGE_GROUP_BASE_SHA, plan.git, verdict-*.json, producer-manifest.json, and calibrated LPT critical-path duration model in ci/pr-gate.py and .github/workflows/pr-gate.yml",
+      "trigger": "empty or mismatched merge_group.head_sha or FM_CI_EXPECTED_HEAD, empty, unresolvable, unrelated, or divergent merge_group.base_sha, narrowed or mismatched plan or lane git identity, stale attempt artifact reuse, or merge_group modeled_crit_s exceeding 1320s",
+      "decision": "deny",
+      "fail_direction": "closed",
+      "remedy": "Supply a reachable ancestor merge_group.base_sha and matching HEAD in .github/workflows/pr-gate.yml, rerun affected lanes without stale attempt artifacts, keep cumulative workload modeled_crit_s <= 1320s, and verify locally with `python3 -m unittest ci/tests/test_pr_gate.py` and `bash tests/fm-ci-workflow.test.sh`.",
+      "budget": 1,
+      "budget_reason": "Single deterministic fail-closed verification per workflow precheck, plan, lane run, and aggregation invocation.",
+      "telemetry": "Not instrumented under a separate telemetry family id; emits structured POLICY_REFUSAL checks in stderr and verdict-final.json.",
+      "test": "tests/fm-ci-workflow.test.sh, tests/fm-ci-rerun.test.sh, ci/tests/test_pr_gate.py",
+      "tier": "A",
+      "harm": "irreversible",
+      "proxy": false,
+      "proxy_reason": "",
+      "precheck_gap": "",
+      "exemptions": [],
+      "instrumented": false,
+      "status": "active",
+      "sites": []
     }
   ],
   "excluded": [

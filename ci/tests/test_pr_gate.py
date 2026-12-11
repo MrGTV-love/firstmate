@@ -6,11 +6,14 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
+import math
 import os
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -56,10 +59,10 @@ class TestPrGateCore(unittest.TestCase):
         ]
         linux = pr_gate.lpt_pack_shards(units, pr_gate.MAX_LINUX_SHARDS, pr_gate.LINUX_TARGET_WORKER_S)
         macos = pr_gate.lpt_pack_shards(units, pr_gate.MAX_MACOS_SHARDS, pr_gate.MACOS_TARGET_WORKER_S)
-        self.assertLessEqual(len(linux), 6)
-        self.assertLessEqual(len(macos), 6)
-        # Total PR jobs: plan + contracts-linux + contracts-macos + linux + macos + pr-gate <= 16
-        self.assertLessEqual(4 + len(linux) + len(macos), 16)
+        self.assertLessEqual(len(linux), 8)
+        self.assertLessEqual(len(macos), 8)
+        # Total PR jobs: plan + contracts-linux + contracts-macos + linux + macos + pr-gate <= 20
+        self.assertLessEqual(4 + len(linux) + len(macos), 20)
         # Every unit assigned exactly once
         linux_ids = [u for s in linux for u in s["units"]]
         self.assertEqual(sorted(linux_ids), sorted(u["id"] for u in units))
@@ -194,6 +197,7 @@ class TestPrGateCore(unittest.TestCase):
                 cand
                 for cand in ("origin/main", "main", "HEAD^1")
                 if pr_gate.run_git(REPO_ROOT, ["rev-parse", "--verify", f"{cand}^{{commit}}"])[0] == 0
+                and pr_gate.run_git(REPO_ROOT, ["merge-base", "--is-ancestor", cand, "HEAD"])[0] == 0
             ),
             None,
         )
@@ -1182,7 +1186,7 @@ class TestPrGateAggregate(unittest.TestCase):
                 json.dumps(
                     {
                         "schema": "fm-ci-plan.v1",
-                        "git": {"pr_head_sha": head, "tested_tree": tree, "base_sha": "0" * 40},
+                        "git": {"head_commit": head, "pr_head_sha": head, "tested_tree": tree, "base_sha": "0" * 40, "merge_base": "0" * 40},
                         "required_lanes": lanes,
                         "changed_shards": {"linux": [], "macos": []},
                     }
@@ -1197,7 +1201,7 @@ class TestPrGateAggregate(unittest.TestCase):
                         {
                             "schema": "fm-ci-verdict.v1",
                             "lane": lane,
-                            "git": {"pr_head_sha": head, "tested_tree": tree, "base_sha": "0" * 40},
+                            "git": {"head_commit": head, "pr_head_sha": head, "tested_tree": tree, "base_sha": "0" * 40, "merge_base": "0" * 40},
                             "class": cls,
                             "exit_code": 30 if is_outage else 0,
                             "merge_eligible": not is_outage,
@@ -1336,6 +1340,886 @@ class TestPrGateAggregate(unittest.TestCase):
                 self.assertEqual(absent["policy:pr-gate-self-tests"]["class"], "CI_OUTAGE")
             finally:
                 pr_gate.resolve_pinned_tool = orig_resolve
+
+
+class TestMergeGroupCumulativeAndSharding(unittest.TestCase):
+    @staticmethod
+    def _git(repo: Path, *args: str) -> str:
+        proc = subprocess.run(
+            ["git", "-C", str(repo), *args],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            check=True,
+        )
+        return proc.stdout.strip()
+
+    @staticmethod
+    def _write_exec(path: Path, body: str) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(body, encoding="utf-8")
+        path.chmod(0o755)
+
+    def _seed_batch_repo(self, root: Path):
+        (root / ".agents/skills").mkdir(parents=True)
+        (root / ".claude").mkdir(parents=True)
+        (root / ".claude/skills").symlink_to("../.agents/skills")
+        (root / ".github/workflows").mkdir(parents=True)
+        (root / ".github/workflows/pr-gate.yml").write_text('name: PR Gate\n"on": merge_group\n', encoding="utf-8")
+        (root / "CLAUDE.md").write_text(pr_gate.CLAUDE_MD_EXPECTED, encoding="utf-8")
+        (root / "AGENTS.md").write_text("# Agents\n", encoding="utf-8")
+        (root / "docs").mkdir(parents=True, exist_ok=True)
+        (root / "docs/architecture.md").write_text("v0\n", encoding="utf-8")
+        self._write_exec(root / "bin/fm-dod-lib.sh", "#!/usr/bin/env bash\necho v0\n")
+        self._write_exec(root / "bin/fm-lint-workflows.sh", "#!/usr/bin/env bash\nexit 0\n")
+        self._write_exec(root / "bin/fm-duration.py", "#!/usr/bin/env python3\nimport sys\nsys.exit(0)\n")
+        for t in (
+            "tests/fm-dod-lib.test.sh",
+            "tests/fm-dod-contract.test.sh",
+            "tests/fm-ci-workflow.test.sh",
+            "tests/fm-ci-rerun.test.sh",
+        ):
+            self._write_exec(root / t, "#!/usr/bin/env bash\necho ok\n")
+        for dep in ("bin/fm-fast-guards.sh", *pr_gate.REQUIRED_FAST_GUARD_DEPS):
+            self._write_exec(root / dep, "#!/usr/bin/env bash\nexit 0\n")
+        self._write_exec(
+            root / "bin/stub-actionlint.sh",
+            '#!/usr/bin/env bash\nif [ "${1:-}" = "-version" ]; then echo "1.7.12"; fi\nexit 0\n',
+        )
+        self._write_exec(
+            root / "bin/fm-tool.sh",
+            '#!/usr/bin/env bash\nif [ "${1:-}" = "version" ]; then echo "1.7.12"; exit 0; fi\n'
+            'SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"\nprintf "%s\\n" "$SELF_DIR/stub-actionlint.sh"\n',
+        )
+        (root / "ci/tests").mkdir(parents=True, exist_ok=True)
+        (root / "ci/pr-gate.py").write_text("# v0\n", encoding="utf-8")
+        (root / "ci/tests/test_pr_gate.py").write_text(
+            "import unittest\nclass T(unittest.TestCase):\n    def test_ok(self):\n        self.assertTrue(True)\n",
+            encoding="utf-8",
+        )
+        (root / "tests/manifests").mkdir(parents=True, exist_ok=True)
+        (root / "tests/manifests/weight-hints.tsv").write_text(
+            "portable-serial\ttests/fm-dod-lib.test.sh\t7700\n", encoding="utf-8"
+        )
+        self._git(root, "init", "-q", "-b", "main")
+        self._git(root, "config", "user.name", "t")
+        self._git(root, "config", "user.email", "t@example.invalid")
+        self._git(root, "add", ".")
+        self._git(root, "commit", "-q", "-m", "B_k")
+        b_k = self._git(root, "rev-parse", "HEAD")
+        return b_k
+
+    @staticmethod
+    def _with_env(updates: dict):
+        class _Ctx:
+            def __enter__(self_ctx):
+                self_ctx.prev = {k: os.environ.get(k) for k in updates}
+                for k, v in updates.items():
+                    if v is None:
+                        os.environ.pop(k, None)
+                    else:
+                        os.environ[k] = v
+
+            def __exit__(self_ctx, *_exc):
+                for k, old in self_ctx.prev.items():
+                    if old is None:
+                        os.environ.pop(k, None)
+                    else:
+                        os.environ[k] = old
+
+        return _Ctx()
+
+    def _merge_tree_commit(self, repo: Path, parents: list, tree_ref: str, msg: str) -> str:
+        args = ["commit-tree", tree_ref, "-m", msg]
+        for p in parents:
+            args.extend(["-p", p])
+        sha = self._git(repo, *args)
+        self._git(repo, "checkout", "-q", "--detach", sha)
+        return sha
+
+    def test_1p_and_2p_batches_and_plan_under_60s(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            b_k = self._seed_batch_repo(root)
+
+            # Build 2-PR cumulative queue commits (1p linear & 2p [M_1, H_2]) atop B_k
+            (root / "bin/fm-dod-lib.sh").write_text("#!/usr/bin/env bash\necho pr1\n", encoding="utf-8")
+            self._git(root, "commit", "-q", "-am", "PR1 dod-lib")
+            m1 = self._git(root, "rev-parse", "HEAD")
+
+            # Tip H_2 edits docs/architecture.md while 2p M_2 carries [M_1, H_2] cumulative tree
+            self._git(root, "checkout", "-q", "--detach", b_k)
+            (root / "docs/architecture.md").write_text("v1 docs\n", encoding="utf-8")
+            self._git(root, "commit", "-q", "-am", "PR2 docs")
+            h2 = self._git(root, "rev-parse", "HEAD")
+
+            self._git(root, "checkout", "-q", "--detach", m1)
+            (root / "docs/architecture.md").write_text("v1 docs\n", encoding="utf-8")
+            self._git(root, "add", "docs/architecture.md")
+            tree2 = self._git(root, "write-tree")
+            self._git(root, "commit", "-q", "-m", "1p linear 2-PR")
+            lin2 = self._git(root, "rev-parse", "HEAD")
+            m2 = self._merge_tree_commit(root, [m1, h2], tree2, "merge_group 2-PR [M_1, H_2]")
+
+            for label, head in (("1p-2PR", lin2), ("2p-2PR", m2)):
+                self._git(root, "checkout", "-q", "--detach", head)
+                with self._with_env({"GITHUB_EVENT_NAME": "merge_group", "FM_CI_EXPECTED_HEAD": head}):
+                    t0 = time.monotonic()
+                    out = root / f"plan-{label}.json"
+                    rc = pr_gate.main(["plan", "--repo", str(root), "--base", b_k, "--out", str(out)])
+                    self.assertLess(time.monotonic() - t0, 60.0)
+                self.assertEqual(rc, 0, label)
+                plan = json.loads(out.read_text(encoding="utf-8"))
+                self.assertEqual(plan["changed_files"], ["bin/fm-dod-lib.sh", "docs/architecture.md"])
+                self.assertEqual([u["script"] for u in plan["changed_units"]], ["tests/fm-dod-lib.test.sh"])
+                # Control: HEAD^1 truncation on merged/linear loses PR1 dod-lib
+                self._git(root, "checkout", "-q", "--detach", head)
+                with self._with_env({"GITHUB_EVENT_NAME": "pull_request", "FM_CI_EXPECTED_HEAD": None}):
+                    trunc = pr_gate.build_plan(root, "HEAD^1", include_worktree=False)
+                self.assertEqual(trunc["changed_files"], ["docs/architecture.md"])
+                self.assertEqual(trunc["changed_units"], [])
+
+            # Build 5-PR batch via 2p merge-queue chain [M_{j-1}, H_j]
+            self._git(root, "checkout", "-q", "--detach", m2)
+            pr_steps = [
+                ("tests/fm-dod-contract.test.sh", "#!/usr/bin/env bash\necho v1\n"),
+                ("ci/pr-gate.py", "# v1\n"),
+                ("tests/fm-ci-workflow.test.sh", "#!/usr/bin/env bash\necho v1\n"),
+                ("docs/architecture.md", "v5 final docs\n"),
+            ]
+            cur_m = m2
+            for idx, (rel, content) in enumerate(pr_steps, start=2):
+                self._git(root, "checkout", "-q", "--detach", b_k)
+                (root / rel).write_text(content, encoding="utf-8")
+                self._git(root, "commit", "-q", "-am", f"PR{idx + 1} {rel}")
+                h_j = self._git(root, "rev-parse", "HEAD")
+                self._git(root, "checkout", "-q", "--detach", cur_m)
+                (root / rel).write_text(content, encoding="utf-8")
+                self._git(root, "add", rel)
+                t_j = self._git(root, "write-tree")
+                cur_m = self._merge_tree_commit(root, [cur_m, h_j], t_j, f"M_{idx + 1}")
+
+            with self._with_env({"GITHUB_EVENT_NAME": "merge_group", "FM_CI_EXPECTED_HEAD": cur_m}):
+                t0 = time.monotonic()
+                out5 = root / "plan-5pr.json"
+                rc5 = pr_gate.main(["plan", "--repo", str(root), "--base", b_k, "--out", str(out5)])
+                self.assertLess(time.monotonic() - t0, 60.0)
+            self.assertEqual(rc5, 0)
+            plan5 = json.loads(out5.read_text(encoding="utf-8"))
+            self.assertEqual(
+                sorted(plan5["changed_files"]),
+                sorted(["bin/fm-dod-lib.sh", "tests/fm-dod-contract.test.sh", "ci/pr-gate.py", "tests/fm-ci-workflow.test.sh", "docs/architecture.md"]),
+            )
+            selected_scripts = {u["script"] for u in plan5["changed_units"]}
+            self.assertTrue(
+                {"tests/fm-dod-lib.test.sh", "tests/fm-dod-contract.test.sh", "tests/fm-ci-workflow.test.sh", "tests/fm-ci-rerun.test.sh"}.issubset(
+                    selected_scripts
+                )
+            )
+            self.assertIn("tests/fm-test-run-splits.test.sh", selected_scripts)
+
+    def test_merge_group_per_entrypoint_refusals_and_git_shim(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            b_k = self._seed_batch_repo(root)
+            (root / "bin/fm-dod-lib.sh").write_text("#!/usr/bin/env bash\necho v1\n", encoding="utf-8")
+            self._git(root, "commit", "-q", "-am", "PR code")
+            m_j = self._git(root, "rev-parse", "HEAD")
+
+            # Divergent branch commit & unrelated orphan commit
+            self._git(root, "checkout", "-q", "--detach", b_k)
+            (root / "docs/architecture.md").write_text("side\n", encoding="utf-8")
+            self._git(root, "commit", "-q", "-am", "divergent")
+            div_sha = self._git(root, "rev-parse", "HEAD")
+            self._git(root, "checkout", "-q", "--orphan", "orphan_root")
+            (root / "docs/architecture.md").write_text("orphan\n", encoding="utf-8")
+            self._git(root, "add", "docs/architecture.md")
+            self._git(root, "commit", "-q", "-m", "unrelated")
+            unrel_sha = self._git(root, "rev-parse", "HEAD")
+            self._git(root, "checkout", "-q", "--detach", m_j)
+
+            plan_ok = root / "plan-ok.json"
+            with self._with_env({"GITHUB_EVENT_NAME": "merge_group", "FM_CI_EXPECTED_HEAD": m_j}):
+                self.assertEqual(pr_gate.main(["plan", "--repo", str(root), "--base", b_k, "--out", str(plan_ok)]), 0)
+            plan_obj = json.loads(plan_ok.read_text(encoding="utf-8"))
+
+            # Verify valid run --lane plan-policy and --lane changed pass cleanly
+            with self._with_env({"GITHUB_EVENT_NAME": "merge_group", "FM_CI_EXPECTED_HEAD": m_j}):
+                self.assertEqual(
+                    pr_gate.main(["run", "--repo", str(root), "--lane", "plan-policy", "--base", b_k, "--plan", str(plan_ok), "--out", str(root / "vpp.json")]),
+                    0,
+                )
+                self.assertEqual(
+                    pr_gate.main(["run", "--repo", str(root), "--lane", "changed", "--base", b_k, "--plan", str(plan_ok), "--shard", "1of1", "--out", str(root / "vc.json")]),
+                    0,
+                )
+
+            # Bad base/head cases across ALL 3 direct entrypoints (aggregate checked in dedicated test)
+            bad_cases = [
+                ("missing-base", None, m_j, 2),
+                ("empty-base", "", m_j, 2),
+                ("ws-base", "   ", m_j, 2),
+                ("unres-base", "0" * 40, m_j, 2),
+                ("unrel-base", unrel_sha, m_j, 20),
+                ("div-base", div_sha, m_j, 20),
+                ("missing-head", b_k, None, 20),
+                ("empty-head", b_k, "", 20),
+                ("ws-head", b_k, "  \t ", 20),
+                ("wrong-head", b_k, div_sha, 20),
+            ]
+            for tag, base_arg, exp_head, want_rc in bad_cases:
+                with self._with_env({"GITHUB_EVENT_NAME": "merge_group", "FM_CI_EXPECTED_HEAD": exp_head}):
+                    argv_p = ["plan", "--repo", str(root), "--out", str(root / f"p-{tag}.json")]
+                    if base_arg is not None:
+                        argv_p.extend(["--base", base_arg])
+                    self.assertEqual(pr_gate.main(argv_p), want_rc, f"plan:{tag}")
+
+                    for lane, extra in (("plan-policy", []), ("changed", ["--shard", "1of1"])):
+                        argv_r = ["run", "--repo", str(root), "--lane", lane, "--plan", str(plan_ok), *extra, "--out", str(root / f"r-{lane}-{tag}.json")]
+                        if base_arg is not None:
+                            argv_r.extend(["--base", base_arg])
+                        self.assertEqual(pr_gate.main(argv_r), want_rc, f"run:{lane}:{tag}")
+
+            # Drifted plan.git passed to cmd_run fails closed with POLICY_REFUSAL (20)
+            for field in ("head_commit", "pr_head_sha", "base_sha", "merge_base", "tested_tree"):
+                drifted = json.loads(json.dumps(plan_obj))
+                drifted["git"][field] = "f" * 40
+                dp = root / f"plan-drift-{field}.json"
+                dp.write_text(json.dumps(drifted), encoding="utf-8")
+                with self._with_env({"GITHUB_EVENT_NAME": "merge_group", "FM_CI_EXPECTED_HEAD": m_j}):
+                    self.assertEqual(
+                        pr_gate.main(["run", "--repo", str(root), "--lane", "plan-policy", "--base", b_k, "--plan", str(dp), "--out", str(root / f"vd-{field}.json")]),
+                        20,
+                        field,
+                    )
+                    self.assertEqual(
+                        pr_gate.main(["run", "--repo", str(root), "--lane", "changed", "--base", b_k, "--plan", str(dp), "--shard", "1of1", "--out", str(root / f"vdc-{field}.json")]),
+                        20,
+                        field,
+                    )
+
+            # Unsupported schema version (v99) and malformed/failing weight-hints + git merge-base shim
+            bad_schema = root / "plan-v99.json"
+            bad_schema.write_text(json.dumps({**plan_obj, "schema": "fm-ci-plan.v99"}), encoding="utf-8")
+            with self._with_env({"GITHUB_EVENT_NAME": "merge_group", "FM_CI_EXPECTED_HEAD": m_j}):
+                self.assertEqual(
+                    pr_gate.main(["run", "--repo", str(root), "--lane", "plan-policy", "--base", b_k, "--plan", str(bad_schema), "--out", str(root / "v99.json")]),
+                    30,
+                )
+
+            fakebin = root / "fakebin"
+            self._write_exec(
+                fakebin / "git",
+                '#!/usr/bin/env bash\nfor a in "$@"; do if [ "$a" = "merge-base" ]; then exit 127; fi; done\n'
+                f'exec "{shutil.which("git")}" "$@"\n',
+            )
+            with self._with_env({"GITHUB_EVENT_NAME": "merge_group", "FM_CI_EXPECTED_HEAD": m_j, "PATH": f"{fakebin}:{os.environ.get('PATH', '')}"}):
+                self.assertEqual(
+                    pr_gate.main(["plan", "--repo", str(root), "--base", b_k, "--out", str(root / "p-shim.json")]),
+                    30,
+                )
+
+            # Malformed weight-hints.tsv strictly raises PolicyRefusalError; chmod 000 raises RuntimeError
+            bad_wh = root / "tests/manifests/weight-hints.tsv"
+            bad_wh.write_text("bad-line\n", encoding="utf-8")
+            with self.assertRaises(pr_gate.PolicyRefusalError):
+                pr_gate.load_weight_hints(root, strict=True)
+            with self._with_env({"GITHUB_EVENT_NAME": "merge_group", "FM_CI_EXPECTED_HEAD": m_j}):
+                self.assertEqual(
+                    pr_gate.main(["plan", "--repo", str(root), "--base", b_k, "--out", str(root / "p-badwh.json")]),
+                    20,
+                )
+            if os.geteuid() != 0:
+                bad_wh.chmod(0o000)
+                with self.assertRaises(RuntimeError):
+                    pr_gate.load_weight_hints(root, strict=True)
+                with self._with_env({"GITHUB_EVENT_NAME": "merge_group", "FM_CI_EXPECTED_HEAD": m_j}):
+                    self.assertEqual(
+                        pr_gate.main(["plan", "--repo", str(root), "--base", b_k, "--out", str(root / "p-permwh.json")]),
+                        30,
+                    )
+                bad_wh.chmod(0o644)
+                plan_ok.chmod(0o000)
+                with self._with_env({"GITHUB_EVENT_NAME": "merge_group", "FM_CI_EXPECTED_HEAD": m_j}):
+                    self.assertNotEqual(
+                        pr_gate.main(["run", "--repo", str(root), "--lane", "plan-policy", "--base", b_k, "--plan", str(plan_ok), "--out", str(root / "vperm.json")]),
+                        0,
+                    )
+                plan_ok.chmod(0o644)
+
+            # Missing, empty, comment-only, and selectively depleted weight-hints.tsv fail closed
+            bad_wh.unlink()
+            with self.assertRaises(pr_gate.PolicyRefusalError):
+                pr_gate.load_weight_hints(root, strict=True)
+            with self._with_env({"GITHUB_EVENT_NAME": "merge_group", "FM_CI_EXPECTED_HEAD": m_j}):
+                self.assertEqual(
+                    pr_gate.main(["plan", "--repo", str(root), "--base", b_k, "--out", str(root / "p-missingwh.json")]),
+                    20,
+                )
+            for label, content in (("empty", ""), ("comment", "# comment only\n   \n")):
+                bad_wh.write_text(content, encoding="utf-8")
+                with self.assertRaises(pr_gate.PolicyRefusalError, msg=label):
+                    pr_gate.load_weight_hints(root, strict=True)
+                with self._with_env({"GITHUB_EVENT_NAME": "merge_group", "FM_CI_EXPECTED_HEAD": m_j}):
+                    self.assertEqual(
+                        pr_gate.main(["plan", "--repo", str(root), "--base", b_k, "--out", str(root / f"p-{label}.json")]),
+                        20,
+                    )
+
+            # Selective removal (or <=45s understatement) of fm-slack-watch-edge.test.sh fails closed even when other rows exist
+            bad_wh.write_text("portable-serial\ttests/fm-dod-lib.test.sh\t7700\n", encoding="utf-8")
+            with self._with_env({"GITHUB_EVENT_NAME": "merge_group", "FM_CI_EXPECTED_HEAD": m_j}):
+                self.assertEqual(
+                    pr_gate.main(["plan", "--repo", str(root), "--base", b_k, "--out", str(root / "p-restoredwh.json")]),
+                    0,
+                )
+            slack_p = root / pr_gate.SLACK_EDGE_SCRIPT
+            real_slack = (REPO_ROOT / pr_gate.SLACK_EDGE_SCRIPT).read_text(encoding="utf-8")
+            self._write_exec(slack_p, real_slack)
+            bad_wh.write_text("portable-serial\ttests/fm-dod-lib.test.sh\t7700\n", encoding="utf-8")
+            self._git(root, "add", "tests/manifests/weight-hints.tsv", pr_gate.SLACK_EDGE_SCRIPT)
+            self._git(root, "commit", "-q", "-m", "select slack edge without slack weight hint")
+            m_j_slack = self._git(root, "rev-parse", "HEAD")
+            partial_w = pr_gate.load_weight_hints(root, strict=True)
+            with self.assertRaises(pr_gate.PolicyRefusalError):
+                pr_gate.build_changed_units(root, [pr_gate.SLACK_EDGE_SCRIPT], partial_w, strict=True)
+            with self._with_env({"GITHUB_EVENT_NAME": "merge_group", "FM_CI_EXPECTED_HEAD": m_j_slack}):
+                self.assertEqual(
+                    pr_gate.main(["plan", "--repo", str(root), "--base", b_k, "--out", str(root / "p-noslackwh.json")]),
+                    20,
+                )
+            # Even if build_changed_units runs non-strictly with depleted weights, budget guard still refuses unchunked monolith (>1320s)
+            fallback_u = pr_gate.build_changed_units(root, [pr_gate.SLACK_EDGE_SCRIPT], partial_w, strict=False)
+            fallback_p = {
+                "flags": {"has_shell_or_py": True},
+                "changed_units": fallback_u,
+                "linux_shards": [{"lane_id": "1of1", "units": [u["id"] for u in fallback_u]}],
+                "macos_shards": [{"lane_id": "1of1", "units": [u["id"] for u in fallback_u]}],
+                "required_lanes": [],
+            }
+            with self._with_env({"GITHUB_EVENT_NAME": "merge_group"}):
+                with self.assertRaises(pr_gate.PolicyRefusalError):
+                    pr_gate.check_merge_group_budget(root, fallback_p)
+
+            # Understated <=45s Slack hint fails closed; full valid manifest succeeds with 8 calibrated chunks
+            bad_wh.write_text(
+                "portable-serial\ttests/fm-dod-lib.test.sh\t7700\n"
+                f"portable-serial\t{pr_gate.SLACK_EDGE_SCRIPT}\t15000\n",
+                encoding="utf-8",
+            )
+            with self._with_env({"GITHUB_EVENT_NAME": "merge_group", "FM_CI_EXPECTED_HEAD": m_j_slack}):
+                self.assertEqual(
+                    pr_gate.main(["plan", "--repo", str(root), "--base", b_k, "--out", str(root / "p-lowslack.json")]),
+                    20,
+                )
+            bad_wh.write_text(
+                "portable-serial\ttests/fm-dod-lib.test.sh\t7700\n"
+                f"portable-serial\t{pr_gate.SLACK_EDGE_SCRIPT}\t1113334\n",
+                encoding="utf-8",
+            )
+            p_valid = root / "p-validslack.json"
+            with self._with_env({"GITHUB_EVENT_NAME": "merge_group", "FM_CI_EXPECTED_HEAD": m_j_slack}):
+                self.assertEqual(
+                    pr_gate.main(["plan", "--repo", str(root), "--base", b_k, "--out", str(p_valid)]),
+                    0,
+                )
+            p_valid_doc = json.loads(p_valid.read_text(encoding="utf-8"))
+            self.assertEqual(
+                len([u for u in p_valid_doc["changed_units"] if u["script"] == pr_gate.SLACK_EDGE_SCRIPT]),
+                8,
+            )
+
+    def test_aggregate_expected_base_atomic_lane_drift_and_rerun_reuse(self):
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            b_k = "e" * 40
+            m_j = "a" * 40
+            tree = "c" * 40
+            raw = tmp / "raw"
+            staged = tmp / "staged"
+            raw.mkdir()
+            run_id = 8888
+            lanes = ["plan-policy", "contracts-linux", "contracts-macos"]
+            plan = {
+                "schema": "fm-ci-plan.v1",
+                "generated_at": "2026-12-11T00:00:00Z",
+                "git": {
+                    "head_commit": m_j,
+                    "pr_head_sha": m_j,
+                    "tested_tree": tree,
+                    "base_sha": b_k,
+                    "merge_base": b_k,
+                    "is_merge_commit": "true",
+                },
+                "changed_files": [],
+                "shellcheck_targets": [],
+                "flags": {"touches_bin_or_guards": False, "touches_tests": False, "touches_docs": False, "touches_workflows": False, "has_shell_or_py": False},
+                "changed_units": [],
+                "linux_shards": [],
+                "macos_shards": [],
+                "required_lanes": lanes,
+            }
+
+            def mk_verdict(lane: str, cls: str = "PASS", git_override=None):
+                g = dict(plan["git"])
+                if git_override:
+                    g.update(git_override)
+                return {
+                    "schema": "fm-ci-verdict.v1",
+                    "generated_at": "2026-12-11T00:00:00Z",
+                    "os": "Linux",
+                    "lane": lane,
+                    "merge_eligible": cls == "PASS",
+                    "class": cls,
+                    "exit_code": pr_gate.CLASS_TO_EXIT[cls],
+                    "duration_ms": 5,
+                    "git": g,
+                    "counts": {"PASS": 1 if cls == "PASS" else 0, "PRODUCT_DEFECT": 0, "POLICY_REFUSAL": 0, "CI_OUTAGE": 1 if cls == "CI_OUTAGE" else 0},
+                    "checks": [{"id": f"chk:{lane}", "contract": "CC1", "class": cls, "exit_code": pr_gate.CLASS_TO_EXIT[cls], "duration_ms": 5, "command": "ok", "message": "ok", "remediation": "", "output_tail": ""}],
+                }
+
+            run_json = tmp / "run.json"
+            run_json.write_text(json.dumps({"id": run_id, "run_attempt": 2, "run_started_at": "2026-12-11T01:10:00Z", "path": ".github/workflows/pr-gate.yml", "repository": {"full_name": "MrGTV-love/firstmate"}}), encoding="utf-8")
+            art_json = tmp / "art.json"
+            art_json.write_text(json.dumps([{"artifacts": [
+                {"name": "fm-gate-plan-policy-a1", "expired": False, "workflow_run": {"id": run_id}},
+                {"name": "fm-gate-verdict-contracts-linux-a1", "expired": False, "workflow_run": {"id": run_id}},
+                {"name": "fm-gate-verdict-contracts-macos-a1", "expired": False, "workflow_run": {"id": run_id}},
+                {"name": "fm-gate-verdict-contracts-macos-a2", "expired": False, "workflow_run": {"id": run_id}},
+            ]}]), encoding="utf-8")
+            jobs_json = tmp / "jobs.json"
+            jobs_json.write_text(json.dumps([{"jobs": [
+                {"name": "Plan and policy", "run_id": run_id, "run_attempt": 1, "conclusion": "success", "started_at": "2026-12-11T01:00:01Z"},
+                {"name": "Contracts (Linux)", "run_id": run_id, "run_attempt": 1, "conclusion": "success", "started_at": "2026-12-11T01:00:01Z"},
+                {"name": "Contracts (macOS Bash 3.2)", "run_id": run_id, "run_attempt": 1, "conclusion": "failure", "started_at": "2026-12-11T01:00:01Z"},
+                {"name": "Plan and policy", "run_id": run_id, "run_attempt": 2, "conclusion": "success", "started_at": "2026-12-11T01:00:01Z"},
+                {"name": "Contracts (Linux)", "run_id": run_id, "run_attempt": 2, "conclusion": "success", "started_at": "2026-12-11T01:00:01Z"},
+                {"name": "Contracts (macOS Bash 3.2)", "run_id": run_id, "run_attempt": 2, "conclusion": "success", "started_at": "2026-12-11T01:10:05Z"},
+            ]}]), encoding="utf-8")
+
+            (raw / "fm-gate-plan-policy-a1").mkdir()
+            (raw / "fm-gate-plan-policy-a1/plan.json").write_text(json.dumps(plan), encoding="utf-8")
+            (raw / "fm-gate-plan-policy-a1/verdict-plan-policy.json").write_text(json.dumps(mk_verdict("plan-policy")), encoding="utf-8")
+            (raw / "fm-gate-verdict-contracts-linux-a1").mkdir()
+            (raw / "fm-gate-verdict-contracts-linux-a1/verdict-contracts-linux.json").write_text(json.dumps(mk_verdict("contracts-linux")), encoding="utf-8")
+            (raw / "fm-gate-verdict-contracts-macos-a1").mkdir()
+            (raw / "fm-gate-verdict-contracts-macos-a1/verdict-contracts-macos.json").write_text(json.dumps(mk_verdict("contracts-macos", cls="CI_OUTAGE")), encoding="utf-8")
+            (raw / "fm-gate-verdict-contracts-macos-a2").mkdir()
+            (raw / "fm-gate-verdict-contracts-macos-a2/verdict-contracts-macos.json").write_text(json.dumps(mk_verdict("contracts-macos")), encoding="utf-8")
+
+            manifest = tmp / "manifest.json"
+            exp_prod = tmp / "expected.json"
+            self.assertEqual(pr_gate.main(["build-provenance-manifest", "--artifacts-dir", str(raw), "--run-json", str(run_json), "--artifacts-json", str(art_json), "--jobs-json", str(jobs_json), "--expected-run-id", str(run_id), "--stage-dir", str(staged), "--expected-producer-out", str(exp_prod), "--out", str(manifest)]), 0)
+            with self._with_env({"GITHUB_EVENT_NAME": "merge_group", "FM_CI_EXPECTED_HEAD": m_j}):
+                out_ok = tmp / "agg-ok.json"
+                rc_ok = pr_gate.main(["aggregate", "--plan", str(staged / "plan.json"), "--verdicts-dir", str(staged), "--expected-head", m_j, "--expected-tree", tree, "--expected-base", b_k, "--producer-manifest", str(manifest), "--expected-producer-json", exp_prod.read_text(encoding="utf-8"), "--out", str(out_ok)])
+                self.assertEqual(rc_ok, 0)
+                self.assertEqual(json.loads(out_ok.read_text(encoding="utf-8"))["class"], "PASS")
+
+                # Missing or narrowed plan base_sha on merge_group fails closed (20)
+                self.assertEqual(pr_gate.main(["aggregate", "--plan", str(staged / "plan.json"), "--verdicts-dir", str(staged), "--expected-head", m_j, "--expected-tree", tree, "--producer-manifest", str(manifest), "--expected-producer-json", exp_prod.read_text(encoding="utf-8"), "--out", str(tmp / "agg-nobase.json")]), 20)
+                narrow_plan = json.loads((staged / "plan.json").read_text(encoding="utf-8"))
+                narrow_plan["git"]["base_sha"] = "9" * 40
+                narrow_plan_p = tmp / "plan-narrow.json"
+                narrow_plan_p.write_text(json.dumps(narrow_plan), encoding="utf-8")
+                out_narrow = tmp / "agg-narrow.json"
+                self.assertEqual(pr_gate.main(["aggregate", "--plan", str(narrow_plan_p), "--verdicts-dir", str(staged), "--expected-head", m_j, "--expected-tree", tree, "--expected-base", b_k, "--producer-manifest", str(manifest), "--expected-producer-json", exp_prod.read_text(encoding="utf-8"), "--out", str(out_narrow)]), 20)
+                self.assertIn("gate:plan-base-drift", [c["id"] for c in json.loads(out_narrow.read_text(encoding="utf-8"))["checks"]])
+
+                # Atomic single-field lane drift controls (each breaks ONLY one of the 5 git fields)
+                m_obj = json.loads(manifest.read_text(encoding="utf-8"))
+                rel_v = m_obj["lanes"]["contracts-linux"].get("artifact_path") or m_obj["lanes"]["contracts-linux"]["filename"]
+                for field, want_rc, want_chk in (
+                    ("base_sha", 20, "gate:base-drift-contracts-linux"),
+                    ("merge_base", 20, "gate:merge-base-drift-contracts-linux"),
+                    ("pr_head_sha", 20, "gate:stale-head-contracts-linux"),
+                    ("head_commit", 20, "gate:head-commit-drift-contracts-linux"),
+                    ("tested_tree", 30, "gate:tree-drift-contracts-linux"),
+                ):
+                    s_copy = tmp / f"staged-{field}"
+                    shutil.copytree(staged, s_copy)
+                    v_file = s_copy / rel_v
+                    v_file.write_text(json.dumps(mk_verdict("contracts-linux", git_override={field: "7" * 40})), encoding="utf-8")
+                    m_field = json.loads(json.dumps(m_obj))
+                    m_field["lanes"]["contracts-linux"]["sha256"] = hashlib.sha256(v_file.read_bytes()).hexdigest()
+                    mf_path = tmp / f"manifest-{field}.json"
+                    mf_path.write_text(json.dumps(m_field), encoding="utf-8")
+                    out_f = tmp / f"agg-{field}.json"
+                    rc_f = pr_gate.main(["aggregate", "--plan", str(s_copy / "plan.json"), "--verdicts-dir", str(s_copy), "--expected-head", m_j, "--expected-tree", tree, "--expected-base", b_k, "--producer-manifest", str(mf_path), "--expected-producer-json", exp_prod.read_text(encoding="utf-8"), "--out", str(out_f)])
+                    res_f = json.loads(out_f.read_text(encoding="utf-8"))
+                    chk_ids = [c["id"] for c in res_f["checks"]]
+                    self.assertEqual(rc_f, want_rc, f"{field}: {chk_ids}")
+                    self.assertFalse(res_f["merge_eligible"], field)
+                    self.assertIn(want_chk, chk_ids)
+                    self.assertFalse(any(cid.startswith("gate:duplicate-") or cid.startswith("gate:producer-") for cid in chk_ids), f"{field}: {chk_ids}")
+
+                # Stale -a1 only (missing -a2 for attempt-2 contracts-macos) fails closed (20)
+                shutil.rmtree(raw / "fm-gate-verdict-contracts-macos-a2")
+                staged2 = tmp / "staged2"
+                manifest2 = tmp / "manifest2.json"
+                self.assertEqual(pr_gate.main(["build-provenance-manifest", "--artifacts-dir", str(raw), "--run-json", str(run_json), "--artifacts-json", str(art_json), "--jobs-json", str(jobs_json), "--expected-run-id", str(run_id), "--stage-dir", str(staged2), "--expected-producer-out", str(exp_prod), "--out", str(manifest2)]), 0)
+                self.assertEqual(pr_gate.main(["aggregate", "--plan", str(staged2 / "plan.json"), "--verdicts-dir", str(staged2), "--expected-head", m_j, "--expected-tree", tree, "--expected-base", b_k, "--producer-manifest", str(manifest2), "--expected-producer-json", exp_prod.read_text(encoding="utf-8"), "--out", str(tmp / "agg-stale.json")]), 20)
+
+    def test_multi_lane_weight_hint_716_timeout_vs_planning(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "tests/manifests").mkdir(parents=True)
+            (root / "tests/manifests/weight-hints.tsv").write_text(
+                "portable-serial\ttests/fm-spawn-pool-base-freshen.test.sh\t57254\n"
+                "portable-family-parallel\ttests/fm-spawn-pool-base-freshen.test.sh\t558912\n",
+                encoding="utf-8",
+            )
+            self._write_exec(root / "tests/fm-spawn-pool-base-freshen.test.sh", "#!/usr/bin/env bash\nexit 0\n")
+            plan_w = pr_gate.load_weight_hints(root, prefer_max=False)
+            run_w = pr_gate.load_weight_hints(root, prefer_max=True)
+            self.assertAlmostEqual(plan_w["tests/fm-spawn-pool-base-freshen.test.sh"], 57.254, places=2)
+            self.assertAlmostEqual(run_w["tests/fm-spawn-pool-base-freshen.test.sh"], 558.912, places=2)
+            unit = {"id": "changed:tests/fm-spawn-pool-base-freshen.test.sh", "script": "tests/fm-spawn-pool-base-freshen.test.sh", "cases": [], "est_s": 57.25}
+            seen_timeouts = []
+            orig_run_sub = pr_gate.run_subprocess_check
+            try:
+                def fake_run_sub(cid, contract, cmd, cwd, dcls, timeout_s, **kwargs):
+                    seen_timeouts.append(timeout_s)
+                    return pr_gate.make_check(cid, contract, "PASS", 1, "ok", "ok")
+
+                pr_gate.run_subprocess_check = fake_run_sub
+                pr_gate.run_changed_units(root, [unit], 1)
+            finally:
+                pr_gate.run_subprocess_check = orig_run_sub
+            self.assertEqual(seen_timeouts, [1397])
+
+    def test_sharding_completeness_budget_and_red_witnesses(self):
+        # Always-on synthetic budget, uneven-chunk, and completeness checks (runs cleanly in isolated T02 sandbox)
+        with tempfile.TemporaryDirectory() as td:
+            syn_root = Path(td)
+            (syn_root / "tests").mkdir()
+            slack_script = syn_root / "tests/fm-slack-watch-edge.test.sh"
+            syn_units = []
+            case_weights = {}
+            for i in range(1, 9):
+                cid = f"changed:tests/fm-slack-watch-edge.test.sh#part{i}of8"
+                cname = f"test_part_{i}"
+                case_weights[cname] = 1090.0 if i == 1 else 2.0
+                syn_units.append({"id": cid, "script": "tests/fm-slack-watch-edge.test.sh", "cases": [cname], "est_s": 139.17, "portable_linux": True, "portable_macos": True, "portable_windows": True})
+            slack_script.write_text("#!/usr/bin/env bash\n" + "\n".join(f"test_part_{i}() {{ :; }}" for i in range(1, 9)) + '\nfm_test_run_cases "${c[@]}" -- "$@"\n', encoding="utf-8")
+            syn_plan = {
+                "flags": {"has_shell_or_py": True},
+                "changed_units": syn_units,
+                "linux_shards": [{"lane_id": f"{i}of8", "units": [syn_units[i - 1]["id"]]} for i in range(1, 9)],
+                "macos_shards": [{"lane_id": f"{i}of8", "units": [syn_units[i - 1]["id"]]} for i in range(1, 9)],
+                "required_lanes": ["plan-policy", "contracts-linux", "contracts-macos"] + [f"changed-linux-{i}of8" for i in range(1, 9)] + [f"changed-macos-{i}of8" for i in range(1, 9)],
+            }
+            uneven = pr_gate.model_plan_critical_path(syn_plan, case_weights=case_weights, overhead_s=265.0)
+            self.assertGreater(uneven["modeled_crit_s"], 1320.0)
+            ok_c, _ = pr_gate.verify_plan_completeness(syn_plan, ["tests/fm-slack-watch-edge.test.sh"], repo=syn_root)
+            self.assertTrue(ok_c)
+            bad_plan = json.loads(json.dumps(syn_plan))
+            bad_plan["changed_units"][0]["cases"] = []
+            ok_miss, reason_miss = pr_gate.verify_plan_completeness(bad_plan, ["tests/fm-slack-watch-edge.test.sh"], repo=syn_root)
+            self.assertFalse(ok_miss)
+            self.assertIn("MISSING_CHUNK_CASES", reason_miss)
+            over_plan = {"flags": {"has_shell_or_py": True}, "changed_units": [{"id": "changed:tests/heavy.test.sh", "script": "tests/heavy.test.sh", "cases": [], "est_s": 960.0, "portable_linux": True, "portable_macos": True}], "linux_shards": [{"lane_id": "1of1", "units": ["changed:tests/heavy.test.sh"]}], "macos_shards": [{"lane_id": "1of1", "units": ["changed:tests/heavy.test.sh"]}], "required_lanes": []}
+            with self._with_env({"GITHUB_EVENT_NAME": "merge_group"}):
+                with self.assertRaises(pr_gate.PolicyRefusalError):
+                    pr_gate.check_merge_group_budget(syn_root, over_plan, overhead_s=400.0)
+            # Production cmd_plan refuses over-budget merge_group via EXIT_POLICY_REFUSAL (20)
+            cmd_repo = syn_root / "cmd_over"
+            b_k = self._seed_batch_repo(cmd_repo)
+            self._write_exec(cmd_repo / "tests/fm-heavy-batch.test.sh", "#!/usr/bin/env bash\nexit 0\n")
+            (cmd_repo / "tests/manifests/weight-hints.tsv").write_text(
+                "portable-serial\ttests/fm-heavy-batch.test.sh\t1200000\n", encoding="utf-8"
+            )
+            self._git(cmd_repo, "add", ".")
+            self._git(cmd_repo, "commit", "-q", "-am", "add heavy")
+            m_over = self._git(cmd_repo, "rev-parse", "HEAD")
+            with self._with_env({"GITHUB_EVENT_NAME": "merge_group", "FM_CI_EXPECTED_HEAD": m_over}):
+                self.assertEqual(
+                    pr_gate.main(["plan", "--repo", str(cmd_repo), "--base", b_k, "--out", str(syn_root / "over-plan.json")]),
+                    20,
+                )
+
+        # Full real-repo workload, 1,520-path census, and calibrated Slack chunk checks
+        if not ((REPO_ROOT / "tests/manifests/weight-hints.tsv").is_file() and (REPO_ROOT / "tests/fm-slack-watch-edge.test.sh").is_file()):
+            return
+
+        weights = pr_gate.load_weight_hints(REPO_ROOT)
+        all_suites = pr_gate.discover_all_non_live_tests(REPO_ROOT)
+        all_units = pr_gate.build_changed_units(REPO_ROOT, all_suites, weights)
+        self.assertLessEqual(max(u["est_s"] for u in all_units), 969.82)
+
+        slack_txt = (REPO_ROOT / pr_gate.SLACK_EDGE_SCRIPT).read_text(encoding="utf-8", errors="replace")
+        self.assertRegex(slack_txt, r"fm_slack_edge_cases=\(")
+        self.assertRegex(slack_txt, r'fm_test_run_cases "\$\{fm_slack_edge_cases\[@\]\}" -- "\$@"')
+        slack_funcs = pr_gate.TEST_FUNC_RE.findall(slack_txt)
+        self.assertGreaterEqual(len(slack_funcs), 8)
+        cal = pr_gate._calibrated_func_weights(slack_txt, slack_funcs, weights[pr_gate.SLACK_EDGE_SCRIPT])
+        self.assertIsNotNone(cal)
+        self.assertEqual(set(cal.keys()), set(slack_funcs))
+        slack_tags = sorted(set(re.findall(r"^\s*#\s*(X\d+)\s*:", slack_txt, re.M)))
+        self.assertEqual(len(slack_tags), 49)
+        for tag in slack_tags:
+            self.assertIn(tag, pr_gate.SLACK_EDGE_CASE_MS)
+
+        def make_plan_for(files: list, overhead_s: float = 265.0):
+            selected = pr_gate.select_changed_tests(REPO_ROOT, files, weights)
+            flags = pr_gate.compute_flags(files)
+            units = pr_gate.build_changed_units(REPO_ROOT, selected, weights)
+            lin = pr_gate.lpt_pack_shards(pr_gate.filter_units_for_host(units, "Linux"), pr_gate.MAX_LINUX_SHARDS, pr_gate.LINUX_TARGET_WORKER_S)
+            mac = pr_gate.lpt_pack_shards(pr_gate.filter_units_for_host(units, "Darwin"), pr_gate.MAX_MACOS_SHARDS, pr_gate.MACOS_TARGET_WORKER_S) if flags["has_shell_or_py"] else []
+            req = ["plan-policy", "contracts-linux", "contracts-macos"] + [f"changed-linux-{s['lane_id']}" for s in lin] + [f"changed-macos-{s['lane_id']}" for s in mac]
+            p = {"flags": flags, "changed_units": units, "linux_shards": lin, "macos_shards": mac, "required_lanes": req}
+            ok, reason = pr_gate.verify_plan_completeness(p, selected, repo=REPO_ROOT)
+            self.assertTrue(ok, reason)
+            return p, pr_gate.model_plan_critical_path(p, repo=REPO_ROOT, overhead_s=overhead_s)
+
+        # Single-file census over all tracked paths (precomputing bin/ reverse index keeps full census < 1s)
+        tracked = [f for f in self._git(REPO_ROOT, "ls-files").splitlines() if f]
+        self.assertGreaterEqual(len(tracked), 1500)
+        non_meta = [s for s in all_suites if s not in pr_gate.META_SUITES]
+        suite_texts = {s: (REPO_ROOT / s).read_text(encoding="utf-8", errors="replace") for s in non_meta}
+        over_paths = []
+        for path in tracked:
+            if path.startswith("bin/"):
+                base = os.path.basename(path)
+                stem = base.rsplit(".", 1)[0] if "." in base else base
+                companions = [c for c in pr_gate.CRITICAL_COMPANION_TESTS.get(path, ()) if (REPO_ROOT / c).is_file() and not pr_gate.is_live_only_test(c)]
+                direct = [c for c in (f"tests/{stem}.test.sh", f"tests/{stem[:-4]}.test.sh" if stem.endswith("-lib") else "") if c and (REPO_ROOT / c).is_file() and not pr_gate.is_live_only_test(c)]
+                base_sel = direct if direct else [t for _, t in sorted((weights.get(t, 15.0), t) for t in non_meta if base in suite_texts[t])[:3]]
+                sel = sorted(set(companions) | set(base_sel))
+            else:
+                sel = pr_gate.select_changed_tests(REPO_ROOT, [path], weights)
+            flags = pr_gate.compute_flags([path])
+            units = pr_gate.build_changed_units(REPO_ROOT, sel, weights)
+            lin = pr_gate.lpt_pack_shards(pr_gate.filter_units_for_host(units, "Linux"), pr_gate.MAX_LINUX_SHARDS, pr_gate.LINUX_TARGET_WORKER_S)
+            mac = pr_gate.lpt_pack_shards(pr_gate.filter_units_for_host(units, "Darwin"), pr_gate.MAX_MACOS_SHARDS, pr_gate.MACOS_TARGET_WORKER_S) if flags["has_shell_or_py"] else []
+            p = {"flags": flags, "changed_units": units, "linux_shards": lin, "macos_shards": mac, "required_lanes": ["plan-policy", "contracts-linux", "contracts-macos"] + [f"changed-linux-{s['lane_id']}" for s in lin] + [f"changed-macos-{s['lane_id']}" for s in mac]}
+            ok_p, msg_p = pr_gate.verify_plan_completeness(p, sel, repo=REPO_ROOT)
+            self.assertTrue(ok_p, f"{path}: {msg_p}")
+            m = pr_gate.model_plan_critical_path(p, repo=REPO_ROOT, overhead_s=265.0)
+            if m["modeled_crit_s"] > 1320.0 or m["max_unit_s"] > 969.82:
+                over_paths.append((path, m))
+        self.assertEqual(over_paths, [])
+
+        # Named batches: 2-PR, 5-PR, 15-PR, greedy worst-5, 16-heaviest, top-24 -> <= 1320s
+        by_weight = sorted(all_suites, key=lambda s: (-weights.get(s, 15.0), s))
+        _, m2p = make_plan_for(["bin/fm-dod-lib.sh", "docs/architecture.md"])
+        _, m5p = make_plan_for(["bin/fm-dod-lib.sh", "tests/fm-dod-contract.test.sh", "ci/pr-gate.py", "tests/fm-ci-workflow.test.sh", "docs/architecture.md"])
+        _, m15p = make_plan_for([
+            "bin/fm-dod-lib.sh", "bin/fm-dod-registry.py", "bin/fm-review-record.py", "bin/fm-review-runner.py",
+            "bin/fm-pr-merge.sh", "bin/fm-spawn.sh", "bin/fm-promote.sh", "bin/fm-control.sh", "bin/fm-brief.sh",
+            "ci/pr-gate.py", ".github/workflows/pr-gate.yml", "docs/fm-test-portable-shards.md",
+            "tests/fm-dod-contract.test.sh", "tests/fm-ci-workflow.test.sh", "tests/fm-ci-rerun.test.sh",
+        ])
+        _, m_w5 = make_plan_for([
+            "bin/fm_slack.py",
+            "bin/fm-remote-home-seed.sh",
+            "bin/fm-merge-authority-lib.sh",
+            "tests/fm-remote-secondmate-trace-context.test.sh",
+            "bin/fm-merge-prune-lib.sh",
+        ])
+        _, m_16 = make_plan_for(by_weight[:16])
+        _, m_24 = make_plan_for(by_weight[:24])
+        for label, met in (("2-PR", m2p), ("5-PR", m5p), ("15-PR", m15p), ("worst-5", m_w5), ("16-heaviest", m_16), ("top-24", m_24)):
+            self.assertLessEqual(met["modeled_crit_s"], 1320.0, f"{label}: {met}")
+
+        # Production merge_group budget refusal across distinct over-budget inputs + red witnesses
+        p60, m60 = make_plan_for(by_weight[:60])
+        self.assertGreater(m60["modeled_crit_s"], 1320.0)
+        p_disjoint5, m_d5 = make_plan_for(by_weight[20:180])
+        self.assertGreater(m_d5["modeled_crit_s"], 1320.0)
+        p16, _ = make_plan_for(by_weight[:16])
+        with self._with_env({"GITHUB_EVENT_NAME": "merge_group"}):
+            with self.assertRaises(pr_gate.PolicyRefusalError):
+                pr_gate.check_merge_group_budget(REPO_ROOT, p60)
+            with self.assertRaises(pr_gate.PolicyRefusalError):
+                pr_gate.check_merge_group_budget(REPO_ROOT, p_disjoint5)
+            with self.assertRaises(pr_gate.PolicyRefusalError):
+                pr_gate.check_merge_group_budget(REPO_ROOT, p16, overhead_s=400.0)
+
+        # Red witness 1: unchunked Slack edge monolith exceeds 1320s
+        unchunked_u = [{"id": "changed:tests/fm-slack-watch-edge.test.sh", "script": "tests/fm-slack-watch-edge.test.sh", "cases": [], "est_s": weights[pr_gate.SLACK_EDGE_SCRIPT], "portable_linux": True, "portable_macos": True}]
+        unchunked_p = {"flags": {"has_shell_or_py": True}, "changed_units": unchunked_u, "linux_shards": [{"lane_id": "1of1", "units": [unchunked_u[0]["id"]]}], "macos_shards": [{"lane_id": "1of1", "units": [unchunked_u[0]["id"]]}], "required_lanes": []}
+        self.assertGreater(pr_gate.model_plan_critical_path(unchunked_p, overhead_s=265.0)["modeled_crit_s"], 1320.0)
+
+        # Red witness 4: dropped heavy suite at <= 1320s caught by completeness check
+        dropped_p = json.loads(json.dumps(p16))
+        dropped_id = dropped_p["changed_units"][0]["id"]
+        dropped_script = dropped_p["changed_units"][0]["script"]
+        dropped_p["changed_units"] = [u for u in dropped_p["changed_units"] if u["script"] != dropped_script]
+        for s in dropped_p["linux_shards"] + dropped_p["macos_shards"]:
+            s["units"] = [uid for uid in s["units"] if uid != dropped_id]
+        ok_drop, msg_drop = pr_gate.verify_plan_completeness(dropped_p, by_weight[:16], repo=REPO_ROOT)
+        self.assertFalse(ok_drop)
+        self.assertIn("MISSING_REQUIRED_TEST_SUITE", msg_drop)
+
+    def test_m6_after_merge_oracle_and_custody(self):
+        main_hist = [
+            {"sha": "B_0", "pre_cutover": True},
+            {"sha": "M_1", "merged_at": "2026-12-11T10:00:03Z", "pre_cutover": False},
+        ]
+
+        def exp_tests(files):
+            return ["tests/fm-dod-lib.test.sh"] if any(f == "bin/fm-dod-lib.sh" for f in files) else []
+
+        def base_pr(num: int, head_sha: str, enq: str, term: str, patch: str = "", merged: str = None, is_code: bool = True):
+            return {
+                "pr": num,
+                "is_code_pr": is_code,
+                "episodes": [
+                    {
+                        "enqueued_at": enq,
+                        "terminal_at": term,
+                        "ep_head_sha": head_sha,
+                        "patch_id": patch or f"p-{num}",
+                        "checks_requested": True,
+                        "merged_at": merged,
+                        "merged_commit_sha": head_sha if merged else None,
+                    }
+                ],
+            }
+
+        def base_run(rid: int, branch: str, created: str, t_form_c: str, t_req: str, t_end: str, plan_base: str, commits: list, changed_files=None, lanes=None, plan_units=None, prs=None, **kw):
+            row = {
+                "id": rid,
+                "head_branch": branch,
+                "pull_requests": prs or [],
+                "created_at": created,
+                "commit_committer_at": t_form_c,
+                "suite_created_at": created,
+                "t_req_at": t_req,
+                "plan_base_sha": plan_base,
+                "commits": commits,
+                "delta_commits": [c["sha"] for c in commits],
+                "changed_files": changed_files if changed_files is not None else ["docs/a.md"],
+                "lanes": lanes if lanes is not None else {"changed-linux": "skipped", "changed-macos": "skipped"},
+                "plan_changed_units": plan_units if plan_units is not None else [],
+                "jobs": [{"completed_at": t_end}],
+                "conclusion": "success",
+            }
+            row.update(kw)
+            return row
+
+        # Valid 10-PR green cohort including (a1) overlapping #801+#802, (a2) post-formation M_1,
+        # (d) docs #804 + >300-file executed #805d, and (f) pre-request dequeue #803b (excluded, not counted in 10)
+        cohort_ok = [
+            {"pr": 8032, "is_code_pr": True, "episodes": [{"enqueued_at": "2026-12-11T09:58:00Z", "removed_at": "2026-12-11T09:58:10Z", "checks_requested": False, "removal_proven_pre_request": True}]},
+            base_pr(801, "C_801", "2026-12-11T10:00:00Z", "2026-12-11T10:00:12Z", merged="2026-12-11T10:00:03Z"),
+            base_pr(802, "C_802", "2026-12-11T10:00:01Z", "2026-12-11T10:00:20Z"),
+            base_pr(804, "C_804", "2026-12-11T10:01:00Z", "2026-12-11T10:02:00Z", is_code=False),
+            base_pr(8054, "C_805D", "2026-12-11T10:02:00Z", "2026-12-11T10:03:00Z"),
+        ] + [
+            base_pr(900 + i, f"C_90{i}", f"2026-12-11T10:0{3 + i}:00Z", f"2026-12-11T10:0{3 + i}:50Z", is_code=False)
+            for i in range(6)
+        ]
+        files_305 = [f"docs/d{i:03d}.md" for i in range(1, 305)] + ["bin/fm-dod-lib.sh"]
+        runs_ok = [
+            base_run(10, "gh-readonly-queue/main/pr-802-1", "2026-12-11T10:00:05Z", "2026-12-11T10:00:01Z", "2026-12-11T10:00:01Z", "2026-12-11T10:18:00Z", "B_0", [{"sha": "C_801", "subject": "feat (#801)"}, {"sha": "C_802", "subject": "feat (#802)"}], prs=[801, 802]),
+            base_run(11, "gh-readonly-queue/main/pr-804-1", "2026-12-11T10:01:05Z", "2026-12-11T10:01:05Z", "2026-12-11T10:01:05Z", "2026-12-11T10:05:00Z", "M_1", [{"sha": "C_804", "subject": "docs (#804)"}], prs=[804]),
+            base_run(12, "gh-readonly-queue/main/pr-8054-1", "2026-12-11T10:02:05Z", "2026-12-11T10:02:05Z", "2026-12-11T10:02:05Z", "2026-12-11T10:19:00Z", "M_1", [{"sha": "C_805D", "subject": "big (#8054)"}], changed_files=files_305, lanes={"changed-linux": "success", "changed-macos": "success"}, plan_units=[{"script": "tests/fm-dod-lib.test.sh"}], plan_linux_shards=[{"lane_id": "1of1"}], plan_macos_shards=[{"lane_id": "1of1"}], prs=[8054]),
+        ] + [
+            base_run(20 + i, f"gh-readonly-queue/main/pr-{900 + i}-1", f"2026-12-11T10:0{3 + i}:05Z", f"2026-12-11T10:0{3 + i}:05Z", f"2026-12-11T10:0{3 + i}:05Z", f"2026-12-11T10:0{3 + i}:55Z", "M_1", [{"sha": f"C_90{i}", "subject": f"d (#{900 + i})"}], prs=[900 + i])
+            for i in range(6)
+        ]
+        res_ok = pr_gate.evaluate_merge_group_cohort(cohort_ok, runs_ok, main_hist, expected_tests_fn=exp_tests)
+        self.assertEqual(res_ok["verdict"], "Passed")
+        self.assertEqual(len(res_ok["qualifying_prs"]), 10)
+        self.assertEqual(len(res_ok["excluded_episodes"]), 1)
+
+        # (a2) Doctored post-formation plan_base_sha = M_1 fails
+        runs_bad_base = json.loads(json.dumps(runs_ok))
+        runs_bad_base[0]["plan_base_sha"] = "M_1"
+        self.assertEqual(pr_gate.evaluate_merge_group_cohort(cohort_ok, runs_bad_base, main_hist, expected_tests_fn=exp_tests)["verdict"], "Failed")
+
+        # (a2) 1s tie rule: base in {B_strict, b_tie} -> Unverified; bogus base -> Failed
+        tie_hist = [
+            {"sha": "B_0", "pre_cutover": True},
+            {"sha": "B_TIE", "merged_at": "2026-12-11T10:00:01Z", "pre_cutover": False},
+            {"sha": "M_1", "merged_at": "2026-12-11T10:00:30Z", "pre_cutover": False},
+        ]
+        runs_tie_ok = json.loads(json.dumps(runs_ok))
+        runs_tie_ok[0]["plan_base_sha"] = "B_0"
+        self.assertEqual(pr_gate.evaluate_merge_group_cohort(cohort_ok, runs_tie_ok, tie_hist, expected_tests_fn=exp_tests)["verdict"], "Unverified")
+        runs_tie_bad = json.loads(json.dumps(runs_ok))
+        runs_tie_bad[0]["plan_base_sha"] = "BOGUS"
+        self.assertEqual(pr_gate.evaluate_merge_group_cohort(cohort_ok, runs_tie_bad, tie_hist, expected_tests_fn=exp_tests)["verdict"], "Failed")
+
+        # (b) same-head PR #810/#811, (c) #808/#809/#807/#806/#803, (c2) split-commit, (d) >300-file skipped #805c, (e) missing t_req vs >1320
+        neg_cases = [
+            ("same-head-811", [base_pr(810, "H_810", "2026-12-11T10:00:00Z", "2026-12-11T10:00:20Z"), base_pr(811, "H_810", "2026-12-11T10:00:00Z", "2026-12-11T10:00:20Z")], [base_run(31, "gh-readonly-queue/main/pr-810-1", "2026-12-11T10:00:05Z", "2026-12-11T10:00:01Z", "2026-12-11T10:00:01Z", "2026-12-11T10:05:00Z", "B_0", [{"sha": "H_810", "subject": "feat (#810)"}], prs=[810])], "Failed"),
+            ("identical-patch-809", [base_pr(808, "H_808", "2026-12-11T10:00:00Z", "2026-12-11T10:00:20Z", patch="SAME"), base_pr(809, "H_809", "2026-12-11T10:00:00Z", "2026-12-11T10:00:20Z", patch="SAME")], [base_run(32, "gh-readonly-queue/main/pr-808-1", "2026-12-11T10:00:05Z", "2026-12-11T10:00:01Z", "2026-12-11T10:00:01Z", "2026-12-11T10:05:00Z", "B_0", [{"sha": "H_808", "patch_id": "SAME", "subject": "fix (#808)"}], prs=[808])], "Failed"),
+            ("split-commit-c2", [base_pr(809, "H_809", "2026-12-11T10:00:00Z", "2026-12-11T10:00:20Z", patch="SAME")], [base_run(33, "gh-readonly-queue/main/pr-812-1", "2026-12-11T10:00:05Z", "2026-12-11T10:00:01Z", "2026-12-11T10:00:01Z", "2026-12-11T10:05:00Z", "B_0", [{"sha": "H_808", "patch_id": "SAME", "subject": "fix (#808)"}, {"sha": "C_DOC", "patch_id": "DOC", "subject": "note (#809)"}], prs=[808, 809])], "Failed"),
+            ("wrong-episode-807", [base_pr(807, "H_807", "2026-12-11T10:05:00Z", "2026-12-11T10:06:00Z")], [base_run(34, "gh-readonly-queue/main/pr-807-1", "2026-12-11T10:00:05Z", "2026-12-11T10:00:01Z", "2026-12-11T10:00:01Z", "2026-12-11T10:01:00Z", "B_0", [{"sha": "H_807", "subject": "old (#807)"}], prs=[807])], "Failed"),
+            ("unrelated-806", [base_pr(806, "H_806", "2026-12-11T10:00:00Z", "2026-12-11T10:01:00Z")], [base_run(341, "gh-readonly-queue/main/pr-999-1", "2026-12-11T10:00:05Z", "2026-12-11T10:00:01Z", "2026-12-11T10:00:01Z", "2026-12-11T10:01:00Z", "B_0", [{"sha": "H_999", "subject": "other (#999)"}], prs=[999])], "Failed"),
+            ("zero-run-803", [base_pr(803, "H_803", "2026-12-11T10:00:00Z", "2026-12-11T10:01:00Z", merged="2026-12-11T10:00:50Z")], [], "Failed"),
+            ("code-skip-805", [base_pr(805, "H_805", "2026-12-11T10:00:00Z", "2026-12-11T10:01:00Z")], [base_run(342, "gh-readonly-queue/main/pr-805-1", "2026-12-11T10:00:05Z", "2026-12-11T10:00:01Z", "2026-12-11T10:00:01Z", "2026-12-11T10:05:00Z", "B_0", [{"sha": "H_805", "subject": "c (#805)"}], changed_files=["bin/fm-dod-lib.sh"], lanes={"changed-linux": "skipped", "changed-macos": "skipped"}, plan_units=[{"script": "tests/fm-dod-lib.test.sh"}], prs=[805])], "Failed"),
+            ("doctored-empty-805b", [base_pr(8052, "H_805B", "2026-12-11T10:00:00Z", "2026-12-11T10:01:00Z")], [base_run(343, "gh-readonly-queue/main/pr-8052-1", "2026-12-11T10:00:05Z", "2026-12-11T10:00:01Z", "2026-12-11T10:00:01Z", "2026-12-11T10:05:00Z", "B_0", [{"sha": "H_805B", "subject": "c (#8052)"}], changed_files=["bin/fm-dod-lib.sh"], lanes={"changed-linux": "skipped", "changed-macos": "skipped"}, plan_units=[], prs=[8052])], "Failed"),
+            ("skip-305-805c", [base_pr(8053, "C_805C", "2026-12-11T10:00:00Z", "2026-12-11T10:00:20Z")], [base_run(35, "gh-readonly-queue/main/pr-8053-1", "2026-12-11T10:00:05Z", "2026-12-11T10:00:01Z", "2026-12-11T10:00:01Z", "2026-12-11T10:05:00Z", "B_0", [{"sha": "C_805C", "subject": "big (#8053)"}], changed_files=files_305, lanes={"changed-linux": "skipped", "changed-macos": "skipped"}, plan_units=[], prs=[8053])], "Failed"),
+            ("missing-delta-provenance", [base_pr(819, "C_819", "2026-12-11T10:00:00Z", "2026-12-11T10:00:20Z")], [base_run(351, "gh-readonly-queue/main/pr-819-1", "2026-12-11T10:00:05Z", "2026-12-11T10:00:01Z", "2026-12-11T10:00:01Z", "2026-12-11T10:05:00Z", "B_0", [{"sha": "C_819", "subject": "feat (#819)"}], delta_commits=None, prs=[819])], "Failed"),
+            ("out-of-delta-commit", [base_pr(820, "C_820", "2026-12-11T10:00:00Z", "2026-12-11T10:00:20Z")], [base_run(352, "gh-readonly-queue/main/pr-820-1", "2026-12-11T10:00:05Z", "2026-12-11T10:00:01Z", "2026-12-11T10:00:01Z", "2026-12-11T10:05:00Z", "B_0", [{"sha": "C_820", "subject": "feat (#820)"}], delta_commits=["C_OTHER"], prs=[820])], "Failed"),
+            ("skipped-with-linux-shard", [base_pr(821, "C_821", "2026-12-11T10:00:00Z", "2026-12-11T10:00:20Z")], [base_run(353, "gh-readonly-queue/main/pr-821-1", "2026-12-11T10:00:05Z", "2026-12-11T10:00:01Z", "2026-12-11T10:00:01Z", "2026-12-11T10:05:00Z", "B_0", [{"sha": "C_821", "subject": "docs (#821)"}], changed_files=["docs/a.md"], lanes={"changed-linux": "skipped", "changed-macos": "skipped"}, plan_units=[], plan_linux_shards=[{"lane_id": "1of1"}], prs=[821])], "Failed"),
+            ("skipped-with-macos-shard", [base_pr(822, "C_822", "2026-12-11T10:00:00Z", "2026-12-11T10:00:20Z")], [base_run(354, "gh-readonly-queue/main/pr-822-1", "2026-12-11T10:00:05Z", "2026-12-11T10:00:01Z", "2026-12-11T10:00:01Z", "2026-12-11T10:05:00Z", "B_0", [{"sha": "C_822", "subject": "docs (#822)"}], changed_files=["docs/a.md"], lanes={"changed-linux": "skipped", "changed-macos": "skipped"}, plan_units=[], plan_macos_shards=[{"lane_id": "1of1"}], prs=[822])], "Failed"),
+            ("fewer-than-10", cohort_ok[:3], runs_ok[:2], "Unverified"),
+            ("obs-over-1320", [base_pr(815, "C_815", "2026-12-11T10:00:00Z", "2026-12-11T10:05:00Z")], [base_run(36, "gh-readonly-queue/main/pr-815-1", "2026-12-11T10:03:00Z", "2026-12-11T10:03:00Z", None, "2026-12-11T10:25:05Z", "B_0", [{"sha": "C_815", "subject": "slow (#815)"}], prs=[815])], "Failed"),
+            ("missing-treq-lag-unverified", [base_pr(816, "C_816", "2026-12-11T10:00:00Z", "2026-12-11T10:05:00Z")], [base_run(37, "gh-readonly-queue/main/pr-816-1", "2026-12-11T10:03:00Z", "2026-12-11T10:00:00Z", None, "2026-12-11T10:23:00Z", "B_0", [{"sha": "C_816", "subject": "lag (#816)"}], prs=[816])], "Unverified"),
+            ("indeterminate-removal", [{"pr": 817, "is_code_pr": True, "episodes": [{"enqueued_at": "2026-12-11T10:00:00Z", "removed_at": "2026-12-11T10:01:00Z", "checks_requested": False, "removal_proven_pre_request": False}]}], [], "Unverified"),
+            ("truncated-diff", [base_pr(818, "C_818", "2026-12-11T10:00:00Z", "2026-12-11T10:00:20Z")], [base_run(38, "gh-readonly-queue/main/pr-818-1", "2026-12-11T10:00:05Z", "2026-12-11T10:00:01Z", "2026-12-11T10:00:01Z", "2026-12-11T10:05:00Z", "B_0", [{"sha": "C_818", "subject": "trunc (#818)"}], diff_truncated=True, prs=[818])], "Unverified"),
+            ("zero-code-prs", [base_pr(950 + i, f"C_D{i}", "2026-12-11T10:00:00Z", "2026-12-11T10:00:20Z", is_code=False) for i in range(10)], [base_run(40 + i, f"gh-readonly-queue/main/pr-{950 + i}-1", "2026-12-11T10:00:05Z", "2026-12-11T10:00:01Z", "2026-12-11T10:00:01Z", "2026-12-11T10:05:00Z", "B_0", [{"sha": f"C_D{i}", "subject": f"d (#{950 + i})"}], prs=[950 + i]) for i in range(10)], "Unverified"),
+        ]
+        for label, prs, runs, want in neg_cases:
+            got = pr_gate.evaluate_merge_group_cohort(prs, runs, main_hist, expected_tests_fn=exp_tests)
+            self.assertEqual(got["verdict"], want, f"{label}: {got}")
+
+    def test_sensor_k_cc4_meta_test(self):
+        cc4_path = REPO_ROOT / "ci/contracts/cc4_merge_evidence.py"
+        if not (cc4_path.is_file() and (REPO_ROOT / ".github/workflows/pr-gate.yml").is_file()):
+            return
+        spec = importlib.util.spec_from_file_location("cc4_merge_evidence", cc4_path)
+        cc4_mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cc4_mod)
+        cc4_mod.check_workflow_yaml_if_present(REPO_ROOT)
+        with tempfile.TemporaryDirectory() as td:
+            broken_repo = Path(td)
+            (broken_repo / ".github/workflows").mkdir(parents=True)
+            wf_txt = (REPO_ROOT / ".github/workflows/pr-gate.yml").read_text(encoding="utf-8")
+            broken_txt, count = re.subn(r"\n  merge_group:\n    types: \[checks_requested\]", "", wf_txt, count=1)
+            self.assertEqual(count, 1)
+            (broken_repo / ".github/workflows/pr-gate.yml").write_text(broken_txt, encoding="utf-8")
+            with self.assertRaises(SystemExit) as ctx:
+                cc4_mod.check_workflow_yaml_if_present(broken_repo)
+            self.assertNotEqual(ctx.exception.code, 0)
+
+    def test_sensor_l_workflow_sh_meta_test(self):
+        wf_sh = REPO_ROOT / "tests/fm-ci-workflow.test.sh"
+        wf_yml = REPO_ROOT / ".github/workflows/pr-gate.yml"
+        if not (wf_sh.is_file() and wf_yml.is_file()):
+            return
+        ok_proc = subprocess.run(
+            ["bash", str(wf_sh), "test_pr_gate_workflow_contracts"],
+            cwd=str(REPO_ROOT),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(ok_proc.returncode, 0, ok_proc.stdout + ok_proc.stderr)
+        with tempfile.TemporaryDirectory() as td:
+            broken_wf = Path(td) / "pr-gate-broken.yml"
+            broken_txt, count = re.subn(
+                r"\n  merge_group:\n    types: \[checks_requested\]",
+                "",
+                wf_yml.read_text(encoding="utf-8"),
+                count=1,
+            )
+            self.assertEqual(count, 1)
+            broken_wf.write_text(broken_txt, encoding="utf-8")
+            bad_proc = subprocess.run(
+                ["bash", str(wf_sh), "test_pr_gate_workflow_contracts"],
+                cwd=str(REPO_ROOT),
+                env={**os.environ, "FM_PR_GATE_WORKFLOW": str(broken_wf)},
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertNotEqual(bad_proc.returncode, 0, bad_proc.stdout + bad_proc.stderr)
 
 
 if __name__ == "__main__":
