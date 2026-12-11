@@ -1647,7 +1647,7 @@ class TestMergeGroupCumulativeAndSharding(unittest.TestCase):
                     )
                 plan_ok.chmod(0o644)
 
-            # Missing weight-hints.tsv strictly raises PolicyRefusalError and fails merge_group plan
+            # Missing, empty, comment-only, and selectively depleted weight-hints.tsv fail closed
             bad_wh.unlink()
             with self.assertRaises(pr_gate.PolicyRefusalError):
                 pr_gate.load_weight_hints(root, strict=True)
@@ -1656,12 +1656,78 @@ class TestMergeGroupCumulativeAndSharding(unittest.TestCase):
                     pr_gate.main(["plan", "--repo", str(root), "--base", b_k, "--out", str(root / "p-missingwh.json")]),
                     20,
                 )
+            for label, content in (("empty", ""), ("comment", "# comment only\n   \n")):
+                bad_wh.write_text(content, encoding="utf-8")
+                with self.assertRaises(pr_gate.PolicyRefusalError, msg=label):
+                    pr_gate.load_weight_hints(root, strict=True)
+                with self._with_env({"GITHUB_EVENT_NAME": "merge_group", "FM_CI_EXPECTED_HEAD": m_j}):
+                    self.assertEqual(
+                        pr_gate.main(["plan", "--repo", str(root), "--base", b_k, "--out", str(root / f"p-{label}.json")]),
+                        20,
+                    )
+
+            # Selective removal (or <=45s understatement) of fm-slack-watch-edge.test.sh fails closed even when other rows exist
             bad_wh.write_text("portable-serial\ttests/fm-dod-lib.test.sh\t7700\n", encoding="utf-8")
             with self._with_env({"GITHUB_EVENT_NAME": "merge_group", "FM_CI_EXPECTED_HEAD": m_j}):
                 self.assertEqual(
                     pr_gate.main(["plan", "--repo", str(root), "--base", b_k, "--out", str(root / "p-restoredwh.json")]),
                     0,
                 )
+            slack_p = root / pr_gate.SLACK_EDGE_SCRIPT
+            real_slack = (REPO_ROOT / pr_gate.SLACK_EDGE_SCRIPT).read_text(encoding="utf-8")
+            self._write_exec(slack_p, real_slack)
+            bad_wh.write_text("portable-serial\ttests/fm-dod-lib.test.sh\t7700\n", encoding="utf-8")
+            self._git(root, "add", "tests/manifests/weight-hints.tsv", pr_gate.SLACK_EDGE_SCRIPT)
+            self._git(root, "commit", "-q", "-m", "select slack edge without slack weight hint")
+            m_j_slack = self._git(root, "rev-parse", "HEAD")
+            partial_w = pr_gate.load_weight_hints(root, strict=True)
+            with self.assertRaises(pr_gate.PolicyRefusalError):
+                pr_gate.build_changed_units(root, [pr_gate.SLACK_EDGE_SCRIPT], partial_w, strict=True)
+            with self._with_env({"GITHUB_EVENT_NAME": "merge_group", "FM_CI_EXPECTED_HEAD": m_j_slack}):
+                self.assertEqual(
+                    pr_gate.main(["plan", "--repo", str(root), "--base", b_k, "--out", str(root / "p-noslackwh.json")]),
+                    20,
+                )
+            # Even if build_changed_units runs non-strictly with depleted weights, budget guard still refuses unchunked monolith (>1320s)
+            fallback_u = pr_gate.build_changed_units(root, [pr_gate.SLACK_EDGE_SCRIPT], partial_w, strict=False)
+            fallback_p = {
+                "flags": {"has_shell_or_py": True},
+                "changed_units": fallback_u,
+                "linux_shards": [{"lane_id": "1of1", "units": [u["id"] for u in fallback_u]}],
+                "macos_shards": [{"lane_id": "1of1", "units": [u["id"] for u in fallback_u]}],
+                "required_lanes": [],
+            }
+            with self._with_env({"GITHUB_EVENT_NAME": "merge_group"}):
+                with self.assertRaises(pr_gate.PolicyRefusalError):
+                    pr_gate.check_merge_group_budget(root, fallback_p)
+
+            # Understated <=45s Slack hint fails closed; full valid manifest succeeds with 8 calibrated chunks
+            bad_wh.write_text(
+                "portable-serial\ttests/fm-dod-lib.test.sh\t7700\n"
+                f"portable-serial\t{pr_gate.SLACK_EDGE_SCRIPT}\t15000\n",
+                encoding="utf-8",
+            )
+            with self._with_env({"GITHUB_EVENT_NAME": "merge_group", "FM_CI_EXPECTED_HEAD": m_j_slack}):
+                self.assertEqual(
+                    pr_gate.main(["plan", "--repo", str(root), "--base", b_k, "--out", str(root / "p-lowslack.json")]),
+                    20,
+                )
+            bad_wh.write_text(
+                "portable-serial\ttests/fm-dod-lib.test.sh\t7700\n"
+                f"portable-serial\t{pr_gate.SLACK_EDGE_SCRIPT}\t1113334\n",
+                encoding="utf-8",
+            )
+            p_valid = root / "p-validslack.json"
+            with self._with_env({"GITHUB_EVENT_NAME": "merge_group", "FM_CI_EXPECTED_HEAD": m_j_slack}):
+                self.assertEqual(
+                    pr_gate.main(["plan", "--repo", str(root), "--base", b_k, "--out", str(p_valid)]),
+                    0,
+                )
+            p_valid_doc = json.loads(p_valid.read_text(encoding="utf-8"))
+            self.assertEqual(
+                len([u for u in p_valid_doc["changed_units"] if u["script"] == pr_gate.SLACK_EDGE_SCRIPT]),
+                8,
+            )
 
     def test_aggregate_expected_base_atomic_lane_drift_and_rerun_reuse(self):
         with tempfile.TemporaryDirectory() as td:

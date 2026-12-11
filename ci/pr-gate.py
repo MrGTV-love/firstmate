@@ -60,6 +60,7 @@ MAX_SHELLCHECK_CALLERS = 8
 MERGE_GROUP_BUDGET_S = 1320.0
 DEFAULT_WORKFLOW_OVERHEAD_S = 265.0
 SLACK_EDGE_SCRIPT = "tests/fm-slack-watch-edge.test.sh"
+MIN_CHUNKED_WEIGHT_S = 45.0
 
 # Empirically measured X1..X49 durations (ms) on tests/fm-slack-watch-edge.test.sh.
 SLACK_EDGE_CASE_MS: Dict[str, int] = {
@@ -386,12 +387,10 @@ def load_weight_hints(
         if strict:
             raise RuntimeError(f"cannot read weight hints {hints_path}: {exc}") from exc
         return {}
-    non_comment = 0
     for idx, line in enumerate(lines, 1):
         s = line.strip()
         if not s or s.startswith("#"):
             continue
-        non_comment += 1
         cols = s.split("\t")
         if len(cols) < 3 or not cols[2].strip().isdigit():
             if strict:
@@ -402,7 +401,7 @@ def load_weight_hints(
         lane, script, dur_raw = cols[0].strip(), cols[1].strip(), cols[2].strip()
         by_script.setdefault(script, {})[lane] = int(dur_raw) / 1000.0
 
-    if strict and non_comment > 0 and not by_script:
+    if strict and not by_script:
         raise PolicyRefusalError(f"empty or unusable weight hints in {hints_path}")
 
     resolved: Dict[str, float] = {}
@@ -568,7 +567,7 @@ def _calibrated_func_weights(text: str, cases: Sequence[str], script_est_s: floa
 
 
 def build_changed_units(
-    repo: Path, test_scripts: Sequence[str], weights: Dict[str, float]
+    repo: Path, test_scripts: Sequence[str], weights: Dict[str, float], strict: bool = False
 ) -> List[Dict[str, Any]]:
     units: List[Dict[str, Any]] = []
     for script in test_scripts:
@@ -578,7 +577,7 @@ def build_changed_units(
         portable_windows = script not in MACOS_ONLY_TESTS
         full = repo / script
         chunked = False
-        if est_s > 45.0 and full.is_file():
+        if est_s > MIN_CHUNKED_WEIGHT_S and full.is_file():
             try:
                 text = full.read_text(encoding="utf-8", errors="replace")
             except OSError:
@@ -619,6 +618,12 @@ def build_changed_units(
                             }
                         )
                     chunked = True
+        if strict and script == SLACK_EDGE_SCRIPT and not chunked:
+            if script not in weights or float(weights[script]) <= MIN_CHUNKED_WEIGHT_S:
+                raise PolicyRefusalError(
+                    f"missing or understated calibrated weight hint for required chunked suite {script}"
+                )
+            raise PolicyRefusalError(f"failed to chunk required calibrated suite {script}")
         if not chunked:
             units.append(
                 {
@@ -742,6 +747,7 @@ def model_plan_critical_path(
     changed_units = plan.get("changed_units", [])
     by_id: Dict[str, Dict[str, Any]] = {u["id"]: u for u in changed_units}
     func_weights: Optional[Dict[str, float]] = None
+    slack_floor_s = round(sum(SLACK_EDGE_CASE_MS.values()) / 1000.0, 2) if SLACK_EDGE_CASE_MS else 1113.33
     if repo is not None and (repo / SLACK_EDGE_SCRIPT).is_file() and SLACK_EDGE_CASE_MS:
         edge_units = [u for u in changed_units if u.get("script") == SLACK_EDGE_SCRIPT and u.get("cases")]
         if edge_units:
@@ -749,7 +755,7 @@ def model_plan_critical_path(
                 txt = (repo / SLACK_EDGE_SCRIPT).read_text(encoding="utf-8", errors="replace")
                 all_txt_cases = TEST_FUNC_RE.findall(txt)
                 script_est = sum(float(u.get("est_s", 0.0)) for u in edge_units)
-                func_weights = _calibrated_func_weights(txt, all_txt_cases, max(script_est, 1113.33))
+                func_weights = _calibrated_func_weights(txt, all_txt_cases, max(script_est, slack_floor_s))
             except OSError:
                 func_weights = None
 
@@ -762,6 +768,8 @@ def model_plan_critical_path(
         elif func_weights and u.get("script") == SLACK_EDGE_SCRIPT and cases:
             if all(c in func_weights for c in cases):
                 est = max(est, sum(func_weights[c] for c in cases))
+        elif u.get("script") == SLACK_EDGE_SCRIPT and not cases:
+            est = max(est, slack_floor_s)
         unit_weights[uid] = round(est, 2)
 
     linux_wall_s = 0.0
@@ -812,7 +820,7 @@ def build_plan(
     shellcheck_targets = compute_shellcheck_targets(repo, changed_files)
     weights = load_weight_hints(repo, strict=merge_group)
     selected_tests = select_changed_tests(repo, changed_files, weights)
-    changed_units = build_changed_units(repo, selected_tests, weights)
+    changed_units = build_changed_units(repo, selected_tests, weights, strict=merge_group)
 
     linux_units = [u for u in changed_units if u.get("portable_linux", True)]
     linux_shards = lpt_pack_shards(
