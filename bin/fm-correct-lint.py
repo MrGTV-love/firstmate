@@ -194,22 +194,26 @@ def check_review_runner_no_shell_tools(root: Path) -> list[str]:
     except SyntaxError as exc:
         return [f"bin/fm-review-runner.py: cannot parse Python AST to verify read-only reviewer tools: {exc}"]
     for node in ast.walk(tree):
+        tools_expr = None
         if isinstance(node, ast.Assign):
-            for target in node.targets:
-                if isinstance(target, ast.Name) and target.id == "TOOLS":
-                    if isinstance(node.value, (ast.Tuple, ast.List, ast.Set)):
-                        vals = [
-                            elt.value
-                            for elt in node.value.elts
-                            if isinstance(elt, ast.Constant) and isinstance(elt.value, str)
-                        ]
-                        bad = [v for v in vals if v.lower() in banned]
-                        if bad:
-                            findings.append(
-                                f"bin/fm-review-runner.py: TOOLS grants shell tool(s) ({', '.join(bad)}) to Stage 2 reviewers; "
-                                "remove Bash so isolated reviewers stay read-only and cannot run test suites"
-                            )
-        elif isinstance(node, (ast.List, ast.Tuple)):
+            if any(isinstance(t, ast.Name) and t.id == "TOOLS" for t in node.targets):
+                tools_expr = node.value
+        elif isinstance(node, ast.AugAssign):
+            if isinstance(node.target, ast.Name) and node.target.id == "TOOLS":
+                tools_expr = node.value
+        if tools_expr is not None:
+            vals = [
+                sub.value
+                for sub in ast.walk(tools_expr)
+                if isinstance(sub, ast.Constant) and isinstance(sub.value, str)
+            ]
+            bad = [v for v in vals if v.lower() in banned]
+            if bad:
+                findings.append(
+                    f"bin/fm-review-runner.py: TOOLS grants shell tool(s) ({', '.join(bad)}) to Stage 2 reviewers; "
+                    "remove Bash so isolated reviewers stay read-only and cannot run test suites"
+                )
+        if isinstance(node, (ast.List, ast.Tuple)):
             elts = node.elts
             for idx, elt in enumerate(elts[:-1]):
                 if isinstance(elt, ast.Constant) and elt.value == "--tools":
@@ -243,6 +247,7 @@ def _workflow_has_pull_request_trigger(text: str) -> bool:
                 return triggers in ("pull_request", "pull_request_target")
             return False
     in_on = False
+    in_on_flow = False
     for raw in text.splitlines():
         code = raw.split("#", 1)[0].rstrip()
         if not code.strip():
@@ -252,7 +257,13 @@ def _workflow_has_pull_request_trigger(text: str) -> bool:
             if INLINE_ON_PR_RE.match(code):
                 return True
             in_on = bool(re.match(r"^['\"]?on['\"]?\s*:", code))
+            in_on_flow = in_on and "[" in code and "]" not in code
             continue
+        if in_on_flow:
+            if re.search(r"\bpull_request(?:_target)?\b", code):
+                return True
+            if "]" in code:
+                in_on_flow = False
         if in_on and PR_TRIGGER_LINE_RE.match(code):
             return True
     return False
@@ -282,8 +293,11 @@ def check_no_heavy_pr_matrix_workflow(root: Path, today: datetime.date) -> list[
         if not trigger_lines:
             trigger_lines = [1]
         for pr_lineno in trigger_lines:
-            start = max(0, pr_lineno - 2)
-            window = "\n".join(lines[start:pr_lineno])
+            own_line = lines[pr_lineno - 1]
+            prev_line = lines[pr_lineno - 2] if pr_lineno >= 2 else ""
+            # Only a standalone comment line immediately above a trigger counts as its exception,
+            # so an inline exception on trigger A can never bleed onto trigger B on the next line.
+            window = own_line if not prev_line.lstrip().startswith("#") else f"{prev_line}\n{own_line}"
             m = ALLOW_PR_MATRIX_RE.search(window)
             if not m:
                 findings.append(

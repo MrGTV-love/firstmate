@@ -188,7 +188,7 @@ test_explicit_multi_script_and_worker_override_refuse() {
   local cfg_dir="$TMP/cfg-3754"
   mkdir -p "$cfg_dir"
   cat >"$cfg_dir/bad-3754.md" <<'MD'
-Run `FM_TEST_ALLOW_LOCAL_SWEEP=1 bash bin/fm-test-run.sh --all` or `docker compose run --rm api npm test` locally.
+Run `FM_TEST_ALLOW_LOCAL_SWEEP=1 bash bin/fm-test-run.sh --all` or `docker compose run --rm app npm run test:ci` locally.
 MD
   RC=0
   OUT=$(python3 "$ROOT/bin/fm-sweep-config-lint.py" --root "$ROOT" --brief "$cfg_dir/bad-3754.md" 2>&1) || RC=$?

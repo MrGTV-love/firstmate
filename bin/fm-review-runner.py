@@ -219,7 +219,7 @@ class Claude:
         found = []
         for entry in entries:
             message = entry.get("message") or {}
-            if entry.get("type") != "assistant" or entry.get("isSidechain") or not isinstance(message.get("content"), list):
+            if entry.get("type") != "assistant" or not isinstance(message.get("content"), list):
                 continue
             for block in message["content"]:
                 if isinstance(block, dict) and block.get("type") == "tool_use" and str(block.get("name", "")).lower() in SHELL_TOOLS:

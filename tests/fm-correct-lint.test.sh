@@ -155,6 +155,16 @@ PY
     *) fail "expected errors for both Claude TOOLS and Omp --tools, got: $out" ;;
   esac
 
+  # Red case: augmented TOOLS += ("Bash",) must also fail.
+  cat >"$repo/bin/fm-review-runner.py" <<'PY'
+TOOLS = ("Read", "Write", "Edit", "Glob", "Grep", "Skill")
+TOOLS += ("Bash",)
+PROMPT = "Protected classes are destructive, irreversible, and security-sensitive."
+PY
+  rc=0
+  out=$(python3 "$LINT" --root "$repo" --base main 2>&1) || rc=$?
+  [ "$rc" -eq 1 ] || fail "expected exit 1 on TOOLS += (\"Bash\",), got $rc: $out"
+
   # Green case: read-only tools without Bash/bash pass.
   cat >"$repo/bin/fm-review-runner.py" <<'PY'
 TOOLS = ("Read", "Write", "Edit", "Glob", "Grep", "Skill")
@@ -232,6 +242,24 @@ YAML
   case "$out" in
     *'.github/workflows/ci.yml:8: heavy rolling-main workflow defines pull_request'*) ;;
     *) fail "expected error on line 8 for unapproved pull_request_target, got: $out" ;;
+  esac
+
+  # Red case: inline exception on pull_request must NOT bleed onto pull_request_target on the next line.
+  cat >"$repo/.github/workflows/ci.yml" <<'YAML'
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request: # correct-lint: allow-pr-matrix reason=stage2-u5-rollback expires=2026-12-18 approved-by=MrGTV-love
+  pull_request_target:
+    branches: [main]
+YAML
+  rc=0
+  out=$(python3 "$LINT" --root "$repo" --base main --today 2026-12-11 2>&1) || rc=$?
+  [ "$rc" -eq 1 ] || fail "expected exit 1 when pull_request_target follows inline-excepted pull_request, got $rc: $out"
+  case "$out" in
+    *'.github/workflows/ci.yml:6: heavy rolling-main workflow defines pull_request'*) ;;
+    *) fail "expected error on line 6 for unapproved pull_request_target, got: $out" ;;
   esac
 
   # Red case: inline on: [push, pull_request] fails.
