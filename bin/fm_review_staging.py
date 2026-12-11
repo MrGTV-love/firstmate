@@ -3,18 +3,8 @@
 
 from __future__ import annotations
 
-import hashlib
-import json
-import os
+import hashlib, json, os, re, shutil, signal, subprocess, sys, tarfile, tempfile, uuid
 from pathlib import Path
-import re
-import shutil
-import signal
-import subprocess
-import sys
-import tarfile
-import tempfile
-import uuid
 
 BIN = Path(__file__).resolve().parent
 REPO = BIN.parent
@@ -48,10 +38,7 @@ def read_jsonl(path):
                     entry = json.loads(line)
                 except ValueError:
                     entry = None
-                if isinstance(entry, dict):
-                    entries.append(entry)
-                else:
-                    complete = False
+                entries.append(entry) if isinstance(entry, dict) else (complete := False)
     except (OSError, UnicodeError):
         return None, False
     return entries, complete
@@ -63,22 +50,14 @@ def served_name(model, provider=None):
     if not isinstance(model, str) or not model.strip() or not (provider is None or isinstance(provider, str) and provider.strip()):
         return None
     return f"{provider}/{model}" if provider else model
-
-
 def served_models(names):
     vals = list(names)
     return None if None in vals else {n for n in vals if n}
-
-
 def same_path(a, b, base=None):
     target = os.path.join(base, a) if base is not None and not os.path.isabs(a) else a
     return os.path.realpath(target) == os.path.realpath(b)
-
-
 def clean_env():
     return {**{k: v for k in KEEP_ENV if (v := os.environ.get(k)) and not (k in PROXY_ENV and "@" in v)}, "TERM": "dumb"}
-
-
 def scratch_root():
     home = os.path.realpath(Path.home())
     for root in (tempfile.gettempdir(), "/tmp"):
@@ -86,8 +65,6 @@ def scratch_root():
         if os.path.isdir(real) and not (real + os.sep).startswith(home + os.sep):
             return real
     raise Refused("no temporary directory outside the home directory holds a clean scratch")
-
-
 def _texts(content):
     return [content] if isinstance(content, str) else [b.get("text", "") for b in (content or []) if isinstance(b, dict)]
 
@@ -136,32 +113,15 @@ class Claude:
 
     @staticmethod
     def shell_calls(entries):
-        blocked_ids = set()
-        for entry in entries:
-            if entry.get("type") != "user":
-                continue
-            content = (entry.get("message") or {}).get("content")
-            if not isinstance(content, list):
-                continue
-            for block in content:
-                if not isinstance(block, dict) or block.get("type") != "tool_result" or not block.get("is_error"):
-                    continue
-                text = str(block.get("content") or "").strip()
-                if text.startswith("<tool_use_error>") and ("No such tool available:" in text or "disabled for this session" in text):
-                    tid = block.get("tool_use_id")
-                    if tid:
-                        blocked_ids.add(tid)
-        found = []
-        for entry in entries:
-            message = entry.get("message") or {}
-            if entry.get("type") != "assistant" or not isinstance(message.get("content"), list):
-                continue
-            for block in message["content"]:
-                if (isinstance(block, dict) and block.get("type") == "tool_use"
-                        and str(block.get("name", "")).lower() in SHELL_TOOLS
-                        and block.get("id") not in blocked_ids):
-                    found.append(str(block.get("name")))
-        return found
+        blocked = {b.get("tool_use_id") for e in entries if e.get("type") == "user"
+                   for b in ((e.get("message") or {}).get("content") or [])
+                   if isinstance(b, dict) and b.get("type") == "tool_result" and b.get("is_error") and b.get("tool_use_id")
+                   and str(b.get("content") or "").strip().startswith("<tool_use_error>")
+                   and ("No such tool available:" in str(b.get("content") or "") or "disabled for this session" in str(b.get("content") or ""))}
+        return [str(b.get("name")) for e in entries if e.get("type") == "assistant"
+                for b in ((e.get("message") or {}).get("content") or [])
+                if isinstance(b, dict) and b.get("type") == "tool_use"
+                and str(b.get("name", "")).lower() in SHELL_TOOLS and b.get("id") not in blocked]
 
 
 class Omp:
@@ -204,15 +164,9 @@ class Omp:
 
     @staticmethod
     def shell_calls(entries):
-        found = []
-        for entry in entries:
-            message = entry.get("message") or {}
-            if message.get("role") != "assistant" or not isinstance(message.get("content"), list):
-                continue
-            for block in message["content"]:
-                if isinstance(block, dict) and block.get("type") == "toolCall" and str(block.get("name", "")).lower() in SHELL_TOOLS:
-                    found.append(str(block.get("name")))
-        return found
+        return [str(b.get("name")) for e in entries if (m := e.get("message") or {}).get("role") == "assistant"
+                for b in (m.get("content") if isinstance(m.get("content"), list) else ())
+                if isinstance(b, dict) and b.get("type") == "toolCall" and str(b.get("name", "")).lower() in SHELL_TOOLS]
 
 
 class Agy:
@@ -278,17 +232,9 @@ class Agy:
 
     @staticmethod
     def shell_calls(entries):
-        found = []
-        for entry in entries:
-            if entry.get("type") != "PLANNER_RESPONSE" or entry.get("source") != "MODEL":
-                continue
-            tool_calls = entry.get("tool_calls")
-            if not isinstance(tool_calls, list):
-                continue
-            for tc in tool_calls:
-                if isinstance(tc, dict) and str(tc.get("name", "")).lower() in SHELL_TOOLS:
-                    found.append(str(tc.get("name")))
-        return found
+        return [str(tc.get("name")) for e in entries if e.get("type") == "PLANNER_RESPONSE" and e.get("source") == "MODEL"
+                for tc in (e.get("tool_calls") if isinstance(e.get("tool_calls"), list) else ())
+                if isinstance(tc, dict) and str(tc.get("name", "")).lower() in SHELL_TOOLS]
 
 
 class Dsh:
@@ -304,12 +250,9 @@ class Dsh:
         patch_doc = [
             {"id": "agent-default-model", "config": {"provider": "deepseek-official", "model": bare}},
             {"id": "session-persistence-jsonl", "config": {"compression": "none", "root": str(self.sessions)}},
-            {"id": "tool-subagent", "disabled": True},
-            {"id": "tool-subagent-control", "disabled": True},
-            {"id": "tool-subagent-list-agents", "disabled": True},
-            {"id": "tool-bash", "disabled": True},
-            {"id": "tool-pwsh", "disabled": True},
-            {"id": "tool-jobs", "disabled": True},
+            *({"id": tid, "disabled": True} for tid in (
+                "tool-subagent", "tool-subagent-control", "tool-subagent-list-agents",
+                "tool-bash", "tool-pwsh", "tool-jobs")),
         ]
         self.patch.write_text(json.dumps(patch_doc) + "\n", encoding="utf-8")
         env = {**clean_env(), "DSH_PERMISSION_MODE": "danger-full-access", "DSH_TUI_NO_LAUNCHPAD": "1"}
@@ -358,24 +301,16 @@ class Dsh:
 
     @staticmethod
     def served(entries):
-        names = []
-        for e in entries:
-            if e.get("type") == "assistant/message":
-                src = ((e.get("data") or {}).get("message") or {}).get("source") or {}
-                prov = "deepseek" if src.get("provider") == "deepseek-official" else src.get("provider")
-                names.append(served_name(src.get("model"), prov))
-        return served_models(names)
+        return served_models(
+            served_name(s.get("model"), "deepseek" if s.get("provider") == "deepseek-official" else s.get("provider"))
+            for e in entries if e.get("type") == "assistant/message"
+            if (s := ((e.get("data") or {}).get("message") or {}).get("source") or {})
+        )
 
     @staticmethod
     def shell_calls(entries):
-        found = []
-        for entry in entries:
-            if entry.get("type") != "tool/call":
-                continue
-            name = str((entry.get("data") or {}).get("name", ""))
-            if name.lower() in SHELL_TOOLS:
-                found.append(name)
-        return found
+        return [n for e in entries if e.get("type") == "tool/call"
+                if (n := str((e.get("data") or {}).get("name", ""))).lower() in SHELL_TOOLS]
 
 
 HARNESSES = {"claude": Claude, "omp": Omp, "agy": Agy, "dsh": Dsh}
@@ -426,9 +361,7 @@ def prompt(harness, url, head, digest, closure, has_source=False, has_records=Fa
         "- review-rubric.md says how to weigh findings.",
         "- cold-verifier-constitution.md lists the empirically mined rejection rules (CV-01..CV-12); cite any triggered rule id in your findings.",
         "Never grade a mandatory item Passed when the evidence needed to verify it is absent from this directory: grade that item Unverified, return VERDICT: INCOMPLETE, and name the missing evidence so the lane holds it.",
-        "Review only: change nothing but review.md, run no shell commands or test suites"
-        " (grade strictly from pr.diff, source/, ci-evidence.md, and staged evidence),"
-        " and do not ask another model or agent to read for you.",
+        "Review only: change nothing but review.md, run no shell commands or test suites (grade strictly from pr.diff, source/, ci-evidence.md, and staged evidence), and do not ask another model or agent to read for you.",
         "Write your report to review.md in exactly the format report-format.md gives.",
     ) if line)
 
@@ -594,8 +527,9 @@ def changed(scratch, staged):
 def remove(run_dir):
     for root, dirs, _ in os.walk(run_dir):
         for name in dirs:
-            if not os.path.islink(os.path.join(root, name)):
-                os.chmod(os.path.join(root, name), 0o700)
+            p = os.path.join(root, name)
+            if not os.path.islink(p):
+                os.chmod(p, 0o700)
     shutil.rmtree(run_dir, ignore_errors=True)
 
 
