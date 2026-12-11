@@ -957,29 +957,26 @@ test_turnend_guard_agy_unacked_repeat_breaker() {
   write_arm_fixture "$dir" actionable
   printf '1700000000\t42\tcheck\trearm-resurface\tcheck: rearm-resurface\n' > "$dir/state/.wake-queue"
 
-  # Deliver once, then yield {} on the very next consecutive continuation with the same unacked head.
+  # Deliver once, then yield {} on repeat even when agy resets executionNum to 1.
   payload='{"sessionId":"s-1","conversationId":"c-rep","executionNum":1,"terminationReason":"NO_TOOL_CALL"}'
   out=$(run_agy_stop "$dir" "$payload")
   decision=$(printf '%s' "$out" | jq -r '.decision // empty' 2>/dev/null)
   assert_equals "continue" "$decision" "first delivery must return continue"
 
-  payload='{"sessionId":"s-1","conversationId":"c-rep","executionNum":2,"terminationReason":"NO_TOOL_CALL"}'
   out=$(run_agy_stop "$dir" "$payload")
-  assert_equals "{}" "$out" "consecutive continuation on the same unacked wake head must yield {}"
+  assert_equals "{}" "$out" "repeat on unchanged wake-queue head:tail must yield {} even with executionNum=1"
 
-  # A fresh user turn (executionNum=1) immediately after yielding resets the breaker.
-  payload='{"sessionId":"s-1","conversationId":"c-rep","executionNum":1,"terminationReason":"NO_TOOL_CALL"}'
+  # Appending a new wake (tail advances) delivers once, then yields {} again.
+  printf '1700000001\t43\tsignal\ttask1\tsignal: task1\n' >> "$dir/state/.wake-queue"
   out=$(run_agy_stop "$dir" "$payload")
   decision=$(printf '%s' "$out" | jq -r '.decision // empty' 2>/dev/null)
-  assert_equals "continue" "$decision" "a fresh user turn after yielding must reset the breaker"
+  assert_equals "continue" "$decision" "a newly queued wake (tail advance) must deliver"
 
-  # Yield again on consecutive continuation, then prove advancing the wake-queue head resets it.
-  payload='{"sessionId":"s-1","conversationId":"c-rep","executionNum":2,"terminationReason":"NO_TOOL_CALL"}'
   out=$(run_agy_stop "$dir" "$payload")
-  assert_equals "{}" "$out" "second consecutive continuation must yield {} again"
+  assert_equals "{}" "$out" "repeat after newly queued wake without draining must yield {}"
 
-  printf '1700000001\t43\tcheck\trearm-resurface\tcheck: rearm-resurface\n' > "$dir/state/.wake-queue"
-  payload='{"sessionId":"s-1","conversationId":"c-rep","executionNum":3,"terminationReason":"NO_TOOL_CALL"}'
+  # Draining the old head (head advances) also delivers again.
+  printf '1700000001\t43\tsignal\ttask1\tsignal: task1\n' > "$dir/state/.wake-queue"
   out=$(run_agy_stop "$dir" "$payload")
   decision=$(printf '%s' "$out" | jq -r '.decision // empty' 2>/dev/null)
   assert_equals "continue" "$decision" "advancing wake-queue head must reset the breaker"
