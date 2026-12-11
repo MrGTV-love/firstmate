@@ -1109,9 +1109,10 @@ def check_scoped_shellcheck(repo: Path, plan: Dict[str, Any], jobs: int) -> Dict
         except OSError as exc:
             return rel, "CI_OUTAGE", f"{rel}: shellcheck execution error: {exc}"
 
+    sc_workers = 1 if is_darwin else max(1, jobs)
     defects: List[str] = []
     outages: List[str] = []
-    with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, jobs)) as pool:
+    with concurrent.futures.ThreadPoolExecutor(max_workers=sc_workers) as pool:
         for rel, status, output in pool.map(_run_one, targets):
             if status == "PRODUCT_DEFECT":
                 defects.append(output.strip())

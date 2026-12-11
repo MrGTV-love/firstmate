@@ -123,6 +123,32 @@ fm_slot_run_local() { # <project> <report> <provisioner> <arg>...
   ) >"$report" 2>&1
 }
 
+FM_ENFORCEMENT_PLANE_PY="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/fm-enforcement-plane.py"
+
+fm_slot_enforce_owned_paths() { # <project> <copy> <task-id> <meta-or-empty> <state-or-empty> <owned-path>...
+  local project=$1 copy=$2 id=$3 meta=$4 state_dir=$5 path data_dir=''
+  local -a args=()
+  shift 5
+  [ "$#" -gt 0 ] || return 0
+  if [ -z "$meta" ] && [ -n "$state_dir" ]; then
+    meta=$state_dir/$id.meta
+  fi
+  data_dir=${DATA:-${FM_DATA_OVERRIDE:-}}
+  if [ -z "$data_dir" ]; then
+    if [ -n "${FM_HOME:-}" ]; then
+      data_dir=$FM_HOME/data
+    elif [ -n "$state_dir" ]; then
+      data_dir=$(dirname "$state_dir")/data
+    fi
+  fi
+  args=(check-scope --repo "$project" --worktree "$copy" --task-id "$id" --meta "$meta")
+  [ -z "$data_dir" ] || args+=(--data-dir "$data_dir")
+  for path in "$@"; do
+    args+=(--target "$path")
+  done
+  python3 "$FM_ENFORCEMENT_PLANE_PY" "${args[@]+"${args[@]}"}"
+}
+
 fm_slot_provision() { # <runner> <project> <copy> <task-id> <branch> <report> <local-default-ref-or-empty> <selected-sha-or-empty> <owned-path>...
   local rc=0
   fm_slot_provision_run "$@" || rc=$?
@@ -140,6 +166,8 @@ fm_slot_provision_run() {
   FM_SLOT_BASE_REF=
   FM_SLOT_PREPARED_HEAD=
   fm_slot_require_scope "$@" || return 1
+  local enforce_state=${STATE:-${FM_STATE_OVERRIDE:-${FM_HOME:+$FM_HOME/state}}}
+  fm_slot_enforce_owned_paths "$project" "$copy" "$id" "${enforce_state:+$enforce_state/$id.meta}" "$enforce_state" "$@" || return 1
   fm_slot_check_copy "$project" "$copy" || return 1
   provisioner=$copy/scripts/git-stability/provision_existing_slot.py
   FM_SLOT_PYARGS=()
@@ -851,6 +879,7 @@ fm_slot_adopt_check() { # <project> <copy> <task-id> <branch> <meta> <state-dir>
   fi
   fm_slot_custody_check "$project" "$copy" "$id" "$meta" "$state" ||
     { fm_slot_adopt_refuse "$FM_SLOT_CUSTODY_REASON" "$FM_SLOT_CUSTODY_DETAIL"; return 1; }
+  fm_slot_enforce_owned_paths "$project" "$copy" "$id" "$meta" "$state" "${scope[@]}" || return 1
   FM_SLOT_MANIFEST=$manifest
   FM_SLOT_BASE_SHA=$base
   FM_SLOT_BASE_REF=$ref

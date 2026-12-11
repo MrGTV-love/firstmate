@@ -134,6 +134,95 @@ class TestPrGateCore(unittest.TestCase):
         self.assertIn("contracts-linux", plan["required_lanes"])
         self.assertIn("contracts-macos", plan["required_lanes"])
 
+    def test_darwin_scoped_shellcheck_serializes_workers_without_skipping_checks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "bin").mkdir()
+            for name in ("a.sh", "b.sh", "c.sh"):
+                (root / "bin" / name).write_text("#!/usr/bin/env bash\necho ok\n", encoding="utf-8")
+            plan = {"shellcheck_targets": ["bin/a.sh", "bin/b.sh", "bin/c.sh"]}
+            threading_mod = __import__("threading")
+            types_mod = __import__("types")
+            orig_sys = pr_gate.platform.system
+            orig_res = pr_gate.resolve_pinned_tool
+            orig_run = pr_gate.subprocess.run
+            orig_pool_cls = pr_gate.concurrent.futures.ThreadPoolExecutor
+
+            # 1. Darwin caps ThreadPoolExecutor max_workers=1 deterministically (schedule-independent),
+            #    executes every target sequentially, and propagates PRODUCT_DEFECT.
+            darwin_max_workers = []
+            darwin_seen = []
+            in_flight = 0
+            overlap_detected = False
+            lock = threading_mod.Lock()
+
+            class RecordingPool(orig_pool_cls):
+                def __init__(self, *args, **kwargs):
+                    mw = kwargs.get("max_workers", args[0] if args else None)
+                    darwin_max_workers.append(mw)
+                    super().__init__(*args, **kwargs)
+
+            try:
+                pr_gate.platform.system = lambda: "Darwin"
+                pr_gate.resolve_pinned_tool = lambda r, tool, ver: ("/fake/shellcheck", ver, None)
+                pr_gate.concurrent.futures.ThreadPoolExecutor = RecordingPool
+
+                def fake_darwin_run(cmd, **kwargs):
+                    nonlocal in_flight, overlap_detected
+                    with lock:
+                        in_flight += 1
+                        if in_flight > 1:
+                            overlap_detected = True
+                        darwin_seen.append(cmd[-1])
+                        in_flight -= 1
+                    return types_mod.SimpleNamespace(
+                        returncode=1 if cmd[-1] == "bin/b.sh" else 0,
+                        stdout="SC2086 defect\n" if cmd[-1] == "bin/b.sh" else "",
+                    )
+
+                pr_gate.subprocess.run = fake_darwin_run
+                chk_darwin = pr_gate.check_scoped_shellcheck(root, plan, jobs=3)
+            finally:
+                pr_gate.platform.system = orig_sys
+                pr_gate.resolve_pinned_tool = orig_res
+                pr_gate.subprocess.run = orig_run
+                pr_gate.concurrent.futures.ThreadPoolExecutor = orig_pool_cls
+
+            self.assertEqual(darwin_max_workers, [1])
+            self.assertFalse(overlap_detected)
+            self.assertEqual(darwin_seen, ["bin/a.sh", "bin/b.sh", "bin/c.sh"])
+            self.assertEqual(chk_darwin["class"], "PRODUCT_DEFECT")
+
+            # 2. Linux preserves parallel execution (max_workers=3, verified via deterministic 3-party Barrier).
+            linux_max_workers = []
+            barrier = threading_mod.Barrier(3, timeout=5.0)
+
+            class LinuxRecordingPool(orig_pool_cls):
+                def __init__(self, *args, **kwargs):
+                    mw = kwargs.get("max_workers", args[0] if args else None)
+                    linux_max_workers.append(mw)
+                    super().__init__(*args, **kwargs)
+
+            try:
+                pr_gate.platform.system = lambda: "Linux"
+                pr_gate.resolve_pinned_tool = lambda r, tool, ver: ("/fake/shellcheck", ver, None)
+                pr_gate.concurrent.futures.ThreadPoolExecutor = LinuxRecordingPool
+
+                def fake_linux_run(cmd, **kwargs):
+                    barrier.wait()
+                    return types_mod.SimpleNamespace(returncode=0, stdout="")
+
+                pr_gate.subprocess.run = fake_linux_run
+                chk_linux = pr_gate.check_scoped_shellcheck(root, plan, jobs=3)
+            finally:
+                pr_gate.platform.system = orig_sys
+                pr_gate.resolve_pinned_tool = orig_res
+                pr_gate.subprocess.run = orig_run
+                pr_gate.concurrent.futures.ThreadPoolExecutor = orig_pool_cls
+
+            self.assertEqual(linux_max_workers, [3])
+            self.assertEqual(chk_linux["class"], "PASS")
+
 
 class TestPrGateAggregate(unittest.TestCase):
     HEAD = "a" * 40

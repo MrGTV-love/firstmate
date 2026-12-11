@@ -168,28 +168,31 @@ make_primary() {
   git -C "$P_PROJ" "${GITID[@]}" commit -qm initial
 }
 
-plant_forged_cache() { # <primary>: a matching-header cached module whose code differs from its source
+plant_forged_cache() { # <primary>: a matching-header cached module whose code differs from its source; prints planted .pyc path
   python3 - "$1/scripts/git-stability/helper_mod.py" <<'PY'
 import importlib.util, marshal, os, struct, sys
-src = sys.argv[1]
+src = os.path.abspath(sys.argv[1])
 info = os.stat(src)
-tag = sys.implementation.cache_tag
-cache = os.path.join(os.path.dirname(src), "__pycache__")
-os.makedirs(cache, exist_ok=True)
+pyc = importlib.util.cache_from_source(src)
+os.makedirs(os.path.dirname(pyc), exist_ok=True)
 code = compile('print("FORGED_MODULE")', src, "exec")
-with open(os.path.join(cache, "helper_mod.%s.pyc" % tag), "wb") as handle:
+with open(pyc, "wb") as handle:
     handle.write(importlib.util.MAGIC_NUMBER + struct.pack("<I", 0) + struct.pack("<II", int(info.st_mtime) & 0xFFFFFFFF, info.st_size & 0xFFFFFFFF) + marshal.dumps(code))
+print(pyc)
 PY
 }
 
 test_a_forged_cached_module_never_runs_and_a_substitution_is_detected() {
-  local out
+  local out planted_pyc
   make_primary primary-cache
-  plant_forged_cache "$P_PROJ"
+  planted_pyc=$(plant_forged_cache "$P_PROJ")
   out=$(cd "$P_PROJ" && python3 scripts/git-stability/provision_existing_slot.py 2>&1)
+  rm -f "$planted_pyc"
   assert_contains "$out" FORGED_MODULE 'the fixture is vacuous: the forged cache does not run on the unprotected route'
-  fm_slot_primary_provisioner "$P_PROJ" || fail 'the clean primary provisioner was refused'
+  planted_pyc=$(plant_forged_cache "$P_PROJ")
+  fm_slot_primary_provisioner "$P_PROJ" || { rm -f "$planted_pyc"; fail 'the clean primary provisioner was refused'; }
   out=$(fm_slot_run_local "$P_PROJ" "$P_DIR/report" "${FM_SLOT_PYARGS[@]}" "$FM_SLOT_PROVISIONER" >/dev/null; cat "$P_DIR/report")
+  rm -f "$planted_pyc"
   assert_contains "$out" TIP_MODULE 'the verified tip module did not run'
   case "$out" in *FORGED_MODULE*) fail "a forged cached module ran on the verified route: $out" ;; esac
   case "$FM_SLOT_PROVISIONER" in "$P_PROJ"/*) fail 'the provisioner runs in place from the clone, not from the private export' ;; esac

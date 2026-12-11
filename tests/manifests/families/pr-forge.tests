@@ -1,6 +1,7 @@
 # Test scripts belonging to the pr-forge family (one basename per line).
 # Add new tests for this family here instead of editing bin/fm-test-run.sh.
 fm-check-unregister.test.sh
+fm-enforcement-plane-owned-paths.test.sh
 fm-guard-readiness-merge.test.sh
 fm-guard-readiness-review.test.sh
 fm-guard-readiness.test.sh

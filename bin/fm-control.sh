@@ -3143,6 +3143,8 @@ do_relaunch() {
       [ -n "$slot_branch" ] || slot_branch=fm/$ID
       slot_scope=()
       while IFS= read -r owned_path; do slot_scope+=("$owned_path"); done < <(sed -n 's/^slot_owned_path=//p' "$META")
+      control_enforce_rerecord_scope "$slot_project" "$slot_copy" "$ID" "$META" "$STATE" ${slot_scope[@]+"${slot_scope[@]}"} \
+        || die "blocked relaunch of governed task $ID (enforcement-plane): its recorded slot scope touches protected enforcement-plane paths without pinned contract authorization; the running agent was not stopped"
       fm_slot_adopt_check "$slot_project" "$slot_copy" "$ID" "$slot_branch" "$META" "$STATE" \
         || die "refused relaunch of governed task $ID: its recorded slot manifest cannot be adopted for $slot_copy; preserve and reconcile it first (a base_mismatch or scope_mismatch after the durable slot record was renewed is re-recorded with fm-control.sh $ID rerecord-slot --check, then without --check); the running agent was not stopped"
       fm_slot_drift_report "$slot_copy" "$ID" "$slot_branch" "$(fm_meta_get "$META" slot_base_sha)" "${slot_scope[@]}"
@@ -3153,6 +3155,8 @@ do_relaunch() {
       if [ "${#slot_scope[@]}" -eq 0 ]; then
         while IFS= read -r owned_path; do slot_scope+=("$owned_path"); done < <(sed -n 's/^slot_owned_path=//p' "$META")
       fi
+      control_enforce_rerecord_scope "$slot_project" "$slot_copy" "$ID" "$META" "$STATE" ${slot_scope[@]+"${slot_scope[@]}"} \
+        || die "blocked relaunch of governed task $ID (enforcement-plane): its requested slot scope touches protected enforcement-plane paths without pinned contract authorization; the running agent was not stopped"
       # Creating a manifest on a copy is a provisioning act: a clean copy another task holds is named before the stop
       # (a relocation's destination is judged by its own route), and again by fm-spawn.sh before the provisioner runs and
       # before the launch is delivered, with the adoption's custody owner.
@@ -3288,6 +3292,20 @@ rerecord_die() { # <message naming the step 3 entries>: stored for the EXIT trap
   exit 1
 }
 
+control_enforce_rerecord_scope() { # <project> <copy> <id> <meta> <state> [path...]
+  local project=$1 copy=$2 id=$3 meta=$4 state_dir=$5 path data_dir='' has_target=0
+  local -a check_args=()
+  shift 5
+  data_dir=${DATA:-${FM_DATA_OVERRIDE:-${FM_HOME:+$FM_HOME/data}}}
+  [ -n "$data_dir" ] || data_dir=$(dirname "$state_dir")/data
+  check_args=(check-scope --repo "$project" --worktree "$copy" --task-id "$id" --meta "$meta" --data-dir "$data_dir")
+  for path in "$@"; do
+    [ -z "$path" ] || { check_args+=(--target "$path"); has_target=1; }
+  done
+  [ "$has_target" = 1 ] || return 0
+  python3 "$SCRIPT_DIR/fm-enforcement-plane.py" "${check_args[@]+"${check_args[@]}"}"
+}
+
 do_rerecord_slot() {
   local project copy branch manifest snap prior_sha manifest_sha head old_base new_base noop=0 line
   local jclass launch_proof=ok journal_proof stopped_proof=ok backlog_proof=ok would=pass
@@ -3378,6 +3396,29 @@ do_rerecord_slot() {
   fm_slot_rerecord_history_step "$snap" "$snap/manifest.json" "$copy" "$project" "$old_base" "$head" \
     ${prior[@]+"${prior[@]}"} || rerecord_refuse
   fm_slot_rerecord_prove_no_strand "$snap/uncommitted" "$snap/manifest.json" ${prior[@]+"${prior[@]}"} || rerecord_refuse
+  local enforce_err=''
+  local -a enforce_scope=()
+  while IFS= read -r line; do
+    [ -z "$line" ] || enforce_scope+=("$line")
+  done < <(python3 -I - "$snap/manifest.json" 2>/dev/null <<'PY' || true
+import json, sys
+try:
+    doc = json.load(open(sys.argv[1], encoding="utf-8"))
+    for p in (doc.get("owned_paths") if isinstance(doc, dict) else []) or []:
+        if isinstance(p, str) and p:
+            print(p)
+except Exception:
+    pass
+PY
+)
+  for line in ${prior[@]+"${prior[@]}"}; do
+    [ -z "$line" ] || enforce_scope+=("$line")
+  done
+  if ! enforce_err=$(control_enforce_rerecord_scope "$project" "$copy" "$ID" "$snap/record" "$STATE" ${enforce_scope[@]+"${enforce_scope[@]}"} 2>&1); then
+    FM_SLOT_RERECORD_REASON=enforcement_plane_blocked
+    FM_SLOT_RERECORD_DETAIL=${enforce_err#error: }
+    rerecord_refuse
+  fi
 
   # The report lines, printed for every run that reached here.
   sed -n '2,$p' "$snap/scope"
