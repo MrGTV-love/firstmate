@@ -30,6 +30,8 @@ fm-wake-daemon-lifecycle-e2e.test.sh
 fm-wake-drain-unread-status.test.sh
 fm-wake-queue.test.sh
 fm-watch-arm.test.sh
+fm-watch-checkpoint-bound.test.sh
+fm-watch-checkpoint-stop.test.sh
 fm-watch-checkpoint.test.sh
 fm-watch-github-accounting.test.sh
 fm-watch-idle-reap.test.sh

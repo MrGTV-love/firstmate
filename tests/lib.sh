@@ -542,19 +542,26 @@ fm_test_track_process() {  # <pidfile> <command-needle>
 # Read a fixture process fact through ps, or the existing native reader when
 # confinement refuses to execute ps. A failed or empty read is never data.
 export FM_TEST_PROC_INFO="$ROOT/bin/fm-proc-info.py"
-fm_test_process_read() {  # <lstart|args|ppid|pgid> <pid>
+fm_test_process_read() {  # <lstart|args|ppid|pgid|stat> <pid>
   local field=$1 pid=$2 ps_bin=/bin/ps column value
   case "$pid" in '' | *[!0-9]*) return 1 ;; esac
   case "$field" in
     args) column='command' ;;
-    lstart | ppid | pgid) column=$field ;;
+    lstart | ppid | pgid | stat) column=$field ;;
     *) return 1 ;;
   esac
-  [ -x "$ps_bin" ] || ps_bin=/usr/bin/ps
+  [ -e "$ps_bin" ] || ps_bin=/usr/bin/ps
   value=$(LC_ALL=C "$ps_bin" -o "$column=" -p "$pid" 2>/dev/null)
   case $? in
     0) ;;
-    126) value=$(LC_ALL=C python3 "$FM_TEST_PROC_INFO" "$field" "$pid") || return 1 ;;
+    126)
+      if [ "$field" = stat ]; then
+        value=$(LC_ALL=C python3 "$FM_TEST_PROC_INFO" table pid,stat | awk -v pid="$pid" '$1 == pid { print $2; exit }') \
+          || return 1
+      else
+        value=$(LC_ALL=C python3 "$FM_TEST_PROC_INFO" "$field" "$pid") || return 1
+      fi
+      ;;
     *) return 1 ;;
   esac
   [ -n "$value" ] || return 1
@@ -584,6 +591,38 @@ fm_test_process_alive() {  # <pidfile> <command-needle>
   command=$(fm_test_process_read args "$pid") || return 1
   case "$command" in *"$2"*) FM_TEST_PROCESS_PID=$pid; return 0 ;; esac
   return 1
+}
+
+# True while <pid> exists and is not a zombie, by its state as
+# fm_test_process_read reads it, through the native reader where confinement
+# refuses ps, so a zombie never reads as live there either. Only a process that
+# kill -0 still reaches but whose state no reader can give counts as live, never
+# as exited.
+is_live_non_zombie() {
+  local pid=$1 stat
+  kill -0 "$pid" 2>/dev/null || return 1
+  if stat=$(fm_test_process_read stat "$pid"); then
+    case "$stat" in
+      Z*) return 1 ;;
+    esac
+    return 0
+  fi
+  kill -0 "$pid" 2>/dev/null
+}
+
+# fm_test_signal_job <signal> <pid>: signal a background job of this shell, by
+# the pid `$!` gave, only while bash still lists that job as running. Bash
+# signals a job only through its own job table, skips any of the job's
+# processes it has already reaped, and holds SIGCHLD while it signals, so an
+# exited job's pid is never signalled after the system has reused it. Returns 1,
+# signalling nothing, once the job has exited or is no job of this shell; a job
+# that exits after that check is skipped. Call it from the shell that started
+# the job.
+fm_test_signal_job() {
+  local spec
+  spec=$(jobs -l | awk -v pid="$2" '$2 == pid && $3 == "Running" { gsub(/[^0-9]/, "", $1); print $1; exit }')
+  [ -n "$spec" ] || return 1
+  kill "-$1" "%$spec" 2>/dev/null
 }
 
 fm_test_reap_processes() {
