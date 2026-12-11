@@ -964,6 +964,8 @@ require_enforcement_plane_scope() {
 repair_lane_verify_caller_and_diff() {
   local check_root=$1
   python3 - "${PPID:-0}" "$STATE" "$ID" "$TASKLESS" "${META:-}" "$check_root" "$FM_PR_MERGE_BASE" "$FM_PR_MERGE_HEAD" <<'PY'
+from __future__ import annotations
+
 import fcntl
 import fnmatch
 import os

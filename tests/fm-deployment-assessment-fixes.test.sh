@@ -255,10 +255,16 @@ da_seed_plan_policy_repo() {
   printf '#!/usr/bin/env bash\nexit 0\n' > "$dst/bin/fm-doc-audience-check.sh"
   printf '{"schema_version":1,"defaults":[]}\n' > "$dst/docs/defaults/registry.json"
   cp "$ROOT/docs/guards/registry.json" "$dst/docs/guards/registry.json"
+  cat > "$dst/bin/stub-actionlint.sh" <<'SH'
+#!/usr/bin/env bash
+if [ "${1:-}" = "-version" ]; then echo "1.7.12"; fi
+exit 0
+SH
   cat > "$dst/bin/fm-tool.sh" <<'SH'
 #!/usr/bin/env bash
 if [ "${1:-}" = "version" ]; then echo "1.7.12"; exit 0; fi
-command -v "${2:-actionlint}" || echo "/bin/true"
+SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+printf '%s\n' "$SELF_DIR/stub-actionlint.sh"
 SH
   chmod +x "$dst/bin/"*.sh "$dst/bin/"*.py "$dst/ci/pr-gate.py"
   mkdir -p "$dst/.github/workflows"
