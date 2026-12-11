@@ -35,9 +35,18 @@ SH
   chmod +x "$wt/bin/fm-fast-guards.sh"
   git -C "$wt" add bin/fm-fast-guards.sh
   git -C "$wt" -c user.name=f -c user.email=f@example.invalid commit -q -m "base fast-guards"
+  if [ "$rel_path" = "bin/fm-test-size-guard.sh" ]; then
+    printf '#!/usr/bin/env bash\necho "size check"\nexit 1\n' >"$wt/$rel_path"
+    git -C "$wt" add "$rel_path"
+    git -C "$wt" -c user.name=f -c user.email=f@example.invalid commit -q -m "base gate: $rel_path"
+  fi
   git -C "$wt" update-ref refs/remotes/origin/main "$(git -C "$wt" rev-parse HEAD)"
   git -C "$wt" rev-parse refs/remotes/origin/main > "$case_dir/github-base"
-  printf 'gate change\n' >"$wt/$rel_path"
+  if [ "$rel_path" = "bin/fm-test-size-guard.sh" ]; then
+    printf '#!/usr/bin/env bash\n# gate removed\n' >"$wt/$rel_path"
+  else
+    printf 'gate change\n' >"$wt/$rel_path"
+  fi
   git -C "$wt" add "$rel_path"
   git -C "$wt" -c user.name=f -c user.email=f@example.invalid commit -q -m "pr change: $rel_path"
   git -C "$wt" update-ref refs/remotes/origin/fm/fixture "$(git -C "$wt" rev-parse HEAD)"
