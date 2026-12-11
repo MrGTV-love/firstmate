@@ -12,7 +12,9 @@ Usage:
       [--auto] [--json]
   fm-guard-readiness.py classify-diff --repo-dir REPO --base SHA --head SHA [--json]
   fm-guard-readiness.py classify-intake --brief PATH [--contract PATH]
-      [--repo-dir REPO] [--owned-path PATH]... [--json]
+      [--repo-dir REPO] [--owned-path PATH]...
+      [--reconcile --task-id ID --guard-scope SCOPE --eval-scope SCOPE --hook-scope SCOPE]
+      [--json]
   fm-guard-readiness.py run-pre-code-check --task-id ID --record-dir DIR --repo-dir REPO
       --base SHA [--head REF] [--state-dir DIR] [--config-dir DIR]
       [--author-models CSV] [--model MODEL] [--round N]
@@ -29,23 +31,12 @@ Exit codes:
   2  usage, removed flag/subcommand, or invalid CLI input
 """
 import argparse
-import ast
-import hashlib
-import importlib.util
 import json
 import os
-from pathlib import Path, PurePosixPath
-import pwd
+from pathlib import Path
 import re
-import secrets
-import shlex
-import shutil
 import stat
-import subprocess
 import sys
-import tempfile
-import time
-import unicodedata
 
 BIN = Path(__file__).resolve().parent
 TRIGGERS_JSON = BIN.parent / ".agents" / "skills" / "agent-skill-trigger-index" / "triggers.json"
@@ -79,9 +70,45 @@ HOOK_MANIFEST_RE = (
 
 _RECORD_MODULE = []
 _RUNNER_MODULE = []
+_EMPTY_SET = frozenset()
+_EXTENDED_STDLIB_LOADED = False
+PurePosixPath = ast = hashlib = importlib = pwd = secrets = shutil = subprocess = tempfile = time = unicodedata = None
+
+
+def _load_extended_stdlib():
+    """Defer heavy stdlib imports outside classify-intake cold starts."""
+    global _EXTENDED_STDLIB_LOADED, PurePosixPath, ast, hashlib, importlib, pwd, secrets, shutil, subprocess, tempfile, time, unicodedata
+    if _EXTENDED_STDLIB_LOADED:
+        return
+    from pathlib import PurePosixPath as _PurePosixPath
+    import ast as _ast
+    import hashlib as _hashlib
+    import importlib as _importlib
+    import importlib.util  # noqa: F401
+    import pwd as _pwd
+    import secrets as _secrets
+    import shutil as _shutil
+    import subprocess as _subprocess
+    import tempfile as _tempfile
+    import time as _time
+    import unicodedata as _unicodedata
+
+    PurePosixPath = _PurePosixPath
+    ast = _ast
+    hashlib = _hashlib
+    importlib = _importlib
+    pwd = _pwd
+    secrets = _secrets
+    shutil = _shutil
+    subprocess = _subprocess
+    tempfile = _tempfile
+    time = _time
+    unicodedata = _unicodedata
+    _EXTENDED_STDLIB_LOADED = True
 
 
 def load_record_module():
+    _load_extended_stdlib()
     if not _RECORD_MODULE:
         spec = importlib.util.spec_from_file_location("fm_review_record", BIN / "fm-review-record.py")
         module = importlib.util.module_from_spec(spec)
@@ -91,6 +118,7 @@ def load_record_module():
 
 
 def load_runner_module():
+    _load_extended_stdlib()
     if not _RUNNER_MODULE:
         spec = importlib.util.spec_from_file_location("fm_review_runner", BIN / "fm-review-runner.py")
         module = importlib.util.module_from_spec(spec)
@@ -124,6 +152,7 @@ def clean_git_env():
 
 
 def git_run(repo_dir, *args):
+    _load_extended_stdlib()
     return subprocess.run(
         ["git", "-C", str(repo_dir), *args],
         capture_output=True, text=True, check=False, env=clean_git_env(),
@@ -131,6 +160,7 @@ def git_run(repo_dir, *args):
 
 
 def git_run_bytes(repo_dir, *args):
+    _load_extended_stdlib()
     return subprocess.run(
         ["git", "-C", str(repo_dir), *args],
         capture_output=True, check=False, env=clean_git_env(),
@@ -163,6 +193,7 @@ def read_regular_file(path):
 
 def snapshot_input(path, include_mtime=False):
     """Read one input file ONCE, returning (exists, raw_bytes, mtime, error, digest_marker)."""
+    _load_extended_stdlib()
     if path is None:
         return False, None, None, None, "absent"
     p = Path(path)
@@ -200,6 +231,7 @@ def strict_json_loads(text):
 
 
 def _atomic_write_readonly(path, content_bytes, mode=0o444):
+    _load_extended_stdlib()
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     if path.exists() and not path.is_symlink():
@@ -348,7 +380,11 @@ def _strict_int_nonneg(val):
 
 def normalize_repo_path(raw_path):
     """Normalize repo path to NFC lowercase POSIX form, preserving leading dots on dotfiles."""
-    p = unicodedata.normalize("NFC", raw_path).replace("\\", "/")
+    if raw_path.isascii():
+        p = raw_path.replace("\\", "/")
+    else:
+        _load_extended_stdlib()
+        p = unicodedata.normalize("NFC", raw_path).replace("\\", "/")
     while p.startswith("./"):
         p = p[2:]
     p = p.lstrip("/")
@@ -450,6 +486,7 @@ def parse_scope_token(raw_scope):
 
 def registry_has_strict_diff(repo_dir, merge_base, head):
     """True when merge_base..head adds or deletes an irreversible or tier-A guard in docs/guards/registry.json, or changes a non-routine contract field on one."""
+    _load_extended_stdlib()
     diff = git_run_bytes(repo_dir, "diff", "--name-only", "-z", "--no-renames", merge_base, head, "--", "docs/guards/registry.json")
     if diff.returncode != 0:
         return True, "cannot inspect docs/guards/registry.json diff"
@@ -534,6 +571,7 @@ def _strip_script_comments(text, parent_norm):
 
 def _extract_script_tokens(text, parent_norm):
     """Extract repo-relative script or helper paths referenced in a manifest or wrapper script."""
+    _load_extended_stdlib()
     text = _strip_script_comments(text, parent_norm)
     out = set()
     parent_dir = str(PurePosixPath(parent_norm).parent)
@@ -589,6 +627,7 @@ def _expand_one_hop_helpers(repo_dir, ref, tree, seed_paths):
 
 
 def _dynamic_inventory_at_ref(repo_dir, ref):
+    _load_extended_stdlib()
     tree, err = _iter_repo_tree(repo_dir, ref)
     if err:
         return None, None, err
@@ -653,6 +692,10 @@ def _is_non_test_non_doc_path(norm_p):
     return not norm_p.endswith(".md")
 
 
+def _is_excluded_repo_path(norm_p):
+    return norm_p.startswith("tests/") or "/templates/" in f"/{norm_p}" or norm_p.startswith("templates/")
+
+
 def _classify_single_path(norm_p, row1_dyn, row3_dyn, strict_reg_diff):
     """Classify one normalized repo path into triggered design-gate rows."""
     if norm_p.startswith("tests/") or "/templates/" in f"/{norm_p}" or norm_p.startswith("templates/"):
@@ -712,6 +755,7 @@ def _classify_single_path(norm_p, row1_dyn, row3_dyn, strict_reg_diff):
 
 def classify_diff_paths(repo_dir, merge_base, head):
     """Classify merge_base..head changed/renamed/deleted paths into Rows 1-3 using clean Git env, dot-preserving normalization, and dynamic inventory."""
+    _load_extended_stdlib()
     diff = git_run_bytes(repo_dir, "diff", "--name-only", "-z", "--no-renames", merge_base, head, "--")
     if diff.returncode != 0:
         err = diff.stderr.decode("utf-8", errors="replace").strip()
@@ -869,6 +913,14 @@ def _load_design_gate_triggers():
     return compiled, None
 
 
+_INTAKE_SLASH_PATH_RE = re.compile(r"[`\s\"'(]([A-Za-z0-9_.*-]+(?:/[A-Za-z0-9_.*-]+)+)[`\s\"'),;.]?")
+_INTAKE_PATH_TRIGGERS = (
+    ("guard", re.compile(r"\bguard-design\b|--guard-design\b|docs/guards/|\.github/(workflows|v3)/|scripts/ci/|triggers\.json|\b(guard|ratchet|enforcement[- ]plane|enforcement[- ]gate|merge[- ]gate|pre-?push check|allowlist|deny[- ]?list|pre-code seal)\b", re.I)),
+    ("eval", re.compile(r"\beval-design\b|--eval-design\b|check_evidence\.py|eval-plan\.json|eval-custody|review-rubric\.md|cold-verifier-constitution\.md|\b(eval[-_ ]?(suite|plan|scorer|rubric|benchmark|gate)|calibration witness(?:es)?|min_itt_pass_rate|held[-_ ]out (?:corpus|cases|dataset))\b|\b(?:a|an|the|new|custom|model|release|eval(?:uation)?)\s+(?:benchmarks?|scorers?|rubrics?)\b|\b(?:benchmark|scorer|rubric)\s+(?:for|suite|harness|runner|pipeline)\b", re.I)),
+    ("hook", re.compile(r"\bhook-design\b|--hook-design\b|\.pre-commit-(?:config|hooks)\.ya?ml|\.githooks/|\.(?:claude|codex|cursor|gemini|grok|agents)/hooks|\.(?:claude/settings|claude/mods/[^/\s]+/hooks)|\.omp/extensions/|\.pi/extensions/|\.opencode/plugins/|bin/fm-agy-rewake\.sh|\b(PreToolUse|PostToolUse|SessionStart|SessionEnd|TurnEnd|UserPromptSubmit|hook handler|harness hook)\b|\b(?:a|an|the|new|custom|pre[- ]?commit|post[- ]?commit|pre[- ]?push|git|harness|claude|codex|omp|pi|opencode|turn[- ]?end|session[- ]?start|session[- ]?end)\s+hooks?\b|\bhooks?\s+(?:to|that|for)\s+(?:intercept|block|deny|enforce|rewake|arm|validate|guard)\b", re.I)),
+)
+
+
 def classify_intake(brief_path, contract_path=None, repo_dir=None, owned_paths=()):
     """Classify a pending ship brief/contract/owned_paths into Rows 1-3 before worktree allocation."""
     trigger_rxs, trig_err = _load_design_gate_triggers()
@@ -898,19 +950,25 @@ def classify_intake(brief_path, contract_path=None, repo_dir=None, owned_paths=(
                     return {"ok": False, "error": f"contract {c_cand} unreadable: {exc}"}
     declared = _extract_design_gate_markers(brief_text)
     intake_text = _extract_intake_text(brief_text, contract_text)
-    row1_dyn, row3_dyn = set(), set()
-    if repo_dir and git_run(repo_dir, "cat-file", "-e", "HEAD^{tree}").returncode == 0:
+    owned_norm = [normalize_repo_path(op) for op in owned_paths]
+    text_norm = [normalize_repo_path(m.group(1)) for m in _INTAKE_SLASH_PATH_RE.finditer(intake_text)]
+    # Only query git HEAD^{tree} and dynamic inventory when owned_paths has a non-excluded path
+    # or intake_text names a slash path not already decided by static prefix/pattern rules.
+    need_dynamic = any(not _is_excluded_repo_path(np) for np in owned_norm) or any(
+        not _is_excluded_repo_path(np) and not _classify_single_path(np, _EMPTY_SET, _EMPTY_SET, True)
+        for np in text_norm
+    )
+    row1_dyn, row3_dyn = _EMPTY_SET, _EMPTY_SET
+    if need_dynamic and repo_dir and git_run(repo_dir, "cat-file", "-e", "HEAD^{tree}").returncode == 0:
         r1, r3, derr = _dynamic_inventory_at_ref(repo_dir, "HEAD")
         if derr:
             return {"ok": False, "error": derr}
         row1_dyn, row3_dyn = r1, r3
     matched = {"guard": [], "eval": [], "hook": []}
-    for op in owned_paths:
-        np = normalize_repo_path(op)
+    for np in owned_norm:
         for r in _classify_single_path(np, row1_dyn, row3_dyn, True):
             matched[r].append(np)
-    for m in re.finditer(r"[`\s\"'(]([A-Za-z0-9_.*-]+(?:/[A-Za-z0-9_.*-]+)+)[`\s\"'),;.]?", intake_text):
-        np = normalize_repo_path(m.group(1))
+    for np in text_norm:
         for r in _classify_single_path(np, row1_dyn, row3_dyn, True):
             if np not in matched[r]:
                 matched[r].append(np)
@@ -918,17 +976,46 @@ def classify_intake(brief_path, contract_path=None, repo_dir=None, owned_paths=(
         hit = trigger_rxs[row].search(intake_text)
         if hit and hit.group(0) not in matched[row]:
             matched[row].append(hit.group(0))
-    path_triggers = (
-        ("guard", re.compile(r"\bguard-design\b|--guard-design\b|docs/guards/|\.github/(workflows|v3)/|scripts/ci/|triggers\.json|\b(guard|ratchet|enforcement[- ]plane|enforcement[- ]gate|merge[- ]gate|pre-?push check|allowlist|deny[- ]?list|pre-code seal)\b", re.I)),
-        ("eval", re.compile(r"\beval-design\b|--eval-design\b|check_evidence\.py|eval-plan\.json|eval-custody|review-rubric\.md|cold-verifier-constitution\.md|\b(eval[-_ ]?(suite|plan|scorer|rubric|benchmark|gate)|calibration witness(?:es)?|min_itt_pass_rate|held[-_ ]out (?:corpus|cases|dataset))\b|\b(?:a|an|the|new|custom|model|release|eval(?:uation)?)\s+(?:benchmarks?|scorers?|rubrics?)\b|\b(?:benchmark|scorer|rubric)\s+(?:for|suite|harness|runner|pipeline)\b", re.I)),
-        ("hook", re.compile(r"\bhook-design\b|--hook-design\b|\.pre-commit-(?:config|hooks)\.ya?ml|\.githooks/|\.(?:claude|codex|cursor|gemini|grok|agents)/hooks|\.(?:claude/settings|claude/mods/[^/\s]+/hooks)|\.omp/extensions/|\.pi/extensions/|\.opencode/plugins/|bin/fm-agy-rewake\.sh|\b(PreToolUse|PostToolUse|SessionStart|SessionEnd|TurnEnd|UserPromptSubmit|hook handler|harness hook)\b|\b(?:a|an|the|new|custom|pre[- ]?commit|post[- ]?commit|pre[- ]?push|git|harness|claude|codex|omp|pi|opencode|turn[- ]?end|session[- ]?start|session[- ]?end)\s+hooks?\b|\bhooks?\s+(?:to|that|for)\s+(?:intercept|block|deny|enforce|rewake|arm|validate|guard)\b", re.I)),
-    )
-    for row, rx in path_triggers:
+    for row, rx in _INTAKE_PATH_TRIGGERS:
         hit = rx.search(intake_text)
         if hit and hit.group(0) not in matched[row]:
             matched[row].append(hit.group(0))
     rows = sorted(r for r, mlist in matched.items() if mlist)
     return {"ok": True, "rows": rows, "declared_scopes": declared, "matched_tokens": matched}
+
+
+def reconcile_intake_scopes(doc, task_id="", guard_scope="", eval_scope="", hook_scope=""):
+    """Reconcile detected Rows 1-3 intake surfaces against declared brief and CLI scopes."""
+    if not doc.get("ok"):
+        return False, "", doc.get("error") or "classify-intake failed", "classify"
+    declared = doc.get("declared_scopes") or {}
+    detected = set(doc.get("rows") or [])
+    matched = doc.get("matched_tokens") or {}
+    out = {}
+    problems = []
+    specs = (
+        ("guard", guard_scope, declared.get("guard", ""), "--guard-design", "--guard-design-scope", "Row 1 guard-design"),
+        ("eval", eval_scope, declared.get("eval", ""), "--eval-design", "--eval-design-scope", "Row 2 eval-design"),
+        ("hook", hook_scope, declared.get("hook", ""), "--hook-design", "--hook-design-scope", "Row 3 hook-design"),
+    )
+    for row, cli_val, br_val, bflag, sflag, label in specs:
+        if cli_val and br_val and cli_val != br_val:
+            problems.append(f"{label} scope mismatch for {task_id}: brief declares {br_val!r} while spawn passed {cli_val!r}")
+        eff = cli_val or br_val
+        if row in detected:
+            exempt = row == "guard" and eff == "exempt-p12"
+            if not eff or (eff == "standard" and not exempt):
+                toks = ", ".join(matched.get(row) or [])
+                problems.append(
+                    f"{label} surface detected ({toks}) without strict declaration (got {eff or 'unset'!r}); "
+                    f"re-scaffold mutating ship work with bin/fm-brief.sh ... {bflag} strict and spawn with {sflag} strict "
+                    f"(or use a read-only --scout brief with guard-design + hook-audit skills delivering data/{task_id}/report.md; "
+                    f"or --guard-design-scope exempt-p12 for approved P12)"
+                )
+        out[row] = eff
+    if problems:
+        return False, "", "; ".join(problems), "reconcile"
+    return True, f"{out['guard']}|{out['eval']}|{out['hook']}", "", ""
 
 
 def _derive_repo_state_candidates(repo_dir_str, repo_real):
@@ -1214,6 +1301,7 @@ def parse_pre_code_headers(
     return_meta=False,
 ):
     """Parse 1-round or append-only 2-round (Round 1/2 -> Round 2/2) pre-code-check.md."""
+    _load_extended_stdlib()
     def _ret(reasons_list, models_list, mtime_val, extra=None):
         if return_meta:
             return reasons_list, models_list, mtime_val, extra or {}
@@ -1336,6 +1424,7 @@ def parse_pre_code_headers(
 
 def verify_plan_hash(record_dir, readiness, plan_snap=None, sha_snap=None):
     """Check case-plan.json, case-plan.sha256, and readiness.plan_sha256 match exactly."""
+    _load_extended_stdlib()
     reasons = []
     plan_path = Path(record_dir) / "case-plan.json"
     sha_path = Path(record_dir) / "case-plan.sha256"
@@ -1603,6 +1692,7 @@ def verify_pre_code_seal_and_timing(
     sha_mtime,
 ):
     """Verify supervisor state/<id>.pre-code-seal.json custody, session record binding, commit timestamps, and timing."""
+    _load_extended_stdlib()
     reasons = []
     now_epoch = time.time()
     future_skew_s = 300
@@ -1749,6 +1839,7 @@ def _check_safe_owner_mode(path_obj, require_uid0=False):
 
 def _resolve_protected_eval_checker(repo_dir, record_dir, data_dir=None, expected_sha=None):
     """Resolve canonical check_evidence.py ignoring $HOME completely and enforcing sha256 pinning."""
+    _load_extended_stdlib()
     if os.environ.get("FM_EVAL_CHECK_EVIDENCE"):
         return None, None, "FM_EVAL_CHECK_EVIDENCE override is forbidden; check_evidence.py must come from protected supervisor or system installation"
     pw_dir = Path(pwd.getpwuid(os.getuid()).pw_dir)
@@ -1792,6 +1883,7 @@ def _resolve_protected_eval_checker(repo_dir, record_dir, data_dir=None, expecte
 
 
 def _hash_calibration_dir(calib_dir):
+    _load_extended_stdlib()
     ok_d, err_d = _is_symlink_free_dir(calib_dir, root_boundary=calib_dir.parent)
     if not ok_d:
         return None, err_d
@@ -1819,6 +1911,7 @@ def _hash_calibration_dir(calib_dir):
 
 def _load_eval_custody(custody_root, eval_id, repo_dir, record_dir, head):
     """Verify symlink-free config/eval-custody/<eval_id>, compute custody digests, and check anti-contamination."""
+    _load_extended_stdlib()
     if not eval_id or not ID_RE.match(eval_id):
         return None, f"invalid eval_id {eval_id!r}"
     if custody_root is None:
@@ -1872,6 +1965,7 @@ def _load_eval_custody(custody_root, eval_id, repo_dir, record_dir, head):
 
 
 def _load_pinned_checker_sha(config_dir, explicit_sha, seal):
+    _load_extended_stdlib()
     pins = []
     if explicit_sha:
         if not SHA256_RE.match(explicit_sha.lower()):
@@ -1897,6 +1991,7 @@ def _load_pinned_checker_sha(config_dir, explicit_sha, seal):
 
 def verify_eval_readiness(args, record_dir, repo_dir, head, ctx, readiness, seal_obj):
     """Verify Row 2 eval-design pre-code plan, held-out custody, anti-contamination, supervisor receipt, and protected check_evidence.py."""
+    _load_extended_stdlib()
     reasons = []
     ep_path = Path(record_dir) / "eval-plan.json"
     ep_sha_path = Path(record_dir) / "eval-plan.sha256"
@@ -2140,6 +2235,7 @@ def check_criteria_trace(plan_obj, readiness):
 
 
 def blob_contains_symbol(path_str, content, symbol):
+    _load_extended_stdlib()
     if path_str.endswith(".py"):
         try:
             tree = ast.parse(content)
@@ -2255,6 +2351,7 @@ def _load_ledger_rows_for_pr(state_dir, pr_url):
 
 
 def _gh_pr_view_live(pr_url):
+    _load_extended_stdlib()
     gh_bin = os.environ.get("FM_PR_GH_BIN") or "gh"
     proc = subprocess.run(
         [gh_bin, "pr", "view", pr_url, "--json", "state,isDraft,mergeStateStatus,headRefOid,baseRefOid"],
@@ -2542,6 +2639,7 @@ def verify_readiness_snapshot(
 
 
 def run_check(args):
+    _load_extended_stdlib()
     record_dir = Path(args.record_dir)
     repo_dir = Path(args.repo_dir)
     base = args.base
@@ -2770,6 +2868,7 @@ def _ensure_unconfined_supervisor(state_dir, task_id):
 
 
 def _check_pre_code_worktree_clean(repo_dir, record_dir, allow_late=False):
+    _load_extended_stdlib()
     if allow_late:
         return None
     repo_real = os.path.realpath(str(repo_dir))
@@ -2875,6 +2974,7 @@ def _copy_if_regular(src, dest, mode=0o444):
 
 def run_pre_code_check(args):
     """Sole supervisor producer of authenticated pre-code-check.md and state/<id>.pre-code-seal.json."""
+    _load_extended_stdlib()
     task_id = args.task_id
     record_dir = Path(args.record_dir)
     repo_dir = Path(args.repo_dir)
@@ -3156,6 +3256,7 @@ def _run_confined_candidate(cmd_str, sandbox_in, sandbox_out, source_dir, deny_p
 
 def run_eval_suite(args):
     """Privilege-separated Row 2 eval runner: confined candidate execution + supervisor custody scoring and receipt minting."""
+    _load_extended_stdlib()
     task_id = args.task_id
     record_dir = Path(args.record_dir)
     repo_dir = Path(args.repo_dir)
@@ -3435,6 +3536,11 @@ def main(argv=None):
     cint.add_argument("--contract", default="")
     cint.add_argument("--repo-dir", default="")
     cint.add_argument("--owned-path", action="append", default=[])
+    cint.add_argument("--reconcile", action="store_true")
+    cint.add_argument("--task-id", default="")
+    cint.add_argument("--guard-scope", default="")
+    cint.add_argument("--eval-scope", default="")
+    cint.add_argument("--hook-scope", default="")
     cint.add_argument("--json", action="store_true")
 
     rpc = sub.add_parser("run-pre-code-check", help="run authenticated supervisor pre-code review and write state seal")
@@ -3470,6 +3576,39 @@ def main(argv=None):
     reval.add_argument("--json", action="store_true")
 
     args = parser.parse_args(raw_argv)
+    if args.command == "classify-intake":
+        res = classify_intake(args.brief, contract_path=args.contract or None, repo_dir=args.repo_dir or None, owned_paths=args.owned_path)
+        if args.reconcile:
+            ok_rec, pipe_out, err_msg, err_stage = reconcile_intake_scopes(
+                res,
+                task_id=args.task_id,
+                guard_scope=args.guard_scope,
+                eval_scope=args.eval_scope,
+                hook_scope=args.hook_scope,
+            )
+            if args.json:
+                payload = {
+                    "ok": ok_rec,
+                    "scopes": pipe_out,
+                    "rows": res.get("rows", []),
+                    "declared_scopes": res.get("declared_scopes", {}),
+                    "matched_tokens": res.get("matched_tokens", {}),
+                }
+                if not ok_rec:
+                    payload["error"] = err_msg
+                    payload["stage"] = err_stage
+                print(json.dumps(payload, separators=(",", ":")))
+            elif ok_rec:
+                print(pipe_out)
+            else:
+                print(err_msg, file=sys.stderr)
+            return 0 if ok_rec else 1
+        if args.json:
+            print(json.dumps(res, separators=(",", ":")))
+        else:
+            print(f"rows={','.join(res.get('rows', [])) or 'none'}")
+        return 0 if res.get("ok") else 1
+    _load_extended_stdlib()
     if args.command == "check":
         if not COMMIT_SHA_RE.match(args.base) or not COMMIT_SHA_RE.match(args.head):
             msg = "base and head must be full 40- or 64-hex commit SHAs"
@@ -3490,13 +3629,6 @@ def main(argv=None):
             res = {"ok": False, "error": "cannot compute merge-base"}
         else:
             res = classify_diff_paths(args.repo_dir, mb.stdout.strip(), args.head)
-        if args.json:
-            print(json.dumps(res, separators=(",", ":")))
-        else:
-            print(f"rows={','.join(res.get('rows', [])) or 'none'}")
-        return 0 if res.get("ok") else 1
-    if args.command == "classify-intake":
-        res = classify_intake(args.brief, contract_path=args.contract or None, repo_dir=args.repo_dir or None, owned_paths=args.owned_path)
         if args.json:
             print(json.dumps(res, separators=(",", ":")))
         else:

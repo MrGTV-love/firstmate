@@ -917,8 +917,56 @@ JSON
   pass "F2 P12 Row 2/3 pre-push isolation and F3 authoritative worker worktree seal enforcement hold"
 }
 
+test_R2_intake_reconcile_and_lazy_inventory() {
+  local cdir="$TMP_ROOT/r2-lazy" repo="$TMP_ROOT/r2-lazy/repo" fgit="$TMP_ROOT/r2-lazy/fakegit" git_log="$TMP_ROOT/r2-lazy/git.log" out rc
+  mkdir -p "$fgit"
+  make_git_repo "$repo"
+  printf '{"schema_version":1,"guards":[{"id":"g-arm","tier":"A","harm":"irreversible","owner":"bin/fm-arm-pretool-check.sh","sites":[{"file":"bin/fm-arm-pretool-check.sh","match":"deny"}]}]}\n' > "$repo/docs/guards/registry.json"
+  printf '#!/usr/bin/env bash\nnode "$ROOT/bin/fm-arm-command-policy.mjs" "$@"\n' > "$repo/bin/fm-arm-pretool-check.sh"
+  printf 'export function checkPolicy() { return true; }\n' > "$repo/bin/fm-arm-command-policy.mjs"
+  printf '{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"bash bin/fm-arm-pretool-check.sh"}]}]}}\n' > "$repo/.claude/settings.json"
+  rgit "$repo" add docs/guards/registry.json bin/fm-arm-pretool-check.sh bin/fm-arm-command-policy.mjs .claude/settings.json
+  rgit "$repo" commit -q -m 'seed dynamic intake inventory'
+  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "%s"\nexit 99\n' "$git_log" > "$fgit/git" && chmod +x "$fgit/git"
+
+  # 1. Ordinary brief and statically-decided brief skip git inventory completely under --reconcile.
+  printf "# Task\n## Firstmate spec\nUpdate pool base freshen check and modify documentation wording only.\n" > "$cdir/ord.brief.md"
+  : > "$git_log"
+  out=$(PATH="$fgit:$PATH" python3 "$GATE" classify-intake --brief "$cdir/ord.brief.md" --repo-dir "$repo" \
+    --reconcile --task-id=t-ord --guard-scope= --eval-scope= --hook-scope= 2>&1) || fail "ordinary --reconcile failed: $out"
+  [ "$out" = "||" ] || fail "ordinary --reconcile expected '||', got: $out"
+  [ ! -s "$git_log" ] || fail "ordinary brief unexpectedly invoked git: $(cat "$git_log")"
+
+  printf "# Task\nDesign gates: guard=strict\n## Firstmate spec\nUpdate .github/workflows/ci.yml workflow check and tests/fm-design-gates.test.sh only.\n" > "$cdir/static-guard.brief.md"
+  out=$(PATH="$fgit:$PATH" python3 "$GATE" classify-intake --brief "$cdir/static-guard.brief.md" --repo-dir "$repo" \
+    --reconcile --task-id=t-stat --guard-scope= --eval-scope= --hook-scope= 2>&1) || fail "static Row 1 --reconcile failed: $out"
+  [ "$out" = "strict||" ] || fail "static Row 1 expected 'strict||', got: $out"
+  [ ! -s "$git_log" ] || fail "statically-decided brief unexpectedly invoked git: $(cat "$git_log")"
+  rc=0
+  out=$(PATH="$fgit:$PATH" python3 "$GATE" classify-intake --brief "$cdir/static-guard.brief.md" --repo-dir "$repo" \
+    --reconcile --task-id=t-stat --guard-scope=standard --eval-scope= --hook-scope= 2>&1) || rc=$?
+  [ "$rc" -ne 0 ] || fail "scope mismatch under --reconcile must fail"
+  assert_contains "$out" "scope mismatch" "scope mismatch refusal missing expected wording"
+
+  # 2. Undecided slash path in brief or non-excluded --owned-path triggers dynamic git inventory cleanly.
+  printf "# Task\n## Firstmate spec\nEdit bin/fm-arm-command-policy.mjs policy helper only.\n" > "$cdir/dyn-helper.brief.md"
+  rc=0
+  out=$(python3 "$GATE" classify-intake --brief "$cdir/dyn-helper.brief.md" --repo-dir "$repo" \
+    --reconcile --task-id=t-dyn --guard-scope= --eval-scope= --hook-scope= 2>&1) || rc=$?
+  [ "$rc" -ne 0 ] || fail "undeclared dynamic 1-hop guard/hook helper must refuse via --reconcile"
+  assert_contains "$out" "Row 1 guard-design" "dynamic helper refusal missing Row 1"
+  assert_contains "$out" "Row 3 hook-design" "dynamic helper refusal missing Row 3"
+  rc=0
+  out=$(python3 "$GATE" classify-intake --brief "$cdir/ord.brief.md" --repo-dir "$repo" --owned-path bin/fm-arm-command-policy.mjs \
+    --reconcile --task-id=t-own --guard-scope= --eval-scope= --hook-scope= 2>&1) || rc=$?
+  [ "$rc" -ne 0 ] || fail "undeclared dynamic --owned-path must refuse via --reconcile"
+  assert_contains "$out" "Row 1 guard-design" "dynamic --owned-path refusal missing Row 1"
+  pass "R2 classify-intake --reconcile fusion, scope mismatch refusal, and lazy dynamic git inventory hold"
+}
+
 fm_test_run_cases \
   test_R2_brief_and_spawn_ship_vs_scout \
+  test_R2_intake_reconcile_and_lazy_inventory \
   test_R3_diff_classification_dot_paths_and_inventory \
   test_R4_failed_and_unreadable_inputs \
   test_R5_precode_seal_and_append_only_rounds \

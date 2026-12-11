@@ -4943,7 +4943,7 @@ fi
 
 enforce_ship_design_gate_intake() {
   [ "$KIND" = ship ] || return 0
-  local intake_json reconcile_out eval_check_out owned_path os_name
+  local reconcile_out eval_check_out owned_path os_name
   local -a intake_args=()
   if [ "$RELAUNCH" -eq 1 ]; then
     GUARD_DESIGN_SCOPE=$(fm_meta_get "$RELAUNCH_META" guard_design_scope)
@@ -4955,46 +4955,12 @@ enforce_ship_design_gate_intake() {
     for owned_path in ${SLOT_OWNED_PATHS[@]+"${SLOT_OWNED_PATHS[@]}"}; do
       intake_args+=(--owned-path "$owned_path")
     done
-    if ! intake_json=$(python3 "$SCRIPT_DIR/fm-guard-readiness.py" classify-intake "${intake_args[@]+"${intake_args[@]}"}" --json 2>&1); then
-      echo "error: Design-gate intake classification failed for $ID: $intake_json" >&2
-      return 1
-    fi
-    if ! reconcile_out=$(python3 - "$intake_json" "$ID" "$GUARD_DESIGN_SCOPE" "$EVAL_DESIGN_SCOPE" "$HOOK_DESIGN_SCOPE" <<'PY' 2>&1
-import json, sys
-raw, task_id, g_cli, e_cli, h_cli = sys.argv[1:6]
-doc = json.loads(raw)
-if not doc.get("ok"):
-    raise SystemExit(doc.get("error") or "classify-intake failed")
-declared = doc.get("declared_scopes") or {}
-detected = set(doc.get("rows") or [])
-matched = doc.get("matched_tokens") or {}
-out = {}
-problems = []
-specs = [
-    ("guard", g_cli, declared.get("guard", ""), "--guard-design", "--guard-design-scope", "Row 1 guard-design"),
-    ("eval", e_cli, declared.get("eval", ""), "--eval-design", "--eval-design-scope", "Row 2 eval-design"),
-    ("hook", h_cli, declared.get("hook", ""), "--hook-design", "--hook-design-scope", "Row 3 hook-design"),
-]
-for row, cli_val, br_val, bflag, sflag, label in specs:
-    if cli_val and br_val and cli_val != br_val:
-        problems.append(f"{label} scope mismatch for {task_id}: brief declares {br_val!r} while spawn passed {cli_val!r}")
-    eff = cli_val or br_val
-    if row in detected:
-        exempt = (row == "guard" and eff == "exempt-p12")
-        if not eff or (eff == "standard" and not exempt):
-            toks = ", ".join(matched.get(row) or [])
-            problems.append(
-                f"{label} surface detected ({toks}) without strict declaration (got {eff or 'unset'!r}); "
-                f"re-scaffold mutating ship work with bin/fm-brief.sh ... {bflag} strict and spawn with {sflag} strict "
-                f"(or use a read-only --scout brief with guard-design + hook-audit skills delivering data/{task_id}/report.md; "
-                f"or --guard-design-scope exempt-p12 for approved P12)"
-            )
-    out[row] = eff
-if problems:
-    raise SystemExit("; ".join(problems))
-print("|".join([out["guard"], out["eval"], out["hook"]]))
-PY
-); then
+    if ! reconcile_out=$(python3 "$SCRIPT_DIR/fm-guard-readiness.py" classify-intake \
+      "${intake_args[@]+"${intake_args[@]}"}" \
+      --reconcile "--task-id=$ID" \
+      "--guard-scope=$GUARD_DESIGN_SCOPE" \
+      "--eval-scope=$EVAL_DESIGN_SCOPE" \
+      "--hook-scope=$HOOK_DESIGN_SCOPE" 2>&1); then
       echo "error: Design-gate refusal for $ID: $reconcile_out" >&2
       return 1
     fi
