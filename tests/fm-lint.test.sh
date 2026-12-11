@@ -987,9 +987,16 @@ test_list_files_reports_the_shell_inventory() {
   # working-tree diff a local test run happens to have, so this stays a pure
   # inventory check independent of fm-lint.sh's own changed-file mode below.
   listed=$(CI=true "$LINT" --list-files)
-  expected=$(find bin bin/backends tests -maxdepth 1 -type f -name '*.sh' -print | LC_ALL=C sort)
+  expected=$(
+    {
+      find bin bin/backends tests -maxdepth 1 -type f -name '*.sh' -print
+      [ ! -d .agents/skills ] || find .agents/skills -mindepth 2 -maxdepth 2 \( -type f -o -type l \) -name 'check.sh' -print
+    } | LC_ALL=C sort
+  )
   [ "$(printf '%s\n' "$listed" | LC_ALL=C sort)" = "$expected" ] \
     || fail "fm-lint.sh --list-files did not return the complete shell inventory"
+  assert_contains "$listed" ".agents/skills/verify-vernant-dispatch/check.sh" \
+    "fm-lint.sh --list-files omitted verify-vernant-dispatch/check.sh"
   pass "fm-lint.sh --list-files reports the complete shell inventory"
 }
 
@@ -1617,6 +1624,85 @@ SH
   pass "--changed-base catches planted ShellCheck errors in touched scripts and statically sourced helpers"
 }
 
+test_skill_check_scripts_inventory_changed_base_and_defects() {
+  local tmp repo listed all part selected out rc
+  tmp=$(fm_test_tmproot fm-lint-skill-checks)
+  repo="$tmp/repo"
+  fm_lint_small_repo "$repo"
+
+  listed=$(CI=true "$repo/bin/fm-lint.sh" --list-files) \
+    || fail "fm_lint_small_repo without .agents/skills failed --list-files"
+  assert_not_contains "$listed" "*" "minimal repo emitted unexpanded glob: $listed"
+
+  mkdir -p "$repo/.agents/skills/demo" "$repo/.agents/skills/z-new-guard"
+  cat > "$repo/.agents/skills/demo/check.sh" <<'SH'
+#!/usr/bin/env bash
+printf '%s\n' "${1:-ok}"
+SH
+  cat > "$repo/.agents/skills/z-new-guard/check.sh" <<'SH'
+#!/usr/bin/env bash
+printf '%s\n' "ok"
+SH
+  cat > "$repo/bin/skill-caller.sh" <<'SH'
+#!/usr/bin/env bash
+# shellcheck source=.agents/skills/demo/check.sh
+. .agents/skills/demo/check.sh
+SH
+  printf '#!/usr/bin/env bash\n# shellcheck source=check.sh\nexit 0\n' > "$repo/bin/unrelated.sh"
+  chmod +x "$repo/.agents/skills/demo/check.sh" "$repo/.agents/skills/z-new-guard/check.sh"
+
+  git -C "$repo" init -q
+  git -C "$repo" config user.name fixture
+  git -C "$repo" config user.email fixture@example.invalid
+  git -C "$repo" add .
+  git -C "$repo" commit -qm base
+
+  all=$(CI=true "$repo/bin/fm-lint.sh" --list-files | LC_ALL=C sort)
+  assert_contains "$all" ".agents/skills/demo/check.sh" "canonical inventory omitted demo/check.sh"
+  assert_contains "$all" ".agents/skills/z-new-guard/check.sh" "canonical inventory omitted z-new-guard/check.sh"
+  : > "$tmp/union"
+  for part in 1of3 2of3 3of3; do
+    selected=$(CI=true "$repo/bin/fm-lint.sh" --partition "$part" --list-files) || fail "partition $part failed"
+    [ -z "$selected" ] || printf '%s\n' "$selected" >> "$tmp/union"
+  done
+  [ "$(LC_ALL=C sort "$tmp/union")" = "$all" ] || fail "partition union diverged from canonical inventory"
+
+  printf '# standalone\n' >> "$repo/.agents/skills/z-new-guard/check.sh"
+  git -C "$repo" add .agents/skills/z-new-guard/check.sh
+  git -C "$repo" commit -qm touch-standalone-skill-check
+  listed=$(CI=true "$repo/bin/fm-lint.sh" --changed-base HEAD^1 --list-files) || fail "standalone changed-base failed"
+  [ "$listed" = ".agents/skills/z-new-guard/check.sh" ] \
+    || fail "standalone skill check.sh pulled extra roots: $listed"
+
+  printf '# caller-linked\n' >> "$repo/.agents/skills/demo/check.sh"
+  git -C "$repo" add .agents/skills/demo/check.sh
+  git -C "$repo" commit -qm touch-linked-skill-check
+  listed=$(CI=true "$repo/bin/fm-lint.sh" --changed-base HEAD^1 --list-files) || fail "linked changed-base failed"
+  assert_contains "$listed" ".agents/skills/demo/check.sh" "changed-base missed demo/check.sh"
+  assert_contains "$listed" "bin/skill-caller.sh" "changed-base missed bounded static caller"
+  assert_not_contains "$listed" "bin/unrelated.sh" "changed-base leaked unrelated basename caller"
+  assert_not_contains "$listed" "bin/consumer.sh" "changed-base pulled unrelated bin/ root"
+
+  rc=0
+  "$repo/bin/fm-lint.sh" --changed-base refs/heads/nonexistent --list-files >/dev/null 2>&1 || rc=$?
+  [ "$rc" -eq 2 ] || fail "invalid --changed-base exited $rc, expected 2"
+
+  if pinned_ready; then
+    cat > "$repo/.agents/skills/demo/check.sh" <<'SH'
+#!/usr/bin/env bash
+val=$1
+printf '%s\n' $val
+SH
+    git -C "$repo" add .agents/skills/demo/check.sh
+    git -C "$repo" commit -qm plant-sc2086
+    rc=0
+    out=$(CI=true FM_LINT_CACHE_DIR="$tmp/cache" "$repo/bin/fm-lint.sh" --jobs 1 --changed-base HEAD^1 2>&1) || rc=$?
+    [ "$rc" -eq 1 ] || fail "ShellCheck defect in skill check.sh exited $rc, expected 1: $out"
+    assert_contains "$out" "SC2086" "ShellCheck defect in skill check.sh did not emit SC2086"
+  fi
+  pass "skill check.sh canonical inventory, partition union, --changed-base callers, minimal repo, and defect failure hold"
+}
+
 fm_lint_test_cases=(
 test_command_words_exclude_inert_source_text
 test_child_shell_imports_select_and_invalidate_callers
@@ -1645,5 +1731,6 @@ test_relative_root_and_production_child_shell_helpers_stay_cacheable
 test_changed_base_docs_and_skills_select_zero_roots
 test_changed_base_bounded_static_callers_cap_and_spellings
 test_changed_base_catches_planted_error_in_touched_and_sourced_helper
+test_skill_check_scripts_inventory_changed_base_and_defects
 )
 fm_test_run_cases "${fm_lint_test_cases[@]}" -- "$@"

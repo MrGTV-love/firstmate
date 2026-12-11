@@ -72,6 +72,9 @@
 #     A live task record completes only through bin/fm-teardown.sh, which owns the
 #     landing proof; a local-only merge records itself there too. Other row kinds
 #     close as before, and a help token never reaches this guard.
+#     Formal model-check pointer: .agents/skills/verify-vernant-dispatch/SKILL.md
+#     models forge-confirmed closure invariants (`CloseAfterMerge` and
+#     `NoPrematureClose`); run its check before changing tasks-axi closure rules.
 # FM_TASKS_AXI_REFUSE_OPEN_CALL=1 (set only by bin/fm-pr-close-items.sh) makes that guard
 # also refuse an open captain hold on a row of any kind, inside the lock; without it a
 # row that is not a ship or scout closes as before.

@@ -269,9 +269,9 @@
 # suite, with a log line naming the path, instead of refusing.
 # The vendored-skill arm for .agents/skills/hyper-jev/ selects no suite except
 # for SKILL.md, which follows the skill rule, and the starter's src/core/
-# client, which bin/fm-skill-pick.mjs imports. The verify-task-lifecycle and
-# verify-wake-queue model files likewise select no suite; each SKILL.md follows
-# the skill rule.
+# client, which bin/fm-skill-pick.mjs imports. The verify-task-lifecycle,
+# verify-vernant-dispatch, and verify-wake-queue model files likewise select no
+# suite; each SKILL.md follows the skill rule.
 # The base library (tests/lib.sh and the helpers it sources) and any file under
 # a directory it puts on PATH select every suite, since every suite that loads
 # the library reaches them without naming them. A removed path the guard
@@ -2742,7 +2742,7 @@ families_for_changed_path() {
       skill_dir=${path#.agents/skills/}
       prose_readers "$path" ".agents/skills/${skill_dir%%/*}/" || true
       ;;
-    .agents/skills/verify-task-lifecycle/* | .agents/skills/verify-wake-queue/*)
+    .agents/skills/verify-task-lifecycle/* | .agents/skills/verify-vernant-dispatch/* | .agents/skills/verify-wake-queue/*)
       # A TLA+ model and its runner are checked by that skill's check.sh,
       # which needs Java and TLC; no firstmate suite consumes them.
       ;;
