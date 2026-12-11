@@ -950,6 +950,43 @@ test_session_lock_agy_ancestry_and_supervision_model() {
   pass "session-lock & supervision model: agy ancestry, autoarm model, and supervision instructions verified"
 }
 
+test_turnend_guard_agy_unacked_repeat_breaker() {
+  local dir payload out decision
+  dir=$(make_primary_dir "$TMP_ROOT/stop-unacked-repeat")
+  : > "$dir/state/task1.meta"
+  write_arm_fixture "$dir" actionable
+  printf '1700000000\t42\tcheck\trearm-resurface\tcheck: rearm-resurface\n' > "$dir/state/.wake-queue"
+
+  # Deliver once, then yield {} on the very next consecutive continuation with the same unacked head.
+  payload='{"sessionId":"s-1","conversationId":"c-rep","executionNum":1,"terminationReason":"NO_TOOL_CALL"}'
+  out=$(run_agy_stop "$dir" "$payload")
+  decision=$(printf '%s' "$out" | jq -r '.decision // empty' 2>/dev/null)
+  assert_equals "continue" "$decision" "first delivery must return continue"
+
+  payload='{"sessionId":"s-1","conversationId":"c-rep","executionNum":2,"terminationReason":"NO_TOOL_CALL"}'
+  out=$(run_agy_stop "$dir" "$payload")
+  assert_equals "{}" "$out" "consecutive continuation on the same unacked wake head must yield {}"
+
+  # A fresh user turn (executionNum=1) immediately after yielding resets the breaker.
+  payload='{"sessionId":"s-1","conversationId":"c-rep","executionNum":1,"terminationReason":"NO_TOOL_CALL"}'
+  out=$(run_agy_stop "$dir" "$payload")
+  decision=$(printf '%s' "$out" | jq -r '.decision // empty' 2>/dev/null)
+  assert_equals "continue" "$decision" "a fresh user turn after yielding must reset the breaker"
+
+  # Yield again on consecutive continuation, then prove advancing the wake-queue head resets it.
+  payload='{"sessionId":"s-1","conversationId":"c-rep","executionNum":2,"terminationReason":"NO_TOOL_CALL"}'
+  out=$(run_agy_stop "$dir" "$payload")
+  assert_equals "{}" "$out" "second consecutive continuation must yield {} again"
+
+  printf '1700000001\t43\tcheck\trearm-resurface\tcheck: rearm-resurface\n' > "$dir/state/.wake-queue"
+  payload='{"sessionId":"s-1","conversationId":"c-rep","executionNum":3,"terminationReason":"NO_TOOL_CALL"}'
+  out=$(run_agy_stop "$dir" "$payload")
+  decision=$(printf '%s' "$out" | jq -r '.decision // empty' 2>/dev/null)
+  assert_equals "continue" "$decision" "advancing wake-queue head must reset the breaker"
+
+  pass "fm-turnend-guard-agy: repeated identical unacked wakes yield cleanly instead of hot-looping"
+}
+
 fm_test_run_cases \
   test_agents_hooks_json_registration_and_cwd_contract \
   test_sessionstart_agy_primary_secondmate_and_worktree_scope \
@@ -960,6 +997,7 @@ fm_test_run_cases \
   test_turnend_guard_agy_fleet_empty_and_healthy_close \
   test_turnend_guard_agy_non_normal_termination_reasons \
   test_turnend_guard_agy_loop_ceiling \
+  test_turnend_guard_agy_unacked_repeat_breaker \
   test_turnend_guard_agy_supersession \
   test_turnend_guard_agy_async_rewake \
   test_turnend_guard_agy_async_rewake_delivery_retry_and_exhaustion \

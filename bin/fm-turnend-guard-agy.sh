@@ -254,6 +254,32 @@ if [ "$ACTIONABLE" -eq 1 ]; then
   else
     WAKE=$(grep -E '^(signal:|stale:|check:|heartbeat)' "$ARM_OUT" 2>/dev/null | head -8)
   fi
+  # Break hot-loops when consecutive hook-driven continuations bounce on the
+  # exact same unacked wake head without advancing state/.wake-queue, so the
+  # CLI yields cleanly back to the user instead of locking them out until
+  # LOOP_CEILING.
+  UNACKED_CONV=$(printf '%s' "$PAYLOAD" | jq -r '.conversationId // empty' 2>/dev/null || true)
+  WAKE_HEAD_SIG=$(awk -F '\t' 'NF >= 2 { print $2; exit }' "$STATE/.wake-queue" 2>/dev/null || true)
+  UNACKED_FILE="$STATE/.agy-unacked-loop"
+  if [ -n "$WAKE_HEAD_SIG" ]; then
+    PREV_CONV=""
+    PREV_EXEC=""
+    PREV_SIG=""
+    if [ -f "$UNACKED_FILE" ]; then
+      IFS=$'\t' read -r PREV_CONV PREV_EXEC PREV_SIG < "$UNACKED_FILE" 2>/dev/null || true
+      case "$PREV_EXEC" in ''|*[!0-9]*) PREV_EXEC="" ;; esac
+    fi
+    if [ -n "$UNACKED_CONV" ] && [ "$UNACKED_CONV" = "$PREV_CONV" ] \
+      && [ "$WAKE_HEAD_SIG" = "$PREV_SIG" ] \
+      && [ -n "$EXEC_NUM" ] && [ -n "$PREV_EXEC" ] \
+      && [ "$EXEC_NUM" -gt 1 ] && [ "$EXEC_NUM" -eq $((PREV_EXEC + 1)) ]; then
+      printf '%s\t%s\t%s\n' "$UNACKED_CONV" "$EXEC_NUM" "$WAKE_HEAD_SIG" > "$UNACKED_FILE" 2>/dev/null || true
+      allow_stop
+    fi
+    printf '%s\t%s\t%s\n' "$UNACKED_CONV" "${EXEC_NUM:-0}" "$WAKE_HEAD_SIG" > "$UNACKED_FILE" 2>/dev/null || true
+  else
+    rm -f "$UNACKED_FILE" 2>/dev/null || true
+  fi
   fm_agy_repair_budget_reset_if_unchanged "$STATE" "$ARM_SEQ"
   continue_turn "firstmate watcher wake - one supervision event needs a handling turn now.
 $WAKE
