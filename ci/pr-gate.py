@@ -53,7 +53,7 @@ CLASS_PRECEDENCE = {
 
 MAX_LINUX_SHARDS = 8
 MAX_MACOS_SHARDS = 8
-LINUX_TARGET_WORKER_S = 720.0
+LINUX_TARGET_WORKER_S = 420.0
 # weight-hints.tsv stores Linux durations; macOS Bash 3.2 runners execute ~2.3x slower.
 MACOS_TARGET_WORKER_S = 180.0
 MAX_SHELLCHECK_CALLERS = 8
@@ -377,6 +377,8 @@ def load_weight_hints(
     hints_path = repo / "tests/manifests/weight-hints.tsv"
     by_script: Dict[str, Dict[str, float]] = {}
     if not hints_path.exists() and not hints_path.is_symlink():
+        if strict:
+            raise PolicyRefusalError(f"missing weight hints {hints_path}")
         return {}
     try:
         lines = hints_path.read_text(encoding="utf-8", errors="replace").splitlines()
@@ -2914,9 +2916,15 @@ def _run_matches_episode(
 
     commits = run.get("commits", [])
     delta = run.get("delta_commits")
+    if delta is None or isinstance(delta, (str, bytes)):
+        return False
+    try:
+        delta_set = set(delta)
+    except TypeError:
+        return False
     for commit in commits:
         c_sha = commit.get("sha")
-        if delta is not None and c_sha not in delta:
+        if not c_sha or c_sha not in delta_set:
             continue
         if c_sha == b_indep:
             continue
@@ -2949,16 +2957,18 @@ def _evaluate_run_skip_and_clock(
     flags = compute_flags(changed_files)
     lanes = run.get("lanes", {})
     plan_units = list(run.get("plan_changed_units", []))
+    plan_linux_shards = list(run.get("plan_linux_shards", []))
+    plan_macos_shards = list(run.get("plan_macos_shards", []))
     plan_scripts = {u.get("script") if isinstance(u, dict) else str(u) for u in plan_units}
-    for lane_name, active in (
-        ("changed-linux", bool(expected_tests)),
-        ("changed-macos", bool(expected_tests and flags["has_shell_or_py"])),
+    for lane_name, active, shard_list in (
+        ("changed-linux", bool(expected_tests), plan_linux_shards),
+        ("changed-macos", bool(expected_tests and flags["has_shell_or_py"]), plan_macos_shards),
     ):
         lane_state = lanes.get(lane_name, "missing")
         if lane_state == "skipped":
-            if plan_scripts or expected_tests:
-                return "Failed", f"{lane_name} skipped despite expected tests {expected_tests}"
-        elif active and lane_state != "success":
+            if plan_scripts or shard_list or expected_tests:
+                return "Failed", f"{lane_name} skipped despite non-empty plan shards/units or expected tests"
+        elif (active or shard_list) and lane_state != "success":
             return "Failed", f"{lane_name} state={lane_state!r} expected='success'"
     if expected_tests and not plan_scripts:
         return "Failed", f"empty plan_changed_units despite expected tests {expected_tests}"

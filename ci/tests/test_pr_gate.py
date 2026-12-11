@@ -1647,6 +1647,22 @@ class TestMergeGroupCumulativeAndSharding(unittest.TestCase):
                     )
                 plan_ok.chmod(0o644)
 
+            # Missing weight-hints.tsv strictly raises PolicyRefusalError and fails merge_group plan
+            bad_wh.unlink()
+            with self.assertRaises(pr_gate.PolicyRefusalError):
+                pr_gate.load_weight_hints(root, strict=True)
+            with self._with_env({"GITHUB_EVENT_NAME": "merge_group", "FM_CI_EXPECTED_HEAD": m_j}):
+                self.assertEqual(
+                    pr_gate.main(["plan", "--repo", str(root), "--base", b_k, "--out", str(root / "p-missingwh.json")]),
+                    20,
+                )
+            bad_wh.write_text("portable-serial\ttests/fm-dod-lib.test.sh\t7700\n", encoding="utf-8")
+            with self._with_env({"GITHUB_EVENT_NAME": "merge_group", "FM_CI_EXPECTED_HEAD": m_j}):
+                self.assertEqual(
+                    pr_gate.main(["plan", "--repo", str(root), "--base", b_k, "--out", str(root / "p-restoredwh.json")]),
+                    0,
+                )
+
     def test_aggregate_expected_base_atomic_lane_drift_and_rerun_reuse(self):
         with tempfile.TemporaryDirectory() as td:
             tmp = Path(td)
@@ -1997,7 +2013,7 @@ class TestMergeGroupCumulativeAndSharding(unittest.TestCase):
             }
 
         def base_run(rid: int, branch: str, created: str, t_form_c: str, t_req: str, t_end: str, plan_base: str, commits: list, changed_files=None, lanes=None, plan_units=None, prs=None, **kw):
-            return {
+            row = {
                 "id": rid,
                 "head_branch": branch,
                 "pull_requests": prs or [],
@@ -2007,13 +2023,15 @@ class TestMergeGroupCumulativeAndSharding(unittest.TestCase):
                 "t_req_at": t_req,
                 "plan_base_sha": plan_base,
                 "commits": commits,
+                "delta_commits": [c["sha"] for c in commits],
                 "changed_files": changed_files if changed_files is not None else ["docs/a.md"],
                 "lanes": lanes if lanes is not None else {"changed-linux": "skipped", "changed-macos": "skipped"},
                 "plan_changed_units": plan_units if plan_units is not None else [],
                 "jobs": [{"completed_at": t_end}],
                 "conclusion": "success",
-                **kw,
             }
+            row.update(kw)
+            return row
 
         # Valid 10-PR green cohort including (a1) overlapping #801+#802, (a2) post-formation M_1,
         # (d) docs #804 + >300-file executed #805d, and (f) pre-request dequeue #803b (excluded, not counted in 10)
@@ -2031,7 +2049,7 @@ class TestMergeGroupCumulativeAndSharding(unittest.TestCase):
         runs_ok = [
             base_run(10, "gh-readonly-queue/main/pr-802-1", "2026-12-11T10:00:05Z", "2026-12-11T10:00:01Z", "2026-12-11T10:00:01Z", "2026-12-11T10:18:00Z", "B_0", [{"sha": "C_801", "subject": "feat (#801)"}, {"sha": "C_802", "subject": "feat (#802)"}], prs=[801, 802]),
             base_run(11, "gh-readonly-queue/main/pr-804-1", "2026-12-11T10:01:05Z", "2026-12-11T10:01:05Z", "2026-12-11T10:01:05Z", "2026-12-11T10:05:00Z", "M_1", [{"sha": "C_804", "subject": "docs (#804)"}], prs=[804]),
-            base_run(12, "gh-readonly-queue/main/pr-8054-1", "2026-12-11T10:02:05Z", "2026-12-11T10:02:05Z", "2026-12-11T10:02:05Z", "2026-12-11T10:19:00Z", "M_1", [{"sha": "C_805D", "subject": "big (#8054)"}], changed_files=files_305, lanes={"changed-linux": "success", "changed-macos": "success"}, plan_units=[{"script": "tests/fm-dod-lib.test.sh"}], prs=[8054]),
+            base_run(12, "gh-readonly-queue/main/pr-8054-1", "2026-12-11T10:02:05Z", "2026-12-11T10:02:05Z", "2026-12-11T10:02:05Z", "2026-12-11T10:19:00Z", "M_1", [{"sha": "C_805D", "subject": "big (#8054)"}], changed_files=files_305, lanes={"changed-linux": "success", "changed-macos": "success"}, plan_units=[{"script": "tests/fm-dod-lib.test.sh"}], plan_linux_shards=[{"lane_id": "1of1"}], plan_macos_shards=[{"lane_id": "1of1"}], prs=[8054]),
         ] + [
             base_run(20 + i, f"gh-readonly-queue/main/pr-{900 + i}-1", f"2026-12-11T10:0{3 + i}:05Z", f"2026-12-11T10:0{3 + i}:05Z", f"2026-12-11T10:0{3 + i}:05Z", f"2026-12-11T10:0{3 + i}:55Z", "M_1", [{"sha": f"C_90{i}", "subject": f"d (#{900 + i})"}], prs=[900 + i])
             for i in range(6)
@@ -2070,6 +2088,10 @@ class TestMergeGroupCumulativeAndSharding(unittest.TestCase):
             ("code-skip-805", [base_pr(805, "H_805", "2026-12-11T10:00:00Z", "2026-12-11T10:01:00Z")], [base_run(342, "gh-readonly-queue/main/pr-805-1", "2026-12-11T10:00:05Z", "2026-12-11T10:00:01Z", "2026-12-11T10:00:01Z", "2026-12-11T10:05:00Z", "B_0", [{"sha": "H_805", "subject": "c (#805)"}], changed_files=["bin/fm-dod-lib.sh"], lanes={"changed-linux": "skipped", "changed-macos": "skipped"}, plan_units=[{"script": "tests/fm-dod-lib.test.sh"}], prs=[805])], "Failed"),
             ("doctored-empty-805b", [base_pr(8052, "H_805B", "2026-12-11T10:00:00Z", "2026-12-11T10:01:00Z")], [base_run(343, "gh-readonly-queue/main/pr-8052-1", "2026-12-11T10:00:05Z", "2026-12-11T10:00:01Z", "2026-12-11T10:00:01Z", "2026-12-11T10:05:00Z", "B_0", [{"sha": "H_805B", "subject": "c (#8052)"}], changed_files=["bin/fm-dod-lib.sh"], lanes={"changed-linux": "skipped", "changed-macos": "skipped"}, plan_units=[], prs=[8052])], "Failed"),
             ("skip-305-805c", [base_pr(8053, "C_805C", "2026-12-11T10:00:00Z", "2026-12-11T10:00:20Z")], [base_run(35, "gh-readonly-queue/main/pr-8053-1", "2026-12-11T10:00:05Z", "2026-12-11T10:00:01Z", "2026-12-11T10:00:01Z", "2026-12-11T10:05:00Z", "B_0", [{"sha": "C_805C", "subject": "big (#8053)"}], changed_files=files_305, lanes={"changed-linux": "skipped", "changed-macos": "skipped"}, plan_units=[], prs=[8053])], "Failed"),
+            ("missing-delta-provenance", [base_pr(819, "C_819", "2026-12-11T10:00:00Z", "2026-12-11T10:00:20Z")], [base_run(351, "gh-readonly-queue/main/pr-819-1", "2026-12-11T10:00:05Z", "2026-12-11T10:00:01Z", "2026-12-11T10:00:01Z", "2026-12-11T10:05:00Z", "B_0", [{"sha": "C_819", "subject": "feat (#819)"}], delta_commits=None, prs=[819])], "Failed"),
+            ("out-of-delta-commit", [base_pr(820, "C_820", "2026-12-11T10:00:00Z", "2026-12-11T10:00:20Z")], [base_run(352, "gh-readonly-queue/main/pr-820-1", "2026-12-11T10:00:05Z", "2026-12-11T10:00:01Z", "2026-12-11T10:00:01Z", "2026-12-11T10:05:00Z", "B_0", [{"sha": "C_820", "subject": "feat (#820)"}], delta_commits=["C_OTHER"], prs=[820])], "Failed"),
+            ("skipped-with-linux-shard", [base_pr(821, "C_821", "2026-12-11T10:00:00Z", "2026-12-11T10:00:20Z")], [base_run(353, "gh-readonly-queue/main/pr-821-1", "2026-12-11T10:00:05Z", "2026-12-11T10:00:01Z", "2026-12-11T10:00:01Z", "2026-12-11T10:05:00Z", "B_0", [{"sha": "C_821", "subject": "docs (#821)"}], changed_files=["docs/a.md"], lanes={"changed-linux": "skipped", "changed-macos": "skipped"}, plan_units=[], plan_linux_shards=[{"lane_id": "1of1"}], prs=[821])], "Failed"),
+            ("skipped-with-macos-shard", [base_pr(822, "C_822", "2026-12-11T10:00:00Z", "2026-12-11T10:00:20Z")], [base_run(354, "gh-readonly-queue/main/pr-822-1", "2026-12-11T10:00:05Z", "2026-12-11T10:00:01Z", "2026-12-11T10:00:01Z", "2026-12-11T10:05:00Z", "B_0", [{"sha": "C_822", "subject": "docs (#822)"}], changed_files=["docs/a.md"], lanes={"changed-linux": "skipped", "changed-macos": "skipped"}, plan_units=[], plan_macos_shards=[{"lane_id": "1of1"}], prs=[822])], "Failed"),
             ("fewer-than-10", cohort_ok[:3], runs_ok[:2], "Unverified"),
             ("obs-over-1320", [base_pr(815, "C_815", "2026-12-11T10:00:00Z", "2026-12-11T10:05:00Z")], [base_run(36, "gh-readonly-queue/main/pr-815-1", "2026-12-11T10:03:00Z", "2026-12-11T10:03:00Z", None, "2026-12-11T10:25:05Z", "B_0", [{"sha": "C_815", "subject": "slow (#815)"}], prs=[815])], "Failed"),
             ("missing-treq-lag-unverified", [base_pr(816, "C_816", "2026-12-11T10:00:00Z", "2026-12-11T10:05:00Z")], [base_run(37, "gh-readonly-queue/main/pr-816-1", "2026-12-11T10:03:00Z", "2026-12-11T10:00:00Z", None, "2026-12-11T10:23:00Z", "B_0", [{"sha": "C_816", "subject": "lag (#816)"}], prs=[816])], "Unverified"),
@@ -2080,6 +2102,58 @@ class TestMergeGroupCumulativeAndSharding(unittest.TestCase):
         for label, prs, runs, want in neg_cases:
             got = pr_gate.evaluate_merge_group_cohort(prs, runs, main_hist, expected_tests_fn=exp_tests)
             self.assertEqual(got["verdict"], want, f"{label}: {got}")
+
+    def test_sensor_k_cc4_meta_test(self):
+        cc4_path = REPO_ROOT / "ci/contracts/cc4_merge_evidence.py"
+        if not (cc4_path.is_file() and (REPO_ROOT / ".github/workflows/pr-gate.yml").is_file()):
+            return
+        spec = importlib.util.spec_from_file_location("cc4_merge_evidence", cc4_path)
+        cc4_mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cc4_mod)
+        cc4_mod.check_workflow_yaml_if_present(REPO_ROOT)
+        with tempfile.TemporaryDirectory() as td:
+            broken_repo = Path(td)
+            (broken_repo / ".github/workflows").mkdir(parents=True)
+            wf_txt = (REPO_ROOT / ".github/workflows/pr-gate.yml").read_text(encoding="utf-8")
+            broken_txt, count = re.subn(r"\n  merge_group:\n    types: \[checks_requested\]", "", wf_txt, count=1)
+            self.assertEqual(count, 1)
+            (broken_repo / ".github/workflows/pr-gate.yml").write_text(broken_txt, encoding="utf-8")
+            with self.assertRaises(SystemExit) as ctx:
+                cc4_mod.check_workflow_yaml_if_present(broken_repo)
+            self.assertNotEqual(ctx.exception.code, 0)
+
+    def test_sensor_l_workflow_sh_meta_test(self):
+        wf_sh = REPO_ROOT / "tests/fm-ci-workflow.test.sh"
+        wf_yml = REPO_ROOT / ".github/workflows/pr-gate.yml"
+        if not (wf_sh.is_file() and wf_yml.is_file()):
+            return
+        ok_proc = subprocess.run(
+            ["bash", str(wf_sh), "test_pr_gate_workflow_contracts"],
+            cwd=str(REPO_ROOT),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(ok_proc.returncode, 0, ok_proc.stdout + ok_proc.stderr)
+        with tempfile.TemporaryDirectory() as td:
+            broken_wf = Path(td) / "pr-gate-broken.yml"
+            broken_txt, count = re.subn(
+                r"\n  merge_group:\n    types: \[checks_requested\]",
+                "",
+                wf_yml.read_text(encoding="utf-8"),
+                count=1,
+            )
+            self.assertEqual(count, 1)
+            broken_wf.write_text(broken_txt, encoding="utf-8")
+            bad_proc = subprocess.run(
+                ["bash", str(wf_sh), "test_pr_gate_workflow_contracts"],
+                cwd=str(REPO_ROOT),
+                env={**os.environ, "FM_PR_GATE_WORKFLOW": str(broken_wf)},
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertNotEqual(bad_proc.returncode, 0, bad_proc.stdout + bad_proc.stderr)
 
 
 if __name__ == "__main__":
