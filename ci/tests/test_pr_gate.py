@@ -64,9 +64,10 @@ class TestPrGateCore(unittest.TestCase):
         linux_ids = [u for s in linux for u in s["units"]]
         self.assertEqual(sorted(linux_ids), sorted(u["id"] for u in units))
 
-    def test_macos_calibration_splits_medium_linux_workload(self):
-        # 450s Linux workload (~1035s on macOS) must split into >=3 macOS shards so each finishes <600s.
-        units = [
+    def test_macos_calibration_splits_medium_and_heavy_linux_workloads(self):
+        self.assertEqual(pr_gate.MACOS_TARGET_WORKER_S, 180.0)
+        # 450s Linux workload (~1035s on macOS) splits into 3 macOS shards
+        med_units = [
             {
                 "id": f"changed:tests/m{i}.test.sh",
                 "script": f"tests/m{i}.test.sh",
@@ -76,24 +77,50 @@ class TestPrGateCore(unittest.TestCase):
             }
             for i in range(3)
         ]
-        macos = pr_gate.lpt_pack_shards(units, pr_gate.MAX_MACOS_SHARDS, pr_gate.MACOS_TARGET_WORKER_S)
-        self.assertEqual(len(macos), 3)
+        self.assertEqual(
+            len(pr_gate.lpt_pack_shards(med_units, pr_gate.MAX_MACOS_SHARDS, pr_gate.MACOS_TARGET_WORKER_S)),
+            3,
+        )
+        # 750s Linux workload (~1725s on macOS) splits into 5 macOS shards
+        heavy_units = [
+            {
+                "id": f"changed:tests/h{i}.test.sh",
+                "script": f"tests/h{i}.test.sh",
+                "cases": [],
+                "est_s": 150.0,
+                "portable_macos": True,
+            }
+            for i in range(5)
+        ]
+        self.assertEqual(
+            len(pr_gate.lpt_pack_shards(heavy_units, pr_gate.MAX_MACOS_SHARDS, pr_gate.MACOS_TARGET_WORKER_S)),
+            5,
+        )
 
     def test_critical_companion_and_splits_selection(self):
         weights = pr_gate.load_weight_hints(REPO_ROOT)
-        # bin/fm-guard-readiness.py must pull in fast CC1 merge-gate companions
-        sel_gr = pr_gate.select_changed_tests(REPO_ROOT, ["bin/fm-guard-readiness.py"], weights)
-        self.assertIn("tests/fm-pr-merge-checks.test.sh", sel_gr)
-        self.assertIn("tests/fm-pr-merge-forges.test.sh", sel_gr)
-        self.assertIn("tests/fm-pr-close-items.test.sh", sel_gr)
-        # bin/fm-spawn.sh must pull in CC4 spawn API-key guard test
+        # All four CRITICAL_COMPANION_TESTS mappings
+        for path in ("bin/fm-guard-readiness.py", "bin/fm-pr-merge.sh"):
+            sel = pr_gate.select_changed_tests(REPO_ROOT, [path], weights)
+            self.assertIn("tests/fm-pr-merge-checks.test.sh", sel)
+            self.assertIn("tests/fm-pr-merge-forges.test.sh", sel)
+            self.assertIn("tests/fm-pr-close-items.test.sh", sel)
+        sel_rev = pr_gate.select_changed_tests(REPO_ROOT, ["bin/fm-pr-auto-review.py"], weights)
+        self.assertIn("tests/fm-pr-merge-checks.test.sh", sel_rev)
+        self.assertIn("tests/fm-pr-merge-forges.test.sh", sel_rev)
         sel_sp = pr_gate.select_changed_tests(REPO_ROOT, ["bin/fm-spawn.sh"], weights)
         self.assertIn("tests/fm-spawn-claude-api-key-guard.test.sh", sel_sp)
-        # Any touched test script or manifest must pull in tests/fm-test-run-splits.test.sh
+        # Any touched test script or manifest pulls in tests/fm-test-run-splits.test.sh
         sel_t = pr_gate.select_changed_tests(REPO_ROOT, ["tests/fm-enforcement-plane-owned-paths.test.sh"], weights)
         self.assertIn("tests/fm-test-run-splits.test.sh", sel_t)
         sel_m = pr_gate.select_changed_tests(REPO_ROOT, ["tests/manifests/families/pr-forge.tests"], weights)
         self.assertIn("tests/fm-test-run-splits.test.sh", sel_m)
+        # Negative scoping: docs-only or unrelated bin/ edits do not widen to splits or spawn guard
+        sel_doc = pr_gate.select_changed_tests(REPO_ROOT, ["README.md"], weights)
+        self.assertEqual(sel_doc, [])
+        sel_other = pr_gate.select_changed_tests(REPO_ROOT, ["bin/fm-lint.sh"], weights)
+        self.assertNotIn("tests/fm-spawn-claude-api-key-guard.test.sh", sel_other)
+        self.assertNotIn("tests/fm-test-run-splits.test.sh", sel_other)
 
     def test_fail_on_skip_converts_exit_0_to_ci_outage(self):
         with tempfile.TemporaryDirectory() as tmp:
