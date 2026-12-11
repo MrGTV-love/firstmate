@@ -80,6 +80,12 @@ assert.ok(
     (t) => t.id === 'guard-hook-audit-scout' && t.skills.includes('guard-design') && t.skills.includes('hook-audit') && !t.skills.includes('ship-landing')
   )
 );
+assert.ok(
+  built.mandatory_triggers.some(
+    (t) => t.id === 'verify_vernant_dispatch' && t.skills.length === 1 && t.skills[0] === 'verify-vernant-dispatch'
+  ),
+  'compiled index must include verify_vernant_dispatch -> verify-vernant-dispatch'
+);
 
 // Verify unknown external skill under a real fmRoot catalog triggers fallback (never trusting spoofed external names),
 // and forward-compatible extra fields on valid triggers compile cleanly.
@@ -159,7 +165,7 @@ for (const badDoc of [
 const r1Ws = path.join(tmpRoot, 'r1-ws');
 const r1Home = path.join(tmpRoot, 'r1-home');
 const r1State = path.join(tmpRoot, 'r1-state');
-for (const sk of ['guard-design', 'eval-design', 'hook-design', 'hook-audit', 'ship-landing']) {
+for (const sk of ['guard-design', 'eval-design', 'hook-design', 'hook-audit', 'ship-landing', 'verify-vernant-dispatch']) {
   fs.mkdirSync(path.join(r1Ws, '.agents/skills', sk), { recursive: true });
   fs.writeFileSync(path.join(r1Ws, '.agents/skills', sk, 'SKILL.md'), `---\nname: ${sk}\ndescription: Test ${sk} procedure.\nuser-invocable: false\n---\n# ${sk}\n`);
 }
@@ -194,6 +200,30 @@ assert.ok(r1Audit.active_skills.includes('guard-design'), `expected guard-design
 assert.ok(r1Audit.active_skills.includes('hook-audit'), `expected hook-audit on audit prompt, got ${r1Audit.active_skills}`);
 assert.equal(r1Audit.active_skills.includes('ship-landing'), false, 'audit prompt must never trigger ship-landing');
 assert.equal(r1Audit.active_skills.includes('hook-design'), false, 'read-only audit prompt must not trigger hook-design');
+
+for (const [id, prompt] of [
+  ['vd1', 'Edit VernantDispatch.tla spec'],
+  ['vd2', 'Push claim to refs/claims/GRE-42'],
+  ['vd3', 'Update bin/fm-landing-loop.py gate'],
+  ['vd4', 'Check SyncLinearToTasks bridge'],
+  ['vd5', 'Trace AcquireClaimCAS lock'],
+  ['vd6', 'Run RecoverExpiredClaim recovery'],
+  ['vd7', 'Verify CloseAfterMerge behavior'],
+  ['vd8', 'Assert NoDoubleActiveWorker invariant'],
+  ['vd9', 'Assert NoForgottenClaim invariant'],
+  ['vd10', 'Assert NoPrematureClose invariant'],
+  ['vd11', 'Assert NoAutonomousMergeOnRedMain invariant'],
+  ['vd12', 'Inspect dual-operator claim lock'],
+  ['vd13', 'Inspect lease-expiry recovery path'],
+  ['vd14', 'Inspect rolling-main circuit breaker'],
+  ['vd15', 'Inspect red-main merge gate'],
+  ['vd16', 'Investigate dual-operator\r\n  claim lock  and  lease-expiry\r\n   recovery'],
+]) {
+  const res = runPromptTurn(id, prompt);
+  assert.ok(res.active_skills.includes('verify-vernant-dispatch'), `expected verify-vernant-dispatch for ${id} (${JSON.stringify(prompt)}), got ${res.active_skills}`);
+}
+const vdNeg = runPromptTurn('vd_neg', 'Close task T-12 after PR #99 merged using fm-teardown.sh and tasks-axi');
+assert.equal(vdNeg.active_skills.includes('verify-vernant-dispatch'), false, `routine closure must not trigger verify-vernant-dispatch, got ${vdNeg.active_skills}`);
 })().catch((e) => { console.error(e); process.exit(1); });
 JS
 pass "S2-B single-owner triggers.json compiles into index.v1.json and matches agent-skill-trigger-index/SKILL.md"

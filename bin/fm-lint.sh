@@ -33,7 +33,8 @@
 # With no explicit paths, the file set depends on context:
 #   - In CI (GITHUB_ACTIONS=true or CI=true), on the main branch, or when no
 #     merge-base against origin/main (or local main) can be found, it lints
-#     the full canonical set: bin/*.sh bin/backends/*.sh tests/*.sh, with
+#     the full canonical set: bin/*.sh bin/backends/*.sh tests/*.sh and existing
+#     .agents/skills/*/check.sh, with
 #     --external-sources and local dataflow first. CI coverage never depends
 #     on a local diff; memory failures may take the narrower retry below.
 #   - Otherwise it selects canonical roots whose transitive source closure
@@ -1426,6 +1427,15 @@ fi
   printf 'fm-lint.sh: bin/fm-lint-cache.pl is required for source-aware lint.\n' >&2
   exit 2
 }
+fm_lint_canonical_roots() {
+  local p
+  ROOTS=()
+  for p in bin/*.sh bin/backends/*.sh tests/*.sh .agents/skills/*/check.sh; do
+    [ -e "$p" ] || [ -L "$p" ] || continue
+    ROOTS+=("$p")
+  done
+}
+
 if [ "$#" -gt 0 ]; then
   EXPLICIT_PATHS=1
   ROOTS=("$@")
@@ -1454,7 +1464,7 @@ else
   fi
 
   if [ "$full_lint" -eq 1 ]; then
-    ROOTS=(bin/*.sh bin/backends/*.sh tests/*.sh)
+    fm_lint_canonical_roots
   else
     CHANGED_MODE=1
     ROOTS=()

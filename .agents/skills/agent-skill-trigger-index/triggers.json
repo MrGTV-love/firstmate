@@ -91,6 +91,12 @@
       "pattern": "\\bhook-audit\\b|\\b(audit|assess|usefulness|false[- ]?trips?|missed\\s+trips?|rarely\\s+trips?|never\\s+trips?|keep,?\\s+change,?\\s+or\\s+remove)\\b[^\\n]{0,80}\\b(existing\\s+)?(hooks?|guards?)\\b|\\b(hooks?|guards?)\\b[^\\n]{0,80}\\b(audit|usefulness|false[- ]?trips?|missed\\s+trips?|noise|rarely\\s+trips?|never\\s+trips?|keep,?\\s+change,?\\s+or\\s+remove)\\b|\\b(read-only|scout)\\b[^\\n]{0,80}\\b(review|inspect|check|audit)\\b[^\\n]{0,60}\\b(hooks?|guards?)\\b|\\b(review|inspect)\\b[^\\n]{0,40}\\bexisting\\s+(hooks?|guards?)\\b",
       "flags": "i",
       "skills": ["guard-design", "hook-audit"]
+    },
+    {
+      "id": "verify_vernant_dispatch",
+      "pattern": "\\bVernantDispatch\\b|\\brefs/claims/GRE-|\\bfm-landing-loop\\b|\\b(SyncLinearToTasks|AcquireClaimCAS|RecoverExpiredClaim|CloseAfterMerge|NoDoubleActiveWorker|NoForgottenClaim|NoPrematureClose|NoAutonomousMergeOnRedMain)\\b|\\bdual[-\\s]+operator\\s+claim\\s+lock(?:s|ing)?\\b|\\blease[-\\s]+expiry\\s+recovery\\b|\\brolling[-\\s]+main\\s+circuit\\s+breaker\\b|\\bred[-\\s]+main\\s+merge\\s+gat(?:e|es|ing)\\b",
+      "flags": "i",
+      "skills": ["verify-vernant-dispatch"]
     }
   ]
 }

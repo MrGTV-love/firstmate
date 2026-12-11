@@ -27,16 +27,16 @@ Each invariant holds across every interleaving of two contending operators (`cha
 
 ## Coverage Record
 
-Sync commit: `4334bffe8` (Firstmate `origin/main`).
+Sync commit: `e71bed32e` (Firstmate `origin/main`).
 Advance the sync commit only after confirming `VernantDispatch.tla` still matches the implementation at the new commit.
 
 | Model Action | Target Code / Architecture Seam | Status |
 | --- | --- | --- |
-| `SyncLinearToTasks` | Linear `GRE` Ready to `tasks-axi` `queued` sync bridge (`data/vernant-build-process-20261208/architecture.md` Loop 2) | target design, synced at `4334bffe8` |
-| `AcquireClaimCAS` | Git server-side zero-OID `git push --atomic origin <sha>:refs/claims/GRE-<id>` lock acquisition (`architecture.md` Loop 3) | target design, synced at `4334bffe8` |
-| `RecoverExpiredClaim` | Lease expiry recovery via `git push --force-with-lease=refs/claims/GRE-<id>:<expected-sha>` before reverting Linear to `Ready` | target design, synced at `4334bffe8` |
-| `AutonomousMerge` | `bin/fm-landing-loop.py` rolling-`main` `ci-main-full` circuit breaker + `bin/fm-pr-merge.sh` `--repair-lane` exemption | target design, synced at `4334bffe8` |
-| `CloseAfterMerge` | `bin/fm-teardown.sh` + `bin/fm-tasks-axi.sh` merge-confirmed closure and atomic ref release | in code (`bin/fm-tasks-axi.sh`, `bin/fm-teardown.sh`), synced at `4334bffe8` |
+| `SyncLinearToTasks` | Linear `GRE` Ready to `tasks-axi` `queued` sync bridge (`data/vernant-build-process-20261208/architecture.md` Loop 2) | target design, synced at `e71bed32e` |
+| `AcquireClaimCAS` | Git server-side zero-OID `git push --atomic origin <sha>:refs/claims/GRE-<id>` lock acquisition (`architecture.md` Loop 3) | target design, synced at `e71bed32e` |
+| `RecoverExpiredClaim` | Lease expiry recovery via `git push --force-with-lease=refs/claims/GRE-<id>:<expected-sha>` before reverting Linear to `Ready` | target design, synced at `e71bed32e` |
+| `AutonomousMerge` | `bin/fm-landing-loop.py` rolling-`main` `ci-main-full` circuit breaker + `bin/fm-pr-merge.sh` `--repair-lane` exemption | target design, synced at `e71bed32e` |
+| `CloseAfterMerge` | `bin/fm-teardown.sh` + `bin/fm-tasks-axi.sh` single-operator merge-confirmed closure (atomic `refs/claims/GRE-<id>` ref release remains Wave B `target design`) | in code for single-operator closure (`bin/fm-tasks-axi.sh`, `bin/fm-teardown.sh`); Wave B claim ref release `target design`, synced at `e71bed32e` |
 
 ## Negative Mutation Variants
 
