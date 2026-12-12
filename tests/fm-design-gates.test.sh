@@ -115,12 +115,9 @@ while [ \$# -gt 0 ]; do
   esac
 done
 mode=\$(cat "\${CLAUDE_CONFIG_DIR}/mode" 2>/dev/null || echo PASS)
-round_hdr=""
-if printf '%s' "\$prompt" | grep -q "Round: 2/2"; then
-  round_hdr="Round: 2/2"
-elif printf '%s' "\$prompt" | grep -q "Round: 1/2" && [ "\$mode" = "FAIL" ]; then
-  round_hdr="Round: 1/2"
-fi
+# A real reviewer writes the header list it is given, so the fake writes a Round
+# header only when the list after "leading headers:" asks for one.
+round_hdr=\$(printf '%s\n' "\$prompt" | sed -n '/leading headers:/,\$p' | grep -m1 '^Round: ' || true)
 mkdir -p "\${CLAUDE_CONFIG_DIR}/projects/fake"
 python3 - "\${CLAUDE_CONFIG_DIR}/projects/fake/\${sid}.jsonl" "\$prompt" "\$mdl" <<'PY'
 import json, sys
@@ -597,10 +594,22 @@ JSON
   out=$(CLAUDE_CONFIG_DIR="$claude_cfg" FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" PATH="$claude_bin:$PATH" \
     python3 "$GATE" run-pre-code-check --record-dir "$rec" --repo-dir "$repo" --base "$base" --task-id t-r5 --author-models claude-opus-5-5 --round 1 --json) \
     || fail "round 1 failed unexpectedly: $out"
+  grep -qx 'Round: 1/2' "$rec/pre-code-check.md" || fail "round 1 must ask the reviewer for its Round: 1/2 header"
+  local round1="$cdir/round1.md"
+  cp "$rec/pre-code-check.md" "$round1"
   printf 'PASS\n' > "$claude_cfg/mode"
   out=$(CLAUDE_CONFIG_DIR="$claude_cfg" FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" PATH="$claude_bin:$PATH" \
     python3 "$GATE" run-pre-code-check --record-dir "$rec" --repo-dir "$repo" --base "$base" --task-id t-r5 --author-models claude-opus-5-5 --round 2 --json) \
     || fail "round 2 failed unexpectedly: $out"
+  # Append-only: round 1 is an unchanged prefix, followed by the round-2 block.
+  python3 - "$round1" "$rec/pre-code-check.md" <<'PY' || fail "round 2 must append after an unchanged round 1"
+import sys
+first = open(sys.argv[1]).read().rstrip()
+final = open(sys.argv[2]).read()
+assert final.startswith(first), "round 1 changed"
+rest = final[len(first):].lstrip()
+assert rest.startswith("Model: ") and "\nRound: 2/2\n" in rest.split("\n\n", 1)[0] + "\n", rest[:200]
+PY
 
   # Implement bin/guard.py AFTER sealed_epoch
   local sealed_ep commit_ep
