@@ -63,12 +63,21 @@ function currentModel() {
 }
 
 function admitRoles(roles, env) {
+  const entries = Object.entries(roles);
+  const requirements = {};
+  for (const [role, { model, agent, effort, effortSource, reasoning }] of entries) {
+    const match = /^openai-codex\/gpt-\d+(?:\.\d+)*-([a-z][a-z0-9-]*)$/.exec(model);
+    if (!match) {
+      throw new Error(`unsupported ${role} model ${model}; use openai-codex/gpt-<version>-<tier>`);
+    }
+    requirements[role] = { agent, tiers: [match[1]], effort, effortSource, reasoning };
+  }
   const result = spawnSync("python3", [path.join(root, "bin/fm-application-roles.py")], {
-    input: JSON.stringify({ roles }), encoding: "utf8", env,
+    input: JSON.stringify({ requirements }), encoding: "utf8", env,
   });
-  if (result.error) throw new Error(`cannot run application role intake: ${result.error.message}`);
+  if (result.error) throw new Error(`cannot run application role resolver: ${result.error.message}`);
   if (result.status !== 0) {
-    throw new Error(result.stderr.trim() || "application role intake failed; repeat intake before launching");
+    throw new Error(result.stderr.trim() || "application role resolution failed; check the Firstmate installation");
   }
   let admission;
   try {
@@ -76,8 +85,21 @@ function admitRoles(roles, env) {
   } catch {
     throw new Error("invalid application role intake response; check the Firstmate installation");
   }
-  if (!isDeepStrictEqual(admission?.roles, roles) || !admission.evidence) {
-    throw new Error("application role intake did not confirm all final selections; repeat intake");
+  if (!isDeepStrictEqual(admission?.roles, roles)) {
+    for (const [role, { model }] of entries) {
+      const current = admission?.roles?.[role]?.model;
+      if (current && current !== model) {
+        throw new Error(`${role} selected ${model}, but the current eligible release is ${current}; update --${role}-model or its configuration, or rerun if using repository defaults`);
+      }
+    }
+    throw new Error("resolved roles differ from the final Backpass selections; check role settings and the Firstmate installation");
+  }
+  for (const [role, { model }] of entries) {
+    const evidence = admission.evidence?.roles?.[role];
+    if (evidence?.current !== model || !evidence.capacity?.provider || !Array.isArray(evidence.candidates) ||
+        !evidence.candidates.some(candidate => candidate?.model === model)) {
+      throw new Error(`missing or inconsistent resolution evidence for ${role}; check the Firstmate installation`);
+    }
   }
   process.stderr.write(result.stdout);
 }

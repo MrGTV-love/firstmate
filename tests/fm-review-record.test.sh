@@ -58,9 +58,24 @@ record_review() {  # <case_dir> <head> <verdict> <reader> <authors-json> [extra 
     --report "$case_dir/report.md" ${extra[@]+"${extra[@]}"} "$@"
 }
 
-record_word() {  # <case_dir> <head> <words>
+record_word() {  # <case_dir> <head> <words> [extra flags...]
   local case_dir=$1 head=$2 words=$3
-  FM_HOME="$case_dir/home" "$RECORD" captain-word --pr "$URL" --head "$head" --words "$words"
+  shift 3
+  FM_HOME="$case_dir/home" python3 - "$RECORD" "$URL" "$head" "$words" "$@" <<'PY'
+import os, pty, subprocess, sys
+rec_bin, pr, head, words, *extra = sys.argv[1:]
+master, slave = pty.openpty()
+try:
+    proc = subprocess.Popen(
+        [sys.executable, rec_bin, "captain-word", "--pr", pr, "--head", head, "--words", words, "--interactive-override", *extra],
+        stdin=slave,
+    )
+    os.close(slave); slave = -1; rc = proc.wait()
+finally:
+    if slave >= 0: os.close(slave)
+    os.close(master)
+raise SystemExit(rc)
+PY
 }
 
 run_verify() {  # <case_dir> <head> [flags...]
@@ -397,7 +412,11 @@ test_default_fail_after_captain_word_precedence_holds() {
   case_dir=$(make_case fail-after-word)
   record_review "$case_dir" "$HEAD1" PASS sonnet '{"all":["gpt-5.1"]}' >/dev/null || fail "record PASS"
   record_review "$case_dir" "$HEAD1" FAIL sonnet '{"all":["gpt-5.1"]}' >/dev/null || fail "record FAIL"
-  record_word "$case_dir" "$HEAD1" 'Merge after the failure.' >/dev/null || fail "record captain word"
+  rc=0
+  record_word "$case_dir" "$HEAD1" 'Merge without reason.' >/dev/null 2>&1 || rc=$?
+  [ "$rc" -eq 2 ] || fail "captain-word omitting --override-reason over standing FAIL must exit 2, got $rc"
+  record_word "$case_dir" "$HEAD1" 'Merge after the failure.' --override-reason 'Reviewed FAIL and verified safe' >/dev/null || fail "record captain word"
+  rc=0
   out=$(run_verify "$case_dir" "$HEAD1") || rc=$?
   expect_code 0 "$rc" "a captain-word after the FAIL must still verify"
   assert_equals "review: captain-word" "$out" "captain-word after FAIL keeps its text"
@@ -451,7 +470,7 @@ test_plan_names_the_owed_families_and_decides_nothing() {
   out=$(run_plan)
   "$JQ_BIN" -e '.uncovered == []' <<<"$out" >/dev/null || fail "a different-family PASS must clear the owed family: $out"
   record_review "$case_dir" "$HEAD1" FAIL claude-opus-5-5 '{"ship":["gpt-5.1"]}' >/dev/null
-  record_word "$case_dir" "$HEAD1" 'merge it' >/dev/null
+  record_word "$case_dir" "$HEAD1" 'merge it' --override-reason 'Override standing FAIL for plan test' >/dev/null
   out=$(run_plan)
   "$JQ_BIN" -e '.ok == true and .uncovered == []' <<<"$out" >/dev/null \
     || fail "plan must ignore a FAIL and a captain-word and report coverage only: $out"

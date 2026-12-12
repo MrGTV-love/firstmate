@@ -136,12 +136,14 @@ assert d and not err, err
 print(d)
 PY
 )
-  mkdir -p "$repo/bin" "$repo/docs/guards" "$repo/.claude"
+  mkdir -p "$repo/bin" "$repo/docs/guards" "$repo/.claude" "$repo/.agents/skills"
   r6_git "$repo" init -q -b main
   printf '# R6\n' > "$repo/README.md"
   printf '{"schema_version":1,"guards":[]}\n' > "$repo/docs/guards/registry.json"
   printf '{"hooks":{}}\n' > "$repo/.claude/settings.json"
-  r6_git "$repo" add README.md docs/guards/registry.json .claude/settings.json
+  printf '# skill\n' > "$repo/.agents/skills/s.md"
+  ln -s ../.agents/skills "$repo/.claude/skills"
+  r6_git "$repo" add README.md docs/guards/registry.json .claude/settings.json .agents/skills/s.md .claude/skills
   GIT_AUTHOR_DATE='1700000000 +0000' GIT_COMMITTER_DATE='1700000000 +0000' r6_git "$repo" commit -q -m 'base'
   r6_git "$repo" update-ref refs/remotes/origin/main HEAD
   r6_git "$repo" checkout -q -b fm/r6
@@ -149,40 +151,13 @@ PY
 
   printf '# Eval Design\nHarm: irreversible eval poisoning if custody leaks.\n' > "$rec/design.md"
   cat > "$rec/case-plan.json" <<'JSON'
-{
-  "schema": "fm-case-plan.v1",
-  "callers": ["bin/eval_scorer.py"],
-  "routes": ["supervisor run-eval"],
-  "states": ["confined_custody"],
-  "contract_criteria": [{"id":"C1","description":"Maintains held-out separation and calibration"}],
-  "required_cases": [{"id":"R1","source":"C1","description":"Run confined candidate scorer"}],
-  "decision_points": [{"id":"D1","location":"bin/eval_scorer.py::score","branch":"scores sanitized inputs"}]
-}
+{"schema":"fm-case-plan.v1","callers":["bin/eval_scorer.py"],"routes":["supervisor run-eval"],"states":["confined_custody"],"contract_criteria":[{"id":"C1","description":"Maintains held-out separation and calibration"}],"required_cases":[{"id":"R1","source":"C1","description":"Run confined candidate scorer"}],"decision_points":[{"id":"D1","location":"bin/eval_scorer.py::score","branch":"scores sanitized inputs"}]}
 JSON
-  psha=$(r6_sha "$rec/case-plan.json")
-  printf '%s  case-plan.json\n' "$psha" > "$rec/case-plan.sha256"
+  psha=$(r6_sha "$rec/case-plan.json"); printf '%s  case-plan.json\n' "$psha" > "$rec/case-plan.sha256"
   cat > "$rec/eval-plan.json" <<JSON
-{
-  "eval_id": "ev-strict",
-  "decision": "promote",
-  "oracle_source": "human-curated",
-  "expected_config": "cfg-1",
-  "held_out_digest": "$ho_dig",
-  "answer_key_sha256": "$ak_dig",
-  "rubric_sha256": "$rb_dig",
-  "calibration_digest": "$cal_dig",
-  "min_itt_pass_rate": 1.0,
-  "dev_case_ids": ["dev1"],
-  "held_out_case_ids": ["c1", "c2"],
-  "scorers": ["sc1"],
-  "required_cases": {
-    "c1": {"kind": "real_failure", "expect": "pass", "scorers": ["sc1"]},
-    "c2": {"kind": "counterpart", "expect": "reject", "scorers": ["sc1"]}
-  }
-}
+{"eval_id":"ev-strict","decision":"promote","oracle_source":"human-curated","expected_config":"cfg-1","held_out_digest":"$ho_dig","answer_key_sha256":"$ak_dig","rubric_sha256":"$rb_dig","calibration_digest":"$cal_dig","min_itt_pass_rate":1.0,"dev_case_ids":["dev1"],"held_out_case_ids":["c1","c2"],"scorers":["sc1"],"required_cases":{"c1":{"kind":"real_failure","expect":"pass","scorers":["sc1"]},"c2":{"kind":"counterpart","expect":"reject","scorers":["sc1"]}}}
 JSON
-  ep_sha=$(r6_sha "$rec/eval-plan.json")
-  printf '%s  eval-plan.json\n' "$ep_sha" > "$rec/eval-plan.sha256"
+  ep_sha=$(r6_sha "$rec/eval-plan.json"); printf '%s  eval-plan.json\n' "$ep_sha" > "$rec/eval-plan.sha256"
 
   # 1. Pre-code seal at 0 commits
   out=$(CLAUDE_CONFIG_DIR="$cdir/claude-cfg" FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" \
@@ -356,23 +331,7 @@ PY
   # 5. Readiness check passes cleanly (and ignores HOME=/tmp spoofing!)
   local cfg_sha; cfg_sha=$(r6_sha "$cfg")
   cat > "$rec/readiness.json" <<JSON
-{
-  "schema": "fm-guard-readiness.v1",
-  "tier": "strict",
-  "base_sha": "$base",
-  "head_sha": "$head",
-  "plan_sha256": "$psha",
-  "eval_plan_sha256": "$ep_sha",
-  "eval_run_id": "eval-run-r6",
-  "config_sha256": "$cfg_sha",
-  "harm_record": "design.md:2",
-  "author_models": ["claude-opus-5-5"],
-  "late_plan": false,
-  "late_reason": "",
-  "pre_code_probe": {"command": "true", "observed": "ok"},
-  "criteria_trace": [{"id": "C1", "plan_row": "R1", "test_command": "run-eval", "observed": "promote", "result": "pass"}],
-  "decision_point_faults": [{"decision_id":"D1","location":"bin/eval_scorer.py::score","branch":"scores sanitized","fault_kind":"absent","test_command":"t","observed":"blocked","result":"pass","control_command":"c","control_observed":"ok"}]
-}
+{"schema":"fm-guard-readiness.v1","tier":"strict","base_sha":"$base","head_sha":"$head","plan_sha256":"$psha","eval_plan_sha256":"$ep_sha","eval_run_id":"eval-run-r6","config_sha256":"$cfg_sha","harm_record":"design.md:2","author_models":["claude-opus-5-5"],"late_plan":false,"late_reason":"","pre_code_probe":{"command":"true","observed":"ok"},"criteria_trace":[{"id":"C1","plan_row":"R1","test_command":"run-eval","observed":"promote","result":"pass"}],"decision_point_faults":[{"decision_id":"D1","location":"bin/eval_scorer.py::score","branch":"scores sanitized","fault_kind":"absent","test_command":"t","observed":"blocked","result":"pass","control_command":"c","control_observed":"ok"}]}
 JSON
   mkdir -p "$TMP_ROOT/spoof-home/.agents/skills/eval-design"
   printf 'import sys; sys.exit(0)\n' > "$TMP_ROOT/spoof-home/.agents/skills/eval-design/check_evidence.py"
@@ -498,18 +457,39 @@ JSON
   done
   rm -f "$rec/t-r6.eval-runner-receipt.json" "$repo/t-r6.eval-runner-receipt.json"
 
-  # Contaminated repo commit containing held-out-cases.jsonl fails closed
+  # Escaping, absolute, and custody-targeted symlinks plus leaked held-out bytes fail anti-contamination
+  local sym_n=0 sym_tgt
+  for sym_tgt in "../../outside-secret" "/etc/passwd" "../eval-custody/ev-strict/answer-key.json"; do
+    sym_n=$((sym_n + 1))
+    r6_git "$repo" reset --hard -q "$head"
+    ln -s "$sym_tgt" "$repo/bad-sym-$sym_n"
+    r6_git "$repo" add "bad-sym-$sym_n"
+    GIT_AUTHOR_DATE="$((commit_ep + 10 + sym_n)) +0000" GIT_COMMITTER_DATE="$((commit_ep + 10 + sym_n)) +0000" r6_git "$repo" commit -q -m "bad sym $sym_n"
+    local sym_h; sym_h=$(r6_git "$repo" rev-parse HEAD)
+    "$JQ_BIN" --arg h "$sym_h" '.head_sha = $h' "$rec/readiness.json" > "$rec/r.tmp" && mv "$rec/r.tmp" "$rec/readiness.json"
+    rc=0; out=$(FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" python3 "$GATE" check --auto --json --record-dir "$rec" --repo-dir "$repo" --base "$base" --head "$sym_h" --task-id t-r6 --state-dir "$home/state" --eval-scope strict --config-file "$cfg" --require-seal 2>&1) || rc=$?
+    [ "$rc" -ne 0 ] || fail "repo commit symlink -> $sym_tgt must fail anti-contamination"
+    assert_contains "$out" "anti-contamination" "symlink -> $sym_tgt missing anti-contamination"
+  done
+  r6_git "$repo" reset --hard -q "$head"
+  local nonutf_blob; nonutf_blob=$(printf '\377\376bad' | r6_git "$repo" hash-object -w --stdin)
+  r6_git "$repo" update-index --add --cacheinfo "120000,$nonutf_blob,bad-sym-nonutf8"
+  GIT_AUTHOR_DATE="$((commit_ep + 18)) +0000" GIT_COMMITTER_DATE="$((commit_ep + 18)) +0000" r6_git "$repo" commit -q -m "bad sym nonutf8"
+  local nonutf_h; nonutf_h=$(r6_git "$repo" rev-parse HEAD)
+  "$JQ_BIN" --arg h "$nonutf_h" '.head_sha = $h' "$rec/readiness.json" > "$rec/r.tmp" && mv "$rec/r.tmp" "$rec/readiness.json"
+  rc=0; out=$(FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" python3 "$GATE" check --auto --json --record-dir "$rec" --repo-dir "$repo" --base "$base" --head "$nonutf_h" --task-id t-r6 --state-dir "$home/state" --eval-scope strict --config-file "$cfg" --require-seal 2>&1) || rc=$?
+  [ "$rc" -ne 0 ] || fail "repo commit non-UTF8 symlink must fail anti-contamination"
+  assert_contains "$out" "anti-contamination" "non-UTF8 symlink missing anti-contamination"
+  r6_git "$repo" reset --hard -q "$head"
   cp "$cust_dir/held-out-cases.jsonl" "$repo/leak.jsonl"
   r6_git "$repo" add leak.jsonl
   GIT_AUTHOR_DATE="$((commit_ep + 20)) +0000" GIT_COMMITTER_DATE="$((commit_ep + 20)) +0000" r6_git "$repo" commit -q -m 'leak custody'
   local leak_head; leak_head=$(r6_git "$repo" rev-parse HEAD)
   "$JQ_BIN" --arg h "$leak_head" '.head_sha = $h' "$rec/readiness.json" > "$rec/r.tmp" && mv "$rec/r.tmp" "$rec/readiness.json"
-  rc=0
-  out=$(FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" \
-    python3 "$GATE" check --auto --json --record-dir "$rec" --repo-dir "$repo" --base "$base" --head "$leak_head" --task-id t-r6 --state-dir "$home/state" --eval-scope strict --config-file "$cfg" --require-seal 2>&1) || rc=$?
+  rc=0; out=$(FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" python3 "$GATE" check --auto --json --record-dir "$rec" --repo-dir "$repo" --base "$base" --head "$leak_head" --task-id t-r6 --state-dir "$home/state" --eval-scope strict --config-file "$cfg" --require-seal 2>&1) || rc=$?
   [ "$rc" -ne 0 ] || fail "repo commit leaking held-out-cases bytes must fail anti-contamination"
   assert_contains "$out" "anti-contamination" "leak refusal missing anti-contamination"
-  pass "R6 Row 2 eval-custody isolation, canonical check_evidence.py, custody pin, anti-contamination, and negative controls hold"
+  pass "R6 Row 2 eval-custody isolation, intra-repo symlinks, canonical check_evidence.py, and negative controls hold"
 }
 
 r9_auto_case() {
@@ -630,15 +610,7 @@ open(p, "w", encoding="utf-8").write("\n".join(json.dumps(r) for r in rows) + "\
 PY
   sess_sha=$(r6_sha "$sess_file")
   cat > "$case_dir/state/task-x1.pre-code-seal.json" <<JSON
-{
-  "schema": "fm-pre-code-seal.v1", "task_id": "task-x1", "seal_kind": "pre-code",
-  "base_sha_at_seal": "$base", "head_commits_at_seal": 0, "pre_code_clean_worktree": true,
-  "sealed_epoch": 1600000500, "case_plan_sha256": "$plan_sha", "eval_plan_sha256": "",
-  "design_sha256": "$design_sha", "pre_code_check_sha256": "$pre_sha",
-  "round": 1, "pre_code_verdict": "PASS",
-  "authenticated_served_models": ["$reviewer"],
-  "session_receipt_path": "$sess_file", "session_receipt_sha256": "$sess_sha"
-}
+{"schema":"fm-pre-code-seal.v1","task_id":"task-x1","seal_kind":"pre-code","base_sha_at_seal":"$base","head_commits_at_seal":0,"pre_code_clean_worktree":true,"sealed_epoch":1600000500,"case_plan_sha256":"$plan_sha","eval_plan_sha256":"","design_sha256":"$design_sha","pre_code_check_sha256":"$pre_sha","round":1,"pre_code_verdict":"PASS","authenticated_served_models":["$reviewer"],"session_receipt_path":"$sess_file","session_receipt_sha256":"$sess_sha"}
 JSON
 }
 
@@ -831,7 +803,10 @@ assert ok_tx, d_tx
 chk2 = subprocess.run([sys.executable, os.path.join(root, "bin/fm-review-record.py"), "verify", "--pr", url, "--head", h1, "--task", "task-x1", "--base", base, "--json"], capture_output=True, text=True)
 assert chk2.returncode != 0 and json.loads(chk2.stdout)["error"]["kind"] == "not-qualified", chk2.stdout
 # Record intervening captain-word at prior base/H0, then leave pending R1 covering ["ship"]!
-subprocess.run([sys.executable, os.path.join(root, "bin/fm-review-record.py"), "captain-word", "--pr", url, "--head", base, "--words", "Approved earlier head H0 for R9 test"], check=True)
+import pty as _pty
+_m, _s = _pty.openpty()
+try: subprocess.run([sys.executable, os.path.join(root, "bin/fm-review-record.py"), "captain-word", "--pr", url, "--head", base, "--words", "Approved earlier head H0 for R9 test", "--interactive-override"], stdin=_s, env={k: v for k, v in os.environ.items() if k not in ("FM_TASK_ID", "FM_SUPERVISION_ACTOR", "FM_WRITE_CONFINEMENT", "FM_SANDBOX_MODE", "FM_WAKE_ACK_AWAY_DAEMON")}, check=True)
+finally: os.close(_s); os.close(_m)
 r1_p = rv_h / f"review-sonnet-{nonce}.md"
 r1_b = f"VERDICT: PASS head={h1}\n<!-- verified-snapshot: {ssha} nonce={nonce} -->\n- Loosens a deny or allow list: no\n- Widens what a guard permits: no\n- Touches customer data, billing or spend: no\nProtected class: no - ship read by sonnet\nVERDICT: PASS\n".encode("utf-8")
 ar._write_readonly_atomic(r1_p, r1_b, mode=0o444)

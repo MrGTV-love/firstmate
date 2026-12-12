@@ -501,13 +501,15 @@ test_a_contract_without_dod_ids_is_held_before_any_reader() {
   # A parse that finishes, reads no item and reports nothing leaves only the no-id reason.
   case_dir=$(auto_case rr-no-ids-no-report)
   auto_write_brief "$case_dir" "$(printf '### Mandatory items\nG1 fixture item, with no item fields.')"
-  cat > "$case_dir/fakebin/awk" <<SH
+  real_py=$(python3 -c 'import sys; print(sys.executable)')
+  cat > "$case_dir/fakebin/python3" <<SH
 #!/usr/bin/env bash
-# The legacy criteria parse reads its text whole and reports nothing.
-case " \$* " in *" idre="*) cat >/dev/null; printf 'fm-dod-parse: complete\\n'; exit 1 ;; esac
-exec "$(command -v awk)" "\$@"
+case " \$* " in
+  *"--parse-items"*) cat >/dev/null; printf 'fm-dod-parse: complete\\n'; exit 1 ;;
+esac
+exec "$real_py" "\$@"
 SH
-  chmod +x "$case_dir/fakebin/awk"
+  chmod +x "$case_dir/fakebin/python3"
   auto_step "$case_dir"; auto_step "$case_dir"
   expect_code 0 "$(auto_calls "$case_dir")" "no-ids-no-report: no reader may run"
   expect_code "held: review pack not built: contract has no DoD item ids" "$(auto_state "$case_dir")" \
@@ -602,26 +604,26 @@ rr_held_before_any_reader() {  # <case_dir> <label> <problem>: held as a malform
 }
 
 test_a_failed_or_unread_legacy_item_holds_beside_a_good_one() {
-  local case_dir real_awk
+  local case_dir real_py
   # A Definition Of Done parse that fails on one source must not read as that source owing nothing.
   case_dir=$(auto_case rr-parse-fails)
   rr_split_dod "$case_dir" inline-implicit mandatory
-  real_awk=$(command -v awk)
-  cat > "$case_dir/fakebin/awk" <<SH
+  real_py=$(python3 -c 'import sys; print(sys.executable)')
+  cat > "$case_dir/fakebin/python3" <<SH
 #!/usr/bin/env bash
 # Only the criteria parses of the source holding LIVE fail: they read their text on standard input.
 case " \$* " in
-  *fm-dod-canonical.awk*|*" idre="*)
+  *"--parse-items"*)
     text=\$(cat)
     case \$text in *LIVE*) exit 1 ;; esac
-    printf '%s\\n' "\$text" | "$real_awk" "\$@"
+    printf '%s\\n' "\$text" | "$real_py" "\$@"
     exit ;;
 esac
-exec "$real_awk" "\$@"
+exec "$real_py" "\$@"
 SH
-  chmod +x "$case_dir/fakebin/awk"
+  chmod +x "$case_dir/fakebin/python3"
   rr_held_before_any_reader "$case_dir" parse-fails 'legacy criteria parser did not finish'
-  rm "$case_dir/fakebin/awk"
+  rm "$case_dir/fakebin/python3"
   rr_rounds "$case_dir" 1
   expect_code 1 "$(auto_calls "$case_dir")" "parse-fails: the same head must be read once the parse runs"
   expect_code 'G1 LIVE' "$(rr_attempt_ids "$case_dir")" "parse-fails: the recorded read must be graded against both sources' ids"
@@ -651,18 +653,19 @@ SH
 }
 
 rr_failing_parse() {  # <case_dir> <legacy|canonical>: that criteria parse of a text holding LIVE fails before it finishes
-  cat > "$1/fakebin/awk" <<SH
+  local real_py; real_py=$(python3 -c 'import sys; print(sys.executable)')
+  cat > "$1/fakebin/python3" <<SH
 #!/usr/bin/env bash
 case " \$* " in
-  *" idre="*)
+  *"--parse-items"*)
     text=\$(cat)
     case \$text in *LIVE*) exit 1 ;; esac
-    printf '%s\\n' "\$text" | "$(command -v awk)" "\$@"
+    printf '%s\\n' "\$text" | "$real_py" "\$@"
     exit ;;
 esac
-exec "$(command -v awk)" "\$@"
+exec "$real_py" "\$@"
 SH
-  chmod +x "$1/fakebin/awk"
+  chmod +x "$1/fakebin/python3"
 }
 
 test_a_sole_unreadable_source_holds_naming_its_cause() {
@@ -676,7 +679,7 @@ test_a_sole_unreadable_source_holds_naming_its_cause() {
     esac
     rr_failing_parse "$case_dir" "$shape"
     rr_held_naming "$case_dir" "sole-parse-fails-$shape" "contract has no DoD item ids: legacy criteria parser did not finish"
-    rm "$case_dir/fakebin/awk"
+    rm "$case_dir/fakebin/python3"
     rr_rounds "$case_dir" 1
     expect_code 1 "$(auto_calls "$case_dir")" "sole-parse-fails-$shape: the same head must be read once the parser is restored"
     expect_code "PASS $AUTO_SONNET" "$(rr_readers "$case_dir")" "sole-parse-fails-$shape: the restored read's PASS must record"
@@ -715,22 +718,23 @@ test_a_note_with_a_linked_label_is_prose_not_an_item() {
 }
 
 test_a_mandatory_items_read_cut_short_holds() {
-  local case_dir
+  local case_dir real_py
   # The read of the mandatory items stops after G1: LIVE must not drop out of the graded ids.
   case_dir=$(auto_case rr-short-read)
   auto_write_brief "$case_dir" "$(printf '### Mandatory items\n'; auto_dod_item G1 'G1 fixture item.'
     auto_dod_item LIVE 'After the merge, the default branch serves the change.')"
-  cat > "$case_dir/fakebin/awk" <<SH
+  real_py=$(python3 -c 'import sys; print(sys.executable)')
+  cat > "$case_dir/fakebin/python3" <<SH
 #!/usr/bin/env bash
 case " \$* " in
-  *" idre="*) "$(command -v awk)" "\$@" | "$(command -v awk)" '{ print } /\tG1$/ { exit }'; exit 1 ;;
+  *"--parse-items"*) "$real_py" "\$@" | "$(command -v awk)" '{ print } /\tG1$/ { exit }'; exit 1 ;;
 esac
-exec "$(command -v awk)" "\$@"
+exec "$real_py" "\$@"
 SH
-  chmod +x "$case_dir/fakebin/awk"
+  chmod +x "$case_dir/fakebin/python3"
   # A read that did not finish yields no id at all, so the no-id hold names it.
   rr_held_naming "$case_dir" short-read 'contract has no DoD item ids: legacy criteria parser did not finish'
-  rm "$case_dir/fakebin/awk"
+  rm "$case_dir/fakebin/python3"
   rr_rounds "$case_dir" 1
   expect_code 1 "$(auto_calls "$case_dir")" "short-read: the same head must be read once the read finishes"
   expect_code 'G1 LIVE' "$(rr_attempt_ids "$case_dir")" "short-read: the recorded read must be graded against both ids"
@@ -874,6 +878,104 @@ test_an_unsupported_harness_or_a_missing_skill_launches_nothing() {
   pass "an unsupported reader and a checkout without the tracked skill launch nothing; the model is burned and the next one asked"
 }
 
+test_after_merge_stage_dod_items_and_planned_parity() {
+  python3 - "$ROOT" "$TMP_ROOT" <<'PY' || fail "D2 Stage after-merge / Planned / rubric parity failed"
+import importlib.util, os, pathlib, sys
+root, tmp = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
+sys.path.insert(0, str(root / "bin"))
+import fm_review_policy as pol
+spec_ar = importlib.util.spec_from_file_location("fm_ar_mod", root / "bin" / "fm-pr-auto-review.py")
+ar_mod = importlib.util.module_from_spec(spec_ar); spec_ar.loader.exec_module(ar_mod)
+
+sha = "a" * 40
+d = tmp / "d2-parity"; d.mkdir(parents=True, exist_ok=True)
+good_rep = d / "good.md"
+good_rep.write_text(
+    f"VERDICT: PASS head={sha}\nDoD D1: Passed - ok\nDoD D2: Planned - post-merge\n"
+    "loosens a deny or allow list: no\nwidens what a guard permits: no\n"
+    "touches customer data, billing or spend: no\nProtected class: yes - irreversible migration\nVERDICT: PASS\n",
+    encoding="utf-8",
+)
+manifest = [{"id": "D1", "tier": "mandatory", "stage": "now"}, {"id": "D2", "tier": "mandatory", "stage": "after-merge"}]
+v1, f1, p1, pr1 = ar_mod.parse_report(good_rep, sha)
+v2, cg, _, _, f2, p2, pr2 = pol.parse_standalone_report_details(good_rep, sha, manifest, [])
+assert v1 == v2 == "PASS" and pr1 is None and pr2 is None and f1 == f2 and p1 == p2 == "yes - irreversible migration", (v1, v2, f1, f2, p1, p2)
+assert cg == {"D1": "Passed", "D2": "Planned"}, cg
+# Bare "Protected class: yes" without " - <reason>" rejected symmetrically as malformed / UNVERIFIED
+bad_rep = d / "bare-prot.md"
+bad_rep.write_text(good_rep.read_text().replace("Protected class: yes - irreversible migration", "Protected class: yes"), encoding="utf-8")
+_, _, p_bare, _ = ar_mod.parse_report(bad_rep, sha)
+vb, _, _, _, _, p_bare2, _ = pol.parse_standalone_report_details(bad_rep, sha, manifest, [])
+assert p_bare == p_bare2 == "malformed" and vb == "UNVERIFIED", (p_bare, p_bare2, vb)
+
+# RC-D2-F3b sensitivity control: reversing Stage: after-merge -> now in parse_dod_criterion_grades AND verify_mandatory_pass_grades rejects Planned
+mut_pol_path = d / "pol_mut.py"
+orig_pol = (root / "bin" / "fm_review_policy.py").read_text(encoding="utf-8")
+old_s = '        allowed = {"Passed", "Planned"} if stage == "after-merge" else {"Passed"}'
+old_v = '        allowed = ("Passed", "Planned") if stage == "after-merge" else ("Passed",)'
+assert old_s in orig_pol and old_v in orig_pol
+mut_pol_path.write_text(orig_pol.replace(old_s, '        allowed = {"Passed"}', 1).replace(old_v, '        allowed = ("Passed",)', 1), encoding="utf-8")
+sm = importlib.util.spec_from_file_location("pol_mut", mut_pol_path); m_pol = importlib.util.module_from_spec(sm); sm.loader.exec_module(m_pol)
+assert m_pol.parse_standalone_report_details(good_rep, sha, manifest, [])[0] == "UNVERIFIED", "RC-D2-F3b parser control failed"
+pol.verify_mandatory_pass_grades({"criteria_manifest": manifest}, {"D1": "Passed", "D2": "Planned"})
+try:
+    m_pol.verify_mandatory_pass_grades({"criteria_manifest": manifest}, {"D1": "Passed", "D2": "Planned"})
+    raise AssertionError("RC-D2-F3b verify_mandatory_pass_grades control failed")
+except m_pol.PolicyError: pass
+
+# RC-D2-rubric-fields single-fault control: accepting bare 'Protected class: yes' without ' - <why>' turns UNVERIFIED -> PASS
+old_pr = '    answer = re.fullmatch(r"Protected class: (yes|no) - (\\S.*)", named_lines[0]) if len(named_lines) == 1 else None'
+assert old_pr in orig_pol
+mut_pol_pr = d / "pol_mut_pr.py"
+mut_pol_pr.write_text(orig_pol.replace(old_pr, '    answer = re.fullmatch(r"Protected class: (yes|no)(?: - (\\S.*))?", named_lines[0]) if len(named_lines) == 1 else None', 1).replace('else f"yes - {answer.group(2)}"', 'else f"yes - {answer.group(2) or \'none\'}"', 1), encoding="utf-8")
+sm_pr = importlib.util.spec_from_file_location("pol_mut_pr", mut_pol_pr); m_pr = importlib.util.module_from_spec(sm_pr); sm_pr.loader.exec_module(m_pr)
+assert m_pr.parse_standalone_report_details(bad_rep, sha, manifest, [])[0] == "PASS", "RC-D2-rubric-fields control failed"
+no_trig_rep = d / "no-trig.md"
+no_trig_rep.write_text("\n".join(l for l in good_rep.read_text().splitlines() if "loosens a deny" not in l) + "\n", encoding="utf-8")
+assert pol.parse_standalone_report_details(no_trig_rep, sha, manifest, [])[0] == "UNVERIFIED", "missing trigger field must return UNVERIFIED"
+old_fc = '    ("loosens_deny_allow_list", r"loosens\\s+a\\s+deny\\s+or\\s+allow[\\s-]*list"),\n'
+assert old_fc in orig_pol
+mut_pol_fc = d / "pol_mut_fc.py"
+mut_pol_fc.write_text(orig_pol.replace(old_fc, "", 1).replace("len(facts) < 3", "len(facts) < 2", 1), encoding="utf-8")
+sm_fc = importlib.util.spec_from_file_location("pol_mut_fc", mut_pol_fc); m_fc = importlib.util.module_from_spec(sm_fc); sm_fc.loader.exec_module(m_fc)
+assert m_fc.parse_standalone_report_details(no_trig_rep, sha, manifest, [])[0] == "PASS", "dropped trigger control failed"
+
+# CV-11 missing Stage: now mandatory evidence -> INCOMPLETE / Unverified (never silent PASS), plus single-fault control:
+inc_rep = d / "incomplete-now.md"
+inc_rep.write_text(
+    f"VERDICT: INCOMPLETE head={sha}\nDoD D1: Unverified - missing Stage: now evidence (CV-11).\nDoD D2: Planned - post-merge.\n"
+    "loosens a deny or allow list: no\nwidens what a guard permits: no\ntouches customer data, billing or spend: no\nProtected class: no - CV-11.\nVERDICT: INCOMPLETE\n",
+    encoding="utf-8",
+)
+v_inc, cg_inc, _, fp_inc, _, _, _ = pol.parse_standalone_report_details(inc_rep, sha, manifest, [])
+assert v_inc == "UNVERIFIED" and cg_inc["D1"] == "Unverified" and "CV-11" in fp_inc, (v_inc, cg_inc, fp_inc)
+cheat_rep = d / "cheat-now.md"
+cheat_rep.write_text(inc_rep.read_text().replace("VERDICT: INCOMPLETE", "VERDICT: PASS"), encoding="utf-8")
+v_ch, _, _, _, _, _, _ = pol.parse_standalone_report_details(cheat_rep, sha, manifest, [])
+assert v_ch == "UNVERIFIED" and ar_mod.dod_grades(cheat_rep, {"D1": {"tier": "mandatory", "stage": "now"}, "D2": {"tier": "mandatory", "stage": "after-merge"}})[0], v_ch
+old_gp = '    if verdict == "PASS":\n        if grade_problems or len(facts) < 3 or protected in ("missing", "malformed"):'
+assert old_gp in orig_pol
+mut_pol_cv11 = d / "pol_mut_cv11.py"
+mut_pol_cv11.write_text(orig_pol.replace(old_gp, '    if verdict == "PASS":\n        if len(facts) < 3 or protected in ("missing", "malformed"):', 1), encoding="utf-8")
+sm2 = importlib.util.spec_from_file_location("pol_mut_cv11", mut_pol_cv11); m_pol2 = importlib.util.module_from_spec(sm2); sm2.loader.exec_module(m_pol2)
+assert m_pol2.parse_standalone_report_details(cheat_rep, sha, manifest, [])[0] == "PASS", "RC-D2-cv11 control failed"
+
+# RC-D2-F3b-stg sensitivity control: dropping stage in --parse-items flattens Stage: after-merge -> now
+orig_cc = (root / "skills" / "define-done-and-grading" / "scripts" / "check_contract.py").read_text(encoding="utf-8")
+old_emit = '            print(f"ITEM\\t{tier}\\t{st}\\t{ident}")'
+assert old_emit in orig_cc, f"missing anchor: {old_emit!r}"
+mut_cc = d / "cc_nostg.py"
+mut_cc.write_text(orig_cc.replace(old_emit, '            print(f"ITEM\\t{tier}\\tnow\\t{ident}")', 1), encoding="utf-8")
+import subprocess
+out_ok = subprocess.check_output([sys.executable, str(root / "skills" / "define-done-and-grading" / "scripts" / "check_contract.py"), "--parse-items"],
+                                 input="- **D2** Later *(mandatory)*\n  - Stage: after-merge\n  - Basis: x.\n  - Expected: y.\n  - Verify: `true`\n  - Edge/negative: z.\n  - Evidence: log\n  - Authority: gate\n", text=True)
+out_mut = subprocess.check_output([sys.executable, str(mut_cc), "--parse-items"],
+                                  input="- **D2** Later *(mandatory)*\n  - Stage: after-merge\n  - Basis: x.\n  - Expected: y.\n  - Verify: `true`\n  - Edge/negative: z.\n  - Evidence: log\n  - Authority: gate\n", text=True)
+assert "ITEM\tmandatory\tafter-merge\tD2" in out_ok and "ITEM\tmandatory\tafter-merge\tD2" not in out_mut, (out_ok, out_mut)
+PY
+  pass "D2 Stage: after-merge Planned acceptance, PR/standalone rubric parity, and RC-D2-F3b/F3b-stg controls verified"
+}
+
 test_read_only_reviewer_omits_bash_and_rejects_shell_tool_calls() {
   local case_dir sha pack_dir out rc argv omp_argv
   # 1. Verify Omp launch argv omits bash from --tools.
@@ -950,6 +1052,7 @@ review_runner_test_cases=(
   test_agy_and_dsh_readers_verify_receipts_and_served_models
   test_skill_receipt_sha256_is_emitted_verified_and_checked_on_pass
   test_an_unsupported_harness_or_a_missing_skill_launches_nothing
+  test_after_merge_stage_dod_items_and_planned_parity
   test_read_only_reviewer_omits_bash_and_rejects_shell_tool_calls
 )
 fm_test_run_cases "${review_runner_test_cases[@]}" -- "$@"

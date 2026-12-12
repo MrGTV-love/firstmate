@@ -14,6 +14,29 @@
 # shellcheck source=tests/fm-pr-merge-helpers.sh
 . "$(dirname "${BASH_SOURCE[0]}")/fm-pr-merge-helpers.sh"
 
+pty_pr_merge() {
+  local saved=$PR_MERGE wrapper="$TMP_ROOT/.pty-pr-merge-forges.py" rc=0
+  if [ ! -x "$wrapper" ]; then
+    cat > "$wrapper" <<'PY'
+#!/usr/bin/env python3
+import os, pty, subprocess, sys
+master, slave = pty.openpty()
+try:
+    proc = subprocess.Popen([os.environ["FM_PTY_REAL_PR_MERGE"], *sys.argv[1:]], stdin=slave)
+    os.close(slave); slave = -1; rc = proc.wait()
+finally:
+    if slave >= 0: os.close(slave)
+    os.close(master)
+raise SystemExit(rc)
+PY
+    chmod +x "$wrapper"
+  fi
+  PR_MERGE="$wrapper"
+  FM_PTY_REAL_PR_MERGE="$saved" run_pr_merge "$@" || rc=$?
+  PR_MERGE=$saved
+  return "$rc"
+}
+
 # A bundled short-option cluster carries -R without ever being exactly -R, and
 # both CLIs expand it one character at a time, so the guard has to read the
 # whole cluster. On GitLab that redirect names an instance, not only a
@@ -72,7 +95,7 @@ test_bundled_repo_override_args_refuse_before_recording() {
   case_dir=$(make_case bundled-delete-attended)
   mkdir -p "$case_dir/wt"
   add_gh_mocks "$case_dir" bcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbc
-  run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/8 --attended-override -- -d \
+  pty_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/8 --attended-override -- -d \
     > "$case_dir/stdout" 2> "$case_dir/stderr" \
     || fail "bundled-delete-attended: attended override should merge"
   assert_logged_gh_merge "$case_dir" 8 example/repo --squash -d
@@ -217,7 +240,7 @@ test_gitlab_extra_args_forwarded() {
 
   case_dir=$(make_gitlab_case gitlab-extra-args-attended)
   rc=0
-  run_pr_merge "$case_dir" task-x1 "$MR_URL" --attended-override -- --remove-source-branch \
+  pty_pr_merge "$case_dir" task-x1 "$MR_URL" --attended-override -- --remove-source-branch \
     > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
   expect_code 0 "$rc" "gitlab-extra-args-attended: attended override should merge"
   merge_line=$(glab_merge_line "$case_dir/glab.log")

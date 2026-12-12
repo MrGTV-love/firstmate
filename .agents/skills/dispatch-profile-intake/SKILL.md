@@ -21,8 +21,8 @@ Run `bin/fm-dispatch-resolve.sh <brief>` directly on the scaffolded brief in the
 
 ## A program's own model roles
 
-An ordinary request whose command runs its own model stages, such as a Backpass analysis, consolidation, or proposal pass, is the same intake boundary, not a fleet dispatch.
-For each role the invoked command can reach, classify its reasoning class from the work, resolve current eligible candidates through the catalog, and derive effort by the [model-and-effort precedence](../harness-adapters/references/common/model-and-effort.md); apply the candidate accounting, class preservation, and actionable-error discipline above, with the catalog standing in for a profile array.
-Load `quota-array-dispatch` for application intake, then require the program's launch path to invoke `bin/fm-application-roles.py` before its first model effect; the [application model-role contract](../../../docs/configuration.md#application-model-roles) owns that handoff, stage inheritance, and per-run provenance.
-Do not run a command that lacks this integration, including a private judge script.
+For a program's own model stages, run the integrated command directly, without preparing model choices or quota evidence.
+The [application model-role contract](../../../docs/configuration.md#application-model-roles) requires the command to invoke `bin/fm-application-roles.py` for fresh automatic selection from pending work requirements before any model probe or call.
+Use only integrated callers, including for Backpass and private judges; worker and review profiles or a previous result cannot authorize a run.
+On refusal, correct the reported problem and rerun the original command.
 A stage the program documents as fail-soft is its own accommodated outcome, not evidence that the selection failed; re-selection needs genuine refusal evidence instead.

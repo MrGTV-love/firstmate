@@ -30,14 +30,14 @@ case "$1" in --json) cat "$FM_HOME/fallback";; '') cat "$FM_HOME/toon";; *) exit
     def catalog(name, *ids):
         (home / (name + '.json')).write_text(json.dumps({'models':[{'id':x} for x in ids]}))
 
-    def check(request, error=None):
+    def check(request, error=None, expected=None):
         proc = subprocess.run([str(resolver)], input=json.dumps(request), capture_output=True, text=True, env=env)
         if error:
             assert proc.returncode and not proc.stdout and error in proc.stderr, (error,proc)
             return
         assert proc.returncode == 0, proc.stderr
         receipt = json.loads(proc.stdout)
-        assert receipt['roles'] == request['roles']
+        assert receipt['roles'] == (expected or roles), receipt
         return receipt
 
     panel = {'first':{'agent':'claude','model':'claude-sonnet-8-1[1m]','effort':'high'},
@@ -47,12 +47,16 @@ case "$1" in --json) cat "$FM_HOME/fallback";; '') cat "$FM_HOME/toon";; *) exit
     rules = home / 'config/crew-dispatch.json'
     rules.write_text(json.dumps({'rules':[{'when':'Isolated independent quality review','use':profiles}]}))
     check({'roles':dict(zip(panel, profiles))}, 'dispatch profile')
-    check({'roles':panel}, 'application intake')
-    rules.unlink()
-    roles = {k:dict(v,reasoning='powerful',effortSource='explicit') for k,v in panel.items()}
-    request = {'roles': roles}
-    catalog('teamclaude','claude-sonnet-8-1','claude-opus-9')
-    catalog('agy','gemini-8-neon-xhigh')
+    check({'requirements':panel}, 'dispatch profile')
+    roles = {k:dict(v,reasoning='powerful',effortSource='application') for k,v in panel.items()}
+    check({'requirements':roles}, 'dispatch profile')
+    specs = {'first':dict(agent='claude',tiers=['sonnet'],context='[1m]',effort='high'),
+             'second':dict(agent='agy',tiers=['neon'],effort='xhigh')}
+    for spec in specs.values():
+        spec.update(reasoning='powerful',effortSource='application')
+    request = {'requirements': specs}
+    catalog('teamclaude','claude-sonnet-8-1','claude-sonnet-8-1[1m]','claude-opus-9')
+    catalog('agy','gemini-8-neon-xhigh','gemini-8-neon','gemini-9-neon-preview')
     pool = {'accounts':[{'type':'oauth','provider':'anthropic','status':'active','disabled':False,
                          'quota':{'unifiedStatus':'allowed','unified7d':0.4}}], 'blockedModels':[]}
     (home / 'pool').write_text(json.dumps(pool))
@@ -73,12 +77,21 @@ attention[0]:
     assert facts['first']['capacity']['provider'] == 'teamclaude'
     assert facts['second']['capacity']['bounds'][0]['spendPriority'] == 1.1
     check(receipt, 'saved proof')
+    rules.unlink()
+    check(request)
+    assert facts['second']['effectiveEffort'] == 'xhigh'
     env['TEST_VERSION']='0.0.1'
     check(request, 'version')
     del env['TEST_VERSION']
-    check({'roles':{'second':dict(roles['second'],effort='high')}},'Gemini effort')
-    check({'roles':{'first':dict(roles['first'],effort='')}},'incomplete')
-    check({'roles':{'first':dict(roles['first'],model='openrouter/other')}},'unsupported')
+    def invalid(error, **change):
+        check({'requirements':{'second':dict(specs['second'],**change)}},error)
+    invalid('Gemini effort',effort='max')
+    invalid('incomplete',effort='')
+    invalid('unsupported',agent='openrouter')
+    invalid('reasoning class',agent='omp',tiers=['luna'])
+    invalid('dispatch profile',model=panel['second']['model'])
+    invalid('distinct',tiers=['neon','neon'])
+    check(dict(request,horizonSeconds=True),'positive integer')
     quota.write_text(toon.replace('gemini,45','gemini,0'))
     check(request,'exhausted')
     quota.write_text('malformed')
@@ -117,6 +130,55 @@ attention[0]:
     pool['accounts'][0]['quota']['unified7d']=1
     (home / 'pool').write_text(json.dumps(pool))
     check(request,'TeamClaude subscription quota')
+    pool['accounts'][0]['quota']['unified7d']=0.2
+    (home / 'pool').write_text(json.dumps(pool))
+    # Independent named windows, with a common bounding Gemini window.
+    a, b = panel['second']['model'], 'gemini-8-carbon-xhigh'
+    catalog('agy',b,a,'gemini-7-carbon-xhigh')
+    alternatives = {'requirements':{'judge':dict(specs['second'],tiers=['neon','carbon'])}}
+    def compete(p, q, winner, remaining=50, product=None):
+        bounds = [('model:'+a,p,remaining),('model:'+b,q,60)]
+        if product is not None:
+            bounds.append(('product:'+b,product,60))
+        extra = ''.join(f'  agy,default,{scope},{r},{s},through_reset,established,weekly,later\n'
+                        for scope,s,r in bounds)
+        quota.write_text(toon.replace('quota[3]', f'quota[{3+len(bounds)}]').replace('exhaustion',extra+'exhaustion'))
+        if not winner:
+            provider['quotaSemantics']['effectiveAvailability'] = [row] + [
+                dict(row,scope=scope,selection={'spendPriority':s},effectivePercentRemaining=r)
+                for scope,s,r in bounds]
+            fallback()
+            check(alternatives,'no unique eligible')
+            assert (home/'calls').read_text().splitlines()[-2:] == ['default','--json']
+            return
+        receipt = check(alternatives,expected={'judge':dict(roles['second'],model=winner)})
+        candidates = receipt['evidence']['roles']['judge']['candidates']
+        assert {c['model'] for c in candidates} == {a,b}
+        assert receipt['evidence']['quotaSource'] == 'quota-axi'
+        if not remaining:
+            assert any(c['model']==a and 'exhausted' in c['rejected'] for c in candidates)
+    compete(2,1,a)
+    compete(1,2,b)
+    compete(2,1,b,remaining=0)
+    compete(1,1,None)
+    compete(2,3,None,product=4)
+    compete(2,3,b,product=3)
+    # A measured priority does not establish a finite completion runway.
+    projected = '''exhaustion[1]{provider,accountKey,scope,usableRunwaySeconds,projectedExhaustedAt,limitingWindowId}:
+  agy,default,gemini,60,later,weekly'''
+    quota.write_text(toon.replace('through_reset','projected_exhaustion',1).replace('exhaustion[0]:',projected))
+    row['runway'] = {'status':'projected_exhaustion','projectionConfidence':'established','usableRunwaySeconds':60}
+    provider['quotaSemantics']['effectiveAvailability'] = [row]
+    fallback()
+    check(dict(request,horizonSeconds=61),'runway')
+    check(dict(request,horizonSeconds=60))
+    assert (home/'calls').read_text().splitlines()[-2:] == ['default','--json']
+    quota.write_text(toon)
+    catalog('agy','gemini-8-neon')
+    bare = dict(specs['second'],effort='high')
+    check({'requirements':{'second':bare}},expected={'second':dict(roles['second'],model='gemini-8-neon',effort='high')})
+    catalog('agy','gemini-8-neon-xhigh','gemini-8.0-neon-xhigh','gemini-8-0-neon-xhigh')
+    check(request,'ambiguous current')
     catalog('agy','gemini-8-neon-xhigh','gemini-9-neon-high')
     check(request,'superseded')
     catalog('agy','gemini-8-neon-xhigh')

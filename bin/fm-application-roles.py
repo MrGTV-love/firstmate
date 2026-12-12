@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""Admit a complete set of application roles immediately before launch.
+"""Resolve pending application roles immediately before launch.
 
-Usage: fm-application-roles.py < request.json
-Input: {"roles": {"ROLE": {"agent": "omp", "model": "openai-codex/ID",
-        "effort": "high", "effortSource": "explicit", "reasoning": "powerful"}}}
-Optional horizonSeconds is required for a projected exhaustion window.
-The caller owns role reachability, classification and program-specific effort.
-Submit one final choice per role, not a list of worker or review candidates.
-Only exit 0 returns the complete roles and their per-run evidence. Never reuse
-an earlier result; no files, approval tokens or ambient defaults are consumed.
+Usage: fm-application-roles.py < requirements.json
+Input: {"requirements":{"ROLE":{"agent":"omp","tiers":["sol"],"effort":"high",
+        "effortSource":"application","reasoning":"powerful"}}}
+Callers specify acceptable same-class tiers, not a release or dispatch profile.
+Agents: omp (subscription GPT), agy (Gemini), claude (TeamClaude, optional
+"context":"[1m]"). reasoning: powerful or fast. effortSource: application or
+explicit. Optional top-level horizonSeconds is required for projected runway.
+Only exit 0 returns all roles and current decision evidence. Never replay it.
 """
 import json
 import math
@@ -46,48 +46,70 @@ def read_json(*args, data=""):
     return json.loads(run(*args, data=data), object_pairs_hook=unique)
 
 
-# Use the same identity parser as the worker freshness check. A newer other
-# tier is not a substitute; aliases and an empty listing never prove support.
-CURRENT = '''include "fm-model-family";
-    ($model | parse) as $want |
-    [.models[] | (.resolved_id // .id) | parse |
-        select(if $agent == "omp" then .unadorned and .variant == ""
-               else (.variant // "" | test("preview|experimental|exp|latest") | not) end) | .raw] as $ids |
-    ($want.version | length) > 0 and
-    any($ids[]; . == $model or ($agent == "claude" and . == ($model | sub("\\\\[1m\\\\]$"; "")))) and
-    all($ids[] | parse; .prov != $want.prov or .family != $want.family or
-        .tier != $want.tier or .version <= $want.version)
-'''
+# Route ownership is fixed by the application adapters, not by worker profiles.
+ROUTES = {
+    "omp": ("omp", "openai-codex", "gpt"),
+    "agy": ("agy", "", "gemini"),
+    "claude": ("teamclaude", "", "claude"),
+}
+PARSE = '''include "fm-model-family";
+    [.models[] | (.resolved_id // .id) | parse | select(.version != [])]'''
 
 
-def check_model(role, selection, catalogs):
-    if not isinstance(selection, dict) or set(selection) != {"agent", "model", "effort", "effortSource", "reasoning"}:
-        raise AdmissionError(f"{role}: expected application intake, not a dispatch profile")
-    agent, model = selection["agent"], selection["model"]
-    if not all(isinstance(v, str) and v and not any(c.isspace() for c in v) for v in selection.values()):
-        raise AdmissionError(f"{role}: incomplete role selection")
-    if selection["reasoning"] not in ("fast", "powerful") or selection["effortSource"] not in ("explicit", "application"):
-        raise AdmissionError(f"{role}: missing reasoning class or effort source")
-    # Backpass validates OMP effort with its own adapter's accepted set.
-    if agent != "omp" and selection["effort"] not in ("low", "medium", "high", "xhigh", "max"):
-        raise AdmissionError(f"{role}: supply an effective application effort")
-    catalog = {"omp": "omp", "agy": "agy", "claude": "teamclaude"}.get(agent)
-    prefix = {"omp": "openai-codex/", "agy": "gemini-", "claude": "claude-"}.get(agent)
-    if not catalog or not model.startswith(prefix) or ":" in model or "/" in model[len(prefix):]:
-        raise AdmissionError(f"{role}: unsupported application route")
-    if agent == "agy":
-        suffix = re.search(r"-(low|medium|high|xhigh|max)$", model)
-        if (suffix and suffix[1] != selection["effort"]) or (not suffix and selection["effort"] not in ("low", "medium", "high")):
-            raise AdmissionError(f"{role}: Gemini effort must match the advertised model or a supported effort flag")
+def requirements(spec):
+    fields = {"agent", "tiers", "effort", "effortSource", "reasoning"}
+    if not isinstance(spec, dict) or set(spec) - {"context"} != fields:
+        raise AdmissionError("expected work requirements, not a model or dispatch profile")
+    agent, tiers = spec["agent"], spec["tiers"]
+    if agent not in ROUTES or ("context" in spec and (agent != "claude" or spec["context"] != "[1m]")):
+        raise AdmissionError("unsupported application route or context")
+    if (not isinstance(tiers, list) or not tiers or
+            not all(isinstance(t, str) and re.fullmatch(r"[a-z][a-z0-9-]*", t) for t in tiers)
+            or len(set(tiers)) != len(tiers)):
+        raise AdmissionError("supply distinct catalog tiers")
+    if spec["reasoning"] not in ("fast", "powerful") or spec["effortSource"] not in ("explicit", "application"):
+        raise AdmissionError("missing reasoning class or effort source")
+    # The program owns the class assignment for its allowed tiers. Backpass
+    # additionally defines Luna as fast and other GPT tiers as powerful.
+    if agent == "omp" and any((t == "luna") != (spec["reasoning"] == "fast") for t in tiers):
+        raise AdmissionError("incompatible Backpass reasoning class")
+    levels = ("off", "auto", "low", "high", "max") if agent == "omp" else ("low", "medium", "high", "xhigh", "max")
+    if spec["effort"] not in levels:
+        raise AdmissionError("incomplete or unsupported application effort")
+    return {key: spec[key] for key in ("agent", "effort", "effortSource", "reasoning")}
+
+
+def discovery(spec, catalogs):
+    agent = spec["agent"]
+    catalog, provider, family = ROUTES[agent]
     if catalog not in catalogs:
-        catalogs[catalog] = run(BIN / "fm-model-index.sh", "catalog", catalog, "--active")
-    # Check retired selectors even when an export includes one.
-    run(BIN / "fm-model-index.sh", "check", agent, model)
-    current = read_json("jq", "-L", str(BIN), "--arg", "model", model, "--arg", "agent", agent,
-                        CURRENT, data=catalogs[catalog])
-    if current is not True:
-        raise AdmissionError(f"{role}: model absent or superseded in {catalog} catalog; repeat intake")
-    return catalog
+        data = run(BIN / "fm-model-index.sh", "catalog", catalog, "--active")
+        catalogs[catalog] = read_json("jq", "-L", str(BIN), PARSE, data=data)
+    for tier in spec["tiers"]:
+        stable = [m for m in catalogs[catalog]
+                  if (m["prov"], m["family"], m["tier"]) == (provider, family, tier)
+                  and m["raw"].startswith((provider + "/" if provider else "") + family + "-")
+                  and ":" not in m["raw"] and m["ctx"] in ("", spec.get("context", ""))
+                  and (agent != "omp" or m["unadorned"])
+                  and (not m["variant"] or agent == "agy" and m["variant"] in ("low", "medium", "high", "xhigh", "max"))]
+        if not stable:
+            yield {"tier": tier, "rejected": f"no stable {tier} release in {catalog} catalog"}
+            continue
+        latest = max(m["version"] for m in stable)
+        current = [m for m in stable if m["version"] == latest]
+        if agent == "agy":
+            effort = spec["effort"]
+            current = [m for m in current if m["variant"] == effort and m["raw"].endswith("-" + effort)] or [
+                m for m in current if not m["variant"] and effort in ("low", "medium", "high")]
+        ids = {m["raw"].removesuffix("[1m]") + spec.get("context", "") for m in current}
+        if not ids:
+            yield {"tier": tier, "rejected": "Gemini effort unavailable on current release; older releases superseded"}
+            continue
+        if len(ids) != 1:
+            raise AdmissionError(f"ambiguous current {tier} releases: {sorted(ids)}")
+        model = ids.pop()
+        run(BIN / "fm-model-index.sh", "check", agent, model)
+        yield {"tier": tier, "model": model}
 
 
 def number(value):
@@ -129,8 +151,28 @@ def snapshot(*flags):
     return read_json(BIN / "fm-quota-choose.sh", "--normalize", data=raw)
 
 
-def check_quota(selection, snapshots, horizon):
-    agent, model = selection["agent"], selection["model"]
+def ambiguous(snapshot, candidates):
+    priorities = []
+    for candidate in candidates:
+        if "model" not in candidate:
+            continue
+        rows = gemini_rows(snapshot, candidate["model"])
+        if any(r.get("effectivePercentRemaining") == 0 or r.get("runway", {}).get("status") == "exhausted_now"
+               for r in rows):
+            continue
+        # Normalized TOON retains the projection status, but not its seconds
+        # or confidence. A finite window needs those facts before admission.
+        if not rows or any(r["status"] != "known" or r["runway"]["status"] != "through_reset"
+                           or not number(r.get("selection", {}).get("spendPriority")) for r in rows):
+            return True
+        named = [r for r in rows if r["scope"].startswith(("model:", "product:"))]
+        priorities.append({r["selection"]["spendPriority"] for r in named})
+    if len(priorities) < 2:
+        return False
+    return any(len(p) != 1 for p in priorities) or len(set.union(*priorities)) != len(priorities)
+
+
+def check_quota(agent, model, snapshots, horizon):
     if agent == "omp":
         pool = read_json(BIN / "fm-dispatch-capacity.sh", "--harness", agent, "--model", model, "--json")
         if pool["status"] != "usable":
@@ -138,13 +180,11 @@ def check_quota(selection, snapshots, horizon):
         return {"provider": "openai-codex", "pool": pool, "spendPriority": None, "runway": "unknown"}
     if agent == "claude":
         return team_capacity(model)
+
     rows = gemini_rows(snapshots[0], model)
     if any(row.get("effectivePercentRemaining") == 0 or row.get("runway", {}).get("status") == "exhausted_now" for row in rows):
         raise AdmissionError("Gemini quota exhausted")
-    if not rows or any(row["status"] != "known" or row["runway"]["status"] != "through_reset"
-                       or not number(row.get("selection", {}).get("spendPriority")) for row in rows):
-        if len(snapshots) == 1:
-            snapshots.append(snapshot("--json"))
+    if len(snapshots) > 1:
         resolved = gemini_rows(snapshots[1], model)
         if {r["scope"] for r in rows} - {r["scope"] for r in resolved}:
             raise AdmissionError("missing Gemini quota for a previously reported scope")
@@ -158,39 +198,78 @@ def check_quota(selection, snapshots, horizon):
         enough = runway.get("status") == "through_reset" or (
             runway.get("status") == "projected_exhaustion" and runway.get("projectionConfidence") == "established"
             and horizon is not None and number(seconds) and seconds >= horizon)
-        if row["status"] != "known" or row["effectivePercentRemaining"] <= 0 or not enough:
+        remaining = row.get("effectivePercentRemaining")
+        if row["status"] != "known" or not number(remaining) or not 0 < remaining <= 100 or not enough:
             raise AdmissionError("Gemini quota exhausted or runway not established for this run")
-        evidence.append({"scope": row["scope"], "remaining": row["effectivePercentRemaining"],
+        evidence.append({"scope": row["scope"], "remaining": remaining,
                          "runway": runway["status"], "seconds": seconds,
                          "spendPriority": row.get("selection", {}).get("spendPriority")})
-    return {"provider": "agy", "bounds": evidence}
+    # Every bound vetoes. Only comparable named windows discriminate models;
+    # shared provider economics never stand in for missing model economics.
+    named = [b for b in evidence if b["scope"].startswith(("model:", "product:"))]
+    priorities = {b["spendPriority"] for b in named or evidence}
+    priority = next(iter(priorities)) if len(priorities) == 1 else None
+    return {"provider": "agy", "accountKey": "default", "bounds": evidence,
+            "named": bool(named), "spendPriority": priority if number(priority) else None}
+
+
+def selection(candidates):
+    viable = [c for c in candidates if "capacity" in c]
+    if len(viable) == 1:
+        return viable[0]
+    # An unresolved window is not a veto. Dropping an incomparable contender
+    # would turn missing or contradictory evidence into a win for its peer.
+    if not viable or any(not c["capacity"].get("named") or not number(c["capacity"]["spendPriority"])
+                         for c in viable):
+        return None
+    best = max(c["capacity"]["spendPriority"] for c in viable)
+    winners = [c for c in viable if c["capacity"]["spendPriority"] == best]
+    return winners[0] if len(winners) == 1 else None
 
 
 def resolve(request):
-    if not isinstance(request, dict) or set(request) - {"roles", "horizonSeconds"}:
-        raise AdmissionError("expected application roles only; no worker profile or saved proof")
-    roles = request.get("roles")
-    if not isinstance(roles, dict) or not roles or not all(re.fullmatch(r"[a-zA-Z][a-zA-Z0-9_-]*", r) for r in roles):
+    if not isinstance(request, dict) or set(request) - {"requirements", "horizonSeconds"}:
+        raise AdmissionError("expected application requirements only; no dispatch profile or saved proof")
+    specs = request.get("requirements")
+    if not isinstance(specs, dict) or not specs or not all(re.fullmatch(r"[a-zA-Z][a-zA-Z0-9_-]*", r) for r in specs):
         raise AdmissionError("supply a nonempty mapping of application roles")
     horizon = request.get("horizonSeconds")
     if horizon is not None and (type(horizon) is not int or horizon <= 0):
         raise AdmissionError("horizonSeconds must be a positive integer")
     started = datetime.now(timezone.utc).isoformat()
+    roles = {role: requirements(spec) for role, spec in specs.items()}
     catalogs, evidence = {}, {}
-    for role, selection in roles.items():
-        catalog = check_model(role, selection, catalogs)
-        evidence[role] = {"discovery": f"fm-model-index.sh catalog {catalog} --active", "current": selection["model"]}
+    for role, spec in specs.items():
+        catalog = ROUTES[spec["agent"]][0]
+        evidence[role] = {"discovery": f"fm-model-index.sh catalog {catalog} --active",
+                          "requested": spec, "candidates": list(discovery(spec, catalogs))}
     try:
         run("bash", "-c", '. "$1" && fm_quota_axi_compatible', "_", BIN / "fm-quota-axi-lib.sh")
     except AdmissionError as exc:
         raise AdmissionError("quota-axi version unavailable or below the required floor") from exc
     snapshots = [snapshot()]
+    if any(spec["agent"] == "agy" and ambiguous(snapshots[0], evidence[role]["candidates"])
+           for role, spec in specs.items()):
+        snapshots.append(snapshot("--json"))
     capacities = {}
-    for role, selection in roles.items():
-        key = selection["agent"], selection["model"]
-        if key not in capacities:
-            capacities[key] = check_quota(selection, snapshots, horizon)
-        evidence[role]["capacity"] = capacities[key]
+    for role, result in roles.items():
+        agent = result["agent"]
+        candidates = evidence[role]["candidates"]
+        for candidate in candidates:
+            if "model" not in candidate:
+                continue
+            key = agent, candidate["model"]
+            if key not in capacities:
+                try:
+                    capacities[key] = {"capacity": check_quota(*key, snapshots, horizon)}
+                except AdmissionError as exc:
+                    capacities[key] = {"rejected": str(exc)}
+            candidate.update(capacities[key])
+        winner = selection(candidates)
+        if not winner:
+            raise AdmissionError(f"{role}: no unique eligible candidate: {json.dumps(candidates)}")
+        result["model"] = winner["model"]
+        evidence[role].update(current=winner["model"], capacity=winner["capacity"], effectiveEffort=result["effort"])
     return {"roles": roles, "evidence": {"started": started, "catalogSource": os.environ.get("FM_MODEL_CATALOG_DIR", "live"),
             "quotaSource": "quota-axi" if len(snapshots) == 1 else "quota-axi then --json", "roles": evidence}}
 
@@ -205,4 +284,4 @@ if __name__ == "__main__":
         print(json.dumps(resolve(json.load(sys.stdin, object_pairs_hook=unique)), allow_nan=False))
     except (ValueError, OSError, KeyError, TypeError, AttributeError, OverflowError) as exc:
         reason = str(exc) if isinstance(exc, AdmissionError) else "invalid or unavailable application input, catalog or quota evidence"
-        sys.exit(f"REFUSED: application-role-intake: {reason}; run dispatch-profile-intake and quota-array-dispatch again")
+        sys.exit(f"REFUSED: application-role-intake: {reason}; correct the evidence and rerun the command")
