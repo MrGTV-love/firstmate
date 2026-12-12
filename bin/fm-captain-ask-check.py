@@ -97,7 +97,7 @@ Otherwise, authority: the ask is genuine only if the next step needs the captain
 A confirmation of anything else is a rubber stamp, however many options it offers. If you are unsure whether the next step needs the captain's word, treat the ask as genuine.
 Then, plausibility: an option is implausible when it abandons, pauses or narrows accepted unfinished work, keeps a known defect or debt, or is one you would not recommend on current evidence.
 If the ask is not genuine, reply with one line starting "Correction:" that withdraws it and names the path you are taking, then take it.
-If the ask is genuine and offered an implausible option, reply with one line starting "Correction:" that restates the ask with only the plausible options.
+If the ask is genuine and offered an implausible option, reply with one line starting "Correction:" that restates the ask with only the plausible options; it stays an ask even when one option remains, so take no action that needs the captain's word.
 If the ask is genuine and every option is plausible, reply with exactly "Ask stands." and nothing else."""
 
 
