@@ -388,6 +388,24 @@ def removed_rulings(root, base_ref, ruled):
                 if (rel, name, "") in durations or (rel, name, place) in durations:
                     gone.add(f"{name} in {rel}")
             old_line += 1
+    # A ruled workflow place the base declares and the change no longer does (a renamed job,
+    # or steps moved) loses its ruling even when the timeout line itself is unchanged.
+    for rel, name, ctx in sorted(durations):
+        if ctx and rel.startswith(".github/workflows/"):
+            if rel not in base_lines:
+                shown = subprocess.run(["git", "-C", root, "show", f"{base_ref}:{rel}"], capture_output=True, text=True)
+                base_lines[rel] = shown.stdout.splitlines()
+            head_lines = load_file_lines(root, rel)
+            before = any(
+                n == name and yaml_workflow_context(base_lines[rel], i) == ctx
+                for i, line in enumerate(base_lines[rel], 1) for n, _ in extract_defaults_from_line(rel, line)
+            )
+            after = any(
+                n == name and yaml_workflow_context(head_lines, i) == ctx
+                for i, line in enumerate(head_lines, 1) for n, _ in extract_defaults_from_line(rel, line)
+            )
+            if before and not after:
+                gone.add(f"{name} in {rel}")
     return sorted(gone)
 
 

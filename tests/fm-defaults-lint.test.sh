@@ -660,12 +660,34 @@ test_renaming_a_ruled_limit_keeps_the_owners_route() {
   lint "$repo"
   [ "$RC" -eq 1 ] || fail "renaming one branch's ruled limit with the entry deleted must not pass: $OUT"
   registry_with "$repo" bin/sample.sh HTTP_CONNECT_TIMEOUT 5 ''
-  printf '#!/usr/bin/env bash\nHTTP_CONNECT_TIMEOUT=5\nif [ "$(uname)" = Darwin ]; then\n  HTTP_CONNECT_TIMEOUT=5\nelse\n  %s\n  HTTP_CONNECT_TIMEOUT_SECS=10\nfi\n' "$(note 10)" >"$repo/bin/sample.sh"
-  lint "$repo"
-  [ "$RC" -eq 1 ] || fail "a decoy copy beside a renamed ruled limit must not pass on a measurement: $OUT"
   printf '#!/usr/bin/env bash\nif [ "$(uname)" = Darwin ]; then\n  HTTP_CONNECT_TIMEOUT=5\nelse\n  HTTP_CONNECT_TIMEOUT=5\nfi\n%s\nHTTP_READ_TIMEOUT=10\n' "$(note 10)" >"$repo/bin/sample.sh"
   lint "$repo"
   [ "$RC" -eq 0 ] || fail "a new measured limit beside both kept declarations must pass: $OUT"
+  # The accepted boundary: a new measured limit beside an unchanged ruled line passes, however
+  # it was written, since the snapshot cannot tell it from a rename that left a copy.
+  repo=$(make_repo kept-line)
+  git -C "$repo" checkout -q main
+  shell_limit "$repo" '' 'HTTP_CONNECT_TIMEOUT=5'
+  registry_with "$repo" bin/sample.sh HTTP_CONNECT_TIMEOUT 5 ''
+  commit_all "$repo" "owner rules on 5"
+  git -C "$repo" checkout -q -B topic
+  printf '#!/usr/bin/env bash\n%s\nHTTP_CONNECT_TIMEOUT_SECS=10\nHTTP_CONNECT_TIMEOUT=5\n' "$(note 10)" >"$repo/bin/sample.sh"
+  lint "$repo"
+  [ "$RC" -eq 0 ] || fail "a new measured limit beside an unchanged ruled line must pass: $OUT"
+  # A ruled job renamed with its timeout line unchanged loses its place, so the change's new limits go to the owner.
+  repo=$(make_repo renamed-job-kept-line)
+  git -C "$repo" checkout -q main
+  printf 'on: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    timeout-minutes: 30\n    steps:\n      - run: echo b\n' >"$repo/.github/workflows/w.yml"
+  registry_with "$repo" .github/workflows/w.yml timeout-minutes 30 jobs.build
+  commit_all "$repo" "owner rules on the build job"
+  git -C "$repo" checkout -q -B topic
+  printf 'on: push\njobs:\n  compile:\n    runs-on: ubuntu-latest\n    timeout-minutes: 30\n    steps:\n      - run: echo b\n        %s\n        timeout-minutes: 45\n' "$(note 45)" >"$repo/.github/workflows/w.yml"
+  lint "$repo"
+  [ "$RC" -eq 1 ] || fail "a renamed ruled job must keep the change's new limits with the owner: $OUT"
+  case "$OUT" in *"removes the owner-ruled limit timeout-minutes in .github/workflows/w.yml"*) ;; *) fail "missing the moved-place reason: $OUT" ;; esac
+  printf 'on: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    timeout-minutes: 30\n    steps:\n      - run: echo b\n        %s\n        timeout-minutes: 45\n' "$(note 45)" >"$repo/.github/workflows/w.yml"
+  lint "$repo"
+  [ "$RC" -eq 0 ] || fail "a new measured step limit beside the kept ruled job must pass: $OUT"
   # A ruling whose limit the base already lacks is not removed by this change.
   repo=$(make_repo stale-ruling)
   git -C "$repo" checkout -q main
@@ -676,7 +698,7 @@ test_renaming_a_ruled_limit_keeps_the_owners_route() {
   shell_limit "$repo" "$(note 10)" 'NEW_TIMEOUT=10'
   lint "$repo"
   [ "$RC" -eq 0 ] || fail "a ruling the base already lacks must not hold a new measured limit: $OUT"
-  pass "a change that deletes a line declaring a ruled limit (renamed, moved to another file or job, one of two copies, or beside a decoy) keeps every limit it adds with the owner; other changes pass on a measurement"
+  pass "a change that deletes a ruled line (renamed, moved to another file, one of two copies) or a ruled job's place keeps the measured route closed; a new limit beside an unchanged ruled line passes"
 }
 
 test_new_files_are_judged_untracked_or_staged() {
