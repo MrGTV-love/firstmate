@@ -29,6 +29,7 @@ fm-spawn-acquisition-cleanup.test.sh
 fm-spawn-batch.test.sh
 fm-spawn-compact-adviser-disable-remote.test.sh
 fm-spawn-compact-adviser-disable.test.sh
+fm-spawn-custody-adapter.test.sh
 fm-spawn-dispatch-profile.test.sh
 fm-spawn-dispatch-record.test.sh
 fm-spawn-git-hook-carrier.test.sh

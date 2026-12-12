@@ -644,30 +644,59 @@ else:
     sa_sub.unlink(); sa_sub.write_text("# replaced in slot A\n", encoding="utf-8")
 assert sb_sub.read_text(encoding="utf-8") == orig_bytes and seed_sub.read_text(encoding="utf-8") == orig_bytes
 
+def gh_shim_script(db_path):
+    return (
+        f"#!/usr/bin/env {sys.executable}\nimport json, pathlib, sys\n"
+        f"db = json.loads(pathlib.Path({str(db_path)!r}).read_text()); args = sys.argv[1:]\n"
+        "if args[:2] == ['api', 'graphql']:\n"
+        "    num = next(a.split('=', 1)[1] for a in args if a.startswith('num='))\n"
+        "    e = db.get(str(num))\n"
+        "    if not e: print(json.dumps({'data':{'repository':{'pullRequest':{'state':'OPEN'}}}})); sys.exit(0)\n"
+        "    cs = [{'commit':{'oid':o,'committedDate':'2026-01-01T00:00:00Z'}} for o in e['commits']]\n"
+        "    tl = [{'__typename':'PullRequestCommit','commit':{'oid':o,'committedDate':'2026-01-01T00:00:00Z'}} for o in e['commits']] + [{'__typename':'MergedEvent','createdAt':'2026-01-02T00:00:00Z','commit':{'oid':e['mc']}}]\n"
+        "    print(json.dumps({'data':{'repository':{'pullRequest':{'state':'MERGED','mergedAt':'2026-01-02T00:00:00Z','headRefName':e['branch'],'headRefOid':e['commits'][-1],'isCrossRepository':False,'headRepository':{'nameWithOwner':e['repo']},'mergeCommit':{'oid':e['mc']},'commits':{'pageInfo':{'hasNextPage':False},'nodes':cs},'timelineItems':{'pageInfo':{'hasNextPage':False},'nodes':tl}}}}})); sys.exit(0)\n"
+        "if len(args) >= 2 and args[0] == 'api' and '/pulls/' in args[1]:\n"
+        "    e = db.get(args[1].rsplit('/', 1)[-1]); print(json.dumps({'merged': bool(e), 'merge_commit_sha': e['mc'] if e else None})); sys.exit(0)\n"
+        "sys.exit(1)\n"
+    )
+
+def make_gh_state_fixture(root_p, up_p, slug):
+    sdir, shim, merged_db = root_p / "state", root_p / "shim", root_p / "gh-merged.json"
+    sdir.mkdir(parents=True, exist_ok=True); (root_p / "data").mkdir(parents=True, exist_ok=True); shim.mkdir(parents=True, exist_ok=True)
+    merged_db.write_text("{}", encoding="utf-8")
+    (shim / "tmux").write_text("#!/bin/sh\necho 'no server running on /tmp/tmux-1000/default' >&2\nexit 1\n", encoding="utf-8"); os.chmod(shim / "tmux", 0o755)
+    (shim / "gh").write_text(gh_shim_script(merged_db), encoding="utf-8"); os.chmod(shim / "gh", 0o755)
+    return sdir, shim, merged_db, f"https://github.com/acme/{slug}.git"
+
+def write_task_meta_done(sdir, tid, rec, pr_url="", done=True):
+    lines = [f"worktree={rec.worktree_path}", f"branch={rec.branch}", f"window=fm:{tid}", "backend=tmux", "kind=ship"] + ([f"pr={pr_url}"] if pr_url else [])
+    (sdir / f"{tid}.meta").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    (sdir / f"{tid}.status").write_text("done [at=100]: finished\n" if done else "working [at=100]: busy\n", encoding="utf-8")
+
 # WSL2Ext4Adapter 0o444 hardlink isolation + sweep unlink-only mode preservation
-wsl_root = work / "c06-wsl"
-ext4_mounts = "none / ext4 rw 0 0\n"
-cwsl = WorkspaceCustody(wsl_root, str(up6))
-dead_p = subprocess.Popen([sys.executable, "-c", "pass"])
-dead_p.wait()
+wsl_root, ext4_mounts = work / "c06-wsl", "none / ext4 rw 0 0\n"
+wsl_sdir, wsl_shim, wsl_db, wsl_url = make_gh_state_fixture(work / "c06-home", up6, "c06")
+cwsl = WorkspaceCustody(wsl_root, wsl_url, config=CustodyConfig(state_dir=wsl_sdir, now_epoch=100))
+cwsl.ensure_bare_cache(); rgit(cwsl.bare_dir, "config", f"url.{up6}.insteadOf", wsl_url)
+dead_p = subprocess.Popen([sys.executable, "-c", "pass"], start_new_session=True); dead_p.wait()
 wa = cwsl.acquire("wsl-dead", holder_pid=dead_p.pid, proc_mounts_text=ext4_mounts, platform_override="linux")
-alive_p = subprocess.Popen([sys.executable, "-c", "import sys; sys.stdin.read()"], stdin=subprocess.PIPE)
+wsl_pr = "https://github.com/acme/c06/pull/1"
+write_task_meta_done(wsl_sdir, "wsl-dead", wa, wsl_pr)
+wsl_db.write_text(json.dumps({"1": {"branch": wa.branch, "repo": "acme/c06", "mc": rgit(up6, "rev-parse", "main"), "commits": [wa.base_sha]}}), encoding="utf-8")
+alive_p = subprocess.Popen([sys.executable, "-c", "import sys; sys.stdin.read()"], stdin=subprocess.PIPE, start_new_session=True)
+sv_path0 = os.environ["PATH"]; os.environ["PATH"] = f"{wsl_shim}:{sv_path0}"
 try:
     wb = cwsl.acquire("wsl-alive", holder_pid=alive_p.pid, proc_mounts_text=ext4_mounts, platform_override="linux")
+    write_task_meta_done(wsl_sdir, "wsl-alive", wb, wsl_pr)
     wb_pkg = next(pathlib.Path(wb.worktree_path).glob(".venv/lib/python*/site-packages/pkg_00/__init__.py"))
     assert (wb_pkg.stat().st_mode & 0o777) == 0o444
-    try:
-        wb_pkg.write_text("tamper\n", encoding="utf-8")
-        raise AssertionError("WSL2 0o444 hardlink must deny write")
-    except PermissionError:
-        pass
+    try: wb_pkg.write_text("tamper\n", encoding="utf-8"); raise AssertionError("WSL2 0o444 hardlink must deny write")
+    except PermissionError: pass
     out_wsl = cwsl.sweep(proc_mounts_text=ext4_mounts, platform_override="linux")
     assert "wsl-dead" in out_wsl["reclaimed_merged"] and "wsl-alive" in out_wsl["protected_active"]
-    assert not pathlib.Path(wa.worktree_path).exists()
-    assert (wb_pkg.stat().st_mode & 0o777) == 0o444, "sweep must NOT chmod surviving 0o444 hardlinks"
+    assert not pathlib.Path(wa.worktree_path).exists() and (wb_pkg.stat().st_mode & 0o777) == 0o444
 finally:
-    alive_p.kill()
-    alive_p.wait()
+    os.environ["PATH"] = sv_path0; alive_p.kill(); alive_p.wait()
 
 # verify_ready rejects wrong branch, dirty tree, missing .venv, missing .fm-slot-env.json, missing dir
 chk_slot = c6.acquire("vr-t1")
@@ -711,103 +740,61 @@ assert warm_p95_s <= 1.0, f"warm p95={warm_p95_s:.4f}s > 1.0s"
 
 # === C08 & C09: 5-mode generation custody, concurrent acquire/sweep, state/odd-shape edges ===
 up8, auth8 = make_upstream("c08")
-c8 = WorkspaceCustody(work / "c08-root", str(up8))
-live_proc = subprocess.Popen([sys.executable, "-c", "import sys; sys.stdin.read()"], stdin=subprocess.PIPE)
+sdir8, shim8, db8, url8 = make_gh_state_fixture(work / "c08-home", up8, "c08")
+c8 = WorkspaceCustody(work / "c08-root", url8, config=CustodyConfig(state_dir=sdir8, now_epoch=5000))
+c8.ensure_bare_cache(); rgit(c8.bare_dir, "config", f"url.{up8}.insteadOf", url8)
+live_proc = subprocess.Popen([sys.executable, "-c", "import sys; sys.stdin.read()"], stdin=subprocess.PIPE, start_new_session=True)
+sv_p8 = os.environ["PATH"]; os.environ["PATH"] = f"{shim8}:{sv_p8}"
+def mk_dead():
+    p = subprocess.Popen([sys.executable, "-c", "pass"], start_new_session=True); p.wait(); return p.pid
 try:
-    la = c8.acquire("t-active", holder_pid=live_proc.pid)
+    la = c8.acquire("t-active", holder_pid=live_proc.pid); write_task_meta_done(sdir8, "t-active", la)
     expect_refused(lambda: c8.acquire("t-active", holder_pid=os.getpid()), "active_lease_conflict", "cross-PID")
     expect_refused(lambda: c8.acquire("t-active"), "active_lease_conflict", "omitted holder_pid")
     expect_refused(lambda: c8.acquire("t-active", attempt_gen=2, holder_pid=os.getpid()), "active_lease_conflict", "cross-gen live")
-    # Dirty dead, unlanded dead, clean dead, squash-merged dead, multi-gen
-    kd1 = subprocess.Popen([sys.executable, "-c", "pass"]); kd1.wait()
-    ldirty = c8.acquire("t-dirty", holder_pid=kd1.pid)
-    (pathlib.Path(ldirty.worktree_path) / "scratch.txt").write_text("dirty\n", encoding="utf-8")
-
-    kd2 = subprocess.Popen([sys.executable, "-c", "pass"]); kd2.wait()
-    lunl = c8.acquire("t-unl", holder_pid=kd2.pid)
-    (pathlib.Path(lunl.worktree_path) / "work.txt").write_text("unlanded commit\n", encoding="utf-8")
-    rgit(lunl.worktree_path, "add", ".")
-    rgit(lunl.worktree_path, "commit", "-m", "unlanded work")
+    ldirty = c8.acquire("t-dirty", holder_pid=mk_dead()); ldirty.created_at = 100; c8._write_lease(ldirty)
+    write_task_meta_done(sdir8, "t-dirty", ldirty); (pathlib.Path(ldirty.worktree_path) / "scratch.txt").write_text("dirty\n", encoding="utf-8")
+    lunl = c8.acquire("t-unl", holder_pid=mk_dead()); lunl.created_at = 100; c8._write_lease(lunl)
+    write_task_meta_done(sdir8, "t-unl", lunl); (pathlib.Path(lunl.worktree_path) / "work.txt").write_text("unlanded commit\n", encoding="utf-8")
+    rgit(lunl.worktree_path, "add", "."); rgit(lunl.worktree_path, "commit", "-m", "unlanded work")
     unl_sha = rgit(lunl.worktree_path, "rev-parse", "HEAD")
-
-    kd3 = subprocess.Popen([sys.executable, "-c", "pass"]); kd3.wait()
-    lsq = c8.acquire("t-squash", holder_pid=kd3.pid)
-    (pathlib.Path(lsq.worktree_path) / "sq.txt").write_text("squash landed\n", encoding="utf-8")
-    rgit(lsq.worktree_path, "add", ".")
-    rgit(lsq.worktree_path, "commit", "-m", "squash me")
-    rgit(auth8, "fetch", str(lsq.worktree_path), f"{lsq.branch}:refs/heads/{lsq.branch}")
-    rgit(auth8, "merge", "--squash", f"refs/heads/{lsq.branch}")
-    rgit(auth8, "commit", "-m", "squash PR merged")
-    rgit(auth8, "push", "origin", "main")
-    lsq.pr_merged = True
-    c8._write_lease(lsq)
-
-    # Concurrent acquire vs sweep interleaving using _pre_lock_hook (zero sleeps!)
-    kd4 = subprocess.Popen([sys.executable, "-c", "pass"]); kd4.wait()
-    c8.acquire("t-race", holder_pid=kd4.pid)
-    ev_paused, ev_go = threading.Event(), threading.Event()
+    lsq = c8.acquire("t-squash", holder_pid=mk_dead()); (pathlib.Path(lsq.worktree_path) / "sq.txt").write_text("squash landed\n", encoding="utf-8")
+    rgit(lsq.worktree_path, "add", "."); rgit(lsq.worktree_path, "commit", "-m", "squash me"); sq_sha = rgit(lsq.worktree_path, "rev-parse", "HEAD")
+    rgit(auth8, "fetch", str(lsq.worktree_path), f"{lsq.branch}:refs/heads/{lsq.branch}"); rgit(auth8, "merge", "--squash", f"refs/heads/{lsq.branch}")
+    rgit(auth8, "commit", "-m", "squash PR merged"); rgit(auth8, "push", "origin", "main")
+    mc8, lsq_pr = rgit(up8, "rev-parse", "main"), "https://github.com/acme/c08/pull/2"
+    write_task_meta_done(sdir8, "t-squash", lsq, lsq_pr)
+    db8.write_text(json.dumps({"2": {"branch": lsq.branch, "repo": "acme/c08", "mc": mc8, "commits": [sq_sha]}}), encoding="utf-8")
+    lr = c8.acquire("t-race", holder_pid=mk_dead()); write_task_meta_done(sdir8, "t-race", lr)
+    ev_paused, ev_go, sweep_res = threading.Event(), threading.Event(), {}
     def _race_hook(tk):
-        if tk == "t-race":
-            ev_paused.set()
-            ev_go.wait()
-    sweep_res = {}
-    def _run_sweep():
-        sweep_res["out"] = c8.sweep(_pre_lock_hook=_race_hook)
-    sw_t = threading.Thread(target=_run_sweep)
-    sw_t.start()
-    ev_paused.wait()
-    c8.acquire("t-race", attempt_gen=1, holder_pid=os.getpid())
-    ev_go.set()
-    sw_t.join()
-    out8 = sweep_res["out"]
+        if tk == "t-race": ev_paused.set(); ev_go.wait()
+    sw_t = threading.Thread(target=lambda: sweep_res.__setitem__("out", c8.sweep(_pre_lock_hook=_race_hook))); sw_t.start()
+    ev_paused.wait(); c8.acquire("t-race", attempt_gen=1, holder_pid=os.getpid()); ev_go.set(); sw_t.join(); out8 = sweep_res["out"]
     assert "t-active" in out8["protected_active"] and "t-race" in out8["protected_active"]
-    assert "t-dirty" in out8["quarantined_dirty"] and (pathlib.Path(ldirty.worktree_path) / "scratch.txt").exists()
-    assert "t-unl" in out8["quarantined_unlanded"]
+    assert "t-dirty" in out8["quarantined_dirty"] and (pathlib.Path(ldirty.worktree_path) / "scratch.txt").exists() and "t-unl" in out8["quarantined_unlanded"]
     q_rec = c8.read_lease("t-unl")
     assert q_rec.quarantine_bundle and pathlib.Path(q_rec.quarantine_bundle).is_file()
-    rgit(c8.bare_dir, "bundle", "verify", q_rec.quarantine_bundle)
-    assert rgit(c8.bare_dir, "rev-parse", q_rec.quarantine_ref) == unl_sha
+    rgit(c8.bare_dir, "bundle", "verify", q_rec.quarantine_bundle); assert rgit(c8.bare_dir, "rev-parse", q_rec.quarantine_ref) == unl_sha
     assert "t-squash" in out8["reclaimed_merged"] and not pathlib.Path(lsq.worktree_path).exists()
-
-    # Multi-gen fencing + branch_in_use_by_prior_generation
     expect_refused(lambda: c8.acquire("t-unl", attempt_gen=2, branch=lunl.branch), "branch_in_use_by_prior_generation", "reused unlanded branch")
-    g2_rec = c8.acquire("t-unl", attempt_gen=2)
-    assert g2_rec.branch == "fm/t-unl-g2"
-    assert c8.read_lease("t-unl", attempt_gen=1).state == "quarantined_unlanded"
+    g2_rec = c8.acquire("t-unl", attempt_gen=2); assert g2_rec.branch == "fm/t-unl-g2" and c8.read_lease("t-unl", attempt_gen=1).state == "quarantined_unlanded"
     expect_refused(lambda: c8.acquire("t-unl", attempt_gen=1), "stale_attempt_generation", "gen regression")
-
-    # C09: bool-as-int JSON, chmod 000 lease, failing git shim exit 1, held .git/index.lock, stale + behind remote, odd\nwt newline path
-    bad_json = dict(**vars(g2_rec))
-    bad_json["holder_pid"] = True
+    bad_json = {**vars(g2_rec), "holder_pid": True}
     (c8.leases_dir / "bad-bool--g1.json").write_text(json.dumps(bad_json), encoding="utf-8")
-    expect_refused(lambda: c8.read_lease("bad-bool", attempt_gen=1), "corrupt_lease_receipt", "bool as holder_pid")
-    (c8.leases_dir / "bad-bool--g1.json").unlink()
-    unr_lease = c8.leases_dir / "unreadable--g1.json"
-    unr_lease.write_text("{}", encoding="utf-8")
-    os.chmod(unr_lease, 0o000)
-    try:
-        expect_refused(lambda: c8.read_lease("unreadable", attempt_gen=1), "corrupt_lease_receipt", "chmod 000 lease")
-    finally:
-        os.chmod(unr_lease, 0o644)
-        unr_lease.unlink()
-    odd_rec = c8.acquire("oddnl", target_path_override=work / "c08-root" / "workspaces" / "vernant" / "odd\nwt")
-    c8.verify_ready(odd_rec)
+    expect_refused(lambda: c8.read_lease("bad-bool", attempt_gen=1), "corrupt_lease_receipt", "bool as holder_pid"); (c8.leases_dir / "bad-bool--g1.json").unlink()
+    unr_lease = c8.leases_dir / "unreadable--g1.json"; unr_lease.write_text("{}", encoding="utf-8"); os.chmod(unr_lease, 0o000)
+    try: expect_refused(lambda: c8.read_lease("unreadable", attempt_gen=1), "corrupt_lease_receipt", "chmod 000 lease")
+    finally: os.chmod(unr_lease, 0o644); unr_lease.unlink()
+    odd_rec = c8.acquire("oddnl", target_path_override=work / "c08-root" / "workspaces" / "vernant" / "odd\nwt"); c8.verify_ready(odd_rec)
     (pathlib.Path(odd_rec.worktree_path) / ".fm-slot-env.json").open().close()
-    # Failing git shim exit 1 aborts loudly without reclaiming
-    fail_shim = work / "git-fail-shim"
-    fail_shim.mkdir()
-    (fail_shim / "git").write_text("#!/bin/sh\necho 'simulated git error' >&2\nexit 1\n", encoding="utf-8")
-    os.chmod(fail_shim / "git", 0o755)
+    fail_shim = work / "git-fail-shim"; fail_shim.mkdir(); (fail_shim / "git").write_text("#!/bin/sh\necho 'simulated git error' >&2\nexit 1\n", encoding="utf-8"); os.chmod(fail_shim / "git", 0o755)
     sv_path = os.environ["PATH"]
-    try:
-        os.environ["PATH"] = f"{fail_shim}:{sv_path}"
-        expect_refused(lambda: c8.sweep(), "git_command_failed", "failing git shim")
-    finally:
-        os.environ["PATH"] = sv_path
+    try: os.environ["PATH"] = f"{fail_shim}:{sv_path}"; expect_refused(lambda: c8.sweep(), "git_command_failed", "failing git shim")
+    finally: os.environ["PATH"] = sv_path
     assert pathlib.Path(g2_rec.worktree_path).is_dir()
 finally:
-    live_proc.kill()
-    live_proc.wait()
+    os.environ["PATH"] = sv_p8; live_proc.kill(); live_proc.wait()
 
 print(json.dumps({"warm_p95_s": round(warm_p95_s, 4), "cold_s": [round(x, 4) for x in cold_s], "status": "ok"}))
 PY
@@ -826,8 +813,11 @@ work = pathlib.Path(sys.argv[2])
 def prep_fault_copy(name):
     d = work / name / "bin"
     d.mkdir(parents=True, exist_ok=True)
-    for fn in ("fm_workspace_custody.py", "fm_workspace_custody_fs.py", "fm_workspace_custody_ops.py"):
-        shutil.copy2(src_bin / fn, d / fn)
+    for item in src_bin.iterdir():
+        if item.is_file():
+            shutil.copy2(item, d / item.name)
+    if (src_bin / "backends").is_dir():
+        shutil.copytree(src_bin / "backends", d / "backends", dirs_exist_ok=True)
     return d
 
 def run_py_probe(fault_name, bin_d, script_body):
@@ -835,11 +825,23 @@ def run_py_probe(fault_name, bin_d, script_body):
     assert p.returncode != 0, f"fault control {fault_name!r} unexpectedly passed!\nstdout={p.stdout}\nstderr={p.stderr}"
 
 PRELUDE = (
-    "import os, pathlib, shutil, subprocess, sys\n"
+    "import json, os, pathlib, shutil, subprocess, sys\n"
     "from fm_workspace_custody import CustodyConfig, WorkspaceCustody, WorkspaceRefusedError\n"
     "def rgit(cwd, *a):\n"
     "    env = {k: v for k, v in os.environ.items() if k not in ('GIT_DIR','GIT_WORK_TREE','GIT_INDEX_FILE','GIT_COMMON_DIR')}\n"
     "    return subprocess.run(['git', '-C', str(cwd), *a], capture_output=True, text=True, check=True, env=env).stdout.strip()\n"
+    "def wmeta(sdir, tid, r, pr=''):\n"
+    "    (sdir/f'{tid}.meta').write_text(f'worktree={r.worktree_path}\\nbranch={r.branch}\\nwindow=fm:{tid}\\nbackend=tmux\\nkind=ship\\n'+ (f'pr={pr}\\n' if pr else ''))\n"
+    "    (sdir/f'{tid}.status').write_text('done [at=100]: ok\\n')\n"
+    "def pstate(w, up, branch='', sha='', mc=''):\n"
+    "    sdir = w / 'home' / 'state'; sdir.mkdir(parents=True, exist_ok=True); (w / 'home' / 'data').mkdir(parents=True, exist_ok=True)\n"
+    "    fshim = w / 'fshim'; fshim.mkdir(exist_ok=True); (fshim / 'tmux').write_text('#!/bin/sh\\necho \"no server running on /tmp/tmux-1000/default\" >&2\\nexit 1\\n'); os.chmod(fshim / 'tmux', 0o755)\n"
+    "    if mc:\n"
+    "        g = ('#!/usr/bin/env '+sys.executable+'\\nimport json,sys\\nif \"graphql\" in sys.argv: print(json.dumps({\"data\":{\"repository\":{\"pullRequest\":{\"state\":\"MERGED\",\"mergedAt\":\"2026-01-02T00:00:00Z\",\"headRefName\":\"'+branch+'\",\"headRefOid\":\"'+sha+'\",\"isCrossRepository\":False,\"headRepository\":{\"nameWithOwner\":\"acme/f\"},\"mergeCommit\":{\"oid\":\"'+mc+'\"},\"commits\":{\"pageInfo\":{\"hasNextPage\":False},\"nodes\":[{\"commit\":{\"oid\":\"'+sha+'\",\"committedDate\":\"2026-01-01T00:00:00Z\"}}]},\"timelineItems\":{\"pageInfo\":{\"hasNextPage\":False},\"nodes\":[{\"__typename\":\"PullRequestCommit\",\"commit\":{\"oid\":\"'+sha+'\",\"committedDate\":\"2026-01-01T00:00:00Z\"}},{\"__typename\":\"MergedEvent\",\"createdAt\":\"2026-01-02T00:00:00Z\",\"commit\":{\"oid\":\"'+mc+'\"}}]}}}}}))\\nelse: print(json.dumps({\"merged\":True,\"merge_commit_sha\":\"'+mc+'\"}))\\n')\n"
+    "        (fshim / 'gh').write_text(g); os.chmod(fshim / 'gh', 0o755)\n"
+    "    urlf = 'https://github.com/acme/f.git'; c = WorkspaceCustody(w / 'home', urlf, config=CustodyConfig(state_dir=sdir, now_epoch=5000))\n"
+    "    c.ensure_bare_cache(); rgit(c.bare_dir, 'config', f'url.{up}.insteadOf', urlf); os.environ['PATH'] = f'{fshim}:' + os.environ['PATH']\n"
+    "    return sdir, c\n"
 )
 
 def rgit(cwd, *a):
@@ -942,10 +944,10 @@ fault_patches = {
     "writable-hardlink": ("fm_workspace_custody_fs.py", 'enforce_ro=(entry.name == "lib")', 'enforce_ro=False'),
     "colliding-slot-env": ("fm_workspace_custody_ops.py", 'return port_base, pg_db', 'return 41000, pg_db'),
     "verify-ready-check": ("fm_workspace_custody.py", 'def verify_ready(self, receipt: LeaseReceipt, *, resumed: bool = False) -> None:', 'def verify_ready(self, receipt: LeaseReceipt, *, resumed: bool = False) -> None:\n        return'),
-    "discard-unlanded": ("fm_workspace_custody.py", 'if not is_landed_in_origin_main(wt, origin_main, receipt):', 'if False:'),
-    "discard-dirty": ("fm_workspace_custody.py", 'if run_git(wt, "status", "--porcelain=v1", "--untracked-files=all").stdout.strip():', 'if False:'),
-    "reclaim-active": ("fm_workspace_custody.py", 'if receipt.state == "active" and is_pid_alive(receipt.holder_pid):', 'if False:'),
-    "leak-merged": ("fm_workspace_custody.py", 'reclaim_slot_files(self.bare_dir, receipt)', 'pass'),
+    "discard-unlanded": ("fm_workspace_custody_ops.py", 'if not is_landed_in_origin_main(parent["active_wt"], origin_main_sha, receipt, forge_evidence=forge_evidence, bare_dir=bare_dir):', 'if False:'),
+    "discard-dirty": ("fm_workspace_custody_ops.py", 'if parent["dirty_lines"] or parent["has_stash"]:', 'if False:'),
+    "reclaim-active": ("fm_workspace_custody_fs.py", '    """Fail closed unless holder PID, PGID/token lineage, and lsof holders across scan_dirs are absent."""', '    return True, ""'),
+    "leak-merged": ("fm_workspace_custody_ops.py", 'for target_s in [receipt.stage_dir, receipt.worktree_path, receipt.slot_tmpdir]:', 'for target_s in []:'),
 }
 for fname, (fn_mod, old_s, new_s) in fault_patches.items():
     bd = prep_fault_copy(fname)
@@ -957,7 +959,7 @@ for fname, (fn_mod, old_s, new_s) in fault_patches.items():
         mc = bd / "fm_workspace_custody.py"
         mc.write_text(
             mc.read_text()
-            .replace("if sealed_marker.is_file() and not sealed_marker.is_symlink():", "if seed_dir.is_dir():")
+            .replace("if sealed.is_file() and not sealed.is_symlink():", "if seed_dir.is_dir():")
             .replace("if not sealed.is_file() or sealed.is_symlink():", "if False:"),
             encoding="utf-8",
         )
@@ -969,10 +971,10 @@ for fname, (fn_mod, old_s, new_s) in fault_patches.items():
         "writable-hardlink": "pyv = f'python{sys.version_info.major}.{sys.version_info.minor}'\ndef s644(ts, _b, _s, _k):\n    sp = ts / '.venv' / 'lib' / pyv / 'site-packages' / 'pkg_00'; sp.mkdir(parents=True); (ts / '.venv' / 'bin').mkdir(parents=True)\n    (ts / '.venv' / 'pyvenv.cfg').write_text('include-system-site-packages = false\\n'); (ts / '.venv' / 'bin' / 'python3').symlink_to(sys.executable)\n    fp0 = sp / '__init__.py'; fp0.write_text('X=1'); os.chmod(fp0, 0o644)\nc = WorkspaceCustody(w / 'home', str(up), config=CustodyConfig(seed_builder=s644))\nr = c.acquire('wh', proc_mounts_text='r / ext4 rw 0 0\\n', platform_override='linux'); fp = next(pathlib.Path(r.worktree_path).glob('.venv/lib/python*/site-packages/pkg_00/__init__.py'))\ntry:\n    fp.write_text('X'); sys.exit(1)\nexcept PermissionError: pass",
         "colliding-slot-env": "r1 = c.acquire('c1'); r2 = c.acquire('c2')\nif r1.port_base == r2.port_base: sys.exit(1)",
         "verify-ready-check": "r = c.acquire('vr'); (pathlib.Path(r.worktree_path)/'.fm-slot-env.json').unlink(); c.verify_ready(r); sys.exit(1)",
-        "discard-unlanded": "dp = subprocess.Popen([sys.executable, '-c', 'pass']); dp.wait(); r = c.acquire('du', holder_pid=dp.pid); (pathlib.Path(r.worktree_path)/'x').write_text('1'); rgit(r.worktree_path,'add','.'); rgit(r.worktree_path,'commit','-m','u'); c.sweep()\nif not rgit(c.bare_dir, 'for-each-ref', 'refs/fm/quarantine'): sys.exit(1)",
-        "discard-dirty": "dp = subprocess.Popen([sys.executable, '-c', 'pass']); dp.wait(); r = c.acquire('dd', holder_pid=dp.pid); s = pathlib.Path(r.worktree_path)/'s.txt'; s.write_text('1'); c.sweep()\nif not s.exists(): sys.exit(1)",
-        "reclaim-active": "lp = subprocess.Popen([sys.executable, '-c', 'import sys; sys.stdin.read()'], stdin=subprocess.PIPE)\ntry:\n    r = c.acquire('ra', holder_pid=lp.pid); c.sweep()\n    if not pathlib.Path(r.worktree_path).exists(): sys.exit(1)\nfinally:\n    lp.kill(); lp.wait()",
-        "leak-merged": "dp = subprocess.Popen([sys.executable, '-c', 'pass']); dp.wait(); r = c.acquire('lm', holder_pid=dp.pid); r.pr_merged = True; c._write_lease(r); c.sweep()\nif pathlib.Path(r.worktree_path).exists(): sys.exit(1)",
+        "discard-unlanded": "sdir, c = pstate(w, up); dp = subprocess.Popen([sys.executable, '-c', 'pass'], start_new_session=True); dp.wait(); r = c.acquire('du', holder_pid=dp.pid); r.created_at=100; c._write_lease(r); wmeta(sdir, 'du', r)\n(pathlib.Path(r.worktree_path)/'x').write_text('1'); rgit(r.worktree_path,'add','.'); rgit(r.worktree_path,'commit','-m','u'); c.sweep()\nif not rgit(c.bare_dir, 'for-each-ref', 'refs/fm/quarantine'): sys.exit(1)",
+        "discard-dirty": "sdir, c = pstate(w, up); dp = subprocess.Popen([sys.executable, '-c', 'pass'], start_new_session=True); dp.wait(); r = c.acquire('dd', holder_pid=dp.pid); r.created_at=100; c._write_lease(r); wmeta(sdir, 'dd', r)\ns = pathlib.Path(r.worktree_path)/'s.txt'; s.write_text('1'); c.sweep()\nif not s.exists(): sys.exit(1)",
+        "reclaim-active": "sdir, c = pstate(w, up); lp = subprocess.Popen([sys.executable, '-c', 'import sys; sys.stdin.read()'], stdin=subprocess.PIPE, start_new_session=True)\ntry:\n    r = c.acquire('ra', holder_pid=lp.pid); r.created_at=100; c._write_lease(r); wmeta(sdir, 'ra', r); c.sweep()\n    if not pathlib.Path(r.worktree_path).exists(): sys.exit(1)\nfinally:\n    lp.kill(); lp.wait()",
+        "leak-merged": "sdir, c = pstate(w, up); dp = subprocess.Popen([sys.executable, '-c', 'pass'], start_new_session=True); dp.wait(); r = c.acquire('lm', holder_pid=dp.pid); mc = rgit(up, 'rev-parse', 'main'); pstate(w, up, r.branch, r.base_sha, mc); wmeta(sdir, 'lm', r, 'https://github.com/acme/f/pull/1'); c.sweep()\nif pathlib.Path(r.worktree_path).exists() or pathlib.Path(r.slot_tmpdir).exists() or any(c.workspaces_dir.glob('.fm-reclaim-stage-*')): sys.exit(1)",
     }[fname]
     run_py_probe(fname, bd, PRELUDE + f"""
 w = pathlib.Path({str(work / fname)!r}); up = w / 'up.git'; au = w / 'au'

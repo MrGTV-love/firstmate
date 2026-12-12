@@ -29,6 +29,10 @@ if ! declare -F secondmate_registry_parse_line >/dev/null 2>&1; then
   # shellcheck source=bin/fm-secondmate-registry-lib.sh
   . "$FM_TASK_COPY_LIB_DIR/fm-secondmate-registry-lib.sh"
 fi
+if ! declare -F fm_custody_cow_root >/dev/null 2>&1; then
+  # shellcheck source=bin/fm-workspace-custody-lib.sh
+  . "$FM_TASK_COPY_LIB_DIR/fm-workspace-custody-lib.sh"
+fi
 
 # Interpret one completed ps observation without executing a process probe.
 # Exit 1 proves absence only with empty stdout and either empty stderr or exactly
@@ -127,7 +131,7 @@ fm_task_copy_default_branch() {
 fm_task_copy_origin_default() {  # <worktree> [<runner>...]
   local worktree=$1 listing first
   shift
-  listing=$("$@" git -C "$worktree" ls-remote --symref origin HEAD </dev/null 2>/dev/null) || return 1
+  listing=$(GIT_TERMINAL_PROMPT=0 "$@" git -C "$worktree" ls-remote --symref origin HEAD </dev/null 2>/dev/null) || return 1
   first=${listing%%$'\n'*}
   case "$first" in "ref: refs/heads/"*$'\t'HEAD) ;; *) return 1 ;; esac
   first=${first#ref: refs/heads/}
@@ -168,7 +172,7 @@ fm_task_copy_resolve_default() {  # <worktree> <project> [<default-branch>] [no-
   fi
   [ -n "$name" ] || name=$(fm_task_copy_default_branch "$project") || return 1
   if [ "$origin" = 1 ]; then
-    [ "$fetch" = no-fetch ] || git -C "$worktree" fetch --quiet origin "+refs/heads/$name:refs/remotes/origin/$name" >/dev/null 2>&1 || {
+    [ "$fetch" = no-fetch ] || GIT_TERMINAL_PROMPT=0 git -C "$worktree" fetch --quiet origin "+refs/heads/$name:refs/remotes/origin/$name" </dev/null >/dev/null 2>&1 || {
       FM_TASK_COPY_UNASKED="origin/$name could not be fetched"
       return 1
     }
@@ -320,6 +324,10 @@ FM_TASK_COPY_PROVIDER=
 fm_task_copy_provider() {
   local raw=${FM_WORKSPACE_PROVIDER:-}
   FM_TASK_COPY_PROVIDER=
+  if [ -z "$raw" ]; then
+    fm_custody_resolve_provider_file || { FM_TASK_COPY_REASON=$CUSTODY_HELPER_ERROR; return 1; }
+    raw=$CUSTODY_PROVIDER_VALUE
+  fi
   case "$raw" in
     ''|treehouse) FM_TASK_COPY_PROVIDER=treehouse ;;
     custody-cow) FM_TASK_COPY_PROVIDER=custody-cow ;;

@@ -15,6 +15,10 @@ FM_IDLE_REAP_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$FM_IDLE_REAP_LIB_DIR/fm-timeout-lib.sh"
 # shellcheck source=bin/fm-merge-prune-lib.sh
 . "$FM_IDLE_REAP_LIB_DIR/fm-merge-prune-lib.sh"
+if ! declare -F fm_custody_idle_reap_eligible >/dev/null 2>&1; then
+  # shellcheck source=bin/fm-workspace-custody-lib.sh
+  . "$FM_IDLE_REAP_LIB_DIR/fm-workspace-custody-lib.sh"
+fi
 if [ -z "${_FM_SESSION_JANITOR_LIB_LOADED:-}" ]; then
   # shellcheck source=bin/fm-session-janitor-lib.sh
   . "$FM_IDLE_REAP_LIB_DIR/fm-session-janitor-lib.sh"
@@ -232,6 +236,29 @@ fm_idle_reap_classify() {
     if [ -z "$pr" ]; then
       IDLE_REAP_CLASS=awaiting-pipeline
       IDLE_REAP_DETAIL="done; no pull request recorded yet"
+      return 0
+    fi
+    if [ "$(fm_meta_get "$meta" workspace_provider)" = custody-cow ]; then
+      if fm_custody_idle_reap_eligible "$home" "$state" "$id"; then
+        fm_epoch_seconds_to now
+        if [ "$memo_applies" = 1 ] && fm_idle_reap_refusal_stands "$state/.idle-reap/$id.refused" "$IDLE_REAP_LAST" "$now"; then
+          IDLE_REAP_CLASS=refused
+          return 0
+        fi
+        if fm_idle_reap_frozen "$home" "$state" "$data" "$id"; then
+          return 0
+        fi
+        IDLE_REAP_AGE=0
+        IDLE_REAP_CLASS=reap
+        IDLE_REAP_DETAIL="custody-cow verified merged; instant reclaim"
+        return 0
+      fi
+      case "$IDLE_REAP_CUSTODY_REASON" in
+        protected_active|holder_*|worker_token_*|lsof_*) IDLE_REAP_CLASS=active; IDLE_REAP_DETAIL="$IDLE_REAP_CUSTODY_REASON" ;;
+        protected_grace) IDLE_REAP_CLASS=wait-grace; IDLE_REAP_DETAIL="unmerged PR within 1800s custody grace window" ;;
+        pr_not_merged|pr_url_*|merge_*|forge_*) IDLE_REAP_CLASS=awaiting-merge; IDLE_REAP_DETAIL="done; $pr ($IDLE_REAP_CUSTODY_REASON)" ;;
+        *) IDLE_REAP_CLASS=parked; IDLE_REAP_DETAIL="custody blocked: $IDLE_REAP_CUSTODY_REASON" ;;
+      esac
       return 0
     fi
     evidence="$state/$id.pr-poll-merge-notified"

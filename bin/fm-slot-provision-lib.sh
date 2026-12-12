@@ -57,7 +57,7 @@ fm_slot_check_copy() { # <project> <copy>
   }
   common=$(git -C "$project" rev-parse --path-format=absolute --git-common-dir) || return 1
   slot_common=$(git -C "$copy" rev-parse --path-format=absolute --git-common-dir) || return 1
-  [ "$common" = "$slot_common" ] || { echo 'error: slot provisioning refused: repository_mismatch' >&2; return 1; }
+  [ "$common" = "$slot_common" ] || fm_custody_slot_repo_matches "$project" "$copy" || { echo 'error: slot provisioning refused: repository_mismatch' >&2; return 1; }
   status=$(git -C "$copy" -c core.fileMode=true status --porcelain=v1 --untracked-files=all --ignore-submodules=none) || return 1
   [ -z "$status" ] || { echo 'error: slot provisioning refused: dirty_worktree; preserve and reconcile the scratch state before retrying' >&2; return 1; }
   for marker in MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD rebase-merge rebase-apply sequencer; do
@@ -838,7 +838,7 @@ fm_slot_adopt_check() { # <project> <copy> <task-id> <branch> <meta> <state-dir>
   fm_task_copy_isolated "$copy" "$project" || { fm_slot_adopt_refuse not_isolated "$FM_TASK_COPY_REASON"; return 1; }
   common=$(git -C "$project" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || { fm_slot_adopt_refuse repository_unreadable "$project"; return 1; }
   slot_common=$(git -C "$copy" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || { fm_slot_adopt_refuse repository_unreadable "$copy"; return 1; }
-  [ "$common" = "$slot_common" ] || { fm_slot_adopt_refuse repository_mismatch "$copy is not a checkout of $project's repository"; return 1; }
+  [ "$common" = "$slot_common" ] || fm_custody_slot_repo_matches "$project" "$copy" || { fm_slot_adopt_refuse repository_mismatch "$copy is not a checkout of $project's repository"; return 1; }
   real_copy=$(CDPATH='' cd -- "$copy" 2>/dev/null && pwd -P) || { fm_slot_adopt_refuse copy_unreadable "$copy"; return 1; }
   [ -f "$manifest" ] && [ ! -L "$manifest" ] || { fm_slot_adopt_refuse manifest_missing "$manifest"; return 1; }
   verdict=$(fm_slot_adopt_verdict "$manifest" "$real_copy" "$branch" "$base" "${scope[@]}"
@@ -861,6 +861,7 @@ fm_slot_adopt_check() { # <project> <copy> <task-id> <branch> <meta> <state-dir>
   # The repository is judged by identity: the recorded root is the canonical root the provisioner records (the
   # parent of the common directory, which need not be a checkout) or a checkout of the same repository.
   if ! { [ "$(dirname "$common")" -ef "$root" ] ||
+    { fm_custody_slot_repo_matches "$project" "$copy" && { [ "$(dirname "$slot_common")" -ef "$root" ] || [ "$slot_common" -ef "$root" ] || [ "$(git -C "$root" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" = "$slot_common" ]; }; } ||
     [ "$(git -C "$root" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" = "$common" ]; }; then
     fm_slot_adopt_refuse repository_mismatch "the manifest's repository root $root belongs to another repository"
     return 1
@@ -1738,7 +1739,7 @@ fm_slot_rerecord_prove_copy() { # <project> <copy> <branch> <task-id> <meta> <st
     { fm_slot_rerecord_fail repository_mismatch "the repository of $project cannot be read"; return 1; }
   slot_common=$(GIT_OPTIONAL_LOCKS=0 git -C "$copy" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) ||
     { fm_slot_rerecord_fail repository_mismatch "the repository of $copy cannot be read"; return 1; }
-  [ "$common" = "$slot_common" ] ||
+  [ "$common" = "$slot_common" ] || fm_custody_slot_repo_matches "$project" "$copy" ||
     { fm_slot_rerecord_fail repository_mismatch "$copy is not a checkout of $project's repository"; return 1; }
   root=$(python3 -I -c 'import json, sys
 try:
@@ -1747,6 +1748,7 @@ except Exception:
     value = None
 print(value if isinstance(value, str) else "")' "$manifest" 2>/dev/null) || root=
   if [ -z "$root" ] || ! { [ "$(dirname "$common")" -ef "$root" ] ||
+    { fm_custody_slot_repo_matches "$project" "$copy" && { [ "$(dirname "$slot_common")" -ef "$root" ] || [ "$slot_common" -ef "$root" ] || [ "$(GIT_OPTIONAL_LOCKS=0 git -C "$root" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" = "$slot_common" ]; }; } ||
     [ "$(GIT_OPTIONAL_LOCKS=0 git -C "$root" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" = "$common" ]; }; then
     fm_slot_rerecord_fail repository_mismatch "the manifest's repository root '${root}' is not this task's repository"
     return 1
