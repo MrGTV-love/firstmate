@@ -1401,7 +1401,14 @@ Consolidation reuses analysis, so even a proposal based on cached analysis needs
 A fallback chain, an ambient default, or a credentialed title or helper role that a program's invocation would otherwise inherit is not part of the selection.
 That invocation clears it for the call through existing invocation-scoped configuration, the way `bin/fm-spawn.sh` clears it for a worker, and the operator's own self-session configuration stays unchanged.
 Where permitted-only execution cannot be established that way, the route is ineligible for the role: name the missing capability and stop the affected call instead of running it on a route no selection authorized.
-Established pooled headroom comes from `bin/fm-dispatch-capacity.sh --harness omp --model <id> --json`, not from quota-axi's single Codex account, and its accounts, statuses, and reason are the capacity evidence a selection records.
+Established Codex pool headroom comes from `bin/fm-dispatch-capacity.sh --harness omp --model <id> --json`, not from quota-axi's single Codex account, and its accounts, statuses, and reason are the capacity evidence a selection records.
+
+For a separately authorized Z.ai role, request OMP with `tiers: ["glm"]`, powerful reasoning and high effort.
+The resolver checks `omp usage --provider zai --no-extensions --json` in the launch environment, not another client's Z.ai credentials or the Codex pool.
+It requires one identified account and positive, healthy shared credit windows for both five hours and one week.
+Missing reset times, measurements from a prior window, additional unknown limits or ambiguous accounts stop the entire pending launch before any model call.
+Restore the native report and rerun the same command. No login probe, waiver or fallback can replace quota evidence.
+This route does not change Backpass or authorize new use of a provider.
 
 **Discovery and quota.** For each invocation the resolver reads active catalogs through `bin/fm-model-index.sh` and takes one fresh default `quota-axi` snapshot.
 It identifies the newest stable release in each permitted provider family and tier, without switching reasoning class or choosing an older release to satisfy effort.
