@@ -681,6 +681,17 @@ test_renaming_a_ruled_limit_keeps_the_owners_route() {
   printf '#!/usr/bin/env bash\nif [ "$(uname)" = Darwin ]; then\n  HTTP_CONNECT_TIMEOUT=5\nelse\n  HTTP_CONNECT_TIMEOUT=5\nfi\n%s\nHTTP_READ_TIMEOUT=10\n' "$(note 10)" >"$repo/bin/sample.sh"
   lint "$repo"
   [ "$RC" -eq 0 ] || fail "a new measured limit beside both kept declarations must pass: $OUT"
+  # One of two ruled step timeouts deleted, its place still declared by the other, beside a new measured job limit.
+  repo=$(make_repo deleted-step)
+  git -C "$repo" checkout -q main
+  printf 'on: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo a\n        timeout-minutes: 10\n      - run: echo b\n        timeout-minutes: 10\n' >"$repo/.github/workflows/w.yml"
+  registry_with "$repo" .github/workflows/w.yml timeout-minutes 10 jobs.build.steps
+  commit_all "$repo" "owner rules on the build steps"
+  git -C "$repo" checkout -q -B topic
+  printf 'on: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo a\n        timeout-minutes: 10\n      - run: echo b\n  other:\n    runs-on: ubuntu-latest\n    %s\n    timeout-minutes: 20\n    steps:\n      - run: echo c\n' "$(note 20)" >"$repo/.github/workflows/w.yml"
+  lint "$repo"
+  [ "$RC" -eq 1 ] || fail "deleting one ruled step timeout must keep the change's new limits with the owner: $OUT"
+  case "$OUT" in *"removes the owner-ruled limit timeout-minutes in .github/workflows/w.yml"*) ;; *) fail "missing the deleted-step reason: $OUT" ;; esac
   # The accepted boundary: a new measured limit beside an unchanged ruled line passes, however
   # it was written, since the snapshot cannot tell it from a rename that left a copy.
   repo=$(make_repo kept-line)
