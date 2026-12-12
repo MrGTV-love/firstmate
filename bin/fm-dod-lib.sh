@@ -294,22 +294,11 @@ FM_TASK_DOD_SECTION_TITLE='## Definition Of Done (task)'
 # The task's acceptance contract. A ship or scout brief names it on one unfenced
 # column-0 `contract=<absolute path>` line inside its task Definition Of Done
 # section; bin/fm-brief.sh scaffolds the line and a template at
-# data/<task-id>/contract.md. The contract is written with the
-# define-done-and-grading skill, whose check_contract.py stays the author's
-# tool: Firstmate neither copies nor calls it. A fresh spawn consumes exactly
-# three facts from the file, read as that validator reads them, and refuses a
-# contract missing any: every criterion card (`- **<ID>** <outcome>
-# *(mandatory|supporting)*` under `## Definition Of Done`, its header possibly
-# wrapped onto lines indented two to four spaces) has a tier, no ID repeats, and
-# `## Contract Review` records an Exit line that is not `pending` (the last one
-# counts, as in the validator's export stage). Any other top-level bullet there is
-# refused as a criterion with neither, except the labelled framing bullets
-# (`- Problem: ...`) under `### User Outcome Achieved` ahead of the first card. Fenced blocks are skipped, and a
-# level-2 heading's trailing parenthetical is ignored. Nothing else in the
-# contract is read, so a format change in the skill breaks this parser's tests,
-# which is the intended signal. The accepted file is pinned in the task record
-# as `contract=<path>@<sha256>` (bin/fm-spawn.sh), and a no-mistakes ship hands
-# it to the pipeline as `--intent-file`.
+# data/<task-id>/contract.md. Both dispatch validation (`fm_contract_problems`)
+# and PR review (`fm_dod_item_ids`) delegate directly to the canonical parser in
+# `skills/define-done-and-grading/scripts/check_contract.py` so there is no
+# secondary shell card/stage parser. The accepted file is pinned in the task
+# record as `contract=<path>@<sha256>` plus `dod_id=<id>` (bin/fm-spawn.sh).
 
 # The task Definition Of Done section bin/fm-brief.sh ends a ship or scout brief
 # with: the contract= line.
@@ -352,12 +341,35 @@ Every mandatory criterion must pass; supporting criteria never offset a mandator
 EOF
 }
 
+fm_dod_check_contract_path() {
+  local dod_root checker
+  dod_root=$(CDPATH='' cd -- "$(dirname "${BASH_SOURCE[0]}")/.." 2>/dev/null && pwd -P) || dod_root=
+  checker=${dod_root:+$dod_root/skills/define-done-and-grading/scripts/check_contract.py}
+  if [ -n "$checker" ] && [ -f "$checker" ]; then
+    printf '%s\n' "$checker"
+    return 0
+  fi
+  if [ -n "${FM_ROOT_OVERRIDE:-}" ] && [ -f "$FM_ROOT_OVERRIDE/skills/define-done-and-grading/scripts/check_contract.py" ]; then
+    printf '%s\n' "$FM_ROOT_OVERRIDE/skills/define-done-and-grading/scripts/check_contract.py"
+    return 0
+  fi
+  printf '%s\n' "$checker"
+}
+
 # Print every reason the contract file cannot be consumed and return 0; return
-# 1 and print nothing when it carries all three facts and passes
-# check_contract.py --stage export.
-fm_contract_problems() {  # <contract> [repo-root] [logical-path]
-  local contract=$1 repo_root=${2:-} logical_path=${3:-} out checker dod_root export_out
-  local -a check_args
+# 1 and print nothing when it passes check_contract.py --stage export.
+fm_contract_problems() {  # [--no-git-fallback] <contract> [repo-root] [logical-path]
+  local no_git_fallback=0 contract='' repo_root='' logical_path='' checker check_out arg
+  local -a pos=() check_args
+  for arg in "$@"; do
+    case "$arg" in
+      --no-git-fallback) no_git_fallback=1 ;;
+      *) pos+=("$arg") ;;
+    esac
+  done
+  contract=${pos[0]:-}
+  repo_root=${pos[1]:-}
+  logical_path=${pos[2]:-}
   if [ ! -f "$contract" ] || [ ! -r "$contract" ]; then
     printf 'contract %s is not a readable file\n' "$contract"
     return 0
@@ -370,148 +382,18 @@ fm_contract_problems() {  # <contract> [repo-root] [logical-path]
     printf 'contract %s is empty\n' "$contract"
     return 0
   fi
-  out=$(awk -v path="$contract" 'BEGIN { base = -1 }
-    function finish_card(   id) {
-      if (card == "") return
-      if (card ~ /^-[ \t]+\*\*[A-Za-z][A-Za-z0-9_-]*\*\*([ \t]|$)/) {
-        id = card
-        sub(/^-[ \t]+\*\*/, "", id)
-        sub(/\*\*.*$/, "", id)
-        cards++
-        if (!tiered(card))
-          printf "contract %s: criterion %s has no tier; end its header with *(mandatory)* or *(supporting)*\n", path, id
-        if (seen[id]++ == 1)
-          printf "contract %s: criterion ID %s is duplicated; give each criterion its own ID\n", path, id
-      } else if (tiered(card)) {
-        cards++
-        printf "contract %s: criterion \"%s\" has no ID; write its header as `- **<ID>** <outcome> *(mandatory)*`\n", path, card
-      } else if (cards || group != "User Outcome Achieved" ||
-                 !match(card, /^-[ \t]+(\*\*)?[A-Za-z][A-Za-z \/-]*(\*\*)?:/) || RLENGTH > 40) {
-        printf "contract %s: bullet \"%s\" has no ID or tier; write each criterion as `- **<ID>** <outcome> *(mandatory)*`\n", path, card
-      }
-      card = ""
-    }
-    function tiered(text) {
-      return text ~ /[ \t]\*\((mandatory|supporting)([;,][ \t]*[^)]+)?\)\*[ \t]*$/
-    }
-    {
-      sub(/\r$/, "")
-      raw = $0
-      stripped = raw
-      sub(/^ +/, "", stripped)
-      was_blank = prev_blank
-      prev_blank = (raw ~ /^[ \t]*$/)
-      if (length(raw) - length(stripped) <= 3 && stripped ~ /^(```|~~~)/) {
-        ch = substr(stripped, 1, 1)
-        rest = stripped
-        sub(ch == "`" ? "^`+" : "^~+", "", rest)
-        run = length(stripped) - length(rest)
-        gsub(/^[ \t]+|[ \t]+$/, "", rest)
-        if (!fenced) {
-          fenced = 1; fence_ch = ch; fence_len = run
-          if (raw == stripped) { finish_card(); base = -1 }
-          next
-        }
-        if (ch == fence_ch && run >= fence_len && rest == "") { fenced = 0; next }
-      }
-      if (fenced) next
-      before = prev
-      prev = raw
-      if (raw ~ /^ ? ? ?=+[ \t]*$/ && before ~ /^ ? ? ?[^ \t]/ && before !~ /^ ? ? ?#+([ \t]|$)/ && before !~ /^[ \t]*([-*+]|[0-9]+[.)])[ \t]/) {
-        finish_card()
-        group = ""; base = -1
-        section = ""
-        next
-      }
-    }
-    /^ ? ? ?#[ \t]+/ {
-      finish_card()
-      group = ""; base = -1
-      section = ""
-      next
-    }
-    /^ ? ? ?##[ \t]+/ {
-      finish_card()
-      group = ""; base = -1
-      name = $0
-      sub(/^ *##[ \t]+/, "", name)
-      sub(/[ \t]+$/, "", name)
-      sub(/[ \t]*\([^)]*\)[ \t]*$/, "", name)
-      section = name
-      next
-    }
-    section == "Definition Of Done" {
-      match($0, /^ */)
-      ind = RLENGTH
-      body = substr($0, ind + 1)
-      if (card != "") {
-        if (!tiered(card) && body != "" && ind >= base + 2 && ind <= base + 4 && body !~ /^[-*+][ \t]/) {
-          line = body
-          gsub(/[ \t]+$/, "", line)
-          card = card " " line
-          next
-        }
-        finish_card()
-      }
-      if ($0 ~ /^ ? ? ?###[ \t]+/) {
-        group = $0
-        sub(/^ *###[ \t]+/, "", group)
-        sub(/[ \t]+$/, "", group)
-        base = -1
-        next
-      }
-      if (ind <= 3 && body ~ /^[-*+][ \t]/ && (base < 0 || ind < base + 2)) {
-        card = body
-        sub(/[ \t]+$/, "", card)
-        base = ind
-      } else if (was_blank && body != "" && body !~ /^[-*+][ \t]/ && ind < base + 2) {
-        base = -1
-      }
-      next
-    }
-    section == "Contract Review" && tolower($0) ~ /^-[ \t]+\*?\*?exit([ \t]+and[ \t]+basis)?\*?\*?:/ {
-      value = $0
-      sub(/^[^:]*:/, "", value)
-      exits++
-      exit_value = value
-    }
-    END {
-      finish_card()
-      if (!cards) printf "contract %s: no criterion under ## Definition Of Done; write each as `- **<ID>** <outcome> *(mandatory)*`\n", path
-      if (!exits) {
-        printf "contract %s: no Exit line under ## Contract Review; record the contract review outcome\n", path
-      } else {
-        gsub(/[*`]/, "", exit_value)
-        gsub(/^[ \t]+|[ \t]+$/, "", exit_value)
-        if (exit_value == "")
-          printf "contract %s: its Exit is empty; record the contract review outcome\n", path
-        else if (tolower(exit_value) ~ /^pending([ \t]*(—|--|-|:|;|\().*)?$/)
-          printf "contract %s: its Exit is pending; finish the contract review before dispatch\n", path
-      }
-    }' "$contract") || {
-    printf 'contract %s: unable to read it\n' "$contract"
-    return 0
-  }
-  if [ -n "$out" ]; then
-    printf '%s\n' "$out"
-    return 0
-  fi
-  dod_root=$(CDPATH='' cd -- "$(dirname "${BASH_SOURCE[0]}")/.." 2>/dev/null && pwd -P) || dod_root=
-  checker=${dod_root:+$dod_root/skills/define-done-and-grading/scripts/check_contract.py}
+  checker=$(fm_dod_check_contract_path)
   if [ -z "$checker" ] || [ ! -f "$checker" ] || [ ! -r "$checker" ]; then
     printf 'contract %s: check_contract.py is missing or unreadable (%s)\n' "$contract" "${checker:-unset}"
     return 0
   fi
-  check_args=("$checker" "$contract" --stage export)
-  if [ -n "$repo_root" ]; then
-    check_args+=(--repo-root "$repo_root")
-  fi
-  if [ -n "$logical_path" ]; then
-    check_args+=(--logical-path "$logical_path")
-  fi
-  export_out=$(python3 "${check_args[@]}" 2>&1) && return 1
-  if [ -n "$export_out" ]; then
-    printf 'contract %s: check_contract.py --stage export failed:\n%s\n' "$contract" "$export_out"
+  check_args=("$checker" "$contract" --stage export --dod-problems)
+  [ -z "$repo_root" ] || check_args+=(--repo-root "$repo_root")
+  [ -z "$logical_path" ] || check_args+=(--logical-path "$logical_path")
+  [ "$no_git_fallback" -eq 0 ] || check_args+=(--no-git-fallback)
+  check_out=$(python3 "${check_args[@]}" 2>&1) && return 1
+  if [ -n "$check_out" ]; then
+    printf '%s\n' "$check_out"
   else
     printf 'contract %s: check_contract.py --stage export failed\n' "$contract"
   fi
@@ -519,162 +401,16 @@ fm_contract_problems() {  # <contract> [repo-root] [logical-path]
 }
 
 # Print `<tier> <stage> <id>` for every Definition Of Done item in <text>
-# (tiered/contract `- **<ID>** ... *(mandatory|supporting)*` cards or legacy
-# `<ID> Source: ...` items). Returns 0 when at least one item was read with no
-# problems, 1 when no item and no problem were found, and 2 when any item or
-# parse reported a problem (printing problems to stderr).
+# via check_contract.py --parse-items. Returns 0 when at least one item was read
+# with no problems, 1 when no item and no problem were found, and 2 on error.
 fm_dod_item_ids() {  # <text> <inline|file>
-  local out line found=1 problem=0 rc=0
-  out=$(printf '%s\n' "$1" | awk -v idre=1 '
-    function flush_tiered(   t, m) {
-      if (t_id == "") return
-      t = t_tier
-      if (t == "") {
-        printf "ERR\tcanonical item %s needs exactly one mandatory or supporting tier\n", t_id
-        n_errs++
-        t_id = ""; t_tier = ""; t_stage = "now"; t_stage_seen = 0
-        return
-      }
-      printf "ITEM\t%s\t%s\t%s\n", t, t_stage, t_id
-      n_items++
-      t_id = ""; t_tier = ""; t_stage = "now"; t_stage_seen = 0
-    }
-    function flush_legacy(   st, n, rest) {
-      if (l_id == "") return
-      st = "now"
-      if (l_body ~ /(^|[ \t])Stage:[ \t]*/) {
-        rest = l_body
-        sub(/^.*(^|[ \t])Stage:[ \t]*/, "", rest)
-        sub(/[ \t]*(\.[ \t]*$|$)/, "", rest)
-        if (rest ~ /^after-merge([ \t.]|$)/) {
-          sub(/^after-merge[ \t.]*/, "", rest)
-          if (rest == "" || rest ~ /^(Source|Expected|Verify|Edge\/negative|Evidence place|Authority):/) {
-            st = "after-merge"
-          } else {
-            printf "ERR\tlegacy item %s has invalid Stage value\n", l_id
-            n_errs++
-          }
-        } else {
-          printf "ERR\tlegacy item %s has invalid Stage value\n", l_id
-          n_errs++
-        }
-      }
-      if (l_body !~ /Source:/ || l_body !~ /Expected:/ || l_body !~ /Verify:/ || l_body !~ /Edge\/negative:/ || l_body !~ /Evidence place:/ || l_body !~ /Authority:/) {
-        printf "ERR\tlegacy item %s is missing a required field\n", l_id
-        n_errs++
-      }
-      printf "ITEM\tmandatory\t%s\t%s\n", st, l_id
-      n_items++
-      l_id = ""; l_body = ""
-    }
-    function flush_all() { flush_tiered(); flush_legacy() }
-    BEGIN { in_dod = 1; saw_h2 = 0 }
-    {
-      sub(/\r$/, "")
-      raw = $0
-      stripped = raw
-      sub(/^ +/, "", stripped)
-      if (length(raw) - length(stripped) <= 3 && stripped ~ /^(```|~~~)/) {
-        ch = substr(stripped, 1, 1)
-        rest = stripped
-        sub(ch == "`" ? "^`+" : "^~+", "", rest)
-        run = length(stripped) - length(rest)
-        gsub(/^[ \t]+|[ \t]+$/, "", rest)
-        if (!fenced) { fenced = 1; fence_ch = ch; fence_len = run; next }
-        if (ch == fence_ch && run >= fence_len && rest == "") { fenced = 0; next }
-      }
-      if (fenced) next
-      if (raw ~ /^ ? ? ?#[ \t]+/) {
-        flush_all()
-        if (saw_h2) in_dod = 0
-        next
-      }
-      if (raw ~ /^ ? ? ?##[ \t]+/) {
-        flush_all()
-        name = raw
-        sub(/^ *##[ \t]+/, "", name)
-        sub(/[ \t]+$/, "", name)
-        sub(/[ \t]*\([^)]*\)[ \t]*$/, "", name)
-        saw_h2 = 1
-        in_dod = (name == "Definition Of Done")
-        next
-      }
-      if (!in_dod) next
-      # Tiered / contract card: - **ID** ...
-      if (raw ~ /^ ? ? ?-[ \t]+\*\*[A-Za-z][A-Za-z0-9_-]*\*\*([ \t]|$)/) {
-        flush_all()
-        id = raw
-        sub(/^ *-[ \t]+\*\*/, "", id)
-        sub(/\*\*.*$/, "", id)
-        t_id = id; t_tier = ""; t_stage = "now"; t_stage_seen = 0
-        if (raw ~ /\*\((mandatory|supporting)\)\*/) {
-          m = raw
-          sub(/^.*\*\(/, "", m); sub(/\)\*.*$/, "", m)
-          if (m == "mandatory" || m == "supporting") t_tier = m
-        }
-        next
-      }
-      if (t_id != "") {
-        if (raw ~ /^[ \t]+-[ \t]+Stage:/) {
-          sv = raw
-          sub(/^[ \t]+-[ \t]+Stage:[ \t]*/, "", sv)
-          sub(/[ \t]+$/, "", sv)
-          if (t_stage_seen++) {
-            printf "ERR\tcanonical item %s repeats Stage\n", t_id
-            n_errs++
-          } else if (sv == "after-merge") {
-            t_stage = "after-merge"
-          } else {
-            printf "ERR\tcanonical item %s has invalid Stage: %s\n", t_id, sv
-            n_errs++
-          }
-          next
-        }
-        if (t_tier == "" && raw ~ /^[ \t]+[^-*+]/ && raw ~ /\*\((mandatory|supporting)\)\*/) {
-          m = raw
-          sub(/^.*\*\(/, "", m); sub(/\)\*.*$/, "", m)
-          if (m == "mandatory" || m == "supporting") t_tier = m
-          next
-        }
-        if (raw ~ /^[ \t]+/ || raw ~ /^[ \t]*$/) next
-        flush_tiered()
-      }
-      # Legacy annotated header: ID <annotation> Source: ...
-      if (raw ~ /^[ \t]*(-[ \t]+)?[A-Za-z][A-Za-z0-9_-]*[ \t]+(\*\([^)]+\)\*|[A-Za-z0-9_-]+)[ \t]+Source:/) {
-        flush_all()
-        tmp = raw
-        sub(/^[ \t]*(-[ \t]+)?/, "", tmp)
-        id = tmp
-        sub(/[ \t].*$/, "", id)
-        ann = tmp
-        sub(/^[A-Za-z][A-Za-z0-9_-]*[ \t]+/, "", ann)
-        sub(/[ \t]+Source:.*$/, "", ann)
-        printf "ERR\tmandatory item %s has %s between its id and Source:, so it cannot be read\n", id, ann
-        n_errs++
-        next
-      }
-      # Legacy item: [ - ] ID Source: ...
-      if (raw ~ /^[ \t]*(-[ \t]+)?[A-Za-z][A-Za-z0-9_-]*[ \t]+Source:/) {
-        flush_all()
-        id = raw
-        sub(/^[ \t]*(-[ \t]+)?/, "", id)
-        sub(/[ \t].*$/, "", id)
-        l_id = id
-        l_body = raw
-        next
-      }
-      if (l_id != "") {
-        if (raw ~ /^[ \t]*$/) { flush_legacy(); next }
-        l_body = l_body " " raw
-        next
-      }
-    }
-    END {
-      flush_all()
-      if (!n_items && !n_errs) printf "ERR\tno criterion in the shape - **<ID>** <outcome> *(mandatory)*\n"
-      print "fm-dod-parse: complete"
-    }
-  ') || rc=$?
+  local out kind a b c found=1 problem=0 rc=0 saw_complete=0 checker
+  checker=$(fm_dod_check_contract_path)
+  if [ -z "$checker" ] || [ ! -f "$checker" ] || [ ! -r "$checker" ]; then
+    printf 'legacy criteria parser did not finish\n' >&2
+    return 2
+  fi
+  out=$(printf '%s\n' "$1" | python3 "$checker" --parse-items) || rc=$?
   if [ "$rc" -ne 0 ]; then
     if [ "$rc" -eq 1 ] && [ "$out" = "fm-dod-parse: complete" ]; then
       return 1
@@ -692,8 +428,15 @@ fm_dod_item_ids() {  # <text> <inline|file>
         printf '%s\n' "$a" >&2
         problem=1
         ;;
+      'fm-dod-parse: complete')
+        saw_complete=1
+        ;;
     esac
   done <<<"$out"
+  if [ "$saw_complete" -eq 0 ]; then
+    printf 'legacy criteria parser did not finish\n' >&2
+    return 2
+  fi
   [ "$problem" -eq 0 ] || return 2
   return "$found"
 }

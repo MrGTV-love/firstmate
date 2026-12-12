@@ -2183,6 +2183,36 @@ def _hash_calibration_dir(calib_dir):
     return hashlib.sha256(manifest).hexdigest(), None
 
 
+def _check_repo_symlink_entry(repo_dir, norm_p, entry, forbidden_hashes):
+    """Validate tracked mode-120000 symlink stays relative inside repo without custody leakage."""
+    import posixpath
+    _, obj_type, oid, orig_path = entry
+    if obj_type != "blob":
+        return f"anti-contamination refusal: symlink {orig_path} is not a git blob (type={obj_type})"
+    cat = git_run_bytes(repo_dir, "cat-file", "blob", oid)
+    if cat.returncode != 0:
+        err = cat.stderr.decode("utf-8", errors="replace").strip()
+        return f"git cat-file blob failed for {orig_path} ({oid}): {err or f'exit {cat.returncode}'}"
+    if hashlib.sha256(cat.stdout).hexdigest() in forbidden_hashes:
+        return f"anti-contamination refusal: custody file contents committed at {norm_p}"
+    try:
+        target_str = cat.stdout.decode("utf-8", errors="strict")
+    except UnicodeError:
+        return f"anti-contamination refusal: non-UTF8 symlink target at {norm_p}"
+    if not target_str or "\x00" in target_str or "\n" in target_str:
+        return f"anti-contamination refusal: invalid empty or control symlink target at {norm_p}"
+    target_norm = target_str.replace("\\", "/")
+    if target_norm.startswith("/"):
+        return f"anti-contamination refusal: absolute symlink target forbidden at {norm_p}: {target_str!r}"
+    low_target = target_norm.lower()
+    if "config/eval-custody" in low_target or "eval-custody/" in low_target or "eval-custody" in low_target:
+        return f"anti-contamination refusal: custody symlink target committed at {norm_p}"
+    resolved = posixpath.normpath(posixpath.join(posixpath.dirname(norm_p), target_norm))
+    if resolved == ".." or resolved.startswith("../") or posixpath.isabs(resolved):
+        return f"anti-contamination refusal: symlink {norm_p} -> {target_str!r} escapes repository root"
+    return None
+
+
 def _load_eval_custody(custody_root, eval_id, repo_dir, record_dir, head):
     """Verify symlink-free config/eval-custody/<eval_id>, compute custody digests, and check anti-contamination."""
     _load_extended_stdlib()
@@ -2222,6 +2252,11 @@ def _load_eval_custody(custody_root, eval_id, repo_dir, record_dir, head):
     for norm_p, entry in tree.items():
         if "config/eval-custody" in norm_p or "eval-custody/" in norm_p:
             return None, f"anti-contamination refusal: custody path committed in repo at {norm_p}"
+        if entry[0] == "120000":
+            serr = _check_repo_symlink_entry(repo_dir, norm_p, entry, forbidden_hashes)
+            if serr:
+                return None, serr
+            continue
         blob, berr = _read_blob_from_entry(repo_dir, head, entry)
         if berr:
             return None, berr
