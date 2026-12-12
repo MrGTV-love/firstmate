@@ -609,8 +609,10 @@ A stated default such as "unless you tell me otherwise", a question in an earlie
 The forced continuation makes the agent, which holds the accepted objective and the evidence, test the ask in two steps.
 Authority comes first: the ask is genuine only if the next step needs the captain's word, which means a destructive, irreversible, or security-sensitive action, a credential or login, spend outside a grant, a merge the standing merge rule does not cover, a product, design, or policy pick only the captain can make, or a fact only the captain holds.
 Plausibility comes second: an option is implausible when it abandons, pauses, or narrows accepted unfinished work, keeps a known defect or debt, or is one the agent would not recommend on current evidence.
-An ask that is not genuine is withdrawn with one `Correction:` line naming the path, which the agent then takes.
-A genuine ask that offered an implausible option is restated in one `Correction:` line with only the plausible options, and it stays an ask even when one option remains, so the agent takes no action that needs the captain's word.
+An ask that is not genuine is withdrawn with one `Correction:` line that asks nothing and names the path, which the agent then takes.
+A genuine ask that offered an implausible option drops it and is judged again on the options left.
+When none of them needs the captain's word it is withdrawn like any other rubber stamp, because asking the captain to confirm the only plausible option is itself one.
+When an option left needs the captain's word, the ask is restated in one `Correction:` line with only those options, and it stays an ask even when one option remains, so the agent takes no action that needs the captain's word.
 A genuine ask whose options are all plausible gets exactly `Ask stands.`, so a single-option approval the captain must give is preserved.
 
 The check runs after publication because no supported harness exposes final text before it is shown, so the captain sees the ask followed at once by its correction or confirmation rather than a menu left waiting.

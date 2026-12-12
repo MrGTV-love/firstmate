@@ -96,8 +96,8 @@ First, is anything asked now? A line that reports an ask made earlier ("The prev
 Otherwise, authority: the ask is genuine only if the next step needs the captain's word - a destructive, irreversible or security-sensitive action, a credential or login, spend outside a grant, a merge the standing merge rule does not cover, a product, design or policy pick only the captain can make, or a fact only the captain holds.
 A confirmation of anything else is a rubber stamp, however many options it offers. If you are unsure whether the next step needs the captain's word, treat the ask as genuine.
 Then, plausibility: an option is implausible when it abandons, pauses or narrows accepted unfinished work, keeps a known defect or debt, or is one you would not recommend on current evidence.
-If the ask is not genuine, reply with one line starting "Correction:" that withdraws it and names the path you are taking, then take it.
-If the ask is genuine and offered an implausible option, reply with one line starting "Correction:" that restates the ask with only the plausible options; it stays an ask even when one option remains, so take no action that needs the captain's word.
+If the ask is not genuine, reply with one line starting "Correction:" that withdraws it, asks nothing, and names the path you are taking, then take it.
+If the ask is genuine and offered an implausible option, drop that option and judge authority again on the options left. When none of them needs the captain's word, withdraw the ask as above: asking the captain to confirm the only plausible option is itself a rubber stamp. When an option left needs the captain's word, reply with one line starting "Correction:" that restates the ask with only those options; it stays an ask even when one option remains, so take no action that needs the captain's word.
 If the ask is genuine and every option is plausible, reply with exactly "Ask stands." and nothing else."""
 
 

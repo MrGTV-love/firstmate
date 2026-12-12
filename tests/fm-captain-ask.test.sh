@@ -67,6 +67,11 @@ test_detector_flags_recorded_rubber_stamp_and_false_choice_asks() {
       "the reason must test authority before option count"
     assert_contains "$out" 'reply with exactly "Ask stands."' "the reason must keep a genuine ask's exit"
     assert_contains "$out" "it stays an ask even when one option remains" "a corrected genuine ask must never become autonomous action"
+    assert_contains "$out" "drop that option and judge authority again on the options left" \
+      "a narrowed ask must be judged again on what is left"
+    assert_contains "$out" "asking the captain to confirm the only plausible option is itself a rubber stamp" \
+      "a lone option that needs no captain's word must be taken, never confirmed"
+    assert_contains "$out" 'that withdraws it, asks nothing, and names the path' "a withdrawal must not end in a new ask"
   done
   out=$(detect "$(printf 'Captain, status.\n\nWhich do you want?\n\n1. Keep the monitor running\n2. Cancel and close')")
   assert_contains "$out" "Which do you want?" "an option list must keep the question above it"
