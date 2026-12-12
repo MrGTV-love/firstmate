@@ -249,10 +249,10 @@ def is_continuation(harness, transcript, nonce):
     """Say whether the turn now ending is the continuation stamped with nonce.
 
     "no" rests on two things read intact: this check's own feedback, and new
-    input after it. Whatever else the transcript holds or lost, a correction
-    alone can therefore never lead to another one. Hooks that block the same
-    stop record their feedback side by side, so another hook's feedback is new
-    input only once the model has answered in between.
+    input after it. A lost, damaged or unforeseen entry is neither, so it never
+    leads from one correction to another. Hooks that block the same stop record
+    their feedback side by side, so another hook's feedback is new input only
+    once the model has answered in between.
     """
     stamp = f"CAPTAIN ASK CHECK [{nonce}]"
     later = hook = damaged = False

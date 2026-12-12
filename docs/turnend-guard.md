@@ -621,7 +621,8 @@ The reason carries a fresh nonce (8 random bytes as 16 lowercase hex characters)
 The next turn end removes the marker, and checks that turn only when the transcript shows the harness's Stop hook feedback carrying the nonce and, after it, new input to the session: that turn is then known to follow an interrupted continuation.
 New input is a captain message, an interruption, a notification, or another hook's feedback once the model has answered in between; a tool result, a skill body, a compaction summary, and the feedback of another hook that blocked the same stop are not.
 In every other case the check declines: at the forced continuation's own turn end, and whenever the marker, the feedback, or the only entries after it are missing, damaged, or unreadable.
-A correction alone can therefore never lead to another one, whatever the marker or the transcript lost; the cost is that a turn after such a loss can end with an unchecked ask.
+A lost, damaged, or unforeseen entry therefore never leads from one correction to another; the cost is that a turn after such a loss can end with an unchecked ask.
+A skill body or compaction summary that lost only the flag marking it as one is the exception, because it is then a valid captain message.
 A payload without a readable transcript cannot bound a continuation, so the check stands down for it.
 Scope is the supervisor-scope primary of `fm_supervisor_hook_active`: task workers (`FM_TASK_ID`), non-supervisor sessions, and child worktrees are not checked.
 A missing `jq` or `python3`, unreadable text, and an unwritable marker mean the check declines to force a continuation; the guard's own supervision, lock, and park decisions then run unchanged.

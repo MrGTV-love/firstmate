@@ -20,8 +20,8 @@
 # harness's Stop hook feedback carrying the nonce and, after it, new input - a
 # captain message, or a hook-driven wake after an interrupted continuation. In
 # every other case - the forced continuation's own turn end, or a marker or
-# transcript that is damaged, incomplete or unreadable - the check declines, so
-# a correction alone never leads to another one. A payload without a readable
+# transcript that is damaged, incomplete or unreadable - the check declines
+# rather than correct the same reply twice. A payload without a readable
 # transcript cannot bound a continuation, so the check stands down for it.
 # Exit status is always 0. Any missing tool, unreadable input or unwritable
 # marker prints nothing: the check declines to force a continuation, and the
