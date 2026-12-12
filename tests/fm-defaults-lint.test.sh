@@ -11,6 +11,7 @@
 # and data/captain.md ("Agent-set defaults are void until the owner rules"); for
 # time limits, data/captain-shared.md ("Time limits come from measurement").
 # Boundary: bin/fm-defaults-lint.py run against disposable git repositories.
+# shellcheck disable=SC2016 # Fixtures write literal ${VAR:-default} text into files.
 set -euo pipefail
 
 # shellcheck source=tests/lib.sh
