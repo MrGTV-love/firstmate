@@ -710,6 +710,22 @@ test_renaming_a_ruled_limit_keeps_the_owners_route() {
   printf '#!/usr/bin/env bash\nNO_PROGRESS_LIMIT=900\n%s\nJOB_TIMEOUT=1800\n' "$(note 1800)" >"$repo/bin/sample.sh"
   lint "$repo"
   [ "$RC" -eq 0 ] || fail "a new measured timeout beside the unchanged ruled LIMIT must pass: $OUT"
+  # A ruled back-off edited in place with the owner's new entry keeps its count: an independent
+  # measured timeout in the same change passes. Removing the ruled back-off closes the route.
+  repo=$(make_repo ruled-backoff)
+  git -C "$repo" checkout -q main
+  shell_limit "$repo" '' 'RETRY_BACKOFF=5'
+  registry_with "$repo" bin/sample.sh RETRY_BACKOFF 5 ''
+  commit_all "$repo" "owner rules on a back-off of 5"
+  git -C "$repo" checkout -q -B topic
+  registry_with "$repo" bin/sample.sh RETRY_BACKOFF 8 ''
+  printf '#!/usr/bin/env bash\nRETRY_BACKOFF=8\n%s\nJOB_TIMEOUT=1800\n' "$(note 1800)" >"$repo/bin/sample.sh"
+  lint "$repo"
+  [ "$RC" -eq 0 ] || fail "a ruled back-off edited in place under a new ruling must not hold a measured timeout: $OUT"
+  printf '#!/usr/bin/env bash\n%s\nJOB_TIMEOUT=1800\n' "$(note 1800)" >"$repo/bin/sample.sh"
+  lint "$repo"
+  [ "$RC" -eq 1 ] || fail "removing a ruled back-off must close the measured route in that change: $OUT"
+  case "$OUT" in *"removes the owner-ruled limit RETRY_BACKOFF in bin/sample.sh"*"in a change that removes no ruled limit"*) ;; *) fail "missing the removal reason and the split remedy: $OUT" ;; esac
   # The accepted boundary: a new measured limit beside an unchanged ruled line passes, however
   # it was written, since the snapshot cannot tell it from a rename that left a copy.
   repo=$(make_repo kept-line)

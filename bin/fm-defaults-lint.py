@@ -46,6 +46,7 @@ Exit: 0 clean; 1 unratified or unmeasured default, unreadable evidence or
 invalid registry; 2 usage/git error.
 """
 import argparse
+import collections
 import datetime
 import functools
 import importlib.util
@@ -352,60 +353,31 @@ def owner_ruled(ruled, rel, name, place):
 
 
 def removed_rulings(root, base_ref, ruled):
-    """'name in file' for each owner-ruled default that a line this change deletes declares.
+    """'name in file' for each owner-ruled default this change declares fewer times than the base.
 
-    Any ruled default counts, whatever its name says (NO_PROGRESS_LIMIT bounds a run as surely
-    as a TIMEOUT does): a measured limit added in such a change could replace the ruled value
-    under a new name, place or file, or beside a kept copy, so every time limit the change adds
-    keeps the owner's route. A ruling whose limit the base already lacks has no deleted line.
+    Counted at the ruled workflow place, or across the file for a file-wide ruling. A value
+    edited in place keeps its count; a deleted, renamed or moved declaration, or a renamed
+    job, lowers it. Any ruled default counts, whatever its name says, since a new time limit
+    can take over what a removed cap, back-off or NO_PROGRESS_LIMIT did. A ruling whose limit
+    the base already lacks counts zero before and after.
     """
-    rulings = set(ruled)
-    files = {rel for rel, _, _ in rulings}
-    if not files:
-        return []
-    cmd = ["git", "-C", root, "diff", "-U0", "--no-color", "--no-ext-diff", "--no-prefix", "--no-renames", base_ref, "--", *sorted(files)]
-    proc = subprocess.run(cmd, capture_output=True, text=True)
-    if proc.returncode != 0:
-        print(f"fm-defaults-lint: git diff failed: {proc.stderr.strip()}", file=sys.stderr)
-        sys.exit(2)
-    gone, rel, old_line, base_lines = set(), None, 0, {}
-    for raw in proc.stdout.splitlines():
-        if raw.startswith("--- "):
-            rel = None if raw == "--- /dev/null" else raw[4:]
-        elif raw.startswith("+++ "):
-            continue
-        elif raw.startswith("@@ "):
-            m = re.match(r"@@ -(\d+)", raw)
-            old_line = int(m.group(1)) if m else 1
-        elif raw.startswith("-") and rel in files:
-            for name, _ in extract_defaults_from_line(rel, raw[1:]):
-                place = ""
-                if rel.startswith(".github/workflows/"):
-                    if rel not in base_lines:
-                        shown = subprocess.run(["git", "-C", root, "show", f"{base_ref}:{rel}"], capture_output=True, text=True)
-                        base_lines[rel] = shown.stdout.splitlines()
-                    place = yaml_workflow_context(base_lines[rel], old_line)
-                if (rel, name, "") in rulings or (rel, name, place) in rulings:
-                    gone.add(f"{name} in {rel}")
-            old_line += 1
-    # A ruled workflow place the base declares and the change no longer does (a renamed job,
-    # or steps moved) loses its ruling even when the timeout line itself is unchanged.
-    for rel, name, ctx in sorted(rulings):
-        if ctx and rel.startswith(".github/workflows/"):
-            if rel not in base_lines:
-                shown = subprocess.run(["git", "-C", root, "show", f"{base_ref}:{rel}"], capture_output=True, text=True)
-                base_lines[rel] = shown.stdout.splitlines()
-            head_lines = load_file_lines(root, rel)
-            before = any(
-                n == name and yaml_workflow_context(base_lines[rel], i) == ctx
-                for i, line in enumerate(base_lines[rel], 1) for n, _ in extract_defaults_from_line(rel, line)
-            )
-            after = any(
-                n == name and yaml_workflow_context(head_lines, i) == ctx
-                for i, line in enumerate(head_lines, 1) for n, _ in extract_defaults_from_line(rel, line)
-            )
-            if before and not after:
-                gone.add(f"{name} in {rel}")
+    def counts(rel, lines):
+        workflow = rel.startswith(".github/workflows/")
+        seen = collections.Counter()
+        for i, line in enumerate(lines, 1):
+            for name, _ in extract_defaults_from_line(rel, line):
+                place = yaml_workflow_context(lines, i) if workflow else ""
+                seen[(name, "")] += 1
+                if place:
+                    seen[(name, place)] += 1
+        return seen
+
+    gone = set()
+    for rel in sorted({r for r, _, _ in ruled}):
+        shown = subprocess.run(["git", "-C", root, "show", f"{base_ref}:{rel}"], capture_output=True, text=True)
+        before = counts(rel, shown.stdout.splitlines()) if shown.returncode == 0 else collections.Counter()
+        after = counts(rel, load_file_lines(root, rel))
+        gone |= {f"{name} in {rel}" for r, name, ctx in ruled if r == rel and after[(name, ctx)] < before[(name, ctx)]}
     return sorted(gone)
 
 
