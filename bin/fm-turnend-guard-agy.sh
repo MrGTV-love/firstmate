@@ -57,12 +57,22 @@ case "$PARK_TIMEOUT" in ''|*[!0-9]*) PARK_TIMEOUT=0 ;; esac
 case "$LOOP_CEILING" in ''|*[!0-9]*|0) LOOP_CEILING=180 ;; esac
 
 allow_stop() {
+  # A captain ask found at or past the loop ceiling still gets its one
+  # continuation, so a stop there becomes that continuation (see the ask check).
+  [ -z "${ASK_AT_CEILING:-}" ] || continue_turn "$ASK_AT_CEILING"
   printf '{}\n'
   exit 0
 }
 
 continue_turn() {  # <reason>
-  printf '%s' "$1" | jq -Rsc '{decision:"continue",reason:.}'
+  local reason=$1
+  if [ -n "${ASK_AT_CEILING:-}" ] && [ "$reason" != "$ASK_AT_CEILING" ]; then
+    reason="$1
+
+Then settle this too; its reply rule governs your final reply:
+$ASK_AT_CEILING"
+  fi
+  printf '%s' "$reason" | jq -Rsc '{decision:"continue",reason:.}'
   exit 0
 }
 
@@ -94,12 +104,21 @@ EXEC_NUM=$(printf '%s' "$PAYLOAD" | jq -r 'if (.executionNum | type) == "number"
 # Captain ask check before any lock, away-mode or park decision, so a session
 # that cannot supervise still corrects its own ask; bin/fm-captain-ask-hook.sh
 # owns the check and its one-continuation bound (docs/turnend-guard.md
-# "Captain ask check"). The loop ceiling bounds every hook-driven turn, the
-# check's own continuation included, so at or past it the ceiling decisions
-# below own the turn and the ceiling notice is never displaced.
-if [ -x "$SCRIPT_DIR/fm-captain-ask-hook.sh" ] && { [ -z "$EXEC_NUM" ] || [ "$EXEC_NUM" -lt "$LOOP_CEILING" ]; }; then
+# "Captain ask check"). Below the loop ceiling the ask continues now. At or
+# past it the ceiling decisions below still run and carry the ask: the ceiling
+# notice goes out with it, and a stop becomes the ask's one continuation. That
+# continuation settles at its own turn end, so an ask adds at most one turn past
+# the ceiling and cannot loop.
+ASK_AT_CEILING=
+if [ -x "$SCRIPT_DIR/fm-captain-ask-hook.sh" ]; then
   ASK_REASON=$(printf '%s' "$PAYLOAD" | "$SCRIPT_DIR/fm-captain-ask-hook.sh" --agy)
-  [ -z "$ASK_REASON" ] || continue_turn "$ASK_REASON"
+  if [ -n "$ASK_REASON" ]; then
+    if [ -n "$EXEC_NUM" ] && [ "$EXEC_NUM" -ge "$LOOP_CEILING" ]; then
+      ASK_AT_CEILING=$ASK_REASON
+    else
+      continue_turn "$ASK_REASON"
+    fi
+  fi
 fi
 
 if ! fm_session_lock_owned_by_self "$STATE"; then

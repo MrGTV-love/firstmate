@@ -404,7 +404,7 @@ test_turnend_guard_agy_loop_ceiling() {
   pass "fm-turnend-guard-agy: the loop ceiling notifies once while supervision is needed, then passes through"
 }
 
-test_turnend_guard_agy_ceiling_notice_precedes_the_captain_ask_check() {
+test_turnend_guard_agy_ceiling_notice_and_the_captain_ask_check_both_hold() {
   local dir tr payload out reason ask
   ask=$'Captain, 1 of 10 is in.\n\nWould you like me to cancel the monitor or keep it running?'
   dir=$(make_primary_dir "$TMP_ROOT/stop-ask-ceiling")
@@ -413,24 +413,51 @@ test_turnend_guard_agy_ceiling_notice_precedes_the_captain_ask_check() {
   write_arm_fixture "$dir" actionable
   tr="$dir/agy.jsonl"
   jq -cn --arg t "$ask" '{type:"PLANNER_RESPONSE",content:$t}' > "$tr"
-  # The ceiling bounds every hook-driven turn, the ask check's own continuation
-  # included: an ask at the ceiling with supervision needed gets the notice.
+  # At the ceiling with supervision needed, one continuation carries the loud
+  # ceiling notice and the ask's correction.
   payload=$(jq -cn --arg p "$tr" '{sessionId:"s-1",conversationId:"c-1",transcriptPath:$p,executionNum:4,terminationReason:"NO_TOOL_CALL"}')
   out=$(FM_AGY_TURNEND_LOOP_CEILING=4 run_agy_stop "$dir" "$payload")
   reason=$(printf '%s' "$out" | jq -r '.reason // empty' 2>/dev/null)
   assert_contains "$reason" "CEILING REACHED" "an ask at the ceiling must not displace the ceiling notice"
-  case "$reason" in *"CAPTAIN ASK CHECK"*) fail "the ask check forced a continuation at the ceiling" ;; esac
-  [ ! -e "$dir/state/.captain-ask-continuation-c-1" ] || fail "no ask continuation may be bound at the ceiling"
+  assert_contains "$reason" "CAPTAIN ASK CHECK [" "an ask at the ceiling must still get its correction"
+  [ -e "$dir/state/.captain-ask-continuation-c-1" ] || fail "the ceiling continuation must bind the ask's marker"
   [ ! -e "$dir/state/arm-ran" ] || fail "the ceiling must not park"
-  # Past the ceiling the guard still lets the turn end, ask or not.
+  # That continuation's turn end settles the ask and stops past the ceiling.
+  printf '%s\n' "$(jq -cn --arg t "Stop hook blocked termination: $reason" '{type:"SYSTEM_MESSAGE",content:$t}')" >> "$tr"
+  jq -cn '{type:"PLANNER_RESPONSE",content:"Correction: keeping the monitor running."}' >> "$tr"
   payload=$(jq -cn --arg p "$tr" '{sessionId:"s-1",conversationId:"c-1",transcriptPath:$p,executionNum:5,terminationReason:"NO_TOOL_CALL"}')
   out=$(FM_AGY_TURNEND_LOOP_CEILING=4 run_agy_stop "$dir" "$payload")
-  assert_equals "{}" "$out" "past the ceiling an ask must not force a continuation"
-  # Below the ceiling the ask is still checked.
-  payload=$(jq -cn --arg p "$tr" '{sessionId:"s-1",conversationId:"c-1",transcriptPath:$p,executionNum:3,terminationReason:"NO_TOOL_CALL"}')
+  assert_equals "{}" "$out" "the continuation's turn end past the ceiling must stop"
+  [ ! -e "$dir/state/.captain-ask-continuation-c-1" ] || fail "the settled continuation must clear its marker"
+  # Past the ceiling a new ask gets its one continuation, then the turn stops.
+  jq -cn --arg t "$ask" '{type:"PLANNER_RESPONSE",content:$t}' > "$dir/agy2.jsonl"
+  payload=$(jq -cn --arg p "$dir/agy2.jsonl" '{sessionId:"s-1",conversationId:"c-2",transcriptPath:$p,executionNum:7,terminationReason:"NO_TOOL_CALL"}')
   out=$(FM_AGY_TURNEND_LOOP_CEILING=4 run_agy_stop "$dir" "$payload")
-  assert_contains "$(printf '%s' "$out" | jq -r '.reason // empty' 2>/dev/null)" "CAPTAIN ASK CHECK [" "an ask below the ceiling must still be checked"
-  pass "fm-turnend-guard-agy: the loop ceiling notice owns the ceiling turn, ask or not"
+  reason=$(printf '%s' "$out" | jq -r '.reason // empty' 2>/dev/null)
+  assert_contains "$reason" "CAPTAIN ASK CHECK [" "an ask past the ceiling must still get its one correction"
+  case "$reason" in *"CEILING REACHED"*) fail "past the ceiling the notice must not repeat" ;; esac
+  printf '%s\n' "$(jq -cn --arg t "Stop hook blocked termination: $reason" '{type:"SYSTEM_MESSAGE",content:$t}')" >> "$dir/agy2.jsonl"
+  jq -cn '{type:"PLANNER_RESPONSE",content:"Ask stands."}' >> "$dir/agy2.jsonl"
+  payload=$(jq -cn --arg p "$dir/agy2.jsonl" '{sessionId:"s-1",conversationId:"c-2",transcriptPath:$p,executionNum:8,terminationReason:"NO_TOOL_CALL"}')
+  out=$(FM_AGY_TURNEND_LOOP_CEILING=4 run_agy_stop "$dir" "$payload")
+  assert_equals "{}" "$out" "the past-ceiling continuation must settle and stop"
+  # At the ceiling with nothing to supervise, the ask's correction goes alone.
+  rm -f "$dir/state/task1.meta"
+  jq -cn --arg t "$ask" '{type:"PLANNER_RESPONSE",content:$t}' > "$dir/agy3.jsonl"
+  payload=$(jq -cn --arg p "$dir/agy3.jsonl" '{sessionId:"s-1",conversationId:"c-3",transcriptPath:$p,executionNum:4,terminationReason:"NO_TOOL_CALL"}')
+  out=$(FM_AGY_TURNEND_LOOP_CEILING=4 run_agy_stop "$dir" "$payload")
+  reason=$(printf '%s' "$out" | jq -r '.reason // empty' 2>/dev/null)
+  assert_contains "$reason" "CAPTAIN ASK CHECK [" "an ask at the ceiling with nothing to supervise must still get its correction"
+  case "$reason" in *"CEILING REACHED"*) fail "the ceiling notice needs supervision to be needed" ;; esac
+  # Below the ceiling the ask continues on its own, before any ceiling decision.
+  : > "$dir/state/task1.meta"
+  jq -cn --arg t "$ask" '{type:"PLANNER_RESPONSE",content:$t}' > "$dir/agy4.jsonl"
+  payload=$(jq -cn --arg p "$dir/agy4.jsonl" '{sessionId:"s-1",conversationId:"c-4",transcriptPath:$p,executionNum:3,terminationReason:"NO_TOOL_CALL"}')
+  out=$(FM_AGY_TURNEND_LOOP_CEILING=4 run_agy_stop "$dir" "$payload")
+  reason=$(printf '%s' "$out" | jq -r '.reason // empty' 2>/dev/null)
+  assert_contains "$reason" "CAPTAIN ASK CHECK [" "an ask below the ceiling must be checked"
+  case "$reason" in *"CEILING REACHED"*) fail "below the ceiling no notice is due" ;; esac
+  pass "fm-turnend-guard-agy: at and past the loop ceiling an ask still gets its one correction, with the ceiling notice when due"
 }
 
 test_turnend_guard_agy_supersession() {
@@ -1096,5 +1123,5 @@ fm_test_run_cases \
   test_arm_pretool_check_agy \
   test_session_lock_agy_ancestry_and_supervision_model \
   test_turnend_guard_agy_park_is_unchanged_by_the_captain_ask_check \
-  test_turnend_guard_agy_ceiling_notice_precedes_the_captain_ask_check \
+  test_turnend_guard_agy_ceiling_notice_and_the_captain_ask_check_both_hold \
   -- "$@"

@@ -627,7 +627,7 @@ The check also runs under a measured time limit (`ASK_CHECK_TIMEOUT_SECS` in `bi
 | Harness | Text source and placement | Rendering |
 | --- | --- | --- |
 | claude | The Stop payload's `last_assistant_message`, keyed by `session_id`, with the marker bound through `transcript_path`, in `bin/fm-turnend-guard.sh --claude` after primary scope and before every supervision verdict. | Exit 2 with the reason on stderr; the supervision block budget is not charged. |
-| agy | The newest `PLANNER_RESPONSE` in the payload's `transcriptPath`, keyed by `conversationId`, in `bin/fm-turnend-guard-agy.sh` before any lock, away-mode, or park decision, and only below the loop ceiling: the ceiling bounds the check's own continuation too, so at or past it the ceiling decisions own the turn and its notice is never displaced. | `{"decision":"continue","reason":...}`. |
+| agy | The newest `PLANNER_RESPONSE` in the payload's `transcriptPath`, keyed by `conversationId`, in `bin/fm-turnend-guard-agy.sh` before any lock, away-mode, or park decision; at or past the loop ceiling the ceiling decisions still run and carry the ask, so the ceiling notice goes out with it and a stop becomes its one continuation, which settles at its own turn end. | `{"decision":"continue","reason":...}`. |
 
 Both transcript shapes are observed formats, verified live: Claude Code 2.1.346 records a blocking Stop hook's stderr as a `user` entry starting `Stop hook feedback:`, and agy 1.5.29 records the reply as a `PLANNER_RESPONSE` before its Stop hook runs and a continue reason as a `SYSTEM_MESSAGE` containing `Stop hook blocked termination:`.
 A changed transcript shape reads either as no reply, so the check stands down, or as a stale marker, so the turn is checked once more.
