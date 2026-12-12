@@ -618,9 +618,9 @@ A genuine ask whose options are all plausible gets exactly `Ask stands.`, so a s
 The check runs after publication because no supported harness exposes final text before it is shown, so the captain sees the ask followed at once by its correction or confirmation rather than a menu left waiting.
 Each forced continuation records one `deny` event under guard `captain-ask-check`, rule `captain-ask-continuation`.
 A per-session marker, `state/.captain-ask-continuation-<session>`, is consumed only by the turn end of the continuation it forced.
-The reason carries a fresh nonce that the marker holds, and the marker is consumed only when the newest turn-starting entry of the session transcript is the harness's Stop hook feedback carrying that nonce.
+The reason carries a fresh nonce (8 random bytes as 16 lowercase hex characters) that the marker holds, and the marker is consumed only when the newest turn-starting entry of the session transcript is the harness's Stop hook feedback carrying that nonce.
 A marker found on any other turn end belongs to an interrupted continuation, so it is removed and that turn is checked normally, whether a captain message or a hook-driven wake started it.
-Only a marker and a transcript that both read cleanly and show another turn start make the marker stale; an unreadable or malformed marker, or a failed transcript read, cannot tell, so the check declines rather than force another continuation.
+Only a marker and a transcript that both read cleanly and show another turn start make the marker stale; an unreadable or malformed marker (anything but those 16 characters, a truncated nonce included), or a failed transcript read, cannot tell, so the check declines rather than force another continuation.
 A payload without a readable transcript cannot bound a continuation, so the check stands down for it.
 Scope is the supervisor-scope primary of `fm_supervisor_hook_active`: task workers (`FM_TASK_ID`), non-supervisor sessions, and child worktrees are not checked.
 A missing `jq` or `python3`, unreadable text, and an unwritable marker mean the check declines to force a continuation; the guard's own supervision, lock, and park decisions then run unchanged.

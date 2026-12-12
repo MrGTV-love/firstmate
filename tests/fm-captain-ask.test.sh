@@ -235,17 +235,17 @@ test_damaged_transcript_entries_never_imply_a_turn_boundary() {
   assert_contains "$(python3 -I "$CHECK" --agy-transcript "$dir/a1.jsonl")" "CAPTAIN ASK CHECK" "a complete current reply after a damaged line must be read"
   # Stamped feedback, then a torn entry: the boundary is unknown, never a settled continuation.
   tr="$dir/c1.jsonl"
-  transcript_append "$tr" feedback "CAPTAIN ASK CHECK [abc123] - reason"
+  transcript_append "$tr" feedback "CAPTAIN ASK CHECK [0a1b2c3d4e5f6789] - reason"
   printf '{"type":"user","message":{"content":"new tur\n' >> "$tr"
   transcript_append "$tr" assistant "x"
-  assert_equals "unknown" "$(python3 -I "$CHECK" --continuation claude "$tr" abc123)" "a torn entry after stamped feedback must leave the boundary unknown"
-  jq -cn '{type:"SYSTEM_MESSAGE",content:"Stop hook blocked termination: CAPTAIN ASK CHECK [abc123] - r"}' > "$dir/a2.jsonl"
+  assert_equals "unknown" "$(python3 -I "$CHECK" --continuation claude "$tr" 0a1b2c3d4e5f6789)" "a torn entry after stamped feedback must leave the boundary unknown"
+  jq -cn '{type:"SYSTEM_MESSAGE",content:"Stop hook blocked termination: CAPTAIN ASK CHECK [0a1b2c3d4e5f6789] - r"}' > "$dir/a2.jsonl"
   printf '{"type":"USER_INP\n' >> "$dir/a2.jsonl"
-  assert_equals "unknown" "$(python3 -I "$CHECK" --continuation agy "$dir/a2.jsonl" abc123)" "agy: a torn entry after stamped feedback must leave the boundary unknown"
+  assert_equals "unknown" "$(python3 -I "$CHECK" --continuation agy "$dir/a2.jsonl" 0a1b2c3d4e5f6789)" "agy: a torn entry after stamped feedback must leave the boundary unknown"
   # Through the guard: a marker plus a torn boundary declines instead of forcing another continuation.
   dir=$(install_home "$TMP_ROOT/torn-guard")
   ERR_FILE="$dir/stderr"
-  printf 'abc123\n' > "$dir/state/.captain-ask-continuation-sess-t"
+  printf '0a1b2c3d4e5f6789\n' > "$dir/state/.captain-ask-continuation-sess-t"
   cp "$tr" "$dir/t.jsonl"
   jq -cn --arg p "$dir/t.jsonl" --arg t "$(reply_with_closing "$RED_SAY_MENU")" \
       '{stop_hook_active:false,session_id:"sess-t",transcript_path:$p,last_assistant_message:$t}' \
@@ -375,8 +375,8 @@ test_a_binding_read_failure_declines_and_never_forces_another_continuation() {
   transcript_append "$tr" user "status?"
   transcript_append "$tr" assistant "$(reply_with_closing "$RED_SAY_MENU")"
   # Control: a readable marker whose transcript shows another turn start is stale, and the turn is checked.
-  assert_equals "no" "$(python3 -I "$CHECK" --continuation claude "$tr" abc123)" "a known other turn start must answer no"
-  printf 'abc123\n' > "$marker"
+  assert_equals "no" "$(python3 -I "$CHECK" --continuation claude "$tr" 0a1b2c3d4e5f6789)" "a known other turn start must answer no"
+  printf '0a1b2c3d4e5f6789\n' > "$marker"
   claude_stop_payload_only "$dir" sess-b "$tr" "$(reply_with_closing "$RED_SAY_MENU")"
   expect_code 2 "$?" "a known stale marker must leave the turn checked"
   assert_contains "$(cat "$ERR_FILE")" "CAPTAIN ASK CHECK [" "a known stale marker must leave the turn checked"
@@ -393,28 +393,48 @@ test_a_binding_read_failure_declines_and_never_forces_another_continuation() {
   out=$(agy_stop "$dir" conv-b "$dir/agy.jsonl" 1)
   [ -z "$(agy_reason "$out")" ] || fail "agy: a malformed marker forced another continuation"
   [ ! -e "$dir/state/.captain-ask-continuation-conv-b" ] || fail "agy: a malformed marker must not be left behind"
+  # A truncated nonce is still hex but is not a marker the check wrote: at the forced
+  # continuation's own turn end it must decline, never read as stale and re-check.
+  transcript_append "$tr" feedback "CAPTAIN ASK CHECK [0a1b2c3d4e5f6789] - reason"
+  transcript_append "$tr" assistant "$(reply_with_closing "$RED_SAY_MENU")"
+  assert_equals "yes" "$(python3 -I "$CHECK" --continuation claude "$tr" 0a1b2c3d4e5f6789)" "the full nonce binds the continuation"
+  printf '0a1b2c3d4e5f678\n' > "$marker"
+  claude_stop_payload_only "$dir" sess-b "$tr" "$(reply_with_closing "$RED_SAY_MENU")"
+  expect_declined "$?" "$marker" "a truncated hex marker at the continuation's turn end"
+  agy_append "$dir/agy-t.jsonl" SYSTEM_MESSAGE "Stop hook blocked termination: CAPTAIN ASK CHECK [0a1b2c3d4e5f6789] - reason"
+  agy_append "$dir/agy-t.jsonl" PLANNER_RESPONSE "$(reply_with_closing "$RED_SAY_MENU")"
+  printf '0a1b2c3d4e5f678\n' > "$dir/state/.captain-ask-continuation-conv-t"
+  out=$(agy_stop "$dir" conv-t "$dir/agy-t.jsonl" 1)
+  [ -z "$(agy_reason "$out")" ] || fail "agy: a truncated hex marker forced another continuation"
+  [ ! -e "$dir/state/.captain-ask-continuation-conv-t" ] || fail "agy: a truncated hex marker must not be left behind"
+  # A nonce the hook could not generate in full binds nothing, so no continuation is forced.
+  mkdir -p "$dir/short-od"
+  printf '#!/bin/sh\ncase "$*" in *-N8*) echo " 0a 1b 2c" ;; *) exec %s "$@" ;; esac\n' "$(command -v od)" > "$dir/short-od/od"
+  chmod +x "$dir/short-od/od"
+  PATH="$dir/short-od:$PATH" claude_stop_payload_only "$dir" sess-n "$tr" "$(reply_with_closing "$RED_SAY_MENU")"
+  expect_declined "$?" "$dir/state/.captain-ask-continuation-sess-n" "a short generated nonce"
   if [ "$(id -u)" = 0 ]; then
     pass "captain ask check: a failed binding read declines (unreadable-file cases skipped as root)"
     return 0
   fi
   # An unreadable marker declines on either harness.
-  printf 'abc123\n' > "$marker"
+  printf '0a1b2c3d4e5f6789\n' > "$marker"
   chmod 000 "$marker"
   claude_stop_payload_only "$dir" sess-b "$tr" "$(reply_with_closing "$RED_SAY_MENU")"
   expect_declined "$?" "$marker" "an unreadable marker"
-  printf 'abc123\n' > "$dir/state/.captain-ask-continuation-conv-b"
+  printf '0a1b2c3d4e5f6789\n' > "$dir/state/.captain-ask-continuation-conv-b"
   chmod 000 "$dir/state/.captain-ask-continuation-conv-b"
   out=$(agy_stop "$dir" conv-b "$dir/agy.jsonl" 1)
   [ -z "$(agy_reason "$out")" ] || fail "agy: an unreadable marker forced another continuation"
   # An unreadable transcript: Claude's reply comes from the payload, so only the
   # failed continuation read stands between it and a second continuation.
-  printf 'abc123\n' > "$marker"
+  printf '0a1b2c3d4e5f6789\n' > "$marker"
   chmod 000 "$tr"
-  [ -z "$(python3 -I "$CHECK" --continuation claude "$tr" abc123)" ] || fail "an unreadable transcript must give no answer"
+  [ -z "$(python3 -I "$CHECK" --continuation claude "$tr" 0a1b2c3d4e5f6789)" ] || fail "an unreadable transcript must give no answer"
   claude_stop_payload_only "$dir" sess-b "$tr" "$(reply_with_closing "$RED_SAY_MENU")"
   expect_code 0 "$?" "an unreadable transcript at the continuation's turn end must decline"
   case "$(cat "$ERR_FILE")" in *"CAPTAIN ASK CHECK"*) fail "an unreadable transcript forced another continuation" ;; esac
-  assert_equals "abc123" "$(cat "$marker" 2>/dev/null)" "the check stands down without rewriting the marker; the next readable turn end settles it"
+  assert_equals "0a1b2c3d4e5f6789" "$(cat "$marker" 2>/dev/null)" "the check stands down without rewriting the marker; the next readable turn end settles it"
   rm -f "$marker"
   claude_stop_payload_only "$dir" sess-c "$tr" "$(reply_with_closing "$RED_SAY_MENU")"
   expect_declined "$?" "$dir/state/.captain-ask-continuation-sess-c" "an unreadable transcript with no marker"

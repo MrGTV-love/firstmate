@@ -75,9 +75,11 @@ MARKER="$STATE/.captain-ask-continuation-$SESSION"
 if [ -e "$MARKER" ]; then
   MARKED=$(cat "$MARKER" 2>/dev/null) || MARKED=
   rm -f "$MARKER" 2>/dev/null || exit 0
-  # An unreadable or malformed marker cannot bind this turn end to a known other
-  # turn, so the check declines.
+  # An unreadable or malformed marker - anything but the 16 lowercase hex
+  # characters this hook writes, a truncated nonce included - cannot bind this
+  # turn end to a known other turn, so the check declines.
   case "$MARKED" in ''|*[!0-9a-f]*) exit 0 ;; esac
+  [ "${#MARKED}" -eq 16 ] || exit 0
   # Only "no" - the newest turn start is known to be another turn - makes the
   # marker stale. "yes" is the forced continuation's own turn end; "unknown" (a
   # damaged entry hides the boundary) and no answer (the read failed) cannot
@@ -88,6 +90,7 @@ fi
 
 NONCE=$(od -An -N8 -tx1 /dev/urandom 2>/dev/null | tr -d ' \n')
 case "$NONCE" in ''|*[!0-9a-f]*) exit 0 ;; esac
+[ "${#NONCE}" -eq 16 ] || exit 0
 if [ "$HARNESS" = claude ]; then
   REASON=$(printf '%s' "$PAYLOAD" | jq -r '.last_assistant_message // empty | strings' 2>/dev/null \
     | python3 -I "$CHECK" --text --nonce "$NONCE" 2>/dev/null || true)

@@ -34,7 +34,7 @@ import re
 import sys
 
 READ_BLOCK = 1 << 16  # bytes per backward read step; reading continues as far as needed
-NONCE_RE = re.compile(r"[A-Za-z0-9-]{1,64}")
+NONCE_RE = re.compile(r"[0-9a-f]{16}")  # the hook's nonce: 8 random bytes as 16 lowercase hex characters
 
 # Each pattern matches a request that the captain pick, approve, or confirm, or
 # a deferral of the next step to the captain's word.
