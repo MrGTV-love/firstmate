@@ -49,8 +49,14 @@ if [ "$BOUNDED" != --bounded ]; then
   ASK_CHECK_TIMEOUT_SECS=30
   # The payload travels on descriptor 3: the runner's timeout(1) mechanism
   # starts its command in the background, where a shell replaces stdin.
-  REASON=$(fm_run_timed "$ASK_CHECK_TIMEOUT_SECS" "$SCRIPT_DIR/fm-captain-ask-hook.sh" "$MODE" --bounded 3<&0 2>/dev/null) || exit 0
-  [ -z "$REASON" ] || printf '%s\n' "$REASON"
+  FOUND=$(fm_run_timed "$ASK_CHECK_TIMEOUT_SECS" "$SCRIPT_DIR/fm-captain-ask-hook.sh" "$MODE" --bounded 3<&0 2>/dev/null) || exit 0
+  [ -n "$FOUND" ] || exit 0
+  # The check answers with its session and then the reason. Only an answer that
+  # arrived in time puts the marker in place, so a check stopped at any point
+  # leaves none.
+  MARKER="$STATE/.captain-ask-continuation-${FOUND%%$'\n'*}"
+  mv -f "$MARKER.new" "$MARKER" 2>/dev/null || exit 0
+  printf '%s\n' "${FOUND#*$'\n'}"
   exit 0
 fi
 
@@ -72,8 +78,10 @@ case "$SESSION" in ''|*[!A-Za-z0-9_-]*) exit 0 ;; esac
 MARKER="$STATE/.captain-ask-continuation-$SESSION"
 
 if [ -e "$MARKER" ]; then
-  MARKED=$(cat "$MARKER" 2>/dev/null) || MARKED=
-  rm -f "$MARKER" 2>/dev/null || exit 0
+  # It leaves its place before it is read, so a stalled read cannot meet it again.
+  mv -f "$MARKER" "$MARKER.new" 2>/dev/null || exit 0
+  MARKED=$(cat "$MARKER.new" 2>/dev/null) || MARKED=
+  rm -f "$MARKER.new" 2>/dev/null
   # A marker other than the 16 lowercase hex characters this hook writes names
   # no feedback, so the check declines.
   case "$MARKED" in ''|*[!0-9a-f]*) exit 0 ;; esac
@@ -96,11 +104,10 @@ fi
 [ -n "$REASON" ] || exit 0
 
 # Without a marker the continuation's own turn end would be checked again, so an
-# unwritable marker proves no loop bound and the check stands down. The marker
-# moves into place last, so a check stopped at its time limit leaves none.
+# unwritable marker proves no loop bound and the check stands down.
+rm -f "$MARKER.new" 2>/dev/null
 printf '%s\n' "$NONCE" > "$MARKER.new" 2>/dev/null || exit 0
 "$SCRIPT_DIR/fm-guard-event.sh" captain-ask-check deny --rule captain-ask-continuation \
   --session "$SESSION" >/dev/null 2>&1 || true
-mv -f "$MARKER.new" "$MARKER" 2>/dev/null || exit 0
-printf '%s\n' "$REASON"
+printf '%s\n%s\n' "$SESSION" "$REASON"
 exit 0

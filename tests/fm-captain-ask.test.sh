@@ -571,7 +571,7 @@ test_check_composes_with_supervision_and_never_charges_its_budget() {
 }
 
 test_stalled_check_is_stopped_and_the_guards_still_decide() {
-  local dir tr
+  local dir tr stage marker
   dir=$(install_home "$TMP_ROOT/stalled")
   tr="$dir/transcript.jsonl"
   ERR_FILE="$dir/stderr"
@@ -593,9 +593,37 @@ test_stalled_check_is_stopped_and_the_guards_still_decide() {
   [ -z "$(agy_reason "$(agy_stop "$dir" conv-1 "$dir/agy.jsonl" 0)")" ] || fail "a stalled agy check must decline, not force a continuation"
   [ -e "$dir/lock-decision-reached" ] || fail "the agy guard must reach its lock decision after a stalled check"
   ! pgrep -f "$dir/bin/fm-captain-ask-check.py" >/dev/null 2>&1 || fail "a stopped check must leave no process behind"
-  # A stall once an ask is found: the guard still decides, and the stopped
-  # check leaves no marker, so the next captain turn is checked.
-  cp "$ROOT/bin/fm-captain-ask-check.py" "$dir/bin/fm-captain-ask-check.py"
+  # A stall at each later step - reading an earlier marker's transcript, after an
+  # ask is found, and after the whole answer is out: the guard still decides, and
+  # the stopped check leaves no marker, so the next captain turn is checked.
+  for stage in reading-marker answered; do
+    cp "$ROOT/bin/fm-captain-ask-check.py" "$dir/bin/real-check.py"
+    sed 's/^  ASK_CHECK_TIMEOUT_SECS=.*/  ASK_CHECK_TIMEOUT_SECS=5/' "$ROOT/bin/fm-captain-ask-hook.sh" > "$dir/bin/fm-captain-ask-hook.sh"
+    marker="$dir/state/.captain-ask-continuation-sess-$stage"
+    if [ "$stage" = reading-marker ]; then
+      printf 'import os, sys, time\nwhile "--continuation" in sys.argv:\n    open(%s, "w").close()\n    time.sleep(3600)\nos.execv(sys.executable, [sys.executable, "-I", %s] + sys.argv[1:])\n' \
+        "'$dir/stalled-$stage'" "'$dir/bin/real-check.py'" > "$dir/bin/fm-captain-ask-check.py"
+      transcript_append "$tr" feedback "CAPTAIN ASK CHECK [0a1b2c3d4e5f6789] - reason"
+      printf '0a1b2c3d4e5f6789\n' > "$marker"
+    else
+      cp "$dir/bin/real-check.py" "$dir/bin/fm-captain-ask-check.py"
+      sed -i.bak "s#^printf '%s.n%s.n' \"\$SESSION\" \"\$REASON\"\$#&; : > '$dir/stalled-$stage'; while :; do sleep 3600; done#" "$dir/bin/fm-captain-ask-hook.sh"
+    fi
+    transcript_append "$tr" user "go on"
+    claude_stop "$dir" "sess-$stage" "$tr" "$(reply_with_closing "$RED_SAY_MENU")" PATH="$BLIND_PATH"
+    expect_code 2 "$?" "$stage: a stopped check must leave the supervision block in force"
+    [ -e "$dir/stalled-$stage" ] || fail "$stage: the fixture never reached its stall"
+    assert_contains "$(cat "$ERR_FILE")" "watcher supervision" "$stage: the block must be the supervision verdict"
+    case "$(cat "$ERR_FILE")" in *"CAPTAIN ASK CHECK"*) fail "$stage: a stopped check must not force a continuation" ;; esac
+    [ ! -e "$marker" ] || fail "$stage: a stopped check must leave no marker"
+    cp "$ROOT/bin/fm-captain-ask-check.py" "$ROOT/bin/fm-captain-ask-hook.sh" "$dir/bin/"
+    transcript_append "$tr" user "status?"
+    claude_stop "$dir" "sess-$stage" "$tr" "$(reply_with_closing "$RED_SAY_MENU")"
+    expect_code 2 "$?" "$stage: the next captain turn must be checked"
+    assert_contains "$(cat "$ERR_FILE")" "CAPTAIN ASK CHECK [" "$stage: the next captain turn must be checked"
+    [ -e "$marker" ] || fail "$stage: the delivered continuation must have its marker"
+  done
+  sed 's/^  ASK_CHECK_TIMEOUT_SECS=.*/  ASK_CHECK_TIMEOUT_SECS=1/' "$ROOT/bin/fm-captain-ask-hook.sh" > "$dir/bin/fm-captain-ask-hook.sh"
   cp "$ROOT/bin/fm-guard-event.sh" "$dir/bin/fm-guard-event-real.sh"
   printf '#!/usr/bin/env bash\n[ "${1:-}" != captain-ask-check ] || while :; do sleep 3600; done\nexec "$(dirname "$0")/fm-guard-event-real.sh" "$@"\n' > "$dir/bin/fm-guard-event.sh"
   transcript_append "$tr" user "and now?"

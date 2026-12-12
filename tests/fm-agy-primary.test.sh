@@ -225,9 +225,9 @@ run_agy_stop() {
 }
 
 test_turnend_guard_agy_park_is_unchanged_by_the_captain_ask_check() {
-  local dir tr payload out reason ask
+  local dir tr payload out reason ask variant limit
   ask=$'Captain, 1 of 10 is in.\n\nWould you like me to cancel the monitor or keep it running?'
-  for variant in settled stalled after-ask; do
+  for variant in settled stalled reading-marker after-ask answered; do
     dir=$(make_primary_dir "$TMP_ROOT/stop-ask-$variant")
     cp "$ROOT/bin/fm-captain-ask-hook.sh" "$ROOT/bin/fm-captain-ask-check.py" "$dir/bin/"
     : > "$dir/state/task1.meta"
@@ -238,12 +238,23 @@ test_turnend_guard_agy_park_is_unchanged_by_the_captain_ask_check() {
     case "$variant" in
       stalled)
         printf 'import time\nwhile True:\n    time.sleep(3600)\n' > "$dir/bin/fm-captain-ask-check.py" ;;
+      reading-marker)
+        printf 'import os, sys, time\nwhile "--continuation" in sys.argv:\n    open(%s, "w").close()\n    time.sleep(3600)\nos.execv(sys.executable, [sys.executable, "-I", %s] + sys.argv[1:])\n' \
+          "'$dir/stall-reached'" "'$ROOT/bin/fm-captain-ask-check.py'" > "$dir/bin/fm-captain-ask-check.py"
+        jq -cn '{type:"SYSTEM_MESSAGE",content:"Stop hook blocked termination: CAPTAIN ASK CHECK [0a1b2c3d4e5f6789] - r"}' >> "$tr"
+        jq -cn '{type:"USER_INPUT",content:"go on"}' >> "$tr"
+        jq -cn --arg t "$ask" '{type:"PLANNER_RESPONSE",content:$t}' >> "$tr"
+        printf '0a1b2c3d4e5f6789\n' > "$dir/state/.captain-ask-continuation-c-1" ;;
+      answered)
+        sed -i.bak "s#^printf '%s.n%s.n' \"\$SESSION\" \"\$REASON\"\$#&; : > '$dir/stall-reached'; while :; do sleep 3600; done#" "$dir/bin/fm-captain-ask-hook.sh" ;;
       after-ask)
         cp "$ROOT/bin/fm-guard-event.sh" "$dir/bin/fm-guard-event-real.sh"
         printf '#!/usr/bin/env bash\n[ "${1:-}" != captain-ask-check ] || while :; do sleep 3600; done\nexec "$(dirname "$0")/fm-guard-event-real.sh" "$@"\n' > "$dir/bin/fm-guard-event.sh" ;;
     esac
+    # Long enough for a loaded host to reach the later steps before the stall.
+    limit=5; [ "$variant" != stalled ] || limit=1
     [ "$variant" = settled ] \
-      || sed -i.bak 's/^  ASK_CHECK_TIMEOUT_SECS=.*/  ASK_CHECK_TIMEOUT_SECS=1/' "$dir/bin/fm-captain-ask-hook.sh"
+      || sed -i.bak "s/^  ASK_CHECK_TIMEOUT_SECS=.*/  ASK_CHECK_TIMEOUT_SECS=$limit/" "$dir/bin/fm-captain-ask-hook.sh"
     out=$(run_agy_stop "$dir" "$payload")
     reason=$(printf '%s' "$out" | jq -r '.reason // empty' 2>/dev/null)
     if [ "$variant" = settled ]; then
@@ -258,19 +269,20 @@ test_turnend_guard_agy_park_is_unchanged_by_the_captain_ask_check() {
     case "$reason" in *"CAPTAIN ASK CHECK"*) fail "$variant: the park turn carried an ask reason" ;; esac
     [ -e "$dir/state/arm-ran" ] || fail "$variant: the guard must still park"
     ! pgrep -f "$dir/bin/fm-captain-ask-check.py" >/dev/null 2>&1 || fail "$variant: a checker process was left behind"
-    if [ "$variant" = after-ask ]; then
-      [ -e "$dir/state/.captain-ask-continuation-c-1.new" ] || fail "the fixture must stall once the ask is found"
+    case "$variant" in reading-marker|answered) [ -e "$dir/stall-reached" ] || fail "$variant: the fixture never reached its stall" ;; esac
+    if [ "$variant" != settled ] && [ "$variant" != stalled ]; then
+      [ "$variant" != after-ask ] || [ -e "$dir/state/.captain-ask-continuation-c-1.new" ] || fail "the fixture must stall once the ask is found"
       # A stopped check leaves no marker, so the next captain turn is checked normally.
-      [ ! -e "$dir/state/.captain-ask-continuation-c-1" ] || fail "a stopped check must leave no marker"
-      cp "$ROOT/bin/fm-guard-event.sh" "$ROOT/bin/fm-captain-ask-hook.sh" "$dir/bin/"
+      [ ! -e "$dir/state/.captain-ask-continuation-c-1" ] || fail "$variant: a stopped check must leave no marker"
+      cp "$ROOT/bin/fm-guard-event.sh" "$ROOT/bin/fm-captain-ask-hook.sh" "$ROOT/bin/fm-captain-ask-check.py" "$dir/bin/"
       rm -f "$dir/state/arm-ran"
       jq -cn '{type:"USER_INPUT",content:"status?"}' >> "$tr"
       jq -cn --arg t "$ask" '{type:"PLANNER_RESPONSE",content:$t}' >> "$tr"
       reason=$(run_agy_stop "$dir" "$payload" | jq -r '.reason // empty' 2>/dev/null)
-      assert_contains "$reason" "CAPTAIN ASK CHECK [" "the turn after a stopped check must be checked normally"
+      assert_contains "$reason" "CAPTAIN ASK CHECK [" "$variant: the turn after a stopped check must be checked normally"
     fi
   done
-  pass "fm-turnend-guard-agy: the park decision is unchanged when the ask check settles, stalls, or stalls once an ask is found"
+  pass "fm-turnend-guard-agy: the park decision is unchanged when the ask check settles or is stopped at any step"
 }
 
 test_turnend_guard_agy_actionable_wake_followup() {
