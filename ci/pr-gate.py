@@ -54,10 +54,13 @@ CLASS_PRECEDENCE = {
 MAX_LINUX_SHARDS = 8
 MAX_MACOS_SHARDS = 8
 # Cap pull_request macOS shards at 4 (4 fixed + 8 Linux + 4 macOS = 16 <= 16 PR
-# jobs; each shard runs --jobs 3 internally and small/medium PRs still pack 1-2
-# shards via MACOS_TARGET_WORKER_S=180.0), leaving headroom of one slot in the
-# 5-slot macOS runner pool while halving 44-45 unit workloads from >30m
-# timeouts to ~12-15m (estimated). Serialized merge_group keeps MAX_MACOS_SHARDS=8.
+# jobs; small/medium PRs still pack 1-2 shards via MACOS_TARGET_WORKER_S=180.0).
+# Combined with the fixed contracts-macos job, one heavy PR can occupy all
+# 5 of 5 public macOS runner slots while contracts-macos runs (freeing 1 slot
+# once contracts-macos finishes), trading 5-of-5 peak single-PR occupancy against
+# deterministic 30m timeouts (~1984s -> ~992s est_s/shard on 44-45 units; wall
+# time stays bounded by the heaviest indivisible unit such as 600s
+# fm-captain-hold-cleanup until measured live on #729). merge_group keeps 8.
 PR_MAX_MACOS_SHARDS = 4
 LINUX_TARGET_WORKER_S = 420.0
 # weight-hints.tsv stores Linux durations; macOS Bash 3.2 runners execute ~2.3x slower.

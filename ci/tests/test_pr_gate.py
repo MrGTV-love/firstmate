@@ -67,8 +67,9 @@ class TestPrGateCore(unittest.TestCase):
         linux_ids = [u for s in linux for u in s["units"]]
         self.assertEqual(sorted(linux_ids), sorted(u["id"] for u in units))
         # pull_request runs cap macOS shards at PR_MAX_MACOS_SHARDS=4 so total
-        # PR jobs stay <= 16 (4 fixed + 8 Linux + 4 macOS = 16) with headroom
-        # of one slot in the 5-slot macOS pool without 30m shard timeouts.
+        # PR jobs stay <= 16 (4 fixed + 8 Linux + 4 macOS = 16); together with
+        # contracts-macos, heavy PRs can use all 5 of 5 macOS slots during overlap
+        # (freeing 1 slot once contracts-macos finishes) to prevent 30m timeouts.
         self.assertLessEqual(pr_gate.PR_MAX_MACOS_SHARDS, pr_gate.MAX_MACOS_SHARDS)
         self.assertLessEqual(
             4 + pr_gate.MAX_LINUX_SHARDS + pr_gate.PR_MAX_MACOS_SHARDS, 16
@@ -223,13 +224,19 @@ class TestPrGateCore(unittest.TestCase):
             env_mg = {**os.environ, "GITHUB_EVENT_NAME": "merge_group", "FM_CI_EXPECTED_HEAD": head_sha}
             env_pr = {**os.environ, "GITHUB_EVENT_NAME": "pull_request"}
 
-            # Absent hints: merge_group -> 20 POLICY_REFUSAL.
+            # Absent hints: merge_group -> 20 POLICY_REFUSAL; pull_request -> 0 fallback (15.0s).
             hints_p.unlink()
             r_miss = subprocess.run(
                 [sys.executable, str(PR_GATE_PATH), "plan", "--base", base_sha, "--out", str(tmp / "pm.json")],
                 cwd=repo, env=env_mg, capture_output=True, text=True, check=False,
             )
             self.assertEqual(r_miss.returncode, pr_gate.EXIT_POLICY_REFUSAL)
+            r_miss_pr = subprocess.run(
+                [sys.executable, str(PR_GATE_PATH), "plan", "--base", base_sha, "--out", str(tmp / "pmpr.json")],
+                cwd=repo, env=env_pr, capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(r_miss_pr.returncode, 0, r_miss_pr.stderr)
+            self.assertEqual(json.loads((tmp / "pmpr.json").read_text())["macos_shards"][0]["est_s"], 15.0)
 
             # Unreadable hints (directory instead of regular file -> IsADirectoryError even as root):
             # merge_group -> 30 CI_OUTAGE, pull_request -> 0 with 15.0s default fallback.
@@ -369,10 +376,15 @@ class TestPrGateCore(unittest.TestCase):
                  mock.patch.dict(os.environ, {"GITHUB_EVENT_NAME": "pull_request"}, clear=False):
                 cap8_slack = m_cap8.build_plan(REPO_ROOT, None, False)
             self.assertGreater(len(cap8_slack["macos_shards"]), 4)
-            # And on 44-unit synthetic workload when cap8 uses MAX_MACOS_SHARDS, total jobs == 20 > 16.
-            cap8_lin = m_cap8.lpt_pack_shards(heavy_44, m_cap8.MAX_LINUX_SHARDS, m_cap8.LINUX_TARGET_WORKER_S)
-            cap8_mac = m_cap8.lpt_pack_shards(heavy_44, m_cap8.MAX_MACOS_SHARDS, m_cap8.MACOS_TARGET_WORKER_S)
-            self.assertEqual(4 + len(cap8_lin) + len(cap8_mac), 20)
+            # Also exercise mutated build_plan directly on a 44-unit heavy PR -> 4 + 8 + 8 = 20 > 16.
+            with mock.patch.object(m_cap8, "resolve_git_identity", return_value=fake_git), \
+                 mock.patch.object(m_cap8, "list_changed_files", return_value=["bin/fm-dod-lib.sh"]), \
+                 mock.patch.object(m_cap8, "select_changed_tests", return_value=[u["script"] for u in heavy_44]), \
+                 mock.patch.object(m_cap8, "build_changed_units", return_value=heavy_44), \
+                 mock.patch.dict(os.environ, {"GITHUB_EVENT_NAME": "pull_request"}, clear=False):
+                cap8_44 = m_cap8.build_plan(REPO_ROOT, None, False)
+            self.assertEqual(len(cap8_44["macos_shards"]), 8)
+            self.assertEqual(4 + len(cap8_44["linux_shards"]) + len(cap8_44["macos_shards"]), 20)
 
             # 3. DP-pg-lpt-light-pr-conservation: dropping math.ceil expands 4x15s tiny PR to 4 shards RED.
             m_eager = load_mutated(
