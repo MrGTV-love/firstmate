@@ -1376,6 +1376,21 @@ No second selector, dispatch rule, typed brief, shadow-picker choice, or manufac
 They have no configuration file of their own: each request resolves them again, so a program's own configuration default or a previously cached result never becomes the selection.
 The [fleet model index](#fleet-model-index-configmodel-indexjson) and [`config/crew-dispatch.json`](#crew-dispatch-profiles-configcrew-dispatchjson) keep their worker meanings, so a home with neither file resolves these roles through ordinary intake; their absence is discovery, not a policy vote.
 
+**Required launch check.** The program must run `bin/fm-application-roles.py` synchronously on the complete set of pending roles before a login prompt sent to a model, a retry, or batch submission.
+The command's `--help` describes the JSON handoff on stdin.
+Use `dispatch-profile-intake` and `quota-array-dispatch` to resolve alternatives first; submit one choice per role, never a review rule, an array of worker profiles, or an earlier result.
+The caller determines the roles from the actual work, verifies their identities and program-specific effort, and launches only the checked selections on success.
+Keep the returned evidence with the invocation.
+If the check fails, correct the named input or quota problem and repeat intake; there is no override.
+A completed batch with no pending calls needs no admission.
+The check runs in the caller, not in the shell: it does not intercept arbitrary third-party commands.
+Integrate a new caller before using it for application work.
+
+Each run reads the current catalog and a fresh default `quota-axi` snapshot.
+OMP subscription calls use pooled capacity, Claude calls use `tc run` with TeamClaude catalog and pool evidence rather than the native account's quota, and Gemini calls use the `agy` Gemini window, not its Claude/GPT window.
+For ambiguous Gemini evidence the check makes one JSON lookup and stops if usable runway cannot be established.
+This is admission, not a reservation; retain the program's own mid-run stops.
+
 **One complete selection per role.** Firstmate classifies each model-calling role from the work itself and resolves a complete agent, provider-qualified model, and effective effort for it before that role's first model call.
 Pass every value the program's own default could otherwise decide, because an omitted argument is not a selection.
 A role the program reuses keeps the selection its stage inherits instead of acquiring a second one, and an earlier stage that produced no model call removes no requirement on a later one.
@@ -1384,8 +1399,9 @@ A role the program reuses keeps the selection its stage inherits instead of acqu
 Its consolidation pass between them runs on the analysis selection, so a full pass, or a proposal that reuses cached analysis, still needs the analysis selection complete before consolidation starts.
 `backpass analyze` reaches analysis only, `backpass propose` folds existing evidence and then consolidates and synthesizes, and `backpass` with no command runs the whole pass; Backpass's own `--help` owns the remaining commands, flags, and its project configuration precedence.
 Resolve the actual executable before reading that help or launching a pass.
-When this home has `data/tools/backpass/node_modules/.bin/backpass`, use that home-local file rather than a shared or global installation of the same name, and check that the resolved file exists and is executable instead of assuming an installation or a supported version.
-That local adoption belongs to this home and leaves the shared installation unchanged.
+Use the Firstmate caller `bin/fm-backpass.mjs` with the home-local adopted core, not a direct invocation of the package binary that skips the caller's validation.
+It checks every final selection before the core launches, including explicit selections outside the bound repository.
+Only the OMP subscription route is supported by this caller; other routes need an adapter that enforces the same launch policy.
 Classify each role independently from the work and the applicable policy, so the two roles can legitimately land in the same class and neither inherits the other's classification or model.
 Resolve the requested effort through [`model-and-effort.md`](../.agents/skills/harness-adapters/references/common/model-and-effort.md) against Backpass's current accepted set, established by its own help or validation, rather than copying that capability list into fleet policy.
 An independent review keeps its own configured review runtime and never supplies a production role, and a selected Claude role still needs native TeamClaude, so an eligible permitted route takes precedence instead of selecting an unimplemented one and waiting.

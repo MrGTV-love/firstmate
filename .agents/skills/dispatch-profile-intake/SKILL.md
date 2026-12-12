@@ -23,5 +23,6 @@ Run `bin/fm-dispatch-resolve.sh <brief>` directly on the scaffolded brief in the
 
 An ordinary request whose command runs its own model stages, such as a Backpass analysis, consolidation, or proposal pass, is the same intake boundary, not a fleet dispatch.
 For each role the invoked command can reach, classify its reasoning class from the work, resolve current eligible candidates through the catalog, and derive effort by the [model-and-effort precedence](../harness-adapters/references/common/model-and-effort.md); apply the candidate accounting, class preservation, and actionable-error discipline above, with the catalog standing in for a profile array.
-Hand each role's selection to the program's own arguments; the [application model-role contract](../../../docs/configuration.md#application-model-roles) owns that handoff, stage inheritance, and the per-run provenance record.
+Load `quota-array-dispatch` for application intake, then require the program's launch path to invoke `bin/fm-application-roles.py` before its first model effect; the [application model-role contract](../../../docs/configuration.md#application-model-roles) owns that handoff, stage inheritance, and per-run provenance.
+Do not run a command that lacks this integration, including a private judge script.
 A stage the program documents as fail-soft is its own accommodated outcome, not evidence that the selection failed; re-selection needs genuine refusal evidence instead.
