@@ -261,7 +261,7 @@ test_turnend_guard_agy_park_is_unchanged_by_the_captain_ask_check() {
     if [ "$variant" = after-marker ]; then
       [ -e "$dir/state/.captain-ask-continuation-c-1" ] || fail "the stall after the marker write must leave the marker"
       # The next captain turn finds that marker stale and is checked normally.
-      cp "$ROOT/bin/fm-guard-event.sh" "$dir/bin/fm-guard-event.sh"
+      cp "$ROOT/bin/fm-guard-event.sh" "$ROOT/bin/fm-captain-ask-hook.sh" "$dir/bin/"
       rm -f "$dir/state/arm-ran"
       jq -cn '{type:"USER_INPUT",content:"status?"}' >> "$tr"
       jq -cn --arg t "$ask" '{type:"PLANNER_RESPONSE",content:$t}' >> "$tr"

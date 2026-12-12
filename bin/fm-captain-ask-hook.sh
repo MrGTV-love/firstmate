@@ -74,6 +74,9 @@ if [ -e "$MARKER" ]; then
   MARKED=$(cat "$MARKER" 2>/dev/null || true)
   rm -f "$MARKER" 2>/dev/null || exit 0
   case "$MARKED" in ''|*[!0-9a-f]*) ;; *)
+    # "yes" is the forced continuation's own turn end; "unknown" means a damaged
+    # transcript entry hides the turn boundary, so the check cannot tell and
+    # declines rather than force another continuation.
     [ -n "$(python3 -I "$CHECK" --continuation "$HARNESS" "$TRANSCRIPT" "$MARKED" 2>/dev/null)" ] && exit 0 ;;
   esac
   # Otherwise the marker is stale, so this turn is checked normally below.

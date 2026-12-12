@@ -59,7 +59,9 @@ test_detector_flags_recorded_rubber_stamp_and_false_choice_asks() {
     assert_contains "$out" "CAPTAIN ASK CHECK" "a recorded determined-answer ask was not flagged: $red"
     assert_contains "$out" "$red" "the reason must quote the flagged line verbatim"
     assert_contains "$out" 'reply with one line starting "Correction:"' "the reason must require withdrawing a non-decision"
-    assert_contains "$out" "First, authority: the ask is genuine only if the next step needs the captain's word" \
+    assert_contains "$out" 'If your closing asks nothing now - it reports an earlier ask or a step already finished - reply with one line starting "Correction:" that says so, and take no action.' \
+      "the reason must give a report of an earlier ask a no-action exit"
+    assert_contains "$out" "first, authority: the ask is genuine only if the next step needs the captain's word" \
       "the reason must test authority before option count"
     assert_contains "$out" 'reply with exactly "Ask stands."' "the reason must keep a genuine ask's exit"
   done
@@ -206,6 +208,41 @@ test_failing_jq_or_python3_declines_and_the_guard_still_decides() {
   expect_code 2 "$?" "the guard's supervision verdict must still run when the check declines"
   assert_contains "$(cat "$ERR_FILE")" "watcher supervision" "the block must be the supervision verdict"
   pass "captain ask check: a failing jq or python3 declines and the guard still decides"
+}
+
+test_damaged_transcript_entries_never_imply_a_turn_boundary() {
+  local dir tr
+  dir="$TMP_ROOT/torn"
+  mkdir -p "$dir"
+  # agy: an earlier turn's ask, then a torn entry where the new turn starts.
+  jq -cn --arg t "$(reply_with_closing "$RED_SAY_MENU")" '{type:"PLANNER_RESPONSE",content:$t}' > "$dir/a1.jsonl"
+  printf '{"type":"USER_INPUT","content":"sta' >> "$dir/a1.jsonl"
+  [ -z "$(python3 -I "$CHECK" --agy-transcript "$dir/a1.jsonl")" ] || fail "a torn turn start must not expose an earlier turn's ask"
+  # agy: a damaged boundary followed by a complete current reply is still read.
+  printf '\n' >> "$dir/a1.jsonl"
+  jq -cn --arg t "$(reply_with_closing "$RED_CLOSE_OUT")" '{type:"PLANNER_RESPONSE",content:$t}' >> "$dir/a1.jsonl"
+  assert_contains "$(python3 -I "$CHECK" --agy-transcript "$dir/a1.jsonl")" "CAPTAIN ASK CHECK" "a complete current reply after a damaged line must be read"
+  # Stamped feedback, then a torn entry: the boundary is unknown, never a settled continuation.
+  tr="$dir/c1.jsonl"
+  transcript_append "$tr" feedback "CAPTAIN ASK CHECK [abc123] - reason"
+  printf '{"type":"user","message":{"content":"new tur\n' >> "$tr"
+  transcript_append "$tr" assistant "x"
+  assert_equals "unknown" "$(python3 -I "$CHECK" --continuation claude "$tr" abc123)" "a torn entry after stamped feedback must leave the boundary unknown"
+  jq -cn '{type:"SYSTEM_MESSAGE",content:"Stop hook blocked termination: CAPTAIN ASK CHECK [abc123] - r"}' > "$dir/a2.jsonl"
+  printf '{"type":"USER_INP\n' >> "$dir/a2.jsonl"
+  assert_equals "unknown" "$(python3 -I "$CHECK" --continuation agy "$dir/a2.jsonl" abc123)" "agy: a torn entry after stamped feedback must leave the boundary unknown"
+  # Through the guard: a marker plus a torn boundary declines instead of forcing another continuation.
+  dir=$(install_home "$TMP_ROOT/torn-guard")
+  ERR_FILE="$dir/stderr"
+  printf 'abc123\n' > "$dir/state/.captain-ask-continuation-sess-t"
+  cp "$tr" "$dir/t.jsonl"
+  jq -cn --arg p "$dir/t.jsonl" --arg t "$(reply_with_closing "$RED_SAY_MENU")" \
+      '{stop_hook_active:false,session_id:"sess-t",transcript_path:$p,last_assistant_message:$t}' \
+    | env CLAUDECODE=1 FM_HOME="$dir" FM_CLAUDE_AUTOARM_SYNC_WAIT_MS=100 bash "$dir/bin/fm-turnend-guard.sh" --claude >/dev/null 2>"$ERR_FILE"
+  expect_code 0 "$?" "an unknown boundary must decline"
+  case "$(cat "$ERR_FILE")" in *"CAPTAIN ASK CHECK"*) fail "an unknown boundary forced a continuation" ;; esac
+  [ ! -e "$dir/state/.captain-ask-continuation-sess-t" ] || fail "the marker must be cleared when the boundary is unknown"
+  pass "captain ask check: a damaged transcript entry never implies a turn boundary, on either harness"
 }
 
 test_claude_stop_leaves_outcomes_workers_and_child_worktrees_alone() {
@@ -363,7 +400,7 @@ test_stalled_check_is_stopped_and_the_guards_still_decide() {
   expect_code 2 "$?" "a stall after the marker write must leave the supervision block in force"
   assert_contains "$(cat "$ERR_FILE")" "watcher supervision" "the block after that stall must be the supervision verdict"
   [ -e "$dir/state/.captain-ask-continuation-sess-2" ] || fail "the stall after the marker write must leave the marker"
-  cp "$ROOT/bin/fm-guard-event.sh" "$dir/bin/fm-guard-event.sh"
+  cp "$ROOT/bin/fm-guard-event.sh" "$ROOT/bin/fm-captain-ask-hook.sh" "$dir/bin/"
   transcript_append "$tr" user "status?"
   claude_stop "$dir" sess-2 "$tr" "$(reply_with_closing "$RED_SAY_MENU")"
   expect_code 2 "$?" "the next captain turn must be checked normally"
@@ -380,4 +417,5 @@ fm_test_run_cases \
   test_check_composes_with_supervision_and_never_charges_its_budget \
   test_stalled_check_is_stopped_and_the_guards_still_decide \
   test_failing_jq_or_python3_declines_and_the_guard_still_decides \
+  test_damaged_transcript_entries_never_imply_a_turn_boundary \
   -- "$@"

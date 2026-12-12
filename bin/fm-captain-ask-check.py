@@ -20,7 +20,8 @@ neither authority nor plausibility is ever judged lexically here.
 --nonce stamps the reason so its forced continuation can be recognized.
 --continuation prints "yes" when the newest turn-starting entry of the
 transcript is the Stop hook feedback carrying that nonce, which is true only at
-the turn end of the continuation the stamped reason forced.
+the turn end of the continuation the stamped reason forced, "unknown" when a
+damaged entry hides that boundary, and nothing otherwise.
 Exit status is always 0, so a turn-end adapter can never block on a failure of
 this script; an unreadable input is treated as no ask.
 docs/turnend-guard.md "Captain ask check" owns the contract.
@@ -87,10 +88,11 @@ FEEDBACK_PREFIX = {
     "agy": "Stop hook blocked termination:",
 }
 
-REASON = """CAPTAIN ASK CHECK{nonce} - your reply ends by asking the captain to choose or confirm:
+REASON = """CAPTAIN ASK CHECK{nonce} - your reply's closing reads as asking the captain to choose or confirm:
   {line}
 The captain has already read it; settle it now so the captain is never handed a choice whose answer is already fixed.
-First, authority: the ask is genuine only if the next step needs the captain's word - a destructive, irreversible or security-sensitive action, a credential or login, spend outside a grant, a merge the standing merge rule does not cover, a product, design or policy pick only the captain can make, or a fact only the captain holds.
+If your closing asks nothing now - it reports an earlier ask or a step already finished - reply with one line starting "Correction:" that says so, and take no action.
+Otherwise, first, authority: the ask is genuine only if the next step needs the captain's word - a destructive, irreversible or security-sensitive action, a credential or login, spend outside a grant, a merge the standing merge rule does not cover, a product, design or policy pick only the captain can make, or a fact only the captain holds.
 A confirmation of anything else is a rubber stamp, however many options it offers.
 Then, plausibility: an option is implausible when it abandons, pauses or narrows accepted unfinished work, keeps a known defect or debt, or is one you would not recommend on current evidence.
 If the ask is not genuine, reply with one line starting "Correction:" that withdraws it and names the path you are taking, then take it.
@@ -164,7 +166,12 @@ def parse_entry(raw):
 
 
 def transcript_tail(path):
-    """Yield the transcript's entries newest first, reading backwards only as far as needed."""
+    """Yield the transcript's entries newest first, reading backwards only as far as needed.
+
+    A non-blank line that is not a JSON object yields None: a damaged entry
+    could be the current turn's boundary, so callers treat it as indeterminate
+    rather than reading past it into an earlier turn.
+    """
     with open(path, "rb") as handle:
         handle.seek(0, os.SEEK_END)
         pos, rest = handle.tell(), b""
@@ -175,12 +182,10 @@ def transcript_tail(path):
             lines = (handle.read(step) + rest).split(b"\n")
             rest = lines[0]
             for raw in reversed(lines[1:]):
-                entry = parse_entry(raw)
-                if entry is not None:
-                    yield entry
-        entry = parse_entry(rest)
-        if entry is not None:
-            yield entry
+                if raw.strip():
+                    yield parse_entry(raw)
+        if rest.strip():
+            yield parse_entry(rest)
 
 
 def entry_text(entry):
@@ -218,22 +223,28 @@ def turn_start(harness, entry):
 
 
 def is_continuation(harness, transcript, nonce):
-    """True when the newest turn start is Stop hook feedback stamped with nonce."""
+    """"yes" when the newest turn start is Stop hook feedback stamped with nonce,
+    "unknown" when a damaged entry is reached first, otherwise "no"."""
     stamp = f"CAPTAIN ASK CHECK [{nonce}]"
     for entry in transcript_tail(transcript):
+        if entry is None:
+            return "unknown"
         kind = turn_start(harness, entry)
         if kind is not None:
-            return kind == "feedback" and stamp in (entry_text(entry) or "")
-    return False
+            return "yes" if kind == "feedback" and stamp in (entry_text(entry) or "") else "no"
+    return "no"
 
 
 def agy_last_reply(transcript):
     """Return the current turn's reply: the newest PLANNER_RESPONSE after the newest turn start.
 
     A turn start (USER_INPUT or SYSTEM_MESSAGE) reached first means the current
-    turn has no reply, so nothing from an earlier turn is ever returned.
+    turn has no reply, so nothing from an earlier turn is ever returned; a
+    damaged entry reached first leaves the turn unknown, so nothing is returned.
     """
     for entry in transcript_tail(transcript):
+        if entry is None:
+            return ""
         kind = entry.get("type")
         if kind == "PLANNER_RESPONSE":
             return entry_text(entry) or ""
@@ -252,9 +263,10 @@ def main(argv):
     try:
         if args[:1] == ["--continuation"] and len(args) == 4:
             harness, transcript, marked = args[1:]
-            if harness in FEEDBACK_PREFIX and NONCE_RE.fullmatch(marked) \
-                    and is_continuation(harness, transcript, marked):
-                print("yes")
+            if harness in FEEDBACK_PREFIX and NONCE_RE.fullmatch(marked):
+                verdict = is_continuation(harness, transcript, marked)
+                if verdict != "no":
+                    print(verdict)
             return 0
         if args[:1] == ["--text"]:
             text = sys.stdin.read()
