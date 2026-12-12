@@ -271,6 +271,8 @@ finished-run read cache under state/.nm-read-cache-<id>/ as observational side e
 
 --contribution-input emits the canonical local backlog/tasks ownership pair only,
 without worker observations or cross-home collection.
+--backlog-only emits only the local structured backlog under fm-fleet-backlog.v1,
+without reading state/ metadata or probing endpoints.
 --home-input emits uncapped local backlog and direct reports with worker observations,
 without contribution polling or cross-home summaries (fm-fleet-home-input.v1).
 
@@ -332,7 +334,7 @@ OUTPUT_MODE=
 EMIT_HOME_INPUT_PATH=
 while [ "$#" -gt 0 ]; do
   case "$1" in
-    --json|--secondmate-home-summary|--contribution-input|--home-input)
+    --json|--secondmate-home-summary|--contribution-input|--home-input|--backlog-only)
       if [ -n "$OUTPUT_MODE" ]; then
         usage >&2
         exit 2
@@ -519,11 +521,242 @@ current_pr_url_in_file_to() {  # <file> <out-var>
   printf -v "$2" '%s' "$selected"
 }
 
+snapshot_perl_meta_op() {
+  perl -MFcntl=:DEFAULT,:mode -MCwd=getcwd -MFile::Spec - "$1" "${@:2}" <<'PERL'
+use strict;
+use warnings;
+my ($op, @args) = @ARGV;
+my $dflags = O_RDONLY | (eval { O_DIRECTORY() } || 0) | (eval { O_NOFOLLOW() } || 0);
+my $fflags = O_RDONLY | (eval { O_NOFOLLOW() } || 0) | (eval { O_NONBLOCK() } || 0);
+my $e_noent = eval { require Errno; Errno::ENOENT() } || 2;
+my $ret_invalid = 1 + 1;
+
+sub valid_id {
+  my ($id) = @_;
+  return defined($id) && length($id) > 0 && $id ne '.' && $id ne '..'
+    && substr($id, 0, 1) ne '.' && index($id, '/') < 0 && index($id, '\\') < 0 && index($id, "\0") < 0;
+}
+
+sub walk_dir_nofollow {
+  my ($raw, $allow_missing) = @_;
+  return (undef, 0, 0, "empty or invalid path") if !defined($raw) || $raw eq '' || index($raw, "\0") >= 0 || index($raw, '\\') >= 0;
+  for my $p (split /\//, $raw, -1) {
+    return (undef, 0, 0, "traversal not allowed") if $p eq '..';
+  }
+  my $abs = substr($raw, 0, 1) eq '/' ? $raw : (getcwd() . '/' . $raw);
+  for my $p (split /\//, $abs, -1) {
+    return (undef, 0, 0, "traversal not allowed") if $p eq '..';
+  }
+  my @segs = grep { $_ ne '' && $_ ne '.' } split /\//, $abs;
+  sysopen(my $cur, '/', $dflags) or return (undef, 0, 0, "open root failed: $!");
+  chdir($cur) or do { close($cur); return (undef, 0, 0, "chdir root failed: $!"); };
+  my @st0 = stat($cur) or do { close($cur); return (undef, 0, 0, "stat root failed: $!"); };
+  my @pairs = ([$st0[0], $st0[1]]);
+  my @phys = ();
+  my $missing_leaf = 0;
+  for (my $i = 0; $i < scalar(@segs); $i++) {
+    my $seg = $segs[$i];
+    if ($i == 0 && $^O eq 'darwin' && ($seg eq 'etc' || $seg eq 'tmp' || $seg eq 'var') && -l $seg) {
+      my $lt = readlink($seg);
+      if (defined($lt) && ($lt eq "private/$seg" || $lt eq "/private/$seg")) {
+        for my $sub ('private', $seg) {
+          sysopen(my $nxt, $sub, $dflags) or do { close($cur); return (undef, 0, 0, "open $sub failed: $!"); };
+          chdir($nxt) or do { close($nxt); close($cur); return (undef, 0, 0, "chdir $sub failed: $!"); };
+          close($cur);
+          $cur = $nxt;
+          my @st = stat($cur) or do { close($cur); return (undef, 0, 0, "stat $sub failed: $!"); };
+          push @pairs, [$st[0], $st[1]];
+          push @phys, $sub;
+        }
+        next;
+      }
+    }
+    my $nxt;
+    if (!sysopen($nxt, $seg, $dflags)) {
+      my $errn = int($!);
+      close($cur);
+      if ($allow_missing && $i == scalar(@segs) - 1 && $errn == $e_noent) {
+        $missing_leaf = 1;
+        last;
+      }
+      return (undef, 0, 0, "open $seg failed: $!");
+    }
+    chdir($nxt) or do { close($nxt); close($cur); return (undef, 0, 0, "chdir $seg failed: $!"); };
+    close($cur);
+    $cur = $nxt;
+    my @st = stat($cur) or do { close($cur); return (undef, 0, 0, "stat $seg failed: $!"); };
+    push @pairs, [$st[0], $st[1]];
+    push @phys, $seg;
+  }
+  close($cur) unless $missing_leaf;
+  sysopen(my $w2, '/', $dflags) or return (undef, 0, 0, "verify root failed: $!");
+  chdir($w2) or do { close($w2); return (undef, 0, 0, "verify chdir failed: $!"); };
+  my @wst0 = stat($w2) or do { close($w2); return (undef, 0, 0, "verify stat failed: $!"); };
+  if ($wst0[0] != $pairs[0][0] || $wst0[1] != $pairs[0][1]) {
+    close($w2);
+    return (undef, 0, 0, "root mismatch during verification");
+  }
+  for (my $j = 0; $j < scalar(@phys); $j++) {
+    my $seg = $phys[$j];
+    sysopen(my $nxt, $seg, $dflags) or do { close($w2); return (undef, 0, 0, "verify open $seg failed: $!"); };
+    chdir($nxt) or do { close($nxt); close($w2); return (undef, 0, 0, "verify chdir $seg failed: $!"); };
+    close($w2);
+    $w2 = $nxt;
+    my @st = stat($w2) or do { close($w2); return (undef, 0, 0, "verify stat $seg failed: $!"); };
+    if ($st[0] != $pairs[$j + 1][0] || $st[1] != $pairs[$j + 1][1]) {
+      close($w2);
+      return (undef, 0, 0, "concurrent reparent detected at $seg");
+    }
+  }
+  if ($missing_leaf) {
+    close($w2);
+    return ('MISSING', 0, 0, '');
+  }
+  my @fst = stat($w2) or do { close($w2); return (undef, 0, 0, "stat leaf failed: $!"); };
+  return ($w2, $fst[0], $fst[1], '');
+}
+
+sub read_fh_exact {
+  my ($fn) = @_;
+  sysopen(my $fh, $fn, $fflags) or return (undef, "open $fn: $!");
+  my @st = stat($fh) or do { close($fh); return (undef, "stat $fn: $!"); };
+  if (!S_ISREG($st[2])) {
+    close($fh);
+    return (undef, "non-regular $fn");
+  }
+  local $/;
+  my $data = <$fh>;
+  close($fh);
+  return (defined($data) ? $data : '', '');
+}
+
+sub last_gen {
+  my ($txt) = @_;
+  my $val = '';
+  for my $line (split /\r?\n/, $txt) {
+    if ($line =~ /^spawn_gen=(.*)$/) {
+      $val = $1;
+    }
+  }
+  return $val;
+}
+
+if ($op eq 'stage-metas') {
+  my ($state_dir, $stage_dir, $home_dir) = @args;
+  $stage_dir = File::Spec->rel2abs($stage_dir);
+  if (defined($home_dir) && $home_dir ne '') {
+    my ($hfh, $hd, $hi, $herr) = walk_dir_nofollow($home_dir, 0);
+    if (!defined($hfh)) { print STDERR "fm-fleet-snapshot: $herr\n"; exit 1; }
+    close($hfh);
+  }
+  my ($sfh, $dev, $ino, $err) = walk_dir_nofollow($state_dir, 1);
+  if (!defined($sfh)) { print STDERR "fm-fleet-snapshot: $err\n"; exit 1; }
+  if ($sfh eq 'MISSING') { print "missing\n"; exit 0; }
+  opendir(my $dh, '.') or do { close($sfh); exit 1; };
+  my @names = sort grep { !/^\./ && /\.meta$/ } readdir($dh);
+  closedir($dh);
+  for my $fn (@names) {
+    my $id = substr($fn, 0, length($fn) - 5);
+    next unless valid_id($id);
+    my ($data, $rerr) = read_fh_exact($fn);
+    next unless defined($data);
+    open(my $out, '>', "$stage_dir/$fn") or next;
+    print {$out} $data;
+    close($out);
+  }
+  close($sfh);
+  print "$dev:$ino\n";
+  exit 0;
+} elsif ($op eq 'validate-meta') {
+  my ($state_dir, $exp_ident, $cap_meta, $id) = @args;
+  $cap_meta = File::Spec->rel2abs($cap_meta);
+  exit($ret_invalid) unless valid_id($id) && defined($exp_ident) && $exp_ident =~ /^(\d+):(\d+)$/;
+  my ($edev, $eino) = ($1, $2);
+  open(my $cfh, '<', $cap_meta) or exit(1);
+  local $/;
+  my $cap_txt = <$cfh>;
+  close($cfh);
+  $cap_txt = '' unless defined($cap_txt);
+  my ($sfh, $dev, $ino, $err) = walk_dir_nofollow($state_dir, 0);
+  if (!defined($sfh) || $dev != $edev || $ino != $eino) {
+    close($sfh) if defined($sfh);
+    exit($ret_invalid);
+  }
+  my ($cur_txt, $rerr) = read_fh_exact("$id.meta");
+  close($sfh);
+  exit($ret_invalid) unless defined($cur_txt);
+  my $cap_gen = last_gen($cap_txt);
+  if ($cap_gen ne '') {
+    exit(last_gen($cur_txt) eq $cap_gen ? 0 : 1);
+  }
+  exit($cur_txt eq $cap_txt ? 0 : 1);
+} elsif ($op eq 'read-backlog') {
+  my ($home_dir, $data_dir, $out_file) = @args;
+  $out_file = File::Spec->rel2abs($out_file);
+  if (defined($home_dir) && $home_dir ne '') {
+    my ($hfh, $hd, $hi, $herr) = walk_dir_nofollow($home_dir, 0);
+    if (!defined($hfh)) { print STDERR "fm-fleet-snapshot: $herr\n"; exit 1; }
+    close($hfh);
+  }
+  my ($dfh, $dev, $ino, $err) = walk_dir_nofollow($data_dir, 1);
+  if (!defined($dfh)) { print STDERR "fm-fleet-snapshot: $err\n"; exit 1; }
+  exit(3) if $dfh eq 'MISSING';
+  my $bk;
+  if (!sysopen($bk, 'backlog.md', $fflags)) {
+    my $errn = int($!);
+    close($dfh);
+    exit(3) if $errn == $e_noent;
+    exit(1);
+  }
+  my @st = stat($bk) or do { close($bk); close($dfh); exit 1; };
+  if (!S_ISREG($st[2])) { close($bk); close($dfh); exit 1; }
+  local $/;
+  my $txt = <$bk>;
+  close($bk);
+  close($dfh);
+  open(my $ofh, '>', $out_file) or exit(1);
+  print {$ofh} (defined($txt) ? $txt : '');
+  close($ofh);
+  exit 0;
+}
+exit($ret_invalid);
+PERL
+}
+
+snapshot_stage_regular_metas() {  # <stage-dir>
+  if [ -f "$SCRIPT_DIR/fm_open_loops_meta.py" ] && fm_posix_python; then
+    SNAPSHOT_STATE_IDENTITY=$(python3 "$SCRIPT_DIR/fm_open_loops_meta.py" stage-metas "$STATE" "$1" "$FM_HOME")
+  else
+    SNAPSHOT_STATE_IDENTITY=$(snapshot_perl_meta_op stage-metas "$STATE" "$1" "$FM_HOME")
+  fi
+}
+
+snapshot_read_confined_backlog() {  # <home-dir> <data-dir> <out-file>
+  if [ -f "$SCRIPT_DIR/fm_open_loops_meta.py" ] && fm_posix_python; then
+    python3 "$SCRIPT_DIR/fm_open_loops_meta.py" read-backlog "$1" "$2" "$3"
+  else
+    snapshot_perl_meta_op read-backlog "$1" "$2" "$3"
+  fi
+}
+
 backlog_json() (  # [<backlog-path>] - defaults to this home's $BACKLOG
-  local backlog=${1:-$BACKLOG}
-  if [ ! -f "$backlog" ]; then
-    jq -n --arg path "$backlog" '{path:$path,present:false,records:[]}'
-    return 0
+  local backlog=${1:-$BACKLOG} backlog_dir tmp_backlog rc=0
+  case "$backlog" in
+    */*) backlog_dir=${backlog%/*}; [ -n "$backlog_dir" ] || backlog_dir=/ ;;
+    *) backlog_dir=. ;;
+  esac
+  tmp_backlog=$(umask 077; mktemp "${TMPDIR:-/tmp}/fm-fleet-backlog.XXXXXX") || return 1
+  if snapshot_read_confined_backlog "$FM_HOME" "$backlog_dir" "$tmp_backlog"; then
+    rc=0
+  else
+    rc=$?
+    if [ "$rc" -eq 3 ]; then
+      rm -f -- "$tmp_backlog"
+      jq -n --arg path "$backlog" '{path:$path,present:false,records:[]}'
+      return 0
+    fi
+    rm -f -- "$tmp_backlog"
+    return 1
   fi
 
   set -o pipefail
@@ -713,16 +946,21 @@ backlog_json() (  # [<backlog-path>] - defaults to this home's $BACKLOG
           | .captain_actionable = (.hold_bucket == "live")
         else . end)
     | del(.section,.order)
-  ' < "$backlog" | fm_hold_reason_decode_stream json
+  ' < "$tmp_backlog" | fm_hold_reason_decode_stream json
+  rc=$?
+  rm -f -- "$tmp_backlog"
+  return "$rc"
 )
 
 SNAPSHOT_TASK_DIR=
+SNAPSHOT_STATE_IDENTITY=
 SNAPSHOT_TASK_METAS=()
 SNAPSHOT_TASK_META_COUNT=0
 
 snapshot_task_cleanup() {
   [ -z "$SNAPSHOT_TASK_DIR" ] || rm -rf -- "$SNAPSHOT_TASK_DIR"
   SNAPSHOT_TASK_DIR=
+  SNAPSHOT_STATE_IDENTITY=
   SNAPSHOT_TASK_METAS=()
   SNAPSHOT_TASK_META_COUNT=0
 }
@@ -751,19 +989,11 @@ snapshot_mark_optional_present() {  # <source> <destination>
 }
 
 snapshot_task_generation_is_current() {  # <captured-meta> <id>
-  local captured_meta=$1 id=$2 current_meta captured_gen current_gen captured_contents current_contents
-  current_meta="$STATE/$id.meta"
-  [ -f "$current_meta" ] || return 1
-  meta_value_to "$captured_meta" spawn_gen captured_gen
-  if [ -n "$captured_gen" ]; then
-    meta_value_to "$current_meta" spawn_gen current_gen
-    [ "$current_gen" = "$captured_gen" ]
+  local captured_meta=$1 id=$2
+  if [ -f "$SCRIPT_DIR/fm_open_loops_meta.py" ] && fm_posix_python; then
+    python3 "$SCRIPT_DIR/fm_open_loops_meta.py" validate-meta "$STATE" "$SNAPSHOT_STATE_IDENTITY" "$captured_meta" "$id"
   else
-    # Legacy metadata has no generation token. Exact equality is the strongest
-    # available identity check and still detects ordinary teardown/relaunches.
-    captured_contents=$(<"$captured_meta") || return 1
-    current_contents=$(<"$current_meta") || return 1
-    [ "$current_contents" = "$captured_contents" ]
+    snapshot_perl_meta_op validate-meta "$STATE" "$SNAPSHOT_STATE_IDENTITY" "$captured_meta" "$id"
   fi
 }
 
@@ -822,7 +1052,7 @@ snapshot_capture_status() {  # <source> <destination> [<identity-out-var>]
 }
 
 prefetch_task_observations() {  # <meta> <id>
-  local meta=$1 id=$2 remote_host current_file endpoint_file current_pid='' current_rc=0
+  local meta=$1 id=$2 remote_host current_file endpoint_file current_pid='' current_rc=0 gen_rc=0
   local status_log status_capture status_ident report_path report_capture
   local backend target endpoint_exists=null agent_alive=not_checked generation_current=1
   meta_value_to "$meta" remote_host remote_host
@@ -833,7 +1063,17 @@ prefetch_task_observations() {  # <meta> <id>
   report_path="$DATA/$id/report.md"
   report_capture="$SNAPSHOT_TASK_DIR/$id.report"
 
-  snapshot_task_generation_is_current "$meta" "$id" || generation_current=0
+  if snapshot_task_generation_is_current "$meta" "$id"; then
+    gen_rc=0
+  else
+    gen_rc=$?
+  fi
+  if [ "$gen_rc" -eq 2 ]; then
+    : > "$SNAPSHOT_TASK_DIR/$id.invalid-meta"
+    return 0
+  elif [ "$gen_rc" -ne 0 ]; then
+    generation_current=0
+  fi
   if [ "$generation_current" = 1 ]; then
     snapshot_capture_status "$status_log" "$status_capture" status_ident || current_rc=1
     status_open_decisions_checkpoint_carry "$status_log" "$status_capture" "$status_ident"
@@ -870,7 +1110,16 @@ prefetch_task_observations() {  # <meta> <id>
   [ -z "$current_pid" ] || wait "$current_pid" || current_rc=1
   # All mutable observations must belong to the metadata generation captured in
   # the manifest. If teardown/relaunch raced any read, discard the whole sample.
-  if ! snapshot_task_generation_is_current "$meta" "$id"; then
+  if snapshot_task_generation_is_current "$meta" "$id"; then
+    gen_rc=0
+  else
+    gen_rc=$?
+  fi
+  if [ "$gen_rc" -eq 2 ]; then
+    rm -f -- "$status_capture" "$report_capture" "$current_file" "$endpoint_file"
+    : > "$SNAPSHOT_TASK_DIR/$id.invalid-meta"
+    return 0
+  elif [ "$gen_rc" -ne 0 ]; then
     rm -f -- "$status_capture" "$report_capture"
     jq -n '{state:"unknown",source:"none",detail:"task generation changed during snapshot",raw:""}' \
       > "$current_file" || current_rc=1
@@ -886,27 +1135,24 @@ prefetch_task_observations() {  # <meta> <id>
 # window rather than five in series, while every command bound remains owned by
 # fm-timeout-lib.sh.
 prefetch_task_current_states() {
-  local meta captured_meta id index=0 rc=0 read_slot=0 pid
+  local meta staged_dir captured_meta id index=0 rc=0 read_slot=0 pid
   local -a pids=()
   snapshot_task_cleanup
   SNAPSHOT_TASK_DIR=$(umask 077; mktemp -d "${TMPDIR:-/tmp}/fm-fleet-tasks.$SNAPSHOT_OWNER_TOKEN.XXXXXX") || return 1
-  # Keep the metadata generation that selected each task beside its observations.
-  # Publishers replace metadata atomically, so copying before workers start gives
-  # composition one coherent task manifest even if publication or teardown races it.
-  for meta in "$STATE"/*.meta; do
+  staged_dir="$SNAPSHOT_TASK_DIR/.stage"
+  (umask 077; mkdir "$staged_dir") || { snapshot_task_cleanup; return 1; }
+  if ! snapshot_stage_regular_metas "$staged_dir"; then
+    snapshot_task_cleanup
+    return 1
+  fi
+  for meta in "$staged_dir"/*.meta; do
     [ -e "$meta" ] || continue
     id=${meta##*/}
     id=${id%.meta}
     captured_meta="$SNAPSHOT_TASK_DIR/$id.meta"
     if ! cp -- "$meta" "$captured_meta" 2>"$captured_meta.copy-error"; then
-      # Teardown may unlink a task after the glob selected it but before cp opens
-      # it. That task is no longer in the inventory; other copy failures remain
-      # fatal rather than silently producing a partial snapshot.
-      if [ ! -e "$meta" ]; then
-        rm -f -- "$captured_meta" "$captured_meta.copy-error"
-        continue
-      fi
       cat "$captured_meta.copy-error" >&2
+      rm -rf -- "$staged_dir"
       snapshot_task_cleanup
       return 1
     fi
@@ -914,6 +1160,7 @@ prefetch_task_current_states() {
     SNAPSHOT_TASK_METAS[SNAPSHOT_TASK_META_COUNT]=$captured_meta
     SNAPSHOT_TASK_META_COUNT=$((SNAPSHOT_TASK_META_COUNT + 1))
   done
+  rm -rf -- "$staged_dir"
   while [ "$index" -lt "$SNAPSHOT_TASK_META_COUNT" ]; do
     if [ "$index" -ge "$FM_SNAPSHOT_LOCAL_READ_CONCURRENCY" ]; then
       snapshot_wait_current_read_slot read_slot "${pids[@]}" || rc=1
@@ -1156,27 +1403,33 @@ task_json_one() {  # <captured-meta> - prints one task record
 # observations: a record starts as soon as a slot frees, and the finished files are
 # merged in id order.
 task_json_lines() {
-  local meta id index=0 read_slot=0 pid rc=0 _FM_STATUS_STAT_BATCH=''
-  local -a pids=() files=()
+  local meta id index=0 read_slot=0 pid rc=0 valid_count=0 _FM_STATUS_STAT_BATCH=''
+  local -a pids=() files=() valid_files=()
   # Captures are immutable after observation joins. Share one stat scan across
   # their read-only folds, never with live-log or checkpoint carry validation.
   _fm_status_stat_batch_into "$SNAPSHOT_TASK_DIR" _FM_STATUS_STAT_BATCH
   while [ "$index" -lt "$SNAPSHOT_TASK_META_COUNT" ]; do
-    if [ "$index" -ge "$FM_SNAPSHOT_LOCAL_READ_CONCURRENCY" ]; then
-      snapshot_wait_current_read_slot read_slot "${pids[@]}" || rc=1
-    else
-      read_slot=$index
-    fi
     meta=${SNAPSHOT_TASK_METAS[index]}
     id=${meta##*/}
     id=${id%.meta}
-    files[index]="$SNAPSHOT_TASK_DIR/$id.task.json"
-    task_json_one "$meta" > "${files[index]}" &
+    if [ -e "$SNAPSHOT_TASK_DIR/$id.invalid-meta" ]; then
+      index=$((index + 1))
+      continue
+    fi
+    if [ "$valid_count" -ge "$FM_SNAPSHOT_LOCAL_READ_CONCURRENCY" ]; then
+      snapshot_wait_current_read_slot read_slot ${pids[@]+"${pids[@]}"} || rc=1
+    else
+      read_slot=$valid_count
+    fi
+    files[valid_count]="$SNAPSHOT_TASK_DIR/$id.task.json"
+    task_json_one "$meta" > "${files[valid_count]}" &
     pids[read_slot]=$!
+    valid_files[valid_count]=${files[valid_count]}
+    valid_count=$((valid_count + 1))
     index=$((index + 1))
   done
-  if [ "$index" -gt 0 ]; then
-    for pid in "${pids[@]}"; do
+  if [ "$valid_count" -gt 0 ]; then
+    for pid in ${pids[@]+"${pids[@]}"}; do
       wait "$pid" || rc=1
     done
   fi
@@ -1184,11 +1437,11 @@ task_json_lines() {
     snapshot_task_cleanup
     return 1
   fi
-  if [ "$index" -eq 0 ]; then
+  if [ "$valid_count" -eq 0 ]; then
     printf '[]\n'
     return 0
   fi
-  jq -s 'sort_by(.id)' ${files[@]+"${files[@]}"}
+  jq -s 'sort_by(.id)' ${valid_files[@]+"${valid_files[@]}"}
 }
 
 # Main-home current-inventory validity: same orphan / unstructured-current checks
@@ -2299,15 +2552,28 @@ scout_report_lines() {
 }
 
 BACKLOG_JSON=$(backlog_json) || { echo "fm-fleet-snapshot: backlog read failed" >&2; exit 1; }
+if [ "$OUTPUT_MODE" = backlog-only ]; then
+  backlog_only_dir=$(umask 077; mktemp -d "${TMPDIR:-/tmp}/fm-fleet-snapshot.backlog.XXXXXX") || { echo "fm-fleet-snapshot: backlog temp dir failed" >&2; exit 1; }
+  # shellcheck disable=SC2064  # The trap resolves this invocation's directory at exit.
+  trap 'rm -rf -- "$backlog_only_dir"' EXIT
+  printf '%s\n' "$BACKLOG_JSON" > "$backlog_only_dir/backlog.json" || { echo "fm-fleet-snapshot: backlog staging failed" >&2; exit 1; }
+  jq -n --arg home "$FM_HOME" --slurpfile backlog "$backlog_only_dir/backlog.json" \
+    '{schema:"fm-fleet-backlog.v1",fm_home:$home,backlog:$backlog[0]}'
+  exit 0
+fi
+
 contribution_tasks_json() {
-  local meta id task_kind url head merge_authority=unknown authority_resolved=0
+  local meta id task_kind url head merge_authority=unknown authority_resolved=0 contrib_stage
   local -a rows=()
-  for meta in "$STATE"/*.meta; do
-    [ -f "$meta" ] && [ ! -L "$meta" ] || continue
+  contrib_stage=$(umask 077; mktemp -d "${TMPDIR:-/tmp}/fm-snap-contrib.XXXXXX") || return 1
+  if ! snapshot_stage_regular_metas "$contrib_stage"; then
+    rm -rf -- "$contrib_stage"
+    return 1
+  fi
+  for meta in "$contrib_stage"/*.meta; do
+    [ -e "$meta" ] || continue
     id=${meta##*/}
     id=${id%.meta}
-    # Merge authority is a property of this home's away record, not of one task,
-    # so it is resolved once for the whole snapshot.
     if [ "$authority_resolved" = 0 ]; then
       authority_resolved=1
       if fm_merge_authority_resolve "$FM_HOME" "$STATE" "$meta" "$id"; then
@@ -2319,6 +2585,7 @@ contribution_tasks_json() {
     meta_value_to "$meta" pr_head head
     rows+=("$id" "$task_kind" "$url" "$head")
   done
+  rm -rf -- "$contrib_stage"
   # One jq for the entire task inventory; four positional arguments per task.
   jq -n --arg merge_authority "$merge_authority" \
     '[ $ARGS.positional as $rows
