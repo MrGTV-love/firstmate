@@ -84,16 +84,23 @@ REGISTRY_REL = "docs/defaults/registry.json"
 # split on "_", each matched whole, plus any two adjacent parts that join into a
 # listed word (IN_FLIGHT reads as INFLIGHT). Both questions read only this table:
 #   - a name is a default to judge when it has a time, unit or owner word;
-#   - such a name is a time limit when it has a time word and no owner or
-#     qualifier word (units may accompany it).
+#   - such a name is a time limit when its head, the last part once trailing
+#     units are set aside, is a time word, and it has no owner or qualifier word.
+# The head rule is positive: any other last part, listed or not (BACKOFFS,
+# COUNT, a word no list has), means the number is something else.
 # owner: a cap, count, pace or bound, in the spellings that name such a
 #   default on its own in bin/ (RETRIES, ATTEMPTS, IN_FLIGHT, WORKERS ...).
 # qualifier: a count or pace word that also names things that are not defaults
 #   (SLOT_DEFAULT, WORKER_LOCK_HELD, ATTEMPT_CAPTURE), so it does not make a name a
 #   default but keeps a TIMEOUT name with the owner.
+# trailer: a unit or DEFAULT that may follow the head but makes no name a default.
 NAME_WORDS = {
     **dict.fromkeys(("TIMEOUT", "DEADLINE"), "time"),
     **dict.fromkeys(("SECS", "SECONDS", "MINUTES"), "unit"),
+    **dict.fromkeys((
+        "S", "SEC", "SECOND", "MS", "MSEC", "MSECS", "MILLIS", "MILLISECONDS", "MINS", "MINUTE",
+        "HOUR", "HOURS", "DAY", "DAYS", "DEFAULT",
+    ), "trailer"),
     **dict.fromkeys((
         "MAX", "MAXIMUM", "MIN", "MINIMUM", "LIMIT", "LIMITS", "CAP", "CAPS", "CEILING", "CEILINGS",
         "FLOOR", "FLOORS", "RETRY", "RETRIES", "ATTEMPTS", "TRIES", "BACKOFF", "INTERVAL", "INTERVALS",
@@ -152,8 +159,12 @@ def is_time_limit(rel, name):
     """A default its name declares as a time limit; every ambiguous name is not one."""
     if name == "timeout-minutes":
         return rel.startswith(".github/workflows/")
-    kinds = word_kinds(name)
-    return name.isupper() and "time" in kinds and not kinds & {"owner", "qualifier"}
+    if not name.isupper() or word_kinds(name) & {"owner", "qualifier"}:
+        return False
+    parts = name.split("_")
+    while parts and NAME_WORDS.get(parts[-1]) in ("unit", "trailer"):
+        parts.pop()
+    return bool(parts) and NAME_WORDS.get(parts[-1]) == "time"
 
 
 @functools.lru_cache(maxsize=None)
@@ -599,10 +610,16 @@ def main(argv):
                     "remove the cap/limit or obtain the owner's ruling and register "
                     "{id, file, name, value, provenance, owner_quote, owner_date} in docs/defaults/registry.json"
                 )
-                if word_kinds(name) & DEFAULT_KINDS == {"unit"}:
+                kinds = word_kinds(name)
+                if kinds & DEFAULT_KINDS == {"unit"}:
                     detail += (
                         "; if it bounds how long something may run, name it with TIMEOUT or DEADLINE "
                         "and record its measurement instead"
+                    )
+                elif "time" in kinds and not kinds & {"owner", "qualifier"}:
+                    detail += (
+                        "; if it bounds how long something may run, end its name in TIMEOUT or DEADLINE "
+                        "(a unit may follow) and record its measurement instead"
                     )
             violations.append({
                 "kind": kind,
