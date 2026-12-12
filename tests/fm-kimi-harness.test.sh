@@ -4,6 +4,8 @@ set -u
 
 # shellcheck source=tests/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+# shellcheck source=tests/fixtures.sh
+. "$(dirname "${BASH_SOURCE[0]}")/fixtures.sh"
 
 # bin/fm-harness.sh answers from environment markers and process ancestry. A
 # suite run from inside Cursor, Claude, Pi, or Grok inherits those markers and
@@ -231,6 +233,8 @@ Exercise Kimi dispatch.
 ## Firstmate spec
 Verify launch and delivery behavior.
 EOF
+  fm_test_register_dod_adoption "$home" "$id" "$proj" implementation >/dev/null \
+    || fail "kimi fixture adoption for $id did not register"
   printf 'kimi\n' > "$home/config/crew-harness"
   fm_git_worktree "$proj" "$wt" "wt-$name"
   touch "$home/state/.last-watcher-beat"

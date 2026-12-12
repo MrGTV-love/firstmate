@@ -496,6 +496,14 @@ $description
 Verify projected workspace behavior for $id.
 EOF
   bash -c '. "$1/tests/lib.sh" && fm_test_contract_brief "$2"' _ "$ROOT" "$home/data/$id/brief.md"
+  # A fresh ship launch binds the adoption intake already recorded for its task
+  # and stage; record the fixture adoption against the home the spawn reads.
+  FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_DATA_OVERRIDE="$home/data" \
+    FM_CONFIG_OVERRIDE="$home/config" \
+    python3 "$ROOT/bin/fm-dod-registry.py" register --dod-id "DOD-$id-r1" \
+      --contract "$home/data/$id/contract.md" --stage implementation --repo "$(basename "$home")" \
+      --task-id "$id" --approved-by fixture --json >/dev/null \
+    || fail "fixture adoption for $id did not register"
 }
 
 spawn_task() {  # <id> <home> <project> [extra fm-spawn args...]

@@ -1140,6 +1140,7 @@ def _build_parser():
                 (("--covered-groups",), {}), (("--dod-grades-verified",), {"action": "store_true"}),
                 (("--skill-receipt-sha256",), {}), (("--repair-lane",), {"action": "store_true"}),
                 (("--dod-id",), {"default": ""}), (("--surface-tree-sha",), {"default": ""}), (("--override-reason",), {"default": ""}),
+                (("--base",), {"default": ""}), (("--session-record",), {"default": ""}),
                 *(((f"--{f}",), {"required": True}) for f in ("verdict", "reader-model", "author-groups", "report", *(t.replace("_", "-") for t in TRIGGERS))),
             ])
         elif name == "captain-word":
@@ -1197,6 +1198,12 @@ def main():
                 if not re.fullmatch(r"[0-9a-fA-F]{40}|[0-9a-fA-F]{64}", args.surface_tree_sha):
                     raise RecordError("surface_tree_sha must be a 40- or 64-hex Git tree SHA")
                 row["surface_tree_sha"] = args.surface_tree_sha.lower()
+            if args.base:
+                if not re.fullmatch(r"[0-9a-fA-F]{40}|[0-9a-fA-F]{64}", args.base):
+                    raise RecordError("base must be a 40- or 64-hex commit SHA")
+                row["base_sha"] = args.base.lower()
+            if args.session_record:
+                row["session_record_path"] = args.session_record
             if args.verdict == "PASS":
                 if args.repair_lane:
                     row["repair_lane"] = True

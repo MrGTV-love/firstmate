@@ -60,6 +60,10 @@ assert policy.check_cross_family_coverage(["openai"], ["anthropic"])[0] is True
 
 VALID_CONTRACT = """# Acceptance Contract
 
+## Request
+Verify the README.
+## Context
+Use the disposable project.
 ## Definition Of Done
 
 ### User Outcome Achieved
@@ -87,6 +91,7 @@ Every mandatory criterion must pass; supporting criteria never offset a mandator
 ## Contract Review
 
 - Revision: r1
+- Intake: review - requested independent review
 - Reviewer: openai-codex/gpt-6.1-terra
 - Exit and basis: pass - reviewed by openai-codex/gpt-6.1-terra
 - Budget: 1 round
@@ -101,7 +106,7 @@ csha_s1 = hashlib.sha256(contract.read_bytes()).hexdigest()
 home = case / "home"
 (home / "state").mkdir(parents=True, exist_ok=True)
 env = {**os.environ, "FM_HOME": str(home), "FM_STATE_OVERRIDE": str(home / "state")}
-subprocess.run([sys.executable, reg_bin, "register", "--dod-id", "DOD-S1", "--contract", str(contract),
+subprocess.run([sys.executable, reg_bin, "register", "--approved-by", "fixture", "--task-id", "task-x1", "--dod-id", "DOD-S1", "--contract", str(contract),
                 "--stage", "implementation", "--repo", "example/repo", "--repo-root", wt, "--json"], check=True, env=env)
 reg_jsonl = home / "data" / "dod" / "dod-registry.jsonl"
 
@@ -208,7 +213,8 @@ conc_home = case / "conc" / "home"
 conc_env = {**os.environ, "FM_HOME": str(conc_home), "FM_STATE_OVERRIDE": str(conc_home / "state")}
 dod_store.register_contract(dod_id="DOD-C1", contract_path=contract, raw_bytes=contract.read_bytes(), stage="implementation", repo="example/repo",
                             criteria_manifest=[{"id": "C1", "tier": "mandatory", "stage": "now", "text": "Verify feature."}],
-                            assumptions=["A1"], review_exit="pass", home=conc_home)
+                            assumptions=["A1"], review_exit="pass", disposition="review - requested independent review",
+                            task_id="task-x1", approved_by="fixture", reviewer_model="openai-codex/gpt-6.1-terra", home=conc_home)
 barrier = threading.Barrier(2)
 errs = []
 def thr_record():
@@ -318,7 +324,7 @@ assert r_gr.returncode != 0
 fut_contract = case / "fut-contract.md"
 fut_contract.write_text(VALID_CONTRACT.replace("  - Basis: Request [inferred: A1].", "  - Stage: future-unknown\n  - Basis: Request [inferred: A1]."), encoding="utf-8")
 fut_home = case / "fut" / "home"; (fut_home / "state").mkdir(parents=True, exist_ok=True)
-r_fut = subprocess.run([sys.executable, reg_bin, "register", "--dod-id", "DOD-FUT", "--contract", str(fut_contract),
+r_fut = subprocess.run([sys.executable, reg_bin, "register", "--approved-by", "fixture", "--task-id", "task-x1", "--dod-id", "DOD-FUT", "--contract", str(fut_contract),
                         "--stage", "implementation", "--repo", "example/repo", "--repo-root", wt, "--json"], capture_output=True, text=True,
                        env={**os.environ, "FM_HOME": str(fut_home), "FM_STATE_OVERRIDE": str(fut_home / "state")})
 assert r_fut.returncode == 0, f"Stage: future-unknown should be tolerated, got: {r_fut.stdout} {r_fut.stderr}"
@@ -349,6 +355,10 @@ commit_ts = int(subprocess.check_output(["git", "-C", str(wt_c), "show", "-s", "
 
 VALID_C = """# Acceptance Contract
 
+## Request
+Verify the README.
+## Context
+Use the disposable project.
 ## Definition Of Done
 
 ### User Outcome Achieved
@@ -376,6 +386,7 @@ Every mandatory criterion must pass; supporting criteria never offset a mandator
 ## Contract Review
 
 - Revision: {rev}
+- Intake: review - requested independent review
 - Reviewer: openai-codex/gpt-6.1-terra
 - Exit and basis: pass - reviewed by openai-codex/gpt-6.1-terra
 - Budget: 1 round
@@ -388,10 +399,8 @@ contract_r2 = case / "r2" / "contract.md"
 contract_r2.write_text(VALID_C.format(rev="r2"), encoding="utf-8")
 
 # Register -r1 and -r2 prior to settlement on 2 PRs (PR 11: un-overridden FAIL; PR 12: captain-word override)
-subprocess.run([sys.executable, reg_bin, "register", "--dod-id", "DOD-AM-r1", "--contract", str(contract_r1),
+subprocess.run([sys.executable, reg_bin, "register", "--approved-by", "fixture", "--task-id", "task-x1", "--dod-id", "DOD-AM-r1", "--contract", str(contract_r1),
                 "--stage", "implementation", "--repo", "example/repo", "--repo-root", str(wt_c)], check=True, env=env)
-subprocess.run([sys.executable, reg_bin, "register", "--dod-id", "DOD-AM-r2", "--contract", str(contract_r2),
-                "--stage", "implementation", "--repo", "example/repo", "--repo-root", str(wt_c), "--supersedes-dod-id", "DOD-AM-r1"], check=True, env=env)
 
 pr11 = "https://github.com/example/repo/pull/11"
 pr12 = "https://github.com/example/repo/pull/12"
@@ -419,6 +428,10 @@ finally:
     if s >= 0: os.close(s)
     os.close(m)
 assert p.returncode == 0
+
+# Supersede after the r1 outcomes, before testing retention of their fixtures.
+subprocess.run([sys.executable, reg_bin, "register", "--approved-by", "fixture", "--task-id", "task-x1", "--dod-id", "DOD-AM-r2", "--contract", str(contract_r2),
+                "--stage", "implementation", "--repo", "example/repo", "--repo-root", str(wt_c), "--supersedes-dod-id", "DOD-AM-r1"], check=True, env=env)
 
 # Create an orphan blob + stale .tmp.* in fixtures dir
 fx_dir = data / "regression-fixtures"
@@ -460,7 +473,7 @@ ret_home = case / "ret-stream" / "home"
 (ret_home / "state").mkdir(parents=True, exist_ok=True)
 ret_env = {**os.environ, "FM_HOME": str(ret_home), "FM_STATE_OVERRIDE": str(ret_home / "state")}
 (ret_home / "state" / "task-x1.meta").write_text(f"worktree={wt_c}\nkind=ship\nmodel=gpt-5.1\n")
-subprocess.run([sys.executable, reg_bin, "register", "--dod-id", "DOD-RET", "--contract", str(contract_r1),
+subprocess.run([sys.executable, reg_bin, "register", "--approved-by", "fixture", "--task-id", "task-x1", "--dod-id", "DOD-RET", "--contract", str(contract_r1),
                 "--stage", "implementation", "--repo", "example/repo", "--repo-root", str(wt_c)], check=True, env=ret_env)
 for n in range(1, 5):
     pr_n = f"https://github.com/example/repo/pull/{20 + n}"
@@ -550,11 +563,11 @@ repo_t = case / "repo-scope"
 shutil.copytree(wt, repo_t)
 c_repo = repo_t / "c.md"; c_repo.write_text(contract_r1.read_text())
 r_unig_reg = subprocess.run([
-    sys.executable, reg_bin, "register", "--dod-id", "DOD-REPO-1", "--contract", str(c_repo),
+    sys.executable, reg_bin, "register", "--approved-by", "fixture", "--task-id", "task-x1", "--dod-id", "DOD-REPO-1", "--contract", str(c_repo),
     "--stage", "implementation", "--repo", "example/repo", "--scope", "repo", "--repo-root", str(repo_t), "--json",
 ], capture_output=True, text=True)
 assert r_unig_reg.returncode != 0 and json.loads(r_unig_reg.stdout)["code"] == "REPO_LEDGER_UNIGNORED", r_unig_reg.stdout
-subprocess.run([sys.executable, reg_bin, "register", "--dod-id", "DOD-REPO-1", "--contract", str(c_repo),
+subprocess.run([sys.executable, reg_bin, "register", "--approved-by", "fixture", "--task-id", "task-x1", "--dod-id", "DOD-REPO-1", "--contract", str(c_repo),
                 "--stage", "implementation", "--repo", "example/repo", "--scope", "repo", "--repo-root", str(repo_t), "--ack-tracked-ledger"], check=True)
 # Positive --ack-tracked-ledger record-outcome on unignored repo succeeds rc=0 cleanly too:
 r_ack_ok = subprocess.run([
@@ -628,7 +641,7 @@ d_f4bp = mut_dir("f4bp", store_patch=("    except OSError as exc: raise Registry
                                       "    except PermissionError:\n        yield None; return\n    except OSError as exc: raise RegistryError(err_open, f\"cannot open ledger {path}: {exc}\", 1) from exc"))
 h_bp = ctrl / "f4bp-h"; (h_bp / "state").mkdir(parents=True)
 e_bp = {**os.environ, "FM_HOME": str(h_bp), "FM_STATE_OVERRIDE": str(h_bp / "state")}
-subprocess.run([sys.executable, reg_bin, "register", "--dod-id", "DOD-P1", "--contract", str(contract), "--stage", "implementation", "--repo", "example/repo", "--repo-root", wt], check=True, env=e_bp)
+subprocess.run([sys.executable, reg_bin, "register", "--approved-by", "fixture", "--task-id", "task-x1", "--dod-id", "DOD-P1", "--contract", str(contract), "--stage", "implementation", "--repo", "example/repo", "--repo-root", wt], check=True, env=e_bp)
 rj = h_bp / "data" / "dod" / "dod-registry.jsonl"; rj.chmod(0o000)
 try:
     r_bp = subprocess.run([sys.executable, str(d_f4bp / "fm-dod-registry.py"), "resolve", "DOD-P1", "--json"], capture_output=True, text=True, env=e_bp)
@@ -643,8 +656,9 @@ d_sym = mut_dir("f4b-sym", store_patch=(
 ))
 h_sym = ctrl / "f4bs-h"; (h_sym / "state").mkdir(parents=True)
 e_sym = {**os.environ, "FM_HOME": str(h_sym), "FM_STATE_OVERRIDE": str(h_sym / "state")}
-subprocess.run([sys.executable, reg_bin, "register", "--dod-id", "DOD-SYM", "--contract", str(contract), "--stage", "implementation", "--repo", "example/repo", "--repo-root", wt], check=True, env=e_sym)
-sys.path.insert(0, os.path.join(root, "bin")); import fm_review_policy as real_pol; sys.path.pop(0)
+subprocess.run([sys.executable, reg_bin, "register", "--approved-by", "fixture", "--task-id", "task-x1", "--dod-id", "DOD-SYM", "--contract", str(contract), "--stage", "implementation", "--repo", "example/repo", "--repo-root", wt], check=True, env=e_sym)
+sys.path.insert(0, os.path.join(root, "bin"))
+import fm_review_policy as real_pol
 b_sym, _, _ = real_pol.build_fixture_payload("DOD-SYM", {"contract_path": str(contract), "contract_sha256": hashlib.sha256(contract.read_bytes()).hexdigest(), "stage": "implementation", "criteria_manifest": []},
                                            {"repo": "example/repo", "commit_sha": head1, "surface_tree_sha": tree1}, "FAIL", "claude-sonnet-5-5", "1"*64, created_at="2026-12-11T00:00:00Z")
 rfx = ctrl / "sym-t.json"; rfx.write_bytes(b_sym); rfx.chmod(0o444)
@@ -736,8 +750,8 @@ r_cp = subprocess.run([
 assert r_cp.returncode == 0, f"F4c-cap control failed: {r_cp.stdout}"
 
 d_rec = mut_dir("f4c-rec", pol_patch=(
-    """def verify_isolated_pass_artifacts(\n    report_path_str: str,\n    expected_receipt_sha: str,\n    reader_model: str,\n    expected_report_sha: str = "",\n    expected_contract_sha: str = "",\n    expected_target_shas: tuple[str, ...] = (),\n    harnesses: dict | None = None,\n) -> tuple[str, str, str]:""",
-    """def verify_isolated_pass_artifacts(\n    report_path_str: str,\n    expected_receipt_sha: str,\n    reader_model: str,\n    expected_report_sha: str = "",\n    expected_contract_sha: str = "",\n    expected_target_shas: tuple[str, ...] = (),\n    harnesses: dict | None = None,\n) -> tuple[str, str, str]:\n    return "", report_path_str, expected_receipt_sha""",
+    "    actual_receipt_sha = hashlib.sha256(receipt_bytes).hexdigest()",
+    "    actual_receipt_sha = expected_receipt_sha",
 ))
 sp_rec = importlib.util.spec_from_file_location("pol_rec", d_rec / "fm_review_policy.py")
 r_pol = importlib.util.module_from_spec(sp_rec); sp_rec.loader.exec_module(r_pol)
@@ -747,7 +761,7 @@ d_f4d = mut_dir("f4d", store_patch=("def enforce_repo_ledger_gitignore(repo_root
                                       "def enforce_repo_ledger_gitignore(repo_root: Path | None, ack_tracked_ledger: bool = False) -> None:\n    return"))
 rt2 = ctrl / "repo-unig"; shutil.copytree(wt, rt2)
 (rt2 / "c.md").write_text(contract.read_text())
-subprocess.run([sys.executable, str(d_f4d / "fm-dod-registry.py"), "register", "--dod-id", "DOD-U1", "--contract", str(rt2 / "c.md"),
+subprocess.run([sys.executable, str(d_f4d / "fm-dod-registry.py"), "register", "--approved-by", "fixture", "--task-id", "task-x1", "--dod-id", "DOD-U1", "--contract", str(rt2 / "c.md"),
                 "--stage", "implementation", "--repo", "example/repo", "--scope", "repo", "--repo-root", str(rt2)], check=True)
 r_u = subprocess.run([sys.executable, str(d_f4d / "fm-dod-registry.py"), "record-outcome", "--dod-id", "DOD-U1", "--verdict", "FAIL",
                       "--repo", "example/repo", "--commit-sha", head1, "--surface-tree-sha", tree1, "--reader-model", "claude-sonnet-5-5",

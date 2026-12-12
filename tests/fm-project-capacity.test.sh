@@ -15,6 +15,8 @@ unset FM_TASKS_AXI_BIN
 
 # shellcheck source=tests/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+# shellcheck source=tests/fixtures.sh
+. "$(dirname "${BASH_SOURCE[0]}")/fixtures.sh"
 
 unset TASKS_AXI_BACKEND || :
 
@@ -218,6 +220,8 @@ test_occupancy_counts_only_this_projects_workers() {
   expect_code 0 "$rc" "records outside this project's workers took a place: $out"
   rc=0
   write_brief "$home" task-e
+  fm_test_register_dod_adoption "$home" task-e "$case_dir/project" implementation >/dev/null \
+    || fail "capacity occupancy fixture adoption for task-e did not register"
   add_item "$home" task-e
   out=$(spawn_ship "$case_dir" task-e "$case_dir/unused") || rc=$?
   expect_code "$DEFER_EXIT" "$rc" "the third worker on the project was not counted: $out"
@@ -237,6 +241,8 @@ test_capacity_is_shared_by_every_local_home() {
   make_home "$mate" task-m
   mate_project="$mate/projects/project"
   git clone -q "$(git -C "$case_dir/project" remote get-url origin)" "$mate_project"
+  fm_test_register_dod_adoption "$mate" task-m "$mate_project" implementation >/dev/null \
+    || fail "capacity machine fixture adoption for task-m did not register"
   printf '%s\n' schema=fm-secondmate-parent.v1 route=local "parent_home=$root" > "$mate/.fm-secondmate-parent"
   printf -- '- mate - a local mate (home: %s; scope: project work; projects: project; added 2026-09-01)\n' "$mate" \
     > "$root/data/secondmates.md"
@@ -1625,6 +1631,8 @@ test_fresh_same_id_spawn_cannot_cycle_with_slow_teardown() {
     > "$case_dir/pool/treehouse-state.json"
   printf 'manual\n' > "$home/config/backlog-backend"
   write_brief "$home" retire
+  fm_test_register_dod_adoption "$home" retire "$case_dir/project" implementation >/dev/null \
+    || fail "capacity same-id fixture adoption for retire did not register"
   fm_write_meta "$home/state/retire.meta" \
     "window=firstmate:fm-retire" "endpoint_task_id=retire" \
     "worktree=$slot" "project=$case_dir/project" \

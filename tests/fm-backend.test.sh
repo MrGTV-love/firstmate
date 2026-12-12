@@ -889,6 +889,20 @@ run_spawn_case() {  # <bin-root> <fakebin> <log> <state> <data> <config> <proj> 
     "$bin/bin/fm-spawn.sh" "$@"
 }
 
+# A fresh ship launch binds the adoption intake already recorded for its task
+# and stage. These callers keep state, data and config outside a single home, so
+# record the fixture adoption through the same registry CLI the shared spawn
+# fixture uses, against exactly the overrides the spawn will read.
+register_spawn_adoption() {  # <state> <data> <config> <id> <project>
+  local state=$1 data=$2 config=$3 id=$4 project=$5 contract="$2/$4/contract.md"
+  [ -f "$contract" ] || fail "fixture contract for $id is missing at $contract"
+  FM_HOME="$ROOT" FM_STATE_OVERRIDE="$state" FM_DATA_OVERRIDE="$data" \
+    FM_CONFIG_OVERRIDE="$config" \
+    python3 "$ROOT/bin/fm-dod-registry.py" register --dod-id "DOD-$id-r1" --contract "$contract" \
+      --stage implementation --repo "$(basename "$project")" --task-id "$id" --approved-by fixture --json >/dev/null \
+    || fail "fixture adoption for $id did not register"
+}
+
 # NOTE: the old-vs-new spawn command-log conformance test that used to live here
 # was retired. It asserted the P1 backend refactor was a byte-for-byte pure
 # extraction of the spawn window-creation/targeting sequence, but that sequence
@@ -974,6 +988,7 @@ run_spawn_symlink_case() {  # <label> <physical|logical>
   write_spawn_brief "$data/$id/brief.md" "$id"
   state="$TMP_ROOT/symlink-state-$label"; config="$TMP_ROOT/symlink-config-$label"
   mkdir -p "$state" "$config"
+  register_spawn_adoption "$state" "$data" "$config" "$id" "$proj"
   log="$TMP_ROOT/symlink-spawn-$label.log"
 
   out=$(run_spawn_case "$ROOT" "$fb" "$log" "$state" "$data" "$config" "$proj" -- "$id" "$proj" claude --mode no-mistakes --yolo off 2>&1)
@@ -1146,6 +1161,7 @@ test_spawn_default_backend_writes_no_meta_field() {
   mkdir -p "$data/$id"; write_spawn_brief "$data/$id/brief.md" "$id"
   state="$TMP_ROOT/nobackend-state"; config="$TMP_ROOT/nobackend-config"
   mkdir -p "$state" "$config"
+  register_spawn_adoption "$state" "$data" "$config" "$id" "$proj"
 
   out=$(PATH="$fb:$PATH" FM_ROOT_OVERRIDE="$ROOT" HOME="$SPAWN_HOME" CLAUDE_CONFIG_DIR='' \
     FM_STATE_OVERRIDE="$state" FM_DATA_OVERRIDE="$data" FM_CONFIG_OVERRIDE="$config" \
@@ -1168,6 +1184,7 @@ test_spawn_explicit_backend_flag_beats_autodetect_herdr_env() {
   mkdir -p "$data/$id"; write_spawn_brief "$data/$id/brief.md" "$id"
   state="$TMP_ROOT/explicit-backend-state"; config="$TMP_ROOT/explicit-backend-config"
   mkdir -p "$state" "$config"
+  register_spawn_adoption "$state" "$data" "$config" "$id" "$proj"
 
   # HERDR_ENV=1 is present (as if firstmate itself were running under herdr),
   # but an explicit --backend tmux flag must still win outright.
@@ -1192,6 +1209,7 @@ test_spawn_autodetect_nesting_resolves_tmux_silently() {
   mkdir -p "$data/$id"; write_spawn_brief "$data/$id/brief.md" "$id"
   state="$TMP_ROOT/nest-state"; config="$TMP_ROOT/nest-config"
   mkdir -p "$state" "$config"
+  register_spawn_adoption "$state" "$data" "$config" "$id" "$proj"
 
   # No --backend, no FM_BACKEND, no config/backend: nothing is explicitly
   # configured, so auto-detect runs. $TMUX and HERDR_ENV=1 are both present

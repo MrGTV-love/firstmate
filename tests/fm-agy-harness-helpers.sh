@@ -134,6 +134,8 @@ Exercise Antigravity dispatch.
 ## Firstmate spec
 Verify launch and delivery behavior.
 EOF
+  fm_test_register_dod_adoption "$home" "$id" "$proj" implementation >/dev/null \
+    || fail "agy fixture adoption for $id did not register"
   printf 'agy\n' > "$home/config/crew-harness"
   mkdir -p "$home/.gemini/antigravity-cli"
   printf '%s\n' '{"model":"Gemini 3.8 Flash (High)","trustedWorkspaces":["/home/someone/elsewhere"]}' \

@@ -26,6 +26,10 @@ test_a_herdr_pass_over_abort_is_never_reported_clean() {
   state="$(dirname "$(dirname "$a_copy")")/treehouse-state.json"
   cp "$state" "$dir/state.before"
   fm_test_spawn_brief "$dir/home" hp1
+  # The spawn runs its adoption verdict before worktree acquisition, so the
+  # fixture records the implementation adoption that lets it reach the case.
+  fm_test_register_dod_adoption "$dir/home" hp1 "$dir/proj" implementation >/dev/null \
+    || fail "herdr pass-over: the fixture ship adoption did not register"
   mkdir -p "$dir/home/projects"
   printf '%s' "$a_copy" > "$dir/fake/herdr-treehouse-worktree"
   printf '%s' '%9' > "$dir/fake/herdr-pane"

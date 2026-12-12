@@ -194,5 +194,34 @@ EOF
   pass "--reemit prints a supervision command that runs from a home path with a space"
 }
 
+test_interactive_adoption_survives_reemit() {
+  local root home fakebin pointer out cmd pin
+  IFS='|' read -r root home fakebin <<<"$(new_world 'interactive work')"
+  make_fake_toolchain "$fakebin"
+  make_fake_ps_claude "$fakebin"
+  fm_test_contract "$home/request.md"
+  FM_HOME="$home" python3 "$ROOT/bin/fm-dod-registry.py" register --session primary --task-id export \
+    --stage implementation --repo example --repo-root "$root" --contract "$home/request.md" \
+    --approved-by fixture --dod-id export-r1 >/dev/null || fail "adoption failed"
+  pin="$home/data/dod/export-r1.md"
+  printf 'summary substituted for the original request\n' > "$home/request.md"
+  pointer=$(FM_HOME="$home" FM_ROOT_OVERRIDE="$root" FM_FAKE_HARNESS_PID=$$ PATH="$fakebin:$BASE_PATH" \
+    "$SESSION_START" --reemit) || fail "reemit failed"
+  assert_contains "$pointer" "Active DoD: export-r1 task=export stage=implementation" "lost adoption"
+  cmd=$(printf '%s\n' "$pointer" | sed -n 's/^Read before continuing: //p')
+  [ -n "$cmd" ] || fail "missing recovery command"
+  out=$(bash -c "$cmd") || fail "recovery command failed in a spaced home: $cmd"
+  assert_contains "$out" "$(cat "$pin")" "recovery failed to restore the exact original request"
+  assert_not_contains "$out" "summary substituted" "recovery trusted summary text"
+  chmod 644 "$pin"
+  printf ' ' >> "$pin"
+  pointer=$(FM_HOME="$home" FM_ROOT_OVERRIDE="$root" FM_FAKE_HARNESS_PID=$$ PATH="$fakebin:$BASE_PATH" \
+    "$SESSION_START" --reemit)
+  assert_contains "$pointer" "CONTRACT_DRIFT_UNREGISTERED" "corruption not surfaced at compaction"
+  assert_not_contains "$pointer" "Active DoD: export-r1" "corrupt adoption reactivated"
+  pass "reemit anchors interactive work on verified registered bytes and stops on drift"
+}
+
+test_interactive_adoption_survives_reemit
 test_reemit_fits_the_hook_output_cap_and_points_to_bulky_sections
 test_reemit_supervision_command_runs_from_a_home_path_with_a_space

@@ -16,6 +16,8 @@ set -u
 
 # shellcheck source=tests/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+# shellcheck source=tests/fixtures.sh
+. "$(dirname "${BASH_SOURCE[0]}")/fixtures.sh"
 
 SPAWN="$ROOT/bin/fm-spawn.sh"
 TEARDOWN="$ROOT/bin/fm-teardown.sh"
@@ -90,6 +92,8 @@ Admission test.
 # Definition of done
 Delivery contract: mode=no-mistakes
 EOF
+    fm_test_register_dod_adoption "$home" "$id" "$case_dir/project" implementation >/dev/null \
+      || fail "disk-floor fixture adoption for $id did not register"
   done
   printf '%s\n' "$case_dir"
 }

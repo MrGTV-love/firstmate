@@ -35,6 +35,10 @@ git -C "$TEMPLATE_WT" push -q origin main fm/fixture
 write_cw_contract() {  # <dest>
   cat > "$1" <<'EOF'
 # Acceptance Contract
+## Request
+Update the README.
+## Context
+Verify the example project.
 ## Definition Of Done
 ### User Outcome Achieved
 - Problem: Sample deliverable requires verifiable behavior.
@@ -53,6 +57,7 @@ write_cw_contract() {  # <dest>
 Every mandatory criterion must pass; supporting criteria never offset a mandatory failure.
 ## Contract Review
 - Revision: r1
+- Intake: review - requested independent review
 - Reviewer: openai-codex/gpt-6.1-terra
 - Exit and basis: pass - reviewed by openai-codex/gpt-6.1-terra
 - Budget: 1 round
@@ -333,7 +338,7 @@ try:
     assert (case / "gh.log").read_text().count("pr merge") == 2
 
     # 2) Register DoD ID and record a FAIL -> Slack override with --dod-id + --override-reason
-    reg_res = subprocess.run([sys.executable, reg_bin, "register", "--dod-id", "DOD-CW-1", "--contract",
+    reg_res = subprocess.run([sys.executable, reg_bin, "register", "--approved-by", "fixture", "--task-id", "task-x1", "--dod-id", "DOD-CW-1", "--contract",
                               str(home / "data" / "task-x1" / "contract.md"), "--stage", "implementation",
                               "--repo", "example/repo", "--repo-root", str(case / "wt"), "--json"],
                              capture_output=True, text=True, env=base_env)
@@ -427,7 +432,7 @@ try:
     ], check=True, env=base_env)
     ovr_data = case / "override-data"
     ovr_env = {**base_env, "FM_DATA_OVERRIDE": str(ovr_data)}
-    subprocess.run([sys.executable, reg_bin, "register", "--dod-id", "DOD-CW-OVR", "--contract",
+    subprocess.run([sys.executable, reg_bin, "register", "--approved-by", "fixture", "--task-id", "task-x1", "--dod-id", "DOD-CW-OVR", "--contract",
                     str(home / "data" / "task-x1" / "contract.md"), "--stage", "implementation",
                     "--repo", "example/repo", "--repo-root", str(case / "wt"), "--json"],
                    check=True, capture_output=True, text=True, env=ovr_env)
@@ -598,7 +603,7 @@ crash_home = case / "crash-write" / "home"
 contract = crash_home / "data" / "task-x1" / "contract.md"
 shutil.copy2(home / "data" / "task-x1" / "contract.md", contract)
 c_env = {**os.environ, "FM_HOME": str(crash_home), "FM_STATE_OVERRIDE": str(crash_home / "state")}
-subprocess.run([sys.executable, reg_bin, "register", "--dod-id", "DOD-CR-1", "--contract", str(contract),
+subprocess.run([sys.executable, reg_bin, "register", "--approved-by", "fixture", "--task-id", "task-x1", "--dod-id", "DOD-CR-1", "--contract", str(contract),
                 "--stage", "implementation", "--repo", "example/repo", "--repo-root", str(case / "wt")], check=True, env=c_env)
 rep = case / "crash-write" / "fail.md"
 rep.write_text(f"VERDICT: FAIL head={head1}\nCrash test fail.\n")

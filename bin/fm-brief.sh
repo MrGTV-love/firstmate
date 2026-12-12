@@ -1055,6 +1055,8 @@ EOF
 append_brief_include
 write_contract_template
 echo "scaffolded: $BRIEF (scout; replace {TASK} and {FIRSTMATE_SPEC}, and write the task contract $CONTRACT with the define-done-and-grading skill)"
+printf 'adopt before dispatch: bin/fm-dod-registry.py register --task-id %s --stage %s --repo %s --approved-by %s --dod-id DOD-%s-r1 --contract %s (a scout needs the design-stage adoption; promotion later needs a separate implementation-stage adoption)\n' \
+  "$ID" "$(fm_dod_stage_for_kind scout)" '<repository>' '<your assignment authority>' "$ID" "$CONTRACT"
 exit 0
 fi
 
@@ -1165,3 +1167,5 @@ elif [ "$FORGE" = gerrit ]; then
 else
   echo "scaffolded: $BRIEF (ship, mode=$MODE forge=$FORGE; $SHIP_TODO)"
 fi
+printf 'adopt before dispatch: bin/fm-dod-registry.py register --task-id %s --stage %s --repo %s --approved-by %s --dod-id DOD-%s-r1 --contract %s\n' \
+  "$ID" "$(fm_dod_stage_for_kind ship)" '<repository>' '<your assignment authority>' "$ID" "$CONTRACT"

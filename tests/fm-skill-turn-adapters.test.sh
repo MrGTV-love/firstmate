@@ -879,6 +879,11 @@ SH
     : >"$shome/config/zero-context-skills"
   fi
   fm_test_spawn_brief "$shome" "$name" "Write unit tests for the retry helper."
+  # A fresh ship launch binds the adoption intake already recorded for its task
+  # and stage, including the relative-config launch below that bypasses the
+  # shared spawn helper.
+  fm_test_register_dod_adoption "$shome" "$name" "$sproj" implementation >/dev/null \
+    || fail "skill-turn fixture adoption for $name did not register"
   touch "$shome/state/.last-watcher-beat"
   git init --quiet -b main "$sproj"
   mkdir -p "$sproj/.agents/skills/tdd"

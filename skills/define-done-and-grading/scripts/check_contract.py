@@ -29,6 +29,7 @@ from __future__ import annotations
 import argparse
 import fnmatch
 import glob
+import hashlib
 import json
 import os
 import re
@@ -547,6 +548,8 @@ def parse_sections_and_cards(
         if m2:
             norm_h2 = re.sub(r"\s*\([^)]*\)\s*$", "", m2.group(1).strip()).strip()
             if norm_h2 in section_start and norm_h2 in {
+                "Request",
+                "Context",
                 "Definition Of Done",
                 "How You're Graded",
                 "Assumptions",
@@ -949,6 +952,7 @@ def build_export_manifest(
             if aid and aid not in assumptions:
                 assumptions.append(aid)
     cr_lines = sections.get("Contract Review", [])
+    intake = [line.partition(":")[2].strip() for _, line in cr_lines if re.match(r"^-\s+Intake:", line, re.I)]
     revision = ""
     reviewer = ""
     budget = ""
@@ -967,6 +971,7 @@ def build_export_manifest(
         "criteria_manifest": criteria_manifest,
         "assumptions": assumptions,
         "contract_review": {
+            "intake": intake[0] if len(intake) == 1 else "",
             "revision": revision,
             "reviewer": reviewer,
             "exit": exit_tok,
@@ -1028,7 +1033,8 @@ def check_contract(
                 "issues": [asdict(Issue("BOUNDARY_UNSAFE_FILE", "error", 1, None, unsafe_diff_err))],
             }
 
-    raw_text = contract_path.read_text(encoding="utf-8")
+    raw_bytes = contract_path.read_bytes()
+    raw_text = raw_bytes.decode("utf-8")
     all_lines = raw_text.splitlines()
     sections, section_start, cards, dod_framing, issues = parse_sections_and_cards(raw_text)
 
@@ -1073,6 +1079,8 @@ def check_contract(
                 rev_line = lineno
             me = EXIT_LINE_RE.match(line)
             if me:
+                if exit_val is not None:
+                    issues.append(Issue("SEC_EXIT_DUPLICATE", "error", lineno, None, "Record exactly one review exit."))
                 exit_val = me.group("val").strip()
                 exit_line = lineno
             mb = BUDGET_LINE_RE.match(line)
@@ -1605,6 +1613,11 @@ def check_contract(
         "criteria_manifest": manifest["criteria_manifest"],
         "assumptions": manifest["assumptions"],
         "contract_review": manifest["contract_review"],
+        "contract_sha256": hashlib.sha256(raw_bytes).hexdigest(),
+        "confirmation": [{"id": card.cid, "outcome": card.outcome, "evidence": card.fields.get("Evidence", "")}
+                         for card in cards if card.tier == "mandatory"],
+        "intent_complete": all(any(line.strip(" >\t") for _, line in sections.get(key, []))
+                               for key in ("Request", "Context")),
         "issues": [asdict(i) for i in issues],
     }
     if delta_info is not None:
