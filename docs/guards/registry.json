@@ -6512,6 +6512,7 @@
       "test": "tests/fm-pr-merge-checks.test.sh",
       "tier": "C",
       "harm": "reversible",
+      "retirement_decision": "keep 2026-12-11: the 30-day override rate (7 overrides on 15 denies) is the attended --allow-red waiver of one named check, which the AGENTS.md hard rule makes the only way to merge a red PR and reserves for a check the captain names, so it measures waivers, not false blocks; median 1 attempt to clear, no recurrence, and harm stays reversible beside merge-required-reported (data/merge-checks-green/report.md)",
       "remedy_verified": "fixture"
     },
     {
