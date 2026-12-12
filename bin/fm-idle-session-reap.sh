@@ -98,6 +98,7 @@
 set -u
 LC_ALL=C
 export LC_ALL
+export GIT_TERMINAL_PROMPT=0
 
 SCRIPT_DIR="$(d=${BASH_SOURCE[0]%/*}; [ "$d" != "${BASH_SOURCE[0]}" ] || d=.; cd "${d:-/}" && pwd)"
 FM_HOME="${FM_HOME:-${FM_ROOT_OVERRIDE:-$(cd "$SCRIPT_DIR/.." && pwd)}}"
@@ -240,7 +241,7 @@ first_refusal_line() {  # <teardown-output>
   local line
   while IFS= read -r line || [ -n "$line" ]; do
     case "$line" in
-      REFUSED*|error:*|refused*)
+      REFUSED*|error:*|refused*|blocked:*)
         printf '%s' "$line"
         return 0
         ;;

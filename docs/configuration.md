@@ -600,7 +600,10 @@ For spawn-capable adapters, the runtime session-provider backend controls where 
 | `orca` | Experimental; no dedicated real-backend CI lane | [`docs/orca-backend.md`](orca-backend.md) |
 | `cmux` | Experimental; no dedicated real-backend CI lane | [`docs/cmux-backend.md`](cmux-backend.md) |
 
-Treehouse remains the worktree provider for tmux, herdr, zellij, and cmux, since herdr, zellij, and cmux are session providers only; Orca provides both the task worktree and terminal endpoint.
+Treehouse remains the default worktree provider for tmux, herdr, zellij, and cmux, since herdr, zellij, and cmux are session providers only; Orca provides both the task worktree and terminal endpoint.
+Local `config/workspace-provider` (or `FM_WORKSPACE_PROVIDER`) selects between `treehouse` (default) and `custody-cow`.
+Under `custody-cow`, each fresh spawn creates an isolated per-attempt Git worktree under `config/workspace-custody-root` (default `$FM_HOME/workspace-custody`) backed by a bare Git object cache, copy-on-write or read-only hardlinked `.venv` seeds, lock-free parallel slot acquisition (still honoring machine-wide `config/project-capacity`), and globally unique `PORT_BASE`, `PGDATABASE`, per-slot `TMPDIR` (`<slot>/.fm-slot-tmp`), and `FM_CUSTODY_TOKEN`.
+Toggling `config/workspace-provider` back to `treehouse` switches new spawns immediately while relaunch, teardown, idle reap, and copy sweep continue managing existing `custody-cow` tasks cleanly.
 For projects with a governed existing-slot provisioner, spawn and scout promotion attest that assigned copy before admission; [`fm-spawn.sh --help`](../bin/fm-spawn.sh) owns explicit scope, branch identity, reuse, and retained-refusal behavior, and [`fm-promote.sh`](../bin/fm-promote.sh) owns the promotion flags.
 
 Every admitted Herdr runtime requires a `python3` on its runtime PATH that runs as Python 3 to read process environments and prove runtime ownership, including local homes and remote hosts on every supported platform.
@@ -5438,6 +5441,8 @@ FM_TOOL_UPDATE_INTERVAL=900   # seconds between watched-tool probe sweeps; 0 pro
 FM_TOOL_UPDATE_PROBE_SECS=   # optional positive whole-second probe inactivity interval, default 5s
 FM_TOOL_UPDATE_NOW=     # test override for the watched-tool cadence clock
 FM_COPY_SWEEP_TREEHOUSE_ROOT=   # Treehouse root the nested-copy sweep reads pool state from; unset means ~/.treehouse (see "Nested task copy sweep")
+FM_WORKSPACE_PROVIDER=          # optional worktree provider override for tmux/herdr/zellij/cmux (`treehouse` default or `custody-cow`); overrides regular `config/workspace-provider` and fails closed on symlinks or unknown names
+FM_WORKSPACE_CUSTODY_ROOT=      # optional absolute storage root for `custody-cow` bare caches, seeds, leases, and slots; overrides regular `config/workspace-custody-root`, defaults to `$FM_HOME/workspace-custody`, and fails closed on relative or symlinked paths
 FM_COPY_SWEEP_PLAN_TIMEOUT=120   # seconds the nested-copy sweep waits for Vernant's closeout plan of a locked copy before it holds the copy; a non-positive or non-numeric value becomes 120 (see "Nested task copy sweep")
 FM_COPY_SWEEP_DRIVER_RELEASE_LIMIT=5   # maximum locked release slots per apply run; see the script header ("Nested task copy sweep")
 FM_PROCEVENT_MAX_OUTPUT_BYTES=1048576   # bound on one captured process-to-event result
@@ -5601,3 +5606,12 @@ A live lock, a missing `lsof`, any failed check, or any other fetch failure keep
 Every wait, retry, and removal is printed to stderr, and a successful recovery also prints one `recovered:` summary line to stdout so a session-start refresh - which discards fleet-sync stderr and relays only stdout - still surfaces it.
 
 The shared staleness proof lives in `bin/fm-lock-lib.sh`, which both `fm-teardown.sh` and `fm-fleet-sync.sh` use.
+
+## Workspace custody provider (`custody-cow`)
+
+Resolution order for the workspace provider is `FM_WORKSPACE_PROVIDER`, then regular non-symlink `config/workspace-provider`, then `treehouse`.
+Resolution order for the custody storage root is `FM_WORKSPACE_CUSTODY_ROOT`, then regular non-symlink `config/workspace-custody-root`, then `$FM_HOME/workspace-custody`.
+Both settings fail closed when configured with symlinks, unreadable files, unrecognized provider names, or relative custody root paths.
+Instant idle-session and merge-prune reclamation (`grace=0`) applies only to `custody-cow` tasks that pass every supervision gate (`done` status, dead worker PID/PGID/token/open-file lineage and dead backend endpoint, zero open holds or decisions, zero pending inbox steers) AND pass live authenticated forge merge checks against the base repository, task branch, head repository, and provider-immutable merge-time commit boundary (`GitHub` GraphQL `MergedEvent`-bounded timeline, `GitLab` locked `/versions`, or `Forgejo` DAG-immutable `merged_commit_id` ancestors).
+Forgejo non-ancestor squash or rebase merges fail closed with `forgejo_merge_boundary_unavailable` rather than trusting mutable PR branch listings until manually reconciled or landed on the target branch.
+All custody copy deletions stage atomically under a write-ahead log (`state="reclaiming"` -> `stage_dir/payload` -> read-only path-mapped snapshot verification -> `state="reclaimed"`), holding non-ancestor commits in external `refs/fm/custody/<task-id>/*` and creating verified quarantine bundles on `--force --drop-file`.

@@ -77,6 +77,7 @@ A crewmate picking up such a brief should load the skill even if the brief preda
 When supervising live crewmates, keep firstmate's own long validation or build commands in the background so watcher wakes can still be handled.
 Use `python3 bin/fm-duration.py run <stable-command-key> -- <command...>` for progress-based long commands; its header and `--help` own the host-local duration table, empirical percentiles, explicit calibration fallback, and repeated-timeout backlog ownership.
 `bin/fm-lint.sh` also rejects newly introduced time-limit literals in `bin/` without an adjacent `measured:` note; use `python3 bin/fm-duration.py check-literals --report` to inventory existing limits without changing them.
+`bin/fm-defaults-lint.py` applies the same note to every new or changed limit named `TIMEOUT` or `DEADLINE` and to workflow `timeout-minutes`, and also requires the sample count, slowest run, cut-off count and named runaway; its header owns those fields.
 Never run broad local test sweeps (`--all`, `--changed`, `--family`, `--lane`, `--proven-isolated`) outside CI; exact-head CI is the regression evidence and `bin/fm-test-run.sh` refuses local sweeps.
 Never hand-commit personal fleet paths onto a feature branch; CI rejects tracked personal fleet paths.
 

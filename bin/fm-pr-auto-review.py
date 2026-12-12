@@ -1111,7 +1111,7 @@ def _verify_live_readiness_digests(home, task, record_dir, readiness_result, exp
         "case_plan_md": (record_dir / "case-plan.md", False),
         "case_plan_sha": (record_dir / "case-plan.sha256", True),
         "eval_plan": (record_dir / "eval-plan.json", False),
-        "eval_plan_sha": (record_dir / "eval-plan.sha256", True),
+        "eval_plan_sha": (record_dir / "eval-plan.sha256", False),
         "design": (record_dir / "design.md", False),
         "pre_code_check": (record_dir / "pre-code-check.md", True),
         "readiness": (record_dir / "readiness.json", False),

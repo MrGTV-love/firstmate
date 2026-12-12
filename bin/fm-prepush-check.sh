@@ -549,7 +549,9 @@ PY
     return 0
   fi
 
-  check_args=(check --auto --json --record-dir "$rec_dir" --repo-dir "$TOPLEVEL" --base "$BASE_SHA" --head "$HEAD_SHA")
+  # --pre-push: a head no review has read yet cannot have the frozen snapshot the review lane
+  # writes after a push, so the readiness check does not ask for one here.
+  check_args=(check --auto --json --pre-push --record-dir "$rec_dir" --repo-dir "$TOPLEVEL" --base "$BASE_SHA" --head "$HEAD_SHA")
   [ -z "$task_id" ] || check_args+=(--task-id "$task_id")
   [ -z "$state_dir" ] || check_args+=(--state-dir "$state_dir")
   [ -z "$meta_file" ] || check_args+=(--meta-file "$meta_file")

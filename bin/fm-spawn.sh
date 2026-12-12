@@ -2276,6 +2276,8 @@ SPAWN_TREEHOUSE_ABORT_TARGET=
 # skipped, passed over, or retained by a refusal so only an unlaunched abort releases it.
 SPAWN_LEASED_WORKTREE=
 SPAWN_ROUTING_PAIR=
+SPAWN_PROVIDER=treehouse
+SPAWN_CUSTODY_ABORT_PENDING=0
 
 spawn_fresh_commit_rollback() {
   if fm_backlog_atomic_transition rollback "$STATE/$ID.meta" \
@@ -2472,6 +2474,10 @@ spawn_abort_cleanup() {
     if ! spawn_fresh_commit_rollback; then
       status=1
     fi
+  fi
+  if [ "$SPAWN_CUSTODY_ABORT_PENDING" = 1 ] && [ "$KIND" != secondmate ] && [ "$RELAUNCH" -eq 0 ] && [ "$SPAWN_LAUNCH_SENT" = 0 ]; then
+    fm_custody_spawn_abort_release "$CUSTODY_ROOT" "$CUSTODY_REPO_ID" "$STATE" "$ID" "$CUSTODY_GEN" "$CUSTODY_LEASE_NONCE" >/dev/null 2>&1 || true
+    SPAWN_CUSTODY_ABORT_PENDING=0
   fi
   if [ "$status" -ne 0 ] && [ "$SPAWN_BRIEF_DELIVERED" = 0 ] &&
     [ "$SPAWN_META_LOCK_HELD" = 1 ] && [ -n "${SKILL_SELECTION_STATUS:-}" ] &&
@@ -3081,6 +3087,7 @@ if [ "$RELAUNCH" -eq 1 ]; then
     fi
   fi
   RELAUNCH_WT=$(fm_meta_get "$RELAUNCH_META" worktree)
+  ! fm_custody_spawn_load_relaunch "$RELAUNCH_META" "$RELAUNCH_WT" || SPAWN_PROVIDER=custody-cow
   if [ "$RELOCATE_SET" -eq 1 ]; then
     # The same proof the control plane ran, repeated under this task's meta lock:
     # the record is about to be republished, and only this script publishes it.
@@ -4225,6 +4232,10 @@ jev_egress() {
   fi
 }
 TASK_EGRESS='[]'
+if [ "$RELAUNCH" -eq 0 ] && [ "$KIND" != secondmate ] && [ "$BACKEND" != orca ]; then
+  fm_task_copy_provider || { echo "error: $FM_TASK_COPY_REASON" >&2; exit 1; }
+  SPAWN_PROVIDER=$FM_TASK_COPY_PROVIDER
+fi
 # Project capacity admission (bin/fm-project-capacity-lib.sh owns the
 # declaration, what holds a place, and why this is race-safe). A fresh worker
 # for a project whose declared capacity is already held is deferred here, before
@@ -4534,12 +4545,12 @@ spawn_validate_local_base() {
   fi
 }
 if [ "$RELAUNCH" -eq 0 ] && [ "$KIND" != secondmate ] &&
-  { [ "$BACKEND" != orca ] || [ -n "$SPAWN_PROJECT_CAPACITY_ANY" ]; }; then
+  { { [ "$BACKEND" != orca ] && [ "$SPAWN_PROVIDER" != custody-cow ]; } || [ -n "$SPAWN_PROJECT_CAPACITY_ANY" ]; }; then
   SPAWN_TREEHOUSE_PROJECT_LOCK=$(fm_treehouse_project_lock_path "$PROJ_ABS") || {
     echo "error: could not resolve the shared Treehouse project lock for $PROJ_ABS" >&2
     exit 1
   }
-  [ "$BACKEND" = orca ] || spawn_fetch_base_evidence
+  { [ "$BACKEND" = orca ] || [ "$SPAWN_PROVIDER" = custody-cow ]; } || spawn_fetch_base_evidence
   if ! fm_project_lock_acquire "$SPAWN_TREEHOUSE_PROJECT_LOCK" "spawn $ID"; then
     if [ "$BACKEND" = orca ]; then
       echo "error: another spawn or cleanup holds the shared project lock for $PROJ_ABS; refusing to race its capacity admission" >&2
@@ -4549,7 +4560,7 @@ if [ "$RELAUNCH" -eq 0 ] && [ "$KIND" != secondmate ] &&
     exit 1
   fi
   SPAWN_TREEHOUSE_PROJECT_LOCK_HELD=1
-  spawn_validate_local_base || exit 1
+  { [ "$SPAWN_PROVIDER" = custody-cow ] || spawn_validate_local_base; } || exit 1
 fi
 if [ "$RELAUNCH" -eq 0 ] && [ "$KIND" != secondmate ]; then
   spawn_take_task_set_lock
@@ -6254,6 +6265,18 @@ spawn_acquire_bound_check() {
   fi
 }
 spawn_acquire_pool_slot() {
+  if [ "$SPAWN_PROVIDER" = custody-cow ]; then
+    local custody_pid
+    custody_pid=$(spawn_pane_pid)
+    fm_custody_spawn_acquire "$STATE" "$CONFIG" "$PROJ_ABS" "$ID" "${BRANCH:-}" "${BASE_BRANCH:-}" "$BACKEND" "${WT_TARGET:-${T:-}}" "$custody_pid" || exit 1
+    WT=$CUSTODY_WT
+    [ "$KIND" != ship ] || BRANCH=${BRANCH:-$CUSTODY_BRANCH}
+    TASK_TMP=$CUSTODY_SLOT_TMPDIR
+    SPAWN_CUSTODY_ABORT_PENDING=1
+    mkdir -p "$TASK_TMP/gotmp"
+    validate_spawn_worktree "custody-cow acquire" "${WT_TARGET:-$T}"
+    return 0
+  fi
   local th_out th_err th_rc=0 th_detail use_json=0
   spawn_acquire_bound_check
   fm_task_copy_pool_slots_hold_no_current_copy "$PROJ_ABS" "$STATE" || exit 1
@@ -6528,6 +6551,7 @@ spawn_try_skip() { # <rc of the failed slot step>
 }
 if [ "$RELAUNCH" -eq 1 ] && [ "$BACKEND" = orca ]; then
   [ "$KIND" = secondmate ] || validate_spawn_worktree "relaunch" "$T"
+  fm_custody_spawn_relaunch_verify "$SPAWN_PROVIDER" "$RELAUNCH_META" "$STATE" "$ID" || exit 1
 elif [ "$RELAUNCH" -eq 1 ]; then
   [ "$RELAUNCH_RELOCATING" = 0 ] || spawn_enter_recorded_worktree
   # No worktree is acquired: the selected pre-existing copy is used. The adopted
@@ -6561,6 +6585,7 @@ elif [ "$RELAUNCH" -eq 1 ]; then
     fi
   fi
   [ "$KIND" = secondmate ] || validate_spawn_worktree "relaunch" "$T"
+  fm_custody_spawn_relaunch_verify "$SPAWN_PROVIDER" "$RELAUNCH_META" "$STATE" "$ID" || exit 1
   # The recorded endpoint is agent-free and stands in the recorded worktree: the process tree rooted at its pane shell,
   # read live from the recorded window with its start time, is this relaunch's own lineage in the idle proof
   # (bin/fm-slot-provision-lib.sh holder rule). An unreadable pane pid or start time excuses nobody.
@@ -6594,6 +6619,7 @@ spawn_slot_refused() {
   [ "$BACKEND" != orca ] || window=$W
   fm_slot_proof_drop
   SPAWN_LEASED_WORKTREE=
+  SPAWN_CUSTODY_ABORT_PENDING=0
   SPAWN_TREEHOUSE_ABORT_TARGET=
   # Move the retained endpoint into the assigned copy so a later relaunch
   # finds the pane in the recorded worktree rather than the project root.
@@ -6617,6 +6643,7 @@ spawn_slot_refused() {
       echo "project=$PROJ_ABS"
       echo "harness=$HARNESS"
       echo "kind=$KIND"
+      [ "$SPAWN_PROVIDER" != custody-cow ] || fm_custody_spawn_emit_meta
       echo 'recovery=slot-provision-refused'
       # Why the copy is held (Main 1925 O1): the reason the slot step gave, or the provisioner's own refusal.
       echo "slot_refusal_reason=${FM_SLOT_SKIP_REASON:-provisioner_refused}"
@@ -6735,7 +6762,7 @@ if [ "$KIND" != secondmate ] && [ "$RELAUNCH" -eq 0 ]; then
   SPAWN_PROVEN_COPY=
   # The idle proof vets reuse of a Treehouse pool slot. A fresh Orca worktree was created by this spawn and is no pool
   # slot, so the proof does not run on it (freshen_spawn_worktree_base moves it).
-  if [ "$BACKEND" != orca ]; then
+  if [ "$BACKEND" != orca ] && [ "$SPAWN_PROVIDER" != custody-cow ]; then
     FM_SLOT_PANE_PID=$(spawn_pane_pid)
     spawn_proof_rc=0
     spawn_resolve_move_target "$WT" "$BASE_BRANCH" &&
@@ -6794,7 +6821,7 @@ elif [ "$RELAUNCH" -eq 1 ] && [ "${#SLOT_OWNED_PATHS[@]}" -gt 0 ]; then
   echo "error: --relaunch accepts --owned-path only to scope a governed task with no recorded slot scope" >&2
   exit 1
 fi
-if [ "$KIND" != secondmate ] && { [ "$RELAUNCH" -eq 0 ] || [ "$SLOT_FRESH_BASE" = 1 ]; }; then
+if [ "$KIND" != secondmate ] && [ "$SPAWN_PROVIDER" != custody-cow ] && { [ "$RELAUNCH" -eq 0 ] || [ "$SLOT_FRESH_BASE" = 1 ]; }; then
   freshen_spawn_worktree_base "$WT" "$BASE_BRANCH" || {
     rc=$?
     spawn_try_skip "$rc" && continue
@@ -7148,7 +7175,7 @@ claude*)
   if [ "$KIND" != secondmate ] && [ "$HARNESS" = claude ] && [ "$(uname -s)" = Darwin ]; then
     case ${CLAUDE_CONFIG_DIR:-} in /*) (umask 077 && mkdir -p "$CLAUDE_CONFIG_DIR") 2>/dev/null || true ;; esac
   fi
-  if ! "$FM_ROOT/bin/fm-claude-trust.sh" "${spawn_trust_args[@]}" >/dev/null; then
+  if ! fm_custody_spawn_claude_trust "$SPAWN_PROVIDER" "$KIND" "$FM_ROOT" "${spawn_trust_args[@]}"; then
     echo "error: could not pre-register Claude workspace trust for $WT; refusing to launch a claude worker that would wedge on the trust dialog" >&2
     exit 1
   fi
@@ -7159,7 +7186,7 @@ agy)
   else
     spawn_trust_args=("$WT" "$PROJ_ABS")
   fi
-  if "$FM_ROOT/bin/fm-agy-trust.sh" "${spawn_trust_args[@]}" >/dev/null; then
+  if fm_custody_spawn_agy_trust "$SPAWN_PROVIDER" "$KIND" "$FM_ROOT" "${spawn_trust_args[@]}"; then
     AGY_TRUST_PREREGISTERED=1
   else
     echo "warning: could not pre-register agy workspace trust for $WT; the launch will answer the folder-trust dialog in window $T instead" >&2
@@ -7177,7 +7204,7 @@ esac
 # this user and writable by nobody else, then tightened, so no other local user
 # can plant or swap a file in it. The staged launch command lives in a sibling
 # directory namespaced by home identity, not in this shared per-id root.
-TASK_TMP="/tmp/fm-$ID"
+TASK_TMP=$(fm_custody_spawn_task_tmp "$SPAWN_PROVIDER" "$ID")
 if ! (umask 077 && mkdir "$TASK_TMP") 2>/dev/null; then
   if [ -L "$TASK_TMP" ] || [ ! -d "$TASK_TMP" ] || [ ! -O "$TASK_TMP" ] ||
     [ -n "$(find "$TASK_TMP" -prune \( -perm -g=w -o -perm -o=w \) -print 2>/dev/null)" ] ||
@@ -8274,6 +8301,7 @@ SPAWN_META_PATH=$SPAWN_META_TMP
   [ "$KIND" != ship ] || echo "role=$ROLE"
   [ -z "${BRANCH:-}" ] || echo "branch=$BRANCH"
   echo "tasktmp=$TASK_TMP"
+  [ "$RELAUNCH" -ne 0 ] || [ "$SPAWN_PROVIDER" != custody-cow ] || fm_custody_spawn_emit_meta
   echo "write_confinement=$WRITE_CONFINEMENT"
   [ -z "$CLAUDE_SESSION_ID" ] || echo "claude_session_id=$CLAUDE_SESSION_ID"
   if [ "$FM_SLOT_PROVISIONED" = 1 ]; then
@@ -8686,6 +8714,9 @@ fi
 if [ -z "$SPAWN_TRACEPARENT" ] && [ "$RELAUNCH" -eq 1 ]; then
   LAUNCH="unset TRACEPARENT; $LAUNCH"
 fi
+if [ "$SPAWN_PROVIDER" = custody-cow ]; then
+  LAUNCH="$(fm_custody_spawn_launch_prefix "$TASK_TMP"); $LAUNCH"
+fi
 
 spawn_record_traceparent() {
   local meta="$STATE/$ID.meta" status=0 acquired=0
@@ -8906,6 +8937,9 @@ spawn_send_or_abort "launch command" spawn_send_literal "$T" ". $(shell_quote "$
 sleep 0.3
 if [ "${HERDR_PROJECTED:-0}" -eq 1 ]; then
   HERDR_PROJECTION_ABORT_CLEANUP=0
+fi
+if [ "$SPAWN_PROVIDER" = custody-cow ]; then
+  fm_custody_spawn_set_runtime "$CUSTODY_ROOT" "$CUSTODY_REPO_ID" "$STATE" "$ID" "${CUSTODY_GEN:-1}" "$BACKEND" "$META_WINDOW" "$(spawn_pane_pid)" || exit 1
 fi
 spawn_send_or_abort "launch Enter" spawn_send_key "$T" Enter
 SPAWN_LAUNCH_SENT=1

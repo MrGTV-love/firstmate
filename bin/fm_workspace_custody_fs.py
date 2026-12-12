@@ -49,47 +49,62 @@ def is_strict_int(value: object) -> bool:
     return isinstance(value, int) and not isinstance(value, bool)
 
 
-def _reject_json_constant(token: str) -> None:
-    raise ValueError(f"non-standard JSON constant {token!r} is not allowed")
-
+def _reject_json_constant(token: str) -> None: raise ValueError(f"non-standard JSON constant {token!r} is not allowed")
 
 def _reject_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     out: dict[str, Any] = {}
     for key, val in pairs:
-        if key in out:
-            raise ValueError(f"duplicate JSON object key {key!r}")
+        if key in out: raise ValueError(f"duplicate JSON object key {key!r}")
         out[key] = val
     return out
 
-
 def strict_json_loads(text: str) -> Any:
     """Parse strict RFC 8259 JSON without duplicate keys or NaN/Infinity."""
-    return json.loads(
-        text,
-        object_pairs_hook=_reject_duplicate_keys,
-        parse_constant=_reject_json_constant,
-    )
+    return json.loads(text, object_pairs_hook=_reject_duplicate_keys, parse_constant=_reject_json_constant)
 
 
 def clean_git_env() -> dict[str, str]:
     env = {k: v for k, v in os.environ.items() if k not in _GIT_ENV_STRIP}
     env["GIT_NO_REPLACE_OBJECTS"] = "1"
     env["GIT_GRAFT_FILE"] = os.devnull
+    env["GIT_TERMINAL_PROMPT"] = "0"
     return env
 
 
-def run_git(cwd: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
-    proc = subprocess.run(
-        ["git", "-C", str(cwd), *args],
-        capture_output=True,
-        text=True,
-        check=False,
-        env=clean_git_env(),
-    )
+def run_git(cwd: Path, *args: str, check: bool = True, no_optional_locks: bool = False) -> subprocess.CompletedProcess[str]:
+    argv = ["git", *(["--no-optional-locks"] if no_optional_locks else []), "-C", str(cwd), *args]
+    proc = subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True, text=True, check=False, env=clean_git_env())
     if check and proc.returncode != 0:
         detail = (proc.stderr or proc.stdout).strip() or f"exit {proc.returncode}"
         raise WorkspaceRefusedError("git_command_failed", f"git {' '.join(args)} failed in {cwd}: {detail}")
     return proc
+
+
+def run_git_raw(
+    *args: str, git_dir: Path | None = None, work_tree: Path | None = None, no_optional_locks: bool = False, check: bool = True
+) -> subprocess.CompletedProcess[str]:
+    argv = ["git", *(["--no-optional-locks"] if no_optional_locks else [])]
+    if git_dir is not None:
+        argv.extend(["--git-dir", str(git_dir)])
+    if work_tree is not None:
+        argv.extend(["--work-tree", str(work_tree)])
+    proc = subprocess.run([*argv, *args], stdin=subprocess.DEVNULL, capture_output=True, text=True, check=False, env=clean_git_env())
+    if check and proc.returncode != 0:
+        detail = (proc.stderr or proc.stdout).strip() or f"exit {proc.returncode}"
+        raise WorkspaceRefusedError("git_command_failed", f"git {' '.join(args)} failed: {detail}")
+    return proc
+
+
+def fsync_dir(path: str | Path) -> None:
+    """Flush directory entry updates cleanly using O_NOFOLLOW."""
+    fd = os.open(str(path), os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        os.fsync(fd)
+    except OSError as exc:
+        if exc.errno not in (errno.EINVAL, errno.ENOTSUP):
+            raise
+    finally:
+        os.close(fd)
 
 
 def unescape_proc_mount_field(raw: str) -> str:
@@ -360,6 +375,51 @@ def resolve_mount_snapshot(
     raise WorkspaceRefusedError("unsupported_platform", f"unsupported workspace platform {plat!r}")
 
 
+def verify_mount_cached(cache: dict[tuple[str, str, str | None], MountSnapshot], lock: Any, target_path: str | Path, *, resolve_fn: Any, proc_mounts_text: str | None = None, platform_override: str | None = None) -> MountSnapshot:
+    """Return MountSnapshot reusing cached mount-table match after live O_NOFOLLOW re-stat check."""
+    plat = platform_override or sys.platform
+    eff_mounts = proc_mounts_text
+    if eff_mounts is None and plat == "linux" and os.path.exists("/proc/mounts"):
+        try: eff_mounts = Path("/proc/mounts").read_text(encoding="utf-8", errors="replace")
+        except OSError as exc: raise WorkspaceRefusedError("unreadable_proc_mounts", f"cannot read /proc/mounts: {exc}") from exc
+    key = (str(target_path), plat, eff_mounts)
+    with lock:
+        cached = cache.get(key)
+    if cached is not None:
+        try:
+            _, res_now = resolve_fn(target_path, platform_override=plat)
+            dev_now, pid_now, dfs_now = walk_existing_dirfd(cached.resolved_path, allow_darwin_home_firmlink=(plat == "linux" and sys.platform == "darwin"))
+            if res_now == cached.resolved_path and dev_now == cached.mount_dev and pid_now == cached.parent_identity and (plat != "darwin" or (dfs_now or "apfs") == cached.fstype):
+                return cached
+        except WorkspaceRefusedError:
+            pass
+    snap = resolve_mount_snapshot(target_path, resolve_fn=resolve_fn, proc_mounts_text=eff_mounts, platform_override=platform_override)
+    with lock:
+        cache[key] = snap
+    return snap
+
+
+def singleflight_call(inflight: dict[Any, dict[str, Any]], cond: Any, key: Any, fn: Any) -> Any:
+    """Coalesce concurrent in-flight calls for key while sequential callers run fresh."""
+    with cond:
+        entry = inflight.get(key)
+        if entry is not None:
+            while not entry["done"]:
+                cond.wait()
+            if entry["err"] is not None: raise entry["err"]
+            return entry["res"]
+        entry = {"done": False, "res": None, "err": None}
+        inflight[key] = entry
+    try: res = fn()
+    except BaseException as exc:
+        with cond:
+            entry["err"], entry["done"] = exc, True; inflight.pop(key, None); cond.notify_all()
+        raise
+    with cond:
+        entry["res"], entry["done"] = res, True; inflight.pop(key, None); cond.notify_all()
+    return res
+
+
 def revalidate_dir_tree_nofollow(
     resolved_path: str,
     *,
@@ -381,30 +441,17 @@ def revalidate_dir_tree_nofollow(
     dotdot_fd = -1
     try:
         if expected_parent_identity is not None and fresh_parent_id != expected_parent_identity:
-            raise WorkspaceRefusedError(
-                "mount_device_changed",
-                f"parent directory {parent_path!r} identity changed {fresh_parent_id} != {expected_parent_identity}",
-            )
-        try:
-            target_fd = open_dir_nofollow(leaf_name, dir_fd=parent_fd)
-        except FileNotFoundError as exc:
-            raise WorkspaceRefusedError("mount_device_changed", f"created target {resolved_path!r} vanished") from exc
+            raise WorkspaceRefusedError("mount_device_changed", f"parent directory {parent_path!r} identity changed {fresh_parent_id} != {expected_parent_identity}")
+        try: target_fd = open_dir_nofollow(leaf_name, dir_fd=parent_fd)
+        except FileNotFoundError as exc: raise WorkspaceRefusedError("mount_device_changed", f"created target {resolved_path!r} vanished") from exc
         t_stat = os.fstat(target_fd)
         if not stat.S_ISDIR(t_stat.st_mode) or t_stat.st_dev != expected_mount_dev:
-            raise WorkspaceRefusedError(
-                "mount_device_changed",
-                f"target {resolved_path!r} crossed mount device {t_stat.st_dev} != {expected_mount_dev}",
-            )
-        try:
-            dotdot_fd = open_dir_nofollow("..", dir_fd=target_fd)
-        except FileNotFoundError as exc:
-            raise WorkspaceRefusedError("mount_device_changed", f"cannot open '..' from {resolved_path!r}") from exc
+            raise WorkspaceRefusedError("mount_device_changed", f"target {resolved_path!r} crossed mount device {t_stat.st_dev} != {expected_mount_dev}")
+        try: dotdot_fd = open_dir_nofollow("..", dir_fd=target_fd)
+        except FileNotFoundError as exc: raise WorkspaceRefusedError("mount_device_changed", f"cannot open '..' from {resolved_path!r}") from exc
         dd_stat = os.fstat(dotdot_fd)
         if (dd_stat.st_dev, dd_stat.st_ino) != fresh_parent_id:
-            raise WorkspaceRefusedError(
-                "mount_device_changed",
-                f"target {resolved_path!r} '..' identity {(dd_stat.st_dev, dd_stat.st_ino)} != parent {fresh_parent_id}",
-            )
+            raise WorkspaceRefusedError("mount_device_changed", f"target {resolved_path!r} '..' identity {(dd_stat.st_dev, dd_stat.st_ino)} != parent {fresh_parent_id}")
         effective_mounts = proc_mounts_text
         if effective_mounts is None and plat == "linux" and os.path.exists("/proc/mounts"):
             try:
@@ -503,8 +550,23 @@ def write_atomic_dirfd(parent_fd: int, name: str, payload: bytes, *, expected_de
         except OSError:
             pass
         raise
+    os.fsync(fd)
     os.close(fd)
     os.replace(tmp_name, name, src_dir_fd=parent_fd, dst_dir_fd=parent_fd)
+    try:
+        os.fsync(parent_fd)
+    except OSError as exc:
+        if exc.errno not in (errno.EINVAL, errno.ENOTSUP):
+            raise
+
+
+def write_atomic_path(path: Path, payload: bytes, *, mode: int = 0o644) -> None:
+    """Atomically write a regular file under O_NOFOLLOW parent dirfd check."""
+    p_fd, _ = open_parent_dirfd(str(path.parent))
+    try:
+        write_atomic_dirfd(p_fd, path.name, payload, expected_dev=os.fstat(p_fd).st_dev, mode=mode)
+    finally:
+        os.close(p_fd)
 
 
 class DarwinAPFSAdapter:
@@ -644,3 +706,89 @@ def rewrite_slot_bin_shebangs(slot_venv: Path) -> None:
         tmp_entry.write_bytes(header + body)
         os.chmod(tmp_entry, mode | 0o755)
         os.replace(tmp_entry, entry)
+
+
+def scan_live_processes() -> list[tuple[int, int, str]]:
+    """Return non-zombie (pid, pgid, cmd_and_env) rows via /proc on Linux or ps eww elsewhere."""
+    rows: list[tuple[int, int, str]] = []
+    if sys.platform.startswith("linux") and os.path.isdir("/proc"):
+        try:
+            entries = os.listdir("/proc")
+        except OSError as exc:
+            raise WorkspaceRefusedError("probe_unreadable", f"cannot list /proc: {exc}") from exc
+        for name in entries:
+            if not name.isdigit():
+                continue
+            pid = int(name)
+            try:
+                stat_txt = Path(f"/proc/{name}/stat").read_text(encoding="utf-8", errors="replace")
+                rp = stat_txt.rfind(")")
+                if rp < 0:
+                    continue
+                tail = stat_txt[rp + 2 :].split()
+                if len(tail) < 3 or tail[0].upper() == "Z":
+                    continue
+                pgid = int(tail[2])
+                env_raw = Path(f"/proc/{name}/environ").read_bytes().replace(b"\x00", b" ")
+                cmd_raw = Path(f"/proc/{name}/cmdline").read_bytes().replace(b"\x00", b" ")
+                rows.append((pid, pgid, (cmd_raw + b" " + env_raw).decode("utf-8", errors="replace")))
+            except (FileNotFoundError, ProcessLookupError, ValueError):
+                continue
+            except OSError:
+                continue
+        return rows
+    proc = subprocess.run(
+        ["ps", "eww", "-ax", "-o", "pid=,pgid=,stat=,command="],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if proc.returncode != 0:
+        raise WorkspaceRefusedError("probe_unreadable", f"ps failed: {(proc.stderr or proc.stdout).strip()}")
+    for line in proc.stdout.splitlines():
+        parts = line.strip().split(None, 3)
+        if len(parts) < 3 or not parts[0].isdigit() or not parts[1].isdigit():
+            continue
+        if parts[2].upper().startswith("Z"):
+            continue
+        rows.append((int(parts[0]), int(parts[1]), parts[3] if len(parts) > 3 else ""))
+    return rows
+
+
+def is_workspace_process_quiescent(
+    scan_dirs: list[Path], *, holder_pid: int | None, holder_pgid: int | None, worker_token: str
+) -> tuple[bool, str]:
+    """Fail closed unless holder PID, PGID/token lineage, and lsof holders across scan_dirs are absent."""
+    if is_pid_alive(holder_pid):
+        return False, f"holder_pid_alive:{holder_pid}"
+    self_pid = os.getpid()
+    try:
+        self_pgid = os.getpgid(0)
+    except OSError:
+        self_pgid = -1
+    check_pgid = holder_pgid if (is_strict_int(holder_pgid) and holder_pgid is not None and holder_pgid > 0 and holder_pgid != self_pgid) else None
+    try:
+        procs = scan_live_processes()
+    except WorkspaceRefusedError as exc:
+        return False, exc.detail
+    token_marker = f"FM_CUSTODY_TOKEN={worker_token}" if worker_token else ""
+    for pid, pgid, blob in procs:
+        if pid == self_pid:
+            continue
+        if check_pgid is not None and pgid == check_pgid:
+            return False, f"holder_pgid_alive:{holder_pgid}"
+        if token_marker and token_marker in blob:
+            return False, f"worker_token_alive:{worker_token}"
+    lsof_bin = shutil.which("lsof")
+    if not lsof_bin:
+        return False, "lsof_unavailable"
+    for target in scan_dirs:
+        if not target.is_dir() or target.is_symlink():
+            continue
+        res = subprocess.run([lsof_bin, "-n", "-P", "-F", "p", "+D", str(target)], capture_output=True, text=True, check=False)
+        for line in res.stdout.splitlines():
+            if line.startswith("p") and line[1:].isdigit() and int(line[1:]) != self_pid:
+                return False, f"lsof_holder:{line[1:]}"
+        if res.returncode not in (0, 1) or res.stderr.strip():
+            return False, f"lsof_probe_error:{res.stderr.strip() or res.returncode}"
+    return True, ""
