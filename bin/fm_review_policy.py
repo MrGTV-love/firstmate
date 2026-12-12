@@ -393,6 +393,7 @@ def verify_isolated_pass_artifacts(
     expected_report_sha: str = "",
     expected_contract_sha: str = "",
     expected_target_shas: tuple[str, ...] = (),
+    expected_receipt_path: str = "",
     harnesses: dict | None = None,
 ) -> tuple[str, str, str]:
     """Re-hash report.md and sibling session-record.jsonl and verify PASS verdict, target/contract binding, skill load, and served model."""
@@ -424,7 +425,7 @@ def verify_isolated_pass_artifacts(
     if norm_targets and report_head not in norm_targets:
         raise PolicyError("CARRYOVER_UNVERIFIED_RECEIPT", f"review report head={report_head[:12]} does not match target binding {sorted(t[:12] for t in norm_targets)}", 1)
 
-    receipt_path = report_path.parent / "session-record.jsonl"
+    receipt_path = Path(expected_receipt_path) if expected_receipt_path else report_path.parent / "session-record.jsonl"
     try:
         receipt_bytes = _read_regular_bytes(receipt_path, "session-record.jsonl skill receipt")
     except PolicyError as exc:
@@ -483,23 +484,33 @@ def verify_isolated_pass_artifacts(
 
 
 def qualify_carryover_passes(rows: list[dict], regs: dict[str, dict], target_csha: str, tree_sha: str,
-                             base_sha: str, author_families: list[str]) -> tuple[dict, str, list[str]]:
-    """Verify and select qualifying isolated cross-family PASS outcomes for exact tree carryover."""
+                             base_sha: str, author_families: list[str], artifact_sha256: str = "") -> tuple[dict, str, list[str]]:
+    """Verify and select qualifying isolated cross-family PASS outcomes for one exact candidate namespace."""
+    artifact = artifact_sha256.strip().lower()
+    if artifact and not re.fullmatch(r"[0-9a-f]{64}", artifact):
+        raise PolicyError("ARTIFACT_BINDING_INVALID", "artifact_sha256 must be a 64-hex sha256 digest", 2)
     if not author_families:
         raise PolicyError("CARRYOVER_AUTHOR_FAMILIES_MISSING", "verify-carryover requires non-empty --author-families to prove cross-family independence", 1)
-    outcomes = [r for r in rows if r.get("event") == "assessed" and r.get("dod_id") in regs
-                and r.get("contract_sha256") == target_csha and (r.get("target_binding") or {}).get("surface_tree_sha") == tree_sha]
+    def matches(row: dict) -> bool:
+        binding = row.get("target_binding") or {}
+        if row.get("event") != "assessed" or row.get("dod_id") not in regs or row.get("contract_sha256") != target_csha:
+            return False
+        if artifact:
+            return binding.get("kind") == "artifact" and binding.get("artifact_sha256") == artifact
+        return binding.get("kind") != "artifact" and binding.get("surface_tree_sha") == tree_sha
+    outcomes = [r for r in rows if matches(r)]
+    label = artifact[:12] if artifact else tree_sha[:12]
     if not outcomes:
-        raise PolicyError("CARRYOVER_NOT_FOUND", f"no assessed outcome for contract_sha256={target_csha[:12]} surface_tree_sha={tree_sha[:12]}", 1)
+        raise PolicyError("CARRYOVER_NOT_FOUND", f"no assessed outcome for contract_sha256={target_csha[:12]} target={label}", 1)
     last_fail = max((i for i, r in enumerate(outcomes) if r.get("verdict") == "FAIL"), default=-1)
     if last_fail == len(outcomes) - 1:
-        raise PolicyError("CARRYOVER_STANDING_FAIL", f"latest assessment for surface_tree_sha={tree_sha[:12]} is FAIL; carry-over refused", 1)
+        raise PolicyError("CARRYOVER_STANDING_FAIL", f"latest assessment for target={label} is FAIL; carry-over refused", 1)
     passes, last_exc, req_base = [], None, base_sha.lower() if base_sha else ""
     for row in outcomes[last_fail + 1:]:
         rcpt, tb = row.get("reviewer_receipt") or {}, row.get("target_binding") or {}
         if row.get("verdict") != "PASS" or rcpt.get("isolated") is not True:
             continue
-        if req_base and (tb.get("base_sha") or "").lower() != req_base:
+        if req_base and not artifact and (tb.get("base_sha") or "").lower() != req_base:
             last_exc = PolicyError("CARRYOVER_BASE_MISMATCH", f"isolated PASS for {row['dod_id']} reviewed base {(tb.get('base_sha') or 'none')[:12]}, not required merge-base {req_base[:12]}", 1)
             continue
         r_sha, rep_sha, rpath = str(rcpt.get("skill_receipt_sha256", "")), str(rcpt.get("report_sha256", "")), str(row.get("report_path", ""))
@@ -514,7 +525,7 @@ def qualify_carryover_passes(rows: list[dict], regs: dict[str, dict], target_csh
             verify_isolated_pass_artifacts(
                 rpath, r_sha, str(rcpt.get("reader_model", "")), expected_report_sha=rep_sha,
                 expected_contract_sha=target_csha,
-                expected_target_shas=tuple(s for s in (str(tb.get("commit_sha", "")).lower(), tree_sha) if s),
+                expected_target_shas=(artifact,) if artifact else tuple(s for s in (str(tb.get("commit_sha", "")).lower(), tree_sha) if s),
             )
         except PolicyError as exc:
             last_exc = exc
@@ -553,13 +564,16 @@ def prepare_assessed_outcome(*, schema_version: str, reg: dict, dod_id: str, ver
                              isolated: bool, skill_receipt_sha256: str, round_num: int, criteria_grades: dict[str, str],
                              assumption_grades: dict[str, str], failure_fingerprints: list[str], pr_url: str,
                              v3_evidence_receipt_sha: str, regression_fixture_path: str, override_reason: str,
-                             report_path: str) -> dict:
+                             report_path: str, artifact_sha256: str = "") -> dict:
     """Validate assessed verdict/artifacts and construct immutable dod-registry.jsonl row."""
     reader_family = derive_model_family(reader_model, "reader_model")
+    artifact = artifact_sha256.strip().lower()
+    if artifact and (not re.fullmatch(r"[0-9a-f]{64}", artifact) or commit_sha or base_sha or surface_tree_sha or pr_url):
+        raise PolicyError("ARTIFACT_BINDING_INVALID", "an artifact assessment binds artifact_sha256 and no Git or PR target", 2)
     if verdict == "PASS":
         verify_mandatory_pass_grades(reg, criteria_grades)
     rep_sha, rec_path = "", ""
-    tshas = tuple(s for s in (commit_sha.lower(), surface_tree_sha.lower()) if s)
+    tshas = (artifact,) if artifact else tuple(s for s in (commit_sha.lower(), surface_tree_sha.lower()) if s)
     if verdict == "PASS" and isolated:
         rep_sha, rec_path, _ = verify_isolated_pass_artifacts(
             report_path, skill_receipt_sha256.lower(), reader_model,
@@ -570,9 +584,11 @@ def prepare_assessed_outcome(*, schema_version: str, reg: dict, dod_id: str, ver
     receipt = {"reader_model": reader_model, "reader_family": reader_family, "author_families": author_families,
                "isolated": bool(isolated), "skill_receipt_sha256": skill_receipt_sha256.lower(), "round": round_num,
                **({"report_sha256": rep_sha} if rep_sha else {}), **({"session_record_path": rec_path} if rec_path else {})}
-    tb = {"repo": repo, "commit_sha": commit_sha.lower(), "surface_tree_sha": surface_tree_sha.lower(),
-          "pr_url": pr_url, "v3_evidence_receipt_sha": v3_evidence_receipt_sha.lower(),
-          **({"base_sha": base_sha.lower()} if base_sha else {})}
+    tb = ({"repo": repo, "commit_sha": "", "surface_tree_sha": "", "kind": "artifact", "artifact_sha256": artifact,
+           "pr_url": "", "v3_evidence_receipt_sha": v3_evidence_receipt_sha.lower()} if artifact else
+          {"repo": repo, "commit_sha": commit_sha.lower(), "surface_tree_sha": surface_tree_sha.lower(),
+           "pr_url": pr_url, "v3_evidence_receipt_sha": v3_evidence_receipt_sha.lower(),
+           **({"base_sha": base_sha.lower()} if base_sha else {})})
     return {"schema_version": schema_version, "event": "assessed", "dod_id": dod_id, "contract_sha256": reg["contract_sha256"],
             "target_binding": tb, "reviewer_receipt": receipt, "verdict": verdict,
             "grades": {"criteria": criteria_grades, "assumptions": assumption_grades}, "failure_fingerprints": failure_fingerprints,

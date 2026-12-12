@@ -518,8 +518,8 @@ test_promotion_keeps_the_recorded_base_branch() {
   for mode in direct-PR local-only; do
     id="promote-base-$mode"
     meta="$home/state/$id.meta"
-    mkdir -p "$home/state" "$home/data/$id"
-    printf 'window=fm-%s\nkind=scout\nworktree=/tmp/wt\nbase_branch=feature/hub\n' "$id" > "$meta"
+    mkdir -p "$home/state" "$home/data/$id" "$home/proj"
+    printf 'window=fm-%s\nkind=scout\nworktree=/tmp/wt\nproject=%s/proj\nbase_branch=feature/hub\n' "$id" "$home" > "$meta"
     cat > "$home/data/$id/brief.md" <<'EOF'
 # Task
 ## Captain's intent
@@ -532,6 +532,19 @@ Reproduce it first.
 You are in a disposable git worktree of proj, at a detached HEAD on a clean copy of its base branch.
 Base branch: feature/hub
 EOF
+    fm_test_contract_brief "$home/data/$id/brief.md"
+    local csha
+    csha=$(shasum -a 256 "$home/data/$id/contract.md" | awk '{print $1}')
+    printf 'dod_id=DOD-%s-r1-design\ndod_stage=design\ncontract=%s/data/%s/contract.md@%s\n' \
+      "$id" "$home" "$id" "$csha" >> "$meta"
+    FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_DATA_OVERRIDE="$home/data" \
+      python3 "$ROOT/bin/fm-dod-registry.py" register --dod-id "DOD-${id}-r1-design" \
+      --contract "$home/data/$id/contract.md" --stage design --repo proj --task-id "$id" \
+      --approved-by fixture --json >/dev/null || fail "could not register the promotion design adoption"
+    FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_DATA_OVERRIDE="$home/data" \
+      python3 "$ROOT/bin/fm-dod-registry.py" register --dod-id "DOD-${id}-r1" \
+      --contract "$home/data/$id/contract.md" --stage implementation --repo proj --task-id "$id" \
+      --approved-by fixture --json >/dev/null || fail "could not register the promotion implementation adoption"
     out=$(FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" "$ROOT/bin/fm-promote.sh" "$id" --mode "$mode" --yolo off 2>&1)
     status=$?
     if [ "$mode" = direct-PR ]; then

@@ -51,6 +51,7 @@ run_passover_inflight_case() {
     "$case/lease" "$case/pid" "$case/allow" "$case/arrived" "$b_copy" "$case/ticks" "$a_copy" "$case/first-pid" "$case/a-shell" "$ignore" \
     > "$TMP_ROOT/get-config"
   fm_test_spawn_brief "$FM_HOME" "$id" 'A get in flight after a pass-over must not outlive the refused spawn.'
+  fm_test_register_dod_adoption "$FM_HOME" "$id" "$PROJECT" implementation || fail "$label: cannot register the task contract for dispatch"
   out=$(FM_ROOT_OVERRIDE='' FM_SPAWN_NO_GUARD=1 CLAUDE_CONFIG_DIR="$case/claude" PATH="$FAKEBIN:$PATH" \
     FM_TEST_TICK_FILE="$case/ticks" FM_TEST_TICK_SECONDS=60 FM_TEST_TICK_GATE="$case/pid" FM_TEST_REAL_CLEANUP_SLEEP=1 \
     BASH_ENV="$bash_env" \

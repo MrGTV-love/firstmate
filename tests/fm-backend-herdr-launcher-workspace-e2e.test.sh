@@ -210,6 +210,20 @@ bash -c '. "$1/tests/lib.sh" && fm_test_contract_brief "$2"' _ "$ROOT" "$PRIMARY
 
 PROJ="$TMP_ROOT/scratch-project"; make_scratch_project "$PROJ"
 
+# A fresh crew launch binds the adoption intake already recorded for its task
+# and stage. Record each fixture home's briefs against the shared scratch
+# project before the spawns below.
+for home in "$PRIMARY_HOME" "$SM_HOME" "$PRES_HOME"; do
+  for id in uniqA uniqB dupC dupD staleF smE presU presD; do
+    FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_DATA_OVERRIDE="$home/data" \
+      FM_CONFIG_OVERRIDE="$home/config" \
+      python3 "$ROOT/bin/fm-dod-registry.py" register --dod-id "DOD-$id-r1" \
+        --contract "$home/data/$id/contract.md" --stage implementation --repo "$(basename "$PROJ")" \
+        --task-id "$id" --approved-by fixture --json >/dev/null \
+      || fail "fixture adoption for $id in $home did not register"
+  done
+done
+
 # One unrelated workspace, kept FOCUSED throughout, so every placement result
 # below is also evidence that the globally focused workspace is never the target.
 read -r WS_OTHER WS_OTHER_TAB _ <<EOF

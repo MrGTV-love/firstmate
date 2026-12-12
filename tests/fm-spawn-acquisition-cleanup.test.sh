@@ -74,6 +74,7 @@ for MODE in success spawning foreign dirty gone; do
   printf 'MODE=%q\nLEASE=%q\nPIDFILE=%q\nALLOW=%q\nARRIVED=%q\nDEST=%q\nTICKS=%q\n' \
     "$GET_MODE" "$LEASE" "$PIDFILE" "$ALLOW" "$ARRIVED" "$DEST" "$TICKS" > "$TMP_ROOT/get-config"
   fm_test_spawn_brief "$FM_HOME" "$ID" 'Refused acquisition must release its process lease.'
+  fm_test_register_dod_adoption "$FM_HOME" "$ID" "$PROJECT" implementation || fail 'cannot register the task contract for dispatch'
   out=$(FM_ROOT_OVERRIDE='' FM_SPAWN_NO_GUARD=1 CLAUDE_CONFIG_DIR="$CASE/claude" PATH="$FAKEBIN:$PATH" \
     FM_TEST_TICK_FILE="$TICKS" FM_TEST_TICK_SECONDS="$TICK_SECONDS" FM_TEST_TICK_GATE="$PIDFILE" FM_TEST_TTY_STALL="$TTY_STALL" BASH_ENV="$TMP_ROOT/clock.sh" \
     bash "$ROOT/bin/fm-spawn.sh" "$ID" "$PROJECT" --backend "$BACKEND" --harness "$HARNESS" --allow-api-key --mode no-mistakes --yolo off 2>&1)
@@ -226,6 +227,7 @@ PY
   "$REAL_TMUX" set-environment -g FM_TEST_SLOT_HOLDER "$SLOT_CASE/get-pid"
   "$REAL_TMUX" set-environment -g FM_TEST_SLOT_RECORD "$SLOT_CASE/manifest.json"
   fm_test_spawn_brief "$FM_HOME" "$SLOT_ID" 'Provision from the actual acquired pane before admission.'
+  fm_test_register_dod_adoption "$FM_HOME" "$SLOT_ID" "$SLOT_PROJECT" implementation || fail 'cannot register the task contract for dispatch'
   out=$(FM_ROOT_OVERRIDE='' FM_SPAWN_NO_GUARD=1 PATH="$FAKEBIN:$PATH" \
     bash "$ROOT/bin/fm-spawn.sh" "$SLOT_ID" "$SLOT_PROJECT" --backend tmux --harness codex --allow-api-key \
       --mode local-only --yolo off --owned-path scripts 2>&1)
@@ -278,6 +280,7 @@ PY
       "$get_mode" "$wcase/lease" "$wcase/get-pid" "$wcase/release" "$wcase/arrived" "$wcopy" "$wcase/ticks" > "$TMP_ROOT/get-config"
     [ ! -e "/tmp/fm-$wid" ] && [ ! -L "/tmp/fm-$wid" ] || fail "task temp already exists: /tmp/fm-$wid"
     fm_test_spawn_brief "$FM_HOME" "$wid" 'Bound the acquired-pane provisioning wait.'
+    fm_test_register_dod_adoption "$FM_HOME" "$wid" "$wproject" implementation || fail 'cannot register the task contract for dispatch'
     "$REAL_TMUX" set-environment -g FM_TEST_SLOT_WAIT_CASE "$wcase"
     out=$(FM_ROOT_OVERRIDE='' FM_SPAWN_NO_GUARD=1 PATH="$FAKEBIN:$PATH" BASH_ENV="$TMP_ROOT/clock.sh" \
       FM_TEST_TICK_SECONDS=60 FM_TEST_TICK_GATE="$gate" \
@@ -357,6 +360,7 @@ SH
   "$REAL_TMUX" set-environment -g FM_TEST_SLOT_REFUSE "$SLOT_CASE/refuse"
   RETRY_ID="get-slot-recovery-$$"
   fm_test_spawn_brief "$FM_HOME" "$RETRY_ID" 'Recover the same retained copy and exact declared scope.'
+  fm_test_register_dod_adoption "$FM_HOME" "$RETRY_ID" "$SLOT_PROJECT" implementation || fail 'cannot register the task contract for dispatch'
   # A copy that is dirty at the proof is skipped, so the dirt appears after the proof, at the preparation's own read.
   fm_test_late_dirt_shim "$FAKEBIN" "$SLOT_COPY" "$SLOT_COPY/README.md" 'uncommitted prior work must survive'
   out=$(FM_ROOT_OVERRIDE='' FM_SPAWN_NO_GUARD=1 PATH="$FAKEBIN:$PATH" \

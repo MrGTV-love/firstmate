@@ -153,6 +153,7 @@ import urllib.parse
 BIN = Path(__file__).resolve().parent
 if str(BIN) not in sys.path:
     sys.path.insert(0, str(BIN))
+import fm_review_artifact as review_artifact
 import fm_review_policy as review_policy
 RULE_PREFIX = "Isolated independent quality review"
 PR_URL = re.compile(r"https://github\.com/([A-Za-z0-9-]+)/([A-Za-z0-9._-]+)/pull/([1-9][0-9]*)")
@@ -692,6 +693,18 @@ def collect(home, task, url, sha, base, side, meta):
     """Fold the live head's finished reads into the sidecar and record their verdicts; True while one is still outstanding."""
     head = side.head(sha)
     outstanding = False
+    worktree = (meta or {}).get("worktree", "")
+    dod_row, _ = _resolve_pinned_contract_sha256(home, task, meta)
+    tree_row = mb_row = ""
+    if dod_row and worktree and os.path.isdir(worktree):
+        tp, mp = run(["git", "-C", worktree, "rev-parse", "--verify", f"{sha}^{{tree}}"]), run(["git", "-C", worktree, "merge-base", base, sha])
+        tree_row, mb_row = (tp.stdout.strip() if tp.returncode == 0 else ""), (mp.stdout.strip() if mp.returncode == 0 else "")
+
+    def reuse_args(att):
+        receipt = Path(str(att.get("dir") or "")) / "session-record.jsonl"
+        if not (dod_row and tree_row and mb_row and receipt.is_file()):
+            return []
+        return ["--dod-id", dod_row, "--surface-tree-sha", tree_row, "--base", mb_row, "--session-record", str(receipt)]
 
     def burn(att, model_id, text, reason, key=None, wake=None):
         att.update(state="failed", reason=reason)
@@ -939,6 +952,7 @@ def collect(home, task, url, sha, base, side, meta):
                         command.append("--dod-grades-verified")
                     if receipt_sha:
                         command += ["--skill-receipt-sha256", receipt_sha]
+                    command += reuse_args(att)
                     for key, _ in FACTS:
                         command += [f"--{key.replace('_', '-')}", facts[key]]
                     cmds.append(command)
@@ -974,6 +988,7 @@ def collect(home, task, url, sha, base, side, meta):
                         command.append("--dod-grades-verified")
                     if receipt_sha:
                         command += ["--skill-receipt-sha256", receipt_sha]
+                    command += reuse_args(att)
                 for key, _ in FACTS:
                     command += [f"--{key.replace('_', '-')}", facts[key]]
                 recorded = run(command, home)
@@ -1905,6 +1920,21 @@ def request_read(home, task, url, sha, base, side, meta, view, plan, model_id, c
         return "the head or base moved while the review pack was built"
     (review_dir / "target.md").write_text(target_text(url, sha, again), encoding="utf-8")
     copy_records(home, task, review_dir)
+    tree_proc = run(["git", "-C", worktree, "rev-parse", "--verify", f"{sha}^{{tree}}"])
+    mb_proc = run(["git", "-C", worktree, "merge-base", base, sha])
+    dod_row, contract_sha = _resolve_pinned_contract_sha256(home, task, meta)
+    key = review_artifact.candidate_key(contract_sha, tree_proc.stdout.strip(), mb_proc.stdout.strip()) if tree_proc.returncode == 0 and mb_proc.returncode == 0 else ""
+    if dod_row and contract_sha:
+        (review_dir / "bound-contract.txt").write_text(f"registered DoD {dod_row} contract sha256 {contract_sha}\n", encoding="utf-8")
+    claim_path, cand_fd = review_artifact.acquire_candidate(home, key, blocking=False) if key else ("", None)
+    if key and cand_fd is None:
+        phase(side, sha, "waiting", "another review of this candidate holds its coordination lock")
+        return None
+    if claim_path and (review_artifact.claim_running(claim_path) or verify(home, task, url, sha, base).get("ok") is True):
+        if cand_fd is not None:
+            os.close(cand_fd)
+        phase(side, sha, "waiting", "this candidate already has a qualifying or in-flight review")
+        return None
     if prior_fail is None:
         record_dir = home.data / task
         scopes_now, s_err = read_meta_all_scopes(home, task)
@@ -1927,7 +1957,10 @@ def request_read(home, task, url, sha, base, side, meta, view, plan, model_id, c
     run_dir.mkdir(mode=0o700, exist_ok=True)
     request = {"at": int(time.time()), "model": model_id, "dir": str(review_dir), "head": sha, "base": base, "covers": covers,
                "runner": runner, "pr": url, "root": meta.get("project", ""), "argv_model": model_id,
-               "closure_of": prior_fail["head"] if prior_fail is not None else None}
+               "closure_of": prior_fail["head"] if prior_fail is not None else None, "task": task, "claim": claim_path}
+    if claim_path:
+        review_artifact.write_claim(claim_path, {"status": "running", "kind": "pr", "task": task, "head": sha, "base": base,
+                                                 "pid": os.getpid(), "started": int(time.time())})
     if snap_first and snap_first.get("in_scope"):
         request["verified_snapshot_sha256"] = snap_first["snapshot_sha256"]
         request["snapshot_nonce"] = snap_first["snapshot_nonce"]
@@ -1942,18 +1975,20 @@ def request_read(home, task, url, sha, base, side, meta, view, plan, model_id, c
     side.save()
     lock = open(run_dir / "lock", "a+")
     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "_read", str(run_dir), str(lock.fileno())],
+    subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "_read", str(run_dir), str(lock.fileno()), str(cand_fd or 0)],
                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                     pass_fds=(lock.fileno(),), start_new_session=True, env=home.env())
+                     pass_fds=(lock.fileno(),) + ((cand_fd,) if cand_fd is not None else ()), start_new_session=True, env=home.env())
     lock.close()
+    if cand_fd is not None:
+        os.close(cand_fd)
     phase(side, sha, "reading", f"{sha[:12]} by {model_id}")
     closure_note = f" (closure of {prior_fail['head'][:12]})" if prior_fail is not None else ""
     emit(home, task, side, sha, f"requested:{model_id}", f"reading {sha[:12]} by {model_id} for {','.join(covers)}{closure_note}")
     return None
 
 
-def read_worker(run_dir, fd):
-    """The detached reader: holds the inherited lock for as long as the runner runs, then writes result.json."""
+def read_worker(run_dir, fd, cand_fd=0):
+    """The detached reader: holds the inherited candidate lock for the runner's life, then writes result.json and its claim."""
     run_dir = Path(run_dir)
     request = json.loads((run_dir / "request.json").read_text(encoding="utf-8"))
     command = [request["runner"], request["dir"], request["pr"], request["head"], "pr.diff",
@@ -1978,6 +2013,18 @@ def read_worker(run_dir, fd):
     elif len(receipt_shas) == 1:
         result["skill_receipt_sha256"] = receipt_shas[0]
     write_atomic(run_dir / "result.json", json.dumps(result) + "\n")
+    claim = request.get("claim")
+    if claim:
+        report_path = result.get("report", "")
+        verdict = (parse_report(report_path, request["head"])[0] or "") if report_path else ""
+        review_artifact.write_claim(claim, {
+            "status": "done" if report_path else "failed", "kind": "pr", "task": request.get("task", ""),
+            "head": request["head"], "base": request["base"], "report": report_path, "verdict": verdict,
+            "skill_receipt_sha256": result.get("skill_receipt_sha256", ""),
+            "reader_model": (result.get("served_models") or [""])[0],
+            "session_record": str(Path(report_path).parent / "session-record.jsonl") if report_path else "",
+            "pid": os.getpid(), "updated": int(time.time()),
+        })
 
 
 def step(home, task):
@@ -2069,16 +2116,17 @@ def try_dod_registry_carryover(home, task, url, sha, base, meta, side, plan):
         if not dod_reg.is_file():
             return "none"
         dod_id, contract_sha = _resolve_pinned_contract_sha256(home, task, meta)
+        if (meta or {}).get("dod_id", "").strip() and not contract_sha:
+            reason = f"registered ID {(meta or {}).get('dod_id')} has no current adopted contract (stale or unreadable pin)"
+            if side is not None:
+                phase(side, sha, "held", reason)
+                emit(home, task, side, sha, "dod-stale-pin", f"held: {reason}", f"{reason} at {sha[:12]}")
+            return "held"
         if not contract_sha or not author_fams:
             return "none"
         # If rulings or steering notes exist for this task, do not carry over a pre-ruling standalone PASS.
-        for ruling_cand in (home.data / task / "rulings.md", home.state / f"{task}.rulings", home.state / f"{task}.steering"):
-            try:
-                if ruling_cand.is_file() and not ruling_cand.is_symlink():
-                    if ruling_cand.read_text(encoding="utf-8", errors="replace").strip():
-                        return "none"
-            except OSError:
-                return "none"
+        if review_artifact.rulings_present(home, task):
+            return "none"
         tree_proc = run(["git", "-C", worktree, "rev-parse", "--verify", f"{sha}^{{tree}}"])
         if tree_proc.returncode != 0 or not SHA.fullmatch(tree_proc.stdout.strip()):
             return "none"
@@ -2099,6 +2147,17 @@ def try_dod_registry_carryover(home, task, url, sha, base, meta, side, plan):
             cmd.extend(["--dod-id", dod_id])
         cov = run(cmd, home)
         if cov.returncode != 0:
+            try: code = str((json.loads(cov.stdout) or {}).get("code") or "")
+            except ValueError: code = ""
+            if code in {"CONTRACT_DRIFT_UNREGISTERED", "DOD_SUPERSEDED", "DOD_NOT_ADOPTED", "CONTRACT_SHA_MISMATCH",
+                        "CARRYOVER_STANDING_FAIL", "CARRYOVER_REPORT_TAMPERED", "CARRYOVER_RECEIPT_MISMATCH",
+                        "CARRYOVER_UNVERIFIED_RECEIPT"}:
+                review_artifact.clear_claim(home, contract_sha, tree_sha, merge_base_sha)
+                reason = f"registered contract or its newest assessment is {code}; no fallback review may authorize this head"
+                if side is not None:
+                    phase(side, sha, "held", reason)
+                    emit(home, task, side, sha, f"dod-stale:{code}", f"held: {reason}", f"{reason} at {sha[:12]}")
+                return "held"
             return "none"
         try:
             payload = json.loads(cov.stdout)
@@ -2608,8 +2667,8 @@ def events_text(home, task):
 
 
 def main(argv):
-    if len(argv) == 4 and argv[1] == "_read":
-        read_worker(argv[2], argv[3])
+    if len(argv) in (4, 5) and argv[1] == "_read":
+        read_worker(argv[2], argv[3], int(argv[4]) if len(argv) == 5 else 0)
         return 0
     if len(argv) == 2 and argv[1] == "runner-check":
         note = runner_check(Home())

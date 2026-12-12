@@ -163,6 +163,204 @@ fm_sha256_file() {  # <file>
   fi
 }
 
+# --- Stage and adoption binding ---------------------------------------------
+# bin/fm-spawn.sh and bin/fm-promote.sh never register a contract. Intake
+# records the adoption through bin/fm-dod-registry.py register (with the
+# adopter's real assignment authority), and a dispatch binds only the current
+# registration matching task, stage and digest. A missing, superseded,
+# unrelated, drifted or unadopted reference therefore refuses instead of
+# inventing an approval at launch; this is the single owner of that read.
+# The stage names are the registry's VALID_STAGES: a scout's deliverable is
+# design-stage knowledge and a ship's is implementation-stage code, while a
+# promotion deliberately rebinds a scout to a separately registered
+# implementation-stage adoption before any code may run.
+fm_dod_stage_for_kind() {  # <ship|spec|builder|scout>
+  case "${1:-}" in
+    scout) printf 'design\n' ;;
+    ship | spec | builder | '') printf 'implementation\n' ;;
+    *) return 1 ;;
+  esac
+}
+
+# Print `dod_id<US>contract_sha256<US>resolved_contract_path<US>stage<US>repo`
+# for the current registration matching the arguments and return 0; print the
+# registry's refusal to stderr and return nonzero otherwise. <us> is the ASCII
+# unit separator, so paths and repository names with spaces survive the read.
+fm_dod_resume_current() {  # <task-id> <stage> [<dod-id>] [<contract-sha256>] [<repo>] [<home>] [<state>] [<data>] [<config>]
+  local lib_dir
+  lib_dir=$(CDPATH='' cd -- "$(dirname "${BASH_SOURCE[0]}")" && pwd -P) || return 1
+  python3 - "$lib_dir" "$@" <<'PY'
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+lib_dir = Path(sys.argv[1])
+values = (sys.argv[2:] + [""] * 9)[:9]
+tid, stage, did, expected_sha, repo, home, state, data, config = values
+
+
+def fail(message: str, code: int = 1) -> "NoReturn":
+    print(message, file=sys.stderr)
+    raise SystemExit(code)
+
+
+env = dict(os.environ)
+for key, value in (
+    ("FM_HOME", home),
+    ("FM_STATE_OVERRIDE", state),
+    ("FM_DATA_OVERRIDE", data),
+    ("FM_CONFIG_OVERRIDE", config),
+):
+    if value:
+        env[key] = value
+    else:
+        env.pop(key, None)
+cmd = [
+    sys.executable,
+    str(lib_dir / "fm-dod-registry.py"),
+    "resume",
+    "--task-id",
+    tid,
+    "--stage",
+    stage,
+    "--json",
+]
+if did:
+    cmd.extend(["--dod-id", did])
+if expected_sha:
+    cmd.extend(["--contract-sha256", expected_sha])
+if repo:
+    cmd.extend(["--repo", repo])
+proc = subprocess.run(cmd, capture_output=True, text=True, env=env, check=False)
+if proc.returncode != 0:
+    detail = (proc.stderr or proc.stdout).strip()
+    fail(detail or f"resume refused for task {tid} at stage {stage}", proc.returncode or 1)
+try:
+    payload = json.loads(proc.stdout)
+except ValueError as exc:
+    fail(f"resume emitted invalid JSON for task {tid}: {exc}")
+record = payload.get("record") if isinstance(payload, dict) else None
+if not isinstance(record, dict):
+    record = payload if isinstance(payload, dict) else None
+if not isinstance(record, dict):
+    fail(f"resume emitted no record for task {tid}")
+for field in ("dod_id", "contract_sha256", "resolved_contract_path"):
+    if not str(record.get(field) or "").strip():
+        fail(f"resume record for task {tid} is missing {field}")
+if str(record.get("stage") or "") != stage:
+    fail(f"resume returned stage {record.get('stage')!r} for task {tid}, expected {stage!r}")
+work_ref = record.get("work_ref") or {}
+if not isinstance(work_ref, dict):
+    work_ref = {}
+if str(work_ref.get("task_id") or "") not in ("", tid):
+    fail(f"resume returned task {work_ref.get('task_id')!r} for task {tid}")
+if repo and str(work_ref.get("repo") or "") not in ("", repo):
+    fail(f"resume returned repo {work_ref.get('repo')!r} for task {tid}, expected {repo!r}")
+if expected_sha and str(record["contract_sha256"]) != expected_sha:
+    fail(
+        f"CONTRACT_DRIFT_UNREGISTERED: task {tid} {record['dod_id']} carries "
+        f"{str(record['contract_sha256'])[:12]}, but the launch pinned {expected_sha[:12]}"
+    )
+resolved = os.path.realpath(str(record["resolved_contract_path"]))
+print(
+    "\x1f".join(
+        [
+            str(record["dod_id"]),
+            str(record["contract_sha256"]),
+            resolved,
+            stage,
+            str(work_ref.get("repo") or ""),
+        ]
+    )
+)
+PY
+}
+
+# Print `stage<US>repo<US>contract_sha256<US>resolved_contract_path` for the
+# current registration <dod-id>; used only to read a legacy task record's
+# recorded stage before resuming it. A superseded or drifted id refuses here.
+fm_dod_resolve_identity() {  # <dod-id> [<home>] [<state>] [<data>] [<config>]
+  local lib_dir
+  lib_dir=$(CDPATH='' cd -- "$(dirname "${BASH_SOURCE[0]}")" && pwd -P) || return 1
+  python3 - "$lib_dir" "$@" <<'PY'
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+lib_dir = Path(sys.argv[1])
+values = (sys.argv[2:] + [""] * 5)[:5]
+did, home, state, data, config = values
+env = dict(os.environ)
+for key, value in (
+    ("FM_HOME", home),
+    ("FM_STATE_OVERRIDE", state),
+    ("FM_DATA_OVERRIDE", data),
+    ("FM_CONFIG_OVERRIDE", config),
+):
+    if value:
+        env[key] = value
+    else:
+        env.pop(key, None)
+proc = subprocess.run(
+    [sys.executable, str(lib_dir / "fm-dod-registry.py"), "resolve", did, "--json"],
+    capture_output=True,
+    text=True,
+    env=env,
+    check=False,
+)
+if proc.returncode != 0:
+    print((proc.stderr or proc.stdout).strip() or f"resolve refused {did}", file=sys.stderr)
+    raise SystemExit(proc.returncode or 1)
+try:
+    payload = json.loads(proc.stdout)
+except ValueError as exc:
+    print(f"resolve emitted invalid JSON for {did}: {exc}", file=sys.stderr)
+    raise SystemExit(1)
+record = payload.get("record") if isinstance(payload, dict) else None
+if not isinstance(record, dict):
+    record = payload if isinstance(payload, dict) else None
+if not isinstance(record, dict):
+    print(f"resolve emitted no record for {did}", file=sys.stderr)
+    raise SystemExit(1)
+work_ref = record.get("work_ref") or {}
+if not isinstance(work_ref, dict):
+    work_ref = {}
+print(
+    "\x1f".join(
+        [
+            str(record.get("stage") or ""),
+            str(work_ref.get("repo") or ""),
+            str(record.get("contract_sha256") or ""),
+            os.path.realpath(str(record.get("resolved_contract_path") or "")),
+        ]
+    )
+)
+PY
+}
+
+# The launch section that makes a delegated worker recover the adopted bytes by
+# id, stage and digest instead of trusting its summary, a copied file, or the
+# text of its own brief. Rendered by bin/fm-spawn.sh on every ship/scout launch
+# and by bin/fm-promote.sh for the promoted ship adoption.
+fm_dod_contract_recovery_block() {  # <task-id> <stage> <dod-id> <sha256> <repo> <code-root> [<contract-path>]
+  local tid=$1 stage=$2 did=$3 sha=$4 repo=$5 root=$6 path=${7:-} cmd
+  cmd="bash $(printf '%q' "$root/bin/fm-dod-registry.py") resume --task-id $(printf '%q' "$tid") --stage $(printf '%q' "$stage") --dod-id $(printf '%q' "$did") --contract-sha256 $(printf '%q' "$sha")"
+  [ -z "$repo" ] || cmd+=" --repo $(printf '%q' "$repo")"
+  cat <<EOF
+
+# Current adopted contract recovery
+The governing acceptance contract is the adoption \`$did\` at stage \`$stage\`, digest \`$sha\`.${path:+ Its adopted file is \`$path\`.}
+This launch text, an earlier summary, a transcript, and a copied contract file are not the authority; only the bytes the registry verifies are.
+Before you rely on the contract, and again after any context loss or handoff, recover the verified bytes with:
+\`$cmd\`
+Add \`--json\` to read the full record instead. A different or missing ID, stage, digest, or repo, a refused command, or an unreadable contract means the adopted reference no longer governs this task: stop and report \`blocked:\` with the command output. Do not continue from another copy, and do not edit the contract.
+EOF
+}
+
 fm_brief_worker_role() {  # <state-dir> <task-id> <code-root>
   local state=$1 task_id=$2 root=$3
   cat <<'EOF'
@@ -297,8 +495,11 @@ FM_TASK_DOD_SECTION_TITLE='## Definition Of Done (task)'
 # data/<task-id>/contract.md. Both dispatch validation (`fm_contract_problems`)
 # and PR review (`fm_dod_item_ids`) delegate directly to the canonical parser in
 # `skills/define-done-and-grading/scripts/check_contract.py` so there is no
-# secondary shell card/stage parser. The accepted file is pinned in the task
-# record as `contract=<path>@<sha256>` plus `dod_id=<id>` (bin/fm-spawn.sh).
+# secondary shell card/stage parser. Intake records the adoption in the
+# registry; the accepted file is pinned in the task record as
+# `contract=<path>@<sha256>` plus `dod_id=<id>`, `dod_stage=<stage>` and
+# `dod_repo=<repo>` by the launch that bound that registration (bin/fm-spawn.sh
+# and bin/fm-promote.sh, through the helpers above).
 
 # The task Definition Of Done section bin/fm-brief.sh ends a ship or scout brief
 # with: the contract= line.
@@ -321,6 +522,14 @@ Write this contract with the define-done-and-grading skill before dispatch: its 
 Replace this template; the skill's own check is the author's tool.
 A fresh spawn reads only each criterion's ID and tier and the Contract Review Exit line.
 
+## Request
+
+<the captain's ask, as the words that authorized the work>
+
+## Context
+
+<the constraints, resolved decisions and evidence needed to read the Request>
+
 ## Definition Of Done
 
 ### User Outcome Achieved
@@ -336,6 +545,7 @@ Every mandatory criterion must pass; supporting criteria never offset a mandator
 ## Contract Review
 - Revision: template
 - Reviewer: none
+- Intake: unresolved - the contract has not been written or reviewed
 - Exit and basis: pending - the contract has not been written or reviewed
 - Budget: no budget supplied
 EOF

@@ -19,6 +19,20 @@ TMP_ROOT=$(fm_test_tmproot fm-backend-orca-tests)
 SPAWN_HOME="$TMP_ROOT/user-home"
 mkdir -p "$SPAWN_HOME"
 
+# A fresh ship launch binds the adoption intake already recorded for its task
+# and stage. These callers keep state, data and config outside a single home, so
+# record the fixture adoption through the same registry CLI the shared spawn
+# fixture uses, against exactly the overrides the spawn will read.
+register_spawn_adoption() {  # <state> <data> <config> <id> <project>
+  local state=$1 data=$2 config=$3 id=$4 project=$5 contract="$2/$4/contract.md"
+  [ -f "$contract" ] || fail "fixture contract for $id is missing at $contract"
+  FM_HOME="$ROOT" FM_STATE_OVERRIDE="$state" FM_DATA_OVERRIDE="$data" \
+    FM_CONFIG_OVERRIDE="$config" \
+    python3 "$ROOT/bin/fm-dod-registry.py" register --dod-id "DOD-$id-r1" --contract "$contract" \
+      --stage implementation --repo "$(basename "$project")" --task-id "$id" --approved-by fixture --json >/dev/null \
+    || fail "fixture adoption for $id did not register"
+}
+
 # shellcheck source=tests/fm-backend-orca-helpers.sh
 . "$(dirname "${BASH_SOURCE[0]}")/fm-backend-orca-helpers.sh"
 
@@ -444,6 +458,7 @@ test_spawn_preserves_orca_metadata_when_pathless_worktree_cleanup_fails() {
   fm_git_init_commit "$proj"
   mkdir -p "$data/$id" "$state" "$config"
   write_spawn_brief "$data" "$id"
+  register_spawn_adoption "$state" "$data" "$config" "$id" "$proj"
   touch "$state/.last-watcher-beat"
   orca_keyed_case pathless-cleanup-fail
   printf '1\n' > "$RESP/repo-show.exit"
@@ -480,6 +495,7 @@ test_spawn_writes_orca_metadata_and_launches_harness() {
   fm_git_worktree "$proj" "$wt" "fm/$id"
   mkdir -p "$data/$id" "$state" "$config"
   write_spawn_brief "$data" "$id"
+  register_spawn_adoption "$state" "$data" "$config" "$id" "$proj"
   touch "$state/.last-watcher-beat"
   orca_keyed_case spawn
   log="$LOG"
@@ -558,6 +574,7 @@ orca_spawn_fixture() {  # <tag> <id>
   fm_git_worktree "$PROJ" "$WT" "fm/$SPAWN_ID"
   mkdir -p "$DATA/$SPAWN_ID" "$STATE" "$CONFIG"
   write_spawn_brief "$DATA" "$SPAWN_ID"
+  register_spawn_adoption "$STATE" "$DATA" "$CONFIG" "$SPAWN_ID" "$PROJ"
   touch "$STATE/.last-watcher-beat"
   orca_keyed_case "$tag"
   printf '1\n' > "$RESP/repo-show.exit"
@@ -656,6 +673,7 @@ test_spawn_refuses_orca_when_runtime_not_ready() {
   fm_git_init_commit "$proj"
   mkdir -p "$data/$id" "$state" "$config"
   write_spawn_brief "$data" "$id"
+  register_spawn_adoption "$state" "$data" "$config" "$id" "$proj"
   touch "$state/.last-watcher-beat"
   orca_case runtime-down-spawn
   printf '{"ok":true,"result":{"runtime":{"reachable":false,"state":"starting"}}}\n' > "$RESP/1.out"
@@ -685,6 +703,7 @@ test_spawn_refuses_orca_nonisolated_worktree() {
   fm_git_init_commit "$proj"
   mkdir -p "$data/$id" "$state" "$config"
   write_spawn_brief "$data" "$id"
+  register_spawn_adoption "$state" "$data" "$config" "$id" "$proj"
   touch "$state/.last-watcher-beat"
   orca_keyed_case bad-spawn
   printf '1\n' > "$RESP/repo-show.exit"
@@ -719,6 +738,7 @@ test_spawn_removes_orca_worktree_when_terminal_create_fails() {
   fm_git_worktree "$proj" "$wt" "fm/$id"
   mkdir -p "$data/$id" "$state" "$config"
   write_spawn_brief "$data" "$id"
+  register_spawn_adoption "$state" "$data" "$config" "$id" "$proj"
   touch "$state/.last-watcher-beat"
   orca_keyed_case terminal-fail
   printf '1\n' > "$RESP/repo-show.exit"
@@ -752,6 +772,7 @@ test_spawn_preserves_orca_metadata_when_abort_cleanup_fails() {
   fm_git_worktree "$proj" "$wt" "fm/$id"
   mkdir -p "$data/$id" "$state" "$config"
   write_spawn_brief "$data" "$id"
+  register_spawn_adoption "$state" "$data" "$config" "$id" "$proj"
   touch "$state/.last-watcher-beat"
   orca_keyed_case cleanup-fail
   printf '1\n' > "$RESP/repo-show.exit"
@@ -786,6 +807,7 @@ test_spawn_releases_orca_resources_when_metadata_write_fails() {
   fm_git_worktree "$proj" "$wt" "fm/$id"
   mkdir -p "$data/$id" "$state/$id.meta" "$config"
   write_spawn_brief "$data" "$id"
+  register_spawn_adoption "$state" "$data" "$config" "$id" "$proj"
   orca_keyed_case meta-fail
   printf '1\n' > "$RESP/repo-show.exit"
   printf '{"ok":true,"result":{"repo":{"id":"repo-meta-fail"}}}\n' > "$RESP/repo-add.out"

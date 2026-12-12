@@ -209,6 +209,7 @@ test_detached_head_commit_survives_pane_kill() {
 
   id="leased-detached-$$"
   fm_test_spawn_brief "$home" "$id" "Verify pane exit does not reset a leased copy."
+  fm_test_register_dod_adoption "$home" "$id" "$proj" implementation || fail "cannot register the task contract for dispatch"
   # Hold a sentinel tmux window so killing the task window does not tear down the server.
   TMUX_TMPDIR="$LAB_TMUX_DIR" "$REAL_TMUX" new-session -d -s firstmate -n sentinel '/bin/sleep 300'
 
@@ -267,6 +268,7 @@ test_v2_lease_without_json() {
 
   id="leased-v2-$$"
   fm_test_spawn_brief "$home" "$id" "Verify treehouse get --lease works without --json."
+  fm_test_register_dod_adoption "$home" "$id" "$proj" implementation || fail "cannot register the task contract for dispatch"
 
   out=$(FM_HOME="$home" FM_ROOT_OVERRIDE='' FM_SPAWN_NO_GUARD=1 PATH="$fakebin:$PATH" \
     bash "$ROOT/bin/fm-spawn.sh" "$id" "$proj" \

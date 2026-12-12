@@ -3,9 +3,10 @@
 
 Usage:
   fm-dod-registry.py register --dod-id ID --contract PATH --stage STAGE --repo REPO
-    [--linear-id ID] [--task-id ID] [--capability-ids CSV] [--slice-id ID]
-    [--reviewer-model MODEL] [--approved-by WHO] [--supersedes-dod-id ID]
-    [--tier0] [--ack-tracked-ledger] [--scope home|repo] [--repo-root PATH] [--registry PATH] [--json]
+    --task-id ID --approved-by WHO [--linear-id ID] [--capability-ids CSV] [--slice-id ID]
+    [--reviewer-model MODEL] [--session KEY] [--supersedes-dod-id ID]
+    [--ack-tracked-ledger] [--scope home|repo] [--repo-root PATH] [--registry PATH] [--json]
+  fm-dod-registry.py resume (--session KEY | --task-id ID --stage STAGE) [--pointer] [--json]
   fm-dod-registry.py resolve DOD_ID [--scope home|repo] [--repo-root PATH] [--registry PATH] [--json]
   fm-dod-registry.py record-outcome --dod-id ID --verdict PASS|FAIL|BLOCKED|UNVERIFIED
     --repo REPO --commit-sha SHA --surface-tree-sha SHA
@@ -42,6 +43,7 @@ if str(BIN) not in sys.path:
     sys.path.insert(0, str(BIN))
 
 import fm_dod_store as store  # noqa: E402
+import fm_dod_intake as intake  # noqa: E402
 import fm_review_policy as policy  # noqa: E402
 
 REPO = BIN.parent
@@ -122,7 +124,6 @@ def cmd_register(args) -> dict:
 
     src_arg = Path(args.contract)
     raw_bytes = store.read_regular_file_bytes(src_arg, "contract")
-    raw_text = raw_bytes.decode("utf-8")
     src_path = src_arg.resolve()
     repo_root_path = Path(args.repo_root).resolve() if args.repo_root else None
 
@@ -137,15 +138,14 @@ def cmd_register(args) -> dict:
         raise RegistryError("CONTRACT_EXPORT_INVALID", "contract has zero parsed DoD criteria", 1)
     if review_exit == "pending" or not review_exit:
         raise RegistryError("CONTRACT_EXPORT_INVALID", "Contract Review Exit is pending or missing", 1)
-    if review_exit == "NOT RUN" and not args.tier0:
-        if "tier-0" not in raw_text.lower() and "tier 0" not in raw_text.lower():
-            raise RegistryError(
-                "CONTRACT_REVIEW_REQUIRED",
-                "Contract Review Exit is 'NOT RUN' without --tier0 or explicit Tier-0 unambiguous-fix basis",
-                1,
-            )
+    if exported.get("contract_sha256") != hashlib.sha256(raw_bytes).hexdigest():
+        raise RegistryError("CONTRACT_DRIFT_UNREGISTERED", "checked bytes differ from the contract read for adoption")
+    if not exported.get("intent_complete"):
+        raise RegistryError("INTENT_MISSING", "include the original ## Request and binding ## Context")
+    if args.reviewer_model and doc_reviewer and args.reviewer_model != doc_reviewer:
+        raise RegistryError("REVIEWER_MISMATCH", "reviewer disagrees with the contract")
 
-    return store.register_contract(
+    registered = store.register_contract(
         dod_id=args.dod_id,
         contract_path=src_path,
         raw_bytes=raw_bytes,
@@ -162,12 +162,14 @@ def cmd_register(args) -> dict:
         task_id=args.task_id or "",
         capability_ids=parse_csv_or_json_list(args.capability_ids),
         slice_id=args.slice_id or "",
-        tier0=bool(args.tier0),
+        disposition=cr.get("intake", ""),
+        session=args.session,
         scope=args.scope,
         repo_root=args.repo_root,
         registry_override=args.registry,
         ack_tracked_ledger=bool(args.ack_tracked_ledger),
     )
+    return {**registered, "confirmation": exported["confirmation"]}
 
 
 def cmd_resolve(args) -> dict:
@@ -178,7 +180,7 @@ def cmd_resolve(args) -> dict:
     )
     with store._acquire_custody_locks(hdir, reg_path, exclusive=False, use_state_lock=(args.scope != "repo")) as (_, dfd):
         rows = store.read_all_rows(dfd)
-        reg = store.resolve_registered(rows, args.dod_id, repo_root=repo_root_path, registry_path=reg_path)
+        reg = store.resolve_registered(rows, args.dod_id, repo_root=repo_root_path, registry_path=reg_path, historical=args.historical)
         assessments = [
             r for r in rows
             if r.get("event") == "assessed" and r.get("dod_id") == args.dod_id
@@ -202,7 +204,10 @@ def cmd_record_outcome(args) -> dict:
         raise RegistryError("INVALID_INPUT", "--commit-sha must be a 40- or 64-hex commit SHA", 2)
     if args.base_sha and not store.HEX_SHA_RE.fullmatch(args.base_sha.lower()):
         raise RegistryError("INVALID_INPUT", "--base-sha must be a 40- or 64-hex commit SHA", 2)
-    if not store.HEX_SHA_RE.fullmatch(args.surface_tree_sha.lower()):
+    if args.artifact_sha256:
+        if args.commit_sha or args.base_sha or args.pr_url or not store.HEX_SHA64_RE.fullmatch(args.artifact_sha256):
+            raise RegistryError("INVALID_INPUT", "an artifact needs a SHA256 and no Git or PR binding", 2)
+    elif not store.HEX_SHA_RE.fullmatch(args.surface_tree_sha.lower()):
         raise RegistryError("INVALID_INPUT", "--surface-tree-sha must be a 40- or 64-hex Git tree SHA", 2)
     if not store.HEX_SHA64_RE.fullmatch(args.skill_receipt_sha256.lower()):
         raise RegistryError("INVALID_INPUT", "--skill-receipt-sha256 must be a 64-hex sha256 digest", 2)
@@ -218,6 +223,7 @@ def cmd_record_outcome(args) -> dict:
         commit_sha=args.commit_sha or "",
         base_sha=args.base_sha or "",
         surface_tree_sha=args.surface_tree_sha,
+        artifact_sha256=args.artifact_sha256,
         reader_model=args.reader_model,
         author_families=parse_csv_or_json_list(args.author_families),
         isolated=bool(args.isolated),
@@ -251,7 +257,10 @@ def cmd_verify_carryover(args) -> dict:
     if args.base_sha and not store.HEX_SHA_RE.fullmatch(args.base_sha.lower()):
         raise RegistryError("INVALID_INPUT", "--base-sha must be a 40- or 64-hex commit SHA", 2)
     tree_sha = (args.surface_tree_sha or "").lower()
-    if not tree_sha:
+    if args.artifact_sha256:
+        if tree_sha or args.commit or args.base_sha or not store.HEX_SHA64_RE.fullmatch(args.artifact_sha256):
+            raise RegistryError("INVALID_INPUT", "an artifact needs a SHA256 and no Git binding", 2)
+    elif not tree_sha:
         if not args.repo_root or not args.commit:
             raise RegistryError("INVALID_INPUT", "supply --surface-tree-sha or both --repo-root and --commit", 2)
     elif not store.HEX_SHA_RE.fullmatch(tree_sha):
@@ -267,6 +276,7 @@ def cmd_verify_carryover(args) -> dict:
         dod_id=args.dod_id or "",
         contract_sha256=args.contract_sha256 or "",
         surface_tree_sha=tree_sha,
+        artifact_sha256=args.artifact_sha256,
         base_sha=args.base_sha or "",
         commit=args.commit or "",
         author_families=author_families,
@@ -388,12 +398,24 @@ def build_parser() -> argparse.ArgumentParser:
     p_reg.add_argument("--reviewer-model", default="")
     p_reg.add_argument("--approved-by", default="")
     p_reg.add_argument("--supersedes-dod-id", default="")
-    p_reg.add_argument("--tier0", action="store_true")
+    p_reg.add_argument("--session", default="", help="Bind interactive work to a persistent session key.")
     p_reg.add_argument("--ack-tracked-ledger", action="store_true")
 
     p_res = sub.add_parser("resolve", help="Resolve DOD-ID and fail closed with CONTRACT_DRIFT_UNREGISTERED on 1-byte drift.")
     add_common(p_res)
     p_res.add_argument("dod_id")
+    p_res.add_argument("--historical", action="store_true", help="Audit a prior revision, not authority to execute.")
+
+    resume = sub.add_parser("resume", help="Recover and print the current adopted contract, not a summary.")
+    add_common(resume)
+    owner = resume.add_mutually_exclusive_group(required=True)
+    owner.add_argument("--session")
+    owner.add_argument("--task-id")
+    resume.add_argument("--stage", choices=VALID_STAGES)
+    resume.add_argument("--repo")
+    resume.add_argument("--dod-id")
+    resume.add_argument("--contract-sha256")
+    resume.add_argument("--pointer", action="store_true")
 
     p_rec = sub.add_parser("record-outcome", help="Append isolated assess-done-and-grade outcome row and auto-serialize failure/override fixtures.")
     add_common(p_rec)
@@ -402,7 +424,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_rec.add_argument("--repo", required=True)
     p_rec.add_argument("--commit-sha", default="")
     p_rec.add_argument("--base-sha", default="")
-    p_rec.add_argument("--surface-tree-sha", required=True)
+    target = p_rec.add_mutually_exclusive_group(required=True)
+    target.add_argument("--surface-tree-sha", default="")
+    target.add_argument("--artifact-sha256", default="")
     p_rec.add_argument("--pr-url", default="")
     p_rec.add_argument("--v3-evidence-receipt-sha", default="")
     p_rec.add_argument("--reader-model", required=True)
@@ -428,6 +452,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_cov.add_argument("--dod-id", default="")
     p_cov.add_argument("--contract-sha256", default="")
     p_cov.add_argument("--surface-tree-sha", default="")
+    p_cov.add_argument("--artifact-sha256", default="")
     p_cov.add_argument("--base-sha", default="")
     p_cov.add_argument("--commit", default="")
     p_cov.add_argument("--author-families", default="")
@@ -458,6 +483,7 @@ def main(argv: list[str] | None = None) -> int:
     handlers = {
         "register": cmd_register,
         "resolve": cmd_resolve,
+        "resume": intake.resume,
         "record-outcome": cmd_record_outcome,
         "verify-carryover": cmd_verify_carryover,
         "prune-fixtures": cmd_prune_fixtures,
@@ -479,7 +505,16 @@ def main(argv: list[str] | None = None) -> int:
         sys.stdout.write(render_markdown(result))
     elif args.command == "register":
         rec = result["record"]
-        print(f"registered: {rec['dod_id']} sha256={rec['contract_sha256']} path={rec['contract_path']}")
+        print("registered:", intake.confirmation(rec))
+        for criterion in result["confirmation"]:
+            print(f"{criterion['id']}: {criterion['outcome']} Evidence: {criterion['evidence']}")
+        print("Confirm the outcome and required evidence before execution.")
+    elif args.command == "resume":
+        print("Active DoD:", intake.confirmation(result["record"]))
+        if args.pointer:
+            print("Read before continuing:", intake.resume_command(result, args))
+        else:
+            sys.stdout.write(result["contract"])
     elif args.command == "resolve":
         rec = result["record"]
         print(f"resolved: {rec['dod_id']} sha256={rec['contract_sha256']} path={rec['contract_path']}")

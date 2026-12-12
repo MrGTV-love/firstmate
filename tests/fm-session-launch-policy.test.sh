@@ -42,6 +42,10 @@ make_case() {
   printf 'manual\n' > "$HOME_DIR/config/backlog-backend"
   fm_git_worktree "$CASE/project" "$WT" "$name"
   fm_test_spawn_brief "$HOME_DIR" "$ID"
+  # A fresh ship launches only against the adoption intake recorded for this
+  # task and stage; the fixture records it the way interactive intake does.
+  fm_test_register_dod_adoption "$HOME_DIR" "$ID" "$CASE/project" implementation \
+    || fail 'the fixture ship adoption did not register'
   : > "$CASE/effects"
   printf 'zsh\n' > "$CASE/command"
   mv "$FAKEBIN/tmux" "$FAKEBIN/tmux-fixture"

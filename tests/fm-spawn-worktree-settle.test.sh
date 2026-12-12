@@ -111,6 +111,8 @@ Exercise settled-worktree detection for $id.
 ## Firstmate spec
 Record only the pane's stable worktree.
 EOF
+  fm_test_register_dod_adoption "$home" "$id" "$proj" implementation >/dev/null \
+    || fail "settle fixture adoption for $id did not register"
   touch "$home/state/.last-watcher-beat"
   printf '%s\n' "$case_dir|$home|$proj|$wt|$stale|$fakebin|$countfile|$stale_reads"
 }

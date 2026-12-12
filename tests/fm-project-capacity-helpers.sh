@@ -275,6 +275,10 @@ SH
   fm_git_init_commit "$case_dir/other-project"
   fm_git_add_origin "$case_dir/other-project" "$case_dir/other-project.origin.git"
   make_home "$case_dir/home" "$@"
+  for id in "$@"; do
+    fm_test_register_dod_adoption "$case_dir/home" "$id" "$case_dir/project" implementation >/dev/null \
+      || fail "capacity fixture adoption for $id did not register"
+  done
   printf '%s\n' "$case_dir"
 }
 
