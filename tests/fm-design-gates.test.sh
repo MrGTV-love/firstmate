@@ -647,6 +647,65 @@ JSON
   pass "R5 run-pre-code-check clean/ignored custody, removed seal, 2-round headers, and sealed timing verification hold"
 }
 
+test_R5b_single_round_reviews_with_and_without_a_round_header() {
+  local cdir home rec repo base head claude_cfg claude_bin out mode tag psha cfg csha sealed_ep
+  for mode in "PASS" "PASS WITH NOTES"; do
+    tag=$(printf '%s' "$mode" | tr ' ' '-')
+    cdir="$TMP_ROOT/r5b-$tag"
+    home="$cdir/home"
+    rec="$home/data/t-r5b"
+    repo="$cdir/repo"
+    claude_cfg="$cdir/claude-cfg"
+    claude_bin="$cdir/claude-bin"
+    mkdir -p "$home/state" "$home/config" "$rec" "$claude_cfg"
+    make_git_repo "$repo"
+    base=$(rgit "$repo" rev-parse main)
+    printf '%s\n' '{"rules":[{"when":"Isolated independent quality review of a specific pull request","use":[{"harness":"claude","model":"openai-codex/gpt-6.1-terra","effort":"high"}],"fallback":[]}]}' \
+      > "$home/config/crew-dispatch.json"
+    make_fake_claude_precode_bin "$claude_bin" "openai-codex/gpt-6.1-terra"
+    printf '%s\n' "$mode" > "$claude_cfg/mode"
+    printf '# R5b design\nHarm: irreversible data loss if bypassed.\n' > "$rec/design.md"
+    printf '# Contract\n- Scope: `bin/guard.py`.\n' > "$rec/contract.md"
+    printf '%s\n' '{"schema":"fm-case-plan.v1","callers":["bin/guard.py"],"routes":["CLI"],"states":["absent"],"contract_criteria":[{"id":"C1","description":"rejects bad"}],"required_cases":[{"id":"R1","source":"C1","description":"test bad"}],"decision_points":[{"id":"D1","location":"bin/guard.py::check","branch":"rejects bad"}]}' \
+      > "$rec/case-plan.json"
+    psha=$(sha256_of "$rec/case-plan.json")
+    printf '%s  case-plan.json\n' "$psha" > "$rec/case-plan.sha256"
+    out=$(CLAUDE_CONFIG_DIR="$claude_cfg" FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" PATH="$claude_bin:$PATH" \
+      python3 "$GATE" run-pre-code-check --record-dir "$rec" --repo-dir "$repo" --base "$base" --task-id t-r5b --author-models claude-opus-5-5 --json) \
+      || fail "single $mode round failed: $out"
+    grep -qx 'Round: 1/2' "$rec/pre-code-check.md" || fail "a single $mode round must carry Round: 1/2"
+    sealed_ep=$("$JQ_BIN" -r '.sealed_epoch' "$home/state/t-r5b.pre-code-seal.json")
+    printf 'def check(x):\n    return bool(x)\n' > "$repo/bin/guard.py"
+    rgit "$repo" add bin/guard.py
+    GIT_AUTHOR_DATE="$((sealed_ep + 10)) +0000" GIT_COMMITTER_DATE="$((sealed_ep + 10)) +0000" rgit "$repo" commit -q -m 'implement guard'
+    head=$(rgit "$repo" rev-parse HEAD)
+    cfg="$cdir/cfg.md"; printf '# cfg\n' > "$cfg"; csha=$(sha256_of "$cfg")
+    "$JQ_BIN" -n --arg b "$base" --arg h "$head" --arg p "$psha" --arg c "$csha" '{
+      schema:"fm-guard-readiness.v1", tier:"strict", base_sha:$b, head_sha:$h, plan_sha256:$p, config_sha256:$c,
+      harm_record:"design.md:2", author_models:["claude-opus-5-5"], late_plan:false, late_reason:"",
+      pre_code_probe:{command:"true", observed:"ok"},
+      criteria_trace:[{id:"C1", plan_row:"R1", test_command:"t", observed:"ok", result:"pass"}],
+      decision_point_faults:[{decision_id:"D1", location:"bin/guard.py::check", branch:"reject", fault_kind:"absent", test_command:"t", observed:"ok", result:"pass", control_command:"c", control_observed:"ok"}]}' \
+      > "$rec/readiness.json"
+    out=$(FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" \
+      python3 "$GATE" check --auto --json --record-dir "$rec" --repo-dir "$repo" --base "$base" --head "$head" --scope strict --config-file "$cfg" --require-seal) \
+      || fail "a sealed single $mode round carrying Round: 1/2 must pass check: $out"
+  done
+  # A single-round review written before this change has no Round header and still parses.
+  python3 - "$GATE" "$rec" <<'PY' || fail "a single round without a Round header must still parse"
+import hashlib, importlib.util, pathlib, sys
+spec = importlib.util.spec_from_file_location("g", sys.argv[1]); g = importlib.util.module_from_spec(spec); spec.loader.exec_module(g)
+rec = pathlib.Path(sys.argv[2])
+psha = hashlib.sha256((rec / "case-plan.json").read_bytes()).hexdigest()
+dsha = hashlib.sha256((rec / "design.md").read_bytes()).hexdigest()
+legacy = rec / "legacy-pre-code-check.md"
+legacy.write_text(f"Model: openai-codex/gpt-6.1-terra\nVerdict: PASS\nPlan-SHA256: {psha}\nDesign-SHA256: {dsha}\n\nok\n")
+reasons, models, *_ = g.parse_pre_code_headers(legacy, psha, rec / "design.md")
+assert not reasons and models, reasons
+PY
+  pass "R5b a single PASS or PASS WITH NOTES round carries Round: 1/2 and passes the sealed check; a headerless single round still parses"
+}
+
 test_R7_hook_surface_and_R8_prepush() {
   local cdir repo rec cfg base head out rc hook_log
   cdir="$TMP_ROOT/r7r8"
@@ -990,6 +1049,7 @@ fm_test_run_cases \
   test_R3_diff_classification_dot_paths_and_inventory \
   test_R4_failed_and_unreadable_inputs \
   test_R5_precode_seal_and_append_only_rounds \
+  test_R5b_single_round_reviews_with_and_without_a_round_header \
   test_R7_hook_surface_and_R8_prepush \
   test_R10_moving_inputs_and_sha256_git \
   test_F2_p12_isolation_and_F3_worker_prepush_seal \
