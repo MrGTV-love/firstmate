@@ -89,6 +89,15 @@ if [ -n "$TERM_REASON" ] && [ "$TERM_REASON" != "NO_TOOL_CALL" ]; then
   allow_stop
 fi
 
+# Captain ask check before any lock, away-mode or park decision, so a session
+# that cannot supervise still corrects its own ask; bin/fm-captain-ask-hook.sh
+# owns the check and its one-continuation bound (docs/turnend-guard.md
+# "Captain ask check").
+if [ -x "$SCRIPT_DIR/fm-captain-ask-hook.sh" ]; then
+  ASK_REASON=$(printf '%s' "$PAYLOAD" | "$SCRIPT_DIR/fm-captain-ask-hook.sh" --agy)
+  [ -z "$ASK_REASON" ] || continue_turn "$ASK_REASON"
+fi
+
 EXEC_NUM=$(printf '%s' "$PAYLOAD" | jq -r 'if (.executionNum | type) == "number" then (.executionNum | floor | tostring) else "" end' 2>/dev/null || true)
 
 if ! fm_session_lock_owned_by_self "$STATE"; then

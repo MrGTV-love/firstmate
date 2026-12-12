@@ -1,0 +1,292 @@
+#!/usr/bin/env bash
+# Behavior tests for the captain ask check (docs/turnend-guard.md "Captain ask
+# check"): bin/fm-captain-ask-check.py detection, and its one-continuation
+# wiring through the Claude and agy turn-end guards.
+# The red witnesses are the closing paragraphs of recorded primary replies that
+# handed the captain a choice whose answer was already fixed.
+# shellcheck disable=SC2016 # single quotes keep the recorded replies' literal backticks
+set -u
+
+# shellcheck source=tests/lib.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+
+TMP_ROOT=$(fm_test_tmproot fm-captain-ask)
+fm_git_identity fmtest fmtest@example.invalid
+# Supervision verdicts name the Claude recovery only when harness detection
+# answers claude; blind the ancestry walk as tests/fm-turnend-guard.test.sh does.
+BLIND_BIN=$(fm_fakebin "$TMP_ROOT/blind-ancestry")
+fm_fake_blind_ancestry "$BLIND_BIN"
+BLIND_PATH="$BLIND_BIN:$PATH"
+CHECK="$ROOT/bin/fm-captain-ask-check.py"
+
+RED_EXIT_MENU='Let me know if you want to keep waiting for `10 / 10` paired heads, cancel the monitor, or pivot to something else.'
+RED_CLOSE_OUT='Would you like me to cancel the 2-hour shadow monitor (`task-3328`) and close out this session now, or leave it running until `10 / 10` paired heads complete?'
+RED_SAY_MENU='Say **"keep running"** to leave `task-3328` on watch, or **"cancel and close"** and I will kill `task-3328` and wrap up cleanly.'
+RED_FIX_OFFER='So your deny rules for commands like `rm -rf /*` probably block nothing. I have not touched them. Do you want me to fix that pattern syntax?'
+RED_MERGE_STAMP='Should I open that Firstmate PR from here and take it through CI, review and merge?'
+RED_AUTHORIZE='**Authorize** adding `ci/pr-gate.py` to the contract scope (so the PR auto-merges on green), or **block**?'
+RED_DEFAULT_OFFER="I'll keep the monitor running to 10 / 10; if you want, I can stop it now."
+RED_PUSH_OFFER='Would you like me to push these four Firstmate branches and open their PRs on GitHub, or do you want to review anything locally first?'
+
+reply_with_closing() {  # <closing paragraph>
+  printf 'Captain, the shadow sample is at 1 / 10 paired heads.\n\n- Every fix is merged.\n- The monitor is collecting the rest.\n\n%s\n' "$1"
+}
+
+detect() {  # <text> -> flagged reason on stdout, or nothing
+  printf '%s' "$1" | python3 -I "$CHECK" --text
+}
+
+test_detector_flags_recorded_rubber_stamp_and_false_choice_asks() {
+  local red out
+  for red in "$RED_EXIT_MENU" "$RED_CLOSE_OUT" "$RED_SAY_MENU" "$RED_FIX_OFFER" "$RED_MERGE_STAMP" "$RED_AUTHORIZE" "$RED_PUSH_OFFER" "$RED_DEFAULT_OFFER"; do
+    out=$(detect "$(reply_with_closing "$red")")
+    assert_contains "$out" "CAPTAIN ASK CHECK" "a recorded determined-answer ask was not flagged: $red"
+    assert_contains "$out" "$red" "the reason must quote the flagged line verbatim"
+    assert_contains "$out" 'reply with one line starting "Correction:"' "the reason must require withdrawing a non-decision"
+    assert_contains "$out" "First, authority: the ask is genuine only if the next step needs the captain's word" \
+      "the reason must test authority before option count"
+    assert_contains "$out" 'reply with exactly "Ask stands."' "the reason must keep a genuine ask's exit"
+  done
+  out=$(detect "$(printf 'Captain, status.\n\nWhich do you want?\n\n1. Keep the monitor running\n2. Cancel and close')")
+  assert_contains "$out" "Which do you want?" "an option list must keep the question above it"
+  out=$(detect "$(printf 'Captain, both PRs are green.\n\nPlease confirm:\n- Merge both now?\n- Or merge the first now and fix the edge case on the second first?')")
+  assert_contains "$out" "Please confirm:" "a please-confirm option list must be flagged"
+  out=$(detect "$(printf 'Captain, ready.\n\nShould I run this now?\n\n```bash\nmake cutover\n```')")
+  assert_contains "$out" "Should I run this now?" "an ask above a trailing code block must be flagged"
+  pass "fm-captain-ask-check: every recorded determined-answer ask is flagged with the corrective instruction"
+}
+
+test_detector_passes_outcomes_defaults_and_quoted_examples() {
+  local green
+  for green in \
+    'Leaving `task-3328` running unless you tell me to cancel it.' \
+    'Leaving `task-3328` running to collect the 10 paired heads and report back at 5 / 10 or 10 / 10.' \
+    'No intake is pending, so nothing needs your call.' \
+    "Captain, the review registry wants a classification. I'm checking which one honestly fits." \
+    'Captain, I misread your question ("we are finished, correct?") as a signal to offer an exit ramp.' \
+    'The example the gate caught was "Would you like me to cancel it?", and it is now fixed.' \
+    'Captain, PR #724 is rebased onto main and its push and cross-family re-review are under way. Standing by.' \
+    "$(printf '```text\nWould you like me to cancel the monitor?\n```')" \
+    "$(printf '> Would you like me to cancel the monitor?')"; do
+    [ -z "$(detect "$(reply_with_closing "$green")")" ] || fail "a non-ask closing was flagged: $green"
+  done
+  [ -z "$(detect "$(printf 'Would you like me to cancel it?\n\nThe monitor keeps running to 10 / 10.')")" ] \
+    || fail "an ask outside the closing paragraph was flagged"
+  [ -z "$(printf '' | python3 -I "$CHECK" --text)" ] || fail "empty text was flagged"
+  pass "fm-captain-ask-check: outcomes, stated defaults, quoted examples and earlier paragraphs pass"
+}
+
+install_home() {  # <dir> -> a primary home with the turn-end scripts
+  local dir=$1 f
+  mkdir -p "$dir/bin" "$dir/docs" "$dir/state" "$dir/data" "$dir/config"
+  git init -q -b main "$dir"
+  git -C "$dir" commit -q --allow-empty -m init
+  : > "$dir/AGENTS.md"
+  for f in fm-turnend-guard.sh fm-turnend-guard-agy.sh fm-captain-ask-hook.sh fm-captain-ask-check.py \
+           fm-claude-stop-autoarm.sh fm-hook-host-lib.sh fm-primary-scope-lib.sh fm-secondmate-parent-lib.sh \
+           fm-supervision-lib.sh fm-status-wake-lib.sh fm-supervision-liveness-lib.sh fm-wake-lib.sh \
+           fm-path-lib.sh fm-guard-event.sh fm-session-lock-lib.sh fm-omp-process-lib.sh fm-cursor-lib.sh \
+           fm-dsh-lib.sh fm-gemini-lib.sh fm-operational-input.sh fm-supervision-instructions.sh fm-harness.sh \
+           fm-lock.sh fm-afk-contract.sh fm-classify-lib.sh fm-timeout-lib.sh fm-duration-lib.sh \
+           fm-supervision-engine-lib.sh fm-lease-lib.sh; do
+    if [ -f "$ROOT/bin/$f" ]; then
+      cp "$ROOT/bin/$f" "$dir/bin/$f"
+      chmod +x "$dir/bin/$f"
+    fi
+  done
+  cp -R "$ROOT/docs/supervision-protocols" "$dir/docs/supervision-protocols"
+  printf '%s\n' "$dir"
+}
+
+transcript_append() {  # <transcript> <user|feedback|assistant> <text>
+  case "$2" in
+    user) jq -cn --arg t "$3" '{type:"user",message:{role:"user",content:$t}}' ;;
+    feedback) jq -cn --arg t "$3" '{type:"user",isMeta:true,message:{role:"user",content:("Stop hook feedback:\n[guard]: " + $t)}}' ;;
+    assistant) jq -cn --arg t "$3" '{type:"assistant",message:{role:"assistant",content:[{type:"text",text:$t}]}}' ;;
+  esac >> "$1"
+}
+
+claude_stop() {  # <home> <session> <transcript> <final text> [env...]; stderr to $ERR_FILE
+  local dir=$1 session=$2 transcript=$3 text=$4
+  shift 4
+  transcript_append "$transcript" assistant "$text"
+  jq -cn --arg s "$session" --arg p "$transcript" --arg t "$text" \
+      '{stop_hook_active:false, session_id:$s, transcript_path:$p, last_assistant_message:$t}' \
+    | env CLAUDECODE=1 FM_HOME="$dir" FM_CLAUDE_AUTOARM_SYNC_WAIT_MS=100 \
+        FM_GUARD_EVENT_LOG="$dir/events.jsonl" "$@" bash "$dir/bin/fm-turnend-guard.sh" --claude 2>"$ERR_FILE" >/dev/null
+}
+
+test_claude_stop_forces_one_correction_per_ask_on_every_turn() {
+  local dir tr status
+  dir=$(install_home "$TMP_ROOT/claude")
+  tr="$dir/transcript.jsonl"
+  ERR_FILE="$dir/stderr"
+  transcript_append "$tr" user "we are finished, correct?"
+  claude_stop "$dir" sess-1 "$tr" "$(reply_with_closing "$RED_SAY_MENU")"
+  status=$?
+  expect_code 2 "$status" "a Claude reply ending in a determined-answer ask must block into one continuation"
+  assert_contains "$(cat "$ERR_FILE")" "CAPTAIN ASK CHECK [" "the Claude block must carry the nonce-stamped corrective reason"
+  assert_contains "$(cat "$ERR_FILE")" "$RED_SAY_MENU" "the Claude block must quote the flagged line"
+  assert_contains "$(cat "$dir/events.jsonl")" '"guard":"captain-ask-check"' "the block must record a guard event"
+  # The forced continuation's own turn end settles even if it repeats the ask.
+  transcript_append "$tr" feedback "$(cat "$ERR_FILE")"
+  claude_stop "$dir" sess-1 "$tr" "$(reply_with_closing "$RED_SAY_MENU")"
+  expect_code 0 "$?" "the forced continuation's turn end must settle"
+  [ ! -e "$dir/state/.captain-ask-continuation-sess-1" ] || fail "the settled continuation must clear its marker"
+  # A continuation interrupted before its turn end, then a captain turn: checked.
+  transcript_append "$tr" user "status?"
+  claude_stop "$dir" sess-1 "$tr" "$(reply_with_closing "$RED_CLOSE_OUT")"
+  expect_code 2 "$?" "a new captain turn must be checked"
+  transcript_append "$tr" user "keep going"
+  claude_stop "$dir" sess-1 "$tr" "$(reply_with_closing "$RED_FIX_OFFER")"
+  status=$?
+  expect_code 2 "$status" "a stale marker from an interrupted continuation must not exempt a captain turn's ask"
+  assert_contains "$(cat "$ERR_FILE")" "$RED_FIX_OFFER" "the later ask must be the one quoted"
+  # The captain pastes the displayed feedback, nonce included: still checked.
+  transcript_append "$tr" user "why did I get this? $(sed -n 1p "$ERR_FILE") Stop hook feedback: $(cat "$ERR_FILE")"
+  claude_stop "$dir" sess-1 "$tr" "$(reply_with_closing "$RED_MERGE_STAMP")"
+  expect_code 2 "$?" "a captain message quoting the stamped feedback must not pass as the continuation"
+  # Interrupted again, then a hook-driven wake turn with its own feedback: checked.
+  transcript_append "$tr" feedback "watcher wake: signal: state/task1.status"
+  claude_stop "$dir" sess-1 "$tr" "$(reply_with_closing "$RED_EXIT_MENU")"
+  expect_code 2 "$?" "a hook-driven turn after an interrupted continuation must still be checked"
+  transcript_append "$tr" feedback "$(cat "$ERR_FILE")"
+  claude_stop "$dir" sess-1 "$tr" "Ask stands."
+  expect_code 0 "$?" "the new continuation's turn end must settle"
+  # Another session is checked independently.
+  transcript_append "$dir/t2.jsonl" user "hello"
+  claude_stop "$dir" sess-2 "$dir/t2.jsonl" "$(reply_with_closing "$RED_MERGE_STAMP")"
+  expect_code 2 "$?" "a second session must be checked independently"
+  pass "fm-turnend-guard --claude: one corrective continuation per ask, bound to the continuation it forced"
+}
+
+test_claude_stop_leaves_outcomes_workers_and_child_worktrees_alone() {
+  local dir tr out wt
+  dir=$(install_home "$TMP_ROOT/claude-clean")
+  tr="$dir/transcript.jsonl"
+  ERR_FILE="$dir/stderr"
+  claude_stop "$dir" sess-1 "$tr" "$(reply_with_closing 'Leaving the monitor running to 10 / 10.')"
+  expect_code 0 "$?" "an outcome reply must settle"
+  case "$(cat "$ERR_FILE")" in *"CAPTAIN ASK CHECK"*) fail "an outcome reply was flagged" ;; esac
+  [ ! -e "$dir/state/.captain-ask-continuation-sess-1" ] || fail "an unflagged stop must not leave a marker"
+  claude_stop "$dir" sess-1 "$tr" "$(reply_with_closing "$RED_SAY_MENU")" FM_TASK_ID=task-1
+  expect_code 0 "$?" "a task worker never addresses the captain and must not be checked"
+  claude_stop "$dir" sess-1 "$tr" "$(reply_with_closing "$RED_SAY_MENU")" FM_NON_SUPERVISOR=1
+  expect_code 0 "$?" "a non-supervisor session is outside primary scope and must not be checked"
+  # A payload that cannot bind the continuation cannot bound it: stand down.
+  out=$(jq -cn --arg t "$(reply_with_closing "$RED_SAY_MENU")" '{session_id:"sess-nobound",last_assistant_message:$t}' \
+    | env CLAUDECODE=1 FM_HOME="$dir" bash "$dir/bin/fm-captain-ask-hook.sh" --claude)
+  [ -z "$out" ] || fail "a payload without a transcript must settle instead of forcing an unbounded continuation"
+  wt="$TMP_ROOT/claude-clean-wt"
+  git -C "$dir" worktree add -q -b child "$wt"
+  cp -R "$dir/bin" "$wt/bin"
+  mkdir -p "$wt/state"
+  jq -cn --arg t "$(reply_with_closing "$RED_SAY_MENU")" --arg p "$tr" \
+      '{stop_hook_active:false,session_id:"sess-wt",transcript_path:$p,last_assistant_message:$t}' \
+    | env CLAUDECODE=1 FM_HOME="$wt" bash "$wt/bin/fm-turnend-guard.sh" --claude >/dev/null 2>&1
+  expect_code 0 "$?" "a child worktree is not a primary and must not be checked"
+  pass "fm-turnend-guard --claude: outcomes, task workers, non-supervisors and child worktrees are not checked"
+}
+
+agy_append() {  # <transcript> <USER_INPUT|SYSTEM_MESSAGE|PLANNER_RESPONSE> <text>
+  jq -cn --arg k "$2" --arg t "$3" '{step_index:0,source:"x",type:$k,status:"DONE",content:$t}' >> "$1"
+}
+
+agy_stop() {  # <home> <conversation> <transcript> <executionNum>
+  jq -cn --arg c "$2" --arg p "$3" --argjson n "$4" \
+      '{sessionId:"s-1",conversationId:$c,transcriptPath:$p,executionNum:$n,terminationReason:"NO_TOOL_CALL",continuationActive:($n > 0)}' \
+    | env FM_HOME="$1" FM_GUARD_EVENT_LOG="$1/events.jsonl" bash "$1/bin/fm-turnend-guard-agy.sh" 2>/dev/null
+}
+
+agy_reason() {  # <guard output> -> the continue reason, or nothing
+  printf '%s' "$1" | jq -r 'select(.decision == "continue") | .reason' 2>/dev/null
+}
+
+test_agy_stop_reads_the_transcript_reply_and_continues_once() {
+  local dir tr out reason
+  dir=$(install_home "$TMP_ROOT/agy")
+  tr="$dir/agy.jsonl"
+  # Another live session holds the lock: the check still runs before any lock decision.
+  printf '%s\n' "$$" > "$dir/state/.lock"
+  agy_append "$tr" USER_INPUT "we are finished, correct?"
+  agy_append "$tr" PLANNER_RESPONSE "$(reply_with_closing "$RED_SAY_MENU")"
+  out=$(agy_stop "$dir" conv-1 "$tr" 0)
+  reason=$(agy_reason "$out")
+  assert_contains "$reason" "CAPTAIN ASK CHECK [" "an agy ask must continue the turn with the nonce-stamped reason"
+  assert_contains "$reason" "$RED_SAY_MENU" "the agy reason must quote the transcript reply's ask"
+  # The forced continuation's turn end settles even if it repeats the ask.
+  agy_append "$tr" SYSTEM_MESSAGE "Stop hook blocked termination: $reason"
+  agy_append "$tr" PLANNER_RESPONSE "$(reply_with_closing "$RED_SAY_MENU")"
+  out=$(agy_stop "$dir" conv-1 "$tr" 1)
+  [ -z "$(agy_reason "$out")" ] || fail "the forced continuation's turn end was checked again"
+  [ ! -e "$dir/state/.captain-ask-continuation-conv-1" ] || fail "the settled continuation must clear its marker"
+  # Interrupted continuation, then a captain message whose turn has the same
+  # executionNum the continuation would have had: still checked.
+  agy_append "$tr" PLANNER_RESPONSE "$(reply_with_closing "$RED_CLOSE_OUT")"
+  out=$(agy_stop "$dir" conv-1 "$tr" 0)
+  assert_contains "$(agy_reason "$out")" "$(printf '%s' "$RED_CLOSE_OUT" | cut -c1-40)" "a new agy ask must be checked"
+  agy_append "$tr" USER_INPUT "keep going"
+  agy_append "$tr" PLANNER_RESPONSE "$(reply_with_closing "$RED_FIX_OFFER")"
+  out=$(agy_stop "$dir" conv-1 "$tr" 1)
+  assert_contains "$(agy_reason "$out")" "$RED_FIX_OFFER" "a captain turn after an interrupted continuation must be checked, even at an equal executionNum"
+  # The captain quotes the stamped reason in a message: still checked.
+  agy_append "$tr" USER_INPUT "Stop hook blocked termination: $(agy_reason "$out")"
+  agy_append "$tr" PLANNER_RESPONSE "$(reply_with_closing "$RED_MERGE_STAMP")"
+  assert_contains "$(agy_reason "$(agy_stop "$dir" conv-1 "$tr" 2)")" "$RED_MERGE_STAMP" "a captain message quoting the stamp must not pass as the agy continuation"
+  # Interrupted again, then a hook-driven wake (its own Stop hook message): checked.
+  agy_append "$tr" SYSTEM_MESSAGE "Stop hook blocked termination: signal: state/task1.status"
+  agy_append "$tr" PLANNER_RESPONSE "$(reply_with_closing "$RED_EXIT_MENU")"
+  out=$(agy_stop "$dir" conv-1 "$tr" 2)
+  reason=$(agy_reason "$out")
+  assert_contains "$reason" "$(printf '%s' "$RED_EXIT_MENU" | cut -c1-40)" "a hook-driven agy wake after an interrupted continuation must be checked"
+  agy_append "$tr" SYSTEM_MESSAGE "Stop hook blocked termination: $reason"
+  agy_append "$tr" PLANNER_RESPONSE "Ask stands."
+  out=$(agy_stop "$dir" conv-1 "$tr" 3)
+  [ -z "$(agy_reason "$out")" ] || fail "the new agy continuation's turn end must settle"
+  # Another conversation is checked independently; outcomes and a missing
+  # transcript are not flagged.
+  agy_append "$dir/agy2.jsonl" PLANNER_RESPONSE "$(reply_with_closing "$RED_MERGE_STAMP")"
+  assert_contains "$(agy_reason "$(agy_stop "$dir" conv-2 "$dir/agy2.jsonl" 0)")" "$RED_MERGE_STAMP" "a second agy conversation must be checked independently"
+  agy_append "$dir/agy3.jsonl" PLANNER_RESPONSE "$(reply_with_closing 'Leaving the monitor running to 10 / 10.')"
+  [ -z "$(agy_reason "$(agy_stop "$dir" conv-3 "$dir/agy3.jsonl" 0)")" ] || fail "an agy outcome reply was flagged"
+  [ -z "$(agy_reason "$(agy_stop "$dir" conv-4 "$dir/missing.jsonl" 0)")" ] || fail "a missing agy transcript must not be flagged"
+  # An earlier turn's ask is never read as the current reply.
+  agy_append "$dir/agy5.jsonl" PLANNER_RESPONSE "$(reply_with_closing "$RED_SAY_MENU")"
+  agy_append "$dir/agy5.jsonl" USER_INPUT "status?"
+  [ -z "$(agy_reason "$(agy_stop "$dir" conv-5 "$dir/agy5.jsonl" 0)")" ] || fail "a reply-less current turn must not read an earlier turn's ask"
+  pass "fm-turnend-guard-agy: the transcript reply's ask continues once, bound to the continuation it forced"
+}
+
+test_check_composes_with_supervision_and_never_charges_its_budget() {
+  local dir tr
+  dir=$(install_home "$TMP_ROOT/compose")
+  tr="$dir/transcript.jsonl"
+  ERR_FILE="$dir/stderr"
+  : > "$dir/state/task1.meta"
+  transcript_append "$tr" user "status?"
+  claude_stop "$dir" sess-1 "$tr" "$(reply_with_closing "$RED_SAY_MENU")" PATH="$BLIND_PATH"
+  expect_code 2 "$?" "an ask must block before supervision"
+  assert_contains "$(cat "$ERR_FILE")" "CAPTAIN ASK CHECK [" "the first block must be the ask check"
+  [ ! -e "$dir/state/.turnend-claude-blocks" ] || fail "the ask check must never charge the supervision block budget"
+  # The forced continuation's turn end hands over to the unchanged supervision verdict.
+  transcript_append "$tr" feedback "$(cat "$ERR_FILE")"
+  claude_stop "$dir" sess-1 "$tr" "Correction: keeping the monitor running." PATH="$BLIND_PATH"
+  expect_code 2 "$?" "unhealthy supervision must still block after the continuation settles the ask"
+  assert_contains "$(cat "$ERR_FILE")" "watcher supervision" "the continuation's turn end must reach the supervision verdict"
+  # A failed check declines to veto; supervision still decides.
+  chmod -x "$dir/bin/fm-captain-ask-hook.sh"
+  transcript_append "$tr" user "and now?"
+  claude_stop "$dir" sess-2 "$tr" "$(reply_with_closing "$RED_SAY_MENU")" PATH="$BLIND_PATH"
+  expect_code 2 "$?" "with the ask check unavailable, supervision must still block"
+  case "$(cat "$ERR_FILE")" in *"CAPTAIN ASK CHECK"*) fail "an unavailable ask check produced a reason" ;; esac
+  pass "captain ask check: runs before supervision, hands over unchanged, and never charges its budget"
+}
+
+fm_test_run_cases \
+  test_detector_flags_recorded_rubber_stamp_and_false_choice_asks \
+  test_detector_passes_outcomes_defaults_and_quoted_examples \
+  test_claude_stop_forces_one_correction_per_ask_on_every_turn \
+  test_claude_stop_leaves_outcomes_workers_and_child_worktrees_alone \
+  test_agy_stop_reads_the_transcript_reply_and_continues_once \
+  test_check_composes_with_supervision_and_never_charges_its_budget \
+  -- "$@"
