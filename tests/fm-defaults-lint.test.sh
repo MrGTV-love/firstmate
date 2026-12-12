@@ -642,6 +642,15 @@ test_renaming_a_ruled_limit_keeps_the_owners_route() {
   case "$OUT" in *"removes the owner-ruled limit HTTP_CONNECT_TIMEOUT in bin/sample.sh"*) ;; *) fail "missing the cross-file reason: $OUT" ;; esac
   rm -f "$repo/bin/other.sh"
   registry_with "$repo" bin/sample.sh HTTP_CONNECT_TIMEOUT 5 ''
+  # The whole file renamed, the ruled line inside it unchanged, beside a new measured limit.
+  shell_limit "$repo" '' 'HTTP_CONNECT_TIMEOUT=5'
+  git -C "$repo" mv bin/sample.sh bin/renamed.sh
+  printf '#!/usr/bin/env bash\n\nHTTP_CONNECT_TIMEOUT=5\n%s\nHTTP_READ_TIMEOUT=10\n' "$(note 10)" >"$repo/bin/renamed.sh"
+  lint "$repo"
+  [ "$RC" -eq 1 ] || fail "a renamed file that carried a ruled limit must keep the change's new limits with the owner: $OUT"
+  case "$OUT" in *"removes the owner-ruled limit HTTP_CONNECT_TIMEOUT in bin/sample.sh"*) ;; *) fail "missing the file-rename reason: $OUT" ;; esac
+  git -C "$repo" mv bin/renamed.sh bin/sample.sh
+  shell_limit "$repo" '' 'HTTP_CONNECT_TIMEOUT=5'
   # A workflow job renamed with its ruled timeout keeps the owner's route.
   repo=$(make_repo renamed-job)
   git -C "$repo" checkout -q main
@@ -726,7 +735,18 @@ test_new_files_are_judged_untracked_or_staged() {
   lint "$repo"
   [ "$RC" -eq 0 ] || fail "an untracked new file's measured limit must pass: $OUT"
   case "$OUT" in *"checked=0 "*) fail "the untracked file must be judged: $OUT" ;; esac
-  pass "a new file's limits are judged whether it is untracked or staged"
+  # A tracked file with staged and unstaged changes is read as one working-tree snapshot.
+  rm -f "$repo/bin/fresh.sh"
+  shell_limit "$repo" "$(note 5)" 'FM_X_TIMEOUT=5'
+  git -C "$repo" add bin/sample.sh
+  shell_limit "$repo" "$(note 7)" 'FM_X_TIMEOUT=7'
+  lint "$repo"
+  [ "$RC" -eq 0 ] || fail "an unstaged value with its unstaged note must pass: $OUT"
+  shell_limit "$repo" "" 'FM_X_TIMEOUT=7'
+  lint "$repo"
+  expect_measure_message "an unstaged value whose note is only staged" "it has no measurement"
+  git -C "$repo" reset -q -- bin/sample.sh
+  pass "a new file's limits are judged whether it is untracked or staged, and staged and unstaged edits are one snapshot"
 }
 
 test_a_measurement_never_replaces_the_owners_ruling() {
