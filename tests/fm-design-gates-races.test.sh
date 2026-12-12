@@ -1003,6 +1003,46 @@ p1_invalid_snapshot() {  # write a snapshot for the checked head that names anot
     0000000000000000000000000000000000000000 > "$P1_RV/$P1_HEAD.json"
 }
 
+p1_prepush() {  # <ok|refused> <label> [reason fragment]: the real Stage 1 script, run on the fixture head
+  local rc=0 out
+  out=$(cd "$P1_REPO" && FM_HOME="$P1_HOME" FM_STATE_OVERRIDE="$P1_HOME/state" FM_CONFIG_OVERRIDE="$P1_HOME/config" \
+    FM_PR_GH_BIN="$P1_GH" FM_TASK_ID=t-p1 FM_GUARD_READINESS_CONFIG="$P1_CFG" \
+    "$ROOT/bin/fm-prepush-check.sh" --base "$P1_BASE" --record-dir "$P1_REC" 2>&1) || rc=$?
+  if [ "$1" = ok ]; then
+    [ "$rc" -eq 0 ] || fail "P1 $2 must pass Stage 1 (rc=$rc): $out"
+    assert_contains "$out" "no .pre-commit-config.yaml" "P1 $2 must run Stage 1 to its end"
+  else
+    [ "$rc" -ne 0 ] || fail "P1 $2 must be refused at Stage 1: $out"
+    assert_contains "$out" "design-gate readiness refused push: " "P1 $2 must be refused by the readiness gate"
+    [ -z "${3:-}" ] || assert_contains "$out" "$3" "P1 $2 must be refused for '$3'"
+  fi
+}
+
+p1_callers_demand_the_snapshot() {  # <label>: the review lane and review-record readiness calls, run, still refuse
+  local out
+  out=$(FM_HOME="$P1_HOME" FM_STATE_OVERRIDE="$P1_HOME/state" FM_CONFIG_OVERRIDE="$P1_HOME/config" FM_DATA_OVERRIDE="$P1_HOME/data" \
+    FM_PR_GH_BIN="$P1_GH" FM_GUARD_READINESS_CONFIG="$P1_CFG" python3 - "$ROOT" "$P1_REPO" "$P1_BASE" "$P1_HEAD" "$P1_HOME" 2>&1 <<'PY'
+import importlib.util, os, pathlib, sys
+root, repo, base, head, home = sys.argv[1:6]
+def load(name, rel):
+    spec = importlib.util.spec_from_file_location(name, os.path.join(root, rel))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+ar = load("fm_pr_auto_review", "bin/fm-pr-auto-review.py")
+_, _, err = ar.check_guard_readiness(ar.Home(), "t-p1", repo, base, head, set())
+assert err and "missing frozen readiness snapshot" in err, f"review lane readiness call: {err!r}"
+rr = load("fm_review_record", "bin/fm-review-record.py")
+try:
+    rr.check_readiness_for_verify(pathlib.Path(home), "t-p1", base, head, set())
+except rr.VerificationError as exc:
+    assert "missing frozen readiness snapshot" in str(exc), f"review record readiness call: {exc}"
+else:
+    raise AssertionError("review record readiness call: the snapshot was not demanded")
+PY
+  ) || fail "P1 $1: a review or merge readiness call skipped the snapshot: $out"
+}
+
 test_P1_prepush_skips_the_snapshot_only_for_an_unreviewed_head() {
   local cdir claude_cfg claude_bin psha out sealed_ep other ledger keep pack
   cdir="$TMP_ROOT/p1"
@@ -1059,7 +1099,7 @@ SH
     criteria_trace:[{id:"C1", plan_row:"R1", test_command:"t", observed:"ok", result:"pass"}],
     decision_point_faults:[{decision_id:"D1", location:"bin/guard.py::check", branch:"reject", fault_kind:"absent", test_command:"t", observed:"ok", result:"pass", control_command:"c", control_observed:"ok"}]}' \
     > "$P1_REC/readiness.json"
-  printf 'kind=ship\nmode=direct-PR\nguard_design_scope=strict\npr=%s\n' "$AUTO_URL" > "$P1_HOME/state/t-p1.meta"
+  printf 'kind=ship\nmode=direct-PR\nguard_design_scope=strict\npr=%s\nworktree=%s\n' "$AUTO_URL" "$P1_REPO" > "$P1_HOME/state/t-p1.meta"
   P1_GH="$cdir/gh"
   printf '#!/usr/bin/env bash\nprintf %s %s\n' "'%s'" "'{\"headRefOid\":\"$P1_HEAD\",\"baseRefOid\":\"$P1_BASE\",\"state\":\"OPEN\"}'" > "$P1_GH"
   chmod +x "$P1_GH"
@@ -1073,6 +1113,8 @@ SH
   mkdir -p "$P1_RV"
   p1_expect refused "unreviewed head without the flag" -- "missing frozen readiness snapshot"
   p1_expect ok "unreviewed head with --pre-push" --pre-push
+  p1_prepush ok "an unreviewed fix-round head with a snapshot directory"
+  p1_callers_demand_the_snapshot "an unreviewed head"
   p1_invalid_snapshot
   p1_expect refused "invalid snapshot of an unreviewed head without the flag" -- "does not match current target"
   p1_expect ok "invalid snapshot of an unreviewed head with --pre-push (not verified)" --pre-push
@@ -1082,6 +1124,7 @@ SH
   cp "$P1_REC/case-plan.sha256" "$keep/"
   printf '%064d  case-plan.json\n' 0 > "$P1_REC/case-plan.sha256"
   p1_expect refused "a wrong case-plan.sha256 with --pre-push" --pre-push
+  p1_prepush refused "an unreviewed head with a wrong case-plan.sha256" "case-plan"
   cp "$keep/case-plan.sha256" "$P1_REC/"
   cp "$P1_REC/pre-code-check.md" "$keep/"
   chmod u+w "$P1_REC/pre-code-check.md"
@@ -1101,6 +1144,7 @@ PY
   p1_expect refused "a criteria trace missing its case with --pre-push" --pre-push
   "$JQ_BIN" '.decision_point_faults = []' "$keep/readiness.json" > "$P1_REC/readiness.json"
   p1_expect refused "faults missing a decision point with --pre-push" --pre-push
+  p1_prepush refused "an unreviewed head whose faults miss a decision point"
   cp "$keep/readiness.json" "$P1_REC/"
   p1_expect ok "the restored record with --pre-push" --pre-push
 
@@ -1113,8 +1157,10 @@ PY
   # A head with its own review row (any verdict) is verified as today.
   printf '{"schema":"fm-review-record.v1","kind":"review","pr":"%s","head":"%s","verdict":"FAIL"}\n' "$AUTO_URL" "$P1_HEAD" >> "$ledger"
   p1_expect refused "a reviewed head without a snapshot, with --pre-push" --pre-push -- "missing frozen readiness snapshot"
+  p1_prepush refused "a reviewed head without a snapshot" "missing frozen readiness snapshot"
   p1_invalid_snapshot
   p1_expect refused "a reviewed head with an invalid snapshot, with --pre-push" --pre-push -- "does not match current target"
+  p1_prepush refused "a reviewed head with an invalid snapshot" "does not match current target"
   p1_discard "$P1_RV/$P1_HEAD.json"
   pack="$P1_RV/$P1_HEAD.pack"
   mkdir -p "$pack"
@@ -1125,6 +1171,7 @@ PY
     --freeze-snapshot "$P1_RV/$P1_HEAD.json" --pr-url "$AUTO_URL" --base-tip "$P1_BASE" --snapshot-nonce 0123456789abcdef0123456789abcdef 2>&1) \
     || fail "P1 freezing a snapshot for the reviewed head must succeed: $out"
   p1_expect ok "a reviewed head with a valid snapshot, with --pre-push" --pre-push
+  p1_prepush ok "a reviewed head with a valid snapshot"
   p1_expect ok "a reviewed head with a valid snapshot, without the flag"
   p1_discard "$P1_RV"
 
@@ -1156,18 +1203,7 @@ PY
   done
   chmod 600 "$ledger"
 
-  # Only the pre-push script passes the flag; the review and merge callers build their commands without it.
-  grep -q 'check_args=(check --auto --json --pre-push ' "$ROOT/bin/fm-prepush-check.sh" || fail "fm-prepush-check.sh must pass --pre-push"
-  python3 - "$ROOT/bin/fm-review-record.py" "$ROOT/bin/fm-pr-auto-review.py" <<'PY' || fail "a review or merge caller passes --pre-push"
-import ast, sys
-for path in sys.argv[1:]:
-    for node in ast.walk(ast.parse(open(path).read())):
-        if isinstance(node, ast.List):
-            vals = [e.value for e in node.elts if isinstance(e, ast.Constant) and isinstance(e.value, str)]
-            if "check" in vals and "--pre-push" in vals:
-                sys.exit(f"{path} builds a check command with --pre-push")
-PY
-  pass "P1 --pre-push skips only the snapshot of an unreviewed head; reviewed and carried heads, other gates and ledger errors hold"
+  pass "P1 Stage 1 and --pre-push skip only the snapshot of an unreviewed head; reviewed and carried heads, other gates, ledger errors and the review callers hold"
 }
 
 test_D1_eval_plan_sha_and_lock_races() {
