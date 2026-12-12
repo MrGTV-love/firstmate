@@ -506,6 +506,39 @@ test_names_are_read_word_by_word_from_one_vocabulary() {
   pass "only a TIMEOUT or DEADLINE head declares a time limit: CONNECT_TIMEOUT, MINING_TIMEOUT, MINUTES, MINS and MS pass, any other last word, MIN and plural owner words stay with the owner"
 }
 
+test_every_sensitive_word_of_the_old_list_is_still_judged() {
+  local repo word name
+  repo=$(make_repo kept)
+  # origin/main's SENSITIVE_NAME words: each alone, and each owner word in its plural.
+  for word in MAX MIN LIMIT CAP CEILING TIMEOUT RETRY BACKOFF INTERVAL SLOTS ROUNDS BUDGET CONCURRENCY INFLIGHT \
+    TTL DEADLINE SECS SECONDS MINUTES FLOOR THRESHOLD PROTECTED \
+    MAXES LIMITS CAPS CEILINGS RETRIES BACKOFFS INTERVALS BUDGETS FLOORS THRESHOLDS; do
+    name="FM_X_$word"
+    shell_limit "$repo" "$(note 3)" "$name=3"
+    lint "$repo"
+    case "$word" in
+      TIMEOUT | DEADLINE) [ "$RC" -eq 0 ] || fail "$name declares a time limit and must pass measured: $OUT" ;;
+      SECS | SECONDS | MINUTES)
+        expect_owner_message "$name"
+        case "$OUT" in *"name it with TIMEOUT or DEADLINE"*) ;; *) fail "$name must say how to declare a time limit: $OUT" ;; esac ;;
+      *) expect_owner_message "$name" ;;
+    esac
+    case "$OUT" in *"checked=0 "*) fail "$name must be judged: $OUT" ;; esac
+  done
+  for name in HTTP_WORKERS FM_SEND_RETRIES FM_X_ATTEMPTS LOCK_TRIES FM_BEARINGS_IN_FLIGHT; do
+    shell_limit "$repo" "$(note 3)" "$name=3"
+    lint "$repo"
+    expect_owner_message "standalone $name"
+  done
+  for name in WORKER_LOCK_HELD SLOT_DEFAULT FM_JEV_ATTEMPT_CAPTURE; do
+    shell_limit "$repo" "" "$name=3"
+    lint "$repo"
+    [ "$RC" -eq 0 ] || fail "$name names no default: $OUT"
+    case "$OUT" in *"checked=0 "*) ;; *) fail "$name must not be judged: $OUT" ;; esac
+  done
+  pass "every word origin/main judged is still judged, alone and in its plural, and standalone retry, slot and in-flight counts stay with the owner"
+}
+
 registry_with() {  # <repo> [file name value context]...
   python3 - "$@" <<'PY'
 import json, sys
@@ -671,6 +704,7 @@ fm_test_run_cases \
   test_decimal_constants_are_judged_like_any_other \
   test_other_defaults_still_need_the_owner \
   test_names_are_read_word_by_word_from_one_vocabulary \
+  test_every_sensitive_word_of_the_old_list_is_still_judged \
   test_a_measurement_never_replaces_the_owners_ruling \
   test_one_workflow_jobs_ruling_does_not_cover_another \
   test_unreadable_evidence_or_rulings_refuse \
