@@ -8619,6 +8619,11 @@
           "count": 1
         },
         {
+          "file": "bin/fm-guard-readiness.py",
+          "match": "anti-contamination refusal: refusing symlink without pinned head/exact_tree",
+          "count": 1
+        },
+        {
           "file": "bin/fm-prepush-check.sh",
           "match": "echo \"fm-prepush-check: FAIL: design-gate readiness refused push: $check_err\" >&2",
           "count": 1
