@@ -18,11 +18,12 @@ the accepted objective and the evidence, judge whether the ask is genuine, so
 neither authority nor plausibility is ever judged lexically here.
 --agy-transcript reads the newest PLANNER_RESPONSE of an agy transcript.
 --nonce stamps the reason so its forced continuation can be recognized.
---continuation prints "yes" when the newest turn-starting entry of the
-transcript is the Stop hook feedback carrying that nonce, which is true only at
-the turn end of the continuation the stamped reason forced, "unknown" when a
-damaged entry hides that boundary, "no" when the newest turn start is known to
-be another turn, and nothing when the transcript cannot be read.
+--continuation prints "no" only when the transcript shows the Stop hook
+feedback carrying that nonce and, after it, new input to the session: the turn
+now ending is then known to be a later one. It prints "yes" when nothing after
+that feedback is new input, which is the turn end of the continuation the
+stamped reason forced, "unknown" when the feedback is not there intact or only
+damage follows it, and nothing when the transcript cannot be read.
 Exit status is always 0, so a turn-end adapter can never block on a failure of
 this script; an unreadable input is treated as no ask.
 docs/turnend-guard.md "Captain ask check" owns the contract.
@@ -164,15 +165,15 @@ def parse_entry(raw):
         entry = json.loads(raw)
     except ValueError:
         return None
-    return entry if isinstance(entry, dict) else None
+    return entry if isinstance(entry, dict) and isinstance(entry.get("type"), str) else None
 
 
 def transcript_tail(path):
     """Yield the transcript's entries newest first, reading backwards only as far as needed.
 
-    A non-blank line that is not a JSON object yields None: a damaged entry
-    could be the current turn's boundary, so callers treat it as indeterminate
-    rather than reading past it into an earlier turn.
+    A non-blank line that is not a JSON object with a type yields None: a
+    damaged entry could be the current turn's boundary, so no caller takes it
+    for anything else.
     """
     with open(path, "rb") as handle:
         handle.seek(0, os.SEEK_END)
@@ -190,51 +191,79 @@ def transcript_tail(path):
             yield parse_entry(rest)
 
 
-def entry_text(entry):
-    """Return an entry's text content across both harness shapes."""
-    content = entry.get("content")
-    if content is None:
-        content = (entry.get("message") or {}).get("content")
-    if isinstance(content, list):
-        if any(isinstance(b, dict) and b.get("type") == "tool_result" for b in content):
-            return None
-        content = " ".join(b.get("text", "") for b in content if isinstance(b, dict))
-    return content if isinstance(content, str) else None
+def user_text(content):
+    """Return a Claude user entry's text, "" for tool results, None when its content is malformed."""
+    if isinstance(content, str):
+        return content or None
+    if not isinstance(content, list) or not content:
+        return None
+    if not all(isinstance(b, dict) and b.get("type") in ("text", "image", "document", "tool_result") for b in content):
+        return None
+    if any(b["type"] == "tool_result" for b in content):
+        return ""
+    texts = [b.get("text") if b["type"] == "text" else f"({b['type']})" for b in content]
+    return " ".join(texts) if all(isinstance(t, str) for t in texts) else None
 
 
-def turn_start(harness, entry):
-    """Classify an entry that starts a model turn as "feedback" or "other".
+def entry_role(harness, entry, stamp):
+    """Say what an entry is to the continuation stamped with stamp.
 
-    Only the harness's own record of a blocking Stop hook counts as feedback:
-    a meta user entry starting with the prefix on Claude, a SYSTEM_MESSAGE on
-    agy. A captain message never qualifies, even if it quotes the feedback.
-    Entries that do not start a turn return None.
+    "mine"     the harness's own record of the Stop hook feedback carrying stamp
+    "hook"     another Stop hook feedback: a wake, or a hook that blocked the same stop
+    "input"    other new input: a captain message, an interruption, a notification
+    "output"   the model's own output
+    "damaged"  an entry whose role its malformed content hides
+    None       anything else: tool results, skill bodies, compaction summaries, bookkeeping
+    A captain message never qualifies as feedback, even if it quotes the stamp.
     """
-    if harness == "claude":
-        if entry.get("type") != "user":
+    if entry is None:
+        return "damaged"
+    kind = entry["type"]
+    if harness == "agy":
+        if kind == "PLANNER_RESPONSE":
+            return "output"
+        if kind not in ("USER_INPUT", "SYSTEM_MESSAGE"):
             return None
-        text = entry_text(entry)
-        if text is None:
-            return None
-        meta = entry.get("isMeta") is True
-        return "feedback" if meta and text.startswith(FEEDBACK_PREFIX[harness]) else "other"
-    kind = entry.get("type")
-    if kind == "SYSTEM_MESSAGE":
-        return "feedback" if FEEDBACK_PREFIX[harness] in (entry_text(entry) or "") else "other"
-    return "other" if kind == "USER_INPUT" else None
+        text = entry.get("content")
+        if not isinstance(text, str) or not text:
+            return "damaged"
+        if kind == "USER_INPUT" or FEEDBACK_PREFIX[harness] not in text:
+            return "input"
+        return "mine" if stamp in text else "hook"
+    if kind != "user":
+        return "output" if kind == "assistant" else None
+    message = entry.get("message")
+    text = user_text(message.get("content")) if isinstance(message, dict) else None
+    if text is None:
+        return "damaged"
+    if not text or entry.get("isCompactSummary") is True:
+        return None
+    if entry.get("isMeta") is not True:
+        return "input"
+    if not text.startswith(FEEDBACK_PREFIX[harness]):
+        return None
+    return "mine" if stamp in text else "hook"
 
 
 def is_continuation(harness, transcript, nonce):
-    """"yes" when the newest turn start is Stop hook feedback stamped with nonce,
-    "unknown" when a damaged entry is reached first, otherwise "no"."""
+    """Say whether the turn now ending is the continuation stamped with nonce.
+
+    "no" rests on two things read intact: this check's own feedback, and new
+    input after it. Whatever else the transcript holds or lost, a correction
+    alone can therefore never lead to another one. Hooks that block the same
+    stop record their feedback side by side, so another hook's feedback is new
+    input only once the model has answered in between.
+    """
     stamp = f"CAPTAIN ASK CHECK [{nonce}]"
+    later = hook = damaged = False
     for entry in transcript_tail(transcript):
-        if entry is None:
-            return "unknown"
-        kind = turn_start(harness, entry)
-        if kind is not None:
-            return "yes" if kind == "feedback" and stamp in (entry_text(entry) or "") else "no"
-    return "no"
+        role = entry_role(harness, entry, stamp)
+        if role == "mine":
+            return "no" if later else "unknown" if damaged else "yes"
+        later = later or role == "input" or (role == "output" and hook)
+        hook = hook or role == "hook"
+        damaged = damaged or role == "damaged"
+    return "unknown"
 
 
 def agy_last_reply(transcript):
@@ -249,7 +278,8 @@ def agy_last_reply(transcript):
             return ""
         kind = entry.get("type")
         if kind == "PLANNER_RESPONSE":
-            return entry_text(entry) or ""
+            text = entry.get("content")
+            return text if isinstance(text, str) else ""
         if kind in ("USER_INPUT", "SYSTEM_MESSAGE"):
             return ""
     return ""

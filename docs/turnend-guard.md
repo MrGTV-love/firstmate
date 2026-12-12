@@ -617,15 +617,16 @@ A genuine ask whose options are all plausible gets exactly `Ask stands.`, so a s
 
 The check runs after publication because no supported harness exposes final text before it is shown, so the captain sees the ask followed at once by its correction or confirmation rather than a menu left waiting.
 Each forced continuation records one `deny` event under guard `captain-ask-check`, rule `captain-ask-continuation`.
-A per-session marker, `state/.captain-ask-continuation-<session>`, is consumed only by the turn end of the continuation it forced.
-The reason carries a fresh nonce (8 random bytes as 16 lowercase hex characters) that the marker holds, and the marker is consumed only when the newest turn-starting entry of the session transcript is the harness's Stop hook feedback carrying that nonce.
-A marker found on any other turn end belongs to an interrupted continuation, so it is removed and that turn is checked normally, whether a captain message or a hook-driven wake started it.
-Only a marker and a transcript that both read cleanly and show another turn start make the marker stale; an unreadable or malformed marker (anything but those 16 characters, a truncated nonce included), or a failed transcript read, cannot tell, so the check declines rather than force another continuation.
+The reason carries a fresh nonce (8 random bytes as 16 lowercase hex characters), and a per-session marker, `state/.captain-ask-continuation-<session>`, holds it.
+The next turn end removes the marker, and checks that turn only when the transcript shows the harness's Stop hook feedback carrying the nonce and, after it, new input to the session: that turn is then known to follow an interrupted continuation.
+New input is a captain message, an interruption, a notification, or another hook's feedback once the model has answered in between; a tool result, a skill body, a compaction summary, and the feedback of another hook that blocked the same stop are not.
+In every other case the check declines: at the forced continuation's own turn end, and whenever the marker, the feedback, or the only entries after it are missing, damaged, or unreadable.
+A correction alone can therefore never lead to another one, whatever the marker or the transcript lost; the cost is that a turn after such a loss can end with an unchecked ask.
 A payload without a readable transcript cannot bound a continuation, so the check stands down for it.
 Scope is the supervisor-scope primary of `fm_supervisor_hook_active`: task workers (`FM_TASK_ID`), non-supervisor sessions, and child worktrees are not checked.
 A missing `jq` or `python3`, unreadable text, and an unwritable marker mean the check declines to force a continuation; the guard's own supervision, lock, and park decisions then run unchanged.
 A forced continuation defers those decisions by that one continuation, and they run unchanged at its turn end.
-The check also runs under a measured time limit (`ASK_CHECK_TIMEOUT_SECS` in `bin/fm-captain-ask-hook.sh`, with its measurement beside it), so a stalled transcript or marker read declines the same way instead of holding up those decisions.
+The check also runs under a measured time limit (`ASK_CHECK_TIMEOUT_SECS` in `bin/fm-captain-ask-hook.sh`, with its measurement beside it), so a stalled transcript or marker read declines the same way instead of holding up those decisions, and a stopped check leaves no marker.
 
 | Harness | Text source and placement | Rendering |
 | --- | --- | --- |
@@ -633,7 +634,8 @@ The check also runs under a measured time limit (`ASK_CHECK_TIMEOUT_SECS` in `bi
 | agy | The newest `PLANNER_RESPONSE` in the payload's `transcriptPath`, keyed by `conversationId`, in `bin/fm-turnend-guard-agy.sh` before any lock, away-mode, or park decision; at or past the loop ceiling the ceiling decisions still run and carry the ask, so the ceiling notice goes out with it and a stop becomes its one continuation, which settles at its own turn end. | `{"decision":"continue","reason":...}`. |
 
 Both transcript shapes are observed formats, verified live: Claude Code 2.1.346 records a blocking Stop hook's stderr as a `user` entry starting `Stop hook feedback:`, and agy 1.5.29 records the reply as a `PLANNER_RESPONSE` before its Stop hook runs and a continue reason as a `SYSTEM_MESSAGE` containing `Stop hook blocked termination:`.
-A changed transcript shape reads either as no reply, so the check stands down, or as a stale marker, so the turn is checked once more.
+When several Stop hooks block the same stop, each harness records their feedback as separate adjacent entries, in either order.
+A changed transcript shape reads as no reply or as missing feedback, so the check stands down.
 Every other harness is not covered, because its turn-end adapter does not supply final text.
 
 ## Compatibility limits

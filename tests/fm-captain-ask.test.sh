@@ -174,16 +174,20 @@ test_claude_stop_forces_one_correction_per_ask_on_every_turn() {
   transcript_append "$tr" user "status?"
   claude_stop "$dir" sess-1 "$tr" "$(reply_with_closing "$RED_CLOSE_OUT")"
   expect_code 2 "$?" "a new captain turn must be checked"
+  transcript_append "$tr" feedback "$(cat "$ERR_FILE")"
   transcript_append "$tr" user "keep going"
   claude_stop "$dir" sess-1 "$tr" "$(reply_with_closing "$RED_FIX_OFFER")"
   status=$?
   expect_code 2 "$status" "a stale marker from an interrupted continuation must not exempt a captain turn's ask"
   assert_contains "$(cat "$ERR_FILE")" "$RED_FIX_OFFER" "the later ask must be the one quoted"
   # The captain pastes the displayed feedback, nonce included: still checked.
+  transcript_append "$tr" feedback "$(cat "$ERR_FILE")"
   transcript_append "$tr" user "why did I get this? $(sed -n 1p "$ERR_FILE") Stop hook feedback: $(cat "$ERR_FILE")"
   claude_stop "$dir" sess-1 "$tr" "$(reply_with_closing "$RED_MERGE_STAMP")"
   expect_code 2 "$?" "a captain message quoting the stamped feedback must not pass as the continuation"
-  # Interrupted again, then a hook-driven wake turn with its own feedback: checked.
+  # Interrupted mid-reply, then a hook-driven wake turn with its own feedback: checked.
+  transcript_append "$tr" feedback "$(cat "$ERR_FILE")"
+  transcript_append "$tr" assistant "Checking whether"
   transcript_append "$tr" feedback "watcher wake: signal: state/task1.status"
   claude_stop "$dir" sess-1 "$tr" "$(reply_with_closing "$RED_EXIT_MENU")"
   expect_code 2 "$?" "a hook-driven turn after an interrupted continuation must still be checked"
@@ -256,6 +260,97 @@ test_damaged_transcript_entries_never_imply_a_turn_boundary() {
   pass "captain ask check: a damaged transcript entry never implies a turn boundary, on either harness"
 }
 
+test_only_new_input_after_the_intact_feedback_makes_a_marker_stale() {
+  python3 -I - "$CHECK" "$TMP_ROOT/class.jsonl" <<'PY' || fail "the continuation read must answer no only for new input after the marker's own intact feedback"
+"""The class rule, on both harnesses' recorded entry shapes: "no", the one answer that lets a turn be
+checked again, needs the marker's own feedback intact and new input after it. Damage anywhere in the
+forced continuation - a lost line, a torn line, a lost or retyped field - never yields it."""
+import copy, importlib.util, json, sys
+spec = importlib.util.spec_from_file_location("check", sys.argv[1])
+check = importlib.util.module_from_spec(spec); spec.loader.exec_module(check)
+path, nonce, other = sys.argv[2], "0a1b2c3d4e5f6789", "fedcba9876543210"
+stamp = f"CAPTAIN ASK CHECK [{nonce}] - reason"
+bad = []
+def user(content, **extra): return {"type": "user", "promptId": "p1", "message": {"role": "user", "content": content}, **extra}
+def said(*blocks): return {"type": "assistant", "message": {"role": "assistant", "content": list(blocks)}}
+def text(t): return {"type": "text", "text": t}
+def agy(kind, content): return {"step_index": 0, "source": "x", "type": kind, "status": "DONE", "content": content}
+def hook(t): return user("Stop hook feedback:\n[guard]: " + t, isMeta=True)
+def stopped(t): return agy("SYSTEM_MESSAGE", f"The following is a <SYSTEM_MESSAGE>\nStop hook blocked termination: {t}\n</SYSTEM_MESSAGE>")
+ask = "Say keep running or cancel and close."
+before = {"claude": [user("status?"), said(text(ask))], "agy": [agy("USER_INPUT", "status?"), agy("PLANNER_RESPONSE", ask)]}
+# One forced continuation as each harness records it: a second Stop hook's feedback beside this check's,
+# a tool call with its result, a skill body and a compaction summary, then the reply.
+run = {
+    "claude": [hook(stamp), hook("another Stop hook"), said({"type": "tool_use", "id": "t", "name": "Skill", "input": {}}),
+               user([{"type": "tool_result", "tool_use_id": "t", "content": "ok"}]),
+               user([text("Base directory for this skill: /x")], isMeta=True),
+               user("This session is being continued from a previous conversation", isCompactSummary=True), said(text(ask))],
+    "agy": [stopped(stamp), stopped("another Stop hook"), agy("GENERIC", "tool output"), agy("CHECKPOINT", "summary"), agy("PLANNER_RESPONSE", ask)],
+}
+def answer(harness, lines):
+    with open(path, "w", encoding="utf-8") as out:
+        out.write("".join((l if isinstance(l, str) else json.dumps(l)) + "\n" for l in lines))
+    try: return check.is_continuation(harness, path, nonce)
+    except Exception: return ""  # main() prints nothing then, and the hook declines
+def expect(want, harness, lines, label):
+    got = answer(harness, lines)
+    if not (got == want if want != "declines" else got != "no"): bad.append(f"{harness}: {label}: wanted {want}, got {got!r}")
+def fields(node, at=()):
+    items = node.items() if isinstance(node, dict) else enumerate(node) if isinstance(node, list) else ()
+    for key, value in items:
+        yield at + (key,)
+        yield from fields(value, at + (key,))
+def edited(entry, at, *value):
+    entry = copy.deepcopy(entry); node = entry
+    for key in at[:-1]: node = node[key]
+    if value: node[at[-1]] = value[0]
+    else: del node[at[-1]]
+    return entry
+mutations = 0
+for h in ("claude", "agy"):
+    expect("yes", h, before[h] + run[h], "the forced continuation's own turn end")
+    expect("yes", h, before[h] + [run[h][1], run[h][0]] + run[h][2:], "another Stop hook's feedback recorded first")
+    expect("declines", h, before[h], "a transcript without the marker's feedback")
+    for i, entry in enumerate(run[h]):
+        head, tail = before[h] + run[h][:i], run[h][i + 1:]
+        line = json.dumps(entry)
+        cases = [("lost", []), ("not an object", ["[]"]), ("empty object", ["{}"])]
+        cases += [(f"torn at {cut}", [line[:cut]]) for cut in range(1, len(line), 7)]
+        for at in fields(entry):
+            # Without its flag a skill body or a compaction summary is byte for byte a captain message.
+            if at[-1] in ("isMeta", "isCompactSummary") and i: continue
+            cases.append((f"without {at}", [edited(entry, at)]))
+            cases += [(f"{at} = {v!r}", [edited(entry, at, v)]) for v in (None, 0, "", [], {}, [0], [{}])]
+        if i == 0:
+            cases += [("stamp cut", [json.loads(line.replace(nonce + "]", nonce[:9]))]), ("stamp altered", [json.loads(line.replace(nonce, other))])]
+        for label, lines in cases:
+            mutations += 1
+            expect("declines", h, head + lines + tail, f"entry {i} {label}")
+# Every recorded way a later turn starts is still stale, also after an earlier continuation's leftovers.
+later = {
+    "claude": {"a captain message": [user("keep going")], "a captain message in blocks": [user([text("keep going")])],
+               "an image-only message": [user([{"type": "image", "source": {}}])], "an interruption": [user([text("[Request interrupted by user]")])],
+               "a quoted stamp": [user("Stop hook feedback: " + stamp)], "a task notification": [user("<task-notification>done</task-notification>")],
+               "a hook-driven wake": [said(text("Checking")), hook("watcher wake: signal")],
+               "a message after a torn line": ['{"type":"user","mess', user("keep going")]},
+    "agy": {"a captain message": [agy("USER_INPUT", "keep going")], "a quoted stamp": [agy("USER_INPUT", "Stop hook blocked termination: " + stamp)],
+            "a wake": [agy("SYSTEM_MESSAGE", "<SYSTEM_MESSAGE>\nTask finished\n</SYSTEM_MESSAGE>")],
+            "a hook-driven wake": [agy("PLANNER_RESPONSE", "Checking"), stopped("signal: state/task1.status")],
+            "a message after a torn line": ['{"type":"USER_INP', agy("USER_INPUT", "keep going")]},
+}
+for h, starts in later.items():
+    reply = run[h][-1]
+    for label, entries in starts.items():
+        expect("no", h, before[h] + [run[h][0]] + entries + [reply], label)
+        expect("no", h, before[h] + run[h][:-1] + entries + [reply], label + " after a longer continuation")
+if mutations < 500: bad.append(f"only {mutations} damaged continuations were tried")
+for line in bad[:12] + ([f"... {len(bad)} in all"] if len(bad) > 12 else []): print(line)
+sys.exit(bool(bad))
+PY
+  pass "captain ask check: only new input after the marker's own intact feedback makes it stale, on either harness"
+}
+
 test_claude_stop_leaves_outcomes_workers_and_child_worktrees_alone() {
   local dir tr out wt
   dir=$(install_home "$TMP_ROOT/claude-clean")
@@ -321,15 +416,20 @@ test_agy_stop_reads_the_transcript_reply_and_continues_once() {
   agy_append "$tr" PLANNER_RESPONSE "$(reply_with_closing "$RED_CLOSE_OUT")"
   out=$(agy_stop "$dir" conv-1 "$tr" 0)
   assert_contains "$(agy_reason "$out")" "$(printf '%s' "$RED_CLOSE_OUT" | cut -c1-40)" "a new agy ask must be checked"
+  agy_append "$tr" SYSTEM_MESSAGE "Stop hook blocked termination: $(agy_reason "$out")"
   agy_append "$tr" USER_INPUT "keep going"
   agy_append "$tr" PLANNER_RESPONSE "$(reply_with_closing "$RED_FIX_OFFER")"
   out=$(agy_stop "$dir" conv-1 "$tr" 1)
   assert_contains "$(agy_reason "$out")" "$RED_FIX_OFFER" "a captain turn after an interrupted continuation must be checked, even at an equal executionNum"
   # The captain quotes the stamped reason in a message: still checked.
+  agy_append "$tr" SYSTEM_MESSAGE "Stop hook blocked termination: $(agy_reason "$out")"
   agy_append "$tr" USER_INPUT "Stop hook blocked termination: $(agy_reason "$out")"
   agy_append "$tr" PLANNER_RESPONSE "$(reply_with_closing "$RED_MERGE_STAMP")"
-  assert_contains "$(agy_reason "$(agy_stop "$dir" conv-1 "$tr" 2)")" "$RED_MERGE_STAMP" "a captain message quoting the stamp must not pass as the agy continuation"
-  # Interrupted again, then a hook-driven wake (its own Stop hook message): checked.
+  out=$(agy_stop "$dir" conv-1 "$tr" 2)
+  assert_contains "$(agy_reason "$out")" "$RED_MERGE_STAMP" "a captain message quoting the stamp must not pass as the agy continuation"
+  # Interrupted mid-reply, then a hook-driven wake (its own Stop hook message): checked.
+  agy_append "$tr" SYSTEM_MESSAGE "Stop hook blocked termination: $(agy_reason "$out")"
+  agy_append "$tr" PLANNER_RESPONSE "Checking whether"
   agy_append "$tr" SYSTEM_MESSAGE "Stop hook blocked termination: signal: state/task1.status"
   agy_append "$tr" PLANNER_RESPONSE "$(reply_with_closing "$RED_EXIT_MENU")"
   out=$(agy_stop "$dir" conv-1 "$tr" 2)
@@ -374,7 +474,10 @@ test_a_binding_read_failure_declines_and_never_forces_another_continuation() {
   marker="$dir/state/.captain-ask-continuation-sess-b"
   transcript_append "$tr" user "status?"
   transcript_append "$tr" assistant "$(reply_with_closing "$RED_SAY_MENU")"
-  # Control: a readable marker whose transcript shows another turn start is stale, and the turn is checked.
+  # Control: the marker's own feedback followed by a captain message is stale, and the turn is checked.
+  transcript_append "$tr" feedback "CAPTAIN ASK CHECK [0a1b2c3d4e5f6789] - reason"
+  transcript_append "$tr" user "keep going"
+  transcript_append "$tr" assistant "$(reply_with_closing "$RED_SAY_MENU")"
   assert_equals "no" "$(python3 -I "$CHECK" --continuation claude "$tr" 0a1b2c3d4e5f6789)" "a known other turn start must answer no"
   printf '0a1b2c3d4e5f6789\n' > "$marker"
   claude_stop_payload_only "$dir" sess-b "$tr" "$(reply_with_closing "$RED_SAY_MENU")"
@@ -490,21 +593,22 @@ test_stalled_check_is_stopped_and_the_guards_still_decide() {
   [ -z "$(agy_reason "$(agy_stop "$dir" conv-1 "$dir/agy.jsonl" 0)")" ] || fail "a stalled agy check must decline, not force a continuation"
   [ -e "$dir/lock-decision-reached" ] || fail "the agy guard must reach its lock decision after a stalled check"
   ! pgrep -f "$dir/bin/fm-captain-ask-check.py" >/dev/null 2>&1 || fail "a stopped check must leave no process behind"
-  # A stall after the marker is written: the guard still decides, and the
-  # marker left behind never exempts the next captain turn.
+  # A stall once an ask is found: the guard still decides, and the stopped
+  # check leaves no marker, so the next captain turn is checked.
   cp "$ROOT/bin/fm-captain-ask-check.py" "$dir/bin/fm-captain-ask-check.py"
   cp "$ROOT/bin/fm-guard-event.sh" "$dir/bin/fm-guard-event-real.sh"
   printf '#!/usr/bin/env bash\n[ "${1:-}" != captain-ask-check ] || while :; do sleep 3600; done\nexec "$(dirname "$0")/fm-guard-event-real.sh" "$@"\n' > "$dir/bin/fm-guard-event.sh"
   transcript_append "$tr" user "and now?"
   claude_stop "$dir" sess-2 "$tr" "$(reply_with_closing "$RED_SAY_MENU")" PATH="$BLIND_PATH"
-  expect_code 2 "$?" "a stall after the marker write must leave the supervision block in force"
+  expect_code 2 "$?" "a stall after an ask is found must leave the supervision block in force"
   assert_contains "$(cat "$ERR_FILE")" "watcher supervision" "the block after that stall must be the supervision verdict"
-  [ -e "$dir/state/.captain-ask-continuation-sess-2" ] || fail "the stall after the marker write must leave the marker"
+  [ -e "$dir/state/.captain-ask-continuation-sess-2.new" ] || fail "the fixture must stall once the ask is found"
+  [ ! -e "$dir/state/.captain-ask-continuation-sess-2" ] || fail "a stopped check must leave no marker"
   cp "$ROOT/bin/fm-guard-event.sh" "$ROOT/bin/fm-captain-ask-hook.sh" "$dir/bin/"
   transcript_append "$tr" user "status?"
   claude_stop "$dir" sess-2 "$tr" "$(reply_with_closing "$RED_SAY_MENU")"
   expect_code 2 "$?" "the next captain turn must be checked normally"
-  assert_contains "$(cat "$ERR_FILE")" "CAPTAIN ASK CHECK [" "a stale marker must not exempt the next captain turn"
+  assert_contains "$(cat "$ERR_FILE")" "CAPTAIN ASK CHECK [" "a stopped check must not exempt the next captain turn"
   pass "captain ask check: a stalled check is stopped and the claude and agy guards still make their own decisions"
 }
 
@@ -518,5 +622,6 @@ fm_test_run_cases \
   test_stalled_check_is_stopped_and_the_guards_still_decide \
   test_failing_jq_or_python3_declines_and_the_guard_still_decides \
   test_damaged_transcript_entries_never_imply_a_turn_boundary \
+  test_only_new_input_after_the_intact_feedback_makes_a_marker_stale \
   test_a_binding_read_failure_declines_and_never_forces_another_continuation \
   -- "$@"

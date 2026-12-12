@@ -15,20 +15,19 @@
 #             transcriptPath (bin/fm-turnend-guard-agy.sh continues the turn).
 #
 # One continuation per ask: the reason carries a fresh nonce, and a
-# per-session marker under the state directory holds it. Only the turn end of
-# the continuation that reason forced consumes the marker: there the newest
-# turn-starting transcript entry is the harness's Stop hook feedback carrying
-# the nonce. Any other turn end - a captain message, or a hook-driven wake after
-# an interrupted continuation - finds the marker stale, removes it, and is
-# checked normally. Only a readable marker and a transcript read that shows
-# another turn start make it stale: a failed or malformed read cannot tell, so
-# the check declines rather than force another continuation. A payload without a
-# readable transcript cannot bound a continuation, so the check stands down for it.
+# per-session marker under the state directory holds it. The next turn end
+# removes the marker, and is checked again only when the transcript shows the
+# harness's Stop hook feedback carrying the nonce and, after it, new input - a
+# captain message, or a hook-driven wake after an interrupted continuation. In
+# every other case - the forced continuation's own turn end, or a marker or
+# transcript that is damaged, incomplete or unreadable - the check declines, so
+# a correction alone never leads to another one. A payload without a readable
+# transcript cannot bound a continuation, so the check stands down for it.
 # Exit status is always 0. Any missing tool, unreadable input or unwritable
 # marker prints nothing: the check declines to force a continuation, and the
 # calling guard's own decisions run unchanged. A check stopped by its time limit
-# declines the same way, so a stalled file read never holds up those decisions;
-# a marker it left behind is stale, and the next turn end is checked normally.
+# declines the same way and leaves no marker, so a stalled file read never holds
+# up those decisions and the next turn end is checked normally.
 set -u
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -75,15 +74,12 @@ MARKER="$STATE/.captain-ask-continuation-$SESSION"
 if [ -e "$MARKER" ]; then
   MARKED=$(cat "$MARKER" 2>/dev/null) || MARKED=
   rm -f "$MARKER" 2>/dev/null || exit 0
-  # An unreadable or malformed marker - anything but the 16 lowercase hex
-  # characters this hook writes, a truncated nonce included - cannot bind this
-  # turn end to a known other turn, so the check declines.
+  # A marker other than the 16 lowercase hex characters this hook writes names
+  # no feedback, so the check declines.
   case "$MARKED" in ''|*[!0-9a-f]*) exit 0 ;; esac
   [ "${#MARKED}" -eq 16 ] || exit 0
-  # Only "no" - the newest turn start is known to be another turn - makes the
-  # marker stale. "yes" is the forced continuation's own turn end; "unknown" (a
-  # damaged entry hides the boundary) and no answer (the read failed) cannot
-  # tell; each declines rather than force another continuation.
+  # Only "no" - this marker's own feedback is there and new input follows it -
+  # shows a later turn. "yes", "unknown" and no answer each decline.
   [ "$(python3 -I "$CHECK" --continuation "$HARNESS" "$TRANSCRIPT" "$MARKED" 2>/dev/null)" = no ] || exit 0
   # The marker is stale, so this turn is checked normally below.
 fi
@@ -100,9 +96,11 @@ fi
 [ -n "$REASON" ] || exit 0
 
 # Without a marker the continuation's own turn end would be checked again, so an
-# unwritable marker proves no loop bound and the check stands down.
-printf '%s\n' "$NONCE" > "$MARKER" 2>/dev/null || exit 0
+# unwritable marker proves no loop bound and the check stands down. The marker
+# moves into place last, so a check stopped at its time limit leaves none.
+printf '%s\n' "$NONCE" > "$MARKER.new" 2>/dev/null || exit 0
 "$SCRIPT_DIR/fm-guard-event.sh" captain-ask-check deny --rule captain-ask-continuation \
   --session "$SESSION" >/dev/null 2>&1 || true
+mv -f "$MARKER.new" "$MARKER" 2>/dev/null || exit 0
 printf '%s\n' "$REASON"
 exit 0

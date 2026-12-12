@@ -227,7 +227,7 @@ run_agy_stop() {
 test_turnend_guard_agy_park_is_unchanged_by_the_captain_ask_check() {
   local dir tr payload out reason ask
   ask=$'Captain, 1 of 10 is in.\n\nWould you like me to cancel the monitor or keep it running?'
-  for variant in settled stalled after-marker; do
+  for variant in settled stalled after-ask; do
     dir=$(make_primary_dir "$TMP_ROOT/stop-ask-$variant")
     cp "$ROOT/bin/fm-captain-ask-hook.sh" "$ROOT/bin/fm-captain-ask-check.py" "$dir/bin/"
     : > "$dir/state/task1.meta"
@@ -238,7 +238,7 @@ test_turnend_guard_agy_park_is_unchanged_by_the_captain_ask_check() {
     case "$variant" in
       stalled)
         printf 'import time\nwhile True:\n    time.sleep(3600)\n' > "$dir/bin/fm-captain-ask-check.py" ;;
-      after-marker)
+      after-ask)
         cp "$ROOT/bin/fm-guard-event.sh" "$dir/bin/fm-guard-event-real.sh"
         printf '#!/usr/bin/env bash\n[ "${1:-}" != captain-ask-check ] || while :; do sleep 3600; done\nexec "$(dirname "$0")/fm-guard-event-real.sh" "$@"\n' > "$dir/bin/fm-guard-event.sh" ;;
     esac
@@ -258,18 +258,19 @@ test_turnend_guard_agy_park_is_unchanged_by_the_captain_ask_check() {
     case "$reason" in *"CAPTAIN ASK CHECK"*) fail "$variant: the park turn carried an ask reason" ;; esac
     [ -e "$dir/state/arm-ran" ] || fail "$variant: the guard must still park"
     ! pgrep -f "$dir/bin/fm-captain-ask-check.py" >/dev/null 2>&1 || fail "$variant: a checker process was left behind"
-    if [ "$variant" = after-marker ]; then
-      [ -e "$dir/state/.captain-ask-continuation-c-1" ] || fail "the stall after the marker write must leave the marker"
-      # The next captain turn finds that marker stale and is checked normally.
+    if [ "$variant" = after-ask ]; then
+      [ -e "$dir/state/.captain-ask-continuation-c-1.new" ] || fail "the fixture must stall once the ask is found"
+      # A stopped check leaves no marker, so the next captain turn is checked normally.
+      [ ! -e "$dir/state/.captain-ask-continuation-c-1" ] || fail "a stopped check must leave no marker"
       cp "$ROOT/bin/fm-guard-event.sh" "$ROOT/bin/fm-captain-ask-hook.sh" "$dir/bin/"
       rm -f "$dir/state/arm-ran"
       jq -cn '{type:"USER_INPUT",content:"status?"}' >> "$tr"
       jq -cn --arg t "$ask" '{type:"PLANNER_RESPONSE",content:$t}' >> "$tr"
       reason=$(run_agy_stop "$dir" "$payload" | jq -r '.reason // empty' 2>/dev/null)
-      assert_contains "$reason" "CAPTAIN ASK CHECK [" "the turn after a stale marker must be checked normally"
+      assert_contains "$reason" "CAPTAIN ASK CHECK [" "the turn after a stopped check must be checked normally"
     fi
   done
-  pass "fm-turnend-guard-agy: the park decision is unchanged when the ask check settles, stalls, or stalls after its marker"
+  pass "fm-turnend-guard-agy: the park decision is unchanged when the ask check settles, stalls, or stalls once an ask is found"
 }
 
 test_turnend_guard_agy_actionable_wake_followup() {
