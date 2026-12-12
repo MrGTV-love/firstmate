@@ -350,6 +350,7 @@ test_c11_prepush_hook_override_and_layer_b_merge_review() {
   local rc=0 out=''
   out=$(git -C "$work" push origin bad_push 2>&1) || rc=$?
   [ "$rc" -ne 0 ] || fail "C11 installed fm-prepush-hook must block 801L push"
+  assert_contains "$out" "SIZE_RATCHET REFUSED" "C11 hook push block must emit size-ratchet refusal"
   ! git -C "$bare" show-ref --verify --quiet refs/heads/bad_push || fail "C11 remote ref advanced on hook block"
   FM_ALLOW_UNCHECKED_PUSH=1 git -C "$work" push -q origin bad_push || fail "C11 override must permit emergency push"
   local rc_ci=0
@@ -358,7 +359,9 @@ test_c11_prepush_hook_override_and_layer_b_merge_review() {
 
   # 2. Layer B verification of untouched existing bin/fm-pr-merge.sh: authorized checker-tamper PR still needs CV-01 PASS
   local mcase; mcase=$(make_case c11_layerb)
-  mkdir -p "$mcase/wt/bin" "$mcase/wt/docs/guards"
+  rm -f "$mcase/fakebin/git"
+  gitg "$mcase/wt" checkout -q main
+  mkdir -p "$mcase/wt/bin" "$mcase/wt/docs/guards" "$mcase/home/data/task-x1"
   cp "$ROOT/bin/fm-size-ratchet.py" "$ROOT/bin/fm_size_ratchet_baseline.py" "$mcase/wt/bin/"
   printf '{"guards":[]}\n' > "$mcase/wt/docs/guards/registry.json"
   gitg "$mcase/wt" add . && gitg "$mcase/wt" commit -q -m init_fm
@@ -370,34 +373,58 @@ test_c11_prepush_hook_override_and_layer_b_merge_review() {
   gitg "$mcase/wt" commit -q -am "tamper authorized checker"
   gitg "$mcase/wt" update-ref refs/remotes/origin/fm/fixture "$(gitg "$mcase/wt" rev-parse HEAD)"
   local th; th=$(gitg "$mcase/wt" rev-parse HEAD)
-  cat > "$mcase/home/data/contract.md" <<'MD'
+  add_gh_mocks "$mcase" "$th"
+  : > "$mcase/explicit-review"
+  cat > "$mcase/home/data/task-x1/contract.md" <<'MD'
 # Acceptance contract
 - Scope: `bin/fm-size-ratchet.py`
 MD
-  local csha; csha=$(shasum -a 256 "$mcase/home/data/contract.md" | awk '{print $1}')
+  printf '# Standard plan\n' > "$mcase/home/data/task-x1/case-plan.md"
+  local csha; csha=$(shasum -a 256 "$mcase/home/data/task-x1/contract.md" | awk '{print $1}')
   fm_write_meta "$mcase/state/task-x1.meta" \
-    "window=fm-task-x1" "worktree=$mcase/wt" "project=$mcase/project" "kind=ship" \
-    "branch=fm/fixture" "mode=direct-PR" "yolo=on" "contract=$mcase/home/data/contract.md@$csha"
+    "window=fm-task-x1" "worktree=$mcase/wt" "project=$mcase/project" "kind=ship" "model=gpt-5.1-codex" \
+    "branch=fm/fixture" "mode=direct-PR" "yolo=on" "guard_design_scope=standard" "contract=$mcase/home/data/task-x1/contract.md@$csha"
   local url="https://github.com/example/repo/pull/99"
-  printf '%s\n' "state=OPEN" "isDraft=false" "mergeStateStatus=CLEAN" "baseRefName=main" "headRefOid=$th" "baseRefOid=$(cat "$mcase/github-base")" > "$mcase/github-view"
-  # Mock gh view + merge without any recorded PASS review
-  cat > "$mcase/fakebin/gh" <<'SH'
-#!/usr/bin/env bash
-printf '%s\n' "$*" >> "${FM_GH_LOG}"
-case "$1 $2" in
-  "pr view")
-    python3 -c 'import json,sys; d={}; [d.__setitem__(*l.split("=",1)) for l in open(sys.argv[1]).read().splitlines() if "=" in l]; print(json.dumps({"state":d["state"],"isDraft":False,"mergeStateStatus":d["mergeStateStatus"],"baseRefName":d["baseRefName"],"headRefOid":d["headRefOid"],"baseRefOid":d["baseRefOid"],"headRepositoryOwner":{"login":"example"},"statusCheckRollup":[{"context":"ci","status":"COMPLETED","conclusion":"SUCCESS"}]}))' "${FM_GH_VIEW}"
-    exit 0 ;;
-esac
-exit 0
-SH
-  chmod +x "$mcase/fakebin/gh"
+  mkdir -p "$mcase/snap/state" "$mcase/snap/home"
+  cp -a "$mcase/state/." "$mcase/snap/state/"
+  cp -a "$mcase/home/." "$mcase/snap/home/"
+
+  # 2a. Unreviewed authorized checker-tamper must reach require_recorded_review and refuse specifically for missing review
   rc=0
-  FM_GH_LOG="$mcase/gh.log" FM_GH_VIEW="$mcase/github-view" FM_HOME="$mcase/home" FM_STATE_OVERRIDE="$mcase/state" \
-    FM_DATA_OVERRIDE="$mcase/home/data" FM_CONFIG_OVERRIDE="$mcase/home/config" PATH="$mcase/fakebin:$BASE_PATH" \
-    "$PR_MERGE" task-x1 "$url" >/dev/null 2>&1 || rc=$?
+  run_pr_merge "$mcase" task-x1 "$url" >"$mcase/out1" 2>"$mcase/err1" || rc=$?
   [ "$rc" -ne 0 ] || fail "C11 non-repair-lane fm-pr-merge.sh must refuse authorized checker-tamper PR lacking CV-01 PASS"
   ! grep -q '^pr merge ' "$mcase/gh.log" || fail "C11 merged without independent recorded review"
+  assert_contains "$(cat "$mcase/err1")" "fm-review-record.py" "C11 unreviewed refusal must come from require_recorded_review: $(cat "$mcase/err1")"
+
+  # 2b. With a recorded cross-family PASS, the exact same fixture clears mergeability, review, and scope gates to gh pr merge
+  : > "$mcase/gh.log"
+  record_review "$mcase" "$url" "$th" --author-groups '{"ship":["gpt-5.1-codex"]}' >/dev/null || fail "C11 record cross-family PASS"
+  rc=0
+  run_pr_merge "$mcase" task-x1 "$url" >"$mcase/out2" 2>"$mcase/err2" || rc=$?
+  [ "$rc" -eq 0 ] || fail "C11 recorded cross-family PASS should merge (rc=$rc): $(cat "$mcase/err2")"
+  assert_logged_gh_merge "$mcase" 99 example/repo --squash
+
+  # 2c. Counterfactual: disabling require_recorded_review lets the exact unreviewed fixture reach gh pr merge
+  rm -rf "${mcase:?}/state" "${mcase:?}/home"; mkdir -p "$mcase/state" "$mcase/home"
+  cp -a "$mcase/snap/state/." "$mcase/state/"
+  cp -a "$mcase/snap/home/." "$mcase/home/"
+  : > "$mcase/gh.log"
+  mkdir -p "$mcase/faultbin"
+  python3 - "$ROOT" "$mcase/faultbin/fm-pr-merge.sh" <<'PY'
+import sys
+root, dst = sys.argv[1], sys.argv[2]
+src = open(f"{root}/bin/fm-pr-merge.sh").read()
+sdir = 'SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"'
+needle = 'require_recorded_review || rev_status=$?'
+assert sdir in src and needle in src, (sdir in src, needle in src)
+src = src.replace(sdir, f'SCRIPT_DIR="{root}/bin"', 1).replace(needle, 'rev_status=0 # fault', 1)
+open(dst, 'w').write(src)
+PY
+  chmod +x "$mcase/faultbin/fm-pr-merge.sh"
+  rc=0
+  PR_MERGE="$mcase/faultbin/fm-pr-merge.sh" run_pr_merge "$mcase" task-x1 "$url" >"$mcase/out3" 2>"$mcase/err3" || rc=$?
+  [ "$rc" -eq 0 ] || fail "C11 counterfactual without require_recorded_review failed to flip green (rc=$rc): $(cat "$mcase/err3")"
+  assert_logged_gh_merge "$mcase" 99 example/repo --squash
   pass "C11 pre-push hook override audit and Layer B fm-pr-merge review gate verified"
 }
 

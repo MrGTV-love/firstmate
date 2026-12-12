@@ -2575,25 +2575,18 @@ class TestMergeGroupCumulativeAndSharding(unittest.TestCase):
 class TestPlanPolicySizeRatchet(unittest.TestCase):
     def test_five_single_class_routes_and_nul_diff(self):
         with tempfile.TemporaryDirectory() as tmp:
-            r = Path(tmp)
-            git = lambda *a: subprocess.run(["git", "-C", str(r), *a], capture_output=True, text=True, check=True)
+            r = Path(tmp); git = lambda *a: subprocess.run(["git", "-C", str(r), *a], capture_output=True, text=True, check=True)
             git("init", "-q", "-b", "main"); git("config", "user.name", "t"); git("config", "user.email", "t@example.invalid")
-            (r / "CLAUDE.md").write_text(pr_gate.CLAUDE_MD_EXPECTED, encoding="utf-8")
-            (r / ".agents/skills").mkdir(parents=True); (r / ".claude").mkdir(); (r / ".claude/skills").symlink_to("../.agents/skills")
+            (r / "CLAUDE.md").write_text(pr_gate.CLAUDE_MD_EXPECTED, encoding="utf-8"); (r / ".agents/skills").mkdir(parents=True); (r / ".claude").mkdir(); (r / ".claude/skills").symlink_to("../.agents/skills")
             for p in ("bin/fm-lint-workflows.sh", "bin/fm-fast-guards.sh", "bin/fm-duration.py", *pr_gate.REQUIRED_FAST_GUARD_DEPS):
                 f = r / p; f.parent.mkdir(parents=True, exist_ok=True); f.write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8"); f.chmod(0o755)
-            for p in ("bin/fm-size-ratchet.py", "bin/fm_size_ratchet_baseline.py"):
-                shutil.copy2(REPO_ROOT / p, r / p)
-            (r / "ci/tests").mkdir(parents=True, exist_ok=True)
-            (r / "ci/tests/test_pr_gate.py").write_text("import unittest\nclass T(unittest.TestCase):\n    def test_ok(self):\n        self.assertTrue(True)\n", encoding="utf-8")
-            (r / "bin/legacy.sh").write_text("#!/usr/bin/env bash\n" + "\n".join(f"# {i}" for i in range(1200)) + "\n", encoding="utf-8")
-            (r / "docs/guards").mkdir(parents=True, exist_ok=True)
+            [shutil.copy2(REPO_ROOT / p, r / p) for p in ("bin/fm-size-ratchet.py", "bin/fm_size_ratchet_baseline.py")]; (r / "ci/tests").mkdir(parents=True, exist_ok=True); (r / "docs/guards").mkdir(parents=True, exist_ok=True)
+            (r / "ci/tests/test_pr_gate.py").write_text("import unittest\nclass T(unittest.TestCase):\n    def test_ok(self): self.assertTrue(True)\n", encoding="utf-8")
+            (r / "bin/legacy.sh").write_text("#!/usr/bin/env bash\n" + "#\n" * 1200, encoding="utf-8")
             base_json = {"schema": "firstmate-size-ratchet-baseline.v1", "policy": {"cap_prod": 800, "cap_test": 1000, "legacy_growth_budget": 40}, "files": {"bin/legacy.sh": 1201}}
-            (r / "docs/guards/size-ratchet.baseline.json").write_text(json.dumps(base_json) + "\n", encoding="utf-8")
-            git("add", "."); git("commit", "-q", "-m", "main")
-            cases = [("bin/ok.sh", 800, "PASS"), ("bin/bad.sh", 801, "POLICY_REFUSAL"), ("ci/bad.py", 801, "POLICY_REFUSAL"), ("ci/tests/test_bad.py", 1001, "POLICY_REFUSAL"),
-                     ("tests/bad.test.sh", 1001, "POLICY_REFUSAL"), ("tests/fixtures/ok.sh", 1005, "SKIP"), ("bin/odd\nname.sh", 801, "POLICY_REFUSAL"),
-                     ("docs/guards/size-ratchet.baseline.json", json.dumps({**base_json, "files": {"bin/legacy.sh": 1202}}) + "\n", "POLICY_REFUSAL")]
+            (r / "docs/guards/size-ratchet.baseline.json").write_text(json.dumps(base_json) + "\n", encoding="utf-8"); git("add", "."); git("commit", "-q", "-m", "main")
+            cases = [("bin/ok.sh", 800, "PASS"), ("bin/bad.sh", 801, "POLICY_REFUSAL"), ("ci/bad.py", 801, "POLICY_REFUSAL"), ("ci/tests/test_bad.py", 1001, "POLICY_REFUSAL"), ("tests/bad.test.sh", 1001, "POLICY_REFUSAL"),
+                     ("tests/fixtures/ok.sh", 1005, "SKIP"), ("bin/odd\nname.sh", 801, "POLICY_REFUSAL"), ("docs/guards/size-ratchet.baseline.json", json.dumps({**base_json, "files": {"bin/legacy.sh": 1202}}) + "\n", "POLICY_REFUSAL")]
             orig = pr_gate.resolve_pinned_tool; pr_gate.resolve_pinned_tool = lambda *_a: ("/bin/true", "1.7.12", None)
             try:
                 for rel, spec, expect in cases:
@@ -2604,8 +2597,7 @@ class TestPlanPolicySizeRatchet(unittest.TestCase):
                         self.assertEqual("SKIP" if not ({"policy:size-ratchet", "policy:size-ratchet-baseline"} & set(by_id)) else pr_gate.worst_class([by_id["policy:size-ratchet"]["class"], by_id["policy:size-ratchet-baseline"]["class"]]), expect)
                         if rel == "tests/fixtures/ok.sh":
                             (r / "bin/ok.sh").write_text("#!\n", encoding="utf-8"); git("add", "--", "bin/ok.sh"); git("commit", "-q", "-m", "co"); by2 = {c["id"]: c for c in pr_gate.run_plan_policy_checks(r, pr_gate.build_plan(r, "main", False))}; self.assertEqual(pr_gate.worst_class([by2["policy:size-ratchet"]["class"], by2["policy:size-ratchet-baseline"]["class"]]), "PASS")
-            finally:
-                pr_gate.resolve_pinned_tool = orig
+            finally: pr_gate.resolve_pinned_tool = orig
 
 
 if __name__ == "__main__":
