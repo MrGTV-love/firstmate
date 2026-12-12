@@ -352,17 +352,15 @@ def owner_ruled(ruled, rel, name, place):
 
 
 def removed_rulings(root, base_ref, ruled):
-    """'name in file' for each owner-ruled duration that a line this change deletes declares.
+    """'name in file' for each owner-ruled default that a line this change deletes declares.
 
-    A measured limit added in such a change could replace the ruled value under a new name,
-    place or file, or beside a kept copy, so every time limit the change adds keeps the
-    owner's route. A ruling whose limit the base already lacks has no deleted line.
+    Any ruled default counts, whatever its name says (NO_PROGRESS_LIMIT bounds a run as surely
+    as a TIMEOUT does): a measured limit added in such a change could replace the ruled value
+    under a new name, place or file, or beside a kept copy, so every time limit the change adds
+    keeps the owner's route. A ruling whose limit the base already lacks has no deleted line.
     """
-    durations = {
-        (rel, name, ctx) for rel, name, ctx in ruled
-        if name == "timeout-minutes" or word_kinds(name) & {"time", "unit"}
-    }
-    files = {rel for rel, _, _ in durations}
+    rulings = set(ruled)
+    files = {rel for rel, _, _ in rulings}
     if not files:
         return []
     cmd = ["git", "-C", root, "diff", "-U0", "--no-color", "--no-ext-diff", "--no-prefix", "--no-renames", base_ref, "--", *sorted(files)]
@@ -387,12 +385,12 @@ def removed_rulings(root, base_ref, ruled):
                         shown = subprocess.run(["git", "-C", root, "show", f"{base_ref}:{rel}"], capture_output=True, text=True)
                         base_lines[rel] = shown.stdout.splitlines()
                     place = yaml_workflow_context(base_lines[rel], old_line)
-                if (rel, name, "") in durations or (rel, name, place) in durations:
+                if (rel, name, "") in rulings or (rel, name, place) in rulings:
                     gone.add(f"{name} in {rel}")
             old_line += 1
     # A ruled workflow place the base declares and the change no longer does (a renamed job,
     # or steps moved) loses its ruling even when the timeout line itself is unchanged.
-    for rel, name, ctx in sorted(durations):
+    for rel, name, ctx in sorted(rulings):
         if ctx and rel.startswith(".github/workflows/"):
             if rel not in base_lines:
                 shown = subprocess.run(["git", "-C", root, "show", f"{base_ref}:{rel}"], capture_output=True, text=True)

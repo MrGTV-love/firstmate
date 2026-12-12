@@ -692,6 +692,24 @@ test_renaming_a_ruled_limit_keeps_the_owners_route() {
   lint "$repo"
   [ "$RC" -eq 1 ] || fail "deleting one ruled step timeout must keep the change's new limits with the owner: $OUT"
   case "$OUT" in *"removes the owner-ruled limit timeout-minutes in .github/workflows/w.yml"*) ;; *) fail "missing the deleted-step reason: $OUT" ;; esac
+  # A ruled limit named with LIMIT, not a time word, deleted and aliased to a new measured timeout.
+  repo=$(make_repo ruled-limit-word)
+  git -C "$repo" checkout -q main
+  shell_limit "$repo" '' 'NO_PROGRESS_LIMIT=900'
+  registry_with "$repo" bin/sample.sh NO_PROGRESS_LIMIT 900 ''
+  commit_all "$repo" "owner rules on 900"
+  git -C "$repo" checkout -q -B topic
+  printf '#!/usr/bin/env bash\n%s\nJOB_TIMEOUT=1800\nNO_PROGRESS_LIMIT=$JOB_TIMEOUT\n' "$(note 1800)" >"$repo/bin/sample.sh"
+  lint "$repo"
+  [ "$RC" -eq 1 ] || fail "a ruled LIMIT replaced by a measured timeout must not pass on the measurement: $OUT"
+  case "$OUT" in *"removes the owner-ruled limit NO_PROGRESS_LIMIT in bin/sample.sh"*) ;; *) fail "missing the LIMIT replacement reason: $OUT" ;; esac
+  registry_with "$repo"
+  lint "$repo"
+  [ "$RC" -eq 1 ] || fail "a ruled LIMIT replaced with its entry deleted must not pass: $OUT"
+  registry_with "$repo" bin/sample.sh NO_PROGRESS_LIMIT 900 ''
+  printf '#!/usr/bin/env bash\nNO_PROGRESS_LIMIT=900\n%s\nJOB_TIMEOUT=1800\n' "$(note 1800)" >"$repo/bin/sample.sh"
+  lint "$repo"
+  [ "$RC" -eq 0 ] || fail "a new measured timeout beside the unchanged ruled LIMIT must pass: $OUT"
   # The accepted boundary: a new measured limit beside an unchanged ruled line passes, however
   # it was written, since the snapshot cannot tell it from a rename that left a copy.
   repo=$(make_repo kept-line)
