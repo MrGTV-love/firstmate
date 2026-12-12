@@ -163,7 +163,20 @@ attention[0]:
     compete(1,1,None)
     compete(2,3,None,product=4)
     compete(2,3,b,product=3)
+    # A measured priority does not establish a finite completion runway.
+    projected = '''exhaustion[1]{provider,accountKey,scope,usableRunwaySeconds,projectedExhaustedAt,limitingWindowId}:
+  agy,default,gemini,60,later,weekly'''
+    quota.write_text(toon.replace('through_reset','projected_exhaustion',1).replace('exhaustion[0]:',projected))
+    row['runway'] = {'status':'projected_exhaustion','projectionConfidence':'established','usableRunwaySeconds':60}
+    provider['quotaSemantics']['effectiveAvailability'] = [row]
+    fallback()
+    check(dict(request,horizonSeconds=61),'runway')
+    check(dict(request,horizonSeconds=60))
+    assert (home/'calls').read_text().splitlines()[-2:] == ['default','--json']
     quota.write_text(toon)
+    catalog('agy','gemini-8-neon')
+    bare = dict(specs['second'],effort='high')
+    check({'requirements':{'second':bare}},expected={'second':dict(roles['second'],model='gemini-8-neon',effort='high')})
     catalog('agy','gemini-8-neon-xhigh','gemini-8.0-neon-xhigh','gemini-8-0-neon-xhigh')
     check(request,'ambiguous current')
     catalog('agy','gemini-8-neon-xhigh','gemini-9-neon-high')

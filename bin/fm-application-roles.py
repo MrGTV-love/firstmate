@@ -160,7 +160,9 @@ def ambiguous(snapshot, candidates):
         if any(r.get("effectivePercentRemaining") == 0 or r.get("runway", {}).get("status") == "exhausted_now"
                for r in rows):
             continue
-        if not rows or any(r["status"] != "known" or r["runway"]["status"] not in ("through_reset", "projected_exhaustion")
+        # Normalized TOON retains the projection status, but not its seconds
+        # or confidence. A finite window needs those facts before admission.
+        if not rows or any(r["status"] != "known" or r["runway"]["status"] != "through_reset"
                            or not number(r.get("selection", {}).get("spendPriority")) for r in rows):
             return True
         named = [r for r in rows if r["scope"].startswith(("model:", "product:"))]
