@@ -151,16 +151,16 @@ import time
 import urllib.parse
 
 BIN = Path(__file__).resolve().parent
+if str(BIN) not in sys.path:
+    sys.path.insert(0, str(BIN))
+import fm_review_policy as review_policy
 RULE_PREFIX = "Isolated independent quality review"
 PR_URL = re.compile(r"https://github\.com/([A-Za-z0-9-]+)/([A-Za-z0-9._-]+)/pull/([1-9][0-9]*)")
 SHA = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 GREEN_STATES = ("CLEAN", "HAS_HOOKS")
 CLASSES = ("destructive", "irreversible", "security-sensitive")
-FACTS = (("loosens_deny_allow_list", r"loosens\s+a\s+deny\s+or\s+allow[\s-]*list"),
-         ("widens_guard", r"widens\s+what\s+a\s+guard\s+permits"),
-         ("customer_data_billing_spend", r"touches\s+customer\s+data,?\s+billing\s+or\s+spend"))
-# The assess-done-and-grade skill's criterion grades; Planned is its label for a later stage's part.
-GRADES = ("Passed", "Failed", "Unverified", "Blocked", "Planned")
+FACTS = review_policy.FACTS
+GRADES = review_policy.GRADES
 # A cadence, not a bound on any work: a head with nothing to do costs one forge read per interval.
 INTERVAL = int(os.environ.get("FM_PR_AUTO_REVIEW_INTERVAL", "120") or 0)
 # A notice threshold, never a stop: past it every read still runs and Main gets one informational wake per head.
@@ -221,9 +221,9 @@ class Home:
 
 
 def run(command, home=None, **kwargs):
+    env = kwargs.pop("env", home.env() if home else None)
     try:
-        return subprocess.run(command, capture_output=True, text=True, check=False,
-                              env=home.env() if home else None, **kwargs)
+        return subprocess.run(command, capture_output=True, text=True, check=False, env=env, **kwargs)
     except OSError as exc:  # a missing tool is a failed read, never a crash of the pass
         return subprocess.CompletedProcess(command, 127, "", str(exc))
 
@@ -618,44 +618,8 @@ def latest_review(home, url):
 
 
 def parse_report(path, sha):
-    """(verdict, facts, protected, problem): problem is None for a usable report.
-
-    A report whose exact first line names this head keeps its verdict even when a later part is
-    unusable, so a FAIL is never mistaken for a read that said nothing. protected is "no",
-    "yes - <why>", "missing" or "malformed".
-    """
-    try:
-        raw = Path(path).read_bytes()
-    except OSError:
-        return None, {}, None, "no readable report"
-    first = re.fullmatch(rb"VERDICT: (PASS|FAIL|INCOMPLETE) head=([0-9a-f]{40}|[0-9a-f]{64})", raw.partition(b"\n")[0])
-    if not first:
-        return None, {}, None, "first line is not exactly 'VERDICT: <PASS|FAIL|INCOMPLETE> head=<head>'"
-    verdict, named = first.group(1).decode(), first.group(2).decode()
-    if named != sha:
-        return None, {}, None, f"report names head {named}, not {sha}"
-    try:
-        lines = [line for line in raw.partition(b"\n")[2].decode("utf-8").splitlines() if line.strip()]
-    except UnicodeError:
-        return verdict, {}, None, "the report is not UTF-8"
-    if not lines or lines[-1].strip() != f"VERDICT: {verdict}":
-        return verdict, {}, None, "last line does not repeat the first line's verdict"
-    facts = {}
-    for key, phrase in FACTS:
-        answers = set()
-        for line in lines[:-1]:
-            match = re.search(phrase + r"[\s:|*_`()=\-–—]*\b(yes|no)\b", line, re.IGNORECASE)
-            if match:
-                answers.add(match.group(1).lower())
-        if len(answers) == 1:
-            facts[key] = answers.pop()
-    named_lines = [line.strip() for line in lines[:-1] if re.match(r"\W*protected class\b", line, re.IGNORECASE)]
-    answer = re.fullmatch(r"Protected class: (yes|no) - (\S.*)", named_lines[0]) if len(named_lines) == 1 else None
-    if answer:
-        protected = "no" if answer.group(1) == "no" else f"yes - {answer.group(2)}"
-    else:
-        protected = "malformed" if named_lines else "missing"
-    return verdict, facts, protected, None
+    """(verdict, facts, protected, problem): problem is None for a usable report."""
+    return review_policy.parse_review_report(path, sha)
 
 
 def dod_item_ids(texts):
@@ -691,60 +655,13 @@ def dod_item_ids(texts):
 
 
 def dod_grades(path, ids):
-    """(problem, planned): problem is None when the report grades every id once and every mandatory id as its stage allows.
-
-    A grade is a line `DoD <id>: <grade>` with one of GRADES. A mandatory id due now must be Passed, a mandatory id
-    the contract marks `Stage: after-merge` may also be Planned, and a supporting id may carry any grade. planned
-    lists the ids graded Planned. This checks the report's form against the contract, not its substance.
-    """
-    if not ids:
-        return "the read has no recorded Definition Of Done item ids", []
-    try:
-        lines = Path(path).read_text(encoding="utf-8").splitlines()[1:]
-    except (OSError, UnicodeError):
-        return "the report is unreadable", []
-    problems, planned = [], []
-    for ident, item in ids.items():
-        line = re.compile(rf"\W*DoD\s+[*_`]*{re.escape(ident)}[*_`]*\s*[:|][\s*_`]*({'|'.join(GRADES)})\b", re.IGNORECASE)
-        found = [match.group(1).capitalize() for match in map(line.match, lines) if match]
-        allowed = {"Passed", "Planned"} if item.get("stage") == "after-merge" else {"Passed"}
-        if not found:
-            problems.append(f"{ident} is not graded")
-        elif len(found) > 1:
-            problems.append(f"{ident} is graded more than once ({', '.join(found)})")
-        elif item.get("tier") != "supporting" and found[0] not in allowed:
-            problems.append(f"mandatory {ident} ({'after-merge' if len(allowed) > 1 else 'due now'}) is {found[0]}")
-        elif found[0] == "Planned":
-            planned.append(ident)
-    return (f"PASS report does not pass every DoD item: {'; '.join(problems)}" if problems else None), planned
+    """(problem, planned): problem is None when the report grades every id once and every mandatory id as its stage allows."""
+    return review_policy.dod_grades(path, ids)
 
 
 def verified_skill_receipt_sha256(report, outcome):
-    """Return (sha256, error) for the read's verified session-record.jsonl skill receipt.
-
-    When the runner emitted a skill-receipt-sha256 line on stdout, session-record.jsonl beside the
-    report must exist as a non-empty regular file whose sha256 matches that digest. When a custom
-    runner omitted the stdout line, a non-empty regular session-record.jsonl beside the report is
-    hashed directly. Any missing, empty, symlinked, malformed, or mismatched receipt returns an error.
-    """
-    if outcome.get("skill_receipt_invalid"):
-        return None, "the runner printed a malformed or conflicting skill-receipt-sha256 line"
-    emitted = outcome.get("skill_receipt_sha256")
-    if emitted is not None and not (isinstance(emitted, str) and re.fullmatch(r"[0-9a-f]{64}", emitted)):
-        return None, "the runner recorded a malformed skill_receipt_sha256"
-    receipt_path = Path(report).parent / "session-record.jsonl"
-    if not receipt_path.is_file() or receipt_path.is_symlink():
-        return None, "missing session-record.jsonl skill receipt beside the report"
-    try:
-        data = receipt_path.read_bytes()
-    except OSError:
-        return None, "session-record.jsonl skill receipt is unreadable"
-    if not data.strip():
-        return None, "session-record.jsonl skill receipt is empty"
-    actual = hashlib.sha256(data).hexdigest()
-    if emitted is not None and actual != emitted:
-        return None, f"session-record.jsonl sha256 ({actual[:12]}) does not match runner skill-receipt-sha256 ({emitted[:12]})"
-    return actual, None
+    """Return (sha256, error) for the read's verified session-record.jsonl skill receipt."""
+    return review_policy.verified_skill_receipt_sha256(report, outcome)
 
 
 def read_status(att):
@@ -1194,7 +1111,7 @@ def _verify_live_readiness_digests(home, task, record_dir, readiness_result, exp
         "case_plan_md": (record_dir / "case-plan.md", False),
         "case_plan_sha": (record_dir / "case-plan.sha256", True),
         "eval_plan": (record_dir / "eval-plan.json", False),
-        "eval_plan_sha": (record_dir / "eval-plan.sha256", True),
+        "eval_plan_sha": (record_dir / "eval-plan.sha256", False),
         "design": (record_dir / "design.md", False),
         "pre_code_check": (record_dir / "pre-code-check.md", True),
         "readiness": (record_dir / "readiness.json", False),
@@ -2632,7 +2549,12 @@ def merge(home, task, url, sha, side, meta, read_sha):
              f"held: {reason} at {sha[:12]}; the merge is Main's",
              f"{url} held: {reason}; not merged, Main decides it and takes a protected class to the captain")
         return
-    done = run([str(BIN / "fm-pr-merge.sh"), task, url], home)
+    merge_env = {
+        **home.env(),
+        "FM_AUTONOMOUS_LOOP": "1",
+        "FM_PR_AUTO_REVIEW_ACTIVE": "1",
+    }
+    done = run([str(BIN / "fm-pr-merge.sh"), task, url], home, env=merge_env)
     if done.returncode == 0 and re.search(rf"(?m)^verified: {re.escape(url)} is queued ", done.stdout):
         carry = merge_carry(done.stderr + done.stdout)
         if carry:

@@ -27,22 +27,26 @@ handoff/export (`--stage export`, default):
 from __future__ import annotations
 
 import argparse
+import fnmatch
 import glob
 import json
 import os
 import re
 import shlex
 import stat
+import subprocess
 import sys
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 REQUIRED_FIELDS = ("Basis", "Expected", "Verify", "Edge/negative", "Evidence", "Authority")
+OPTIONAL_FIELDS = ("Stage",)
 VALID_AUTHORITIES = {"agent", "gate", "grader"}
 EXPORT_EXITS = ("pass", "needs-revision", "stalled", "conflicting", "budget-exhausted", "NOT RUN")
 PREREVIEW_EXITS = EXPORT_EXITS + ("pending",)
 
 H1_RE = re.compile(r"^ {0,3}#\s+(.+?)\s*$")
+SETEXT_H1_RE = re.compile(r"^ {0,3}=+\s*$")
 H2_RE = re.compile(r"^ {0,3}##\s+(.+?)\s*$")
 H3_RE = re.compile(r"^ {0,3}###\s+(.+?)\s*$")
 CARD_RE = re.compile(
@@ -50,6 +54,9 @@ CARD_RE = re.compile(
     r"\*\((?P<tier>mandatory|supporting)(?:[;,]\s*(?P<meta>[^)]+))?\)\*\s*$"
 )
 CARD_CANDIDATE_RE = re.compile(r"^ {0,3}-\s+\*\*(?P<id>[A-Za-z][A-Za-z0-9_-]*)\*\*(?:\s+|$)")
+TIER_TAIL_RE = re.compile(r"\s\*\((?P<tier>mandatory|supporting)(?:[;,]\s*(?P<meta>[^)]+))?\)\*\s*$")
+FRAMING_LABEL_RE = re.compile(r"^[-*+]\s+(?:\*\*)?[A-Za-z][A-Za-z /-]*?(?:\*\*)?:")
+STAGE_VAL_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_-]*$")
 FIELD_RE = re.compile(r"^\s{2,7}-\s+(?P<name>[A-Za-z][A-Za-z /_-]*?):\s*(?P<val>.*)$")
 BULLET_RE = re.compile(r"^-\s+(.+)$")
 INLINE_CODE_RE = re.compile(r"`([^`\n]+)`")
@@ -137,6 +144,7 @@ class Card:
     outcome: str
     line: int
     group: str
+    stage: str = "now"
     meta: str = ""
     raw_source: str = ""
     fields: dict[str, str] = field(default_factory=dict)
@@ -170,7 +178,7 @@ class WorkspaceIndex:
         return cls(roots=dedup_roots, basenames=basenames)
 
 
-def strip_fences(lines: list[str]) -> list[tuple[int, str]]:
+def strip_fences(lines: list[str], col0_fences: set[int] | None = None) -> list[tuple[int, str]]:
     visible: list[tuple[int, str]] = []
     in_fence = False
     fence_char = ""
@@ -186,6 +194,8 @@ def strip_fences(lines: list[str]) -> list[tuple[int, str]]:
                 in_fence = True
                 fence_char = ch
                 fence_len = run
+                if indent == 0 and col0_fences is not None:
+                    col0_fences.add(idx)
                 continue
             if ch == fence_char and run >= fence_len and rest == "":
                 in_fence = False
@@ -196,7 +206,7 @@ def strip_fences(lines: list[str]) -> list[tuple[int, str]]:
 
 
 def coalesce_wrapped_card_headers(sec_lines: list[tuple[int, str]]) -> list[tuple[int, str]]:
-    """Join wrapped top-level `- **ID** ...` card headers where `*(mandatory)*` wraps to next line."""
+    """Join wrapped top-level `- ...` headers where `*(mandatory)*` wraps onto indented lines."""
     out: list[tuple[int, str]] = []
     i = 0
     while i < len(sec_lines):
@@ -206,7 +216,6 @@ def coalesce_wrapped_card_headers(sec_lines: list[tuple[int, str]]) -> list[tupl
             j = i + 1
             while j < len(sec_lines):
                 _, nxt = sec_lines[j]
-                # Continuation line is indented 2-4 spaces and NOT a `- Field:` bullet
                 if re.match(r"^\s{2,4}(?!-\s)\S", nxt):
                     merged += " " + nxt.strip()
                     j += 1
@@ -216,6 +225,14 @@ def coalesce_wrapped_card_headers(sec_lines: list[tuple[int, str]]) -> list[tupl
                     break
             out.append((lineno, merged))
             i = j
+        elif re.match(r"^ {0,3}[-*+]\s+\S", line) and not TIER_TAIL_RE.search(line) and i + 1 < len(sec_lines):
+            nxt_line = sec_lines[i + 1][1]
+            if re.match(r"^\s{2,4}\*\((mandatory|supporting)(?:[;,]\s*[^)]+)?\)\*\s*$", nxt_line):
+                out.append((lineno, line.rstrip() + " " + nxt_line.strip()))
+                i += 2
+            else:
+                out.append((lineno, line))
+                i += 1
         else:
             out.append((lineno, line))
             i += 1
@@ -357,29 +374,157 @@ def extract_code_span_paths(span: str, include_outputs: bool = True) -> list[str
     return paths
 
 
-def resolve_candidate_path(raw_path: str, index: WorkspaceIndex) -> bool:
-    cleaned = raw_path.rstrip(".,;:")
-    if cleaned.startswith("W/"):
-        cleaned = cleaned[2:]
+_GIT_READONLY_ENV = {
+    "GIT_OPTIONAL_LOCKS": "0",
+    "GIT_TERMINAL_PROMPT": "0",
+    "GIT_NO_REPLACE_OBJECTS": "1",
+    "GIT_GRAFT_FILE": os.devnull,
+}
 
+
+def _git_readonly(repo_root: Path, args: list[str]) -> subprocess.CompletedProcess[str] | None:
+    env = {**os.environ, **_GIT_READONLY_ENV}
+    try:
+        return subprocess.run(
+            ["git", "-C", str(repo_root), *args],
+            capture_output=True,
+            text=True,
+            check=False,
+            env=env,
+        )
+    except OSError:
+        return None
+
+
+def resolve_working_tree_first(cleaned: str, index: WorkspaceIndex) -> tuple[bool, bool]:
+    """Check working tree on disk first so local files and broken symlinks take precedence."""
     if Path(cleaned).is_absolute():
         p = Path(cleaned)
         if "*" in cleaned or "?" in cleaned:
-            return bool(glob.glob(cleaned)) or p.parent.exists()
-        return p.exists()
+            return True, bool(glob.glob(cleaned)) or p.parent.exists()
+        return True, os.path.lexists(str(p)) and p.exists()
 
     for root in index.roots:
         target = root / cleaned
         if "*" in cleaned or "?" in cleaned:
             if glob.glob(str(target)):
-                return True
+                return True, True
             if target.parent.exists() and "/" in cleaned:
-                return True
-        elif target.exists():
-            return True
+                return True, True
+        elif os.path.lexists(str(target)):
+            return True, target.exists()
 
-    if "/" not in cleaned and "*" not in cleaned and "?" not in cleaned:
-        return cleaned in index.basenames
+    if "/" not in cleaned and "*" not in cleaned and "?" not in cleaned and cleaned in index.basenames:
+        return True, True
+
+    return False, False
+
+
+def _resolve_origin_default_ref(repo_root: Path) -> str:
+    sym = _git_readonly(repo_root, ["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"])
+    if sym is not None and sym.returncode == 0 and sym.stdout.strip():
+        cand = sym.stdout.strip()
+        chk = _git_readonly(repo_root, ["rev-parse", "--verify", "--quiet", cand])
+        if chk is not None and chk.returncode == 0:
+            return cand
+    candidates: list[str] = []
+    cfg = _git_readonly(repo_root, ["config", "--get", "init.defaultBranch"])
+    if cfg is not None and cfg.returncode == 0 and cfg.stdout.strip():
+        candidates.append(f"refs/remotes/origin/{cfg.stdout.strip()}")
+    for d in ("refs/remotes/origin/main", "refs/remotes/origin/master"):
+        if d not in candidates:
+            candidates.append(d)
+    for cand in candidates:
+        chk = _git_readonly(repo_root, ["rev-parse", "--verify", "--quiet", cand])
+        if chk is not None and chk.returncode == 0:
+            return cand
+    return ""
+
+
+def is_checkout_behind_origin(root: Path, cache: dict | None = None) -> tuple[bool, str, str]:
+    """Return `(is_behind, origin_ref, prefix_within_repo)` strictly read-only without fetch/pull."""
+    key = ("behind", str(root))
+    if cache is not None and key in cache:
+        return cache[key]
+    res = (False, "", "")
+    top = _git_readonly(root, ["rev-parse", "--show-toplevel"])
+    if top is not None and top.returncode == 0 and top.stdout.strip():
+        origin_ref = _resolve_origin_default_ref(root)
+        head_ok = _git_readonly(root, ["rev-parse", "--verify", "--quiet", "HEAD"])
+        if origin_ref and head_ok is not None and head_ok.returncode == 0:
+            cnt = _git_readonly(root, ["rev-list", "--count", f"HEAD..{origin_ref}"])
+            if cnt is not None and cnt.returncode == 0:
+                try:
+                    n_behind = int(cnt.stdout.strip() or "0")
+                except ValueError:
+                    n_behind = 0
+                if n_behind > 0:
+                    pref = _git_readonly(root, ["rev-parse", "--show-prefix"])
+                    prefix = pref.stdout.strip() if pref is not None and pref.returncode == 0 else ""
+                    res = (True, origin_ref, prefix)
+    if cache is not None:
+        cache[key] = res
+    return res
+
+
+def _origin_tree_paths(root: Path, origin_ref: str, cache: dict) -> list[str]:
+    key = ("ls-tree", str(root), origin_ref)
+    if key not in cache:
+        proc = _git_readonly(root, ["ls-tree", "-r", "--name-only", origin_ref])
+        cache[key] = proc.stdout.splitlines() if proc is not None and proc.returncode == 0 else []
+    return cache[key]
+
+
+def _origin_path_exists(root: Path, origin_ref: str, tree_path: str) -> bool:
+    proc = _git_readonly(root, ["cat-file", "-e", f"{origin_ref}:{tree_path}"])
+    return proc is not None and proc.returncode == 0
+
+
+def resolve_candidate_path(
+    raw_path: str,
+    index: WorkspaceIndex,
+    *,
+    git_fallback: bool = True,
+    origin_cache: dict | None = None,
+) -> bool:
+    cleaned = raw_path.rstrip(".,;:")
+    if cleaned.startswith("W/"):
+        cleaned = cleaned[2:]
+
+    decided, found = resolve_working_tree_first(cleaned, index)
+    if decided:
+        return found
+    if not git_fallback or Path(cleaned).is_absolute():
+        return False
+
+    cache = origin_cache if origin_cache is not None else {}
+    norm_rel = os.path.normpath(cleaned)
+    if norm_rel in (".", "") or norm_rel.startswith(".."):
+        return False
+
+    for root in index.roots:
+        behind, origin_ref, prefix = is_checkout_behind_origin(root, cache=cache)
+        if not behind or not origin_ref:
+            continue
+        if "*" in cleaned or "?" in cleaned:
+            paths = _origin_tree_paths(root, origin_ref, cache)
+            rel_paths = [p[len(prefix):] for p in paths if p.startswith(prefix)] if prefix else paths
+            if any(fnmatch.fnmatch(rp, cleaned) for rp in rel_paths):
+                return True
+            parent = os.path.dirname(norm_rel)
+            if "/" in cleaned and parent:
+                ptree = f"{prefix}{parent}" if prefix else parent
+                if _origin_path_exists(root, origin_ref, ptree):
+                    return True
+        elif "/" not in cleaned:
+            paths = _origin_tree_paths(root, origin_ref, cache)
+            rel_paths = [p[len(prefix):] for p in paths if p.startswith(prefix)] if prefix else paths
+            if any(os.path.basename(rp) == cleaned for rp in rel_paths):
+                return True
+        else:
+            tree_path = f"{prefix}{norm_rel}" if prefix else norm_rel
+            if _origin_path_exists(root, origin_ref, tree_path):
+                return True
 
     return False
 
@@ -388,12 +533,14 @@ def parse_sections_and_cards(
     raw_text: str,
 ) -> tuple[dict[str, list[tuple[int, str]]], dict[str, int], list[Card], str, list[Issue]]:
     all_lines = raw_text.splitlines()
-    visible = strip_fences(all_lines)
+    col0_fences: set[int] = set()
+    visible = strip_fences(all_lines, col0_fences)
     visible_line_nums = {ln for ln, _ in visible}
     issues: list[Issue] = []
     sections: dict[str, list[tuple[int, str]]] = {"__preamble__": []}
     section_start: dict[str, int] = {}
     current_h2 = "__preamble__"
+    setext_h1_lines: set[int] = set()
 
     for lineno, line in visible:
         m2 = H2_RE.match(line)
@@ -423,13 +570,30 @@ def parse_sections_and_cards(
             current_h2 = "__h1__"
             sections.setdefault(current_h2, [])
             continue
+        if SETEXT_H1_RE.match(line) and sections[current_h2]:
+            prev_ln, prev_line = sections[current_h2][-1]
+            if (
+                prev_ln == lineno - 1
+                and re.match(r"^ {0,3}\S", prev_line)
+                and not re.match(r"^ {0,3}#+(?:\s|$)", prev_line)
+                and not re.match(r"^\s*(?:[-*+]|\d+[.)])\s", prev_line)
+            ):
+                sections[current_h2].pop()
+                setext_h1_lines.add(prev_ln)
+                current_h2 = "__h1__"
+                sections.setdefault(current_h2, [])
+                continue
         sections[current_h2].append((lineno, line))
 
     cards: list[Card] = []
     seen_ids: dict[str, int] = {}
+    seen_card = False
     current_group = ""
     current_card: Card | None = None
     last_field: str | None = None
+    base_indent = -1
+    was_blank = False
+    prev_ln = 0
 
     dod_lines = coalesce_wrapped_card_headers(sections.get("Definition Of Done", []))
     dod_start_line = section_start.get("Definition Of Done")
@@ -444,56 +608,40 @@ def parse_sections_and_cards(
             elif found_dod:
                 dod_end_line = vis_ln - 1
                 break
+        elif found_dod and (H1_RE.match(vis_txt) or vis_ln in setext_h1_lines):
+            dod_end_line = vis_ln - 1
+            break
 
     card_boundaries: list[tuple[Card, int]] = []
     next_stop_lines: list[int] = []
 
     for lineno, line in dod_lines:
+        if prev_ln and any(prev_ln < fl < lineno for fl in col0_fences):
+            current_card = None
+            last_field = None
+            base_indent = -1
+            was_blank = False
+
+        if line.strip() == "":
+            was_blank = True
+            if current_card is not None and last_field is not None:
+                current_card.fields[last_field] += "\n"
+            prev_ln = lineno
+            continue
+
+        cur_was_blank = was_blank
+        was_blank = False
+        prev_ln = lineno
+        ind = len(line) - len(line.lstrip(" "))
+        body = line[ind:]
+
         m3 = H3_RE.match(line)
         if m3:
             next_stop_lines.append(lineno)
             current_group = m3.group(1).strip()
             current_card = None
             last_field = None
-            continue
-        mc = CARD_RE.match(line)
-        if mc:
-            next_stop_lines.append(lineno)
-            cid = mc.group("id")
-            if cid in seen_ids:
-                issues.append(
-                    Issue("SCHEMA_DUP_ID", "error", lineno, cid, f"Duplicate criterion ID '{cid}' (first at line {seen_ids[cid]}).")
-                )
-            else:
-                seen_ids[cid] = lineno
-            current_card = Card(
-                cid=cid,
-                tier=mc.group("tier"),
-                outcome=mc.group("outcome").strip(),
-                line=lineno,
-                group=current_group,
-                meta=(mc.group("meta") or "").strip(),
-            )
-            cards.append(current_card)
-            card_boundaries.append((current_card, lineno))
-            last_field = None
-            continue
-        # Detect malformed card header (`- **ID** ...` missing valid `*(mandatory | supporting)*`)
-        m_bad = CARD_CANDIDATE_RE.match(line)
-        if m_bad:
-            next_stop_lines.append(lineno)
-            bad_id = m_bad.group("id")
-            issues.append(
-                Issue(
-                    "SCHEMA_BAD_CARD_HEADER",
-                    "error",
-                    lineno,
-                    bad_id,
-                    f"Malformed card header for '{bad_id}': must end with '*(mandatory)*' or '*(supporting)*'.",
-                )
-            )
-            current_card = None
-            last_field = None
+            base_indent = -1
             continue
 
         if current_card is not None:
@@ -508,6 +656,32 @@ def parse_sections_and_cards(
                     current_card.fields[fname] = fval
                     current_card.field_lines[fname] = lineno
                     last_field = fname
+                elif fname in OPTIONAL_FIELDS:
+                    if fname in current_card.fields:
+                        issues.append(
+                            Issue(
+                                "SCHEMA_DUP_STAGE",
+                                "error",
+                                lineno,
+                                current_card.cid,
+                                f"Card {current_card.cid} repeats optional field '{fname}:'.",
+                            )
+                        )
+                    elif not STAGE_VAL_RE.fullmatch(fval):
+                        issues.append(
+                            Issue(
+                                "SCHEMA_BAD_STAGE",
+                                "error",
+                                lineno,
+                                current_card.cid,
+                                f"Card {current_card.cid} Stage '{fval}' must be a single token (e.g. 'now' or 'after-merge').",
+                            )
+                        )
+                    else:
+                        current_card.fields[fname] = fval
+                        current_card.field_lines[fname] = lineno
+                        current_card.stage = fval.lower()
+                    last_field = None
                 else:
                     issues.append(
                         Issue(
@@ -515,20 +689,112 @@ def parse_sections_and_cards(
                             "error",
                             lineno,
                             current_card.cid,
-                            f"Non-schema subfield '{fname}:' on {current_card.cid} (allowed: {', '.join(REQUIRED_FIELDS)}).",
+                            f"Non-schema subfield '{fname}:' on {current_card.cid} (allowed: {', '.join(REQUIRED_FIELDS + OPTIONAL_FIELDS)}).",
                         )
                     )
                     last_field = None
-            elif last_field is not None:
-                if line.strip() == "":
-                    current_card.fields[last_field] += "\n"
-                elif line.startswith("    ") or line.startswith("\t") or re.match(r"^\s{2,3}(?!-\s)\S", line):
-                    current_card.fields[last_field] += "\n" + line
-                elif not current_card.fields[last_field].endswith("\n") and not re.match(r"^ {0,3}(?:[-*+]|\d+[.)]|#)\s", line):
-                    current_card.fields[last_field] += "\n" + line
+                continue
+
+            if not (ind <= 3 and re.match(r"^[-*+]\s", body) and (base_indent < 0 or ind < base_indent + 2)):
+                if last_field is not None:
+                    if line.startswith("    ") or line.startswith("\t") or re.match(r"^\s{2,3}(?!-\s)\S", line):
+                        current_card.fields[last_field] += "\n" + line
+                        continue
+                    if not current_card.fields[last_field].endswith("\n") and not re.match(r"^ {0,3}(?:[-*+]|\d+[.)]|#)\s", line):
+                        current_card.fields[last_field] += "\n" + line
+                        continue
+                if line.startswith("\t") or (base_indent >= 0 and ind >= base_indent + 2):
+                    continue
+                current_card = None
+                last_field = None
+                if cur_was_blank and ind < (base_indent + 2 if base_indent >= 0 else 2):
+                    base_indent = -1
+                continue
+            current_card = None
+            last_field = None
+        elif cur_was_blank and body and not re.match(r"^[-*+]\s", body) and base_indent >= 0 and ind < base_indent + 2:
+            base_indent = -1
+            continue
+
+        if ind <= 3 and re.match(r"^[-*+]\s", body) and (base_indent < 0 or ind < base_indent + 2):
+            base_indent = ind
+            next_stop_lines.append(lineno)
+            mc = CARD_RE.match(line)
+            if mc:
+                seen_card = True
+                cid = mc.group("id")
+                if cid in seen_ids:
+                    issues.append(
+                        Issue("SCHEMA_DUP_ID", "error", lineno, cid, f"Duplicate criterion ID '{cid}' (first at line {seen_ids[cid]}).")
+                    )
                 else:
-                    current_card = None
-                    last_field = None
+                    seen_ids[cid] = lineno
+                current_card = Card(
+                    cid=cid,
+                    tier=mc.group("tier"),
+                    outcome=mc.group("outcome").strip(),
+                    line=lineno,
+                    group=current_group,
+                    meta=(mc.group("meta") or "").strip(),
+                )
+                cards.append(current_card)
+                card_boundaries.append((current_card, lineno))
+                last_field = None
+                continue
+
+            m_bad = CARD_CANDIDATE_RE.match(line)
+            if m_bad:
+                seen_card = True
+                bad_id = m_bad.group("id")
+                if bad_id in seen_ids:
+                    issues.append(
+                        Issue("SCHEMA_DUP_ID", "error", lineno, bad_id, f"Duplicate criterion ID '{bad_id}' (first at line {seen_ids[bad_id]}).")
+                    )
+                else:
+                    seen_ids[bad_id] = lineno
+                issues.append(
+                    Issue(
+                        "SCHEMA_BAD_CARD_HEADER",
+                        "error",
+                        lineno,
+                        bad_id,
+                        f"Malformed card header for '{bad_id}': must end with '*(mandatory)*' or '*(supporting)*'.",
+                    )
+                )
+                current_card = None
+                last_field = None
+                continue
+
+            btext = body.rstrip()
+            if TIER_TAIL_RE.search(btext):
+                seen_card = True
+                issues.append(
+                    Issue(
+                        "SCHEMA_MISSING_ID",
+                        "error",
+                        lineno,
+                        None,
+                        btext,
+                    )
+                )
+                current_card = None
+                last_field = None
+                continue
+
+            m_frame = FRAMING_LABEL_RE.match(btext)
+            is_framing = (not seen_card) and current_group == "User Outcome Achieved" and (m_frame is not None) and (len(m_frame.group(0)) <= 40)
+            if not is_framing:
+                issues.append(
+                    Issue(
+                        "SCHEMA_UNLABELLED_BULLET",
+                        "error",
+                        lineno,
+                        None,
+                        btext,
+                    )
+                )
+            current_card = None
+            last_field = None
 
     # Populate exact raw_source slice per card (stopping before unindented non-card lines)
     sorted_stops = sorted(set(next_stop_lines + [dod_end_line + 1]))
@@ -658,13 +924,65 @@ def _validate_safe_regular_file(p: Path) -> str | None:
     return None
 
 
+def build_export_manifest(
+    sections: dict[str, list[tuple[int, str]]],
+    cards: list[Card],
+    raw_text: str,
+) -> dict:
+    """Build deterministic export metadata (criteria_manifest with stage, assumptions, contract_review)."""
+    criteria_manifest: list[dict] = []
+    for card in cards:
+        auth_raw = (card.fields.get("Authority") or "").strip()
+        auth_tokens, _ = parse_authority_strict(auth_raw)
+        authority = "; ".join(sorted(auth_tokens)) if auth_tokens else auth_raw
+        criteria_manifest.append({
+            "id": card.cid,
+            "tier": card.tier,
+            "stage": card.stage,
+            "authority": authority,
+        })
+    assumptions: list[str] = []
+    for _, line in sections.get("Assumptions", []):
+        ma = ASSUMPTION_ROW_RE.match(line.strip())
+        if ma:
+            aid = ma.group("id1") or ma.group("id2") or ma.group("id3")
+            if aid and aid not in assumptions:
+                assumptions.append(aid)
+    cr_lines = sections.get("Contract Review", [])
+    revision = ""
+    reviewer = ""
+    budget = ""
+    exit_tok = _extract_contract_exit(raw_text) or ""
+    for _, line in cr_lines:
+        mr = REV_LINE_RE.match(line)
+        if mr:
+            revision = mr.group("val").strip()
+        mb = BUDGET_LINE_RE.match(line)
+        if mb:
+            budget = mb.group("val").strip()
+        m_rev = re.match(r"^-\s+\*{0,2}Reviewer\*{0,2}:\s*(.+?)\s*$", line, re.IGNORECASE)
+        if m_rev:
+            reviewer = m_rev.group(1).strip()
+    return {
+        "criteria_manifest": criteria_manifest,
+        "assumptions": assumptions,
+        "contract_review": {
+            "revision": revision,
+            "reviewer": reviewer,
+            "exit": exit_tok,
+            "budget": budget,
+        },
+    }
+
+
 def _extract_contract_exit(raw_text: str) -> str | None:
     secs, _, _, _, _ = parse_sections_and_cards(raw_text)
+    exit_tok: str | None = None
     for _, line in secs.get("Contract Review", []):
         me = EXIT_LINE_RE.match(line)
         if me:
-            return match_exact_exit(me.group("val").strip(), PREREVIEW_EXITS)
-    return None
+            exit_tok = match_exact_exit(me.group("val").strip(), PREREVIEW_EXITS)
+    return exit_tok
 
 
 def check_contract(
@@ -676,6 +994,7 @@ def check_contract(
     diff_from: Path | None = None,
     hard_max_words: int = 4000,
     logical_path: Path | None = None,
+    git_fallback: bool = True,
 ) -> dict:
     unsafe_err = _validate_safe_regular_file(contract_path)
     if unsafe_err is not None:
@@ -781,6 +1100,8 @@ def check_contract(
 
         if exit_val is None:
             issues.append(Issue("SEC_REVIEW_EXIT", "error", exit_line, None, "Contract Review omits '- Exit:' / '- Exit and basis:'."))
+        elif not exit_val.strip("*` ").strip():
+            issues.append(Issue("SEC_EXIT_EMPTY", "error", exit_line, None, "Contract Review '- Exit:' cannot be empty."))
         else:
             matched_exit = match_exact_exit(exit_val, allowed_exits)
             if matched_exit is None:
@@ -1205,13 +1526,14 @@ def check_contract(
 
     checked_paths = 0
     seen_unresolved: set[tuple[int, str]] = set()
+    origin_cache: dict = {}
 
     def _check_input_referent(lineno: int, cid: str | None, cand: str) -> None:
         nonlocal checked_paths
         if _norm_decl_path(cand) in declared_deliverables:
             return
         checked_paths += 1
-        if not resolve_candidate_path(cand, ws_index):
+        if not resolve_candidate_path(cand, ws_index, git_fallback=git_fallback, origin_cache=origin_cache):
             base_cand = Path(cand).name
             if base_cand in blocker_blob or cand in blocker_blob:
                 if (lineno, cand) not in seen_unresolved:
@@ -1268,6 +1590,7 @@ def check_contract(
 
     errors = [i for i in issues if i.severity == "error"]
     warnings = [i for i in issues if i.severity == "warning"]
+    manifest = build_export_manifest(sections, cards, raw_text)
     res = {
         "file": str(contract_path),
         "stage": stage,
@@ -1279,6 +1602,9 @@ def check_contract(
         "checked_paths": checked_paths,
         "error_count": len(errors),
         "warning_count": len(warnings),
+        "criteria_manifest": manifest["criteria_manifest"],
+        "assumptions": manifest["assumptions"],
+        "contract_review": manifest["contract_review"],
         "issues": [asdict(i) for i in issues],
     }
     if delta_info is not None:
@@ -1286,17 +1612,192 @@ def check_contract(
     return res
 
 
+def format_dod_problems(res: dict) -> list[str]:
+    """Format concise dispatch-compatible DoD/Exit structural problems when present."""
+    path = res["file"]
+    lines: list[str] = []
+    has_missing_cr = any(i["code"] == "SEC_MISSING" and "Contract Review" in i["message"] for i in res["issues"])
+    for iss in res["issues"]:
+        code, cid, msg = iss["code"], iss.get("card"), iss["message"]
+        if code == "SCHEMA_NO_CARDS":
+            has_bullet_err = any(
+                i["code"] in ("SCHEMA_BAD_CARD_HEADER", "SCHEMA_MISSING_ID", "SCHEMA_UNLABELLED_BULLET")
+                for i in res["issues"]
+            )
+            if not has_bullet_err:
+                lines.append(f"contract {path}: no criterion under ## Definition Of Done; write each as `- **<ID>** <outcome> *(mandatory)*`")
+        elif code == "SCHEMA_DUP_ID":
+            lines.append(f"contract {path}: criterion ID {cid} is duplicated; give each criterion its own ID")
+        elif code == "SCHEMA_BAD_CARD_HEADER":
+            lines.append(f"contract {path}: criterion {cid} has no tier; end its header with *(mandatory)* or *(supporting)*")
+        elif code == "SCHEMA_MISSING_ID":
+            lines.append(f"contract {path}: criterion \"{msg}\" has no ID; write its header as `- **<ID>** <outcome> *(mandatory)*`")
+        elif code == "SCHEMA_UNLABELLED_BULLET":
+            lines.append(f"contract {path}: bullet \"{msg}\" has no ID or tier; write each criterion as `- **<ID>** <outcome> *(mandatory)*`")
+        elif code == "SEC_REVIEW_EXIT":
+            lines.append(f"contract {path}: no Exit line under ## Contract Review; record the contract review outcome")
+        elif code == "SEC_EXIT_EMPTY":
+            lines.append(f"contract {path}: its Exit is empty; record the contract review outcome")
+        elif code == "SEC_EXIT_PENDING":
+            lines.append(f"contract {path}: its Exit is pending; finish the contract review before dispatch")
+    if has_missing_cr and not any("no Exit line under ## Contract Review" in ln for ln in lines):
+        lines.append(f"contract {path}: no Exit line under ## Contract Review; record the contract review outcome")
+    return lines
+
+
+def parse_items_stream(raw_text: str) -> tuple[list[tuple[str, str, str]], list[str]]:
+    """Parse Definition Of Done items (tiered/contract cards and legacy Source: items) into (items, errors)."""
+    items: list[tuple[str, str, str]] = []
+    errs: list[str] = []
+    t_id = ""
+    t_tier = ""
+    t_stage = "now"
+    t_stage_seen = 0
+    l_id = ""
+    l_body = ""
+    in_dod = True
+    saw_h2 = False
+
+    def flush_tiered() -> None:
+        nonlocal t_id, t_tier, t_stage, t_stage_seen
+        if not t_id:
+            return
+        if t_tier not in ("mandatory", "supporting"):
+            errs.append(f"canonical item {t_id} needs exactly one mandatory or supporting tier")
+        else:
+            items.append((t_tier, t_stage, t_id))
+        t_id = ""
+        t_tier = ""
+        t_stage = "now"
+        t_stage_seen = 0
+
+    def flush_legacy() -> None:
+        nonlocal l_id, l_body
+        if not l_id:
+            return
+        st = "now"
+        m_st = re.search(r"(?:^|\s)Stage:\s*(.+?)\s*$", l_body)
+        if m_st:
+            rest = m_st.group(1).strip().rstrip(".")
+            m_tok = re.match(r"^([A-Za-z][A-Za-z0-9_-]*)(?:\s*\.\s*|\s+(?:Source|Expected|Verify|Edge/negative|Evidence place|Authority):|\s*$)", rest)
+            if m_tok and m_tok.group(1).lower() == "after-merge":
+                st = "after-merge"
+            elif m_tok and STAGE_VAL_RE.fullmatch(m_tok.group(1)) and not rest[len(m_tok.group(1)):].strip():
+                st = m_tok.group(1).lower()
+            else:
+                errs.append(f"legacy item {l_id} has invalid Stage value")
+        req_legacy = ("Source:", "Expected:", "Verify:", "Edge/negative:", "Evidence place:", "Authority:")
+        if any(rf not in l_body for rf in req_legacy):
+            errs.append(f"legacy item {l_id} is missing a required field")
+        items.append(("mandatory", st, l_id))
+        l_id = ""
+        l_body = ""
+
+    def flush_all() -> None:
+        flush_tiered()
+        flush_legacy()
+
+    for _, raw in strip_fences(raw_text.splitlines()):
+        if re.match(r"^ {0,3}#\s+", raw):
+            flush_all()
+            if saw_h2:
+                in_dod = False
+            continue
+        m2 = H2_RE.match(raw)
+        if m2:
+            flush_all()
+            norm = re.sub(r"\s*\([^)]*\)\s*$", "", m2.group(1).strip()).strip()
+            saw_h2 = True
+            in_dod = norm == "Definition Of Done"
+            continue
+        if not in_dod:
+            continue
+        mc = CARD_CANDIDATE_RE.match(raw)
+        if mc:
+            flush_all()
+            t_id = mc.group("id")
+            t_tier = ""
+            t_stage = "now"
+            t_stage_seen = 0
+            tiers = re.findall(r"\*\(([^)]+)\)\*", raw)
+            if len(tiers) == 1 and tiers[0] in ("mandatory", "supporting"):
+                t_tier = tiers[0]
+            elif any("mandatory" in t or "supporting" in t for t in tiers):
+                t_tier = "_invalid_"
+            continue
+        if t_id:
+            m_st = re.match(r"^\s+-\s+Stage:\s*(.*?)\s*$", raw)
+            if m_st:
+                t_stage_seen += 1
+                sv = m_st.group(1).strip()
+                if t_stage_seen > 1:
+                    errs.append(f"canonical item {t_id} repeats Stage")
+                elif STAGE_VAL_RE.fullmatch(sv):
+                    t_stage = sv.lower()
+                else:
+                    errs.append(f"canonical item {t_id} has invalid Stage: {sv}")
+                continue
+            if not t_tier and re.match(r"^\s+[^-*+]", raw):
+                tiers = re.findall(r"\*\(([^)]+)\)\*", raw)
+                if len(tiers) == 1 and tiers[0] in ("mandatory", "supporting"):
+                    t_tier = tiers[0]
+                elif any("mandatory" in t or "supporting" in t for t in tiers):
+                    t_tier = "_invalid_"
+                continue
+            if re.match(r"^\s+", raw) or raw.strip() == "":
+                continue
+            flush_tiered()
+        m_ann = re.match(r"^[\t ]*(?:-[\t ]+)?([A-Za-z][A-Za-z0-9_-]*)[\t ]+(\*\([^)]+\)\*|[A-Za-z0-9_-]+)[\t ]+Source:", raw)
+        if m_ann:
+            flush_all()
+            errs.append(f"mandatory item {m_ann.group(1)} has {m_ann.group(2)} between its id and Source:, so it cannot be read")
+            continue
+        m_leg = re.match(r"^[\t ]*(?:-[\t ]+)?([A-Za-z][A-Za-z0-9_-]*)[\t ]+Source:", raw)
+        if m_leg:
+            flush_all()
+            l_id = m_leg.group(1)
+            l_body = raw
+            continue
+        if l_id:
+            if raw.strip() == "":
+                flush_legacy()
+            else:
+                l_body = l_body + " " + raw
+            continue
+
+    flush_all()
+    if not items and not errs:
+        errs.append("no criterion in the shape - **<ID>** <outcome> *(mandatory)*")
+    return items, errs
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("contracts", nargs="+", type=Path, help="Markdown contract file(s) to check.")
+    parser.add_argument("contracts", nargs="*", type=Path, help="Markdown contract file(s) to check.")
     parser.add_argument("--repo-root", type=Path, default=Path.cwd(), help="Repository root for path resolution.")
     parser.add_argument("--work-root", type=Path, default=None, help="Optional secondary work directory (e.g. W).")
     parser.add_argument("--max-words", type=int, default=2500, help="Word-count sprawl warning threshold.")
     parser.add_argument("--stage", choices=("pre-review", "export"), default="export", help="Allow Exit: pending only at pre-review.")
     parser.add_argument("--diff-from", type=Path, default=None, help="Prior contract revision to compute <=30%% delta eligibility.")
     parser.add_argument("--logical-path", type=Path, default=None, help="Logical contract path used for sibling predecessor discovery when checking a snapshot copy.")
+    parser.add_argument("--no-git-fallback", action="store_true", help="Disable read-only origin/<default-branch> referent fallback on lagging checkouts.")
+    parser.add_argument("--dod-problems", action="store_true", help="Emit concise structural DoD/Exit lines when present, else full export failure output.")
+    parser.add_argument("--parse-items", action="store_true", help="Parse Definition Of Done items from stdin or file and emit machine-readable rows.")
     parser.add_argument("--json", action="store_true", help="Emit JSON output.")
     args = parser.parse_args()
+
+    if args.parse_items:
+        raw_text = args.contracts[0].read_text(encoding="utf-8") if args.contracts else sys.stdin.read()
+        items, errs = parse_items_stream(raw_text)
+        for tier, st, ident in items:
+            print(f"ITEM\t{tier}\t{st}\t{ident}")
+        for err in errs:
+            print(f"ERR\t{err}")
+        print("fm-dod-parse: complete")
+        return 0
+
+    if not args.contracts:
+        parser.error("the following arguments are required: contracts")
 
     results = [
         check_contract(
@@ -1307,9 +1808,29 @@ def main() -> int:
             args.stage,
             args.diff_from.resolve() if args.diff_from else None,
             logical_path=args.logical_path.resolve() if args.logical_path else None,
+            git_fallback=not args.no_git_fallback,
         )
         for c in args.contracts
     ]
+    if args.dod_problems:
+        ok_all = True
+        for res in results:
+            if res["ok"]:
+                continue
+            ok_all = False
+            prob_lines = format_dod_problems(res)
+            if prob_lines:
+                print("\n".join(prob_lines))
+            else:
+                lines = [
+                    f"[FAIL] {Path(res['file']).name} [stage={res['stage']}] ({res['words']} words, {res['cards']} cards, "
+                    f"{res['checked_paths']} input referents checked, {res['error_count']} errors, {res['warning_count']} warnings)"
+                ]
+                for iss in res["issues"]:
+                    loc = f"L{iss['line']}" + (f" ({iss['card']})" if iss["card"] else "")
+                    lines.append(f"  {iss['severity'].upper():7s} {iss['code']:24s} {loc:14s} {iss['message']}")
+                print(f"contract {res['file']}: check_contract.py --stage export failed:\n" + "\n".join(lines))
+        return 0 if ok_all else 1
     if args.json:
         print(json.dumps(results if len(results) > 1 else results[0], indent=2))
     else:

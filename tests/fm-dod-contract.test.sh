@@ -312,4 +312,163 @@ test_contract_sections_end_at_a_top_level_heading
 test_indented_top_level_card_needs_id_and_tier
 test_export_gate_refuses_incomplete_or_missing_checker
 
+test_d2_git_origin_fallback_after_merge_and_fault_controls() {
+  python3 - "$ROOT" "$TMP_ROOT" <<'PY' || fail "D2 check_contract origin fallback / after-merge / controls failed"
+import json, os, pathlib, shutil, subprocess, sys
+
+root = pathlib.Path(sys.argv[1])
+tmp = pathlib.Path(sys.argv[2])
+checker = root / "skills" / "define-done-and-grading" / "scripts" / "check_contract.py"
+d2_dir = tmp / "d2-fallback"
+d2_dir.mkdir(parents=True, exist_ok=True)
+
+origin = d2_dir / "origin.git"
+wt = d2_dir / "wt"
+wt_up = d2_dir / "wt-up"
+subprocess.run(["git", "init", "-q", "--bare", str(origin)], check=True)
+subprocess.run(["git", "init", "-q", "-b", "main", str(wt)], check=True)
+for k, v in (("user.name", "Tests"), ("user.email", "tests@example.invalid")):
+    subprocess.run(["git", "-C", str(wt), "config", k, v], check=True)
+(wt / "README.md").write_text("# Repo\n", encoding="utf-8")
+subprocess.run(["git", "-C", str(wt), "add", "README.md"], check=True)
+subprocess.run(["git", "-C", str(wt), "commit", "-q", "-m", "base"], check=True)
+(wt / "src").mkdir()
+(wt / "src" / "behind_only.json").write_text('{"ok":true}\n', encoding="utf-8")
+subprocess.run(["git", "-C", str(wt), "add", "src/behind_only.json"], check=True)
+subprocess.run(["git", "-C", str(wt), "commit", "-q", "-m", "on origin"], check=True)
+subprocess.run(["git", "-C", str(wt), "remote", "add", "origin", str(origin)], check=True)
+subprocess.run(["git", "-C", str(wt), "push", "-q", "origin", "main"], check=True)
+subprocess.run(["git", "-C", str(wt), "fetch", "-q", "origin"], check=True)
+subprocess.run(["git", "-C", str(wt), "remote", "set-head", "origin", "main"], check=True)
+
+# Clone an up-to-date checkout BEFORE resetting wt 1 commit behind origin/main
+shutil.copytree(wt, wt_up)
+
+subprocess.run(["git", "-C", str(wt), "reset", "-q", "--hard", "HEAD~1"], check=True)
+assert not (wt / "src" / "behind_only.json").exists(), "behind_only.json must be absent in lagging checkout"
+
+contract = d2_dir / "contract.md"
+contract.write_text("""# Acceptance Contract
+
+## Context
+
+CONTEXT: Read `src/behind_only.json` alongside `README.md`.
+
+## Definition Of Done
+
+### User Outcome Achieved
+
+- Problem: Feature must validate inputs on lagging checkouts and emit stages.
+- Required change: Verify input and post-merge stage.
+- Scope: Limited to `README.md`.
+
+- **D1** Input JSON parses *(mandatory)*
+  - Basis: Requires `src/behind_only.json` [inferred: A1].
+  - Expected: JSON parses.
+  - Verify: `test -s README.md`
+  - Edge/negative: Missing input fails.
+  - Evidence: `README.md`
+  - Authority: gate
+
+- **D2** Post-merge telemetry check *(mandatory)*
+  - Stage: after-merge
+  - Basis: Requires `README.md` [inferred: A1].
+  - Expected: Post-merge check succeeds.
+  - Verify: `test -s README.md`
+  - Edge/negative: Unverified fails.
+  - Evidence: `README.md`
+  - Authority: grader
+
+## Assumptions
+
+- **A1** [inferred] `src/behind_only.json` exists on origin default branch. Source: repo. Invalidated if: File deleted from origin.
+
+## How You're Graded
+
+Every mandatory criterion must pass; supporting criteria never offset a mandatory failure.
+
+## Contract Review
+
+- Revision: r1
+- Reviewer: openai-codex/gpt-6.1-terra
+- Exit and basis: pass - reviewed cleanly
+- Budget: 1 round
+""", encoding="utf-8")
+
+# 1. Read-only fallback succeeds on lagging checkout with empty git status and emits Stage: after-merge
+r_ok = subprocess.run([sys.executable, str(checker), str(contract), "--stage", "export", "--repo-root", str(wt), "--json"],
+                      capture_output=True, text=True)
+assert r_ok.returncode == 0, f"lagging checkout fallback failed: {r_ok.stdout} {r_ok.stderr}"
+doc_ok = json.loads(r_ok.stdout)
+assert doc_ok["ok"] is True
+stages = {c["id"]: c["stage"] for c in doc_ok["criteria_manifest"]}
+assert stages == {"D1": "now", "D2": "after-merge"}, f"wrong stages emitted: {stages}"
+porcelain = subprocess.check_output(["git", "-C", str(wt), "status", "--porcelain"], text=True).strip()
+assert porcelain == "", f"read-only fallback dirtied working tree: {porcelain!r}"
+
+# 2. Local precedence: broken symlink in lagging wt takes precedence over valid origin object -> REF_UNRESOLVED
+(wt / "src").mkdir(exist_ok=True)
+(wt / "src" / "behind_only.json").symlink_to("/nonexistent/broken_target")
+r_wt = subprocess.run([sys.executable, str(checker), str(contract), "--stage", "export", "--repo-root", str(wt), "--json"],
+                      capture_output=True, text=True)
+assert r_wt.returncode == 1 and any(i["code"] == "REF_UNRESOLVED" for i in json.loads(r_wt.stdout)["issues"]), r_wt.stdout
+(wt / "src" / "behind_only.json").unlink()
+(wt / "src").rmdir()
+
+# 3. Non-behind checkout (HEAD == origin/main) with missing local file fails REF_UNRESOLVED (no origin fallback when not behind)
+(wt_up / "src" / "behind_only.json").unlink()
+r_nb = subprocess.run([sys.executable, str(checker), str(contract), "--stage", "export", "--repo-root", str(wt_up), "--json"],
+                      capture_output=True, text=True)
+assert r_nb.returncode == 1 and any(i["code"] == "REF_UNRESOLVED" for i in json.loads(r_nb.stdout)["issues"]), r_nb.stdout
+
+# 4. Moving inputs: chmod 000 contract -> exit 1; invalid --stage -> exit 2
+if os.geteuid() != 0:
+    contract.chmod(0o000)
+    try:
+        assert subprocess.run([sys.executable, str(checker), str(contract), "--stage", "export", "--repo-root", str(wt)], capture_output=True).returncode == 1
+    finally:
+        contract.chmod(0o644)
+assert subprocess.run([sys.executable, str(checker), str(contract), "--stage", "bogus", "--repo-root", str(wt)], capture_output=True).returncode == 2
+
+# 5. Four D2 single-fault sensitivity controls on check_contract.py copy
+orig_cc = checker.read_text(encoding="utf-8")
+def run_cc_mut(tag, old_snip, new_snip, args):
+    assert old_snip in orig_cc, f"{tag}: missing anchor {old_snip!r}"
+    mut = d2_dir / f"cc-{tag}.py"
+    mut.write_text(orig_cc.replace(old_snip, new_snip, 1), encoding="utf-8")
+    return subprocess.run([sys.executable, str(mut), *args], capture_output=True, text=True)
+
+# RC-D2-F3a-fb: disable git_fallback -> lagging wt flips 0 -> 1
+r_fb = run_cc_mut("fb", "    if not git_fallback or Path(cleaned).is_absolute():", "    if True:",
+                  [str(contract), "--stage", "export", "--repo-root", str(wt), "--json"])
+assert r_fb.returncode == 1, f"RC-D2-F3a-fb control failed: {r_fb.stdout}"
+
+# RC-D2-F3a-wt: skip resolve_working_tree_first decision -> broken symlink in lagging wt flips 1 -> 0
+(wt / "src").mkdir(exist_ok=True)
+(wt / "src" / "behind_only.json").symlink_to("/nonexistent/broken_target")
+try:
+    r_wmut = run_cc_mut("wt", "    if decided:\n        return found", "    if False and decided:\n        return found",
+                        [str(contract), "--stage", "export", "--repo-root", str(wt), "--json"])
+    assert r_wmut.returncode == 0, f"RC-D2-F3a-wt control failed: {r_wmut.stdout}"
+finally:
+    (wt / "src" / "behind_only.json").unlink()
+    (wt / "src").rmdir()
+
+# RC-D2-F3a-nonbehind: accept n_behind >= 0 -> non-behind wt_up flips 1 -> 0
+r_nbm = run_cc_mut("nb", "                if n_behind > 0:", "                if n_behind >= 0:",
+                   [str(contract), "--stage", "export", "--repo-root", str(wt_up), "--json"])
+assert r_nbm.returncode == 0, f"RC-D2-F3a-nonbehind control failed: {r_nbm.stdout}"
+
+# RC-D2-F3b-exp: drop card.stage export -> criteria_manifest loses "after-merge"
+r_expm = run_cc_mut("exp", '            "stage": card.stage,', '            "stage": "now",',
+                    [str(contract), "--stage", "export", "--repo-root", str(wt), "--json"])
+assert r_expm.returncode == 0
+exp_stages = {c["id"]: c["stage"] for c in json.loads(r_expm.stdout)["criteria_manifest"]}
+assert exp_stages["D2"] == "now", f"RC-D2-F3b-exp control failed: {exp_stages}"
+PY
+  pass "D2 origin default-branch fallback, local precedence, clean tree, Stage: after-merge export, and 4 fault controls pass"
+}
+
+test_d2_git_origin_fallback_after_merge_and_fault_controls
+
 echo "all fm-dod-contract tests passed"

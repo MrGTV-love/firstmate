@@ -914,6 +914,7 @@
 # before state/<id>.meta is removed, and is best effort: a failure warns and
 # never blocks cleanup.
 set -eu
+export GIT_TERMINAL_PROMPT=0
 
 # The directory this run started in. A home, state, data or config folder given relative to it is
 # printed absolute in a completing command (teardown_refuse_copy), so the command works from any directory.
@@ -1187,7 +1188,9 @@ TREEHOUSE_PROJECT_LOCK_HELD=0
 TREEHOUSE_SLOT_LOCK_REQUIRED=0
 TEARDOWN_DEFERRED_POOL_CLEANUP=
 TEARDOWN_META_REMOVED=0
+TEARDOWN_CUSTODY_PROVIDER=
 if [ -f "$META" ] && [ ! -L "$META" ]; then
+  TEARDOWN_CUSTODY_PROVIDER=$(fm_meta_get "$META" workspace_provider)
   TEARDOWN_LOCK_KIND=$(fm_meta_get "$META" kind)
   [ -n "$TEARDOWN_LOCK_KIND" ] || TEARDOWN_LOCK_KIND=ship
   TEARDOWN_LOCK_BACKEND=$(fm_meta_get "$META" backend)
@@ -1198,6 +1201,7 @@ if [ -f "$META" ] && [ ! -L "$META" ]; then
   case "$TEARDOWN_LOCK_WT" in /*) TEARDOWN_RECORD_WT_PHYSICAL=$(teardown_physical_path "$TEARDOWN_LOCK_WT") ;; esac
   if [ "$TEARDOWN_LOCK_KIND" != secondmate ] \
      && [ "$TEARDOWN_LOCK_BACKEND" != orca ] \
+     && [ "$TEARDOWN_CUSTODY_PROVIDER" != custody-cow ] \
      && teardown_record_in_pool_slot "$META" "$TEARDOWN_LOCK_PROJECT" "$TEARDOWN_LOCK_WT"; then
     TREEHOUSE_SLOT_LOCK_REQUIRED=1
     TREEHOUSE_PROJECT_LOCK=$(fm_treehouse_project_lock_path "$TEARDOWN_LOCK_PROJECT") || {
@@ -2282,6 +2286,7 @@ KIND=$TEARDOWN_META_KIND
 TEARDOWN_POOL_SLOT_LOST=0
 EXPECTED_TREEHOUSE_PROJECT_LOCK=
 if [ "$KIND" != secondmate ] && [ "$BACKEND" != orca ] \
+   && [ "$TEARDOWN_CUSTODY_PROVIDER" != custody-cow ] \
    && teardown_record_in_pool_slot "$META" "$PROJ" "$WT"; then
   EXPECTED_TREEHOUSE_PROJECT_LOCK=$(fm_treehouse_project_lock_path "$PROJ") || {
     echo "REFUSED: cannot resolve the shared Treehouse project lock for ${PROJ:-<missing>}; nothing was changed" >&2
@@ -3014,7 +3019,7 @@ ensure_commit_object() {
   git -C "$dir" cat-file -e "$commit^{commit}" 2>/dev/null && return 0
   n=$(pr_number_from_target "$target") || return 1
   git -C "$dir" remote get-url origin >/dev/null 2>&1 || return 1
-  git -C "$dir" fetch --quiet origin "refs/pull/$n/head" >/dev/null 2>&1 || return 1
+  GIT_TERMINAL_PROMPT=0 git -C "$dir" fetch --quiet origin "refs/pull/$n/head" </dev/null >/dev/null 2>&1 || return 1
   git -C "$dir" cat-file -e "$commit^{commit}" 2>/dev/null
 }
 
@@ -3191,7 +3196,7 @@ pr_is_merged() {
     fm_pr_head_valid "$head" || return 1
     resolved_url=$FM_PR_URL
   else
-    view=$(cd "$dir" && gh pr view "$target" --json state,headRefOid,url -q '.state + "\t" + .headRefOid + "\t" + .url' 2>/dev/null) || {
+    view=$(cd "$dir" && GH_PROMPT_DISABLED=1 gh pr view "$target" --json state,headRefOid,url -q '.state + "\t" + .headRefOid + "\t" + .url' </dev/null 2>/dev/null) || {
       TEARDOWN_LANDED_UNASKED="gh pr view $target failed (exit $?)"
       return 1
     }
@@ -3367,14 +3372,14 @@ task_archive_pr_matches_merge() {
   local TEARDOWN_LANDED_DIR=$PROJ
   local -a paths=()
   TEARDOWN_ARCHIVE_PR_HEAD=
-  view=$(cd "$PROJ" && gh pr view "$target" --json state,headRefOid,mergeCommit \
-    -q '[.state, .headRefOid, (.mergeCommit.oid // "")] | join("\t")' 2>/dev/null) || return 1
+  view=$(cd "$PROJ" && GH_PROMPT_DISABLED=1 gh pr view "$target" --json state,headRefOid,mergeCommit \
+    -q '[.state, .headRefOid, (.mergeCommit.oid // "")] | join("\t")' </dev/null 2>/dev/null) || return 1
   IFS=$'\t' read -r state head merge <<< "$view"
   [ "$state" = MERGED ] || return 1
   fm_pr_head_valid "$head" && fm_pr_head_valid "$merge" || return 1
   ensure_commit_object "$target" "$head" || return 1
   if ! git -C "$PROJ" cat-file -e "$merge^{commit}" 2>/dev/null; then
-    git -C "$PROJ" fetch --quiet --no-tags origin "$merge" >/dev/null 2>&1 || return 1
+    GIT_TERMINAL_PROMPT=0 git -C "$PROJ" fetch --quiet --no-tags origin "$merge" </dev/null >/dev/null 2>&1 || return 1
     git -C "$PROJ" cat-file -e "$merge^{commit}" 2>/dev/null || return 1
   fi
   parent=$(git -C "$PROJ" rev-parse --verify "$merge^" 2>/dev/null) || return 1
@@ -4270,6 +4275,14 @@ teardown_note_dirty_return() {
 validate_worktree_teardown_safety() {
   local dirty_raw dirty unpushed_raw unpushed branch recorded_pr_state wt_real
   TEARDOWN_BUNDLE_PROOF=
+  if [ "${TEARDOWN_CUSTODY_PROVIDER:-}" = custody-cow ]; then
+    declare -F fm_custody_teardown_precheck >/dev/null 2>&1 || {
+      echo "error: missing fm-workspace-custody-lib.sh for custody-cow teardown" >&2
+      return 1
+    }
+    fm_custody_teardown_precheck "$META" "$STATE" "$ID" "${FORCE:-}" "${DROP_FILE:-}"
+    return $?
+  fi
   [ "$FORCE" != "--force" ] || return 0
   case "$KIND" in
     secondmate|scout) return 0 ;;
@@ -4281,7 +4294,7 @@ validate_worktree_teardown_safety() {
     # claimant or remaining task. Use the retiring record's own delivery
     # evidence, never that copy's contents.
     if [[ "$PR_URL" =~ ^https://github[.]com/([^/]+/[^/]+)/pull/([0-9]+)$ ]] \
-        && recorded_pr_state=$(gh pr view "$PR_URL" --json state -q '.state' 2>/dev/null) \
+        && recorded_pr_state=$(GH_PROMPT_DISABLED=1 gh pr view "$PR_URL" --json state -q '.state' </dev/null 2>/dev/null) \
         && [ "$recorded_pr_state" = MERGED ]; then
       TEARDOWN_RECORDED_PR_ONLY=1
       return 0
@@ -4311,7 +4324,7 @@ validate_worktree_teardown_safety() {
       return 1
     fi
     if [[ "$PR_URL" =~ ^https://github[.]com/([^/]+/[^/]+)/pull/([0-9]+)$ ]] \
-        && recorded_pr_state=$(gh pr view "$PR_URL" --json state -q '.state' 2>/dev/null) \
+        && recorded_pr_state=$(GH_PROMPT_DISABLED=1 gh pr view "$PR_URL" --json state -q '.state' </dev/null 2>/dev/null) \
         && [ "$recorded_pr_state" = MERGED ]; then
       TEARDOWN_RECORDED_PR_ONLY=1
       return 0
@@ -7382,7 +7395,12 @@ if [ "$FORCE" != "--force" ] && [ "$PUBLIC_FOLLOWUP_PARENT_UNRESOLVED" = 1 ]; th
   echo "REFUSED: cannot resolve the primary home for marked secondmate $SECOND_MATE_ID; refusing cleanup without its durable parent binding." >&2
   exit 1
 fi
-require_cleanup_copy_clearance "$META" "$ID" "$STATE" "$TASK_TMP" || exit 1
+TEARDOWN_CUSTODY_OWNED_TASK_TMP=0
+if [ "${TEARDOWN_CUSTODY_PROVIDER:-}" = custody-cow ] && [ -n "$WT" ] && [ "$TASK_TMP" = "$WT/.fm-slot-tmp" ]; then
+  TEARDOWN_CUSTODY_OWNED_TASK_TMP=1
+else
+  require_cleanup_copy_clearance "$META" "$ID" "$STATE" "$TASK_TMP" || exit 1
+fi
 if [ -n "$LAUNCH_HOME_TOKEN" ]; then
   require_cleanup_copy_clearance "$META" "$ID" "$STATE" "/tmp/fm-$ID+$LAUNCH_HOME_TOKEN" || exit 1
 fi
@@ -7860,7 +7878,7 @@ elif { [ -d "$WT" ] || [ -n "$TEARDOWN_ENCLOSING_SLOT" ]; } && [ "$KIND" != seco
   # owns no slot to return. Only a proved return slot takes the reserved route.
   if [ "$TREEHOUSE_SLOT_LOCK_REQUIRED" = 1 ] && [ -n "$TEARDOWN_RETURN_SLOT" ]; then
     TEARDOWN_DEFERRED_POOL_CLEANUP='return'
-  else
+  elif [ "${TEARDOWN_CUSTODY_PROVIDER:-}" != custody-cow ]; then
     teardown_nested_slot return
   fi
 fi
@@ -7898,6 +7916,13 @@ if [ "$KIND" != secondmate ]; then
     exit 1
   fi
 fi
+if [ "${TEARDOWN_CUSTODY_PROVIDER:-}" = custody-cow ]; then
+  declare -F fm_custody_teardown_reclaim >/dev/null 2>&1 || {
+    echo "error: missing fm-workspace-custody-lib.sh for custody-cow teardown" >&2
+    exit 1
+  }
+  fm_custody_teardown_reclaim "$META" "$STATE" "$ID" "${FORCE:-}" "${DROP_FILE:-}" || exit 1
+fi
 if [ "$KIND" = secondmate ]; then
   [ -n "$HOME_PATH" ] || HOME_PATH=$WT
   handoff_wake_retire_stage \
@@ -7925,7 +7950,7 @@ remove_kimi_turnend_auth "$STATE" "$ID" || exit 1
 fm_backend_clear_transition "$BACKEND" "$STATE" "$T" || true
 # Remove the per-task temp root (/tmp/fm-<id>/, incl. its gotmp/) recorded by spawn.
 # Read before the state-file rm below; empty (pre-fix tasks without tasktmp=) is a no-op.
-[ -n "$TASK_TMP" ] && rm -rf "$TASK_TMP"
+[ "$TEARDOWN_CUSTODY_OWNED_TASK_TMP" -eq 0 ] && [ -n "$TASK_TMP" ] && rm -rf "$TASK_TMP"
 # Retire only this Firstmate home's launch namespace. Its never-reused per-spawn
 # files leave the equal task-id namespace of every other home untouched.
 if [ -n "$LAUNCH_HOME_TOKEN" ]; then

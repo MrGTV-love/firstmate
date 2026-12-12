@@ -76,7 +76,22 @@ record_review() {
 
 record_word() {
   local case_dir=$1 head=$2 words=$3
-  FM_HOME="$case_dir/home" "$RECORD" captain-word --pr "$URL" --head "$head" --words "$words"
+  shift 3
+  FM_HOME="$case_dir/home" python3 - "$RECORD" "$URL" "$head" "$words" "$@" <<'PY'
+import os, pty, subprocess, sys
+rec_bin, pr, head, words, *extra = sys.argv[1:]
+master, slave = pty.openpty()
+try:
+    proc = subprocess.Popen(
+        [sys.executable, rec_bin, "captain-word", "--pr", pr, "--head", head, "--words", words, "--interactive-override", *extra],
+        stdin=slave,
+    )
+    os.close(slave); slave = -1; rc = proc.wait()
+finally:
+    if slave >= 0: os.close(slave)
+    os.close(master)
+raise SystemExit(rc)
+PY
 }
 
 verify_with() {
@@ -212,18 +227,23 @@ test_verify_enforces_guard_readiness_and_cross_home_rules() {
   # R15(a)-(g) and R13(e) sensitivity control.
   local case_dir cfg out rc copy live base_head subcase REVIEWED TRUNK
   # R15(a): Strict ship task without readiness refuses verify even with independent PASS;
-  # R15(e): captain-word still passes; R15(f): FAIL recording is never refused.
+  # R15(e): captain-word on a Strict ship also refuses verify without readiness (D1 hardening);
+  # R15(f): FAIL recording is never refused.
   case_dir=$(make_case r15-strict-ship)
   cfg="$case_dir/guard-cfg.md"
   printf '# cfg\n' > "$cfg"
-  mkdir -p "$case_dir/home/data/task-x1"
+  mkdir -p "$case_dir/home/data/task-x1" "$case_dir/wt/bin"
+  printf 'def fn():\n    return True\n' > "$case_dir/wt/bin/demo.py"
+  cgit "$case_dir" add bin/demo.py
+  cgit "$case_dir" commit -q -m 'add strict demo guard'
+  base_head=$(cgit "$case_dir" rev-parse HEAD)
   printf 'guard_design_scope=strict\n' >> "$case_dir/home/state/task-x1.meta"
-  record_review "$case_dir" "$HEAD1" FAIL sonnet '{"ship":["gpt-5.1"]}' >/dev/null \
+  record_review "$case_dir" "$base_head" FAIL sonnet '{"ship":["gpt-5.1"]}' >/dev/null \
     || fail "R15(f): FAIL recording must never be refused"
-  record_review "$case_dir" "$HEAD1" PASS sonnet '{"ship":["gpt-5.1"]}' >/dev/null \
+  record_review "$case_dir" "$base_head" PASS sonnet '{"ship":["gpt-5.1"]}' >/dev/null \
     || fail "record independent PASS"
   rc=0
-  out=$(FM_GUARD_READINESS_CONFIG="$cfg" run_verify "$case_dir" "$HEAD1" --json) || rc=$?
+  out=$(FM_GUARD_READINESS_CONFIG="$cfg" run_verify "$case_dir" "$base_head" --json) || rc=$?
   expect_code 1 "$rc" "R15(a): Strict ship without readiness must refuse verify: $out"
   expect_not_qualified "$out" "guard readiness gate failed" "R15(a)"
 
@@ -244,15 +264,42 @@ sys.exit(mod.main())
 PY2
   chmod +x "$copy/fm-review-record.py"
   rc=0
-  out=$(FM_GUARD_READINESS_CONFIG="$cfg" verify_with "$copy/fm-review-record.py" -- "$case_dir" "$HEAD1" "$BASE" --json) || rc=$?
+  out=$(FM_GUARD_READINESS_CONFIG="$cfg" verify_with "$copy/fm-review-record.py" -- "$case_dir" "$base_head" "$BASE" --json) || rc=$?
   expect_code 0 "$rc" "R13(e) control: bypassing verify readiness hook must flip refusal to pass: $out"
 
-  # R15(e): captain-word passes without readiness
-  record_word "$case_dir" "$HEAD1" 'Merge despite missing readiness.' >/dev/null || fail "record captain-word"
+  # R15(e): Strict captain-word override (with valid --override-reason on interactive PTY) still requires Strict readiness in verify().
+  python3 - "$RECORD" "$case_dir/home" "$URL" "$base_head" <<'PY2' >/dev/null || fail "record captain-word override"
+import os, pty, subprocess, sys
+rec_bin, home, pr, head = sys.argv[1:5]
+env = {**os.environ, "FM_HOME": home, "FM_STATE_OVERRIDE": os.path.join(home, "state")}
+master, slave = pty.openpty()
+try:
+    proc = subprocess.Popen(
+        [sys.executable, rec_bin, "captain-word", "--pr", pr, "--head", head,
+         "--words", "Merge despite prior fail.", "--override-reason", "Readiness check added after", "--interactive-override"],
+        stdin=slave, env=env,
+    )
+    os.close(slave); slave = -1; rc = proc.wait()
+finally:
+    if slave >= 0: os.close(slave)
+    os.close(master)
+raise SystemExit(rc)
+PY2
   rc=0
-  out=$(FM_GUARD_READINESS_CONFIG="$cfg" run_verify "$case_dir" "$HEAD1") || rc=$?
-  expect_code 0 "$rc" "R15(e): captain-word must pass: $out"
-  assert_equals "review: captain-word" "$out" "R15(e) text"
+  out=$(FM_GUARD_READINESS_CONFIG="$cfg" run_verify "$case_dir" "$base_head" --json) || rc=$?
+  expect_code 1 "$rc" "R15(e): Strict captain-word without readiness must refuse verify: $out"
+  expect_not_qualified "$out" "guard readiness gate failed" "R15(e)"
+  # Sensitivity control: bypassing check_readiness_for_verify flips Strict captain-word verify from refusal to pass.
+  rc=0
+  out=$(FM_GUARD_READINESS_CONFIG="$cfg" verify_with "$copy/fm-review-record.py" -- "$case_dir" "$base_head" "$BASE") || rc=$?
+  expect_code 0 "$rc" "R15(e) control: bypassing readiness hook flips captain-word verify to pass: $out"
+  assert_equals "review: captain-word" "$out" "R15(e) control text"
+  # Providing valid Strict readiness makes real verify() accept the captain-word cleanly.
+  write_strict_readiness_dir "$case_dir/home/data/task-x1" "$cfg" "$BASE" "$base_head" "gpt-5.1" "claude-sonnet-5-5" "bin/demo.py" "fn"
+  rc=0
+  out=$(FM_GUARD_READINESS_CONFIG="$cfg" run_verify "$case_dir" "$base_head") || rc=$?
+  expect_code 0 "$rc" "R15(e): Strict captain-word with valid readiness must pass: $out"
+  assert_equals "review: captain-word" "$out" "R15(e) with readiness text"
 
   # R15(b): cross-home kind=scout WITHOUT readiness_dir/guard_design_scope refuses;
   # empty readiness_dir without readiness.json ALSO refuses; explicit case-insensitive STANDARD passes.

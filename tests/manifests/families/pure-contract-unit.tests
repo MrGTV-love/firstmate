@@ -29,6 +29,7 @@ fm-devin-harness.test.sh
 fm-dispatch-capacity.test.sh
 fm-documentation-audiences.test.sh
 fm-dod-contract.test.sh
+fm-dod-custody.test.sh
 fm-dod-gate-mirror.test.sh
 fm-dod-lib.test.sh
 fm-duration-native-sample.test.sh

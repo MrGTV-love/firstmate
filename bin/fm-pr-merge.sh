@@ -316,6 +316,7 @@ if [ "$PROVIDER" = gerrit ]; then
 fi
 shift 2
 ATTENDED_OVERRIDE=false
+ALLOW_CAPTAIN_WORD=false
 REPAIR_LANE=false
 ALLOW_RED=()
 ALLOW_MISSING=()
@@ -327,6 +328,14 @@ while [ "$#" -gt 0 ]; do
       ;;
     --attended-override=*)
       echo "error: --attended-override takes no value" >&2
+      exit 2
+      ;;
+    --allow-captain-word)
+      ALLOW_CAPTAIN_WORD=true
+      shift
+      ;;
+    --allow-captain-word=*)
+      echo "error: --allow-captain-word takes no value" >&2
       exit 2
       ;;
     --repair-lane)
@@ -784,13 +793,59 @@ if [ "$PROVIDER" = gitlab ] || [ "$PROVIDER" = forgejo ]; then
 fi
 
 FM_PR_REVIEW_FACTS=()
+require_attended_override_context() {
+  local mode=''
+  [ "$ATTENDED_OVERRIDE" = true ] || [ "$ALLOW_CAPTAIN_WORD" = true ] || return 0
+  if [ "$FM_PR_AWAY_POSTURE" = true ] || fm_afk_contract_away_present "$STATE" \
+    || [ -n "${FM_WAKE_ACK_AWAY_DAEMON:-}" ]; then
+    echo "error: attended override refused while away posture or away daemon is active" >&2
+    return 2
+  fi
+  mode=$(fm_afk_contract_mode "$STATE" 2>/dev/null || true)
+  if [ "$mode" = quiet ]; then
+    echo "error: attended override refused while quiet mode is active" >&2
+    return 2
+  fi
+  if [ -n "${FM_AUTONOMOUS_LOOP:-}" ] || [ -n "${FM_PR_AUTO_REVIEW_ACTIVE:-}" ] || [ -n "${FM_YOLO_LOOP:-}" ]; then
+    echo "error: attended override refused in an autonomous or yolo loop" >&2
+    return 2
+  fi
+  if [ -n "${FM_TASK_ID:-}" ]; then
+    echo "error: attended override refused from worker context (FM_TASK_ID=$FM_TASK_ID)" >&2
+    return 2
+  fi
+  if [ -n "${FM_SUPERVISION_ACTOR:-}" ] && [ "$FM_SUPERVISION_ACTOR" != main ]; then
+    echo "error: attended override refused from non-main actor ($FM_SUPERVISION_ACTOR)" >&2
+    return 2
+  fi
+  case "${FM_WRITE_CONFINEMENT:-}:${FM_SANDBOX_MODE:-}" in
+    seatbelt*|*:seatbelt*)
+      echo "error: attended override refused inside confined seatbelt sandbox" >&2
+      return 2
+      ;;
+  esac
+  if FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" python3 "$SCRIPT_DIR/fm-review-record.py" \
+      check-slack-provenance --pr "$URL" --head "$FM_PR_MERGE_HEAD" </dev/null >/dev/null 2>&1; then
+    return 0
+  fi
+  if [ -t 0 ]; then
+    return 0
+  fi
+  echo "error: attended override requires verified Slack channel provenance or an interactive host TTY" >&2
+  return 2
+}
+
 require_recorded_review() {
-  local verification line status=0 subject=(--task "$ID")
+  local verification line status=0 subject=(--task "$ID") rev_flags=()
   [ "$TASKLESS" = false ] || subject+=(--taskless)
+  require_attended_override_context || return "$?"
+  if [ "$ATTENDED_OVERRIDE" = false ] && [ "$ALLOW_CAPTAIN_WORD" = false ]; then
+    rev_flags=(--review-only --standing-merge)
+  fi
   FM_PR_REVIEW_FACTS=()
   verification=$(FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" \
     python3 "$SCRIPT_DIR/fm-review-record.py" verify --pr "$URL" --head "$FM_PR_MERGE_HEAD" \
-      "${subject[@]}" --base "$FM_PR_MERGE_BASE") || status=$?
+      "${subject[@]}" --base "$FM_PR_MERGE_BASE" ${rev_flags[@]+"${rev_flags[@]}"} </dev/null) || status=$?
   printf '%s\n' "$verification" >&2
   [ "$status" -eq 0 ] || return "$status"
   while IFS= read -r line; do
@@ -2493,7 +2548,7 @@ METHODS
 }
 
 record_pr_metadata() {
-  if ! FM_PR_CHECK_MERGE=1 "$SCRIPT_DIR/fm-pr-check.sh" "$ID" "$URL"; then
+  if ! FM_PR_CHECK_MERGE=1 "$SCRIPT_DIR/fm-pr-check.sh" "$ID" "$URL" </dev/null; then
     return 1
   fi
   grep -qxF "pr=$URL" "$META" || {
@@ -2505,7 +2560,7 @@ record_pr_metadata() {
 require_released_captain_hold() {
   local hold_status=0
   FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" \
-    "$SCRIPT_DIR/fm-captain-hold.sh" open "$ID" --distinguish-absent || hold_status=$?
+    "$SCRIPT_DIR/fm-captain-hold.sh" open "$ID" --distinguish-absent </dev/null || hold_status=$?
   case "$hold_status" in
     0)
       printf 'error: task %s is still held for the captain; nothing was merged\n' "$ID" >&2
@@ -2945,7 +3000,9 @@ case "$PROVIDER" in
       require_enforcement_plane_scope || exit 1
       verify_repair_lane_ready || exit 1
     else
-      require_recorded_review || exit 1
+      rev_status=0
+      require_recorded_review || rev_status=$?
+      [ "$rev_status" -eq 0 ] || exit "$rev_status"
       require_enforcement_plane_scope || exit 1
     fi
     require_v3_evidence_receipt || exit 1
@@ -3062,7 +3119,9 @@ case "$PROVIDER" in
     if [ "$FM_PR_AWAY_POSTURE" = true ]; then
       gitlab_merge_args=(--auto-merge=false)
     fi
-    require_recorded_review || exit 1
+    rev_status=0
+    require_recorded_review || rev_status=$?
+    [ "$rev_status" -eq 0 ] || exit "$rev_status"
     require_enforcement_plane_scope || exit 1
     require_v3_evidence_receipt || exit 1
     record_attended_override "$@"
@@ -3098,7 +3157,9 @@ case "$PROVIDER" in
     # against a real instance), matching --match-head-commit/--sha above. tea
     # exposes no such flag on its own merge subcommand, so the API is called
     # directly through "tea api" instead.
-    require_recorded_review || exit 1
+    rev_status=0
+    require_recorded_review || rev_status=$?
+    [ "$rev_status" -eq 0 ] || exit "$rev_status"
     require_enforcement_plane_scope || exit 1
     require_v3_evidence_receipt || exit 1
     merge_output=$(tea api --login "$FORGEJO_LOGIN" --repo "$PR_OWNER/$PR_REPO" \

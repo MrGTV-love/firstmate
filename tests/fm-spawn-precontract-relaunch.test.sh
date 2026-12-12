@@ -126,8 +126,199 @@ test_intent_file_is_one_shell_argument_for_a_spaced_path() {
   pass "fm-spawn: a spaced contract path is pinned intact in task metadata"
 }
 
+test_d2_spawn_and_promote_mint_dod_id_and_reject_drift() {
+  local out sid sid2 scout_home scout_proj scout_wt scout_fakebin reg_sha
+  dispatch dod-mint
+  grep -Fxq "dod_id=DOD-${ID}-r1" "$CASE_HOME/state/$ID.meta" \
+    || fail "fresh spawn did not write expected dod_id=DOD-${ID}-r1 into task metadata"
+  reg_sha=$(python3 -c 'import hashlib, pathlib, sys; print(hashlib.sha256(pathlib.Path(sys.argv[1]).read_bytes()).hexdigest())' "$CASE_HOME/data/$ID/contract.md")
+  grep -Eq "\"dod_id\":\"DOD-${ID}-r1\".*\"contract_sha256\":\"${reg_sha}\"" "$CASE_HOME/data/dod/dod-registry.jsonl" \
+    || fail "fresh spawn did not register contract digest under DOD-${ID}-r1"
+  cp "$CASE_HOME/state/$ID.meta" "$TMP_ROOT/dod-mint-relaunch.meta"
+
+  # Drifted contract after spawn must block relaunch before modifying launch-brief.md
+  rm -f "$CASE_HOME/data/$ID/launch-brief.md"
+  printf '\n<!-- drifted after spawn -->\n' >> "$CASE_HOME/data/$ID/contract.md"
+  out=$(relaunch) && fail "drifted contract was accepted on relaunch: $out"
+  assert_contains "$out" "drifted on disk" "relaunch drift refusal did not name contract drift"
+  assert_absent "$CASE_HOME/data/$ID/launch-brief.md" "drifted relaunch still wrote launch-brief.md"
+
+  # Fresh spawn against same un-bumped Revision after contract drift -> CONTRACT_DRIFT_UNREGISTERED
+  rm -f "$CASE_HOME/state/$ID.meta"
+  out=$(FM_BACKEND=tmux fm_test_run_spawn "$CASE_HOME" "$CASE_WT" "$CASE_FAKE" "$ID" "$TMP_ROOT/dod-mint/project" \
+    --mode no-mistakes --yolo off 2>&1) && fail "fresh spawn accepted un-bumped drifted Revision: $out"
+  assert_contains "$out" "CONTRACT_DRIFT_UNREGISTERED" "fresh spawn did not emit CONTRACT_DRIFT_UNREGISTERED on un-bumped drift"
+
+  # Scout spawn -> contract drift -> fm-promote.sh must refuse CONTRACT_DRIFT_UNREGISTERED
+  sid=promote-drift
+  scout_home="$TMP_ROOT/promote-drift/home"
+  scout_proj="$TMP_ROOT/promote-drift/project"
+  scout_wt="$TMP_ROOT/promote-drift/wt"
+  fm_test_spawn_home "$scout_home" claude >/dev/null
+  scout_fakebin=$(make_spawn_fakebin "$TMP_ROOT/promote-drift/fake" claude)
+  fm_git_worktree "$scout_proj" "$scout_wt" "wt-promote-drift" >/dev/null
+  fm_test_spawn_brief "$scout_home" "$sid" "Investigate promotion drift detection."
+  out=$(FM_BACKEND=tmux fm_test_run_spawn "$scout_home" "$scout_wt" "$scout_fakebin" "$sid" "$scout_proj" --scout 2>&1) \
+    || fail "scout spawn failed: $out"
+  printf '\n<!-- drifted before promote -->\n' >> "$scout_home/data/$sid/contract.md"
+  out=$(FM_HOME="$scout_home" FM_STATE_OVERRIDE="$scout_home/state" FM_DATA_OVERRIDE="$scout_home/data" \
+    FM_CONFIG_OVERRIDE="$scout_home/config" "$ROOT/bin/fm-promote.sh" "$sid" --mode direct-PR --yolo off 2>&1) \
+    && fail "fm-promote.sh accepted drifted scout contract: $out"
+  assert_contains "$out" "CONTRACT_DRIFT_UNREGISTERED" "fm-promote.sh did not emit CONTRACT_DRIFT_UNREGISTERED on drifted contract"
+  grep -Fxq 'kind=scout' "$scout_home/state/$sid.meta" || fail "refused promotion still flipped kind=ship"
+
+  # Legacy/manual scout missing dod_id= in meta -> fm-promote.sh registers DOD-<id>-r1 and records dod_id=
+  sid2=promote-nodod
+  scout_home="$TMP_ROOT/promote-nodod/home"
+  scout_wt="$TMP_ROOT/promote-nodod/wt"
+  mkdir -p "$scout_home/state" "$scout_home/data/$sid2" "$scout_home/config" "$scout_wt"
+  printf 'window=fm-%s\nkind=scout\nworktree=%s\n' "$sid2" "$scout_wt" > "$scout_home/state/$sid2.meta"
+  fm_test_spawn_brief "$scout_home" "$sid2" "Investigate unrecorded scout contract."
+  out=$(FM_HOME="$scout_home" FM_STATE_OVERRIDE="$scout_home/state" FM_DATA_OVERRIDE="$scout_home/data" \
+    FM_CONFIG_OVERRIDE="$scout_home/config" "$ROOT/bin/fm-promote.sh" "$sid2" --mode direct-PR --yolo off 2>&1) \
+    || fail "legacy scout promotion failed: $out"
+  grep -Fxq "dod_id=DOD-${sid2}-r1" "$scout_home/state/$sid2.meta" || fail "fm-promote.sh did not record dod_id= in meta"
+  assert_grep "\"dod_id\":\"DOD-${sid2}-r1\"" "$scout_home/data/dod/dod-registry.jsonl" \
+    "fm-promote.sh did not register DOD-${sid2}-r1 in registry"
+
+  # Scout whose meta ALREADY carries a registered dod_id= and matching contract sha -> fm-promote.sh must succeed without re-registering
+  sid3=promote-pinned
+  scout3_home="$TMP_ROOT/promote-pinned/home"
+  scout3_wt="$TMP_ROOT/promote-pinned/wt"
+  mkdir -p "$scout3_home/state" "$scout3_home/data/$sid3" "$scout3_home/config" "$scout3_wt"
+  fm_test_spawn_brief "$scout3_home" "$sid3" "Investigate already-registered scout contract."
+  c3_sha=$(shasum -a 256 "$scout3_home/data/$sid3/contract.md" | awk '{print $1}')
+  FM_HOME="$scout3_home" FM_STATE_OVERRIDE="$scout3_home/state" FM_DATA_OVERRIDE="$scout3_home/data" \
+    python3 "$ROOT/bin/fm-dod-registry.py" register --dod-id "DOD-${sid3}-r1" \
+    --contract "$scout3_home/data/$sid3/contract.md" --stage implementation --repo firstmate --task-id "$sid3" --json >/dev/null \
+    || fail "could not pre-register DOD-${sid3}-r1"
+  printf 'window=fm-%s\nkind=scout\nworktree=%s\ndod_id=DOD-%s-r1\ncontract=%s/data/%s/contract.md@%s\n' \
+    "$sid3" "$scout3_wt" "$sid3" "$scout3_home" "$sid3" "$c3_sha" > "$scout3_home/state/$sid3.meta"
+  out=$(FM_HOME="$scout3_home" FM_STATE_OVERRIDE="$scout3_home/state" FM_DATA_OVERRIDE="$scout3_home/data" \
+    FM_CONFIG_OVERRIDE="$scout3_home/config" "$ROOT/bin/fm-promote.sh" "$sid3" --mode direct-PR --yolo off 2>&1) \
+    || fail "pinned-dod_id scout promotion failed: $out"
+  grep -Fxq "dod_id=DOD-${sid3}-r1" "$scout3_home/state/$sid3.meta" || fail "fm-promote.sh lost dod_id= on pinned scout"
+
+  # Fresh virgin seed for sp-id fault control so brief/worktree/git-hooks start completely clean
+  fm_test_spawn_home "$TMP_ROOT/sp-id-seed/home" claude >/dev/null
+  make_spawn_fakebin "$TMP_ROOT/sp-id-seed/fake" claude >/dev/null
+  fm_git_worktree "$TMP_ROOT/sp-id-seed/project" "$TMP_ROOT/sp-id-seed/wt" wt-sp-id >/dev/null
+  fm_test_spawn_brief "$TMP_ROOT/sp-id-seed/home" "$ID" 'Export every fixture ticket.'
+
+  # Four single-fault sensitivity controls: RC-D2-F3c-{sp-id, sp-hash, pr-id, pr-drift}
+  python3 - "$ROOT" "$TMP_ROOT" <<'PY' || fail "D2 F3c single-fault sensitivity controls failed"
+import os, pathlib, shutil, subprocess, sys
+
+root, tmp_root = sys.argv[1:3]
+ctrl_base = pathlib.Path(tmp_root) / "d2-f3c-ctrl"
+ctrl_base.mkdir(parents=True, exist_ok=True)
+orig_spawn = (pathlib.Path(root) / "bin" / "fm-spawn.sh").read_text(encoding="utf-8")
+orig_promote = (pathlib.Path(root) / "bin" / "fm-promote.sh").read_text(encoding="utf-8")
+
+def build_ctrl_tree(tag, replace_name, old_snip, new_snip):
+    orig = orig_spawn if replace_name == "fm-spawn.sh" else orig_promote
+    assert old_snip in orig, f"{tag}: missing anchor {old_snip!r}"
+    croot = ctrl_base / tag
+    (croot / "bin").mkdir(parents=True, exist_ok=True)
+    for item in pathlib.Path(root).iterdir():
+        if item.name not in ("bin", "__pycache__", "data", "state", "projects", ".repair-worktrees", ".worktrees", ".scratch") and not (croot / item.name).exists():
+            os.symlink(item, croot / item.name)
+    for src in [p for p in (pathlib.Path(root) / "bin").iterdir() if p.name != "__pycache__"]:
+        dest = croot / "bin" / src.name
+        if src.name == replace_name:
+            dest.write_text(orig.replace(old_snip, new_snip, 1), encoding="utf-8")
+            dest.chmod(0o755)
+        elif src.name == "fm-home-summary-refresh.sh":
+            dest.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            dest.chmod(0o755)
+        elif not dest.exists():
+            os.symlink(src, dest)
+    return croot
+
+def rewrite_tree_refs(paths, old_prefix, new_prefix):
+    for p in paths:
+        if p.is_file():
+            p.write_text(p.read_text(encoding="utf-8").replace(old_prefix, new_prefix), encoding="utf-8")
+
+# 1. RC-D2-F3c-sp-id: bypass spawn_register_dod_contract -> fresh spawn omits dod_id from registry & meta
+sp_id_root = build_ctrl_tree("sp-id", "fm-spawn.sh", "spawn_register_dod_contract() {", "spawn_register_dod_contract() {\n  return 0")
+sp_seed = pathlib.Path(tmp_root) / "sp-id-seed"
+home, proj, wt, fake = sp_seed / "home", sp_seed / "project", sp_seed / "wt", sp_seed / "fake" / "fakebin"
+uh = home / "user-home"; uh.mkdir(exist_ok=True)
+e_sp = {**os.environ, "FM_ROOT_OVERRIDE": "", "FM_HOME": str(home), "HOME": str(uh),
+        "FM_STATE_OVERRIDE": str(home / "state"), "FM_DATA_OVERRIDE": str(home / "data"),
+        "FM_PROJECTS_OVERRIDE": str(home / "projects"), "FM_CONFIG_OVERRIDE": str(home / "config"),
+        "FM_SPAWN_NO_GUARD": "1", "FM_BACKEND": "tmux", "FM_FAKE_PANE_PATH": str(wt),
+        "TMUX": "fake,1,0", "FM_GIT_HOOKS_VERDICT_POLLS": "0",
+        "PATH": f"{fake}:{os.environ.get('PATH', '')}"}
+r1 = subprocess.run(["bash", str(sp_id_root / "bin" / "fm-spawn.sh"), "precontract-ship", str(proj), "--mode", "no-mistakes", "--yolo", "off"],
+                    capture_output=True, text=True, env=e_sp)
+assert r1.returncode == 0, f"sp-id fault control spawn failed: {r1.stdout} {r1.stderr}"
+assert "dod_id=" not in (home / "state" / "precontract-ship.meta").read_text(encoding="utf-8"), "sp-id control still wrote dod_id="
+assert not (home / "data" / "dod" / "dod-registry.jsonl").exists(), "sp-id control still created dod-registry.jsonl"
+
+# 2. RC-D2-F3c-sp-hash: bypass spawn_verify_dod_hash -> drifted relaunch passes rc=0!
+sp_h_root = build_ctrl_tree("sp-hash", "fm-spawn.sh", "spawn_verify_dod_hash() {", "spawn_verify_dod_hash() {\n  return 0")
+dod_mint_home = pathlib.Path(tmp_root) / "dod-mint" / "home"
+h2 = ctrl_base / "sp-hash-case" / "home"
+def _ignore_hooks(d, entries):
+    return [e for e in entries if e.endswith(".git-hooks")]
+shutil.copytree(dod_mint_home, h2, ignore=_ignore_hooks)
+shutil.copy2(pathlib.Path(tmp_root) / "dod-mint-relaunch.meta", h2 / "state" / "precontract-ship.meta")
+rewrite_tree_refs([h2 / "state" / "precontract-ship.meta", h2 / "data" / "precontract-ship" / "brief.md", h2 / "data" / "dod" / "dod-registry.jsonl"],
+                  str(dod_mint_home), str(h2))
+wt2 = pathlib.Path(tmp_root) / "dod-mint" / "wt"
+fake2 = pathlib.Path(tmp_root) / "dod-mint" / "fake" / "fakebin"
+win = [l.split(":", 1)[1] for l in (h2 / "state" / "precontract-ship.meta").read_text().splitlines() if l.startswith("window=")][0]
+tbin = ctrl_base / "sp-hash-case" / "tbin"; tbin.mkdir(parents=True)
+(tbin / "tmux").write_text(f"#!/usr/bin/env bash\ncase \"$*\" in *pane_current_command*) printf 'zsh\\n'; exit 0 ;; esac\nexec '{fake2}/tmux' \"$@\"\n")
+(tbin / "tmux").chmod(0o755)
+uh2 = h2 / "user-home"; uh2.mkdir(exist_ok=True)
+e_h2 = {**os.environ, "FM_ROOT_OVERRIDE": "", "FM_HOME": str(h2), "HOME": str(uh2),
+        "FM_STATE_OVERRIDE": str(h2 / "state"), "FM_DATA_OVERRIDE": str(h2 / "data"),
+        "FM_PROJECTS_OVERRIDE": str(h2 / "projects"), "FM_CONFIG_OVERRIDE": str(h2 / "config"),
+        "FM_SPAWN_NO_GUARD": "1", "FM_BACKEND": "tmux", "FM_FAKE_PANE_PATH": str(wt2),
+        "FM_FAKE_DUPLICATE_WINDOW": win, "TMUX": "fake,1,0", "FM_GIT_HOOKS_VERDICT_POLLS": "0",
+        "PATH": f"{tbin}:{fake2}:{os.environ.get('PATH', '')}"}
+r2 = subprocess.run(["bash", str(sp_h_root / "bin" / "fm-spawn.sh"), "precontract-ship", "--relaunch"],
+                    capture_output=True, text=True, env=e_h2)
+assert r2.returncode == 0, f"sp-hash fault control relaunch failed: {r2.stdout} {r2.stderr}"
+
+# 3. RC-D2-F3c-pr-id: bypass promote_register_dod_contract -> legacy promote omits registration row in dod-registry.jsonl!
+pr_id_root = build_ctrl_tree("pr-id", "fm-promote.sh", "promote_register_dod_contract() {", "promote_register_dod_contract() {\n  return 0")
+nodod_home = pathlib.Path(tmp_root) / "promote-nodod" / "home"
+h3 = ctrl_base / "pr-id-case" / "home"
+shutil.copytree(nodod_home, h3, ignore=_ignore_hooks)
+shutil.rmtree(h3 / "data" / "dod", ignore_errors=True)
+rewrite_tree_refs([h3 / "data" / "promote-nodod" / "brief.md"], str(nodod_home), str(h3))
+(h3 / "state" / "promote-nodod.meta").write_text(f"window=fm-promote-nodod\nkind=scout\nworktree={tmp_root}/promote-nodod/wt\n")
+(h3 / "data" / "promote-nodod" / "ship-instructions.md").unlink(missing_ok=True)
+e_p3 = {**os.environ, "FM_ROOT_OVERRIDE": "", "FM_HOME": str(h3), "FM_STATE_OVERRIDE": str(h3 / "state"),
+        "FM_DATA_OVERRIDE": str(h3 / "data"), "FM_CONFIG_OVERRIDE": str(h3 / "config")}
+r3 = subprocess.run(["bash", str(pr_id_root / "bin" / "fm-promote.sh"), "promote-nodod", "--mode", "direct-PR", "--yolo", "off"],
+                    capture_output=True, text=True, env=e_p3)
+assert r3.returncode == 0, f"pr-id fault control failed: {r3.stdout} {r3.stderr}"
+assert not (h3 / "data" / "dod" / "dod-registry.jsonl").exists(), "pr-id control still registered in dod-registry.jsonl"
+
+# 4. RC-D2-F3c-pr-drift: bypass promote_verify_dod_drift -> drifted scout promotion passes rc=0!
+pr_d_root = build_ctrl_tree("pr-drift", "fm-promote.sh", "promote_verify_dod_drift() {", "promote_verify_dod_drift() {\n  return 0")
+pdrift_home = pathlib.Path(tmp_root) / "promote-drift" / "home"
+h4 = ctrl_base / "pr-drift-case" / "home"
+shutil.copytree(pdrift_home, h4, ignore=_ignore_hooks)
+rewrite_tree_refs([h4 / "state" / "promote-drift.meta", h4 / "data" / "promote-drift" / "brief.md", h4 / "data" / "dod" / "dod-registry.jsonl"],
+                  str(pdrift_home), str(h4))
+e_p4 = {**os.environ, "FM_ROOT_OVERRIDE": "", "FM_HOME": str(h4), "FM_STATE_OVERRIDE": str(h4 / "state"),
+        "FM_DATA_OVERRIDE": str(h4 / "data"), "FM_CONFIG_OVERRIDE": str(h4 / "config")}
+r4 = subprocess.run(["bash", str(pr_d_root / "bin" / "fm-promote.sh"), "promote-drift", "--mode", "direct-PR", "--yolo", "off"],
+                    capture_output=True, text=True, env=e_p4)
+assert r4.returncode == 0, f"pr-drift fault control failed: {r4.stdout} {r4.stderr}"
+PY
+  pass "D2 F3c spawn & promote mint dod_id, enforce drift refusal, and pass 4 sensitivity controls"
+}
+
 test_precontract_relaunch_supersedes_the_verification_plan
 test_pinned_relaunch_keeps_the_contract_intent
 test_pinned_relaunch_refuses_a_contract_outside_its_task_directory
 test_relaunch_clears_its_placeholder_refusal
 test_intent_file_is_one_shell_argument_for_a_spaced_path
+test_d2_spawn_and_promote_mint_dod_id_and_reject_drift
