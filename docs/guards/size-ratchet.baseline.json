@@ -116,6 +116,7 @@
     "tests/fm-copy-sweep.test.sh": 3425,
     "tests/fm-crew-state.test.sh": 5276,
     "tests/fm-daemon.test.sh": 3457,
+    "tests/fm-defaults-lint.test.sh": 1030,
     "tests/fm-design-gates-races.test.sh": 2366,
     "tests/fm-design-gates.test.sh": 1056,
     "tests/fm-dispatch-resolve.test.sh": 2131,
