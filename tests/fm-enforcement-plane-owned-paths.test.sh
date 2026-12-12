@@ -1320,6 +1320,7 @@ test_C13_protected_files_single_omission_controls() {
     bin/fm_review_policy.py
     bin/fm_review_staging.py
     skills/define-done-and-grading/scripts/check_contract.py
+    ci/pr_gate_macos_smoke.py
   )
   for target in "${targets[@]}"; do
     rc=0
@@ -1329,7 +1330,7 @@ test_C13_protected_files_single_omission_controls() {
     assert_contains "$out" "enforcement-plane refused" "C13 missing refusal for $target: $out"
   done
 
-  # RC-D3-F4e-protected-paths: single-omission sensitivity controls prove each of the 4 entries is active.
+  # RC-D3-F4e-protected-paths: single-omission sensitivity controls prove each of the 5 entries is active.
   for om in "${targets[@]}"; do
     mut_ep="$case_dir/ep-omit-$(echo "$om" | tr '/.' '__').py"
     python3 - "$EP_BIN" "$mut_ep" "$om" <<'PY' || fail "C13 mutation failed for $om"
@@ -1351,7 +1352,7 @@ PY
       [ "$rc" -ne 0 ] || fail "C13 omitting $om unexpectedly allowed $target"
     done
   done
-  pass "C13 FM_PROTECTED_FILES single-omission controls prove all 4 D2/D3 module paths enforced"
+  pass "C13 FM_PROTECTED_FILES single-omission controls prove all 5 D2/D3 module paths enforced"
 }
 
 pr_merge_test_cases=(
