@@ -63,6 +63,21 @@ register_adoption() {  # <stage>
   fm_test_register_dod_adoption "$CASE_HOME" "$ID" "$CASE_PROJ" "$1"
 }
 
+verify_recovery_command() {  # <doc-file> <expected-dod-id> <contract-file>
+  local doc=$1 expected_did=$2 contract_file=$3 cmd expected_sha out
+  expected_sha=$(shasum -a 256 "$contract_file" | awk '{print $1}')
+  cmd=$(awk '
+    /^Before you rely on the contract, and again after any context loss or handoff, recover the verified bytes with:$/ { want=1; next }
+    want { gsub(/^`|`$/, ""); print; exit }
+  ' "$doc")
+  [ -n "$cmd" ] || fail "could not extract recovery command from $doc"
+  out=$(FM_HOME="$CASE_HOME" FM_STATE_OVERRIDE="$CASE_HOME/state" FM_DATA_OVERRIDE="$CASE_HOME/data" \
+    FM_CONFIG_OVERRIDE="$CASE_HOME/config" eval "$cmd" 2>&1) \
+    || fail "recovery command failed ($cmd): $out"
+  assert_contains "$out" "$expected_did" "recovery command output did not contain dod_id $expected_did"
+  assert_contains "$out" "$expected_sha" "recovery command output did not contain contract_sha256 $expected_sha"
+}
+
 test_ship_spawn_binds_the_implementation_adoption() {
   local out
   new_case ship-bind
@@ -75,6 +90,7 @@ test_ship_spawn_binds_the_implementation_adoption() {
     "the launch brief did not carry the recovery section"
   assert_contains "$(cat "$CASE_HOME/data/$ID/launch-brief.md")" "--task-id $ID --stage implementation --dod-id DOD-${ID}-r1" \
     "the recovery command did not name the bound adoption"
+  verify_recovery_command "$CASE_HOME/data/$ID/launch-brief.md" "DOD-${ID}-r1" "$CASE_HOME/data/$ID/contract.md"
   pass "spawn: a ship launch binds the current implementation adoption and tells the worker how to recover it"
 }
 
@@ -106,6 +122,7 @@ test_scout_spawn_binds_the_design_adoption() {
   out=$(FM_TEST_NO_DOD_REGISTRATION=1 scout_spawn) || fail "scout spawn with a current design adoption failed: $out"
   assert_grep "dod_id=DOD-${ID}-r1-design" "$CASE_HOME/state/$ID.meta" "scout spawn did not pin the design adoption"
   assert_grep "dod_stage=design" "$CASE_HOME/state/$ID.meta" "scout spawn did not record the design stage"
+  verify_recovery_command "$CASE_HOME/data/$ID/launch-brief.md" "DOD-${ID}-r1-design" "$CASE_HOME/data/$ID/contract.md"
   pass "spawn: a scout launch binds the design-stage adoption"
 }
 
@@ -129,6 +146,7 @@ test_promotion_requires_and_pins_the_implementation_adoption() {
     "promotion instructions did not name the ship adoption authority"
   assert_contains "$(cat "$CASE_HOME/data/$ID/ship-instructions.md")" "--stage implementation --dod-id DOD-${ID}-r1" \
     "the promoted recovery command did not name the implementation adoption"
+  verify_recovery_command "$CASE_HOME/data/$ID/ship-instructions.md" "DOD-${ID}-r1" "$CASE_HOME/data/$ID/contract.md"
   pass "promote: a design-only adoption is refused and a current implementation adoption is pinned for the ship"
 }
 

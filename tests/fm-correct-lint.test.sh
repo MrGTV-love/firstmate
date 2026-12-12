@@ -340,10 +340,54 @@ YAML
   pass "heavy PR matrix workflow check rejects unapproved/expired pull_request triggers and accepts retired or validly excepted ci.yml"
 }
 
+test_no_bash_invoking_py() {
+  local repo out rc sh_word
+  repo=$(make_repo bash-py)
+  sh_word="bash"
+
+  # Red case (504b22e3b): exact broken recovery command invoking fm-dod-registry.py via bash must fail.
+  cat >"$repo/bin/fm-dod-lib.sh" <<SH
+#!/usr/bin/env bash
+fm_dod_contract_recovery_block() {
+  cmd="$sh_word \$(printf '%q' "\$root/bin/fm-dod-registry.py") resume --task-id \$(printf '%q' "\$tid")"
+}
+SH
+  rc=0
+  out=$(python3 "$LINT" --root "$repo" --base main 2>&1) || rc=$?
+  [ "$rc" -eq 1 ] || fail "expected exit 1 on bash invoking fm-dod-registry.py, got $rc: $out"
+  case "$out" in
+    *'bin/fm-dod-lib.sh:3:'*'python3'*) ;;
+    *) fail "expected error naming file:line and python3, got: $out" ;;
+  esac
+
+  # Green case: fixed python3 version passes.
+  cat >"$repo/bin/fm-dod-lib.sh" <<'SH'
+#!/usr/bin/env bash
+fm_dod_contract_recovery_block() {
+  cmd="python3 $(printf '%q' "$root/bin/fm-dod-registry.py") resume --task-id $(printf '%q' "$tid")"
+}
+SH
+  python3 "$LINT" --root "$repo" --base main >/dev/null \
+    || fail "expected exit 0 on fixed python3 recovery command"
+
+  # Green case: comment line and explicitly annotated line pass.
+  cat >"$repo/bin/fm-dod-lib.sh" <<SH
+#!/usr/bin/env bash
+# $sh_word bin/fm-dod-registry.py
+# correct-lint: allow-bash-py
+echo "$sh_word bin/fm-dod-registry.py"
+SH
+  python3 "$LINT" --root "$repo" --base main >/dev/null \
+    || fail "expected exit 0 on commented and allow-bash-py annotated lines"
+
+  pass "bash-invoking-py check rejects bash on .py scripts and accepts python3 or annotated lines"
+}
+
 fm_test_run_cases \
   test_bash32_empty_array_ratchet \
   test_strict_int_json_ratchet \
   test_protected_classes_drift \
   test_review_runner_no_shell_tools \
   test_heavy_pr_matrix_workflow_guard \
+  test_no_bash_invoking_py \
   -- "$@"

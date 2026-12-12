@@ -20,6 +20,9 @@ error messages that name the exact fix:
      .github/workflows/ci.yml (or any ci-main-full rolling-main matrix) unless
      the pull_request line carries a non-expired human-approved exception:
      # correct-lint: allow-pr-matrix reason=<...> expires=<YYYY-MM-DD> approved-by=<human>
+  7. Python scripts invoked via bash (always-on): scans bin/ and tests/ and
+     refuses `bash` invoking a `.py` script (excluding comment lines and lines
+     annotated with `# correct-lint: allow-bash-py`), naming `python3` instead.
 
 Usage:
   fm-correct-lint.py [--root DIR] [--base REF] [--today YYYY-MM-DD] [-h|--help]
@@ -56,6 +59,13 @@ DISALLOWED_APPROVERS = frozenset({
 })
 INLINE_ON_PR_RE = re.compile(r"^\s*['\"]?on['\"]?\s*:\s*.*?\bpull_request(?:_target)?\b")
 PR_TRIGGER_LINE_RE = re.compile(r"^\s*(?:-\s*)?['\"]?pull_request(?:_target)?['\"]?(?:\s*:|\s*$)")
+BASH_PY_RE = re.compile(
+    r"""(?<![A-Za-z0-9_.-])bash(?:\s+-[a-bd-zA-Z]+)*\s+(?:"""
+    r"""\$\([^)\n]*?\.py['"]?\)|"""
+    r"""["']?[^\s"'|&;()]+\.py["']?"""
+    r""")(?=\s|$|["';|&)])"""
+)
+ALLOW_BASH_PY_MARKER = "correct-lint: allow-bash-py"
 KNOWN_PROTECTED_CLASSES = ("destructive", "irreversible", "security-sensitive")
 
 
@@ -377,6 +387,35 @@ def check_no_heavy_pr_matrix_workflow(root: Path, today: datetime.date) -> list[
     return findings
 
 
+def check_no_bash_invoking_py(root: Path) -> list[str]:
+    findings: list[str] = []
+    for subdir in ("bin", "tests"):
+        base = root / subdir
+        if not base.is_dir():
+            continue
+        for path in sorted(base.rglob("*")):
+            if not path.is_file() or path.is_symlink():
+                continue
+            if path.suffix not in (".sh", ".py"):
+                continue
+            rel = path.relative_to(root).as_posix()
+            lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+            for lineno, line in enumerate(lines, 1):
+                stripped = line.lstrip()
+                if not stripped or stripped.startswith("#"):
+                    continue
+                if ALLOW_BASH_PY_MARKER in line:
+                    continue
+                prev = lines[lineno - 2].lstrip() if lineno >= 2 else ""
+                if prev.startswith("#") and ALLOW_BASH_PY_MARKER in prev:
+                    continue
+                if BASH_PY_RE.search(line):
+                    findings.append(
+                        f"{rel}:{lineno}: invokes a .py script with bash; use python3 instead"
+                    )
+    return findings
+
+
 def resolve_base(root: Path, explicit_base: str | None) -> str:
     if explicit_base:
         base_ref = explicit_base
@@ -435,6 +474,7 @@ def main(argv: list[str] | None = None) -> int:
     findings.extend(check_protected_classes_alignment(root))
     findings.extend(check_review_runner_no_shell_tools(root))
     findings.extend(check_no_heavy_pr_matrix_workflow(root, today))
+    findings.extend(check_no_bash_invoking_py(root))
 
     if findings:
         for item in findings:

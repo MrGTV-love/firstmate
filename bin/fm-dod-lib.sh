@@ -348,7 +348,7 @@ PY
 # and by bin/fm-promote.sh for the promoted ship adoption.
 fm_dod_contract_recovery_block() {  # <task-id> <stage> <dod-id> <sha256> <repo> <code-root> [<contract-path>]
   local tid=$1 stage=$2 did=$3 sha=$4 repo=$5 root=$6 path=${7:-} cmd
-  cmd="bash $(printf '%q' "$root/bin/fm-dod-registry.py") resume --task-id $(printf '%q' "$tid") --stage $(printf '%q' "$stage") --dod-id $(printf '%q' "$did") --contract-sha256 $(printf '%q' "$sha")"
+  cmd="python3 $(printf '%q' "$root/bin/fm-dod-registry.py") resume --task-id $(printf '%q' "$tid") --stage $(printf '%q' "$stage") --dod-id $(printf '%q' "$did") --contract-sha256 $(printf '%q' "$sha")"
   [ -z "$repo" ] || cmd+=" --repo $(printf '%q' "$repo")"
   cat <<EOF
 
