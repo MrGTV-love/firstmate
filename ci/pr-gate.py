@@ -27,6 +27,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
@@ -299,28 +300,25 @@ def resolve_git_identity(repo: Path, base_ref: Optional[str]) -> Dict[str, str]:
     }
 
 
-def list_changed_files(repo: Path, base_sha: str, include_worktree: bool) -> List[str]:
-    changed = set()
-    rc, out, _ = run_git(repo, ["diff", "--name-only", base_sha, "HEAD"])
-    if rc == 0:
-        for line in out.splitlines():
-            line = line.strip()
-            if line:
-                changed.add(line)
+def _git_z_paths(repo: Path, args: Sequence[str]) -> List[str]:
+    try:
+        proc = subprocess.run(["git", "-C", str(repo), *args], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30)
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    if proc.returncode != 0:
+        return []
+    return [p.decode("utf-8", errors="surrogateescape") for p in proc.stdout.split(b"\x00") if p]
 
+
+def list_changed_files(repo: Path, base_sha: str, include_worktree: bool) -> List[str]:
+    changed = set(_git_z_paths(repo, ["diff", "--name-only", "-z", "--no-renames", base_sha, "HEAD"]))
     if include_worktree:
         for git_args in (
-            ["diff", "--name-only", "HEAD"],
-            ["diff", "--cached", "--name-only"],
-            ["ls-files", "--others", "--exclude-standard"],
+            ["diff", "--name-only", "-z", "--no-renames", "HEAD"],
+            ["diff", "--cached", "--name-only", "-z", "--no-renames"],
+            ["ls-files", "-z", "--others", "--exclude-standard"],
         ):
-            rc, out, _ = run_git(repo, git_args)
-            if rc == 0:
-                for line in out.splitlines():
-                    line = line.strip()
-                    if line:
-                        changed.add(line)
-
+            changed.update(_git_z_paths(repo, git_args))
     return sorted(changed)
 
 
@@ -681,34 +679,22 @@ def lpt_pack_shards(
 
 
 def compute_flags(changed_files: Sequence[str]) -> Dict[str, bool]:
-    bin_prefixes = (
-        "bin/",
-        "docs/guards/",
-        ".claude/",
-        ".codex/",
-        ".cursor/",
-        ".grok/",
-        ".pi/",
-        ".opencode/",
-        ".omp/",
-    )
+    bin_prefixes = ("bin/", "docs/guards/", ".claude/", ".codex/", ".cursor/", ".grok/", ".pi/", ".opencode/", ".omp/")
+    lows = [p[2:].lower() if p.startswith("./") else p.lower() for p in changed_files]
     return {
-        "touches_bin_or_guards": any(p.startswith(bin_prefixes) for p in changed_files),
-        "touches_tests": any(
-            p.startswith("tests/") and p.endswith(".test.sh") for p in changed_files
+        "touches_bin_or_guards": any(p.startswith(bin_prefixes) for p in lows),
+        "touches_tests": any(p.startswith("tests/") and p.endswith(".test.sh") for p in lows),
+        "touches_ci": any(p.startswith("ci/") and not p.startswith("ci/tests/") for p in lows),
+        "touches_ci_tests": any(p.startswith("ci/tests/") for p in lows),
+        "touches_size_ratchet": any(
+            p == "docs/guards/size-ratchet.baseline.json"
+            or p.startswith(("bin/", "ci/"))
+            or (p.startswith("tests/") and "/" not in p[6:] and p.endswith(".test.sh"))
+            for p in lows
         ),
-        "touches_docs": any(
-            p.endswith((".md", ".mdx", ".rst", ".txt"))
-            or p.startswith(("docs/", ".agents/skills/", "skills/"))
-            for p in changed_files
-        ),
-        "touches_workflows": any(
-            p.startswith(".github/workflows/") for p in changed_files
-        ),
-        "has_shell_or_py": any(
-            p.endswith((".sh", ".py")) or p == ".github/workflows/pr-gate.yml"
-            for p in changed_files
-        ),
+        "touches_docs": any(p.endswith((".md", ".mdx", ".rst", ".txt")) or p.startswith(("docs/", ".agents/skills/", "skills/")) for p in lows),
+        "touches_workflows": any(p.startswith(".github/workflows/") for p in lows),
+        "has_shell_or_py": any(p.endswith((".sh", ".py")) or p == ".github/workflows/pr-gate.yml" for p in lows),
     }
 
 
@@ -1130,9 +1116,34 @@ REQUIRED_FAST_GUARD_DEPS = (
     "bin/fm-correct-lint.py",
     "bin/fm-sweep-config-lint.py",
     "bin/fm-test-size-guard.sh",
+    "bin/fm-size-ratchet.py",
+    "bin/fm_size_ratchet_baseline.py",
     "bin/fm-test-run.sh",
     "tests/fm-test-run-splits.test.sh",
 )
+
+
+def run_ratchet_baseline_ci(repo: Path, merge_base: str) -> Dict[str, Any]:
+    rel = "bin/fm_size_ratchet_baseline.py"
+    rc, out, err = run_git(repo, ["ls-tree", merge_base, "--", rel])
+    if rc != 0:
+        return make_check("policy:size-ratchet-baseline", "CC4", "CI_OUTAGE", 0, rel, f"git ls-tree failed: {err.strip()}")
+    if out.strip():
+        parts = out.strip().split()
+        if parts[0] == "120000" or len(parts) < 3 or parts[1] != "blob":
+            return make_check("policy:size-ratchet-baseline", "CC4", "POLICY_REFUSAL", 0, rel, f"{merge_base}:{rel} must be regular file")
+        brc, bout, berr = run_git(repo, ["cat-file", "-p", f"{merge_base}:{rel}"])
+        if brc != 0:
+            return make_check("policy:size-ratchet-baseline", "CC4", "CI_OUTAGE", 0, rel, f"git cat-file failed: {berr.strip()}")
+        with tempfile.TemporaryDirectory() as tmp:
+            tpath = Path(tmp) / "fm_size_ratchet_baseline.py"
+            tpath.write_text(bout, encoding="utf-8")
+            return run_subprocess_check("policy:size-ratchet-baseline", "CC4", [sys.executable, str(tpath), "raise-check", "--repo", str(repo), "--base", merge_base], repo, "POLICY_REFUSAL", timeout_s=60, fail_on_skip=True)
+    head_p = repo / rel
+    if not os.path.lexists(str(head_p)) or head_p.is_symlink() or not head_p.is_file():
+        cls = "CI_OUTAGE" if not os.path.lexists(str(head_p)) else "POLICY_REFUSAL"
+        return make_check("policy:size-ratchet-baseline", "CC4", cls, 0, rel, f"missing or invalid helper {rel}")
+    return run_subprocess_check("policy:size-ratchet-baseline", "CC4", [sys.executable, str(head_p), "raise-check", "--repo", str(repo), "--base", merge_base], repo, "POLICY_REFUSAL", timeout_s=60, fail_on_skip=True)
 
 
 def run_plan_policy_checks(repo: Path, plan: Dict[str, Any]) -> List[Dict[str, Any]]:
@@ -1279,6 +1290,15 @@ def run_plan_policy_checks(repo: Path, plan: Dict[str, Any]) -> List[Dict[str, A
                     fail_on_skip=True,
                 )
             )
+
+    if any(flags.get(k) for k in ("touches_size_ratchet", "touches_bin_or_guards", "touches_tests", "touches_ci", "touches_ci_tests")):
+        sr_helper = repo / "bin/fm-size-ratchet.py"
+        if sr_helper.is_symlink() or not sr_helper.is_file():
+            cls = "CI_OUTAGE" if not os.path.lexists(str(sr_helper)) else "POLICY_REFUSAL"
+            checks.append(make_check("policy:size-ratchet", "CC4", cls, 0, "bin/fm-size-ratchet.py", "missing or invalid helper bin/fm-size-ratchet.py"))
+        else:
+            checks.append(run_subprocess_check("policy:size-ratchet", "CC4", [sys.executable, str(sr_helper), "check", "--root", str(repo), "--base", merge_base], repo, "POLICY_REFUSAL", timeout_s=60, fail_on_skip=True))
+        checks.append(run_ratchet_baseline_ci(repo, merge_base))
 
     return checks
 

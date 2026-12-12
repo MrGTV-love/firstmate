@@ -13,13 +13,15 @@
 #
 # Checks, all run in this order even after one fails, so one pass reports every
 # violation (each script's header owns its contract):
-#   size      bin/fm-test-size-guard.sh --base <merge-base> (advisory; never fails)
-#   refcheck  bin/fm-guard-refcheck.sh
-#   sweep     bin/fm-sweep-config-lint.py
-#   defaults  bin/fm-defaults-lint.py --base <merge-base>
-#   correct   bin/fm-correct-lint.py --base <merge-base>
-#   enforce   bin/fm-guard-lint.sh --mode enforce --counts
-#   touched   bin/fm-guard-lint.sh --mode new-or-touched --base <merge-base>
+#   size              bin/fm-test-size-guard.sh --base <merge-base> (advisory; never fails)
+#   ratchet           bin/fm-size-ratchet.py check --root <root> --base <merge-base>
+#   ratchet-baseline  merge_base:bin/fm_size_ratchet_baseline.py raise-check (or HEAD on bootstrap)
+#   refcheck          bin/fm-guard-refcheck.sh
+#   sweep             bin/fm-sweep-config-lint.py
+#   defaults          bin/fm-defaults-lint.py --base <merge-base>
+#   correct           bin/fm-correct-lint.py --base <merge-base>
+#   enforce           bin/fm-guard-lint.sh --mode enforce --counts
+#   touched           bin/fm-guard-lint.sh --mode new-or-touched --base <merge-base>
 # The two guard-lint runs each take one CPU pass (docs/cpu-pass-pool.md).
 #
 # Output: each check's own output, then one line per check and a summary:
@@ -32,7 +34,7 @@ set -u
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 
-usage() { sed -n '2,26p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,28p' "$0" | sed 's/^# \{0,1\}//'; }
 die_usage() { echo "fm-pr-guards: $*" >&2; exit 2; }
 
 base_ref=''
@@ -67,7 +69,43 @@ run_check() {  # <check> <command...>
   printf 'PR_GUARD %s rc=%s\n' "$check" "$rc"
 }
 
+run_ratchet_baseline_check() {
+  local ls_out='' mode='' tmpdir='' rc=0
+  if ! ls_out=$(git -C "$ROOT" ls-tree "$merge_base" -- bin/fm_size_ratchet_baseline.py 2>/dev/null); then
+    echo "fm-pr-guards: failed to inspect $merge_base:bin/fm_size_ratchet_baseline.py" >&2
+    return 2
+  fi
+  if [ -n "$ls_out" ]; then
+    mode=${ls_out%% *}
+    case "$mode" in
+      100644|100755) ;;
+      120000)
+        echo "SIZE_RATCHET REFUSED: $merge_base:bin/fm_size_ratchet_baseline.py is a symlink (mode 120000)" >&2
+        return 1
+        ;;
+      *)
+        echo "fm-pr-guards: unexpected git mode '$mode' for $merge_base:bin/fm_size_ratchet_baseline.py" >&2
+        return 1
+        ;;
+    esac
+    (
+      tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/fm-ratchet-base.XXXXXX") || exit 2
+      trap 'rm -rf "$tmpdir"' EXIT
+      git -C "$ROOT" cat-file -p "${merge_base}:bin/fm_size_ratchet_baseline.py" >"$tmpdir/fm_size_ratchet_baseline.py" || exit 2
+      python3 "$tmpdir/fm_size_ratchet_baseline.py" raise-check --repo "$ROOT" --base "$merge_base"
+    ) || rc=$?
+    return "$rc"
+  fi
+  if [ -L "$SCRIPT_DIR/fm_size_ratchet_baseline.py" ] || [ ! -f "$SCRIPT_DIR/fm_size_ratchet_baseline.py" ]; then
+    echo "SIZE_RATCHET REFUSED: missing or symlinked helper $SCRIPT_DIR/fm_size_ratchet_baseline.py" >&2
+    return 1
+  fi
+  python3 "$SCRIPT_DIR/fm_size_ratchet_baseline.py" raise-check --repo "$ROOT" --base "$merge_base"
+}
+
 run_check size "$SCRIPT_DIR/fm-test-size-guard.sh" --base "$merge_base"
+run_check ratchet python3 "$SCRIPT_DIR/fm-size-ratchet.py" check --root "$ROOT" --base "$merge_base"
+run_check ratchet-baseline run_ratchet_baseline_check
 run_check refcheck "$SCRIPT_DIR/fm-guard-refcheck.sh"
 run_check sweep python3 "$SCRIPT_DIR/fm-sweep-config-lint.py" --root "$ROOT"
 run_check defaults python3 "$SCRIPT_DIR/fm-defaults-lint.py" --root "$ROOT" --base "$merge_base"
