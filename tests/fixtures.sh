@@ -417,11 +417,47 @@ make_spawn_fakebin() {
   fm_test_make_spawn_fakebin "$@"
 }
 
+# fm_test_register_dod_adoption <home> <id> <project> <stage> [contract]
+# Records the contract through the real registry CLI as the fixture's own
+# adoption, the way interactive intake records one. Idempotent: a current
+# registration for task+stage+digest+repo is left alone. Returns nonzero when
+# neither a verified current adoption nor a new registration exists, so a test
+# that needs the negative path must call it directly rather than rely on the
+# spawn helper's convenience registration.
+fm_test_register_dod_adoption() {
+  local home=$1 id=$2 project=$3 stage=$4 contract=${5:-$1/data/$2/contract.md} sha repo did
+  [ -f "$contract" ] || return 1
+  sha=$(shasum -a 256 "$contract" 2>/dev/null | awk '{print $1}')
+  [ -n "$sha" ] || return 1
+  repo=$(basename "$project")
+  if FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_DATA_OVERRIDE="$home/data" FM_CONFIG_OVERRIDE="$home/config" \
+    python3 "$ROOT/bin/fm-dod-registry.py" resume --task-id "$id" --stage "$stage" --contract-sha256 "$sha" --repo "$repo" --json >/dev/null 2>&1; then
+    return 0
+  fi
+  case "$stage" in
+    implementation) did="DOD-$id-r1" ;;
+    design) did="DOD-$id-r1-design" ;;
+    *) did="DOD-$id-r1-$stage" ;;
+  esac
+  if FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_DATA_OVERRIDE="$home/data" FM_CONFIG_OVERRIDE="$home/config" \
+    python3 "$ROOT/bin/fm-dod-registry.py" register --dod-id "$did" --contract "$contract" --stage "$stage" \
+      --repo "$repo" --task-id "$id" --approved-by fixture --json >/dev/null 2>&1; then
+    return 0
+  fi
+  # Another case may have registered the same adoption already; accept only the
+  # verified current reference, never a blind success after a failed register.
+  FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_DATA_OVERRIDE="$home/data" FM_CONFIG_OVERRIDE="$home/config" \
+    python3 "$ROOT/bin/fm-dod-registry.py" resume --task-id "$id" --stage "$stage" --contract-sha256 "$sha" --repo "$repo" --json >/dev/null 2>&1
+}
+
 # fm_test_run_spawn <home> <pane-path> <fakebin> [fm-spawn args...]
 # Common spawn env. Extra variables in the caller (GROK_HOME, FM_FAKE_LAUNCH_LOG,
 # CLAUDE_CONFIG_DIR, ...) are inherited. The Git hook verdict wait follows
 # tests/lib.sh's default (none) unless the caller sets it. Does not add --mode/--yolo; ship tests
 # that need a delivery contract pass those flags themselves.
+# The helper also records the Fixture adoption the launch now requires: stage
+# design for --scout, implementation otherwise, from the task contract. A test
+# of the unadopted refusal sets FM_TEST_NO_DOD_REGISTRATION=1.
 # fm_test_spawn_script: the fm-spawn.sh a test runs. With FM_TEST_STUB_SUMMARY_REFRESH=1 it is the same code in a
 # private copy of this checkout whose detached home-summary refresh does nothing: the real refresh reaches
 # fm_run_timed, which signals processes, and this host's rules keep tests from doing that. The copy keeps its git
@@ -490,8 +526,16 @@ SH
 }
 
 fm_test_run_spawn() {
-  local home=$1 pane=$2 fakebin=$3 spawn_script
+  local home=$1 pane=$2 fakebin=$3 spawn_script spawn_args
   shift 3
+  spawn_args=' '"$*"' '
+  if [ "${FM_TEST_NO_DOD_REGISTRATION:-0}" != 1 ]; then
+    case "$spawn_args" in
+      *' --relaunch '*) ;;
+      *' --scout '*) fm_test_register_dod_adoption "$home" "${1:-}" "${2:-}" design >/dev/null 2>&1 || true ;;
+      *) fm_test_register_dod_adoption "$home" "${1:-}" "${2:-}" implementation >/dev/null 2>&1 || true ;;
+    esac
+  fi
   spawn_script=$(fm_test_spawn_script) || { echo "error: the stubbed spawn tree could not be built; no spawn was run" >&2; return 1; }
   # A claude spawn pre-registers workspace trust in the launching user's own
   # store (bin/fm-claude-trust.sh), so every spawn here runs against a throwaway

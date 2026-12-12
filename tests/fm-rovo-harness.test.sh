@@ -4,6 +4,8 @@ set -u
 
 # shellcheck source=tests/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+# shellcheck source=tests/fixtures.sh
+. "$(dirname "${BASH_SOURCE[0]}")/fixtures.sh"
 # shellcheck source=bin/fm-classify-lib.sh
 . "$ROOT/bin/fm-classify-lib.sh"
 
@@ -150,6 +152,8 @@ Exercise Rovo dispatch.
 ## Firstmate spec
 Verify launch and delivery behavior.
 EOF
+  fm_test_register_dod_adoption "$home" "$id" "$proj" implementation >/dev/null \
+    || fail "rovo fixture adoption for $id did not register"
   printf 'rovo\n' > "$home/config/crew-harness"
   fm_git_worktree "$proj" "$wt" "wt-$name"
   touch "$home/state/.last-watcher-beat"

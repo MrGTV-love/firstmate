@@ -101,6 +101,18 @@ open(meta, "w", encoding="utf-8").write("\n".join(lines) + "\n")
 PY
 }
 
+# Reach the scope check with a real stage binding, including both sides of promotion.
+ep_adopt_task() {
+  local home=$1 id=$2 proj=$3 stage=${4:-implementation} did="DOD-$2-r1"
+  fm_test_register_dod_adoption "$home" "$id" "$proj" implementation || fail "could not adopt $id"
+  if [ "$stage" = design ]; then
+    fm_test_register_dod_adoption "$home" "$id" "$proj" design || fail "could not adopt scout $id"
+    did="$did-design"
+  fi
+  ep_pin_meta "$home/state/$id.meta" "$home/data/$id/contract.md"
+  printf 'dod_id=%s\ndod_stage=%s\ndod_repo=%s\n' "$did" "$stage" "$(basename "$proj")" >> "$home/state/$id.meta"
+}
+
 ep_setup_spawn_env() {
   local dir=$1 id=$2 mode=${3:-vernant}
   local home="$dir/home" proj="$dir/proj" wt="$dir/wt" store="$dir/store" fakebin="$dir/fakebin"
@@ -307,7 +319,7 @@ test_C02_firstmate_complete_inventory_and_parent_dir_block() {
   fm_test_spawn_brief "$ahome" "t-c02-prom" "Scout policies."
   ep_write_contract "$ahome/data/t-c02-prom/contract.md" '- Scope: `src/app.py`.'
   fm_write_meta "$ahome/state/t-c02-prom.meta" "window=fm-t-c02-prom" "endpoint_task_id=t-c02-prom" "worktree=$awt" "project=$aproj" "harness=claude" "kind=scout" "branch=fm/t-c02-prom"
-  ep_pin_meta "$ahome/state/t-c02-prom.meta" "$ahome/data/t-c02-prom/contract.md"
+  ep_adopt_task "$ahome" t-c02-prom "$aproj" design
   rc=0; out=$(FM_HOME="$ahome" FM_STATE_OVERRIDE="$ahome/state" FM_DATA_OVERRIDE="$ahome/data" FM_CONFIG_OVERRIDE="$ahome/config" \
     "$PROMOTE_BIN" t-c02-prom --mode direct-PR --yolo on --owned-path policies/ratchets 2>&1) || rc=$?
   [ "$rc" -ne 0 ] || fail "C02 fm-promote must reject out-of-contract policies/ratchets"
@@ -347,7 +359,7 @@ JSON
     "window=fmses:fm-t-c03" "endpoint_task_id=t-c03" "worktree=$(cd "$wt" && pwd -P)" "project=$(cd "$proj" && pwd -P)" \
     "harness=claude" "kind=ship" "mode=direct-PR" "yolo=on" "branch=fm/t-c03" \
     "slot_manifest=$store/manifest.json" "slot_base_sha=$base" "slot_owned_path=.github/workflows/ci.yml"
-  ep_pin_meta "$home/state/t-c03.meta" "$home/data/t-c03/contract.md"
+  ep_adopt_task "$home" t-c03 "$proj"
 
   cat > "$fakebin/tmux" <<'SH'
 #!/usr/bin/env bash
@@ -436,7 +448,7 @@ SH
     "window=fmses:fm-t-c03-ug-rel" "endpoint_task_id=t-c03-ug-rel" "worktree=$(cd "$uwt_rel" && pwd -P)" \
     "project=$(cd "$uproj" && pwd -P)" "harness=claude" "kind=ship" "mode=direct-PR" "yolo=on" \
     "branch=fm/t-c03-ug-rel" "slot_owned_path=bin/fm-pr-merge.sh"
-  ep_pin_meta "$uhome/state/t-c03-ug-rel.meta" "$uhome/data/t-c03-ug-rel/contract.md"
+  ep_adopt_task "$uhome" t-c03-ug-rel "$uproj"
   rc=0
   out=$(FM_FAKE_LAUNCH_LOG="$ug/rel-launch.log" \
     fm_test_run_spawn "$uhome" "$uwt_rel" "$ufake_rel" t-c03-ug-rel --relaunch --harness claude 2>&1) || rc=$?
@@ -446,6 +458,13 @@ SH
 
   # Compliant in-contract --relaunch control on SLOT_GOVERNED=0 repo succeeds.
   ep_write_contract "$uhome/data/t-c03-ug-rel/contract.md" '- Scope: `bin/fm-pr-merge.sh`.'
+  FM_HOME="$uhome" FM_STATE_OVERRIDE="$uhome/state" FM_DATA_OVERRIDE="$uhome/data" \
+    python3 "$ROOT/bin/fm-dod-registry.py" register --dod-id DOD-t-c03-ug-rel-r2 \
+      --supersedes-dod-id DOD-t-c03-ug-rel-r1 --contract "$uhome/data/t-c03-ug-rel/contract.md" \
+      --task-id t-c03-ug-rel --stage implementation --repo "$(basename "$uproj")" --approved-by fixture \
+      || fail "C03 could not amend relaunch scope"
+  sed 's/^dod_id=DOD-t-c03-ug-rel-r1$/dod_id=DOD-t-c03-ug-rel-r2/' "$uhome/state/t-c03-ug-rel.meta" > "$ug/revised.meta"
+  mv "$ug/revised.meta" "$uhome/state/t-c03-ug-rel.meta"
   ep_pin_meta "$uhome/state/t-c03-ug-rel.meta" "$uhome/data/t-c03-ug-rel/contract.md"
   out=$(FM_FAKE_LAUNCH_LOG="$ug/rel-launch-ok.log" \
     fm_test_run_spawn "$uhome" "$uwt_rel" "$ufake_rel" t-c03-ug-rel --relaunch --harness claude 2>&1) \
@@ -462,7 +481,7 @@ test_C04_promote_block() {
   fm_write_meta "$home/state/t-c04.meta" \
     "window=fm-t-c04" "endpoint_task_id=t-c04" "worktree=$wt" "project=$proj" \
     "harness=claude" "kind=scout" "branch=fm/t-c04"
-  ep_pin_meta "$home/state/t-c04.meta" "$home/data/t-c04/contract.md"
+  ep_adopt_task "$home" t-c04 "$proj" design
 
   local rc=0 out
   out=$(FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_DATA_OVERRIDE="$home/data" FM_CONFIG_OVERRIDE="$home/config" \
@@ -769,7 +788,7 @@ test_C07_in_contract_yolo_and_nonprotected_green() {
   IFS='|' read -r h2 p2 w2 s2 f2 <<< "$(ep_setup_spawn_env "$dir2" t-p07 firstmate)"
   ep_write_contract "$h2/data/t-p07/contract.md" '- Scope: `bin/fm-pr-merge.sh`.'
   fm_write_meta "$h2/state/t-p07.meta" "window=fmses:fm-t-p07" "endpoint_task_id=t-p07" "worktree=$w2" "project=$p2" "harness=claude" "kind=scout" "branch=fm/t-p07"
-  ep_pin_meta "$h2/state/t-p07.meta" "$h2/data/t-p07/contract.md"
+  ep_adopt_task "$h2" t-p07 "$p2" design
   FM_HOME="$h2" FM_STATE_OVERRIDE="$h2/state" FM_DATA_OVERRIDE="$h2/data" FM_CONFIG_OVERRIDE="$h2/config" \
     WORKTREE_LIFECYCLE_STORE_DIR="$s2" CODEX_HOOK_STATE_DIR="$s2" \
     "$PROMOTE_BIN" t-p07 --mode direct-PR --yolo on --owned-path bin/fm-pr-merge.sh >/dev/null 2>&1 \
@@ -949,7 +968,7 @@ PY
   rec_sha=$(ep_sha "$c3/rep/session-record.jsonl")
   FM_HOME="$c3/home" FM_STATE_OVERRIDE="$c3/state" FM_CONFIG_OVERRIDE="$c3/home/config" \
     python3 "$ROOT/bin/fm-dod-registry.py" register \
-      --dod-id DOD-X-r1 --contract "$c3/home/data/task-x1/contract.md" \
+      --dod-id DOD-X-r1 --task-id task-x1 --approved-by fixture --contract "$c3/home/data/task-x1/contract.md" \
       --stage implementation --repo example/repo --repo-root "$c3/wt" >/dev/null
   FM_HOME="$c3/home" FM_STATE_OVERRIDE="$c3/state" FM_CONFIG_OVERRIDE="$c3/home/config" \
     python3 "$ROOT/bin/fm-dod-registry.py" record-outcome \
@@ -1317,6 +1336,8 @@ test_C13_protected_files_single_omission_controls() {
 
   local -a targets=(
     bin/fm_dod_store.py
+    bin/fm_dod_intake.py
+    bin/fm_review_artifact.py
     bin/fm_review_policy.py
     bin/fm_review_staging.py
     skills/define-done-and-grading/scripts/check_contract.py

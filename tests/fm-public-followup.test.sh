@@ -15,6 +15,9 @@ set -u
 # shellcheck source=tests/lib.sh
 # shellcheck disable=SC1091
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+# shellcheck source=tests/fixtures.sh
+# shellcheck disable=SC1091
+. "$(dirname "${BASH_SOURCE[0]}")/fixtures.sh"
 # shellcheck source=bin/fm-timeout-lib.sh
 . "$ROOT/bin/fm-timeout-lib.sh"
 
@@ -29,8 +32,8 @@ PF_TEST_NOW=1787539200
 PF_TEST_LOCK_HOLDER=
 
 write_promotion_brief() {  # <home> <id>
-  local home=$1 id=$2
-  mkdir -p "$home/data/$id"
+  local home=$1 id=$2 contract sha
+  mkdir -p "$home/data/$id" "$home/projects"
   fm_test_brief "$home/data/$id/brief.md" <<'EOF'
 # Task
 ## Captain's intent
@@ -39,6 +42,14 @@ Promote the selected scout.
 ## Firstmate spec
 Verify promotion preserves the behavior under test.
 EOF
+  contract="$home/data/$id/contract.md"
+  sha=$(shasum -a 256 "$contract" | awk '{print $1}')
+  printf 'project=%s\ndod_id=DOD-%s-r1-design\ndod_stage=design\ncontract=%s@%s\n' \
+    "$home/projects" "$id" "$contract" "$sha" >> "$home/state/$id.meta"
+  fm_test_register_dod_adoption "$home" "$id" "$home/projects" design "$contract" \
+    || fail "could not register the $id design adoption"
+  fm_test_register_dod_adoption "$home" "$id" "$home/projects" implementation "$contract" \
+    || fail "could not register the $id implementation adoption"
 }
 
 # The remote-route cases drive the real remote job worker, which outlives the

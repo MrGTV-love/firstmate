@@ -10,12 +10,12 @@
 set -u
 
 
-# shellcheck source=tests/lib.sh
-. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+# shellcheck source=tests/fixtures.sh
+. "$(dirname "${BASH_SOURCE[0]}")/fixtures.sh"
 
 SPAWN="$ROOT/bin/fm-spawn.sh"
 BRIEF="$ROOT/bin/fm-brief.sh"
-PROMOTE="$ROOT/bin/fm-promote.sh"
+PROMOTE=run_promote
 PROJECT_MODE="$ROOT/bin/fm-project-mode.sh"
 MERGE_LOCAL="$ROOT/bin/fm-merge-local.sh"
 TMP_ROOT=$(fm_test_tmproot fm-task-delivery)
@@ -72,13 +72,56 @@ fill_brief_subsections() {  # <file> <intent> <spec>
 }
 
 run_spawn() {  # <home> <fakebin> <spawn-args...>
-  local home=$1 fakebin=$2
+  local home=$1 fakebin=$2 spawn_args
   shift 2
+  spawn_args=' '"$*"' '
+  if [ "${FM_TEST_NO_DOD_REGISTRATION:-0}" != 1 ]; then
+    case "$spawn_args" in
+      *' --relaunch '*) ;;
+      *' --scout '*) fm_test_register_dod_adoption "$home" "${1:-}" "${2:-}" design >/dev/null 2>&1 || true ;;
+      *) fm_test_register_dod_adoption "$home" "${1:-}" "${2:-}" implementation >/dev/null 2>&1 || true ;;
+    esac
+  fi
   FM_ROOT_OVERRIDE='' FM_HOME="$home" \
     FM_STATE_OVERRIDE="$home/state" FM_DATA_OVERRIDE="$home/data" \
     FM_PROJECTS_OVERRIDE="$TMP_ROOT/projects-unused" FM_CONFIG_OVERRIDE="$home/config" \
     FM_SPAWN_NO_GUARD=1 FM_BACKEND=tmux PATH="$fakebin:$PATH" \
     "$SPAWN" "$@" 2>&1
+}
+
+# seed_promotion_adoption <id>: make a scout fixture promotable by recording the
+# scout adoption and a separate implementation-stage adoption, both through the
+# real registry as the adopter. A fixture with no contract or no scout record is
+# left alone so refusal tests keep their own path.
+seed_promotion_adoption() {  # <id>
+  local id=$1 home=${FM_HOME:-} meta brief contract project sha
+  [ -n "$home" ] || return 0
+  meta="$home/state/$id.meta"
+  brief="$home/data/$id/brief.md"
+  [ -f "$meta" ] && grep -qx 'kind=scout' "$meta" || return 0
+  contract=$(sed -n 's/^contract=//p' "$brief" 2>/dev/null | head -n 1)
+  [ -n "$contract" ] && [ -f "$contract" ] || return 0
+  project=$(sed -n 's/^project=//p' "$meta" | head -n 1)
+  if [ -z "$project" ]; then
+    project="$home/projects"
+    mkdir -p "$project"
+    printf 'project=%s\n' "$project" >> "$meta"
+  fi
+  sha=$(shasum -a 256 "$contract" | awk '{print $1}')
+  grep -q '^dod_id=' "$meta" \
+    || printf 'dod_id=DOD-%s-r1-design\ndod_stage=design\ncontract=%s@%s\n' "$id" "$contract" "$sha" >> "$meta"
+  fm_test_register_dod_adoption "$home" "$id" "$project" design "$contract" >/dev/null 2>&1 || true
+  fm_test_register_dod_adoption "$home" "$id" "$project" implementation "$contract" >/dev/null 2>&1 || true
+}
+
+# run_promote <id> [args...]: seed the two adoptions, then run the real script
+# under the caller's FM_* environment (assignments before a function call are
+# exported to the commands it runs).
+run_promote() {
+  local id=$1
+  shift
+  seed_promotion_adoption "$id"
+  "$ROOT/bin/fm-promote.sh" "$id" "$@" 2>&1
 }
 
 fill_dod_placeholder() {  # <file> <token> <text>

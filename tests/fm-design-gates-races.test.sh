@@ -714,7 +714,7 @@ PY
   printf '{"type":"user","message":{"content":"contract=%s target=%s"}}\n{"type":"assistant","message":{"model":"%s","content":[{"type":"tool_use","id":"1","name":"Skill","input":{"skill":"assess-done-and-grade"}}]}}\n{"type":"user","sourceToolUseID":"1","message":{"content":"Base directory for this skill: /r/.claude/skills/assess-done-and-grade\\n"}}\n' "$csha" "$tsha" "$AUTO_SONNET" > "$c_b/rep/session-record.jsonl"
   rsha=$(r6_sha "$c_b/rep/session-record.jsonl")
   FM_HOME="$c_b/home" FM_STATE_OVERRIDE="$c_b/state" FM_CONFIG_OVERRIDE="$c_b/home/config" \
-    python3 "$ROOT/bin/fm-dod-registry.py" register --dod-id DOD-R9B --contract "$c_b/home/data/task-x1/contract.md" --stage implementation --repo example/repo --repo-root "$c_b/wt" >/dev/null
+    python3 "$ROOT/bin/fm-dod-registry.py" register --dod-id DOD-R9B --contract "$c_b/home/data/task-x1/contract.md" --stage implementation --repo example/repo --repo-root "$c_b/wt" --approved-by fixture --task-id task-x1 >/dev/null
   FM_HOME="$c_b/home" FM_STATE_OVERRIDE="$c_b/state" FM_CONFIG_OVERRIDE="$c_b/home/config" \
     python3 "$ROOT/bin/fm-dod-registry.py" record-outcome --dod-id DOD-R9B --verdict PASS --repo example/repo --commit-sha "$tsha" --base-sha "$bsha" --surface-tree-sha "$tsha" --reader-model "$AUTO_SONNET" --author-families openai --isolated --skill-receipt-sha256 "$rsha" --criteria-grades '{"U1":"Passed","C1":"Passed","C2":"Passed","C3":"Passed"}' --report-path "$c_b/rep/review.md" >/dev/null
 
@@ -922,7 +922,7 @@ PY
   printf 'VERDICT: PASS head=%s\nDoD U1: Passed - ok\nDoD C1: Passed - ok\nDoD C2: Passed - ok\nDoD C3: Passed - ok\nProtected class: no - ok\n- Loosens a deny or allow list: no - ok\n- Widens what a guard permits: no - ok\n- Touches customer data, billing or spend: no - ok\nVERDICT: PASS\n' "$tsha_p12" > "$c_p12/rep/review.md"
   printf '{"type":"user","message":{"content":"contract=%s target=%s"}}\n{"type":"assistant","message":{"model":"%s","content":[{"type":"tool_use","id":"1","name":"Skill","input":{"skill":"assess-done-and-grade"}}]}}\n{"type":"user","sourceToolUseID":"1","message":{"content":"Base directory for this skill: /r/.claude/skills/assess-done-and-grade\\n"}}\n' "$cp12_sha" "$tsha_p12" "$AUTO_SONNET" > "$c_p12/rep/session-record.jsonl"
   rsha_p12=$(r6_sha "$c_p12/rep/session-record.jsonl")
-  FM_HOME="$c_p12/home" FM_STATE_OVERRIDE="$c_p12/state" FM_CONFIG_OVERRIDE="$c_p12/home/config" python3 "$ROOT/bin/fm-dod-registry.py" register --dod-id DOD-P12 --contract "$c_p12/home/data/task-x1/contract.md" --stage implementation --repo example/repo --repo-root "$c_p12/wt" >/dev/null
+  FM_HOME="$c_p12/home" FM_STATE_OVERRIDE="$c_p12/state" FM_CONFIG_OVERRIDE="$c_p12/home/config" python3 "$ROOT/bin/fm-dod-registry.py" register --dod-id DOD-P12 --contract "$c_p12/home/data/task-x1/contract.md" --stage implementation --repo example/repo --repo-root "$c_p12/wt" --approved-by fixture --task-id task-x1 >/dev/null
   FM_HOME="$c_p12/home" FM_STATE_OVERRIDE="$c_p12/state" FM_CONFIG_OVERRIDE="$c_p12/home/config" python3 "$ROOT/bin/fm-dod-registry.py" record-outcome --dod-id DOD-P12 --verdict PASS --repo example/repo --commit-sha "$tsha_p12" --base-sha "$bsha_p12" --surface-tree-sha "$tsha_p12" --reader-model "$AUTO_SONNET" --author-families openai --isolated --skill-receipt-sha256 "$rsha_p12" --criteria-grades '{"U1":"Passed","C1":"Passed","C2":"Passed","C3":"Passed"}' --report-path "$c_p12/rep/review.md" >/dev/null
   _r9_ar_py() {
     local d=$1; shift

@@ -424,6 +424,14 @@ Recover the exact fixture.
 Exercise cross-home custody.
 EOF
   bash -c '. "$1/tests/lib.sh" && fm_test_contract_brief "$2"' _ "$ROOT" "$1/data/$2/brief.md"
+  # A fresh ship launch binds the adoption intake already recorded for its task
+  # and stage; record the fixture adoption against the home the spawn reads.
+  FM_HOME="$1" FM_STATE_OVERRIDE="$1/state" FM_DATA_OVERRIDE="$1/data" \
+    FM_CONFIG_OVERRIDE="$1/config" \
+    python3 "$ROOT/bin/fm-dod-registry.py" register --dod-id "DOD-$2-r1" \
+      --contract "$1/data/$2/contract.md" --stage implementation --repo "$(basename "$1")" \
+      --task-id "$2" --approved-by fixture --json >/dev/null \
+    || fail "fixture adoption for $2 did not register"
 }
 # Seed exact version-2 restored bindings with production helpers. Recovery
 # itself is exercised only through the executable spawn interface below.

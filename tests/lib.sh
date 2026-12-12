@@ -1738,8 +1738,9 @@ the violating run without satisfying remediation and authorization requirements.
 
 ## Contract Review
 - Revision: example-r1
-- Reviewer: illustrative; this example records no real reviewer
-- Exit and basis: pass — illustrative example of an adopted contract
+- Reviewer: openai-codex/gpt-6.1-terra
+- Intake: clear - settled, reversible fixture export whose only effect is a disposable test directory
+- Exit and basis: pass - reviewed by the fixture's independent reader for a disposable export
 - Budget: no budget supplied
 - Escape & coverage dispositions: the all-green archive without attachment contents is rejected by U1
 - Findings: none

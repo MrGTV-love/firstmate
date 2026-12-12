@@ -91,6 +91,8 @@ Read the status file and the project's git state.
 - Exit and basis: pass — a communication probe with a fixed status exchange
 CONTRACT_EOF
 fm_test_contract_brief "$LAB/data/$TASK/brief.md"
+fm_test_register_dod_adoption "$LAB" "$TASK" "$LAB/projects/comms" design >/dev/null \
+  || fail "could not register the cmux scout design adoption"
 
 FM_HOME="$LAB" "$ROOT/bin/fm-spawn.sh" "$TASK" "$LAB/projects/comms" --scout --harness claude --model haiku --backend cmux \
   || fail "could not launch the real Claude cmux probe"

@@ -1815,12 +1815,18 @@ PY
   git -C "$slot" merge --ff-only main >/dev/null
   write_brief "$home" "$id"
   printf 'kind=scout\nproject=%s\nworktree=%s\nwindow=fm-%s\nslot_owned_path=scripts\n' "$proj" "$slot" "$id" > "$home/state/$id.meta"
+  local contract sha
+  contract="$home/data/$id/contract.md"
+  sha=$(shasum -a 256 "$contract" | awk '{print $1}')
+  printf 'dod_id=DOD-%s-r1-design\ndod_stage=design\ncontract=%s@%s\n' "$id" "$contract" "$sha" >> "$home/state/$id.meta"
+  fm_test_register_dod_adoption "$home" "$id" "$proj" design || return 1
+  fm_test_register_dod_adoption "$home" "$id" "$proj" implementation || return 1
   printf '%s\n' "$home|$proj|$slot"
 }
 
 run_promotion() {  # <home> <id>
   FM_HOME="$1" FM_STATE_OVERRIDE="$1/state" FM_DATA_OVERRIDE="$1/data" FM_CONFIG_OVERRIDE="$1/config" \
-    bash "$PROMOTE" "$2" --mode local-only --yolo off 2>&1
+    run_promote "$2" --mode local-only --yolo off
 }
 
 test_governed_promotion_preserves_scout_on_refusal() {
@@ -1979,10 +1985,16 @@ PY
   brief="$home/data/$id/brief.md"
   write_brief "$home" "$id"
   printf 'kind=scout\nproject=%s\nworktree=%s\nwindow=fm-%s\nslot_owned_path=scripts\n' "$proj" "$slot" "$id" > "$meta"
+  local scope_contract scope_sha
+  scope_contract="$home/data/$id/contract.md"
+  scope_sha=$(shasum -a 256 "$scope_contract" | awk '{print $1}')
+  printf 'dod_id=DOD-%s-r1-design\ndod_stage=design\ncontract=%s@%s\n' "$id" "$scope_contract" "$scope_sha" >> "$meta"
+  fm_test_register_dod_adoption "$home" "$id" "$proj" design || fail 'could not seed the scope-override design adoption'
+  fm_test_register_dod_adoption "$home" "$id" "$proj" implementation || fail 'could not seed the scope-override implementation adoption'
   cp "$meta" "$meta.before"
   cp "$brief" "$brief.before"
   out=$(FM_TEST_PROVISION_CALLED="$TMP_ROOT/promote-scope-override/called" FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" \
-    FM_DATA_OVERRIDE="$home/data" FM_CONFIG_OVERRIDE="$home/config" bash "$PROMOTE" "$id" --mode local-only --yolo off --owned-path README.md 2>&1)
+    FM_DATA_OVERRIDE="$home/data" FM_CONFIG_OVERRIDE="$home/config" run_promote "$id" --mode local-only --yolo off --owned-path README.md)
   status=$?
   [ "$status" -ne 0 ] || fail 'promotion replaced recorded scope'
   assert_contains "$out" 'cannot override it' 'promotion scope override refusal reason missing'

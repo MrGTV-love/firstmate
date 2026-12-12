@@ -759,6 +759,8 @@ EOF
     [ "$status" -ne 0 ] || fail "directive-only Firstmate spec permitted promotion: $out"
     cmp -s "$world/before-empty-promotion.meta" "$home/state/$id.meta" || fail 'refused promotion changed task authorization or kind'
     mv "$world/filled-brief.md" "$home/data/$id/brief.md"
+    fm_test_register_dod_adoption "$home" "$id" "$project" implementation >/dev/null 2>&1 \
+      || fail 'could not seed the promotion implementation adoption'
     out=$(HOME="$home/user-home" PATH="$fakebin:$PATH" FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$home" \
       FM_STATE_OVERRIDE="$home/state" FM_DATA_OVERRIDE="$home/data" FM_CONFIG_OVERRIDE="$home/config" \
       "$ROOT/bin/fm-promote.sh" "$id" --mode local-only --yolo off 2>&1)

@@ -324,7 +324,8 @@ if [ -n "$HOST_SNIPPET" ]; then
   printf '%s\n' '- Supervision host: on; it takes away-posture wakes and, where the dialog mirror is verified, eligible attended wakes itself, and hands the rest to you (protocol at the end of this block).'
 fi
 ordinary_wake_line
-printf '%s\n' '- Completion check: when you judge whether a ship or scout is finished, read the acceptance contract pinned as "contract=<absolute path>@<sha256>" in its task meta (state/<id>.meta); with no pin, read the acceptance contract its brief'\''s "## Definition Of Done (task)" section names on its "contract=<absolute path>" line, or for a task dispatched before contracts the criteria its brief or legacy DoD file holds; the contract'"'"'s "## Definition Of Done" and "## How You'\''re Graded" sections hold the criteria; a done: line only starts that check. Report a missing or unreadable contract, never invent criteria.'
+printf '%s\n' '- On restart, compaction, handoff and completion, use the task meta ID, stage and digest: bin/fm-dod-registry.py resume --task-id TASK --stage STAGE --dod-id ID --contract-sha256 DIGEST. Read the verified original Request, Context and criteria. Never substitute a summary or fall back on failure. A missing adoption cannot authorize new work.'
+printf '%s\n' '- Completion check: a done: line only starts the independent assess-done-and-grade check. Use the current registration pinned as "contract=<absolute path>@<sha256>" in its task meta. For historical evidence only, with no pin, read the acceptance contract its brief'\''s "## Definition Of Done (task)" section names on its "contract=<absolute path>" line; the contract'"'"'s "## Definition Of Done" and "## How You'\''re Graded" sections hold the criteria. Report a missing or unreadable contract, never invent criteria.'
 printf '\n'
 render_snippet
 printf '\n'

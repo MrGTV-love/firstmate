@@ -69,6 +69,10 @@ make_spawn_case() {
   fm_git_worktree "$proj" "$wt" "wt-$name"
   for id in "$@"; do
     fm_test_spawn_brief "$home" "$id"
+    # A fresh ship launch binds the adoption intake already recorded for its
+    # task and stage; the fixture records it the way interactive intake does.
+    fm_test_register_dod_adoption "$home" "$id" "$proj" implementation >/dev/null \
+      || fail "dispatch-profile fixture adoption for $id did not register"
   done
   printf '%s\n' "$case_dir|$home|$proj|$wt|$fakebin|$launchlog"
 }
