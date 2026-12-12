@@ -469,21 +469,24 @@ test_names_are_read_word_by_word_from_one_vocabulary() {
     lint "$repo"
     expect_owner_message "$assignment without a measurement"
   done
-  # The head word decides: whatever follows TIMEOUT other than a unit makes the number
-  # something else, listed or not, and the refusal says how to declare a time limit.
-  for assignment in 'REQUEST_TIMEOUT_BACKOFFS=3' 'REQUEST_TIMEOUT_ZORBS=3'; do
+  # The adopted definition: a time word and no other sensitive word. Any other word
+  # leaves a time limit; a sensitive word counts in every regular inflection.
+  for assignment in 'HTTP_TIMEOUT_CONNECT=12' 'JOB_TIMEOUT_MINS=12' 'READ_TIMEOUT_MS=12' \
+    'FM_X_TIMEOUT_SECS_DEFAULT=12' 'FM_X_DEADLINE_HOURS=12'; do
+    shell_limit "$repo" "$(note 12)" "$assignment"
+    lint "$repo"
+    [ "$RC" -eq 0 ] || fail "$assignment has no sensitive word besides its time word and must pass measured: $OUT"
+  done
+  shell_limit "$repo" "" "HTTP_TIMEOUT_CONNECT=12"
+  lint "$repo"
+  expect_measure_message "an unmeasured HTTP_TIMEOUT_CONNECT" "it has no measurement"
+  for assignment in 'REQUEST_TIMEOUT_BACKOFFS=3' 'FM_TIMEOUT_CAPPED=3' 'FM_TIMEOUT_WAITING=3' 'SEND_BACKOFFS=3'; do
     shell_limit "$repo" "$(note 3)" "$assignment"
     lint "$repo"
     expect_owner_message "$assignment with a measurement"
-    case "$OUT" in *"end its name in TIMEOUT or DEADLINE"*) ;; *) fail "$assignment must say how to declare a time limit: $OUT" ;; esac
     shell_limit "$repo" "" "$assignment"
     lint "$repo"
     expect_owner_message "$assignment without a measurement"
-  done
-  for assignment in 'READ_TIMEOUT_MS=500' 'FM_X_TIMEOUT_SECS_DEFAULT=12' 'FM_X_DEADLINE_HOURS=2'; do
-    shell_limit "$repo" "$(note "${assignment#*=}")" "$assignment"
-    lint "$repo"
-    [ "$RC" -eq 0 ] || fail "$assignment ends in a time word and a unit and must pass measured: $OUT"
   done
   # A qualifier word alone names no default; next to TIMEOUT it keeps the name with the owner.
   shell_limit "$repo" "" "SLOT_DEFAULT=3"
@@ -493,7 +496,7 @@ test_names_are_read_word_by_word_from_one_vocabulary() {
   shell_limit "$repo" "$(note 12)" "FM_TIMEOUT_SLOT=12"
   lint "$repo"
   expect_owner_message "FM_TIMEOUT_SLOT with a measurement"
-  pass "names are read whole from one vocabulary and only a TIMEOUT or DEADLINE head is a time limit: MINUTES is a unit, BACKOFFS or any other last word, MIN, RETRIES, IN_FLIGHT, TRIES, WORKERS and ATTEMPTS stay with the owner"
+  pass "names are read from one vocabulary: CONNECT, MS or MINS leave a time limit, MIN and every inflection of a sensitive word (BACKOFFS, RETRIES, CAPPED) stay with the owner"
 }
 
 registry_with() {  # <repo> [file name value context]...
