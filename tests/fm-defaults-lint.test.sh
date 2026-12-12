@@ -341,6 +341,28 @@ margin=0|margin must be
 margin=inf|margin must be
 date=2026-12-13|date must be
 date=2026-02-30|date must be
+date=yesterday|value, date, host and margin
+value=|value, date, host and margin
+value=0|is for value=0
+value=-12|is for value=-12
+value=1.2e1|is for value=1.2e1
+value=inf|is for value=inf
+value=abc|is for value=abc
+margin=|value, date, host and margin
+margin=-3|margin must be
+margin=abc|margin must be
+margin=nan|margin must be
+margin=3e0|margin must be
+samples=abc|samples must be
+samples=1e3|samples must be
+max=-1|max must be
+max=abc|max must be
+max=1,5|max must be
+stopped=0.5|stopped must be
+stopped=1e0|stopped must be
+stopped=abc|stopped must be
+stopped=²|stopped must be
+stopped=+0|stopped must be
 CASES
   # A field given twice is ambiguous evidence, whichever value comes first.
   shell_limit "$repo" '# measured: value=12 date=2026-12-12 host=h margin=3 samples=76 max=3 stopped=0 stopped=75 runaway=stalled-read' 'JOB_TIMEOUT=12'
@@ -866,6 +888,16 @@ test_a_measurement_never_replaces_the_owners_ruling() {
   lint "$repo"
   [ "$RC" -eq 1 ] || fail "a measurement must not rescue an expired exception: $OUT"
   case "$OUT" in *"expired on 2026-12-01"*) ;; *) fail "missing the expiry reason: $OUT" ;; esac
+  # A ruling added only in the working tree, for another value, also keeps the measured route closed.
+  repo=$(make_repo worktree-ruling)
+  shell_limit "$repo" "$(note 20)" 'JOB_TIMEOUT=20'
+  registry_with "$repo" bin/sample.sh JOB_TIMEOUT 10 ''
+  lint "$repo"
+  [ "$RC" -eq 1 ] || fail "a working-tree ruling for another value must refuse a measured value: $OUT"
+  case "$OUT" in *"differs from owner-ratified value '10'"*) ;; *) fail "missing the working-tree ruling reason: $OUT" ;; esac
+  registry_with "$repo" bin/sample.sh JOB_TIMEOUT 20 ''
+  lint "$repo"
+  [ "$RC" -eq 0 ] || fail "a working-tree ruling for the same value must pass: $OUT"
   pass "a measurement never replaces or outranks the owner's ruling, even when the diff deletes it"
 }
 

@@ -121,7 +121,7 @@ NAME_WORDS = {
 PLURALS = (("IES", "Y"), ("ES", ""), ("S", ""))
 PLAIN_DECIMAL = re.compile(r"[0-9]+(?:\.[0-9]+)?")
 WHOLE_NUMBER = re.compile(r"[0-9]+")
-NOTE_FIELD = re.compile(r"([a-z]+)=([^\s,()]+)")
+NOTE_FIELD = re.compile(r"([a-z]+)=(\S+)")  # a whole token: max=1,5 is malformed, never 1
 USE_PROGRESS = (
     "a limit that real runs reach stops work still making progress; "
     "use progress detection (bin/fm-duration.py run) instead"
