@@ -180,13 +180,19 @@ pr_first() (
   if [ "$order" = concurrent ]; then
     "${grade[@]}" >"$lab/grade" 2>"$lab/err" &
     local grader=$!
-    python3 - "$lab/release" <<'PY' || exit 1
-import os, signal, sys
-signal.alarm(15)
-fd = os.open(sys.argv[1], os.O_WRONLY)
+    # Only release once the reviewer is reading. A failed peer ends the wait.
+    fm_test_wait_until --while-alive "$grader" --progress-file "$lab/claude.calls" -- \
+      python3 -c '
+import errno, os, sys
+try:
+    fd = os.open(sys.argv[1], os.O_WRONLY | os.O_NONBLOCK)
+except OSError as exc:
+    if exc.errno == errno.ENXIO:
+        sys.exit(1)
+    raise
 os.unlink(sys.argv[1])
 os.close(fd)
-PY
+' "$lab/release" || exit 1
   fi
   # Join the actual detached worker on its lifetime lock, not a timer.
   python3 - "$run_dir" <<'PY' || exit 1
