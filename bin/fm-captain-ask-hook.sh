@@ -26,8 +26,9 @@
 # Exit status is always 0. Any missing tool, unreadable input or unwritable
 # marker prints nothing: the check declines to force a continuation, and the
 # calling guard's own decisions run unchanged. A check stopped by its time limit
-# declines the same way and leaves no marker, so a stalled file read never holds
-# up those decisions and the next turn end is checked normally.
+# declines the same way, so a stalled file read never holds up those decisions.
+# A marker without its feedback in the transcript, such as one a check stopped
+# at its last instant placed, costs the next turn end its check and is gone.
 set -u
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -49,14 +50,8 @@ if [ "$BOUNDED" != --bounded ]; then
   ASK_CHECK_TIMEOUT_SECS=30
   # The payload travels on descriptor 3: the runner's timeout(1) mechanism
   # starts its command in the background, where a shell replaces stdin.
-  FOUND=$(fm_run_timed "$ASK_CHECK_TIMEOUT_SECS" "$SCRIPT_DIR/fm-captain-ask-hook.sh" "$MODE" --bounded 3<&0 2>/dev/null) || exit 0
-  [ -n "$FOUND" ] || exit 0
-  # The check answers with its session and then the reason. Only an answer that
-  # arrived in time puts the marker in place, so a check stopped at any point
-  # leaves none.
-  MARKER="$STATE/.captain-ask-continuation-${FOUND%%$'\n'*}"
-  mv -f "$MARKER.new" "$MARKER" 2>/dev/null || exit 0
-  printf '%s\n' "${FOUND#*$'\n'}"
+  REASON=$(fm_run_timed "$ASK_CHECK_TIMEOUT_SECS" "$SCRIPT_DIR/fm-captain-ask-hook.sh" "$MODE" --bounded 3<&0 2>/dev/null) || exit 0
+  [ -z "$REASON" ] || printf '%s\n' "$REASON"
   exit 0
 fi
 
@@ -104,10 +99,12 @@ fi
 [ -n "$REASON" ] || exit 0
 
 # Without a marker the continuation's own turn end would be checked again, so an
-# unwritable marker proves no loop bound and the check stands down.
+# unwritable marker proves no loop bound and the check stands down. The marker
+# moves into place last, so a check stopped before its answer leaves none.
 rm -f "$MARKER.new" 2>/dev/null
 printf '%s\n' "$NONCE" > "$MARKER.new" 2>/dev/null || exit 0
 "$SCRIPT_DIR/fm-guard-event.sh" captain-ask-check deny --rule captain-ask-continuation \
   --session "$SESSION" >/dev/null 2>&1 || true
-printf '%s\n%s\n' "$SESSION" "$REASON"
+mv -f "$MARKER.new" "$MARKER" 2>/dev/null || exit 0
+printf '%s\n' "$REASON"
 exit 0

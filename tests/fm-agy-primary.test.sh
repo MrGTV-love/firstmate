@@ -246,7 +246,7 @@ test_turnend_guard_agy_park_is_unchanged_by_the_captain_ask_check() {
         jq -cn --arg t "$ask" '{type:"PLANNER_RESPONSE",content:$t}' >> "$tr"
         printf '0a1b2c3d4e5f6789\n' > "$dir/state/.captain-ask-continuation-c-1" ;;
       answered)
-        sed -i.bak "s#^printf '%s.n%s.n' \"\$SESSION\" \"\$REASON\"\$#&; : > '$dir/stall-reached'; while :; do sleep 3600; done#" "$dir/bin/fm-captain-ask-hook.sh" ;;
+        sed -i.bak "s#^printf '%s.n' \"\$REASON\"\$#&; : > '$dir/stall-reached'; while :; do sleep 3600; done#" "$dir/bin/fm-captain-ask-hook.sh" ;;
       after-ask)
         cp "$ROOT/bin/fm-guard-event.sh" "$dir/bin/fm-guard-event-real.sh"
         printf '#!/usr/bin/env bash\n[ "${1:-}" != captain-ask-check ] || while :; do sleep 3600; done\nexec "$(dirname "$0")/fm-guard-event-real.sh" "$@"\n' > "$dir/bin/fm-guard-event.sh" ;;
@@ -272,10 +272,17 @@ test_turnend_guard_agy_park_is_unchanged_by_the_captain_ask_check() {
     case "$variant" in reading-marker|answered) [ -e "$dir/stall-reached" ] || fail "$variant: the fixture never reached its stall" ;; esac
     if [ "$variant" != settled ] && [ "$variant" != stalled ]; then
       [ "$variant" != after-ask ] || [ -e "$dir/state/.captain-ask-continuation-c-1.new" ] || fail "the fixture must stall once the ask is found"
-      # A stopped check leaves no marker, so the next captain turn is checked normally.
-      [ ! -e "$dir/state/.captain-ask-continuation-c-1" ] || fail "$variant: a stopped check must leave no marker"
+      # A check stopped before its answer leaves no marker, so the next captain turn is checked; one
+      # stopped after it leaves a marker no feedback matches, cleared by the next turn end without a check.
+      [ "$variant" != answered ] || [ -e "$dir/state/.captain-ask-continuation-c-1" ] || fail "the fixture must stall after the marker is placed"
       cp "$ROOT/bin/fm-guard-event.sh" "$ROOT/bin/fm-captain-ask-hook.sh" "$ROOT/bin/fm-captain-ask-check.py" "$dir/bin/"
       rm -f "$dir/state/arm-ran"
+      if [ "$variant" = answered ]; then
+        jq -cn '{type:"USER_INPUT",content:"and?"}' >> "$tr"
+        jq -cn --arg t "$ask" '{type:"PLANNER_RESPONSE",content:$t}' >> "$tr"
+        case "$(run_agy_stop "$dir" "$payload" | jq -r '.reason // empty' 2>/dev/null)" in *"CAPTAIN ASK CHECK"*) fail "$variant: a marker without its feedback must decline" ;; esac
+      fi
+      [ ! -e "$dir/state/.captain-ask-continuation-c-1" ] || fail "$variant: no marker may be left"
       jq -cn '{type:"USER_INPUT",content:"status?"}' >> "$tr"
       jq -cn --arg t "$ask" '{type:"PLANNER_RESPONSE",content:$t}' >> "$tr"
       reason=$(run_agy_stop "$dir" "$payload" | jq -r '.reason // empty' 2>/dev/null)
