@@ -72,11 +72,11 @@ agy_store_value() {  # <store> <key>
 }
 
 assert_agy_trusted() {  # <store> <path> <msg>
-  agy_trusted_paths "$1" | grep -Fqx "$2" || fail "$3"
+  agy_trusted_paths "$1" | grep -Fx "$2" >/dev/null || fail "$3"
 }
 
 assert_agy_not_trusted() {  # <store> <path> <msg>
-  agy_trusted_paths "$1" | grep -Fqx "$2" && fail "$3"
+  agy_trusted_paths "$1" | grep -Fx "$2" >/dev/null && fail "$3"
   return 0
 }
 

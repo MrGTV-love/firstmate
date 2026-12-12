@@ -5,6 +5,7 @@
 # launches and records exactly which inputs were staged. Artifact evidence never satisfies a Git
 # carry-over and can never bind a PR.
 set -u
+# shellcheck source=tests/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh" || exit 1
 
 REG="$ROOT/bin/fm-dod-registry.py"

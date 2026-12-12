@@ -512,7 +512,7 @@ EOF
     assert_grep "$key" "$keylog" "$key never reached the muse pane"
     assert_grep 'C-u' "$keylog" "muse $key did not clear the restored composer"
     [ "$(grep -c . "$keylog")" -ge 2 ] || fail "expected both the interrupt and the clear for $key"
-    head -1 "$keylog" | grep -q "$key" || fail "the clear was sent before the $key interrupt"
+    head -1 "$keylog" | grep "$key" >/dev/null || fail "the clear was sent before the $key interrupt"
   done
   pass "every accepted muse Escape alias clears the restored composer"
 }
