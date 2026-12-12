@@ -194,7 +194,8 @@
     "enforcement-plane-owned-paths-guard",
     "workspace-custody-mount-and-slot-guard",
     "merge-attended-override-context",
-    "pr-gate-merge-group-cumulative-identity"
+    "pr-gate-merge-group-cumulative-identity",
+    "mechanical-file-size-ratchet"
   ],
   "guards": [
     {
@@ -9232,6 +9233,47 @@
       "instrumented": false,
       "status": "active",
       "sites": []
+    },
+    {
+      "id": "mechanical-file-size-ratchet",
+      "version": "1",
+      "owner": "bin/fm-size-ratchet.py, bin/fm_size_ratchet_baseline.py, bin/fm-pr-guards.sh",
+      "invariant": "Non-excluded production code (bin/*, ci/* excl ci/tests/**) obeys <= 800 physical lines, top-level tests/*.test.sh and ci/tests/** obey <= 1000 physical lines, and pre-existing over-cap legacy files obey <= committed baseline + 40 cumulative lines with downward-only baseline refreshes and fail-closed base-ref / initial-bootstrap raise checks.",
+      "layer": "runtime-block",
+      "source": "exclusion-first path classification, raw-byte line counting, docs/guards/size-ratchet.baseline.json, and merge_base:bin/fm_size_ratchet_baseline.py raise-check invoked by bin/fm-pr-guards.sh, bin/fm-fast-guards.sh, and ci/pr-gate.py",
+      "trigger": "any governed non-excluded file exceeds clean-sheet 800/1000 lines, exceeds committed baseline + 40 cumulative ceiling, grows unbaselined legacy lines, uses a governed symlink, or modifies/corrupts/raises/bootstraps docs/guards/size-ratchet.baseline.json without matching exact policy and merge-base rules",
+      "decision": "deny",
+      "fail_direction": "closed",
+      "remedy": "Split oversized files into focused helper modules under the limit and verify with bin/fm-size-ratchet.py check --base origin/main and bin/fm-pr-guards.sh --base origin/main; baseline raises require explicit owner/reviewer approval.",
+      "budget": 1,
+      "budget_reason": "Single deterministic pre-push and CI plan-policy size/baseline verification per run.",
+      "telemetry": "Not instrumented under a separate telemetry family id; emits SIZE_RATCHET diagnostics, SIZE_RATCHET_SUMMARY counts, PR_GUARD status lines, and CI plan-policy POLICY_REFUSAL verdicts.",
+      "test": "tests/fm-size-ratchet.test.sh, tests/fm-size-ratchet-gates.test.sh, tests/fm-pr-guards.test.sh, ci/tests/test_pr_gate.py",
+      "tier": "A",
+      "harm": "reversible",
+      "proxy": false,
+      "proxy_reason": "",
+      "precheck_gap": "",
+      "exemptions": [],
+      "instrumented": false,
+      "status": "active",
+      "sites": [
+        {
+          "file": "bin/fm-size-ratchet.py",
+          "match": "SIZE_RATCHET REFUSED:",
+          "count": 14
+        },
+        {
+          "file": "bin/fm_size_ratchet_baseline.py",
+          "match": "SIZE_RATCHET REFUSED:",
+          "count": 12
+        },
+        {
+          "file": "bin/fm-pr-guards.sh",
+          "match": "SIZE_RATCHET REFUSED:",
+          "count": 2
+        }
+      ]
     }
   ],
   "excluded": [

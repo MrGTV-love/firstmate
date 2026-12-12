@@ -83,6 +83,8 @@ if [ "$ci_mode" -eq 1 ]; then
       bin/fm-test-run.sh \
       bin/fm-doc-audience-check.sh \
       bin/fm-test-size-guard.sh \
+      bin/fm-size-ratchet.py \
+      bin/fm_size_ratchet_baseline.py \
       bin/fm-guard-refcheck.sh \
       bin/fm-sweep-config-lint.py \
       bin/fm-defaults-lint.py \
