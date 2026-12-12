@@ -320,6 +320,7 @@
 # tests/fm-copy-sweep.test.sh is the regression entry point.
 set -u
 export LC_ALL=C
+export GIT_TERMINAL_PROMPT=0
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 FM_ROOT="${FM_ROOT_OVERRIDE:-$(cd "$SCRIPT_DIR/.." && pwd)}"
@@ -2490,6 +2491,7 @@ run_sweep() {  # report|apply|check
   if [ "$mode" = apply ]; then
     apply_removals
     [ "$FAILED_COUNT" -eq 0 ] || rc=1
+    fm_custody_sweep_leases "$FM_HOME" "$STATE" "$CONFIG_DIR" "${FM_COPY_SWEEP_NOW:-}" || rc=1
   fi
   evaluate_budgets
   evaluate_skip "$now"
