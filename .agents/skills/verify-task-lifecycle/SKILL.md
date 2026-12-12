@@ -12,10 +12,10 @@ metadata:
 This skill checks the target design of the task lifecycle, commit custody, and the merge gate with the TLC model checker.
 The lifecycle (`Spec`, `TaskLifecycle.cfg`) has one phase derived from records the code already keeps, one clock in the task's open-loops row that pings every missed window and hails the captain when a bounded counter runs out, one grader loop with no firstmate step in it, and one OS-scheduled keeper that runs the clock and delivers every hail out of band.
 Main has no fairness: it may wait at a prompt or stay dead forever, and no property waits on it.
-A second spec in the same module, `CustodySpec` (`TaskCustody.cfg`), checks what keeps a worker's commits: every discard holds them in a custody ref first, and only a merge observation or a captain drop closes a task.
+A second spec in the same module, `CustodySpec` (`TaskCustody.cfg`) and its fair-replay companion `CustodyFairSpec` (`StackedRecovery.cfg`), checks what keeps a worker's commits and recovers stacked child PRs across parent squash merges: every discard holds commits in a custody ref first, only a merge observation or a captain drop closes a task, and every post-squash dirty stacked child carries a durable pre-merge restack journal entry that converges cleanly under replay.
 A third spec in the same module, `GateSpec` (`MergeGate.cfg`), checks the merge gate: it checks every fact a merge needs on the live head and base tip, re-reads both just before the forge call, and reports a merge only once the forge shows it.
 It is the design, not the code: an action is in code only where its coverage-table status names the commit it was confirmed at.
-The same check fails on thirty variants, each a real past mistake or, in two cases, a control, so a pass means the design rules each of them out.
+The same check fails on thirty-three variants, each a real past mistake or, in two cases, a control, so a pass means the design rules each of them out.
 
 Each property holds over every interleaving within the bounds below.
 
@@ -29,12 +29,16 @@ Each property holds over every interleaving within the bounds below.
   Harm when broken: review waits on firstmate.
 - **`NotifyOncePerWindow` (safety):** no hail window delivers to the captain twice.
   Harm when broken: the captain is paged again and again about one unchanged situation and learns to ignore the pages.
+- **`BacklogMetaCoupled` (safety, `Spec`):** across every state of two-step spawn (`SpawnPublishMeta`, `SpawnCommitStart`, `SpawnRollback`) and four-step marked teardown (`TeardownStageMarker`, `TeardownRemoveMeta`, `TeardownCloseBacklog`, `TeardownClearMarker`), `inFlight => (meta \/ closing)` and `meta => ((inFlight \/ spawning) /\ ~closed)` (yielding `inFlight <=> meta` at quiescence).
+  Harm when broken: backlog state and live task metadata split apart, leaving orphan `in_flight` rows or unindexed worktrees.
 - **`NoLostCommit` (safety, `CustodySpec`):** every commit a worker made stays reachable from some ref in the clone (the base, a custody ref, a live copy's HEAD, a local branch or a remote-tracking ref), unless the captain dropped its task.
   The forge does not count, because it deletes branches on its own.
   The target also passes `NoLostCommitStrict`, which counts only the base, custody refs and live copy tips; the variants are checked against `NoLostCommit`, so each trace runs on until no ref in the clone keeps the commit.
   Harm when broken: finished work is gone and nobody chose to drop it.
 - **`ClosedImpliesMerged` (safety, `CustodySpec`):** a backlog row is done only after the forge reported the task's merge or the captain dropped it.
   Harm when broken: unmerged work reads as finished and leaves the queue.
+- **`StackedDirtyAccounted` (safety, `CustodySpec` and `CustodyFairSpec`) and `StackedDirtySettles` (liveness, `CustodyFairSpec`):** whenever a parent squash merge places an open stacked child PR into the post-squash dirty window (`stackDirty`), its commits are already held in `refs/fm/custody/*` and a durable recovery journal entry (`restackJournal`) exists (`stackDirty \subseteq restackJournal`), and under weak fairness of `RestackJournalReplay` every dirty stacked child eventually recovers (`[]<>(t \notin stackDirty)`).
+  Harm when broken: a parent squash merge or mid-restack crash strands open stacked child PRs `DIRTY` with no recovery replay.
 
 The merge gate's properties are all safety:
 
@@ -71,6 +75,7 @@ The merge gate's properties are all safety:
   Reclaiming never closes a task.
   A pane's exit leaves its copy in place, the gone-branch prune is deleted, and only a merge observation or a captain drop writes the backlog row done.
   A reclaimer that dies after holding leaves a held copy that a rerun removes.
+  Before a parent squash or rebase merge, `bin/fm-pr-merge.sh` holds parent and open child heads in `refs/fm/custody/*` and replays clean child commits onto the new base tip so stacked children stay clean.
 
 ## The merge gate it checks
 
@@ -81,6 +86,10 @@ The merge gate's properties are all safety:
   Just before the call it re-reads the base tip, and the call pins the head (`--match-head-commit`), so a moved head or tip refuses the call and the gate runs again.
   The merge is synchronous, never an armed auto-merge.
 - A merge makes a new base tip for every other task, and firstmate reports it only from the forge's merged state.
+- Three dated owner-approved promise changes specialize `MergeSafe` in code relative to this strict baseline model.
+  - Mixed-family PASS (owner-approved 2026-12-06, `#625` `f1ae91129`): when two or more known model families built a PR, an author family that read the whole PR may issue the passing review.
+  - Conflict-free behind-base merge (captain-approved 2026-11-24, `#632` `d8bf43f23`): a green, PASSed PR with a clean base-branch merge tree may merge without fast-forwarding to the latest base tip.
+  - Repair-lane gate removal (captain-set 2026-12-06, `#643` `6274eff21` and `#717` `4749e3134`): gate-removal PRs pass fast local guards (`bin/fm-fast-guards.sh`) and exact-head green CI and merge directly through `bin/fm-pr-merge.sh --repair-lane` with no review loop.
 
 ## What the model covers
 
@@ -93,18 +102,19 @@ The merge gate's properties are all safety:
 | `Notified` | the keeper's delivery of each open captain hold and each `waiting-captain` re-ping to the Slack DM or a `command:` channel, with the row's `notified` receipt written before the call (plan D4) | target, not yet in code |
 | `Tick` | time passing against the row's `due` | target, not yet in code |
 | `Report`, `Pause`, `Finish`, `Die` | worker status lines and endpoint death, read by the clock as evidence only | target, not yet in code |
-| `Spawn`, `Relaunch`, `ObtainEvidence` | firstmate's decisions: `bin/fm-spawn.sh` after a capacity refusal, `bin/fm-control.sh <id> relaunch`, and obtaining the evidence a blocked verdict names | target, not yet in code |
+| `SpawnPublishMeta`, `SpawnCommitStart`, `SpawnRollback`, `Relaunch`, `ObtainEvidence` | firstmate's decisions: `bin/fm-spawn.sh` (including `--lease-only`) publishing validated `state/<id>.meta` before raw `tasks-axi start` and rolling back on start failure, `bin/fm-control.sh <id> relaunch`, and obtaining the evidence a blocked verdict names | target, not yet in code |
 | `Grade` | `bin/fm-grade.sh` writing `state/<id>.verdict.json` and sending a reject's report | target, not yet in code |
-| `Merge` | the merge observation that closes a ship: `GateSpec`'s `ForgeApply` is the merge it observes | target, not yet in code |
+| `TeardownStageMarker`, `TeardownRemoveMeta`, `TeardownCloseBacklog`, `TeardownClearMarker` | 4-step marked teardown in `bin/fm-teardown.sh` and `fm_backlog_close_marker_replay` in `bin/fm-backlog-transition-lib.sh` | target, not yet in code |
 | `Answer` | `bin/fm-captain-hold.sh` recording an answer's outcome: drop, amend, retry or resume | target, not yet in code |
 | `Drain` | `bin/fm-wake-drain.sh` presenting an open captain hold, with no fairness | target, not yet in code |
-| `Hold`, inside `Reclaim`, `Crash` and `SpawnMove` | `fm-custody.sh hold` writing create-only refs under `refs/fm/custody/` | target, not yet in code |
+| `Hold`, inside `Reclaim`, `Crash`, `SpawnMove` and `SquashParentMerge` | `fm-custody.sh hold` writing create-only refs under `refs/fm/custody/` | in code: `bin/fm-custody.sh` since d02333522 and `custody-cow` since 6d82ae9f8 |
 | `Reclaim` | teardown (`bin/fm-teardown.sh`, which also deletes the task branch) and the copy sweep (`bin/fm-copy-sweep.sh`, which keeps it), each holding before removing | target, not yet in code |
 | `Crash` | a reclaimer dying after its first step | target, not yet in code |
 | `SpawnMove` | `bin/fm-spawn.sh` taking a fresh pool slot, a copy registered in another slot's clone, or an idle slot it holds and resets | target, not yet in code |
-| `PaneExit` | a worker's pane exiting, which leaves the copy once spawn acquires it outside the pane | target, not yet in code |
+| `PaneExit` | a worker's pane exiting, which leaves the copy once spawn acquires it outside the pane | in code: `bin/fm-spawn.sh` leased acquisition since 0cca6da97 |
 | `Commit`, `Push` | a worker committing on the copy's HEAD and pushing its task branch | target, not yet in code |
 | `ForgeMerge`, `ForgeDeleteBranch` | the forge merging a task branch and reporting it, and deleting a branch | target, not yet in code |
+| `SquashParentMerge`, `RestackJournalReplay` | `bin/fm-pr-merge.sh` holding parent and child heads in `refs/fm/custody/` and persisting `$STATE/.stacked-restack-*.json` before `gh pr merge`, then replaying topological child restacks synchronously and on crash-recovery retry | target, not yet in code |
 | `SyncBase` | the clone fetching and fast-forwarding its default branch to the commits the forge merged; a squash merge never takes this step | target, not yet in code |
 | `FetchPrune` | `git fetch --prune origin` in the clone | target, not yet in code |
 | `PruneGone` | none: fleet-sync's gone-branch prune is deleted, and only `remote-is-custody` enables the action | in code: `bin/fm-fleet-sync.sh` has no gone-branch prune since 350acf574 |
@@ -139,14 +149,16 @@ Each variant sets `Variant` to one mistake, and `check.sh --all` confirms that e
 | `variants/ack-generation-livelock.cfg` | A watcher cycle that dies once restarts into recovery and publishes a recovery generation; Main's acknowledgement, weakly fair here only, retires it only if the generation it printed is still current, and a cycle that opens and closes meanwhile mints a new one, so the clock never returns, as before `c42cfe0f5`; with acknowledgements that stay current it holds. | `EveryOverdueIsPinged`, `TerminalOrHail`, `ReviewConverges` |
 | `variants/notify-redelivery.cfg` | A delivery's receipt is written only after a confirmed send, so an unconfirmed delivery is sent again, as before `f5e89b9aa` and `c33b3f631`. | `NotifyOncePerWindow` |
 | `variants/secondmate-busy-unbounded.cfg` | A control without the bound: a child task's busy pane exempts it from the parent's clock forever, where `secondmate_in_active_turn` bounds it by `busy_turn_over_age` (`ffd2c8992`, `a8dd08d29`). | `EveryOverdueIsPinged`, `TerminalOrHail`, `ReviewConverges` |
+| `variants/orphan-in-flight.cfg` | `bin/fm-tasks-axi.sh start` moves a `ship` or `scout` row to `in_flight` without valid `state/<id>.meta`, or `reopen` demotes an `in_flight` row while `state/<id>.meta` or `state/<id>.backlog-close` still lives. | `BacklogMetaCoupled` |
 | `variants/remote-is-custody.cfg` | The copy sweep reclaims a copy whose HEAD is on a remote branch, and fleet-sync's gone-branch prune deletes a local branch whose upstream is gone. | `NoLostCommit` |
 | `variants/spawn-hard-reset.cfg` | Spawn hard-resets an idle pool slot without holding its HEAD's commits, as before `5c91a7f38`. | `NoLostCommit` |
-| `variants/pane-exit-return.cfg` | The pane runs `treehouse get`, so its exit returns and resets the slot. | `NoLostCommit` |
+| `variants/pane-exit-return.cfg` | The pane ran `treehouse get`, so its exit returned and reset the slot, as before `0cca6da97`. | `NoLostCommit` |
 | `variants/return-drops-nested.cfg` | A reclaim holds the returned copy but not the copies registered in its slot's clone, as before `7897a7cda` and `94eecff3d`. | `NoLostCommit` |
 | `variants/wrong-dir-proof.cfg` | Teardown's landed proof reads the caller's directory instead of the copy's, as before `46815da04`. | `NoLostCommit` |
 | `variants/origin-is-local.cfg` | `origin` names the project's own clone, so a fetch mirrors the task branch and the "on a remote" proof passes. | `NoLostCommit` |
 | `variants/content-closes.cfg` | Teardown closes the row when the branch is on a remote or its content is in the default branch, with no merge observation. | `ClosedImpliesMerged` |
 | `variants/remove-before-hold.cfg` | A control, not a past mistake: a reclaimer removes before it holds, so a crash between the two loses the commits. | `NoLostCommit` |
+| `variants/stacked-squash-dirty.cfg` | A parent PR squash-merges without persisting a durable pre-merge restack journal (or loses the journal before restacking finishes), stranding the open stacked child PR `DIRTY` with no recovery replay. | `StackedDirtyAccounted`, `StackedDirtySettles` |
 | `variants/no-base-tip.cfg` | The gate takes green checks at the head whichever base tip they ran on, as before `28bb500b2` (#295). | `MergeSafe` |
 | `variants/no-final-reread.cfg` | The gate does not re-read the base tip just before the forge call, the final read #295 added. | `MergeSafe` |
 | `variants/train-tree.cfg` | The gate takes a stacked head's checks as tested because the head contains the tip, though they ran on its train branch, as before `6d8b823a3`. | `MergeSafe` |
@@ -155,6 +167,7 @@ Each variant sets `Variant` to one mistake, and `check.sh --all` confirms that e
 | `variants/away-toctou.cfg` | The gate reads merge authority without the lock hold records wait on, as before `76d44055d`. | `MergeSafe` |
 | `variants/unproved-outcome.cfg` | Firstmate records the merge when the forge call returns success, as before `7ee0c192e` read back the real outcome. | `ReportedImpliesMerged` |
 | `variants/timer-retry.cfg` | The caller asks the gate again whether or not anything changed, so past tasks were refused for the same head, base tip and rule repeatedly, on a timer. | `NoRepeatDeny` |
+| `variants/forge-direct-bypass.cfg` | A caller invokes `gh pr merge` directly outside `bin/fm-pr-merge.sh`, as in PR #730's 10-second bypass, landing without passing through `MergeGate`. | `MergeSafe` |
 
 The `dead-endpoint.cfg` path for `EveryOverdueIsPinged` ends in its mistake: the worker pauses, its endpoint dies, and time passes with no ping.
 A variant that strands a task in a phase also breaks `ReviewConverges` when that phase is `grading`, because a stalled grader's phase ends only through the clock; that is why every variant that stops the clock lists it.
@@ -175,7 +188,7 @@ Read a gate path's verdict in the state before `ForgeApply`: the merged row keep
 
 `Spec`, checked by `TaskLifecycle.cfg`, has these bounds:
 
-- Bounds: one task, `K=2`, `C=6`, `RoundCap=2` and `MaxChannelFails=1`, which is 21,645 distinct states.
+- Bounds: one task, `K=2`, `C=6`, `RoundCap=2` and `MaxChannelFails=1`, which is 32,432 distinct states with two-step spawn and four-step teardown windows.
 - One task, not two, although the keeper and the channel serve every task: each step that touches more than one task treats every task alike.
   One keeper tick refreshes and delivers every row, so a tick with nothing to do for a task is a stutter step for it, and a dead lock or a dead host stops every task at once.
   Each delivery gets its own answer from the channel, and each task's failures are bounded while its own hold is open, so another task's deliveries change nothing for this one.
@@ -200,7 +213,7 @@ Read a gate path's verdict in the state before `ForgeApply`: the merged row keep
 
 The merge gate:
 
-- Bounds: two tasks, with any number of pushes and base advances, which is 54,946 distinct states once `MergeGate.cfg` folds each mirror pair of tasks into one (`SYMMETRY`, sound because every gate property is safety; without it, 109,561).
+- Bounds: two tasks, with any number of pushes and base advances, which is 119,316 distinct states once `MergeGate.cfg` folds each mirror pair of tasks into one (`SYMMETRY`, sound because every gate property is safety; without it, 238,144).
   Every fact is relative to the live head and tip, so neither needs a number or a bound.
 - Three specs, one module: each holds empty or constant placeholders for the others' variables, so none grows another's state space.
   The placeholder still costs the lifecycle run some time: on a 12-core Linux VM it took a few percent more wall time and CPU than without the gate.
@@ -218,7 +231,7 @@ A pass covers this model at these bounds, not the shell scripts.
 
 - Two tasks and three commits (`TaskCustody.cfg`), with the task rows left empty, because no custody action reads them.
   Two tasks are needed here: a slot moves between tasks, and one task's copy can be registered in another's slot.
-  `SYMMETRY CustodySymmetry` checks one state per renaming of tasks and commits, which is sound for these safety properties; the target is 581,134 distinct states.
+  `SYMMETRY CustodySymmetry` checks one state per renaming of tasks and commits, which is sound for these safety properties; `TaskCustody.cfg` is 1,394,653 distinct states, and `StackedRecovery.cfg` checks `CustodyFairSpec` (`WF_vars(RestackJournalReplay(t))`, two tasks and two commits without symmetry) across 547,644 distinct states.
 - A set of commits stands for a ref, so only an ancestry-preserving merge synced into the clone (`SyncBase`, from the commits the forge merged, not later pushes) reaches the base, and an empty set is a ref at the base or no ref at all.
 - A worker commits on the copy's detached HEAD, as on a pool slot; its local branch moves only when it pushes.
   A push is a fast-forward: a HEAD that does not reach the forge branch cannot push, so no push joins two histories.
@@ -228,10 +241,10 @@ A pass covers this model at these bounds, not the shell scripts.
 ## Run it
 
 ```sh
-.agents/skills/verify-task-lifecycle/check.sh                             # all three targets: TaskLifecycle.cfg, TaskCustody.cfg and MergeGate.cfg
+.agents/skills/verify-task-lifecycle/check.sh                             # all four targets: TaskLifecycle.cfg, TaskCustody.cfg, StackedRecovery.cfg and MergeGate.cfg
 .agents/skills/verify-task-lifecycle/check.sh MergeGate.cfg               # one target: the merge gate
 .agents/skills/verify-task-lifecycle/check.sh variants/dead-endpoint.cfg  # one past mistake
-.agents/skills/verify-task-lifecycle/check.sh --all                       # all three targets and every variant
+.agents/skills/verify-task-lifecycle/check.sh --all                       # all four targets and every variant
 ```
 
 A config path is relative to this folder.

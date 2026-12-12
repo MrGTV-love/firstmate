@@ -128,7 +128,7 @@ check() {
   return "$status"
 }
 
-targets=(TaskLifecycle.cfg TaskCustody.cfg MergeGate.cfg)
+targets=(TaskLifecycle.cfg TaskCustody.cfg StackedRecovery.cfg MergeGate.cfg)
 
 if [ "${1:-}" != --all ]; then
   [ "$#" -gt 0 ] || set -- "${targets[@]}"
