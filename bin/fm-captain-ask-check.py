@@ -6,8 +6,9 @@ Usage:
   fm-captain-ask-check.py --agy-transcript <transcript.jsonl> [--nonce <id>]
   fm-captain-ask-check.py --continuation <claude|agy> <transcript.jsonl> <nonce>
 
-When the closing paragraph of the reply asks the captain to pick between
-options, approve, or confirm, print the corrective continuation reason on
+When the closing paragraph of the reply hands the captain the next step - asks
+them to pick between options, approve, or confirm, or defers to their word with
+or without a question mark - print the corrective continuation reason on
 stdout; otherwise print nothing.
 The supported ask forms are the English ASK_PATTERNS below, matched per line
 of the closing paragraph (plus the paragraph before it when the closing one is
@@ -33,7 +34,8 @@ import sys
 READ_BLOCK = 1 << 16  # bytes per backward read step; reading continues as far as needed
 NONCE_RE = re.compile(r"[A-Za-z0-9-]{1,64}")
 
-# Each pattern matches a request that the captain pick, approve, or confirm.
+# Each pattern matches a request that the captain pick, approve, or confirm, or
+# a deferral of the next step to the captain's word.
 ASK_PATTERNS = [
     r"\bwould you (?:like|prefer|rather)\b",
     r"\bdo you (?:want|prefer|need me)\b",
@@ -47,7 +49,7 @@ ASK_PATTERNS = [
     r"\b(?:it's|it is|that's|this is) (?:your|the captain's) (?:call|choice|pick)\b",
     r"\byour (?:call|choice|pick) ?[:?]",
     r"^decision (?:needed|for you) ?:",
-    r"\bif you(?:'d| would)? (?:like|want|prefer)\b[^.!?]*\bi (?:can|could|will|'ll)\b",
+    r"\bif you(?:'d| would)? (?:like|want|prefer)\b[^.!?]*\bi(?: (?:can|could|will)|'ll)\b",
     r"\b(?:approve|confirm|authorize|okay|ok)\b.*\?",
     r"\bplease (?:confirm|approve|advise|decide|choose|pick)\b",
     r"\bor\b[^.!?]{0,160}\?$",
@@ -56,6 +58,24 @@ ASK_PATTERNS = [
     r"\bwhich \w+ (?:should|do|would|shall)\b",
     r"\b(?:go ahead|proceed)\b.*\?",
     r"\bor (?:should|shall|do|would) (?:i|you|we)\b",
+    # Deferrals: the next step waits on the captain's word, with or without a question.
+    r"\b(?:await\w*|waiting|pending|standing by|holding|ready|until|paused|pause)\b(?:(?!\b(?:no|not|nothing|never)\b)[^.!?]){0,160}?\b(?:the owner's|your)\b[^.!?]{0,120}?\b(?:approval|confirmation|sign-off|word|go-ahead|go|call|decision|review|choice)\b",
+    r"\bawaits? (?:your |the owner's )?approval\b",
+    r"\bwaiting on you\b",
+    r"\bbring (?:it |them )?(?:to )?you\b[^.!?]*\b(?:for|to (?:lock|approve|decide|pick|choose))\b",
+    r"\b(?:rulings?|decisions?|calls?|choices?|questions?) (?:\([^)]*\) )?for you\b",
+    r"\bneed\b[^.!?]{0,60}\bfrom you\b",
+    r"\bif you want\b[^.!?]*,\s*(?:run|say|reply|tell me|let me know)\b",
+    r"\bfor (?:the owner's|your) (?:\S+ ){0,3}?(?:approval|confirmation|sign-off|call|decision|review)\b",
+    r"\bwhenever you\b",
+    r"\bsay (?:the word|when|whether)\b",
+    r"\bsay \S{1,20} or \S{1,20}\b",
+    r"\breply\b[^.!?]*\b(?:and|then) i(?: will|'ll)\b",
+    r"\byou can reply\b",
+    r"\bso you can (?:decide|approve|lock|choose|pick|confirm|sign off|review)\b",
+    r"\bif you(?:'d| would) like\b",
+    r"^needs input ?:",
+    r"\bready for merge \S+",
 ]
 ASK_RE = re.compile("|".join(ASK_PATTERNS))
 FENCE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
@@ -113,14 +133,17 @@ def closing_paragraph(text):
 
 
 def normalize(line):
-    """Lowercase, unify quotes, drop emphasis, and empty every double-quoted span.
+    """Lowercase, unify quotes, drop emphasis, and empty every quoted span.
 
     An ask quoted inline is an example, not a request, so quoted text never
     matches; "say" and "reply" forms match the emptied quotes that follow them.
     """
-    line = line.replace("’", "'").replace("“", '"').replace("”", '"')
+    line = line.replace("‘", "'").replace("’", "'").replace("“", '"').replace("”", '"')
     line = re.sub(r"[*_`]", "", line)
     line = re.sub(r'"[^"]*"', '""', line)
+    # A single-quoted span is one whose quotes do not touch a letter, so the
+    # apostrophes in "I'll" or "captain's" never open one.
+    line = re.sub(r"(?<![\w'])'[^'\n]{1,60}'(?![\w'])", '""', line)
     return re.sub(r"\s+", " ", line).strip().lower()
 
 

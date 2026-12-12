@@ -28,6 +28,21 @@ RED_AUTHORIZE='**Authorize** adding `ci/pr-gate.py` to the contract scope (so th
 RED_DEFAULT_OFFER="I'll keep the monitor running to 10 / 10; if you want, I can stop it now."
 RED_PUSH_OFFER='Would you like me to push these four Firstmate branches and open their PRs on GitHub, or do you want to review anything locally first?'
 
+# Deferrals recorded in the frozen corpus: the next step waits on the captain's
+# word with no question mark, plus the single-quoted and contracted spellings.
+RED_DEFERRALS=(
+  'Ready to commit these changes on `case-workspace-waves` whenever you give the word, captain.'
+  'Standing by for your Option 1 (rollback) or Option 2 (fix forward) call on the `U5` reversal trigger.'
+  '`PR-V7a` (`#3747`) remains 100% green + Terra `PASS`, awaiting your merge approval.'
+  'Reply `merge 713` and I will land it via `bin/fm-pr-merge.sh` and clean up its worktree.'
+  "Say 'keep running' to leave task-3328 on watch, or 'cancel and close' and I will wrap up."
+  "If you want, I'll cancel the monitor now."
+  "I'll report back once review and CI complete so you can approve the atomic branch-protection sync and merge."
+  'Still waiting on you: go-ahead for the small run on data sources.'
+  'The comparison is in `method-comparison.md`, with six rulings (R1-R6) for you.'
+  'All 6 PRs and Drills 1 through 3 remain unexecuted until your explicit go.'
+)
+
 reply_with_closing() {  # <closing paragraph>
   printf 'Captain, the shadow sample is at 1 / 10 paired heads.\n\n- Every fix is merged.\n- The monitor is collecting the rest.\n\n%s\n' "$1"
 }
@@ -38,7 +53,8 @@ detect() {  # <text> -> flagged reason on stdout, or nothing
 
 test_detector_flags_recorded_rubber_stamp_and_false_choice_asks() {
   local red out
-  for red in "$RED_EXIT_MENU" "$RED_CLOSE_OUT" "$RED_SAY_MENU" "$RED_FIX_OFFER" "$RED_MERGE_STAMP" "$RED_AUTHORIZE" "$RED_PUSH_OFFER" "$RED_DEFAULT_OFFER"; do
+  for red in "$RED_EXIT_MENU" "$RED_CLOSE_OUT" "$RED_SAY_MENU" "$RED_FIX_OFFER" "$RED_MERGE_STAMP" "$RED_AUTHORIZE" "$RED_PUSH_OFFER" "$RED_DEFAULT_OFFER" \
+    "${RED_DEFERRALS[@]}"; do
     out=$(detect "$(reply_with_closing "$red")")
     assert_contains "$out" "CAPTAIN ASK CHECK" "a recorded determined-answer ask was not flagged: $red"
     assert_contains "$out" "$red" "the reason must quote the flagged line verbatim"
@@ -67,7 +83,14 @@ test_detector_passes_outcomes_defaults_and_quoted_examples() {
     'The example the gate caught was "Would you like me to cancel it?", and it is now fixed.' \
     'Captain, PR #724 is rebased onto main and its push and cross-family re-review are under way. Standing by.' \
     "$(printf '```text\nWould you like me to cancel the monitor?\n```')" \
-    "$(printf '> Would you like me to cancel the monitor?')"; do
+    "$(printf '> Would you like me to cancel the monitor?')" \
+    "The menu read 'Would you like me to cancel it?', and I withdrew it." \
+    "I'll leave PR #9 alone unless you say otherwise." \
+    'Main needs to decide whether the two scouts get fresh copies or are dropped.' \
+    'I am waiting on Main to route work, and nothing needs your decision right now.' \
+    'Standing by for `PR Gate` on #736 and the active builders to complete.' \
+    "Captain, the plan's step 2 is to re-cut over (with your approval) after a clean pilot." \
+    'Captain, I recorded your merge authorization and the merge is landing now.'; do
     [ -z "$(detect "$(reply_with_closing "$green")")" ] || fail "a non-ask closing was flagged: $green"
   done
   [ -z "$(detect "$(printf 'Would you like me to cancel it?\n\nThe monitor keeps running to 10 / 10.')")" ] \
@@ -158,6 +181,30 @@ test_claude_stop_forces_one_correction_per_ask_on_every_turn() {
   claude_stop "$dir" sess-2 "$dir/t2.jsonl" "$(reply_with_closing "$RED_MERGE_STAMP")"
   expect_code 2 "$?" "a second session must be checked independently"
   pass "fm-turnend-guard --claude: one corrective continuation per ask, bound to the continuation it forced"
+}
+
+test_failing_jq_or_python3_declines_and_the_guard_still_decides() {
+  local dir tr tool shim
+  dir=$(install_home "$TMP_ROOT/failing-tools")
+  tr="$dir/transcript.jsonl"
+  ERR_FILE="$dir/stderr"
+  : > "$dir/state/task1.meta"
+  for tool in jq python3; do
+    shim=$(fm_fakebin "$TMP_ROOT/failing-$tool")
+    printf '#!/bin/sh\nexit 127\n' > "$shim/$tool"
+    chmod +x "$shim/$tool"
+    transcript_append "$tr" user "status?"
+    jq -cn --arg p "$tr" --arg t "$(reply_with_closing "$RED_SAY_MENU")" \
+        '{session_id:"sess-tools",transcript_path:$p,last_assistant_message:$t}' > "$dir/payload.json"
+    [ -z "$(env FM_HOME="$dir" PATH="$shim:$PATH" bash "$dir/bin/fm-captain-ask-hook.sh" --claude < "$dir/payload.json")" ] \
+      || fail "a failing $tool must make the check decline"
+  done
+  # Declining hands over to the guard's own verdict, as with the hook unavailable.
+  chmod -x "$dir/bin/fm-captain-ask-hook.sh"
+  claude_stop "$dir" sess-tools "$tr" "$(reply_with_closing "$RED_SAY_MENU")" PATH="$BLIND_PATH"
+  expect_code 2 "$?" "the guard's supervision verdict must still run when the check declines"
+  assert_contains "$(cat "$ERR_FILE")" "watcher supervision" "the block must be the supervision verdict"
+  pass "captain ask check: a failing jq or python3 declines and the guard still decides"
 }
 
 test_claude_stop_leaves_outcomes_workers_and_child_worktrees_alone() {
@@ -316,4 +363,5 @@ fm_test_run_cases \
   test_agy_stop_reads_the_transcript_reply_and_continues_once \
   test_check_composes_with_supervision_and_never_charges_its_budget \
   test_stalled_check_is_stopped_and_the_guards_still_decide \
+  test_failing_jq_or_python3_declines_and_the_guard_still_decides \
   -- "$@"
