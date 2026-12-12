@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
 # Behavior tests for bin/fm-defaults-lint.py and docs/defaults/registry.json.
 #
-# Invariant: any new or changed operational default (cap, timeout, retry
-# back-off, slot count, ceiling, or opt-in gate) in bin/, .github/workflows/,
-# or .no-mistakes.yaml fails unless ratified with matching value, owner_quote,
-# and owner_date in docs/defaults/registry.json or covered by an unexpired
-# approved inline exception.
+# Invariant: any new or changed operational default (cap, retry back-off, slot
+# count, ceiling, or opt-in gate) in bin/, .github/workflows/, or
+# .no-mistakes.yaml fails unless ratified with matching value, owner_quote, and
+# owner_date in docs/defaults/registry.json or covered by an unexpired approved
+# inline exception. A time limit passes instead on a measurement that supports
+# it, and never on one that shows real runs reaching it.
 # Authority: D25, D28 in data/problem-statements/green-pr-merge-latency/decision-log.md
-# and data/captain.md ("Agent-set defaults are void until the owner rules").
+# and data/captain.md ("Agent-set defaults are void until the owner rules"); for
+# time limits, data/captain-shared.md ("Time limits come from measurement").
 # Boundary: bin/fm-defaults-lint.py run against disposable git repositories.
 set -euo pipefail
 
@@ -220,9 +222,359 @@ YAML
   pass "YAML workflow structural context binds each timeout to its exact job or step and rejects swapped values"
 }
 
+commit_all() {  # <repo> <message>
+  git -C "$1" add -A
+  git -C "$1" -c user.name=f -c user.email=f@example.invalid commit -q --allow-empty -m "$2"
+}
+
+lint() {  # <repo> [lint args...]; output in OUT, status in RC
+  local repo=$1
+  shift
+  RC=0
+  OUT=$(python3 "${LINT_UNDER_TEST:-$LINT}" --root "$repo" --base main --today 2026-12-12 "$@" 2>&1) || RC=$?
+}
+
+# A full note for value $1; later arguments override or drop (key=) fields.
+note() {  # <value> [key=value...]
+  local value=$1 date=2026-12-12 host=Mac-Studio margin=3 samples=1800 max stopped=0 runaway=stalled-read pair
+  shift
+  max=$(python3 -c 'import sys; from decimal import Decimal as D; print(format(D(sys.argv[1]) / 4, "f"))' "$value")
+  for pair in "$@"; do
+    case "$pair" in
+      value=*) value=${pair#*=} ;; date=*) date=${pair#*=} ;; margin=*) margin=${pair#*=} ;;
+      samples=*) samples=${pair#*=} ;; max=*) max=${pair#*=} ;; stopped=*) stopped=${pair#*=} ;;
+      runaway=*) runaway=${pair#*=} ;;
+    esac
+  done
+  printf '# measured: value=%s date=%s host=%s margin=%s' "$value" "$date" "$host" "$margin"
+  [ -z "$samples" ] || printf ' samples=%s' "$samples"
+  [ -z "$max" ] || printf ' max=%s' "$max"
+  [ -z "$stopped" ] || printf ' stopped=%s' "$stopped"
+  [ -z "$runaway" ] || printf ' runaway=%s' "$runaway"
+  printf '\n'
+}
+
+shell_limit() {  # <repo> <note or empty> <assignment> -> a one-limit bin/sample.sh
+  printf '#!/usr/bin/env bash\n%s\n%s\n' "$2" "$3" > "$1/bin/sample.sh"
+}
+
+expect_owner_message() {  # <label>
+  [ "$RC" -eq 1 ] || fail "$1 must stay with the owner (rc=$RC): $OUT"
+  case "$OUT" in *"obtain the owner's ruling"*) ;; *) fail "$1 must be refused with the owner message: $OUT" ;; esac
+}
+
+expect_measure_message() {  # <label> <reason fragment>
+  [ "$RC" -eq 1 ] || fail "$1 must be refused (rc=$RC): $OUT"
+  case "$OUT" in *"$2"*) ;; *) fail "$1 must be refused for '$2': $OUT" ;; esac
+  case "$OUT" in *"samples=<runs> max=<slowest completed run> stopped=<runs a limit cut off, must be 0> runaway="*) ;; *) fail "$1 must show the note to write: $OUT" ;; esac
+  case "$OUT" in *"obtain the owner's ruling"*) fail "$1 must not send the author to the owner: $OUT" ;; esac
+}
+
+write_all_routes() {  # <repo> <yes|no: include notes>
+  local n5='' n60='' n30='' same=''
+  if [ "$2" = yes ]; then n5=$(note 5); n60=$(note 60); n30=$(note 30); same="  $(note 5)"; fi
+  printf '#!/usr/bin/env python3\nimport os\n%s\nREAD_TIMEOUT_SECS = 5\nSAME_LINE_TIMEOUT = 5%s\n%s\nENV = os.environ.get("FM_ENV_TIMEOUT", "5")\n' \
+    "$n5" "$same" "$n5" > "$1/bin/sample.py"
+  printf '#!/usr/bin/env bash\n%s\nSHELL_DEADLINE=5\n%s\nV=${FM_SHELL_DEFAULT_TIMEOUT:-5}\n' "$n5" "$n5" > "$1/bin/sample.sh"
+  printf 'jobs:\n  build:\n    %s\n    timeout-minutes: 60\n    steps:\n      - run: echo ok\n        %s\n        timeout-minutes: 30\n' \
+    "$n60" "$n30" > "$1/.github/workflows/ci.yml"
+}
+
+test_measured_time_limits_pass_without_the_owner() {
+  local repo token
+  repo=$(make_repo measured)
+  write_all_routes "$repo" yes
+  lint "$repo"
+  [ "$RC" -eq 0 ] || fail "every measured time limit must pass: $OUT"
+  case "$OUT" in *"checked=7 "*) ;; *) fail "all seven routes must be judged: $OUT" ;; esac
+  # The same notes satisfy the older measured-limit check, run as its own CLI.
+  cp "$ROOT/bin/fm-duration.py" "$repo/bin/fm-duration.py"
+  python3 - "$repo" <<'PY' || fail "a note that passes this lint must pass fm-duration.py check-literals"
+import importlib.util, pathlib, sys
+root = pathlib.Path(sys.argv[1])
+spec = importlib.util.spec_from_file_location("d", root / "bin/fm-duration.py")
+d = importlib.util.module_from_spec(spec); spec.loader.exec_module(d)
+found = [x for n in ("sample.py", "sample.sh") for x in d.literals((root / "bin" / n).read_text())]
+assert found and all(annotated for *_, annotated in found), found
+PY
+  rm -f "$repo/bin/fm-duration.py"
+  write_all_routes "$repo" no
+  lint "$repo"
+  expect_measure_message "an unmeasured time limit" "it has no measurement"
+  for token in READ_TIMEOUT_SECS=5 SAME_LINE_TIMEOUT=5 FM_ENV_TIMEOUT=5 SHELL_DEADLINE=5 FM_SHELL_DEFAULT_TIMEOUT=5 timeout-minutes=60 timeout-minutes=30; do
+    case "$OUT" in *"$token"*) ;; *) fail "the unmeasured $token was not refused: $OUT" ;; esac
+  done
+  pass "measured time limits pass on every route, on the same or preceding line, and unmeasured ones are told to measure"
+}
+
+test_incomplete_or_false_measurements_are_refused() {
+  local repo spec reason
+  repo=$(make_repo evidence)
+  while IFS='|' read -r spec reason; do
+    [ -n "$spec" ] || continue
+    # shellcheck disable=SC2086 # Each case is a list of field overrides.
+    shell_limit "$repo" "$(note 12 $spec)" 'JOB_TIMEOUT=12'
+    lint "$repo"
+    expect_measure_message "a note with $spec" "$reason"
+  done <<'CASES'
+samples=|samples must be
+samples=4|samples must be
+samples=12.5|samples must be
+samples=-9|samples must be
+samples=²|samples must be
+max=|max must be
+max=0|max must be
+max=nan|max must be
+max=inf|max must be
+max=1e3|max must be
+stopped=|stopped must be
+stopped=none|stopped must be
+stopped=-1|stopped must be
+runaway=|runaway must name
+value=11|is for value=11
+value=nan|is for value=nan
+value=(12)|is for value=
+margin=1|margin must be
+margin=0.5|margin must be
+margin=0|margin must be
+margin=inf|margin must be
+date=2026-12-13|date must be
+date=2026-02-30|date must be
+CASES
+  # Accepted edges: the fewest allowed samples, and the older notes' margin suffix.
+  shell_limit "$repo" "$(note 12 samples=5 margin=3x)" 'JOB_TIMEOUT=12'
+  lint "$repo"
+  [ "$RC" -eq 0 ] || fail "five samples and a 3x margin must pass: $OUT"
+  # Exact arithmetic at the boundary.
+  shell_limit "$repo" "$(note 0.3 max=0.1)" 'JOB_TIMEOUT=0.3'
+  python3 - "$repo/bin/sample.py" "$(note 0.3 max=0.1)" <<'PY'
+import sys
+open(sys.argv[1], "w").write('#!/usr/bin/env python3\nimport os\n' + sys.argv[2] + '\nX = os.environ.get("FM_EDGE_TIMEOUT", "0.3")\n')
+PY
+  rm -f "$repo/bin/sample.sh"
+  lint "$repo"
+  [ "$RC" -eq 0 ] || fail "a limit exactly at margin x max must pass: $OUT"
+  case "$OUT" in *"checked=1 "*) ;; *) fail "the fractional default must be judged: $OUT" ;; esac
+  sed -i.bak -e 's/value=0.3/value=0.29/' -e 's/"0.3"/"0.29"/' "$repo/bin/sample.py" && rm -f "$repo/bin/sample.py.bak"
+  lint "$repo"
+  expect_measure_message "a limit just below margin x max" "progress detection"
+  rm -f "$repo/bin/sample.py"
+  git -C "$repo" checkout -q -- bin/sample.py
+  shell_limit "$repo" "$(note 3 max=1.0000000000000000000000000000000000000001)" 'JOB_TIMEOUT=3'
+  lint "$repo"
+  expect_measure_message "a limit below its margin by less than default decimal precision" "progress detection"
+  pass "incomplete, malformed, mismatched and unsupported measurements are refused with their reason, at exact boundaries"
+}
+
+test_limits_that_real_runs_reach_are_refused() {
+  local repo
+  repo=$(make_repo reached)
+  # The recorded harm: 175 catch-up runs, 1 completed, 75 killed at 7200 s.
+  shell_limit "$repo" "$(note 7200 max=7200 samples=76)" 'V=${FM_LANDING_LOOP_UPDATE_TIMEOUT:-7200}'
+  lint "$repo"
+  expect_measure_message "a limit real runs reach" "progress detection"
+  shell_limit "$repo" "$(note 7200 max=1800 samples=76 stopped=75)" 'V=${FM_LANDING_LOOP_UPDATE_TIMEOUT:-7200}'
+  lint "$repo"
+  expect_measure_message "a limit measured from runs it cut off" "progress detection"
+  shell_limit "$repo" "$(note 7200 max=1800 samples=76)" 'V=${FM_LANDING_LOOP_UPDATE_TIMEOUT:-7200}'
+  lint "$repo"
+  [ "$RC" -eq 0 ] || fail "the same limit with real headroom and no cut-off runs must pass: $OUT"
+  pass "a limit whose own evidence shows it stopping real work is refused and pointed to progress detection"
+}
+
+test_other_defaults_still_need_the_owner() {
+  local repo name
+  repo=$(make_repo others)
+  for name in FM_X_RETRY_SECS FM_X_BACKOFF_SECS FM_X_MAX_INFLIGHT FM_X_MAX_FAIL_ROUNDS FM_X_INTERVAL_SECS \
+    FM_X_COOLDOWN_SECS FM_PR_SIZE_CEILING FM_X_MAX_BYTES CLEANUP_LIMIT FM_TIMEOUT_CEILING_SECS \
+    FM_TIMEOUT_FLOOR_SECS FM_MAX_TIMEOUT FM_TIMEOUT_BUDGET FM_RETRY_TIMEOUT FM_JOB_DURATION_SECS; do
+    shell_limit "$repo" "$(note 12)" "$name=12"
+    lint "$repo"
+    expect_owner_message "$name with a measurement"
+    case "$name:$OUT" in
+      *_COOLDOWN_SECS:*"name it with TIMEOUT or DEADLINE"* | *_DURATION_SECS:*"name it with TIMEOUT or DEADLINE"*) ;;
+      *_COOLDOWN_SECS:* | *_DURATION_SECS:*) fail "$name must say how to declare a time limit: $OUT" ;;
+      *"name it with TIMEOUT or DEADLINE"*) fail "$name is not a duration-only name: $OUT" ;;
+    esac
+  done
+  for name in FM_JOB_TIMEOUT_SECS FM_JOB_DEADLINE; do
+    shell_limit "$repo" "$(note 12)" "$name=12"
+    lint "$repo"
+    [ "$RC" -eq 0 ] || fail "$name declares a time limit and must pass on its measurement: $OUT"
+  done
+  rm -f "$repo/bin/sample.sh"
+  printf '%s\nci_timeout: 12\n' "$(note 12)" > "$repo/.no-mistakes.yaml"
+  lint "$repo"
+  expect_owner_message "a .no-mistakes.yaml knob with a measurement"
+  pass "throttles, size caps, mixed names and unit-only names stay with the owner whatever they measured"
+}
+
+registry_with() {  # <repo> [file name value context]...
+  python3 - "$@" <<'PY'
+import json, sys
+repo, rest = sys.argv[1], sys.argv[2:]
+rows = [dict(id="r%d" % i, file=rest[i], name=rest[i+1], value=rest[i+2], provenance="owner-approved",
+             owner_quote="owner words for " + rest[i+2], owner_date="2026-12-06",
+             **({"context": rest[i+3]} if rest[i+3] else {})) for i in range(0, len(rest), 4)]
+json.dump(dict(schema_version=1, system="fixture", defaults=rows), open(repo + "/docs/defaults/registry.json", "w"), indent=1)
+PY
+}
+
+test_a_measurement_never_replaces_the_owners_ruling() {
+  local repo
+  repo=$(make_repo ruled)
+  git -C "$repo" checkout -q main
+  shell_limit "$repo" '' 'JOB_TIMEOUT=10'
+  registry_with "$repo" bin/sample.sh JOB_TIMEOUT 10 ''
+  commit_all "$repo" "owner rules on 10"
+  git -C "$repo" checkout -q -B topic
+  shell_limit "$repo" "$(note 20)" 'JOB_TIMEOUT=20'
+  lint "$repo"
+  [ "$RC" -eq 1 ] || fail "a measurement must not replace a ruled value: $OUT"
+  case "$OUT" in *"differs from owner-ratified value '10'"*) ;; *) fail "missing the ruled value: $OUT" ;; esac
+  registry_with "$repo"
+  lint "$repo"
+  [ "$RC" -eq 1 ] || fail "deleting the ruling in the same diff must not open the measured route: $OUT"
+  case "$OUT" in *"the owner ruled on this limit"*) ;; *) fail "missing the deleted-ruling reason: $OUT" ;; esac
+  # The owner's own route is unchanged, with or without a note.
+  registry_with "$repo" bin/sample.sh JOB_TIMEOUT 20 ''
+  lint "$repo"
+  [ "$RC" -eq 0 ] || fail "a new owner entry beside a note must pass: $OUT"
+  shell_limit "$repo" '' 'JOB_TIMEOUT=20'
+  lint "$repo"
+  [ "$RC" -eq 0 ] || fail "a new owner entry without a note must pass: $OUT"
+
+  # Precedence: an owner entry or exception outranks disqualifying evidence.
+  repo=$(make_repo precedence)
+  local spec
+  for spec in 'stopped=75' 'max=12'; do
+    shell_limit "$repo" "$(note 12 "$spec")" 'JOB_TIMEOUT=12'
+    registry_with "$repo" bin/sample.sh JOB_TIMEOUT 12 ''
+    lint "$repo"
+    [ "$RC" -eq 0 ] || fail "an exact owner entry must outrank $spec: $OUT"
+    registry_with "$repo"
+    lint "$repo"
+    expect_measure_message "$spec without the owner entry" "progress detection"
+    shell_limit "$repo" "$(note 12 "$spec")" 'JOB_TIMEOUT=12  # defaults-lint: allow reason=probe expires=2026-12-31 approved-by=charles'
+    lint "$repo"
+    [ "$RC" -eq 0 ] || fail "an unexpired exception must outrank $spec: $OUT"
+  done
+  shell_limit "$repo" "$(note 12)" 'JOB_TIMEOUT=12  # defaults-lint: allow reason=probe expires=2026-12-01 approved-by=charles'
+  lint "$repo"
+  [ "$RC" -eq 1 ] || fail "a measurement must not rescue an expired exception: $OUT"
+  case "$OUT" in *"expired on 2026-12-01"*) ;; *) fail "missing the expiry reason: $OUT" ;; esac
+  pass "a measurement never replaces or outranks the owner's ruling, even when the diff deletes it"
+}
+
+test_one_workflow_jobs_ruling_does_not_cover_another() {
+  local repo
+  repo=$(make_repo contexts)
+  git -C "$repo" checkout -q main
+  printf 'jobs:\n  ruled:\n    timeout-minutes: 120\n' > "$repo/.github/workflows/ci.yml"
+  registry_with "$repo" .github/workflows/ci.yml timeout-minutes 120 jobs.ruled
+  commit_all "$repo" "owner rules on one job"
+  git -C "$repo" checkout -q -B topic
+  printf 'jobs:\n  ruled:\n    timeout-minutes: 120\n  other:\n    %s\n    timeout-minutes: 60\n' "$(note 60)" > "$repo/.github/workflows/ci.yml"
+  lint "$repo"
+  [ "$RC" -eq 0 ] || fail "a job the owner has not ruled on must pass on its measurement: $OUT"
+  printf 'jobs:\n  ruled:\n    %s\n    timeout-minutes: 60\n' "$(note 60)" > "$repo/.github/workflows/ci.yml"
+  lint "$repo"
+  [ "$RC" -eq 1 ] || fail "the ruled job must keep its ruled value: $OUT"
+  registry_with "$repo"
+  lint "$repo"
+  [ "$RC" -eq 1 ] || fail "the ruled job must keep its value after its entry is deleted: $OUT"
+  case "$OUT" in *"the owner ruled on this limit"*) ;; *) fail "missing the deleted scoped ruling: $OUT" ;; esac
+  pass "a workflow job's ruling binds that job only, at the base ref too"
+}
+
+test_unreadable_evidence_or_rulings_refuse() {
+  local repo copy real_git
+  repo=$(make_repo unreadable)
+  shell_limit "$repo" "$(note 12)" 'JOB_TIMEOUT=12'
+  # fm-duration.py beside the lint is absent, then broken.
+  copy="$TMP/lint-copy"
+  mkdir -p "$copy"
+  cp "${LINT_UNDER_TEST:-$LINT}" "$copy/fm-defaults-lint.py"
+  LINT_UNDER_TEST="$copy/fm-defaults-lint.py" lint "$repo"
+  expect_measure_message "a measurement without its checker" "cannot check the measurement"
+  printf 'raise RuntimeError("broken")\n' > "$copy/fm-duration.py"
+  LINT_UNDER_TEST="$copy/fm-defaults-lint.py" lint "$repo"
+  expect_measure_message "a measurement with a broken checker" "cannot check the measurement"
+  shell_limit "$repo" '' 'FM_X_MAX_INFLIGHT=1'
+  LINT_UNDER_TEST="$copy/fm-defaults-lint.py" lint "$repo"
+  expect_owner_message "a throttle with a broken checker"
+
+  # A failing Git read of the base ruling.
+  shell_limit "$repo" "$(note 12)" 'JOB_TIMEOUT=12'
+  real_git=$(command -v git)
+  mkdir -p "$TMP/failing-git"
+  printf '#!/usr/bin/env bash\ncase " $* " in *" ls-tree "*) echo "fatal: fixture" >&2; exit 128 ;; esac\nexec %q "$@"\n' "$real_git" > "$TMP/failing-git/git"
+  chmod +x "$TMP/failing-git/git"
+  PATH="$TMP/failing-git:$PATH" lint "$repo"
+  [ "$RC" -eq 1 ] || fail "an unreadable base ruling must refuse (rc=$RC): $OUT"
+  case "$OUT" in *"cannot read the owner's rulings at the base"*) ;; *) fail "missing the unreadable-base reason: $OUT" ;; esac
+
+  # A malformed registry at the base, repaired in the working tree.
+  git -C "$repo" stash push -q --include-untracked
+  git -C "$repo" checkout -q main
+  printf '{"schema_version": 1, "defaults": {}}\n' > "$repo/docs/defaults/registry.json"
+  commit_all "$repo" "malformed base registry"
+  git -C "$repo" checkout -q -B topic
+  registry_with "$repo"
+  shell_limit "$repo" "$(note 12)" 'JOB_TIMEOUT=12'
+  lint "$repo"
+  [ "$RC" -eq 1 ] || fail "a malformed base registry must refuse (rc=$RC): $OUT"
+  case "$OUT" in *"cannot read the owner's rulings at the base"*) ;; *) fail "missing the malformed-base reason: $OUT" ;; esac
+
+  # A base that predates the registry holds no rulings.
+  git -C "$repo" checkout -q -- docs/defaults/registry.json
+  git -C "$repo" checkout -q main
+  git -C "$repo" rm -q docs/defaults/registry.json
+  commit_all "$repo" "base without a registry"
+  git -C "$repo" checkout -q -B topic
+  mkdir -p "$repo/docs/defaults"
+  registry_with "$repo"
+  lint "$repo"
+  [ "$RC" -eq 0 ] || fail "a base without a registry has no rulings to protect: $OUT"
+  pass "a measurement or base ruling that cannot be checked refuses, and an absent base registry does not"
+}
+
+test_head_option_is_gone() {
+  local repo
+  repo=$(make_repo head-option)
+  lint "$repo" --head HEAD
+  [ "$RC" -eq 2 ] || fail "--head must be refused as unknown (rc=$RC): $OUT"
+  pass "--head, which judged a commit against the working tree's registry, is refused"
+}
+
+test_the_shared_pr_guard_uses_the_measurement() {
+  local clone="$TMP/clone"
+  git clone -q --no-local --depth 1 "file://$ROOT" "$clone" 2>/dev/null || git clone -q "$ROOT" "$clone"
+  cp "$LINT" "$clone/bin/fm-defaults-lint.py"
+  commit_all "$clone" "lint under test"
+  printf '#!/usr/bin/env bash\nJOB_TIMEOUT=12\n' > "$clone/bin/fm-fixture-limit.sh"
+  commit_all "$clone" "unmeasured"
+  OUT=$(cd "$clone" && bash bin/fm-pr-guards.sh --base HEAD~1 2>&1) || true
+  case "$OUT" in *"PR_GUARD defaults rc=1"*) ;; *) fail "the shared PR guard must refuse an unmeasured limit: $OUT" ;; esac
+  printf '#!/usr/bin/env bash\n%s\nJOB_TIMEOUT=12\n' "$(note 12)" > "$clone/bin/fm-fixture-limit.sh"
+  commit_all "$clone" "measured"
+  OUT=$(cd "$clone" && bash bin/fm-pr-guards.sh --base HEAD~2 2>&1) || true
+  case "$OUT" in *"PR_GUARD defaults rc=0"*) ;; *) fail "the shared PR guard must pass the measured limit: $OUT" ;; esac
+  pass "bin/fm-pr-guards.sh refuses the unmeasured limit and passes the measured one"
+}
+
 fm_test_run_cases \
   test_unratified_defaults_fail_across_python_shell_yaml \
   test_ratified_default_passes_and_value_drift_or_agent_provenance_fails \
   test_inline_exception_honors_expiry \
   test_yaml_workflow_structural_context_prevents_swapping_timeouts \
+  test_measured_time_limits_pass_without_the_owner \
+  test_incomplete_or_false_measurements_are_refused \
+  test_limits_that_real_runs_reach_are_refused \
+  test_other_defaults_still_need_the_owner \
+  test_a_measurement_never_replaces_the_owners_ruling \
+  test_one_workflow_jobs_ruling_does_not_cover_another \
+  test_unreadable_evidence_or_rulings_refuse \
+  test_head_option_is_gone \
+  test_the_shared_pr_guard_uses_the_measurement \
   -- "$@"
