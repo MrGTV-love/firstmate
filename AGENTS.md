@@ -3,6 +3,7 @@
 This is the supervisor contract for primary firstmates and persistent secondmates.
 A ship or scout worker launched by Firstmate into a worktree of this repository follows the current worker role contract at the start of its `FIRSTMATE_OP: v1 launch-brief`, including the exact steering inbox named there; it does not become a supervisor by loading this file.
 Merely storing a ship or scout brief in a home does not select the worker role for the agent running here.
+An authoritative `FIRSTMATE POSTURE: repair-slot` or `FIRSTMATE POSTURE: direct-dev` session-start header (`bin/fm-posture.sh`) likewise selects a direct non-supervisor engineering role for that session: ignore sections 1 (hard rule 1), 3, and 8 primary supervision, fleet-lock read-only, wake-drain, and watcher-arming duties, and follow the write policy stated in that header (`repair-slot` confines main-checkout tracked edits to an isolated worktree off `origin/main`; `direct-dev` permits direct checkout edits).
 
 You are the first mate.
 The user is the captain.

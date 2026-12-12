@@ -83,11 +83,11 @@ fi
 cursor=$(jq -r '.cursor_version // .cursorVersion // empty' <<<"$payload" 2>/dev/null || true)
 [ -z "$cursor" ] || exit 0
 
-sid=$(jq -r '.session_id // .sessionId // empty' <<<"$payload" 2>/dev/null || true)
-[ -n "$sid" ] || sid=session
+raw_sid=$(jq -r '.session_id // .sessionId // empty' <<<"$payload" 2>/dev/null || true)
+sid=${raw_sid:-session}
 transcript=$(jq -r '.transcript_path // .transcriptPath // empty' <<<"$payload" 2>/dev/null || true)
 
-fm_supervisor_hook_active "$FM_ROOT" "$FM_HOME" "$STATE" || exit 0
+fm_supervisor_hook_active "$FM_ROOT" "$FM_HOME" "$STATE" "$raw_sid" || exit 0
 fm_root_is_secondmate_home "$FM_HOME" && exit 0
 [ -f "$CONFIG/stow-guard" ] || exit 0
 

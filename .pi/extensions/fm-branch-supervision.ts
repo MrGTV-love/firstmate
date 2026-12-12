@@ -131,16 +131,24 @@ import {
 import {
   classifyFirstmateOperationalText,
   encodeFirstmateOperationalInputWith,
-  isNonSupervisorSession,
+  isInertNonSupervisorSession,
+  isSupervisorPosture,
+  resolveFirstmateEffectivePaths,
 } from "./lib/fm-operational-input.ts";
 
 const extensionFile = fileURLToPath(import.meta.url);
 const extensionDir = dirname(extensionFile);
 const root = resolve(extensionDir, "../..");
-const fmHome = process.env.FM_HOME || process.env.FM_ROOT_OVERRIDE || root;
 const fmRoot = process.env.FM_ROOT_OVERRIDE || root;
-const state = process.env.FM_STATE_OVERRIDE || `${fmHome}/state`;
-const config = process.env.FM_CONFIG_OVERRIDE || `${fmHome}/config`;
+const initialPaths = resolveFirstmateEffectivePaths(
+  fmRoot,
+  process.env.FM_HOME,
+  process.env.FM_STATE_OVERRIDE,
+  process.env.FM_CONFIG_OVERRIDE,
+);
+const fmHome = initialPaths.effectiveHome;
+const state = initialPaths.effectiveState;
+const config = initialPaths.effectiveConfig;
 const sessionsDir = join(state, "branch-session");
 const sessionPointer = join(state, ".branch-session");
 const mirrorCursorFile = join(state, ".branch-mirror-cursor");
@@ -609,7 +617,7 @@ export default function (pi: ExtensionAPI) {
     );
   });
 
-  if (isNonSupervisorSession()) return;
+  if (isInertNonSupervisorSession()) return;
   type BranchSession = {
     session: AgentSession;
     sessionManager: SessionManager;
@@ -928,6 +936,7 @@ export default function (pi: ExtensionAPI) {
 
   async function generationOwnsLock(expectedGeneration: number): Promise<boolean> {
     if (shuttingDown || expectedGeneration !== generation) return false;
+    if (!isSupervisorPosture(fmRoot, fmHome, state)) return false;
     const ownership = await lockOwnership();
     return !shuttingDown && expectedGeneration === generation && ownership === "owned";
   }
@@ -938,6 +947,7 @@ export default function (pi: ExtensionAPI) {
   // own, so it can gate a decision that cannot wait without granting one.
   function generationOwnsLockSync(expectedGeneration: number): boolean {
     if (shuttingDown || expectedGeneration !== generation) return false;
+    if (!isSupervisorPosture(fmRoot, fmHome, state)) return false;
     return lockOwnershipSync() === "owned";
   }
 

@@ -61,6 +61,7 @@ COMPLETION_FILE="$STATE/.session-start-complete"
 . "$SCRIPT_DIR/fm-hook-host-lib.sh"
 
 SOURCE=
+HOOK_SESSION_ID=
 PI_PREREQUISITE=0
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -71,6 +72,11 @@ while [ $# -gt 0 ]; do
       if [ $# -ge 2 ]; then shift 2; else shift; fi
       ;;
     --source=*) SOURCE=${1#--source=}; shift ;;
+    --session-id)
+      HOOK_SESSION_ID=${2:-}
+      if [ $# -ge 2 ]; then shift 2; else shift; fi
+      ;;
+    --session-id=*) HOOK_SESSION_ID=${1#--session-id=}; shift ;;
     --pi-prerequisite) PI_PREREQUISITE=1; shift ;;
     *) shift ;;
   esac
@@ -83,12 +89,59 @@ stand_down() {
   exit 0
 }
 
-# Single supervisor-hook eligibility gate shared across tracked hooks: a
-# no-mistakes gate agent, a non-supervisor session, a dev/code-only checkout,
-# an uninitialized fresh clone (no state/), and an unmarked task worktree all
-# stand down cleanly. Pi's preflight-only status preserves that intentional
-# silence without mistaking it for a failed eligible attempt.
-fm_supervisor_hook_active "$FM_ROOT" "$FM_HOME" "$STATE" || stand_down
+if [ -z "$SOURCE" ] && [ ! -t 0 ]; then
+  # Claude and Codex both deliver a JSON SessionStart payload on stdin whose
+  # `source` field carries startup|resume|clear|compact. Parsed without jq so a
+  # host missing it still gets correct routing rather than silent full runs.
+  # A terminal stdin is skipped outright: a hook always pipes its payload, and
+  # an operator running this by hand must not be left waiting on a read.
+  PAYLOAD=$(cat 2>/dev/null || true)
+  # Cursor loads the tracked Claude settings as well as its own registration,
+  # so a Cursor-delivered payload here is the duplicate: bin/fm-sessionstart-
+  # cursor.sh already owns that session open and calls this wrapper with an
+  # explicit --source and no payload.
+  if fm_hook_payload_is_foreign_host "$PAYLOAD"; then
+    exit 0
+  fi
+  SOURCE=$(printf '%s' "$PAYLOAD" | awk '
+    BEGIN { RS = "\"" }
+    seen == 2 { print; exit }
+    seen == 1 && $0 ~ /^[[:space:]]*:[[:space:]]*$/ { seen = 2; next }
+    seen == 1 { seen = 0 }
+    $0 == "source" { seen = 1 }
+  ')
+  if [ -z "$HOOK_SESSION_ID" ]; then
+    fm_posture_payload_session_id_to HOOK_SESSION_ID "$PAYLOAD"
+  fi
+fi
+
+if ! declare -F fm_resolve_posture >/dev/null 2>&1 \
+  && [ -r "$SCRIPT_DIR/fm-posture-lib.sh" ]; then
+  # shellcheck source=bin/fm-posture-lib.sh
+  . "$SCRIPT_DIR/fm-posture-lib.sh"
+fi
+
+if declare -F fm_resolve_posture >/dev/null 2>&1; then
+  fm_resolve_posture "$FM_ROOT" "$FM_HOME" "$STATE" "$HOOK_SESSION_ID"
+  FM_HOME=$FM_POSTURE_EFFECTIVE_HOME
+  STATE=$FM_POSTURE_EFFECTIVE_STATE
+  COMPLETION_FILE="$STATE/.session-start-complete"
+  export FM_HOME
+  case "$FM_RESOLVED_POSTURE" in
+    repair-slot|direct-dev)
+      fm_posture_header "$FM_RESOLVED_POSTURE" "$FM_POSTURE_EFFECTIVE_HOME" "$FM_POSTURE_SOURCE"
+      exit 0
+      ;;
+    supervisor)
+      [ -d "$STATE" ] || stand_down
+      ;;
+    *)
+      stand_down
+      ;;
+  esac
+else
+  fm_supervisor_hook_active "$FM_ROOT" "$FM_HOME" "$STATE" "$HOOK_SESSION_ID" || stand_down
+fi
 
 session_start_completed() {
   local lock_pid completion_pid
@@ -100,33 +153,6 @@ session_start_completed() {
   case "$lock_pid" in ''|*[!0-9]*) return 1 ;; esac
   [ "$completion_pid" = "$lock_pid" ]
 }
-
-if [ -z "$SOURCE" ] && [ ! -t 0 ]; then
-  # Claude and Codex both deliver a JSON SessionStart payload on stdin whose
-  # `source` field carries startup|resume|clear|compact. Parsed without jq so a
-  # host missing it still gets correct routing rather than silent full runs.
-  # A terminal stdin is skipped outright: a hook always pipes its payload, and
-  # an operator running this by hand must not be left waiting on a read.
-  # Splitting on the quote character finds the FIRST "source" key and its value
-  # without depending on greedy-regex luck, and it cannot mistake a string VALUE
-  # of "source" for the key, because only a key is followed by a bare colon.
-  PAYLOAD=$(cat 2>/dev/null || true)
-  # Cursor loads the tracked Claude settings as well as its own registration,
-  # so a Cursor-delivered payload here is the duplicate: bin/fm-sessionstart-
-  # cursor.sh already owns that session open and calls this wrapper with an
-  # explicit --source and no payload. Running twice would take the helm twice
-  # and repeat every startup sweep.
-  if fm_hook_payload_is_foreign_host "$PAYLOAD"; then
-    exit 0
-  fi
-  SOURCE=$(printf '%s' "$PAYLOAD" | awk '
-    BEGIN { RS = "\"" }
-    seen == 2 { print; exit }
-    seen == 1 && $0 ~ /^[[:space:]]*:[[:space:]]*$/ { seen = 2; next }
-    seen == 1 { seen = 0 }
-    $0 == "source" { seen = 1 }
-  ')
-fi
 
 case "$SOURCE" in
   resume|reload|fork)

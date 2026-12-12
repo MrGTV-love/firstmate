@@ -44,18 +44,47 @@ fm_root_is_dev_checkout() {
   [ ! -L "$marker" ] && [ -f "$marker" ]
 }
 
+# Extract the first "session_id" or "conversation_id" string value from a JSON
+# hook payload without requiring jq.
+fm_posture_payload_session_id_to() {  # <out-var> <payload>
+  local payload=${2:-} extracted=''
+  if [ -n "$payload" ]; then
+    extracted=$(printf '%s' "$payload" | awk '
+      BEGIN { RS = "\"" }
+      seen == 2 { print; exit }
+      seen == 1 && $0 ~ /^[[:space:]]*:[[:space:]]*$/ { seen = 2; next }
+      seen == 1 { seen = 0 }
+      $0 == "session_id" || $0 == "conversation_id" { seen = 1 }
+    ')
+  fi
+  printf -v "$1" '%s' "$extracted"
+}
+
 # Return 0 when $1 is a valid Firstmate code root and $2 (default $1) qualifies
 # as an operational home identity, regardless of whether its state dir exists
 # yet. A pane that FM_TASK_ID marks as a task worker never matches. A home
-# carrying .fm-dev-checkout never matches. A valid .fm-secondmate-home or
-# .fm-primary-home marker qualifies $home directly (supporting linked secondmate
-# homes and decoupled FM_HOME paths outside a git checkout). Otherwise only a
-# plain checkout qualifies (legacy primary home), never a linked task worktree.
+# carrying .fm-dev-checkout never matches. A leaked FM_HOME pointing at a
+# different git checkout never qualifies a checkout carrying its own
+# config/home-posture, .fm-dev-checkout, or an unmarked linked worktree.
 fm_primary_root_matches() {
   local root=$1 home=${2:-$1} check_dir git_dir git_common_dir
+  local canon_root=$root canon_home=$home root_git root_common
   [ -z "${FM_TASK_ID:-}" ] || return 1
   [ -f "$root/AGENTS.md" ] || return 1
   [ -d "$root/bin" ] || return 1
+  [ -d "$root" ] && canon_root=$(cd -P -- "$root" 2>/dev/null && pwd -P || printf '%s' "$root")
+  [ -d "$home" ] && canon_home=$(cd -P -- "$home" 2>/dev/null && pwd -P || printf '%s' "$home")
+  if [ "$canon_home" != "$canon_root" ] \
+    && ! fm_root_is_secondmate_home "$canon_home" \
+    && git -C "$canon_home" rev-parse --git-dir >/dev/null 2>&1; then
+    [ -f "$canon_root/config/home-posture" ] && [ ! -L "$canon_root/config/home-posture" ] && return 1
+    fm_root_is_dev_checkout "$canon_root" && return 1
+    if ! fm_root_is_secondmate_home "$canon_root"; then
+      root_git=$(git -C "$canon_root" rev-parse --path-format=absolute --git-dir 2>/dev/null || true)
+      root_common=$(git -C "$canon_root" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)
+      [ -n "$root_git" ] && [ -n "$root_common" ] && [ "$root_git" != "$root_common" ] && return 1
+    fi
+  fi
   fm_root_is_dev_checkout "$home" && return 1
   if fm_root_is_secondmate_home "$home" || fm_root_is_primary_home "$home"; then
     return 0
@@ -82,13 +111,21 @@ fm_primary_scope_matches() {
 }
 
 # Single supervisor-hook eligibility gate for tracked hooks:
-#   fm_supervisor_hook_active <root> <home> <state>
-# Returns 0 only when this process is an eligible supervisor session operating
-# on an initialized operational home (not a no-mistakes gate agent, not a
-# non-supervisor session, not a task worker, not a dev checkout, and with $state
-# already present).
+#   fm_supervisor_hook_active <root> <home> <state> [<payload-session-id>]
+# Returns 0 only when resolved posture is supervisor and the effective state
+# directory already exists.
 fm_supervisor_hook_active() {
-  local root=$1 home=$2 state=$3
+  local root=$1 home=$2 state=$3 payload_sid=${4:-}
+  if ! declare -F fm_resolve_posture >/dev/null 2>&1 \
+    && [ -r "$_FM_PRIMARY_SCOPE_DIR/fm-posture-lib.sh" ]; then
+    # shellcheck source=bin/fm-posture-lib.sh
+    . "$_FM_PRIMARY_SCOPE_DIR/fm-posture-lib.sh"
+  fi
+  if declare -F fm_resolve_posture >/dev/null 2>&1; then
+    fm_resolve_posture "$root" "$home" "$state" "$payload_sid"
+    [ "$FM_RESOLVED_POSTURE" = "supervisor" ] && [ -d "$FM_POSTURE_EFFECTIVE_STATE" ]
+    return $?
+  fi
   if ! declare -F fm_is_non_supervisor_session >/dev/null 2>&1 \
     && [ -r "$_FM_PRIMARY_SCOPE_DIR/fm-hook-host-lib.sh" ]; then
     # shellcheck source=bin/fm-hook-host-lib.sh

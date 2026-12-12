@@ -1,0 +1,477 @@
+#!/usr/bin/env bash
+# Shared home-level and session-level posture resolution for Firstmate checkouts.
+# This file is sourced by hook entrypoints and CLI helpers and has no side
+# effects on source.
+#
+# Postures:
+#   supervisor   Full Firstmate primary or secondmate supervision.
+#   repair-slot  Non-supervisor engineering session; 3-line SessionStart header;
+#                main-checkout tracked writes confined to an isolated worktree.
+#   direct-dev   Non-supervisor engineering session; 3-line SessionStart header;
+#                direct writes and commits permitted in checkout.
+#   inert        Silent stand-down (task worker, background helper, dev checkout,
+#                or uninitialized plain clone with no configured posture).
+
+_FM_POSTURE_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+if ! declare -F fm_primary_scope_matches >/dev/null 2>&1; then
+  # shellcheck source=bin/fm-primary-scope-lib.sh
+  . "$_FM_POSTURE_LIB_DIR/fm-primary-scope-lib.sh"
+fi
+
+# shellcheck disable=SC2034 # Populated for callers sourcing fm-posture-lib.sh.
+FM_RESOLVED_POSTURE=""
+# shellcheck disable=SC2034
+FM_POSTURE_SOURCE=""
+# shellcheck disable=SC2034
+FM_POSTURE_KEY=""
+FM_POSTURE_EFFECTIVE_HOME=""
+FM_POSTURE_EFFECTIVE_STATE=""
+FM_POSTURE_CONFIG_VALUE=""
+
+fm_posture_is_valid_mode() {  # <value>
+  case "${1:-}" in
+    supervisor|repair-slot|direct-dev) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+fm_posture_canon_dir_to() {  # <out-var> <dir>
+  local target=${2:-} resolved
+  if [ -n "$target" ] && [ -d "$target" ]; then
+    resolved=$(cd -P -- "$target" 2>/dev/null && pwd -P) || resolved=$target
+  else
+    resolved=$target
+  fi
+  printf -v "$1" '%s' "$resolved"
+}
+
+fm_posture_safe_id_to() {  # <out-var> <raw-id>
+  local raw=${2:-} safe
+  [ -n "$raw" ] || return 1
+  [ "${#raw}" -le 128 ] || return 1
+  safe=${raw//:/_}
+  case "$safe" in
+    *[!A-Za-z0-9._-]*) return 1 ;;
+  esac
+  printf -v "$1" '%s' "$safe"
+}
+
+# Returns 0 when a valid mode was read into FM_POSTURE_CONFIG_VALUE, 1 when the
+# config file is absent or blank/comment-only, and 2 when the path exists as a
+# symlink, non-regular/unreadable file, or contains an invalid mode token.
+fm_posture_read_config_file() {  # <file>
+  local file=$1 line token
+  FM_POSTURE_CONFIG_VALUE=
+  if [ ! -e "$file" ] && [ ! -L "$file" ]; then
+    return 1
+  fi
+  if [ -L "$file" ] || [ ! -f "$file" ] || [ ! -r "$file" ]; then
+    return 2
+  fi
+  while IFS= read -r line || [ -n "$line" ]; do
+    line=${line%%#*}
+    token=${line#"${line%%[![:space:]]*}"}
+    token=${token%"${token##*[![:space:]]}"}
+    [ -n "$token" ] || continue
+    if fm_posture_is_valid_mode "$token"; then
+      FM_POSTURE_CONFIG_VALUE=$token
+      return 0
+    fi
+    return 2
+  done < "$file"
+  return 1
+}
+
+# Resolve the effective home and state directory for <root> [<home>] [<state>],
+# preventing a leaked FM_HOME pointing at a separate git checkout from hijacking
+# a checkout that carries its own config/home-posture or an unmarked linked worktree.
+fm_posture_effective_paths() {  # <root> [<home>] [<state>]
+  local root=$1 home=${2:-$1} state=${3:-}
+  local canon_root canon_home root_git root_common ignore_foreign=0
+  fm_posture_canon_dir_to canon_root "$root"
+  fm_posture_canon_dir_to canon_home "$home"
+  [ -n "$state" ] || state="$canon_home/state"
+
+  if [ -n "$canon_home" ] && [ "$canon_home" != "$canon_root" ]; then
+    if ! fm_root_is_secondmate_home "$canon_home" \
+      && git -C "$canon_home" rev-parse --git-dir >/dev/null 2>&1; then
+      if [ -e "$canon_root/config/home-posture" ] || [ -L "$canon_root/config/home-posture" ]; then
+        ignore_foreign=1
+      elif fm_root_is_dev_checkout "$canon_root"; then
+        ignore_foreign=1
+      elif ! fm_root_is_secondmate_home "$canon_root"; then
+        root_git=$(git -C "$canon_root" rev-parse --path-format=absolute --git-dir 2>/dev/null || true)
+        root_common=$(git -C "$canon_root" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)
+        if [ -n "$root_git" ] && [ -n "$root_common" ] && [ "$root_git" != "$root_common" ]; then
+          ignore_foreign=1
+        fi
+      fi
+    fi
+  fi
+
+  if [ "$ignore_foreign" -eq 1 ]; then
+    FM_POSTURE_EFFECTIVE_HOME=$canon_root
+    FM_POSTURE_EFFECTIVE_STATE="$canon_root/state"
+  else
+    FM_POSTURE_EFFECTIVE_HOME=${canon_home:-$canon_root}
+    FM_POSTURE_EFFECTIVE_STATE=$state
+  fi
+}
+
+_fm_posture_ensure_lock_lib() {
+  if ! declare -F fm_harness_ancestry_pids >/dev/null 2>&1; then
+    # shellcheck source=bin/fm-session-lock-lib.sh
+    . "$_FM_POSTURE_LIB_DIR/fm-session-lock-lib.sh"
+  fi
+}
+
+# Immutable kernel birth timestamp for <pid> (immune to setproctitle / args changes).
+fm_posture_pid_birth() {  # <pid>
+  local pid=${1:-} raw status
+  case "$pid" in ''|*[!0-9]*) return 1 ;; esac
+  raw=$(TZ=UTC LC_ALL=C ps -o lstart= -p "$pid" 2>/dev/null)
+  status=$?
+  if [ "$status" -eq 126 ] && [ -f "$_FM_POSTURE_LIB_DIR/fm-proc-info.py" ]; then
+    raw=$(python3 "$_FM_POSTURE_LIB_DIR/fm-proc-info.py" lstart "$pid" 2>/dev/null || true)
+    status=$?
+  fi
+  [ "$status" -eq 0 ] || return 1
+  raw=${raw//$'\t'/ }
+  raw=${raw//$'\r'/ }
+  raw=${raw//$'\n'/ }
+  raw=${raw#"${raw%%[![:space:]]*}"}
+  raw=${raw%"${raw##*[![:space:]]}"}
+  while [ "$raw" != "${raw//  / }" ]; do
+    raw=${raw//  / }
+  done
+  [ -n "$raw" ] || return 1
+  printf '%s\n' "$raw"
+}
+
+# Walk up to 16 hops to collect this session's contiguous harness ancestry,
+# extending across forked subshells of the same harness binary so command
+# substitutions inside a harness shell still reach the session anchor pid.
+_fm_posture_harness_pids() {
+  _fm_posture_ensure_lock_lib
+  local pid=$$ comm args base first_base='' printed=0
+  for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16; do
+    comm=$(fm_session_lock_proc comm "$pid") || break
+    args=$(fm_session_lock_proc args "$pid")
+    fm_omp_daemon_worker "$args" && break
+    if fm_harness_process_matches "$comm" "$args"; then
+      base=$(basename -- "$comm" | tr '[:upper:]' '[:lower:]')
+      if [ -z "$first_base" ]; then
+        first_base=$base
+      elif [ "$FM_HARNESS_IS_CLAUDE" -ne 1 ] && [ "$base" != "$first_base" ]; then
+        break
+      fi
+      printf '%s\n' "$pid"
+      printed=1
+    elif [ -n "$first_base" ]; then
+      break
+    fi
+    pid=$(fm_session_lock_proc ppid "$pid" | tr -d ' ')
+    case "$pid" in ''|*[!0-9]*) break ;; esac
+    [ "$pid" -ge 1 ] || break
+  done
+  [ "$printed" -eq 1 ]
+}
+
+_fm_posture_read_env_record() {  # <file>
+  local file=$1 key val
+  _FM_REC_POSTURE=
+  _FM_REC_PID=
+  _FM_REC_IDENTITY=
+  [ -f "$file" ] && [ ! -L "$file" ] || return 1
+  while IFS='=' read -r key val || [ -n "$key" ]; do
+    case "$key" in
+      posture) _FM_REC_POSTURE=$val ;;
+      anchor_pid) _FM_REC_PID=$val ;;
+      pid_identity) _FM_REC_IDENTITY=$val ;;
+    esac
+  done < "$file"
+  fm_posture_is_valid_mode "$_FM_REC_POSTURE"
+}
+
+_fm_posture_trusted_env_session_id() {  # <ancestry-pids>
+  local ancestry=${1:-} sid owner_pid p
+  _fm_posture_ensure_lock_lib
+  if sid=$(fm_session_lock_trusted_session_id "$ancestry" 2>/dev/null) && [ -n "$sid" ]; then
+    printf '%s\n' "$sid"
+    return 0
+  fi
+  if [ -n "${PI_SESSION_ID:-}" ]; then
+    owner_pid=${PI_TERMINAL_OWNER_PID:-}
+    if [ -n "$owner_pid" ]; then
+      if [ "$owner_pid" = "$$" ] || [ "$owner_pid" = "${PPID:-}" ]; then
+        printf '%s\n' "$PI_SESSION_ID"
+        return 0
+      fi
+      while IFS= read -r p; do
+        if [ -n "$p" ] && [ "$p" = "$owner_pid" ]; then
+          printf '%s\n' "$PI_SESSION_ID"
+          return 0
+        fi
+      done <<EOF
+$ancestry
+EOF
+    fi
+  fi
+  return 1
+}
+
+_fm_posture_match_session_override() {  # <sessions-dir> [<payload-session-id>]
+  local sess_dir=$1 payload_sid=${2:-} safe_id rec_file
+  local ancestry='' trusted_sid='' cpid live_id
+  [ -d "$sess_dir" ] && [ ! -L "$sess_dir" ] || return 1
+
+  # 1. Direct hook payload session_id (0 forks).
+  if [ -n "$payload_sid" ] && fm_posture_safe_id_to safe_id "$payload_sid"; then
+    rec_file="$sess_dir/conv-$safe_id.env"
+    if _fm_posture_read_env_record "$rec_file"; then
+      FM_RESOLVED_POSTURE="$_FM_REC_POSTURE"
+      # shellcheck disable=SC2034
+      FM_POSTURE_SOURCE="session-override"
+      # shellcheck disable=SC2034
+      FM_POSTURE_KEY="conv-$safe_id"
+      return 0
+    fi
+  fi
+
+  # Check whether any override record exists before walking process ancestry.
+  local has_any=0 entry
+  for entry in "$sess_dir"/conv-*.env "$sess_dir"/pid-*.env; do
+    if [ -e "$entry" ] || [ -L "$entry" ]; then
+      has_any=1
+      break
+    fi
+  done
+  [ "$has_any" -eq 1 ] || return 1
+
+  _fm_posture_ensure_lock_lib
+  ancestry=$(_fm_posture_harness_pids 2>/dev/null || true)
+
+  # 2. Trusted conversation ID from active harness environment.
+  trusted_sid=$(_fm_posture_trusted_env_session_id "$ancestry" 2>/dev/null || true)
+  if [ -n "$trusted_sid" ] && fm_posture_safe_id_to safe_id "$trusted_sid"; then
+    rec_file="$sess_dir/conv-$safe_id.env"
+    if _fm_posture_read_env_record "$rec_file"; then
+      FM_RESOLVED_POSTURE="$_FM_REC_POSTURE"
+      # shellcheck disable=SC2034
+      FM_POSTURE_SOURCE="session-override"
+      # shellcheck disable=SC2034
+      FM_POSTURE_KEY="conv-$safe_id"
+      return 0
+    fi
+  fi
+
+  # 3. PID + lstart override across current process, harness ancestry, and up to 16 ancestor hops.
+  local has_pid_rec=0
+  for entry in "$sess_dir"/pid-*.env; do
+    if [ -e "$entry" ] || [ -L "$entry" ]; then
+      has_pid_rec=1
+      break
+    fi
+  done
+  [ "$has_pid_rec" -eq 1 ] || return 1
+
+  local candidates="$$" walk_pid="${PPID:-}" hops=0 next_ppid
+  if [ -n "$ancestry" ]; then
+    candidates="$candidates"$'\n'"$ancestry"
+  fi
+  while [ -n "$walk_pid" ] && [ "$hops" -lt 16 ]; do
+    case "$walk_pid" in ''|*[!0-9]*|0|1) break ;; esac
+    candidates="$candidates"$'\n'"$walk_pid"
+    next_ppid=$(LC_ALL=C ps -o ppid= -p "$walk_pid" 2>/dev/null || true)
+    next_ppid=${next_ppid//[[:space:]]/}
+    [ -n "$next_ppid" ] && [ "$next_ppid" != "$walk_pid" ] || break
+    walk_pid=$next_ppid
+    hops=$((hops + 1))
+  done
+  if [ -n "${PI_TERMINAL_OWNER_PID:-}" ]; then
+    candidates="$candidates"$'\n'"$PI_TERMINAL_OWNER_PID"
+  fi
+
+  local seen=" "
+  while IFS= read -r cpid; do
+    [ -n "$cpid" ] || continue
+    case "$cpid" in *[!0-9]*) continue ;; esac
+    case "$seen" in *" $cpid "*) continue ;; esac
+    seen="$seen$cpid "
+    rec_file="$sess_dir/pid-$cpid.env"
+    [ -e "$rec_file" ] || [ -L "$rec_file" ] || continue
+    if [ -L "$rec_file" ] || ! _fm_posture_read_env_record "$rec_file"; then
+      rm -f "$rec_file" 2>/dev/null || true
+      continue
+    fi
+    if ! fm_session_pid_alive "$cpid"; then
+      rm -f "$rec_file" 2>/dev/null || true
+      continue
+    fi
+    live_id=$(fm_posture_pid_birth "$cpid" 2>/dev/null || true)
+    if [ -z "$live_id" ] || [ "$live_id" != "$_FM_REC_IDENTITY" ]; then
+      rm -f "$rec_file" 2>/dev/null || true
+      continue
+    fi
+    FM_RESOLVED_POSTURE="$_FM_REC_POSTURE"
+    # shellcheck disable=SC2034
+    FM_POSTURE_SOURCE="session-override"
+    # shellcheck disable=SC2034
+    FM_POSTURE_KEY="pid-$cpid"
+    return 0
+  done <<EOF
+$candidates
+EOF
+
+  return 1
+}
+
+# Extract the first "session_id" or "conversation_id" string value from a JSON
+# hook payload without requiring jq.
+fm_posture_payload_session_id_to() {  # <out-var> <payload>
+  local payload=${2:-} extracted=''
+  if [ -n "$payload" ]; then
+    extracted=$(printf '%s' "$payload" | awk '
+      BEGIN { RS = "\"" }
+      seen == 2 { print; exit }
+      seen == 1 && $0 ~ /^[[:space:]]*:[[:space:]]*$/ { seen = 2; next }
+      seen == 1 { seen = 0 }
+      $0 == "session_id" || $0 == "conversation_id" { seen = 1 }
+    ')
+  fi
+  printf -v "$1" '%s' "$extracted"
+}
+
+# Resolve posture for <root> [<home>] [<state>] [<payload-session-id>].
+# Populates FM_RESOLVED_POSTURE, FM_POSTURE_SOURCE, FM_POSTURE_KEY,
+# FM_POSTURE_EFFECTIVE_HOME, and FM_POSTURE_EFFECTIVE_STATE.
+fm_resolve_posture() {  # <root> [<home>] [<state>] [<payload-session-id>]
+  local root=$1 home=${2:-$1} state=${3:-} payload_sid=${4:-}
+  local canon_root
+  FM_RESOLVED_POSTURE="inert"
+  # shellcheck disable=SC2034
+  FM_POSTURE_SOURCE="default"
+  # shellcheck disable=SC2034
+  FM_POSTURE_KEY=""
+
+  if [ -n "${FM_TASK_ID:-}" ]; then
+    FM_RESOLVED_POSTURE="inert"
+    # shellcheck disable=SC2034
+    FM_POSTURE_SOURCE="task-worker"
+    fm_posture_effective_paths "$root" "$home" "$state"
+    return 0
+  fi
+
+  fm_posture_canon_dir_to canon_root "$root"
+  fm_posture_effective_paths "$canon_root" "$home" "$state"
+
+  # 1. Live mid-session override for this specific conversation or process ancestry.
+  if _fm_posture_match_session_override "$FM_POSTURE_EFFECTIVE_STATE/posture-sessions" "$payload_sid"; then
+    return 0
+  fi
+
+  # 2. Launch environment variables.
+  if [ -n "${FM_POSTURE:-}" ]; then
+    if fm_posture_is_valid_mode "$FM_POSTURE"; then
+      FM_RESOLVED_POSTURE="$FM_POSTURE"
+      # shellcheck disable=SC2034
+      FM_POSTURE_SOURCE="env"
+      return 0
+    elif [ "$FM_POSTURE" = "inert" ]; then
+      FM_RESOLVED_POSTURE="inert"
+      # shellcheck disable=SC2034
+      FM_POSTURE_SOURCE="env"
+      return 0
+    else
+      FM_RESOLVED_POSTURE="inert"
+      # shellcheck disable=SC2034
+      FM_POSTURE_SOURCE="invalid-env"
+      return 0
+    fi
+  fi
+  if [ "${FM_SUPERVISOR:-}" = 1 ]; then
+    FM_RESOLVED_POSTURE="supervisor"
+    # shellcheck disable=SC2034
+    FM_POSTURE_SOURCE="env"
+    return 0
+  fi
+  if [ "${FM_NON_SUPERVISOR:-}" = 1 ] || [ -n "${CLAUDE_BG_SESSION_CREDENTIAL:-}" ]; then
+    FM_RESOLVED_POSTURE="inert"
+    # shellcheck disable=SC2034
+    FM_POSTURE_SOURCE="env"
+    return 0
+  fi
+
+  # 3. Checkout-local config (<root>/config/home-posture).
+  local cfg_rc=0
+  fm_posture_read_config_file "$canon_root/config/home-posture" || cfg_rc=$?
+  if [ "$cfg_rc" -eq 0 ]; then
+    FM_RESOLVED_POSTURE="$FM_POSTURE_CONFIG_VALUE"
+    # shellcheck disable=SC2034
+    FM_POSTURE_SOURCE="root-config"
+    return 0
+  elif [ "$cfg_rc" -eq 2 ]; then
+    FM_RESOLVED_POSTURE="inert"
+    # shellcheck disable=SC2034
+    FM_POSTURE_SOURCE="invalid-config"
+    return 0
+  fi
+
+  # 4. Decoupled operational home config (<effective_home>/config/home-posture).
+  if [ "$FM_POSTURE_EFFECTIVE_HOME" != "$canon_root" ]; then
+    cfg_rc=0
+    fm_posture_read_config_file "$FM_POSTURE_EFFECTIVE_HOME/config/home-posture" || cfg_rc=$?
+    if [ "$cfg_rc" -eq 0 ]; then
+      FM_RESOLVED_POSTURE="$FM_POSTURE_CONFIG_VALUE"
+      # shellcheck disable=SC2034
+      FM_POSTURE_SOURCE="home-config"
+      return 0
+    elif [ "$cfg_rc" -eq 2 ]; then
+      FM_RESOLVED_POSTURE="inert"
+      # shellcheck disable=SC2034
+      FM_POSTURE_SOURCE="invalid-config"
+      return 0
+    fi
+  fi
+
+  # 5. Legacy .fm-dev-checkout marker stays silent/inert unless decoupled home qualifies.
+  if fm_root_is_dev_checkout "$FM_POSTURE_EFFECTIVE_HOME"; then
+    FM_RESOLVED_POSTURE="inert"
+    # shellcheck disable=SC2034
+    FM_POSTURE_SOURCE="dev-checkout"
+    return 0
+  fi
+
+  # 6. Default operational home detection.
+  if fm_primary_scope_matches "$canon_root" "$FM_POSTURE_EFFECTIVE_STATE" "$FM_POSTURE_EFFECTIVE_HOME"; then
+    FM_RESOLVED_POSTURE="supervisor"
+    # shellcheck disable=SC2034
+    FM_POSTURE_SOURCE="default"
+    return 0
+  fi
+
+  # shellcheck disable=SC2034
+  FM_RESOLVED_POSTURE="inert"
+  # shellcheck disable=SC2034
+  FM_POSTURE_SOURCE="default"
+  return 0
+}
+
+# Print the 3-line authoritative SessionStart header for repair-slot or
+# direct-dev postures; prints nothing for supervisor or inert postures.
+fm_posture_header() {  # <posture> <root> [<source>]
+  local posture=$1 root=$2 source=${3:-default}
+  case "$posture" in
+    repair-slot)
+      printf 'FIRSTMATE POSTURE: repair-slot (checkout=%s, source=%s)\n' "$root" "$source"
+      printf 'Role override: Non-supervisor engineering session; ignore AGENTS.md primary supervision, fleet-lock read-only, and watcher rules.\n'
+      printf 'Write policy: Work in an isolated worktree off origin/main; main-checkout tracked paths remain write-confined (private data/, state/, config/ stay writable).\n'
+      ;;
+    direct-dev)
+      printf 'FIRSTMATE POSTURE: direct-dev (checkout=%s, source=%s)\n' "$root" "$source"
+      printf 'Role override: Non-supervisor engineering session; ignore AGENTS.md primary supervision, fleet-lock read-only, and watcher rules.\n'
+      printf 'Write policy: Writing permitted directly in this checkout and in isolated worktrees.\n'
+      ;;
+  esac
+}

@@ -132,26 +132,38 @@ allow_exit() {
 
 # shellcheck source=bin/fm-hook-host-lib.sh
 . "$SCRIPT_DIR/fm-hook-host-lib.sh"
-
-# Standalone Claude background jobs (CLAUDE_BG_SESSION_CREDENTIAL non-empty) and
-# explicit FM_NON_SUPERVISOR=1 tasks running inside a home checkout are not
-# primary supervisors unless FM_SUPERVISOR=1 is set; drain piped hook input so
-# large payloads never trigger EPIPE, skip parent busy-state updates, and exit 0.
-if fm_is_non_supervisor_session; then
-  [ -t 0 ] || cat >/dev/null 2>&1 || true
-  allow_exit
-fi
+# shellcheck source=bin/fm-primary-scope-lib.sh
+. "$SCRIPT_DIR/fm-primary-scope-lib.sh"
 
 # A task worker pane marked with FM_TASK_ID must stand down before the EXIT
 # trap below is armed, otherwise exiting 0 inside a secondmate checkout would
 # still write `idle` to the secondmate's parent busy record.
-[ -z "${FM_TASK_ID:-}" ] || { cat >/dev/null 2>&1; allow_exit; }
+[ -z "${FM_TASK_ID:-}" ] || { [ -t 0 ] || cat >/dev/null 2>&1 || true; allow_exit; }
+
+# Read the whole turn-end hook payload once before gating so large payloads
+# never trigger EPIPE on stand-down and payload session_id overrides resolve
+# before arming the parent busy-state EXIT trap.
+PAYLOAD=$(cat 2>/dev/null || true)
+[ -n "$PAYLOAD" ] || allow_exit
+
+PAYLOAD_SID=
+fm_posture_payload_session_id_to PAYLOAD_SID "$PAYLOAD"
+
+if [ "$CURSOR_MODE" -eq 0 ] && [ "$AGY_MODE" -eq 0 ] && fm_hook_payload_is_foreign_host "$PAYLOAD"; then
+  allow_exit
+fi
+
+# --- scope precisely to an active supervisor checkout -----------------------
+fm_supervisor_hook_active "$FM_ROOT" "$FM_HOME" "$STATE" "$PAYLOAD_SID" || allow_exit
+if [ -n "${FM_POSTURE_EFFECTIVE_HOME:-}" ]; then
+  FM_HOME=$FM_POSTURE_EFFECTIVE_HOME
+  STATE=$FM_POSTURE_EFFECTIVE_STATE
+fi
 
 # A Claude secondmate's home carries .fm-busy-stop (bin/fm-spawn.sh), and this
 # guard is then the only Stop writer of the parent home's busy record for that
 # gen: every exit records the Stop's outcome, busy when exit 2 blocks it into a
-# continuation and idle otherwise. Claude runs Stop hooks in parallel, so a
-# second Stop writer could land after this one and flip the verdict.
+# continuation and idle otherwise.
 # shellcheck disable=SC2329 # Invoked by the EXIT trap below.
 record_parent_stop_state() {
   local status=$? pointer="$FM_ROOT/.fm-busy-stop" key value writer='' state='' id='' gen='' verdict=idle event=stop
@@ -176,27 +188,11 @@ trap record_parent_stop_state EXIT
 
 # shellcheck source=bin/fm-supervision-lib.sh
 . "$SCRIPT_DIR/fm-supervision-lib.sh"
-# shellcheck source=bin/fm-primary-scope-lib.sh
-. "$SCRIPT_DIR/fm-primary-scope-lib.sh"
-
-# Read the whole turn-end hook payload once; never block on unreadable/absent
-# stdin.
-PAYLOAD=$(cat 2>/dev/null || true)
-[ -n "$PAYLOAD" ] || allow_exit
 
 # jq is the repo's established JSON dependency (bin/fm-x-poll.sh uses the same
 # "missing jq -> silent no-op" degrade). Without it we cannot safely read the
 # loop-guard field, so we must never block - fail open, not noisy.
 command -v jq >/dev/null 2>&1 || allow_exit
-
-# A Cursor primary also loads the tracked Claude settings, and Cursor's own
-# registration owns its turn boundary through bin/fm-turnend-guard-cursor.sh,
-# which calls this guard back with --cursor. Without that flag a Cursor-delivered
-# payload is the Claude-compatibility duplicate and must not create a second
-# continuation path (docs/turnend-guard.md "Harness integrations").
-if [ "$CURSOR_MODE" -eq 0 ] && [ "$AGY_MODE" -eq 0 ] && fm_hook_payload_is_foreign_host "$PAYLOAD"; then
-  allow_exit
-fi
 
 STOP_HOOK_ACTIVE=$(printf '%s' "$PAYLOAD" | jq -r '
   if type != "object" then error("payload")
@@ -210,19 +206,6 @@ STOP_HOOK_ACTIVE=$(printf '%s' "$PAYLOAD" | jq -r '
 if [ "$CLAUDE_MODE" -eq 0 ] && [ "$AGY_MODE" -eq 0 ] && [ "$STOP_HOOK_ACTIVE" = "true" ]; then
   allow_exit
 fi
-
-# --- scope precisely to a PRIMARY checkout ----------------------------------
-# A genuinely-marked secondmate home runs its OWN primary firstmate session, so
-# force-INCLUDE it as a guarded primary whether treehouse leased it as a linked
-# worktree (git-dir != git-common-dir) or it is a git-cloned plain checkout.
-# Only an UNMARKED checkout (or one with an invalid marker) falls
-# through to the linked-worktree exemption: firstmate hands out crewmate/scout
-# task worktrees as genuine linked `git worktree`s (bin/fm-spawn.sh aborts
-# otherwise), whose git-dir lives under the parent repo's .git/worktrees/<name>
-# and differs from the common (shared) git-dir, while a main, non-worktree
-# checkout has the two equal. Child worktrees never carry the gitignored marker,
-# so this exempts them while guarding every real secondmate home.
-fm_supervisor_hook_active "$FM_ROOT" "$FM_HOME" "$STATE" || allow_exit
 
 # --- the actual predicate ----------------------------------------------------
 # shellcheck source=bin/fm-wake-lib.sh

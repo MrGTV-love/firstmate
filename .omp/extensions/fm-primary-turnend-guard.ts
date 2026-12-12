@@ -36,7 +36,9 @@ import { fileURLToPath } from "node:url";
 import {
   classifyFirstmateCurrentOperationalText,
   encodeFirstmateOperationalInput,
-  isNonSupervisorSession,
+  isInertNonSupervisorSession,
+  isSupervisorPosture,
+  resolveFirstmateEffectivePaths,
 } from "../../.pi/extensions/lib/fm-operational-input.ts";
 import { installLiveModelPublisher } from "../../bin/fm-omp-live-model.ts";
 import { taskWorkerSession } from "./lib/fm-task-worker.ts";
@@ -53,10 +55,17 @@ type LockOwnership = "owned" | "missing" | "other";
 
 const extensionFile = fileURLToPath(import.meta.url);
 const extensionDir = dirname(extensionFile);
-const root = resolve(extensionDir, "../..");
-const fmHome = process.env.FM_HOME || process.env.FM_ROOT_OVERRIDE || root;
-const state = process.env.FM_STATE_OVERRIDE || `${fmHome}/state`;
+const root = process.env.FM_ROOT_OVERRIDE || resolve(extensionDir, "../..");
+const initialPaths = resolveFirstmateEffectivePaths(
+  root,
+  process.env.FM_HOME,
+  process.env.FM_STATE_OVERRIDE,
+  process.env.FM_CONFIG_OVERRIDE,
+);
+const fmHome = initialPaths.effectiveHome;
+const state = initialPaths.effectiveState;
 const marker = `${state}/.omp-turnend-extension-loaded`;
+let latestSessionId = process.env.PI_SESSION_ID || "";
 const extensionVersion = `sha256:${createHash("sha256").update(readFileSync(extensionFile)).digest("hex")}`;
 
 function pidAlive(pid: string): boolean {
@@ -94,7 +103,14 @@ function lockOwnership(): LockOwnership {
 // next restart. Writes only on a change, and only for the lock owner or while
 // no live session holds the lock.
 function markLoaded(): void {
-  if (taskWorkerSession() || isNonSupervisorSession() || !existsSync(state) || lockOwnership() === "other") return;
+  if (
+    taskWorkerSession() ||
+    !isSupervisorPosture(root, fmHome, state, latestSessionId) ||
+    !existsSync(state) ||
+    lockOwnership() === "other"
+  ) {
+    return;
+  }
   const record = `${extensionVersion}\n${process.pid}\n`;
   try {
     if (readFileSync(marker, "utf8") === record) return;
@@ -292,9 +308,15 @@ function runSessionstartHook(generation: SessionstartGeneration): Promise<Sessio
               runner,
               "--source",
               generation.source,
+              ...(generation.sessionId ? ["--session-id", generation.sessionId] : []),
               "--pi-prerequisite",
             ]
-          : ["--source", generation.source, "--pi-prerequisite"],
+          : [
+              "--source",
+              generation.source,
+              ...(generation.sessionId ? ["--session-id", generation.sessionId] : []),
+              "--pi-prerequisite",
+            ],
         {
           detached: supervised,
           stdio: supervised
@@ -474,6 +496,7 @@ async function claimSessionstartMessage(
 function runGuard(stopHookActive: boolean): Promise<{ code: number; stderr: string }> {
   return new Promise((resolveResult) => {
     const child = spawn(`${root}/bin/fm-turnend-guard.sh`, {
+      env: { ...process.env, FM_ROOT_OVERRIDE: root, FM_HOME: fmHome, FM_STATE_OVERRIDE: state },
       stdio: ["pipe", "ignore", "pipe"],
     });
     let stderr = "";
@@ -482,7 +505,12 @@ function runGuard(stopHookActive: boolean): Promise<{ code: number; stderr: stri
     });
     child.on("error", () => resolveResult({ code: 0, stderr: "" }));
     child.on("close", (code) => resolveResult({ code: code ?? 0, stderr }));
-    child.stdin.end(JSON.stringify({ stop_hook_active: stopHookActive }));
+    child.stdin.end(
+      JSON.stringify({
+        stop_hook_active: stopHookActive,
+        ...(latestSessionId ? { session_id: latestSessionId } : {}),
+      }),
+    );
   });
 }
 
@@ -491,6 +519,7 @@ function runGuard(stopHookActive: boolean): Promise<{ code: number; stderr: stri
 function runChecker(script: string, command: string): Promise<{ code: number; stderr: string }> {
   return new Promise((resolveResult) => {
     const child = spawn(`${root}/bin/${script}`, ["--command", command], {
+      env: { ...process.env, FM_ROOT_OVERRIDE: root, FM_HOME: fmHome, FM_STATE_OVERRIDE: state },
       stdio: ["ignore", "ignore", "pipe"],
     });
     let stderr = "";
@@ -507,8 +536,11 @@ function runPretoolCheck(command: string): Promise<{ code: number; stderr: strin
 }
 
 export default function (pi: ExtensionAPI) {
-  pi.on?.("tool_call", async (event) => {
+  pi.on?.("tool_call", async (event, ctx) => {
+    const sid = sessionIdFromContext(ctx);
+    if (sid) latestSessionId = sid;
     if (!event || event.type !== "tool_call" || event.toolName !== "bash") return {};
+    if (!taskWorkerSession() && !isSupervisorPosture(root, fmHome, state, latestSessionId)) return {};
     const command = String((event.input as { command?: unknown })?.command ?? "");
     if (!command) return {};
     const result = await runPretoolCheck(command);
@@ -519,7 +551,10 @@ export default function (pi: ExtensionAPI) {
   // The blocking turn boundary. Returning undefined lets the session settle;
   // returning { continue: true, additionalContext } compels one more agent
   // loop with the guard text attached (verified on omp 18.1.2 and 18.1.11).
-  pi.on?.("session_stop", async (event) => {
+  pi.on?.("session_stop", async (event, ctx) => {
+    const sid = sessionIdFromContext(ctx);
+    if (sid) latestSessionId = sid;
+    if (!isSupervisorPosture(root, fmHome, state, latestSessionId)) return undefined;
     markLoaded();
     const stopHookActive = Boolean(event && (event as { stop_hook_active?: unknown }).stop_hook_active === true);
     const result = await runGuard(stopHookActive);
@@ -540,8 +575,8 @@ export default function (pi: ExtensionAPI) {
     return { continue: true, additionalContext: content };
   });
 
-  // A task worker is not a home: it publishes no home state and gets no home digest.
-  if (taskWorkerSession() || isNonSupervisorSession()) return;
+  // A task worker or explicit inert background job publishes no home state and gets no home digest.
+  if (taskWorkerSession() || isInertNonSupervisorSession()) return;
   let sessionstartGeneration: SessionstartGeneration | null = null;
   let sessionstartExitListenerRegistered = false;
   let sessionStarts = 0;
@@ -578,17 +613,23 @@ export default function (pi: ExtensionAPI) {
   // bin/fm-crew-state.sh drift note. Only the lock owner publishes, so a
   // descendant omp (an `omp -p` child of a turn) never overwrites the record.
   if (pi.on) {
-    installLiveModelPublisher(pi, `${state}/.omp-live-model`, () => existsSync(state) && lockOwnership() !== "other");
+    installLiveModelPublisher(
+      pi,
+      `${state}/.omp-live-model`,
+      () => isSupervisorPosture(root, fmHome, state, latestSessionId) && existsSync(state) && lockOwnership() !== "other",
+    );
   }
 
   pi.on?.("session_start", (_event, ctx) => {
+    const sid = sessionIdFromContext(ctx);
+    if (sid) latestSessionId = sid;
     sessionStarts += 1;
     const source: SessionstartSource = sessionStarts === 1
       ? (launchResumeSource() ?? "startup")
       : "clear";
     markLoaded();
     registerSessionstartExitListener();
-    sessionstartGeneration = createSessionstartGeneration(source, sessionIdFromContext(ctx));
+    sessionstartGeneration = createSessionstartGeneration(source, sid);
   });
 
   pi.on?.("before_agent_start", async (_event, ctx) => {

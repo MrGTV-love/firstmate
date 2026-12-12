@@ -179,9 +179,23 @@ case "$CMD" in
 esac
 
 SCRIPT_DIR=$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" 2>/dev/null && pwd -P) || exit 0
-ROOT=$(CDPATH='' cd -- "$SCRIPT_DIR/.." 2>/dev/null && pwd -P) || exit 0
+CODE_ROOT=$(CDPATH='' cd -- "$SCRIPT_DIR/.." 2>/dev/null && pwd -P) || exit 0
+ROOT="${FM_ROOT_OVERRIDE:-$CODE_ROOT}"
 ACTIVE_HOME=${FM_HOME:-$ROOT}
-POLICY="$ROOT/bin/fm-arm-command-policy.mjs"
+POLICY="$SCRIPT_DIR/fm-arm-command-policy.mjs"
+[ -f "$POLICY" ] || POLICY="$ROOT/bin/fm-arm-command-policy.mjs"
+
+if [ -r "$SCRIPT_DIR/fm-posture-lib.sh" ]; then
+  # shellcheck source=bin/fm-posture-lib.sh
+  . "$SCRIPT_DIR/fm-posture-lib.sh"
+  PAYLOAD_SID=
+  fm_posture_payload_session_id_to PAYLOAD_SID "${PAYLOAD:-}"
+  fm_resolve_posture "$ROOT" "$ACTIVE_HOME" "${FM_STATE_OVERRIDE:-}" "$PAYLOAD_SID"
+  case "$FM_RESOLVED_POSTURE" in
+    repair-slot|direct-dev) exit 0 ;;
+  esac
+  ACTIVE_HOME=${FM_POSTURE_EFFECTIVE_HOME:-$ACTIVE_HOME}
+fi
 
 command -v node >/dev/null 2>&1 || exit 0
 [ -f "$POLICY" ] || exit 0
