@@ -740,9 +740,13 @@ snapshot_read_confined_backlog() {  # <home-dir> <data-dir> <out-file>
 }
 
 backlog_json() (  # [<backlog-path>] - defaults to this home's $BACKLOG
-  local backlog=${1:-$BACKLOG} tmp_backlog rc=0
+  local backlog=${1:-$BACKLOG} backlog_dir tmp_backlog rc=0
+  case "$backlog" in
+    */*) backlog_dir=${backlog%/*}; [ -n "$backlog_dir" ] || backlog_dir=/ ;;
+    *) backlog_dir=. ;;
+  esac
   tmp_backlog=$(umask 077; mktemp "${TMPDIR:-/tmp}/fm-fleet-backlog.XXXXXX") || return 1
-  if snapshot_read_confined_backlog "$FM_HOME" "${backlog%/*}" "$tmp_backlog"; then
+  if snapshot_read_confined_backlog "$FM_HOME" "$backlog_dir" "$tmp_backlog"; then
     rc=0
   else
     rc=$?
@@ -1413,7 +1417,7 @@ task_json_lines() {
       continue
     fi
     if [ "$valid_count" -ge "$FM_SNAPSHOT_LOCAL_READ_CONCURRENCY" ]; then
-      snapshot_wait_current_read_slot read_slot "${pids[@]}" || rc=1
+      snapshot_wait_current_read_slot read_slot ${pids[@]+"${pids[@]}"} || rc=1
     else
       read_slot=$valid_count
     fi
@@ -1425,7 +1429,7 @@ task_json_lines() {
     index=$((index + 1))
   done
   if [ "$valid_count" -gt 0 ]; then
-    for pid in "${pids[@]}"; do
+    for pid in ${pids[@]+"${pids[@]}"}; do
       wait "$pid" || rc=1
     done
   fi
@@ -1437,7 +1441,7 @@ task_json_lines() {
     printf '[]\n'
     return 0
   fi
-  jq -s 'sort_by(.id)' "${valid_files[@]}"
+  jq -s 'sort_by(.id)' ${valid_files[@]+"${valid_files[@]}"}
 }
 
 # Main-home current-inventory validity: same orphan / unstructured-current checks

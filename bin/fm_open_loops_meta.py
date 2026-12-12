@@ -21,7 +21,7 @@ _SAFE_ENV_KEYS = ("PATH", "USER", "LOGNAME", "TMPDIR", "LANG", "LC_ALL", "LC_CTY
 _OID_RE = re.compile(r"^[0-9a-f]{40}(?:[0-9a-f]{24})?$")
 _REF_LINE_BYTES = 4096
 _UNSAFE_CFG_RE = re.compile(
-    r"(?im)^\s*(?:\[\s*(?:include|includeif(?:\s+[^]]*)?)\s*\]|"
+    r"(?im)^\s*(?:\[\s*(?:include|includeif|filter(?:\s+[^]]*)?)\s*\]|"
     r"(?:worktree|hookspath|fsmonitor|uploadpack|driver|clean|smudge|process)\s*=)"
 )
 
@@ -540,7 +540,7 @@ def confined_repo_origin(path):
         env.pop("GIT_COMMON_DIR", None)
         done = subprocess.run(
             ["git", "config", "--file", cfg_path, "--get", "remote.origin.url"],
-            cwd=tmp, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, check=False,
+            cwd=tmp, env=env, stdin=subprocess.DEVNULL, capture_output=True, encoding="utf-8", errors="replace", check=False,
         )
         if done.returncode == 0:
             return done.stdout.strip()
@@ -1027,7 +1027,7 @@ def _resolve_owned_worktree(collector, wt_path, ident, git_fd, git_phys, git_dev
 def _git(stage_git_dir, env, *args):
     cmd = ["git", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", *args]
     return subprocess.run(cmd, cwd=stage_git_dir, env=env, stdin=subprocess.DEVNULL,
-                          capture_output=True, text=True, check=False)
+                          capture_output=True, encoding="utf-8", errors="replace", check=False)
 
 
 def _is_landed(stage_git_dir, env, tip_oid, base_commit, base_tree):
@@ -1072,6 +1072,7 @@ def readonly_custody_check(collector, item, task, allow_forge=True):
             os.mkdir(stage_git, 0o700)
             os.mkdir(tmp_objs, 0o700)
             os.mkdir(os.path.join(stage_git, "objects"), 0o700)
+            os.mkdir(os.path.join(stage_git, "refs"), 0o700)
             packed = _read_packed_refs(git_fd, stage_root)
 
             # Validate & stage checkout HEAD (repo/default integrity ONLY, never attributed to orphans).
@@ -1232,6 +1233,8 @@ def readonly_custody_check(collector, item, task, allow_forge=True):
                     coverage_note = f"; PR head {str(p_sha)[:8]} is not in this copy, so PR coverage was not applied"
                 else:
                     ptree = _git(stage_git, env, "rev-parse", "--verify", "--quiet", p_sha + "^{tree}")
+                    if ptree.returncode != 0 or not ptree.stdout.splitlines():
+                        raise MetaPathError(f"missing PR head tree for {p_sha}")
                     pr_heads.append((chk.stdout.splitlines()[0].strip(), ptree.stdout.splitlines()[0].strip()))
 
             def covered_by_prs(tip_oid, commit_list):
@@ -1603,10 +1606,13 @@ def apply_hold_last(collector, reason, read_ledger_fn):
     collector.rows = {}
     collector.degraded = []
     sfd = collector._roots.get("state_fd")
-    try:
-        previous = read_ledger_fn(sfd if sfd is not None else collector.state)
-    except (OSError, ValueError):
+    if collector._roots.get("state_err") or sfd is None:
         previous = None
+    else:
+        try:
+            previous = read_ledger_fn(sfd)
+        except (OSError, ValueError):
+            previous = None
     if previous is None:
         collector.rows.update(local_rows)
         collector.degraded.append(reason)

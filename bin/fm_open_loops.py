@@ -154,7 +154,7 @@ def _valid_cached_record(record):
     if not record["structured"]:
         return _opt(record.get("raw"), str) and _opt(record.get("state"), str)
     since = record.get("since")
-    return (isinstance(record.get("id"), str) and META_API["valid_task_id"](record["id"])
+    return (isinstance(record.get("id"), str) and bool(record["id"])
             and isinstance(record.get("state"), str)
             and all(_opt(record.get(key), str) for key in (
                 "hold_kind", "hold_bucket", "hold_set", "hold_reason", "hold_until", "pr_url", "title"))
@@ -531,7 +531,12 @@ class Collector:
     def _consume_snapshot(self, snap, cached=False):
         if cached and not _valid_cached_snapshot_shapes(snap):
             raise ValueError("malformed cached home input")
-        direct_reports = snap["tasks"]
+        direct_reports = []
+        for t in snap["tasks"]:
+            if not isinstance(t, dict) or not META_API["valid_task_id"](t.get("id")):
+                self.degraded.append("snapshot task metadata invalid identifier")
+                continue
+            direct_reports.append(t)
         tasks = [t for t in direct_reports if t["kind"] != "secondmate"]
         records = snap["backlog"]["records"]
         backlog = [r for r in records if r.get("structured")]
@@ -1060,8 +1065,11 @@ class Collector:
         return [row for page in pages for row in (page if isinstance(page, list) else [page])]
 
     def quota_reset(self):
+        sfd = self._roots.get("state_fd")
+        if self._roots.get("state_err") or sfd is None:
+            return None
         try:
-            return int(json.loads((self.state / "gh-ratelimit.core.json").read_text())["reset"])
+            return int(json.loads(META_API["read_regular_text"]("gh-ratelimit.core.json", sfd))["reset"])
         except (OSError, ValueError, KeyError, TypeError):
             return None
 
@@ -1359,6 +1367,8 @@ class Collector:
                                                 self.decision_source, status.stem, decision["identity"]))
 
     def board_answer_rows(self):
+        if self._roots.get("state_err") or self._roots.get("state_fd") is None:
+            return
         inbox = self.state / "procevent-inbox"
         try:
             results = sorted(inbox.iterdir())
