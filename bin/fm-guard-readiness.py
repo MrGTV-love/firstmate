@@ -2183,9 +2183,17 @@ def _hash_calibration_dir(calib_dir):
     return hashlib.sha256(manifest).hexdigest(), None
 
 
-def _check_repo_symlink_entry(repo_dir, norm_p, entry, forbidden_hashes):
-    """Validate tracked mode-120000 symlink stays relative inside repo without custody leakage."""
-    import posixpath
+def _check_repo_symlink_entry(
+    repo_dir, norm_p, entry, forbidden_hashes,
+    head=None, tree=None, exact_tree=None, norm_entries=None, _allow_skill_alias=True,
+):
+    """Validate tracked mode-120000 symlink enforces component-wise depth=1 containment in head^{tree}."""
+    if not head or exact_tree is None:
+        return "anti-contamination refusal: refusing symlink without pinned head/exact_tree"
+    if norm_entries is None:
+        norm_entries = {}
+        for raw_path, item in exact_tree.items():
+            norm_entries.setdefault(normalize_repo_path(raw_path), []).append(item)
     _, obj_type, oid, orig_path = entry
     if obj_type != "blob":
         return f"anti-contamination refusal: symlink {orig_path} is not a git blob (type={obj_type})"
@@ -2199,7 +2207,7 @@ def _check_repo_symlink_entry(repo_dir, norm_p, entry, forbidden_hashes):
         target_str = cat.stdout.decode("utf-8", errors="strict")
     except UnicodeError:
         return f"anti-contamination refusal: non-UTF8 symlink target at {norm_p}"
-    if not target_str or "\x00" in target_str or "\n" in target_str:
+    if not target_str or any(ord(ch) < 32 or ord(ch) == 127 for ch in target_str):
         return f"anti-contamination refusal: invalid empty or control symlink target at {norm_p}"
     target_norm = target_str.replace("\\", "/")
     if target_norm.startswith("/"):
@@ -2207,9 +2215,105 @@ def _check_repo_symlink_entry(repo_dir, norm_p, entry, forbidden_hashes):
     low_target = target_norm.lower()
     if "config/eval-custody" in low_target or "eval-custody/" in low_target or "eval-custody" in low_target:
         return f"anti-contamination refusal: custody symlink target committed at {norm_p}"
-    resolved = posixpath.normpath(posixpath.join(posixpath.dirname(norm_p), target_norm))
-    if resolved == ".." or resolved.startswith("../") or posixpath.isabs(resolved):
-        return f"anti-contamination refusal: symlink {norm_p} -> {target_str!r} escapes repository root"
+    if "\\" in target_str:
+        return f"anti-contamination refusal: backslash symlink target forbidden at {norm_p}: {target_str!r}"
+
+    orig_parts = orig_path.split("/")
+    if any(part in ("", ".", "..") for part in orig_parts):
+        return f"anti-contamination refusal: invalid repository path {orig_path!r}"
+
+    def _verify_dir_prefix(seg_path):
+        norm_seg = normalize_repo_path(seg_path)
+        seg_entry = exact_tree.get(seg_path)
+        has_non_dir_collision = any(item[0] != "040000" for item in norm_entries.get(norm_seg, ()))
+        if (seg_entry is not None and seg_entry[0] != "040000") or has_non_dir_collision:
+            return f"anti-contamination refusal: symlink {orig_path} -> {target_str!r} traverses non-directory ancestor {seg_path!r}"
+        if seg_entry is None:
+            return f"anti-contamination refusal: dangling symlink {orig_path} -> {target_str!r} (missing {seg_path!r})"
+        return None
+
+    for i in range(1, len(orig_parts)):
+        anc_err = _verify_dir_prefix("/".join(orig_parts[:i]))
+        if anc_err:
+            return anc_err
+
+    cur_parts = list(orig_parts[:-1])
+    raw_segs = target_str.split("/")
+    for idx, seg in enumerate(raw_segs):
+        is_last = idx == len(raw_segs) - 1
+        if seg == "":
+            return f"anti-contamination refusal: invalid empty path segment in symlink {orig_path} -> {target_str!r}"
+        if seg == ".":
+            continue
+        if seg == "..":
+            if not cur_parts:
+                return f"anti-contamination refusal: symlink {norm_p} -> {target_str!r} escapes repository root"
+            cur_parts.pop()
+            continue
+        cur_parts.append(seg)
+        if not is_last:
+            step_err = _verify_dir_prefix("/".join(cur_parts))
+            if step_err:
+                return step_err
+    if not cur_parts:
+        return f"anti-contamination refusal: symlink {orig_path} -> {target_str!r} targets repository root '.'"
+
+    resolved_exact = "/".join(cur_parts)
+    target_entry = exact_tree.get(resolved_exact)
+    if target_entry is None:
+        return f"anti-contamination refusal: dangling symlink {orig_path} -> {target_str!r} (missing {resolved_exact!r})"
+    norm_target = normalize_repo_path(resolved_exact)
+    if len({item[3] for item in norm_entries.get(norm_target, ())}) > 1:
+        return f"anti-contamination refusal: ambiguous normalized symlink collision for {orig_path} -> {resolved_exact!r}"
+    t_mode, t_type, _, _ = target_entry
+    if t_mode == "120000":
+        return f"anti-contamination refusal: chained symlink target {orig_path} -> {resolved_exact!r} (mode 120000)"
+    if t_mode in ("100644", "100755"):
+        if t_type != "blob":
+            return f"anti-contamination refusal: unsupported target mode {t_mode} ({t_type}) for {orig_path} -> {resolved_exact!r}"
+        return None
+    if t_mode != "040000":
+        return f"anti-contamination refusal: unsupported target mode {t_mode} ({t_type}) for {orig_path} -> {resolved_exact!r}"
+
+    prefix = resolved_exact + "/"
+    dir_children = [(p, item) for p, item in sorted(exact_tree.items()) if p.startswith(prefix)]
+    if not dir_children:
+        return f"anti-contamination refusal: symlink target dir {resolved_exact!r} is empty for {orig_path}"
+    is_canonical_skill_alias = (
+        _allow_skill_alias
+        and orig_path == ".claude/skills"
+        and norm_p == ".claude/skills"
+        and resolved_exact == ".agents/skills"
+    )
+    for child_path, child_entry in dir_children:
+        c_mode, c_type, _, _ = child_entry
+        if c_mode == "040000":
+            continue
+        if c_mode == "120000":
+            if not is_canonical_skill_alias:
+                return (
+                    f"anti-contamination refusal: symlink target dir {resolved_exact!r} "
+                    f"contains nested symlink {child_path!r} for {orig_path}"
+                )
+            child_norm = normalize_repo_path(child_path)
+            if len({item[3] for item in norm_entries.get(child_norm, ())}) > 1:
+                return f"anti-contamination refusal: ambiguous normalized symlink collision at {child_path}"
+            child_err = _check_repo_symlink_entry(
+                repo_dir, child_norm, child_entry, forbidden_hashes,
+                head=head, tree=tree, exact_tree=exact_tree, norm_entries=norm_entries,
+                _allow_skill_alias=False,
+            )
+            if child_err:
+                return (
+                    f"anti-contamination refusal: symlink {orig_path} -> {resolved_exact!r} "
+                    f"violates canonical skill-root alias closure ({child_path}): {child_err}"
+                )
+            continue
+        if c_mode not in ("100644", "100755") or c_type != "blob":
+            return (
+                f"anti-contamination refusal: unsupported target mode {c_mode} ({c_type}) "
+                f"in {resolved_exact!r} at {child_path!r} for {orig_path}"
+            )
     return None
 
 
@@ -2237,7 +2341,10 @@ def _load_eval_custody(custody_root, eval_id, repo_dir, record_dir, head):
             return None, f"eval custody missing {fp}: {exc}"
         if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode) or st.st_nlink > 1:
             return None, f"eval custody file {fp} must be a single-link regular non-symlink file"
-        raw, _ = read_regular_file(fp)
+        try:
+            raw, _ = read_regular_file(fp)
+        except OSError as exc:
+            return None, f"eval custody file unreadable {fp}: {exc}"
         digests[key] = hashlib.sha256(raw).hexdigest()
         raws[key] = raw
     calib_sha, calib_err = _hash_calibration_dir(cdir / "calibration")
@@ -2246,21 +2353,75 @@ def _load_eval_custody(custody_root, eval_id, repo_dir, record_dir, head):
     digests["calibration_digest"] = calib_sha
     forbidden_hashes = {digests["held_out_digest"], digests["answer_key_sha256"], digests["rubric_sha256"]}
 
-    tree, terr = _iter_repo_tree(repo_dir, head)
+    hd_res = git_run(repo_dir, "rev-parse", "--verify", f"{head}^{{commit}}")
+    resolved_head = hd_res.stdout.strip()
+    if hd_res.returncode != 0 or not COMMIT_SHA_RE.match(resolved_head):
+        err = hd_res.stderr.strip()
+        return None, f"cannot resolve head commit {head!r} for eval custody check: {err or f'exit {hd_res.returncode}'}"
+
+    tree, terr = _iter_repo_tree(repo_dir, resolved_head)
     if terr:
         return None, terr
-    for norm_p, entry in tree.items():
+    ls_t = git_run_bytes(repo_dir, "--literal-pathspecs", "ls-tree", "-r", "-t", "-z", resolved_head)
+    if ls_t.returncode != 0:
+        err = ls_t.stderr.decode("utf-8", errors="replace").strip()
+        return None, f"git ls-tree failed for {resolved_head}: {err or f'exit {ls_t.returncode}'}"
+    exact_tree = {}
+    norm_entries = {}
+    for raw_rec in ls_t.stdout.split(b"\x00"):
+        if not raw_rec:
+            continue
+        head_part, sep, raw_path_b = raw_rec.partition(b"\t")
+        if not sep:
+            return None, f"malformed ls-tree entry at {resolved_head}"
+        parts = head_part.decode("ascii", errors="replace").split(" ")
+        if len(parts) != 3:
+            return None, f"malformed ls-tree metadata at {resolved_head}"
+        mode, obj_type, oid = parts
+        try:
+            orig_path = raw_path_b.decode("utf-8", errors="strict")
+        except UnicodeError:
+            return None, f"anti-contamination refusal: non-UTF8 repository path at {resolved_head}"
+        if not orig_path:
+            return None, f"malformed ls-tree path at {resolved_head}"
+        entry = (mode, obj_type, oid, orig_path)
+        if orig_path in exact_tree:
+            return None, f"anti-contamination refusal: duplicate repository path at {orig_path}"
+        exact_tree[orig_path] = entry
+        norm_entries.setdefault(normalize_repo_path(orig_path), []).append(entry)
+
+    # Pass 1: custody path prefixes and all mode-120000 symlinks, driven strictly by exact_tree.
+    for orig_path, item in sorted(exact_tree.items()):
+        norm_p = normalize_repo_path(orig_path)
         if "config/eval-custody" in norm_p or "eval-custody/" in norm_p:
             return None, f"anti-contamination refusal: custody path committed in repo at {norm_p}"
-        if entry[0] == "120000":
-            serr = _check_repo_symlink_entry(repo_dir, norm_p, entry, forbidden_hashes)
+        if item[0] == "120000":
+            if len({e[3] for e in norm_entries.get(norm_p, ())}) > 1:
+                return None, f"anti-contamination refusal: ambiguous normalized symlink collision at {orig_path}"
+            serr = _check_repo_symlink_entry(
+                repo_dir, norm_p, item, forbidden_hashes,
+                head=resolved_head, tree=tree, exact_tree=exact_tree, norm_entries=norm_entries,
+            )
             if serr:
                 return None, serr
+
+    # Pass 2: all non-120000, non-040000 entries via _read_blob_from_entry (preserves 160000 & missing checks).
+    blob_digests = {}
+    for orig_path, item in sorted(exact_tree.items()):
+        mode, obj_type, oid, _ = item
+        if mode in ("120000", "040000"):
             continue
-        blob, berr = _read_blob_from_entry(repo_dir, head, entry)
-        if berr:
-            return None, berr
-        if hashlib.sha256(blob).hexdigest() in forbidden_hashes:
+        norm_p = normalize_repo_path(orig_path)
+        if obj_type == "blob" and oid in blob_digests:
+            digest = blob_digests[oid]
+        else:
+            blob, berr = _read_blob_from_entry(repo_dir, resolved_head, item)
+            if berr:
+                return None, berr
+            digest = hashlib.sha256(blob).hexdigest()
+            if obj_type == "blob":
+                blob_digests[oid] = digest
+        if digest in forbidden_hashes:
             return None, f"anti-contamination refusal: custody file contents committed at {norm_p}"
     for item in Path(record_dir).iterdir():
         if os.path.lexists(str(item)) and not item.is_dir():
