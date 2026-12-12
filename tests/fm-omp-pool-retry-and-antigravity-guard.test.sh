@@ -925,8 +925,11 @@ _, _, _, calls = run_cli(sdir / "g2_srow.py", {}, pr_args, "pass")
 assert len(calls[0]["cred_rows"]) == 2, f"RC-G2-S-stage-single-row {calls}"
 
 load_pool_mut("g2_senv", '    return agent_dir, {"PI_CODING_AGENT_DIR": str(agent_dir)}', '    return agent_dir, {}')
-(home_g2 / ".omp/profiles/leaked/agent").mkdir(parents=True, exist_ok=True)
-shutil.copy2(db_ok, home_g2 / ".omp/profiles/leaked/agent/agent.db")
+leaked_ag = home_g2 / ".omp/profiles/leaked/agent"
+leaked_ag.mkdir(parents=True, exist_ok=True)
+for sfx in ("", "-wal", "-shm"):
+    if os.path.exists(str(db_ok) + sfx):
+        shutil.copy2(str(db_ok) + sfx, str(leaked_ag / ("agent.db" + sfx)))
 _, _, _, calls = run_cli(sdir / "g2_senv.py", {"OMP_PROFILE": "leaked"}, pr_args, "pass")
 assert calls and calls[0]["agent_dir"] == "", f"RC-G2-S-stage-env-isolation {calls}"
 
