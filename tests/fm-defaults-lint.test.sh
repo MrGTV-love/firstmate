@@ -530,11 +530,19 @@ test_every_sensitive_word_of_the_old_list_is_still_judged() {
     lint "$repo"
     expect_owner_message "standalone $name"
   done
-  for name in WORKER_LOCK_HELD SLOT_DEFAULT FM_JEV_ATTEMPT_CAPTURE; do
-    shell_limit "$repo" "" "$name=3"
+  # Names whose only listed word is a qualifier are not judged, as on origin/main, with or without a note.
+  for name in WORKER_LOCK_HELD SLOT_DEFAULT FM_JEV_ATTEMPT_CAPTURE FM_JOB_COOLDOWN FM_CACHE_SIZE FM_X_AGE FM_X_COUNT; do
+    for with_note in "" "$(note 3)"; do
+      shell_limit "$repo" "$with_note" "$name=3"
+      lint "$repo"
+      [ "$RC" -eq 0 ] || fail "$name is not judged, as on origin/main: $OUT"
+      case "$OUT" in *"checked=0 "*) ;; *) fail "$name must not be judged: $OUT" ;; esac
+    done
+  done
+  for name in FM_X_COOLDOWN_SECS FM_X_AGE_SECS; do
+    shell_limit "$repo" "$(note 3)" "$name=3"
     lint "$repo"
-    [ "$RC" -eq 0 ] || fail "$name names no default: $OUT"
-    case "$OUT" in *"checked=0 "*) ;; *) fail "$name must not be judged: $OUT" ;; esac
+    expect_owner_message "$name, judged through its unit"
   done
   pass "every word origin/main judged is still judged, alone and in its plural, and standalone retry, slot and in-flight counts stay with the owner"
 }
