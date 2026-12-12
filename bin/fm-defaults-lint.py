@@ -101,8 +101,10 @@ NAME_WORDS = {
     **dict.fromkeys(("TIMEOUT", "DEADLINE"), "time"),
     **dict.fromkeys(("SECS", "SECONDS", "MINUTES"), "unit"),
     **dict.fromkeys((
-        "S", "SEC", "SECOND", "MS", "MSEC", "MSECS", "MILLIS", "MILLISECONDS", "MINS", "MINUTE",
-        "HOUR", "HOURS", "DAY", "DAYS", "DEFAULT",
+        "S", "SEC", "SECOND", "MS", "MSEC", "MSECS", "MILLIS", "MILLISECOND", "MILLISECONDS",
+        "US", "USEC", "USECS", "MICROS", "MICROSECOND", "MICROSECONDS",
+        "NS", "NSEC", "NSECS", "NANOS", "NANOSECOND", "NANOSECONDS",
+        "MINS", "MINUTE", "HOUR", "HOURS", "DAY", "DAYS", "WEEK", "WEEKS", "DEFAULT",
     ), "trailer"),
     **dict.fromkeys((
         "MAX", "MAXIMUM", "MIN", "MINIMUM", "LIMIT", "CAP", "CEILING", "FLOOR", "RETRY", "ATTEMPTS",

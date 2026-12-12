@@ -472,14 +472,23 @@ test_names_are_read_word_by_word_from_one_vocabulary() {
   # The head declares the number: a time limit's name ends in TIMEOUT or DEADLINE,
   # a unit or DEFAULT may follow, and a word before the head names what is bounded.
   for assignment in 'HTTP_CONNECT_TIMEOUT=12' 'FM_MINING_TIMEOUT=12' 'JOB_TIMEOUT_MINS=12' 'READ_TIMEOUT_MS=12' \
-    'FM_X_TIMEOUT_SECS_DEFAULT=12' 'FM_X_DEADLINE_HOURS=12'; do
+    'FM_X_TIMEOUT_SECS_DEFAULT=12' 'FM_X_DEADLINE_HOURS=12' 'HTTP_TIMEOUT_MICROSECONDS=12' 'HTTP_TIMEOUT_NS=12' \
+    'FM_X_DEADLINE_WEEKS=12'; do
     shell_limit "$repo" "$(note 12)" "$assignment"
     lint "$repo"
     [ "$RC" -eq 0 ] || fail "$assignment declares a time limit and must pass measured: $OUT"
   done
-  shell_limit "$repo" "" "FM_MINING_TIMEOUT=12"
-  lint "$repo"
-  expect_measure_message "an unmeasured FM_MINING_TIMEOUT" "it has no measurement"
+  for assignment in 'FM_MINING_TIMEOUT=12' 'HTTP_TIMEOUT_MICROSECONDS=12'; do
+    shell_limit "$repo" "" "$assignment"
+    lint "$repo"
+    expect_measure_message "an unmeasured $assignment" "it has no measurement"
+  done
+  # Qualifier words keep a TIMEOUT name with the owner, as owner words do.
+  for assignment in 'FM_POLL_TIMEOUT=12' 'WORKER_TIMEOUT=12' 'FM_GRACE_TIMEOUT_SECS=12'; do
+    shell_limit "$repo" "$(note 12)" "$assignment"
+    lint "$repo"
+    expect_owner_message "$assignment with a measurement"
+  done
   # Any other last word, listed or not, means something else, and the refusal says how
   # to declare a time limit; a plural owner word before the head stays with the owner.
   for assignment in 'HTTP_TIMEOUT_CONNECT=12' 'HTTP_TIMEOUT_RECONNECTS=3' 'REQUEST_TIMEOUT_BACKOFFS=3' \
@@ -503,7 +512,7 @@ test_names_are_read_word_by_word_from_one_vocabulary() {
   shell_limit "$repo" "$(note 12)" "FM_TIMEOUT_SLOT=12"
   lint "$repo"
   expect_owner_message "FM_TIMEOUT_SLOT with a measurement"
-  pass "only a TIMEOUT or DEADLINE head declares a time limit: CONNECT_TIMEOUT, MINING_TIMEOUT, MINUTES, MINS and MS pass, any other last word, MIN and plural owner words stay with the owner"
+  pass "only a TIMEOUT or DEADLINE head declares a time limit: CONNECT_TIMEOUT, MINING_TIMEOUT and every listed unit (MINS, MS, MICROSECONDS, NS, WEEKS) pass, any other last word, MIN, qualifier and plural owner words stay with the owner"
 }
 
 test_a_note_belongs_to_its_own_declaration() {
