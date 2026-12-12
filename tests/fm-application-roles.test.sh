@@ -136,15 +136,17 @@ attention[0]:
     a, b = panel['second']['model'], 'gemini-8-carbon-xhigh'
     catalog('agy',b,a,'gemini-7-carbon-xhigh')
     alternatives = {'requirements':{'judge':dict(specs['second'],tiers=['neon','carbon'])}}
-    def compete(p, q, winner, remaining=50):
-        bounds = [(a,p,remaining),(b,q,60)]
-        extra = ''.join(f'  agy,default,model:{m},{r},{s},through_reset,established,weekly,later\n'
-                        for m,s,r in bounds)
-        quota.write_text(toon.replace('quota[3]', 'quota[5]').replace('exhaustion',extra+'exhaustion'))
+    def compete(p, q, winner, remaining=50, product=None):
+        bounds = [('model:'+a,p,remaining),('model:'+b,q,60)]
+        if product is not None:
+            bounds.append(('product:'+b,product,60))
+        extra = ''.join(f'  agy,default,{scope},{r},{s},through_reset,established,weekly,later\n'
+                        for scope,s,r in bounds)
+        quota.write_text(toon.replace('quota[3]', f'quota[{3+len(bounds)}]').replace('exhaustion',extra+'exhaustion'))
         if not winner:
             provider['quotaSemantics']['effectiveAvailability'] = [row] + [
-                dict(row,scope='model:'+m,selection={'spendPriority':s},effectivePercentRemaining=r)
-                for m,s,r in bounds]
+                dict(row,scope=scope,selection={'spendPriority':s},effectivePercentRemaining=r)
+                for scope,s,r in bounds]
             fallback()
             check(alternatives,'no unique eligible')
             assert (home/'calls').read_text().splitlines()[-2:] == ['default','--json']
@@ -159,6 +161,8 @@ attention[0]:
     compete(1,2,b)
     compete(2,1,b,remaining=0)
     compete(1,1,None)
+    compete(2,3,None,product=4)
+    compete(2,3,b,product=3)
     quota.write_text(toon)
     catalog('agy','gemini-8-neon-xhigh','gemini-8.0-neon-xhigh','gemini-8-0-neon-xhigh')
     check(request,'ambiguous current')

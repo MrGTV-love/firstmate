@@ -215,13 +215,13 @@ def selection(candidates):
     viable = [c for c in candidates if "capacity" in c]
     if len(viable) == 1:
         return viable[0]
-    if not viable or not all(c["capacity"].get("named") for c in viable):
+    # An unresolved window is not a veto. Dropping an incomparable contender
+    # would turn missing or contradictory evidence into a win for its peer.
+    if not viable or any(not c["capacity"].get("named") or not number(c["capacity"]["spendPriority"])
+                         for c in viable):
         return None
-    ranked = [c for c in viable if number(c["capacity"]["spendPriority"])]
-    if not ranked:
-        return None
-    best = max(c["capacity"]["spendPriority"] for c in ranked)
-    winners = [c for c in ranked if c["capacity"]["spendPriority"] == best]
+    best = max(c["capacity"]["spendPriority"] for c in viable)
+    winners = [c for c in viable if c["capacity"]["spendPriority"] == best]
     return winners[0] if len(winners) == 1 else None
 
 
