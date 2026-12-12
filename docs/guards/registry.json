@@ -8459,7 +8459,7 @@
       "trigger": "application role selection, catalog or capacity evidence is missing, invalid or ineligible",
       "decision": "deny",
       "fail_direction": "closed",
-      "remedy": "correct the reported role requirement, catalog or quota problem and rerun the original application command for fresh automatic selection",
+      "remedy": "correct the reported requirement, catalog or quota problem and rerun the original command; bin/fm-application-roles.py --help describes the automatic handoff",
       "budget": 1,
       "budget_reason": "one admission for the pending role set before any model launch",
       "telemetry": "application-role-intake diagnostic on stderr and per-run evidence on success",
