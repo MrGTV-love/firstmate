@@ -354,9 +354,14 @@ git(repo, "update-ref", "refs/fm/custody/orphan-open-pr/tip", open_sha)
 git(repo, "update-ref", "refs/fm/custody/orphan-extra-pr/tip", git(repo, "rev-parse", "HEAD"))
 git(repo, "update-ref", "refs/fm/custody/orphan-missing-head/tip", open_sha)
 git(repo, "update-ref", "refs/fm/custody/orphan-merged-pr/tip", open_sha)
-git(repo, "update-ref", "refs/fm/anchor/orphan-unmig-aabbccdd", open_sha)
-git(repo, "update-ref", "refs/fm/anchor/active-11223344", open_sha)
+short_open = open_sha[:8]
+bad_hex = "deadbeef" if not open_sha.startswith("deadbeef") else "cafebabe"
+git(repo, "update-ref", f"refs/fm/anchor/orphan-unmig-{short_open}", open_sha)
+git(repo, "update-ref", f"refs/fm/anchor/active-{short_open}", open_sha)
 git(repo, "update-ref", "refs/heads/archive/orphan-arch-submitted-deadbeef", open_sha)
+git(repo, "update-ref", "refs/heads/archive/foo-r2-submitted-deadbeef", open_sha)
+git(repo, "update-ref", f"refs/fm/anchor/foo-r2-{short_open}", open_sha)
+git(repo, "update-ref", f"refs/fm/anchor/foo-hex-{bad_hex}", open_sha)
 git(repo, "update-ref", "refs/fm/custody/cap-held-ship/tip", open_sha)
 git(repo, "checkout", "-q", "feature-x")
 git(repo, "pack-refs", "--all")
@@ -381,6 +386,8 @@ db.write_text(json.dumps({
     f"- [ ] orphan-merged-pr - Merged PR {PR_BASE}13 (repo: demo) (kind: ship) (since {iso(hours(2))})\n"
     f"- [ ] orphan-unmig - Anchor unmig (repo: demo) (kind: ship) (since {iso(hours(2))})\n"
     f"- [ ] orphan-arch - Archive ref (repo: demo) (kind: ship) (since {iso(hours(2))})\n"
+    f"- [ ] foo - Prefix sibling orphan (repo: demo) (kind: ship) (since {iso(hours(2))})\n"
+    f"- [ ] foo-hex - Mismatched anchor hex (repo: demo) (kind: ship) (since {iso(hours(2))})\n"
     f"- [ ] cap-held-ship - Held ship (repo: demo) (kind: ship) (hold: decide) (hold-kind: captain) (since {iso(hours(2))})\n  Captain hold set: {iso(hours(2))}\n"
     "\n## Queued\n\n## Done\n"
 )
@@ -397,8 +404,9 @@ bassert(cats.get("orphan-extra-pr") == {"orphan_in_flight", "unlanded_commit"} a
 mhead_ev = next(r["evidence"] for r in rep["rows"] if r["subject"] == "orphan-missing-head" and r["category"] == "unlanded_commit")
 bassert("not in this copy" in mhead_ev, mhead_ev)
 bassert(cats.get("orphan-unmig") == {"orphan_in_flight", "unlanded_commit"} and cats.get("orphan-arch") == {"orphan_in_flight", "unlanded_commit"}, cats)
+bassert(cats.get("foo") == {"orphan_in_flight"} and cats.get("foo-hex") == {"orphan_in_flight"}, cats)
 bassert(cats.get("cap-held-ship:captain-hold") == {"unanswered_question"} and cats.get("cap-held-ship") == {"unlanded_commit"}, cats)
-bassert(git(repo, "rev-parse", "refs/fm/anchor/active-11223344") == open_sha, "active anchor mutated")
+bassert(git(repo, "rev-parse", f"refs/fm/anchor/active-{short_open}") == open_sha, "active anchor mutated")
 bassert(subprocess.run(["git", "-C", str(repo), "config", "--get", "fm.custodyMigrated"], capture_output=True).returncode != 0, "custodyMigrated mutated")
 
 sg_u = world / "sg_union"
@@ -443,9 +451,12 @@ git(repo, "worktree", "add", "-q", "-b", "fm/sibling-b", wt_sib, "main")
 (wt_sib / "sib.txt").write_text("SIBLING_ONLY_COMMIT\n"); git(wt_sib, "add", "sib.txt"); git(wt_sib, "commit", "-q", "-m", "SIBLING_ONLY_COMMIT")
 
 (home / "projects/symrepo").symlink_to(outside)
+lfs_repo = mk_clean_git(home / "projects/lfs", "https://github.com/owner/lfs.git")
+with open(lfs_repo / ".git/config", "a") as fh:
+    fh.write('[core]\n\thooksPath = .husky\n[filter "lfs"]\n\tclean = git-lfs clean -- %f\n')
 bad_cfg = mk_clean_git(home / "projects/badcfg")
 with open(bad_cfg / ".git/config", "a") as fh:
-    fh.write('[filter "evil"]\n\tclean = cat\n')
+    fh.write('[include]\n\tpath = /outside/evil.cfg\n')
 git(bad_cfg, "update-ref", "refs/fm/custody/badcfg-ship/tip", git(bad_cfg, "rev-parse", "HEAD"))
 
 mod = load_collector_mod(code)
@@ -477,7 +488,7 @@ col.snapshot_backlog_complete = True
 with mock.patch.object(subprocess, "run", side_effect=spy_run), mock.patch.object(os, "open", side_effect=spy_open):
     col.backlog_rows(); slugs = col.repo_slugs(); col.worker_rows()
 rep = col.result(); col.close()
-bassert(slugs == ["owner/healthy"] and not opened_paths and not any(str(outside) in str(c) for c in git_calls), (slugs, opened_paths, git_calls))
+bassert(slugs == ["owner/healthy", "owner/lfs"] and not opened_paths and not any(str(outside) in str(c) for c in git_calls), (slugs, opened_paths, git_calls))
 cats = by_cat(rep)
 bassert(cats.get("orphan-owned") == {"orphan_in_flight", "unlanded_commit"} and cats.get("orphan-spoof") == {"orphan_in_flight"}, cats)
 bassert(cats.get("badcfg-ship") == {"orphan_in_flight"} and cats.get("poisoned-proj") == {"orphan_in_flight"} and rep["complete"] is False, (cats, rep))
@@ -866,10 +877,12 @@ b_recs = snap["backlog"]["records"] + [
     dict(id="../escape", structured=True, state="in_flight", kind="ship", since=iso(hours(1))),
     dict(id="sublink/sub", structured=True, state="in_flight", kind="ship", since=iso(hours(1))),
     dict(id="nul\x00id", structured=True, state="in_flight", kind="ship", since=iso(hours(1))),
+    dict(id="sur\ud800bad", structured=True, state="in_flight", kind="ship", since=iso(hours(1))),
+    dict(id="sibling-after-sur", structured=True, state="in_flight", kind="ship", since=iso(hours(1))),
 ]
 (home / "state/.home-input.json").write_text(json.dumps(dict(snap, generated_epoch=now, backlog=dict(snap["backlog"], records=b_recs))))
 hbB = json.loads(run([code / "bin/fm-open-loops.sh", "--heartbeat", "--json"], env).stdout)
-bassert(hbB["home_input_source"] == "cached" and hbB["complete"] is False and by_cat(hbB).get("sublink/sub") == {"orphan_in_flight"} and "healthy-sib" in by_cat(hbB), hbB)
+bassert(hbB["home_input_source"] == "cached" and hbB["complete"] is False and by_cat(hbB).get("sublink/sub") == {"orphan_in_flight"} and by_cat(hbB).get("sur\ud800bad") == {"orphan_in_flight"} and by_cat(hbB).get("sibling-after-sur") == {"orphan_in_flight"} and "healthy-sib" in by_cat(hbB), hbB)
 
 (home / "state/a\\b.meta").write_text("kind=ship\nspawn_gen=bs\n")
 bassert(not mod._valid_cached_task(dict(snap["tasks"][0], id="a\\b")), "cached a\\b task must fail valid_task_id")
@@ -915,7 +928,7 @@ bassert(run([code / "bin/fm-open-loops.sh", "--json"], env).returncode == 1, "un
 (home / "config/open-loops.json").unlink()
 
 standalone = world / "standalone-bin"; standalone.mkdir()
-for fn in ("fm-open-loops.sh", "fm_open_loops.py", "fm_open_loops_meta.py", "fm-duration.py", "fm-gh-rest.sh"):
+for fn in ("fm-open-loops.sh", "fm_open_loops.py", "fm_open_loops_meta.py", "fm_open_loops_custody.py", "fm_open_loops_git.py", "fm-duration.py", "fm-gh-rest.sh"):
     shutil.copy2(root / "bin" / fn, standalone / fn)
     (standalone / fn).chmod(0o755)
 snap_payload = run([code / "bin/fm-fleet-snapshot.sh", "--home-input"], env).stdout

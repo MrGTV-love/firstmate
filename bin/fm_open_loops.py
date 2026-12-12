@@ -495,7 +495,7 @@ class Collector:
     def add(self, category, subject, action, since=None, owner="firstmate", evidence="", informational=False,
             source=None, opening=None, consumer_task=None):
         """An informational row is visible context, never an obligation: it is not overdue at any age."""
-        identity = hashlib.sha256(f"{self.home}\0{category}\0{subject}".encode()).hexdigest()[:24]
+        identity = hashlib.sha256(f"{self.home}\0{category}\0{subject}".encode("utf-8", "surrogatepass")).hexdigest()[:24]
         age = None if since is None or since > self.now else self.now - since
         limit = self.ages[category]
         row = dict(id=identity, category=category, subject=str(subject), owner=owner,
