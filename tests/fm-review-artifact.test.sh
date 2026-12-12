@@ -288,4 +288,47 @@ run DOD-ART-r2 "$CASE/report-one.txt" "$CASE/clear.out" "$CASE/clear.err" --roun
 grep -q '^reused: ' "$CASE/clear.out" || fail "cleared ruling must allow reuse of the fresh grade"
 [ "$(launches)" = "9" ] || fail "cleared ruling must not relaunch"
 
+# 10. Single-pack review preflight verifies all required pack inputs atomically and deduplicates identical (head, contract_sha256) sessions.
+python3 - "$ROOT/bin/fm_review_artifact.py" "$CASE/pack-check" <<'PY' || fail "single-pack review preflight check failed"
+import importlib.util, sys
+from pathlib import Path
+
+spec = importlib.util.spec_from_file_location("fm_review_artifact", sys.argv[1])
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+
+pack = Path(sys.argv[2])
+pack.mkdir(parents=True, exist_ok=True)
+err = mod.verify_pack_inputs_atomic(pack)
+assert err and "pr.diff" in err and "contract.md" in err, f"expected missing pack inputs error, got {err!r}"
+for name in mod.PACK_REQUIRED_FILES:
+    (pack / name).write_text("non-empty content\n", encoding="utf-8")
+assert mod.verify_pack_inputs_atomic(pack) is None, "complete pack should pass atomic preflight"
+(pack / "pr.diff").write_text("   \n", encoding="utf-8")
+err2 = mod.verify_pack_inputs_atomic(pack)
+assert err2 and "pr.diff" in err2, f"whitespace-only pr.diff should fail preflight, got {err2!r}"
+
+class FakeSide:
+    def __init__(self, attempts):
+        self._head = {"attempts": attempts}
+    def head(self, sha):
+        return self._head
+
+sha = "a" * 40
+csha = "b" * 64
+assert mod.has_identical_session_or_verdict(FakeSide({}), sha, csha, "m1", "") is None
+assert mod.has_identical_session_or_verdict(
+    FakeSide({"m1": {"state": "requested", "contract_sha256": csha}}), sha, csha, "m2", ""
+) is not None, "in-flight review must suppress duplicate launch"
+assert mod.has_identical_session_or_verdict(
+    FakeSide({"m1": {"state": "recorded", "contract_sha256": csha}}), sha, csha, "m1", ""
+) is not None, "identical (head, contract_sha256) recorded verdict must suppress duplicate launch"
+assert mod.has_identical_session_or_verdict(
+    FakeSide({"m1": {"state": "recorded", "contract_sha256": csha}}), sha, csha, "m1", "missing protected class"
+) is None, "explicit protected-class reask must still be allowed"
+assert mod.has_identical_session_or_verdict(
+    FakeSide({"m1": {"state": "recorded", "contract_sha256": "c" * 64}}), sha, csha, "m1", ""
+) is None, "changed contract_sha256 must not be suppressed"
+PY
+
 pass "D3 artifact staging, single-flight reuse, invalidation and interruption recovery verified"

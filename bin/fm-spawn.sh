@@ -1323,6 +1323,9 @@ RECONCILED_SOURCE=
 RECONCILED_SOURCE_COUNT=0
 CAPTAIN_MODEL_PIN=
 CAPTAIN_MODEL_PIN_SET=0
+DOD_APPROVED_BY=
+DOD_ID_ARG=
+DOD_SUPERSEDES_ID=
 TRACEPARENT_SET=0
 RELAUNCH=0
 RECONCILE_ONLY=0
@@ -1420,6 +1423,9 @@ for a in "$@"; do
     dispatch-rule) DISPATCH_RULE=$a ;;
     dispatch-route) DISPATCH_ROUTE=$a ;;
     dispatch-override) DISPATCH_OVERRIDE=$a ;;
+    approved-by) DOD_APPROVED_BY=$a ;;
+    dod-id) DOD_ID_ARG=$a ;;
+    supersedes-dod-id) DOD_SUPERSEDES_ID=$a ;;
     *)
       echo "error: internal parser state for --$want_value" >&2
       exit 1
@@ -1537,6 +1543,12 @@ for a in "$@"; do
   --dispatch-route=*) DISPATCH_ROUTE=${a#--dispatch-route=} ;;
   --dispatch-override) want_value="dispatch-override" ;;
   --dispatch-override=*) DISPATCH_OVERRIDE=${a#--dispatch-override=} ;;
+  --approved-by) want_value="approved-by" ;;
+  --approved-by=*) DOD_APPROVED_BY=${a#--approved-by=} ;;
+  --dod-id) want_value="dod-id" ;;
+  --dod-id=*) DOD_ID_ARG=${a#--dod-id=} ;;
+  --supersedes-dod-id) want_value="supersedes-dod-id" ;;
+  --supersedes-dod-id=*) DOD_SUPERSEDES_ID=${a#--supersedes-dod-id=} ;;
   *) POS+=("$a") ;;
   esac
 done
@@ -4660,13 +4672,14 @@ EOF
   fi
 }
 
-# Bind a ship or scout dispatch to the adoption intake already registered.
-# bin/fm-spawn.sh never registers a contract: the adopter records it through
-# bin/fm-dod-registry.py register (bin/fm_dod_intake.py validates that intake),
-# and this verdict only resolves that current registration by task, stage and
-# digest. A missing, superseded, unrelated, drifted or unadopted reference
-# therefore refuses before any worker or endpoint exists. Prints the verified id
-# in CONTRACT_DOD_ID; a relaunch passes its pinned id so a superseded pin refuses.
+# Bind a ship or scout dispatch to the current adoption for its task, stage and
+# digest. When no current registration exists yet on a fresh spawn and valid
+# adoption authority is present (--approved-by or an unfenced Approved-By line
+# in ## Contract Review), fm_dod_ensure_adopted registers it atomically via
+# bin/fm-dod-registry.py before binding. A missing, unresolved, superseded,
+# drifted, or design-only reference without implementation authority refuses
+# before any worker or endpoint exists. Prints the verified id in
+# CONTRACT_DOD_ID; a relaunch passes its pinned id so a superseded pin refuses.
 spawn_verify_dod_hash() {  # <task-id> <contract-file> <expected-sha256> <stage> [<pinned-dod-id>] [<repo-root>]
   local tid=$1 cfile=$2 expected=$3 stage=$4 pinned=${5:-} repo_root=${6:-} actual out rc=0 repo_name bound_sha
   if [ ! -f "$cfile" ] || [ -L "$cfile" ]; then
@@ -4683,10 +4696,12 @@ spawn_verify_dod_hash() {  # <task-id> <contract-file> <expected-sha256> <stage>
     return 1
   fi
   repo_name=$(basename "${repo_root:-unknown}")
-  out=$(fm_dod_resume_current "$tid" "$stage" "$pinned" "$actual" "" "$FM_HOME" "$STATE" "$DATA" "$CONFIG") || rc=$?
-  if [ "$rc" -ne 0 ]; then
-    printf 'error: task %s: no current adopted registration matches this contract at stage %s (sha %s); adopt it before dispatch with bin/fm-dod-registry.py register --task-id %s --stage %s --repo %s --approved-by <the adopter'"'"'s actual authority> --dod-id DOD-%s-r<N> --contract %s, then retry\n' \
+  out=$(fm_dod_ensure_adopted "$tid" "$stage" "$cfile" "$actual" "$repo_name" "$pinned" "$DOD_APPROVED_BY" "$DOD_ID_ARG" "$DOD_SUPERSEDES_ID" "$FM_HOME" "$STATE" "$DATA" "$CONFIG") || rc=$?
+  if [ "$rc" -eq 10 ]; then
+    printf 'error: task %s: no current adopted registration matches this contract at stage %s (sha %s); adopt it before dispatch with bin/fm-dod-registry.py register --task-id %s --stage %s --repo %s --approved-by <the adopter'"'"'s actual authority> --dod-id DOD-%s-r<N> --contract %s (or pass --approved-by to fm-spawn.sh), then retry\n' \
       "$tid" "$stage" "${actual:0:12}" "$tid" "$stage" "$repo_name" "$tid" "$cfile" >&2
+    return 1
+  elif [ "$rc" -ne 0 ]; then
     return 1
   fi
   IFS=$'\x1f' read -r CONTRACT_DOD_ID bound_sha _ DOD_STAGE DOD_REPO <<EOF

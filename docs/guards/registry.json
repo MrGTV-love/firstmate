@@ -6434,6 +6434,22 @@
         {
           "file": "bin/fm-promote.sh",
           "match": "promotion of $ID refused: could not publish implementation contract"
+        },
+        {
+          "file": "bin/fm-dod-lib.sh",
+          "match": "register refused for task {tid} at stage {stage}"
+        },
+        {
+          "file": "bin/fm-dod-lib.sh",
+          "match": "error: task {tid}: atomic DoD registration refused: {detail}"
+        },
+        {
+          "file": "bin/fm-promote.sh",
+          "match": "promotion of $ID refused: implementation contract missing or symlink at $cand_contract"
+        },
+        {
+          "file": "bin/fm-promote.sh",
+          "match": "promotion of $ID refused: could not hash implementation contract $cand_contract"
         }
       ],
       "invariant": "dispatch, relaunch and promotion require a valid contract matching the current adoption for the task and stage",

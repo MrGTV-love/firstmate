@@ -284,3 +284,41 @@ def revalidate_standalone(home, *, dod_id, contract_sha256, commit_sha="", tree_
             if not found:
                 invalidate_claim(claim_path)
     return {"evidence": found} if found else {}
+
+
+PACK_REQUIRED_FILES = ("pr.diff", "contract.md", "ci-evidence.md", "dod-items.txt", "target.md")
+
+
+def verify_pack_inputs_atomic(review_dir: Path):
+    """Verify every required review pack file exists as a regular non-symlink readable non-empty file."""
+    missing = []
+    for name in PACK_REQUIRED_FILES:
+        p = review_dir / name
+        try:
+            st = os.lstat(str(p))
+            if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode) or st.st_size <= 0:
+                missing.append(name)
+                continue
+            if not p.read_text(encoding="utf-8").strip():
+                missing.append(name)
+        except (OSError, UnicodeError):
+            missing.append(name)
+    return f"review pack incomplete before launch: {', '.join(missing)}" if missing else None
+
+
+def has_identical_session_or_verdict(side, sha, contract_sha, model_id, reask):
+    """Prevent launching a redundant review session over an identical (head_sha, contract_sha256)."""
+    if reask:
+        return None
+    attempts = (side.head(sha).get("attempts") or {})
+    if any(isinstance(att, dict) and att.get("state") == "requested" for att in attempts.values()):
+        return "this candidate already has an in-flight review"
+    if contract_sha:
+        prev = attempts.get(model_id)
+        if (
+            isinstance(prev, dict)
+            and prev.get("contract_sha256") == contract_sha
+            and prev.get("state") in ("recorded", "passed", "failed")
+        ):
+            return "an identical review session for this head and contract is already recorded"
+    return None

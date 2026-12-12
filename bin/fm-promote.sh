@@ -105,6 +105,10 @@ YOLO_SET=0
 FORGE=none
 UPSTREAM_CONSENT=
 UPSTREAM_CONSENT_SET=0
+DOD_APPROVED_BY=
+DOD_ID_ARG=
+DOD_SUPERSEDES_ID=
+DOD_CONTRACT_ARG=
 POS=()
 POS_COUNT=0
 want_value=
@@ -119,6 +123,10 @@ for a in "$@"; do
       branch-prefix) BRANCH_PREFIX=$a ;;
       owned-path) SLOT_OWNED_PATHS+=("$a") ;;
       upstream-consent) UPSTREAM_CONSENT=$a; UPSTREAM_CONSENT_SET=1 ;;
+      approved-by) DOD_APPROVED_BY=$a ;;
+      dod-id) DOD_ID_ARG=$a ;;
+      supersedes-dod-id) DOD_SUPERSEDES_ID=$a ;;
+      contract) DOD_CONTRACT_ARG=$a ;;
     esac
     want_value=
     continue
@@ -134,6 +142,14 @@ for a in "$@"; do
     --owned-path=*) SLOT_OWNED_PATHS+=("${a#--owned-path=}") ;;
     --upstream-consent) want_value="upstream-consent" ;;
     --upstream-consent=*) UPSTREAM_CONSENT=${a#--upstream-consent=}; UPSTREAM_CONSENT_SET=1 ;;
+    --approved-by) want_value="approved-by" ;;
+    --approved-by=*) DOD_APPROVED_BY=${a#--approved-by=} ;;
+    --dod-id) want_value="dod-id" ;;
+    --dod-id=*) DOD_ID_ARG=${a#--dod-id=} ;;
+    --supersedes-dod-id) want_value="supersedes-dod-id" ;;
+    --supersedes-dod-id=*) DOD_SUPERSEDES_ID=${a#--supersedes-dod-id=} ;;
+    --contract) want_value="contract" ;;
+    --contract=*) DOD_CONTRACT_ARG=${a#--contract=} ;;
     *) POS+=("$a"); POS_COUNT=$((POS_COUNT + 1)) ;;
   esac
 done
@@ -480,8 +496,23 @@ EOF
 
   repo_name=$(basename "${PROMOTE_PROJECT:-unknown}")
   if ! out=$(fm_dod_resume_current "$ID" implementation "" "" "$repo_name" "$FM_HOME" "$STATE" "$DATA" "$CONFIG"); then
-    echo "error: promotion of $ID refused: no current implementation-stage adoption exists for task $ID and repo $repo_name, and a design-only adoption cannot authorize code; record the ship adoption with bin/fm-dod-registry.py register --task-id $ID --stage implementation --repo $repo_name --approved-by <your assignment authority> --contract <the same bytes or the ship scope>, then retry" >&2
-    return 1
+    local cand_contract cand_sha ensure_rc=0
+    cand_contract=${DOD_CONTRACT_ARG:-$cpath}
+    if [ ! -f "$cand_contract" ] || [ -L "$cand_contract" ]; then
+      echo "error: promotion of $ID refused: implementation contract missing or symlink at $cand_contract" >&2
+      return 1
+    fi
+    cand_sha=$(fm_sha256_file "$cand_contract") && [ -n "$cand_sha" ] || {
+      echo "error: promotion of $ID refused: could not hash implementation contract $cand_contract" >&2
+      return 1
+    }
+    out=$(fm_dod_ensure_adopted "$ID" implementation "$cand_contract" "$cand_sha" "$repo_name" "" "$DOD_APPROVED_BY" "$DOD_ID_ARG" "$DOD_SUPERSEDES_ID" "$FM_HOME" "$STATE" "$DATA" "$CONFIG") || ensure_rc=$?
+    if [ "$ensure_rc" -eq 10 ]; then
+      echo "error: promotion of $ID refused: no current implementation-stage adoption exists for task $ID and repo $repo_name, and a design-only adoption cannot authorize code; record the ship adoption with bin/fm-dod-registry.py register --task-id $ID --stage implementation --repo $repo_name --approved-by <your assignment authority> --contract <the same bytes or the ship scope> (or pass --approved-by to fm-promote.sh), then retry" >&2
+      return 1
+    elif [ "$ensure_rc" -ne 0 ]; then
+      return 1
+    fi
   fi
   IFS=$'\x1f' read -r impl_did impl_sha impl_path _ impl_repo <<EOF
 $out

@@ -1886,6 +1886,11 @@ def request_read(home, task, url, sha, base, side, meta, view, plan, model_id, c
     if not dod_ids:
         return "contract has no DoD item ids"
     contract_base = contract
+    dod_row, contract_sha = _resolve_pinned_contract_sha256(home, task, meta)
+    effective_contract_sha = contract_sha or hashlib.sha256(contract_base.encode("utf-8")).hexdigest()
+    dup_reason = review_artifact.has_identical_session_or_verdict(side, sha, effective_contract_sha, model_id, reask)
+    if dup_reason:
+        phase(side, sha, "waiting", dup_reason); return None
     runner, _ = runner_path(home)
     # A repeat read gets its own pack, so the first read's report and result stay as they were.
     review_dir = home.root / f"{task}.d" / (f"{sha[:12]}-{slug(model_id)}" + ("-again" if reask else ""))
@@ -1902,85 +1907,79 @@ def request_read(home, task, url, sha, base, side, meta, view, plan, model_id, c
     if prior_fail is not None:
         contract = closure_pack_section(worktree, sha, review_dir, prior_fail) + "\n\n" + contract
     if reask:
-        contract = "\n".join([
-            "<!-- protected-class-reask -->",
-            f"# Protected-class answer needed for {sha}",
-            "",
-            f"The previous read of this head returned a PASS whose report could not be used because {reask}.",
-            "The report must carry exactly one line `Protected class: yes - <why>` or `Protected class: no - <why>`.",
-            "The protected classes are destructive, irreversible, and security-sensitive changes.",
-        ]) + "\n\n" + contract
-    (review_dir / "pr.diff").write_text(diff.stdout, encoding="utf-8")
-    (review_dir / "contract.md").write_text(contract, encoding="utf-8")
-    (review_dir / "ci-evidence.md").write_text(ci_text(sha, view), encoding="utf-8")
-    (review_dir / "dod-items.txt").write_text(
-        "".join(f"{item['tier']} {item['stage']} {ident}\n" for ident, item in dod_ids.items()), encoding="utf-8")
+        contract = (
+            f"<!-- protected-class-reask -->\n# Protected-class answer needed for {sha}\n\n"
+            f"The previous read of this head returned a PASS whose report could not be used because {reask}.\n"
+            "The report must carry exactly one line `Protected class: yes - <why>` or `Protected class: no - <why>`.\n"
+            "The protected classes are destructive, irreversible, and security-sensitive changes.\n\n"
+        ) + contract
+    write_atomic(review_dir / "pr.diff", diff.stdout)
+    write_atomic(review_dir / "contract.md", contract)
+    write_atomic(review_dir / "ci-evidence.md", ci_text(sha, view))
+    write_atomic(review_dir / "dod-items.txt", "".join(f"{item['tier']} {item['stage']} {ident}\n" for ident, item in dod_ids.items()))
     again = gh_view(url)
     if not again or again["headRefOid"] != sha or again.get("baseRefOid") != base:
         return "the head or base moved while the review pack was built"
-    (review_dir / "target.md").write_text(target_text(url, sha, again), encoding="utf-8")
+    write_atomic(review_dir / "target.md", target_text(url, sha, again))
     copy_records(home, task, review_dir)
     tree_proc = run(["git", "-C", worktree, "rev-parse", "--verify", f"{sha}^{{tree}}"])
     mb_proc = run(["git", "-C", worktree, "merge-base", base, sha])
-    dod_row, contract_sha = _resolve_pinned_contract_sha256(home, task, meta)
     key = review_artifact.candidate_key(contract_sha, tree_proc.stdout.strip(), mb_proc.stdout.strip()) if tree_proc.returncode == 0 and mb_proc.returncode == 0 else ""
     if dod_row and contract_sha:
-        (review_dir / "bound-contract.txt").write_text(f"registered DoD {dod_row} contract sha256 {contract_sha}\n", encoding="utf-8")
+        write_atomic(review_dir / "bound-contract.txt", f"registered DoD {dod_row} contract sha256 {contract_sha}\n")
     claim_path, cand_fd = review_artifact.acquire_candidate(home, key, blocking=False) if key else ("", None)
     if key and cand_fd is None:
-        phase(side, sha, "waiting", "another review of this candidate holds its coordination lock")
-        return None
-    if claim_path and (review_artifact.claim_running(claim_path) or verify(home, task, url, sha, base).get("ok") is True):
-        if cand_fd is not None:
-            os.close(cand_fd)
-        phase(side, sha, "waiting", "this candidate already has a qualifying or in-flight review")
-        return None
-    if prior_fail is None:
-        record_dir = home.data / task
-        scopes_now, s_err = read_meta_all_scopes(home, task)
-        if s_err:
-            return f"guard readiness gate failed: {s_err}"
-        rdir_check = Path(snap_first["pack_dir"]) if snap_first.get("in_scope") else record_dir
-        readiness_second, scope_second, problem = check_guard_readiness(home, task, worktree, base, sha, author_families, record_dir=rdir_check)
-        if problem:
-            return problem
-        readiness_first = snap_first["parsed"]
-        if readiness_second["inputs_sha256"] != readiness_first["inputs_sha256"]:
-            return "guard readiness inputs changed while the review pack was built"
+        phase(side, sha, "waiting", "another review of this candidate holds its coordination lock"); return None
+    try:
+        if claim_path and (review_artifact.claim_running(claim_path) or verify(home, task, url, sha, base).get("ok") is True):
+            phase(side, sha, "waiting", "this candidate already has a qualifying or in-flight review"); return None
         contract_after, absent_after, brief_sha_after = contract_text_with_brief(home, task)
         if absent_after or contract_after != contract_base or brief_sha_after != packed_brief_sha:
             return "contract sources changed while the review pack was built"
-        live_err = _verify_live_readiness_digests(home, task, record_dir, readiness_first, scopes_now)
-        if live_err:
-            return live_err
-    run_dir = review_dir.parent / (review_dir.name + ".run")
-    run_dir.mkdir(mode=0o700, exist_ok=True)
-    request = {"at": int(time.time()), "model": model_id, "dir": str(review_dir), "head": sha, "base": base, "covers": covers,
-               "runner": runner, "pr": url, "root": meta.get("project", ""), "argv_model": model_id,
-               "closure_of": prior_fail["head"] if prior_fail is not None else None, "task": task, "claim": claim_path}
-    if claim_path:
-        review_artifact.write_claim(claim_path, {"status": "running", "kind": "pr", "task": task, "head": sha, "base": base,
-                                                 "pid": os.getpid(), "started": int(time.time())})
-    if snap_first and snap_first.get("in_scope"):
-        request["verified_snapshot_sha256"] = snap_first["snapshot_sha256"]
-        request["snapshot_nonce"] = snap_first["snapshot_nonce"]
-        request["verified_pack_dir"] = snap_first["pack_dir"]
-    write_atomic(run_dir / "request.json", json.dumps(request, indent=1) + "\n")
-    head = side.head(sha)
-    head["attempts"][model_id] = {"state": "requested", "at": request["at"], "dir": str(review_dir), "covers": covers,
-                                  "dod": dod_ids}
-    if snap_first and snap_first.get("in_scope"):
-        head["attempts"][model_id]["verified_snapshot_sha256"] = snap_first["snapshot_sha256"]
-        head["attempts"][model_id]["snapshot_nonce"] = snap_first["snapshot_nonce"]
-    side.save()
-    lock = open(run_dir / "lock", "a+")
-    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "_read", str(run_dir), str(lock.fileno()), str(cand_fd or 0)],
-                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                     pass_fds=(lock.fileno(),) + ((cand_fd,) if cand_fd is not None else ()), start_new_session=True, env=home.env())
-    lock.close()
-    if cand_fd is not None:
-        os.close(cand_fd)
+        if prior_fail is None:
+            record_dir = home.data / task
+            scopes_now, s_err = read_meta_all_scopes(home, task)
+            if s_err: return f"guard readiness gate failed: {s_err}"
+            rdir_check = Path(snap_first["pack_dir"]) if snap_first.get("in_scope") else record_dir
+            readiness_second, scope_second, problem = check_guard_readiness(home, task, worktree, base, sha, author_families, record_dir=rdir_check)
+            if problem: return problem
+            readiness_first = snap_first["parsed"]
+            if readiness_second["inputs_sha256"] != readiness_first["inputs_sha256"]:
+                return "guard readiness inputs changed while the review pack was built"
+            live_err = _verify_live_readiness_digests(home, task, record_dir, readiness_first, scopes_now)
+            if live_err: return live_err
+        pack_err = review_artifact.verify_pack_inputs_atomic(review_dir)
+        if pack_err: return pack_err
+        run_dir = review_dir.parent / (review_dir.name + ".run")
+        run_dir.mkdir(mode=0o700, exist_ok=True)
+        request = {"at": int(time.time()), "model": model_id, "dir": str(review_dir), "head": sha, "base": base, "covers": covers,
+                   "runner": runner, "pr": url, "root": meta.get("project", ""), "argv_model": model_id,
+                   "closure_of": prior_fail["head"] if prior_fail is not None else None, "task": task, "claim": claim_path,
+                   "contract_sha256": effective_contract_sha}
+        if claim_path:
+            review_artifact.write_claim(claim_path, {"status": "running", "kind": "pr", "task": task, "head": sha, "base": base,
+                                                     "pid": os.getpid(), "started": int(time.time())})
+        if snap_first and snap_first.get("in_scope"):
+            request["verified_snapshot_sha256"] = snap_first["snapshot_sha256"]
+            request["snapshot_nonce"] = snap_first["snapshot_nonce"]
+            request["verified_pack_dir"] = snap_first["pack_dir"]
+        write_atomic(run_dir / "request.json", json.dumps(request, indent=1) + "\n")
+        head = side.head(sha)
+        head["attempts"][model_id] = {"state": "requested", "at": request["at"], "dir": str(review_dir), "covers": covers,
+                                      "dod": dod_ids, "contract_sha256": effective_contract_sha}
+        if snap_first and snap_first.get("in_scope"):
+            head["attempts"][model_id]["verified_snapshot_sha256"] = snap_first["snapshot_sha256"]
+            head["attempts"][model_id]["snapshot_nonce"] = snap_first["snapshot_nonce"]
+        side.save()
+        lock = open(run_dir / "lock", "a+")
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "_read", str(run_dir), str(lock.fileno()), str(cand_fd or 0)],
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         pass_fds=(lock.fileno(),) + ((cand_fd,) if cand_fd is not None else ()), start_new_session=True, env=home.env())
+        lock.close()
+    finally:
+        if cand_fd is not None:
+            os.close(cand_fd)
     phase(side, sha, "reading", f"{sha[:12]} by {model_id}")
     closure_note = f" (closure of {prior_fail['head'][:12]})" if prior_fail is not None else ""
     emit(home, task, side, sha, f"requested:{model_id}", f"reading {sha[:12]} by {model_id} for {','.join(covers)}{closure_note}")

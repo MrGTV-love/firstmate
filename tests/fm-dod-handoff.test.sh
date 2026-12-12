@@ -172,11 +172,73 @@ test_relaunch_refuses_a_superseded_pin() {
   pass "spawn: a relaunch whose pinned revision is superseded refuses instead of resuming"
 }
 
+test_atomic_spawn_registers_with_contract_approved_by() {
+  local out
+  new_case atomic-contract-ab
+  printf '%s\n' '- Approved-By: captain' >> "$CASE_HOME/data/$ID/contract.md"
+  out=$(FM_TEST_NO_DOD_REGISTRATION=1 ship_spawn) || fail "atomic ship spawn with Approved-By in contract failed: $out"
+  assert_grep "dod_id=DOD-${ID}-r1" "$CASE_HOME/state/$ID.meta" "atomic spawn did not pin DOD-${ID}-r1"
+  assert_grep "dod_stage=implementation" "$CASE_HOME/state/$ID.meta" "atomic spawn did not record implementation stage"
+  verify_recovery_command "$CASE_HOME/data/$ID/launch-brief.md" "DOD-${ID}-r1" "$CASE_HOME/data/$ID/contract.md"
+  pass "spawn: a valid contract carrying Approved-By registers and binds atomically on spawn"
+}
+
+test_atomic_spawn_registers_with_cli_approved_by() {
+  local out
+  new_case atomic-cli-ab
+  out=$(FM_TEST_NO_DOD_REGISTRATION=1 FM_BACKEND=tmux \
+    fm_test_run_spawn "$CASE_HOME" "$CASE_WT" "$CASE_FAKE" "$ID" "$CASE_PROJ" \
+    --mode no-mistakes --yolo off --approved-by captain 2>&1) \
+    || fail "atomic ship spawn with --approved-by failed: $out"
+  assert_grep "dod_id=DOD-${ID}-r1" "$CASE_HOME/state/$ID.meta" "atomic CLI spawn did not pin DOD-${ID}-r1"
+  verify_recovery_command "$CASE_HOME/data/$ID/launch-brief.md" "DOD-${ID}-r1" "$CASE_HOME/data/$ID/contract.md"
+  pass "spawn: --approved-by registers and binds a valid contract atomically on spawn"
+}
+
+test_atomic_spawn_refuses_unresolved_intake() {
+  local out
+  new_case atomic-unresolved
+  sed 's/^- Intake: clear -.*$/- Intake: unresolved - waiting on owner choice/' \
+    "$CASE_HOME/data/$ID/contract.md" > "$CASE_HOME/data/$ID/contract.tmp"
+  mv "$CASE_HOME/data/$ID/contract.tmp" "$CASE_HOME/data/$ID/contract.md"
+  out=$(FM_TEST_NO_DOD_REGISTRATION=1 FM_BACKEND=tmux \
+    fm_test_run_spawn "$CASE_HOME" "$CASE_WT" "$CASE_FAKE" "$ID" "$CASE_PROJ" \
+    --mode no-mistakes --yolo off --approved-by captain 2>&1) \
+    && fail "atomic spawn accepted Intake: unresolved: $out"
+  assert_contains "$out" "INTAKE_UNRESOLVED" "unresolved intake refusal did not name INTAKE_UNRESOLVED"
+  assert_absent "$CASE_HOME/state/$ID.meta" "refused unresolved spawn wrote a task record"
+  [ ! -s "$CASE_HOME/data/dod/dod-registry.jsonl" ] || fail "refused unresolved spawn registered an adoption"
+  pass "spawn: atomic registration refuses Intake: unresolved without writing a task record or registration"
+}
+
+test_atomic_promote_registers_with_cli_approved_by() {
+  local out
+  new_case atomic-promote "Investigate then ship atomically."
+  printf '%s\n' '- Approved-By: captain' >> "$CASE_HOME/data/$ID/contract.md"
+  out=$(FM_TEST_NO_DOD_REGISTRATION=1 scout_spawn) || fail "atomic scout spawn failed: $out"
+  # Design-only bytes with Approved-By in file must still refuse silent promotion without explicit --approved-by.
+  out=$(promote) && fail "design-only contract with file Approved-By silently self-promoted: $out"
+  assert_contains "$out" "design-only adoption cannot authorize code" "silent promotion refusal did not name design-only boundary"
+
+  # Explicit --approved-by registers the implementation adoption and promotes atomically.
+  out=$(FM_HOME="$CASE_HOME" FM_STATE_OVERRIDE="$CASE_HOME/state" FM_DATA_OVERRIDE="$CASE_HOME/data" \
+    FM_CONFIG_OVERRIDE="$CASE_HOME/config" "$ROOT/bin/fm-promote.sh" "$ID" --mode direct-PR --yolo off --approved-by captain 2>&1) \
+    || fail "atomic promote with --approved-by failed: $out"
+  assert_grep "dod_id=DOD-${ID}-r1" "$CASE_HOME/state/$ID.meta" "atomic promote did not pin DOD-${ID}-r1"
+  assert_grep "dod_stage=implementation" "$CASE_HOME/state/$ID.meta" "atomic promote did not record implementation stage"
+  verify_recovery_command "$CASE_HOME/data/$ID/ship-instructions.md" "DOD-${ID}-r1" "$CASE_HOME/data/$ID/contract.md"
+  pass "promote: design-only never self-promotes, and --approved-by registers and binds implementation atomically"
+}
+
 test_ship_spawn_binds_the_implementation_adoption
 test_unadopted_ship_spawn_refuses
 test_design_only_does_not_authorize_ship_code
 test_scout_spawn_binds_the_design_adoption
 test_promotion_requires_and_pins_the_implementation_adoption
 test_relaunch_refuses_a_superseded_pin
+test_atomic_spawn_registers_with_contract_approved_by
+test_atomic_spawn_registers_with_cli_approved_by
+test_atomic_spawn_refuses_unresolved_intake
+test_atomic_promote_registers_with_cli_approved_by
 
 echo "all fm-dod-handoff tests passed"

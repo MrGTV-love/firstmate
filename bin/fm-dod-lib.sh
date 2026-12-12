@@ -164,12 +164,13 @@ fm_sha256_file() {  # <file>
 }
 
 # --- Stage and adoption binding ---------------------------------------------
-# bin/fm-spawn.sh and bin/fm-promote.sh never register a contract. Intake
-# records the adoption through bin/fm-dod-registry.py register (with the
-# adopter's real assignment authority), and a dispatch binds only the current
-# registration matching task, stage and digest. A missing, superseded,
-# unrelated, drifted or unadopted reference therefore refuses instead of
-# inventing an approval at launch; this is the single owner of that read.
+# A dispatch binds only a current registration matching task, stage and digest.
+# When no current registration exists yet for a fresh spawn or promotion and the
+# contract passes check_contract.py --stage export with explicit adoption
+# authority (--approved-by or an unfenced Approved-By line in ## Contract Review),
+# fm_dod_ensure_adopted registers it idempotently via bin/fm-dod-registry.py
+# before binding. A missing, unresolved, drifted, superseded, or design-only
+# reference without implementation authority still refuses closed.
 # The stage names are the registry's VALID_STAGES: a scout's deliverable is
 # design-stage knowledge and a ship's is implementation-stage code, while a
 # promotion deliberately rebinds a scout to a separately registered
@@ -275,6 +276,222 @@ print(
         ]
     )
 )
+PY
+}
+
+# Resolve the current adoption for <task-id> + <stage> + <contract-sha256>, or
+# atomically register it via bin/fm-dod-registry.py when valid adoption
+# authority is supplied (--approved-by or an unfenced Approved-By line in
+# ## Contract Review) and the task is not a relaunch or a design-only reuse.
+# Exit codes: 0 bound (prints dod_id<US>sha<US>path<US>stage<US>repo);
+# 10 no current adoption and no eligible auto-registration authority;
+# other nonzero registration or resume validation error (printed to stderr).
+fm_dod_ensure_adopted() {  # <task-id> <stage> <contract-file> <contract-sha256> <repo> [<pinned-dod-id>] [<approved-by>] [<dod-id>] [<supersedes-dod-id>] [<home>] [<state>] [<data>] [<config>]
+  local lib_dir
+  lib_dir=$(CDPATH='' cd -- "$(dirname "${BASH_SOURCE[0]}")" && pwd -P) || return 1
+  python3 - "$lib_dir" "$@" <<'PY'
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+lib_dir = Path(sys.argv[1])
+values = (sys.argv[2:] + [""] * 13)[:13]
+(
+    tid,
+    stage,
+    cfile,
+    expected_sha,
+    repo,
+    pinned,
+    approved_by,
+    explicit_did,
+    supersedes_did,
+    home,
+    state,
+    data,
+    config,
+) = values
+
+UNNAMED = {"", "none", "unknown", "not run", "pending", "n/a", "unresolved", "tbd", "self"}
+
+
+def named(val: str) -> bool:
+    s = (val or "").strip()
+    return bool(s) and s.lower() not in UNNAMED and not s.startswith("<")
+
+
+def extract_approved_by(contract_path: str) -> str:
+    try:
+        lines = Path(contract_path).read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeError):
+        return ""
+    in_fence = False
+    in_cr = False
+    found: list[str] = []
+    for raw in lines:
+        s = raw.strip()
+        if s.startswith("```") or s.startswith("~~~"):
+            in_fence = not in_fence
+            continue
+        if in_fence:
+            continue
+        m_h2 = re.match(r"^ {0,3}##\s+(.+?)\s*$", raw)
+        if m_h2:
+            heading = re.sub(r"\s*\([^)]*\)\s*$", "", m_h2.group(1).strip()).strip()
+            in_cr = heading.lower() == "contract review"
+            continue
+        if in_cr:
+            m_ab = re.match(r"^-\s+\*{0,2}Approved-By\*{0,2}:\s*(.+?)\s*$", raw, re.IGNORECASE)
+            if m_ab:
+                found.append(m_ab.group(1).strip())
+    return found[0] if len(found) == 1 else ""
+
+
+env = dict(os.environ)
+for key, value in (
+    ("FM_HOME", home),
+    ("FM_STATE_OVERRIDE", state),
+    ("FM_DATA_OVERRIDE", data),
+    ("FM_CONFIG_OVERRIDE", config),
+):
+    if value:
+        env[key] = value
+    else:
+        env.pop(key, None)
+
+reg_py = str(lib_dir / "fm-dod-registry.py")
+
+
+def run_resume(target_stage: str, did_arg: str = "", sha_arg: str = "", repo_arg: str = "") -> subprocess.CompletedProcess:
+    cmd = [sys.executable, reg_py, "resume", "--task-id", tid, "--stage", target_stage, "--json"]
+    if did_arg:
+        cmd.extend(["--dod-id", did_arg])
+    if sha_arg:
+        cmd.extend(["--contract-sha256", sha_arg])
+    if repo_arg:
+        cmd.extend(["--repo", repo_arg])
+    return subprocess.run(cmd, capture_output=True, text=True, env=env, check=False)
+
+
+def emit_record(proc: subprocess.CompletedProcess) -> None:
+    try:
+        payload = json.loads(proc.stdout)
+    except ValueError as exc:
+        print(f"resume emitted invalid JSON for task {tid}: {exc}", file=sys.stderr)
+        raise SystemExit(1)
+    record = payload.get("record") if isinstance(payload, dict) else None
+    if not isinstance(record, dict):
+        record = payload if isinstance(payload, dict) else None
+    if not isinstance(record, dict):
+        print(f"resume emitted no record for task {tid}", file=sys.stderr)
+        raise SystemExit(1)
+    for field in ("dod_id", "contract_sha256", "resolved_contract_path"):
+        if not str(record.get(field) or "").strip():
+            print(f"resume record for task {tid} is missing {field}", file=sys.stderr)
+            raise SystemExit(1)
+    if str(record.get("stage") or "") != stage:
+        print(f"resume returned stage {record.get('stage')!r} for task {tid}, expected {stage!r}", file=sys.stderr)
+        raise SystemExit(1)
+    work_ref = record.get("work_ref") or {}
+    if not isinstance(work_ref, dict):
+        work_ref = {}
+    if expected_sha and str(record["contract_sha256"]) != expected_sha:
+        print(
+            f"CONTRACT_DRIFT_UNREGISTERED: task {tid} {record['dod_id']} carries "
+            f"{str(record['contract_sha256'])[:12]}, but the launch pinned {expected_sha[:12]}",
+            file=sys.stderr,
+        )
+        raise SystemExit(1)
+    resolved = os.path.realpath(str(record["resolved_contract_path"]))
+    print(
+        "\x1f".join(
+            [
+                str(record["dod_id"]),
+                str(record["contract_sha256"]),
+                resolved,
+                stage,
+                str(work_ref.get("repo") or ""),
+            ]
+        )
+    )
+
+
+# 1. Fast path: already registered and current.
+res = run_resume(stage, pinned, expected_sha, "")
+if res.returncode == 0:
+    emit_record(res)
+    raise SystemExit(0)
+
+# 2. Relaunches bind a pinned dod_id and never auto-register.
+if pinned:
+    detail = (res.stderr or res.stdout).strip()
+    if detail:
+        print(detail, file=sys.stderr)
+    raise SystemExit(10)
+
+# 3. Auto-registration requires explicit --approved-by or an unfenced Approved-By in ## Contract Review.
+explicit_approver = approved_by.strip()
+approver = explicit_approver if explicit_approver else extract_approved_by(cfile)
+if not named(approver):
+    raise SystemExit(10)
+
+# 4. A design-only registration of the same bytes cannot silently authorize implementation without explicit --approved-by.
+if stage == "implementation" and not explicit_approver:
+    design_res = run_resume("design", "", expected_sha, "")
+    if design_res.returncode == 0:
+        raise SystemExit(10)
+
+if not named(repo):
+    print(f"error: task {tid}: cannot auto-register adoption without a valid repo name", file=sys.stderr)
+    raise SystemExit(1)
+
+reg_did = explicit_did.strip() or (f"DOD-{tid}-r1" if stage == "implementation" else f"DOD-{tid}-r1-{stage}")
+reg_cmd = [
+    sys.executable,
+    reg_py,
+    "register",
+    "--dod-id",
+    reg_did,
+    "--contract",
+    cfile,
+    "--stage",
+    stage,
+    "--repo",
+    repo,
+    "--task-id",
+    tid,
+    "--approved-by",
+    approver,
+    "--json",
+]
+if supersedes_did.strip():
+    reg_cmd.extend(["--supersedes-dod-id", supersedes_did.strip()])
+
+reg_proc = subprocess.run(reg_cmd, capture_output=True, text=True, env=env, check=False)
+if reg_proc.returncode != 0:
+    detail = ""
+    try:
+        err_payload = json.loads(reg_proc.stdout or "")
+        if isinstance(err_payload, dict) and err_payload.get("message"):
+            code = err_payload.get("code") or "REGISTER_FAILED"
+            detail = f"{code}: {err_payload['message']}"
+    except ValueError:
+        pass
+    if not detail:
+        detail = (reg_proc.stderr or reg_proc.stdout).strip() or f"register refused for task {tid} at stage {stage}"
+    print(f"error: task {tid}: atomic DoD registration refused: {detail}", file=sys.stderr)
+    raise SystemExit(reg_proc.returncode or 1)
+
+res2 = run_resume(stage, "", expected_sha, "")
+if res2.returncode != 0:
+    detail = (res2.stderr or res2.stdout).strip() or f"resume failed after registration for task {tid}"
+    print(f"error: task {tid}: {detail}", file=sys.stderr)
+    raise SystemExit(res2.returncode or 1)
+
+emit_record(res2)
 PY
 }
 
