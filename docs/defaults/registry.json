@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "system": "firstmate",
-  "policy": "Agent-set defaults are void until the owner rules (data/captain.md, 2026-12-06). Every new or modified cap, timeout, limit, retry back-off, slot count, or opt-in gate in runtime code must carry owner ratification here or an approved expiring inline exception.",
+  "policy": "Agent-set defaults are void until the owner rules (data/captain.md, 2026-12-06). Every new or modified cap, limit, retry back-off, slot count, or opt-in gate in runtime code must carry owner ratification here or an approved expiring inline exception. A time limit the owner has not ruled on needs a supporting measurement on its own line instead (bin/fm-defaults-lint.py).",
   "defaults": [
     {
       "id": "F8-duration-no-progress-stop",
