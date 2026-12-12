@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Opt-in Git pre-commit and pre-merge-commit guard blocking direct commits or
-# merges in a repository's primary checkout while permitting linked worktrees
-# (such as Treehouse slots or isolated task worktrees).
+# merges in a repository's primary checkout, submodules, or unallowlisted nested
+# worktrees while permitting external linked worktrees (<git-common-dir>/worktrees/<id>).
 #
 # Usage:
 #   fm-main-checkout-hook.sh check [--repo DIR]
-#   fm-main-checkout-hook.sh install [--repo DIR]
+#   fm-main-checkout-hook.sh install [--chain] [--repo DIR]
 #   fm-main-checkout-hook.sh remove [--repo DIR]
 #   fm-main-checkout-hook.sh status [--repo DIR]
 #
@@ -16,7 +16,8 @@
 # Safety:
 #   - `check` fails closed if Git worktree identity cannot be resolved.
 #   - `install` and `remove` only manage files carrying the Firstmate marker and
-#     never overwrite or delete unmanaged hooks or symbolic links.
+#     never overwrite or delete unmanaged hooks (unless `--chain` preserves them
+#     at `<hook>.fm-chained`) or symbolic links.
 set -u
 
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
@@ -25,7 +26,7 @@ MARKER="# FIRSTMATE-MANAGED-MAIN-CHECKOUT-HOOK"
 HOOK_NAMES="pre-commit pre-merge-commit"
 
 usage() {
-  sed -n '2,19{s/^# \{0,1\}//;p;}' "$0"
+  sed -n '2,20{s/^# \{0,1\}//;p;}' "$0"
 }
 
 emit_event() {
@@ -43,28 +44,37 @@ case "$ACTION" in
     exit 0
     ;;
   *)
-    printf 'usage: %s check|install|remove|status [--repo DIR]\n' "${0##*/}" >&2
+    printf 'usage: %s check|install [--chain]|remove|status [--repo DIR]\n' "${0##*/}" >&2
     exit 2
     ;;
 esac
 
 REPO_ARG=""
+CHAIN_ARG=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --repo)
       if [ $# -lt 2 ]; then
-        printf 'usage: %s check|install|remove|status [--repo DIR]\n' "${0##*/}" >&2
+        printf 'usage: %s check|install [--chain]|remove|status [--repo DIR]\n' "${0##*/}" >&2
         exit 2
       fi
       REPO_ARG=$2
       shift 2
+      ;;
+    --chain)
+      if [ "$ACTION" != "install" ]; then
+        printf 'usage: %s check|install [--chain]|remove|status [--repo DIR]\n' "${0##*/}" >&2
+        exit 2
+      fi
+      CHAIN_ARG=1
+      shift
       ;;
     -h|--help)
       usage
       exit 0
       ;;
     *)
-      printf 'usage: %s check|install|remove|status [--repo DIR]\n' "${0##*/}" >&2
+      printf 'usage: %s check|install [--chain]|remove|status [--repo DIR]\n' "${0##*/}" >&2
       exit 2
       ;;
   esac
@@ -93,6 +103,94 @@ resolve_git_dirs() {
   return 0
 }
 
+nested_worktree_decision() {
+  python3 - "$1" "$2" <<'PY'
+import errno
+import os
+import stat
+import sys
+from pathlib import Path
+
+top = Path(sys.argv[1])
+common = Path(sys.argv[2])
+
+enclosing_git = None
+for anc in top.parents:
+    if str(anc) == anc.anchor:
+        continue
+    dot_git = anc / ".git"
+    if os.path.lexists(dot_git):
+        enclosing_git = anc
+        break
+
+if enclosing_git is None:
+    print("OK")
+    raise SystemExit(0)
+
+allowlist = common / "repair-allowlist.txt"
+if os.path.lexists(allowlist):
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        fd = os.open(str(allowlist), flags)
+    except OSError as exc:
+        print(f"DENY_ALLOWLIST_INVALID:{exc.strerror or exc}")
+        raise SystemExit(1)
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            print("DENY_ALLOWLIST_INVALID:not a regular file")
+            raise SystemExit(1)
+        with os.fdopen(fd, "r", encoding="utf-8", errors="replace") as fh:
+            for raw in fh:
+                entry = raw.strip()
+                if not entry or entry.startswith("#"):
+                    continue
+                try:
+                    if os.path.realpath(entry) == str(top):
+                        print("OK_ALLOWLIST")
+                        raise SystemExit(0)
+                except OSError:
+                    continue
+    except OSError as exc:
+        print(f"DENY_ALLOWLIST_INVALID:{exc.strerror or exc}")
+        raise SystemExit(1)
+
+for anc in top.parents:
+    if str(anc) == anc.anchor:
+        continue
+    state_dir = anc / "state"
+    agents_md = anc / "AGENTS.md"
+    bin_spawn = anc / "bin" / "fm-spawn.sh"
+    if state_dir.is_symlink() or not state_dir.is_dir():
+        continue
+    if not (agents_md.is_file() or bin_spawn.is_file()):
+        continue
+    for meta in sorted(state_dir.glob("*.meta")):
+        if meta.is_symlink() or not meta.is_file():
+            continue
+        try:
+            kv = {}
+            for line in meta.read_text(encoding="utf-8", errors="replace").splitlines():
+                if "=" in line:
+                    k, v = line.split("=", 1)
+                    kv[k.strip()] = v.strip()
+        except OSError:
+            continue
+        wt_val = kv.get("worktree", "")
+        prior_val = kv.get("prior_worktree", "")
+        if wt_val and prior_val:
+            try:
+                if os.path.realpath(wt_val) == str(top):
+                    print("OK_REASSOCIATED")
+                    raise SystemExit(0)
+            except OSError:
+                continue
+
+print(f"DENY_NESTED:{enclosing_git}")
+raise SystemExit(1)
+PY
+}
+
 do_check() {
   if ! resolve_git_dirs; then
     emit_event deny --source-ok false
@@ -101,8 +199,38 @@ do_check() {
   fi
 
   if [ "$RESOLVED_GD" != "$RESOLVED_CD" ]; then
-    emit_event allow
-    exit 0
+    local gd_parent raw_top resolved_top verdict
+    gd_parent=$(dirname "$RESOLVED_GD")
+    if [ "$gd_parent" != "$RESOLVED_CD/worktrees" ]; then
+      emit_event deny
+      printf 'fm-main-checkout-hook: refused: git-dir (%s) is not a linked worktree under %s/worktrees (submodules and detached gitdirs are refused).\n' "$RESOLVED_GD" "$RESOLVED_CD" >&2
+      exit 1
+    fi
+    raw_top=$(git_in_target rev-parse --show-toplevel 2>/dev/null) || raw_top=""
+    if [ -z "$raw_top" ] || [ ! -d "$raw_top" ]; then
+      emit_event deny --source-ok false
+      printf 'fm-main-checkout-hook: refused: cannot resolve linked worktree top-level directory for %s.\n' "$RESOLVED_GD" >&2
+      exit 1
+    fi
+    resolved_top=$(cd "$raw_top" 2>/dev/null && pwd -P) || {
+      emit_event deny --source-ok false
+      printf 'fm-main-checkout-hook: refused: cannot canonicalize linked worktree top-level directory (%s).\n' "$raw_top" >&2
+      exit 1
+    }
+    if verdict=$(nested_worktree_decision "$resolved_top" "$RESOLVED_CD"); then
+      emit_event allow
+      exit 0
+    fi
+    emit_event deny
+    case "$verdict" in
+      DENY_ALLOWLIST_INVALID:*)
+        printf 'fm-main-checkout-hook: refused: invalid or symlinked %s/repair-allowlist.txt (%s).\n' "$RESOLVED_CD" "${verdict#DENY_ALLOWLIST_INVALID:}" >&2
+        ;;
+      *)
+        printf 'fm-main-checkout-hook: refused: commit or merge in nested linked worktree (%s) inside enclosing checkout (%s); use an external slot via bin/fm-slot-lease.sh.\n' "$resolved_top" "${verdict#DENY_NESTED:}" >&2
+        ;;
+    esac
+    exit 1
   fi
 
   if [ "${FM_ALLOW_MAIN_COMMIT:-0}" = "1" ]; then
@@ -199,12 +327,27 @@ do_install() {
     exit 1
   fi
 
-  local name path state
+  local name path chained state
   for name in $HOOK_NAMES; do
     path="$hooks_dir/$name"
+    chained="$path.fm-chained"
     state=$(classify_hook "$path")
+    if [ -L "$chained" ]; then
+      printf 'fm-main-checkout-hook: refused: chained hook backup %s is a symbolic link.\n' "$chained" >&2
+      exit 1
+    fi
     case "$state" in
       absent|installed) ;;
+      unmanaged)
+        if [ "$CHAIN_ARG" -ne 1 ] || [ ! -f "$path" ]; then
+          printf 'fm-main-checkout-hook: refused: existing %s hook at %s is %s; pass --chain or remove it manually before running bin/fm-main-checkout-hook.sh install.\n' "$name" "$path" "$state" >&2
+          exit 1
+        fi
+        if [ -e "$chained" ]; then
+          printf 'fm-main-checkout-hook: refused: existing %s hook is unmanaged and backup %s already exists.\n' "$name" "$chained" >&2
+          exit 1
+        fi
+        ;;
       *)
         printf 'fm-main-checkout-hook: refused: existing %s hook at %s is %s; remove or integrate it manually before running bin/fm-main-checkout-hook.sh install.\n' "$name" "$path" "$state" >&2
         exit 1
@@ -221,6 +364,13 @@ do_install() {
   quoted_self=$(shell_quote "$STABLE_SELF")
   for name in $HOOK_NAMES; do
     path="$hooks_dir/$name"
+    chained="$path.fm-chained"
+    if [ "$CHAIN_ARG" -eq 1 ] && [ "$(classify_hook "$path")" = "unmanaged" ]; then
+      if ! mv "$path" "$chained"; then
+        printf 'fm-main-checkout-hook: refused: could not move existing %s hook to %s.\n' "$name" "$chained" >&2
+        exit 1
+      fi
+    fi
     tmp=$(mktemp "$hooks_dir/.fm-main-checkout-hook.XXXXXX") || {
       printf 'fm-main-checkout-hook: refused: could not create temp file in %s.\n' "$hooks_dir" >&2
       exit 1
@@ -233,7 +383,16 @@ if [ ! -x "\$guard" ]; then
   printf 'fm-main-checkout-hook: refused: guard script %s is missing or not executable; reinstall with bin/fm-main-checkout-hook.sh install or remove with bin/fm-main-checkout-hook.sh remove.\\n' "\$guard" >&2
   exit 1
 fi
-exec "\$guard" check
+"\$guard" check || exit \$?
+chained="\${0}.fm-chained"
+if [ -L "\$chained" ]; then
+  printf 'fm-main-checkout-hook: refused: chained hook %s is a symbolic link.\\n' "\$chained" >&2
+  exit 1
+fi
+if [ -f "\$chained" ] && [ -x "\$chained" ]; then
+  exec "\$chained" "\$@"
+fi
+exit 0
 EOF
     if ! chmod 0755 "$tmp" || ! mv -f "$tmp" "$path"; then
       rm -f "$tmp"
@@ -263,10 +422,15 @@ do_remove() {
     exit 0
   fi
 
-  local name path state
+  local name path chained state
   for name in $HOOK_NAMES; do
     path="$hooks_dir/$name"
+    chained="$path.fm-chained"
     state=$(classify_hook "$path")
+    if [ -L "$chained" ]; then
+      printf 'fm-main-checkout-hook: refused: chained hook backup %s is a symbolic link.\n' "$chained" >&2
+      exit 1
+    fi
     case "$state" in
       absent|installed) ;;
       *)
@@ -278,8 +442,13 @@ do_remove() {
 
   for name in $HOOK_NAMES; do
     path="$hooks_dir/$name"
+    chained="$path.fm-chained"
     if [ "$(classify_hook "$path")" = "installed" ]; then
-      rm -f "$path"
+      if [ -f "$chained" ]; then
+        mv -f "$chained" "$path"
+      else
+        rm -f "$path"
+      fi
     fi
   done
   printf 'fm-main-checkout-hook: removed managed hooks in %s\n' "$hooks_dir"

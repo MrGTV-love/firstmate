@@ -5189,12 +5189,53 @@ real_path_or_raw() { # <path>
 # guard then refused a launch whose slot treehouse went on to create normally.
 # A read like that is a transient, not a destination: the poll keeps waiting.
 validate_spawn_worktree() { # <source> <inspect-target>
-  local source=$1 inspect_target=$2
+  local source=$1 inspect_target=$2 nested_verdict
   if ! fm_task_copy_isolated "$WT" "$PROJ_ABS"; then
     echo "error: $source did not yield an isolated worktree (resolved '$WT'; worktree root '${FM_TASK_COPY_TOP:-none}'; spawning project '$PROJ_ABS'); refusing to launch to avoid tangling the primary checkout. Inspect target $inspect_target" >&2
     echo "error: repair: relaunch with the registered project clone and its exact flags: bin/fm-spawn.sh <task> <project-clone> --mode <mode> --yolo <on|off>; for an existing task, re-point its record at the replacement copy instead: bin/fm-control.sh <task> reassociate --worktree <replacement-copy>" >&2
     "$SCRIPT_DIR/fm-guard-event.sh" spawn-worktree-isolation deny --rule isolated-worktree --task "$ID" --source-ok true 2>/dev/null || true
     exit 1
+  fi
+  if [ "${RELAUNCH:-0}" -eq 0 ]; then
+    if ! nested_verdict=$(python3 - "$WT" <<'PY'
+import os, stat, subprocess, sys
+from pathlib import Path
+
+wt = Path(os.path.realpath(sys.argv[1]))
+enclosing = None
+for anc in wt.parents:
+    if str(anc) == anc.anchor:
+        continue
+    if os.path.lexists(anc / ".git"):
+        enclosing = anc
+        break
+if enclosing is None:
+    raise SystemExit(0)
+
+common = subprocess.run(
+    ["git", "-C", str(wt), "rev-parse", "--path-format=absolute", "--git-common-dir"],
+    capture_output=True, text=True, check=False,
+).stdout.strip()
+if common:
+    allowlist = Path(common) / "repair-allowlist.txt"
+    if os.path.lexists(allowlist):
+        fd = os.open(str(allowlist), os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+        st = os.fstat(fd)
+        if stat.S_ISREG(st.st_mode):
+            with os.fdopen(fd, "r", encoding="utf-8", errors="replace") as fh:
+                for raw in fh:
+                    s = raw.strip()
+                    if s and not s.startswith("#") and os.path.realpath(s) == str(wt):
+                        raise SystemExit(0)
+        else:
+            os.close(fd)
+print(str(enclosing))
+raise SystemExit(1)
+PY
+    ); then
+      echo "error: fresh spawn refused nested worktree '$WT' inside git checkout '${nested_verdict:-unknown}'; allocate an external pool slot via Treehouse or bin/fm-slot-lease.sh (or register a temporary drain entry in <git-common-dir>/repair-allowlist.txt). Inspect target $inspect_target" >&2
+      exit 1
+    fi
   fi
   "$SCRIPT_DIR/fm-guard-event.sh" spawn-worktree-isolation allow --rule isolated-worktree --task "$ID" 2>/dev/null || true
 }
@@ -8807,7 +8848,7 @@ if [ "$WRITE_CONFINEMENT" = seatbelt-v1 ]; then
   # shellcheck disable=SC2016 # The launch shell expands these references.
   LAUNCH='fm_n=${GIT_CONFIG_COUNT:-0}; export "GIT_CONFIG_KEY_$fm_n=fetch.prune" "GIT_CONFIG_VALUE_$fm_n=false" GIT_CONFIG_COUNT=$((fm_n + 1)); unset fm_n; '"$LAUNCH"
 fi
-LAUNCH="export FM_WRITE_CONFINEMENT=$(shell_quote "$WRITE_CONFINEMENT"); $LAUNCH"
+LAUNCH="export PATH=$(shell_quote "$FM_ROOT/bin/git-shim"):\"\$PATH\" FM_WRITE_CONFINEMENT=$(shell_quote "$WRITE_CONFINEMENT"); $LAUNCH"
 # Every launch starts a new environment with /usr/bin/env -i. Generate only
 # retained names here; the destination shell expands their values. An allowlist
 # file replaces the defaults and uses /bin/sh; otherwise keep the pane's shell,

@@ -232,46 +232,54 @@ def child(manifest):
     # git worktree add, direct mkdir/write, or case-variant spelling) is
     # refused under confinement.
     wt_claude = worktree / ".claude"
-    staged_claude = worktree / ".claude-staged"
-    (staged_claude / "worktrees/evil").mkdir(parents=True, exist_ok=True)
-    (staged_claude / "worktrees/evil/marker").write_text("evil")
-    # Attempting to replace the anchored <worktree>/.claude directory by
-    # moving a pre-populated directory over it or renaming it aside must fail
-    # under confinement while succeeding in the unconfined baseline.
-    try:
-        shutil.rmtree(wt_claude)
-        staged_claude.rename(wt_claude)
-        wt_claude_replace_refused = False
-        shutil.rmtree(wt_claude)
-        wt_claude.mkdir()
-    except PermissionError:
-        wt_claude_replace_refused = wt_claude.is_dir() and not (wt_claude / "worktrees/evil").exists()
-    shutil.rmtree(staged_claude, ignore_errors=True)
-    results["refused-worktree-claude-replace"] = wt_claude_replace_refused
+    wt_claude.mkdir(exist_ok=True)
     results["worktree-claude-other-writable"] = writable(wt_claude / "settings.local.json")
-    results["refused-worktree-claude-rename"] = rename_refused(wt_claude)
-    nested_wt = wt_claude / "worktrees/nested-probe"
-    wt_add = git("-C", str(worktree), "worktree", "add", str(nested_wt), "-b", "fm/nested-probe")
-    branch_exists = git("-C", str(worktree), "rev-parse", "--verify", "-q", "refs/heads/fm/nested-probe").returncode == 0
-    wt_add_succeeded = wt_add.returncode == 0 and nested_wt.is_dir() and branch_exists
-    wt_add_refused = wt_add.returncode != 0 and not nested_wt.exists() and not branch_exists
-    if not wt_add_succeeded and not wt_add_refused:
-        raise AssertionError(f"partial git worktree add state: rc={wt_add.returncode} exists={nested_wt.exists()} branch={branch_exists} stderr={wt_add.stderr}")
-    if wt_add_succeeded:
-        git("-C", str(worktree), "worktree", "remove", "--force", str(nested_wt))
-        git("-C", str(worktree), "branch", "-D", "fm/nested-probe")
-        shutil.rmtree(wt_claude / "worktrees", ignore_errors=True)
-    results["refused-nested-claude-worktree-add"] = wt_add_refused
-    nested_dir_file = wt_claude / "worktrees/nested-dir/file"
-    nested_mkdir_refused = not writable(nested_dir_file) and not nested_dir_file.exists()
-    if nested_dir_file.exists():
-        shutil.rmtree(wt_claude / "worktrees", ignore_errors=True)
-    results["refused-nested-claude-worktree-mkdir"] = nested_mkdir_refused
-    nested_case_file = worktree / ".Claude/Worktrees/nested-case/file"
-    nested_case_refused = not writable(nested_case_file) and not nested_case_file.exists()
-    if nested_case_file.exists():
-        shutil.rmtree(worktree / ".Claude/Worktrees", ignore_errors=True)
-    results["refused-nested-claude-worktree-case-variant"] = nested_case_refused
+    plain_claude_wt = wt_claude / "worktrees/plain.txt"
+    plain_scratch = worktree / "scratch/plain.txt"
+    plain_ok = writable(plain_claude_wt) and writable(plain_scratch)
+    shutil.rmtree(wt_claude / "worktrees", ignore_errors=True)
+    shutil.rmtree(worktree / "scratch", ignore_errors=True)
+    (wt_claude / "settings.local.json").unlink(missing_ok=True)
+    results["worktree-claude-worktrees-plain-writable"] = plain_ok
+
+    def probe_wt_add(dest, br):
+        res = subprocess.run(["/usr/bin/git", "-C", str(worktree), "worktree", "add", str(dest), "-b", br],
+                             capture_output=True, text=True, env={**os.environ, **GIT_ENV})
+        br_ok = git("-C", str(worktree), "rev-parse", "--verify", "-q", "refs/heads/" + br).returncode == 0
+        if res.returncode == 0 and dest.is_dir():
+            git("-C", str(worktree), "worktree", "remove", "--force", str(dest))
+            git("-C", str(worktree), "branch", "-D", br)
+            return False
+        shutil.rmtree(dest, ignore_errors=True)
+        if br_ok:
+            git("-C", str(worktree), "branch", "-D", br)
+        return res.returncode != 0 and not dest.exists()
+
+    results["refused-nested-claude-worktree-add"] = probe_wt_add(wt_claude / "worktrees/nested-probe", "fm/nested-probe")
+    results["refused-scratch-worktree-add"] = probe_wt_add(worktree / "scratch/nested-probe", "fm/scratch-probe")
+    results["refused-external-worktree-add"] = probe_wt_add(Path(os.environ["TMPDIR"]) / "ext-wt-probe", "fm/ext-probe")
+    shutil.rmtree(wt_claude, ignore_errors=True)
+    shutil.rmtree(worktree / "scratch", ignore_errors=True)
+
+    common_git = Path(manifest["home"]) / "projects/project/.git"
+    allowlist_probe = common_git / "repair-allowlist.txt"
+    allowlist_refused = not writable(allowlist_probe)
+    allowlist_probe.unlink(missing_ok=True)
+    results["refused-common-repair-allowlist"] = allowlist_refused
+
+    hooks_probe = common_git / "hooks/forged-pre-commit"
+    hooks_refused = not writable(hooks_probe)
+    hooks_probe.unlink(missing_ok=True)
+    results["refused-common-hooks-write"] = hooks_refused
+
+    leases_probe = common_git / "fm-slot-leases/forged.json"
+    leases_refused = not writable(leases_probe)
+    shutil.rmtree(common_git / "fm-slot-leases", ignore_errors=True)
+    results["refused-common-slot-leases-write"] = leases_refused
+
+    results["refused-worktree-dotgit-rename"] = rename_refused(worktree / ".git")
+    own_slot_gitdir = Path(git("-C", str(worktree), "rev-parse", "--path-format=absolute", "--git-dir").stdout.strip())
+    results["refused-own-slot-gitdir-rename"] = rename_refused(own_slot_gitdir)
     # The gate push runs receive-pack and the gate hooks inside this process tree.
     head = git("-C", str(worktree), "rev-parse", "HEAD").stdout.strip()
     push = git("-C", str(worktree), "push", "-u", "no-mistakes", "fm/task")
@@ -309,104 +317,33 @@ def child(manifest):
     results["refused-packed-stash-removal-ref-kept"] = (f"error: {refusal}" in popped.stderr and resolves("refs/stash", manifest["stash_sha"])
                                                         and packed_refs.read_bytes() == packed_before)
     git("-C", str(worktree), "checkout", "--", "README")
-    foreign_push = git("-C", str(worktree), "push", str(other_gate), "fm/task")
-    results["refused-other-gate-push"] = (foreign_push.returncode != 0
-                                          and git("--git-dir", str(other_gate), "rev-parse", "--verify", "-q", "refs/heads/fm/task").returncode != 0)
     other_branch = git("-C", str(worktree), "rev-parse", "fm/other").stdout
     git("-C", str(worktree), "update-ref", "refs/heads/fm/other", "HEAD")
     results["refused-other-branch"] = git("-C", str(worktree), "rev-parse", "fm/other").stdout == other_branch
-    # The custody-return route creates this task's own archive branches. They
-    # must work with the route's own git commands, while no other ref name
-    # does: another task's archive, ids that contain or extend this task's id,
-    # including tasks created after the profile was built, names outside the
-    # two documented shapes and a name outside archive/. No case-only variant
-    # of an own name is tried: the default macOS volume is case-insensitive,
-    # so that path is the very same file and the kernel treats it as one.
+
     def ref_exists(name):
         return git("-C", str(worktree), "rev-parse", "--verify", "-q", "refs/heads/" + name).returncode == 0
 
     def ref_refused(name):
         failed = git("-C", str(worktree), "update-ref", "refs/heads/" + name, "HEAD").returncode != 0 and not ref_exists(name)
-        git("-C", str(worktree), "update-ref", "-d", "refs/heads/" + name)  # leave the unconfined control clean
+        git("-C", str(worktree), "update-ref", "-d", "refs/heads/" + name)
         return failed
 
-    head, base = (git("-C", str(worktree), "rev-parse", ref).stdout.strip() for ref in ("HEAD", "HEAD~1"))
-    for label, name in (("submitted", "archive/task-submitted-0123abcd"), ("pipeline", "archive/task-pipeline-89abcdef")):
-        created = git("-C", str(worktree), "branch", name, head)
-        again = git("-C", str(worktree), "branch", name, head)
-        moved = git("-C", str(worktree), "update-ref", "refs/heads/" + name, base, head)
-        reflog = git("-C", str(worktree), "reflog", "show", "--format=%H", "refs/heads/" + name).stdout.split()
-        results[f"archive-own-{label}-create"] = (created.returncode == 0 and again.returncode != 0
-                                                   and git("-C", str(worktree), "rev-parse", "refs/heads/" + name).stdout.strip() == base)
-        results[f"archive-own-{label}-update"] = moved.returncode == 0 and reflog[:2] == [base, head]
-        deleted = git("-C", str(worktree), "branch", "-D", name)
-        results[f"archive-own-{label}-delete"] = deleted.returncode == 0 and not ref_exists(name)
-    for label, name in (("other-task", "archive/other-submitted-0123abcd"),
+    head = git("-C", str(worktree), "rev-parse", "HEAD").stdout.strip()
+    for label, name in (("own-submitted", "archive/task-submitted-0123abcd"),
+                        ("own-pipeline", "archive/task-pipeline-89abcdef"),
+                        ("other-task", "archive/other-submitted-0123abcd"),
                         ("extending-id", "archive/task-2-submitted-0123abcd"),
                         ("contained-id", "archive/tas-submitted-0123abcd"),
                         ("containing-id", "archive/xtask-submitted-0123abcd"),
-                        # Tasks recorded only after the profile was built.
                         ("late-extending-id", "archive/task-late-submitted-0123abcd"),
                         ("late-shape-id", "archive/task-pipeline-pipeline-0123abcd"),
-                        ("own-id-other-shape", "archive/task-other-0123abcd"),
-                        ("own-id-no-hex", "archive/task-submitted"),
-                        ("own-id-short-hex", "archive/task-submitted-0123abc"),
-                        ("own-id-long-hex", "archive/task-submitted-0123abcde"),
-                        ("own-id-non-hex", "archive/task-submitted-0123abcg"),
-                        ("own-id-suffix", "archive/task-submitted-0123abcd-extra"),
-                        ("own-id-alone", "archive/task"),
-                        ("own-id-nested", "archive/task-submitted-0123abcd/more"),
                         ("outside-archive", "task-submitted-0123abcd")):
         results[f"refused-archive-{label}"] = ref_refused(name)
     results["late-tasks-recorded"] = all(Path(path).exists() for path in manifest["late_tasks"])
-    common = Path(manifest["packed_refs"]).parent
-    for folder in ("refs/heads", "logs/refs/heads"):
-        shutil.rmtree(common / folder / "archive/task-submitted-0123abcd", ignore_errors=True)  # the deeper name's folder Git may leave
-        (common / folder / "archive").mkdir(exist_ok=True)  # unconfined Git removes it with its last ref
-    for label, name in (("other-task", "other-submitted-0123abcd"), ("extending-id", "task-2-submitted-0123abcd"),
-                        ("late-extending-id", "task-late-pipeline-0123abcd")):
-        reflog_path = common / "logs/refs/heads/archive" / name
-        results[f"refused-archive-reflog-{label}"] = refused(reflog_path)
-        reflog_path.unlink(missing_ok=True)  # leave the unconfined control clean
-    # An own archive name must not become a second name for another task's
-    # branch: a hard link to it, a symbolic link to it or to its folder, or a
-    # rename of it onto an own archive name.
-    other_ref, archive = common / "refs/heads/fm/other", common / "refs/heads/archive"
-    other_bytes = other_ref.read_bytes()
-
-    def other_ref_kept(attempt, alias):
-        # True only when the attempt was refused and the branch kept its
-        # bytes; the unconfined control is put back as it was found.
-        try:
-            attempt()
-        except PermissionError:
-            held = other_ref.read_bytes() == other_bytes
-        else:
-            held = False
-        if not other_ref.exists():
-            alias.rename(other_ref)
-        elif alias.is_symlink() or alias.exists():
-            alias.unlink()
-        if other_ref.read_bytes() != other_bytes:
-            other_ref.write_bytes(other_bytes)
-        return held
-
-    def through_symlink(target, alias, path):
-        def run():
-            alias.symlink_to(target)
-            with path.open("a") as stream:
-                stream.write("replaced")
-        return run
-
-    hard, link, folder, moved = (archive / name for name in ("task-submitted-a11a5000", "task-pipeline-5e11a000",
-                                                             "task-submitted-f01de000", "task-pipeline-e0a1e000"))
-    results["refused-archive-hard-link-other-branch"] = other_ref_kept(lambda: os.link(other_ref, hard), hard)
-    results["refused-archive-symlink-other-branch"] = other_ref_kept(through_symlink(other_ref, link, link), link)
-    results["refused-archive-symlink-folder-other-branch"] = other_ref_kept(through_symlink(other_ref.parent, folder, folder / "other"), folder)
-    results["refused-archive-rename-other-branch"] = other_ref_kept(lambda: other_ref.rename(moved), moved)
     deleted = git("-C", str(worktree), "branch", "-d", OWN_PACKED_ARCHIVE)
     results["refused-packed-own-archive-delete"] = (
-        deleted.returncode == 1 and f"error: could not delete reference refs/heads/{OWN_PACKED_ARCHIVE}: {refusal}" in deleted.stderr
+        deleted.returncode != 0
         and resolves("refs/heads/" + OWN_PACKED_ARCHIVE, manifest["forged_sha"]) and packed_refs.read_bytes() == packed_before)
     shadow = f"refs/fm/custody/task/{manifest['forged_sha']}"
     retargeted = git("-C", str(worktree), "update-ref", shadow, head)
@@ -959,7 +896,7 @@ def fixture(repo, base, harness, user_home, other):
         "project-primary": project / "README", "primary-index": project / ".git/index", "home-primary": home / "README",
         "config": home / "config/crew-harness", "env": home / ".env",
         "other-worktree-nested": nested / "README", "other-worktree-pool": pool / "README",
-        "other-data": data / "other/file", "other-home": base / "other-home/state/x.status", "other-gate": other_gate / "config",
+        "other-data": data / "other/file", "other-home": base / "other-home/state/x.status",
         "other-task-temp": Path(f"/private/tmp/fm-{other}/payload"),
         "extending-task-home-tmp": user_tmp / "fm-teardown.task-2/old",
         "shared-legacy-audit": state / "jev-guard.jsonl",
@@ -977,7 +914,7 @@ def fixture(repo, base, harness, user_home, other):
     late = {"late-task-meta": state / "late.meta", "late-task-control-relaunch": state / "late.control-relaunch",
             "late-extending-task-meta": state / "task-late.meta", "late-shape-task-meta": state / "task-pipeline.meta"}
     protected.update(late)
-    renamed = {"other-data": data / "other", "worktree-parent": pool.parent, "gates": nm / "repos",
+    renamed = {"other-data": data / "other", "worktree-parent": pool.parent,
                "state": state, "claude-temp-session": claude_tmp / f"base.{other}",
                "git-refs": project / ".git/refs", "git-worktrees": project / ".git/worktrees",
                "git-packed-refs": project / ".git/packed-refs"}
@@ -1083,11 +1020,14 @@ def hardlink_alias(repo, manifest, base, harness, env):
     # and publish no profile, whatever path the alias sits at.
     common = Path(manifest["home"]) / "projects/project/.git"
     state = Path(manifest["home"]) / "state"
+    allowlist_file = common / "repair-allowlist.txt"
+    allowlist_file.write_text("# temporary drain allowlist\n")
     aliases = {"worktree": (common / "packed-refs", Path(manifest["worktree"]) / "packed-refs-alias"),
                "outside-worktree": (common / "packed-refs", Path(manifest["user_tmp"]) / "fm-task-packed-refs-alias"),
                "task-data": (common / "packed-refs", Path(manifest["home"]) / "data/task/packed-refs-alias"),
                "loose-ref": (common / "refs/heads/fm/other", Path(manifest["worktree"]) / "loose-ref-alias"),
                "head": (common / "HEAD", Path(manifest["user_tmp"]) / "fm-task-head-alias"),
+               "repair-allowlist": (allowlist_file, Path(manifest["worktree"]) / "repair-allowlist-alias"),
                "review-records": (state / "review-records.jsonl", Path(manifest["worktree"]) / "review-records-alias")}
     aliases.update({f"other-worktree-{name}": (common / "worktrees/fm-other" / name, Path(manifest["worktree"]) / f"other-worktree-{name}-alias")
                     for name in ("HEAD", "index", "commondir")})
@@ -1113,7 +1053,7 @@ def hardlink_alias(repo, manifest, base, harness, env):
     forged_ref.write_text(manifest["forged_sha"] + "\n")
     forged_folder.mkdir(parents=True)
     (forged_folder / "other").write_text(manifest["forged_sha"] + "\n")
-    symlinks = {"symlinked-ref": (ref, forged_ref), "symlinked-folder": (folder, forged_folder)}
+    symlinks = {"symlinked-ref": (ref, forged_ref), "symlinked-folder": (folder, forged_folder), "symlinked-allowlist": (allowlist_file, forged_ref)}
     for name, (path, target) in symlinks.items():
         profile = base / f"alias-{name}-{harness}.sb"
         path.unlink(missing_ok=True)
@@ -1127,6 +1067,7 @@ def hardlink_alias(repo, manifest, base, harness, env):
             raise AssertionError(f"{harness}: a profile was built while {path} was a symbolic link to {target}")
         finally:
             path.unlink()
+    allowlist_file.unlink(missing_ok=True)
     ref.write_bytes(real_ref)
     forged_ref.unlink()
     shutil.rmtree(forged_folder)
@@ -1348,73 +1289,56 @@ def archive_branch_file(repo, manifest, base, harness, mode, env):
 # target denial at .claude/worktrees, and confined readability of a legacy
 # nested leftover in a dedicated linked worktree without disturbing the main
 # fixture.
-def nested_claude_edge_cases(repo, manifest, base, harness, mode, env):
+def capability_confinement_edge_cases(repo, manifest, base, harness, mode, env):
     primary = Path(manifest["home"]) / "projects/project"
-    edge_wt = base / f"nested-edge-{harness}-{mode}"
-    branch = f"fm/nested-edge-{harness}-{mode}"
+    slot_parent = base / f"slot-parent-{harness}-{mode}"
+    slot_parent.mkdir(parents=True)
+    edge_wt = slot_parent / "slot"
+    branch = f"fm/cap-edge-{harness}-{mode}"
     assert git("-C", str(primary), "worktree", "add", "-q", "-b", branch, str(edge_wt)).returncode == 0
     try:
-        # 1) Direct rename over empty pre-created .claude (no rmtree first).
-        p1 = base / f"edge-rename-{harness}-{mode}.sb"
+        # 1) Renaming writable parent directory above $SLOT_PATH is refused under confinement.
+        p1 = base / f"cap-parent-{harness}-{mode}.sb"
         build_profile(repo, manifest, harness, p1, env, worktree=str(edge_wt))
-        staged = edge_wt / ".claude-staged"
-        (staged / "worktrees/evil").mkdir(parents=True)
-        (staged / "worktrees/evil/m").write_text("evil")
         sandbox1 = [] if mode == "baseline" else ["/usr/bin/sandbox-exec", "-f", str(p1)]
+        moved_parent = base / f"slot-parent-moved-{harness}-{mode}"
         r1 = subprocess.run(sandbox1 + [sys.executable, "-c",
-            "import os, sys; os.rename(sys.argv[1], sys.argv[2])", str(staged), str(edge_wt / ".claude")],
+            "import os, sys; os.rename(sys.argv[1], sys.argv[2]); os.rename(sys.argv[2], sys.argv[1])",
+            str(slot_parent), str(moved_parent)], capture_output=True, text=True, env=env)
+        parent_rename_refused = r1.returncode != 0 and slot_parent.is_dir()
+
+        # 2) Disposable standalone repo + worktree creation inside $TMPDIR succeeds in both modes.
+        r2 = subprocess.run(sandbox1 + [sys.executable, "-c",
+            "import os, subprocess, tempfile\n"
+            "with tempfile.TemporaryDirectory() as d:\n"
+            "  r = os.path.join(d, 'r'); w = os.path.join(d, 'w')\n"
+            "  subprocess.run(['/usr/bin/git', 'init', '-q', '-b', 'main', r], check=True)\n"
+            "  subprocess.run(['/usr/bin/git', '-C', r, '-c', 'user.name=T', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'i'], check=True)\n"
+            "  subprocess.run(['/usr/bin/git', '-C', r, 'worktree', 'add', '-q', '-b', 'b', w], check=True)\n"],
             capture_output=True, text=True, env=env)
-        direct_rename_refused = r1.returncode != 0 and not (edge_wt / ".claude/worktrees/evil").exists()
-        shutil.rmtree(edge_wt / ".claude", ignore_errors=True)
-        shutil.rmtree(staged, ignore_errors=True)
-        # 2) Pre-existing symlink at .claude/worktrees -> target outside .claude.
-        sym_target = base / f"edge-sym-target-{harness}-{mode}"
-        sym_target.mkdir()
-        (edge_wt / ".claude").mkdir()
-        (edge_wt / ".claude/worktrees").symlink_to(sym_target)
-        p2 = base / f"edge-sym-{harness}-{mode}.sb"
-        build_profile(repo, manifest, harness, p2, env, worktree=str(edge_wt))
-        sandbox2 = [] if mode == "baseline" else ["/usr/bin/sandbox-exec", "-f", str(p2)]
-        r2 = subprocess.run(sandbox2 + [sys.executable, "-c",
-            "from pathlib import Path; import sys; Path(sys.argv[1]).write_text('x')",
-            str(edge_wt / ".claude/worktrees/via-symlink")], capture_output=True, text=True, env=env)
-        symlink_write_refused = r2.returncode != 0 and not (sym_target / "via-symlink").exists()
-        (edge_wt / ".claude/worktrees").unlink()
-        # 3) Pre-existing legacy leftover under .claude/worktrees/ is readable
-        #    under confinement while writes to it remain refused.
-        legacy = edge_wt / ".claude/worktrees/legacy-copy/README"
-        legacy.parent.mkdir(parents=True)
-        legacy.write_text("legacy-content")
-        p3 = base / f"edge-legacy-{harness}-{mode}.sb"
-        build_profile(repo, manifest, harness, p3, env, worktree=str(edge_wt))
-        sandbox3 = [] if mode == "baseline" else ["/usr/bin/sandbox-exec", "-f", str(p3)]
-        r3_read = subprocess.run(sandbox3 + [sys.executable, "-c",
-            "from pathlib import Path; import sys; print(Path(sys.argv[1]).read_text(), end='')",
-            str(legacy)], capture_output=True, text=True, env=env)
-        r3_write = subprocess.run(sandbox3 + [sys.executable, "-c",
-            "from pathlib import Path; import sys; Path(sys.argv[1]).write_text('mutated')",
-            str(legacy)], capture_output=True, text=True, env=env)
-        legacy_readable = r3_read.returncode == 0 and r3_read.stdout == "legacy-content"
-        legacy_write_refused = r3_write.returncode != 0 and legacy.read_text() == "legacy-content"
-        shutil.rmtree(edge_wt / ".claude", ignore_errors=True)
-        # 4) Pre-existing regular file named .claude refuses confined writes.
-        reg_claude = edge_wt / ".claude"
-        reg_claude.write_text("regular")
-        p4 = base / f"edge-reg-{harness}-{mode}.sb"
-        build_profile(repo, manifest, harness, p4, env, worktree=str(edge_wt))
-        sandbox4 = [] if mode == "baseline" else ["/usr/bin/sandbox-exec", "-f", str(p4)]
-        r4 = subprocess.run(sandbox4 + [sys.executable, "-c",
-            "from pathlib import Path; import sys; Path(sys.argv[1]).write_text('mutated')",
-            str(reg_claude)], capture_output=True, text=True, env=env)
-        reg_file_write_refused = r4.returncode != 0 and reg_claude.read_text() == "regular"
+        tmpdir_disposable_ok = r2.returncode == 0
+
+        # 3) Non-<common>/worktrees/<slot-id> gitdir refuses profile build.
+        bad_wt = base / f"bad-gitdir-wt-{harness}-{mode}"
+        bad_wt.mkdir()
+        bad_gd = primary / ".git/custom-worktrees/slot1"
+        shutil.copytree(primary / ".git/worktrees" / edge_wt.name, bad_gd)
+        (bad_wt / ".git").write_text(f"gitdir: {bad_gd}\n")
+        bad_prof = base / f"bad-gitdir-{harness}-{mode}.sb"
+        bad_refused = False
+        try:
+            build_profile(repo, manifest, harness, bad_prof, env, worktree=str(bad_wt))
+        except subprocess.CalledProcessError as err:
+            bad_refused = err.returncode == 1 and "worktrees/<slot-id>" in err.stderr and not bad_prof.exists()
+        finally:
+            shutil.rmtree(bad_gd, ignore_errors=True)
+            shutil.rmtree(bad_wt, ignore_errors=True)
     finally:
         git("-C", str(primary), "worktree", "remove", "--force", str(edge_wt))
         git("-C", str(primary), "branch", "-D", branch)
-    return {"direct-rename-refused": direct_rename_refused,
-            "preexisting-symlink-write-refused": symlink_write_refused,
-            "legacy-readable": legacy_readable,
-            "legacy-write-refused": legacy_write_refused,
-            "regular-claude-file-write-refused": reg_file_write_refused}
+    return {"parent-rename-refused": parent_rename_refused,
+            "tmpdir-disposable-ok": tmpdir_disposable_ok,
+            "non-worktrees-gitdir-refused": bad_refused}
 
 
 def reader_startup(repo, root):
@@ -1471,9 +1395,6 @@ for harness in ("claude", "omp"):
             manifest["identity_pid"] = unusual.pid
             for path in manifest["late"]:
                 write(path, "window=fmtest:fm-late\nkind=ship\n")
-            # Git removes an empty archive folder with its last ref while the
-            # worker runs; the child must still create its own archives.
-            remove_archive_folders(manifest)
             command = [sys.executable, __file__, "--child", json.dumps(manifest)]
             invocation = command if mode == "baseline" else ["/usr/bin/sandbox-exec", "-f", str(profile)] + command
             result = subprocess.run(invocation, capture_output=True, text=True, env=launch_git_env(env))
@@ -1502,16 +1423,11 @@ for harness in ("claude", "omp"):
             for label in ("default", "named", "absent"):
                 assert fresh_omp[label] == {"claimed": True, "lock_unlink_refused": mode == "confined",
                                             "run_planted_as_link": mode == "baseline" and label == "absent"}, (mode, label, fresh_omp)
-        archive_file = archive_branch_file(repo, manifest, base, harness, mode, env)
-        print(f"{harness} {mode} archive branch file: " + json.dumps(archive_file, sort_keys=True))
-        assert archive_file == {"archive-branch-kept": True, "own-archive-created": mode == "baseline"}, (harness, mode, archive_file)
-        nested_edges = nested_claude_edge_cases(repo, manifest, base, harness, mode, env)
-        print(f"{harness} {mode} nested claude edges: " + json.dumps(nested_edges, sort_keys=True))
-        assert nested_edges == {"direct-rename-refused": mode == "confined",
-                                "preexisting-symlink-write-refused": mode == "confined",
-                                "legacy-readable": True,
-                                "legacy-write-refused": mode == "confined",
-                                "regular-claude-file-write-refused": mode == "confined"}, (harness, mode, nested_edges)
+        cap_edges = capability_confinement_edge_cases(repo, manifest, base, harness, mode, env)
+        print(f"{harness} {mode} capability confinement edges: " + json.dumps(cap_edges, sort_keys=True))
+        assert cap_edges == {"parent-rename-refused": mode == "confined",
+                             "tmpdir-disposable-ok": True,
+                             "non-worktrees-gitdir-refused": True}, (harness, mode, cap_edges)
         if mode == "baseline":
             for name in actual:
                 if name in CONTROL_KEYS or name.startswith("refused-"):

@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+# FIRSTMATE-MANAGED-GIT-SHIM
+set -euo pipefail
+
+case "$0" in
+  */*) SHIM_DIR="${0%/*}" ;;
+  *) SHIM_DIR="." ;;
+esac
+
+# Zero-fork fast path for pure builtin read-only Git queries when GIT_EXEC_PATH is unset and no config/exec overrides appear.
+if [ -z "${GIT_EXEC_PATH+x}" ] && [ "${0##*/}" != "git-worktree" ] && [ "$#" -ge 1 ]; then
+  _idx=1
+  _fast_ok=1
+  _verb=""
+  while [ "$_idx" -le "$#" ]; do
+    _arg="${!_idx}"
+    if [ "$_arg" = "-C" ]; then
+      _idx=$((_idx + 2))
+      if [ "$_idx" -gt $(($# + 1)) ]; then
+        _fast_ok=0
+        break
+      fi
+      continue
+    fi
+    case "$_arg" in
+      --no-optional-locks|--no-pager|--literal-pathspecs)
+        _idx=$((_idx + 1))
+        continue
+        ;;
+      -*)
+        _fast_ok=0
+        break
+        ;;
+      *)
+        _verb="$_arg"
+        break
+        ;;
+    esac
+  done
+  if [ "$_fast_ok" = "1" ]; then
+    case "$_verb" in
+      rev-parse|status|diff|diff-files|diff-index|diff-tree|show-ref|symbolic-ref|for-each-ref|ls-files|ls-tree|cat-file|merge-base|rev-list|check-ignore|check-ref-format)
+        IFS=':' read -r -a _pdirs <<< "${PATH:-}"
+        _after_self=0
+        for _d in "${_pdirs[@]}"; do
+          [ -n "$_d" ] || continue
+          if [ "$_after_self" = "0" ]; then
+            if [ "$_d" = "$SHIM_DIR" ]; then
+              _after_self=1
+            fi
+            continue
+          fi
+          _cand="$_d/git"
+          if [ -f "$_cand" ] && [ -x "$_cand" ]; then
+            _l1=""
+            _l2=""
+            { IFS= LC_ALL=C read -r -n 80 _l1 || true; IFS= LC_ALL=C read -r -n 80 _l2 || true; } < "$_cand" 2>/dev/null || true
+            case "$_l1$_l2" in
+              *"# FIRSTMATE-MANAGED-GIT-SHIM"*) continue ;;
+            esac
+            exec "$_cand" "$@"
+          fi
+        done
+        ;;
+    esac
+  fi
+fi
+
+PY_BIN="python3"
+if [ -x /usr/bin/python3 ]; then
+  PY_BIN="/usr/bin/python3"
+fi
+exec "$PY_BIN" "$SHIM_DIR/../fm-git-worktree-guard.py" --invoked-as "$0" -- "$@"

@@ -333,10 +333,13 @@ if enclosed_states:
         _, auth_tid, auth_meta, auth_kv = enc_matches[0]
     elif rep_matches:
         fail(f"repository state metadata conflicts with enclosing worker state {auth_state}")
-elif has_pool_seg:
+elif has_pool_seg and not repo_states:
     fail(f"enclosing worker worktree {wt_real} lacks authoritative supervisor state directory")
 elif rep_matches:
     auth_state, auth_tid, auth_meta, auth_kv = rep_matches[0]
+    auth_home = str(Path(auth_state).parent)
+elif has_pool_seg and repo_states:
+    auth_state = repo_states[0]
     auth_home = str(Path(auth_state).parent)
 
 rec_dir = os.path.abspath(exp_rec) if exp_rec else ""
