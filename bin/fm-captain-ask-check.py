@@ -91,9 +91,9 @@ FEEDBACK_PREFIX = {
 REASON = """CAPTAIN ASK CHECK{nonce} - your reply's closing reads as asking the captain to choose or confirm:
   {line}
 The captain has already read it; settle it now so the captain is never handed a choice whose answer is already fixed.
-If your closing asks nothing now - it reports an earlier ask or a step already finished - reply with one line starting "Correction:" that says so, and take no action.
-Otherwise, first, authority: the ask is genuine only if the next step needs the captain's word - a destructive, irreversible or security-sensitive action, a credential or login, spend outside a grant, a merge the standing merge rule does not cover, a product, design or policy pick only the captain can make, or a fact only the captain holds.
-A confirmation of anything else is a rubber stamp, however many options it offers.
+First, is anything asked now? A line that reports an ask made earlier ("The previous response asked: ...") or a step already finished ("... you approved it and it is now complete") asks nothing now: reply with one line starting "Correction:" that says no ask remains, and take no action.
+Otherwise, authority: the ask is genuine only if the next step needs the captain's word - a destructive, irreversible or security-sensitive action, a credential or login, spend outside a grant, a merge the standing merge rule does not cover, a product, design or policy pick only the captain can make, or a fact only the captain holds.
+A confirmation of anything else is a rubber stamp, however many options it offers. If you are unsure whether the next step needs the captain's word, treat the ask as genuine.
 Then, plausibility: an option is implausible when it abandons, pauses or narrows accepted unfinished work, keeps a known defect or debt, or is one you would not recommend on current evidence.
 If the ask is not genuine, reply with one line starting "Correction:" that withdraws it and names the path you are taking, then take it.
 If the ask is genuine and offered an implausible option, reply with one line starting "Correction:" that restates the ask with only the plausible options.
@@ -143,8 +143,9 @@ def normalize(line):
     line = line.replace("‘", "'").replace("’", "'").replace("“", '"').replace("”", '"')
     line = re.sub(r"[*_`]", "", line)
     line = re.sub(r'"[^"]*"', '""', line)
-    # A single-quoted span is one whose quotes do not touch a letter, so the
-    # apostrophes in "I'll" or "captain's" never open one.
+    # A single-quoted span opens at a quote with no letter, digit or apostrophe
+    # before it and closes at a quote with none after it, so the apostrophes in
+    # "I'll" or "captain's" never open or close one.
     line = re.sub(r"(?<![\w'])'[^'\n]{1,60}'(?![\w'])", '""', line)
     return re.sub(r"\s+", " ", line).strip().lower()
 

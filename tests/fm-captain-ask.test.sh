@@ -59,9 +59,11 @@ test_detector_flags_recorded_rubber_stamp_and_false_choice_asks() {
     assert_contains "$out" "CAPTAIN ASK CHECK" "a recorded determined-answer ask was not flagged: $red"
     assert_contains "$out" "$red" "the reason must quote the flagged line verbatim"
     assert_contains "$out" 'reply with one line starting "Correction:"' "the reason must require withdrawing a non-decision"
-    assert_contains "$out" 'If your closing asks nothing now - it reports an earlier ask or a step already finished - reply with one line starting "Correction:" that says so, and take no action.' \
+    assert_contains "$out" 'asks nothing now: reply with one line starting "Correction:" that says no ask remains, and take no action.' \
       "the reason must give a report of an earlier ask a no-action exit"
-    assert_contains "$out" "first, authority: the ask is genuine only if the next step needs the captain's word" \
+    assert_contains "$out" "If you are unsure whether the next step needs the captain's word, treat the ask as genuine." \
+      "the reason must keep an ask whose authority is uncertain"
+    assert_contains "$out" "Otherwise, authority: the ask is genuine only if the next step needs the captain's word" \
       "the reason must test authority before option count"
     assert_contains "$out" 'reply with exactly "Ask stands."' "the reason must keep a genuine ask's exit"
   done
@@ -69,6 +71,9 @@ test_detector_flags_recorded_rubber_stamp_and_false_choice_asks() {
   assert_contains "$out" "Which do you want?" "an option list must keep the question above it"
   out=$(detect "$(printf 'Captain, both PRs are green.\n\nPlease confirm:\n- Merge both now?\n- Or merge the first now and fix the edge case on the second first?')")
   assert_contains "$out" "Please confirm:" "a please-confirm option list must be flagged"
+  # Apostrophes never open a quoted span: contractions and possessives stay visible.
+  out=$(detect "$(reply_with_closing "If you want, I'll stop the captain's monitor now.")")
+  assert_contains "$out" "the captain's monitor" "an I'll offer beside a possessive must still be flagged"
   out=$(detect "$(printf 'Captain, ready.\n\nShould I run this now?\n\n```bash\nmake cutover\n```')")
   assert_contains "$out" "Should I run this now?" "an ask above a trailing code block must be flagged"
   pass "fm-captain-ask-check: every recorded determined-answer ask is flagged with the corrective instruction"
