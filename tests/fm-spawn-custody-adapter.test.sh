@@ -649,6 +649,35 @@ assert mp_o == "reap"
 assert subprocess.run(["/bin/bash", str(bin_d / "fm-idle-session-reap.sh"), "reap"], env=dict(env_rt, FM_COPY_SWEEP_NOW="5000"), capture_output=True).returncode == 0
 assert not pathlib.Path(r_rp.worktree_path).exists() and pathlib.Path(r_unm1.worktree_path).is_dir()
 
+# Real bin/fm-merge-prune.sh driver on custody-cow: squash PR instant-reclaims cleanly with custody ref, while unmerged/unk/dirty/nested-dirty protect
+r_mp = th_c.acquire("mp-ok", holder_pid=dp); wt_mp = pathlib.Path(r_mp.worktree_path)
+(wt_mp / "mp.txt").write_text("mp\n"); rgit(wt_mp, "add", "."); rgit(wt_mp, "commit", "-q", "-m", "mp sq"); sq_mp = rgit(wt_mp, "rev-parse", "HEAD")
+(au1 / "mp.txt").write_text("mp\n"); rgit(au1, "add", "."); rgit(au1, "commit", "-q", "-m", "mp sq main"); rgit(au1, "push", "-q", "origin", "main")
+mc_mp = rgit(up1, "rev-parse", "main")
+th_db.write_text(json.dumps({"20": {"branch": "fm/td-ok", "repo": "acme/mainrepo", "mc": mc_mp, "commits": [pg_unm.base_sha]}, "21": {"branch": "fm/reap-ok", "repo": "acme/mainrepo", "mc": mc_mp, "commits": [pg_unm.base_sha]}, "22": {"branch": r_mp.branch, "repo": "acme/mainrepo", "mc": mc_mp, "commits": [sq_mp]}}))
+wmeta(th_s, "mp-ok", r_mp, pr="https://github.com/acme/mainrepo/pull/22", proj=str(au1))
+mp_not = th_s / "mp-ok.pr-poll-merge-notified"; mp_not.write_text("fm-pr-poll-merge-notified-v1\ngithub\ngithub.com\nacme/mainrepo\n22\n"); os.chmod(mp_not, 0o600)
+subprocess.run(["/bin/bash", str(bin_d / "fm-merge-prune.sh"), "arm", "mp-ok"], env=dict(env_rt, FM_MERGE_PRUNE="1", FM_COPY_SWEEP_NOW="5000"), check=True)
+subprocess.run(["/bin/bash", str(bin_d / "fm-merge-prune.sh"), "run", "mp-ok", "--now"], env=dict(env_rt, FM_MERGE_PRUNE="1", FM_COPY_SWEEP_NOW="5000"), check=True)
+assert not wt_mp.exists() and not (th_s / "mp-ok.merge-prune").exists() and not (th_s / "mp-ok.meta").exists(), (
+    f"mp-ok kept: wt={wt_mp.exists()} mp={(th_s / 'mp-ok.merge-prune').exists()} meta={(th_s / 'mp-ok.meta').exists()} "
+    f"log={(th_d / 'mp-ok' / 'merge-prune.log').read_text() if (th_d / 'mp-ok' / 'merge-prune.log').exists() else 'NONE'} "
+    f"rec={(th_s / 'mp-ok.merge-prune').read_text() if (th_s / 'mp-ok.merge-prune').exists() else 'NONE'}"
+)
+assert rgit(th_c.bare_dir, "rev-parse", f"refs/fm/custody/mp-ok/{sq_mp}") == sq_mp
+assert "reaped: teardown completed" in (th_d / "mp-ok" / "merge-prune.log").read_text()
+# Negative protection through real bin/fm-merge-prune.sh (dirty + nested-dirty keep worktree)
+for mp_tid, is_nd in (("mp-dir", False), ("mp-nd", True)):
+    r_mn = th_c.acquire(mp_tid, holder_pid=dp); wmeta(th_s, mp_tid, r_mn, pr="https://github.com/acme/mainrepo/pull/21", proj=str(au1))
+    mn_n = th_s / f"{mp_tid}.pr-poll-merge-notified"; mn_n.write_text("fm-pr-poll-merge-notified-v1\ngithub\ngithub.com\nacme/mainrepo\n21\n"); os.chmod(mn_n, 0o600)
+    if is_nd:
+        n_m = pathlib.Path(r_mn.worktree_path) / "nw"; rgit(th_c.bare_dir, "worktree", "add", "-q", "-b", f"nest/{mp_tid}", str(n_m), r_mn.base_sha); (n_m / "d.txt").write_text("x\n")
+    else:
+        (pathlib.Path(r_mn.worktree_path) / "d.txt").write_text("x\n")
+    subprocess.run(["/bin/bash", str(bin_d / "fm-merge-prune.sh"), "arm", mp_tid], env=dict(env_rt, FM_MERGE_PRUNE="1", FM_COPY_SWEEP_NOW="5000"), check=True)
+    subprocess.run(["/bin/bash", str(bin_d / "fm-merge-prune.sh"), "run", mp_tid, "--now"], env=dict(env_rt, FM_MERGE_PRUNE="1", FM_COPY_SWEEP_NOW="5000"), check=True)
+    assert pathlib.Path(r_mn.worktree_path).is_dir(), f"{mp_tid} must stay under fm-merge-prune.sh!"
+
 # Sweep under rollback treehouse preserves 1799s unmerged, quarantines clean unlanded at 1801s (not deleted!), and sweeps clean merged
 r_sw_u = th_c.acquire("sw-1801", holder_pid=dp); r_sw_u.created_at = 3199; th_c._write_lease(r_sw_u); wmeta(th_s, "sw-1801", r_sw_u, proj=str(au1))
 (pathlib.Path(r_sw_u.worktree_path) / "u.txt").write_text("u\n"); rgit(r_sw_u.worktree_path, "add", "."); rgit(r_sw_u.worktree_path, "commit", "-q", "-m", "u")
@@ -725,7 +754,7 @@ test_slice2_fault_controls() {
   local work="$TMP_ROOT/faults"
   mkdir -p "$work"
   "$PY_BIN" - "$ROOT/bin" "$work" <<'PY' || fail "Slice-2 seeded single-sensor fault controls failed"
-import json, os, pathlib, shutil, subprocess, sys
+import concurrent.futures, json, os, pathlib, shutil, subprocess, sys
 
 src_bin, work = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
 
@@ -774,6 +803,13 @@ PRE = (
     "    (sd/f'{tid}.busy-gen').write_text('g1.1.1\\n')\n"
     "    (sd/f'{tid}.busy-state').write_text('v1 gen=g1.1.1 seq=1 state=idle source=claude-hook event=Stop ts=100\\n')\n"
     "    (sd/f'{tid}.status').write_text('done [at=100]: ok\\n')\n"
+    "def rtenv(hd,sd,dd,cd,sh,w,mp=False):\n"
+    "    e=dict(os.environ,GIT_TERMINAL_PROMPT='0',FM_ROOT_OVERRIDE='',FM_HOME=str(hd),FM_STATE_OVERRIDE=str(sd),FM_DATA_OVERRIDE=str(dd),FM_CONFIG_OVERRIDE=str(cd),FM_DURATION_HOME=str(hd),FM_COPY_SWEEP_TREEHOUSE_ROOT=str(w/'no-th'),FM_COPY_SWEEP_NOW='5000',FM_COPY_SWEEP_INTERVAL='0',PATH=f'{sh}:'+os.environ['PATH'])\n"
+    "    if mp: e.update({'FM_MERGE_PRUNE':'1','FM_IDLE_REAP_ADMISSION':'1','FM_IDLE_REAP_MERGE_PRUNE':'1'})\n"
+    "    return e\n"
+    "def mpmark(sd,tid,au,br,pr='https://github.com/acme/repo/pull/1'):\n"
+    "    nf=sd/f'{tid}.pr-poll-merge-notified'; nf.write_text('fm-pr-poll-merge-notified-v1\\ngithub\\ngithub.com\\nacme/repo\\n'+pr.rsplit('/',1)[-1]+'\\n'); os.chmod(nf,0o600)\n"
+    "    mf=sd/f'{tid}.merge-prune'; mf.write_text(f'version=fm-merge-prune-v1\\npr={pr}\\nattempts=0\\nnext_at=0\\nstate=pending\\nreason=\\nwake_sent=0\\ncopy=\\narmed_at=100\\nproject={au}\\nreturned=0\\nbranch={br}\\n'); os.chmod(mf,0o600)\n"
 )
 
 # Each entry: (name, file, old_snippet, new_snippet, check_snippet)
@@ -867,30 +903,87 @@ controls = [
     ("reap-unmerged-grace", "fm_workspace_custody.py", "return {\"eligible\": False, \"reason\": \"protected_grace\"", "return {\"eligible\": True, \"reason\": \"instant_merged\"",
      "hd,sd,_,_,_,_,_,_,c,dp=setup(w); r=c.acquire('rug',holder_pid=dp); r.created_at=4900; c._write_lease(r); wm(sd,'rug',r)\nres=c.check_instant_eligible('rug',sd); sys.exit(42 if res['eligible'] else 0)"),
     ("merge-prune-unmerged-grace-reclaim", "fm-idle-reap-lib.sh", "if fm_custody_idle_reap_eligible \"$home\" \"$state\" \"$id\"; then", "if true; then",
-     "hd,sd,dd,cd,_,_,up,au,c,dp=setup(w); r=c.acquire('mgu',holder_pid=dp); r.created_at=4900; c._write_lease(r); wm(sd,'mgu',r,'https://github.com/acme/repo/pull/9')\no=subprocess.run(['/bin/bash','-c','. \"$1/fm-idle-reap-lib.sh\" && FM_IDLE_REAP_MERGE_PRUNE=1 fm_idle_reap_classify \"$2\" \"$3\" \"$4\" mgu && printf \"%s\" \"$IDLE_REAP_CLASS\"','_',str(bd),str(hd),str(sd),str(dd)],capture_output=True,text=True).stdout; sys.exit(42 if o=='reap' else 0)"),
+     "hd,sd,dd,cd,sh,_,up,au,c,dp=setup(w); r=c.acquire('mgu',holder_pid=dp); r.created_at=4900; c._write_lease(r); wm(sd,'mgu',r,'https://github.com/acme/repo/pull/9',proj=str(au)); mpmark(sd,'mgu',au,r.branch,'https://github.com/acme/repo/pull/9')\nsubprocess.run(['/bin/bash',str(bd/'fm-merge-prune.sh'),'run','mgu','--now'],env=rtenv(hd,sd,dd,cd,sh,w,mp=True)); sys.exit(42 if not pathlib.Path(r.worktree_path).exists() else 0)"),
     ("merge-prune-unknown-endpoint-reclaim", "fm_workspace_custody_cli.py", "if proc.returncode == 0 and proc.stdout.strip() == \"dead\":", "if True:",
      "hd,sd,dd,cd,sh,db,up,_,c,dp=setup(w,tm_mode='unk'); r=c.acquire('mku',holder_pid=dp); wm(sd,'mku',r,'https://github.com/acme/repo/pull/1'); db.write_text(json.dumps({'1':{'branch':r.branch,'repo':'acme/repo','mc':rgit(up,'rev-parse','main'),'commits':[r.base_sha]}}))\no=subprocess.run(['/bin/bash','-c','. \"$1/fm-idle-reap-lib.sh\" && FM_IDLE_REAP_MERGE_PRUNE=1 fm_idle_reap_classify \"$2\" \"$3\" \"$4\" mku && printf \"%s\" \"$IDLE_REAP_CLASS\"','_',str(bd),str(hd),str(sd),str(dd)],capture_output=True,text=True).stdout; sys.exit(42 if o=='reap' else 0)"),
     ("sweep-nested-stash-reclaim", "fm_workspace_custody_ops.py", "if c[\"canon_id\"] != \"slot:.\" and (c[\"dirty_lines\"] or c[\"has_stash\"]):", "if c[\"canon_id\"] != \"slot:.\" and c[\"dirty_lines\"]:",
-     "hd,sd,_,_,_,db,up,_,c,dp=setup(w); r=c.acquire('sn',holder_pid=dp); wm(sd,'sn',r,'https://github.com/acme/repo/pull/1'); db.write_text(json.dumps({'1':{'branch':r.branch,'repo':'acme/repo','mc':rgit(up,'rev-parse','main'),'commits':[r.base_sha]}})); nw=pathlib.Path(r.worktree_path)/'n'; rgit(c.bare_dir,'worktree','add','-q','-b','nest/sn',str(nw),r.base_sha); (nw/'f').write_text('s'); rgit(nw,'stash','push','-q','-m','ns'); c.sweep()\nsys.exit(42 if not pathlib.Path(r.worktree_path).exists() else 0)"),
+     "hd,sd,dd,cd,sh,db,up,au,c,dp=setup(w); r=c.acquire('sn',holder_pid=dp); wm(sd,'sn',r,'https://github.com/acme/repo/pull/1',proj=str(au)); db.write_text(json.dumps({'1':{'branch':r.branch,'repo':'acme/repo','mc':rgit(up,'rev-parse','main'),'commits':[r.base_sha]}})); nw=pathlib.Path(r.worktree_path)/'n'; rgit(c.bare_dir,'worktree','add','-q','-b','nest/sn',str(nw),r.base_sha); (nw/'f').write_text('s'); rgit(nw,'stash','push','-q','-m','ns'); subprocess.run(['/bin/bash',str(bd/'fm-copy-sweep.sh'),'--apply'],env=rtenv(hd,sd,dd,cd,sh,w))\nsys.exit(42 if not pathlib.Path(r.worktree_path).exists() else 0)"),
     ("sweep-unmerged-grace", "fm_workspace_custody.py", "if age < self.config.unmerged_grace_secs:\n                return \"protected_grace\"", "if False:\n                return \"protected_grace\"",
-     "hd,sd,_,_,_,_,_,_,c,dp=setup(w); r=c.acquire('su',holder_pid=dp); r.created_at=4900; c._write_lease(r); wm(sd,'su',r)\n(pathlib.Path(r.worktree_path)/'x').write_text('1'); rgit(r.worktree_path,'add','.'); rgit(r.worktree_path,'commit','-q','-m','u'); out=c.sweep()\nsys.exit(42 if 'su' in out['quarantined_unlanded'] else 0)"),
+     "hd,sd,dd,cd,sh,_,_,_,c,dp=setup(w); r=c.acquire('su',holder_pid=dp); r.created_at=4900; c._write_lease(r); wm(sd,'su',r)\n(pathlib.Path(r.worktree_path)/'x').write_text('1'); rgit(r.worktree_path,'add','.'); rgit(r.worktree_path,'commit','-q','-m','u'); subprocess.run(['/bin/bash',str(bd/'fm-copy-sweep.sh'),'--apply'],env=rtenv(hd,sd,dd,cd,sh,w))\nsys.exit(42 if c.read_lease('su',1).state=='quarantined_unlanded' else 0)"),
     ("cli-bypass-flag-accept", "fm_workspace_custody_cli.py", "    sub = parser.add_subparsers(dest=\"cmd\", required=True)", "    parser.add_argument(\"--skip-hold\", action=\"store_true\")\n    sub = parser.add_subparsers(dest=\"cmd\", required=False)",
      "p=subprocess.run([sys.executable,'-c','import sys;sys.path.insert(0,sys.argv[1]);from fm_workspace_custody_cli import cli_main;cli_main([\"--skip-hold\"])',str(bd)],capture_output=True,text=True); sys.exit(42 if p.returncode!=2 else 0)"),
 ]
 
-for idx, (fname, modf, old_s, new_s, body) in enumerate(controls):
-    sub_w = work / f"c{idx:02d}-{fname}"
-    bd = prep_sb(sub_w.name)
-    tf = bd / modf
-    txt = tf.read_text(encoding="utf-8")
-    assert old_s in txt, f"fault patch miss in {fname}: {old_s!r}"
-    tf.write_text(txt.replace(old_s, new_s, 1), encoding="utf-8")
-    sub_w.mkdir(parents=True, exist_ok=True)
-    run_probe(fname, bd, PRE + f"bd = pathlib.Path({str(bd)!r}); w = pathlib.Path({str(sub_w)!r})\n{body}\n")
+sensors = {
+    "live-pid": ("fm_workspace_custody_fs.py", "    if is_pid_alive(holder_pid):\n        return False, f\"holder_pid_alive:{holder_pid}\"", "    if False:\n        return False, f\"holder_pid_alive:{holder_pid}\"", "dead",
+        "lp=subprocess.Popen([sys.executable,'-c','import sys;sys.stdin.read()'],stdin=subprocess.PIPE); r=c.acquire(tid,holder_pid=lp.pid); r.holder_pgid=None; c._write_lease(r)\ntry:\n"),
+    "live-endpoint": ("fm_workspace_custody_cli.py", 'if proc.returncode == 0 and proc.stdout.strip() == "dead":', "if True:", "live", "r=c.acquire(tid,holder_pid=dp)\ntry:\n"),
+    "unknown-endpoint": ("fm_workspace_custody_cli.py", 'if proc.returncode == 0 and proc.stdout.strip() == "dead":', "if True:", "unk", "r=c.acquire(tid,holder_pid=dp)\ntry:\n"),
+    "open-hold": ("fm_workspace_custody_cli.py", 'for sub in ("open", "frozen"):', "for sub in ():", "dead",
+        "r=c.acquire(tid,holder_pid=dp)\ntry:\n subprocess.run([str(bd/'fm-captain-hold.sh'),'hold',tid,'--title','H','--boundary','owner-rule-change','--if-no','Keep','--reason','q'],env=dict(env,TASKS_AXI_BACKEND='markdown'),check=True)\n"),
+    "open-decision": ("fm_workspace_custody_cli.py", "'if [ -n \"$open\" ]; then printf \"decision_open\\\\n\"; exit 0; fi && printf \"ok\\\\n\"',", "'printf \"ok\\\\n\"',", "dead",
+        "r=c.acquire(tid,holder_pid=dp)\ntry:\n (sd/f'{tid}.status').write_text('needs-decision [at=100]: p\\ndone [at=101]: ok\\n')\n"),
+    "paused": ("fm_workspace_custody_cli.py", "'if status_is_paused_or_captain_held \"$declared\"; then printf \"paused:%s\\\\n\" \"$declared\"; exit 0; fi && '", "'true && '", "dead",
+        "r=c.acquire(tid,holder_pid=dp)\ntry:\n (sd/f'{tid}.status').write_text('paused [at=100 until=9999999999]: w\\ndone [at=101]: ok\\n')\n"),
+    "blocked": ("fm_workspace_custody_cli.py", "'if [ \"$verb\" != \"done\" ]; then printf \"verb:%s\\\\n\" \"$verb\"; exit 0; fi && '", "'true && '", "dead",
+        "r=c.acquire(tid,holder_pid=dp)\ntry:\n (sd/f'{tid}.status').write_text('failed [at=100]: stop\\n')\n"),
+    "inbox": ("fm_workspace_custody_cli.py", 'if item.endswith(".msg"):', "if False:", "dead",
+        "r=c.acquire(tid,holder_pid=dp)\ntry:\n (sd/f'{tid}.inbox').mkdir(); (sd/f'{tid}.inbox'/'1.msg').write_text('x\\n')\n"),
+    "parent-dirty": ("fm_workspace_custody_ops.py", 'if parent["dirty_lines"] or parent["has_stash"]:', 'if parent["has_stash"]:', "dead",
+        "r=c.acquire(tid,holder_pid=dp)\ntry:\n (pathlib.Path(r.worktree_path)/'dirty.txt').write_text('d\\n')\n"),
+    "parent-stash": ("fm_workspace_custody_ops.py", 'if parent["dirty_lines"] or parent["has_stash"]:', 'if parent["dirty_lines"]:', "dead",
+        "r=c.acquire(tid,holder_pid=dp)\ntry:\n (pathlib.Path(r.worktree_path)/'f').write_text('s\\n'); rgit(r.worktree_path,'stash','push','-q','-m','ps')\n"),
+    "parent-unlanded": ("fm_workspace_custody_ops.py", 'if not is_landed_in_origin_main(parent["active_wt"], origin_main_sha, receipt, forge_evidence=forge_evidence, bare_dir=bare_dir):', "if False:", "dead",
+        "r=c.acquire(tid,holder_pid=dp)\ntry:\n (pathlib.Path(r.worktree_path)/'u.txt').write_text('u\\n'); rgit(r.worktree_path,'add','.'); rgit(r.worktree_path,'commit','-q','-m','unl')\n"),
+    "nested-dirty": ("fm_workspace_custody_ops.py", 'if c["canon_id"] != "slot:." and (c["dirty_lines"] or c["has_stash"]):', 'if c["canon_id"] != "slot:." and c["has_stash"]:', "dead",
+        "r=c.acquire(tid,holder_pid=dp)\ntry:\n nw=pathlib.Path(r.worktree_path)/'nw'; rgit(c.bare_dir,'worktree','add','-q','-b',f'nest/{tid}',str(nw),r.base_sha); (nw/'d.txt').write_text('nd\\n')\n"),
+    "nested-stash": ("fm_workspace_custody_ops.py", 'if c["canon_id"] != "slot:." and (c["dirty_lines"] or c["has_stash"]):', 'if c["canon_id"] != "slot:." and c["dirty_lines"]:', "dead",
+        "r=c.acquire(tid,holder_pid=dp)\ntry:\n nw=pathlib.Path(r.worktree_path)/'nw'; rgit(c.bare_dir,'worktree','add','-q','-b',f'nest/{tid}',str(nw),r.base_sha); (nw/'f').write_text('s\\n'); rgit(nw,'stash','push','-q','-m','ns')\n"),
+    "nested-unlanded": ("fm_workspace_custody_ops.py", '            if not origin_main_sha or not _is_ancestor(bare_dir, c["head"], origin_main_sha):\n                return False, "quarantined_nested_unlanded"', "            pass", "dead",
+        "r=c.acquire(tid,holder_pid=dp)\ntry:\n nw=pathlib.Path(r.worktree_path)/'nw'; rgit(c.bare_dir,'worktree','add','-q','-b',f'nest/{tid}',str(nw),r.base_sha); (nw/'u.txt').write_text('u\\n'); rgit(nw,'add','.'); rgit(nw,'commit','-q','-m','nu')\n"),
+    "custody-hold-omit": ("fm_workspace_custody_ops.py", "def _write_custody_ref(bare_dir: Path, ref_name: str, sha: str) -> None:", "def _write_custody_ref(bare_dir: Path, ref_name: str, sha: str) -> None:\n    return", "dead",
+        "r=c.acquire(tid,holder_pid=dp)\ntry:\n (pathlib.Path(r.worktree_path)/'x').write_text('1'); rgit(r.worktree_path,'add','.'); rgit(r.worktree_path,'commit','-q','-m','x'); sq=rgit(r.worktree_path,'rev-parse','HEAD'); (au/'x').write_text('1'); rgit(au,'add','.'); rgit(au,'commit','-q','-m','sq'); rgit(au,'push','-q','origin','main')\n"),
+}
+already = {("reap", "live-endpoint"), ("reap", "unknown-endpoint"), ("merge-prune", "unknown-endpoint"), ("sweep", "nested-stash")}
+ie_act = " res=json.loads(subprocess.run([sys.executable,str(bd/'fm_workspace_custody.py'),'instant-eligible','--root',str(hd/'workspace-custody'),'--repo-id',c.repo_id,'--default-branch','main','--state-dir',str(sd),'--task-id',tid,'--upstream','https://github.com/acme/repo.git','--source-repo',str(au),'--now','5000'],env=env,capture_output=True,text=True).stdout); sys.exit(42 if res.get('eligible') else 0)\n"
+for route in ("reap", "merge-prune", "sweep"):
+    for sname, (modf, old_s, new_s, tmm, prep_s) in sensors.items():
+        if (route, sname) in already: continue
+        tid = f"rt_{route[0]}_{sname.replace('-','_')}"
+        sq_db = "commits=[sq] if 'sq' in locals() else [r.base_sha]; db.write_text(json.dumps({'1':{'branch':r.branch,'repo':'acme/repo','mc':rgit(up,'rev-parse','main'),'commits':commits}}))"
+        fin = "finally:\n if 'lp' in locals(): lp.kill(); lp.wait()"
+        if route == "sweep":
+            act = " subprocess.run(['/bin/bash',str(bd/'fm-copy-sweep.sh'),'--apply'],env=env)\n"
+        elif route == "reap":
+            act = ie_act if sname in ("open-hold", "open-decision", "paused", "blocked", "inbox") else " subprocess.run(['/bin/bash',str(bd/'fm-idle-session-reap.sh'),'reap'],env=env)\n"
+        elif sname == "live-endpoint":
+            act = " o=subprocess.run(['/bin/bash','-c','. \"$1/fm-idle-reap-lib.sh\" && FM_IDLE_REAP_MERGE_PRUNE=1 fm_idle_reap_classify \"$2\" \"$3\" \"$4\" \"$5\" && printf \"%s\" \"$IDLE_REAP_CLASS\"','_',str(bd),str(hd),str(sd),str(dd),tid],env=env,capture_output=True,text=True).stdout; sys.exit(42 if o=='reap' else 0)\n"
+        elif sname in ("open-hold", "open-decision", "paused", "blocked", "inbox"):
+            act = ie_act
+        elif sname in ("nested-dirty", "nested-stash", "nested-unlanded"):
+            act = " subprocess.run(['/bin/bash',str(bd/'fm-teardown.sh'),tid],env=env)\n"
+        else:
+            act = " mpmark(sd,tid,au,r.branch); subprocess.run(['/bin/bash',str(bd/'fm-merge-prune.sh'),'run',tid,'--now'],env=env)\n"
+        chk = "" if "sys.exit(42" in act else (" sys.exit(42 if (not pathlib.Path(r.worktree_path).exists() and not rgit(c.bare_dir,'for-each-ref',f'refs/fm/custody/{tid}')) else 0)\n" if sname == "custody-hold-omit" else " sys.exit(42 if not pathlib.Path(r.worktree_path).exists() else 0)\n")
+        body = f"hd,sd,dd,cd,sh,db,up,au,c,dp=setup(w,tm_mode={tmm!r}); tid={tid!r}; env=rtenv(hd,sd,dd,cd,sh,w,mp={route=='merge-prune'!r}); env['TASKS_AXI_BACKEND']='markdown'\n" + prep_s + f" prev_s=(sd/f'{{tid}}.status').read_text() if (sd/f'{{tid}}.status').exists() else None\n wm(sd,tid,r,'https://github.com/acme/repo/pull/1',proj=str(au))\n if prev_s is not None: (sd/f'{{tid}}.status').write_text(prev_s)\n {sq_db}\n" + act + chk + fin
+        controls.append((f"{route}-{'custody-hold-omit' if sname=='custody-hold-omit' else sname+'-reclaim'}", modf, old_s, new_s, body))
 
+def _run_one(item):
+    import time
+    t0 = time.perf_counter()
+    idx, (fname, modf, old_s, new_s, body) = item
+    sub_w = work / f"c{idx:02d}-{fname}"; bd = prep_sb(sub_w.name); tf = bd / modf; txt = tf.read_text(encoding="utf-8")
+    assert old_s in txt, f"fault patch miss in {fname}: {old_s!r}"
+    tf.write_text(txt.replace(old_s, new_s, 1), encoding="utf-8"); sub_w.mkdir(parents=True, exist_ok=True)
+    run_probe(fname, bd, PRE + f"bd = pathlib.Path({str(bd)!r}); w = pathlib.Path({str(sub_w)!r})\n{body}\n")
+    return idx, fname, time.perf_counter() - t0
+
+with concurrent.futures.ThreadPoolExecutor(max_workers=4) as ex:
+    for idx, fname, dt in sorted(ex.map(_run_one, enumerate(controls))):
+        if os.environ.get("FM_SLICE2_VERBOSE_CONTROLS") == "1": print(f"c{idx:02d}-{fname}: rc=42 ({dt:.2f}s)", flush=True)
 print(f"ALL_{len(controls)}_SLICE2_CONTROLS_RED=1")
 PY
-  pass "all 49 Slice-2 single-sensor seeded fault controls failed their paired assertions red"
+  pass "all 90 Slice-2 single-sensor seeded fault controls failed their paired assertions red"
 }
 
 test_config_and_cli_fail_closed
