@@ -525,9 +525,9 @@ current_pr_url_in_file_to() {  # <file> <out-var>
 }
 
 backlog_json() (  # [<backlog-path>] - defaults to this home's $BACKLOG
-  local backlog=${1:-$BACKLOG} tmp_backlog rc=0
-  if ! snapshot_confined_backlog_tmp "$backlog" tmp_backlog; then
-    rc=$?
+  local backlog=${1:-$BACKLOG} tmp_backlog='' rc=0
+  snapshot_confined_backlog_tmp "$backlog" tmp_backlog || rc=$?
+  if [ "$rc" -ne 0 ]; then
     [ "$rc" -eq 3 ] && { jq -n --arg path "$backlog" '{path:$path,present:false,records:[]}'; return 0; }
     return 1
   fi

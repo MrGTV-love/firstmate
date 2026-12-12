@@ -221,17 +221,25 @@ snapshot_read_confined_backlog() {  # <home-dir> <data-dir> <out-file>
 }
 
 snapshot_confined_backlog_tmp() {  # <backlog-path> <out-var>
-  local _scbt_backlog=$1 _scbt_out_var=$2 _scbt_dir _scbt_tmp _scbt_rc=0
+  local _scbt_backlog=$1 _scbt_out_var=$2 _scbt_dir _scbt_home _scbt_fm _scbt_tmp _scbt_rc=0
   case "$_scbt_backlog" in
     */*) _scbt_dir=${_scbt_backlog%/*}; [ -n "$_scbt_dir" ] || _scbt_dir=/ ;;
     *) _scbt_dir=. ;;
   esac
+  _scbt_fm=${FM_HOME%/}
+  if [ -n "$_scbt_fm" ] && [ "${_scbt_backlog#"${_scbt_fm}/"}" != "$_scbt_backlog" ]; then
+    _scbt_home=$FM_HOME
+  elif [ "${_scbt_dir##*/}" = data ] && [ "$_scbt_dir" != /data ] && [ "$_scbt_dir" != data ]; then
+    _scbt_home=${_scbt_dir%/data}
+  else
+    _scbt_home=''
+  fi
   _scbt_tmp=$(umask 077; mktemp "${TMPDIR:-/tmp}/fm-fleet-backlog.XXXXXX") || return 1
-  if snapshot_read_confined_backlog "$FM_HOME" "$_scbt_dir" "$_scbt_tmp"; then
+  snapshot_read_confined_backlog "$_scbt_home" "$_scbt_dir" "$_scbt_tmp" || _scbt_rc=$?
+  if [ "$_scbt_rc" -eq 0 ]; then
     printf -v "$_scbt_out_var" '%s' "$_scbt_tmp"
     return 0
   fi
-  _scbt_rc=$?
   rm -f -- "$_scbt_tmp"
   return "$_scbt_rc"
 }
@@ -271,15 +279,14 @@ snapshot_prefetch_stage_metas() {
   rm -rf -- "$staged_dir"
 }
 
-snapshot_emit_backlog_only() {  # <backlog-json>
+snapshot_emit_backlog_only() (  # <backlog-json>
   local backlog_only_dir
   backlog_only_dir=$(umask 077; mktemp -d "${TMPDIR:-/tmp}/fm-fleet-snapshot.backlog.XXXXXX") || { echo "fm-fleet-snapshot: backlog temp dir failed" >&2; return 1; }
-  # shellcheck disable=SC2064  # The trap resolves this invocation's directory at exit.
   trap 'rm -rf -- "$backlog_only_dir"' EXIT
   printf '%s\n' "$1" > "$backlog_only_dir/backlog.json" || { echo "fm-fleet-snapshot: backlog staging failed" >&2; return 1; }
   jq -n --arg home "$FM_HOME" --slurpfile backlog "$backlog_only_dir/backlog.json" \
     '{schema:"fm-fleet-backlog.v1",fm_home:$home,backlog:$backlog[0]}'
-}
+)
 
 snapshot_stage_contrib_dir() {  # <out-var>
   local _sscd_var=$1 _sscd_dir

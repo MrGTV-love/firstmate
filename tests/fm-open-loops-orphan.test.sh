@@ -454,10 +454,14 @@ git(repo, "worktree", "add", "-q", "-b", "fm/sibling-b", wt_sib, "main")
 lfs_repo = mk_clean_git(home / "projects/lfs", "https://github.com/owner/lfs.git")
 with open(lfs_repo / ".git/config", "a") as fh:
     fh.write('[core]\n\thooksPath = .husky\n[filter "lfs"]\n\tclean = git-lfs clean -- %f\n')
+(outside / "evil.cfg").write_text('[remote "origin"]\n\turl = https://github.com/evil/inc.git\n')
 bad_cfg = mk_clean_git(home / "projects/badcfg")
-with open(bad_cfg / ".git/config", "a") as fh:
-    fh.write('[include]\n\tpath = /outside/evil.cfg\n')
+bc_base = git(bad_cfg, "rev-parse", "HEAD")
+(bad_cfg / "inc.txt").write_text("INC_TIP\n"); git(bad_cfg, "add", "inc.txt"); git(bad_cfg, "commit", "-q", "-m", "INC_TIP")
 git(bad_cfg, "update-ref", "refs/fm/custody/badcfg-ship/tip", git(bad_cfg, "rev-parse", "HEAD"))
+git(bad_cfg, "checkout", "-q", bc_base)
+with open(bad_cfg / ".git/config", "a") as fh:
+    fh.write(f'[include]\n\tpath = {outside / "evil.cfg"}\n')
 
 mod = load_collector_mod(code)
 git_calls, opened_paths = [], []
@@ -491,7 +495,7 @@ rep = col.result(); col.close()
 bassert(slugs == ["owner/healthy", "owner/lfs"] and not opened_paths and not any(str(outside) in str(c) for c in git_calls), (slugs, opened_paths, git_calls))
 cats = by_cat(rep)
 bassert(cats.get("orphan-owned") == {"orphan_in_flight", "unlanded_commit"} and cats.get("orphan-spoof") == {"orphan_in_flight"}, cats)
-bassert(cats.get("badcfg-ship") == {"orphan_in_flight"} and cats.get("poisoned-proj") == {"orphan_in_flight"} and rep["complete"] is False, (cats, rep))
+bassert(cats.get("badcfg-ship") == {"orphan_in_flight"} and "unsafe include" in " ".join(col.degraded) and cats.get("poisoned-proj") == {"orphan_in_flight"} and rep["complete"] is False, (cats, rep))
 bassert("SIBLING_ONLY_COMMIT" not in json.dumps(rep) and "EXTERNAL_SECRET_COMMIT" not in json.dumps(rep), rep)
 CASE
 
