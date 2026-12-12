@@ -2591,19 +2591,19 @@ class TestPlanPolicySizeRatchet(unittest.TestCase):
             base_json = {"schema": "firstmate-size-ratchet-baseline.v1", "policy": {"cap_prod": 800, "cap_test": 1000, "legacy_growth_budget": 40}, "files": {"bin/legacy.sh": 1201}}
             (r / "docs/guards/size-ratchet.baseline.json").write_text(json.dumps(base_json) + "\n", encoding="utf-8")
             git("add", "."); git("commit", "-q", "-m", "main")
-            cases = [
-                ("bin/ok.sh", 800, "PASS"), ("bin/bad.sh", 801, "POLICY_REFUSAL"), ("ci/bad.py", 801, "POLICY_REFUSAL"),
-                ("ci/tests/test_bad.py", 1001, "POLICY_REFUSAL"), ("tests/bad.test.sh", 1001, "POLICY_REFUSAL"), ("tests/fixtures/ok.sh", 1005, "PASS"),
-                ("bin/odd\nname.sh", 801, "POLICY_REFUSAL"), ("docs/guards/size-ratchet.baseline.json", json.dumps({**base_json, "files": {"bin/legacy.sh": 1202}}) + "\n", "POLICY_REFUSAL"),
-            ]
+            cases = [("bin/ok.sh", 800, "PASS"), ("bin/bad.sh", 801, "POLICY_REFUSAL"), ("ci/bad.py", 801, "POLICY_REFUSAL"), ("ci/tests/test_bad.py", 1001, "POLICY_REFUSAL"),
+                     ("tests/bad.test.sh", 1001, "POLICY_REFUSAL"), ("tests/fixtures/ok.sh", 1005, "SKIP"), ("bin/odd\nname.sh", 801, "POLICY_REFUSAL"),
+                     ("docs/guards/size-ratchet.baseline.json", json.dumps({**base_json, "files": {"bin/legacy.sh": 1202}}) + "\n", "POLICY_REFUSAL")]
             orig = pr_gate.resolve_pinned_tool; pr_gate.resolve_pinned_tool = lambda *_a: ("/bin/true", "1.7.12", None)
             try:
                 for rel, spec, expect in cases:
                     with self.subTest(route=rel):
                         git("checkout", "-B", "topic", "main"); fp = r / rel; fp.parent.mkdir(parents=True, exist_ok=True)
-                        fp.write_text(spec if isinstance(spec, str) else ("#!\n" * spec), encoding="utf-8"); git("add", "."); git("commit", "-q", "-m", "case")
+                        fp.write_text(spec if isinstance(spec, str) else ("#!\n" * spec), encoding="utf-8"); git("add", "--", rel); git("commit", "-q", "-m", "case")
                         by_id = {c["id"]: c for c in pr_gate.run_plan_policy_checks(r, pr_gate.build_plan(r, "main", False))}
-                        self.assertEqual(pr_gate.worst_class([by_id["policy:size-ratchet"]["class"], by_id["policy:size-ratchet-baseline"]["class"]]), expect)
+                        self.assertEqual("SKIP" if not ({"policy:size-ratchet", "policy:size-ratchet-baseline"} & set(by_id)) else pr_gate.worst_class([by_id["policy:size-ratchet"]["class"], by_id["policy:size-ratchet-baseline"]["class"]]), expect)
+                        if rel == "tests/fixtures/ok.sh":
+                            (r / "bin/ok.sh").write_text("#!\n", encoding="utf-8"); git("add", "--", "bin/ok.sh"); git("commit", "-q", "-m", "co"); by2 = {c["id"]: c for c in pr_gate.run_plan_policy_checks(r, pr_gate.build_plan(r, "main", False))}; self.assertEqual(pr_gate.worst_class([by2["policy:size-ratchet"]["class"], by2["policy:size-ratchet-baseline"]["class"]]), "PASS")
             finally:
                 pr_gate.resolve_pinned_tool = orig
 

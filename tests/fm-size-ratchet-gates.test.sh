@@ -31,11 +31,12 @@ seed_gate_repo() {
   (cd "$ROOT" && git ls-files -z --cached --others --exclude-standard \
     | while IFS= read -r -d '' p; do
         case "$p" in bin/*|ci/pr-gate.py|ci/tests/test_pr_gate.py|docs/*|CLAUDE.md|.claude/skills|.agents/*|tests/lib.sh|tests/fm-test-run-splits.test.sh|tests/manifests/*)
-          [ -e "$p" ] || [ -L "$p" ] && printf '%s\0' "$p" ;;
+          if [ -e "$p" ] || [ -L "$p" ]; then printf '%s\0' "$p"; fi ;;
         esac
       done | tar --null -T - -cf -) | tar -C "$dir" -xf -
   mkdir -p "$dir/.github/workflows" "$dir/bin" "$dir/ci/tests" "$dir/tests"
   printf 'name: ci\n' > "$dir/.github/workflows/ci.yml"
+  printf '__pycache__/\n*.pyc\n' > "$dir/.gitignore"
   cat > "$dir/bin/fm-tool.sh" <<'SH'
 #!/usr/bin/env bash
 if [ "${1:-}" = "version" ]; then echo "1.7.12"; exit 0; fi
@@ -195,80 +196,120 @@ test_c10_six_seeded_negative_controls() {
   # (a) new-file cap disabled; (b) +40 legacy ceiling disabled; (c) merge_base raise-check disabled;
   # (d) fm-pr-guards wiring disabled; (e) each of 5 ci/pr-gate.py routes independently disabled; (f) bootstrap check disabled
   for ctl in cap40_a legacy_b raise_c guards_d route_e_bin route_e_ci route_e_citests route_e_tests route_e_baseline bootstrap_f; do
-    local w="$TMP_GATES/ctl_$ctl" rc=0
+    local w="$TMP_GATES/ctl_$ctl" rc=0 rc_intact=0
     rm -rf "$w"; cp -a "$base_snap" "$w"
     case "$ctl" in
       cap40_a)
+        gitg "$w" checkout -q -b intact main
+        make_lines_file "$w/bin/x801.sh" 801 sh; gitg "$w" add -- "bin/x801.sh" && gitg "$w" commit -q -m "801"
+        python3 "$w/bin/fm-size-ratchet.py" check --root "$w" --base main >/dev/null 2>&1 || rc_intact=$?
+        [ "$rc_intact" -ne 0 ] || fail "fault (a) intact check must block 801L"
+        gitg "$w" checkout -q main
         python3 - "$w/bin/fm-size-ratchet.py" <<'PY'
-import sys; p=sys.argv[1]; t=open(p).read().replace('if lines <= cap:', 'if True:'); open(p,'w').write(t)
+import sys; p=sys.argv[1]; t=open(p).read(); n='if lines <= cap:'; assert n in t, n
+open(p,'w').write(t.replace(n, 'if True:'))
 PY
-        gitg "$w" commit -q -am "fault a"; gitg "$w" update-ref refs/heads/main HEAD
-        make_lines_file "$w/bin/x801.sh" 801 sh; gitg "$w" add . && gitg "$w" commit -q -m "801"
+        gitg "$w" commit -q -am "fault a"; gitg "$w" checkout -q -b topic main
+        make_lines_file "$w/bin/x801.sh" 801 sh; gitg "$w" add -- "bin/x801.sh" && gitg "$w" commit -q -m "801"
         python3 "$w/bin/fm-size-ratchet.py" check --root "$w" --base main >/dev/null 2>&1 || rc=$?
-        [ "$rc" -eq 0 ] || fail "fault (a) control failed to flip green"
+        [ "$rc" -eq 0 ] || fail "fault (a) control failed to flip green (got $rc)"
         ;;
       legacy_b)
+        gitg "$w" checkout -q -b intact main
+        make_lines_file "$w/bin/legacy.sh" 1241 sh; gitg "$w" commit -q -am "1241"
+        python3 "$w/bin/fm-size-ratchet.py" check --root "$w" --base main >/dev/null 2>&1 || rc_intact=$?
+        [ "$rc_intact" -ne 0 ] || fail "fault (b) intact check must block 1241L"
+        gitg "$w" checkout -q main
         python3 - "$w/bin/fm-size-ratchet.py" <<'PY'
-import sys; p=sys.argv[1]; t=open(p).read().replace('if lines <= ceiling:', 'if True:'); open(p,'w').write(t)
+import sys; p=sys.argv[1]; t=open(p).read(); n='if lines <= ceiling:'; assert n in t, n
+open(p,'w').write(t.replace(n, 'if True:'))
 PY
-        gitg "$w" commit -q -am "fault b"; gitg "$w" update-ref refs/heads/main HEAD
+        gitg "$w" commit -q -am "fault b"; gitg "$w" checkout -q -b topic main
         make_lines_file "$w/bin/legacy.sh" 1241 sh; gitg "$w" commit -q -am "1241"
         python3 "$w/bin/fm-size-ratchet.py" check --root "$w" --base main >/dev/null 2>&1 || rc=$?
-        [ "$rc" -eq 0 ] || fail "fault (b) control failed to flip green"
+        [ "$rc" -eq 0 ] || fail "fault (b) control failed to flip green (got $rc)"
         ;;
       raise_c)
+        gitg "$w" checkout -q -b intact main
+        printf '#!/usr/bin/env python3\nimport sys; sys.exit(0)\n' > "$w/bin/fm_size_ratchet_baseline.py"
+        python3 -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d["files"]["bin/legacy.sh"]=1299; open(p,"w").write(json.dumps(d))' "$w/docs/guards/size-ratchet.baseline.json"
+        gitg "$w" commit -q -am "tamper"; "$w/bin/fm-pr-guards.sh" --base main >/dev/null 2>&1 || rc_intact=$?
+        [ "$rc_intact" -ne 0 ] || fail "fault (c) intact gate must block double tamper"
+        gitg "$w" checkout -q main
         python3 - "$w/bin/fm-pr-guards.sh" <<'PY'
-import sys; p=sys.argv[1]; t=open(p).read().replace('run_check ratchet-baseline run_ratchet_baseline_check', 'run_check ratchet-baseline python3 "$SCRIPT_DIR/fm_size_ratchet_baseline.py" raise-check --repo "$ROOT" --base "$merge_base"')
-open(p,'w').write(t)
+import sys; p=sys.argv[1]; t=open(p).read(); n='run_check ratchet-baseline run_ratchet_baseline_check'; assert n in t, n
+open(p,'w').write(t.replace(n, 'run_check ratchet-baseline python3 "$SCRIPT_DIR/fm_size_ratchet_baseline.py" raise-check --repo "$ROOT" --base "$merge_base"'))
 PY
-        gitg "$w" commit -q -am "fault c"; gitg "$w" update-ref refs/heads/main HEAD
+        gitg "$w" commit -q -am "fault c"; gitg "$w" checkout -q -b topic main
         printf '#!/usr/bin/env python3\nimport sys; sys.exit(0)\n' > "$w/bin/fm_size_ratchet_baseline.py"
         python3 -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d["files"]["bin/legacy.sh"]=1299; open(p,"w").write(json.dumps(d))' "$w/docs/guards/size-ratchet.baseline.json"
         gitg "$w" commit -q -am "tamper"; "$w/bin/fm-pr-guards.sh" --base main >/dev/null 2>&1 || rc=$?
-        [ "$rc" -eq 0 ] || fail "fault (c) control failed to flip green"
+        [ "$rc" -eq 0 ] || fail "fault (c) control failed to flip green (got $rc)"
         ;;
       guards_d)
+        gitg "$w" checkout -q -b intact main
+        make_lines_file "$w/bin/x801.sh" 801 sh; gitg "$w" add -- "bin/x801.sh" && gitg "$w" commit -q -m "801"
+        "$w/bin/fm-pr-guards.sh" --base main >/dev/null 2>&1 || rc_intact=$?
+        [ "$rc_intact" -ne 0 ] || fail "fault (d) intact gate must block 801L"
+        gitg "$w" checkout -q main
         python3 - "$w/bin/fm-pr-guards.sh" <<'PY'
-import sys; p=sys.argv[1]; t=open(p).read().replace('run_check ratchet ', 'run_check ratchet true # ')
-open(p,'w').write(t)
+import sys; p=sys.argv[1]; t=open(p).read(); n='run_check ratchet '; assert n in t, n
+open(p,'w').write(t.replace(n, 'run_check ratchet true # '))
 PY
-        gitg "$w" commit -q -am "fault d"; gitg "$w" update-ref refs/heads/main HEAD
-        make_lines_file "$w/bin/x801.sh" 801 sh; gitg "$w" add . && gitg "$w" commit -q -m "801"
+        gitg "$w" commit -q -am "fault d"; gitg "$w" checkout -q -b topic main
+        make_lines_file "$w/bin/x801.sh" 801 sh; gitg "$w" add -- "bin/x801.sh" && gitg "$w" commit -q -m "801"
         "$w/bin/fm-pr-guards.sh" --base main >/dev/null 2>&1 || rc=$?
-        [ "$rc" -eq 0 ] || fail "fault (d) control failed to flip green"
+        [ "$rc" -eq 0 ] || fail "fault (d) control failed to flip green (got $rc)"
         ;;
       route_e_*)
         # Disable fast-guards secondary check in fixture so test proves ci/pr-gate.py per-route dispatch itself bites
         printf '#!/usr/bin/env bash\nexit 0\n' > "$w/bin/fm-pr-guards.sh"
+        gitg "$w" commit -q -am "neutralize pr-guards secondary check"
         local pat='' f=''
         case "$ctl" in
           route_e_bin) pat='"touches_bin_or_guards", ' ; f="bin/bad.sh:801" ;;
           route_e_ci) pat='"touches_ci", ' ; f="ci/bad.py:801" ;;
-          route_e_citests) pat='"touches_ci_tests": any(p.startswith("ci/tests/") for p in lows), ' ; f="ci/tests/test_bad.py:1001" ;;
+          route_e_citests) pat='"touches_ci_tests": any(p.startswith("ci/tests/") for p in lows),' ; f="ci/tests/test_bad.py:1001" ;;
           route_e_tests) pat='"touches_tests", ' ; f="tests/bad.test.sh:1001" ;;
-          route_e_baseline) pat='p == "docs/guards/size-ratchet.baseline.json"' ; f="docs/guards/size-ratchet.baseline.json:tamper" ;;
+          route_e_baseline) pat='any(p.startswith(bin_prefixes)' ; f="docs/guards/size-ratchet.baseline.json:tamper" ;;
         esac
-        python3 - "$w/ci/pr-gate.py" "$ctl" "$pat" <<'PY'
-import sys
-p, ctl, pat = sys.argv[1], sys.argv[2], sys.argv[3]
-t = open(p).read()
-if ctl == "route_e_baseline":
-    t = t.replace('"touches_bin_or_guards", ', '').replace('"touches_size_ratchet", ', '')
-    t = t.replace('any(p.startswith(bin_prefixes)', 'any(p.startswith(("bin/",))')
-else:
-    t = t.replace('"touches_size_ratchet", ', '').replace(pat, '')
-open(p, 'w').write(t)
-PY
-        gitg "$w" commit -q -am "fault $ctl"; gitg "$w" update-ref refs/heads/main HEAD
         IFS=':' read -r rel spec <<< "$f"
+        gitg "$w" checkout -q -b intact main
         if [ "$spec" = "tamper" ]; then
           python3 -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d["files"]["bin/legacy.sh"]=1299; open(p,"w").write(json.dumps(d))' "$w/$rel"
         else
           make_lines_file "$w/$rel" "$spec" sh
         fi
-        gitg "$w" add . && gitg "$w" commit -q -m "violate $rel"
-        python3 "$w/ci/pr-gate.py" run --repo "$w" --lane plan-policy --base main --out "$w/.p.json" >/dev/null 2>&1 || rc=$?
-        [ "$rc" -eq 0 ] || fail "fault ($ctl) expected per-route suppression bypass to exit 0 (got $rc)"
+        gitg "$w" add -- "$rel" && gitg "$w" commit -q -m "violate $rel"
+        local out=''
+        out=$(python3 "$w/ci/pr-gate.py" run --repo "$w" --lane plan-policy --base main --out "$TMP_GATES/.pi_$ctl.json" 2>&1) || rc_intact=$?
+        [ "$rc_intact" -eq 20 ] || fail "fault ($ctl) intact ci/pr-gate expected POLICY_REFUSAL 20 before fault (got $rc_intact): $out"
+        gitg "$w" checkout -q main
+        python3 - "$w/ci/pr-gate.py" "$ctl" "$pat" <<'PY'
+import sys
+p, ctl, pat = sys.argv[1], sys.argv[2], sys.argv[3]
+t = open(p).read()
+rkey = '"touches_size_ratchet", '
+assert rkey in t and pat in t, f"missing pattern in {ctl}: {pat!r}"
+t = t.replace(rkey, '')
+if ctl == "route_e_baseline":
+    assert '"touches_bin_or_guards", ' in t
+    t = t.replace('"touches_bin_or_guards", ', '').replace(pat, 'any(p.startswith(("bin/",))')
+elif ctl == "route_e_citests":
+    t = t.replace(pat, '"touches_ci_tests": False,')
+else:
+    t = t.replace(pat, '')
+open(p, 'w').write(t)
+PY
+        gitg "$w" commit -q -am "fault $ctl"; gitg "$w" checkout -q -b topic main
+        if [ "$spec" = "tamper" ]; then
+          python3 -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d["files"]["bin/legacy.sh"]=1299; open(p,"w").write(json.dumps(d))' "$w/$rel"
+        else
+          make_lines_file "$w/$rel" "$spec" sh
+        fi
+        gitg "$w" add -- "$rel" && gitg "$w" commit -q -m "violate $rel"
+        out=$(python3 "$w/ci/pr-gate.py" run --repo "$w" --lane plan-policy --base main --out "$TMP_GATES/.p_$ctl.json" 2>&1) || rc=$?
+        [ "$rc" -eq 0 ] || fail "fault ($ctl) expected per-route suppression bypass to exit 0 (got $rc): $out"
         ;;
       bootstrap_f)
         local bf="$TMP_GATES/ctl_boot"
