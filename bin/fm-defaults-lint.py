@@ -84,24 +84,26 @@ REGISTRY_REL = "docs/defaults/registry.json"
 # split on "_", plus any two adjacent parts that join into a listed word
 # (IN_FLIGHT reads as INFLIGHT). Both questions read only this table:
 #   - a name is a default to judge when it has a time, unit or owner word;
-#   - such a name is a time limit when it has a time word and no owner or
-#     qualifier word; any other word (CONNECT, READ, MS) leaves it one.
-# Time and unit words match exactly. An owner or qualifier word also matches in
-# its regular inflections (word_kind): BACKOFFS, RETRIES, CAPPED and WAITING read
-# as BACKOFF, RETRY, CAP and WAIT, so no spelling has to be listed twice.
+#   - such a name is a time limit when its head, the last part once trailing
+#     units are set aside, is a time word, and it has no owner or qualifier word.
+# The head rule is positive: any other last word, listed or not (BACKOFFS,
+# RECONNECTS, CONNECT), means the name does not declare a time limit; a word
+# before the head names what is bounded (HTTP_CONNECT_TIMEOUT, FM_MINING_TIMEOUT).
+# Time, unit and trailer words match exactly. Owner and qualifier words also match
+# in their plural (word_kind), so BACKOFFS and RETRIES read as BACKOFF and RETRY.
 # owner: a cap, count, pace or bound that names such a default on its own in bin/.
 # qualifier: a count, size or pace word that also names things that are not
 #   defaults (SLOT_DEFAULT, WORKER_LOCK_HELD, ATTEMPT_CAPTURE), so it does not make
 #   a name a default but keeps a TIMEOUT name with the owner.
-# other_unit: a time unit read exactly, so MINS is minutes and never MIN plus S;
-#   it does not make a name a default.
+# trailer: a time unit or DEFAULT that may follow the head (MINS is minutes, never
+#   MIN plus S); it makes no name a default.
 NAME_WORDS = {
     **dict.fromkeys(("TIMEOUT", "DEADLINE"), "time"),
     **dict.fromkeys(("SECS", "SECONDS", "MINUTES"), "unit"),
     **dict.fromkeys((
         "S", "SEC", "SECOND", "MS", "MSEC", "MSECS", "MILLIS", "MILLISECONDS", "MINS", "MINUTE",
-        "HOUR", "HOURS", "DAY", "DAYS",
-    ), "other_unit"),
+        "HOUR", "HOURS", "DAY", "DAYS", "DEFAULT",
+    ), "trailer"),
     **dict.fromkeys((
         "MAX", "MAXIMUM", "MIN", "MINIMUM", "LIMIT", "CAP", "CEILING", "FLOOR", "RETRY", "ATTEMPTS",
         "TRIES", "BACKOFF", "INTERVAL", "SLOTS", "ROUND", "BUDGET", "CONCURRENCY", "INFLIGHT",
@@ -113,7 +115,7 @@ NAME_WORDS = {
         "AGE", "BYTES", "LINES", "SIZE",
     ), "qualifier"),
 }
-INFLECTIONS = ("IES", "ES", "S", "ED", "ING")
+PLURALS = (("IES", "Y"), ("ES", ""), ("S", ""))
 PLAIN_DECIMAL = re.compile(r"[0-9]+(?:\.[0-9]+)?")
 WHOLE_NUMBER = re.compile(r"[0-9]+")
 NOTE_FIELD = re.compile(r"([a-z]+)=([^\s,()]+)")
@@ -142,17 +144,14 @@ DEFAULT_KINDS = frozenset({"time", "unit", "owner"})
 
 
 def word_kind(word):
-    """A word's kind: an exact entry first, else the owner or qualifier word it inflects."""
+    """A word's kind: an exact entry first, else the owner or qualifier word it is the plural of."""
     if word in NAME_WORDS:
         return NAME_WORDS[word]
-    for end in INFLECTIONS:
-        if len(word) <= len(end) or not word.endswith(end):
-            continue
-        stem = word[: -len(end)]
-        stems = (stem + "Y",) if end == "IES" else (stem, stem[:-1] if len(stem) > 1 and stem[-1] == stem[-2] else "")
-        for candidate in stems:
-            if NAME_WORDS.get(candidate) in ("owner", "qualifier"):
-                return NAME_WORDS[candidate]
+    for end, stem_end in PLURALS:
+        if len(word) > len(end) and word.endswith(end):
+            stem = word[: -len(end)] + stem_end
+            if NAME_WORDS.get(stem) in ("owner", "qualifier"):
+                return NAME_WORDS[stem]
     return None
 
 
@@ -170,8 +169,12 @@ def is_time_limit(rel, name):
     """A default its name declares as a time limit; every ambiguous name is not one."""
     if name == "timeout-minutes":
         return rel.startswith(".github/workflows/")
-    kinds = word_kinds(name)
-    return name.isupper() and "time" in kinds and not kinds & {"owner", "qualifier"}
+    if not name.isupper() or word_kinds(name) & {"owner", "qualifier"}:
+        return False
+    parts = name.split("_")
+    while parts and NAME_WORDS.get(parts[-1]) in ("unit", "trailer"):
+        parts.pop()
+    return bool(parts) and NAME_WORDS.get(parts[-1]) == "time"
 
 
 @functools.lru_cache(maxsize=None)
@@ -622,6 +625,11 @@ def main(argv):
                     detail += (
                         "; if it bounds how long something may run, name it with TIMEOUT or DEADLINE "
                         "and record its measurement instead"
+                    )
+                elif "time" in kinds and not kinds & {"owner", "qualifier"}:
+                    detail += (
+                        "; if it bounds how long something may run, end its name in TIMEOUT or DEADLINE "
+                        "(a unit may follow) and record its measurement instead"
                     )
             violations.append({
                 "kind": kind,
