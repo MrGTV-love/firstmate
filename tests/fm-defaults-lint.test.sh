@@ -603,6 +603,15 @@ test_renaming_a_ruled_limit_keeps_the_owners_route() {
   lint "$repo"
   [ "$RC" -eq 1 ] || fail "a renamed ruled limit with its entry deleted must not pass on a measurement: $OUT"
   case "$OUT" in *"removes the owner-ruled limit HTTP_CONNECT_TIMEOUT in bin/sample.sh"*) ;; *) fail "missing the replacement reason: $OUT" ;; esac
+  # The owner's own routes still pass the replacement: an exact entry, or an unexpired exception.
+  registry_with "$repo" bin/sample.sh HTTP_CONNECT_TIMEOUT_SECS 10 ''
+  shell_limit "$repo" '' 'HTTP_CONNECT_TIMEOUT_SECS=10'
+  lint "$repo"
+  [ "$RC" -eq 0 ] || fail "a replacement with the owner's exact entry must pass: $OUT"
+  registry_with "$repo"
+  shell_limit "$repo" "$(note 10)" 'HTTP_CONNECT_TIMEOUT_SECS=10  # defaults-lint: allow reason=probe expires=2026-12-31 approved-by=charles'
+  lint "$repo"
+  [ "$RC" -eq 0 ] || fail "a replacement under an unexpired exception must pass: $OUT"
   # Controls: a new limit beside the kept ruled one, and one in another file, pass on a measurement.
   registry_with "$repo" bin/sample.sh HTTP_CONNECT_TIMEOUT 5 ''
   printf '#!/usr/bin/env bash\nHTTP_CONNECT_TIMEOUT=5\n%s\nHTTP_READ_TIMEOUT=10\n' "$(note 10)" >"$repo/bin/sample.sh"
@@ -668,6 +677,25 @@ test_renaming_a_ruled_limit_keeps_the_owners_route() {
   lint "$repo"
   [ "$RC" -eq 0 ] || fail "a ruling the base already lacks must not hold a new measured limit: $OUT"
   pass "a change that deletes a line declaring a ruled limit (renamed, moved to another file or job, one of two copies, or beside a decoy) keeps every limit it adds with the owner; other changes pass on a measurement"
+}
+
+test_new_files_are_judged_untracked_or_staged() {
+  local repo
+  repo=$(make_repo new-files)
+  printf '#!/usr/bin/env bash\nFM_X_TIMEOUT=5\n' >"$repo/bin/fresh.sh"
+  lint "$repo"
+  expect_measure_message "an untracked new file's unmeasured limit" "it has no measurement"
+  git -C "$repo" add bin/fresh.sh
+  lint "$repo"
+  expect_measure_message "a staged new file's unmeasured limit" "it has no measurement"
+  printf '#!/usr/bin/env bash\n%s\nFM_X_TIMEOUT=5\n' "$(note 5)" >"$repo/bin/fresh.sh"
+  lint "$repo"
+  [ "$RC" -eq 0 ] || fail "a staged new file's measured limit must pass: $OUT"
+  git -C "$repo" reset -q -- bin/fresh.sh
+  lint "$repo"
+  [ "$RC" -eq 0 ] || fail "an untracked new file's measured limit must pass: $OUT"
+  case "$OUT" in *"checked=0 "*) fail "the untracked file must be judged: $OUT" ;; esac
+  pass "a new file's limits are judged whether it is untracked or staged"
 }
 
 test_a_measurement_never_replaces_the_owners_ruling() {
@@ -827,6 +855,7 @@ fm_test_run_cases \
   test_every_sensitive_word_of_the_old_list_is_still_judged \
   test_a_note_belongs_to_its_own_declaration \
   test_renaming_a_ruled_limit_keeps_the_owners_route \
+  test_new_files_are_judged_untracked_or_staged \
   test_a_measurement_never_replaces_the_owners_ruling \
   test_one_workflow_jobs_ruling_does_not_cover_another \
   test_unreadable_evidence_or_rulings_refuse \
