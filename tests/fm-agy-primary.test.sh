@@ -457,6 +457,39 @@ test_turnend_guard_agy_ceiling_notice_and_the_captain_ask_check_both_hold() {
   reason=$(printf '%s' "$out" | jq -r '.reason // empty' 2>/dev/null)
   assert_contains "$reason" "CAPTAIN ASK CHECK [" "an ask below the ceiling must be checked"
   case "$reason" in *"CEILING REACHED"*) fail "below the ceiling no notice is due" ;; esac
+  # At the ceiling, a lock another live session holds and away mode each stop
+  # the turn; the ask's one continuation comes first, and at its turn end that
+  # same decision runs unchanged.
+  "$FAKE_AGY" -c 'sleep 60' &
+  other=$!
+  printf '%s\n' "$other" > "$dir/state/.lock"
+  jq -cn --arg t "$ask" '{type:"PLANNER_RESPONSE",content:$t}' > "$dir/agy5.jsonl"
+  payload=$(jq -cn --arg p "$dir/agy5.jsonl" '{sessionId:"s-1",conversationId:"c-5",transcriptPath:$p,executionNum:4,terminationReason:"NO_TOOL_CALL"}')
+  out=$(printf '%s' "$payload" | env FM_HOME="$dir" FM_AGY_TURNEND_LOOP_CEILING=4 FM_AGY_PARK_POLL=1 "$dir/bin/fm-turnend-guard-agy.sh" 2>/dev/null)
+  reason=$(printf '%s' "$out" | jq -r '.reason // empty' 2>/dev/null)
+  assert_contains "$reason" "CAPTAIN ASK CHECK [" "an ask at the ceiling under another session's lock must get its correction"
+  case "$reason" in *"CEILING REACHED"*) fail "a session without the lock must not get the ceiling notice" ;; esac
+  printf '%s\n' "$(jq -cn --arg t "Stop hook blocked termination: $reason" '{type:"SYSTEM_MESSAGE",content:$t}')" >> "$dir/agy5.jsonl"
+  jq -cn '{type:"PLANNER_RESPONSE",content:"Ask stands."}' >> "$dir/agy5.jsonl"
+  payload=$(jq -cn --arg p "$dir/agy5.jsonl" '{sessionId:"s-1",conversationId:"c-5",transcriptPath:$p,executionNum:5,terminationReason:"NO_TOOL_CALL"}')
+  out=$(printf '%s' "$payload" | env FM_HOME="$dir" FM_AGY_TURNEND_LOOP_CEILING=4 FM_AGY_PARK_POLL=1 "$dir/bin/fm-turnend-guard-agy.sh" 2>/dev/null)
+  assert_equals "{}" "$out" "under another session's lock the continuation's turn end must stop unchanged"
+  assert_equals "$other" "$(cat "$dir/state/.lock")" "the other session's lock must be left alone"
+  kill "$other" 2>/dev/null; wait "$other" 2>/dev/null
+  rm -f "$dir/state/.lock"
+  : > "$dir/state/.afk"
+  jq -cn --arg t "$ask" '{type:"PLANNER_RESPONSE",content:$t}' > "$dir/agy6.jsonl"
+  payload=$(jq -cn --arg p "$dir/agy6.jsonl" '{sessionId:"s-1",conversationId:"c-6",transcriptPath:$p,executionNum:4,terminationReason:"NO_TOOL_CALL"}')
+  out=$(FM_AGY_TURNEND_LOOP_CEILING=4 run_agy_stop "$dir" "$payload")
+  reason=$(printf '%s' "$out" | jq -r '.reason // empty' 2>/dev/null)
+  assert_contains "$reason" "CAPTAIN ASK CHECK [" "an ask at the ceiling in away mode must get its correction"
+  case "$reason" in *"CEILING REACHED"*) fail "away mode must not get the ceiling notice" ;; esac
+  printf '%s\n' "$(jq -cn --arg t "Stop hook blocked termination: $reason" '{type:"SYSTEM_MESSAGE",content:$t}')" >> "$dir/agy6.jsonl"
+  jq -cn '{type:"PLANNER_RESPONSE",content:"Ask stands."}' >> "$dir/agy6.jsonl"
+  payload=$(jq -cn --arg p "$dir/agy6.jsonl" '{sessionId:"s-1",conversationId:"c-6",transcriptPath:$p,executionNum:5,terminationReason:"NO_TOOL_CALL"}')
+  out=$(FM_AGY_TURNEND_LOOP_CEILING=4 run_agy_stop "$dir" "$payload")
+  assert_equals "{}" "$out" "in away mode the continuation's turn end must stop unchanged"
+  [ ! -e "$dir/state/arm-ran" ] || fail "nothing at or past the ceiling may park"
   pass "fm-turnend-guard-agy: at and past the loop ceiling an ask still gets its one correction, with the ceiling notice when due"
 }
 

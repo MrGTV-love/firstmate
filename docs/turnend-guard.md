@@ -622,6 +622,7 @@ Only a marker and a transcript that both read cleanly and show another turn star
 A payload without a readable transcript cannot bound a continuation, so the check stands down for it.
 Scope is the supervisor-scope primary of `fm_supervisor_hook_active`: task workers (`FM_TASK_ID`), non-supervisor sessions, and child worktrees are not checked.
 A missing `jq` or `python3`, unreadable text, and an unwritable marker mean the check declines to force a continuation; the guard's own supervision, lock, and park decisions then run unchanged.
+A forced continuation defers those decisions by that one continuation, and they run unchanged at its turn end.
 The check also runs under a measured time limit (`ASK_CHECK_TIMEOUT_SECS` in `bin/fm-captain-ask-hook.sh`, with its measurement beside it), so a stalled transcript or marker read declines the same way instead of holding up those decisions.
 
 | Harness | Text source and placement | Rendering |
