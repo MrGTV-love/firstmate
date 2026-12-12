@@ -60,13 +60,6 @@ RUNTIME_PREFIXES = ("bin/", ".github/workflows/")
 RUNTIME_EXACT = {".no-mistakes.yaml"}
 CODE_EXTS = {".sh", ".bash", ".py", ".ts", ".js", ".mjs", ".yml", ".yaml", ".pl"}
 
-SENSITIVE_NAME = re.compile(
-    r"(?:^|_)(?:MAX|MIN|LIMIT|CAP|CEILING|TIMEOUT|RETRY|BACKOFF|INTERVAL|"
-    r"SLOTS|ROUNDS|BUDGET|CONCURRENCY|INFLIGHT|TTL|DEADLINE|SECS|SECONDS|"
-    r"MINUTES|FLOOR|THRESHOLD|PROTECTED)(?:$|_)",
-    re.I,
-)
-
 PY_ENV_GET = re.compile(
     r"""(?:os\.environ\.get|os\.getenv|positive_override)\(\s*['"]([A-Z][A-Z0-9_]+)['"]\s*,\s*([^,\)]+)"""
 )
@@ -87,17 +80,32 @@ YAML_JOB_KEY = re.compile(r"^  ([A-Za-z0-9_-]+)\s*:")
 YAML_JOB_PROP = re.compile(r"^    ([A-Za-z0-9_-]+)\s*:")
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 REGISTRY_REL = "docs/defaults/registry.json"
-BOUND_WORDS = frozenset({"TIMEOUT", "DEADLINE"})
-UNIT_WORDS = frozenset({"SECS", "SECONDS", "MINUTES"})
-# Words that make a number a count, a pace or a bound rather than a time limit:
-# every non-time word of SENSITIVE_NAME plus their other spellings (RETRIES,
-# ATTEMPTS, IN_FLIGHT, WORKERS ...). A name with any of them stays with the owner.
-NOT_A_TIME_LIMIT = re.compile(
-    r"^(?:RETR\w*|ATTEMPTS?|TRIES|TRY|BACKOFF\w*|ROUNDS?|SLOTS?|CONCURREN\w*|INFLIGHT|FLIGHT|"
-    r"PARALLEL\w*|WORKERS?|COUNTS?|TIMES|NUM|N|MAX\w*|MIN\w*|LIMITS?|CAPS?|CEILINGS?|FLOORS?|"
-    r"BUDGETS?|INTERVALS?|TTL|PROTECTED|THRESHOLDS?|COOLDOWNS?|POLL\w*|DELAYS?|GRACE|"
-    r"WAIT\w*|SLEEP\w*|PAUSE\w*|AGE|BYTES|LINES|SIZE)$"
-)
+# The one vocabulary of default names. A name's words are its upper-cased parts
+# split on "_", each matched whole, plus any two adjacent parts that join into a
+# listed word (IN_FLIGHT reads as INFLIGHT). Both questions read only this table:
+#   - a name is a default to judge when it has a time, unit or owner word;
+#   - such a name is a time limit when it has a time word and no owner or
+#     qualifier word (units may accompany it).
+# owner: a cap, count, pace or bound, in the spellings that name such a
+#   default on its own in bin/ (RETRIES, ATTEMPTS, IN_FLIGHT, WORKERS ...).
+# qualifier: a count or pace word that also names things that are not defaults
+#   (SLOT_DEFAULT, WORKER_LOCK_HELD, ATTEMPT_CAPTURE), so it does not make a name a
+#   default but keeps a TIMEOUT name with the owner.
+NAME_WORDS = {
+    **dict.fromkeys(("TIMEOUT", "DEADLINE"), "time"),
+    **dict.fromkeys(("SECS", "SECONDS", "MINUTES"), "unit"),
+    **dict.fromkeys((
+        "MAX", "MAXIMUM", "MIN", "MINIMUM", "LIMIT", "LIMITS", "CAP", "CAPS", "CEILING", "CEILINGS",
+        "FLOOR", "FLOORS", "RETRY", "RETRIES", "ATTEMPTS", "TRIES", "BACKOFF", "INTERVAL", "INTERVALS",
+        "SLOTS", "ROUND", "ROUNDS", "BUDGET", "BUDGETS", "CONCURRENCY", "INFLIGHT", "WORKERS", "TTL",
+        "THRESHOLD", "THRESHOLDS", "PROTECTED",
+    ), "owner"),
+    **dict.fromkeys((
+        "ATTEMPT", "TRY", "SLOT", "WORKER", "CONCURRENT", "PARALLEL", "PARALLELISM", "COUNT", "COUNTS",
+        "TIMES", "NUM", "N", "COOLDOWN", "POLL", "POLLING", "DELAY", "GRACE", "WAIT", "SLEEP", "PAUSE",
+        "AGE", "BYTES", "LINES", "SIZE",
+    ), "qualifier"),
+}
 PLAIN_DECIMAL = re.compile(r"[0-9]+(?:\.[0-9]+)?")
 WHOLE_NUMBER = re.compile(r"[0-9]+")
 NOTE_FIELD = re.compile(r"([a-z]+)=([^\s,()]+)")
@@ -122,18 +130,30 @@ def normalize_value(raw):
     return text
 
 
-def sensitive_words(name):
-    return {word for word in name.upper().split("_") if SENSITIVE_NAME.search(word)}
+DEFAULT_KINDS = frozenset({"time", "unit", "owner"})
+
+
+def name_words(name):
+    """The name's words: its parts, and adjacent parts that join into a listed word."""
+    parts = name.upper().split("_")
+    joined = [a + b for a, b in zip(parts, parts[1:]) if (a + b) in NAME_WORDS]
+    return parts + joined
+
+
+def word_kinds(name):
+    return {NAME_WORDS[word] for word in name_words(name) if word in NAME_WORDS}
+
+
+def is_default_name(name):
+    return bool(word_kinds(name) & DEFAULT_KINDS)
 
 
 def is_time_limit(rel, name):
     """A default its name declares as a time limit; every ambiguous name is not one."""
     if name == "timeout-minutes":
         return rel.startswith(".github/workflows/")
-    words = name.upper().split("_")
-    if not name.isupper() or any(NOT_A_TIME_LIMIT.match(word) for word in words):
-        return False
-    return bool(BOUND_WORDS.intersection(words))
+    kinds = word_kinds(name)
+    return name.isupper() and "time" in kinds and not kinds & {"owner", "qualifier"}
 
 
 @functools.lru_cache(maxsize=None)
@@ -336,7 +356,7 @@ def extract_defaults_from_line(rel, line):
     # Python env-var defaults: os.environ.get("FM_...", "3") / positive_override(...)
     for m in PY_ENV_GET.finditer(line):
         var, default_expr = m.group(1), m.group(2).strip()
-        if SENSITIVE_NAME.search(var):
+        if is_default_name(var):
             # Ignore empty/None/0-off sentinel unless explicitly numeric > 0 or non-empty default
             norm = normalize_value(default_expr)
             if norm not in ("", "None", "null"):
@@ -345,7 +365,7 @@ def extract_defaults_from_line(rel, line):
     # Shell ${VAR:-default}
     for m in SH_VAR_DEFAULT.finditer(line):
         var, default_expr = m.group(1), m.group(2).strip()
-        if SENSITIVE_NAME.search(var):
+        if is_default_name(var):
             norm = normalize_value(default_expr)
             if norm and not norm.startswith("$"):
                 add(var, norm)
@@ -354,7 +374,7 @@ def extract_defaults_from_line(rel, line):
     m = CONST_ASSIGN.match(line)
     if m and not found:
         name, rhs = m.group(1), m.group(2).strip()
-        if SENSITIVE_NAME.search(name):
+        if is_default_name(name):
             rhs_clean = re.split(r"\s+#", rhs, maxsplit=1)[0].strip()
             if ARITH_EXPR.match(rhs_clean):
                 norm = normalize_value(rhs_clean)
@@ -579,8 +599,7 @@ def main(argv):
                     "remove the cap/limit or obtain the owner's ruling and register "
                     "{id, file, name, value, provenance, owner_quote, owner_date} in docs/defaults/registry.json"
                 )
-                words = sensitive_words(name)
-                if words and words <= UNIT_WORDS:
+                if word_kinds(name) & DEFAULT_KINDS == {"unit"}:
                     detail += (
                         "; if it bounds how long something may run, name it with TIMEOUT or DEADLINE "
                         "and record its measurement instead"

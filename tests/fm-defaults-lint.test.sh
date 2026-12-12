@@ -448,6 +448,38 @@ test_other_defaults_still_need_the_owner() {
   pass "throttles, size caps, mixed names and unit-only names stay with the owner whatever they measured"
 }
 
+test_names_are_read_word_by_word_from_one_vocabulary() {
+  local repo assignment
+  repo=$(make_repo vocabulary)
+  # A time unit is not a bound: MINUTES is read whole, never as MIN.
+  shell_limit "$repo" "$(note 12)" "JOB_TIMEOUT_MINUTES=12"
+  lint "$repo"
+  [ "$RC" -eq 0 ] || fail "a measured minutes-unit time limit must pass: $OUT"
+  shell_limit "$repo" "" "JOB_TIMEOUT_MINUTES=12"
+  lint "$repo"
+  expect_measure_message "an unmeasured minutes-unit time limit" "it has no measurement"
+  # A MIN bound and an owner-only word in every spelling stay with the owner.
+  for assignment in 'JOB_TIMEOUT_MIN=12' 'SEND_RETRIES=${FM_AGY_REWAKE_SEND_RETRIES:-3}' \
+    'FM_BEARINGS_IN_FLIGHT=${FM_BEARINGS_IN_FLIGHT:-20}' 'LOCK_TRIES=3' 'HTTP_WORKERS=4' \
+    'V=${FM_TOOL_DOWNLOAD_ATTEMPTS:-3}'; do
+    shell_limit "$repo" "$(note 12)" "$assignment"
+    lint "$repo"
+    expect_owner_message "$assignment with a measurement"
+    shell_limit "$repo" "" "$assignment"
+    lint "$repo"
+    expect_owner_message "$assignment without a measurement"
+  done
+  # A qualifier word alone names no default; next to TIMEOUT it keeps the name with the owner.
+  shell_limit "$repo" "" "SLOT_DEFAULT=3"
+  lint "$repo"
+  [ "$RC" -eq 0 ] || fail "a name with only a qualifier word is not a default: $OUT"
+  case "$OUT" in *"checked=0 "*) ;; *) fail "SLOT_DEFAULT must not be judged: $OUT" ;; esac
+  shell_limit "$repo" "$(note 12)" "FM_TIMEOUT_SLOT=12"
+  lint "$repo"
+  expect_owner_message "FM_TIMEOUT_SLOT with a measurement"
+  pass "names are read whole from one vocabulary: MINUTES is a unit, MIN, RETRIES, IN_FLIGHT, TRIES, WORKERS and ATTEMPTS stay with the owner"
+}
+
 registry_with() {  # <repo> [file name value context]...
   python3 - "$@" <<'PY'
 import json, sys
@@ -612,6 +644,7 @@ fm_test_run_cases \
   test_limits_that_real_runs_reach_are_refused \
   test_decimal_constants_are_judged_like_any_other \
   test_other_defaults_still_need_the_owner \
+  test_names_are_read_word_by_word_from_one_vocabulary \
   test_a_measurement_never_replaces_the_owners_ruling \
   test_one_workflow_jobs_ruling_does_not_cover_another \
   test_unreadable_evidence_or_rulings_refuse \
