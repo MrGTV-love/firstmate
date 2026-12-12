@@ -586,6 +586,48 @@ json.dump(dict(schema_version=1, system="fixture", defaults=rows), open(repo + "
 PY
 }
 
+test_renaming_a_ruled_limit_keeps_the_owners_route() {
+  local repo
+  repo=$(make_repo renamed)
+  git -C "$repo" checkout -q main
+  shell_limit "$repo" '' 'HTTP_CONNECT_TIMEOUT=5'
+  registry_with "$repo" bin/sample.sh HTTP_CONNECT_TIMEOUT 5 ''
+  commit_all "$repo" "owner rules on 5"
+  git -C "$repo" checkout -q -B topic
+  # Renamed with a new measured value, keeping and then deleting the old entry.
+  shell_limit "$repo" "$(note 10)" 'HTTP_CONNECT_TIMEOUT_SECS=10'
+  lint "$repo"
+  [ "$RC" -eq 1 ] || fail "a renamed ruled limit must not pass on a measurement: $OUT"
+  case "$OUT" in *"removes the owner-ruled limit HTTP_CONNECT_TIMEOUT"*) ;; *) fail "missing the replacement reason: $OUT" ;; esac
+  registry_with "$repo"
+  lint "$repo"
+  [ "$RC" -eq 1 ] || fail "a renamed ruled limit with its entry deleted must not pass on a measurement: $OUT"
+  case "$OUT" in *"removes the owner-ruled limit HTTP_CONNECT_TIMEOUT"*) ;; *) fail "missing the replacement reason: $OUT" ;; esac
+  # Controls: a new limit beside the kept ruled one, and one in another file, pass on a measurement.
+  registry_with "$repo" bin/sample.sh HTTP_CONNECT_TIMEOUT 5 ''
+  printf '#!/usr/bin/env bash\nHTTP_CONNECT_TIMEOUT=5\n%s\nHTTP_READ_TIMEOUT=10\n' "$(note 10)" >"$repo/bin/sample.sh"
+  lint "$repo"
+  [ "$RC" -eq 0 ] || fail "a new measured limit beside the kept ruled one must pass: $OUT"
+  shell_limit "$repo" '' 'HTTP_CONNECT_TIMEOUT=5'
+  printf '#!/usr/bin/env bash\n%s\nOTHER_TIMEOUT=10\n' "$(note 10)" >"$repo/bin/other.sh"
+  lint "$repo"
+  [ "$RC" -eq 0 ] || fail "a new measured limit in another file must pass: $OUT"
+  rm -f "$repo/bin/other.sh"
+  # A workflow job renamed with its ruled timeout keeps the owner's route.
+  repo=$(make_repo renamed-job)
+  git -C "$repo" checkout -q main
+  printf 'on: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    timeout-minutes: 30\n    steps:\n      - run: echo b\n' >"$repo/.github/workflows/w.yml"
+  registry_with "$repo" .github/workflows/w.yml timeout-minutes 30 jobs.build
+  commit_all "$repo" "owner rules on the build job"
+  git -C "$repo" checkout -q -B topic
+  printf 'on: push\njobs:\n  compile:\n    runs-on: ubuntu-latest\n    %s\n    timeout-minutes: 45\n    steps:\n      - run: echo b\n' "$(note 45)" >"$repo/.github/workflows/w.yml"
+  registry_with "$repo"
+  lint "$repo"
+  [ "$RC" -eq 1 ] || fail "a renamed ruled job must not pass on a measurement: $OUT"
+  case "$OUT" in *"removes the owner-ruled limit timeout-minutes"*) ;; *) fail "missing the replacement reason for the job: $OUT" ;; esac
+  pass "a ruled limit renamed or moved with a new measured value keeps the owner's route; new limits beside it pass"
+}
+
 test_a_measurement_never_replaces_the_owners_ruling() {
   local repo
   repo=$(make_repo ruled)
@@ -742,6 +784,7 @@ fm_test_run_cases \
   test_names_are_read_word_by_word_from_one_vocabulary \
   test_every_sensitive_word_of_the_old_list_is_still_judged \
   test_a_note_belongs_to_its_own_declaration \
+  test_renaming_a_ruled_limit_keeps_the_owners_route \
   test_a_measurement_never_replaces_the_owners_ruling \
   test_one_workflow_jobs_ruling_does_not_cover_another \
   test_unreadable_evidence_or_rulings_refuse \

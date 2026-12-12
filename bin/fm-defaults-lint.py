@@ -349,6 +349,26 @@ def owner_ruled(ruled, rel, name, place):
     return (rel, name, "") in ruled or (rel, name, place) in ruled
 
 
+def removed_rulings(ruled, rel, lines):
+    """The owner's base rulings on durations in this file whose limit the file no longer declares.
+
+    A measured limit added beside such a removal replaces a ruled value under a new name or
+    place, so it keeps the owner's route; a ruled limit the file still declares does not count.
+    """
+    workflow = rel.startswith(".github/workflows/")
+    declared = {
+        (name, yaml_workflow_context(lines, i) if workflow else "")
+        for i, line in enumerate(lines, 1)
+        for name, _ in extract_defaults_from_line(rel, line)
+    }
+    names = {name for name, _ in declared}
+    return sorted(
+        name for (r, name, ctx) in ruled
+        if r == rel and (name == "timeout-minutes" or word_kinds(name) & {"time", "unit"})
+        and ((name, ctx) not in declared if ctx else name not in names)
+    )
+
+
 def extract_defaults_from_line(rel, line):
     """Return list of (name, normalized_value) operational defaults introduced by line."""
     if is_comment_line(rel, line):
@@ -601,6 +621,12 @@ def main(argv):
                 detail = (
                     "the owner ruled on this limit in docs/defaults/registry.json at the base, and a measurement "
                     "does not replace that ruling; restore the entry and its value, or record the owner's new ruling"
+                )
+            elif unruled_time_limit and removed_rulings(base_ruled, rel, file_cache.setdefault(rel, load_file_lines(root, rel))):
+                gone = ", ".join(removed_rulings(base_ruled, rel, file_cache[rel]))
+                detail = (
+                    f"this change removes the owner-ruled limit {gone} from {rel}, and a measured limit does not "
+                    "replace a ruling under a new name or place; keep the ruled limit, or record the owner's ruling for this one"
                 )
             elif unruled_time_limit:
                 reason = measurement_error(line, prev_line, val, args.today)
