@@ -636,6 +636,27 @@ test_renaming_a_ruled_limit_keeps_the_owners_route() {
   lint "$repo"
   [ "$RC" -eq 1 ] || fail "a renamed ruled job must not pass on a measurement: $OUT"
   case "$OUT" in *"removes the owner-ruled limit timeout-minutes in .github/workflows/w.yml"*) ;; *) fail "missing the replacement reason for the job: $OUT" ;; esac
+  # One of two declarations of a ruled name renamed, or a decoy copy kept beside the rename.
+  repo=$(make_repo renamed-branch)
+  git -C "$repo" checkout -q main
+  printf '#!/usr/bin/env bash\nif [ "$(uname)" = Darwin ]; then\n  HTTP_CONNECT_TIMEOUT=5\nelse\n  HTTP_CONNECT_TIMEOUT=5\nfi\n' >"$repo/bin/sample.sh"
+  registry_with "$repo" bin/sample.sh HTTP_CONNECT_TIMEOUT 5 ''
+  commit_all "$repo" "owner rules on 5 in both branches"
+  git -C "$repo" checkout -q -B topic
+  printf '#!/usr/bin/env bash\nif [ "$(uname)" = Darwin ]; then\n  HTTP_CONNECT_TIMEOUT=5\nelse\n  %s\n  HTTP_CONNECT_TIMEOUT_SECS=10\nfi\n' "$(note 10)" >"$repo/bin/sample.sh"
+  lint "$repo"
+  [ "$RC" -eq 1 ] || fail "renaming one branch's ruled limit must not pass on a measurement: $OUT"
+  case "$OUT" in *"removes the owner-ruled limit HTTP_CONNECT_TIMEOUT in bin/sample.sh"*) ;; *) fail "missing the branch reason: $OUT" ;; esac
+  registry_with "$repo"
+  lint "$repo"
+  [ "$RC" -eq 1 ] || fail "renaming one branch's ruled limit with the entry deleted must not pass: $OUT"
+  registry_with "$repo" bin/sample.sh HTTP_CONNECT_TIMEOUT 5 ''
+  printf '#!/usr/bin/env bash\nHTTP_CONNECT_TIMEOUT=5\nif [ "$(uname)" = Darwin ]; then\n  HTTP_CONNECT_TIMEOUT=5\nelse\n  %s\n  HTTP_CONNECT_TIMEOUT_SECS=10\nfi\n' "$(note 10)" >"$repo/bin/sample.sh"
+  lint "$repo"
+  [ "$RC" -eq 1 ] || fail "a decoy copy beside a renamed ruled limit must not pass on a measurement: $OUT"
+  printf '#!/usr/bin/env bash\nif [ "$(uname)" = Darwin ]; then\n  HTTP_CONNECT_TIMEOUT=5\nelse\n  HTTP_CONNECT_TIMEOUT=5\nfi\n%s\nHTTP_READ_TIMEOUT=10\n' "$(note 10)" >"$repo/bin/sample.sh"
+  lint "$repo"
+  [ "$RC" -eq 0 ] || fail "a new measured limit beside both kept declarations must pass: $OUT"
   # A ruling whose limit the base already lacks is not removed by this change.
   repo=$(make_repo stale-ruling)
   git -C "$repo" checkout -q main
@@ -646,7 +667,7 @@ test_renaming_a_ruled_limit_keeps_the_owners_route() {
   shell_limit "$repo" "$(note 10)" 'NEW_TIMEOUT=10'
   lint "$repo"
   [ "$RC" -eq 0 ] || fail "a ruling the base already lacks must not hold a new measured limit: $OUT"
-  pass "a change that removes a ruled limit, renamed in place, moved to another file or to another job, keeps every limit it adds on the owner's route; other changes pass on a measurement"
+  pass "a change that deletes a line declaring a ruled limit (renamed, moved to another file or job, one of two copies, or beside a decoy) keeps every limit it adds with the owner; other changes pass on a measurement"
 }
 
 test_a_measurement_never_replaces_the_owners_ruling() {

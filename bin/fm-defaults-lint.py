@@ -349,36 +349,46 @@ def owner_ruled(ruled, rel, name, place):
     return (rel, name, "") in ruled or (rel, name, place) in ruled
 
 
-def declared_limits(rel, lines):
-    """(name, workflow place) of every default these lines of rel declare."""
-    workflow = rel.startswith(".github/workflows/")
-    return {
-        (name, yaml_workflow_context(lines, i) if workflow else "")
-        for i, line in enumerate(lines, 1)
-        for name, _ in extract_defaults_from_line(rel, line)
-    }
-
-
 def removed_rulings(root, base_ref, ruled):
-    """'name in file' for each owner-ruled duration the base declares and this change removes.
+    """'name in file' for each owner-ruled duration that a line this change deletes declares.
 
     A measured limit added in such a change could replace the ruled value under a new name,
-    place or file, so every time limit the change adds keeps the owner's route.
+    place or file, or beside a kept copy, so every time limit the change adds keeps the
+    owner's route. A ruling whose limit the base already lacks has no deleted line.
     """
-    def declares(declared, name, ctx):
-        return (name, ctx) in declared if ctx else any(n == name for n, _ in declared)
-
-    by_file = {}
-    for rel, name, ctx in ruled:
-        if name == "timeout-minutes" or word_kinds(name) & {"time", "unit"}:
-            by_file.setdefault(rel, []).append((name, ctx))
-    gone = []
-    for rel, keys in sorted(by_file.items()):
-        shown = subprocess.run(["git", "-C", root, "show", f"{base_ref}:{rel}"], capture_output=True, text=True)
-        before = declared_limits(rel, shown.stdout.splitlines()) if shown.returncode == 0 else set()
-        after = declared_limits(rel, load_file_lines(root, rel))
-        gone += sorted({f"{name} in {rel}" for name, ctx in keys if declares(before, name, ctx) and not declares(after, name, ctx)})
-    return gone
+    durations = {
+        (rel, name, ctx) for rel, name, ctx in ruled
+        if name == "timeout-minutes" or word_kinds(name) & {"time", "unit"}
+    }
+    files = {rel for rel, _, _ in durations}
+    if not files:
+        return []
+    cmd = ["git", "-C", root, "diff", "-U0", "--no-color", "--no-ext-diff", "--no-prefix", "--no-renames", base_ref, "--", *sorted(files)]
+    proc = subprocess.run(cmd, capture_output=True, text=True)
+    if proc.returncode != 0:
+        print(f"fm-defaults-lint: git diff failed: {proc.stderr.strip()}", file=sys.stderr)
+        sys.exit(2)
+    gone, rel, old_line, base_lines = set(), None, 0, {}
+    for raw in proc.stdout.splitlines():
+        if raw.startswith("--- "):
+            rel = None if raw == "--- /dev/null" else raw[4:]
+        elif raw.startswith("+++ "):
+            continue
+        elif raw.startswith("@@ "):
+            m = re.match(r"@@ -(\d+)", raw)
+            old_line = int(m.group(1)) if m else 1
+        elif raw.startswith("-") and rel in files:
+            for name, _ in extract_defaults_from_line(rel, raw[1:]):
+                place = ""
+                if rel.startswith(".github/workflows/"):
+                    if rel not in base_lines:
+                        shown = subprocess.run(["git", "-C", root, "show", f"{base_ref}:{rel}"], capture_output=True, text=True)
+                        base_lines[rel] = shown.stdout.splitlines()
+                    place = yaml_workflow_context(base_lines[rel], old_line)
+                if (rel, name, "") in durations or (rel, name, place) in durations:
+                    gone.add(f"{name} in {rel}")
+            old_line += 1
+    return sorted(gone)
 
 
 def extract_defaults_from_line(rel, line):
