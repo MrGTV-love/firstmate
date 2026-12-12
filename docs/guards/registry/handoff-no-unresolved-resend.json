@@ -1,0 +1,31 @@
+{
+  "id": "handoff-no-unresolved-resend",
+  "version": "1",
+  "owner": "bin/fm-backlog-handoff.sh",
+  "invariant": "A secondmate receiver wake is not resent while its prior correlated delivery remains unresolved.",
+  "layer": "runtime-block",
+  "source": "the matching state/pending-replies correlation record and its reconciled delivery fields; existing decision points: site:bin/fm-backlog-handoff.sh:1c8b501629",
+  "trigger": "refuses to resend a secondmate receiver wake under a correlation id whose earlier delivery is unresolved and not provably reusable",
+  "decision": "deny",
+  "fail_direction": "closed",
+  "remedy": "Preserve the pending reply and reconcile its recorded delivery; only once it is provably reusable retry bash bin/fm-backlog-handoff.sh --resume-pending.",
+  "budget": 1,
+  "budget_reason": "One refused invocation before owner reconciliation; no per-family cross-invocation counter is currently implemented, so repeated invocations can refuse again. Do not turn that into an automatic retry loop.",
+  "telemetry": "Not instrumented under this family id; existing refusal diagnostics remain in the caller output. This registration adds no event emitter to state/guard-events.jsonl.",
+  "test": "tests/fm-backlog-handoff.test.sh",
+  "tier": "B",
+  "harm": "reversible",
+  "proxy": false,
+  "proxy_reason": "",
+  "precheck_gap": "",
+  "exemptions": [],
+  "instrumented": false,
+  "status": "active",
+  "sites": [
+    {
+      "file": "bin/fm-backlog-handoff.sh",
+      "match": "printf 'error: receiver wake delivery for secondmate %s is unresolved; refusing to resend correlation %s\\n' \"$id\" \"$corr\" >&2"
+    }
+  ],
+  "beyond_audit": true
+}

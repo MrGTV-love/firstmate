@@ -1,0 +1,36 @@
+{
+  "id": "away-spend-cap",
+  "version": "1",
+  "owner": "bin/fm-spawn.sh",
+  "invariant": "Unattended ordinary worker admission stays within the recorded away spend cap.",
+  "layer": "runtime-block",
+  "source": "the away posture spend_max_concurrent_workers and the count of ordinary state/<task>.meta records; existing decision points: site:bin/fm-spawn.sh:114f5079a3",
+  "trigger": "fresh ordinary spawn while an away-mode record caps concurrent workers and live ordinary .meta count >= spend_max_concurrent_workers (checked before and after the task-set lock)",
+  "decision": "deny",
+  "fail_direction": "closed",
+  "remedy": "Preserve the task's current copy and endpoint; repair the named prerequisite with its owner, then retry bash bin/fm-spawn.sh <task> <project> --mode <mode> --yolo <on-or-off> without forcing or discarding work.",
+  "budget": 1,
+  "budget_reason": "One refused invocation before owner reconciliation; no per-family cross-invocation counter is currently implemented, so repeated invocations can refuse again. Do not turn that into an automatic retry loop.",
+  "telemetry": "Not instrumented under this family id; existing refusal diagnostics remain in the caller output. This registration adds no event emitter to state/guard-events.jsonl.",
+  "test": "tests/fm-afk-contract.test.sh",
+  "tier": "B",
+  "harm": "reversible",
+  "proxy": false,
+  "proxy_reason": "",
+  "precheck_gap": "",
+  "exemptions": [],
+  "instrumented": false,
+  "status": "active",
+  "sites": [
+    {
+      "file": "bin/fm-spawn.sh",
+      "match": "echo \"error: spawn refused - the away-posture record caps concurrent workers at $cap and $live ordinary task(s) are live in this home; task $ID stays queued for the captain's return or for a worker to finish (spend cap: bin/fm-afk-contract.sh)\" >&2"
+    },
+    {
+      "file": "bin/fm-spawn.sh",
+      "match": "spawn_refuse_if_away_spend_cap",
+      "count": 2
+    }
+  ],
+  "beyond_audit": true
+}

@@ -15,7 +15,10 @@ set -u
 
 LINT="$ROOT/bin/fm-guard-lint.sh"
 REFCHECK="$ROOT/bin/fm-guard-refcheck.sh"
-REGISTRY="$ROOT/docs/guards/registry.json"
+REGISTRY=$(mktemp "${TMPDIR:-/tmp}/fm-guard-closure-reg.XXXXXX") || exit 1
+trap 'rm -f "$REGISTRY"' EXIT
+python3 "$ROOT/bin/fm_guard_registry.py" dump --root "$ROOT" >"$REGISTRY" \
+  || fail "could not materialize canonical guard registry"
 
 # --- G-10: the registry carries the population and its arithmetic -----------
 # CI's "Enforce the guard checks" step runs the

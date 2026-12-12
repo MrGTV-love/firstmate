@@ -1,0 +1,39 @@
+{
+  "id": "jev-block-renderer",
+  "version": "1",
+  "owner": "bin/fm-jev-guard.ts",
+  "invariant": "The shared Jev renderer preserves a block or review decision as a tool refusal.",
+  "layer": "runtime-block",
+  "source": "the terminal block/review decision, refusal reason and explicit alternative of the shared guard handler; existing decision points: site:bin/fm-jev-guard.ts:104540bcf4",
+  "trigger": "[shared block renderer for every registered jev-* guard] composes block:true reason with refused path and do-not-retry guidance",
+  "decision": "deny",
+  "fail_direction": "closed",
+  "remedy": "Report the refused action and reason to Firstmate rather than retrying equivalent inputs; inspect the deterministic rule owner in bin/fm-jev-guard.ts before an authorized correction.",
+  "budget": 1,
+  "budget_reason": "One refused invocation before owner reconciliation; no per-family cross-invocation counter is currently implemented, so repeated invocations can refuse again. Do not turn that into an automatic retry loop.",
+  "telemetry": "Not instrumented under this family id; existing refusal diagnostics remain in the caller output. This registration adds no event emitter to state/guard-events.jsonl.",
+  "test": "tests/fm-jev-guard.test.sh",
+  "tier": "B",
+  "harm": "reversible",
+  "proxy": false,
+  "proxy_reason": "",
+  "precheck_gap": "",
+  "exemptions": [],
+  "instrumented": false,
+  "status": "active",
+  "sites": [
+    {
+      "file": "bin/fm-jev-guard.ts",
+      "match": "const next = `${alternative && !final.audit_error_type ? \"Apart from the alternative this refusal names, do\" : \"Do\"} not retry an equivalent action through another command, tool, path or encoding. Report the refused action and reason to Firstmate and request an authorized correction or alternative.`;"
+    },
+    {
+      "file": "bin/fm-jev-guard.ts",
+      "match": "const path = final.refused_path === undefined ? \"\" : ` Refused path: ${JSON.stringify(final.refused_path)}.`;"
+    },
+    {
+      "file": "bin/fm-jev-guard.ts",
+      "match": "return { block: true, reason: `[jev-guard] ${why}${path} ${OUTAGE_POLICY}. ${guidance}` };"
+    }
+  ],
+  "beyond_audit": true
+}

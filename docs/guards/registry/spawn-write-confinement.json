@@ -1,0 +1,102 @@
+{
+  "id": "spawn-write-confinement",
+  "version": "1",
+  "owner": "bin/fm-write-confinement.py",
+  "sites": [
+    {
+      "file": "bin/fm-spawn.sh",
+      "match": "spawn-write-confinement deny",
+      "count": 2
+    },
+    {
+      "file": "bin/fm-raw-launch.py",
+      "match": "refuse(\"--session-id in the raw claude command; the confinement profile grants only the session id Firstmate injects\")"
+    },
+    {
+      "file": "bin/fm-raw-launch.py",
+      "match": "refuse(\"shell expansion in a claude argument, which can produce options such as --resume that this check cannot see\")"
+    },
+    {
+      "file": "bin/fm-raw-launch.py",
+      "match": "refuse(f\"{moved} before claude, which starts Claude outside the worktree its write profile grants; start Claude from the worktree root\")"
+    },
+    {
+      "file": "bin/fm-spawn.sh",
+      "match": "CLAUDE_SESSION_ID=$(uuidgen | tr 'A-F' 'a-f') || { confinement_refuse false \"cannot mint the Claude session id\"; exit 1; }"
+    },
+    {
+      "file": "bin/fm-spawn.sh",
+      "match": "confinement_refuse false \"role '$ROLE' requires macOS Seatbelt write confinement (harness omp or claude on Darwin); refusing unconfined launch ($WRITE_CONFINEMENT)\""
+    },
+    {
+      "file": "bin/fm-spawn.sh",
+      "match": "[ -n \"$confinement_claude_dirs\" ] || { confinement_refuse false \"cannot read the Claude config root $confinement_claude_root\"; exit 1; }"
+    },
+    {
+      "file": "bin/fm-spawn.sh",
+      "match": "[ -x /usr/bin/sandbox-exec ] || { confinement_refuse false \"sandbox-exec is required for macOS workers\"; exit 1; }"
+    },
+    {
+      "file": "bin/fm-spawn.sh",
+      "match": "confinement_os=$(uname -s) || { confinement_refuse false \"cannot identify worker OS\"; exit 1; }"
+    },
+    {
+      "file": "bin/fm-spawn.sh",
+      "match": "confinement_refuse false \"cannot list the local Firstmate homes to protect: $FM_LOCAL_FIRSTMATE_ERROR\""
+    },
+    {
+      "file": "bin/fm-spawn.sh",
+      "match": "confinement_refuse false \"this raw $HARNESS launch command sets $confinement_raw_var to a value that needs shell expansion or is not one leading assignment, so its write profile cannot follow it; pass the resolved absolute path as a leading literal $confinement_raw_var= assignment instead\""
+    },
+    {
+      "file": "bin/fm-spawn.sh",
+      "match": "confinement_refuse false \"this raw omp launch command selects its own omp config directory, so its write profile cannot be derived; launch with --harness omp and set PI_CONFIG_DIR in the environment instead\""
+    },
+    {
+      "file": "bin/fm-spawn.sh",
+      "match": "confinement_refuse false \"this raw omp launch command selects its own omp profile, so its write profile cannot follow it; launch the profile through --harness omp with OMP_PROFILE set in the environment instead\""
+    },
+    {
+      "file": "bin/fm-spawn.sh",
+      "match": "|| { confinement_refuse false \"cannot create $confinement_claude_root/$confinement_dir for this Claude session\"; exit 1; }"
+    },
+    {
+      "file": "bin/fm-spawn.sh",
+      "match": "confinement_refuse false \"cannot derive the protected-asset write profile\"",
+      "count": 1
+    },
+    {
+      "file": "bin/fm-spawn.sh",
+      "match": "confinement_refuse false \"cannot append Row 2 Seatbelt custody read-deny rules\"",
+      "count": 1
+    },
+    {
+      "file": "bin/fm-spawn.sh",
+      "match": "confinement_refuse false \"Row 2 eval-design requires macOS Seatbelt held-out custody read isolation (harness omp or claude on Darwin); refusing unconfined launch ($WRITE_CONFINEMENT)\"",
+      "count": 1
+    }
+  ],
+  "emitters": [
+    "bin/fm-spawn.sh"
+  ],
+  "invariant": "a macOS omp or Claude task worker launches with writes to every named protected asset denied",
+  "layer": "impossible-by-construction",
+  "source": "uname -s, resolved home/config/projects/data/state paths, git worktree lists of every project and of the home, local Firstmate homes from strict fm_local_firstmate_state_dirs, task ids from every local home's state/<id>.meta, /tmp/fm-<id>, /private/tmp/claude-<uid> and ~/tmp entries, $NM_HOME/repos gate names, harness config homes and measured runtime state, the minted Claude session id, omp project-scope hash, the raw launch command's root selectors, final launch-bound FM_WRITE_CONFINEMENT and task audit routing in bin/ten-levels/extensions/report.ts",
+  "trigger": "fm-spawn launches or relaunches an omp or claude ship/scout on Darwin",
+  "decision": "deny",
+  "fail_direction": "closed",
+  "remedy": "preserve the existing worktree and ask Main to repair the unreadable protected-asset source or harness root contract before retrying bin/fm-spawn.sh <task> <project> --mode <mode> --yolo <on|off>",
+  "budget": 1,
+  "budget_reason": "one launch decision per invocation; a protect list that cannot be derived refuses without an internal retry or an unconfined fallback, then Main repairs the source",
+  "telemetry": "state/guard-events.jsonl; one launch admission event with guard, decision, source_ok, elapsed_ms, cleared_by; kernel file-write denials on protected assets are enforcement of the installed profile, not individually instrumented tool decisions",
+  "test": "tests/fm-write-confinement.test.sh",
+  "tier": "C",
+  "harm": "irreversible",
+  "proxy": false,
+  "proxy_reason": "",
+  "precheck_gap": "",
+  "exemptions": [],
+  "instrumented": true,
+  "status": "active",
+  "beyond_audit": true
+}

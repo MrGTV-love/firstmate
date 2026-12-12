@@ -1,0 +1,39 @@
+{
+  "id": "launch-staging-private-dir",
+  "version": "1",
+  "owner": "bin/fm-spawn.sh",
+  "invariant": "Worker launch commands are staged only in private user-owned directories without replacing a launch file.",
+  "layer": "runtime-block",
+  "source": "lstat-like shell type, ownership and write-permission checks of the task launch directory plus exclusive incarnation launch-file creation; existing decision points: site:bin/fm-spawn.sh:d31255e452",
+  "trigger": "staging the launch command in /tmp/fm-<id> or /tmp/fm-<id>+<home> that pre-exists as a symlink/non-dir/foreign-owned/group-or-world-writable dir, or replacing an existing launch file",
+  "decision": "deny",
+  "fail_direction": "closed",
+  "remedy": "Preserve the task's current copy and endpoint; repair the named prerequisite with its owner, then retry bash bin/fm-spawn.sh <task> <project> --mode <mode> --yolo <on-or-off> without forcing or discarding work.",
+  "budget": 1,
+  "budget_reason": "One refused invocation before owner reconciliation; no per-family cross-invocation counter is currently implemented, so repeated invocations can refuse again. Do not turn that into an automatic retry loop.",
+  "telemetry": "Not instrumented under this family id; existing refusal diagnostics remain in the caller output. This registration adds no event emitter to state/guard-events.jsonl.",
+  "test": "tests/fm-spawn-worktree-settle.test.sh",
+  "tier": "C",
+  "harm": "irreversible",
+  "proxy": false,
+  "proxy_reason": "",
+  "precheck_gap": "",
+  "exemptions": [],
+  "instrumented": false,
+  "status": "active",
+  "sites": [
+    {
+      "file": "bin/fm-spawn.sh",
+      "match": "echo \"error: task launch directory $LAUNCH_DIR already exists and is not a private directory owned by this user; refusing to stage the launch command there; inspect and remove it, then retry\" >&2"
+    },
+    {
+      "file": "bin/fm-spawn.sh",
+      "match": "echo \"error: task launch file $LAUNCH_FILE already exists; refusing to replace it\" >&2"
+    },
+    {
+      "file": "bin/fm-spawn.sh",
+      "match": "echo \"error: task temp root $TASK_TMP already exists and is not a private directory owned by this user; refusing to stage the launch command there; inspect and remove it, then retry\" >&2"
+    }
+  ],
+  "beyond_audit": true
+}

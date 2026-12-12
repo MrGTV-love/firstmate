@@ -1,0 +1,31 @@
+{
+  "id": "x-reply-followup-context",
+  "version": "1",
+  "owner": "bin/fm-x-reply.sh",
+  "invariant": "A public follow-up uses an authoritatively recovered platform and explicit budget.",
+  "layer": "runtime-block",
+  "source": "the per-request local or relay context naming both platform and explicit reply budget; existing decision points: site:bin/fm-x-reply.sh:c7b051bf5b",
+  "trigger": "public follow-up refused when the reply platform and explicit budget cannot be determined",
+  "decision": "deny",
+  "fail_direction": "closed",
+  "remedy": "Hold the follow-up until both original values are recovered, then retry bash bin/fm-x-reply.sh <request> --followup <text> under the existing reply authority.",
+  "budget": 1,
+  "budget_reason": "One refused invocation before owner reconciliation; no per-family cross-invocation counter is currently implemented, so repeated invocations can refuse again. Do not turn that into an automatic retry loop.",
+  "telemetry": "Not instrumented under this family id; existing refusal diagnostics remain in the caller output. This registration adds no event emitter to state/guard-events.jsonl.",
+  "test": "tests/fm-x-mode.test.sh",
+  "tier": "B",
+  "harm": "reversible",
+  "proxy": false,
+  "proxy_reason": "",
+  "precheck_gap": "",
+  "exemptions": [],
+  "instrumented": false,
+  "status": "active",
+  "sites": [
+    {
+      "file": "bin/fm-x-reply.sh",
+      "match": "printf 'fm-x-reply: refusing follow-up for %s: could not authoritatively determine both the reply platform and explicit budget (local per-request context was incomplete%s). Hold and retry once both values are recoverable.\\n' \\"
+    }
+  ],
+  "beyond_audit": true
+}

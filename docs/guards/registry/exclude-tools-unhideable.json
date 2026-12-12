@@ -1,0 +1,31 @@
+{
+  "id": "exclude-tools-unhideable",
+  "version": "1",
+  "owner": "bin/fm-exclude-tools-lib.sh",
+  "invariant": "A worker launch never exposes tools the configured exclusion requires it to hide.",
+  "layer": "runtime-block",
+  "source": "config/crew-exclude-tools, the selected harness and whether the launch is raw; existing decision points: site:bin/fm-exclude-tools-lib.sh:e50fca6e9b",
+  "trigger": "refuses a launch when config/crew-exclude-tools lists tools but the harness cannot hide them",
+  "decision": "deny",
+  "fail_direction": "closed",
+  "remedy": "Keep the exclusions; select an owner-approved pi or pi-signed dispatch profile through bash bin/fm-spawn.sh <task> <project> --mode <mode> --yolo <on-or-off>.",
+  "budget": 1,
+  "budget_reason": "One refused invocation before owner reconciliation; no per-family cross-invocation counter is currently implemented, so repeated invocations can refuse again. Do not turn that into an automatic retry loop.",
+  "telemetry": "Not instrumented under this family id; existing refusal diagnostics remain in the caller output. This registration adds no event emitter to state/guard-events.jsonl.",
+  "test": "tests/fm-spawn-dispatch-profile.test.sh",
+  "tier": "C",
+  "harm": "reversible",
+  "proxy": false,
+  "proxy_reason": "",
+  "precheck_gap": "",
+  "exemptions": [],
+  "instrumented": false,
+  "status": "active",
+  "sites": [
+    {
+      "file": "bin/fm-exclude-tools-lib.sh",
+      "match": "echo \"error: config/crew-exclude-tools lists tools to hide, but the $harness runtime cannot hide tools, so this launch is refused rather than running with them available; empty the file or launch a runtime that supports exclusion (pi, pi-signed)\" >&2"
+    }
+  ],
+  "beyond_audit": true
+}

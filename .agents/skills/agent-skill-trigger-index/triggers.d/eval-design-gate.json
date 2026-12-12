@@ -1,0 +1,9 @@
+{
+  "schema": "fm-mandatory-triggers.v1",
+  "id": "eval-design-gate",
+  "pattern": "\\beval-design\\b|--eval-design\\b|check_evidence\\.py|eval-plan\\.json|eval-custody|review-rubric\\.md|cold-verifier-constitution\\.md|\\b(eval[-_ ]?(suite|plan|scorer|rubric|benchmark|gate)|calibration\\s+witness(?:es)?|min_itt_pass_rate|held[-_ ]out\\s+(corpus|cases|dataset))\\b|\\b(benchmarks?|scorers?|rubrics?)\\b[^\\n]{0,80}\\b(add|build|change|create|design|establish|fix|harden|update|modify|refactor|calibrate|promot(?:e|ion)|gate|regression|ship|tune|write|implement)\\b|\\b(add|build|change|create|design|establish|fix|harden|update|modify|refactor|calibrate|write|implement|ship|tune|wire)\\b[^\\n]{0,80}\\b(eval(?:uation)?s?\\b|benchmarks?|scorers?|rubrics?|evals?/)",
+  "flags": "i",
+  "skills": [
+    "eval-design"
+  ]
+}

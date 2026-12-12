@@ -1,0 +1,9 @@
+{
+  "schema": "fm-mandatory-triggers.v1",
+  "id": "hook-design-gate",
+  "pattern": "\\bhook-design\\b|--hook-design\\b|\\.pre-commit-(?:config|hooks)\\.ya?ml|\\.githooks/|\\.(?:claude|codex|cursor|gemini|grok|agents)/hooks(?:\\.json|/)|\\.claude/(?:settings(?:\\.local)?\\.json|mods/[^\\s]+/hooks/)|\\.(?:omp|pi)/extensions/|\\.opencode/plugins/|bin/fm-agy-rewake\\.sh|\\b(add|build|change|create|design|establish|fix|harden|implement|modify|refactor|register|ship|update|wire|write)\\b[^\\n]{0,80}\\b(hooks?|PreToolUse|PostToolUse|SessionStart|SessionEnd|TurnEnd|UserPromptSubmit|rewake|autoarm|hold-release)\\b|\\b(hooks?|PreToolUse|PostToolUse|SessionStart|SessionEnd|TurnEnd|UserPromptSubmit)\\b[^\\n]{0,80}\\b(add|build|change|create|design|establish|fix|harden|implement|modify|refactor|register|ship|update|wire|write)\\b",
+  "flags": "i",
+  "skills": [
+    "hook-design"
+  ]
+}

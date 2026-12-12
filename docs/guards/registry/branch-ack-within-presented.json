@@ -1,0 +1,31 @@
+{
+  "id": "branch-ack-within-presented",
+  "version": "1",
+  "owner": ".pi/extensions/fm-branch-supervision.ts",
+  "invariant": "The Pi branch acknowledges only outcome sequences presented in its active processing request.",
+  "layer": "runtime-block",
+  "source": "the requested through sequence and the current processing.through presentation bound; existing decision points: site:.pi/extensions/fm-branch-supervision.ts:12cf9f3e50",
+  "trigger": "acknowledgement refused for a sequence beyond the active processing request",
+  "decision": "deny",
+  "fail_direction": "closed",
+  "remedy": "Retry the report or acknowledgement from the live branch handling the named wake; use `bash bin/fm-branch-outcome.sh present` to recover outstanding presented outcomes.",
+  "budget": 1,
+  "budget_reason": "One refused invocation before owner reconciliation; no per-family cross-invocation counter is currently implemented, so repeated invocations can refuse again. Do not turn that into an automatic retry loop.",
+  "telemetry": "Not instrumented under this family id; existing refusal diagnostics remain in the caller output. This registration adds no event emitter to state/guard-events.jsonl.",
+  "test": "tests/fm-pi-branch-extension.test.sh",
+  "tier": "B",
+  "harm": "irreversible",
+  "proxy": false,
+  "proxy_reason": "",
+  "precheck_gap": "",
+  "exemptions": [],
+  "instrumented": false,
+  "status": "active",
+  "sites": [
+    {
+      "file": ".pi/extensions/fm-branch-supervision.ts",
+      "match": "content: [{ type: \"text\", text: `acknowledgement refused: seq ${through} was not listed in the active processing request` }],"
+    }
+  ],
+  "beyond_audit": true
+}

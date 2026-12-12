@@ -1,0 +1,31 @@
+{
+  "id": "branch-report-task-scope",
+  "version": "1",
+  "owner": "bin/fm-branch-report.sh",
+  "invariant": "A shell branch report names a task owned by the wake being handled.",
+  "layer": "runtime-block",
+  "source": "FM_SUPERVISION_ACTOR, FM_BRANCH_REPORT_TURN and its live turn record's allowed task list; existing decision points: site:bin/fm-branch-report.sh:af0d34b1a5",
+  "trigger": "refuses a scoped report whose --task is not among the tasks the claimed wake rows resolve to (no fleet, no task from memory)",
+  "decision": "deny",
+  "fail_direction": "closed",
+  "remedy": "Report only from the live branch turn, using bash bin/fm-branch-report.sh --task <wake-task> --verdict <verdict> --summary <outcome>.",
+  "budget": 1,
+  "budget_reason": "One refused invocation before owner reconciliation; no per-family cross-invocation counter is currently implemented, so repeated invocations can refuse again. Do not turn that into an automatic retry loop.",
+  "telemetry": "Not instrumented under this family id; existing refusal diagnostics remain in the caller output. This registration adds no event emitter to state/guard-events.jsonl.",
+  "test": "tests/fm-branch-supervision.test.sh",
+  "tier": "C",
+  "harm": "reversible",
+  "proxy": false,
+  "proxy_reason": "",
+  "precheck_gap": "",
+  "exemptions": [],
+  "instrumented": false,
+  "status": "active",
+  "sites": [
+    {
+      "file": "bin/fm-branch-report.sh",
+      "match": "refuse \"the wake being handled (row $(turn_field rows)) names ${TASKS:-no task}, not $TASK; report only that task, never fleet or a task from memory\""
+    }
+  ],
+  "beyond_audit": true
+}

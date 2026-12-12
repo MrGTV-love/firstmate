@@ -39,6 +39,7 @@ fm-forge-detect.test.sh
 fm-fork-free-helpers.test.sh
 fm-friction-ledger.test.sh
 fm-grok-harness.test.sh
+fm-guard-registry-sharding.test.sh
 fm-harness-adapter-references.test.sh
 fm-harness-precedence.test.sh
 fm-herdr-ci-lane.test.sh
@@ -85,5 +86,6 @@ fm-tool-floors.test.sh
 fm-tool.test.sh
 fm-trace-context-lib.test.sh
 fm-transition-lib.test.sh
+fm-trigger-registry-sharding.test.sh
 fm-vendor-auth-probe.test.sh
 fm-workspace-custody.test.sh

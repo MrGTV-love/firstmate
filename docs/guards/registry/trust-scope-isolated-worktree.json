@@ -1,0 +1,141 @@
+{
+  "id": "trust-scope-isolated-worktree",
+  "version": "1",
+  "owner": "bin/fm-claude-trust.sh",
+  "invariant": "Task-worktree trust is limited to a proven isolated root of the named project.",
+  "layer": "runtime-block",
+  "source": "the canonical target/project Git roots, user-owned home markers, operational-directory containment and resolved settings-store bytes; existing decision points: site:bin/fm-agy-trust.sh:f9c068970f, site:bin/fm-claude-trust.sh:92126f473b",
+  "trigger": "registering trust for anything but the root of a linked git worktree of the named project (refuses /, $HOME, config dir, primary checkout, subdir, unrelated repo, unresolvable git dirs; claude accepts a sibling clone only on an exact origin URL string match, agy accepts no sibling clone)",
+  "decision": "deny",
+  "fail_direction": "closed",
+  "remedy": "Preserve the existing settings and consent; correct the named target or restore the user-owned readable store, then retry bash bin/fm-claude-trust.sh <worktree> <project>.",
+  "budget": 1,
+  "budget_reason": "One refused invocation before owner reconciliation; no per-family cross-invocation counter is currently implemented, so repeated invocations can refuse again. Do not turn that into an automatic retry loop.",
+  "telemetry": "Not instrumented under this family id; existing refusal diagnostics remain in the caller output. This registration adds no event emitter to state/guard-events.jsonl.",
+  "test": "tests/fm-claude-trust.test.sh",
+  "tier": "B",
+  "harm": "reversible",
+  "proxy": false,
+  "proxy_reason": "",
+  "precheck_gap": "",
+  "exemptions": [],
+  "instrumented": false,
+  "status": "active",
+  "sites": [
+    {
+      "file": "bin/fm-agy-trust.sh",
+      "match": "[ \"$WT_COMMON\" = \"$PROJ_COMMON\" ] || refuse \"'$WT_REAL' is not a worktree of project '$PROJ_REAL'\""
+    },
+    {
+      "file": "bin/fm-agy-trust.sh",
+      "match": "[ \"$WT_GIT_DIR\" != \"$WT_COMMON\" ] || refuse \"'$WT_REAL' is a primary checkout, not an isolated worktree\""
+    },
+    {
+      "file": "bin/fm-agy-trust.sh",
+      "match": "[ \"$WT_REAL\" != \"$HOME_REAL\" ] || refuse \"'$WT_REAL' is the home directory, not a $SCOPE_NOUN\""
+    },
+    {
+      "file": "bin/fm-agy-trust.sh",
+      "match": "[ \"$WT_REAL\" != / ] || refuse \"'/' is the filesystem root, not a $SCOPE_NOUN\""
+    },
+    {
+      "file": "bin/fm-agy-trust.sh",
+      "match": "[ -n \"$WT_REAL\" ] || refuse \"$SCOPE_NOUN '$WT_ARG' is not an accessible directory\""
+    },
+    {
+      "file": "bin/fm-agy-trust.sh",
+      "match": "[ -n \"$PROJ_REAL\" ] || refuse \"project '$PROJ_ARG' is not an accessible directory\""
+    },
+    {
+      "file": "bin/fm-agy-trust.sh",
+      "match": "[ \"$WT_TOP_REAL\" = \"$WT_REAL\" ] || refuse \"'$WT_REAL' is not a worktree root (its root is '${WT_TOP_REAL:-unresolvable}')\""
+    },
+    {
+      "file": "bin/fm-agy-trust.sh",
+      "match": "[ -n \"$PROJ_COMMON\" ] || refuse \"project '$PROJ_REAL' is not inside a git repository\""
+    },
+    {
+      "file": "bin/fm-agy-trust.sh",
+      "match": "[ -n \"$WT_COMMON\" ] || refuse \"'$WT_REAL' has no resolvable git common directory\""
+    },
+    {
+      "file": "bin/fm-agy-trust.sh",
+      "match": "[ -n \"$WT_GIT_DIR\" ] || refuse \"'$WT_REAL' has an unresolvable git directory\""
+    },
+    {
+      "file": "bin/fm-agy-trust.sh",
+      "match": "[ -n \"$WT_GIT_DIR\" ] || refuse \"'$WT_REAL' has no resolvable git directory\""
+    },
+    {
+      "file": "bin/fm-agy-trust.sh",
+      "match": "[ -n \"$WT_TOP\" ] || refuse \"'$WT_REAL' is not inside a git repository\""
+    },
+    {
+      "file": "bin/fm-claude-trust.sh",
+      "match": "[ \"$SIBLING_GIT_DIR\" = \"$WT_COMMON\" ] || refuse \"'$TARGET_REAL' is not a worktree of project '$PROJ_REAL'\""
+    },
+    {
+      "file": "bin/fm-claude-trust.sh",
+      "match": "[ \"$TARGET_REAL\" != \"$CONFIG_DIR_REAL\" ] || refuse \"'$TARGET_REAL' is the Claude config directory, not a $SCOPE_NOUN\""
+    },
+    {
+      "file": "bin/fm-claude-trust.sh",
+      "match": "[ \"$TARGET_REAL\" != \"${HOME_REAL:-}\" ] || refuse \"'$TARGET_REAL' is the home directory, not a $SCOPE_NOUN\""
+    },
+    {
+      "file": "bin/fm-claude-trust.sh",
+      "match": "[ \"$TARGET_REAL\" != / ] || refuse \"'/' is the filesystem root, not a $SCOPE_NOUN\""
+    },
+    {
+      "file": "bin/fm-claude-trust.sh",
+      "match": "[ \"$WT_GIT_DIR\" != \"$WT_COMMON\" ] || refuse \"'$TARGET_REAL' is a primary checkout, not an isolated worktree\""
+    },
+    {
+      "file": "bin/fm-claude-trust.sh",
+      "match": "[ \"$WT_TOP_REAL\" = \"$TARGET_REAL\" ] || refuse \"'$TARGET_REAL' is not a worktree root (its root is '${WT_TOP_REAL:-unresolvable}')\""
+    },
+    {
+      "file": "bin/fm-claude-trust.sh",
+      "match": "[ -n \"$PROJ_COMMON\" ] || refuse \"project '$PROJ_REAL' is not inside a git repository\""
+    },
+    {
+      "file": "bin/fm-claude-trust.sh",
+      "match": "[ -n \"$PROJ_GIT_DIR\" ] || refuse \"project '$PROJ_REAL' has an unresolvable git directory\""
+    },
+    {
+      "file": "bin/fm-claude-trust.sh",
+      "match": "[ -n \"$PROJ_GIT_DIR\" ] || refuse \"project '$PROJ_REAL' has no resolvable git directory\""
+    },
+    {
+      "file": "bin/fm-claude-trust.sh",
+      "match": "[ -n \"$SIBLING_CANON\" ] || refuse \"'$TARGET_REAL' is not a worktree of project '$PROJ_REAL'\""
+    },
+    {
+      "file": "bin/fm-claude-trust.sh",
+      "match": "[ -n \"$WT_COMMON\" ] || refuse \"'$TARGET_REAL' has no resolvable git common directory\""
+    },
+    {
+      "file": "bin/fm-claude-trust.sh",
+      "match": "[ -n \"$WT_GIT_DIR\" ] || refuse \"'$TARGET_REAL' has an unresolvable git directory\""
+    },
+    {
+      "file": "bin/fm-claude-trust.sh",
+      "match": "[ -n \"$WT_GIT_DIR\" ] || refuse \"'$TARGET_REAL' has no resolvable git directory\""
+    },
+    {
+      "file": "bin/fm-claude-trust.sh",
+      "match": "[ -n \"$WT_TOP\" ] || refuse \"'$TARGET_REAL' is not inside a git repository\""
+    },
+    {
+      "file": "bin/fm-claude-trust.sh",
+      "match": "|| refuse \"'$TARGET_REAL' is not a worktree of project '$PROJ_REAL'\"",
+      "key": "site:bin/fm-claude-trust.sh:82780870a7"
+    },
+    {
+      "file": "bin/fm-claude-trust.sh",
+      "match": "|| refuse \"project '$PROJ_REAL' is a linked worktree whose primary checkout could not be resolved\"",
+      "count": 2
+    }
+  ],
+  "beyond_audit": true
+}

@@ -1,0 +1,43 @@
+{
+  "id": "implicit-home-dev-worktree-refusal",
+  "version": "1",
+  "owner": "bin/fm-tasks-axi.sh",
+  "invariant": "When FM_HOME (and its data/state override) is unset, backlog and spawn entrypoints refuse to resolve an operational home inside a .fm-dev-checkout or unmarked linked git worktree.",
+  "layer": "runtime-block",
+  "source": "FM_HOME, FM_DATA_OVERRIDE, FM_STATE_OVERRIDE, .fm-dev-checkout, .fm-primary-home, .fm-secondmate-home, and git rev-parse --git-dir/--git-common-dir",
+  "trigger": "fm-tasks-axi.sh or fm-spawn.sh invoked with implicit FM_HOME inside a dev checkout or unmarked linked git worktree",
+  "decision": "deny",
+  "fail_direction": "closed",
+  "remedy": "Pass FM_HOME=<operational-home> explicitly before rerunning bin/fm-tasks-axi.sh or bin/fm-spawn.sh.",
+  "budget": 1,
+  "budget_reason": "Single fail-closed invocation before any backlog or state file is read or written.",
+  "telemetry": "Not instrumented under a separate telemetry family id; refusal prints to stderr naming FM_HOME.",
+  "test": "tests/fm-tasks-axi.test.sh, tests/fm-spawn-leased-copy.test.sh",
+  "tier": "B",
+  "harm": "reversible",
+  "proxy": false,
+  "proxy_reason": "",
+  "precheck_gap": "",
+  "exemptions": [],
+  "instrumented": false,
+  "status": "active",
+  "sites": [
+    {
+      "file": "bin/fm-tasks-axi.sh",
+      "match": "fail \"refusing implicit FM_HOME inside dev checkout $FM_ROOT; set FM_HOME explicitly to target an operational home\""
+    },
+    {
+      "file": "bin/fm-tasks-axi.sh",
+      "match": "fail \"refusing implicit FM_HOME inside linked git worktree $FM_ROOT; set FM_HOME explicitly to target an operational home\""
+    },
+    {
+      "file": "bin/fm-spawn-lease-lib.sh",
+      "match": "echo \"error: refusing implicit FM_HOME inside dev checkout $FM_ROOT; set FM_HOME explicitly to target an operational home\" >&2"
+    },
+    {
+      "file": "bin/fm-spawn-lease-lib.sh",
+      "match": "echo \"error: refusing implicit FM_HOME inside linked git worktree $FM_ROOT; set FM_HOME explicitly to target an operational home\" >&2"
+    }
+  ],
+  "beyond_audit": true
+}

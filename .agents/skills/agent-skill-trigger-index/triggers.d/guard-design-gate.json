@@ -1,0 +1,9 @@
+{
+  "schema": "fm-mandatory-triggers.v1",
+  "id": "guard-design-gate",
+  "pattern": "\\bguard-design\\b|--guard-design\\b|docs/guards/|\\.github/(workflows|v3)/|scripts/ci/|bin/fm-(?:pr-merge|pr-auto-review|guard-readiness|prepush-check|dod-registry|dod-lib|review-record|review-runner|role-lib|write-confinement|slot-provision-lib|arm-pretool-check|arm-command-policy)|bin/fm_guard_registry\\.py|bin/fm-skill-triggers\\.mjs|triggers\\.(?:json|d/)|\\b(guard|guards|ratchet|ratchets|enforcement[- ]plane|enforcement[- ]gate|merge[- ]gate|pre-?push(?:\\s+check)?|allowlist|deny[- ]?list|blocklist|confinement|pre-code\\s+seal)\\b[^\\n]{0,80}\\b(add|change|create|design|establish|fix|harden|modify|refactor|update|tighten|weaken|remove|loosen|bypass|enforce|protect|gate|ship|implement|build|write)\\b|\\b(add|change|create|design|establish|fix|harden|modify|refactor|update|tighten|weaken|remove|loosen|enforce|implement|ship|build|write)\\b[^\\n]{0,80}\\b(guards?|ratchets?|enforcement[- ]gates?|merge[- ]gates?|pre-?push|allowlists?|deny[- ]?lists?|baseline)\\b",
+  "flags": "i",
+  "skills": [
+    "guard-design"
+  ]
+}

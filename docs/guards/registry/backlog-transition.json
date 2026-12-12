@@ -1,0 +1,31 @@
+{
+  "id": "backlog-transition",
+  "owner": "bin/fm-backlog-transition-lib.sh",
+  "invariant": "automatic backlog transitions defer to the configured manual backend",
+  "source": "config/backlog-backend",
+  "trigger": "manual backlog backend selected",
+  "remedy": "bin/fm-backlog-transition-lib.sh - consult the configured backend before updating the backlog",
+  "test": "tests/fm-guard-telemetry.test.sh",
+  "sites": [
+    {
+      "file": "bin/fm-backlog-transition-lib.sh",
+      "match": "backlog-transition bypass"
+    }
+  ],
+  "decision": "warn",
+  "fail_direction": "open",
+  "proxy": false,
+  "proxy_reason": "",
+  "precheck_gap": "",
+  "exemptions": [],
+  "instrumented": false,
+  "status": "active",
+  "telemetry": "state/guard-events.jsonl",
+  "version": "1",
+  "layer": "runtime-warn",
+  "budget": 1,
+  "tier": "C",
+  "harm": "reversible",
+  "layer_note": "Existing optional behavior, registered for bypass visibility only; no new refusal or allowance. Ordinary decision coverage remains uninstrumented.",
+  "beyond_audit": true
+}

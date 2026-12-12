@@ -1,0 +1,35 @@
+{
+  "decision": "deny",
+  "fail_direction": "closed",
+  "proxy": false,
+  "proxy_reason": "",
+  "precheck_gap": "",
+  "exemptions": [],
+  "instrumented": false,
+  "status": "active",
+  "telemetry": "state/guard-events.jsonl",
+  "version": "1",
+  "id": "jev-pretool-deny",
+  "sites": [
+    {
+      "file": "bin/fm-jev-guard-claude.ts",
+      "match": "process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: \"PreToolUse\", permissionDecision: \"deny\", permissionDecisionReason: result.reason } }));"
+    },
+    {
+      "file": "bin/fm-jev-guard-hook.sh",
+      "match": "exit 2",
+      "count": 2
+    }
+  ],
+  "owner": "bin/fm-jev-guard-hook.sh",
+  "invariant": "a write or edit action whose input cannot be validated or whose terminal audit record cannot be written never runs",
+  "layer": "runtime-block",
+  "source": "the write/edit tool input schema and the append to state/jev-guard.jsonl; write/edit content receives no Jev judgment",
+  "trigger": "write or edit content is not a string, or the terminal audit row cannot be appended",
+  "remedy": "replay the refusal with bin/fm-jev-guard-hook.sh <home> <config> <state> <task> <worktree> <data> <project> FIRSTMATE_JEV_GUARD_V1 < <payload> (prints the review reason and error type); the deny line already names the refused path",
+  "budget": 1,
+  "test": "tests/fm-jev-guard.test.sh",
+  "tier": "B",
+  "harm": "irreversible",
+  "remedy_verified": "fixture"
+}

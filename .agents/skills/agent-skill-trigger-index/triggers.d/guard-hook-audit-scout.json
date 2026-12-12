@@ -1,0 +1,10 @@
+{
+  "schema": "fm-mandatory-triggers.v1",
+  "id": "guard-hook-audit-scout",
+  "pattern": "\\bhook-audit\\b|\\b(audit|assess|usefulness|false[- ]?trips?|missed\\s+trips?|rarely\\s+trips?|never\\s+trips?|keep,?\\s+change,?\\s+or\\s+remove)\\b[^\\n]{0,80}\\b(existing\\s+)?(hooks?|guards?)\\b|\\b(hooks?|guards?)\\b[^\\n]{0,80}\\b(audit|usefulness|false[- ]?trips?|missed\\s+trips?|noise|rarely\\s+trips?|never\\s+trips?|keep,?\\s+change,?\\s+or\\s+remove)\\b|\\b(read-only|scout)\\b[^\\n]{0,80}\\b(review|inspect|check|audit)\\b[^\\n]{0,60}\\b(hooks?|guards?)\\b|\\b(review|inspect)\\b[^\\n]{0,40}\\bexisting\\s+(hooks?|guards?)\\b",
+  "flags": "i",
+  "skills": [
+    "guard-design",
+    "hook-audit"
+  ]
+}

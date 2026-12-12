@@ -1,0 +1,44 @@
+{
+  "id": "dep-updates-no-write-replay",
+  "version": "1",
+  "owner": "bin/fm-dep-updates.py",
+  "invariant": "Ambiguous or failed GitHub POST/PATCH writes are never blindly replayed, preventing duplicate dependency-update issues or comments.",
+  "layer": "runtime-block",
+  "source": "HTTP status, JSON body parse result, or transport exception on non-GET GitHub REST API requests.",
+  "trigger": "Any non-2xx HTTP response, malformed JSON response, or transport error during an issue create, edit, comment, or close write request.",
+  "decision": "deny",
+  "fail_direction": "closed",
+  "remedy": "Inspect the GitHub API error and rerun python3 bin/fm-dep-updates.py sync --repo MrGTV-love/firstmate --input <tsv> from fresh state so existing bot-owned issues are reconciled instead of replaying a POST.",
+  "budget": 1,
+  "budget_reason": "Single fail-closed refusal on the first failed write; zero POST/PATCH retries.",
+  "telemetry": "Not instrumented under this family id; refusal diagnostics are printed to stderr.",
+  "test": "tests/fm-dep-updates.test.sh",
+  "tier": "C",
+  "harm": "reversible",
+  "proxy": false,
+  "proxy_reason": "",
+  "precheck_gap": "",
+  "exemptions": [],
+  "instrumented": false,
+  "status": "active",
+  "remedy_verified": "fixture",
+  "sites": [
+    {
+      "file": "bin/fm-dep-updates.py",
+      "match": "f\"{method} {url} returned HTTP {status}; refusing to replay write\""
+    },
+    {
+      "file": "bin/fm-dep-updates.py",
+      "match": "f\"{method} {url} returned invalid JSON ({exc}); refusing to replay write\""
+    },
+    {
+      "file": "bin/fm-dep-updates.py",
+      "match": "f\"{method} {url} failed with HTTP {exc.code}; refusing to replay write\""
+    },
+    {
+      "file": "bin/fm-dep-updates.py",
+      "match": "f\"{method} {url} transport error ({exc}); refusing to replay ambiguous write\""
+    }
+  ],
+  "beyond_audit": true
+}

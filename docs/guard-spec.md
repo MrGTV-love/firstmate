@@ -63,12 +63,12 @@ The [required detection](#required-detection) below makes misfires visible; a fl
 
 ## Registry
 
-The machine-readable registry is `docs/guards/registry.json`.
+The machine-readable registry is the sharded directory `docs/guards/registry/` (`_meta.json` plus one `<id>.json` file per guard; `bin/fm_guard_registry.py` also reads legacy monolithic `docs/guards/registry.json` snapshots).
 It is checked in, reviewed like code, and validated by `bin/fm-guard-lint.sh`.
 The retirement changelog is `docs/guards/retired.json`, owned by the same lint.
 The ratchet allowlist is `docs/guards/lint-allowlist.json`; it may only shrink.
 `bin/fm-guard-sites.py` is the discovery helper the lint calls for every refusal site in the runtime code; "Refusal sites" below owns what it finds.
-Guards registered after the audit are named in the registry's `beyond_audit_active` list, so `--counts` keeps the audited population arithmetic exact.
+Guards registered after the audit set `"beyond_audit": true` inside their shard file (or appear in `beyond_audit_active` on monolithic snapshots), so `--counts` keeps the audited population arithmetic exact.
 An inventory family already represented by a registry id adds site mappings to that id rather than a duplicate registration.
 A separately named subpredicate can retain its own registry invariant even when its refusal already enforces a broader registered guard.
 Registration describes existing enforcement; it grants no runtime permission, adds no retry loop and does not imply new telemetry.
@@ -100,10 +100,7 @@ Registry-only fields carry what the audit scores: `tier`, `harm`,
 its event when the invariant is defined in a library the host calls; the writer
 call is then proven in the emitter rather than in the owner.
 `sites` maps the guard to its refusal sites; see "Refusal sites".
-An active guard added after the audit is named in the registry's
-`beyond_audit_active`, and a retirement beyond the audit is listed in its
-`beyond_audit_retired`; both stay outside the audited inventory that
-`fm-guard-lint.sh --counts` balances against `audited`.
+An active guard added after the audit sets `"beyond_audit": true` inside its shard file (normalized to `beyond_audit_active` by `bin/fm_guard_registry.py`), and a retirement beyond the audit is listed in `_meta.json` `beyond_audit_retired`; both stay outside the audited inventory that `fm-guard-lint.sh --counts` balances against `audited`.
 
 `retirement_decision` records the outcome, date and reason for the [bad-guard decision](#who-decides), in the form `<keep|redesign|cut> YYYY-MM-DD: <reason>` (`cut` is Remove).
 It is not limited to metrics nominations; any flag in that policy can require a decision.

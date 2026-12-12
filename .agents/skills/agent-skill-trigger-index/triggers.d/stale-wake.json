@@ -1,0 +1,9 @@
+{
+  "schema": "fm-mandatory-triggers.v1",
+  "id": "stale-wake",
+  "pattern": "\\bstale:",
+  "flags": "i",
+  "skills": [
+    "stuck-crewmate-recovery"
+  ]
+}

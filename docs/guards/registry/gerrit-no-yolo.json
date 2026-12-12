@@ -1,0 +1,44 @@
+{
+  "id": "gerrit-no-yolo",
+  "version": "1",
+  "owner": "bin/fm-promote.sh",
+  "invariant": "Autonomous delivery never manufactures an attributed human Gerrit approval.",
+  "layer": "runtime-block",
+  "source": "the requested or registered forge and yolo posture; existing decision points: site:bin/fm-project-mode.sh:86304c36e5, site:bin/fm-promote.sh:dfe1e16f3a, site:bin/fm-spawn.sh:6db19d2e57",
+  "trigger": "+yolo refused (reported yolo=off) for forge=gerrit so firstmate never manufactures a Code-Review+2 / refuses promotion with --yolo on for forge=gerrit (firstmate must not manufacture a Code-Review+2); called pre- and post-registry read / --yolo on for a project registered forge=gerrit (captain decision 2026-09-15 per code comment)",
+  "decision": "deny",
+  "fail_direction": "closed",
+  "remedy": "Retain Gerrit human approval; use bash bin/fm-promote.sh <task> --mode <publishing-mode> --yolo off and obtain separate concrete landing authority.",
+  "budget": 1,
+  "budget_reason": "One refused invocation before owner reconciliation; no per-family cross-invocation counter is currently implemented, so repeated invocations can refuse again. Do not turn that into an automatic retry loop.",
+  "telemetry": "Not instrumented under this family id; existing refusal diagnostics remain in the caller output. This registration adds no event emitter to state/guard-events.jsonl.",
+  "test": "tests/fm-project-mode.test.sh",
+  "tier": "B",
+  "harm": "irreversible",
+  "proxy": false,
+  "proxy_reason": "",
+  "precheck_gap": "",
+  "exemptions": [],
+  "instrumented": false,
+  "status": "active",
+  "sites": [
+    {
+      "file": "bin/fm-project-mode.sh",
+      "match": "echo \"refused: +yolo is registered for $NAME but yolo is inactive for forge=gerrit, so this reports yolo=off: a Gerrit Code-Review+2 is a positive attributed claim that a named human approved, and firstmate must not manufacture one (captain's decision 2026-09-15)\" >&2"
+    },
+    {
+      "file": "bin/fm-promote.sh",
+      "match": "echo \"error: --yolo on is refused for forge=gerrit: a Code-Review+2 is a positive attributed claim that a named human approved and firstmate must not manufacture one (captain's decision 2026-09-15); promote with --yolo off and take any landing on a current explicit captain instruction naming that concrete change\" >&2"
+    },
+    {
+      "file": "bin/fm-promote.sh",
+      "match": "refuse_impossible_forge_posture || exit 1",
+      "count": 2
+    },
+    {
+      "file": "bin/fm-spawn.sh",
+      "match": "echo \"error: --yolo on is refused for $ID: $PROJ_NAME is registered forge=gerrit, where yolo is inactive because a Code-Review+2 is a positive attributed claim that a named human approved and firstmate must not manufacture one (captain's decision 2026-09-15); spawn with --yolo off\" >&2"
+    }
+  ],
+  "beyond_audit": true
+}

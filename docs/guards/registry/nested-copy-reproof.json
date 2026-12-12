@@ -1,0 +1,47 @@
+{
+  "id": "nested-copy-reproof",
+  "version": "1",
+  "owner": "bin/fm-copy-sweep.sh",
+  "invariant": "Nested-copy release remains bound to the ownership and content proof taken immediately before execution.",
+  "layer": "runtime-block",
+  "source": "the current copy classification, Git HEAD, creation-lock hash, preserved ignored content and closeout-driver result; existing decision points: site:bin/fm-copy-sweep.sh:6f5e8f66dc, site:bin/fm-teardown-nested-lib.sh:0537a2a132",
+  "trigger": "re-proves a nested copy (class, HEAD, Vernant lock bytes, preserved ignored content) right before release and refuses if anything changed since the plan or proof",
+  "decision": "deny",
+  "fail_direction": "closed",
+  "remedy": "Keep the copy and its proof records; have its owner repair the named storage, custody or closeout prerequisite, then rerun bash bin/fm-copy-sweep.sh using the original scope.",
+  "budget": 1,
+  "budget_reason": "One refused invocation before owner reconciliation; no per-family cross-invocation counter is currently implemented, so repeated invocations can refuse again. Do not turn that into an automatic retry loop.",
+  "telemetry": "Not instrumented under this family id; existing refusal diagnostics remain in the caller output. This registration adds no event emitter to state/guard-events.jsonl.",
+  "test": "tests/fm-copy-sweep.test.sh",
+  "tier": "B",
+  "harm": "irreversible",
+  "proxy": false,
+  "proxy_reason": "",
+  "precheck_gap": "",
+  "exemptions": [],
+  "instrumented": false,
+  "status": "active",
+  "sites": [
+    {
+      "file": "bin/fm-copy-sweep.sh",
+      "match": "echo \"REFUSED: $2 changed HEAD or creation-lock bytes after its plan; it was not released.\" >&2"
+    },
+    {
+      "file": "bin/fm-copy-sweep.sh",
+      "match": "echo \"REFUSED: $2 is no longer proven after its plan: $CLASS, $REASON\" >&2"
+    },
+    {
+      "file": "bin/fm-copy-sweep.sh",
+      "match": "echo \"REFUSED: the preservable ignored content of $shown changed after it was preserved, or could not be compared with its preserve; it was not released. $RETRY_PRESERVE; the next sweep run plans it again.\" >&2"
+    },
+    {
+      "file": "bin/fm-teardown-nested-lib.sh",
+      "match": "echo \"REFUSED: an own nested copy in pool slot $slot is no longer provable; nothing was removed.\" >&2"
+    },
+    {
+      "file": "bin/fm-teardown-nested-lib.sh",
+      "match": "teardown_refuse_copy \"$TEARDOWN_FOREIGN_RULE\" \"foreign copy $copy in pool slot $slot is no longer provable: $TEARDOWN_FOREIGN_WHY; nothing was removed.\" \"$copy\""
+    }
+  ],
+  "beyond_audit": true
+}

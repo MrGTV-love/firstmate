@@ -1,0 +1,35 @@
+{
+  "id": "copy-release-recorded-first",
+  "version": "1",
+  "owner": "bin/fm-copy-sweep.sh",
+  "invariant": "A driver release has a durable copy identity and retention record before execution.",
+  "layer": "runtime-block",
+  "source": "the current copy classification, Git HEAD, creation-lock hash, preserved ignored content and closeout-driver result; existing decision points: site:bin/fm-copy-sweep.sh:2b1fd0412c",
+  "trigger": "refuses a driver release of a nested copy when its identity or retention record cannot be durably written first",
+  "decision": "deny",
+  "fail_direction": "closed",
+  "remedy": "Keep the copy and its proof records; have its owner repair the named storage, custody or closeout prerequisite, then rerun bash bin/fm-copy-sweep.sh using the original scope.",
+  "budget": 1,
+  "budget_reason": "One refused invocation before owner reconciliation; no per-family cross-invocation counter is currently implemented, so repeated invocations can refuse again. Do not turn that into an automatic retry loop.",
+  "telemetry": "Not instrumented under this family id; existing refusal diagnostics remain in the caller output. This registration adds no event emitter to state/guard-events.jsonl.",
+  "test": "tests/fm-copy-sweep.test.sh",
+  "tier": "B",
+  "harm": "irreversible",
+  "proxy": false,
+  "proxy_reason": "",
+  "precheck_gap": "",
+  "exemptions": [],
+  "instrumented": false,
+  "status": "active",
+  "sites": [
+    {
+      "file": "bin/fm-copy-sweep.sh",
+      "match": "echo \"REFUSED: cannot record the driver release of $shown; it was not executed. $RETRY_PRESERVE; the next sweep run plans it again.\" >&2"
+    },
+    {
+      "file": "bin/fm-copy-sweep.sh",
+      "match": "echo \"REFUSED: cannot record the driver release of $shown; it was not executed.\" >&2"
+    }
+  ],
+  "beyond_audit": true
+}

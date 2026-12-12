@@ -524,7 +524,7 @@ await test('M4: an unrelated allow never clears a later deny in the real metrics
     await handlers.tool_call({ toolName: 'write', input: { path: '[xd://github#ABCD]', content: '{"op":"pr_push"}' } }, { cwd: state });
   } finally { rmSync(`${state}/audit.meta`); delete process.env.FM_GUARD_EVENT_LOG; }
   const out = JSON.parse(execFileSync('bash', [`${process.env.AUDIT_ROOT}/bin/fm-guard-metrics.sh`, '--log', log,
-    '--registry', `${process.env.AUDIT_ROOT}/docs/guards/registry.json`, '--min-opportunities', '1', '--json'], { encoding: 'utf8' }));
+    '--registry', `${process.env.AUDIT_ROOT}/docs/guards/registry`, '--min-opportunities', '1', '--json'], { encoding: 'utf8' }));
   const metric = id => out.guards.find(g => g.id === id);
   for (const [id, denies] of [['jev-tool-coverage', 1], ['jev-egress-grant', 3]]) {
     assert.equal(metric(id).denies, denies, id);

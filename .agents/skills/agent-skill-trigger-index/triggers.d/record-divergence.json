@@ -1,0 +1,9 @@
+{
+  "schema": "fm-mandatory-triggers.v1",
+  "id": "record-divergence",
+  "pattern": "\\bRECORD DIVERGENCE\\b",
+  "flags": "",
+  "skills": [
+    "captain-hold-lifecycle"
+  ]
+}

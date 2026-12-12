@@ -39,7 +39,6 @@ import stat
 import sys
 
 BIN = Path(__file__).resolve().parent
-TRIGGERS_JSON = BIN.parent / ".agents" / "skills" / "agent-skill-trigger-index" / "triggers.json"
 DEFAULT_GUARD_DESIGN_SKILL = Path.home() / ".agents" / "skills" / "guard-design" / "SKILL.md"
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 COMMIT_SHA_RE = re.compile(r"^[0-9a-f]{40}$|^[0-9a-f]{64}$")
@@ -51,7 +50,6 @@ VALID_EVAL_HOOK_SCOPES = {"strict", "standard"}
 VALID_FAULT_KINDS = {"absent", "unreadable", "failed", "stale", "malformed", "forged"}
 VALID_VERDICTS = {"PASS", "PASS WITH NOTES"}
 HOOK_MODES_REQ = ("intended_event", "nearby_non_event", "failure_and_interruption", "repeat_and_composition", "cost_and_side_effects")
-ROUTINE_REGISTRY_FIELDS = frozenset({"sites", "test", "layer_note", "telemetry_note", "fail_direction_note", "budget_reason", "remedy_verified", "emitters", "version"})
 HOOK_MANIFEST_EXACT = frozenset({
     ".claude/settings.json",
     ".claude/settings.local.json",
@@ -462,27 +460,16 @@ def _read_git_path_strict(repo_dir, ref, rel_path):
     return True, raw_bytes, err
 
 
-def _is_strict_guard_entry(entry):
-    if not isinstance(entry, dict):
-        return False
-    harm = entry.get("harm")
-    tier = entry.get("tier")
-    return (isinstance(harm, str) and harm.strip().lower() == "irreversible") or (
-        isinstance(tier, str) and tier.strip().upper() == "A"
-    )
+def _load_guard_registry_module():
+    if str(BIN) not in sys.path:
+        sys.path.insert(0, str(BIN))
+    import fm_guard_registry
+    return fm_guard_registry
 
 
 def _is_dynamic_row1_guard(entry):
-    if _is_strict_guard_entry(entry):
-        return True
     dec = entry.get("decision")
     return isinstance(dec, str) and dec.strip().lower() in ("deny", "refuse", "block")
-
-
-def _guard_contract(entry):
-    if isinstance(entry, dict):
-        entry = {k: v for k, v in entry.items() if k not in ROUTINE_REGISTRY_FIELDS}
-    return json.dumps(entry, sort_keys=True)
 
 
 def parse_row_scope_token(raw_scope, field_name="guard_design_scope", valid_values=VALID_SCOPES):
@@ -500,73 +487,10 @@ def parse_scope_token(raw_scope):
     return parse_row_scope_token(raw_scope, "guard_design_scope", VALID_SCOPES)
 
 
-def registry_has_strict_diff(repo_dir, merge_base, head):
-    """True when merge_base..head adds or deletes an irreversible or tier-A guard in docs/guards/registry.json, or changes a non-routine contract field on one."""
+def registry_has_strict_diff(repo_dir, merge_base, head, changed_paths=None):
+    """Delegate merge_base..head guard registry strict diff across sharded and monolith refs."""
     _load_extended_stdlib()
-    diff = git_run_bytes(repo_dir, "diff", "--name-only", "-z", "--no-renames", merge_base, head, "--", "docs/guards/registry.json")
-    if diff.returncode != 0:
-        return True, "cannot inspect docs/guards/registry.json diff"
-    if not diff.stdout:
-        return False, None
-    base_guards = {}
-    base_found, base_raw, base_err = _read_git_path_strict(repo_dir, merge_base, "docs/guards/registry.json")
-    if base_err:
-        return True, f"base docs/guards/registry.json at merge-base unreadable: {base_err}"
-    if base_found:
-        try:
-            base_reg = strict_json_loads(base_raw.decode("utf-8"))
-            if isinstance(base_reg, dict) and isinstance(base_reg.get("guards"), list):
-                for entry in base_reg["guards"]:
-                    if isinstance(entry, dict) and isinstance(entry.get("id"), str) and entry["id"].strip():
-                        base_guards[entry["id"]] = entry
-            else:
-                return True, "base docs/guards/registry.json at merge-base could not be parsed as strict JSON"
-        except (ValueError, UnicodeError, TypeError, AttributeError):
-            return True, "base docs/guards/registry.json at merge-base could not be parsed as strict JSON"
-    head_found, head_raw, head_err = _read_git_path_strict(repo_dir, head, "docs/guards/registry.json")
-    if head_err:
-        return True, f"modified docs/guards/registry.json at head unreadable: {head_err}"
-    if not head_found:
-        if any(_is_strict_guard_entry(bentry) for bentry in base_guards.values()):
-            return True, None
-        return False, None
-    try:
-        head_reg = strict_json_loads(head_raw.decode("utf-8"))
-    except (ValueError, UnicodeError):
-        return True, "modified docs/guards/registry.json at head is not valid JSON"
-    if not isinstance(head_reg, dict) or not isinstance(head_reg.get("guards"), list):
-        return True, "modified docs/guards/registry.json at head has invalid guards list"
-    head_guards = {}
-    for idx, entry in enumerate(head_reg["guards"]):
-        if not isinstance(entry, dict):
-            return True, f"modified docs/guards/registry.json guards[{idx}] is not an object"
-        gid = entry.get("id")
-        if not isinstance(gid, str) or not gid.strip():
-            return True, f"modified docs/guards/registry.json guards[{idx}] has missing or invalid id"
-        if gid in head_guards:
-            return True, f"modified docs/guards/registry.json contains duplicate guard id {gid!r}"
-        head_guards[gid] = entry
-    valid_harms = {"irreversible", "reversible"}
-    valid_tiers = {"A", "B", "C"}
-    strict_found = False
-    for gid, entry in head_guards.items():
-        base_entry = base_guards.get(gid)
-        if json.dumps(base_entry, sort_keys=True) == json.dumps(entry, sort_keys=True):
-            continue
-        harm_raw = entry.get("harm")
-        tier_raw = entry.get("tier")
-        if not isinstance(harm_raw, str) or harm_raw.strip().lower() not in valid_harms:
-            return True, f"modified docs/guards/registry.json guard {gid!r} has missing or invalid harm classification {harm_raw!r}"
-        if not isinstance(tier_raw, str) or tier_raw.strip().upper() not in valid_tiers:
-            return True, f"modified docs/guards/registry.json guard {gid!r} has missing or invalid tier classification {tier_raw!r}"
-        if _guard_contract(base_entry) == _guard_contract(entry):
-            continue
-        if _is_strict_guard_entry(entry) or _is_strict_guard_entry(base_entry):
-            strict_found = True
-    for gid, bentry in base_guards.items():
-        if gid not in head_guards and _is_strict_guard_entry(bentry):
-            strict_found = True
-    return strict_found, None
+    return _load_guard_registry_module().registry_has_strict_diff(repo_dir, merge_base, head, changed_paths=changed_paths)
 
 
 def _is_hook_manifest_path(norm_path):
@@ -647,34 +571,10 @@ def _dynamic_inventory_at_ref(repo_dir, ref):
     tree, err = _iter_repo_tree(repo_dir, ref)
     if err:
         return None, None, err
-    row1, row3 = set(), set()
-    reg_entry = tree.get("docs/guards/registry.json")
-    if reg_entry is not None:
-        raw, rerr = _read_blob_from_entry(repo_dir, ref, reg_entry)
-        if rerr:
-            return None, None, rerr
-        try:
-            reg = strict_json_loads(raw.decode("utf-8"))
-        except (ValueError, UnicodeError) as exc:
-            return None, None, f"{ref}:docs/guards/registry.json invalid JSON: {exc}"
-        if not isinstance(reg, dict) or not isinstance(reg.get("guards"), list):
-            return None, None, f"{ref}:docs/guards/registry.json missing guards list"
-        for entry in reg["guards"]:
-            if not isinstance(entry, dict) or not _is_dynamic_row1_guard(entry):
-                continue
-            owner = entry.get("owner")
-            if isinstance(owner, str):
-                for part in owner.split(","):
-                    tok = normalize_repo_path(part.strip())
-                    if tok:
-                        row1.add(tok)
-            for key in ("sites", "emitters"):
-                items = entry.get(key)
-                if isinstance(items, list):
-                    for item in items:
-                        fp = item.get("file") if isinstance(item, dict) else (item if isinstance(item, str) else None)
-                        if isinstance(fp, str) and fp.strip():
-                            row1.add(normalize_repo_path(fp.strip()))
+    dyn_paths, derr = _load_guard_registry_module().dynamic_registry_paths_at_ref(repo_dir, ref, normalize_repo_path)
+    if derr:
+        return None, None, derr
+    row1, row3 = set(dyn_paths), set()
     for norm_m, m_entry in tree.items():
         if not _is_hook_manifest_path(norm_m):
             continue
@@ -720,7 +620,7 @@ def _classify_single_path(norm_p, row1_dyn, row3_dyn, strict_reg_diff):
     # Row 1: guard-design
     if norm_p in row1_dyn:
         rows.add("guard")
-    elif norm_p == "docs/guards/registry.json":
+    elif norm_p == "docs/guards/registry.json" or norm_p == "docs/guards/registry" or norm_p.startswith("docs/guards/registry/"):
         if strict_reg_diff:
             rows.add("guard")
     elif (
@@ -734,7 +634,13 @@ def _classify_single_path(norm_p, row1_dyn, row3_dyn, strict_reg_diff):
             r"write-confinement\.py|slot-provision-lib\.sh|enforcement-plane\.py)$",
             norm_p,
         )
-        or norm_p == ".agents/skills/agent-skill-trigger-index/triggers.json"
+        or norm_p in (
+            "bin/fm_guard_registry.py",
+            "bin/fm-skill-triggers.mjs",
+            ".agents/skills/agent-skill-trigger-index/triggers.json",
+            ".agents/skills/agent-skill-trigger-index/triggers.d",
+        )
+        or norm_p.startswith(".agents/skills/agent-skill-trigger-index/triggers.d/")
         or (
             _is_non_test_non_doc_path(norm_p)
             and (
@@ -750,7 +656,8 @@ def _classify_single_path(norm_p, row1_dyn, row3_dyn, strict_reg_diff):
         or re.search(r"(^|/)(eval|evals|evaluation|evaluations|benchmark|benchmarks|scorer|scorers)/", norm_p)
         or re.match(r"^docs/(review-rubric\.md|cold-verifier-constitution\.md|cold-verifier-backtest-.*\.json)$", norm_p)
         or (
-            re.match(r"^(bin|scripts|src|\.agents/skills)/", norm_p)
+            not norm_p.startswith(".agents/skills/agent-skill-trigger-index/triggers.d/")
+            and re.match(r"^(bin|scripts|src|\.agents/skills)/", norm_p)
             and re.search(r"(^|/)(.*[-_])?(eval|benchmark|scorer|rubric)([-_.][a-z0-9_-]+)?\.(py|sh|mjs|js|ts|json|ya?ml|toml)$", norm_p)
         )
     ):
@@ -785,7 +692,7 @@ def classify_diff_paths(repo_dir, merge_base, head):
             "by_row": {"guard": [], "eval": [], "hook": []},
             "strict_registry_diff": False,
         }
-    strict_reg_diff, reg_err = registry_has_strict_diff(repo_dir, merge_base, head)
+    strict_reg_diff, reg_err = registry_has_strict_diff(repo_dir, merge_base, head, changed_paths=raw_paths)
     if reg_err:
         return {"ok": False, "error": reg_err}
     b_r1, b_r3, b_err = _dynamic_inventory_at_ref(repo_dir, merge_base)
@@ -871,75 +778,15 @@ def _extract_design_gate_markers(brief_text):
     return declared
 
 
-_TRIGGERS_ROW_MAP = {
-    "guard-design-gate": "guard",
-    "eval-design-gate": "eval",
-    "hook-design-gate": "hook",
-}
-_FALLBACK_DESIGN_TRIGGERS = {
-    "guard": (
-        r"\bguard-design\b|--guard-design\b|docs/guards/|\.github/(workflows|v3)/|scripts/ci/|triggers\.json|"
-        r"\b(add|change|create|design|establish|fix|harden|modify|refactor|update|tighten|weaken|remove|loosen|enforce|implement|ship|build|write)\b"
-        r"[^\n]{0,80}\b(guards?|ratchets?|enforcement[- ]gates?|merge[- ]gates?|pre-?push|allowlists?|deny[- ]?lists?|baseline)\b",
-        "i",
-    ),
-    "eval": (
-        r"\beval-design\b|--eval-design\b|check_evidence\.py|eval-plan\.json|eval-custody|"
-        r"\b(eval[-_ ]?(suite|plan|scorer|rubric|benchmark|gate)|calibration\s+witness(?:es)?|min_itt_pass_rate)\b|"
-        r"\b(benchmarks?|scorers?|rubrics?)\b[^\n]{0,80}\b(add|build|change|create|design|establish|fix|harden|update|modify|refactor|calibrate|promot(?:e|ion)|gate|regression|ship|tune|write|implement)\b|"
-        r"\b(add|build|change|create|design|establish|fix|harden|update|modify|refactor|calibrate|write|implement|ship|tune|wire)\b"
-        r"[^\n]{0,80}\b(eval(?:uation)?s?\b|benchmarks?|scorers?|rubrics?|evals?/)",
-        "i",
-    ),
-    "hook": (
-        r"\bhook-design\b|--hook-design\b|\.pre-commit-(?:config|hooks)\.ya?ml|\.githooks/|"
-        r"\.(?:claude|codex|cursor|gemini|grok|agents)/hooks(?:\.json|/)|\.claude/(?:settings(?:\.local)?\.json|mods/[^\s]+/hooks/)|"
-        r"\.(?:omp|pi)/extensions/|\.opencode/plugins/|bin/fm-agy-rewake\.sh|"
-        r"\b(add|build|change|create|design|establish|fix|harden|implement|modify|refactor|register|ship|update|wire|write)\b"
-        r"[^\n]{0,80}\b(hooks?|PreToolUse|PostToolUse|SessionStart|SessionEnd|TurnEnd|UserPromptSubmit|rewake|autoarm|hold-release)\b",
-        "i",
-    ),
-}
-
-
 def _load_design_gate_triggers():
-    """Compile Row 1-3 mandatory trigger regexes from triggers.json (or embedded fallback when triggers.json is absent)."""
-    if not os.path.lexists(str(TRIGGERS_JSON)):
-        return {
-            row: re.compile(pat, re.I if "i" in flags else 0)
-            for row, (pat, flags) in _FALLBACK_DESIGN_TRIGGERS.items()
-        }, None
-    try:
-        raw, _ = read_regular_file(TRIGGERS_JSON)
-        doc = strict_json_loads(raw.decode("utf-8"))
-    except (OSError, UnicodeError, ValueError) as exc:
-        return None, f"triggers.json unavailable or invalid: {exc}"
-    if not isinstance(doc, dict) or doc.get("schema") != "fm-mandatory-triggers.v1" or not isinstance(doc.get("triggers"), list):
-        return None, "triggers.json must declare schema 'fm-mandatory-triggers.v1' with a triggers list"
-    compiled = {}
-    for entry in doc["triggers"]:
-        if not isinstance(entry, dict):
-            continue
-        row = _TRIGGERS_ROW_MAP.get(entry.get("id"))
-        if not row:
-            continue
-        pat = entry.get("pattern")
-        flags_raw = entry.get("flags", "")
-        if not isinstance(pat, str) or not pat.strip() or not isinstance(flags_raw, str):
-            return None, f"triggers.json entry {entry.get('id')!r} has invalid pattern or flags"
-        try:
-            compiled[row] = re.compile(pat, re.I if "i" in flags_raw else 0)
-        except re.error as exc:
-            return None, f"triggers.json entry {entry.get('id')!r} failed to compile: {exc}"
-    missing = [tid for tid, row in _TRIGGERS_ROW_MAP.items() if row not in compiled]
-    if missing:
-        return None, f"triggers.json missing required design-gate trigger(s): {', '.join(missing)}"
-    return compiled, None
+    """Compile Row 1-3 trigger regexes from sharded/monolith manifest via fm_guard_registry."""
+    _load_extended_stdlib()
+    return _load_guard_registry_module().load_design_gate_triggers(BIN.parent)
 
 
 _INTAKE_SLASH_PATH_RE = re.compile(r"[`\s\"'(]([A-Za-z0-9_.*-]+(?:/[A-Za-z0-9_.*-]+)+)[`\s\"'),;.]?")
 _INTAKE_PATH_TRIGGERS = (
-    ("guard", re.compile(r"\bguard-design\b|--guard-design\b|docs/guards/|\.github/(workflows|v3)/|scripts/ci/|triggers\.json|\b(guard|ratchet|enforcement[- ]plane|enforcement[- ]gate|merge[- ]gate|pre-?push check|allowlist|deny[- ]?list|pre-code seal)\b", re.I)),
+    ("guard", re.compile(r"\bguard-design\b|--guard-design\b|docs/guards/|\.github/(workflows|v3)/|scripts/ci/|bin/fm_guard_registry\.py|bin/fm-skill-triggers\.mjs|triggers\.(?:json|d/)|\b(guard|ratchet|enforcement[- ]plane|enforcement[- ]gate|merge[- ]gate|pre-?push check|allowlist|deny[- ]?list|pre-code seal)\b", re.I)),
     ("eval", re.compile(r"\beval-design\b|--eval-design\b|check_evidence\.py|eval-plan\.json|eval-custody|review-rubric\.md|cold-verifier-constitution\.md|\b(eval[-_ ]?(suite|plan|scorer|rubric|benchmark|gate)|calibration witness(?:es)?|min_itt_pass_rate|held[-_ ]out (?:corpus|cases|dataset))\b|\b(?:a|an|the|new|custom|model|release|eval(?:uation)?)\s+(?:benchmarks?|scorers?|rubrics?)\b|\b(?:benchmark|scorer|rubric)\s+(?:for|suite|harness|runner|pipeline)\b", re.I)),
     ("hook", re.compile(r"\bhook-design\b|--hook-design\b|\.pre-commit-(?:config|hooks)\.ya?ml|\.githooks/|\.(?:claude|codex|cursor|gemini|grok|agents)/hooks|\.(?:claude/settings|claude/mods/[^/\s]+/hooks)|\.omp/extensions/|\.pi/extensions/|\.opencode/plugins/|bin/fm-agy-rewake\.sh|\b(PreToolUse|PostToolUse|SessionStart|SessionEnd|TurnEnd|UserPromptSubmit|hook handler|harness hook)\b|\b(?:a|an|the|new|custom|pre[- ]?commit|post[- ]?commit|pre[- ]?push|git|harness|claude|codex|omp|pi|opencode|turn[- ]?end|session[- ]?start|session[- ]?end)\s+hooks?\b|\bhooks?\s+(?:to|that|for)\s+(?:intercept|block|deny|enforce|rewake|arm|validate|guard)\b", re.I)),
 )

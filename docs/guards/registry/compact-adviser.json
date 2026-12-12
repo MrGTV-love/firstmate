@@ -1,0 +1,31 @@
+{
+  "id": "compact-adviser",
+  "owner": "bin/fm-compact-adviser-lib.sh",
+  "invariant": "compact adviser emergency disable remains an explicit operator input",
+  "source": "FM_COMPACT_ADVISER_DISABLE",
+  "trigger": "the invoking operator supplies a truthy emergency disable",
+  "remedy": "bin/fm-spawn.sh <task> <project> --mode <mode> --yolo <on|off> with the operator disable unset",
+  "test": "tests/fm-guard-telemetry.test.sh",
+  "sites": [
+    {
+      "file": "bin/fm-compact-adviser-lib.sh",
+      "match": "compact-adviser bypass"
+    }
+  ],
+  "decision": "warn",
+  "fail_direction": "open",
+  "proxy": false,
+  "proxy_reason": "",
+  "precheck_gap": "",
+  "exemptions": [],
+  "instrumented": false,
+  "status": "active",
+  "telemetry": "state/guard-events.jsonl",
+  "version": "1",
+  "layer": "runtime-warn",
+  "budget": 1,
+  "tier": "C",
+  "harm": "reversible",
+  "layer_note": "Existing optional behavior, registered for bypass visibility only; no new refusal or allowance. Ordinary decision coverage remains uninstrumented.",
+  "beyond_audit": true
+}

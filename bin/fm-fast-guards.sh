@@ -90,6 +90,7 @@ if [ "$ci_mode" -eq 1 ]; then
       bin/fm-defaults-lint.py \
       bin/fm-correct-lint.py \
       bin/fm-guard-lint.sh \
+      bin/fm_guard_registry.py \
       tests/fm-test-run-splits.test.sh
     do
       if [ ! -f "$ROOT/$dep" ] || [ ! -x "$ROOT/$dep" ]; then

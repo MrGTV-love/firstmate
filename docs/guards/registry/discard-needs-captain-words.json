@@ -1,0 +1,35 @@
+{
+  "id": "discard-needs-captain-words",
+  "version": "1",
+  "owner": "bin/fm-teardown.sh",
+  "invariant": "Discard of assigned work retains the captain's explicit words before any destructive action.",
+  "layer": "runtime-block",
+  "source": "the supplied --drop-file readability and 1..8192-byte length plus successful retention of its exact words; existing decision points: site:bin/fm-teardown.sh:4110ca6d14",
+  "trigger": "--force on assigned work refuses without --drop-file holding the captain's own words (1..8192 bytes), and refuses if those words cannot be retained",
+  "decision": "deny",
+  "fail_direction": "closed",
+  "remedy": "Preserve the task and its records; have the owner satisfy the named custody or completion prerequisite, then retry FM_HOME=<home> bash bin/fm-teardown.sh <task> without force.",
+  "budget": 1,
+  "budget_reason": "One refused invocation before owner reconciliation; no per-family cross-invocation counter is currently implemented, so repeated invocations can refuse again. Do not turn that into an automatic retry loop.",
+  "telemetry": "Not instrumented under this family id; existing refusal diagnostics remain in the caller output. This registration adds no event emitter to state/guard-events.jsonl.",
+  "test": "tests/fm-teardown.test.sh",
+  "tier": "C",
+  "harm": "irreversible",
+  "proxy": false,
+  "proxy_reason": "",
+  "precheck_gap": "",
+  "exemptions": [],
+  "instrumented": false,
+  "status": "active",
+  "sites": [
+    {
+      "file": "bin/fm-teardown.sh",
+      "match": "echo \"REFUSED: cannot retain the captain's words for $ID; nothing was discarded.\" >&2"
+    },
+    {
+      "file": "bin/fm-teardown.sh",
+      "match": "echo \"REFUSED: discarding assigned work requires --drop-file with the captain's own words (1..8192 bytes).\" >&2"
+    }
+  ],
+  "beyond_audit": true
+}

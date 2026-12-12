@@ -1,0 +1,32 @@
+{
+  "id": "session-lock-single-owner",
+  "version": "1",
+  "owner": "bin/fm-lock.sh",
+  "invariant": "Only one verified live primary session mutates a home's fleet.",
+  "layer": "runtime-block",
+  "source": "the current session identity and verified liveness/ancestry of the recorded session-lock owner; existing decision points: site:bin/fm-lock.sh:5ca693258f",
+  "trigger": "refuses the session lock while another live firstmate session holds it",
+  "decision": "deny",
+  "fail_direction": "closed",
+  "remedy": "Remain read-only until the recorded owner exits or releases its lock, then retry FM_HOME=<home> bash bin/fm-lock.sh; never delete a live owner's lock.",
+  "budget": 1,
+  "budget_reason": "One refused invocation before owner reconciliation; no per-family cross-invocation counter is currently implemented, so repeated invocations can refuse again. Do not turn that into an automatic retry loop.",
+  "telemetry": "Not instrumented under this family id; existing refusal diagnostics remain in the caller output. This registration adds no event emitter to state/guard-events.jsonl.",
+  "test": "tests/fm-session-lock-ancestry.test.sh",
+  "tier": "B",
+  "harm": "reversible",
+  "proxy": false,
+  "proxy_reason": "",
+  "precheck_gap": "",
+  "exemptions": [],
+  "instrumented": false,
+  "status": "active",
+  "sites": [
+    {
+      "file": "bin/fm-lock.sh",
+      "match": "refuse_live_owner \"$old\"",
+      "count": 2
+    }
+  ],
+  "beyond_audit": true
+}

@@ -253,7 +253,7 @@ da_seed_plan_policy_repo() {
     printf '#!/usr/bin/env bash\nexit 0\n' > "$dst/$f"
   done
   printf '{"schema_version":1,"defaults":[]}\n' > "$dst/docs/defaults/registry.json"
-  cp "$ROOT/docs/guards/registry.json" "$ROOT/docs/guards/size-ratchet.baseline.json" "$dst/docs/guards/"
+  cp "$ROOT/docs/guards/size-ratchet.baseline.json" "$dst/docs/guards/" && cp -R "$ROOT/docs/guards/registry" "$dst/docs/guards/registry"
   cat > "$dst/bin/stub-actionlint.sh" <<'SH'
 #!/usr/bin/env bash
 if [ "${1:-}" = "-version" ]; then echo "1.7.12"; fi

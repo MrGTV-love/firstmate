@@ -1,0 +1,76 @@
+{
+  "id": "guard-readiness-gate",
+  "version": "1",
+  "owner": "bin/fm-guard-readiness.py",
+  "emitters": [
+    "bin/fm-guard-readiness.py",
+    "bin/fm-pr-auto-review.py",
+    "bin/fm-prepush-check.sh",
+    "bin/fm-process-plan.py",
+    "bin/fm-review-record.py",
+    "bin/fm-spawn.sh"
+  ],
+  "invariant": "In-scope Strict-tier guard PRs never dispatch an independent first review or pass independent review verification without valid pre-review readiness proof.",
+  "layer": "runtime-block",
+  "source": "Task metadata guard_design_scope, docs/guards/registry.json diff for irreversible or tier-A guards, hashed case-plan.json, pre-code-check.md, readiness.json, and git merge-base..head",
+  "trigger": "A Strict-scoped or Strict-registry-touching non-P12 task enters first review dispatch in bin/fm-pr-auto-review.py or independent review verification in bin/fm-review-record.py without matching exact-head readiness proof",
+  "decision": "deny",
+  "fail_direction": "closed",
+  "remedy": "Produce and verify data/<task>/readiness.json with python3 bin/fm-guard-readiness.py check --record-dir data/<task> --repo-dir <worktree> --base <base> --head <head>, or use a captain merge word for explicit human override.",
+  "budget": 1,
+  "budget_reason": "One refusal per unready Strict-tier PR head until matching readiness artifacts exist or the captain overrides.",
+  "telemetry": "state/.pr-auto-review/<task>.json hold event and check wake, plus bin/fm-review-record.py typed not-qualified JSON envelope.",
+  "test": "tests/fm-guard-readiness.test.sh, tests/fm-process-plan.test.sh",
+  "tier": "B",
+  "harm": "irreversible",
+  "proxy": false,
+  "proxy_reason": "",
+  "precheck_gap": "",
+  "exemptions": [
+    {
+      "case": "exempt-p12 tasks",
+      "derivation": "Captain standing rule forbids delaying P12 work.",
+      "demotion": "Remove once P12 is no longer time-critical."
+    }
+  ],
+  "instrumented": false,
+  "status": "active",
+  "sites": [
+    {
+      "file": "bin/fm-guard-readiness.py",
+      "match": "REFUSED: guard=guard-readiness-gate rule=strict-pre-review-readiness missing=",
+      "count": 1
+    },
+    {
+      "file": "bin/fm-guard-readiness.py",
+      "match": "return isinstance(dec, str) and dec.strip().lower() in (\"deny\", \"refuse\", \"block\")",
+      "count": 1
+    },
+    {
+      "file": "bin/fm-guard-readiness.py",
+      "match": "print(f\"REFUSED: {res.get('reason')}\", file=sys.stderr)",
+      "count": 1
+    },
+    {
+      "file": "bin/fm-guard-readiness.py",
+      "match": "print(f\"REFUSED: {res.get('reason') or res.get('checker_output')}\", file=sys.stderr)",
+      "count": 1
+    },
+    {
+      "file": "bin/fm-guard-readiness.py",
+      "match": "anti-contamination refusal: refusing symlink without pinned head/exact_tree",
+      "count": 1
+    },
+    {
+      "file": "bin/fm-process-plan.py",
+      "match": "fails is empty: say how it can refuse, hang, run twice, stop half way or be wrong",
+      "count": 1
+    },
+    {
+      "file": "bin/fm-prepush-check.sh",
+      "match": "echo \"fm-prepush-check: FAIL: design-gate readiness refused push: $check_err\" >&2",
+      "count": 1
+    }
+  ],
+  "beyond_audit": true
+}

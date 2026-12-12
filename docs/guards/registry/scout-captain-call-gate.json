@@ -1,0 +1,31 @@
+{
+  "id": "scout-captain-call-gate",
+  "version": "1",
+  "owner": "bin/fm-teardown.sh",
+  "invariant": "An investigation remains open until its captain-call completion gate passes.",
+  "layer": "runtime-block",
+  "source": "the exit status of fm-captain-hold.sh verify for this investigation origin; existing decision points: site:bin/fm-teardown.sh:d5e9c5a27b",
+  "trigger": "non-forced scout teardown refuses when fm-captain-hold.sh verify fails (unresolved captain calls in the report or visual review)",
+  "decision": "deny",
+  "fail_direction": "closed",
+  "remedy": "Inventory and resolve the investigation captain calls through bash bin/fm-captain-hold.sh verify <task>, then retry bash bin/fm-teardown.sh <task> without force.",
+  "budget": 1,
+  "budget_reason": "One refused invocation before owner reconciliation; no per-family cross-invocation counter is currently implemented, so repeated invocations can refuse again. Do not turn that into an automatic retry loop.",
+  "telemetry": "Not instrumented under this family id; existing refusal diagnostics remain in the caller output. This registration adds no event emitter to state/guard-events.jsonl.",
+  "test": "tests/fm-captain-hold-lifecycle.test.sh",
+  "tier": "C",
+  "harm": "reversible",
+  "proxy": false,
+  "proxy_reason": "",
+  "precheck_gap": "",
+  "exemptions": [],
+  "instrumented": false,
+  "status": "active",
+  "sites": [
+    {
+      "file": "bin/fm-teardown.sh",
+      "match": "echo \"REFUSED: scout task $ID has not passed the captain-call completion gate.\" >&2"
+    }
+  ],
+  "beyond_audit": true
+}

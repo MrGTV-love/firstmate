@@ -1,0 +1,31 @@
+{
+  "id": "remote-herdr-owner-proof",
+  "version": "1",
+  "owner": "bin/fm-remote-herdr-guard.sh",
+  "invariant": "Remote Herdr server startup requires an executable ownership-proof reader on the launch environment's PATH.",
+  "layer": "runtime-block",
+  "source": "whether the python3 ownership reader runs successfully on the launch agent PATH; existing decision points: site:bin/fm-remote-herdr-guard.sh:8db26bc4bf",
+  "trigger": "refuses fm-remote herdr server start or takeover when the python3 ownership reader cannot run on the launch agent PATH",
+  "decision": "deny",
+  "fail_direction": "closed",
+  "remedy": "Restore python3 on the remote launch agent PATH and retry bash bin/fm-remote-herdr-guard.sh <herdr-executable> <session> through the authorized remote owner; do not bypass the proof.",
+  "budget": 1,
+  "budget_reason": "One refused invocation before owner reconciliation; no per-family cross-invocation counter is currently implemented, so repeated invocations can refuse again. Do not turn that into an automatic retry loop.",
+  "telemetry": "Not instrumented under this family id; existing refusal diagnostics remain in the caller output. This registration adds no event emitter to state/guard-events.jsonl.",
+  "test": "tests/fm-remote-herdr-guard.test.sh",
+  "tier": "B",
+  "harm": "irreversible",
+  "proxy": false,
+  "proxy_reason": "",
+  "precheck_gap": "",
+  "exemptions": [],
+  "instrumented": false,
+  "status": "active",
+  "sites": [
+    {
+      "file": "bin/fm-remote-herdr-guard.sh",
+      "match": "fm_remote_herdr_owner_reader_available || { printf 'fm-remote-herdr-guard: python3 prerequisite does not run on the launch agent PATH; refusing server start or takeover\\n' >&2; exit 1; }"
+    }
+  ],
+  "beyond_audit": true
+}

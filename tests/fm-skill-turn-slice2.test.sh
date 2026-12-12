@@ -2,7 +2,7 @@
 # Slice 2 verification suite for Firstmate's zero-context per-turn skill picker:
 #   - S2-A: TeamClaude capability probe, ANTHROPIC_CUSTOM_HEADERS wiring, claude-proxy
 #     inline handoff delivery (>12 KB without truncation), and managed Claude fm-spawn.sh opt-in
-#   - S2-B: Single-owner mandatory trigger table (.agents/skills/agent-skill-trigger-index/triggers.json)
+#   - S2-B: Single-owner mandatory trigger table (.agents/skills/agent-skill-trigger-index/triggers.d/)
 #     compiled into index.v1.json + repo invariant against agent-skill-trigger-index/SKILL.md
 #   - S2-C: Bounded turns_by_id retention (FM_SKILL_MAX_TURNS) and config/skill-picker.json +
 #     --profile precision behavioral coverage (including malformed-config fail-closed)
@@ -36,8 +36,18 @@ const tmpRoot = process.argv[3];
 const { EXTERNAL_TRIGGER_SKILLS, loadMandatoryTriggerTable } = await import(
   pathToFileURL(path.join(root, 'bin/fm-skill-index.mjs')).href
 );
-const trigPath = path.join(root, '.agents/skills/agent-skill-trigger-index/triggers.json');
-const manifest = JSON.parse(fs.readFileSync(trigPath, 'utf8'));
+const trigDir = path.join(root, '.agents/skills/agent-skill-trigger-index/triggers.d');
+const trigFiles = fs.readdirSync(trigDir).filter((f) => f.endsWith('.json')).sort();
+assert.ok(trigFiles.length >= 16, `expected >= 16 trigger shards, got ${trigFiles.length}`);
+const manifest = {
+  schema: 'fm-mandatory-triggers.v1',
+  triggers: trigFiles.map((fn) => {
+    const obj = JSON.parse(fs.readFileSync(path.join(trigDir, fn), 'utf8'));
+    assert.equal(obj.schema, 'fm-mandatory-triggers.v1');
+    assert.equal(obj.id, fn.slice(0, -5), `trigger shard ${fn} id mismatch`);
+    return obj;
+  }),
+};
 
 assert.equal(manifest.schema, 'fm-mandatory-triggers.v1');
 assert.ok(Array.isArray(manifest.triggers) && manifest.triggers.length >= 8, 'expected >= 8 triggers');
@@ -57,7 +67,7 @@ for (const t of manifest.triggers) {
     assert.ok(typeof sk === 'string' && sk.trim());
     if (!externalTriggerSkills.has(sk)) {
       const skillFile = path.join(root, '.agents/skills', sk, 'SKILL.md');
-      assert.ok(fs.existsSync(skillFile), `triggers.json references missing internal skill: ${sk} (${skillFile})`);
+      assert.ok(fs.existsSync(skillFile), `triggers.d references missing internal skill: ${sk} (${skillFile})`);
     }
   }
 }
@@ -137,9 +147,11 @@ assert.equal(missingGateLoaded.content_sha256, 'fallback:missing_gate_triggers')
 // Symlinked triggers.json falls back cleanly to built-in triggers.
 const symRoot = path.join(tmpRoot, 'sym-trig-root');
 fs.mkdirSync(path.join(symRoot, '.agents/skills/agent-skill-trigger-index'), { recursive: true });
-const extTarget = path.join(tmpRoot, 'ext-triggers.json');
-fs.writeFileSync(extTarget, fs.readFileSync(trigPath, 'utf8'));
-fs.symlinkSync(extTarget, path.join(symRoot, '.agents/skills/agent-skill-trigger-index/triggers.json'));
+fs.writeFileSync(path.join(symRoot, '.agents/skills/agent-skill-trigger-index/triggers.json'), JSON.stringify({ ...manifest, owner: '.agents/skills/agent-skill-trigger-index/SKILL.md' }));
+const symLinkTarget = path.join(tmpRoot, 'ext-triggers.json');
+fs.writeFileSync(symLinkTarget, JSON.stringify({ ...manifest, owner: '.agents/skills/agent-skill-trigger-index/SKILL.md' }));
+fs.rmSync(path.join(symRoot, '.agents/skills/agent-skill-trigger-index/triggers.json'));
+fs.symlinkSync(symLinkTarget, path.join(symRoot, '.agents/skills/agent-skill-trigger-index/triggers.json'));
 const symLoaded = loadMandatoryTriggerTable(symRoot);
 assert.equal(symLoaded.content_sha256, 'fallback:absent');
 
@@ -226,7 +238,7 @@ const vdNeg = runPromptTurn('vd_neg', 'Close task T-12 after PR #99 merged using
 assert.equal(vdNeg.active_skills.includes('verify-vernant-dispatch'), false, `routine closure must not trigger verify-vernant-dispatch, got ${vdNeg.active_skills}`);
 })().catch((e) => { console.error(e); process.exit(1); });
 JS
-pass "S2-B single-owner triggers.json compiles into index.v1.json and matches agent-skill-trigger-index/SKILL.md"
+pass "S2-B single-owner triggers.d compiles into index.v1.json and matches agent-skill-trigger-index/SKILL.md"
 
 # ---------------------------------------------------------------------------
 # 2. S2-C: Bounded turns_by_id retention + config/skill-picker.json & --profile precision

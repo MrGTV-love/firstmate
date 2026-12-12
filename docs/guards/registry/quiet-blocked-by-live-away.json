@@ -1,0 +1,31 @@
+{
+  "id": "quiet-blocked-by-live-away",
+  "version": "1",
+  "owner": "bin/fm-afk-launch.sh",
+  "invariant": "Entering quiet posture never skips the catch-up gate of a live away posture.",
+  "layer": "runtime-block",
+  "source": "the current home's state/.afk-contract posture; existing decision points: site:bin/fm-afk-launch.sh:586c9ee9a7",
+  "trigger": "quiet mode refused while the away record state/.afk-contract is live, until /afk return passes its catch-up gate",
+  "decision": "deny",
+  "fail_direction": "closed",
+  "remedy": "Complete bash bin/fm-afk-return.sh and its catch-up gate, then run bash bin/fm-afk-launch.sh quiet-check.",
+  "budget": 1,
+  "budget_reason": "One refused invocation before owner reconciliation; no per-family cross-invocation counter is currently implemented, so repeated invocations can refuse again. Do not turn that into an automatic retry loop.",
+  "telemetry": "Not instrumented under this family id; existing refusal diagnostics remain in the caller output. This registration adds no event emitter to state/guard-events.jsonl.",
+  "test": "tests/fm-afk-launch.test.sh",
+  "tier": "C",
+  "harm": "reversible",
+  "proxy": false,
+  "proxy_reason": "",
+  "precheck_gap": "",
+  "exemptions": [],
+  "instrumented": false,
+  "status": "active",
+  "sites": [
+    {
+      "file": "bin/fm-afk-launch.sh",
+      "match": "fm_afk_launch_log \"quiet mode refuses while this home's away record (state/.afk-contract) is live; run the /afk return (bin/fm-afk-return.sh) and pass its catch-up gate, then run bin/fm-afk-launch.sh quiet-check\""
+    }
+  ],
+  "beyond_audit": true
+}

@@ -1,0 +1,31 @@
+{
+  "id": "merge-local-ff-only",
+  "version": "1",
+  "owner": "bin/fm-merge-local.sh",
+  "invariant": "Local landing never introduces an untested non-fast-forward merge tree.",
+  "layer": "runtime-block",
+  "source": "git merge-base --is-ancestor for the recorded default and deliverable branch; existing decision points: site:bin/fm-merge-local.sh:3b81dbeacf",
+  "trigger": "REFUSED marker: refuses a local landing whose branch is not a fast-forward of the default branch",
+  "decision": "deny",
+  "fail_direction": "closed",
+  "remedy": "Have the implementation owner rebase the deliverable onto the current default and revalidate, then retry the separately authorized bash bin/fm-merge-local.sh <task>.",
+  "budget": 1,
+  "budget_reason": "One refused invocation before owner reconciliation; no per-family cross-invocation counter is currently implemented, so repeated invocations can refuse again. Do not turn that into an automatic retry loop.",
+  "telemetry": "Not instrumented under this family id; existing refusal diagnostics remain in the caller output. This registration adds no event emitter to state/guard-events.jsonl.",
+  "test": "tests/fm-project-mode.test.sh",
+  "tier": "C",
+  "harm": "reversible",
+  "proxy": false,
+  "proxy_reason": "",
+  "precheck_gap": "",
+  "exemptions": [],
+  "instrumented": false,
+  "status": "active",
+  "sites": [
+    {
+      "file": "bin/fm-merge-local.sh",
+      "match": "echo \"REFUSED: $BRANCH is not a fast-forward of $DEFAULT (it has diverged).\" >&2"
+    }
+  ],
+  "beyond_audit": true
+}

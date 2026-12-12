@@ -1,0 +1,110 @@
+{
+  "schema_version": 1,
+  "system": "firstmate",
+  "spec": "docs/guard-spec.md",
+  "audited": 30,
+  "excluded": [
+    {
+      "id": "f6-prose-layer",
+      "layer": "prose",
+      "reason": "an instruction corpus in AGENTS.md and its skills, not a guard with a decision, source, or remedy; the audit scores it as prose and rule 3 cannot name a runtime source for it"
+    }
+  ],
+  "beyond_audit_retired": [
+    {
+      "point": "landing-tree tip-containment merge refusal",
+      "evidence": "data/problem-statements/green-pr-merge-latency/defaults-inventory.md row F2; decision D37",
+      "reason": "added after the audit (it was in beyond_audit_active), so its retirement stays outside the audited population"
+    },
+    {
+      "point": "blank exclusion heading dispatch refusal",
+      "evidence": "data/fm-guard-retire-out-of-scope-belay/report.md",
+      "reason": "added after the audit; a blank exclusion heading and None state the same boundary, so this retirement stays outside the audited population"
+    },
+    {
+      "point": "D1 Bash gate",
+      "evidence": "data/fm-jev-guard-e2e/report.md",
+      "reason": "a shell decision inside the audited jev-pretool-deny guard, which stays active for write and edit, so its retirement record adds to the audited population"
+    },
+    {
+      "point": "shell outage denial",
+      "evidence": "data/fm-jev-guard-e2e/report.md",
+      "reason": "a shell decision inside the audited jev-pretool-deny guard, which stays active for write and edit, so its retirement record adds to the audited population"
+    },
+    {
+      "point": "D8 Outage admissions",
+      "evidence": "data/fm-jev-guard-e2e/report.md",
+      "reason": "never registered: an outage exemption inside the audited jev-pretool-deny guard, so its retirement record adds to the audited population"
+    },
+    {
+      "point": "D4 Result screen",
+      "evidence": "data/fm-jev-guard-e2e/report.md",
+      "reason": "never registered: the omp result screen, which the 2026-10-22 audit never counted, so its retirement record adds to the audited population"
+    },
+    {
+      "point": "D5 Trusted read",
+      "evidence": "data/fm-jev-guard-e2e/report.md",
+      "reason": "never registered: an exemption that served only the omp result screen, so its retirement record adds to the audited population"
+    },
+    {
+      "point": "D6 Channel consistency",
+      "evidence": "data/fm-jev-guard-e2e/report.md",
+      "reason": "never registered: a consistency exemption that served only the omp result screen, so its retirement record adds to the audited population"
+    },
+    {
+      "point": "D7 Producer-field exclusion",
+      "evidence": "data/fm-jev-guard-e2e/report.md",
+      "reason": "never registered: a help-line exclusion that served only the omp result screen, so its retirement record adds to the audited population"
+    },
+    {
+      "point": "D9 Size refusal, result half",
+      "evidence": "data/fm-jev-guard-e2e/report.md",
+      "reason": "never registered: the result half of the size refusal, which served only the omp result screen, so its retirement record adds to the audited population"
+    },
+    {
+      "point": "D2 Write kind Choice (Q3)",
+      "evidence": "data/fm-jev-guard-e2e/report.md",
+      "reason": "a write decision inside the audited jev-pretool-deny guard, which stays active for write/edit input and audit failures, so its retirement record adds to the audited population"
+    },
+    {
+      "point": "D2 Write credential Noul (Q4)",
+      "evidence": "data/fm-jev-guard-e2e/report.md",
+      "reason": "a write decision inside the audited jev-pretool-deny guard, which stays active for write/edit input and audit failures, so its retirement record adds to the audited population"
+    },
+    {
+      "point": "D3 Write remainder shapes",
+      "evidence": "data/fm-jev-guard-e2e/report.md",
+      "reason": "never registered: a local shape check that served only the write-time size path, so its retirement record adds to the audited population"
+    },
+    {
+      "point": "Write judgment outage denial",
+      "evidence": "data/fm-jev-guard-e2e/report.md",
+      "reason": "a write decision inside the audited jev-pretool-deny guard, which stays active for write/edit input and audit failures, so its retirement record adds to the audited population"
+    },
+    {
+      "point": "ship PR size budget dispatch refusal",
+      "evidence": "data/problem-statements/green-pr-merge-latency/defaults-inventory.md row F9; data/problem-statements/green-pr-merge-latency/decision-log.md D28",
+      "reason": "added after the audit as the ship PR size budget guard, so this retirement stays outside the audited population"
+    },
+    {
+      "point": "conflicting criteria file directive refusal",
+      "evidence": "tests/fm-retired-dod-file-directive-conflict.test.sh; tests/fm-task-delivery-dod.test.sh",
+      "reason": "added after the audit; the directive was replaced by the contract= line, so this retirement stays outside the audited population"
+    },
+    {
+      "point": "verification plan criteria shape refusal",
+      "evidence": "tests/fm-retired-verification-plan-dod-shape.test.sh; tests/fm-task-delivery-dod.test.sh",
+      "reason": "added after the audit; the plan builder was deleted with the inline criteria, so this retirement stays outside the audited population"
+    },
+    {
+      "point": "verification plan missing criteria refusal",
+      "evidence": "tests/fm-retired-verification-plan-dod-absent.test.sh; tests/fm-task-delivery-dod.test.sh",
+      "reason": "added after the audit; the plan builder was deleted with the inline criteria, so this retirement stays outside the audited population"
+    },
+    {
+      "point": "teardown parked pipeline run refusal",
+      "evidence": "tests/fm-retired-nm-run-stopped-first.test.sh",
+      "reason": "added after the audit (it was in beyond_audit_active), so its retirement stays outside the audited population"
+    }
+  ]
+}

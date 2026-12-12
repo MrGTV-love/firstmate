@@ -1,0 +1,41 @@
+{
+  "id": "spawn-shell-startup-confinement",
+  "version": "1",
+  "owner": "bin/fm-write-confinement.py",
+  "sites": [
+    {
+      "file": "bin/fm-spawn.sh",
+      "match": "spawn-shell-startup-confinement deny",
+      "count": 1
+    },
+    {
+      "file": "bin/fm-worker-env.py",
+      "match": "worker startup confinement refused:",
+      "count": 1
+    }
+  ],
+  "emitters": [
+    "bin/fm-spawn.sh",
+    "bin/fm-worker-env.py"
+  ],
+  "invariant": "a supported Darwin worker or reader cannot reload operator credentials through the named standard shell startup files",
+  "layer": "impossible-by-construction",
+  "source": "Darwin Seatbelt, canonical HOME and ZDOTDIR startup paths, BASH_ENV and ENV selectors, standard system shell startup paths, the existing task profile or reader --startup profile",
+  "trigger": "Darwin omp/claude task launch or relaunch, or an explicit fm-worker-env.py --startup reader launch",
+  "decision": "deny",
+  "fail_direction": "closed",
+  "remedy": "preserve the task worktree; ask Main to separate required operational initialization from credential-loading shell startup, then retry bin/fm-spawn.sh <task> <project> --mode <mode> --yolo <on|off> or python3 bin/fm-worker-env.py --startup -- <reader-command>",
+  "budget": 1,
+  "budget_reason": "one admission per launch; no retry or unconfined fallback; Main owns missing OS support and initialization repair",
+  "telemetry": "state/guard-events.jsonl; one launch admission event with source_ok, elapsed_ms and cleared_by; kernel startup read denials enforce the installed profile and are not individually instrumented tool decisions",
+  "test": "tests/fm-write-confinement.test.sh",
+  "tier": "C",
+  "harm": "irreversible",
+  "proxy": false,
+  "proxy_reason": "",
+  "precheck_gap": "",
+  "exemptions": [],
+  "instrumented": true,
+  "status": "active",
+  "beyond_audit": true
+}

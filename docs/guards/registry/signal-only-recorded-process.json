@@ -1,0 +1,39 @@
+{
+  "id": "signal-only-recorded-process",
+  "version": "1",
+  "owner": "bin/fm-teardown.sh",
+  "invariant": "Cleanup signals only a process whose exact identity was durably recorded first.",
+  "layer": "runtime-block",
+  "source": "the task's current metadata, ownership/copy/process inventory, pending outcomes and lock-bound cleanup proofs; existing decision points: site:bin/fm-teardown-nested-lib.sh:32113e701f, site:bin/fm-teardown.sh:1304b8f282",
+  "trigger": "refuses to TERM/KILL a leaked or foreign process when its identity cannot first be durably recorded; preserves the worktree",
+  "decision": "deny",
+  "fail_direction": "closed",
+  "remedy": "Preserve the task and its records; have the owner satisfy the named custody or completion prerequisite, then retry FM_HOME=<home> bash bin/fm-teardown.sh <task> without force.",
+  "budget": 1,
+  "budget_reason": "One refused invocation before owner reconciliation; no per-family cross-invocation counter is currently implemented, so repeated invocations can refuse again. Do not turn that into an automatic retry loop.",
+  "telemetry": "Not instrumented under this family id; existing refusal diagnostics remain in the caller output. This registration adds no event emitter to state/guard-events.jsonl.",
+  "test": "tests/fm-teardown-cleanup.test.sh",
+  "tier": "B",
+  "harm": "irreversible",
+  "proxy": false,
+  "proxy_reason": "",
+  "precheck_gap": "",
+  "exemptions": [],
+  "instrumented": false,
+  "status": "active",
+  "sites": [
+    {
+      "file": "bin/fm-teardown-nested-lib.sh",
+      "match": "echo \"REFUSED: cannot durably record process $pid identity for $ID; preserving the worktree without signalling it.\" >&2"
+    },
+    {
+      "file": "bin/fm-teardown.sh",
+      "match": "echo \"REFUSED: cannot durably record leaked process $pid identity for $ID; preserving the worktree/tasktmp without force-killing it.\" >&2"
+    },
+    {
+      "file": "bin/fm-teardown.sh",
+      "match": "echo \"REFUSED: cannot durably record leaked process $pid identity for $ID; preserving the worktree/tasktmp without signalling it.\" >&2"
+    }
+  ],
+  "beyond_audit": true
+}

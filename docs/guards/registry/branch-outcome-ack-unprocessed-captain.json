@@ -1,0 +1,39 @@
+{
+  "id": "branch-outcome-ack-unprocessed-captain",
+  "version": "1",
+  "owner": "bin/fm-branch-outcome.sh",
+  "invariant": "The processed outcome marker advances only to a presented unprocessed captain outcome.",
+  "layer": "runtime-block",
+  "source": "the durable read cursor, processed marker and kind of the requested outcome sequence; existing decision points: site:bin/fm-branch-outcome.sh:6cd66209fb",
+  "trigger": "refuses to advance the processed marker past the read cursor, onto an already-processed seq, or onto a non-captain row",
+  "decision": "deny",
+  "fail_direction": "closed",
+  "remedy": "Run bash bin/fm-branch-outcome.sh present, handle the presented captain outcome, then bash bin/fm-branch-outcome.sh mark-processed --through <presented-seq>.",
+  "budget": 1,
+  "budget_reason": "One refused invocation before owner reconciliation; no per-family cross-invocation counter is currently implemented, so repeated invocations can refuse again. Do not turn that into an automatic retry loop.",
+  "telemetry": "Not instrumented under this family id; existing refusal diagnostics remain in the caller output. This registration adds no event emitter to state/guard-events.jsonl.",
+  "test": "tests/fm-branch-supervision.test.sh",
+  "tier": "B",
+  "harm": "irreversible",
+  "proxy": false,
+  "proxy_reason": "",
+  "precheck_gap": "",
+  "exemptions": [],
+  "instrumented": false,
+  "status": "active",
+  "sites": [
+    {
+      "file": "bin/fm-branch-outcome.sh",
+      "match": "echo \"error: refusing processed advancement because seq $THROUGH is already processed\" >&2"
+    },
+    {
+      "file": "bin/fm-branch-outcome.sh",
+      "match": "echo \"error: refusing processed advancement because seq $THROUGH is not an unprocessed captain outcome\" >&2"
+    },
+    {
+      "file": "bin/fm-branch-outcome.sh",
+      "match": "echo \"error: refusing processed advancement beyond the read cursor ($CURSOR_SEQ)\" >&2"
+    }
+  ],
+  "beyond_audit": true
+}

@@ -1,0 +1,52 @@
+{
+  "id": "home-procevent-sweep-first",
+  "version": "1",
+  "owner": "bin/fm-teardown.sh",
+  "invariant": "A retiring secondmate home preserves and retires its process-event sources before removal.",
+  "layer": "runtime-block",
+  "source": "the task's current metadata, ownership/copy/process inventory, pending outcomes and lock-bound cleanup proofs; existing decision points: site:bin/fm-teardown.sh:62c593e8d9",
+  "trigger": "refuses secondmate home removal while its process-event registrations cannot be staged/preserved or swept (no sweep-capable bin/fm-procevent.sh, sweep incomplete, state remains)",
+  "decision": "deny",
+  "fail_direction": "closed",
+  "remedy": "Preserve the task and its records; have the owner satisfy the named custody or completion prerequisite, then retry FM_HOME=<home> bash bin/fm-teardown.sh <task> without force.",
+  "budget": 1,
+  "budget_reason": "One refused invocation before owner reconciliation; no per-family cross-invocation counter is currently implemented, so repeated invocations can refuse again. Do not turn that into an automatic retry loop.",
+  "telemetry": "Not instrumented under this family id; existing refusal diagnostics remain in the caller output. This registration adds no event emitter to state/guard-events.jsonl.",
+  "test": "tests/fm-secondmate-safety.test.sh",
+  "tier": "C",
+  "harm": "reversible",
+  "proxy": false,
+  "proxy_reason": "",
+  "precheck_gap": "",
+  "exemptions": [],
+  "instrumented": false,
+  "status": "active",
+  "sites": [
+    {
+      "file": "bin/fm-teardown.sh",
+      "match": "echo \"REFUSED: $label $home has process-event state but no sweep-capable bin/fm-procevent.sh; restore the home script and rerun teardown\" >&2",
+      "count": 2
+    },
+    {
+      "file": "bin/fm-teardown.sh",
+      "match": "echo \"REFUSED: cannot preserve process-event registrations for $label $home\" >&2"
+    },
+    {
+      "file": "bin/fm-teardown.sh",
+      "match": "echo \"REFUSED: cannot stage recoverable process-event state for $label $home\" >&2"
+    },
+    {
+      "file": "bin/fm-teardown.sh",
+      "match": "echo \"REFUSED: process-event cleanup cannot safely proceed for $label $home; preserving the home, lease, and retirement records for retry\" >&2"
+    },
+    {
+      "file": "bin/fm-teardown.sh",
+      "match": "echo \"REFUSED: process-event cleanup is incomplete for $label $home; preserving the home, lease, and retirement records for retry\" >&2"
+    },
+    {
+      "file": "bin/fm-teardown.sh",
+      "match": "echo \"REFUSED: process-event state remains for $label $home after its bounded sweep; preserving the home, lease, and retirement records for retry\" >&2"
+    }
+  ],
+  "beyond_audit": true
+}

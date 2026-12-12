@@ -1,0 +1,9 @@
+{
+  "schema": "fm-mandatory-triggers.v1",
+  "id": "ask-user-finding",
+  "pattern": "\\bask-user\\b",
+  "flags": "i",
+  "skills": [
+    "ask-user-authority"
+  ]
+}

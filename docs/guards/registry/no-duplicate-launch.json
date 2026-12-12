@@ -1,0 +1,103 @@
+{
+  "id": "no-duplicate-launch",
+  "version": "1",
+  "owner": "bin/fm-spawn.sh",
+  "invariant": "One task copy never receives a second agent while an existing endpoint may still own it.",
+  "layer": "runtime-block",
+  "source": "the recorded task endpoint binding, backend agent classification and Herdr projection quarantine state; existing decision points: site:bin/backends/herdr.sh:2437ef335e, site:bin/fm-remote-secondmate-control.sh:80c2bb9c8d, site:bin/fm-spawn.sh:e30356ed0f",
+  "trigger": "refuses a relaunch/reclaim when the task's exact or quarantined presentation pane is live, stale-agent or unknown, or when the journal/workspace cannot be inspected / refuses launch when the remote endpoint state is neither running, dead nor missing / fresh launch for a task id whose existing metadata endpoint is missing, malformed, ambiguous (session/workspace/tab/pane), inconsistent, uninspectable, or live/stale-agent/unknown (herdr projection quarantine path)",
+  "decision": "deny",
+  "fail_direction": "closed",
+  "remedy": "Preserve the task's current copy and endpoint; repair the named prerequisite with its owner, then retry bash bin/fm-spawn.sh <task> <project> --mode <mode> --yolo <on-or-off> without forcing or discarding work.",
+  "budget": 1,
+  "budget_reason": "One refused invocation before owner reconciliation; no per-family cross-invocation counter is currently implemented, so repeated invocations can refuse again. Do not turn that into an automatic retry loop.",
+  "telemetry": "Not instrumented under this family id; existing refusal diagnostics remain in the caller output. This registration adds no event emitter to state/guard-events.jsonl.",
+  "test": "tests/fm-spawn-retained-copy.test.sh",
+  "tier": "B",
+  "harm": "irreversible",
+  "proxy": false,
+  "proxy_reason": "",
+  "precheck_gap": "",
+  "exemptions": [],
+  "instrumented": false,
+  "status": "active",
+  "sites": [
+    {
+      "file": "bin/backends/herdr.sh",
+      "match": "echo \"error: could not inspect herdr presentation workspace $wsid for $id; refusing duplicate launch\" >&2"
+    },
+    {
+      "file": "bin/backends/herdr.sh",
+      "match": "echo \"error: could not inspect the quarantined herdr presentation for $id; refusing duplicate launch\" >&2"
+    },
+    {
+      "file": "bin/backends/herdr.sh",
+      "match": "echo \"error: could not parse herdr presentation workspace $wsid for $id; refusing duplicate launch\" >&2"
+    },
+    {
+      "file": "bin/backends/herdr.sh",
+      "match": "echo \"error: exact herdr presentation pane for $id is $state; refusing duplicate launch\" >&2"
+    },
+    {
+      "file": "bin/backends/herdr.sh",
+      "match": "echo \"error: herdr presentation pane for $id became $state at the close boundary; refusing duplicate launch\" >&2"
+    },
+    {
+      "file": "bin/backends/herdr.sh",
+      "match": "echo \"error: herdr presentation pane for $id became $state during reclaim; refusing duplicate launch\" >&2"
+    },
+    {
+      "file": "bin/backends/herdr.sh",
+      "match": "echo \"error: malformed herdr presentation journal for $id; refusing duplicate launch\" >&2"
+    },
+    {
+      "file": "bin/backends/herdr.sh",
+      "match": "echo \"error: quarantined herdr presentation for $id has a $state pane; refusing duplicate launch\" >&2"
+    },
+    {
+      "file": "bin/fm-remote-secondmate-control.sh",
+      "match": "*) die \"remote endpoint state is $current; refusing duplicate launch\" ;;"
+    },
+    {
+      "file": "bin/fm-spawn.sh",
+      "match": "echo \"error: existing $old_backend endpoint for $ID is $old_state; refusing duplicate launch\" >&2"
+    },
+    {
+      "file": "bin/fm-spawn.sh",
+      "match": "echo \"error: existing herdr endpoint for $ID could not be inspected; refusing duplicate launch\" >&2"
+    },
+    {
+      "file": "bin/fm-spawn.sh",
+      "match": "echo \"error: existing herdr endpoint for $ID is $old_state; refusing duplicate launch\" >&2"
+    },
+    {
+      "file": "bin/fm-spawn.sh",
+      "match": "echo \"error: existing herdr endpoint for $ID is malformed; refusing duplicate launch\" >&2"
+    },
+    {
+      "file": "bin/fm-spawn.sh",
+      "match": "echo \"error: existing herdr metadata for $ID has an ambiguous pane; refusing duplicate launch\" >&2"
+    },
+    {
+      "file": "bin/fm-spawn.sh",
+      "match": "echo \"error: existing herdr metadata for $ID has an ambiguous session; refusing duplicate launch\" >&2"
+    },
+    {
+      "file": "bin/fm-spawn.sh",
+      "match": "echo \"error: existing herdr metadata for $ID has an ambiguous tab; refusing duplicate launch\" >&2"
+    },
+    {
+      "file": "bin/fm-spawn.sh",
+      "match": "echo \"error: existing herdr metadata for $ID has an ambiguous workspace; refusing duplicate launch\" >&2"
+    },
+    {
+      "file": "bin/fm-spawn.sh",
+      "match": "echo \"error: existing herdr metadata for $ID has inconsistent endpoint identities; refusing duplicate launch\" >&2"
+    },
+    {
+      "file": "bin/fm-spawn.sh",
+      "match": "echo \"error: existing metadata for $ID has no endpoint; refusing duplicate launch while its herdr presentation journal is quarantined\" >&2"
+    }
+  ],
+  "beyond_audit": true
+}

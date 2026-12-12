@@ -1,0 +1,31 @@
+{
+  "id": "lint-require-bounds",
+  "version": "1",
+  "owner": "bin/fm-lint.sh",
+  "invariant": "A bounds-required lint run never starts uncapped analysis.",
+  "layer": "runtime-block",
+  "source": "FM_LINT_REQUIRE_BOUNDS and executable proofs of process, deadline and memory-limit support; existing decision points: site:bin/fm-lint.sh:9ad0f8b9a8",
+  "trigger": "refuses to lint uncapped when FM_LINT_REQUIRE_BOUNDS=1 and memory/process bounds cannot be enforced",
+  "decision": "deny",
+  "fail_direction": "closed",
+  "remedy": "Repair the host's bound-support prerequisite rather than dropping the requirement, then retry FM_LINT_REQUIRE_BOUNDS=1 bash bin/fm-lint.sh <script>.",
+  "budget": 1,
+  "budget_reason": "One refused invocation before owner reconciliation; no per-family cross-invocation counter is currently implemented, so repeated invocations can refuse again. Do not turn that into an automatic retry loop.",
+  "telemetry": "Not instrumented under this family id; existing refusal diagnostics remain in the caller output. This registration adds no event emitter to state/guard-events.jsonl.",
+  "test": "tests/fm-lint-policy.test.sh",
+  "tier": "B",
+  "harm": "reversible",
+  "proxy": false,
+  "proxy_reason": "",
+  "precheck_gap": "",
+  "exemptions": [],
+  "instrumented": false,
+  "status": "active",
+  "sites": [
+    {
+      "file": "bin/fm-lint.sh",
+      "match": "printf 'fm-lint.sh: refusing to lint uncapped under FM_LINT_REQUIRE_BOUNDS=1.\\n' >&2"
+    }
+  ],
+  "beyond_audit": true
+}

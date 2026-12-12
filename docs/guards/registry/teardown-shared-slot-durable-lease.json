@@ -1,0 +1,36 @@
+{
+  "id": "teardown-shared-slot-durable-lease",
+  "version": "1",
+  "owner": "bin/fm-teardown.sh",
+  "invariant": "Teardown never retires a shared pool slot claimant without proving a durable lease protecting the remaining copies.",
+  "layer": "runtime-block",
+  "source": "Treehouse pool state file, current-pool listing, and slot claim ownership under the project lock.",
+  "trigger": "A shared pool slot is unleased or carries a recovered-state lease when retiring its claimant's task record.",
+  "decision": "deny",
+  "fail_direction": "closed",
+  "remedy": "Keep the task record, claim, and copies in place; establish a durable lease via the printed treehouse lease command (or report the recovered-state slot and treehouse --version for operator recovery), then rerun bin/fm-teardown.sh <task>.",
+  "budget": 1,
+  "budget_reason": "One refusal per teardown invocation until a durable lease is proved; never bypasses with --force.",
+  "telemetry": "Not instrumented under this family id; refusal diagnostics are printed to stderr.",
+  "test": "tests/fm-control-reassociate.test.sh",
+  "tier": "C",
+  "harm": "irreversible",
+  "proxy": false,
+  "proxy_reason": "",
+  "precheck_gap": "",
+  "exemptions": [],
+  "instrumented": false,
+  "status": "active",
+  "remedy_verified": "fixture",
+  "sites": [
+    {
+      "file": "bin/fm-teardown.sh",
+      "match": "echo \"REFUSED: shared pool slot $slot $FM_TASK_COPY_SLOT_REASON; prove a durable lease before retiring its claimant's record, so another allocation cannot reset the remaining copies before reassociation. Nothing was changed.\" >&2"
+    },
+    {
+      "file": "bin/fm-teardown.sh",
+      "match": "echo \"The installed Treehouse has no supported non-forcing route to replace this recovered-state lease: treehouse lease refuses an already-leased slot. Do not return it to change the lease while copies remain.\" >&2"
+    }
+  ],
+  "beyond_audit": true
+}

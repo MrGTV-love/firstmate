@@ -685,6 +685,41 @@ test_changed_verify_vernant_dispatch_routing_and_prose_readers() {
   pass "verify-vernant-dispatch model/runner edits avoid select_all while SKILL.md keeps prose_readers"
 }
 
+test_changed_sharded_guard_and_trigger_shards_map_cleanly() {
+  local tmp repo listed; tmp=$(fm_test_tmproot fm-test-run-shards); repo="$tmp/repo"; init_changed_fixture_repo "$repo"
+  mkdir -p "$repo/docs/guards/registry" "$repo/.agents/skills/agent-skill-trigger-index/triggers.d"
+  printf '#!/usr/bin/env bash\n' | tee "$repo/tests/fm-skill-turn-slice2.test.sh" "$repo/tests/fm-guard-registry-sharding.test.sh" >"$repo/tests/fm-trigger-registry-sharding.test.sh"
+  printf '#!/usr/bin/env bash\n# docs/guards/registry\n' >"$repo/tests/fm-guard-audit-closure.test.sh"
+  : >"$repo/tests/guarded_shard_target.py"; chmod +x "$repo/tests/"fm-*.test.sh
+  printf '{"id":"sample","test":"tests/guarded_shard_target.py"}\n' >"$repo/docs/guards/registry/sample.json"
+  printf '{"schema":"fm-mandatory-triggers.v1","id":"t1","pattern":"x","flags":"","skills":["guard-design"]}\n' >"$repo/.agents/skills/agent-skill-trigger-index/triggers.d/t1.json"
+  git -C "$repo" add docs/guards/registry .agents/skills/agent-skill-trigger-index tests
+  git -C "$repo" -c user.name=test -c user.email=test@example.invalid commit -qm shard-baseline
+
+  # 1. Trigger shard change selects slice2 + pure-contract-unit + pr-forge without __unmapped__.
+  printf '\n' >>"$repo/.agents/skills/agent-skill-trigger-index/triggers.d/t1.json"
+  (cd "$repo" && bin/fm-test-run.sh --list --changed --base HEAD) >"$tmp/out" 2>"$tmp/err" || fail "trigger shard changed selection failed"
+  assert_contains "$(cat "$tmp/out")" "tests/fm-skill-turn-slice2.test.sh" "triggers.d/ change must select fm-skill-turn-slice2"
+  assert_not_contains "$(cat "$tmp/err")" "no changed-test mapping" "triggers.d/ change must not emit unmapped fallback"
+  assert_not_contains "$(cat "$tmp/out")" "tests/fm-backend.test.sh" "triggers.d/ change must not select unrelated backend family"
+  git -C "$repo" commit -aqm trig-change
+
+  # 2. Guard shard change selects pure-contract-unit + pr-forge (and not unrelated backend-dispatch).
+  printf '\n' >>"$repo/docs/guards/registry/sample.json"
+  (cd "$repo" && bin/fm-test-run.sh --list --changed --base HEAD) >"$tmp/out" 2>"$tmp/err" || fail "guard shard changed selection failed"
+  assert_contains "$(cat "$tmp/out")" "tests/fm-guard-registry-sharding.test.sh" "registry/ change must select guard sharding test"
+  assert_not_contains "$(cat "$tmp/err")" "selecting the complete suite" "registry/ change must not expand to complete suite"
+  assert_not_contains "$(cat "$tmp/out")" "tests/fm-backend.test.sh" "registry/ change must not select unrelated backend family"
+  git -C "$repo" commit -aqm guard-change
+
+  # 3. Removing a test file named in docs/guards/registry/<id>.json selects its registry reader.
+  rm "$repo/tests/guarded_shard_target.py"
+  listed=$(cd "$repo" && bin/fm-test-run.sh --list --changed --base HEAD) || fail "removed shard-referenced test failed selection"
+  assert_contains "$listed" "tests/fm-guard-audit-closure.test.sh" "deleted shard-referenced test must select docs/guards/registry readers"
+  rm -rf "$tmp"
+  pass "sharded guard and trigger shards map cleanly without __unmapped__ and detect removed shard tests"
+}
+
 runner_test_cases=(
 test_changed_runner_surfaces_select_their_family
 test_shell_line_ending_policy_selects_runner_contract
@@ -699,5 +734,6 @@ test_changed_bin_reference_selects_per_script_not_per_family
 test_changed_shared_fixture_selects_its_readers
 test_changed_omp_composer_captures_select_their_consumers
 test_changed_verify_vernant_dispatch_routing_and_prose_readers
+test_changed_sharded_guard_and_trigger_shards_map_cleanly
 )
 runner_cases_run "$@"

@@ -1,0 +1,31 @@
+{
+  "id": "branch-relaunch-via-control",
+  "version": "1",
+  "owner": "bin/fm-spawn.sh",
+  "invariant": "A supervision branch relaunches a worker only inside the control owner's lifecycle transaction.",
+  "layer": "runtime-block",
+  "source": "the control-lock owner PID compared with the caller parent and injected supervision actor; existing decision points: site:bin/fm-spawn.sh:c328dec770",
+  "trigger": "supervision-branch actor invoking fm-spawn --relaunch directly instead of through fm-control's control-lock transaction",
+  "decision": "deny",
+  "fail_direction": "closed",
+  "remedy": "Preserve the task's current copy and endpoint; repair the named prerequisite with its owner, then retry bash bin/fm-spawn.sh <task> <project> --mode <mode> --yolo <on-or-off> without forcing or discarding work.",
+  "budget": 1,
+  "budget_reason": "One refused invocation before owner reconciliation; no per-family cross-invocation counter is currently implemented, so repeated invocations can refuse again. Do not turn that into an automatic retry loop.",
+  "telemetry": "Not instrumented under this family id; existing refusal diagnostics remain in the caller output. This registration adds no event emitter to state/guard-events.jsonl.",
+  "test": "tests/fm-branch-supervision.test.sh",
+  "tier": "C",
+  "harm": "reversible",
+  "proxy": false,
+  "proxy_reason": "",
+  "precheck_gap": "",
+  "exemptions": [],
+  "instrumented": false,
+  "status": "active",
+  "sites": [
+    {
+      "file": "bin/fm-spawn.sh",
+      "match": "echo \"error: relaunch (fm-spawn) refused - the supervision branch must relaunch through fm-control\" >&2"
+    }
+  ],
+  "beyond_audit": true
+}

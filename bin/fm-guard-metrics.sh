@@ -40,7 +40,7 @@ from pathlib import Path
 root, default_log, *args = sys.argv[1:]
 p = argparse.ArgumentParser(description='Read-only guard and rule metrics')
 p.add_argument('--log', default=default_log)
-p.add_argument('--registry', default=str(Path(root) / 'docs/guards/registry.json'))
+p.add_argument('--registry', default=None)
 p.add_argument('--min-opportunities', type=int, default=30)
 p.add_argument('--guards', default='')
 p.add_argument('--json', action='store_true')
@@ -78,10 +78,12 @@ def json_lines(path):
         p.error(f'cannot read {path}: {error.strerror}')
 
 
+sys.path.insert(0, str(Path(root) / 'bin'))
+import fm_guard_registry
 try:
-    registry = json.loads(Path(a.registry).read_text())
-except (OSError, ValueError):
-    registry = {}
+    registry = fm_guard_registry.load_guard_registry(root, registry_path=a.registry)
+except fm_guard_registry.RegistryError as exc:
+    p.error(str(exc))
 entries = {row['id']: row for row in registry.get('guards', [])}
 only = set(filter(None, a.guards.split(',')))
 rows = [row for row in json_lines(a.log) if not only or row['guard'] in only]

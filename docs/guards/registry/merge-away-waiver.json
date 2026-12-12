@@ -1,0 +1,46 @@
+{
+  "decision": "deny",
+  "fail_direction": "closed",
+  "proxy": false,
+  "proxy_reason": "",
+  "precheck_gap": "",
+  "exemptions": [],
+  "instrumented": false,
+  "status": "active",
+  "telemetry": "state/guard-events.jsonl",
+  "version": "1",
+  "id": "merge-away-waiver",
+  "sites": [
+    {
+      "file": "bin/fm-pr-merge.sh",
+      "match": "merge-away-waiver bypass"
+    },
+    {
+      "file": "bin/fm-pr-merge.sh",
+      "match": "echo \"error: GitHub merge refused while away because the base branch's merge-queue state does not prove an immediate merge; nothing was handed to the forge\" >&2"
+    },
+    {
+      "file": "bin/fm-pr-merge.sh",
+      "match": "echo \"error: PR merge refused - the away-posture record could not be locked for the merge; nothing was merged\" >&2"
+    },
+    {
+      "file": "bin/fm-pr-merge.sh",
+      "match": "echo \"error: PR merge refused - the away-posture record could not be read; nothing was merged\" >&2"
+    },
+    {
+      "file": "bin/fm-pr-merge.sh",
+      "match": "refuse_github_queue_while_away || exit 2"
+    }
+  ],
+  "owner": "bin/fm-pr-merge.sh",
+  "invariant": "an away session never waives a check or queues an unattended merge",
+  "layer": "runtime-block",
+  "source": "away-posture record, its lock, and live session ownership",
+  "trigger": "an away record exists and the merge asks for a waiver or an unattended merge",
+  "remedy": "return from away so the away record is archived, then bin/fm-pr-merge.sh <task-id> <pr-url> --allow-red <check-name> (attended only)",
+  "budget": 1,
+  "test": "tests/fm-pr-merge-checks.test.sh",
+  "tier": "C",
+  "harm": "irreversible",
+  "remedy_verified": "fixture"
+}

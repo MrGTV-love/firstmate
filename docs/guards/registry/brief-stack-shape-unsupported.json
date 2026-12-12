@@ -1,0 +1,31 @@
+{
+  "id": "brief-stack-shape-unsupported",
+  "version": "1",
+  "owner": "bin/fm-brief.sh",
+  "invariant": "A delivery brief describes only a change shape the merge watcher can track completely.",
+  "layer": "runtime-block",
+  "source": "the requested forge and delivery shape against the single-change merge watcher contract; existing decision points: site:bin/fm-brief.sh:7db6f14316",
+  "trigger": "--shape stack refused because the merge watch follows exactly one change",
+  "decision": "deny",
+  "fail_direction": "closed",
+  "remedy": "Run bash bin/fm-brief.sh <task> <project> --mode <mode> --forge gerrit --shape squash.",
+  "budget": 1,
+  "budget_reason": "One refused invocation before owner reconciliation; no per-family cross-invocation counter is currently implemented, so repeated invocations can refuse again. Do not turn that into an automatic retry loop.",
+  "telemetry": "Not instrumented under this family id; existing refusal diagnostics remain in the caller output. This registration adds no event emitter to state/guard-events.jsonl.",
+  "test": "tests/fm-project-mode.test.sh",
+  "tier": "C",
+  "harm": "reversible",
+  "proxy": false,
+  "proxy_reason": "",
+  "precheck_gap": "",
+  "exemptions": [],
+  "instrumented": false,
+  "status": "active",
+  "sites": [
+    {
+      "file": "bin/fm-brief.sh",
+      "match": "echo \"error: --shape stack is refused: a stack is several changes, and it must be watched by its membership pinned when its watch is armed, which this fleet does not yet do - the merge watch follows exactly one change, so a stack's wake could report one change as the whole stack; publish --shape squash\" >&2"
+    }
+  ],
+  "beyond_audit": true
+}

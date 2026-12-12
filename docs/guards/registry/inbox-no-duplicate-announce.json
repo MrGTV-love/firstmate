@@ -1,0 +1,31 @@
+{
+  "id": "inbox-no-duplicate-announce",
+  "version": "1",
+  "owner": "bin/fm-inbox.sh",
+  "invariant": "An inbox note with unknown prior announcement state is not announced again.",
+  "layer": "runtime-block",
+  "source": "the note's sequence relative to the durable announcement marker; existing decision points: site:bin/fm-inbox.sh:6429d9b4aa",
+  "trigger": "refuses to announce a note that predates the announcement marker (already-announced status unknown)",
+  "decision": "deny",
+  "fail_direction": "closed",
+  "remedy": "Preserve the note; inspect bash bin/fm-inbox.sh receipts --all-pending and have the owner reconcile its prior delivery before any announcement retry.",
+  "budget": 1,
+  "budget_reason": "One refused invocation before owner reconciliation; no per-family cross-invocation counter is currently implemented, so repeated invocations can refuse again. Do not turn that into an automatic retry loop.",
+  "telemetry": "Not instrumented under this family id; existing refusal diagnostics remain in the caller output. This registration adds no event emitter to state/guard-events.jsonl.",
+  "test": "tests/fm-inbox.test.sh",
+  "tier": "B",
+  "harm": "reversible",
+  "proxy": false,
+  "proxy_reason": "",
+  "precheck_gap": "",
+  "exemptions": [],
+  "instrumented": false,
+  "status": "active",
+  "sites": [
+    {
+      "file": "bin/fm-inbox.sh",
+      "match": "printf 'fm-inbox: note %s predates the announcement marker, so whether it was already announced is UNKNOWN; refusing to announce it again\\n' \\"
+    }
+  ],
+  "beyond_audit": true
+}

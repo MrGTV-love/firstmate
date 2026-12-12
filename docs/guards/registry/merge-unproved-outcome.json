@@ -1,0 +1,39 @@
+{
+  "id": "merge-unproved-outcome",
+  "version": "1",
+  "owner": "bin/fm-pr-merge.sh",
+  "invariant": "A merge request is not reported landed or queued without the forge proving that outcome.",
+  "layer": "runtime-block",
+  "source": "the forge's live merged and queued state following the recorded merge request; existing decision points: site:bin/fm-pr-merge.sh:e696a72cea",
+  "trigger": "refuses to report success when an --auto/queue merge request was accepted but the PR is neither merged nor in the merge queue / refuses, before any forge call, a taskless landing onto a base whose rules do not prove there is no merge queue, because no poll would prove its later outcome",
+  "decision": "deny",
+  "fail_direction": "closed",
+  "remedy": "Inspect the named change with the configured forge tool; rerun bash bin/fm-pr-merge.sh <task> only under existing merge authority once the outcome can be proved.",
+  "budget": 1,
+  "budget_reason": "One refused invocation before owner reconciliation; no per-family cross-invocation counter is currently implemented, so repeated invocations can refuse again. Do not turn that into an automatic retry loop.",
+  "telemetry": "Not instrumented under this family id; existing refusal diagnostics remain in the caller output. This registration adds no event emitter to state/guard-events.jsonl.",
+  "test": "tests/fm-pr-merge.test.sh",
+  "tier": "B",
+  "harm": "irreversible",
+  "proxy": false,
+  "proxy_reason": "",
+  "precheck_gap": "",
+  "exemptions": [],
+  "instrumented": false,
+  "status": "active",
+  "sites": [
+    {
+      "file": "bin/fm-pr-merge.sh",
+      "match": "printf 'error: auto-merge was requested and armed for %s, but nothing is merged or in the merge queue yet, so this run refuses instead of reporting an unproved merge\\n' \\"
+    },
+    {
+      "file": "bin/fm-pr-merge.sh",
+      "match": "printf 'error: this run refuses even though the request for %s was accepted with the exact flags base branch %s requires (--auto --%s): the pull request has still not entered the merge queue, so no landed or queued outcome is proven; re-check the pull request'\"'\"'s merge queue state before retrying\\n' \\"
+    },
+    {
+      "file": "bin/fm-pr-merge.sh",
+      "match": "refuse_taskless_async_merge || exit 1"
+    }
+  ],
+  "beyond_audit": true
+}

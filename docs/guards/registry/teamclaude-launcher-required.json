@@ -1,0 +1,35 @@
+{
+  "id": "teamclaude-launcher-required",
+  "version": "1",
+  "owner": "bin/fm-claude-launcher-lib.sh",
+  "invariant": "A TeamClaude-configured launch never starts Claude without its verified proxy prerequisites.",
+  "layer": "runtime-block",
+  "source": "config/claude-launcher, absolute Claude roots, the executable launcher and its prerequisite check; existing decision points: site:bin/fm-claude-launcher-lib.sh:9553e25e3f, site:bin/fm-teamclaude-launch.sh:44ffecd422",
+  "trigger": "refuses to launch Claude without the TeamClaude proxy when config/claude-launcher=teamclaude / fail() helper: refuses to launch Claude when a TeamClaude prerequisite fails",
+  "decision": "deny",
+  "fail_direction": "closed",
+  "remedy": "Restore the configured TeamClaude launcher and its proxy prerequisites, verify with bash bin/fm-teamclaude-launch.sh --check, then retry the same configured launch.",
+  "budget": 1,
+  "budget_reason": "One refused invocation before owner reconciliation; no per-family cross-invocation counter is currently implemented, so repeated invocations can refuse again. Do not turn that into an automatic retry loop.",
+  "telemetry": "Not instrumented under this family id; existing refusal diagnostics remain in the caller output. This registration adds no event emitter to state/guard-events.jsonl.",
+  "test": "tests/fm-teamclaude-launch.test.sh",
+  "tier": "B",
+  "harm": "reversible",
+  "proxy": false,
+  "proxy_reason": "",
+  "precheck_gap": "",
+  "exemptions": [],
+  "instrumented": false,
+  "status": "active",
+  "sites": [
+    {
+      "file": "bin/fm-claude-launcher-lib.sh",
+      "match": "echo \"error: config/claude-launcher=teamclaude needs the executable launcher $launch_bin; refusing to launch Claude without the proxy\" >&2"
+    },
+    {
+      "file": "bin/fm-teamclaude-launch.sh",
+      "match": "printf 'error: TeamClaude %s; refusing to launch Claude without it\\n' \"$1\" >&2"
+    }
+  ],
+  "beyond_audit": true
+}

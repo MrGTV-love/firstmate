@@ -1,0 +1,9 @@
+{
+  "schema": "fm-mandatory-triggers.v1",
+  "id": "secondmate",
+  "pattern": "\\bsecondmate\\b",
+  "flags": "i",
+  "skills": [
+    "secondmate-provisioning"
+  ]
+}

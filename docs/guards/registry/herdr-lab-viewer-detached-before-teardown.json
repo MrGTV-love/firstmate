@@ -1,0 +1,31 @@
+{
+  "id": "herdr-lab-viewer-detached-before-teardown",
+  "version": "1",
+  "owner": "bin/fm-herdr-lab.sh",
+  "invariant": "Herdr lab teardown preserves the session until its private viewer is confirmed stopped.",
+  "layer": "runtime-block",
+  "source": "the explicitly named lab session's default/running flags, owner tripwire, fleet-state snapshot and viewer ownership record; existing decision points: site:bin/fm-herdr-lab.sh:93478e549d",
+  "trigger": "tearing down a lab session while its viewer cannot be confirmed stopped",
+  "decision": "deny",
+  "fail_direction": "closed",
+  "remedy": "Preserve the session; reconcile the lab's recorded ownership and viewer state, then retry the original named operation through bash bin/fm-herdr-lab.sh; never substitute the default session.",
+  "budget": 1,
+  "budget_reason": "One refused invocation before owner reconciliation; no per-family cross-invocation counter is currently implemented, so repeated invocations can refuse again. Do not turn that into an automatic retry loop.",
+  "telemetry": "Not instrumented under this family id; existing refusal diagnostics remain in the caller output. This registration adds no event emitter to state/guard-events.jsonl.",
+  "test": "tests/fm-herdr-lab.test.sh",
+  "tier": "B",
+  "harm": "reversible",
+  "proxy": false,
+  "proxy_reason": "",
+  "precheck_gap": "",
+  "exemptions": [],
+  "instrumented": false,
+  "status": "active",
+  "sites": [
+    {
+      "file": "bin/fm-herdr-lab.sh",
+      "match": "fm_herdr_lab_error \"refusing teardown of '$name' while this lab's viewer is still attached\""
+    }
+  ],
+  "beyond_audit": true
+}

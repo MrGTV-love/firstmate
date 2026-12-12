@@ -1,0 +1,37 @@
+{
+  "decision": "deny",
+  "fail_direction": "closed",
+  "proxy": false,
+  "proxy_reason": "",
+  "precheck_gap": "",
+  "exemptions": [],
+  "instrumented": true,
+  "status": "active",
+  "telemetry": "state/guard-events.jsonl",
+  "version": "1",
+  "id": "jev-github-write-op",
+  "owner": "bin/fm-jev-guard.ts",
+  "sites": [
+    {
+      "file": "bin/fm-jev-guard.ts",
+      "match": "branch: \"github-write-op\""
+    },
+    {
+      "file": "bin/fm-jev-guard.ts",
+      "match": "GitHub op ${githubOp} refused under every grant"
+    }
+  ],
+  "invariant": "an omp github call whose op is not one of omp's read ops never runs under any task grant",
+  "layer": "runtime-block",
+  "source": "the op argument of the github call, checked by refusedGithubOp in bin/fm-jev-egress.ts against the read ops installed omp 18.12.6 approves as reads (repo_view, file_read, search_issues, search_prs, search_code, search_commits, search_repos, run_watch)",
+  "trigger": "refusedGithubOp(<input>) finds a github op outside those read ops, such as pr_checkout, pr_create or pr_push, which write worktrees, branches, git config, refs or the remote, or an unknown, non-string or missing op",
+  "remedy": "no grant clears it; make the change with git and the no-mistakes pipeline (`no-mistakes axi run`), or read GitHub with `gh-axi` through the shell; the deny line names the op and no call was made",
+  "budget": 1,
+  "test": "tests/fm-jev-guard-audit.test.sh",
+  "tier": "C",
+  "harm": "irreversible",
+  "remedy_verified": "fixture",
+  "fail_direction_note": "an op that is missing, not a string or not a recognized read op is refused; the read-op list is compiled into the guard module; a runtime that cannot load it is denied in an active project scope and, per docs/configuration.md Jev guard, does not block in an inactive project scope",
+  "telemetry_note": "each github call emits one event through bin/fm-guard-event.sh into state/guard-events.jsonl with the guard id, decision (allow for a read op, deny for any other op), source_ok and elapsed time only, the task id with the worker actor and rule github-read for an allow and github-write for a deny, so a read op never counts as clearing a write-op refusal, which nothing clears; a read op then still meets jev-egress-grant; the content-free terminal row in state/jev-guard.jsonl remains the task audit",
+  "beyond_audit": true
+}

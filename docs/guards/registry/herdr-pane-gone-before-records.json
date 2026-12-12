@@ -1,0 +1,31 @@
+{
+  "id": "herdr-pane-gone-before-records",
+  "version": "1",
+  "owner": "bin/fm-teardown.sh",
+  "invariant": "Herdr task records survive until the exact recorded pane is confirmed gone.",
+  "layer": "runtime-block",
+  "source": "the exact recorded Herdr pane structured presence verdict after the attempted close; existing decision points: site:bin/fm-teardown.sh:89bfc6cabf",
+  "trigger": "refuses to remove durable task records while the herdr pane is not confirmed gone (close refused, skipped or failed)",
+  "decision": "deny",
+  "fail_direction": "closed",
+  "remedy": "Preserve the task and its records; have the owner satisfy the named custody or completion prerequisite, then retry FM_HOME=<home> bash bin/fm-teardown.sh <task> without force.",
+  "budget": 1,
+  "budget_reason": "One refused invocation before owner reconciliation; no per-family cross-invocation counter is currently implemented, so repeated invocations can refuse again. Do not turn that into an automatic retry loop.",
+  "telemetry": "Not instrumented under this family id; existing refusal diagnostics remain in the caller output. This registration adds no event emitter to state/guard-events.jsonl.",
+  "test": "tests/fm-teardown-cleanup.test.sh",
+  "tier": "C",
+  "harm": "reversible",
+  "proxy": false,
+  "proxy_reason": "",
+  "precheck_gap": "",
+  "exemptions": [],
+  "instrumented": false,
+  "status": "active",
+  "sites": [
+    {
+      "file": "bin/fm-teardown.sh",
+      "match": "echo \"error: herdr pane $T for $ID is not confirmed gone after its close was refused, skipped, or failed; retaining every durable task record - rerun teardown once the close can run under the session lock\" >&2"
+    }
+  ],
+  "beyond_audit": true
+}

@@ -1,0 +1,31 @@
+{
+  "id": "procevent-when-trust-binding",
+  "version": "1",
+  "owner": "bin/fm-procevent-when.sh",
+  "invariant": "A condition-triggered action executes only the bytes authorized by its recorded trust binding.",
+  "layer": "runtime-block",
+  "source": "the current action script hash compared with its registered SPEC_ACTION_SHA256 trust binding; existing decision points: site:bin/fm-procevent-when.sh:f3c7161e38",
+  "trigger": "condition->action watch refuses to run an action whose bytes no longer match the registered trust binding hash",
+  "decision": "deny",
+  "fail_direction": "closed",
+  "remedy": "Do not execute changed action bytes; have the owner review and rebind the action through bash bin/fm-procevent-when.sh, then retry the watch.",
+  "budget": 1,
+  "budget_reason": "One refused invocation before owner reconciliation; no per-family cross-invocation counter is currently implemented, so repeated invocations can refuse again. Do not turn that into an automatic retry loop.",
+  "telemetry": "Not instrumented under this family id; existing refusal diagnostics remain in the caller output. This registration adds no event emitter to state/guard-events.jsonl.",
+  "test": "tests/fm-procevent-when.test.sh",
+  "tier": "B",
+  "harm": "irreversible",
+  "proxy": false,
+  "proxy_reason": "",
+  "precheck_gap": "",
+  "exemptions": [],
+  "instrumented": false,
+  "status": "active",
+  "sites": [
+    {
+      "file": "bin/fm-procevent-when.sh",
+      "match": "\"refused without executing the action: its bytes do not match the registered trust binding\" \"$polls\" '' ''"
+    }
+  ],
+  "beyond_audit": true
+}

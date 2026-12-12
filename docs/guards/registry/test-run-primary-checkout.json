@@ -1,0 +1,35 @@
+{
+  "id": "test-run-primary-checkout",
+  "version": "1",
+  "owner": "bin/fm-test-run.sh",
+  "invariant": "A task's behavior suite never runs in the repository's primary checkout.",
+  "layer": "runtime-block",
+  "source": "FM_TASK_ID and Git common-dir identity, or the selected suites' recorded isolation and family concurrency proofs; existing decision points: site:bin/fm-test-run.sh:c83a110e0b",
+  "trigger": "running a test selection from the repository primary checkout while FM_TASK_ID is set",
+  "decision": "deny",
+  "fail_direction": "closed",
+  "remedy": "Run bash bin/fm-test-run.sh <suite> --jobs 1 from the assigned isolated task worktree; higher concurrency requires its existing proof owner.",
+  "budget": 1,
+  "budget_reason": "One refused invocation before owner reconciliation; no per-family cross-invocation counter is currently implemented, so repeated invocations can refuse again. Do not turn that into an automatic retry loop.",
+  "telemetry": "Not instrumented under this family id; existing refusal diagnostics remain in the caller output. This registration adds no event emitter to state/guard-events.jsonl.",
+  "test": "tests/fm-test-run.test.sh",
+  "tier": "C",
+  "harm": "reversible",
+  "proxy": false,
+  "proxy_reason": "",
+  "precheck_gap": "",
+  "exemptions": [],
+  "instrumented": false,
+  "status": "active",
+  "sites": [
+    {
+      "file": "bin/fm-test-run.sh",
+      "match": "die \"refusing to run in the repository primary checkout $top while FM_TASK_ID=$task_id is set; run from the assigned task worktree instead\""
+    },
+    {
+      "file": "bin/fm-test-run.sh",
+      "match": "refuse_primary_checkout_for_task"
+    }
+  ],
+  "beyond_audit": true
+}

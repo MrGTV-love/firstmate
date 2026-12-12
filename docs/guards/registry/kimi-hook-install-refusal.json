@@ -1,0 +1,100 @@
+{
+  "decision": "deny",
+  "fail_direction": "closed",
+  "proxy": false,
+  "proxy_reason": "",
+  "precheck_gap": "",
+  "exemptions": [],
+  "instrumented": false,
+  "status": "active",
+  "telemetry": "state/guard-events.jsonl",
+  "version": "1",
+  "id": "kimi-hook-install-refusal",
+  "sites": [
+    {
+      "file": "bin/fm-kimi-turnend-hook.sh",
+      "match": "print(f\"fm-kimi-turnend-hook: refused: {reason}\", file=sys.stderr)"
+    },
+    {
+      "file": "bin/fm-kimi-turnend-hook.sh",
+      "match": "refuse(",
+      "key": "site:bin/fm-kimi-turnend-hook.sh:be80339146"
+    },
+    {
+      "file": "bin/fm-kimi-turnend-hook.sh",
+      "match": "refuse(\"config.toml references fm-turn-end.sh outside the Firstmate-owned region.\")"
+    },
+    {
+      "file": "bin/fm-kimi-turnend-hook.sh",
+      "match": "refuse(\"the Firstmate begin marker is not at a line boundary.\")"
+    },
+    {
+      "file": "bin/fm-kimi-turnend-hook.sh",
+      "match": "refuse(\"the Firstmate end marker is missing.\")"
+    },
+    {
+      "file": "bin/fm-kimi-turnend-hook.sh",
+      "match": "refuse(\"the Firstmate end marker is not a complete line.\")"
+    },
+    {
+      "file": "bin/fm-kimi-turnend-hook.sh",
+      "match": "refuse(\"the Firstmate region claims a preceding newline that is absent.\")"
+    },
+    {
+      "file": "bin/fm-kimi-turnend-hook.sh",
+      "match": "refuse(f\"Firstmate hook path has unexpected content at {HOOK}.\")"
+    },
+    {
+      "file": "bin/fm-kimi-turnend-hook.sh",
+      "match": "refuse(f\"Firstmate hook script has unexpected content at {HOOK}.\")"
+    },
+    {
+      "file": "bin/fm-kimi-turnend-hook.sh",
+      "match": "refuse(f\"Firstmate hook script has unexpectedly broad permissions at {HOOK}.\")"
+    },
+    {
+      "file": "bin/fm-kimi-turnend-hook.sh",
+      "match": "refuse(f\"Firstmate registry contains an unexpected entry at {path}.\")"
+    },
+    {
+      "file": "bin/fm-kimi-turnend-hook.sh",
+      "match": "refuse(f\"Firstmate registry is not a regular directory at {REGISTRY}.\")",
+      "count": 2
+    },
+    {
+      "file": "bin/fm-kimi-turnend-hook.sh",
+      "match": "refuse(f\"Kimi config directory is missing or unexpected at {CONFIG_DIR}.\")"
+    },
+    {
+      "file": "bin/fm-kimi-turnend-hook.sh",
+      "match": "refuse(f\"{label} has an unexpected non-array 'hooks' value.\")"
+    },
+    {
+      "file": "bin/fm-kimi-turnend-hook.sh",
+      "match": "refuse(f\"{label} is malformed TOML: {error}.\")"
+    },
+    {
+      "file": "bin/fm-kimi-turnend-hook.sh",
+      "match": "refuse(f\"{label} is missing at {path}.\")"
+    },
+    {
+      "file": "bin/fm-kimi-turnend-hook.sh",
+      "match": "refuse(f\"{label} is not UTF-8: {error}.\")"
+    },
+    {
+      "file": "bin/fm-kimi-turnend-hook.sh",
+      "match": "refuse(f\"{label} is not a regular non-symlink file at {path}.\")"
+    }
+  ],
+  "owner": "bin/fm-kimi-turnend-hook.sh",
+  "invariant": "a malformed or partially marked Kimi config is never rewritten",
+  "layer": "runtime-block",
+  "source": "tomllib parse of $HOME/.kimi-code/config.toml and its region markers",
+  "trigger": "the Firstmate region markers are partial, duplicated, or altered",
+  "remedy": "repair the Firstmate region in $HOME/.kimi-code/config.toml by hand, then bin/fm-kimi-turnend-hook.sh install",
+  "budget": 1,
+  "test": "tests/fm-kimi-harness.test.sh",
+  "tier": "C",
+  "harm": "reversible",
+  "remedy_verified": "fixture"
+}

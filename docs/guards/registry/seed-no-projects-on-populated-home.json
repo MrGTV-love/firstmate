@@ -1,0 +1,31 @@
+{
+  "id": "seed-no-projects-on-populated-home",
+  "version": "1",
+  "owner": "bin/fm-home-seed.sh",
+  "invariant": "Projectless seeding never orphans existing project data.",
+  "layer": "runtime-block",
+  "source": "canonical active-home/repository/target paths, existing project inventory and whether this seed created each project clone; existing decision points: site:bin/fm-home-seed.sh:a2449afede",
+  "trigger": "--no-projects seed of a home whose projects/ or data/projects.md already holds projects (or cannot be inspected)",
+  "decision": "deny",
+  "fail_direction": "closed",
+  "remedy": "Choose a distinct unpopulated home consistent with the charter, preserve existing clones, then retry FM_HOME=<parent-home> bash bin/fm-home-seed.sh <secondmate> <new-home> <project>.",
+  "budget": 1,
+  "budget_reason": "One refused invocation before owner reconciliation; no per-family cross-invocation counter is currently implemented, so repeated invocations can refuse again. Do not turn that into an automatic retry loop.",
+  "telemetry": "Not instrumented under this family id; existing refusal diagnostics remain in the caller output. This registration adds no event emitter to state/guard-events.jsonl.",
+  "test": "tests/fm-secondmate-safety.test.sh",
+  "tier": "C",
+  "harm": "reversible",
+  "proxy": false,
+  "proxy_reason": "",
+  "precheck_gap": "",
+  "exemptions": [],
+  "instrumented": false,
+  "status": "active",
+  "sites": [
+    {
+      "file": "bin/fm-home-seed.sh",
+      "match": "refuse_populated_projectless_home \"$home\" || return 1"
+    }
+  ],
+  "beyond_audit": true
+}

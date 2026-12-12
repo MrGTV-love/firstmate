@@ -1,0 +1,51 @@
+{
+  "id": "teardown-exact-incarnation",
+  "version": "1",
+  "owner": "bin/fm-teardown.sh",
+  "invariant": "Automatic teardown names one exact task incarnation before performing cleanup.",
+  "layer": "runtime-block",
+  "source": "the task's current metadata, ownership/copy/process inventory, pending outcomes and lock-bound cleanup proofs; existing decision points: site:bin/fm-teardown.sh:6a12508863",
+  "trigger": "refuses automatic teardown when the record has no/unreadable spawn_gen, carries an abandoned legacy stamp, a --legacy-record endpoint is not confirmed dead/agent-less, or the legacy stamp fails to validate",
+  "decision": "deny",
+  "fail_direction": "closed",
+  "remedy": "Preserve the record; use bash bin/fm-control.sh <task> relaunch --note <progress> to publish an unambiguous incarnation, or use the existing legacy-record route only after its recorded endpoint is proved dead or agent-less.",
+  "budget": 1,
+  "budget_reason": "One refused invocation before owner reconciliation; no per-family cross-invocation counter is currently implemented, so repeated invocations can refuse again. Do not turn that into an automatic retry loop.",
+  "telemetry": "Not instrumented under this family id; existing refusal diagnostics remain in the caller output. This registration adds no event emitter to state/guard-events.jsonl.",
+  "test": "tests/fm-teardown-locks.test.sh",
+  "tier": "C",
+  "harm": "irreversible",
+  "proxy": false,
+  "proxy_reason": "",
+  "precheck_gap": "",
+  "exemptions": [],
+  "instrumented": false,
+  "status": "active",
+  "sites": [
+    {
+      "file": "bin/fm-teardown.sh",
+      "match": "echo \"REFUSED: task $ID's record predates spawn_gen and its recorded endpoint reads '$TEARDOWN_LEGACY_ENDPOINT', not confidently dead or agent-less; --legacy-record teardown is refused while an agent may still be bound to it. Nothing was changed.\" >&2"
+    },
+    {
+      "file": "bin/fm-teardown.sh",
+      "match": "echo \"error: could not stamp the accepted legacy incarnation into task $ID's record; refusing destructive teardown\" >&2"
+    },
+    {
+      "file": "bin/fm-teardown.sh",
+      "match": "echo \"error: task $ID's record carries the legacy incarnation stamp $FM_BACKLOG_META_SPAWN_GEN left by an abandoned --legacy-record teardown, not an incarnation published by a spawn; refusing automatic teardown - relaunch the task to publish an unambiguous incarnation, then retry teardown, or pass --legacy-record once its recorded endpoint is confirmed dead or agent-less\" >&2"
+    },
+    {
+      "file": "bin/fm-teardown.sh",
+      "match": "echo \"error: task $ID's record has an unreadable spawn_gen that identifies one exact incarnation ($FM_BACKLOG_TRANSITION_ERROR); refusing automatic teardown - fix the record, then retry teardown\" >&2"
+    },
+    {
+      "file": "bin/fm-teardown.sh",
+      "match": "echo \"error: task $ID's record has no spawn_gen that identifies one exact incarnation ($FM_BACKLOG_TRANSITION_ERROR); refusing automatic teardown - relaunch the task to publish an unambiguous incarnation, then retry teardown, or pass --legacy-record once its recorded endpoint is confirmed dead or agent-less\" >&2"
+    },
+    {
+      "file": "bin/fm-teardown.sh",
+      "match": "echo \"error: the stamped legacy incarnation does not validate for $ID ($FM_BACKLOG_TRANSITION_ERROR); refusing destructive teardown\" >&2"
+    }
+  ],
+  "beyond_audit": true
+}

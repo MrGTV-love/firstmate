@@ -1,0 +1,47 @@
+{
+  "id": "slot-registered-copies-proven",
+  "version": "1",
+  "owner": "bin/fm-teardown.sh",
+  "invariant": "A slot return preserves every registered copy not proven to belong to this task's cleanup.",
+  "layer": "runtime-block",
+  "source": "the task's current metadata, ownership/copy/process inventory, pending outcomes and lock-bound cleanup proofs; existing decision points: site:bin/fm-teardown.sh:8a21dbc957",
+  "trigger": "refuses (even with --force) when a pool slot holds a registered worktree that is not one of this task's proven copies, or the slot cannot be canonicalized/inspected; 2968 is the remedy paragraph",
+  "decision": "deny",
+  "fail_direction": "closed",
+  "remedy": "Preserve the task and its records; have the owner satisfy the named custody or completion prerequisite, then retry FM_HOME=<home> bash bin/fm-teardown.sh <task> without force.",
+  "budget": 1,
+  "budget_reason": "One refused invocation before owner reconciliation; no per-family cross-invocation counter is currently implemented, so repeated invocations can refuse again. Do not turn that into an automatic retry loop.",
+  "telemetry": "Not instrumented under this family id; existing refusal diagnostics remain in the caller output. This registration adds no event emitter to state/guard-events.jsonl.",
+  "test": "tests/fm-teardown-pool.test.sh",
+  "tier": "C",
+  "harm": "irreversible",
+  "proxy": false,
+  "proxy_reason": "",
+  "precheck_gap": "",
+  "exemptions": [],
+  "instrumented": false,
+  "status": "active",
+  "sites": [
+    {
+      "file": "bin/fm-teardown.sh",
+      "match": "echo \"Keep each listed copy and its records. For each one, run the completing-command or answer the human-only-exit question printed with its REFUSED line above, or, where an error: line was printed instead, fix what that line names and re-run; --force does not waive these proofs. Each listed copy may hold unlanded work. If an active task record owns a listed copy's work, reassociate that task to it first with FM_HOME=/path/to/owning-home bin/fm-control.sh <owning-task> reassociate --worktree <copy> --note <why>. If no active record owns a listed copy, inspect it by hand with git -C <copy> status --untracked-files=all and git -C <copy> log --oneline HEAD --not --remotes, confirm nothing there is unlanded, then remove it by hand with git -C $slot worktree remove <copy> (a copy locked by Vernant's creation lock is released by running scripts/git-stability/closeout_pr.py --cleanup-worktree <copy> --execute-cleanup from $slot, never by forcing the removal). Re-run this teardown afterwards.\" >&2"
+    },
+    {
+      "file": "bin/fm-teardown.sh",
+      "match": "echo \"REFUSED: cannot canonicalize pool slot $slot; retain its records and lease and inspect the slot path before retrying.\" >&2"
+    },
+    {
+      "file": "bin/fm-teardown.sh",
+      "match": "echo \"REFUSED: cannot inspect registered copies in pool slot $slot; retain its records and lease and report the Git inspection failure.\" >&2"
+    },
+    {
+      "file": "bin/fm-teardown.sh",
+      "match": "echo \"REFUSED: pool slot $slot contains registered copy $(fm_refuse_text \"$copy\") that is not one of task $task's proven copies; its record and lease must stay in place, even with --force.\" >&2"
+    },
+    {
+      "file": "bin/fm-teardown.sh",
+      "match": "teardown_refuse_copy registered-copy-proven \"pool slot $slot contains registered copy $copy that is not one of task $task's proven copies; its record and lease must stay in place, even with --force.\" \"$copy\""
+    }
+  ],
+  "beyond_audit": true
+}

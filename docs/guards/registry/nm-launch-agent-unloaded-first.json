@@ -1,0 +1,43 @@
+{
+  "id": "nm-launch-agent-unloaded-first",
+  "version": "1",
+  "owner": "bin/fm-teardown.sh",
+  "invariant": "Task-copy removal never proceeds while a no-mistakes launch agent is rooted in the copy, and never unloads or archives one no task record proves the task created.",
+  "layer": "runtime-block",
+  "source": "the task's current metadata, ownership/copy/process inventory, pending outcomes and lock-bound cleanup proofs; existing decision points: site:bin/fm-teardown.sh:811302f52a",
+  "trigger": "refuses removing a copy while a no-mistakes launchd agent, loaded or not, is rooted in it (no Firstmate record proves a task created one) or its root cannot be classified",
+  "decision": "deny",
+  "fail_direction": "closed",
+  "remedy": "Preserve the copy and launch-agent plist; have the agent's owner unload it (launchctl bootout) and move its plist aside, or move its root out of the copy, then retry bash bin/fm-teardown.sh <task> without force; never stop the shared daemon.",
+  "budget": 1,
+  "budget_reason": "One refused invocation before owner reconciliation; no per-family cross-invocation counter is currently implemented, so repeated invocations can refuse again. Do not turn that into an automatic retry loop.",
+  "telemetry": "Not instrumented under this family id; existing refusal diagnostics remain in the caller output. This registration adds no event emitter to state/guard-events.jsonl.",
+  "test": "tests/fm-teardown-docker.test.sh",
+  "tier": "B",
+  "harm": "reversible",
+  "proxy": false,
+  "proxy_reason": "",
+  "precheck_gap": "",
+  "exemptions": [],
+  "instrumented": false,
+  "status": "active",
+  "sites": [
+    {
+      "file": "bin/fm-teardown.sh",
+      "match": "echo \"REFUSED: cannot classify the worktree holding no-mistakes launch agent $label's root $canon_root; preserving the launch agent and task $ID.\" >&2"
+    },
+    {
+      "file": "bin/fm-teardown.sh",
+      "match": "echo \"REFUSED: cannot establish nested worktree ownership under $canon_wt; preserving the launch agents and task $ID.\" >&2"
+    },
+    {
+      "file": "bin/fm-teardown.sh",
+      "match": "echo \"REFUSED: no-mistakes launch agent $label ($plist) has its daemon root $root inside $ID's copy, but no record of $ID proves the task created it, so teardown neither unloads nor archives it and keeps the copy. If it is this task's private agent, stop it yourself (launchctl bootout gui/$uid/$label, then move $plist aside) and rerun teardown; if it is another owner's service, leave it and move its root out of the copy first.\" >&2"
+    },
+    {
+      "file": "bin/fm-teardown.sh",
+      "match": "echo \"REFUSED: no-mistakes launch agent plist $plist is a symbolic link to $(readlink \"$plist\" 2>/dev/null || printf '<unreadable>') whose target cannot be read or parsed, so whether its agent is rooted in $ID's copy cannot be decided; teardown neither unloads nor archives it and keeps the copy. Repair or remove the link $plist, then rerun teardown.\" >&2"
+    }
+  ],
+  "beyond_audit": true
+}

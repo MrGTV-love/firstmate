@@ -1,0 +1,60 @@
+{
+  "decision": "deny",
+  "fail_direction": "closed",
+  "proxy": false,
+  "proxy_reason": "",
+  "precheck_gap": "",
+  "exemptions": [],
+  "instrumented": true,
+  "status": "active",
+  "telemetry": "state/guard-events.jsonl",
+  "version": "1",
+  "id": "turnend-supervision-block",
+  "owner": "bin/fm-turnend-guard.sh",
+  "sites": [
+    {
+      "file": "bin/fm-turnend-guard.sh",
+      "match": "fm-guard-event.sh\" turnend-supervision-block"
+    },
+    {
+      "file": "bin/fm-turnend-guard.sh",
+      "match": "guard_event deny --source-ok \"$source_ok\""
+    },
+    {
+      "file": "bin/fm-turnend-guard.sh",
+      "match": "block_stop",
+      "key": "site:bin/fm-turnend-guard.sh:42636292f3",
+      "count": 1
+    },
+    {
+      "file": "bin/fm-turnend-guard.sh",
+      "match": "exit 2",
+      "key": "site:bin/fm-turnend-guard.sh:f05ba9904f",
+      "within": "block_stop",
+      "count": 1
+    },
+    {
+      "file": "bin/fm-turnend-guard.sh",
+      "match": "--cleared-by budget-unavailable"
+    },
+    {
+      "file": "bin/fm-turnend-guard.sh",
+      "match": "--cleared-by budget-exhausted"
+    },
+    {
+      "file": "bin/fm-turnend-guard.sh",
+      "match": "[ \"$COUNT\" -gt \"$BLOCK_BUDGET\" ] || block_stop"
+    }
+  ],
+  "invariant": "on the Claude Stop-hook path, a primary without live supervision receives at most three charged blocks per failure episode, then an attended failure diagnostic, and a budget that cannot be locked or written never blocks: it allows with one repair warning and a reasoned warn event; other harnesses keep their per-turn loop suppression and have no per-episode budget; live supervision never blocks on episode bookkeeping",
+  "layer": "runtime-block",
+  "source": "supervision need, state/.last-watcher-beat age, identity-matched state/.watch.lock owner or away/quiet daemon",
+  "trigger": "a task, source, check, relay poll, or queued wake needs supervision and fm_supervision_liveness proves no live owner",
+  "remedy": "bin/fm-supervision-instructions.sh --repair-line (renders this home's arm command: claude bin/fm-claude-stop-autoarm.sh, codex bin/fm-watch-checkpoint.sh --seconds <n>, grok <grok_arm>, pi/omp in-editor arm tool)",
+  "budget": 3,
+  "test": "tests/fm-turnend-guard.test.sh",
+  "tier": "B",
+  "harm": "irreversible",
+  "layer_note": "Stop and turn-end hosts; the shared predicate lives in bin/fm-supervision-liveness-lib.sh",
+  "remedy_verified": "fixture"
+}

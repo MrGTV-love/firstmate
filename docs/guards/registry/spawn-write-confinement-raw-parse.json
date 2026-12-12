@@ -1,0 +1,113 @@
+{
+  "id": "spawn-write-confinement-raw-parse",
+  "version": "1",
+  "owner": "bin/fm-raw-launch.py",
+  "invariant": "Confinement admission never evaluates raw shell text whose program and options cannot be read statically.",
+  "layer": "runtime-block",
+  "source": "the raw launch command's token and shell-syntax structure without evaluation; existing decision points: site:bin/fm-raw-launch.py:649057e8da",
+  "trigger": "[enforces registered spawn-write-confinement, fail-closed parse] raw launch text it cannot read without evaluating: command/process/backtick substitution, $'..', zsh forced-glob forms, unterminated quotes/escapes/heredocs, here-strings, grouping/array, case, control structures, expanded program word or shell -c text",
+  "decision": "deny",
+  "fail_direction": "closed",
+  "remedy": "Replace dynamic shell text with a literal supported launch or the canonical adapter, then retry bash bin/fm-spawn.sh <task> <project> --harness <harness> --mode <mode> --yolo <on-or-off>.",
+  "budget": 1,
+  "budget_reason": "One refused invocation before owner reconciliation; no per-family cross-invocation counter is currently implemented, so repeated invocations can refuse again. Do not turn that into an automatic retry loop.",
+  "telemetry": "Not instrumented under this family id; existing refusal diagnostics remain in the caller output. This registration adds no event emitter to state/guard-events.jsonl.",
+  "test": "tests/fm-write-confinement.test.sh",
+  "tier": "C",
+  "harm": "irreversible",
+  "proxy": false,
+  "proxy_reason": "",
+  "precheck_gap": "",
+  "exemptions": [],
+  "instrumented": false,
+  "status": "active",
+  "sites": [
+    {
+      "file": "bin/fm-raw-launch.py",
+      "match": "refuse(\"backtick command substitution in double quote\")"
+    },
+    {
+      "file": "bin/fm-raw-launch.py",
+      "match": "refuse(\"backtick command substitution\")"
+    },
+    {
+      "file": "bin/fm-raw-launch.py",
+      "match": "refuse(\"case control operator\")"
+    },
+    {
+      "file": "bin/fm-raw-launch.py",
+      "match": "refuse(\"command substitution in double quote\")"
+    },
+    {
+      "file": "bin/fm-raw-launch.py",
+      "match": "refuse(\"command substitution in here-document\")"
+    },
+    {
+      "file": "bin/fm-raw-launch.py",
+      "match": "refuse(\"command substitution\")"
+    },
+    {
+      "file": "bin/fm-raw-launch.py",
+      "match": "refuse(\"dollar-quoted string\")"
+    },
+    {
+      "file": "bin/fm-raw-launch.py",
+      "match": "refuse(\"expanded here-document delimiter\")"
+    },
+    {
+      "file": "bin/fm-raw-launch.py",
+      "match": "refuse(\"expanded program word, wrapper argument or shell -c text\")"
+    },
+    {
+      "file": "bin/fm-raw-launch.py",
+      "match": "refuse(\"here-string\")"
+    },
+    {
+      "file": "bin/fm-raw-launch.py",
+      "match": "refuse(\"line continuation in here-document delimiter\")"
+    },
+    {
+      "file": "bin/fm-raw-launch.py",
+      "match": "refuse(\"line continuation in here-document\")"
+    },
+    {
+      "file": "bin/fm-raw-launch.py",
+      "match": "refuse(\"missing redirection operand\")"
+    },
+    {
+      "file": "bin/fm-raw-launch.py",
+      "match": "refuse(\"process substitution\")"
+    },
+    {
+      "file": "bin/fm-raw-launch.py",
+      "match": "refuse(\"shell control structure\")"
+    },
+    {
+      "file": "bin/fm-raw-launch.py",
+      "match": "refuse(\"shell grouping or array syntax\")"
+    },
+    {
+      "file": "bin/fm-raw-launch.py",
+      "match": "refuse(\"unterminated double quote\")"
+    },
+    {
+      "file": "bin/fm-raw-launch.py",
+      "match": "refuse(\"unterminated escape\")"
+    },
+    {
+      "file": "bin/fm-raw-launch.py",
+      "match": "refuse(\"unterminated here-document\")",
+      "count": 2
+    },
+    {
+      "file": "bin/fm-raw-launch.py",
+      "match": "refuse(\"unterminated single quote\")"
+    },
+    {
+      "file": "bin/fm-raw-launch.py",
+      "match": "refuse(PARAMETER_FLAGS_REFUSAL)",
+      "count": 4
+    }
+  ],
+  "beyond_audit": true
+}

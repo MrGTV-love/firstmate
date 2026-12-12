@@ -1,0 +1,59 @@
+{
+  "id": "spawn-fresh-base",
+  "version": "1",
+  "owner": "bin/fm-spawn.sh",
+  "invariant": "A pooled worker starts only from the proven current selected base.",
+  "layer": "runtime-block",
+  "source": "the fetched origin default or named base ref, resolved SHA and final pooled-copy HEAD; existing decision points: site:bin/fm-spawn.sh:7e39eaec88",
+  "trigger": "launching from a pooled worktree whose base cannot be fetched/resolved/moved to origin's current default (or named) branch, or ends at a different commit",
+  "decision": "deny",
+  "fail_direction": "closed",
+  "remedy": "Preserve the task's current copy and endpoint; repair the named prerequisite with its owner, then retry bash bin/fm-spawn.sh <task> <project> --mode <mode> --yolo <on-or-off> without forcing or discarding work.",
+  "budget": 1,
+  "budget_reason": "One refused invocation before owner reconciliation; no per-family cross-invocation counter is currently implemented, so repeated invocations can refuse again. Do not turn that into an automatic retry loop.",
+  "telemetry": "Not instrumented under this family id; existing refusal diagnostics remain in the caller output. This registration adds no event emitter to state/guard-events.jsonl.",
+  "test": "tests/fm-spawn-pool-base-freshen.test.sh",
+  "tier": "B",
+  "harm": "reversible",
+  "proxy": false,
+  "proxy_reason": "",
+  "precheck_gap": "",
+  "exemptions": [],
+  "instrumented": false,
+  "status": "active",
+  "sites": [
+    {
+      "file": "bin/fm-spawn.sh",
+      "match": "echo \"error: $SPAWN_BASE_ERROR for project '$PROJ_ABS'; refusing to launch from a potentially stale base (no copy was acquired)\" >&2"
+    },
+    {
+      "file": "bin/fm-spawn-lease-lib.sh",
+      "match": "echo \"error: $SPAWN_BASE_ERROR for project '$PROJ_ABS'; refusing to lease from a potentially stale base (no copy was acquired)\" >&2"
+    },
+    {
+      "file": "bin/fm-spawn.sh",
+      "match": "fm_slot_skip \"$worktree\" unknown_base \"$SPAWN_BASE_ERROR for pooled worktree '$worktree'; refusing to launch from a potentially stale base\""
+    },
+    {
+      "file": "bin/fm-spawn.sh",
+      "match": "fm_slot_skip \"$worktree\" unknown_base \"could not fetch 'origin/$default' for pooled worktree '$worktree'; refusing to launch from a potentially stale base\""
+    },
+    {
+      "file": "bin/fm-spawn.sh",
+      "match": "fm_slot_skip \"$worktree\" unknown_base \"could not fetch origin for pooled worktree '$worktree'; refusing to launch from a potentially stale base\""
+    },
+    {
+      "file": "bin/fm-spawn.sh",
+      "match": "echo \"error: could not move pooled worktree '$worktree' to '$SPAWN_MOVE_TARGET'; refusing to launch\" >&2"
+    },
+    {
+      "file": "bin/fm-spawn.sh",
+      "match": "fm_slot_skip \"$worktree\" unknown_base \"could not resolve origin's current default branch for pooled worktree '$worktree'; refusing to launch from a potentially stale base\""
+    },
+    {
+      "file": "bin/fm-spawn.sh",
+      "match": "echo \"error: pooled worktree '$worktree' is at '${actual:-unknown}', not current '$SPAWN_MOVE_TARGET' ('$SPAWN_MOVE_EXPECTED'); refusing to launch\" >&2"
+    }
+  ],
+  "beyond_audit": true
+}

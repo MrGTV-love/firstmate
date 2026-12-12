@@ -1,0 +1,31 @@
+{
+  "id": "trust-import-consent",
+  "version": "1",
+  "owner": "bin/fm-claude-trust.sh",
+  "invariant": "Trust registration never reverses a recorded refusal of external imports.",
+  "layer": "runtime-block",
+  "source": "the project settings flags hasClaudeMdExternalIncludesApproved and hasClaudeMdExternalIncludesWarningShown; existing decision points: site:bin/fm-claude-trust.sh:661b00ddc5",
+  "trigger": "overriding a project entry that already declined external CLAUDE.md imports",
+  "decision": "deny",
+  "fail_direction": "closed",
+  "remedy": "Have the operator preserve the settings file, remove only the two recorded external-import consent flags from the named project entry and approve the imports dialog interactively once; then retry bash bin/fm-claude-trust.sh <worktree> <project>.",
+  "budget": 1,
+  "budget_reason": "One refused invocation before owner reconciliation; no per-family cross-invocation counter is currently implemented, so repeated invocations can refuse again. Do not turn that into an automatic retry loop.",
+  "telemetry": "Not instrumented under this family id; existing refusal diagnostics remain in the caller output. This registration adds no event emitter to state/guard-events.jsonl.",
+  "test": "tests/fm-claude-trust.test.sh",
+  "tier": "C",
+  "harm": "reversible",
+  "proxy": false,
+  "proxy_reason": "",
+  "precheck_gap": "",
+  "exemptions": [],
+  "instrumented": false,
+  "status": "active",
+  "sites": [
+    {
+      "file": "bin/fm-claude-trust.sh",
+      "match": "`project entry for ${project} in ${store} already declined external CLAUDE.md imports; refusing to override that consent. To recover, remove hasClaudeMdExternalIncludesApproved and hasClaudeMdExternalIncludesWarningShown from that project entry and approve the imports dialog interactively once`,"
+    }
+  ],
+  "beyond_audit": true
+}

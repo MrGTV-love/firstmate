@@ -1,0 +1,34 @@
+{
+  "decision": "deny",
+  "fail_direction": "closed",
+  "proxy": false,
+  "proxy_reason": "",
+  "precheck_gap": "",
+  "exemptions": [],
+  "instrumented": true,
+  "status": "active",
+  "telemetry": "state/guard-events.jsonl",
+  "version": "1",
+  "id": "spawn-worktree-isolation",
+  "owner": "bin/fm-spawn.sh",
+  "sites": [
+    {
+      "file": "bin/fm-spawn.sh",
+      "match": "spawn-worktree-isolation deny"
+    },
+    {
+      "file": "bin/fm-spawn.sh",
+      "match": "echo \"error: $source did not yield an isolated worktree (resolved '$WT'; worktree root '${FM_TASK_COPY_TOP:-none}'; spawning project '$PROJ_ABS'); refusing to launch to avoid tangling the primary checkout. Inspect target $inspect_target\" >&2"
+    }
+  ],
+  "invariant": "a worker launch never targets the primary checkout",
+  "layer": "runtime-block",
+  "source": "git topology: worktree root, git dir, common dir, and the project clone",
+  "trigger": "the resolved launch target resolves to the primary checkout of the project",
+  "remedy": "bin/fm-spawn.sh <task> <project-clone> --mode <mode> --yolo <on|off> (a fresh spawn allocates its isolated copy through the treehouse lease; use bin/fm-control.sh <task> reassociate --worktree <replacement-copy> for an existing task)",
+  "budget": 1,
+  "test": "tests/fm-spawn-acquisition-cleanup.test.sh",
+  "tier": "C",
+  "harm": "irreversible",
+  "remedy_verified": "fixture"
+}

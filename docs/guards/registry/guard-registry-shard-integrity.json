@@ -1,0 +1,40 @@
+{
+  "id": "guard-registry-shard-integrity",
+  "version": "1",
+  "owner": "bin/fm_guard_registry.py",
+  "emitters": [
+    "bin/fm_guard_registry.py",
+    "bin/fm-guard-lint.sh",
+    "bin/fm-guard-sites.py",
+    "bin/fm-guard-metrics.sh",
+    "bin/fm-guard-refcheck.sh",
+    "bin/fm-guard-readiness.py"
+  ],
+  "invariant": "Sharded guard registry loaders fail closed across filesystem or Git trees whenever directory, metadata, or shard entries are missing, symlinked, split-brain, mismatched, duplicate, or malformed.",
+  "layer": "machine-check",
+  "source": "docs/guards/registry/_meta.json, docs/guards/registry/<id>.json, legacy docs/guards/registry.json",
+  "trigger": "Filesystem or Git-tree load detects absent metadata, forbidden _meta keys, stem-to-id mismatch, duplicate or case-colliding id, symlink, split-brain coexistence, empty directory, unreadable permissions, or non-RFC8259 JSON",
+  "decision": "deny",
+  "fail_direction": "closed",
+  "remedy": "Run python3 bin/fm_guard_registry.py dump --root . && bin/fm-guard-lint.sh --mode enforce to diagnose and repair broken docs/guards/registry/ shards.",
+  "budget": 1,
+  "budget_reason": "Deterministic fail-closed loader refusal on every corrupt, symlinked, mismatched, empty, or split-brain guard shard invocation.",
+  "telemetry": "Typed RegistryError stderr code plus bin/fm-guard-lint.sh guard-lint-touched-registry event log.",
+  "test": "tests/fm-guard-registry-sharding.test.sh",
+  "tier": "A",
+  "harm": "irreversible",
+  "proxy": false,
+  "proxy_reason": "",
+  "precheck_gap": "",
+  "exemptions": [],
+  "instrumented": false,
+  "beyond_audit": true,
+  "status": "active",
+  "sites": [
+    {
+      "file": "bin/fm_guard_registry.py",
+      "match": "if not (_is_strict_guard_entry(entry) or (isinstance(dec, str) and dec.strip().lower() in (\"deny\", \"refuse\", \"block\"))):",
+      "count": 1
+    }
+  ]
+}

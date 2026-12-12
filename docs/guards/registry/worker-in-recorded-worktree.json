@@ -1,0 +1,47 @@
+{
+  "id": "worker-in-recorded-worktree",
+  "version": "1",
+  "owner": "bin/fm-spawn.sh",
+  "invariant": "A worker starts only after its endpoint is proven to be in the recorded task copy.",
+  "layer": "runtime-block",
+  "source": "the backend endpoint cwd compared with the canonical recorded worktree after the launch cd; existing decision points: site:bin/fm-spawn.sh:8ba0d5538a",
+  "trigger": "launching/relaunching when the endpoint cannot be cd'd into, or its cwd is not, the task's recorded worktree",
+  "decision": "deny",
+  "fail_direction": "closed",
+  "remedy": "Preserve the task's current copy and endpoint; repair the named prerequisite with its owner, then retry bash bin/fm-spawn.sh <task> <project> --mode <mode> --yolo <on-or-off> without forcing or discarding work.",
+  "budget": 1,
+  "budget_reason": "One refused invocation before owner reconciliation; no per-family cross-invocation counter is currently implemented, so repeated invocations can refuse again. Do not turn that into an automatic retry loop.",
+  "telemetry": "Not instrumented under this family id; existing refusal diagnostics remain in the caller output. This registration adds no event emitter to state/guard-events.jsonl.",
+  "test": "tests/fm-spawn-worktree-settle.test.sh",
+  "tier": "B",
+  "harm": "irreversible",
+  "proxy": false,
+  "proxy_reason": "",
+  "precheck_gap": "",
+  "exemptions": [],
+  "instrumented": false,
+  "status": "active",
+  "sites": [
+    {
+      "file": "bin/fm-spawn.sh",
+      "match": "echo \"error: task $ID's endpoint could not be moved into its recorded worktree '$WT'; refusing to launch outside the copy holding its work\" >&2"
+    },
+    {
+      "file": "bin/fm-spawn.sh",
+      "match": "echo \"error: task $ID's endpoint is in '${relaunch_seen:-unknown}' and could not be told to return to its recorded worktree '$WT'; refusing to relaunch an agent outside the copy holding its work\" >&2"
+    },
+    {
+      "file": "bin/fm-spawn.sh",
+      "match": "echo \"error: task $ID's endpoint is in '${relaunch_seen:-unknown}' and did not return to its recorded worktree '$WT' when told to; refusing to relaunch an agent outside the copy holding its work\" >&2"
+    },
+    {
+      "file": "bin/fm-spawn.sh",
+      "match": "echo \"error: task $ID's endpoint is in '${relaunch_seen:-unknown}', not its recorded worktree '$WT'; refusing to relaunch an agent outside the copy holding its work\" >&2"
+    },
+    {
+      "file": "bin/fm-spawn.sh",
+      "match": "echo \"error: task $ID's worker started in '${seen:-unknown}', not its recorded worktree '$WT'; refusing to continue outside the copy holding its work\" >&2"
+    }
+  ],
+  "beyond_audit": true
+}

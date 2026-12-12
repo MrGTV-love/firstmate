@@ -1,0 +1,10 @@
+{
+  "schema": "fm-mandatory-triggers.v1",
+  "id": "quota-array-dispatch",
+  "pattern": "\\b(quota-axi|spendPriority)\\b",
+  "flags": "i",
+  "skills": [
+    "quota-axi",
+    "quota-array-dispatch"
+  ]
+}

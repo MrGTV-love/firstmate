@@ -1,0 +1,62 @@
+{
+  "decision": "deny",
+  "fail_direction": "closed",
+  "proxy": false,
+  "proxy_reason": "",
+  "precheck_gap": "",
+  "exemptions": [],
+  "instrumented": false,
+  "status": "active",
+  "telemetry": "state/guard-events.jsonl",
+  "version": "1",
+  "id": "slack-command-refusal-line",
+  "owner": "bin/fm_slack_watch.py",
+  "sites": [
+    {
+      "file": "bin/fm_slack_watch.py",
+      "match": "out.diagnostic('err', 'slack: refused: ' + reason)",
+      "count": 1
+    },
+    {
+      "file": "bin/fm_slack_watch.py",
+      "match": "out.diagnostic('out', 'slack: refused: ' + reason)",
+      "count": 1
+    },
+    {
+      "file": "bin/fm_slack_watch.py",
+      "match": "out.diagnostic('err', 'slack: refused: ' + name)",
+      "count": 1
+    },
+    {
+      "file": "bin/fm_slack_watch.py",
+      "match": "out.diagnostic(refusals, 'slack: refused: local_runtime_error' if action == 'arm'",
+      "count": 1
+    },
+    {
+      "file": "bin/fm_slack_watch.py",
+      "match": "watch.out.diagnostic('err', 'slack: refused: ' + str(error))",
+      "count": 1
+    },
+    {
+      "file": "bin/fm_slack_watch.py",
+      "match": "out.diagnostic('err', 'slack: refused: check_registration_failed')",
+      "count": 1
+    },
+    {
+      "file": "bin/fm_slack_watch.py",
+      "match": "out.diagnostic('out', 'slack: refused: check_unregistration_failed')",
+      "count": 1
+    }
+  ],
+  "invariant": "a Slack plane command that cannot proceed prints one slack: refused: line through the run's one writer, with no plane secret value in it, and starts no work",
+  "layer": "runtime-block",
+  "source": "the plane settings (mode() in bin/fm_slack_watch.py), the check registration scripts and the local state, compared with what a command needs",
+  "trigger": "arm or retarget with the plane unconfigured or misconfigured (the allowlist, the owner id or the per-poll cap), a poll or mirror in the same refused state, a failure of the check registration or unregistration, or an unexpected local error",
+  "remedy": "run bin/fm-slack-check.sh arm after fixing the setting the refusal names; a refusal changes nothing and is safe to repeat",
+  "budget": 1,
+  "test": "tests/fm_slack_watch_test.py",
+  "tier": "C",
+  "harm": "reversible",
+  "layer_note": "added by Main 3266 (the outcome review of b86f8e55e, F1): deny without a guard event: the refusal text goes through Out.diagnostic, which shows every plane value in it as [redacted] and prints a line only while the complete stream holds none; test_every_stream_write_of_every_command_goes_through_the_one_writer in tests/fm_slack_watch_test.py proves it",
+  "beyond_audit": true
+}

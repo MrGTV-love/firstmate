@@ -1,0 +1,35 @@
+{
+  "id": "spawn-stale-model",
+  "version": "1",
+  "owner": "bin/fm-control.sh",
+  "invariant": "Worker admission honors the freshness verdict except for an already admitted or explicitly pinned model.",
+  "layer": "runtime-block",
+  "source": "the selected harness/model, fm-model-freshness verdict, exact captain-model-pin and prior relaunch admission; existing decision points: site:bin/fm-control.sh:46074a8394, site:bin/fm-spawn.sh:51ed3a0ea1",
+  "trigger": "relaunch onto a model a newer same-family same-tier model has superseded, unless --captain-model-pin names it / launching a model the freshness check marks stale, unless captain-pinned (--captain-model-pin exact match) or a relaunch of the model already admitted",
+  "decision": "deny",
+  "fail_direction": "closed",
+  "remedy": "Choose the newer same-tier model named by the freshness verdict and retry bash bin/fm-spawn.sh <task> <project> --model <new-model> --mode <mode> --yolo <on-or-off>; an older model requires the existing exact captain-model-pin authority.",
+  "budget": 1,
+  "budget_reason": "One refused invocation before owner reconciliation; no per-family cross-invocation counter is currently implemented, so repeated invocations can refuse again. Do not turn that into an automatic retry loop.",
+  "telemetry": "Not instrumented under this family id; existing refusal diagnostics remain in the caller output. This registration adds no event emitter to state/guard-events.jsonl.",
+  "test": "tests/fm-spawn-model-pin.test.sh",
+  "tier": "B",
+  "harm": "reversible",
+  "proxy": false,
+  "proxy_reason": "",
+  "precheck_gap": "",
+  "exemptions": [],
+  "instrumented": false,
+  "status": "active",
+  "sites": [
+    {
+      "file": "bin/fm-control.sh",
+      "match": "die \"refusing to relaunch $ID onto a stale model - $stale; the running agent was not stopped (relaunch onto the newer model, or pass --captain-model-pin $TARGET_MODEL only when the captain explicitly asked for $TARGET_MODEL)\""
+    },
+    {
+      "file": "bin/fm-spawn.sh",
+      "match": "echo \"error: refusing to launch a stale model - $MODEL_STALE\" >&2"
+    }
+  ],
+  "beyond_audit": true
+}

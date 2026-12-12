@@ -1,0 +1,128 @@
+{
+  "id": "safe-rm-rf-target",
+  "version": "1",
+  "owner": "bin/fm-teardown.sh",
+  "invariant": "Recursive home cleanup never removes a protected or unproved target.",
+  "layer": "runtime-block",
+  "source": "canonical target, active-home/repository ancestry, seed marker/id, child-home bindings and contained operational directories; existing decision points: site:bin/fm-home-seed.sh:fbd56b0cbc, site:bin/fm-teardown.sh:486651be15",
+  "trigger": "seed rollback (rm -rf / treehouse return --force) of a target that is /, the active home, the repo, an ancestor or descendant of either, or a created project outside the secondmate projects dir / rm -rf refuses a target that is empty, /, the active home, the firstmate repo, an ancestor or descendant of either, a non-seeded or wrong-id secondmate home, a home containing a registered child home, a home whose data/state/config/projects resolve outside it, or a child worktree not registered for its project",
+  "decision": "deny",
+  "fail_direction": "closed",
+  "remedy": "Preserve the task and its records; have the owner satisfy the named custody or completion prerequisite, then retry FM_HOME=<home> bash bin/fm-teardown.sh <task> without force.",
+  "budget": 1,
+  "budget_reason": "One refused invocation before owner reconciliation; no per-family cross-invocation counter is currently implemented, so repeated invocations can refuse again. Do not turn that into an automatic retry loop.",
+  "telemetry": "Not instrumented under this family id; existing refusal diagnostics remain in the caller output. This registration adds no event emitter to state/guard-events.jsonl.",
+  "test": "tests/fm-secondmate-safety.test.sh",
+  "tier": "B",
+  "harm": "irreversible",
+  "proxy": false,
+  "proxy_reason": "",
+  "precheck_gap": "",
+  "exemptions": [],
+  "instrumented": false,
+  "status": "active",
+  "sites": [
+    {
+      "file": "bin/fm-home-seed.sh",
+      "match": "[ \"$target\" != \"/\" ] || { echo \"REFUSED: unsafe $label rollback target $target\" >&2; return 1; }"
+    },
+    {
+      "file": "bin/fm-home-seed.sh",
+      "match": "echo \"REFUSED: unsafe $label rollback target $target is an ancestor of the active firstmate home\" >&2"
+    },
+    {
+      "file": "bin/fm-home-seed.sh",
+      "match": "echo \"REFUSED: unsafe $label rollback target $target is an ancestor of the firstmate repo\" >&2"
+    },
+    {
+      "file": "bin/fm-home-seed.sh",
+      "match": "echo \"REFUSED: unsafe $label rollback target $target is inside the active firstmate home\" >&2"
+    },
+    {
+      "file": "bin/fm-home-seed.sh",
+      "match": "echo \"REFUSED: unsafe $label rollback target $target is inside the firstmate repo\" >&2"
+    },
+    {
+      "file": "bin/fm-home-seed.sh",
+      "match": "echo \"REFUSED: unsafe $label rollback target $target is the active firstmate home\" >&2"
+    },
+    {
+      "file": "bin/fm-home-seed.sh",
+      "match": "echo \"REFUSED: unsafe $label rollback target $target is the firstmate repo\" >&2"
+    },
+    {
+      "file": "bin/fm-home-seed.sh",
+      "match": "echo \"REFUSED: unsafe created project rollback target $target has projects directory outside the secondmate home\" >&2"
+    },
+    {
+      "file": "bin/fm-home-seed.sh",
+      "match": "echo \"REFUSED: unsafe created project rollback target $target is outside the secondmate projects directory\" >&2"
+    },
+    {
+      "file": "bin/fm-teardown.sh",
+      "match": "''|/) echo \"REFUSED: unsafe $label removal target $target\" >&2; return 1 ;;"
+    },
+    {
+      "file": "bin/fm-teardown.sh",
+      "match": "echo \"REFUSED: unsafe $label $name directory $dir resolves outside the secondmate home\" >&2",
+      "count": 2
+    },
+    {
+      "file": "bin/fm-teardown.sh",
+      "match": "echo \"REFUSED: unsafe $label $name path $dir is not a directory\" >&2"
+    },
+    {
+      "file": "bin/fm-teardown.sh",
+      "match": "echo \"REFUSED: unsafe $label removal target $home contains registered secondmate home $child_home for $child_id\" >&2"
+    },
+    {
+      "file": "bin/fm-teardown.sh",
+      "match": "echo \"REFUSED: unsafe $label removal target $home contains registered secondmate home; $SECONDMATE_REGISTRY_ERROR\" >&2"
+    },
+    {
+      "file": "bin/fm-teardown.sh",
+      "match": "echo \"REFUSED: unsafe $label removal target $home is marked for secondmate ${marker_id:-unknown}, expected $expected_id\" >&2"
+    },
+    {
+      "file": "bin/fm-teardown.sh",
+      "match": "echo \"REFUSED: unsafe $label removal target $home is not a seeded secondmate home\" >&2"
+    },
+    {
+      "file": "bin/fm-teardown.sh",
+      "match": "echo \"REFUSED: unsafe $label removal target $target is an ancestor of the active firstmate home\" >&2"
+    },
+    {
+      "file": "bin/fm-teardown.sh",
+      "match": "echo \"REFUSED: unsafe $label removal target $target is an ancestor of the firstmate repo\" >&2"
+    },
+    {
+      "file": "bin/fm-teardown.sh",
+      "match": "echo \"REFUSED: unsafe $label removal target $target is inside the active firstmate home\" >&2"
+    },
+    {
+      "file": "bin/fm-teardown.sh",
+      "match": "echo \"REFUSED: unsafe $label removal target $target is inside the firstmate repo\" >&2"
+    },
+    {
+      "file": "bin/fm-teardown.sh",
+      "match": "echo \"REFUSED: unsafe $label removal target $target is the active firstmate home\" >&2"
+    },
+    {
+      "file": "bin/fm-teardown.sh",
+      "match": "echo \"REFUSED: unsafe $label removal target $target is the firstmate repo\" >&2"
+    },
+    {
+      "file": "bin/fm-teardown.sh",
+      "match": "echo \"REFUSED: unsafe child worktree removal target $target is inside the active firstmate home\" >&2"
+    },
+    {
+      "file": "bin/fm-teardown.sh",
+      "match": "echo \"REFUSED: unsafe child worktree removal target $target is inside the firstmate repo\" >&2"
+    },
+    {
+      "file": "bin/fm-teardown.sh",
+      "match": "echo \"REFUSED: unsafe child worktree removal target $target is not a git worktree for ${project:-the recorded project}\" >&2"
+    }
+  ],
+  "beyond_audit": true
+}

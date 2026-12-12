@@ -1,0 +1,36 @@
+{
+  "id": "secondmate-home-not-active-home",
+  "version": "1",
+  "owner": "bin/fm-home-seed.sh",
+  "invariant": "Secondmate seeding never overwrites the active home or repository tree.",
+  "layer": "runtime-block",
+  "source": "canonical active-home/repository/target paths, existing project inventory and whether this seed created each project clone; existing decision points: site:bin/fm-home-seed.sh:e464d318a5",
+  "trigger": "seeding/verifying a secondmate home that is /, the active firstmate home, the firstmate repo, or inside either (refuse_active_home_path)",
+  "decision": "deny",
+  "fail_direction": "closed",
+  "remedy": "Choose a distinct unpopulated home consistent with the charter, preserve existing clones, then retry FM_HOME=<parent-home> bash bin/fm-home-seed.sh <secondmate> <new-home> <project>.",
+  "budget": 1,
+  "budget_reason": "One refused invocation before owner reconciliation; no per-family cross-invocation counter is currently implemented, so repeated invocations can refuse again. Do not turn that into an automatic retry loop.",
+  "telemetry": "Not instrumented under this family id; existing refusal diagnostics remain in the caller output. This registration adds no event emitter to state/guard-events.jsonl.",
+  "test": "tests/fm-secondmate-safety.test.sh",
+  "tier": "B",
+  "harm": "irreversible",
+  "proxy": false,
+  "proxy_reason": "",
+  "precheck_gap": "",
+  "exemptions": [],
+  "instrumented": false,
+  "status": "active",
+  "sites": [
+    {
+      "file": "bin/fm-home-seed.sh",
+      "match": "refuse_active_home_path \"$home\" || return 1",
+      "count": 2
+    },
+    {
+      "file": "bin/fm-home-seed.sh",
+      "match": "refuse_active_home_path \"$requested_abs\" || return 1"
+    }
+  ],
+  "beyond_audit": true
+}

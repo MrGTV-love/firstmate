@@ -1,0 +1,37 @@
+{
+  "decision": "deny",
+  "fail_direction": "closed",
+  "proxy": false,
+  "proxy_reason": "",
+  "precheck_gap": "",
+  "exemptions": [],
+  "instrumented": false,
+  "status": "active",
+  "telemetry": "state/guard-events.jsonl",
+  "version": "1",
+  "id": "spawn-local-source-selection",
+  "owner": "bin/fm-spawn.sh",
+  "sites": [
+    {
+      "file": "bin/fm-spawn.sh",
+      "match": "local-only source selection refused",
+      "count": 2
+    },
+    {
+      "file": "bin/fm-spawn.sh",
+      "match": "refusing the stale source plan",
+      "count": 3
+    }
+  ],
+  "invariant": "a local-only spawn never starts from a qualified local default that diverged, moved or became ambiguous since its source plan",
+  "layer": "runtime-block",
+  "source": "the fetched origin default SHA, the qualified named local default ref and SHA, and the source plan recorded in state/<task>.meta",
+  "trigger": "the local default diverges from the discovered remote default, is missing, ambiguous or symbolic, or no longer matches the recorded slot_source_ref and slot_base_sha",
+  "remedy": "reconcile the project's local default branch with git -C <project-clone> log, then bin/fm-spawn.sh <task> <project-clone> --mode local-only --yolo <on|off> --owned-path <tracked-path>",
+  "budget": 1,
+  "test": "tests/fm-spawn-pool-base-freshen.test.sh",
+  "tier": "C",
+  "harm": "irreversible",
+  "layer_note": "deny without a guard event: bin/fm-spawn.sh prints the refusal on stderr before any worker launch",
+  "beyond_audit": true
+}

@@ -1,0 +1,55 @@
+{
+  "id": "herdr-lab-ownership-tripwire",
+  "version": "1",
+  "owner": "bin/fm-herdr-lab.sh",
+  "invariant": "Herdr lab mutation requires its own unchanged fleet-state tripwire.",
+  "layer": "runtime-block",
+  "source": "the explicitly named lab session's default/running flags, owner tripwire, fleet-state snapshot and viewer ownership record; existing decision points: site:bin/fm-herdr-lab.sh:692565f6dd",
+  "trigger": "adopting, attaching to, stopping or tearing down a Herdr session this lab has no fleet-state tripwire record for (or creating one over an existing session/tripwire)",
+  "decision": "deny",
+  "fail_direction": "closed",
+  "remedy": "Preserve the session; reconcile the lab's recorded ownership and viewer state, then retry the original named operation through bash bin/fm-herdr-lab.sh; never substitute the default session.",
+  "budget": 1,
+  "budget_reason": "One refused invocation before owner reconciliation; no per-family cross-invocation counter is currently implemented, so repeated invocations can refuse again. Do not turn that into an automatic retry loop.",
+  "telemetry": "Not instrumented under this family id; existing refusal diagnostics remain in the caller output. This registration adds no event emitter to state/guard-events.jsonl.",
+  "test": "tests/fm-herdr-lab.test.sh",
+  "tier": "B",
+  "harm": "irreversible",
+  "proxy": false,
+  "proxy_reason": "",
+  "precheck_gap": "",
+  "exemptions": [],
+  "instrumented": false,
+  "status": "active",
+  "sites": [
+    {
+      "file": "bin/fm-herdr-lab.sh",
+      "match": "fm_herdr_lab_error \"missing fleet-state tripwire for '$name'; refusing destructive calls\""
+    },
+    {
+      "file": "bin/fm-herdr-lab.sh",
+      "match": "fm_herdr_lab_error \"missing fleet-state tripwire for '$name'; refusing stop\""
+    },
+    {
+      "file": "bin/fm-herdr-lab.sh",
+      "match": "fm_herdr_lab_error \"missing fleet-state tripwire for '$name'; refusing to attach a viewer to a session this lab does not own\""
+    },
+    {
+      "file": "bin/fm-herdr-lab.sh",
+      "match": "fm_herdr_lab_error \"missing fleet-state tripwire for '$name'; refusing unverified teardown\""
+    },
+    {
+      "file": "bin/fm-herdr-lab.sh",
+      "match": "fm_herdr_lab_error \"missing fleet-state tripwire for existing session '$name'; refusing to adopt it\""
+    },
+    {
+      "file": "bin/fm-herdr-lab.sh",
+      "match": "fm_herdr_lab_error \"session '$name' already exists; refusing to adopt or overwrite it\""
+    },
+    {
+      "file": "bin/fm-herdr-lab.sh",
+      "match": "fm_herdr_lab_error \"tripwire already exists for '$name'; refusing ambiguous ownership\""
+    }
+  ],
+  "beyond_audit": true
+}

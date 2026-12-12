@@ -1,0 +1,33 @@
+{
+  "decision": "deny",
+  "fail_direction": "closed",
+  "proxy": false,
+  "proxy_reason": "",
+  "precheck_gap": "",
+  "exemptions": [],
+  "instrumented": true,
+  "status": "active",
+  "telemetry": "state/guard-events.jsonl",
+  "version": "1",
+  "id": "jev-tool-coverage",
+  "owner": "bin/fm-jev-guard.ts",
+  "sites": [
+    {
+      "file": "bin/fm-jev-guard.ts",
+      "match": "branch: \"coverage\""
+    }
+  ],
+  "invariant": "a worker host tool with no row in the tool policy table never runs",
+  "layer": "runtime-block",
+  "source": "TOOL_POLICY in bin/fm-jev-egress.ts, keyed by the lower-cased host tool name",
+  "trigger": "toolPolicy(<tool>) finds no row for the called tool name, for example an MCP tool, a legacy MultiEdit or a newly added host tool",
+  "remedy": "report_issue and SendFeedback upload reports and must never receive a TOOL_POLICY row, so their refusal has no remedy; for every other <tool>, Firstmate adds a row to TOOL_POLICY in bin/fm-jev-egress.ts, classified by the tool's real effect, then runs bash tests/fm-jev-guard-audit.test.sh; the deny line names the tool and no call was made",
+  "budget": 1,
+  "test": "tests/fm-jev-guard-audit.test.sh",
+  "tier": "C",
+  "harm": "irreversible",
+  "remedy_verified": "fixture",
+  "fail_direction_note": "the table is compiled into the guard module; a runtime that cannot load it is denied in an active project scope and, per docs/configuration.md Jev guard, does not block in an inactive project scope",
+  "telemetry_note": "each allow and deny decision emits one event through bin/fm-guard-event.sh into state/guard-events.jsonl with the guard id, decision and elapsed time only, the task id with the worker actor and rule <tool-name>, so only a later allow of the same rule clears a deny; the content-free terminal row in state/jev-guard.jsonl remains the task audit",
+  "beyond_audit": true
+}

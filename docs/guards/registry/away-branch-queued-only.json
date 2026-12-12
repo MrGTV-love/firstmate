@@ -1,0 +1,32 @@
+{
+  "id": "away-branch-queued-only",
+  "version": "1",
+  "owner": "bin/fm-spawn.sh",
+  "invariant": "An away supervision branch dispatches only queued unblocked backlog work.",
+  "layer": "runtime-block",
+  "source": "FM_SUPERVISION_ACTOR and the exact backlog row state queued no no under the away posture; existing decision points: site:bin/fm-spawn.sh:77fdacf76a",
+  "trigger": "supervision-branch actor in away posture spawning a task with no 'queued no no' backlog item",
+  "decision": "deny",
+  "fail_direction": "closed",
+  "remedy": "Preserve the task's current copy and endpoint; repair the named prerequisite with its owner, then retry bash bin/fm-spawn.sh <task> <project> --mode <mode> --yolo <on-or-off> without forcing or discarding work.",
+  "budget": 1,
+  "budget_reason": "One refused invocation before owner reconciliation; no per-family cross-invocation counter is currently implemented, so repeated invocations can refuse again. Do not turn that into an automatic retry loop.",
+  "telemetry": "Not instrumented under this family id; existing refusal diagnostics remain in the caller output. This registration adds no event emitter to state/guard-events.jsonl.",
+  "test": "tests/fm-branch-supervision.test.sh",
+  "tier": "B",
+  "harm": "reversible",
+  "proxy": false,
+  "proxy_reason": "",
+  "precheck_gap": "",
+  "exemptions": [],
+  "instrumented": false,
+  "status": "active",
+  "sites": [
+    {
+      "file": "bin/fm-spawn.sh",
+      "match": "echo \"error: spawn refused - the supervision branch under the away-posture record may dispatch only queued unblocked work (already queued, or filed by the branch from the captain's away words); task $ID has no dispatchable backlog item in this home\" >&2",
+      "count": 2
+    }
+  ],
+  "beyond_audit": true
+}

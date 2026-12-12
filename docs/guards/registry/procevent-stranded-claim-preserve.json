@@ -1,0 +1,31 @@
+{
+  "id": "procevent-stranded-claim-preserve",
+  "version": "1",
+  "owner": "bin/fm-procevent.sh",
+  "invariant": "Reconciliation starts no replacement while a stranded runner claim may still own live group members.",
+  "layer": "runtime-block",
+  "source": "the recorded runner PID identity, process group and reservation records; existing decision points: site:bin/fm-procevent.sh:768595adef",
+  "trigger": "reconcile preserves a stranded claim (dead runner, live process group) and starts no replacement",
+  "decision": "deny",
+  "fail_direction": "closed",
+  "remedy": "Confirm no old group member is still polling, then use bash bin/fm-procevent.sh start <source> only through the owner-controlled reclaim path.",
+  "budget": 1,
+  "budget_reason": "One refused invocation before owner reconciliation; no per-family cross-invocation counter is currently implemented, so repeated invocations can refuse again. Do not turn that into an automatic retry loop.",
+  "telemetry": "Not instrumented under this family id; existing refusal diagnostics remain in the caller output. This registration adds no event emitter to state/guard-events.jsonl.",
+  "test": "tests/fm-procevent-runner-custody.test.sh",
+  "tier": "C",
+  "harm": "reversible",
+  "proxy": false,
+  "proxy_reason": "",
+  "precheck_gap": "",
+  "exemptions": [],
+  "instrumented": false,
+  "status": "active",
+  "sites": [
+    {
+      "file": "bin/fm-procevent.sh",
+      "match": "printf '%s' \"its claim names a dead runner whose process group still has members, so reconcile preserves that claim and starts no replacement. Check that nothing is still polling the source, then reclaim it with: bin/fm-procevent.sh start $1 - that reclaims it provided the dead generation's reservation records can still be tidied, and otherwise refuses with: cannot claim source\""
+    }
+  ],
+  "beyond_audit": true
+}

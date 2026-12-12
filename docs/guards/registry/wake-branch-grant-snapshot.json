@@ -1,0 +1,31 @@
+{
+  "id": "wake-branch-grant-snapshot",
+  "version": "1",
+  "owner": "bin/fm-wake-drain.sh",
+  "invariant": "A branch consumes only wake rows in its nonempty granted snapshot.",
+  "layer": "runtime-block",
+  "source": "the branch actor's nonempty eligible-row snapshot; existing decision points: site:bin/fm-wake-drain.sh:ee616918f5",
+  "trigger": "refuses a branch-actor drain/ack with no non-empty branch-eligible row snapshot",
+  "decision": "deny",
+  "fail_direction": "closed",
+  "remedy": "Return to the branch wake dispatched with its granted snapshot; use FM_HOME=<home> bash bin/fm-wake-drain.sh only inside that original handoff, never guess or consume other rows.",
+  "budget": 1,
+  "budget_reason": "One refused invocation before owner reconciliation; no per-family cross-invocation counter is currently implemented, so repeated invocations can refuse again. Do not turn that into an automatic retry loop.",
+  "telemetry": "Not instrumented under this family id; existing refusal diagnostics remain in the caller output. This registration adds no event emitter to state/guard-events.jsonl.",
+  "test": "tests/fm-branch-supervision.test.sh",
+  "tier": "B",
+  "harm": "irreversible",
+  "proxy": false,
+  "proxy_reason": "",
+  "precheck_gap": "",
+  "exemptions": [],
+  "instrumented": false,
+  "status": "active",
+  "sites": [
+    {
+      "file": "bin/fm-wake-drain.sh",
+      "match": "echo \"wake drain: no branch-eligible row snapshot at $ELIGIBLE_ROWS_FILE; refusing to guess what this actor may consume\" >&2"
+    }
+  ],
+  "beyond_audit": true
+}

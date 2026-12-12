@@ -1,0 +1,47 @@
+{
+  "id": "secondmate-undelivered-replies",
+  "version": "1",
+  "owner": "bin/fm-teardown.sh",
+  "invariant": "Non-forced secondmate retirement preserves unresolved routed replies and captured results.",
+  "layer": "runtime-block",
+  "source": "the secondmate pending reply phases, remote backlog outbox and unhandled captured reply inventory; existing decision points: site:bin/fm-teardown.sh:77aa67b72f",
+  "trigger": "non-forced secondmate retirement refuses while a routed reply for it is unresolved, a remote backlog outbox is pending, or a captured reply is unhandled",
+  "decision": "deny",
+  "fail_direction": "closed",
+  "remedy": "Preserve the task and its records; have the owner satisfy the named custody or completion prerequisite, then retry FM_HOME=<home> bash bin/fm-teardown.sh <task> without force.",
+  "budget": 1,
+  "budget_reason": "One refused invocation before owner reconciliation; no per-family cross-invocation counter is currently implemented, so repeated invocations can refuse again. Do not turn that into an automatic retry loop.",
+  "telemetry": "Not instrumented under this family id; existing refusal diagnostics remain in the caller output. This registration adds no event emitter to state/guard-events.jsonl.",
+  "test": "tests/fm-remote-reply.test.sh",
+  "tier": "B",
+  "harm": "irreversible",
+  "proxy": false,
+  "proxy_reason": "",
+  "precheck_gap": "",
+  "exemptions": [],
+  "instrumented": false,
+  "status": "active",
+  "sites": [
+    {
+      "file": "bin/fm-teardown.sh",
+      "match": "echo \"REFUSED: remote secondmate $ID still has a pending backlog outbox; deliver it or explicitly discard with --force\" >&2"
+    },
+    {
+      "file": "bin/fm-teardown.sh",
+      "match": "echo \"REFUSED: remote secondmate $ID still has an unhandled captured reply\" >&2"
+    },
+    {
+      "file": "bin/fm-teardown.sh",
+      "match": "echo \"REFUSED: secondmate $ID still has an unresolved routed reply\" >&2"
+    },
+    {
+      "file": "bin/fm-teardown.sh",
+      "match": "secondmate_unresolved_pending_replies_refuse || exit 1"
+    },
+    {
+      "file": "bin/fm-teardown.sh",
+      "match": "secondmate_unresolved_pending_replies_refuse || return 1"
+    }
+  ],
+  "beyond_audit": true
+}

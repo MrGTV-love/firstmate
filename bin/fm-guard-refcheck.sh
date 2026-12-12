@@ -65,11 +65,12 @@ done
 [ -d "$ROOT" ] || die "root is not a directory: $ROOT"
 command -v jq >/dev/null 2>&1 || die "jq is required"
 ROOT=$(cd "$ROOT" && pwd -P)
-: "${REGISTRY:=$ROOT/docs/guards/registry.json}"
+: "${REGISTRY:=}"
 : "${RETIRED:=$ROOT/docs/guards/retired.json}"
 
 FINDINGS=$(mktemp "${TMPDIR:-/tmp}/fm-guard-refcheck.XXXXXX") || exit 2
-trap 'rm -f "$FINDINGS"' EXIT
+RESOLVED_REGISTRY=$(mktemp "${TMPDIR:-/tmp}/fm-guard-refcheck-reg.XXXXXX") || exit 2
+trap 'rm -f "$FINDINGS" "$RESOLVED_REGISTRY"' EXIT
 : >"$FINDINGS"
 
 # Registration files: tracked files in the harness configuration trees. Using
@@ -125,8 +126,15 @@ EOF
 
 # Registry wiring: spec, owner and test paths resolve.
 registry_missing=0
-if [ -f "$REGISTRY" ]; then
-  ref_items=$(fm_guard_registry_refcheck_items "$REGISTRY" 2>/dev/null) || ref_items=$'invalid\t\t(the registry cannot be read)'
+reg_args=()
+[ -z "$REGISTRY" ] || reg_args=(--registry "$REGISTRY")
+if ! python3 "$SCRIPT_DIR/fm_guard_registry.py" dump --root "$ROOT" \
+  ${reg_args[@]+"${reg_args[@]}"} --allow-absent >"$RESOLVED_REGISTRY"; then
+  echo "error: guard registry invalid (${REGISTRY:-$ROOT/docs/guards})" >&2
+  exit 1
+fi
+if [ "$(jq -r '.absent // false' "$RESOLVED_REGISTRY")" != true ]; then
+  ref_items=$(fm_guard_registry_refcheck_items "$RESOLVED_REGISTRY" 2>/dev/null) || ref_items=$'invalid\t\t(the registry cannot be read)'
   [ -n "$ref_items" ] || ref_items=$'invalid\t\t(no test path)'
   while IFS= read -r ref_line; do
     [ -n "$ref_line" ] || continue
@@ -142,7 +150,7 @@ if [ -f "$REGISTRY" ]; then
   done <<EOF
 $ref_items
 EOF
-  spec=$(jq -r '.spec // empty' "$REGISTRY")
+  spec=$(jq -r '.spec // empty' "$RESOLVED_REGISTRY")
   if [ -n "$spec" ] && [ ! -e "$ROOT/$spec" ]; then
     registry_missing=$((registry_missing + 1))
     [ "$JSON" -eq 1 ] || printf 'MISSING %s registration=registry:spec\n' "$spec"

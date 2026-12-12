@@ -1,0 +1,42 @@
+{
+  "decision": "deny",
+  "fail_direction": "closed",
+  "proxy": false,
+  "proxy_reason": "",
+  "precheck_gap": "",
+  "exemptions": [],
+  "instrumented": true,
+  "status": "active",
+  "telemetry": "state/guard-events.jsonl",
+  "version": "1",
+  "id": "upstream-publish-role",
+  "owner": "bin/fm-role-lib.sh",
+  "sites": [
+    {
+      "file": "bin/fm-role-lib.sh",
+      "match": "upstream-publish-role \"${1:-deny}\""
+    },
+    {
+      "file": "bin/fm-promote.sh",
+      "match": "echo \"error: promotion refused for $ID: $FM_ROLE_PUB_DENIAL\" >&2"
+    },
+    {
+      "file": "bin/fm-role.sh",
+      "match": "printf 'refused: %s\\n' \"$FM_ROLE_PUB_DENIAL\""
+    },
+    {
+      "file": "bin/fm-spawn.sh",
+      "match": "echo \"error: spawn refused for $ID: $FM_ROLE_PUB_DENIAL\" >&2"
+    }
+  ],
+  "invariant": "a home without publication authority never pushes, opens a PR, or files an issue against firstmate upstream",
+  "layer": "runtime-block",
+  "source": "config/firstmate-role, inherited maintainer receipt, per-task upstream consent",
+  "trigger": "a publishing contract targets firstmate's own upstream and neither maintainer scope nor task consent names it",
+  "remedy": "captain grants config/firstmate-role with 'maintainer <host>/<owner>/<repo>', or records one-task consent as --upstream-consent <host>/<owner>/<repo> at dispatch",
+  "budget": 1,
+  "test": "tests/fm-self-repo-role.test.sh",
+  "tier": "C",
+  "harm": "irreversible",
+  "remedy_verified": "fixture"
+}

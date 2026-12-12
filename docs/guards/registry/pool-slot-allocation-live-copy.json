@@ -1,0 +1,35 @@
+{
+  "id": "pool-slot-allocation-live-copy",
+  "version": "1",
+  "owner": "bin/fm-task-copy-lib.sh",
+  "invariant": "Pool allocation never resets an unheld slot containing a live task's current copy.",
+  "layer": "runtime-block",
+  "source": "the current pool-slot inventory, live task-copy records and durable hold/lease proof; existing decision points: site:bin/fm-task-copy-lib.sh:6df0fed844",
+  "trigger": "refuses treehouse get allocation while a pool slot holds a live task record's current copy and the slot is not durably held (the recovered-lease remedy string is also a mapped site)",
+  "decision": "deny",
+  "fail_direction": "closed",
+  "remedy": "Preserve the copy; have its owner establish the slot's durable custody through the guarded pool workflow before retrying bash bin/fm-spawn.sh <task> <project> --mode <mode> --yolo <on-or-off>.",
+  "budget": 1,
+  "budget_reason": "One refused invocation before owner reconciliation; no per-family cross-invocation counter is currently implemented, so repeated invocations can refuse again. Do not turn that into an automatic retry loop.",
+  "telemetry": "Not instrumented under this family id; existing refusal diagnostics remain in the caller output. This registration adds no event emitter to state/guard-events.jsonl.",
+  "test": "tests/fm-spawn-pool-base-freshen.test.sh",
+  "tier": "C",
+  "harm": "irreversible",
+  "proxy": false,
+  "proxy_reason": "",
+  "precheck_gap": "",
+  "exemptions": [],
+  "instrumented": false,
+  "status": "active",
+  "sites": [
+    {
+      "file": "bin/fm-task-copy-lib.sh",
+      "match": "echo \"error: Treehouse pool slot $slot contains task $id's current copy $copy and $FM_TASK_COPY_SLOT_REASON; refusing allocation before treehouse get\" >&2"
+    },
+    {
+      "file": "bin/fm-task-copy-lib.sh",
+      "match": "remedy=\"treehouse lease refuses a slot that is already leased; inspect it with: (cd '$project' && treehouse status)\""
+    }
+  ],
+  "beyond_audit": true
+}

@@ -1,0 +1,31 @@
+{
+  "decision": "deny",
+  "fail_direction": "closed",
+  "proxy": false,
+  "proxy_reason": "",
+  "precheck_gap": "",
+  "exemptions": [],
+  "instrumented": false,
+  "status": "active",
+  "telemetry": "state/guard-events.jsonl",
+  "version": "1",
+  "id": "slot-adopt-kept-wiring",
+  "owner": "bin/fm-spawn.sh",
+  "sites": [
+    {
+      "file": "bin/fm-spawn.sh",
+      "match": "could not keep the worker's edited launch artifacts for task $ID; refusing to replace them"
+    }
+  ],
+  "invariant": "an adopted relaunch never replaces a launch artifact the worker edited since the last launch until a byte-for-byte kept copy of it is written and verified",
+  "layer": "runtime-block",
+  "source": "the per-task wiring record state/<id>.wiring-sha and the bytes of each harness launch artifact in the adopted copy",
+  "trigger": "an adopted relaunch finds a launch artifact whose bytes differ from the wiring record and cannot read it, copy it beside itself, or verify the copy byte for byte",
+  "remedy": "preserve the worker's edited launch artifact in the copy, then bin/fm-control.sh <task> relaunch --note <reason>",
+  "budget": 1,
+  "test": "tests/fm-control-relaunch-adopt.test.sh",
+  "tier": "C",
+  "harm": "irreversible",
+  "layer_note": "deny without a guard event: bin/fm-spawn.sh stops the adopted relaunch before the old wiring is retired and prints the refusal on stderr",
+  "beyond_audit": true
+}

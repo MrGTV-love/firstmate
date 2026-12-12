@@ -1,0 +1,31 @@
+{
+  "id": "pi-branch-independent-model",
+  "version": "1",
+  "owner": ".pi/extensions/fm-branch-supervision.ts",
+  "invariant": "A native-main Pi supervision branch builds only with an explicitly pinned independent model.",
+  "layer": "runtime-block",
+  "source": "the native-main identity and current explicit Pi supervision-model pin and independence verdict; existing decision points: site:.pi/extensions/fm-branch-supervision.ts:5275227479",
+  "trigger": "Pi supervision branch refuses to build under native main until an independent supervision model is pinned",
+  "decision": "deny",
+  "fail_direction": "closed",
+  "remedy": "Run `/supervision-model` in the Pi primary and pin a verified independent supervision model, then retry the branch build.",
+  "budget": 1,
+  "budget_reason": "One refused invocation before owner reconciliation; no per-family cross-invocation counter is currently implemented, so repeated invocations can refuse again. Do not turn that into an automatic retry loop.",
+  "telemetry": "Not instrumented under this family id; existing refusal diagnostics remain in the caller output. This registration adds no event emitter to state/guard-events.jsonl.",
+  "test": "tests/fm-pi-branch-extension.test.sh",
+  "tier": "C",
+  "harm": "reversible",
+  "proxy": false,
+  "proxy_reason": "",
+  "precheck_gap": "",
+  "exemptions": [],
+  "instrumented": false,
+  "status": "active",
+  "sites": [
+    {
+      "file": ".pi/extensions/fm-branch-supervision.ts",
+      "match": "reason: `native main requires an independent Pi supervision model and ${resolved.reason}; the branch refuses to build until one is pinned with /supervision-model`,"
+    }
+  ],
+  "beyond_audit": true
+}

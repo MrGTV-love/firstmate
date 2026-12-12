@@ -1,0 +1,39 @@
+{
+  "id": "lease-cross-actor",
+  "version": "1",
+  "owner": "bin/fm-lease-lib.sh",
+  "invariant": "A task leased to one supervision actor is not handled concurrently by the other actor.",
+  "layer": "runtime-block",
+  "source": "the caller's injected actor/posture and the task lease's actor and holder liveness; existing decision points: site:bin/fm-lease-lib.sh:40c27d6f4a, site:bin/fm-lease.sh:f437abd58e",
+  "trigger": "action refused while the task is leased to the other supervision actor (main vs branch) / lease claim refused when the task is (or was just) leased to the other actor",
+  "decision": "deny",
+  "fail_direction": "closed",
+  "remedy": "Leave another actor's lease untouched; wait for its owner to release it, then retry the original action under the real actor; inspect with bash bin/fm-lease.sh check <task>.",
+  "budget": 1,
+  "budget_reason": "One refused invocation before owner reconciliation; no per-family cross-invocation counter is currently implemented, so repeated invocations can refuse again. Do not turn that into an automatic retry loop.",
+  "telemetry": "Not instrumented under this family id; existing refusal diagnostics remain in the caller output. This registration adds no event emitter to state/guard-events.jsonl.",
+  "test": "tests/fm-branch-supervision.test.sh",
+  "tier": "B",
+  "harm": "reversible",
+  "proxy": false,
+  "proxy_reason": "",
+  "precheck_gap": "",
+  "exemptions": [],
+  "instrumented": false,
+  "status": "active",
+  "sites": [
+    {
+      "file": "bin/fm-lease-lib.sh",
+      "match": "echo \"error: $action refused - task '$task' is leased to the $lease_actor supervision actor (state/.lease-$task), which is handling that task right now; leave the lease alone (never remove or clear it) and retry after that actor releases it, which it does when its handling ends\" >&2"
+    },
+    {
+      "file": "bin/fm-lease.sh",
+      "match": "echo \"error: claim refused - task '$TASK' is leased to the $FM_LEASE_ACTOR supervision actor (state/.lease-$TASK)\" >&2"
+    },
+    {
+      "file": "bin/fm-lease.sh",
+      "match": "echo \"error: claim refused - task '$TASK' was just leased to the $FM_LEASE_ACTOR supervision actor\" >&2"
+    }
+  ],
+  "beyond_audit": true
+}

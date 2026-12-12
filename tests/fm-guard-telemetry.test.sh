@@ -119,7 +119,7 @@ done
 [ "$(wc -l <"$REPLAY" | tr -d ' ')" = 20 ] || fail "replay fixture must hold 20 rows"
 parsed=$(jq -s 'length' "$REPLAY") || fail "the replay fixture must parse as JSONL"
 [ "$parsed" = 20 ] || fail "expected 20 parsed rows, got $parsed"
-out=$("$METRICS" --log "$REPLAY" --registry "$ROOT/docs/guards/registry.json" --min-opportunities 20)
+out=$("$METRICS" --log "$REPLAY" --registry "$ROOT/docs/guards/registry" --min-opportunities 20)
 printf '%s\n' "$out" | grep -q '^METRIC greplay opportunities=20 denies=4 warns=0 ' \
   || fail "replay counts wrong: $out"
 pass "twenty replayed rows parse and count correctly"

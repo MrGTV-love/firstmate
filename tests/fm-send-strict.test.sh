@@ -150,7 +150,7 @@ test_home_guard_allow_is_recorded_for_an_unresolvable_target() {
   [ "$rc" -ne 0 ] || fail "unset FM_HOME should fail again"
   decisions=$(grep '"guard":"send-home-fail-closed"' "$events" | grep -o '"decision":"[a-z]*"' | tr '\n' ' ')
   assert_equals '"decision":"deny" "decision":"allow" "decision":"deny" ' "$decisions" "the recorded sequence is deny, allow, deny"
-  out=$("$ROOT/bin/fm-guard-metrics.sh" --log "$events" --registry "$ROOT/docs/guards/registry.json" \
+  out=$("$ROOT/bin/fm-guard-metrics.sh" --log "$events" --registry "$ROOT/docs/guards/registry" \
     --guards send-home-fail-closed --min-opportunities 1 2>&1)
   assert_contains "$out" "recurrences=1" "the metrics reader sees the allow clear the first deny: $out"
   [ ! -s "$log" ] || fail "no send reached the transport"$'\n'"$(cat "$log")"
@@ -174,7 +174,7 @@ test_home_guard_allow_is_recorded_for_an_unresolvable_target() {
   [ "$rc" -ne 0 ] || fail "unset FM_HOME with no arguments should fail again"
   decisions=$(grep '"guard":"send-home-fail-closed"' "$events" | grep -o '"decision":"[a-z]*"' | tr '\n' ' ')
   assert_equals '"decision":"deny" "decision":"allow" "decision":"deny" ' "$decisions" "the no-argument sequence is deny, allow, deny"
-  out=$("$ROOT/bin/fm-guard-metrics.sh" --log "$events" --registry "$ROOT/docs/guards/registry.json" \
+  out=$("$ROOT/bin/fm-guard-metrics.sh" --log "$events" --registry "$ROOT/docs/guards/registry" \
     --guards send-home-fail-closed --min-opportunities 1 2>&1)
   assert_contains "$out" "recurrences=1" "the metrics reader sees the no-argument allow clear the first deny: $out"
   [ ! -s "$log" ] || fail "no no-argument send reached the transport"$'\n'"$(cat "$log")"

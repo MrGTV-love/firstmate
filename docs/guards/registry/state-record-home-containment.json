@@ -1,0 +1,79 @@
+{
+  "id": "state-record-home-containment",
+  "version": "1",
+  "owner": "bin/fm-bootstrap.sh",
+  "invariant": "Operational record mutation never follows a redirected record outside its owning home.",
+  "layer": "runtime-block",
+  "source": "the canonical state directory and real task, pending-close and Slack check/trust file paths; existing decision points: site:bin/fm-bootstrap.sh:7790ebdb39, site:bin/fm-spawn.sh:72505e7e0e within fm_backlog_record_present, site:bin/fm_slack_watch.py:48851dec81",
+  "trigger": "backlog reconcile refuses state dir / task records / pending-close records that are not real files or resolve outside this home (symlink containment) / --relaunch whose task .meta is not a regular file or resolves outside this home's state dir (fm_backlog_record_present -> record_parent_authorized \"resolves outside this home\"); rechecked after the meta lock / Slack arm refuses a symlinked state dir, check shim or trust file, or a non-file shim",
+  "decision": "deny",
+  "fail_direction": "closed",
+  "remedy": "Restore the owning home's regular contained records without deleting their contents, then rerun FM_HOME=<home> bash bin/fm-bootstrap.sh.",
+  "budget": 1,
+  "budget_reason": "One refused invocation before owner reconciliation; no per-family cross-invocation counter is currently implemented, so repeated invocations can refuse again. Do not turn that into an automatic retry loop.",
+  "telemetry": "Not instrumented under this family id; existing refusal diagnostics remain in the caller output. This registration adds no event emitter to state/guard-events.jsonl.",
+  "test": "tests/fm-backlog-atomicity.test.sh",
+  "tier": "B",
+  "harm": "irreversible",
+  "proxy": false,
+  "proxy_reason": "",
+  "precheck_gap": "",
+  "exemptions": [],
+  "instrumented": false,
+  "status": "active",
+  "sites": [
+    {
+      "file": "bin/fm-backlog-custody-lib.sh",
+      "match": "echo \"BACKLOG_RECONCILE: $id: post-lock worker record check refused: $FM_BACKLOG_TRANSITION_ERROR\""
+    },
+    {
+      "file": "bin/fm-backlog-custody-lib.sh",
+      "match": "echo \"BACKLOG_RECONCILE: unsafe pending close refused: $FM_BACKLOG_TRANSITION_ERROR\""
+    },
+    {
+      "file": "bin/fm-backlog-custody-lib.sh",
+      "match": "echo \"BACKLOG_RECONCILE: unsafe worker record refused: $FM_BACKLOG_TRANSITION_ERROR\"",
+      "count": 2
+    },
+    {
+      "file": "bin/fm-backlog-custody-lib.sh",
+      "match": "echo \"error: backlog reconciliation refused: $FM_BACKLOG_TRANSITION_ERROR\" >&2"
+    },
+    {
+      "file": "bin/fm-bootstrap.sh",
+      "match": "echo \"BACKLOG_RECONCILE: unsafe pending close refused: $FM_BACKLOG_TRANSITION_ERROR\""
+    },
+    {
+      "file": "bin/fm-bootstrap.sh",
+      "match": "echo \"BACKLOG_RECONCILE: unsafe worker record refused: $FM_BACKLOG_TRANSITION_ERROR\""
+    },
+    {
+      "file": "bin/fm-bootstrap.sh",
+      "match": "echo \"error: bootstrap refused unsafe pending close ($FM_BACKLOG_TRANSITION_ERROR)\" >&2"
+    },
+    {
+      "file": "bin/fm-bootstrap.sh",
+      "match": "echo \"error: bootstrap refused unsafe worker record ($FM_BACKLOG_TRANSITION_ERROR)\" >&2"
+    },
+    {
+      "file": "bin/fm-spawn.sh",
+      "match": "echo \"error: --relaunch refused after locking: $FM_BACKLOG_TRANSITION_ERROR\" >&2"
+    },
+    {
+      "file": "bin/fm-spawn.sh",
+      "match": "echo \"error: --relaunch refused: $FM_BACKLOG_TRANSITION_ERROR\" >&2",
+      "within": "fm_backlog_record_present",
+      "count": 2
+    },
+    {
+      "file": "bin/fm_slack_watch.py",
+      "match": "out.diagnostic('err', 'slack: refused: unsafe_check_shim')"
+    },
+    {
+      "file": "bin/fm_slack_watch.py",
+      "match": "out.diagnostic('err', 'slack: refused: unsafe_state_path')",
+      "count": 2
+    }
+  ],
+  "beyond_audit": true
+}

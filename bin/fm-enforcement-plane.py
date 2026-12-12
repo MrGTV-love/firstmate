@@ -61,6 +61,8 @@ FM_PROTECTED_FILES = frozenset({
     "bin/fm-guard-refcheck.sh",
     "bin/fm-guard-registry-lib.sh",
     "bin/fm-size-ratchet.py",
+    "bin/fm_guard_registry.py",
+    "bin/fm-skill-triggers.mjs",
     "bin/fm-defaults-lint.py",
     "bin/fm-correct-lint.py",
     "bin/fm-sweep-config-lint.py",
@@ -93,6 +95,16 @@ FM_PROTECTED_FILES = frozenset({
     ".agents/skills/agent-skill-trigger-index/triggers.json",
 })
 
+FM_PROTECTED_PREFIXES = (
+    "docs/guards/registry",
+    ".agents/skills/agent-skill-trigger-index/triggers.d",
+)
+
+
+def _matches_protected_prefix(low_path: str) -> bool:
+    return any(low_path == pp or low_path.startswith(pp + "/") for pp in FM_PROTECTED_PREFIXES)
+
+
 STATIC_GATE_PREFIXES = (
     ".github/workflows",
     ".github/v3",
@@ -111,6 +123,7 @@ STATIC_ENCLOSING_DIRS = frozenset({
     "bin",
     "docs",
     "docs/guards",
+    "docs/guards/registry",
     "docs/defaults",
     "skills",
     "skills/define-done-and-grading",
@@ -118,6 +131,7 @@ STATIC_ENCLOSING_DIRS = frozenset({
     ".agents",
     ".agents/skills",
     ".agents/skills/agent-skill-trigger-index",
+    ".agents/skills/agent-skill-trigger-index/triggers.d",
 })
 
 EXCLUSION_TOP_DIRS = frozenset({"bin", "ci", "docs", "scripts", "skills", ".github", ".agents"})
@@ -770,6 +784,7 @@ def _record_repo_rel_path(
     if (
         _is_baseline_or_allowlist(low)
         or low in FM_PROTECTED_FILES
+        or _matches_protected_prefix(low)
         or any(low == gp or low.startswith(gp + "/") for gp in STATIC_GATE_PREFIXES)
     ):
         extra_files.add(low)
@@ -906,7 +921,7 @@ def _match_prefix_wildcard(
     for pf in protected_files:
         if _segment_glob_match(segs, pf.split("/")):
             return True
-    for gp in STATIC_GATE_PREFIXES:
+    for gp in (*STATIC_GATE_PREFIXES, *FM_PROTECTED_PREFIXES):
         gp_segs = gp.split("/")
         if _segment_glob_match(segs, gp_segs) or _segment_glob_match(segs, gp_segs + ["placeholder"]):
             return True
@@ -950,7 +965,7 @@ def classify_enforcement_paths(
             reason = "enclosing_root_dir"
         elif low in protected_exact:
             reason = "protected_file_or_gate_script"
-        elif any(low == p or low.startswith(p + "/") for p in STATIC_GATE_PREFIXES):
+        elif any(low == p or low.startswith(p + "/") for p in STATIC_GATE_PREFIXES) or _matches_protected_prefix(low):
             reason = "protected_subtree"
         elif _is_baseline_or_allowlist(low):
             reason = "protected_baseline_or_allowlist"
@@ -1325,8 +1340,8 @@ def _assert_non_protected_prose_safe(
             raise strict_err
     if DYNAMIC_GATE_TOKEN_RE.search(prose_low):
         raise strict_err
-    for gp in (*STATIC_GATE_PREFIXES, "scripts/hooks"):
-        if re.search(rf"(?<![a-z0-9_-]){re.escape(gp)}(?:/|\b)", prose_low):
+    for gp in (*STATIC_GATE_PREFIXES, *FM_PROTECTED_PREFIXES, "scripts/hooks"):
+        if re.search(rf"(?<![a-z0-9_.-]){re.escape(gp)}(?:/|(?![a-z0-9_.-]))", prose_low):
             raise strict_err
     for d in sorted(enclosing_non_root):
         if re.search(rf"(?<![a-z0-9_.-]){re.escape(d)}/(?!(?:[a-z0-9_-]|\.[a-z0-9_-]))", prose_low):
@@ -1368,7 +1383,7 @@ def _assert_non_protected_prose_safe(
             low in FM_PROTECTED_FILES
             or low in dynamic_gates
             or any(low.startswith(dg + "/") for dg in dynamic_gates)
-            or any(low == gp or low.startswith(gp + "/") for gp in (*STATIC_GATE_PREFIXES, "scripts/hooks"))
+            or any(low == gp or low.startswith(gp + "/") for gp in (*STATIC_GATE_PREFIXES, *FM_PROTECTED_PREFIXES, "scripts/hooks"))
             or low in enclosing_non_root
             or "pr-policy-gate" in low
             or bool(DYNAMIC_GATE_TOKEN_RE.search(low))

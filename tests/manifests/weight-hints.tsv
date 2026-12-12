@@ -540,6 +540,7 @@ portable-family-parallel	tests/fm-gotmp.test.sh	5084
 portable-family-parallel	tests/fm-guard-readiness-merge.test.sh	124160
 portable-family-parallel	tests/fm-guard-readiness-review.test.sh	11574
 portable-family-parallel	tests/fm-guard-readiness.test.sh	48541
+portable-family-parallel	tests/fm-guard-registry-sharding.test.sh	30000
 portable-family-parallel	tests/fm-guard-stale-banner.test.sh	54233
 portable-family-parallel	tests/fm-harness-adapter-references.test.sh	1074
 portable-family-parallel	tests/fm-harness-precedence.test.sh	11911
@@ -699,6 +700,7 @@ portable-family-parallel	tests/fm-tool-floors.test.sh	6659
 portable-family-parallel	tests/fm-tool-update-check.test.sh	39719
 portable-family-parallel	tests/fm-tool.test.sh	26102
 portable-family-parallel	tests/fm-trace-context-lib.test.sh	1434
+portable-family-parallel	tests/fm-trigger-registry-sharding.test.sh	17000
 portable-family-parallel	tests/fm-turnend-foreign-owner-arm-fix.test.sh	9555
 portable-family-parallel	tests/fm-turnend-guard.test.sh	128318
 portable-family-parallel	tests/fm-turnend-non-supervisor.test.sh	4098

@@ -1,0 +1,9 @@
+{
+  "schema": "fm-mandatory-triggers.v1",
+  "id": "away-quiet-command",
+  "pattern": "(^|\\s)/(afk|quiet)\\b|\\bFIRSTMATE_OP: v1 away-supervisor:",
+  "flags": "",
+  "skills": [
+    "afk"
+  ]
+}

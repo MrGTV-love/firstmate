@@ -1,0 +1,53 @@
+{
+  "id": "trust-scope-lab-home",
+  "version": "1",
+  "owner": "bin/fm-claude-trust.sh",
+  "invariant": "Lab-home trust is limited to a user-owned disposable home with the required checkout shape.",
+  "layer": "runtime-block",
+  "source": "the canonical target/project Git roots, user-owned home markers, operational-directory containment and resolved settings-store bytes; existing decision points: site:bin/fm-claude-trust.sh:261ba124d8",
+  "trigger": "--lab-home trust unless the target has a regular, user-owned lab-home marker, AGENTS.md, bin/, and is a primary checkout top level",
+  "decision": "deny",
+  "fail_direction": "closed",
+  "remedy": "Use a genuine user-owned disposable lab home created by the lab owner, then retry bash bin/fm-claude-trust.sh --lab-home <lab-home>; never stamp a live home as disposable.",
+  "budget": 1,
+  "budget_reason": "One refused invocation before owner reconciliation; no per-family cross-invocation counter is currently implemented, so repeated invocations can refuse again. Do not turn that into an automatic retry loop.",
+  "telemetry": "Not instrumented under this family id; existing refusal diagnostics remain in the caller output. This registration adds no event emitter to state/guard-events.jsonl.",
+  "test": "tests/fm-claude-trust.test.sh",
+  "tier": "B",
+  "harm": "reversible",
+  "proxy": false,
+  "proxy_reason": "",
+  "precheck_gap": "",
+  "exemptions": [],
+  "instrumented": false,
+  "status": "active",
+  "sites": [
+    {
+      "file": "bin/fm-claude-trust.sh",
+      "match": "[ ! -L \"$LAB_MARKER\" ] || refuse \"'$LAB_MARKER' is a symlink; a lab home carries the marker as a regular file\""
+    },
+    {
+      "file": "bin/fm-claude-trust.sh",
+      "match": "[ -d \"$TARGET_REAL/bin\" ] || refuse \"'$TARGET_REAL' has no bin/, so it is not a firstmate home\"",
+      "within": "lab-home"
+    },
+    {
+      "file": "bin/fm-claude-trust.sh",
+      "match": "[ -f \"$TARGET_REAL/AGENTS.md\" ] || refuse \"'$TARGET_REAL' has no AGENTS.md, so it is not a firstmate home\"",
+      "within": "lab-home"
+    },
+    {
+      "file": "bin/fm-claude-trust.sh",
+      "match": "refuse \"'$TARGET_REAL' carries no lab-home marker owned by this user, so it is not a disposable lab home\""
+    },
+    {
+      "file": "bin/fm-claude-trust.sh",
+      "match": "|| refuse \"'$TARGET_REAL' is a linked worktree, not the primary checkout a lab primary launches in\""
+    },
+    {
+      "file": "bin/fm-claude-trust.sh",
+      "match": "|| refuse \"'$TARGET_REAL' is not the top level of a git checkout\""
+    }
+  ],
+  "beyond_audit": true
+}

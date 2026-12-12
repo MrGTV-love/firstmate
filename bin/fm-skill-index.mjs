@@ -22,6 +22,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { EXTERNAL_TRIGGER_SKILLS, loadMandatoryTriggerTable } from './fm-skill-triggers.mjs';
+
+export { EXTERNAL_TRIGGER_SKILLS, loadMandatoryTriggerTable };
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -439,121 +442,7 @@ export function defaultCachePath(homeDir = os.homedir()) {
   return path.join(homeDir, '.cache', 'fm-skills', 'index.v1.json');
 }
 
-export const EXTERNAL_TRIGGER_SKILLS = Object.freeze([
-  'no-mistakes',
-  'quota-axi',
-  'guard-design',
-  'eval-design',
-  'hook-design',
-  'hook-audit',
-]);
-
-const EXTERNAL_TRIGGER_SKILL_SET = new Set(EXTERNAL_TRIGGER_SKILLS);
-const REQUIRED_DESIGN_GATE_TRIGGER_IDS = [
-  'guard-design-gate',
-  'eval-design-gate',
-  'hook-design-gate',
-  'guard-hook-audit-scout',
-];
-
-const FALLBACK_MANDATORY_TRIGGERS = [
-  { id: 'stale-wake', pattern: '\\bstale:', flags: 'i', skills: ['stuck-crewmate-recovery'] },
-  { id: 'check-wake', pattern: '\\bcheck:', flags: 'i', skills: ['check-result-handling'] },
-  { id: 'procevent-wake', pattern: '\\bprocevent\\b', flags: 'i', skills: ['process-event-sources'] },
-  { id: 'ask-user-finding', pattern: '\\bask-user\\b', flags: 'i', skills: ['ask-user-authority'] },
-  { id: 'secondmate', pattern: '\\bsecondmate\\b', flags: 'i', skills: ['secondmate-provisioning'] },
-  {
-    id: 'bootstrap-diagnostics',
-    pattern: '\\b(MISSING|MISSING_MANUAL|NEEDS_GH_AUTH|FLEET_SYNC|SECONDMATE_SYNC|STARTUP_MEMORY_BUDGET)\\b',
-    flags: '',
-    skills: ['bootstrap-diagnostics'],
-  },
-  { id: 'quota-array-dispatch', pattern: '\\b(quota-axi|spendPriority)\\b', flags: 'i', skills: ['quota-axi', 'quota-array-dispatch'] },
-  {
-    id: 'guard-design-gate',
-    pattern: '\\bguard-design\\b|--guard-design\\b|docs/guards/|\\.github/(workflows|v3)/|scripts/ci/|triggers\\.json|\\b(add|change|create|design|establish|fix|harden|modify|refactor|update|tighten|weaken|remove|loosen|enforce|implement|ship|build|write)\\b[^\\n]{0,80}\\b(guards?|ratchets?|enforcement[- ]gates?|merge[- ]gates?|pre-?push|allowlists?|deny[- ]?lists?|baseline)\\b',
-    flags: 'i',
-    skills: ['guard-design'],
-  },
-  {
-    id: 'eval-design-gate',
-    pattern: '\\beval-design\\b|--eval-design\\b|check_evidence\\.py|eval-plan\\.json|eval-custody|\\b(eval[-_ ]?(suite|plan|scorer|rubric|benchmark|gate)|calibration\\s+witness(?:es)?|min_itt_pass_rate)\\b|\\b(benchmarks?|scorers?|rubrics?)\\b[^\\n]{0,80}\\b(add|build|change|create|design|establish|fix|harden|update|modify|refactor|calibrate|promot(?:e|ion)|gate|regression|ship|tune|write|implement)\\b|\\b(add|build|change|create|design|establish|fix|harden|update|modify|refactor|calibrate|write|implement|ship|tune|wire)\\b[^\\n]{0,80}\\b(eval(?:uation)?s?\\b|benchmarks?|scorers?|rubrics?)',
-    flags: 'i',
-    skills: ['eval-design'],
-  },
-  {
-    id: 'hook-design-gate',
-    pattern: '\\bhook-design\\b|--hook-design\\b|\\.pre-commit-(?:config|hooks)\\.ya?ml|\\.githooks/|\\.(?:claude|codex|cursor|gemini|grok|agents)/hooks(?:\\.json|/)|\\.claude/(?:settings(?:\\.local)?\\.json|mods/[^\\s]+/hooks/)|\\.(?:omp|pi)/extensions/|\\.opencode/plugins/|\\b(add|build|change|create|design|establish|fix|harden|implement|modify|refactor|register|ship|update|wire|write)\\b[^\\n]{0,80}\\b(hooks?|PreToolUse|PostToolUse|SessionStart|SessionEnd|TurnEnd|UserPromptSubmit|rewake|autoarm|hold-release)\\b',
-    flags: 'i',
-    skills: ['hook-design'],
-  },
-  {
-    id: 'guard-hook-audit-scout',
-    pattern: '\\bhook-audit\\b|\\b(audit|assess|usefulness|false[- ]?trips?|missed\\s+trips?|rarely\\s+trips?|never\\s+trips?|keep,?\\s+change,?\\s+or\\s+remove)\\b[^\\n]{0,80}\\b(existing\\s+)?(hooks?|guards?)\\b|\\b(read-only|scout)\\b[^\\n]{0,80}\\b(review|inspect|check|audit)\\b[^\\n]{0,60}\\b(hooks?|guards?)\\b',
-    flags: 'i',
-    skills: ['guard-design', 'hook-audit'],
-  },
-];
-
-export function loadMandatoryTriggerTable(fmRoot = DEFAULT_FM_ROOT) {
-  const resolvedFmRoot = path.resolve(fmRoot);
-  const triggerPath = path.join(resolvedFmRoot, '.agents', 'skills', 'agent-skill-trigger-index', 'triggers.json');
-  const fallback = (reason) => ({
-    path: triggerPath,
-    content_sha256: `fallback:${reason}`,
-    triggers: FALLBACK_MANDATORY_TRIGGERS.map((t) => ({ ...t, skills: [...t.skills] })),
-  });
-  let st;
-  try {
-    st = fs.lstatSync(triggerPath);
-    if (!st.isFile() || st.isSymbolicLink()) return fallback('absent');
-  } catch {
-    return fallback('absent');
-  }
-  const internalSkillsRoot = path.join(resolvedFmRoot, '.agents', 'skills');
-  const hasInternalSkillsCatalog = fs.existsSync(path.join(internalSkillsRoot, 'check-result-handling', 'SKILL.md'));
-  try {
-    const raw = fs.readFileSync(triggerPath, 'utf8');
-    const parsed = JSON.parse(raw);
-    if (!parsed || parsed.schema !== 'fm-mandatory-triggers.v1' || !Array.isArray(parsed.triggers) || parsed.triggers.length === 0) {
-      return fallback('invalid_schema');
-    }
-    const compiled = [];
-    for (const entry of parsed.triggers) {
-      if (!entry || typeof entry.id !== 'string' || !entry.id.trim() || typeof entry.pattern !== 'string' || !entry.pattern.trim() || !Array.isArray(entry.skills) || entry.skills.length === 0) {
-        return fallback('invalid_entry');
-      }
-      if (entry.flags !== undefined && typeof entry.flags !== 'string') {
-        return fallback('invalid_flags');
-      }
-      const flags = entry.flags ?? '';
-      new RegExp(entry.pattern, flags);
-      if (entry.skills.some((s) => typeof s !== 'string' || !s.trim())) {
-        return fallback('invalid_skills');
-      }
-      const skills = entry.skills.map((s) => s.trim());
-      if (hasInternalSkillsCatalog) {
-        for (const sk of skills) {
-          if (!EXTERNAL_TRIGGER_SKILL_SET.has(sk) && !fs.existsSync(path.join(internalSkillsRoot, sk, 'SKILL.md'))) {
-            return fallback('unknown_skill');
-          }
-        }
-      }
-      const id = entry.id.trim();
-      if (compiled.some((c) => c.id === id)) return fallback('duplicate_id');
-      compiled.push({ id, pattern: entry.pattern, flags, skills });
-    }
-    if (hasInternalSkillsCatalog) {
-      const compiledIds = new Set(compiled.map((c) => c.id));
-      for (const reqId of REQUIRED_DESIGN_GATE_TRIGGER_IDS) {
-        if (!compiledIds.has(reqId)) return fallback('missing_gate_triggers');
-      }
-    }
-    return { path: triggerPath, content_sha256: sha256Text(raw), triggers: compiled };
-  } catch {
-    return fallback('parse_error');
-  }
-}
+// Trigger catalog ownership lives in bin/fm-skill-triggers.mjs (re-exported above).
 
 /**
  * Builds or loads a fresh compiled skill index for the resolved roots.

@@ -1,0 +1,33 @@
+{
+  "id": "check-event-output-integrity",
+  "version": "1",
+  "owner": "bin/fm-check-lib.sh",
+  "invariant": "Malformed fm-check-event lines are refused before event or ordinary-payload delivery.",
+  "layer": "runtime-block",
+  "source": "The captured output line parsed by fm_check_queue_output in bin/fm-check-lib.sh: an event requires a TAB delimiter and a nonempty identity containing only A-Za-z0-9._-.",
+  "trigger": "An authenticated event-bearing check emits an fm-check-event line without a TAB delimiter or with an empty or invalid identity.",
+  "decision": "deny",
+  "fail_direction": "closed",
+  "remedy": "Correct the producer to emit fm-check-event <identity><TAB><payload> lines; re-register a changed check with bin/fm-check-register.sh <check-id> before its next watcher pass.",
+  "budget": 1,
+  "budget_reason": "One aggregate check-state diagnostic per check invocation; malformed lines are counted individually. No cross-invocation refusal counter is implemented, and valid events, ordinary state, later checks and the watcher cadence continue.",
+  "telemetry": "Not instrumented under this family id; existing per-line stderr diagnostics and the check-keyed malformed count remain the caller evidence. This registration adds no event emitter to state/guard-events.jsonl.",
+  "test": "tests/fm-wake-queue.test.sh",
+  "tier": "C",
+  "harm": "reversible",
+  "proxy": false,
+  "proxy_reason": "",
+  "precheck_gap": "",
+  "exemptions": [],
+  "instrumented": false,
+  "status": "active",
+  "sites": [
+    {
+      "file": "bin/fm-check-lib.sh",
+      "key": "site:bin/fm-check-lib.sh:0dbd13e423",
+      "match": "state_output=\"${state_output}refused $malformed malformed fm-check-event line(s)\""
+    }
+  ],
+  "layer_note": "Registers the existing per-line protection, not a new refusal or permission. test_malformed_check_events_keep_delivery_and_cadence drives the real watcher with missing delimiters, invalid identities, valid events and ordinary state; it checks malformed payload exclusion and reported counts while valid delivery, coalescing and cadence continue. The site mapping preserves S1/S2 visibility rather than removing refusal vocabulary from the scan.",
+  "beyond_audit": true
+}

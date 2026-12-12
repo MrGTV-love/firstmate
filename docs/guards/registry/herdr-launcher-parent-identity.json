@@ -1,0 +1,71 @@
+{
+  "id": "herdr-launcher-parent-identity",
+  "version": "1",
+  "owner": "bin/backends/herdr.sh",
+  "invariant": "A Herdr worker is placed only under a proven same-session launcher identity.",
+  "layer": "runtime-block",
+  "source": "the named session's structured pane, focus and launcher identity plus its presentation lock and per-task projection journal; existing decision points: site:bin/backends/herdr.sh:8df4732289",
+  "trigger": "refuses to place a worker when the launcher pane's session, socket, tab or workspace identity is cross-session, unverifiable, contradictory or stale",
+  "decision": "deny",
+  "fail_direction": "closed",
+  "remedy": "Preserve the pane and journal; have the owner reconcile the named session's focus, launcher identity or lock, then retry the original operation through bash bin/fm-control.sh <task> <verb>.",
+  "budget": 1,
+  "budget_reason": "One refused invocation before owner reconciliation; no per-family cross-invocation counter is currently implemented, so repeated invocations can refuse again. Do not turn that into an automatic retry loop.",
+  "telemetry": "Not instrumented under this family id; existing refusal diagnostics remain in the caller output. This registration adds no event emitter to state/guard-events.jsonl.",
+  "test": "tests/fm-backend-herdr.test.sh",
+  "tier": "B",
+  "harm": "reversible",
+  "proxy": false,
+  "proxy_reason": "",
+  "precheck_gap": "",
+  "exemptions": [],
+  "instrumented": false,
+  "status": "active",
+  "sites": [
+    {
+      "file": "bin/backends/herdr.sh",
+      "match": "echo \"error: could not list herdr workspaces in session '$session' to confirm the launcher's own workspace '$workspace'; refusing to place a worker without its exact parent workspace\" >&2"
+    },
+    {
+      "file": "bin/backends/herdr.sh",
+      "match": "echo \"error: herdr launcher pane '$pane' and tab '$tab' disagree about their workspace in session '$session'; refusing to place a worker from a contradictory parent identity\" >&2"
+    },
+    {
+      "file": "bin/backends/herdr.sh",
+      "match": "echo \"error: herdr launcher pane '$pane' belongs to the server at '$claimed_socket', not session '$session' at '$session_socket'; refusing to place a worker from a cross-session parent identity\" >&2"
+    },
+    {
+      "file": "bin/backends/herdr.sh",
+      "match": "echo \"error: herdr launcher pane '$pane' could not be read in session '$session'; refusing to place a worker without its exact parent workspace\" >&2"
+    },
+    {
+      "file": "bin/backends/herdr.sh",
+      "match": "echo \"error: herdr launcher pane '$pane' has no injected socket identity; refusing to place a worker from an unverifiable parent identity\" >&2"
+    },
+    {
+      "file": "bin/backends/herdr.sh",
+      "match": "echo \"error: herdr launcher pane '$pane' reports an unusable socket path; refusing to place a worker from an unverifiable parent identity\" >&2"
+    },
+    {
+      "file": "bin/backends/herdr.sh",
+      "match": "echo \"error: herdr launcher pane '$pane' reports session '$claimed_session' but this spawn targets session '$session'; refusing to place a worker from a cross-session parent identity\" >&2"
+    },
+    {
+      "file": "bin/backends/herdr.sh",
+      "match": "echo \"error: herdr launcher pane '$pane' returned an ambiguous tab or workspace identity in session '$session'; refusing to place a worker without its exact parent workspace\" >&2"
+    },
+    {
+      "file": "bin/backends/herdr.sh",
+      "match": "echo \"error: herdr launcher tab '$tab' could not be read in session '$session'; refusing to place a worker without its exact parent workspace\" >&2"
+    },
+    {
+      "file": "bin/backends/herdr.sh",
+      "match": "echo \"error: herdr launcher workspace '$workspace' is missing or duplicated in session '$session'; refusing to place a worker from a stale parent identity\" >&2"
+    },
+    {
+      "file": "bin/backends/herdr.sh",
+      "match": "echo \"error: herdr session '$session' has no unambiguous socket to match against the launcher pane's own; refusing to place a worker from an unverifiable parent identity\" >&2"
+    }
+  ],
+  "beyond_audit": true
+}

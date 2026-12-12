@@ -1,0 +1,9 @@
+{
+  "schema": "fm-mandatory-triggers.v1",
+  "id": "diagnostic-reasoning-repeat",
+  "pattern": "\\b(repeat-mistake|keep getting wrong|root[- ]cause|diagnostic report|diagnose this bug|reported bug)\\b",
+  "flags": "i",
+  "skills": [
+    "diagnostic-reasoning"
+  ]
+}

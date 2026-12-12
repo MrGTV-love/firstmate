@@ -1,0 +1,51 @@
+{
+  "id": "merge-attended-override-context",
+  "version": "1",
+  "owner": "bin/fm-pr-merge.sh",
+  "invariant": "Attended captain-word override merge flags (--attended-override and --allow-captain-word) never permit autonomous loops, away/quiet/worker/non-main/sandbox contexts, or callers lacking both Slack channel provenance and an interactive host TTY.",
+  "layer": "runtime-block",
+  "source": "FM_PR_AWAY_POSTURE, .afk-contract away/quiet state, FM_WAKE_ACK_AWAY_DAEMON, FM_AUTONOMOUS_LOOP/FM_PR_AUTO_REVIEW_ACTIVE/FM_YOLO_LOOP, FM_TASK_ID, FM_SUPERVISION_ACTOR, FM_WRITE_CONFINEMENT/FM_SANDBOX_MODE, fm-review-record.py check-slack-provenance, and stdin TTY check",
+  "trigger": "caller passes --attended-override or --allow-captain-word to bin/fm-pr-merge.sh in away, quiet, autonomous/yolo loop, worker, non-main actor, confined seatbelt sandbox, or non-TTY context without verified Slack provenance",
+  "decision": "deny",
+  "fail_direction": "closed",
+  "remedy": "Wait for a fresh autonomous PASS review, or run bin/fm-pr-merge.sh <task> <pr-url> --allow-captain-word from an unconfined interactive main host session or with verified Slack channel provenance once return checks complete.",
+  "budget": 1,
+  "budget_reason": "Single fail-closed context and provenance verification per invocation; retries succeed only after switching to an authorized unconfined session or Slack-provenanced override.",
+  "telemetry": "Emits structured stderr diagnostic; appends no separate guard-events.jsonl row.",
+  "test": "tests/fm-pr-merge.test.sh",
+  "tier": "A",
+  "harm": "irreversible",
+  "proxy": false,
+  "proxy_reason": "",
+  "precheck_gap": "",
+  "exemptions": [],
+  "instrumented": false,
+  "status": "active",
+  "sites": [
+    {
+      "file": "bin/fm-pr-merge.sh",
+      "match": "echo \"error: attended override refused while away posture or away daemon is active\" >&2"
+    },
+    {
+      "file": "bin/fm-pr-merge.sh",
+      "match": "echo \"error: attended override refused while quiet mode is active\" >&2"
+    },
+    {
+      "file": "bin/fm-pr-merge.sh",
+      "match": "echo \"error: attended override refused in an autonomous or yolo loop\" >&2"
+    },
+    {
+      "file": "bin/fm-pr-merge.sh",
+      "match": "echo \"error: attended override refused from worker context (FM_TASK_ID=$FM_TASK_ID)\" >&2"
+    },
+    {
+      "file": "bin/fm-pr-merge.sh",
+      "match": "echo \"error: attended override refused from non-main actor ($FM_SUPERVISION_ACTOR)\" >&2"
+    },
+    {
+      "file": "bin/fm-pr-merge.sh",
+      "match": "echo \"error: attended override refused inside confined seatbelt sandbox\" >&2"
+    }
+  ],
+  "beyond_audit": true
+}

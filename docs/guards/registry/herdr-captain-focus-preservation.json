@@ -1,0 +1,75 @@
+{
+  "id": "herdr-captain-focus-preservation",
+  "version": "1",
+  "owner": "bin/backends/herdr.sh",
+  "invariant": "Herdr presentation mutation preserves the foreground viewer's proven focus.",
+  "layer": "runtime-block",
+  "source": "the named session's structured pane, focus and launcher identity plus its presentation lock and per-task projection journal; existing decision points: site:bin/backends/herdr.sh:106f2988d0, site:bin/fm-herdr-session-cleanup.sh:603b6ee016, site:bin/fm-teardown.sh:53782b3fdb",
+  "trigger": "refuses a presentation create/prune/pane close that would move or cannot prove it preserves the captain's active herdr tab/workspace focus; leaves journal quarantined / task preserved / warning: skips the herdr presentation pane close when the presentation focus lock is unavailable (refuses a focus-unsafe concurrent close); non-fatal",
+  "decision": "deny",
+  "fail_direction": "closed",
+  "remedy": "Preserve the pane and journal; have the owner reconcile the named session's focus, launcher identity or lock, then retry the original operation through bash bin/fm-control.sh <task> <verb>.",
+  "budget": 1,
+  "budget_reason": "One refused invocation before owner reconciliation; no per-family cross-invocation counter is currently implemented, so repeated invocations can refuse again. Do not turn that into an automatic retry loop.",
+  "telemetry": "Not instrumented under this family id; existing refusal diagnostics remain in the caller output. This registration adds no event emitter to state/guard-events.jsonl.",
+  "test": "tests/fm-backend-herdr.test.sh",
+  "tier": "B",
+  "harm": "reversible",
+  "proxy": false,
+  "proxy_reason": "",
+  "precheck_gap": "",
+  "exemptions": [],
+  "instrumented": false,
+  "status": "active",
+  "sites": [
+    {
+      "file": "bin/backends/herdr.sh",
+      "match": "echo \"error: herdr presentation seeded-tab prune could not capture exact active workspace and tab; refusing a focus-unsafe prune\" >&2"
+    },
+    {
+      "file": "bin/backends/herdr.sh",
+      "match": "echo \"error: herdr presentation seeded-tab prune refused a focus-unsafe close; leaving its journal quarantined\" >&2"
+    },
+    {
+      "file": "bin/backends/herdr.sh",
+      "match": "echo \"error: herdr presentation task-tab create could not capture exact active workspace and tab; refusing a focus-unsafe projection\" >&2"
+    },
+    {
+      "file": "bin/backends/herdr.sh",
+      "match": "echo \"error: herdr presentation workspace create could not capture exact active workspace and tab; refusing a focus-unsafe projection\" >&2"
+    },
+    {
+      "file": "bin/backends/herdr.sh",
+      "match": "echo \"warning: herdr presentation cleanup could not capture exact active workspace and tab; refusing focus-unsafe pane close\" >&2"
+    },
+    {
+      "file": "bin/backends/herdr.sh",
+      "match": "echo \"warning: herdr presentation cleanup could not verify the exact pane; refusing focus-unsafe pane close\" >&2"
+    },
+    {
+      "file": "bin/backends/herdr.sh",
+      "match": "echo \"warning: herdr presentation cleanup could not verify whether a foreground client is viewing the target tab; refusing a focus-unsafe mutation\" >&2"
+    },
+    {
+      "file": "bin/backends/herdr.sh",
+      "match": "echo \"warning: herdr presentation cleanup received an ambiguous exact-pane response; refusing focus-unsafe pane close\" >&2"
+    },
+    {
+      "file": "bin/backends/herdr.sh",
+      "match": "echo \"warning: herdr presentation cleanup target is the captain's active tab; refusing a close that cannot preserve focus\" >&2"
+    },
+    {
+      "file": "bin/backends/herdr.sh",
+      "match": "printf 'refuse\\n'"
+    },
+    {
+      "file": "bin/fm-herdr-session-cleanup.sh",
+      "match": "fm_herdr_cleanup_warn \"$id preserved because exact focus-safe pane closure was refused or unconfirmed\""
+    },
+    {
+      "file": "bin/fm-teardown.sh",
+      "match": "echo \"warning: herdr presentation focus lock unavailable; refusing a concurrent focus-unsafe pane close\" >&2"
+    }
+  ],
+  "beyond_audit": true
+}

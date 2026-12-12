@@ -1482,7 +1482,10 @@ def hunk_removed_removes_gate(rel: str, removed: list[str]) -> bool:
     if not code_lines:
         return False
     low = rel.lower()
-    if low in ("docs/guards/registry.json", "docs/defaults/registry.json", ".no-mistakes.yaml"):
+    if (
+        low in ("docs/guards/registry.json", "docs/defaults/registry.json", ".no-mistakes.yaml")
+        or (low.startswith("docs/guards/registry/") and low.endswith(".json") and low != "docs/guards/registry/_meta.json")
+    ):
         return any(REGISTRY_REMOVAL_RE.search(l) for l in code_lines)
     if low.startswith(".github/workflows/") and low.endswith((".yml", ".yaml")):
         for line in code_lines:

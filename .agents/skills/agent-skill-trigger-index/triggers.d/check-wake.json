@@ -1,0 +1,9 @@
+{
+  "schema": "fm-mandatory-triggers.v1",
+  "id": "check-wake",
+  "pattern": "\\bcheck:",
+  "flags": "i",
+  "skills": [
+    "check-result-handling"
+  ]
+}

@@ -1,0 +1,39 @@
+{
+  "id": "session-launch-policy",
+  "version": "1",
+  "owner": "bin/fm-session-launch-policy-lib.sh",
+  "invariant": "Automatic and explicit launches retain the configured canonical-adapter policy.",
+  "layer": "runtime-block",
+  "source": "config/session-launch-policy, the selected harness and the raw-launch flag; existing decision points: site:bin/fm-secondmate-liveness-lib.sh:ef65cd4144, site:bin/fm-session-end-relaunch-lib.sh:bf88888fda, site:bin/fm-session-launch-policy-lib.sh:2a9ea3535d",
+  "trigger": "secondmate auto-relaunch refused by config/session-launch-policy=omp-or-tc (notifies) / task auto-relaunch after session-end refused by session-launch-policy (notifies) / omp-or-tc policy refuses any launch other than omp or dsh-tui (and raw launches)",
+  "decision": "deny",
+  "fail_direction": "closed",
+  "remedy": "Select an explicitly authorized canonical profile; for recovery use bash bin/fm-control.sh <task> relaunch --harness omp --model <omp-model> --effort <level> --note <progress>.",
+  "budget": 1,
+  "budget_reason": "One refused invocation before owner reconciliation; no per-family cross-invocation counter is currently implemented, so repeated invocations can refuse again. Do not turn that into an automatic retry loop.",
+  "telemetry": "Not instrumented under this family id; existing refusal diagnostics remain in the caller output. This registration adds no event emitter to state/guard-events.jsonl.",
+  "test": "tests/fm-session-launch-policy.test.sh",
+  "tier": "B",
+  "harm": "reversible",
+  "proxy": false,
+  "proxy_reason": "",
+  "precheck_gap": "",
+  "exemptions": [],
+  "instrumented": false,
+  "status": "active",
+  "sites": [
+    {
+      "file": "bin/fm-secondmate-liveness-lib.sh",
+      "match": "reason=\"check: secondmate $id auto-relaunch refused: $FM_SM_LIVE_REASON\""
+    },
+    {
+      "file": "bin/fm-session-end-relaunch-lib.sh",
+      "match": "reason=\"check: $id auto-relaunch refused after session-end: $(fm_session_end_first_line \"$policy_error\")\""
+    },
+    {
+      "file": "bin/fm-session-launch-policy-lib.sh",
+      "match": "printf \"error: config/session-launch-policy=omp-or-tc refuses launch '%s'; only the canonical omp adapter and the dsh-tui DeepSeek adapter are currently supported under this policy; tc run requires a verified native launcher, not plain claude or a proxy wrapper\\n\" \"$harness\" >&2"
+    }
+  ],
+  "beyond_audit": true
+}

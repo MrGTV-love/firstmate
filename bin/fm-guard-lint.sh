@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # fm-guard-lint.sh - the single owner of the guard-registry lint.
 #
-# Validates docs/guards/registry.json against the nine rules in docs/guard-spec.md
+# Validates docs/guards/registry/ (or legacy docs/guards/registry.json) against docs/guard-spec.md
 # and enforces the ratchet: a violation that is not allowlisted fails, and an
 # allowlisted violation that no longer occurs also fails, so
 # docs/guards/lint-allowlist.json can only shrink.
@@ -99,37 +99,44 @@ if [ -n "$ROOT_OVERRIDE" ]; then
   [ -d "$ROOT_OVERRIDE" ] || die_usage "root is not a directory: $ROOT_OVERRIDE"
   ROOT=$(cd "$ROOT_OVERRIDE" && pwd -P)
 fi
-: "${REGISTRY:=$ROOT/docs/guards/registry.json}"
+: "${REGISTRY:=}"
 : "${ALLOWLIST:=$ROOT/docs/guards/lint-allowlist.json}"
 : "${RETIRED:=$ROOT/docs/guards/retired.json}"
 
 command -v jq >/dev/null 2>&1 || { echo "error: jq is required" >&2; exit 2; }
+command -v python3 >/dev/null 2>&1 || { echo "error: python3 is required" >&2; exit 2; }
 
 VIOLATIONS=$(mktemp "${TMPDIR:-/tmp}/fm-guard-lint.XXXXXX") || exit 2
-trap 'rm -f "$VIOLATIONS"' EXIT
+RESOLVED_REGISTRY=$(mktemp "${TMPDIR:-/tmp}/fm-guard-reg.XXXXXX") || exit 2
+trap 'rm -f "$VIOLATIONS" "$RESOLVED_REGISTRY"' EXIT
 
 violation() { printf '%s\t%s\t%s\n' "$1" "$2" "$3" >>"$VIOLATIONS"; }
 info() { [ "$JSON" -eq 1 ] || printf 'INFO %s: %s\n' "$1" "$2"; }
 
-[ -f "$REGISTRY" ] || { echo "error: registry not found: $REGISTRY" >&2; exit 1; }
-jq -e '.guards | type == "array"' "$REGISTRY" >/dev/null 2>&1 \
-  || { echo "error: registry is not valid JSON with a guards array: $REGISTRY" >&2; exit 1; }
+reg_args=()
+[ -z "$REGISTRY" ] || reg_args=(--registry "$REGISTRY")
+if ! python3 "$SCRIPT_DIR/fm_guard_registry.py" dump --root "$ROOT" \
+  ${reg_args[@]+"${reg_args[@]}"} --allow-monolith-duplicates >"$RESOLVED_REGISTRY"; then
+  echo "error: registry not found or invalid (${REGISTRY:-$ROOT/docs/guards})" >&2
+  exit 1
+fi
+jq -e '.guards | type == "array"' "$RESOLVED_REGISTRY" >/dev/null 2>&1 \
+  || { echo "error: registry is not valid JSON with a guards array: ${REGISTRY:-$ROOT/docs/guards}" >&2; exit 1; }
 
 # ------------------------------------------------------------ refusal sites
 # The discovery and the mapping live in bin/fm-guard-sites.py; the verdicts and
 # the ratchet stay here, so the lint cannot validate only the entries it was given.
 SITES_HELPER="$SCRIPT_DIR/fm-guard-sites.py"
-command -v python3 >/dev/null 2>&1 || { echo "error: python3 is required" >&2; exit 2; }
 SITES_JSON=$(mktemp "${TMPDIR:-/tmp}/fm-guard-sites.XXXXXX") || exit 2
-trap 'rm -f "$VIOLATIONS" "$SITES_JSON"' EXIT
+trap 'rm -f "$VIOLATIONS" "$RESOLVED_REGISTRY" "$SITES_JSON"' EXIT
 if [ -n "$SITES_JSON_IN" ] && [ -r "$SITES_JSON_IN" ]; then
   cp "$SITES_JSON_IN" "$SITES_JSON"
   sites_rc=$?
 elif [ "$MODE" = new-or-touched ]; then
-  python3 "$SITES_HELPER" --root "$ROOT" --registry "$REGISTRY" --touched-since "$BASE_REF" >"$SITES_JSON"
+  python3 "$SITES_HELPER" --root "$ROOT" ${reg_args[@]+"${reg_args[@]}"} --touched-since "$BASE_REF" >"$SITES_JSON"
   sites_rc=$?
 else
-  python3 "$SITES_HELPER" --root "$ROOT" --registry "$REGISTRY" >"$SITES_JSON"
+  python3 "$SITES_HELPER" --root "$ROOT" ${reg_args[@]+"${reg_args[@]}"} >"$SITES_JSON"
   sites_rc=$?
 fi
 case $sites_rc in
@@ -137,17 +144,17 @@ case $sites_rc in
   *) echo "error: refusal site discovery failed (base ref '$BASE_REF' in new-or-touched mode)" >&2; exit 2 ;;
 esac
 if [ "$MODE" = new-or-touched ]; then
-  s3_base=$(mktemp "${TMPDIR:-/tmp}/fm-guard-s3base.XXXXXX") || exit 2
-  s3_ids=$(mktemp "${TMPDIR:-/tmp}/fm-guard-s3ids.XXXXXX") || { rm -f "$s3_base"; exit 2; }
-  if git -C "$ROOT" rev-parse --verify "$BASE_REF" >/dev/null 2>&1 \
-    && git -C "$ROOT" show "$BASE_REF:docs/guards/registry.json" >"$s3_base" 2>/dev/null; then
-    jq -r --slurpfile base "$s3_base" '(.guards | group_by(.id) | map(sort)) as $now | ($base[0].guards | group_by(.id) | map(sort)) as $was | ($now - $was)[] | .[0].id' "$REGISTRY" >"$s3_ids" 2>/dev/null || : >"$s3_ids"
+  s3_ids=$(mktemp "${TMPDIR:-/tmp}/fm-guard-s3ids.XXXXXX") || exit 2
+  if git -C "$ROOT" rev-parse --verify "$BASE_REF" >/dev/null 2>&1; then
+    python3 "$SCRIPT_DIR/fm_guard_registry.py" compare-touched \
+      --root "$ROOT" --base "$BASE_REF" ${reg_args[@]+"${reg_args[@]}"} \
+      --allow-monolith-duplicates >"$s3_ids" 2>/dev/null || : >"$s3_ids"
     if [ -s "$s3_ids" ]; then
-      python3 "$SITES_HELPER" --root "$ROOT" --registry "$REGISTRY" --check-fragile-guards "$s3_ids" --fragile-only \
+      python3 "$SITES_HELPER" --root "$ROOT" ${reg_args[@]+"${reg_args[@]}"} --check-fragile-guards "$s3_ids" --fragile-only \
         | while IFS=$'\t' read -r rule id msg; do [ -n "$rule" ] && violation "$rule" "$id" "$msg"; done
     fi
   fi
-  rm -f "$s3_base" "$s3_ids"
+  rm -f "$s3_ids"
 fi
 jq -r '.sites[] | select(.entry == null)
   | ["S1", .key, "\(.file):\(.line) [\(.sig)] \(.text[0:110]) maps to no registry entry: add a sites marker to the guard that owns it"] | @tsv' "$SITES_JSON" \
@@ -156,13 +163,13 @@ jq -r '.errors[] | [.rule, .id, .message] | @tsv' "$SITES_JSON" \
   | while IFS=$'\t' read -r rule id msg; do violation "$rule" "$id" "$msg"; done
 SITES_N=$(jq -r '.sites | length' "$SITES_JSON")
 UNREGISTERED_N=$(jq -r '[.sites[] | select(.entry == null)] | length' "$SITES_JSON")
-typed_unregistered=$(jq -r 'if (.unregistered_ids | type) == "array" then (.unregistered_ids | length) else "" end' "$REGISTRY")
+typed_unregistered=$(jq -r 'if (.unregistered_ids | type) == "array" then (.unregistered_ids | length) else "" end' "$RESOLVED_REGISTRY")
 if [ -n "$typed_unregistered" ] && [ "$typed_unregistered" != "$UNREGISTERED_N" ]; then
   violation S4 inventory "the registry types unregistered_ids ($typed_unregistered) but the scan computes $UNREGISTERED_N; remove the typed list"
 fi
 
 # ---------------------------------------------------------------- R1 uniqueness
-dup_ids=$(jq -r '.guards[].id' "$REGISTRY" | sort | uniq -d)
+dup_ids=$(jq -r '.guards[].id' "$RESOLVED_REGISTRY" | sort | uniq -d)
 if [ -n "$dup_ids" ]; then
   while IFS= read -r id; do
     [ -n "$id" ] && violation R1 "$id" "duplicate guard id"
@@ -179,16 +186,16 @@ jq -r '.guards
   | .[]
   | (map(.id) | sort) as $ids
   | range($ids | length) as $i
-  | [$ids[$i], ($ids | del(.[$i]) | join(","))] | @tsv' "$REGISTRY" 2>/dev/null \
+  | [$ids[$i], ($ids | del(.[$i]) | join(","))] | @tsv' "$RESOLVED_REGISTRY" 2>/dev/null \
   | while IFS=$'\t' read -r first rest; do
       [ -n "$first" ] || continue
       violation R1 "$first" "invariant shared with: $rest"
     done
 
 # --------------------------------------------- per-guard and retired rules
-# Single Python pass over registry.json and retired.json avoids ~20 jq/grep
+# Single Python pass over resolved registry and retired.json avoids ~20 jq/grep
 # forks per guard while keeping the exact R1-R9 verdicts and INFO output.
-python3 -I - "$REGISTRY" "$RETIRED" "$ROOT" "$VIOLATIONS" "$JSON" <<'PY'
+python3 -I - "$RESOLVED_REGISTRY" "$RETIRED" "$ROOT" "$VIOLATIONS" "$JSON" <<'PY'
 import json
 import os
 import re
@@ -467,16 +474,16 @@ py_rc=$?
 [ "$py_rc" -eq 0 ] || exit "$py_rc"
 
 if [ "$COUNTS" -eq 1 ]; then
-  audited=$(jq -r '.audited // 0' "$REGISTRY")
-  active=$(jq -r '.guards | length' "$REGISTRY")
+  audited=$(jq -r '.audited // 0' "$RESOLVED_REGISTRY")
+  active=$(jq -r '.guards | length' "$RESOLVED_REGISTRY")
   retired_n=$(jq -r 'length' "$RETIRED" 2>/dev/null || echo 0)
-  excluded_n=$(jq -r '(.excluded // []) | length' "$REGISTRY")
+  excluded_n=$(jq -r '(.excluded // []) | length' "$RESOLVED_REGISTRY")
   # An active guard added after the audit is named in beyond_audit_active, and
   # a retirement beyond the audit is listed in beyond_audit_retired; both stay
   # outside the audited population.
-  beyond_n=$(jq -r '(.beyond_audit_retired // []) | length' "$REGISTRY")
-  beyond_active_n=$(jq -r '(.beyond_audit_active // []) | length' "$REGISTRY")
-  jq -r '(.guards | map(.id)) as $ids | (.beyond_audit_active // [])[] | select(. as $b | $ids | index($b) | not)' "$REGISTRY" \
+  beyond_n=$(jq -r '(.beyond_audit_retired // []) | length' "$RESOLVED_REGISTRY")
+  beyond_active_n=$(jq -r '(.beyond_audit_active // []) | length' "$RESOLVED_REGISTRY")
+  jq -r '(.guards | map(.id)) as $ids | (.beyond_audit_active // [])[] | select(. as $b | $ids | index($b) | not)' "$RESOLVED_REGISTRY" \
     | while IFS= read -r bid; do
         [ -n "$bid" ] && violation R1 "$bid" "beyond_audit_active names no registered guard"
       done
@@ -491,7 +498,7 @@ fi
 # --------------------------------------------------------------- ratchet gate
 ALLOWED_FILE=$(mktemp "${TMPDIR:-/tmp}/fm-guard-allow.XXXXXX") || exit 2
 SC=$(mktemp "${TMPDIR:-/tmp}/fm-guard-shown.XXXXXX") || exit 2
-trap 'rm -f "$VIOLATIONS" "$SITES_JSON" "$ALLOWED_FILE" "$SC"' EXIT
+trap 'rm -f "$VIOLATIONS" "$RESOLVED_REGISTRY" "$SITES_JSON" "$ALLOWED_FILE" "$SC"' EXIT
 if [ -f "$ALLOWLIST" ]; then
   jq -r '(.allowed // [])[] | [.id, .rule] | @tsv' "$ALLOWLIST" >"$ALLOWED_FILE" 2>/dev/null || : >"$ALLOWED_FILE"
 else
@@ -526,7 +533,7 @@ if [ -n "$stale_lines" ]; then
     | awk -F'\t' '{printf "STALE %s %s: allowlisted violation no longer occurs; remove the entry\n", $1, $2}'
 fi
 
-guards_n=$(jq -r '.guards | length' "$REGISTRY")
+guards_n=$(jq -r '.guards | length' "$RESOLVED_REGISTRY")
 if [ "$JSON" -eq 1 ]; then
   jq -n --arg mode "$MODE" --argjson guards "$guards_n" --argjson violations "$shown" \
     --argjson allowlisted "$en" --argjson stale "$stale" --argjson total "$(wc -l <"$VIOLATIONS" | tr -d ' ')" \
@@ -543,17 +550,14 @@ case "$MODE" in
   enforce) [ "$stale" -eq 0 ] && [ "$shown" -eq 0 ] && exit 0; exit 1 ;;
   new-or-touched)
     # Only guards added or edited since the base are in scope. An id is changed when
-    # the multiset of its complete rows differs between the base registry and this one.
-    base_json=$(mktemp "${TMPDIR:-/tmp}/fm-guard-base.XXXXXX") || exit 2
+    # the normalized multiset of its complete rows differs between the base registry and this one.
     base_allow=$(mktemp "${TMPDIR:-/tmp}/fm-guard-base-allow.XXXXXX") || exit 2
-    trap 'rm -f "$VIOLATIONS" "$SITES_JSON" "$ALLOWED_FILE" "$SC" "$base_json" "$base_allow"' EXIT
-    if git -C "$ROOT" rev-parse --verify "$BASE_REF" >/dev/null 2>&1 \
-      && git -C "$ROOT" show "$BASE_REF:docs/guards/registry.json" >"$base_json" 2>/dev/null; then
+    trap 'rm -f "$VIOLATIONS" "$RESOLVED_REGISTRY" "$SITES_JSON" "$ALLOWED_FILE" "$SC" "$base_allow"' EXIT
+    if git -C "$ROOT" rev-parse --verify "$BASE_REF" >/dev/null 2>&1; then
       touched_status=0
-      touched=$(jq -r --slurpfile base "$base_json" '
-        (.guards | group_by(.id) | map(sort)) as $now
-        | ($base[0].guards | group_by(.id) | map(sort)) as $was
-        | ($now - $was)[] | .[0].id' "$REGISTRY") || touched_status=$?
+      touched=$(python3 "$SCRIPT_DIR/fm_guard_registry.py" compare-touched \
+        --root "$ROOT" --base "$BASE_REF" ${reg_args[@]+"${reg_args[@]}"} \
+        --allow-monolith-duplicates 2>/dev/null) || touched_status=$?
       out=0
       while IFS= read -r gid; do
         [ -n "$gid" ] || continue

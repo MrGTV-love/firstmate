@@ -1,0 +1,39 @@
+{
+  "id": "captain-word-not-while-away",
+  "version": "1",
+  "owner": "bin/fm-review-record.py",
+  "invariant": "A captain-word merge record never derives authority from an away posture.",
+  "layer": "runtime-block",
+  "source": "the target home's away-posture record and readability verdict from fm-afk-contract.sh; existing decision points: site:bin/fm-review-record.py:78bfbc57ba",
+  "trigger": "refuses recording a captain-word merge authorization while the away-posture record exists, or when it cannot be read",
+  "decision": "deny",
+  "fail_direction": "closed",
+  "remedy": "Complete bash bin/fm-afk-return.sh and its catch-up gate; obtain a fresh captain merge word only after return before recording authorization.",
+  "budget": 1,
+  "budget_reason": "One refused invocation before owner reconciliation; no per-family cross-invocation counter is currently implemented, so repeated invocations can refuse again. Do not turn that into an automatic retry loop.",
+  "telemetry": "Not instrumented under this family id; existing refusal diagnostics remain in the caller output. This registration adds no event emitter to state/guard-events.jsonl.",
+  "test": "tests/fm-review-record.test.sh",
+  "tier": "C",
+  "harm": "irreversible",
+  "proxy": false,
+  "proxy_reason": "",
+  "precheck_gap": "",
+  "exemptions": [],
+  "instrumented": false,
+  "status": "active",
+  "sites": [
+    {
+      "file": "bin/fm-review-record.py",
+      "match": "raise RecordError(f\"captain-word refused: the away-posture record under {state} could not be read\")"
+    },
+    {
+      "file": "bin/fm-review-record.py",
+      "match": "raise RecordError(f\"captain-word refused: the away-posture record {state / '.afk-contract'} exists, so the captain is away and away words are never captain words; the captain must give the merge word after return; if already back on deck, run {return_hint(state)} first\")"
+    },
+    {
+      "file": "bin/fm-review-record.py",
+      "match": "refuse_away(st); verify_unattended_quiet(st)"
+    }
+  ],
+  "beyond_audit": true
+}

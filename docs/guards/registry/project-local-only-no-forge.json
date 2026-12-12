@@ -1,0 +1,31 @@
+{
+  "id": "project-local-only-no-forge",
+  "version": "1",
+  "owner": "bin/fm-project-mode.sh",
+  "invariant": "A local-only project never claims a forge-reviewed delivery path.",
+  "layer": "runtime-block",
+  "source": "the project's delivery-mode and forge tokens in data/projects.md; existing decision points: site:bin/fm-project-mode.sh:44951e68e0",
+  "trigger": "refuses a local-only registration that also names a forge",
+  "decision": "deny",
+  "fail_direction": "closed",
+  "remedy": "Correct the project entry to a publishing mode or retain local-only without a forge, then re-read it with bash bin/fm-project-mode.sh <project>.",
+  "budget": 1,
+  "budget_reason": "One refused invocation before owner reconciliation; no per-family cross-invocation counter is currently implemented, so repeated invocations can refuse again. Do not turn that into an automatic retry loop.",
+  "telemetry": "Not instrumented under this family id; existing refusal diagnostics remain in the caller output. This registration adds no event emitter to state/guard-events.jsonl.",
+  "test": "tests/fm-project-mode.test.sh",
+  "tier": "C",
+  "harm": "irreversible",
+  "proxy": false,
+  "proxy_reason": "",
+  "precheck_gap": "",
+  "exemptions": [],
+  "instrumented": false,
+  "status": "active",
+  "sites": [
+    {
+      "file": "bin/fm-project-mode.sh",
+      "match": "echo \"refused: $NAME is registered local-only with forge=$forge in $REG; local-only publishes nothing, so a forge has no meaning there, and its landing would fast-forward local main with content the review server has never seen; register direct-PR to publish through the forge, or drop the forge token to keep the project local\" >&2"
+    }
+  ],
+  "beyond_audit": true
+}

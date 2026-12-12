@@ -1,0 +1,30 @@
+{
+  "id": "spawn-confinement-coverage",
+  "sites": [
+    {
+      "file": "bin/fm-spawn.sh",
+      "match": "\"$SCRIPT_DIR/fm-guard-event.sh\" spawn-confinement-coverage \"$confinement_coverage_decision\" --source-ok true \\"
+    }
+  ],
+  "version": "1",
+  "owner": "bin/fm-spawn.sh",
+  "invariant": "every task worker launch names its actual OS confinement coverage",
+  "layer": "runtime-warn",
+  "source": "uname -s, the resolved harness identifier and the selected write_confinement mode",
+  "trigger": "fm-spawn selects coverage for a ship/scout launch or relaunch; unmeasured harnesses and Linux remain unconfined",
+  "decision": "warn",
+  "fail_direction": "closed",
+  "remedy": "preserve the task's selected harness and ask Main to commission its missing root contract; bin/fm-spawn.sh <task> <project> --mode <mode> --yolo <on|off> --harness <harness> keeps the explicit unconfined audit until that work lands",
+  "budget": 1,
+  "telemetry": "state/guard-events.jsonl; one coverage event with guard, decision, source_ok, elapsed_ms and cleared_by; launch audit and metadata name the unconfined harness",
+  "test": "tests/fm-spawn-worktree-settle.test.sh",
+  "tier": "C",
+  "harm": "irreversible",
+  "proxy": false,
+  "proxy_reason": "",
+  "precheck_gap": "",
+  "exemptions": [],
+  "instrumented": true,
+  "status": "active",
+  "beyond_audit": true
+}

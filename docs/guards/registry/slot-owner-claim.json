@@ -1,0 +1,43 @@
+{
+  "id": "slot-owner-claim",
+  "version": "1",
+  "owner": "bin/fm-spawn.sh",
+  "invariant": "Pool-slot mutation remains bound to a readable claim for the exact task and home.",
+  "layer": "runtime-block",
+  "source": "the Treehouse pool slot owner marker task= and home= binding written and read under the shared project lock; existing decision points: site:bin/fm-spawn.sh:b25f6812ae, site:bin/fm-teardown.sh:8555b4b623",
+  "trigger": "launching or relocating onto a Treehouse pool slot whose owner claim for this task/home cannot be written / refuses (even --force) when the slot-owner claim file beside the worktree/shared slot cannot be read, so ownership cannot be proved",
+  "decision": "deny",
+  "fail_direction": "closed",
+  "remedy": "Preserve the task's current copy and endpoint; repair the named prerequisite with its owner, then retry bash bin/fm-spawn.sh <task> <project> --mode <mode> --yolo <on-or-off> without forcing or discarding work.",
+  "budget": 1,
+  "budget_reason": "One refused invocation before owner reconciliation; no per-family cross-invocation counter is currently implemented, so repeated invocations can refuse again. Do not turn that into an automatic retry loop.",
+  "telemetry": "Not instrumented under this family id; existing refusal diagnostics remain in the caller output. This registration adds no event emitter to state/guard-events.jsonl.",
+  "test": "tests/fm-teardown-pool.test.sh",
+  "tier": "B",
+  "harm": "irreversible",
+  "proxy": false,
+  "proxy_reason": "",
+  "precheck_gap": "",
+  "exemptions": [],
+  "instrumented": false,
+  "status": "active",
+  "sites": [
+    {
+      "file": "bin/fm-spawn.sh",
+      "match": "echo \"error: could not claim Treehouse pool slot $RELAUNCH_WT for task $ID; refusing to relocate onto a slot that cannot later be proved to be its own\" >&2"
+    },
+    {
+      "file": "bin/fm-spawn.sh",
+      "match": "echo \"error: could not claim Treehouse pool slot $WT for task $ID; refusing to launch a worker whose slot cannot later be proved to be its own\" >&2"
+    },
+    {
+      "file": "bin/fm-teardown.sh",
+      "match": "echo \"REFUSED: shared pool slot $slot carries an unreadable owner claim at $marker; nothing was changed.\" >&2"
+    },
+    {
+      "file": "bin/fm-teardown.sh",
+      "match": "echo \"REFUSED: task $record_id's recorded worktree $worktree carries a slot-owner claim that cannot be read, so the slot cannot be proved to still be this task's; nothing was changed - not even with --force.\" >&2"
+    }
+  ],
+  "beyond_audit": true
+}

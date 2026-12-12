@@ -1,0 +1,44 @@
+{
+  "id": "branch-report-live-branch-turn",
+  "version": "1",
+  "owner": "bin/fm-branch-report.sh",
+  "invariant": "A shell branch report belongs to the currently active supervision branch turn.",
+  "layer": "runtime-block",
+  "source": "FM_SUPERVISION_ACTOR, FM_BRANCH_REPORT_TURN and its live turn record's allowed task list; existing decision points: site:bin/fm-branch-report.sh:9b7e2fcf40",
+  "trigger": "refuses an outcome report unless FM_SUPERVISION_ACTOR=branch and FM_BRANCH_REPORT_TURN matches the live host turn record (the refuse() helper body is also a mapped site)",
+  "decision": "deny",
+  "fail_direction": "closed",
+  "remedy": "Report only from the live branch turn, using bash bin/fm-branch-report.sh --task <wake-task> --verdict <verdict> --summary <outcome>.",
+  "budget": 1,
+  "budget_reason": "One refused invocation before owner reconciliation; no per-family cross-invocation counter is currently implemented, so repeated invocations can refuse again. Do not turn that into an automatic retry loop.",
+  "telemetry": "Not instrumented under this family id; existing refusal diagnostics remain in the caller output. This registration adds no event emitter to state/guard-events.jsonl.",
+  "test": "tests/fm-branch-supervision.test.sh",
+  "tier": "B",
+  "harm": "reversible",
+  "proxy": false,
+  "proxy_reason": "",
+  "precheck_gap": "",
+  "exemptions": [],
+  "instrumented": false,
+  "status": "active",
+  "sites": [
+    {
+      "file": "bin/fm-branch-report.sh",
+      "match": "''|*[!A-Za-z0-9._-]*) refuse \"no supervision wake is being handled by this shell\" ;;"
+    },
+    {
+      "file": "bin/fm-branch-report.sh",
+      "match": "printf 'report refused: %s\\n' \"$1\" >&2"
+    },
+    {
+      "file": "bin/fm-branch-report.sh",
+      "match": "|| refuse \"only the supervision branch reports outcomes; MAIN acts on them instead\""
+    },
+    {
+      "file": "bin/fm-branch-report.sh",
+      "match": "|| refuse \"the wake this shell was handling is over; report only while handling a wake\"",
+      "count": 2
+    }
+  ],
+  "beyond_audit": true
+}

@@ -1658,8 +1658,9 @@ class TestPrGateAggregate(unittest.TestCase):
                 for removed in ("policy:doc-audience", "policy:test-size-guard", "policy:guard-refcheck", "policy:guard-lint-touched"):
                     self.assertNotIn(removed, by_id)
 
+                self.assertIn("bin/fm_guard_registry.py", pr_gate.REQUIRED_FAST_GUARD_DEPS)
                 # 1b. Missing or non-executable required guard dependency fails closed with POLICY_REFUSAL.
-                for dep in ("bin/fm-pr-guards.sh", "bin/fm-doc-audience-check.sh", "bin/fm-fast-guards.sh"):
+                for dep in ("bin/fm-pr-guards.sh", "bin/fm-doc-audience-check.sh", "bin/fm-fast-guards.sh", "bin/fm_guard_registry.py"):
                     dp = root / dep
                     dp.chmod(0o644)
                     nonexec = {c["id"]: c for c in pr_gate.run_plan_policy_checks(root, plan)}

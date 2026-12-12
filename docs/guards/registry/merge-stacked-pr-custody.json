@@ -1,0 +1,63 @@
+{
+  "id": "merge-stacked-pr-custody",
+  "version": "1",
+  "owner": "bin/fm-pr-merge-stacked-lib.sh",
+  "invariant": "Non-ancestry-preserving GitHub merges never proceed unless stacked child discovery binds to the parent head repository, stabilizes across two-pass keyset GraphQL reads, verifies rewrite-free push URLs and git merge-tree plumbing, pins custody holds, and binds recovery journals to exact task_id and pr_url.",
+  "layer": "runtime-block",
+  "source": "GitHub PR headRefName/isCrossRepository/headRepository, two-pass GraphQL pullRequests keyset snapshots, local git remotes/config, git merge-tree probe, refs/fm/custody/, and state/.stacked-restack-*.json",
+  "trigger": "unsafe/malformed/mismatched restack journal, missing PR head repository metadata, unenumerable/unstable/non-empty fork-parent stacks, missing git merge-tree capability, or fetched child tip mismatch before gh pr merge",
+  "decision": "deny",
+  "fail_direction": "closed",
+  "remedy": "Repair the named journal, fork stack, remote push configuration, or git capability, then rerun bin/fm-pr-merge.sh <id> <pr-url>.",
+  "budget": 1,
+  "budget_reason": "Single fail-closed verification before gh pr merge or journal recovery executes.",
+  "telemetry": "Not instrumented under a separate telemetry family id; emits explicit error and actionable: stacked-child-restack: lines on stderr.",
+  "test": "tests/fm-pr-merge.test.sh",
+  "tier": "B",
+  "harm": "irreversible",
+  "proxy": false,
+  "proxy_reason": "",
+  "precheck_gap": "",
+  "exemptions": [],
+  "instrumented": false,
+  "status": "active",
+  "sites": [
+    {
+      "file": "bin/fm-pr-merge-stacked-lib.sh",
+      "match": "printf 'error: stacked restack journal at %s is unsafe or unreadable; refusing merge\\n' \"$JOURNAL_PATH\" >&2"
+    },
+    {
+      "file": "bin/fm-pr-merge-stacked-lib.sh",
+      "match": "printf 'error: stacked restack journal at %s is malformed; refusing merge\\n' \"$JOURNAL_PATH\" >&2"
+    },
+    {
+      "file": "bin/fm-pr-merge-stacked-lib.sh",
+      "match": "printf 'error: stacked restack journal %s is bound to task=%s pr=%s, not task=%s pr=%s; refusing merge\\n' \\"
+    },
+    {
+      "file": "bin/fm-pr-merge-stacked-lib.sh",
+      "match": "echo \"error: refusing merge: GitHub PR metadata is missing headRefName, isCrossRepository, or headRepository needed for stacked child discovery\" >&2"
+    },
+    {
+      "file": "bin/fm-pr-merge-stacked-lib.sh",
+      "match": "printf 'error: refusing merge of fork PR %s: could not enumerate open stacked children in %s/%s for base %s\\n' \\"
+    },
+    {
+      "file": "bin/fm-pr-merge-stacked-lib.sh",
+      "match": "printf 'error: refusing merge of fork PR %s: open stacked children in %s/%s did not stabilize across quiescence reads\\n' \\"
+    },
+    {
+      "file": "bin/fm-pr-merge-stacked-lib.sh",
+      "match": "printf 'error: refusing merge of fork PR %s: open stacked child PR(s) exist in fork %s/%s targeting %s\\n' \\"
+    },
+    {
+      "file": "bin/fm-pr-merge-stacked-lib.sh",
+      "match": "echo \"error: refusing merge with stacked children: git merge-tree --write-tree --merge-base is unavailable on this host's git binary\" >&2"
+    },
+    {
+      "file": "bin/fm-pr-merge-stacked-lib.sh",
+      "match": "printf 'error: child PR #%s fetched tip %s does not match snapshotted head %s; refusing merge\\n' \\"
+    }
+  ],
+  "beyond_audit": true
+}

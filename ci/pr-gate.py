@@ -1121,6 +1121,7 @@ REQUIRED_FAST_GUARD_DEPS = (
     "bin/fm-pr-guards.sh",
     "bin/fm-doc-audience-check.sh",
     "bin/fm-guard-lint.sh",
+    "bin/fm_guard_registry.py",
     "bin/fm-guard-refcheck.sh",
     "bin/fm-defaults-lint.py",
     "bin/fm-correct-lint.py",

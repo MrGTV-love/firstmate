@@ -1,0 +1,9 @@
+{
+  "schema": "fm-mandatory-triggers.v1",
+  "id": "procevent-wake",
+  "pattern": "\\bprocevent\\b",
+  "flags": "i",
+  "skills": [
+    "process-event-sources"
+  ]
+}

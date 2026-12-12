@@ -1,0 +1,35 @@
+{
+  "id": "copy-gone-before-slot-return",
+  "version": "1",
+  "owner": "bin/fm-teardown-nested-lib.sh",
+  "invariant": "A pool slot is returned only after each released nested copy is confirmed absent.",
+  "layer": "runtime-block",
+  "source": "the registered nested-copy inventory and verified preservation or post-release absence proof; existing decision points: site:bin/fm-teardown-nested-lib.sh:a27cdc22cd",
+  "trigger": "refuses to return the pool slot when a released foreign/own nested copy is still present or registered afterwards",
+  "decision": "deny",
+  "fail_direction": "closed",
+  "remedy": "Keep the copy and slot; restore owner-approved preservation storage or reconcile the unsuccessful release, then retry FM_HOME=<home> bash bin/fm-teardown.sh <task> without force.",
+  "budget": 1,
+  "budget_reason": "One refused invocation before owner reconciliation; no per-family cross-invocation counter is currently implemented, so repeated invocations can refuse again. Do not turn that into an automatic retry loop.",
+  "telemetry": "Not instrumented under this family id; existing refusal diagnostics remain in the caller output. This registration adds no event emitter to state/guard-events.jsonl.",
+  "test": "tests/fm-teardown-pool.test.sh",
+  "tier": "B",
+  "harm": "irreversible",
+  "proxy": false,
+  "proxy_reason": "",
+  "precheck_gap": "",
+  "exemptions": [],
+  "instrumented": false,
+  "status": "active",
+  "sites": [
+    {
+      "file": "bin/fm-teardown-nested-lib.sh",
+      "match": "echo \"REFUSED: foreign copy $(fm_refuse_text \"$copy\") is still present or registered after its release; the pool slot was not returned.\" >&2"
+    },
+    {
+      "file": "bin/fm-teardown-nested-lib.sh",
+      "match": "echo \"REFUSED: own nested copy $(fm_refuse_text \"$copy\") is still present or registered after its release; the pool slot was not returned.\" >&2"
+    }
+  ],
+  "beyond_audit": true
+}

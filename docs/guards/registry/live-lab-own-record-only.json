@@ -1,0 +1,31 @@
+{
+  "id": "live-lab-own-record-only",
+  "version": "1",
+  "owner": "bin/fm-live-lab.sh",
+  "invariant": "Live lab control acts only on a root bearing its own owner-written lab record.",
+  "layer": "runtime-block",
+  "source": "the root's existence, owner-written lab record and exact surviving owned process identities; existing decision points: site:bin/fm-live-lab.sh:4803d5aefa",
+  "trigger": "check/say/pane/down on a root that carries no owner-written lab record from fm-live-lab.sh up",
+  "decision": "deny",
+  "fail_direction": "closed",
+  "remedy": "Use a fresh root for bash bin/fm-live-lab.sh up; preserve an existing lab until its owner resolves surviving processes, then retry bash bin/fm-live-lab.sh down <lab-root>.",
+  "budget": 1,
+  "budget_reason": "One refused invocation before owner reconciliation; no per-family cross-invocation counter is currently implemented, so repeated invocations can refuse again. Do not turn that into an automatic retry loop.",
+  "telemetry": "Not instrumented under this family id; existing refusal diagnostics remain in the caller output. This registration adds no event emitter to state/guard-events.jsonl.",
+  "test": "tests/fm-live-lab.test.sh",
+  "tier": "B",
+  "harm": "irreversible",
+  "proxy": false,
+  "proxy_reason": "",
+  "precheck_gap": "",
+  "exemptions": [],
+  "instrumented": false,
+  "status": "active",
+  "sites": [
+    {
+      "file": "bin/fm-live-lab.sh",
+      "match": "|| die \"refusing '$ROOT': it carries no lab record written by fm-live-lab.sh up\""
+    }
+  ],
+  "beyond_audit": true
+}

@@ -1,0 +1,67 @@
+{
+  "id": "task-record-changed-under-lock",
+  "version": "1",
+  "owner": "bin/fm-teardown.sh",
+  "invariant": "A locked lifecycle operation retains the task identity and incarnation proved before lock acquisition.",
+  "layer": "runtime-block",
+  "source": "the current spawn_gen, project, worktree, kind and home compared with the identity captured before lock acquisition; existing decision points: site:bin/fm-merge-local.sh:e768db489d, site:bin/fm-pr-check.sh:c68a4f32f6, site:bin/fm-pr-merge.sh:e768db489d, site:bin/fm-teardown.sh:1aec97b857",
+  "trigger": "refuses a local landing when the task meta changed incarnation (spawn_gen) while waiting for the per-task control lock / refuses PR registration when the recorded worktree or branch changed while preparing it under the meta lock / refuses a PR merge when the task meta changed or changed incarnation while waiting for the per-task control lock / refuses when the task (or a forced-teardown descendant) changed project identity, slot, existence, kind or home while its locks were being taken",
+  "decision": "deny",
+  "fail_direction": "closed",
+  "remedy": "Preserve the task and its records; have the owner satisfy the named custody or completion prerequisite, then retry FM_HOME=<home> bash bin/fm-teardown.sh <task> without force.",
+  "budget": 1,
+  "budget_reason": "One refused invocation before owner reconciliation; no per-family cross-invocation counter is currently implemented, so repeated invocations can refuse again. Do not turn that into an automatic retry loop.",
+  "telemetry": "Not instrumented under this family id; existing refusal diagnostics remain in the caller output. This registration adds no event emitter to state/guard-events.jsonl.",
+  "test": "tests/fm-teardown-pool.test.sh",
+  "tier": "B",
+  "harm": "irreversible",
+  "proxy": false,
+  "proxy_reason": "",
+  "precheck_gap": "",
+  "exemptions": [],
+  "instrumented": false,
+  "status": "active",
+  "sites": [
+    {
+      "file": "bin/fm-merge-local.sh",
+      "match": "echo \"error: task $ID changed incarnation while waiting to merge; refusing\" >&2"
+    },
+    {
+      "file": "bin/fm-merge-local.sh",
+      "match": "echo \"error: task $ID changed while waiting to merge; refusing: $FM_BACKLOG_TRANSITION_ERROR\" >&2"
+    },
+    {
+      "file": "bin/fm-pr-check.sh",
+      "match": "echo \"error: task worktree or branch changed while preparing PR registration; refusing\" >&2"
+    },
+    {
+      "file": "bin/fm-pr-merge.sh",
+      "match": "echo \"error: task $ID changed incarnation while waiting to merge; refusing\" >&2"
+    },
+    {
+      "file": "bin/fm-pr-merge.sh",
+      "match": "echo \"error: task $ID changed while waiting to merge; refusing: $FM_BACKLOG_TRANSITION_ERROR\" >&2"
+    },
+    {
+      "file": "bin/fm-teardown.sh",
+      "match": "echo \"REFUSED: descendant task $task_id changed home while forced teardown acquired its locks; forced teardown changed nothing\" >&2"
+    },
+    {
+      "file": "bin/fm-teardown.sh",
+      "match": "echo \"REFUSED: descendant task $task_id changed kind while forced teardown acquired its locks; forced teardown changed nothing\" >&2"
+    },
+    {
+      "file": "bin/fm-teardown.sh",
+      "match": "echo \"REFUSED: descendant task $task_id changed while forced teardown acquired its locks; forced teardown changed nothing\" >&2"
+    },
+    {
+      "file": "bin/fm-teardown.sh",
+      "match": "echo \"REFUSED: task $ID stopped naming a live Treehouse slot while teardown acquired its locks; nothing was changed\" >&2"
+    },
+    {
+      "file": "bin/fm-teardown.sh",
+      "match": "echo \"REFUSED: task $ID's Treehouse project identity changed while teardown acquired its locks; nothing was changed\" >&2"
+    }
+  ],
+  "beyond_audit": true
+}

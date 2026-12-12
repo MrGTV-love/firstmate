@@ -1,0 +1,35 @@
+{
+  "id": "control-relaunch-omp-no-helpers",
+  "version": "1",
+  "owner": "bin/fm-control.sh",
+  "invariant": "A replacement worker retains the recorded omp helper-confinement posture.",
+  "layer": "runtime-block",
+  "source": "the task metadata omp_no_helpers value and resolved replacement harness; existing decision points: site:bin/fm-control.sh:b9b0c6c5d9",
+  "trigger": "relaunch of a task recording omp_no_helpers=on onto a non-omp harness, or with an invalid posture value",
+  "decision": "deny",
+  "fail_direction": "closed",
+  "remedy": "Preserve the running agent and journal; repair the named proof or capability with its owner, then retry FM_HOME=<home> bash bin/fm-control.sh <task> <verb>.",
+  "budget": 1,
+  "budget_reason": "One refused invocation before owner reconciliation; no per-family cross-invocation counter is currently implemented, so repeated invocations can refuse again. Do not turn that into an automatic retry loop.",
+  "telemetry": "Not instrumented under this family id; existing refusal diagnostics remain in the caller output. This registration adds no event emitter to state/guard-events.jsonl.",
+  "test": "tests/fm-control-relaunch.test.sh",
+  "tier": "B",
+  "harm": "reversible",
+  "proxy": false,
+  "proxy_reason": "",
+  "precheck_gap": "",
+  "exemptions": [],
+  "instrumented": false,
+  "status": "active",
+  "sites": [
+    {
+      "file": "bin/fm-control.sh",
+      "match": "*) die \"task $ID records an invalid omp_no_helpers posture; refusing to stop the running agent for a launch that must be refused\" ;;"
+    },
+    {
+      "file": "bin/fm-control.sh",
+      "match": "|| die \"task $ID records omp_no_helpers=on, which only omp can honor; relaunching it onto '$TARGET_HARNESS' would stop the running agent for a launch that must be refused\""
+    }
+  ],
+  "beyond_audit": true
+}

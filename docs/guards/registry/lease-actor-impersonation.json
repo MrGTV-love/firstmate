@@ -1,0 +1,39 @@
+{
+  "id": "lease-actor-impersonation",
+  "version": "1",
+  "owner": "bin/fm-lease.sh",
+  "invariant": "A supervision actor claims or releases leases only under its own injected identity.",
+  "layer": "runtime-block",
+  "source": "the requested actor compared with fm_lease_actor and the live lease binding; existing decision points: site:bin/fm-lease.sh:5071463569",
+  "trigger": "claim/release/release-actor refused when caller names an actor other than its own injected identity",
+  "decision": "deny",
+  "fail_direction": "closed",
+  "remedy": "Run bash bin/fm-lease.sh check <task>; claim or release only as the caller's own injected actor, never remove another actor's lease.",
+  "budget": 1,
+  "budget_reason": "One refused invocation before owner reconciliation; no per-family cross-invocation counter is currently implemented, so repeated invocations can refuse again. Do not turn that into an automatic retry loop.",
+  "telemetry": "Not instrumented under this family id; existing refusal diagnostics remain in the caller output. This registration adds no event emitter to state/guard-events.jsonl.",
+  "test": "tests/fm-branch-supervision.test.sh",
+  "tier": "B",
+  "harm": "reversible",
+  "proxy": false,
+  "proxy_reason": "",
+  "precheck_gap": "",
+  "exemptions": [],
+  "instrumented": false,
+  "status": "active",
+  "sites": [
+    {
+      "file": "bin/fm-lease.sh",
+      "match": "echo \"error: claim refused - the $CALLER supervision actor cannot claim a lease as $ACTOR on '$TASK'\" >&2"
+    },
+    {
+      "file": "bin/fm-lease.sh",
+      "match": "echo \"error: release refused - the $CALLER supervision actor cannot release a lease as $ACTOR on '$TASK'\" >&2"
+    },
+    {
+      "file": "bin/fm-lease.sh",
+      "match": "echo \"error: release-actor refused - the $CALLER supervision actor cannot release leases as $ACTOR\" >&2"
+    }
+  ],
+  "beyond_audit": true
+}

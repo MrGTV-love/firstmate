@@ -1,0 +1,36 @@
+{
+  "id": "hold-origin-not-own-inventory",
+  "version": "1",
+  "owner": "bin/fm-captain-hold.sh",
+  "invariant": "An investigation's origin task cannot stand in for its separate captain-call inventory.",
+  "layer": "runtime-block",
+  "source": "the origin binding and resolved inventory ids, or the captured-source binding of reconciliation requests; existing decision points: site:bin/fm-captain-hold.sh:4a361588e5",
+  "trigger": "refuses completing an origin task that lists itself (by key or resolved id) as its own captain-call inventory entry",
+  "decision": "deny",
+  "fail_direction": "closed",
+  "remedy": "Keep the hold open; use bash bin/fm-captain-hold.sh verify <origin> to identify the missing separate call or source binding, then record it through that command's owner workflow.",
+  "budget": 1,
+  "budget_reason": "One refused invocation before owner reconciliation; no per-family cross-invocation counter is currently implemented, so repeated invocations can refuse again. Do not turn that into an automatic retry loop.",
+  "telemetry": "Not instrumented under this family id; existing refusal diagnostics remain in the caller output. This registration adds no event emitter to state/guard-events.jsonl.",
+  "test": "tests/fm-captain-hold-lifecycle.test.sh",
+  "tier": "C",
+  "harm": "irreversible",
+  "proxy": false,
+  "proxy_reason": "",
+  "precheck_gap": "",
+  "exemptions": [],
+  "instrumented": false,
+  "status": "active",
+  "sites": [
+    {
+      "file": "bin/fm-captain-hold.sh",
+      "match": "[ \"$id\" != \"$origin_id\" ] || refuse_self_inventory \"$origin\" \"$entry\""
+    },
+    {
+      "file": "bin/fm-captain-hold.sh",
+      "match": "refuse_self_inventory \"$origin\" \"$entry\"",
+      "key": "site:bin/fm-captain-hold.sh:4a361588e5"
+    }
+  ],
+  "beyond_audit": true
+}

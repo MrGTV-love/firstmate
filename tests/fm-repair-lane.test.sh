@@ -154,9 +154,43 @@ test_auto_review_records_a_refused_repair_lane_merge() {
   pass "bin/fm-pr-auto-review.py records a refused repair-lane merge as a waiting retry instead of raising"
 }
 
+test_repair_lane_sharded_guard_deletion_and_meta_refusal() {
+  local case_dir head out rc cpath wt
+  case_dir=$(make_case repair-lane-shard-del); : > "$case_dir/explicit-review"; wt="$case_dir/wt"
+  mkdir -p "$wt/bin" "$wt/docs/guards/registry" "$case_dir/home/data/task-x1"
+  printf '#!/usr/bin/env bash\necho "FAST_GUARD pr-guards rc=0"\nexit 0\n' >"$wt/bin/fm-fast-guards.sh"
+  chmod +x "$wt/bin/fm-fast-guards.sh"
+  printf '{"schema_version":1,"system":"firstmate","spec":"docs/guard-spec.md","audited":1,"excluded":[],"beyond_audit_retired":[]}\n' >"$wt/docs/guards/registry/_meta.json"
+  printf '{"id":"sample-guard","tier":"C","harm":"reversible","decision":"deny"}\n' >"$wt/docs/guards/registry/sample-guard.json"
+  git -C "$wt" add bin/fm-fast-guards.sh docs/guards/registry
+  git -C "$wt" -c user.name=f -c user.email=f@example.invalid commit -q -m "base sharded registry"
+  git -C "$wt" update-ref refs/remotes/origin/main "$(git -C "$wt" rev-parse HEAD)"
+  git -C "$wt" rev-parse refs/remotes/origin/main > "$case_dir/github-base"
+  cpath="$case_dir/home/data/task-x1/contract.md"; fm_test_contract "$cpath"
+  python3 -c 'import sys; p=sys.argv[1]; s=open(p,encoding="utf-8").read().splitlines(); open(p,"w",encoding="utf-8").write("\n".join("- Scope: \x60docs/guards/registry/\x60." if l.startswith("- Scope:") else l for l in s)+"\n")' "$cpath"
+  printf 'contract=%s@%s\n' "$cpath" "$(shasum -a 256 "$cpath" | awk '{print $1}')" >>"$case_dir/state/task-x1.meta"
+
+  # 1. Deleting active guard shard merges via repair-lane.
+  git -C "$wt" rm -q docs/guards/registry/sample-guard.json
+  git -C "$wt" -c user.name=f -c user.email=f@example.invalid commit -q -m "remove guard shard"
+  head=$(git -C "$wt" rev-parse HEAD); git -C "$wt" update-ref refs/remotes/origin/fm/fixture "$head"; add_gh_mocks "$case_dir" "$head"
+  rc=0; out=$(run_pr_merge "$case_dir" task-x1 "$URL" --repair-lane 2>&1) || rc=$?
+  [ "$rc" -eq 0 ] || fail "repair-lane must admit active guard shard removal (rc=$rc): $out"
+  assert_logged_gh_merge "$case_dir" 632 example/project --squash
+
+  # 2. Removing _meta.json without an active shard gate removal refuses.
+  git -C "$wt" reset -q --hard refs/remotes/origin/main; git -C "$wt" rm -q docs/guards/registry/_meta.json
+  git -C "$wt" -c user.name=f -c user.email=f@example.invalid commit -q -m "remove meta"
+  head=$(git -C "$wt" rev-parse HEAD); git -C "$wt" update-ref refs/remotes/origin/fm/fixture "$head"; add_gh_mocks "$case_dir" "$head"
+  rc=0; out=$(run_pr_merge "$case_dir" task-x1 "$URL" --repair-lane 2>&1) || rc=$?
+  [ "$rc" -ne 0 ] || fail "repair-lane must refuse deleting _meta.json alone: $out"
+  pass "repair-lane admits active guard shard deletion while refusing _meta.json removal"
+}
+
 fm_test_run_cases \
   test_repair_lane_merges_gate_removal_without_review_loop \
   test_repair_lane_refuses_failing_fast_guards_and_out_of_scope_and_red_ci_and_away \
   test_auto_review_skips_review_loop_for_repair_lane \
   test_auto_review_records_a_refused_repair_lane_merge \
+  test_repair_lane_sharded_guard_deletion_and_meta_refusal \
   -- "$@"

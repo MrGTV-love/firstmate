@@ -1,0 +1,35 @@
+{
+  "id": "no-write-into-project-tree",
+  "version": "1",
+  "owner": "bin/fm-duration.py",
+  "invariant": "Duration accounting never writes operational state into a foreign project checkout.",
+  "layer": "runtime-block",
+  "source": "the resolved duration-ledger path, Git top level and Firstmate data-directory containment; existing decision points: site:bin/fm-duration.py:3702c3b723 (the ledger refusal) and site:bin/fm-duration.py:cb50826569 (the trip snapshot's refused-recording reason in write_trip_snapshot, whose snapshot write re-applies the same containment check before creating the file beside the table)",
+  "trigger": "refuses to write the duration ledger inside a git work tree that is not a firstmate checkout data dir (e.g. a project copy); on a no-progress stop the trip snapshot is then not written beside the table, its trip line names the refusal, and its rows go to stderr instead",
+  "decision": "deny",
+  "fail_direction": "closed",
+  "remedy": "Select the owning Firstmate data directory with FM_DURATION_HOME=<firstmate-home>/data before retrying python3 bin/fm-duration.py run <key> -- <command>.",
+  "budget": 1,
+  "budget_reason": "One refused invocation before owner reconciliation; no per-family cross-invocation counter is currently implemented, so repeated invocations can refuse again. Do not turn that into an automatic retry loop.",
+  "telemetry": "Not instrumented under this family id; existing refusal diagnostics remain in the caller output. This registration adds no event emitter to state/guard-events.jsonl.",
+  "test": "tests/fm-duration.test.sh",
+  "tier": "B",
+  "harm": "reversible",
+  "proxy": false,
+  "proxy_reason": "",
+  "precheck_gap": "",
+  "exemptions": [],
+  "instrumented": false,
+  "status": "active",
+  "sites": [
+    {
+      "file": "bin/fm-duration.py",
+      "match": "return refuse(f'{path} is inside a git work tree that is not a firstmate checkout data directory')"
+    },
+    {
+      "file": "bin/fm-duration.py",
+      "match": "reason = ('recording refused' if REFUSED else 'recording is off') if table is None else ''"
+    }
+  ],
+  "beyond_audit": true
+}

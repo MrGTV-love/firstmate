@@ -1,0 +1,43 @@
+{
+  "decision": "deny",
+  "fail_direction": "closed",
+  "proxy": false,
+  "proxy_reason": "",
+  "precheck_gap": "",
+  "exemptions": [],
+  "instrumented": true,
+  "status": "active",
+  "telemetry": "state/guard-events.jsonl",
+  "version": "1",
+  "id": "merge-held-task",
+  "owner": "bin/fm-pr-merge.sh",
+  "sites": [
+    {
+      "file": "bin/fm-pr-merge.sh",
+      "match": "merge-held-task deny"
+    },
+    {
+      "file": "bin/fm-merge-local.sh",
+      "match": "echo \"error: could not determine whether task $ID is still held for the captain; refusing to merge\" >&2"
+    },
+    {
+      "file": "bin/fm-pr-merge.sh",
+      "match": "printf 'error: could not determine whether task %s is still held for the captain; refusing to merge, and nothing was merged\\n' \\"
+    },
+    {
+      "file": "bin/fm-pr-merge.sh",
+      "match": "refusing a taskless landing under an id its PR does not name"
+    }
+  ],
+  "invariant": "a merge never runs while its task is still held for the captain",
+  "layer": "runtime-block",
+  "source": "bin/fm-captain-hold.sh open exit status for the task",
+  "trigger": "the task still has an open captain hold, or a taskless landing names an id other than the PR's own identity, whose hold is the one checked",
+  "remedy": "bin/fm-captain-hold.sh answer <task> --decision-file <captain-answer-file> --release; for a taskless landing, re-run with the id the refusal names",
+  "budget": 1,
+  "test": "tests/fm-pr-merge-checks.test.sh",
+  "tier": "C",
+  "harm": "reversible",
+  "remedy_verified": "fixture",
+  "retirement_decision": "keep 2026-12-12: zero fires in 254 opportunities reflects upstream captain-hold enforcement keeping held tasks off merge; the runtime block in fm-pr-merge.sh and fm-merge-local.sh remains mandatory to prevent landing while an open captain hold exists"
+}

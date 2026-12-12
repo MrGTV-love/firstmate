@@ -1,0 +1,31 @@
+{
+  "id": "procevent-binding-in-use",
+  "version": "1",
+  "owner": "bin/fm-extension.mjs",
+  "invariant": "Extension binding retirement preserves registrations and unhandled results still owned by that binding.",
+  "layer": "runtime-block",
+  "source": "the binding's process-event retirement preflight and unhandled registration/results inventory; existing decision points: site:bin/fm-extension.mjs:f0bf59bae8",
+  "trigger": "extension binding retirement refused when fm-procevent.sh preflight finds the binding still owns a registration or unhandled results",
+  "decision": "deny",
+  "fail_direction": "closed",
+  "remedy": "Handle the binding's pending process-event results before retrying its existing retirement command; inspect registrations with bash bin/fm-procevent.sh list.",
+  "budget": 1,
+  "budget_reason": "One refused invocation before owner reconciliation; no per-family cross-invocation counter is currently implemented, so repeated invocations can refuse again. Do not turn that into an automatic retry loop.",
+  "telemetry": "Not instrumented under this family id; existing refusal diagnostics remain in the caller output. This registration adds no event emitter to state/guard-events.jsonl.",
+  "test": "tests/fm-extension-binding.test.sh",
+  "tier": "B",
+  "harm": "reversible",
+  "proxy": false,
+  "proxy_reason": "",
+  "precheck_gap": "",
+  "exemptions": [],
+  "instrumented": false,
+  "status": "active",
+  "sites": [
+    {
+      "file": "bin/fm-extension.mjs",
+      "match": "fail(\"binding-in-use\", diagnostic || \"binding retirement process-event preflight refused\");"
+    }
+  ],
+  "beyond_audit": true
+}

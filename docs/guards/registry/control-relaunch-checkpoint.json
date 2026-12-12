@@ -1,0 +1,72 @@
+{
+  "id": "control-relaunch-checkpoint",
+  "version": "1",
+  "owner": "bin/fm-control.sh",
+  "invariant": "Relaunch preserves a readable checkpoint of the task's existing work before stopping its agent.",
+  "layer": "runtime-block",
+  "source": "the task metadata and launch proof, selected verified harness/backend capabilities, current screen/composer state and recovery journal; existing decision points: site:bin/fm-control.sh:0058cdc2de",
+  "trigger": "relaunch unless the recorded worktree exists, is a git worktree root with readable HEAD and status, or (secondmate) its home marker, state dir and every child .meta are readable",
+  "decision": "deny",
+  "fail_direction": "closed",
+  "remedy": "Preserve the running agent and journal; repair the named proof or capability with its owner, then retry FM_HOME=<home> bash bin/fm-control.sh <task> <verb>.",
+  "budget": 1,
+  "budget_reason": "One refused invocation before owner reconciliation; no per-family cross-invocation counter is currently implemented, so repeated invocations can refuse again. Do not turn that into an automatic retry loop.",
+  "telemetry": "Not instrumented under this family id; existing refusal diagnostics remain in the caller output. This registration adds no event emitter to state/guard-events.jsonl.",
+  "test": "tests/fm-control-relaunch.test.sh",
+  "tier": "B",
+  "harm": "irreversible",
+  "proxy": false,
+  "proxy_reason": "",
+  "precheck_gap": "",
+  "exemptions": [],
+  "instrumented": false,
+  "status": "active",
+  "sites": [
+    {
+      "file": "bin/fm-control.sh",
+      "match": "[ -d \"$check_wt\" ] || die \"task $ID's recorded worktree $WT is missing; refusing to relaunch and lose track of its work (for a ship of a Treehouse project, pass --worktree with a pool slot that 'treehouse get' allocates and that is checked out on the task's branch; if 'treehouse get' enters the recorded path itself, check the branch out there and relaunch without --worktree; a ship of an Orca-backed project, or of a project with no Treehouse pool, has no in-place relocation, because no lease can prove its copy; continue its work on a new task from the surviving branch, and a detailed procedure for that is follow-up work)\""
+    },
+    {
+      "file": "bin/fm-control.sh",
+      "match": "[ -n \"$WT\" ] || die \"task $ID has no recorded worktree; refusing to relaunch without a recorded local copy to preserve\""
+    },
+    {
+      "file": "bin/fm-control.sh",
+      "match": "die \"secondmate $ID's child record $child_meta is not a readable regular file; refusing to relaunch\""
+    },
+    {
+      "file": "bin/fm-control.sh",
+      "match": "die \"task $ID's worktree HEAD cannot be inspected; refusing to relaunch from an unreadable checkout\"",
+      "key": "site:bin/fm-control.sh:66dca9cec4"
+    },
+    {
+      "file": "bin/fm-control.sh",
+      "match": "die \"task $ID's worktree HEAD exists but cannot be resolved; refusing to relaunch from an unreadable checkout\""
+    },
+    {
+      "file": "bin/fm-control.sh",
+      "match": "|| die \"secondmate $ID's home has no readable state directory, so its child work cannot be accounted for; refusing to relaunch\""
+    },
+    {
+      "file": "bin/fm-control.sh",
+      "match": "|| die \"task $ID's home $WT is not marked as its own seeded secondmate home (marker: ${marker:-none}); refusing to relaunch\""
+    },
+    {
+      "file": "bin/fm-control.sh",
+      "match": "|| die \"task $ID's recorded worktree $check_wt is not a git worktree; refusing to relaunch without a checkout whose unlanded work can be accounted for\""
+    },
+    {
+      "file": "bin/fm-control.sh",
+      "match": "|| die \"task $ID's recorded worktree $check_wt is not a worktree root (root is $wt_top); refusing to relaunch against an ambiguous checkout\""
+    },
+    {
+      "file": "bin/fm-control.sh",
+      "match": "|| die \"task $ID's worktree HEAD cannot be inspected; refusing to relaunch from an unreadable checkout\""
+    },
+    {
+      "file": "bin/fm-control.sh",
+      "match": "|| die \"task $ID's worktree status cannot be inspected; refusing to relaunch without accounting for local changes\""
+    }
+  ],
+  "beyond_audit": true
+}

@@ -1,0 +1,39 @@
+{
+  "id": "test-run-unproven-concurrency",
+  "version": "1",
+  "owner": "bin/fm-test-run.sh",
+  "invariant": "Concurrent test execution uses only individually or family-proven isolated selections within their proven limits.",
+  "layer": "runtime-block",
+  "source": "FM_TASK_ID and Git common-dir identity, or the selected suites' recorded isolation and family concurrency proofs; existing decision points: site:bin/fm-test-run.sh:1e9aece117",
+  "trigger": "an explicit --jobs N>1 over a portable-serial lane, a script with no isolation/concurrency proof, or above its family proven max",
+  "decision": "deny",
+  "fail_direction": "closed",
+  "remedy": "Run bash bin/fm-test-run.sh <suite> --jobs 1 from the assigned isolated task worktree; higher concurrency requires its existing proof owner.",
+  "budget": 1,
+  "budget_reason": "One refused invocation before owner reconciliation; no per-family cross-invocation counter is currently implemented, so repeated invocations can refuse again. Do not turn that into an automatic retry loop.",
+  "telemetry": "Not instrumented under this family id; existing refusal diagnostics remain in the caller output. This registration adds no event emitter to state/guard-events.jsonl.",
+  "test": "tests/fm-test-run-scheduler.test.sh",
+  "tier": "B",
+  "harm": "reversible",
+  "proxy": false,
+  "proxy_reason": "",
+  "precheck_gap": "",
+  "exemptions": [],
+  "instrumented": false,
+  "status": "active",
+  "sites": [
+    {
+      "file": "bin/fm-test-run.sh",
+      "match": "die \"--jobs $JOBS refused: $s is not in the proven-isolated set (see bin/fm-test-isolation-proof.sh --list) and its family has no recorded concurrent proof. Unproven stateful scripts stay serial.\""
+    },
+    {
+      "file": "bin/fm-test-run.sh",
+      "match": "portable-serial|portable-serial-*) die \"--jobs $JOBS refused: portable serial lanes stay serial; use --jobs 1\" ;;"
+    },
+    {
+      "file": "bin/fm-test-run.sh",
+      "match": "|| die \"--jobs $JOBS refused: family $family is proven only up to $family_jobs_max concurrent workers\""
+    }
+  ],
+  "beyond_audit": true
+}

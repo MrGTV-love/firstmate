@@ -1,0 +1,32 @@
+{
+  "id": "trigger-registry-shard-integrity",
+  "version": "1",
+  "owner": "bin/fm-skill-triggers.mjs",
+  "emitters": [
+    "bin/fm-skill-triggers.mjs",
+    "bin/fm_guard_registry.py",
+    "bin/fm-skill-index.mjs",
+    "bin/fm-guard-readiness.py"
+  ],
+  "invariant": "Mandatory skill trigger loaders fail closed across Strict readiness checks or degrade to typed fallback status when trigger shards contain symlinks, split-brain files, stem mismatches, duplicate ids, or missing gate rules.",
+  "layer": "machine-check",
+  "source": ".agents/skills/agent-skill-trigger-index/triggers.d/<id>.json and legacy triggers.json",
+  "trigger": "load_triggers_fs, load_triggers_git, load_design_gate_triggers, or loadMandatoryTriggerTable sees symlinks, split-brain files, empty directory, stem mismatch, duplicate or case-colliding id, missing gate ids, or non-RFC8259 JSON",
+  "decision": "deny",
+  "fail_direction": "closed",
+  "remedy": "Run python3 bin/fm_guard_registry.py validate-triggers --root . --require-present --json to inspect and fix broken .agents/skills/agent-skill-trigger-index/triggers.d/ shards.",
+  "budget": 1,
+  "budget_reason": "Single deterministic fail-closed Strict readiness block or typed fallback:<reason> runtime notice per malformed trigger table.",
+  "telemetry": "Typed RegistryError stderr reason in bin/fm-guard-readiness.py and typed fallback:<reason> content_sha256 in bin/fm-skill-triggers.mjs.",
+  "test": "tests/fm-trigger-registry-sharding.test.sh",
+  "tier": "B",
+  "harm": "irreversible",
+  "proxy": false,
+  "proxy_reason": "",
+  "precheck_gap": "",
+  "exemptions": [],
+  "instrumented": false,
+  "beyond_audit": true,
+  "status": "active",
+  "sites": []
+}

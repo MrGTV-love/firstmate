@@ -1,0 +1,117 @@
+{
+  "id": "trust-scope-secondmate-home",
+  "version": "1",
+  "owner": "bin/fm-claude-trust.sh",
+  "invariant": "Secondmate-home trust is limited to a user-owned seed matching the named id and contained operational directories.",
+  "layer": "runtime-block",
+  "source": "the canonical target/project Git roots, user-owned home markers, operational-directory containment and resolved settings-store bytes; existing decision points: site:bin/fm-claude-trust.sh:ea5c1fb3a3",
+  "trigger": "--secondmate-home trust unless the .fm-secondmate-home marker is a user-owned regular file naming this id, AGENTS.md and bin/ exist, and data/state/config/projects resolve inside the home",
+  "decision": "deny",
+  "fail_direction": "closed",
+  "remedy": "Have the seed owner restore the matching user-owned marker and contained home layout, then retry bash bin/fm-claude-trust.sh --secondmate-home <home> <secondmate-id>.",
+  "budget": 1,
+  "budget_reason": "One refused invocation before owner reconciliation; no per-family cross-invocation counter is currently implemented, so repeated invocations can refuse again. Do not turn that into an automatic retry loop.",
+  "telemetry": "Not instrumented under this family id; existing refusal diagnostics remain in the caller output. This registration adds no event emitter to state/guard-events.jsonl.",
+  "test": "tests/fm-claude-trust.test.sh",
+  "tier": "B",
+  "harm": "reversible",
+  "proxy": false,
+  "proxy_reason": "",
+  "precheck_gap": "",
+  "exemptions": [],
+  "instrumented": false,
+  "status": "active",
+  "sites": [
+    {
+      "file": "bin/fm-agy-trust.sh",
+      "match": "*) refuse \"'$sub_dir' resolves to '$sub_dir_real', outside the home, so '$WT_REAL' is not a safe secondmate home\" ;;"
+    },
+    {
+      "file": "bin/fm-agy-trust.sh",
+      "match": "[ ! -L \"$SUB_MARKER\" ] || refuse \"'$SUB_MARKER' is a symlink; a seeded secondmate home carries the marker as a regular file\""
+    },
+    {
+      "file": "bin/fm-agy-trust.sh",
+      "match": "[ \"$SUB_MARKER_ID\" = \"$SUB_ID\" ] || refuse \"'$WT_REAL' is marked for secondmate '${SUB_MARKER_ID:-unknown}', not '$SUB_ID'\""
+    },
+    {
+      "file": "bin/fm-agy-trust.sh",
+      "match": "[ -O \"$SUB_MARKER\" ] || refuse \"'$SUB_MARKER' is not owned by this user\""
+    },
+    {
+      "file": "bin/fm-agy-trust.sh",
+      "match": "[ -d \"$WT_REAL/bin\" ] || refuse \"'$WT_REAL' has no bin/, so it is not a firstmate home\""
+    },
+    {
+      "file": "bin/fm-agy-trust.sh",
+      "match": "[ -d \"$sub_dir\" ] || refuse \"'$sub_dir' is not a directory, so '$WT_REAL' is not a seeded secondmate home\""
+    },
+    {
+      "file": "bin/fm-agy-trust.sh",
+      "match": "[ -f \"$SUB_MARKER\" ] || refuse \"'$WT_REAL' carries no .fm-secondmate-home marker, so it is not a seeded secondmate home\""
+    },
+    {
+      "file": "bin/fm-agy-trust.sh",
+      "match": "[ -f \"$WT_REAL/AGENTS.md\" ] || refuse \"'$WT_REAL' has no AGENTS.md, so it is not a firstmate home\""
+    },
+    {
+      "file": "bin/fm-agy-trust.sh",
+      "match": "[ -n \"$SUB_ID\" ] || refuse \"no secondmate id was supplied, so '$WT_REAL' cannot be matched against its seed marker\""
+    },
+    {
+      "file": "bin/fm-agy-trust.sh",
+      "match": "[ -n \"$sub_dir_real\" ] || refuse \"'$sub_dir' cannot be resolved\""
+    },
+    {
+      "file": "bin/fm-agy-trust.sh",
+      "match": "refuse \"'$sub_dir' is a broken symlink, so this home's $sub_dir_name directory cannot be shown to stay inside it\""
+    },
+    {
+      "file": "bin/fm-claude-trust.sh",
+      "match": "*) refuse \"'$sub_dir' resolves to '$sub_dir_real', outside the home, so '$TARGET_REAL' is not a safe secondmate home\" ;;"
+    },
+    {
+      "file": "bin/fm-claude-trust.sh",
+      "match": "[ ! -L \"$SUB_MARKER\" ] || refuse \"'$SUB_MARKER' is a symlink; a seeded secondmate home carries the marker as a regular file\""
+    },
+    {
+      "file": "bin/fm-claude-trust.sh",
+      "match": "[ \"$SUB_MARKER_ID\" = \"$SUB_ID\" ] || refuse \"'$TARGET_REAL' is marked for secondmate '${SUB_MARKER_ID:-unknown}', not '$SUB_ID'\""
+    },
+    {
+      "file": "bin/fm-claude-trust.sh",
+      "match": "[ -O \"$SUB_MARKER\" ] || refuse \"'$SUB_MARKER' is not owned by this user\""
+    },
+    {
+      "file": "bin/fm-claude-trust.sh",
+      "match": "[ -d \"$TARGET_REAL/bin\" ] || refuse \"'$TARGET_REAL' has no bin/, so it is not a firstmate home\"",
+      "within": "else"
+    },
+    {
+      "file": "bin/fm-claude-trust.sh",
+      "match": "[ -d \"$sub_dir\" ] || refuse \"'$sub_dir' is not a directory, so '$TARGET_REAL' is not a seeded secondmate home\""
+    },
+    {
+      "file": "bin/fm-claude-trust.sh",
+      "match": "[ -f \"$SUB_MARKER\" ] || refuse \"'$TARGET_REAL' carries no .fm-secondmate-home marker, so it is not a seeded secondmate home\""
+    },
+    {
+      "file": "bin/fm-claude-trust.sh",
+      "match": "[ -f \"$TARGET_REAL/AGENTS.md\" ] || refuse \"'$TARGET_REAL' has no AGENTS.md, so it is not a firstmate home\"",
+      "within": "else"
+    },
+    {
+      "file": "bin/fm-claude-trust.sh",
+      "match": "[ -n \"$SUB_ID\" ] || refuse \"no secondmate id was supplied, so '$TARGET_REAL' cannot be matched against its seed marker\""
+    },
+    {
+      "file": "bin/fm-claude-trust.sh",
+      "match": "[ -n \"$sub_dir_real\" ] || refuse \"'$sub_dir' cannot be resolved\""
+    },
+    {
+      "file": "bin/fm-claude-trust.sh",
+      "match": "refuse \"'$sub_dir' is a broken symlink, so this home's $sub_dir_name directory cannot be shown to stay inside it\""
+    }
+  ],
+  "beyond_audit": true
+}

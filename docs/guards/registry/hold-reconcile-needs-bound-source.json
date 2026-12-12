@@ -1,0 +1,31 @@
+{
+  "id": "hold-reconcile-needs-bound-source",
+  "version": "1",
+  "owner": "bin/fm-captain-hold.sh",
+  "invariant": "A reconciliation request derives from a bound captured source rather than an answer token.",
+  "layer": "runtime-block",
+  "source": "the origin binding and resolved inventory ids, or the captured-source binding of reconciliation requests; existing decision points: site:bin/fm-captain-hold.sh:7fed66983f",
+  "trigger": "refuses an answers row whose answer is the literal \"reconcile\"; reconcile requests must come through reconcile-requests with a bound captured source",
+  "decision": "deny",
+  "fail_direction": "closed",
+  "remedy": "Keep the hold open; use bash bin/fm-captain-hold.sh verify <origin> to identify the missing separate call or source binding, then record it through that command's owner workflow.",
+  "budget": 1,
+  "budget_reason": "One refused invocation before owner reconciliation; no per-family cross-invocation counter is currently implemented, so repeated invocations can refuse again. Do not turn that into an automatic retry loop.",
+  "telemetry": "Not instrumented under this family id; existing refusal diagnostics remain in the caller output. This registration adds no event emitter to state/guard-events.jsonl.",
+  "test": "tests/fm-captain-hold-reconcile.test.sh",
+  "tier": "B",
+  "harm": "reversible",
+  "proxy": false,
+  "proxy_reason": "",
+  "precheck_gap": "",
+  "exemptions": [],
+  "instrumented": false,
+  "status": "active",
+  "sites": [
+    {
+      "file": "bin/fm-captain-hold.sh",
+      "match": "printf 'refused: %s (reconcile requests require a bound captured source)\\n' \"$key\""
+    }
+  ],
+  "beyond_audit": true
+}

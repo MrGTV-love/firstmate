@@ -710,15 +710,18 @@ def main(argv):
         else:
             print('error: unknown argument %r' % arg, file=sys.stderr)
             return 2
-    registry = {}
-    registry_path = registry_path or os.path.join(root, 'docs', 'guards', 'registry.json')
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import fm_guard_registry
     try:
-        with open(registry_path) as handle:
-            registry = json.load(handle)
-    except (OSError, ValueError):
-        registry = {}
+        registry = fm_guard_registry.load_guard_registry(
+            root, registry_path=registry_path, allow_monolith_duplicates=True
+        )
+    except fm_guard_registry.RegistryError as exc:
+        print(f'error: {exc}', file=sys.stderr)
+        return 1
     if not isinstance(registry, dict) or not isinstance(registry.get('guards'), list):
-        registry = {'guards': []}
+        print('error: guard registry missing guards list', file=sys.stderr)
+        return 1
     registry['guards'] = [g for g in registry['guards'] if isinstance(g, dict)]
 
     fragile_ids = []
@@ -774,7 +777,7 @@ def main(argv):
             lines = changed.get(site['file'], set())
             site['touched'] = lines is None or site['line'] in lines
     elif touched_ref:
-        touched_lines(root, touched_ref, ['docs/guards/registry.json'])
+        touched_lines(root, touched_ref, ['docs/guards'])
 
     for site in sites:
         del site['text_full'], site['within']

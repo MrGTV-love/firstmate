@@ -1,0 +1,59 @@
+{
+  "id": "trust-store-integrity",
+  "version": "1",
+  "owner": "bin/fm-claude-trust.sh",
+  "invariant": "Trust-store updates preserve ownership and concurrent edits of the resolved settings file.",
+  "layer": "runtime-block",
+  "source": "the resolved settings file regularity, user ownership and unchanged bytes across the read-modify-write retry; existing decision points: site:bin/fm-agy-trust.sh:affabf1e4c, site:bin/fm-claude-trust.sh:affabf1e4c",
+  "trigger": "writing the agent settings store when it is an unresolvable symlink, not a regular file, owned by another user, or changed twice during the read-modify-write",
+  "decision": "deny",
+  "fail_direction": "closed",
+  "remedy": "Preserve the existing settings and consent; correct the named target or restore the user-owned readable store, then retry bash bin/fm-claude-trust.sh <worktree> <project>.",
+  "budget": 1,
+  "budget_reason": "One refused invocation before owner reconciliation; no per-family cross-invocation counter is currently implemented, so repeated invocations can refuse again. Do not turn that into an automatic retry loop.",
+  "telemetry": "Not instrumented under this family id; existing refusal diagnostics remain in the caller output. This registration adds no event emitter to state/guard-events.jsonl.",
+  "test": "tests/fm-claude-trust.test.sh",
+  "tier": "B",
+  "harm": "irreversible",
+  "proxy": false,
+  "proxy_reason": "",
+  "precheck_gap": "",
+  "exemptions": [],
+  "instrumented": false,
+  "status": "active",
+  "sites": [
+    {
+      "file": "bin/fm-agy-trust.sh",
+      "match": "[ -O \"$STORE\" ] || refuse \"'$STORE' is not owned by this user\""
+    },
+    {
+      "file": "bin/fm-agy-trust.sh",
+      "match": "[ -f \"$STORE\" ] || refuse \"'$STORE' is not a regular file\""
+    },
+    {
+      "file": "bin/fm-agy-trust.sh",
+      "match": "[ -n \"$STORE_REAL\" ] || refuse \"'$STORE' is a symlink whose target cannot be resolved\""
+    },
+    {
+      "file": "bin/fm-agy-trust.sh",
+      "match": "console.error(`error: ${store} was modified while trust was being recorded; refusing to overwrite it`);"
+    },
+    {
+      "file": "bin/fm-claude-trust.sh",
+      "match": "[ -O \"$STORE\" ] || refuse \"'$STORE' is not owned by this user\""
+    },
+    {
+      "file": "bin/fm-claude-trust.sh",
+      "match": "[ -f \"$STORE\" ] || refuse \"'$STORE' is not a regular file\""
+    },
+    {
+      "file": "bin/fm-claude-trust.sh",
+      "match": "[ -n \"$STORE_REAL\" ] || refuse \"'$STORE' is a symlink whose target cannot be resolved\""
+    },
+    {
+      "file": "bin/fm-claude-trust.sh",
+      "match": "console.error(`error: ${store} was modified while trust was being recorded; refusing to overwrite it`);"
+    }
+  ],
+  "beyond_audit": true
+}

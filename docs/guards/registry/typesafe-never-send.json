@@ -1,0 +1,31 @@
+{
+  "id": "typesafe-never-send",
+  "version": "1",
+  "owner": "bin/fm-model-picker-jev.sh",
+  "invariant": "TypeSafe requests are withheld when the never-send policy rejects them or cannot be checked.",
+  "layer": "runtime-block",
+  "source": "the request bytes and configured never-send policy through fm_typesafe_permitted; existing decision points: site:bin/fm-model-picker-jev.sh:1d2cd8cd00",
+  "trigger": "withholds a Jev/TypeSafe request when the never-send policy matches or cannot be checked",
+  "decision": "deny",
+  "fail_direction": "closed",
+  "remedy": "Keep the request local; have the owner remove prohibited content without weakening the never-send policy, then retry the model selection through bash bin/fm-model-picker.sh.",
+  "budget": 1,
+  "budget_reason": "One refused invocation before owner reconciliation; no per-family cross-invocation counter is currently implemented, so repeated invocations can refuse again. Do not turn that into an automatic retry loop.",
+  "telemetry": "Not instrumented under this family id; existing refusal diagnostics remain in the caller output. This registration adds no event emitter to state/guard-events.jsonl.",
+  "test": "tests/fm-model-picker.test.sh",
+  "tier": "B",
+  "harm": "irreversible",
+  "proxy": false,
+  "proxy_reason": "",
+  "precheck_gap": "",
+  "exemptions": [],
+  "instrumented": false,
+  "status": "active",
+  "sites": [
+    {
+      "file": "bin/fm-model-picker-jev.sh",
+      "match": "printf '%s\\n' \"${FM_TYPESAFE_WITHHELD_REASON:-never-send policy refused the request}\" >&2"
+    }
+  ],
+  "beyond_audit": true
+}

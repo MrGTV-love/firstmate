@@ -1,0 +1,39 @@
+{
+  "id": "branch-lock-ownership",
+  "version": "1",
+  "owner": ".pi/extensions/fm-branch-supervision.ts",
+  "invariant": "Only the current Pi supervision session holding the fleet lock acts as the branch owner.",
+  "layer": "runtime-block",
+  "source": "the current Pi branch generation and actingAsOwner fleet-lock verdict; existing decision points: site:.pi/extensions/fm-branch-supervision.ts:c7becba0cd",
+  "trigger": "report, bash and acknowledgement refused when this branch session was replaced or lost the fleet lock",
+  "decision": "deny",
+  "fail_direction": "closed",
+  "remedy": "Retry the report or acknowledgement from the live branch handling the named wake; use `bash bin/fm-branch-outcome.sh present` to recover outstanding presented outcomes.",
+  "budget": 1,
+  "budget_reason": "One refused invocation before owner reconciliation; no per-family cross-invocation counter is currently implemented, so repeated invocations can refuse again. Do not turn that into an automatic retry loop.",
+  "telemetry": "Not instrumented under this family id; existing refusal diagnostics remain in the caller output. This registration adds no event emitter to state/guard-events.jsonl.",
+  "test": "tests/fm-pi-branch-extension.test.sh",
+  "tier": "B",
+  "harm": "reversible",
+  "proxy": false,
+  "proxy_reason": "",
+  "precheck_gap": "",
+  "exemptions": [],
+  "instrumented": false,
+  "status": "active",
+  "sites": [
+    {
+      "file": ".pi/extensions/fm-branch-supervision.ts",
+      "match": "content: [{ type: \"text\", text: \"acknowledgement refused: this session does not own the fleet lock\" }],"
+    },
+    {
+      "file": ".pi/extensions/fm-branch-supervision.ts",
+      "match": "content: [{ type: \"text\", text: \"report refused: supervision session was replaced or lost lock ownership\" }],"
+    },
+    {
+      "file": ".pi/extensions/fm-branch-supervision.ts",
+      "match": "throw new Error(\"bash refused: supervision session was replaced or lost lock ownership\");"
+    }
+  ],
+  "beyond_audit": true
+}

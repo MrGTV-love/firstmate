@@ -1,0 +1,35 @@
+{
+  "id": "explicit-home-fail-closed",
+  "version": "1",
+  "owner": "bin/fm-control.sh",
+  "invariant": "Control and secondmate restart resolve their target only against an explicitly supplied home.",
+  "layer": "runtime-block",
+  "source": "whether FM_HOME is explicitly set to a nonempty existing home before task resolution; existing decision points: site:bin/fm-control.sh:e766d35657, site:bin/fm-secondmate-restart.sh:1de3cca05e",
+  "trigger": "fm-control without explicit FM_HOME (mirrors registered send-home-fail-closed, owner fm-send.sh; not mapped to it) / refuses to resolve secondmates without explicit FM_HOME (analog of registered send-home-fail-closed)",
+  "decision": "deny",
+  "fail_direction": "closed",
+  "remedy": "Preserve the running agent and journal; repair the named proof or capability with its owner, then retry FM_HOME=<home> bash bin/fm-control.sh <task> <verb>.",
+  "budget": 1,
+  "budget_reason": "One refused invocation before owner reconciliation; no per-family cross-invocation counter is currently implemented, so repeated invocations can refuse again. Do not turn that into an automatic retry loop.",
+  "telemetry": "Not instrumented under this family id; existing refusal diagnostics remain in the caller output. This registration adds no event emitter to state/guard-events.jsonl.",
+  "test": "tests/fm-secondmate-restart.test.sh",
+  "tier": "B",
+  "harm": "reversible",
+  "proxy": false,
+  "proxy_reason": "",
+  "precheck_gap": "",
+  "exemptions": [],
+  "instrumented": false,
+  "status": "active",
+  "sites": [
+    {
+      "file": "bin/fm-control.sh",
+      "match": "echo \"error: FM_HOME is not set; fm-control refuses to resolve a task without an explicit firstmate home\" >&2"
+    },
+    {
+      "file": "bin/fm-secondmate-restart.sh",
+      "match": "echo \"error: FM_HOME is not set; fm-secondmate-restart refuses to resolve second mates without an explicit firstmate home\" >&2"
+    }
+  ],
+  "beyond_audit": true
+}

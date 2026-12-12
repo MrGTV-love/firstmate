@@ -1,0 +1,31 @@
+{
+  "id": "branch-role-partition",
+  "version": "1",
+  "owner": "bin/fm-lease-lib.sh",
+  "invariant": "A supervision branch performs only actions authorized by its current role and posture.",
+  "layer": "runtime-block",
+  "source": "the caller's injected actor/posture and the task lease's actor and holder liveness; existing decision points: site:bin/fm-lease-lib.sh:8d857faa6a",
+  "trigger": "the supervision branch is refused main-only actions (unless away-relocated)",
+  "decision": "deny",
+  "fail_direction": "closed",
+  "remedy": "Report the result to the main actor instead of impersonating it; bash bin/fm-lease.sh check <task> shows the current lease, which only its owning actor releases.",
+  "budget": 1,
+  "budget_reason": "One refused invocation before owner reconciliation; no per-family cross-invocation counter is currently implemented, so repeated invocations can refuse again. Do not turn that into an automatic retry loop.",
+  "telemetry": "Not instrumented under this family id; existing refusal diagnostics remain in the caller output. This registration adds no event emitter to state/guard-events.jsonl.",
+  "test": "tests/fm-branch-supervision.test.sh",
+  "tier": "C",
+  "harm": "irreversible",
+  "proxy": false,
+  "proxy_reason": "",
+  "precheck_gap": "",
+  "exemptions": [],
+  "instrumented": false,
+  "status": "active",
+  "sites": [
+    {
+      "file": "bin/fm-lease-lib.sh",
+      "match": "echo \"error: $action refused - the supervision branch never performs this action; report the outcome and leave it to main (role partition: docs/pi-supervision-branch.md)\" >&2"
+    }
+  ],
+  "beyond_audit": true
+}

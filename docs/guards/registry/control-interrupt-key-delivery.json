@@ -1,0 +1,39 @@
+{
+  "id": "control-interrupt-key-delivery",
+  "version": "1",
+  "owner": "bin/fm-control.sh",
+  "invariant": "An interrupt uses only verified keys and screen observations the selected backend can deliver.",
+  "layer": "runtime-block",
+  "source": "the harness interrupt/clear key contract and the backend key-delivery/viewport capabilities; existing decision points: site:bin/fm-control.sh:07b3c3b30b",
+  "trigger": "interrupt when the backend cannot deliver the harness interrupt key, its composer-clear key, or a verified viewport read between presses",
+  "decision": "deny",
+  "fail_direction": "closed",
+  "remedy": "Preserve the running agent and journal; repair the named proof or capability with its owner, then retry FM_HOME=<home> bash bin/fm-control.sh <task> <verb>.",
+  "budget": 1,
+  "budget_reason": "One refused invocation before owner reconciliation; no per-family cross-invocation counter is currently implemented, so repeated invocations can refuse again. Do not turn that into an automatic retry loop.",
+  "telemetry": "Not instrumented under this family id; existing refusal diagnostics remain in the caller output. This registration adds no event emitter to state/guard-events.jsonl.",
+  "test": "tests/fm-control.test.sh",
+  "tier": "B",
+  "harm": "irreversible",
+  "proxy": false,
+  "proxy_reason": "",
+  "precheck_gap": "",
+  "exemptions": [],
+  "instrumented": false,
+  "status": "active",
+  "sites": [
+    {
+      "file": "bin/fm-control.sh",
+      "match": "|| die \"harness $HARNESS interrupts with $key, which the $BACKEND backend cannot deliver; refusing to send a different key\""
+    },
+    {
+      "file": "bin/fm-control.sh",
+      "match": "|| die \"harness $HARNESS must see its screen between interrupt presses, because a repeated $key on an idle agent opens its revert picker, and the $BACKEND backend has no verified viewport read; refusing to press blind\""
+    },
+    {
+      "file": "bin/fm-control.sh",
+      "match": "|| die \"harness $HARNESS needs $clear to clear its composer after an interrupt, which the $BACKEND backend cannot deliver; refusing to leave the cancelled prompt where the next submitted line would concatenate onto it\""
+    }
+  ],
+  "beyond_audit": true
+}

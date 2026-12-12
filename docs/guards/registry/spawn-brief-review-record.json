@@ -1,0 +1,35 @@
+{
+  "decision": "deny",
+  "fail_direction": "closed",
+  "proxy": false,
+  "proxy_reason": "",
+  "precheck_gap": "",
+  "exemptions": [],
+  "instrumented": true,
+  "status": "active",
+  "telemetry": "state/guard-events.jsonl",
+  "version": "1",
+  "id": "spawn-brief-review-record",
+  "owner": "bin/fm-dod-lib.sh",
+  "sites": [
+    {
+      "file": "bin/fm-spawn.sh",
+      "match": "spawn-brief-review-record deny",
+      "count": 1
+    }
+  ],
+  "invariant": "a fresh dispatch refuses a review brief whose Reviewed task record line names a record that cannot be opened",
+  "layer": "runtime-block",
+  "source": "the unfenced Reviewed task record line in # Task",
+  "trigger": "fm_brief_dispatch_problems finds a Reviewed task record line that is not an absolute path or none, disagrees with a second such line, or names a missing, unreadable, or empty file",
+  "remedy": "edit <brief> so its Reviewed task record line names a readable, nonempty file by absolute path or says none; bin/fm-brief.sh <task> <repo> --review-of <task-id|none> writes the line",
+  "budget": 1,
+  "test": "tests/fm-task-delivery-dod.test.sh",
+  "tier": "C",
+  "harm": "reversible",
+  "remedy_verified": "fixture",
+  "emitters": [
+    "bin/fm-spawn.sh"
+  ],
+  "beyond_audit": true
+}

@@ -2213,8 +2213,12 @@ families_for_changed_path() {
   fi
   # The guard registry names files by path, and the suites that read the real
   # registry check that each one resolves, so removing one fails them.
-  if [ ! -e "$path" ] && [ -f docs/guards/registry.json ] && grep -Fq "$path" docs/guards/registry.json; then
-    scripts_for_test_reference docs/guards/registry.json || true
+  if [ ! -e "$path" ]; then
+    if [ -f docs/guards/registry.json ] && grep -Fq "$path" docs/guards/registry.json; then
+      scripts_for_test_reference docs/guards/registry.json || true
+    elif [ -d docs/guards/registry ] && grep -rlFq "$path" docs/guards/registry; then
+      scripts_for_test_reference docs/guards/registry || true
+    fi
   fi
   case "$path" in
     *.md | *.mdx | *.rst | *.txt | docs/examples/*) doc_check_readers || true ;;
@@ -2768,6 +2772,11 @@ families_for_changed_path() {
       printf '%s\n' pure-contract-unit
       retirement_tests_for_reference "$path" || true
       ;;
+    .agents/skills/agent-skill-trigger-index/triggers.json|.agents/skills/agent-skill-trigger-index/triggers.d/*)
+      printf '%s\n' pure-contract-unit
+      printf '%s\n' pr-forge
+      printf '%s\n' "__script__:fm-skill-turn-slice2.test.sh"
+      ;;
     .agents/skills/*/SKILL.md|.agents/skills/harness-adapters/references/*)
       # A skill is read as a whole directory, so its readers are found by the
       # directory's path.
@@ -2863,6 +2872,10 @@ families_for_changed_path() {
         families_for_unmapped_bin "$path" \
           || printf '%s\n' "__unmapped__:$path"
       fi
+      ;;
+    docs/guards/registry.json|docs/guards/registry/*|docs/guards/lint-allowlist.json|docs/guards/retired.json)
+      printf '%s\n' pure-contract-unit
+      printf '%s\n' pr-forge
       ;;
     README.md|VISION.md|LICENSE|assets/*|docs/*|.gitignore)
       ;;

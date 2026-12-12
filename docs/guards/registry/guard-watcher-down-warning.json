@@ -1,0 +1,40 @@
+{
+  "decision": "deny",
+  "fail_direction": "closed",
+  "proxy": false,
+  "proxy_reason": "",
+  "precheck_gap": "",
+  "exemptions": [
+    {
+      "case": "branch actor does not present its own wake rows",
+      "derivation": "the supervision branch can act on nothing outside its grant, so a drain instruction would be wrong",
+      "demotion": "branch-held advisory"
+    }
+  ],
+  "instrumented": false,
+  "status": "active",
+  "telemetry": "state/guard-events.jsonl",
+  "version": "1",
+  "id": "guard-watcher-down-warning",
+  "owner": "bin/fm-guard.sh",
+  "emitters": [
+    "bin/fm-spawn.sh"
+  ],
+  "sites": [
+    {
+      "file": "bin/fm-spawn.sh",
+      "match": "guard-watcher-down-warning bypass"
+    }
+  ],
+  "invariant": "a fleet command warns when supervision is not live",
+  "layer": "runtime-warn",
+  "source": "fm_supervision_liveness: identity-matched watcher lock or away/quiet daemon and beacon age",
+  "trigger": "a fleet command runs while the turn-end liveness predicate is off or unknown; queued wakes retain their independent warning",
+  "remedy": "bin/fm-supervision-instructions.sh --repair-line (renders the arm command for this harness and home)",
+  "budget": 1,
+  "test": "tests/fm-guard-stale-banner.test.sh",
+  "tier": "B",
+  "harm": "irreversible",
+  "layer_note": "shares the liveness predicate with turnend-supervision-block through bin/fm-supervision-liveness-lib.sh",
+  "remedy_verified": "fixture"
+}

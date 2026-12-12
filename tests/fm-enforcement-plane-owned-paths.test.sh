@@ -1369,6 +1369,26 @@ PY
   pass "C13 FM_PROTECTED_FILES single-omission controls prove all 4 D2/D3 module paths enforced"
 }
 
+test_C14_sharded_guard_and_trigger_subtrees() {
+  local case_dir="$TMP_ROOT/c14" target out rc; mkdir -p "$case_dir"
+  IFS='|' read -r home proj wt store fakebin <<< "$(ep_setup_spawn_env "$case_dir" t-c14 firstmate)"
+  ep_write_contract "$home/data/t-c14/contract.md" '- Scope: `bin/fm-send.sh`.'; fm_write_meta "$home/state/t-c14.meta" "window=fm-t-c14" "worktree=$wt" "project=$proj" "kind=ship"; ep_pin_meta "$home/state/t-c14.meta" "$home/data/t-c14/contract.md"
+  for target in docs/guards/registry/new-g.json DOCS/GUARDS/REGISTRY/NEW-G.JSON docs/guards/registry/_meta.json .agents/skills/agent-skill-trigger-index/triggers.d/new-t.json .AGENTS/SKILLS/AGENT-SKILL-TRIGGER-INDEX/TRIGGERS.D/NEW-T.JSON bin/fm_guard_registry.py bin/fm-skill-triggers.mjs 'docs/guards/registry/*'; do
+    rc=0; out=$(python3 "$EP_BIN" check-scope --repo "$proj" --worktree "$wt" --meta "$home/state/t-c14.meta" --data-dir "$home/data" --task-id t-c14 --target "$target" 2>&1) || rc=$?; [ "$rc" -ne 0 ] || fail "C14 must block uncontracted shard path $target: $out"
+  done
+  for target in docs/guards/registry-x/ok.json docs/guards/registryX.json; do python3 "$EP_BIN" check-scope --repo "$proj" --worktree "$wt" --meta "$home/state/t-c14.meta" --data-dir "$home/data" --task-id t-c14 --target "$target" >/dev/null 2>&1 || fail "C14 false positive on $target"; done
+  python3 - "$EP_BIN" <<'PY' || fail "C14 prose protected/sibling boundary checks failed"
+import importlib.util, sys
+s = importlib.util.spec_from_file_location("ep", sys.argv[1]); ep = importlib.util.module_from_spec(s); s.loader.exec_module(ep)
+for bad in (b"- Scope: update `docs/guards/registry/` and copy.\n", b"- Scope: update `docs/guards/registry/new-g.json` and copy.\n", b"- Scope: update `.agents/skills/agent-skill-trigger-index/triggers.d/new-t.json` and copy.\n", b"- Scope: update `bin/fm_guard_registry.py` and copy.\n", b"- Scope: update `bin/fm-skill-triggers.mjs` and copy.\n"):
+    try: ep.parse_contract_scope_bytes(bad); raise AssertionError(f"prose must reject {bad!r}")
+    except ep.EnforcementPlaneError: pass
+for ok in (b"- Scope: edit `docs/guards/registry-x/ok.json` and `docs/guards/registryX.json`.\n", b"- Scope: edit `.agents/skills/agent-skill-trigger-index/triggers.d-x/ok.json` and `.agents/skills/agent-skill-trigger-index/triggers.dX.json`.\n"): assert ep.parse_contract_scope_bytes(ok) == ([], []), f"prose false positive on {ok!r}"
+PY
+  ep_write_contract "$home/data/t-c14/contract.md" '- Scope: `docs/guards/registry/new-g.json`, `.agents/skills/agent-skill-trigger-index/triggers.d/new-t.json`.'; ep_pin_meta "$home/state/t-c14.meta" "$home/data/t-c14/contract.md"
+  python3 "$EP_BIN" check-scope --repo "$proj" --worktree "$wt" --meta "$home/state/t-c14.meta" --data-dir "$home/data" --task-id t-c14 --target docs/guards/registry/new-g.json --target .agents/skills/agent-skill-trigger-index/triggers.d/new-t.json >/dev/null 2>&1 || fail "C14 authorized shard Scope should pass"
+  pass "C14 sharded guard/trigger subtree, loader, wildcard, sibling-boundary, and prose checks hold"; }
+
 pr_merge_test_cases=(
   test_C01_vernant_provision_block
   test_C02_firstmate_complete_inventory_and_parent_dir_block
@@ -1383,5 +1403,6 @@ pr_merge_test_cases=(
   test_C11_moving_inputs_python315_and_new_forms
   test_C12_root_policy_gate_scripts_and_non_gate_counterpart
   test_C13_protected_files_single_omission_controls
+  test_C14_sharded_guard_and_trigger_subtrees
 )
 fm_test_run_cases "${pr_merge_test_cases[@]}" -- "$@"

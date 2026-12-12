@@ -1,0 +1,48 @@
+{
+  "id": "dep-updates-writer-guard",
+  "version": "1",
+  "owner": "bin/fm-dep-updates.py",
+  "invariant": "Dependency-update issue reconciliation writes only to the canonical repository from its current default-branch HEAD, never from forks, feature refs, or stale reruns.",
+  "layer": "runtime-block",
+  "source": "CLI flags (--repo, --expected-repo, --git-ref, --head-sha) and the live default-branch ref SHA from GET /repos/<repo>/git/ref/heads/main.",
+  "trigger": "An invalid --repo syntax, a --repo mismatch against --expected-repo, a non-main --git-ref, an empty --head-sha, or a --head-sha that does not match live refs/heads/main.",
+  "decision": "deny",
+  "fail_direction": "closed",
+  "remedy": "Run dependency-updates.yml on the canonical repository's default branch with a fresh checkout of main, or invoke python3 bin/fm-dep-updates.py sync --repo MrGTV-love/firstmate --git-ref refs/heads/main --head-sha <main-sha> --input <tsv>.",
+  "budget": 1,
+  "budget_reason": "Single pre-write authorization refusal; aborts reconciliation with zero GitHub issue writes.",
+  "telemetry": "Not instrumented under this family id; refusal diagnostics are printed to stderr.",
+  "test": "tests/fm-dep-updates.test.sh",
+  "tier": "C",
+  "harm": "reversible",
+  "proxy": false,
+  "proxy_reason": "",
+  "precheck_gap": "",
+  "exemptions": [],
+  "instrumented": false,
+  "status": "active",
+  "remedy_verified": "fixture",
+  "sites": [
+    {
+      "file": "bin/fm-dep-updates.py",
+      "match": "err(f\"refusing invalid --repo {args.repo!r}\")"
+    },
+    {
+      "file": "bin/fm-dep-updates.py",
+      "match": "f\"writer guard refused: --repo {args.repo!r} does not match --expected-repo {args.expected_repo!r}\""
+    },
+    {
+      "file": "bin/fm-dep-updates.py",
+      "match": "f\"writer guard refused: --git-ref {args.git_ref!r} is not {DEFAULT_GIT_REF!r}\""
+    },
+    {
+      "file": "bin/fm-dep-updates.py",
+      "match": "err(\"writer guard refused: --head-sha must not be empty\")"
+    },
+    {
+      "file": "bin/fm-dep-updates.py",
+      "match": "f\"writer guard refused: --head-sha {args.head_sha} does not match \""
+    }
+  ],
+  "beyond_audit": true
+}

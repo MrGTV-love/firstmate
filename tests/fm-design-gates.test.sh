@@ -842,9 +842,9 @@ test_R10_moving_inputs_and_sha256_git() {
 
   # Check node skill-index against forward-compatible triggers.json inside disposable workspace copy
   local disp_ws="$cdir/disp-ws" disp_home="$cdir/disp-home"
-  mkdir -p "$disp_ws/.agents/skills/agent-skill-trigger-index" "$disp_home"
-  "$JQ_BIN" '. + {"schema_extra_v2": {"future": true}}' "$ROOT/.agents/skills/agent-skill-trigger-index/triggers.json" \
-    > "$disp_ws/.agents/skills/agent-skill-trigger-index/triggers.json"
+  mkdir -p "$disp_ws/.agents/skills/agent-skill-trigger-index/triggers.d" "$disp_home"
+  cp "$ROOT/.agents/skills/agent-skill-trigger-index/triggers.d/"*.json "$disp_ws/.agents/skills/agent-skill-trigger-index/triggers.d/"
+  "$JQ_BIN" '. + {"schema_extra_v2": {"future": true}}' "$ROOT/.agents/skills/agent-skill-trigger-index/triggers.d/guard-design-gate.json" > "$disp_ws/.agents/skills/agent-skill-trigger-index/triggers.d/guard-design-gate.json"
   out=$(node "$ROOT/bin/fm-skill-index.mjs" build --workspace "$disp_ws" --fm-root "$ROOT" --home "$disp_home" --no-cache --json)
   "$JQ_BIN" -e '.schema_version == 1 and .refused_count == 0 and (.mandatory_triggers | length) > 0' <<<"$out" >/dev/null || fail "fm-skill-index failed on forward-compatible triggers.json: $out"
   pass "R10 SHA-256 64-hex Git repo, forward-compatible JSON schemas, and disposable workspace tool checks hold"

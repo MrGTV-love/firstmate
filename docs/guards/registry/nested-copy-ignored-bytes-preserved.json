@@ -1,0 +1,39 @@
+{
+  "id": "nested-copy-ignored-bytes-preserved",
+  "version": "1",
+  "owner": "bin/fm-teardown-nested-lib.sh",
+  "invariant": "Nested-copy removal preserves unique ignored content with verified hashes first.",
+  "layer": "runtime-block",
+  "source": "the registered nested-copy inventory and verified preservation or post-release absence proof; existing decision points: site:bin/fm-copy-sweep.sh:e958600206, site:bin/fm-teardown-nested-lib.sh:bde0cf8dd6",
+  "trigger": "refuses to remove a nested (foreign or own) copy whose unique ignored files could not be copied with SHA-256 into data/<id>/nested-copy-preserved",
+  "decision": "deny",
+  "fail_direction": "closed",
+  "remedy": "Keep the copy and slot; restore owner-approved preservation storage or reconcile the unsuccessful release, then retry FM_HOME=<home> bash bin/fm-teardown.sh <task> without force.",
+  "budget": 1,
+  "budget_reason": "One refused invocation before owner reconciliation; no per-family cross-invocation counter is currently implemented, so repeated invocations can refuse again. Do not turn that into an automatic retry loop.",
+  "telemetry": "Not instrumented under this family id; existing refusal diagnostics remain in the caller output. This registration adds no event emitter to state/guard-events.jsonl.",
+  "test": "tests/fm-teardown-pool.test.sh",
+  "tier": "C",
+  "harm": "irreversible",
+  "proxy": false,
+  "proxy_reason": "",
+  "precheck_gap": "",
+  "exemptions": [],
+  "instrumented": false,
+  "status": "active",
+  "sites": [
+    {
+      "file": "bin/fm-copy-sweep.sh",
+      "match": "echo \"REFUSED: the ignored files of $shown could not be preserved in $DATA_DIR/$3/nested-copy-preserved; it was not removed. human-only-exit: Which owner-approved storage or disposition preserves them? The next sweep run tries again; no removal or forced cleanup is authorized.\" >&2"
+    },
+    {
+      "file": "bin/fm-teardown-nested-lib.sh",
+      "match": "teardown_refuse_copy ignored-bytes-preserved \"the ignored files of foreign copy $copy could not be preserved in $DATA/$ID/nested-copy-preserved; it was not removed.\" \"$copy\""
+    },
+    {
+      "file": "bin/fm-teardown-nested-lib.sh",
+      "match": "teardown_refuse_copy ignored-bytes-preserved \"the ignored files of own nested copy $copy could not be preserved in $DATA/$ID/nested-copy-preserved; it was not removed.\" \"$copy\""
+    }
+  ],
+  "beyond_audit": true
+}

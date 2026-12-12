@@ -1,0 +1,9 @@
+{
+  "schema": "fm-mandatory-triggers.v1",
+  "id": "fmx-relay-wake",
+  "pattern": "\\b(x-mention|x-mode-error|public-followup)\\b",
+  "flags": "i",
+  "skills": [
+    "fmx-respond"
+  ]
+}

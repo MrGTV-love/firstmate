@@ -1,0 +1,34 @@
+{
+  "decision": "deny",
+  "fail_direction": "closed",
+  "proxy": false,
+  "proxy_reason": "",
+  "precheck_gap": "",
+  "exemptions": [],
+  "instrumented": true,
+  "status": "active",
+  "telemetry": "state/guard-events.jsonl",
+  "version": "1",
+  "id": "send-home-fail-closed",
+  "owner": "bin/fm-send.sh",
+  "sites": [
+    {
+      "file": "bin/fm-send.sh",
+      "match": "FM_HOME is not set; fm-send refuses"
+    },
+    {
+      "file": "bin/fm-send.sh",
+      "match": "send-home-fail-closed deny"
+    }
+  ],
+  "invariant": "a steer never resolves task targets against the wrong firstmate home",
+  "layer": "runtime-block",
+  "source": "presence and value of FM_HOME",
+  "trigger": "FM_HOME is unset or empty",
+  "remedy": "FM_HOME=<home> bin/fm-send.sh <task> <message>",
+  "budget": 1,
+  "test": "tests/fm-send-strict.test.sh",
+  "tier": "C",
+  "harm": "reversible",
+  "remedy_verified": "fixture"
+}
