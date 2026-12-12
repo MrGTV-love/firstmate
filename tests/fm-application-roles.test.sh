@@ -6,11 +6,14 @@
 set -eu
 cd "$(dirname "$0")/.."
 python3 - <<'PY'
+import copy
 import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
+import time
 
 resolver = Path('bin/fm-application-roles.py').resolve()
 with tempfile.TemporaryDirectory() as tmp:
@@ -184,5 +187,223 @@ attention[0]:
     catalog('agy','gemini-8-neon-xhigh')
     (home / 'config/model-index.json').write_text(json.dumps({'version':1,'roles':{},'retired':[panel['second']['model']]}))
     check(request,'fm-model-index.sh failed')
-    print('ok - direct review profiles, fresh application intake, scoped runway, pool, catalog, retirement and replay')
+    (home / 'config/model-index.json').unlink()
+
+    # R1/R2: the application CLI admits GLM only against its own native
+    # two-window report, never against another route's quota.
+    # Authority: application role GLM admission design, R1/R2 and review N2.
+    # Boundary: resolver CLI receipt or nonzero refusal before a caller launches.
+    glm = dict(agent='omp', tiers=['glm'], effort='high', reasoning='powerful',
+               effortSource='application')
+    glm_request = {'requirements': {'judge': glm}}
+    glm_role = dict(agent='omp', model='zai/glm-5.10', effort='high',
+                    reasoning='powerful', effortSource='application')
+    catalog('omp', 'zai/glm-5.9', 'zai/glm-5.10',
+            'zai/glm-99.1-turbo', 'zai/glm-99.2-air', 'zai/glm-99.3v',
+            'other/glm-99.4', 'openai-codex/gpt-9-sol')
+    quota.write_text(toon)
+
+    # Values copied from the redacted native report; capacity is not evidence.
+    native = {
+        'accountsWithoutUsage': [], 'disabledCredentials': [], 'capacity': 'object',
+        'reports': [{
+            'provider': 'zai', 'metadata': {'credentialId': 1},
+            'limits': [
+                {'amount': {'used': 0, 'limit': 12000, 'remaining': 12000,
+                            'usedFraction': 0, 'remainingFraction': 1, 'unit': 'credits'},
+                 'status': 'ok', 'id': 'zai:credits:5h',
+                 'scope': {'provider': 'zai', 'windowId': '5h', 'shared': True},
+                 'window': {'id': '5h', 'label': '5 Hours', 'durationMs': 18000000}},
+                {'amount': {'used': 6298, 'limit': 60000, 'remaining': 53701,
+                            'usedFraction': 0.10496666666666667,
+                            'remainingFraction': 0.8950333333333333, 'unit': 'credits'},
+                 'status': 'ok', 'id': 'zai:credits:1w',
+                 'scope': {'provider': 'zai', 'windowId': '1w', 'shared': True},
+                 'window': {'id': '1w', 'label': 'Weekly', 'durationMs': 604800000}}
+            ]
+        }]
+    }
+    # The report is assembled before resolver launch. Its generation timestamp
+    # is stamped by the fake usage command, inside the resolver's observation.
+    omp = home / 'omp'
+    omp.write_text(f'#!{sys.executable}\n' + '''
+import json, os, sys, time
+from pathlib import Path
+home = Path(os.environ['FM_HOME'])
+with (home / 'omp-calls').open('a') as calls:
+    calls.write(json.dumps(sys.argv[1:]) + '\\n')
+if sys.argv[1:] != ['usage', '--provider', 'zai', '--no-extensions', '--json']:
+    sys.exit(2)
+mode = (home / 'native-mode').read_text()
+if mode == 'failed':
+    sys.exit(7)
+if mode == 'missing':
+    sys.exit(8)
+if mode == 'malformed':
+    print('{')
+    sys.exit(0)
+report = json.loads((home / ('unreadable-native' if mode == 'unreadable' else 'native')).read_text())
+now = time.time_ns() // 1_000_000
+report['generatedAt'] = now - 3600000 if mode == 'stale' else now + 3600000 if mode == 'future' else now
+if mode == 'duplicate-key':
+    print(json.dumps(report)[:-1] + ',"reports":[]}')
+else:
+    print(json.dumps(report))
+''')
+    omp.chmod(0o700)
+
+    def native_fixture(change=None, mode='healthy'):
+        report = copy.deepcopy(native)
+        fetched = time.time_ns() // 1_000_000
+        report['reports'][0]['fetchedAt'] = fetched
+        for bound in report['reports'][0]['limits']:
+            bound['window']['resetsAt'] = fetched + bound['window']['durationMs']
+        if change:
+            change(report, fetched)
+        (home / 'native').write_text(json.dumps(report))
+        (home / 'native-mode').write_text(mode)
+
+    def glm_check(case, req=None, accepted=False, diagnostic=None):
+        proc = subprocess.run([str(resolver)], input=json.dumps(req or glm_request),
+                              capture_output=True, text=True, env=env)
+        if not accepted:
+            assert proc.returncode != 0 and not proc.stdout, (case, proc.returncode, proc.stdout, proc.stderr)
+            if diagnostic:
+                assert diagnostic in proc.stderr.lower(), (case, proc.stderr)
+            return
+        assert proc.returncode == 0, (case, proc.stderr)
+        receipt = json.loads(proc.stdout)
+        assert receipt['roles']['judge'] == glm_role, (case, receipt)
+        evidence = receipt['evidence']['roles']['judge']
+        assert evidence['capacity']['provider'] == 'zai', (case, evidence)
+        assert evidence['effectiveEffort'] == 'high', (case, evidence)
+        return receipt
+
+    native_fixture()
+    glm_check('healthy redacted native report and numeric newest 5.10 over 5.9', accepted=True)
+    calls = [json.loads(line) for line in (home / 'omp-calls').read_text().splitlines()]
+    assert calls[-1] == ['usage', '--provider', 'zai', '--no-extensions', '--json'], ('usage argv', calls)
+    native_fixture()
+    two_roles = {'requirements': {'judge': glm, 'sonnet': specs['first']}}
+    receipt = glm_check('distinct GLM and Sonnet panel', two_roles, accepted=True)
+    assert receipt['roles']['sonnet'] == roles['first'], ('distinct GLM and Sonnet panel', receipt)
+    assert receipt['evidence']['roles']['sonnet']['capacity']['provider'] == 'teamclaude', (
+        'distinct GLM and Sonnet panel', receipt)
+
+    # Discovery is independent of catalog order and excludes every lookalike.
+    catalog('omp', 'zai/glm-5.10', 'zai/glm-5.9', 'zai/glm-99.1-turbo',
+            'zai/glm-99.2-air', 'zai/glm-99.3v', 'other/glm-99.4', 'openai-codex/gpt-9-sol')
+    native_fixture()
+    glm_check('reversed catalog order and old model veto', accepted=True)
+    for lookalike in ('zai/glm-99.1-turbo', 'zai/glm-99.2-air', 'zai/glm-99.3v',
+                      'other/glm-99.4', 'zai/glm-99.5:alias'):
+        catalog('omp', lookalike)
+        glm_check('lookalike only ' + lookalike)
+    catalog('omp', 'zai/glm-5.10')
+    (home / 'config/model-index.json').write_text(json.dumps(
+        {'version': 1, 'roles': {}, 'retired': ['zai/glm-5.10']}))
+    glm_check('retired only model')
+    (home / 'config/model-index.json').unlink()
+    catalog('omp', 'zai/glm-5.9', 'zai/glm-5.10', 'openai-codex/gpt-9-sol')
+
+    for case, changes in (
+        ('wrong class fast', {'reasoning': 'fast'}),
+        ('wrong effort low', {'effort': 'low'}),
+        ('wrong effort max', {'effort': 'max'}),
+        ('mixed glm and sol both discoverable', {'tiers': ['glm', 'sol']}),
+        ('mixed sol and glm both discoverable', {'tiers': ['sol', 'glm']}),
+        ('duplicate glm tiers', {'tiers': ['glm', 'glm']}),
+        ('alternate agent', {'agent': 'agy'}),
+    ):
+        glm_check(case, {'requirements': {'judge': dict(glm, **changes)}})
+
+    def set_path(obj, path, value):
+        for key in path[:-1]:
+            obj = obj[key]
+        obj[path[-1]] = value
+
+    def remove_path(obj, path):
+        for key in path[:-1]:
+            obj = obj[key]
+        del obj[path[-1]]
+
+    report_path = ['reports', 0]
+    limit5 = report_path + ['limits', 0]
+    limit7 = report_path + ['limits', 1]
+    bad_fields = [
+        ('wrong provider', report_path + ['provider'], 'openai-codex'),
+        ('missing accounts with usage', ['accountsWithoutUsage'], [{'provider': 'zai'}]),
+        ('disabled credentials', ['disabledCredentials'], [1]),
+        ('no account report', ['reports'], []),
+        ('ambiguous accounts', ['reports'], [native['reports'][0], native['reports'][0]]),
+        ('invalid credential zero', report_path + ['metadata', 'credentialId'], 0),
+        ('invalid credential boolean', report_path + ['metadata', 'credentialId'], True),
+        ('future fetchedAt', report_path + ['fetchedAt'], 9999999999999),
+        ('wrong 5h bound id', limit5 + ['id'], 'zai:tokens:5h'),
+        ('wrong 5h scope provider', limit5 + ['scope', 'provider'], 'openai-codex'),
+        ('unshared weekly scope', limit7 + ['scope', 'shared'], False),
+        ('contradictory scope window', limit7 + ['scope', 'windowId'], '5h'),
+        ('wrong 5h duration', limit5 + ['window', 'durationMs'], 17999999),
+        ('wrong weekly duration', limit7 + ['window', 'durationMs'], 604799999),
+        ('wrong unit', limit5 + ['amount', 'unit'], 'tokens'),
+        ('unhealthy status', limit5 + ['status'], 'warning'),
+        ('depleted 5h', limit5 + ['amount', 'remaining'], 0),
+        ('depleted weekly', limit7 + ['amount', 'remaining'], 0),
+        ('contradictory remaining amount', limit7 + ['amount', 'remaining'], 100),
+        ('contradictory used fraction', limit7 + ['amount', 'usedFraction'], 0.9),
+        ('contradictory remaining fraction', limit7 + ['amount', 'remainingFraction'], 0.5),
+        ('negative used', limit5 + ['amount', 'used'], -1),
+        ('nonfinite remaining', limit5 + ['amount', 'remaining'], float('nan')),
+        ('boolean remaining', limit5 + ['amount', 'remaining'], True),
+    ]
+    for case, path, value in bad_fields:
+        native_fixture(lambda report, fetched, p=path, v=value: set_path(report, p, v))
+        glm_check(case)
+    for case, path in (
+        ('missing credential id', report_path + ['metadata', 'credentialId']),
+        ('missing weekly bound', report_path + ['limits', 1]),
+        ('missing 5h amount', limit5 + ['amount', 'remaining']),
+        ('missing 5h reset', limit5 + ['window', 'resetsAt']),
+        ('missing weekly reset', limit7 + ['window', 'resetsAt']),
+    ):
+        native_fixture(lambda report, fetched, p=path: remove_path(report, p))
+        glm_check(case, diagnostic='reset' if 'reset' in case else None)
+
+    def add_bound(report, fetched, bound):
+        report['reports'][0]['limits'].append(copy.deepcopy(bound))
+
+    native_fixture(lambda report, fetched: add_bound(report, fetched, report['reports'][0]['limits'][0]))
+    glm_check('duplicate 5h bound')
+    extra = copy.deepcopy(native['reports'][0]['limits'][0])
+    extra['id'] = 'zai:features:zread:1mo'
+    extra['window']['id'] = '1mo'
+    extra['scope']['windowId'] = '1mo'
+    native_fixture(lambda report, fetched: add_bound(report, fetched, extra))
+    glm_check('extra unsupported bound')
+
+    # Each measurement must be inside both windows, inclusive at the start.
+    for index, name in ((0, '5h'), (1, 'weekly')):
+        def boundary(report, fetched, offset, i=index):
+            window = report['reports'][0]['limits'][i]['window']
+            window['resetsAt'] = fetched + window['durationMs'] + offset
+        native_fixture(lambda report, fetched: boundary(report, fetched, 0))
+        glm_check(name + ' fetchedAt exactly at window start', accepted=True)
+        native_fixture(lambda report, fetched: boundary(report, fetched, 1))
+        glm_check(name + ' fetchedAt one millisecond before window start')
+        native_fixture(lambda report, fetched: set_path(
+            report, ['reports', 0, 'limits', index, 'window', 'resetsAt'], fetched))
+        glm_check(name + ' expired reset')
+
+    for mode in ('missing', 'unreadable', 'failed', 'malformed', 'duplicate-key', 'stale', 'future'):
+        native_fixture(mode=mode)
+        glm_check('native ' + mode)
+
+    # A healthy quota-axi Z.ai row is not a substitute for missing native data.
+    zai_row = '  zai,default,all_models,100,1,through_reset,established,weekly,later\n'
+    quota.write_text(toon.replace('quota[3]', 'quota[4]').replace('exhaustion', zai_row + 'exhaustion'))
+    native_fixture(mode='missing')
+    glm_check('healthy zai quota-axi but absent native report')
+    native_fixture()
+    glm_check('healthy native report with healthy zai quota-axi', accepted=True)
+    print('ok - direct review profiles, application intake, native GLM quota, catalog and refusal boundaries')
 PY

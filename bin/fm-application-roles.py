@@ -5,7 +5,8 @@ Usage: fm-application-roles.py < requirements.json
 Input: {"requirements":{"ROLE":{"agent":"omp","tiers":["sol"],"effort":"high",
         "effortSource":"application","reasoning":"powerful"}}}
 Callers specify acceptable same-class tiers, not a release or dispatch profile.
-Agents: omp (subscription GPT), agy (Gemini), claude (TeamClaude, optional
+Agents: omp (subscription GPT, or ["glm"] alone for powerful/high on Z.ai),
+agy (Gemini), claude (TeamClaude, optional
 "context":"[1m]"). reasoning: powerful or fast. effortSource: application or
 explicit. Optional top-level horizonSeconds is required for projected runway.
 Only exit 0 returns all roles and current decision evidence. Never replay it.
@@ -17,6 +18,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import time
 from datetime import datetime, timezone
 
 BIN = Path(__file__).resolve().parent
@@ -69,6 +71,9 @@ def requirements(spec):
         raise AdmissionError("supply distinct catalog tiers")
     if spec["reasoning"] not in ("fast", "powerful") or spec["effortSource"] not in ("explicit", "application"):
         raise AdmissionError("missing reasoning class or effort source")
+    if agent == "omp" and "glm" in tiers:
+        if tiers != ["glm"] or spec["reasoning"] != "powerful" or spec["effort"] != "high":
+            raise AdmissionError("OMP GLM requires a separate powerful role at high effort")
     # The program owns the class assignment for its allowed tiers. Backpass
     # additionally defines Luna as fast and other GPT tiers as powerful.
     if agent == "omp" and any((t == "luna") != (spec["reasoning"] == "fast") for t in tiers):
@@ -86,9 +91,12 @@ def discovery(spec, catalogs):
         data = run(BIN / "fm-model-index.sh", "catalog", catalog, "--active")
         catalogs[catalog] = read_json("jq", "-L", str(BIN), PARSE, data=data)
     for tier in spec["tiers"]:
+        glm = agent == "omp" and tier == "glm"
+        route = ("zai", "glm", "") if glm else (provider, family, tier)
         stable = [m for m in catalogs[catalog]
-                  if (m["prov"], m["family"], m["tier"]) == (provider, family, tier)
-                  and m["raw"].startswith((provider + "/" if provider else "") + family + "-")
+                  if (m["prov"], m["family"], m["tier"]) == route
+                  and (re.fullmatch(r"zai/glm-[0-9]+(?:\.[0-9]+)*", m["raw"]) if glm else
+                       m["raw"].startswith((provider + "/" if provider else "") + family + "-"))
                   and ":" not in m["raw"] and m["ctx"] in ("", spec.get("context", ""))
                   and (agent != "omp" or m["unadorned"])
                   and (not m["variant"] or agent == "agy" and m["variant"] in ("low", "medium", "high", "xhigh", "max"))]
@@ -172,8 +180,56 @@ def ambiguous(snapshot, candidates):
     return any(len(p) != 1 for p in priorities) or len(set.union(*priorities)) != len(priorities)
 
 
+def zai_capacity():
+    # The native report is generated now but may include a cached measurement.
+    # A fetch before either current window cannot establish present capacity.
+    started = time.time_ns() // 1_000_000
+    usage = read_json("omp", "usage", "--provider", "zai", "--no-extensions", "--json")
+    now = time.time_ns() // 1_000_000
+    generated, reports = usage["generatedAt"], usage["reports"]
+    if (type(generated) is not int or not started <= generated <= now
+            or usage["accountsWithoutUsage"] != [] or usage["disabledCredentials"] != []
+            or not isinstance(reports, list) or len(reports) != 1):
+        raise AdmissionError("OMP Z.ai requires one current account report")
+    report = reports[0]
+    fetched = report["fetchedAt"]
+    credential = report["metadata"]["credentialId"]
+    if (report["provider"] != "zai" or type(credential) is not int or credential <= 0
+            or type(fetched) is not int or fetched > generated):
+        raise AdmissionError("invalid OMP Z.ai account or measurement")
+
+    windows = {"5h": 18_000_000, "1w": 604_800_000}
+    bounds = []
+    for limit in report["limits"]:
+        window, scope, amount = limit["window"], limit["scope"], limit["amount"]
+        key = window["id"]
+        duration = windows.pop(key, None)
+        if (duration is None or limit["id"] != "zai:credits:" + key
+                or scope["provider"] != "zai" or scope["shared"] is not True or scope["windowId"] != key
+                or window["durationMs"] != duration or amount["unit"] != "credits"):
+            raise AdmissionError("unsupported or duplicate OMP Z.ai credit window")
+        reset = window.get("resetsAt")
+        if type(reset) is not int or not reset - duration <= fetched <= now < reset:
+            raise AdmissionError(f"OMP Z.ai {key} reset time missing or measurement outside the current window")
+        total, used, remaining = amount["limit"], amount["used"], amount["remaining"]
+        used_share, left_share = amount["usedFraction"], amount["remainingFraction"]
+        # OMP exposes whole credits rounded down separately from fractions.
+        if (limit["status"] != "ok" or not all(map(number, (total, used, remaining, used_share, left_share)))
+                or not 0 <= used < total or not 0 < remaining <= total - used <= remaining + 1
+                or not 0 < left_share <= 1 or not 0 <= used_share < 1
+                or not math.isclose(used_share, used / total) or not math.isclose(left_share, 1 - used_share)):
+            raise AdmissionError(f"OMP Z.ai {key} credits exhausted or inconsistent")
+        bounds.append({"window": key, "remaining": remaining, "resetsAt": reset})
+    if windows:
+        raise AdmissionError("incomplete OMP Z.ai credit windows")
+    return {"provider": "zai", "fetchedAt": fetched, "bounds": bounds,
+            "spendPriority": None, "runway": "unknown"}
+
+
 def check_quota(agent, model, snapshots, horizon):
     if agent == "omp":
+        if model.startswith("zai/"):
+            return zai_capacity()
         pool = read_json(BIN / "fm-dispatch-capacity.sh", "--harness", agent, "--model", model, "--json")
         if pool["status"] != "usable":
             raise AdmissionError("OMP subscription pool exhausted or unmeasured")
