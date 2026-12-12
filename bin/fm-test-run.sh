@@ -149,10 +149,13 @@
 # Local broad-sweep refusal:
 #   Exact-head CI is the regression evidence for broad suite sweeps. Outside CI
 #   (neither GITHUB_ACTIONS=true nor CI=true), executing any sweep selection
-#   mode (--all, --changed, --family, --lane, --proven-isolated) refuses before
-#   acquiring passes or running scripts unless FM_TEST_ALLOW_LOCAL_SWEEP=1 is
-#   explicitly set. Inspection modes (--list, --list-scheduled, --list-lanes,
-#   --check-coverage) and explicit targeted script paths stay available locally.
+#   mode (--all, --changed, --family, --lane, --proven-isolated) or an explicit
+#   list of more than 8 scripts refuses before acquiring passes or running
+#   scripts. Interactive non-worker runs may override with
+#   FM_TEST_ALLOW_LOCAL_SWEEP=1; spawned task workers (FM_TASK_ID set) cannot
+#   self-grant local sweeps. Inspection modes (--list, --list-scheduled,
+#   --list-lanes, --check-coverage) and targeted touched script paths stay
+#   available locally.
 #
 # Exit status is non-zero if any selected script exits non-zero, a configured
 # --fail-on-gate-skip token appears, the measured duration exceeds
@@ -497,10 +500,29 @@ refuse_primary_checkout_for_task() {
 refuse_local_sweep() {
   [ "${GITHUB_ACTIONS:-}" != true ] || return 0
   [ "${CI:-}" != true ] || return 0
-  [ "${FM_TEST_ALLOW_LOCAL_SWEEP:-0}" != 1 ] || return 0
+  local worker_id=${FM_TASK_ID:-}
+  local override_hint=" (explicit override: FM_TEST_ALLOW_LOCAL_SWEEP=1)"
+  local script_count=0 _s
+  for _s in ${SCRIPTS[@]+"${SCRIPTS[@]}"}; do
+    script_count=$((script_count + 1))
+  done
+  if [ -n "$worker_id" ]; then
+    if [ "${FM_TEST_ALLOW_LOCAL_SWEEP:-0}" = 1 ]; then
+      die "refused: local broad test sweep override (FM_TEST_ALLOW_LOCAL_SWEEP=1) is disabled for task worker FM_TASK_ID=$worker_id outside CI; run only targeted touched scripts without the override or push for exact-head CI"
+    fi
+    override_hint=" (task worker FM_TASK_ID=$worker_id cannot override locally)"
+  elif [ "${FM_TEST_ALLOW_LOCAL_SWEEP:-0}" = 1 ]; then
+    return 0
+  fi
   case "${MODE:-}" in
     all|changed|family|lane|proven-isolated)
-      die "refused: local broad test sweep (--$MODE, ${#SCRIPTS[@]} script(s)) is disabled outside CI because exact-head CI is the regression evidence; run only targeted scripts (bash bin/fm-test-run.sh tests/<subject>.test.sh), inspect with --list --$MODE, or push for CI (explicit override: FM_TEST_ALLOW_LOCAL_SWEEP=1)"
+      die "refused: local broad test sweep (--$MODE, $script_count script(s)) is disabled outside CI because exact-head CI is the regression evidence; run only targeted scripts (bash bin/fm-test-run.sh tests/<subject>.test.sh), inspect with --list --$MODE, or push for CI$override_hint"
+      ;;
+    scripts)
+      local explicit_count=${EXPLICIT_SCRIPT_COUNT:-$script_count}
+      if [ "$explicit_count" -gt 8 ]; then
+        die "refused: local broad test sweep ($explicit_count explicit script(s)) is disabled outside CI because exact-head CI is the regression evidence; run only targeted touched scripts (<=8 per invocation) or push for CI$override_hint"
+      fi
       ;;
   esac
 }
@@ -3439,8 +3461,12 @@ case "${MODE:-}" in
     # Normalize and re-add through add_script for consistent paths.
     raw=("${SCRIPTS[@]+"${SCRIPTS[@]}"}")
     SCRIPTS=()
+    EXPLICIT_SCRIPT_COUNT=0
     for s in "${raw[@]}"; do
       add_script "$s"
+    done
+    for _s in ${SCRIPTS[@]+"${SCRIPTS[@]}"}; do
+      EXPLICIT_SCRIPT_COUNT=$((EXPLICIT_SCRIPT_COUNT + 1))
     done
     SELECTION_DESC="scripts"
     ;;
@@ -3472,6 +3498,8 @@ if [ "$LIST_ONLY" -eq 1 ] || [ "$LIST_SCHEDULED" -eq 1 ]; then
   fi
   exit 0
 fi
+
+refuse_local_sweep
 
 # An empty selection is a clean result, not a no-op that falls through. Exiting
 # here also keeps every array expansion below off the empty-array path: under
@@ -3576,8 +3604,6 @@ if [ "$JOBS" -gt 1 ] && [ "$AUTO_CONCURRENCY" -eq 0 ]; then
     fi
   done
 fi
-
-refuse_local_sweep
 
 CPU_PASS_ACTIVE=1
 CPU_PASS_LOG_FD=8

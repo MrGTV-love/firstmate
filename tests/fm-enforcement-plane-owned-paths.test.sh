@@ -1322,6 +1322,53 @@ YAML
   pass "C12 multiline & root-level pr-policy-gate.yml scripts blocked out-of-contract and allowed in-contract while non-gate app.py passes"
 }
 
+test_C13_protected_files_single_omission_controls() {
+  local case_dir="$TMP_ROOT/c13" target om rc out mut_ep
+  mkdir -p "$case_dir"
+  IFS='|' read -r home proj wt store fakebin <<< "$(ep_setup_spawn_env "$case_dir" t-c13 firstmate)"
+  ep_write_contract "$home/data/t-c13/contract.md" '- Scope: `README.md`.'
+  fm_write_meta "$home/state/t-c13.meta" "window=fm-t-c13" "worktree=$wt" "project=$proj" "kind=ship"
+  ep_pin_meta "$home/state/t-c13.meta" "$home/data/t-c13/contract.md"
+
+  local -a targets=(
+    bin/fm_dod_store.py
+    bin/fm_review_policy.py
+    bin/fm_review_staging.py
+    skills/define-done-and-grading/scripts/check_contract.py
+  )
+  for target in "${targets[@]}"; do
+    rc=0
+    out=$(python3 "$EP_BIN" check-scope --repo "$proj" --worktree "$wt" --meta "$home/state/t-c13.meta" \
+      --data-dir "$home/data" --task-id t-c13 --target "$target" 2>&1) || rc=$?
+    [ "$rc" -ne 0 ] || fail "C13 live enforcement-plane must block unprotected $target"
+    assert_contains "$out" "enforcement-plane refused" "C13 missing refusal for $target: $out"
+  done
+
+  # RC-D3-F4e-protected-paths: single-omission sensitivity controls prove each of the 4 entries is active.
+  for om in "${targets[@]}"; do
+    mut_ep="$case_dir/ep-omit-$(echo "$om" | tr '/.' '__').py"
+    python3 - "$EP_BIN" "$mut_ep" "$om" <<'PY' || fail "C13 mutation failed for $om"
+import sys
+src = open(sys.argv[1], encoding="utf-8").read()
+needle = f'    "{sys.argv[3]}",\n'
+assert needle in src, f"missing protected path entry {needle!r}"
+open(sys.argv[2], "w", encoding="utf-8").write(src.replace(needle, "", 1))
+PY
+    rc=0
+    python3 "$mut_ep" check-scope --repo "$proj" --worktree "$wt" --meta "$home/state/t-c13.meta" \
+      --data-dir "$home/data" --task-id t-c13 --target "$om" >/dev/null 2>&1 || rc=$?
+    [ "$rc" -eq 0 ] || fail "C13 single-omission control for $om did not flip check-scope to pass"
+    for target in "${targets[@]}"; do
+      [ "$target" = "$om" ] && continue
+      rc=0
+      python3 "$mut_ep" check-scope --repo "$proj" --worktree "$wt" --meta "$home/state/t-c13.meta" \
+        --data-dir "$home/data" --task-id t-c13 --target "$target" >/dev/null 2>&1 || rc=$?
+      [ "$rc" -ne 0 ] || fail "C13 omitting $om unexpectedly allowed $target"
+    done
+  done
+  pass "C13 FM_PROTECTED_FILES single-omission controls prove all 4 D2/D3 module paths enforced"
+}
+
 pr_merge_test_cases=(
   test_C01_vernant_provision_block
   test_C02_firstmate_complete_inventory_and_parent_dir_block
@@ -1335,5 +1382,6 @@ pr_merge_test_cases=(
   test_C10_pr_merge_forges_diverged_taskless_repair_lane_and_overrides
   test_C11_moving_inputs_python315_and_new_forms
   test_C12_root_policy_gate_scripts_and_non_gate_counterpart
+  test_C13_protected_files_single_omission_controls
 )
 pr_merge_run "$@"

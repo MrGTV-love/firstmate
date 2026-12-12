@@ -77,10 +77,14 @@ FM_PROTECTED_FILES = frozenset({
     "bin/fm-pr-lib.sh",
     "bin/fm-review-record.py",
     "bin/fm-review-runner.py",
+    "bin/fm_dod_store.py",
+    "bin/fm_review_policy.py",
+    "bin/fm_review_staging.py",
     "bin/fm-review-diff.sh",
     "bin/fm-premise-redesign-check.py",
     "bin/fm-evidence-receipt.py",
     "bin/fm-merge-authority-lib.sh",
+    "skills/define-done-and-grading/scripts/check_contract.py",
     "ci/pr-gate.py",
     "docs/cold-verifier-constitution.md",
     "docs/guards/registry.json",
@@ -107,12 +111,15 @@ STATIC_ENCLOSING_DIRS = frozenset({
     "docs",
     "docs/guards",
     "docs/defaults",
+    "skills",
+    "skills/define-done-and-grading",
+    "skills/define-done-and-grading/scripts",
     ".agents",
     ".agents/skills",
     ".agents/skills/agent-skill-trigger-index",
 })
 
-EXCLUSION_TOP_DIRS = frozenset({"bin", "ci", "docs", "scripts", ".github", ".agents"})
+EXCLUSION_TOP_DIRS = frozenset({"bin", "ci", "docs", "scripts", "skills", ".github", ".agents"})
 
 ALLOWED_SCOPE_CONNECTORS = frozenset({
     "and", "or", "only", "limited", "to", "files", "paths", "in", "under",

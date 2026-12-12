@@ -54,6 +54,15 @@ CLASS_PRECEDENCE = {
 
 MAX_LINUX_SHARDS = 8
 MAX_MACOS_SHARDS = 8
+# Cap pull_request macOS shards at 4 (4 fixed + 8 Linux + 4 macOS = 16 <= 16 PR
+# jobs; small/medium PRs still pack 1-2 shards via MACOS_TARGET_WORKER_S=180.0).
+# Combined with the fixed contracts-macos job, one heavy PR can occupy all
+# 5 of 5 public macOS runner slots while contracts-macos runs (freeing 1 slot
+# once contracts-macos finishes), trading 5-of-5 peak single-PR occupancy against
+# deterministic 30m timeouts (~1984s -> ~992s est_s/shard on 44-45 units; wall
+# time stays bounded by the heaviest indivisible unit such as 600s
+# fm-captain-hold-cleanup until measured live on #729). merge_group keeps 8.
+PR_MAX_MACOS_SHARDS = 4
 LINUX_TARGET_WORKER_S = 420.0
 # weight-hints.tsv stores Linux durations; macOS Bash 3.2 runners execute ~2.3x slower.
 MACOS_TARGET_WORKER_S = 180.0
@@ -814,8 +823,9 @@ def build_plan(
     )
     if flags["has_shell_or_py"]:
         macos_units = [u for u in changed_units if u.get("portable_macos", True)]
+        macos_cap = MAX_MACOS_SHARDS if merge_group else PR_MAX_MACOS_SHARDS
         macos_shards = lpt_pack_shards(
-            macos_units, MAX_MACOS_SHARDS, MACOS_TARGET_WORKER_S
+            macos_units, macos_cap, MACOS_TARGET_WORKER_S
         )
     else:
         macos_shards = []

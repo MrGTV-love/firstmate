@@ -600,7 +600,10 @@ For spawn-capable adapters, the runtime session-provider backend controls where 
 | `orca` | Experimental; no dedicated real-backend CI lane | [`docs/orca-backend.md`](orca-backend.md) |
 | `cmux` | Experimental; no dedicated real-backend CI lane | [`docs/cmux-backend.md`](cmux-backend.md) |
 
-Treehouse remains the worktree provider for tmux, herdr, zellij, and cmux, since herdr, zellij, and cmux are session providers only; Orca provides both the task worktree and terminal endpoint.
+Treehouse remains the default worktree provider for tmux, herdr, zellij, and cmux, since herdr, zellij, and cmux are session providers only; Orca provides both the task worktree and terminal endpoint.
+Local `config/workspace-provider` (or `FM_WORKSPACE_PROVIDER`) selects between `treehouse` (default) and `custody-cow`.
+Under `custody-cow`, each fresh spawn creates an isolated per-attempt Git worktree under `config/workspace-custody-root` (default `$FM_HOME/workspace-custody`) backed by a bare Git object cache, copy-on-write or read-only hardlinked `.venv` seeds, lock-free parallel slot acquisition (still honoring machine-wide `config/project-capacity`), and globally unique `PORT_BASE`, `PGDATABASE`, per-slot `TMPDIR` (`<slot>/.fm-slot-tmp`), and `FM_CUSTODY_TOKEN`.
+Toggling `config/workspace-provider` back to `treehouse` switches new spawns immediately while relaunch, teardown, idle reap, and copy sweep continue managing existing `custody-cow` tasks cleanly.
 For projects with a governed existing-slot provisioner, spawn and scout promotion attest that assigned copy before admission; [`fm-spawn.sh --help`](../bin/fm-spawn.sh) owns explicit scope, branch identity, reuse, and retained-refusal behavior, and [`fm-promote.sh`](../bin/fm-promote.sh) owns the promotion flags.
 
 Every admitted Herdr runtime requires a `python3` on its runtime PATH that runs as Python 3 to read process environments and prove runtime ownership, including local homes and remote hosts on every supported platform.
@@ -1370,25 +1373,32 @@ A reopen used only to retain an unanswered captain question preserves the finish
 
 ## Application model roles
 
-Some firstmate work hands model choices to a program that runs its own model stages, such as a Backpass analysis, consolidation, or proposal pass.
-Those roles use the same intake boundary as a worker profile: [`dispatch-profile-intake`](../.agents/skills/dispatch-profile-intake/SKILL.md) owns the decision procedure, and [`model-and-effort.md`](../.agents/skills/harness-adapters/references/common/model-and-effort.md) owns discovery, effort precedence, and its accepted-set rule.
-No second selector, dispatch rule, typed brief, shadow-picker choice, or manufactured task identity supplies them.
-They have no configuration file of their own: each request resolves them again, so a program's own configuration default or a previously cached result never becomes the selection.
-The [fleet model index](#fleet-model-index-configmodel-indexjson) and [`config/crew-dispatch.json`](#crew-dispatch-profiles-configcrew-dispatchjson) keep their worker meanings, so a home with neither file resolves these roles through ordinary intake; their absence is discovery, not a policy vote.
+Run the program's normal command, such as `backpass analyze`, without a separate intake step, a hand-picked model list, or a saved approval.
+The program automatically resolves every pending role for this invocation before the first model effect, including a login probe, retry, or batch submission.
+If resolution fails, no model stage starts.
+Correct the reported requirement, installation, catalog, or quota problem and rerun the original command for a fresh decision; there is no override.
+Model-free commands and completed batches with nothing pending need no resolution.
 
-**One complete selection per role.** Firstmate classifies each model-calling role from the work itself and resolves a complete agent, provider-qualified model, and effective effort for it before that role's first model call.
-Pass every value the program's own default could otherwise decide, because an omitted argument is not a selection.
-A role the program reuses keeps the selection its stage inherits instead of acquiring a second one, and an earlier stage that produced no model call removes no requirement on a later one.
+**Launch contract.** The caller derives each role's requirements from the work: agent, permitted tiers, reasoning class, effort and its source, and any required context.
+[`model-and-effort.md`](../.agents/skills/harness-adapters/references/common/model-and-effort.md) owns effort precedence and the program's accepted-set rule.
+The caller sends all pending requirements together to `bin/fm-application-roles.py` synchronously; its `--help` describes the JSON protocol.
+The shared resolver selects the models, not the operator or the caller.
+An explicit model or a fixed panel can constrain the result, but the caller must require exact agreement with the freshly resolved roles, releases, and efforts before using them.
+Only those resolved selections may run.
+Neither [worker dispatch profiles](#crew-dispatch-profiles-configcrew-dispatchjson) nor independent-review settings supply application roles, and no [fleet model index](#fleet-model-index-configmodel-indexjson) configuration is required.
+The check runs in the caller, not in the shell: integrate a new program before using it for model work.
 
-**Backpass handoff.** Backpass reads its two production selections from its own command line: `--analysis-agent`, `--analysis-model`, and `--analysis-effort` for the per-transcript analysis pass, and `--synthesis-agent`, `--synthesis-model`, and `--synthesis-effort` for the proposal pass.
-Its consolidation pass between them runs on the analysis selection, so a full pass, or a proposal that reuses cached analysis, still needs the analysis selection complete before consolidation starts.
-`backpass analyze` reaches analysis only, `backpass propose` folds existing evidence and then consolidates and synthesizes, and `backpass` with no command runs the whole pass; Backpass's own `--help` owns the remaining commands, flags, and its project configuration precedence.
-Resolve the actual executable before reading that help or launching a pass.
-When this home has `data/tools/backpass/node_modules/.bin/backpass`, use that home-local file rather than a shared or global installation of the same name, and check that the resolved file exists and is executable instead of assuming an installation or a supported version.
-That local adoption belongs to this home and leaves the shared installation unchanged.
-Classify each role independently from the work and the applicable policy, so the two roles can legitimately land in the same class and neither inherits the other's classification or model.
-Resolve the requested effort through [`model-and-effort.md`](../.agents/skills/harness-adapters/references/common/model-and-effort.md) against Backpass's current accepted set, established by its own help or validation, rather than copying that capability list into fleet policy.
-An independent review keeps its own configured review runtime and never supplies a production role, and a selected Claude role still needs native TeamClaude, so an eligible permitted route takes precedence instead of selecting an unimplemented one and waiting.
+**Backpass.** Use the Firstmate caller `bin/fm-backpass.mjs` with the adopted core, not the package binary that skips this integration.
+In the bound repository, the caller supplies the current eligible Sol release on the OMP `openai-codex` subscription with high effort by default.
+The bound repository requires that current Sol release even when a model is specified.
+In user scope or outside the bound repository, Firstmate supplies no defaults.
+Backpass applies its CLI and configuration precedence before resolution; the resulting constraints must pass the same check in every scope.
+Only the OMP subscription route is supported by this caller.
+Resolve the actual executable before consulting Backpass's `--help` for flags and configuration precedence.
+
+`backpass analyze` needs only analysis.
+`backpass propose`, `backpass run`, and `backpass` with no command require both analysis and synthesis to resolve independently before any stage starts.
+Consolidation reuses analysis, so even a proposal based on cached analysis needs a current analysis selection.
 
 **Route and account.** A selection is usable only on the route and account it names: a GPT production call runs through omp's `openai-codex` provider, which needs no billing exception, while an `openai/*` or `openrouter/*` selector is API-billed and is never selected for one ([OMP fallback approvals](#omp-fallback-approvals-configomp-approved-fallback-chains) owns that route contract).
 A fallback chain, an ambient default, or a credentialed title or helper role that a program's invocation would otherwise inherit is not part of the selection.
@@ -1396,20 +1406,17 @@ That invocation clears it for the call through existing invocation-scoped config
 Where permitted-only execution cannot be established that way, the route is ineligible for the role: name the missing capability and stop the affected call instead of running it on a route no selection authorized.
 Established pooled headroom comes from `bin/fm-dispatch-capacity.sh --harness omp --model <id> --json`, not from quota-axi's single Codex account, and its accounts, statuses, and reason are the capacity evidence a selection records.
 
-**Discovery and currentness.** Read the catalog through the single catalog owner, which is the same read the index and spawn checks perform, so intake and validation see one normalized surface:
+**Discovery and quota.** For each invocation the resolver reads active catalogs through `bin/fm-model-index.sh` and takes one fresh default `quota-axi` snapshot.
+It identifies the newest stable release in each permitted provider family and tier, without switching reasoning class or choosing an older release to satisfy effort.
+Ambiguous identity, unavailable required evidence, or unsupported effort stops resolution.
+OMP and native TeamClaude (`tc run`) use their respective pool capacity rather than a single account's quota.
+Gemini uses the matching `agy` account's Gemini windows, not its Claude/GPT window, and must satisfy every applicable account and model bound.
+One additional JSON lookup may clarify ambiguous quota evidence, never overturn known exhaustion.
+Among eligible same-class alternatives with sufficient runway, the resolver uses comparable model-specific `spendPriority` and refuses unresolved ties or incomparable choices.
+This is admission, not a quota reservation; retain the program's own mid-run stops.
 
-```sh
-bin/fm-model-index.sh catalog omp
-FM_MODEL_CATALOG_DIR=/path/to/exports bin/fm-model-index.sh catalog omp
-```
-
-The read prints the harness's normalized `{"models":[{"id":"..."}]}` catalog, needs no index, and exits 2 with a notice when the catalog cannot be read or holds no model, so unavailable or empty evidence never reads as a supported model.
-Select from the ids that catalog lists for the named provider and the classified reasoning class, and let the catalog decide which id is current: a newer eligible model of the same class takes the role with no configuration edit, and a candidate is superseded only when a newer model of the same class exists.
-`bin/fm-model-freshness.sh check <harness> <model>` owns that same-family comparison and marks a newer model of another tier, which never rejects or downgrades a class-correct candidate.
-An index notice, a silent freshness check, an unverified alias, a catalog id no call has served, and a catalog this environment cannot read each establish no currentness and no successful launch.
-
-**Provenance.** Keep the record with the run's own evidence so the selection can be re-derived: each role's agent and model, the requested effort with its winning source, the transformation and the value actually passed, the discovery command with its time and environment, and the catalog or freshness output that decided it.
-That record is per-run evidence, not a new configuration file, dispatch rule, role table, or home state.
+**Provenance.** Keep the returned decision with the run: each role's agent and model, requested and effective effort and source, catalog and capacity evidence, and the disposition of every candidate, including rejected alternatives and remaining uncertainty.
+The record explains the selection; it cannot authorize another invocation.
 
 ## Correlated reply child state (config/reply-child-state)
 
@@ -5434,6 +5441,8 @@ FM_TOOL_UPDATE_INTERVAL=900   # seconds between watched-tool probe sweeps; 0 pro
 FM_TOOL_UPDATE_PROBE_SECS=   # optional positive whole-second probe inactivity interval, default 5s
 FM_TOOL_UPDATE_NOW=     # test override for the watched-tool cadence clock
 FM_COPY_SWEEP_TREEHOUSE_ROOT=   # Treehouse root the nested-copy sweep reads pool state from; unset means ~/.treehouse (see "Nested task copy sweep")
+FM_WORKSPACE_PROVIDER=          # optional worktree provider override for tmux/herdr/zellij/cmux (`treehouse` default or `custody-cow`); overrides regular `config/workspace-provider` and fails closed on symlinks or unknown names
+FM_WORKSPACE_CUSTODY_ROOT=      # optional absolute storage root for `custody-cow` bare caches, seeds, leases, and slots; overrides regular `config/workspace-custody-root`, defaults to `$FM_HOME/workspace-custody`, and fails closed on relative or symlinked paths
 FM_COPY_SWEEP_PLAN_TIMEOUT=120   # seconds the nested-copy sweep waits for Vernant's closeout plan of a locked copy before it holds the copy; a non-positive or non-numeric value becomes 120 (see "Nested task copy sweep")
 FM_COPY_SWEEP_DRIVER_RELEASE_LIMIT=5   # maximum locked release slots per apply run; see the script header ("Nested task copy sweep")
 FM_PROCEVENT_MAX_OUTPUT_BYTES=1048576   # bound on one captured process-to-event result
@@ -5597,3 +5606,12 @@ A live lock, a missing `lsof`, any failed check, or any other fetch failure keep
 Every wait, retry, and removal is printed to stderr, and a successful recovery also prints one `recovered:` summary line to stdout so a session-start refresh - which discards fleet-sync stderr and relays only stdout - still surfaces it.
 
 The shared staleness proof lives in `bin/fm-lock-lib.sh`, which both `fm-teardown.sh` and `fm-fleet-sync.sh` use.
+
+## Workspace custody provider (`custody-cow`)
+
+Resolution order for the workspace provider is `FM_WORKSPACE_PROVIDER`, then regular non-symlink `config/workspace-provider`, then `treehouse`.
+Resolution order for the custody storage root is `FM_WORKSPACE_CUSTODY_ROOT`, then regular non-symlink `config/workspace-custody-root`, then `$FM_HOME/workspace-custody`.
+Both settings fail closed when configured with symlinks, unreadable files, unrecognized provider names, or relative custody root paths.
+Instant idle-session and merge-prune reclamation (`grace=0`) applies only to `custody-cow` tasks that pass every supervision gate (`done` status, dead worker PID/PGID/token/open-file lineage and dead backend endpoint, zero open holds or decisions, zero pending inbox steers) AND pass live authenticated forge merge checks against the base repository, task branch, head repository, and provider-immutable merge-time commit boundary (`GitHub` GraphQL `MergedEvent`-bounded timeline, `GitLab` locked `/versions`, or `Forgejo` DAG-immutable `merged_commit_id` ancestors).
+Forgejo non-ancestor squash or rebase merges fail closed with `forgejo_merge_boundary_unavailable` rather than trusting mutable PR branch listings until manually reconciled or landed on the target branch.
+All custody copy deletions stage atomically under a write-ahead log (`state="reclaiming"` -> `stage_dir/payload` -> read-only path-mapped snapshot verification -> `state="reclaimed"`), holding non-ancestor commits in external `refs/fm/custody/<task-id>/*` and creating verified quarantine bundles on `--force --drop-file`.

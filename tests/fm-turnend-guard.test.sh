@@ -242,17 +242,10 @@ outcome_series() {
 
 # Telemetry only: for every need, on the default path and through the Claude
 # path's three charged blocks and budget-exhausted warn, the guard's exit code,
-# stdout and stderr match (a) the same stops with a broken event writer, which
-# no telemetry argument can reach, and (b) while this branch still diverges from
-# main, the guard as it was at the merge-base.
+# stdout and stderr match the same stops with a broken event writer, which no
+# telemetry argument can reach.
 test_hook_event_rule_leaves_decision_and_refusal_unchanged() {
-  local need mode last dir base ref want got compared=0
-  base=''
-  for ref in origin/main refs/remotes/origin/main main refs/heads/main; do
-    git -C "$ROOT" rev-parse --verify -q "$ref^{commit}" >/dev/null || continue
-    base=$(git -C "$ROOT" merge-base HEAD "$ref" 2>/dev/null) && break
-  done
-  [ "$base" != "$(git -C "$ROOT" rev-parse HEAD)" ] || base=''
+  local need mode last dir want got
   for need in $TURNEND_NEED_RULES; do
     for mode in default claude; do
       last=1
@@ -265,18 +258,9 @@ test_hook_event_rule_leaves_decision_and_refusal_unchanged() {
       got=$(outcome_series "$dir.broken" "${mode#default}" "$last")
       [ "$got" = "$want" ] \
         || fail "$need/$mode: the guard's output depends on its event writer"$'\n'"with writer: $want"$'\n'"broken writer: $got"
-      if [ -n "$base" ]; then
-        dir=$(make_primary_dir "$TMP_ROOT/hook-identical-$need-$mode-base")
-        need_fixture "$dir" "$need"
-        git -C "$ROOT" show "$base:bin/fm-turnend-guard.sh" > "$dir/bin/fm-turnend-guard.sh"
-        got=$(outcome_series "$dir" "${mode#default}" "$last")
-        [ "$got" = "$want" ] \
-          || fail "$need/$mode: the guard's output differs from the merge-base guard"$'\n'"head: $want"$'\n'"base: $got"
-        compared=$((compared + 1))
-      fi
     done
   done
-  pass "fm-turnend-guard: the event rule leaves exit code, stdout and stderr unchanged ($compared merge-base comparisons)"
+  pass "fm-turnend-guard: the event rule leaves exit code, stdout and stderr unchanged when the event writer fails"
 }
 
 test_repair_line_names_the_exact_arm_commands() {

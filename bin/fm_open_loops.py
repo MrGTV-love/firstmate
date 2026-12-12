@@ -1537,7 +1537,7 @@ class Collector:
             if not target.is_symlink():
                 previous = json.loads(target.read_text())
             if not (isinstance(previous, dict) and previous.get("schema") == "fm-open-loops.v1"
-                    and isinstance(previous.get("rows"), list) and isinstance(previous.get("generated_epoch"), int)):
+                    and isinstance(previous.get("rows"), list) and isinstance(previous.get("generated_epoch"), int) and not isinstance(previous.get("generated_epoch"), bool)):
                 previous = None
         except (OSError, ValueError):
             previous = None

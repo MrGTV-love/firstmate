@@ -475,10 +475,15 @@ RUBY
 test_pr_scope_job_predicates_and_ci_gate() {
   ruby -ryaml -rjson -ropen3 - "$CI_WORKFLOW" <<'RUBY' || fail "split PR/main CI predicates and CI gate"
 doc = YAML.load_file(ARGV[0])
+raise "ci.yml must be a YAML mapping" unless doc.is_a?(Hash)
 jobs = doc.fetch("jobs")
-pr_trigger = doc.fetch(true).fetch("pull_request")
-pr_types = pr_trigger.fetch("types", %w[opened synchronize reopened])
-raise "pull_request must not run on label edits, got types #{pr_types.inspect}" if pr_types.include?("labeled")
+triggers = doc.key?("on") ? doc["on"] : doc[true]
+if triggers == "pull_request" || (triggers.is_a?(Array) && triggers.include?("pull_request")) || (triggers.is_a?(Hash) && triggers.key?("pull_request"))
+  raise "ci.yml must retire pull_request trigger after Stage-2 PR Gate cutover"
+end
+unless triggers.is_a?(Hash) && triggers["push"].is_a?(Hash) && Array(triggers["push"]["branches"]).include?("main") && triggers.key?("workflow_dispatch")
+  raise "ci.yml must retain push: main and workflow_dispatch for rolling main (F9)"
+end
 # pr-plan publishes run_full, run_macos, full_matrix (for full runs), and one
 # plan per shard lane job (for narrow PRs).
 lane_keys = {
