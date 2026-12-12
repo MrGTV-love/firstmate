@@ -978,6 +978,17 @@ else
   "$SCRIPT_DIR/fm-supervision-instructions.sh" "${SUPERVISION_ARGS[@]}"
 fi
 
+section "TASK ACCEPTANCE"
+printf '%s\n' 'Only immediate read-only conversation without a deliverable, delegation or continuation skips intake. Otherwise invoke define-done-and-grading and confirm the adopted ID, outcome and evidence before work. Never resume from a summary.'
+if [ -e "${FM_DOD_REGISTRY:-$DATA/dod/dod-registry.jsonl}" ] || [ -n "${FM_DOD_SESSION:-}" ]; then
+  if dod_pointer=$(FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" FM_DATA_OVERRIDE="$DATA" \
+    python3 "$SCRIPT_DIR/fm-dod-registry.py" resume --session "${FM_DOD_SESSION:-primary}" --pointer 2>&1); then
+    printf '%s\n' "$dod_pointer"
+  else
+    printf 'Do not continue interactive work without a verified adoption: %s\n' "$dod_pointer"
+  fi
+fi
+
 # --- 5. read-once contract -------------------------------------------------
 # Ahead of the two digests it governs, not after them: a truncated tail is
 # exactly what drops a closing reminder, and this contract is what stops the

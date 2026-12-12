@@ -26,6 +26,11 @@ write_valid_contract() {  # <path> [exit-line] [extra-line]
   cat > "$dest" <<EOF
 # Acceptance Contract
 
+## Request
+Write a greeting to sample.txt.
+## Context
+Use lowercase ASCII. The amount of work is unknown.
+
 ## Definition Of Done
 
 ### User Outcome Achieved
@@ -53,6 +58,7 @@ Every mandatory criterion must pass; supporting criteria never offset a mandator
 ## Contract Review
 
 - Revision: r1
+- Intake: ${4:-review - requested independent review}
 - Reviewer: openai-codex/gpt-6.1-terra
 - Exit and basis: ${exit_line}
 - Budget: 1 round
@@ -78,6 +84,8 @@ cfg = json.loads((case / "stub.json").read_text(encoding="utf-8"))
 count_file = case / "claude.calls"
 calls = int(count_file.read_text().strip()) if count_file.exists() else 0
 count_file.write_text(str(calls + 1))
+if (case / "release").is_fifo():
+    (case / "release").read_bytes()
 
 verdict = cfg["verdict"]
 target = cfg["target"]
@@ -146,6 +154,76 @@ raise SystemExit(rc)
 PY
 }
 
+pr_first() (
+  local case_dir=$1 order=$2 head=$3 base=$4 lab run_dir
+  lab="$case_dir/$order"
+  mkdir -p "$lab/home/state" "$lab/home/data/sample-task"
+  cp -R "$case_dir/home/config" "$lab/home/"
+  export HOME="$lab/home" FM_HOME="$lab/home" PATH="$lab/fakebin:$case_dir/fakebin:$PATH"
+  write_stub_claude "$lab" PASS "$head"
+  cp "$case_dir/good.md" "$lab/home/data/sample-task/contract.md"
+  sed "s|$case_dir/home/data/|$lab/home/data/|g" "$case_dir/home/data/sample-task/brief.md" >"$lab/home/data/sample-task/brief.md"
+  sed -e "s|$case_dir/home/data/|$lab/home/data/|g" -e 's/DOD-SAMPLE-r2/first-r1/' \
+    "$case_dir/home/state/sample-task.meta" >"$lab/home/state/sample-task.meta"
+  python3 "$REPO/bin/fm-dod-registry.py" register --task-id sample-task --stage implementation --repo sample \
+    --contract "$lab/home/data/sample-task/contract.md" --repo-root "$case_dir/repo" \
+    --dod-id first-r1 --approved-by fixture >"$lab/register" || exit 1
+  local -a grade=(python3 "$REPO/bin/fm-review-runner.py" --dod first-r1 --target "$head" \
+    --base "$base" --repo "$case_dir/repo" --author-families openai)
+  [ "$order" != concurrent ] || mkfifo "$lab/release"
+  python3 "$REPO/bin/fm-pr-auto-review.py" step sample-task || exit 1
+  run_dir=$(find "$lab/home/state/.pr-auto-review" -name '*.run' -type d -print -quit)
+  if [ -z "$run_dir" ]; then
+    python3 "$REPO/bin/fm-pr-auto-review.py" events sample-task
+    exit 1
+  fi
+  if [ "$order" = concurrent ]; then
+    "${grade[@]}" >"$lab/grade" 2>"$lab/err" &
+    local grader=$!
+    # Only release once the reviewer is reading. A failed peer ends the wait.
+    fm_test_wait_until --while-alive "$grader" --progress-file "$lab/claude.calls" -- \
+      python3 -c '
+import errno, os, sys
+try:
+    fd = os.open(sys.argv[1], os.O_WRONLY | os.O_NONBLOCK)
+except OSError as exc:
+    if exc.errno == errno.ENXIO:
+        sys.exit(1)
+    raise
+os.unlink(sys.argv[1])
+os.close(fd)
+' "$lab/release" || exit 1
+  fi
+  # Join the actual detached worker on its lifetime lock, not a timer.
+  python3 - "$run_dir" <<'PY' || exit 1
+import fcntl, json, sys
+from pathlib import Path
+run = Path(sys.argv[1])
+with (run / "lock").open() as f:
+    fcntl.flock(f, fcntl.LOCK_SH)
+    result = json.loads((run / "result.json").read_text())
+    assert result["rc"] == 0 and result.get("skill_receipt_sha256"), result
+PY
+  python3 "$REPO/bin/fm-pr-auto-review.py" step sample-task || exit 1
+  if [ "$order" = concurrent ]; then
+    wait "$grader" || { cat "$lab/err"; exit 1; }
+  else
+    "${grade[@]}" >"$lab/grade" 2>"$lab/err" || { cat "$lab/err"; exit 1; }
+  fi
+  grep -q '^verdict: PASS$' "$lab/grade" && [ "$(cat "$lab/claude.calls")" = 1 ] || {
+    cat "$lab/grade" "$lab/err"
+    python3 "$REPO/bin/fm-pr-auto-review.py" events sample-task
+    exit 1
+  }
+  if [ "$order" = sequential ]; then
+    printf 'A changed acceptance decision now governs this task.\n' >"$lab/home/data/sample-task/rulings.md"
+    if "${grade[@]}" >"$lab/ruling" 2>&1 && grep -q '^verdict: PASS$' "$lab/ruling" && [ "$(cat "$lab/claude.calls")" = 1 ]; then
+      echo "old grade survived an intervening ruling"
+      exit 1
+    fi
+  fi
+)
+
 run_case() {
   local case_dir
   case_dir=$(mktemp -d "${TMPDIR:-/tmp}/fm-dod-reg.XXXXXX")
@@ -189,17 +267,95 @@ JSON
   grep -q '"CONTRACT_EXPORT_INVALID"' "$case_dir/bad.json" || fail "expected CONTRACT_EXPORT_INVALID, got $(cat "$case_dir/bad.json")"
   [ ! -e "$case_dir/home/data/dod/DOD-BAD-r1.md" ] || fail "invalid registration must not write contract file"
 
-  # 2. Register accepts valid Tier-0 contract with --tier0 (Exit: NOT RUN).
-  write_valid_contract "$case_dir/tier0.md" "NOT RUN - Tier-0 unambiguous fix"
+  # 2. Effort is unknown but the outcome is settled. The criteria stay complete.
+  write_valid_contract "$case_dir/clear.md" "NOT RUN - reversible" "" "clear - explicit wording and reversible edit"
   FM_HOME="$case_dir/home" python3 "$REPO/bin/fm-dod-registry.py" register \
-    --dod-id DOD-T0-r1 --contract "$case_dir/tier0.md" --stage implementation --repo sample --repo-root "$case_dir/repo" --tier0 --json >"$case_dir/t0.json" \
-    || fail "Tier-0 registration failed: $(cat "$case_dir/t0.json")"
+    --dod-id DOD-CLEAR-r1 --contract "$case_dir/clear.md" --stage implementation --repo sample --repo-root "$case_dir/repo" \
+    --task-id clear --approved-by fixture --session primary --json >"$case_dir/clear.json" \
+    || fail "clear registration failed: $(cat "$case_dir/clear.json")"
+
+  # Exercise one complete interactive handoff before the negative cases.
+  FM_HOME="$case_dir/home" python3 "$REPO/bin/fm-dod-registry.py" resume --session primary >"$case_dir/first.resume" \
+    || fail "first adoption was not recoverable"
+  grep -q 'Write a greeting to sample.txt' "$case_dir/first.resume" || fail "recovery lost the original ask"
+  write_stub_claude "$case_dir" "PASS" "$head_sha"
+  FM_HOME="$case_dir/home" HOME="$case_dir/home" PATH="$case_dir/fakebin:$PATH" \
+    python3 "$REPO/bin/fm-review-runner.py" --dod DOD-CLEAR-r1 --target "$head_sha" --base "$base_sha" \
+    --repo "$case_dir/repo" --author-families openai >"$case_dir/first.grade" 2>"$case_dir/first.err" \
+    || fail "clear grade failed: $(cat "$case_dir/first.err")"
+  grep -q '^verdict: PASS$' "$case_dir/first.grade" || fail "clear intake did not reach an independent PASS"
+  [ "$(cat "$case_dir/claude.calls")" = 1 ] || fail "expected one independent assessment"
+
+  FM_HOME="$case_dir/home" python3 - "$REPO/bin/fm-dod-registry.py" "$case_dir" <<'PY' || fail "adoption lifecycle"
+import hashlib, json, subprocess, sys
+from pathlib import Path
+cli, case = sys.argv[1], Path(sys.argv[2])
+clear = (case / "clear.md").read_text()
+reg = json.loads((case / "clear.json").read_text())
+assert reg["confirmation"][0]["id"] == "D1" and "sample.txt" in reg["confirmation"][0]["evidence"]
+assert "greeting" in reg["confirmation"][0]["outcome"]
+draft = case / "draft.md"
+def check(*args, error=None):
+    p = subprocess.run([sys.executable, cli, *args, "--json"], text=True, capture_output=True)
+    reply = json.loads(p.stdout)
+    assert (p.returncode == 0) == (error is None) and reply.get("code") == error, (args, reply, p.stderr)
+    return reply
+
+def register(did, task, *extra):
+    return ["register", "--contract", str(draft), "--repo-root", str(case / "repo"), "--repo", "sample",
+            "--stage", "implementation", "--task-id", task, "--dod-id", did, *extra]
+
+bad = register("other-r1", "other", "--approved-by", "fixture")
+for old, new, error in [
+    ("## Request", "## Omitted", "INTENT_MISSING"),
+    ("## Context", "## Omitted", "INTENT_MISSING"),
+    ("  - Evidence:", "  - Deleted:", "CONTRACT_EXPORT_INVALID"),
+    ("- Intake: clear", "- Comment: Tier-0", "INTAKE_REQUIRED"),
+    ("- Intake: clear", "- Intake: unresolved", "INTAKE_UNRESOLVED"),
+    ("- Intake: clear", "- Intake: review", "CONTRACT_REVIEW_REQUIRED"),
+    ("NOT RUN", "needs-revision", "CONTRACT_REVIEW_REQUIRED"),
+]:
+    draft.write_text(clear.replace(old, new))
+    check(*bad, error=error)
+draft.write_text(clear)
+check(*register("other-r1", "other"), error="DOD_NOT_ADOPTED")
+check(*bad, "--session", "primary", error="DOD_SESSION_BUSY")
+check(*bad, "--session", "second")
+check("resume", "--session", "second", "--dod-id", "DOD-CLEAR-r1", error="DOD_BINDING_MISMATCH")
+check("resume", "--task-id", "clear", "--stage", "design", error="DOD_NOT_REGISTERED")
+check("resume", "--task-id", "clear", "--stage", "implementation", "--repo", "other", error="DOD_BINDING_MISMATCH")
+check("settle", "--dod-id", "other-r1", error="DOD_UNGRADED")
+check("resume", "--session", "absent", error="DOD_NOT_REGISTERED")
+first = check("resume", "--session", "primary")["record"]
+pin = Path(first["resolved_contract_path"])
+pin.rename(case / "saved")
+check("resume", "--session", "primary", error="CONTRACT_DRIFT_UNREGISTERED")
+(case / "saved").rename(pin)
+assert check("resume", "--session", "primary")["record"] == first
+draft.write_text(clear.replace("greeting", "welcome"))
+args = ["--session", "primary", "--approved-by", "fixture", "--supersedes-dod-id", first["dod_id"]]
+check(*register("DOD-CLEAR-r2", "other", *args), error="DOD_WRONG_PREDECESSOR")
+check(*register("DOD-CLEAR-r3", "clear", *args), error="DOD_BAD_REVISION")
+cmd = [sys.executable, cli, *register("DOD-CLEAR-r2", "clear", *args), "--json"]
+procs = [subprocess.Popen(cmd, stdout=subprocess.PIPE, text=True) for _ in range(2)]
+replies = [json.loads(p.communicate()[0]) for p in procs]
+assert sorted(p.returncode for p in procs) == [0, 2] and any(r.get("code") == "DOD_ALREADY_REGISTERED" for r in replies)
+current = check("resume", "--session", "primary")["record"]
+assert current["dod_id"] == "DOD-CLEAR-r2" and current["contract_sha256"] == hashlib.sha256(draft.read_bytes()).hexdigest()
+assert pin.read_text() == clear
+check("settle", "--dod-id", "DOD-CLEAR-r2", error="DOD_UNGRADED")
+check("resolve", first["dod_id"], error="DOD_SUPERSEDED")
+check("resolve", first["dod_id"], "--historical")
+check("verify-carryover", "--dod-id", first["dod_id"], "--surface-tree-sha", "a"*40, "--author-families", "openai", error="DOD_SUPERSEDED")
+check("resume", "--session", "primary", "--dod-id", first["dod_id"], error="DOD_BINDING_MISMATCH")
+assert check("resume", "--session", "second")["record"]["dod_id"] == "other-r1"
+PY
 
   # 3. Register valid contract and verify immutable revision + resolve + 1-byte drift detection.
   write_valid_contract "$case_dir/good.md"
   FM_HOME="$case_dir/home" python3 "$REPO/bin/fm-dod-registry.py" register \
     --dod-id DOD-SAMPLE-r1 --contract "$case_dir/good.md" --stage implementation --repo sample \
-    --linear-id GRE-900 --task-id sample-task --capability-ids cap-1,cap-2 --slice-id s1 \
+    --linear-id GRE-900 --task-id sample-task --session sample --capability-ids cap-1,cap-2 --slice-id s1 \
     --approved-by charles --repo-root "$case_dir/repo" --json >"$case_dir/reg.json" \
     || fail "register failed: $(cat "$case_dir/reg.json")"
 
@@ -225,11 +381,15 @@ JSON
   # Register -r2 amendment superseding -r1.
   FM_HOME="$case_dir/home" python3 "$REPO/bin/fm-dod-registry.py" register \
     --dod-id DOD-SAMPLE-r2 --contract "$case_dir/good.md" --stage implementation --repo sample \
-    --task-id sample-task --supersedes-dod-id DOD-SAMPLE-r1 --approved-by charles \
+    --task-id sample-task --session sample --supersedes-dod-id DOD-SAMPLE-r1 --approved-by charles \
     --repo-root "$case_dir/repo" --json >"$case_dir/reg2.json" \
     || fail "register -r2 failed: $(cat "$case_dir/reg2.json")"
   local csha2
   csha2=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["record"]["contract_sha256"])' "$case_dir/reg2.json")
+
+  FM_HOME="$case_dir/home" python3 "$REPO/bin/fm-dod-registry.py" resume --session sample \
+    --dod-id DOD-SAMPLE-r2 --contract-sha256 "$csha2" >"$case_dir/resumed" || fail "current revision not resumed"
+  grep -q 'Write a greeting to sample.txt' "$case_dir/resumed" || fail "lost original request"
 
   # 4. Standalone fm-review-runner.py --dod FAIL auto-serializes regression fixture (Criterion 6).
   write_stub_claude "$case_dir" "FAIL" "$head_sha" "Triggered CV-01 unassessed widening"
@@ -260,6 +420,13 @@ JSON
     || fail "standalone PASS review failed: $(cat "$case_dir/pass.err")"
   grep -q '^verdict: PASS$' "$case_dir/pass.out" || fail "expected verdict: PASS"
   grep -q "^surface-tree-sha: ${tree_sha}$" "$case_dir/pass.out" || fail "expected exact surface-tree-sha"
+
+  FM_HOME="$case_dir/home" python3 "$REPO/bin/fm-dod-registry.py" settle --dod-id DOD-SAMPLE-r2 --json \
+    >"$case_dir/closed.json" || fail "qualifying independent PASS did not close interaction"
+  if FM_HOME="$case_dir/home" python3 "$REPO/bin/fm-dod-registry.py" resume --session sample --json \
+    >"$case_dir/inactive.json"; then
+    fail "settled interactive work reactivated"
+  fi
 
   # verify-carryover accepts exact (contract_sha256, surface_tree_sha) for author family openai (reader is anthropic).
   FM_HOME="$case_dir/home" python3 "$REPO/bin/fm-dod-registry.py" verify-carryover \
@@ -398,6 +565,13 @@ PY
     || fail "fm-review-record verify failed after carryover: $(cat "$case_dir/ver.json")"
   grep -q '"ok":true' "$case_dir/ver.json" || fail "expected ok:true from verify"
 
+  # Drive the reverse handoff and simultaneous callers against a local PR ref.
+  git init -q --bare "$case_dir/forge"
+  git -C "$case_dir/repo" remote add origin "$case_dir/forge"
+  git -C "$case_dir/repo" push -q origin "$base_sha:refs/heads/main" "$head_sha:refs/pull/42/head"
+  pr_first "$case_dir" sequential "$head_sha" "$base_sha" || fail "PR-first grade was not reused"
+  pr_first "$case_dir" concurrent "$head_sha" "$base_sha" || fail "concurrent PR and standalone grades diverged"
+
   # 7. Override reason capture on captain-word fails loudly on unregistered DOD-ID and captures real overridden FAIL.
   if FM_HOME="$case_dir/home" python3 "$REPO/bin/fm-review-record.py" captain-word \
       --pr https://github.com/acme/sample/pull/42 --head "$head_sha" \
@@ -457,12 +631,12 @@ PY
   echo "x" > "$repo_a/x.txt"
   git -C "$repo_a" add x.txt && git -C "$repo_a" commit -q -m "init"
   write_valid_contract "$case_dir/repo-contract.md"
-  if python3 "$REPO/bin/fm-dod-registry.py" register --scope repo --repo-root "$repo_a" \
+  if python3 "$REPO/bin/fm-dod-registry.py" register --task-id sample --approved-by fixture --scope repo --repo-root "$repo_a" \
       --dod-id DOD-REPO-r1 --contract "$case_dir/repo-contract.md" --stage implementation --repo acme/repo --json >"$case_dir/repo_unignored.json" 2>&1; then
     fail "unignored --scope repo must refuse without --ack-tracked-ledger"
   fi
   grep -q '"REPO_LEDGER_UNIGNORED"' "$case_dir/repo_unignored.json" || fail "expected REPO_LEDGER_UNIGNORED on unignored repo scope"
-  python3 "$REPO/bin/fm-dod-registry.py" register --scope repo --repo-root "$repo_a" --ack-tracked-ledger \
+  python3 "$REPO/bin/fm-dod-registry.py" register --task-id sample --approved-by fixture --scope repo --repo-root "$repo_a" --ack-tracked-ledger \
     --dod-id DOD-REPO-r1 --contract "$case_dir/repo-contract.md" --stage implementation --repo acme/repo --json >"$case_dir/repo_reg.json" \
     || fail "repo-scope register with --ack-tracked-ledger failed: $(cat "$case_dir/repo_reg.json")"
   python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert not d["record"]["contract_path"].startswith("/"), d["record"]' "$case_dir/repo_reg.json" \
@@ -479,9 +653,14 @@ PY
   grep -q '"CONTRACT_DRIFT_UNREGISTERED"' "$case_dir/repo_b_drift.json" || fail "expected CONTRACT_DRIFT_UNREGISTERED in clone B"
 
   # F3: Standalone PASS with Failed mandatory criterion must NOT be recorded as PASS.
-  write_stub_claude "$case_dir" "PASS" "$head_sha" "" "Failed"
+  # A new candidate must actually reach the reviewer, not reuse the earlier PASS.
+  echo 'new candidate' >> "$case_dir/repo/README.md"
+  git -C "$case_dir/repo" commit -qam "new evidence"
+  local next_sha
+  next_sha=$(git -C "$case_dir/repo" rev-parse HEAD)
+  write_stub_claude "$case_dir" "PASS" "$next_sha" "" "Failed"
   if FM_HOME="$case_dir/home" HOME="$case_dir/home" PATH="$case_dir/fakebin:$PATH" \
-      python3 "$REPO/bin/fm-review-runner.py" --dod DOD-SAMPLE-r2 --target "$head_sha" --base "$base_sha" \
+      python3 "$REPO/bin/fm-review-runner.py" --dod DOD-SAMPLE-r2 --target "$next_sha" --base "$base_sha" \
         --repo "$case_dir/repo" --author-families openai --round 3 >"$case_dir/bad_grade.out" 2>"$case_dir/bad_grade.err"; then
     fail "PASS with Failed mandatory criterion must fail"
   fi
@@ -491,9 +670,9 @@ PY
   mkdir -p "$case_dir/stale-rev"
   cp "$pass_report" "$case_dir/stale-rev/review.md"
   cp "$pass_receipt" "$case_dir/stale-rev/session-record.jsonl"
-  write_stub_claude "$case_dir" "PASS" "$head_sha" "" "Passed" "1"
+  write_stub_claude "$case_dir" "PASS" "$next_sha" "" "Passed" "1"
   if FM_HOME="$case_dir/home" HOME="$case_dir/home" PATH="$case_dir/fakebin:$PATH" \
-      python3 "$REPO/bin/fm-review-runner.py" --dod DOD-SAMPLE-r2 --target "$head_sha" --base "$base_sha" \
+      python3 "$REPO/bin/fm-review-runner.py" --dod DOD-SAMPLE-r2 --target "$next_sha" --base "$base_sha" \
         --repo "$case_dir/repo" --author-families openai --review-dir "$case_dir/stale-rev" --round 4 >"$case_dir/stale.out" 2>"$case_dir/stale.err"; then
     fail "reused review-dir with no new review.md must fail instead of reusing stale PASS"
   fi

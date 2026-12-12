@@ -2339,14 +2339,29 @@ The address selects the existing shared server; it does not authorize starting o
 
 ## Task Definition of Done (ship and scout briefs)
 
+Skip intake only for an immediate, read-only conversation with no delegation, durable deliverable or continuing obligation.
+For everything else invoke `define-done-and-grading`, capture the original `## Request` and binding `## Context` and use all six fields per criterion. Unknown effort changes neither the contract nor the grading.
+Under `## Contract Review`, use `- Intake: clear - <reason>` and `- Exit and basis: NOT RUN - <reason>` only for settled, reversible work. For material ambiguity, first settle the choice with the owner. That case, open architecture, consequential external effects, security-sensitive or irreversible actions, and explicitly requested reviews require `- Intake: review - <reason>`, a named independent reviewer model and a passing exit. `unresolved` blocks execution.
+The checker validates structure, not understanding. The adopter is the agent acting under the actual assignment authority, not a presumed human sign-off.
+
+```sh
+export FM_HOME=/path/to/home
+python3 bin/fm-dod-registry.py register --task-id export --repo tickets --stage implementation \
+  --contract "$FM_HOME/data/export/contract.md" --dod-id export-r1 --approved-by supervisor --session primary
+python3 bin/fm-dod-registry.py resume --session primary
+```
+
+Confirm the registered ID, intended result and evidence to the requester before execution. Use a distinct stable `FM_DOD_SESSION` value and pass it as `--session` for a parallel interactive conversation. At startup or compaction follow the printed `resume` command before continuing. Missing, changed or mismatched bytes stop that work; a summary is never authority. Keep the ID for discoveries within scope. For changed acceptance, confirm the amendment, register the next revision with `--supersedes-dod-id export-r1 --dod-id export-r2` and the same task, stage and session. `resolve ID --historical` is for audit only.
+For delegated work omit `--session` and register the project name and exact task ID before dispatch. A scout uses `design`; shipping requires a separate `implementation` adoption. Use `resume --task-id export --stage implementation` to retrieve the verified contract.
+Grade with `assess-done-and-grade` through the PR path or `bin/fm-review-runner.py --dod ID --target HEAD_SHA --base BASE_SHA --repo PATH --author-families FAMILIES`. For a non-Git report use `--artifact PATH` in place of Git inputs. A qualifying unchanged grade can be reused; an artifact grade cannot authorize a PR. Close a graded interactive session with `bin/fm-dod-registry.py settle --dod-id ID`.
+
 Every ship and scout brief that `bin/fm-brief.sh` scaffolds ends its delivery contract with a `## Definition Of Done (task)` section that names the task's acceptance contract on one unfenced `contract=<absolute path>` line.
 The scaffold writes a template at `data/<task-id>/contract.md` unless a contract is already there.
-The contract is written and reviewed with the `define-done-and-grading` skill, whose own checker stays the author's tool; Firstmate never copies or calls it, and never writes acceptance criteria into the brief.
-A fresh `bin/fm-spawn.sh` of a ship or scout reads exactly three facts from the contract and refuses it, as guard `spawn-brief-contract`, naming the missing fact: every top-level criterion bullet under `## Definition Of Done` has an ID and a tier (only labelled `- Label: ...` framing bullets before the first card are exempt), no criterion ID repeats, and `## Contract Review` records an Exit line that is not `pending`.
+Registration runs the tracked skill's checker. A fresh `bin/fm-spawn.sh` requires the current adopted contract for the task, including unique criterion IDs, tiers and completed intake.
 It also refuses a brief whose section names no contract, names two different ones, or names a relative path, and a contract that is missing, unreadable, empty, or holds no criterion.
 A `contract=` line in a fenced example or anywhere else in the brief is ignored.
 `bin/fm-dod-lib.sh` owns the section, the template, and that parser; a format change in the skill breaks the parser's tests, which is the intended signal.
-An accepted fresh spawn pins the contract in `state/<task-id>.meta` as `contract=<path>@<sha256>`, which a relaunch keeps; a relaunch re-checks only the Task bodies.
+An accepted fresh spawn pins the ID and `contract=<path>@<sha256>` in `state/<task-id>.meta`. Relaunch rechecks the current binding.
 Secondmate charters carry no such section and are never checked.
 The supervision sweep reads the contract as the completion criteria and reports a missing contract instead of inventing criteria.
 A brief that assigns an independent review names what is reviewed and the absolute path where its criteria are recorded; `crew-brief-authoring` owns writing one.

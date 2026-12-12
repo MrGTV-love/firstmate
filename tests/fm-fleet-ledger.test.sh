@@ -8,6 +8,8 @@ set -u
 
 # shellcheck source=tests/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+# shellcheck source=tests/fixtures.sh
+. "$(dirname "${BASH_SOURCE[0]}")/fixtures.sh"
 
 TMP_ROOT=$(fm_test_tmproot fm-fleet-ledger)
 
@@ -50,6 +52,8 @@ Exercise the fleet ledger for $TASK.
 ## Firstmate spec
 Nothing to build.
 EOF
+  fm_test_register_dod_adoption "$HOME_DIR" "$TASK" "$PROJ_DIR" implementation >/dev/null \
+    || fail "fleet-ledger fixture adoption for $TASK did not register"
   FAKEBIN=$(make_fakebin "$dir")
 }
 

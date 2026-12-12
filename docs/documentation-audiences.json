@@ -697,6 +697,18 @@
       "audience": "agent-runtime"
     },
     {
+      "path": "skills/define-done-and-grading/SKILL.md",
+      "audience": "agent-runtime"
+    },
+    {
+      "path": "skills/define-done-and-grading/CLI-EXAMPLE.md",
+      "audience": "agent-runtime"
+    },
+    {
+      "path": "skills/define-done-and-grading/CONDITIONAL-ACCEPTANCE.md",
+      "audience": "agent-runtime"
+    },
+    {
       "path": "skills/define-done-and-grading/OPERATIONAL-BOUNDARIES.md",
       "audience": "agent-runtime"
     },
@@ -710,6 +722,14 @@
     },
     {
       "path": ".agents/skills/agent-skill-trigger-index/SKILL.md",
+      "audience": "agent-runtime"
+    },
+    {
+      "path": ".agents/skills/assess-done-and-grade/SKILL.md",
+      "audience": "agent-runtime"
+    },
+    {
+      "path": ".agents/skills/define-done-and-grading/SKILL.md",
       "audience": "agent-runtime"
     },
     {

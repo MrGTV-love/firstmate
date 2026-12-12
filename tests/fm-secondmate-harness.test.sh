@@ -47,6 +47,8 @@ unset FM_TASKS_AXI_BIN
 
 # shellcheck source=tests/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+# shellcheck source=tests/fixtures.sh
+. "$(dirname "${BASH_SOURCE[0]}")/fixtures.sh"
 # shellcheck source=/dev/null
 . "$ROOT/bin/fm-ff-lib.sh"
 # shellcheck source=/dev/null
@@ -1032,6 +1034,8 @@ Exercise an ordinary crew launch.
 ## Firstmate spec
 Verify secondmate harness settings do not affect it.
 EOF
+  fm_test_register_dod_adoption "$home" "$id" "$proj" implementation >/dev/null \
+    || fail "crew-unaffected: fixture adoption for $id did not register"
   : > "$launchlog"
   PATH="$fakebin:$BASE_PATH" TMUX="fake,1,0" CLAUDECODE=1 \
     FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$home" \

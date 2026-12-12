@@ -38,6 +38,8 @@ set -u
 
 # shellcheck source=tests/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+# shellcheck source=tests/fixtures.sh
+. "$(dirname "${BASH_SOURCE[0]}")/fixtures.sh"
 unset FM_MODEL_CATALOG_DIR
 
 # bin/fm-harness.sh checks verified ENV markers before ancestry. A suite run
@@ -70,11 +72,11 @@ agy_store_value() {  # <store> <key>
 }
 
 assert_agy_trusted() {  # <store> <path> <msg>
-  agy_trusted_paths "$1" | grep -Fqx "$2" || fail "$3"
+  agy_trusted_paths "$1" | grep -Fx "$2" >/dev/null || fail "$3"
 }
 
 assert_agy_not_trusted() {  # <store> <path> <msg>
-  agy_trusted_paths "$1" | grep -Fqx "$2" && fail "$3"
+  agy_trusted_paths "$1" | grep -Fx "$2" >/dev/null && fail "$3"
   return 0
 }
 

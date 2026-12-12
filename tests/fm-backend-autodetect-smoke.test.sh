@@ -106,6 +106,15 @@ EOF
 bash -c '. "$1/tests/lib.sh" && fm_test_contract_brief "$2"' _ "$ROOT" "$DATA/$ID/brief.md"
 
 PROJ="$TMP_ROOT/scratch-project"
+# A fresh ship launch binds the adoption intake already recorded for its task
+# and stage; record the fixture adoption against the same overrides the spawn
+# reads (this suite keeps state, data and config outside one home directory).
+FM_HOME="$TMP_ROOT" FM_STATE_OVERRIDE="$STATE" FM_DATA_OVERRIDE="$DATA" \
+  FM_CONFIG_OVERRIDE="$CONFIG" \
+  python3 "$ROOT/bin/fm-dod-registry.py" register --dod-id "DOD-$ID-r1" \
+    --contract "$DATA/$ID/contract.md" --stage implementation --repo "$(basename "$PROJ")" \
+    --task-id "$ID" --approved-by fixture --json >/dev/null \
+  || fail "fixture adoption for $ID did not register"
 mkdir -p "$PROJ"
 git -C "$PROJ" init -q
 printf '# scratch\n' > "$PROJ/README.md"

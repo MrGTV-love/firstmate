@@ -6,6 +6,8 @@ set -u
 
 # shellcheck source=tests/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+# shellcheck source=tests/fixtures.sh
+. "$(dirname "${BASH_SOURCE[0]}")/fixtures.sh"
 # shellcheck source=/dev/null
 . "$ROOT/bin/fm-trace-context-lib.sh"
 
@@ -114,6 +116,8 @@ make_spawn_case() {
   id=$name-z1
   mkdir -p "$home/data/$id"
   write_ship_brief "$home/data/$id/brief.md" "$id"
+  fm_test_register_dod_adoption "$home" "$id" "$proj" implementation >/dev/null \
+    || fail "trace fixture adoption for $id did not register"
   printf '%s\n' "$home|$proj|$wt|$fakebin|$launchlog|$id"
 }
 
@@ -268,6 +272,8 @@ run_two_level() {
   fm_git_worktree "$wproj" "$wwt" "wt-$name"
   mkdir -p "$sm/state" "$sm/projects" "$sm/data/$worker_id"
   write_ship_brief "$sm/data/$worker_id/brief.md" "$worker_id"
+  fm_test_register_dod_adoption "$sm" "$worker_id" "$wproj" implementation >/dev/null \
+    || fail "trace worker fixture adoption for $worker_id did not register"
   touch "$sm/state/.last-watcher-beat"
   start_trace_session "$sm" "$TL_ENV_TC"
   wlog="$base/worker-launch.log"
@@ -599,6 +605,8 @@ test_two_routed_tasks_through_one_secondmate_root_distinct_traces() {
   mkdir -p "$sm/data/$id_a" "$sm/data/$id_b"
   write_ship_brief "$sm/data/$id_a/brief.md" "$id_a"
   write_ship_brief "$sm/data/$id_b/brief.md" "$id_b"
+  fm_test_register_dod_adoption "$sm" "$id_a" "$proj_a" implementation || fail "adopt routed task A"
+  fm_test_register_dod_adoption "$sm" "$id_b" "$proj_b" implementation || fail "adopt routed task B"
   log_a="$base/launch-a.log"
   log_b="$base/launch-b.log"
 

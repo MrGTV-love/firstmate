@@ -11,10 +11,13 @@
 # bin/fm-dod-lib.sh, the single owner an ordinary ship brief also uses - the
 # mode-specific Definition of done, so a promoted worker receives exactly the same
 # delivery contract as a briefed one, including the no-mistakes mode's ask-user
-# escalation rule, --yes ban and contract intent instructions. The contract a
-# promoted no-mistakes run receives is the one the scout's fresh spawn pinned in
-# the task record; a scout with no pin starts runs on the captain's words
-# instead. Promotion writes no new contract.
+# escalation rule, --yes ban and contract intent instructions. Promotion binds
+# two current registrations and writes no new contract: it verifies the scout's
+# own pinned adoption, then requires a separate current implementation-stage
+# adoption for the same task and repository, because a design-only adoption
+# cannot authorize code. The implementation record's id, path and digest are
+# pinned for the ship and every later relaunch; a scout record with no registered
+# adoption refuses instead of minting one.
 # The instructions also carry `# Task` with
 # `## Captain's intent` preserved from the scout brief and promotion's ship-time
 # instructions under `## Firstmate spec`; the scout-time spec remains context but
@@ -398,14 +401,25 @@ PROMOTE_DOD_ID=
 PROMOTE_CONTRACT_FILE=
 PROMOTE_CONTRACT_SHA=
 PROMOTE_CONTRACT_PIN=
-PROMOTE_DOD_ALREADY_REGISTERED=0
-PROMOTE_DOD_SUPERSEDES=
-PROMOTE_WRITE_CONTRACT_PIN=0
+PROMOTE_DOD_STAGE=
+PROMOTE_DOD_REPO=
+PROMOTE_DESIGN_DOD_ID=
+PROMOTE_DESIGN_SHA=
 
+# Bind promotion to two current registrations: the scout's own pinned adoption
+# (design, or an already-bound implementation on a re-promotion) and a separate
+# current implementation-stage adoption for this task and repository. A
+# design-only adoption never authorizes code. Nothing here registers: the
+# adopter records the ship-stage adoption through bin/fm-dod-registry.py
+# register exactly as intake recorded the scout one, and promotion pins the
+# implementation record's id, path and digest for the ship and every relaunch.
 promote_verify_dod_drift() {
-  local meta_contract meta_dod_id brief_contract="" brief_rc=0 out="" py_rc=0
+  local meta_contract meta_dod_id meta_stage brief_contract="" brief_rc=0 out rc=0 repo_name
+  local cpath csha bsha design_stage design_sha design_did
+  local impl_did impl_sha impl_path impl_repo impl_file tmp
   meta_contract=$(sed -n 's/^contract=//p' "$META" | tail -n 1)
   meta_dod_id=$(sed -n 's/^dod_id=//p' "$META" | tail -n 1)
+  meta_stage=$(sed -n 's/^dod_stage=//p' "$META" | tail -n 1)
   if brief_contract=$(fm_brief_contract "$SCOUT_BRIEF" 2>/dev/null); then
     brief_rc=0
   else
@@ -417,195 +431,98 @@ promote_verify_dod_drift() {
     brief_contract=
   fi
 
-  if [ -n "$meta_contract" ] || [ -n "$meta_dod_id" ]; then
-    local cpath="" csha=""
-    if [ -n "$meta_contract" ]; then
-      cpath=${meta_contract%@*}
-      csha=${meta_contract##*@}
-      if [ "$cpath" = "$meta_contract" ] || [ -z "$cpath" ] || [ -z "$csha" ]; then
-        echo "error: promotion of $ID refused: malformed pinned contract line in $META" >&2
-        return 1
-      fi
+  if [ -z "$meta_contract" ] || [ -z "$meta_dod_id" ]; then
+    echo "error: promotion of $ID refused: the scout record names no adopted contract and dod_id, and promotion never invents one; record the scout design adoption with bin/fm-dod-registry.py register --task-id $ID --stage design --contract <path> --repo <repo> --approved-by <your assignment authority>, then retry" >&2
+    return 1
+  fi
+  cpath=${meta_contract%@*}
+  csha=${meta_contract##*@}
+  if [ "$cpath" = "$meta_contract" ] || [ -z "$cpath" ] || [ -z "$csha" ]; then
+    echo "error: promotion of $ID refused: malformed pinned contract line in $META" >&2
+    return 1
+  fi
+  if [ ! -f "$cpath" ] || [ -L "$cpath" ]; then
+    echo "error: promotion of $ID refused: CONTRACT_DRIFT_UNREGISTERED: pinned contract missing or symlink at $cpath" >&2
+    return 1
+  fi
+  if [ "$(fm_sha256_file "$cpath")" != "$csha" ]; then
+    echo "error: promotion of $ID refused: CONTRACT_DRIFT_UNREGISTERED: pinned contract $cpath drifted on disk (expected ${csha:0:12})" >&2
+    return 1
+  fi
+  if [ -n "$brief_contract" ] && [ "$(realpath "$brief_contract")" != "$(realpath "$cpath")" ]; then
+    if [ ! -f "$brief_contract" ] || [ -L "$brief_contract" ]; then
+      echo "error: promotion of $ID refused: brief contract missing or symlink at $brief_contract" >&2
+      return 1
     fi
-    out=$(FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" FM_DATA_OVERRIDE="$DATA" \
-      python3 - "$SCRIPT_DIR" "$ID" "$cpath" "$csha" "$meta_dod_id" "${PROMOTE_PROJECT:-}" "$brief_contract" <<'PY'
-import hashlib, json, os, re, subprocess, sys
-from pathlib import Path
-
-script_dir, tid, cpath, expected_sha, meta_did, proj_dir, brief_cpath = sys.argv[1:8]
-sys.path.insert(0, script_dir)
-import fm_dod_store as store
-
-def _fail(msg: str) -> None:
-    print(f"error: promotion of {tid} refused: {msg}", file=sys.stderr)
-    raise SystemExit(1)
-
-actual_sha = ""
-if cpath:
-    cp = Path(cpath)
-    if cp.is_symlink() or not cp.is_file():
-        _fail(f"CONTRACT_DRIFT_UNREGISTERED: pinned contract missing or symlink at {cpath}")
-    try:
-        actual_sha = hashlib.sha256(store.read_regular_file_bytes(cp, f"pinned contract {tid}")).hexdigest()
-    except store.RegistryError as exc:
-        _fail(f"{exc}")
-    if expected_sha and actual_sha != expected_sha:
-        _fail(f"CONTRACT_DRIFT_UNREGISTERED: pinned contract {cpath} drifted on disk (expected {expected_sha[:12]}, got {actual_sha[:12]})")
-
-if brief_cpath and cpath and os.path.realpath(brief_cpath) != os.path.realpath(cpath):
-    bp = Path(brief_cpath)
-    try:
-        bsha = hashlib.sha256(store.read_regular_file_bytes(bp, f"brief contract {tid}")).hexdigest()
-    except store.RegistryError as exc:
-        _fail(f"brief contract mismatch: {exc}")
-    if bsha != actual_sha:
-        _fail(f"CONTRACT_DRIFT_UNREGISTERED: brief contract {brief_cpath} differs from pinned {cpath}")
-
-if meta_did:
-    cmd = [sys.executable, str(Path(script_dir) / "fm-dod-registry.py"), "resolve", meta_did, "--json"]
-    if proj_dir and Path(proj_dir).is_dir():
-        cmd.extend(["--repo-root", proj_dir])
-    rp = subprocess.run(cmd, capture_output=True, text=True, check=False)
-    if rp.returncode != 0:
-        _fail(f"{(rp.stderr or rp.stdout).strip()}")
-    try:
-        rdoc = json.loads(rp.stdout)["record"]
-    except (ValueError, KeyError, TypeError) as exc:
-        _fail(f"invalid resolve payload for {meta_did}: {exc}")
-    reg_sha = rdoc.get("contract_sha256", "")
-    if actual_sha and reg_sha != actual_sha:
-        _fail(f"CONTRACT_DRIFT_UNREGISTERED: pinned contract sha ({actual_sha[:12]}) != {meta_did} ({reg_sha[:12]})")
-    resolved_path = rdoc.get("resolved_contract_path", cpath)
-    print(f"{meta_did}\x1f{cpath or resolved_path}\x1f{actual_sha or reg_sha}\x1f1\x1f")
-    raise SystemExit(0)
-
-# meta had contract= without dod_id=; verify against export/registry & compute dod_id
-checker = Path(script_dir).parent / "skills" / "define-done-and-grading" / "scripts" / "check_contract.py"
-if not checker.is_file():
-    _fail(f"check_contract.py missing at {checker}")
-ecmd = [sys.executable, str(checker), cpath, "--stage", "export", "--json"]
-if proj_dir and Path(proj_dir).is_dir():
-    ecmd.extend(["--repo-root", proj_dir])
-ep = subprocess.run(ecmd, capture_output=True, text=True, check=False)
-try:
-    edoc = json.loads(ep.stdout)
-except ValueError as exc:
-    _fail(f"check_contract.py --stage export failed: {exc}")
-if ep.returncode != 0 or edoc.get("ok") is not True:
-    errs = [f"{i.get('code')}: {i.get('message')}" for i in edoc.get("issues", []) if i.get("severity") == "error"]
-    _fail(f"contract export check failed: {'; '.join(errs[:4])}")
-rev_raw = str(((edoc.get("contract_review") or {}).get("revision")) or "").strip()
-m_rev = re.search(r"(?:^|[-_])(r\d+)\b", rev_raw, re.I)
-rev_tag = f"r{int(m_rev.group(1)[1:])}" if m_rev else "r1"
-safe_tid = re.sub(r"[^A-Za-z0-9._-]", "-", tid).strip("-") or "task"
-cand_did = f"DOD-{safe_tid}-{rev_tag}"
-fm_home_val = os.environ.get("FM_HOME", "") or None
-_, reg_path, _ = store.resolve_storage_paths("home", None, None, fm_home_val)
-with store._acquire_custody_locks(fm_home_val, reg_path, exclusive=False, use_state_lock=True) as (_, dfd):
-    rows = store.read_all_rows(dfd)
-ex = next((r for r in rows if r.get("event") == "registered" and r.get("dod_id") == cand_did), None)
-if ex is not None:
-    if ex.get("contract_sha256") != actual_sha:
-        _fail(f"CONTRACT_DRIFT_UNREGISTERED: {cpath} ({actual_sha[:12]}) drifted from {cand_did} ({ex.get('contract_sha256', '')[:12]})")
-    print(f"{cand_did}\x1f{cpath}\x1f{actual_sha}\x1f1\x1f")
-else:
-    prior = [r.get("dod_id", "") for r in rows if r.get("event") == "registered" and (r.get("work_ref") or {}).get("task_id") == tid and r.get("dod_id")]
-    print(f"{cand_did}\x1f{cpath}\x1f{actual_sha}\x1f0\x1f{prior[-1] if prior else ''}")
-PY
-    ) || py_rc=$?
-    [ "$py_rc" -eq 0 ] || return 1
-    IFS=$'\x1f' read -r PROMOTE_DOD_ID PROMOTE_CONTRACT_FILE PROMOTE_CONTRACT_SHA PROMOTE_DOD_ALREADY_REGISTERED PROMOTE_DOD_SUPERSEDES <<EOF
-$out
-EOF
-    return 0
+    bsha=$(fm_sha256_file "$brief_contract")
+    if [ "$bsha" != "$csha" ]; then
+      echo "error: promotion of $ID refused: CONTRACT_DRIFT_UNREGISTERED: brief contract $brief_contract differs from pinned $cpath" >&2
+      return 1
+    fi
   fi
 
-  # Legacy/manual scout meta without contract= or dod_id=: check brief contract when present.
-  [ -n "$brief_contract" ] || return 0
-  [ -f "$brief_contract" ] && [ ! -L "$brief_contract" ] || {
-    echo "error: promotion of $ID refused: brief contract missing or symlink at $brief_contract" >&2
+  design_stage=$meta_stage
+  design_sha=$csha
+  if [ -z "$design_stage" ]; then
+    out=$(fm_dod_resolve_identity "$meta_dod_id" "$FM_HOME" "$STATE" "$DATA" "$CONFIG") || return 1
+    IFS=$'\x1f' read -r design_stage _ _ _ <<EOF
+$out
+EOF
+  fi
+  [ -n "$design_stage" ] || {
+    echo "error: promotion of $ID refused: its pinned dod_id $meta_dod_id has no current registry stage" >&2
     return 1
   }
-  out=$(FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" FM_DATA_OVERRIDE="$DATA" \
-    python3 - "$SCRIPT_DIR" "$ID" "$brief_contract" "${PROMOTE_PROJECT:-}" <<'PY'
-import hashlib, json, os, re, subprocess, sys
-from pathlib import Path
-
-script_dir, tid, cpath, proj_dir = sys.argv[1:5]
-sys.path.insert(0, script_dir)
-import fm_dod_store as store
-
-def _fail(msg: str) -> None:
-    print(f"error: promotion of {tid} refused: {msg}", file=sys.stderr)
-    raise SystemExit(1)
-
-raw_bytes = store.read_regular_file_bytes(Path(cpath), f"contract for {tid}")
-raw_text = raw_bytes.decode("utf-8", errors="replace")
-if re.search(r"^-\s+\*{0,2}Revision\*{0,2}:\s*template\s*$", raw_text, re.MULTILINE | re.IGNORECASE) and "pending" in raw_text.lower():
-    print("\x1f\x1f\x1f1\x1f")
-    raise SystemExit(0)
-
-checker = Path(script_dir).parent / "skills" / "define-done-and-grading" / "scripts" / "check_contract.py"
-if not checker.is_file():
-    _fail(f"check_contract.py missing at {checker}")
-ecmd = [sys.executable, str(checker), cpath, "--stage", "export", "--json"]
-if proj_dir and Path(proj_dir).is_dir():
-    ecmd.extend(["--repo-root", proj_dir])
-ep = subprocess.run(ecmd, capture_output=True, text=True, check=False)
-try:
-    edoc = json.loads(ep.stdout)
-except ValueError as exc:
-    _fail(f"check_contract.py --stage export failed: {exc}")
-if ep.returncode != 0 or edoc.get("ok") is not True:
-    errs = [f"{i.get('code')}: {i.get('message')}" for i in edoc.get("issues", []) if i.get("severity") == "error"]
-    _fail(f"contract export check failed: {'; '.join(errs[:4])}")
-actual_sha = hashlib.sha256(raw_bytes).hexdigest()
-rev_raw = str(((edoc.get("contract_review") or {}).get("revision")) or "").strip()
-m_rev = re.search(r"(?:^|[-_])(r\d+)\b", rev_raw, re.I)
-rev_tag = f"r{int(m_rev.group(1)[1:])}" if m_rev else "r1"
-safe_tid = re.sub(r"[^A-Za-z0-9._-]", "-", tid).strip("-") or "task"
-cand_did = f"DOD-{safe_tid}-{rev_tag}"
-fm_home_val = os.environ.get("FM_HOME", "") or None
-_, reg_path, _ = store.resolve_storage_paths("home", None, None, fm_home_val)
-with store._acquire_custody_locks(fm_home_val, reg_path, exclusive=False, use_state_lock=True) as (_, dfd):
-    rows = store.read_all_rows(dfd)
-ex = next((r for r in rows if r.get("event") == "registered" and r.get("dod_id") == cand_did), None)
-if ex is not None:
-    if ex.get("contract_sha256") != actual_sha:
-        _fail(f"CONTRACT_DRIFT_UNREGISTERED: {cpath} ({actual_sha[:12]}) drifted from {cand_did} ({ex.get('contract_sha256', '')[:12]})")
-    print(f"{cand_did}\x1f{cpath}\x1f{actual_sha}\x1f1\x1f")
-else:
-    prior = [r.get("dod_id", "") for r in rows if r.get("event") == "registered" and (r.get("work_ref") or {}).get("task_id") == tid and r.get("dod_id")]
-    print(f"{cand_did}\x1f{cpath}\x1f{actual_sha}\x1f0\x1f{prior[-1] if prior else ''}")
-PY
-  ) || py_rc=$?
-  [ "$py_rc" -eq 0 ] || return 1
-  IFS=$'\x1f' read -r PROMOTE_DOD_ID PROMOTE_CONTRACT_FILE PROMOTE_CONTRACT_SHA PROMOTE_DOD_ALREADY_REGISTERED PROMOTE_DOD_SUPERSEDES <<EOF
+  out=$(fm_dod_resume_current "$ID" "$design_stage" "$meta_dod_id" "$csha" "" "$FM_HOME" "$STATE" "$DATA" "$CONFIG") || return 1
+  IFS=$'\x1f' read -r design_did design_sha _ design_stage _ <<EOF
 $out
 EOF
-  if [ -n "$PROMOTE_DOD_ID" ] && [ -n "$PROMOTE_CONTRACT_FILE" ]; then
-    PROMOTE_CONTRACT_PIN="$PROMOTE_CONTRACT_FILE@$PROMOTE_CONTRACT_SHA"
-    PROMOTE_WRITE_CONTRACT_PIN=1
-  fi
-  return 0
-}
 
-promote_register_dod_contract() {
-  local repo_name reg_err
-  local -a reg_args
-  [ -n "${PROMOTE_DOD_ID:-}" ] || return 0
-  [ "${PROMOTE_DOD_ALREADY_REGISTERED:-0}" -eq 0 ] || return 0
   repo_name=$(basename "${PROMOTE_PROJECT:-unknown}")
-  reg_args=(register --dod-id "$PROMOTE_DOD_ID" --contract "$PROMOTE_CONTRACT_FILE" --stage implementation --repo "$repo_name" --task-id "$ID" --approved-by main-promote --json)
-  if [ -n "${PROMOTE_PROJECT:-}" ] && [ -d "$PROMOTE_PROJECT" ]; then
-    reg_args+=(--repo-root "$PROMOTE_PROJECT")
-  fi
-  [ -z "${PROMOTE_DOD_SUPERSEDES:-}" ] || reg_args+=(--supersedes-dod-id "$PROMOTE_DOD_SUPERSEDES")
-  if ! reg_err=$(FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" FM_DATA_OVERRIDE="$DATA" \
-    python3 "$SCRIPT_DIR/fm-dod-registry.py" "${reg_args[@]}" 2>&1 >/dev/null); then
-    printf 'error: promotion of %s refused: could not register contract %s: %s\n' "$ID" "$PROMOTE_DOD_ID" "$reg_err" >&2
+  if ! out=$(fm_dod_resume_current "$ID" implementation "" "" "$repo_name" "$FM_HOME" "$STATE" "$DATA" "$CONFIG"); then
+    echo "error: promotion of $ID refused: no current implementation-stage adoption exists for task $ID and repo $repo_name, and a design-only adoption cannot authorize code; record the ship adoption with bin/fm-dod-registry.py register --task-id $ID --stage implementation --repo $repo_name --approved-by <your assignment authority> --contract <the same bytes or the ship scope>, then retry" >&2
     return 1
   fi
+  IFS=$'\x1f' read -r impl_did impl_sha impl_path _ impl_repo <<EOF
+$out
+EOF
+  [ -n "$impl_repo" ] || impl_repo=$repo_name
+  if [ ! -f "$impl_path" ] || [ -L "$impl_path" ]; then
+    echo "error: promotion of $ID refused: implementation adoption $impl_did names an unreadable contract at $impl_path" >&2
+    return 1
+  fi
+  if [ "$(fm_sha256_file "$impl_path")" != "$impl_sha" ]; then
+    echo "error: promotion of $ID refused: CONTRACT_DRIFT_UNREGISTERED: implementation contract $impl_path changed after registration" >&2
+    return 1
+  fi
+  impl_file=$impl_path
+  if [ "$(realpath "$impl_path")" != "$(realpath "$DATA/$ID/contract.md")" ] || [ "$impl_sha" != "$csha" ]; then
+    tmp="$DATA/$ID/.contract.promote.${BASHPID:-$$}"
+    cp -- "$impl_path" "$tmp" 2>/dev/null || {
+      rm -f -- "$tmp"
+      echo "error: promotion of $ID refused: could not materialize implementation contract $impl_path into $DATA/$ID/contract.md" >&2
+      return 1
+    }
+    if [ "$(fm_sha256_file "$tmp")" != "$impl_sha" ]; then
+      rm -f -- "$tmp"
+      echo "error: promotion of $ID refused: copied implementation contract does not match $impl_sha" >&2
+      return 1
+    fi
+    mv -- "$tmp" "$DATA/$ID/contract.md" || {
+      rm -f -- "$tmp"
+      echo "error: promotion of $ID refused: could not publish implementation contract at $DATA/$ID/contract.md" >&2
+      return 1
+    }
+    impl_file="$DATA/$ID/contract.md"
+  fi
+  PROMOTE_DOD_ID=$impl_did
+  PROMOTE_CONTRACT_FILE=$impl_file
+  PROMOTE_CONTRACT_SHA=$impl_sha
+  PROMOTE_DOD_STAGE=implementation
+  PROMOTE_DOD_REPO=$impl_repo
+  PROMOTE_CONTRACT_PIN="$PROMOTE_CONTRACT_FILE@$PROMOTE_CONTRACT_SHA"
+  PROMOTE_DESIGN_DOD_ID=$design_did
+  PROMOTE_DESIGN_SHA=$design_sha
   return 0
 }
 
@@ -682,9 +599,18 @@ EOF
   printf '\n'
   fm_dod_block "$MODE" "$ID" "$BRANCH" "$FORGE" "$BASE_BRANCH" "$UPSTREAM_CONSENT" "$SCOUT_BRIEF"
 }
+promote_contract_authority() {
+  cat <<EOF
+
+# Current ship adoption authority
+The scout design adoption \`$PROMOTE_DESIGN_DOD_ID\` (digest $PROMOTE_DESIGN_SHA) was verified before promotion.
+Ship code is governed by the implementation-stage adoption \`$PROMOTE_DOD_ID\` at stage implementation, digest $PROMOTE_CONTRACT_SHA, in \`$PROMOTE_CONTRACT_FILE\`.
+A design-only adoption cannot authorize code; this implementation adoption is the one the ship and every relaunch bind.
+EOF
+  fm_dod_contract_recovery_block "$ID" implementation "$PROMOTE_DOD_ID" "$PROMOTE_CONTRACT_SHA" "$PROMOTE_DOD_REPO" "$FM_ROOT" "$PROMOTE_CONTRACT_FILE"
+}
 mkdir -p "$DATA/$ID"
 [ ! -d "$INSTRUCTIONS" ] || { echo "error: ship instructions path is a directory: $INSTRUCTIONS" >&2; exit 1; }
-promote_register_dod_contract || exit 1
 TMP="$DATA/$ID/.ship-instructions.md.${BASHPID:-$$}"
 {
   cat <<EOF
@@ -700,6 +626,7 @@ EOF
 $PROMOTION_SHIP_SPEC
 
 EOF
+  promote_contract_authority
   promote_delivery_contract
 } > "$TMP" || { echo "error: could not render ship instructions for mode=$MODE" >&2; exit 1; }
 mv "$TMP" "$INSTRUCTIONS"
@@ -714,11 +641,22 @@ BRIEF_REPLACEMENT="$DATA/$ID/.brief.md.promote.${BASHPID:-$$}"
   cat "$SCOUT_BRIEF"
   printf '\n\n'
   printf '# Current ship Firstmate spec\n%s\n\n' "$PROMOTION_SHIP_SPEC"
+  promote_contract_authority
   promote_delivery_contract
 } > "$BRIEF_REPLACEMENT" || {
   echo "error: could not render the promoted brief for mode=$MODE" >&2
   exit 1
 }
+# The ship now binds the implementation adoption, so the brief's contract= line
+# must name those bytes rather than the scout's design contract.
+if ! awk -v line="contract=$PROMOTE_CONTRACT_FILE" '
+  /^contract=/ { print line; next }
+  { print }
+' "$BRIEF_REPLACEMENT" > "$BRIEF_REPLACEMENT.contract" || ! mv -- "$BRIEF_REPLACEMENT.contract" "$BRIEF_REPLACEMENT"; then
+  rm -f -- "$BRIEF_REPLACEMENT.contract"
+  echo "error: could not pin the implementation contract in the promoted brief" >&2
+  exit 1
+fi
 BRIEF_ORIGINAL="$DATA/$ID/.brief.md.scout.${BASHPID:-$$}"
 mv "$SCOUT_BRIEF" "$BRIEF_ORIGINAL" || {
   echo "error: could not stage the scout brief for promotion: $SCOUT_BRIEF" >&2
@@ -734,18 +672,16 @@ fi
 BRIEF_REPLACEMENT=
 
 TMP="$STATE/.$ID.meta.promote.${BASHPID:-$$}"
-if [ "$PROMOTE_WRITE_CONTRACT_PIN" = 1 ]; then
-  grep -v -e '^kind=' -e '^mode=' -e '^yolo=' -e '^branch=' -e '^upstream_consent=' -e '^fixed_family=' -e '^slot_manifest=' -e '^slot_base_sha=' -e '^slot_owned_path=' -e '^dod_id=' -e '^contract=' "$META" > "$TMP"
-else
-  grep -v -e '^kind=' -e '^mode=' -e '^yolo=' -e '^branch=' -e '^upstream_consent=' -e '^fixed_family=' -e '^slot_manifest=' -e '^slot_base_sha=' -e '^slot_owned_path=' -e '^dod_id=' "$META" > "$TMP"
-fi
+grep -v -e '^kind=' -e '^mode=' -e '^yolo=' -e '^branch=' -e '^upstream_consent=' -e '^fixed_family=' -e '^slot_manifest=' -e '^slot_base_sha=' -e '^slot_owned_path=' -e '^dod_id=' -e '^contract=' -e '^dod_stage=' -e '^dod_repo=' "$META" > "$TMP"
 {
   echo "kind=ship"
   echo "mode=$MODE"
   echo "yolo=$YOLO"
   echo "branch=$BRANCH"
   [ -z "${PROMOTE_DOD_ID:-}" ] || echo "dod_id=$PROMOTE_DOD_ID"
-  [ "$PROMOTE_WRITE_CONTRACT_PIN" != 1 ] || [ -z "${PROMOTE_CONTRACT_PIN:-}" ] || echo "contract=$PROMOTE_CONTRACT_PIN"
+  [ -z "${PROMOTE_CONTRACT_PIN:-}" ] || echo "contract=$PROMOTE_CONTRACT_PIN"
+  [ -z "${PROMOTE_DOD_STAGE:-}" ] || echo "dod_stage=$PROMOTE_DOD_STAGE"
+  [ -z "${PROMOTE_DOD_REPO:-}" ] || echo "dod_repo=$PROMOTE_DOD_REPO"
   if [ "$FM_SLOT_PROVISIONED" = 1 ]; then
     echo "slot_manifest=$FM_SLOT_MANIFEST"
     echo "slot_base_sha=$FM_SLOT_BASE_SHA"

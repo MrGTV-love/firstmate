@@ -129,6 +129,8 @@ Exercise an Orca-backed spawn for $id.
 ## Firstmate spec
 Confirm the launch enters the worktree Orca created for it.
 EOF
+  fm_test_register_dod_adoption "$home" "$id" "$case_dir/project" implementation >/dev/null \
+    || fail "orca fixture adoption for $id did not register"
   fb=$(make_orca_fakebin "$case_dir")
 
   out=$(FM_ROOT_OVERRIDE='' FM_HOME="$home" HOME="$case_dir/user-home" \
@@ -238,6 +240,8 @@ Exercise an Orca-backed spawn for $id.
 ## Firstmate spec
 Confirm the launch proceeds while the Orca terminal's shell sits in the worktree.
 EOF
+  fm_test_register_dod_adoption "$home" "$id" "$case_dir/project" implementation >/dev/null \
+    || fail "orca shell fixture adoption for $id did not register"
   fb=$(make_orca_fakebin "$case_dir")
   ORCA_OUT=$(FM_ROOT_OVERRIDE='' FM_HOME="$home" HOME="$case_dir/user-home" \
     FM_STATE_OVERRIDE="$home/state" FM_DATA_OVERRIDE="$home/data" \
@@ -284,6 +288,8 @@ Exercise the agy startup gate.
 ## Firstmate spec
 Launch agy on Orca.
 EOF
+    fm_test_register_dod_adoption "$home" "$id" "$case_dir/project" implementation >/dev/null \
+      || fail "orca agy fixture adoption for $id did not register"
     fb=$(make_orca_fakebin "$case_dir")
     printf '#!/bin/sh\nexit 0\n' > "$fb/agy"
     chmod +x "$fb/agy"

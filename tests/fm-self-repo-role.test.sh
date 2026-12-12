@@ -574,8 +574,16 @@ write_ship_brief() {  # <home> <id> [<contract-extras>]
 }
 
 run_spawn() {  # <home> <spawn-args...>
-  local home=$1
+  local home=$1 spawn_args
   shift
+  spawn_args=' '"$*"' '
+  if [ "${FM_TEST_NO_DOD_REGISTRATION:-0}" != 1 ]; then
+    case "$spawn_args" in
+      *' --relaunch '*) ;;
+      *' --scout '*) fm_test_register_dod_adoption "$home" "${1:-}" "${2:-}" design >/dev/null 2>&1 || true ;;
+      *) fm_test_register_dod_adoption "$home" "${1:-}" "${2:-}" implementation >/dev/null 2>&1 || true ;;
+    esac
+  fi
   FM_ROOT_OVERRIDE='' FM_HOME="$home" \
     FM_STATE_OVERRIDE="$home/state" FM_DATA_OVERRIDE="$home/data" \
     FM_PROJECTS_OVERRIDE="$TMP_ROOT/projects-unused" FM_CONFIG_OVERRIDE="$home/config" \
@@ -681,6 +689,12 @@ test_promote_gate_on_self_repo() {
   assert_absent "$home/data/promote-r1/ship-instructions.md" "a refused promotion must publish no instructions"
 
   if [ -n "$PUB_TARGET" ]; then
+    local promote_sha
+    promote_sha=$(shasum -a 256 "$home/data/promote-r1/contract.md" | awk '{print $1}')
+    printf 'dod_id=DOD-promote-r1-r1-design\ndod_stage=design\ncontract=%s/data/promote-r1/contract.md@%s\n' \
+      "$home" "$promote_sha" >> "$meta"
+    fm_test_register_dod_adoption "$home" promote-r1 "$ROOT" design || fail 'could not seed the self-repo design adoption'
+    fm_test_register_dod_adoption "$home" promote-r1 "$ROOT" implementation || fail 'could not seed the self-repo implementation adoption'
     out=$(FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_DATA_OVERRIDE="$home/data" \
       FM_CONFIG_OVERRIDE="$home/config" \
       "$PROMOTE" promote-r1 --mode direct-PR --yolo off --upstream-consent "$PUB_TARGET" 2>&1); rc=$?
@@ -775,6 +789,8 @@ test_nomistakes_origin_consent_passes_promote() {
   printf 'project=%s\nkind=scout\nwindow=fm-nm-origin-promote\nworktree=/tmp/wt\n' "$proj" > "$home/state/nm-origin-promote.meta"
   printf 'You are a crewmate.\n\n# Task\n## Captain'\''s intent\nInvestigate.\n\n## Firstmate spec\nReport.\n' \
     | fm_test_brief "$home/data/nm-origin-promote/brief.md"
+  fm_test_register_dod_adoption "$home" nm-origin-promote "$proj" design || fail 'could not seed the origin design adoption'
+  fm_test_register_dod_adoption "$home" nm-origin-promote "$proj" implementation || fail 'could not seed the origin implementation adoption'
   out=$(FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_DATA_OVERRIDE="$home/data" \
     FM_CONFIG_OVERRIDE="$home/config" \
     "$PROMOTE" nm-origin-promote --mode no-mistakes --yolo off --upstream-consent "$TARGET_A" 2>&1); rc=$?

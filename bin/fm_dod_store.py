@@ -18,6 +18,8 @@ import threading
 import time
 
 import fm_review_policy as policy
+import fm_dod_intake as intake
+from fm_dod_intake import RegistryError
 
 BIN = Path(__file__).resolve().parent
 REPO = BIN.parent
@@ -32,14 +34,6 @@ HEX_SHA64_RE = re.compile(r"^[0-9a-f]{64}$")
 O_NOFOLLOW, O_NONBLOCK = getattr(os, "O_NOFOLLOW", 0), getattr(os, "O_NONBLOCK", 0)
 _LOCK_CTX = threading.local()
 build_fixture_payload = policy.build_fixture_payload
-
-
-class RegistryError(Exception):
-    """Typed registry/custody error with machine code and exit status."""
-
-    def __init__(self, code: str, message: str, exit_code: int = 1):
-        super().__init__(message)
-        self.code, self.exit_code = code, exit_code
 
 
 def _read_checked_fd(fd: int, path: Path, label: str, *, require_0444: bool = False) -> bytes:
@@ -425,31 +419,30 @@ def prune_regression_fixtures(scope: str = "home", repo_root: str | None = None,
 maintain_regression_store = prune_regression_fixtures
 
 
-def resolve_registered(rows: list[dict], dod_id: str, repo_root: Path | None = None, registry_path: Path | None = None) -> dict:
+def resolve_registered(rows: list[dict], dod_id: str, repo_root: Path | None = None, registry_path: Path | None = None, *, historical: bool = False, include_body: bool = False) -> dict:
     if (reg := next((r for r in rows if r.get("event") == "registered" and r.get("dod_id") == dod_id), None)) is None:
         raise RegistryError("DOD_NOT_REGISTERED", f"DOD-ID '{dod_id}' is not registered in dod-registry.jsonl", 1)
     cpath = resolve_contract_disk_path(reg["contract_path"], repo_root=repo_root, registry_path=registry_path)
-    try: actual_sha = hashlib.sha256(read_regular_file_bytes(cpath, f"registered contract for {dod_id}")).hexdigest()
+    try: raw = read_regular_file_bytes(cpath, f"registered contract for {dod_id}")
     except RegistryError as exc: raise RegistryError("CONTRACT_DRIFT_UNREGISTERED", f"CONTRACT_DRIFT_UNREGISTERED: registered contract for {dod_id} is missing or unreadable at {cpath} ({exc})", 1) from exc
-    if actual_sha != reg["contract_sha256"]:
+    if (actual_sha := hashlib.sha256(raw).hexdigest()) != reg["contract_sha256"]:
         raise RegistryError("CONTRACT_DRIFT_UNREGISTERED", f"CONTRACT_DRIFT_UNREGISTERED: {dod_id} at {cpath} changed on disk (expected {reg['contract_sha256']}, got {actual_sha}); register a new -r<N> revision with --supersedes-dod-id {dod_id}", 1)
-    return {**reg, "resolved_contract_path": str(cpath)}
+    if not historical:
+        intake.require_current(rows, reg)
+    return {**reg, "resolved_contract_path": str(cpath), **({"body": raw.decode("utf-8")} if include_body else {})}
 
 
 def register_contract(*, dod_id: str, contract_path: Path, raw_bytes: bytes, stage: str, repo: str, criteria_manifest: list[dict], assumptions: list[str],
                       review_exit: str, doc_reviewer: str = "", reviewer_model: str = "", approved_by: str = "", supersedes_dod_id: str = "",
-                      linear_id: str = "", task_id: str = "", capability_ids: list[str] | None = None, slice_id: str = "", tier0: bool = False,
+                      linear_id: str = "", task_id: str = "", capability_ids: list[str] | None = None, slice_id: str = "", disposition: str, session: str = "",
                       scope: str = "home", repo_root: str | None = None, registry_override: str | None = None, home: Path | str | None = None, ack_tracked_ledger: bool = False) -> dict:
     hdir, repo_root_path, dod_dir, reg_path, _ = _prepare_store_ctx(scope, repo_root, registry_override, home, write_repo=True, ack_tracked_ledger=ack_tracked_ledger)
-    dest_path = (dod_dir / f"{dod_id}.md").resolve()
+    dest_path = dod_dir.resolve() / f"{dod_id}.md"
     with _acquire_custody_locks(hdir, reg_path, exclusive=True, create_registry=True, use_state_lock=(scope != "repo")) as (_, dfd):
         rows = read_all_rows(dfd)
         if any(r.get("event") == "registered" and r.get("dod_id") == dod_id for r in rows):
             raise RegistryError("DOD_ALREADY_REGISTERED", f"DOD-ID '{dod_id}' is already registered; mint a new -r<N> revision with --supersedes-dod-id {dod_id}", 2)
-        if supersedes_dod_id and not any(r.get("event") == "registered" and r.get("dod_id") == supersedes_dod_id for r in rows):
-            raise RegistryError("SUPERSEDED_DOD_NOT_FOUND", f"--supersedes-dod-id '{supersedes_dod_id}' is not registered", 2)
         created = contract_path.resolve() != dest_path
-        write_immutable_contract(dest_path, raw_bytes) if created else os.chmod(str(dest_path), 0o444)
         stored_path = str(dest_path)
         if scope == "repo" and repo_root_path is not None:
             with contextlib.suppress(ValueError): stored_path = dest_path.relative_to(repo_root_path).as_posix()
@@ -457,9 +450,17 @@ def register_contract(*, dod_id: str, contract_path: Path, raw_bytes: bytes, sta
                "work_ref": {"repo": repo, "linear_id": linear_id, "task_id": task_id, "capability_ids": capability_ids or [], "slice_id": slice_id},
                "stage": stage, "contract_path": stored_path, "contract_sha256": hashlib.sha256(raw_bytes).hexdigest(),
                "criteria_manifest": criteria_manifest, "assumptions": assumptions,
-               "adoption": {"contract_review_exit": review_exit, "reviewer_model": reviewer_model or doc_reviewer or ("tier0-fast-path" if tier0 else ""),
+               **({"session": session} if session else {}),
+               "adoption": {"intake": disposition, "contract_review_exit": review_exit, "reviewer_model": reviewer_model or doc_reviewer,
                             "approved_by": approved_by, "supersedes_dod_id": supersedes_dod_id},
                "registered_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
+        intake.validate_registration(rows, row)
+        if created:
+            write_immutable_contract(dest_path, raw_bytes)
+        else:
+            if read_regular_file_bytes(dest_path) != raw_bytes:
+                raise RegistryError("CONTRACT_DRIFT_UNREGISTERED", "contract changed during registration")
+            os.chmod(str(dest_path), 0o444)
         try: append_row(dfd, row)
         except Exception:
             if created:
@@ -470,7 +471,7 @@ def register_contract(*, dod_id: str, contract_path: Path, raw_bytes: bytes, sta
 
 def record_outcome(*, dod_id: str, verdict: str, repo: str, commit_sha: str, base_sha: str, surface_tree_sha: str, reader_model: str,
                    author_families: list[str], isolated: bool, skill_receipt_sha256: str, round_num: int, criteria_grades: dict[str, str],
-                   assumption_grades: dict[str, str], failure_fingerprints: list[str], pr_url: str = "", v3_evidence_receipt_sha: str = "",
+                   assumption_grades: dict[str, str], failure_fingerprints: list[str], pr_url: str = "", v3_evidence_receipt_sha: str = "", artifact_sha256: str = "",
                    regression_fixture_path: str = "", override_reason: str = "", report_path: str = "", diff_path: str = "",
                    serialize_fixture: bool = False, scope: str = "home", repo_root: str | None = None, registry_override: str | None = None,
                    home: Path | str | None = None, max_fixtures: int | None = None, max_bytes: int | None = None,
@@ -485,6 +486,7 @@ def record_outcome(*, dod_id: str, verdict: str, repo: str, commit_sha: str, bas
                 skill_receipt_sha256=skill_receipt_sha256, round_num=round_num, criteria_grades=criteria_grades, assumption_grades=assumption_grades,
                 failure_fingerprints=failure_fingerprints, pr_url=pr_url, v3_evidence_receipt_sha=v3_evidence_receipt_sha,
                 regression_fixture_path=regression_fixture_path, override_reason=override_reason, report_path=report_path,
+                **({"artifact_sha256": artifact_sha256} if artifact_sha256 else {}),
             )
         except policy.PolicyError as exc: raise RegistryError(exc.code, str(exc), exc.exit_code) from exc
         if serialize_fixture or verdict == "FAIL" or bool(override_reason):
@@ -504,10 +506,11 @@ def record_outcome(*, dod_id: str, verdict: str, repo: str, commit_sha: str, bas
     return {"ok": True, "record": row, "registry_path": str(reg_path)}
 
 
-def verify_carryover(*, dod_id: str = "", contract_sha256: str = "", surface_tree_sha: str = "", base_sha: str = "", commit: str = "",
+def verify_carryover(*, dod_id: str = "", contract_sha256: str = "", surface_tree_sha: str = "", base_sha: str = "", commit: str = "", artifact_sha256: str = "",
                      author_families: list[str] | None = None, scope: str = "home", repo_root: str | None = None,
                      registry_override: str | None = None, home: Path | str | None = None) -> dict:
-    if not (tree_sha := surface_tree_sha.lower()):
+    tree_sha = surface_tree_sha.lower()
+    if not tree_sha and not artifact_sha256:
         proc = subprocess.run(["git", "-C", str(Path(repo_root).resolve()), "rev-parse", "--verify", f"{commit}^{{tree}}"],
                               capture_output=True, text=True, check=False, env={**os.environ, "GIT_NO_REPLACE_OBJECTS": "1", "GIT_GRAFT_FILE": os.devnull})
         if proc.returncode != 0 or not proc.stdout.strip(): raise RegistryError("GIT_REV_ERROR", f"git rev-parse {commit}^{{tree}} failed in {repo_root}: {proc.stderr.strip()}", 2)
@@ -524,13 +527,16 @@ def verify_carryover(*, dod_id: str = "", contract_sha256: str = "", surface_tre
                 if r.get("event") == "registered" and r.get("contract_sha256") == target_csha:
                     try: regs[r["dod_id"]] = resolve_registered(rows, r["dod_id"], repo_root=repo_root_path, registry_path=reg_path)
                     except RegistryError as exc:
-                        if exc.code == "CONTRACT_DRIFT_UNREGISTERED": drift_exc = exc
+                        if exc.code in {"CONTRACT_DRIFT_UNREGISTERED", "DOD_SUPERSEDED", "DOD_NOT_ADOPTED"}: drift_exc = exc
                         else: raise
             if not regs: raise drift_exc or RegistryError("DOD_NOT_REGISTERED", f"no registered contract matches contract_sha256 {target_csha}", 1)
-        try: chosen, fam, models = policy.qualify_carryover_passes(rows, regs, target_csha, tree_sha, base_sha, author_families or [])
+        try:
+            chosen, fam, models = policy.qualify_carryover_passes(rows, regs, target_csha, tree_sha, base_sha, author_families or [],
+                                                                  **({"artifact_sha256": artifact_sha256} if artifact_sha256 else {}))
         except policy.PolicyError as exc: raise RegistryError(exc.code, str(exc), exc.exit_code) from exc
         rcpt = chosen["reviewer_receipt"]
         return {"ok": True, "dod_id": chosen["dod_id"], "contract_sha256": target_csha, "surface_tree_sha": tree_sha,
+                **({"artifact_sha256": artifact_sha256} if artifact_sha256 else {}),
                 "commit_sha": (chosen.get("target_binding") or {}).get("commit_sha", ""), "reader_model": rcpt["reader_model"],
                 "reader_family": fam, "all_reader_models": models, "skill_receipt_sha256": rcpt["skill_receipt_sha256"],
                 "assessed_at": chosen["assessed_at"], "grades": chosen.get("grades", {}), "report_path": chosen.get("report_path", ""), "registry_path": str(reg_path)}
@@ -542,8 +548,14 @@ def settle_entry(*, pr_url: str = "", dod_id: str = "", scope: str = "home", rep
         raise RegistryError("INVALID_INPUT", "supply --pr-url or --dod-id to settle", 2)
     hdir, _, _, reg_path, _ = _prepare_store_ctx(scope, repo_root, registry_override, home, write_repo=True, ack_tracked_ledger=ack_tracked_ledger)
     with _acquire_custody_locks(hdir, reg_path, exclusive=True, create_registry=True, use_state_lock=(scope != "repo")) as (_, dfd):
+        session = ""
+        if dod_id:
+            rows = read_all_rows(dfd)
+            reg = resolve_registered(rows, dod_id, Path(repo_root) if repo_root else None, reg_path)
+            if session := reg.get("session", ""):
+                intake.verify_session_grade(rows, reg)
         row = {"schema_version": SCHEMA_VERSION, "event": "pr-settled", "pr_url": pr_url, "dod_id": dod_id,
-               "settled_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
+               "settled_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), **({"session": session} if session else {})}
         append_row(dfd, row)
     return {"ok": True, "record": row, "registry_path": str(reg_path)}
 

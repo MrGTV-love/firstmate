@@ -126,7 +126,7 @@ test_intent_file_is_one_shell_argument_for_a_spaced_path() {
   pass "fm-spawn: a spaced contract path is pinned intact in task metadata"
 }
 
-test_d2_spawn_and_promote_mint_dod_id_and_reject_drift() {
+test_d2_spawn_and_promote_bind_adoption_and_reject_drift() {
   local out sid sid2 scout_home scout_proj scout_wt scout_fakebin reg_sha
   dispatch dod-mint
   grep -Fxq "dod_id=DOD-${ID}-r1" "$CASE_HOME/state/$ID.meta" \
@@ -149,55 +149,84 @@ test_d2_spawn_and_promote_mint_dod_id_and_reject_drift() {
     --mode no-mistakes --yolo off 2>&1) && fail "fresh spawn accepted un-bumped drifted Revision: $out"
   assert_contains "$out" "CONTRACT_DRIFT_UNREGISTERED" "fresh spawn did not emit CONTRACT_DRIFT_UNREGISTERED on un-bumped drift"
 
-  # Scout spawn -> contract drift -> fm-promote.sh must refuse CONTRACT_DRIFT_UNREGISTERED
-  sid=promote-drift
+  # A scout needs its own design adoption, and promotion needs a separate
+  # implementation adoption: a design-only scout cannot authorize code.
+  sid=promote-adopt
+  scout_home="$TMP_ROOT/promote-adopt/home"
+  scout_proj="$TMP_ROOT/promote-adopt/project"
+  scout_wt="$TMP_ROOT/promote-adopt/wt"
+  fm_test_spawn_home "$scout_home" claude >/dev/null
+  scout_fakebin=$(make_spawn_fakebin "$TMP_ROOT/promote-adopt/fake" claude)
+  fm_git_worktree "$scout_proj" "$scout_wt" "wt-promote-adopt" >/dev/null
+  fm_test_spawn_brief "$scout_home" "$sid" "Investigate promotion adoption binding."
+  out=$(FM_TEST_NO_DOD_REGISTRATION=1 FM_BACKEND=tmux fm_test_run_spawn "$scout_home" "$scout_wt" "$scout_fakebin" "$sid" "$scout_proj" --scout 2>&1) \
+    && fail "an unadopted scout spawn was accepted: $out"
+  assert_contains "$out" "no current adopted registration" "the unadopted scout refusal did not name the missing registration"
+  fm_test_register_dod_adoption "$scout_home" "$sid" "$scout_proj" design || fail "could not register the scout design adoption"
+  fm_test_register_dod_adoption "$scout_home" "$sid" "$scout_proj" implementation || fail "could not register the ship implementation adoption"
+  out=$(FM_BACKEND=tmux fm_test_run_spawn "$scout_home" "$scout_wt" "$scout_fakebin" "$sid" "$scout_proj" --scout 2>&1) \
+    || fail "scout spawn with its design adoption failed: $out"
+  grep -Fxq "dod_id=DOD-${sid}-r1-design" "$scout_home/state/$sid.meta" || fail "scout spawn did not pin the design adoption"
+  grep -Fxq 'dod_stage=design' "$scout_home/state/$sid.meta" || fail "scout spawn did not record its design stage"
+  out=$(FM_HOME="$scout_home" FM_STATE_OVERRIDE="$scout_home/state" FM_DATA_OVERRIDE="$scout_home/data" \
+    FM_CONFIG_OVERRIDE="$scout_home/config" "$ROOT/bin/fm-promote.sh" "$sid" --mode direct-PR --yolo off 2>&1) \
+    || fail "scout promotion with both adoptions failed: $out"
+  grep -Fxq "dod_id=DOD-${sid}-r1" "$scout_home/state/$sid.meta" || fail "promotion did not pin the implementation adoption"
+  grep -Fxq 'dod_stage=implementation' "$scout_home/state/$sid.meta" || fail "promotion did not record the implementation stage"
+  assert_contains "$(cat "$scout_home/data/$sid/ship-instructions.md")" "# Current ship adoption authority" \
+    "promotion instructions did not name the ship adoption authority"
+
+  # Design-only adoption cannot authorize code.
+  sid2=promote-design-only
+  scout_home="$TMP_ROOT/promote-design-only/home"
+  scout_proj="$TMP_ROOT/promote-design-only/project"
+  scout_wt="$TMP_ROOT/promote-design-only/wt"
+  fm_test_spawn_home "$scout_home" claude >/dev/null
+  scout_fakebin=$(make_spawn_fakebin "$TMP_ROOT/promote-design-only/fake" claude)
+  fm_git_worktree "$scout_proj" "$scout_wt" "wt-promote-design-only" >/dev/null
+  fm_test_spawn_brief "$scout_home" "$sid2" "Investigate a design-only promotion refusal."
+  fm_test_register_dod_adoption "$scout_home" "$sid2" "$scout_proj" design || fail "could not register the design-only scout"
+  out=$(FM_BACKEND=tmux fm_test_run_spawn "$scout_home" "$scout_wt" "$scout_fakebin" "$sid2" "$scout_proj" --scout 2>&1) \
+    || fail "design-only scout spawn failed: $out"
+  out=$(FM_HOME="$scout_home" FM_STATE_OVERRIDE="$scout_home/state" FM_DATA_OVERRIDE="$scout_home/data" \
+    FM_CONFIG_OVERRIDE="$scout_home/config" "$ROOT/bin/fm-promote.sh" "$sid2" --mode direct-PR --yolo off 2>&1) \
+    && fail "a design-only adoption authorized ship code: $out"
+  assert_contains "$out" "design-only adoption cannot authorize code" "the design-only refusal did not name the missing implementation adoption"
+  grep -Fxq 'kind=scout' "$scout_home/state/$sid2.meta" || fail "a refused design-only promotion still flipped kind=ship"
+
+  # A drifted scout contract refuses before promotion.
+  sid3=promote-drift
   scout_home="$TMP_ROOT/promote-drift/home"
   scout_proj="$TMP_ROOT/promote-drift/project"
   scout_wt="$TMP_ROOT/promote-drift/wt"
   fm_test_spawn_home "$scout_home" claude >/dev/null
   scout_fakebin=$(make_spawn_fakebin "$TMP_ROOT/promote-drift/fake" claude)
   fm_git_worktree "$scout_proj" "$scout_wt" "wt-promote-drift" >/dev/null
-  fm_test_spawn_brief "$scout_home" "$sid" "Investigate promotion drift detection."
-  out=$(FM_BACKEND=tmux fm_test_run_spawn "$scout_home" "$scout_wt" "$scout_fakebin" "$sid" "$scout_proj" --scout 2>&1) \
+  fm_test_spawn_brief "$scout_home" "$sid3" "Investigate promotion drift detection."
+  fm_test_register_dod_adoption "$scout_home" "$sid3" "$scout_proj" design || fail "could not register the drifted scout design"
+  fm_test_register_dod_adoption "$scout_home" "$sid3" "$scout_proj" implementation || fail "could not register the drifted scout implementation"
+  out=$(FM_BACKEND=tmux fm_test_run_spawn "$scout_home" "$scout_wt" "$scout_fakebin" "$sid3" "$scout_proj" --scout 2>&1) \
     || fail "scout spawn failed: $out"
-  printf '\n<!-- drifted before promote -->\n' >> "$scout_home/data/$sid/contract.md"
+  printf '\n<!-- drifted before promote -->\n' >> "$scout_home/data/$sid3/contract.md"
   out=$(FM_HOME="$scout_home" FM_STATE_OVERRIDE="$scout_home/state" FM_DATA_OVERRIDE="$scout_home/data" \
-    FM_CONFIG_OVERRIDE="$scout_home/config" "$ROOT/bin/fm-promote.sh" "$sid" --mode direct-PR --yolo off 2>&1) \
+    FM_CONFIG_OVERRIDE="$scout_home/config" "$ROOT/bin/fm-promote.sh" "$sid3" --mode direct-PR --yolo off 2>&1) \
     && fail "fm-promote.sh accepted drifted scout contract: $out"
   assert_contains "$out" "CONTRACT_DRIFT_UNREGISTERED" "fm-promote.sh did not emit CONTRACT_DRIFT_UNREGISTERED on drifted contract"
-  grep -Fxq 'kind=scout' "$scout_home/state/$sid.meta" || fail "refused promotion still flipped kind=ship"
+  grep -Fxq 'kind=scout' "$scout_home/state/$sid3.meta" || fail "refused promotion still flipped kind=ship"
 
-  # Legacy/manual scout missing dod_id= in meta -> fm-promote.sh registers DOD-<id>-r1 and records dod_id=
-  sid2=promote-nodod
+  # A pre-registry scout record with no dod_id= cannot invent one at promotion.
+  sid4=promote-nodod
   scout_home="$TMP_ROOT/promote-nodod/home"
   scout_wt="$TMP_ROOT/promote-nodod/wt"
-  mkdir -p "$scout_home/state" "$scout_home/data/$sid2" "$scout_home/config" "$scout_wt"
-  printf 'window=fm-%s\nkind=scout\nworktree=%s\n' "$sid2" "$scout_wt" > "$scout_home/state/$sid2.meta"
-  fm_test_spawn_brief "$scout_home" "$sid2" "Investigate unrecorded scout contract."
+  mkdir -p "$scout_home/state" "$scout_home/data/$sid4" "$scout_home/config" "$scout_wt"
+  printf 'window=fm-%s\nkind=scout\nworktree=%s\n' "$sid4" "$scout_wt" > "$scout_home/state/$sid4.meta"
+  fm_test_spawn_brief "$scout_home" "$sid4" "Investigate an unrecorded scout contract."
   out=$(FM_HOME="$scout_home" FM_STATE_OVERRIDE="$scout_home/state" FM_DATA_OVERRIDE="$scout_home/data" \
-    FM_CONFIG_OVERRIDE="$scout_home/config" "$ROOT/bin/fm-promote.sh" "$sid2" --mode direct-PR --yolo off 2>&1) \
-    || fail "legacy scout promotion failed: $out"
-  grep -Fxq "dod_id=DOD-${sid2}-r1" "$scout_home/state/$sid2.meta" || fail "fm-promote.sh did not record dod_id= in meta"
-  assert_grep "\"dod_id\":\"DOD-${sid2}-r1\"" "$scout_home/data/dod/dod-registry.jsonl" \
-    "fm-promote.sh did not register DOD-${sid2}-r1 in registry"
-
-  # Scout whose meta ALREADY carries a registered dod_id= and matching contract sha -> fm-promote.sh must succeed without re-registering
-  sid3=promote-pinned
-  scout3_home="$TMP_ROOT/promote-pinned/home"
-  scout3_wt="$TMP_ROOT/promote-pinned/wt"
-  mkdir -p "$scout3_home/state" "$scout3_home/data/$sid3" "$scout3_home/config" "$scout3_wt"
-  fm_test_spawn_brief "$scout3_home" "$sid3" "Investigate already-registered scout contract."
-  c3_sha=$(shasum -a 256 "$scout3_home/data/$sid3/contract.md" | awk '{print $1}')
-  FM_HOME="$scout3_home" FM_STATE_OVERRIDE="$scout3_home/state" FM_DATA_OVERRIDE="$scout3_home/data" \
-    python3 "$ROOT/bin/fm-dod-registry.py" register --dod-id "DOD-${sid3}-r1" \
-    --contract "$scout3_home/data/$sid3/contract.md" --stage implementation --repo firstmate --task-id "$sid3" --json >/dev/null \
-    || fail "could not pre-register DOD-${sid3}-r1"
-  printf 'window=fm-%s\nkind=scout\nworktree=%s\ndod_id=DOD-%s-r1\ncontract=%s/data/%s/contract.md@%s\n' \
-    "$sid3" "$scout3_wt" "$sid3" "$scout3_home" "$sid3" "$c3_sha" > "$scout3_home/state/$sid3.meta"
-  out=$(FM_HOME="$scout3_home" FM_STATE_OVERRIDE="$scout3_home/state" FM_DATA_OVERRIDE="$scout3_home/data" \
-    FM_CONFIG_OVERRIDE="$scout3_home/config" "$ROOT/bin/fm-promote.sh" "$sid3" --mode direct-PR --yolo off 2>&1) \
-    || fail "pinned-dod_id scout promotion failed: $out"
-  grep -Fxq "dod_id=DOD-${sid3}-r1" "$scout3_home/state/$sid3.meta" || fail "fm-promote.sh lost dod_id= on pinned scout"
+    FM_CONFIG_OVERRIDE="$scout_home/config" "$ROOT/bin/fm-promote.sh" "$sid4" --mode direct-PR --yolo off 2>&1) \
+    && fail "a scout record with no registered adoption was promoted: $out"
+  assert_contains "$out" "promotion never invents one" "the unrecorded scout refusal did not name the missing adoption"
+  [ ! -e "$scout_home/data/dod/dod-registry.jsonl" ] || fail "a refused promotion created an adoption"
+  grep -Fxq 'kind=scout' "$scout_home/state/$sid4.meta" || fail "refused promotion still flipped kind=ship"
 
   # Fresh virgin seed for sp-id fault control so brief/worktree/git-hooks start completely clean
   fm_test_spawn_home "$TMP_ROOT/sp-id-seed/home" claude >/dev/null
@@ -240,8 +269,8 @@ def rewrite_tree_refs(paths, old_prefix, new_prefix):
         if p.is_file():
             p.write_text(p.read_text(encoding="utf-8").replace(old_prefix, new_prefix), encoding="utf-8")
 
-# 1. RC-D2-F3c-sp-id: bypass spawn_register_dod_contract -> fresh spawn omits dod_id from registry & meta
-sp_id_root = build_ctrl_tree("sp-id", "fm-spawn.sh", "spawn_register_dod_contract() {", "spawn_register_dod_contract() {\n  return 0")
+# 1. RC-D2-F3c-sp-id: bypass the adoption binding -> fresh spawn omits dod_id from meta
+sp_id_root = build_ctrl_tree("sp-id", "fm-spawn.sh", "spawn_verify_dod_hash() {", "spawn_verify_dod_hash() {\n  return 0")
 sp_seed = pathlib.Path(tmp_root) / "sp-id-seed"
 home, proj, wt, fake = sp_seed / "home", sp_seed / "project", sp_seed / "wt", sp_seed / "fake" / "fakebin"
 uh = home / "user-home"; uh.mkdir(exist_ok=True)
@@ -284,8 +313,8 @@ r2 = subprocess.run(["bash", str(sp_h_root / "bin" / "fm-spawn.sh"), "precontrac
                     capture_output=True, text=True, env=e_h2)
 assert r2.returncode == 0, f"sp-hash fault control relaunch failed: {r2.stdout} {r2.stderr}"
 
-# 3. RC-D2-F3c-pr-id: bypass promote_register_dod_contract -> legacy promote omits registration row in dod-registry.jsonl!
-pr_id_root = build_ctrl_tree("pr-id", "fm-promote.sh", "promote_register_dod_contract() {", "promote_register_dod_contract() {\n  return 0")
+# 3. RC-D2-F3c-pr-id: bypass the adoption verification -> promote writes no adoption row or meta pin
+pr_id_root = build_ctrl_tree("pr-id", "fm-promote.sh", "promote_verify_dod_drift() {", "promote_verify_dod_drift() {\n  return 0")
 nodod_home = pathlib.Path(tmp_root) / "promote-nodod" / "home"
 h3 = ctrl_base / "pr-id-case" / "home"
 shutil.copytree(nodod_home, h3, ignore=_ignore_hooks)
@@ -313,7 +342,7 @@ r4 = subprocess.run(["bash", str(pr_d_root / "bin" / "fm-promote.sh"), "promote-
                     capture_output=True, text=True, env=e_p4)
 assert r4.returncode == 0, f"pr-drift fault control failed: {r4.stdout} {r4.stderr}"
 PY
-  pass "D2 F3c spawn & promote mint dod_id, enforce drift refusal, and pass 4 sensitivity controls"
+  pass "D2 spawn and promote bind a current adoption, enforce drift refusal, and pass 4 sensitivity controls"
 }
 
 test_precontract_relaunch_supersedes_the_verification_plan
@@ -321,4 +350,4 @@ test_pinned_relaunch_keeps_the_contract_intent
 test_pinned_relaunch_refuses_a_contract_outside_its_task_directory
 test_relaunch_clears_its_placeholder_refusal
 test_intent_file_is_one_shell_argument_for_a_spaced_path
-test_d2_spawn_and_promote_mint_dod_id_and_reject_drift
+test_d2_spawn_and_promote_bind_adoption_and_reject_drift

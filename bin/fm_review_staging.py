@@ -344,7 +344,7 @@ def report_format(head, items):
     ])
 
 
-def prompt(harness, url, head, digest, closure, has_source=False, has_records=False, has_report=False, has_evidence=False):
+def prompt(harness, url, head, digest, closure, has_source=False, has_records=False, has_report=False, has_evidence=False, has_artifact=False, bound=""):
     subject = f"the deliverable {url} at target {head}" if str(url).startswith("standalone:") else f"the pull request {url} at head {head}"
     return "\n".join(line for line in (
         f"You are the independent reviewer of {subject}; you did not build it.",
@@ -355,6 +355,8 @@ def prompt(harness, url, head, digest, closure, has_source=False, has_records=Fa
         "- pr.diff is the change at that head, and ci-evidence.md lists its check runs.",
         "- closure-diff.patch is the fix since the prior failed head; contract.md opens with the closure-check rules." if closure else "",
         f"- source/ is a clean read-only snapshot of the repository tree at exact head {head}; use it for unchanged source context." if has_source else "",
+        f"- artifact.txt is the immutable non-Git deliverable; its sha256 is {head}, no Git source or PR exists for it, and contract.md holds the original Request and Context apart from it and evidence/." if has_artifact else "",
+        f"- {bound}" if bound else "",
         "- evidence/ holds every staged task verification artifact from data/<task>/ (logs, screenshots, reports, receipts)." if has_evidence else "",
         "- records.md is the task's execution and verification evidence record." if has_records else "",
         "- report.md is the task's report artifact." if has_report else "",
@@ -464,7 +466,7 @@ def skill_files_for(skill_root):
     }
 
 
-def stage(review_dir, diff, head, scratch, repo_root="", home=None, worktree="", skill_root=".claude/skills"):
+def stage(review_dir, diff, head, scratch, repo_root="", home=None, worktree="", skill_root=".claude/skills", artifact_name=""):
     for name in ("contract.md", diff, "ci-evidence.md"):
         if not (review_dir / name).is_file():
             raise Refused(f"the review pack has no {name}")
@@ -472,14 +474,15 @@ def stage(review_dir, diff, head, scratch, repo_root="", home=None, worktree="",
     for source in [*sfiles.values(), RUBRIC, CONSTITUTION]:
         if not source.is_file():
             raise Refused(f"the tracked {source.relative_to(REPO)} is missing; no review runs without it")
-    source_repo = resolve_source_repo(repo_root, head, worktree)
-    if source_repo is None:
+    source_repo = None if artifact_name else resolve_source_repo(repo_root, head, worktree)
+    if source_repo is None and not artifact_name:
         raise Refused(f"cannot resolve exact-head source tree for {head} in {repo_root or worktree or '(no repo)'}")
     closure = (review_dir / "closure-diff.patch").is_file()
     sources = {
         **sfiles, "review-rubric.md": RUBRIC, "cold-verifier-constitution.md": CONSTITUTION,
         "contract.md": review_dir / "contract.md", "pr.diff": review_dir / diff, "ci-evidence.md": review_dir / "ci-evidence.md",
         **({"closure-diff.patch": review_dir / "closure-diff.patch"} if closure else {}),
+        **({"artifact.txt": review_dir / artifact_name} if artifact_name else {}),
     }
     files = {target: source.read_bytes() for target, source in sources.items()}
     task, extras = task_from_review_dir(review_dir), set()
@@ -499,12 +502,11 @@ def stage(review_dir, diff, head, scratch, repo_root="", home=None, worktree="",
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(data); path.chmod(0o444)
         staged[target] = hashlib.sha256(data).hexdigest()
-    for target in list(staged):
-        for d in (scratch / target).relative_to(scratch).parents:
-            if str(d) != ".":
-                (scratch / d).chmod(0o555)
-    stage_source(source_repo, head, scratch, staged)
-    extras.add("source")
+    for directory in {d for target in staged for d in Path(target).parents[:-1]}:
+        (scratch / directory).chmod(0o555)
+    if source_repo is not None:
+        stage_source(source_repo, head, scratch, staged)
+        extras.add("source")
     return closure, staged, extras
 
 
@@ -548,11 +550,11 @@ def launch(argv, env, cwd):
         return 124, (out or "") + f"\nfm-review-runner: the read ran past {timeout_s}s and was killed\n"
 
 
-def stage_and_run_isolated_review(review_dir, url, head, diff_name, repo_root, model, harness_name, effort, home, worktree="", criteria_manifest=None):
+def stage_and_run_isolated_review(review_dir, url, head, diff_name, repo_root, model, harness_name, effort, home, worktree="", criteria_manifest=None, artifact_name=""):
     review_dir = Path(review_dir)
-    for stale_name in ("review.md", "session-record.jsonl"):
-        if os.path.lexists(stale_path := review_dir / stale_name):
-            stale_path.unlink()
+    receipt_dest = review_dir / "session-record.jsonl"
+    (review_dir / "review.md").unlink(missing_ok=True)
+    receipt_dest.unlink(missing_ok=True)
     if criteria_manifest is not None:
         (review_dir / "dod-items.txt").write_text("".join(dod_items_lines(criteria_manifest)), encoding="utf-8")
     if harness_name not in HARNESSES:
@@ -561,23 +563,23 @@ def stage_and_run_isolated_review(review_dir, url, head, diff_name, repo_root, m
     try:
         (scratch := run_dir / "review").mkdir(mode=0o700)
         harness = HARNESSES[harness_name](home, run_dir)
-        closure, staged, extras = stage(review_dir, diff_name, head, scratch, repo_root=repo_root, home=home, worktree=worktree, skill_root=harness.skill_root)
+        closure, staged, extras = stage(review_dir, diff_name, head, scratch, repo_root=repo_root, home=home, worktree=worktree, skill_root=harness.skill_root, artifact_name=artifact_name)
+        bound = (review_dir / "bound-contract.txt").read_text(encoding="utf-8").strip() if (review_dir / "bound-contract.txt").is_file() else ""
         command, env = harness.command(scratch, model, str(effort or ""),
                                        prompt(harness, url, head, staged["contract.md"], closure, has_source="source" in extras,
-                                              has_records="records.md" in extras, has_report="report.md" in extras, has_evidence="evidence" in extras))
+                                              has_records="records.md" in extras, has_report="report.md" in extras, has_evidence="evidence" in extras,
+                                              has_artifact=bool(artifact_name), bound=bound))
         rc, output = launch(command, env, scratch)
         sys.stderr.write(output[-3000:])
         record = harness.record(output)
         entries, complete = read_jsonl(record) if record else (None, False)
-        receipt_dest = review_dir / "session-record.jsonl"
         if entries is not None:
             shutil.copyfile(record, receipt_dest)
         if (altered := changed(scratch, staged)):
             return {"rc": 3, "error": f"fm-review-runner: no skill receipt: the read changed staged {', '.join(altered)}"}
         if entries is None:
             return {"rc": 3, "error": f"fm-review-runner: no skill receipt: no session record for the read by {model}"}
-        shell_used = harness.shell_calls(entries)
-        if shell_used:
+        if shell_used := harness.shell_calls(entries):
             return {"rc": 3, "error": f"fm-review-runner: no skill receipt: read-only reviewer invoked shell tool(s) ({', '.join(shell_used[:5])}); Stage 2 review must grade diff and CI evidence read-only without running test suites ({record})"}
         paths = harness.loads(entries)
         skill_dir = scratch / harness.skill_root / SKILL
@@ -592,6 +594,7 @@ def stage_and_run_isolated_review(review_dir, url, head, diff_name, repo_root, m
         if (scratch / "review.md").is_file():
             report_dest = review_dir / "review.md"; shutil.copyfile(scratch / "review.md", report_dest)
         return {"rc": rc, "record": str(record), "receipt_sha": receipt_sha, "receipt_path": str(receipt_dest),
-                "served_models": sorted(served) if served else [], "report_path": str(report_dest) if report_dest else ""}
+                "served_models": sorted(served) if served else [], "report_path": str(report_dest) if report_dest else "",
+                "staged": staged}
     finally:
         remove(run_dir)

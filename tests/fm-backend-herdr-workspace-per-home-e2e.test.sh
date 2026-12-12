@@ -132,6 +132,21 @@ make_scratch_project() {  # <dir>
 PROJ1="$TMP_ROOT/scratch-project-1"; make_scratch_project "$PROJ1"
 PROJ2="$TMP_ROOT/scratch-project-2"; make_scratch_project "$PROJ2"
 
+# A fresh crew launch binds the adoption intake already recorded for its task
+# and stage; record each fixture home's brief against the project it spawns on.
+FM_HOME="$PRIMARY_HOME" FM_STATE_OVERRIDE="$PRIMARY_HOME/state" FM_DATA_OVERRIDE="$PRIMARY_HOME/data" \
+  FM_CONFIG_OVERRIDE="$PRIMARY_HOME/config" \
+  python3 "$ROOT/bin/fm-dod-registry.py" register --dod-id "DOD-cm1-r1" \
+    --contract "$PRIMARY_HOME/data/cm1/contract.md" --stage implementation --repo "$(basename "$PROJ1")" \
+    --task-id cm1 --approved-by fixture --json >/dev/null \
+  || fail "fixture adoption for cm1 did not register"
+FM_HOME="$SM_HOME" FM_STATE_OVERRIDE="$SM_HOME/state" FM_DATA_OVERRIDE="$SM_HOME/data" \
+  FM_CONFIG_OVERRIDE="$SM_HOME/config" \
+  python3 "$ROOT/bin/fm-dod-registry.py" register --dod-id "DOD-cm2-r1" \
+    --contract "$SM_HOME/data/cm2/contract.md" --stage implementation --repo "$(basename "$PROJ2")" \
+    --task-id cm2 --approved-by fixture --json >/dev/null \
+  || fail "fixture adoption for cm2 did not register"
+
 # --- 1. primary-shaped home: a crewmate spawns into the "firstmate" space ---
 
 CM1_OUT="$TMP_ROOT/cm1.out"; CM1_ERR="$TMP_ROOT/cm1.err"

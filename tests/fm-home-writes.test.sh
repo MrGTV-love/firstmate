@@ -52,6 +52,11 @@ cp -R "$foreign" "$TMP_ROOT/foreign-before"
 cd "$foreign"
 export FM_HOME="$home"
 run_home() { bash "$ROOT/bin/$1" "${@:2}"; }
+adopt_home() {
+  python3 "$ROOT/bin/fm-dod-registry.py" register --dod-id "$1" \
+    --contract "$home/data/$2/contract.md" --task-id "$2" --stage "$3" --repo "$4" \
+    --approved-by fixture --json >/dev/null || fail "could not adopt $1 in the configured home"
+}
 
 for id in archive-1 archive-2; do
   run_home fm-tasks-axi.sh add "$id" "home-owned backlog row" >/dev/null
@@ -142,6 +147,7 @@ chmod +x "$fakebin/tmux"
 export PATH="$fakebin:$PATH" TMUX='fixture,1,0' FM_SPAWN_NO_GUARD=1
 # Minimal filled task content, following fixtures.sh's spawn brief convention.
 fm_test_spawn_brief "$home" cwd-task 'Investigate home-owned writes.'
+adopt_home DOD-cwd-task-r1-design cwd-task design sample
 run_home fm-tasks-axi.sh add cwd-task 'Investigate home-owned writes' >/dev/null
 run_home fm-spawn.sh cwd-task "$project" --scout > "$TMP_ROOT/spawn.out" 2>&1 \
   || fail "foreign-directory spawn failed: $(cat "$TMP_ROOT/spawn.out")"
@@ -171,8 +177,14 @@ pass "spawn/send/status-resolution/control-exit/teardown keep durable writes in 
 # Promotion mutates the contract in both data and state without launching or
 # touching a repository. A second scout record isolates it from teardown's proof.
 fm_test_spawn_brief "$home" cwd-promote 'Implement the investigated change.'
+mkdir -p "$home/proj"
 fm_write_meta "$home/state/cwd-promote.meta" 'kind=scout' \
-  'window=firstmate:fm-cwd-promote' 'endpoint_task_id=cwd-promote' "worktree=$copy"
+  'window=firstmate:fm-cwd-promote' 'endpoint_task_id=cwd-promote' "worktree=$copy" "project=$home/proj"
+cwd_promote_sha=$(shasum -a 256 "$home/data/cwd-promote/contract.md" | awk '{print $1}')
+printf 'dod_id=DOD-cwd-promote-r1-design\ndod_stage=design\ncontract=%s/data/cwd-promote/contract.md@%s\n' \
+  "$home" "$cwd_promote_sha" >> "$home/state/cwd-promote.meta"
+adopt_home DOD-cwd-promote-r1-design cwd-promote design proj
+adopt_home DOD-cwd-promote-r1 cwd-promote implementation proj
 run_home fm-promote.sh cwd-promote --mode no-mistakes --yolo off > "$TMP_ROOT/promote.out" 2>&1 \
   || fail "foreign-directory promotion failed: $(cat "$TMP_ROOT/promote.out")"
 assert_grep 'kind=ship' "$home/state/cwd-promote.meta" "promotion did not change the home task contract"

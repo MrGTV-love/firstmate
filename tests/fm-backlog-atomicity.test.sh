@@ -25,6 +25,8 @@ set -u
 
 # shellcheck source=tests/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+# shellcheck source=tests/fixtures.sh
+. "$(dirname "${BASH_SOURCE[0]}")/fixtures.sh"
 # shellcheck source=bin/fm-timeout-lib.sh
 . "$ROOT/bin/fm-timeout-lib.sh"
 
@@ -59,11 +61,16 @@ pin_markdown_backend() {  # <addressing-root>
 
 # A home with a real backlog, a real project clone with an origin, a pooled
 # worktree, and stubs for every tool the spawn path shells out to.
-make_home() {  # <name> [task-id...]
-  local name=$1 case_dir home fakebin id
+make_home() {  # <name> [--data-dir <child>] [task-id...]
+  local name=$1 case_dir home fakebin id data
   shift
   case_dir="$TMP_ROOT/$name"
   home="$case_dir/home"
+  data="$home/data"
+  if [ "${1:-}" = --data-dir ]; then
+    data="$case_dir/$2"
+    shift 2
+  fi
   fakebin=$(fm_fakebin "$case_dir")
   mkdir -p "$home/state" "$home/config" "$home/data" "$home/projects"
   touch "$home/state/.last-watcher-beat"
@@ -90,6 +97,14 @@ Verify the atomic backlog transition.
 # Definition of done
 Delivery contract: mode=no-mistakes
 EOF
+  done
+  # Register only after relocation: immutable records name the adopted absolute path.
+  if [ "$data" != "$home/data" ]; then move_data "$case_dir" "$data"; fi
+  for id in "$@"; do
+    FM_HOME="$home" FM_DATA_OVERRIDE="$data" python3 "$ROOT/bin/fm-dod-registry.py" register \
+      --dod-id "DOD-$id-r1" --task-id "$id" --stage implementation --repo project \
+      --contract "$data/$id/contract.md" --approved-by fixture >/dev/null \
+      || fail "backlog fixture adoption for $id did not register"
   done
 
   cat > "$fakebin/tmux" <<'SH'
@@ -1116,10 +1131,9 @@ test_completion_targets_a_nested_relative_data_directory() {
 test_immediate_child_absolute_data_dispatches_and_completes() {
   local case_dir id data data_resolved backlog out
   id=atomic-immediate-child-data-b2
-  case_dir=$(make_home immediate-child-data "$id")
+  case_dir=$(make_home immediate-child-data --data-dir fm-records "$id")
   pin_markdown_backend "$case_dir"
   data="$case_dir/fm-records"
-  move_data "$case_dir" "$data"
   data_resolved=$(cd "$data" && pwd -P)
   backlog="$data/backlog.md"
   tasks-axi add "$id" "item for $id" --kind ship --file "$backlog" >/dev/null
@@ -1142,10 +1156,9 @@ test_immediate_child_absolute_data_dispatches_and_completes() {
 test_bare_relative_data_dispatches_and_completes() {
   local case_dir id data backlog out
   id=atomic-bare-relative-data-b2
-  case_dir=$(make_home bare-relative-data "$id")
+  case_dir=$(make_home bare-relative-data --data-dir records "$id")
   pin_markdown_backend "$case_dir"
   data="$case_dir/records"
-  move_data "$case_dir" "$data"
   backlog="$data/backlog.md"
   tasks-axi add "$id" "item for $id" --kind ship --file "$backlog" >/dev/null
 
@@ -1635,7 +1648,7 @@ assert_teardown_edges() {
   deps=$(stored_deps "$1" "$3")
   case ",$deps," in *",$2,"*) fail "$4: the dependent still stores the finished edge ($deps)" ;; esac
   case ",$deps," in *",$3-other,"*) ;; *) fail "$4: the dependent lost its other blocker ($deps)" ;; esac
-  tasks-axi show "$3" --file "$(backlog_of "$1")" 2>/dev/null | grep -q 'hold_kind: future' || fail "$4: the dependent lost its hold"
+  tasks-axi show "$3" --file "$(backlog_of "$1")" 2>/dev/null | grep 'hold_kind: future' >/dev/null || fail "$4: the dependent lost its hold"
 }
 
 test_a_legacy_record_teardown_clears_the_finished_blocker_with_no_timeout_wrapper() {
@@ -2225,7 +2238,7 @@ test_recovery_replay_clears_the_finished_blocker_from_its_dependents() {
   [ "$deps" = none ] || fail "replay left the finished edge on its only dependent: $deps"
   deps=$(tasks-axi show atomic-heal-dep-two --file "$(backlog_of "$case_dir")" 2>/dev/null | sed -n 's/^  deps: *//p' | tr -d '"')
   [ "$deps" = "blocked-by:atomic-heal-open" ] || fail "replay lost the other blocker: $deps"
-  tasks-axi show atomic-heal-dep-one --file "$(backlog_of "$case_dir")" 2>/dev/null | grep -qi 'waiting for the owner' \
+  tasks-axi show atomic-heal-dep-one --file "$(backlog_of "$case_dir")" 2>/dev/null | grep -i 'waiting for the owner' >/dev/null \
     || fail "replay lost the hold on the dependent"
   assert_contains "$out" "unblocked: atomic-heal-dep-one no longer waits on $id" \
     "replay did not report the dependent whose edge it cleared"
@@ -3187,9 +3200,7 @@ test_spawn_refuses_a_data_directory_symlinked_outside_the_home() {
   case_dir=$(make_home external-data "$id")
   home=$(home_of "$case_dir")
   add_item "$case_dir" "$id"
-  mkdir -p "$case_dir/outside"
-  mv "$home/data/backlog.md" "$home/data/$id" "$case_dir/outside/"
-  rmdir "$home/data"
+  mv "$home/data" "$case_dir/outside"
   ln -s "$case_dir/outside" "$home/data"
 
   out=$(TASKS_AXI_BACKEND=markdown run_ship_spawn "$case_dir" "$id") || rc=$?
@@ -3208,9 +3219,7 @@ test_configured_adapter_refuses_a_data_directory_outside_the_home() {
   case_dir=$(make_home external-data-beads "$id")
   home=$(home_of "$case_dir")
   add_item "$case_dir" "$id"
-  mkdir -p "$case_dir/outside"
-  mv "$home/data/backlog.md" "$home/data/$id" "$case_dir/outside/"
-  rmdir "$home/data"
+  mv "$home/data" "$case_dir/outside"
   ln -s "$case_dir/outside" "$home/data"
 
   out=$(TASKS_AXI_BACKEND=beads run_ship_spawn "$case_dir" "$id") || rc=$?
@@ -3326,11 +3335,10 @@ test_environment_selected_adapter_is_not_forced_to_markdown() {
 test_manual_backend_home_dispatches_and_completes_without_touching_the_backlog() {
   local case_dir id data data_resolved out
   id=atomic-manual-b12
-  case_dir=$(make_home manual-backend "$id")
+  case_dir=$(make_home manual-backend --data-dir manual-data "$id")
   printf '%s\n' manual > "$(home_of "$case_dir")/config/backlog-backend"
   pin_markdown_backend "$case_dir"
   data="$case_dir/manual-data"
-  move_data "$case_dir" "$data"
   data_resolved=$(cd "$data" && pwd -P)
   make_tasks_axi_incompatible "$case_dir"
   # Deliberately no backlog item: on a manual home the operator owns the file,
