@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/python3 -IB
 """Run one independent exact-head review for bin/fm-pr-auto-review.py in a clean scratch directory.
 
 Usage, the lane's argv: fm-review-runner.py <review-dir> <pr-url> <head> <diff-file> <repo-root> <model>
@@ -59,7 +59,6 @@ import importlib.util
 import json
 import os
 from pathlib import Path
-import re
 import shutil
 import subprocess
 import sys
@@ -69,31 +68,56 @@ if str(BIN) not in sys.path:
     sys.path.insert(0, str(BIN))
 import fm_review_policy as review_policy
 import fm_review_staging as review_staging
+from fm_review_staging import (
+    HARNESSES, HEX_SHA, Refused, SHELL_TOOLS, SKILL, TASK_ID, TOOLS, changed,
+    clean_env, launch, prompt, read_jsonl, remove, report_format, same_path,
+    scratch_root, served_models, served_name, stage,
+)
 
 REPO = BIN.parent
-SKILL = review_staging.SKILL
 DOD_REGISTRY = BIN / "fm-dod-registry.py"
 EMPTY_TREE_SHA1 = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
-TOOLS = review_staging.TOOLS
-SHELL_TOOLS = review_staging.SHELL_TOOLS
 # Keep protected-class list aligned with bin/fm-pr-auto-review.py (fm-correct-lint.py):
 # destructive, irreversible, security-sensitive
-HEX_SHA = review_staging.HEX_SHA
-TASK_ID = review_staging.TASK_ID
-HARNESSES = review_staging.HARNESSES
-Refused = review_staging.Refused
-read_jsonl = review_staging.read_jsonl
-served_name = review_staging.served_name
-served_models = review_staging.served_models
-same_path = review_staging.same_path
-scratch_root = review_staging.scratch_root
-clean_env = review_staging.clean_env
-report_format = review_staging.report_format
-prompt = review_staging.prompt
-stage = review_staging.stage
-changed = review_staging.changed
-remove = review_staging.remove
-launch = review_staging.launch
+
+
+_GUARD_READINESS_MODULE = []
+
+
+def _load_guard_readiness_module(home_dir=None):
+    if _GUARD_READINESS_MODULE:
+        return _GUARD_READINESS_MODULE[0]
+    fm_home = os.environ.get("FM_HOME", "").strip()
+    cands = [Path(p) / "bin" / "fm-guard-readiness.py" for p in (home_dir, fm_home) if p] + [BIN / "fm-guard-readiness.py"]
+    for cand in cands:
+        if cand.is_file() and not cand.is_symlink():
+            spec = importlib.util.spec_from_file_location("fm_guard_readiness_runner", str(cand))
+            if spec and spec.loader:
+                mod = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(mod)
+                _GUARD_READINESS_MODULE.append(mod)
+                return mod
+    return None
+
+
+def _verify_runner_caller_and_handoff():
+    fmgr = _load_guard_readiness_module()
+    if fmgr is None:
+        raise Refused("fm-guard-readiness.py missing; cannot authenticate supervisor caller")
+    err = fmgr.verify_runner_caller_and_handoff(
+        __file__, home_hint=os.environ.get("FM_HOME") or None, state_dir_hint=os.environ.get("FM_STATE_OVERRIDE") or None,
+    )
+    if err:
+        raise Refused(err)
+
+
+def check_runner_readiness(home, repo_root, head, base="", task="", repair_lane=False):
+    fmgr = _load_guard_readiness_module(home.home if home is not None else None)
+    if fmgr is None:
+        raise Refused("fm-guard-readiness.py missing; cannot verify design-gate readiness")
+    err = fmgr.check_runner_worktree_readiness(home, repo_root, head, base=base, task=task, repair_lane=repair_lane)
+    if err:
+        raise Refused(err)
 
 
 def load_lane():
@@ -131,6 +155,14 @@ def review(argv):
     entry = reader_entry(lane, home, model)
     task = task_from_review_dir(review_dir)
     worktree = (lane.read_meta(home, task) or {}).get("worktree", "") if task else ""
+    req_base = ""
+    req_file = review_dir.parent / (review_dir.name + ".run") / "request.json"
+    if req_file.is_file():
+        try:
+            req_base = str(json.loads(req_file.read_text(encoding="utf-8")).get("base") or "")
+        except (OSError, ValueError):
+            req_base = ""
+    check_runner_readiness(home, worktree if (worktree and os.path.isdir(worktree)) else repo_root, head, base=req_base, task=task or "")
     res = review_staging.stage_and_run_isolated_review(
         review_dir, url, head, diff, repo_root, model, str(entry.get("harness", "")),
         str(entry.get("effort") or ""), home, worktree=worktree,
@@ -147,7 +179,7 @@ def review(argv):
 
 def _git_out(repo_root, *args):
     return subprocess.run(
-        ["git", "-C", str(repo_root), *args],
+        ["/usr/bin/git", "--no-replace-objects", "-c", "core.useReplaceRefs=false", "-C", str(repo_root), *args],
         capture_output=True, text=True, check=False,
         env={**clean_env(), "GIT_NO_REPLACE_OBJECTS": "1", "GIT_GRAFT_FILE": os.devnull},
     )
@@ -205,6 +237,10 @@ def standalone_review(argv):
     args = parser.parse_args(argv)
 
     if args.repair_lane:
+        repo_rl = Path(args.repo).resolve()
+        if repo_rl.is_dir() and _git_out(repo_rl, "cat-file", "-t", args.target).stdout.strip() == "commit":
+            c_rl = _git_out(repo_rl, "rev-parse", "--verify", f"{args.target}^{{commit}}").stdout.strip()
+            check_runner_readiness(load_lane().Home(), str(repo_rl), c_rl, base=args.base, repair_lane=True)
         print(f"fm-review-runner: repair-lane exemption active for {args.dod}; isolated LLM review skipped")
         return 0
 
@@ -217,10 +253,9 @@ def standalone_review(argv):
         raise Refused(f"--repo does not exist: {repo_root}")
 
     reg_cmd = [sys.executable, str(DOD_REGISTRY), "resolve", args.dod, "--scope", args.scope, "--json"]
-    if args.scope == "repo":
-        reg_cmd.extend(["--repo-root", str(repo_root)])
-    if args.registry:
-        reg_cmd.extend(["--registry", args.registry])
+    for flag, val in (("--repo-root", str(repo_root) if args.scope == "repo" else ""), ("--registry", args.registry)):
+        if val:
+            reg_cmd.extend([flag, val])
     resolved = subprocess.run(reg_cmd, capture_output=True, text=True, check=False)
     try:
         res_data = json.loads(resolved.stdout)
@@ -281,15 +316,13 @@ def standalone_review(argv):
 
     lane = load_lane()
     home = lane.Home()
+    if kind == "commit":
+        check_runner_readiness(home, str(repo_root), commit_sha, base=merge_base_sha or args.base)
     model_id, entry = _select_standalone_model(lane, home, args.model, author_fams)
     harness_name = str(entry.get("harness", ""))
 
-    if args.review_dir:
-        review_dir = Path(args.review_dir).resolve()
-        review_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
-    else:
-        review_dir = (home.data / "dod" / "reviews" / f"{args.dod}-{head_token[:12]}-{os.getpid()}").resolve()
-        review_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    review_dir = Path(args.review_dir).resolve() if args.review_dir else (home.data / "dod" / "reviews" / f"{args.dod}-{head_token[:12]}-{os.getpid()}").resolve()
+    review_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
 
     shutil.copyfile(contract_path, review_dir / "contract.md")
     (review_dir / "pr.diff").write_text(diff_text, encoding="utf-8")
@@ -357,31 +390,28 @@ def standalone_review(argv):
         "--report-path", str(report_dest), "--diff-path", str(review_dir / "pr.diff"),
         "--scope", args.scope, "--json",
     ]
-    if merge_base_sha:
-        rec_cmd.extend(["--base-sha", merge_base_sha])
-    if args.scope == "repo":
-        rec_cmd.extend(["--repo-root", str(repo_root)])
-    if args.registry:
-        rec_cmd.extend(["--registry", args.registry])
-    if args.pr_url:
-        rec_cmd.extend(["--pr-url", args.pr_url])
-    if args.v3_evidence_receipt_sha:
-        rec_cmd.extend(["--v3-evidence-receipt-sha", args.v3_evidence_receipt_sha])
-    if args.override_reason:
-        rec_cmd.extend(["--override-reason", args.override_reason])
+    for flag, val in (
+        ("--base-sha", merge_base_sha),
+        ("--repo-root", str(repo_root) if args.scope == "repo" else ""),
+        ("--registry", args.registry),
+        ("--pr-url", args.pr_url),
+        ("--v3-evidence-receipt-sha", args.v3_evidence_receipt_sha),
+        ("--override-reason", args.override_reason),
+    ):
+        if val:
+            rec_cmd.extend([flag, val])
 
     rec_proc = subprocess.run(rec_cmd, capture_output=True, text=True, check=False)
     if rec_proc.returncode != 0:
         print(f"fm-review-runner: failed to record assessed outcome: {(rec_proc.stderr or rec_proc.stdout).strip()}", file=sys.stderr)
         return 1
-    rec_out = json.loads(rec_proc.stdout)
-    rec_row = rec_out.get("record") or {}
+    rec_row = json.loads(rec_proc.stdout).get("record") or {}
 
-    print(f"dod-id: {args.dod}")
-    print(f"contract-sha256: {contract_sha}")
-    print(f"surface-tree-sha: {tree_sha}")
-    print(f"verdict: {verdict}")
-    print(f"skill-receipt-sha256: {receipt_sha}")
+    for k, v in (
+        ("dod-id", args.dod), ("contract-sha256", contract_sha), ("surface-tree-sha", tree_sha),
+        ("verdict", verdict), ("skill-receipt-sha256", receipt_sha),
+    ):
+        print(f"{k}: {v}")
     for sm in served_list:
         print(f"served-model: {sm}")
     print(f"report-path: {report_dest}")
@@ -391,16 +421,13 @@ def standalone_review(argv):
 
 
 def main(argv):
-    if len(argv) >= 2 and argv[1].startswith("--"):
-        try:
-            return standalone_review(argv[1:])
-        except Refused as exc:
-            print(f"fm-review-runner: {exc}", file=sys.stderr)
-            return 2
-    if len(argv) != 7:
-        print("usage: fm-review-runner.py <review-dir> <pr-url> <head> <diff-file> <repo-root> <model> | --dod <DOD-ID> --target <sha> ...", file=sys.stderr)
-        return 2
     try:
+        _verify_runner_caller_and_handoff()
+        if len(argv) >= 2 and argv[1].startswith("--"):
+            return standalone_review(argv[1:])
+        if len(argv) != 7:
+            print("usage: fm-review-runner.py <review-dir> <pr-url> <head> <diff-file> <repo-root> <model> | --dod <DOD-ID> --target <sha> ...", file=sys.stderr)
+            return 2
         return review(argv[1:])
     except Refused as exc:
         print(f"fm-review-runner: {exc}", file=sys.stderr)

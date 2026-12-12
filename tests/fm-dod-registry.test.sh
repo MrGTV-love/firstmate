@@ -137,7 +137,7 @@ import os, pty, subprocess, sys
 rec_bin, *argv = sys.argv[1:]
 master, slave = pty.openpty()
 try:
-    proc = subprocess.Popen([sys.executable, rec_bin, "captain-word", *argv, "--interactive-override"], stdin=slave)
+    proc = subprocess.Popen(["/usr/bin/python3", "-I", "-B", rec_bin, "captain-word", *argv, "--interactive-override"], stdin=slave)
     os.close(slave); slave = -1; rc = proc.wait()
 finally:
     if slave >= 0: os.close(slave)
@@ -234,7 +234,7 @@ JSON
   # 4. Standalone fm-review-runner.py --dod FAIL auto-serializes regression fixture (Criterion 6).
   write_stub_claude "$case_dir" "FAIL" "$head_sha" "Triggered CV-01 unassessed widening"
   if FM_HOME="$case_dir/home" HOME="$case_dir/home" PATH="$case_dir/fakebin:$PATH" \
-      python3 "$REPO/bin/fm-review-runner.py" --dod DOD-SAMPLE-r2 --target "$head_sha" --base "$base_sha" \
+      /usr/bin/python3 -IB "$REPO/bin/fm-review-runner.py" --dod DOD-SAMPLE-r2 --target "$head_sha" --base "$base_sha" \
         --repo "$case_dir/repo" --author-families openai --round 1 >"$case_dir/fail.out" 2>"$case_dir/fail.err"; then
     fail "standalone FAIL review must exit non-zero"
   fi
@@ -255,7 +255,7 @@ JSON
   # 5. Standalone fm-review-runner.py --dod PASS records isolated PASS and enables carryover.
   write_stub_claude "$case_dir" "PASS" "$head_sha" ""
   FM_HOME="$case_dir/home" HOME="$case_dir/home" PATH="$case_dir/fakebin:$PATH" \
-    python3 "$REPO/bin/fm-review-runner.py" --dod DOD-SAMPLE-r2 --target "$head_sha" --base "$base_sha" \
+    /usr/bin/python3 -IB "$REPO/bin/fm-review-runner.py" --dod DOD-SAMPLE-r2 --target "$head_sha" --base "$base_sha" \
       --repo "$case_dir/repo" --author-families openai --round 2 >"$case_dir/pass.out" 2>"$case_dir/pass.err" \
     || fail "standalone PASS review failed: $(cat "$case_dir/pass.err")"
   grep -q '^verdict: PASS$' "$case_dir/pass.out" || fail "expected verdict: PASS"
@@ -328,7 +328,7 @@ JSON
   # Repair-lane exemption skips LLM review cleanly.
   local before_calls after_calls
   before_calls=$(cat "$case_dir/claude.calls")
-  FM_HOME="$case_dir/home" python3 "$REPO/bin/fm-review-runner.py" --dod DOD-SAMPLE-r2 --target "$head_sha" --repair-lane >"$case_dir/rl.out" \
+  FM_HOME="$case_dir/home" /usr/bin/python3 -IB "$REPO/bin/fm-review-runner.py" --dod DOD-SAMPLE-r2 --target "$head_sha" --repair-lane >"$case_dir/rl.out" \
     || fail "repair-lane exemption failed"
   after_calls=$(cat "$case_dir/claude.calls")
   [ "$before_calls" = "$after_calls" ] || fail "repair-lane must not invoke LLM"
@@ -383,23 +383,23 @@ PY
   # Call try_dod_registry_carryover + verify directly through fm-pr-auto-review.py step (mocking merge refusal so it stops cleanly after carry-over without mutating remote).
   before_calls=$(cat "$case_dir/claude.calls")
   FM_HOME="$case_dir/home" HOME="$case_dir/home" PATH="$case_dir/fakebin:$PATH" \
-    python3 "$REPO/bin/fm-pr-auto-review.py" step sample-task >"$case_dir/step.out" 2>"$case_dir/step.err" \
+    /usr/bin/python3 -IB "$REPO/bin/fm-pr-auto-review.py" step sample-task >"$case_dir/step.out" 2>"$case_dir/step.err" \
     || fail "fm-pr-auto-review.py step failed: $(cat "$case_dir/step.err")"
   after_calls=$(cat "$case_dir/claude.calls")
   [ "$before_calls" = "$after_calls" ] || fail "PR auto-review must NOT invoke duplicate LLM review when exact surface_tree_sha PASS carries over (calls $before_calls -> $after_calls)"
 
-  FM_HOME="$case_dir/home" python3 "$REPO/bin/fm-pr-auto-review.py" events sample-task >"$case_dir/events.out"
+  FM_HOME="$case_dir/home" /usr/bin/python3 -IB "$REPO/bin/fm-pr-auto-review.py" events sample-task >"$case_dir/events.out"
   local st_out
-  st_out=$(FM_HOME="$case_dir/home" python3 "$REPO/bin/fm-pr-auto-review.py" state sample-task)
+  st_out=$(FM_HOME="$case_dir/home" /usr/bin/python3 -IB "$REPO/bin/fm-pr-auto-review.py" state sample-task)
   grep -q "carried PASS from dod-registry DOD-SAMPLE-r2" "$case_dir/events.out" \
     || fail "expected carried PASS event; state='$st_out' events='$(cat "$case_dir/events.out")' err='$(cat "$case_dir/step.err")'"
-  FM_HOME="$case_dir/home" python3 "$REPO/bin/fm-review-record.py" verify \
+  FM_HOME="$case_dir/home" /usr/bin/python3 -IB "$REPO/bin/fm-review-record.py" verify \
     --pr https://github.com/acme/sample/pull/42 --head "$head_sha" --task sample-task --base "$base_sha" --json >"$case_dir/ver.json" \
     || fail "fm-review-record verify failed after carryover: $(cat "$case_dir/ver.json")"
   grep -q '"ok":true' "$case_dir/ver.json" || fail "expected ok:true from verify"
 
   # 7. Override reason capture on captain-word fails loudly on unregistered DOD-ID and captures real overridden FAIL.
-  if FM_HOME="$case_dir/home" python3 "$REPO/bin/fm-review-record.py" captain-word \
+  if FM_HOME="$case_dir/home" /usr/bin/python3 -IB "$REPO/bin/fm-review-record.py" captain-word \
       --pr https://github.com/acme/sample/pull/42 --head "$head_sha" \
       --words "bad dod" --dod-id DOD-UNREGISTERED-r1 --override-reason "should fail" --surface-tree-sha "$tree_sha" >"$case_dir/cw_bad.out" 2>&1; then
     fail "captain-word with unregistered --dod-id must fail loudly"
@@ -408,7 +408,7 @@ PY
   # Record a FAIL review for PR #42 first so captain-word override captures the real overridden FAIL output.
   local fail_report
   fail_report=$(awk -F': ' '/^report-path: /{print $2}' "$case_dir/fail.out")
-  FM_HOME="$case_dir/home" python3 "$REPO/bin/fm-review-record.py" review \
+  FM_HOME="$case_dir/home" /usr/bin/python3 -IB "$REPO/bin/fm-review-record.py" review \
     --pr https://github.com/acme/sample/pull/42 --head "$head_sha" --verdict FAIL \
     --reader-model claude-sonnet-5-5 --author-groups '{"ship":["openai-codex/gpt-6.1-terra"]}' \
     --report "$fail_report" --loosens-deny-allow-list no --widens-guard yes --customer-data-billing-spend no \
@@ -481,7 +481,7 @@ PY
   # F3: Standalone PASS with Failed mandatory criterion must NOT be recorded as PASS.
   write_stub_claude "$case_dir" "PASS" "$head_sha" "" "Failed"
   if FM_HOME="$case_dir/home" HOME="$case_dir/home" PATH="$case_dir/fakebin:$PATH" \
-      python3 "$REPO/bin/fm-review-runner.py" --dod DOD-SAMPLE-r2 --target "$head_sha" --base "$base_sha" \
+      /usr/bin/python3 -IB "$REPO/bin/fm-review-runner.py" --dod DOD-SAMPLE-r2 --target "$head_sha" --base "$base_sha" \
         --repo "$case_dir/repo" --author-families openai --round 3 >"$case_dir/bad_grade.out" 2>"$case_dir/bad_grade.err"; then
     fail "PASS with Failed mandatory criterion must fail"
   fi
@@ -493,14 +493,14 @@ PY
   cp "$pass_receipt" "$case_dir/stale-rev/session-record.jsonl"
   write_stub_claude "$case_dir" "PASS" "$head_sha" "" "Passed" "1"
   if FM_HOME="$case_dir/home" HOME="$case_dir/home" PATH="$case_dir/fakebin:$PATH" \
-      python3 "$REPO/bin/fm-review-runner.py" --dod DOD-SAMPLE-r2 --target "$head_sha" --base "$base_sha" \
+      /usr/bin/python3 -IB "$REPO/bin/fm-review-runner.py" --dod DOD-SAMPLE-r2 --target "$head_sha" --base "$base_sha" \
         --repo "$case_dir/repo" --author-families openai --review-dir "$case_dir/stale-rev" --round 4 >"$case_dir/stale.out" 2>"$case_dir/stale.err"; then
     fail "reused review-dir with no new review.md must fail instead of reusing stale PASS"
   fi
 
   # F5: Standalone review omitting --author-families must refuse.
   if FM_HOME="$case_dir/home" HOME="$case_dir/home" PATH="$case_dir/fakebin:$PATH" \
-      python3 "$REPO/bin/fm-review-runner.py" --dod DOD-SAMPLE-r2 --target "$head_sha" --base "$base_sha" \
+      /usr/bin/python3 -IB "$REPO/bin/fm-review-runner.py" --dod DOD-SAMPLE-r2 --target "$head_sha" --base "$base_sha" \
         --repo "$case_dir/repo" >"$case_dir/no_af.out" 2>"$case_dir/no_af.err"; then
     fail "standalone review omitting --author-families must refuse"
   fi
@@ -528,12 +528,12 @@ PY
   grep -q '"FILE_NOT_FOUND"' "$case_dir/bad_fx.json" || fail "expected FILE_NOT_FOUND on nonexistent fixture path"
 
   # F11: captain-word --override-reason with NO exact-head FAIL must refuse, while without --dod-id after exact-head FAIL STILL writes a fixture.
-  if FM_HOME="$case_dir/home" python3 "$REPO/bin/fm-review-record.py" captain-word \
+  if FM_HOME="$case_dir/home" /usr/bin/python3 -IB "$REPO/bin/fm-review-record.py" captain-word \
       --pr https://github.com/acme/sample/pull/999 --head "$head_sha" \
       --words "no fail exists" --override-reason "invented override" >"$case_dir/cw_nofail.out" 2>&1; then
     fail "captain-word --override-reason with no exact-head FAIL review must refuse"
   fi
-  FM_HOME="$case_dir/home" python3 "$REPO/bin/fm-review-record.py" review \
+  FM_HOME="$case_dir/home" /usr/bin/python3 -IB "$REPO/bin/fm-review-record.py" review \
     --pr https://github.com/acme/sample/pull/44 --head "$head_sha" --verdict FAIL \
     --reader-model claude-sonnet-5-5 --author-groups '{"ship":["openai-codex/gpt-6.1-terra"]}' \
     --report "$fail_report" --loosens-deny-allow-list no --widens-guard yes --customer-data-billing-spend no \
@@ -550,7 +550,7 @@ PY
   # F1: Editing task contract.md after standalone PASS MUST prevent PR carry-over!
   write_stub_claude "$case_dir" "PASS" "$head_sha" "" "Passed"
   FM_HOME="$case_dir/home" HOME="$case_dir/home" PATH="$case_dir/fakebin:$PATH" \
-    python3 "$REPO/bin/fm-review-runner.py" --dod DOD-SAMPLE-r2 --target "$head_sha" --base "$base_sha" \
+    /usr/bin/python3 -IB "$REPO/bin/fm-review-runner.py" --dod DOD-SAMPLE-r2 --target "$head_sha" --base "$base_sha" \
       --repo "$case_dir/repo" --author-families openai --round 5 >"$case_dir/pass5.out" 2>"$case_dir/pass5.err" \
     || fail "fresh PASS round 5 failed"
   mkdir -p "$case_dir/home/data/drift-task"
@@ -578,8 +578,8 @@ dod_id=DOD-SAMPLE-r2
 contract=$case_dir/home/data/drift-task/contract.md@$csha2
 EOF
   FM_HOME="$case_dir/home" HOME="$case_dir/home" PATH="$case_dir/fakebin:$PATH" \
-    python3 "$REPO/bin/fm-pr-auto-review.py" step drift-task >"$case_dir/drift_step.out" 2>"$case_dir/drift_step.err" || true
-  FM_HOME="$case_dir/home" python3 "$REPO/bin/fm-pr-auto-review.py" events drift-task >"$case_dir/drift_events.out"
+    /usr/bin/python3 -IB "$REPO/bin/fm-pr-auto-review.py" step drift-task >"$case_dir/drift_step.out" 2>"$case_dir/drift_step.err" || true
+  FM_HOME="$case_dir/home" /usr/bin/python3 -IB "$REPO/bin/fm-pr-auto-review.py" events drift-task >"$case_dir/drift_events.out"
   if grep -q "carried PASS from dod-registry" "$case_dir/drift_events.out"; then
     fail "PR lane MUST NOT carry over PASS when task contract.md drifted from pin"
   fi

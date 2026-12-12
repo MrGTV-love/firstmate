@@ -1704,10 +1704,27 @@ detect_local_config() {
 # session start by bin/fm-pr-auto-review.py runner-check.
 review_runner_check() {
   local note
-  command -v python3 >/dev/null 2>&1 || return 0
+  [ -x /usr/bin/python3 ] || return 0
   note=$(FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" FM_CONFIG_OVERRIDE="$CONFIG" \
-    python3 "$SCRIPT_DIR/fm-pr-auto-review.py" runner-check 2>/dev/null) && return 0
+    /usr/bin/python3 -IB "$SCRIPT_DIR/fm-pr-auto-review.py" runner-check 2>/dev/null) && return 0
   [ -z "$note" ] || printf 'REVIEW_RUNNER: %s\n' "$note"
+}
+
+ensure_prepush_hook_installed() {
+  [ -x "$SCRIPT_DIR/fm-prepush-hook.sh" ] || return 0
+  [ -e "$FM_ROOT/.git" ] || return 0
+  if [ ! -f "$FM_ROOT/bin/fm-guard-readiness.py" ] && [ ! -f "$FM_ROOT/docs/guards/registry.json" ]; then
+    return 0
+  fi
+  if FM_HOME="$FM_HOME" /bin/bash -p "$SCRIPT_DIR/fm-prepush-hook.sh" status --verify-fresh --repo "$FM_ROOT" >/dev/null 2>&1; then
+    return 0
+  fi
+  local err_out=""
+  if ! err_out=$(FM_HOME="$FM_HOME" /bin/bash -p "$SCRIPT_DIR/fm-prepush-hook.sh" install --repo "$FM_ROOT" 2>&1); then
+    printf 'PREPUSH_HOOK: %s\n' "$err_out" >&2
+    return 1
+  fi
+  return 0
 }
 
 # Shadow-backlog check. When this home's data directory is not the code root's,
@@ -1869,6 +1886,9 @@ if [ "${FM_BOOTSTRAP_DETECT_ONLY:-0}" != 1 ]; then
   fi
   # x_mode_setup writes local Relay artifacts only and never leaves the machine.
   local_phase && x_mode_setup
+  if local_phase; then
+    ensure_prepush_hook_installed || exit 1
+  fi
   # Adopt existing durable contribution links without making a network call.
   # Detection-only startup must never publish a check registration.
   if local_phase && command -v jq >/dev/null 2>&1 \

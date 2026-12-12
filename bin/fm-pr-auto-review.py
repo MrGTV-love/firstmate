@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/python3 -IB
 """Request the missing independent exact-head reads of a green registered PR and merge on a covering PASS.
 
 Usage (FM_HOME names the absolute home; FM_STATE_OVERRIDE and FM_CONFIG_OVERRIDE select state and config):
@@ -171,6 +171,16 @@ PRIOR_REPORT_MAX_BYTES = 65536
 _RECORD_MODULE = []
 _REDESIGN_MODULE = []
 _ENFORCEMENT_PLANE_MODULE = []
+_GUARD_READINESS_MODULE = []
+
+
+def load_guard_readiness_module():
+    if not _GUARD_READINESS_MODULE:
+        spec = importlib.util.spec_from_file_location("fm_guard_readiness_auto", BIN / "fm-guard-readiness.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        _GUARD_READINESS_MODULE.append(module)
+    return _GUARD_READINESS_MODULE[0]
 
 
 def load_enforcement_plane_module():
@@ -506,6 +516,17 @@ def runner_path(home):
         return None, f"{path} is not an absolute path"
     if not (os.path.isfile(path) and os.access(path, os.X_OK)):
         return None, f"{path} is not an executable file"
+    fmgr = load_guard_readiness_module()
+    try:
+        home_primary = fmgr.home_primary_top(home.home if home is not None else None)
+    except (OSError, fmgr.ObjectIntegrityError) as exc:
+        return None, f"cannot verify git-backed home {home.home}: {exc}"
+    if home_primary is not None:
+        try:
+            anchored, _, _, _ = fmgr.verify_anchored_primary_runner(home_primary, runner_path=path)
+        except (OSError, fmgr.ObjectIntegrityError) as exc:
+            return None, f"cannot verify primary HEAD runner: {exc}"
+        return str(anchored), ""
     return path, ""
 
 
@@ -578,7 +599,7 @@ def owed(plan):
 
 
 def author_plan(home, task, url, sha, base):
-    result = run([sys.executable, str(BIN / "fm-review-record.py"), "plan", "--pr", url, "--head", sha,
+    result = run(["/usr/bin/python3", "-I", "-B", str(BIN / "fm-review-record.py"), "plan", "--pr", url, "--head", sha,
                   "--task", task, "--base", base], home)
     try:
         plan = json.loads(result.stdout)
@@ -595,13 +616,13 @@ def ensure_objects(meta, sha, base):
     if not worktree or not os.path.isdir(worktree):
         return
     missing = [ref for ref in (base, sha)
-               if run(["git", "-C", worktree, "cat-file", "-e", f"{ref}^{{commit}}"]).returncode]
+               if run(["/usr/bin/git", "--no-replace-objects", "-c", "core.useReplaceRefs=false", "-C", worktree, "cat-file", "-e", f"{ref}^{{commit}}"]).returncode]
     if missing:
-        run(["git", "-C", worktree, "fetch", "--quiet", "origin", *missing])
+        run(["/usr/bin/git", "--no-replace-objects", "-c", "core.useReplaceRefs=false", "-C", worktree, "fetch", "--quiet", "origin", *missing])
 
 
 def verify(home, task, url, sha, base):
-    result = run([sys.executable, str(BIN / "fm-review-record.py"), "verify", "--pr", url, "--head", sha,
+    result = run(["/usr/bin/python3", "-I", "-B", str(BIN / "fm-review-record.py"), "verify", "--pr", url, "--head", sha,
                   "--task", task, "--base", base, "--json"], home)
     try:
         return json.loads(result.stdout)
@@ -610,7 +631,7 @@ def verify(home, task, url, sha, base):
 
 
 def latest_review(home, url):
-    result = run([sys.executable, str(BIN / "fm-review-record.py"), "latest", "--pr", url], home)
+    result = run(["/usr/bin/python3", "-I", "-B", str(BIN / "fm-review-record.py"), "latest", "--pr", url], home)
     try:
         return (json.loads(result.stdout) or {}).get("review")
     except ValueError:
@@ -932,7 +953,7 @@ def collect(home, task, url, sha, base, side, meta):
                 for served_model in served:
                     if served_model in already:
                         continue
-                    command = [sys.executable, str(BIN / "fm-review-record.py"), "review", "--pr", url, "--head", sha,
+                    command = ["/usr/bin/python3", "-I", "-B", str(BIN / "fm-review-record.py"), "review", "--pr", url, "--head", sha,
                                "--verdict", verdict, "--reader-model", served_model, "--author-groups", json.dumps(groups),
                                "--covered-groups", json.dumps(covered), "--report", frep_path]
                     if dod_verified:
@@ -966,7 +987,7 @@ def collect(home, task, url, sha, base, side, meta):
                 if served_model in already:
                     continue
                 recorded_now = True
-                command = [sys.executable, str(BIN / "fm-review-record.py"), "review", "--pr", url, "--head", sha,
+                command = ["/usr/bin/python3", "-I", "-B", str(BIN / "fm-review-record.py"), "review", "--pr", url, "--head", sha,
                            "--verdict", verdict, "--reader-model", served_model, "--author-groups", json.dumps(groups),
                            "--covered-groups", json.dumps(covered), "--report", report]
                 if verdict == "PASS":
@@ -1392,52 +1413,17 @@ def closure_pack_section(worktree, sha, review_dir, prior_fail):
     ])
 
 
+def run_guard_readiness_check(home, task, worktree, base, sha, author_families, record_dir=None, extra_args=()):
+    return check_guard_readiness(home, task, worktree, base, sha, author_families, record_dir=record_dir, extra_args=extra_args)
+
+
 def check_guard_readiness(home, task, worktree, base, sha, author_families, record_dir=None, extra_args=()):
-    """Run bin/fm-guard-readiness.py --auto --json fail-closed; returns (result_dict, scope_str, error_string)."""
     scopes, scope_err = read_meta_all_scopes(home, task)
     if scope_err:
         return None, "", f"guard readiness gate failed: {scope_err}"
-    scope_meta = scopes.get("guard_design_scope", "")
-    eval_meta = scopes.get("eval_design_scope", "")
-    hook_meta = scopes.get("hook_design_scope", "")
-    rdir = Path(record_dir) if record_dir else (home.data / task)
-    cmd = [
-        sys.executable, str(BIN / "fm-guard-readiness.py"), "check",
-        "--auto", "--json",
-        "--record-dir", str(rdir),
-        "--repo-dir", str(worktree),
-        "--base", base,
-        "--head", sha,
-        "--task-id", task,
-        "--state-dir", str(home.state),
-    ]
-    if scope_meta:
-        cmd.extend(["--scope", scope_meta])
-    if eval_meta:
-        cmd.extend(["--eval-scope", eval_meta])
-    if hook_meta:
-        cmd.extend(["--hook-scope", hook_meta])
-    if author_families:
-        cmd.extend(["--derived-author-families", ",".join(sorted(author_families))])
-    cfg_override = os.environ.get("FM_GUARD_READINESS_CONFIG")
-    if cfg_override:
-        cmd.extend(["--config-file", cfg_override])
-    if extra_args:
-        cmd.extend(list(extra_args))
-    result = run(cmd, home)
-    try:
-        parsed = json.loads(result.stdout)
-    except ValueError:
-        detail = (result.stderr.strip() or result.stdout.strip() or f"exit {result.returncode}")[:200]
-        return None, scope_meta, f"guard readiness gate failed: unparseable output ({detail})"
-    if not isinstance(parsed, dict) or parsed.get("schema") != "fm-guard-readiness-result.v1":
-        return None, scope_meta, "guard readiness gate failed: invalid result schema"
-    if result.returncode != 0 or parsed.get("ok") is not True:
-        reasons = parsed.get("reasons") or [f"exit {result.returncode}"]
-        return parsed, scope_meta, f"guard readiness gate failed: {'; '.join(str(r) for r in reasons)[:300]}"
-    if not isinstance(parsed.get("inputs_sha256"), str) or not parsed["inputs_sha256"]:
-        return None, scope_meta, "guard readiness gate failed: missing inputs_sha256 digest"
-    return parsed, scope_meta, None
+    return load_guard_readiness_module().run_auto_guard_readiness_check(
+        home, task, scopes, worktree, base, sha, author_families, record_dir=record_dir, extra_args=extra_args,
+    )
 
 
 _HELD_READINESS_LOCKS = set()
@@ -1925,9 +1911,23 @@ def request_read(home, task, url, sha, base, side, meta, view, plan, model_id, c
             return live_err
     run_dir = review_dir.parent / (review_dir.name + ".run")
     run_dir.mkdir(mode=0o700, exist_ok=True)
+    fmgr = load_guard_readiness_module()
+    py_err = fmgr._check_root_owned_path("/usr/bin/python3")
+    if py_err:
+        return f"unsafe system python3: {py_err}"
+    env_err = fmgr._check_hostile_env()
+    if env_err:
+        return f"hostile environment refused: {env_err}"
+    home_primary, runner, primary_head, runner_sha256, prep_err = fmgr.prepare_stage1_runner_handoff(home, runner)
+    if prep_err:
+        return prep_err
     request = {"at": int(time.time()), "model": model_id, "dir": str(review_dir), "head": sha, "base": base, "covers": covers,
                "runner": runner, "pr": url, "root": meta.get("project", ""), "argv_model": model_id,
                "closure_of": prior_fail["head"] if prior_fail is not None else None}
+    if home_primary is not None:
+        request["home_primary_top"] = str(home_primary)
+        request["runner_sha256"] = runner_sha256
+        request["primary_head"] = primary_head
     if snap_first and snap_first.get("in_scope"):
         request["verified_snapshot_sha256"] = snap_first["snapshot_sha256"]
         request["snapshot_nonce"] = snap_first["snapshot_nonce"]
@@ -1942,9 +1942,13 @@ def request_read(home, task, url, sha, base, side, meta, view, plan, model_id, c
     side.save()
     lock = open(run_dir / "lock", "a+")
     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "_read", str(run_dir), str(lock.fileno())],
+    stage1_script = str(home_primary / "bin" / "fm-pr-auto-review.py") if home_primary is not None else str(Path(__file__).resolve())
+    stage1_cwd = str(home_primary) if home_primary is not None else str(home.home)
+    stage1_env = fmgr.build_scrubbed_home_env(home.home, home.state, home.config, home.data)
+    subprocess.Popen(["/usr/bin/python3", "-I", "-B", stage1_script, "_read", str(run_dir), str(lock.fileno())],
+                     cwd=stage1_cwd,
                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                     pass_fds=(lock.fileno(),), start_new_session=True, env=home.env())
+                     pass_fds=(lock.fileno(),), start_new_session=True, env=stage1_env)
     lock.close()
     phase(side, sha, "reading", f"{sha[:12]} by {model_id}")
     closure_note = f" (closure of {prior_fail['head'][:12]})" if prior_fail is not None else ""
@@ -1955,11 +1959,20 @@ def request_read(home, task, url, sha, base, side, meta, view, plan, model_id, c
 def read_worker(run_dir, fd):
     """The detached reader: holds the inherited lock for as long as the runner runs, then writes result.json."""
     run_dir = Path(run_dir)
+    fmgr = load_guard_readiness_module()
+    py_err = fmgr._check_root_owned_path("/usr/bin/python3")
+    if py_err:
+        write_atomic(run_dir / "result.json", json.dumps({"rc": 2, "served_models": [], "tail": f"unsafe python3: {py_err}", "report": ""}) + "\n")
+        return
+    env_err = fmgr._check_hostile_env()
+    if env_err:
+        write_atomic(run_dir / "result.json", json.dumps({"rc": 2, "served_models": [], "tail": f"hostile env: {env_err}", "report": ""}) + "\n")
+        return
     request = json.loads((run_dir / "request.json").read_text(encoding="utf-8"))
-    command = [request["runner"], request["dir"], request["pr"], request["head"], "pr.diff",
-               request["root"], request["argv_model"]]
-    done = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, text=True, check=False,
-                          pass_fds=(int(fd),))
+    done, h_err = fmgr.run_stage2_verified_runner_handoff(Home(), run_dir, fd, request)
+    if h_err:
+        write_atomic(run_dir / "result.json", json.dumps({"rc": 2, "served_models": [], "tail": h_err, "report": ""}) + "\n")
+        return
     out = (done.stdout or "") + (done.stderr or "")
     served = list(dict.fromkeys(re.findall(r"(?m)^served-model: (\S+)$", done.stdout or "")))
     receipt_lines = [line.split(":", 1)[1].strip() for line in (done.stdout or "").splitlines()
@@ -2146,7 +2159,7 @@ def try_dod_registry_carryover(home, task, url, sha, base, meta, side, plan):
 
             def build_carry_cmds(frep_path):
                 rec_cmd = [
-                    sys.executable, str(BIN / "fm-review-record.py"), "review",
+                    "/usr/bin/python3", "-I", "-B", str(BIN / "fm-review-record.py"), "review",
                     "--pr", url, "--head", sha, "--verdict", "PASS",
                     "--reader-model", payload["reader_model"],
                     "--author-groups", json.dumps(groups),
@@ -2182,7 +2195,7 @@ def try_dod_registry_carryover(home, task, url, sha, base, meta, side, plan):
             carried_report = carried_dir / "review.md"
             carried_report.write_text(carried_text, encoding="utf-8")
             rec_cmd = [
-                sys.executable, str(BIN / "fm-review-record.py"), "review",
+                "/usr/bin/python3", "-I", "-B", str(BIN / "fm-review-record.py"), "review",
                 "--pr", url, "--head", sha, "--verdict", "PASS",
                 "--reader-model", payload["reader_model"],
                 "--author-groups", json.dumps(groups),
@@ -2608,6 +2621,19 @@ def events_text(home, task):
 
 
 def main(argv):
+    if sys.version_info < (3, 9):
+        print(f"error: Python >= 3.9 required (got {sys.version_info[:3]})", file=sys.stderr)
+        return 2
+    fmgr = load_guard_readiness_module()
+    prov_err = fmgr._require_trusted_supervisor_caller(
+        __file__,
+        "fm-pr-auto-review.py",
+        home_hint=os.environ.get("FM_HOME") or None,
+        state_dir_hint=os.environ.get("FM_STATE_OVERRIDE") or None,
+    )
+    if prov_err:
+        print(f"error: {prov_err}", file=sys.stderr)
+        return 2
     if len(argv) == 4 and argv[1] == "_read":
         read_worker(argv[2], argv[3])
         return 0

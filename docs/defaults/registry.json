@@ -145,6 +145,16 @@
       "owner_quote": "data/digest/*.md print at the end of FLEET STATE; no line cap; a 64 KB runaway-only byte cap with a loud \"NOTE CUT\" line",
       "owner_date": "2026-12-07",
       "effect": "Runaway-only 64 KiB byte cap per data/digest/*.md home note in the session-start digest, emitting NOTE CUT when exceeded."
+    },
+    {
+      "id": "guard-readiness-max-repo-tree-entries",
+      "file": "bin/fm-guard-readiness.py",
+      "name": "MAX_REPO_TREE_ENTRIES",
+      "value": "100000",
+      "provenance": "owner-approved",
+      "owner_quote": "as recommended (Ratify MAX_REPO_TREE_ENTRIES = 100000 in docs/defaults/registry.json; C1 tree-walk DoS bound)",
+      "owner_date": "2026-12-12",
+      "effect": "Fails closed when walking a repository tree object exceeding 100,000 entries during push, review, and merge readiness verification."
     }
   ]
 }

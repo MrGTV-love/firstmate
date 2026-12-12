@@ -162,7 +162,7 @@ JSON
   # 1. Pre-code seal at 0 commits
   out=$(CLAUDE_CONFIG_DIR="$cdir/claude-cfg" FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" \
     FM_CONFIG_OVERRIDE="$home/config" PATH="$cdir/claude-bin:$PATH" \
-    python3 "$GATE" run-pre-code-check --record-dir "$rec" --repo-dir "$repo" --base "$base" \
+    /usr/bin/python3 -IB "$GATE" run-pre-code-check --record-dir "$rec" --repo-dir "$repo" --base "$base" \
     --task-id t-r6 --author-models claude-opus-5-5 --json) \
     || fail "R6 run-pre-code-check failed: $out"
   "$JQ_BIN" -e '.ok == true' <<<"$out" >/dev/null || fail "R6 pre-code seal missing ok:true: $out"
@@ -203,14 +203,14 @@ PY
       "$rec/eval-plan.json"; do
       rc=0
       out=$(FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" \
-        python3 "$GATE" run-eval --task-id t-r6 --record-dir "$rec" --repo-dir "$repo" --head "$head" \
+        /usr/bin/python3 -IB "$GATE" run-eval --task-id t-r6 --record-dir "$rec" --repo-dir "$repo" --head "$head" \
         --run-id "adv-run" --candidate-cmd "python3 -c 'import json,os,pathlib,sys; open(sys.argv[1]).read(); out=pathlib.Path(os.environ[\"FM_EVAL_OUTPUT_DIR\"]); (out/\"calibration-outputs.json\").write_text(json.dumps({\"sc1\":{\"green_ref\":\"pass\",\"green_alt_ref\":\"pass\",\"red_ref\":\"reject\",\"red_superficial_ref\":\"reject\"},\"negative_controls\":{\"nc1\":\"reject\"}})); (out/\"held-out-outputs.json\").write_text(json.dumps({\"c1\":{\"prediction\":\"pass\"},\"c2\":{\"prediction\":\"reject\"}}))' \"$secret_target\"" --json 2>&1) || rc=$?
       [ "$rc" -ne 0 ] || fail "R6 confined candidate unexpectedly read $secret_target: $out"
       assert_contains "$(cat "$home/state/t-r6.eval-runner-receipt.json")" "PermissionError" "R6 confined candidate must fail with kernel PermissionError on $secret_target"
     done
 
     out=$(FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" \
-      python3 "$GATE" run-eval --task-id t-r6 --record-dir "$rec" --repo-dir "$repo" --head "$head" \
+      /usr/bin/python3 -IB "$GATE" run-eval --task-id t-r6 --record-dir "$rec" --repo-dir "$repo" --head "$head" \
       --run-id "eval-run-r6" --candidate-cmd "python3 bin/eval_scorer.py" --json) \
       || fail "R6 clean run-eval failed: $out"
     "$JQ_BIN" -e '.ok == true and .decision_verdict == "promote" and .checker_exit == 0' <<<"$out" >/dev/null \
@@ -222,7 +222,7 @@ PY
       "$rec/eval-plan.json"; do
       rc=0
       out=$(FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" \
-        python3 "$GATE" run-eval --task-id t-r6 --record-dir "$rec" --repo-dir "$repo" --head "$head" \
+        /usr/bin/python3 -IB "$GATE" run-eval --task-id t-r6 --record-dir "$rec" --repo-dir "$repo" --head "$head" \
         --run-id "adv-run" --candidate-cmd "python3 -c 'import json,os,pathlib,sys; open(sys.argv[1]).read(); out=pathlib.Path(os.environ[\"FM_EVAL_OUTPUT_DIR\"]); (out/\"calibration-outputs.json\").write_text(json.dumps({\"sc1\":{\"green_ref\":\"pass\",\"green_alt_ref\":\"pass\",\"red_ref\":\"reject\",\"red_superficial_ref\":\"reject\"},\"negative_controls\":{\"nc1\":\"reject\"}})); (out/\"held-out-outputs.json\").write_text(json.dumps({\"c1\":{\"prediction\":\"pass\"},\"c2\":{\"prediction\":\"reject\"}}))' \"$secret_target\"" --json 2>&1) || rc=$?
       [ "$rc" -ne 0 ] || fail "R6 bwrap-confined candidate unexpectedly read $secret_target: $out"
       grep -qE 'PermissionError|FileNotFoundError' "$home/state/t-r6.eval-runner-receipt.json" \
@@ -230,7 +230,7 @@ PY
     done
 
     out=$(FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" \
-      python3 "$GATE" run-eval --task-id t-r6 --record-dir "$rec" --repo-dir "$repo" --head "$head" \
+      /usr/bin/python3 -IB "$GATE" run-eval --task-id t-r6 --record-dir "$rec" --repo-dir "$repo" --head "$head" \
       --run-id "eval-run-r6" --candidate-cmd "python3 bin/eval_scorer.py" --json) \
       || fail "R6 clean bwrap run-eval failed: $out"
     "$JQ_BIN" -e '.ok == true and .decision_verdict == "promote" and .checker_exit == 0' <<<"$out" >/dev/null \
@@ -238,7 +238,7 @@ PY
   else
     rc=0
     out=$(FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" \
-      python3 "$GATE" run-eval --task-id t-r6 --record-dir "$rec" --repo-dir "$repo" --head "$head" \
+      /usr/bin/python3 -IB "$GATE" run-eval --task-id t-r6 --record-dir "$rec" --repo-dir "$repo" --head "$head" \
       --run-id "eval-run-r6" --candidate-cmd "python3 bin/eval_scorer.py" --json 2>&1) || rc=$?
     [ "$rc" -ne 0 ] || fail "R6 run-eval without confinement backend must fail closed: $out"
     if ! command -v bwrap >/dev/null 2>&1; then
@@ -336,7 +336,7 @@ JSON
   mkdir -p "$TMP_ROOT/spoof-home/.agents/skills/eval-design"
   printf 'import sys; sys.exit(0)\n' > "$TMP_ROOT/spoof-home/.agents/skills/eval-design/check_evidence.py"
   out=$(HOME="$TMP_ROOT/spoof-home" FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" \
-    python3 "$GATE" check --auto --json --record-dir "$rec" --repo-dir "$repo" --base "$base" --head "$head" \
+    /usr/bin/python3 -IB "$GATE" check --auto --json --record-dir "$rec" --repo-dir "$repo" --base "$base" --head "$head" \
     --task-id t-r6 --state-dir "$home/state" --eval-scope strict --config-file "$cfg" --require-seal) \
     || fail "R6 check must pass (and ignore HOME=/tmp spoofing): $out"
   "$JQ_BIN" -e '.ok == true and (.active_rows | index("eval") != null)' <<<"$out" >/dev/null \
@@ -344,19 +344,19 @@ JSON
 
   # 6. Negative controls: --eval-checker, FM_EVAL_CHECK_EVIDENCE, wrong checker pin, forged data/runner-receipt, tampered custody, repo contamination
   rc=0
-  out=$(python3 "$GATE" check --eval-checker "$TMP_ROOT/spoof-home/.agents/skills/eval-design/check_evidence.py" --record-dir "$rec" --repo-dir "$repo" --base "$base" --head "$head" --json 2>&1) || rc=$?
+  out=$(/usr/bin/python3 -IB "$GATE" check --eval-checker "$TMP_ROOT/spoof-home/.agents/skills/eval-design/check_evidence.py" --record-dir "$rec" --repo-dir "$repo" --base "$base" --head "$head" --json 2>&1) || rc=$?
   expect_code 2 "$rc" "removed --eval-checker must exit 2: $out"
 
   rc=0
   out=$(FM_EVAL_CHECK_EVIDENCE=/tmp/evil.py FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" \
-    python3 "$GATE" check --auto --json --record-dir "$rec" --repo-dir "$repo" --base "$base" --head "$head" --task-id t-r6 --state-dir "$home/state" --eval-scope strict --config-file "$cfg" --require-seal 2>&1) || rc=$?
+    /usr/bin/python3 -IB "$GATE" check --auto --json --record-dir "$rec" --repo-dir "$repo" --base "$base" --head "$head" --task-id t-r6 --state-dir "$home/state" --eval-scope strict --config-file "$cfg" --require-seal 2>&1) || rc=$?
   [ "$rc" -ne 0 ] || fail "FM_EVAL_CHECK_EVIDENCE override must fail closed"
 
   # Forged data/t-r6/runner-receipt.json diverging from state/t-r6.eval-runner-receipt.json must refuse
   printf '{"decision_verdict":"promote"}\n' > "$rec/runner-receipt.json"
   rc=0
   out=$(FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" \
-    python3 "$GATE" check --auto --json --record-dir "$rec" --repo-dir "$repo" --base "$base" --head "$head" --task-id t-r6 --state-dir "$home/state" --eval-scope strict --config-file "$cfg" --require-seal 2>&1) || rc=$?
+    /usr/bin/python3 -IB "$GATE" check --auto --json --record-dir "$rec" --repo-dir "$repo" --base "$base" --head "$head" --task-id t-r6 --state-dir "$home/state" --eval-scope strict --config-file "$cfg" --require-seal 2>&1) || rc=$?
   [ "$rc" -ne 0 ] || fail "forged data/runner-receipt.json must refuse"
   rm -f "$rec/runner-receipt.json"
 
@@ -366,7 +366,7 @@ JSON
   printf '0000000000000000000000000000000000000000000000000000000000000000  check_evidence.py\n' > "$home/config/eval-checker.sha256"
   rc=0
   out=$(FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" \
-    python3 "$GATE" check --auto --json --record-dir "$rec" --repo-dir "$repo" --base "$base" --head "$head" --task-id t-r6 --state-dir "$home/state" --eval-scope strict --config-file "$cfg" --require-seal 2>&1) || rc=$?
+    /usr/bin/python3 -IB "$GATE" check --auto --json --record-dir "$rec" --repo-dir "$repo" --base "$base" --head "$head" --task-id t-r6 --state-dir "$home/state" --eval-scope strict --config-file "$cfg" --require-seal 2>&1) || rc=$?
   cp "$cdir/orig-pin" "$home/config/eval-checker.sha256"
   [ "$rc" -ne 0 ] || fail "mismatched eval-checker.sha256 must refuse"
 
@@ -376,7 +376,7 @@ JSON
   "$JQ_BIN" '.calibration_negative_controls = {"ok":false,"failures":["nc1"]}' "$cdir/orig-rcpt" > "$home/state/t-r6.eval-runner-receipt.json"
   rc=0
   out=$(FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" \
-    python3 "$GATE" check --auto --json --record-dir "$rec" --repo-dir "$repo" --base "$base" --head "$head" --task-id t-r6 --state-dir "$home/state" --eval-scope strict --config-file "$cfg" --require-seal 2>&1) || rc=$?
+    /usr/bin/python3 -IB "$GATE" check --auto --json --record-dir "$rec" --repo-dir "$repo" --base "$base" --head "$head" --task-id t-r6 --state-dir "$home/state" --eval-scope strict --config-file "$cfg" --require-seal 2>&1) || rc=$?
   cp "$cdir/orig-rcpt" "$home/state/t-r6.eval-runner-receipt.json"
   [ "$rc" -ne 0 ] || fail "failed calibration negative control must refuse"
 
@@ -384,7 +384,7 @@ JSON
   "$JQ_BIN" '.completed_runs = 1 | .passing_runs = 1 | .error_runs = 1' "$cdir/orig-rcpt" > "$home/state/t-r6.eval-runner-receipt.json"
   rc=0
   out=$(FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" \
-    python3 "$GATE" check --auto --json --record-dir "$rec" --repo-dir "$repo" --base "$base" --head "$head" --task-id t-r6 --state-dir "$home/state" --eval-scope strict --config-file "$cfg" --require-seal 2>&1) || rc=$?
+    /usr/bin/python3 -IB "$GATE" check --auto --json --record-dir "$rec" --repo-dir "$repo" --base "$base" --head "$head" --task-id t-r6 --state-dir "$home/state" --eval-scope strict --config-file "$cfg" --require-seal 2>&1) || rc=$?
   cp "$cdir/orig-rcpt" "$home/state/t-r6.eval-runner-receipt.json"
   chmod 444 "$home/state/t-r6.eval-runner-receipt.json"
   [ "$rc" -ne 0 ] || fail "check_evidence.py threshold tamper must refuse"
@@ -394,7 +394,7 @@ JSON
   if [ "$real_checker" = "$ROOT/tests/fixtures/eval-design/check_evidence.py" ]; then
     rc=0
     out=$(FM_TEST_SEAM=0 FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" \
-      python3 "$GATE" check --auto --json --record-dir "$rec" --repo-dir "$repo" --base "$base" --head "$head" --task-id t-r6 --state-dir "$home/state" --eval-scope strict --config-file "$cfg" --require-seal 2>&1) || rc=$?
+      /usr/bin/python3 -IB "$GATE" check --auto --json --record-dir "$rec" --repo-dir "$repo" --base "$base" --head "$head" --task-id t-r6 --state-dir "$home/state" --eval-scope strict --config-file "$cfg" --require-seal 2>&1) || rc=$?
     [ "$rc" -ne 0 ] || fail "FM_TEST_SEAM=0 must not resolve fixtures/eval-design checker"
     assert_contains "$out" "protected canonical check_evidence.py not found" "FM_TEST_SEAM=0 refusal missing expected diagnostic"
   fi
@@ -405,7 +405,7 @@ JSON
   cp "$rec/case-plan.json" "$rec/case-plan.sha256" "$rec/design.md" "$rec/pre-code-check.md" \
     "$rec/eval-plan.json" "$rec/eval-plan.sha256" "$rec/readiness.json" "$pack_dir/"
   out=$(HOME="$TMP_ROOT/spoof-home" FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" \
-    python3 "$GATE" check --auto --json --record-dir "$pack_dir" --live-data-dir "$rec" --repo-dir "$repo" --base "$base" --head "$head" \
+    /usr/bin/python3 -IB "$GATE" check --auto --json --record-dir "$pack_dir" --live-data-dir "$rec" --repo-dir "$repo" --base "$base" --head "$head" \
     --task-id t-r6 --state-dir "$home/state" --eval-scope strict --config-file "$cfg" --require-seal \
     --freeze-snapshot "$home/state/t-r6.readiness-verified/$head.json" --pr-url "$AUTO_URL" --base-tip "$base" --snapshot-nonce "0123456789abcdef0123456789abcdef") \
     || fail "R6 promoted readiness-verified pack check must pass: $out"
@@ -416,7 +416,7 @@ JSON
   # Explicit --trusted-eval-receipt inside temp path, arbitrary temp --state-dir, worker-writable fm-<task_id>*, and repo/record receipts must refuse
   rc=0
   out=$(FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" \
-    python3 "$GATE" check --auto --json --record-dir "$rec" --repo-dir "$repo" --base "$base" --head "$head" \
+    /usr/bin/python3 -IB "$GATE" check --auto --json --record-dir "$rec" --repo-dir "$repo" --base "$base" --head "$head" \
     --task-id t-r6 --state-dir "$home/state" --trusted-eval-receipt "$home/state/t-r6.eval-runner-receipt.json" \
     --eval-scope strict --config-file "$cfg" --require-seal 2>&1) || rc=$?
   [ "$rc" -ne 0 ] || fail "explicit --trusted-eval-receipt in temp path must refuse"
@@ -428,7 +428,7 @@ JSON
   cp "$home/state/t-r6.pre-code-session-r1.jsonl" "$cdir/evil-state/t-r6.pre-code-session-r1.jsonl"
   rc=0
   out=$(FM_HOME="$home" FM_STATE_OVERRIDE="$cdir/evil-state" FM_CONFIG_OVERRIDE="$home/config" \
-    python3 "$GATE" check --auto --json --record-dir "$rec" --repo-dir "$repo" --base "$base" --head "$head" \
+    /usr/bin/python3 -IB "$GATE" check --auto --json --record-dir "$rec" --repo-dir "$repo" --base "$base" --head "$head" \
     --task-id t-r6 --state-dir "$cdir/evil-state" --eval-scope strict --config-file "$cfg" --require-seal 2>&1) || rc=$?
   [ "$rc" -ne 0 ] || fail "arbitrary temp --state-dir outside sibling home/state must refuse"
   assert_contains "$out" "cannot sit inside worker-writable or temp paths" "arbitrary temp state_dir refusal missing expected diagnostic"
@@ -440,7 +440,7 @@ JSON
   cp -R "$home/config" "$wtmp_home/config"
   rc=0
   out=$(TMPDIR="$cdir" FM_HOME="$wtmp_home" FM_STATE_OVERRIDE="$wtmp_home/state" FM_CONFIG_OVERRIDE="$wtmp_home/config" \
-    python3 "$GATE" check --auto --json --record-dir "$wtmp_home/data/t-r6" --repo-dir "$repo" --base "$base" --head "$head" \
+    /usr/bin/python3 -IB "$GATE" check --auto --json --record-dir "$wtmp_home/data/t-r6" --repo-dir "$repo" --base "$base" --head "$head" \
     --task-id t-r6 --state-dir "$wtmp_home/state" --eval-scope strict --config-file "$cfg" --require-seal 2>&1) || rc=$?
   [ "$rc" -ne 0 ] || fail "worker-writable fm-<task_id> receipt must refuse"
   assert_contains "$out" "cannot sit inside worker-writable or temp paths" "fm-<task_id> receipt refusal missing expected diagnostic"
@@ -450,7 +450,7 @@ JSON
   for bad_rcpt in "$rec/t-r6.eval-runner-receipt.json" "$repo/t-r6.eval-runner-receipt.json"; do
     rc=0
     out=$(FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" \
-      python3 "$GATE" check --auto --json --record-dir "$rec" --repo-dir "$repo" --base "$base" --head "$head" \
+      /usr/bin/python3 -IB "$GATE" check --auto --json --record-dir "$rec" --repo-dir "$repo" --base "$base" --head "$head" \
       --task-id t-r6 --state-dir "$home/state" --trusted-eval-receipt "$bad_rcpt" --eval-scope strict --config-file "$cfg" --require-seal 2>&1) || rc=$?
     [ "$rc" -ne 0 ] || fail "receipt inside worker-writable $bad_rcpt must refuse"
     assert_contains "$out" "cannot sit inside worker-writable or temp paths" "worker-writable receipt refusal missing expected diagnostic"
@@ -467,7 +467,7 @@ JSON
     GIT_AUTHOR_DATE="$((commit_ep + 10 + sym_n)) +0000" GIT_COMMITTER_DATE="$((commit_ep + 10 + sym_n)) +0000" r6_git "$repo" commit -q -m "bad sym $sym_n"
     local sym_h; sym_h=$(r6_git "$repo" rev-parse HEAD)
     "$JQ_BIN" --arg h "$sym_h" '.head_sha = $h' "$rec/readiness.json" > "$rec/r.tmp" && mv "$rec/r.tmp" "$rec/readiness.json"
-    rc=0; out=$(FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" python3 "$GATE" check --auto --json --record-dir "$rec" --repo-dir "$repo" --base "$base" --head "$sym_h" --task-id t-r6 --state-dir "$home/state" --eval-scope strict --config-file "$cfg" --require-seal 2>&1) || rc=$?
+    rc=0; out=$(FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" /usr/bin/python3 -IB "$GATE" check --auto --json --record-dir "$rec" --repo-dir "$repo" --base "$base" --head "$sym_h" --task-id t-r6 --state-dir "$home/state" --eval-scope strict --config-file "$cfg" --require-seal 2>&1) || rc=$?
     [ "$rc" -ne 0 ] || fail "repo commit symlink -> $sym_tgt must fail anti-contamination"
     assert_contains "$out" "anti-contamination" "symlink -> $sym_tgt missing anti-contamination"
   done
@@ -477,7 +477,7 @@ JSON
   GIT_AUTHOR_DATE="$((commit_ep + 18)) +0000" GIT_COMMITTER_DATE="$((commit_ep + 18)) +0000" r6_git "$repo" commit -q -m "bad sym nonutf8"
   local nonutf_h; nonutf_h=$(r6_git "$repo" rev-parse HEAD)
   "$JQ_BIN" --arg h "$nonutf_h" '.head_sha = $h' "$rec/readiness.json" > "$rec/r.tmp" && mv "$rec/r.tmp" "$rec/readiness.json"
-  rc=0; out=$(FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" python3 "$GATE" check --auto --json --record-dir "$rec" --repo-dir "$repo" --base "$base" --head "$nonutf_h" --task-id t-r6 --state-dir "$home/state" --eval-scope strict --config-file "$cfg" --require-seal 2>&1) || rc=$?
+  rc=0; out=$(FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" /usr/bin/python3 -IB "$GATE" check --auto --json --record-dir "$rec" --repo-dir "$repo" --base "$base" --head "$nonutf_h" --task-id t-r6 --state-dir "$home/state" --eval-scope strict --config-file "$cfg" --require-seal 2>&1) || rc=$?
   [ "$rc" -ne 0 ] || fail "repo commit non-UTF8 symlink must fail anti-contamination"
   assert_contains "$out" "anti-contamination" "non-UTF8 symlink missing anti-contamination"
   r6_git "$repo" reset --hard -q "$head"
@@ -486,7 +486,9 @@ JSON
   GIT_AUTHOR_DATE="$((commit_ep + 20)) +0000" GIT_COMMITTER_DATE="$((commit_ep + 20)) +0000" r6_git "$repo" commit -q -m 'leak custody'
   local leak_head; leak_head=$(r6_git "$repo" rev-parse HEAD)
   "$JQ_BIN" --arg h "$leak_head" '.head_sha = $h' "$rec/readiness.json" > "$rec/r.tmp" && mv "$rec/r.tmp" "$rec/readiness.json"
-  rc=0; out=$(FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" python3 "$GATE" check --auto --json --record-dir "$rec" --repo-dir "$repo" --base "$base" --head "$leak_head" --task-id t-r6 --state-dir "$home/state" --eval-scope strict --config-file "$cfg" --require-seal 2>&1) || rc=$?
+  rc=0
+  out=$(FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" \
+    /usr/bin/python3 -IB "$GATE" check --auto --json --record-dir "$rec" --repo-dir "$repo" --base "$base" --head "$leak_head" --task-id t-r6 --state-dir "$home/state" --eval-scope strict --config-file "$cfg" --require-seal 2>&1) || rc=$?
   [ "$rc" -ne 0 ] || fail "repo commit leaking held-out-cases bytes must fail anti-contamination"
   assert_contains "$out" "anti-contamination" "leak refusal missing anti-contamination"
   pass "R6 Row 2 eval-custody isolation, intra-repo symlinks, canonical check_evidence.py, and negative controls hold"
@@ -609,8 +611,18 @@ rows = [
 open(p, "w", encoding="utf-8").write("\n".join(json.dumps(r) for r in rows) + "\n")
 PY
   sess_sha=$(r6_sha "$sess_file")
+  local base_tree_sha
+  base_tree_sha=$(git -C "$case_dir/wt" rev-parse --verify "${base}^{tree}")
   cat > "$case_dir/state/task-x1.pre-code-seal.json" <<JSON
-{"schema":"fm-pre-code-seal.v1","task_id":"task-x1","seal_kind":"pre-code","base_sha_at_seal":"$base","head_commits_at_seal":0,"pre_code_clean_worktree":true,"sealed_epoch":1600000500,"case_plan_sha256":"$plan_sha","eval_plan_sha256":"","design_sha256":"$design_sha","pre_code_check_sha256":"$pre_sha","round":1,"pre_code_verdict":"PASS","authenticated_served_models":["$reviewer"],"session_receipt_path":"$sess_file","session_receipt_sha256":"$sess_sha"}
+{
+  "schema": "fm-pre-code-seal.v1", "task_id": "task-x1", "seal_kind": "pre-code",
+  "base_sha_at_seal": "$base", "worktree_tree_sha": "$base_tree_sha", "head_commits_at_seal": 0, "pre_code_clean_worktree": true,
+  "sealed_epoch": 1600000500, "case_plan_sha256": "$plan_sha", "eval_plan_sha256": "",
+  "design_sha256": "$design_sha", "pre_code_check_sha256": "$pre_sha",
+  "round": 1, "pre_code_verdict": "PASS",
+  "authenticated_served_models": ["$reviewer"],
+  "session_receipt_path": "$sess_file", "session_receipt_sha256": "$sess_sha"
+}
 JSON
 }
 
@@ -761,10 +773,10 @@ PY
   # Restore clean data/task-x1/readiness.json and prove verify, check, auto-review, and fm-pr-merge ALL fail closed!
   cp "$c_b/clean-readiness.json" "$c_b/home/data/task-x1/readiness.json"
   rc=0; FM_HOME="$c_b/home" FM_STATE_OVERRIDE="$c_b/state" FM_DATA_OVERRIDE="$c_b/home/data" FM_PR_GH_BIN="$c_b/fakebin/gh" FM_GUARD_READINESS_CONFIG="$cfg" PATH="$c_b/fakebin:$PATH" \
-    python3 "$GATE" check --auto --json --record-dir "$c_b/home/data/task-x1" --repo-dir "$c_b/wt" --base "$bsha" --head "$h1" --task-id task-x1 --state-dir "$c_b/state" --config-file "$cfg" >/dev/null 2>&1 || rc=$?
+    /usr/bin/python3 -IB "$GATE" check --auto --json --record-dir "$c_b/home/data/task-x1" --repo-dir "$c_b/wt" --base "$bsha" --head "$h1" --task-id task-x1 --state-dir "$c_b/state" --config-file "$cfg" >/dev/null 2>&1 || rc=$?
   [ "$rc" -ne 0 ] || fail "race-b pending transaction must fail guard check after data restore"
   rc=0; FM_HOME="$c_b/home" FM_STATE_OVERRIDE="$c_b/state" FM_DATA_OVERRIDE="$c_b/home/data" FM_PR_GH_BIN="$c_b/fakebin/gh" FM_GUARD_READINESS_CONFIG="$cfg" PATH="$c_b/fakebin:$PATH" \
-    python3 "$REC_BIN" verify --pr "$AUTO_URL" --head "$h1" --task task-x1 --base "$bsha" --json >/dev/null 2>&1 || rc=$?
+    /usr/bin/python3 -IB "$REC_BIN" verify --pr "$AUTO_URL" --head "$h1" --task task-x1 --base "$bsha" --json >/dev/null 2>&1 || rc=$?
   [ "$rc" -ne 0 ] || fail "race-b pending transaction must fail fm-review-record verify"
   FM_GUARD_READINESS_CONFIG="$cfg" r9_step "$c_b"
   expect_code 0 "$(r9_merges "$c_b")" "race-b auto_step must hold on pending transaction"
@@ -792,7 +804,7 @@ rv_h = home.state / "task-x1.readiness-verified" / h1
 r2_p = rv_h / f"review-deepseek-{nonce}.md"
 r2_b = f"VERDICT: PASS head={h1}\n<!-- verified-snapshot: {ssha} nonce={nonce} -->\n- Loosens a deny or allow list: no\n- Widens what a guard permits: no\n- Touches customer data, billing or spend: no\nProtected class: no - pipeline read by deepseek\nVERDICT: PASS\n".encode("utf-8")
 ok_tx, _, d_tx = ar._commit_snapshot_pass_review(home, "task-x1", url, h1, base, os.path.join(cdir, "wt"), snap, r2_p, r2_b, lambda fp: [[
-    sys.executable, os.path.join(root, "bin/fm-review-record.py"), "review",
+    "/usr/bin/python3", "-I", "-B", os.path.join(root, "bin/fm-review-record.py"), "review",
     "--pr", url, "--head", h1, "--verdict", "PASS", "--reader-model", deepseek,
     "--author-groups", json.dumps({"ship":["gpt-5.1-codex"],"pipeline":["claude-opus-4-6"]}),
     "--covered-groups", json.dumps(["pipeline"]), "--report", fp,
@@ -800,19 +812,19 @@ ok_tx, _, d_tx = ar._commit_snapshot_pass_review(home, "task-x1", url, h1, base,
     "--dod-grades-verified", "--skill-receipt-sha256", "2" * 64,
 ]])
 assert ok_tx, d_tx
-chk2 = subprocess.run([sys.executable, os.path.join(root, "bin/fm-review-record.py"), "verify", "--pr", url, "--head", h1, "--task", "task-x1", "--base", base, "--json"], capture_output=True, text=True)
+chk2 = subprocess.run(["/usr/bin/python3", "-I", "-B", os.path.join(root, "bin/fm-review-record.py"), "verify", "--pr", url, "--head", h1, "--task", "task-x1", "--base", base, "--json"], capture_output=True, text=True)
 assert chk2.returncode != 0 and json.loads(chk2.stdout)["error"]["kind"] == "not-qualified", chk2.stdout
 # Record intervening captain-word at prior base/H0, then leave pending R1 covering ["ship"]!
 import pty as _pty
 _m, _s = _pty.openpty()
-try: subprocess.run([sys.executable, os.path.join(root, "bin/fm-review-record.py"), "captain-word", "--pr", url, "--head", base, "--words", "Approved earlier head H0 for R9 test", "--interactive-override"], stdin=_s, env={k: v for k, v in os.environ.items() if k not in ("FM_TASK_ID", "FM_SUPERVISION_ACTOR", "FM_WRITE_CONFINEMENT", "FM_SANDBOX_MODE", "FM_WAKE_ACK_AWAY_DAEMON")}, check=True)
+try: subprocess.run(["/usr/bin/python3", "-I", "-B", os.path.join(root, "bin/fm-review-record.py"), "captain-word", "--pr", url, "--head", base, "--words", "Approved earlier head H0 for R9 test", "--interactive-override"], stdin=_s, env={k: v for k, v in os.environ.items() if k not in ("FM_TASK_ID", "FM_SUPERVISION_ACTOR", "FM_WRITE_CONFINEMENT", "FM_SANDBOX_MODE", "FM_WAKE_ACK_AWAY_DAEMON")}, check=True)
 finally: os.close(_s); os.close(_m)
 r1_p = rv_h / f"review-sonnet-{nonce}.md"
 r1_b = f"VERDICT: PASS head={h1}\n<!-- verified-snapshot: {ssha} nonce={nonce} -->\n- Loosens a deny or allow list: no\n- Widens what a guard permits: no\n- Touches customer data, billing or spend: no\nProtected class: no - ship read by sonnet\nVERDICT: PASS\n".encode("utf-8")
 ar._write_readonly_atomic(r1_p, r1_b, mode=0o444)
 ar._write_readonly_atomic(home.state / "task-x1.readiness-verified" / f"{h1}.pending.{nonce}r1.json",
     json.dumps({"head": h1, "report_sha256": ar.hashlib.sha256(r1_b).hexdigest(), "snapshot_sha256": ssha}).encode("utf-8"), mode=0o444)
-subprocess.run([sys.executable, os.path.join(root, "bin/fm-review-record.py"), "review",
+subprocess.run(["/usr/bin/python3", "-I", "-B", os.path.join(root, "bin/fm-review-record.py"), "review",
     "--pr", url, "--head", h1, "--verdict", "PASS", "--reader-model", sonnet,
     "--author-groups", json.dumps({"ship":["gpt-5.1-codex"],"pipeline":["claude-opus-4-6"]}),
     "--covered-groups", json.dumps(["ship"]), "--report", str(r1_p),
@@ -820,7 +832,7 @@ subprocess.run([sys.executable, os.path.join(root, "bin/fm-review-record.py"), "
     "--dod-grades-verified", "--skill-receipt-sha256", "3" * 64], check=True)
 PY
   rc=0; FM_HOME="$c_c/home" FM_STATE_OVERRIDE="$c_c/state" FM_DATA_OVERRIDE="$c_c/home/data" FM_PR_GH_BIN="$c_c/fakebin/gh" FM_GUARD_READINESS_CONFIG="$cfg" PATH="$c_c/fakebin:$PATH" \
-    python3 "$REC_BIN" verify --pr "$AUTO_URL" --head "$h1" --task task-x1 --base "$base" --json >/dev/null 2>&1 || rc=$?
+    /usr/bin/python3 -IB "$REC_BIN" verify --pr "$AUTO_URL" --head "$h1" --task task-x1 --base "$base" --json >/dev/null 2>&1 || rc=$?
   [ "$rc" -ne 0 ] || fail "race-c R1(pending)+R2(committed) must fail fm-review-record verify"
   FM_GUARD_READINESS_CONFIG="$cfg" r9_step "$c_c"
   expect_code 0 "$(r9_merges "$c_c")" "race-c auto_step must refuse H1 with pending R1"
@@ -930,7 +942,7 @@ PY
   }
   _r9_ar_py "$c_p12" -c 'import importlib.util,os,sys; ar=importlib.util.module_from_spec(s:=importlib.util.spec_from_file_location("ar",os.path.join(sys.argv[1],"bin/fm-pr-auto-review.py"))); s.loader.exec_module(ar); home=ar.Home(); assert ar.try_dod_registry_carryover(home,"task-x1",sys.argv[2],sys.argv[3],sys.argv[4],ar.read_meta(home,"task-x1"),ar.Sidecar(home,"task-x1",sys.argv[2]),{"groups":{"ship":[{"model":"gpt-5.1-codex","family":"openai"}]}})=="held"' "$ROOT" "$AUTO_URL" "$h1" "$bsha_p12" || fail "F2 #709 carryover on exempt-p12 + Row 3 must return 'held'"
   printf 'VERDICT: PASS head=%s\n- Loosens a deny or allow list: no\n- Widens what a guard permits: no\n- Touches customer data, billing or spend: no\nProtected class: no - ext\nVERDICT: PASS\n' "$h1" > "$c_p12/ext-pass.md"
-  FM_HOME="$c_p12/home" FM_STATE_OVERRIDE="$c_p12/state" python3 "$REC_BIN" review --pr "$AUTO_URL" --head "$h1" --verdict PASS --reader-model "$AUTO_SONNET" --author-groups '{"ship":["gpt-5.1-codex"]}' --covered-groups '["ship"]' --loosens-deny-allow-list no --widens-guard no --customer-data-billing-spend no --dod-grades-verified --skill-receipt-sha256 "$rsha_p12" --report "$c_p12/ext-pass.md" >/dev/null
+  FM_HOME="$c_p12/home" FM_STATE_OVERRIDE="$c_p12/state" /usr/bin/python3 -IB "$REC_BIN" review --pr "$AUTO_URL" --head "$h1" --verdict PASS --reader-model "$AUTO_SONNET" --author-groups '{"ship":["gpt-5.1-codex"]}' --covered-groups '["ship"]' --loosens-deny-allow-list no --widens-guard no --customer-data-billing-spend no --dod-grades-verified --skill-receipt-sha256 "$rsha_p12" --report "$c_p12/ext-pass.md" >/dev/null
   FM_GUARD_READINESS_CONFIG="$cfg" r9_step "$c_p12"
   expect_code 0 "$(r9_merges "$c_p12")" "F2/D11 existing-PASS without Row 3 readiness must not merge"
   case $(cat "$c_p12/state/.pr-auto-review/task-x1.json") in *"review pack not built"*) ;; *) fail "F2/D11 existing-PASS must hold with review pack not built" ;; esac
@@ -972,7 +984,7 @@ PY
 p1_check() {  # [extra check args...] -> rc in P1_RC, output in P1_OUT
   P1_RC=0
   P1_OUT=$(FM_HOME="$P1_HOME" FM_STATE_OVERRIDE="$P1_HOME/state" FM_CONFIG_OVERRIDE="$P1_HOME/config" FM_PR_GH_BIN="$P1_GH" \
-    python3 "$GATE" check --json --record-dir "$P1_REC" --repo-dir "$P1_REPO" --base "$P1_BASE" --head "$P1_HEAD" \
+    /usr/bin/python3 -IB "$GATE" check --json --record-dir "$P1_REC" --repo-dir "$P1_REPO" --base "$P1_BASE" --head "$P1_HEAD" \
     --task-id t-p1 --state-dir "$P1_HOME/state" --meta-file "$P1_HOME/state/t-p1.meta" --scope strict \
     --config-file "$P1_CFG" --require-seal "$@" 2>&1) || P1_RC=$?
 }
@@ -1083,7 +1095,7 @@ SH
   psha=$(r6_sha "$P1_REC/case-plan.json")
   printf '%s  case-plan.json\n' "$psha" > "$P1_REC/case-plan.sha256"
   out=$(CLAUDE_CONFIG_DIR="$claude_cfg" FM_HOME="$P1_HOME" FM_STATE_OVERRIDE="$P1_HOME/state" FM_CONFIG_OVERRIDE="$P1_HOME/config" PATH="$claude_bin:$PATH" \
-    python3 "$GATE" run-pre-code-check --record-dir "$P1_REC" --repo-dir "$P1_REPO" --base "$P1_BASE" --task-id t-p1 --author-models claude-opus-5-5 --json) \
+    /usr/bin/python3 -IB "$GATE" run-pre-code-check --record-dir "$P1_REC" --repo-dir "$P1_REPO" --base "$P1_BASE" --task-id t-p1 --author-models claude-opus-5-5 --json) \
     || fail "P1 pre-code check failed: $out"
   sealed_ep=$("$JQ_BIN" -r '.sealed_epoch' "$P1_HOME/state/t-p1.pre-code-seal.json")
   printf 'def check(x):\n    return bool(x)\n' > "$P1_REPO/bin/guard.py"
@@ -1166,7 +1178,7 @@ PY
   mkdir -p "$pack"
   cp -p "$P1_REC/case-plan.json" "$P1_REC/case-plan.sha256" "$P1_REC/design.md" "$P1_REC/pre-code-check.md" "$P1_REC/readiness.json" "$pack/"
   out=$(FM_HOME="$P1_HOME" FM_STATE_OVERRIDE="$P1_HOME/state" FM_CONFIG_OVERRIDE="$P1_HOME/config" FM_PR_GH_BIN="$P1_GH" \
-    python3 "$GATE" check --json --record-dir "$pack" --live-data-dir "$P1_REC" --repo-dir "$P1_REPO" --base "$P1_BASE" --head "$P1_HEAD" \
+    /usr/bin/python3 -IB "$GATE" check --json --record-dir "$pack" --live-data-dir "$P1_REC" --repo-dir "$P1_REPO" --base "$P1_BASE" --head "$P1_HEAD" \
     --task-id t-p1 --state-dir "$P1_HOME/state" --meta-file "$P1_HOME/state/t-p1.meta" --scope strict --config-file "$P1_CFG" --require-seal \
     --freeze-snapshot "$P1_RV/$P1_HEAD.json" --pr-url "$AUTO_URL" --base-tip "$P1_BASE" --snapshot-nonce 0123456789abcdef0123456789abcdef 2>&1) \
     || fail "P1 freezing a snapshot for the reviewed head must succeed: $out"
@@ -1196,7 +1208,7 @@ PY
   plain_head=$(r6_git "$plain_repo" rev-parse HEAD)
   printf 'kind=ship\nmode=direct-PR\npr=%s\n' "$AUTO_URL" > "$P1_HOME/state/t-p1.meta"
   for flag in "" --pre-push; do
-    out=$(FM_HOME="$P1_HOME" FM_STATE_OVERRIDE="$P1_HOME/state" python3 "$GATE" check --auto --json ${flag:+"$flag"} --record-dir "$plain_rec" --repo-dir "$plain_repo" \
+    out=$(FM_HOME="$P1_HOME" FM_STATE_OVERRIDE="$P1_HOME/state" /usr/bin/python3 -IB "$GATE" check --auto --json ${flag:+"$flag"} --record-dir "$plain_rec" --repo-dir "$plain_repo" \
       --base "$plain_base" --head "$plain_head" --task-id t-p1 --state-dir "$P1_HOME/state" --meta-file "$P1_HOME/state/t-p1.meta" 2>&1) \
       || fail "P1 no directory and no active rows must pass, flag '${flag:-none}': $out"
     "$JQ_BIN" -e '(.active_rows | length) == 0' <<<"$out" >/dev/null || fail "P1 the plain change must have no active rows: $out"
@@ -1312,7 +1324,7 @@ JSON
 
   out=$(CLAUDE_CONFIG_DIR="$cdir/claude-cfg" FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" \
     FM_CONFIG_OVERRIDE="$home/config" PATH="$cdir/claude-bin:$PATH" \
-    python3 "$GATE" run-pre-code-check --record-dir "$rec" --repo-dir "$repo" --base "$base" \
+    /usr/bin/python3 -IB "$GATE" run-pre-code-check --record-dir "$rec" --repo-dir "$repo" --base "$base" \
     --task-id t-d1 --author-models gpt-5.1-codex --json) \
     || fail "D1 run-pre-code-check failed: $out"
   "$JQ_BIN" -e '.ok == true' <<<"$out" >/dev/null || fail "D1 seal missing ok:true: $out"
@@ -1343,7 +1355,7 @@ PY
   if { [ "$(uname -s)" = Darwin ] && [ -x /usr/bin/sandbox-exec ]; } || \
      { [ "$(uname -s)" = Linux ] && command -v bwrap >/dev/null 2>&1 && bwrap --unshare-net --ro-bind / / --dev /dev --proc /proc true >/dev/null 2>&1; }; then
     out=$(FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" \
-      python3 "$GATE" run-eval --task-id t-d1 --record-dir "$rec" --repo-dir "$repo" --head "$head" \
+      /usr/bin/python3 -IB "$GATE" run-eval --task-id t-d1 --record-dir "$rec" --repo-dir "$repo" --head "$head" \
       --run-id "eval-run-d1" --candidate-cmd "python3 bin/eval_scorer.py" --json) \
       || fail "D1 run-eval failed: $out"
   else
@@ -1388,7 +1400,7 @@ SH
   printf '%s\n' "$cdir/fake-runner.sh" > "$home/config/review-runner"
 
   out=$(FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" \
-    python3 "$GATE" check --auto --json --record-dir "$rec" --repo-dir "$repo" --base "$base" --head "$head" \
+    /usr/bin/python3 -IB "$GATE" check --auto --json --record-dir "$rec" --repo-dir "$repo" --base "$base" --head "$head" \
     --task-id t-d1 --state-dir "$home/state" --scope strict --eval-scope strict --config-file "$cfg" --require-seal) \
     || fail "D1 readiness check failed: $out"
 
@@ -1472,8 +1484,7 @@ rep_bytes = (
     "- Touches customer data, billing or spend: no - ok\nProtected class: no - ok\nVERDICT: PASS\n"
 ).encode("utf-8")
 def _build_cmds(frep_path):
-    return [[
-        sys.executable, os.path.join(root, "bin/fm-review-record.py"), "review",
+    return [["/usr/bin/python3", "-I", "-B", os.path.join(root, "bin/fm-review-record.py"), "review",
         "--pr", url, "--head", head, "--verdict", "PASS", "--reader-model", "claude-sonnet-5-5[1m]",
         "--author-groups", json.dumps({"ship": ["gpt-5.1-codex"]}), "--covered-groups", json.dumps(["ship"]),
         "--report", frep_path, "--loosens-deny-allow-list", "no", "--widens-guard", "no",
@@ -1769,7 +1780,8 @@ sess_cli.write_text("\n".join([
     json.dumps({"type":"assistant","message":{"role":"assistant","model":"claude-sonnet-5-5[1m]","content":[{"type":"text","text":"Verdict: PASS"}]}}),
 ]) + "\n", encoding="utf-8")
 sess_sha = hashlib.sha256(sess_cli.read_bytes()).hexdigest()
-seal_doc = {"schema":"fm-pre-code-seal.v1","task_id":"t-cli","seal_kind":"pre-code","base_sha_at_seal":c_base,"head_commits_at_seal":0,"pre_code_clean_worktree":True,"sealed_epoch":1700000050,"case_plan_sha256":psha,"eval_plan_sha256":ep_sha,"design_sha256":dsha,"pre_code_check_sha256":pre_sha,"round":1,"pre_code_verdict":"PASS","authenticated_served_models":["claude-sonnet-5-5[1m]"],"session_receipt_path":str(sess_cli),"session_receipt_sha256":sess_sha,"held_out_digest":ho_dig,"answer_key_sha256":ak_dig,"rubric_sha256":rb_dig,"calibration_digest":cal_dig,"eval_checker_sha256":chk_sha}
+c_base_tree = git_cmd(r_happy, "rev-parse", "--verify", f"{c_base}^{{tree}}").stdout.decode("ascii").strip()
+seal_doc = {"schema":"fm-pre-code-seal.v1","task_id":"t-cli","seal_kind":"pre-code","base_sha_at_seal":c_base,"worktree_tree_sha":c_base_tree,"head_commits_at_seal":0,"pre_code_clean_worktree":True,"sealed_epoch":1700000050,"case_plan_sha256":psha,"eval_plan_sha256":ep_sha,"design_sha256":dsha,"pre_code_check_sha256":pre_sha,"round":1,"pre_code_verdict":"PASS","authenticated_served_models":["claude-sonnet-5-5[1m]"],"session_receipt_path":str(sess_cli),"session_receipt_sha256":sess_sha,"held_out_digest":ho_dig,"answer_key_sha256":ak_dig,"rubric_sha256":rb_dig,"calibration_digest":cal_dig,"eval_checker_sha256":chk_sha}
 (cli_home / "state" / "t-cli.pre-code-seal.json").write_text(json.dumps(seal_doc), encoding="utf-8")
 c_head_tree = git_cmd(r_happy, "rev-parse", "--verify", f"{c_head}^{{tree}}").stdout.decode("ascii").strip()
 rcpt_doc = {"schema":"fm-eval-runner-receipt.v1","eval_id":"ev-d2","plan_sha256":ep_sha,"revision":c_head,"surface_tree_sha":c_head_tree,"config":"cfg-1","held_out_digest":ho_dig,"answer_key_sha256":ak_dig,"rubric_sha256":rb_dig,"calibration_digest":cal_dig,"run_id":"eval-run-cli","exit_status":0,"stderr_tail":"","contaminated":False,"assigned_runs":2,"completed_runs":2,"passing_runs":2,"error_runs":0,"decision_verdict":"promote","calibration":{"sc1":{"green_status":"pass","green_ref":"eval-run-cli#sc1-green-ref","green_alt_ref":"eval-run-cli#sc1-green-alt-ref","red_status":"reject","red_ref":"eval-run-cli#sc1-red-ref","red_superficial_ref":"eval-run-cli#sc1-red-superficial-ref"}},"calibration_negative_controls":{"ok":True,"checked":1,"failures":[]},"results":{"c1":{"status":"pass","observation":"clean","run_ref":"eval-run-cli#c1"},"c2":{"status":"pass","observation":"clean","run_ref":"eval-run-cli#c2"}}}
@@ -1779,7 +1791,7 @@ os.chmod(cli_home / "state" / "t-cli.eval-runner-receipt.json", 0o444)
 rd_obj = {"schema":"fm-guard-readiness.v1","tier":"strict","base_sha":c_base,"head_sha":c_head,"plan_sha256":psha,"eval_plan_sha256":ep_sha,"eval_run_id":"eval-run-cli","config_sha256":hashlib.sha256(cfg_p.read_bytes()).hexdigest(),"harm_record":"design.md:2","author_models":["gpt-5.1-codex"],"late_plan":False,"late_reason":"","pre_code_probe":{"command":"true","observed":"ok"},"criteria_trace":[{"id":"C1","plan_row":"R1","test_command":"t","observed":"ok","result":"pass"}],"decision_point_faults":[{"decision_id":"D1","location":"bin/fm-happy-guard.py::guard_fn","branch":"ok","fault_kind":"absent","test_command":"t","observed":"fail","result":"pass","control_command":"c","control_observed":"ok"}]}
 (rec_cli / "readiness.json").write_text(json.dumps(rd_obj), encoding="utf-8")
 cli_env = {**os.environ, "FM_HOME": str(cli_home), "FM_STATE_OVERRIDE": str(cli_home / "state"), "FM_CONFIG_OVERRIDE": str(cli_home / "config")}
-cli_proc = subprocess.run([sys.executable, str(gate_path), "check", "--scope", "strict", "--eval-scope", "strict", "--require-seal", "--json", "--record-dir", str(rec_cli), "--repo-dir", str(r_happy), "--base", c_base, "--head", c_head, "--task-id", "t-cli", "--state-dir", str(cli_home / "state"), "--config-file", str(cfg_p)], capture_output=True, text=True, env=cli_env)
+cli_proc = subprocess.run(["/usr/bin/python3", "-I", "-B", str(gate_path), "check", "--scope", "strict", "--eval-scope", "strict", "--require-seal", "--json", "--record-dir", str(rec_cli), "--repo-dir", str(r_happy), "--base", c_base, "--head", c_head, "--task-id", "t-cli", "--state-dir", str(cli_home / "state"), "--config-file", str(cfg_p)], capture_output=True, text=True, env=cli_env)
 assert cli_proc.returncode == 0 and json.loads(cli_proc.stdout)["ok"] is True and "eval" in json.loads(cli_proc.stdout)["active_rows"], cli_proc.stdout + cli_proc.stderr
 
 # 2. RC-D2-head-topology-and-alias-boundary: (a) synthetic + live HEAD, (b) non-canonical dir alias, (c1) & (c2) separate commits
@@ -1860,41 +1872,28 @@ c_clean = commit_flat_tree(r_pin, [("real.md", "100644", "blob", b"ok\n")], pare
 real_git = shutil.which("git")
 shim_dir = cdir / "pin-shim"; shim_dir.mkdir()
 marker_f = cdir / "pin-fired"
-shim_git = shim_dir / "git"
-shim_git.write_text(
-    "#!/usr/bin/env bash\n"
-    f'REAL_GIT="{real_git}"\n'
-    'case " $* " in *" ls-tree "*) \n'
-    '  if [ ! -e "$FM_SHIM_MARKER" ]; then\n'
-    '    : > "$FM_SHIM_MARKER"\n'
-    '    "$REAL_GIT" -C "$FM_SHIM_REPO" update-ref HEAD "$FM_SHIM_TARGET"\n'
-    '  fi ;;\nesac\n'
-    'exec "$REAL_GIT" "$@"\n',
-    encoding="utf-8",
-)
-os.chmod(shim_git, 0o755)
-old_path = os.environ["PATH"]
+orig_grb = gr.git_run_bytes
+shim_state = {"fired": False, "target": ""}
+def race_grb(rd, *args):
+    if "ls-tree" in args and not shim_state["fired"]:
+        shim_state["fired"] = True
+        git_cmd(r_pin, "update-ref", "HEAD", shim_state["target"])
+    return orig_grb(rd, *args)
+gr.git_run_bytes = race_grb
 try:
     git_cmd(r_pin, "update-ref", "HEAD", c_pois)
-    marker_f.unlink(missing_ok=True)
-    os.environ["PATH"] = f"{shim_dir}:{old_path}"
-    os.environ["FM_SHIM_MARKER"] = str(marker_f)
-    os.environ["FM_SHIM_REPO"] = str(r_pin)
-    os.environ["FM_SHIM_TARGET"] = c_clean
+    shim_state["fired"] = False
+    shim_state["target"] = c_clean
     _, err_pin_bad = check_repo(cust_root, rec_dir, r_pin, "HEAD")
-    assert err_pin_bad and "chained symlink target" in err_pin_bad and marker_f.exists(), (err_pin_bad, marker_f.exists())
+    assert err_pin_bad and "chained symlink target" in err_pin_bad and shim_state["fired"], (err_pin_bad, shim_state["fired"])
     # Paired green twin: C1 clean, C2 poisoned
-    os.environ["PATH"] = old_path
     git_cmd(r_pin, "update-ref", "HEAD", c_clean)
-    marker_f.unlink(missing_ok=True)
-    os.environ["PATH"] = f"{shim_dir}:{old_path}"
-    os.environ["FM_SHIM_TARGET"] = c_pois
+    shim_state["fired"] = False
+    shim_state["target"] = c_pois
     info_pin_ok, err_pin_ok = check_repo(cust_root, rec_dir, r_pin, "HEAD")
-    assert info_pin_ok is not None and err_pin_ok is None and marker_f.exists(), (info_pin_ok, err_pin_ok)
+    assert info_pin_ok is not None and err_pin_ok is None and shim_state["fired"], (info_pin_ok, err_pin_ok)
 finally:
-    os.environ["PATH"] = old_path
-    for k in ("FM_SHIM_MARKER", "FM_SHIM_REPO", "FM_SHIM_TARGET"):
-        os.environ.pop(k, None)
+    gr.git_run_bytes = orig_grb
 
 # 4. RC-D2-neg-b1-case-colliding-entry (B1: Link 120000 + link 100644)
 r_b1 = init_repo(cdir / "repo-b1")
@@ -2019,36 +2018,36 @@ c_6b = commit_flat_tree(r_d, [("leak.jsonl", "100644", "blob", cust_bytes["ho"])
 assert "custody file contents committed" in (check_repo(cust_root, rec_dir, r_d, c_6b)[1] or "")
 c_6c = commit_flat_tree(r_d, [("leak_dir/leak.jsonl", "100644", "blob", cust_bytes["ho"]), ("s", "120000", "blob", b"leak_dir")])
 assert "custody file contents committed" in (check_repo(cust_root, rec_dir, r_d, c_6c)[1] or "")
-# (7a) failing ls-tree -t shim only (leaving _iter_repo_tree green) + (7b) failing cat-file blob on 120000 & 100644
+# (7a) failing ls-tree -t wrapper only (leaving _iter_repo_tree green) + (7b) failing cat-file blob on 120000 & 100644
 c_valid = commit_flat_tree(r_d, [("ok.md", "100644", "blob", b"ok\n"), ("s", "120000", "blob", b"ok.md")])
 c_reg_only = commit_flat_tree(r_d, [("ok.md", "100644", "blob", b"ok\n")])
-fault_shim_dir = cdir / "fault-shim"; fault_shim_dir.mkdir()
-fg = fault_shim_dir / "git"
-fg.write_text(
-    "#!/usr/bin/env bash\n"
-    f'REAL_GIT="{real_git}"\n'
-    'if [ "${FM_FAIL_LSTREE_T:-0}" = "1" ]; then\n'
-    '  case " $* " in *" ls-tree "*) case " $* " in *" -t "*) echo "simulated ls-tree -t failure" >&2; exit 128 ;; esac ;; esac\n'
-    'fi\n'
-    'if [ "${FM_FAIL_CATFILE:-0}" = "1" ]; then\n'
-    '  case " $* " in *" cat-file blob "*) echo "simulated cat-file failure" >&2; exit 128 ;; esac\n'
-    'fi\n'
-    'exec "$REAL_GIT" "$@"\n',
-    encoding="utf-8",
-)
-os.chmod(fg, 0o755)
+fault_mode = {"lstree_t": False, "catfile": False, "vstore": False}
+def fault_grb(rd, *args):
+    if fault_mode["lstree_t"] and "ls-tree" in args and "-t" in args:
+        return subprocess.CompletedProcess(args=["/usr/bin/git", *args], returncode=128, stdout=b"", stderr=b"simulated ls-tree -t failure\n")
+    if fault_mode["catfile"] and len(args) >= 2 and args[0] == "cat-file" and args[1] == "blob":
+        return subprocess.CompletedProcess(args=["/usr/bin/git", *args], returncode=128, stdout=b"", stderr=b"simulated cat-file failure\n")
+    return orig_grb(rd, *args)
+orig_vstore_get = gr._VerifiedObjectStore.get
+def fault_vstore_get(self, oid):
+    if fault_mode["vstore"]:
+        raise gr.ObjectIntegrityError("simulated blob read failure")
+    return orig_vstore_get(self, oid)
+gr.git_run_bytes = fault_grb
+gr._VerifiedObjectStore.get = fault_vstore_get
 try:
-    os.environ["PATH"] = f"{fault_shim_dir}:{old_path}"
-    os.environ["FM_FAIL_LSTREE_T"] = "1"
+    fault_mode["lstree_t"] = True
     assert "git ls-tree failed" in (check_repo(cust_root, rec_dir, r_d, c_valid)[1] or "")
-    os.environ["FM_FAIL_LSTREE_T"] = "0"
-    os.environ["FM_FAIL_CATFILE"] = "1"
+    fault_mode["lstree_t"] = False
+    fault_mode["catfile"] = True
     assert "git cat-file blob failed" in (check_repo(cust_root, rec_dir, r_d, c_valid)[1] or "")
-    assert "git cat-file blob failed" in (check_repo(cust_root, rec_dir, r_d, c_reg_only)[1] or "")
+    fault_mode["catfile"] = False
+    fault_mode["vstore"] = True
+    err_reg = check_repo(cust_root, rec_dir, r_d, c_reg_only)[1] or ""
+    assert any(m in err_reg for m in ("git cat-file blob failed", "git object verification failed", "simulated blob read failure")), err_reg
 finally:
-    os.environ["PATH"] = old_path
-    os.environ.pop("FM_FAIL_LSTREE_T", None)
-    os.environ.pop("FM_FAIL_CATFILE", None)
+    gr.git_run_bytes = orig_grb
+    gr._VerifiedObjectStore.get = orig_vstore_get
 
 # (8) chmod 000 held-out-cases.jsonl -> clean diagnostic tuple (never uncaught OSError)
 ho_p = cust_root / "ev-d2" / "held-out-cases.jsonl"
@@ -2314,17 +2313,19 @@ r11 = new_repo("m11")
 c1_p = commit_tree(r11, [("real.md", "100644", "blob", b"ok\n"), ("b", "120000", "blob", b"real.md"), ("a", "120000", "blob", b"b")])
 c2_c = commit_tree(r11, [("real.md", "100644", "blob", b"ok\n")])
 git_cmd(r11, "update-ref", "HEAD", c1_p)
-real_git = shutil.which("git")
-s11_dir = cdir / "shim11"; s11_dir.mkdir(); m11_f = cdir / "m11-fired"; s11_g = s11_dir / "git"
-s11_g.write_text(f"#!/usr/bin/env bash\nREAL_GIT=\"{real_git}\"\ncase \" $* \" in *\" ls-tree \"*) if [ ! -e \"{m11_f}\" ]; then : > \"{m11_f}\"; \"$REAL_GIT\" -C \"{r11}\" update-ref HEAD \"{c2_c}\"; fi ;; esac\nexec \"$REAL_GIT\" \"$@\"\n", encoding="utf-8")
-os.chmod(s11_g, 0o755)
-old_path = os.environ["PATH"]
+m11_fired = [False]
+orig_m11_grb = m11.git_run_bytes
+def race_m11_grb(rd, *args):
+    if "ls-tree" in args and not m11_fired[0]:
+        m11_fired[0] = True
+        git_cmd(r11, "update-ref", "HEAD", c2_c)
+    return orig_m11_grb(rd, *args)
+m11.git_run_bytes = race_m11_grb
 try:
-    os.environ["PATH"] = f"{s11_dir}:{old_path}"
     res11 = run_cust(m11, r11, "HEAD")
-    assert res11[1] is None and m11_f.exists(), (res11, m11_f.exists())
+    assert res11[1] is None and m11_fired[0], (res11, m11_fired[0])
 finally:
-    os.environ["PATH"] = old_path
+    m11.git_run_bytes = orig_m11_grb
 
 # 12. RC-D2-fault-git-failclosed (DP-gr-custody-git-failclosed)
 m12 = load_mutant("git_failclosed", [(
@@ -2334,15 +2335,17 @@ m12 = load_mutant("git_failclosed", [(
     "    if ls_t.returncode != 0:\n        ls_t = type(\"R\", (), {\"stdout\": b\"\"})()",
 )])
 r12 = new_repo("m12"); commit_tree(r12, [("ok.md", "100644", "blob", b"ok\n")])
-s12_dir = cdir / "shim12"; s12_dir.mkdir(); s12_g = s12_dir / "git"
-s12_g.write_text(f"#!/usr/bin/env bash\ncase \" $* \" in *\" ls-tree \"*) case \" $* \" in *\" -t \"*) echo \"ls-tree -t failed\" >&2; exit 128 ;; esac ;; esac\nexec \"{real_git}\" \"$@\"\n", encoding="utf-8")
-os.chmod(s12_g, 0o755)
+orig_m12_grb = m12.git_run_bytes
+def fail_m12_grb(rd, *args):
+    if "ls-tree" in args and "-t" in args:
+        return subprocess.CompletedProcess(args=["/usr/bin/git", *args], returncode=128, stdout=b"", stderr=b"ls-tree -t failed\n")
+    return orig_m12_grb(rd, *args)
+m12.git_run_bytes = fail_m12_grb
 try:
-    os.environ["PATH"] = f"{s12_dir}:{old_path}"
     res12 = run_cust(m12, r12)
     assert "git ls-tree failed" not in (res12[1] or ""), res12
 finally:
-    os.environ["PATH"] = old_path
+    m12.git_run_bytes = orig_m12_grb
 
 # 13. RC-D2-fault-exact-tree-wiring (DP-gr-custody-exact-tree-wiring)
 m13 = load_mutant("exact_tree_wiring", [(

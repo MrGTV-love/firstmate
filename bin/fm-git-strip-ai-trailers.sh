@@ -329,6 +329,20 @@ exec $(quote_for_hook "$SELF") "\$1"
 EOF
   fi
   chmod 500 "$hooks_dir"
+
+  local self_dir=${SELF%/*}
+  if [ -x "$self_dir/fm-prepush-hook.sh" ] && [ -f "$self_dir/fm-guard-readiness.py" ] && [ -x /usr/bin/python3 ]; then
+    local wt_head="" gov_state=""
+    wt_head=$(/usr/bin/git --no-replace-objects -c core.useReplaceRefs=false -C "$wt" rev-parse --verify 'HEAD^{commit}' 2>/dev/null || true)
+    if [ -n "$wt_head" ]; then
+      gov_state=$(/usr/bin/python3 -IB "$self_dir/fm-guard-readiness.py" check-repo-governed --repo-dir "$wt" --ref "$wt_head") || return 1
+      if [ "$gov_state" = "governed" ]; then
+        if ! /bin/bash -p "$self_dir/fm-prepush-hook.sh" status --verify-fresh --repo "$wt" >/dev/null 2>&1; then
+          /bin/bash -p "$self_dir/fm-prepush-hook.sh" install --repo "$wt" >/dev/null || return 1
+        fi
+      fi
+    fi
+  fi
 }
 
 # git_config_quote <text>: one GIT_CONFIG_PARAMETERS token, quoted the way git

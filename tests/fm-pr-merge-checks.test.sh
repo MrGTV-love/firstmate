@@ -62,7 +62,7 @@ PY
 # rested on PR 3202's head, that PR merged, and its branch was deleted, so the
 # head named by the copy was no longer on any remote ref.
 test_multi_pr_task_merges_named_pr_when_copy_head_is_a_merged_siblings_head() {
-  local case_dir forge_head=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+  local case_dir forge_head=$TEMPLATE_STALE_HEAD
   case_dir=$(make_direct_pr_local_tip_case multi-pr-merged-sibling)
   add_gh_mocks "$case_dir" "$forge_head"
   printf 'pr=%s\n' https://github.com/example/repo/pull/3202 >> "$case_dir/state/task-x1.meta"
@@ -85,7 +85,7 @@ test_single_pr_task_with_a_local_only_head_is_still_refused() {
   local case_dir tip rc
   case_dir=$(make_direct_pr_local_tip_case single-pr-local-tip)
   tip=$(git -C "$case_dir/wt" rev-parse HEAD)
-  add_gh_mocks "$case_dir" cccccccccccccccccccccccccccccccccccccccc
+  add_gh_mocks "$case_dir" "$TEMPLATE_HEAD"
   write_ready_reports "$case_dir" https://github.com/example/repo/pull/3197
 
   rc=0
@@ -105,7 +105,7 @@ test_multi_pr_task_without_a_reported_forge_head_is_still_refused() {
   local case_dir tip rc
   case_dir=$(make_direct_pr_local_tip_case multi-pr-no-forge-head)
   tip=$(git -C "$case_dir/wt" rev-parse HEAD)
-  add_gh_mocks "$case_dir" dddddddddddddddddddddddddddddddddddddddd
+  add_gh_mocks "$case_dir" "$TEMPLATE_HEAD"
   rm -f "$case_dir/github-head"
   write_ready_reports "$case_dir" \
     https://github.com/example/repo/pull/3196 \
@@ -125,7 +125,7 @@ test_multi_pr_task_without_a_reported_forge_head_is_still_refused() {
 # Judging the PR's own head does not loosen the live checks: a red head still
 # refuses, and the merge is bound to the forge head that was verified.
 test_multi_pr_task_with_a_red_head_is_still_refused() {
-  local case_dir rc head=eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
+  local case_dir rc head=$TEMPLATE_HEAD
   case_dir=$(make_direct_pr_local_tip_case multi-pr-red-head)
   add_gh_mocks "$case_dir" "$head"
   write_github_red_json "$case_dir" "$head" lint
@@ -148,7 +148,7 @@ test_multi_pr_task_with_a_red_head_is_still_refused() {
 # forge did not report as a boolean; both refuse before any merge call.
 test_github_draft_or_unreadable_draft_state_refuses() {
   local case_dir rc head label filter
-  head=dddddddddddddddddddddddddddddddddddddddd
+  head=$TEMPLATE_HEAD
   for label in draft unreadable; do
     case_dir=$(make_case "github-$label")
     mkdir -p "$case_dir/wt"
@@ -182,7 +182,7 @@ test_github_draft_or_unreadable_draft_state_refuses() {
 # current run rather than the one that re-run replaced.
 test_superseded_failed_check_run_no_longer_refuses() {
   local case_dir head
-  head=cccccccccccccccccccccccccccccccccccccccc
+  head=$TEMPLATE_HEAD
   case_dir=$(make_case github-superseded-red)
   mkdir -p "$case_dir/wt"
   add_gh_mocks "$case_dir" "$head"
@@ -201,7 +201,7 @@ test_superseded_failed_check_run_no_longer_refuses() {
 # reported names match.
 test_check_runs_never_supersede_status_contexts() {
   local case_dir rc head
-  head=cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd
+  head=$TEMPLATE_HEAD
   case_dir=$(make_case github-cross-check-kind)
   mkdir -p "$case_dir/wt"
   add_gh_mocks "$case_dir" "$head"
@@ -224,7 +224,7 @@ test_check_runs_never_supersede_status_contexts() {
 # still red however many earlier runs of it passed.
 test_current_failed_check_run_still_refuses() {
   local case_dir rc head
-  head=dddddddddddddddddddddddddddddddddddddddd
+  head=$TEMPLATE_HEAD
   case_dir=$(make_case github-current-red)
   mkdir -p "$case_dir/wt"
   add_gh_mocks "$case_dir" "$head"
@@ -246,7 +246,7 @@ test_current_failed_check_run_still_refuses() {
 # Run generation follows startedAt rather than the order overlapping runs finish.
 test_late_finishing_old_success_does_not_hide_current_failure() {
   local case_dir rc head
-  head=dededededededededededededededededededede
+  head=$TEMPLATE_HEAD
   case_dir=$(make_case github-old-success-finishes-last)
   mkdir -p "$case_dir/wt"
   add_gh_mocks "$case_dir" "$head"
@@ -268,7 +268,7 @@ test_late_finishing_old_success_does_not_hide_current_failure() {
 # A cancelled old run may settle after the passing re-run that superseded it.
 test_late_finishing_old_cancellation_is_superseded() {
   local case_dir head
-  head=dfdfdfdfdfdfdfdfdfdfdfdfdfdfdfdfdfdfdfdf
+  head=$TEMPLATE_HEAD
   case_dir=$(make_case github-old-cancellation-finishes-last)
   mkdir -p "$case_dir/wt"
   add_gh_mocks "$case_dir" "$head"
@@ -287,7 +287,7 @@ test_late_finishing_old_cancellation_is_superseded() {
 # nor supersede: the check stays red whether the run it replaces passed or failed.
 test_unfinished_rerun_keeps_a_check_red() {
   local case_dir rc head prior
-  head=eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
+  head=$TEMPLATE_HEAD
   for prior in FAILURE SUCCESS; do
     case_dir=$(make_case "github-pending-rerun-$prior")
     mkdir -p "$case_dir/wt"
@@ -312,7 +312,7 @@ test_unfinished_rerun_keeps_a_check_red() {
 # matches, so a newer passing check never clears a different check's failure.
 test_supersession_never_crosses_check_names() {
   local case_dir rc head
-  head=ffffffffffffffffffffffffffffffffffffffff
+  head=$TEMPLATE_HEAD
   case_dir=$(make_case github-cross-name)
   mkdir -p "$case_dir/wt"
   add_gh_mocks "$case_dir" "$head"
@@ -335,7 +335,7 @@ test_supersession_never_crosses_check_names() {
 # GitHub dated in any other way is treated as undated and clears nothing.
 test_undated_runs_never_supersede() {
   local case_dir rc spec label older newer
-  local head=0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a
+  local head=$TEMPLATE_HEAD
   set -- \
     'undated-failure|-|2026-01-01T00:00:09Z' \
     'undated-pass|2026-01-01T00:00:01Z|-' \
@@ -370,7 +370,7 @@ test_undated_runs_never_supersede() {
 # still bound to the verified head.
 test_allow_red_still_waives_only_the_current_failure() {
   local case_dir rc head
-  head=0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b
+  head=$TEMPLATE_HEAD
   case_dir=$(make_case github-superseded-allow-red-wrong-name)
   mkdir -p "$case_dir/wt"
   add_gh_mocks "$case_dir" "$head"
@@ -407,7 +407,7 @@ test_allow_red_still_waives_only_the_current_failure() {
 
 test_allow_red_is_refused_while_away() {
   local case_dir rc head
-  head=abababababababababababababababababababab
+  head=$TEMPLATE_HEAD
   case_dir=$(make_case github-allow-red-away)
   mkdir -p "$case_dir/wt"
   add_gh_mocks "$case_dir" "$head"
@@ -445,7 +445,7 @@ test_allow_red_is_refused_while_away() {
 # red-check waiver still works and the merge is recorded as attended.
 test_quiet_record_keeps_merges_attended() {
   local case_dir head url
-  head=adadadadadadadadadadadadadadadadadadadad
+  head=$TEMPLATE_HEAD
   url=https://github.com/example/repo/pull/84
   case_dir=$(make_case quiet-allow-red)
   mkdir -p "$case_dir/wt" "$case_dir/home"
@@ -465,7 +465,7 @@ test_quiet_record_keeps_merges_attended() {
 
 test_allow_red_requires_one_separate_name() {
   local case_dir rc head
-  head=afafafafafafafafafafafafafafafafafafafaf
+  head=$TEMPLATE_HEAD
 
   case_dir=$(make_case github-allow-red-equals)
   mkdir -p "$case_dir/wt"
@@ -493,7 +493,7 @@ test_allow_red_requires_one_separate_name() {
 
 test_away_record_permits_any_green_merge_under_away_authority() {
   local case_dir rc url head
-  head=acacacacacacacacacacacacacacacacacacacac
+  head=$TEMPLATE_HEAD
   url=https://github.com/example/repo/pull/83
 
   # No yolo, no per-task grant: the record's presence is the whole mechanical
@@ -559,7 +559,7 @@ test_away_record_permits_any_green_merge_under_away_authority() {
 # (docs/pi-supervision-branch.md "Postures").
 test_away_branch_actor_merges_green_under_the_record() {
   local case_dir rc url head
-  head=dadadadadadadadadadadadadadadadadadadada
+  head=$TEMPLATE_HEAD
   url=https://github.com/example/repo/pull/93
 
   case_dir=$(make_case away-branch-attended)
@@ -622,7 +622,7 @@ test_away_branch_actor_merges_green_under_the_record() {
 # An empty away-record-after-view file is the mock's archive-during-view hook.
 test_away_branch_refuses_when_record_archived_during_preflight() {
   local case_dir rc url head
-  head=a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7
+  head=$TEMPLATE_HEAD
   url=https://github.com/example/repo/pull/127
 
   case_dir=$(make_case away-branch-archived-during-preflight)
@@ -647,7 +647,7 @@ test_away_branch_refuses_when_record_archived_during_preflight() {
 
 test_away_posture_refuses_asynchronous_merge_paths() {
   local case_dir rc url head merge_line
-  head=abababababababababababababababababababab
+  head=$TEMPLATE_HEAD
   url=https://github.com/example/repo/pull/89
 
   case_dir=$(make_case away-auto-refused)
@@ -715,7 +715,7 @@ test_away_posture_refuses_asynchronous_merge_paths() {
 # does.
 test_away_plan_gated_403_does_not_block_the_merge() {
   local case_dir rc url head
-  head=cececececececececececececececececececece
+  head=$TEMPLATE_HEAD
   url=https://github.com/example/repo/pull/91
   case_dir=$(make_case away-plan-gated-403)
   mkdir -p "$case_dir/wt" "$case_dir/home"
@@ -733,7 +733,7 @@ test_away_plan_gated_403_does_not_block_the_merge() {
 
 test_away_record_does_not_bypass_red_or_identity() {
   local case_dir rc head
-  head=adadadadadadadadadadadadadadadadadadadad
+  head=$TEMPLATE_HEAD
   case_dir=$(make_case away-record-red)
   mkdir -p "$case_dir/wt"
   add_gh_mocks "$case_dir" "$head"
@@ -765,7 +765,7 @@ test_unreadable_away_record_refuses_merge() {
   local case_dir rc
   case_dir=$(make_case away-unreadable)
   mkdir -p "$case_dir/wt"
-  add_gh_mocks "$case_dir" aeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeae
+  add_gh_mocks "$case_dir" "$TEMPLATE_HEAD"
   printf 'not-a-contract\n' > "$case_dir/state/.afk-contract"
   rc=0
   run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/86 \
@@ -786,7 +786,7 @@ test_away_record_cannot_change_between_the_authority_read_and_the_merge() {
   local case_dir rc mutate
   case_dir=$(make_case away-archive-at-merge)
   mkdir -p "$case_dir/wt"
-  add_gh_mocks "$case_dir" 1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b
+  add_gh_mocks "$case_dir" "$TEMPLATE_HEAD"
   write_away_record "$case_dir" --words 'merge task-x1 when green'
   mutate=$(away_change_script "$case_dir" archive-at-merge <<'SH'
 "$CONTRACT" archive
@@ -819,7 +819,7 @@ SH
 
   case_dir=$(make_case away-replace-at-merge)
   mkdir -p "$case_dir/wt"
-  add_gh_mocks "$case_dir" 2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c
+  add_gh_mocks "$case_dir" "$TEMPLATE_HEAD"
   write_away_record "$case_dir" --words 'merge task-x1 when green'
   mutate=$(away_change_script "$case_dir" replace-at-merge <<'SH'
 "$CONTRACT" enter --words 'hold everything for my return'
@@ -848,7 +848,7 @@ test_a_record_made_unreadable_before_the_merge_refuses_it() {
   local case_dir rc
   case_dir=$(make_case away-unreadable-before-merge)
   mkdir -p "$case_dir/wt"
-  add_gh_mocks "$case_dir" 3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d
+  add_gh_mocks "$case_dir" "$TEMPLATE_HEAD"
   printf 'not-a-contract\n' > "$case_dir/away-record-after-view"
   write_away_record "$case_dir" --words 'merge task-x1 when green'
 
@@ -872,7 +872,7 @@ test_merge_refuses_when_the_away_record_cannot_be_locked() {
   local case_dir rc holder_pid lock
   case_dir=$(make_case away-lock-unavailable)
   mkdir -p "$case_dir/wt"
-  add_gh_mocks "$case_dir" 4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e
+  add_gh_mocks "$case_dir" "$TEMPLATE_HEAD"
   lock="$case_dir/state/.afk-contract.lock"
 
   FM_STATE_OVERRIDE="$case_dir/state" bash -c '
@@ -917,7 +917,7 @@ test_allow_red_refused_on_gitlab() {
 
 test_required_check_that_never_reported_refuses() {
   local case_dir head kind
-  head=a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1
+  head=$TEMPLATE_HEAD
   for kind in classic ruleset; do
     case_dir=$(make_case "github-required-absent-$kind")
     add_gh_mocks "$case_dir" "$head"
@@ -940,7 +940,7 @@ test_required_check_that_never_reported_refuses() {
 
 test_required_checks_reported_and_green_merge() {
   local case_dir head
-  head=a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2
+  head=$TEMPLATE_HEAD
   case_dir=$(make_case github-required-present)
   add_gh_mocks "$case_dir" "$head"
   write_github_rollup_json "$case_dir" "$head" \
@@ -961,7 +961,7 @@ test_required_checks_reported_and_green_merge() {
 
 test_red_and_unreported_checks_are_reported_together() {
   local case_dir head
-  head=a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3
+  head=$TEMPLATE_HEAD
   case_dir=$(make_case github-red-and-unreported)
   add_gh_mocks "$case_dir" "$head"
   write_github_rollup_json "$case_dir" "$head" \
@@ -992,7 +992,7 @@ test_red_and_unreported_checks_are_reported_together() {
 
 test_unreadable_required_set_refuses() {
   local case_dir head label
-  head=a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4
+  head=$TEMPLATE_HEAD
   for label in branch-read-fails branch-shape rules-read-fails rules-forbidden rules-shape; do
     case_dir=$(make_case "github-required-unreadable-$label")
     add_gh_mocks "$case_dir" "$head"
@@ -1057,7 +1057,7 @@ test_unreadable_required_set_refuses() {
 
 test_allow_missing_waives_only_the_named_unreported_check() {
   local case_dir head
-  head=a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5
+  head=$TEMPLATE_HEAD
 
   case_dir=$(make_case github-allow-missing-named)
   add_gh_mocks "$case_dir" "$head"
@@ -1107,7 +1107,7 @@ test_allow_missing_waives_only_the_named_unreported_check() {
 
 test_allow_missing_follows_the_allow_red_rules() {
   local case_dir head
-  head=a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6
+  head=$TEMPLATE_HEAD
 
   case_dir=$(make_case github-allow-missing-equals)
   add_gh_mocks "$case_dir" "$head"
@@ -1172,7 +1172,7 @@ test_allow_missing_follows_the_allow_red_rules() {
 
 test_rollup_read_retries_and_rechecks_complete_verdict() {
   local case_dir head variant expected
-  head=b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2
+  head=$TEMPLATE_HEAD
   for variant in partial pending-page empty missing-context http-503 rate-limit graphql-error turns-red; do
     case_dir=$(make_case "rollup-retry-$variant")
     add_gh_mocks "$case_dir" "$head"
@@ -1224,7 +1224,7 @@ test_rollup_read_retries_and_rechecks_complete_verdict() {
 
 test_unreadable_rollup_never_becomes_missing_or_waivable() {
   local case_dir head variant
-  head=b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3
+  head=$TEMPLATE_HEAD
   for variant in partial duplicate stale error no-source changing-count; do
     case_dir=$(make_case "rollup-unreadable-$variant")
     add_gh_mocks "$case_dir" "$head"
@@ -1254,7 +1254,7 @@ test_unreadable_rollup_never_becomes_missing_or_waivable() {
 
 test_rollup_later_pages_enforce_missing_and_red_checks() {
   local case_dir head variant expected
-  head=b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4
+  head=$TEMPLATE_HEAD
   for variant in green red; do
     case_dir=$(make_case "rollup-pages-$variant")
     add_gh_mocks "$case_dir" "$head"
@@ -1286,7 +1286,7 @@ test_rollup_later_pages_enforce_missing_and_red_checks() {
 
 test_partial_producer_read_retries_before_merging() {
   local case_dir head
-  head=b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1
+  head=$TEMPLATE_HEAD
   case_dir=$(make_case partial-producers-then-complete)
   add_gh_mocks "$case_dir" "$head"
   write_github_required "$case_dir" classic:ci
@@ -1310,7 +1310,7 @@ test_partial_producer_read_retries_before_merging() {
 
 test_required_sources_retry_transient_failures() {
   local case_dir head source failure
-  head=b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5
+  head=$TEMPLATE_HEAD
   for source in branch required-rules; do
     case_dir=$(make_case "required-transient-$source")
     add_gh_mocks "$case_dir" "$head"
@@ -1329,7 +1329,7 @@ test_required_sources_retry_transient_failures() {
 
 test_incomplete_producer_source_cannot_be_waived() {
   local case_dir head
-  head=b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6
+  head=$TEMPLATE_HEAD
   case_dir=$(make_case incomplete-producers-waived)
   add_gh_mocks "$case_dir" "$head"
   write_github_required "$case_dir" classic:ci
@@ -1348,7 +1348,7 @@ test_incomplete_producer_source_cannot_be_waived() {
 
 test_required_producer_identity() {
   local case_dir head kind variant expected app
-  head=a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1
+  head=$TEMPLATE_HEAD
   for kind in classic ruleset; do
     for variant in wrong correct unreadable malformed stale waived; do
       case_dir=$(make_case "required-producer-$kind-$variant")
@@ -1407,7 +1407,7 @@ test_required_producer_identity() {
 # unreported still refuses.
 test_app_bound_required_status_context_matches_by_name() {
   local case_dir head kind variant
-  head=a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7
+  head=$TEMPLATE_HEAD
   for kind in classic ruleset; do
     for variant in reported absent; do
       case_dir=$(make_case "required-app-status-$kind-$variant")
@@ -1447,7 +1447,7 @@ test_app_bound_required_status_context_matches_by_name() {
 
 test_required_partial_reads_report_all_failures() {
   local case_dir head variant
-  head=a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1
+  head=$TEMPLATE_HEAD
   for variant in branch rules both; do
     case_dir=$(make_case "required-partial-$variant")
     add_gh_mocks "$case_dir" "$head"
@@ -1508,7 +1508,7 @@ test_allow_missing_refused_on_forgejo() {
 # --waive-check do not exist and must never be invented.
 test_green_head_refusal_names_each_check_and_its_repair() {
   local case_dir rc head url
-  head=a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4
+  head=$TEMPLATE_HEAD
   url=https://github.com/example/repo/pull/191
   case_dir=$(make_case github-green-head-message)
   add_gh_mocks "$case_dir" "$head"
@@ -1556,7 +1556,7 @@ test_green_head_refusal_names_each_check_and_its_repair() {
 # what the captain runs when attended.
 test_away_waiver_refusal_names_the_posture_and_the_attended_path() {
   local case_dir rc head url
-  head=acacacacacacacacacacacacacacacacacacacac
+  head=$TEMPLATE_HEAD
   url=https://github.com/example/repo/pull/192
   case_dir=$(make_case github-away-waiver-message)
   add_gh_mocks "$case_dir" "$head"
@@ -1604,7 +1604,7 @@ test_away_waiver_refusal_names_the_posture_and_the_attended_path() {
 # to prove the printed remedy really clears the hold.
 test_held_task_refusal_prints_the_exact_release_command() {
   local case_dir rc head url
-  head=aeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeae
+  head=$TEMPLATE_HEAD
   url=https://github.com/example/repo/pull/193
   case_dir=$(make_case github-held-task-message)
   add_gh_mocks "$case_dir" "$head"
@@ -1646,7 +1646,7 @@ test_held_task_refusal_prints_the_exact_release_command() {
 # gate still refuses a captain-owned hold and names both honest releases.
 test_merge_gate_refuses_a_captain_owned_mate_hold() {
   local case_dir rc head url
-  head=b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2
+  head=$TEMPLATE_HEAD
   url=https://github.com/example/repo/pull/198
   case_dir=$(make_home_case merge-gate-captain-owned local)
   mkdir -p "$case_dir/parent/state"
@@ -1673,7 +1673,7 @@ test_merge_gate_refuses_a_captain_owned_mate_hold() {
 # merge's own exit status because the writer is never in a deciding condition.
 test_guard_events_record_the_merge_decisions_without_changing_them() {
   local case_dir rc head url
-  head=afafafafafafafafafafafafafafafafafafafaf
+  head=$TEMPLATE_HEAD
   url=https://github.com/example/repo/pull/194
   case_dir=$(make_case github-guard-events-refused)
   add_gh_mocks "$case_dir" "$head"
@@ -1762,7 +1762,7 @@ test_guard_events_record_the_merge_decisions_without_changing_them() {
 
 test_github_review_required_refuses() {
   local case_dir rc head
-  head=5555555555555555555555555555555555555555
+  head=$TEMPLATE_HEAD
   case_dir=$(make_case github-review-required)
   mkdir -p "$case_dir/wt"
   add_gh_mocks "$case_dir" "$head"
@@ -1789,7 +1789,7 @@ test_github_review_required_refuses() {
 # merges; main's own CI owns the combined tree.
 test_a_behind_base_green_passed_conflict_free_head_merges() {
   local case_dir head
-  head=6666666666666666666666666666666666666666
+  head=$TEMPLATE_HEAD
   case_dir=$(make_case github-head-behind-base)
   add_gh_mocks "$case_dir" "$head"
   "$JQ_BIN" -c '.mergeStateStatus = "BEHIND"' "$case_dir/github-view.json" > "$case_dir/view.tmp"
@@ -1811,7 +1811,7 @@ test_a_behind_base_green_passed_conflict_free_head_merges() {
 # reports it conflicting, so it is refused and nothing reaches the forge.
 test_a_behind_base_conflicting_head_refuses() {
   local case_dir rc head
-  head=6767676767676767676767676767676767676767
+  head=$TEMPLATE_HEAD
   case_dir=$(make_case github-head-behind-base-conflicting)
   add_gh_mocks "$case_dir" "$head"
   "$JQ_BIN" -c '.mergeable = "CONFLICTING" | .mergeStateStatus = "DIRTY"' "$case_dir/github-view.json" > "$case_dir/view.tmp"
@@ -1833,7 +1833,7 @@ test_a_behind_base_conflicting_head_refuses() {
 # merge_queue rule enters the queue; the green-check reads still apply there.
 test_a_head_entering_the_base_merge_queue_keeps_the_check_reads() {
   local case_dir rc head
-  head=1616161616161616161616161616161616161616
+  head=$TEMPLATE_HEAD
   case_dir=$(make_case github-queue-enters)
   add_gh_mocks "$case_dir" "$head"
   printf 'merge_method=SQUASH\n' > "$case_dir/github-rules"
@@ -1872,7 +1872,7 @@ test_a_head_entering_the_base_merge_queue_keeps_the_check_reads() {
 # later, outside this run's hold, away-authority and outcome checks.
 test_off_queue_auto_merges_only_where_github_merges_at_once() {
   local case_dir rc head state
-  head=1818181818181818181818181818181818181818
+  head=$TEMPLATE_HEAD
   case_dir=$(make_case github-off-queue-auto-clean)
   add_gh_mocks "$case_dir" "$head"
 
@@ -1923,7 +1923,7 @@ test_off_queue_auto_merges_only_where_github_merges_at_once() {
 # reported loudly.
 test_off_queue_auto_left_armed_is_disarmed_or_reported_loudly() {
   local case_dir rc head
-  head=1919191919191919191919191919191919191919
+  head=$TEMPLATE_HEAD
   case_dir=$(make_case github-off-queue-auto-armed)
   add_gh_mocks "$case_dir" "$head"
   write_github_outcome "$case_dir" OPEN false false main
@@ -1965,7 +1965,7 @@ test_off_queue_auto_left_armed_is_disarmed_or_reported_loudly() {
 # neither merged nor queued, and when the outcome cannot be read at all.
 test_off_queue_auto_whose_merge_command_failed_is_disarmed_or_reported_loudly() {
   local case_dir rc head scenario
-  head=2121212121212121212121212121212121212121
+  head=$TEMPLATE_HEAD
   for scenario in unlanded unlanded-disarm-fails outcome-unreadable; do
     case_dir=$(make_case "github-failed-auto-$scenario")
     add_gh_mocks_merge_fails "$case_dir" "$head"
@@ -2012,7 +2012,7 @@ test_off_queue_auto_whose_merge_command_failed_is_disarmed_or_reported_loudly() 
 # merge-at-once states nor disarmed, because the queue checks the combined tree.
 test_queue_auto_is_neither_held_to_merge_at_once_states_nor_disarmed() {
   local case_dir rc head
-  head=2020202020202020202020202020202020202020
+  head=$TEMPLATE_HEAD
   case_dir=$(make_case github-queue-auto-blocked)
   add_gh_mocks "$case_dir" "$head"
   write_github_required "$case_dir" classic:ci

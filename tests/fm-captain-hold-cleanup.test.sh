@@ -2008,14 +2008,16 @@ SH
 # Queued forge merges are also uncovered because they land asynchronously after
 # the local merge command and its task control lock have returned.
 test_released_merge_passes_the_entrypoint_and_lands() {
-  local home id pr repo wt show json
+  local home id pr repo wt show json head_sha base_sha
   home=$(make_home released-merge-entrypoint)
-  configure_merged_github "$home"
   id=sample-released-merge
   pr=https://github.com/sample/sample/pull/32
   repo="$home/projects/sample-released"
   wt="$home/projects/$id"
   fm_git_worktree "$repo" "$wt" "fm/$id"
+  base_sha=$(git -C "$repo" rev-parse main)
+  head_sha=$(git -C "$wt" rev-parse HEAD)
+  configure_merged_github "$home" "$head_sha" "$base_sha"
   tasks_in "$home" add "$id" "Ship the approved pull request" --kind ship \
     --repo sample --start >/dev/null || fail "could not create the released merge fixture"
   fm_write_meta "$home/state/$id.meta" \
@@ -2033,14 +2035,14 @@ test_released_merge_passes_the_entrypoint_and_lands() {
   assert_not_contains "$show" "hold_kind: captain" \
     "the approved merge remained captain-held after its release"
   FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" python3 - "$ROOT/bin/fm-review-record.py" \
-    "$pr" 1111111111111111111111111111111111111111 "$(cat "$home/merge-answer.txt")" >/dev/null <<'PY' \
+    "$pr" "$head_sha" "$(cat "$home/merge-answer.txt")" >/dev/null <<'PY' \
     || fail "could not record the released merge words via interactive host TTY"
 import os, pty, subprocess, sys
 rec_bin, pr, head, words = sys.argv[1:5]
 master, slave = pty.openpty()
 try:
     proc = subprocess.Popen(
-        [sys.executable, rec_bin, "captain-word", "--pr", pr, "--head", head, "--words", words, "--interactive-override"],
+        ["/usr/bin/python3", "-I", "-B", rec_bin, "captain-word", "--pr", pr, "--head", head, "--words", words, "--interactive-override"],
         stdin=slave,
     )
     os.close(slave)

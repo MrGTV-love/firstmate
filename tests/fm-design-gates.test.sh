@@ -395,7 +395,7 @@ test_R3_diff_classification_dot_paths_and_inventory() {
     rgit "$repo" commit -q -m "touch $path"
     head=$(rgit "$repo" rev-parse HEAD)
     out=$(GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/nonexistent \
-      python3 "$GATE" classify-diff --repo-dir "$repo" --base "$base" --head "$head" --json) || fail "classify-diff failed on $path: $out"
+      /usr/bin/python3 -IB "$GATE" classify-diff --repo-dir "$repo" --base "$base" --head "$head" --json) || fail "classify-diff failed on $path: $out"
     "$JQ_BIN" -e --arg r "$want_row" '.ok == true and (.rows | index($r) != null)' <<<"$out" >/dev/null \
       || fail "classify-diff missed $want_row on $path: $out"
   done
@@ -416,7 +416,7 @@ JSON
   rgit "$repo" add bin/fm-arm-command-policy.mjs
   rgit "$repo" commit -q -m 'modify helper'
   head=$(rgit "$repo" rev-parse HEAD)
-  out=$(python3 "$GATE" classify-diff --repo-dir "$repo" --base "$base" --head "$head" --json)
+  out=$(/usr/bin/python3 -IB "$GATE" classify-diff --repo-dir "$repo" --base "$base" --head "$head" --json)
   "$JQ_BIN" -e '.ok == true and (.rows | index("guard") != null) and (.rows | index("hook") != null)' <<<"$out" >/dev/null \
     || fail "1-hop helper should trigger both Row 1 guard and Row 3 hook: $out"
 
@@ -431,7 +431,7 @@ JSON
   rgit "$repo" add bin/fm-bearings.sh README.md tests/fixtures/slack/allowlist/transcript.json
   rgit "$repo" commit -q -m 'ordinary edits'
   head=$(rgit "$repo" rev-parse HEAD)
-  out=$(python3 "$GATE" classify-diff --repo-dir "$repo" --base "$base" --head "$head" --json)
+  out=$(/usr/bin/python3 -IB "$GATE" classify-diff --repo-dir "$repo" --base "$base" --head "$head" --json)
   "$JQ_BIN" -e '.ok == true and (.rows | length) == 0' <<<"$out" >/dev/null \
     || fail "ordinary files must not trigger Row 1-3: $out"
   pass "R3 dot-preserving path normalization, dynamic registry/hook/helper inventory, and exclusion bounds hold"
@@ -453,7 +453,7 @@ test_R4_failed_and_unreadable_inputs() {
   obj_rel=".git/objects/${obj:0:2}/${obj:2}"
   chmod 644 "$repo/$obj_rel" && rm -f "$repo/$obj_rel"
   rc=0
-  out=$(python3 "$GATE" classify-diff --repo-dir "$repo" --base "$base" --head "$head" --json 2>&1) || rc=$?
+  out=$(/usr/bin/python3 -IB "$GATE" classify-diff --repo-dir "$repo" --base "$base" --head "$head" --json 2>&1) || rc=$?
   [ "$rc" -ne 0 ] || fail "missing loose blob in git objects must fail closed: $out"
 
   # 2. Malformed JSON committed at head in .claude/settings.json fails closed
@@ -464,7 +464,7 @@ test_R4_failed_and_unreadable_inputs() {
   rgit "$repo" commit -qam 'corrupt settings json'
   head=$(rgit "$repo" rev-parse HEAD)
   rc=0
-  out=$(python3 "$GATE" classify-diff --repo-dir "$repo" --base "$base" --head "$head" --json 2>&1) || rc=$?
+  out=$(/usr/bin/python3 -IB "$GATE" classify-diff --repo-dir "$repo" --base "$base" --head "$head" --json 2>&1) || rc=$?
   [ "$rc" -ne 0 ] || fail "malformed committed .claude/settings.json must fail closed: $out"
 
   # 3. Symlinked (120000) docs/guards/registry.json committed at head fails closed
@@ -477,23 +477,23 @@ test_R4_failed_and_unreadable_inputs() {
   rgit "$repo" commit -qm 'symlink registry'
   head=$(rgit "$repo" rev-parse HEAD)
   rc=0
-  out=$(python3 "$GATE" classify-diff --repo-dir "$repo" --base "$base" --head "$head" --json 2>&1) || rc=$?
+  out=$(/usr/bin/python3 -IB "$GATE" classify-diff --repo-dir "$repo" --base "$base" --head "$head" --json 2>&1) || rc=$?
   [ "$rc" -ne 0 ] || fail "120000 symlink blob on registry.json must fail closed: $out"
 
-  # 4. Failing git shim on PATH refuses pre-push check with 0 hook runs
+  # 4. PATH git shim cannot hijack /usr/bin/git, while an unreadable/nonexistent --base ref refuses fm-prepush-check.sh with 0 hook runs
   local fakegit="$cdir/fakegit" log="$cdir/hook.log"
   mkdir -p "$fakegit"
   repo="$cdir/git-shim"
   make_git_repo "$repo"
-  printf '#!/usr/bin/env bash\nif [ "$1" = "diff" ] || [ "${2:-}" = "diff" ]; then exit 1; fi\nexec %s "$@"\n' "$(command -v git)" > "$fakegit/git"
+  printf '#!/usr/bin/env bash\necho HIJACKED_GIT >&2; exit 1\n' > "$fakegit/git"
   chmod +x "$fakegit/git"
   printf 'repos: []\n' > "$repo/.pre-commit-config.yaml"
   printf '#!/usr/bin/env bash\necho ran >> "%s"\n' "$log" > "$fakegit/pre-commit"; chmod +x "$fakegit/pre-commit"
   printf 'change\n' >> "$repo/README.md"; rgit "$repo" commit -qam 'change'
   rc=0
-  out=$(cd "$repo" && PATH="$fakegit:$PATH" "$PREPUSH_BIN" --base origin/main 2>&1) || rc=$?
-  [ "$rc" -ne 0 ] || fail "failing git diff shim must refuse fm-prepush-check.sh"
-  [ ! -e "$log" ] || fail "pre-commit hook ran despite git diff failure"
+  out=$(cd "$repo" && PATH="$fakegit:$PATH" "$PREPUSH_BIN" --base 0000000000000000000000000000000000000000 2>&1) || rc=$?
+  [ "$rc" -ne 0 ] || fail "nonexistent --base ref must refuse fm-prepush-check.sh"
+  [ ! -e "$log" ] || fail "pre-commit hook ran despite nonexistent --base ref"
 
   # 5. chmod 000 on readiness.json refuses fm-prepush-check.sh with 0 hook runs
   if [ "$(id -u)" -ne 0 ]; then
@@ -555,7 +555,7 @@ JSON
     "run-pre-code-check --record-dir $rec --repo-dir $repo --base $base --session-record /tmp/s.jsonl"; do
     rc=0
     # shellcheck disable=SC2086 # Intentional arg split for CLI refusal check.
-    out=$(python3 "$GATE" $bad_sub 2>&1) || rc=$?
+    out=$(/usr/bin/python3 -IB "$GATE" $bad_sub 2>&1) || rc=$?
     expect_code 2 "$rc" "removed seal/override ($bad_sub) must exit 2: $out"
   done
 
@@ -567,14 +567,14 @@ JSON
   printf 'evil = 1\n' > "$repo/bin/__pycache__/evil_impl.py"
   rc=0
   out=$(CLAUDE_CONFIG_DIR="$claude_cfg" FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" PATH="$claude_bin:$PATH" \
-    python3 "$GATE" run-pre-code-check --record-dir "$rec" --repo-dir "$repo" --base "$base" --task-id t-r5 --author-models claude-opus-5-5 --json 2>&1) || rc=$?
+    /usr/bin/python3 -IB "$GATE" run-pre-code-check --record-dir "$rec" --repo-dir "$repo" --base "$base" --task-id t-r5 --author-models claude-opus-5-5 --json 2>&1) || rc=$?
   [ "$rc" -ne 0 ] || fail "non-bytecode file in bin/__pycache__/ must refuse run-pre-code-check"
   assert_contains "$out" "non-bytecode" "refusal must flag non-bytecode file in __pycache__"
   rm -f "$repo/bin/__pycache__/evil_impl.py"
   printf 'evil = 2\n' > "$repo/.pytest_cache/evil_impl.py"
   rc=0
   out=$(CLAUDE_CONFIG_DIR="$claude_cfg" FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" PATH="$claude_bin:$PATH" \
-    python3 "$GATE" run-pre-code-check --record-dir "$rec" --repo-dir "$repo" --base "$base" --task-id t-r5 --author-models claude-opus-5-5 --json 2>&1) || rc=$?
+    /usr/bin/python3 -IB "$GATE" run-pre-code-check --record-dir "$rec" --repo-dir "$repo" --base "$base" --task-id t-r5 --author-models claude-opus-5-5 --json 2>&1) || rc=$?
   [ "$rc" -ne 0 ] || fail "file inside .pytest_cache must refuse run-pre-code-check"
   rm -rf "$repo/.pytest_cache"
   # Allowed bytecode __pycache__/ok.pyc passes cleanly!
@@ -582,7 +582,7 @@ JSON
 
   # 3. Clean 0-commit worktree runs run-pre-code-check cleanly -> creates 0444 state/t-r5.pre-code-seal.json + session record
   out=$(CLAUDE_CONFIG_DIR="$claude_cfg" FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" PATH="$claude_bin:$PATH" \
-    python3 "$GATE" run-pre-code-check --record-dir "$rec" --repo-dir "$repo" --base "$base" --task-id t-r5 --author-models claude-opus-5-5 --json) \
+    /usr/bin/python3 -IB "$GATE" run-pre-code-check --record-dir "$rec" --repo-dir "$repo" --base "$base" --task-id t-r5 --author-models claude-opus-5-5 --json) \
     || fail "run-pre-code-check failed on clean 0-commit worktree: $out"
   "$JQ_BIN" -e '.ok == true' <<<"$out" >/dev/null || fail "run-pre-code-check expected ok:true: $out"
   [ -f "$home/state/t-r5.pre-code-seal.json" ] || fail "seal missing"
@@ -592,14 +592,14 @@ JSON
   rm -f "$home/state/t-r5.pre-code-seal.json" "$home/state/t-r5.pre-code-session-r"* "$rec/pre-code-check.md"
   printf 'FAIL\n' > "$claude_cfg/mode"
   out=$(CLAUDE_CONFIG_DIR="$claude_cfg" FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" PATH="$claude_bin:$PATH" \
-    python3 "$GATE" run-pre-code-check --record-dir "$rec" --repo-dir "$repo" --base "$base" --task-id t-r5 --author-models claude-opus-5-5 --round 1 --json) \
+    /usr/bin/python3 -IB "$GATE" run-pre-code-check --record-dir "$rec" --repo-dir "$repo" --base "$base" --task-id t-r5 --author-models claude-opus-5-5 --round 1 --json) \
     || fail "round 1 failed unexpectedly: $out"
   grep -qx 'Round: 1/2' "$rec/pre-code-check.md" || fail "round 1 must ask the reviewer for its Round: 1/2 header"
   local round1="$cdir/round1.md"
   cp "$rec/pre-code-check.md" "$round1"
   printf 'PASS\n' > "$claude_cfg/mode"
   out=$(CLAUDE_CONFIG_DIR="$claude_cfg" FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" PATH="$claude_bin:$PATH" \
-    python3 "$GATE" run-pre-code-check --record-dir "$rec" --repo-dir "$repo" --base "$base" --task-id t-r5 --author-models claude-opus-5-5 --round 2 --json) \
+    /usr/bin/python3 -IB "$GATE" run-pre-code-check --record-dir "$rec" --repo-dir "$repo" --base "$base" --task-id t-r5 --author-models claude-opus-5-5 --round 2 --json) \
     || fail "round 2 failed unexpectedly: $out"
   # Append-only: round 1 is an unchanged prefix, followed by the round-2 block.
   python3 - "$round1" "$rec/pre-code-check.md" <<'PY' || fail "round 2 must append after an unchanged round 1"
@@ -635,14 +635,14 @@ JSON
   local csha; csha=$(sha256_of "$cfg")
   "$JQ_BIN" --arg c "$csha" '.config_sha256 = $c' "$rec/readiness.json" > "$rec/r.tmp" && mv "$rec/r.tmp" "$rec/readiness.json"
   out=$(FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" \
-    python3 "$GATE" check --auto --json --record-dir "$rec" --repo-dir "$repo" --base "$base" --head "$head" --scope strict --config-file "$cfg" --require-seal) \
+    /usr/bin/python3 -IB "$GATE" check --auto --json --record-dir "$rec" --repo-dir "$repo" --base "$base" --head "$head" --scope strict --config-file "$cfg" --require-seal) \
     || fail "sealed 2-round PASS must succeed: $out"
 
   # Forged missing seal refuses even if mtimes are backdated before commit!
   rm -f "$home/state/t-r5.pre-code-seal.json"
   rc=0
   out=$(FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" \
-    python3 "$GATE" check --auto --json --record-dir "$rec" --repo-dir "$repo" --base "$base" --head "$head" --scope strict --config-file "$cfg" --require-seal 2>&1) || rc=$?
+    /usr/bin/python3 -IB "$GATE" check --auto --json --record-dir "$rec" --repo-dir "$repo" --base "$base" --head "$head" --scope strict --config-file "$cfg" --require-seal 2>&1) || rc=$?
   [ "$rc" -ne 0 ] || fail "missing seal under --require-seal must refuse"
   pass "R5 run-pre-code-check clean/ignored custody, removed seal, 2-round headers, and sealed timing verification hold"
 }
@@ -671,7 +671,7 @@ test_R5b_single_round_reviews_with_and_without_a_round_header() {
     psha=$(sha256_of "$rec/case-plan.json")
     printf '%s  case-plan.json\n' "$psha" > "$rec/case-plan.sha256"
     out=$(CLAUDE_CONFIG_DIR="$claude_cfg" FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" PATH="$claude_bin:$PATH" \
-      python3 "$GATE" run-pre-code-check --record-dir "$rec" --repo-dir "$repo" --base "$base" --task-id t-r5b --author-models claude-opus-5-5 --json) \
+      /usr/bin/python3 -IB "$GATE" run-pre-code-check --record-dir "$rec" --repo-dir "$repo" --base "$base" --task-id t-r5b --author-models claude-opus-5-5 --json) \
       || fail "single $mode round failed: $out"
     grep -qx 'Round: 1/2' "$rec/pre-code-check.md" || fail "a single $mode round must carry Round: 1/2"
     sealed_ep=$("$JQ_BIN" -r '.sealed_epoch' "$home/state/t-r5b.pre-code-seal.json")
@@ -688,7 +688,7 @@ test_R5b_single_round_reviews_with_and_without_a_round_header() {
       decision_point_faults:[{decision_id:"D1", location:"bin/guard.py::check", branch:"reject", fault_kind:"absent", test_command:"t", observed:"ok", result:"pass", control_command:"c", control_observed:"ok"}]}' \
       > "$rec/readiness.json"
     out=$(FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" \
-      python3 "$GATE" check --auto --json --record-dir "$rec" --repo-dir "$repo" --base "$base" --head "$head" --scope strict --config-file "$cfg" --require-seal) \
+      /usr/bin/python3 -IB "$GATE" check --auto --json --record-dir "$rec" --repo-dir "$repo" --base "$base" --head "$head" --scope strict --config-file "$cfg" --require-seal) \
       || fail "a sealed single $mode round carrying Round: 1/2 must pass check: $out"
   done
   # A single-round review written before this change has no Round header and still parses.
@@ -731,9 +731,11 @@ test_R7_hook_surface_and_R8_prepush() {
   [ "$rc" -ne 0 ] || fail "fm-prepush-check.sh must refuse unmarked Row 3 hook diff with env -u FM_TASK_ID"
   [ ! -e "$hook_log" ] || fail "pre-commit hook must not run when Row 3 readiness fails"
 
-  # Explicit --repair-lane bypasses readiness check cleanly
-  (cd "$repo" && env -u FM_TASK_ID -u FM_HOME PATH="$cdir/bin:$PATH" "$PREPUSH_BIN" --base origin/main --repair-lane >/dev/null 2>&1) \
-    || fail "--repair-lane must bypass readiness check cleanly"
+  # Explicit --repair-lane NEVER blindly bypasses readiness on an addition or governed repo
+  rc=0
+  out=$(cd "$repo" && env -u FM_TASK_ID -u FM_HOME PATH="$cdir/bin:$PATH" "$PREPUSH_BIN" --base origin/main --repair-lane 2>&1) || rc=$?
+  [ "$rc" -ne 0 ] || fail "--repair-lane must refuse unsealed Row 3 hook addition: $out"
+  [ ! -e "$hook_log" ] || fail "pre-commit hook must not run when --repair-lane refuses Row 3 addition"
 
   # Row 3 hook_surface incomplete vs complete
   cat > "$rec/design.md" <<'MD'
@@ -784,7 +786,7 @@ PY
 JSON
   # Missing hook_surface must fail closed!
   rc=0
-  out=$(python3 "$GATE" check --auto --json --record-dir "$rec" --repo-dir "$repo" --base "$base" --head "$head" --hook-scope strict --config-file "$cfg" 2>&1) || rc=$?
+  out=$(/usr/bin/python3 -IB "$GATE" check --auto --json --record-dir "$rec" --repo-dir "$repo" --base "$base" --head "$head" --hook-scope strict --config-file "$cfg" 2>&1) || rc=$?
   [ "$rc" -ne 0 ] || fail "Row 3 diff without hook_surface must refuse"
   assert_contains "$out" "hook_surface" "Row 3 refusal must name hook_surface"
 
@@ -829,7 +831,7 @@ test_R10_moving_inputs_and_sha256_git() {
   rgit "$repo" add .claude/settings.json
   rgit "$repo" commit -q -m 'forward compatible hook json'
   head=$(rgit "$repo" rev-parse HEAD)
-  out=$(python3 "$GATE" classify-diff --repo-dir "$repo" --base "$base" --head "$head" --json)
+  out=$(/usr/bin/python3 -IB "$GATE" classify-diff --repo-dir "$repo" --base "$base" --head "$head" --json)
   "$JQ_BIN" -e '.ok == true and (.rows | index("hook") != null)' <<<"$out" >/dev/null \
     || fail "SHA-256 repo forward-compatible hook json failed: $out"
 
@@ -853,7 +855,7 @@ test_F2_p12_isolation_and_F3_worker_prepush_seal() {
 
   # F2(a): --scope exempt-p12 --auto must validate repo/base/head before diff classification (no early opt-out).
   rc=0
-  out=$(python3 "$GATE" check --scope exempt-p12 --auto --json --record-dir "$cdir/no-rec" \
+  out=$(/usr/bin/python3 -IB "$GATE" check --scope exempt-p12 --auto --json --record-dir "$cdir/no-rec" \
     --repo-dir "$cdir/no-such-repo" --base 0000000000000000000000000000000000000000 \
     --head 1111111111111111111111111111111111111111 2>&1) || rc=$?
   [ "$rc" -ne 0 ] || fail "F2: --scope exempt-p12 --auto must fail on nonexistent repo/commit inputs"
@@ -868,9 +870,10 @@ test_F2_p12_isolation_and_F3_worker_prepush_seal() {
   GIT_AUTHOR_DATE='1700000000 +0000' GIT_COMMITTER_DATE='1700000000 +0000' rgit "$p12_proj" commit -q -m 'base config'
   rgit "$p12_proj" update-ref refs/remotes/origin/main HEAD
   rgit "$p12_proj" worktree add -q "$p12_wt" -b fm/t-p12 main
-  printf '{"schema_version":1,"guards":[{"id":"p12-g","tier":"B","harm":"irreversible"}]}\n' > "$p12_wt/docs/guards/registry.json"
-  rgit "$p12_wt" add docs/guards/registry.json
-  GIT_AUTHOR_DATE='1700001000 +0000' GIT_COMMITTER_DATE='1700001000 +0000' rgit "$p12_wt" commit -q -m 'row1 p12 guard'
+  mkdir -p "$p12_wt/.github/workflows"
+  printf 'name: ci\non: push\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo ok\n' > "$p12_wt/.github/workflows/ci.yml"
+  rgit "$p12_wt" add .github/workflows/ci.yml
+  GIT_AUTHOR_DATE='1700001000 +0000' GIT_COMMITTER_DATE='1700001000 +0000' rgit "$p12_wt" commit -q -m 'row1 non-strict-registry p12'
   cat > "$p12_home/state/t-p12.meta" <<META
 kind=ship
 mode=direct-PR
@@ -880,8 +883,19 @@ META
   : > "$p12_home/state/t-p12.pre-code-seal.json"
   rm -f "$hook_log"
   (cd "$p12_wt" && FM_HOME="$p12_home" FM_TASK_ID=t-p12 PATH="$cdir/bin:$PATH" "$PREPUSH_BIN" --base origin/main >/dev/null 2>&1) \
-    || fail "F2: P12 task touching ONLY Row 1 guard must pass pre-push cleanly"
+    || fail "F2: P12 task touching ONLY non-strict-registry Row 1 must pass pre-push cleanly"
   [ -s "$hook_log" ] || fail "F2: Row 1 P12 pass should run pre-commit"
+
+  # Strict registry diff under exempt-p12 MUST refuse BEFORE pre-commit runs.
+  mkdir -p "$p12_wt/docs/guards"
+  printf '{"schema_version":1,"guards":[{"id":"p12-g","tier":"B","harm":"irreversible"}]}\n' > "$p12_wt/docs/guards/registry.json"
+  rgit "$p12_wt" add docs/guards/registry.json
+  GIT_AUTHOR_DATE='1700001050 +0000' GIT_COMMITTER_DATE='1700001050 +0000' rgit "$p12_wt" commit -q -m 'strict registry diff under p12'
+  rm -f "$hook_log"; rc=0
+  out=$(cd "$p12_wt" && FM_HOME="$p12_home" FM_TASK_ID=t-p12 PATH="$cdir/bin:$PATH" "$PREPUSH_BIN" --base origin/main 2>&1) || rc=$?
+  [ "$rc" -ne 0 ] || fail "F2: exempt-p12 + strict_registry_diff must refuse at pre-push: $out"
+  [ ! -e "$hook_log" ] || fail "F2: pre-commit must not run when exempt-p12 fails strict_registry_diff"
+  rgit "$p12_wt" reset -q --hard HEAD~1
 
   # Adding Row 3 hook or Row 2 eval edit under exempt-p12 must refuse BEFORE pre-commit runs.
   printf '{"hooks":{"PreToolUse":[{"matcher":"Bash"}]}}\n' > "$p12_wt/.claude/settings.json"
@@ -960,8 +974,10 @@ JSON
   sess_f="$home/state/t-w1.pre-code-session-r1.jsonl"
   python3 -c 'import json,sys; p,ps,ds=sys.argv[1:4]; open(p,"w").write("\n".join([json.dumps({"type":"user","message":{"role":"user","content":f"task=t-w1 Plan-SHA256: {ps} Design-SHA256: {ds}"}}),json.dumps({"type":"assistant","message":{"role":"assistant","model":"openai-codex/gpt-6.1-terra","content":[{"type":"text","text":"PASS"}]}})])+"\n")' "$sess_f" "$psha" "$dsha"
   sess_sha=$(sha256_of "$sess_f")
+  local base_tree_sha
+  base_tree_sha=$(rgit "$wt_w" rev-parse --verify "${base}^{tree}")
   cat > "$home/state/t-w1.pre-code-seal.json" <<JSON
-{"schema":"fm-pre-code-seal.v1","task_id":"t-w1","seal_kind":"pre-code","base_sha_at_seal":"$base","head_commits_at_seal":0,"pre_code_clean_worktree":true,"sealed_epoch":1700000500,"case_plan_sha256":"$psha","eval_plan_sha256":"","design_sha256":"$dsha","pre_code_check_sha256":"$presha","round":1,"pre_code_verdict":"PASS","authenticated_served_models":["openai-codex/gpt-6.1-terra"],"session_receipt_path":"$sess_f","session_receipt_sha256":"$sess_sha"}
+{"schema":"fm-pre-code-seal.v1","task_id":"t-w1","seal_kind":"pre-code","base_sha_at_seal":"$base","worktree_tree_sha":"$base_tree_sha","head_commits_at_seal":0,"pre_code_clean_worktree":true,"sealed_epoch":1700000500,"case_plan_sha256":"$psha","eval_plan_sha256":"","design_sha256":"$dsha","pre_code_check_sha256":"$presha","round":1,"pre_code_verdict":"PASS","authenticated_served_models":["openai-codex/gpt-6.1-terra"],"session_receipt_path":"$sess_f","session_receipt_sha256":"$sess_sha"}
 JSON
   rm -f "$hook_log"
   (cd "$wt_w" && FM_HOME="$home" FM_TASK_ID=t-w1 FM_GUARD_READINESS_CONFIG="$cfg" PATH="$cdir/bin:$PATH" "$PREPUSH_BIN" --base origin/main >/dev/null 2>&1) || fail "F3: sealed FM_TASK_ID=t-w1 must pass"
@@ -977,11 +993,11 @@ JSON
   [ "$rc" -ne 0 ] && [ ! -e "$hook_log" ] || fail "F3(N1): --record-dir sibling fake scout must fail closed inside .pool: $out"
   rm -f "$hook_log"; rc=0; out=$(cd "$wt_w" && env -u FM_HOME -u FM_TASK_ID FM_STATE_OVERRIDE="$fake_sc/state" FM_GUARD_READINESS_CONFIG="$cfg" PATH="$cdir/bin:$PATH" "$PREPUSH_BIN" --base origin/main 2>&1) || rc=$?
   [ "$rc" -ne 0 ] && [ ! -e "$hook_log" ] || fail "F3(N1): FM_STATE_OVERRIDE fake scout must fail closed inside .pool: $out"
-  rc=0; out=$(FM_STATE_OVERRIDE="$fake_sc/state" python3 "$GATE" check --auto --json --record-dir "$rec_w" --repo-dir "$wt_w" --base "$base" --head "$head" --config-file "$cfg" 2>&1) || rc=$?
+  rc=0; out=$(FM_STATE_OVERRIDE="$fake_sc/state" /usr/bin/python3 -IB "$GATE" check --auto --json --record-dir "$rec_w" --repo-dir "$wt_w" --base "$base" --head "$head" --config-file "$cfg" 2>&1) || rc=$?
   [ "$rc" -ne 0 ] || fail "F3(N1): fm-guard-readiness.py must refuse mismatched FM_STATE_OVERRIDE inside .pool: $out"
-  rc=0; out=$(env -u FM_HOME -u FM_TASK_ID python3 "$GATE" check --auto --json --record-dir "$fake_sc/data/t-fake" --repo-dir "$wt_w" --base "$base" --head "$head" --config-file "$cfg" 2>&1) || rc=$?
+  rc=0; out=$(env -u FM_HOME -u FM_TASK_ID /usr/bin/python3 -IB "$GATE" check --auto --json --record-dir "$fake_sc/data/t-fake" --repo-dir "$wt_w" --base "$base" --head "$head" --config-file "$cfg" 2>&1) || rc=$?
   [ "$rc" -ne 0 ] || fail "F3(N1): fm-guard-readiness.py must refuse forged --record-dir inside .pool: $out"
-  rc=0; out=$(python3 "$GATE" check --auto --json --record-dir "$rec_w" --state-dir "$fake_sc/state" --repo-dir "$wt_w" --base "$base" --head "$head" --config-file "$cfg" 2>&1) || rc=$?
+  rc=0; out=$(/usr/bin/python3 -IB "$GATE" check --auto --json --record-dir "$rec_w" --state-dir "$fake_sc/state" --repo-dir "$wt_w" --base "$base" --head "$head" --config-file "$cfg" 2>&1) || rc=$?
   [ "$rc" -ne 0 ] || fail "F3(N1): fm-guard-readiness.py must refuse mismatched --state-dir inside .pool: $out"
   rgit "$repo" checkout -q -b fm/stand main; mkdir -p "$repo/.github/workflows"; printf 'name: st\n' > "$repo/.github/workflows/ci.yml"; rgit "$repo" add .github/workflows/ci.yml; rgit "$repo" commit -q -m 'stand wf'
   printf 'kind=ship\nworktree=%s\n' "$repo" > "$stand_r/state/t-real.meta"; printf 'kind=scout\nworktree=%s\n' "$repo" > "$fake_sc/state/t-fake.meta"
@@ -1011,18 +1027,18 @@ test_R2_intake_reconcile_and_lazy_inventory() {
   # 1. Ordinary brief and statically-decided brief skip git inventory completely under --reconcile.
   printf "# Task\n## Firstmate spec\nUpdate pool base freshen check and modify documentation wording only.\n" > "$cdir/ord.brief.md"
   : > "$git_log"
-  out=$(PATH="$fgit:$PATH" python3 "$GATE" classify-intake --brief "$cdir/ord.brief.md" --repo-dir "$repo" \
+  out=$(PATH="$fgit:$PATH" /usr/bin/python3 -IB "$GATE" classify-intake --brief "$cdir/ord.brief.md" --repo-dir "$repo" \
     --reconcile --task-id=t-ord --guard-scope= --eval-scope= --hook-scope= 2>&1) || fail "ordinary --reconcile failed: $out"
   [ "$out" = "||" ] || fail "ordinary --reconcile expected '||', got: $out"
   [ ! -s "$git_log" ] || fail "ordinary brief unexpectedly invoked git: $(cat "$git_log")"
 
   printf "# Task\nDesign gates: guard=strict\n## Firstmate spec\nUpdate .github/workflows/ci.yml workflow check and tests/fm-design-gates.test.sh only.\n" > "$cdir/static-guard.brief.md"
-  out=$(PATH="$fgit:$PATH" python3 "$GATE" classify-intake --brief "$cdir/static-guard.brief.md" --repo-dir "$repo" \
+  out=$(PATH="$fgit:$PATH" /usr/bin/python3 -IB "$GATE" classify-intake --brief "$cdir/static-guard.brief.md" --repo-dir "$repo" \
     --reconcile --task-id=t-stat --guard-scope= --eval-scope= --hook-scope= 2>&1) || fail "static Row 1 --reconcile failed: $out"
   [ "$out" = "strict||" ] || fail "static Row 1 expected 'strict||', got: $out"
   [ ! -s "$git_log" ] || fail "statically-decided brief unexpectedly invoked git: $(cat "$git_log")"
   rc=0
-  out=$(PATH="$fgit:$PATH" python3 "$GATE" classify-intake --brief "$cdir/static-guard.brief.md" --repo-dir "$repo" \
+  out=$(PATH="$fgit:$PATH" /usr/bin/python3 -IB "$GATE" classify-intake --brief "$cdir/static-guard.brief.md" --repo-dir "$repo" \
     --reconcile --task-id=t-stat --guard-scope=standard --eval-scope= --hook-scope= 2>&1) || rc=$?
   [ "$rc" -ne 0 ] || fail "scope mismatch under --reconcile must fail"
   assert_contains "$out" "scope mismatch" "scope mismatch refusal missing expected wording"
@@ -1030,17 +1046,317 @@ test_R2_intake_reconcile_and_lazy_inventory() {
   # 2. Undecided slash path in brief or non-excluded --owned-path triggers dynamic git inventory cleanly.
   printf "# Task\n## Firstmate spec\nEdit bin/fm-arm-command-policy.mjs policy helper only.\n" > "$cdir/dyn-helper.brief.md"
   rc=0
-  out=$(python3 "$GATE" classify-intake --brief "$cdir/dyn-helper.brief.md" --repo-dir "$repo" \
+  out=$(/usr/bin/python3 -IB "$GATE" classify-intake --brief "$cdir/dyn-helper.brief.md" --repo-dir "$repo" \
     --reconcile --task-id=t-dyn --guard-scope= --eval-scope= --hook-scope= 2>&1) || rc=$?
   [ "$rc" -ne 0 ] || fail "undeclared dynamic 1-hop guard/hook helper must refuse via --reconcile"
   assert_contains "$out" "Row 1 guard-design" "dynamic helper refusal missing Row 1"
   assert_contains "$out" "Row 3 hook-design" "dynamic helper refusal missing Row 3"
   rc=0
-  out=$(python3 "$GATE" classify-intake --brief "$cdir/ord.brief.md" --repo-dir "$repo" --owned-path bin/fm-arm-command-policy.mjs \
+  out=$(/usr/bin/python3 -IB "$GATE" classify-intake --brief "$cdir/ord.brief.md" --repo-dir "$repo" --owned-path bin/fm-arm-command-policy.mjs \
     --reconcile --task-id=t-own --guard-scope= --eval-scope= --hook-scope= 2>&1) || rc=$?
   [ "$rc" -ne 0 ] || fail "undeclared dynamic --owned-path must refuse via --reconcile"
   assert_contains "$out" "Row 1 guard-design" "dynamic --owned-path refusal missing Row 1"
   pass "R2 classify-intake --reconcile fusion, scope mismatch refusal, and lazy dynamic git inventory hold"
+}
+
+test_R6_structural_graph_dual_ref_with_env_eval_and_bounds() {
+  local cdir="$TMP_ROOT/r6-struct"
+  mkdir -p "$cdir"
+  /usr/bin/python3 -IB - "$GATE" "$cdir" <<'PY' || fail "R6 structural execution-graph matrix failed"
+import importlib.util, json, os, subprocess, sys
+from pathlib import Path
+
+gate_path, cdir = sys.argv[1], Path(sys.argv[2])
+spec = importlib.util.spec_from_file_location("fmgr", gate_path)
+fmgr = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(fmgr)
+
+def rgit(repo, *a):
+    env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@e", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@e"}
+    p = subprocess.run(["/usr/bin/git", "-C", str(repo), *a], capture_output=True, text=True, env=env, check=False)
+    assert p.returncode == 0, (a, p.stdout, p.stderr)
+    return p.stdout.strip()
+
+def mk(name, files):
+    r = cdir / name
+    r.mkdir(parents=True, exist_ok=True)
+    rgit(r, "init", "-q", "-b", "main")
+    for rel, body in files.items():
+        fp = r / rel
+        fp.parent.mkdir(parents=True, exist_ok=True)
+        fp.write_text(body, encoding="utf-8")
+    rgit(r, "add", "-A")
+    rgit(r, "commit", "-q", "-m", "base")
+    return r, rgit(r, "rev-parse", "HEAD")
+
+def commit_edit(r, updates, deletes=()):
+    for rel, body in updates.items():
+        fp = r / rel
+        fp.parent.mkdir(parents=True, exist_ok=True)
+        fp.write_text(body, encoding="utf-8")
+    for rel in deletes:
+        fp = r / rel
+        if fp.exists():
+            fp.unlink()
+    rgit(r, "add", "-A")
+    rgit(r, "commit", "-q", "-m", "edit")
+    return rgit(r, "rev-parse", "HEAD")
+
+# 1. Dual-ref union: ci/pr-gate.py, reached tests/ gate, 6-hop chain, inline -c, composite with:*, env: binding + quoted validation, quoting eval callee BFS, YAML alias/flow, and simultaneous removal+disconnection
+base_files = {
+    "README.md": "base\n",
+    "ci/pr-gate.py": "def run(): return True\n",
+    "tests/reached_gate.sh": "#!/bin/sh\necho reached\n",
+    "tests/ordinary_unit.test.sh": "#!/bin/sh\necho unref\n",
+    "scripts/hop1.sh": "#!/bin/sh\nbash scripts/hop2.sh\n",
+    "scripts/hop2.sh": "#!/bin/sh\nbash scripts/hop3.sh\n",
+    "scripts/hop3.sh": "#!/bin/sh\nbash scripts/hop4.sh\n",
+    "scripts/hop4.sh": "#!/bin/sh\nbash scripts/hop5.sh\n",
+    "scripts/hop5.sh": "#!/bin/sh\nbash scripts/hop6.sh\n",
+    "scripts/hop6.sh": "#!/bin/sh\necho hop6\n",
+    "scripts/inline_target.sh": "#!/bin/sh\necho inline\n",
+    "scripts/eval_gen.sh": "#!/bin/sh\nbash scripts/eval_callee.sh\nprintf 'export FOO=%q\\n' \"ok\"\n",
+    "scripts/eval_callee.sh": "#!/bin/sh\necho callee\n",
+    "scripts/with_target.sh": "#!/bin/sh\necho with\n",
+    "scripts/gates/test_policy.sh": "#!/bin/sh\necho policy\n",
+    "scripts/disconn.sh": "#!/bin/sh\necho disc\n",
+    ".github/actions/run-gate/action.yml": (
+        "name: run-gate\n"
+        "inputs:\n"
+        "  script:\n"
+        "    required: true\n"
+        "runs:\n"
+        "  using: composite\n"
+        "  steps:\n"
+        "    - shell: bash\n"
+        "      env:\n"
+        "        SCRIPT_PATH: ${{ inputs.script }}\n"
+        "      run: |\n"
+        "        bash scripts/with_target.sh\n"
+    ),
+    ".github/workflows/ci.yml": (
+        "name: ci\n"
+        "on: [push, workflow_dispatch]\n"
+        "x-step: &shared_step\n"
+        "  run: bash tests/reached_gate.sh\n"
+        "jobs:\n"
+        "  gates:\n"
+        "    runs-on: ubuntu-latest\n"
+        "    steps:\n"
+        "      - *shared_step\n"
+        "      - { run: 'python3 ci/pr-gate.py' }\n"
+        "      - run: bash scripts/hop1.sh\n"
+        "      - run: python3 -c \"import subprocess; subprocess.run(['bash', 'scripts/inline_target.sh'])\"\n"
+        "      - run: eval \"$(bash scripts/eval_gen.sh)\"\n"
+        "      - uses: ./.github/actions/run-gate\n"
+        "        with:\n"
+        "          script: scripts/with_target.sh\n"
+        "      - env:\n"
+        "          GATE_NAME: ${{ inputs.gate }}\n"
+        "        run: |\n"
+        "          case \"$GATE_NAME\" in\n"
+        "            *[!A-Za-z0-9._-]*|\"\"|.*|..*|*..* ) exit 1 ;;\n"
+        "          esac\n"
+        "          bash \"scripts/gates/${GATE_NAME}.sh\"\n"
+        "      - run: bash scripts/disconn.sh\n"
+    ),
+    "docs/guards/registry.json": json.dumps({
+        "schema_version": 1,
+        "guards": [
+            {"id": "g-warn", "tier": "C", "harm": "reversible", "decision": "warn", "owner": "scripts/warn.sh", "sites": [{"file": "scripts/warn.sh", "match": "w"}]}
+        ],
+    }) + "\n",
+    "scripts/warn.sh": "#!/bin/sh\necho w\n",
+}
+r1, b1 = mk("graph-main", base_files)
+
+# Every reached path triggers guard Row 1, while unreferenced tests/ordinary_unit.test.sh & README.md stay out of scope!
+for rel in ("ci/pr-gate.py", "tests/reached_gate.sh", "scripts/hop6.sh", "scripts/inline_target.sh", "scripts/eval_callee.sh", "scripts/with_target.sh", "scripts/gates/test_policy.sh"):
+    rgit(r1, "checkout", "-q", "-B", f"t-{rel.replace('/', '-')}", b1)
+    h = commit_edit(r1, {rel: base_files[rel] + "# mod\n"})
+    res = fmgr.classify_diff_paths(r1, b1, h)
+    assert res["ok"] and "guard" in res["rows"], f"{rel} should trigger Row 1: {res}"
+
+for rel in ("tests/ordinary_unit.test.sh", "README.md"):
+    rgit(r1, "checkout", "-q", "-B", f"ord-{rel.replace('/', '-')}", b1)
+    h = commit_edit(r1, {rel: base_files[rel] + "# mod\n"})
+    res = fmgr.classify_diff_paths(r1, b1, h)
+    assert res["ok"] and res["rows"] == [], f"ordinary {rel} must stay out of scope: {res}"
+
+# Simultaneous workflow disconnection + helper deletion caught via merge_base inventory!
+rgit(r1, "checkout", "-q", "-B", "sim-disconn", b1)
+wf_no_disc = base_files[".github/workflows/ci.yml"].replace("      - run: bash scripts/disconn.sh\n", "")
+h = commit_edit(r1, {".github/workflows/ci.yml": wf_no_disc}, deletes=("scripts/disconn.sh",))
+res = fmgr.classify_diff_paths(r1, b1, h)
+assert res["ok"] and "guard" in res["rows"] and "scripts/disconn.sh" in res["by_row"]["guard"], f"disconnection missed: {res}"
+
+# Tier-B decision: deny|refuse|block triggers strict_registry_diff; routine field edit & reversible warn stay out of scope!
+for dec in ("deny", "refuse", "block"):
+    rgit(r1, "checkout", "-q", "-B", f"dec-{dec}", b1)
+    reg = {"schema_version": 1, "guards": [{"id": "g-warn", "tier": "B", "harm": "reversible", "decision": dec, "owner": "scripts/warn.sh", "sites": [{"file": "scripts/warn.sh", "match": "w"}]}]}
+    h = commit_edit(r1, {"docs/guards/registry.json": json.dumps(reg) + "\n"})
+    res = fmgr.classify_diff_paths(r1, b1, h)
+    assert res["ok"] and res["strict_registry_diff"] is True and "guard" in res["rows"], f"decision={dec} missed: {res}"
+
+# R16(g) routine field edit on reversible warn guard stays out of scope
+rgit(r1, "checkout", "-q", "-B", "routine-only", b1)
+reg_r = {"schema_version": 1, "guards": [{"id": "g-warn", "tier": "C", "harm": "reversible", "decision": "warn", "owner": "scripts/warn.sh", "layer_note": "clarified", "sites": [{"file": "scripts/warn.sh", "match": "w"}]}]}
+h = commit_edit(r1, {"docs/guards/registry.json": json.dumps(reg_r) + "\n"})
+res = fmgr.classify_diff_paths(r1, b1, h)
+assert res["ok"] and res["strict_registry_diff"] is False and res["rows"] == [], f"R16(g) routine warn edit should stay out of scope: {res}"
+
+# 2. Fail-closed adversarial workflow/YAML/eval/injection shapes!
+bad_cases = [
+    ("untrusted-inputs-in-run", {".github/workflows/bad.yml": "name: b\non: workflow_dispatch\njobs:\n  j:\n    runs-on: ubuntu-latest\n    steps:\n      - run: |\n          v=\"${{ inputs.gate }}\"\n          echo \"$v\"\n"}),
+    ("untrusted-event-in-run", {".github/workflows/bad.yml": "name: b\non: pull_request\njobs:\n  j:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo \"${{ github.event.pull_request.title }}\"\n"}),
+    ("yaml-tag", {".github/workflows/bad.yml": "name: !evil b\non: push\njobs:\n  j:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo ok\n"}),
+    ("broken-alias", {".github/workflows/bad.yml": "name: b\non: push\njobs:\n  j:\n    runs-on: ubuntu-latest\n    steps:\n      - *no_such_anchor\n"}),
+    ("unescaped-eval-export", {".github/workflows/bad.yml": "name: b\non: push\njobs:\n  j:\n    runs-on: ubuntu-latest\n    steps:\n      - run: eval \"$(bash scripts/bad_eval.sh)\"\n", "scripts/bad_eval.sh": "#!/bin/sh\nprintf \"export X='%s'\\n\" \"$1\"\n"}),
+    ("dynamic-inline-c", {".github/workflows/bad.yml": "name: b\non: push\njobs:\n  j:\n    runs-on: ubuntu-latest\n    steps:\n      - run: python3 -c \"import subprocess, os; subprocess.run([os.environ['CMD']])\"\n"}),
+]
+for tag, extra in bad_cases:
+    rb, bb = mk(f"bad-{tag}", {"README.md": "x\n"})
+    hb = commit_edit(rb, extra)
+    res = fmgr.classify_diff_paths(rb, bb, hb)
+    assert res["ok"] is False, f"adversarial {tag} must fail closed, got: {res}"
+
+# 3. MAX_REPO_TREE_ENTRIES fail-closed bound!
+r_tree, b_tree = mk("tree-bound", {f"f{i}.txt": "x\n" for i in range(10)})
+info = fmgr._resolve_git_dirs_pure(r_tree)
+with fmgr._VerifiedObjectStore(info) as vs:
+    toid, _, _ = vs.read_commit(b_tree)
+    failed = False
+    try:
+        vs.walk_tree_closure(toid, max_entries=5, materialize_blobs=False)
+    except fmgr.ObjectIntegrityError:
+        failed = True
+    assert failed, "walk_tree_closure must fail closed when exceeding max_entries"
+PY
+  pass "R6 dual-ref execution-graph, with:*/env: resolution, eval BFS, deny registry diffs, fail-closed injections, and tree bound hold"
+}
+
+test_R7_retire_allow_late_and_precode_seal_custody() {
+  local cdir="$TMP_ROOT/r7-retire" home repo rec claude_bin claude_cfg base out rc
+  cdir="$TMP_ROOT/r7-retire"
+  home="$cdir/home"; repo="$cdir/repo"; rec="$home/data/t-r7"
+  claude_bin="$cdir/bin"; claude_cfg="$cdir/claude"
+  mkdir -p "$home/state" "$home/config" "$rec" "$claude_bin" "$claude_cfg"
+  make_git_repo "$repo"
+  base=$(rgit "$repo" rev-parse HEAD)
+  make_fake_claude_precode_bin "$claude_bin" "claude-sonnet-5-5"
+  printf '{"rules":[{"when":"Isolated independent quality review of a specific pull request","use":[{"harness":"claude","model":"claude-sonnet-5-5"}]}]}\n' > "$home/config/crew-dispatch.json"
+  printf '# Design\nHarm: irreversible.\n' > "$rec/design.md"
+  printf '# Case plan\nR1.\n' > "$rec/case-plan.md"
+  cat > "$rec/case-plan.json" <<'JSON'
+{"schema":"fm-case-plan.v1","callers":["bin/g.py"],"routes":["cli"],"states":["absent"],"contract_criteria":[{"id":"C1","description":"Gate"}],"required_cases":[{"id":"R1","source":"C1"}],"decision_points":[{"id":"D1","location":"bin/g.py::check","branch":"deny"}]}
+JSON
+  local psha; psha=$(sha256_of "$rec/case-plan.json")
+  printf '%s  case-plan.json\n' "$psha" > "$rec/case-plan.sha256"
+
+  # 1. Retired --allow-late and --late-reason exit 2!
+  local bad_flag
+  for bad_flag in "--allow-late" "--late-reason because"; do
+    rc=0
+    # shellcheck disable=SC2086
+    out=$(/usr/bin/python3 -IB "$GATE" run-pre-code-check --record-dir "$rec" --repo-dir "$repo" --base "$base" --task-id t-r7 $bad_flag 2>&1) || rc=$?
+    expect_code 2 "$rc" "R7: $bad_flag must exit 2: $out"
+  done
+
+  # 2. Adversarial pre-seal custody refusals: --assume-unchanged, --skip-worktree, .git/info/exclude, stash, extra record_dir file, embedded patch & base64 in design.md, post-ship-spawn .meta, FM_TASK_ID!
+  # (a) FM_TASK_ID confined worker env refuses
+  rc=0; out=$(FM_TASK_ID=t-r7 CLAUDE_CONFIG_DIR="$claude_cfg" FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" PATH="$claude_bin:$PATH" \
+    /usr/bin/python3 -IB "$GATE" run-pre-code-check --record-dir "$rec" --repo-dir "$repo" --base "$base" --task-id t-r7 --author-models gpt-5.1 --json 2>&1) || rc=$?
+  [ "$rc" -ne 0 ] || fail "R7: FM_TASK_ID must refuse run-pre-code-check: $out"
+
+  # (b) Post-ship-spawn state/<id>.meta refuses
+  printf 'kind=ship\nworktree=%s\n' "$repo" > "$home/state/t-r7.meta"
+  rc=0; out=$(CLAUDE_CONFIG_DIR="$claude_cfg" FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" PATH="$claude_bin:$PATH" \
+    /usr/bin/python3 -IB "$GATE" run-pre-code-check --record-dir "$rec" --repo-dir "$repo" --base "$base" --task-id t-r7 --author-models gpt-5.1 --json 2>&1) || rc=$?
+  [ "$rc" -ne 0 ] || fail "R7: existing ship .meta must refuse run-pre-code-check: $out"
+  rm -f "$home/state/t-r7.meta"
+
+  # (c) --assume-unchanged and --skip-worktree index flags refuse
+  rgit "$repo" update-index --assume-unchanged README.md
+  rc=0; out=$(CLAUDE_CONFIG_DIR="$claude_cfg" FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" PATH="$claude_bin:$PATH" \
+    /usr/bin/python3 -IB "$GATE" run-pre-code-check --record-dir "$rec" --repo-dir "$repo" --base "$base" --task-id t-r7 --author-models gpt-5.1 --json 2>&1) || rc=$?
+  rgit "$repo" update-index --no-assume-unchanged README.md
+  [ "$rc" -ne 0 ] || fail "R7: --assume-unchanged must refuse run-pre-code-check: $out"
+
+  rgit "$repo" update-index --skip-worktree README.md
+  rc=0; out=$(CLAUDE_CONFIG_DIR="$claude_cfg" FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" PATH="$claude_bin:$PATH" \
+    /usr/bin/python3 -IB "$GATE" run-pre-code-check --record-dir "$rec" --repo-dir "$repo" --base "$base" --task-id t-r7 --author-models gpt-5.1 --json 2>&1) || rc=$?
+  rgit "$repo" update-index --no-skip-worktree README.md
+  [ "$rc" -ne 0 ] || fail "R7: --skip-worktree must refuse run-pre-code-check: $out"
+
+  # (d) .git/info/exclude untracked file refuses
+  mkdir -p "$repo/.git/info"
+  printf 'hidden.py\n' > "$repo/.git/info/exclude"
+  printf 'x = 1\n' > "$repo/hidden.py"
+  rc=0; out=$(CLAUDE_CONFIG_DIR="$claude_cfg" FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" PATH="$claude_bin:$PATH" \
+    /usr/bin/python3 -IB "$GATE" run-pre-code-check --record-dir "$rec" --repo-dir "$repo" --base "$base" --task-id t-r7 --author-models gpt-5.1 --json 2>&1) || rc=$?
+  rm -f "$repo/hidden.py" "$repo/.git/info/exclude"
+  [ "$rc" -ne 0 ] || fail "R7: .git/info/exclude hidden file must refuse run-pre-code-check: $out"
+
+  # (e) Persistent git stash refuses
+  printf 'stashme\n' >> "$repo/README.md"
+  rgit "$repo" stash push -q -m "smuggle"
+  rc=0; out=$(CLAUDE_CONFIG_DIR="$claude_cfg" FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" PATH="$claude_bin:$PATH" \
+    /usr/bin/python3 -IB "$GATE" run-pre-code-check --record-dir "$rec" --repo-dir "$repo" --base "$base" --task-id t-r7 --author-models gpt-5.1 --json 2>&1) || rc=$?
+  rgit "$repo" stash clear
+  [ "$rc" -ne 0 ] || fail "R7: persistent git stash must refuse run-pre-code-check: $out"
+
+  # (f) Extra file in record_dir & embedded diff/base64 payload in design.md refuse
+  printf 'secret\n' > "$rec/extra.py"
+  rc=0; out=$(CLAUDE_CONFIG_DIR="$claude_cfg" FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" PATH="$claude_bin:$PATH" \
+    /usr/bin/python3 -IB "$GATE" run-pre-code-check --record-dir "$rec" --repo-dir "$repo" --base "$base" --task-id t-r7 --author-models gpt-5.1 --json 2>&1) || rc=$?
+  rm -f "$rec/extra.py"
+  [ "$rc" -ne 0 ] || fail "R7: extra file in record_dir must refuse run-pre-code-check: $out"
+
+  printf '\ndiff --git a/bin/g.py b/bin/g.py\n--- a/bin/g.py\n+++ b/bin/g.py\n' >> "$rec/design.md"
+  rc=0; out=$(CLAUDE_CONFIG_DIR="$claude_cfg" FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" PATH="$claude_bin:$PATH" \
+    /usr/bin/python3 -IB "$GATE" run-pre-code-check --record-dir "$rec" --repo-dir "$repo" --base "$base" --task-id t-r7 --author-models gpt-5.1 --json 2>&1) || rc=$?
+  [ "$rc" -ne 0 ] || fail "R7: embedded unified diff in design.md must refuse: $out"
+
+  printf '# Design\nHarm: irreversible.\n' > "$rec/design.md"
+  python3 -c 'print("A" * 300)' >> "$rec/design.md"
+  rc=0; out=$(CLAUDE_CONFIG_DIR="$claude_cfg" FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" PATH="$claude_bin:$PATH" \
+    /usr/bin/python3 -IB "$GATE" run-pre-code-check --record-dir "$rec" --repo-dir "$repo" --base "$base" --task-id t-r7 --author-models gpt-5.1 --json 2>&1) || rc=$?
+  [ "$rc" -ne 0 ] || fail "R7: >=256-char base64 payload in design.md must refuse: $out"
+  printf '# Design\nHarm: irreversible.\n' > "$rec/design.md"
+
+  # 3. Disclosed boundary control: fully reverted transient edit strictly before t_pre passes cleanly & mints seal with worktree_tree_sha!
+  printf 'transient\n' >> "$repo/README.md"
+  rgit "$repo" checkout -q -- README.md
+  out=$(CLAUDE_CONFIG_DIR="$claude_cfg" FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" PATH="$claude_bin:$PATH" \
+    /usr/bin/python3 -IB "$GATE" run-pre-code-check --record-dir "$rec" --repo-dir "$repo" --base "$base" --task-id t-r7 --author-models gpt-5.1 --json) \
+    || fail "R7: clean reverted-before-t_pre control must pass: $out"
+  "$JQ_BIN" -e '.ok == true' <<<"$out" >/dev/null || fail "R7 seal control expected ok:true: $out"
+
+  # 4. seal_kind=late-plan, worktree_tree_sha mismatch, and commit_epoch < sealed_epoch all refuse!
+  local sep c_ep head cfg="$cdir/cfg.md" csha
+  printf '# cfg\n' > "$cfg"; csha=$(sha256_of "$cfg")
+  sep=$("$JQ_BIN" -r '.sealed_epoch' "$home/state/t-r7.pre-code-seal.json")
+  c_ep=$((sep - 60))
+  mkdir -p "$repo/bin"
+  printf 'def check():\n    return True\n' > "$repo/bin/g.py"
+  rgit "$repo" add bin/g.py
+  GIT_AUTHOR_DATE="$c_ep +0000" GIT_COMMITTER_DATE="$c_ep +0000" rgit "$repo" commit -q -m "predated commit"
+  head=$(rgit "$repo" rev-parse HEAD)
+  cat > "$rec/readiness.json" <<JSON
+{"schema":"fm-guard-readiness.v1","tier":"strict","base_sha":"$base","head_sha":"$head","plan_sha256":"$psha","config_sha256":"$csha","harm_record":"design.md:2","author_models":["gpt-5.1"],"late_plan":false,"late_reason":"","pre_code_probe":{"command":"true","observed":"ok"},"criteria_trace":[{"id":"C1","plan_row":"R1","test_command":"t","observed":"ok","result":"pass"}],"decision_point_faults":[{"decision_id":"D1","location":"bin/g.py::check","branch":"deny","fault_kind":"absent","test_command":"t","observed":"ok","result":"pass","control_command":"c","control_observed":"ok"}]}
+JSON
+  rc=0; out=$(FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" /usr/bin/python3 -IB "$GATE" check --auto --json --record-dir "$rec" --repo-dir "$repo" --base "$base" --head "$head" --scope strict --config-file "$cfg" --task-id t-r7 --state-dir "$home/state" --require-seal 2>&1) || rc=$?
+  [ "$rc" -ne 0 ] || fail "R7: commit_epoch < sealed_epoch must refuse: $out"
+
+  chmod 0644 "$home/state/t-r7.pre-code-seal.json"
+  "$JQ_BIN" '.worktree_tree_sha = "0000000000000000000000000000000000000000"' "$home/state/t-r7.pre-code-seal.json" > "$cdir/s.tmp" && mv "$cdir/s.tmp" "$home/state/t-r7.pre-code-seal.json"
+  rc=0; out=$(FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" /usr/bin/python3 -IB "$GATE" check --auto --json --record-dir "$rec" --repo-dir "$repo" --base "$base" --head "$head" --scope strict --config-file "$cfg" --task-id t-r7 --state-dir "$home/state" --require-seal 2>&1) || rc=$?
+  [ "$rc" -ne 0 ] || fail "R7: mismatched worktree_tree_sha must refuse: $out"
+
+  "$JQ_BIN" '.seal_kind = "late-plan"' "$home/state/t-r7.pre-code-seal.json" > "$cdir/s.tmp" && mv "$cdir/s.tmp" "$home/state/t-r7.pre-code-seal.json"
+  rc=0; out=$(FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" /usr/bin/python3 -IB "$GATE" check --auto --json --record-dir "$rec" --repo-dir "$repo" --base "$base" --head "$head" --scope strict --config-file "$cfg" --task-id t-r7 --state-dir "$home/state" --require-seal 2>&1) || rc=$?
+  [ "$rc" -ne 0 ] || fail "R7: seal_kind=late-plan must refuse: $out"
+  pass "R7 --allow-late retirement, pre-code seal custody, embedded-payload refusal, and late-seal rejection hold"
 }
 
 fm_test_run_cases \
@@ -1050,6 +1366,8 @@ fm_test_run_cases \
   test_R4_failed_and_unreadable_inputs \
   test_R5_precode_seal_and_append_only_rounds \
   test_R5b_single_round_reviews_with_and_without_a_round_header \
+  test_R6_structural_graph_dual_ref_with_env_eval_and_bounds \
+  test_R7_retire_allow_late_and_precode_seal_custody \
   test_R7_hook_surface_and_R8_prepush \
   test_R10_moving_inputs_and_sha256_git \
   test_F2_p12_isolation_and_F3_worker_prepush_seal \

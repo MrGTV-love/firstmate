@@ -237,7 +237,7 @@ def check_live_pr_merge(repo: Path, work_dir: Path) -> None:
 
         bash_bin = "/bin/bash" if os.path.isfile("/bin/bash") else (shutil.which("bash") or "bash")
         proc = subprocess.run(
-            [bash_bin, str(merge_script), "task-cc4", "https://github.com/example/other-repo/pull/42"],
+            [bash_bin, "-p", str(merge_script), "task-cc4", "https://github.com/example/other-repo/pull/42"],
             cwd=str(repo),
             env=env,
             stdout=subprocess.PIPE,

@@ -1,4 +1,5 @@
-#!/usr/bin/env bash
+#!/bin/bash -p
+case ":${SHELLOPTS-}:" in *:privileged:*) ;; *) printf '%s: refused: invoke directly or via /bin/bash -p (privileged mode required)\n' "$0" >&2; exit 2 ;; esac
 # Merge a task's PR or MR after recording pr= and any available pr_head= through
 # bin/fm-pr-check.sh, so teardown can verify landed work after squash merges.
 # Main's landing home also lands its own Firstmate repair PR with no task
@@ -824,7 +825,7 @@ require_attended_override_context() {
       return 2
       ;;
   esac
-  if FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" python3 "$SCRIPT_DIR/fm-review-record.py" \
+  if FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" /usr/bin/python3 -IB "$SCRIPT_DIR/fm-review-record.py" \
       check-slack-provenance --pr "$URL" --head "$FM_PR_MERGE_HEAD" </dev/null >/dev/null 2>&1; then
     return 0
   fi
@@ -844,7 +845,7 @@ require_recorded_review() {
   fi
   FM_PR_REVIEW_FACTS=()
   verification=$(FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" \
-    python3 "$SCRIPT_DIR/fm-review-record.py" verify --pr "$URL" --head "$FM_PR_MERGE_HEAD" \
+    /usr/bin/python3 -IB "$SCRIPT_DIR/fm-review-record.py" verify --pr "$URL" --head "$FM_PR_MERGE_HEAD" \
       "${subject[@]}" --base "$FM_PR_MERGE_BASE" ${rev_flags[@]+"${rev_flags[@]}"} </dev/null) || status=$?
   printf '%s\n' "$verification" >&2
   [ "$status" -eq 0 ] || return "$status"
@@ -1566,6 +1567,47 @@ verify_repair_lane_ready() {
     echo "error: refusing --repair-lane for $URL: no local checkout is at exact head $FM_PR_MERGE_HEAD to run fast local guards; check out $FM_PR_MERGE_HEAD (or set FM_REPAIR_LANE_FAST_GUARDS_ROOT) and retry" >&2
     return 1
   fi
+  local helper_py="$SCRIPT_DIR/fm-guard-readiness.py" readiness_py="" merge_base_sha="" gov_state=""
+  [ -f "$helper_py" ] || helper_py="$FM_ROOT/bin/fm-guard-readiness.py"
+  if [ ! -f "$helper_py" ]; then
+    echo "error: refusing --repair-lane for $URL: fm-guard-readiness.py is missing; cannot verify governance boundary" >&2
+    return 1
+  fi
+  readiness_py=$(/usr/bin/python3 -IB "$helper_py" resolve-engine --repo-dir "$check_root" 2>&1) || {
+    echo "error: refusing --repair-lane for $URL: cannot resolve trusted readiness engine: $readiness_py" >&2
+    return 1
+  }
+  merge_base_sha=$(/usr/bin/git --no-replace-objects -c core.useReplaceRefs=false -C "$check_root" merge-base "$FM_PR_MERGE_BASE" "$FM_PR_MERGE_HEAD" 2>/dev/null || true)
+  local -a gov_refs=(--ref "$FM_PR_MERGE_BASE" --ref "$FM_PR_MERGE_HEAD")
+  [ -z "$merge_base_sha" ] || gov_refs=(--ref "$merge_base_sha" "${gov_refs[@]}")
+  gov_state=$(/usr/bin/python3 -IB - "$readiness_py" check-repo-governed --repo-dir "$check_root" "${gov_refs[@]}" --json <<'PY' 2>/dev/null || true
+import json, subprocess, sys
+proc = subprocess.run(["/usr/bin/python3", "-I", "-B", *sys.argv[1:]], capture_output=True, text=True, check=False)
+err_txt = proc.stderr.strip()
+try:
+    d = json.loads(proc.stdout)
+except ValueError:
+    print("error:" + (err_txt[:160] or "unparseable"))
+    sys.exit(0)
+if proc.returncode != 0 or not isinstance(d, dict) or d.get("ok") is not True:
+    print("error:" + str((d or {}).get("error") if isinstance(d, dict) else (err_txt or f"exit {proc.returncode}")))
+elif d.get("governed"):
+    print("governed:" + ",".join(str(x) for x in (d.get("markers") or [])))
+else:
+    print("non-governed")
+PY
+  )
+  case "$gov_state" in
+    non-governed) ;;
+    governed:*)
+      echo "error: refusing --repair-lane for $URL: guard/workflow-governed repository (${gov_state#governed:}) requires the normal 0-commit pre-code sealed and cross-family reviewed bin/fm-pr-merge.sh path" >&2
+      return 1
+      ;;
+    *)
+      echo "error: refusing --repair-lane for $URL: governance boundary check failed (${gov_state:-unknown})" >&2
+      return 1
+      ;;
+  esac
   if ! repair_reason=$(repair_lane_verify_caller_and_diff "$check_root" 2>&1); then
     echo "error: refusing --repair-lane for $URL: ${repair_reason:-PR touches no gate/guard/lint/workflow/defaults owner; use the normal review-gated bin/fm-pr-merge.sh path}" >&2
     return 1
@@ -1576,7 +1618,7 @@ verify_repair_lane_ready() {
     echo "error: refusing --repair-lane for $URL: fast-guards entrypoint bin/fm-fast-guards.sh is missing or not executable" >&2
     return 1
   fi
-  if ! bash "$fast_runner" --root "$check_root" --base "$FM_PR_MERGE_BASE" --ci >&2; then
+  if ! /bin/bash -p "$fast_runner" --root "$check_root" --base "$FM_PR_MERGE_BASE" --ci >&2; then
     echo "error: refusing --repair-lane for $URL: fast local guards failed at exact head $FM_PR_MERGE_HEAD; fix the violations and retry" >&2
     return 1
   fi
@@ -2080,6 +2122,66 @@ github_required_checks_missing() {
   ' 2>/dev/null || return 1
 }
 
+github_required_checks_not_success() {
+  local json=$1 required=$2
+  printf '%s' "$json" | jq -r --argjson required "$required" '
+    if (.statusCheckRollup | type) != "array" then error("no check rollup") else . end
+    | .statusCheckRollup as $reported
+    | $required
+    | map(.context) | unique[] as $ctx
+    | [$reported[] | select(.__typename == "CheckRun" and .name == $ctx and .status == "COMPLETED")] as $runs
+    | select(($runs | length) > 0 and (any($runs[]; .conclusion == "SUCCESS") | not)
+             and any($runs[]; .conclusion == "NEUTRAL" or .conclusion == "SKIPPED"))
+    | $ctx
+  ' 2>/dev/null || return 1
+}
+
+github_recheck_live_base_before_merge() {
+  local live_json="" live_fields="" live_state="" live_base_name="" live_base_oid="" live_head_oid="" line
+  if ! live_json=$(gh pr view "$URL" --json state,baseRefName,baseRefOid,headRefOid 2>/dev/null) || [ -z "$live_json" ]; then
+    echo "error: refusing to merge $URL: could not re-read live PR state/base/head immediately before gh pr merge" >&2
+    return 1
+  fi
+  if ! live_fields=$(printf '%s' "$live_json" | jq -r '
+      if type == "object" then
+        "state=" + ((.state // "") | tostring),
+        "base_name=" + ((.baseRefName // "") | tostring),
+        "base_oid=" + ((.baseRefOid // "") | tostring),
+        "head_oid=" + ((.headRefOid // "") | tostring)
+      else
+        error("not an object")
+      end' 2>/dev/null); then
+    echo "error: refusing to merge $URL: unreadable live PR state/base/head before gh pr merge" >&2
+    return 1
+  fi
+  while IFS= read -r line; do
+    case "$line" in
+      state=*) live_state=${line#state=} ;;
+      base_name=*) live_base_name=${line#base_name=} ;;
+      base_oid=*) live_base_oid=${line#base_oid=} ;;
+      head_oid=*) live_head_oid=${line#head_oid=} ;;
+    esac
+  done <<LIVE_FIELDS
+$live_fields
+LIVE_FIELDS
+  case "$live_state" in
+    [oO][pP][eE][nN]) ;;
+    *)
+      echo "error: refusing to merge $URL: PR state changed to '${live_state:-unreadable}' before gh pr merge" >&2
+      return 1
+      ;;
+  esac
+  if [ "$live_head_oid" != "$FM_PR_MERGE_HEAD" ]; then
+    echo "error: refusing to merge $URL: PR head moved ($FM_PR_MERGE_HEAD -> ${live_head_oid:-unreadable}) before gh pr merge" >&2
+    return 1
+  fi
+  if [ "$live_base_name" != "$FM_PR_GITHUB_BASE" ] || [ "$live_base_oid" != "$FM_PR_MERGE_BASE" ]; then
+    echo "error: refusing to merge $URL: PR base retargeted or moved ($FM_PR_GITHUB_BASE@$FM_PR_MERGE_BASE -> ${live_base_name:-unreadable}@${live_base_oid:-unreadable}) before gh pr merge; re-verify and retry" >&2
+    return 1
+  fi
+  return 0
+}
+
 # Pre-merge conditions from a live PR view, complete head rollup, base
 # requirements, and head producers. Sets FM_PR_MERGE_HEAD on success. Returns 3
 # for UNKNOWN alone, or 4 for an unreadable source or missing-check visibility
@@ -2273,6 +2375,27 @@ EOF
       any_pending=true
     done <<EOF
 $missing
+EOF
+  fi
+  local non_success=''
+  if [ "$required_known" = true ] && non_success=$(github_required_checks_not_success "$json" "$required"); then
+    while IFS= read -r name; do
+      [ -n "$name" ] || continue
+      covered=0
+      for check in ${ALLOW_RED[@]+"${ALLOW_RED[@]}"}; do
+        [ "$check" = "$name" ] && covered=1
+      done
+      if [ "$covered" -eq 1 ]; then
+        FM_PR_WAIVED_RED=true
+        continue
+      fi
+      refusals="$refusals  - required check '$name' did not report conclusion=SUCCESS (neutral or skipped is not accepted for required checks)
+"
+      unwaived_red+=("$name")
+      uncovered="${uncovered:+$uncovered, }$name"
+      any_failed=true
+    done <<EOF
+$non_success
 EOF
   fi
 
@@ -3038,6 +3161,7 @@ case "$PROVIDER" in
     fi
     record_attended_override "$@"
     [ "$TASKLESS" = false ] || refuse_taskless_bound_pr
+    github_recheck_live_base_before_merge || exit 1
     merge_output=$(gh pr merge "$PR_NUMBER" --repo "$PR_OWNER/$PR_REPO" \
       --match-head-commit "$FM_PR_MERGE_HEAD" \
       "${merge_args[@]+"${merge_args[@]}"}" "$@" 2>&1) || merge_status=$?

@@ -31,7 +31,7 @@ add_branch_commit() {
 run_check() {
   local dir=$1 path=$2
   shift 2
-  (cd "$dir" && PATH="$path" /bin/bash "$ROOT/bin/fm-prepush-check.sh" "$@" 2>&1)
+  (cd "$dir" && PATH="$path" /bin/bash -p "$ROOT/bin/fm-prepush-check.sh" "$@" 2>&1)
 }
 
 make_runner_bin() {
@@ -50,7 +50,7 @@ test_help_and_parse() {
   local out rc
   out=$(bash -n "$ROOT/bin/fm-prepush-check.sh" 2>&1); rc=$?
   expect_code 0 "$rc" "bash -n bin/fm-prepush-check.sh must succeed (got: $out)"
-  out=$(bash "$ROOT/bin/fm-prepush-check.sh" --help 2>&1); rc=$?
+  out=$(/bin/bash -p "$ROOT/bin/fm-prepush-check.sh" --help 2>&1); rc=$?
   expect_code 0 "$rc" "--help must exit 0"
   assert_contains "$out" "Usage: fm-prepush-check.sh" "help should show usage"
   pass "fm-prepush-check: parse and --help"
@@ -264,7 +264,7 @@ test_rendered_direct_pr_preflight_reports_size_against_base() {
   # shellcheck disable=SC2016 # Backticks are literal markdown in the brief.
   preflight=$(sed -n 's/^Run `\(.*fm-prepush-check\.sh\)` (when present).*/\1/p' "$brief")
   [ -n "$preflight" ] || fail "the brief rendered no preflight command"
-  out=$(cd "$dir" && bash "$ROOT/$preflight" 2>&1); rc=$?
+  out=$(cd "$dir" && /bin/bash -p "$ROOT/$preflight" 2>&1); rc=$?
   expect_code 0 "$rc" "the rendered preflight must pass (got: $out)"
   assert_contains "$out" "changed lines 5 (" "the rendered preflight must report the diff size"
   assert_contains "$out" "merge_tree=" "the rendered preflight must run the merge check"

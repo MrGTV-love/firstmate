@@ -67,7 +67,7 @@ rec_bin, pr, head, words, *extra = sys.argv[1:]
 master, slave = pty.openpty()
 try:
     proc = subprocess.Popen(
-        [sys.executable, rec_bin, "captain-word", "--pr", pr, "--head", head, "--words", words, "--interactive-override", *extra],
+        ["/usr/bin/python3", "-I", "-B", rec_bin, "captain-word", "--pr", pr, "--head", head, "--words", words, "--interactive-override", *extra],
         stdin=slave,
     )
     os.close(slave); slave = -1; rc = proc.wait()
@@ -944,7 +944,11 @@ path = sys.argv[1]
 text = open(path).read()
 needle = '    env = {**os.environ, "GIT_NO_REPLACE_OBJECTS": "1", "GIT_GRAFT_FILE": os.devnull}\n'
 assert text.count(needle) == 1, "proof env line not found exactly once"
-open(path, "w").write(text.replace(needle, '    env = {**os.environ, "GIT_NO_REPLACE_OBJECTS": "1"}\n'))
+text = text.replace(needle, '    env = {**os.environ, "GIT_NO_REPLACE_OBJECTS": "1"}\n')
+chk_needle = 'def check_readiness_for_verify('
+assert chk_needle in text, "readiness check def not found"
+text = text.replace(chk_needle, 'def check_readiness_for_verify(*_a, **_kw):\n    return None\n\ndef _orig_check_readiness_for_verify(', 1)
+open(path, "w").write(text)
 PY2
   rc=0
   out=$(verify_with "$copy/fm-review-record.py" -- "$case_dir" "$live" "$TRUNK" --json) || rc=$?
@@ -1037,7 +1041,11 @@ path = sys.argv[1]
 text = open(path).read()
 needle = '    env = {**os.environ, "GIT_NO_REPLACE_OBJECTS": "1", "GIT_GRAFT_FILE": os.devnull}\n'
 assert text.count(needle) == 1, "proof env line not found exactly once"
-open(path, "w").write(text.replace(needle, '    env = {**os.environ, "GIT_GRAFT_FILE": os.devnull}\n'))
+text = text.replace(needle, '    env = {**os.environ, "GIT_GRAFT_FILE": os.devnull}\n')
+chk_needle = 'def check_readiness_for_verify('
+assert chk_needle in text, "readiness check def not found"
+text = text.replace(chk_needle, 'def check_readiness_for_verify(*_a, **_kw):\n    return None\n\ndef _orig_check_readiness_for_verify(', 1)
+open(path, "w").write(text)
 PY2
   rc=0
   out=$(verify_with "$copy/fm-review-record.py" -- "$case_dir" "$live" "$TRUNK" --json) || rc=$?

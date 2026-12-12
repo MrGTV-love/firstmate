@@ -193,7 +193,7 @@ JSON
 
 run_gate() {
   local extra=("$@")
-  local args=(python3 "$GATE" check --json --record-dir "$REC" --repo-dir "$REPO" --base "$BASE" --head "$HEAD" --config-file "$CFG")
+  local args=(/usr/bin/python3 -IB "$GATE" check --json --record-dir "$REC" --repo-dir "$REPO" --base "$BASE" --head "$HEAD" --config-file "$CFG")
   if [ -n "${SCOPE_ARG:-}" ]; then
     args+=(--scope "$SCOPE_ARG")
   fi
@@ -211,7 +211,7 @@ test_valid_strict_fixture_passes_and_emits_inputs_sha() {
 
   # Text output mode also succeeds cleanly
   rc=0
-  out=$(python3 "$GATE" check --auto --record-dir "$REC" --repo-dir "$REPO" --base "$BASE" --head "$HEAD" --scope "$SCOPE_ARG" --config-file "$CFG") || rc=$?
+  out=$(/usr/bin/python3 -IB "$GATE" check --auto --record-dir "$REC" --repo-dir "$REPO" --base "$BASE" --head "$HEAD" --scope "$SCOPE_ARG" --config-file "$CFG") || rc=$?
   expect_code 0 "$rc" "valid Strict text mode"
   assert_equals "guard-readiness: ready" "$out" "text mode output"
   pass "valid Strict fixture passes in JSON and text modes with mtime_ns digests"
@@ -330,30 +330,35 @@ test_timing_late_plan_rebase_and_unrelated_base_commit() {
   expect_code 1 "$rc" "late case-plan.sha256 without late_plan=true must refuse"
   expect_refused "$out" "after earliest commit author time" "r6a"
 
-  # R6(b): late_plan=true without late_plan_disclosed in case-plan.json refuses
+  # R6(b): late_plan=true is retired and always refuses (even with late_plan_disclosed=true)
   "$JQ_BIN" '.late_plan = true | .late_reason = "retroactive fix"' "$REC/readiness.json" > "$REC/r.tmp"
   mv "$REC/r.tmp" "$REC/readiness.json"
   rc=0; out=$(run_gate --auto) || rc=$?
-  expect_code 1 "$rc" "late_plan=true without case-plan.json disclosure must refuse"
-  expect_refused "$out" "late_plan_disclosed: true" "r6b"
+  expect_code 1 "$rc" "late_plan=true must always refuse"
+  expect_refused "$out" "late_plan" "r6b"
 
-  # R6(c): late_plan=true + late_reason + late_plan_disclosed: true passes
+  # R6(c): late_plan=true + late_reason + late_plan_disclosed: true ALSO refuses (retired!)
   "$JQ_BIN" '.late_plan_disclosed = true' "$REC/case-plan.json" > "$REC/p.tmp" && mv "$REC/p.tmp" "$REC/case-plan.json"
   rehash_plan 1700002000 1700000600
   rc=0; out=$(run_gate --auto) || rc=$?
-  expect_code 0 "$rc" "late_plan=true with reason and JSON disclosure must pass: $out"
-  expect_ok "$out" true "r6c"
+  expect_code 1 "$rc" "late_plan=true with disclosure must still refuse because late-plan is retired: $out"
+  expect_refused "$out" "late_plan" "r6c"
 
-  # R6(f): late pre-code-check.md passes only under the full late_plan disclosure
+  # R6(f): late pre-code-check.md always refuses regardless of late_plan
   set_mtime "$REC/pre-code-check.md" 1700002000
   rc=0; out=$(run_gate --auto) || rc=$?
-  expect_code 0 "$rc" "late pre-code-check.md with full late_plan disclosure must pass: $out"
-  expect_ok "$out" true "r6f disclosed"
-  "$JQ_BIN" '.late_plan = false' "$REC/readiness.json" > "$REC/r.tmp" && mv "$REC/r.tmp" "$REC/readiness.json"
+  expect_code 1 "$rc" "late pre-code-check.md must refuse even with late_plan=true: $out"
+  "$JQ_BIN" '.late_plan = false | .late_reason = ""' "$REC/readiness.json" > "$REC/r.tmp" && mv "$REC/r.tmp" "$REC/readiness.json"
   set_mtime "$REC/case-plan.sha256" 1700000500
   rc=0; out=$(run_gate --auto) || rc=$?
   expect_code 1 "$rc" "late pre-code-check.md with late_plan=false must refuse"
   expect_refused "$out" "pre-code-check.md mtime" "r6f"
+
+  # R6(g): --allow-late and --late-reason flags exit 2 (retired)
+  rc=0; out=$("$GATE" run-pre-code-check --allow-late --task-id t1 --record-dir "$REC" --repo-dir "$REPO" --base "$BASE" --head "$HEAD" 2>&1) || rc=$?
+  expect_code 2 "$rc" "--allow-late must exit 2 (retired): $out"
+  rc=0; out=$("$GATE" run-pre-code-check --late-reason x --task-id t1 --record-dir "$REC" --repo-dir "$REPO" --base "$BASE" --head "$HEAD" 2>&1) || rc=$?
+  expect_code 2 "$rc" "--late-reason must exit 2 (retired): $out"
 
   # R6(d) & R6(e): unrelated earlier commit on base does NOT cause false-late refusal; rebase preserves author date
   make_ready_fixture r6-rebase-and-base
@@ -673,7 +678,7 @@ test_decision_point_fault_reconciliation_and_symbol_check() {
 test_git_and_json_failures_fail_closed() {
   local out rc
   make_ready_fixture r10-unreachable
-  rc=0; out=$(python3 "$GATE" check --auto --json --record-dir "$REC" --repo-dir "$REPO" \
+  rc=0; out=$(/usr/bin/python3 -IB "$GATE" check --auto --json --record-dir "$REC" --repo-dir "$REPO" \
     --base "$BASE" --head "0000000000000000000000000000000000000000" --scope strict --config-file "$CFG") || rc=$?
   expect_code 1 "$rc" "unreachable head must refuse"
   expect_refused "$out" "not reachable" "r10 unreachable"
@@ -787,13 +792,24 @@ JSON
   expect_code 1 "$rc" "unmarked irreversible guard diff must trigger Strict and refuse"
   expect_refused "$out" "readiness.json unavailable" "r16a"
 
-  # R16(b): exempt-p12 opts out immediately BEFORE reading any readiness file (zero watch keys, zero delay)
+  # R16(b): exempt-p12 refuses strict_registry_diff, and opts out immediately BEFORE reading any readiness file
+  # on non-strict-registry Row-1 diffs (zero watch keys, zero delay).
   SCOPE_ARG="exempt-p12"
-  rm -f "$REC/case-plan.json"
+  rc=0; out=$(run_gate --auto) || rc=$?
+  expect_code 1 "$rc" "exempt-p12 must still refuse strict_registry_diff: $out"
+
+  make_ready_fixture r16-p12-non-strict exempt-p12
+  rm -f "$REC/readiness.json" "$REC/case-plan.json"
+  mkdir -p "$REPO/.github/workflows"
+  printf 'name: ci\non: push\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo ok\n' > "$REPO/.github/workflows/ci.yml"
+  rgit "$REPO" add .github/workflows/ci.yml
+  GIT_AUTHOR_DATE='1700001100 +0000' GIT_COMMITTER_DATE='1700001100 +0000' \
+    rgit "$REPO" commit -q -m 'add non-strict-registry row1 workflow'
+  HEAD=$(rgit "$REPO" rev-parse HEAD)
   mkfifo "$REC/case-plan.json"
   rc=0; out=$(run_gate --auto) || rc=$?
   rm -f "$REC/case-plan.json"
-  expect_code 0 "$rc" "exempt-p12 must opt out immediately without reading case-plan.json: $out"
+  expect_code 0 "$rc" "exempt-p12 must opt out immediately without reading case-plan.json on non-strict-registry Row-1: $out"
   expect_ok "$out" false "r16b"
   "$JQ_BIN" -e '.input_digests == {}' <<<"$out" >/dev/null || fail "exempt-p12 should watch 0 readiness files: $out"
   # Also prove snapshot_input is called 0 times for exempt-p12 via direct Python probe
@@ -878,7 +894,7 @@ test_freshness_and_inputs_sha256_covers_all_inputs() {
   fake_home="$CASE_DIR/fake-home"
   mkdir -p "$fake_home"
   rc=0
-  out1=$(HOME="$fake_home" python3 "$GATE" check --auto --json --record-dir "$REC" --repo-dir "$REPO" \
+  out1=$(HOME="$fake_home" /usr/bin/python3 -IB "$GATE" check --auto --json --record-dir "$REC" --repo-dir "$REPO" \
     --base "$BASE" --head "$HEAD" --scope strict) || rc=$?
   expect_code 0 "$rc" "absent default config passes with valid readiness: $out1"
   "$JQ_BIN" -e '.config_path != "None" and (.config_path | endswith("guard-design/SKILL.md")) and .input_digests.config == "absent"' <<<"$out1" >/dev/null \

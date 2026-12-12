@@ -24,14 +24,40 @@ PR_MERGE="$ROOT/bin/fm-pr-merge.sh"
 TMP_ROOT=$(fm_test_tmproot fm-pr-merge-tests)
 BASE_PATH=$PATH
 
+# Build one shared real-Git template repository so every case inherits real
+# commits for TEMPLATE_HEAD, MR_HEAD, FJ_HEAD, and stale heads without PATH
+# git shims.
+TEMPLATE_WT="$TMP_ROOT/.wt-template"
+fm_git_init_commit "$TEMPLATE_WT"
+TEMPLATE_BASE=$(git -C "$TEMPLATE_WT" rev-parse HEAD)
+git -C "$TEMPLATE_WT" update-ref refs/remotes/origin/main "$TEMPLATE_BASE"
+git -C "$TEMPLATE_WT" commit -q --allow-empty -m 'ship implementation'
+TEMPLATE_HEAD=$(git -C "$TEMPLATE_WT" rev-parse HEAD)
+git -C "$TEMPLATE_WT" update-ref refs/remotes/origin/fm/fixture "$TEMPLATE_HEAD"
+git -C "$TEMPLATE_WT" checkout -q -b fixture-stale "$TEMPLATE_BASE"
+git -C "$TEMPLATE_WT" commit -q --allow-empty -m 'stale ship implementation'
+TEMPLATE_STALE_HEAD=$(git -C "$TEMPLATE_WT" rev-parse HEAD)
+git -C "$TEMPLATE_WT" checkout -q -b mr-head "$TEMPLATE_BASE"
+git -C "$TEMPLATE_WT" commit -q --allow-empty -m 'gitlab mr ship implementation'
+MR_HEAD=$(git -C "$TEMPLATE_WT" rev-parse HEAD)
+git -C "$TEMPLATE_WT" checkout -q -b mr-stale "$TEMPLATE_BASE"
+git -C "$TEMPLATE_WT" commit -q --allow-empty -m 'gitlab mr stale implementation'
+MR_STALE_HEAD=$(git -C "$TEMPLATE_WT" rev-parse HEAD)
+git -C "$TEMPLATE_WT" checkout -q -b fj-head "$TEMPLATE_BASE"
+git -C "$TEMPLATE_WT" commit -q --allow-empty -m 'forgejo pr ship implementation'
+FJ_HEAD=$(git -C "$TEMPLATE_WT" rev-parse HEAD)
+git -C "$TEMPLATE_WT" checkout -q -b fj-stale "$TEMPLATE_BASE"
+git -C "$TEMPLATE_WT" commit -q --allow-empty -m 'forgejo pr stale implementation'
+FJ_STALE_HEAD=$(git -C "$TEMPLATE_WT" rev-parse HEAD)
+git -C "$TEMPLATE_WT" checkout -q main
+git -C "$TEMPLATE_WT" reset -q --hard "$TEMPLATE_HEAD"
+
 # The GitLab fixture. A placeholder host that resolves nowhere, and a namespace
 # deeper than one group, because a GitLab project has no owner/repository pair.
 MR_HOST=gitlab.example
 MR_PATH=group/subgroup/project
 MR_PROJECT_URL="https://$MR_HOST/$MR_PATH"
 MR_URL="$MR_PROJECT_URL/-/merge_requests/7"
-MR_HEAD=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-MR_STALE_HEAD=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 
 # The Forgejo fixture. A placeholder host that resolves nowhere, exactly two
 # path segments (owner/repository, no subgroup nesting), and the plural
@@ -41,8 +67,6 @@ FJ_OWNER=fixture
 FJ_REPO=fixture-repo
 FJ_LOGIN=fm-fixture
 FJ_URL="https://$FJ_HOST/$FJ_OWNER/$FJ_REPO/pulls/9"
-FJ_HEAD=cccccccccccccccccccccccccccccccccccccccc
-FJ_STALE_HEAD=dddddddddddddddddddddddddddddddddddddddd
 
 JQ_BIN=$(command -v jq) || fail "these tests read glab's JSON with the real jq, which was not found"
 REAL_MV=$(command -v mv) || fail "these tests need mv to simulate a failed poll publish"
@@ -55,11 +79,8 @@ make_case() {
   fakebin="$case_dir/fakebin"
   mkdir -p "$case_dir/state" "$case_dir/home/data" "$case_dir/home/config" "$fakebin"
   fm_test_empty_pipeline_db "$case_dir/user-home/.no-mistakes"
-  fm_git_init_commit "$case_dir/wt"
-  git -C "$case_dir/wt" update-ref refs/remotes/origin/main "$(git -C "$case_dir/wt" rev-parse HEAD)"
-  git -C "$case_dir/wt" rev-parse refs/remotes/origin/main > "$case_dir/github-base"
-  git -C "$case_dir/wt" commit -q --allow-empty -m 'ship implementation'
-  git -C "$case_dir/wt" update-ref refs/remotes/origin/fm/fixture "$(git -C "$case_dir/wt" rev-parse HEAD)"
+  cp -R "$TEMPLATE_WT" "$case_dir/wt"
+  printf '%s\n' "$TEMPLATE_BASE" > "$case_dir/github-base"
   fm_fake_ship_review_history "$fakebin"
   fm_test_tasks_toml "$case_dir/home/.tasks.toml"
   printf '%s\n' '## In flight' '' '## Queued' '' '## Done' \
@@ -251,6 +272,10 @@ case "${1:-} ${2:-}" in
         fi
         exit 0
         ;;
+      *baseRefOid*)
+        cat "${FM_TEST_GH_RECHECK_JSON:-$FM_TEST_GH_VIEW_JSON}"
+        exit 0
+        ;;
       *headRefOid*)
         cat "$FM_TEST_GH_HEAD"
         exit 0
@@ -412,7 +437,7 @@ SH
 # failure is distinguishable from the recording step.
 add_gh_mocks_merge_fails() {
   local case_dir=$1
-  local head=${2:-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb}
+  local head=${2:-${TEMPLATE_HEAD:-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb}}
   add_gh_mocks "$case_dir" "$head"
   printf '1\n' > "$case_dir/github-merge-rc"
   printf 'error: pr merge failed\n' > "$case_dir/github-merge-output"
@@ -531,8 +556,8 @@ write_mr_json() {
   fi
   printf '{"iid":7,"target_branch":"main","state":"%s","detailed_merge_status":"%s","has_conflicts":%s,' \
     "$state" "$detail" "$conflicts" > "$file"
-  printf '"blocking_discussions_resolved":%s,"sha":"%s","head_pipeline":%s,"diff_refs":{"head_sha":"%s","base_sha":"0000000000000000000000000000000000000000"},' \
-    "$discussions" "$head" "$pipeline" "$head" >> "$file"
+  printf '"blocking_discussions_resolved":%s,"sha":"%s","head_pipeline":%s,"diff_refs":{"head_sha":"%s","base_sha":"%s"},' \
+    "$discussions" "$head" "$pipeline" "$head" "$TEMPLATE_BASE" >> "$file"
   # A real merge request record always has a description field (null or text); the close step
   # reads a record without one as a failed read (Main 1875 F6).
   printf '"merge_when_pipeline_succeeds":%s,"merge_after":%s,"description":""}\n' \
@@ -674,8 +699,8 @@ write_forgejo_pr_json() {
   done
   # A real pull request record always has a body field; the close step reads a record without
   # one as a failed read (Main 1875 F6).
-  printf '{"state":"%s","mergeable":%s,"merged":%s,"draft":%s,"base":{"ref":"main","sha":"0000000000000000000000000000000000000000"},"head":{"sha":"%s"},"body":""}\n' \
-    "$state" "$mergeable" "$merged" "$draft" "$head" > "$file"
+  printf '{"state":"%s","mergeable":%s,"merged":%s,"draft":%s,"base":{"ref":"main","sha":"%s"},"head":{"sha":"%s"},"body":""}\n' \
+    "$state" "$mergeable" "$merged" "$draft" "$TEMPLATE_BASE" "$head" > "$file"
 }
 
 # write_forgejo_status_json <file> [state=<value>] [total_count=<n>]
@@ -738,7 +763,7 @@ make_forgejo_case() {
   shift
   case_dir=$(make_case "$name")
   mkdir -p "$case_dir/wt"
-  add_gh_mocks "$case_dir" eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
+  add_gh_mocks "$case_dir" "$TEMPLATE_HEAD"
   add_tea_mock "$case_dir"
   : > "$case_dir/gh-axi.log"
   : > "$case_dir/tea.log"
@@ -757,7 +782,7 @@ make_gitlab_case() {
   shift
   case_dir=$(make_case "$name")
   mkdir -p "$case_dir/wt"
-  add_gh_mocks "$case_dir" cccccccccccccccccccccccccccccccccccccccc
+  add_gh_mocks "$case_dir" "$TEMPLATE_HEAD"
   add_glab_mock "$case_dir"
   : > "$case_dir/gh-axi.log"
   : > "$case_dir/glab.log"

@@ -8563,35 +8563,43 @@
     },
     {
       "id": "guard-readiness-gate",
-      "version": "1",
+      "version": "2",
       "owner": "bin/fm-guard-readiness.py",
       "emitters": [
+        "bin/fm-bootstrap.sh",
+        "bin/fm-fast-guards.sh",
+        "bin/fm-git-strip-ai-trailers.sh",
         "bin/fm-guard-readiness.py",
+        "bin/fm-merge-local.sh",
         "bin/fm-pr-auto-review.py",
+        "bin/fm-pr-merge.sh",
         "bin/fm-prepush-check.sh",
+        "bin/fm-prepush-hook.sh",
         "bin/fm-review-record.py",
-        "bin/fm-spawn.sh"
+        "bin/fm-review-runner.py",
+        "bin/fm-spawn.sh",
+        "bin/fm-write-confinement.py"
       ],
-      "invariant": "In-scope Strict-tier guard PRs never dispatch an independent first review or pass independent review verification without valid pre-review readiness proof.",
+      "invariant": "Row 1-3 guard, workflow, eval, and hook changes never pass push, review, verification, or landing without a 0-commit pre-code seal and exact-head readiness proof derived structurally across merge-base and head.",
       "layer": "runtime-block",
-      "source": "Task metadata guard_design_scope, docs/guards/registry.json diff for irreversible or tier-A guards, hashed case-plan.json, pre-code-check.md, readiness.json, and git merge-base..head",
-      "trigger": "A Strict-scoped or Strict-registry-touching non-P12 task enters first review dispatch in bin/fm-pr-auto-review.py or independent review verification in bin/fm-review-record.py without matching exact-head readiness proof",
+      "source": "Dual-ref merge-base union head execution-graph inventory, docs/guards/registry.json enforcing diffs, 0-commit pre-code seal, hashed case-plan.json/eval-plan.json, pre-code-check.md, readiness.json, and readiness_policy_version=2 ledger records",
+      "trigger": "Any Row 1-3 modification enters git pre-push, bin/fm-fast-guards.sh, bin/fm-prepush-check.sh, bin/fm-review-runner.py, bin/fm-pr-auto-review.py, bin/fm-review-record.py verify (review, captain-word, or taskless), bin/fm-pr-merge.sh, or bin/fm-merge-local.sh without a 0-commit pre-code seal and exact-head readiness proof",
       "decision": "deny",
       "fail_direction": "closed",
-      "remedy": "Produce and verify data/<task>/readiness.json with python3 bin/fm-guard-readiness.py check --record-dir data/<task> --repo-dir <worktree> --base <base> --head <head>, or use a captain merge word for explicit human override.",
+      "remedy": "Create a clean 0-commit branch from base, complete pre-code design/case/eval artifacts, run supervisor /usr/bin/python3 -IB bin/fm-guard-readiness.py run-pre-code-check before committing, and verify data/<task>/readiness.json via check-worktree.",
       "budget": 1,
-      "budget_reason": "One refusal per unready Strict-tier PR head until matching readiness artifacts exist or the captain overrides.",
-      "telemetry": "state/.pr-auto-review/<task>.json hold event and check wake, plus bin/fm-review-record.py typed not-qualified JSON envelope.",
+      "budget_reason": "One refusal per unready Row 1-3 head until a 0-commit pre-code seal and exact-head readiness proof exist.",
+      "telemetry": "state/.pr-auto-review/<task>.json hold event and check wake, pre-push hook denial events, and bin/fm-review-record.py typed not-qualified JSON envelope.",
       "test": "tests/fm-guard-readiness.test.sh",
-      "tier": "B",
+      "tier": "A",
       "harm": "irreversible",
       "proxy": false,
       "proxy_reason": "",
       "precheck_gap": "",
       "exemptions": [
         {
-          "case": "exempt-p12 tasks",
-          "derivation": "Captain standing rule forbids delaying P12 work.",
+          "case": "exempt-p12 Row-1-only non-strict-registry tasks",
+          "derivation": "Captain standing rule forbids delaying P12 work when no strict registry, Row 2 eval, or Row 3 hook surface changes.",
           "demotion": "Remove once P12 is no longer time-critical."
         }
       ],
@@ -8611,7 +8619,7 @@
         {
           "file": "bin/fm-guard-readiness.py",
           "match": "print(f\"REFUSED: {res.get('reason')}\", file=sys.stderr)",
-          "count": 1
+          "count": 2
         },
         {
           "file": "bin/fm-guard-readiness.py",
@@ -8624,8 +8632,103 @@
           "count": 1
         },
         {
+          "file": "bin/fm-guard-readiness.py",
+          "match": "return f\"{script_name} refuses confined worker environment\"",
+          "count": 1
+        },
+        {
+          "file": "bin/fm-guard-readiness.py",
+          "match": "reasons.append(\"readiness.json late_plan=true is retired and refused\")",
+          "count": 1
+        },
+        {
+          "file": "bin/fm-guard-readiness.py",
+          "match": "err = \"pre-code seal refuses",
+          "count": 2
+        },
+        {
+          "file": "bin/fm-guard-readiness.py",
+          "match": "f\"repair-lane refused on remote-backed or unregistered guard/workflow-governed repository \"",
+          "count": 1
+        },
+        {
+          "file": "bin/fm-guard-readiness.py",
+          "match": "return {\"schema\": \"fm-guard-readiness-result.v1\", \"ok\": False, \"in_scope\": True, \"reasons\": [f\"refusing non-branch",
+          "count": 1
+        },
+        {
+          "file": "bin/fm-guard-readiness.py",
+          "match": "return {\"ok\": False, \"reason\": \"; \".join(cw_res.get(\"reasons\") or [\"readiness refused\"])}",
+          "count": 1
+        },
+        {
+          "file": "bin/fm-guard-readiness.py",
+          "match": "return {\"ok\": False, \"reason\": f\"source branch {branch} moved after validation (refusing unvalidated commit)\"}",
+          "count": 1
+        },
+        {
+          "file": "bin/fm-guard-readiness.py",
+          "match": "return {\"ok\": False, \"reason\": f\"{proj_path} has a dirty working tree; refusing to merge\"}",
+          "count": 1
+        },
+        {
+          "file": "bin/fm-guard-readiness.py",
+          "match": "return {\"ok\": False, \"reason\": f\"fast-forward merge refused: {(m_res.stderr or m_res.stdout).strip()}\"}",
+          "count": 1
+        },
+        {
+          "file": "bin/fm-prepush-check.sh",
+          "match": "case \":${SHELLOPTS-}:\" in *:privileged:*)",
+          "count": 1
+        },
+        {
           "file": "bin/fm-prepush-check.sh",
           "match": "echo \"fm-prepush-check: FAIL: design-gate readiness refused push: $check_err\" >&2",
+          "count": 1
+        },
+        {
+          "file": "bin/fm-fast-guards.sh",
+          "match": "case \":${SHELLOPTS-}:\" in *:privileged:*)",
+          "count": 1
+        },
+        {
+          "file": "bin/fm-merge-local.sh",
+          "match": "case \":${SHELLOPTS-}:\" in *:privileged:*)",
+          "count": 1
+        },
+        {
+          "file": "bin/fm-merge-local.sh",
+          "match": "echo \"error: local merge refused: fm-guard-readiness.py is missing\" >&2",
+          "count": 1
+        },
+        {
+          "file": "bin/fm-merge-local.sh",
+          "match": "echo \"error: local merge refused: cannot resolve trusted readiness engine: $engine_py\" >&2",
+          "count": 1
+        },
+        {
+          "file": "bin/fm-merge-local.sh",
+          "match": "echo \"error: local merge refused: ${reason:-$land_out}\" >&2",
+          "count": 1
+        },
+        {
+          "file": "bin/fm-pr-merge.sh",
+          "match": "case \":${SHELLOPTS-}:\" in *:privileged:*)",
+          "count": 1
+        },
+        {
+          "file": "bin/fm-pr-merge.sh",
+          "match": "before gh pr merge",
+          "count": 5
+        },
+        {
+          "file": "bin/fm-pr-auto-review.py",
+          "match": "return f\"hostile environment refused: {env_err}\"",
+          "count": 1
+        },
+        {
+          "file": "bin/fm-review-record.py",
+          "match": "f\"guard readiness gate failed: Row 1-3 {basis} record lacks readiness_policy_version={READINESS_POLICY_VERSION}",
           "count": 1
         }
       ]
@@ -8929,24 +9032,26 @@
     },
     {
       "id": "prepush-fast-ci-guards",
-      "version": "1",
+      "version": "2",
       "owner": "bin/fm-prepush-hook.sh",
       "emitters": [
-        "bin/fm-prepush-hook.sh"
+        "bin/fm-prepush-hook.sh",
+        "bin/fm-bootstrap.sh",
+        "bin/fm-git-strip-ai-trailers.sh"
       ],
-      "invariant": "A git push never leaves the host when a fast CI guard fails locally.",
+      "invariant": "A git push never leaves the host when Row 1-3 design readiness fails or a fast CI guard fails locally.",
       "layer": "runtime-block",
-      "source": "bin/fm-fast-guards.sh (coverage, pr-guards, doc-audience, changed-file lint) invoked from the managed Git pre-push hook",
-      "trigger": "git push runs the installed pre-push hook and bin/fm-fast-guards.sh exits nonzero without FM_ALLOW_UNCHECKED_PUSH=1, or worktree/hook resolution fails",
+      "source": "Permanent .fm-hook.flock serialized #!/usr/bin/python3 -IB pre-push wrapper verifying primary HEAD currency, per-ref bin/fm-guard-readiness.py check-worktree, and bin/fm-fast-guards.sh",
+      "trigger": "git push runs the installed pre-push hook and per-ref Row 1-3 readiness fails (non-overridable), hook freshness/integrity fails, or bin/fm-fast-guards.sh exits nonzero without FM_ALLOW_UNCHECKED_PUSH=1",
       "decision": "deny",
       "fail_direction": "closed",
-      "remedy": "Fix the reported guard violation and verify locally with bin/fm-fast-guards.sh before pushing (emergency override: FM_ALLOW_UNCHECKED_PUSH=1).",
+      "remedy": "Complete pre-code readiness for Row 1-3 changes and fix any fast CI guard violation before pushing (FM_ALLOW_UNCHECKED_PUSH=1 overrides fast guards only, never Row 1-3 readiness).",
       "budget": 1,
-      "budget_reason": "One refusal per attempted git push with failing fast CI guards; fixing the violation clears the next push.",
+      "budget_reason": "One refusal per attempted git push with unready Row 1-3 refs or failing fast CI guards.",
       "telemetry": "state/guard-events.jsonl; one prepush-fast-ci-guards event per check decision.",
       "test": "tests/fm-prepush-hook.test.sh",
-      "tier": "C",
-      "harm": "reversible",
+      "tier": "A",
+      "harm": "irreversible",
       "proxy": false,
       "proxy_reason": "",
       "precheck_gap": "",
@@ -8956,12 +9061,27 @@
       "sites": [
         {
           "file": "bin/fm-prepush-hook.sh",
-          "match": "fm-prepush-hook: refused:",
-          "count": 16
+          "match": "case \":${SHELLOPTS-}:\" in *:privileged:*)",
+          "count": 1
         },
         {
           "file": "bin/fm-prepush-hook.sh",
-          "match": "fm-guard-event.sh\" prepush-fast-ci-guards"
+          "match": "fm-prepush-hook: refused:",
+          "count": 33
+        },
+        {
+          "file": "bin/fm-prepush-hook.sh",
+          "match": "label = \"error\" if action == \"status\" else \"refused\"",
+          "count": 1
+        },
+        {
+          "file": "bin/fm-prepush-hook.sh",
+          "match": "refuse(",
+          "count": 25
+        },
+        {
+          "file": "bin/fm-prepush-hook.sh",
+          "match": "prepush-fast-ci-guards"
         }
       ]
     },
@@ -9022,7 +9142,7 @@
         {
           "file": "bin/fm-pr-merge.sh",
           "match": "error: refusing --repair-lane for $URL",
-          "count": 5
+          "count": 9
         },
         {
           "file": "bin/fm-pr-auto-review.py",

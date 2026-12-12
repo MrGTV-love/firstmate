@@ -1,21 +1,24 @@
-#!/usr/bin/env bash
+#!/bin/bash -p
+case ":${SHELLOPTS-}:" in *:privileged:*) ;; *) printf '%s: refused: invoke directly or via /bin/bash -p (privileged mode required)\n' "$0" >&2; exit 2 ;; esac
 # fm-fast-guards.sh - single canonical fast CI guards entrypoint shared by
 # local git pre-push hooks (bin/fm-prepush-hook.sh), bin/fm-prepush-check.sh,
 # repair-lane merge checks, and CI's test-coverage job.
 #
 # Usage:
-#   bin/fm-fast-guards.sh [--base <git-ref>] [--root <dir>] [--ci] [--skip-lint] [-h|--help]
+#   bin/fm-fast-guards.sh [--base <git-ref>] [--root <dir>] [--ci] [--skip-lint] [--skip-readiness] [-h|--help]
 #
 # Checks (every check runs even after an earlier one fails so one pass reports
 # every violation):
-#   coverage      bin/fm-test-run.sh --check-coverage
-#   partitions    env -u FM_TEST_ONLY bash tests/fm-test-run-splits.test.sh <partition cases>
-#   pr-guards     bin/fm-pr-guards.sh --base <base>
-#   doc-audience  bin/fm-doc-audience-check.sh
-#   lint-changed  bin/fm-lint.sh --fast <changed-shell-files> and workflow lint
-#                 (skipped with --ci or --skip-lint; CI runs its own lint jobs)
-#   --ci          Fail closed unless every required fast-guard script exists and
-#                 is executable inside --root (no silent skips in CI/plan-policy).
+#   design-readiness  bin/fm-guard-readiness.py check-worktree (local unless --skip-readiness)
+#                     or classify-diff manifest/blob integrity check (--ci)
+#   coverage          bin/fm-test-run.sh --check-coverage
+#   partitions        env -u FM_TEST_ONLY bash tests/fm-test-run-splits.test.sh <partition cases>
+#   pr-guards         bin/fm-pr-guards.sh --base <base>
+#   doc-audience      bin/fm-doc-audience-check.sh
+#   lint-changed      bin/fm-lint.sh --fast <changed-shell-files> and workflow lint
+#                     (skipped with --ci or --skip-lint; CI runs its own lint jobs)
+#   --ci              Fail closed unless every required fast-guard script exists and
+#                     is executable inside --root (no silent skips in CI/plan-policy).
 #
 # Output:
 #   FAST_GUARD <check> rc=<n>
@@ -27,12 +30,13 @@ set -u
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 ROOT="$(cd "$SCRIPT_DIR/.." && pwd -P)"
 
-usage() { sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '3,26p' "$0" | sed 's/^# \{0,1\}//'; }
 die_usage() { echo "fm-fast-guards: $*" >&2; exit 2; }
 
 base_ref=''
 ci_mode=0
 skip_lint=0
+skip_readiness=0
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -40,6 +44,7 @@ while [ $# -gt 0 ]; do
     --root) [ $# -ge 2 ] || die_usage "--root needs a directory"; ROOT=$2; shift 2 ;;
     --ci) ci_mode=1; shift ;;
     --skip-lint) skip_lint=1; shift ;;
+    --skip-readiness) skip_readiness=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) die_usage "unknown argument '$1'" ;;
   esac
@@ -48,9 +53,13 @@ done
 [ -d "$ROOT" ] || die_usage "root directory does not exist: $ROOT"
 ROOT=$(cd "$ROOT" && pwd -P)
 
+git_safe() {
+  /usr/bin/git --no-replace-objects -c core.useReplaceRefs=false -C "$ROOT" "$@"
+}
+
 if [ -z "$base_ref" ]; then
   for candidate in origin/main main; do
-    if git -C "$ROOT" rev-parse --verify -q "$candidate^{commit}" >/dev/null 2>&1; then
+    if git_safe rev-parse --verify -q "$candidate^{commit}" >/dev/null 2>&1; then
       base_ref=$candidate
       break
     fi
@@ -58,8 +67,10 @@ if [ -z "$base_ref" ]; then
   [ -n "$base_ref" ] || die_usage "neither origin/main nor main resolves in $ROOT; pass --base <git-ref>"
 fi
 
-merge_base=$(git -C "$ROOT" merge-base "$base_ref" HEAD 2>/dev/null) \
+merge_base=$(git_safe merge-base "$base_ref" HEAD 2>/dev/null) \
   || die_usage "no merge-base between '$base_ref' and HEAD in $ROOT; pass --base <git-ref>"
+head_sha=$(git_safe rev-parse --verify "HEAD^{commit}" 2>/dev/null) \
+  || die_usage "cannot resolve HEAD commit in $ROOT"
 
 checks=0
 failed=0
@@ -70,6 +81,53 @@ run_check() {  # <name> <command...>
   checks=$((checks + 1))
   [ "$rc" -eq 0 ] || failed=$((failed + 1))
   printf 'FAST_GUARD %s rc=%s\n' "$name" "$rc"
+}
+
+run_design_readiness_guard() {
+  local helper="" eng_py=""
+  if [ "$ci_mode" -eq 0 ] && [ "$skip_readiness" -eq 1 ]; then
+    return 0
+  fi
+  if [ -f "$SCRIPT_DIR/fm-guard-readiness.py" ]; then
+    helper="$SCRIPT_DIR/fm-guard-readiness.py"
+  elif [ -f "$ROOT/bin/fm-guard-readiness.py" ]; then
+    helper="$ROOT/bin/fm-guard-readiness.py"
+  fi
+  if [ -z "$helper" ]; then
+    if [ "$ci_mode" -eq 1 ] && { [ -f "$ROOT/docs/guards/registry.json" ] || [ -f "$ROOT/ci/pr-gate.py" ] || [ -f "$ROOT/bin/fm-test-run.sh" ]; }; then
+      checks=$((checks + 1))
+      failed=$((failed + 1))
+      printf 'fm-fast-guards: --ci missing bin/fm-guard-readiness.py in governed repository\n' >&2
+      printf 'FAST_GUARD design-readiness rc=1\n'
+    fi
+    return 0
+  fi
+  eng_py=$(/usr/bin/python3 -IB - "$helper" "$ROOT" <<'PY'
+import subprocess, sys
+proc = subprocess.run(["/usr/bin/python3", "-I", "-B", sys.argv[1], "resolve-engine", "--repo-dir", sys.argv[2]], capture_output=True, text=True, check=False)
+if proc.returncode != 0 or not proc.stdout.strip():
+    detail = proc.stderr.strip() or proc.stdout.strip() or f"exit {proc.returncode}"
+    print(detail, file=sys.stderr)
+    sys.exit(1)
+print(proc.stdout.strip())
+PY
+  ) || eng_py=""
+  if [ -z "$eng_py" ] || [ ! -f "$eng_py" ]; then
+    checks=$((checks + 1))
+    failed=$((failed + 1))
+    printf 'fm-fast-guards: failed to resolve trusted readiness engine\n' >&2
+    printf 'FAST_GUARD design-readiness rc=1\n'
+    return 0
+  fi
+  if [ "$ci_mode" -eq 1 ]; then
+    run_check design-readiness /usr/bin/python3 -IB "$eng_py" classify-diff --repo-dir "$ROOT" --base "$merge_base" --head "$head_sha" --json
+    return 0
+  fi
+  local -a r_args=(check-worktree --repo-dir "$ROOT" --base "$merge_base" --head "$head_sha" --json)
+  if [ -n "${FM_GUARD_READINESS_CONFIG:-}" ]; then
+    r_args+=(--config-file "$FM_GUARD_READINESS_CONFIG")
+  fi
+  run_check design-readiness /usr/bin/python3 -IB "$eng_py" "${r_args[@]}"
 }
 
 if [ "$ci_mode" -eq 1 ]; then
@@ -84,6 +142,7 @@ if [ "$ci_mode" -eq 1 ]; then
       bin/fm-doc-audience-check.sh \
       bin/fm-test-size-guard.sh \
       bin/fm-guard-refcheck.sh \
+      bin/fm-guard-readiness.py \
       bin/fm-sweep-config-lint.py \
       bin/fm-defaults-lint.py \
       bin/fm-correct-lint.py \
@@ -102,6 +161,8 @@ if [ "$ci_mode" -eq 1 ]; then
     printf 'FAST_GUARD ci-deps rc=1\n'
   fi
 fi
+
+run_design_readiness_guard
 
 if [ -x "$ROOT/bin/fm-test-run.sh" ]; then
   run_check coverage bash "$ROOT/bin/fm-test-run.sh" --check-coverage
@@ -155,9 +216,9 @@ if [ "$ci_mode" -eq 0 ] && [ "$skip_lint" -eq 0 ] && [ -x "$ROOT/bin/fm-lint.sh"
     changed_shell+=("$rel")
   done < <(
     {
-      git -C "$ROOT" diff --name-only --diff-filter=ACMR "$merge_base" HEAD -- 'bin/*.sh' 'bin/backends/*.sh' 'tests/*.sh' 2>/dev/null || true
-      git -C "$ROOT" diff --name-only --diff-filter=ACMR -- 'bin/*.sh' 'bin/backends/*.sh' 'tests/*.sh' 2>/dev/null || true
-      git -C "$ROOT" ls-files --others --exclude-standard -- 'bin/*.sh' 'bin/backends/*.sh' 'tests/*.sh' 2>/dev/null || true
+      git_safe diff --name-only --diff-filter=ACMR "$merge_base" HEAD -- 'bin/*.sh' 'bin/backends/*.sh' 'tests/*.sh' 2>/dev/null || true
+      git_safe diff --name-only --diff-filter=ACMR -- 'bin/*.sh' 'bin/backends/*.sh' 'tests/*.sh' 2>/dev/null || true
+      git_safe ls-files --others --exclude-standard -- 'bin/*.sh' 'bin/backends/*.sh' 'tests/*.sh' 2>/dev/null || true
     } | sort -u
   )
   if [ "${#changed_shell[@]}" -gt 0 ]; then
@@ -165,9 +226,9 @@ if [ "$ci_mode" -eq 0 ] && [ "$skip_lint" -eq 0 ] && [ -x "$ROOT/bin/fm-lint.sh"
   fi
   changed_wf=$(
     {
-      git -C "$ROOT" diff --name-only "$merge_base" HEAD -- '.github/workflows/*' 2>/dev/null || true
-      git -C "$ROOT" diff --name-only -- '.github/workflows/*' 2>/dev/null || true
-      git -C "$ROOT" ls-files --others --exclude-standard -- '.github/workflows/*' 2>/dev/null || true
+      git_safe diff --name-only "$merge_base" HEAD -- '.github/workflows/*' 2>/dev/null || true
+      git_safe diff --name-only -- '.github/workflows/*' 2>/dev/null || true
+      git_safe ls-files --others --exclude-standard -- '.github/workflows/*' 2>/dev/null || true
     } | head -n 1
   )
   if [ -n "$changed_wf" ] && [ -x "$ROOT/bin/fm-lint-workflows.sh" ]; then

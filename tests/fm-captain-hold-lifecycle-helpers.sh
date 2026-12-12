@@ -157,40 +157,45 @@ run_cells_in_parallel() {  # <label> <cell command>...
   [ -z "$failed" ] || fail "$label failures: $failed"
 }
 
-configure_merged_github() {  # <home>
-  local home=$1
-  cat > "$home/fakebin/gh" <<'SH'
+configure_merged_github() {  # <home> [head_sha] [base_sha]
+  local home=$1 head_sha=${2:-1111111111111111111111111111111111111111} base_sha=${3:-0000000000000000000000000000000000000000}
+  cat > "$home/fakebin/gh" <<SH
 #!/usr/bin/env bash
-printf '%s\n' "$*" >> "$FM_TEST_GH_LOG"
-case "${1:-} ${2:-}" in
+printf '%s\n' "\$*" >> "\$FM_TEST_GH_LOG"
+HEAD_SHA="${head_sha}"
+BASE_SHA="${base_sha}"
+case "\${1:-} \${2:-}" in
   "pr view")
-    case " $* " in
+    case " \$* " in
       *state,headRefOid,url*)
-        printf 'MERGED\t%s\t%s\n' "${FM_TEST_MERGED_HEAD:-}" "${FM_TEST_MERGED_PR:-}"
+        printf 'MERGED\t%s\t%s\n' "\${FM_TEST_MERGED_HEAD:-}" "\${FM_TEST_MERGED_PR:-}"
         ;;
       *mergeStateStatus*)
-        printf '%s\n' '{"state":"OPEN","isDraft":false,"mergeable":"MERGEABLE","mergeStateStatus":"CLEAN","headRefOid":"1111111111111111111111111111111111111111","baseRefName":"main","baseRefOid":"0000000000000000000000000000000000000000"}'
+        printf '{"state":"OPEN","isDraft":false,"mergeable":"MERGEABLE","mergeStateStatus":"CLEAN","headRefOid":"%s","baseRefName":"main","baseRefOid":"%s"}\n' "\$HEAD_SHA" "\$BASE_SHA"
         ;;
-      *headRefOid*) printf '%s\n' 1111111111111111111111111111111111111111 ;;
+      *baseRefOid*)
+        printf '{"state":"OPEN","baseRefName":"main","baseRefOid":"%s","headRefOid":"%s"}\n' "\$BASE_SHA" "\$HEAD_SHA"
+        ;;
+      *headRefOid*) printf '%s\n' "\$HEAD_SHA" ;;
     esac
     ;;
-  "pr merge") printf 'merged:\n  number: %s\n  status: ok\n' "${3:-}" ;;
+  "pr merge") printf 'merged:\n  number: %s\n  status: ok\n' "\${3:-}" ;;
   "api graphql")
-    case "$*" in
+    case "\$*" in
       *'contexts(first:'*)
-        printf '%s\n' '{"data":{"repository":{"object":{"oid":"1111111111111111111111111111111111111111","statusCheckRollup":{"contexts":{"totalCount":1,"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"__typename":"CheckRun","id":"ci-1","name":"ci","status":"COMPLETED","conclusion":"SUCCESS"}]}}}}}}'
+        printf '{"data":{"repository":{"object":{"oid":"%s","statusCheckRollup":{"contexts":{"totalCount":1,"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"__typename":"CheckRun","id":"ci-1","name":"ci","status":"COMPLETED","conclusion":"SUCCESS"}]}}}}}}\n' "\$HEAD_SHA"
         ;;
       *) printf '%s\n' 'state=MERGED' 'merged=true' 'queued=false' 'base=main' ;;
     esac
     ;;
   "api --paginate")
-    case " $* " in
+    case " \$* " in
       *merge_queue*) ;;
       *) printf '%s\n' '[]' ;;
     esac
     ;;
   "api repos/"*"/compare/"*)
-    printf '%s\n' '{"behind_by":0,"base_commit":{"sha":"0000000000000000000000000000000000000000"},"merge_base_commit":{"sha":"0000000000000000000000000000000000000000"}}'
+    printf '{"behind_by":0,"base_commit":{"sha":"%s"},"merge_base_commit":{"sha":"%s"}}\n' "\$BASE_SHA" "\$BASE_SHA"
     ;;
   "api repos/"*) printf '%s\n' '{"name":"main","protected":false}' ;;
 esac

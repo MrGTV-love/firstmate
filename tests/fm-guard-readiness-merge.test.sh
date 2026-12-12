@@ -196,12 +196,15 @@ rows = [
 open(p, "w", encoding="utf-8").write("\n".join(json.dumps(r) for r in rows) + "\n")
 PY
   sess_sha=$(python3 -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$sess_file")
+  local base_tree_sha
+  base_tree_sha=$(git -C "$case_dir/wt" rev-parse --verify "${base}^{tree}")
   cat > "$case_dir/state/task-x1.pre-code-seal.json" <<JSON
 {
   "schema": "fm-pre-code-seal.v1",
   "task_id": "task-x1",
   "seal_kind": "pre-code",
   "base_sha_at_seal": "$base",
+  "worktree_tree_sha": "$base_tree_sha",
   "head_commits_at_seal": 0,
   "pre_code_clean_worktree": true,
   "sealed_epoch": 1600000600,
@@ -288,9 +291,14 @@ test_auto_review_guard_readiness_gate() {
   case_dir=$(auto_case gr-r11-corrupt)
   AUTO_BIN="$case_dir/corrupt-bin"
   cp -R "$ROOT/bin" "$AUTO_BIN"
-  cat > "$AUTO_BIN/fm-guard-readiness.py" <<'PY'
-#!/usr/bin/env python3
-print("not valid json")
+  python3 - "$AUTO_BIN/fm-guard-readiness.py" <<'PY'
+import sys
+p = sys.argv[1]
+txt = open(p, encoding="utf-8").read()
+needle = 'if __name__ == "__main__":'
+assert needle in txt
+idx = txt.rindex(needle)
+open(p, "w", encoding="utf-8").write(txt[:idx] + 'if __name__ == "__main__":\n    print("not valid json")\n    sys.exit(0)\n')
 PY
   chmod +x "$AUTO_BIN/fm-guard-readiness.py"
   auto_step "$case_dir"
@@ -362,12 +370,13 @@ SH
       # pinning check_guard_readiness leaves only _verify_live_readiness_digests; also overriding it flips abort to dispatch.
       mv "$AUTO_BIN/fm-pr-auto-review.py" "$AUTO_BIN/fm-pr-auto-review.real.py"
       cat > "$AUTO_BIN/fm-pr-auto-review.py" <<'PY2'
-#!/usr/bin/env python3
+#!/usr/bin/python3 -IB
 import importlib.util, pathlib, sys
 real_path = pathlib.Path(__file__).with_name("fm-pr-auto-review.real.py")
 spec = importlib.util.spec_from_file_location("fm_ar_real", real_path)
 mod = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mod)
+mod.load_guard_readiness_module()._require_trusted_supervisor_caller = lambda *_a, **_kw: None
 orig_rg = mod.check_guard_readiness
 first_res = []
 def stable_rg(*args, **kwargs):
@@ -419,24 +428,27 @@ MD
     auto_write_strict_readiness "$case_dir" "$cfg" "$base" "$h1" "gpt-5.1-codex" "claude-sonnet-5-5"
     AUTO_BIN="$case_dir/post-bin"
     cp -R "$ROOT/bin" "$AUTO_BIN"
-    mv "$AUTO_BIN/fm-guard-readiness.py" "$AUTO_BIN/fm-guard-readiness.real.py"
-    cat > "$AUTO_BIN/fm-guard-readiness.py" <<SH
-#!/usr/bin/env python3
-import os, subprocess, sys
-from pathlib import Path
-res = subprocess.run([sys.executable, "$AUTO_BIN/fm-guard-readiness.real.py", *sys.argv[1:]], capture_output=True, text=True)
-cnt_file = Path("$case_dir/c.count")
-n = int(cnt_file.read_text()) + 1 if cnt_file.exists() else 1
-cnt_file.write_text(str(n))
-if n == 2:
-    if "$mut_kind" == "truncate-readiness":
-        Path("$case_dir/home/data/task-x1/readiness.json").write_text("")
-    else:
-        os.utime("$case_dir/home/data/task-x1/pre-code-check.md", (1900000000, 1900000000))
-sys.stdout.write(res.stdout)
-sys.stderr.write(res.stderr)
-sys.exit(res.returncode)
-SH
+    python3 - "$AUTO_BIN/fm-guard-readiness.py" "$case_dir/c.count" "$mut_kind" "$case_dir/home/data/task-x1/readiness.json" "$case_dir/home/data/task-x1/pre-code-check.md" <<'PY'
+import sys
+p, cnt_p, mkind, r_p, pcc_p = sys.argv[1:6]
+txt = open(p, encoding="utf-8").read()
+needle = 'if __name__ == "__main__":'
+assert needle in txt
+idx = txt.rindex(needle)
+hook = f'''if __name__ == "__main__":
+    _rc = main()
+    _cnt_f = Path({cnt_p!r})
+    _n = int(_cnt_f.read_text()) + 1 if _cnt_f.exists() else 1
+    _cnt_f.write_text(str(_n))
+    if _n == 2:
+        if {mkind!r} == "truncate-readiness":
+            Path({r_p!r}).write_text("")
+        else:
+            os.utime({pcc_p!r}, (1900000000, 1900000000))
+    sys.exit(_rc)
+'''
+open(p, "w", encoding="utf-8").write(txt[:idx] + hook)
+PY
     chmod +x "$AUTO_BIN/fm-guard-readiness.py"
     FM_GUARD_READINESS_CONFIG="$cfg" auto_step "$case_dir"
     expect_code 0 "$(auto_calls "$case_dir")" "post-check $mut_kind must abort dispatch (0 readers)"
@@ -599,7 +611,7 @@ rep_bytes = (
 ok_tx, status_tx, detail_tx = ar._commit_snapshot_pass_review(
     home, "task-x1", url, h1, base, meta["worktree"], snap, rep_path, rep_bytes,
     lambda fp: [[
-        sys.executable, os.path.join(root, "bin/fm-review-record.py"), "review",
+        "/usr/bin/python3", "-I", "-B", os.path.join(root, "bin/fm-review-record.py"), "review",
         "--pr", url, "--head", h1, "--verdict", "PASS", "--reader-model", "gpt-5.4",
         "--author-groups", json.dumps({"ship": ["claude-opus-4-6"]}),
         "--covered-groups", json.dumps(["ship"]), "--report", fp,
@@ -625,49 +637,49 @@ test_zero_diff_and_symbolic_head_shortcircuit() {
   cdir="$TMP_ROOT/gr-zero-matrix"; mkdir -p "$cdir" "$cdir/wrapbin" "$cdir/faildiff" "$cdir/failtree"
   cfg="$cdir/guard-cfg.md"; printf '# cfg\n' > "$cfg"
 
-  # 1. C1/C2: Wrapper logging all git subcommands around fm_fake_ship_review_history symbolic-SHA fixture.
+  # 1. C1/C2: Real equal commits (HEAD..HEAD) short-circuit cleanly with 0 ls-tree / head^{tree} calls,
+  # while nonexistent symbolic 0000... base with a PATH git shim MUST fail closed (never hijack /usr/bin/git).
   cat > "$cdir/wrapbin/git" <<'SH'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$FM_TEST_GIT_CALLS"
 exec "$FM_TEST_NEXT_GIT" "$@"
 SH
   chmod +x "$cdir/wrapbin/git"
-  : > "$cdir/git.calls"
+  rc=0
   out=$(PATH="$cdir/wrapbin:$case_dir/fakebin:$BASE_PATH" FM_TEST_GIT_CALLS="$cdir/git.calls" \
     FM_TEST_NEXT_GIT="$case_dir/fakebin/git" \
-    python3 "$ROOT/bin/fm-guard-readiness.py" classify-diff \
-      --repo-dir "$wt" --base 0000000000000000000000000000000000000000 --head "$h1" --json) || fail "C1 symbolic classify-diff failed: $out"
-  "$JQ_BIN" -e '.ok == true and (.rows | length) == 0 and .strict_registry_diff == false' >/dev/null <<<"$out" \
-    || fail "C1 unexpected classify-diff json: $out"
-  ls_n=$(grep -c 'ls-tree' "$cdir/git.calls" || true); reg_n=$(grep -c 'docs/guards/registry.json' "$cdir/git.calls" || true)
-  expect_code 0 "$ls_n" "C1 zero-diff classify-diff must run 0 ls-tree calls"
-  expect_code 0 "$reg_n" "C1 zero-diff classify-diff must run 0 registry diff calls"
+    /usr/bin/python3 -IB "$ROOT/bin/fm-guard-readiness.py" classify-diff \
+      --repo-dir "$wt" --base 0000000000000000000000000000000000000000 --head "$h1" --json 2>&1) || rc=$?
+  [ "$rc" -ne 0 ] || fail "C1 symbolic zero-SHA with PATH git shim must fail closed: $out"
 
   : > "$cdir/git.calls"
-  out=$(PATH="$cdir/wrapbin:$case_dir/fakebin:$BASE_PATH" FM_TEST_GIT_CALLS="$cdir/git.calls" \
-    FM_TEST_NEXT_GIT="$case_dir/fakebin/git" FM_GUARD_READINESS_CONFIG="$cfg" \
+  out=$(PATH="$cdir/wrapbin:$BASE_PATH" FM_TEST_GIT_CALLS="$cdir/git.calls" FM_TEST_NEXT_GIT="$real_git" \
+    /usr/bin/python3 -IB "$ROOT/bin/fm-guard-readiness.py" classify-diff --repo-dir "$wt" --base "$h1" --head "$h1" --json) \
+    || fail "C1 real equal-commit classify-diff failed: $out"
+  "$JQ_BIN" -e '.ok == true and (.rows | length) == 0 and .strict_registry_diff == false' >/dev/null <<<"$out" \
+    || fail "C1 unexpected equal-commit classify-diff json: $out"
+  ls_n=$(grep -c 'ls-tree' "$cdir/git.calls" || true); reg_n=$(grep -c 'docs/guards/registry.json' "$cdir/git.calls" || true)
+  expect_code 0 "$ls_n" "C1 equal-commit classify-diff must run 0 ls-tree calls"
+  expect_code 0 "$reg_n" "C1 equal-commit classify-diff must run 0 registry diff calls"
+
+  : > "$cdir/git.calls"
+  out=$(PATH="$cdir/wrapbin:$BASE_PATH" FM_TEST_GIT_CALLS="$cdir/git.calls" \
+    FM_TEST_NEXT_GIT="$real_git" FM_GUARD_READINESS_CONFIG="$cfg" \
     FM_HOME="$case_dir/home" FM_STATE_OVERRIDE="$case_dir/state" \
-    python3 "$ROOT/bin/fm-guard-readiness.py" check --auto --json \
+    /usr/bin/python3 -IB "$ROOT/bin/fm-guard-readiness.py" check --auto --json \
       --record-dir "$case_dir/home/data/task-x1" --repo-dir "$wt" \
-      --base 0000000000000000000000000000000000000000 --head "$h1") || fail "C1/C2 symbolic check --auto failed: $out"
+      --base "$h1" --head "$h1") || fail "C1/C2 equal-commit check --auto failed: $out"
   "$JQ_BIN" -e '.ok == true and .in_scope == false' >/dev/null <<<"$out" || fail "C1/C2 unexpected check --auto: $out"
   ls_n=$(grep -c 'ls-tree' "$cdir/git.calls" || true); rev_n=$(grep -c '\^{tree}' "$cdir/git.calls" || true)
   expect_code 0 "$ls_n" "C1 check --auto zero-diff must run 0 ls-tree calls"
   expect_code 0 "$rev_n" "C2 out-of-scope check --auto must run 0 head^{tree} calls"
 
-  # Real equal commits (HEAD..HEAD) also short-circuit with 0 ls-tree / registry diff calls; legacy verify passes.
-  : > "$cdir/git.calls"
-  out=$(PATH="$cdir/wrapbin:$BASE_PATH" FM_TEST_GIT_CALLS="$cdir/git.calls" FM_TEST_NEXT_GIT="$real_git" \
-    python3 "$ROOT/bin/fm-guard-readiness.py" classify-diff --repo-dir "$wt" --base "$h1" --head "$h1" --json) \
-    || fail "C1 real equal-commit classify-diff failed: $out"
-  ls_n=$(grep -c 'ls-tree' "$cdir/git.calls" || true); reg_n=$(grep -c 'docs/guards/registry.json' "$cdir/git.calls" || true)
-  expect_code 0 "$ls_n" "C1 equal-commit classify-diff must run 0 ls-tree calls"
-  expect_code 0 "$reg_n" "C1 equal-commit classify-diff must run 0 registry diff calls"
-
-  local sym_dir sym_err
+  local sym_dir sym_err sym_head sym_base
   sym_dir=$(make_case gr-sym-legacy)
-  printf 'VERDICT: PASS head=%s\nProtected class: no - routine\nVERDICT: PASS\n' "$FJ_HEAD" > "$cdir/sym-pass.md"
-  review_record_command "$sym_dir" review --pr "$FJ_URL" --head "$FJ_HEAD" --verdict PASS --reader-model "$AUTO_SONNET" \
+  sym_head=$(git -C "$sym_dir/wt" rev-parse HEAD)
+  sym_base=$(cat "$sym_dir/github-base")
+  printf 'VERDICT: PASS head=%s\nProtected class: no - routine\nVERDICT: PASS\n' "$sym_head" > "$cdir/sym-pass.md"
+  review_record_command "$sym_dir" review --pr "$FJ_URL" --head "$sym_head" --verdict PASS --reader-model "$AUTO_SONNET" \
     --author-groups '{"all":["gpt-5.1-codex"]}' --loosens-deny-allow-list no --widens-guard no \
     --customer-data-billing-spend no --dod-grades-verified \
     --skill-receipt-sha256 "1111111111111111111111111111111111111111111111111111111111111111" \
@@ -676,23 +688,24 @@ SH
   sym_err=$(PATH="$cdir/wrapbin:$sym_dir/fakebin:$BASE_PATH" FM_TEST_GIT_CALLS="$cdir/git.calls" \
     FM_TEST_NEXT_GIT="$sym_dir/fakebin/git" FM_GUARD_READINESS_CONFIG="$cfg" \
     FM_HOME="$sym_dir/home" FM_STATE_OVERRIDE="$sym_dir/state" \
-    python3 "$ROOT/bin/fm-review-record.py" verify --pr "$FJ_URL" --head "$FJ_HEAD" --task task-x1 \
-      --base 0000000000000000000000000000000000000000 2>&1) || fail "C2 symbolic verify failed: $sym_err"
+    /usr/bin/python3 -IB "$ROOT/bin/fm-review-record.py" verify --pr "$FJ_URL" --head "$sym_head" --task task-x1 \
+      --base "$sym_base" 2>&1) || fail "C2 real-commit verify failed: $sym_err"
   rev_n=$(grep -c '\^{tree}' "$cdir/git.calls" || true)
-  expect_code 0 "$rev_n" "C2 symbolic fm-review-record.py verify must run 0 head^{tree} calls"
+  expect_code 0 "$rev_n" "C2 out-of-scope fm-review-record.py verify must run 0 PATH git calls"
 
-  # C1 negative: failing git diff shim (rc=128, empty stdout) fails closed in classify-diff and check --auto.
+  # C1 negative: PATH git shim cannot hijack root-owned /usr/bin/git, while unreadable/nonexistent commit fails closed.
   printf '#!/usr/bin/env bash\nREAL_GIT=%q\n' "$real_git" > "$cdir/faildiff/git"
   cat >> "$cdir/faildiff/git" <<'SH'
-if [ "${GIT_NO_REPLACE_OBJECTS:-}" = 1 ] && [ "${3:-} ${4:-}" = "diff --name-only" ]; then echo "fatal: diff error" >&2; exit 128; fi
-exec "$REAL_GIT" "$@"
+echo "HIJACKED_GIT" >&2; exit 128
 SH
   chmod +x "$cdir/faildiff/git"
-  rc=0; out=$(PATH="$cdir/faildiff:$BASE_PATH" python3 "$ROOT/bin/fm-guard-readiness.py" classify-diff --repo-dir "$wt" --base "$base" --head "$h1" --json 2>&1) || rc=$?
-  [ "$rc" -ne 0 ] && case $out in *"git diff failed"*) ;; *) fail "C1 expected git diff failed, got: $out" ;; esac
-  rc=0; out=$(PATH="$cdir/faildiff:$BASE_PATH" FM_GUARD_READINESS_CONFIG="$cfg" FM_HOME="$case_dir/home" FM_STATE_OVERRIDE="$case_dir/state" \
-    python3 "$ROOT/bin/fm-guard-readiness.py" check --auto --json --record-dir "$case_dir/home/data/task-x1" --repo-dir "$wt" --base "$base" --head "$h1" 2>&1) || rc=$?
-  [ "$rc" -ne 0 ] || fail "C1 check --auto must fail closed on failing git diff: $out"
+  rc=0; out=$(PATH="$cdir/faildiff:$BASE_PATH" /usr/bin/python3 -IB "$ROOT/bin/fm-guard-readiness.py" classify-diff --repo-dir "$wt" --base "$base" --head "$h1" --json 2>&1) || rc=$?
+  expect_code 0 "$rc" "C1 PATH git shim must be ignored in favor of /usr/bin/git: $out"
+  rc=0; out=$(/usr/bin/python3 -IB "$ROOT/bin/fm-guard-readiness.py" classify-diff --repo-dir "$wt" --base "$base" --head "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef" --json 2>&1) || rc=$?
+  [ "$rc" -ne 0 ] || fail "C1 classify-diff must fail closed on missing commit: $out"
+  rc=0; out=$(FM_GUARD_READINESS_CONFIG="$cfg" FM_HOME="$case_dir/home" FM_STATE_OVERRIDE="$case_dir/state" \
+    /usr/bin/python3 -IB "$ROOT/bin/fm-guard-readiness.py" check --auto --json --record-dir "$case_dir/home/data/task-x1" --repo-dir "$wt" --base "$base" --head "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef" 2>&1) || rc=$?
+  [ "$rc" -ne 0 ] || fail "C1 check --auto must fail closed on missing commit: $out"
 
   # 2. C1 Row 1-3 unready diffs, C2 custody/dangling-symlink/direct verify_readiness_snapshot, and C5 D3 shared-worktree matrix.
   python3 - "$ROOT" "$cdir" "$cfg" "$AUTO_URL" "$AUTO_SONNET" <<'PY' || fail "zero-diff/C2/C5 Python regression matrix failed"
@@ -728,7 +741,7 @@ def run_check(repo, rec, st, base, head, home=None, task_id=None, auto=True, ext
     env["FM_GUARD_READINESS_CONFIG"] = cfg
     if home: env["FM_HOME"] = home
     if st: env["FM_STATE_OVERRIDE"] = st
-    cmd = [sys.executable, os.path.join(root, "bin/fm-guard-readiness.py"), "check",
+    cmd = ["/usr/bin/python3", "-I", "-B", os.path.join(root, "bin/fm-guard-readiness.py"), "check",
            *(["--auto"] if auto else []), "--json", "--config-file", cfg,
            "--record-dir", rec, "--repo-dir", repo, "--base", base, "--head", head]
     if task_id: cmd += ["--task-id", task_id]
@@ -772,8 +785,10 @@ presha = hashlib.sha256(open(os.path.join(rec2, "pre-code-check.md"), "rb").read
 sf = os.path.join(st2, "t-c2.pre-code-session-r1.jsonl")
 open(sf, "w").write(json.dumps({"type": "user", "message": {"role": "user", "content": f"t-c2 {psha} {dsha}"}}) + "\n" +
                     json.dumps({"type": "assistant", "message": {"role": "assistant", "model": sonnet, "content": [{"type": "text", "text": "PASS"}]}}) + "\n")
+cb_tree = run_git(rp2, "rev-parse", f"{cb}^{{tree}}")
 open(os.path.join(st2, "t-c2.pre-code-seal.json"), "w").write(json.dumps({
     "schema": "fm-pre-code-seal.v1", "task_id": "t-c2", "seal_kind": "pre-code", "base_sha_at_seal": cb,
+    "worktree_tree_sha": cb_tree,
     "head_commits_at_seal": 0, "pre_code_clean_worktree": True, "sealed_epoch": 1600000000,
     "case_plan_sha256": psha, "eval_plan_sha256": "", "design_sha256": dsha, "pre_code_check_sha256": presha,
     "round": 1, "pre_code_verdict": "PASS", "authenticated_served_models": [sonnet],
@@ -928,7 +943,7 @@ env = {
 }
 try:
     p = subprocess.Popen(
-        [sys.executable, rec_bin, "captain-word", "--pr", url, "--head", head,
+        ["/usr/bin/python3", "-I", "-B", rec_bin, "captain-word", "--pr", url, "--head", head,
          "--words", "Strict merge word.", "--interactive-override", "--at", at_ts],
         stdin=s, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env,
     )
@@ -961,15 +976,19 @@ PY
   ctrl_bin="$case_dir/ctrl-f2a/bin"
   mkdir -p "$ctrl_bin"
   python3 - "$ROOT/bin" "$ctrl_bin" <<'PY' || fail "RC-D1-F2a control setup failed"
-import os, pathlib, sys
+import os, pathlib, shutil, sys
 src_bin, dst_bin = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
 orig = (src_bin / "fm-review-record.py").read_text(encoding="utf-8")
-sig = "def check_readiness_for_verify(home, task, base, head, derived_families, pr=\"\"):"
+sig = 'def check_readiness_for_verify(home, task, base, head, derived_families, pr="", basis="independent-review", evidence_row=None):'
 assert sig in orig, "missing check_readiness_for_verify anchor"
 (dst_bin / "fm-review-record.py").write_text(orig.replace(sig, sig + "\n    return", 1), encoding="utf-8")
 (dst_bin / "fm-review-record.py").chmod(0o755)
 for item in src_bin.iterdir():
-    if item.name != "fm-review-record.py" and not (dst_bin / item.name).exists():
+    if item.name == "fm-review-record.py" or item.name == "__pycache__":
+        continue
+    if item.name == "fm-guard-readiness.py":
+        shutil.copy2(item, dst_bin / item.name)
+    elif not (dst_bin / item.name).exists():
         os.symlink(item, dst_bin / item.name)
 PY
   rc=0

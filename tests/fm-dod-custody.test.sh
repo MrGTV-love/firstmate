@@ -281,7 +281,7 @@ bad_h = case / "moving" / "home"
 (bad_h / "state" / "slack-watch" / "state.json").write_text("{}")
 (bad_h / "state" / "slack-watch" / "state.json").chmod(0o000)
 try:
-    r_sw = subprocess.run([sys.executable, rec_bin, "check-slack-provenance", "--pr", "https://github.com/e/r/pull/1", "--head", head1, "--json"],
+    r_sw = subprocess.run(["/usr/bin/python3", "-I", "-B", rec_bin, "check-slack-provenance", "--pr", "https://github.com/e/r/pull/1", "--head", head1, "--json"],
                           capture_output=True, text=True, env={**os.environ, "FM_HOME": str(bad_h), "FM_STATE_OVERRIDE": str(bad_h / "state")})
     assert r_sw.returncode == 1
 finally:
@@ -296,7 +296,7 @@ finally:
     (bad_h / "data" / "regression-fixtures").chmod(0o755)
 
 (bad_h / "state" / "review-records.jsonl").write_text('{"schema":"fm-review-record.v99"}\n')
-r_v99_r = subprocess.run([sys.executable, rec_bin, "latest", "--pr", "https://github.com/e/r/pull/1"], capture_output=True, text=True,
+r_v99_r = subprocess.run(["/usr/bin/python3", "-I", "-B", rec_bin, "latest", "--pr", "https://github.com/e/r/pull/1"], capture_output=True, text=True,
                          env={**os.environ, "FM_HOME": str(bad_h), "FM_STATE_OVERRIDE": str(bad_h / "state")})
 assert r_v99_r.returncode in (1, 2) and "schema" in (r_v99_r.stdout + r_v99_r.stderr), (r_v99_r.returncode, r_v99_r.stdout, r_v99_r.stderr)
 
@@ -309,7 +309,7 @@ assert r_v99_d.returncode == 1 and json.loads(r_v99_d.stdout)["code"] == "REGIST
 r_v99_dir = case / "readiness-v99"
 r_v99_dir.mkdir(exist_ok=True)
 (r_v99_dir / "readiness.json").write_text('{"schema":"fm-guard-readiness.v99","tier":"strict"}')
-r_gr = subprocess.run([sys.executable, os.path.join(root, "bin", "fm-guard-readiness.py"), "check", "--scope", "strict",
+r_gr = subprocess.run(["/usr/bin/python3", "-I", "-B", os.path.join(root, "bin", "fm-guard-readiness.py"), "check", "--scope", "strict",
                        "--record-dir", str(r_v99_dir), "--repo-dir", wt, "--base", base, "--head", head1, "--json"],
                       capture_output=True, text=True)
 assert r_gr.returncode != 0
@@ -403,15 +403,15 @@ subprocess.run([sys.executable, reg_bin, "record-outcome", "--dod-id", "DOD-AM-r
 (state / "task-x1.meta").write_text(f"worktree={wt_c}\nkind=ship\nmodel=gpt-5.1\n")
 rep11 = case / "rep11.md"; rep11.write_text(f"VERDICT: FAIL head={head1}\nStanding fail r1.\n")
 rep12 = case / "rep12.md"; rep12.write_text(f"VERDICT: FAIL head={head1}\nPre-override fail r1.\n")
-subprocess.run([sys.executable, rec_bin, "review", "--pr", pr11, "--head", head1, "--verdict", "FAIL", "--dod-id", "DOD-AM-r1",
+subprocess.run(["/usr/bin/python3", "-I", "-B", rec_bin, "review", "--pr", pr11, "--head", head1, "--verdict", "FAIL", "--dod-id", "DOD-AM-r1",
                 "--reader-model", "claude-sonnet-5-5", "--author-groups", '{"ship":["gpt-5.1"]}',
                 "--loosens-deny-allow-list", "no", "--widens-guard", "no", "--customer-data-billing-spend", "no", "--report", str(rep11)], check=True, env=env)
-subprocess.run([sys.executable, rec_bin, "review", "--pr", pr12, "--head", head1, "--verdict", "FAIL", "--dod-id", "DOD-AM-r1",
+subprocess.run(["/usr/bin/python3", "-I", "-B", rec_bin, "review", "--pr", pr12, "--head", head1, "--verdict", "FAIL", "--dod-id", "DOD-AM-r1",
                 "--reader-model", "claude-sonnet-5-5", "--author-groups", '{"ship":["gpt-5.1"]}',
                 "--loosens-deny-allow-list", "no", "--widens-guard", "no", "--customer-data-billing-spend", "no", "--report", str(rep12)], check=True, env=env)
 m, s = pty.openpty()
 try:
-    p = subprocess.Popen([sys.executable, rec_bin, "captain-word", "--pr", pr12, "--head", head1, "--words", "Approve PR 12",
+    p = subprocess.Popen(["/usr/bin/python3", "-I", "-B", rec_bin, "captain-word", "--pr", pr12, "--head", head1, "--words", "Approve PR 12",
                           "--dod-id", "DOD-AM-r1", "--override-reason", "Safe override r1", "--surface-tree-sha", tree1,
                           "--interactive-override", "--at", str(commit_ts + 50)], stdin=s, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env)
     os.close(s); s = -1; p.communicate()
@@ -431,10 +431,10 @@ assert not orphan_json.exists() and not orphan_tmp.exists(), f"RC-D3-F4c-orphan 
 assert prn["protected_count"] >= 2, f"-r1->-r2 fixtures dropped: {prn}"
 
 # Verify PR 11 STILL rejects 'verdict is FAIL' (NOT MISSING_FIXTURE) and PR 12 STILL passes verify()!
-v11 = subprocess.run([sys.executable, rec_bin, "verify", "--pr", pr11, "--head", head1, "--task", "task-x1", "--base", base, "--json"], capture_output=True, text=True, env=env)
+v11 = subprocess.run(["/usr/bin/python3", "-I", "-B", rec_bin, "verify", "--pr", pr11, "--head", head1, "--task", "task-x1", "--base", base, "--json"], capture_output=True, text=True, env=env)
 assert v11.returncode == 1 and "verdict is FAIL" in json.loads(v11.stdout)["error"]["message"], v11.stdout
 assert json.loads(v11.stdout)["error"].get("code") != "MISSING_FIXTURE"
-v12 = subprocess.run([sys.executable, rec_bin, "verify", "--pr", pr12, "--head", head1, "--task", "task-x1", "--base", base, "--json"], capture_output=True, text=True, env=env)
+v12 = subprocess.run(["/usr/bin/python3", "-I", "-B", rec_bin, "verify", "--pr", pr12, "--head", head1, "--task", "task-x1", "--base", base, "--json"], capture_output=True, text=True, env=env)
 assert v12.returncode == 0 and json.loads(v12.stdout)["basis"] == "captain-word", v12.stdout
 
 # RC-D3-F4c-cap: active unresolved protected fixtures == 2 -> trying admission with --max-fixtures=2 MUST refuse REGISTRY_CAPACITY_EXCEEDED without deleting active!
@@ -466,12 +466,12 @@ for n in range(1, 5):
     pr_n = f"https://github.com/example/repo/pull/{20 + n}"
     c_n = subprocess.check_output(["git", "-C", str(wt_c), "-c", "user.name=Tests", "-c", "user.email=tests@example.invalid", "commit-tree", tree1, "-p", head1, "-m", f"pr-{n}"], text=True).strip()
     rep_n = case / f"rep-{n}.md"; rep_n.write_text(f"VERDICT: FAIL head={c_n}\nFAIL {n}\n")
-    subprocess.run([sys.executable, rec_bin, "review", "--pr", pr_n, "--head", c_n, "--verdict", "FAIL",
+    subprocess.run(["/usr/bin/python3", "-I", "-B", rec_bin, "review", "--pr", pr_n, "--head", c_n, "--verdict", "FAIL",
                     "--reader-model", "claude-sonnet-5-5", "--author-groups", '{"ship":["gpt-5.1"]}',
                     "--loosens-deny-allow-list", "no", "--widens-guard", "no", "--customer-data-billing-spend", "no", "--report", str(rep_n)], check=True, env=ret_env)
     m, s = pty.openpty()
     try:
-        p = subprocess.Popen([sys.executable, rec_bin, "captain-word", "--pr", pr_n, "--head", c_n, "--words", f"Approve {n}",
+        p = subprocess.Popen(["/usr/bin/python3", "-I", "-B", rec_bin, "captain-word", "--pr", pr_n, "--head", c_n, "--words", f"Approve {n}",
                               "--dod-id", "DOD-RET", "--override-reason", f"Override {n}", "--surface-tree-sha", tree1,
                               "--interactive-override", "--at", str(commit_ts + 100 + n)], stdin=s, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=ret_env)
         os.close(s); s = -1; p.communicate()
@@ -491,7 +491,7 @@ assert len(remaining) == 2, f"expected 2 fixtures preserved inside cap=2, got {r
 # Verify PR 21 (lawfully retired) STILL passes verify() via tombstone, while unauthorized manual deletion of PR 23 (preserved) FAILS MISSING_FIXTURE!
 ret_rows = [json.loads(l) for l in (ret_home / "state" / "review-records.jsonl").read_text().splitlines() if l.strip()]
 row_21 = [r for r in ret_rows if r.get("pr") == "https://github.com/example/repo/pull/21" and r["kind"] == "captain-word"][0]
-v21 = subprocess.run([sys.executable, rec_bin, "verify", "--pr", "https://github.com/example/repo/pull/21", "--head", row_21["head"], "--task", "task-x1", "--base", base, "--json"],
+v21 = subprocess.run(["/usr/bin/python3", "-I", "-B", rec_bin, "verify", "--pr", "https://github.com/example/repo/pull/21", "--head", row_21["head"], "--task", "task-x1", "--base", base, "--json"],
                      capture_output=True, text=True, env=ret_env)
 assert v21.returncode == 0 and json.loads(v21.stdout)["basis"] == "captain-word", v21.stdout + v21.stderr
 
@@ -504,7 +504,7 @@ row_23 = [r for r in ret_rows if r.get("pr") == "https://github.com/example/repo
 fx_23 = del_home / "data" / "regression-fixtures" / pathlib.Path(row_23["override_fixture_path"]).name
 assert fx_23.exists(), f"PR 23 fixture missing in copy: {fx_23}"
 fx_23.unlink()
-v23 = subprocess.run([sys.executable, rec_bin, "verify", "--pr", "https://github.com/example/repo/pull/23", "--head", row_23["head"], "--task", "task-x1", "--base", base, "--json"],
+v23 = subprocess.run(["/usr/bin/python3", "-I", "-B", rec_bin, "verify", "--pr", "https://github.com/example/repo/pull/23", "--head", row_23["head"], "--task", "task-x1", "--base", base, "--json"],
                      capture_output=True, text=True, env=del_env)
 assert v23.returncode == 1 and json.loads(v23.stdout)["error"]["code"] == "MISSING_FIXTURE", v23.stdout
 
@@ -542,7 +542,7 @@ try:
 finally: os.unlink = orig_unlink
 assert fx_23_c.exists(), "failed unlink left file on disk safely"
 assert _store_tomb.find_tombstone_for_fixture([json.loads(l) for l in (crash_ret_home / "data" / "dod" / "dod-registry.jsonl").read_text().splitlines()], str(fx_23_c)) is not None
-v23_c = subprocess.run([sys.executable, rec_bin, "verify", "--pr", "https://github.com/example/repo/pull/23", "--head", row_23_c["head"], "--task", "task-x1", "--base", base, "--json"], capture_output=True, text=True, env=cr_env)
+v23_c = subprocess.run(["/usr/bin/python3", "-I", "-B", rec_bin, "verify", "--pr", "https://github.com/example/repo/pull/23", "--head", row_23_c["head"], "--task", "task-x1", "--base", base, "--json"], capture_output=True, text=True, env=cr_env)
 assert v23_c.returncode == 0 and json.loads(v23_c.stdout)["basis"] == "captain-word", v23_c.stdout + v23_c.stderr
 
 # 4. RC-D3-F4d: --scope repo unignored fails REPO_LEDGER_UNIGNORED; --ack-tracked-ledger OR .gitignore succeeds
@@ -607,7 +607,7 @@ def mut_dir(name, *, store_patch=None, pol_patch=None):
             old, new = pol_patch
             assert old in orig_pol, f"{name}: policy anchor missing: {old!r}"
             (d / src.name).write_text(orig_pol.replace(old, new, 1), encoding="utf-8")
-        elif src.name in ("fm-dod-registry.py", "fm-review-record.py"):
+        elif src.name in ("fm-dod-registry.py", "fm-review-record.py", "fm-guard-readiness.py"):
             shutil.copy2(src, d / src.name); (d / src.name).chmod(0o755)
         elif not (d / src.name).exists():
             os.symlink(src, d / src.name)
@@ -718,7 +718,7 @@ for jf in (h_pr / "state" / "review-records.jsonl", h_pr / "data" / "dod" / "dod
 # Adjust task-x1.meta to point to wt? Reuse wt from tmp_root/wt
 (h_pr / "state" / "task-x1.meta").write_text(f"worktree={pathlib.Path(tmp_root) / 'ret-prot-cap' / 'wt'}\nkind=ship\nmodel=gpt-5.1\n")
 subprocess.run([sys.executable, str(d_prot / "fm-dod-registry.py"), "prune-fixtures", "--json"], check=True, env={**os.environ, "FM_HOME": str(h_pr), "FM_STATE_OVERRIDE": str(h_pr / "state")})
-v_pr = subprocess.run([sys.executable, rec_bin, "verify", "--pr", "https://github.com/example/repo/pull/12", "--head", head1, "--task", "task-x1", "--base", base, "--json"],
+v_pr = subprocess.run(["/usr/bin/python3", "-I", "-B", rec_bin, "verify", "--pr", "https://github.com/example/repo/pull/12", "--head", head1, "--task", "task-x1", "--base", base, "--json"],
                       capture_output=True, text=True, env={**os.environ, "FM_HOME": str(h_pr), "FM_STATE_OVERRIDE": str(h_pr / "state")})
 assert v_pr.returncode == 1 and json.loads(v_pr.stdout)["error"]["code"] == "MISSING_FIXTURE", f"F4c-prot control failed: {v_pr.stdout}"
 
@@ -786,7 +786,7 @@ try:
     except m_tord.RegistryError: pass
 finally: m_tord.append_row = orig_append_tord
 row23 = [r for r in [json.loads(l) for l in (h_tord / "state" / "review-records.jsonl").read_text().splitlines()] if r.get("pr") == "https://github.com/example/repo/pull/23" and r["kind"] == "captain-word"][0]
-v_tord = subprocess.run([sys.executable, rec_bin, "verify", "--pr", row23["pr"], "--head", row23["head"], "--task", "task-x1", "--base", base, "--json"],
+v_tord = subprocess.run(["/usr/bin/python3", "-I", "-B", rec_bin, "verify", "--pr", row23["pr"], "--head", row23["head"], "--task", "task-x1", "--base", base, "--json"],
                         capture_output=True, text=True, env={**os.environ, "FM_HOME": str(h_tord), "FM_STATE_OVERRIDE": str(h_tord / "state")})
 assert v_tord.returncode == 1 and json.loads(v_tord.stdout)["error"]["code"] == "MISSING_FIXTURE", f"tombstone-order fault did not fail MISSING_FIXTURE: {v_tord.stdout}"
 
@@ -806,7 +806,7 @@ def run_prune_lock1_race(use_mut_prune):
     e_l = {**os.environ, "FM_HOME": str(h_l), "FM_STATE_OVERRIDE": str(h_l / "state")}
     pr_l = "https://github.com/example/repo/pull/301"
     rep_l = ctrl / tag / "fail.md"; rep_l.write_text(f"VERDICT: FAIL head={head1}\nFail.\n")
-    subprocess.run([sys.executable, rec_bin, "review", "--pr", pr_l, "--head", head1, "--verdict", "FAIL", "--reader-model", "claude-sonnet-5-5",
+    subprocess.run(["/usr/bin/python3", "-I", "-B", rec_bin, "review", "--pr", pr_l, "--head", head1, "--verdict", "FAIL", "--reader-model", "claude-sonnet-5-5",
                     "--author-groups", '{"ship":["gpt-5.1"]}', "--loosens-deny-allow-list", "no", "--widens-guard", "no", "--customer-data-billing-spend", "no", "--report", str(rep_l)], check=True, env=e_l)
     sp_rr = importlib.util.spec_from_file_location(f"rr_lk1_{use_mut_prune}", d_loc / "fm-review-record.py")
     rr_m = importlib.util.module_from_spec(sp_rr); sp_rr.loader.exec_module(rr_m)
@@ -835,16 +835,21 @@ def run_prune_lock1_race(use_mut_prune):
     old_fh, old_fso = os.environ.get("FM_HOME"), os.environ.get("FM_STATE_OVERRIDE")
     os.environ["FM_HOME"], os.environ["FM_STATE_OVERRIDE"] = str(h_l), str(h_l / "state")
     sys.stdin.isatty = lambda: True
+    fmgr_l = rr_m._load_guard_readiness_module(h_l)
+    orig_l_auth = fmgr_l._require_trusted_supervisor_caller
+    fmgr_l._require_trusted_supervisor_caller = lambda *a, **kw: None
     try:
         sys.argv = [rec_bin, "captain-word", "--pr", pr_l, "--head", head1, "--words", "Ovr", "--override-reason", "safe", "--interactive-override", "--at", str(int(time.time()) + 500)]
         assert rr_m.main() == 0
     finally:
+        fmgr_l._require_trusted_supervisor_caller = orig_l_auth
+        ev_fx.set()
         sys.stdin.isatty, sys.argv = old_tty, old_av; tp.join(); st_m.write_regression_fixture = orig_wfx; _fcntl.flock = orig_fl
         if old_fh is None: os.environ.pop("FM_HOME", None)
         else: os.environ["FM_HOME"] = old_fh
         if old_fso is None: os.environ.pop("FM_STATE_OVERRIDE", None)
         else: os.environ["FM_STATE_OVERRIDE"] = old_fso
-    return subprocess.run([sys.executable, rec_bin, "verify", "--pr", pr_l, "--head", head1, "--task", "task-x1", "--base", base, "--json"], capture_output=True, text=True, env=e_l)
+    return subprocess.run(["/usr/bin/python3", "-I", "-B", rec_bin, "verify", "--pr", pr_l, "--head", head1, "--task", "task-x1", "--base", base, "--json"], capture_output=True, text=True, env=e_l)
 assert run_prune_lock1_race(False).returncode == 0, "intact Lock 1 failed to protect mid-transaction fixture from prune"
 v_lk1_mut = run_prune_lock1_race(True)
 assert v_lk1_mut.returncode == 1 and json.loads(v_lk1_mut.stdout)["error"]["code"] == "MISSING_FIXTURE", f"Lock-1 skip did not break: {v_lk1_mut.stdout}"
