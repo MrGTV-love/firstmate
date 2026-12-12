@@ -462,9 +462,7 @@ def enumerate_workspace_copies(orig_raw: Path, orig_real: Path, inspect_root: Pa
                 "common_is_shared_bare": Path(os.path.realpath(str(active_common))) == bare_real,
             }
 
-    for c in list(found.values()):
-        if c["kind"] != "nested_repo" and not c["common_is_shared_bare"]:
-            continue
+    def _inspect_wt_store(c: dict[str, Any]) -> Any:
         wt_store = c["active_common"] / "worktrees"
         if os.path.lexists(str(wt_store)):
             if os.path.islink(str(wt_store)) or not os.path.isdir(str(wt_store)) or not os.access(str(wt_store), os.R_OK | os.X_OK):
@@ -473,7 +471,21 @@ def enumerate_workspace_copies(orig_raw: Path, orig_real: Path, inspect_root: Pa
                 gd_p = wt_store / e / "gitdir"
                 if os.path.lexists(str(gd_p)) and (os.path.islink(str(gd_p)) or not os.access(str(gd_p), os.R_OK)):
                     raise WorkspaceRefusedError("nested_unreadable", f"unreadable gitdir {gd_p}")
-        wres = run_git_raw("worktree", "list", "--porcelain", "-z", git_dir=c["active_common"], no_optional_locks=True, check=False)
+        return run_git_raw("worktree", "list", "--porcelain", "-z", git_dir=c["active_common"], no_optional_locks=True, check=False)
+
+    for c in list(found.values()):
+        if c["kind"] != "nested_repo" and not c["common_is_shared_bare"]:
+            continue
+        lk_p = bare_dir / ".worktree-add.lock" if c["common_is_shared_bare"] else None
+        if lk_p and lk_p.is_file() and not lk_p.is_symlink():
+            with open(lk_p, "rb") as wlk:
+                fcntl.flock(wlk.fileno(), fcntl.LOCK_SH)
+                try:
+                    wres = _inspect_wt_store(c)
+                finally:
+                    fcntl.flock(wlk.fileno(), fcntl.LOCK_UN)
+        else:
+            wres = _inspect_wt_store(c)
         if wres.returncode != 0:
             raise WorkspaceRefusedError("nested_unreadable", f"worktree list failed for {c['active_common']}")
         for tok in wres.stdout.split("\0"):
@@ -725,25 +737,30 @@ def finish_reclaimed_cleanup(bare_dir: Path, leases_dir: Path, receipt: LeaseRec
     """Idempotently finish post-commit cleanup: CAS branch delete, slot-scoped admin delete, stage/tmp purge, port release."""
     wt_real = os.path.realpath(receipt.worktree_path) if os.path.lexists(receipt.worktree_path) else os.path.normpath(receipt.worktree_path)
     br_ref = f"refs/heads/{receipt.branch}"
-    if run_git(bare_dir, "show-ref", "--verify", "--quiet", br_ref, check=False, no_optional_locks=True).returncode == 0:
-        if expected_head:
-            run_git(bare_dir, "update-ref", "-d", br_ref, expected_head)
-        else:
-            run_git(bare_dir, "branch", "-D", receipt.branch)
     wt_store = bare_dir / "worktrees"
-    if wt_store.is_dir() and not wt_store.is_symlink():
-        ws_fd = open_dir_nofollow(str(wt_store))
+    with open(bare_dir / ".worktree-add.lock", "a+", encoding="utf-8") as wlk:
+        fcntl.flock(wlk.fileno(), fcntl.LOCK_EX)
         try:
-            ws_dev = os.fstat(ws_fd).st_dev
-            for entry in sorted(os.listdir(ws_fd)):
-                gd_file = wt_store / entry / "gitdir"
-                if not gd_file.is_file() or gd_file.is_symlink():
-                    continue
-                gd = gd_file.read_text(encoding="utf-8", errors="replace").strip()
-                if gd in (f"{receipt.worktree_path}/.git", f"{wt_real}/.git") or gd.startswith((f"{receipt.worktree_path}/", f"{wt_real}/")):
-                    rmtree_dirfd_confined(ws_fd, entry, expected_dev=ws_dev, make_writable=False)
+            if run_git(bare_dir, "show-ref", "--verify", "--quiet", br_ref, check=False, no_optional_locks=True).returncode == 0:
+                if expected_head:
+                    run_git(bare_dir, "update-ref", "-d", br_ref, expected_head)
+                else:
+                    run_git(bare_dir, "branch", "-D", receipt.branch)
+            if wt_store.is_dir() and not wt_store.is_symlink():
+                ws_fd = open_dir_nofollow(str(wt_store))
+                try:
+                    ws_dev = os.fstat(ws_fd).st_dev
+                    for entry in sorted(os.listdir(ws_fd)):
+                        gd_file = wt_store / entry / "gitdir"
+                        if not gd_file.is_file() or gd_file.is_symlink():
+                            continue
+                        gd = gd_file.read_text(encoding="utf-8", errors="replace").strip()
+                        if gd in (f"{receipt.worktree_path}/.git", f"{wt_real}/.git") or gd.startswith((f"{receipt.worktree_path}/", f"{wt_real}/")):
+                            rmtree_dirfd_confined(ws_fd, entry, expected_dev=ws_dev, make_writable=False)
+                finally:
+                    os.close(ws_fd)
         finally:
-            os.close(ws_fd)
+            fcntl.flock(wlk.fileno(), fcntl.LOCK_UN)
     for target_s in [receipt.stage_dir, receipt.worktree_path, receipt.slot_tmpdir]:
         if not target_s or not os.path.lexists(target_s):
             continue

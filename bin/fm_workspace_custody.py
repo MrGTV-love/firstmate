@@ -714,7 +714,7 @@ class WorkspaceCustody:
                         try: rollback_worktree_registration(str(bare_path), exact_slot, branch=task_branch, branch_existed_before=br_before, admin_before=set(), expected_dev=slot_info.mount_dev or 0, expected_parent_identity=pre_id)
                         finally: fcntl.flock(rlk.fileno(), fcntl.LOCK_UN)
                 with open(bare_path / ".worktree-add.lock", "a+", encoding="utf-8") as wlk:
-                    fcntl.flock(wlk.fileno(), fcntl.LOCK_SH)
+                    fcntl.flock(wlk.fileno(), fcntl.LOCK_EX)
                     try: add = run_git(bare_path, "-c", "core.hooksPath=/dev/null", "worktree", "add", "--quiet", "-B", task_branch, exact_slot, base_sha, check=False)
                     finally: fcntl.flock(wlk.fileno(), fcntl.LOCK_UN)
                 if add.returncode != 0:
