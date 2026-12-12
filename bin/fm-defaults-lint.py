@@ -196,7 +196,10 @@ def positive_decimal(text):
 
 def measurement_error(line, prev_line, val, today_str):
     """Why the adjacent measured: note does not support this time limit, or ""."""
-    note = next((text for text in (line, prev_line) if "measured:" in (text or "")), "")
+    # The note is on the declaration's own line, or is the whole of the line above it: a
+    # comment on another declaration's line belongs to that declaration, not this one.
+    above = prev_line if (prev_line or "").lstrip().startswith(("#", "//")) else ""
+    note = next((text for text in (line, above) if "measured:" in (text or "")), "")
     if not note:
         return "it has no measurement"
     try:

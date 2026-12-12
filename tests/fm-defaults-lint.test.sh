@@ -506,6 +506,34 @@ test_names_are_read_word_by_word_from_one_vocabulary() {
   pass "only a TIMEOUT or DEADLINE head declares a time limit: CONNECT_TIMEOUT, MINING_TIMEOUT, MINUTES, MINS and MS pass, any other last word, MIN and plural owner words stay with the owner"
 }
 
+test_a_note_belongs_to_its_own_declaration() {
+  local repo dir
+  repo=$(make_repo attribution)
+  # A note on the line above counts only when that line is a standalone comment.
+  printf '#!/usr/bin/env bash\nHTTP_CONNECT_TIMEOUT=5  %s\nHTTP_READ_TIMEOUT=5\n' "$(note 5)" >"$repo/bin/limit.sh"
+  lint "$repo"
+  expect_measure_message "a limit below another declaration's inline note" "it has no measurement"
+  printf 'HTTP_CONNECT_TIMEOUT = 5  %s\nHTTP_READ_TIMEOUT = 5\n' "$(note 5)" >"$repo/bin/limit.py"
+  rm -f "$repo/bin/limit.sh"
+  lint "$repo"
+  expect_measure_message "a Python limit below another declaration's inline note" "it has no measurement"
+  rm -f "$repo/bin/limit.py"
+  printf '#!/usr/bin/env bash\nrun() {\n    %s\n    HTTP_READ_TIMEOUT=5\n}\n' "$(note 5)" >"$repo/bin/limit.sh"
+  lint "$repo"
+  [ "$RC" -eq 0 ] || fail "an indented standalone note on the line above must count: $OUT"
+  rm -f "$repo/bin/limit.sh"
+  # A workflow step's inline note does not carry to the next job's limit.
+  dir="$repo/.github/workflows"
+  mkdir -p "$dir"
+  printf 'on: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo a\n        timeout-minutes: 5  %s\n  b:\n    runs-on: ubuntu-latest\n    timeout-minutes: 5\n    steps:\n      - run: echo b\n' "$(note 5)" >"$dir/w.yml"
+  lint "$repo"
+  expect_measure_message "a workflow job below another context's note" "it has no measurement"
+  printf 'on: push\njobs:\n  b:\n    runs-on: ubuntu-latest\n    %s\n    timeout-minutes: 5\n    steps:\n      - run: echo b\n' "$(note 5)" >"$dir/w.yml"
+  lint "$repo"
+  [ "$RC" -eq 0 ] || fail "a standalone note above a workflow timeout must count: $OUT"
+  pass "a note on the line above counts only as a standalone comment, never from another declaration or workflow context"
+}
+
 test_every_sensitive_word_of_the_old_list_is_still_judged() {
   local repo word name
   repo=$(make_repo kept)
@@ -713,6 +741,7 @@ fm_test_run_cases \
   test_other_defaults_still_need_the_owner \
   test_names_are_read_word_by_word_from_one_vocabulary \
   test_every_sensitive_word_of_the_old_list_is_still_judged \
+  test_a_note_belongs_to_its_own_declaration \
   test_a_measurement_never_replaces_the_owners_ruling \
   test_one_workflow_jobs_ruling_does_not_cover_another \
   test_unreadable_evidence_or_rulings_refuse \
