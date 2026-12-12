@@ -598,11 +598,11 @@ test_renaming_a_ruled_limit_keeps_the_owners_route() {
   shell_limit "$repo" "$(note 10)" 'HTTP_CONNECT_TIMEOUT_SECS=10'
   lint "$repo"
   [ "$RC" -eq 1 ] || fail "a renamed ruled limit must not pass on a measurement: $OUT"
-  case "$OUT" in *"removes the owner-ruled limit HTTP_CONNECT_TIMEOUT"*) ;; *) fail "missing the replacement reason: $OUT" ;; esac
+  case "$OUT" in *"removes the owner-ruled limit HTTP_CONNECT_TIMEOUT in bin/sample.sh"*) ;; *) fail "missing the replacement reason: $OUT" ;; esac
   registry_with "$repo"
   lint "$repo"
   [ "$RC" -eq 1 ] || fail "a renamed ruled limit with its entry deleted must not pass on a measurement: $OUT"
-  case "$OUT" in *"removes the owner-ruled limit HTTP_CONNECT_TIMEOUT"*) ;; *) fail "missing the replacement reason: $OUT" ;; esac
+  case "$OUT" in *"removes the owner-ruled limit HTTP_CONNECT_TIMEOUT in bin/sample.sh"*) ;; *) fail "missing the replacement reason: $OUT" ;; esac
   # Controls: a new limit beside the kept ruled one, and one in another file, pass on a measurement.
   registry_with "$repo" bin/sample.sh HTTP_CONNECT_TIMEOUT 5 ''
   printf '#!/usr/bin/env bash\nHTTP_CONNECT_TIMEOUT=5\n%s\nHTTP_READ_TIMEOUT=10\n' "$(note 10)" >"$repo/bin/sample.sh"
@@ -611,8 +611,19 @@ test_renaming_a_ruled_limit_keeps_the_owners_route() {
   shell_limit "$repo" '' 'HTTP_CONNECT_TIMEOUT=5'
   printf '#!/usr/bin/env bash\n%s\nOTHER_TIMEOUT=10\n' "$(note 10)" >"$repo/bin/other.sh"
   lint "$repo"
-  [ "$RC" -eq 0 ] || fail "a new measured limit in another file must pass: $OUT"
+  [ "$RC" -eq 0 ] || fail "a new measured limit in another file must pass when no ruled limit is removed: $OUT"
+  # Moved to another file in the same change, keeping and then deleting the old entry.
+  printf '#!/usr/bin/env bash\necho no limit here\n' >"$repo/bin/sample.sh"
+  printf '#!/usr/bin/env bash\n%s\nHTTP_CONNECT_TIMEOUT_SECS=10\n' "$(note 10)" >"$repo/bin/other.sh"
+  lint "$repo"
+  [ "$RC" -eq 1 ] || fail "a ruled limit moved to another file must not pass on a measurement: $OUT"
+  case "$OUT" in *"removes the owner-ruled limit HTTP_CONNECT_TIMEOUT in bin/sample.sh"*) ;; *) fail "missing the cross-file reason: $OUT" ;; esac
+  registry_with "$repo"
+  lint "$repo"
+  [ "$RC" -eq 1 ] || fail "a ruled limit moved to another file with its entry deleted must not pass: $OUT"
+  case "$OUT" in *"removes the owner-ruled limit HTTP_CONNECT_TIMEOUT in bin/sample.sh"*) ;; *) fail "missing the cross-file reason: $OUT" ;; esac
   rm -f "$repo/bin/other.sh"
+  registry_with "$repo" bin/sample.sh HTTP_CONNECT_TIMEOUT 5 ''
   # A workflow job renamed with its ruled timeout keeps the owner's route.
   repo=$(make_repo renamed-job)
   git -C "$repo" checkout -q main
@@ -624,8 +635,18 @@ test_renaming_a_ruled_limit_keeps_the_owners_route() {
   registry_with "$repo"
   lint "$repo"
   [ "$RC" -eq 1 ] || fail "a renamed ruled job must not pass on a measurement: $OUT"
-  case "$OUT" in *"removes the owner-ruled limit timeout-minutes"*) ;; *) fail "missing the replacement reason for the job: $OUT" ;; esac
-  pass "a ruled limit renamed or moved with a new measured value keeps the owner's route; new limits beside it pass"
+  case "$OUT" in *"removes the owner-ruled limit timeout-minutes in .github/workflows/w.yml"*) ;; *) fail "missing the replacement reason for the job: $OUT" ;; esac
+  # A ruling whose limit the base already lacks is not removed by this change.
+  repo=$(make_repo stale-ruling)
+  git -C "$repo" checkout -q main
+  shell_limit "$repo" '' 'echo none'
+  registry_with "$repo" bin/sample.sh OLD_TIMEOUT 5 ''
+  commit_all "$repo" "a ruling whose limit is already gone"
+  git -C "$repo" checkout -q -B topic
+  shell_limit "$repo" "$(note 10)" 'NEW_TIMEOUT=10'
+  lint "$repo"
+  [ "$RC" -eq 0 ] || fail "a ruling the base already lacks must not hold a new measured limit: $OUT"
+  pass "a change that removes a ruled limit, renamed in place, moved to another file or to another job, keeps every limit it adds on the owner's route; other changes pass on a measurement"
 }
 
 test_a_measurement_never_replaces_the_owners_ruling() {

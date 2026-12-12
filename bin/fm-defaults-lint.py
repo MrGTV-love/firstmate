@@ -349,24 +349,36 @@ def owner_ruled(ruled, rel, name, place):
     return (rel, name, "") in ruled or (rel, name, place) in ruled
 
 
-def removed_rulings(ruled, rel, lines):
-    """The owner's base rulings on durations in this file whose limit the file no longer declares.
-
-    A measured limit added beside such a removal replaces a ruled value under a new name or
-    place, so it keeps the owner's route; a ruled limit the file still declares does not count.
-    """
+def declared_limits(rel, lines):
+    """(name, workflow place) of every default these lines of rel declare."""
     workflow = rel.startswith(".github/workflows/")
-    declared = {
+    return {
         (name, yaml_workflow_context(lines, i) if workflow else "")
         for i, line in enumerate(lines, 1)
         for name, _ in extract_defaults_from_line(rel, line)
     }
-    names = {name for name, _ in declared}
-    return sorted(
-        name for (r, name, ctx) in ruled
-        if r == rel and (name == "timeout-minutes" or word_kinds(name) & {"time", "unit"})
-        and ((name, ctx) not in declared if ctx else name not in names)
-    )
+
+
+def removed_rulings(root, base_ref, ruled):
+    """'name in file' for each owner-ruled duration the base declares and this change removes.
+
+    A measured limit added in such a change could replace the ruled value under a new name,
+    place or file, so every time limit the change adds keeps the owner's route.
+    """
+    def declares(declared, name, ctx):
+        return (name, ctx) in declared if ctx else any(n == name for n, _ in declared)
+
+    by_file = {}
+    for rel, name, ctx in ruled:
+        if name == "timeout-minutes" or word_kinds(name) & {"time", "unit"}:
+            by_file.setdefault(rel, []).append((name, ctx))
+    gone = []
+    for rel, keys in sorted(by_file.items()):
+        shown = subprocess.run(["git", "-C", root, "show", f"{base_ref}:{rel}"], capture_output=True, text=True)
+        before = declared_limits(rel, shown.stdout.splitlines()) if shown.returncode == 0 else set()
+        after = declared_limits(rel, load_file_lines(root, rel))
+        gone += sorted({f"{name} in {rel}" for name, ctx in keys if declares(before, name, ctx) and not declares(after, name, ctx)})
+    return gone
 
 
 def extract_defaults_from_line(rel, line):
@@ -584,7 +596,7 @@ def main(argv):
 
     added = added_lines_from_git(root, base_ref)
     file_cache = {}
-    base_ruled, base_error = None, ""
+    base_ruled, base_error, removed = None, "", []
     checked = 0
     for rel, lineno, line, prev_line in added:
         entries = extract_defaults_from_line(rel, line)
@@ -607,6 +619,7 @@ def main(argv):
             unruled_time_limit = not exc_err and reg_val is None and is_time_limit(rel, name)
             if unruled_time_limit and base_ruled is None:
                 base_ruled, base_error = base_rulings(root, base_ref)
+                removed = [] if base_error else removed_rulings(root, base_ref, base_ruled)
             if exc_err:
                 detail = exc_err
             elif reg_val is not None:
@@ -622,11 +635,11 @@ def main(argv):
                     "the owner ruled on this limit in docs/defaults/registry.json at the base, and a measurement "
                     "does not replace that ruling; restore the entry and its value, or record the owner's new ruling"
                 )
-            elif unruled_time_limit and removed_rulings(base_ruled, rel, file_cache.setdefault(rel, load_file_lines(root, rel))):
-                gone = ", ".join(removed_rulings(base_ruled, rel, file_cache[rel]))
+            elif unruled_time_limit and removed:
                 detail = (
-                    f"this change removes the owner-ruled limit {gone} from {rel}, and a measured limit does not "
-                    "replace a ruling under a new name or place; keep the ruled limit, or record the owner's ruling for this one"
+                    f"this change removes the owner-ruled limit {', '.join(removed)}, and a measured limit added in the same "
+                    "change could replace it under a new name, place or file; keep the ruled limit, add this limit in a "
+                    "change that removes no ruled limit, or record the owner's ruling for it"
                 )
             elif unruled_time_limit:
                 reason = measurement_error(line, prev_line, val, args.today)
