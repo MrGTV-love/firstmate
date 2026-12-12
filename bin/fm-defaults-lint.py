@@ -89,6 +89,15 @@ DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 REGISTRY_REL = "docs/defaults/registry.json"
 BOUND_WORDS = frozenset({"TIMEOUT", "DEADLINE"})
 UNIT_WORDS = frozenset({"SECS", "SECONDS", "MINUTES"})
+# Words that make a number a count, a pace or a bound rather than a time limit:
+# every non-time word of SENSITIVE_NAME plus their other spellings (RETRIES,
+# ATTEMPTS, IN_FLIGHT, WORKERS ...). A name with any of them stays with the owner.
+NOT_A_TIME_LIMIT = re.compile(
+    r"^(?:RETR\w*|ATTEMPTS?|TRIES|TRY|BACKOFF\w*|ROUNDS?|SLOTS?|CONCURREN\w*|INFLIGHT|FLIGHT|"
+    r"PARALLEL\w*|WORKERS?|COUNTS?|TIMES|NUM|N|MAX\w*|MIN\w*|LIMITS?|CAPS?|CEILINGS?|FLOORS?|"
+    r"BUDGETS?|INTERVALS?|TTL|PROTECTED|THRESHOLDS?|COOLDOWNS?|POLL\w*|DELAYS?|GRACE|"
+    r"WAIT\w*|SLEEP\w*|PAUSE\w*|AGE|BYTES|LINES|SIZE)$"
+)
 PLAIN_DECIMAL = re.compile(r"[0-9]+(?:\.[0-9]+)?")
 WHOLE_NUMBER = re.compile(r"[0-9]+")
 NOTE_FIELD = re.compile(r"([a-z]+)=([^\s,()]+)")
@@ -121,8 +130,10 @@ def is_time_limit(rel, name):
     """A default its name declares as a time limit; every ambiguous name is not one."""
     if name == "timeout-minutes":
         return rel.startswith(".github/workflows/")
-    words = sensitive_words(name)
-    return name.isupper() and bool(words & BOUND_WORDS) and words <= (BOUND_WORDS | UNIT_WORDS)
+    words = name.upper().split("_")
+    if not name.isupper() or any(NOT_A_TIME_LIMIT.match(word) for word in words):
+        return False
+    return bool(BOUND_WORDS.intersection(words))
 
 
 @functools.lru_cache(maxsize=None)
@@ -155,7 +166,9 @@ def measurement_error(line, prev_line, val, today_str):
         return "the measurement must carry value, date, host and margin in that order"
     fields = dict.fromkeys(("value", "date", "margin", "samples", "max", "stopped", "runaway"), "")
     for key, text in NOTE_FIELD.findall(note.split("measured:", 1)[1]):
-        fields[key] = fields.get(key) or text
+        if fields.get(key):
+            return f"the measurement repeats {key}, so its evidence is ambiguous"
+        fields[key] = text
 
     value = positive_decimal(val)
     if value is None or positive_decimal(fields["value"]) != value:
@@ -347,6 +360,8 @@ def extract_defaults_from_line(rel, line):
                 norm = normalize_value(rhs_clean)
                 if norm != "0":
                     add(name, norm)
+            elif positive_decimal(rhs_clean) is not None:
+                add(name, rhs_clean)
     return found
 
 

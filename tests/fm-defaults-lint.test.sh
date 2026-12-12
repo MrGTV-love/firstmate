@@ -342,6 +342,13 @@ margin=inf|margin must be
 date=2026-12-13|date must be
 date=2026-02-30|date must be
 CASES
+  # A field given twice is ambiguous evidence, whichever value comes first.
+  shell_limit "$repo" '# measured: value=12 date=2026-12-12 host=h margin=3 samples=76 max=3 stopped=0 stopped=75 runaway=stalled-read' 'JOB_TIMEOUT=12'
+  lint "$repo"
+  expect_measure_message "a note that repeats stopped" "repeats stopped"
+  shell_limit "$repo" '# measured: value=12 date=2026-12-12 host=h margin=3 samples=76 max=3 max=0.5 stopped=0 runaway=stalled-read' 'JOB_TIMEOUT=12'
+  lint "$repo"
+  expect_measure_message "a note that repeats max" "repeats max"
   # Accepted edges: the fewest allowed samples, and the older notes' margin suffix.
   shell_limit "$repo" "$(note 12 samples=5 margin=3x)" 'JOB_TIMEOUT=12'
   lint "$repo"
@@ -367,6 +374,35 @@ PY
   pass "incomplete, malformed, mismatched and unsupported measurements are refused with their reason, at exact boundaries"
 }
 
+test_decimal_constants_are_judged_like_any_other() {
+  local repo
+  repo=$(make_repo decimals)
+  shell_limit "$repo" '' ''
+  rm -f "$repo/bin/sample.sh"
+  printf '#!/usr/bin/env python3\nCONNECT_TIMEOUT = 5.0\n' > "$repo/bin/sample.py"
+  lint "$repo"
+  expect_measure_message "an unmeasured decimal constant time limit" "it has no measurement"
+  printf '#!/usr/bin/env python3\n%s\nCONNECT_TIMEOUT = 5.0\n' "$(note 5.0)" > "$repo/bin/sample.py"
+  lint "$repo"
+  [ "$RC" -eq 0 ] || fail "a measured decimal constant must pass: $OUT"
+  case "$OUT" in *"checked=1 "*) ;; *) fail "the decimal constant must be judged: $OUT" ;; esac
+  printf '#!/usr/bin/env python3\nIDLE_FLOOR = 0.5\n' > "$repo/bin/sample.py"
+  lint "$repo"
+  expect_owner_message "a decimal non-time default"
+  # An owner-ruled decimal value keeps its ruling against a measured change.
+  repo=$(make_repo decimal-ruled)
+  git -C "$repo" checkout -q main
+  printf '#!/usr/bin/env python3\nCONNECT_TIMEOUT = 2.5\n' > "$repo/bin/sample.py"
+  registry_with "$repo" bin/sample.py CONNECT_TIMEOUT 2.5 ''
+  commit_all "$repo" "owner rules on 2.5"
+  git -C "$repo" checkout -q -B topic
+  printf '#!/usr/bin/env python3\n%s\nCONNECT_TIMEOUT = 5.0\n' "$(note 5.0)" > "$repo/bin/sample.py"
+  lint "$repo"
+  [ "$RC" -eq 1 ] || fail "a measured change to an owner-ruled decimal must be refused: $OUT"
+  case "$OUT" in *"differs from owner-ratified value '2.5'"*) ;; *) fail "missing the ruled decimal value: $OUT" ;; esac
+  pass "decimal constants are judged: unmeasured refused, measured passed, other decimals and owner rulings kept"
+}
+
 test_limits_that_real_runs_reach_are_refused() {
   local repo
   repo=$(make_repo reached)
@@ -388,7 +424,9 @@ test_other_defaults_still_need_the_owner() {
   repo=$(make_repo others)
   for name in FM_X_RETRY_SECS FM_X_BACKOFF_SECS FM_X_MAX_INFLIGHT FM_X_MAX_FAIL_ROUNDS FM_X_INTERVAL_SECS \
     FM_X_COOLDOWN_SECS FM_PR_SIZE_CEILING FM_X_MAX_BYTES CLEANUP_LIMIT FM_TIMEOUT_CEILING_SECS \
-    FM_TIMEOUT_FLOOR_SECS FM_MAX_TIMEOUT FM_TIMEOUT_BUDGET FM_RETRY_TIMEOUT FM_JOB_DURATION_SECS; do
+    FM_TIMEOUT_FLOOR_SECS FM_MAX_TIMEOUT FM_TIMEOUT_BUDGET FM_RETRY_TIMEOUT FM_JOB_DURATION_SECS \
+    REQUEST_TIMEOUT_RETRIES FM_TIMEOUT_ATTEMPTS FM_IN_FLIGHT_TIMEOUT FM_TIMEOUT_PARALLEL_WORKERS \
+    FM_POLL_TIMEOUT_COUNT; do
     shell_limit "$repo" "$(note 12)" "$name=12"
     lint "$repo"
     expect_owner_message "$name with a measurement"
@@ -572,6 +610,7 @@ fm_test_run_cases \
   test_measured_time_limits_pass_without_the_owner \
   test_incomplete_or_false_measurements_are_refused \
   test_limits_that_real_runs_reach_are_refused \
+  test_decimal_constants_are_judged_like_any_other \
   test_other_defaults_still_need_the_owner \
   test_a_measurement_never_replaces_the_owners_ruling \
   test_one_workflow_jobs_ruling_does_not_cover_another \
