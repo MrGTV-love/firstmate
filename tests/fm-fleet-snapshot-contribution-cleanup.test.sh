@@ -32,7 +32,7 @@ cat > "$FAKEBIN/cp" <<'SH'
 #!/usr/bin/env bash
 for arg in "$@"; do
   case "$arg" in
-    "$FM_HOME/state/task.meta")
+    "$FM_HOME/state/task.meta"|*/task.meta)
       until [ -s "$FM_TEST_CONTRIBUTION_PID" ] || [ ! -d "$FM_HOME/state" ]; do sleep 0.02; done
       [ -s "$FM_TEST_CONTRIBUTION_PID" ] || exit 90
       pid=$(cat "$FM_TEST_CONTRIBUTION_PID")
