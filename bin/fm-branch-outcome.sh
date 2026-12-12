@@ -174,6 +174,59 @@ bounded_uint() {
   [ "$value" -le "$MAX_SAFE_SEQ" ]
 }
 
+# The finishing step printed after a refusal line, one wording per cause so
+# callers never guess and the wording cannot drift. It reuses the
+# completing-command / human-only-exit labels of bin/fm-refuse-lib.sh without
+# its event record. Paths are relative to the firstmate home. No step edits,
+# truncates, or deletes the store: its header makes any repair the captain's.
+outcome_next_step() { # <cause> [<value>...]
+  local aside
+  case "$1" in
+    store)
+      echo "human-only-exit: no command repairs state/branch-outcomes.jsonl (existing lines are never rewritten and truncation is a captain-approved manual act); leave it untouched and bring the captain its line count (wc -l) and the first line that does not parse or whose seq is not its line number (jq -R -r '(fromjson? | .seq) // \"bad\"' state/branch-outcomes.jsonl | awk '\$0 != NR { print NR; exit }'); if that prints nothing, the fault is a missing final newline or a bad field, so bring the last line (tail -n 1); the captain decides the repair" >&2
+      ;;
+    cursor-unreadable)
+      echo "human-only-exit: state/.branch-outcomes-cursor must be a readable regular file; if it is one, restore its read permission (chmod u+r state/.branch-outcomes-cursor) and rerun; otherwise do not delete it and bring the captain ls -ld state/.branch-outcomes-cursor, because a lost cursor can hide or replay outcomes" >&2
+      ;;
+    cursor-value)
+      echo "human-only-exit: the read cursor state/.branch-outcomes-cursor must hold one whole number from the processed marker (state/.branch-outcomes-processed, absent means 0) up to the store's last seq (tail -n 1 state/branch-outcomes.jsonl | jq .seq), and no command sets it; bring the captain its bytes (od -c state/.branch-outcomes-cursor) and both seqs: a lower value presents outcomes again, a higher one hides unread outcomes, so the captain chooses the value" >&2
+      ;;
+    cursor-ahead)
+      echo "human-only-exit: the read cursor names seq $2 but the store ends at seq $3, so either the store lost rows or the cursor came from another home; do not edit either file and bring the captain both numbers; the captain decides whether to restore the missing rows or set the cursor back" >&2
+      ;;
+    marker)
+      # An absent marker reads as 0, the safe direction (see the header).
+      aside="state/.branch-outcomes-processed.bad-$(date +%s)"
+      echo "completing-command: mv state/.branch-outcomes-processed $aside" >&2
+      echo "because: run it from the firstmate home; it keeps the old marker for review, and an absent processed marker reads as 0, so every delivered captain outcome is presented again until main acknowledges it with mark-processed" >&2
+      ;;
+    marker-unreadable)
+      echo "completing-command: chmod u+r state/.branch-outcomes-processed" >&2
+      echo "because: run it from the firstmate home; if the marker is not a regular file, move it aside instead (mv state/.branch-outcomes-processed state/.branch-outcomes-processed.bad-$(date +%s)): an absent processed marker reads as 0, so delivered captain outcomes are presented again until acknowledged" >&2
+      ;;
+    read-beyond)
+      echo "completing-command: bin/fm-branch-outcome.sh unread" >&2
+      echo "because: the store ends at seq $2; present the rows it prints, then mark-read --through the highest seq you presented, never above $2" >&2
+      ;;
+    processed-beyond)
+      echo "completing-command: bin/fm-branch-outcome.sh unprocessed" >&2
+      echo "because: seq $2 is above the read cursor ($3), so it has not been presented yet; acknowledge a seq that command lists, and acknowledge seq $2 only after its presentation advances the read cursor" >&2
+      ;;
+    already-processed)
+      echo "completing-command: bin/fm-branch-outcome.sh unprocessed" >&2
+      echo "because: seq $2 is already acknowledged (the processed marker is $3), so nothing is left to do for it and the acknowledgement must not be repeated; that command lists any captain outcome still waiting" >&2
+      ;;
+    not-captain)
+      echo "completing-command: bin/fm-branch-outcome.sh unprocessed" >&2
+      echo "because: seq $2 is a routine outcome or not stored, and routine outcomes need no acknowledgement; acknowledge only a captain seq that command lists" >&2
+      ;;
+    lookup-missing)
+      echo "completing-command: bin/fm-branch-outcome.sh list --recent 1" >&2
+      echo "because: it prints the store's last outcome; seqs are gap-free from 1, so request only seqs at or below its seq" >&2
+      ;;
+  esac
+}
+
 json_escape() { # <text> -> escaped JSON string content on stdout
   printf '%s' "$1" | awk '
     BEGIN { ORS = "" }
@@ -195,16 +248,19 @@ read_cursor() {
   [ -e "$CURSOR" ] || { printf '0\n'; return 0; }
   if ! value=$(cat "$CURSOR" 2>/dev/null); then
     echo "error: refusing operation because the outcome cursor is unreadable" >&2
+    outcome_next_step cursor-unreadable
     return 1
   fi
   case "$value" in
     ''|*[!0-9]*|0[0-9]*)
       echo "error: refusing operation because the outcome cursor is malformed" >&2
+      outcome_next_step cursor-value
       return 1
       ;;
   esac
   if ! bounded_uint "$value"; then
     echo "error: refusing operation because the outcome cursor is out of range" >&2
+    outcome_next_step cursor-value
     return 1
   fi
   printf '%s\n' "$value"
@@ -215,16 +271,19 @@ read_processed() {
   [ -e "$PROCESSED" ] || { printf '0\n'; return 0; }
   if ! value=$(cat "$PROCESSED" 2>/dev/null); then
     echo "error: refusing operation because the processed marker is unreadable" >&2
+    outcome_next_step marker-unreadable
     return 1
   fi
   case "$value" in
     ''|*[!0-9]*|0[0-9]*)
       echo "error: refusing operation because the processed marker is malformed" >&2
+      outcome_next_step marker
       return 1
       ;;
   esac
   if ! bounded_uint "$value"; then
     echo "error: refusing operation because the processed marker is out of range" >&2
+    outcome_next_step marker
     return 1
   fi
   printf '%s\n' "$value"
@@ -376,10 +435,12 @@ print_unread() {
   cursor=$(read_cursor)
   if ! last=$(last_seq); then
     echo "error: refusing read because the outcome store is malformed or non-sequential" >&2
+    outcome_next_step store
     return 1
   fi
   if [ "$cursor" -gt "$last" ]; then
     echo "error: refusing read because the outcome cursor is ahead of the store" >&2
+    outcome_next_step cursor-ahead "$cursor" "$last"
     return 1
   fi
   [ -s "$STORE" ] || return 0
@@ -392,6 +453,7 @@ advance_cursor() { # <seq>
   processed=$(read_processed) || return 1
   if [ "$processed" -gt "$cursor" ]; then
     echo "error: refusing cursor advancement because the processed marker is ahead of the read cursor" >&2
+    outcome_next_step marker
     return 1
   fi
   [ "$through" -gt "$cursor" ] || return 0
@@ -414,14 +476,17 @@ print_unprocessed() {
   processed=$(read_processed) || return 1
   if ! last=$(last_seq); then
     echo "error: refusing read because the outcome store is malformed or non-sequential" >&2
+    outcome_next_step store
     return 1
   fi
   if [ "$cursor" -gt "$last" ]; then
     echo "error: refusing read because the outcome cursor is ahead of the store" >&2
+    outcome_next_step cursor-ahead "$cursor" "$last"
     return 1
   fi
   if [ "$processed" -gt "$cursor" ]; then
     echo "error: refusing read because the processed marker is ahead of the read cursor" >&2
+    outcome_next_step marker
     return 1
   fi
   [ -s "$STORE" ] || return 0
@@ -440,6 +505,7 @@ processed_init_locked() {
   local store_last cursor_seq processed_seq
   if ! store_last=$(last_seq); then
     echo "error: refusing processed initialization because the outcome store is malformed or non-sequential" >&2
+    outcome_next_step store
     return 1
   fi
   if ! cursor_seq=$(read_cursor); then
@@ -447,6 +513,7 @@ processed_init_locked() {
   fi
   if [ "$cursor_seq" -gt "$store_last" ]; then
     echo "error: refusing processed initialization because the outcome cursor is ahead of the store" >&2
+    outcome_next_step cursor-ahead "$cursor_seq" "$store_last"
     return 1
   fi
   if ! processed_seq=$(read_processed); then
@@ -454,6 +521,7 @@ processed_init_locked() {
   fi
   if [ "$processed_seq" -gt "$cursor_seq" ]; then
     echo "error: refusing processed initialization because the processed marker is ahead of the read cursor" >&2
+    outcome_next_step marker
     return 1
   fi
   if ! rebuild_outcome_indexes; then
@@ -526,11 +594,16 @@ case "$CMD" in
     if ! LAST_SEQ=$(last_seq); then
       fm_lock_release "$LOCK"
       echo "error: refusing append because the outcome store is malformed or non-sequential" >&2
+      outcome_next_step store
       exit 1
     fi
     if ! CURSOR_SEQ=$(read_cursor) || [ "$CURSOR_SEQ" -gt "$LAST_SEQ" ]; then
       fm_lock_release "$LOCK"
       echo "error: refusing append because the outcome cursor is invalid or ahead of the store" >&2
+      case "$CURSOR_SEQ" in
+        ''|*[!0-9]*) ;;  # read_cursor already printed its step
+        *) outcome_next_step cursor-ahead "$CURSOR_SEQ" "$LAST_SEQ" ;;
+      esac
       exit 1
     fi
     SEQ=$(( LAST_SEQ + 1 ))
@@ -574,6 +647,7 @@ case "$CMD" in
     if ! LAST_SEQ=$(last_seq); then
       fm_lock_release "$LOCK"
       echo "error: refusing cursor advancement because the outcome store is malformed or non-sequential" >&2
+      outcome_next_step store
       exit 1
     fi
     if ! CURSOR_SEQ=$(read_cursor); then
@@ -583,11 +657,13 @@ case "$CMD" in
     if [ "$CURSOR_SEQ" -gt "$LAST_SEQ" ]; then
       fm_lock_release "$LOCK"
       echo "error: refusing cursor advancement because the outcome cursor is ahead of the store" >&2
+      outcome_next_step cursor-ahead "$CURSOR_SEQ" "$LAST_SEQ"
       exit 1
     fi
     if [ "$THROUGH" -gt "$LAST_SEQ" ]; then
       fm_lock_release "$LOCK"
       echo "error: refusing cursor advancement beyond a valid stored outcome" >&2
+      outcome_next_step read-beyond "$LAST_SEQ"
       exit 1
     fi
     if ! advance_cursor "$THROUGH"; then
@@ -602,6 +678,7 @@ case "$CMD" in
     if ! LAST_SEQ=$(last_seq); then
       fm_lock_release "$LOCK"
       echo "error: refusing presentation because the outcome store is malformed or non-sequential" >&2
+      outcome_next_step store
       exit 1
     fi
     if ! CURSOR_SEQ=$(read_cursor) || ! PROCESSED_SEQ=$(read_processed); then
@@ -611,6 +688,11 @@ case "$CMD" in
     if [ "$CURSOR_SEQ" -gt "$LAST_SEQ" ] || [ "$PROCESSED_SEQ" -gt "$CURSOR_SEQ" ]; then
       fm_lock_release "$LOCK"
       echo "error: refusing presentation because the outcome cursor or processed marker is out of order" >&2
+      if [ "$CURSOR_SEQ" -gt "$LAST_SEQ" ]; then
+        outcome_next_step cursor-ahead "$CURSOR_SEQ" "$LAST_SEQ"
+      else
+        outcome_next_step marker
+      fi
       exit 1
     fi
     if [ -s "$STORE" ] && ! jq -c --argjson cursor "$CURSOR_SEQ" --argjson processed "$PROCESSED_SEQ" \
@@ -644,32 +726,38 @@ case "$CMD" in
     if ! LAST_SEQ=$(last_seq); then
       fm_lock_release "$LOCK"
       echo "error: refusing processed advancement because the outcome store is malformed or non-sequential" >&2
+      outcome_next_step store
       exit 1
     fi
     if [ "$CURSOR_SEQ" -gt "$LAST_SEQ" ]; then
       fm_lock_release "$LOCK"
       echo "error: refusing processed advancement because the outcome cursor is ahead of the store" >&2
+      outcome_next_step cursor-ahead "$CURSOR_SEQ" "$LAST_SEQ"
       exit 1
     fi
     if [ "$PROCESSED_SEQ" -gt "$CURSOR_SEQ" ]; then
       fm_lock_release "$LOCK"
       echo "error: refusing processed advancement because the processed marker is ahead of the read cursor" >&2
+      outcome_next_step marker
       exit 1
     fi
     if [ "$THROUGH" -gt "$CURSOR_SEQ" ]; then
       fm_lock_release "$LOCK"
       echo "error: refusing processed advancement beyond the read cursor ($CURSOR_SEQ)" >&2
+      outcome_next_step processed-beyond "$THROUGH" "$CURSOR_SEQ"
       exit 1
     fi
     if [ "$THROUGH" -le "$PROCESSED_SEQ" ]; then
       fm_lock_release "$LOCK"
       echo "error: refusing processed advancement because seq $THROUGH is already processed" >&2
+      outcome_next_step already-processed "$THROUGH" "$PROCESSED_SEQ"
       exit 1
     fi
     VERDICT=$(jq -r --argjson through "$THROUGH" 'select(.seq == $through) | .verdict' "$STORE")
     if [ "$VERDICT" != captain ]; then
       fm_lock_release "$LOCK"
       echo "error: refusing processed advancement because seq $THROUGH is not an unprocessed captain outcome" >&2
+      outcome_next_step not-captain "$THROUGH"
       exit 1
     fi
     write_processed "$THROUGH"
@@ -710,6 +798,7 @@ case "$CMD" in
     if ! last_seq >/dev/null; then
       fm_lock_release "$LOCK"
       echo "error: refusing read because the outcome store is malformed or non-sequential" >&2
+      outcome_next_step store
       exit 1
     fi
     if [ -s "$STORE" ]; then
@@ -736,6 +825,7 @@ case "$CMD" in
     if ! last_seq >/dev/null; then
       fm_lock_release "$LOCK"
       echo "error: refusing lookup because the outcome store is malformed or non-sequential" >&2
+      outcome_next_step store
       exit 1
     fi
     if ! jq -cs --argjson wanted "$WANT" '
@@ -745,6 +835,7 @@ case "$CMD" in
     ' "$STORE" 2>/dev/null; then
       fm_lock_release "$LOCK"
       echo "error: refusing lookup because one or more requested outcome sequences are missing" >&2
+      outcome_next_step lookup-missing
       exit 1
     fi
     fm_lock_release "$LOCK"
@@ -797,6 +888,7 @@ case "$CMD" in
       rm -f -- "$WINDOW"
       fm_lock_release "$LOCK"
       echo "error: refusing to seed the display tail copy because the outcome store is malformed or non-sequential" >&2
+      outcome_next_step store
       exit 1
     fi
     if ! write_outcome_tail "$WINDOW"; then
