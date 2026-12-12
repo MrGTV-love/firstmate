@@ -960,6 +960,15 @@ test_unreadable_evidence_or_rulings_refuse() {
   lint "$repo"
   [ "$RC" -eq 1 ] || fail "a malformed base registry must refuse (rc=$RC): $OUT"
   case "$OUT" in *"cannot read the owner's rulings at the base"*) ;; *) fail "missing the malformed-base reason: $OUT" ;; esac
+  # The owner's routes come first and still pass with the base unreadable.
+  registry_with "$repo" bin/sample.sh JOB_TIMEOUT 12 ''
+  lint "$repo"
+  [ "$RC" -eq 0 ] || fail "an exact owner entry must pass with a malformed base registry: $OUT"
+  registry_with "$repo"
+  shell_limit "$repo" "$(note 12)" 'JOB_TIMEOUT=12  # defaults-lint: allow reason=probe expires=2026-12-31 approved-by=charles'
+  lint "$repo"
+  [ "$RC" -eq 0 ] || fail "an unexpired exception must pass with a malformed base registry: $OUT"
+  shell_limit "$repo" "$(note 12)" 'JOB_TIMEOUT=12'
 
   # A base that predates the registry holds no rulings.
   git -C "$repo" checkout -q -- docs/defaults/registry.json
