@@ -751,6 +751,35 @@ test_renaming_a_ruled_limit_keeps_the_owners_route() {
   printf 'on: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    timeout-minutes: 30\n    steps:\n      - run: echo b\n        %s\n        timeout-minutes: 45\n' "$(note 45)" >"$repo/.github/workflows/w.yml"
   lint "$repo"
   [ "$RC" -eq 0 ] || fail "a new measured step limit beside the kept ruled job must pass: $OUT"
+  # A ruled file that exists but cannot be read refuses the measured route; an absent one counts zero.
+  repo=$(make_repo unreadable-ruled)
+  git -C "$repo" checkout -q main
+  shell_limit "$repo" '' 'HTTP_CONNECT_TIMEOUT=5'
+  registry_with "$repo" bin/sample.sh HTTP_CONNECT_TIMEOUT 5 '' bin/missing.sh OLD_TIMEOUT 5 ''
+  commit_all "$repo" "owner rules on 5, and on a file the base lacks"
+  git -C "$repo" checkout -q -B topic
+  registry_with "$repo" bin/sample.sh HTTP_CONNECT_TIMEOUT 5 ''
+  printf '#!/usr/bin/env bash\n%s\nOTHER_TIMEOUT=10\n' "$(note 10)" >"$repo/bin/other.sh"
+  lint "$repo"
+  [ "$RC" -eq 0 ] || fail "a ruled file the base lacks counts zero and must not hold a new measured limit: $OUT"
+  local blob
+  blob=$(git -C "$repo" rev-parse main:bin/sample.sh)
+  rm -f "$repo/.git/objects/${blob:0:2}/${blob:2}"
+  lint "$repo"
+  [ "$RC" -eq 1 ] || fail "an unreadable ruled base file must refuse the measured route: $OUT"
+  case "$OUT" in *"cannot count the owner's ruled defaults"*"bin/sample.sh at main"*) ;; *) fail "missing the unreadable-base reason: $OUT" ;; esac
+  repo=$(make_repo unreadable-current)
+  git -C "$repo" checkout -q main
+  shell_limit "$repo" '' 'HTTP_CONNECT_TIMEOUT=5'
+  registry_with "$repo" bin/sample.sh HTTP_CONNECT_TIMEOUT 5 ''
+  commit_all "$repo" "owner rules on 5"
+  git -C "$repo" checkout -q -B topic
+  rm -f "$repo/bin/sample.sh"
+  mkdir "$repo/bin/sample.sh"
+  printf '#!/usr/bin/env bash\n%s\nOTHER_TIMEOUT=10\n' "$(note 10)" >"$repo/bin/other.sh"
+  lint "$repo"
+  [ "$RC" -ne 0 ] || fail "an unreadable current ruled file must refuse the measured route: $OUT"
+  case "$OUT" in *"cannot count the owner's ruled defaults"*"bin/sample.sh"*) ;; *) fail "missing the unreadable-current reason: $OUT" ;; esac
   # A ruling whose limit the base already lacks is not removed by this change.
   repo=$(make_repo stale-ruling)
   git -C "$repo" checkout -q main

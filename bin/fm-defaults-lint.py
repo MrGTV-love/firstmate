@@ -353,7 +353,7 @@ def owner_ruled(ruled, rel, name, place):
 
 
 def removed_rulings(root, base_ref, ruled):
-    """'name in file' for each owner-ruled default this change declares fewer times than the base.
+    """('name in file' list, error) for each owner-ruled default this change declares fewer times than the base.
 
     Counted at the ruled workflow place, or across the file for a file-wide ruling. A value
     edited in place keeps its count; a deleted, renamed or moved declaration, or a renamed
@@ -372,13 +372,32 @@ def removed_rulings(root, base_ref, ruled):
                     seen[(name, place)] += 1
         return seen
 
+    def git(*args):
+        return subprocess.run(["git", "-C", root, *args], capture_output=True, text=True)
+
     gone = set()
     for rel in sorted({r for r, _, _ in ruled}):
-        shown = subprocess.run(["git", "-C", root, "show", f"{base_ref}:{rel}"], capture_output=True, text=True)
-        before = counts(rel, shown.stdout.splitlines()) if shown.returncode == 0 else collections.Counter()
-        after = counts(rel, load_file_lines(root, rel))
+        # Absent counts zero; a file that exists but cannot be read leaves the counts unknown.
+        listed = git("ls-tree", "--name-only", base_ref, "--", rel)
+        if listed.returncode != 0:
+            return [], f"{rel} at {base_ref}: {listed.stderr.strip() or 'git ls-tree failed'}"
+        base_lines = []
+        if listed.stdout.strip():
+            shown = git("show", f"{base_ref}:{rel}")
+            if shown.returncode != 0:
+                return [], f"{rel} at {base_ref}: {shown.stderr.strip() or 'git show failed'}"
+            base_lines = shown.stdout.splitlines()
+        path = os.path.join(root, rel)
+        head_lines = []
+        if os.path.lexists(path):
+            try:
+                with open(path, encoding="utf-8") as fh:
+                    head_lines = fh.read().splitlines()
+            except (OSError, UnicodeDecodeError) as exc:
+                return [], f"{rel}: {exc}"
+        before, after = counts(rel, base_lines), counts(rel, head_lines)
         gone |= {f"{name} in {rel}" for r, name, ctx in ruled if r == rel and after[(name, ctx)] < before[(name, ctx)]}
-    return sorted(gone)
+    return sorted(gone), ""
 
 
 def extract_defaults_from_line(rel, line):
@@ -596,7 +615,7 @@ def main(argv):
 
     added = added_lines_from_git(root, base_ref)
     file_cache = {}
-    base_ruled, base_error, removed = None, "", []
+    base_ruled, base_error, removed, removed_error = None, "", [], ""
     checked = 0
     for rel, lineno, line, prev_line in added:
         entries = extract_defaults_from_line(rel, line)
@@ -619,7 +638,7 @@ def main(argv):
             unruled_time_limit = not exc_err and reg_val is None and is_time_limit(rel, name)
             if unruled_time_limit and base_ruled is None:
                 base_ruled, base_error = base_rulings(root, base_ref)
-                removed = [] if base_error else removed_rulings(root, base_ref, base_ruled)
+                removed, removed_error = ([], "") if base_error else removed_rulings(root, base_ref, base_ruled)
             if exc_err:
                 detail = exc_err
             elif reg_val is not None:
@@ -630,6 +649,8 @@ def main(argv):
                 )
             elif unruled_time_limit and base_error:
                 detail = f"cannot read the owner's rulings at the base {base_ref}: {base_error}"
+            elif unruled_time_limit and removed_error:
+                detail = f"cannot count the owner's ruled defaults, so a measurement cannot be trusted here: {removed_error}"
             elif unruled_time_limit and owner_ruled(base_ruled, rel, name, place):
                 detail = (
                     "the owner ruled on this limit in docs/defaults/registry.json at the base, and a measurement "
