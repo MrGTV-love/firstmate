@@ -67,7 +67,7 @@ ASK_PATTERNS = [
     r"\bneed\b[^.!?]{0,60}\bfrom you\b",
     r"\bif you want\b[^.!?]*,\s*(?:run|say|reply|tell me|let me know)\b",
     r"\bfor (?:the owner's|your) (?:\S+ ){0,3}?(?:approval|confirmation|sign-off|call|decision|review)\b",
-    r"\bwhenever you\b",
+    r"\bwhenever you(?:'re| are)? (?:give|say|want|wish|like|decide|approve|confirm|ready)\b",
     r"\bsay (?:the word|when|whether)\b",
     r"\bsay \S{1,20} or \S{1,20}\b",
     r"\breply\b[^.!?]*\b(?:and|then) i(?: will|'ll)\b",

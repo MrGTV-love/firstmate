@@ -224,6 +224,54 @@ run_agy_stop() {
   printf '%s' "$payload" | run_under_agy FM_HOME="$dir" FM_AGY_PARK_POLL=1 2>/dev/null
 }
 
+test_turnend_guard_agy_park_is_unchanged_by_the_captain_ask_check() {
+  local dir tr payload out reason ask
+  ask=$'Captain, 1 of 10 is in.\n\nWould you like me to cancel the monitor or keep it running?'
+  for variant in settled stalled after-marker; do
+    dir=$(make_primary_dir "$TMP_ROOT/stop-ask-$variant")
+    cp "$ROOT/bin/fm-captain-ask-hook.sh" "$ROOT/bin/fm-captain-ask-check.py" "$dir/bin/"
+    : > "$dir/state/task1.meta"
+    write_arm_fixture "$dir" actionable
+    tr="$dir/agy.jsonl"
+    jq -cn --arg t "$ask" '{type:"PLANNER_RESPONSE",content:$t}' > "$tr"
+    payload=$(jq -cn --arg p "$tr" '{sessionId:"s-1",conversationId:"c-1",transcriptPath:$p,executionNum:1,terminationReason:"NO_TOOL_CALL"}')
+    case "$variant" in
+      stalled)
+        printf 'import time\nwhile True:\n    time.sleep(3600)\n' > "$dir/bin/fm-captain-ask-check.py" ;;
+      after-marker)
+        cp "$ROOT/bin/fm-guard-event.sh" "$dir/bin/fm-guard-event-real.sh"
+        printf '#!/usr/bin/env bash\n[ "${1:-}" != captain-ask-check ] || while :; do sleep 3600; done\nexec "$(dirname "$0")/fm-guard-event-real.sh" "$@"\n' > "$dir/bin/fm-guard-event.sh" ;;
+    esac
+    [ "$variant" = settled ] \
+      || sed -i.bak 's/^  ASK_CHECK_TIMEOUT_SECS=.*/  ASK_CHECK_TIMEOUT_SECS=1/' "$dir/bin/fm-captain-ask-hook.sh"
+    out=$(run_agy_stop "$dir" "$payload")
+    reason=$(printf '%s' "$out" | jq -r '.reason // empty' 2>/dev/null)
+    if [ "$variant" = settled ]; then
+      assert_contains "$reason" "CAPTAIN ASK CHECK [" "the ask must continue the turn before any park"
+      [ ! -e "$dir/state/arm-ran" ] || fail "the ask continuation must come before the park"
+      jq -cn --arg r "Stop hook blocked termination: $reason" '{type:"SYSTEM_MESSAGE",content:$r}' >> "$tr"
+      jq -cn '{type:"PLANNER_RESPONSE",content:"Ask stands."}' >> "$tr"
+      out=$(run_agy_stop "$dir" "$payload")
+      reason=$(printf '%s' "$out" | jq -r '.reason // empty' 2>/dev/null)
+    fi
+    assert_contains "$reason" "signal: state/task1.status" "$variant: the park must deliver its wake unchanged"
+    case "$reason" in *"CAPTAIN ASK CHECK"*) fail "$variant: the park turn carried an ask reason" ;; esac
+    [ -e "$dir/state/arm-ran" ] || fail "$variant: the guard must still park"
+    ! pgrep -f "$dir/bin/fm-captain-ask-check.py" >/dev/null 2>&1 || fail "$variant: a checker process was left behind"
+    if [ "$variant" = after-marker ]; then
+      [ -e "$dir/state/.captain-ask-continuation-c-1" ] || fail "the stall after the marker write must leave the marker"
+      # The next captain turn finds that marker stale and is checked normally.
+      cp "$ROOT/bin/fm-guard-event.sh" "$dir/bin/fm-guard-event.sh"
+      rm -f "$dir/state/arm-ran"
+      jq -cn '{type:"USER_INPUT",content:"status?"}' >> "$tr"
+      jq -cn --arg t "$ask" '{type:"PLANNER_RESPONSE",content:$t}' >> "$tr"
+      reason=$(run_agy_stop "$dir" "$payload" | jq -r '.reason // empty' 2>/dev/null)
+      assert_contains "$reason" "CAPTAIN ASK CHECK [" "the turn after a stale marker must be checked normally"
+    fi
+  done
+  pass "fm-turnend-guard-agy: the park decision is unchanged when the ask check settles, stalls, or stalls after its marker"
+}
+
 test_turnend_guard_agy_actionable_wake_followup() {
   local dir payload out decision reason
   dir=$(make_primary_dir "$TMP_ROOT/stop-wake")
@@ -1018,4 +1066,5 @@ fm_test_run_cases \
   test_turnend_guard_agy_bounded_repair_nag \
   test_arm_pretool_check_agy \
   test_session_lock_agy_ancestry_and_supervision_model \
+  test_turnend_guard_agy_park_is_unchanged_by_the_captain_ask_check \
   -- "$@"

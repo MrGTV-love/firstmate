@@ -90,7 +90,8 @@ test_detector_passes_outcomes_defaults_and_quoted_examples() {
     'I am waiting on Main to route work, and nothing needs your decision right now.' \
     'Standing by for `PR Gate` on #736 and the active builders to complete.' \
     "Captain, the plan's step 2 is to re-cut over (with your approval) after a clean pilot." \
-    'Captain, I recorded your merge authorization and the merge is landing now.'; do
+    'Captain, I recorded your merge authorization and the merge is landing now.' \
+    'The cache was invalidated whenever you restarted the service.'; do
     [ -z "$(detect "$(reply_with_closing "$green")")" ] || fail "a non-ask closing was flagged: $green"
   done
   [ -z "$(detect "$(printf 'Would you like me to cancel it?\n\nThe monitor keeps running to 10 / 10.')")" ] \
@@ -352,6 +353,21 @@ test_stalled_check_is_stopped_and_the_guards_still_decide() {
   [ -z "$(agy_reason "$(agy_stop "$dir" conv-1 "$dir/agy.jsonl" 0)")" ] || fail "a stalled agy check must decline, not force a continuation"
   [ -e "$dir/lock-decision-reached" ] || fail "the agy guard must reach its lock decision after a stalled check"
   ! pgrep -f "$dir/bin/fm-captain-ask-check.py" >/dev/null 2>&1 || fail "a stopped check must leave no process behind"
+  # A stall after the marker is written: the guard still decides, and the
+  # marker left behind never exempts the next captain turn.
+  cp "$ROOT/bin/fm-captain-ask-check.py" "$dir/bin/fm-captain-ask-check.py"
+  cp "$ROOT/bin/fm-guard-event.sh" "$dir/bin/fm-guard-event-real.sh"
+  printf '#!/usr/bin/env bash\n[ "${1:-}" != captain-ask-check ] || while :; do sleep 3600; done\nexec "$(dirname "$0")/fm-guard-event-real.sh" "$@"\n' > "$dir/bin/fm-guard-event.sh"
+  transcript_append "$tr" user "and now?"
+  claude_stop "$dir" sess-2 "$tr" "$(reply_with_closing "$RED_SAY_MENU")" PATH="$BLIND_PATH"
+  expect_code 2 "$?" "a stall after the marker write must leave the supervision block in force"
+  assert_contains "$(cat "$ERR_FILE")" "watcher supervision" "the block after that stall must be the supervision verdict"
+  [ -e "$dir/state/.captain-ask-continuation-sess-2" ] || fail "the stall after the marker write must leave the marker"
+  cp "$ROOT/bin/fm-guard-event.sh" "$dir/bin/fm-guard-event.sh"
+  transcript_append "$tr" user "status?"
+  claude_stop "$dir" sess-2 "$tr" "$(reply_with_closing "$RED_SAY_MENU")"
+  expect_code 2 "$?" "the next captain turn must be checked normally"
+  assert_contains "$(cat "$ERR_FILE")" "CAPTAIN ASK CHECK [" "a stale marker must not exempt the next captain turn"
   pass "captain ask check: a stalled check is stopped and the claude and agy guards still make their own decisions"
 }
 
