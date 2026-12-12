@@ -2098,8 +2098,9 @@ github_verify_mergeable() {
   FM_PR_GUARD_BASE=
   FM_PR_CHECKS_BLOCKED=false
   FM_PR_REQUIRED_BLOCKED=false
+  FM_PR_GITHUB_HEAD_REF=
 
-  if ! json=$(gh pr view "$URL" --json state,isDraft,reviewDecision,mergeable,mergeStateStatus,headRefOid,baseRefName,baseRefOid 2>/dev/null) \
+  if ! json=$(gh pr view "$URL" --json state,isDraft,reviewDecision,mergeable,mergeStateStatus,headRefOid,headRefName,baseRefName,baseRefOid 2>/dev/null) \
     || [ -z "$json" ]; then
     echo "error: could not read the GitHub pull request state before merging" >&2
     return 4
@@ -2111,6 +2112,7 @@ github_verify_mergeable() {
         "mergeable=" + ((.mergeable // "") | tostring),
         "merge_state=" + ((.mergeStateStatus // "") | tostring),
         "head=" + ((.headRefOid // "") | tostring),
+        "head_ref=" + ((.headRefName // "") | tostring),
         "base=" + ((.baseRefName // "") | tostring)
       else
         error("pull request payload is not an object")
@@ -2126,6 +2128,7 @@ github_verify_mergeable() {
       mergeable=*) mergeable=${line#mergeable=} ;;
       merge_state=*) merge_state=${line#merge_state=} ;;
       head=*) live_head=${line#head=} ;;
+      head_ref=*) FM_PR_GITHUB_HEAD_REF=${line#head_ref=} ;;
       base=*) base=${line#base=} ;;
       *) continue ;;
     esac
@@ -2133,7 +2136,7 @@ github_verify_mergeable() {
   done <<FIELDS
 $fields
 FIELDS
-  if [ "$named" -ne 6 ] || [ "$total" -ne 6 ] || [ -z "$base" ]; then
+  if [ "$named" -ne 7 ] || [ "$total" -ne 7 ] || [ -z "$base" ]; then
     echo "error: could not read the GitHub pull request state before merging" >&2
     return 4
   fi
@@ -2380,6 +2383,38 @@ FIELDS
   FM_PR_GITHUB_QUEUED=$queued
   FM_PR_GITHUB_BASE=$base
   FM_PR_GITHUB_QUEUE_OBSERVED=true
+}
+
+github_notify_stacked_children() {
+  local json rows child_url child_head base_ref parent_tip
+  [ "$FM_PR_GITHUB_MERGED" = true ] || return 0
+  [ -n "${FM_PR_GITHUB_HEAD_REF:-}" ] || return 0
+  base_ref=${FM_PR_GITHUB_BASE:-main}
+  [ "$FM_PR_GITHUB_HEAD_REF" != "$base_ref" ] || return 0
+  parent_tip=${FM_PR_MERGE_HEAD:-}
+  json=$(gh pr list --repo "$PR_OWNER/$PR_REPO" --state open --base "$FM_PR_GITHUB_HEAD_REF" \
+    --json url,headRefName 2>/dev/null) || return 0
+  [ -n "$json" ] || return 0
+  rows=$(printf '%s' "$json" | jq -r '
+    if type == "array" then
+      .[] | select(type == "object" and (.url // "") != "")
+          | ((.url // "") + "\t" + (.headRefName // ""))
+    else
+      empty
+    end' 2>/dev/null) || return 0
+  [ -n "$rows" ] || return 0
+  while IFS=$'\t' read -r child_url child_head; do
+    [ -n "$child_url" ] || continue
+    printf 'actionable: stacked PR %s (head=%s) was based on merged branch %s (%s); restack onto %s with: git rebase --onto origin/%s %s\n' \
+      "$child_url" "$child_head" "$FM_PR_GITHUB_HEAD_REF" "$parent_tip" "$base_ref" "$base_ref" "$parent_tip"
+    if [ -n "${STATE:-}" ] && [ -d "$STATE" ] && declare -F fm_wake_append >/dev/null 2>&1; then
+      fm_wake_append "$STATE" \
+        "check: stacked-pr-needs-restack $child_url parent=#$PR_NUMBER parent_branch=$FM_PR_GITHUB_HEAD_REF parent_tip=$parent_tip base=$base_ref" \
+        >/dev/null 2>&1 || true
+    fi
+  done <<STACKED_CHILDREN
+$rows
+STACKED_CHILDREN
 }
 
 github_read_outcome_with_gh_axi() {
@@ -3087,6 +3122,7 @@ case "$PROVIDER" in
     if [ "$FM_PR_GITHUB_MERGED" = true ]; then
       printf 'verified: %s is merged (state=%s, merged=%s, isInMergeQueue=%s)\n' \
         "$URL" "$FM_PR_GITHUB_STATE" "$FM_PR_GITHUB_MERGED" "$FM_PR_GITHUB_QUEUED"
+      github_notify_stacked_children
     elif [ "$FM_PR_GITHUB_QUEUED" = true ]; then
       printf 'verified: %s is queued (state=%s, merged=%s, isInMergeQueue=%s)\n' \
         "$URL" "$FM_PR_GITHUB_STATE" "$FM_PR_GITHUB_MERGED" "$FM_PR_GITHUB_QUEUED"

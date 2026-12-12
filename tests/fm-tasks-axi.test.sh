@@ -225,7 +225,24 @@ test_wrapper_refuses_add_start() {
   wrapper_from_code "$dir" add hs-2 "queued" >/dev/null || fail "plain add was refused"
   assert_grep "hs-2" "$dir/home/data/backlog.md" "plain add did not write its row"
   wrapper_from_code "$dir" start hs-2 >/dev/null || fail "start <id> was refused"
-  pass "fm-tasks-axi.sh refuses add --start while plain add and start <id> pass through"
+  # A ship or scout row cannot move In flight without its dispatch record (state/<id>.meta).
+  wrapper_from_code "$dir" add hs-ship "ship without meta" --kind ship >/dev/null || fail "add ship was refused"
+  out=$(wrapper_from_code "$dir" start hs-ship 2>&1)
+  rc=$?
+  expect_code 2 "$rc" "start ship without state/<id>.meta"
+  assert_contains "$out" "state/hs-ship.meta" "the ship start refusal did not name its missing dispatch record"
+  assert_contains "$out" "bin/fm-spawn.sh" "the ship start refusal did not name the dispatch path"
+  wrapper_from_code "$dir" add hs-scout "scout without meta" --kind scout >/dev/null || fail "add scout was refused"
+  out=$(wrapper_from_code "$dir" start hs-scout 2>&1)
+  rc=$?
+  expect_code 2 "$rc" "start scout without state/<id>.meta"
+  assert_contains "$out" "state/hs-scout.meta" "the scout start refusal did not name its missing dispatch record"
+  mkdir -p "$dir/home/state"
+  printf 'kind=ship\n' > "$dir/home/state/hs-ship.meta"
+  wrapper_from_code "$dir" start hs-ship >/dev/null || fail "start ship with state/<id>.meta was refused"
+  wrapper_from_code "$dir" add hs-cap "captain call" --kind captain >/dev/null || fail "add captain was refused"
+  wrapper_from_code "$dir" start hs-cap >/dev/null || fail "start captain without meta was refused"
+  pass "fm-tasks-axi.sh refuses add --start and meta-less ship/scout start while valid starts pass through"
 }
 
 test_wrapper_single_home() {
@@ -470,6 +487,10 @@ test_public_restart_retires_drop_provenance() (
           || fail "could not drop restart fixture"
         FM_DATA_OVERRIDE="$data_override" wrapper_from_code "$dir" update "$id" --body-file "$dir/body.txt" >/dev/null \
           || fail "could not attach restart body"
+        if [ "$verb" = start ]; then
+          mkdir -p "$dir/home/state"
+          printf 'kind=scout\n' > "$dir/home/state/$id.meta"
+        fi
         out=$(FM_DATA_OVERRIDE="$data_override" wrapper_from_code "$dir" "${prefix[@]}" "$id" 2>&1) \
           || fail "public $layout $noun $verb failed: $out"
         stored=$(FM_DATA_OVERRIDE="$data_override" wrapper_from_code "$dir" show "$id" --full) || fail "could not read restarted row"
@@ -504,11 +525,14 @@ test_restart_handles_sole_drop_and_failed_body_update() {
   wrapper_from_code "$dir" add sole-drop "sole dropped body" --kind scout >/dev/null || fail "could not add sole drop"
   printf 'dropped\n' > "$dir/body"
   wrapper_from_code "$dir" update sole-drop --body-file "$dir/body" >/dev/null || fail "could not set sole body"
+  mkdir -p "$dir/home/state"
+  printf 'kind=scout\n' > "$dir/home/state/sole-drop.meta"
   wrapper_from_code "$dir" start sole-drop >/dev/null || fail "sole drop restart failed"
   assert_contains "$(wrapper_from_code "$dir" show sole-drop --full)" \
     "Historical captain disposition: dropped" "sole dropped body was not retired"
   wrapper_from_code "$dir" add failed-drop "failed body update" --kind scout >/dev/null || fail "could not add failed drop"
   wrapper_from_code "$dir" update failed-drop --body-file "$dir/body" >/dev/null || fail "could not set failed body"
+  printf 'kind=scout\n' > "$dir/home/state/failed-drop.meta"
   before=$(cat "$dir/home/data/backlog.md")
   cat > "$fakebin/tasks-axi" <<SH
 #!/usr/bin/env bash
@@ -617,9 +641,9 @@ SH
       holder=$!
       wait_mutation_fixture "$dir/locked" "$lock_kind holder" "$holder"
       case "$verb" in
-        done) args=("done" custody --report data/custody/report.md) ;;
-        close) args=("task" "close" custody --report data/custody/report.md) ;;
-        start) args=(task start custody) ;;
+        done) rm -f "$dir/home/state/custody.meta"; args=("done" custody --report data/custody/report.md) ;;
+        close) rm -f "$dir/home/state/custody.meta"; args=("task" "close" custody --report data/custody/report.md) ;;
+        start) mkdir -p "$dir/home/state"; printf 'kind=scout\n' > "$dir/home/state/custody.meta"; args=(task start custody) ;;
         reopen) args=(reopen custody) ;;
       esac
       PATH="$fakebin:$PATH" FAKE_LOCK_WAIT="$dir/lock-wait" \
@@ -640,6 +664,8 @@ SH
       assert_absent "$dir/home/state/.meta-custody.lock" "$verb leaked metadata custody"
     done
   done
+  mkdir -p "$dir/code/relative-state"
+  printf 'kind=scout\n' > "$dir/code/relative-state/custody.meta"
   FM_STATE_OVERRIDE=relative-state wrapper_from_code "$dir" start custody >/dev/null \
     || fail "restart with caller-relative state directory failed"
   assert_absent "$dir/code/relative-state/.control-custody.lock" "backlog-root change leaked caller-relative control custody"
@@ -744,6 +770,10 @@ SH
   for verb in start reopen; do
     wrapper_from_code "$dir" add "body-$verb" "body $verb" --kind scout >/dev/null || fail "could not add body race row"
     wrapper_from_code "$dir" "done" "body-$verb" --drop-file "$dir/words" >/dev/null || fail "could not drop body race row"
+    if [ "$verb" = start ]; then
+      mkdir -p "$dir/home/state"
+      printf 'kind=scout\n' > "$dir/home/state/body-$verb.meta"
+    fi
     rm -f "$dir/restart-entered" "$dir/release-restart" "$dir/update-wait"
     PATH="$fakebin:$PATH" FAKE_RESTART_VERB="$verb" FM_TASKS_AXI_TIMEOUT=30 \
       wrapper_from_code "$dir" "$verb" "body-$verb" > "$dir/restart-result" 2>&1 &
@@ -815,6 +845,10 @@ SH
           id="$layout-$verb-$noun-$outcome"
           FM_DATA_OVERRIDE="$data_override" wrapper_from_code "$dir" add "$id" "$id" --kind scout >/dev/null || fail "could not add restart failure fixture"
           FM_DATA_OVERRIDE="$data_override" wrapper_from_code "$dir" "done" "$id" --drop-file "$dir/words" >/dev/null || fail "could not drop restart failure fixture"
+          if [ "$verb" = start ]; then
+            mkdir -p "$dir/home/state"
+            printf 'kind=scout\n' > "$dir/home/state/$id.meta"
+          fi
           rm -f "$dir/restart-failed"
           rc=0
           out=$(FM_DATA_OVERRIDE="$data_override" PATH="$fakebin:$PATH" FAKE_RESTART_VERB="$verb" FAKE_RESTART_OUTCOME="$outcome" \
@@ -875,8 +909,11 @@ SH
   done
   out=$(wrapper_from_code "$dir" task reopen resumed-scout 2>&1) \
     || fail "could not reopen scout: $out"
+  mkdir -p "$dir/home/state"
+  printf 'kind=ship\n' > "$dir/home/state/resumed-ship.meta"
   out=$(wrapper_from_code "$dir" task start resumed-ship 2>&1) \
     || fail "could not restart ship: $out"
+  rm -f "$dir/home/state/resumed-ship.meta"
   json=$(FM_HOME="$dir/home" FM_ROOT_OVERRIDE="$ROOT" PATH="$fakebin:$PATH" \
     "$ROOT/bin/fm-fleet-snapshot.sh" --home-input) || fail "resumed snapshot failed"
   printf '%s' "$json" | jq -e '

@@ -316,6 +316,20 @@ guard_completion() {
   [ "${FM_BACKLOG_ROW_STATE%% *}" = "done" ] || LEDGER_CLOSE_ARGS=("${proof[@]}")
 }
 
+guard_start() {
+  local id=$TASK_ID state_dir
+  [ "$TASK_COMMAND" = start ] || return 0
+  [ "$TASK_CONTROL_LOCK_HELD" = 1 ] || return 0
+  fm_backlog_row_probe "$DATA" "$id" || {
+    [ "$FM_BACKLOG_ROW_RESULT" = not_found ] && return 0
+    fail "cannot identify the task being started: ${FM_BACKLOG_ROW_ERROR:-unreadable backlog}"
+  }
+  case "$FM_BACKLOG_ROW_KIND" in ship|scout) ;; *) return 0 ;; esac
+  state_dir=${task_state:-${FM_STATE_OVERRIDE:-$FM_HOME/state}}
+  [ -f "$state_dir/$id.meta" ] \
+    || fail "$id is a $FM_BACKLOG_ROW_KIND with no dispatch record (state/$id.meta); dispatch it through bin/fm-spawn.sh instead of moving it In flight directly"
+}
+
 FM_BACKLOG_TRANSITION_ERROR=
 resolved_data=$(fm_backlog_data_absolute "$DATA") \
   || fail "data directory cannot be resolved: $DATA"
@@ -350,6 +364,7 @@ if [ "$TASK_HELP" = 0 ] && [[ "$TASK_ID" =~ ^[A-Za-z0-9._-]+$ ]]; then
   TASK_META_LOCK_HELD=1
 fi
 guard_completion
+guard_start
 if [ "$GUARD_STRIP_DROP" = 1 ]; then
   # The drop words stay in the retained file; tasks-axi receives only the fixed note.
   kept=()

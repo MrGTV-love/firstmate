@@ -2019,8 +2019,11 @@ test_restarted_bundle_preserved_row_closed_plain_is_landed() {
     || fail "could not create the plain-close row"
   "$TASKS_AXI_BIN" 'done' bundle-plain --note "$bundle_note" --file "$main_backlog" >/dev/null \
     || fail "could not close the plain-close row on its bundle"
+  mkdir -p "$home/state"
+  printf 'kind=ship\n' > "$home/state/bundle-plain.meta"
   PATH="$fakebin:$PATH" FM_HOME="$home" "$ROOT/bin/fm-tasks-axi.sh" start bundle-plain >/dev/null \
     || fail "could not restart the bundle-preserved row through the home's transition"
+  rm -f "$home/state/bundle-plain.meta"
   "$TASKS_AXI_BIN" 'done' bundle-plain --file "$main_backlog" >/dev/null \
     || fail "could not close the restarted row with a plain done"
   : > "$home/net.log"
