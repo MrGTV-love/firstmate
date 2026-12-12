@@ -967,5 +967,208 @@ PY
   expect_code 1 "$(r9_merges "$c_car")" "F2 clean-base H2 with refreshed Row 3 readiness must auto-merge"
   pass "R9 held flock, auto-review collect, #709 carryover SIGKILL/restore, split-coverage H1, B0->B1, and F2 P12/existing/carried routes hold"
 }
-design_gates_races_cases=(test_R6_eval_custody_and_protected_evidence test_R9_auto_review_locks_and_races)
+# P1: before a push, a head no review has read is not asked for the frozen readiness
+# snapshot only the review lane can write after the push; every other gate still holds.
+p1_check() {  # [extra check args...] -> rc in P1_RC, output in P1_OUT
+  P1_RC=0
+  P1_OUT=$(FM_HOME="$P1_HOME" FM_STATE_OVERRIDE="$P1_HOME/state" FM_CONFIG_OVERRIDE="$P1_HOME/config" FM_PR_GH_BIN="$P1_GH" \
+    python3 "$GATE" check --json --record-dir "$P1_REC" --repo-dir "$P1_REPO" --base "$P1_BASE" --head "$P1_HEAD" \
+    --task-id t-p1 --state-dir "$P1_HOME/state" --meta-file "$P1_HOME/state/t-p1.meta" --scope strict \
+    --config-file "$P1_CFG" --require-seal "$@" 2>&1) || P1_RC=$?
+}
+
+p1_expect() {  # <ok|refused> <label> [extra check args...] [-- <reason fragment>]
+  local want=$1 label=$2 frag=""
+  shift 2
+  local args=()
+  while [ $# -gt 0 ]; do
+    if [ "$1" = "--" ]; then frag=$2; break; fi
+    args+=("$1"); shift
+  done
+  p1_check "${args[@]+"${args[@]}"}"
+  if [ "$want" = ok ]; then
+    [ "$P1_RC" -eq 0 ] || fail "P1 $label must pass (rc=$P1_RC): $P1_OUT"
+  else
+    [ "$P1_RC" -ne 0 ] || fail "P1 $label must refuse: $P1_OUT"
+    [ -z "$frag" ] || assert_contains "$P1_OUT" "$frag" "P1 $label must refuse for '$frag'"
+  fi
+}
+
+p1_discard() {  # <path>: move a fixture file or directory aside inside this case's own scratch
+  mv "$1" "$P1_TRASH/$(basename "$1").$RANDOM$RANDOM"
+}
+
+p1_invalid_snapshot() {  # write a snapshot for the checked head that names another head
+  printf '{"schema":"fm-readiness-snapshot.v1","head_sha":"%s","base_sha":"x","surface_tree_sha":"x"}\n' \
+    0000000000000000000000000000000000000000 > "$P1_RV/$P1_HEAD.json"
+}
+
+test_P1_prepush_skips_the_snapshot_only_for_an_unreviewed_head() {
+  local cdir claude_cfg claude_bin psha out sealed_ep other ledger keep pack
+  cdir="$TMP_ROOT/p1"
+  P1_HOME="$cdir/home"; P1_REC="$P1_HOME/data/t-p1"; P1_REPO="$cdir/repo"; P1_TRASH="$cdir/trash"
+  P1_RV="$P1_HOME/state/t-p1.readiness-verified"
+  claude_cfg="$cdir/claude-cfg"; claude_bin="$cdir/claude-bin"; keep="$cdir/keep"
+  mkdir -p "$P1_HOME/state" "$P1_HOME/config" "$P1_REC" "$claude_cfg" "$claude_bin" "$P1_REPO/bin" "$P1_TRASH" "$keep"
+  git init -q -b main "$P1_REPO"
+  printf 'seed\n' > "$P1_REPO/README"
+  r6_git "$P1_REPO" add README
+  r6_git "$P1_REPO" commit -q -m seed
+  P1_BASE=$(r6_git "$P1_REPO" rev-parse HEAD)
+  printf '%s\n' '{"rules":[{"when":"Isolated independent quality review of a specific pull request","use":[{"harness":"claude","model":"openai-codex/gpt-6.1-terra","effort":"high"}],"fallback":[]}]}' \
+    > "$P1_HOME/config/crew-dispatch.json"
+  cat > "$claude_bin/claude" <<'SH'
+#!/usr/bin/env bash
+set -eu
+prompt="" sid="" mdl="openai-codex/gpt-6.1-terra"
+while [ $# -gt 0 ]; do
+  case "$1" in -p) prompt=$2; shift 2 ;; --session-id) sid=$2; shift 2 ;; --model) mdl=$2; shift 2 ;; *) shift ;; esac
+done
+mkdir -p "${CLAUDE_CONFIG_DIR}/projects/fake"
+python3 - "${CLAUDE_CONFIG_DIR}/projects/fake/${sid}.jsonl" "$prompt" "$mdl" <<'PY'
+import json, sys
+out_p, prompt, model = sys.argv[1:4]
+with open(out_p, "w", encoding="utf-8") as fh:
+    fh.write(json.dumps({"type": "user", "message": {"role": "user", "content": prompt}}) + "\n")
+    fh.write(json.dumps({"type": "assistant", "message": {"role": "assistant", "model": model, "content": [{"type": "text", "text": "reviewed"}]}}) + "\n")
+PY
+h() { python3 -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$1"; }
+printf 'Model: %s\nRound: 1/2\nVerdict: PASS\nPlan-SHA256: %s\nDesign-SHA256: %s\n\nok\n' "$mdl" "$(h case-plan.json)" "$(h design.md)" > pre-code-check.md
+SH
+  chmod +x "$claude_bin/claude"
+  printf '# P1 design\nHarm: irreversible data loss if bypassed.\n' > "$P1_REC/design.md"
+  printf '# Contract\n- Scope: `bin/guard.py`.\n' > "$P1_REC/contract.md"
+  printf '%s\n' '{"schema":"fm-case-plan.v1","callers":["bin/guard.py"],"routes":["CLI"],"states":["absent"],"contract_criteria":[{"id":"C1","description":"rejects bad"}],"required_cases":[{"id":"R1","source":"C1","description":"test bad"}],"decision_points":[{"id":"D1","location":"bin/guard.py::check","branch":"rejects bad"}]}' \
+    > "$P1_REC/case-plan.json"
+  psha=$(r6_sha "$P1_REC/case-plan.json")
+  printf '%s  case-plan.json\n' "$psha" > "$P1_REC/case-plan.sha256"
+  out=$(CLAUDE_CONFIG_DIR="$claude_cfg" FM_HOME="$P1_HOME" FM_STATE_OVERRIDE="$P1_HOME/state" FM_CONFIG_OVERRIDE="$P1_HOME/config" PATH="$claude_bin:$PATH" \
+    python3 "$GATE" run-pre-code-check --record-dir "$P1_REC" --repo-dir "$P1_REPO" --base "$P1_BASE" --task-id t-p1 --author-models claude-opus-5-5 --json) \
+    || fail "P1 pre-code check failed: $out"
+  sealed_ep=$("$JQ_BIN" -r '.sealed_epoch' "$P1_HOME/state/t-p1.pre-code-seal.json")
+  printf 'def check(x):\n    return bool(x)\n' > "$P1_REPO/bin/guard.py"
+  r6_git "$P1_REPO" add bin/guard.py
+  GIT_AUTHOR_DATE="$((sealed_ep + 10)) +0000" GIT_COMMITTER_DATE="$((sealed_ep + 10)) +0000" r6_git "$P1_REPO" commit -q -m 'implement guard'
+  P1_HEAD=$(r6_git "$P1_REPO" rev-parse HEAD)
+  P1_CFG="$cdir/cfg.md"
+  printf '# cfg\n' > "$P1_CFG"
+  "$JQ_BIN" -n --arg b "$P1_BASE" --arg h "$P1_HEAD" --arg p "$psha" --arg c "$(r6_sha "$P1_CFG")" '{
+    schema:"fm-guard-readiness.v1", tier:"strict", base_sha:$b, head_sha:$h, plan_sha256:$p, config_sha256:$c,
+    harm_record:"design.md:2", author_models:["claude-opus-5-5"], late_plan:false, late_reason:"",
+    pre_code_probe:{command:"true", observed:"ok"},
+    criteria_trace:[{id:"C1", plan_row:"R1", test_command:"t", observed:"ok", result:"pass"}],
+    decision_point_faults:[{decision_id:"D1", location:"bin/guard.py::check", branch:"reject", fault_kind:"absent", test_command:"t", observed:"ok", result:"pass", control_command:"c", control_observed:"ok"}]}' \
+    > "$P1_REC/readiness.json"
+  printf 'kind=ship\nmode=direct-PR\nguard_design_scope=strict\npr=%s\n' "$AUTO_URL" > "$P1_HOME/state/t-p1.meta"
+  P1_GH="$cdir/gh"
+  printf '#!/usr/bin/env bash\nprintf %s %s\n' "'%s'" "'{\"headRefOid\":\"$P1_HEAD\",\"baseRefOid\":\"$P1_BASE\",\"state\":\"OPEN\"}'" > "$P1_GH"
+  chmod +x "$P1_GH"
+  ledger="$P1_HOME/state/review-records.jsonl"
+
+  # No readiness-verified directory: both pass, as today.
+  p1_expect ok "no snapshot directory, without the flag"
+  p1_expect ok "no snapshot directory, with --pre-push" --pre-push
+
+  # The lane froze an earlier head, so the directory exists; this head has no review.
+  mkdir -p "$P1_RV"
+  p1_expect refused "unreviewed head without the flag" -- "missing frozen readiness snapshot"
+  p1_expect ok "unreviewed head with --pre-push" --pre-push
+  p1_invalid_snapshot
+  p1_expect refused "invalid snapshot of an unreviewed head without the flag" -- "does not match current target"
+  p1_expect ok "invalid snapshot of an unreviewed head with --pre-push (not verified)" --pre-push
+  p1_discard "$P1_RV/$P1_HEAD.json"
+
+  # Every other gate still holds with --pre-push.
+  cp "$P1_REC/case-plan.sha256" "$keep/"
+  printf '%064d  case-plan.json\n' 0 > "$P1_REC/case-plan.sha256"
+  p1_expect refused "a wrong case-plan.sha256 with --pre-push" --pre-push
+  cp "$keep/case-plan.sha256" "$P1_REC/"
+  cp "$P1_REC/pre-code-check.md" "$keep/"
+  chmod u+w "$P1_REC/pre-code-check.md"
+  python3 - "$P1_REC/pre-code-check.md" <<'PY'
+import re, sys
+p = sys.argv[1]
+s = open(p).read()
+open(p, "w").write(re.sub(r"(?m)^Plan-SHA256: .*$", "Plan-SHA256: " + "0" * 64, s))
+PY
+  p1_expect refused "a pre-code review for another plan with --pre-push" --pre-push
+  cp "$keep/pre-code-check.md" "$P1_REC/"
+  mv "$P1_HOME/state/t-p1.pre-code-seal.json" "$keep/"
+  p1_expect refused "a missing pre-code seal with --pre-push" --pre-push
+  mv "$keep/t-p1.pre-code-seal.json" "$P1_HOME/state/"
+  cp "$P1_REC/readiness.json" "$keep/"
+  "$JQ_BIN" '.criteria_trace = []' "$keep/readiness.json" > "$P1_REC/readiness.json"
+  p1_expect refused "a criteria trace missing its case with --pre-push" --pre-push
+  "$JQ_BIN" '.decision_point_faults = []' "$keep/readiness.json" > "$P1_REC/readiness.json"
+  p1_expect refused "faults missing a decision point with --pre-push" --pre-push
+  cp "$keep/readiness.json" "$P1_REC/"
+  p1_expect ok "the restored record with --pre-push" --pre-push
+
+  # A PASS carried from an earlier head with the same merged tree: no row for this head.
+  other=$(r6_git "$P1_REPO" commit-tree "$P1_HEAD^{tree}" -p "$P1_BASE" -m 'earlier head, same tree')
+  printf '{"schema":"fm-review-record.v1","kind":"review","pr":"%s","head":"%s","verdict":"PASS"}\n' "$AUTO_URL" "$other" > "$ledger"
+  p1_expect ok "a carried PASS with --pre-push" --pre-push
+  p1_expect refused "a carried PASS without the flag" -- "missing frozen readiness snapshot"
+
+  # A head with its own review row (any verdict) is verified as today.
+  printf '{"schema":"fm-review-record.v1","kind":"review","pr":"%s","head":"%s","verdict":"FAIL"}\n' "$AUTO_URL" "$P1_HEAD" >> "$ledger"
+  p1_expect refused "a reviewed head without a snapshot, with --pre-push" --pre-push -- "missing frozen readiness snapshot"
+  p1_invalid_snapshot
+  p1_expect refused "a reviewed head with an invalid snapshot, with --pre-push" --pre-push -- "does not match current target"
+  p1_discard "$P1_RV/$P1_HEAD.json"
+  pack="$P1_RV/$P1_HEAD.pack"
+  mkdir -p "$pack"
+  cp -p "$P1_REC/case-plan.json" "$P1_REC/case-plan.sha256" "$P1_REC/design.md" "$P1_REC/pre-code-check.md" "$P1_REC/readiness.json" "$pack/"
+  out=$(FM_HOME="$P1_HOME" FM_STATE_OVERRIDE="$P1_HOME/state" FM_CONFIG_OVERRIDE="$P1_HOME/config" FM_PR_GH_BIN="$P1_GH" \
+    python3 "$GATE" check --json --record-dir "$pack" --live-data-dir "$P1_REC" --repo-dir "$P1_REPO" --base "$P1_BASE" --head "$P1_HEAD" \
+    --task-id t-p1 --state-dir "$P1_HOME/state" --meta-file "$P1_HOME/state/t-p1.meta" --scope strict --config-file "$P1_CFG" --require-seal \
+    --freeze-snapshot "$P1_RV/$P1_HEAD.json" --pr-url "$AUTO_URL" --base-tip "$P1_BASE" --snapshot-nonce 0123456789abcdef0123456789abcdef 2>&1) \
+    || fail "P1 freezing a snapshot for the reviewed head must succeed: $out"
+  p1_expect ok "a reviewed head with a valid snapshot, with --pre-push" --pre-push
+  p1_expect ok "a reviewed head with a valid snapshot, without the flag"
+  p1_discard "$P1_RV"
+
+  # An unreadable ledger refuses wherever it refused before.
+  mkdir -p "$P1_RV"
+  chmod 000 "$ledger"
+  p1_expect refused "an unreadable ledger with the directory, without the flag" -- "review-records.jsonl unreadable"
+  p1_expect refused "an unreadable ledger with the directory, with --pre-push" --pre-push -- "review-records.jsonl unreadable"
+  p1_discard "$P1_RV"
+  p1_expect refused "an unreadable ledger with active rows, without the flag" -- "review-records.jsonl unreadable"
+  p1_expect refused "an unreadable ledger with active rows, with --pre-push" --pre-push -- "review-records.jsonl unreadable"
+  # No directory and no active rows: a change that touches no guard path, with no scope declared.
+  local plain_repo="$cdir/plain-repo" plain_rec="$cdir/plain-rec" plain_base plain_head flag
+  mkdir -p "$plain_rec"
+  git init -q -b main "$plain_repo"
+  printf 'seed\n' > "$plain_repo/README"
+  r6_git "$plain_repo" add README
+  r6_git "$plain_repo" commit -q -m seed
+  plain_base=$(r6_git "$plain_repo" rev-parse HEAD)
+  printf 'more\n' >> "$plain_repo/README"
+  r6_git "$plain_repo" commit -q -am docs
+  plain_head=$(r6_git "$plain_repo" rev-parse HEAD)
+  printf 'kind=ship\nmode=direct-PR\npr=%s\n' "$AUTO_URL" > "$P1_HOME/state/t-p1.meta"
+  for flag in "" --pre-push; do
+    out=$(FM_HOME="$P1_HOME" FM_STATE_OVERRIDE="$P1_HOME/state" python3 "$GATE" check --auto --json ${flag:+"$flag"} --record-dir "$plain_rec" --repo-dir "$plain_repo" \
+      --base "$plain_base" --head "$plain_head" --task-id t-p1 --state-dir "$P1_HOME/state" --meta-file "$P1_HOME/state/t-p1.meta" 2>&1) \
+      || fail "P1 no directory and no active rows must pass, flag '${flag:-none}': $out"
+    "$JQ_BIN" -e '(.active_rows | length) == 0' <<<"$out" >/dev/null || fail "P1 the plain change must have no active rows: $out"
+  done
+  chmod 600 "$ledger"
+
+  # Only the pre-push script passes the flag; the review and merge callers build their commands without it.
+  grep -q 'check_args=(check --auto --json --pre-push ' "$ROOT/bin/fm-prepush-check.sh" || fail "fm-prepush-check.sh must pass --pre-push"
+  python3 - "$ROOT/bin/fm-review-record.py" "$ROOT/bin/fm-pr-auto-review.py" <<'PY' || fail "a review or merge caller passes --pre-push"
+import ast, sys
+for path in sys.argv[1:]:
+    for node in ast.walk(ast.parse(open(path).read())):
+        if isinstance(node, ast.List):
+            vals = [e.value for e in node.elts if isinstance(e, ast.Constant) and isinstance(e.value, str)]
+            if "check" in vals and "--pre-push" in vals:
+                sys.exit(f"{path} builds a check command with --pre-push")
+PY
+  pass "P1 --pre-push skips only the snapshot of an unreviewed head; reviewed and carried heads, other gates and ledger errors hold"
+}
+
+design_gates_races_cases=(test_R6_eval_custody_and_protected_evidence test_R9_auto_review_locks_and_races test_P1_prepush_skips_the_snapshot_only_for_an_unreviewed_head)
 fm_test_run_cases "${design_gates_races_cases[@]}" -- "$@"

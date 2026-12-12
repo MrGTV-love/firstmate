@@ -5,7 +5,7 @@ Usage:
   fm-guard-readiness.py check --record-dir DIR --repo-dir REPO --base SHA --head SHA
       [--scope SCOPE] [--eval-scope SCOPE] [--hook-scope SCOPE] [--require-scope]
       [--config-file PATH] [--derived-author-families CSV] [--meta-file PATH]
-      [--seal-file PATH] [--state-dir DIR] [--task-id ID] [--require-seal]
+      [--seal-file PATH] [--state-dir DIR] [--task-id ID] [--require-seal] [--pre-push]
       [--trusted-eval-receipt PATH] [--expect-eval-run ID] [--eval-custody-dir DIR]
       [--eval-checker-sha256 HEX] [--freeze-snapshot PATH] [--pr-url URL]
       [--base-tip SHA] [--snapshot-nonce NONCE] [--live-data-dir DIR]
@@ -2816,6 +2816,13 @@ def verify_readiness_snapshot(
     all_rows, lerr = _load_ledger_rows_for_pr(state_dir, pr_meta) if pr_is_gh else ([], None)
     if lerr:
         return [lerr]
+    if getattr(args, "pre_push", False) and not any(
+        r.get("kind") == "review" and r.get("head") == head for r in all_rows
+    ):
+        # Before a push, a head no review has read has no snapshot to verify: the review lane
+        # freezes and verifies one before it requests any read, and the snapshot is checked
+        # against the live PR head, which only a pushed head can match.
+        return []
     read_head = head
     if any(r.get("kind") == "review" and r.get("head") == head and not r.get("repair_lane") for r in all_rows):
         read_head = head
@@ -3054,7 +3061,7 @@ def run_check(args):
     if not in_scope:
         if not getattr(args, "freeze_snapshot", ""):
             snap_reasons = verify_readiness_snapshot(
-                ctx, repo_dir, record_dir, base, merge_base, head, active_rows, meta_vals
+                ctx, repo_dir, record_dir, base, merge_base, head, active_rows, meta_vals, args=args
             )
             if snap_reasons:
                 return build_result(False, True, snap_reasons, watch_keys=ok_watch)
@@ -3834,6 +3841,8 @@ def main(argv=None):
     chk.add_argument("--state-dir", default="")
     chk.add_argument("--task-id", default="")
     chk.add_argument("--require-seal", action="store_true")
+    chk.add_argument("--pre-push", action="store_true",
+                     help="before a push: skip frozen-snapshot verification for a head with no review row")
     chk.add_argument("--trusted-eval-receipt", default="")
     chk.add_argument("--expect-eval-run", default="")
     chk.add_argument("--eval-custody-dir", default="")
