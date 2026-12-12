@@ -264,6 +264,7 @@ snapshot_prefetch_stage_metas() {
       return 1
     fi
     rm -f -- "$captured_meta.copy-error"
+    # shellcheck disable=SC2034  # Read by caller bin/fm-fleet-snapshot.sh
     SNAPSHOT_TASK_METAS[SNAPSHOT_TASK_META_COUNT]=$captured_meta
     SNAPSHOT_TASK_META_COUNT=$((SNAPSHOT_TASK_META_COUNT + 1))
   done
