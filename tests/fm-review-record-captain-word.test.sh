@@ -76,7 +76,7 @@ case "$1:$2" in
     state_val="OPEN"
     [ -z "${FM_TEST_GH_MERGED_FILE:-}" ] || [ ! -e "$FM_TEST_GH_MERGED_FILE" ] || state_val="MERGED"
     cat <<JSON
-{"state":"$state_val","isDraft":false,"mergeable":"MERGEABLE","mergeStateStatus":"CLEAN","headRefOid":"$FM_TEST_GH_HEAD_VAL","baseRefName":"main","baseRefOid":"$FM_TEST_GH_BASE_VAL","statusCheckRollup":[{"__typename":"CheckRun","name":"ci","status":"COMPLETED","conclusion":"SUCCESS"}]}
+{"state":"$state_val","isDraft":false,"mergeable":"MERGEABLE","mergeStateStatus":"CLEAN","isCrossRepository":false,"headRepositoryOwner":{"login":"example"},"headRepository":{"name":"repo"},"headRefName":"fm/fixture","headRefOid":"$FM_TEST_GH_HEAD_VAL","baseRefName":"main","baseRefOid":"$FM_TEST_GH_BASE_VAL","statusCheckRollup":[{"__typename":"CheckRun","name":"ci","status":"COMPLETED","conclusion":"SUCCESS"}]}
 JSON
     exit 0 ;;
   pr:merge)
@@ -90,6 +90,18 @@ JSON
       else
         printf 'state=OPEN\nmerged=false\nqueued=false\nbase=main\n'
       fi
+      exit 0
+    fi
+    if printf '%s' "$*" | grep -q 'pullRequests(states:'; then
+      if [ -n "${FM_TEST_GH_PULL_REQUESTS_HANDLER:-}" ] && [ -x "${FM_TEST_GH_PULL_REQUESTS_HANDLER}" ]; then
+        "$FM_TEST_GH_PULL_REQUESTS_HANDLER" "$@"
+        exit $?
+      fi
+      if [ -n "${FM_TEST_GH_PULL_REQUESTS_JSON:-}" ] && [ -f "${FM_TEST_GH_PULL_REQUESTS_JSON}" ]; then
+        cat "$FM_TEST_GH_PULL_REQUESTS_JSON"
+        exit $?
+      fi
+      printf '{"data":{"repository":{"pullRequests":{"totalCount":0,"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[]}}}}\n'
       exit 0
     fi
     if printf '%s' "$*" | grep -q 'graphql'; then

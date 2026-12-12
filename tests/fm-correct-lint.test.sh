@@ -340,10 +340,157 @@ YAML
   pass "heavy PR matrix workflow check rejects unapproved/expired pull_request triggers and accepts retired or validly excepted ci.yml"
 }
 
+test_direct_gh_pr_merge_shell_bypasses_refused() {
+  local repo out rc snippet target
+  repo=$(make_repo direct-merge-shell)
+  mkdir -p "$repo/bin/backends"
+
+  for target in "$repo/bin/helper.sh" "$repo/bin/backends/helper.sh"; do
+    for snippet in \
+      'gh pr merge 123 --squash' \
+      'gh -R owner/repo pr merge 1' \
+      'command gh-axi pr merge 1' \
+      'env FOO=1 gh pr merge 1'; do
+      cat >"$target" <<SH
+#!/usr/bin/env bash
+$snippet
+SH
+      rc=0
+      out=$(python3 "$LINT" --root "$repo" --base main 2>&1) || rc=$?
+      [ "$rc" -eq 1 ] || fail "expected exit 1 on shell '$snippet' in $target, got $rc: $out"
+      case "$out" in
+        *'bin/fm-pr-merge.sh'*) ;;
+        *) fail "expected error naming bin/fm-pr-merge.sh for '$snippet' in $target, got: $out" ;;
+      esac
+    done
+    rm -f "$target"
+  done
+
+  # Green cases: comments mentioning gh pr merge pass, and bin/fm-pr-merge.sh itself may invoke gh pr merge.
+  cat >"$repo/bin/helper.sh" <<'SH'
+#!/usr/bin/env bash
+out="$(gh pr merge 123 --squash)"
+echo "$out"
+SH
+  rc=0
+  python3 "$LINT" --root "$repo" --base main >/dev/null 2>&1 || rc=$?
+  [ "$rc" -eq 1 ] || fail "expected exit 1 on double-quoted command substitution \"\$(gh pr merge ...)\""
+
+  cat >"$repo/bin/helper.sh" <<'SH'
+#!/usr/bin/env bash
+# gh pr merge 123 --squash
+# command gh-axi pr merge 1
+cat <<'EOF'
+Never run:
+gh pr merge 123
+EOF
+gh --help pr merge
+echo ok
+SH
+  cat >"$repo/bin/fm-pr-merge.sh" <<'SH'
+#!/usr/bin/env bash
+gh pr merge 123 --squash
+SH
+  python3 "$LINT" --root "$repo" --base main >/dev/null \
+    || fail "expected exit 0 for shell comments, heredoc prose, --help, and bin/fm-pr-merge.sh"
+  pass "direct gh pr merge lint rejects shell bypasses (including flag-interposed and wrappers) while allowing comments and bin/fm-pr-merge.sh"
+}
+
+test_direct_gh_pr_merge_python_bypasses_refused() {
+  local repo out rc
+  repo=$(make_repo direct-merge-py)
+  mkdir -p "$repo/ci"
+
+  cat >"$repo/ci/helper.py" <<'PY'
+#!/usr/bin/env python3
+import subprocess
+subprocess.run(["gh", "pr", "merge", "1"], check=True)
+PY
+  rc=0
+  out=$(python3 "$LINT" --root "$repo" --base main 2>&1) || rc=$?
+  [ "$rc" -eq 1 ] || fail "expected exit 1 on Python subprocess [\"gh\", \"pr\", \"merge\", \"1\"], got $rc: $out"
+  case "$out" in
+    *'bin/fm-pr-merge.sh'*) ;;
+    *) fail "expected error naming bin/fm-pr-merge.sh for Python gh list form, got: $out" ;;
+  esac
+
+  cat >"$repo/ci/helper.py" <<'PY'
+#!/usr/bin/env python3
+import subprocess
+subprocess.run(["gh-axi", "--repo", "x/y", "pr", "merge", "1"], check=True)
+PY
+  rc=0
+  out=$(python3 "$LINT" --root "$repo" --base main 2>&1) || rc=$?
+  [ "$rc" -eq 1 ] || fail "expected exit 1 on Python subprocess [\"gh-axi\", \"--repo\", \"x/y\", \"pr\", \"merge\"], got $rc: $out"
+  case "$out" in
+    *'bin/fm-pr-merge.sh'*) ;;
+    *) fail "expected error naming bin/fm-pr-merge.sh for Python gh-axi --repo list form, got: $out" ;;
+  esac
+
+  rm -f "$repo/ci/helper.py"
+  cat >"$repo/bin/helper.py" <<'PY'
+#!/usr/bin/env python3
+import subprocess
+subprocess.run("gh pr merge 1 --squash", shell=True, check=True)
+PY
+  rc=0
+  out=$(python3 "$LINT" --root "$repo" --base main 2>&1) || rc=$?
+  [ "$rc" -eq 1 ] || fail "expected exit 1 on Python subprocess string 'gh pr merge 1 --squash', got $rc: $out"
+  case "$out" in
+    *'bin/fm-pr-merge.sh'*) ;;
+    *) fail "expected error naming bin/fm-pr-merge.sh for Python string form, got: $out" ;;
+  esac
+
+  cat >"$repo/bin/helper.py" <<'PY'
+#!/usr/bin/env python3
+import os, subprocess
+def bad():
+    cmd: list[str] = ["gh", "pr", "merge", "1"]
+    subprocess.run(cmd)
+def unrelated():
+    cmd = ["echo", "ok"]
+PY
+  rc=0
+  python3 "$LINT" --root "$repo" --base main >/dev/null 2>&1 || rc=$?
+  [ "$rc" -eq 1 ] || fail "expected exit 1 on scoped AnnAssign cmd bypass even when later function rebinds cmd"
+
+  cat >"$repo/bin/helper.py" <<'PY'
+#!/usr/bin/env python3
+import os
+os.execvp("gh", ["gh", "pr", "merge", "1"])
+PY
+  rc=0
+  python3 "$LINT" --root "$repo" --base main >/dev/null 2>&1 || rc=$?
+  [ "$rc" -eq 1 ] || fail "expected exit 1 on os.execvp gh pr merge"
+
+  # Green case: Python comments and non-executing sibling functions mentioning gh pr merge pass.
+  cat >"$repo/bin/helper.py" <<'PY'
+#!/usr/bin/env python3
+import subprocess
+# subprocess.run(["gh", "pr", "merge", "1"])
+def run_safe():
+    cmd = ["echo", "ok"]
+    subprocess.run(cmd)
+def build_doc_tokens():
+    cmd = ["gh", "pr", "merge", "1"]
+    return len(cmd)
+PY
+  cat >"$repo/ci/helper.py" <<'PY'
+#!/usr/bin/env python3
+# gh-axi pr merge 123 --squash
+print("ok")
+PY
+  python3 "$LINT" --root "$repo" --base main >/dev/null \
+    || fail "expected exit 0 when gh pr merge appears only in Python comments"
+  pass "direct gh pr merge lint rejects Python subprocess list and shell-string bypasses while allowing comments"
+}
+
 fm_test_run_cases \
   test_bash32_empty_array_ratchet \
   test_strict_int_json_ratchet \
   test_protected_classes_drift \
   test_review_runner_no_shell_tools \
   test_heavy_pr_matrix_workflow_guard \
+  test_direct_gh_pr_merge_shell_bypasses_refused \
+  test_direct_gh_pr_merge_python_bypasses_refused \
   -- "$@"
