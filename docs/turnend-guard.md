@@ -618,6 +618,7 @@ Each forced continuation records one `deny` event under guard `captain-ask-check
 A per-session marker, `state/.captain-ask-continuation-<session>`, is consumed only by the turn end of the continuation it forced.
 The reason carries a fresh nonce that the marker holds, and the marker is consumed only when the newest turn-starting entry of the session transcript is the harness's Stop hook feedback carrying that nonce.
 A marker found on any other turn end belongs to an interrupted continuation, so it is removed and that turn is checked normally, whether a captain message or a hook-driven wake started it.
+Only a marker and a transcript that both read cleanly and show another turn start make the marker stale; an unreadable or malformed marker, or a failed transcript read, cannot tell, so the check declines rather than force another continuation.
 A payload without a readable transcript cannot bound a continuation, so the check stands down for it.
 Scope is the supervisor-scope primary of `fm_supervisor_hook_active`: task workers (`FM_TASK_ID`), non-supervisor sessions, and child worktrees are not checked.
 A missing `jq` or `python3`, unreadable text, and an unwritable marker mean the check declines to force a continuation; the guard's own supervision, lock, and park decisions then run unchanged.
@@ -626,7 +627,7 @@ The check also runs under a measured time limit (`ASK_CHECK_TIMEOUT_SECS` in `bi
 | Harness | Text source and placement | Rendering |
 | --- | --- | --- |
 | claude | The Stop payload's `last_assistant_message`, keyed by `session_id`, with the marker bound through `transcript_path`, in `bin/fm-turnend-guard.sh --claude` after primary scope and before every supervision verdict. | Exit 2 with the reason on stderr; the supervision block budget is not charged. |
-| agy | The newest `PLANNER_RESPONSE` in the payload's `transcriptPath`, keyed by `conversationId`, in `bin/fm-turnend-guard-agy.sh` before any lock, away-mode, or park decision. | `{"decision":"continue","reason":...}`. |
+| agy | The newest `PLANNER_RESPONSE` in the payload's `transcriptPath`, keyed by `conversationId`, in `bin/fm-turnend-guard-agy.sh` before any lock, away-mode, or park decision, and only below the loop ceiling: the ceiling bounds the check's own continuation too, so at or past it the ceiling decisions own the turn and its notice is never displaced. | `{"decision":"continue","reason":...}`. |
 
 Both transcript shapes are observed formats, verified live: Claude Code 2.1.346 records a blocking Stop hook's stderr as a `user` entry starting `Stop hook feedback:`, and agy 1.5.29 records the reply as a `PLANNER_RESPONSE` before its Stop hook runs and a continue reason as a `SYSTEM_MESSAGE` containing `Stop hook blocked termination:`.
 A changed transcript shape reads either as no reply, so the check stands down, or as a stale marker, so the turn is checked once more.

@@ -20,8 +20,10 @@
 # turn-starting transcript entry is the harness's Stop hook feedback carrying
 # the nonce. Any other turn end - a captain message, or a hook-driven wake after
 # an interrupted continuation - finds the marker stale, removes it, and is
-# checked normally. A payload without a readable transcript cannot bound a
-# continuation, so the check stands down for it.
+# checked normally. Only a readable marker and a transcript read that shows
+# another turn start make it stale: a failed or malformed read cannot tell, so
+# the check declines rather than force another continuation. A payload without a
+# readable transcript cannot bound a continuation, so the check stands down for it.
 # Exit status is always 0. Any missing tool, unreadable input or unwritable
 # marker prints nothing: the check declines to force a continuation, and the
 # calling guard's own decisions run unchanged. A check stopped by its time limit
@@ -66,20 +68,22 @@ else
   TRANSCRIPT=$(printf '%s' "$PAYLOAD" | jq -r '.transcriptPath // empty | strings' 2>/dev/null || true)
 fi
 case "$SESSION" in ''|*[!A-Za-z0-9_-]*) exit 0 ;; esac
-[ -n "$TRANSCRIPT" ] && [ -f "$TRANSCRIPT" ] || exit 0
+[ -n "$TRANSCRIPT" ] && [ -f "$TRANSCRIPT" ] && [ -r "$TRANSCRIPT" ] || exit 0
 [ -d "$STATE" ] || exit 0
 MARKER="$STATE/.captain-ask-continuation-$SESSION"
 
 if [ -e "$MARKER" ]; then
-  MARKED=$(cat "$MARKER" 2>/dev/null || true)
+  MARKED=$(cat "$MARKER" 2>/dev/null) || MARKED=
   rm -f "$MARKER" 2>/dev/null || exit 0
-  case "$MARKED" in ''|*[!0-9a-f]*) ;; *)
-    # "yes" is the forced continuation's own turn end; "unknown" means a damaged
-    # transcript entry hides the turn boundary, so the check cannot tell and
-    # declines rather than force another continuation.
-    [ -n "$(python3 -I "$CHECK" --continuation "$HARNESS" "$TRANSCRIPT" "$MARKED" 2>/dev/null)" ] && exit 0 ;;
-  esac
-  # Otherwise the marker is stale, so this turn is checked normally below.
+  # An unreadable or malformed marker cannot bind this turn end to a known other
+  # turn, so the check declines.
+  case "$MARKED" in ''|*[!0-9a-f]*) exit 0 ;; esac
+  # Only "no" - the newest turn start is known to be another turn - makes the
+  # marker stale. "yes" is the forced continuation's own turn end; "unknown" (a
+  # damaged entry hides the boundary) and no answer (the read failed) cannot
+  # tell; each declines rather than force another continuation.
+  [ "$(python3 -I "$CHECK" --continuation "$HARNESS" "$TRANSCRIPT" "$MARKED" 2>/dev/null)" = no ] || exit 0
+  # The marker is stale, so this turn is checked normally below.
 fi
 
 NONCE=$(od -An -N8 -tx1 /dev/urandom 2>/dev/null | tr -d ' \n')

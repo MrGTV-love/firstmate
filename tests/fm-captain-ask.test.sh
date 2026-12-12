@@ -347,6 +347,75 @@ test_agy_stop_reads_the_transcript_reply_and_continues_once() {
   pass "fm-turnend-guard-agy: the transcript reply's ask continues once, bound to the continuation it forced"
 }
 
+claude_stop_payload_only() {  # <home> <session> <transcript> <final text>; leaves the transcript as it is
+  jq -cn --arg s "$2" --arg p "$3" --arg t "$4" \
+      '{stop_hook_active:false, session_id:$s, transcript_path:$p, last_assistant_message:$t}' \
+    | env CLAUDECODE=1 FM_HOME="$1" FM_CLAUDE_AUTOARM_SYNC_WAIT_MS=100 \
+        FM_GUARD_EVENT_LOG="$1/events.jsonl" bash "$1/bin/fm-turnend-guard.sh" --claude 2>"$ERR_FILE" >/dev/null
+}
+
+expect_declined() {  # <rc> <marker> <label>
+  expect_code 0 "$1" "$3 must decline"
+  case "$(cat "$ERR_FILE")" in *"CAPTAIN ASK CHECK"*) fail "$3 forced another continuation" ;; esac
+  [ ! -e "$2" ] || fail "$3 must leave no marker behind"
+}
+
+test_a_binding_read_failure_declines_and_never_forces_another_continuation() {
+  local dir tr marker out
+  dir=$(install_home "$TMP_ROOT/binding")
+  ERR_FILE="$dir/stderr"
+  tr="$dir/t.jsonl"
+  marker="$dir/state/.captain-ask-continuation-sess-b"
+  transcript_append "$tr" user "status?"
+  transcript_append "$tr" assistant "$(reply_with_closing "$RED_SAY_MENU")"
+  # Control: a readable marker whose transcript shows another turn start is stale, and the turn is checked.
+  assert_equals "no" "$(python3 -I "$CHECK" --continuation claude "$tr" abc123)" "a known other turn start must answer no"
+  printf 'abc123\n' > "$marker"
+  claude_stop_payload_only "$dir" sess-b "$tr" "$(reply_with_closing "$RED_SAY_MENU")"
+  expect_code 2 "$?" "a known stale marker must leave the turn checked"
+  assert_contains "$(cat "$ERR_FILE")" "CAPTAIN ASK CHECK [" "a known stale marker must leave the turn checked"
+  # A malformed or empty marker is a failed binding read, never a known other turn.
+  printf 'not-a-nonce\n' > "$marker"
+  claude_stop_payload_only "$dir" sess-b "$tr" "$(reply_with_closing "$RED_SAY_MENU")"
+  expect_declined "$?" "$marker" "a malformed marker"
+  : > "$marker"
+  claude_stop_payload_only "$dir" sess-b "$tr" "$(reply_with_closing "$RED_SAY_MENU")"
+  expect_declined "$?" "$marker" "an empty marker"
+  # agy: the same malformed marker declines.
+  agy_append "$dir/agy.jsonl" PLANNER_RESPONSE "$(reply_with_closing "$RED_SAY_MENU")"
+  printf 'not-a-nonce\n' > "$dir/state/.captain-ask-continuation-conv-b"
+  out=$(agy_stop "$dir" conv-b "$dir/agy.jsonl" 1)
+  [ -z "$(agy_reason "$out")" ] || fail "agy: a malformed marker forced another continuation"
+  [ ! -e "$dir/state/.captain-ask-continuation-conv-b" ] || fail "agy: a malformed marker must not be left behind"
+  if [ "$(id -u)" = 0 ]; then
+    pass "captain ask check: a failed binding read declines (unreadable-file cases skipped as root)"
+    return 0
+  fi
+  # An unreadable marker declines on either harness.
+  printf 'abc123\n' > "$marker"
+  chmod 000 "$marker"
+  claude_stop_payload_only "$dir" sess-b "$tr" "$(reply_with_closing "$RED_SAY_MENU")"
+  expect_declined "$?" "$marker" "an unreadable marker"
+  printf 'abc123\n' > "$dir/state/.captain-ask-continuation-conv-b"
+  chmod 000 "$dir/state/.captain-ask-continuation-conv-b"
+  out=$(agy_stop "$dir" conv-b "$dir/agy.jsonl" 1)
+  [ -z "$(agy_reason "$out")" ] || fail "agy: an unreadable marker forced another continuation"
+  # An unreadable transcript: Claude's reply comes from the payload, so only the
+  # failed continuation read stands between it and a second continuation.
+  printf 'abc123\n' > "$marker"
+  chmod 000 "$tr"
+  [ -z "$(python3 -I "$CHECK" --continuation claude "$tr" abc123)" ] || fail "an unreadable transcript must give no answer"
+  claude_stop_payload_only "$dir" sess-b "$tr" "$(reply_with_closing "$RED_SAY_MENU")"
+  expect_code 0 "$?" "an unreadable transcript at the continuation's turn end must decline"
+  case "$(cat "$ERR_FILE")" in *"CAPTAIN ASK CHECK"*) fail "an unreadable transcript forced another continuation" ;; esac
+  assert_equals "abc123" "$(cat "$marker" 2>/dev/null)" "the check stands down without rewriting the marker; the next readable turn end settles it"
+  rm -f "$marker"
+  claude_stop_payload_only "$dir" sess-c "$tr" "$(reply_with_closing "$RED_SAY_MENU")"
+  expect_declined "$?" "$dir/state/.captain-ask-continuation-sess-c" "an unreadable transcript with no marker"
+  chmod 644 "$tr"
+  pass "captain ask check: a failed or malformed binding read declines on either harness, and a known stale marker is still checked"
+}
+
 test_check_composes_with_supervision_and_never_charges_its_budget() {
   local dir tr
   dir=$(install_home "$TMP_ROOT/compose")
@@ -423,4 +492,5 @@ fm_test_run_cases \
   test_stalled_check_is_stopped_and_the_guards_still_decide \
   test_failing_jq_or_python3_declines_and_the_guard_still_decides \
   test_damaged_transcript_entries_never_imply_a_turn_boundary \
+  test_a_binding_read_failure_declines_and_never_forces_another_continuation \
   -- "$@"

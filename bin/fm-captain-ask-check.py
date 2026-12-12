@@ -21,7 +21,8 @@ neither authority nor plausibility is ever judged lexically here.
 --continuation prints "yes" when the newest turn-starting entry of the
 transcript is the Stop hook feedback carrying that nonce, which is true only at
 the turn end of the continuation the stamped reason forced, "unknown" when a
-damaged entry hides that boundary, and nothing otherwise.
+damaged entry hides that boundary, "no" when the newest turn start is known to
+be another turn, and nothing when the transcript cannot be read.
 Exit status is always 0, so a turn-end adapter can never block on a failure of
 this script; an unreadable input is treated as no ask.
 docs/turnend-guard.md "Captain ask check" owns the contract.
@@ -265,9 +266,7 @@ def main(argv):
         if args[:1] == ["--continuation"] and len(args) == 4:
             harness, transcript, marked = args[1:]
             if harness in FEEDBACK_PREFIX and NONCE_RE.fullmatch(marked):
-                verdict = is_continuation(harness, transcript, marked)
-                if verdict != "no":
-                    print(verdict)
+                print(is_continuation(harness, transcript, marked))
             return 0
         if args[:1] == ["--text"]:
             text = sys.stdin.read()

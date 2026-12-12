@@ -89,16 +89,18 @@ if [ -n "$TERM_REASON" ] && [ "$TERM_REASON" != "NO_TOOL_CALL" ]; then
   allow_stop
 fi
 
+EXEC_NUM=$(printf '%s' "$PAYLOAD" | jq -r 'if (.executionNum | type) == "number" then (.executionNum | floor | tostring) else "" end' 2>/dev/null || true)
+
 # Captain ask check before any lock, away-mode or park decision, so a session
 # that cannot supervise still corrects its own ask; bin/fm-captain-ask-hook.sh
 # owns the check and its one-continuation bound (docs/turnend-guard.md
-# "Captain ask check").
-if [ -x "$SCRIPT_DIR/fm-captain-ask-hook.sh" ]; then
+# "Captain ask check"). The loop ceiling bounds every hook-driven turn, the
+# check's own continuation included, so at or past it the ceiling decisions
+# below own the turn and the ceiling notice is never displaced.
+if [ -x "$SCRIPT_DIR/fm-captain-ask-hook.sh" ] && { [ -z "$EXEC_NUM" ] || [ "$EXEC_NUM" -lt "$LOOP_CEILING" ]; }; then
   ASK_REASON=$(printf '%s' "$PAYLOAD" | "$SCRIPT_DIR/fm-captain-ask-hook.sh" --agy)
   [ -z "$ASK_REASON" ] || continue_turn "$ASK_REASON"
 fi
-
-EXEC_NUM=$(printf '%s' "$PAYLOAD" | jq -r 'if (.executionNum | type) == "number" then (.executionNum | floor | tostring) else "" end' 2>/dev/null || true)
 
 if ! fm_session_lock_owned_by_self "$STATE"; then
   LOCK_PID=$(cat "$STATE/.lock" 2>/dev/null || true)
