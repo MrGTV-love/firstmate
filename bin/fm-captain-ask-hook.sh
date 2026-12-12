@@ -46,7 +46,7 @@ if [ "$BOUNDED" != --bounded ]; then
   # shellcheck source=bin/fm-timeout-lib.sh
   . "$SCRIPT_DIR/fm-timeout-lib.sh" 2>/dev/null || exit 0
   # 1,800 whole-hook runs at 180 at once, over the largest real transcripts.
-  # measured: value=30 date=2026-12-12 host=Mac-Studio margin=4 samples=5400 max=5.93 stopped=0 runaway=stalled-read-holding-up-the-guard
+  # measured: value=30 date=2026-12-12 host=Mac-Studio margin=4 samples=5400 max=6.23 stopped=0 runaway=stalled-read-holding-up-the-guard
   ASK_CHECK_TIMEOUT_SECS=30
   # The payload travels on descriptor 3: the runner's timeout(1) mechanism
   # starts its command in the background, where a shell replaces stdin.
