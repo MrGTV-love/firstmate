@@ -66,12 +66,16 @@ class TestPrGateCore(unittest.TestCase):
         # Every unit assigned exactly once
         linux_ids = [u for s in linux for u in s["units"]]
         self.assertEqual(sorted(linux_ids), sorted(u["id"] for u in units))
-        # Concurrent pull_request runs cap macOS shards at PR_MAX_MACOS_SHARDS=2
-        # so total PR jobs stay <= 16 (4 fixed + 8 Linux + 2 macOS = 14) without
-        # starving GitHub's ~4-slot macOS pool.
+        # pull_request runs cap macOS shards at PR_MAX_MACOS_SHARDS=4 so total
+        # PR jobs stay <= 16 (4 fixed + 8 Linux + 4 macOS = 16) with headroom
+        # of one slot in the 5-slot macOS pool without 30m shard timeouts.
+        self.assertLessEqual(pr_gate.PR_MAX_MACOS_SHARDS, pr_gate.MAX_MACOS_SHARDS)
+        self.assertLessEqual(
+            4 + pr_gate.MAX_LINUX_SHARDS + pr_gate.PR_MAX_MACOS_SHARDS, 16
+        )
         pr_macos = pr_gate.lpt_pack_shards(units, pr_gate.PR_MAX_MACOS_SHARDS, pr_gate.MACOS_TARGET_WORKER_S)
-        self.assertEqual(pr_gate.PR_MAX_MACOS_SHARDS, 2)
-        self.assertLessEqual(len(pr_macos), 2)
+        self.assertEqual(pr_gate.PR_MAX_MACOS_SHARDS, 4)
+        self.assertEqual(len(pr_macos), 4)
         self.assertLessEqual(4 + len(linux) + len(pr_macos), 16)
         pr_macos_ids = [u for s in pr_macos for u in s["units"]]
         self.assertEqual(sorted(pr_macos_ids), sorted(u["id"] for u in units))
@@ -97,13 +101,309 @@ class TestPrGateCore(unittest.TestCase):
                 pr_plan = pr_gate.build_plan(REPO_ROOT, None, False)
             with mock.patch.dict(os.environ, {"GITHUB_EVENT_NAME": "merge_group"}, clear=False):
                 mg_plan = pr_gate.build_plan(REPO_ROOT, None, False)
-        self.assertEqual(len(pr_plan["macos_shards"]), 2)
-        self.assertGreater(len(mg_plan["macos_shards"]), 2)
+        self.assertEqual(len(pr_plan["macos_shards"]), 4)
+        self.assertGreater(len(mg_plan["macos_shards"]), 4)
         self.assertLessEqual(len(mg_plan["macos_shards"]), 8)
         self.assertLessEqual(4 + len(pr_plan["linux_shards"]) + len(pr_plan["macos_shards"]), 16)
         pr_ids = sorted(u for s in pr_plan["macos_shards"] for u in s["units"])
         mg_ids = sorted(u for s in mg_plan["macos_shards"] for u in s["units"])
         self.assertEqual(pr_ids, mg_ids)
+
+    def test_pr_macos_shard_cap_synthetic_conservation_events_and_faults(self):
+        from unittest import mock
+
+        # Fixed synthetic 44-unit workload (~3968s total, immune to weight-hints drift).
+        heavy_44 = [
+            {
+                "id": f"changed:tests/h{i:02d}.test.sh",
+                "script": f"tests/h{i:02d}.test.sh",
+                "cases": [],
+                "est_s": 90.18,
+                "portable_linux": True,
+                "portable_macos": True,
+            }
+            for i in range(44)
+        ]
+        pr_44_lin = pr_gate.lpt_pack_shards(heavy_44, pr_gate.MAX_LINUX_SHARDS, pr_gate.LINUX_TARGET_WORKER_S)
+        pr_44_mac = pr_gate.lpt_pack_shards(heavy_44, pr_gate.PR_MAX_MACOS_SHARDS, pr_gate.MACOS_TARGET_WORKER_S)
+        mg_44_mac = pr_gate.lpt_pack_shards(heavy_44, pr_gate.MAX_MACOS_SHARDS, pr_gate.MACOS_TARGET_WORKER_S)
+        self.assertEqual(len(pr_44_lin), 8)
+        self.assertEqual(len(pr_44_mac), 4)
+        self.assertEqual(len(mg_44_mac), 8)
+        self.assertLessEqual(4 + len(pr_44_lin) + len(pr_44_mac), 16)
+        for shard in pr_44_mac:
+            self.assertLess(shard["est_s"], 1100.0)
+
+        # Light/medium/empty/single-giant conservation: small PRs keep 1-2 shards.
+        self.assertEqual(pr_gate.lpt_pack_shards([], pr_gate.PR_MAX_MACOS_SHARDS, pr_gate.MACOS_TARGET_WORKER_S), [])
+        tiny_4 = [
+            {"id": f"changed:tests/s{i}.test.sh", "script": f"tests/s{i}.test.sh", "cases": [], "est_s": 15.0, "portable_macos": True}
+            for i in range(4)
+        ]
+        self.assertEqual(len(pr_gate.lpt_pack_shards(tiny_4, pr_gate.PR_MAX_MACOS_SHARDS, pr_gate.MACOS_TARGET_WORKER_S)), 1)
+        giant_1 = [{"id": "changed:tests/giant.test.sh", "script": "tests/giant.test.sh", "cases": [], "est_s": 1000.0, "portable_macos": True}]
+        self.assertEqual(len(pr_gate.lpt_pack_shards(giant_1, pr_gate.PR_MAX_MACOS_SHARDS, pr_gate.MACOS_TARGET_WORKER_S)), 1)
+        medium_2 = [
+            {"id": f"changed:tests/m{i}.test.sh", "script": f"tests/m{i}.test.sh", "cases": [], "est_s": 150.0, "portable_macos": True}
+            for i in range(2)
+        ]
+        self.assertEqual(len(pr_gate.lpt_pack_shards(medium_2, pr_gate.PR_MAX_MACOS_SHARDS, pr_gate.MACOS_TARGET_WORKER_S)), 2)
+
+        fake_git = {
+            "head_commit": "f" * 40,
+            "base_ref": "HEAD",
+            "merge_base": "a" * 40,
+            "pr_head_sha": "f" * 40,
+            "tested_tree": "c" * 40,
+            "is_merge_commit": "false",
+        }
+        with mock.patch.object(pr_gate, "resolve_git_identity", return_value=fake_git):
+            with mock.patch.object(pr_gate, "list_changed_files", return_value=["ci/pr-gate.py"]), \
+                 mock.patch.dict(os.environ, {"GITHUB_EVENT_NAME": "pull_request"}, clear=False):
+                light_plan = pr_gate.build_plan(REPO_ROOT, None, False)
+            self.assertEqual(len(light_plan["macos_shards"]), 1)
+
+            with mock.patch.object(pr_gate, "list_changed_files", return_value=["README.md"]), \
+                 mock.patch.dict(os.environ, {"GITHUB_EVENT_NAME": "pull_request"}, clear=False):
+                docs_plan = pr_gate.build_plan(REPO_ROOT, None, False)
+            self.assertEqual(docs_plan["macos_shards"], [])
+            self.assertFalse(docs_plan["flags"]["has_shell_or_py"])
+
+            win_files = ["tests/fm-pi-windows-shell-invocation.test.sh"]
+            with mock.patch.object(pr_gate, "list_changed_files", return_value=win_files), \
+                 mock.patch.dict(os.environ, {"GITHUB_EVENT_NAME": "pull_request"}, clear=False):
+                win_plan = pr_gate.build_plan(REPO_ROOT, None, False)
+            win_mac_units = [u for s in win_plan["macos_shards"] for u in s["units"]]
+            self.assertNotIn("changed:tests/fm-pi-windows-shell-invocation.test.sh", win_mac_units)
+
+            # Fail-closed event routing: only exact stripped merge_group gets MAX_MACOS_SHARDS=8.
+            with mock.patch.object(pr_gate, "list_changed_files", return_value=["tests/fm-slack-watch-edge.test.sh"]):
+                for ev in ("merge_group", "  merge_group  "):
+                    with mock.patch.dict(os.environ, {"GITHUB_EVENT_NAME": ev}, clear=False):
+                        self.assertTrue(pr_gate.is_merge_group_event())
+                        plan = pr_gate.build_plan(REPO_ROOT, None, False)
+                    self.assertGreater(len(plan["macos_shards"]), 4)
+                    self.assertLessEqual(len(plan["macos_shards"]), 8)
+                for ev in ("pull_request", "pull_request_target", "workflow_dispatch", "MERGE_GROUP", "", None):
+                    env_ovr = {} if ev is None else {"GITHUB_EVENT_NAME": ev}
+                    saved = os.environ.get("GITHUB_EVENT_NAME")
+                    try:
+                        if ev is None:
+                            os.environ.pop("GITHUB_EVENT_NAME", None)
+                        with mock.patch.dict(os.environ, env_ovr, clear=False):
+                            if ev is None:
+                                os.environ.pop("GITHUB_EVENT_NAME", None)
+                            self.assertFalse(pr_gate.is_merge_group_event())
+                            plan = pr_gate.build_plan(REPO_ROOT, None, False)
+                    finally:
+                        if saved is not None:
+                            os.environ["GITHUB_EVENT_NAME"] = saved
+                    self.assertEqual(len(plan["macos_shards"]), 4)
+                    self.assertLessEqual(4 + len(plan["linux_shards"]) + len(plan["macos_shards"]), 16)
+
+        # CLI fault controls: missing or unreadable (directory) weight hints and failing git shim.
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            repo = tmp / "repo"
+            repo.mkdir()
+            subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+            subprocess.run(["git", "config", "user.email", "t@example.com"], cwd=repo, check=True)
+            subprocess.run(["git", "config", "user.name", "t"], cwd=repo, check=True)
+            (repo / "tests/manifests").mkdir(parents=True)
+            (repo / "tests/fm-a.test.sh").write_text("#!/usr/bin/env bash\necho ok\n", encoding="utf-8")
+            hints_p = repo / "tests/manifests/weight-hints.tsv"
+            hints_p.write_text("parallel\ttests/fm-a.test.sh\t20000\n", encoding="utf-8")
+            subprocess.run(["git", "add", "."], cwd=repo, check=True)
+            subprocess.run(["git", "commit", "-qm", "base"], cwd=repo, check=True)
+            base_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo, text=True).strip()
+            (repo / "tests/fm-a.test.sh").write_text("#!/usr/bin/env bash\necho changed\n", encoding="utf-8")
+            subprocess.run(["git", "commit", "-qam", "head"], cwd=repo, check=True)
+            head_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo, text=True).strip()
+
+            env_mg = {**os.environ, "GITHUB_EVENT_NAME": "merge_group", "FM_CI_EXPECTED_HEAD": head_sha}
+            env_pr = {**os.environ, "GITHUB_EVENT_NAME": "pull_request"}
+
+            # Absent hints: merge_group -> 20 POLICY_REFUSAL.
+            hints_p.unlink()
+            r_miss = subprocess.run(
+                [sys.executable, str(PR_GATE_PATH), "plan", "--base", base_sha, "--out", str(tmp / "pm.json")],
+                cwd=repo, env=env_mg, capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(r_miss.returncode, pr_gate.EXIT_POLICY_REFUSAL)
+
+            # Unreadable hints (directory instead of regular file -> IsADirectoryError even as root):
+            # merge_group -> 30 CI_OUTAGE, pull_request -> 0 with 15.0s default fallback.
+            hints_p.mkdir()
+            r_dir_mg = subprocess.run(
+                [sys.executable, str(PR_GATE_PATH), "plan", "--base", base_sha, "--out", str(tmp / "pd.json")],
+                cwd=repo, env=env_mg, capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(r_dir_mg.returncode, pr_gate.EXIT_CI_OUTAGE)
+            r_dir_pr = subprocess.run(
+                [sys.executable, str(PR_GATE_PATH), "plan", "--base", base_sha, "--out", str(tmp / "ppr.json")],
+                cwd=repo, env=env_pr, capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(r_dir_pr.returncode, 0, r_dir_pr.stderr)
+            self.assertEqual(json.loads((tmp / "ppr.json").read_text())["macos_shards"][0]["est_s"], 15.0)
+
+            # Failing git shim -> 30 CI_OUTAGE.
+            shim_dir = tmp / "shim"
+            shim_dir.mkdir()
+            git_shim = shim_dir / "git"
+            git_shim.write_text("#!/bin/sh\necho 'git failed shim' >&2\nexit 128\n", encoding="utf-8")
+            os.chmod(git_shim, 0o755)
+            r_git = subprocess.run(
+                [sys.executable, str(PR_GATE_PATH), "plan", "--base", base_sha, "--out", str(tmp / "pg.json")],
+                cwd=repo, env={**env_pr, "PATH": f"{shim_dir}:/usr/bin:/bin"}, capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(r_git.returncode, pr_gate.EXIT_CI_OUTAGE)
+
+    def test_pr_macos_shard_cap_single_fault_sensitivity_controls(self):
+        from unittest import mock
+
+        base_src = PR_GATE_PATH.read_text(encoding="utf-8")
+        test_src = Path(__file__).read_text(encoding="utf-8")
+        heavy_44 = [
+            {
+                "id": f"changed:tests/h{i:02d}.test.sh",
+                "script": f"tests/h{i:02d}.test.sh",
+                "cases": [],
+                "est_s": 90.18,
+                "portable_linux": True,
+                "portable_macos": True,
+            }
+            for i in range(44)
+        ]
+        tiny_4 = [
+            {"id": f"changed:tests/s{i}.test.sh", "script": f"tests/s{i}.test.sh", "cases": [], "est_s": 15.0, "portable_macos": True}
+            for i in range(4)
+        ]
+        fake_git = {
+            "base_ref": "HEAD",
+            "merge_base": "a" * 40,
+            "pr_head_sha": "b" * 40,
+            "tested_tree": "c" * 40,
+            "head_is_dirty": False,
+        }
+
+        def load_mutated(tmp_dir: Path, name: str, pattern: str, repl: str):
+            mutated, count = re.subn(pattern, repl, base_src, count=0, flags=re.M)
+            self.assertEqual(count, 1, f"expected 1 match for {name}, got {count}")
+            p = tmp_dir / f"{name}.py"
+            p.write_text(mutated, encoding="utf-8")
+            spec = importlib.util.spec_from_file_location(f"pr_gate_{name}", str(p))
+            mod = importlib.util.module_from_spec(spec)
+            assert spec and spec.loader
+            spec.loader.exec_module(mod)
+            return mod
+
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+
+            # 1. DP-pg-pr-cap-above-2 & DP-pg-test-regression-sensors: cap=2 fails 4-shard checks RED.
+            m_cap2 = load_mutated(tmp, "cap2", r"^PR_MAX_MACOS_SHARDS = 4$", "PR_MAX_MACOS_SHARDS = 2")
+            cap2_44 = m_cap2.lpt_pack_shards(heavy_44, m_cap2.PR_MAX_MACOS_SHARDS, m_cap2.MACOS_TARGET_WORKER_S)
+            self.assertEqual(len(cap2_44), 2)
+            self.assertGreater(max(s["est_s"] for s in cap2_44), 1900.0)
+            with mock.patch.object(m_cap2, "resolve_git_identity", return_value=fake_git), \
+                 mock.patch.object(m_cap2, "list_changed_files", return_value=["tests/fm-slack-watch-edge.test.sh"]), \
+                 mock.patch.dict(os.environ, {"GITHUB_EVENT_NAME": "pull_request"}, clear=False):
+                cap2_plan = m_cap2.build_plan(REPO_ROOT, None, False)
+            self.assertEqual(len(cap2_plan["macos_shards"]), 2)
+            self.assertNotEqual(len(cap2_plan["macos_shards"]), 4)
+            # Confirm intact test_lpt_shard_packing_caps / test_build_plan_caps fail against cap=2,
+            # while a loosened test copy checking ==2 passes cap=2 falsely (proving sensor custody).
+            weak_src, r_count = re.subn(
+                r"REPO_ROOT = Path\(__file__\)\.resolve\(\)\.parents\[2\]",
+                f"REPO_ROOT = Path({str(REPO_ROOT)!r})",
+                test_src,
+            )
+            self.assertEqual(r_count, 1)
+            weak_src, w_count = re.subn(
+                r"pr_gate = load_pr_gate_module\(\)",
+                f"spec_w = importlib.util.spec_from_file_location('pr_gate_w', {str(tmp / 'cap2.py')!r}); pr_gate = importlib.util.module_from_spec(spec_w); spec_w.loader.exec_module(pr_gate)",
+                weak_src,
+            )
+            self.assertEqual(w_count, 1)
+            strict_vs_cap2_p = tmp / "test_strict_cap2.py"
+            strict_vs_cap2_p.write_text(weak_src, encoding="utf-8")
+            r_intact_vs_cap2 = subprocess.run(
+                [sys.executable, "-c", (
+                    "import unittest, importlib.util; "
+                    f"s=importlib.util.spec_from_file_location('t', {str(strict_vs_cap2_p)!r}); "
+                    "m=importlib.util.module_from_spec(s); s.loader.exec_module(m); "
+                    "suite=unittest.TestSuite([m.TestPrGateCore('test_lpt_shard_packing_caps'), m.TestPrGateCore('test_build_plan_caps_macos_shards_on_pull_request_only')]); "
+                    "res=unittest.TextTestRunner().run(suite); raise SystemExit(0 if res.wasSuccessful() else 1)"
+                )],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertNotEqual(r_intact_vs_cap2.returncode, 0)
+            weak2_src, w2 = re.subn(r"self\.assertEqual\(pr_gate\.PR_MAX_MACOS_SHARDS, 4\)", "self.assertEqual(pr_gate.PR_MAX_MACOS_SHARDS, 2)", weak_src)
+            self.assertEqual(w2, 1)
+            weak2_src, w3 = re.subn(r"self\.assertEqual\(len\(pr_macos\), 4\)", "self.assertEqual(len(pr_macos), 2)", weak2_src)
+            self.assertEqual(w3, 1)
+            weak2_src, w4 = re.subn(r"self\.assertEqual\(len\(pr_plan\[\"macos_shards\"\]\), 4\)", "self.assertEqual(len(pr_plan[\"macos_shards\"]), 2)", weak2_src)
+            self.assertEqual(w4, 1)
+            weak_p = tmp / "test_weak_cap2.py"
+            weak_p.write_text(weak2_src, encoding="utf-8")
+            r_weak_vs_cap2 = subprocess.run(
+                [sys.executable, "-c", (
+                    "import unittest, importlib.util; "
+                    f"s=importlib.util.spec_from_file_location('t', {str(weak_p)!r}); "
+                    "m=importlib.util.module_from_spec(s); s.loader.exec_module(m); "
+                    "suite=unittest.TestSuite([m.TestPrGateCore('test_lpt_shard_packing_caps'), m.TestPrGateCore('test_build_plan_caps_macos_shards_on_pull_request_only')]); "
+                    "res=unittest.TextTestRunner().run(suite); raise SystemExit(0 if res.wasSuccessful() else 1)"
+                )],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(r_weak_vs_cap2.returncode, 0, r_weak_vs_cap2.stderr)
+
+            # 2. DP-pg-pr-job-ceiling-le16: bypassing PR_MAX_MACOS_SHARDS breaks <= 16 ceiling RED.
+            m_cap8 = load_mutated(
+                tmp, "cap8",
+                r"^        macos_cap = MAX_MACOS_SHARDS if merge_group else PR_MAX_MACOS_SHARDS$",
+                "        macos_cap = MAX_MACOS_SHARDS",
+            )
+            with mock.patch.object(m_cap8, "resolve_git_identity", return_value=fake_git), \
+                 mock.patch.object(m_cap8, "list_changed_files", return_value=["tests/fm-slack-watch-edge.test.sh"]), \
+                 mock.patch.dict(os.environ, {"GITHUB_EVENT_NAME": "pull_request"}, clear=False):
+                cap8_slack = m_cap8.build_plan(REPO_ROOT, None, False)
+            self.assertGreater(len(cap8_slack["macos_shards"]), 4)
+            # And on 44-unit synthetic workload when cap8 uses MAX_MACOS_SHARDS, total jobs == 20 > 16.
+            cap8_lin = m_cap8.lpt_pack_shards(heavy_44, m_cap8.MAX_LINUX_SHARDS, m_cap8.LINUX_TARGET_WORKER_S)
+            cap8_mac = m_cap8.lpt_pack_shards(heavy_44, m_cap8.MAX_MACOS_SHARDS, m_cap8.MACOS_TARGET_WORKER_S)
+            self.assertEqual(4 + len(cap8_lin) + len(cap8_mac), 20)
+
+            # 3. DP-pg-lpt-light-pr-conservation: dropping math.ceil expands 4x15s tiny PR to 4 shards RED.
+            m_eager = load_mutated(
+                tmp, "eager4",
+                r"^    k = max\(1, min\(max_shards, len\(units\), math\.ceil\(total_s / target_worker_s\)\)\)$",
+                "    k = max(1, min(max_shards, len(units)))",
+            )
+            self.assertEqual(len(m_eager.lpt_pack_shards(tiny_4, m_eager.PR_MAX_MACOS_SHARDS, m_eager.MACOS_TARGET_WORKER_S)), 4)
+
+            # 4. DP-pg-merge-group-event-gate: always-True/always-False breaks PR cap or merge_group expansion RED.
+            m_ev_true = load_mutated(
+                tmp, "ev_true",
+                r'^def is_merge_group_event\(\) -> bool:\n    return os\.environ\.get\("GITHUB_EVENT_NAME", ""\)\.strip\(\) == "merge_group"$',
+                "def is_merge_group_event() -> bool:\n    return True",
+            )
+            with mock.patch.object(m_ev_true, "resolve_git_identity", return_value=fake_git), \
+                 mock.patch.object(m_ev_true, "list_changed_files", return_value=["tests/fm-slack-watch-edge.test.sh"]), \
+                 mock.patch.dict(os.environ, {"GITHUB_EVENT_NAME": "pull_request_target"}, clear=False):
+                ev_t_plan = m_ev_true.build_plan(REPO_ROOT, None, False)
+            self.assertGreater(len(ev_t_plan["macos_shards"]), 4)
+
+            m_ev_false = load_mutated(
+                tmp, "ev_false",
+                r'^def is_merge_group_event\(\) -> bool:\n    return os\.environ\.get\("GITHUB_EVENT_NAME", ""\)\.strip\(\) == "merge_group"$',
+                "def is_merge_group_event() -> bool:\n    return False",
+            )
+            with mock.patch.object(m_ev_false, "resolve_git_identity", return_value=fake_git), \
+                 mock.patch.object(m_ev_false, "list_changed_files", return_value=["tests/fm-slack-watch-edge.test.sh"]), \
+                 mock.patch.dict(os.environ, {"GITHUB_EVENT_NAME": "merge_group"}, clear=False):
+                ev_f_plan = m_ev_false.build_plan(REPO_ROOT, None, False)
+            self.assertEqual(len(ev_f_plan["macos_shards"]), 4)
 
     def test_macos_calibration_splits_medium_and_heavy_linux_workloads(self):
         self.assertEqual(pr_gate.MACOS_TARGET_WORKER_S, 180.0)

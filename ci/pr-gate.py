@@ -53,11 +53,12 @@ CLASS_PRECEDENCE = {
 
 MAX_LINUX_SHARDS = 8
 MAX_MACOS_SHARDS = 8
-# GitHub's account macOS pool runs ~4-5 concurrent jobs across all PRs; cap
-# concurrent pull_request runs at 2 macOS shards (each runs --jobs 3 internally,
-# 4 fixed + 8 Linux + 2 macOS <= 14 <= 16 PR jobs) while serialized merge_group
-# keeps MAX_MACOS_SHARDS=8.
-PR_MAX_MACOS_SHARDS = 2
+# Cap pull_request macOS shards at 4 (4 fixed + 8 Linux + 4 macOS = 16 <= 16 PR
+# jobs; each shard runs --jobs 3 internally and small/medium PRs still pack 1-2
+# shards via MACOS_TARGET_WORKER_S=180.0), leaving headroom of one slot in the
+# 5-slot macOS runner pool while halving 44-45 unit workloads from >30m
+# timeouts to ~12-15m (estimated). Serialized merge_group keeps MAX_MACOS_SHARDS=8.
+PR_MAX_MACOS_SHARDS = 4
 LINUX_TARGET_WORKER_S = 420.0
 # weight-hints.tsv stores Linux durations; macOS Bash 3.2 runners execute ~2.3x slower.
 MACOS_TARGET_WORKER_S = 180.0
