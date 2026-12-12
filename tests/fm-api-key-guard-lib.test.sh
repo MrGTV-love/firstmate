@@ -295,7 +295,33 @@ test_approval_record_without_omp_config_is_silent() {
   pass "an approval record alone never produces a diagnostic when no omp config exists"
 }
 
+test_antigravity_gemini_selectors_are_refused() {
+  local selector out rc
+  for selector in 'google/gemini-3.1-pro' 'google/gemma-3' 'google-antigravity/gemini-3.1-pro' \
+    'google-gemini-cli/gemini-3-pro' 'google-vertex/gemini-3-pro' 'antigravity/gemini-3.1-pro-high' \
+    'gemini/gemini-4-neon' 'openrouter/google/gemini-3.1-pro' 'gemini-4-neon-xhigh' 'gemini3' \
+    'gemini3.1-pro' 'antigravity2' '  Google-Antigravity / Gemini-3.1-Pro : High  ' '  GEMINI-4-NEON-XHIGH:xhigh  '; do
+    out=$(fm_omp_antigravity_gemini_check "$selector" 2>&1); rc=$?
+    [ "$rc" -eq 1 ] || fail "Antigravity/Gemini selector '$selector' cleared check (rc=$rc)"
+    assert_contains "$out" 'agy' "refusal for '$selector' must name agy"
+    out=$(fm_omp_api_billing_route_check "$selector" 2>&1); rc=$?
+    [ "$rc" -eq 1 ] || fail "Antigravity/Gemini selector '$selector' cleared route check (rc=$rc)"
+    assert_contains "$out" 'agy' "route refusal for '$selector' must name agy"
+  done
+  out=$(fm_omp_antigravity_gemini_check 'openrouter/google/gemma-3' 2>&1); rc=$?
+  [ "$rc" -eq 0 ] && [ -z "$out" ] || fail "openrouter/google/gemma-3 should clear Antigravity check (rc=$rc): $out"
+  out=$(fm_omp_api_billing_route_check 'openrouter/google/gemma-3' 2>&1); rc=$?
+  [ "$rc" -eq 1 ] || fail "openrouter/google/gemma-3 must still trip openrouter API billing check"
+  assert_contains "$out" 'routes use API billing' "openrouter/google/gemma-3 must trigger API billing message"
+  for selector in 'zai/glm-5.4' 'lab/native-model' 'claude-bridge/claude-opus-4-6' 'astra' 'geminiexpert' 'default'; do
+    out=$(fm_omp_api_billing_route_check "$selector" 2>&1); rc=$?
+    [ "$rc" -eq 0 ] && [ -z "$out" ] || fail "permitted non-Antigravity selector '$selector' was refused: $out"
+  done
+  pass "Antigravity/Gemini selectors are refused on omp naming agy while non-Antigravity routes stay allowed"
+}
+
 test_padded_api_selectors_are_refused
+test_antigravity_gemini_selectors_are_refused
 test_padded_config_selectors_are_diagnosed
 test_recorded_fallback_approvals
 test_code_root_approval_for_first_time_seed

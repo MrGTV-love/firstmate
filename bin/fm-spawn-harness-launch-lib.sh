@@ -73,8 +73,14 @@ hold_model_catalog() { # <harness> <raw-listing>
 # through with a notice, a bare fuzzy pattern is omp's own matcher's job, and an
 # unreadable listing establishes nothing (harness-adapters model-and-effort.md).
 omp_model_validate() { # <omp-bin> <model>
-  local bin=$1 model=$2 provider verdict listing
+  local bin=$1 model=$2 provider verdict listing _lib_dir
   [ -n "$model" ] && [ "$model" != default ] || return 0
+  if ! declare -F fm_omp_antigravity_gemini_check >/dev/null 2>&1; then
+    _lib_dir=${SCRIPT_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}
+    # shellcheck source=bin/fm-api-key-guard-lib.sh
+    . "$_lib_dir/fm-api-key-guard-lib.sh"
+  fi
+  fm_omp_antigravity_gemini_check "$model" || return 1
   case "$model" in */*) ;; *) return 0 ;; esac
   provider=${model%%/*}
   listing=$(omp_models_listing "$bin")
@@ -94,10 +100,11 @@ omp_model_validate() { # <omp-bin> <model>
 # The raw `omp models --json` listing, or nothing when it cannot be read or
 # jq is not there to read it.
 omp_models_listing() { # <omp-bin>
-  local listing
+  local listing _lib_dir
+  _lib_dir=${SCRIPT_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}
   command -v jq >/dev/null 2>&1 || return 0
   # shellcheck source=bin/fm-duration-lib.sh
-  . "$SCRIPT_DIR/fm-duration-lib.sh"
+  . "$_lib_dir/fm-duration-lib.sh"
   # shellcheck disable=SC2016 # Positional expansion belongs to the child.
   listing=$(OMP_SKIP_SETUP=1 fm_duration_timed model-catalog.omp 0 sh -c 'exec "$@" 2>/dev/null' sh "$1" models --json) || return 0
   printf '%s\n' "$listing"
@@ -125,11 +132,16 @@ omp_catalog_verdict() { # <listing> <provider/id>
 # writable Settings, so it is not a read-only global-file probe. The header
 # owns the default-role admission contract and points to its regression suite.
 omp_default_role_validate() {
-  local bin=$1 model=$2 raw=${3:-} agent_dir=${4:-} role selector verdict remedy model_flag dependency raw_model
+  local bin=$1 model=$2 raw=${3:-} agent_dir=${4:-} role selector verdict remedy model_flag dependency raw_model _lib_dir
+  _lib_dir=${SCRIPT_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}
+  if ! declare -F fm_omp_api_billing_route_check >/dev/null 2>&1; then
+    # shellcheck source=bin/fm-api-key-guard-lib.sh
+    . "$_lib_dir/fm-api-key-guard-lib.sh"
+  fi
   if [ -n "$raw" ]; then
     model_flag=$(model_flag_for_harness omp "$model")
     raw=${raw//__MODELFLAG__/$model_flag}
-    dependency=$(node --input-type=module - "$SCRIPT_DIR/fm-arm-command-policy.mjs" "$raw" 2>/dev/null <<'JS'
+    dependency=$(node --input-type=module - "$_lib_dir/fm-arm-command-policy.mjs" "$raw" 2>/dev/null <<'JS'
 import { pathToFileURL } from "node:url";
 const { Lexer } = await import(pathToFileURL(process.argv[2]).href);
 class LaunchLexer extends Lexer {
@@ -158,6 +170,10 @@ for (let i = 0; i < tokens.length; i++) {
 let i = 0;
 let agentDir = "";
 let certain = true;
+const models = [];
+const providers = [];
+const literalToken = token => token?.type === "word" && token.literal && !token.unquotedExpansion;
+const envModelKeys = ["PI_SMOL_MODEL", "PI_SLOW_MODEL", "PI_PLAN_MODEL"];
 while (/^[A-Za-z_][A-Za-z0-9_]*=/.test(words[i]?.value || "")) {
   const word = words[i++];
   if (!/^[A-Za-z_][A-Za-z0-9_]*=/.test(word.source)) certain = false;
@@ -165,11 +181,19 @@ while (/^[A-Za-z_][A-Za-z0-9_]*=/.test(words[i]?.value || "")) {
     agentDir = word.value.slice("PI_CODING_AGENT_DIR=".length);
   }
   if (/^(OMP_PROFILE|PI_PROFILE)=.+/.test(word.value)) certain = false;
+  if (literalToken(word)) {
+    for (const envKey of envModelKeys) {
+      if (word.value.startsWith(`${envKey}=`)) {
+        const val = word.value.slice(envKey.length + 1);
+        if (val) models.push(val);
+      }
+    }
+  }
 }
 if (!/(^|\/)omp$/.test(words[i]?.value || "")) certain = false;
 let pinned = false;
-const models = [];
-const literalToken = token => token?.type === "word" && token.literal && !token.unquotedExpansion;
+const roleValueFlags = new Set(["--smol", "--slow", "--prewalk-into", "--plan-yolo-into"]);
+const roleEqFlags = ["--smol=", "--slow=", "--plan=", "--prewalk-into=", "--plan-yolo-into="];
 const operandOptions = new Set([
   "--smol", "--slow", "--goal", "--prewalk-into", "--plan-yolo-into",
   "--provider", "--api-key", "--system-prompt", "--system-prompt-template",
@@ -183,27 +207,71 @@ for (i++; i < words.length; i++) {
   if (!literalToken(words[i])) continue;
   const option = words[i].value;
   if (option === "--profile" || option.startsWith("--profile=")) certain = false;
+  let matchedEq = false;
+  for (const eqFlag of roleEqFlags) {
+    if (option.startsWith(eqFlag) && option.length > eqFlag.length) {
+      models.push(option.slice(eqFlag.length));
+      matchedEq = true;
+      break;
+    }
+  }
+  if (matchedEq) continue;
   if (/^--model=.+/.test(option)) {
     pinned = true;
     models.push(option.slice("--model=".length));
+  } else if (/^-m=.+/.test(option)) {
+    pinned = true;
+    models.push(option.slice("-m=".length));
+  } else if (/^-m[^=-].*$/.test(option)) {
+    pinned = true;
+    models.push(option.slice(2));
+  } else if (option.startsWith("--models=") && option.length > "--models=".length) {
+    for (const part of option.slice("--models=".length).split(",")) {
+      const trimmed = part.trim();
+      if (trimmed) models.push(trimmed);
+    }
+  } else if (option.startsWith("--provider=") && option.length > "--provider=".length) {
+    providers.push(option.slice("--provider=".length).trim());
   } else if ((option === "--model" || option === "-m") && words[i + 1]?.type === "word") {
     pinned = true;
+    if (literalToken(words[i + 1])) models.push(words[i + 1].value);
+    i++;
+  } else if (option === "--models" && words[i + 1]?.type === "word") {
+    if (literalToken(words[i + 1])) {
+      for (const part of words[i + 1].value.split(",")) {
+        const trimmed = part.trim();
+        if (trimmed) models.push(trimmed);
+      }
+    }
+    i++;
+  } else if (option === "--provider" && words[i + 1]?.type === "word") {
+    if (literalToken(words[i + 1])) {
+      const prov = words[i + 1].value.trim();
+      if (prov) providers.push(prov);
+    }
+    i++;
+  } else if (roleValueFlags.has(option) && words[i + 1]?.type === "word") {
     if (literalToken(words[i + 1])) models.push(words[i + 1].value);
     i++;
   } else if (operandOptions.has(option) && words[i + 1]?.type === "word") {
     i++;
   } else if (["--plan", "--resume", "--restore", "-r"].includes(option)
       && words[i + 1]?.type === "word" && !words[i + 1].value.startsWith("-")) {
+    if (option === "--plan" && literalToken(words[i + 1])) models.push(words[i + 1].value);
     i++;
   }
 }
 if (!readable || !certain || !agentDir.startsWith("/") || /[\n\r]/.test(agentDir)) agentDir = "";
-process.stdout.write(JSON.stringify({ pinned, agentDir, models }));
+process.stdout.write(JSON.stringify({ pinned, agentDir, models, providers }));
 JS
     ) || return 0
     while IFS= read -r raw_model; do
       fm_omp_api_billing_route_check "$raw_model" || return 1
     done < <(printf '%s' "$dependency" | jq -r '.models[]' 2>/dev/null)
+    while IFS= read -r raw_model; do
+      [ -n "$raw_model" ] || continue
+      fm_omp_api_billing_route_check "${raw_model}/_" || return 1
+    done < <(printf '%s' "$dependency" | jq -r '.providers[]' 2>/dev/null)
     agent_dir=$(printf '%s' "$dependency" | jq -r '.agentDir' 2>/dev/null) || return 0
     [ "$(printf '%s' "$dependency" | jq -r '.pinned' 2>/dev/null)" = false ] || return 0
   else
@@ -227,22 +295,34 @@ print role.to_s
     echo "error: omp modelRoles.default is not set in the shared omp config, so an omp launch with no --model would silently run on the first model with credentials (a free-tier model that answers HTTP 429); $remedy" >&2
     return 1
   fi
-  selector=$role
-  case "$role" in
-  *:off | *:minimal | *:low | *:medium | *:high | *:xhigh | *:max | *:auto) selector=${role%:*} ;;
-  esac
-  case "$selector" in */*) ;; *) return 0 ;; esac
-  python3 "$SCRIPT_DIR/fm-dsh.py" check omp "$selector" || return 1
-  verdict=$(omp_catalog_verdict "$(PI_CODING_AGENT_DIR="$agent_dir" omp_models_listing "$bin")" "$selector")
-  case "$verdict" in
-  unknown-provider)
-    echo "notice: omp provider '${selector%%/*}' is not in 'omp models --json' (extension-registered providers are never listed); launching '$role' unvalidated" >&2
-    ;;
-  unlisted)
-    echo "error: omp modelRoles.default '$role' is not listed by 'omp models --json' although provider '${selector%%/*}' is, so an omp launch with no --model would silently run on the first model with credentials (a free-tier model that answers HTTP 429); $remedy" >&2
-    return 1
-    ;;
-  esac
+  local pattern
+  local -a role_patterns=()
+  IFS=',' read -r -a role_patterns <<<"$role"
+  for pattern in "${role_patterns[@]+"${role_patterns[@]}"}"; do
+    pattern=${pattern#"${pattern%%[![:space:]]*}"}
+    pattern=${pattern%"${pattern##*[![:space:]]}"}
+    [ -n "$pattern" ] || continue
+    selector=$pattern
+    case "$selector" in
+      *:off | *:minimal | *:low | *:medium | *:high | *:xhigh | *:max | *:auto) selector=${selector%:*} ;;
+    esac
+    selector=${selector#"${selector%%[![:space:]]*}"}
+    selector=${selector%"${selector##*[![:space:]]}"}
+    fm_omp_antigravity_gemini_check "$selector" || return 1
+    fm_omp_api_billing_route_check "$selector" || return 1
+    case "$selector" in */*) ;; *) continue ;; esac
+    python3 "$_lib_dir/fm-dsh.py" check omp "$selector" || return 1
+    verdict=$(omp_catalog_verdict "$(PI_CODING_AGENT_DIR="$agent_dir" omp_models_listing "$bin")" "$selector")
+    case "$verdict" in
+    unknown-provider)
+      echo "notice: omp provider '${selector%%/*}' is not in 'omp models --json' (extension-registered providers are never listed); launching '$pattern' unvalidated" >&2
+      ;;
+    unlisted)
+      echo "error: omp modelRoles.default '$role' is not listed by 'omp models --json' although provider '${selector%%/*}' is, so an omp launch with no --model would silently run on the first model with credentials (a free-tier model that answers HTTP 429); $remedy" >&2
+      return 1
+      ;;
+    esac
+  done
   return 0
 }
 
@@ -337,6 +417,7 @@ resolve_rovo_binary() {
 # supervision like a wedged worker rather than a missing credential.
 muse_worker_meta_api_key_present() {
   local session worker_env
+  # shellcheck disable=SC2153 # Global LAUNCH_ENV_NAMES from bin/fm-spawn.sh.
   case $'\n'"$LAUNCH_ENV_NAMES"$'\n' in
   *$'\nMETA_API_KEY\n'*) ;;
   *) return 1 ;;

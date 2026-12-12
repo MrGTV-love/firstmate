@@ -1319,6 +1319,7 @@ test_C13_protected_files_single_omission_controls() {
     bin/fm_dod_store.py
     bin/fm_review_policy.py
     bin/fm_review_staging.py
+    bin/fm_review_runner_omp_pool.py
     skills/define-done-and-grading/scripts/check_contract.py
   )
   for target in "${targets[@]}"; do
@@ -1351,7 +1352,7 @@ PY
       [ "$rc" -ne 0 ] || fail "C13 omitting $om unexpectedly allowed $target"
     done
   done
-  pass "C13 FM_PROTECTED_FILES single-omission controls prove all 4 D2/D3 module paths enforced"
+  pass "C13 FM_PROTECTED_FILES single-omission controls prove all 5 D2/D3/pool module paths enforced"
 }
 
 pr_merge_test_cases=(

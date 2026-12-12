@@ -3730,8 +3730,12 @@ fi
 
 # Do not let dispatch fallback selection turn a forbidden explicit route into
 # an apparently accepted spawn. The final launch check also covers a stand-in.
+spawn_enforce_omp_model_route() {
+  fm_omp_api_billing_route_check "$MODEL" || return 1
+}
+
 if [ "$HARNESS" = omp ]; then
-  fm_omp_api_billing_route_check "$MODEL" || exit 1
+  spawn_enforce_omp_model_route || exit 1
 fi
 
 # Preserve the chosen rule through launch and recovery. Only declared stand-ins
@@ -3911,7 +3915,7 @@ cursor)
   fi
   ;;
 omp)
-  fm_omp_api_billing_route_check "$MODEL" || exit 1
+  spawn_enforce_omp_model_route || exit 1
   OMP_BIN=$(resolve_pi_executable omp) || {
     echo "error: omp executable not found on PATH; install Oh My Pi or select a different verified harness" >&2
     exit 1
