@@ -282,6 +282,32 @@ test_check_composes_with_supervision_and_never_charges_its_budget() {
   pass "captain ask check: runs before supervision, hands over unchanged, and never charges its budget"
 }
 
+test_stalled_check_is_stopped_and_the_guards_still_decide() {
+  local dir tr
+  dir=$(install_home "$TMP_ROOT/stalled")
+  tr="$dir/transcript.jsonl"
+  ERR_FILE="$dir/stderr"
+  # A check that never returns, with the limit shortened in this copy only.
+  printf 'import time\nwhile True:\n    time.sleep(3600)\n' > "$dir/bin/fm-captain-ask-check.py"
+  sed 's/^  ASK_CHECK_TIMEOUT_SECS=.*/  ASK_CHECK_TIMEOUT_SECS=1/' "$ROOT/bin/fm-captain-ask-hook.sh" > "$dir/bin/fm-captain-ask-hook.sh"
+  grep -q '^  ASK_CHECK_TIMEOUT_SECS=1$' "$dir/bin/fm-captain-ask-hook.sh" || fail "the fixture did not shorten the limit"
+  : > "$dir/state/task1.meta"
+  transcript_append "$tr" user "status?"
+  claude_stop "$dir" sess-1 "$tr" "$(reply_with_closing "$RED_SAY_MENU")" PATH="$BLIND_PATH"
+  expect_code 2 "$?" "a stalled ask check must leave the supervision block in force"
+  assert_contains "$(cat "$ERR_FILE")" "watcher supervision" "the block after a stalled check must be the supervision verdict"
+  case "$(cat "$ERR_FILE")" in *"CAPTAIN ASK CHECK"*) fail "a stalled check must decline, not force a continuation" ;; esac
+  # agy: the next decision after the check is the session lock. A dead holder
+  # makes the guard run fm-lock.sh, recorded here by a stand-in.
+  printf '#!/usr/bin/env bash\n: > "%s/lock-decision-reached"\nexit 1\n' "$dir" > "$dir/bin/fm-lock.sh"
+  printf '%s\n' 999999999 > "$dir/state/.lock"
+  agy_append "$dir/agy.jsonl" PLANNER_RESPONSE "$(reply_with_closing "$RED_SAY_MENU")"
+  [ -z "$(agy_reason "$(agy_stop "$dir" conv-1 "$dir/agy.jsonl" 0)")" ] || fail "a stalled agy check must decline, not force a continuation"
+  [ -e "$dir/lock-decision-reached" ] || fail "the agy guard must reach its lock decision after a stalled check"
+  ! pgrep -f "$dir/bin/fm-captain-ask-check.py" >/dev/null 2>&1 || fail "a stopped check must leave no process behind"
+  pass "captain ask check: a stalled check is stopped and the claude and agy guards still make their own decisions"
+}
+
 fm_test_run_cases \
   test_detector_flags_recorded_rubber_stamp_and_false_choice_asks \
   test_detector_passes_outcomes_defaults_and_quoted_examples \
@@ -289,4 +315,5 @@ fm_test_run_cases \
   test_claude_stop_leaves_outcomes_workers_and_child_worktrees_alone \
   test_agy_stop_reads_the_transcript_reply_and_continues_once \
   test_check_composes_with_supervision_and_never_charges_its_budget \
+  test_stalled_check_is_stopped_and_the_guards_still_decide \
   -- "$@"

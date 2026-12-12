@@ -24,7 +24,9 @@
 # continuation, so the check stands down for it.
 # Exit status is always 0. Any missing tool, unreadable input or unwritable
 # marker prints nothing: the check declines to force a continuation, and the
-# calling guard's own decisions run unchanged.
+# calling guard's own decisions run unchanged. A check stopped by its time limit
+# declines the same way, so a stalled file read never holds up those decisions;
+# a marker it left behind is stale, and the next turn end is checked normally.
 set -u
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -36,7 +38,22 @@ CHECK="$SCRIPT_DIR/fm-captain-ask-check.py"
 MODE=${1:-}
 case "$MODE" in --claude|--agy) ;; *) cat >/dev/null 2>&1; exit 0 ;; esac
 HARNESS=${MODE#--}
-PAYLOAD=$(cat 2>/dev/null || true)
+BOUNDED=${2:-}
+
+if [ "$BOUNDED" != --bounded ]; then
+  # shellcheck source=bin/fm-timeout-lib.sh
+  . "$SCRIPT_DIR/fm-timeout-lib.sh" 2>/dev/null || exit 0
+  # 1,800 whole-hook runs at 180 at once, over the largest real transcripts.
+  # measured: value=15 date=2026-12-12 host=Mac-Studio margin=3 samples=1800 max=4.98 stopped=0 runaway=stalled-read-holding-up-the-guard
+  ASK_CHECK_TIMEOUT_SECS=15
+  # The payload travels on descriptor 3: the runner's timeout(1) mechanism
+  # starts its command in the background, where a shell replaces stdin.
+  REASON=$(fm_run_timed "$ASK_CHECK_TIMEOUT_SECS" "$SCRIPT_DIR/fm-captain-ask-hook.sh" "$MODE" --bounded 3<&0 2>/dev/null) || exit 0
+  [ -z "$REASON" ] || printf '%s\n' "$REASON"
+  exit 0
+fi
+
+PAYLOAD=$(cat <&3 2>/dev/null || true)
 [ -n "$PAYLOAD" ] || exit 0
 command -v jq >/dev/null 2>&1 || exit 0
 command -v python3 >/dev/null 2>&1 || exit 0
