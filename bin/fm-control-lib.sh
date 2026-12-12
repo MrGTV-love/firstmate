@@ -58,14 +58,64 @@ reassociate
 adopt
 stay
 rerecord-slot
+rerecord-branch
 EOF
 }
 
 fm_control_verb_allowed() {  # <verb>
   case "${1-}" in
-    interrupt|exit|relaunch|authorize-continuation|reassociate|adopt|stay|rerecord-slot) return 0 ;;
+    interrupt|exit|relaunch|authorize-continuation|reassociate|adopt|stay|rerecord-slot|rerecord-branch) return 0 ;;
   esac
   return 1
+}
+
+fm_control_branch_name_valid() {  # <copy> <literal-name>
+  # Require a literal ref first: --branch alone can expand checkout shorthand.
+  git check-ref-format "refs/heads/$2" && git -C "$1" check-ref-format --branch "$2" >/dev/null 2>&1
+}
+
+# Resolve HEAD's branch from the full ref so a same-named tag cannot make a
+# branch read return an ambiguous short name. Return 1 for detached HEAD, 2
+# for an unreadable/non-local ref, or 3 with the name for an invalid branch.
+fm_control_copy_branch() {  # <copy>
+  local ref branch rc=0
+  ref=$(git -C "$1" symbolic-ref --quiet HEAD 2>/dev/null) || rc=$?
+  case "$rc" in 0) ;; 1) return 1 ;; *) return 2 ;; esac
+  case "$ref" in refs/heads/?*) ;; *) return 2 ;; esac
+  branch=${ref#refs/heads/}
+  printf '%s\n' "$branch"
+  fm_control_branch_name_valid "$1" "$branch" || return 3
+}
+
+fm_control_copy_has_ancestor() {  # <copy> <ancestor> <descendant>
+  git -C "$1" merge-base --is-ancestor "$2" "$3" 2>/dev/null
+}
+
+# Replace only the branch declaration, treating names as literal bytes.
+# Reassociation permits a missing declaration and always appends instructions
+# after a complete line; branch re-recording needs exactly one matching line.
+fm_control_rewrite_branch_line() {  # <path> <prefix> <old> <new> <strict|reassociate>
+  perl -e '
+    my ($path, $prefix, $old, $new, $mode) = @ARGV;
+    open(my $in, "<:raw", $path) or exit 1;
+    local $/;
+    my $text = <$in>;
+    close $in or exit 1;
+    if ($mode eq "strict") {
+      defined($text) or exit 1;
+      my $count = () = $text =~ /^\Q$prefix\E/mg;
+      # New branch declarations must be readable by the existing relaunch
+      # consumers, which do not strip CR. Only the replaced line is normalized.
+      my $ending = $old eq $new ? qr/$/m : qr/\r?$/m;
+      $count == 1 && $text =~ s/^\Q$prefix$old\E$ending/$prefix$new/m or exit 1;
+    } else {
+      exit 0 unless defined $text;
+      $text =~ s/^\Q$prefix$old\E$/$prefix$new/mg;
+      $text .= "\n" unless $text =~ /\n\z/;
+    }
+    binmode STDOUT;
+    print($text) && close(STDOUT) or exit 1;
+  ' -- "$@"
 }
 
 # The harnesses whose control mechanics are verified. Mirrors AGENTS.md
