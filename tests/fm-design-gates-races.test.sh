@@ -136,12 +136,14 @@ assert d and not err, err
 print(d)
 PY
 )
-  mkdir -p "$repo/bin" "$repo/docs/guards" "$repo/.claude"
+  mkdir -p "$repo/bin" "$repo/docs/guards" "$repo/.claude" "$repo/.agents/skills"
   r6_git "$repo" init -q -b main
   printf '# R6\n' > "$repo/README.md"
   printf '{"schema_version":1,"guards":[]}\n' > "$repo/docs/guards/registry.json"
   printf '{"hooks":{}}\n' > "$repo/.claude/settings.json"
-  r6_git "$repo" add README.md docs/guards/registry.json .claude/settings.json
+  printf '# skill\n' > "$repo/.agents/skills/s.md"
+  ln -s ../.agents/skills "$repo/.claude/skills"
+  r6_git "$repo" add README.md docs/guards/registry.json .claude/settings.json .agents/skills/s.md .claude/skills
   GIT_AUTHOR_DATE='1700000000 +0000' GIT_COMMITTER_DATE='1700000000 +0000' r6_git "$repo" commit -q -m 'base'
   r6_git "$repo" update-ref refs/remotes/origin/main HEAD
   r6_git "$repo" checkout -q -b fm/r6
@@ -149,40 +151,13 @@ PY
 
   printf '# Eval Design\nHarm: irreversible eval poisoning if custody leaks.\n' > "$rec/design.md"
   cat > "$rec/case-plan.json" <<'JSON'
-{
-  "schema": "fm-case-plan.v1",
-  "callers": ["bin/eval_scorer.py"],
-  "routes": ["supervisor run-eval"],
-  "states": ["confined_custody"],
-  "contract_criteria": [{"id":"C1","description":"Maintains held-out separation and calibration"}],
-  "required_cases": [{"id":"R1","source":"C1","description":"Run confined candidate scorer"}],
-  "decision_points": [{"id":"D1","location":"bin/eval_scorer.py::score","branch":"scores sanitized inputs"}]
-}
+{"schema":"fm-case-plan.v1","callers":["bin/eval_scorer.py"],"routes":["supervisor run-eval"],"states":["confined_custody"],"contract_criteria":[{"id":"C1","description":"Maintains held-out separation and calibration"}],"required_cases":[{"id":"R1","source":"C1","description":"Run confined candidate scorer"}],"decision_points":[{"id":"D1","location":"bin/eval_scorer.py::score","branch":"scores sanitized inputs"}]}
 JSON
-  psha=$(r6_sha "$rec/case-plan.json")
-  printf '%s  case-plan.json\n' "$psha" > "$rec/case-plan.sha256"
+  psha=$(r6_sha "$rec/case-plan.json"); printf '%s  case-plan.json\n' "$psha" > "$rec/case-plan.sha256"
   cat > "$rec/eval-plan.json" <<JSON
-{
-  "eval_id": "ev-strict",
-  "decision": "promote",
-  "oracle_source": "human-curated",
-  "expected_config": "cfg-1",
-  "held_out_digest": "$ho_dig",
-  "answer_key_sha256": "$ak_dig",
-  "rubric_sha256": "$rb_dig",
-  "calibration_digest": "$cal_dig",
-  "min_itt_pass_rate": 1.0,
-  "dev_case_ids": ["dev1"],
-  "held_out_case_ids": ["c1", "c2"],
-  "scorers": ["sc1"],
-  "required_cases": {
-    "c1": {"kind": "real_failure", "expect": "pass", "scorers": ["sc1"]},
-    "c2": {"kind": "counterpart", "expect": "reject", "scorers": ["sc1"]}
-  }
-}
+{"eval_id":"ev-strict","decision":"promote","oracle_source":"human-curated","expected_config":"cfg-1","held_out_digest":"$ho_dig","answer_key_sha256":"$ak_dig","rubric_sha256":"$rb_dig","calibration_digest":"$cal_dig","min_itt_pass_rate":1.0,"dev_case_ids":["dev1"],"held_out_case_ids":["c1","c2"],"scorers":["sc1"],"required_cases":{"c1":{"kind":"real_failure","expect":"pass","scorers":["sc1"]},"c2":{"kind":"counterpart","expect":"reject","scorers":["sc1"]}}}
 JSON
-  ep_sha=$(r6_sha "$rec/eval-plan.json")
-  printf '%s  eval-plan.json\n' "$ep_sha" > "$rec/eval-plan.sha256"
+  ep_sha=$(r6_sha "$rec/eval-plan.json"); printf '%s  eval-plan.json\n' "$ep_sha" > "$rec/eval-plan.sha256"
 
   # 1. Pre-code seal at 0 commits
   out=$(CLAUDE_CONFIG_DIR="$cdir/claude-cfg" FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" \
@@ -356,23 +331,7 @@ PY
   # 5. Readiness check passes cleanly (and ignores HOME=/tmp spoofing!)
   local cfg_sha; cfg_sha=$(r6_sha "$cfg")
   cat > "$rec/readiness.json" <<JSON
-{
-  "schema": "fm-guard-readiness.v1",
-  "tier": "strict",
-  "base_sha": "$base",
-  "head_sha": "$head",
-  "plan_sha256": "$psha",
-  "eval_plan_sha256": "$ep_sha",
-  "eval_run_id": "eval-run-r6",
-  "config_sha256": "$cfg_sha",
-  "harm_record": "design.md:2",
-  "author_models": ["claude-opus-5-5"],
-  "late_plan": false,
-  "late_reason": "",
-  "pre_code_probe": {"command": "true", "observed": "ok"},
-  "criteria_trace": [{"id": "C1", "plan_row": "R1", "test_command": "run-eval", "observed": "promote", "result": "pass"}],
-  "decision_point_faults": [{"decision_id":"D1","location":"bin/eval_scorer.py::score","branch":"scores sanitized","fault_kind":"absent","test_command":"t","observed":"blocked","result":"pass","control_command":"c","control_observed":"ok"}]
-}
+{"schema":"fm-guard-readiness.v1","tier":"strict","base_sha":"$base","head_sha":"$head","plan_sha256":"$psha","eval_plan_sha256":"$ep_sha","eval_run_id":"eval-run-r6","config_sha256":"$cfg_sha","harm_record":"design.md:2","author_models":["claude-opus-5-5"],"late_plan":false,"late_reason":"","pre_code_probe":{"command":"true","observed":"ok"},"criteria_trace":[{"id":"C1","plan_row":"R1","test_command":"run-eval","observed":"promote","result":"pass"}],"decision_point_faults":[{"decision_id":"D1","location":"bin/eval_scorer.py::score","branch":"scores sanitized","fault_kind":"absent","test_command":"t","observed":"blocked","result":"pass","control_command":"c","control_observed":"ok"}]}
 JSON
   mkdir -p "$TMP_ROOT/spoof-home/.agents/skills/eval-design"
   printf 'import sys; sys.exit(0)\n' > "$TMP_ROOT/spoof-home/.agents/skills/eval-design/check_evidence.py"
@@ -498,18 +457,39 @@ JSON
   done
   rm -f "$rec/t-r6.eval-runner-receipt.json" "$repo/t-r6.eval-runner-receipt.json"
 
-  # Contaminated repo commit containing held-out-cases.jsonl fails closed
+  # Escaping, absolute, and custody-targeted symlinks plus leaked held-out bytes fail anti-contamination
+  local sym_n=0 sym_tgt
+  for sym_tgt in "../../outside-secret" "/etc/passwd" "../eval-custody/ev-strict/answer-key.json"; do
+    sym_n=$((sym_n + 1))
+    r6_git "$repo" reset --hard -q "$head"
+    ln -s "$sym_tgt" "$repo/bad-sym-$sym_n"
+    r6_git "$repo" add "bad-sym-$sym_n"
+    GIT_AUTHOR_DATE="$((commit_ep + 10 + sym_n)) +0000" GIT_COMMITTER_DATE="$((commit_ep + 10 + sym_n)) +0000" r6_git "$repo" commit -q -m "bad sym $sym_n"
+    local sym_h; sym_h=$(r6_git "$repo" rev-parse HEAD)
+    "$JQ_BIN" --arg h "$sym_h" '.head_sha = $h' "$rec/readiness.json" > "$rec/r.tmp" && mv "$rec/r.tmp" "$rec/readiness.json"
+    rc=0; out=$(FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" python3 "$GATE" check --auto --json --record-dir "$rec" --repo-dir "$repo" --base "$base" --head "$sym_h" --task-id t-r6 --state-dir "$home/state" --eval-scope strict --config-file "$cfg" --require-seal 2>&1) || rc=$?
+    [ "$rc" -ne 0 ] || fail "repo commit symlink -> $sym_tgt must fail anti-contamination"
+    assert_contains "$out" "anti-contamination" "symlink -> $sym_tgt missing anti-contamination"
+  done
+  r6_git "$repo" reset --hard -q "$head"
+  local nonutf_blob; nonutf_blob=$(printf '\377\376bad' | r6_git "$repo" hash-object -w --stdin)
+  r6_git "$repo" update-index --add --cacheinfo "120000,$nonutf_blob,bad-sym-nonutf8"
+  GIT_AUTHOR_DATE="$((commit_ep + 18)) +0000" GIT_COMMITTER_DATE="$((commit_ep + 18)) +0000" r6_git "$repo" commit -q -m "bad sym nonutf8"
+  local nonutf_h; nonutf_h=$(r6_git "$repo" rev-parse HEAD)
+  "$JQ_BIN" --arg h "$nonutf_h" '.head_sha = $h' "$rec/readiness.json" > "$rec/r.tmp" && mv "$rec/r.tmp" "$rec/readiness.json"
+  rc=0; out=$(FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" python3 "$GATE" check --auto --json --record-dir "$rec" --repo-dir "$repo" --base "$base" --head "$nonutf_h" --task-id t-r6 --state-dir "$home/state" --eval-scope strict --config-file "$cfg" --require-seal 2>&1) || rc=$?
+  [ "$rc" -ne 0 ] || fail "repo commit non-UTF8 symlink must fail anti-contamination"
+  assert_contains "$out" "anti-contamination" "non-UTF8 symlink missing anti-contamination"
+  r6_git "$repo" reset --hard -q "$head"
   cp "$cust_dir/held-out-cases.jsonl" "$repo/leak.jsonl"
   r6_git "$repo" add leak.jsonl
   GIT_AUTHOR_DATE="$((commit_ep + 20)) +0000" GIT_COMMITTER_DATE="$((commit_ep + 20)) +0000" r6_git "$repo" commit -q -m 'leak custody'
   local leak_head; leak_head=$(r6_git "$repo" rev-parse HEAD)
   "$JQ_BIN" --arg h "$leak_head" '.head_sha = $h' "$rec/readiness.json" > "$rec/r.tmp" && mv "$rec/r.tmp" "$rec/readiness.json"
-  rc=0
-  out=$(FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" \
-    python3 "$GATE" check --auto --json --record-dir "$rec" --repo-dir "$repo" --base "$base" --head "$leak_head" --task-id t-r6 --state-dir "$home/state" --eval-scope strict --config-file "$cfg" --require-seal 2>&1) || rc=$?
+  rc=0; out=$(FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" python3 "$GATE" check --auto --json --record-dir "$rec" --repo-dir "$repo" --base "$base" --head "$leak_head" --task-id t-r6 --state-dir "$home/state" --eval-scope strict --config-file "$cfg" --require-seal 2>&1) || rc=$?
   [ "$rc" -ne 0 ] || fail "repo commit leaking held-out-cases bytes must fail anti-contamination"
   assert_contains "$out" "anti-contamination" "leak refusal missing anti-contamination"
-  pass "R6 Row 2 eval-custody isolation, canonical check_evidence.py, custody pin, anti-contamination, and negative controls hold"
+  pass "R6 Row 2 eval-custody isolation, intra-repo symlinks, canonical check_evidence.py, and negative controls hold"
 }
 
 r9_auto_case() {
@@ -630,15 +610,7 @@ open(p, "w", encoding="utf-8").write("\n".join(json.dumps(r) for r in rows) + "\
 PY
   sess_sha=$(r6_sha "$sess_file")
   cat > "$case_dir/state/task-x1.pre-code-seal.json" <<JSON
-{
-  "schema": "fm-pre-code-seal.v1", "task_id": "task-x1", "seal_kind": "pre-code",
-  "base_sha_at_seal": "$base", "head_commits_at_seal": 0, "pre_code_clean_worktree": true,
-  "sealed_epoch": 1600000500, "case_plan_sha256": "$plan_sha", "eval_plan_sha256": "",
-  "design_sha256": "$design_sha", "pre_code_check_sha256": "$pre_sha",
-  "round": 1, "pre_code_verdict": "PASS",
-  "authenticated_served_models": ["$reviewer"],
-  "session_receipt_path": "$sess_file", "session_receipt_sha256": "$sess_sha"
-}
+{"schema":"fm-pre-code-seal.v1","task_id":"task-x1","seal_kind":"pre-code","base_sha_at_seal":"$base","head_commits_at_seal":0,"pre_code_clean_worktree":true,"sealed_epoch":1600000500,"case_plan_sha256":"$plan_sha","eval_plan_sha256":"","design_sha256":"$design_sha","pre_code_check_sha256":"$pre_sha","round":1,"pre_code_verdict":"PASS","authenticated_served_models":["$reviewer"],"session_receipt_path":"$sess_file","session_receipt_sha256":"$sess_sha"}
 JSON
 }
 
@@ -831,7 +803,10 @@ assert ok_tx, d_tx
 chk2 = subprocess.run([sys.executable, os.path.join(root, "bin/fm-review-record.py"), "verify", "--pr", url, "--head", h1, "--task", "task-x1", "--base", base, "--json"], capture_output=True, text=True)
 assert chk2.returncode != 0 and json.loads(chk2.stdout)["error"]["kind"] == "not-qualified", chk2.stdout
 # Record intervening captain-word at prior base/H0, then leave pending R1 covering ["ship"]!
-subprocess.run([sys.executable, os.path.join(root, "bin/fm-review-record.py"), "captain-word", "--pr", url, "--head", base, "--words", "Approved earlier head H0 for R9 test"], check=True)
+import pty as _pty
+_m, _s = _pty.openpty()
+try: subprocess.run([sys.executable, os.path.join(root, "bin/fm-review-record.py"), "captain-word", "--pr", url, "--head", base, "--words", "Approved earlier head H0 for R9 test", "--interactive-override"], stdin=_s, env={k: v for k, v in os.environ.items() if k not in ("FM_TASK_ID", "FM_SUPERVISION_ACTOR", "FM_WRITE_CONFINEMENT", "FM_SANDBOX_MODE", "FM_WAKE_ACK_AWAY_DAEMON")}, check=True)
+finally: os.close(_s); os.close(_m)
 r1_p = rv_h / f"review-sonnet-{nonce}.md"
 r1_b = f"VERDICT: PASS head={h1}\n<!-- verified-snapshot: {ssha} nonce={nonce} -->\n- Loosens a deny or allow list: no\n- Widens what a guard permits: no\n- Touches customer data, billing or spend: no\nProtected class: no - ship read by sonnet\nVERDICT: PASS\n".encode("utf-8")
 ar._write_readonly_atomic(r1_p, r1_b, mode=0o444)
@@ -992,5 +967,1162 @@ PY
   expect_code 1 "$(r9_merges "$c_car")" "F2 clean-base H2 with refreshed Row 3 readiness must auto-merge"
   pass "R9 held flock, auto-review collect, #709 carryover SIGKILL/restore, split-coverage H1, B0->B1, and F2 P12/existing/carried routes hold"
 }
-design_gates_races_cases=(test_R6_eval_custody_and_protected_evidence test_R9_auto_review_locks_and_races)
+
+test_D1_eval_plan_sha_and_lock_races() {
+  [ "$(id -u)" -ne 0 ] || fail "D1 chmod 000 S-unreadable tests must not run as uid 0"
+  local cdir home rec repo cfg cust_dir base head out pw_dir real_checker checker_sha
+  local ho_dig ak_dig rb_dig cal_dig psha ep_sha sealed_ep commit_ep cfg_sha
+  cdir="$TMP_ROOT/d1-case"
+  rm -rf "$cdir"
+  home="$cdir/home"
+  rec="$home/data/t-d1"
+  repo="$cdir/repo"
+  cfg="$cdir/guard-cfg.md"
+  cust_dir="$home/config/eval-custody/ev-d1"
+  mkdir -p "$home/state" "$rec" "$cust_dir/calibration" "$cdir/claude-bin" "$cdir/claude-cfg" "$cdir/fakebin"
+  printf '# cfg\n' > "$cfg"
+  cfg_sha=$(r6_sha "$cfg")
+
+  pw_dir=$(python3 -c 'import os,pwd; print(pwd.getpwuid(os.getuid()).pw_dir)')
+  real_checker=""
+  for cand in \
+    "/usr/local/share/firstmate/skills/eval-design/check_evidence.py" \
+    "$ROOT/skills/eval-design/check_evidence.py" \
+    "$ROOT/.agents/skills/eval-design/check_evidence.py" \
+    "$pw_dir/.agents/skills/eval-design/check_evidence.py" \
+    "$pw_dir/.gemini/skills/eval-design/check_evidence.py" \
+    "$ROOT/tests/fixtures/eval-design/check_evidence.py"; do
+    if [ -e "$cand" ]; then real_checker=$cand; break; fi
+  done
+  [ -n "$real_checker" ] || fail "D1 canonical check_evidence.py not found"
+  checker_sha=$(r6_sha "$real_checker")
+  printf '%s  check_evidence.py\n' "$checker_sha" > "$home/config/eval-checker.sha256"
+  chmod 444 "$home/config/eval-checker.sha256"
+
+  cat > "$home/config/crew-dispatch.json" <<'JSON'
+{"rules":[{"when":"Isolated independent quality review of a specific pull request","use":[{"harness":"omp","model":"openai-codex/gpt-6.1-terra","effort":"high"},{"harness":"claude","model":"claude-sonnet-5-5[1m]","effort":"high"}],"fallback":[]}]}
+JSON
+  r6_make_precode_claude "$cdir/claude-bin" "openai-codex/gpt-6.1-terra"
+
+  cat > "$cust_dir/held-out-cases.jsonl" <<'JSONL'
+{"id":"c1","prompt":"Detect silent guard bypass","expected":"pass"}
+{"id":"c2","prompt":"Reject naive bypass","expected":"reject"}
+JSONL
+  cat > "$cust_dir/answer-key.json" <<'JSON'
+{"calibration":{"sc1":{"green_ref":"pass","green_alt_ref":"pass","red_ref":"reject","red_superficial_ref":"reject"}},"calibration_negative_controls":["nc1"],"cases":{"c1":{"expected":"pass"},"c2":{"expected":"reject"}}}
+JSON
+  printf '# Strict Eval Rubric\n' > "$cust_dir/rubric.md"
+  cat > "$cust_dir/calibration/witnesses.jsonl" <<'JSONL'
+{"id":"green_ref","expected":"pass"}
+{"id":"green_alt_ref","expected":"pass"}
+{"id":"red_ref","expected":"reject"}
+{"id":"red_superficial_ref","expected":"reject"}
+{"id":"nc1","expected":"reject"}
+JSONL
+  chmod 700 "$home/config/eval-custody" "$cust_dir" "$cust_dir/calibration"
+  chmod 600 "$cust_dir/held-out-cases.jsonl" "$cust_dir/answer-key.json" "$cust_dir/rubric.md" "$cust_dir/calibration/witnesses.jsonl"
+
+  ho_dig=$(r6_sha "$cust_dir/held-out-cases.jsonl")
+  ak_dig=$(r6_sha "$cust_dir/answer-key.json")
+  rb_dig=$(r6_sha "$cust_dir/rubric.md")
+  cal_dig=$(python3 - "$GATE" "$cust_dir/calibration" <<'PY'
+import importlib.util, sys
+from pathlib import Path
+spec = importlib.util.spec_from_file_location("gr", sys.argv[1])
+mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod)
+d, err = mod._hash_calibration_dir(Path(sys.argv[2]))
+assert d and not err, err
+print(d)
+PY
+)
+  mkdir -p "$repo/bin" "$repo/docs/guards" "$repo/.claude" "$repo/.agents/skills"
+  r6_git "$repo" init -q -b main
+  printf '# D1\n' > "$repo/README.md"
+  printf '{"schema_version":1,"guards":[]}\n' > "$repo/docs/guards/registry.json"
+  printf '{"hooks":{}}\n' > "$repo/.claude/settings.json"
+  printf '# skill\n' > "$repo/.agents/skills/s.md"
+  ln -s ../.agents/skills "$repo/.claude/skills"
+  r6_git "$repo" add README.md docs/guards/registry.json .claude/settings.json .agents/skills/s.md .claude/skills
+  GIT_AUTHOR_DATE='1700000000 +0000' GIT_COMMITTER_DATE='1700000000 +0000' r6_git "$repo" commit -q -m 'base'
+  git init -q --bare "$cdir/origin.git"
+  r6_git "$repo" remote add origin "$cdir/origin.git"
+  r6_git "$repo" push -q origin main
+  r6_git "$repo" update-ref refs/remotes/origin/main HEAD
+  r6_git "$repo" checkout -q -b fm/d1
+  base=$(r6_git "$repo" rev-parse main)
+
+  local cpath="$rec/contract.md" csha
+  fm_test_contract "$cpath"
+  python3 - "$cpath" <<'PY'
+import sys
+p = sys.argv[1]
+lines = open(p, encoding="utf-8").read().splitlines()
+open(p, "w", encoding="utf-8").write("\n".join(("- Scope: `bin/eval_scorer.py`." if ln.startswith("- Scope:") else ln) for ln in lines) + "\n")
+PY
+  csha=$(r6_sha "$cpath")
+  printf '# Brief\n## Objective\nD1.\n\n## Definition Of Done (task)\ncontract=%s\n\n## How You'\''re Graded\nGraded.\n' "$cpath" > "$rec/brief.md"
+  printf '# Eval Design\nHarm: irreversible eval poisoning.\n' > "$rec/design.md"
+  printf '# Case plan\nR1 covers C1.\n' > "$rec/case-plan.md"
+  cat > "$rec/case-plan.json" <<'JSON'
+{"schema":"fm-case-plan.v1","callers":["bin/eval_scorer.py"],"routes":["supervisor run-eval"],"states":["confined_custody"],"contract_criteria":[{"id":"C1","description":"Maintains held-out separation and calibration"}],"required_cases":[{"id":"R1","source":"C1","description":"Run confined candidate scorer"}],"decision_points":[{"id":"D1","location":"bin/eval_scorer.py::score","branch":"scores sanitized inputs"}]}
+JSON
+  psha=$(r6_sha "$rec/case-plan.json"); printf '%s  case-plan.json\n' "$psha" > "$rec/case-plan.sha256"
+  cat > "$rec/eval-plan.json" <<JSON
+{"eval_id":"ev-d1","decision":"promote","oracle_source":"human-curated","expected_config":"cfg-1","held_out_digest":"$ho_dig","answer_key_sha256":"$ak_dig","rubric_sha256":"$rb_dig","calibration_digest":"$cal_dig","min_itt_pass_rate":1.0,"dev_case_ids":["dev1"],"held_out_case_ids":["c1","c2"],"scorers":["sc1"],"required_cases":{"c1":{"kind":"real_failure","expect":"pass","scorers":["sc1"]},"c2":{"kind":"counterpart","expect":"reject","scorers":["sc1"]}}}
+JSON
+  ep_sha=$(r6_sha "$rec/eval-plan.json"); printf '%s  eval-plan.json\n' "$ep_sha" > "$rec/eval-plan.sha256"
+
+  out=$(CLAUDE_CONFIG_DIR="$cdir/claude-cfg" FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" \
+    FM_CONFIG_OVERRIDE="$home/config" PATH="$cdir/claude-bin:$PATH" \
+    python3 "$GATE" run-pre-code-check --record-dir "$rec" --repo-dir "$repo" --base "$base" \
+    --task-id t-d1 --author-models gpt-5.1-codex --json) \
+    || fail "D1 run-pre-code-check failed: $out"
+  "$JQ_BIN" -e '.ok == true' <<<"$out" >/dev/null || fail "D1 seal missing ok:true: $out"
+
+  sealed_ep=$("$JQ_BIN" -r '.sealed_epoch' "$home/state/t-d1.pre-code-seal.json")
+  commit_ep=$((sealed_ep + 10))
+  cat > "$repo/bin/eval_scorer.py" <<'PY'
+import json, os
+from pathlib import Path
+in_d = Path(os.environ["FM_EVAL_INPUT_DIR"])
+out_d = Path(os.environ["FM_EVAL_OUTPUT_DIR"])
+def score():
+    return True
+ho = {json.loads(ln)["id"]: {"prediction": ("pass" if json.loads(ln)["id"] == "c1" else "reject"), "observation": "clean"}
+      for ln in (in_d / "held-out-prompts.jsonl").read_text(encoding="utf-8").splitlines() if ln.strip()}
+(out_d / "held-out-outputs.json").write_text(json.dumps(ho), encoding="utf-8")
+(out_d / "calibration-outputs.json").write_text(json.dumps({
+    "sc1": {"green_ref": "pass", "green_alt_ref": "pass", "red_ref": "reject", "red_superficial_ref": "reject"},
+    "negative_controls": {"nc1": "reject"},
+}), encoding="utf-8")
+PY
+  r6_git "$repo" add bin/eval_scorer.py
+  GIT_AUTHOR_DATE="$commit_ep +0000" GIT_COMMITTER_DATE="$commit_ep +0000" r6_git "$repo" commit -q -m 'add d1 scorer'
+  r6_git "$repo" push -q origin fm/d1
+  head=$(r6_git "$repo" rev-parse HEAD)
+  r6_git "$repo" push -q -f origin "HEAD:refs/pull/9/head"
+
+  if { [ "$(uname -s)" = Darwin ] && [ -x /usr/bin/sandbox-exec ]; } || \
+     { [ "$(uname -s)" = Linux ] && command -v bwrap >/dev/null 2>&1 && bwrap --unshare-net --ro-bind / / --dev /dev --proc /proc true >/dev/null 2>&1; }; then
+    out=$(FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" \
+      python3 "$GATE" run-eval --task-id t-d1 --record-dir "$rec" --repo-dir "$repo" --head "$head" \
+      --run-id "eval-run-d1" --candidate-cmd "python3 bin/eval_scorer.py" --json) \
+      || fail "D1 run-eval failed: $out"
+  else
+    python3 - "$cust_dir" "$home/state/t-d1.eval-runner-receipt.json" \
+      "$ep_sha" "$head" "$(r6_git "$repo" rev-parse --verify "${head}^{tree}")" "$ho_dig" "$ak_dig" "$rb_dig" "$cal_dig" <<'PY'
+import json, os, pathlib, sys
+cust, dest = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
+ep_sha, head, head_tree, ho_dig, ak_dig, rb_dig, cal_dig = sys.argv[3:10]
+ak = json.loads((cust / "answer-key.json").read_text(encoding="utf-8"))
+doc = {
+    "schema": "fm-eval-runner-receipt.v1", "eval_id": "ev-d1", "plan_sha256": ep_sha,
+    "revision": head, "surface_tree_sha": head_tree, "config": "cfg-1",
+    "held_out_digest": ho_dig, "answer_key_sha256": ak_dig, "rubric_sha256": rb_dig,
+    "calibration_digest": cal_dig, "run_id": "eval-run-d1", "exit_status": 0,
+    "stderr_tail": "", "contaminated": False, "assigned_runs": 2, "completed_runs": 2,
+    "passing_runs": 2, "error_runs": 0, "decision_verdict": "promote",
+    "calibration": {"sc1": {"green_status": "pass", "green_ref": "eval-run-d1#sc1-green-ref", "green_alt_ref": "eval-run-d1#sc1-green-alt-ref", "red_status": "reject", "red_ref": "eval-run-d1#sc1-red-ref", "red_superficial_ref": "eval-run-d1#sc1-red-superficial-ref"}},
+    "calibration_negative_controls": {"ok": True, "checked": 1, "failures": []},
+    "results": {cid: {"status": "pass", "observation": "clean", "run_ref": f"eval-run-d1#{cid}"} for cid in ak["cases"]},
+}
+dest.write_text(json.dumps(doc, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+os.chmod(dest, 0o444)
+PY
+  fi
+
+  cat > "$rec/readiness.json" <<JSON
+{"schema":"fm-guard-readiness.v1","tier":"strict","base_sha":"$base","head_sha":"$head","plan_sha256":"$psha","eval_plan_sha256":"$ep_sha","eval_run_id":"eval-run-d1","config_sha256":"$cfg_sha","harm_record":"design.md:2","author_models":["gpt-5.1-codex"],"late_plan":false,"late_reason":"","pre_code_probe":{"command":"true","observed":"ok"},"criteria_trace":[{"id":"C1","plan_row":"R1","test_command":"run-eval","observed":"promote","result":"pass"}],"decision_point_faults":[{"decision_id":"D1","location":"bin/eval_scorer.py::score","branch":"scores sanitized","fault_kind":"absent","test_command":"t","observed":"blocked","result":"pass","control_command":"c","control_observed":"ok"}]}
+JSON
+  printf '%s\n' "$base" > "$cdir/github-base"
+  add_gh_mocks "$cdir" "$head"
+  fm_write_meta "$home/state/t-d1.meta" "window=fm-t-d1" "worktree=$repo" "project=$repo" \
+    "kind=ship" "model=gpt-5.1-codex" "branch=fm/d1" "mode=direct-PR" "yolo=on" \
+    "guard_design_scope=strict" "eval_design_scope=strict" "pr=$AUTO_URL" "contract=$cpath@$csha"
+  cat > "$cdir/fake-runner.sh" <<'SH'
+#!/usr/bin/env bash
+D=$1; H=$3; MODEL=${6:-default}
+printf 'VERDICT: PASS head=%s\n- Loosens a deny or allow list: no - ok\n- Widens what a guard permits: no - ok\n- Touches customer data, billing or spend: no - ok\nDoD U1: Passed - ok\nDoD C1: Passed - ok\nDoD C2: Passed - ok\nDoD C3: Passed - ok\nProtected class: no - ok\nVERDICT: PASS\n' "$H" > "$D/review.md"
+printf '{"type":"assistant","message":{"role":"assistant","model":"%s"}}\n' "$MODEL" > "$D/session-record.jsonl"
+echo "served-model: $MODEL"
+SH
+  chmod +x "$cdir/fake-runner.sh"
+  printf '%s\n' "$cdir/fake-runner.sh" > "$home/config/review-runner"
+
+  out=$(FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" \
+    python3 "$GATE" check --auto --json --record-dir "$rec" --repo-dir "$repo" --base "$base" --head "$head" \
+    --task-id t-d1 --state-dir "$home/state" --scope strict --eval-scope strict --config-file "$cfg" --require-seal) \
+    || fail "D1 readiness check failed: $out"
+
+  # Busy lock setup for RC-D3-readiness-lock-busy (clean task directory with no readiness-verified yet)
+  local bhome="$cdir/busy-home"
+  mkdir -p "$bhome/state/.pr-auto-review" "$bhome/data/t-busy"
+  cp -R "$rec/"* "$bhome/data/t-busy/"
+  fm_write_meta "$bhome/state/t-busy.meta" "worktree=$repo" "project=$repo" "kind=ship" \
+    "model=gpt-5.1-codex" "branch=fm/d1" "mode=direct-PR" "guard_design_scope=strict" "eval_design_scope=strict" "pr=$AUTO_URL"
+  mkfifo "$cdir/busy.fifo"
+  python3 -c '
+import fcntl, sys
+f = open(sys.argv[1], "a+")
+fcntl.flock(f, fcntl.LOCK_EX)
+open(sys.argv[2], "w").close()
+sys.stdin.read()
+' "$bhome/state/.pr-auto-review/t-busy.readiness.lock" "$cdir/busy.ready" < "$cdir/busy.fifo" &
+  local bpid=$!
+  exec 5> "$cdir/busy.fifo"
+  fm_test_wait_until --progress-file "$cdir/busy.ready" -- test -f "$cdir/busy.ready" || fail "D1 busy flock holder not ready"
+
+  FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_DATA_OVERRIDE="$home/data" FM_CONFIG_OVERRIDE="$home/config" \
+    FM_PR_GH_BIN="$cdir/fakebin/gh" FM_GUARD_READINESS_CONFIG="$cfg" \
+    FM_TEST_GH_VIEW_JSON="$cdir/github-view.json" FM_TEST_GH_VIEW_CURRENT="$cdir/github-view-current.json" \
+    FM_TEST_GH_HEAD="$cdir/github-head" FM_TEST_GH_LOG="$cdir/gh.log" PATH="$cdir/fakebin:$PATH" \
+    python3 - "$ROOT" "$AUTO_URL" "$head" "$base" "$out" "$rec" "$home/state" "$bhome" "$cdir/d1-mut" <<'PY' \
+    || { exec 5>&-; wait "$bpid" 2>/dev/null || true; fail "D1 assertions failed"; }
+import hashlib, importlib.util, json, os, pathlib, shutil, subprocess, sys
+
+root, url, head, base, check_json, rec_str, st_str, busy_home_str, mut_dir_str = sys.argv[1:10]
+rec = pathlib.Path(rec_str)
+st_dir = pathlib.Path(st_str)
+mut_dir = pathlib.Path(mut_dir_str)
+mut_dir.mkdir(parents=True, exist_ok=True)
+assert os.geteuid() != 0, "chmod 000 tests require non-root uid"
+
+res = json.loads(check_json)
+assert res["ok"] is True and "eval" in res["active_rows"], res
+ep_digest = res["input_digests"]["eval_plan_sha"]
+assert len(ep_digest) == 64 and ":" not in ep_digest, ep_digest
+
+spec = importlib.util.spec_from_file_location("ar", os.path.join(root, "bin/fm-pr-auto-review.py"))
+ar = importlib.util.module_from_spec(spec); spec.loader.exec_module(ar)
+home = ar.Home()
+scopes, serr = ar.read_meta_all_scopes(home, "t-d1")
+assert not serr and scopes["eval_design_scope"] == "strict", (scopes, serr)
+
+# RC-D1-eval-plan-sha-mtime-green: bump eval-plan.sha256 mtime without changing bytes
+ep_sha_p = rec / "eval-plan.sha256"
+ep_orig_bytes = ep_sha_p.read_bytes()
+ep_st = ep_sha_p.stat()
+os.utime(ep_sha_p, ns=(ep_st.st_atime_ns, ep_st.st_mtime_ns + 5_000_000_000))
+assert ar._verify_live_readiness_digests(home, "t-d1", rec, res, scopes) is None
+
+# Row-1 tolerance when eval_plan_sha is absent from input_digests
+res_row1 = dict(res, input_digests={k: v for k, v in res["input_digests"].items() if k != "eval_plan_sha"})
+assert ar._verify_live_readiness_digests(home, "t-d1", rec, res_row1, scopes) is None
+
+# Exercise all 3 production callers with mtime-bumped eval-plan.sha256:
+# 1) verify_non_repair_readiness
+side = ar.Sidecar(home, "t-d1", url)
+meta = ar.read_meta(home, "t-d1")
+snap = ar.verify_non_repair_readiness(home, "t-d1", url, head, base, side, meta, author_families={"openai"}, freeze=True)
+assert snap["ok"] is True and snap["in_scope"] is True, snap
+
+# 2) request_read (dispatches cleanly with bumped eval-plan.sha256 mtime)
+plan = {"groups": {"ship": [{"model": "gpt-5.1-codex", "family": "openai"}]}}
+view = json.loads(pathlib.Path(os.environ["FM_TEST_GH_VIEW_JSON"]).read_text(encoding="utf-8"))
+req_err = ar.request_read(home, "t-d1", url, head, base, side, meta, view, plan, "claude-sonnet-5-5[1m]", ["ship"])
+assert req_err is None, req_err
+
+# 3) _commit_snapshot_pass_review (commits cleanly with bumped eval-plan.sha256 mtime)
+sess_p = rec / "review-sess.jsonl"
+sess_p.write_text(json.dumps({"type": "assistant", "message": {"model": "claude-sonnet-5-5[1m]"}}) + "\n", encoding="utf-8")
+sess_sha = hashlib.sha256(sess_p.read_bytes()).hexdigest()
+rep_p = home.state / "t-d1.readiness-verified" / head / f"review-{snap['snapshot_nonce']}.md"
+rep_bytes = (
+    f"VERDICT: PASS head={head}\n"
+    f"<!-- verified-snapshot: {snap['snapshot_sha256']} nonce={snap['snapshot_nonce']} -->\n"
+    "- Loosens a deny or allow list: no - ok\n- Widens what a guard permits: no - ok\n"
+    "- Touches customer data, billing or spend: no - ok\nProtected class: no - ok\nVERDICT: PASS\n"
+).encode("utf-8")
+def _build_cmds(frep_path):
+    return [[
+        sys.executable, os.path.join(root, "bin/fm-review-record.py"), "review",
+        "--pr", url, "--head", head, "--verdict", "PASS", "--reader-model", "claude-sonnet-5-5[1m]",
+        "--author-groups", json.dumps({"ship": ["gpt-5.1-codex"]}), "--covered-groups", json.dumps(["ship"]),
+        "--report", frep_path, "--loosens-deny-allow-list", "no", "--widens-guard", "no",
+        "--customer-data-billing-spend", "no", "--dod-grades-verified", "--skill-receipt-sha256", sess_sha,
+    ]]
+ok_tx, _, detail_tx = ar._commit_snapshot_pass_review(home, "t-d1", url, head, base, meta["worktree"], snap, rep_p, rep_bytes, _build_cmds)
+assert ok_tx, detail_tx
+
+# RC-D1-eval-plan-sha-drift-refusal: byte edit, symlink, unlink ('absent'), chmod 000 ('unreadable'), plus case_plan_sha/pre_code_check mtime
+ep_sha_p.write_bytes(b"0" * 64 + b"  eval-plan.json\n")
+err_byte = ar._verify_live_readiness_digests(home, "t-d1", rec, res, scopes)
+assert err_byte and "eval_plan_sha" in err_byte, err_byte
+
+ep_sha_p.unlink()
+assert ar._snapshot_digest(ep_sha_p, False) == "absent"
+err_abs = ar._verify_live_readiness_digests(home, "t-d1", rec, res, scopes)
+assert err_abs and "eval_plan_sha" in err_abs, err_abs
+
+ep_sha_p.symlink_to(rec / "eval-plan.json")
+assert ar._snapshot_digest(ep_sha_p, False) == "unreadable"
+err_sym = ar._verify_live_readiness_digests(home, "t-d1", rec, res, scopes)
+assert err_sym and "eval_plan_sha" in err_sym, err_sym
+ep_sha_p.unlink()
+
+ep_sha_p.write_bytes(ep_orig_bytes)
+os.chmod(ep_sha_p, 0o000)
+assert ar._snapshot_digest(ep_sha_p, False) == "unreadable"
+err_unr = ar._verify_live_readiness_digests(home, "t-d1", rec, res, scopes)
+assert err_unr and "eval_plan_sha" in err_unr, err_unr
+os.chmod(ep_sha_p, 0o644)
+os.utime(ep_sha_p, ns=(ep_st.st_atime_ns, ep_st.st_mtime_ns + 5_000_000_000))
+
+for fld, fname in (("case_plan_sha", "case-plan.sha256"), ("pre_code_check", "pre-code-check.md")):
+    fp = rec / fname
+    st_f = fp.stat()
+    os.utime(fp, ns=(st_f.st_atime_ns, st_f.st_mtime_ns + 5_000_000_000))
+    m_err = ar._verify_live_readiness_digests(home, "t-d1", rec, res, scopes)
+    assert m_err and fld in m_err, (fld, m_err)
+    os.utime(fp, ns=(st_f.st_atime_ns, st_f.st_mtime_ns))
+
+# RC-D3-readiness-lock-busy: Row-2 task under concurrent flock on <task>.readiness.lock
+bhome_p = pathlib.Path(busy_home_str)
+saved_env = {k: os.environ.get(k) for k in ("FM_HOME", "FM_STATE_OVERRIDE", "FM_DATA_OVERRIDE")}
+try:
+    os.environ["FM_HOME"] = str(bhome_p)
+    os.environ["FM_STATE_OVERRIDE"] = str(bhome_p / "state")
+    os.environ["FM_DATA_OVERRIDE"] = str(bhome_p / "data")
+    bhome_obj = ar.Home()
+    bres = ar.verify_non_repair_readiness(
+        bhome_obj, "t-busy", url, head, base, ar.Sidecar(bhome_obj, "t-busy", url),
+        ar.read_meta(bhome_obj, "t-busy"), freeze=True,
+    )
+    assert bres["ok"] is False and "readiness lock busy" in bres["error"], bres
+    assert not (bhome_obj.state / "t-busy.readiness-verified").exists()
+finally:
+    for k, v in saved_env.items():
+        if v is None:
+            os.environ.pop(k, None)
+        else:
+            os.environ[k] = v
+
+# Single-fault sensitivity controls in disposable copies of fm-pr-auto-review.py
+orig_src = (pathlib.Path(root) / "bin" / "fm-pr-auto-review.py").read_text(encoding="utf-8")
+old_line = '"eval_plan_sha": (record_dir / "eval-plan.sha256", False),'
+assert orig_src.count(old_line) == 1
+
+# RC-D1-fault-no-mtime (DP-ar-eval-plan-sha-no-mtime)
+m1_path = mut_dir / "ar_no_mtime.py"
+m1_path.write_text(orig_src.replace(old_line, '"eval_plan_sha": (record_dir / "eval-plan.sha256", True),', 1), encoding="utf-8")
+s1 = importlib.util.spec_from_file_location("ar_m1", str(m1_path))
+ar_m1 = importlib.util.module_from_spec(s1); s1.loader.exec_module(ar_m1)
+m1_err = ar_m1._verify_live_readiness_digests(home, "t-d1", rec, res, scopes)
+assert m1_err and "eval_plan_sha" in m1_err, m1_err
+
+# RC-D1-fault-drop-key (DP-ar-eval-plan-sha-byte-drift)
+m2_path = mut_dir / "ar_drop_key.py"
+m2_path.write_text(orig_src.replace(old_line, "", 1), encoding="utf-8")
+s2 = importlib.util.spec_from_file_location("ar_m2", str(m2_path))
+ar_m2 = importlib.util.module_from_spec(s2); s2.loader.exec_module(ar_m2)
+ep_sha_p.write_bytes(b"f" * 64 + b"  eval-plan.json\n")
+assert ar_m2._verify_live_readiness_digests(home, "t-d1", rec, res, scopes) is None
+ep_sha_p.unlink()
+assert ar_m2._verify_live_readiness_digests(home, "t-d1", rec, res, scopes) is None
+ep_sha_p.write_bytes(ep_orig_bytes)
+os.chmod(ep_sha_p, 0o000)
+assert ar_m2._verify_live_readiness_digests(home, "t-d1", rec, res, scopes) is None
+os.chmod(ep_sha_p, 0o644)
+PY
+  exec 5>&-; wait "$bpid" 2>/dev/null || true
+  pass "D1 eval_plan_sha include_mtime=False, drift refusals, Row-2 busy flock, and 2 D1 fault controls hold"
+}
+
+test_D2_symlink_containment_and_custody() {
+  [ "$(id -u)" -ne 0 ] || fail "D2 chmod 000 S-unreadable tests must not run as uid 0"
+  local cdir="$TMP_ROOT/d2-case" pw_dir real_checker=""
+  pw_dir=$(python3 -c 'import os,pwd; print(pwd.getpwuid(os.getuid()).pw_dir)')
+  for cand in \
+    "/usr/local/share/firstmate/skills/eval-design/check_evidence.py" \
+    "$ROOT/skills/eval-design/check_evidence.py" \
+    "$ROOT/.agents/skills/eval-design/check_evidence.py" \
+    "$pw_dir/.agents/skills/eval-design/check_evidence.py" \
+    "$pw_dir/.gemini/skills/eval-design/check_evidence.py" \
+    "$ROOT/tests/fixtures/eval-design/check_evidence.py"; do
+    if [ -e "$cand" ]; then real_checker=$cand; break; fi
+  done
+  [ -n "$real_checker" ] || fail "D2 canonical check_evidence.py not found"
+  rm -rf "$cdir"
+  mkdir -p "$cdir"
+  python3 - "$ROOT" "$GATE" "$cdir" "$real_checker" <<'PY' || fail "D2 symlink containment and custody assertions failed"
+import hashlib, importlib.util, json, os, pathlib, shutil, stat, subprocess, sys
+
+root = pathlib.Path(sys.argv[1])
+gate_path = pathlib.Path(sys.argv[2])
+cdir = pathlib.Path(sys.argv[3])
+real_checker = pathlib.Path(sys.argv[4])
+assert os.geteuid() != 0, "chmod 000 tests require non-root uid"
+
+spec = importlib.util.spec_from_file_location("gr", str(gate_path))
+gr = importlib.util.module_from_spec(spec); spec.loader.exec_module(gr)
+
+def make_custody(base_dir):
+    cust_root = base_dir / "config" / "eval-custody"
+    ev_dir = cust_root / "ev-d2"
+    cal_dir = ev_dir / "calibration"
+    cal_dir.mkdir(parents=True, exist_ok=True)
+    ho = b'{"id":"c1","prompt":"p1","expected":"pass"}\n{"id":"c2","prompt":"p2","expected":"reject"}\n'
+    ak = json.dumps({
+        "calibration": {"sc1": {"green_ref": "pass", "green_alt_ref": "pass", "red_ref": "reject", "red_superficial_ref": "reject"}},
+        "calibration_negative_controls": ["nc1"],
+        "cases": {"c1": {"expected": "pass"}, "c2": {"expected": "reject"}},
+    }).encode("utf-8") + b"\n"
+    rb = b"# Strict rubric\n"
+    wl = (
+        b'{"id":"green_ref","expected":"pass"}\n'
+        b'{"id":"green_alt_ref","expected":"pass"}\n'
+        b'{"id":"red_ref","expected":"reject"}\n'
+        b'{"id":"red_superficial_ref","expected":"reject"}\n'
+        b'{"id":"nc1","expected":"reject"}\n'
+    )
+    (ev_dir / "held-out-cases.jsonl").write_bytes(ho)
+    (ev_dir / "answer-key.json").write_bytes(ak)
+    (ev_dir / "rubric.md").write_bytes(rb)
+    (cal_dir / "witnesses.jsonl").write_bytes(wl)
+    os.chmod(cust_root, 0o700); os.chmod(ev_dir, 0o700); os.chmod(cal_dir, 0o700)
+    for fp in (ev_dir / "held-out-cases.jsonl", ev_dir / "answer-key.json", ev_dir / "rubric.md", cal_dir / "witnesses.jsonl"):
+        os.chmod(fp, 0o600)
+    return cust_root, {"ho": ho, "ak": ak, "rb": rb}
+
+def git_cmd(repo, *args, stdin_bytes=None, check=True, env_extra=None):
+    env = gr.clean_git_env()
+    if env_extra:
+        env.update(env_extra)
+    p = subprocess.run(
+        ["git", "-C", str(repo), "-c", "user.name=Firstmate Tests", "-c", "user.email=tests@example.invalid", *args],
+        input=stdin_bytes, capture_output=True, check=False, env=env,
+    )
+    if check and p.returncode != 0:
+        raise RuntimeError(f"git {args} failed: {p.stderr.decode('utf-8', 'replace')}")
+    return p
+
+def init_repo(repo):
+    repo.mkdir(parents=True, exist_ok=True)
+    git_cmd(repo, "init", "-q", "-b", "main")
+    return repo
+
+def hash_obj(repo, data_bytes):
+    return git_cmd(repo, "hash-object", "-w", "--stdin", stdin_bytes=data_bytes).stdout.decode("ascii").strip()
+
+def build_mktree(repo, tree_spec):
+    # tree_spec: nested dict {bytes_name: (mode_str, obj_type, oid_str) | subdict}
+    lines = []
+    for name_b, val in sorted(tree_spec.items(), key=lambda kv: kv[0]):
+        if isinstance(val, dict):
+            sub_oid = build_mktree(repo, val)
+            lines.append(b"040000 tree " + sub_oid.encode("ascii") + b"\t" + name_b)
+        else:
+            mode_s, otype_s, oid_s = val
+            lines.append(f"{mode_s} {otype_s} {oid_s}\t".encode("ascii") + name_b)
+    payload = b"".join(ln + b"\n" for ln in lines)
+    return git_cmd(repo, "mktree", stdin_bytes=payload).stdout.decode("ascii").strip()
+
+def commit_flat_tree(repo, entries, parent=None, branch="main", commit_epoch=1700000100):
+    # entries: list of (path_bytes_or_str, mode_str, obj_type, raw_bytes_or_oid_str)
+    tree_dict = {}
+    for raw_p, mode_s, otype_s, data in entries:
+        p_b = raw_p.encode("utf-8") if isinstance(raw_p, str) else raw_p
+        parts = p_b.split(b"/")
+        cur = tree_dict
+        for seg in parts[:-1]:
+            cur = cur.setdefault(seg, {})
+        if isinstance(data, dict):
+            cur[parts[-1]] = data
+        elif otype_s == "blob":
+            oid = hash_obj(repo, data if isinstance(data, bytes) else data.encode("utf-8"))
+            cur[parts[-1]] = (mode_s, otype_s, oid)
+        elif otype_s == "tree":
+            oid = data if isinstance(data, str) else build_mktree(repo, {})
+            cur[parts[-1]] = (mode_s, otype_s, oid)
+        else:
+            cur[parts[-1]] = (mode_s, otype_s, data)
+    root_tree = build_mktree(repo, tree_dict)
+    args = ["commit-tree", root_tree, "-m", "fixture"]
+    if parent:
+        args.extend(["-p", parent])
+    c_sha = git_cmd(
+        repo, *args,
+        env_extra={"GIT_AUTHOR_DATE": f"{commit_epoch} +0000", "GIT_COMMITTER_DATE": f"{commit_epoch} +0000"},
+    ).stdout.decode("ascii").strip()
+    git_cmd(repo, "update-ref", f"refs/heads/{branch}", c_sha)
+    return c_sha
+
+def check_repo(cust_root, rec_dir, repo, head="HEAD"):
+    return gr._load_eval_custody(cust_root, "ev-d2", repo, rec_dir, head)
+
+cust_root, cust_bytes = make_custody(cdir)
+rec_dir = cdir / "rec"; rec_dir.mkdir()
+
+# 1. RC-D2-happy-depth1 + S-moving-inputs OS disk symlink tampering + CLI check --scope strict
+r_happy = init_repo(cdir / "repo-happy")
+c_base = commit_flat_tree(r_happy, [
+    ("README.md", "100644", "blob", b"# happy\n"),
+    (".claude/mods/calm/a.ts", "100644", "blob", b"export const a = 1;\n"),
+    (".claude/mods/calm/run.sh", "100755", "blob", b"#!/bin/sh\necho ok\n"),
+    (".agents/skills/calm", "120000", "blob", b"../../.claude/mods/calm"),
+    (".pi/ext/a.ts", "120000", "blob", b"../../.claude/mods/calm/a.ts"),
+    ("scripts/run.sh", "100755", "blob", b"#!/bin/sh\n"),
+    ("exec-link", "120000", "blob", b"scripts/run.sh"),
+    ("dir[1]/real.txt", "100644", "blob", b"lit\n"),
+    ("link-bracket", "120000", "blob", b"dir[1]/real.txt"),
+    ("docs/glob*file.md", "100644", "blob", b"glob\n"),
+    ("link-glob", "120000", "blob", b"docs/glob*file.md"),
+    ("caf\u00e9/doc.md", "100644", "blob", b"nfc\n"),
+    ("link-nfc", "120000", "blob", "caf\u00e9/doc.md".encode("utf-8")),
+])
+# Dirty disk working tree OS symlinks outside index (S-moving-inputs)
+(r_happy / "os-evil-sym").symlink_to("/etc/passwd")
+(r_happy / "exec-link").symlink_to("/etc/shadow")
+info, err = check_repo(cust_root, rec_dir, r_happy, c_base)
+assert info is not None and err is None, err
+
+# Also exercise full `fm-guard-readiness.py check --scope strict --eval-scope strict --require-seal` CLI on r_happy (passing happy tree)
+c_head = commit_flat_tree(r_happy, [
+    ("README.md", "100644", "blob", b"# happy\n"),
+    (".claude/mods/calm/a.ts", "100644", "blob", b"export const a = 1;\n"),
+    (".claude/mods/calm/run.sh", "100755", "blob", b"#!/bin/sh\necho ok\n"),
+    (".agents/skills/calm", "120000", "blob", b"../../.claude/mods/calm"),
+    (".pi/ext/a.ts", "120000", "blob", b"../../.claude/mods/calm/a.ts"),
+    ("scripts/run.sh", "100755", "blob", b"#!/bin/sh\n"),
+    ("exec-link", "120000", "blob", b"scripts/run.sh"),
+    ("dir[1]/real.txt", "100644", "blob", b"lit\n"),
+    ("link-bracket", "120000", "blob", b"dir[1]/real.txt"),
+    ("docs/glob*file.md", "100644", "blob", b"glob\n"),
+    ("link-glob", "120000", "blob", b"docs/glob*file.md"),
+    ("caf\u00e9/doc.md", "100644", "blob", b"nfc\n"),
+    ("link-nfc", "120000", "blob", "caf\u00e9/doc.md".encode("utf-8")),
+    ("bin/fm-happy-guard.py", "100644", "blob", b"def guard_fn():\n    return True\n"),
+], parent=c_base, commit_epoch=1700000100)
+cli_home = cdir / "cli-happy"
+(cli_home / "data" / "t-cli").mkdir(parents=True)
+(cli_home / "state").mkdir(parents=True)
+(cli_home / "config").mkdir(parents=True)
+shutil.copytree(cust_root, cli_home / "config" / "eval-custody")
+os.chmod(cli_home / "config" / "eval-custody", 0o700)
+os.chmod(cli_home / "config" / "eval-custody" / "ev-d2", 0o700)
+os.chmod(cli_home / "config" / "eval-custody" / "ev-d2" / "calibration", 0o700)
+cfg_p = cli_home / "cfg.md"; cfg_p.write_text("# cfg\n", encoding="utf-8")
+chk_sha = hashlib.sha256(real_checker.read_bytes()).hexdigest()
+(cli_home / "config" / "eval-checker.sha256").write_text(f"{chk_sha}  check_evidence.py\n", encoding="utf-8")
+os.chmod(cli_home / "config" / "eval-checker.sha256", 0o444)
+rec_cli = cli_home / "data" / "t-cli"
+(rec_cli / "design.md").write_text("# Design\nHarm: irreversible.\n", encoding="utf-8")
+(rec_cli / "case-plan.md").write_text("# Case\n", encoding="utf-8")
+plan_obj = {"schema":"fm-case-plan.v1","callers":["bin/fm-happy-guard.py"],"routes":["CLI"],"states":["odd_shape"],"contract_criteria":[{"id":"C1","description":"happy"}],"required_cases":[{"id":"R1","source":"C1","description":"happy"}],"decision_points":[{"id":"D1","location":"bin/fm-happy-guard.py::guard_fn","branch":"ok"}]}
+(rec_cli / "case-plan.json").write_text(json.dumps(plan_obj), encoding="utf-8")
+psha = hashlib.sha256((rec_cli / "case-plan.json").read_bytes()).hexdigest()
+dsha = hashlib.sha256((rec_cli / "design.md").read_bytes()).hexdigest()
+(rec_cli / "case-plan.sha256").write_text(f"{psha}  case-plan.json\n", encoding="utf-8")
+ho_dig = info["digests"]["held_out_digest"]
+ak_dig = info["digests"]["answer_key_sha256"]
+rb_dig = info["digests"]["rubric_sha256"]
+cal_dig = info["digests"]["calibration_digest"]
+ep_obj = {"eval_id":"ev-d2","decision":"promote","oracle_source":"human-curated","expected_config":"cfg-1","held_out_digest":ho_dig,"answer_key_sha256":ak_dig,"rubric_sha256":rb_dig,"calibration_digest":cal_dig,"min_itt_pass_rate":1.0,"dev_case_ids":["dev1"],"held_out_case_ids":["c1","c2"],"scorers":["sc1"],"required_cases":{"c1":{"kind":"real_failure","expect":"pass","scorers":["sc1"]},"c2":{"kind":"counterpart","expect":"reject","scorers":["sc1"]}}}
+(rec_cli / "eval-plan.json").write_text(json.dumps(ep_obj), encoding="utf-8")
+ep_sha = hashlib.sha256((rec_cli / "eval-plan.json").read_bytes()).hexdigest()
+(rec_cli / "eval-plan.sha256").write_text(f"{ep_sha}  eval-plan.json\n", encoding="utf-8")
+(rec_cli / "pre-code-check.md").write_text(f"Model: claude-sonnet-5-5[1m]\nVerdict: PASS\nPlan-SHA256: {psha}\nEval-Plan-SHA256: {ep_sha}\nDesign-SHA256: {dsha}\n", encoding="utf-8")
+for n in ("case-plan.json","case-plan.sha256","eval-plan.json","eval-plan.sha256","design.md","pre-code-check.md"):
+    os.utime(rec_cli / n, (1700000000, 1700000000))
+pre_sha = hashlib.sha256((rec_cli / "pre-code-check.md").read_bytes()).hexdigest()
+sess_cli = cli_home / "state" / "t-cli.pre-code-session-r1.jsonl"
+sess_cli.write_text("\n".join([
+    json.dumps({"type":"user","message":{"role":"user","content":f"task=t-cli Plan-SHA256: {psha} Eval-Plan-SHA256: {ep_sha} Design-SHA256: {dsha}"}}),
+    json.dumps({"type":"assistant","message":{"role":"assistant","model":"claude-sonnet-5-5[1m]","content":[{"type":"text","text":"Verdict: PASS"}]}}),
+]) + "\n", encoding="utf-8")
+sess_sha = hashlib.sha256(sess_cli.read_bytes()).hexdigest()
+seal_doc = {"schema":"fm-pre-code-seal.v1","task_id":"t-cli","seal_kind":"pre-code","base_sha_at_seal":c_base,"head_commits_at_seal":0,"pre_code_clean_worktree":True,"sealed_epoch":1700000050,"case_plan_sha256":psha,"eval_plan_sha256":ep_sha,"design_sha256":dsha,"pre_code_check_sha256":pre_sha,"round":1,"pre_code_verdict":"PASS","authenticated_served_models":["claude-sonnet-5-5[1m]"],"session_receipt_path":str(sess_cli),"session_receipt_sha256":sess_sha,"held_out_digest":ho_dig,"answer_key_sha256":ak_dig,"rubric_sha256":rb_dig,"calibration_digest":cal_dig,"eval_checker_sha256":chk_sha}
+(cli_home / "state" / "t-cli.pre-code-seal.json").write_text(json.dumps(seal_doc), encoding="utf-8")
+c_head_tree = git_cmd(r_happy, "rev-parse", "--verify", f"{c_head}^{{tree}}").stdout.decode("ascii").strip()
+rcpt_doc = {"schema":"fm-eval-runner-receipt.v1","eval_id":"ev-d2","plan_sha256":ep_sha,"revision":c_head,"surface_tree_sha":c_head_tree,"config":"cfg-1","held_out_digest":ho_dig,"answer_key_sha256":ak_dig,"rubric_sha256":rb_dig,"calibration_digest":cal_dig,"run_id":"eval-run-cli","exit_status":0,"stderr_tail":"","contaminated":False,"assigned_runs":2,"completed_runs":2,"passing_runs":2,"error_runs":0,"decision_verdict":"promote","calibration":{"sc1":{"green_status":"pass","green_ref":"eval-run-cli#sc1-green-ref","green_alt_ref":"eval-run-cli#sc1-green-alt-ref","red_status":"reject","red_ref":"eval-run-cli#sc1-red-ref","red_superficial_ref":"eval-run-cli#sc1-red-superficial-ref"}},"calibration_negative_controls":{"ok":True,"checked":1,"failures":[]},"results":{"c1":{"status":"pass","observation":"clean","run_ref":"eval-run-cli#c1"},"c2":{"status":"pass","observation":"clean","run_ref":"eval-run-cli#c2"}}}
+(cli_home / "state" / "t-cli.eval-runner-receipt.json").write_text(json.dumps(rcpt_doc), encoding="utf-8")
+os.chmod(cli_home / "state" / "t-cli.eval-runner-receipt.json", 0o444)
+(cli_home / "state" / "t-cli.meta").write_text("kind=ship\nmodel=gpt-5.1-codex\nguard_design_scope=strict\neval_design_scope=strict\n", encoding="utf-8")
+rd_obj = {"schema":"fm-guard-readiness.v1","tier":"strict","base_sha":c_base,"head_sha":c_head,"plan_sha256":psha,"eval_plan_sha256":ep_sha,"eval_run_id":"eval-run-cli","config_sha256":hashlib.sha256(cfg_p.read_bytes()).hexdigest(),"harm_record":"design.md:2","author_models":["gpt-5.1-codex"],"late_plan":False,"late_reason":"","pre_code_probe":{"command":"true","observed":"ok"},"criteria_trace":[{"id":"C1","plan_row":"R1","test_command":"t","observed":"ok","result":"pass"}],"decision_point_faults":[{"decision_id":"D1","location":"bin/fm-happy-guard.py::guard_fn","branch":"ok","fault_kind":"absent","test_command":"t","observed":"fail","result":"pass","control_command":"c","control_observed":"ok"}]}
+(rec_cli / "readiness.json").write_text(json.dumps(rd_obj), encoding="utf-8")
+cli_env = {**os.environ, "FM_HOME": str(cli_home), "FM_STATE_OVERRIDE": str(cli_home / "state"), "FM_CONFIG_OVERRIDE": str(cli_home / "config")}
+cli_proc = subprocess.run([sys.executable, str(gate_path), "check", "--scope", "strict", "--eval-scope", "strict", "--require-seal", "--json", "--record-dir", str(rec_cli), "--repo-dir", str(r_happy), "--base", c_base, "--head", c_head, "--task-id", "t-cli", "--state-dir", str(cli_home / "state"), "--config-file", str(cfg_p)], capture_output=True, text=True, env=cli_env)
+assert cli_proc.returncode == 0 and json.loads(cli_proc.stdout)["ok"] is True and "eval" in json.loads(cli_proc.stdout)["active_rows"], cli_proc.stdout + cli_proc.stderr
+
+# 2. RC-D2-head-topology-and-alias-boundary: (a) synthetic + live HEAD, (b) non-canonical dir alias, (c1) & (c2) separate commits
+r_top = init_repo(cdir / "repo-top")
+c_top_a = commit_flat_tree(r_top, [
+    (".claude/mods/firstmate-calm/SKILL.md", "100644", "blob", b"# calm\n"),
+    (".claude/mods/firstmate-calm/lib/fm-calm-preservation.ts", "100644", "blob", b"export const p = 1;\n"),
+    (".claude/mods/firstmate-calm/lib/fm-calm-working-ship-sprite.ts", "100644", "blob", b"export const s = 1;\n"),
+    (".agents/skills/firstmate-calm", "120000", "blob", b"../../.claude/mods/firstmate-calm"),
+    (".claude/skills", "120000", "blob", b"../.agents/skills"),
+    (".pi/extensions/lib/fm-calm-preservation.ts", "120000", "blob", b"../../../.claude/mods/firstmate-calm/lib/fm-calm-preservation.ts"),
+    (".pi/extensions/lib/fm-calm-working-ship-sprite.ts", "120000", "blob", b"../../../.claude/mods/firstmate-calm/lib/fm-calm-working-ship-sprite.ts"),
+])
+assert check_repo(cust_root, rec_dir, r_top, c_top_a)[1] is None
+# Live firstmate HEAD^{tree} probe
+live_info, live_err = gr._load_eval_custody(cust_root, "ev-d2", root, rec_dir, "HEAD")
+assert live_info is not None and live_err is None, live_err
+
+c_top_b = commit_flat_tree(r_top, [
+    (".claude/mods/firstmate-calm/SKILL.md", "100644", "blob", b"# calm\n"),
+    (".agents/skills/firstmate-calm", "120000", "blob", b"../../.claude/mods/firstmate-calm"),
+    ("other/skills", "120000", "blob", b"../.agents/skills"),
+])
+_, err_b = check_repo(cust_root, rec_dir, r_top, c_top_b)
+assert err_b and "anti-contamination refusal" in err_b and "contains nested symlink" in err_b, err_b
+
+c_top_c1 = commit_flat_tree(r_top, [
+    ("real.md", "100644", "blob", b"ok\n"),
+    ("dir_with_sym/deep", "120000", "blob", b"../real.md"),
+    (".agents/skills/sub", "120000", "blob", b"../../dir_with_sym"),
+    (".claude/skills", "120000", "blob", b"../.agents/skills"),
+])
+_, err_c1 = check_repo(cust_root, rec_dir, r_top, c_top_c1)
+assert err_c1 and "contains nested symlink" in err_c1, err_c1
+# Direct single-entry check on .claude/skills (with and without norm_entries)
+c1_ls = gr.git_run_bytes(r_top, "--literal-pathspecs", "ls-tree", "-r", "-t", "-z", c_top_c1)
+c1_exact = {}
+for raw_rec in c1_ls.stdout.split(b"\x00"):
+    if not raw_rec:
+        continue
+    hp, _, pb = raw_rec.partition(b"\t")
+    m, t, o = hp.decode("ascii").split(" ")
+    p = pb.decode("utf-8")
+    c1_exact[p] = (m, t, o, p)
+c1_tree, _ = gr._iter_repo_tree(r_top, c_top_c1)
+c1_norm = {}
+for p, e in c1_exact.items():
+    c1_norm.setdefault(gr.normalize_repo_path(p), []).append(e)
+d_c1_omitted = gr._check_repo_symlink_entry(r_top, ".claude/skills", c1_exact[".claude/skills"], set(), head=c_top_c1, tree=c1_tree, exact_tree=c1_exact)
+d_c1_passed = gr._check_repo_symlink_entry(r_top, ".claude/skills", c1_exact[".claude/skills"], set(), head=c_top_c1, tree=c1_tree, exact_tree=c1_exact, norm_entries=c1_norm)
+assert d_c1_omitted and "canonical skill-root alias" in d_c1_omitted and "contains nested symlink" in d_c1_omitted, d_c1_omitted
+assert d_c1_passed and "canonical skill-root alias" in d_c1_passed, d_c1_passed
+
+c_top_c2 = commit_flat_tree(r_top, [
+    ("ok.md", "100644", "blob", b"ok\n"),
+    (".agents/skills/back", "120000", "blob", b"../../.claude/skills"),
+    (".claude/skills", "120000", "blob", b"../.agents/skills"),
+])
+_, err_c2 = check_repo(cust_root, rec_dir, r_top, c_top_c2)
+assert err_c2 and "chained symlink target" in err_c2, err_c2
+c2_ls = gr.git_run_bytes(r_top, "--literal-pathspecs", "ls-tree", "-r", "-t", "-z", c_top_c2)
+c2_exact = {}
+for raw_rec in c2_ls.stdout.split(b"\x00"):
+    if not raw_rec:
+        continue
+    hp, _, pb = raw_rec.partition(b"\t")
+    m, t, o = hp.decode("ascii").split(" ")
+    p = pb.decode("utf-8")
+    c2_exact[p] = (m, t, o, p)
+c2_tree, _ = gr._iter_repo_tree(r_top, c_top_c2)
+d_c2_omitted = gr._check_repo_symlink_entry(r_top, ".claude/skills", c2_exact[".claude/skills"], set(), head=c_top_c2, tree=c2_tree, exact_tree=c2_exact)
+assert d_c2_omitted and "canonical skill-root alias" in d_c2_omitted and "chained symlink target" in d_c2_omitted, d_c2_omitted
+
+# 3. RC-D2-head-commit-pinning (poisoned C1 -> clean C2 AND clean C1 -> poisoned C2 on first ls-tree)
+r_pin = init_repo(cdir / "repo-pin")
+c_pois = commit_flat_tree(r_pin, [("real.md", "100644", "blob", b"ok\n"), ("b", "120000", "blob", b"real.md"), ("a", "120000", "blob", b"b")])
+c_clean = commit_flat_tree(r_pin, [("real.md", "100644", "blob", b"ok\n")], parent=c_pois)
+real_git = shutil.which("git")
+shim_dir = cdir / "pin-shim"; shim_dir.mkdir()
+marker_f = cdir / "pin-fired"
+shim_git = shim_dir / "git"
+shim_git.write_text(
+    "#!/usr/bin/env bash\n"
+    f'REAL_GIT="{real_git}"\n'
+    'case " $* " in *" ls-tree "*) \n'
+    '  if [ ! -e "$FM_SHIM_MARKER" ]; then\n'
+    '    : > "$FM_SHIM_MARKER"\n'
+    '    "$REAL_GIT" -C "$FM_SHIM_REPO" update-ref HEAD "$FM_SHIM_TARGET"\n'
+    '  fi ;;\nesac\n'
+    'exec "$REAL_GIT" "$@"\n',
+    encoding="utf-8",
+)
+os.chmod(shim_git, 0o755)
+old_path = os.environ["PATH"]
+try:
+    git_cmd(r_pin, "update-ref", "HEAD", c_pois)
+    marker_f.unlink(missing_ok=True)
+    os.environ["PATH"] = f"{shim_dir}:{old_path}"
+    os.environ["FM_SHIM_MARKER"] = str(marker_f)
+    os.environ["FM_SHIM_REPO"] = str(r_pin)
+    os.environ["FM_SHIM_TARGET"] = c_clean
+    _, err_pin_bad = check_repo(cust_root, rec_dir, r_pin, "HEAD")
+    assert err_pin_bad and "chained symlink target" in err_pin_bad and marker_f.exists(), (err_pin_bad, marker_f.exists())
+    # Paired green twin: C1 clean, C2 poisoned
+    os.environ["PATH"] = old_path
+    git_cmd(r_pin, "update-ref", "HEAD", c_clean)
+    marker_f.unlink(missing_ok=True)
+    os.environ["PATH"] = f"{shim_dir}:{old_path}"
+    os.environ["FM_SHIM_TARGET"] = c_pois
+    info_pin_ok, err_pin_ok = check_repo(cust_root, rec_dir, r_pin, "HEAD")
+    assert info_pin_ok is not None and err_pin_ok is None and marker_f.exists(), (info_pin_ok, err_pin_ok)
+finally:
+    os.environ["PATH"] = old_path
+    for k in ("FM_SHIM_MARKER", "FM_SHIM_REPO", "FM_SHIM_TARGET"):
+        os.environ.pop(k, None)
+
+# 4. RC-D2-neg-b1-case-colliding-entry (B1: Link 120000 + link 100644)
+r_b1 = init_repo(cdir / "repo-b1")
+c_b1_1 = commit_flat_tree(r_b1, [("Link", "120000", "blob", b"/etc/passwd"), ("link", "100644", "blob", b"harmless")])
+_, err_b1_1 = check_repo(cust_root, rec_dir, r_b1, c_b1_1)
+assert err_b1_1 and "anti-contamination refusal" in err_b1_1 and "ambiguous normalized symlink collision" in err_b1_1, err_b1_1
+c_b1_2 = commit_flat_tree(r_b1, [("Link", "120000", "blob", cust_bytes["ho"]), ("link", "100644", "blob", b"harmless")])
+_, err_b1_2 = check_repo(cust_root, rec_dir, r_b1, c_b1_2)
+assert err_b1_2 and "anti-contamination refusal" in err_b1_2, err_b1_2
+
+# 5. RC-D2-neg-b2-interior-dotdot
+r_b2 = init_repo(cdir / "repo-b2")
+c_b2_1 = commit_flat_tree(r_b2, [
+    ("z/keep.txt", "100644", "blob", b"z\n"), ("q", "100644", "blob", b"q\n"),
+    ("a/b/c/l", "120000", "blob", b"../../../z"), ("a/b/c/x", "120000", "blob", b"l/../../../../q"),
+])
+_, err_b2_1 = check_repo(cust_root, rec_dir, r_b2, c_b2_1)
+assert err_b2_1 and "anti-contamination refusal" in err_b2_1 and "traverses non-directory ancestor" in err_b2_1, err_b2_1
+c_b2_2 = commit_flat_tree(r_b2, [
+    ("real_dir/f.md", "100644", "blob", b"ok\n"), ("real.md", "100644", "blob", b"ok\n"),
+    ("link_dir", "120000", "blob", b"real_dir"), ("x", "120000", "blob", b"link_dir/../real.md"),
+])
+_, err_b2_2 = check_repo(cust_root, rec_dir, r_b2, c_b2_2)
+assert err_b2_2 and "anti-contamination refusal" in err_b2_2 and "traverses non-directory ancestor" in err_b2_2, err_b2_2
+c_b2_3 = commit_flat_tree(r_b2, [("real.md", "100644", "blob", b"ok\n"), ("x", "120000", "blob", b"missing_dir/../real.md")])
+_, err_b2_3 = check_repo(cust_root, rec_dir, r_b2, c_b2_3)
+assert err_b2_3 and "anti-contamination refusal" in err_b2_3 and "dangling symlink" in err_b2_3, err_b2_3
+
+# 6. RC-D2-neg-a-chained-target & RC-D2-neg-a-dir-descendant
+r_a = init_repo(cdir / "repo-a")
+c_a1 = commit_flat_tree(r_a, [("real.md", "100644", "blob", b"ok\n"), ("b", "120000", "blob", b"real.md"), ("a", "120000", "blob", b"b")])
+_, err_a1 = check_repo(cust_root, rec_dir, r_a, c_a1)
+assert err_a1 and "anti-contamination refusal" in err_a1 and "chained symlink target" in err_a1, err_a1
+c_a2 = commit_flat_tree(r_a, [("real.md", "100644", "blob", b"ok\n"), ("target_dir/child", "120000", "blob", b"../real.md"), ("dir_sym", "120000", "blob", b"target_dir")])
+_, err_a2 = check_repo(cust_root, rec_dir, r_a, c_a2)
+assert err_a2 and "anti-contamination refusal" in err_a2 and "contains nested symlink" in err_a2, err_a2
+
+# 7. RC-D2-neg-b-ancestor-traversal (N-A covered cleanly: 100644 Link_Dir E2E + 120000 Link_Dir E2E & direct)
+r_anc = init_repo(cdir / "repo-anc")
+c_anc1 = commit_flat_tree(r_anc, [("real_dir/real.md", "100644", "blob", b"ok\n"), ("link_dir", "120000", "blob", b"real_dir"), ("x", "120000", "blob", b"link_dir/real.md")])
+assert "traverses non-directory ancestor" in (check_repo(cust_root, rec_dir, r_anc, c_anc1)[1] or "")
+c_anc2a = commit_flat_tree(r_anc, [("Link_Dir", "100644", "blob", b"reg\n"), ("link_dir/real.md", "100644", "blob", b"ok\n"), ("x", "120000", "blob", b"link_dir/real.md")])
+assert "traverses non-directory ancestor" in (check_repo(cust_root, rec_dir, r_anc, c_anc2a)[1] or "")
+c_anc2b = commit_flat_tree(r_anc, [("real_dir/real.md", "100644", "blob", b"ok\n"), ("Link_Dir", "120000", "blob", b"real_dir"), ("link_dir/real.md", "100644", "blob", b"ok\n"), ("x", "120000", "blob", b"link_dir/real.md")])
+assert "ambiguous normalized symlink collision" in (check_repo(cust_root, rec_dir, r_anc, c_anc2b)[1] or "")
+c_anc2b_ls = gr.git_run_bytes(r_anc, "--literal-pathspecs", "ls-tree", "-r", "-t", "-z", c_anc2b)
+c_anc2b_ex = {pb.decode("utf-8"): (*hp.decode("ascii").split(" "), pb.decode("utf-8")) for raw in c_anc2b_ls.stdout.split(b"\x00") if raw for hp, _, pb in [raw.partition(b"\t")]}
+assert "traverses non-directory ancestor" in (gr._check_repo_symlink_entry(r_anc, "x", c_anc2b_ex["x"], set(), head=c_anc2b, exact_tree=c_anc2b_ex) or "")
+c_anc3 = commit_flat_tree(r_anc, [("docs/real.md", "100644", "blob", b"ok\n"), ("Docs/real.md", "100644", "blob", b"ok2\n"), ("x", "120000", "blob", b"docs/real.md")])
+assert "ambiguous normalized symlink collision" in (check_repo(cust_root, rec_dir, r_anc, c_anc3)[1] or "")
+c_anc4a = commit_flat_tree(r_anc, [("docs/ok.md", "100644", "blob", b"ok\n"), ("Link_Dir", "100644", "blob", b"reg\n"), ("link_dir/y", "120000", "blob", b"../docs/ok.md")])
+assert "traverses non-directory ancestor" in (check_repo(cust_root, rec_dir, r_anc, c_anc4a)[1] or "")
+c_anc4b = commit_flat_tree(r_anc, [("real_dir/r.md", "100644", "blob", b"ok\n"), ("docs/ok.md", "100644", "blob", b"ok\n"), ("Link_Dir", "120000", "blob", b"real_dir"), ("link_dir/y", "120000", "blob", b"../docs/ok.md")])
+assert "ambiguous normalized symlink collision" in (check_repo(cust_root, rec_dir, r_anc, c_anc4b)[1] or "")
+c_anc4b_ls = gr.git_run_bytes(r_anc, "--literal-pathspecs", "ls-tree", "-r", "-t", "-z", c_anc4b)
+c_anc4b_ex = {pb.decode("utf-8"): (*hp.decode("ascii").split(" "), pb.decode("utf-8")) for raw in c_anc4b_ls.stdout.split(b"\x00") if raw for hp, _, pb in [raw.partition(b"\t")]}
+assert "traverses non-directory ancestor" in (gr._check_repo_symlink_entry(r_anc, "link_dir/y", c_anc4b_ex["link_dir/y"], set(), head=c_anc4b, exact_tree=c_anc4b_ex) or "")
+
+# 8. RC-D2-neg-c-dangling-and-special (1)-(8) including NFD via -c core.precomposeunicode=false update-index --index-info
+r_c = init_repo(cdir / "repo-c")
+c_c1 = commit_flat_tree(r_c, [("dir/keep.md", "100644", "blob", b"k\n"), ("d", "120000", "blob", b"dir/missing.md")])
+(r_c / "dir").mkdir(exist_ok=True); (r_c / "dir" / "missing.md").write_text("disk only\n", encoding="utf-8")
+assert "dangling symlink" in (check_repo(cust_root, rec_dir, r_c, c_c1)[1] or "")
+c_c2 = commit_flat_tree(r_c, [("empty_dir", "040000", "tree", {}), ("s", "120000", "blob", b"empty_dir")])
+assert "is empty" in (check_repo(cust_root, rec_dir, r_c, c_c2)[1] or "")
+c_c3 = commit_flat_tree(r_c, [("ok.md", "100644", "blob", b"ok\n"), ("s", "120000", "blob", b".")])
+assert "targets repository root '.'" in (check_repo(cust_root, rec_dir, r_c, c_c3)[1] or "")
+c_c4a = commit_flat_tree(r_c, [("submod", "160000", "commit", "a" * 40), ("s", "120000", "blob", b"submod")])
+assert "unsupported target mode" in (check_repo(cust_root, rec_dir, r_c, c_c4a)[1] or "")
+c_c4b = commit_flat_tree(r_c, [("ok.md", "100644", "blob", b"ok\n"), ("submod", "160000", "commit", "a" * 40)])
+assert "is not a blob" in (check_repo(cust_root, rec_dir, r_c, c_c4b)[1] or "")
+c_c4c = commit_flat_tree(r_c, [("dir_with_submod/file.txt", "100644", "blob", b"f\n"), ("dir_with_submod/sub", "160000", "commit", "a" * 40), ("s", "120000", "blob", b"dir_with_submod")])
+assert "unsupported target mode" in (check_repo(cust_root, rec_dir, r_c, c_c4c)[1] or "")
+c_c5 = commit_flat_tree(r_c, [("docs/Real.md", "100644", "blob", b"R\n"), ("s", "120000", "blob", b"docs/real.md")])
+assert "dangling symlink" in (check_repo(cust_root, rec_dir, r_c, c_c5)[1] or "")
+c_c6a = commit_flat_tree(r_c, [("docs/a.md", "100644", "blob", b"a\n"), ("s", "120000", "blob", b"docs/*.md")])
+assert "dangling symlink" in (check_repo(cust_root, rec_dir, r_c, c_c6a)[1] or "")
+c_c6b = commit_flat_tree(r_c, [("docs/file1.md", "100644", "blob", b"1\n"), ("s", "120000", "blob", b"docs/file[1].md")])
+assert "dangling symlink" in (check_repo(cust_root, rec_dir, r_c, c_c6b)[1] or "")
+# (7) NFD final-segment via git -c core.precomposeunicode=false update-index --index-info
+nfd_repo = init_repo(cdir / "repo-nfd")
+nfd_blob = hash_obj(nfd_repo, b"nfd\n")
+nfc_sym_blob = hash_obj(nfd_repo, "../caf\u00e9/r\u00e9al.md".encode("utf-8"))
+idx_lines = (
+    f"100644 {nfd_blob}\t".encode("ascii") + "caf\u00e9/re\u0301al.md".encode("utf-8") + b"\n"
+    + f"120000 {nfc_sym_blob}\tsub/s\n".encode("ascii")
+)
+git_cmd(nfd_repo, "-c", "core.precomposeunicode=false", "update-index", "--index-info", stdin_bytes=idx_lines)
+nfd_tree = git_cmd(nfd_repo, "write-tree").stdout.decode("ascii").strip()
+c_c7 = git_cmd(nfd_repo, "commit-tree", nfd_tree, "-m", "nfd").stdout.decode("ascii").strip()
+raw_ls = git_cmd(nfd_repo, "-c", "core.quotePath=false", "ls-tree", "-r", "-z", c_c7).stdout
+assert "caf\u00e9/re\u0301al.md".encode("utf-8") in raw_ls, raw_ls
+assert "dangling symlink" in (check_repo(cust_root, rec_dir, nfd_repo, c_c7)[1] or "")
+c_c8 = commit_flat_tree(r_c, [("a/b.txt", "100644", "blob", b"ok\n"), ("s", "120000", "blob", b"a//b")])
+assert "invalid empty path segment" in (check_repo(cust_root, rec_dir, r_c, c_c8)[1] or "")
+
+# 9. RC-D2-neg-d-boundary-custody-gitfault + N-E non-UTF8 path
+r_d = init_repo(cdir / "repo-d")
+for tgt in (b"../../outside", b"../ok.md"):
+    c_esc = commit_flat_tree(r_d, [("ok.md", "100644", "blob", b"ok\n"), ("s", "120000", "blob", tgt)])
+    assert "escapes repository root" in (check_repo(cust_root, rec_dir, r_d, c_esc)[1] or "")
+for tgt in (b"/etc/passwd", b"\\\\etc\\\\passwd"):
+    c_abs = commit_flat_tree(r_d, [("s", "120000", "blob", tgt)])
+    assert "absolute symlink target forbidden" in (check_repo(cust_root, rec_dir, r_d, c_abs)[1] or "")
+for tgt in (b"", b"a\nb", b"a\tb", b"a\x7fb"):
+    c_ctl = commit_flat_tree(r_d, [("s", "120000", "blob", tgt)])
+    assert "invalid empty or control symlink target" in (check_repo(cust_root, rec_dir, r_d, c_ctl)[1] or "")
+c_nonutf = commit_flat_tree(r_d, [("s", "120000", "blob", b"\xff\xfe/bad")])
+assert "non-UTF8 symlink target" in (check_repo(cust_root, rec_dir, r_d, c_nonutf)[1] or "")
+for tgt in (b"../eval-custody/x", b"..\\eval-custody\\x"):
+    c_cust = commit_flat_tree(r_d, [("s", "120000", "blob", tgt)])
+    assert "custody symlink target committed" in (check_repo(cust_root, rec_dir, r_d, c_cust)[1] or "")
+c_cust_p = commit_flat_tree(r_d, [("config/eval-custody/a.txt", "100644", "blob", b"x\n")])
+assert "custody path committed" in (check_repo(cust_root, rec_dir, r_d, c_cust_p)[1] or "")
+for tgt in (b"..\\outside", b"docs\\ok.md"):
+    c_bs = commit_flat_tree(r_d, [("docs/ok.md", "100644", "blob", b"ok\n"), ("s", "120000", "blob", tgt)])
+    assert "backslash symlink target forbidden" in (check_repo(cust_root, rec_dir, r_d, c_bs)[1] or "")
+for cbytes in (cust_bytes["ho"], cust_bytes["rb"]):
+    c_6a = commit_flat_tree(r_d, [("s", "120000", "blob", cbytes)])
+    assert "custody file contents committed" in (check_repo(cust_root, rec_dir, r_d, c_6a)[1] or "")
+c_6b = commit_flat_tree(r_d, [("leak.jsonl", "100644", "blob", cust_bytes["ho"]), ("s", "120000", "blob", b"leak.jsonl")])
+assert "custody file contents committed" in (check_repo(cust_root, rec_dir, r_d, c_6b)[1] or "")
+c_6c = commit_flat_tree(r_d, [("leak_dir/leak.jsonl", "100644", "blob", cust_bytes["ho"]), ("s", "120000", "blob", b"leak_dir")])
+assert "custody file contents committed" in (check_repo(cust_root, rec_dir, r_d, c_6c)[1] or "")
+# (7a) failing ls-tree -t shim only (leaving _iter_repo_tree green) + (7b) failing cat-file blob on 120000 & 100644
+c_valid = commit_flat_tree(r_d, [("ok.md", "100644", "blob", b"ok\n"), ("s", "120000", "blob", b"ok.md")])
+c_reg_only = commit_flat_tree(r_d, [("ok.md", "100644", "blob", b"ok\n")])
+fault_shim_dir = cdir / "fault-shim"; fault_shim_dir.mkdir()
+fg = fault_shim_dir / "git"
+fg.write_text(
+    "#!/usr/bin/env bash\n"
+    f'REAL_GIT="{real_git}"\n'
+    'if [ "${FM_FAIL_LSTREE_T:-0}" = "1" ]; then\n'
+    '  case " $* " in *" ls-tree "*) case " $* " in *" -t "*) echo "simulated ls-tree -t failure" >&2; exit 128 ;; esac ;; esac\n'
+    'fi\n'
+    'if [ "${FM_FAIL_CATFILE:-0}" = "1" ]; then\n'
+    '  case " $* " in *" cat-file blob "*) echo "simulated cat-file failure" >&2; exit 128 ;; esac\n'
+    'fi\n'
+    'exec "$REAL_GIT" "$@"\n',
+    encoding="utf-8",
+)
+os.chmod(fg, 0o755)
+try:
+    os.environ["PATH"] = f"{fault_shim_dir}:{old_path}"
+    os.environ["FM_FAIL_LSTREE_T"] = "1"
+    assert "git ls-tree failed" in (check_repo(cust_root, rec_dir, r_d, c_valid)[1] or "")
+    os.environ["FM_FAIL_LSTREE_T"] = "0"
+    os.environ["FM_FAIL_CATFILE"] = "1"
+    assert "git cat-file blob failed" in (check_repo(cust_root, rec_dir, r_d, c_valid)[1] or "")
+    assert "git cat-file blob failed" in (check_repo(cust_root, rec_dir, r_d, c_reg_only)[1] or "")
+finally:
+    os.environ["PATH"] = old_path
+    os.environ.pop("FM_FAIL_LSTREE_T", None)
+    os.environ.pop("FM_FAIL_CATFILE", None)
+
+# (8) chmod 000 held-out-cases.jsonl -> clean diagnostic tuple (never uncaught OSError)
+ho_p = cust_root / "ev-d2" / "held-out-cases.jsonl"
+os.chmod(ho_p, 0o000)
+try:
+    c8_info, c8_err = check_repo(cust_root, rec_dir, r_d, c_reg_only)
+    assert c8_info is None and c8_err and "eval custody file unreadable" in c8_err, (c8_info, c8_err)
+finally:
+    os.chmod(ho_p, 0o600)
+
+# (9)-(11) Direct helper boundary checks
+assert "refusing symlink without pinned head/exact_tree" in (gr._check_repo_symlink_entry(r_d, "s", ("120000", "blob", "a" * 40, "s"), set(), head=None, exact_tree={}) or "")
+assert "refusing symlink without pinned head/exact_tree" in (gr._check_repo_symlink_entry(r_d, "s", ("120000", "blob", "a" * 40, "s"), set(), head=c_valid, exact_tree=None) or "")
+assert "is not a git blob" in (gr._check_repo_symlink_entry(r_d, "s", ("120000", "tree", "a" * 40, "s"), set(), head=c_valid, exact_tree={"s": ("120000", "tree", "a" * 40, "s")}) or "")
+assert "is a symlink (mode 120000)" in (gr._read_blob_from_entry(r_d, c_valid, ("120000", "blob", "a" * 40, "s"))[1] or "")
+
+# (12, N-E) Non-UTF8 repository path in tracked tree
+c_bad_path = commit_flat_tree(r_d, [(b"bad-\xff-path.txt", "100644", "blob", b"ok\n")])
+assert "anti-contamination refusal: non-UTF8 repository path" in (check_repo(cust_root, rec_dir, r_d, c_bad_path)[1] or "")
+PY
+  pass "D2 pure head^{tree} depth=1 symlink containment, HEAD topology, interior-.., special trees, and custody checks hold"
+}
+
+test_D2_single_fault_controls() {
+  local cdir="$TMP_ROOT/d2-faults"
+  rm -rf "$cdir"
+  mkdir -p "$cdir"
+  python3 - "$ROOT" "$GATE" "$cdir" <<'PY' || fail "D2 1-to-1 single-fault sensitivity controls failed"
+import importlib.util, os, pathlib, shutil, subprocess, sys
+
+root = pathlib.Path(sys.argv[1])
+gate_path = pathlib.Path(sys.argv[2])
+cdir = pathlib.Path(sys.argv[3])
+orig_src = gate_path.read_text(encoding="utf-8")
+
+def load_mutant(name, replacements):
+    src = orig_src
+    for old, new in replacements:
+        assert src.count(old) == 1, f"{name}: expected count==1 for {old!r}, got {src.count(old)}"
+        src = src.replace(old, new, 1)
+    mp = cdir / f"mut_{name}.py"
+    mp.write_text(src, encoding="utf-8")
+    sp = importlib.util.spec_from_file_location(f"gr_mut_{name}", str(mp))
+    mod = importlib.util.module_from_spec(sp); sp.loader.exec_module(mod)
+    return mod
+
+spec_orig = importlib.util.spec_from_file_location("gr_orig", str(gate_path))
+gr_orig = importlib.util.module_from_spec(spec_orig); spec_orig.loader.exec_module(gr_orig)
+
+# Shared custody & repo builder
+cust_root = cdir / "cust"; ev_dir = cust_root / "ev-f"; cal_dir = ev_dir / "calibration"
+cal_dir.mkdir(parents=True, exist_ok=True)
+ho = b'{"id":"c1","expected":"pass"}\n'
+(ev_dir / "held-out-cases.jsonl").write_bytes(ho)
+(ev_dir / "answer-key.json").write_bytes(b"{}\n")
+(ev_dir / "rubric.md").write_bytes(b"# rb\n")
+(cal_dir / "w.jsonl").write_bytes(b"{}\n")
+os.chmod(cust_root, 0o700); os.chmod(ev_dir, 0o700); os.chmod(cal_dir, 0o700)
+rec_dir = cdir / "rec"; rec_dir.mkdir()
+
+def git_cmd(repo, *args, stdin_bytes=None):
+    return subprocess.run(
+        ["git", "-C", str(repo), "-c", "user.name=Firstmate Tests", "-c", "user.email=tests@example.invalid", *args],
+        input=stdin_bytes, capture_output=True, check=True, env=gr_orig.clean_git_env(),
+    )
+
+def commit_tree(repo, entries):
+    def build(d):
+        lines = []
+        for nb, v in sorted(d.items()):
+            if isinstance(v, dict):
+                lines.append(b"040000 tree " + build(v).encode("ascii") + b"\t" + nb)
+            else:
+                lines.append(f"{v[0]} {v[1]} {v[2]}\t".encode("ascii") + nb)
+        return git_cmd(repo, "mktree", stdin_bytes=b"".join(ln + b"\n" for ln in lines)).stdout.decode("ascii").strip()
+    td = {}
+    for rp, m, t, d in entries:
+        pb = rp.encode("utf-8") if isinstance(rp, str) else rp
+        parts = pb.split(b"/")
+        c = td
+        for seg in parts[:-1]:
+            c = c.setdefault(seg, {})
+        oid = git_cmd(repo, "hash-object", "-w", "--stdin", stdin_bytes=d).stdout.decode("ascii").strip() if t == "blob" else d
+        c[parts[-1]] = (m, t, oid)
+    tree = build(td)
+    csha = git_cmd(repo, "commit-tree", tree, "-m", "m").stdout.decode("ascii").strip()
+    git_cmd(repo, "update-ref", "HEAD", csha)
+    return csha
+
+def new_repo(name):
+    rp = cdir / f"r-{name}"; rp.mkdir(); git_cmd(rp, "init", "-q", "-b", "main"); return rp
+
+def run_cust(mod, repo, head="HEAD"):
+    return mod._load_eval_custody(cust_root, "ev-f", repo, rec_dir, head)
+
+# 1. RC-D2-fault-iterate-exact-tree (DP-gr-custody-iterate-exact-tree)
+m1 = load_mutant("iterate_exact", [(
+    "    # Pass 1: custody path prefixes and all mode-120000 symlinks, driven strictly by exact_tree.\n    for orig_path, item in sorted(exact_tree.items()):\n        norm_p = normalize_repo_path(orig_path)",
+    "    for norm_p, item in tree.items():\n        orig_path = item[3]",
+), (
+    "            if len({e[3] for e in norm_entries.get(norm_p, ())}) > 1:\n                return None, f\"anti-contamination refusal: ambiguous normalized symlink collision at {orig_path}\"",
+    "            pass",
+)])
+r1 = new_repo("m1")
+commit_tree(r1, [("Link", "120000", "blob", b"/etc/passwd"), ("link", "100644", "blob", b"ok\n")])
+assert run_cust(m1, r1) == run_cust(m1, r1) and run_cust(m1, r1)[1] is None
+
+# 2. RC-D2-fault-interior-dotdot (DP-gr-sym-interior-dotdot)
+m2 = load_mutant("interior_dotdot", [(
+    "    cur_parts = list(orig_parts[:-1])\n"
+    "    raw_segs = target_str.split(\"/\")\n"
+    "    for idx, seg in enumerate(raw_segs):\n"
+    "        is_last = idx == len(raw_segs) - 1\n"
+    "        if seg == \"\":\n"
+    "            return f\"anti-contamination refusal: invalid empty path segment in symlink {orig_path} -> {target_str!r}\"\n"
+    "        if seg == \".\":\n"
+    "            continue\n"
+    "        if seg == \"..\":\n"
+    "            if not cur_parts:\n"
+    "                return f\"anti-contamination refusal: symlink {norm_p} -> {target_str!r} escapes repository root\"\n"
+    "            cur_parts.pop()\n"
+    "            continue\n"
+    "        cur_parts.append(seg)\n"
+    "        if not is_last:\n"
+    "            step_err = _verify_dir_prefix(\"/\".join(cur_parts))\n"
+    "            if step_err:\n"
+    "                return step_err",
+    "    import posixpath\n"
+    "    norm_res = posixpath.normpath(posixpath.join(posixpath.dirname(orig_path), target_norm))\n"
+    "    if norm_res == \"..\" or norm_res.startswith(\"../\") or posixpath.isabs(norm_res):\n"
+    "        return f\"anti-contamination refusal: symlink {norm_p} -> {target_str!r} escapes repository root\"\n"
+    "    cur_parts = [] if norm_res == \".\" else norm_res.split(\"/\")",
+)])
+r2a = new_repo("m2a"); commit_tree(r2a, [("z/f", "100644", "blob", b"z\n"), ("q", "100644", "blob", b"q\n"), ("a/b/c/l", "120000", "blob", b"../../../z"), ("a/b/c/x", "120000", "blob", b"l/../../../../q")])
+r2b = new_repo("m2b"); commit_tree(r2b, [("real_dir/f", "100644", "blob", b"r\n"), ("real.md", "100644", "blob", b"r\n"), ("link_dir", "120000", "blob", b"real_dir"), ("x", "120000", "blob", b"link_dir/../real.md")])
+r2c = new_repo("m2c"); commit_tree(r2c, [("real.md", "100644", "blob", b"r\n"), ("x", "120000", "blob", b"missing_dir/../real.md")])
+assert run_cust(m2, r2a)[1] is None and run_cust(m2, r2b)[1] is None and run_cust(m2, r2c)[1] is None
+
+# 3. RC-D2-fault-ancestor-traversal (DP-gr-sym-ancestor-traversal)
+m3 = load_mutant("ancestor", [(
+    "        if (seg_entry is not None and seg_entry[0] != \"040000\") or has_non_dir_collision:\n"
+    "            return f\"anti-contamination refusal: symlink {orig_path} -> {target_str!r} traverses non-directory ancestor {seg_path!r}\"\n"
+    "        if seg_entry is None:\n"
+    "            return f\"anti-contamination refusal: dangling symlink {orig_path} -> {target_str!r} (missing {seg_path!r})\"",
+    "        return None",
+)])
+r3a = new_repo("m3a"); commit_tree(r3a, [("real_dir/real.md", "100644", "blob", b"ok\n"), ("link_dir", "120000", "blob", b"real_dir"), ("x", "120000", "blob", b"link_dir/real.md")])
+assert "dangling symlink" in (run_cust(m3, r3a)[1] or "") and "traverses non-directory ancestor" not in (run_cust(m3, r3a)[1] or "")
+r3b = new_repo("m3b"); commit_tree(r3b, [("Link_Dir", "100644", "blob", b"reg\n"), ("link_dir/real.md", "100644", "blob", b"ok\n"), ("x", "120000", "blob", b"link_dir/real.md")])
+r3c = new_repo("m3c"); commit_tree(r3c, [("docs/ok.md", "100644", "blob", b"ok\n"), ("Link_Dir", "100644", "blob", b"reg\n"), ("link_dir/y", "120000", "blob", b"../docs/ok.md")])
+assert run_cust(m3, r3b)[1] is None and run_cust(m3, r3c)[1] is None
+r3d = new_repo("m3d"); h3d = commit_tree(r3d, [("real_dir/r.md", "100644", "blob", b"ok\n"), ("docs/ok.md", "100644", "blob", b"ok\n"), ("Link_Dir", "120000", "blob", b"real_dir"), ("link_dir/y", "120000", "blob", b"../docs/ok.md"), ("link_dir/real.md", "100644", "blob", b"ok\n"), ("x", "120000", "blob", b"link_dir/real.md")])
+ls3d = m3.git_run_bytes(r3d, "--literal-pathspecs", "ls-tree", "-r", "-t", "-z", h3d)
+ex3d = {pb.decode("utf-8"): (*hp.decode("ascii").split(" "), pb.decode("utf-8")) for raw in ls3d.stdout.split(b"\x00") if raw for hp, _, pb in [raw.partition(b"\t")]}
+assert m3._check_repo_symlink_entry(r3d, "x", ex3d["x"], set(), head=h3d, exact_tree=ex3d) is None
+assert m3._check_repo_symlink_entry(r3d, "link_dir/y", ex3d["link_dir/y"], set(), head=h3d, exact_tree=ex3d) is None
+
+# 4. RC-D2-fault-chained-target (DP-gr-sym-chained-target)
+m4 = load_mutant("chained", [(
+    "    if t_mode == \"120000\":\n"
+    "        return f\"anti-contamination refusal: chained symlink target {orig_path} -> {resolved_exact!r} (mode 120000)\"\n"
+    "    if t_mode in (\"100644\", \"100755\"):",
+    "    if t_mode in (\"100644\", \"100755\", \"120000\"):",
+)])
+r4 = new_repo("m4"); commit_tree(r4, [("real.md", "100644", "blob", b"ok\n"), ("b", "120000", "blob", b"real.md"), ("a", "120000", "blob", b"b")])
+assert run_cust(m4, r4)[1] is None
+
+# 5. RC-D2-fault-dir-descendant (DP-gr-sym-dir-descendant)
+m5 = load_mutant("dir_descendant", [(
+    "            if not is_canonical_skill_alias:\n"
+    "                return (\n"
+    "                    f\"anti-contamination refusal: symlink target dir {resolved_exact!r} \"\n"
+    "                    f\"contains nested symlink {child_path!r} for {orig_path}\"\n"
+    "                )",
+    "            if not is_canonical_skill_alias:\n                continue",
+)])
+r5 = new_repo("m5"); commit_tree(r5, [(".claude/mods/firstmate-calm/SKILL.md", "100644", "blob", b"ok\n"), (".agents/skills/firstmate-calm", "120000", "blob", b"../../.claude/mods/firstmate-calm"), ("other/skills", "120000", "blob", b"../.agents/skills")])
+assert run_cust(m5, r5)[1] is None
+
+# 6. RC-D2-fault-skill-alias-closure (DP-gr-sym-skill-alias-closure)
+m6 = load_mutant("alias_closure", [(
+    "            child_norm = normalize_repo_path(child_path)\n"
+    "            if len({item[3] for item in norm_entries.get(child_norm, ())}) > 1:\n"
+    "                return f\"anti-contamination refusal: ambiguous normalized symlink collision at {child_path}\"\n"
+    "            child_err = _check_repo_symlink_entry(",
+    "            continue\n            child_norm = normalize_repo_path(child_path)\n            child_err = _check_repo_symlink_entry(",
+)])
+r6_repo = new_repo("m6")
+h_m6 = commit_tree(r6_repo, [("real.md", "100644", "blob", b"ok\n"), ("dir_with_sym/deep", "120000", "blob", b"../real.md"), (".agents/skills/sub", "120000", "blob", b"../../dir_with_sym"), (".claude/skills", "120000", "blob", b"../.agents/skills")])
+ls6 = m6.git_run_bytes(r6_repo, "--literal-pathspecs", "ls-tree", "-r", "-t", "-z", h_m6)
+ex6 = {pb.decode("utf-8"): (*hp.decode("ascii").split(" "), pb.decode("utf-8")) for raw in ls6.stdout.split(b"\x00") if raw for hp, _, pb in [raw.partition(b"\t")]}
+assert m6._check_repo_symlink_entry(r6_repo, ".claude/skills", ex6[".claude/skills"], set(), head=h_m6, exact_tree=ex6) is None
+
+# 7. RC-D2-fault-dangling (DP-gr-sym-dangling) on final-segment misses (1), (5), (6), (7)
+m7 = load_mutant("dangling", [(
+    "    if target_entry is None:\n"
+    "        return f\"anti-contamination refusal: dangling symlink {orig_path} -> {target_str!r} (missing {resolved_exact!r})\"",
+    "    if target_entry is None:\n        return None",
+)])
+for tag, ents in [
+    ("d1", [("dir/k.md", "100644", "blob", b"k\n"), ("d", "120000", "blob", b"dir/missing.md")]),
+    ("d5", [("docs/Real.md", "100644", "blob", b"r\n"), ("s", "120000", "blob", b"docs/real.md")]),
+    ("d6a", [("docs/a.md", "100644", "blob", b"a\n"), ("s", "120000", "blob", b"docs/*.md")]),
+    ("d6b", [("docs/file1.md", "100644", "blob", b"1\n"), ("s", "120000", "blob", b"docs/file[1].md")]),
+]:
+    rp = new_repo(f"m7_{tag}"); commit_tree(rp, ents); assert run_cust(m7, rp)[1] is None, tag
+rn7 = new_repo("m7_nfd")
+nb = git_cmd(rn7, "hash-object", "-w", "--stdin", stdin_bytes=b"nfd\n").stdout.decode("ascii").strip()
+sb = git_cmd(rn7, "hash-object", "-w", "--stdin", stdin_bytes="../caf\u00e9/r\u00e9al.md".encode("utf-8")).stdout.decode("ascii").strip()
+git_cmd(rn7, "-c", "core.precomposeunicode=false", "update-index", "--index-info", stdin_bytes=f"100644 {nb}\t".encode("ascii") + "caf\u00e9/re\u0301al.md".encode("utf-8") + b"\n" + f"120000 {sb}\tsub/s\n".encode("ascii"))
+wt7 = git_cmd(rn7, "write-tree").stdout.decode("ascii").strip()
+git_cmd(rn7, "update-ref", "HEAD", git_cmd(rn7, "commit-tree", wt7, "-m", "nfd").stdout.decode("ascii").strip())
+assert run_cust(m7, rn7)[1] is None
+
+# 8. RC-D2-fault-self-root (DP-gr-sym-self-root)
+m8 = load_mutant("self_root", [(
+    "    if not cur_parts:\n        return f\"anti-contamination refusal: symlink {orig_path} -> {target_str!r} targets repository root '.'\"",
+    "    pass",
+)])
+r8 = new_repo("m8"); commit_tree(r8, [("ok.md", "100644", "blob", b"ok\n"), ("s", "120000", "blob", b".")])
+err_m8 = run_cust(m8, r8)[1] or ""
+assert "dangling symlink" in err_m8 and "targets repository root '.'" not in err_m8, err_m8
+
+# 9. RC-D2-fault-root-escape (DP-gr-sym-root-escape)
+m9 = load_mutant("root_escape", [(
+    "            if not cur_parts:\n"
+    "                return f\"anti-contamination refusal: symlink {norm_p} -> {target_str!r} escapes repository root\"\n"
+    "            cur_parts.pop()",
+    "            if cur_parts:\n                cur_parts.pop()",
+)])
+r9 = new_repo("m9"); commit_tree(r9, [("ok.md", "100644", "blob", b"ok\n"), ("s", "120000", "blob", b"../../ok.md")])
+assert run_cust(m9, r9)[1] is None
+
+# 10. RC-D2-fault-custody-hash (DP-gr-custody-blob-hash)
+m10 = load_mutant("custody_hash", [(
+    "    forbidden_hashes = {digests[\"held_out_digest\"], digests[\"answer_key_sha256\"], digests[\"rubric_sha256\"]}",
+    "    forbidden_hashes = set()",
+)])
+r10a = new_repo("m10a"); commit_tree(r10a, [("leak.jsonl", "100644", "blob", ho)])
+ev10_sym = cust_root / "ev-f-sym"
+(ev10_sym / "calibration").mkdir(parents=True, exist_ok=True)
+(ev10_sym / "held-out-cases.jsonl").write_bytes(b"target.md")
+(ev10_sym / "answer-key.json").write_bytes(b"{}\n")
+(ev10_sym / "rubric.md").write_bytes(b"# rb\n")
+(ev10_sym / "calibration" / "w.jsonl").write_bytes(b"{}\n")
+os.chmod(ev10_sym, 0o700); os.chmod(ev10_sym / "calibration", 0o700)
+r10b = new_repo("m10b"); commit_tree(r10b, [("target.md", "100644", "blob", b"ok\n"), ("s", "120000", "blob", b"target.md")])
+assert "custody file contents committed" in (gr_orig._load_eval_custody(cust_root, "ev-f-sym", r10b, rec_dir, "HEAD")[1] or "")
+res10a = run_cust(m10, r10a)
+res10b = m10._load_eval_custody(cust_root, "ev-f-sym", r10b, rec_dir, "HEAD")
+assert res10a[1] is None and res10b[1] is None, (res10a, res10b)
+
+# 11. RC-D2-fault-commit-pinning (DP-gr-custody-commit-pinning)
+m11 = load_mutant("commit_pinning", [(
+    "    hd_res = git_run(repo_dir, \"rev-parse\", \"--verify\", f\"{head}^{{commit}}\")\n"
+    "    resolved_head = hd_res.stdout.strip()\n"
+    "    if hd_res.returncode != 0 or not COMMIT_SHA_RE.match(resolved_head):\n"
+    "        err = hd_res.stderr.strip()\n"
+    "        return None, f\"cannot resolve head commit {head!r} for eval custody check: {err or f'exit {hd_res.returncode}'}\"",
+    "    resolved_head = head",
+)])
+r11 = new_repo("m11")
+c1_p = commit_tree(r11, [("real.md", "100644", "blob", b"ok\n"), ("b", "120000", "blob", b"real.md"), ("a", "120000", "blob", b"b")])
+c2_c = commit_tree(r11, [("real.md", "100644", "blob", b"ok\n")])
+git_cmd(r11, "update-ref", "HEAD", c1_p)
+real_git = shutil.which("git")
+s11_dir = cdir / "shim11"; s11_dir.mkdir(); m11_f = cdir / "m11-fired"; s11_g = s11_dir / "git"
+s11_g.write_text(f"#!/usr/bin/env bash\nREAL_GIT=\"{real_git}\"\ncase \" $* \" in *\" ls-tree \"*) if [ ! -e \"{m11_f}\" ]; then : > \"{m11_f}\"; \"$REAL_GIT\" -C \"{r11}\" update-ref HEAD \"{c2_c}\"; fi ;; esac\nexec \"$REAL_GIT\" \"$@\"\n", encoding="utf-8")
+os.chmod(s11_g, 0o755)
+old_path = os.environ["PATH"]
+try:
+    os.environ["PATH"] = f"{s11_dir}:{old_path}"
+    res11 = run_cust(m11, r11, "HEAD")
+    assert res11[1] is None and m11_f.exists(), (res11, m11_f.exists())
+finally:
+    os.environ["PATH"] = old_path
+
+# 12. RC-D2-fault-git-failclosed (DP-gr-custody-git-failclosed)
+m12 = load_mutant("git_failclosed", [(
+    "    if ls_t.returncode != 0:\n"
+    "        err = ls_t.stderr.decode(\"utf-8\", errors=\"replace\").strip()\n"
+    "        return None, f\"git ls-tree failed for {resolved_head}: {err or f'exit {ls_t.returncode}'}\"",
+    "    if ls_t.returncode != 0:\n        ls_t = type(\"R\", (), {\"stdout\": b\"\"})()",
+)])
+r12 = new_repo("m12"); commit_tree(r12, [("ok.md", "100644", "blob", b"ok\n")])
+s12_dir = cdir / "shim12"; s12_dir.mkdir(); s12_g = s12_dir / "git"
+s12_g.write_text(f"#!/usr/bin/env bash\ncase \" $* \" in *\" ls-tree \"*) case \" $* \" in *\" -t \"*) echo \"ls-tree -t failed\" >&2; exit 128 ;; esac ;; esac\nexec \"{real_git}\" \"$@\"\n", encoding="utf-8")
+os.chmod(s12_g, 0o755)
+try:
+    os.environ["PATH"] = f"{s12_dir}:{old_path}"
+    res12 = run_cust(m12, r12)
+    assert "git ls-tree failed" not in (res12[1] or ""), res12
+finally:
+    os.environ["PATH"] = old_path
+
+# 13. RC-D2-fault-exact-tree-wiring (DP-gr-custody-exact-tree-wiring)
+m13 = load_mutant("exact_tree_wiring", [(
+    "            serr = _check_repo_symlink_entry(\n"
+    "                repo_dir, norm_p, item, forbidden_hashes,\n"
+    "                head=resolved_head, tree=tree, exact_tree=exact_tree, norm_entries=norm_entries,\n"
+    "            )",
+    "            serr = _check_repo_symlink_entry(\n"
+    "                repo_dir, norm_p, item, forbidden_hashes,\n"
+    "                head=resolved_head, tree=tree, exact_tree=None, norm_entries=norm_entries,\n"
+    "            )",
+)])
+r13 = new_repo("m13"); commit_tree(r13, [("ok.md", "100644", "blob", b"ok\n"), ("s", "120000", "blob", b"ok.md")])
+res13 = run_cust(m13, r13)
+assert "refusing symlink without pinned head/exact_tree" in (res13[1] or ""), res13
+PY
+  pass "D2 all 13 single-fault sensitivity controls falsified their paired assertions RED"
+}
+
+design_gates_races_cases=(test_R6_eval_custody_and_protected_evidence test_R9_auto_review_locks_and_races test_D1_eval_plan_sha_and_lock_races test_D2_symlink_containment_and_custody test_D2_single_fault_controls)
 fm_test_run_cases "${design_gates_races_cases[@]}" -- "$@"

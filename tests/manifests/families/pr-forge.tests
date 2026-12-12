@@ -33,6 +33,7 @@ fm-pr-ready-reconcile.test.sh
 fm-pr-reviewers.test.sh
 fm-pr-state.test.sh
 fm-review-diff.test.sh
+fm-review-record-captain-word.test.sh
 fm-review-record-taskless.test.sh
 fm-review-record-zhipu.test.sh
 fm-review-record.test.sh

@@ -31,6 +31,21 @@ for key in ('FM_ROOT_OVERRIDE', 'FM_STATE_OVERRIDE', 'FM_DATA_OVERRIDE', 'FM_CON
 def run(args, **kw):
     kw.setdefault('timeout', 120)
     return subprocess.run([str(a) for a in args], env=kw.pop('env', env), text=True, capture_output=True, **kw)
+def run_pty(args, **kw):
+    import pty as _pty
+    kw.setdefault('timeout', 120)
+    master, slave = _pty.openpty()
+    try:
+        proc = subprocess.Popen([str(a) for a in args], env=kw.pop('env', env), text=True,
+                                stdin=slave, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        os.close(slave)
+        slave = -1
+        so, se = proc.communicate()
+        return subprocess.CompletedProcess([str(a) for a in args], proc.returncode, so, se)
+    finally:
+        if slave >= 0:
+            os.close(slave)
+        os.close(master)
 def out(args, **kw):
     done = run(args, **kw)
     assert done.returncode == 0, (args, done.stderr, done.stdout)
@@ -398,8 +413,8 @@ assert_no_qualifying_review('an unknown reader family must not qualify')
 clear_reviews(); record_review(trigger='widens_guard')
 assert_no_qualifying_review('a yes escalation trigger must not qualify')
 clear_reviews()
-word = run([code / 'bin/fm-review-record.py', 'captain-word', '--pr', review_url, '--head', review_head,
-            '--words', 'Merge it.'])
+word = run_pty([code / 'bin/fm-review-record.py', 'captain-word', '--pr', review_url, '--head', review_head,
+                '--words', 'Merge it.', '--interactive-override'])
 assert word.returncode == 0, (word.stdout, word.stderr)
 assert_no_qualifying_review('a captain-word alone must not qualify')
 

@@ -13,6 +13,51 @@
 # shellcheck source=tests/fm-pr-merge-helpers.sh
 . "$(dirname "${BASH_SOURCE[0]}")/fm-pr-merge-helpers.sh"
 
+pty_pr_merge() {
+  local saved=$PR_MERGE wrapper="$TMP_ROOT/.pty-pr-merge-checks.py" rc=0
+  if [ ! -x "$wrapper" ]; then
+    cat > "$wrapper" <<'PY'
+#!/usr/bin/env python3
+import os, pty, subprocess, sys
+master, slave = pty.openpty()
+try:
+    proc = subprocess.Popen([os.environ["FM_PTY_REAL_PR_MERGE"], *sys.argv[1:]], stdin=slave)
+    os.close(slave); slave = -1; rc = proc.wait()
+finally:
+    if slave >= 0: os.close(slave)
+    os.close(master)
+raise SystemExit(rc)
+PY
+    chmod +x "$wrapper"
+  fi
+  PR_MERGE="$wrapper"
+  FM_PTY_REAL_PR_MERGE="$saved" run_pr_merge "$@" || rc=$?
+  PR_MERGE=$saved
+  return "$rc"
+}
+
+pty_required_case() {
+  local saved=$PR_MERGE wrapper="$TMP_ROOT/.pty-pr-merge-checks.py"
+  if [ ! -x "$wrapper" ]; then
+    cat > "$wrapper" <<'PY'
+#!/usr/bin/env python3
+import os, pty, subprocess, sys
+master, slave = pty.openpty()
+try:
+    proc = subprocess.Popen([os.environ["FM_PTY_REAL_PR_MERGE"], *sys.argv[1:]], stdin=slave)
+    os.close(slave); slave = -1; rc = proc.wait()
+finally:
+    if slave >= 0: os.close(slave)
+    os.close(master)
+raise SystemExit(rc)
+PY
+    chmod +x "$wrapper"
+  fi
+  PR_MERGE="$wrapper"
+  FM_PTY_REAL_PR_MERGE="$saved" run_required_case "$@"
+  PR_MERGE=$saved
+}
+
 # Recorded 2026-10-10 (task vernant-phase-a-gre-2030), PR 3197: the copy
 # rested on PR 3202's head, that PR merged, and its branch was deleted, so the
 # head named by the copy was no longer on any remote ref.
@@ -479,16 +524,19 @@ test_away_record_permits_any_green_merge_under_away_authority() {
   assert_grep "merge landed: task-x1 $url away" "$case_dir/state/.wake-queue" \
     "away-yolo: the durable outcome did not tag away"
 
-  # --attended-override re-enables forge flags for an explicit instruction; it
-  # never skips the record read, and the merge still lands under away authority.
+  # Under D1 hardening, --attended-override refuses unconditionally while an away posture is active.
   case_dir=$(make_case away-attended-override)
   mkdir -p "$case_dir/wt" "$case_dir/home"
   add_gh_mocks "$case_dir" "$head"
   write_away_record "$case_dir" --words 'merge it when green'
-  FM_TEST_HOME="$case_dir/home" run_pr_merge "$case_dir" task-x1 "$url" --attended-override \
-    > "$case_dir/stdout" 2> "$case_dir/stderr" || fail "away-attended-override: a green merge should succeed: $(cat "$case_dir/stderr")"
-  assert_grep "merge landed: task-x1 $url away" "$case_dir/state/.wake-queue" \
-    "away-attended-override: the durable outcome did not tag away"
+  rc=0
+  FM_TEST_HOME="$case_dir/home" pty_pr_merge "$case_dir" task-x1 "$url" --attended-override \
+    > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
+  expect_code 2 "$rc" "away-attended-override: attended override must refuse while away"
+  assert_grep 'attended override refused while away posture' "$case_dir/stderr" \
+    "away-attended-override: refusal did not explain away posture block"
+  assert_no_grep 'pr merge' "$case_dir/gh.log" \
+    "away-attended-override: gh pr merge ran under refused --attended-override"
 
   # Without the record the merge is attended and the ledger row stays untagged.
   case_dir=$(make_case attended-untagged)
@@ -1326,10 +1374,10 @@ test_required_producer_identity() {
       esac
       expected=1
       if [ "$variant" = waived ]; then
-        run_required_case "$case_dir" 110 --attended-override --allow-missing ci -- --admin
+        pty_required_case "$case_dir" 110 --attended-override --allow-missing ci -- --admin
         expected=0
       else
-        run_required_case "$case_dir" 110 --attended-override -- --admin
+        pty_required_case "$case_dir" 110 --attended-override -- --admin
         [ "$variant" != correct ] || expected=0
       fi
       expect_code "$expected" "$RC" "producer-$kind-$variant: $(cat "$case_dir/stderr")"
@@ -1653,7 +1701,7 @@ test_guard_events_record_the_merge_decisions_without_changing_them() {
 
   rc=0
   FM_GUARD_EVENT_LOG="$case_dir/refused-override-events.jsonl" \
-    run_pr_merge "$case_dir" task-x1 "$url" --attended-override -- --admin \
+    pty_pr_merge "$case_dir" task-x1 "$url" --attended-override -- --admin \
       > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
   expect_code 1 "$rc" "guard-events: an attended override must not admit a red check"
   jq -se '[.[] | select(.guard == "merge-away-waiver")] | length == 0' "$case_dir/refused-override-events.jsonl" >/dev/null \
@@ -1702,7 +1750,7 @@ test_guard_events_record_the_merge_decisions_without_changing_them() {
   case_dir=$(make_case github-guard-events-admitted-override)
   add_gh_mocks "$case_dir" "$head"
   FM_GUARD_EVENT_LOG="$case_dir/admitted-override-events.jsonl" \
-    run_pr_merge "$case_dir" task-x1 "$url" --attended-override -- --admin \
+    pty_pr_merge "$case_dir" task-x1 "$url" --attended-override -- --admin \
       > "$case_dir/stdout" 2> "$case_dir/stderr" \
     || fail "guard-events: an attended override on a green merge should have proceeded: $(cat "$case_dir/stderr")"
   jq -se '[.[] | select(.guard == "merge-away-waiver")] | length == 1 and .[0].decision == "bypass"
@@ -1792,7 +1840,7 @@ test_a_head_entering_the_base_merge_queue_keeps_the_check_reads() {
   write_github_outcome "$case_dir" OPEN false true main
 
   rc=0
-  run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/188 \
+  pty_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/188 \
     --attended-override -- --auto --squash \
     > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
 
@@ -1807,7 +1855,7 @@ test_a_head_entering_the_base_merge_queue_keeps_the_check_reads() {
   printf 'merge_method=SQUASH\n' > "$case_dir/github-rules"
 
   rc=0
-  run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/188 \
+  pty_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/188 \
     --attended-override -- --auto --squash \
     > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
 
@@ -1829,7 +1877,7 @@ test_off_queue_auto_merges_only_where_github_merges_at_once() {
   add_gh_mocks "$case_dir" "$head"
 
   FM_GUARD_EVENT_LOG="$case_dir/guard-events.jsonl" \
-    run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/188 \
+    pty_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/188 \
       --attended-override -- --auto --squash \
       > "$case_dir/stdout" 2> "$case_dir/stderr" \
     || fail "off-queue-auto-clean: --auto on a CLEAN pull request must merge"$'\n'"$(cat "$case_dir/stderr")"
@@ -1853,7 +1901,7 @@ test_off_queue_auto_merges_only_where_github_merges_at_once() {
 
     rc=0
     FM_GUARD_EVENT_LOG="$case_dir/guard-events.jsonl" \
-      run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/188 \
+      pty_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/188 \
         --attended-override -- --auto --squash \
         > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
 
@@ -1881,7 +1929,7 @@ test_off_queue_auto_left_armed_is_disarmed_or_reported_loudly() {
   write_github_outcome "$case_dir" OPEN false false main
 
   rc=0
-  run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/188 \
+  pty_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/188 \
     --attended-override -- --auto --squash \
     > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
 
@@ -1900,7 +1948,7 @@ test_off_queue_auto_left_armed_is_disarmed_or_reported_loudly() {
   printf 'armed\n' > "$case_dir/github-auto-merge-state"
 
   rc=0
-  run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/188 \
+  pty_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/188 \
     --attended-override -- --auto --squash \
     > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
 
@@ -1934,7 +1982,7 @@ test_off_queue_auto_whose_merge_command_failed_is_disarmed_or_reported_loudly() 
     esac
 
     rc=0
-    run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/188 \
+    pty_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/188 \
       --attended-override -- --auto --squash \
       > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
 
@@ -1974,7 +2022,7 @@ test_queue_auto_is_neither_held_to_merge_at_once_states_nor_disarmed() {
   write_github_outcome "$case_dir" OPEN false false main
 
   rc=0
-  run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/188 \
+  pty_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/188 \
     --attended-override -- --auto --squash \
     > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
 
