@@ -667,17 +667,15 @@ def verified_skill_receipt_sha256(report, outcome):
 def read_status(att):
     """'running' while the detached reader holds its lock, 'done' once it wrote its result, else why it ended without one."""
     adir = Path(att["dir"]).parent / (Path(att["dir"]).name + ".run")
-    if (adir / "result.json").exists():
-        return "done"
     try:
         with open(adir / "lock", "a+") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            # The reader writes its result before it lets go of the lock, so look again.
+            # Probe worker lock before inspecting result.json so stale outputs in a reused .run dir never look finished.
             return "done" if (adir / "result.json").exists() else "the read ended without a result"
     except BlockingIOError:
         return "running"
     except OSError:
-        return "the read left no lock or result"
+        return "done" if (adir / "result.json").exists() else "the read left no lock or result"
 
 
 def retire(side, live):
@@ -1602,7 +1600,144 @@ def _promote_data_to_pack(home, task, sha, pack_dir, strict_declared):
     return unreadable_seen, None
 
 
-def _ensure_rv_clean_for_head(home, task, sha):
+def _is_symlink_free_dir_in_home(path, root_boundary):
+    """Verify path exists as a directory with zero symlink components from root_boundary downward."""
+    p = Path(os.path.abspath(str(path)))
+    stop = Path(os.path.abspath(str(root_boundary))) if root_boundary else None
+    cur = p
+    chain = []
+    while True:
+        chain.append(cur)
+        if stop is not None and cur == stop:
+            break
+        if cur.parent == cur:
+            break
+        cur = cur.parent
+    for comp in reversed(chain):
+        try:
+            st = os.lstat(str(comp))
+        except OSError as exc:
+            return False, f"{comp} is unreadable or absent ({exc})"
+        if stat.S_ISLNK(st.st_mode):
+            if sys.platform == "darwin" and str(comp) in ("/var", "/tmp"):
+                continue
+            return False, f"{comp} is a symlink"
+        if not stat.S_ISDIR(st.st_mode):
+            return False, f"{comp} is not a directory"
+    return True, None
+
+
+def _scan_tree_no_symlinks(dir_path):
+    """Verify directory and all nested children are regular non-symlink files/dirs via O_NOFOLLOW os.scandir(dir_fd)."""
+    flags_dir = os.O_RDONLY | os.O_DIRECTORY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+
+    def _walk_fd(cur_fd, rel):
+        try:
+            with os.scandir(cur_fd) as it:
+                entries = sorted(it, key=lambda e: e.name)
+        except OSError as exc:
+            return f"{rel} unreadable ({exc})"
+        for entry in entries:
+            child_rel = f"{rel}/{entry.name}" if rel else entry.name
+            try:
+                if entry.is_symlink():
+                    return f"{child_rel} must not be a symlink"
+                if entry.is_dir(follow_symlinks=False):
+                    sub_fd = os.open(entry.name, flags_dir, dir_fd=cur_fd)
+                    try:
+                        sub_err = _walk_fd(sub_fd, child_rel)
+                    finally:
+                        os.close(sub_fd)
+                    if sub_err:
+                        return sub_err
+                elif not entry.is_file(follow_symlinks=False):
+                    return f"{child_rel} is not a regular file or directory"
+            except OSError as exc:
+                return f"{child_rel} custody check failed ({exc})"
+        return None
+
+    try:
+        root_fd = os.open(str(dir_path), flags_dir)
+    except OSError as exc:
+        return f"{dir_path} must be a non-symlink directory ({exc})"
+    try:
+        return _walk_fd(root_fd, Path(dir_path).name)
+    finally:
+        os.close(root_fd)
+
+
+def _chmod_rmtree_no_symlinks(dir_path):
+    """Safely remove a validated symlink-free directory tree whose regular files may be 0444."""
+    p = Path(dir_path)
+    if not os.path.lexists(str(p)):
+        return
+    if os.path.islink(str(p)):
+        p.unlink(missing_ok=True)
+        return
+    for root, dirs, _ in os.walk(str(p), topdown=True, followlinks=False):
+        if os.path.islink(root):
+            continue
+        try:
+            os.chmod(root, 0o700)
+        except OSError:
+            pass
+        for dn in dirs:
+            dp = os.path.join(root, dn)
+            if not os.path.islink(dp):
+                try:
+                    os.chmod(dp, 0o700)
+                except OSError:
+                    pass
+    shutil.rmtree(str(p), ignore_errors=True)
+
+
+def _snapshot_is_fresh_for_retry(home, task, sha, snap_path, pack_dir):
+    """Return True when existing <sha>.json and <sha>.pack still match all live data/<task> inputs."""
+    st_s, raw_s, _ = _read_regular_file_nonblocking(snap_path)
+    if st_s != "ok" or raw_s is None:
+        return False
+    try:
+        snap = json.loads(raw_s.decode("utf-8"))
+    except (UnicodeError, ValueError):
+        return False
+    if not isinstance(snap, dict) or snap.get("schema") != "fm-readiness-snapshot.v1":
+        return False
+    if snap.get("head_sha") != sha or snap.get("task_id") != task:
+        return False
+    live_root = home.data / task
+    file_map = {
+        "case_plan": "case-plan.json",
+        "case_plan_md": "case-plan.md",
+        "case_plan_sha": "case-plan.sha256",
+        "eval_plan": "eval-plan.json",
+        "eval_plan_sha": "eval-plan.sha256",
+        "design": "design.md",
+        "pre_code_check": "pre-code-check.md",
+        "readiness": "readiness.json",
+    }
+    live_digests = snap.get("live_input_digests")
+    if isinstance(live_digests, dict) and live_digests:
+        for key, exp_val in live_digests.items():
+            if key not in file_map:
+                continue
+            inc_mtime = key in ("case_plan_sha", "pre_code_check")
+            if _snapshot_digest(live_root / file_map[key], include_mtime=inc_mtime) != exp_val:
+                return False
+    pack_digests = snap.get("pack_digests") or {}
+    for bname in ("brief.md", "contract.md"):
+        if bname in pack_digests and os.path.lexists(str(live_root / bname)):
+            if _snapshot_digest(live_root / bname, False) != pack_digests[bname]:
+                return False
+    return os.path.isdir(str(pack_dir)) and not os.path.islink(str(pack_dir))
+
+
+class _RefreezeRollbackError(Exception):
+    def __init__(self, result):
+        super().__init__("re-freeze failed")
+        self.result = result
+
+
+def _ensure_rv_clean_for_head(home, task, sha, ignore_retire_backup=""):
     rv_dir = home.state / f"{task}.readiness-verified"
     if not os.path.lexists(str(rv_dir)):
         return None
@@ -1612,10 +1747,174 @@ def _ensure_rv_clean_for_head(home, task, sha):
         return f"revoked readiness review record exists for {sha[:12]}"
     if list(rv_dir.glob(f"{sha}.pending.*.json")):
         return f"pending uncommitted readiness review transaction exists for {sha[:12]}"
+    if any(p.name != ignore_retire_backup for p in rv_dir.glob(f".{sha}.retire-backup*")):
+        return f"interrupted readiness retirement backup exists for {sha[:12]}"
     return None
 
 
-def verify_non_repair_readiness(home, task, url, sha, base, side, meta, view=None, author_families=None, freeze=True):
+def _retire_uncommitted_head_snapshot_before_new_read(
+    home,
+    task,
+    url,
+    sha,
+    side,
+    refresh_fn=None,
+    exclude_run_dir=None,
+    only_if_stale_or_retried=False,
+):
+    """Safely retire uncommitted <sha>.json + <sha>.pack before a same-head retry, rolling back S1/P1 on re-freeze failure."""
+    def _run_refresh(bname=""):
+        if refresh_fn is None:
+            return None
+        try:
+            return refresh_fn(bname)
+        except TypeError:
+            return refresh_fn()
+
+    with _ReadinessLock(home, task) as rlock:
+        if rlock.busy:
+            return "readiness lock busy: another pass holds readiness.lock", None
+        if side is None:
+            return "cannot retire readiness snapshot without valid sidecar state", None
+        attempts = (side.head(sha).get("attempts") or {})
+        if any(isinstance(a, dict) and a.get("state") == "requested" for a in attempts.values()):
+            return f"cannot retire readiness snapshot for {sha[:12]} while an attempt stays requested", None
+
+        rv_dir = home.state / f"{task}.readiness-verified"
+        if not os.path.lexists(str(rv_dir)):
+            return None, _run_refresh("")
+        ok_rv, err_rv = _is_symlink_free_dir_in_home(rv_dir, home.state)
+        if not ok_rv:
+            return f"guard readiness gate failed: readiness-verified custody error: {err_rv}", None
+
+        snap_path = rv_dir / f"{sha}.json"
+        pack_dir = rv_dir / f"{sha}.pack"
+        committed_p = rv_dir / f"{sha}.committed.json"
+        if os.path.lexists(str(rv_dir / f"{sha}.revoked.json")):
+            return f"revoked readiness review record exists for {sha[:12]}", None
+        if list(rv_dir.glob(f"{sha}.pending.*.json")):
+            return f"pending uncommitted readiness review transaction exists for {sha[:12]}", None
+        if list(rv_dir.glob(f".{sha}.retire-backup*")):
+            return f"interrupted readiness retirement backup exists for {sha[:12]}", None
+        if os.path.lexists(str(committed_p)):
+            if os.path.islink(str(committed_p)) or not os.path.isfile(str(committed_p)):
+                return f"guard readiness gate failed: {committed_p} must be a regular file", None
+            if os.path.lexists(str(snap_path)):
+                if _read_regular_file_nonblocking(snap_path)[0] != "ok":
+                    return f"guard readiness gate failed: {snap_path} must be a regular non-symlink file", None
+                # Committed snapshot already authorized for this head: reuse cleanly for multi-reader coverage.
+                return None, _run_refresh("")
+            return f"committed readiness authorization exists without snapshot for {sha[:12]}", None
+
+        has_snap = os.path.lexists(str(snap_path))
+        has_pack = os.path.lexists(str(pack_dir))
+        if not has_snap and not has_pack:
+            return None, _run_refresh("")
+
+        if has_snap and _read_regular_file_nonblocking(snap_path)[0] != "ok":
+            return f"guard readiness gate failed: {snap_path} must be a regular non-symlink file", None
+        if has_pack:
+            pack_err = _scan_tree_no_symlinks(pack_dir)
+            if pack_err:
+                return f"guard readiness gate failed: readiness pack custody error: {pack_err}", None
+
+        sibling_locks = []
+        task_runs_dir = home.root / f"{task}.d"
+        try:
+            if os.path.lexists(str(task_runs_dir)) and os.path.isdir(str(task_runs_dir)) and not os.path.islink(str(task_runs_dir)):
+                excl_real = os.path.realpath(str(exclude_run_dir)) if exclude_run_dir else ""
+                for run_cand in sorted(task_runs_dir.glob(f"{sha[:12]}-*.run")):
+                    if excl_real and os.path.realpath(str(run_cand)) == excl_real:
+                        continue
+                    if os.path.islink(str(run_cand)) or not os.path.isdir(str(run_cand)):
+                        return f"guard readiness gate failed: run dir {run_cand} must not be a symlink", None
+                    lpath = run_cand / "lock"
+                    if os.path.islink(str(lpath)):
+                        return f"guard readiness gate failed: run lock {lpath} must not be a symlink", None
+                    lflags = os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
+                    try:
+                        lfd = os.open(str(lpath), lflags, 0o600)
+                    except OSError as exc:
+                        return f"cannot probe sibling run lock {run_cand.name}: {exc}", None
+                    sibling_locks.append(lfd)
+                    try:
+                        fcntl.flock(lfd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    except BlockingIOError:
+                        return f"cannot retire readiness snapshot while another reader holds {run_cand.name}/lock", None
+
+            record = load_record_module()
+            try:
+                with record.ledger(True, home.home) as fd:
+                    try:
+                        _, rows = record.newest(fd, record.canonical_pr(url))
+                    except (record.RecordError, OSError, ValueError) as exc:
+                        return f"guard readiness gate failed: cannot retire snapshot with corrupt review ledger: {exc}", None
+                    if any(r.get("kind") == "review" and r.get("head") == sha and r.get("verdict") == "PASS" and not r.get("repair_lane") for r in rows):
+                        return f"cannot retire readiness snapshot for {sha[:12]} after PASS was recorded", None
+                    if (
+                        only_if_stale_or_retried
+                        and refresh_fn is not None
+                        and has_snap
+                        and not attempts
+                        and _snapshot_is_fresh_for_retry(home, task, sha, snap_path, pack_dir)
+                    ):
+                        return None, _run_refresh("")
+
+                    backup_dir = rv_dir / f".{sha}.retire-backup.{os.getpid()}.{secrets.token_hex(4)}.tmp"
+                    backup_dir.mkdir(mode=0o700, parents=False, exist_ok=False)
+                    moved_snap = False
+                    moved_pack = False
+                    try:
+                        if has_snap:
+                            os.replace(snap_path, backup_dir / "snap.json")
+                            moved_snap = True
+                        if has_pack:
+                            os.replace(pack_dir, backup_dir / "pack")
+                            moved_pack = True
+                        if refresh_fn is None:
+                            _chmod_rmtree_no_symlinks(backup_dir)
+                            return None, None
+                        refreshed = _run_refresh(backup_dir.name)
+                        if not isinstance(refreshed, dict) or not refreshed.get("ok"):
+                            raise _RefreezeRollbackError(refreshed)
+                        _chmod_rmtree_no_symlinks(backup_dir)
+                        return None, refreshed
+                    except BaseException as exc:
+                        if os.path.lexists(str(snap_path)):
+                            try:
+                                if not os.path.islink(str(snap_path)):
+                                    os.chmod(snap_path, 0o600)
+                                snap_path.unlink(missing_ok=True)
+                            except OSError:
+                                pass
+                        if os.path.lexists(str(pack_dir)):
+                            _chmod_rmtree_no_symlinks(pack_dir)
+                        if moved_pack and os.path.lexists(str(backup_dir / "pack")):
+                            os.replace(backup_dir / "pack", pack_dir)
+                        if moved_snap and os.path.lexists(str(backup_dir / "snap.json")):
+                            os.chmod(backup_dir / "snap.json", 0o444)
+                            os.replace(backup_dir / "snap.json", snap_path)
+                        if os.path.lexists(str(backup_dir)):
+                            _chmod_rmtree_no_symlinks(backup_dir)
+                        if isinstance(exc, _RefreezeRollbackError):
+                            err_msg = exc.result.get("error") if isinstance(exc.result, dict) else "readiness re-freeze failed"
+                            return err_msg, exc.result
+                        raise
+            except (record.RecordError, OSError, ValueError) as exc:
+                return f"guard readiness gate failed: cannot lock review ledger for retirement: {exc}", None
+        finally:
+            for lfd in sibling_locks:
+                try:
+                    fcntl.flock(lfd, fcntl.LOCK_UN)
+                except OSError:
+                    pass
+                try:
+                    os.close(lfd)
+                except OSError:
+                    pass
+
+
+def verify_non_repair_readiness(home, task, url, sha, base, side, meta, view=None, author_families=None, freeze=True, _ignore_retire_backup=""):
     """Promote data/<task>/* into immutable state/<task>.readiness-verified/<head>.pack/ BEFORE validating, and freeze <head>.json."""
     worktree = (meta or {}).get("worktree", "")
     if not worktree or not os.path.isdir(worktree):
@@ -1635,7 +1934,7 @@ def verify_non_repair_readiness(home, task, url, sha, base, side, meta, view=Non
         if not rv_created and (os.path.islink(str(rv_dir)) or not os.path.isdir(str(rv_dir))):
             return {"ok": False, "error": "guard readiness gate failed: readiness-verified directory is symlink or non-dir"}
         rv_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
-        err_head = _ensure_rv_clean_for_head(home, task, sha)
+        err_head = _ensure_rv_clean_for_head(home, task, sha, ignore_retire_backup=_ignore_retire_backup)
         if err_head:
             return {"ok": False, "error": f"guard readiness gate failed: {err_head}"}
 
@@ -1856,100 +2155,146 @@ def request_read(home, task, url, sha, base, side, meta, view, plan, model_id, c
     if not os.path.isabs(worktree):
         return "diff unavailable: the task records no absolute worktree"
     author_families = {a["family"] for a in (plan.get("groups") or {}).get("ship", []) if isinstance(a, dict) and a.get("family")}
-    snap_first = None
-    if prior_fail is None:
-        snap_first = verify_non_repair_readiness(home, task, url, sha, base, side, meta, view, author_families=author_families, freeze=True)
-        if not snap_first["ok"]:
-            return snap_first["error"]
-    dod_texts = []
-    contract, absent, packed_brief_sha = contract_text_with_brief(home, task, dod_texts)
-    if absent:
-        return f"contract source missing: {', '.join(absent)}"
-    dod_ids, unreadable = dod_item_ids(dod_texts)
-    if unreadable:
-        return unreadable
-    if not dod_ids:
-        return "contract has no DoD item ids"
-    contract_base = contract
-    runner, _ = runner_path(home)
-    # A repeat read gets its own pack, so the first read's report and result stay as they were.
     review_dir = home.root / f"{task}.d" / (f"{sha[:12]}-{slug(model_id)}" + ("-again" if reask else ""))
-    review_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
-    pulled = f"refs/fm-review/pull/{number}/head"
-    run(["git", "-C", worktree, "update-ref", "-d", pulled])
-    diff = run([str(BIN / "fm-review-diff.sh"), task], home)
-    if diff.returncode != 0 or not diff.stdout.strip():
-        errors = [line for line in diff.stderr.splitlines() if line.startswith("error:")]
-        return f"diff unavailable: {(errors[-1] if errors else 'fm-review-diff.sh printed no diff')[:160]}"
-    fetched = run(["git", "-C", worktree, "rev-parse", "--verify", "--quiet", f"{pulled}^{{commit}}"]).stdout.strip()
-    if fetched != sha:
-        return f"diff unavailable: the PR head fm-review-diff.sh fetched is {fetched[:12] or 'none'}, not {sha[:12]}"
-    if prior_fail is not None:
-        contract = closure_pack_section(worktree, sha, review_dir, prior_fail) + "\n\n" + contract
-    if reask:
-        contract = "\n".join([
-            "<!-- protected-class-reask -->",
-            f"# Protected-class answer needed for {sha}",
-            "",
-            f"The previous read of this head returned a PASS whose report could not be used because {reask}.",
-            "The report must carry exactly one line `Protected class: yes - <why>` or `Protected class: no - <why>`.",
-            "The protected classes are destructive, irreversible, and security-sensitive changes.",
-        ]) + "\n\n" + contract
-    (review_dir / "pr.diff").write_text(diff.stdout, encoding="utf-8")
-    (review_dir / "contract.md").write_text(contract, encoding="utf-8")
-    (review_dir / "ci-evidence.md").write_text(ci_text(sha, view), encoding="utf-8")
-    (review_dir / "dod-items.txt").write_text(
-        "".join(f"{item['tier']} {item['stage']} {ident}\n" for ident, item in dod_ids.items()), encoding="utf-8")
-    again = gh_view(url)
-    if not again or again["headRefOid"] != sha or again.get("baseRefOid") != base:
-        return "the head or base moved while the review pack was built"
-    (review_dir / "target.md").write_text(target_text(url, sha, again), encoding="utf-8")
-    copy_records(home, task, review_dir)
-    if prior_fail is None:
-        record_dir = home.data / task
-        scopes_now, s_err = read_meta_all_scopes(home, task)
-        if s_err:
-            return f"guard readiness gate failed: {s_err}"
-        rdir_check = Path(snap_first["pack_dir"]) if snap_first.get("in_scope") else record_dir
-        readiness_second, scope_second, problem = check_guard_readiness(home, task, worktree, base, sha, author_families, record_dir=rdir_check)
-        if problem:
-            return problem
-        readiness_first = snap_first["parsed"]
-        if readiness_second["inputs_sha256"] != readiness_first["inputs_sha256"]:
-            return "guard readiness inputs changed while the review pack was built"
-        contract_after, absent_after, brief_sha_after = contract_text_with_brief(home, task)
-        if absent_after or contract_after != contract_base or brief_sha_after != packed_brief_sha:
-            return "contract sources changed while the review pack was built"
-        live_err = _verify_live_readiness_digests(home, task, record_dir, readiness_first, scopes_now)
-        if live_err:
-            return live_err
     run_dir = review_dir.parent / (review_dir.name + ".run")
-    run_dir.mkdir(mode=0o700, exist_ok=True)
-    request = {"at": int(time.time()), "model": model_id, "dir": str(review_dir), "head": sha, "base": base, "covers": covers,
-               "runner": runner, "pr": url, "root": meta.get("project", ""), "argv_model": model_id,
-               "closure_of": prior_fail["head"] if prior_fail is not None else None}
-    if snap_first and snap_first.get("in_scope"):
-        request["verified_snapshot_sha256"] = snap_first["snapshot_sha256"]
-        request["snapshot_nonce"] = snap_first["snapshot_nonce"]
-        request["verified_pack_dir"] = snap_first["pack_dir"]
-    write_atomic(run_dir / "request.json", json.dumps(request, indent=1) + "\n")
-    head = side.head(sha)
-    head["attempts"][model_id] = {"state": "requested", "at": request["at"], "dir": str(review_dir), "covers": covers,
-                                  "dod": dod_ids}
-    if snap_first and snap_first.get("in_scope"):
-        head["attempts"][model_id]["verified_snapshot_sha256"] = snap_first["snapshot_sha256"]
-        head["attempts"][model_id]["snapshot_nonce"] = snap_first["snapshot_nonce"]
-    side.save()
-    lock = open(run_dir / "lock", "a+")
-    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "_read", str(run_dir), str(lock.fileno())],
-                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                     pass_fds=(lock.fileno(),), start_new_session=True, env=home.env())
-    lock.close()
-    phase(side, sha, "reading", f"{sha[:12]} by {model_id}")
-    closure_note = f" (closure of {prior_fail['head'][:12]})" if prior_fail is not None else ""
-    emit(home, task, side, sha, f"requested:{model_id}", f"reading {sha[:12]} by {model_id} for {','.join(covers)}{closure_note}")
-    return None
+    run_dir_existed = os.path.lexists(str(run_dir))
+    if run_dir_existed and (os.path.islink(str(run_dir)) or not os.path.isdir(str(run_dir))):
+        return f"guard readiness gate failed: run dir {run_dir} must not be a symlink"
+    run_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    lock_path = run_dir / "lock"
+    if os.path.islink(str(lock_path)):
+        return f"guard readiness gate failed: run lock {lock_path} must not be a symlink"
+    lock = open(lock_path, "a+")
+    try:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return f"another reader already holds {run_dir.name}/lock"
+        snap_first = None
+        if prior_fail is None:
+            def _refresh_readiness(bname=""):
+                kw = {"author_families": author_families, "freeze": True}
+                if bname:
+                    kw["_ignore_retire_backup"] = bname
+                return verify_non_repair_readiness(home, task, url, sha, base, side, meta, view, **kw)
+
+            retire_err, snap_first = _retire_uncommitted_head_snapshot_before_new_read(
+                home,
+                task,
+                url,
+                sha,
+                side,
+                refresh_fn=_refresh_readiness,
+                exclude_run_dir=run_dir,
+                only_if_stale_or_retried=True,
+            )
+            if retire_err:
+                return retire_err
+            if not snap_first or not snap_first["ok"]:
+                return snap_first["error"] if isinstance(snap_first, dict) else "guard readiness check failed"
+        dod_texts = []
+        contract, absent, packed_brief_sha = contract_text_with_brief(home, task, dod_texts)
+        if absent:
+            return f"contract source missing: {', '.join(absent)}"
+        dod_ids, unreadable = dod_item_ids(dod_texts)
+        if unreadable:
+            return unreadable
+        if not dod_ids:
+            return "contract has no DoD item ids"
+        contract_base = contract
+        runner, _ = runner_path(home)
+        review_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        pulled = f"refs/fm-review/pull/{number}/head"
+        run(["git", "-C", worktree, "update-ref", "-d", pulled])
+        diff = run([str(BIN / "fm-review-diff.sh"), task], home)
+        if diff.returncode != 0 or not diff.stdout.strip():
+            errors = [line for line in diff.stderr.splitlines() if line.startswith("error:")]
+            return f"diff unavailable: {(errors[-1] if errors else 'fm-review-diff.sh printed no diff')[:160]}"
+        fetched = run(["git", "-C", worktree, "rev-parse", "--verify", "--quiet", f"{pulled}^{{commit}}"]).stdout.strip()
+        if fetched != sha:
+            return f"diff unavailable: the PR head fm-review-diff.sh fetched is {fetched[:12] or 'none'}, not {sha[:12]}"
+        if prior_fail is not None:
+            contract = closure_pack_section(worktree, sha, review_dir, prior_fail) + "\n\n" + contract
+        if reask:
+            contract = "\n".join([
+                "<!-- protected-class-reask -->",
+                f"# Protected-class answer needed for {sha}",
+                "",
+                f"The previous read of this head returned a PASS whose report could not be used because {reask}.",
+                "The report must carry exactly one line `Protected class: yes - <why>` or `Protected class: no - <why>`.",
+                "The protected classes are destructive, irreversible, and security-sensitive changes.",
+            ]) + "\n\n" + contract
+        (review_dir / "pr.diff").write_text(diff.stdout, encoding="utf-8")
+        (review_dir / "contract.md").write_text(contract, encoding="utf-8")
+        (review_dir / "ci-evidence.md").write_text(ci_text(sha, view), encoding="utf-8")
+        (review_dir / "dod-items.txt").write_text(
+            "".join(f"{item['tier']} {item['stage']} {ident}\n" for ident, item in dod_ids.items()), encoding="utf-8")
+        again = gh_view(url)
+        if not again or again["headRefOid"] != sha or again.get("baseRefOid") != base:
+            return "the head or base moved while the review pack was built"
+        (review_dir / "target.md").write_text(target_text(url, sha, again), encoding="utf-8")
+        copy_records(home, task, review_dir)
+        if prior_fail is None:
+            record_dir = home.data / task
+            scopes_now, s_err = read_meta_all_scopes(home, task)
+            if s_err:
+                return f"guard readiness gate failed: {s_err}"
+            rdir_check = Path(snap_first["pack_dir"]) if snap_first.get("in_scope") else record_dir
+            second_families = author_families if snap_first.get("in_scope") else None
+            readiness_second, scope_second, problem = check_guard_readiness(home, task, worktree, base, sha, second_families, record_dir=rdir_check)
+            if problem:
+                return problem
+            readiness_first = snap_first["parsed"]
+            if readiness_second["inputs_sha256"] != readiness_first["inputs_sha256"]:
+                return "guard readiness inputs changed while the review pack was built"
+            contract_after, absent_after, brief_sha_after = contract_text_with_brief(home, task)
+            if absent_after or contract_after != contract_base or brief_sha_after != packed_brief_sha:
+                return "contract sources changed while the review pack was built"
+            live_err = _verify_live_readiness_digests(home, task, record_dir, readiness_first, scopes_now)
+            if live_err:
+                return live_err
+        # Clean stale outputs from reused uncommitted .run/review dirs before writing request.json & launching.
+        for stale_p in (
+            run_dir / "result.json",
+            *sorted(run_dir.glob(".result.json.*.tmp")),
+            review_dir / "review.md",
+            review_dir / "session-record.jsonl",
+        ):
+            if os.path.lexists(str(stale_p)) and not os.path.isdir(str(stale_p)):
+                stale_p.unlink(missing_ok=True)
+        request = {"at": int(time.time()), "model": model_id, "dir": str(review_dir), "head": sha, "base": base, "covers": covers,
+                   "runner": runner, "pr": url, "root": meta.get("project", ""), "argv_model": model_id,
+                   "closure_of": prior_fail["head"] if prior_fail is not None else None}
+        if snap_first and snap_first.get("in_scope"):
+            request["verified_snapshot_sha256"] = snap_first["snapshot_sha256"]
+            request["snapshot_nonce"] = snap_first["snapshot_nonce"]
+            request["verified_pack_dir"] = snap_first["pack_dir"]
+        write_atomic(run_dir / "request.json", json.dumps(request, indent=1) + "\n")
+        head = side.head(sha)
+        head["attempts"][model_id] = {"state": "requested", "at": request["at"], "dir": str(review_dir), "covers": covers,
+                                      "dod": dod_ids}
+        if snap_first and snap_first.get("in_scope"):
+            head["attempts"][model_id]["verified_snapshot_sha256"] = snap_first["snapshot_sha256"]
+            head["attempts"][model_id]["snapshot_nonce"] = snap_first["snapshot_nonce"]
+        side.save()
+        subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "_read", str(run_dir), str(lock.fileno())],
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         pass_fds=(lock.fileno(),), start_new_session=True, env=home.env())
+        lock.close()
+        lock = None
+        phase(side, sha, "reading", f"{sha[:12]} by {model_id}")
+        closure_note = f" (closure of {prior_fail['head'][:12]})" if prior_fail is not None else ""
+        emit(home, task, side, sha, f"requested:{model_id}", f"reading {sha[:12]} by {model_id} for {','.join(covers)}{closure_note}")
+        return None
+    finally:
+        if lock is not None:
+            lock.close()
+            if not run_dir_existed and not (run_dir / "request.json").exists() and not (run_dir / "result.json").exists():
+                lock_path.unlink(missing_ok=True)
+                try:
+                    run_dir.rmdir()
+                except OSError:
+                    pass
 
 
 def read_worker(run_dir, fd):
@@ -2051,6 +2396,47 @@ def try_dod_registry_carryover(home, task, url, sha, base, meta, side, plan):
         for a in authors
         if isinstance(a, dict) and a.get("family")
     })
+    dod_reg = BIN / "fm-dod-registry.py"
+    if not dod_reg.is_file():
+        return "none"
+    dod_id, contract_sha = _resolve_pinned_contract_sha256(home, task, meta)
+    if not contract_sha or not author_fams:
+        return "none"
+    # If rulings or steering notes exist for this task, do not carry over a pre-ruling standalone PASS.
+    for ruling_cand in (home.data / task / "rulings.md", home.state / f"{task}.rulings", home.state / f"{task}.steering"):
+        try:
+            if ruling_cand.is_file() and not ruling_cand.is_symlink():
+                if ruling_cand.read_text(encoding="utf-8", errors="replace").strip():
+                    return "none"
+        except OSError:
+            return "none"
+    tree_proc = run(["git", "-C", worktree, "rev-parse", "--verify", f"{sha}^{{tree}}"])
+    if tree_proc.returncode != 0 or not SHA.fullmatch(tree_proc.stdout.strip()):
+        return "none"
+    tree_sha = tree_proc.stdout.strip()
+    mb_proc = run(["git", "-C", worktree, "merge-base", base, sha])
+    if mb_proc.returncode != 0 or not SHA.fullmatch(mb_proc.stdout.strip()):
+        return "none"
+    merge_base_sha = mb_proc.stdout.strip()
+    cmd = [
+        sys.executable, str(dod_reg), "verify-carryover",
+        "--surface-tree-sha", tree_sha,
+        "--base-sha", merge_base_sha,
+        "--contract-sha256", contract_sha,
+        "--author-families", ",".join(author_fams),
+        "--json",
+    ]
+    if dod_id:
+        cmd.extend(["--dod-id", dod_id])
+    cov = run(cmd, home)
+    if cov.returncode != 0:
+        return "none"
+    try:
+        payload = json.loads(cov.stdout)
+    except ValueError:
+        return "none"
+    if not isinstance(payload, dict) or payload.get("ok") is not True:
+        return "none"
     with _ReadinessLock(home, task) as rlock:
         if rlock.busy:
             if side is not None:
@@ -2064,48 +2450,6 @@ def try_dod_registry_carryover(home, task, url, sha, base, meta, side, plan):
                 phase(side, sha, "held", reason)
                 emit(home, task, side, sha, f"pack:{snap['error'][:120]}", f"held: {reason}", f"{reason} at {sha[:12]}")
             return "held"
-
-        dod_reg = BIN / "fm-dod-registry.py"
-        if not dod_reg.is_file():
-            return "none"
-        dod_id, contract_sha = _resolve_pinned_contract_sha256(home, task, meta)
-        if not contract_sha or not author_fams:
-            return "none"
-        # If rulings or steering notes exist for this task, do not carry over a pre-ruling standalone PASS.
-        for ruling_cand in (home.data / task / "rulings.md", home.state / f"{task}.rulings", home.state / f"{task}.steering"):
-            try:
-                if ruling_cand.is_file() and not ruling_cand.is_symlink():
-                    if ruling_cand.read_text(encoding="utf-8", errors="replace").strip():
-                        return "none"
-            except OSError:
-                return "none"
-        tree_proc = run(["git", "-C", worktree, "rev-parse", "--verify", f"{sha}^{{tree}}"])
-        if tree_proc.returncode != 0 or not SHA.fullmatch(tree_proc.stdout.strip()):
-            return "none"
-        tree_sha = tree_proc.stdout.strip()
-        mb_proc = run(["git", "-C", worktree, "merge-base", base, sha])
-        if mb_proc.returncode != 0 or not SHA.fullmatch(mb_proc.stdout.strip()):
-            return "none"
-        merge_base_sha = mb_proc.stdout.strip()
-        cmd = [
-            sys.executable, str(dod_reg), "verify-carryover",
-            "--surface-tree-sha", tree_sha,
-            "--base-sha", merge_base_sha,
-            "--contract-sha256", contract_sha,
-            "--author-families", ",".join(author_fams),
-            "--json",
-        ]
-        if dod_id:
-            cmd.extend(["--dod-id", dod_id])
-        cov = run(cmd, home)
-        if cov.returncode != 0:
-            return "none"
-        try:
-            payload = json.loads(cov.stdout)
-        except ValueError:
-            return "none"
-        if not isinstance(payload, dict) or payload.get("ok") is not True:
-            return "none"
         orig_report = Path(payload.get("report_path") or "")
         if not orig_report.is_file() or orig_report.is_symlink():
             return "none"
@@ -2525,6 +2869,14 @@ def carried_note(carry):
 def merge(home, task, url, sha, side, meta, read_sha):
     head = side.head(sha)
     rv_dir = home.state / f"{task}.readiness-verified"
+    if os.path.lexists(str(rv_dir)):
+        head_snap = rv_dir / f"{sha}.json"
+        if os.path.islink(str(rv_dir)) or not head_snap.is_file() or head_snap.is_symlink():
+            reason = f"guard readiness gate failed: missing frozen readiness snapshot {head_snap}"
+            phase(side, sha, "held", reason[:240])
+            emit(home, task, side, sha, f"pre-merge-readiness:{hashlib.sha256(reason.encode()).hexdigest()[:12]}",
+                 f"held: {reason[:240]}", f"{reason} at {sha[:12]}")
+            return
     if (rv_dir / f"{sha}.json").exists() or (rv_dir / f"{read_sha}.json").exists() or rv_dir.exists():
         live_view = gh_view(url)
         if not live_view or live_view.get("headRefOid") != sha:

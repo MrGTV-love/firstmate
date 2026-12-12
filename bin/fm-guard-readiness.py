@@ -2891,6 +2891,168 @@ def _resolve_head_tree_sha(repo_dir, head):
     return head_tree, None
 
 
+def _resolve_read_head_and_passes(
+    state_dir,
+    repo_dir,
+    merge_base,
+    head,
+    head_tree,
+    pr_url,
+    preloaded_rows=None,
+):
+    """Resolve effective reviewed head (including clean-base D12 carry) and matching PASS rows from ledger."""
+    if preloaded_rows is not None:
+        all_rows, lerr = preloaded_rows, None
+    elif PR_URL_RE.match((pr_url or "").strip()):
+        all_rows, lerr = _load_ledger_rows_for_pr(state_dir, pr_url.strip())
+    else:
+        all_rows, lerr = [], None
+    if lerr:
+        return None, head, [], lerr
+    read_head = head
+    if any(r.get("kind") == "review" and r.get("head") == head and not r.get("repair_lane") for r in all_rows):
+        read_head = head
+    else:
+        prev = next((r for r in reversed(all_rows) if r.get("kind") == "review" and not r.get("repair_lane")), None)
+        if prev and isinstance(prev.get("head"), str) and prev["head"] != head:
+            prev_head = prev["head"]
+            if git_run(repo_dir, "cat-file", "-e", f"{prev_head}^{{commit}}").returncode == 0:
+                mt = git_run(repo_dir, "merge-tree", "--write-tree", "--no-messages", merge_base, prev_head)
+                if mt.returncode == 0 and mt.stdout.strip() == head_tree:
+                    read_head = prev_head
+    pass_rows = [
+        r for r in all_rows
+        if r.get("kind") == "review" and r.get("head") == read_head and r.get("verdict") == "PASS" and not r.get("repair_lane")
+    ]
+    return all_rows, read_head, pass_rows, None
+
+
+def _verify_pass_row_custody(
+    rv_dir,
+    read_head,
+    read_snap,
+    read_snap_sha,
+    committed_pairs,
+    revoked_shas,
+    pending_shas,
+    row,
+    *,
+    require_live_match=False,
+    live_head="",
+    live_snap_sha="",
+):
+    """Verify report confinement, SHA-256, pending/revoked/committed status, and verified-snapshot attestation."""
+    rep_str = str(row.get("report") or "")
+    row_rep_sha = str(row.get("report_sha256") or "")
+    if not rep_str or not SHA256_RE.match(row_rep_sha):
+        return f"PASS row at {read_head[:12]} missing report path or digest"
+    expected_rep_dir = os.path.realpath(str(rv_dir / read_head))
+    rep_p = Path(rep_str)
+    if rep_p.is_symlink() or os.path.realpath(str(rep_p.parent)) != expected_rep_dir:
+        return f"PASS report {rep_str} sits outside kernel-denied {expected_rep_dir}"
+    try:
+        rep_bytes, _ = read_regular_file(rep_p)
+    except OSError as exc:
+        return f"PASS report {rep_str} unreadable: {exc}"
+    actual_rep_sha = hashlib.sha256(rep_bytes).hexdigest()
+    if actual_rep_sha != row_rep_sha:
+        return f"PASS report {rep_str} digest mismatch against review-records.jsonl"
+    if actual_rep_sha in pending_shas:
+        return f"PASS report {rep_p.name} is still uncommitted in pending transaction"
+    if actual_rep_sha in revoked_shas:
+        return f"PASS report {rep_p.name} was revoked due to snapshot drift"
+    if (actual_rep_sha, read_snap_sha) not in committed_pairs:
+        return f"PASS report {rep_p.name} is missing post-record authorization in {read_head}.committed.json"
+    emb = re.search(r"<!--\s*verified-snapshot:\s*([0-9a-f]{64})\s+nonce=([A-Za-z0-9._-]+)\s*-->", rep_bytes.decode("utf-8", errors="replace"))
+    if not emb or emb.group(1) != read_snap_sha or emb.group(2) != str(read_snap.get("snapshot_nonce", "")):
+        return f"PASS report {rep_p.name} lacks matching verified-snapshot attestation"
+    if require_live_match and read_head == live_head and read_snap_sha != live_snap_sha:
+        return f"PASS report {rep_p.name} snapshot digest does not match live head snapshot"
+    return None
+
+
+def _has_head_tx_markers(rv_dir, head):
+    """Return True when transaction/retirement markers exist in rv_dir for head."""
+    if os.path.lexists(str(rv_dir / f"{head}.committed.json")) or os.path.lexists(str(rv_dir / f"{head}.revoked.json")):
+        return True
+    if any(rv_dir.glob(f"{head}.pending.*.json")) or any(rv_dir.glob(f".{head}.retire-backup*")):
+        return True
+    return False
+
+
+def _scan_prior_snapshot_candidates(rv_dir, head, task_id, pr_meta, pr_is_gh):
+    """Validate all non-target <other_sha>.json snapshots in rv_dir; return (files, cand_prs, error)."""
+    cand_files = []
+    cand_prs = set()
+    try:
+        entries = sorted(rv_dir.iterdir(), key=lambda p: p.name)
+    except OSError as exc:
+        return [], set(), f"readiness-verified custody error: cannot scan {rv_dir}: {exc}"
+    for cand_p in entries:
+        m = re.fullmatch(r"([0-9a-f]{40}|[0-9a-f]{64})\.json", cand_p.name)
+        if not m:
+            continue
+        cand_sha = m.group(1)
+        if cand_sha == head:
+            continue
+        cand_files.append(cand_p)
+        try:
+            cb, _ = read_regular_file(cand_p)
+            cobj = strict_json_loads(cb.decode("utf-8"))
+            if not isinstance(cobj, dict) or cobj.get("schema") != "fm-readiness-snapshot.v1":
+                raise ValueError("invalid snapshot schema")
+        except (OSError, UnicodeError, ValueError) as exc:
+            return cand_files, cand_prs, f"prior readiness snapshot {cand_p.name} unreadable or invalid: {exc}"
+        if cobj.get("head_sha") != cand_sha or cobj.get("task_id") != task_id:
+            return cand_files, cand_prs, f"prior readiness snapshot {cand_p.name} head_sha or task_id mismatch"
+        cand_pr = str(cobj.get("pr_url") or "").strip()
+        if not PR_URL_RE.match(cand_pr):
+            return cand_files, cand_prs, f"prior readiness snapshot {cand_p.name} missing valid pr_url"
+        if pr_is_gh and cand_pr.rstrip("/") != pr_meta.rstrip("/"):
+            return cand_files, cand_prs, f"prior readiness snapshot {cand_p.name} pr_url conflicts with task metadata"
+        cand_prs.add(cand_pr.rstrip("/"))
+    if len(cand_prs) > 1:
+        return cand_files, cand_prs, f"conflicting pr_url entries across prior readiness snapshots in {rv_dir}"
+    return cand_files, cand_prs, None
+
+
+def _verify_prior_pass_rows_custody(rv_dir, task_id, prior_pass_rows):
+    """Verify every prior-head non-repair PASS row against its frozen <ph>.json and <ph>.committed.json custody."""
+    snap_cache = {}
+    for row in prior_pass_rows:
+        ph = row.get("head")
+        if not isinstance(ph, str) or not COMMIT_SHA_RE.match(ph):
+            return "prior PASS row has invalid commit sha"
+        if ph not in snap_cache:
+            ph_snap_p = rv_dir / f"{ph}.json"
+            if not os.path.lexists(str(ph_snap_p)):
+                return f"prior PASS row at {ph[:12]} is missing frozen readiness snapshot {ph_snap_p}"
+            try:
+                ps_bytes, _ = read_regular_file(ph_snap_p)
+                ph_snap = strict_json_loads(ps_bytes.decode("utf-8"))
+                if not isinstance(ph_snap, dict) or ph_snap.get("schema") != "fm-readiness-snapshot.v1":
+                    raise ValueError("invalid snapshot schema")
+                if ph_snap.get("head_sha") != ph or ph_snap.get("task_id") != task_id:
+                    raise ValueError("head_sha or task_id mismatch")
+            except (OSError, UnicodeError, ValueError) as exc:
+                return f"prior PASS snapshot {ph_snap_p} unreadable or invalid: {exc}"
+            ph_snap_sha = hashlib.sha256(ps_bytes).hexdigest()
+            committed_pairs, revoked_shas, pending_info, st_err = _load_committed_revoked_pending(rv_dir, ph)
+            if st_err:
+                return st_err
+            pending_shas, pending_uncommitted = pending_info
+            if pending_uncommitted:
+                return f"pending uncommitted review transaction present for {ph}"
+            snap_cache[ph] = (ph_snap, ph_snap_sha, committed_pairs, revoked_shas, pending_shas)
+        ph_snap, ph_snap_sha, committed_pairs, revoked_shas, pending_shas = snap_cache[ph]
+        cust_err = _verify_pass_row_custody(
+            rv_dir, ph, ph_snap, ph_snap_sha, committed_pairs, revoked_shas, pending_shas, row
+        )
+        if cust_err:
+            return cust_err
+    return None
+
+
 def verify_readiness_snapshot(
     ctx,
     repo_dir,
@@ -2974,40 +3136,101 @@ def verify_readiness_snapshot(
         return [tree_err]
     pr_meta = ((meta_vals or {}).get("pr") or "").strip()
     pr_is_gh = bool(PR_URL_RE.match(pr_meta))
-    all_rows, lerr = _load_ledger_rows_for_pr(state_dir, pr_meta) if pr_is_gh else ([], None)
+    all_rows, read_head, pass_rows, lerr = _resolve_read_head_and_passes(
+        state_dir, repo_dir, merge_base, head, head_tree, pr_meta
+    )
     if lerr:
         return [lerr]
-    if getattr(args, "pre_push", False) and not any(
-        r.get("kind") == "review" and r.get("head") == head for r in all_rows
-    ):
-        # Before a push, a head no review has read has no snapshot to verify: the review lane
-        # freezes and verifies one before it requests any read, and the snapshot is checked
-        # against the live PR head, which only a pushed head can match.
-        return []
-    read_head = head
-    if any(r.get("kind") == "review" and r.get("head") == head and not r.get("repair_lane") for r in all_rows):
-        read_head = head
-    else:
-        prev = next((r for r in reversed(all_rows) if r.get("kind") == "review" and not r.get("repair_lane")), None)
-        if prev and isinstance(prev.get("head"), str) and prev["head"] != head:
-            prev_head = prev["head"]
-            if git_run(repo_dir, "cat-file", "-e", f"{prev_head}^{{commit}}").returncode == 0:
-                mt = git_run(repo_dir, "merge-tree", "--write-tree", "--no-messages", merge_base, prev_head)
-                if mt.returncode == 0 and mt.stdout.strip() == head_tree:
-                    read_head = prev_head
-    pass_rows = [
-        r for r in all_rows
-        if r.get("kind") == "review" and r.get("head") == read_head and r.get("verdict") == "PASS" and not r.get("repair_lane")
-    ]
     if not rv_exists and not (bool(active_rows) and pr_is_gh and bool(pass_rows)):
         return []
 
     ok_rv, err_rv = _is_symlink_free_dir(rv_dir, root_boundary=state_dir)
     if not ok_rv:
         return [f"readiness-verified custody error: {err_rv}"]
+
     snap_path = rv_dir / f"{head}.json"
+    if (
+        getattr(args, "pre_push", False)
+        and not (getattr(args, "derived_author_families", "") or "").strip()
+        and not getattr(args, "require_scope", False)
+        and not _has_head_tx_markers(rv_dir, head)
+    ):
+        cand_files_pp, cand_prs_pp, cand_err_pp = _scan_prior_snapshot_candidates(
+            rv_dir, head, task_id, pr_meta, pr_is_gh
+        )
+        if cand_err_pp:
+            return [cand_err_pp]
+        eff_pr_pp = next(iter(cand_prs_pp), "")
+        if not eff_pr_pp and not pr_is_gh and os.path.lexists(str(snap_path)):
+            try:
+                sp_b, _ = read_regular_file(snap_path)
+                sp_obj = strict_json_loads(sp_b.decode("utf-8"))
+                cand_sp_pr = str(sp_obj.get("pr_url") or "").strip() if isinstance(sp_obj, dict) else ""
+                if PR_URL_RE.match(cand_sp_pr):
+                    eff_pr_pp = cand_sp_pr
+            except (OSError, UnicodeError, ValueError):
+                pass
+        if pr_is_gh or not eff_pr_pp:
+            eff_rows_pp = all_rows
+        else:
+            eff_rows_pp, _, _, lerr_pp = _resolve_read_head_and_passes(
+                state_dir, repo_dir, merge_base, head, head_tree, eff_pr_pp
+            )
+            if lerr_pp:
+                return [lerr_pp]
+        if cand_files_pp:
+            if not any(r.get("head") == head and not r.get("repair_lane") for r in eff_rows_pp):
+                prior_pass_pp = [
+                    r for r in eff_rows_pp
+                    if r.get("kind") == "review" and r.get("head") != head and r.get("verdict") == "PASS" and not r.get("repair_lane")
+                ]
+                if prior_pass_pp:
+                    prior_err_pp = _verify_prior_pass_rows_custody(rv_dir, task_id, prior_pass_pp)
+                    if prior_err_pp:
+                        return [prior_err_pp]
+                return []
+        elif not any(r.get("kind") == "review" and r.get("head") == head for r in eff_rows_pp):
+            return []
+
     if not os.path.lexists(str(snap_path)):
-        return [f"missing frozen readiness snapshot {snap_path}"]
+        if (getattr(args, "derived_author_families", "") or "").strip():
+            return [f"missing frozen readiness snapshot {snap_path}"]
+        if getattr(args, "require_scope", False):
+            return [f"missing frozen readiness snapshot {snap_path}"]
+        if _has_head_tx_markers(rv_dir, head):
+            return [f"missing frozen readiness snapshot {snap_path}"]
+        _cand_files, cand_prs, cand_err = _scan_prior_snapshot_candidates(
+            rv_dir, head, task_id, pr_meta, pr_is_gh
+        )
+        if cand_err:
+            return [cand_err]
+        if not cand_prs:
+            return [f"missing frozen readiness snapshot {snap_path}"]
+        eff_pr = next(iter(cand_prs), None)
+        if pr_is_gh:
+            eff_rows, eff_pass_rows = all_rows, pass_rows
+        elif eff_pr:
+            eff_rows, _, eff_pass_rows, lerr = _resolve_read_head_and_passes(
+                state_dir, repo_dir, merge_base, head, head_tree, eff_pr
+            )
+            if lerr:
+                return [lerr]
+        else:
+            eff_rows, eff_pass_rows = [], []
+        if eff_pass_rows:
+            return [f"missing frozen readiness snapshot {snap_path}"]
+        if any(r.get("head") == head and not r.get("repair_lane") for r in eff_rows):
+            return [f"missing frozen readiness snapshot {snap_path}"]
+        prior_pass_rows = [
+            r for r in eff_rows
+            if r.get("kind") == "review" and r.get("head") != head and r.get("verdict") == "PASS" and not r.get("repair_lane")
+        ]
+        if prior_pass_rows:
+            prior_err = _verify_prior_pass_rows_custody(rv_dir, task_id, prior_pass_rows)
+            if prior_err:
+                return [prior_err]
+        return []
+
     try:
         snap_bytes, _ = read_regular_file(snap_path)
         snap = strict_json_loads(snap_bytes.decode("utf-8"))
@@ -3019,9 +3242,19 @@ def verify_readiness_snapshot(
     if snap.get("head_sha") != head or snap.get("base_sha") != merge_base or snap.get("surface_tree_sha") != head_tree:
         return ["readiness snapshot head_sha, base_sha, or surface_tree_sha does not match current target"]
 
-    pr_url = str(snap.get("pr_url") or pr_meta or "").strip()
+    snap_pr = str(snap.get("pr_url") or "").strip()
+    if pr_is_gh and snap_pr and snap_pr.rstrip("/") != pr_meta.rstrip("/"):
+        return [f"readiness snapshot pr_url {snap_pr!r} conflicts with task metadata pr {pr_meta!r}"]
+    pr_url = snap_pr or pr_meta
     if not PR_URL_RE.match(pr_url):
         return ["readiness snapshot missing valid GitHub pr_url"]
+    if not pr_is_gh:
+        all_rows, read_head, pass_rows, lerr = _resolve_read_head_and_passes(
+            state_dir, repo_dir, merge_base, head, head_tree, pr_url
+        )
+        if lerr:
+            return [lerr]
+
     view, verr = _gh_pr_view_live(pr_url)
     if verr:
         return [verr]
@@ -3088,42 +3321,14 @@ def verify_readiness_snapshot(
     if not pass_rows:
         return []
 
-    expected_rep_dir = os.path.realpath(str(rv_dir / read_head))
     reasons = []
     for row in pass_rows:
-        rep_str = str(row.get("report") or "")
-        row_rep_sha = str(row.get("report_sha256") or "")
-        if not rep_str or not SHA256_RE.match(row_rep_sha):
-            reasons.append(f"PASS row at {read_head[:12]} missing report path or digest")
-            continue
-        rep_p = Path(rep_str)
-        if rep_p.is_symlink() or os.path.realpath(str(rep_p.parent)) != expected_rep_dir:
-            reasons.append(f"PASS report {rep_str} sits outside kernel-denied {expected_rep_dir}")
-            continue
-        try:
-            rep_bytes, _ = read_regular_file(rep_p)
-        except OSError as exc:
-            reasons.append(f"PASS report {rep_str} unreadable: {exc}")
-            continue
-        actual_rep_sha = hashlib.sha256(rep_bytes).hexdigest()
-        if actual_rep_sha != row_rep_sha:
-            reasons.append(f"PASS report {rep_str} digest mismatch against review-records.jsonl")
-            continue
-        if actual_rep_sha in pending_shas:
-            reasons.append(f"PASS report {rep_p.name} is still uncommitted in pending transaction")
-            continue
-        if actual_rep_sha in revoked_shas:
-            reasons.append(f"PASS report {rep_p.name} was revoked due to snapshot drift")
-            continue
-        if (actual_rep_sha, read_snap_sha) not in committed_pairs:
-            reasons.append(f"PASS report {rep_p.name} is missing post-record authorization in {read_head}.committed.json")
-            continue
-        emb = re.search(r"<!--\s*verified-snapshot:\s*([0-9a-f]{64})\s+nonce=([A-Za-z0-9._-]+)\s*-->", rep_bytes.decode("utf-8", errors="replace"))
-        if not emb or emb.group(1) != read_snap_sha or emb.group(2) != str(read_snap.get("snapshot_nonce", "")):
-            reasons.append(f"PASS report {rep_p.name} lacks matching verified-snapshot attestation")
-            continue
-        if read_head == head and read_snap_sha != snap_sha:
-            reasons.append(f"PASS report {rep_p.name} snapshot digest does not match live head snapshot")
+        cust_err = _verify_pass_row_custody(
+            rv_dir, read_head, read_snap, read_snap_sha, committed_pairs, revoked_shas, pending_shas, row,
+            require_live_match=True, live_head=head, live_snap_sha=snap_sha,
+        )
+        if cust_err:
+            reasons.append(cust_err)
     return reasons
 
 
