@@ -6390,9 +6390,12 @@
           "match": "error: promotion of $ID refused: malformed pinned contract line in $META"
         },
         {
-          "file": "bin/fm-promote.sh",
-          "match": "print(f\"error: promotion of {tid} refused: {msg}\", file=sys.stderr)",
-          "count": 2
+          "file": "bin/fm-dod-lib.sh",
+          "match": "resume refused for task {tid} at stage {stage}"
+        },
+        {
+          "file": "bin/fm-dod-lib.sh",
+          "match": "resolve refused {did}"
         },
         {
           "file": "bin/fm-promote.sh",
@@ -6400,21 +6403,53 @@
         },
         {
           "file": "bin/fm-promote.sh",
-          "match": "printf 'error: promotion of %s refused: could not register contract %s: %s\\n' \"$ID\" \"$PROMOTE_DOD_ID\" \"$reg_err\" >&2"
+          "match": "promotion of $ID refused: the scout record names no adopted contract"
+        },
+        {
+          "file": "bin/fm-promote.sh",
+          "match": "promotion of $ID refused: CONTRACT_DRIFT_UNREGISTERED:",
+          "count": 4
+        },
+        {
+          "file": "bin/fm-promote.sh",
+          "match": "promotion of $ID refused: its pinned dod_id"
+        },
+        {
+          "file": "bin/fm-promote.sh",
+          "match": "promotion of $ID refused: no current implementation-stage adoption"
+        },
+        {
+          "file": "bin/fm-promote.sh",
+          "match": "promotion of $ID refused: implementation adoption"
+        },
+        {
+          "file": "bin/fm-promote.sh",
+          "match": "promotion of $ID refused: could not materialize implementation contract"
+        },
+        {
+          "file": "bin/fm-promote.sh",
+          "match": "promotion of $ID refused: copied implementation contract"
+        },
+        {
+          "file": "bin/fm-promote.sh",
+          "match": "promotion of $ID refused: could not publish implementation contract"
         }
       ],
-      "invariant": "a fresh ship or scout dispatch refuses a brief whose task contract is missing, or lacks a criterion tier, a unique criterion ID, or a non-pending contract review Exit",
+      "invariant": "dispatch, relaunch and promotion require a valid contract matching the current adoption for the task and stage",
       "layer": "runtime-block",
-      "source": "the contract file named on the unfenced contract= line in the brief ## Definition Of Done (task) section",
-      "trigger": "fm_brief_contract finds no, a relative, or conflicting contract= lines, or fm_contract_problems finds the named contract unreadable, empty, without a criterion, with an untiered or repeated criterion, or with a missing, empty, or pending Exit",
-      "remedy": "write the task contract with the define-done-and-grading skill, finish its contract review, and name it on one unfenced 'contract=<absolute path>' line inside ## Definition Of Done (task) of <brief>; bin/fm-brief.sh <task> <repo> --mode <mode> scaffolds the line and a template",
+      "source": "the brief contract, task pins and immutable stage registration",
+      "trigger": "the contract or its adoption is missing, invalid, stale or inconsistent with the task, stage or registered bytes",
+      "remedy": "use define-done-and-grading to validate and adopt the contract for the intended stage, then bind the brief to that registration; restore altered bytes or register a linked revision before retrying",
       "budget": 1,
-      "test": "tests/fm-task-delivery-dod.test.sh",
+      "test": "tests/fm-dod-handoff.test.sh",
       "tier": "B",
       "harm": "reversible",
       "remedy_verified": "fixture",
       "emitters": [
-        "bin/fm-spawn.sh"
+        "bin/fm-spawn.sh",
+        "bin/fm-control.sh",
+        "bin/fm-dod-lib.sh",
+        "bin/fm-promote.sh"
       ]
     },
     {
