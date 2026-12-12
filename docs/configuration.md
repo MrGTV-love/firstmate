@@ -1370,41 +1370,32 @@ A reopen used only to retain an unanswered captain question preserves the finish
 
 ## Application model roles
 
-Some firstmate work hands model choices to a program that runs its own model stages, such as a Backpass analysis, consolidation, or proposal pass.
-Those roles use the same intake boundary as a worker profile: [`dispatch-profile-intake`](../.agents/skills/dispatch-profile-intake/SKILL.md) owns the decision procedure, and [`model-and-effort.md`](../.agents/skills/harness-adapters/references/common/model-and-effort.md) owns discovery, effort precedence, and its accepted-set rule.
-No second selector, dispatch rule, typed brief, shadow-picker choice, or manufactured task identity supplies them.
-They have no configuration file of their own: each request resolves them again, so a program's own configuration default or a previously cached result never becomes the selection.
-The [fleet model index](#fleet-model-index-configmodel-indexjson) and [`config/crew-dispatch.json`](#crew-dispatch-profiles-configcrew-dispatchjson) keep their worker meanings, so a home with neither file resolves these roles through ordinary intake; their absence is discovery, not a policy vote.
+Run the program's normal command, such as `backpass analyze`, without a separate intake step, a hand-picked model list, or a saved approval.
+The program automatically resolves every pending role for this invocation before the first model effect, including a login probe, retry, or batch submission.
+If resolution fails, no model stage starts.
+Correct the reported requirement, installation, catalog, or quota problem and rerun the original command for a fresh decision; there is no override.
+Model-free commands and completed batches with nothing pending need no resolution.
 
-**Required launch check.** The program must run `bin/fm-application-roles.py` synchronously on the complete set of pending roles before a login prompt sent to a model, a retry, or batch submission.
-The command's `--help` describes the JSON handoff on stdin.
-Use `dispatch-profile-intake` and `quota-array-dispatch` to resolve alternatives first; submit one choice per role, never a review rule, an array of worker profiles, or an earlier result.
-The caller determines the roles from the actual work, verifies their identities and program-specific effort, and launches only the checked selections on success.
-Keep the returned evidence with the invocation.
-If the check fails, correct the named input or quota problem and repeat intake; there is no override.
-A completed batch with no pending calls needs no admission.
-The check runs in the caller, not in the shell: it does not intercept arbitrary third-party commands.
-Integrate a new caller before using it for application work.
+**Launch contract.** The caller derives each role's requirements from the work: agent, permitted tiers, reasoning class, effort and its source, and any required context.
+[`model-and-effort.md`](../.agents/skills/harness-adapters/references/common/model-and-effort.md) owns effort precedence and the program's accepted-set rule.
+The caller sends all pending requirements together to `bin/fm-application-roles.py` synchronously; its `--help` describes the JSON protocol.
+The shared resolver selects the models, not the operator or the caller.
+An explicit model or a fixed panel can constrain the result, but the caller must require exact agreement with the freshly resolved roles, releases, and efforts before using them.
+Only those resolved selections may run.
+Neither [worker dispatch profiles](#crew-dispatch-profiles-configcrew-dispatchjson) nor independent-review settings supply application roles, and no [fleet model index](#fleet-model-index-configmodel-indexjson) configuration is required.
+The check runs in the caller, not in the shell: integrate a new program before using it for model work.
 
-Each run reads the current catalog and a fresh default `quota-axi` snapshot.
-OMP subscription calls use pooled capacity, Claude calls use `tc run` with TeamClaude catalog and pool evidence rather than the native account's quota, and Gemini calls use the `agy` Gemini window, not its Claude/GPT window.
-For ambiguous Gemini evidence the check makes one JSON lookup and stops if usable runway cannot be established.
-This is admission, not a reservation; retain the program's own mid-run stops.
+**Backpass.** Use the Firstmate caller `bin/fm-backpass.mjs` with the adopted core, not the package binary that skips this integration.
+In the bound repository, the caller supplies the current eligible Sol release on the OMP `openai-codex` subscription with high effort by default.
+The bound repository requires that current Sol release even when a model is specified.
+In user scope or outside the bound repository, Firstmate supplies no defaults.
+Backpass applies its CLI and configuration precedence before resolution; the resulting constraints must pass the same check in every scope.
+Only the OMP subscription route is supported by this caller.
+Resolve the actual executable before consulting Backpass's `--help` for flags and configuration precedence.
 
-**One complete selection per role.** Firstmate classifies each model-calling role from the work itself and resolves a complete agent, provider-qualified model, and effective effort for it before that role's first model call.
-Pass every value the program's own default could otherwise decide, because an omitted argument is not a selection.
-A role the program reuses keeps the selection its stage inherits instead of acquiring a second one, and an earlier stage that produced no model call removes no requirement on a later one.
-
-**Backpass handoff.** Backpass reads its two production selections from its own command line: `--analysis-agent`, `--analysis-model`, and `--analysis-effort` for the per-transcript analysis pass, and `--synthesis-agent`, `--synthesis-model`, and `--synthesis-effort` for the proposal pass.
-Its consolidation pass between them runs on the analysis selection, so a full pass, or a proposal that reuses cached analysis, still needs the analysis selection complete before consolidation starts.
-`backpass analyze` reaches analysis only, `backpass propose` folds existing evidence and then consolidates and synthesizes, and `backpass` with no command runs the whole pass; Backpass's own `--help` owns the remaining commands, flags, and its project configuration precedence.
-Resolve the actual executable before reading that help or launching a pass.
-Use the Firstmate caller `bin/fm-backpass.mjs` with the home-local adopted core, not a direct invocation of the package binary that skips the caller's validation.
-It checks every final selection before the core launches, including explicit selections outside the bound repository.
-Only the OMP subscription route is supported by this caller; other routes need an adapter that enforces the same launch policy.
-Classify each role independently from the work and the applicable policy, so the two roles can legitimately land in the same class and neither inherits the other's classification or model.
-Resolve the requested effort through [`model-and-effort.md`](../.agents/skills/harness-adapters/references/common/model-and-effort.md) against Backpass's current accepted set, established by its own help or validation, rather than copying that capability list into fleet policy.
-An independent review keeps its own configured review runtime and never supplies a production role, and a selected Claude role still needs native TeamClaude, so an eligible permitted route takes precedence instead of selecting an unimplemented one and waiting.
+`backpass analyze` needs only analysis.
+`backpass propose`, `backpass run`, and `backpass` with no command require both analysis and synthesis to resolve independently before any stage starts.
+Consolidation reuses analysis, so even a proposal based on cached analysis needs a current analysis selection.
 
 **Route and account.** A selection is usable only on the route and account it names: a GPT production call runs through omp's `openai-codex` provider, which needs no billing exception, while an `openai/*` or `openrouter/*` selector is API-billed and is never selected for one ([OMP fallback approvals](#omp-fallback-approvals-configomp-approved-fallback-chains) owns that route contract).
 A fallback chain, an ambient default, or a credentialed title or helper role that a program's invocation would otherwise inherit is not part of the selection.
@@ -1412,20 +1403,17 @@ That invocation clears it for the call through existing invocation-scoped config
 Where permitted-only execution cannot be established that way, the route is ineligible for the role: name the missing capability and stop the affected call instead of running it on a route no selection authorized.
 Established pooled headroom comes from `bin/fm-dispatch-capacity.sh --harness omp --model <id> --json`, not from quota-axi's single Codex account, and its accounts, statuses, and reason are the capacity evidence a selection records.
 
-**Discovery and currentness.** Read the catalog through the single catalog owner, which is the same read the index and spawn checks perform, so intake and validation see one normalized surface:
+**Discovery and quota.** For each invocation the resolver reads active catalogs through `bin/fm-model-index.sh` and takes one fresh default `quota-axi` snapshot.
+It identifies the newest stable release in each permitted provider family and tier, without switching reasoning class or choosing an older release to satisfy effort.
+Ambiguous identity, unavailable required evidence, or unsupported effort stops resolution.
+OMP and native TeamClaude (`tc run`) use their respective pool capacity rather than a single account's quota.
+Gemini uses the matching `agy` account's Gemini windows, not its Claude/GPT window, and must satisfy every applicable account and model bound.
+One additional JSON lookup may clarify ambiguous quota evidence, never overturn known exhaustion.
+Among eligible same-class alternatives with sufficient runway, the resolver uses comparable model-specific `spendPriority` and refuses unresolved ties or incomparable choices.
+This is admission, not a quota reservation; retain the program's own mid-run stops.
 
-```sh
-bin/fm-model-index.sh catalog omp
-FM_MODEL_CATALOG_DIR=/path/to/exports bin/fm-model-index.sh catalog omp
-```
-
-The read prints the harness's normalized `{"models":[{"id":"..."}]}` catalog, needs no index, and exits 2 with a notice when the catalog cannot be read or holds no model, so unavailable or empty evidence never reads as a supported model.
-Select from the ids that catalog lists for the named provider and the classified reasoning class, and let the catalog decide which id is current: a newer eligible model of the same class takes the role with no configuration edit, and a candidate is superseded only when a newer model of the same class exists.
-`bin/fm-model-freshness.sh check <harness> <model>` owns that same-family comparison and marks a newer model of another tier, which never rejects or downgrades a class-correct candidate.
-An index notice, a silent freshness check, an unverified alias, a catalog id no call has served, and a catalog this environment cannot read each establish no currentness and no successful launch.
-
-**Provenance.** Keep the record with the run's own evidence so the selection can be re-derived: each role's agent and model, the requested effort with its winning source, the transformation and the value actually passed, the discovery command with its time and environment, and the catalog or freshness output that decided it.
-That record is per-run evidence, not a new configuration file, dispatch rule, role table, or home state.
+**Provenance.** Keep the returned decision with the run: each role's agent and model, requested and effective effort and source, catalog and capacity evidence, and the disposition of every candidate, including rejected alternatives and remaining uncertainty.
+The record explains the selection; it cannot authorize another invocation.
 
 ## Correlated reply child state (config/reply-child-state)
 
