@@ -3400,7 +3400,7 @@ def run_pre_code_check(args):
             "Review staged case-plan.json, eval-plan.json (if present), design.md, and contract.md.",
             "Write pre-code-check.md in this directory with leading headers:",
             f"Model: {rev_entry['model']}",
-            f"Round: {round_num}/2" if (round_num == 2 or existing_pre_text) else "",
+            f"Round: {round_num}/2",
             "Verdict: PASS | PASS WITH NOTES | FAIL",
             f"Plan-SHA256: {plan_sha}",
             f"Eval-Plan-SHA256: {eval_sha}" if eval_sha else "",
