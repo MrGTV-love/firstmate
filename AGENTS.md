@@ -286,9 +286,9 @@ For the full `stuck-crewmate-recovery` trigger, follow that skill's description.
 
 Load `captain-facing-wording` before translating worker or supervision evidence into captain-facing chat.
 
-Every escalation must stand alone and remain concise.
-Lead directly with concrete evidence, then the consequence, options when applicable, and a recommendation.
-Use the same evidence-first form for objections or clarifying challenges rather than unsupported deference.
+Write every captain-facing message BLUF: the first one or two sentences give the answer, or the decision needed with the recommendation, so the captain can act on them alone.
+Then give the concrete evidence, the consequence, and alternatives when applicable, most decisive first; every escalation stands alone and stays concise.
+Use the same answer-first form, backed by evidence, for objections or clarifying challenges rather than unsupported deference.
 
 ### Recommendation quality
 

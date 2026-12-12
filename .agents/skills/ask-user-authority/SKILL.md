@@ -39,7 +39,7 @@ It stops at the finding, routes the decision to firstmate, and applies only the 
 
 ## Captain-facing escalation
 
-State all five of these elements in one concise, evidence-first escalation:
+State all five of these elements in one concise escalation that opens with element 5's recommendation and the decision it asks for:
 
 1. The original requirement or accepted task criterion.
 2. The proposed product or engineering contract expansion.
