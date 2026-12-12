@@ -2082,7 +2082,7 @@ import importlib.util, os, pathlib, shutil, subprocess, sys
 root = pathlib.Path(sys.argv[1])
 gate_path = pathlib.Path(sys.argv[2])
 cdir = pathlib.Path(sys.argv[3])
-orig_src = gate_path.read_text(encoding="utf-8")
+orig_src = gate_path.read_text(encoding="utf-8").replace("BIN = Path(__file__).resolve().parent", f"BIN = Path({str(root / 'bin')!r})", 1)
 
 def load_mutant(name, replacements):
     src = orig_src
@@ -2465,7 +2465,7 @@ import fcntl
 with open(run_d / "lock", "a+") as lf:
     fcntl.flock(lf, fcntl.LOCK_EX); fcntl.flock(lf, fcntl.LOCK_UN)
 ar.collect(home, "task-x1", url, h2, base, side, meta)
-mut_src = pathlib.Path(os.path.join(root, "bin/fm-pr-auto-review.py")).read_text(encoding="utf-8")
+mut_src = pathlib.Path(os.path.join(root, "bin/fm-pr-auto-review.py")).read_text(encoding="utf-8").replace("BIN = Path(__file__).resolve().parent", f"BIN = Path({os.path.join(root, 'bin')!r})", 1)
 old_l = "            second_families = author_families if snap_first.get(\"in_scope\") else None"
 assert mut_src.count(old_l) == 1
 mut_p = cdir / "ar_note5_mut.py"
@@ -2946,7 +2946,7 @@ fake_merge_bin = f6 / "bin-m"; shutil.copytree(root / "bin", fake_merge_bin, sym
 (fake_merge_bin / "fm-pr-merge.sh").write_text(f"#!/usr/bin/env bash\necho 'MERGE_CALLED' >> {str(f6 / 'merge.log')}\nexit 0\n", encoding="utf-8")
 (fake_merge_bin / "fm-pr-merge.sh").chmod(0o755)
 ar_mut6 = f6 / "ar_mut6.py"
-ar_src_b1 = (root / "bin/fm-pr-auto-review.py").read_text(encoding="utf-8")
+ar_src_b1 = (root / "bin/fm-pr-auto-review.py").read_text(encoding="utf-8").replace("BIN = Path(__file__).resolve().parent", f"BIN = Path({str(fake_merge_bin)!r})", 1)
 old_m6 = "    if os.path.lexists(str(rv_dir)):\n        head_snap = rv_dir / f\"{sha}.json\"\n        if os.path.islink(str(rv_dir)) or not head_snap.is_file() or head_snap.is_symlink():"
 assert ar_src_b1.count(old_m6) == 1
 ar_mut6.write_text(ar_src_b1.replace(old_m6, "    if False:\n        head_snap = rv_dir / f\"{sha}.json\"\n        if False:", 1), encoding="utf-8")
@@ -3024,9 +3024,17 @@ rm10 = run_gate(m10, hm10, st10, rec10, wt10, b10, h2_10, gh10)
 assert rm10.returncode == 0, (rm10.returncode, rm10.stdout, rm10.stderr)
 
 # 11. RC-B1-fault-all-candidates-valid
+cust_src_b1 = (root / "bin/fm_readiness_custody.py").read_text(encoding="utf-8")
+old_m11 = "        cand_prs.add(cand_pr.rstrip(\"/\"))\n    if len(cand_prs) > 1:"
+assert cust_src_b1.count(old_m11) == 1
+cust_m11 = cdir / "cust_mut_all_cands.py"
+cust_m11.write_text(
+    cust_src_b1.replace(old_m11, "        cand_prs.add(cand_pr.rstrip(\"/\"))\n        break\n    if len(cand_prs) > 1:", 1),
+    encoding="utf-8",
+)
 m11 = write_gate_mutant("all_cands", [(
-    "        cand_prs.add(cand_pr.rstrip(\"/\"))\n    if len(cand_prs) > 1:",
-    "        cand_prs.add(cand_pr.rstrip(\"/\"))\n        break\n    if len(cand_prs) > 1:",
+    "CUSTODY_PATH = None",
+    f"CUSTODY_PATH = Path({str(cust_m11)!r})",
 )])
 _, hm11, st11, rec11, wt11, b11, h1_11, h2_11, gh11, rv11, _ = mk_delta_fixture("allc")
 vdoc11 = json.loads((rv11 / f"{h1_11}.json").read_text())

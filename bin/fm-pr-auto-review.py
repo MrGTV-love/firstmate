@@ -151,6 +151,7 @@ import time
 import urllib.parse
 
 BIN = Path(__file__).resolve().parent
+CUSTODY_PATH = None
 if str(BIN) not in sys.path:
     sys.path.insert(0, str(BIN))
 import fm_review_policy as review_policy
@@ -171,6 +172,17 @@ PRIOR_REPORT_MAX_BYTES = 65536
 _RECORD_MODULE = []
 _REDESIGN_MODULE = []
 _ENFORCEMENT_PLANE_MODULE = []
+_CUSTODY_MODULE = []
+
+
+def load_custody_module():
+    if not _CUSTODY_MODULE:
+        cpath = Path(CUSTODY_PATH) if CUSTODY_PATH else (BIN / "fm_readiness_custody.py")
+        spec = importlib.util.spec_from_file_location("fm_readiness_custody", cpath)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        _CUSTODY_MODULE.append(module)
+    return _CUSTODY_MODULE[0]
 
 
 def load_enforcement_plane_module():
@@ -1438,480 +1450,37 @@ def check_guard_readiness(home, task, worktree, base, sha, author_families, reco
     return parsed, scope_meta, None
 
 
-_HELD_READINESS_LOCKS = set()
-
-
-class _ReadinessLock:
-    """Non-blocking cross-process flock on <state>/.pr-auto-review/<task>.readiness.lock with intra-process reentrancy."""
-
-    def __init__(self, home, task):
-        self.path = home.root / f"{task}.readiness.lock"
-        self.key = os.path.realpath(str(self.path))
-        self.fd = None
-        self.owned = False
-        self.busy = False
-
-    def __enter__(self):
-        if self.key in _HELD_READINESS_LOCKS:
-            return self
-        self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        self.fd = open(self.path, "a+")
-        try:
-            fcntl.flock(self.fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            self.fd.close()
-            self.fd = None
-            self.busy = True
-            return self
-        self.owned = True
-        _HELD_READINESS_LOCKS.add(self.key)
-        return self
-
-    def __exit__(self, *_exc):
-        if self.owned:
-            _HELD_READINESS_LOCKS.discard(self.key)
-            self.owned = False
-        if self.fd is not None:
-            try:
-                fcntl.flock(self.fd, fcntl.LOCK_UN)
-            except OSError:
-                pass
-            try:
-                self.fd.close()
-            except OSError:
-                pass
-            self.fd = None
+def _ReadinessLock(home, task):
+    return load_custody_module().ReadinessLock(home, task)
 
 
 def _write_readonly_atomic(path, data_bytes, mode=0o444):
-    path = Path(path)
-    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    tmp = path.with_name(f".{path.name}.{os.getpid()}.{secrets.token_hex(4)}.tmp")
-    tmp.write_bytes(data_bytes)
-    os.chmod(tmp, mode)
-    os.replace(tmp, path)
+    return load_custody_module().atomic_write_readonly(path, data_bytes, mode=mode)
 
 
 def _append_ledger_json_entry(path, new_entry):
-    path = Path(path)
-    entries = []
-    if os.path.lexists(str(path)):
-        st = os.lstat(str(path))
-        if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
-            raise OSError(f"{path} is not a regular non-symlink file")
-        loaded = json.loads(path.read_text(encoding="utf-8"))
-        entries = list(loaded.get("entries") if isinstance(loaded, dict) else loaded)
-    entries.append(new_entry)
-    payload = (json.dumps({"entries": entries}, indent=2, sort_keys=True) + "\n").encode("utf-8")
-    _write_readonly_atomic(path, payload, mode=0o444)
-
-
-def _read_regular_file_nonblocking(path):
-    """Read regular non-symlink file using O_RDONLY|O_NOFOLLOW|O_NONBLOCK. Returns (status, bytes, st) where status is ok|absent|fifo|bad."""
-    if not os.path.lexists(str(path)):
-        return "absent", None, None
-    try:
-        st0 = os.lstat(str(path))
-    except OSError:
-        return "bad", None, None
-    if stat.S_ISLNK(st0.st_mode):
-        return "bad", None, None
-    if stat.S_ISFIFO(st0.st_mode):
-        return "fifo", None, None
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
-    fd = -1
-    try:
-        fd = os.open(str(path), flags)
-        st = os.fstat(fd)
-        if not stat.S_ISREG(st.st_mode):
-            return ("fifo" if stat.S_ISFIFO(st.st_mode) else "bad"), None, None
-        with os.fdopen(fd, "rb", closefd=True) as fh:
-            fd = -1
-            data = fh.read()
-        return "ok", data, st
-    except OSError:
-        return "bad", None, None
-    finally:
-        if fd >= 0:
-            try:
-                os.close(fd)
-            except OSError:
-                pass
+    return load_custody_module().append_ledger_json_entry(path, new_entry)
 
 
 def _promote_data_to_pack(home, task, sha, pack_dir, strict_declared):
-    """Promote regular data/<task>/* files into immutable 0444 <head>.pack/ BEFORE validating."""
-    rec_dir = home.data / task
-    if not os.path.lexists(str(rec_dir)) or os.path.islink(str(rec_dir)):
-        if os.path.islink(str(rec_dir)):
-            return None, "task data directory cannot be a symlink"
-    pack_dir = Path(pack_dir)
-    stage_dir = pack_dir.with_name(f".{pack_dir.name}.{os.getpid()}.{secrets.token_hex(4)}.tmp")
-    shutil.rmtree(stage_dir, ignore_errors=True)
-    stage_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
-    core_names = [
-        "readiness.json", "case-plan.json", "case-plan.md", "case-plan.sha256",
-        "eval-plan.json", "eval-plan.sha256", "design.md", "pre-code-check.md",
-        "brief.md", "contract.md",
-    ]
-    if os.path.isdir(str(rec_dir)):
-        for fn in sorted(os.listdir(str(rec_dir))):
-            if fn.startswith("pre-code-check-r") and fn.endswith(".md") and fn not in core_names:
-                core_names.append(fn)
-    unreadable_seen = []
-    for name in core_names:
-        src = rec_dir / name
-        status, raw, st = _read_regular_file_nonblocking(src)
-        if status == "absent":
-            continue
-        if status == "fifo" and not strict_declared and name != "readiness.json" and not os.path.lexists(str(rec_dir / "readiness.json")):
-            continue
-        if status != "ok" or raw is None:
-            unreadable_seen.append(name)
-            continue
-        dest = stage_dir / name
-        dest.write_bytes(raw)
-        if st is not None:
-            try:
-                os.utime(dest, ns=(st.st_atime_ns, st.st_mtime_ns))
-            except OSError:
-                pass
-        os.chmod(dest, 0o444)
-    # Preserve brief's explicit contract pointer inside home.data if distinct from data/<task>/contract.md.
-    brief_pack = stage_dir / "brief.md"
-    if brief_pack.is_file():
-        m_con = re.search(r"^contract=(.+)$", brief_pack.read_text(encoding="utf-8", errors="replace"), re.MULTILINE)
-        if m_con:
-            cpath = Path(m_con.group(1).strip())
-            if os.path.lexists(str(cpath)) and not (stage_dir / "contract.md").exists():
-                cst, craw, cstat = _read_regular_file_nonblocking(cpath)
-                if cst == "ok" and craw is not None:
-                    cdest = stage_dir / "contract.md"
-                    cdest.write_bytes(craw)
-                    if cstat is not None:
-                        try:
-                            os.utime(cdest, ns=(cstat.st_atime_ns, cstat.st_mtime_ns))
-                        except OSError:
-                            pass
-                    os.chmod(cdest, 0o444)
-    shutil.rmtree(pack_dir, ignore_errors=True)
-    os.replace(stage_dir, pack_dir)
-    os.chmod(pack_dir, 0o700)
-    return unreadable_seen, None
-
-
-def _is_symlink_free_dir_in_home(path, root_boundary):
-    """Verify path exists as a directory with zero symlink components from root_boundary downward."""
-    p = Path(os.path.abspath(str(path)))
-    stop = Path(os.path.abspath(str(root_boundary))) if root_boundary else None
-    cur = p
-    chain = []
-    while True:
-        chain.append(cur)
-        if stop is not None and cur == stop:
-            break
-        if cur.parent == cur:
-            break
-        cur = cur.parent
-    for comp in reversed(chain):
-        try:
-            st = os.lstat(str(comp))
-        except OSError as exc:
-            return False, f"{comp} is unreadable or absent ({exc})"
-        if stat.S_ISLNK(st.st_mode):
-            if sys.platform == "darwin" and str(comp) in ("/var", "/tmp"):
-                continue
-            return False, f"{comp} is a symlink"
-        if not stat.S_ISDIR(st.st_mode):
-            return False, f"{comp} is not a directory"
-    return True, None
-
-
-def _scan_tree_no_symlinks(dir_path):
-    """Verify directory and all nested children are regular non-symlink files/dirs via O_NOFOLLOW os.scandir(dir_fd)."""
-    flags_dir = os.O_RDONLY | os.O_DIRECTORY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
-
-    def _walk_fd(cur_fd, rel):
-        try:
-            with os.scandir(cur_fd) as it:
-                entries = sorted(it, key=lambda e: e.name)
-        except OSError as exc:
-            return f"{rel} unreadable ({exc})"
-        for entry in entries:
-            child_rel = f"{rel}/{entry.name}" if rel else entry.name
-            try:
-                if entry.is_symlink():
-                    return f"{child_rel} must not be a symlink"
-                if entry.is_dir(follow_symlinks=False):
-                    sub_fd = os.open(entry.name, flags_dir, dir_fd=cur_fd)
-                    try:
-                        sub_err = _walk_fd(sub_fd, child_rel)
-                    finally:
-                        os.close(sub_fd)
-                    if sub_err:
-                        return sub_err
-                elif not entry.is_file(follow_symlinks=False):
-                    return f"{child_rel} is not a regular file or directory"
-            except OSError as exc:
-                return f"{child_rel} custody check failed ({exc})"
-        return None
-
-    try:
-        root_fd = os.open(str(dir_path), flags_dir)
-    except OSError as exc:
-        return f"{dir_path} must be a non-symlink directory ({exc})"
-    try:
-        return _walk_fd(root_fd, Path(dir_path).name)
-    finally:
-        os.close(root_fd)
-
-
-def _chmod_rmtree_no_symlinks(dir_path):
-    """Safely remove a validated symlink-free directory tree whose regular files may be 0444."""
-    p = Path(dir_path)
-    if not os.path.lexists(str(p)):
-        return
-    if os.path.islink(str(p)):
-        p.unlink(missing_ok=True)
-        return
-    for root, dirs, _ in os.walk(str(p), topdown=True, followlinks=False):
-        if os.path.islink(root):
-            continue
-        try:
-            os.chmod(root, 0o700)
-        except OSError:
-            pass
-        for dn in dirs:
-            dp = os.path.join(root, dn)
-            if not os.path.islink(dp):
-                try:
-                    os.chmod(dp, 0o700)
-                except OSError:
-                    pass
-    shutil.rmtree(str(p), ignore_errors=True)
-
-
-def _snapshot_is_fresh_for_retry(home, task, sha, snap_path, pack_dir):
-    """Return True when existing <sha>.json and <sha>.pack still match all live data/<task> inputs."""
-    st_s, raw_s, _ = _read_regular_file_nonblocking(snap_path)
-    if st_s != "ok" or raw_s is None:
-        return False
-    try:
-        snap = json.loads(raw_s.decode("utf-8"))
-    except (UnicodeError, ValueError):
-        return False
-    if not isinstance(snap, dict) or snap.get("schema") != "fm-readiness-snapshot.v1":
-        return False
-    if snap.get("head_sha") != sha or snap.get("task_id") != task:
-        return False
-    live_root = home.data / task
-    file_map = {
-        "case_plan": "case-plan.json",
-        "case_plan_md": "case-plan.md",
-        "case_plan_sha": "case-plan.sha256",
-        "eval_plan": "eval-plan.json",
-        "eval_plan_sha": "eval-plan.sha256",
-        "design": "design.md",
-        "pre_code_check": "pre-code-check.md",
-        "readiness": "readiness.json",
-    }
-    live_digests = snap.get("live_input_digests")
-    if isinstance(live_digests, dict) and live_digests:
-        for key, exp_val in live_digests.items():
-            if key not in file_map:
-                continue
-            inc_mtime = key in ("case_plan_sha", "pre_code_check")
-            if _snapshot_digest(live_root / file_map[key], include_mtime=inc_mtime) != exp_val:
-                return False
-    pack_digests = snap.get("pack_digests") or {}
-    for bname in ("brief.md", "contract.md"):
-        if bname in pack_digests and os.path.lexists(str(live_root / bname)):
-            if _snapshot_digest(live_root / bname, False) != pack_digests[bname]:
-                return False
-    return os.path.isdir(str(pack_dir)) and not os.path.islink(str(pack_dir))
-
-
-class _RefreezeRollbackError(Exception):
-    def __init__(self, result):
-        super().__init__("re-freeze failed")
-        self.result = result
+    return load_custody_module().promote_data_to_pack(home, task, sha, pack_dir, strict_declared)
 
 
 def _ensure_rv_clean_for_head(home, task, sha, ignore_retire_backup=""):
-    rv_dir = home.state / f"{task}.readiness-verified"
-    if not os.path.lexists(str(rv_dir)):
-        return None
-    if os.path.islink(str(rv_dir)) or not os.path.isdir(str(rv_dir)):
-        return f"readiness-verified dir {rv_dir} must be a regular non-symlink directory"
-    if os.path.lexists(str(rv_dir / f"{sha}.revoked.json")):
-        return f"revoked readiness review record exists for {sha[:12]}"
-    if list(rv_dir.glob(f"{sha}.pending.*.json")):
-        return f"pending uncommitted readiness review transaction exists for {sha[:12]}"
-    if any(p.name != ignore_retire_backup for p in rv_dir.glob(f".{sha}.retire-backup*")):
-        return f"interrupted readiness retirement backup exists for {sha[:12]}"
-    return None
+    return load_custody_module().ensure_rv_clean_for_head(home, task, sha, ignore_retire_backup=ignore_retire_backup)
 
 
 def _retire_uncommitted_head_snapshot_before_new_read(
-    home,
-    task,
-    url,
-    sha,
-    side,
-    refresh_fn=None,
-    exclude_run_dir=None,
-    only_if_stale_or_retried=False,
+    home, task, url, sha, side, refresh_fn=None, exclude_run_dir=None, only_if_stale_or_retried=False,
 ):
-    """Safely retire uncommitted <sha>.json + <sha>.pack before a same-head retry, rolling back S1/P1 on re-freeze failure."""
-    def _run_refresh(bname=""):
-        if refresh_fn is None:
-            return None
-        try:
-            return refresh_fn(bname)
-        except TypeError:
-            return refresh_fn()
-
-    with _ReadinessLock(home, task) as rlock:
-        if rlock.busy:
-            return "readiness lock busy: another pass holds readiness.lock", None
-        if side is None:
-            return "cannot retire readiness snapshot without valid sidecar state", None
-        attempts = (side.head(sha).get("attempts") or {})
-        if any(isinstance(a, dict) and a.get("state") == "requested" for a in attempts.values()):
-            return f"cannot retire readiness snapshot for {sha[:12]} while an attempt stays requested", None
-
-        rv_dir = home.state / f"{task}.readiness-verified"
-        if not os.path.lexists(str(rv_dir)):
-            return None, _run_refresh("")
-        ok_rv, err_rv = _is_symlink_free_dir_in_home(rv_dir, home.state)
-        if not ok_rv:
-            return f"guard readiness gate failed: readiness-verified custody error: {err_rv}", None
-
-        snap_path = rv_dir / f"{sha}.json"
-        pack_dir = rv_dir / f"{sha}.pack"
-        committed_p = rv_dir / f"{sha}.committed.json"
-        if os.path.lexists(str(rv_dir / f"{sha}.revoked.json")):
-            return f"revoked readiness review record exists for {sha[:12]}", None
-        if list(rv_dir.glob(f"{sha}.pending.*.json")):
-            return f"pending uncommitted readiness review transaction exists for {sha[:12]}", None
-        if list(rv_dir.glob(f".{sha}.retire-backup*")):
-            return f"interrupted readiness retirement backup exists for {sha[:12]}", None
-        if os.path.lexists(str(committed_p)):
-            if os.path.islink(str(committed_p)) or not os.path.isfile(str(committed_p)):
-                return f"guard readiness gate failed: {committed_p} must be a regular file", None
-            if os.path.lexists(str(snap_path)):
-                if _read_regular_file_nonblocking(snap_path)[0] != "ok":
-                    return f"guard readiness gate failed: {snap_path} must be a regular non-symlink file", None
-                # Committed snapshot already authorized for this head: reuse cleanly for multi-reader coverage.
-                return None, _run_refresh("")
-            return f"committed readiness authorization exists without snapshot for {sha[:12]}", None
-
-        has_snap = os.path.lexists(str(snap_path))
-        has_pack = os.path.lexists(str(pack_dir))
-        if not has_snap and not has_pack:
-            return None, _run_refresh("")
-
-        if has_snap and _read_regular_file_nonblocking(snap_path)[0] != "ok":
-            return f"guard readiness gate failed: {snap_path} must be a regular non-symlink file", None
-        if has_pack:
-            pack_err = _scan_tree_no_symlinks(pack_dir)
-            if pack_err:
-                return f"guard readiness gate failed: readiness pack custody error: {pack_err}", None
-
-        sibling_locks = []
-        task_runs_dir = home.root / f"{task}.d"
-        try:
-            if os.path.lexists(str(task_runs_dir)) and os.path.isdir(str(task_runs_dir)) and not os.path.islink(str(task_runs_dir)):
-                excl_real = os.path.realpath(str(exclude_run_dir)) if exclude_run_dir else ""
-                for run_cand in sorted(task_runs_dir.glob(f"{sha[:12]}-*.run")):
-                    if excl_real and os.path.realpath(str(run_cand)) == excl_real:
-                        continue
-                    if os.path.islink(str(run_cand)) or not os.path.isdir(str(run_cand)):
-                        return f"guard readiness gate failed: run dir {run_cand} must not be a symlink", None
-                    lpath = run_cand / "lock"
-                    if os.path.islink(str(lpath)):
-                        return f"guard readiness gate failed: run lock {lpath} must not be a symlink", None
-                    lflags = os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
-                    try:
-                        lfd = os.open(str(lpath), lflags, 0o600)
-                    except OSError as exc:
-                        return f"cannot probe sibling run lock {run_cand.name}: {exc}", None
-                    sibling_locks.append(lfd)
-                    try:
-                        fcntl.flock(lfd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                    except BlockingIOError:
-                        return f"cannot retire readiness snapshot while another reader holds {run_cand.name}/lock", None
-
-            record = load_record_module()
-            try:
-                with record.ledger(True, home.home) as fd:
-                    try:
-                        _, rows = record.newest(fd, record.canonical_pr(url))
-                    except (record.RecordError, OSError, ValueError) as exc:
-                        return f"guard readiness gate failed: cannot retire snapshot with corrupt review ledger: {exc}", None
-                    if any(r.get("kind") == "review" and r.get("head") == sha and r.get("verdict") == "PASS" and not r.get("repair_lane") for r in rows):
-                        return f"cannot retire readiness snapshot for {sha[:12]} after PASS was recorded", None
-                    if (
-                        only_if_stale_or_retried
-                        and refresh_fn is not None
-                        and has_snap
-                        and not attempts
-                        and _snapshot_is_fresh_for_retry(home, task, sha, snap_path, pack_dir)
-                    ):
-                        return None, _run_refresh("")
-
-                    backup_dir = rv_dir / f".{sha}.retire-backup.{os.getpid()}.{secrets.token_hex(4)}.tmp"
-                    backup_dir.mkdir(mode=0o700, parents=False, exist_ok=False)
-                    moved_snap = False
-                    moved_pack = False
-                    try:
-                        if has_snap:
-                            os.replace(snap_path, backup_dir / "snap.json")
-                            moved_snap = True
-                        if has_pack:
-                            os.replace(pack_dir, backup_dir / "pack")
-                            moved_pack = True
-                        if refresh_fn is None:
-                            _chmod_rmtree_no_symlinks(backup_dir)
-                            return None, None
-                        refreshed = _run_refresh(backup_dir.name)
-                        if not isinstance(refreshed, dict) or not refreshed.get("ok"):
-                            raise _RefreezeRollbackError(refreshed)
-                        _chmod_rmtree_no_symlinks(backup_dir)
-                        return None, refreshed
-                    except BaseException as exc:
-                        if os.path.lexists(str(snap_path)):
-                            try:
-                                if not os.path.islink(str(snap_path)):
-                                    os.chmod(snap_path, 0o600)
-                                snap_path.unlink(missing_ok=True)
-                            except OSError:
-                                pass
-                        if os.path.lexists(str(pack_dir)):
-                            _chmod_rmtree_no_symlinks(pack_dir)
-                        if moved_pack and os.path.lexists(str(backup_dir / "pack")):
-                            os.replace(backup_dir / "pack", pack_dir)
-                        if moved_snap and os.path.lexists(str(backup_dir / "snap.json")):
-                            os.chmod(backup_dir / "snap.json", 0o444)
-                            os.replace(backup_dir / "snap.json", snap_path)
-                        if os.path.lexists(str(backup_dir)):
-                            _chmod_rmtree_no_symlinks(backup_dir)
-                        if isinstance(exc, _RefreezeRollbackError):
-                            err_msg = exc.result.get("error") if isinstance(exc.result, dict) else "readiness re-freeze failed"
-                            return err_msg, exc.result
-                        raise
-            except (record.RecordError, OSError, ValueError) as exc:
-                return f"guard readiness gate failed: cannot lock review ledger for retirement: {exc}", None
-        finally:
-            for lfd in sibling_locks:
-                try:
-                    fcntl.flock(lfd, fcntl.LOCK_UN)
-                except OSError:
-                    pass
-                try:
-                    os.close(lfd)
-                except OSError:
-                    pass
+    return load_custody_module().retire_uncommitted_head_snapshot_before_new_read(
+        home, task, url, sha, side,
+        record_loader=load_record_module,
+        snapshot_digest_fn=_snapshot_digest,
+        refresh_fn=refresh_fn,
+        exclude_run_dir=exclude_run_dir,
+        only_if_stale_or_retried=only_if_stale_or_retried,
+    )
 
 
 def verify_non_repair_readiness(home, task, url, sha, base, side, meta, view=None, author_families=None, freeze=True, _ignore_retire_backup=""):

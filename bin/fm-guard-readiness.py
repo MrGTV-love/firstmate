@@ -39,6 +39,7 @@ import stat
 import sys
 
 BIN = Path(__file__).resolve().parent
+CUSTODY_PATH = None
 TRIGGERS_JSON = BIN.parent / ".agents" / "skills" / "agent-skill-trigger-index" / "triggers.json"
 DEFAULT_GUARD_DESIGN_SKILL = Path.home() / ".agents" / "skills" / "guard-design" / "SKILL.md"
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
@@ -70,6 +71,7 @@ HOOK_MANIFEST_RE = (
 
 _RECORD_MODULE = []
 _RUNNER_MODULE = []
+_CUSTODY_MODULE = []
 _EMPTY_SET = frozenset()
 _EXTENDED_STDLIB_LOADED = False
 PurePosixPath = ast = hashlib = importlib = pwd = secrets = shutil = subprocess = tempfile = time = unicodedata = None
@@ -125,6 +127,17 @@ def load_runner_module():
         spec.loader.exec_module(module)
         _RUNNER_MODULE.append(module)
     return _RUNNER_MODULE[0]
+
+
+def load_custody_module():
+    _load_extended_stdlib()
+    if not _CUSTODY_MODULE:
+        cpath = Path(CUSTODY_PATH) if CUSTODY_PATH else (BIN / "fm_readiness_custody.py")
+        spec = importlib.util.spec_from_file_location("fm_readiness_custody", cpath)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        _CUSTODY_MODULE.append(module)
+    return _CUSTODY_MODULE[0]
 
 
 def derive_model_family(model_id):
@@ -231,57 +244,11 @@ def strict_json_loads(text):
 
 
 def _atomic_write_readonly(path, content_bytes, mode=0o444):
-    _load_extended_stdlib()
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    if path.exists() and not path.is_symlink():
-        try:
-            os.chmod(path, 0o600)
-        except OSError:
-            pass
-    tmp = path.with_name(f".{path.name}.{os.getpid()}.{secrets.token_hex(4)}.tmp")
-    fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode)
-    try:
-        with os.fdopen(fd, "wb") as handle:
-            fd = -1
-            handle.write(content_bytes)
-        os.chmod(tmp, mode)
-        os.replace(tmp, path)
-    finally:
-        if fd >= 0:
-            os.close(fd)
-        if tmp.exists():
-            try:
-                os.unlink(tmp)
-            except OSError:
-                pass
+    return load_custody_module().atomic_write_readonly(path, content_bytes, mode=mode)
 
 
 def _is_symlink_free_dir(path, root_boundary=None):
-    """Verify path exists as a directory with zero symlink components from root_boundary (or /)."""
-    p = Path(os.path.abspath(str(path)))
-    stop = Path(os.path.abspath(str(root_boundary))) if root_boundary else None
-    cur = p
-    chain = []
-    while True:
-        chain.append(cur)
-        if stop is not None and cur == stop:
-            break
-        if cur.parent == cur:
-            break
-        cur = cur.parent
-    for comp in reversed(chain):
-        try:
-            st = os.lstat(str(comp))
-        except OSError as exc:
-            return False, f"{comp} is unreadable or absent ({exc})"
-        if stat.S_ISLNK(st.st_mode):
-            if sys.platform == "darwin" and str(comp) in ("/var", "/tmp"):
-                continue
-            return False, f"{comp} is a symlink"
-        if not stat.S_ISDIR(st.st_mode):
-            return False, f"{comp} is not a directory"
-    return True, None
+    return load_custody_module().is_symlink_free_dir(path, root_boundary=root_boundary)
 
 
 def _is_under_any(path_real, roots):
@@ -2796,261 +2763,47 @@ def check_decision_faults(plan_obj, readiness, repo_dir, merge_base, head):
 
 
 def _load_ledger_rows_for_pr(state_dir, pr_url):
-    ledger_path = Path(state_dir) / "review-records.jsonl"
-    if not os.path.lexists(str(ledger_path)):
-        return [], None
-    try:
-        raw, _ = read_regular_file(ledger_path)
-        text = raw.decode("utf-8")
-    except (OSError, UnicodeError) as exc:
-        return None, f"review-records.jsonl unreadable: {exc}"
-    canon = pr_url.rstrip("/")
-    rows = []
-    for ln in text.splitlines():
-        if not ln.strip():
-            continue
-        try:
-            obj = strict_json_loads(ln)
-        except ValueError as exc:
-            return None, f"review-records.jsonl malformed row: {exc}"
-        if not isinstance(obj, dict):
-            return None, "review-records.jsonl non-object row"
-        if str(obj.get("pr", "")).rstrip("/") == canon:
-            rows.append(obj)
-    return rows, None
+    return load_custody_module().load_ledger_rows_for_pr(state_dir, pr_url)
 
 
 def _gh_pr_view_live(pr_url):
-    _load_extended_stdlib()
-    gh_bin = os.environ.get("FM_PR_GH_BIN") or "gh"
-    proc = subprocess.run(
-        [gh_bin, "pr", "view", pr_url, "--json", "state,isDraft,mergeStateStatus,headRefOid,baseRefOid"],
-        capture_output=True, text=True, check=False,
-    )
-    if proc.returncode != 0:
-        return None, f"gh pr view failed for {pr_url}: {(proc.stderr or proc.stdout).strip()[:160]}"
-    try:
-        view = strict_json_loads(proc.stdout)
-    except ValueError as exc:
-        return None, f"gh pr view returned invalid JSON: {exc}"
-    if not isinstance(view, dict) or not COMMIT_SHA_RE.match(str(view.get("headRefOid", ""))):
-        return None, "gh pr view missing valid headRefOid"
-    return view, None
+    return load_custody_module().gh_pr_view_live(pr_url)
 
 
 def _load_committed_revoked_pending(rv_dir, sha):
-    committed_pairs = set()
-    committed_p = rv_dir / f"{sha}.committed.json"
-    if os.path.lexists(str(committed_p)):
-        try:
-            cb, _ = read_regular_file(committed_p)
-            cobj = strict_json_loads(cb.decode("utf-8"))
-            entries = cobj.get("entries") if isinstance(cobj, dict) else (cobj if isinstance(cobj, list) else None)
-            if not isinstance(entries, list):
-                return None, None, None, f"{committed_p} invalid committed entries list"
-            for item in entries:
-                if not isinstance(item, dict) or not SHA256_RE.match(str(item.get("report_sha256", ""))) or not SHA256_RE.match(str(item.get("snapshot_sha256", ""))):
-                    return None, None, None, f"{committed_p} malformed entry"
-                committed_pairs.add((item["report_sha256"], item["snapshot_sha256"]))
-        except (OSError, UnicodeError, ValueError) as exc:
-            return None, None, None, f"{committed_p} unreadable or corrupt: {exc}"
-    revoked_shas = set()
-    revoked_p = rv_dir / f"{sha}.revoked.json"
-    if os.path.lexists(str(revoked_p)):
-        try:
-            rb, _ = read_regular_file(revoked_p)
-            robj = strict_json_loads(rb.decode("utf-8"))
-            entries = robj.get("entries") if isinstance(robj, dict) else (robj if isinstance(robj, list) else None)
-            if not isinstance(entries, list):
-                return None, None, None, f"{revoked_p} invalid revoked entries list"
-            for item in entries:
-                if isinstance(item, dict) and isinstance(item.get("report_sha256"), str):
-                    revoked_shas.add(item["report_sha256"])
-        except (OSError, UnicodeError, ValueError) as exc:
-            return None, None, None, f"{revoked_p} unreadable or corrupt: {exc}"
-    pending_shas = set()
-    pending_uncommitted = False
-    for pfile in sorted(rv_dir.glob(f"{sha}.pending.*.json")):
-        pending_uncommitted = True
-        try:
-            pb, _ = read_regular_file(pfile)
-            pobj = strict_json_loads(pb.decode("utf-8"))
-            if isinstance(pobj, dict) and isinstance(pobj.get("report_sha256"), str):
-                pending_shas.add(pobj["report_sha256"])
-        except (OSError, UnicodeError, ValueError) as exc:
-            return None, None, None, f"{pfile} unreadable or corrupt: {exc}"
-    return committed_pairs, revoked_shas, (pending_shas, pending_uncommitted), None
+    return load_custody_module().load_committed_revoked_pending(rv_dir, sha)
 
 
 def _resolve_head_tree_sha(repo_dir, head):
-    """Resolve commit head's tree SHA under clean Git env, returning (sha, error)."""
-    tree_proc = git_run(repo_dir, "rev-parse", "--verify", f"{head}^{{tree}}")
-    head_tree = tree_proc.stdout.strip()
-    if tree_proc.returncode != 0 or not COMMIT_SHA_RE.match(head_tree):
-        return "", "cannot resolve surface_tree_sha at head"
-    return head_tree, None
+    return load_custody_module().resolve_head_tree_sha(repo_dir, head)
 
 
-def _resolve_read_head_and_passes(
-    state_dir,
-    repo_dir,
-    merge_base,
-    head,
-    head_tree,
-    pr_url,
-    preloaded_rows=None,
-):
-    """Resolve effective reviewed head (including clean-base D12 carry) and matching PASS rows from ledger."""
-    if preloaded_rows is not None:
-        all_rows, lerr = preloaded_rows, None
-    elif PR_URL_RE.match((pr_url or "").strip()):
-        all_rows, lerr = _load_ledger_rows_for_pr(state_dir, pr_url.strip())
-    else:
-        all_rows, lerr = [], None
-    if lerr:
-        return None, head, [], lerr
-    read_head = head
-    if any(r.get("kind") == "review" and r.get("head") == head and not r.get("repair_lane") for r in all_rows):
-        read_head = head
-    else:
-        prev = next((r for r in reversed(all_rows) if r.get("kind") == "review" and not r.get("repair_lane")), None)
-        if prev and isinstance(prev.get("head"), str) and prev["head"] != head:
-            prev_head = prev["head"]
-            if git_run(repo_dir, "cat-file", "-e", f"{prev_head}^{{commit}}").returncode == 0:
-                mt = git_run(repo_dir, "merge-tree", "--write-tree", "--no-messages", merge_base, prev_head)
-                if mt.returncode == 0 and mt.stdout.strip() == head_tree:
-                    read_head = prev_head
-    pass_rows = [
-        r for r in all_rows
-        if r.get("kind") == "review" and r.get("head") == read_head and r.get("verdict") == "PASS" and not r.get("repair_lane")
-    ]
-    return all_rows, read_head, pass_rows, None
+def _resolve_read_head_and_passes(state_dir, repo_dir, merge_base, head, head_tree, pr_url, preloaded_rows=None):
+    return load_custody_module().resolve_read_head_and_passes(
+        state_dir, repo_dir, merge_base, head, head_tree, pr_url, preloaded_rows=preloaded_rows,
+    )
 
 
 def _verify_pass_row_custody(
-    rv_dir,
-    read_head,
-    read_snap,
-    read_snap_sha,
-    committed_pairs,
-    revoked_shas,
-    pending_shas,
-    row,
-    *,
-    require_live_match=False,
-    live_head="",
-    live_snap_sha="",
+    rv_dir, read_head, read_snap, read_snap_sha, committed_pairs, revoked_shas, pending_shas, row, *,
+    require_live_match=False, live_head="", live_snap_sha="",
 ):
-    """Verify report confinement, SHA-256, pending/revoked/committed status, and verified-snapshot attestation."""
-    rep_str = str(row.get("report") or "")
-    row_rep_sha = str(row.get("report_sha256") or "")
-    if not rep_str or not SHA256_RE.match(row_rep_sha):
-        return f"PASS row at {read_head[:12]} missing report path or digest"
-    expected_rep_dir = os.path.realpath(str(rv_dir / read_head))
-    rep_p = Path(rep_str)
-    if rep_p.is_symlink() or os.path.realpath(str(rep_p.parent)) != expected_rep_dir:
-        return f"PASS report {rep_str} sits outside kernel-denied {expected_rep_dir}"
-    try:
-        rep_bytes, _ = read_regular_file(rep_p)
-    except OSError as exc:
-        return f"PASS report {rep_str} unreadable: {exc}"
-    actual_rep_sha = hashlib.sha256(rep_bytes).hexdigest()
-    if actual_rep_sha != row_rep_sha:
-        return f"PASS report {rep_str} digest mismatch against review-records.jsonl"
-    if actual_rep_sha in pending_shas:
-        return f"PASS report {rep_p.name} is still uncommitted in pending transaction"
-    if actual_rep_sha in revoked_shas:
-        return f"PASS report {rep_p.name} was revoked due to snapshot drift"
-    if (actual_rep_sha, read_snap_sha) not in committed_pairs:
-        return f"PASS report {rep_p.name} is missing post-record authorization in {read_head}.committed.json"
-    emb = re.search(r"<!--\s*verified-snapshot:\s*([0-9a-f]{64})\s+nonce=([A-Za-z0-9._-]+)\s*-->", rep_bytes.decode("utf-8", errors="replace"))
-    if not emb or emb.group(1) != read_snap_sha or emb.group(2) != str(read_snap.get("snapshot_nonce", "")):
-        return f"PASS report {rep_p.name} lacks matching verified-snapshot attestation"
-    if require_live_match and read_head == live_head and read_snap_sha != live_snap_sha:
-        return f"PASS report {rep_p.name} snapshot digest does not match live head snapshot"
-    return None
+    return load_custody_module().verify_pass_row_custody(
+        rv_dir, read_head, read_snap, read_snap_sha, committed_pairs, revoked_shas, pending_shas, row,
+        require_live_match=require_live_match, live_head=live_head, live_snap_sha=live_snap_sha,
+    )
 
 
 def _has_head_tx_markers(rv_dir, head):
-    """Return True when transaction/retirement markers exist in rv_dir for head."""
-    if os.path.lexists(str(rv_dir / f"{head}.committed.json")) or os.path.lexists(str(rv_dir / f"{head}.revoked.json")):
-        return True
-    if any(rv_dir.glob(f"{head}.pending.*.json")) or any(rv_dir.glob(f".{head}.retire-backup*")):
-        return True
-    return False
+    return load_custody_module().has_head_tx_markers(rv_dir, head)
 
 
 def _scan_prior_snapshot_candidates(rv_dir, head, task_id, pr_meta, pr_is_gh):
-    """Validate all non-target <other_sha>.json snapshots in rv_dir; return (files, cand_prs, error)."""
-    cand_files = []
-    cand_prs = set()
-    try:
-        entries = sorted(rv_dir.iterdir(), key=lambda p: p.name)
-    except OSError as exc:
-        return [], set(), f"readiness-verified custody error: cannot scan {rv_dir}: {exc}"
-    for cand_p in entries:
-        m = re.fullmatch(r"([0-9a-f]{40}|[0-9a-f]{64})\.json", cand_p.name)
-        if not m:
-            continue
-        cand_sha = m.group(1)
-        if cand_sha == head:
-            continue
-        cand_files.append(cand_p)
-        try:
-            cb, _ = read_regular_file(cand_p)
-            cobj = strict_json_loads(cb.decode("utf-8"))
-            if not isinstance(cobj, dict) or cobj.get("schema") != "fm-readiness-snapshot.v1":
-                raise ValueError("invalid snapshot schema")
-        except (OSError, UnicodeError, ValueError) as exc:
-            return cand_files, cand_prs, f"prior readiness snapshot {cand_p.name} unreadable or invalid: {exc}"
-        if cobj.get("head_sha") != cand_sha or cobj.get("task_id") != task_id:
-            return cand_files, cand_prs, f"prior readiness snapshot {cand_p.name} head_sha or task_id mismatch"
-        cand_pr = str(cobj.get("pr_url") or "").strip()
-        if not PR_URL_RE.match(cand_pr):
-            return cand_files, cand_prs, f"prior readiness snapshot {cand_p.name} missing valid pr_url"
-        if pr_is_gh and cand_pr.rstrip("/") != pr_meta.rstrip("/"):
-            return cand_files, cand_prs, f"prior readiness snapshot {cand_p.name} pr_url conflicts with task metadata"
-        cand_prs.add(cand_pr.rstrip("/"))
-    if len(cand_prs) > 1:
-        return cand_files, cand_prs, f"conflicting pr_url entries across prior readiness snapshots in {rv_dir}"
-    return cand_files, cand_prs, None
+    return load_custody_module().scan_prior_snapshot_candidates(rv_dir, head, task_id, pr_meta, pr_is_gh)
 
 
 def _verify_prior_pass_rows_custody(rv_dir, task_id, prior_pass_rows):
-    """Verify every prior-head non-repair PASS row against its frozen <ph>.json and <ph>.committed.json custody."""
-    snap_cache = {}
-    for row in prior_pass_rows:
-        ph = row.get("head")
-        if not isinstance(ph, str) or not COMMIT_SHA_RE.match(ph):
-            return "prior PASS row has invalid commit sha"
-        if ph not in snap_cache:
-            ph_snap_p = rv_dir / f"{ph}.json"
-            if not os.path.lexists(str(ph_snap_p)):
-                return f"prior PASS row at {ph[:12]} is missing frozen readiness snapshot {ph_snap_p}"
-            try:
-                ps_bytes, _ = read_regular_file(ph_snap_p)
-                ph_snap = strict_json_loads(ps_bytes.decode("utf-8"))
-                if not isinstance(ph_snap, dict) or ph_snap.get("schema") != "fm-readiness-snapshot.v1":
-                    raise ValueError("invalid snapshot schema")
-                if ph_snap.get("head_sha") != ph or ph_snap.get("task_id") != task_id:
-                    raise ValueError("head_sha or task_id mismatch")
-            except (OSError, UnicodeError, ValueError) as exc:
-                return f"prior PASS snapshot {ph_snap_p} unreadable or invalid: {exc}"
-            ph_snap_sha = hashlib.sha256(ps_bytes).hexdigest()
-            committed_pairs, revoked_shas, pending_info, st_err = _load_committed_revoked_pending(rv_dir, ph)
-            if st_err:
-                return st_err
-            pending_shas, pending_uncommitted = pending_info
-            if pending_uncommitted:
-                return f"pending uncommitted review transaction present for {ph}"
-            snap_cache[ph] = (ph_snap, ph_snap_sha, committed_pairs, revoked_shas, pending_shas)
-        ph_snap, ph_snap_sha, committed_pairs, revoked_shas, pending_shas = snap_cache[ph]
-        cust_err = _verify_pass_row_custody(
-            rv_dir, ph, ph_snap, ph_snap_sha, committed_pairs, revoked_shas, pending_shas, row
-        )
-        if cust_err:
-            return cust_err
-    return None
+    return load_custody_module().verify_prior_pass_rows_custody(rv_dir, task_id, prior_pass_rows)
 
 
 def verify_readiness_snapshot(

@@ -1257,10 +1257,13 @@ try:
     sv_n = in_case_env(d1n, hmn, ghn)
     try:
         src_ar = (root / "bin/fm-pr-auto-review.py").read_text(encoding="utf-8").replace("BIN = Path(__file__).resolve().parent", f"BIN = Path({str(root / 'bin')!r})", 1)
+        src_cust = (root / "bin/fm_readiness_custody.py").read_text(encoding="utf-8")
         old_n6 = "                    if (\n                        only_if_stale_or_retried"
-        assert src_ar.count(old_n6) == 1
+        assert src_cust.count(old_n6) == 1
+        cust_n6_p = d1n / "cust_n6.py"
+        cust_n6_p.write_text(src_cust.replace(old_n6, "                    if (\n                        False and only_if_stale_or_retried", 1), encoding="utf-8")
         mut_n6_p = d1n / "ar_n6.py"
-        mut_n6_p.write_text(src_ar.replace(old_n6, "                    if (\n                        False and only_if_stale_or_retried", 1), encoding="utf-8")
+        mut_n6_p.write_text(src_ar.replace("CUSTODY_PATH = None", f"CUSTODY_PATH = Path({str(cust_n6_p)!r})", 1), encoding="utf-8")
         sp_n6 = importlib.util.spec_from_file_location("ar_n6", str(mut_n6_p)); m_n6 = importlib.util.module_from_spec(sp_n6); sp_n6.loader.exec_module(m_n6); m_n6.BIN = ar_orig.BIN
         hcn = m_n6.Home(); scn = m_n6.Sidecar(hcn, "task-b2", url); mcn = m_n6.read_meta(hcn, "task-b2")
         vcn = m_n6.gh_view(url); pcn = {"groups": {"ship": [{"model": "gpt-5.1-codex", "family": "openai"}]}}
@@ -1569,6 +1572,7 @@ finally:
 
 # 7. ALL 13 Unmasked 1-to-1 Single-Fault Sensitivity Controls (RC-B2-fault-*)
 orig_ar_src = (root / "bin/fm-pr-auto-review.py").read_text(encoding="utf-8").replace("BIN = Path(__file__).resolve().parent", f"BIN = Path({str(root / 'bin')!r})", 1)
+orig_cust_src = (root / "bin/fm_readiness_custody.py").read_text(encoding="utf-8")
 def load_ar_mutant(tag, replacements):
     src = orig_ar_src
     for old, new in replacements:
@@ -1576,6 +1580,20 @@ def load_ar_mutant(tag, replacements):
         src = src.replace(old, new, 1)
     mp = cdir / f"ar_mut_{tag}.py"
     mp.write_text(src, encoding="utf-8")
+    sp = importlib.util.spec_from_file_location(f"ar_mut_{tag}", str(mp))
+    mod = importlib.util.module_from_spec(sp); sp.loader.exec_module(mod); mod.BIN = ar_orig.BIN
+    return mod
+
+def load_ar_custody_mutant(tag, replacements):
+    csrc = orig_cust_src
+    for old, new in replacements:
+        assert csrc.count(old) == 1, f"{tag}: expected custody count==1 for {old!r}, got {csrc.count(old)}"
+        csrc = csrc.replace(old, new, 1)
+    cp = cdir / f"cust_mut_{tag}.py"
+    cp.write_text(csrc, encoding="utf-8")
+    ar_src = orig_ar_src.replace("CUSTODY_PATH = None", f"CUSTODY_PATH = Path({str(cp)!r})", 1)
+    mp = cdir / f"ar_mut_{tag}.py"
+    mp.write_text(ar_src, encoding="utf-8")
     sp = importlib.util.spec_from_file_location(f"ar_mut_{tag}", str(mp))
     mod = importlib.util.module_from_spec(sp); sp.loader.exec_module(mod); mod.BIN = ar_orig.BIN
     return mod
@@ -1642,7 +1660,7 @@ def fresh_frozen_case(tag):
     return df, hf, sf, rf, wf, bf, h1f, gf, runner_f, svf, ho, so, mo, rv, rv / f"{h1f}.json", rv / f"{h1f}.pack"
 
 # M3: RC-B2-fault-lock-fail-closed
-ar_m3 = load_ar_mutant("b2_m3", [(
+ar_m3 = load_ar_custody_mutant("b2_m3", [(
     "        if rlock.busy:\n            return \"readiness lock busy: another pass holds readiness.lock\", None",
     "        if False and rlock.busy:\n            return \"readiness lock busy: another pass holds readiness.lock\", None",
 )])
@@ -1666,7 +1684,7 @@ finally:
     restore_proc_env(sv)
 
 # M4: RC-B2-fault-active-requested-attempt
-ar_m4 = load_ar_mutant("b2_m4", [("        if any(isinstance(a, dict) and a.get(\"state\") == \"requested\" for a in attempts.values()):", "        if False:")])
+ar_m4 = load_ar_custody_mutant("b2_m4", [("        if any(isinstance(a, dict) and a.get(\"state\") == \"requested\" for a in attempts.values()):", "        if False:")])
 _, _, _, _, _, _, h1_m4, _, _, sv, ho, so, _, _, sp_m4, _ = fresh_frozen_case("m4-req")
 try:
     so.head(h1_m4)["attempts"][sonnet] = {"state": "requested", "at": 1600001000, "dir": str(ho.root / "task-b2.d/fake"), "covers": ["ship"]}
@@ -1676,7 +1694,7 @@ finally:
     restore_proc_env(sv)
 
 # M5: RC-B2-fault-active-runlock-probe
-ar_m5 = load_ar_mutant("b2_m5", [("                for run_cand in sorted(task_runs_dir.glob(f\"{sha[:12]}-*.run\")):", "                for run_cand in []:")])
+ar_m5 = load_ar_custody_mutant("b2_m5", [("        for run_cand in sorted(task_runs_dir.glob(f\"{sha[:12]}-*.run\")):", "        for run_cand in []:")])
 _, _, _, _, _, _, h1_m5, _, _, sv, ho, so, _, _, sp_m5, _ = fresh_frozen_case("m5-runlock")
 try:
     sib5 = ho.root / "task-b2.d" / f"{h1_m5[:12]}-orphan.run"; sib5.mkdir(parents=True, exist_ok=True)
@@ -1698,7 +1716,7 @@ finally:
     restore_proc_env(sv)
 
 # M6: RC-B2-fault-no-tx-markers
-ar_m6 = load_ar_mutant("b2_m6", [("        if list(rv_dir.glob(f\"{sha}.pending.*.json\")):", "        if False:")])
+ar_m6 = load_ar_custody_mutant("b2_m6", [("        if list(rv_dir.glob(f\"{sha}.pending.*.json\")):", "        if False:")])
 _, _, _, _, _, _, h1_m6, _, _, sv, ho, so, _, rv6m, sp_m6, _ = fresh_frozen_case("m6-tx")
 try:
     (rv6m / f"{h1_m6}.pending.n1.json").write_text("{}", encoding="utf-8")
@@ -1708,7 +1726,7 @@ finally:
     restore_proc_env(sv)
 
 # M7: RC-B2-fault-ledger-corrupt-failclosed
-ar_m7 = load_ar_mutant("b2_m7", [(
+ar_m7 = load_ar_custody_mutant("b2_m7", [(
     "                    except (record.RecordError, OSError, ValueError) as exc:\n                        return f\"guard readiness gate failed: cannot retire snapshot with corrupt review ledger: {exc}\", None",
     "                    except (record.RecordError, OSError, ValueError):\n                        rows = []",
 )])
@@ -1721,7 +1739,7 @@ finally:
     restore_proc_env(sv)
 
 # M8: RC-B2-fault-ledger-pass-guard
-ar_m8 = load_ar_mutant("b2_m8", [("                    if any(r.get(\"kind\") == \"review\" and r.get(\"head\") == sha and r.get(\"verdict\") == \"PASS\" and not r.get(\"repair_lane\") for r in rows):", "                    if False:")])
+ar_m8 = load_ar_custody_mutant("b2_m8", [("                    if any(r.get(\"kind\") == \"review\" and r.get(\"head\") == sha and r.get(\"verdict\") == \"PASS\" and not r.get(\"repair_lane\") for r in rows):", "                    if False:")])
 dm8, _, _, _, _, _, h1_m8, _, _, sv, ho, so, _, _, sp_m8, _ = fresh_frozen_case("m8-pass")
 try:
     rp8 = dm8 / "p8.md"; rp8.write_text(f"VERDICT: PASS head={h1_m8}\n- Loosens a deny or allow list: no\n- Widens what a guard permits: no\n- Touches customer data, billing or spend: no\nProtected class: no - ok\nVERDICT: PASS\n")
@@ -1736,7 +1754,7 @@ finally:
     restore_proc_env(sv)
 
 # M9: RC-B2-fault-refreeze-ledger-lock (release L2 BEFORE moving H1.json & calling refresh_fn; concurrent child across pipe writes PASS while H1.json already unlinked!)
-ar_m9 = load_ar_mutant("b2_m9", [(
+ar_m9 = load_ar_custody_mutant("b2_m9", [(
     "                with record.ledger(True, home.home) as fd:\n"
     "                    try:\n"
     "                        _, rows = record.newest(fd, record.canonical_pr(url))\n"
@@ -1749,10 +1767,9 @@ ar_m9 = load_ar_mutant("b2_m9", [(
     "                        and refresh_fn is not None\n"
     "                        and has_snap\n"
     "                        and not attempts\n"
-    "                        and _snapshot_is_fresh_for_retry(home, task, sha, snap_path, pack_dir)\n"
+    "                        and snapshot_is_fresh_for_retry(home, task, sha, snap_path, pack_dir, snapshot_digest_fn)\n"
     "                    ):\n"
     "                        return None, _run_refresh(\"\")\n"
-    "\n"
     "                    backup_dir = rv_dir / f\".{sha}.retire-backup.{os.getpid()}.{secrets.token_hex(4)}.tmp\"",
     "                with record.ledger(True, home.home) as fd:\n"
     "                    try:\n"
@@ -1766,10 +1783,9 @@ ar_m9 = load_ar_mutant("b2_m9", [(
     "                        and refresh_fn is not None\n"
     "                        and has_snap\n"
     "                        and not attempts\n"
-    "                        and _snapshot_is_fresh_for_retry(home, task, sha, snap_path, pack_dir)\n"
+    "                        and snapshot_is_fresh_for_retry(home, task, sha, snap_path, pack_dir, snapshot_digest_fn)\n"
     "                    ):\n"
     "                        return None, _run_refresh(\"\")\n"
-    "\n"
     "                if True:\n"
     "                    backup_dir = rv_dir / f\".{sha}.retire-backup.{os.getpid()}.{secrets.token_hex(4)}.tmp\"",
 )])
@@ -1806,7 +1822,7 @@ finally:
     restore_proc_env(sv)
 
 # M10: RC-B2-fault-pack-symlink-custody
-ar_m10 = load_ar_mutant("b2_m10", [("            pack_err = _scan_tree_no_symlinks(pack_dir)", "            pack_err = None")])
+ar_m10 = load_ar_custody_mutant("b2_m10", [("            pack_err = scan_tree_no_symlinks(pack_dir)", "            pack_err = None")])
 dm10, _, _, _, _, _, h1_m10, _, _, sv, _, so, _, _, sp_m10, pk_m10 = fresh_frozen_case("m10-packsym")
 try:
     sub10 = pk_m10 / "sub"; sub10.mkdir(); os.symlink(str(dm10), str(sub10 / "evil"))
@@ -1816,7 +1832,7 @@ finally:
     restore_proc_env(sv)
 
 # M11: RC-B2-fault-rollback-on-refreeze-failure
-ar_m11 = load_ar_mutant("b2_m11", [(
+ar_m11 = load_ar_custody_mutant("b2_m11", [(
     "                    try:\n"
     "                        if has_snap:\n"
     "                            os.replace(snap_path, backup_dir / \"snap.json\")\n"
@@ -1829,7 +1845,7 @@ ar_m11 = load_ar_mutant("b2_m11", [(
     "                            os.chmod(snap_path, 0o600)\n"
     "                            snap_path.unlink()\n"
     "                        if has_pack:\n"
-    "                            _chmod_rmtree_no_symlinks(pack_dir)",
+    "                            chmod_rmtree_no_symlinks(pack_dir)",
 )])
 _, _, _, rec_m11, _, b_m11, h1_m11, _, _, sv, ho, so, mo, _, sp_m11, pk_m11 = fresh_frozen_case("m11-rollback")
 try:
