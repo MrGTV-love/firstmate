@@ -130,6 +130,22 @@ PY
   chmod +x "$case_dir/fakebin/claude"
 }
 
+pty_captain_word() {
+  local home_dir=$1; shift
+  FM_HOME="$home_dir" python3 - "$REPO/bin/fm-review-record.py" "$@" <<'PY'
+import os, pty, subprocess, sys
+rec_bin, *argv = sys.argv[1:]
+master, slave = pty.openpty()
+try:
+    proc = subprocess.Popen([sys.executable, rec_bin, "captain-word", *argv, "--interactive-override"], stdin=slave)
+    os.close(slave); slave = -1; rc = proc.wait()
+finally:
+    if slave >= 0: os.close(slave)
+    os.close(master)
+raise SystemExit(rc)
+PY
+}
+
 run_case() {
   local case_dir
   case_dir=$(mktemp -d "${TMPDIR:-/tmp}/fm-dod-reg.XXXXXX")
@@ -399,7 +415,7 @@ PY
     --dod-id DOD-SAMPLE-r2 --surface-tree-sha "$tree_sha" >"$case_dir/fail_rec.out" \
     || fail "recording prior FAIL review failed"
 
-  FM_HOME="$case_dir/home" python3 "$REPO/bin/fm-review-record.py" captain-word \
+  pty_captain_word "$case_dir/home" \
     --pr https://github.com/acme/sample/pull/42 --head "$head_sha" \
     --words "override approved" --dod-id DOD-SAMPLE-r2 --override-reason "emergency hotfix override" \
     --surface-tree-sha "$tree_sha" >"$case_dir/cw.out" \
@@ -441,9 +457,14 @@ PY
   echo "x" > "$repo_a/x.txt"
   git -C "$repo_a" add x.txt && git -C "$repo_a" commit -q -m "init"
   write_valid_contract "$case_dir/repo-contract.md"
-  python3 "$REPO/bin/fm-dod-registry.py" register --scope repo --repo-root "$repo_a" \
+  if python3 "$REPO/bin/fm-dod-registry.py" register --scope repo --repo-root "$repo_a" \
+      --dod-id DOD-REPO-r1 --contract "$case_dir/repo-contract.md" --stage implementation --repo acme/repo --json >"$case_dir/repo_unignored.json" 2>&1; then
+    fail "unignored --scope repo must refuse without --ack-tracked-ledger"
+  fi
+  grep -q '"REPO_LEDGER_UNIGNORED"' "$case_dir/repo_unignored.json" || fail "expected REPO_LEDGER_UNIGNORED on unignored repo scope"
+  python3 "$REPO/bin/fm-dod-registry.py" register --scope repo --repo-root "$repo_a" --ack-tracked-ledger \
     --dod-id DOD-REPO-r1 --contract "$case_dir/repo-contract.md" --stage implementation --repo acme/repo --json >"$case_dir/repo_reg.json" \
-    || fail "repo-scope register failed: $(cat "$case_dir/repo_reg.json")"
+    || fail "repo-scope register with --ack-tracked-ledger failed: $(cat "$case_dir/repo_reg.json")"
   python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert not d["record"]["contract_path"].startswith("/"), d["record"]' "$case_dir/repo_reg.json" \
     || fail "repo-scope must store repo-relative contract_path"
   cp -R "$repo_a" "$repo_b"
@@ -512,10 +533,15 @@ PY
       --words "no fail exists" --override-reason "invented override" >"$case_dir/cw_nofail.out" 2>&1; then
     fail "captain-word --override-reason with no exact-head FAIL review must refuse"
   fi
+  FM_HOME="$case_dir/home" python3 "$REPO/bin/fm-review-record.py" review \
+    --pr https://github.com/acme/sample/pull/44 --head "$head_sha" --verdict FAIL \
+    --reader-model claude-sonnet-5-5 --author-groups '{"ship":["openai-codex/gpt-6.1-terra"]}' \
+    --report "$fail_report" --loosens-deny-allow-list no --widens-guard yes --customer-data-billing-spend no \
+    >"$case_dir/fail44.out" || fail "recording PR #44 FAIL review failed"
   local fx_before fx_after
   fx_before=$(find "$case_dir/home/data/regression-fixtures" -maxdepth 1 -name '*.json' | wc -l | tr -d ' ')
-  FM_HOME="$case_dir/home" python3 "$REPO/bin/fm-review-record.py" captain-word \
-    --pr https://github.com/acme/sample/pull/42 --head "$head_sha" \
+  pty_captain_word "$case_dir/home" \
+    --pr https://github.com/acme/sample/pull/44 --head "$head_sha" \
     --words "override no dod" --override-reason "standalone override without dod id" >"$case_dir/cw_nodod.out" \
     || fail "captain-word --override-reason without --dod-id after exact-head FAIL failed: $(cat "$case_dir/cw_nodod.out")"
   fx_after=$(find "$case_dir/home/data/regression-fixtures" -maxdepth 1 -name '*.json' | wc -l | tr -d ' ')

@@ -216,6 +216,47 @@ with tempfile.TemporaryDirectory(prefix="cv-stage-") as td:
     tampered = mod.changed(scratch, staged)
     assert "cold-verifier-constitution.md" in tampered, f"mod.changed missed tampered constitution: {tampered}"
 
+# 4. Bidirectional doc-ownership check (D2): review-rubric.md owns grades/Planned/rubric triggers + canonical pointers
+# without duplicating full CV-01..CV-12 prose, and cold-verifier-constitution.md remains distinct owner of CV rules.
+rubric_path = repo / "docs" / "review-rubric.md"
+assert rubric_path.is_file(), f"missing {rubric_path}"
+rubric_text = rubric_path.read_text(encoding="utf-8")
+
+def validate_doc_ownership_split(const_txt: str, rub_txt: str):
+    assert "Passed, Failed, Unverified, or Blocked" in rub_txt and "Planned" in rub_txt, "rubric missing canonical DoD grade taxonomy"
+    assert "Stage: after-merge" in rub_txt, "rubric missing Stage: after-merge Planned contract rule"
+    for key in ("loosens_deny_allow_list", "widens_guard", "customer_data_billing_spend", "protected_class"):
+        assert key in rub_txt, f"rubric missing standing-merge field {key}"
+    assert "cold-verifier-constitution.md" in rub_txt, "rubric missing canonical pointer to cold-verifier-constitution.md"
+    for cv_ref in ("CV-01", "CV-09", "CV-10", "CV-11"):
+        assert cv_ref in rub_txt, f"rubric missing canonical cross-reference to {cv_ref}"
+    assert not re.search(r"^- \*\*CV-\d{2}\b", rub_txt, flags=re.M), "review-rubric.md duplicated full CV-xx rule body"
+    assert "loosens_deny_allow_list" not in const_txt and "customer_data_billing_spend" not in const_txt, "constitution leaked rubric standing-merge fields"
+    voc_re = re.compile(r"\b" + "cap" + "tain" + r"(?!-word\b)\b", re.I)
+    assert not voc_re.search(const_txt) and not voc_re.search(rub_txt), "vocative direct-address term forbidden in rubric/constitution"
+
+validate_doc_ownership_split(const_text, rubric_text)
+expect_failure(
+    "duplicate CV-01 rule in review-rubric.md",
+    lambda: validate_doc_ownership_split(const_text, rubric_text + "\n- **CV-01 (Fail closed):** Duplicate prose.\n"),
+)
+expect_failure(
+    "duplicate CV-09 rule in review-rubric.md",
+    lambda: validate_doc_ownership_split(const_text, rubric_text + "\n- **CV-09 (Test Integrity):** Duplicate prose.\n"),
+)
+expect_failure(
+    "missing cold-verifier-constitution.md pointer in review-rubric.md",
+    lambda: validate_doc_ownership_split(const_text, rubric_text.replace("cold-verifier-constitution.md", "other-doc.md")),
+)
+expect_failure(
+    "swapped rubric standing-merge field in cold-verifier-constitution.md",
+    lambda: validate_doc_ownership_split(const_text + "\n- Report `loosens_deny_allow_list`.\n", rubric_text),
+)
+expect_failure(
+    "vocative direct-address term in rubric/constitution",
+    lambda: validate_doc_ownership_split(const_text, rubric_text + "\nSee " + "cap" + "tain" + " for approval.\n"),
+)
+
 print(
     f"PASS: Cold Verifier constitution verified ({len(rule_ids)} rules <= 15; "
     f"mining={mining['corpus']['verified_fail_reports_on_disk']} verified FAIL reports/{mining['corpus']['unique_public_fail_prs']} PRs; "

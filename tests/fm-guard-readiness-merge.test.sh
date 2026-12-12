@@ -908,8 +908,81 @@ PY
   pass "C1/C2/C5 zero-diff short-circuit, snapshot custody deferral, and shared-worktree matrix hold"
 }
 
+test_strict_captain_word_readiness_gate() {
+  local case_dir cfg base h1 ts_c rc ctrl_bin
+  case_dir=$(auto_case gr-cw-strict)
+  cfg="$case_dir/guard-cfg.md"; printf '# cfg\n' > "$cfg"
+  printf 'guard_design_scope=strict\n' >> "$case_dir/state/task-x1.meta"
+  base=$(cat "$case_dir/github-base"); h1=$(auto_sha "$case_dir" h1)
+  ts_c=$(git -C "$case_dir/wt" show -s --format=%ct "$h1")
+
+  python3 - "$ROOT/bin/fm-review-record.py" "$case_dir" "$AUTO_URL" "$h1" "$((ts_c + 50))" <<'PY' || fail "PTY captain-word setup failed"
+import os, pty, subprocess, sys
+rec_bin, case_dir, url, head, at_ts = sys.argv[1:6]
+m, s = pty.openpty()
+env = {
+    **os.environ,
+    "FM_HOME": f"{case_dir}/home",
+    "FM_STATE_OVERRIDE": f"{case_dir}/state",
+    "NM_HOME": f"{case_dir}/user-home/.no-mistakes",
+}
+try:
+    p = subprocess.Popen(
+        [sys.executable, rec_bin, "captain-word", "--pr", url, "--head", head,
+         "--words", "Strict merge word.", "--interactive-override", "--at", at_ts],
+        stdin=s, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env,
+    )
+    os.close(s); s = -1; out, err = p.communicate()
+finally:
+    if s >= 0: os.close(s)
+    os.close(m)
+assert p.returncode == 0, out + err
+PY
+
+  # Without readiness.json, fm-review-record verify MUST refuse strict task even with valid captain-word!
+  rc=0
+  FM_GUARD_READINESS_CONFIG="$cfg" review_record_command "$case_dir" verify --pr "$AUTO_URL" --head "$h1" > "$case_dir/cw-noread.out" 2>&1 || rc=$?
+  expect_code 1 "$rc" "RC-D1-F2a: verify on strict captain-word without readiness must refuse: $(cat "$case_dir/cw-noread.out")"
+  assert_grep 'guard readiness gate failed' "$case_dir/cw-noread.out" "RC-D1-F2a refusal did not name readiness gate"
+
+  # Auto-review step also stays held (0 readers, 0 merges).
+  FM_GUARD_READINESS_CONFIG="$cfg" auto_step "$case_dir"
+  expect_code 0 "$(auto_calls "$case_dir")" "strict captain-word without readiness must dispatch 0 readers"
+  expect_code 0 "$(auto_merges "$case_dir")" "strict captain-word without readiness must never merge"
+
+  # Writing Strict readiness artifacts clears verify -> PASSES (captain-word)!
+  auto_write_strict_readiness "$case_dir" "$cfg" "$base" "$h1" "gpt-5.1-codex" "claude-sonnet-5-5"
+  FM_GUARD_READINESS_CONFIG="$cfg" review_record_command "$case_dir" verify --pr "$AUTO_URL" --head "$h1" > "$case_dir/cw-read-ok.out" 2>&1 \
+    || fail "strict captain-word with valid readiness must pass verify: $(cat "$case_dir/cw-read-ok.out")"
+  assert_grep 'review: captain-word' "$case_dir/cw-read-ok.out" "verify with readiness did not return captain-word"
+
+  # RC-D1-F2a single-fault sensitivity control: bypassing check_readiness_for_verify flips verify without readiness from 1 -> 0.
+  rm -f "$case_dir/home/data/task-x1/readiness.json"
+  ctrl_bin="$case_dir/ctrl-f2a/bin"
+  mkdir -p "$ctrl_bin"
+  python3 - "$ROOT/bin" "$ctrl_bin" <<'PY' || fail "RC-D1-F2a control setup failed"
+import os, pathlib, sys
+src_bin, dst_bin = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
+orig = (src_bin / "fm-review-record.py").read_text(encoding="utf-8")
+sig = "def check_readiness_for_verify(home, task, base, head, derived_families, pr=\"\"):"
+assert sig in orig, "missing check_readiness_for_verify anchor"
+(dst_bin / "fm-review-record.py").write_text(orig.replace(sig, sig + "\n    return", 1), encoding="utf-8")
+(dst_bin / "fm-review-record.py").chmod(0o755)
+for item in src_bin.iterdir():
+    if item.name != "fm-review-record.py" and not (dst_bin / item.name).exists():
+        os.symlink(item, dst_bin / item.name)
+PY
+  rc=0
+  NM_HOME="$case_dir/user-home/.no-mistakes" FM_HOME="$case_dir/home" FM_STATE_OVERRIDE="$case_dir/state" \
+    FM_GUARD_READINESS_CONFIG="$cfg" "$ctrl_bin/fm-review-record.py" verify \
+    --pr "$AUTO_URL" --head "$h1" --task task-x1 --base "$base" > "$case_dir/cw-ctrl.out" 2>&1 || rc=$?
+  expect_code 0 "$rc" "RC-D1-F2a single-fault control bypassing check_readiness_for_verify should exit 0: $(cat "$case_dir/cw-ctrl.out")"
+  pass "RC-D1-F2a Strict captain-word verify refuses absent readiness, clears on valid readiness, and flips on single-fault bypass"
+}
+
 pr_merge_test_cases=(
 test_auto_review_guard_readiness_gate
 test_zero_diff_and_symbolic_head_shortcircuit
+test_strict_captain_word_readiness_gate
 )
 pr_merge_run "$@"
