@@ -4276,6 +4276,10 @@ validate_worktree_teardown_safety() {
   local dirty_raw dirty unpushed_raw unpushed branch recorded_pr_state wt_real
   TEARDOWN_BUNDLE_PROOF=
   if [ "${TEARDOWN_CUSTODY_PROVIDER:-}" = custody-cow ]; then
+    declare -F fm_custody_teardown_precheck >/dev/null 2>&1 || {
+      echo "error: missing fm-workspace-custody-lib.sh for custody-cow teardown" >&2
+      return 1
+    }
     fm_custody_teardown_precheck "$META" "$STATE" "$ID" "${FORCE:-}" "${DROP_FILE:-}"
     return $?
   fi
@@ -7913,6 +7917,10 @@ if [ "$KIND" != secondmate ]; then
   fi
 fi
 if [ "${TEARDOWN_CUSTODY_PROVIDER:-}" = custody-cow ]; then
+  declare -F fm_custody_teardown_reclaim >/dev/null 2>&1 || {
+    echo "error: missing fm-workspace-custody-lib.sh for custody-cow teardown" >&2
+    exit 1
+  }
   fm_custody_teardown_reclaim "$META" "$STATE" "$ID" "${FORCE:-}" "${DROP_FILE:-}" || exit 1
 fi
 if [ "$KIND" = secondmate ]; then

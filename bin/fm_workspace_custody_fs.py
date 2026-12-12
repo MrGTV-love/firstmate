@@ -49,26 +49,18 @@ def is_strict_int(value: object) -> bool:
     return isinstance(value, int) and not isinstance(value, bool)
 
 
-def _reject_json_constant(token: str) -> None:
-    raise ValueError(f"non-standard JSON constant {token!r} is not allowed")
-
+def _reject_json_constant(token: str) -> None: raise ValueError(f"non-standard JSON constant {token!r} is not allowed")
 
 def _reject_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     out: dict[str, Any] = {}
     for key, val in pairs:
-        if key in out:
-            raise ValueError(f"duplicate JSON object key {key!r}")
+        if key in out: raise ValueError(f"duplicate JSON object key {key!r}")
         out[key] = val
     return out
 
-
 def strict_json_loads(text: str) -> Any:
     """Parse strict RFC 8259 JSON without duplicate keys or NaN/Infinity."""
-    return json.loads(
-        text,
-        object_pairs_hook=_reject_duplicate_keys,
-        parse_constant=_reject_json_constant,
-    )
+    return json.loads(text, object_pairs_hook=_reject_duplicate_keys, parse_constant=_reject_json_constant)
 
 
 def clean_git_env() -> dict[str, str]:
@@ -383,6 +375,51 @@ def resolve_mount_snapshot(
     raise WorkspaceRefusedError("unsupported_platform", f"unsupported workspace platform {plat!r}")
 
 
+def verify_mount_cached(cache: dict[tuple[str, str, str | None], MountSnapshot], lock: Any, target_path: str | Path, *, resolve_fn: Any, proc_mounts_text: str | None = None, platform_override: str | None = None) -> MountSnapshot:
+    """Return MountSnapshot reusing cached mount-table match after live O_NOFOLLOW re-stat check."""
+    plat = platform_override or sys.platform
+    eff_mounts = proc_mounts_text
+    if eff_mounts is None and plat == "linux" and os.path.exists("/proc/mounts"):
+        try: eff_mounts = Path("/proc/mounts").read_text(encoding="utf-8", errors="replace")
+        except OSError as exc: raise WorkspaceRefusedError("unreadable_proc_mounts", f"cannot read /proc/mounts: {exc}") from exc
+    key = (str(target_path), plat, eff_mounts)
+    with lock:
+        cached = cache.get(key)
+    if cached is not None:
+        try:
+            _, res_now = resolve_fn(target_path, platform_override=plat)
+            dev_now, pid_now, dfs_now = walk_existing_dirfd(cached.resolved_path, allow_darwin_home_firmlink=(plat == "linux" and sys.platform == "darwin"))
+            if res_now == cached.resolved_path and dev_now == cached.mount_dev and pid_now == cached.parent_identity and (plat != "darwin" or (dfs_now or "apfs") == cached.fstype):
+                return cached
+        except WorkspaceRefusedError:
+            pass
+    snap = resolve_mount_snapshot(target_path, resolve_fn=resolve_fn, proc_mounts_text=eff_mounts, platform_override=platform_override)
+    with lock:
+        cache[key] = snap
+    return snap
+
+
+def singleflight_call(inflight: dict[Any, dict[str, Any]], cond: Any, key: Any, fn: Any) -> Any:
+    """Coalesce concurrent in-flight calls for key while sequential callers run fresh."""
+    with cond:
+        entry = inflight.get(key)
+        if entry is not None:
+            while not entry["done"]:
+                cond.wait()
+            if entry["err"] is not None: raise entry["err"]
+            return entry["res"]
+        entry = {"done": False, "res": None, "err": None}
+        inflight[key] = entry
+    try: res = fn()
+    except BaseException as exc:
+        with cond:
+            entry["err"], entry["done"] = exc, True; inflight.pop(key, None); cond.notify_all()
+        raise
+    with cond:
+        entry["res"], entry["done"] = res, True; inflight.pop(key, None); cond.notify_all()
+    return res
+
+
 def revalidate_dir_tree_nofollow(
     resolved_path: str,
     *,
@@ -404,30 +441,17 @@ def revalidate_dir_tree_nofollow(
     dotdot_fd = -1
     try:
         if expected_parent_identity is not None and fresh_parent_id != expected_parent_identity:
-            raise WorkspaceRefusedError(
-                "mount_device_changed",
-                f"parent directory {parent_path!r} identity changed {fresh_parent_id} != {expected_parent_identity}",
-            )
-        try:
-            target_fd = open_dir_nofollow(leaf_name, dir_fd=parent_fd)
-        except FileNotFoundError as exc:
-            raise WorkspaceRefusedError("mount_device_changed", f"created target {resolved_path!r} vanished") from exc
+            raise WorkspaceRefusedError("mount_device_changed", f"parent directory {parent_path!r} identity changed {fresh_parent_id} != {expected_parent_identity}")
+        try: target_fd = open_dir_nofollow(leaf_name, dir_fd=parent_fd)
+        except FileNotFoundError as exc: raise WorkspaceRefusedError("mount_device_changed", f"created target {resolved_path!r} vanished") from exc
         t_stat = os.fstat(target_fd)
         if not stat.S_ISDIR(t_stat.st_mode) or t_stat.st_dev != expected_mount_dev:
-            raise WorkspaceRefusedError(
-                "mount_device_changed",
-                f"target {resolved_path!r} crossed mount device {t_stat.st_dev} != {expected_mount_dev}",
-            )
-        try:
-            dotdot_fd = open_dir_nofollow("..", dir_fd=target_fd)
-        except FileNotFoundError as exc:
-            raise WorkspaceRefusedError("mount_device_changed", f"cannot open '..' from {resolved_path!r}") from exc
+            raise WorkspaceRefusedError("mount_device_changed", f"target {resolved_path!r} crossed mount device {t_stat.st_dev} != {expected_mount_dev}")
+        try: dotdot_fd = open_dir_nofollow("..", dir_fd=target_fd)
+        except FileNotFoundError as exc: raise WorkspaceRefusedError("mount_device_changed", f"cannot open '..' from {resolved_path!r}") from exc
         dd_stat = os.fstat(dotdot_fd)
         if (dd_stat.st_dev, dd_stat.st_ino) != fresh_parent_id:
-            raise WorkspaceRefusedError(
-                "mount_device_changed",
-                f"target {resolved_path!r} '..' identity {(dd_stat.st_dev, dd_stat.st_ino)} != parent {fresh_parent_id}",
-            )
+            raise WorkspaceRefusedError("mount_device_changed", f"target {resolved_path!r} '..' identity {(dd_stat.st_dev, dd_stat.st_ino)} != parent {fresh_parent_id}")
         effective_mounts = proc_mounts_text
         if effective_mounts is None and plat == "linux" and os.path.exists("/proc/mounts"):
             try:

@@ -28,20 +28,21 @@ from fm_workspace_custody_cli import check_task_supervision_state, cli_main, ver
 from fm_workspace_custody_fs import (  # noqa: E402
     PATH_LOOKUP_LIMITS, DarwinAPFSAdapter, MountSnapshot, WSL2Ext4Adapter, WorkspaceRefusedError,
     fsync_dir, is_pid_alive, is_strict_int, is_workspace_process_quiescent, mkdir_p_dirfd,
-    open_dir_nofollow, open_parent_dirfd, read_regular_nofollow, resolve_mount_snapshot,
-    rewrite_slot_bin_shebangs, run_git, strict_json_loads, validate_seed_relocatability,
+    open_dir_nofollow, open_parent_dirfd, read_regular_nofollow, rewrite_slot_bin_shebangs, run_git,
+    singleflight_call, strict_json_loads, validate_seed_relocatability, verify_mount_cached,
     write_atomic_dirfd, write_atomic_path,
 )
 from fm_workspace_custody_ops import (  # noqa: E402
     CustodyConfig, LeaseReceipt, SeedBuilder, advance_origin_default_monotonic,
-    allocate_slot_resources, build_default_seed, check_git_custody_safety,
+    allocate_slot_resources, branch_ref_exists, build_default_seed, check_git_custody_safety,
     collect_workspace_snapshot, finish_reclaimed_cleanup, hold_commits_before_removal,
-    is_landed_in_origin_main, parse_lease_dict, revalidate_dir_tree, rollback_bare_cache,
-    rollback_worktree_registration, write_info_exclude, write_slot_env_file,
+    is_landed_in_origin_main, no_local_main_candidates, parse_lease_dict, revalidate_dir_tree,
+    rollback_bare_cache, rollback_worktree_registration, write_info_exclude, write_slot_env_file,
 )
 
 __all__ = ["CustodyConfig", "DarwinAPFSAdapter", "LeaseReceipt", "SeedBuilder", "WSL2Ext4Adapter", "WorkspaceCustody", "WorkspaceRefusedError", "_resolve_path_for_mount_check", "main"]
 _CLI_SUBCOMMANDS = frozenset({"resolve-provider", "resolve-root", "acquire", "set-runtime", "verify-slot", "abort-release", "precheck", "mark-merged", "reclaim", "sweep", "instant-eligible", "release-port-reservation"})
+_FAST_FM_BRANCH_RE = re.compile(r"^fm/[A-Za-z0-9][A-Za-z0-9_-]*$")
 
 
 def _resolve_path_for_mount_check(target_path: str | Path, *, platform_override: str | None = None) -> tuple[str, str]:
@@ -102,29 +103,31 @@ class WorkspaceCustody:
         self.leases_dir = self.root_dir / "leases" / repo_id
         self.bundles_dir = self.root_dir / "quarantine-bundles" / repo_id
         self._mu, self._cache_lock, self._origin_lock = threading.RLock(), threading.Lock(), threading.Lock()
+        self._head_cond = threading.Condition()
+        self._head_inflight: dict[tuple[str, str], dict[str, Any]] = {}
+        self._seed_cache: dict[tuple[str, str], tuple[Path, str]] = {}
+        self._fs_cache: dict[tuple[str, str, str | None], MountSnapshot] = {}
         self._seed_locks: dict[str, threading.Lock] = {}
         self._task_locks: dict[str, threading.Lock] = {}
 
     def _seed_thread_lock(self, key: str) -> threading.Lock:
-        with self._mu:
-            return self._seed_locks.setdefault(key, threading.Lock())
-
+        with self._mu: return self._seed_locks.setdefault(key, threading.Lock())
     def _task_thread_lock(self, key: str) -> threading.Lock:
         with self._mu: return self._task_locks.setdefault(key, threading.Lock())
     def _now(self) -> int: return self.config.now_epoch if self.config.now_epoch is not None else int(time.time())
     def _verify_filesystem_info(self, target_path: str | Path, *, proc_mounts_text: str | None = None, platform_override: str | None = None) -> MountSnapshot:
-        return resolve_mount_snapshot(target_path, resolve_fn=_resolve_path_for_mount_check, proc_mounts_text=proc_mounts_text, platform_override=platform_override)
+        return verify_mount_cached(self._fs_cache, self._mu, target_path, resolve_fn=_resolve_path_for_mount_check, proc_mounts_text=proc_mounts_text, platform_override=platform_override)
     def verify_filesystem(self, target_path: str | Path, *, proc_mounts_text: str | None = None, platform_override: str | None = None) -> tuple[str, str]:
         """Validate target workspace filesystem and return (fs_type, seed_strategy)."""
         snap = self._verify_filesystem_info(target_path, proc_mounts_text=proc_mounts_text, platform_override=platform_override)
         return snap.fstype, snap.seed_strategy
 
     def _enforce_no_local_main(self, bare_path: Path) -> None:
+        if not no_local_main_candidates(bare_path, self.config.default_branch): return
         bad = {f"refs/heads/{self.config.default_branch}", "refs/heads/main"}
         refs = run_git(bare_path, "for-each-ref", "--format=%(refname)", "refs/heads/", check=False, no_optional_locks=True)
         for line in refs.stdout.splitlines():
-            if line.strip() in bad:
-                raise WorkspaceRefusedError("bare_local_main_forbidden", f"bare cache {bare_path} holds {line.strip()}")
+            if line.strip() in bad: raise WorkspaceRefusedError("bare_local_main_forbidden", f"bare cache {bare_path} holds {line.strip()}")
 
     def ensure_bare_cache(self, *, proc_mounts_text: str | None = None, platform_override: str | None = None) -> None:
         """Initialize or verify bare object cache under dir_fd O_NOFOLLOW custody bounds."""
@@ -159,8 +162,7 @@ class WorkspaceCustody:
                     finally:
                         fcntl.flock(sh_lk.fileno(), fcntl.LOCK_UN)
         with self._cache_lock:
-            for sub in subdirs:
-                mkdir_p_dirfd(sub, expected_dev=mount_info.mount_dev)
+            for sub in subdirs: mkdir_p_dirfd(sub, expected_dev=mount_info.mount_dev)
             repos_fd, _ = open_parent_dirfd(f"{rroot}/repos", expected_dev=mount_info.mount_dev)
             lock_fd = os.open(f".{self.repo_id}.init.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o644, dir_fd=repos_fd)
             os.close(repos_fd)
@@ -169,18 +171,14 @@ class WorkspaceCustody:
                 try:
                     repos_fd, pre_id = open_parent_dirfd(f"{rroot}/repos", expected_dev=mount_info.mount_dev)
                     try:
-                        try:
-                            bst, exists_ok = os.lstat(bname, dir_fd=repos_fd), True
-                        except FileNotFoundError:
-                            bst, exists_ok = None, False
+                        try: bst, exists_ok = os.lstat(bname, dir_fd=repos_fd), True
+                        except FileNotFoundError: bst, exists_ok = None, False
                         if exists_ok and bst is not None and (stat.S_ISLNK(bst.st_mode) or bst.st_dev != mount_info.mount_dev):
                             raise WorkspaceRefusedError("mount_device_changed", f"bare cache {exact_bare!r} is swapped")
-                    finally:
-                        os.close(repos_fd)
+                    finally: os.close(repos_fd)
                     _bare_rb = lambda: rollback_bare_cache(rroot, bname, expected_dev=mount_info.mount_dev or 0, expected_parent_identity=pre_id)
                     if not exists_ok or not (bare_path / "HEAD").is_file():
-                        if exists_ok:
-                            _bare_rb()
+                        if exists_ok: _bare_rb()
                         run_git(Path(rroot), "init", "--bare", "--quiet", exact_bare)
                         revalidate_dir_tree(exact_bare, mount_info=mount_info, pre_parent_id=pre_id, proc_mounts_text=proc_mounts_text, platform_override=platform_override, resolve_fn=_resolve_path_for_mount_check, rollback_fn=_bare_rb)
                         if self.config.has_origin and self.upstream_url:
@@ -192,12 +190,15 @@ class WorkspaceCustody:
                         revalidate_dir_tree(exact_bare, mount_info=mount_info, pre_parent_id=pre_id, proc_mounts_text=proc_mounts_text, platform_override=platform_override, resolve_fn=_resolve_path_for_mount_check, rollback_fn=lambda: None)
                     self._enforce_no_local_main(bare_path)
                     write_info_exclude(bare_path, mount_info.mount_dev)
-                finally:
-                    fcntl.flock(lkf.fileno(), fcntl.LOCK_UN)
+                finally: fcntl.flock(lkf.fileno(), fcntl.LOCK_UN)
 
     def _ensure_seed_for_lock(self, base_sha: str, *, resolved_root: str | None = None) -> tuple[Path, str]:
         bare_path = Path(resolved_root) / "repos" / f"{self.repo_id}.git" if resolved_root else self.bare_dir
         seeds_dir = Path(resolved_root) / "seeds" / self.repo_id if resolved_root else self.seeds_dir
+        with self._mu: cached = self._seed_cache.get((str(seeds_dir), base_sha))
+        if cached is not None:
+            seed_dir, deps_key = cached; sealed = seed_dir / ".sealed"
+            if sealed.is_file() and not sealed.is_symlink(): return seed_dir, deps_key
         b1 = run_git(bare_path, "cat-file", "blob", f"{base_sha}:uv.lock", check=False, no_optional_locks=True)
         b2 = run_git(bare_path, "cat-file", "blob", f"{base_sha}:pyproject.toml", check=False, no_optional_locks=True) if b1.returncode != 0 else None
         lock_bytes = b1.stdout.encode("utf-8") if b1.returncode == 0 else (b2.stdout.encode("utf-8") if b2 and b2.returncode == 0 else b"default-lock")
@@ -205,6 +206,7 @@ class WorkspaceCustody:
         seed_dir = seeds_dir / deps_key
         sealed = seed_dir / ".sealed"
         if sealed.is_file() and not sealed.is_symlink():
+            with self._mu: self._seed_cache[(str(seeds_dir), base_sha)] = (seed_dir, deps_key)
             return seed_dir, deps_key
         with self._seed_thread_lock(deps_key):
             seeds_dir.mkdir(parents=True, exist_ok=True)
@@ -212,6 +214,7 @@ class WorkspaceCustody:
                 fcntl.flock(lkf.fileno(), fcntl.LOCK_EX)
                 try:
                     if sealed.is_file() and not sealed.is_symlink():
+                        with self._mu: self._seed_cache[(str(seeds_dir), base_sha)] = (seed_dir, deps_key)
                         return seed_dir, deps_key
                     from fm_workspace_custody_fs import rmtree_dirfd_confined
                     sfd = open_dir_nofollow(str(seeds_dir))
@@ -220,21 +223,17 @@ class WorkspaceCustody:
                         for e in sorted(os.listdir(sfd)):
                             if e.startswith(f".building-{deps_key}-") or e == deps_key:
                                 rmtree_dirfd_confined(sfd, e, expected_dev=sdev, make_writable=True)
-                    finally:
-                        os.close(sfd)
+                    finally: os.close(sfd)
                     tmp_seed = seeds_dir / f".building-{deps_key}-{os.getpid()}-{threading.get_ident()}"
-                    if self.config.seed_builder is not None:
-                        self.config.seed_builder(tmp_seed, bare_path, base_sha, deps_key)
-                    else:
-                        build_default_seed(tmp_seed, deps_key, self.config.python_executable)
+                    if self.config.seed_builder is not None: self.config.seed_builder(tmp_seed, bare_path, base_sha, deps_key)
+                    else: build_default_seed(tmp_seed, deps_key, self.config.python_executable)
                     venv_root = tmp_seed / ".venv"
-                    if not (venv_root / "pyvenv.cfg").is_file():
-                        raise WorkspaceRefusedError("seed_incomplete", f"seed {tmp_seed} missing .venv/pyvenv.cfg")
+                    if not (venv_root / "pyvenv.cfg").is_file(): raise WorkspaceRefusedError("seed_incomplete", f"seed {tmp_seed} missing .venv/pyvenv.cfg")
                     validate_seed_relocatability(venv_root)
                     (tmp_seed / ".sealed").write_text(deps_key + "\n", encoding="utf-8")
                     os.replace(str(tmp_seed), str(seed_dir))
-                finally:
-                    fcntl.flock(lkf.fileno(), fcntl.LOCK_UN)
+                    with self._mu: self._seed_cache[(str(seeds_dir), base_sha)] = (seed_dir, deps_key)
+                finally: fcntl.flock(lkf.fileno(), fcntl.LOCK_UN)
         return seed_dir, deps_key
 
     def _attach_seed(self, seed_dir: Path, slot_path: Path, strategy: str) -> str:
@@ -278,8 +277,7 @@ class WorkspaceCustody:
             os.close(p_fd)
 
     def read_lease(self, task_id: str, attempt_gen: int | None = None) -> LeaseReceipt:
-        if attempt_gen is not None:
-            return self._read_lease_file(self._lease_path(task_id, attempt_gen))
+        if attempt_gen is not None: return self._read_lease_file(self._lease_path(task_id, attempt_gen))
         cands = self._task_lease_files(task_id)
         return self._read_lease_file(cands[-1] if cands else (self.leases_dir / f"{task_id}.json"))
 
@@ -290,25 +288,20 @@ class WorkspaceCustody:
                 rec = self.read_lease(task_id)
                 rec.pr_url, rec.pr_merged, rec.merged_at = pr_url, True, (rec.merged_at if rec.merged_at is not None else self._now())
                 self._write_lease(rec)
-            finally:
-                fcntl.flock(lkf.fileno(), fcntl.LOCK_UN)
+            finally: fcntl.flock(lkf.fileno(), fcntl.LOCK_UN)
 
     def set_runtime(self, task_id: str, *, attempt_gen: int | None = None, backend: str = "", endpoint_target: str = "", holder_pid: int | None = None) -> None:
         with self._task_thread_lock(task_id), self._task_lock(task_id) as lkf:
             fcntl.flock(lkf.fileno(), fcntl.LOCK_EX)
             try:
                 rec = self.read_lease(task_id, attempt_gen)
-                if rec.state != "active":
-                    raise WorkspaceRefusedError("stale_attempt_generation", f"{task_id} lease state={rec.state}")
-                if backend:
-                    rec.backend = backend
-                if endpoint_target:
-                    rec.endpoint_target = endpoint_target
+                if rec.state != "active": raise WorkspaceRefusedError("stale_attempt_generation", f"{task_id} lease state={rec.state}")
+                if backend: rec.backend = backend
+                if endpoint_target: rec.endpoint_target = endpoint_target
                 if holder_pid is not None and is_strict_int(holder_pid) and holder_pid > 0:
                     rec.holder_pid, rec.holder_pgid = holder_pid, self._pid_pgid(holder_pid)
                 self._write_lease(rec)
-            finally:
-                fcntl.flock(lkf.fileno(), fcntl.LOCK_UN)
+            finally: fcntl.flock(lkf.fileno(), fcntl.LOCK_UN)
 
     def _allocate_slot_resources(self, task_id: str, attempt_gen: int, slot_tmpdir: Path) -> tuple[int, str]:
         return allocate_slot_resources(self.leases_dir, self.repo_id, task_id, attempt_gen, self.config, self._read_lease_file, slot_tmpdir=slot_tmpdir)
@@ -349,6 +342,9 @@ class WorkspaceCustody:
         except OSError: return None
 
     def _resolve_default_head(self, bare_path: Path) -> tuple[str, str]:
+        return singleflight_call(self._head_inflight, self._head_cond, (str(bare_path), self.config.default_branch), lambda: self._resolve_default_head_uncached(bare_path))
+
+    def _resolve_default_head_uncached(self, bare_path: Path) -> tuple[str, str]:
         db = self.config.default_branch
         pref = f"refs/fm/spawn-base/{self.repo_id}-{os.getpid()}-{threading.get_ident()}"
         ldef = f"refs/fm/local-default/{db}"
@@ -696,10 +692,9 @@ class WorkspaceCustody:
                     if prior.attempt_gen < attempt_gen and prior.state != "reclaimed":
                         self._reconcile_lease_locked(prior, origin_main_sha)
                 task_branch = branch or (f"fm/{task_id}" if attempt_gen == 1 else f"fm/{task_id}-g{attempt_gen}")
-                run_git(bare_path, "check-ref-format", "--branch", task_branch)
+                if not _FAST_FM_BRANCH_RE.fullmatch(task_branch): run_git(bare_path, "check-ref-format", "--branch", task_branch)
                 for prior in existing:
-                    if prior.attempt_gen < attempt_gen and prior.state != "reclaimed" and prior.branch == task_branch:
-                        raise WorkspaceRefusedError("branch_in_use_by_prior_generation", f"branch {task_branch} in use")
+                    if prior.attempt_gen < attempt_gen and prior.state != "reclaimed" and prior.branch == task_branch: raise WorkspaceRefusedError("branch_in_use_by_prior_generation", f"branch {task_branch} in use")
                 seed_dir, _ = self._ensure_seed_for_lock(base_sha, resolved_root=rroot)
                 exact_slot = slot_info.resolved_path if target_path_override else f"{rroot}/workspaces/{self.repo_id}/{task_id}--g{attempt_gen}"
                 assert slot_info.mount_dev is not None and root_info.mount_dev is not None
@@ -709,24 +704,22 @@ class WorkspaceCustody:
                     try:
                         os.lstat(Path(exact_slot).name, dir_fd=p_fd)
                         raise WorkspaceRefusedError("mount_device_changed", f"slot {exact_slot!r} exists pre-create")
-                    except FileNotFoundError:
-                        pass
-                finally:
-                    os.close(p_fd)
-                br_before = run_git(bare_path, "show-ref", "--verify", "--quiet", f"refs/heads/{task_branch}", check=False, no_optional_locks=True).returncode == 0
-                wt_ad = bare_path / "worktrees"
-                admin_before: set[str] = set()
-                _do_rb = lambda: rollback_worktree_registration(str(bare_path), exact_slot, branch=task_branch, branch_existed_before=br_before, admin_before=admin_before, expected_dev=slot_info.mount_dev or 0, expected_parent_identity=pre_id)
+                    except FileNotFoundError: pass
+                finally: os.close(p_fd)
+                br_before = branch_ref_exists(bare_path, task_branch)
+                (bare_path / "worktrees").mkdir(exist_ok=True)
+                def _do_rb() -> None:
+                    with open(bare_path / ".worktree-add.lock", "a+", encoding="utf-8") as rlk:
+                        fcntl.flock(rlk.fileno(), fcntl.LOCK_EX)
+                        try: rollback_worktree_registration(str(bare_path), exact_slot, branch=task_branch, branch_existed_before=br_before, admin_before=set(), expected_dev=slot_info.mount_dev or 0, expected_parent_identity=pre_id)
+                        finally: fcntl.flock(rlk.fileno(), fcntl.LOCK_UN)
                 with open(bare_path / ".worktree-add.lock", "a+", encoding="utf-8") as wlk:
-                    fcntl.flock(wlk.fileno(), fcntl.LOCK_EX)
-                    try:
-                        admin_before = {p.name for p in wt_ad.iterdir()} if wt_ad.is_dir() else set()
-                        add = run_git(bare_path, "-c", "core.hooksPath=/dev/null", "worktree", "add", "--quiet", "-B", task_branch, exact_slot, base_sha, check=False)
-                        if add.returncode != 0:
-                            _do_rb()
-                            raise WorkspaceRefusedError("git_command_failed", (add.stderr or add.stdout).strip())
-                    finally:
-                        fcntl.flock(wlk.fileno(), fcntl.LOCK_UN)
+                    fcntl.flock(wlk.fileno(), fcntl.LOCK_SH)
+                    try: add = run_git(bare_path, "-c", "core.hooksPath=/dev/null", "worktree", "add", "--quiet", "-B", task_branch, exact_slot, base_sha, check=False)
+                    finally: fcntl.flock(wlk.fileno(), fcntl.LOCK_UN)
+                if add.returncode != 0:
+                    _do_rb()
+                    raise WorkspaceRefusedError("git_command_failed", (add.stderr or add.stdout).strip())
                 revalidate_dir_tree(exact_slot, mount_info=slot_info, pre_parent_id=pre_id, proc_mounts_text=proc_mounts_text, platform_override=platform_override, resolve_fn=_resolve_path_for_mount_check, rollback_fn=_do_rb)
                 slot_p = Path(exact_slot)
                 slot_tmp = self.config.slot_tmpdir_override or (slot_p / ".fm-slot-tmp")

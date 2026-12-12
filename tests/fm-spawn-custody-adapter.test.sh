@@ -111,8 +111,9 @@ test_config_and_cli_fail_closed() {
     fm_task_copy_provider && [ "$FM_TASK_COPY_PROVIDER" = custody-cow ] || exit 2
     FM_WORKSPACE_PROVIDER=treehouse fm_task_copy_provider && [ "$FM_TASK_COPY_PROVIDER" = treehouse ] || exit 3
     ! FM_WORKSPACE_PROVIDER=bogus fm_task_copy_provider 2>/dev/null || exit 4
-    ln -sf "$cfg_dir/home/config/workspace-provider" "$cfg_dir/home/config/sym-prov"
-    mv -f "$cfg_dir/home/config/sym-prov" "$cfg_dir/home/config/workspace-provider"
+    printf 'custody-cow\n' >"$cfg_dir/home/config/real-prov"
+    rm -f "$cfg_dir/home/config/workspace-provider"
+    ln -sf "$cfg_dir/home/config/real-prov" "$cfg_dir/home/config/workspace-provider"
     ! fm_task_copy_provider 2>/dev/null || exit 5
     rm -f "$cfg_dir/home/config/workspace-provider"
     ln -sf /nonexistent/prov "$cfg_dir/home/config/workspace-provider"
@@ -129,8 +130,8 @@ test_config_and_cli_fail_closed() {
     [ "$(fm_custody_cow_root "$cfg_dir/home/config")" = "$cfg_dir/env-root" ] || exit 10
     ! FM_WORKSPACE_CUSTODY_ROOT="relative/root" fm_custody_cow_root "$cfg_dir/home/config" 2>/dev/null || exit 11
     unset FM_WORKSPACE_CUSTODY_ROOT
-    ln -sf "$cfg_dir/custom-root" "$cfg_dir/home/config/sym-root"
-    mv -f "$cfg_dir/home/config/sym-root" "$cfg_dir/home/config/workspace-custody-root"
+    rm -f "$cfg_dir/home/config/workspace-custody-root"
+    ln -sf "$cfg_dir/custom-root" "$cfg_dir/home/config/workspace-custody-root"
     ! fm_custody_cow_root "$cfg_dir/home/config" 2>/dev/null || exit 12
   ) || fail "provider/custody-root precedence and fail-closed checks failed (rc=$?)"
 
@@ -146,6 +147,21 @@ test_config_and_cli_fail_closed() {
     "$PY_BIN" "$ROOT/bin/fm_workspace_custody.py" "$badf" /tmp >/dev/null 2>&1 || rc=$?
     [ "$rc" -eq 2 ] || fail "CLI bypass flag $badf expected rc=2 got $rc"
   done
+  # Verify optional custody-lib fallback when a minimal fixture omits fm-workspace-custody-lib.sh
+  local min_bin="$cfg_dir/min-bin"
+  mkdir -p "$min_bin"
+  ln -s "$ROOT/bin/fm-task-copy-lib.sh" "$min_bin/fm-task-copy-lib.sh"
+  ln -s "$ROOT/bin/fm-secondmate-registry-lib.sh" "$min_bin/fm-secondmate-registry-lib.sh"
+  ln -s "$ROOT/bin/fm-custody.sh" "$min_bin/fm-custody.sh"
+  mkdir -p "$cfg_dir/min-cfg"
+  FM_HOME="$cfg_dir/home" FM_CONFIG_OVERRIDE="$cfg_dir/min-cfg" /bin/bash -c '
+    . "$1/fm-task-copy-lib.sh"
+    fm_task_copy_provider && [ "$FM_TASK_COPY_PROVIDER" = treehouse ] || exit 1
+    ! FM_WORKSPACE_PROVIDER=custody-cow fm_task_copy_provider 2>/dev/null || exit 2
+    printf "custody-cow\n" >"$FM_CONFIG_OVERRIDE/workspace-provider"
+    ! fm_task_copy_provider 2>/dev/null || exit 3
+  ' _ "$min_bin" || fail "minimal fixture optional custody-lib fallback failed (rc=$?)"
+
   pass "provider & custody-root precedence, symlink/unreadable refusal, and fail-closed CLI verified"
 }
 
@@ -419,6 +435,7 @@ with concurrent.futures.ThreadPoolExecutor(max_workers=24) as pool:
 durs20, recs20 = [d for d, _ in res20[:20]], [r for _, r in res20] + [w_a, w_b]
 assert max(durs20) < 2.0, f"20-way parallel acquire exceeded 2.0s: max={max(durs20):.3f}s"
 assert len({r.port_base for r in recs20}) == 26 and len({r.pg_database for r in recs20}) == 26 and len({r.slot_tmpdir for r in recs20}) == 26
+print(f"C4_20WAY_MAX_S={max(durs20):.3f}", flush=True)
 
 # 2. C6/C7/C8/C9: Prior-gen gates, detached setsid child, WAL T1-T6, S2==S1 internal-admin nested wt, multi-forge & teardown
 up1, au1, url1 = mk_repo("mainrepo")

@@ -16,8 +16,10 @@ FM_IDLE_REAP_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=bin/fm-merge-prune-lib.sh
 . "$FM_IDLE_REAP_LIB_DIR/fm-merge-prune-lib.sh"
 if ! declare -F fm_custody_idle_reap_eligible >/dev/null 2>&1; then
-  # shellcheck source=bin/fm-workspace-custody-lib.sh
-  . "$FM_IDLE_REAP_LIB_DIR/fm-workspace-custody-lib.sh"
+  if [ -e "$FM_IDLE_REAP_LIB_DIR/fm-workspace-custody-lib.sh" ] || [ -L "$FM_IDLE_REAP_LIB_DIR/fm-workspace-custody-lib.sh" ]; then
+    # shellcheck source=bin/fm-workspace-custody-lib.sh
+    . "$FM_IDLE_REAP_LIB_DIR/fm-workspace-custody-lib.sh"
+  fi
 fi
 if [ -z "${_FM_SESSION_JANITOR_LIB_LOADED:-}" ]; then
   # shellcheck source=bin/fm-session-janitor-lib.sh
@@ -239,6 +241,11 @@ fm_idle_reap_classify() {
       return 0
     fi
     if [ "$(fm_meta_get "$meta" workspace_provider)" = custody-cow ]; then
+      if ! declare -F fm_custody_idle_reap_eligible >/dev/null 2>&1; then
+        IDLE_REAP_CLASS=parked
+        IDLE_REAP_DETAIL="custody blocked: missing fm-workspace-custody-lib.sh"
+        return 0
+      fi
       if fm_custody_idle_reap_eligible "$home" "$state" "$id"; then
         fm_epoch_seconds_to now
         if [ "$memo_applies" = 1 ] && fm_idle_reap_refusal_stands "$state/.idle-reap/$id.refused" "$IDLE_REAP_LAST" "$now"; then

@@ -15,22 +15,9 @@ import sys
 from typing import Any, Callable
 
 from fm_workspace_custody_fs import (
-    MountSnapshot,
-    WorkspaceRefusedError,
-    fsync_dir,
-    is_pid_alive,
-    is_strict_int,
-    mkdir_p_dirfd,
-    open_dir_nofollow,
-    open_parent_dirfd,
-    read_regular_nofollow,
-    revalidate_dir_tree_nofollow,
-    rmtree_dirfd_confined,
-    run_git,
-    run_git_raw,
-    strict_json_loads,
-    write_atomic_dirfd,
-    write_atomic_path,
+    MountSnapshot, WorkspaceRefusedError, fsync_dir, is_pid_alive, is_strict_int, mkdir_p_dirfd,
+    open_dir_nofollow, open_parent_dirfd, read_regular_nofollow, revalidate_dir_tree_nofollow,
+    rmtree_dirfd_confined, run_git, run_git_raw, strict_json_loads, write_atomic_dirfd, write_atomic_path,
 )
 
 SeedBuilder = Callable[[Path, Path, str, str], None]
@@ -188,6 +175,24 @@ def advance_origin_default_monotonic(bare_path: Path, default_branch: str, base_
             fcntl.flock(lkf.fileno(), fcntl.LOCK_UN)
 
 
+def no_local_main_candidates(bare_path: Path, default_branch: str) -> bool:
+    """Return True if loose/packed refs or symlinks/reftable require git for-each-ref inspection."""
+    if (bare_path / "refs").is_symlink() or (bare_path / "reftable").exists(): return True
+    if any(os.path.lexists(str(bare_path / "refs" / "heads" / n)) for n in (default_branch, "main")): return True
+    pr = bare_path / "packed-refs"
+    if pr.is_file():
+        data = pr.read_bytes()
+        return f"refs/heads/{default_branch}".encode() in data or b"refs/heads/main" in data
+    return False
+
+def branch_ref_exists(bare_path: Path, branch: str) -> bool:
+    """Check refs/heads/<branch> existence without spawning git on clean uncreated slots."""
+    if not (bare_path / "refs").is_symlink() and not (bare_path / "reftable").exists() and not os.path.lexists(str(bare_path / "refs" / "heads" / branch)):
+        pr = bare_path / "packed-refs"
+        if not pr.is_file() or f"refs/heads/{branch}".encode() not in pr.read_bytes():
+            return False
+    return run_git(bare_path, "show-ref", "--verify", "--quiet", f"refs/heads/{branch}", check=False, no_optional_locks=True).returncode == 0
+
 def _read_reservations(res_path: Path) -> dict[str, dict[str, Any]]:
     if not os.path.lexists(str(res_path)):
         return {}
@@ -333,7 +338,7 @@ def rollback_worktree_registration(
                         os.close(efd)
                 except OSError:
                     pass
-                if gd == f"{resolved_slot}/.git" or (not gd and entry not in admin_before):
+                if gd == f"{resolved_slot}/.git" or (not gd and (entry not in admin_before if admin_before else entry.startswith(Path(resolved_slot).name))):
                     rmtree_dirfd_confined(wt_fd, entry, expected_dev=expected_dev, make_writable=True)
         except OSError as exc:
             raise WorkspaceRefusedError("rollback_failed", f"worktree admin rollback failed: {exc}") from exc
