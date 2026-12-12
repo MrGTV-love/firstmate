@@ -4,7 +4,7 @@
 # Usage: fm-model-index.sh check [<harness> [<model>]]
 #        fm-model-index.sh model <harness> <literal-model|role:<role>|stand-in:<role>>
 #        fm-model-index.sh entry <harness> <concrete-model>
-#        fm-model-index.sh catalog <harness>
+#        fm-model-index.sh catalog <harness> [--active]
 #        fm-model-index.sh latest <harness> <provider/family> <tier>
 #        fm-model-index.sh profiles [<crew-dispatch.json>]
 #        fm-model-index.sh check-registry <path-to-json>
@@ -34,6 +34,7 @@
 # dispatch JSON. profiles with no file validates only the index and emits
 # nothing; omit the file for dispatch absence, never pass an empty sentinel.
 # entry emits true or false for exact primary/stand-in membership, offline.
+# --active excludes retired selectors and retired alias targets from discovery.
 # catalog <harness> prints that harness's normalized catalog through
 # bin/fm-model-catalog-lib.sh, so intake judges a role from the same discovery
 # command, normalization, and FM_MODEL_CATALOG_DIR export the checks read. It
@@ -77,7 +78,11 @@ usage() { awk 'NR == 1 {next} /^#/ {sub(/^# ?/, ""); print; next} {exit}' "$0"; 
 case "${1:-}" in -h|--help) usage; exit 0 ;; esac
 VERB=${1:-}
 shift || die 'command required (see --help)'
-case "$VERB:$#" in check:0|check:1|check:2|check-registry:1|model:2|entry:2|catalog:1|latest:3|profiles:0|profiles:1) ;; *) die 'invalid arguments (see --help)' ;; esac
+case "$VERB:$#" in
+  catalog:2) [ "$2" = --active ] || die 'expected catalog <harness> [--active]' ;;
+  check:0|check:1|check:2|check-registry:1|model:2|entry:2|catalog:1|latest:3|profiles:0|profiles:1) ;;
+  *) die 'invalid arguments (see --help)' ;;
+esac
 if [ "$VERB" = model ] && [ ! -e "$INDEX" ] && [ ! -L "$INDEX" ]; then
   case "$2" in role:*|stand-in:*) die "index required to resolve '$2': $INDEX" ;; esac
   printf '%s\n' "$2"
@@ -163,6 +168,10 @@ if [ "$VERB" = catalog ] || [ "$VERB" = latest ]; then
           | if ($newest | length) == 1 then $newest[0].raw
             else error("ambiguous current releases: " + ($newest | map(.raw) | join(", "))) end
         end' "$TMP/catalog.json" || die "could not resolve current $2/$3 from the $1 catalog"
+  elif [ "${2:-}" = --active ]; then
+    jq -e --slurpfile idx "$TMP/index.json" "$LIB_JQ"'
+      .models |= map(select((retired(.id) or retired(.resolved_id // .id)) | not))
+      | select(.models | length > 0)' "$TMP/catalog.json" || die "no active $1 catalog entries"
   else
     cat "$TMP/catalog.json"
   fi

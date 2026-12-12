@@ -2032,10 +2032,26 @@ test_released_merge_passes_the_entrypoint_and_lands() {
   show=$(tasks_in "$home" show "$id" --full) || fail "the released merge task disappeared"
   assert_not_contains "$show" "hold_kind: captain" \
     "the approved merge remained captain-held after its release"
-  FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" "$ROOT/bin/fm-review-record.py" captain-word \
-    --pr "$pr" --head 1111111111111111111111111111111111111111 \
-    --words "$(cat "$home/merge-answer.txt")" >/dev/null \
-    || fail "could not record the captain's released merge words"
+  FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" python3 - "$ROOT/bin/fm-review-record.py" \
+    "$pr" 1111111111111111111111111111111111111111 "$(cat "$home/merge-answer.txt")" >/dev/null <<'PY' \
+    || fail "could not record the released merge words via interactive host TTY"
+import os, pty, subprocess, sys
+rec_bin, pr, head, words = sys.argv[1:5]
+master, slave = pty.openpty()
+try:
+    proc = subprocess.Popen(
+        [sys.executable, rec_bin, "captain-word", "--pr", pr, "--head", head, "--words", words, "--interactive-override"],
+        stdin=slave,
+    )
+    os.close(slave)
+    slave = -1
+    rc = proc.wait()
+finally:
+    if slave >= 0:
+        os.close(slave)
+    os.close(master)
+raise SystemExit(rc)
+PY
   run_pr_merge "$home" "$id" "$pr" > "$home/merge.out" 2> "$home/merge.err" \
     || fail "the released merge was refused: $(cat "$home/merge.err")"
   PATH="$home/fakebin:$PATH" FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$home" \

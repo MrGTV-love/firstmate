@@ -3,6 +3,9 @@
 #
 # Usage:
 #   fm-quota-choose.sh [--snapshot <path>] [--candidate <harness:model>]...
+#   fm-quota-choose.sh --normalize < snapshot
+# --normalize emits validated quota data for callers with their own route
+# binding, without selecting a candidate or consulting a second quota surface.
 #
 # Reads one already-captured quota-axi default TOON or JSON snapshot from the
 # provided file, or from stdin when --snapshot is omitted.
@@ -66,9 +69,11 @@ usage() {
 
 CANDIDATES=()
 SNAPSHOT_SOURCE=
+normalize=0
 
 while [ "$#" -gt 0 ]; do
   case "$1" in
+    --normalize) normalize=1; shift ;;
     --snapshot)
       [ -n "${2-}" ] || die "--snapshot needs a path"
       SNAPSHOT_SOURCE=$2
@@ -91,12 +96,16 @@ while [ "$#" -gt 0 ]; do
   CANDIDATES+=("$1"); shift
 done
 
-[ "${#CANDIDATES[@]}" -gt 0 ] || die "no candidates supplied"
+if [ "$normalize" = 1 ]; then
+  [ -z "${CANDIDATES[*]-}" ] || die "--normalize takes no candidates"
+else
+  [ -n "${CANDIDATES[*]-}" ] || die "no candidates supplied"
+fi
 
 # A candidate is <harness>:<model>. A bare harness with no colon means the
 # default model. Reject empty harnesses and characters that cannot form a safe
 # token. A colon-separated model is legal (e.g. model:codex_bengalfox).
-for c in "${CANDIDATES[@]}"; do
+for c in ${CANDIDATES[@]+"${CANDIDATES[@]}"}; do
   case "$c" in
     ''|:*|*[!A-Za-z0-9._/:-]*) die "invalid candidate: $c" ;;
   esac
@@ -188,6 +197,8 @@ else
           {scope: .scope, status: "unknown", runway: {status: "exhausted_now"}}
         else error("invalid exhausted headroom attention")
         end
+      elif .kind == "headroom_unknown" then
+        {scope: .scope, status: "unknown", runway: {status: "unknown"}}
       else empty
       end;
     def unknown_providers($entries):
@@ -293,6 +304,7 @@ else
                     scope: .[1 + $k],
                     status: "known",
                     effectivePercentRemaining: (.[2 + $k] | tonumber),
+                    selection: {spendPriority: (.[3 + $k] | if . == "unknown" then null else tonumber end)},
                     runway: {status: .[4 + $k]}
                   }
                 })) +
@@ -316,6 +328,10 @@ else
 fi
 
 printf '%s\n' "$QUOTA_JSON" | fm_quota_json_valid || die "invalid quota-axi provider data"
+if [ "$normalize" = 1 ]; then
+  printf '%s\n' "$QUOTA_JSON"
+  exit 0
+fi
 # OMP's pool is a different quota surface from quota-axi's single Codex account.
 # Inspect it once per chooser invocation and never invent an economic rank.
 # shellcheck source=bin/fm-dispatch-capacity-lib.sh

@@ -21,8 +21,10 @@ set -u
 . "$ROOT/bin/fm-tools-lib.sh"
 
 CI_WORKFLOW="$ROOT/.github/workflows/ci.yml"
+PR_GATE_WORKFLOW="${FM_PR_GATE_WORKFLOW:-$ROOT/.github/workflows/pr-gate.yml}"
 
 assert_present "$CI_WORKFLOW" ".github/workflows/ci.yml is missing"
+assert_present "$PR_GATE_WORKFLOW" ".github/workflows/pr-gate.yml is missing"
 command -v ruby >/dev/null 2>&1 \
   || fail "ruby is required to parse .github/workflows/ci.yml as YAML"
 
@@ -473,10 +475,15 @@ RUBY
 test_pr_scope_job_predicates_and_ci_gate() {
   ruby -ryaml -rjson -ropen3 - "$CI_WORKFLOW" <<'RUBY' || fail "split PR/main CI predicates and CI gate"
 doc = YAML.load_file(ARGV[0])
+raise "ci.yml must be a YAML mapping" unless doc.is_a?(Hash)
 jobs = doc.fetch("jobs")
-pr_trigger = doc.fetch(true).fetch("pull_request")
-pr_types = pr_trigger.fetch("types", %w[opened synchronize reopened])
-raise "pull_request must not run on label edits, got types #{pr_types.inspect}" if pr_types.include?("labeled")
+triggers = doc.key?("on") ? doc["on"] : doc[true]
+if triggers == "pull_request" || (triggers.is_a?(Array) && triggers.include?("pull_request")) || (triggers.is_a?(Hash) && triggers.key?("pull_request"))
+  raise "ci.yml must retire pull_request trigger after Stage-2 PR Gate cutover"
+end
+unless triggers.is_a?(Hash) && triggers["push"].is_a?(Hash) && Array(triggers["push"]["branches"]).include?("main") && triggers.key?("workflow_dispatch")
+  raise "ci.yml must retain push: main and workflow_dispatch for rolling main (F9)"
+end
 # pr-plan publishes run_full, run_macos, full_matrix (for full runs), and one
 # plan per shard lane job (for narrow PRs).
 lane_keys = {
@@ -1108,6 +1115,142 @@ RUBY
   pass "lint-pr routes same-repo PRs to literal fm-linux while full-matrix lanes honor FM_LINUX_FULL_RUNNER and fork PRs, gates, and cpu-pass stay on ubuntu-latest"
 }
 
+verify_pr_gate_workflow_contracts() {
+  local tmp repo remote head_sha base_sha mid_sha
+  tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-pr-gate-wf.XXXXXX") || fail "mktemp failed"
+  # shellcheck disable=SC2064
+  trap "rm -rf '$tmp'" RETURN
+  repo="$tmp/repo"
+  remote="$tmp/origin.git"
+  git init -q --bare "$remote"
+  mkdir -p "$repo/ci"
+  git -C "$repo" init -q -b main
+  git -C "$repo" config user.name wf
+  git -C "$repo" config user.email wf@example.invalid
+  printf '1\n' > "$repo/f.txt"
+  git -C "$repo" add f.txt && git -C "$repo" commit -q -m b0
+  base_sha=$(git -C "$repo" rev-parse HEAD)
+  printf '2\n' > "$repo/f.txt"
+  git -C "$repo" commit -q -am c1
+  mid_sha=$(git -C "$repo" rev-parse HEAD)
+  printf '3\n' > "$repo/f.txt"
+  git -C "$repo" commit -q -am c2
+  head_sha=$(git -C "$repo" rev-parse HEAD)
+  git -C "$repo" remote add origin "$remote"
+  git -C "$repo" push -q origin main
+  git -C "$remote" symbolic-ref HEAD refs/heads/main
+  git clone -q --depth=2 --branch main "file://$remote" "$tmp/shallow"
+  git -C "$tmp/shallow" checkout -q --detach "$head_sha"
+  mkdir -p "$tmp/shallow/ci"
+  printf 'import sys; sys.exit(0)\n' > "$tmp/shallow/ci/pr-gate.py"
+
+  ruby -ryaml -ropen3 -rjson - "$PR_GATE_WORKFLOW" "$tmp/shallow" "$base_sha" "$mid_sha" "$head_sha" <<'RUBY' || fail "pr-gate.yml merge_group contract failed"
+doc = YAML.safe_load(File.read(ARGV[0]), aliases: true)
+shallow, base_sha, mid_sha, head_sha = ARGV[1..4]
+raise "missing name PR Gate" unless doc["name"] == "PR Gate"
+on_blk = doc.fetch("on", doc[true])
+pr = on_blk.fetch("pull_request")
+raise "pull_request must target branches [main]" unless pr.is_a?(Hash) && Array(pr["branches"]).include?("main")
+raise "pull_request must not enable labeled" if Array(pr["types"]).include?("labeled")
+mg = on_blk["merge_group"]
+raise "missing merge_group: types: [checks_requested]" unless mg.is_a?(Hash) && Array(mg["types"]).include?("checks_requested")
+raise "missing workflow_dispatch" unless on_blk.key?("workflow_dispatch")
+
+eval_expr = lambda do |raw, ctx|
+  raw.to_s.gsub(/\$\{\{(.+?)\}\}/) do
+    src, tokens, i = Regexp.last_match(1), [], 0
+    while i < src.length
+      case src[i]
+      when /\s/ then i += 1
+      when "(", ")" then tokens << src[i]; i += 1
+      when "'" then j = src.index("'", i + 1) or raise("unterminated"); tokens << [:str, src[(i + 1)...j]]; i = j + 1
+      else
+        if %w[&& || == !=].include?(src[i, 2]) then tokens << src[i, 2]; i += 2
+        elsif (m = src[i..].match(/\A[A-Za-z_][A-Za-z0-9_.]*/)) then tokens << [:id, m[0]]; i += m[0].length
+        else raise "bad token: #{src[i..]}"
+        end
+      end
+    end
+    pos = 0; truthy = ->(v) { !(v.nil? || v == false || v == "" || v == 0) }; parse_or = nil
+    parse_prim = lambda do
+      t = tokens[pos]; pos += 1
+      if t == "(" then v = parse_or.call; raise "expected )" unless tokens[pos] == ")"; pos += 1; v
+      elsif t.is_a?(Array) && t[0] == :str then t[1]
+      elsif t.is_a?(Array) && t[0] == :id then ctx.fetch(t[1], "")
+      else raise "unexpected #{t.inspect}"
+      end
+    end
+    parse_eq = lambda { l = parse_prim.call; while %w[== !=].include?(tokens[pos]); op = tokens[pos]; pos += 1; r = parse_prim.call; l = (op == "==" ? l.to_s == r.to_s : l.to_s != r.to_s); end; l }
+    parse_and = lambda { l = parse_eq.call; while tokens[pos] == "&&"; pos += 1; r = parse_eq.call; l = truthy.call(l) ? r : false; end; l }
+    parse_or = lambda { l = parse_and.call; while tokens[pos] == "||"; pos += 1; r = parse_and.call; l = truthy.call(l) ? l : r; end; l }
+    v = parse_or.call; v == false ? "" : v.to_s
+  end
+end
+
+conc = doc.fetch("concurrency")
+raise "cancel-in-progress must be true" unless conc["cancel-in-progress"] == true
+cg = conc.fetch("group")
+raise "mg populated concurrency mismatch" unless eval_expr.call(cg, {"github.event_name" => "merge_group", "github.event.merge_group.head_sha" => "h1", "github.run_id" => "7", "github.ref" => "refs/heads/main"}) == "pr-gate-merge_group-h1"
+raise "mg empty-head concurrency must use run_id not github.ref" unless eval_expr.call(cg, {"github.event_name" => "merge_group", "github.event.merge_group.head_sha" => "", "github.run_id" => "7", "github.ref" => "refs/heads/main"}) == "pr-gate-merge_group-7"
+raise "pr concurrency mismatch" unless eval_expr.call(cg, {"github.event_name" => "pull_request", "github.event.pull_request.number" => "55", "github.ref" => "refs/pull/55/merge"}) == "pr-gate-pull_request-55"
+
+jobs = doc.fetch("jobs")
+%w[contracts-linux contracts-macos].each { |j| raise "#{j} must launch at t=0" if jobs.fetch(j)["needs"] && !Array(jobs.fetch(j)["needs"]).empty? }
+gate_base = jobs.fetch("pr-gate").fetch("env", {}).fetch("EXPECTED_BASE")
+raise "pr-gate EXPECTED_BASE on merge_group must use merge_group.base_sha" unless eval_expr.call(gate_base, {"github.event_name" => "merge_group", "github.event.merge_group.base_sha" => "b1", "needs.plan.outputs.base_sha" => "p1"}) == "b1"
+raise "pr-gate EXPECTED_BASE empty merge_group must not fallback to plan" unless eval_expr.call(gate_base, {"github.event_name" => "merge_group", "github.event.merge_group.base_sha" => "", "needs.plan.outputs.base_sha" => "p1"}) == ""
+raise "pr-gate EXPECTED_BASE on pull_request must use plan" unless eval_expr.call(gate_base, {"github.event_name" => "pull_request", "github.event.merge_group.base_sha" => "", "needs.plan.outputs.base_sha" => "p1"}) == "p1"
+
+%w[plan contracts-linux contracts-macos changed-linux changed-macos pr-gate].each do |jid|
+  job = jobs.fetch(jid)
+  steps = job.fetch("steps")
+  hexpr = (job["env"] || {})["FM_CI_EXPECTED_HEAD"] || steps.find { |s| (s["env"] || {}).key?("FM_CI_EXPECTED_HEAD") }&.dig("env", "FM_CI_EXPECTED_HEAD")
+  raise "#{jid} missing FM_CI_EXPECTED_HEAD" unless hexpr
+  raise "#{jid} leaked github.sha on empty merge_group.head_sha" unless eval_expr.call(hexpr, {"github.event_name" => "merge_group", "github.event.merge_group.head_sha" => "", "github.sha" => "g1"}) == ""
+  raise "#{jid} wrong mg head" unless eval_expr.call(hexpr, {"github.event_name" => "merge_group", "github.event.merge_group.head_sha" => "m1", "github.sha" => "g1"}) == "m1"
+  raise "#{jid} wrong pr head" unless eval_expr.call(hexpr, {"github.event_name" => "pull_request", "github.event.pull_request.head.sha" => "p1", "github.sha" => "g1"}) == "p1"
+  raise "#{jid} wrong wd head" unless eval_expr.call(hexpr, {"github.event_name" => "workflow_dispatch", "github.event.pull_request.head.sha" => "", "github.sha" => "g1"}) == "g1"
+
+  sid_h = "mg_head_#{jid.tr('-', '_')}"
+  sid_b = "mg_base_#{jid.tr('-', '_')}"
+  sh = steps.find { |s| s["id"] == sid_h } or raise "#{jid} missing #{sid_h}"
+  sb = steps.find { |s| s["id"] == sid_b } or raise "#{jid} missing #{sid_b}"
+  gh_out = File.join(File.dirname(shallow), "gh_out_#{jid}")
+  run_sh = lambda do |script, env|
+    File.write(gh_out, "")
+    out, st = Open3.capture2e({"GITHUB_OUTPUT" => gh_out}.merge(env), "bash", "-c", script, chdir: shallow)
+    [st.success?, out, File.read(gh_out)]
+  end
+  ["", "  ", mid_sha].each do |bad_h|
+    ok, _, _ = run_sh.call(sh["run"], {"GITHUB_EVENT_NAME" => "merge_group", "FM_CI_EXPECTED_HEAD" => bad_h})
+    raise "#{sid_h} passed bad head #{bad_h.inspect}" if ok
+  end
+  ok_h, _, _ = run_sh.call(sh["run"], {"GITHUB_EVENT_NAME" => "merge_group", "FM_CI_EXPECTED_HEAD" => head_sha})
+  raise "#{sid_h} failed valid head" unless ok_h
+  ["", "  "].each do |bad_b|
+    ok, _, gh = run_sh.call(sb["run"], {"GITHUB_EVENT_NAME" => "merge_group", "MERGE_GROUP_BASE_SHA" => bad_b, "EXPECTED_BASE" => bad_b})
+    raise "#{sid_b} passed empty base #{bad_b.inspect}" if ok || gh.include?("base_sha=")
+  end
+  ok_b, out_b, gh_b = run_sh.call(sb["run"], {"GITHUB_EVENT_NAME" => "merge_group", "MERGE_GROUP_BASE_SHA" => base_sha, "EXPECTED_BASE" => base_sha})
+  raise "#{sid_b} failed valid ancestor/fetch (#{out_b})" unless ok_b && gh_b.include?("base_sha=#{base_sha}")
+  ok_pr, _, gh_pr = run_sh.call(sb["run"], {"GITHUB_EVENT_NAME" => "pull_request", "MERGE_GROUP_BASE_SHA" => "", "EXPECTED_BASE" => mid_sha})
+  raise "#{sid_b} broke pull_request fallback" unless ok_pr && (jid == "pr-gate" ? gh_pr.include?("base_sha=#{mid_sha}") : gh_pr.include?("base_sha=HEAD^1"))
+  if jid == "pr-gate"
+    agg = steps.find { |s| s["run"].to_s.include?("aggregate") } or raise "missing aggregate step"
+    ok_ag, _, _ = run_sh.call(agg["run"], {"GITHUB_EVENT_NAME" => "merge_group", "EXPECTED_BASE" => "", "EXPECTED_TREE" => "", "FM_CI_EXPECTED_HEAD" => head_sha, "RUNNER_TEMP" => File.dirname(shallow), "GITHUB_STEP_SUMMARY" => File.join(File.dirname(shallow), "summary.md"), "GITHUB_REPOSITORY" => "x/y", "GITHUB_RUN_ID" => "1", "GITHUB_RUN_ATTEMPT" => "1", "NEEDS_JSON" => "{}"})
+    raise "pr-gate aggregate step did not fail closed on empty EXPECTED_BASE" if ok_ag
+  else
+    raise "#{jid} must bind --base from steps.#{sid_b}.outputs.base_sha" unless steps.any? { |s| s["run"].to_s.include?("steps.#{sid_b}.outputs.base_sha") }
+  end
+end
+RUBY
+  pass "pr-gate.yml merge_group triggers, concurrency, head/base bindings, B_k fetch, and 6-job prechecks pass"
+}
+
+test_pr_gate_workflow_contracts() {
+  verify_pr_gate_workflow_contracts
+}
+
 fm_test_run_cases \
   test_ci_matrices_match_executable_partitions \
   test_pr_scope_job_predicates_and_ci_gate \
@@ -1127,4 +1270,5 @@ fm_test_run_cases \
   test_heavy_tier_keeps_a_step_tripwire_under_a_job_backstop \
   test_parallel_lanes_pass_the_modeled_job_count \
   test_linux_runner_variables_and_fork_fallback \
+  test_pr_gate_workflow_contracts \
   -- "$@"

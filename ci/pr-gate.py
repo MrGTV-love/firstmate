@@ -51,12 +51,47 @@ CLASS_PRECEDENCE = {
     "PRODUCT_DEFECT": 3,
 }
 
-MAX_LINUX_SHARDS = 6
-MAX_MACOS_SHARDS = 6
-LINUX_TARGET_WORKER_S = 720.0
+MAX_LINUX_SHARDS = 8
+MAX_MACOS_SHARDS = 8
+# Cap pull_request macOS shards at 4 (4 fixed + 8 Linux + 4 macOS = 16 <= 16 PR
+# jobs; small/medium PRs still pack 1-2 shards via MACOS_TARGET_WORKER_S=180.0).
+# Combined with the fixed contracts-macos job, one heavy PR can occupy all
+# 5 of 5 public macOS runner slots while contracts-macos runs (freeing 1 slot
+# once contracts-macos finishes), trading 5-of-5 peak single-PR occupancy against
+# deterministic 30m timeouts (~1984s -> ~992s est_s/shard on 44-45 units; wall
+# time stays bounded by the heaviest indivisible unit such as 600s
+# fm-captain-hold-cleanup until measured live on #729). merge_group keeps 8.
+PR_MAX_MACOS_SHARDS = 4
+LINUX_TARGET_WORKER_S = 420.0
 # weight-hints.tsv stores Linux durations; macOS Bash 3.2 runners execute ~2.3x slower.
 MACOS_TARGET_WORKER_S = 180.0
 MAX_SHELLCHECK_CALLERS = 8
+MERGE_GROUP_BUDGET_S = 1320.0
+DEFAULT_WORKFLOW_OVERHEAD_S = 265.0
+SLACK_EDGE_SCRIPT = "tests/fm-slack-watch-edge.test.sh"
+MIN_CHUNKED_WEIGHT_S = 45.0
+
+# Empirically measured X1..X49 durations (ms) on tests/fm-slack-watch-edge.test.sh.
+SLACK_EDGE_CASE_MS: Dict[str, int] = {
+    "X1": 49525, "X2": 9710, "X3": 3863, "X4": 72899, "X5": 18101,
+    "X6": 24015, "X7": 16442, "X8": 7883, "X9": 6291, "X10": 28833,
+    "X11": 8944, "X12": 9074, "X13": 35553, "X14": 17721, "X15": 10600,
+    "X16": 89, "X17": 27421, "X18": 25456, "X19": 41143, "X20": 30001,
+    "X21": 13425, "X22": 32980, "X23": 43303, "X24": 9520, "X25": 65454,
+    "X26": 45946, "X27": 8036, "X28": 26645, "X29": 17508, "X30": 13471,
+    "X31": 9970, "X32": 2461, "X33": 10158, "X34": 13359, "X35": 13906,
+    "X36": 20216, "X37": 25806, "X38": 18918, "X39": 18879, "X40": 19346,
+    "X41": 76016, "X42": 77584, "X43": 12036, "X44": 30671, "X45": 7605,
+    "X46": 26825, "X47": 29938, "X48": 37881, "X49": 30071,
+}
+
+
+class PolicyRefusalError(Exception):
+    """Fail-closed policy refusal mapping to EXIT_POLICY_REFUSAL (20)."""
+
+
+def is_merge_group_event() -> bool:
+    return os.environ.get("GITHUB_EVENT_NAME", "").strip() == "merge_group"
 
 # Subprocess / security-boundary companion suites that must run alongside critical
 # entrypoints (closes CC1/CC4 multi-hop escapes without widening to the full suite).
@@ -175,7 +210,39 @@ def run_git(repo: Path, args: Sequence[str]) -> Tuple[int, str, str]:
         return 127, "", str(exc)
 
 
+def validate_expected_head(head_commit: str) -> str:
+    raw_head = os.environ.get("FM_CI_EXPECTED_HEAD")
+    if is_merge_group_event():
+        if raw_head is None or not raw_head.strip() or raw_head != raw_head.strip():
+            raise PolicyRefusalError("merge_group requires non-empty FM_CI_EXPECTED_HEAD")
+        if raw_head != head_commit:
+            raise PolicyRefusalError(
+                f"merge_group FM_CI_EXPECTED_HEAD ({raw_head}) != HEAD ({head_commit})"
+            )
+        return raw_head
+    if raw_head is not None and raw_head.strip():
+        return raw_head.strip()
+    return ""
+
+
+def verify_base_ancestry(repo: Path, base_sha: str, head_commit: str = "HEAD") -> str:
+    mrc, mout, merr = run_git(repo, ["merge-base", base_sha, head_commit])
+    if mrc == 127:
+        raise RuntimeError(f"git merge-base execution failed: {merr.strip()}")
+    merge_base = mout.strip()
+    if mrc != 0 or not merge_base:
+        raise PolicyRefusalError(
+            f"base commit {base_sha} shares no common ancestor with {head_commit}: {merr.strip()}"
+        )
+    if merge_base != base_sha:
+        raise PolicyRefusalError(
+            f"divergent base commit {base_sha}: merge-base with {head_commit} is {merge_base}"
+        )
+    return merge_base
+
+
 def resolve_git_identity(repo: Path, base_ref: Optional[str]) -> Dict[str, str]:
+    merge_group = is_merge_group_event()
     rc, out, err = run_git(repo, ["rev-parse", "HEAD"])
     if rc != 0:
         raise RuntimeError(f"failed to resolve HEAD: {err.strip()}")
@@ -192,7 +259,7 @@ def resolve_git_identity(repo: Path, base_ref: Optional[str]) -> Dict[str, str]:
     parts = out.strip().split()
     parents = parts[1:] if len(parts) > 1 else []
 
-    env_head = os.environ.get("FM_CI_EXPECTED_HEAD", "").strip()
+    env_head = validate_expected_head(head_commit)
     if len(parents) >= 2:
         is_merge_commit = "true"
         default_base = parents[0]
@@ -200,23 +267,36 @@ def resolve_git_identity(repo: Path, base_ref: Optional[str]) -> Dict[str, str]:
     else:
         is_merge_commit = "false"
         default_base = head_commit
-        for candidate in ("origin/main", "main", "HEAD^1"):
-            crc, cout, _ = run_git(repo, ["rev-parse", "--verify", f"{candidate}^{{commit}}"])
-            if crc == 0 and cout.strip():
-                default_base = cout.strip()
-                break
+        if not merge_group:
+            for candidate in ("origin/main", "main", "HEAD^1"):
+                crc, cout, _ = run_git(repo, ["rev-parse", "--verify", f"{candidate}^{{commit}}"])
+                if crc == 0 and cout.strip():
+                    default_base = cout.strip()
+                    break
         pr_head_sha = env_head or head_commit
 
-    if base_ref:
+    if merge_group:
+        if base_ref is None or not base_ref.strip() or base_ref != base_ref.strip():
+            raise ValueError("merge_group requires an explicit non-empty --base commit")
         brc, bout, berr = run_git(repo, ["rev-parse", "--verify", f"{base_ref}^{{commit}}"])
+        if brc == 127:
+            raise RuntimeError(f"git rev-parse execution failed: {berr.strip()}")
         if brc != 0 or not bout.strip():
             raise ValueError(f"cannot resolve --base ref '{base_ref}': {berr.strip()}")
         base_sha = bout.strip()
+    elif base_ref is not None and base_ref.strip():
+        brc, bout, berr = run_git(repo, ["rev-parse", "--verify", f"{base_ref}^{{commit}}"])
+        if brc == 127:
+            raise RuntimeError(f"git rev-parse execution failed: {berr.strip()}")
+        if brc != 0 or not bout.strip():
+            raise ValueError(f"cannot resolve --base ref '{base_ref}': {berr.strip()}")
+        base_sha = bout.strip()
+    elif base_ref is not None:
+        raise ValueError("--base cannot be empty or whitespace")
     else:
         base_sha = default_base
 
-    mrc, mout, _ = run_git(repo, ["merge-base", base_sha, "HEAD"])
-    merge_base = mout.strip() if mrc == 0 and mout.strip() else base_sha
+    merge_base = verify_base_ancestry(repo, base_sha, head_commit)
 
     return {
         "head_commit": head_commit,
@@ -301,29 +381,43 @@ def compute_shellcheck_targets(repo: Path, changed_files: Sequence[str]) -> List
     return sorted(set(changed_shell) | set(selected_callers))
 
 
-def load_weight_hints(repo: Path) -> Dict[str, float]:
+def load_weight_hints(
+    repo: Path, prefer_max: bool = False, strict: bool = False
+) -> Dict[str, float]:
     hints_path = repo / "tests/manifests/weight-hints.tsv"
     by_script: Dict[str, Dict[str, float]] = {}
-    if not hints_path.is_file():
+    if not hints_path.exists() and not hints_path.is_symlink():
+        if strict:
+            raise PolicyRefusalError(f"missing weight hints {hints_path}")
         return {}
     try:
         lines = hints_path.read_text(encoding="utf-8", errors="replace").splitlines()
-    except OSError:
+    except OSError as exc:
+        if strict:
+            raise RuntimeError(f"cannot read weight hints {hints_path}: {exc}") from exc
         return {}
-    for line in lines:
+    for idx, line in enumerate(lines, 1):
         s = line.strip()
         if not s or s.startswith("#"):
             continue
         cols = s.split("\t")
-        if len(cols) < 3:
+        if len(cols) < 3 or not cols[2].strip().isdigit():
+            if strict:
+                raise PolicyRefusalError(
+                    f"malformed weight hint row at {hints_path}:{idx}: {line!r}"
+                )
             continue
         lane, script, dur_raw = cols[0].strip(), cols[1].strip(), cols[2].strip()
-        if not dur_raw.isdigit():
-            continue
         by_script.setdefault(script, {})[lane] = int(dur_raw) / 1000.0
+
+    if strict and not by_script:
+        raise PolicyRefusalError(f"empty or unusable weight hints in {hints_path}")
 
     resolved: Dict[str, float] = {}
     for script, lane_map in by_script.items():
+        if prefer_max and lane_map:
+            resolved[script] = max(lane_map.values())
+            continue
         val: Optional[float] = None
         for pref in WEIGHT_LANE_ORDER:
             if pref in lane_map:
@@ -455,8 +549,34 @@ def select_changed_tests(
     return sorted(selected)
 
 
+CASE_TAG_RE = re.compile(r"^\s*#\s*(X\d+)\s*:", re.MULTILINE)
+
+
+def _calibrated_func_weights(text: str, cases: Sequence[str], script_est_s: float) -> Optional[Dict[str, float]]:
+    if not SLACK_EDGE_CASE_MS or not cases:
+        return None
+    matches = list(TEST_FUNC_RE.finditer(text))
+    if not matches:
+        return None
+    raw_by_func: Dict[str, float] = {}
+    for idx, match in enumerate(matches):
+        fname = match.group(1)
+        if fname not in cases:
+            continue
+        start = match.end()
+        end = matches[idx + 1].start() if idx + 1 < len(matches) else len(text)
+        tags = CASE_TAG_RE.findall(text[start:end])
+        if tags:
+            raw_by_func[fname] = sum(SLACK_EDGE_CASE_MS.get(tag, 0) for tag in tags) / 1000.0
+    total_raw = sum(raw_by_func.values())
+    if total_raw <= 0.0 or len(raw_by_func) != len(cases):
+        return None
+    scale = script_est_s / total_raw
+    return {fn: max(1.0, round(val * scale, 2)) for fn, val in raw_by_func.items()}
+
+
 def build_changed_units(
-    repo: Path, test_scripts: Sequence[str], weights: Dict[str, float]
+    repo: Path, test_scripts: Sequence[str], weights: Dict[str, float], strict: bool = False
 ) -> List[Dict[str, Any]]:
     units: List[Dict[str, Any]] = []
     for script in test_scripts:
@@ -466,7 +586,7 @@ def build_changed_units(
         portable_windows = script not in MACOS_ONLY_TESTS
         full = repo / script
         chunked = False
-        if est_s > 45.0 and full.is_file():
+        if est_s > MIN_CHUNKED_WEIGHT_S and full.is_file():
             try:
                 text = full.read_text(encoding="utf-8", errors="replace")
             except OSError:
@@ -475,23 +595,44 @@ def build_changed_units(
                 cases = TEST_FUNC_RE.findall(text)
                 if len(cases) >= 4:
                     chunks = min(len(cases), max(2, min(8, math.ceil(est_s / 45.0))))
-                    buckets: List[List[str]] = [[] for _ in range(chunks)]
-                    for idx, case_name in enumerate(cases):
-                        buckets[idx % chunks].append(case_name)
-                    per_est = round(max(15.0, est_s / chunks), 2)
+                    func_weights = (
+                        _calibrated_func_weights(text, cases, est_s)
+                        if script == SLACK_EDGE_SCRIPT
+                        else None
+                    )
+                    if func_weights:
+                        buckets: List[List[str]] = [[] for _ in range(chunks)]
+                        bucket_loads = [0.0 for _ in range(chunks)]
+                        for case_name in sorted(cases, key=lambda c: (-func_weights[c], c)):
+                            bi = min(range(chunks), key=lambda i: (bucket_loads[i], i))
+                            buckets[bi].append(case_name)
+                            bucket_loads[bi] += func_weights[case_name]
+                        bucket_ests = [round(max(15.0, load), 2) for load in bucket_loads]
+                    else:
+                        buckets = [[] for _ in range(chunks)]
+                        for idx, case_name in enumerate(cases):
+                            buckets[idx % chunks].append(case_name)
+                        per_est = round(max(15.0, est_s / chunks), 2)
+                        bucket_ests = [per_est] * chunks
                     for idx, bucket in enumerate(buckets, start=1):
                         units.append(
                             {
                                 "id": f"changed:{script}#part{idx}of{chunks}",
                                 "script": script,
                                 "cases": bucket,
-                                "est_s": per_est,
+                                "est_s": bucket_ests[idx - 1],
                                 "portable_linux": portable_linux,
                                 "portable_macos": portable_macos,
                                 "portable_windows": portable_windows,
                             }
                         )
                     chunked = True
+        if strict and script == SLACK_EDGE_SCRIPT and not chunked:
+            if script not in weights or float(weights[script]) <= MIN_CHUNKED_WEIGHT_S:
+                raise PolicyRefusalError(
+                    f"missing or understated calibrated weight hint for required chunked suite {script}"
+                )
+            raise PolicyRefusalError(f"failed to chunk required calibrated suite {script}")
         if not chunked:
             units.append(
                 {
@@ -580,16 +721,115 @@ def compute_flags(changed_files: Sequence[str]) -> Dict[str, bool]:
     }
 
 
+def _shard_worker_wall(units: Sequence[Dict[str, Any]], jobs: int, unit_weights: Dict[str, float]) -> float:
+    if not units:
+        return 0.0
+    bins = [0.0] * min(max(1, jobs), len(units))
+    for unit in sorted(units, key=lambda u: (-unit_weights[u["id"]], u["id"])):
+        bi = min(range(len(bins)), key=lambda i: (bins[i], i))
+        bins[bi] += unit_weights[unit["id"]]
+    return max(bins) if bins else 0.0
+
+
+def _resolve_workflow_overhead_s(overhead_s: Optional[float] = None) -> float:
+    if overhead_s is not None:
+        return float(overhead_s)
+    raw = os.environ.get("FM_CI_WORKFLOW_OVERHEAD_S", "").strip()
+    if not raw:
+        return DEFAULT_WORKFLOW_OVERHEAD_S
+    try:
+        val = float(raw)
+    except ValueError as exc:
+        raise ValueError(f"invalid FM_CI_WORKFLOW_OVERHEAD_S={raw!r}") from exc
+    if not math.isfinite(val) or val < 0:
+        raise ValueError(f"invalid FM_CI_WORKFLOW_OVERHEAD_S={raw!r}")
+    return val
+
+
+def model_plan_critical_path(
+    plan: Dict[str, Any],
+    repo: Optional[Path] = None,
+    case_weights: Optional[Dict[str, float]] = None,
+    overhead_s: Optional[float] = None,
+) -> Dict[str, Any]:
+    oh = _resolve_workflow_overhead_s(overhead_s)
+    changed_units = plan.get("changed_units", [])
+    by_id: Dict[str, Dict[str, Any]] = {u["id"]: u for u in changed_units}
+    func_weights: Optional[Dict[str, float]] = None
+    slack_floor_s = round(sum(SLACK_EDGE_CASE_MS.values()) / 1000.0, 2) if SLACK_EDGE_CASE_MS else 1113.33
+    if repo is not None and (repo / SLACK_EDGE_SCRIPT).is_file() and SLACK_EDGE_CASE_MS:
+        edge_units = [u for u in changed_units if u.get("script") == SLACK_EDGE_SCRIPT and u.get("cases")]
+        if edge_units:
+            try:
+                txt = (repo / SLACK_EDGE_SCRIPT).read_text(encoding="utf-8", errors="replace")
+                all_txt_cases = TEST_FUNC_RE.findall(txt)
+                script_est = sum(float(u.get("est_s", 0.0)) for u in edge_units)
+                func_weights = _calibrated_func_weights(txt, all_txt_cases, max(script_est, slack_floor_s))
+            except OSError:
+                func_weights = None
+
+    unit_weights: Dict[str, float] = {}
+    for uid, u in by_id.items():
+        est = float(u.get("est_s", 15.0))
+        cases = u.get("cases", [])
+        if case_weights and cases and any(c in case_weights for c in cases):
+            est = sum(float(case_weights.get(c, 0.0)) for c in cases)
+        elif func_weights and u.get("script") == SLACK_EDGE_SCRIPT and cases:
+            if all(c in func_weights for c in cases):
+                est = max(est, sum(func_weights[c] for c in cases))
+        elif u.get("script") == SLACK_EDGE_SCRIPT and not cases:
+            est = max(est, slack_floor_s)
+        unit_weights[uid] = round(est, 2)
+
+    linux_wall_s = 0.0
+    for shard in plan.get("linux_shards", []):
+        s_units = [by_id[uid] for uid in shard.get("units", []) if uid in by_id]
+        linux_wall_s = max(linux_wall_s, _shard_worker_wall(s_units, 4, unit_weights))
+
+    macos_wall_s = 0.0
+    for shard in plan.get("macos_shards", []):
+        s_units = [by_id[uid] for uid in shard.get("units", []) if uid in by_id]
+        macos_wall_s = max(macos_wall_s, _shard_worker_wall(s_units, 3, unit_weights))
+
+    max_unit_s = max(unit_weights.values(), default=0.0)
+    modeled_crit_s = round(oh + max(linux_wall_s, macos_wall_s), 2)
+    return {
+        "overhead_s": round(oh, 2),
+        "linux_wall_s": round(linux_wall_s, 2),
+        "macos_wall_s": round(macos_wall_s, 2),
+        "max_unit_s": round(max_unit_s, 2),
+        "modeled_crit_s": modeled_crit_s,
+    }
+
+
+def check_merge_group_budget(
+    repo: Path,
+    plan: Dict[str, Any],
+    case_weights: Optional[Dict[str, float]] = None,
+    overhead_s: Optional[float] = None,
+) -> Dict[str, Any]:
+    metrics = model_plan_critical_path(plan, repo=repo, case_weights=case_weights, overhead_s=overhead_s)
+    if is_merge_group_event() and metrics["modeled_crit_s"] > MERGE_GROUP_BUDGET_S:
+        raise PolicyRefusalError(
+            f"merge_group modeled critical path {metrics['modeled_crit_s']:.2f}s exceeds "
+            f"{MERGE_GROUP_BUDGET_S:.0f}s turnaround budget "
+            f"(linux_wall={metrics['linux_wall_s']:.2f}s, macos_wall={metrics['macos_wall_s']:.2f}s, "
+            f"overhead={metrics['overhead_s']:.2f}s)"
+        )
+    return metrics
+
+
 def build_plan(
     repo: Path, base_ref: Optional[str], include_worktree: bool
 ) -> Dict[str, Any]:
+    merge_group = is_merge_group_event()
     git_id = resolve_git_identity(repo, base_ref)
     changed_files = list_changed_files(repo, git_id["merge_base"], include_worktree)
     flags = compute_flags(changed_files)
     shellcheck_targets = compute_shellcheck_targets(repo, changed_files)
-    weights = load_weight_hints(repo)
+    weights = load_weight_hints(repo, strict=merge_group)
     selected_tests = select_changed_tests(repo, changed_files, weights)
-    changed_units = build_changed_units(repo, selected_tests, weights)
+    changed_units = build_changed_units(repo, selected_tests, weights, strict=merge_group)
 
     linux_units = [u for u in changed_units if u.get("portable_linux", True)]
     linux_shards = lpt_pack_shards(
@@ -597,8 +837,9 @@ def build_plan(
     )
     if flags["has_shell_or_py"]:
         macos_units = [u for u in changed_units if u.get("portable_macos", True)]
+        macos_cap = MAX_MACOS_SHARDS if merge_group else PR_MAX_MACOS_SHARDS
         macos_shards = lpt_pack_shards(
-            macos_units, MAX_MACOS_SHARDS, MACOS_TARGET_WORKER_S
+            macos_units, macos_cap, MACOS_TARGET_WORKER_S
         )
     else:
         macos_shards = []
@@ -607,7 +848,7 @@ def build_plan(
     required_lanes.extend(f"changed-linux-{s['lane_id']}" for s in linux_shards)
     required_lanes.extend(f"changed-macos-{s['lane_id']}" for s in macos_shards)
 
-    return {
+    plan = {
         "schema": "fm-ci-plan.v1",
         "generated_at": utc_now_iso(),
         "git": git_id,
@@ -619,6 +860,8 @@ def build_plan(
         "macos_shards": macos_shards,
         "required_lanes": required_lanes,
     }
+    check_merge_group_budget(repo, plan)
+    return plan
 
 
 def make_check(
@@ -1278,12 +1521,20 @@ def run_changed_units(
     if not units:
         return []
     bash_bin = "/bin/bash" if os.path.isfile("/bin/bash") else (shutil.which("bash") or "bash")
+    default_weights = load_weight_hints(repo, prefer_max=False)
+    max_weights = load_weight_hints(repo, prefer_max=True)
 
     def _run_unit(unit: Dict[str, Any]) -> Dict[str, Any]:
         script = unit["script"]
         cases = unit.get("cases", [])
         est_s = float(unit.get("est_s", 15.0))
-        timeout_s = max(1080, min(1620, int(est_s * 2.5)))
+        max_script_s = float(max_weights.get(script, est_s))
+        if cases:
+            base_script_s = max(float(default_weights.get(script, est_s)), 1.0)
+            timeout_est_s = max(est_s, max_script_s * (est_s / base_script_s))
+        else:
+            timeout_est_s = max(est_s, max_script_s)
+        timeout_s = max(1080, min(1620, int(timeout_est_s * 2.5)))
         script_path = repo / script
         if not script_path.is_file():
             return make_check(
@@ -1399,6 +1650,19 @@ def _write_text(path: Path, text: str, append: bool = False) -> None:
         fh.write(text)
 
 
+def verify_plan_identity(plan: Dict[str, Any], live_git: Dict[str, str]) -> None:
+    plan_git = plan.get("git")
+    if not isinstance(plan_git, dict):
+        raise PolicyRefusalError("plan artifact missing git identity object")
+    for field in ("base_sha", "merge_base", "pr_head_sha", "head_commit", "tested_tree"):
+        pval = plan_git.get(field)
+        lval = live_git.get(field)
+        if not isinstance(pval, str) or not pval or pval != lval:
+            raise PolicyRefusalError(
+                f"plan git.{field} ({pval!r}) does not match live git.{field} ({lval!r})"
+            )
+
+
 def cmd_plan(args: argparse.Namespace) -> int:
     repo = Path(args.repo).resolve()
     try:
@@ -1406,6 +1670,9 @@ def cmd_plan(args: argparse.Namespace) -> int:
     except ValueError as exc:
         print(f"usage error: {exc}", file=sys.stderr)
         return EXIT_USAGE
+    except PolicyRefusalError as exc:
+        print(f"policy refusal: {exc}", file=sys.stderr)
+        return EXIT_POLICY_REFUSAL
     except RuntimeError as exc:
         print(f"ci outage: {exc}", file=sys.stderr)
         return EXIT_CI_OUTAGE
@@ -1460,12 +1727,23 @@ def cmd_run(args: argparse.Namespace) -> int:
         except (OSError, json.JSONDecodeError) as exc:
             print(f"ci outage: cannot read --plan {args.plan}: {exc}", file=sys.stderr)
             return EXIT_CI_OUTAGE
-        base_for_live = args.base or plan.get("git", {}).get("base_sha")
+        if not isinstance(plan, dict) or plan.get("schema") != "fm-ci-plan.v1":
+            print("ci outage: invalid plan schema (expected fm-ci-plan.v1)", file=sys.stderr)
+            return EXIT_CI_OUTAGE
+        base_for_live = (
+            args.base
+            if is_merge_group_event()
+            else (args.base if args.base is not None else plan.get("git", {}).get("base_sha"))
+        )
         try:
             live_git = resolve_git_identity(repo, base_for_live)
+            verify_plan_identity(plan, live_git)
         except ValueError as exc:
             print(f"usage error: {exc}", file=sys.stderr)
             return EXIT_USAGE
+        except PolicyRefusalError as exc:
+            print(f"policy refusal: {exc}", file=sys.stderr)
+            return EXIT_POLICY_REFUSAL
         except RuntimeError as exc:
             print(f"ci outage: {exc}", file=sys.stderr)
             return EXIT_CI_OUTAGE
@@ -1476,6 +1754,9 @@ def cmd_run(args: argparse.Namespace) -> int:
         except ValueError as exc:
             print(f"usage error: {exc}", file=sys.stderr)
             return EXIT_USAGE
+        except PolicyRefusalError as exc:
+            print(f"policy refusal: {exc}", file=sys.stderr)
+            return EXIT_POLICY_REFUSAL
         except RuntimeError as exc:
             print(f"ci outage: {exc}", file=sys.stderr)
             return EXIT_CI_OUTAGE
@@ -1638,11 +1919,109 @@ def _verify_producer_provenance(
     return None
 
 
+def check_lane_base_sha(
+    req_lane: str, vgit: Dict[str, Any], expected_base: str
+) -> Optional[Dict[str, Any]]:
+    if expected_base and vgit.get("base_sha") != expected_base:
+        return make_check(
+            f"gate:base-drift-{req_lane}",
+            "CC4",
+            "POLICY_REFUSAL",
+            0,
+            "aggregate",
+            f"lane '{req_lane}' base_sha {vgit.get('base_sha')} != expected {expected_base}",
+        )
+    return None
+
+
+def check_lane_merge_base(
+    req_lane: str, vgit: Dict[str, Any], expected_merge_base: str
+) -> Optional[Dict[str, Any]]:
+    if expected_merge_base and vgit.get("merge_base") != expected_merge_base:
+        return make_check(
+            f"gate:merge-base-drift-{req_lane}",
+            "CC4",
+            "POLICY_REFUSAL",
+            0,
+            "aggregate",
+            f"lane '{req_lane}' merge_base {vgit.get('merge_base')} != expected {expected_merge_base}",
+        )
+    return None
+
+
+def check_lane_pr_head(
+    req_lane: str, vgit: Dict[str, Any], expected_head: str
+) -> Optional[Dict[str, Any]]:
+    if expected_head and vgit.get("pr_head_sha") != expected_head:
+        return make_check(
+            f"gate:stale-head-{req_lane}",
+            "CC4",
+            "POLICY_REFUSAL",
+            0,
+            "aggregate",
+            f"lane '{req_lane}' pr_head_sha {vgit.get('pr_head_sha')} != expected {expected_head}",
+        )
+    return None
+
+
+def check_lane_head_commit(
+    req_lane: str, vgit: Dict[str, Any], expected_head_commit: str
+) -> Optional[Dict[str, Any]]:
+    if expected_head_commit and vgit.get("head_commit") != expected_head_commit:
+        return make_check(
+            f"gate:head-commit-drift-{req_lane}",
+            "CC4",
+            "POLICY_REFUSAL",
+            0,
+            "aggregate",
+            f"lane '{req_lane}' head_commit {vgit.get('head_commit')} != expected {expected_head_commit}",
+        )
+    return None
+
+
+def check_lane_tested_tree(
+    req_lane: str, vgit: Dict[str, Any], expected_tree: str
+) -> Optional[Dict[str, Any]]:
+    if expected_tree and vgit.get("tested_tree") != expected_tree:
+        return make_check(
+            f"gate:tree-drift-{req_lane}",
+            "CC4",
+            "CI_OUTAGE",
+            0,
+            "aggregate",
+            f"lane '{req_lane}' tested_tree {vgit.get('tested_tree')} != expected {expected_tree}",
+        )
+    return None
+
+
+def verify_lane_identity(
+    req_lane: str,
+    vgit: Dict[str, Any],
+    expected_base: str,
+    expected_merge_base: str,
+    expected_head: str,
+    expected_head_commit: str,
+    expected_tree: str,
+) -> List[Dict[str, Any]]:
+    findings: List[Dict[str, Any]] = []
+    for chk in (
+        check_lane_base_sha(req_lane, vgit, expected_base),
+        check_lane_merge_base(req_lane, vgit, expected_merge_base),
+        check_lane_pr_head(req_lane, vgit, expected_head),
+        check_lane_head_commit(req_lane, vgit, expected_head_commit),
+        check_lane_tested_tree(req_lane, vgit, expected_tree),
+    ):
+        if chk is not None:
+            findings.append(chk)
+    return findings
+
+
 def cmd_aggregate(args: argparse.Namespace) -> int:
     t0 = time.monotonic()
     checks: List[Dict[str, Any]] = []
     plan: Optional[Dict[str, Any]] = None
     required_lanes = list(ALWAYS_REQUIRED_LANES)
+    merge_group = is_merge_group_event()
     git_id: Dict[str, str] = {
         "head_commit": "",
         "pr_head_sha": args.expected_head or "",
@@ -1651,6 +2030,55 @@ def cmd_aggregate(args: argparse.Namespace) -> int:
         "merge_base": "",
         "is_merge_commit": "false",
     }
+
+    if merge_group:
+        raw_base = args.expected_base
+        if (
+            raw_base is None
+            or not raw_base.strip()
+            or raw_base != raw_base.strip()
+            or not HEX40_RE.match(raw_base)
+        ):
+            checks.append(
+                make_check(
+                    "gate:expected-base-invalid",
+                    "CC4",
+                    "POLICY_REFUSAL",
+                    0,
+                    "aggregate",
+                    f"merge_group aggregate requires exact 40-hex --expected-base, got {raw_base!r}",
+                )
+            )
+        raw_head = args.expected_head
+        if (
+            raw_head is None
+            or not raw_head.strip()
+            or raw_head != raw_head.strip()
+            or not HEX40_RE.match(raw_head)
+        ):
+            checks.append(
+                make_check(
+                    "gate:expected-head-invalid",
+                    "CC4",
+                    "POLICY_REFUSAL",
+                    0,
+                    "aggregate",
+                    f"merge_group aggregate requires exact 40-hex --expected-head, got {raw_head!r}",
+                )
+            )
+        if "FM_CI_EXPECTED_HEAD" in os.environ:
+            env_h = os.environ.get("FM_CI_EXPECTED_HEAD", "")
+            if not env_h.strip() or env_h != env_h.strip() or (raw_head and env_h != raw_head):
+                checks.append(
+                    make_check(
+                        "gate:expected-head-env-mismatch",
+                        "CC4",
+                        "POLICY_REFUSAL",
+                        0,
+                        "aggregate",
+                        f"merge_group FM_CI_EXPECTED_HEAD ({env_h!r}) != --expected-head ({raw_head!r})",
+                    )
+                )
 
     plan_path = Path(args.plan)
     if not plan_path.is_file():
@@ -1746,11 +2174,23 @@ def cmd_aggregate(args: argparse.Namespace) -> int:
             required_lanes = merged_lanes
 
     expected_head = args.expected_head or git_id.get("pr_head_sha", "")
+    expected_head_commit = (
+        expected_head
+        if merge_group
+        else (
+            (git_id.get("head_commit", "") or expected_head)
+            if (args.expected_head or git_id.get("head_commit") == git_id.get("pr_head_sha"))
+            else ""
+        )
+    )
     expected_tree = args.expected_tree or git_id.get("tested_tree", "")
-    expected_base = args.expected_base or ""
+    expected_base = args.expected_base or git_id.get("base_sha", "")
+    expected_merge_base = git_id.get("merge_base", "") or expected_base
 
     if plan is not None:
         plan_git = plan.get("git", {})
+        if not isinstance(plan_git, dict):
+            plan_git = {}
         if expected_head and plan_git.get("pr_head_sha") != expected_head:
             checks.append(
                 make_check(
@@ -1760,6 +2200,17 @@ def cmd_aggregate(args: argparse.Namespace) -> int:
                     0,
                     "aggregate",
                     f"plan pr_head_sha {plan_git.get('pr_head_sha')} != expected {expected_head}",
+                )
+            )
+        if merge_group and expected_head and plan_git.get("head_commit") != expected_head:
+            checks.append(
+                make_check(
+                    "gate:plan-head-commit-binding",
+                    "CC4",
+                    "POLICY_REFUSAL",
+                    0,
+                    "aggregate",
+                    f"plan head_commit {plan_git.get('head_commit')} != expected {expected_head}",
                 )
             )
         if expected_tree and plan_git.get("tested_tree") != expected_tree:
@@ -1778,10 +2229,21 @@ def cmd_aggregate(args: argparse.Namespace) -> int:
                 make_check(
                     "gate:plan-base-drift",
                     "CC4",
-                    "CI_OUTAGE",
+                    "POLICY_REFUSAL",
                     0,
                     "aggregate",
                     f"plan base_sha {plan_git.get('base_sha')} != expected {expected_base}",
+                )
+            )
+        if expected_base and plan_git.get("merge_base") != expected_base:
+            checks.append(
+                make_check(
+                    "gate:plan-merge-base-drift",
+                    "CC4",
+                    "POLICY_REFUSAL",
+                    0,
+                    "aggregate",
+                    f"plan merge_base {plan_git.get('merge_base')} != expected {expected_base}",
                 )
             )
 
@@ -1931,28 +2393,17 @@ def cmd_aggregate(args: argparse.Namespace) -> int:
             )
 
         vgit = vobj.get("git", {}) if isinstance(vobj.get("git"), dict) else {}
-        if expected_head and vgit.get("pr_head_sha") != expected_head:
-            checks.append(
-                make_check(
-                    f"gate:stale-head-{req_lane}",
-                    "CC4",
-                    "POLICY_REFUSAL",
-                    0,
-                    "aggregate",
-                    f"lane '{req_lane}' pr_head_sha {vgit.get('pr_head_sha')} != expected {expected_head}",
-                )
+        checks.extend(
+            verify_lane_identity(
+                req_lane,
+                vgit,
+                expected_base,
+                expected_merge_base,
+                expected_head,
+                expected_head_commit,
+                expected_tree,
             )
-        if expected_tree and vgit.get("tested_tree") != expected_tree:
-            checks.append(
-                make_check(
-                    f"gate:tree-drift-{req_lane}",
-                    "CC4",
-                    "CI_OUTAGE",
-                    0,
-                    "aggregate",
-                    f"lane '{req_lane}' tested_tree {vgit.get('tested_tree')} != expected {expected_tree}",
-                )
-            )
+        )
 
         child_checks = vobj.get("checks", [])
         has_non_pass_child = False
@@ -2333,6 +2784,341 @@ def cmd_build_provenance_manifest(args: argparse.Namespace) -> int:
     else:
         sys.stdout.write(encoded)
     return EXIT_PASS
+
+
+def verify_plan_completeness(
+    plan: Dict[str, Any],
+    expected_tests: Sequence[str],
+    repo: Optional[Path] = None,
+) -> Tuple[bool, str]:
+    """Verify delivered plan.json schedules every expected test suite and complete chunk coverage."""
+    units = plan.get("changed_units", [])
+    by_script: Dict[str, List[Dict[str, Any]]] = {}
+    for unit in units:
+        by_script.setdefault(str(unit.get("script", "")), []).append(unit)
+    for req in expected_tests:
+        if req not in by_script:
+            return False, f"MISSING_REQUIRED_TEST_SUITE: {req}"
+    if repo is not None:
+        for script, s_units in by_script.items():
+            has_cases = any(u.get("cases") for u in s_units)
+            if has_cases or script == SLACK_EDGE_SCRIPT:
+                script_path = repo / script
+                if script_path.is_file():
+                    expected_cases = TEST_FUNC_RE.findall(
+                        script_path.read_text(encoding="utf-8", errors="replace")
+                    )
+                    if expected_cases:
+                        seen_cases: List[str] = []
+                        dup_cases: List[str] = []
+                        for su in s_units:
+                            for cname in su.get("cases", []):
+                                if cname in seen_cases:
+                                    dup_cases.append(cname)
+                                else:
+                                    seen_cases.append(cname)
+                        if dup_cases:
+                            return False, f"DUPLICATE_CHUNK_CASES({script}): {dup_cases}"
+                        missing_cases = [c for c in expected_cases if c not in seen_cases]
+                        if missing_cases:
+                            return False, f"MISSING_CHUNK_CASES({script}): {missing_cases}"
+    required_lanes = set(plan.get("required_lanes", []))
+    assigned_lin = {uid for s in plan.get("linux_shards", []) for uid in s.get("units", [])}
+    assigned_mac = {uid for s in plan.get("macos_shards", []) for uid in s.get("units", [])}
+    for s in plan.get("linux_shards", []):
+        if f"changed-linux-{s.get('lane_id')}" not in required_lanes:
+            return False, f"MISSING_REQUIRED_LANE: changed-linux-{s.get('lane_id')}"
+    for s in plan.get("macos_shards", []):
+        if f"changed-macos-{s.get('lane_id')}" not in required_lanes:
+            return False, f"MISSING_REQUIRED_LANE: changed-macos-{s.get('lane_id')}"
+    for unit in units:
+        uid = str(unit.get("id", ""))
+        if unit.get("portable_linux", True) and uid not in assigned_lin:
+            return False, f"UNASSIGNED_LINUX_UNIT: {uid}"
+        if plan.get("flags", {}).get("has_shell_or_py") and unit.get("portable_macos", True):
+            if uid not in assigned_mac:
+                return False, f"UNASSIGNED_MACOS_UNIT: {uid}"
+    return True, "ok"
+
+
+M6_QUEUE_BRANCH_RE = re.compile(r"^gh-readonly-queue/main/pr-([0-9]+)-")
+M6_SUBJECT_PR_RE = re.compile(r"(?:\(#([0-9]+)\)|Merge pull request #([0-9]+))")
+
+
+def _extract_commit_pr_refs(commit: Dict[str, Any]) -> List[int]:
+    if isinstance(commit.get("attributed_prs"), list):
+        return [int(x) for x in commit["attributed_prs"] if _is_strict_int(x)]
+    found: List[int] = []
+    for key in ("pr", "pull_request"):
+        val = commit.get(key)
+        if _is_strict_int(val) and int(val) not in found:
+            found.append(int(val))
+    text = f"{commit.get('subject', '')}\n{commit.get('body', '')}"
+    for m in M6_SUBJECT_PR_RE.finditer(text):
+        num = int(m.group(1) or m.group(2))
+        if num not in found:
+            found.append(num)
+    return found
+
+
+def _resolve_run_formation_base(
+    run: Dict[str, Any], main_first_parents: Sequence[Dict[str, Any]]
+) -> Tuple[str, Optional[str], Optional[str], str]:
+    """Compute formation-time base oracle B_indep(R) and apply 1-second tie rule."""
+    t_commit = _parse_iso_ts(run.get("commit_committer_at"))
+    t_suite = _parse_iso_ts(run.get("suite_created_at"))
+    t_run = _parse_iso_ts(run.get("created_at"))
+    stamps = [t for t in (t_commit, t_suite, t_run) if t is not None]
+    if not stamps:
+        return "Unverified", None, None, "missing formation timestamps"
+    t_form = min(stamps)
+    ancestors = set(run.get("first_parent_ancestors") or [m["sha"] for m in main_first_parents])
+    strict_cands = [
+        m
+        for m in main_first_parents
+        if m.get("sha") in ancestors
+        and (
+            m.get("pre_cutover")
+            or (_parse_iso_ts(m.get("merged_at")) is not None and _parse_iso_ts(m.get("merged_at")) < t_form)
+        )
+    ]
+    tie_cands = [
+        m
+        for m in main_first_parents
+        if m.get("sha") in ancestors
+        and not m.get("pre_cutover")
+        and _parse_iso_ts(m.get("merged_at")) == t_form
+    ]
+    b_strict = strict_cands[-1]["sha"] if strict_cands else None
+    plan_base = run.get("plan_base_sha")
+    if tie_cands:
+        b_tie = tie_cands[-1]
+        if b_tie.get("subsecond_proven"):
+            resolved_tie = b_tie["sha"] if b_tie.get("merged_before_form") else b_strict
+            if plan_base != resolved_tie:
+                return "Failed", resolved_tie, b_tie["sha"], f"plan base {plan_base} != proven tie base {resolved_tie}"
+            return "Passed", resolved_tie, b_tie["sha"], "ok"
+        valid_ties = {x for x in (b_strict, b_tie["sha"]) if x}
+        if plan_base not in valid_ties:
+            return "Failed", b_strict, b_tie["sha"], f"plan base {plan_base} outside 1s tie set {sorted(valid_ties)}"
+        return "Unverified", b_strict, b_tie["sha"], "indeterminate 1s merge/formation tie"
+    if not b_strict:
+        return "Unverified", None, None, "no strict pre-formation ancestor found"
+    if plan_base != b_strict:
+        return "Failed", b_strict, None, f"narrowed plan base {plan_base} != B_indep {b_strict}"
+    return "Passed", b_strict, None, "ok"
+
+
+def _run_matches_episode(
+    pr_num: int,
+    episode: Dict[str, Any],
+    run: Dict[str, Any],
+    b_indep: str,
+) -> bool:
+    t_enq = _parse_iso_ts(episode.get("enqueued_at"))
+    t_term = _parse_iso_ts(episode.get("terminal_at"))
+    t_run = _parse_iso_ts(run.get("created_at"))
+    if t_enq is None or t_term is None or t_run is None:
+        return False
+    if not (t_enq <= t_run < t_term):
+        return False
+    branch_m = M6_QUEUE_BRANCH_RE.match(str(run.get("head_branch", "")))
+    branch_pr = int(branch_m.group(1)) if branch_m else None
+    run_prs = {int(x) for x in run.get("pull_requests", []) if _is_strict_int(x)}
+    if branch_pr is not None:
+        run_prs.add(branch_pr)
+    ep_sha = episode.get("ep_head_sha")
+    ep_patch = episode.get("patch_id")
+    ep_tree = episode.get("tree_sha")
+    ep_merged = episode.get("merged_commit_sha")
+
+    commits = run.get("commits", [])
+    delta = run.get("delta_commits")
+    if delta is None or isinstance(delta, (str, bytes)):
+        return False
+    try:
+        delta_set = set(delta)
+    except TypeError:
+        return False
+    for commit in commits:
+        c_sha = commit.get("sha")
+        if not c_sha or c_sha not in delta_set:
+            continue
+        if c_sha == b_indep:
+            continue
+        state_ok = (
+            (ep_sha and c_sha == ep_sha)
+            or (ep_patch and commit.get("patch_id") == ep_patch)
+            or (ep_tree and commit.get("tree_sha") == ep_tree)
+        )
+        if not state_ok:
+            continue
+        c_prs = _extract_commit_pr_refs(commit)
+        other_prs = [p for p in c_prs if p != pr_num]
+        if ep_merged and c_sha == ep_merged:
+            return True
+        if pr_num in c_prs and not other_prs:
+            return True
+        if pr_num in run_prs and not other_prs and not c_prs:
+            return True
+    return False
+
+
+def _evaluate_run_skip_and_clock(
+    run: Dict[str, Any],
+    expected_tests_fn: Any,
+) -> Tuple[str, str]:
+    if run.get("diff_truncated"):
+        return "Unverified", "truncated compare diff without untruncated git diff"
+    changed_files = list(run.get("changed_files", []))
+    expected_tests = list(expected_tests_fn(changed_files)) if changed_files else []
+    flags = compute_flags(changed_files)
+    lanes = run.get("lanes", {})
+    plan_units = list(run.get("plan_changed_units", []))
+    plan_linux_shards = list(run.get("plan_linux_shards", []))
+    plan_macos_shards = list(run.get("plan_macos_shards", []))
+    plan_scripts = {u.get("script") if isinstance(u, dict) else str(u) for u in plan_units}
+    for lane_name, active, shard_list in (
+        ("changed-linux", bool(expected_tests), plan_linux_shards),
+        ("changed-macos", bool(expected_tests and flags["has_shell_or_py"]), plan_macos_shards),
+    ):
+        lane_state = lanes.get(lane_name, "missing")
+        if lane_state == "skipped":
+            if plan_scripts or shard_list or expected_tests:
+                return "Failed", f"{lane_name} skipped despite non-empty plan shards/units or expected tests"
+        elif (active or shard_list) and lane_state != "success":
+            return "Failed", f"{lane_name} state={lane_state!r} expected='success'"
+    if expected_tests and not plan_scripts:
+        return "Failed", f"empty plan_changed_units despite expected tests {expected_tests}"
+    for req_test in expected_tests:
+        if req_test not in plan_scripts:
+            return "Failed", f"plan omitted required test {req_test}"
+
+    t_run = _parse_iso_ts(run.get("created_at"))
+    t_suite = _parse_iso_ts(run.get("suite_created_at"))
+    obs_candidates = [t for t in (t_run, t_suite) if t is not None]
+    if not obs_candidates:
+        return "Unverified", "missing run and check_suite created_at"
+    t_obs = min(obs_candidates)
+    completed = [_parse_iso_ts(j.get("completed_at")) for j in run.get("jobs", [])]
+    completed_valid = [t for t in completed if t is not None]
+    if not completed_valid:
+        return "Unverified", "missing job completed_at timestamps"
+    t_end = max(completed_valid)
+
+    t_req = _parse_iso_ts(run.get("t_req_at"))
+    if t_req is not None and (t_end - t_req) > MERGE_GROUP_BUDGET_S:
+        return "Failed", f"turnaround {t_end - t_req:.2f}s > {MERGE_GROUP_BUDGET_S:.0f}s from t_req"
+    if (t_end - t_obs) > MERGE_GROUP_BUDGET_S:
+        return "Failed", f"observable turnaround {t_end - t_obs:.2f}s > {MERGE_GROUP_BUDGET_S:.0f}s"
+    if t_req is None or t_req > t_obs:
+        return "Unverified", "missing independent t_req(R) <= min(run, suite)"
+    if run.get("conclusion") != "success":
+        return "Failed", f"run conclusion={run.get('conclusion')!r}"
+    return "Passed", f"turnaround={t_end - t_req:.2f}s"
+
+
+def evaluate_merge_group_cohort(
+    pr_episodes: Sequence[Dict[str, Any]],
+    runs: Sequence[Dict[str, Any]],
+    main_first_parents: Sequence[Dict[str, Any]],
+    expected_tests_fn: Any = None,
+    window_elapsed_s: float = 0.0,
+    cohort_window_s: float = 7 * 86400.0,
+    repo: Optional[Path] = None,
+) -> Dict[str, Any]:
+    """Deterministic M6 after-merge cohort evaluator (first 10 distinct qualifying PRs)."""
+    del window_elapsed_s, cohort_window_s
+    target_repo = repo if repo is not None else Path(__file__).resolve().parents[1]
+    if expected_tests_fn is None:
+        weights = load_weight_hints(target_repo)
+        expected_tests_fn = lambda files: select_changed_tests(target_repo, files, weights)
+
+    qualifying_prs: List[int] = []
+    has_code_pr = False
+    excluded_episodes: List[Dict[str, Any]] = []
+    indeterminate_reasons: List[str] = []
+    failure_reasons: List[str] = []
+    episode_results: List[Dict[str, Any]] = []
+
+    for pr_rec in pr_episodes:
+        pr_num = int(pr_rec["pr"])
+        if pr_num not in qualifying_prs and len(qualifying_prs) >= 10:
+            continue
+        episodes = list(pr_rec.get("episodes", []))
+        pr_qualified = False
+        for ep_idx, ep in enumerate(episodes):
+            is_qual = bool(ep.get("checks_requested") or ep.get("merged_at"))
+            if not is_qual:
+                if ep.get("removal_proven_pre_request") is True:
+                    excluded_episodes.append({"pr": pr_num, "episode": ep_idx, "status": "Excluded"})
+                    continue
+                if ep.get("removed_at") is not None:
+                    indeterminate_reasons.append(f"PR #{pr_num} episode {ep_idx}: indeterminate removal")
+                    episode_results.append({"pr": pr_num, "episode": ep_idx, "verdict": "Unverified"})
+                    continue
+                continue
+
+            pr_qualified = True
+            matched = []
+            for run in runs:
+                base_status, b_strict, b_tie, base_reason = _resolve_run_formation_base(run, main_first_parents)
+                b_ref = b_strict or b_tie or run.get("plan_base_sha") or ""
+                if not b_ref:
+                    if _run_matches_episode(pr_num, ep, run, ""):
+                        sc_status, sc_reason = _evaluate_run_skip_and_clock(run, expected_tests_fn)
+                        if sc_status == "Failed":
+                            matched.append(("Failed", sc_reason, run.get("id")))
+                        else:
+                            indeterminate_reasons.append(f"PR #{pr_num} run {run.get('id')}: {base_reason}")
+                            matched.append(("Unverified", base_reason, run.get("id")))
+                    continue
+                if not _run_matches_episode(pr_num, ep, run, b_ref):
+                    continue
+                if base_status == "Failed":
+                    matched.append(("Failed", base_reason, run.get("id")))
+                    continue
+                sc_status, sc_reason = _evaluate_run_skip_and_clock(run, expected_tests_fn)
+                if base_status == "Unverified" and sc_status != "Failed":
+                    matched.append(("Unverified", base_reason, run.get("id")))
+                else:
+                    matched.append((sc_status, sc_reason, run.get("id")))
+
+            if not matched:
+                msg = f"PR #{pr_num} episode {ep_idx}: no matching merge_group run"
+                failure_reasons.append(msg)
+                episode_results.append({"pr": pr_num, "episode": ep_idx, "verdict": "Failed", "reason": msg})
+            elif any(m[0] == "Failed" for m in matched):
+                f_item = next(m for m in matched if m[0] == "Failed")
+                failure_reasons.append(f"PR #{pr_num} run {f_item[2]}: {f_item[1]}")
+                episode_results.append({"pr": pr_num, "episode": ep_idx, "verdict": "Failed", "reason": f_item[1]})
+            elif any(m[0] == "Passed" for m in matched):
+                episode_results.append({"pr": pr_num, "episode": ep_idx, "verdict": "Passed"})
+            else:
+                u_item = matched[0]
+                indeterminate_reasons.append(f"PR #{pr_num} run {u_item[2]}: {u_item[1]}")
+                episode_results.append({"pr": pr_num, "episode": ep_idx, "verdict": "Unverified", "reason": u_item[1]})
+
+        if pr_qualified and pr_num not in qualifying_prs:
+            qualifying_prs.append(pr_num)
+            if pr_rec.get("is_code_pr", True):
+                has_code_pr = True
+
+    if failure_reasons:
+        verdict = "Failed"
+    elif indeterminate_reasons or len(qualifying_prs) < 10 or not has_code_pr:
+        verdict = "Unverified"
+    else:
+        verdict = "Passed"
+
+    return {
+        "verdict": verdict,
+        "qualifying_prs": qualifying_prs,
+        "excluded_episodes": excluded_episodes,
+        "failure_reasons": failure_reasons,
+        "indeterminate_reasons": indeterminate_reasons,
+        "episode_results": episode_results,
+    }
 
 
 def build_parser() -> argparse.ArgumentParser:

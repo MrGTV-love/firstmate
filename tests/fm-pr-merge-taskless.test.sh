@@ -84,7 +84,7 @@ test_taskless_landing_keeps_every_proof_gate() {
         write_github_required "$case_dir" classic:build
         reason='these required checks have not reported: build'
         ;;
-      no-review) reason='review record is missing' ;;
+      no-review) reason='no independent review record' ;;
       one-family)
         # One known reader cannot prove independence from an unrecorded builder.
         FM_TEST_HOME="$main" FM_TEST_STATE="$main/state" \

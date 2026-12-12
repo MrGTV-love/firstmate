@@ -1188,7 +1188,7 @@ task_json_lines() {
     printf '[]\n'
     return 0
   fi
-  jq -s 'sort_by(.id)' "${files[@]}"
+  jq -s 'sort_by(.id)' ${files[@]+"${files[@]}"}
 }
 
 # Main-home current-inventory validity: same orphan / unstructured-current checks

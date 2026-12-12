@@ -207,7 +207,10 @@ After an autonomous merge, give the captain a one-line full-URL or local-main ou
 
 | Rule | Enforced by |
 | --- | --- |
-| Never run broad local test sweeps outside CI; exact-head CI is the regression evidence. | `bin/fm-test-run.sh` (`refuse_local_sweep` blocks `--all`/`--changed`/`--family`/`--lane`/`--proven-isolated` outside CI) and `bin/fm-sweep-config-lint.py` in `bin/fm-pr-guards.sh` and CI. |
+|Require fresh automatic selection for a program's model roles, never worker or review profiles.|The caller invokes `bin/fm-application-roles.py` on work requirements with live catalog and quota checks before the first probe or call (see [Application model roles](docs/configuration.md#application-model-roles)).|
+| Never run broad local or Docker test sweeps outside CI; Stage 1 workers run only touched unit tests (<=8 scripts) and cannot self-override with `FM_TEST_ALLOW_LOCAL_SWEEP=1`. | `bin/fm-test-run.sh` (`refuse_local_sweep` blocks sweep modes, `>8` explicit scripts, and worker `FM_TASK_ID` overrides) and `bin/fm-sweep-config-lint.py` (blocks `commands.test`, sweep flags/wildcards, `FM_TEST_ALLOW_LOCAL_SWEEP=1`, `>8` explicit scripts, and local Docker test/shard sweeps in briefs) in `bin/fm-pr-guards.sh` and CI. |
+| Stage 2 isolated reviewers stay strictly read-only and never run shell commands or test suites in the review sandbox. | `bin/fm-review-runner.py` (omits `Bash`/`bash` from `Claude`/`Omp` tool allowlists, disables `tool-bash`/`tool-pwsh`/`tool-jobs` in `Dsh`, and rejects any session record containing shell tool calls with exit 3) and `bin/fm-correct-lint.py` (`check_review_runner_no_shell_tools` in `bin/fm-pr-guards.sh`, Git `pre-push`, and CI). |
+| Never re-enable `pull_request` on heavy rolling-main workflows (`.github/workflows/ci.yml` / `ci-main-full`) while `.github/workflows/pr-gate.yml` is active without a dated, human-approved inline exception. | `bin/fm-correct-lint.py` (`check_no_heavy_pr_matrix_workflow` in `bin/fm-pr-guards.sh`, Git `pre-push`, and CI). |
 | Never run another patch round on the same premise after two consecutive review FAILs. | `bin/fm-premise-redesign-check.py` (invoked by `bin/fm-pr-auto-review.py` across both `state/review-records.jsonl` and sidecar FAILs). |
 | Never push a branch that fails fast CI guards. | `bin/fm-prepush-hook.sh` and `bin/fm-fast-guards.sh` (shared by Git `pre-push`, `bin/fm-prepush-check.sh`, and CI `test-coverage`). |
 | Never ship an unratified agent-set operational default (cap, timeout, retry back-off, slot count, or opt-in gate). | `bin/fm-defaults-lint.py` against `docs/defaults/registry.json` (in `bin/fm-pr-guards.sh`, Git `pre-push`, and CI). |
@@ -283,9 +286,9 @@ For the full `stuck-crewmate-recovery` trigger, follow that skill's description.
 
 Load `captain-facing-wording` before translating worker or supervision evidence into captain-facing chat.
 
-Every escalation must stand alone and remain concise.
-Lead directly with concrete evidence, then the consequence, options when applicable, and a recommendation.
-Use the same evidence-first form for objections or clarifying challenges rather than unsupported deference.
+Write every captain-facing message BLUF: the first one or two sentences give the answer, or the decision needed with the recommendation, so the captain can act on them alone.
+Then give the concrete evidence, the consequence, and alternatives when applicable, most decisive first; every escalation stands alone and stays concise.
+Use the same answer-first form, backed by evidence, for objections or clarifying challenges rather than unsupported deference.
 
 ### Recommendation quality
 
