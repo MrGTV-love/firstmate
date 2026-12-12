@@ -1648,7 +1648,7 @@ assert_teardown_edges() {
   deps=$(stored_deps "$1" "$3")
   case ",$deps," in *",$2,"*) fail "$4: the dependent still stores the finished edge ($deps)" ;; esac
   case ",$deps," in *",$3-other,"*) ;; *) fail "$4: the dependent lost its other blocker ($deps)" ;; esac
-  tasks-axi show "$3" --file "$(backlog_of "$1")" 2>/dev/null | grep -q 'hold_kind: future' || fail "$4: the dependent lost its hold"
+  tasks-axi show "$3" --file "$(backlog_of "$1")" 2>/dev/null | grep 'hold_kind: future' >/dev/null || fail "$4: the dependent lost its hold"
 }
 
 test_a_legacy_record_teardown_clears_the_finished_blocker_with_no_timeout_wrapper() {
@@ -2238,7 +2238,7 @@ test_recovery_replay_clears_the_finished_blocker_from_its_dependents() {
   [ "$deps" = none ] || fail "replay left the finished edge on its only dependent: $deps"
   deps=$(tasks-axi show atomic-heal-dep-two --file "$(backlog_of "$case_dir")" 2>/dev/null | sed -n 's/^  deps: *//p' | tr -d '"')
   [ "$deps" = "blocked-by:atomic-heal-open" ] || fail "replay lost the other blocker: $deps"
-  tasks-axi show atomic-heal-dep-one --file "$(backlog_of "$case_dir")" 2>/dev/null | grep -qi 'waiting for the owner' \
+  tasks-axi show atomic-heal-dep-one --file "$(backlog_of "$case_dir")" 2>/dev/null | grep -i 'waiting for the owner' >/dev/null \
     || fail "replay lost the hold on the dependent"
   assert_contains "$out" "unblocked: atomic-heal-dep-one no longer waits on $id" \
     "replay did not report the dependent whose edge it cleared"

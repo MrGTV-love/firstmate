@@ -6439,7 +6439,7 @@
       "layer": "runtime-block",
       "source": "the brief contract, task pins and immutable stage registration",
       "trigger": "the contract or its adoption is missing, invalid, stale or inconsistent with the task, stage or registered bytes",
-      "remedy": "use define-done-and-grading to validate and adopt the contract for the intended stage, then bind the brief to that registration; restore altered bytes or register a linked revision before retrying",
+      "remedy": "validate with define-done-and-grading, adopt the intended stage with bin/fm-dod-registry.py register and bind the brief to that registration; restore altered bytes or register a linked revision before retrying",
       "budget": 1,
       "test": "tests/fm-dod-handoff.test.sh",
       "tier": "B",
