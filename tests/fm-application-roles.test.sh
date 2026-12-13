@@ -232,6 +232,11 @@ from pathlib import Path
 home = Path(os.environ['FM_HOME'])
 with (home / 'omp-calls').open('a') as calls:
     calls.write(json.dumps(sys.argv[1:]) + '\\n')
+if sys.argv[1:] == ['usage', '--provider', 'openai-codex', '--json']:
+    now = time.time_ns() // 1_000_000
+    print(json.dumps({'reports': [{'provider': 'openai-codex', 'fetchedAt': now,
+        'limits': [{'scope': {'shared': True}, 'amount': {'unit': 'percent', 'remaining': 52}}]}]}))
+    sys.exit(0)
 if sys.argv[1:] != ['usage', '--provider', 'zai', '--no-extensions', '--json']:
     sys.exit(2)
 mode = (home / 'native-mode').read_text()
@@ -405,5 +410,90 @@ else:
     glm_check('healthy zai quota-axi but absent native report')
     native_fixture()
     glm_check('healthy native report with healthy zai quota-axi', accepted=True)
+
+    # Verified omp --thinking levels (off, minimal, low, medium, high, xhigh, max, auto),
+    # preserved GLM/Luna/agy/claude limits, catalog failures, and concurrent calls.
+    catalog('omp', 'openai-codex/gpt-6.1-terra', 'openai-codex/gpt-6-luna',
+            'openai-codex/gpt-6.2-sol', 'zai/glm-5.10')
+    catalog('agy', 'gemini-8-neon-xhigh')
+    catalog('teamclaude', 'claude-sonnet-8-1')
+    quota.write_text(toon)
+
+    def run_raw(raw_stdin):
+        return subprocess.run([str(resolver)], input=raw_stdin, capture_output=True, text=True, env=env)
+
+    def check_omp(case, spec, expected_model):
+        req = {'requirements': {'role': dict(spec, agent='omp', effortSource='explicit')}}
+        receipt = check(req, expected={'role': {
+            'agent': 'omp', 'model': expected_model, 'effort': spec['effort'],
+            'effortSource': 'explicit', 'reasoning': spec['reasoning'],
+        }})
+        ev = receipt['evidence']['roles']['role']
+        assert ev['capacity']['provider'] == 'openai-codex', (case, ev)
+        assert ev['effectiveEffort'] == spec['effort'], (case, ev)
+        return receipt
+
+    check_omp('omp terra xhigh', dict(tiers=['terra'], effort='xhigh', reasoning='powerful'), 'openai-codex/gpt-6.1-terra')
+    check_omp('omp luna medium', dict(tiers=['luna'], effort='medium', reasoning='fast'), 'openai-codex/gpt-6-luna')
+    check_omp('omp sol minimal', dict(tiers=['sol'], effort='minimal', reasoning='powerful'), 'openai-codex/gpt-6.2-sol')
+    for level in ('off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'auto'):
+        check_omp('omp terra ' + level, dict(tiers=['terra'], effort=level, reasoning='powerful'), 'openai-codex/gpt-6.1-terra')
+
+    # Pre-discovery validation refusals must make zero quota or omp subprocess calls.
+    q_before = len((home / 'calls').read_text().splitlines())
+    o_before = len((home / 'omp-calls').read_text().splitlines())
+    for bad_effort in ('ultra', '', ' xhigh', 'xhigh ', 'XHIGH', 'high\n', True, 123, None, ['xhigh']):
+        check({'requirements': {'role': dict(agent='omp', tiers=['terra'], effort=bad_effort,
+               effortSource='explicit', reasoning='powerful')}}, 'incomplete or unsupported application effort')
+    missing_effort = {'requirements': {'role': dict(agent='omp', tiers=['terra'],
+                      effortSource='explicit', reasoning='powerful')}}
+    check(missing_effort, 'expected work requirements')
+    dup_stdin = ('{"requirements":{"role":{"agent":"omp","tiers":["terra"],'
+                 '"effort":"xhigh","effort":"high","effortSource":"explicit","reasoning":"powerful"}}}')
+    dup_proc = run_raw(dup_stdin)
+    assert dup_proc.returncode and not dup_proc.stdout and 'duplicate field' in dup_proc.stderr, dup_proc
+    for bad_glm in ('xhigh', 'medium', 'minimal', 'low', 'off', 'auto', 'max'):
+        check({'requirements': {'judge': dict(agent='omp', tiers=['glm'], effort=bad_glm,
+               effortSource='application', reasoning='powerful')}}, 'OMP GLM requires a separate powerful role at high effort')
+    check({'requirements': {'subject': dict(agent='omp', tiers=['luna'], effort='medium',
+           effortSource='explicit', reasoning='powerful')}}, 'incompatible Backpass reasoning class')
+    for bad_other in ('off', 'minimal', 'auto'):
+        check({'requirements': {'g': dict(agent='agy', tiers=['neon'], effort=bad_other,
+               effortSource='application', reasoning='powerful')}}, 'incomplete or unsupported application effort')
+        check({'requirements': {'c': dict(agent='claude', tiers=['sonnet'], effort=bad_other,
+               effortSource='application', reasoning='powerful')}}, 'incomplete or unsupported application effort')
+    assert len((home / 'calls').read_text().splitlines()) == q_before
+    assert len((home / 'omp-calls').read_text().splitlines()) == o_before
+
+    # Catalog failure states: missing, unreadable (non-root), malformed.
+    omp_cat = home / 'omp.json'
+    omp_req = {'requirements': {'role': dict(agent='omp', tiers=['terra'], effort='xhigh',
+                effortSource='explicit', reasoning='powerful')}}
+    omp_cat.unlink()
+    check(omp_req, 'fm-model-index.sh failed')
+    omp_cat.write_text('{')
+    check(omp_req, 'fm-model-index.sh failed')
+    catalog('omp', 'openai-codex/gpt-6.1-terra', 'openai-codex/gpt-6-luna', 'openai-codex/gpt-6.2-sol')
+    if os.geteuid() != 0:
+        omp_cat.chmod(0o000)
+        try:
+            check(omp_req, 'fm-model-index.sh failed')
+        finally:
+            omp_cat.chmod(0o644)
+
+    # Concurrent application-role invocations stay isolated and return matching selections.
+    req_a = json.dumps({'requirements': {'reviewer': dict(agent='omp', tiers=['terra'], effort='xhigh',
+                                                        effortSource='explicit', reasoning='powerful')}})
+    req_b = json.dumps({'requirements': {'subject': dict(agent='omp', tiers=['luna'], effort='medium',
+                                                       effortSource='explicit', reasoning='fast')}})
+    proc_a = subprocess.Popen([str(resolver)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env)
+    proc_b = subprocess.Popen([str(resolver)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env)
+    out_a, err_a = proc_a.communicate(req_a)
+    out_b, err_b = proc_b.communicate(req_b)
+    assert proc_a.returncode == 0 and not err_a, (proc_a.returncode, err_a)
+    assert proc_b.returncode == 0 and not err_b, (proc_b.returncode, err_b)
+    rec_a, rec_b = json.loads(out_a), json.loads(out_b)
+    assert rec_a['roles']['reviewer']['model'] == 'openai-codex/gpt-6.1-terra' and rec_a['roles']['reviewer']['effort'] == 'xhigh', rec_a
+    assert rec_b['roles']['subject']['model'] == 'openai-codex/gpt-6-luna' and rec_b['roles']['subject']['effort'] == 'medium', rec_b
     print('ok - direct review profiles, application intake, native GLM quota, catalog and refusal boundaries')
 PY
