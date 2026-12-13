@@ -44,54 +44,56 @@ fm_posture_safe_id_to() {  # <out-var> <raw-id>
 
 # Descriptor-bound no-follow regular-file reader (CV-07).
 # Returns 0 and assigns content to <out-var> when <file> is a regular non-symlink
-# file opened with O_NOFOLLOW + fstat S_ISREG, 1 when absent (ENOENT), and 2 when
-# <file> is a symlink, non-regular file, or unreadable.
+# file opened with O_NOFOLLOW + fstat S_ISREG, 1 when the shell sees no path at
+# all, and 2 when <file> is a symlink, non-regular, unreadable, or no reader runs.
 # Supervisor hooks run this on every tool call, so Perl reads first: it starts in
 # a few milliseconds, while a version-manager python3 shim can take 300 ms.
+# A reader proves its verdict with a leading "FMREAD OK" or "FMREAD NO" line and
+# its exit status is never read as a verdict, so an interpreter that fails to
+# start (a broken shim) is skipped instead of being taken for an absent file.
 _fm_posture_read_regular_nofollow_to() {  # <out-var> <file>
-  local _fmp_out=$1 _fmp_file=$2 _fmp_buf='' _fmp_rc=0
+  local _fmp_out=$1 _fmp_file=$2 _fmp_buf='' _fmp_reader
   printf -v "$_fmp_out" '%s' ""
   if [ ! -e "$_fmp_file" ] && [ ! -L "$_fmp_file" ]; then
     return 1
   fi
-  if command -v perl >/dev/null 2>&1; then
-    _fmp_buf=$(perl -MFcntl=:DEFAULT,:mode -MErrno=ENOENT -e '
-sysopen(my $f, $ARGV[0], O_RDONLY | O_NOFOLLOW | O_NONBLOCK) or exit($! == ENOENT ? 1 : 2);
+  for _fmp_reader in perl python3; do
+    command -v "$_fmp_reader" >/dev/null 2>&1 || continue
+    case "$_fmp_reader" in
+      perl) _fmp_buf=$(perl -MFcntl=:DEFAULT,:mode -e '
+binmode STDOUT;
+sysopen(my $f, $ARGV[0], O_RDONLY | O_NOFOLLOW | O_NONBLOCK) or do { print "FMREAD NO\n"; exit 0 };
 my @st = stat($f);
-exit 2 unless @st && S_ISREG($st[2]);
+unless (@st && S_ISREG($st[2])) { print "FMREAD NO\n"; exit 0 }
 binmode $f;
 my $buf = "";
-exit 2 unless defined sysread($f, $buf, 65536);
-print $buf;
-' "$_fmp_file" 2>/dev/null) || _fmp_rc=$?
-  elif command -v python3 >/dev/null 2>&1; then
-    _fmp_buf=$(python3 -c '
+defined sysread($f, $buf, 65536) or do { print "FMREAD NO\n"; exit 0 };
+print "FMREAD OK\n", $buf;
+' "$_fmp_file" 2>/dev/null) || continue ;;
+      python3) _fmp_buf=$(python3 -c '
 import os, stat, sys
-p = sys.argv[1]
 flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
 try:
-    fd = os.open(p, flags)
-except FileNotFoundError:
-    sys.exit(1)
+    fd = os.open(sys.argv[1], flags)
 except OSError:
-    sys.exit(2)
+    sys.stdout.write("FMREAD NO\n"); sys.exit(0)
 try:
-    st = os.fstat(fd)
-    if not stat.S_ISREG(st.st_mode):
-        sys.exit(2)
-    sys.stdout.write(os.read(fd, 65536).decode("utf-8", "replace"))
+    if not stat.S_ISREG(os.fstat(fd).st_mode):
+        sys.stdout.write("FMREAD NO\n"); sys.exit(0)
+    data = os.read(fd, 65536).decode("utf-8", "replace")
 finally:
     os.close(fd)
-' "$_fmp_file" 2>/dev/null) || _fmp_rc=$?
-  else
-    # Fail closed when no descriptor-bound O_NOFOLLOW | O_NONBLOCK reader exists.
-    return 2
-  fi
-  case "$_fmp_rc" in
-    0) printf -v "$_fmp_out" '%s' "$_fmp_buf" ;;
-    1) return 1 ;;
-    *) return 2 ;;
-  esac
+sys.stdout.write("FMREAD OK\n" + data)
+' "$_fmp_file" 2>/dev/null) || continue ;;
+    esac
+    case "$_fmp_buf" in
+      "FMREAD OK") return 0 ;;
+      "FMREAD OK"$'\n'*) printf -v "$_fmp_out" '%s' "${_fmp_buf#"FMREAD OK"$'\n'}"; return 0 ;;
+      "FMREAD NO"|"FMREAD NO"$'\n'*) return 2 ;;
+    esac
+  done
+  # Fail closed when no descriptor-bound O_NOFOLLOW | O_NONBLOCK reader gave a verdict.
+  return 2
 }
 
 # Returns 0 when a valid mode was read into FM_POSTURE_CONFIG_VALUE, 1 when the

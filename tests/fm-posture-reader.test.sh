@@ -28,7 +28,9 @@ make_checkout() {  # <dir> [config-bytes-printf-format]
   [ $# -lt 2 ] || printf "$2" > "$dir/config/home-posture"
 }
 
-# reader_path <perl|python3|none>: a PATH directory holding the base tools and only that reader.
+# reader_path <route>: a PATH directory holding the base tools and only that route's readers:
+# perl, python3, none, or broken-perl / silent-perl (a perl that exits 1 or prints nothing, plus a
+# working python3) and broken-both (perl and python3 that both exit 1).
 reader_path() {
   local dir="$TMP_ROOT/path-$1" tool
   if [ ! -d "$dir" ]; then
@@ -40,6 +42,12 @@ reader_path() {
     case "$1" in
       perl) ln -s "$(command -v perl)" "$dir/perl" ;;
       python3) ln -s "$(python3 -c 'import sys; print(sys.executable)')" "$dir/python3" ;;
+      broken-perl|silent-perl) ln -s "$(python3 -c 'import sys; print(sys.executable)')" "$dir/python3" ;;
+    esac
+    case "$1" in
+      broken-perl) printf '#!/bin/sh\nexit 1\n' > "$dir/perl"; chmod +x "$dir/perl" ;;
+      silent-perl) printf '#!/bin/sh\nexit 0\n' > "$dir/perl"; chmod +x "$dir/perl" ;;
+      broken-both) printf '#!/bin/sh\nexit 1\n' > "$dir/perl"; cp "$dir/perl" "$dir/python3"; chmod +x "$dir/perl" "$dir/python3" ;;
     esac
   fi
   printf '%s\n' "$dir"
@@ -177,5 +185,26 @@ CASES
   pass "both readers give identical JSON for valid, malformed-byte, symlinked conv and pid, and FIFO session records, each reader unlinks symlinked records itself, and no reader fails closed"
 }
 
+test_broken_reader_falls_through_or_fails_closed() {
+  local repo="$TMP_ROOT/broken-readers" sym="$TMP_ROOT/broken-readers-sym" route py_json py_sym rc
+  make_checkout "$repo" 'repair-slot\n'
+  make_checkout "$sym"; printf 'direct-dev\n' > "$sym/target"; ln -s "$sym/target" "$sym/config/home-posture"
+  resolve python3 "$repo"; py_json=$RESOLVED
+  resolve python3 "$sym"; py_sym=$RESOLVED
+  for route in broken-perl silent-perl; do
+    resolve "$route" "$repo"
+    assert_equals "$py_json" "$RESOLVED" "a $route reader falls through to python3 for a regular config"
+    resolve "$route" "$sym"
+    assert_equals "$py_sym" "$RESOLVED" "a $route reader falls through to python3, which refuses a symlinked config"
+    # The harm a mis-read verdict causes: a repair-slot checkout's hook gate switching on.
+    rc=0
+    clean_posture_env PATH="$(reader_path "$route"):/usr/bin:/bin" bash -c '. "$1/bin/fm-primary-scope-lib.sh"; fm_supervisor_hook_active "$2" "$2" "$2/state"' _ "$ROOT" "$repo" || rc=$?
+    expect_code 1 "$rc" "hook gate stays down in a repair-slot checkout with a $route reader"
+  done
+  resolve broken-both "$repo"
+  assert_contains "$RESOLVED" '"posture":"inert","source":"invalid-config"' "readers that never give a verdict fail closed"
+  pass "a perl that fails to start or prints no verdict falls through to python3, the hook gate stays down, and no verdict fails closed"
+}
+
 fm_test_run_cases test_hook_gate_starts_no_python3 test_reader_routes_agree_on_every_input \
-  test_reader_routes_refuse_forged_session_records -- "$@"
+  test_reader_routes_refuse_forged_session_records test_broken_reader_falls_through_or_fails_closed -- "$@"
