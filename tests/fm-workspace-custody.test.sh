@@ -73,6 +73,8 @@ setup_spawn_fixture() { # <case_dir> <id> <use_real_bin:0|1>
 ## Objective
 Test workspace provider boundary for $id.
 EOF
+  fm_test_register_dod_adoption "$home" "$id" "$dir/proj" implementation >/dev/null \
+    || fail "custody fixture adoption for $id did not register"
   fb=$(fm_fakebin "$dir")
   cat >"$fb/orca" <<'SH'
 #!/usr/bin/env bash

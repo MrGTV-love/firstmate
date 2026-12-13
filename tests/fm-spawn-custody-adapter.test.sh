@@ -78,6 +78,8 @@ run_spawn_direct() { # <world_dir> <id> [<spawn-args...>]
   shift 2
   mkdir -p "$uhome"
   [ -f "$home/data/$id/brief.md" ] || fm_test_spawn_brief "$home" "$id" "custody adapter $id"
+  fm_test_register_dod_adoption "$home" "$id" "$proj" implementation >/dev/null \
+    || { echo "error: custody fixture adoption for $id did not register" >&2; return 1; }
   FM_ROOT_OVERRIDE="" FM_HOME="$home" HOME="$uhome" CLAUDE_CONFIG_DIR="" \
     FM_STATE_OVERRIDE="$home/state" FM_DATA_OVERRIDE="$home/data" \
     FM_PROJECTS_OVERRIDE="$home/projects" FM_CONFIG_OVERRIDE="$home/config" \
