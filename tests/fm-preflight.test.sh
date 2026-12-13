@@ -560,7 +560,9 @@ PY
   # Positive controls for S3: semantic anchor deny("semantic-rule"), within-scoped exit 2, and key-anchored exit 2 all PASS!
   cat > "$repo/bin/s3-good.mjs" <<'JS'
 function deny(c) { return { decision: "deny", c }; }
-export function r() { return deny("broad-watcher-kill"); }
+export function checkRule() {
+  return deny("broad-watcher-kill");
+}
 JS
   local hook_key
   hook_key=$(python3 "$repo/bin/fm-guard-sites.py" --root "$repo" | python3 -c 'import json,sys; d=json.load(sys.stdin); print([s["key"] for s in d["sites"] if s["file"]=="bin/touched-policy-hook.sh" and s["text"]=="exit 2"][0])')
@@ -595,7 +597,7 @@ p, hkey, dkey = sys.argv[1:4]
 reg = json.load(open(p))
 for g in reg["guards"]:
     if g["id"] == "touched-s3-guard":
-        g["sites"][1] = {"file": "bin/s3-good.mjs", "match": 'deny("', "within": "r"}
+        g["sites"][1] = {"file": "bin/s3-good.mjs", "match": 'deny("', "within": "checkRule"}
         g["sites"][2] = {"file": "bin/touched-policy-hook.sh", "match": "exit 2", "key": hkey}
 json.dump(reg, open(p, "w"), indent=2)
 PY
