@@ -14,8 +14,9 @@ TMP_ROOT=$(fm_test_tmproot fm-spawn-leased-copy)
 export HISTFILE="$TMP_ROOT/terminal-history"
 LAB_HOME_HELPER="$ROOT/bin/fm-lab-home.sh"
 REAL_TMUX=$(command -v tmux)
-LAB_TMUX_DIR="$TMP_ROOT/tmux-sock"
-mkdir -p "$LAB_TMUX_DIR"
+# Short /tmp path keeps Unix domain socket sun_path under macOS's 104-byte cap
+# when $TMPDIR resolves under /private/var/folders/... on macOS runners.
+LAB_TMUX_DIR=$(mktemp -d /tmp/fm-slc-tmux.XXXXXX)
 PIDS_TO_KILL=()
 HOMES_TO_TEARDOWN=()
 
@@ -32,7 +33,9 @@ cleanup() {
     lab_server=$(TMUX_TMPDIR="$LAB_TMUX_DIR" "$REAL_TMUX" display-message -p '#{pid}' 2>/dev/null) || lab_server=
     TMUX_TMPDIR="$LAB_TMUX_DIR" "$REAL_TMUX" kill-server 2>/dev/null || true
     [ -z "$lab_server" ] || fm_test_wait_until --while-alive "$lab_server" -- pid_gone "$lab_server" || rc=1
+    rm -rf "$LAB_TMUX_DIR" 2>/dev/null || true
   fi
+
   for h in ${HOMES_TO_TEARDOWN[@]+"${HOMES_TO_TEARDOWN[@]}"}; do
     "$LAB_HOME_HELPER" teardown "$h" >/dev/null 2>&1 || rc=1
   done

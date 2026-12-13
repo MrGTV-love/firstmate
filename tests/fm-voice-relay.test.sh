@@ -28,6 +28,18 @@ command -v python3 >/dev/null 2>&1 || { echo "skip: python3 not found"; exit 0; 
 TMP_ROOT=$(fm_test_tmproot fm-voice-relay)
 HOME_FIXTURE="$TMP_ROOT/home"
 
+if ! python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)' 2>/dev/null; then
+  for _py_cand in python3.14 python3.13 python3.12 python3.11 python3.10; do
+    if command -v "$_py_cand" >/dev/null 2>&1; then
+      mkdir -p "$TMP_ROOT/pybin"
+      ln -sf "$(command -v "$_py_cand")" "$TMP_ROOT/pybin/python3"
+      PATH="$TMP_ROOT/pybin:$PATH"
+      export PATH
+      break
+    fi
+  done
+fi
+
 # NEVER_TOKEN sits in finished work and in a note body: both are excluded by
 # construction, so it must never appear at any scope.
 NEVER_TOKEN=NEVERLEAVESTHISHOST
@@ -820,7 +832,11 @@ class Stub:
         self.raises = raises
         self.replies = 0
         self.failed = False
-        self.ended = asyncio.Event()
+        try:
+            self.ended = asyncio.Event()
+        except RuntimeError:
+            asyncio.set_event_loop(asyncio.new_event_loop())
+            self.ended = asyncio.Event()
         self.turn = {}
         self.calls = []
 

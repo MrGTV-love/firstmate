@@ -505,7 +505,7 @@ teardown_ignored_verdict() {  # <real-copy>: passes | blocks
 }
 
 prune_ignored_verdict() {  # <real-copy>: passes | blocks
-  if python3 "$BIN_DIR/fm_workspace_custody.py" audit-hygiene --copy "$1" >/dev/null 2>&1; then
+  if PATH="$W/bin:$PATH" python3 "$BIN_DIR/fm_workspace_custody.py" audit-hygiene --copy "$1" >/dev/null 2>&1; then
     printf 'passes'
   else
     printf 'blocks'
@@ -2063,6 +2063,7 @@ put_intent() {  # <copy> <expires_at_iso> <branch> [<jq filter>]: <copy>/.claude
 # whose task record names <branch> (default fm/t1; "-" records none).
 intent_world() {  # [<recorded branch>|-]
   make_world
+  use_python311 2>/dev/null || true
   printf '%s\n' '.claude/' >> "$(git -C "$COPY" rev-parse --path-format=absolute --git-path info/exclude)"
   [ "${1-fm/t1}" = - ] || printf 'branch=%s\n' "${1-fm/t1}" >> "$STATE/t1.meta"
 }
@@ -2086,8 +2087,8 @@ intent_kept() {  # <label> <text the wake must name>
 # fm_mp_prove_ignored on one copy: "<exit status>|<verdict>".
 intent_direct_verdict() {  # <real-copy> [<task branch>]
   local out rc=0 v
-  out=$(python3 "$BIN_DIR/fm_workspace_custody.py" audit-hygiene --copy "$1" --task-branch "${2:-}" 2>/dev/null) || rc=$?
-  v=$(python3 -c 'import json, sys; print(json.loads(sys.argv[1]).get("verdict", "keep"))' "$out" 2>/dev/null)
+  out=$(PATH="$W/bin:$PATH" python3 "$BIN_DIR/fm_workspace_custody.py" audit-hygiene --copy "$1" --task-branch "${2:-}" 2>/dev/null) || rc=$?
+  v=$(PATH="$W/bin:$PATH" python3 -c 'import json, sys; print(json.loads(sys.argv[1]).get("verdict", "keep"))' "$out" 2>/dev/null)
   printf '%s|%s' "$rc" "$v"
 }
 
@@ -2429,7 +2430,7 @@ scn_symlinked_intent_path_stays_scratch() {
 # exit status, 124 when it did not return.
 intent_spent_status() {  # <path> [<task branch>]
   local rc=0
-  python3 -c '
+  PATH="$W/bin:$PATH" python3 -c '
 import subprocess, sys
 try:
     # fixed-wait: negative-assertion - FIFO hang safety cap proving O_NONBLOCK open returns immediately
@@ -2446,6 +2447,7 @@ except subprocess.TimeoutExpired:
 scn_symlinked_intent_is_refused_by_the_predicate() {
   local d rc
   make_world
+  use_python311 2>/dev/null || true
   d="$W/intent-link"
   mkdir -p "$d/.claude"
   intent_json "$INTENT_EXPIRED" other/branch > "$d/target.json"
@@ -2465,6 +2467,8 @@ scn_symlinked_intent_is_refused_by_the_predicate() {
 scn_fifo_intent_is_refused_by_the_predicate() {
   local d rc writer
   make_world
+  use_python311 2>/dev/null || true
+
   d="$W/intent-fifo"
   mkdir -p "$d/.claude"
   intent_json "$INTENT_EXPIRED" other/branch > "$d/.claude/commit-intent.json"
@@ -2503,6 +2507,7 @@ scn_nested_copy_intent_is_judged_on_its_own() {
 scn_commit_intent_verdict_against_teardown() {
   local v d real entry want got
   make_world
+  use_python311 2>/dev/null || true
   for v in spent unspent invalid private; do
     d="$W/parity-intent/$v"
     mkdir -p "$d"
