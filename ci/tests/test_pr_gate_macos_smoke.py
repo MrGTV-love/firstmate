@@ -190,7 +190,10 @@ class TestPrGateMacosSmoke(unittest.TestCase):
             self.assertEqual(subprocess.run([sys.executable, str(PR_GATE_PATH), "plan", "--base", "HEAD^1", "--out", str(tmp / "wd.json")], cwd=sh_wd, env=wd_env, capture_output=True).returncode, 0)
             wd_pl = json.loads((tmp / "wd.json").read_text(encoding="utf-8"))
             self.assertEqual((wd_pl["macos_mode"], wd_pl["git"]["merge_base"], wd_pl["macos_shards"][0]["units"]), ("full", base_sha, ["changed:tests/fm-a.test.sh"]))
-
+            subprocess.run(["git", "-C", str(sh_wd), "merge", "-q", "-s", "ours", "origin/main", "-m", "merge-main"], check=True)
+            self.assertEqual(subprocess.run([sys.executable, str(PR_GATE_PATH), "plan", "--base", "HEAD^1", "--out", str(tmp / "wd2.json")], cwd=sh_wd, env=wd_env, capture_output=True).returncode, 0)
+            wd2 = json.loads((tmp / "wd2.json").read_text(encoding="utf-8"))
+            self.assertEqual((wd2["macos_mode"], wd2["git"]["merge_base"], wd2["macos_shards"][0]["units"]), ("full", subprocess.check_output(["git", "-C", str(sh_wd), "rev-parse", "origin/main"], text=True).strip(), ["changed:tests/fm-a.test.sh"]))
             hints_p.unlink()
             with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
                 hints_p.write_text("parallel\ttests/fm-a.test.sh\t90000\n", encoding="utf-8")

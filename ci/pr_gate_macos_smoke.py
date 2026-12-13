@@ -218,7 +218,7 @@ def resolve_workflow_dispatch_base(
     """Resolve full PR merge-base against main on non-main workflow_dispatch runs."""
     if os.environ.get("GITHUB_EVENT_NAME", "").strip() != "workflow_dispatch":
         return base_ref
-    if len(parents) >= 2 or os.environ.get("GITHUB_REF", "").strip() == "refs/heads/main":
+    if os.environ.get("GITHUB_REF", "").strip() == "refs/heads/main":
         return base_ref
     if base_ref is not None and base_ref.strip() != "HEAD^1":
         return base_ref
