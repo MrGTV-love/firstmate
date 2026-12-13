@@ -381,7 +381,7 @@ test_relaunch_reconciles_only_its_generated_hooks() {
 
 test_relaunch_reconciles_only_its_generated_hooks_in_shell() {
   local shell_name="$1" shell_path="$2" shell_command
-  local real_tmux dir home proj wt fakebin socket id hooks endpoint pane out scope n
+  local real_tmux dir sock_dir home proj wt fakebin socket id hooks endpoint pane out scope n
   real_tmux=$(command -v tmux) || {
     printf 'skip: tmux absent; %s launch/relaunch hook transition not exercised\n' "$shell_name"
     return
@@ -392,7 +392,8 @@ test_relaunch_reconciles_only_its_generated_hooks_in_shell() {
   home="$dir/home"
   proj="$dir/project"
   wt="$dir/wt"
-  socket="$dir/tmux.sock"
+  sock_dir=$(mktemp -d /tmp/fm-tmux.XXXXXX)
+  socket="$sock_dir/s"
   id="hooks-relaunch-$shell_name-$$"
   fakebin=$(fm_test_make_spawn_fakebin "$dir/fake")
   fm_test_spawn_home "$home" omp
@@ -454,7 +455,7 @@ SH
     -c "$proj" "$shell_command" \
     || fail "cannot start owned $shell_name tmux fixture"
   "$real_tmux" -S "$socket" set-option -g default-command "$shell_command"
-  trap '"$real_tmux" -S "$socket" kill-server 2>/dev/null || :; rm -rf "/tmp/fm-$id" "/tmp/fm-$id+"*; fm_test_cleanup' EXIT
+  trap '"$real_tmux" -S "$socket" kill-server 2>/dev/null || :; rm -rf "$sock_dir" "/tmp/fm-$id" "/tmp/fm-$id+"*; fm_test_cleanup' EXIT
   out=$(TMUX='' fm_test_run_spawn "$home" "$wt" "$fakebin" "$id" "$proj" \
     --mode no-mistakes --yolo off --harness omp --backend tmux)
   expect_code 0 "$?" "initial real tmux launch failed: $out"
@@ -549,7 +550,7 @@ SH
     "$(cat "$dir/pane-scope")" "allowlisted strip launch lost pane routing or accumulated generated entries"
   assert_equals operator "$(cat "$dir/pane-preserved")" "allowlisted strip launch lost pane Git configuration"
   "$real_tmux" -S "$socket" kill-server
-  rm -rf "/tmp/fm-$id" "/tmp/fm-$id+"*
+  rm -rf "$sock_dir" "/tmp/fm-$id" "/tmp/fm-$id+"*
   trap fm_test_cleanup EXIT
   pass "supported same-task $shell_name tmux relaunch reconciles generated hooks and preserves operator configuration"
 }

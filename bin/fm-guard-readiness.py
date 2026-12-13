@@ -5256,6 +5256,24 @@ def _load_pinned_checker_sha(config_dir, explicit_sha, seal):
     return (pins[0] if pins else None), None
 
 
+_EVAL_CHECKER_PY39_BOOTSTRAP = (
+    "import __future__, sys\n"
+    "p = sys.argv[1]\n"
+    "sys.argv = sys.argv[1:]\n"
+    "with open(p, 'rb') as fh:\n"
+    "    src = fh.read()\n"
+    "exec(compile(src, p, 'exec', flags=__future__.annotations.compiler_flag), {'__name__': '__main__', '__file__': p})\n"
+)
+
+
+def _run_eval_checker_script(checker_path, *checker_args):
+    _load_extended_stdlib()
+    return subprocess.run(
+        ["/usr/bin/python3", "-I", "-B", "-c", _EVAL_CHECKER_PY39_BOOTSTRAP, str(checker_path), *checker_args],
+        capture_output=True, text=True, check=False, env=_scrubbed_exec_env(),
+    )
+
+
 def verify_eval_readiness(args, record_dir, repo_dir, head, ctx, readiness, seal_obj):
     """Verify Row 2 eval-design pre-code plan, held-out custody, anti-contamination, supervisor receipt, and protected check_evidence.py."""
     _load_extended_stdlib()
@@ -5364,15 +5382,14 @@ def verify_eval_readiness(args, record_dir, repo_dir, head, ctx, readiness, seal
         reasons.append("eval runner receipt config does not match expected_config")
 
     if not reasons and checker_path is not None and custody_info is not None:
-        cmd = [
-            sys.executable, str(checker_path), str(ep_path), str(receipt_path),
+        chk = _run_eval_checker_script(
+            checker_path, str(ep_path), str(receipt_path),
             "--expect-plan", ep_sha,
             "--expect-revision", head,
             "--expect-config", expected_cfg,
             "--expect-held-out", custody_info["digests"]["held_out_digest"],
             "--expect-run", expected_run,
-        ]
-        chk = subprocess.run(cmd, capture_output=True, text=True, check=False)
+        )
         if chk.returncode != 0:
             msg = (chk.stderr or chk.stdout).strip().replace("\n", "; ")
             reasons.append(f"check_evidence.py blocked Row 2 readiness: {msg[:300]}")
@@ -6961,13 +6978,10 @@ def run_eval_suite(args):
         }
         receipt_dest = state_dir / f"{task_id}.eval-runner-receipt.json"
         _atomic_write_readonly(receipt_dest, (json.dumps(receipt_doc, indent=2, sort_keys=True) + "\n").encode("utf-8"), mode=0o444)
-        chk = subprocess.run(
-            [
-                sys.executable, str(checker_path), str(record_dir / "eval-plan.json"), str(receipt_dest),
-                "--expect-plan", ep_sha, "--expect-revision", head_sha, "--expect-config", cfg_id,
-                "--expect-held-out", dig["held_out_digest"], "--expect-run", run_id,
-            ],
-            capture_output=True, text=True, check=False,
+        chk = _run_eval_checker_script(
+            checker_path, str(record_dir / "eval-plan.json"), str(receipt_dest),
+            "--expect-plan", ep_sha, "--expect-revision", head_sha, "--expect-config", cfg_id,
+            "--expect-held-out", dig["held_out_digest"], "--expect-run", run_id,
         )
         return {
             "ok": promote_ok and chk.returncode == 0,

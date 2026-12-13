@@ -15,7 +15,6 @@ portable-parallel	tests/fm-composer-lib.test.sh	277431
 portable-parallel	tests/fm-crew-state.test.sh	424650
 portable-parallel	tests/fm-ensure-agents-md.test.sh	2459
 portable-parallel	tests/fm-grok-harness.test.sh	16280
-portable-parallel	tests/fm-herdr-ci-lane.test.sh	1500
 portable-parallel	tests/fm-herdr-lab.test.sh	31502
 portable-parallel	tests/fm-lint-policy.test.sh	29068
 portable-parallel	tests/fm-lint-report.test.sh	667184
@@ -29,8 +28,6 @@ portable-parallel	tests/fm-send-settle.test.sh	4063
 portable-parallel	tests/fm-send-strict.test.sh	9028
 portable-parallel	tests/fm-spawn-batch.test.sh	12002
 portable-parallel	tests/fm-supervision-instructions.test.sh	3723
-portable-parallel	tests/fm-test-run-moved-treehouse.test.sh	15000
-portable-parallel	tests/fm-test-run.test.sh	1356235
 portable-parallel	tests/fm-tmux-submit-busy.test.sh	13804
 portable-parallel	tests/fm-transition-lib.test.sh	1284
 portable-parallel	tests/fm-x-mode.test.sh	47853
@@ -62,6 +59,7 @@ portable-serial	tests/fm-bearings-board-render.test.sh	19337
 portable-serial	tests/fm-bearings-board.test.sh	82828
 portable-serial	tests/fm-bearings-snapshot.test.sh	197898
 portable-serial	tests/fm-bootstrap-network-parallel.test.sh	39245
+portable-serial	tests/fm-bootstrap-review-runner.test.sh	13978
 portable-serial	tests/fm-bootstrap.test.sh	213430
 portable-serial	tests/fm-branch-supervision.test.sh	33731
 portable-serial	tests/fm-busy-adapter-wiring.test.sh	120773
@@ -118,6 +116,8 @@ portable-serial	tests/fm-cursor-harness.test.sh	30553
 portable-serial	tests/fm-cursor-primary-live-e2e.test.sh	890
 portable-serial	tests/fm-cursor-primary.test.sh	81994
 portable-serial	tests/fm-daemon.test.sh	56162
+portable-serial	tests/fm-design-gates-races.test.sh	96408
+portable-serial	tests/fm-design-gates.test.sh	90819
 portable-serial	tests/fm-devin-harness.test.sh	5494
 portable-serial	tests/fm-devin-signals-live-e2e.test.sh	1059
 portable-serial	tests/fm-disk-floor-relaunch.test.sh	6917
@@ -135,6 +135,7 @@ portable-serial	tests/fm-dsh-spawn.test.sh	186755
 portable-serial	tests/fm-duration-max-silent-relay.test.sh	45213
 portable-serial	tests/fm-duration-max-silent.test.sh	132983
 portable-serial	tests/fm-duration.test.sh	118983
+portable-serial	tests/fm-enforcement-plane-owned-paths.test.sh	177167
 portable-serial	tests/fm-extension-binding.test.sh	18217
 portable-serial	tests/fm-fleet-ledger.test.sh	31607
 portable-serial	tests/fm-fleet-snapshot-contribution-cleanup.test.sh	1100
@@ -158,9 +159,9 @@ portable-serial	tests/fm-grok-continuity-live-e2e.test.sh	566
 portable-serial	tests/fm-grok-stop-live-e2e.test.sh	786
 portable-serial	tests/fm-guard-audit-closure.test.sh	74466
 portable-serial	tests/fm-guard-lint.test.sh	21764
-portable-serial	tests/fm-guard-readiness-merge.test.sh	15000
-portable-serial	tests/fm-guard-readiness-review.test.sh	10000
-portable-serial	tests/fm-guard-readiness.test.sh	10000
+portable-serial	tests/fm-guard-readiness-merge.test.sh	152725
+portable-serial	tests/fm-guard-readiness-review.test.sh	43139
+portable-serial	tests/fm-guard-readiness.test.sh	49289
 portable-serial	tests/fm-guard-refcheck.test.sh	2255
 portable-serial	tests/fm-guard-stale-banner.test.sh	26224
 portable-serial	tests/fm-guard-telemetry.test.sh	5390
@@ -254,6 +255,7 @@ portable-serial	tests/fm-pr-reviewers.test.sh	1625
 portable-serial	tests/fm-pr-state-live-e2e.test.sh	926
 portable-serial	tests/fm-pr-state.test.sh	1324
 portable-serial	tests/fm-prepush-check.test.sh	2852
+portable-serial	tests/fm-prepush-hook.test.sh	11319
 portable-serial	tests/fm-proc-budget.test.sh	68886
 portable-serial	tests/fm-proc-guard.test.sh	17105
 portable-serial	tests/fm-procevent-proc.test.sh	22965
@@ -303,6 +305,7 @@ portable-serial	tests/fm-retired-jev-write-secrets-kind.test.sh	1366
 portable-serial	tests/fm-retired-persistent-cd-guard.test.sh	3784
 portable-serial	tests/fm-retired-spawn-brief-out-of-scope.test.sh	11460
 portable-serial	tests/fm-review-record.test.sh	7000
+portable-serial	tests/fm-review-runner.test.sh	371362
 portable-serial	tests/fm-rovo-harness.test.sh	22027
 portable-serial	tests/fm-rovo-signals-live-e2e.test.sh	1068
 portable-serial	tests/fm-scratch-leaks.test.sh	15759
@@ -461,7 +464,7 @@ portable-serial	tests/fm-watcher-lock.test.sh	209816
 portable-serial	tests/fm-work-progress.test.sh	177361
 portable-serial	tests/fm-worker-account-live-e2e.test.sh	4153
 portable-serial	tests/fm-worker-account.test.sh	182884
-portable-serial	tests/fm-write-confinement.test.sh	1029
+portable-serial	tests/fm-write-confinement.test.sh	80000
 portable-family-parallel	tests/fm-agy-harness.test.sh	143482
 portable-family-parallel	tests/fm-agy-primary.test.sh	135075
 portable-family-parallel	tests/fm-ask-user-authority.test.sh	1441
@@ -469,6 +472,7 @@ portable-family-parallel	tests/fm-backlog-atomicity.test.sh	748427
 portable-family-parallel	tests/fm-backlog-handoff.test.sh	89460
 portable-family-parallel	tests/fm-bearings-board.test.sh	124063
 portable-family-parallel	tests/fm-bootstrap-network-parallel.test.sh	46473
+portable-family-parallel	tests/fm-bootstrap-review-runner.test.sh	13978
 portable-family-parallel	tests/fm-bootstrap.test.sh	330369
 portable-family-parallel	tests/fm-branch-prompt-include.test.sh	913
 portable-family-parallel	tests/fm-branch-ref-dirs.test.sh	2493
@@ -492,6 +496,8 @@ portable-family-parallel	tests/fm-cursor-primary.test.sh	72915
 portable-family-parallel	tests/fm-daemon-herdr-backend.test.sh	778
 portable-family-parallel	tests/fm-daemon-pause-ceiling.test.sh	50232
 portable-family-parallel	tests/fm-daemon.test.sh	90658
+portable-family-parallel	tests/fm-design-gates-races.test.sh	96408
+portable-family-parallel	tests/fm-design-gates.test.sh	90819
 portable-family-parallel	tests/fm-devin-harness.test.sh	8978
 portable-family-parallel	tests/fm-dispatch-capacity.test.sh	7784
 portable-family-parallel	tests/fm-dispatch-resolve.test.sh	207707
@@ -502,6 +508,7 @@ portable-family-parallel	tests/fm-dod-gate-mirror.test.sh	9752
 portable-family-parallel	tests/fm-dod-lib.test.sh	34678
 portable-family-parallel	tests/fm-duration-native-sample.test.sh	1069
 portable-family-parallel	tests/fm-duration.test.sh	376472
+portable-family-parallel	tests/fm-enforcement-plane-owned-paths.test.sh	177167
 portable-family-parallel	tests/fm-extension-binding.test.sh	14143
 portable-family-parallel	tests/fm-fleet-sync.test.sh	39504
 portable-family-parallel	tests/fm-forge-detect.test.sh	1278
@@ -509,9 +516,9 @@ portable-family-parallel	tests/fm-fork-free-helpers.test.sh	3366
 portable-family-parallel	tests/fm-friction-ledger.test.sh	3675
 portable-family-parallel	tests/fm-gitignore-config.test.sh	378
 portable-family-parallel	tests/fm-gotmp.test.sh	5614
-portable-family-parallel	tests/fm-guard-readiness-merge.test.sh	84961
-portable-family-parallel	tests/fm-guard-readiness-review.test.sh	9141
-portable-family-parallel	tests/fm-guard-readiness.test.sh	33308
+portable-family-parallel	tests/fm-guard-readiness-merge.test.sh	152725
+portable-family-parallel	tests/fm-guard-readiness-review.test.sh	43139
+portable-family-parallel	tests/fm-guard-readiness.test.sh	49289
 portable-family-parallel	tests/fm-guard-stale-banner.test.sh	58763
 portable-family-parallel	tests/fm-harness-adapter-references.test.sh	970
 portable-family-parallel	tests/fm-harness-precedence.test.sh	13624
@@ -563,6 +570,7 @@ portable-family-parallel	tests/fm-pr-poll-template-update.test.sh	42542
 portable-family-parallel	tests/fm-pr-ready-reconcile.test.sh	130283
 portable-family-parallel	tests/fm-pr-reviewers.test.sh	1366
 portable-family-parallel	tests/fm-pr-state.test.sh	2110
+portable-family-parallel	tests/fm-prepush-hook.test.sh	11319
 portable-family-parallel	tests/fm-primary-hook-scope.test.sh	2999
 portable-family-parallel	tests/fm-procevent-quota.test.sh	20854
 portable-family-parallel	tests/fm-procevent-when.test.sh	32434
@@ -587,6 +595,7 @@ portable-family-parallel	tests/fm-remote-transport-lanes.test.sh	69979
 portable-family-parallel	tests/fm-review-record-taskless.test.sh	3266
 portable-family-parallel	tests/fm-review-record-zhipu.test.sh	26836
 portable-family-parallel	tests/fm-review-record.test.sh	38370
+portable-family-parallel	tests/fm-review-runner.test.sh	371362
 portable-family-parallel	tests/fm-rovo-harness.test.sh	35164
 portable-family-parallel	tests/fm-secondmate-harness.test.sh	297731
 portable-family-parallel	tests/fm-secondmate-lifecycle-e2e.test.sh	17781

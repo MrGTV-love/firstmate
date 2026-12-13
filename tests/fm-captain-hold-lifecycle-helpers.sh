@@ -159,6 +159,7 @@ run_cells_in_parallel() {  # <label> <cell command>...
 
 configure_merged_github() {  # <home> [head_sha] [base_sha]
   local home=$1 head_sha=${2:-1111111111111111111111111111111111111111} base_sha=${3:-0000000000000000000000000000000000000000}
+  printf '%s\n' "$head_sha" > "$home/configured-pr-head"
   cat > "$home/fakebin/gh" <<SH
 #!/usr/bin/env bash
 printf '%s\n' "\$*" >> "\$FM_TEST_GH_LOG"
@@ -213,7 +214,11 @@ SH
 }
 
 run_pr_merge() {  # <home> <id> <url>
-  local home=$1 head_sha=${FM_TEST_PR_HEAD:-1111111111111111111111111111111111111111}
+  local home=$1 head_sha=${FM_TEST_PR_HEAD:-}
+  if [ -z "$head_sha" ] && [ -f "$home/configured-pr-head" ]; then
+    head_sha=$(cat "$home/configured-pr-head")
+  fi
+  head_sha=${head_sha:-1111111111111111111111111111111111111111}
   shift
   # Yes-trigger independent PASS evidence must not bypass the separate hold guards.
   printf 'VERDICT: PASS head=%s\n' "$head_sha" > "$home/review.md"

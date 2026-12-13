@@ -1864,15 +1864,17 @@ test_merge_entrypoints_refuse_a_reused_task_incarnation() {
 test_merge_entrypoints_serialize_forced_teardown_before_task_reads() {
   local home id pr repo wt ready release merge_pid teardown_rc merge_rc real_grep
   local local_home local_id local_repo local_wt local_ready local_release local_pid
-  local local_teardown_rc local_merge_rc real_git before after
+  local local_teardown_rc local_merge_rc before after
 
   home=$(make_home teardown-race-pr-entrypoint)
-  configure_merged_github "$home"
   id=sample-teardown-race-pr
   pr=https://github.com/sample/sample/pull/33
   repo="$home/projects/sample-pr-race"
   wt="$home/projects/$id"
   fm_git_worktree "$repo" "$wt" "fm/$id"
+  printf 'serialized pr delivery\n' > "$wt/pr.txt"
+  git -C "$wt" add pr.txt && git -C "$wt" -c user.name=f -c user.email=f@example.invalid commit -q -m "serialized pr delivery"
+  configure_merged_github "$home" "$(git -C "$wt" rev-parse HEAD)" "$(git -C "$repo" rev-parse main)"
   tasks_in "$home" add "$id" "Ship the released pull request" --kind ship \
     --repo sample --start >/dev/null || fail "could not create the PR teardown-race fixture"
   fm_write_meta "$home/state/$id.meta" \
@@ -1957,24 +1959,23 @@ SH
     --decision-file "$local_home/race-answer.txt" >/dev/null \
     || fail "could not release the local teardown-race fixture"
 
-  real_git=$(command -v git)
   local_ready="$local_home/local-validation-ready"
   local_release="$local_home/local-validation-release"
-  cat > "$local_home/fakebin/git" <<'SH'
+  cat > "$local_home/fakebin/tasks-axi" <<'SH'
 #!/usr/bin/env bash
-if [ "$*" = "-C ${FM_TEST_RACE_REPO:-} rev-parse --short main" ]; then
-  output=$("$FM_TEST_REAL_GIT" "$@") || exit $?
+if [ "${FM_TEST_RACE_ARMED:-0}" = 1 ] && [ ! -e "${FM_TEST_RACE_READY:?}" ]; then
+  output=$("$FM_TEST_REAL_TASKS_AXI" "$@") || exit $?
   : > "$FM_TEST_RACE_READY"
   while [ ! -e "$FM_TEST_RACE_RELEASE" ] && [ "$SECONDS" -lt "${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ]; do sleep 0.01; done  # fixed-wait: pacing - stub leak cap (tests/lib.sh); the release file ends it
   printf '%s\n' "$output"
   exit 0
 fi
-exec "$FM_TEST_REAL_GIT" "$@"
+exec "$FM_TEST_REAL_TASKS_AXI" "$@"
 SH
-  chmod +x "$local_home/fakebin/git"
+  chmod +x "$local_home/fakebin/tasks-axi"
   before=$(git -C "$local_repo" rev-parse main)
-  PATH="$local_home/fakebin:$PATH" FM_TEST_REAL_GIT="$real_git" \
-    FM_TEST_RACE_REPO="$local_repo" FM_TEST_RACE_READY="$local_ready" \
+  PATH="$local_home/fakebin:$PATH" FM_TEST_REAL_TASKS_AXI="$TASKS_AXI_BIN" \
+    FM_TEST_RACE_ARMED=1 FM_TEST_RACE_READY="$local_ready" \
     FM_TEST_RACE_RELEASE="$local_release" FM_ROOT_OVERRIDE="$ROOT" \
     FM_HOME="$local_home" FM_STATE_OVERRIDE="$local_home/state" \
     FM_DATA_OVERRIDE="$local_home/data" FM_CONFIG_OVERRIDE="$local_home/config" \
@@ -2024,6 +2025,8 @@ test_released_merge_passes_the_entrypoint_and_lands() {
   wt="$home/projects/$id"
   fm_git_worktree "$repo" "$wt" "fm/$id"
   base_sha=$(git -C "$repo" rev-parse main)
+  printf 'approved pr delivery\n' > "$wt/approved.txt"
+  git -C "$wt" add approved.txt && git -C "$wt" -c user.name=f -c user.email=f@example.invalid commit -q -m "approved pr delivery"
   head_sha=$(git -C "$wt" rev-parse HEAD)
   configure_merged_github "$home" "$head_sha" "$base_sha"
   tasks_in "$home" add "$id" "Ship the approved pull request" --kind ship \
