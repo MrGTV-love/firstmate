@@ -42,17 +42,17 @@ def _python_module_names(rel_path: str) -> set[str]:
     return names
 
 
-def _extract_python_imports(py_file: Path, rel_path: str) -> set[str]:
-    """Extract imported module names and spec_from_file_location sibling targets."""
+def _extract_python_imports(py_file: Path, rel_path: str) -> tuple[set[str], bool]:
+    """Extract imported module names and sibling targets; return (refs, ok)."""
     refs: set[str] = set()
     try:
-        src = py_file.read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        return refs
+        src = py_file.read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
+        return refs, False
     try:
         tree = ast.parse(src, filename=str(py_file))
     except SyntaxError:
-        tree = None
+        return refs, False
 
     pkg_prefix = ""
     if rel_path.startswith("bin/"):
@@ -60,30 +60,34 @@ def _extract_python_imports(py_file: Path, rel_path: str) -> set[str]:
         if "/" in sub:
             pkg_prefix = sub.rsplit("/", 1)[0].replace("/", ".")
 
-    if tree is not None:
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Import):
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                refs.add(alias.name)
+                refs.add(alias.name.split(".", 1)[0])
+        elif isinstance(node, ast.ImportFrom):
+            base_mod = node.module or ""
+            if node.level and pkg_prefix:
+                anc = pkg_prefix.split(".")
+                up = max(0, node.level - 1)
+                kept = anc[: max(0, len(anc) - up)]
+                base_mod = ".".join([*kept, base_mod]) if base_mod else ".".join(kept)
+            if base_mod:
+                refs.add(base_mod)
+                refs.add(base_mod.split(".", 1)[0])
                 for alias in node.names:
-                    refs.add(alias.name)
-                    refs.add(alias.name.split(".", 1)[0])
-            elif isinstance(node, ast.ImportFrom):
-                base_mod = node.module or ""
-                if node.level and pkg_prefix:
-                    anc = pkg_prefix.split(".")
-                    up = max(0, node.level - 1)
-                    kept = anc[: max(0, len(anc) - up)]
-                    base_mod = ".".join([*kept, base_mod]) if base_mod else ".".join(kept)
-                if base_mod:
-                    refs.add(base_mod)
-                    refs.add(base_mod.split(".", 1)[0])
-                    for alias in node.names:
-                        if alias.name != "*":
-                            refs.add(f"{base_mod}.{alias.name}")
-            elif isinstance(node, ast.Constant) and isinstance(node.value, str):
-                val = node.value
-                if val.endswith((".py", ".sh", ".mjs")) and ("fm-" in val or "fm_" in val):
-                    refs.add(os.path.basename(val))
-    return refs
+                    if alias.name != "*":
+                        refs.add(f"{base_mod}.{alias.name}")
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+            val = node.value
+            if val.endswith((".py", ".sh", ".mjs", ".pl")) and ("fm-" in val or "fm_" in val):
+                refs.add(os.path.basename(val))
+            elif (val.startswith("fm_") or ".fm_" in val) and all(
+                p.isidentifier() for p in val.split(".") if p
+            ):
+                refs.add(val)
+                refs.add(val.split(".", 1)[0])
+    return refs, True
 
 
 def _strip_comments(text: str, ext: str) -> str:
@@ -116,21 +120,26 @@ def _iter_bin_files(root: Path) -> list[str]:
     return found
 
 
-def find_consumers(root: Path, target_rel: str) -> tuple[list[str], list[str]]:
-    """Return (direct_test_basenames, transitive_bin_relpaths) for target_rel."""
+def find_consumers(root: Path, target_rel: str) -> tuple[list[str], list[str], bool]:
+    """Return (direct_test_basenames, transitive_bin_relpaths, complete) for target_rel."""
     bin_files = _iter_bin_files(root)
     bin_texts: dict[str, str] = {}
     py_imports: dict[str, set[str]] = {}
+    complete = True
     for rel in bin_files:
         fp = root / rel
         ext = fp.suffix
         try:
-            raw = fp.read_text(encoding="utf-8", errors="replace")
-        except OSError:
+            raw = fp.read_text(encoding="utf-8")
+        except (OSError, UnicodeError):
+            complete = False
             continue
         bin_texts[rel] = _strip_comments(raw, ext)
         if ext == ".py":
-            py_imports[rel] = _extract_python_imports(fp, rel)
+            imp_set, py_ok = _extract_python_imports(fp, rel)
+            py_imports[rel] = imp_set
+            if not py_ok:
+                complete = False
 
     def _needles_for(rel_p: str) -> tuple[set[str], set[str]]:
         """Return (text_needles, py_module_needles) for rel_p."""
@@ -179,8 +188,11 @@ def find_consumers(root: Path, target_rel: str) -> tuple[list[str], list[str]]:
                     transitive_bins.append(cand)
                     next_frontier.append(cand)
         if not next_frontier:
+            frontier = []
             break
         frontier = next_frontier
+    if frontier:
+        complete = False
 
     # Direct test references (including test helpers sourced by *.test.sh)
     tests_dir = root / "tests"
@@ -231,7 +243,7 @@ def find_consumers(root: Path, target_rel: str) -> tuple[list[str], list[str]]:
                 if any(h in txt for h in helper_hits):
                     direct_tests.add(tf.name)
 
-    return sorted(direct_tests), sorted(transitive_bins)
+    return sorted(direct_tests), sorted(transitive_bins), complete
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -243,11 +255,16 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     if args.cmd == "consumers":
-        tests, bins = find_consumers(Path(args.root).resolve(), args.path)
-        for t in tests:
-            print(f"test\t{t}")
-        for b in bins:
-            print(f"bin\t{b}")
+        tests, bins, complete = find_consumers(Path(args.root).resolve(), args.path)
+        try:
+            for t in tests:
+                print(f"test\t{t}")
+            for b in bins:
+                print(f"bin\t{b}")
+            if not complete:
+                print("incomplete\t1")
+        except BrokenPipeError:
+            return 0
         return 0
     return 1
 

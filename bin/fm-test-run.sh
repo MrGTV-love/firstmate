@@ -2090,11 +2090,25 @@ families_for_unmapped_bin() {
     printf '%s\n' "$out"
     found=1
   fi
-  if [ "$BIN_FALLBACK_DEPTH" -eq 0 ] && [ -f "$inv_helper" ] && command -v python3 >/dev/null 2>&1; then
+  if [ "$BIN_FALLBACK_DEPTH" -eq 0 ] && [ -f "$inv_helper" ]; then
+    local inv_out='' inv_rc=0
+    if command -v python3 >/dev/null 2>&1; then
+      inv_out=$(python3 "$inv_helper" consumers --root "$ROOT" --path "$path" 2>/dev/null) || inv_rc=$?
+    else
+      inv_rc=127
+    fi
+    if [ "$inv_rc" -ne 0 ]; then
+      printf '__incomplete_scan__:%s\n' "$path"
+      return 0
+    fi
     BIN_FALLBACK_DEPTH=2
     while IFS=$'\t' read -r kind val; do
       [ -n "$kind" ] && [ -n "$val" ] || continue
       case "$kind" in
+        incomplete)
+          printf '__incomplete_scan__:%s\n' "$path"
+          found=1
+          ;;
         test)
           printf '__script__:%s\n' "$val"
           found=1
@@ -2107,7 +2121,7 @@ families_for_unmapped_bin() {
           fi
           ;;
       esac
-    done < <(python3 "$inv_helper" consumers --root "$ROOT" --path "$path" 2>/dev/null || true)
+    done <<<"$inv_out"
     BIN_FALLBACK_DEPTH=0
   elif [ "$BIN_FALLBACK_DEPTH" -lt 2 ]; then
     BIN_FALLBACK_DEPTH=$((BIN_FALLBACK_DEPTH + 1))
@@ -2363,8 +2377,14 @@ families_for_changed_path() {
     *) [ -e "$path" ] || doc_check_readers || true ;;
   esac
   case "$path" in
-    tests/manifests/weight-hints.tsv)
+    tests/manifests/weight-hints.tsv|tests/manifests/path-rules.tsv)
       printf '%s\n' "__script__:fm-test-manifests.test.sh"
+      printf '%s\n' "__script__:fm-ci-workflow.test.sh"
+      return 0
+      ;;
+    tests/manifests/lint-weight-hints.tsv)
+      printf '%s\n' "__script__:fm-test-manifests.test.sh"
+      printf '%s\n' "__script__:fm-lint.test.sh"
       printf '%s\n' "__script__:fm-ci-workflow.test.sh"
       return 0
       ;;
@@ -2524,6 +2544,43 @@ add_running_tests() {
   done
 }
 
+validate_path_rules_for_changed() {
+  local rules_file known
+  rules_file=$(path_rules_file)
+  [ -d "$ROOT/$MANIFEST_DIR_REL" ] || return 0
+  [ -f "$rules_file" ] && [ -r "$rules_file" ] || die "curated path-rules manifest missing or unreadable: $rules_file"
+  known=$(list_known_families)
+  if ! FM_KNOWN_FAMILIES="$known" awk -F '\t' '
+    BEGIN {
+      n = split(ENVIRON["FM_KNOWN_FAMILIES"], kf, "\n")
+      for (i = 1; i <= n; i++) if (kf[i] != "") fam[kf[i]] = 1
+      rows = 0
+    }
+    /\r/ { exit 1 }
+    /^[[:space:]]*$/ || /^#/ { next }
+    {
+      rows++
+      if (NF != 2 || $1 == "" || $2 == "" || $1 ~ /[[:space:]]/) exit 1
+      k = split($2, toks, ",")
+      if (k < 1) exit 1
+      for (j = 1; j <= k; j++) {
+        t = toks[j]
+        if (t == "") exit 1
+        if (t == "@runner-serial" || t == "@retirement" || t == "@file-readers" || t == "@unmapped-bin" || t == "@noop") continue
+        if (substr(t, 1, 12) == "@retirement:" && length(t) > 12) continue
+        if (substr(t, 1, 11) == "__script__:") {
+          if (substr(t, 12) !~ /^[A-Za-z0-9._-]+\.test\.sh$/) exit 1
+          continue
+        }
+        if (!(t in fam)) exit 1
+      }
+    }
+    END { if (rows == 0) exit 1 }
+  ' "$rules_file"; then
+    die "curated path-rules manifest malformed or empty: $rules_file"
+  fi
+}
+
 select_changed() {
   local base=$1 path entry fam script_name s unmapped=0
   local -a wanted_families=()
@@ -2532,6 +2589,7 @@ select_changed() {
   if ! git -C "$ROOT" rev-parse --verify "$base" >/dev/null 2>&1; then
     die "changed-file base ref not found: $base (pass --base <ref>)"
   fi
+  validate_path_rules_for_changed
 
   while IFS= read -r path; do
     [ -n "$path" ] || continue
@@ -2541,6 +2599,13 @@ select_changed() {
         __script__:*)
           script_name=${entry#__script__:}
           wanted_scripts+=("$script_name")
+          ;;
+        __incomplete_scan__:*)
+          if [ "$CHANGED_MAPPED_ONLY" -ne 0 ]; then
+            die "incomplete dependency scan under --changed-mapped-only for path: ${entry#__incomplete_scan__:}"
+          fi
+          log "incomplete dependency scan for source path (selecting full suite): ${entry#__incomplete_scan__:}"
+          unmapped=1
           ;;
         __unmapped__:*)
           log "no changed-test mapping for source path: ${entry#__unmapped__:}"

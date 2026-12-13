@@ -67,6 +67,8 @@ ROOT_OVERRIDE=''
 REGISTRY=''
 ALLOWLIST=''
 RETIRED=
+SITES_JSON_IN=''
+PARTIAL_SITES=0
 JSON=0
 COUNTS=0
 
@@ -82,6 +84,8 @@ while [ $# -gt 0 ]; do
     --registry) [ $# -ge 2 ] || die_usage "--registry needs a value"; REGISTRY=$2; shift 2 ;;
     --allowlist) [ $# -ge 2 ] || die_usage "--allowlist needs a value"; ALLOWLIST=$2; shift 2 ;;
     --retired) [ $# -ge 2 ] || die_usage "--retired needs a value"; RETIRED=$2; shift 2 ;;
+    --sites-json) [ $# -ge 2 ] || die_usage "--sites-json needs a value"; SITES_JSON_IN=$2; shift 2 ;;
+    --partial-sites) PARTIAL_SITES=1; shift ;;
     --json) JSON=1; shift ;;
     --counts) COUNTS=1; shift ;;
     -h|--help) usage; exit 0 ;;
@@ -118,15 +122,33 @@ SITES_HELPER="$SCRIPT_DIR/fm-guard-sites.py"
 command -v python3 >/dev/null 2>&1 || { echo "error: python3 is required" >&2; exit 2; }
 SITES_JSON=$(mktemp "${TMPDIR:-/tmp}/fm-guard-sites.XXXXXX") || exit 2
 trap 'rm -f "$VIOLATIONS" "$SITES_JSON"' EXIT
-if [ "$MODE" = new-or-touched ]; then
+if [ -n "$SITES_JSON_IN" ] && [ -r "$SITES_JSON_IN" ]; then
+  cp "$SITES_JSON_IN" "$SITES_JSON"
+  sites_rc=$?
+elif [ "$MODE" = new-or-touched ]; then
   python3 "$SITES_HELPER" --root "$ROOT" --registry "$REGISTRY" --touched-since "$BASE_REF" >"$SITES_JSON"
+  sites_rc=$?
 else
   python3 "$SITES_HELPER" --root "$ROOT" --registry "$REGISTRY" >"$SITES_JSON"
+  sites_rc=$?
 fi
-case $? in
+case $sites_rc in
   0) ;;
   *) echo "error: refusal site discovery failed (base ref '$BASE_REF' in new-or-touched mode)" >&2; exit 2 ;;
 esac
+if [ "$MODE" = new-or-touched ]; then
+  s3_base=$(mktemp "${TMPDIR:-/tmp}/fm-guard-s3base.XXXXXX") || exit 2
+  s3_ids=$(mktemp "${TMPDIR:-/tmp}/fm-guard-s3ids.XXXXXX") || { rm -f "$s3_base"; exit 2; }
+  if git -C "$ROOT" rev-parse --verify "$BASE_REF" >/dev/null 2>&1 \
+    && git -C "$ROOT" show "$BASE_REF:docs/guards/registry.json" >"$s3_base" 2>/dev/null; then
+    jq -r --slurpfile base "$s3_base" '(.guards | group_by(.id) | map(sort)) as $now | ($base[0].guards | group_by(.id) | map(sort)) as $was | ($now - $was)[] | .[0].id' "$REGISTRY" >"$s3_ids" 2>/dev/null || : >"$s3_ids"
+    if [ -s "$s3_ids" ]; then
+      python3 "$SITES_HELPER" --root "$ROOT" --registry "$REGISTRY" --check-fragile-guards "$s3_ids" --fragile-only \
+        | while IFS=$'\t' read -r rule id msg; do [ -n "$rule" ] && violation "$rule" "$id" "$msg"; done
+    fi
+  fi
+  rm -f "$s3_base" "$s3_ids"
+fi
 jq -r '.sites[] | select(.entry == null)
   | ["S1", .key, "\(.file):\(.line) [\(.sig)] \(.text[0:110]) maps to no registry entry: add a sites marker to the guard that owns it"] | @tsv' "$SITES_JSON" \
   | while IFS=$'\t' read -r rule id msg; do violation "$rule" "$id" "$msg"; done
@@ -492,9 +514,12 @@ shown=${counts#* }
 [ "$JSON" -eq 1 ] || awk -F'\t' '{printf "VIOLATION %s %s: %s\n", $1, $2, $3}' "$SC"
 
 stale=0
-stale_lines=$(awk -F'\t' -v vf="$VIOLATIONS" '
-  FILENAME == vf {seen[$1 "\t" $2] = 1; next}
-  $1 != "" && !(($2 "\t" $1) in seen) {print $2 "\t" $1}' "$VIOLATIONS" "$ALLOWED_FILE")
+stale_lines=''
+if [ "$PARTIAL_SITES" -eq 0 ]; then
+  stale_lines=$(awk -F'\t' -v vf="$VIOLATIONS" '
+    FILENAME == vf {seen[$1 "\t" $2] = 1; next}
+    $1 != "" && !(($2 "\t" $1) in seen) {print $2 "\t" $1}' "$VIOLATIONS" "$ALLOWED_FILE")
+fi
 if [ -n "$stale_lines" ]; then
   stale=$(printf '%s\n' "$stale_lines" | wc -l | tr -d ' ')
   [ "$JSON" -eq 1 ] || printf '%s\n' "$stale_lines" \

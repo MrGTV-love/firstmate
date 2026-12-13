@@ -1351,161 +1351,8 @@ crew_dispatch_validate() {
 # restart rather than waiting for a parent's cross-home nudge; the fleet
 # snapshot's classifier and bin/fm-secondmate-reconcile.sh's nudge stay as
 # backstops for what this cannot see. Never reads or writes another home.
-backlog_record_reconcile() {
-  local marker meta control_lock meta_lock id row label has_record=0 gate_status row_states have_row_states
-  # A fresh home with no state directory has no physical task records to pair.
-  # Keep bootstrap diagnostics working without creating state just for a no-op.
-  [ -e "$STATE" ] || [ -L "$STATE" ] || return 0
-  if ! fm_backlog_directory_present "$STATE" "state directory"; then
-    echo "error: backlog reconciliation refused: $FM_BACKLOG_TRANSITION_ERROR" >&2
-    return 2
-  fi
-  if fm_backlog_transition_applies "$CONFIG" "$DATA" "$BOOTSTRAP_BACKLOG_GATE_KIND"; then
-    :
-  else
-    gate_status=$?
-    if [ "$gate_status" -eq 2 ]; then
-      echo "error: backlog reconciliation cannot access configured data directory $DATA ($FM_BACKLOG_TRANSITION_ERROR)" >&2
-      return 2
-    fi
-    return 0
-  fi
-  # Keep the wake/lock library's source-time state-directory creation inside
-  # this mutating sweep, so FM_BOOTSTRAP_DETECT_ONLY remains read-only.
-  # shellcheck source=bin/fm-wake-lib.sh disable=SC1091
-  . "$SCRIPT_DIR/fm-wake-lib.sh"
-
-  # Finish any close an interrupted cleanup recorded but never landed.
-  for marker in "$STATE"/*.backlog-close; do
-    [ -e "$marker" ] || [ -L "$marker" ] || continue
-    if ! fm_backlog_record_present "$marker" "pending-close record" "$STATE"; then
-      echo "BACKLOG_RECONCILE: unsafe pending close refused: $FM_BACKLOG_TRANSITION_ERROR"
-      return 2
-    fi
-    label=$(basename "$marker" .backlog-close)
-    if fm_teardown_return_pending "$STATE" "$label"; then
-      echo "BACKLOG_RECONCILE: $label: its teardown still owes a pool slot return; leaving the recorded close for the teardown retry"
-      continue
-    fi
-    control_lock="$STATE/.control-$label.lock"
-    meta_lock=$(fm_meta_lock_path "$STATE/$label.meta") || continue
-    fm_lock_try_acquire "$control_lock" || continue
-    if ! fm_lock_try_acquire "$meta_lock"; then
-      fm_lock_release "$control_lock"
-      continue
-    fi
-    if fm_backlog_close_marker_replay "$STATE" "$marker" "$DATA" "$CONFIG"; then
-      case "$FM_BACKLOG_CLOSE_REPLAY_RESULT" in
-        closed)
-          echo "BOOTSTRAP_INFO: closed the backlog item for $label that an interrupted cleanup left open"
-          ;;
-        closed_incomplete)
-          echo "BOOTSTRAP_INFO: closed the backlog item for $label after interrupted cleanup; its endpoint or local copy may remain and should be reconciled"
-          ;;
-        retained)
-          echo "BOOTSTRAP_INFO: kept the captain call for $label open with its deliverable recorded after an interrupted cleanup"
-          ;;
-        retained_incomplete)
-          echo "BOOTSTRAP_INFO: kept the captain call for $label open with its deliverable recorded after interrupted cleanup; its endpoint or local copy may remain and should be reconciled"
-          ;;
-        answered)
-          echo "BOOTSTRAP_INFO: finished the interrupted cleanup for $label; the captain had already answered its call"
-          ;;
-      esac
-    else
-      echo "BACKLOG_RECONCILE: $label: recorded backlog close could not be replayed: $FM_BACKLOG_TRANSITION_ERROR"
-    fi
-    fm_lock_release "$meta_lock"
-    fm_lock_release "$control_lock"
-  done
-
-  # A home that owns no records has nothing to pair, so it never pays for a
-  # backlog read. A pending close remains authoritative even when replay failed:
-  # the record sweep below must not start that item while its marker survives.
-  for meta in "$STATE"/*.meta; do
-    [ -e "$meta" ] || [ -L "$meta" ] || continue
-    if ! fm_backlog_record_present "$meta" "task record" "$STATE"; then
-      echo "BACKLOG_RECONCILE: unsafe worker record refused: $FM_BACKLOG_TRANSITION_ERROR"
-      return 2
-    fi
-    has_record=1
-    break
-  done
-  [ "$has_record" = 1 ] || return 0
-  # Only a queued row is ever healed below, so one read of every row's state lets
-  # a record whose item exists and is not queued skip its own backlog read. A
-  # record with no row in the answer, or a queued one, is still probed exactly as
-  # before, and a read that cannot be trusted probes every record.
-  row_states=
-  have_row_states=0
-  if row_states=$(fm_backlog_row_states "$DATA"); then
-    have_row_states=1
-    # Command substitution drops the final newline; restore it so the last row
-    # is delimited on both sides like every other.
-    row_states=$'\n'"$row_states"$'\n'
-  else
-    # A bound hit here means the backend is wedged. Latch it, as every other
-    # bounded read does, so the per-record reads below do not wait it out again.
-    [ "$?" -ne 124 ] || FM_BACKLOG_ROW_SHOW_WEDGED=1
-  fi
-  for meta in "$STATE"/*.meta; do
-    [ -e "$meta" ] || [ -L "$meta" ] || continue
-    if ! fm_backlog_record_present "$meta" "task record" "$STATE"; then
-      echo "BACKLOG_RECONCILE: unsafe worker record refused: $FM_BACKLOG_TRANSITION_ERROR"
-      return 2
-    fi
-    id=$(basename "$meta" .meta)
-    control_lock="$STATE/.control-$id.lock"
-    meta_lock=$(fm_meta_lock_path "$meta") || continue
-    fm_lock_try_acquire "$control_lock" || continue
-    if ! fm_lock_try_acquire "$meta_lock"; then
-      fm_lock_release "$control_lock"
-      continue
-    fi
-    if [ -e "$STATE/$id.backlog-close" ] || [ -L "$STATE/$id.backlog-close" ]; then
-      fm_lock_release "$meta_lock"
-      fm_lock_release "$control_lock"
-      continue
-    fi
-    if ! fm_backlog_record_present "$meta" "task record" "$STATE"; then
-      echo "BACKLOG_RECONCILE: $id: post-lock worker record check refused: $FM_BACKLOG_TRANSITION_ERROR"
-      fm_lock_release "$meta_lock"
-      fm_lock_release "$control_lock"
-      return 2
-    fi
-    if [ "$(fm_meta_get "$meta" kind)" != secondmate ] \
-       && [ "$(fm_meta_get "$meta" cleanup_recovery)" != orca ]; then
-      row=
-      if [ "$have_row_states" = 1 ]; then
-        case "$row_states" in
-          *$'\n'"$id:queued"$'\n'*) ;;
-          *$'\n'"$id:"*)
-            fm_lock_release "$meta_lock"
-            fm_lock_release "$control_lock"
-            continue
-            ;;
-        esac
-      fi
-      if fm_backlog_row_probe "$DATA" "$id"; then
-        row=$FM_BACKLOG_ROW_STATE
-      elif [ "$FM_BACKLOG_ROW_RESULT" != not_found ]; then
-        echo "BACKLOG_RECONCILE: $id: worker record exists but its backlog item could not be read: $FM_BACKLOG_ROW_ERROR"
-      fi
-      # Heal only the unambiguous case: a queued row for a record this home
-      # already owns. A held row is the captain's to move, and a closed row is a
-      # contradiction this sweep must not resolve by resurrecting the item.
-      if [ "$row" = "queued no no" ]; then
-        if fm_backlog_start "$DATA" "$id"; then
-          echo "BOOTSTRAP_INFO: marked $id in flight to match the worker this home already owns"
-        else
-          echo "BACKLOG_RECONCILE: $id: worker record exists but its backlog item could not be moved to In flight: $FM_BACKLOG_TRANSITION_ERROR"
-        fi
-      fi
-    fi
-    fm_lock_release "$meta_lock"
-    fm_lock_release "$control_lock"
-  done
-}
+# shellcheck disable=SC2120 # Wrapper forwards optional arguments verbatim.
+backlog_record_reconcile() { _fm_bootstrap_backlog_record_reconcile_impl "$@"; }
 
 startup_memory_budget_setup() {
   # Primary bootstrap owns default publication. A secondmate is deliberately
@@ -1563,6 +1410,7 @@ if [ "${FM_BOOTSTRAP_DETECT_ONLY:-0}" != 1 ] && local_phase; then
     for BOOTSTRAP_BACKLOG_MARKER in "$STATE"/*.backlog-close; do
       [ -e "$BOOTSTRAP_BACKLOG_MARKER" ] || [ -L "$BOOTSTRAP_BACKLOG_MARKER" ] || continue
       if ! fm_backlog_record_present "$BOOTSTRAP_BACKLOG_MARKER" "pending-close record" "$STATE"; then
+        echo "BACKLOG_RECONCILE: unsafe pending close refused: $FM_BACKLOG_TRANSITION_ERROR"
         echo "error: bootstrap refused unsafe pending close ($FM_BACKLOG_TRANSITION_ERROR)" >&2
         exit 1
       fi
@@ -1573,6 +1421,7 @@ if [ "${FM_BOOTSTRAP_DETECT_ONLY:-0}" != 1 ] && local_phase; then
       for BOOTSTRAP_BACKLOG_META in "$STATE"/*.meta; do
         [ -e "$BOOTSTRAP_BACKLOG_META" ] || [ -L "$BOOTSTRAP_BACKLOG_META" ] || continue
         if ! fm_backlog_record_present "$BOOTSTRAP_BACKLOG_META" "task record" "$STATE"; then
+          echo "BACKLOG_RECONCILE: unsafe worker record refused: $FM_BACKLOG_TRANSITION_ERROR"
           echo "error: bootstrap refused unsafe worker record ($FM_BACKLOG_TRANSITION_ERROR)" >&2
           exit 1
         fi
@@ -1582,6 +1431,17 @@ if [ "${FM_BOOTSTRAP_DETECT_ONLY:-0}" != 1 ] && local_phase; then
           break
         fi
       done
+    fi
+    if [ "$BOOTSTRAP_BACKLOG_GATE_KIND" = secondmate ] && fm_tasks_axi_compatible; then
+      fm_backlog_tasks_axi_addressing "$DATA" 2>/dev/null || true
+      if [ -n "${FM_BACKLOG_AXI_FILE:-}" ]; then
+        if [ -f "$FM_BACKLOG_AXI_FILE" ] && [ ! -L "$FM_BACKLOG_AXI_FILE" ] \
+           && grep -Eq '(^## In flight|,in_flight,)' "$FM_BACKLOG_AXI_FILE" 2>/dev/null; then
+          BOOTSTRAP_BACKLOG_GATE_KIND=ship
+        fi
+      elif fm_backlog_config_present "$FM_HOME" "$FM_HOME"; then
+        BOOTSTRAP_BACKLOG_GATE_KIND=ship
+      fi
     fi
   fi
   if fm_backlog_transition_applies "$CONFIG" "$DATA" "$BOOTSTRAP_BACKLOG_GATE_KIND"; then
@@ -1594,6 +1454,7 @@ if [ "${FM_BOOTSTRAP_DETECT_ONLY:-0}" != 1 ] && local_phase; then
     fi
   fi
   startup_memory_budget_setup
+  # shellcheck disable=SC2119 # Wrapper accepts zero arguments here.
   if backlog_record_reconcile; then
     :
   else

@@ -67,13 +67,17 @@ VARIABLES
     mergeSeen,  \* tasks whose merge the forge reported
     merged,     \* merged[t]: the commits t's branch held when the forge merged it
     rowDone,    \* tasks whose backlog row is done
-    dropped     \* tasks the captain dropped, with their commits
+    dropped,    \* tasks the captain dropped, with their commits
+    stackDirty, \* open stacked child tasks in post-squash DIRTY state awaiting restack
+    restackJournal, \* open stacked child tasks with durable pre-merge restack journal + custody
+    stackManual \* stacked child tasks explicitly escalated to manual restack with custody retained
 
 cvars == <<made, copy, nest, copyTips, custody, baseReach, remoteRefs,
-           mergeSeen, merged, rowDone, dropped>>
+           mergeSeen, merged, rowDone, dropped, stackDirty, restackJournal, stackManual>>
 supervisor == <<lock, host, ackCur>>
 vars == <<task, lock, host, ackCur, made, copy, nest, copyTips, custody,
-          baseReach, remoteRefs, mergeSeen, merged, rowDone, dropped, pr>>
+          baseReach, remoteRefs, mergeSeen, merged, rowDone, dropped,
+          stackDirty, restackJournal, stackManual, pr>>
 
 Verdicts == {"accept", "reject", "blocked-firstmate", "blocked-captain"}
 Outcomes == {"drop", "amend", "retry", "resume"}
@@ -88,7 +92,10 @@ Min(a, b) == IF a < b THEN a ELSE b
 (* One task's row.  The first group are records the code already keeps;    *)
 (* the phase is derived from them and never stored.                        *)
 Row(m) ==
-    [meta     |-> m,        \* state/<id>.meta exists
+    [meta     |-> m,        \* valid state/<id>.meta exists
+     inFlight |-> m,        \* backlog row is in_flight
+     spawning |-> FALSE,    \* pre-start window: .meta published before tasks-axi start
+     closing  |-> FALSE,    \* teardown window: validated state/<id>.backlog-close exists
      alive    |-> m,        \* the worker's endpoint is live
      paused   |-> FALSE,    \* last status is paused: with an until past
                             \* MaxWait (a nearer until is one more window)
@@ -131,6 +138,9 @@ CustodyStart ==
     /\ merged = [t \in Tasks |-> {}]
     /\ rowDone = {}
     /\ dropped = {}
+    /\ stackDirty = {}
+    /\ restackJournal = {}
+    /\ stackManual = {}
 
 SupervisorStart == lock = "free" /\ host = "up" /\ ackCur = TRUE
 
@@ -390,15 +400,45 @@ Die(t) ==
 ---------------------------------------------------------------------------
 (* Firstmate's decisions: no fairness.                                     *)
 
-\* fm-spawn.sh succeeds for a task refused for capacity.
-Spawn(t) ==
+\* Step 1 of fm-spawn.sh (including --lease-only): publish valid state/<id>.meta
+\* under control_lock -> meta_lock before raw tasks-axi start commits.
+SpawnPublishMeta(t) ==
     LET r == task[t] IN
-    /\ ~r.meta /\ ~r.closed
-    /\ Set(t, [r EXCEPT !.meta = TRUE, !.alive = TRUE, !.quiet = FALSE])
+    /\ ~r.meta /\ ~r.inFlight /\ ~r.spawning /\ ~r.closing /\ ~r.closed
+    /\ Set(t, [r EXCEPT !.meta = TRUE, !.spawning = TRUE, !.alive = FALSE, !.quiet = FALSE])
+
+\* Step 2 of fm-spawn.sh (or fm-bootstrap.sh pre-start replay): commit raw
+\* tasks-axi start so the row enters in_flight with its valid .meta already on disk.
+SpawnCommitStart(t) ==
+    LET r == task[t] IN
+    /\ r.meta /\ r.spawning /\ ~r.closing /\ ~r.closed
+    /\ Set(t, [r EXCEPT !.inFlight = TRUE, !.spawning = FALSE, !.alive = TRUE, !.quiet = FALSE])
+
+\* Rollback of fm-spawn.sh when raw tasks-axi start fails: remove provisional .meta.
+SpawnRollback(t) ==
+    LET r == task[t] IN
+    /\ r.meta /\ r.spawning /\ ~r.inFlight /\ ~r.closing /\ ~r.closed
+    /\ Set(t, [r EXCEPT !.meta = FALSE, !.spawning = FALSE, !.alive = FALSE, !.quiet = FALSE])
+
+\* orphan-in-flight: bare fm-tasks-axi.sh start moves a ship or scout row to
+\* in_flight without valid state/<id>.meta.
+BareBacklogStart(t) ==
+    LET r == task[t] IN
+    /\ Variant = "orphan-in-flight"
+    /\ ~r.meta /\ ~r.inFlight /\ ~r.spawning /\ ~r.closing /\ ~r.closed
+    /\ Set(t, [r EXCEPT !.inFlight = TRUE])
+
+\* orphan-in-flight: fm-tasks-axi.sh reopen demotes an in_flight ship or
+\* scout row while state/<id>.meta or state/<id>.backlog-close still lives.
+ReopenWithLiveMeta(t) ==
+    LET r == task[t] IN
+    /\ Variant = "orphan-in-flight"
+    /\ (r.meta \/ r.closing) /\ r.inFlight /\ ~r.closed
+    /\ Set(t, [r EXCEPT !.inFlight = FALSE])
 
 Relaunch(t) ==
     LET r == task[t] IN
-    /\ r.meta /\ ~r.alive /\ ~r.closed
+    /\ r.meta /\ ~r.spawning /\ ~r.closing /\ ~r.alive /\ ~r.closed
     /\ Set(t, [r EXCEPT !.alive = TRUE, !.paused = FALSE, !.quiet = FALSE])
 
 \* Firstmate obtains the evidence a blocked verdict named; the head is
@@ -451,10 +491,30 @@ Relay(t) ==
 ---------------------------------------------------------------------------
 (* The forge: no fairness.  A merge observation is the ship's close.       *)
 
-Merge(t) ==
+\* 4-step marked teardown (bin/fm-teardown.sh + fm_backlog_close_marker_replay):
+TeardownStageMarker(t) ==
     LET r == task[t] IN
-    /\ ~r.closed /\ r.verdict = "accept"
-    /\ Set(t, ClosedRow)
+    /\ ~r.closed /\ ~r.spawning /\ ~r.closing /\ r.meta /\ r.inFlight /\ r.verdict = "accept"
+    /\ Set(t, [r EXCEPT !.closing = TRUE, !.alive = FALSE])
+
+TeardownRemoveMeta(t) ==
+    LET r == task[t] IN
+    /\ ~r.closed /\ r.closing /\ r.meta
+    /\ Set(t, [r EXCEPT !.meta = FALSE])
+
+TeardownCloseBacklog(t) ==
+    LET r == task[t] IN
+    /\ ~r.closed /\ r.closing /\ ~r.meta
+    /\ Set(t, [ClosedRow EXCEPT !.closing = TRUE])
+
+TeardownClearMarker(t) ==
+    LET r == task[t] IN
+    /\ r.closed /\ r.closing
+    /\ Set(t, [r EXCEPT !.closing = FALSE])
+
+TeardownStep(t) ==
+    TeardownStageMarker(t) \/ TeardownRemoveMeta(t)
+        \/ TeardownCloseBacklog(t) \/ TeardownClearMarker(t)
 
 ---------------------------------------------------------------------------
 (* The captain hears of a hold out of band, or from Main.                  *)
@@ -498,7 +558,9 @@ Drain ==
 ---------------------------------------------------------------------------
 
 FirstmateStep(t) ==
-    Spawn(t) \/ Relaunch(t) \/ ObtainEvidence(t) \/ Relay(t)
+    SpawnPublishMeta(t) \/ SpawnCommitStart(t) \/ SpawnRollback(t)
+        \/ BareBacklogStart(t) \/ ReopenWithLiveMeta(t)
+        \/ Relaunch(t) \/ ObtainEvidence(t) \/ Relay(t)
 
 Next ==
     \/ Drain
@@ -509,7 +571,7 @@ Next ==
         \/ Report(t) \/ Pause(t) \/ Finish(t) \/ Die(t)
         \/ FirstmateStep(t)
         \/ \E v \in Verdicts : Grade(t, v)
-        \/ Merge(t)
+        \/ TeardownStep(t)
         \/ \E o \in Outcomes : Answer(t, o)
 
 \* Only time and the OS scheduler are fair; Main is not, except that
@@ -573,6 +635,9 @@ CUnchanged(changed) ==
     /\ IF "merged" \in changed THEN TRUE ELSE merged' = merged
     /\ IF "rowDone" \in changed THEN TRUE ELSE rowDone' = rowDone
     /\ IF "dropped" \in changed THEN TRUE ELSE dropped' = dropped
+    /\ IF "stackDirty" \in changed THEN TRUE ELSE stackDirty' = stackDirty
+    /\ IF "restackJournal" \in changed THEN TRUE ELSE restackJournal' = restackJournal
+    /\ IF "stackManual" \in changed THEN TRUE ELSE stackManual' = stackManual
 
 Reclaimers == {"sweep", "teardown"}
 
@@ -704,6 +769,55 @@ ForgeMerge(t) ==
     /\ merged' = [merged EXCEPT ![t] = Origin(t)]
     /\ CUnchanged({"mergeSeen", "merged"})
 
+\* Step 1 of stacked squash-merge (bin/fm-pr-merge.sh): parent PR squash-merges
+\* on the forge while an open child PR is stacked on it, placing the child into
+\* the post-squash dirty state until restack replay finishes.  The target first
+\* holds parent and child commits in refs/fm/custody/* and persists the durable
+\* restack journal before calling gh pr merge; stacked-squash-dirty omits pre-merge
+\* custody/journal or loses recovery intent before restacking completes.
+SquashParentMerge(parent, child) ==
+    /\ parent # child
+    /\ Open(parent) /\ Open(child)
+    /\ parent \notin mergeSeen /\ child \notin mergeSeen
+    /\ child \notin stackDirty /\ child \notin stackManual
+    /\ Origin(parent) # {} /\ Origin(child) # {}
+    /\ mergeSeen' = mergeSeen \cup {parent}
+    /\ merged' = [merged EXCEPT ![parent] = Origin(parent)]
+    /\ stackDirty' = stackDirty \cup {child}
+    /\ custody' = IF Variant = "stacked-squash-dirty"
+                  THEN custody
+                  ELSE custody \cup Origin(parent) \cup Origin(child)
+    /\ restackJournal' = IF Variant = "stacked-squash-dirty"
+                         THEN restackJournal
+                         ELSE restackJournal \cup {child}
+    /\ CUnchanged({"custody", "mergeSeen", "merged", "stackDirty", "restackJournal"})
+
+LoseRestackJournal(child) ==
+    /\ Variant = "stacked-squash-dirty"
+    /\ child \in stackDirty /\ child \in restackJournal
+    /\ restackJournal' = restackJournal \ {child}
+    /\ CUnchanged({"restackJournal"})
+
+\* Step 2 of stacked squash-merge (post-merge replay or crash-recovery rerun):
+\* a journaled child either restacks cleanly (clearing stackDirty) or, on
+\* conflict / changed tip / cyclic topology, transitions to explicit
+\* stackManual while its pre-merge commits remain held in refs/fm/custody/*
+\* (verified by NoLostCommitStrict) before the journal clears.
+RestackJournalReplayClean(child) ==
+    /\ child \in restackJournal
+    /\ stackDirty' = stackDirty \ {child}
+    /\ restackJournal' = restackJournal \ {child}
+    /\ CUnchanged({"stackDirty", "restackJournal"})
+
+RestackJournalReplayManual(child) ==
+    /\ child \in restackJournal
+    /\ stackManual' = stackManual \cup {child}
+    /\ restackJournal' = restackJournal \ {child}
+    /\ CUnchanged({"restackJournal", "stackManual"})
+
+RestackJournalReplay(child) ==
+    RestackJournalReplayClean(child) \/ RestackJournalReplayManual(child)
+
 \* An ancestry-preserving merge reaches the clone's default branch: fetch
 \* and fast-forward to what the forge merged, not to later pushes.
 SyncBase(t) ==
@@ -747,6 +861,9 @@ CustodyNext ==
         \/ \E by \in Reclaimers : Reclaim(t, by) \/ Crash(t, by)
         \/ ForgeDeleteBranch(t)
         \/ ForgeMerge(t)
+        \/ \E child \in Tasks : SquashParentMerge(t, child)
+        \/ LoseRestackJournal(t)
+        \/ RestackJournalReplay(t)
         \/ SyncBase(t)
         \/ Close(t)
         \/ CaptainDrop(t)
@@ -755,6 +872,9 @@ CustodyNext ==
 
 \* Safety only: no custody property needs an actor to move.
 CustodySpec == CustodyInit /\ [][CustodyNext]_vars
+
+CustodyFairSpec ==
+    CustodySpec /\ \A t \in Tasks : WF_vars(RestackJournalReplay(t))
 
 \* Tasks are interchangeable, and so are commits: TLC checks one state of
 \* each set that differs only in their names.  Sound for safety only.
@@ -824,12 +944,30 @@ ClosedImpliesMerged == \A t \in rowDone : t \in mergeSeen \/ t \in dropped
 \* Safety: no hail window delivers to the captain twice.
 NotifyOncePerWindow == \A t \in Tasks : task[t].sent <= 1
 
+BacklogMetaCoupled ==
+    \A t \in Tasks :
+        /\ (task[t].inFlight => (task[t].meta \/ task[t].closing))
+        /\ (task[t].meta => ((task[t].inFlight \/ task[t].spawning) /\ ~task[t].closed))
+
+\* Safety: every post-squash dirty child is either durably journaled for
+\* automatic replay or explicitly escalated to manual restack (with its
+\* commits preserved in custody under NoLostCommitStrict) — never silently
+\* unjournaled without manual escalation.
+StackedDirtyAccounted == stackDirty \subseteq (restackJournal \cup stackManual)
+
+\* Liveness (under CustodyFairSpec): every post-squash dirty child
+\* eventually settles to clean restacked or explicit manual escalation.
+StackedDirtySettles == \A t \in Tasks : []<>(t \notin stackDirty \/ t \in stackManual)
+
 TypeOK ==
     /\ lock \in {"free", "dead"}
     /\ host \in {"up", "down", "recovering", "recovered"}
     /\ ackCur \in BOOLEAN
     /\ \A t \in Tasks :
         LET r == task[t] IN
+        /\ r.inFlight \in BOOLEAN
+        /\ r.spawning \in BOOLEAN
+        /\ r.closing \in BOOLEAN
         /\ r.verdict \in {"none"} \cup Verdicts
         /\ r.round \in 0..(RoundCap + 1)
         /\ r.hold \in {"none", "captain"}
@@ -852,6 +990,9 @@ CustodyTypeOK ==
     /\ merged \in [Tasks -> SUBSET Commits]
     /\ mergeSeen \subseteq Tasks /\ rowDone \subseteq Tasks
     /\ dropped \subseteq Tasks
+    /\ stackDirty \subseteq Tasks
+    /\ restackJournal \subseteq Tasks
+    /\ stackManual \subseteq Tasks
 
 ---------------------------------------------------------------------------
 (***************************************************************************)
@@ -1042,6 +1183,15 @@ ForgeApply(t) ==
                     /\ UNCHANGED <<task, supervisor, cvars>>
           ELSE SetPR(t, [r EXCEPT !.call = NoCall])
 
+ForgeDirectMerge(t) ==
+    LET r == pr[t] IN
+    /\ Variant = "forge-direct-bypass"
+    /\ ~r.merged
+    /\ \E s \in SUBSET Tasks :
+        /\ pr' = [u \in Tasks |->
+                     IF u = t THEN Merged ELSE Moved(pr[u], u \in s)]
+        /\ UNCHANGED <<task, supervisor, cvars>>
+
 GateNext ==
     \/ BaseAdvance
     \/ \E t \in Tasks :
@@ -1050,7 +1200,7 @@ GateNext ==
         \/ \E v \in {"accept", "unpinned", "same-family"} : GradeHead(t, v)
         \/ \E h \in BOOLEAN : GateHold(t, h)
         \/ Amend(t)
-        \/ MergeGate(t) \/ ForgeApply(t)
+        \/ MergeGate(t) \/ ForgeApply(t) \/ ForgeDirectMerge(t)
 
 \* The two tasks are interchangeable, so TLC checks one of each mirror pair.
 TaskSymmetry == Permutations(Tasks)

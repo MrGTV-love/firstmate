@@ -110,10 +110,19 @@ run_check refcheck "$SCRIPT_DIR/fm-guard-refcheck.sh"
 run_check sweep python3 "$SCRIPT_DIR/fm-sweep-config-lint.py" --root "$ROOT"
 run_check defaults python3 "$SCRIPT_DIR/fm-defaults-lint.py" --root "$ROOT" --base "$merge_base"
 run_check correct python3 "$SCRIPT_DIR/fm-correct-lint.py" --root "$ROOT" --base "$merge_base"
-run_check enforce "$SCRIPT_DIR/fm-cpu-pass.sh" run --label 'fm-pr-guards enforce' -- \
-  "$SCRIPT_DIR/fm-guard-lint.sh" --mode enforce --counts
-run_check touched "$SCRIPT_DIR/fm-cpu-pass.sh" run --label 'fm-pr-guards touched' -- \
-  "$SCRIPT_DIR/fm-guard-lint.sh" --mode new-or-touched --base "$merge_base"
+shared_sites=$(mktemp "${TMPDIR:-/tmp}/fm-pr-guards-sites.XXXXXX") || shared_sites=''
+trap '[ -z "${shared_sites:-}" ] || rm -f "$shared_sites"' EXIT
+if [ -n "$shared_sites" ] && [ -f "$ROOT/docs/guards/registry.json" ] \
+  && "$SCRIPT_DIR/fm-cpu-pass.sh" run --label 'fm-pr-guards sites' -- \
+    python3 "$SCRIPT_DIR/fm-guard-sites.py" --root "$ROOT" --registry "$ROOT/docs/guards/registry.json" --touched-since "$merge_base" >"$shared_sites" 2>/dev/null; then
+  run_check enforce "$SCRIPT_DIR/fm-guard-lint.sh" --mode enforce --counts --sites-json "$shared_sites"
+  run_check touched "$SCRIPT_DIR/fm-guard-lint.sh" --mode new-or-touched --base "$merge_base" --sites-json "$shared_sites"
+else
+  run_check enforce "$SCRIPT_DIR/fm-cpu-pass.sh" run --label 'fm-pr-guards enforce' -- \
+    "$SCRIPT_DIR/fm-guard-lint.sh" --mode enforce --counts
+  run_check touched "$SCRIPT_DIR/fm-cpu-pass.sh" run --label 'fm-pr-guards touched' -- \
+    "$SCRIPT_DIR/fm-guard-lint.sh" --mode new-or-touched --base "$merge_base"
+fi
 
 printf 'PR_GUARDS_SUMMARY checks=%s failed=%s base=%s\n' "$checks" "$failed" "$merge_base"
 [ "$failed" -eq 0 ]

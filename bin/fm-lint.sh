@@ -1435,6 +1435,27 @@ fm_lint_canonical_roots() {
     ROOTS+=("$p")
   done
 }
+fm_lint_probe_writable_dir() { mkdir -p "$1" 2>/dev/null && : > "$1/.probe.$$" 2>/dev/null && rm -f "$1/.probe.$$" 2>/dev/null; }
+CACHE_DIR=off; READONLY_CACHE_DIR=""; DEPS_CACHE_DIR=""
+fm_lint_resolve_cache_dir() {
+  READONLY_CACHE_DIR=""; DEPS_CACHE_DIR=""
+  [ "$LIST_FILES" -eq 0 ] || { CACHE_DIR=off; return 0; }
+  if [ "${GITHUB_ACTIONS:-}" = true ] || [ "${CI:-}" = true ]; then
+    [ "${FM_LINT_ALLOW_CI_CACHE:-0}" = 1 ] && [ -n "${FM_LINT_CACHE_DIR:-}" ] && CACHE_DIR=$FM_LINT_CACHE_DIR || CACHE_DIR=off
+    return 0
+  fi
+  if [ -n "${FM_LINT_CACHE_DIR:-}" ]; then CACHE_DIR=$FM_LINT_CACHE_DIR; return 0; fi
+  local primary="${XDG_CACHE_HOME:-$HOME/.cache}/firstmate/lint" gcommon gdir cand
+  if fm_lint_probe_writable_dir "$primary"; then CACHE_DIR=$primary; return 0; fi
+  [ -d "$primary" ] && [ -r "$primary" ] && READONLY_CACHE_DIR=$primary
+  # FM_DECISION_D2_GIT_CACHE_FALLBACK
+  gcommon=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null || git rev-parse --git-common-dir 2>/dev/null || true)
+  gdir=$(git rev-parse --path-format=absolute --git-dir 2>/dev/null || git rev-parse --git-dir 2>/dev/null || true)
+  for cand in ${gcommon:+"$gcommon/fm-cache/shellcheck"} ${gdir:+"$gdir/fm-cache/shellcheck"}; do
+    if fm_lint_probe_writable_dir "$cand"; then CACHE_DIR=$cand; return 0; fi
+  done
+  CACHE_DIR=off
+}
 
 if [ "$#" -gt 0 ]; then
   EXPLICIT_PATHS=1
@@ -1473,7 +1494,9 @@ else
     # The dependency scan is one CPU-bound process (measured 8.9 CPU seconds for one path), so it takes a pass too.
     # Explicit --changed-base uses bounded static # shellcheck source= scoping (at most 8 smallest direct callers)
     # without dynamic unknown-import fallback so docs-only and skills-only PRs select zero unrelated roots.
-    select_command=(perl "$SELF_DIR/fm-lint-cache.pl" select "$ROOT")
+    fm_lint_resolve_cache_dir
+    [ "$CACHE_DIR" != off ] && DEPS_CACHE_DIR="$CACHE_DIR/deps-v1"
+    select_command=(env "FM_LINT_DEPS_CACHE_DIR=$DEPS_CACHE_DIR" perl "$SELF_DIR/fm-lint-cache.pl" select "$ROOT")
     if [ -n "$CHANGED_BASE" ]; then
       select_command+=(--bounded-static)
     fi
@@ -1591,11 +1614,14 @@ unset SHELLCHECK_OPTS
 SHELLCHECK_BIN=$(fm_tool_path shellcheck) || exit 1
 resolved=$(fm_tool_path_version "$SHELLCHECK_BIN")
 printf 'fm-lint.sh: ShellCheck %s (%s)\n' "$resolved" "$SHELLCHECK_BIN" >&2
-CACHE_DIR=${FM_LINT_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/firstmate/lint}
-if [ "${GITHUB_ACTIONS:-}" = true ] || [ "${CI:-}" = true ]; then
-  if [ "${FM_LINT_ALLOW_CI_CACHE:-0}" != 1 ] || [ -z "${FM_LINT_CACHE_DIR:-}" ]; then
-    CACHE_DIR=off
-  fi
+fm_lint_resolve_cache_dir
+[ "$CACHE_DIR" != off ] && DEPS_CACHE_DIR="$CACHE_DIR/deps-v1" || DEPS_CACHE_DIR=""
+if ! declare -F fm_lint_compute_tool_sha256 >/dev/null 2>&1; then
+  fm_lint_compute_tool_sha256() { "$PERL_BIN" -MDigest::SHA -e 'binmode STDIN; print Digest::SHA->new(256)->addfile(*STDIN)->hexdigest,"\n"' < "$1"; }
+fi
+SHELLCHECK_SHA256=""
+if [ "$ROOT_COUNT" -gt 0 ] && { [ "$CACHE_DIR" != off ] || [ -n "$READONLY_CACHE_DIR" ]; }; then
+  SHELLCHECK_SHA256=$(fm_lint_compute_tool_sha256 "$SHELLCHECK_BIN" 2>/dev/null || true)
 fi
 if [ "$FAST" -eq 1 ]; then
   printf 'fm-lint.sh: fast local mode; ShellCheck extended analysis disabled\n' >&2
@@ -1950,7 +1976,7 @@ fm_lint_run_worker() {  # <worker-index>
     FM_LINT_PERL_BIN="$PERL_BIN"
   )
   worker_env+=(FM_LINT_INTERNAL_CACHE="$CACHE_DIR" FM_LINT_INTERNAL_SLOT_DIR="$SLOT_DIR" FM_LINT_INTERNAL_NCPU="$NCPU")
-  worker_env+=(FM_LINT_INTERNAL_RUN_ID="$$")
+  worker_env+=(FM_LINT_INTERNAL_RUN_ID="$$" FM_LINT_SHELLCHECK_SHA256="$SHELLCHECK_SHA256" FM_LINT_READONLY_CACHE_DIR="$READONLY_CACHE_DIR" FM_LINT_DEPS_CACHE_DIR="$DEPS_CACHE_DIR")
   if [ -n "$TELEMETRY" ] && [ -x /usr/bin/time ]; then
     if [ "$(uname)" = Darwin ]; then
       exec "$PERL_BIN" -e 'setpgrp(0, 0) or die "setpgrp: $!"; exec @ARGV or die "exec: $!"' \

@@ -84,6 +84,7 @@ If you have changed away from the firstmate home in an interactive shell, invoke
 | `fm-primary-scope-lib.sh` | Shared checkout-vs-home and supervisor-hook eligibility gate (`fm_supervisor_hook_active`) for tracked hooks |
 | `fm-posture.sh`          | Inspect or change home-level posture (`config/home-posture`: `supervisor`, `repair-slot`, `direct-dev`, `default`) and session-isolated overrides (`state/posture-sessions/`) |
 | `fm-posture-lib.sh`      | Shared posture precedence and `ps -o lstart=` session-override resolver for tracked hooks and scripts |
+| `fm-preflight.sh`        | Run sub-second working-tree static preflight (`registry.json` `S1`-`S3`, `bash -n`, size-ratchet, fast lints) and verify code-closure Merkle receipts (`closure-hash`, `record-receipt`, `verify-head`) |
 | `fm-init-home.sh`        | Initialize a directory as an operational primary home (`.fm-primary-home` and `state/`) |
 | `fm-session-lock-lib.sh` | Shared session-lock ownership from harness ancestry, a trusted Claude session id, a tagged native DSH Web session id, or an agy rewaker's secret-bound delegate in a `config/agy-async` home, for fm-lock.sh and the Claude Stop auto-arm, plus the read-only lock inspection behind `fm-lock.sh status` and `fm-inbox.sh ready` |
 | `fm-claude-fast-lock-lib.sh` | Claude-hook-only fast path to the `fm-session-lock-lib.sh` ownership verdict, falling back to that library before any mutation |

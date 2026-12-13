@@ -282,6 +282,13 @@ STATE="${FM_STATE_OVERRIDE:-$FM_HOME/state}"
 . "$SCRIPT_DIR/fm-merge-authority-lib.sh"
 # shellcheck source=bin/fm-afk-contract.sh
 . "$SCRIPT_DIR/fm-afk-contract.sh"
+if [ -r "$SCRIPT_DIR/fm-pr-merge-stacked-lib.sh" ]; then
+  # shellcheck source=bin/fm-pr-merge-stacked-lib.sh
+  . "$SCRIPT_DIR/fm-pr-merge-stacked-lib.sh"
+elif [ -n "${FM_ROOT_OVERRIDE:-}" ] && [ -r "$FM_ROOT_OVERRIDE/bin/fm-pr-merge-stacked-lib.sh" ]; then
+  # shellcheck disable=SC1091
+  . "$FM_ROOT_OVERRIDE/bin/fm-pr-merge-stacked-lib.sh"
+fi
 
 if [ "$#" -lt 2 ]; then
   echo "error: invalid PR merge request" >&2
@@ -654,22 +661,14 @@ refuse_taskless_bound_pr() {
   done
 }
 
-# The taskless landing (header) is selected quietly, so every other caller
-# without a task record keeps the refusal below word for word.
-TASKLESS=false
-if [ "$PROVIDER" = github ] && [ ! -e "$META" ] && [ ! -L "$META" ] \
-  && firstmate_landing_possible '' && firstmate_landing_home; then
-  refuse_taskless_bound_pr
-  taskless_id=$(fm_role_scope_norm "pr-$PR_HOST-$PR_OWNER-$PR_REPO-$PR_NUMBER")
-  if [ "$ID" != "$taskless_id" ]; then
-    printf 'error: refusing a taskless landing under an id its PR does not name, so its captain hold cannot be sidestepped: for %s use %s, not %s\n' "$URL" "$taskless_id" "$ID" >&2
-    exit 1
-  fi
-  if [ "${#ALLOW_RED[@]}" -gt 0 ]; then
+github_init_stacked_state
+enforce_taskless_cli_limits() {
+  local arg
+  if [ -n "${ALLOW_RED[0]+x}" ]; then
     echo "error: a taskless landing refuses --allow-red, because a waived check needs a landing-record task; nothing was handed to the forge" >&2
     exit 1
   fi
-  if [ "${#ALLOW_MISSING[@]}" -gt 0 ]; then
+  if [ -n "${ALLOW_MISSING[0]+x}" ]; then
     echo "error: a taskless landing refuses --allow-missing, because a waived check needs a landing-record task; nothing was handed to the forge" >&2
     exit 1
   fi
@@ -681,12 +680,28 @@ if [ "$PROVIDER" = github ] && [ ! -e "$META" ] && [ ! -L "$META" ] \
         ;;
     esac
   done
+}
+
+TASKLESS=false
+if [ "$PROVIDER" = github ] && { [ -e "$JOURNAL_PATH" ] || [ -L "$JOURNAL_PATH" ]; }; then
+  github_bind_existing_stacked_journal "$@"
+# The taskless landing (header) is selected quietly, so every other caller
+# without a task record keeps the refusal below word for word.
+elif [ "$PROVIDER" = github ] && [ ! -e "$META" ] && [ ! -L "$META" ] \
+  && firstmate_landing_possible '' && firstmate_landing_home; then
+  refuse_taskless_bound_pr
+  taskless_id=$(fm_role_scope_norm "pr-$PR_HOST-$PR_OWNER-$PR_REPO-$PR_NUMBER")
+  if [ "$ID" != "$taskless_id" ]; then
+    printf 'error: refusing a taskless landing under an id its PR does not name, so its captain hold cannot be sidestepped: for %s use %s, not %s\n' "$URL" "$taskless_id" "$ID" >&2
+    exit 1
+  fi
+  enforce_taskless_cli_limits "$@"
   TASKLESS=true
 elif [ ! -f "$META" ] || [ -L "$META" ]; then
   echo "error: task metadata is unavailable" >&2
   exit 1
 fi
-if [ "$TASKLESS" = false ] && ! fm_backlog_meta_spawn_gen_optional "$META" "$STATE"; then
+if [ "$TASKLESS" = false ] && [ "$JOURNAL_META_RECOVERY" = false ] && ! fm_backlog_meta_spawn_gen_optional "$META" "$STATE"; then
   echo "error: PR merge refused: $FM_BACKLOG_TRANSITION_ERROR" >&2
   exit 1
 fi
@@ -694,7 +709,10 @@ MERGE_EXPECTED_SPAWN_GEN=${FM_BACKLOG_META_SPAWN_GEN-}
 
 MERGE_LANDING_LOCK=
 MERGE_WORKTREE=
-[ "$TASKLESS" = true ] || MERGE_WORKTREE=$(grep '^worktree=' "$META" | tail -1 | cut -d= -f2- || true)
+if [ "$TASKLESS" = false ]; then
+  if [ "$JOURNAL_META_RECOVERY" = true ]; then MERGE_WORKTREE=$JOURNAL_PROJECT_REPO
+  else MERGE_WORKTREE=$(grep '^worktree=' "$META" | tail -1 | cut -d= -f2- || true); fi
+fi
 if firstmate_landing_possible "$MERGE_WORKTREE"; then
   firstmate_landing_route
   MERGE_LANDING_LOCK="$STATE/.firstmate-landing.lock"
@@ -726,14 +744,14 @@ if [ "$TASKLESS" = true ]; then
     FM_BACKLOG_TRANSITION_ERROR="a task record now exists for this taskless landing's id"
     merge_record_current=false
   fi
-elif ! fm_backlog_meta_spawn_gen_optional "$META" "$STATE"; then
+elif [ "$JOURNAL_META_RECOVERY" = false ] && ! fm_backlog_meta_spawn_gen_optional "$META" "$STATE"; then
   merge_record_current=false
 fi
 if [ "$merge_record_current" = false ]; then
   echo "error: task $ID changed while waiting to merge; refusing: $FM_BACKLOG_TRANSITION_ERROR" >&2
   exit 1
 fi
-if [ "${FM_BACKLOG_META_SPAWN_GEN-}" != "$MERGE_EXPECTED_SPAWN_GEN" ]; then
+if [ "$JOURNAL_META_RECOVERY" = false ] && [ "${FM_BACKLOG_META_SPAWN_GEN-}" != "$MERGE_EXPECTED_SPAWN_GEN" ]; then
   echo "error: task $ID changed incarnation while waiting to merge; refusing" >&2
   exit 1
 fi
@@ -2099,11 +2117,13 @@ github_verify_mergeable() {
   FM_PR_CHECKS_BLOCKED=false
   FM_PR_REQUIRED_BLOCKED=false
 
-  if ! json=$(gh pr view "$URL" --json state,isDraft,reviewDecision,mergeable,mergeStateStatus,headRefOid,baseRefName,baseRefOid 2>/dev/null) \
+  FM_PR_GITHUB_HEAD_REF='' FM_PR_GITHUB_IS_CROSS_REPO='' FM_PR_GITHUB_HEAD_REPO=''
+  if ! json=$(gh pr view "$URL" --json state,isDraft,reviewDecision,mergeable,mergeStateStatus,headRefOid,baseRefName,baseRefOid,headRefName,isCrossRepository,headRepositoryOwner,headRepository 2>/dev/null) \
     || [ -z "$json" ]; then
     echo "error: could not read the GitHub pull request state before merging" >&2
     return 4
   fi
+  github_parse_stacked_pr_metadata "$json"
   if ! fields=$(printf '%s' "$json" | jq -r '
       if type == "object" then
         "state=" + ((.state // "") | tostring),
@@ -2915,6 +2935,14 @@ record_attended_override() {
   "$SCRIPT_DIR/fm-guard-event.sh" merge-away-waiver bypass --rule attended-override --task "$ID" --override 2>/dev/null || true
 }
 
+# shellcheck disable=SC2120 # Wrapper forwards optional arguments verbatim.
+github_prepare_stacked_children() { _github_prepare_stacked_children_impl "$@"; }
+github_restack_stacked_children() { _github_restack_stacked_children_impl "$@"; }
+# shellcheck disable=SC2120 # Wrapper forwards optional arguments verbatim.
+github_recover_stacked_journal() { _github_recover_stacked_journal_impl "$@"; }
+# shellcheck disable=SC2119 # Wrapper accepts zero arguments here.
+github_recover_stacked_journal
+
 # Record before either forge call. This arms the merge poll without claiming a
 # landed outcome, so even a provider read failure after a real merge cannot
 # leave teardown without the PR identity it needs to verify the result. A
@@ -3038,6 +3066,8 @@ case "$PROVIDER" in
     fi
     record_attended_override "$@"
     [ "$TASKLESS" = false ] || refuse_taskless_bound_pr
+    # shellcheck disable=SC2119 # Wrapper accepts zero arguments here.
+    github_prepare_stacked_children || exit 1
     merge_output=$(gh pr merge "$PR_NUMBER" --repo "$PR_OWNER/$PR_REPO" \
       --match-head-commit "$FM_PR_MERGE_HEAD" \
       "${merge_args[@]+"${merge_args[@]}"}" "$@" 2>&1) || merge_status=$?
@@ -3045,12 +3075,10 @@ case "$PROVIDER" in
       FM_PR_GITHUB_MERGE_ACCEPTED=true
       persist_accepted_merge_authority || exit 1
       fm_afk_contract_lock_release || true
-      fm_lock_release "$MERGE_CONTROL_LOCK" || true
-      MERGE_CONTROL_LOCK=
+      github_release_control_lock_if_no_journal
     else
       fm_afk_contract_lock_release || true
-      fm_lock_release "$MERGE_CONTROL_LOCK" || true
-      MERGE_CONTROL_LOCK=
+      github_release_control_lock_if_no_journal
       [ -z "$merge_output" ] || printf '%s\n' "$merge_output" >&2
       outcome_landed=false
       if github_read_outcome; then
@@ -3060,7 +3088,11 @@ case "$PROVIDER" in
           outcome_landed=true
           printf 'actionable: the merge command for %s failed, but the pull request reads back as state=%s, merged=%s, isInMergeQueue=%s\n' \
             "$URL" "$FM_PR_GITHUB_STATE" "$FM_PR_GITHUB_MERGED" "$FM_PR_GITHUB_QUEUED" >&2
-          if [ "$TASKLESS" = true ] && [ "$FM_PR_GITHUB_MERGED" = true ]; then
+          if [ "$FM_PR_GITHUB_MERGED" = true ] && [ -f "$JOURNAL_PATH" ]; then
+            FM_PR_MERGE_AUTHORITY=external
+            github_finish_merged_journal_from_live || exit 1
+            exit "$merge_status"
+          elif [ "$TASKLESS" = true ] && [ "$FM_PR_GITHUB_MERGED" = true ]; then
             FM_PR_MERGE_AUTHORITY=external
             report_merge_outcome
           else
@@ -3087,6 +3119,7 @@ case "$PROVIDER" in
     if [ "$FM_PR_GITHUB_MERGED" = true ]; then
       printf 'verified: %s is merged (state=%s, merged=%s, isInMergeQueue=%s)\n' \
         "$URL" "$FM_PR_GITHUB_STATE" "$FM_PR_GITHUB_MERGED" "$FM_PR_GITHUB_QUEUED"
+      if [ -f "$JOURNAL_PATH" ]; then github_finish_merged_journal_from_live || exit 1; exit "${outcome_rc:-0}"; fi
     elif [ "$FM_PR_GITHUB_QUEUED" = true ]; then
       printf 'verified: %s is queued (state=%s, merged=%s, isInMergeQueue=%s)\n' \
         "$URL" "$FM_PR_GITHUB_STATE" "$FM_PR_GITHUB_MERGED" "$FM_PR_GITHUB_QUEUED"

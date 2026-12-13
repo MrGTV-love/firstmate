@@ -340,10 +340,332 @@ YAML
   pass "heavy PR matrix workflow check rejects unapproved/expired pull_request triggers and accepts retired or validly excepted ci.yml"
 }
 
+test_direct_gh_pr_merge_shell_bypasses_refused() {
+  local repo out rc snippet target
+  repo=$(make_repo direct-merge-shell)
+  mkdir -p "$repo/bin/backends"
+
+  for target in "$repo/bin/helper.sh" "$repo/bin/backends/helper.sh"; do
+    for snippet in \
+      'gh pr merge 123 --squash' \
+      'gh -R owner/repo pr merge 1' \
+      'command gh-axi pr merge 1' \
+      'env FOO=1 gh pr merge 1'; do
+      cat >"$target" <<SH
+#!/usr/bin/env bash
+$snippet
+SH
+      rc=0
+      out=$(python3 "$LINT" --root "$repo" --base main 2>&1) || rc=$?
+      [ "$rc" -eq 1 ] || fail "expected exit 1 on shell '$snippet' in $target, got $rc: $out"
+      case "$out" in
+        *'bin/fm-pr-merge.sh'*) ;;
+        *) fail "expected error naming bin/fm-pr-merge.sh for '$snippet' in $target, got: $out" ;;
+      esac
+    done
+    rm -f "$target"
+  done
+
+  # Green cases: comments mentioning gh pr merge pass, and bin/fm-pr-merge.sh itself may invoke gh pr merge.
+  cat >"$repo/bin/helper.sh" <<'SH'
+#!/usr/bin/env bash
+out="$(gh pr merge 123 --squash)"
+echo "$out"
+SH
+  rc=0
+  python3 "$LINT" --root "$repo" --base main >/dev/null 2>&1 || rc=$?
+  [ "$rc" -eq 1 ] || fail "expected exit 1 on double-quoted command substitution \"\$(gh pr merge ...)\""
+
+  # Shell-executed, piped-shell, Python-executed, and unquoted-$(...) heredocs must all fail closed (exit 1).
+  cat >"$repo/bin/helper.sh" <<'SH'
+#!/usr/bin/env bash
+bash <<'EOF'
+gh pr merge 123 --squash
+EOF
+SH
+  rc=0
+  python3 "$LINT" --root "$repo" --base main >/dev/null 2>&1 || rc=$?
+  [ "$rc" -eq 1 ] || fail "expected exit 1 on bash <<'EOF' executable heredoc"
+
+  cat >"$repo/bin/helper.sh" <<'SH'
+#!/usr/bin/env bash
+cat <<'EOF' | env sh
+gh-axi pr merge 123 --squash
+EOF
+SH
+  rc=0
+  python3 "$LINT" --root "$repo" --base main >/dev/null 2>&1 || rc=$?
+  [ "$rc" -eq 1 ] || fail "expected exit 1 on cat <<'EOF' | env sh executable heredoc"
+
+  cat >"$repo/bin/helper.sh" <<'SH'
+#!/usr/bin/env bash
+python3 - <<'PY'
+import subprocess
+subprocess.run(["gh", "pr", "merge", "123"])
+PY
+SH
+  rc=0
+  python3 "$LINT" --root "$repo" --base main >/dev/null 2>&1 || rc=$?
+  [ "$rc" -eq 1 ] || fail "expected exit 1 on python3 - <<'PY' executable heredoc"
+
+  cat >"$repo/bin/helper.sh" <<'SH'
+#!/usr/bin/env bash
+cat <<EOF
+$(gh pr merge 123 --squash)
+EOF
+SH
+  rc=0
+  python3 "$LINT" --root "$repo" --base main >/dev/null 2>&1 || rc=$?
+  [ "$rc" -eq 1 ] || fail "expected exit 1 on unquoted heredoc command substitution"
+
+  # Multiline bash -c '...' and multiline double-quoted "$(...)" must fail closed (exit 1).
+  cat >"$repo/bin/helper.sh" <<'SH'
+#!/usr/bin/env bash
+bash -c '
+echo before
+gh pr merge 123 --squash
+'
+SH
+  rc=0
+  python3 "$LINT" --root "$repo" --base main >/dev/null 2>&1 || rc=$?
+  [ "$rc" -eq 1 ] || fail "expected exit 1 on multiline bash -c '... gh pr merge ...'"
+
+  cat >"$repo/bin/helper.sh" <<'SH'
+#!/usr/bin/env bash
+msg="line 1
+$(gh-axi pr merge 123 --squash)
+line 3"
+echo "$msg"
+SH
+  rc=0
+  python3 "$LINT" --root "$repo" --base main >/dev/null 2>&1 || rc=$?
+  [ "$rc" -eq 1 ] || fail "expected exit 1 on multiline double-quoted command substitution"
+
+  cat >"$repo/bin/helper.sh" <<'SH'
+#!/usr/bin/env bash
+# gh pr merge 123 --squash
+msg='multiline literal prose:
+gh pr merge 123 --squash
+is never executed'
+printf '%s\n' "$msg"
+# command gh-axi pr merge 1
+cat <<'EOF'
+Never run:
+gh pr merge 123
+EOF
+gh --help pr merge
+echo ok
+SH
+  cat >"$repo/bin/fm-pr-merge.sh" <<'SH'
+#!/usr/bin/env bash
+gh pr merge 123 --squash
+SH
+  python3 "$LINT" --root "$repo" --base main >/dev/null \
+    || fail "expected exit 0 for shell comments, heredoc prose, --help, and bin/fm-pr-merge.sh"
+  pass "direct gh pr merge lint rejects shell bypasses (including flag-interposed and wrappers) while allowing comments and bin/fm-pr-merge.sh"
+}
+
+test_direct_gh_pr_merge_python_bypasses_refused() {
+  local repo out rc
+  repo=$(make_repo direct-merge-py)
+  mkdir -p "$repo/ci"
+
+  cat >"$repo/ci/helper.py" <<'PY'
+#!/usr/bin/env python3
+import subprocess
+subprocess.run(["gh", "pr", "merge", "1"], check=True)
+PY
+  rc=0
+  out=$(python3 "$LINT" --root "$repo" --base main 2>&1) || rc=$?
+  [ "$rc" -eq 1 ] || fail "expected exit 1 on Python subprocess [\"gh\", \"pr\", \"merge\", \"1\"], got $rc: $out"
+  case "$out" in
+    *'bin/fm-pr-merge.sh'*) ;;
+    *) fail "expected error naming bin/fm-pr-merge.sh for Python gh list form, got: $out" ;;
+  esac
+
+  cat >"$repo/ci/helper.py" <<'PY'
+#!/usr/bin/env python3
+import subprocess
+subprocess.run(["gh-axi", "--repo", "x/y", "pr", "merge", "1"], check=True)
+PY
+  rc=0
+  out=$(python3 "$LINT" --root "$repo" --base main 2>&1) || rc=$?
+  [ "$rc" -eq 1 ] || fail "expected exit 1 on Python subprocess [\"gh-axi\", \"--repo\", \"x/y\", \"pr\", \"merge\"], got $rc: $out"
+  case "$out" in
+    *'bin/fm-pr-merge.sh'*) ;;
+    *) fail "expected error naming bin/fm-pr-merge.sh for Python gh-axi --repo list form, got: $out" ;;
+  esac
+
+  rm -f "$repo/ci/helper.py"
+  cat >"$repo/bin/helper.py" <<'PY'
+#!/usr/bin/env python3
+import subprocess
+subprocess.run("gh pr merge 1 --squash", shell=True, check=True)
+PY
+  rc=0
+  out=$(python3 "$LINT" --root "$repo" --base main 2>&1) || rc=$?
+  [ "$rc" -eq 1 ] || fail "expected exit 1 on Python subprocess string 'gh pr merge 1 --squash', got $rc: $out"
+  case "$out" in
+    *'bin/fm-pr-merge.sh'*) ;;
+    *) fail "expected error naming bin/fm-pr-merge.sh for Python string form, got: $out" ;;
+  esac
+
+  cat >"$repo/bin/helper.py" <<'PY'
+#!/usr/bin/env python3
+import os, subprocess
+def bad():
+    cmd: list[str] = ["gh", "pr", "merge", "1"]
+    subprocess.run(cmd)
+def unrelated():
+    cmd = ["echo", "ok"]
+PY
+  rc=0
+  python3 "$LINT" --root "$repo" --base main >/dev/null 2>&1 || rc=$?
+  [ "$rc" -eq 1 ] || fail "expected exit 1 on scoped AnnAssign cmd bypass even when later function rebinds cmd"
+
+  cat >"$repo/bin/helper.py" <<'PY'
+#!/usr/bin/env python3
+import os
+os.execvp("gh", ["gh", "pr", "merge", "1"])
+PY
+  rc=0
+  python3 "$LINT" --root "$repo" --base main >/dev/null 2>&1 || rc=$?
+  [ "$rc" -eq 1 ] || fail "expected exit 1 on os.execvp gh pr merge"
+
+  cat >"$repo/bin/helper.py" <<'PY'
+#!/usr/bin/env python3
+import subprocess, sys
+extra_args = sys.argv[1:]
+subprocess.run(["gh", "pr", "merge"] + extra_args, check=True)
+PY
+  rc=0
+  python3 "$LINT" --root "$repo" --base main >/dev/null 2>&1 || rc=$?
+  [ "$rc" -eq 1 ] || fail "expected exit 1 on dynamically extended ['gh', 'pr', 'merge'] + extra_args"
+
+  cat >"$repo/bin/helper.py" <<'PY'
+#!/usr/bin/env python3
+import subprocess, sys
+subprocess.run(["gh-axi", "pr", "merge", *sys.argv[1:]], check=True)
+PY
+  rc=0
+  python3 "$LINT" --root "$repo" --base main >/dev/null 2>&1 || rc=$?
+  [ "$rc" -eq 1 ] || fail "expected exit 1 on starred ['gh-axi', 'pr', 'merge', *extra]"
+
+  cat >"$repo/bin/helper.py" <<'PY'
+#!/usr/bin/env python3
+import subprocess
+args = ["gh", "pr"]
+args.append("merge")
+subprocess.run(args, check=True)
+PY
+  rc=0
+  python3 "$LINT" --root "$repo" --base main >/dev/null 2>&1 || rc=$?
+  [ "$rc" -eq 1 ] || fail "expected exit 1 on Python list .append('merge')"
+
+  cat >"$repo/bin/helper.py" <<'PY'
+#!/usr/bin/env python3
+import subprocess
+base = ["gh"]
+args = base.copy()
+args.extend(["pr", "merge", "1"])
+subprocess.run(args, check=True)
+PY
+  rc=0
+  python3 "$LINT" --root "$repo" --base main >/dev/null 2>&1 || rc=$?
+  [ "$rc" -eq 1 ] || fail "expected exit 1 on Python list .copy() + .extend(['pr', 'merge'])"
+
+  cat >"$repo/bin/helper.py" <<'PY'
+#!/usr/bin/env python3
+import subprocess
+args = ["gh-axi", "merge"]
+args.insert(1, "pr")
+args += ["123", "--squash"]
+subprocess.run(args, check=True)
+PY
+  rc=0
+  python3 "$LINT" --root "$repo" --base main >/dev/null 2>&1 || rc=$?
+  [ "$rc" -eq 1 ] || fail "expected exit 1 on Python list .insert(1, 'pr') and +="
+
+  # Green case: Python comments, non-merge mutated/extended subprocess calls, and non-executing functions pass.
+  cat >"$repo/bin/helper.py" <<'PY'
+#!/usr/bin/env python3
+import subprocess, sys
+# subprocess.run(["gh", "pr", "merge", "1"])
+def run_safe(extra_args):
+    cmd = ["git"]
+    cmd.append("status")
+    cmd += extra_args
+    subprocess.run(cmd, check=True)
+def build_doc_tokens():
+    cmd = ["gh", "pr"]
+    cmd.append("merge")
+    return len(cmd)
+PY
+  cat >"$repo/ci/helper.py" <<'PY'
+#!/usr/bin/env python3
+# gh-axi pr merge 123 --squash
+print("ok")
+PY
+  python3 "$LINT" --root "$repo" --base main >/dev/null \
+    || fail "expected exit 0 when gh pr merge appears only in Python comments"
+
+  # Diff-ratchet witnesses with UNCHANGED subprocess.run(args) call line:
+  # commit an existing multiline list + subprocess.run(args) onto main, then touch ONLY an interior element or mutation line.
+  local ratchet_repo
+  ratchet_repo=$(make_repo direct-merge-py-ratchet)
+  mkdir -p "$ratchet_repo/bin"
+  cat >"$ratchet_repo/bin/existing.py" <<'PY'
+#!/usr/bin/env python3
+import subprocess
+args = [
+    "gh",
+    "pr",
+    "view",
+]
+# placeholder
+subprocess.run(args, check=True)
+PY
+  git -C "$ratchet_repo" add bin/existing.py
+  git -C "$ratchet_repo" -c user.name=Test -c user.email=test@example.invalid commit -qm "baseline multiline subprocess args"
+  git -C "$ratchet_repo" checkout -qb feat/ratchet-edit
+
+  # 1. Changing only interior element "view" -> "merge" (first line of args=[ and subprocess.run line both unchanged) MUST fail!
+  sed 's/"view"/"merge"/' "$ratchet_repo/bin/existing.py" > "$ratchet_repo/bin/existing.py.tmp"
+  mv "$ratchet_repo/bin/existing.py.tmp" "$ratchet_repo/bin/existing.py"
+  rc=0
+  python3 "$LINT" --root "$ratchet_repo" --base main >/dev/null 2>&1 || rc=$?
+  [ "$rc" -eq 1 ] || fail "expected exit 1 when interior multiline list element changes 'view' -> 'merge' with unchanged subprocess.run(args)"
+
+  # 2. Replacing only '# placeholder' with mutation 'args.pop(); args.append("merge")' or 'args[-1] = "merge"' with unchanged args=[ and subprocess.run(args) MUST fail!
+  git -C "$ratchet_repo" checkout -- bin/existing.py
+  sed 's/# placeholder/args.pop(); args.append("merge")/' "$ratchet_repo/bin/existing.py" > "$ratchet_repo/bin/existing.py.tmp"
+  mv "$ratchet_repo/bin/existing.py.tmp" "$ratchet_repo/bin/existing.py"
+  rc=0
+  python3 "$LINT" --root "$ratchet_repo" --base main >/dev/null 2>&1 || rc=$?
+  [ "$rc" -eq 1 ] || fail "expected exit 1 when only mutation line args.append('merge') is added before unchanged subprocess.run(args)"
+
+  git -C "$ratchet_repo" checkout -- bin/existing.py
+  sed 's/# placeholder/args[-1] = "merge"/' "$ratchet_repo/bin/existing.py" > "$ratchet_repo/bin/existing.py.tmp"
+  mv "$ratchet_repo/bin/existing.py.tmp" "$ratchet_repo/bin/existing.py"
+  rc=0
+  python3 "$LINT" --root "$ratchet_repo" --base main >/dev/null 2>&1 || rc=$?
+  [ "$rc" -eq 1 ] || fail "expected exit 1 when only subscript mutation args[-1] = 'merge' is added before unchanged subprocess.run(args)"
+
+  # 3. Compliant non-merge interior edit ("view" -> "status") with unchanged subprocess.run(args) MUST pass (exit 0)!
+  git -C "$ratchet_repo" checkout -- bin/existing.py
+  sed 's/"view"/"status"/' "$ratchet_repo/bin/existing.py" > "$ratchet_repo/bin/existing.py.tmp"
+  mv "$ratchet_repo/bin/existing.py.tmp" "$ratchet_repo/bin/existing.py"
+  python3 "$LINT" --root "$ratchet_repo" --base main >/dev/null \
+    || fail "expected exit 0 on compliant non-merge interior list edit ('view' -> 'status') with unchanged subprocess.run(args)"
+  pass "direct gh pr merge lint rejects Python subprocess list and shell-string bypasses while allowing comments"
+}
+
 fm_test_run_cases \
   test_bash32_empty_array_ratchet \
   test_strict_int_json_ratchet \
   test_protected_classes_drift \
   test_review_runner_no_shell_tools \
   test_heavy_pr_matrix_workflow_guard \
+  test_direct_gh_pr_merge_shell_bypasses_refused \
+  test_direct_gh_pr_merge_python_bypasses_refused \
   -- "$@"

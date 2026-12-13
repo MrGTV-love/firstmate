@@ -267,13 +267,13 @@ test_scout_report_handoff() {
   scout_report_handoff_case portable none
   scout_report_handoff_case portable open
   if [ "$(uname -s)" != Darwin ]; then
-    printf 'skip: macOS Seatbelt scout handoff requires Darwin\n'
+    pass "scout report handoff: macOS Seatbelt subcases skipped on $(uname -s)"
     return
   fi
   scout_report_handoff_case claude none
   scout_report_handoff_case claude open
   if ! command -v bun >/dev/null 2>&1; then
-    printf 'skip: omp Seatbelt scout handoff requires bun\n'
+    pass "scout report handoff: omp Seatbelt subcases skipped without bun"
     return
   fi
   scout_report_handoff_case omp none
