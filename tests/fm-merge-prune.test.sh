@@ -1241,13 +1241,7 @@ scn_unconfirmed_stop_leaves_the_pane_shell() {
   make_world
   use_pane_backend tmux
   printf 'fail\n' > "$W/stop-fail"
-  # The pane's own process is the idle shell (no child), so only the stop
-  # confirmation gate stands between it and a SIGHUP.
-  ( cd "$COPY" && exec bash "$W/bin/pane-idle" "$W/hold" ) &
-  PANE_CHILD=$!
-  WORKER_PIDS+=("$PANE_CHILD")
-  printf '%s\n' "$PANE_CHILD" > "$W/pane.pid"
-  wait_inside "$COPY"
+  start_pane "$COPY" bash "$W/bin/pane-idle" "$W/hold"
   EXIT_WAIT=1 go
   [ -e "$COPY" ] && [ "$(destroy_calls)" = 0 ] || why "the copy went although the agent was not confirmed stopped" || return 1
   [ "$(wake_count)" = 1 ] || why "want exactly one wake, got $(wake_count)" || return 1
