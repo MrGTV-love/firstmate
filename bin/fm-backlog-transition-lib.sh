@@ -97,6 +97,8 @@ if ! declare -F fm_pr_url_parse >/dev/null 2>&1; then
   # shellcheck source=bin/fm-pr-lib.sh disable=SC1091
   . "$(d=${BASH_SOURCE[0]%/*}; [ "$d" != "${BASH_SOURCE[0]}" ] || d=.; cd "${d:-/}" && pwd)/fm-pr-lib.sh"
 fi
+# shellcheck source=bin/fm-backlog-custody-lib.sh
+. "$_FM_BACKLOG_TRANSITION_LIB_DIR/fm-backlog-custody-lib.sh"
 
 # Latched only after a row read stops for no progress, never elapsed duration.
 # fm_backlog_row_show runs inside a
@@ -295,8 +297,8 @@ fm_backlog_authorized_root() {  # <authorized-data-dir>
 
 # Any adapter selection or exemption derived from a home's `.tasks.toml` is only
 # as safe as that file, so validate it before reading it.
-fm_backlog_config_present() {  # <root> <authorized-root>
-  local root=$1 authorized_root=$2 tasks_config="$1/.tasks.toml"
+fm_backlog_config_present() {  # <root> [authorized-root]
+  local root=$1 authorized_root=${2:-$1} tasks_config="$1/.tasks.toml"
   if [ -e "$tasks_config" ] || [ -L "$tasks_config" ]; then
     # Leave a dangling config symlink for the backend resolver to diagnose as
     # unreadable; reject an existing special file through the home-bound
@@ -1072,91 +1074,7 @@ fm_backlog_record_present() {
   return 0
 }
 
-# Validate that <meta> is a regular non-symlink worker record inside <state>
-# with non-empty key=value lines, zero NUL bytes, non-empty project= and
-# worktree=, and a valid worker kind (ship|scout, or legacy implicit ship only
-# when kind= is omitted and window= is non-empty). When <expected-kind> is
-# non-empty, effective kind must equal it.
-fm_backlog_worker_meta_valid() {  # <meta> <expected-kind> <state>
-  local meta=$1 expected_kind=${2:-} state=$3
-  local line trimmed key val raw_kind='' project='' worktree='' window='' eff_kind='' has_kv=0
-  FM_BACKLOG_TRANSITION_ERROR=
-  fm_backlog_record_present "$meta" "task record" "$state" || return 1
-  if [ ! -r "$meta" ]; then
-    FM_BACKLOG_TRANSITION_ERROR="task record is unreadable at $meta"
-    return 1
-  fi
-  if [ ! -s "$meta" ]; then
-    FM_BACKLOG_TRANSITION_ERROR="task record is empty at $meta"
-    return 1
-  fi
-  if ! perl -0777 -e 'my $s = <>; exit(defined($s) && index($s, "\0") == -1 ? 0 : 1)' < "$meta" 2>/dev/null; then
-    FM_BACKLOG_TRANSITION_ERROR="task record contains NUL bytes or is unreadable at $meta"
-    return 1
-  fi
-  while IFS= read -r line || [ -n "$line" ]; do
-    trimmed=${line#"${line%%[![:space:]]*}"}
-    case "$trimmed" in
-      ''|'#'*) continue ;;
-    esac
-    case "$line" in
-      *=*)
-        key=${line%%=*}
-        val=${line#*=}
-        case "$key" in
-          ''|*[!A-Za-z0-9_.-]*)
-            FM_BACKLOG_TRANSITION_ERROR="task record has invalid key '$key' at $meta"
-            return 1
-            ;;
-        esac
-        has_kv=1
-        case "$key" in
-          kind) raw_kind=$val ;;
-          project) project=$val ;;
-          worktree) worktree=$val ;;
-          window) window=$val ;;
-        esac
-        ;;
-      *)
-        FM_BACKLOG_TRANSITION_ERROR="task record contains malformed line without '=' at $meta"
-        return 1
-        ;;
-    esac
-  done < "$meta"
-  if [ "$has_kv" != 1 ]; then
-    FM_BACKLOG_TRANSITION_ERROR="task record has no key=value fields at $meta"
-    return 1
-  fi
-  if [ -z "$project" ]; then
-    FM_BACKLOG_TRANSITION_ERROR="task record is missing non-empty project= at $meta"
-    return 1
-  fi
-  if [ -z "$worktree" ]; then
-    FM_BACKLOG_TRANSITION_ERROR="task record is missing non-empty worktree= at $meta"
-    return 1
-  fi
-  if [ -n "$raw_kind" ]; then
-    case "$raw_kind" in
-      ship|scout) eff_kind=$raw_kind ;;
-      *)
-        FM_BACKLOG_TRANSITION_ERROR="task record has unsupported worker kind '$raw_kind' at $meta"
-        return 1
-        ;;
-    esac
-  elif [ -n "$window" ]; then
-    eff_kind=ship
-  else
-    FM_BACKLOG_TRANSITION_ERROR="task record is missing kind= (and has no legacy window=) at $meta"
-    return 1
-  fi
-  if [ -n "$expected_kind" ] && [ "$eff_kind" != "$expected_kind" ]; then
-    FM_BACKLOG_TRANSITION_ERROR="task record has kind '$eff_kind' but expected '$expected_kind' at $meta"
-    return 1
-  fi
-  FM_BACKLOG_TRANSITION_ERROR=
-  return 0
-}
-
+fm_backlog_worker_meta_valid() { _fm_backlog_worker_meta_valid_impl "$@"; }
 
 fm_backlog_record_remove() {
   local path=$1 label=$2 root=$3

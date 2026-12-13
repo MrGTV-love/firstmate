@@ -93,17 +93,7 @@ JSON
       exit 0
     fi
     if printf '%s' "$*" | grep -q 'pullRequests(states:'; then
-      if [ -n "${FM_TEST_GH_PULL_REQUESTS_HANDLER:-}" ] && [ -x "${FM_TEST_GH_PULL_REQUESTS_HANDLER}" ]; then
-        "$FM_TEST_GH_PULL_REQUESTS_HANDLER" "$@"
-        exit $?
-      fi
-      if [ -n "${FM_TEST_GH_PULL_REQUESTS_JSON:-}" ] && [ -f "${FM_TEST_GH_PULL_REQUESTS_JSON}" ]; then
-        cat "$FM_TEST_GH_PULL_REQUESTS_JSON"
-        exit $?
-      fi
-      printf '{"data":{"repository":{"pullRequests":{"totalCount":0,"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[]}}}}\n'
-      exit 0
-    fi
+      if [ -n "${FM_TEST_GH_PULL_REQUESTS_HANDLER:-}" ] && [ -x "${FM_TEST_GH_PULL_REQUESTS_HANDLER}" ]; then "$FM_TEST_GH_PULL_REQUESTS_HANDLER" "$@"; exit $?; elif [ -n "${FM_TEST_GH_PULL_REQUESTS_JSON:-}" ] && [ -f "${FM_TEST_GH_PULL_REQUESTS_JSON}" ]; then cat "$FM_TEST_GH_PULL_REQUESTS_JSON"; exit $?; else printf '{"data":{"repository":{"pullRequests":{"totalCount":0,"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[]}}}}\n'; exit 0; fi; fi
     if printf '%s' "$*" | grep -q 'graphql'; then
       printf '{"data":{"repository":{"object":{"oid":"%s","statusCheckRollup":{"contexts":{"totalCount":1,"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"__typename":"CheckRun","name":"ci","status":"COMPLETED","conclusion":"SUCCESS","id":"chk-1"}]}}}}}}\n' "$FM_TEST_GH_HEAD_VAL"
       exit 0
