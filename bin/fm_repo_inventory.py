@@ -4,7 +4,7 @@
 Resolves direct test script references and transitive bin/ consumers across:
   - Python packages and scripts (AST import / from-import / spec_from_file_location)
   - Shell scripts and libraries (source / dot / command references)
-  - Node ESM modules (.mjs / .ts import and script references)
+  - Node ESM modules and TypeScript sources (.mjs / .ts / .js import and script references)
 
 This lets new or refactored internal modules under bin/ (such as bin/fm_*/... packages)
 map automatically to their consuming entrypoints and test suites without editing runner code.
@@ -80,7 +80,7 @@ def _extract_python_imports(py_file: Path, rel_path: str) -> tuple[set[str], boo
                         refs.add(f"{base_mod}.{alias.name}")
         elif isinstance(node, ast.Constant) and isinstance(node.value, str):
             val = node.value
-            if val.endswith((".py", ".sh", ".mjs", ".pl")) and ("fm-" in val or "fm_" in val):
+            if val.endswith((".py", ".sh", ".mjs", ".pl", ".ts", ".js")) and ("fm-" in val or "fm_" in val):
                 refs.add(os.path.basename(val))
             elif (val.startswith("fm_") or ".fm_" in val) and all(
                 p.isidentifier() for p in val.split(".") if p
@@ -110,7 +110,7 @@ def _iter_bin_files(root: Path) -> list[str]:
     for dirpath, dirnames, filenames in os.walk(bin_dir, followlinks=False):
         dirnames[:] = [d for d in dirnames if d != "__pycache__" and not d.startswith(".")]
         for fn in filenames:
-            if fn.endswith((".sh", ".py", ".mjs", ".pl")):
+            if fn.endswith((".sh", ".py", ".mjs", ".pl", ".ts", ".js")):
                 full = Path(dirpath) / fn
                 if full.is_file() and not full.is_symlink():
                     rel = full.relative_to(root).as_posix()
@@ -231,7 +231,7 @@ def find_consumers(root: Path, target_rel: str) -> tuple[list[str], list[str], b
                 txt = _strip_comments(fp.read_text(encoding="utf-8", errors="replace"), ".sh")
             except OSError:
                 return False
-            if any(tok in txt for tok in search_tokens if "/" in tok or tok.endswith((".py", ".sh", ".mjs", ".pl"))):
+            if any(tok in txt for tok in search_tokens if "/" in tok or tok.endswith((".py", ".sh", ".mjs", ".pl", ".ts", ".js"))):
                 return True
             return any(rx.search(txt) for rx in py_re_tokens)
 

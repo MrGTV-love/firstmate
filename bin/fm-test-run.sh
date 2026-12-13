@@ -2088,7 +2088,7 @@ retirement_tests_for_reference() {
 # bin/fm_repo_inventory.py is unavailable in minimal scratch test fixtures).
 bin_consumers_of() {
   local needle=$1 b
-  for b in bin/*.sh bin/backends/*.sh bin/*.py bin/*/*.py bin/*.mjs; do
+  for b in bin/*.sh bin/backends/*.sh bin/*.py bin/*/*.py bin/*.mjs bin/*/*.mjs bin/*.ts bin/*/*.ts bin/*.js bin/*/*.js; do
     [ -f "$b" ] || continue
     [ "$(basename "$b")" = "$needle" ] || ! grep -Fq "$needle" "$b" || printf '%s\n' "$b"
   done
@@ -2151,6 +2151,26 @@ families_for_unmapped_bin() {
     BIN_FALLBACK_DEPTH=$((BIN_FALLBACK_DEPTH - 1))
   fi
   [ "$found" -eq 1 ]
+}
+
+# bin_scan_incomplete <path>: succeed and print __incomplete_scan__ when
+# bin/fm_repo_inventory.py cannot complete a scan for <path> (missing
+# interpreter, nonzero exit, or an incomplete report). Curated rules own the
+# selection for their paths, but they must not hide a scanner that cannot
+# finish, so a matching families/*.paths row still carries the degraded signal.
+bin_scan_incomplete() {
+  local path=$1 inv_helper="$ROOT/bin/fm_repo_inventory.py" inv_out='' inv_rc=0
+  [ -f "$inv_helper" ] || return 1
+  if command -v python3 >/dev/null 2>&1; then
+    inv_out=$(python3 "$inv_helper" consumers --root "$ROOT" --path "$path" 2>/dev/null) || inv_rc=$?
+  else
+    inv_rc=127
+  fi
+  if [ "$inv_rc" -ne 0 ] || grep -qx $'incomplete\t1' <<<"$inv_out"; then
+    printf '__incomplete_scan__:%s\n' "$path"
+    return 0
+  fi
+  return 1
 }
 
 # doc_check_readers: the suites that run bin/fm-doc-audience-check.sh. That
@@ -2421,6 +2441,14 @@ families_for_changed_path() {
       ;;
   esac
   if curated_path_rules "$path"; then
+    # A families/*.paths row is additive with the curated mapping. When it can
+    # map a bin/ source, keep the degraded-scan signal too so curated ownership
+    # never turns an unfinished scanner into a partial mapped-only selection.
+    if families_for_manifest_paths "$path"; then
+      case "$path" in
+        bin/*) bin_scan_incomplete "$path" || true ;;
+      esac
+    fi
     return 0
   fi
   case "$path" in
@@ -2510,7 +2538,9 @@ families_for_changed_path() {
       # that import or name it, so deleting bin/<pkg>/<mod>.py reaches the
       # importing CLI's suite instead of silently selecting nothing.
       if families_for_manifest_paths "$path"; then
-        :
+        # A families/*.paths row adds to the curated map; the inventory still
+        # owns the other importers and the degraded-scan signal for this path.
+        families_for_unmapped_bin "$path" || true
       elif [ -e "$path" ]; then
         families_for_unmapped_bin "$path" \
           || printf '%s\n' "__unmapped__:$path"

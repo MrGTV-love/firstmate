@@ -235,6 +235,7 @@ test_manifest_paths_and_changed_selection() {
   out=$(FM_CPU_PASS_HELD=0 bash "$repo/bin/fm-test-run.sh" --changed --base HEAD~1 --list) \
     || fail "curated mapping selection with a .paths rule failed"
   assert_contains "$out" "tests/fm-tier1-reap.test.sh" "a .paths rule must not suppress the curated mapping"
+  assert_contains "$out" "tests/fm-brief.test.sh" "a .paths rule must add to, not replace, the curated mapping"
 
   # A malformed .paths row fails closed under --check-coverage and under
   # --changed, including when the changed path matches a curated rule that is

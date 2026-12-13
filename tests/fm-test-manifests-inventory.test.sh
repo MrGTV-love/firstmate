@@ -126,6 +126,10 @@ test_manifest_faults_fail_closed_in_both_modes() {
   if out=$(run_coverage); then fail "a zero lint hint must fail --check-coverage: $out"; fi
   assert_contains "$out" "lint-weight-hints.tsv" "zero lint hints refusal must name the manifest"
   reset_manifests
+  printf 'bin/fm-lint.sh\t-5\n' >"$hints"
+  if out=$(run_coverage); then fail "a negative lint hint must fail --check-coverage: $out"; fi
+  assert_contains "$out" "lint-weight-hints.tsv" "negative lint hints refusal must name the manifest"
+  reset_manifests
   printf 'bin/fm-lint.sh\tabc\n' >"$hints"
   if out=$(run_coverage); then fail "a non-integer lint hint must fail --check-coverage: $out"; fi
   assert_contains "$out" "lint-weight-hints.tsv" "non-integer lint hints refusal must name the manifest"
@@ -157,7 +161,7 @@ test_manifest_faults_fail_closed_in_both_modes() {
 }
 
 test_python_import_forms_and_deleted_module_selection() {
-  local tmp repo out rel
+  local tmp repo out i j
   tmp=$(mktemp -d "${TMP_BASE}/fm-import-forms.XXXXXX")
   # shellcheck disable=SC2064
   trap "rm -rf '$tmp'" RETURN
@@ -169,27 +173,37 @@ test_python_import_forms_and_deleted_module_selection() {
   cp -R "$ROOT/tests/manifests" "$repo/tests/"
   chmod +x "$repo/bin/fm-test-run.sh" "$repo/bin/fm_repo_inventory.py"
 
-  printf 'VALUE = 1\n' >"$repo/bin/fm_pkg/forms_mod.py"
-  printf 'from fm_pkg.forms_mod import VALUE\n__all__ = ["VALUE"]\n' >"$repo/bin/fm_pkg/__init__.py"
-  # Each supported import form lives in its own CLI, and each CLI has exactly
-  # one suite that names it.
-  printf 'import fm_pkg.forms_mod\nprint(fm_pkg.forms_mod.VALUE)\n' >"$repo/bin/fm-import-cli.py"
-  printf 'from fm_pkg import forms_mod\nprint(forms_mod.VALUE)\n' >"$repo/bin/fm-frompkg-cli.py"
-  printf 'from fm_pkg.forms_mod import VALUE\nprint(VALUE)\n' >"$repo/bin/fm-frommod-cli.py"
-  printf 'from . import forms_mod\nprint(forms_mod.VALUE)\n' >"$repo/bin/fm_pkg/relative_cli.py"
-  printf 'from .forms_mod import VALUE\nprint(VALUE)\n' >"$repo/bin/fm_pkg/relative_name.py"
-  printf 'import importlib\nm = importlib.import_module("fm_pkg.forms_mod")\nprint(m.VALUE)\n' >"$repo/bin/fm-importlib-cli.py"
-  local -a cli_tests=(
-    "bin/fm-import-cli.py:fresh-import"
-    "bin/fm-frompkg-cli.py:from-pkg"
-    "bin/fm-frommod-cli.py:from-mod"
-    "bin/fm_pkg/relative_cli.py:relative-pkg"
-    "bin/fm_pkg/relative_name.py:relative-name"
-    "bin/fm-importlib-cli.py:importlib"
+  # The package re-exports nothing, so each CLI can only reach its own module
+  # through the import form it exercises.
+  : >"$repo/bin/fm_pkg/__init__.py"
+  for i in 1 2 3 4 5 6; do
+    printf 'VALUE = %s\n' "$i" >"$repo/bin/fm_pkg/m$i.py"
+  done
+  printf 'import fm_pkg.m1\nprint(fm_pkg.m1.VALUE)\n' >"$repo/bin/fm-import-cli.py"
+  printf 'from fm_pkg import m2\nprint(m2.VALUE)\n' >"$repo/bin/fm-frompkg-cli.py"
+  printf 'from fm_pkg.m3 import VALUE\nprint(VALUE)\n' >"$repo/bin/fm-frommod-cli.py"
+  printf 'from . import m4\nprint(m4.VALUE)\n' >"$repo/bin/fm_pkg/relative_cli.py"
+  printf 'from .m5 import VALUE\nprint(VALUE)\n' >"$repo/bin/fm_pkg/relative_name.py"
+  printf 'import importlib\nm = importlib.import_module("fm_pkg.m6")\nprint(m.VALUE)\n' >"$repo/bin/fm-importlib-cli.py"
+  local -a form_clis=(
+    bin/fm-import-cli.py
+    bin/fm-frompkg-cli.py
+    bin/fm-frommod-cli.py
+    bin/fm_pkg/relative_cli.py
+    bin/fm_pkg/relative_name.py
+    bin/fm-importlib-cli.py
   )
-  for rel in ${cli_tests[@]+"${cli_tests[@]}"}; do
-    printf '#!/usr/bin/env bash\necho %s\nexit 0\n' "${rel%%:*}" >"$repo/tests/fm-${rel##*:}.test.sh"
-    chmod +x "$repo/tests/fm-${rel##*:}.test.sh"
+  local -a form_tests=(
+    fm-fresh-import
+    fm-from-pkg
+    fm-from-mod
+    fm-relative-pkg
+    fm-relative-name
+    fm-importlib
+  )
+  for i in 0 1 2 3 4 5; do
+    printf '#!/usr/bin/env bash\necho %s\nexit 0\n' "${form_clis[$i]}" >"$repo/tests/${form_tests[$i]}.test.sh"
+    chmod +x "$repo/tests/${form_tests[$i]}.test.sh"
   done
   printf '#!/usr/bin/env bash\nexit 0\n' >"$repo/tests/fm-unrelated.test.sh"
   chmod +x "$repo/tests/fm-unrelated.test.sh"
@@ -200,38 +214,43 @@ test_python_import_forms_and_deleted_module_selection() {
   git -C "$repo" add -A
   git -C "$repo" commit -q -m init
 
-  printf '\nVALUE = 2\n' >>"$repo/bin/fm_pkg/forms_mod.py"
-  out=$(cd "$repo" && FM_CPU_PASS_HELD=0 bash bin/fm-test-run.sh --changed --base HEAD --list) \
-    || fail "a changed package module must select its importers: $out"
-  for rel in ${cli_tests[@]+"${cli_tests[@]}"}; do
-    assert_contains "$out" "tests/fm-${rel##*:}.test.sh" "a changed module must select the ${rel%%:*} importer's suite"
+  # Each form is proven independently: a change to m<i> selects only the CLI
+  # that reaches it through that one form.
+  for i in 0 1 2 3 4 5; do
+    printf '\nVALUE = 20\n' >>"$repo/bin/fm_pkg/m$((i + 1)).py"
+    out=$(cd "$repo" && FM_CPU_PASS_HELD=0 bash bin/fm-test-run.sh --changed --base HEAD --list) \
+      || fail "a changed m$((i + 1)) module must select its importer: $out"
+    assert_contains "$out" "tests/${form_tests[$i]}.test.sh" "m$((i + 1)) must select the ${form_clis[$i]} importer's suite"
+    for j in 0 1 2 3 4 5; do
+      [ "$j" -eq "$i" ] && continue
+      assert_not_contains "$out" "tests/${form_tests[$j]}.test.sh" \
+        "m$((i + 1)) must not select the unrelated ${form_clis[$j]} importer's suite"
+    done
+    assert_not_contains "$out" "tests/fm-unrelated.test.sh" "an import form must not widen to unrelated suites"
+    git -C "$repo" checkout -q -- "bin/fm_pkg/m$((i + 1)).py"
   done
-  assert_not_contains "$out" "tests/fm-unrelated.test.sh" "package import discovery must not widen to unrelated suites"
-  git -C "$repo" checkout -q -- bin/fm_pkg/forms_mod.py
 
-  printf '\n__all__ = ["VALUE"]\n' >>"$repo/bin/fm_pkg/__init__.py"
+  printf '\n# marker\n' >>"$repo/bin/fm_pkg/__init__.py"
   out=$(cd "$repo" && FM_CPU_PASS_HELD=0 bash bin/fm-test-run.sh --changed --base HEAD --list) \
     || fail "a changed package __init__.py must select its importers: $out"
-  assert_contains "$out" "tests/fm-fresh-import.test.sh" "an __init__.py edit must select a package importer's suite"
-  assert_contains "$out" "tests/fm-relative-pkg.test.sh" "an __init__.py edit must select a relative importer's suite"
+  for i in 0 1 2 3 4 5; do
+    assert_contains "$out" "tests/${form_tests[$i]}.test.sh" "an __init__.py edit must select every package importer's suite"
+  done
   assert_not_contains "$out" "tests/fm-unrelated.test.sh" "__init__.py discovery must not widen to unrelated suites"
   git -C "$repo" checkout -q -- bin/fm_pkg/__init__.py
 
-  git -C "$repo" rm -q bin/fm_pkg/forms_mod.py
+  git -C "$repo" rm -q bin/fm_pkg/m3.py
   out=$(cd "$repo" && FM_CPU_PASS_HELD=0 bash bin/fm-test-run.sh --changed --base HEAD --list) \
-    || fail "a deleted package module must select its surviving importers: $out"
-  for rel in ${cli_tests[@]+"${cli_tests[@]}"}; do
-    assert_contains "$out" "tests/fm-${rel##*:}.test.sh" "a deleted module must select the ${rel%%:*} importer's suite"
-  done
+    || fail "a deleted package module must select its surviving importer: $out"
+  assert_contains "$out" "tests/fm-from-mod.test.sh" "a deleted m3 must select its importer's suite"
+  assert_not_contains "$out" "tests/fm-fresh-import.test.sh" "a deleted m3 must stay exact"
   assert_not_contains "$out" "tests/fm-unrelated.test.sh" "deleted-module discovery must not widen to unrelated suites"
   out=$(cd "$repo" && FM_CPU_PASS_HELD=0 bash bin/fm-test-run.sh --changed --changed-mapped-only --base HEAD --list) \
     || fail "a deleted package module must stay mapped under --changed-mapped-only: $out"
-  for rel in ${cli_tests[@]+"${cli_tests[@]}"}; do
-    assert_contains "$out" "tests/fm-${rel##*:}.test.sh" "mapped-only deletion must select the ${rel%%:*} importer's suite"
-  done
-  assert_not_contains "$out" "tests/fm-unrelated.test.sh" "mapped-only deletion must stay exact"
+  assert_contains "$out" "tests/fm-from-mod.test.sh" "mapped-only deletion must select its importer's suite"
+  assert_not_contains "$out" "tests/fm-fresh-import.test.sh" "mapped-only deletion must stay exact"
 
-  pass "every Python import form, __init__ edit, and module deletion selects exactly its importing CLI's suite"
+  pass "every isolated Python import form, __init__ edit, and module deletion selects exactly its importing CLI's suite"
 }
 
 test_inventory_edge_boundaries_and_degraded_scans() {
@@ -282,6 +301,27 @@ test_inventory_edge_boundaries_and_degraded_scans() {
     assert_contains "$(cat "$tmp/err")" "incomplete dependency scan" "$label must name the degraded scan in mapped-only"
   }
 
+  # A curated bin/ path that also has a families/*.paths row keeps both
+  # mappings, and a healthy scanner adds no degraded signal.
+  printf '#!/usr/bin/env bash\nexit 0\n' >"$repo/bin/fm-tier1-reap.sh"
+  printf '#!/usr/bin/env bash\nexit 0\n' >"$repo/tests/fm-tier1-reap.test.sh"
+  printf '#!/usr/bin/env bash\nexit 0\n' >"$repo/tests/fm-brief.test.sh"
+  chmod +x "$repo/bin/fm-tier1-reap.sh" "$repo/tests/fm-tier1-reap.test.sh" "$repo/tests/fm-brief.test.sh"
+  printf 'bin/fm-tier1-reap.sh\t__script__:fm-brief.test.sh\n' >"$repo/tests/manifests/families/pure-contract-unit.paths"
+  git -C "$repo" add -A
+  git -C "$repo" commit -q -m curated-paths-fixture
+  printf '\nexit 0\n' >>"$repo/bin/fm-tier1-reap.sh"
+  out=$(select_changed) || fail "a curated bin path with a .paths row must select cleanly"
+  assert_contains "$out" "tests/fm-tier1-reap.test.sh" "the curated mapping must survive a .paths row"
+  assert_contains "$out" "tests/fm-brief.test.sh" "the .paths mapping must add to the curated mapping"
+  if grep -Fq 'incomplete dependency scan' "$tmp/err"; then
+    fail "a healthy scanner must not report an incomplete scan for a curated .paths path"
+  fi
+  out=$(select_changed_mapped) || fail "a curated .paths bin path must stay mapped under --changed-mapped-only"
+  assert_contains "$out" "tests/fm-tier1-reap.test.sh" "mapped-only must keep the curated mapping"
+  assert_contains "$out" "tests/fm-brief.test.sh" "mapped-only must keep the additive .paths mapping"
+  git -C "$repo" checkout -q -- bin/fm-tier1-reap.sh
+
   # Exactly four reverse bin/ edges is supported completely, including direct
   # test discovery of the fourth module.
   make_chain chain4 4
@@ -295,8 +335,10 @@ test_inventory_edge_boundaries_and_degraded_scans() {
   assert_contains "$out" "tests/fm-chain4.test.sh" "mapped-only four-edge selection must keep its consumer suite"
   git -C "$repo" checkout -q -- bin/chain4-b0.sh
 
-  # A fifth edge overflows the supported depth and fails safe.
+  # A fifth edge overflows the supported depth and fails safe, even when the
+  # changed module also has a valid families/*.paths row.
   make_chain chain5 5
+  printf 'bin/chain5-b0.sh\t__script__:fm-chain5.test.sh\n' >>"$repo/tests/manifests/families/pure-contract-unit.paths"
   git -C "$repo" add -A
   git -C "$repo" commit -q -m chain5
   printf '\nexit 0\n' >>"$repo/bin/chain5-b0.sh"
@@ -327,6 +369,14 @@ test_inventory_edge_boundaries_and_degraded_scans() {
   git -C "$repo" add bin/fm_repo_inventory.py
   git -C "$repo" commit -q -m inventory-failure
   expect_full_suite_fallback "a nonzero inventory exit" "tests/fm-degraded.test.sh"
+  # A curated bin path whose .paths row also matches must still surface the
+  # degraded scan, or mapped-only would succeed with a partial selection.
+  git -C "$repo" checkout -q -- bin/degraded-b0.sh
+  printf '\nexit 0\n' >>"$repo/bin/fm-tier1-reap.sh"
+  expect_full_suite_fallback "a curated .paths bin path under a broken scanner" "tests/fm-tier1-reap.test.sh"
+  git -C "$repo" checkout -q -- bin/fm-tier1-reap.sh
+  # Keep one live bin/ change for the remaining fault cases.
+  printf '\nexit 0\n' >>"$repo/bin/degraded-b0.sh"
   cp "$tmp/inventory.py" "$repo/bin/fm_repo_inventory.py"
   git -C "$repo" add bin/fm_repo_inventory.py
   git -C "$repo" commit -q -m restore-inventory
@@ -354,7 +404,104 @@ test_inventory_edge_boundaries_and_degraded_scans() {
   git -C "$repo" rm -q bin/fm-bad-unreadable.sh
   git -C "$repo" commit -q -m remove-unreadable-source
 
-  pass "four-edge chains stay complete, five-edge chains and degraded scans fail safe, and cycles terminate"
+  # A PATH without python3 must degrade the scan exactly like a scanner error.
+  local nopy="$tmp/no-python3" tool tool_path
+  mkdir -p "$nopy"
+  for tool in bash sh git awk sed grep cut tr sort uniq wc mktemp rm mkdir cp mv cat ls \
+    find head tail chmod date basename dirname readlink xargs env tee uname xcrun perl; do
+    tool_path=$(command -v "$tool") || continue
+    ln -sf "$tool_path" "$nopy/$tool"
+  done
+  printf '\nexit 0\n' >>"$repo/bin/degraded-b0.sh"
+  rc=0
+  out=$(cd "$repo" && PATH="$nopy" /bin/bash bin/fm-test-run.sh --changed --base HEAD --list 2>"$tmp/err") || rc=$?
+  [ "$rc" -eq 0 ] || fail "a missing python3 must still select the complete suite under --changed, got exit $rc"
+  assert_contains "$out" "tests/fm-unrelated.test.sh" "a missing python3 must fall back to the complete suite"
+  assert_contains "$out" "tests/fm-degraded.test.sh" "a missing python3 must keep the direct consumer"
+  assert_contains "$(cat "$tmp/err")" "incomplete dependency scan" "a missing python3 must report the degraded scan"
+  rc=0
+  out=$(cd "$repo" && PATH="$nopy" /bin/bash bin/fm-test-run.sh --changed --changed-mapped-only --base HEAD --list 2>"$tmp/err") || rc=$?
+  [ "$rc" -ne 0 ] || fail "a missing python3 must fail closed under --changed-mapped-only"
+  assert_contains "$(cat "$tmp/err")" "incomplete dependency scan" "mapped-only must name the missing-python3 degraded scan"
+  git -C "$repo" checkout -q -- bin/degraded-b0.sh
+
+  # A zero-match path under --changed-mapped-only is skipped cleanly.
+  mkdir -p "$repo/src"
+  printf '# note\n' >"$repo/src/zero-match.ts"
+  git -C "$repo" add src/zero-match.ts
+  git -C "$repo" commit -q -m zero-match-source
+  printf '# changed\n' >>"$repo/src/zero-match.ts"
+  rc=0
+  out=$(select_changed_mapped) || rc=$?
+  [ "$rc" -eq 0 ] || fail "a zero-match path must be skipped under --changed-mapped-only, got exit $rc"
+  [ -z "$out" ] || fail "a zero-match path must select nothing under --changed-mapped-only: $out"
+  assert_contains "$(cat "$tmp/err")" "no changed-test mapping for source path: src/zero-match.ts" \
+    "mapped-only must name the zero-match path"
+  git -C "$repo" checkout -q -- src/zero-match.ts
+
+  pass "four-edge chains stay complete, five-edge chains and degraded scans fail safe, cycles terminate, and zero-match paths skip"
+}
+
+test_esm_typescript_chain_selects_dispatch_resolve() {
+  local tmp repo out
+  tmp=$(mktemp -d "${TMP_BASE}/fm-esm-chain.XXXXXX")
+  # shellcheck disable=SC2064
+  trap "rm -rf '$tmp'" RETURN
+  repo="$tmp/repo"
+  mkdir -p "$repo/bin" "$repo/tests"
+  cp "$RUNNER" "$ROOT/bin/fm_repo_inventory.py" "$ROOT/bin/fm-duration.py" \
+    "$ROOT/bin/fm-cpu-pass.sh" "$ROOT/bin/fm-cpu-pass.py" "$repo/bin/"
+  cp "$ROOT/tests/git-config-helpers.sh" "$repo/tests/"
+  cp -R "$ROOT/tests/manifests" "$repo/tests/"
+  chmod +x "$repo/bin/fm-test-run.sh" "$repo/bin/fm_repo_inventory.py"
+
+  # The real shape: the journal is imported by a TypeScript level-5 module and
+  # by an independently curated .mjs consumer. Only the scanned .ts edge reaches
+  # the shell caller that dispatch-resolve owns.
+  cat >"$repo/bin/fm-jev-attempt-journal.mjs" <<'MJS'
+export function openAttemptJournal() {
+  return {};
+}
+MJS
+  cat >"$repo/bin/fm-dispatch-level5.ts" <<'TS'
+import { openAttemptJournal } from "./fm-jev-attempt-journal.mjs";
+export const journal = openAttemptJournal();
+TS
+  cat >"$repo/bin/fm-skill-pick.mjs" <<'MJS'
+import { openAttemptJournal } from "./fm-jev-attempt-journal.mjs";
+export const journal = openAttemptJournal();
+MJS
+  cat >"$repo/bin/fm-dispatch-resolve.sh" <<'SH'
+#!/usr/bin/env bash
+exec node "$ROOT/bin/fm-dispatch-level5.ts"
+SH
+  chmod +x "$repo/bin/fm-dispatch-resolve.sh"
+  printf '#!/usr/bin/env bash\necho bin/fm-dispatch-resolve.sh\nexit 0\n' >"$repo/tests/fm-dispatch-resolve.test.sh"
+  printf '#!/usr/bin/env bash\necho bin/fm-skill-pick.mjs\nexit 0\n' >"$repo/tests/fm-skill-pick.test.sh"
+  printf '#!/usr/bin/env bash\nexit 0\n' >"$repo/tests/fm-unrelated.test.sh"
+  chmod +x "$repo/tests/fm-dispatch-resolve.test.sh" "$repo/tests/fm-skill-pick.test.sh" "$repo/tests/fm-unrelated.test.sh"
+
+  git -C "$repo" init -q
+  git -C "$repo" config user.name test
+  git -C "$repo" config user.email test@example.invalid
+  git -C "$repo" add -A
+  git -C "$repo" commit -q -m init
+
+  printf '\nexport const version = 2;\n' >>"$repo/bin/fm-jev-attempt-journal.mjs"
+  out=$(cd "$repo" && FM_CPU_PASS_HELD=0 bash bin/fm-test-run.sh --changed --base HEAD --list) \
+    || fail "the journal ESM chain must select cleanly: $out"
+  assert_contains "$out" "tests/fm-dispatch-resolve.test.sh" \
+    "a .mjs change must be discovered through its .ts consumer and shell caller"
+  assert_contains "$out" "tests/fm-skill-pick.test.sh" \
+    "the independently mapped .mjs consumer must stay selected"
+  assert_not_contains "$out" "tests/fm-unrelated.test.sh" "the ESM chain must stay exact"
+  out=$(cd "$repo" && FM_CPU_PASS_HELD=0 bash bin/fm-test-run.sh --changed --changed-mapped-only --base HEAD --list) \
+    || fail "the journal ESM chain must stay mapped under --changed-mapped-only: $out"
+  assert_contains "$out" "tests/fm-dispatch-resolve.test.sh" \
+    "mapped-only must keep the .ts to shell consumer chain"
+  assert_contains "$out" "tests/fm-skill-pick.test.sh" "mapped-only must keep the independent .mjs consumer"
+
+  pass "a .mjs to .ts to .sh chain selects the shell caller's suite alongside the competing .mjs consumer"
 }
 
 test_lint_partition_hints_fall_back_without_losing_roots() {
@@ -409,6 +556,16 @@ test_lint_partition_hints_fall_back_without_losing_roots() {
   write_hints '' 0600
   check_union "a leading-zero hint weight"
 
+  : >"$hints"
+  check_union "an empty hint table"
+
+  write_hints '' -5
+  check_union "a negative hint weight"
+
+  write_hints '' 600
+  printf 'tests/a.test.sh\t600\n' >>"$hints"
+  check_union "a duplicate hint row"
+
   chmod 000 "$hints"
   check_union "an unreadable hint table"
   chmod 644 "$hints"
@@ -424,4 +581,5 @@ fm_test_only
 test_manifest_faults_fail_closed_in_both_modes
 test_python_import_forms_and_deleted_module_selection
 test_inventory_edge_boundaries_and_degraded_scans
+test_esm_typescript_chain_selects_dispatch_resolve
 test_lint_partition_hints_fall_back_without_losing_roots
