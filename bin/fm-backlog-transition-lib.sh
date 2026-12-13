@@ -97,8 +97,16 @@ if ! declare -F fm_pr_url_parse >/dev/null 2>&1; then
   # shellcheck source=bin/fm-pr-lib.sh disable=SC1091
   . "$(d=${BASH_SOURCE[0]%/*}; [ "$d" != "${BASH_SOURCE[0]}" ] || d=.; cd "${d:-/}" && pwd)/fm-pr-lib.sh"
 fi
-# shellcheck source=bin/fm-backlog-custody-lib.sh
-. "$_FM_BACKLOG_TRANSITION_LIB_DIR/fm-backlog-custody-lib.sh"
+if [ -r "$_FM_BACKLOG_TRANSITION_LIB_DIR/fm-backlog-custody-lib.sh" ]; then
+  # shellcheck source=bin/fm-backlog-custody-lib.sh
+  . "$_FM_BACKLOG_TRANSITION_LIB_DIR/fm-backlog-custody-lib.sh"
+elif [ -n "${FM_ROOT_OVERRIDE:-}" ] && [ -r "$FM_ROOT_OVERRIDE/bin/fm-backlog-custody-lib.sh" ]; then
+  # shellcheck disable=SC1091
+  . "$FM_ROOT_OVERRIDE/bin/fm-backlog-custody-lib.sh"
+elif [ -n "${FM_ROOT:-}" ] && [ -r "$FM_ROOT/bin/fm-backlog-custody-lib.sh" ]; then
+  # shellcheck disable=SC1091
+  . "$FM_ROOT/bin/fm-backlog-custody-lib.sh"
+fi
 
 # Latched only after a row read stops for no progress, never elapsed duration.
 # fm_backlog_row_show runs inside a

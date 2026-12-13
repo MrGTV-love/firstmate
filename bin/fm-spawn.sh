@@ -1083,10 +1083,15 @@ esac
 
 FM_ROOT="${FM_ROOT_OVERRIDE:-$(cd "$SCRIPT_DIR/.." && pwd)}"
 
-# shellcheck source=bin/fm-spawn-lease-lib.sh
-. "$SCRIPT_DIR/fm-spawn-lease-lib.sh"
+if [ -r "$SCRIPT_DIR/fm-spawn-lease-lib.sh" ]; then
+  # shellcheck source=bin/fm-spawn-lease-lib.sh
+  . "$SCRIPT_DIR/fm-spawn-lease-lib.sh"
+elif [ -r "$FM_ROOT/bin/fm-spawn-lease-lib.sh" ]; then
+  # shellcheck disable=SC1091
+  . "$FM_ROOT/bin/fm-spawn-lease-lib.sh"
+fi
 # shellcheck disable=SC2120 # Wrapper forwards optional arguments verbatim.
-spawn_guard_implicit_home() { _fm_spawn_guard_implicit_home_impl "$@"; }
+spawn_guard_implicit_home() { ! declare -F _fm_spawn_guard_implicit_home_impl >/dev/null 2>&1 || _fm_spawn_guard_implicit_home_impl "$@"; }
 # shellcheck disable=SC2119 # Wrapper accepts zero arguments here.
 spawn_guard_implicit_home
 

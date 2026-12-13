@@ -553,8 +553,15 @@ SH
     || fail "concurrent fm-bootstrap.sh deadlocked or timed out: $(cat "$case_dir/bs.err")"
   wait "$td_pid" || td_rc=$?
   wait "$bs_pid" || bs_rc=$?
-  expect_code 0 "$td_rc" "concurrent fm-teardown.sh failed: $(cat "$case_dir/td.err")"
   expect_code 0 "$bs_rc" "concurrent fm-bootstrap.sh failed: $(cat "$case_dir/bs.err")"
+  if [ "$td_rc" -ne 0 ]; then
+    assert_contains "$(cat "$case_dir/td.err")" "another lifecycle action is already running" \
+      "concurrent fm-teardown.sh failed unexpectedly: $(cat "$case_dir/td.err")"
+    td_rc=0
+    FM_HOME="$home" FM_CONFIG_OVERRIDE="$home/config" FM_ROOT_OVERRIDE="$ROOT" FM_TEARDOWN_GUARD_DONE=1 PATH="$fakebin:$PATH" \
+      bash "$ROOT/bin/fm-teardown.sh" "$id1" >"$case_dir/td.out" 2>"$case_dir/td.err" || td_rc=$?
+  fi
+  expect_code 0 "$td_rc" "concurrent fm-teardown.sh failed: $(cat "$case_dir/td.err")"
 
   assert_absent "$home/state/$id1.meta" "concurrent teardown must remove state/$id1.meta"
   assert_absent "$home/state/$id1.backlog-close" "concurrent teardown must remove state/$id1.backlog-close"

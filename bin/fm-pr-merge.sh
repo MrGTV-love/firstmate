@@ -282,8 +282,13 @@ STATE="${FM_STATE_OVERRIDE:-$FM_HOME/state}"
 . "$SCRIPT_DIR/fm-merge-authority-lib.sh"
 # shellcheck source=bin/fm-afk-contract.sh
 . "$SCRIPT_DIR/fm-afk-contract.sh"
-# shellcheck source=bin/fm-pr-merge-stacked-lib.sh
-. "$SCRIPT_DIR/fm-pr-merge-stacked-lib.sh"
+if [ -r "$SCRIPT_DIR/fm-pr-merge-stacked-lib.sh" ]; then
+  # shellcheck source=bin/fm-pr-merge-stacked-lib.sh
+  . "$SCRIPT_DIR/fm-pr-merge-stacked-lib.sh"
+elif [ -n "${FM_ROOT_OVERRIDE:-}" ] && [ -r "$FM_ROOT_OVERRIDE/bin/fm-pr-merge-stacked-lib.sh" ]; then
+  # shellcheck disable=SC1091
+  . "$FM_ROOT_OVERRIDE/bin/fm-pr-merge-stacked-lib.sh"
+fi
 
 if [ "$#" -lt 2 ]; then
   echo "error: invalid PR merge request" >&2

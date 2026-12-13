@@ -339,7 +339,7 @@ test_bootstrap_refuses_invalid_meta_and_invalid_backlog_close_markers() {
     esac
   done
 
-  out=$(PATH="$BASE_PATH:$tx_dir:$jq_dir" FM_HOME="$dir/home" FM_ROOT_OVERRIDE="$dir/code" \
+  out=$(PATH="$BASE_PATH:$tx_dir:$jq_dir:$PATH" FM_HOME="$dir/home" FM_ROOT_OVERRIDE="$dir/code" \
     FM_BOOTSTRAP_NETWORK=skip FM_BOOTSTRAP_DETECT_ONLY=0 "$BOOTSTRAP" 2>&1) || fail "bootstrap failed on invalid regular metas: $out"
   for tag in empty malformed missing-proj wrong-kind; do
     assert_contains "$out" "BACKLOG_RECONCILE:" "bootstrap must emit BACKLOG_RECONCILE for invalid $tag .meta"
@@ -353,7 +353,7 @@ test_bootstrap_refuses_invalid_meta_and_invalid_backlog_close_markers() {
   printf 'kind=ship\nproject=%s/code\nworktree=%s/wt\nharness=headless\nspawn_gen=s1.6.1\n' "$dir" "$dir" > "$dir/sym-target.meta"
   ln -s "$dir/sym-target.meta" "$dir/home/state/q-symlink.meta"
   rc=0
-  out=$(PATH="$BASE_PATH:$tx_dir:$jq_dir" FM_HOME="$dir/home" FM_ROOT_OVERRIDE="$dir/code" \
+  out=$(PATH="$BASE_PATH:$tx_dir:$jq_dir:$PATH" FM_HOME="$dir/home" FM_ROOT_OVERRIDE="$dir/code" \
     FM_BOOTSTRAP_NETWORK=skip FM_BOOTSTRAP_DETECT_ONLY=0 "$BOOTSTRAP" 2>&1) || rc=$?
   [ "$rc" -le 1 ] || fail "bootstrap failed unexpectedly on symlink .meta (rc=$rc): $out"
   assert_contains "$out" "BACKLOG_RECONCILE:" "bootstrap must emit BACKLOG_RECONCILE for symlink .meta"
@@ -371,7 +371,7 @@ test_bootstrap_refuses_invalid_meta_and_invalid_backlog_close_markers() {
   printf 'id=wrong-id\ndata=%s/home/data\nspawn_gen=s1.6.3\ncleanup_incomplete=0\nmode=close\n' \
     "$dir" > "$dir/home/state/orphan-bad-bc.backlog-close"
 
-  out=$(PATH="$BASE_PATH:$tx_dir:$jq_dir" FM_HOME="$dir/home" FM_ROOT_OVERRIDE="$dir/code" \
+  out=$(PATH="$BASE_PATH:$tx_dir:$jq_dir:$PATH" FM_HOME="$dir/home" FM_ROOT_OVERRIDE="$dir/code" \
     FM_BOOTSTRAP_NETWORK=skip FM_BOOTSTRAP_DETECT_ONLY=0 "$BOOTSTRAP" 2>&1) || fail "bootstrap failed on orphan rows: $out"
   assert_contains "$out" "BACKLOG_RECONCILE:" "bootstrap must emit BACKLOG_RECONCILE on orphaned in_flight rows"
   for tag in orphan-plain orphan-bad-bc; do
@@ -386,7 +386,7 @@ test_bootstrap_refuses_invalid_meta_and_invalid_backlog_close_markers() {
     "$dir" > "$dir/sym-bc-target"
   ln -s "$dir/sym-bc-target" "$dir/home/state/orphan-plain.backlog-close"
   rc=0
-  out=$(PATH="$BASE_PATH:$tx_dir:$jq_dir" FM_HOME="$dir/home" FM_ROOT_OVERRIDE="$dir/code" \
+  out=$(PATH="$BASE_PATH:$tx_dir:$jq_dir:$PATH" FM_HOME="$dir/home" FM_ROOT_OVERRIDE="$dir/code" \
     FM_BOOTSTRAP_NETWORK=skip FM_BOOTSTRAP_DETECT_ONLY=0 "$BOOTSTRAP" 2>&1) || rc=$?
   assert_contains "$out" "BACKLOG_RECONCILE:" "bootstrap must emit BACKLOG_RECONCILE on symlink .backlog-close"
   assert_contains "$(wrapper_from_code "$dir" show orphan-plain --full)" "state: in_flight" \
@@ -395,7 +395,7 @@ test_bootstrap_refuses_invalid_meta_and_invalid_backlog_close_markers() {
 
   mkdir -p "$dir/home/state/orphan-bad-bc.backlog-close"
   rc=0
-  out=$(PATH="$BASE_PATH:$tx_dir:$jq_dir" FM_HOME="$dir/home" FM_ROOT_OVERRIDE="$dir/code" \
+  out=$(PATH="$BASE_PATH:$tx_dir:$jq_dir:$PATH" FM_HOME="$dir/home" FM_ROOT_OVERRIDE="$dir/code" \
     FM_BOOTSTRAP_NETWORK=skip FM_BOOTSTRAP_DETECT_ONLY=0 "$BOOTSTRAP" 2>&1) || rc=$?
   assert_contains "$out" "BACKLOG_RECONCILE:" "bootstrap must emit BACKLOG_RECONCILE on directory .backlog-close"
   assert_contains "$(wrapper_from_code "$dir" show orphan-bad-bc --full)" "state: in_flight" \
@@ -449,7 +449,7 @@ test_bootstrap_converges_all_four_crash_windows_idempotently() {
 
   # Run bootstrap replay TWICE to prove convergence and idempotency across repeated replays.
   for round in 1 2; do
-    PATH="$BASE_PATH:$tx_dir:$jq_dir" FM_HOME="$dir/home" FM_ROOT_OVERRIDE="$dir/code" \
+    PATH="$BASE_PATH:$tx_dir:$jq_dir:$PATH" FM_HOME="$dir/home" FM_ROOT_OVERRIDE="$dir/code" \
       FM_BOOTSTRAP_NETWORK=skip FM_BOOTSTRAP_DETECT_ONLY=0 "$BOOTSTRAP" >/dev/null 2>&1 \
       || fail "fm-bootstrap.sh crash-window replay round $round failed"
   done
