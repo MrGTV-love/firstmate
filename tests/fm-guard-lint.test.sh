@@ -1003,4 +1003,13 @@ printf '%s\n' "$out" | grep -q '^VIOLATION R7 gguard.*nonexistent owner file /bi
 printf '%s\n' "$out" | grep -q '^VIOLATION R7 gguard.*nonexistent test file /bin/sh' || fail "expected R7 for absolute test path, got: $out"
 pass "R7 rejects absolute host paths instead of discarding the repository root"
 
+# String-valued "true" flags and scalar exemptions must still be enforced.
+STR_FLAGS=$(fixture str_true_flags)
+mutate "$STR_FLAGS" '.guards[0].proxy = "true" | .guards[0].instrumented = "true" | .guards[0].exemptions = "plain text"'
+out=$("$LINT" --root "$STR_FLAGS" --mode enforce 2>&1) && fail "string-true flags and scalar exemptions must fail: $out"
+printf '%s\n' "$out" | grep -q '^VIOLATION R3 gguard' || fail "expected R3 for string proxy=true, got: $out"
+printf '%s\n' "$out" | grep -q '^VIOLATION R8 gguard' || fail "expected R8 for string instrumented=true, got: $out"
+printf '%s\n' "$out" | grep -q '^VIOLATION R9 gguard' || fail "expected R9 for scalar exemptions, got: $out"
+pass "R3, R8, and R9 enforce string-valued true flags and non-collection exemptions"
+
 printf 'ok - fm-guard-lint\n'

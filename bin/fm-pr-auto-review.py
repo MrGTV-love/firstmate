@@ -1881,7 +1881,7 @@ def _commit_snapshot_pass_review(home, task, url, sha, base, worktree, snap_info
         return True, "", ""
 
 
-def request_read(home, task, url, sha, base, side, meta, view, plan, model_id, covers, prior_fail=None, reask=""):
+def request_read(home, task, url, sha, base, side, meta, view, plan, model_id, covers, prior_fail=None, reask="", ci_retry=False):
     worktree, number = meta.get("worktree", ""), PR_URL.fullmatch(url).group(3)
     if not os.path.isabs(worktree):
         return "diff unavailable: the task records no absolute worktree"
@@ -1903,7 +1903,8 @@ def request_read(home, task, url, sha, base, side, meta, view, plan, model_id, c
     contract_base = contract
     runner, _ = runner_path(home)
     # A repeat read gets its own pack, so the first read's report and result stay as they were.
-    review_dir = home.root / f"{task}.d" / (f"{sha[:12]}-{slug(model_id)}" + ("-again" if reask else ""))
+    suffix = "-again" if reask else ("-ci-green" if ci_retry else "")
+    review_dir = home.root / f"{task}.d" / f"{sha[:12]}-{slug(model_id)}{suffix}"
     review_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
     pulled = f"refs/fm-review/pull/{number}/head"
     run(["git", "-C", worktree, "update-ref", "-d", pulled])
@@ -2452,6 +2453,7 @@ def advance(home, task, url, meta, side):
              f"review runner unavailable: {why}; set FM_REVIEW_RUNNER or config/review-runner")
         return
     waiting_ci = [m for m, att in head["attempts"].items() if att.get("state") == "waiting-ci"]
+    ci_retry_models = set()
     if waiting_ci:
         ci_reason = ready_reason(url, view)
         if ci_reason:
@@ -2460,6 +2462,7 @@ def advance(home, task, url, meta, side):
             return
         for m in waiting_ci:
             head["attempts"].pop(m, None)
+            ci_retry_models.add(m)
     tiers, why = candidate_models(home)
     again = [model_id for model_id, att in head["attempts"].items() if att["state"] == "reask"]
     if again:
@@ -2477,7 +2480,7 @@ def advance(home, task, url, meta, side):
         return
     reask = head["attempts"][pick[0]]["reason"] if again else ""
     problem = request_read(home, task, url, sha, base, side, meta, view, plan, pick[0], pick[1], prior_fail=prior_fail,
-                           reask=reask)
+                           reask=reask, ci_retry=(pick[0] in ci_retry_models))
     if again and not problem:
         head["attempts"][pick[0]]["reasked"] = True
     if problem:

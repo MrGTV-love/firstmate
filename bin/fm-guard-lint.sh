@@ -288,13 +288,17 @@ for entry in guards:
     telemetry = jq_str(entry.get("telemetry"))
     decision = jq_str(entry.get("decision"))
     precheck_gap = jq_str(entry.get("precheck_gap"))
-    proxy = entry.get("proxy") is True
+    proxy = jq_str(entry.get("proxy")) == "true"
     proxy_reason = jq_str(entry.get("proxy_reason"))
-    instrumented = entry.get("instrumented") is True
-    exemptions = entry.get("exemptions")
-    if isinstance(exemptions, dict):
-        exemptions = list(exemptions.values())
-    elif not isinstance(exemptions, list):
+    instrumented = jq_str(entry.get("instrumented")) == "true"
+    raw_ex = entry.get("exemptions")
+    if isinstance(raw_ex, dict):
+        exemptions = list(raw_ex.values())
+    elif isinstance(raw_ex, list):
+        exemptions = raw_ex
+    elif raw_ex:
+        exemptions = [{}]
+    else:
         exemptions = []
 
     if layer not in VALID_LAYERS:

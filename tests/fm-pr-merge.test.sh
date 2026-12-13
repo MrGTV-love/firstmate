@@ -3179,10 +3179,15 @@ test_auto_review_runs_stage2_in_parallel_with_pending_ci_and_merges_only_when_gr
   # A repeat pass while CI is still pending must wait without launching another read.
   auto_step "$case_dir"
   expect_code 1 "$(auto_calls "$case_dir")" "parallel-incomplete-pending-ci: must wait for green CI before re-reading"
-  # Once CI turns green, re-read runs once and merges on PASS.
+  # Once CI turns green, re-read uses a distinct -ci-green directory (never reusing stale result.json) and merges on PASS.
   auto_mode "$case_dir" "$AUTO_SONNET" pass
   write_github_rollup_json "$case_dir" "$head" "$(check_run 'PR Gate' COMPLETED SUCCESS)"
-  auto_step "$case_dir"; auto_wait "$case_dir"; auto_step "$case_dir"
+  auto_step "$case_dir"
+  # Polling immediately while the retry is in flight must not read the stale first INCOMPLETE result.json.
+  auto_step "$case_dir"
+  auto_wait "$case_dir"; auto_step "$case_dir"
+  [ -d "$case_dir/state/.pr-auto-review/task-x1.d/${head:0:12}-claude-sonnet-5-5_1m_-ci-green.run" ] \
+    || fail "parallel-incomplete-pending-ci: green-CI retry must use an isolated -ci-green.run directory"
   expect_code 2 "$(auto_calls "$case_dir")" "parallel-incomplete-pending-ci: must re-read once CI turns green"
   expect_code 1 "$(auto_merges "$case_dir")" "parallel-incomplete-pending-ci: must merge after green-CI re-read PASS"
   pass "Stage 2 review launches in parallel with pending CI, retries pending-CI INCOMPLETE once green, and blocks on failing checks"
