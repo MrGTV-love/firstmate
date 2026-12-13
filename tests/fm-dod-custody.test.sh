@@ -318,33 +318,33 @@ PY
   pass "D3 custody checks, Lock 1->2 concurrency, busy flock, schema v99, future-unknown, and permissions verified"
 }
 
-# A dead registration leaves its contract file. Registering that contract again stores its own copy and never touches a file it found.
 test_register_never_touches_a_file_at_the_contract_name() {
-  python3 - "$ROOT" "$TMP_ROOT" <<'PY' || fail "register touched a file already at the contract's name, or wrongly accepted or refused it"
-import os, pathlib, sys; sys.path.insert(0, os.path.join(sys.argv[1], "bin")); import fm_dod_store as store
-tmp, keep_write, keep_append = pathlib.Path(sys.argv[2]), store.write_immutable_contract, store.append_row
-same = (tmp / "custody" / "contract.md").read_bytes()
+  python3 - "$ROOT" "$TMP_ROOT" <<'PY' || fail "register touched a contract file it did not write, lost its own, or wrongly accepted or refused the name"
+import json, os, pathlib, sys; sys.path.insert(0, os.path.join(sys.argv[1], "bin")); import fm_dod_store as store
+tmp, keep_append = pathlib.Path(sys.argv[2]), store.append_row; contract = tmp / "custody" / "contract.md"; same = contract.read_bytes()
 def seen(p): st = p.lstat(); return st.st_ino, st.st_mode, st.st_nlink, p.read_bytes() if p.is_file() and os.access(p, os.R_OK) else None
-for at_name in ("nothing", "same", "same-writable", "same-hard-link", "same-until-row", "same-until-stored", "other", "link-to-same", "link-to-other", "directory", "fifo", "same-unreadable"):
-    home = tmp / "at-name" / at_name; name, outside = home / "data" / "dod" / "DOD-N.md", home / "outside.md"
-    name.parent.mkdir(parents=True); (home / "state").mkdir(); (home / "given.md").write_bytes(same)
-    outside.write_bytes(b"theirs" if "other" in at_name else same); outside.chmod(0o640)
-    if at_name == "same-hard-link": os.link(outside, name)
-    elif at_name.startswith("link-to-"): name.symlink_to(outside)
-    elif at_name in ("directory", "fifo"): (os.mkdir if at_name == "directory" else os.mkfifo)(name)
-    elif at_name != "nothing": name.write_bytes(outside.read_bytes()); name.chmod({"same-writable": 0o644, "same-unreadable": 0}.get(at_name, 0o444))
-    found = {p: seen(p) for p in (outside, name) if os.path.lexists(p)}
-    def swap(): name.unlink(); name.write_bytes(b"theirs"); found[name] = seen(name)  # someone else puts another contract there
-    store.write_immutable_contract = lambda *a: (keep_write(*a), at_name == "same-until-stored" and swap())
-    store.append_row = lambda *a: (at_name == "same-until-row" and swap(), keep_append(*a))
-    try: stored, code = pathlib.Path(store.register_contract(dod_id="DOD-N", contract_path=home / "given.md", raw_bytes=same, stage="implementation", repo="example/repo", criteria_manifest=[], assumptions=[], review_exit="pass", home=home)["record"]["contract_path"]), ""
-    except store.RegistryError as exc: stored, code = None, exc.code
-    assert all(seen(p) == was for p, was in found.items()), f"{at_name}: register changed a file it did not write"
-    ours, rows = [p for p in name.parent.glob("*.md") if p not in found], (name.parent / "dod-registry.jsonl").read_bytes().count(b"\n")
-    if at_name in ("nothing", "same", "same-writable", "same-hard-link", "same-until-row"): assert (code, ours, rows) == ("", [stored], 1) and seen(stored)[1:] == (0o100444, 1, same), f"{at_name}: {code} {ours} {rows}"
-    else: assert (code, ours, rows) == ("DOD_REVISION_IMMUTABLE", [], 0), f"{at_name}: {code} {ours} {rows}"
+def append(fd, row):  # at the last moment another program puts its own files in place, then the row or its sync may fail
+    for p in [name] * ("name-swapped" in events) + [pathlib.Path(row["contract_path"])] * bool({"ours-swapped", "ours-linked"} & {*events}):
+        p.unlink(); p.symlink_to(outside) if "ours-linked" in events else p.write_bytes(b"theirs"); theirs[p] = seen(p)
+    if "row-fails" not in events: keep_append(fd, row)
+    if {"row-fails", "sync-fails"} & {*events}: raise OSError("input/output error")
+def register():
+    try: return store.register_contract(dod_id="DOD-N", contract_path=contract, raw_bytes=same, stage="implementation", repo="example/repo", criteria_manifest=[], assumptions=[], review_exit="pass", home=home) and "ok"
+    except (store.RegistryError, OSError) as exc: return getattr(exc, "code", "failed")
+store.append_row = append
+for case in ("nothing", "same", "other", "link-to-same", "fifo", "same-unreadable", "same name-swapped", "nothing row-fails", "same row-fails", "nothing ours-swapped row-fails", "same ours-linked row-fails", "nothing sync-fails"):
+    at_name, *events = case.split(); home = tmp / "at-name" / case; name, outside = home / "data/dod/DOD-N.md", home / "outside.md"; name.parent.mkdir(parents=True); outside.write_bytes(same)
+    if at_name == "link-to-same": name.symlink_to(outside)
+    elif at_name == "fifo": os.mkfifo(name)
+    elif at_name != "nothing": name.write_bytes(b"theirs" if at_name == "other" else same); name.chmod(0 if at_name == "same-unreadable" else 0o444)
+    theirs = {p: seen(p) for p in (outside, name) if os.path.lexists(p)}; code = register()
+    assert all(os.path.lexists(p) and seen(p) == was for p, was in theirs.items()), f"{case}: register changed a file it did not write"
+    rows = [json.loads(l)["contract_path"] for l in (name.parent / "dod-registry.jsonl").read_text().splitlines()]; ours = {str(p): seen(p)[1:] for p in name.parent.glob("*.md") if p not in theirs}
+    want = "failed" if case.endswith("fails") else "ok" if at_name in ("nothing", "same") else "DOD_REVISION_IMMUTABLE"
+    assert (code, rows) == (want, [] if "row-fails" in events else [*ours]) and set(ours.values()) <= {(0o100444, 1, same)}, f"{case}: {code} {rows} {ours}"
+    if "row-fails" in events: events.clear(); assert register() == ("DOD_REVISION_IMMUTABLE" if name.read_bytes() == b"theirs" else "ok"), f"{case}: running it again"
 PY
-  pass "register stores its own contract file beside an identical leftover, refuses any other file at the name, and never touches a file it found"
+  pass "register runs again after it died or failed, refuses another file at the name, and never touches a contract file it did not write"
 }
 
 test_d3_retention_r1_r2_protection_capacity_and_repo_scope() {

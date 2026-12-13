@@ -549,11 +549,10 @@ def register_contract(*, dod_id: str, contract_path: Path, raw_bytes: bytes, sta
         if supersedes_dod_id and not any(r.get("event") == "registered" and r.get("dod_id") == supersedes_dod_id for r in rows):
             raise RegistryError("SUPERSEDED_DOD_NOT_FOUND", f"--supersedes-dod-id '{supersedes_dod_id}' is not registered", 2)
         created = contract_path.resolve() != dest_path
-        # A registration that died before its row left its contract at this ID's name. That file is only ever read, since
-        # anyone may have put another there by now: this call's copy goes beside it. Any other file there is refused, as always.
-        name = dod_dir / f"{dod_id}.md"
-        beside = created and _holds_exactly(name, raw_bytes)
-        if beside: dest_path = dod_dir.resolve() / f"{dod_id}.{secrets.token_hex(6)}.md"
+        # A registration that died or failed before its row left its contract at this ID's name. That file is only ever
+        # read: this call's copy goes beside it. Any other file there is refused, as always.
+        if created and _holds_exactly(dod_dir / f"{dod_id}.md", raw_bytes):
+            dest_path = dod_dir.resolve() / f"{dod_id}.{secrets.token_hex(6)}.md"
         write_immutable_contract(dest_path, raw_bytes) if created else os.chmod(str(dest_path), 0o444)
         stored_path = str(dest_path)
         if scope == "repo" and repo_root_path is not None:
@@ -565,14 +564,9 @@ def register_contract(*, dod_id: str, contract_path: Path, raw_bytes: bytes, sta
                "adoption": {"contract_review_exit": review_exit, "reviewer_model": reviewer_model or doc_reviewer or ("tier0-fast-path" if tier0 else ""),
                             "approved_by": approved_by, "supersedes_dod_id": supersedes_dod_id},
                "registered_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
-        try:
-            if beside and not _holds_exactly(name, raw_bytes):
-                raise RegistryError("DOD_REVISION_IMMUTABLE", f"contract revision at {name} changed while registering; mint a new -r<N> DOD-ID with --supersedes-dod-id", 2)
-            append_row(dfd, row)
-        except Exception:
-            if created:
-                with contextlib.suppress(OSError): os.chmod(str(dest_path), 0o644); os.unlink(str(dest_path))
-            raise
+        # If this fails, the stored contract stays: the row may already be in the file and name it, and removing it by
+        # name could remove a file someone else has put there since.
+        append_row(dfd, row)
     return {"ok": True, "record": row, "registry_path": str(reg_path)}
 
 
