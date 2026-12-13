@@ -83,7 +83,7 @@ test_hook_gate_starts_no_python3() {
 }
 
 test_reader_routes_agree_on_every_input() {
-  local case_name dir perl_json py_json big
+  local case_name dir perl_json py_json big ran_unreadable=no
   big=$(printf '%65535s' '' | tr ' ' '#')
   # <case>|<printf format for config/home-posture, or a special kind>|<expected JSON fragment>
   while IFS='|' read -r case_name spec expect; do
@@ -94,8 +94,8 @@ test_reader_routes_agree_on_every_input() {
       DIR) make_checkout "$dir"; mkdir "$dir/config/home-posture" ;;
       FIFO) make_checkout "$dir"; mkfifo "$dir/config/home-posture" ;;
       UNREADABLE)
-        [ "$(id -u)" != 0 ] || continue  # root reads mode 000 files
-        make_checkout "$dir" 'direct-dev\n'; chmod 000 "$dir/config/home-posture" ;;
+        [ "$(id -u)" != 0 ] || continue  # root reads mode 000 files; the pass line reports the skip
+        make_checkout "$dir" 'direct-dev\n'; chmod 000 "$dir/config/home-posture"; ran_unreadable="yes (uid $(id -u))" ;;
       CUT-UTF8) make_checkout "$dir"; { printf '%s' "$big"; printf '\303\251\ndirect-dev\n'; } > "$dir/config/home-posture" ;;
       PAST-64K) make_checkout "$dir"; { printf '%s#\n' "$big"; printf 'direct-dev\n'; } > "$dir/config/home-posture" ;;
       *) make_checkout "$dir" "$spec" ;;
@@ -117,38 +117,47 @@ nul-in-token|repair-slot\000x\n|"source":"invalid-config"
 cut-utf8-at-64k|CUT-UTF8|"posture":"supervisor"
 token-past-64k|PAST-64K|"posture":"supervisor"
 CASES
-  pass "perl and python3 readers reach the same posture for regular, absent, symlinked, directory, FIFO, unreadable, malformed UTF-8, NUL, and 64 KiB boundary configs"
+  pass "perl and python3 readers reach the same posture for regular, absent, symlinked, directory, FIFO, unreadable, malformed UTF-8, NUL, and 64 KiB boundary configs; mode-000 case ran: $ran_unreadable"
+}
+
+# session_case <case> <route> <repo>: set up one session record shape, resolve on <route>, set RESOLVED.
+session_case() {
+  local sessions="$3/state/posture-sessions"
+  rm -rf "$sessions"; mkdir -p "$sessions"
+  case "$1" in
+    valid) printf 'posture=direct-dev\nconv_id=s1\n' > "$sessions/conv-s1.env" ;;
+    bad-byte) printf 'posture=direct-d\377ev\nconv_id=s1\n' > "$sessions/conv-s1.env" ;;
+    symlink-conv)
+      printf 'posture=direct-dev\nconv_id=s1\n' > "$TMP_ROOT/forged-conv.env"
+      ln -s "$TMP_ROOT/forged-conv.env" "$sessions/conv-s1.env" ;;
+    symlink-pid)
+      printf 'posture=direct-dev\nanchor_pid=%s\npid_identity=forged\n' "$$" > "$TMP_ROOT/forged-pid.env"
+      ln -s "$TMP_ROOT/forged-pid.env" "$sessions/pid-$$.env" ;;
+    fifo-conv) mkfifo "$sessions/conv-s1.env" ;;
+  esac
+  resolve "$2" "$3" --session-id s1
 }
 
 test_reader_routes_refuse_forged_session_records() {
-  local route repo out sessions
-  for route in perl python3; do
-    repo="$TMP_ROOT/records-$route"; sessions="$repo/state/posture-sessions"
-    make_checkout "$repo" 'repair-slot\n'
-    mkdir -p "$sessions"
-    printf 'posture=direct-dev\nconv_id=sym1\n' > "$TMP_ROOT/forged-conv-$route.env"
-    ln -s "$TMP_ROOT/forged-conv-$route.env" "$sessions/conv-sym1.env"
-    resolve "$route" "$repo" --session-id sym1; out=$RESOLVED
-    assert_contains "$out" '"posture":"repair-slot"' "$route reader refuses a symlinked conv override"
-    assert_absent "$sessions/conv-sym1.env" "$route reader unlinks a symlinked conv override"
-    printf 'posture=direct-dev\nanchor_pid=%s\npid_identity=forged\n' "$$" > "$TMP_ROOT/forged-pid-$route.env"
-    ln -s "$TMP_ROOT/forged-pid-$route.env" "$sessions/pid-$$.env"
-    resolve "$route" "$repo"; out=$RESOLVED
-    assert_contains "$out" '"posture":"repair-slot"' "$route reader refuses a symlinked pid override"
-    assert_absent "$sessions/pid-$$.env" "$route reader unlinks a symlinked pid override"
-    printf 'posture=direct-dev\nconv_id=ok1\n' > "$sessions/conv-ok1.env"
-    resolve "$route" "$repo" --session-id ok1; out=$RESOLVED
-    assert_contains "$out" '"posture":"direct-dev"' "$route reader applies a valid conv override"
-    rm -f "$sessions/conv-ok1.env"
-    printf 'posture=direct-d\377ev\nconv_id=bad1\n' > "$sessions/conv-bad1.env"
-    resolve "$route" "$repo" --session-id bad1; out=$RESOLVED
-    assert_contains "$out" '"posture":"repair-slot"' "$route reader refuses a conv override with a malformed posture byte"
-    rm -f "$sessions/conv-bad1.env"
-    mkfifo "$sessions/conv-fifo.env"
-    resolve "$route" "$repo" --session-id fifo; out=$RESOLVED
-    assert_contains "$out" '"posture":"repair-slot"' "$route reader refuses a FIFO conv override without blocking"
-    rm -f "$sessions/conv-fifo.env"
-  done
+  local repo="$TMP_ROOT/records" case_name expect perl_json py_json out
+  make_checkout "$repo" 'repair-slot\n'
+  while IFS='|' read -r case_name expect; do
+    session_case "$case_name" perl "$repo"; perl_json=$RESOLVED
+    session_case "$case_name" python3 "$repo"; py_json=$RESOLVED
+    assert_equals "$py_json" "$perl_json" "perl and python3 readers agree on session record $case_name"
+    assert_contains "$perl_json" "$expect" "session record $case_name resolves $expect"
+    case "$case_name" in
+      symlink-conv) assert_absent "$repo/state/posture-sessions/conv-s1.env" "symlinked conv override unlinked on read" ;;
+      symlink-pid) assert_absent "$repo/state/posture-sessions/pid-$$.env" "symlinked pid override unlinked on read" ;;
+    esac
+  done <<'CASES'
+valid|"posture":"direct-dev","source":"session-override"
+bad-byte|"posture":"repair-slot","source":"root-config"
+symlink-conv|"posture":"repair-slot","source":"root-config"
+symlink-pid|"posture":"repair-slot","source":"root-config"
+fifo-conv|"posture":"repair-slot","source":"root-config"
+CASES
+  rm -rf "$repo/state/posture-sessions"
   repo="$TMP_ROOT/records-none-absent"
   make_checkout "$repo"
   resolve none "$repo"; out=$RESOLVED
@@ -158,7 +167,7 @@ test_reader_routes_refuse_forged_session_records() {
   resolve none "$repo"; out=$RESOLVED
   assert_contains "$out" '"posture":"inert"' "no descriptor-bound reader fails closed to inert"
   assert_contains "$out" '"source":"invalid-config"' "no descriptor-bound reader reports invalid-config"
-  pass "both readers apply a valid session record, refuse symlinked, FIFO, and malformed ones, and no reader fails closed"
+  pass "both readers give identical JSON for valid, malformed-byte, symlinked conv and pid, and FIFO session records, and no reader fails closed"
 }
 
 fm_test_run_cases test_hook_gate_starts_no_python3 test_reader_routes_agree_on_every_input \
