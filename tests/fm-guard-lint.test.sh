@@ -1025,4 +1025,17 @@ printf '%s\n' "$out" | grep -q '^VIOLATION R1 gone-obj: retired entry has no rea
 printf '%s\n' "$out" | grep -q '^VIOLATION R7 gone-obj: retirement test tests/missing-ret.test.sh does not exist' || fail "expected R7 for object retired missing test, got: $out"
 pass "R1, R5, and retired checks match base jq/shell behavior on newline, float, and object edge cases"
 
+# Multiline backtick remedy, empty exemption case, and retired why:0 must match base jq/grep semantics.
+ML_BT=$(fixture ml_backtick_and_why0)
+# shellcheck disable=SC2016 # Literal backticks inside JSON string fixture.
+mutate "$ML_BT" '.guards[0].remedy = "The operator should `contact\nsupport`" | .guards[0].exemptions = [{"case":"","derivation":"d","demotion":"m"}]'
+cat >"$ML_BT/docs/guards/retired.json" <<'JSON'
+[{"id":"gone-zero","why":0,"reason":"","retirement_test":"tests/gguard.test.sh"}]
+JSON
+out=$("$LINT" --root "$ML_BT" --mode enforce 2>&1) && fail "multiline backtick remedy and empty exemption case must fail: $out"
+printf '%s\n' "$out" | grep -q '^VIOLATION R2 gguard: remedy has no executable token:' || fail "expected R2 for cross-line backtick remedy, got: $out"
+printf '%s\n' "$out" | grep -q '^VIOLATION R9 gguard: exemption has no case' || fail "expected R9 for empty exemption case, got: $out"
+printf '%s\n' "$out" | grep -q 'gone-zero: retired entry has no reason' && fail "retired why:0 must count as non-empty reason like jq //: $out"
+pass "R2 rejects cross-line backticks, R9 rejects empty exemption case, and retired why:0 matches jq //"
+
 printf 'ok - fm-guard-lint\n'

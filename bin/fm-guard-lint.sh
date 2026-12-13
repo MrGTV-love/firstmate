@@ -188,10 +188,10 @@ REMEDY_PATH_RE = re.compile(
     r"^(bin|scripts|tests|docs|config|state|\.claude|\.codex|\.github|\.pi|\.grok|\.omp|\.cursor|\.opencode|\.tac)/"
 )
 EXEC_PATTERNS = (
-    re.compile(r'(^|[\s"(])(bin|scripts|tests|docs|config|state|\.claude|\.codex|\.github|\.tac)/'),
-    re.compile(r"`[^`]+`"),
-    re.compile(r"(^|[\s(])env -u "),
-    re.compile(r"(^|[\s(])git [a-z]"),
+    re.compile(r'(^|[ \t"(])(bin|scripts|tests|docs|config|state|\.claude|\.codex|\.github|\.tac)/'),
+    re.compile(r"`[^`\r\n]+`"),
+    re.compile(r"(^|[ \t(])env -u "),
+    re.compile(r"(^|[ \t(])git [a-z]"),
     re.compile(r"FM_[A-Z_]+="),
 )
 WRITER_RE = re.compile(r"fm_guard_event|fm-guard-event\.sh")
@@ -215,7 +215,7 @@ def jq_str(val):
 
 
 def has_exec_token(text):
-    return any(p.search(text) for p in EXEC_PATTERNS)
+    return any(p.search(line) for line in text.splitlines() for p in EXEC_PATTERNS)
 
 
 def file_has_writer(rel, cache):
@@ -387,6 +387,8 @@ for entry in guards:
             case_text = jq_str(ex.get("case")) if isinstance(ex, dict) else ""
             deriv = jq_str(ex.get("derivation")) if isinstance(ex, dict) else ""
             demot = jq_str(ex.get("demotion")) if isinstance(ex, dict) else ""
+            if not case_text:
+                add_v("R9", gid, "exemption has no case")
             if not deriv:
                 add_v("R9", gid, f"exemption '{case_text}' has no derivation")
             if not demot:
@@ -412,9 +414,9 @@ if retired_path and os.path.isfile(retired_path):
         rid = jq_str(row.get("id"))
         if not rid:
             continue
-        # Match jq (.why // .reason // ""): only null/false fall through to .reason.
+        # Match jq (.why // .reason // ""): only null/false fall through to .reason (0 stays "0").
         why_raw = row.get("why")
-        reason = jq_str(why_raw) if why_raw not in (None, False) else jq_str(row.get("reason"))
+        reason = jq_str(why_raw) if (why_raw is not None and why_raw is not False) else jq_str(row.get("reason"))
         rtest = jq_str(row.get("retirement_test"))
         if not reason:
             add_v("R1", rid, "retired entry has no reason")
