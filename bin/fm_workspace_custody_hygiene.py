@@ -279,19 +279,33 @@ def _read_regular_nofollow(path: Path) -> bytes:
         os.close(fd)
 
 
+_OS_ROOT_SYMLINKS = frozenset({Path("/tmp"), Path("/var"), Path("/etc")})
+
+
+def _assert_no_symlink_ancestors(existing_dir: Path) -> None:
+    """Reject any symlink at existing_dir or any of its ancestors (except OS root links)."""
+    anc = Path(os.path.abspath(str(existing_dir)))
+    while True:
+        if anc not in _OS_ROOT_SYMLINKS:
+            st = _lstat_nofollow(anc)
+            if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
+                raise SafeIOError(
+                    "non_regular_dest_dir",
+                    f"refusing to write preserved data through a symlink or non-directory {anc}",
+                )
+        if anc.parent == anc:
+            break
+        anc = anc.parent
+
+
 def _mkdirs_nofollow(path: Path) -> None:
-    """Create path and missing parents without writing through a symlink component."""
+    """Create path and missing parents without writing through any symlinked ancestor or component."""
     missing: list[Path] = []
-    cur = path
+    cur = Path(os.path.abspath(str(path)))
     while not os.path.lexists(str(cur)):
         missing.append(cur)
         cur = cur.parent
-    st = _lstat_nofollow(cur)
-    if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
-        raise SafeIOError(
-            "non_regular_dest_dir",
-            f"refusing to write preserved data through a symlink or non-directory {cur}",
-        )
+    _assert_no_symlink_ancestors(cur)
     for directory in reversed(missing):
         os.mkdir(str(directory), 0o700)
 
@@ -376,9 +390,11 @@ def _verify_no_symlink_components(root: Path, rel: str) -> None:
 def archive_preserved_entries(copy_path: str | Path, preserve_entries: list[str], dest_dir: str | Path) -> tuple[bool, str]:
     """Copy preserve-list paths into dest_dir with SHA256SUMS and verify every copied regular file."""
     copy_root = Path(os.path.realpath(str(copy_path)))
-    dest = Path(dest_dir)
+    dest = Path(os.path.abspath(str(dest_dir)))
     sums_lines: list[tuple[str, str]] = []
     try:
+        if os.path.lexists(str(dest)):
+            _assert_no_symlink_ancestors(dest)
         for rel in preserve_entries:
             _verify_no_symlink_components(copy_root, rel)
             src = copy_root / rel

@@ -270,8 +270,63 @@ os.symlink(str(staging / "victim.txt"), str(staging / ".claude" / "bug-evidence"
 ok, err = archive_preserved_entries(src, [".claude/bug-evidence"], staging)
 assert not ok and "symlink" in err, (ok, err)
 assert (staging / "victim.txt").read_text(encoding="utf-8") == "victim\n"
+
+# Symlinked staging destination itself whose target already has .claude/bug-evidence
+ext_target = tmp / "external_real"
+(ext_target / ".claude" / "bug-evidence").mkdir(parents=True)
+(ext_target / ".claude" / "bug-evidence" / "proof.txt").write_text("external-untouched\n", encoding="utf-8")
+sym_dest = tmp / "symlinked_dest"
+os.symlink(str(ext_target), str(sym_dest))
+ok, err = archive_preserved_entries(src, [".claude/bug-evidence"], sym_dest)
+assert not ok and "symlink" in err, (ok, err)
+assert (ext_target / ".claude" / "bug-evidence" / "proof.txt").read_text(encoding="utf-8") == "external-untouched\n"
+assert not (ext_target / "SHA256SUMS").exists()
+
+# Symlinked ancestor above a non-existent child dest_dir
+ok, err = archive_preserved_entries(src, [".claude/bug-evidence"], sym_dest / "nested" / "stamp")
+assert not ok and "symlink" in err, (ok, err)
+assert (ext_target / ".claude" / "bug-evidence" / "proof.txt").read_text(encoding="utf-8") == "external-untouched\n"
+
+# Wrong destination content vs expected source SHA-256 fails closed
+from fm_workspace_custody_hygiene import _write_regular_nofollow
+bad_dst = tmp / "checksum_bad" / "file.txt"
+try:
+    _write_regular_nofollow(bad_dst, b"actual-bytes\n", "0" * 64)
+    raise AssertionError("wrong SHA-256 must fail closed")
+except SafeIOError as exc:
+    assert exc.code == "checksum_mismatch", exc
+
+# atomic_write_bytes opens temp file with O_NONBLOCK and verifies S_ISREG via fstat
+import fm_core.safe_io as sio
+seen_open_flags = []
+real_open = sio.os.open
+real_fstat = sio.os.fstat
+def spy_open(p, flags, *a):
+    seen_open_flags.append(flags)
+    return real_open(p, flags, *a)
+sio.os.open = spy_open
+try:
+    sio.atomic_write_bytes(tmp / "atomic_ok.txt", b"hello\n")
+finally:
+    sio.os.open = real_open
+assert seen_open_flags and (seen_open_flags[-1] & os.O_NONBLOCK) != 0, seen_open_flags
+assert (tmp / "atomic_ok.txt").read_bytes() == b"hello\n"
+
+class FakeFifoStat:
+    st_mode = stat.S_IFIFO | 0o600
+sio.os.fstat = lambda _fd: FakeFifoStat()
+try:
+    try:
+        sio.atomic_write_bytes(tmp / "atomic_ok.txt", b"overwrite-blocked\n")
+        raise AssertionError("non-regular fstat on temp file must fail closed")
+    except SafeIOError as exc:
+        assert exc.code == "not_regular_temp", exc
+finally:
+    sio.os.fstat = real_fstat
+assert (tmp / "atomic_ok.txt").read_bytes() == b"hello\n"
+assert not list(tmp.glob(".atomic_ok.txt.tmp.*"))
 PY
-  pass "malformed manifests, non-regular atomic targets, symlinked preservation, and unreadable paths fail closed"
+  pass "malformed manifests, non-regular atomic targets, symlinked destination roots/ancestors, and checksum mismatches fail closed"
 }
 
 test_framed_outputs_and_lsof_table() {
@@ -326,20 +381,146 @@ try:
 finally:
     os.environ["PATH"] = old_path
 
+# 1. Output-bearing lsof exit 1 (non-exempt PID 1) must refuse with verdict == "keep"
 (fake / "lsof").write_text("#!/bin/sh\nprintf '1\\n'\nexit 1\n", encoding="utf-8")
 os.chmod(str(fake / "lsof"), 0o755)
 os.environ["PATH"] = str(fake) + os.pathsep + old_path
 try:
     verdict, reason, shell_pid = prove_copy_unused(copy, Path(sys.argv[1]))
-    assert shell_pid is None, (verdict, reason, shell_pid)
+    assert verdict == "keep" and "process(es) inside" in reason and "1" in reason and shell_pid is None, (verdict, reason, shell_pid)
+finally:
+    os.environ["PATH"] = old_path
+
+# 2. lsof exit 1 with empty stdout but leading-newline or CR-only stderr must fail closed
+for err_payload in ("\\nlsof: warning: incomplete scan\\n", "\\r"):
+    (fake / "lsof").write_text(f"#!/bin/sh\nprintf '{err_payload}' >&2\nexit 1\n", encoding="utf-8")
+    os.chmod(str(fake / "lsof"), 0o755)
+    os.environ["PATH"] = str(fake) + os.pathsep + old_path
+    try:
+        verdict, reason, shell_pid = prove_copy_unused(copy, Path(sys.argv[1]))
+        assert verdict != "ok" and "failed" in reason and shell_pid is None, (err_payload, verdict, reason, shell_pid)
+    finally:
+        os.environ["PATH"] = old_path
+
+# 3. Silent lsof exit 1 (empty stdout and empty stderr) means zero holders -> verdict == "ok"
+(fake / "lsof").write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+os.chmod(str(fake / "lsof"), 0o755)
+os.environ["PATH"] = str(fake) + os.pathsep + old_path
+try:
+    verdict, reason, shell_pid = prove_copy_unused(copy, Path(sys.argv[1]))
+    assert verdict == "ok" and reason == "" and shell_pid is None, (verdict, reason, shell_pid)
 finally:
     os.environ["PATH"] = old_path
 PY
-  pass "all nine --lines subcommands frame complete output and lsof fails closed on missing or output-bearing exit 1"
+  pass "all nine --lines subcommands frame complete output and lsof distinguishes silent exit 1 from PID-bearing or newline-stderr exit 1"
+}
+
+test_shell_callers_fail_closed_on_truncated_or_broken_helpers() {
+  local cdir="$TMP_ROOT/caller-faults" copy="$TMP_ROOT/caller-faults/copy" state="$TMP_ROOT/caller-faults/state"
+  local data="$TMP_ROOT/caller-faults/data" stub_bin="$TMP_ROOT/caller-faults/bin"
+  mkdir -p "$copy/.claude/bug-evidence" "$state" "$data/t1" "$stub_bin"
+  git -C "$copy" init -q
+  printf 'evidence\n' > "$copy/.claude/bug-evidence/note.txt"
+  printf 'kind=ship\nbackend=tmux\nwindow=firstmate:fm-t1\nworktree=%s\n' "$copy" > "$state/t1.meta"
+  printf 'gen=-\n' > "$state/t1.control-exit"
+
+  # Spawn a real sleep child so we can prove zero SIGHUP/termination signals are sent on any fault
+  sleep 120 &
+  local live_pid=$!
+  # shellcheck disable=SC2064
+  trap "kill '$live_pid' 2>/dev/null || true" RETURN
+
+  cp -R "$ROOT/bin/"* "$stub_bin/"
+  cat > "$stub_bin/treehouse" <<SH
+#!/usr/bin/env bash
+echo "\$*" >> "$cdir/destroy.log"
+exit 0
+SH
+  chmod +x "$stub_bin/treehouse"
+
+  # Load real caller wrappers from bin/fm-merge-prune.sh inside stub_bin so BASH_SOURCE resolves sibling libs cleanly
+  local mp_funcs="$stub_bin/mp_funcs.sh"
+  sed '/^case "\${1:-}" in/,$d' "$stub_bin/fm-merge-prune.sh" > "$mp_funcs"
+
+  # Positive control: with intact fm_workspace_custody.py, fm_mp_find_nested succeeds
+  (
+    set -u
+    # shellcheck disable=SC1090
+    source "$mp_funcs"
+    fm_mp_find_nested "$copy"
+  ) || fail "healthy fm_mp_find_nested control failed"
+
+  local mode subcmd
+  for mode in truncated broken; do
+    for subcmd in audit-hygiene preserve-entries check-commit-intent find-nested prove-git pane-agent-gone prove-pane-idle prove-unused end-pane-shell; do
+      if [ "$mode" = truncated ]; then
+        cat > "$stub_bin/fm_workspace_custody.py" <<'PY'
+import sys
+cmd = sys.argv[1] if len(sys.argv) > 1 else ""
+if cmd == "check-commit-intent":
+    sys.stdout.write('{"spent": true')  # truncated JSON / missing END_FRAME
+elif cmd == "pane-agent-gone":
+    sys.stdout.write("gone\n\n")  # missing END_FRAME:2
+elif cmd == "prove-git":
+    sys.stdout.write("ok\n\nabc\nmain\n")  # missing END_FRAME:4
+elif cmd == "prove-unused":
+    sys.stdout.write("ok\n\n\n")  # missing END_FRAME:3
+else:
+    sys.stdout.write("ok\n\n")  # missing END_FRAME:2
+sys.exit(0)
+PY
+      else
+        cat > "$stub_bin/fm_workspace_custody.py" <<'PY'
+import sys
+sys.stderr.write("simulated helper crash\n")
+sys.exit(1)
+PY
+      fi
+      chmod +x "$stub_bin/fm_workspace_custody.py"
+
+      (
+        set -u
+        CUSTODY_PY="$stub_bin/fm_workspace_custody.py"
+        FM_IDLE_REAP_LIB_DIR="$stub_bin"
+        FM_IDLE_REAP_MERGE_PRUNE=1
+        # shellcheck disable=SC1090
+        source "$mp_funcs"
+        CUSTODY_PY="$stub_bin/fm_workspace_custody.py"
+        # shellcheck disable=SC1091
+        source "$stub_bin/fm-idle-reap-lib.sh"
+        FM_IDLE_REAP_LIB_DIR="$stub_bin"
+        case "$subcmd" in
+          audit-hygiene) ! fm_mp_prove_ignored "$copy" ;;
+          preserve-entries) ! fm_mp_preserve_one "$copy" ".claude/bug-evidence/note.txt" "$data/t1/preserved" ;;
+          check-commit-intent)
+            out=$(python3 "$CUSTODY_PY" check-commit-intent --lines --path "$copy/intent.json" 2>/dev/null || true)
+            ! fm_mp_read_frame "$out"
+            ;;
+          find-nested) ! fm_mp_find_nested "$copy" ;;
+          prove-git) ! fm_mp_prove_git "$copy" "" nofetch all ;;
+          pane-agent-gone)
+            ! fm_mp_pane_agent_gone "$state/t1.meta" "$live_pid" \
+              && ! fm_idle_reap_exited_by_control "$state" t1
+            ;;
+          prove-pane-idle) ! fm_mp_prove_pane_idle "$copy" "$live_pid" "$state/t1.meta" require-agent-gone ;;
+          prove-unused) ! fm_mp_prove_unused "$copy" "$live_pid" ;;
+          end-pane-shell) ! fm_mp_end_pane_shell "$live_pid" "$live_pid" "$copy" 1 ;;
+        esac
+      ) || fail "caller for $subcmd did not fail closed on $mode output"
+
+      [ -d "$copy" ] || fail "copy was removed during $mode fault on $subcmd"
+      [ ! -s "$cdir/destroy.log" ] || fail "treehouse destroy was called on $mode $subcmd: $(cat "$cdir/destroy.log")"
+      kill -0 "$live_pid" 2>/dev/null || fail "live process received unexpected signal during $mode fault on $subcmd"
+    done
+  done
+  kill "$live_pid" 2>/dev/null || true
+  wait "$live_pid" 2>/dev/null || true
+  pass "all nine gating subcommands fail closed through real shell callers on truncated and broken helpers with zero destroy or signals"
 }
 
 test_fm_core_primitives_and_project_hooks
 test_unified_copy_hygiene_and_landed_proof
 test_invalid_inputs_fail_closed
 test_framed_outputs_and_lsof_table
+test_shell_callers_fail_closed_on_truncated_or_broken_helpers
 echo "PASS: all fm-workspace-custody-unified tests passed"

@@ -399,7 +399,9 @@ def prove_copy_unused(
         return "keep", f"cannot prove no process uses {copy_real}: lsof is not installed", None
     except subprocess.TimeoutExpired:
         return "keep", f"process check of {copy_real} timed out", None
-    err_first = (proc.stderr.splitlines()[0].replace("\r", "")[:120]) if proc.stderr.splitlines() else ""
+    raw_err = proc.stderr or ""
+    err_lines = [ln.replace("\r", "") for ln in raw_err.splitlines() if ln.replace("\r", "").strip()]
+    err_first = err_lines[0][:120] if err_lines else (repr(raw_err[:40]) if raw_err else "")
     if proc.returncode in (124, 137):
         return "keep", f"process check of {copy_real} timed out", None
     if proc.returncode < 0:

@@ -76,9 +76,12 @@ def atomic_write_bytes(path: str | Path, payload: bytes, *, mode: int = 0o600) -
     _guard_target_kind(target)
     tmp_name = f".{target.name}.tmp.{os.getpid()}.{uuid.uuid4().hex[:10]}"
     tmp_path = parent / tmp_name
-    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0)
     fd = os.open(str(tmp_path), flags, mode)
     try:
+        tmp_st = os.fstat(fd)
+        if not stat.S_ISREG(tmp_st.st_mode):
+            raise SafeIOError("not_regular_temp", f"temporary write target {tmp_path} is not a regular file")
         view = memoryview(payload)
         written = 0
         while written < len(payload):

@@ -236,8 +236,14 @@ If you have changed away from the firstmate home in an interactive shell, invoke
 | `fm-voice-client.py`     | The laptop end of the spoken interface: capture, playback, and turn timing over SSH; audio devices unverified |
 | `fm_voice_frame.py`      | The wire format both machines share, copied to the laptop beside the client          |
 | `fm_voice_records.py`    | What a spoken answer may read, and the handover that queues real work                |
+| `fm_core/__init__.py` | Shared stdlib-only core package exports (`safe_io`, `task_meta`, `project_hooks`) |
+| `fm_core/safe_io.py` | Symlink-safe regular-file `O_NOFOLLOW | O_NONBLOCK` reads, `fstat`-verified atomic writes, and strict non-bool integer helpers |
+| `fm_core/task_meta.py` | Canonical `state/<id>.meta` reader with legacy `mode=no-mistakes` -> `direct-PR` normalization and forge PR URL parser |
+| `fm_core/project_hooks.py` | Strict fail-closed `.firstmate/project-hooks.json` loader for slot provisioning, closeout, and disposable hygiene rules |
 | `fm_workspace_custody_git_proof.py` | LandedWorkProof, default-branch resolution, own-stash counting, and content-in-tree proof helpers used by CopyHygiene |
+| `fm_workspace_custody_hygiene.py` | Unified CopyHygiene classifier, symlink-safe preservation archiver with `SHA256SUMS`, `CommitIntent` expiry verifier, and nested-copy scanner |
 | `fm_workspace_custody_hygiene_cli.py` | CLI subparser registration and dispatch for CopyHygiene, LandedWorkProof, and Treehouse pane probes |
+| `fm_workspace_custody_treehouse.py` | Treehouse slot-owner probes, terminal-pane process-tree classification, `lsof +D` copy-quiescence proof, and `SIGHUP`-only idle pane-shell exit |
 
 ## Task-owned Docker teardown
 
