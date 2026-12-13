@@ -101,7 +101,6 @@ fm_primary_root_matches() {
   [ -d "$root" ] && canon_root=$(cd -P -- "$root" 2>/dev/null && pwd -P || printf '%s' "$root")
   [ -d "$home" ] && canon_home=$(cd -P -- "$home" 2>/dev/null && pwd -P || printf '%s' "$home")
   if [ "$canon_home" != "$canon_root" ] \
-    && ! fm_root_is_secondmate_home "$canon_home" \
     && fm_root_has_git_marker "$canon_home"; then
     { [ -e "$canon_root/config/home-posture" ] || [ -L "$canon_root/config/home-posture" ]; } && return 1
     fm_root_is_dev_checkout "$canon_root" && return 1

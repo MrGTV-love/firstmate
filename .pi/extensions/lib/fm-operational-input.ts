@@ -68,8 +68,8 @@ function isSecondmateHome(dir: string): boolean {
 
 function hasGitMarker(dir: string): boolean {
   try {
-    lstatSync(join(dir, ".git"));
-    return true;
+    const st = lstatSync(join(dir, ".git"));
+    return !st.isSymbolicLink() && (st.isDirectory() || st.isFile());
   } catch {
     return false;
   }
@@ -78,7 +78,7 @@ function hasGitMarker(dir: string): boolean {
 function isLinkedGitWorktree(dir: string): boolean {
   try {
     const st = lstatSync(join(dir, ".git"));
-    return st.isFile();
+    return !st.isSymbolicLink() && st.isFile();
   } catch {
     return false;
   }
@@ -184,7 +184,7 @@ export function resolveFirstmateEffectivePaths(
   const canonRoot = canonicalizeDir(root);
   const canonHome = canonicalizeDir(home || canonRoot);
   let ignoreForeign = false;
-  if (canonHome && canonHome !== canonRoot && !isSecondmateHome(canonHome) && hasGitMarker(canonHome)) {
+  if (canonHome && canonHome !== canonRoot && hasGitMarker(canonHome)) {
     if (
       pathLexists(join(canonRoot, "config", "home-posture")) ||
       isRegularNonSymlinkFile(join(canonRoot, ".fm-dev-checkout")) ||

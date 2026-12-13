@@ -136,8 +136,7 @@ fm_posture_effective_paths() {  # <root> [<home>] [<state>]
   [ -n "$state" ] || state="$canon_home/state"
 
   if [ -n "$canon_home" ] && [ "$canon_home" != "$canon_root" ]; then
-    if ! fm_root_is_secondmate_home "$canon_home" \
-      && fm_root_has_git_marker "$canon_home"; then
+    if fm_root_has_git_marker "$canon_home"; then
       if [ -e "$canon_root/config/home-posture" ] || [ -L "$canon_root/config/home-posture" ]; then
         ignore_foreign=1
       elif fm_root_is_dev_checkout "$canon_root"; then

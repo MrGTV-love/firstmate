@@ -968,11 +968,21 @@ export default function (pi: ExtensionAPI) {
   // The arm tool and command. A superseded or waiting instance forwards to the
   // current one; a stopped generation is healed first, because the call itself
   // proves the session is live.
+  function cancelGenerationContinuity(owner: SessionGeneration): void {
+    if (owner.retryTimer) {
+      clearTimeout(owner.retryTimer);
+      owner.retryTimer = null;
+    }
+    owner.deferredClose = null;
+    owner.retryFailures = 0;
+  }
+
   function retireIfNonSupervisor(ctx?: unknown): ResolvedFirstmatePosture | undefined {
     currentSessionIdFromContext(ctx);
     if (isSupervisorPosture(fmRoot, fmHome, state, latestSessionId)) return undefined;
     const resolved = resolveFirstmatePosture(fmRoot, fmHome, state, latestSessionId);
     clearHealTimer();
+    cancelGenerationContinuity(generation);
     if (generation.child) void retireArm(generation.child);
     return resolved;
   }
@@ -982,6 +992,7 @@ export default function (pi: ExtensionAPI) {
     if (!isSupervisorPosture(fmRoot, fmHome, state, latestSessionId)) {
       const resolved = resolveFirstmatePosture(fmRoot, fmHome, state, latestSessionId);
       clearHealTimer();
+      cancelGenerationContinuity(generation);
       if (generation.child) await retireArm(generation.child);
       return { ok: false, message: `watcher: stood down (posture=${resolved.posture}; no supervision)` };
     }
@@ -1791,6 +1802,7 @@ export default function (pi: ExtensionAPI) {
 
   function scheduleRetry(owner: SessionGeneration, message: string, predecessorArmPid: string): void {
     if (!generationIsLive(owner) || owner.child || owner.retryTimer) return;
+    if (!isSupervisorPosture(fmRoot, fmHome, state, latestSessionId)) return;
     const ownership = lockOwnership();
     if (ownership !== "owned") {
       surfaceFailure(owner, `watcher: FAILED - omp extension cannot restore continuity because this session no longer owns the lock\n${message}`);
@@ -1803,7 +1815,7 @@ export default function (pi: ExtensionAPI) {
     }
     const timer = setTimeout(() => {
       if (owner.retryTimer === timer) owner.retryTimer = null;
-      if (!generationIsLive(owner)) return;
+      if (!generationIsLive(owner) || !isSupervisorPosture(fmRoot, fmHome, state, latestSessionId)) return;
       const result = startArm(owner, predecessorArmPid);
       if (!result.ok) {
         surfaceFailure(owner, `watcher: FAILED - omp extension could not launch a continuity retry\n${result.message}`);
@@ -1815,6 +1827,10 @@ export default function (pi: ExtensionAPI) {
 
   function startArm(owner: SessionGeneration, predecessorArmPid = ""): ArmResult {
     if (!generationIsLive(owner)) return { ok: false, message: shuttingDownMessage };
+    if (!isSupervisorPosture(fmRoot, fmHome, state, latestSessionId)) {
+      const resolved = resolveFirstmatePosture(fmRoot, fmHome, state, latestSessionId);
+      return { ok: false, message: `watcher: stood down (posture=${resolved.posture}; no supervision)` };
+    }
     const ownership = lockOwnership();
     if (ownership === "other") return { ok: false, message: "watcher: read-only - session lock is held by another firstmate session" };
     if (ownership === "missing") {
@@ -1959,6 +1975,7 @@ export default function (pi: ExtensionAPI) {
         }
         return;
       }
+      if (armRetired.has(armChild) || !isSupervisorPosture(fmRoot, fmHome, state, latestSessionId)) return;
       scheduleRetry(owner, classification.message, predecessor);
     };
     // The arm ends at its process exit; see the header.

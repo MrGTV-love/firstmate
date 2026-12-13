@@ -99,69 +99,46 @@ test_home_level_policy_lifecycle_and_header() {
 }
 
 test_leaked_foreign_fm_home_does_not_hijack_repair_checkout_or_linked_worktree() {
-  local main_home="$TMP_ROOT/leaked-main" repair_home="$TMP_ROOT/fm-repair"
-  local linked="$TMP_ROOT/linked-slot" decoupled="$TMP_ROOT/decoupled-non-git"
-  local out
-
-  make_checkout "$main_home" 1
-  printf '99999\n' > "$main_home/state/.lock"
+  local main_home="$TMP_ROOT/leaked-main" sm_git="$TMP_ROOT/leaked-sm-git" repair_home="$TMP_ROOT/fm-repair"
+  local linked="$TMP_ROOT/linked-slot" decoupled="$TMP_ROOT/decoupled-non-git" decoupled_sm="$TMP_ROOT/decoupled-sm" out
+  make_checkout "$main_home" 1; printf '99999\n' > "$main_home/state/.lock"
+  make_checkout "$sm_git" 1; printf 'sm-1\n' > "$sm_git/.fm-secondmate-home"
   make_checkout "$repair_home" 1
   clean_posture_env "$POSTURE_CLI" set repair-slot --root "$repair_home" >/dev/null
-
-  # Simulate Herdr leaking FM_HOME, FM_CONFIG_OVERRIDE, and FM_STATE_OVERRIDE from main_home.
-  out=$(clean_posture_env \
-    FM_HOME="$main_home" \
-    FM_CONFIG_OVERRIDE="$main_home/config" \
-    FM_STATE_OVERRIDE="$main_home/state" \
-    "$POSTURE_CLI" get --root "$repair_home" --json)
-  assert_contains "$out" '"posture":"repair-slot"' "repair checkout ignores leaked foreign git FM_HOME"
-  assert_contains "$out" '"source":"root-config"' "repair checkout reports root-config"
-  assert_contains "$out" "\"effective_home\":\"$(cd -P "$repair_home" && pwd -P)\"" "repair checkout isolates effective_home from leaked foreign FM_HOME"
-
-  # Unmarked linked worktree with leaked foreign git FM_HOME stays inert (not hijacked into main_home).
   git -C "$repair_home" worktree add -q -b fm/slot-1 "$linked"
-  out=$(clean_posture_env \
-    FM_HOME="$main_home" \
-    FM_CONFIG_OVERRIDE="$main_home/config" \
-    FM_STATE_OVERRIDE="$main_home/state" \
-    "$POSTURE_CLI" get --root "$linked")
-  assert_equals "inert" "$out" "unmarked linked worktree must not adopt leaked foreign git FM_HOME"
-
-  # Decoupled non-git operational home initialized via fm-init-home.sh still resolves supervisor.
-  mkdir -p "$decoupled/state" "$decoupled/config"
-  : > "$decoupled/.fm-primary-home"
-  make_checkout "$TMP_ROOT/code-only" 0
-  : > "$TMP_ROOT/code-only/.fm-dev-checkout"
-  out=$(clean_posture_env \
-    FM_ROOT_OVERRIDE="$TMP_ROOT/code-only" \
-    FM_HOME="$decoupled" \
-    "$POSTURE_CLI" get --root "$TMP_ROOT/code-only")
-  assert_equals "supervisor" "$out" "decoupled non-git FM_HOME with .fm-primary-home still resolves supervisor"
-
+  for foreign in "$main_home" "$sm_git"; do
+    out=$(clean_posture_env FM_HOME="$foreign" FM_CONFIG_OVERRIDE="$foreign/config" FM_STATE_OVERRIDE="$foreign/state" "$POSTURE_CLI" get --root "$repair_home" --json)
+    assert_contains "$out" '"posture":"repair-slot"' "repair checkout ignores leaked foreign git FM_HOME ($foreign)"
+    assert_contains "$out" "\"effective_home\":\"$(cd -P "$repair_home" && pwd -P)\"" "repair checkout isolates effective_home ($foreign)"
+    out=$(clean_posture_env FM_HOME="$foreign" FM_CONFIG_OVERRIDE="$foreign/config" FM_STATE_OVERRIDE="$foreign/state" "$POSTURE_CLI" get --root "$linked" --json)
+    assert_contains "$out" '"posture":"inert"' "linked worktree ignores leaked foreign git FM_HOME ($foreign)"
+    assert_contains "$out" "\"effective_home\":\"$(cd -P "$linked" && pwd -P)\"" "linked worktree isolates effective_home ($foreign)"
+  done
+  out=$(clean_posture_env FM_HOME="$sm_git" node --experimental-strip-types - "$ROOT" "$repair_home" "$linked" <<'JS'
+import { pathToFileURL } from "node:url";
+const [root, repair, wt] = process.argv.slice(2);
+const mod = await import(pathToFileURL(`${root}/.pi/extensions/lib/fm-operational-input.ts`).href);
+const r1 = mod.resolveFirstmatePosture(repair, process.env.FM_HOME);
+const r2 = mod.resolveFirstmatePosture(wt, process.env.FM_HOME);
+console.log(JSON.stringify({ p1: r1.posture, h1: r1.effectiveHome, p2: r2.posture, h2: r2.effectiveHome }));
+JS
+  )
+  assert_contains "$out" '"p1":"repair-slot"' "TS repair checkout ignores foreign secondmate git FM_HOME"
+  assert_contains "$out" '"p2":"inert"' "TS linked worktree ignores foreign secondmate git FM_HOME"
+  mkdir -p "$decoupled/state" "$decoupled/config" "$decoupled_sm/state" "$decoupled_sm/config"
+  : > "$decoupled/.fm-primary-home"; printf 'sm-2\n' > "$decoupled_sm/.fm-secondmate-home"
+  make_checkout "$TMP_ROOT/code-only" 0; : > "$TMP_ROOT/code-only/.fm-dev-checkout"
+  assert_equals "supervisor" "$(clean_posture_env FM_ROOT_OVERRIDE="$TMP_ROOT/code-only" FM_HOME="$decoupled" "$POSTURE_CLI" get --root "$TMP_ROOT/code-only")" "decoupled non-git primary home resolves supervisor"
+  assert_equals "supervisor" "$(clean_posture_env FM_ROOT_OVERRIDE="$TMP_ROOT/code-only" FM_HOME="$decoupled_sm" "$POSTURE_CLI" get --root "$TMP_ROOT/code-only")" "decoupled non-git secondmate home resolves supervisor"
   pass "fm-posture: leaked foreign-checkout FM_HOME never hijacks configured checkouts or linked worktrees"
 }
-
 test_env_and_midsession_overrides_isolate_sibling_sessions() {
-  local home="$TMP_ROOT/session-iso" fake_bin="$TMP_ROOT/fake-bin"
-  local out_a out_b pid_file
-
-  make_checkout "$home" 1
-  clean_posture_env "$POSTURE_CLI" set repair-slot --root "$home" >/dev/null
-  mkdir -p "$fake_bin"
-  ln -s /bin/bash "$fake_bin/claude"
-  ln -s /bin/bash "$fake_bin/agy"
-  ln -s /bin/bash "$fake_bin/omp"
-
-  # 1. Launch env FM_POSTURE overrides root-config; FM_TASK_ID outranks FM_POSTURE.
-  assert_equals "direct-dev" \
-    "$(clean_posture_env FM_POSTURE=direct-dev "$POSTURE_CLI" get --root "$home")" \
-    "FM_POSTURE=direct-dev overrides root-config repair-slot"
-  assert_equals "supervisor" \
-    "$(clean_posture_env FM_POSTURE=supervisor "$POSTURE_CLI" get --root "$home")" \
-    "FM_POSTURE=supervisor overrides root-config repair-slot"
-  assert_equals "inert" \
-    "$(clean_posture_env FM_TASK_ID=ship-1 FM_POSTURE=direct-dev "$POSTURE_CLI" get --root "$home")" \
-    "FM_TASK_ID worker always resolves inert"
+  local home="$TMP_ROOT/session-iso" fake_bin="$TMP_ROOT/fake-bin" out_a out_b pid_file
+  make_checkout "$home" 1; clean_posture_env "$POSTURE_CLI" set repair-slot --root "$home" >/dev/null
+  mkdir -p "$fake_bin"; ln -s /bin/bash "$fake_bin/claude"; ln -s /bin/bash "$fake_bin/agy"; ln -s /bin/bash "$fake_bin/omp"
+  assert_equals "direct-dev" "$(clean_posture_env FM_POSTURE=direct-dev "$POSTURE_CLI" get --root "$home")" "FM_POSTURE=direct-dev overrides root-config repair-slot"
+  assert_equals "supervisor" "$(clean_posture_env FM_POSTURE=supervisor "$POSTURE_CLI" get --root "$home")" "FM_POSTURE=supervisor overrides root-config repair-slot"
+  assert_equals "inert" "$(clean_posture_env FM_TASK_ID=ship-1 FM_POSTURE=direct-dev "$POSTURE_CLI" get --root "$home")" "FM_TASK_ID worker always resolves inert"
 
   # 2. Conversation-scoped mid-session toggle (Claude session A vs sibling session B),
   # including overriding a launch-time FM_POSTURE=repair-slot in session A only.
@@ -581,18 +558,32 @@ for (const h of handlers.get("tool_call") ?? []) {
 }
 if (!convOnlyDenied) throw new Error("omp tool_call missed conversation-only direct-dev override (CV-06)");
 
-// Fire an ordinary agent_end turn WITHOUT calling fm_watch_arm_omp and verify the REAL fm-watch.sh daemon terminates:
+// Fire an ordinary agent_end turn WITHOUT calling fm_watch_arm_omp, verify real fm-watch.sh terminates AND stays retired past 250ms retry window, then re-arms on supervisor recovery:
 for (const h of handlers.get("agent_end") ?? []) await h({ type: "agent_end" }, ctx);
 const ompWatchDead = await waitUntilJs(() => {
-  try { process.kill(realWatcherPid, 0); return false; }
-  catch { return true; }
+  try { process.kill(realWatcherPid, 0); return false; } catch { return true; }
 });
 if (!ompWatchDead) throw new Error(`real omp fm-watch.sh daemon pid ${realWatcherPid} was NOT terminated on ordinary agent_end`);
-
+// fixed-wait: negative-assertion - observe past the 250ms continuity retry window to prove no successor watcher re-arms in direct-dev
+await new Promise((r) => setTimeout(r, 380));
+if (existsSync(watchPidFile)) throw new Error(`omp continuity retry rearmed watcher in direct-dev: ${readFileSync(watchPidFile, "utf8")}`);
 for (const h of handlers.get("session_stop") ?? []) {
   const res = await h({ type: "session_stop", stop_hook_active: false }, ctx);
   if (res?.continue) throw new Error("mid-session toggle to direct-dev still blocked omp session_stop");
 }
+const livePidAt = (f) => {
+  try { const p = Number.parseInt(readFileSync(f, "utf8").trim(), 10); if (p > 1) { process.kill(p, 0); return p; } } catch {}
+  return 0;
+};
+spawnSync(process.env.POSTURE_CLI, ["session", "supervisor", "--root", repo, "--session-id", "omp-conv-1"], { encoding: "utf8" });
+const ompRearm = await armTool.execute("tc-3", {}, undefined, undefined, ctx);
+if (ompRearm?.details?.ok !== true || !(await waitUntilJs(() => livePidAt(watchPidFile) > 1))) {
+  throw new Error(`omp failed to re-arm after returning to supervisor: ${JSON.stringify(ompRearm)}`);
+}
+const rearmedOmpPid = livePidAt(watchPidFile);
+spawnSync(process.env.POSTURE_CLI, ["session", "direct-dev", "--root", repo, "--session-id", "omp-conv-1"], { encoding: "utf8" });
+await armTool.execute("tc-4", {}, undefined, undefined, ctx);
+await waitUntilJs(() => { try { process.kill(rearmedOmpPid, 0); return false; } catch { return true; } });
 process.exit(0);
 JS
   ) || rc=$?
@@ -600,7 +591,7 @@ JS
 
   # 4. Pi extensions (fm-primary-turnend-guard.ts + fm-primary-pi-watch.ts) in direct-dev mode:
   clean_posture_env "$POSTURE_CLI" set direct-dev --root "$repo" >/dev/null
-  rm -rf "$repo/state/posture-sessions" "$repo/state/.omp-"* "$repo/state/.pi-"*
+  rm -rf "$repo/state/posture-sessions" "$repo/state/.omp-"* "$repo/state/.pi-"* "$repo/state/.watch.lock" "$repo/state/.last-watcher-beat"
   rc=0
   out=$(clean_posture_env \
     NODE_NO_WARNINGS=1 \
@@ -673,13 +664,15 @@ async function waitUntilPi(pred) {
   }
   return true;
 }
+const livePiPidAt = (f) => {
+  try { const p = Number.parseInt(readFileSync(f, "utf8").trim(), 10); if (p > 1) { process.kill(p, 0); return p; } } catch {}
+  return 0;
+};
 const piWatchPidFile = `${repo}/state/.watch.lock/pid`;
-if (!(await waitUntilPi(() => existsSync(piWatchPidFile) && existsSync(`${repo}/state/.last-watcher-beat`)))) {
+if (!(await waitUntilPi(() => livePiPidAt(piWatchPidFile) > 1 && existsSync(`${repo}/state/.last-watcher-beat`)))) {
   throw new Error("real Pi watcher daemon did not establish state/.watch.lock/pid and .last-watcher-beat");
 }
-const piWatchPid = Number.parseInt(readFileSync(piWatchPidFile, "utf8").trim(), 10);
-if (!Number.isInteger(piWatchPid) || piWatchPid <= 1) throw new Error(`invalid Pi watcher pid: ${piWatchPid}`);
-process.kill(piWatchPid, 0);
+const piWatchPid = livePiPidAt(piWatchPidFile);
 
 const piDev = spawnSync(`${repo}/bin/fm-posture.sh`, ["session", "direct-dev", "--root", repo, "--session-id", "pi-conv-1"], { encoding: "utf8" });
 if (piDev.status !== 0) throw new Error(`Pi session direct-dev failed: ${piDev.stderr}`);
@@ -695,10 +688,23 @@ if (!piConvDenied) throw new Error("Pi tool_call missed conversation-only direct
 
 for (const h of handlers.get("before_agent_start") ?? []) await h({ type: "before_agent_start", prompt: "next turn" }, ctx);
 const piWatchDead = await waitUntilPi(() => {
-  try { process.kill(piWatchPid, 0); return false; }
-  catch { return true; }
+  try { process.kill(piWatchPid, 0); return false; } catch { return true; }
 });
 if (!piWatchDead) throw new Error(`real Pi fm-watch.sh daemon pid ${piWatchPid} was NOT terminated on ordinary turn after switching to direct-dev`);
+// fixed-wait: negative-assertion - observe past the 250ms continuity retry window to prove no successor watcher re-arms in direct-dev
+await new Promise((r) => setTimeout(r, 380));
+if (existsSync(piWatchPidFile) || followUps.length !== 0) {
+  throw new Error(`Pi continuity retry rearmed or faulted in direct-dev: pid=${existsSync(piWatchPidFile)} followUps=${followUps}`);
+}
+spawnSync(`${repo}/bin/fm-posture.sh`, ["session", "supervisor", "--root", repo, "--session-id", "pi-conv-1"], { encoding: "utf8" });
+const piRearm = await piArmTool.execute("tc-pi-3", {}, undefined, undefined, ctx);
+if (piRearm?.details?.ok !== true || !(await waitUntilPi(() => livePiPidAt(piWatchPidFile) > 1))) {
+  throw new Error(`Pi failed to re-arm after returning to supervisor: ${JSON.stringify(piRearm)}`);
+}
+const rearmedPiPid = livePiPidAt(piWatchPidFile);
+spawnSync(`${repo}/bin/fm-posture.sh`, ["session", "direct-dev", "--root", repo, "--session-id", "pi-conv-1"], { encoding: "utf8" });
+await piArmTool.execute("tc-pi-4", {}, undefined, undefined, ctx);
+await waitUntilPi(() => { try { process.kill(rearmedPiPid, 0); return false; } catch { return true; } });
 process.exit(0);
 JS
   ) || rc=$?
