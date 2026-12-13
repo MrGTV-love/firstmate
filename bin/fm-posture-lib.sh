@@ -42,10 +42,26 @@ fm_posture_safe_id_to() {  # <out-var> <raw-id>
   printf -v "$1" '%s' "$safe"
 }
 
+# Return 0 only when <path> provably does not exist: its nearest existing ancestor
+# is a searchable directory. A path hidden by an unsearchable directory is not absent.
+_fm_posture_path_proven_absent() {  # <path>
+  local p=$1 parent
+  [ ! -e "$p" ] && [ ! -L "$p" ] || return 1
+  case "$p" in */*) parent=${p%/*} ;; *) parent=. ;; esac
+  [ -n "$parent" ] || parent=/
+  [ "$parent" != "$p" ] || return 1
+  if [ -d "$parent" ]; then
+    [ -x "$parent" ]
+    return
+  fi
+  _fm_posture_path_proven_absent "$parent"
+}
+
 # Descriptor-bound no-follow regular-file reader (CV-07).
 # Returns 0 and assigns content to <out-var> when <file> is a regular non-symlink
-# file opened with O_NOFOLLOW + fstat S_ISREG, 1 when the shell sees no path at
-# all, and 2 when <file> is a symlink, non-regular, unreadable, or no reader runs.
+# file opened with O_NOFOLLOW + fstat S_ISREG, 1 when <file> provably does not
+# exist, and 2 when it is a symlink, non-regular, unreadable, behind an
+# unsearchable directory, or no reader gives a verdict.
 # Supervisor hooks run this on every tool call, so Perl reads first: it starts in
 # a few milliseconds, while a version-manager python3 shim can take 300 ms.
 # A reader proves its verdict with a leading "FMREAD OK" or "FMREAD NO" line and
@@ -54,7 +70,7 @@ fm_posture_safe_id_to() {  # <out-var> <raw-id>
 _fm_posture_read_regular_nofollow_to() {  # <out-var> <file>
   local _fmp_out=$1 _fmp_file=$2 _fmp_buf='' _fmp_reader
   printf -v "$_fmp_out" '%s' ""
-  if [ ! -e "$_fmp_file" ] && [ ! -L "$_fmp_file" ]; then
+  if _fm_posture_path_proven_absent "$_fmp_file"; then
     return 1
   fi
   for _fmp_reader in perl python3; do

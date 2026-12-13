@@ -206,5 +206,31 @@ test_broken_reader_falls_through_or_fails_closed() {
   pass "a perl that fails to start or prints no verdict falls through to python3, the hook gate stays down, and no verdict fails closed"
 }
 
+test_inaccessible_config_fails_closed() {
+  local repo="$TMP_ROOT/hidden-config" empty="$TMP_ROOT/empty-config" bare="$TMP_ROOT/no-config-dir" route rc
+  # Root searches mode 000 directories, so this case cannot be exercised; that must not pass silently.
+  [ "$(id -u)" != 0 ] || fail "the unsearchable-config case cannot run as root; run tests/fm-posture-reader.test.sh as a non-root user"
+  make_checkout "$repo" 'repair-slot\n'
+  make_checkout "$empty"
+  make_checkout "$bare"; rmdir "$bare/config"
+  for route in perl python3 none; do
+    chmod 000 "$repo/config"
+    resolve "$route" "$repo"
+    chmod 755 "$repo/config"
+    assert_contains "$RESOLVED" '"posture":"inert","source":"invalid-config"' "$route route: a config behind an unsearchable directory fails closed"
+    resolve "$route" "$empty"
+    assert_contains "$RESOLVED" '"posture":"supervisor"' "$route route: an absent config keeps the default posture"
+    resolve "$route" "$bare"
+    assert_contains "$RESOLVED" '"posture":"supervisor"' "$route route: a missing config directory keeps the default posture"
+  done
+  chmod 000 "$repo/config"
+  rc=0
+  clean_posture_env PATH="$(reader_path perl):/usr/bin:/bin" bash -c '. "$1/bin/fm-primary-scope-lib.sh"; fm_supervisor_hook_active "$2" "$2" "$2/state"' _ "$ROOT" "$repo" || rc=$?
+  chmod 755 "$repo/config"
+  expect_code 1 "$rc" "hook gate stays down when the repair-slot config is behind an unsearchable directory"
+  pass "a config behind an unsearchable directory fails closed on every route and the hook gate stays down, while an absent config or config directory keeps the default"
+}
+
 fm_test_run_cases test_hook_gate_starts_no_python3 test_reader_routes_agree_on_every_input \
-  test_reader_routes_refuse_forged_session_records test_broken_reader_falls_through_or_fails_closed -- "$@"
+  test_reader_routes_refuse_forged_session_records test_broken_reader_falls_through_or_fails_closed \
+  test_inaccessible_config_fails_closed -- "$@"
