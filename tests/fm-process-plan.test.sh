@@ -172,12 +172,14 @@ test_finding_is_answered_in_round_2_or_stops_the_work() {
   verdict=$("$JQ_BIN" -r '"\(.round) \(.pre_code_verdict)"' "$W/home/state/t-pp.pre-code-seal.json")
   [ "$verdict" = "1 FAIL" ] || fail "the first review must be recorded as a FAIL, got: $verdict"
   cp "$REC/pre-code-check.md" "$W/round1.md"
+  cp "$W/home/state/t-pp.pre-code-seal.json" "$W/round1.seal"
   # Left alone, the finding stands: round 2 records a second FAIL.
   pp_gate "$W/plan.json" --round 2
   verdict=$("$JQ_BIN" -r '"\(.round) \(.pre_code_verdict)"' "$W/home/state/t-pp.pre-code-seal.json")
   [ "$verdict" = "2 FAIL" ] || fail "an unanswered finding must end in a recorded FAIL, got: $verdict"
-  # Answered in the design, it clears.
+  # From the same Round 1, answered in the design, it clears. A Round 1 allows one Round 2, so its seal goes back with its review.
   cp "$W/round1.md" "$REC/pre-code-check.md"
+  cp -f "$W/round1.seal" "$W/home/state/t-pp.pre-code-seal.json"
   printf 'Answer: S1 already exists, so it needs its rehearsal and not a list of its failures.\n' >> "$REC/design.md"
   pp_gate "$W/plan.json" --round 2
   verdict=$("$JQ_BIN" -r '"\(.round) \(.pre_code_verdict)"' "$W/home/state/t-pp.pre-code-seal.json")
