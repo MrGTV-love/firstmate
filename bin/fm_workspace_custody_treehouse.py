@@ -422,10 +422,6 @@ def prove_copy_unused(
             kept.append(str(pid))
     if kept:
         return "keep", f"process(es) inside {copy_real}: {' '.join(kept)}", None
-    if proc.returncode == 1 and proc.stdout.strip():
-        if pane_shell is not None:
-            return "keep", f"process check of {copy_real} failed (exit 1 with a pane shell)", None
-        return "ok", "", None
     return "ok", "", pane_shell
 
 
