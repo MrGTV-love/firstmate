@@ -1382,6 +1382,7 @@ Model-free commands and completed batches with nothing pending need no resolutio
 **Launch contract.** The caller derives each role's requirements from the work: agent, permitted tiers, reasoning class, effort and its source, and any required context.
 [`model-and-effort.md`](../.agents/skills/harness-adapters/references/common/model-and-effort.md) owns effort precedence and the program's accepted-set rule.
 The caller sends all pending requirements together to `bin/fm-application-roles.py` synchronously; its `--help` describes the JSON protocol.
+For `omp`, `bin/fm-application-roles.py` accepts the verified `omp --thinking` levels (`off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, and `auto`) outside Z.ai GLM (`high` only) and Backpass (whose core enforces `off`, `auto`, `low`, `high`, and `max`), while `agy` and `claude` accept `low`, `medium`, `high`, `xhigh`, and `max`.
 The shared resolver selects the models, not the operator or the caller.
 An explicit model or a fixed panel can constrain the result, but the caller must require exact agreement with the freshly resolved roles, releases, and efforts before using them.
 Only those resolved selections may run.
