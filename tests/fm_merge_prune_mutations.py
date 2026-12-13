@@ -312,7 +312,7 @@ CONTROLS = {
     ),
     "exit-accepted-with-a-live-pane-agent": (
         "unsafe",
-        (IR, '  out=$(python3 "$FM_IDLE_REAP_LIB_DIR/fm_workspace_custody.py" pane-agent-gone --lines --meta "$1/$2.meta" 2>/dev/null) || return 1\n', '  out="gone"$\'\\n\'"END_FRAME:2"\n'),
+        (IR, '  out=$(python3 "$FM_IDLE_REAP_LIB_DIR/fm_workspace_custody.py" pane-agent-gone --lines --meta "$1/$2.meta" 2>/dev/null) || return 1\n', '  out="gone"$\'\\n\\n\'"END_FRAME:2"\n'),
         "scn_relaunched_agent_with_an_old_exit_marker_is_kept",
         "positive proof that no agent is left in the pane",
     ),
