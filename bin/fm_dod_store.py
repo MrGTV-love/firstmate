@@ -135,20 +135,23 @@ def _open_locked_jsonl(path: Path | None, exclusive: bool, create: bool, err_ope
 @contextlib.contextmanager
 def open_registry(registry_path: Path, write: bool):
     with _open_locked_jsonl(registry_path, write, write, "REGISTRY_UNAVAILABLE", "REGISTRY_UNSAFE", 0o755) as fd:
-        if write and fd is not None: _set_aside_torn_tail(fd, registry_path)
+        if write and fd is not None: read_all_rows(fd); _set_aside_torn_tail(fd, registry_path)  # settle never reads, so refuse invalid complete lines here
         yield fd
 
 
 def _set_aside_torn_tail(fd: int, registry_path: Path) -> None:
     """Under Lock 2, move an unterminated last line (a writer died mid-append) into a 0444 `.torn-<sha256>` file beside the registry, then cut it off."""
-    if (size := os.fstat(fd).st_size) == 0 or os.pread(fd, 1, size - 1) == b"\n": return
-    read_all_rows(fd)  # every complete line must still validate (REGISTRY_CORRUPT) before the file is touched
     with os.fdopen(os.dup(fd), "rb") as stream: stream.seek(0); data = stream.read()
-    keep = data.rfind(b"\n") + 1; fragment = data[keep:]
-    _atomic_link_0444(registry_path.parent / f"{registry_path.name}.torn-{hashlib.sha256(fragment).hexdigest()}", fragment, staging_path=None,
-                      exists_code="REGISTRY_UNAVAILABLE", exists_msg=f"torn-line file beside {registry_path} holds other bytes",
-                      staging_code="REGISTRY_UNAVAILABLE", io_code="REGISTRY_UNAVAILABLE", allow_identical=True)
-    os.ftruncate(fd, keep); os.fsync(fd)
+    if not (fragment := data[(keep := data.rfind(b"\n") + 1):]): return
+    _atomic_link_0444(torn := registry_path.parent / f"{registry_path.name}.torn-{hashlib.sha256(fragment).hexdigest()}", fragment, staging_path=None, allow_identical=True,
+                      exists_code="REGISTRY_UNAVAILABLE", exists_msg=f"{torn} already holds other bytes; move it away before retrying",
+                      staging_code="REGISTRY_UNAVAILABLE", io_code="REGISTRY_UNAVAILABLE")
+    try:  # the copy must be durable before the cut, including one reused from a recovery that died before syncing it
+        with open(torn, "rb") as saved: os.fchmod(saved.fileno(), 0o444); os.fsync(saved.fileno())
+        dfd = os.open(str(torn.parent), os.O_RDONLY); os.fsync(dfd); os.close(dfd)
+        with contextlib.suppress(AttributeError, OSError): fcntl.fcntl(fd, fcntl.F_FULLFSYNC)  # macOS only: fsync stops at the drive's cache
+        os.ftruncate(fd, keep); os.fsync(fd)
+    except OSError as exc: raise RegistryError("REGISTRY_UNAVAILABLE", f"cannot set aside the torn last line of {registry_path}: {exc}", 1) from exc
 
 
 @contextlib.contextmanager
