@@ -5,6 +5,7 @@ description: >-
   Use before editing any of that material, whether working as firstmate directly or as a crewmate briefed on a firstmate-repo task.
   Covers the knowledge-placement decision tree, the one-owner rule for contracts, the inline-stub pattern for content moved into a skill, AGENTS.md size discipline, trigger hygiene for new skills, and repo style rules (one sentence per line, plain dash, no agent co-author, shellcheck-clean bin scripts, colocated tests, and maintainer-verification evidence).
 user-invocable: false
+disable-model-invocation: false
 metadata:
   internal: true
 ---
@@ -116,6 +117,7 @@ This guide does not replace those proof requirements.
 Use the parser when a text approximation could silently miss a violation or reject valid structure.
 Regex fits when surface text itself is the contract (license headers, banned strings, secret patterns, TODO markers), when a grammar is unavailable (logs, partial diffs, mixed or templated input), or when it is a tokenizer, cheap pre-filter before a real validator, or documented best-effort tripwire.
 State what an approximation can miss or reject; if there is no reliable representation for a required guarantee, choose a stronger boundary rather than claiming the tripwire proves it.
+`bin/fm-correct-lint.py` enforces the enumerated shell and Python cases of this rule on new `bin/` and `ci/` lines; its header owns the covered classes, the disclosed misses, and the `# correct-lint: allow-regex-parse reason=<why>` annotation.
 
 #### Replace brittle assertions
 
