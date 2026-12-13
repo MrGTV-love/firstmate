@@ -7,11 +7,14 @@
 #   byte, sets the fragment's exact bytes aside in a read-only torn file beside the registry, and
 #   appends its own row. The fragment is bytes, not text: it need not decode. It leaves the
 #   registry only once its copy would survive a crash, and stays there when other bytes already
-#   hold that copy's name, or anything else takes the name before the cut. A complete line that is invalid stops reads and every writer with
-#   REGISTRY_CORRUPT and is never moved, torn line or not, and a registry that ends in a complete
-#   line is only appended to. The review-record ledger keeps refusing a torn last line.
-# - Authority: registered contract registry-torn-line-r1, cards T1 and T2.
-# - Boundary: bin/fm-dod-registry.py public CLI, the registry bytes, and the files beside it.
+#   hold that copy's name, or anything else takes the name before the cut. A complete line that is
+#   invalid stops reads and every writer with REGISTRY_CORRUPT and is never moved, torn line or
+#   not, and a registry that ends in a complete line is only appended to. Cleanup removes no
+#   fixture as unnamed while a half-written row, which may name it, is there or saved. The
+#   review-record ledger keeps refusing a torn last line.
+# - Authority: registered contract registry-torn-line-r3, cards T1 to T3.
+# - Boundary: bin/fm-dod-registry.py public CLI, the registry bytes, the files beside it, and the
+#   regression fixtures its rows name.
 set -u
 
 # shellcheck source=tests/lib.sh
@@ -119,8 +122,10 @@ PY
 # at the name a link to <home>/victim (symlink, hard-link), other bytes in a new file (other-file)
 # or in the same one (rewritten), nothing (removed), or a link to the copy itself, moved away (moved).
 # A die-linked mode kills the writer as soon as a file it wrote is linked to a second name.
+# A die-append-<cut> mode kills it part-way through its row: the registry gets the row's bytes up to
+# the cut, which is newline (all but the newline) or the first place that text ends in the row.
 # usage: shim.py <registry> <fragment-file> <trace-file> <registry-cli> <mode> <cli args...>
-# modes: trace, fail-<file|directory|registry>, flush-<fails|unsupported>-<errno>, swap-<kind>-<n>, die-linked
+# modes: trace, fail-<file|directory|registry>, flush-<fails|unsupported>-<errno>, swap-<kind>-<n>, die-linked, die-append-<cut>
 cat > "$SHIM" <<'PY'
 import contextlib, errno, fcntl, os, pathlib, runpy, stat, sys
 ledger, fragment, trace_file, cli, mode = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]).read_bytes(), sys.argv[3], sys.argv[4], sys.argv[5]
@@ -180,6 +185,10 @@ def ftruncate(fd, size):
         raise SystemExit("the registry was cut before its fragment would survive a crash")
     real_ftruncate(fd, size)
 def write(fd, data):
+    if is_ledger(fd) and mode.startswith("die-append-"):
+        cut = mode[len("die-append-"):].encode()
+        real_write(fd, data[:-1] if cut == b"newline" else data[:data.index(cut) + len(cut)])
+        os._exit(9)
     if is_ledger(fd): trace.append("append registry" if real_fcntl(fd, fcntl.F_GETFL) & os.O_APPEND else "overwrite registry")
     return real_write(fd, data)
 def pwrite(fd, data, offset):
@@ -838,6 +847,66 @@ test_torn_review_ledger_still_stops_its_reader() {
   pass "a torn review-record ledger still stops its reader"
 }
 
+# grade_fail <digit> <command...>: the command, which runs the registry CLI, grades DOD-A FAIL on the
+# commit made of that digit. The fixture it writes is the only record of what failed.
+grade_fail() {
+  local sha40 sha64
+  sha40=$(printf "$1%.0s" {1..40})
+  sha64=$(printf "$1%.0s" {1..64})
+  shift
+  "$@" record-outcome --dod-id DOD-A --verdict FAIL --repo example/repo --commit-sha "$sha40" --surface-tree-sha "$sha40" \
+    --reader-model claude-sonnet-5-5 --author-families openai --skill-receipt-sha256 "$sha64" --json
+}
+
+# A FAIL's fixture is written before the row that names it, and cleanup removes fixtures no row
+# names. So a writer that dies part-way through the row leaves a fixture that only the half-written
+# line can vouch for, and the line may stop before the name. While such a line is still the
+# registry's last, or saved beside it, no cleanup may remove a fixture as unnamed: not a plain
+# prune-fixtures, which only reads the registry, nor one that writes, nor the cleanup inside the next
+# FAIL's own recording. Once the saved line is moved away, and where there never was one, cleanup
+# removes unnamed fixtures as before.
+test_cleanup_keeps_fixtures_a_half_written_row_may_name() {
+  local cut state label rc fixtures kept flag out stray
+  for cut in newline regression-fixtures/ '"verdict"' '"event"'; do
+    for state in as-cut nul-filled; do
+      label="row cut at $cut, $state"
+      new_home "cleanup-${cut//[^a-z]/}-$state"
+      cp "$CLEAN" "$LEDGER"
+      fixtures="$HOME_DIR/data/regression-fixtures"
+      stray="$fixtures/stray.json"
+      mkdir -p "$fixtures"
+      printf '{"no":"row names this"}\n' > "$stray"
+      out=$(reg prune-fixtures --json 2>&1) || fail "$label: cleanup failed on a complete registry: $out"
+      [ ! -e "$stray" ] || fail "$label: cleanup kept an unnamed fixture although no line was half-written"
+      rc=0; grade_fail 1 run_shim "$HOME_DIR/trace" /dev/null "die-append-$cut" >/dev/null 2>&1 || rc=$?
+      assert_equals 9 "$rc" "$label: the writer did not die part-way through its row"
+      kept=$(find "$fixtures" -name '*.json')
+      [ -f "$kept" ] || fail "$label: expected the one fixture the dead writer left, got: ${kept:-none}"
+      cp "$kept" "$HOME_DIR/fixture"
+      python3 - "$LEDGER" "$CLEAN" "$state" <<'PY' || fail "$label: the registry does not end in a half-written line"
+import os, sys
+start, size = os.path.getsize(sys.argv[2]), os.path.getsize(sys.argv[1])
+with open(sys.argv[1], "r+b") as registry:
+    registry.seek(start); assert size > start and not registry.read().endswith(b"\n")
+    if sys.argv[3] == "nul-filled": registry.seek(start); registry.write(b"\x00" * (size - start))
+PY
+      for flag in --json --retire-settled --json; do
+        out=$(reg prune-fixtures "$flag" 2>&1) || fail "$label: prune-fixtures $flag failed: $out"
+        cmp "$HOME_DIR/fixture" "$kept" || fail "$label: prune-fixtures $flag removed or changed the fixture of a half-written FAIL"
+        [ "$flag" != --json ] || assert_contains "$out" '"orphan_cleanup_paused_by_torn_line":true' "$label: the result does not say why cleanup kept unnamed fixtures"
+      done
+      [ -f "$(torn_files)" ] || fail "$label: the half-written line was not saved beside the registry"
+      out=$(grade_fail 2 reg 2>&1) || fail "$label: the next FAIL was not recorded: $out"
+      cmp "$HOME_DIR/fixture" "$kept" || fail "$label: recording the next FAIL removed the fixture of a half-written one"
+      mv "$(torn_files)" "$HOME_DIR/"
+      out=$(reg prune-fixtures --json 2>&1) || fail "$label: cleanup failed once the saved line was moved away: $out"
+      [ ! -e "$kept" ] || fail "$label: cleanup still kept an unnamed fixture once the saved line was moved away"
+      assert_equals 1 "$(find "$fixtures" -name '*.json' | wc -l | tr -d ' ')" "$label: cleanup did not keep exactly the fixture a complete row names"
+    done
+  done
+  pass "cleanup keeps every fixture a half-written row may name, and removes unnamed ones again once that line is moved away"
+}
+
 torn_test_cases=(
   test_write_recovers_every_kind_of_torn_last_line
   test_write_recovers_when_the_fragment_is_the_whole_file
@@ -856,5 +925,6 @@ torn_test_cases=(
   test_registry_ending_in_a_complete_line_is_only_appended_to
   test_reads_skip_a_torn_last_line_and_change_nothing
   test_torn_review_ledger_still_stops_its_reader
+  test_cleanup_keeps_fixtures_a_half_written_row_may_name
 )
 fm_test_run_cases "${torn_test_cases[@]}" -- "$@"
