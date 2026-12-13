@@ -28,9 +28,9 @@ fm_guard_registry_test_items() {  # <guard-json>
     | if (explode | any(. < 32 or . == 127)) then "invalid\t" + tojson else "path\t" + . end'
 }
 
-# Batch variant for registry-wide checks: emits "<id>\t<path|invalid>\t<item>"
+# Batch variant for registry-wide checks: emits "<path|invalid>\t<id>\t<item>"
 # for every guard's owner and test fields in one jq process, including
-# "<id>\tinvalid\t(no test path)" when a guard names no test item.
+# "invalid\t<id>\t(no test path)" when a guard names no test item.
 fm_guard_registry_refcheck_items() {  # <registry-path>
   jq -r '
     def parse_items($split_plus):
@@ -40,12 +40,12 @@ fm_guard_registry_refcheck_items() {  # <registry-path>
       | map(sub("^[ \t]+"; "") | sub("[ \t]+$"; ""))
       | map(select(length > 0))
       | map(if (explode | any(. < 32 or . == 127)) then ["invalid", tojson] else ["path", .] end);
-    .guards[] | (.id // "") as $id |
-    (((.owner // "") | parse_items(true))[] | "\($id)\t\(.[0])\t\(.[1])"),
+    .guards[] | ((.id // "") | tostring | gsub("[\t\r\n]"; " ")) as $id |
+    (((.owner // "") | parse_items(true))[] | "\(.[0])\t\($id)\t\(.[1])"),
     (((.test // "") | parse_items(false)) as $tests |
       if ($tests | length) == 0 then
-        "\($id)\tinvalid\t(no test path)"
+        "invalid\t\($id)\t(no test path)"
       else
-        $tests[] | "\($id)\t\(.[0])\t\(.[1])"
+        $tests[] | "\(.[0])\t\($id)\t\(.[1])"
       end)' "$1"
 }

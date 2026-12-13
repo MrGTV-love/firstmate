@@ -25,11 +25,10 @@ A pass for a kind=ship task in mode no-mistakes or direct-PR that records a GitH
      only when the reads still owed did not shrink. A read of an
      older head never stops the live head from being read; once it ends it is marked returned and is
      never recorded, planned or reported;
-  3. stops unless the PR is open, not a draft, mergeable and reported CLEAN or HAS_HOOKS by the forge,
-     every check is green as bin/fm-pr-merge.sh judges one (each check run and each status context on its
-     own, never the aggregate state alone) and every check the base branch requires has reported. This is
-     a fail-closed prefilter for spending a read, never the merge gate: bin/fm-pr-merge.sh re-reads every
-     condition live and stays the only authority;
+  3. allows Stage 2 read-only review launch while CI checks are pending (when open, non-draft, mergeable,
+     and no check has failed) while requiring full green CI (every check run/status green and required
+     checks reported) before any merge call; an INCOMPLETE review launched on pending CI waits for green
+     CI and re-reads once instead of stranding the head. bin/fm-pr-merge.sh re-reads every condition live;
   4. asks `fm-review-record.py verify --json`. A qualifying independent-review PASS, including one verify
      carried from an earlier head across a clean base update (its carried_from field), goes to
      bin/fm-pr-merge.sh <task> <url> with no other argument, never an override, waiver or captain word,
@@ -407,7 +406,8 @@ def checks_not_green(rollup):
         reds = [run_ for run_ in group if not run_["ok"]]
         greens = [run_["at"] for run_ in group if run_["ok"] and run_["at"]]
         if reds and (not greens or any(not r["completed"] or r["at"] is None for r in reds) or max(r["at"] for r in reds) >= max(greens)):
-            problems.append(("pending" if any(not r["completed"] for r in reds) else "failed", reds[0]["name"]))
+            has_fail = any(r["completed"] and (not greens or r["at"] is None or r["at"] >= max(greens)) for r in reds)
+            problems.append(("failed" if has_fail else "pending", reds[0]["name"]))
     return problems
 
 
@@ -835,6 +835,12 @@ def collect(home, task, url, sha, base, side, meta):
             continue
         att.update(report=report, verdict=verdict, actual_models=served, exited=exited)
         if verdict == "INCOMPLETE":
+            if att.get("ci_pending"):
+                att["state"] = "waiting-ci"
+                phase(side, sha, "waiting", f"review INCOMPLETE while CI was pending; waiting for green CI at {sha[:12]}")
+                emit(home, task, side, sha, "incomplete-pending-ci",
+                     f"waiting: review INCOMPLETE while CI was pending at {sha[:12]} by {named}; will re-read once CI is green")
+                continue
             att["state"] = "returned"
             head["outcome"] = {"kind": "incomplete", "detail": report}
             phase(side, sha, "held", f"review INCOMPLETE, report {report}")
@@ -1959,7 +1965,7 @@ def request_read(home, task, url, sha, base, side, meta, view, plan, model_id, c
     write_atomic(run_dir / "request.json", json.dumps(request, indent=1) + "\n")
     head = side.head(sha)
     head["attempts"][model_id] = {"state": "requested", "at": request["at"], "dir": str(review_dir), "covers": covers,
-                                  "dod": dod_ids}
+                                  "dod": dod_ids, "ci_pending": bool(ready_reason(url, again))}
     if snap_first and snap_first.get("in_scope"):
         head["attempts"][model_id]["verified_snapshot_sha256"] = snap_first["snapshot_sha256"]
         head["attempts"][model_id]["snapshot_nonce"] = snap_first["snapshot_nonce"]
@@ -2313,12 +2319,8 @@ def advance(home, task, url, meta, side):
         )
         return
     if is_repair_lane(meta, view):
-        merge_reason = ready_reason(url, view)
-        if merge_reason:
-            phase(side, sha, "waiting", merge_reason)
-            side.save()
-            return
-        merge_repair_lane(home, task, url, sha, side, meta)
+        merge_repair_lane(home, task, url, sha, side, meta, view=view)
+        side.save()
         return
     rv_err = _ensure_rv_clean_for_head(home, task, sha)
     if rv_err:
@@ -2352,14 +2354,10 @@ def advance(home, task, url, meta, side):
             emit(home, task, side, sha, "captain-word", f"held: a captain merge word is recorded at {sha[:12]}; the merge is Main's",
                  f"a captain merge word is recorded at {sha[:12]}; the merge is Main's")
             return
-        merge_reason = ready_reason(url, view)
-        if merge_reason:
-            phase(side, sha, "waiting", merge_reason)
-            side.save()
-            return
         # A PASS verify carried from an earlier head answers the protected-class question for this one:
         # verify proved this head adds no change that read did not see.
-        merge(home, task, url, sha, side, meta, outcome.get("carried_from") or sha)
+        merge(home, task, url, sha, side, meta, outcome.get("carried_from") or sha, view=view)
+        side.save()
         return
     standing = latest_review(home, url)
     if standing and standing.get("head") == sha and standing.get("verdict") == "FAIL":
@@ -2415,7 +2413,7 @@ def advance(home, task, url, meta, side):
         if carry_res == "carried":
             outcome = verify(home, task, url, sha, base)
             if outcome.get("ok") is True and outcome.get("basis") == "independent-review":
-                merge(home, task, url, sha, side, meta, outcome.get("carried_from") or sha)
+                merge(home, task, url, sha, side, meta, outcome.get("carried_from") or sha, view=view)
             else:
                 reason = "dod-registry carryover failed post-record verify"
                 phase(side, sha, "held", reason)
@@ -2451,6 +2449,15 @@ def advance(home, task, url, meta, side):
         emit(home, task, side, sha, "runner-unavailable", f"review runner unavailable: {why}",
              f"review runner unavailable: {why}; set FM_REVIEW_RUNNER or config/review-runner")
         return
+    waiting_ci = [m for m, att in head["attempts"].items() if att.get("state") == "waiting-ci"]
+    if waiting_ci:
+        ci_reason = ready_reason(url, view)
+        if ci_reason:
+            phase(side, sha, "waiting", ci_reason)
+            side.save()
+            return
+        for m in waiting_ci:
+            head["attempts"].pop(m, None)
     tiers, why = candidate_models(home)
     again = [model_id for model_id, att in head["attempts"].items() if att["state"] == "reask"]
     if again:
@@ -2478,8 +2485,11 @@ def advance(home, task, url, meta, side):
     side.save()
 
 
-def merge_repair_lane(home, task, url, sha, side, meta):
+def merge_repair_lane(home, task, url, sha, side, meta, view=None):
     """Merge a gate-removal repair-lane PR directly once exact-head CI is green, with no review loop."""
+    if view is not None and (merge_reason := ready_reason(url, view)):
+        phase(side, sha, "waiting", merge_reason)
+        return
     head = side.head(sha)
     if head.get("merge_next", 0) > time.time():
         phase(side, sha, "waiting", "repair-lane merge retry backoff")
@@ -2556,7 +2566,10 @@ def carried_note(carry):
     return f" on the PASS carried from {carry[:12]}" if carry else ""
 
 
-def merge(home, task, url, sha, side, meta, read_sha):
+def merge(home, task, url, sha, side, meta, read_sha, view=None):
+    if view is not None and (merge_reason := ready_reason(url, view)):
+        phase(side, sha, "waiting", merge_reason)
+        return
     head = side.head(sha)
     rv_dir = home.state / f"{task}.readiness-verified"
     if (rv_dir / f"{sha}.json").exists() or (rv_dir / f"{read_sha}.json").exists() or rv_dir.exists():

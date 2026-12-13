@@ -971,4 +971,28 @@ out=$("$LINT" --root "$GROW" --mode new-or-touched --base HEAD 2>&1) && fail "dr
 printf '%s\n' "$out" | grep -q '^VIOLATION S5 allowlist' || fail "expected S5 for the schema drop, got: $out"
 pass "S5 fails an allowlist that drops back below the sealed schema"
 
+# Multiline remedy naming a missing path must still fail R2.
+ML_REM=$(fixture multiline_remedy)
+mutate "$ML_REM" '.guards[0].remedy = "run:\nbin/missing-multiline-remedy.sh"'
+out=$("$LINT" --root "$ML_REM" --mode enforce 2>&1) && fail "multiline remedy missing path must fail R2: $out"
+printf '%s\n' "$out" | grep -q '^VIOLATION R2 gguard' || fail "expected R2 for multiline missing remedy path, got: $out"
+pass "R2 checks paths separated by newlines in remedy text"
+
+# Object-shaped exemptions must still enforce R9.
+OBJ_EX=$(fixture object_exemptions)
+mutate "$OBJ_EX" '.guards[0].exemptions = {"case1":{"case":"a"}}'
+out=$("$LINT" --root "$OBJ_EX" --mode enforce 2>&1) && fail "object-shaped exemptions missing derivation must fail R9: $out"
+printf '%s\n' "$out" | grep -q '^VIOLATION R9 gguard' || fail "expected R9 for object-shaped exemptions, got: $out"
+pass "R9 enforces exemptions stored as an object"
+
+# Adjacent Python string literals forming fm-guard-event.sh must still be discovered.
+ADJ_PY=$(fixture py_adjacent_writer)
+cat >"$ADJ_PY/bin/adj.py" <<'PY'
+import subprocess
+subprocess.run(["fm-guard-" "event.sh", "gguard", "deny"])
+PY
+ADJ_IDS=$(site_ids "$ADJ_PY")
+printf '%s\n' "$ADJ_IDS" | grep -q '^site:bin/adj.py:' || fail "adjacent Python string literal writer must still be discovered: $ADJ_IDS"
+pass "Python adjacent string literal fm-guard-event.sh calls remain discovered"
+
 printf 'ok - fm-guard-lint\n'

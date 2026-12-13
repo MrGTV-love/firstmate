@@ -126,8 +126,13 @@ EOF
 # Registry wiring: spec, owner and test paths resolve.
 registry_missing=0
 if [ -f "$REGISTRY" ]; then
-  ref_items=$(fm_guard_registry_refcheck_items "$REGISTRY" 2>/dev/null) || ref_items=$'\tinvalid\t(the registry cannot be read)'
-  while IFS=$'\t' read -r id kind f; do
+  ref_items=$(fm_guard_registry_refcheck_items "$REGISTRY" 2>/dev/null) || ref_items=$'invalid\t\t(the registry cannot be read)'
+  while IFS= read -r ref_line; do
+    [ -n "$ref_line" ] || continue
+    kind=${ref_line%%$'\t'*}
+    rest=${ref_line#*$'\t'}
+    id=${rest%%$'\t'*}
+    f=${rest#*$'\t'}
     [ -n "$kind" ] || continue
     [ "$kind" != path ] || [ ! -e "$ROOT/$f" ] || continue
     registry_missing=$((registry_missing + 1))

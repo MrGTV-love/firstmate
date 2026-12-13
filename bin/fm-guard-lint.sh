@@ -219,7 +219,7 @@ EXEC_PATTERNS = (
     re.compile(r"FM_[A-Z_]+="),
 )
 WRITER_RE = re.compile(r"fm_guard_event|fm-guard-event\.sh")
-SPLIT_REMEDY_RE = re.compile(r'[ ()`",;]+')
+SPLIT_REMEDY_RE = re.compile(r'[\s()`",;]+')
 INT_STR_RE = re.compile(r"^[0-9]+$")
 
 
@@ -292,7 +292,9 @@ for entry in guards:
     proxy_reason = jq_str(entry.get("proxy_reason"))
     instrumented = entry.get("instrumented") is True
     exemptions = entry.get("exemptions")
-    if not isinstance(exemptions, list):
+    if isinstance(exemptions, dict):
+        exemptions = list(exemptions.values())
+    elif not isinstance(exemptions, list):
         exemptions = []
 
     if layer not in VALID_LAYERS:
@@ -436,6 +438,8 @@ with open(viol_path, "a", encoding="utf-8") as fh:
 if info_lines:
     sys.stdout.writelines(info_lines)
 PY
+py_rc=$?
+[ "$py_rc" -eq 0 ] || exit "$py_rc"
 
 if [ "$COUNTS" -eq 1 ]; then
   audited=$(jq -r '.audited // 0' "$REGISTRY")

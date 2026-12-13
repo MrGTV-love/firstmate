@@ -298,8 +298,6 @@ def python_event_lines(lines):
     functions named record. Never execute the scanned module.
     """
     source = '\n'.join(lines)
-    if 'fm-guard-event.sh' not in source:
-        return set()
     try:
         tree = ast.parse(source)
         module_table = symtable.symtable(source, '<guard-scan>', 'exec')

@@ -3157,7 +3157,35 @@ test_auto_review_runs_stage2_in_parallel_with_pending_ci_and_merges_only_when_gr
   auto_step "$case_dir"
   expect_code 0 "$(auto_calls "$case_dir")" "parallel-pending-plus-red: a failing check alongside a pending check must not launch a review"
   expect_code 0 "$(auto_merges "$case_dir")" "parallel-pending-plus-red: must not merge"
-  pass "Stage 2 review launches in parallel with pending CI, waits for green CI before merging, and still blocks on failing checks"
+  # Same-name completed FAILURE + IN_PROGRESS rerun must stay failed and block review launch.
+  case_dir=$(auto_case parallel-same-name-fail-and-pending)
+  head=$(auto_sha "$case_dir" h1)
+  write_github_rollup_json "$case_dir" "$head" \
+    "$(check_run 'PR Gate' COMPLETED FAILURE 2026-11-16T00:00:01Z)" \
+    "$(check_run 'PR Gate' IN_PROGRESS - 2026-11-16T00:00:02Z)"
+  jq -c '.mergeStateStatus = "BLOCKED"' "$case_dir/github-view.json" > "$case_dir/view.tmp" && mv "$case_dir/view.tmp" "$case_dir/github-view.json"
+  auto_step "$case_dir"
+  expect_code 0 "$(auto_calls "$case_dir")" "parallel-same-name-fail-and-pending: unsuperseded same-name failure must not launch a review"
+  expect_code 0 "$(auto_merges "$case_dir")" "parallel-same-name-fail-and-pending: must not merge"
+  # INCOMPLETE returned while CI was pending must wait for green CI and re-read once rather than stranding the head.
+  case_dir=$(auto_case parallel-incomplete-pending-ci)
+  head=$(auto_sha "$case_dir" h1)
+  auto_mode "$case_dir" "$AUTO_SONNET" incomplete
+  write_github_rollup_json "$case_dir" "$head" "$(check_run 'PR Gate' IN_PROGRESS -)"
+  jq -c '.mergeStateStatus = "BLOCKED"' "$case_dir/github-view.json" > "$case_dir/view.tmp" && mv "$case_dir/view.tmp" "$case_dir/github-view.json"
+  auto_step "$case_dir"; auto_wait "$case_dir"; auto_step "$case_dir"
+  expect_code 1 "$(auto_calls "$case_dir")" "parallel-incomplete-pending-ci: first read launched while CI pending"
+  expect_code 0 "$(auto_merges "$case_dir")" "parallel-incomplete-pending-ci: must not merge on INCOMPLETE"
+  # A repeat pass while CI is still pending must wait without launching another read.
+  auto_step "$case_dir"
+  expect_code 1 "$(auto_calls "$case_dir")" "parallel-incomplete-pending-ci: must wait for green CI before re-reading"
+  # Once CI turns green, re-read runs once and merges on PASS.
+  auto_mode "$case_dir" "$AUTO_SONNET" pass
+  write_github_rollup_json "$case_dir" "$head" "$(check_run 'PR Gate' COMPLETED SUCCESS)"
+  auto_step "$case_dir"; auto_wait "$case_dir"; auto_step "$case_dir"
+  expect_code 2 "$(auto_calls "$case_dir")" "parallel-incomplete-pending-ci: must re-read once CI turns green"
+  expect_code 1 "$(auto_merges "$case_dir")" "parallel-incomplete-pending-ci: must merge after green-CI re-read PASS"
+  pass "Stage 2 review launches in parallel with pending CI, retries pending-CI INCOMPLETE once green, and blocks on failing checks"
 }
 
 test_auto_review_treats_a_failed_runner_exit_as_a_failed_read() {

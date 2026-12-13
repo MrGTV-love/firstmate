@@ -602,8 +602,8 @@ family_for_basename() {
   printf '%s\n' "$fam"
 }
 
-# Preload once in the parent shell so every $(family_for_basename ...) subshell
-# inherits the populated index with zero forks.
+# Preload once in the parent shell so family_for_basename_into reads the
+# populated index in-process with zero forks.
 load_family_index
 
 expected_gate_skip_for_family() {
