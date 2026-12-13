@@ -33,7 +33,7 @@ wrapper_from_code() {
 }
 
 test_wrapper_guard_start_custody_and_faults() {
-  local dir out rc lock_path holder_pid real_tasks_axi
+  local dir out rc lock_path lock_abs holder_pid real_tasks_axi
   command -v tasks-axi >/dev/null 2>&1 || { skip "tasks-axi is not installed"; return 0; }
 
   dir=$(make_split guard-start)
@@ -84,12 +84,22 @@ test_wrapper_guard_start_custody_and_faults() {
   expect_code 2 "$rc" "start with unreadable backlog.md"
   cmp -s "$dir/backlog.before" "$dir/home/data/backlog.md" || fail "unreadable backlog start mutated backlog.md"
 
+  wrapper_from_code "$dir" add hs-cap-toml "captain under bad toml" --kind captain >/dev/null \
+    || fail "add captain before malformed .tasks.toml test was refused"
+  cp "$dir/home/data/backlog.md" "$dir/backlog.before"
+  printf 'kind=ship\n' > "$dir/home/state/hs-ship.meta"
   printf '[malformed ===\n' > "$dir/home/.tasks.toml"
   out=$(wrapper_from_code "$dir" start hs-ship 2>&1)
   rc=$?
-  rm -f "$dir/home/.tasks.toml"
-  expect_code 2 "$rc" "start with malformed .tasks.toml"
-  cmp -s "$dir/backlog.before" "$dir/home/data/backlog.md" || fail "malformed .tasks.toml start mutated backlog.md"
+  expect_code 2 "$rc" "start ship with regular meta under malformed .tasks.toml"
+  assert_contains "$out" "Invalid config line" "malformed .tasks.toml ship refusal did not surface TOML parse error"
+  cmp -s "$dir/backlog.before" "$dir/home/data/backlog.md" || fail "malformed .tasks.toml ship-with-meta start mutated backlog.md"
+  out=$(wrapper_from_code "$dir" start hs-cap-toml 2>&1)
+  rc=$?
+  rm -f "$dir/home/.tasks.toml" "$dir/home/state/hs-ship.meta"
+  expect_code 2 "$rc" "start captain row under malformed .tasks.toml"
+  assert_contains "$out" "Invalid config line" "malformed .tasks.toml captain refusal did not surface TOML parse error"
+  cmp -s "$dir/backlog.before" "$dir/home/data/backlog.md" || fail "malformed .tasks.toml captain start mutated backlog.md"
 
   mv "$dir/home/data/backlog.md" "$dir/real-start-backlog.md"
   ln -s "$dir/real-start-backlog.md" "$dir/home/data/backlog.md"
@@ -120,14 +130,22 @@ AXI_ERR
   cmp -s "$dir/backlog.before" "$dir/home/data/backlog.md" || fail "absent-id start mutated backlog.md"
 
   for lock_path in "$dir/home/state/.control-hs-ship.lock" "$dir/home/state/.meta-hs-ship.lock"; do
+    lock_abs=$(cd "$(dirname "$lock_path")" && pwd -P)/$(basename "$lock_path")
     printf 'kind=ship\n' > "$dir/home/state/hs-ship.meta"
     (
       # shellcheck source=bin/fm-wake-lib.sh
       FM_HOME="$dir/home" FM_STATE_OVERRIDE="$dir/home/state" . "$ROOT/bin/fm-wake-lib.sh"
       fm_lock_acquire_wait "$lock_path" || exit 1
       touch "$dir/lock.ready"
-      # fixed-wait: pacing - hold lock while waiting start queues before removing .meta
-      sleep 0.35
+      waited=0
+      while ! grep -Fqx "$lock_abs" "$dir/home/state"/.lock-monitor.wait.* 2>/dev/null; do
+        waited=$((waited + 1))
+        [ "$waited" -le 500 ] || { fm_lock_release "$lock_path"; exit 1; }
+        sleep 0.02
+      done
+      if [ "$(basename "$lock_path")" = ".meta-hs-ship.lock" ]; then
+        [ -d "$dir/home/state/.control-hs-ship.lock" ] || { fm_lock_release "$lock_path"; exit 2; }
+      fi
       rm -f "$dir/home/state/hs-ship.meta"
       fm_lock_release "$lock_path"
     ) &
@@ -136,10 +154,50 @@ AXI_ERR
     rm -f "$dir/lock.ready"
     out=$(wrapper_from_code "$dir" start hs-ship 2>&1)
     rc=$?
-    wait "$holder_pid" || fail "lock holder failed for $lock_path"
-    expect_code 2 "$rc" "start ship after .meta removed under held $(basename "$lock_path")"
+    wait "$holder_pid" || fail "lock holder handshake failed for $lock_path"
+    expect_code 2 "$rc" "start ship after .meta removed under contested $(basename "$lock_path")"
     cmp -s "$dir/backlog.before" "$dir/home/data/backlog.md" || fail "contended lock refusal mutated backlog.md"
   done
+
+  # Sensitivity control for contested lock ordering: a broken implementation that checks
+  # state/<id>.meta before waiting on the lock allows start to proceed once the holder
+  # removes .meta and releases the lock, proving the handshake distinguishes pre-lock vs under-lock checks.
+  cp "$dir/home/data/backlog.md" "$dir/sens-race-backlog.md"
+  lock_path="$dir/home/state/.control-hs-ship.lock"
+  lock_abs=$(cd "$(dirname "$lock_path")" && pwd -P)/$(basename "$lock_path")
+  printf 'kind=ship\n' > "$dir/home/state/hs-ship.meta"
+  (
+    # shellcheck source=bin/fm-wake-lib.sh
+    FM_HOME="$dir/home" FM_STATE_OVERRIDE="$dir/home/state" . "$ROOT/bin/fm-wake-lib.sh"
+    fm_lock_acquire_wait "$lock_path" || exit 1
+    touch "$dir/lock.ready"
+    waited=0
+    while ! grep -Fqx "$lock_abs" "$dir/home/state"/.lock-monitor.wait.* 2>/dev/null; do
+      waited=$((waited + 1))
+      [ "$waited" -le 500 ] || { fm_lock_release "$lock_path"; exit 1; }
+      sleep 0.02
+    done
+    rm -f "$dir/home/state/hs-ship.meta"
+    fm_lock_release "$lock_path"
+  ) &
+  holder_pid=$!
+  while [ ! -f "$dir/lock.ready" ]; do sleep 0.02; done
+  rm -f "$dir/lock.ready"
+  rc=0
+  (
+    # shellcheck source=bin/fm-wake-lib.sh
+    FM_HOME="$dir/home" FM_STATE_OVERRIDE="$dir/home/state" . "$ROOT/bin/fm-wake-lib.sh"
+    [ -f "$dir/home/state/hs-ship.meta" ] && [ ! -L "$dir/home/state/hs-ship.meta" ] || exit 2
+    fm_lock_acquire_wait "$lock_path" || exit 1
+    tasks-axi start hs-ship --file "$dir/sens-race-backlog.md" >/dev/null 2>&1
+    rc_inner=$?
+    fm_lock_release "$lock_path"
+    exit "$rc_inner"
+  ) || rc=$?
+  wait "$holder_pid" || fail "sensitivity lock holder handshake failed"
+  expect_code 0 "$rc" "broken pre-lock check sensitivity control under contested lock"
+  ! cmp -s "$dir/backlog.before" "$dir/sens-race-backlog.md" \
+    || fail "broken pre-lock contention sensitivity control failed to mutate sens-race-backlog.md"
 
   real_tasks_axi=$(command -v tasks-axi)
   mkdir -p "$dir/lockcheck-bin"
