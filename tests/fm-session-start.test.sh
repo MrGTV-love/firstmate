@@ -731,6 +731,14 @@ run_session_start_herdr_secondmate() {
 # which is exactly why the sweeps it used to run inline have to be re-asserted
 # here instead of straight off the digest's own output.
 network_stage_settled() { case "$(sed -n 's/^state=//p' "$1/state/.startup-network.status" 2>/dev/null)" in done|timeout|failed) return 0 ;; esac; return 1; }
+network_stage_settled_or_stopped() {
+  network_stage_settled "$1" && return 0
+  [ -f "$1/state/.startup-network.status" ] || return 0
+  local npid
+  npid=$(sed -n 's/^pid=//p' "$1/state/.startup-network.status" 2>/dev/null)
+  case "$npid" in ''|0|*[!0-9]*) return 1 ;; esac
+  ! kill -0 "$npid" 2>/dev/null
+}
 wait_for_network_stage() { fm_test_wait_until --progress-file "$1/state" -- network_stage_settled "$1"; }
 wait_for_network_wake() { fm_test_wait_until --progress-file "$1/state" -- grep -Fq $'check\tstartup-network' "$1/state/.wake-queue"; }
 
@@ -817,8 +825,8 @@ EOF
     . "$1/bin/fm-wake-lib.sh"
     fm_lock_acquire_wait "$2/state/.home-summary-refresh.lock"
     : > "$3"
-    sleep 120
-  ' _ "$ROOT" "$home" "$marker" &
+    exec sleep 120
+  ' _ "$ROOT" "$home" "$marker" </dev/null >/dev/null 2>&1 &
   holder=$!
   fm_test_wait_until --while-alive "$holder" -- test -e "$marker" || { kill "$holder" 2>/dev/null; fail "could not hold the refresh lock"; }
   out=$(FM_HOME_SUMMARY_TIMEOUT=20 run_session_start "$home" "$root" "$fakebin:$BASE_PATH") \
@@ -1543,7 +1551,7 @@ EOF
 
 test_endpoint_read_death_is_isolated_and_reported() {
   local rec root home fakebin out status=0
-  [ -r /proc/self/stat ] || { echo "skip: /proc not readable (the read-death shape needs process ancestry)"; return 0; }
+  [ -r /proc/self/stat ] || { pass "skipped (/proc not readable; the read-death shape needs Linux /proc ancestry)"; return 0; }
   rec=$(new_world endpoint-death)
   IFS='|' read -r root home fakebin <<EOF
 $rec
@@ -1729,7 +1737,7 @@ test_perl_timeout_fallback_reports_signal_death_nonzero() {
 
 test_abnormal_digest_death_banners_and_exits_zero() {
   local rec root home fakebin out status=0
-  [ -r /proc/self/stat ] || { echo "skip: /proc not readable (the digest-death shape needs process ancestry)"; return 0; }
+  [ -r /proc/self/stat ] || { pass "skipped (/proc not readable; the digest-death shape needs Linux /proc ancestry)"; return 0; }
   rec=$(new_world digest-death-banner)
   IFS='|' read -r root home fakebin <<EOF
 $rec
@@ -2426,7 +2434,7 @@ EOF
   # deferred network stage's own - because a truncated digest must not kill work
   # it was never waiting for. So the guarantee asserted here is the one that
   # actually matters: once BOTH deadlines have passed, nothing hung is left.
-  wait_for_network_stage "$home" "$root" || true
+  fm_test_wait_until --progress-file "$home/state" -- network_stage_settled_or_stopped "$home" || true
   fm_test_wait_until --progress-file "$home/state" -- no_stray "$fakebin/git" || true
   stray=$(pgrep -f "$fakebin/git" 2>/dev/null | wc -l | tr -d ' ')
   [ "$stray" -eq 0 ] && [ ! -e "$fakebin/git.outlived" ] || fail "the runtime bound left $stray hung subprocess(es) behind"
