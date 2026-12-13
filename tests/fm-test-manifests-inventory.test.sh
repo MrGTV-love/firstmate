@@ -94,18 +94,13 @@ test_manifest_faults_fail_closed_in_both_modes() {
   printf '%s\n%s\n' "bin/fm-lint.sh	600" "bin/fm-lint.sh	700" >"$hints"; expect_cov_hint_fault "a duplicate lint hint path"
 
   # Editing the manifests selects their owning suites, and nothing unrelated.
-  printf '# touch\n' >>"$rules"
-  git -C "$repo" commit -q -am "touch path rules"
-  out=$(cd "$repo" && FM_CPU_PASS_HELD=0 bash bin/fm-test-run.sh --changed --base HEAD~1 --list) \
-    || fail "path-rules.tsv --changed selection failed"
+  printf '# touch\n' >>"$rules"; git -C "$repo" commit -q -am "touch path rules"
+  out=$(cd "$repo" && FM_CPU_PASS_HELD=0 bash bin/fm-test-run.sh --changed --base HEAD~1 --list) || fail "path-rules.tsv --changed failed"
   assert_contains "$out" "tests/fm-test-manifests.test.sh" "path-rules edit must select the manifest suite"
   assert_contains "$out" "tests/fm-ci-workflow.test.sh" "path-rules edit must select the CI workflow suite"
   assert_not_contains "$out" "tests/fm-brief.test.sh" "path-rules edit must not widen to unrelated suites"
-
-  printf '# touch\n' >>"$hints"
-  git -C "$repo" commit -q -am "touch lint hints"
-  out=$(cd "$repo" && FM_CPU_PASS_HELD=0 bash bin/fm-test-run.sh --changed --base HEAD~1 --list) \
-    || fail "lint-weight-hints.tsv --changed selection failed"
+  printf '# touch\n' >>"$hints"; git -C "$repo" commit -q -am "touch lint hints"
+  out=$(cd "$repo" && FM_CPU_PASS_HELD=0 bash bin/fm-test-run.sh --changed --base HEAD~1 --list) || fail "lint-weight-hints.tsv --changed failed"
   assert_contains "$out" "tests/fm-test-manifests.test.sh" "lint hints edit must select the manifest suite"
   assert_contains "$out" "tests/fm-lint.test.sh" "lint hints edit must select the lint suite"
   assert_contains "$out" "tests/fm-ci-workflow.test.sh" "lint hints edit must select the CI workflow suite"
@@ -258,6 +253,31 @@ test_python_import_forms_and_deleted_module_selection() {
   assert_not_contains "$out" "tests/fm-other-launcher.test.sh" "mapped-only must not conflate same-basename other dir"
   git -C "$repo" checkout -q -- bin/backends/fm-helper.sh
 
+  # Deep nested Python launcher (bin/a/b/launcher.py) traversing 3+ parents
+  # via Path(__file__).parent.parent.parent / "fm-top-helper.sh" and .parents[2]
+  mkdir -p "$repo/bin/a/b"
+  printf '#!/usr/bin/env bash\nexit 0\n' >"$repo/bin/fm-top-helper.sh"
+  printf 'from pathlib import Path\np = Path(__file__).parent.parent.parent / "fm-top-helper.sh"\n' >"$repo/bin/a/b/launcher.py"
+  printf 'from pathlib import Path\np = Path(__file__).parents[2] / "fm-top-helper.sh"\n' >"$repo/bin/a/b/parents_launcher.py"
+  printf '#!/usr/bin/env bash\necho bin/fm-top-helper.sh\nexit 0\n' >"$repo/tests/fm-top-direct.test.sh"
+  printf '#!/usr/bin/env bash\necho bin/a/b/launcher.py\nexit 0\n' >"$repo/tests/fm-deep-parent-launcher.test.sh"
+  printf '#!/usr/bin/env bash\necho bin/a/b/parents_launcher.py\nexit 0\n' >"$repo/tests/fm-deep-parents-idx.test.sh"
+  chmod +x "$repo/bin/fm-top-helper.sh" "$repo/tests/fm-top-direct.test.sh" \
+    "$repo/tests/fm-deep-parent-launcher.test.sh" "$repo/tests/fm-deep-parents-idx.test.sh"
+  git -C "$repo" add -A && git -C "$repo" commit -q -m deep-parent-traversals
+  printf '# edit\n' >>"$repo/bin/fm-top-helper.sh"
+  out=$(cd "$repo" && FM_CPU_PASS_HELD=0 bash bin/fm-test-run.sh --changed --base HEAD --list) || fail "deep parent traversal --changed failed"
+  assert_contains "$out" "tests/fm-top-direct.test.sh" "deep traversal must keep direct consumer"
+  assert_contains "$out" "tests/fm-deep-parent-launcher.test.sh" "deep .parent.parent.parent must reach top-level bin/fm-top-helper.sh"
+  assert_contains "$out" "tests/fm-deep-parents-idx.test.sh" "deep .parents[2] must reach top-level bin/fm-top-helper.sh"
+  assert_not_contains "$out" "tests/fm-unrelated.test.sh" "deep traversal must stay exact"
+  out=$(cd "$repo" && FM_CPU_PASS_HELD=0 bash bin/fm-test-run.sh --changed --changed-mapped-only --base HEAD --list) || fail "deep parent traversal mapped-only failed"
+  assert_contains "$out" "tests/fm-top-direct.test.sh" "mapped-only must keep direct consumer"
+  assert_contains "$out" "tests/fm-deep-parent-launcher.test.sh" "mapped-only must select .parent.parent.parent launcher"
+  assert_contains "$out" "tests/fm-deep-parents-idx.test.sh" "mapped-only must select .parents[2] launcher"
+  assert_not_contains "$out" "tests/fm-unrelated.test.sh" "mapped-only deep traversal must stay exact"
+  git -C "$repo" checkout -q -- bin/fm-top-helper.sh
+
   pass "every isolated Python import form, __init__ edit, and module deletion selects exactly its importing CLI's suite"
 }
 
@@ -398,27 +418,17 @@ test_inventory_edge_boundaries_and_degraded_scans() {
   git -C "$repo" commit -q -m restore-inventory
 
   printf 'def broken(:\n' >"$repo/bin/fm_bad_syntax.py"
-  git -C "$repo" add bin/fm_bad_syntax.py
-  git -C "$repo" commit -q -m syntax-error
+  git -C "$repo" add bin/fm_bad_syntax.py && git -C "$repo" commit -q -m syntax-error
   expect_full_suite_fallback "a SyntaxError in bin/" "tests/fm-degraded.test.sh"
-  git -C "$repo" rm -q bin/fm_bad_syntax.py
-  git -C "$repo" commit -q -m remove-syntax-error
-
+  git -C "$repo" rm -q bin/fm_bad_syntax.py && git -C "$repo" commit -q -m remove-syntax-error
   printf 'x = "\xff"\n' >"$repo/bin/fm_bad_unicode.py"
-  git -C "$repo" add bin/fm_bad_unicode.py
-  git -C "$repo" commit -q -m unicode-error
+  git -C "$repo" add bin/fm_bad_unicode.py && git -C "$repo" commit -q -m unicode-error
   expect_full_suite_fallback "a UnicodeError in bin/" "tests/fm-degraded.test.sh"
-  git -C "$repo" rm -q bin/fm_bad_unicode.py
-  git -C "$repo" commit -q -m remove-unicode-error
-
+  git -C "$repo" rm -q bin/fm_bad_unicode.py && git -C "$repo" commit -q -m remove-unicode-error
   printf '#!/usr/bin/env bash\nexit 0\n' >"$repo/bin/fm-bad-unreadable.sh"
-  git -C "$repo" add bin/fm-bad-unreadable.sh
-  git -C "$repo" commit -q -m unreadable-source
-  chmod 000 "$repo/bin/fm-bad-unreadable.sh"
-  expect_full_suite_fallback "an unreadable bin/ source" "tests/fm-degraded.test.sh"
-  chmod 644 "$repo/bin/fm-bad-unreadable.sh"
-  git -C "$repo" rm -q bin/fm-bad-unreadable.sh
-  git -C "$repo" commit -q -m remove-unreadable-source
+  git -C "$repo" add bin/fm-bad-unreadable.sh && git -C "$repo" commit -q -m unreadable-source
+  chmod 000 "$repo/bin/fm-bad-unreadable.sh"; expect_full_suite_fallback "an unreadable bin/ source" "tests/fm-degraded.test.sh"
+  chmod 644 "$repo/bin/fm-bad-unreadable.sh"; git -C "$repo" rm -q bin/fm-bad-unreadable.sh && git -C "$repo" commit -q -m remove-unreadable-source
 
   if [ "$(id -u)" -ne 0 ]; then
     mkdir -p "$repo/bin/fm_hidden_dir"
@@ -934,13 +944,8 @@ test_lint_partition_hints_fall_back_without_losing_roots() {
   # invalid hint form must reproduce the exact byte-size assignment, so a
   # packer that ignored the validity filter cannot pass this.
   printf '#!/usr/bin/env bash\n' >"$repo/bin/large-hint.sh"
-  for name in $(seq 1 400); do
-    printf '# 0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123\n' \
-      >>"$repo/bin/large-hint.sh"
-  done
-  printf '#!/usr/bin/env bash\n# %-70s\nexit 0\n' tiny-a >"$repo/bin/tiny-a.sh"
-  printf '#!/usr/bin/env bash\n# %-70s\nexit 0\n' tiny-b >"$repo/bin/tiny-b.sh"
-  printf '#!/usr/bin/env bash\n# %-70s\nexit 0\n' tiny-c >"$repo/bin/tiny-c.sh"
+  for name in $(seq 1 400); do printf '# 0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123\n' >>"$repo/bin/large-hint.sh"; done
+  for name in tiny-a tiny-b tiny-c; do printf '#!/usr/bin/env bash\n# %-70s\nexit 0\n' "$name" >"$repo/bin/$name.sh"; done
 
   pack_roots=$(cd "$repo" && bin/fm-lint.sh --list-files)
   write_pack_hints() {  # <mode: valid|crlf|leadzero|negative>
@@ -987,12 +992,7 @@ test_lint_partition_hints_fall_back_without_losing_roots() {
 }
 
 fm_test_only
-
-test_manifest_faults_fail_closed_in_both_modes
-test_python_import_forms_and_deleted_module_selection
-test_inventory_edge_boundaries_and_degraded_scans
-test_esm_typescript_chain_selects_dispatch_resolve
-test_curated_bin_scan_health_without_paths
-test_deleted_unmapped_bin_rule_selects_independent_consumer
-test_missing_inventory_fails_closed_on_bin_changes
-test_lint_partition_hints_fall_back_without_losing_roots
+test_manifest_faults_fail_closed_in_both_modes; test_python_import_forms_and_deleted_module_selection
+test_inventory_edge_boundaries_and_degraded_scans; test_esm_typescript_chain_selects_dispatch_resolve
+test_curated_bin_scan_health_without_paths; test_deleted_unmapped_bin_rule_selects_independent_consumer
+test_missing_inventory_fails_closed_on_bin_changes; test_lint_partition_hints_fall_back_without_losing_roots

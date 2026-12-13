@@ -128,37 +128,72 @@ def _extract_structural_script_refs(body: str, caller_rel: str) -> tuple[set[str
     return resolved_paths, cmd_tokens
 
 
-def _expr_mentions_dunder_file(node: ast.AST) -> bool:
-    return any(isinstance(sub, ast.Name) and sub.id == "__file__" for sub in ast.walk(node))
+def _dunder_file_up_steps(node: ast.AST) -> int | None:
+    """Return exact directory steps upward from __file__ (0 == file itself, 1 == caller_dir, ...), or None if not statically exact."""
+    if isinstance(node, ast.Name) and node.id == "__file__":
+        return 0
+    if isinstance(node, ast.Attribute) and node.attr == "parent":
+        base_steps = _dunder_file_up_steps(node.value)
+        return (base_steps + 1) if base_steps is not None else None
+    if isinstance(node, ast.Subscript):
+        if isinstance(node.value, ast.Attribute) and node.value.attr == "parents":
+            base_steps = _dunder_file_up_steps(node.value.value)
+            idx_node = node.slice
+            if (
+                base_steps is not None
+                and isinstance(idx_node, ast.Constant)
+                and isinstance(idx_node.value, int)
+                and not isinstance(idx_node.value, bool)
+                and idx_node.value >= 0
+            ):
+                return base_steps + idx_node.value + 1
+        return None
+    if isinstance(node, ast.Call):
+        fn_name = ""
+        receiver: ast.AST | None = None
+        if isinstance(node.func, ast.Name):
+            fn_name = node.func.id
+        elif isinstance(node.func, ast.Attribute):
+            fn_name = node.func.attr
+            receiver = node.func.value
+        if fn_name in ("Path", "PurePosixPath", "abspath", "realpath") and len(node.args) == 1 and not node.keywords:
+            return _dunder_file_up_steps(node.args[0])
+        if fn_name == "resolve" and receiver is not None and not node.args:
+            return _dunder_file_up_steps(receiver)
+        if fn_name == "dirname" and len(node.args) == 1 and not node.keywords:
+            base_steps = _dunder_file_up_steps(node.args[0])
+            return (base_steps + 1) if base_steps is not None else None
+    return None
 
 
-def _anchor_depth_from_dunder_file(node: ast.AST) -> str:
-    if not _expr_mentions_dunder_file(node):
-        return "unknown"
-    parent_attrs = 0
-    cur: ast.AST | None = node
-    while isinstance(cur, ast.Attribute) and cur.attr == "parent":
-        parent_attrs += 1
-        cur = cur.value
-    if parent_attrs >= 2:
-        return "parent_dir"
-    return "self_dir"
+def _resolve_dunder_anchor_dir(node: ast.AST, rel_path: str) -> str | None:
+    """Resolve an exact repo-relative directory string from a __file__ anchor expression, or None if unknown/above root."""
+    steps = _dunder_file_up_steps(node)
+    if steps is None or steps < 1:
+        return None
+    parts = PurePosixPath(rel_path).parts
+    # len(parts) == 2 for "bin/foo.py": steps=1 -> "bin", steps=2 -> ".", steps>=3 -> above repo root (None)
+    if steps > len(parts):
+        return None
+    remaining = parts[: len(parts) - steps]
+    return "/".join(remaining) if remaining else "."
 
 
 def _unfold_path_expr(
     node: ast.AST,
-) -> tuple[str, list[str], list[ast.Constant]] | None:
+    rel_path: str,
+) -> tuple[str | None, list[str], list[ast.Constant]] | None:
     """Fold Path('/') / os.path.join / .joinpath / f-string path expressions."""
     if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
         if isinstance(node.right, ast.Constant) and isinstance(node.right.value, str):
             seg = node.right.value.strip().strip("/")
             if not seg:
                 return None
-            left_fold = _unfold_path_expr(node.left)
+            left_fold = _unfold_path_expr(node.left, rel_path)
             if left_fold is not None:
-                anc, segs, consts = left_fold
-                return anc, [*segs, seg], [*consts, node.right]
-            return _anchor_depth_from_dunder_file(node.left), [seg], [node.right]
+                anc_dir, segs, consts = left_fold
+                return anc_dir, [*segs, seg], [*consts, node.right]
+            return _resolve_dunder_anchor_dir(node.left, rel_path), [seg], [node.right]
     elif isinstance(node, ast.Call):
         fn_name = ""
         receiver: ast.AST | None = None
@@ -170,10 +205,14 @@ def _unfold_path_expr(
         if fn_name in ("join", "joinpath", "Path", "PurePosixPath") and node.args:
             segs: list[str] = []
             consts: list[ast.Constant] = []
-            anc = _anchor_depth_from_dunder_file(receiver) if receiver is not None and fn_name == "joinpath" else "unknown"
+            anc_dir: str | None = (
+                _resolve_dunder_anchor_dir(receiver, rel_path)
+                if receiver is not None and fn_name == "joinpath"
+                else None
+            )
             start_idx = 0
-            if receiver is None and not (isinstance(node.args[0], ast.Constant) and isinstance(node.args[0].value, str)):
-                anc = _anchor_depth_from_dunder_file(node.args[0])
+            if fn_name != "joinpath" and not (isinstance(node.args[0], ast.Constant) and isinstance(node.args[0].value, str)):
+                anc_dir = _resolve_dunder_anchor_dir(node.args[0], rel_path)
                 start_idx = 1
             for arg in node.args[start_idx:]:
                 if isinstance(arg, ast.Constant) and isinstance(arg.value, str) and arg.value.strip("/"):
@@ -182,9 +221,8 @@ def _unfold_path_expr(
                 else:
                     return None
             if segs:
-                return anc, segs, consts
+                return anc_dir, segs, consts
     elif isinstance(node, ast.JoinedStr) and node.values:
-        # e.g. f"{SELF_DIR}/backends/fm-helper.sh"
         tail_consts: list[ast.Constant] = []
         tail_parts: list[str] = []
         for part in reversed(node.values):
@@ -197,8 +235,10 @@ def _unfold_path_expr(
             joined_tail = "".join(reversed(tail_parts)).lstrip("/")
             if joined_tail:
                 prefix_nodes = node.values[: len(node.values) - len(tail_parts)]
-                anc = "self_dir" if any(_expr_mentions_dunder_file(p) for p in prefix_nodes) else "unknown"
-                return anc, [joined_tail], tail_consts
+                anc_dir = None
+                if len(prefix_nodes) == 1 and isinstance(prefix_nodes[0], ast.FormattedValue):
+                    anc_dir = _resolve_dunder_anchor_dir(prefix_nodes[0].value, rel_path)
+                return anc_dir, [joined_tail], tail_consts
     return None
 
 
@@ -220,7 +260,6 @@ def _extract_python_edges(
         return mod_refs, script_paths, cmd_tokens, unanchored_fm, False
 
     caller_dir = PurePosixPath(rel_path).parent.as_posix()
-    parent_dir = PurePosixPath(caller_dir).parent.as_posix() if "/" in caller_dir else "."
     pkg_prefix = ""
     if rel_path.startswith("bin/"):
         sub = rel_path[len("bin/") :]
@@ -241,26 +280,29 @@ def _extract_python_edges(
     consumed_consts: set[int] = set()
     for node in ast.walk(tree):
         p = parent_map.get(id(node))
-        if p is not None and _unfold_path_expr(p) is not None:
+        if p is not None and _unfold_path_expr(p, rel_path) is not None:
             continue
-        folded = _unfold_path_expr(node)
+        folded = _unfold_path_expr(node, rel_path)
         if folded is None:
             continue
-        anc, segs, consts = folded
+        anc_dir, segs, consts = folded
         rel_tail = posixpath.normpath("/".join(segs))
         if not rel_tail.endswith(_SCRIPT_EXTS):
             continue
-        for c in consts:
-            consumed_consts.add(id(c))
         if rel_tail.startswith("bin/"):
+            for c in consts:
+                consumed_consts.add(id(c))
             script_paths.add(rel_tail)
-        elif anc == "self_dir":
-            script_paths.add(_norm_rel(caller_dir, rel_tail))
-        elif anc == "parent_dir":
-            script_paths.add(_norm_rel(parent_dir, rel_tail))
+        elif anc_dir is not None:
+            for c in consts:
+                consumed_consts.add(id(c))
+            script_paths.add(_norm_rel(anc_dir, rel_tail))
         elif "/" in rel_tail:
+            for c in consts:
+                consumed_consts.add(id(c))
             script_paths.add(_norm_rel(caller_dir, rel_tail))
             script_paths.add(_norm_rel("bin", rel_tail))
+            cmd_tokens.add(posixpath.basename(rel_tail))
         else:
             cmd_tokens.add(rel_tail)
             if rel_tail.startswith(("fm-", "fm_")):
