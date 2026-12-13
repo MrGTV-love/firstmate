@@ -394,6 +394,53 @@ test_write_finishes_an_interrupted_recovery() {
   pass "register finishes a recovery that died after setting the fragment aside"
 }
 
+# A recovery that dies while writing its staging copy leaves a 0444 file under the staging name,
+# holding only a prefix of the fragment, and no saved copy, or beside the identical one an earlier
+# recovery saved. The next write must neither stop on it nor take it for the saved copy, and must
+# clear it. The name is the one a recovery stages under: a dot, the saved copy's name, pid, hex.
+# register runs on one fragment, and settle, traced for the durable order, on the other.
+test_stale_staging_file_never_blocks_recovery() {
+  local fragment name state prefix writer label out trace saved stale id event
+  for fragment in "$FRAGMENTS/partial-row" "$FRAGMENTS/nul-fill"; do
+    name=${fragment##*/}
+    writer=settle; [ "$name" != partial-row ] || writer=register
+    for state in fresh reused; do
+      for prefix in empty short all-but-one; do
+        label="$name, $state, stale staging file holding $prefix prefix, $writer"
+        new_torn_home "stale-staging-$name-$state-$prefix-$writer" "$state" "$fragment"
+        trace="$HOME_DIR/trace"
+        saved="$LEDGER.torn-$(python3 -c 'import hashlib, sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())' "$fragment")"
+        stale="$DOD_DIR/.${saved##*/}.99999.0123456789ab.tmp"
+        id=""; [ "$state" != reused ] || id=$(identity_of "$saved")
+        python3 - "$fragment" "$stale" "$prefix" <<'PY' || fail "$label: could not build the stale staging file"
+import os, pathlib, sys
+fragment, stale, prefix = pathlib.Path(sys.argv[1]).read_bytes(), sys.argv[2], sys.argv[3]
+fd = os.open(stale, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o444)
+os.write(fd, {"empty": b"", "short": fragment[:20], "all-but-one": fragment[:-1]}[prefix]); os.fchmod(fd, 0o444); os.close(fd)
+PY
+        if [ "$writer" = settle ]; then
+          out=$(run_shim "$trace" "$fragment" trace settle --dod-id DOD-A --json 2>&1) || fail "$label: settle failed: $out"
+          event=pr-settled
+          if [ "$state" = reused ]; then
+            assert_equals "$DURABLE_ORDER" "$(cat "$trace")" "$label: the recovery did more or less than the durable order"
+          else
+            assert_equals "$DURABLE_ORDER" "$(recovery_order "$trace")" "$label: the recovery did not keep the durable order"
+          fi
+        else
+          out=$(register DOD-NEW 2>&1) || fail "$label: register failed: $out"
+          event=registered
+        fi
+        expect_appended "$CLEAN" "$event" "$label"
+        expect_set_aside "$fragment" "$label"
+        assert_equals "$saved" "$(torn_files)" "$label: the saved fragment is not alone under its final name"
+        assert_equals "" "$(find "$DOD_DIR" -name '.*.tmp')" "$label: a staging file remains"
+        [ -z "$id" ] || assert_equals "$id" "$(identity_of "$saved")" "$label: the identical saved copy was replaced instead of reused"
+      done
+    done
+  done
+  pass "a stale staging file of the saved fragment never blocks recovery, is never taken for the saved copy, and is cleared"
+}
+
 # Nothing should ever put other bytes at a name made from the fragment's own digest, so a file
 # that holds some is damage or tampering: neither it nor the only good copy may be lost.
 test_write_refuses_when_other_bytes_hold_the_torn_file_name() {
@@ -705,6 +752,7 @@ torn_test_cases=(
   test_write_recovers_when_the_fragment_is_the_whole_file
   test_writer_that_does_not_read_first_also_recovers
   test_write_finishes_an_interrupted_recovery
+  test_stale_staging_file_never_blocks_recovery
   test_write_refuses_when_other_bytes_hold_the_torn_file_name
   test_saved_fragment_differing_only_in_nul_bytes_is_not_the_fragment
   test_fragment_is_durable_before_the_registry_is_cut
