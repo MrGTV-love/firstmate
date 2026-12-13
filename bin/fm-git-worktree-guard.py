@@ -516,8 +516,7 @@ def _is_valid_firstmate_hooks_carrier(val: str, effective_cwd: Path, real_git: s
     env["PATH"] = stripped_path
     try:
         # measured: value=5 date=2026-12-12 host=Mac-Studio.local margin=306x (local git rev-parse measured 0.0163s)
-        rp = subprocess.run([real_git, *fwd_opts, "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-dir", "--git-common-dir"],
-                            capture_output=True, text=True, cwd=str(effective_cwd) if effective_cwd.is_dir() else None, env=env, check=False, timeout=5)
+        rp = subprocess.run([real_git, *fwd_opts, "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-dir", "--git-common-dir"], capture_output=True, text=True, cwd=str(effective_cwd) if effective_cwd.is_dir() else None, env=env, check=False, timeout=5)
     except (OSError, subprocess.SubprocessError):
         return False
     lines = [ln.strip() for ln in rp.stdout.splitlines() if ln.strip()] if rp.returncode == 0 else []
