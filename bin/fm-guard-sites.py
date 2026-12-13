@@ -619,7 +619,30 @@ def touched_lines(root, ref, rels):
     return changed
 
 
-def map_sites(sites, registry):
+FRAGILE_CALL_PREFIX_RE = re.compile(r'^(?:deny|refus[e]|fail|die|block_stop|error|record)\s*\(\s*["\'\`]?$')
+FRAGILE_EXIT_TWO_RE = re.compile(r'^exit\s+2$')
+
+
+def check_fragile_markers(registry, guard_ids):
+    # FM_DECISION_D4_FRAGILE_MARKER
+    target_ids, out = set(guard_ids or ()), []
+    for guard in (registry.get('guards', []) if target_ids else ()):
+        gid, markers = guard.get('id', ''), guard.get('sites')
+        if gid not in target_ids or not isinstance(markers, list):
+            continue
+        for m in markers:
+            mstr = m.get('match') if isinstance(m, dict) else None
+            if not isinstance(mstr, str) or not mstr:
+                continue
+            s, mfile = mstr.strip(), m.get('file', '')
+            if FRAGILE_CALL_PREFIX_RE.match(s):
+                out.append(('S3', gid, "fragile bare call-prefix site marker '%s' in %s; anchor on a semantic rule ID or message literal" % (mstr, mfile)))
+            elif FRAGILE_EXIT_TWO_RE.match(s) and not any(isinstance(m.get(k), str) and m[k].strip() for k in ('key', 'within')):
+                out.append(('S3', gid, "fragile unanchored 'exit 2' site marker in %s; add 'within', 'key', or command context" % mfile))
+    return out
+
+
+def map_sites(sites, registry, only_files=None):
     errors = []
     sites_by_file = {}
     for site in sites:
@@ -637,6 +660,8 @@ def map_sites(sites, registry):
             errors.append(('S2', gid, 'sites must be a list of {file, match, key?, within?} objects with non-empty strings'))
             continue
         for marker in markers:
+            if only_files is not None and marker['file'] not in only_files:
+                continue
             expected = marker.get('count', 1)
             if isinstance(expected, bool) or not isinstance(expected, int) or expected < 1:
                 errors.append(('S2', gid, 'site marker count for %s must be a positive integer' % marker['file']))
@@ -664,6 +689,9 @@ def main(argv):
     root = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
     registry_path = None
     touched_ref = None
+    only_files_path = None
+    fragile_guards_path = None
+    fragile_only = False
     args = list(argv)
     while args:
         arg = args.pop(0)
@@ -673,6 +701,12 @@ def main(argv):
             registry_path = args.pop(0)
         elif arg == '--touched-since' and args:
             touched_ref = args.pop(0)
+        elif arg == '--only-files' and args:
+            only_files_path = args.pop(0)
+        elif arg == '--check-fragile-guards' and args:
+            fragile_guards_path = args.pop(0)
+        elif arg == '--fragile-only':
+            fragile_only = True
         else:
             print('error: unknown argument %r' % arg, file=sys.stderr)
             return 2
@@ -687,19 +721,40 @@ def main(argv):
         registry = {'guards': []}
     registry['guards'] = [g for g in registry['guards'] if isinstance(g, dict)]
 
+    fragile_ids = []
+    if fragile_guards_path:
+        try:
+            with open(fragile_guards_path) as fh:
+                fragile_ids = [x.strip() for x in fh.read().replace('\0', '\n').splitlines() if x.strip()]
+        except OSError:
+            fragile_ids = []
+    if fragile_only:
+        for rule, gid, msg in check_fragile_markers(registry, fragile_ids):
+            sys.stdout.write('%s\t%s\t%s\n' % (rule, gid, msg))
+        return 0
+
     owners = registry_owner_files(registry)
     listed = git_files(root)
-    files = []
+    all_files = []
     for rel_dir in DEFAULT_DIRS:
         if os.path.isdir(os.path.join(root, rel_dir)):
-            files.extend(walk(root, rel_dir, listed))
+            all_files.extend(walk(root, rel_dir, listed))
     for owned in owners:
-        if owned not in files and os.path.isfile(os.path.join(root, owned)) and (
+        if owned not in all_files and os.path.isfile(os.path.join(root, owned)) and (
                 listed is None or owned in listed):
-            files.append(owned)
-    files = sorted(set(files))
+            all_files.append(owned)
+    all_files = sorted(set(all_files))
+    only_set, files = None, all_files
+    if only_files_path is not None:
+        try:
+            with open(only_files_path) as fh:
+                only_set = {x.strip() for x in fh.read().replace('\0', '\n').splitlines() if x.strip()}
+        except OSError:
+            only_set = set()
+        all_set = set(all_files)
+        files = sorted(rel for rel in only_set if rel in all_set)
 
-    helpers = collect_helpers(root, files)
+    helpers = collect_helpers(root, all_files)
     call_patterns = {k: call_pattern(v, k) for k, v in helpers.items()}
     hook_names = hook_script_names(root)
     sites = []
@@ -709,13 +764,17 @@ def main(argv):
             sites.append({'key': site_key(rel, text, seen), 'file': rel, 'line': number, 'sig': sig,
                           'text': text[:200], 'text_full': text, 'within': opener, 'entry': None,
                           'touched': False})
-    errors = map_sites(sites, registry)
+    errors = map_sites(sites, registry, only_set)
+    if fragile_ids:
+        errors.extend(check_fragile_markers(registry, fragile_ids))
 
-    if touched_ref:
+    if touched_ref and files:
         changed = touched_lines(root, touched_ref, files)
         for site in sites:
             lines = changed.get(site['file'], set())
             site['touched'] = lines is None or site['line'] in lines
+    elif touched_ref:
+        touched_lines(root, touched_ref, ['docs/guards/registry.json'])
 
     for site in sites:
         del site['text_full'], site['within']

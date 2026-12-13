@@ -583,6 +583,7 @@ portable-family-parallel	tests/fm-pi-branch-extension.test.sh	195378
 portable-family-parallel	tests/fm-pi-watch-extension.test.sh	118172
 portable-family-parallel	tests/fm-pi-watch-non-supervisor.test.sh	2449
 portable-family-parallel	tests/fm-posture.test.sh	18000
+portable-family-parallel	tests/fm-preflight.test.sh	15000
 portable-family-parallel	tests/fm-pr-auto-review-defaults.test.sh	68403
 portable-family-parallel	tests/fm-pr-check-refresh.test.sh	1875
 portable-family-parallel	tests/fm-pr-check-security.test.sh	435425
