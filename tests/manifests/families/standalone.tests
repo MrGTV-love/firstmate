@@ -9,6 +9,7 @@ fm-busy-state.test.sh
 fm-classify-corr-token.test.sh
 fm-claude-stop-autoarm.test.sh
 fm-cursor-harness.test.sh
+fm-defaults-digits.test.sh
 fm-defaults-lint.test.sh
 fm-deployment-assessment-fixes.test.sh
 fm-dispatch-resolve.test.sh

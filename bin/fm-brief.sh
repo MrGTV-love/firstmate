@@ -1079,7 +1079,7 @@ if [ "$GUARD_DESIGN_SCOPE" = strict ] || [ "$EVAL_DESIGN_SCOPE" = strict ] || [ 
   DESIGN_GATE_BLOCK=$'## Design-gate pre-code and evidence contract\n'
   DESIGN_GATE_BLOCK+="Declared scopes: ${DESIGN_GATES_META}."$'\n'
   # shellcheck disable=SC2016  # Backticks are literal Markdown instructions for the reading worker.
-  DESIGN_GATE_BLOCK+='Before any edit or commit, complete the pre-code plan (`design.md`, `case-plan.md`, `case-plan.json`, `case-plan.sha256` and for Row 2 `eval-plan.json`, `eval-plan.sha256`) and obtain supervisor-minted pre-code attestation (`bin/fm-guard-readiness.py run-pre-code-check`, never forge `pre-code-check.md` or `state/<id>.pre-code-seal.json`).'$'\n'
+  DESIGN_GATE_BLOCK+='Before any edit or commit, complete the pre-code plan (`design.md`, `case-plan.md`, `case-plan.json` whose `process` and `limits` pass `bin/fm-process-plan.py check`, `case-plan.sha256` and for Row 2 `eval-plan.json`, `eval-plan.sha256`) and obtain supervisor-minted pre-code attestation (`bin/fm-guard-readiness.py run-pre-code-check`, never forge `pre-code-check.md` or `state/<id>.pre-code-seal.json`).'$'\n'
   if [ "$EVAL_DESIGN_SCOPE" = strict ]; then
     # shellcheck disable=SC2016  # Backticks are literal Markdown instructions for the reading worker.
     DESIGN_GATE_BLOCK+='Row 2 (`eval-design`) held-out cases, answer key, rubric, and calibration assets reside under supervisor-protected `config/eval-custody/<eval_id>/` (read-denied to the worker); request supervisor `bin/fm-guard-readiness.py run-eval` to produce `state/<id>.eval-runner-receipt.json` before verification with canonical `check_evidence.py`.'$'\n'
