@@ -42,24 +42,24 @@ class RegistryError(Exception):
         self.code, self.exit_code = code, exit_code
 
 
-def _read_checked_fd(fd: int, path: Path, label: str, *, require_0444: bool = False) -> bytes:
+def _read_checked_fd(fd: int, path: Path, label: str, *, require_0444: bool = False, allow_nul: bool = False) -> bytes:
     try:
         st = os.fstat(fd)
         if not stat.S_ISREG(st.st_mode): raise RegistryError("NOT_REGULAR_FILE", f"{label} must be a regular non-symlink file: {path}", 2)
         if require_0444 and (st.st_mode & 0o222): raise RegistryError("FIXTURE_INVALID", f"supplied --regression-fixture-path must be read-only (0444): {path}", 2)
         with os.fdopen(fd, "rb", closefd=True) as fh: fd = -1; data = fh.read()
-        if b"\x00" in data: raise RegistryError("NUL_BYTES", f"{label} contains NUL bytes: {path}", 2)
+        if b"\x00" in data and not allow_nul: raise RegistryError("NUL_BYTES", f"{label} contains NUL bytes: {path}", 2)
         return data
     finally:
         if fd >= 0:
             with contextlib.suppress(OSError): os.close(fd)
 
 
-def read_regular_file_bytes(path: Path, label: str = "file") -> bytes:
+def read_regular_file_bytes(path: Path, label: str = "file", *, allow_nul: bool = False) -> bytes:
     try: fd = os.open(str(path), os.O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
     except FileNotFoundError as exc: raise RegistryError("FILE_NOT_FOUND", f"{label} does not exist: {path}", 1) from exc
     except OSError as exc: raise RegistryError("FILE_UNREADABLE", f"{label} cannot be opened safely (symlink or permission error): {path} ({exc})", 1) from exc
-    return _read_checked_fd(fd, path, label)
+    return _read_checked_fd(fd, path, label, allow_nul=allow_nul)
 
 
 def _abs_dir(raw: str, label: str) -> Path:
@@ -206,7 +206,7 @@ def _atomic_link_0444(dest: Path, raw_bytes: bytes, *, staging_path: Path | None
                       exists_msg: str, staging_code: str, io_code: str, allow_identical: bool) -> Path:
     dest.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
     def _existing() -> Path:
-        if allow_identical and read_regular_file_bytes(dest, "existing file") == raw_bytes: return dest
+        if allow_identical and read_regular_file_bytes(dest, "existing file", allow_nul=b"\x00" in raw_bytes) == raw_bytes: return dest  # a torn fragment can hold NUL fill
         raise RegistryError(exists_code, exists_msg, 1 if exists_code == "FIXTURE_COLLISION" else 2)
     if os.path.lexists(str(dest)): return _existing()
     tmp = Path(staging_path) if staging_path is not None else dest.parent / f".{dest.name}.{os.getpid()}.{secrets.token_hex(6)}.tmp"
