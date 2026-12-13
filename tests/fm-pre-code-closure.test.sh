@@ -1,0 +1,181 @@
+#!/usr/bin/env bash
+# Pre-code Round 2 is a closure round: `bin/fm-guard-readiness.py run-pre-code-check --round 2`
+# hands its reviewer the Round 1 review, the plan lines changed since, and the rule
+# that only those can FAIL it, and refuses a record its Round 1 seal does not match.
+set -u
+
+# shellcheck source=tests/lib.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+
+GATE="$ROOT/bin/fm-guard-readiness.py"
+JQ_BIN=$(command -v jq) || fail "jq is required"
+TMP_ROOT=$(fm_test_tmproot fm-pre-code-closure)
+
+test_round2_is_a_closure_round() {
+  local cdir="$TMP_ROOT/closure" home rec repo base cfg bin seal kind part
+  home="$cdir/home"; rec="$home/data/t-closure"; repo="$cdir/repo"; cfg="$cdir/claude-cfg"; bin="$cdir/claude-bin"
+  seal="$home/state/t-closure.pre-code-seal.json"
+  mkdir -p "$home/state" "$home/config" "$rec" "$cfg" "$bin"
+  git init -q -b main "$repo"
+  git -C "$repo" -c user.name=fixture -c user.email=fixture@example.invalid commit -q --allow-empty -m base
+  base=$(git -C "$repo" rev-parse main)
+  printf '%s\n' '{"rules":[{"when":"Isolated independent quality review of a specific pull request","use":[{"harness":"claude","model":"openai-codex/gpt-6.1-terra"}],"fallback":[]}]}' \
+    > "$home/config/crew-dispatch.json"
+  # The fake reviewer keeps what it was given, then writes the review its mode names.
+  cat > "$bin/claude" <<SH
+#!/usr/bin/env bash
+set -eu
+prompt="" sid="" model=""
+while [ \$# -gt 0 ]; do
+  case "\$1" in
+    -p) prompt=\$2; shift 2 ;;
+    --session-id) sid=\$2; shift 2 ;;
+    --model) model=\$2; shift 2 ;;
+    *) shift ;;
+  esac
+done
+rm -rf "$cdir/seen"
+mkdir -p "$cdir/seen" "$cfg/projects/fake"
+cp ./* "$cdir/seen/"
+echo run >> "$cdir/calls"
+printf '%s\n' "\$prompt" > "$cdir/prompt"
+"$JQ_BIN" -nc --arg p "\$prompt" '{type:"user",message:{role:"user",content:\$p}}' > "$cfg/projects/fake/\$sid.jsonl"
+"$JQ_BIN" -nc --arg m "\$model" '{type:"assistant",message:{role:"assistant",model:\$m,content:[{type:"text",text:"reviewed"}]}}' >> "$cfg/projects/fake/\$sid.jsonl"
+{
+  printf 'Model: %s\n' "\$model"
+  grep -m1 '^Round: ' "$cdir/prompt"
+  printf 'Verdict: %s\n' "\$(cat "$cfg/mode")"
+  grep -m1 '^Plan-SHA256: ' "$cdir/prompt"
+  grep -m1 '^Design-SHA256: ' "$cdir/prompt"
+  printf '\nFINDING-MARK: line two is unsafe\n'
+} > pre-code-check.md
+SH
+  chmod +x "$bin/claude"
+
+  cl_round() {  # <round> <mode> [state dir]: sets OUT and RC
+    RC=0
+    printf '%s\n' "$2" > "$cfg/mode"
+    printf '%s  case-plan.json\n' "$(shasum -a 256 "$rec/case-plan.json" | cut -d ' ' -f 1)" > "$rec/case-plan.sha256"
+    OUT=$(CLAUDE_CONFIG_DIR="$cfg" FM_HOME="$home" PATH="$bin:$PATH" python3 "$GATE" run-pre-code-check \
+      --record-dir "$rec" --repo-dir "$repo" --base "$base" --task-id t-closure --state-dir "${3:-$home/state}" \
+      --config-dir "$home/config" --author-models claude-opus-5-5 --round "$1" --json 2>&1) || RC=$?
+  }
+  cl_fresh() {  # the plan files back to their first text, then a Round 1 FAIL
+    printf '%s\n' '{"schema":"fm-case-plan.v1","task_id":"t-closure","note":"first"}' > "$rec/case-plan.json"
+    printf '# D\nline one\nline two\n' > "$rec/design.md"
+    printf -- '- C1: first\n' > "$rec/contract.md"
+    rm -f "$seal" "$rec/pre-code-check.md"
+    cl_round 1 FAIL
+    [ "$RC" -eq 0 ] || fail "Round 1 must run: $OUT"
+    cp "$rec/pre-code-check.md" "$cdir/round1.md"
+  }
+  cl_refused() {  # <what>: Round 2 must refuse and start no reviewer
+    local before
+    before=$(grep -c . "$cdir/calls")
+    cl_round 2 PASS
+    [ "$(grep -c . "$cdir/calls")" -eq "$before" ] || fail "no reviewer may start for $1"
+    [ "$RC" -ne 0 ] || fail "Round 2 must refuse $1, got: $OUT"
+    assert_contains "$OUT" "Round 1 seal" "the refusal of $1 must name the Round 1 seal"
+  }
+  cl_rule() {  # <label>: every part of the closure rule, whatever the changed-lines state
+    for part in 'Mark each Round 1 blocking finding MET or NOT MET' \
+      'Use Verdict: FAIL only when one is NOT MET or a changed line adds a blocking gap' \
+      'Put anything else under Notes with Verdict: PASS WITH NOTES'; do
+      assert_contains "$(cat "$cdir/prompt")" "$part" "the Round 2 prompt must hold the closure rule ($1)"
+    done
+    cmp -s "$cdir/seen/prior-findings.md" "$cdir/round1.md" || fail "Round 2 must get the Round 1 review byte for byte ($1)"
+  }
+  cl_diff() {  # <line>: plan-changes.diff holds exactly this line
+    grep -qxF -- "$1" "$cdir/seen/plan-changes.diff" 2>/dev/null \
+      || fail "plan-changes.diff must hold '$1' on its own line: $(cat "$cdir/seen/plan-changes.diff" 2>&1)"
+  }
+
+  # Round 1: the same files and prompt as before, and only a FAIL seal keeps the reviewed text.
+  cl_fresh
+  [ "$(cd "$cdir/seen" && echo ./*)" = "./case-plan.json ./case-plan.sha256 ./contract.md ./design.md" ] \
+    || fail "Round 1 must get only the plan files, got: $(ls "$cdir/seen")"
+  ! grep -q "MET\|prior-findings" "$cdir/prompt" || fail "Round 1 must not get the closure rule"
+  cp "$seal" "$cdir/seal.ok"
+
+  # Round 2 gets the findings, only the changed lines, and the rule; a later Round 2 refuses.
+  printf '# D\nline one\nline two, now safe\n' > "$rec/design.md"
+  cl_round 2 'PASS WITH NOTES'
+  [ "$RC" -eq 0 ] || fail "Round 2 must run on the sealed Round 1 record: $OUT"
+  cl_rule "with changed lines"
+  assert_contains "$(cat "$cdir/prompt")" "plan-changes.diff holds every plan line changed since Round 1" "the prompt must name the changed lines"
+  cl_diff '-line two'
+  cl_diff '+line two, now safe'
+  ! grep -q '^[-+]line one' "$cdir/seen/plan-changes.diff" || fail "an unedited line must not show as changed"
+  "$JQ_BIN" -e '.round1_inputs["design.md"] == "# D\nline one\nline two\n"' "$cdir/seal.ok" >/dev/null || fail "a Round 1 FAIL seal must keep the reviewed text"
+  "$JQ_BIN" -e 'has("round1_inputs") | not' "$seal" >/dev/null || fail "a PASS WITH NOTES seal must not keep the reviewed text"
+  cl_refused "a Round 2 that already ran"
+
+  # Refusals: each starts no reviewer, and the original record then lets Round 2 run.
+  cl_fresh
+  rm -f "$cdir/seal.ok"; cp "$seal" "$cdir/seal.ok"
+  grep -v FINDING-MARK "$cdir/round1.md" > "$rec/pre-code-check.md"
+  cl_refused "findings trimmed after Round 1"
+  cp "$cdir/round1.md" "$rec/pre-code-check.md"
+  for part in '{broken' '[]'; do
+    rm -f "$seal"; printf '%s\n' "$part" > "$seal"
+    cl_refused "a seal holding $part"
+  done
+  rm -f "$seal"; ln -s "$cdir/seal.ok" "$seal"; cl_refused "a symlinked seal"
+  rm -f "$seal"; ln -s "$cdir/absent" "$seal"; cl_refused "a dangling seal symlink"
+  rm -f "$seal"; cp "$cdir/seal.ok" "$seal"; chmod 000 "$seal"; cl_refused "an unreadable seal"
+  rm -f "$seal"; cp "$cdir/seal.ok" "$seal"
+  cl_round 2 PASS
+  [ "$RC" -eq 0 ] || fail "the restored Round 1 record must let Round 2 run: $OUT"
+  "$JQ_BIN" -e 'has("round1_inputs") | not' "$seal" >/dev/null || fail "a PASS seal must not keep the reviewed text"
+
+  # No Round 1 copy of the files: an older seal, then a state folder that holds no seal.
+  for kind in older none; do
+    cl_fresh
+    if [ "$kind" = older ]; then
+      "$JQ_BIN" 'del(.round1_inputs)' "$seal" > "$cdir/seal.old"
+      rm -f "$seal"; cp "$cdir/seal.old" "$seal"
+      cl_round 2 PASS
+    else
+      mkdir -p "$cdir/staged/state"
+      cl_round 2 PASS "$cdir/staged/state"
+    fi
+    [ "$RC" -eq 0 ] || fail "Round 2 must run without a Round 1 copy ($kind seal): $OUT"
+    cl_rule "$kind seal"
+    assert_contains "$(cat "$cdir/prompt")" "the lines changed since Round 1 are unavailable" "the prompt must say so ($kind seal)"
+    [ ! -e "$cdir/seen/plan-changes.diff" ] || fail "no diff may be staged without a Round 1 copy ($kind seal)"
+  done
+
+  # Diff file sets: added, removed, several files with no final newline, and nothing changed.
+  cl_fresh; rm -f "$rec/contract.md" "$rec/pre-code-check.md" "$seal"; cl_round 1 FAIL
+  printf -- '- C1: added\n' > "$rec/contract.md"; cl_round 2 PASS
+  cl_diff '+- C1: added'
+  cl_fresh; rm -f "$rec/contract.md"; cl_round 2 PASS
+  cl_diff '-- C1: first'
+  cl_fresh
+  printf '# D\nline one\nno final newline' > "$rec/design.md"
+  printf -- '- C1: second\n' > "$rec/contract.md"
+  printf '%s\n' '{"schema":"fm-case-plan.v1","task_id":"t-closure","note":"second"}' > "$rec/case-plan.json"
+  cl_round 2 PASS
+  cl_diff '+no final newline'
+  cl_diff '\ No newline at end of file'
+  cl_diff '+- C1: second'
+  cl_diff '+{"schema":"fm-case-plan.v1","task_id":"t-closure","note":"second"}'
+  cl_fresh; cl_round 2 PASS
+  cl_diff 'no lines changed'
+  python3 - "$GATE" "$cdir" <<'PY' || fail "eval-plan.json must show as added and as removed"
+import importlib.util, pathlib, sys, tempfile
+spec = importlib.util.spec_from_file_location("gate", sys.argv[1])
+gate = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(gate)
+text = '{"e": 1}\n'
+for before, after, want in (({}, text, "+" + text), ({"eval-plan.json": text}, None, "-" + text)):
+    d = pathlib.Path(tempfile.mkdtemp(dir=sys.argv[2]))
+    if after is not None:
+        (d / "eval-plan.json").write_text(after)
+    gate._stage_closure_round(d, b"findings\n", before)
+    assert want in (d / "plan-changes.diff").read_text(), want
+PY
+  pass "pre-code Round 2 gets the Round 1 findings, the changed lines, and the closure rule, and refuses a record its seal does not match"
+}
+
+test_round2_is_a_closure_round

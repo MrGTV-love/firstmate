@@ -50,6 +50,7 @@ VALID_SCOPES = {"strict", "standard", "exempt-p12"}
 VALID_EVAL_HOOK_SCOPES = {"strict", "standard"}
 VALID_FAULT_KINDS = {"absent", "unreadable", "failed", "stale", "malformed", "forged"}
 VALID_VERDICTS = {"PASS", "PASS WITH NOTES"}
+PRE_CODE_PLAN_FILES = ("case-plan.json", "design.md", "contract.md", "eval-plan.json")
 HOOK_MODES_REQ = ("intended_event", "nearby_non_event", "failure_and_interruption", "repeat_and_composition", "cost_and_side_effects")
 ROUTINE_REGISTRY_FIELDS = frozenset({"sites", "test", "layer_note", "telemetry_note", "fail_direction_note", "budget_reason", "remedy_verified", "emitters", "version"})
 HOOK_MANIFEST_EXACT = frozenset({
@@ -3461,6 +3462,37 @@ def _copy_if_regular(src, dest, mode=0o444):
     return raw, hashlib.sha256(raw).hexdigest()
 
 
+def _read_round1_seal(seal_path, check_bytes):
+    """Return the Round 1 seal that recorded check_bytes, {} when there is no seal, or None when it does not match."""
+    if not os.path.lexists(str(seal_path)):
+        return {}
+    try:
+        seal = strict_json_loads(read_regular_file(seal_path)[0].decode("utf-8"))
+    except (OSError, ValueError):
+        return None
+    recorded = isinstance(seal, dict) and seal.get("round") == 1 and seal.get("pre_code_check_sha256")
+    return seal if recorded == hashlib.sha256(check_bytes).hexdigest() else None
+
+
+def _stage_closure_round(staging, check_bytes, round1_inputs):
+    """Stage the Round 1 review and the plan lines changed since, and return the Round 2 prompt lines."""
+    _atomic_write_readonly(staging / "prior-findings.md", check_bytes)
+    changes = "No Round 1 copy of the plan files is stored, so the lines changed since Round 1 are unavailable; judge the Round 1 findings against the current files."
+    if isinstance(round1_inputs, dict):
+        import difflib
+        diff = []
+        for name in PRE_CODE_PLAN_FILES:
+            new = read_regular_file(staging / name)[0].decode("utf-8") if os.path.lexists(str(staging / name)) else ""
+            for line in difflib.unified_diff(round1_inputs.get(name, "").splitlines(True), new.splitlines(True), f"round1/{name}", f"round2/{name}"):
+                diff.append(line if line.endswith("\n") else line + "\n\\ No newline at end of file\n")
+        _atomic_write_readonly(staging / "plan-changes.diff", ("".join(diff) or "no lines changed\n").encode("utf-8"))
+        changes = "plan-changes.diff holds every plan line changed since Round 1."
+    return [
+        f"This is the closure round. prior-findings.md holds the Round 1 review. {changes}",
+        "Mark each Round 1 blocking finding MET or NOT MET. Use Verdict: FAIL only when one is NOT MET or a changed line adds a blocking gap. Put anything else under Notes with Verdict: PASS WITH NOTES.",
+    ]
+
+
 def run_pre_code_check(args):
     """Sole supervisor producer of authenticated pre-code-check.md and state/<id>.pre-code-seal.json."""
     _load_extended_stdlib()
@@ -3541,6 +3573,9 @@ def run_pre_code_check(args):
             return {"ok": False, "reason": "--round 2 requires existing Round 1/2 pre-code-check.md"}
         raw_ep, _ = read_regular_file(existing_pre)
         existing_pre_text = raw_ep.decode("utf-8")
+        round1_seal = _read_round1_seal(state_dir / f"{task_id}.pre-code-seal.json", raw_ep)
+        if round1_seal is None:
+            return {"ok": False, "reason": "--round 2 needs the pre-code-check.md its Round 1 seal recorded; restore that file, or take an unresolved finding to the owner"}
 
     staging = state_dir / f"{task_id}.pre-code-staging-{os.getpid()}"
     if os.path.lexists(str(staging)):
@@ -3556,6 +3591,8 @@ def run_pre_code_check(args):
         if eval_bytes is not None:
             _copy_if_regular(record_dir / "eval-plan.json", staging / "eval-plan.json")
             _copy_if_regular(record_dir / "eval-plan.sha256", staging / "eval-plan.sha256")
+        round1_inputs = {n: read_regular_file(staging / n)[0].decode("utf-8") for n in PRE_CODE_PLAN_FILES if os.path.lexists(str(staging / n))}
+        closure_lines = _stage_closure_round(staging, raw_ep, round1_seal.get("round1_inputs")) if round_num == 2 else []
         for sf in staging.iterdir():
             shutil.copy2(sf, scratch / sf.name)
             os.chmod(scratch / sf.name, 0o444)
@@ -3566,6 +3603,7 @@ def run_pre_code_check(args):
             f"Eval-Plan-SHA256: {eval_sha}" if eval_sha else "",
             f"Design-SHA256: {design_sha}" if design_sha else "",
             "Review staged case-plan.json, eval-plan.json (if present), design.md, and contract.md.",
+            *closure_lines,
             "Write pre-code-check.md in this directory with leading headers:",
             f"Model: {rev_entry['model']}",
             f"Round: {round_num}/2",
@@ -3646,6 +3684,8 @@ def run_pre_code_check(args):
             "session_receipt_sha256": hashlib.sha256(sess_bytes).hexdigest(),
             **eval_fields,
         }
+        if round_num == 1 and seal_doc["pre_code_verdict"] == "FAIL":
+            seal_doc["round1_inputs"] = round1_inputs
         seal_dest = state_dir / f"{task_id}.pre-code-seal.json"
         _atomic_write_readonly(seal_dest, (json.dumps(seal_doc, indent=2, sort_keys=True) + "\n").encode("utf-8"), mode=0o444)
         return {"ok": True, "seal_path": str(seal_dest), "session_receipt_path": str(sess_dest), "round": round_num, "verdict": seal_doc["pre_code_verdict"]}
