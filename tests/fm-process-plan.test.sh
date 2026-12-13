@@ -115,6 +115,33 @@ test_one_refusal_names_every_gap() {
   pass "one refusal names every process gap and every limit gap, and fixing them starts the reviewer"
 }
 
+test_bad_id_and_endless_success_path_are_refused_by_the_command() {
+  pp_home review
+  pp_old_plan > "$W/old.json"
+  python3 "$PLAN_CHECK" example | "$JQ_BIN" -s '.[0] + (.[1] | {process, limits})' "$W/old.json" - > "$W/plan.json"
+  # One step has no usable ID, and another step has a gap of its own.
+  "$JQ_BIN" '.process[0].id = 7 | del(.process[0].observed) | del(.process[1].fails[0].remedy) | .process[1].fails += ["junk"]' "$W/plan.json" > "$W/bad-id.json"
+  pp_gate "$W/bad-id.json" --round 1
+  [ "$RC" -ne 0 ] && [ "$STARTS" -eq 0 ] || fail "a step with no usable ID must start no reviewer: $OUT"
+  assert_contains "$OUT" "process step 1: it must be an object with an id" "the refusal must place the step"
+  assert_contains "$OUT" "process step 1: run it on a throwaway copy" "the step with no ID must still be checked"
+  assert_contains "$OUT" "S2 failure 1: remedy is missing" "a bad ID must not hide another step's gap"
+  assert_contains "$OUT" "S2 failure 3: it must be an object" "a bad failure must not hide the others"
+  assert_not_contains "$OUT" "'S1' is not a step" "a step must not be blamed for naming the one with no ID"
+  # A loop that repeats only while everything works has no failure to stop it.
+  "$JQ_BIN" '.process[0].next = ["S1", "S2"]' "$W/plan.json" > "$W/self.json"
+  "$JQ_BIN" '.process[1].next = ["S3", "E1"] | .process += [.process[0] + {id: "S3", next: "S2"}]' "$W/plan.json" > "$W/pair.json"
+  for loop in self pair; do
+    pp_gate "$W/$loop.json" --round 1
+    [ "$RC" -ne 0 ] && [ "$STARTS" -eq 0 ] || fail "an endless success path must start no reviewer ($loop): $OUT"
+    assert_contains "$OUT" "it leads back to itself even when every step works" "the refusal must name the loop ($loop)"
+  done
+  # The example's own retry names its end, so it passes.
+  pp_gate "$W/plan.json" --round 1
+  [ "$RC" -eq 0 ] && [ "$STARTS" -eq 1 ] || fail "a retry that names its end must pass: $OUT"
+  pass "a step with no usable ID hides no other gap, and a loop with no failure in it is refused"
+}
+
 test_unrehearsed_step_passes_once_it_is_run() {
   local did
   pp_home rehearse
@@ -283,6 +310,12 @@ refused("a repeated ID", lambda p: p["process"].append(dict(step(p, "E1"))), "E1
 refused("no end", lambda p: p.update(process=[s for s in p["process"] if "end" not in s]), "no step is an end")
 refused("a step nothing leads to", lambda p: p["process"].append({"id": "E3", "end": "never reached"}), "E3", "nothing leads here")
 
+# Where a step has no usable ID, a link that may mean that step is not called unknown: by next, goes_to or if_repeats.
+for sid, at, link in (("S2", 2, "S1: next"), ("S1", 1, "S2 failure 1: goes_to"), ("E2", 4, "S2 failure 1: if_repeats")):
+    code, said = run(lambda p: step(p, sid).update(id=None))
+    assert code == 1 and f"process step {at}: it must be an object with an id" in said, f"{sid} without an ID: {said}"
+    assert link not in said and "is not a step" not in said, f"{sid} without an ID: a link to it is blamed: {said}"
+
 # S2 and S3 hand the work to each other and never finish.
 def endless(p):
     step(p, "S2")["next"] = "S3"
@@ -334,6 +367,116 @@ for label, edit in (("a missing next", lambda p: step(p, "S1").pop("next")), ("a
     assert "nothing leads here" not in said and "no path from here" not in said, f"{label}: blames a step the broken link hides: {said}"
 ' || fail "a process rule does not hold"
   pass "each process rule refuses the plan that breaks it and names the step"
+}
+
+# One gap must never hide another. Every pair of single mistakes is tried together, and each must be
+# reported, or the refusal must say that a step's path is still unchecked.
+test_no_gap_hides_another() {
+  pp_cases '
+def second(p):  # an extra new step, so two mistakes can sit in different places
+    step(p, "S2")["next"] = "S3"
+    p["process"].insert(2, {"id": "S3", "does": "the write is logged", "run": "log.py", "new": True, "next": "E1",
+        "fails": [dict(when="the log is full", remedy="rotate it", goes_to="S3", if_repeats="E2", case="R1")]})
+    p["limits"].append({**copy.deepcopy(p["limits"][0]), "name": "LOG_TIMEOUT"})
+passes("the larger plan", second)
+own, path = [], []  # own: judged on its own. path: needs every link, so a broken link may defer it.
+for sid in ("S2", "S3"):
+    for key in ("does", "run", "next", "fails"):
+        own.append((f"{sid} {key}", lambda p, sid=sid, key=key: step(p, sid).pop(key), f"{sid}: {key} is "))
+    for key in ("when", "remedy", "goes_to", "case"):
+        own.append((f"{sid} failure {key}", lambda p, sid=sid, key=key: step(p, sid)["fails"][0].pop(key), f"{sid} failure 1: {key} is missing"))
+    own.append((f"{sid} bad failure", lambda p, sid=sid: step(p, sid)["fails"].append(7), f"{sid} failure {dict(S2=3, S3=2)[sid]}: it must be an object"))
+    own.append((f"{sid} bad case", lambda p, sid=sid: step(p, sid)["fails"][0].update(case="R9"), f"{sid} failure 1: case"))
+    path.append((f"{sid} no end named", lambda p, sid=sid: step(p, sid)["fails"][0].update(if_repeats=None), f"{sid} failure 1: the remedy leads back"))
+own.append(("S1 observed", lambda p: step(p, "S1").pop("observed"), "S1: run it on a throwaway copy"))
+own.append(("S1 ID", lambda p: step(p, "S1").update(id=7), "process step 1: it must be an object with an id"))
+own.append(("not a step", lambda p: p["process"].append("junk"), ": it must be an object with an id"))
+path.append(("unreached", lambda p: p["process"].append({"id": "E3", "end": "never"}), "E3: nothing leads here"))
+path.append(("self loop", lambda p: step(p, "S3").update(next=["S3", "E1"]), "S3: it leads back to itself"))
+for n, name in enumerate(("GUARD_TIMEOUT", "LOG_TIMEOUT")):
+    for key in ("value", "unit", "runaway"):
+        own.append((f"{name} {key}", lambda p, n=n, key=key: p["limits"][n].pop(key), f"limit {name}: {key} is missing"))
+    for key, says in (("evidence", f"limit {name}: evidence is missing"), ("measured", f"limit {name}=15 s: it has no measurement")):
+        own.append((f"{name} {key}", lambda p, n=n, key=key: p["limits"][n].pop(key), says))
+own.append(("not a limit", lambda p: p["limits"].append(7), "limit 3: must be an object"))
+tried = 0
+every = own + path
+SAME_FIELD = [{"S2 failure case", "S2 bad case"}, {"S3 failure case", "S3 bad case"}, {"S3 next", "self loop"}]  # the later edit undoes the earlier
+for i, (one, edit_one, says_one) in enumerate(every):
+    refused(one, lambda p: (second(p), edit_one(p)) and None, says_one)
+    for other, edit_other, says_other in every[i + 1:]:
+        if {one, other} in SAME_FIELD:
+            continue
+        def both(p):
+            second(p)
+            edit_one(p)
+            try:
+                edit_other(p)
+            except (KeyError, StopIteration, AttributeError, IndexError):
+                raise LookupError
+        try:
+            code, said = run(both)
+        except LookupError:
+            continue  # the first mistake removed the place the second one needs
+        assert code == 1, f"{one} + {other}: {said}"
+        said += said.replace("process step 1:", "S1:")  # with no ID, S1 goes by its position
+        for name, says in ((one, says_one), (other, says_other)):
+            deferred = any(name == p[0] for p in path) and "to have every step\x27s path checked too" in said
+            replaced = name.startswith(("GUARD", "LOG")) and "to have where the number came from checked too" in said
+            assert says in said or deferred or replaced, f"{one} + {other}: {name} is hidden: {said}"
+        tried += 1
+assert tried > 600, tried  # not vacuous: 686 pairs when written
+' || fail "one gap hides another"
+  pass "no mistake hides another: every pair is reported together, or the refusal says what is still unchecked"
+}
+
+# The loop and reach rules against a separately written judge, on thousands of random process maps.
+test_random_maps_agree_with_an_independent_judge() {
+  pp_cases '
+import graphlib, random
+def judge(p):  # peel off steps that lead nowhere new: what is left over is a loop
+    steps, ends = {s["id"]: s for s in p["process"] if "end" not in s}, {s["id"] for s in p["process"] if "end" in s}
+    works = {i: [s["next"]] if isinstance(s["next"], str) else s["next"] for i, s in steps.items()}
+    unbounded = {i: set(works[i]) | {f["goes_to"] for f in s["fails"] if "if_repeats" not in f} for i, s in steps.items()}
+    try:
+        list(graphlib.TopologicalSorter(unbounded).static_order())
+    except graphlib.CycleError:
+        return False
+    finishes = set(ends)
+    while True:
+        more = {i for i in steps if set(works[i]) & finishes} - finishes
+        if not more:
+            break
+        finishes |= more
+    reached, last = {p["process"][0]["id"]}, None
+    while reached != last:
+        last = set(reached)
+        for i in last & set(steps):
+            reached |= set(works[i]) | {f[k] for f in steps[i]["fails"] for k in ("goes_to", "if_repeats") if k in f}
+    return finishes >= set(steps) and reached == set(steps) | ends
+rng, seen = random.Random(20261213), {True: 0, False: 0}
+for number in range(6000):
+    names = [f"S{n}" for n in range(1, rng.randint(1, 4) + 1)]
+    ends = ["E1", "E2"][:rng.randint(1, 2)]
+    process = []
+    for at, name in enumerate(names):
+        ahead = names[at + 1:] + ends
+        anywhere = names + ends
+        pick = lambda: rng.choice(ahead if rng.random() < 0.8 else anywhere)
+        fails = []
+        for _ in range(rng.randint(1, 2)):
+            fails.append(dict(when="w", remedy="r", goes_to=rng.choice(anywhere), case="R1"))
+            if rng.random() < 0.6:
+                fails[-1]["if_repeats"] = rng.choice(ends)
+        process.append(dict(id=name, does="d", run="r", new=True, next=pick() if rng.random() < 0.6 else sorted({pick(), pick()}), fails=fails))
+    process += [{"id": e, "end": "seen"} for e in ends]
+    map_ = {"required_cases": [{"id": "R1"}], "process": process, "limits": []}
+    want, gaps = judge(map_), check.plan_gaps(map_, "2026-12-13")
+    assert want == (not gaps), f"map {number}: the judge says {want}, the checker says {gaps}: {json.dumps(process)}"
+    seen[want] += 1
+assert min(seen.values()) > 300, seen
+' || fail "the checker and an independent judge disagree"
+  pass "6000 random process maps get the same answer from the checker and an independent judge"
 }
 
 test_limit_rules() {
@@ -436,12 +579,15 @@ with contextlib.redirect_stderr(io.StringIO()):
 fm_test_run_cases \
   test_undesigned_plan_starts_no_reviewer \
   test_one_refusal_names_every_gap \
+  test_bad_id_and_endless_success_path_are_refused_by_the_command \
   test_unrehearsed_step_passes_once_it_is_run \
   test_finding_is_answered_in_round_2_or_stops_the_work \
   test_reviewer_is_asked_what_a_script_cannot_know \
   test_fault_in_the_check_is_not_blamed_on_the_plan \
   test_reviewer_without_a_record_seals_nothing \
   test_process_rules \
+  test_no_gap_hides_another \
+  test_random_maps_agree_with_an_independent_judge \
   test_limit_rules \
   test_malformed_plans_are_refused_without_a_traceback \
   -- "$@"

@@ -600,7 +600,7 @@ portable-family-parallel	tests/fm-pr-state.test.sh	2111
 portable-family-parallel	tests/fm-premise-redesign.test.sh	3110
 portable-family-parallel	tests/fm-prepush-hook.test.sh	2472
 portable-family-parallel	tests/fm-primary-hook-scope.test.sh	2189
-portable-family-parallel	tests/fm-process-plan.test.sh	33559
+portable-family-parallel	tests/fm-process-plan.test.sh	126723
 portable-family-parallel	tests/fm-procevent-quota.test.sh	30735
 portable-family-parallel	tests/fm-procevent-when.test.sh	53240
 portable-family-parallel	tests/fm-procevent.test.sh	1041659

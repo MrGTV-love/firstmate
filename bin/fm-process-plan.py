@@ -101,10 +101,12 @@ def process_gaps(plan):
     steps = plan.get("process")
     if not isinstance(steps, list) or not steps:
         return ["process is missing: list every step from the first action to the observable result, with how each one fails"]
-    if not all(isinstance(s, dict) and text(s.get("id")) for s in steps):
-        return ["process: every step must be an object with an id (fix this to have the steps checked too)"]
-    ids = [s["id"] for s in steps]
     gaps, unlinked = [], []  # unlinked: gaps that hide which steps lead where
+    unnamed = [n for n, s in enumerate(steps, 1) if not (isinstance(s, dict) and text(s.get("id")))]
+    unlinked += [f"process step {n}: it must be an object with an id" for n in unnamed]
+    # A step with no usable ID is still checked, under its position in the list.
+    steps = [s if n not in unnamed else {**s, "id": f"process step {n}"} for n, s in enumerate(steps, 1) if isinstance(s, dict)]
+    ids = [s["id"] for s in steps]
     unlinked += [f"process: step ID {i} is used more than once" for i in sorted(set(ids)) if ids.count(i) > 1]
     ends = {s["id"] for s in steps if text(s.get("end"))}
     if not ends:
@@ -125,26 +127,30 @@ def process_gaps(plan):
         if not following or not all(text(n) for n in following):
             unlinked.append(f"{sid}: next is missing")
         forward[sid] = {n for n in following if text(n)}
-        unlinked += [f"{sid}: next {n!r} is not a step in the process" for n in sorted(forward[sid] - set(ids))]
+        if not unnamed:  # otherwise the step it names may be the one with no ID
+            unlinked += [f"{sid}: next {n!r} is not a step in the process" for n in sorted(forward[sid] - set(ids))]
         fails = step.get("fails")
         if step.get("new") is not True and fails in (None, []):
             continue  # the rehearsal in observed stands for an existing step
-        if not isinstance(fails, list) or not fails or not all(isinstance(f, dict) for f in fails):
+        if not isinstance(fails, list) or not fails:
             unlinked.append(f"{sid}: fails is empty: say how it can refuse, hang, run twice, stop half way or be wrong")
             continue
         for number, fail in enumerate(fails, 1):
             at = f"{sid} failure {number}"
+            if not isinstance(fail, dict):
+                unlinked.append(f"{at}: it must be an object")
+                continue
             for field in ("when", "remedy", "goes_to", "case"):
                 if not text(fail.get(field)):
                     (unlinked if field == "goes_to" else gaps).append(f"{at}: {field} is missing")
             if text(fail.get("case")) and fail["case"] not in cases:
                 gaps.append(f"{at}: case {fail['case']!r} is not in required_cases")
-            if text(fail.get("goes_to")) and fail["goes_to"] not in ids:
+            if text(fail.get("goes_to")) and fail["goes_to"] not in ids and not unnamed:
                 unlinked.append(f"{at}: goes_to {fail['goes_to']!r} is not a step in the process")
             repeats = fail.get("if_repeats")
             if repeats is not None and not (text(repeats) and repeats in ends):
-                unlinked.append(f"{at}: if_repeats must name an end")
-                repeats = None
+                if not (unnamed and text(repeats) and repeats not in ids):
+                    unlinked.append(f"{at}: if_repeats must name an end")
             if text(fail.get("goes_to")):
                 repairs.append((sid, at, fail["goes_to"], repeats))
     # A remedy may lead back to the step it repairs. That loop has no way out unless this
@@ -155,6 +161,8 @@ def process_gaps(plan):
             endless[sid].add(goes_to)
     gaps += [f"{at}: the remedy leads back to {sid}, so name the end reached when it does not work in if_repeats"
              for sid, at, goes_to, repeats in repairs if repeats is None and sid in reach(endless, goes_to)]
+    gaps += [f"{sid}: it leads back to itself even when every step works, so it can repeat for ever; make the repeated work one step whose failures say where it stops"
+             for sid in forward if any(sid in reach(forward, n) for n in forward[sid])]
     if unlinked:
         return gaps + [f"{gap} (fix this to have every step's path checked too)" for gap in unlinked]
     onward = {sid: set(following) for sid, following in forward.items()}
