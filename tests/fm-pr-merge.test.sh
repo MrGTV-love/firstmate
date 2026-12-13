@@ -3182,10 +3182,10 @@ test_auto_review_runs_stage2_in_parallel_with_pending_ci_and_merges_only_when_gr
   # If a transient pack error interrupts the first green-CI retry, waiting-ci stays durable and the next pass still uses -ci-green.
   auto_mode "$case_dir" "$AUTO_SONNET" pass
   write_github_rollup_json "$case_dir" "$head" "$(check_run 'PR Gate' COMPLETED SUCCESS)"
-  mv "$case_dir/data/task-x1/brief.md" "$case_dir/data/task-x1/brief.md.bak"
+  mv "$case_dir/home/data/task-x1/brief.md" "$case_dir/home/data/task-x1/brief.md.bak"
   auto_step "$case_dir"
   expect_code 1 "$(auto_calls "$case_dir")" "parallel-incomplete-pending-ci: transient pack error must not launch or lose waiting-ci"
-  mv "$case_dir/data/task-x1/brief.md.bak" "$case_dir/data/task-x1/brief.md"
+  mv "$case_dir/home/data/task-x1/brief.md.bak" "$case_dir/home/data/task-x1/brief.md"
   auto_step "$case_dir"
   # Polling immediately while the retry is in flight must not read the stale first INCOMPLETE result.json.
   auto_step "$case_dir"
