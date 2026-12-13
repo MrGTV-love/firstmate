@@ -412,6 +412,29 @@ test_inventory_edge_boundaries_and_degraded_scans() {
   git -C "$repo" rm -q bin/fm-bad-unreadable.sh
   git -C "$repo" commit -q -m remove-unreadable-source
 
+  if [ "$(id -u)" -ne 0 ]; then
+    mkdir -p "$repo/bin/fm_hidden_dir"
+    printf '#!/usr/bin/env bash\nsource bin/degraded-b0.sh\nexit 0\n' >"$repo/bin/fm_hidden_dir/nested-consumer.sh"
+    printf '#!/usr/bin/env bash\necho bin/fm_hidden_dir/nested-consumer.sh\nexit 0\n' >"$repo/tests/fm-hidden-dir.test.sh"
+    chmod +x "$repo/bin/fm_hidden_dir/nested-consumer.sh" "$repo/tests/fm-hidden-dir.test.sh"
+    git -C "$repo" add bin/fm_hidden_dir/nested-consumer.sh tests/fm-hidden-dir.test.sh
+    git -C "$repo" commit -q -m nested-dir-consumer
+    printf '\nexit 0\n' >>"$repo/bin/degraded-b0.sh"
+    out=$(select_changed) || fail "healthy nested bin/ directory control must select cleanly"
+    assert_contains "$out" "tests/fm-degraded.test.sh" "healthy control must keep direct consumer"
+    assert_contains "$out" "tests/fm-hidden-dir.test.sh" "healthy control must discover nested directory consumer"
+    assert_not_contains "$out" "tests/fm-unrelated.test.sh" "healthy control must not fall back to the full suite"
+    out=$(select_changed_mapped) || fail "healthy nested bin/ directory control must succeed in mapped-only"
+    assert_contains "$out" "tests/fm-hidden-dir.test.sh" "mapped-only healthy control must discover nested directory consumer"
+    chmod 000 "$repo/bin/fm_hidden_dir"
+    expect_full_suite_fallback "an unreadable bin/ subdirectory" "tests/fm-degraded.test.sh"
+    chmod 755 "$repo/bin/fm_hidden_dir"
+    git -C "$repo" checkout -q -- bin/degraded-b0.sh
+    git -C "$repo" rm -rf -q bin/fm_hidden_dir tests/fm-hidden-dir.test.sh
+    git -C "$repo" commit -q -m remove-nested-dir-consumer
+    printf '\nexit 0\n' >>"$repo/bin/degraded-b0.sh"
+  fi
+
   # A PATH without python3 must degrade the scan exactly like a scanner error.
   local nopy="$tmp/no-python3" tool tool_path
   mkdir -p "$nopy"

@@ -102,12 +102,18 @@ def _strip_comments(text: str, ext: str) -> str:
     return "\n".join(out)
 
 
-def _iter_bin_files(root: Path) -> list[str]:
+def _iter_bin_files(root: Path) -> tuple[list[str], bool]:
     bin_dir = root / "bin"
     if not bin_dir.is_dir():
-        return []
+        return [], True
     found: list[str] = []
-    for dirpath, dirnames, filenames in os.walk(bin_dir, followlinks=False):
+    walk_ok = True
+
+    def _on_err(_exc: OSError) -> None:
+        nonlocal walk_ok
+        walk_ok = False
+
+    for dirpath, dirnames, filenames in os.walk(bin_dir, followlinks=False, onerror=_on_err):
         dirnames[:] = [d for d in dirnames if d != "__pycache__" and not d.startswith(".")]
         for fn in filenames:
             if fn.endswith((".sh", ".py", ".mjs", ".pl", ".ts", ".js")):
@@ -117,15 +123,15 @@ def _iter_bin_files(root: Path) -> list[str]:
                     if rel != "bin/fm-test-run.sh":
                         found.append(rel)
     found.sort()
-    return found
+    return found, walk_ok
 
 
 def find_consumers(root: Path, target_rel: str) -> tuple[list[str], list[str], bool]:
     """Return (direct_test_basenames, transitive_bin_relpaths, complete) for target_rel."""
-    bin_files = _iter_bin_files(root)
+    bin_files, walk_ok = _iter_bin_files(root)
     bin_texts: dict[str, str] = {}
     py_imports: dict[str, set[str]] = {}
-    complete = True
+    complete = walk_ok
     for rel in bin_files:
         fp = root / rel
         ext = fp.suffix
@@ -268,8 +274,8 @@ def scan_health(root: Path) -> bool:
     an exact blast radius, so a >4-edge frontier is irrelevant to it, but a
     scanner or parse fault would make any inventory-based safety net unusable.
     """
-    ok = True
-    for rel in _iter_bin_files(root):
+    bin_files, ok = _iter_bin_files(root)
+    for rel in bin_files:
         fp = root / rel
         try:
             raw = fp.read_text(encoding="utf-8")

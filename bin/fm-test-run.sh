@@ -2549,8 +2549,14 @@ families_for_changed_path() {
         families_for_unmapped_bin "$path" \
           || printf '%s\n' "__unmapped__:$path"
       else
-        retirement_tests_for_reference "$path" || true
-        families_for_unmapped_bin "$path" || true
+        matched_del=0
+        if retirement_tests_for_reference "$path"; then
+          matched_del=1
+        fi
+        if families_for_unmapped_bin "$path"; then
+          matched_del=1
+        fi
+        [ "$matched_del" -eq 1 ] || printf '%s\n' "__unmapped__:$path"
       fi
       ;;
     README.md|VISION.md|LICENSE|assets/*|docs/*|.gitignore)
