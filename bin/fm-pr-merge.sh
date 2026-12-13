@@ -2098,8 +2098,9 @@ github_verify_mergeable() {
   FM_PR_GUARD_BASE=
   FM_PR_CHECKS_BLOCKED=false
   FM_PR_REQUIRED_BLOCKED=false
+  FM_PR_GITHUB_HEAD_REF=
 
-  if ! json=$(gh pr view "$URL" --json state,isDraft,reviewDecision,mergeable,mergeStateStatus,headRefOid,baseRefName,baseRefOid 2>/dev/null) \
+  if ! json=$(gh pr view "$URL" --json state,isDraft,reviewDecision,mergeable,mergeStateStatus,headRefOid,headRefName,baseRefName,baseRefOid 2>/dev/null) \
     || [ -z "$json" ]; then
     echo "error: could not read the GitHub pull request state before merging" >&2
     return 4
@@ -2111,6 +2112,7 @@ github_verify_mergeable() {
         "mergeable=" + ((.mergeable // "") | tostring),
         "merge_state=" + ((.mergeStateStatus // "") | tostring),
         "head=" + ((.headRefOid // "") | tostring),
+        "head_ref=" + ((.headRefName // "") | tostring),
         "base=" + ((.baseRefName // "") | tostring)
       else
         error("pull request payload is not an object")
@@ -2126,6 +2128,7 @@ github_verify_mergeable() {
       mergeable=*) mergeable=${line#mergeable=} ;;
       merge_state=*) merge_state=${line#merge_state=} ;;
       head=*) live_head=${line#head=} ;;
+      head_ref=*) FM_PR_GITHUB_HEAD_REF=${line#head_ref=} ;;
       base=*) base=${line#base=} ;;
       *) continue ;;
     esac
@@ -2133,7 +2136,7 @@ github_verify_mergeable() {
   done <<FIELDS
 $fields
 FIELDS
-  if [ "$named" -ne 6 ] || [ "$total" -ne 6 ] || [ -z "$base" ]; then
+  if [ "$named" -ne 7 ] || [ "$total" -ne 7 ] || [ -z "$base" ]; then
     echo "error: could not read the GitHub pull request state before merging" >&2
     return 4
   fi
@@ -2330,6 +2333,7 @@ EOF
   FM_PR_MERGE_BASE=$(printf '%s' "$json" | jq -er '.baseRefOid') || FM_PR_MERGE_BASE=
   fm_pr_head_valid "$FM_PR_MERGE_BASE" || { echo 'error: could not read the GitHub PR base commit for author evidence' >&2; return 4; }
   FM_PR_GITHUB_BASE=$base
+  FM_PR_GITHUB_VERIFIED_BASE=$base
 }
 
 # Read one live GitHub pull request view after gh returns. The selected
@@ -2341,6 +2345,7 @@ FM_PR_GITHUB_STATE=
 FM_PR_GITHUB_MERGED=
 FM_PR_GITHUB_QUEUED=
 FM_PR_GITHUB_BASE=
+FM_PR_GITHUB_VERIFIED_BASE=
 FM_PR_GITHUB_QUEUE_OBSERVED=false
 github_read_outcome_with_gh() {
   local fields line
@@ -2381,6 +2386,11 @@ FIELDS
   FM_PR_GITHUB_BASE=$base
   FM_PR_GITHUB_QUEUE_OBSERVED=true
 }
+
+# shellcheck source=bin/fm-pr-merge-stacked-lib.sh
+. "$SCRIPT_DIR/fm-pr-merge-stacked-lib.sh"
+github_snapshot_stacked_children() { fm_pr_github_snapshot_stacked_children; }
+github_notify_stacked_children() { fm_pr_github_notify_stacked_children; }
 
 github_read_outcome_with_gh_axi() {
   local output state
@@ -3038,6 +3048,7 @@ case "$PROVIDER" in
     fi
     record_attended_override "$@"
     [ "$TASKLESS" = false ] || refuse_taskless_bound_pr
+    github_snapshot_stacked_children
     merge_output=$(gh pr merge "$PR_NUMBER" --repo "$PR_OWNER/$PR_REPO" \
       --match-head-commit "$FM_PR_MERGE_HEAD" \
       "${merge_args[@]+"${merge_args[@]}"}" "$@" 2>&1) || merge_status=$?
@@ -3060,6 +3071,9 @@ case "$PROVIDER" in
           outcome_landed=true
           printf 'actionable: the merge command for %s failed, but the pull request reads back as state=%s, merged=%s, isInMergeQueue=%s\n' \
             "$URL" "$FM_PR_GITHUB_STATE" "$FM_PR_GITHUB_MERGED" "$FM_PR_GITHUB_QUEUED" >&2
+          if [ "$FM_PR_GITHUB_MERGED" = true ]; then
+            github_notify_stacked_children
+          fi
           if [ "$TASKLESS" = true ] && [ "$FM_PR_GITHUB_MERGED" = true ]; then
             FM_PR_MERGE_AUTHORITY=external
             report_merge_outcome
@@ -3087,6 +3101,7 @@ case "$PROVIDER" in
     if [ "$FM_PR_GITHUB_MERGED" = true ]; then
       printf 'verified: %s is merged (state=%s, merged=%s, isInMergeQueue=%s)\n' \
         "$URL" "$FM_PR_GITHUB_STATE" "$FM_PR_GITHUB_MERGED" "$FM_PR_GITHUB_QUEUED"
+      github_notify_stacked_children
     elif [ "$FM_PR_GITHUB_QUEUED" = true ]; then
       printf 'verified: %s is queued (state=%s, merged=%s, isInMergeQueue=%s)\n' \
         "$URL" "$FM_PR_GITHUB_STATE" "$FM_PR_GITHUB_MERGED" "$FM_PR_GITHUB_QUEUED"

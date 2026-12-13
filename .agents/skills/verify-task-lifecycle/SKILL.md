@@ -155,6 +155,7 @@ Each variant sets `Variant` to one mistake, and `check.sh --all` confirms that e
 | `variants/away-toctou.cfg` | The gate reads merge authority without the lock hold records wait on, as before `76d44055d`. | `MergeSafe` |
 | `variants/unproved-outcome.cfg` | Firstmate records the merge when the forge call returns success, as before `7ee0c192e` read back the real outcome. | `ReportedImpliesMerged` |
 | `variants/timer-retry.cfg` | The caller asks the gate again whether or not anything changed, so past tasks were refused for the same head, base tip and rule repeatedly, on a timer. | `NoRepeatDeny` |
+| `variants/out-of-band-merge.cfg` | A caller merges out of band via raw `gh pr merge` and an admin ruleset bypass (as on #730), bypassing `MergeGate` and landing an unreviewed or unchecked head. | `MergeSafe` |
 
 The `dead-endpoint.cfg` path for `EveryOverdueIsPinged` ends in its mistake: the worker pauses, its endpoint dies, and time passes with no ping.
 A variant that strands a task in a phase also breaks `ReviewConverges` when that phase is `grading`, because a stalled grader's phase ends only through the clock; that is why every variant that stops the clock lists it.

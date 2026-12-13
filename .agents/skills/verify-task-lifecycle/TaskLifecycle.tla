@@ -1042,6 +1042,16 @@ ForgeApply(t) ==
                     /\ UNCHANGED <<task, supervisor, cvars>>
           ELSE SetPR(t, [r EXCEPT !.call = NoCall])
 
+\* out-of-band-merge: a caller bypasses MergeGate via an admin ruleset bypass
+\* or raw `gh pr merge` (as on #730 before ruleset bypass_actors was emptied).
+ForgeBypass(t) ==
+    /\ Variant = "out-of-band-merge"
+    /\ ~pr[t].merged
+    /\ \E s \in SUBSET Tasks :
+        /\ pr' = [u \in Tasks |->
+                     IF u = t THEN Merged ELSE Moved(pr[u], u \in s)]
+        /\ UNCHANGED <<task, supervisor, cvars>>
+
 GateNext ==
     \/ BaseAdvance
     \/ \E t \in Tasks :
@@ -1050,7 +1060,7 @@ GateNext ==
         \/ \E v \in {"accept", "unpinned", "same-family"} : GradeHead(t, v)
         \/ \E h \in BOOLEAN : GateHold(t, h)
         \/ Amend(t)
-        \/ MergeGate(t) \/ ForgeApply(t)
+        \/ MergeGate(t) \/ ForgeApply(t) \/ ForgeBypass(t)
 
 \* The two tasks are interchangeable, so TLC checks one of each mirror pair.
 TaskSymmetry == Permutations(Tasks)
