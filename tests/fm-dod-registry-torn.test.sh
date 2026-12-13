@@ -785,14 +785,20 @@ test_registry_ending_in_a_complete_line_is_only_appended_to() {
 }
 
 # The output names the registry path, so both versions are read at the same path and diffed whole.
+# read_everything [<copy>]: with a copy, the registry is compared with it after every single read,
+# so one read that changes the file cannot hide behind a later one that changes it back.
 read_everything() {
-  local rc id
+  local rc id ref=${1:-}
   for id in DOD-A DOD-B DOD-LATE; do
-    rc=0; reg resolve "$id" --json 2>&1 || rc=$?; printf 'exit %s\n' "$rc"
-    rc=0; reg resolve "$id" 2>&1 || rc=$?; printf 'exit %s\n' "$rc"
+    rc=0; reg resolve "$id" --json 2>&1 || rc=$?; printf 'exit %s\n' "$rc"; unchanged_since "$ref" "resolve $id --json"
+    rc=0; reg resolve "$id" 2>&1 || rc=$?; printf 'exit %s\n' "$rc"; unchanged_since "$ref" "resolve $id"
   done
-  rc=0; reg render --json 2>&1 || rc=$?; printf 'exit %s\n' "$rc"
-  rc=0; reg render 2>&1 || rc=$?; printf 'exit %s\n' "$rc"
+  rc=0; reg render --json 2>&1 || rc=$?; printf 'exit %s\n' "$rc"; unchanged_since "$ref" "render --json"
+  rc=0; reg render 2>&1 || rc=$?; printf 'exit %s\n' "$rc"; unchanged_since "$ref" "render"
+}
+
+unchanged_since() {  # <copy or empty> <read>: the registry still holds the copy's exact bytes
+  [ -z "$1" ] || cmp -s "$1" "$LEDGER" || fail "$2 changed the registry" >&2
 }
 
 test_reads_skip_a_torn_last_line_and_change_nothing() {
@@ -805,7 +811,7 @@ test_reads_skip_a_torn_last_line_and_change_nothing() {
     assert_contains "$(cat "$HOME_DIR/clean.out")" '"assessment_count":1' "$name: the clean read is not a real read"
     cat "$CLEAN" "$fragment" > "$LEDGER"
     cp "$LEDGER" "$HOME_DIR/torn"
-    read_everything > "$HOME_DIR/torn.out"
+    read_everything "$HOME_DIR/torn" > "$HOME_DIR/torn.out"
     diff "$HOME_DIR/clean.out" "$HOME_DIR/torn.out" || fail "$name: resolve or render differs on the torn registry"
     cmp "$HOME_DIR/torn" "$LEDGER" || fail "$name: a read changed the registry"
     assert_equals "" "$(torn_files)" "$name: a read set something aside"
