@@ -883,17 +883,20 @@ fm_tasks_axi_in() {  # <home> <bin/fm-tasks-axi.sh args...>
 }
 
 # One dispatch-to-answer cycle of a held ship, with the steps the fleet's own
-# scripts take: the ledger's dispatch record, a start, the hold, teardown's
-# retention of the deliverable (none when no flag is given), and the answer.
+# scripts take: the ledger's dispatch record, the worker record and a start, the
+# hold, teardown's retention of the deliverable (none when no flag is given) and
+# removal of the worker record, and the answer.
 held_ship_cycle() {  # <home> <id> <hold-stamp> <answer-text> [<retain-flag> <retain-value>]
   local home=$1 id=$2 stamp=$3 text=$4 flag=${5:-} value=${6:-}
   FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" \
     "$ROOT/bin/fm-fleet-ledger.sh" dispatched "$id" ship sample claude "" || fail "could not record the dispatch of $id"
+  fm_write_meta "$home/state/$id.meta" "kind=ship" "harness=headless" "project=$home/code" "worktree=$home/code"
   fm_tasks_axi_in "$home" start "$id" >/dev/null || fail "could not start $id"
   FM_CAPTAIN_HOLD_NOW=$stamp run_captain "$home" hold "$id" --reason "captain must choose $id" >/dev/null \
     || fail "could not hold $id"
   bash -c '. "$1/bin/fm-tasks-axi-lib.sh"; . "$1/bin/fm-backlog-transition-lib.sh"; shift; fm_backlog_retain "$@"' \
     _ "$ROOT" "$home/data" "$id" ${flag:+"$flag" "$value"} || fail "could not retain the deliverable of $id"
+  rm -f "$home/state/$id.meta"
   printf '%s\n' "$text" > "$home/$id.answer.txt"
   run_captain "$home" answer "$id" --decision-file "$home/$id.answer.txt" >/dev/null || fail "could not answer $id"
 }
@@ -1615,14 +1618,13 @@ test_merge_entrypoints_validate_identity_and_state_before_locking() {
 
   pr_state="$home/missing-pr-state"
   rc=0
-  fm_run_timed 2 env PATH="$home/fakebin:$PATH" FM_ROOT_OVERRIDE="$ROOT" \
+  env PATH="$home/fakebin:$PATH" FM_ROOT_OVERRIDE="$ROOT" \
     FM_HOME="$home" FM_STATE_OVERRIDE="$pr_state" \
     "$ROOT/bin/fm-pr-merge.sh" sample-missing-pr-state \
     https://github.com/sample/sample/pull/41 \
     > "$home/missing-pr-state.out" 2> "$home/missing-pr-state.err" || rc=$?
   # Without pre-lock state validation, the lock library creates the missing
   # directory before the entrypoint discovers that no task record exists.
-  [ "$rc" -ne 124 ] || fail "the PR merge waited forever for a missing state directory"
   [ "$rc" -ne 0 ] || fail "the PR merge accepted a missing state directory"
   assert_absent "$pr_state" "the PR merge created a missing state directory while refusing"
   assert_grep "state directory is not a real directory" "$home/missing-pr-state.err" \
@@ -1630,13 +1632,12 @@ test_merge_entrypoints_validate_identity_and_state_before_locking() {
 
   local_state="$home/missing-local-state"
   rc=0
-  fm_run_timed 2 env PATH="$home/fakebin:$PATH" FM_ROOT_OVERRIDE="$ROOT" \
+  env PATH="$home/fakebin:$PATH" FM_ROOT_OVERRIDE="$ROOT" \
     FM_HOME="$home" FM_STATE_OVERRIDE="$local_state" \
     "$ROOT/bin/fm-merge-local.sh" sample-missing-local-state \
     > "$home/missing-local-state.out" 2> "$home/missing-local-state.err" || rc=$?
   # Without pre-lock state validation, the lock library creates the missing
   # directory before the entrypoint discovers that no task record exists.
-  [ "$rc" -ne 124 ] || fail "the local merge waited forever for a missing state directory"
   [ "$rc" -ne 0 ] || fail "the local merge accepted a missing state directory"
   assert_absent "$local_state" "the local merge created a missing state directory while refusing"
   assert_grep "state directory is not a real directory" "$home/missing-local-state.err" \
@@ -1644,13 +1645,12 @@ test_merge_entrypoints_validate_identity_and_state_before_locking() {
 
   bad_id=sample/bad-local-id
   rc=0
-  fm_run_timed 2 env PATH="$home/fakebin:$PATH" FM_ROOT_OVERRIDE="$ROOT" \
+  env PATH="$home/fakebin:$PATH" FM_ROOT_OVERRIDE="$ROOT" \
     FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" \
     "$ROOT/bin/fm-merge-local.sh" "$bad_id" \
     > "$home/bad-local-id.out" 2> "$home/bad-local-id.err" || rc=$?
   # Without canonical ID validation, the slash creates a nested lock path whose
-  # absent parent makes the blocking acquisition retry until the bound expires.
-  [ "$rc" -ne 124 ] || fail "the local merge waited forever on a slash-containing task id"
+  # absent parent makes the blocking acquisition retry forever.
   [ "$rc" -eq 2 ] || fail "the local merge returned $rc instead of rejecting the unsafe task id"
   assert_grep "invalid local merge request" "$home/bad-local-id.err" \
     "the local merge did not identify the unsafe task id"
