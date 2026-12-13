@@ -362,7 +362,8 @@ finish_kept() {  # <detail> <why>
 }
 
 backoff() {  # <detail>: a transient outcome, silent until the attempt limit
-  local delay=$BACKOFF_START i=1
+  local delay=$BACKOFF_START i=1 now
+  fm_epoch_seconds_to now
   R_ATTEMPTS=$((R_ATTEMPTS + 1))
   while [ "$i" -lt "$R_ATTEMPTS" ] && [ "$delay" -lt "$BACKOFF_CAP" ]; do
     delay=$((delay * 2))
@@ -371,7 +372,7 @@ backoff() {  # <detail>: a transient outcome, silent until the attempt limit
   [ "$delay" -le "$BACKOFF_CAP" ] || delay=$BACKOFF_CAP
   R_STATE=pending
   R_REASON=$1
-  R_NEXT=$((NOW + delay))
+  R_NEXT=$((now + delay))
   if [ "$R_ATTEMPTS" -ge "$WAKE_AFTER_ATTEMPTS" ]; then
     raise_wake "check: merge-prune $ID still not pruned after $R_ATTEMPTS attempts: $(clean_detail "$1")"
   fi
