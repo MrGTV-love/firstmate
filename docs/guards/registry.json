@@ -195,9 +195,7 @@
     "workspace-custody-mount-and-slot-guard",
     "merge-attended-override-context",
     "pr-gate-merge-group-cumulative-identity",
-    "git-worktree-shim",
-    "slot-lease-guard",
-    "spawn-non-nested-worktree"
+    "captain-ask-check"
   ],
   "guards": [
     {
@@ -6533,6 +6531,7 @@
       "test": "tests/fm-pr-merge-checks.test.sh",
       "tier": "C",
       "harm": "reversible",
+      "retirement_decision": "keep 2026-12-12: the 30-day override rate (7 overrides on 21 denies) is the attended --allow-red waiver of one named check, which AGENTS.md section 7 reserves for an explicit captain waiver, so it measures waivers rather than false blocks; median 1 attempt to clear, no recurrence, and harm stays reversible beside merge-required-reported",
       "remedy_verified": "fixture"
     },
     {
@@ -6693,7 +6692,8 @@
       "test": "tests/fm-pr-merge-checks.test.sh",
       "tier": "C",
       "harm": "reversible",
-      "remedy_verified": "fixture"
+      "remedy_verified": "fixture",
+      "retirement_decision": "keep 2026-12-12: zero fires in 254 opportunities reflects upstream captain-hold enforcement keeping held tasks off merge; the runtime block in fm-pr-merge.sh and fm-merge-local.sh remains mandatory to prevent landing while an open captain hold exists"
     },
     {
       "decision": "deny",
@@ -7338,7 +7338,8 @@
       "test": "tests/fm-disk-floor.test.sh",
       "tier": "B",
       "harm": "reversible",
-      "remedy_verified": "fixture"
+      "remedy_verified": "fixture",
+      "retirement_decision": "keep 2026-12-12: zero fires in 169 opportunities reflects healthy free disk above the 20 GiB floor on this host; the pre-spawn and stack-start check remains required to prevent out-of-disk corruption during parallel CoW workspace bursts"
     },
     {
       "id": "tier1-reap-active-records",
@@ -8533,15 +8534,15 @@
       "emitters": [
         "bin/fm-main-checkout-hook.sh"
       ],
-      "invariant": "Direct commits or merges never land in a repository's primary checkout, submodules, or unallowlisted nested linked worktrees when the managed hook is installed.",
+      "invariant": "Direct commits or merges never land in a repository's primary checkout when the managed hook is installed.",
       "layer": "runtime-block",
-      "source": "git rev-parse --path-format=absolute --git-dir, --git-common-dir and --show-toplevel physical path comparison, ancestor .git discovery, O_NOFOLLOW <git-common-dir>/repair-allowlist.txt and supervisor state/<id>.meta prior_worktree= reassociation records, plus hook marker inspection and git rev-parse --path-format=absolute --git-path hooks on install/remove/status",
-      "trigger": "git invokes the installed pre-commit or pre-merge-commit hook in the primary checkout without FM_ALLOW_MAIN_COMMIT=1, in a non-<common>/worktrees/<id> gitdir, or in a nested .git-ancestored worktree outside repair-allowlist.txt and supervisor reassociation metadata, or worktree identity cannot be resolved, or install/remove encounters an unmanaged or symlinked hook without --chain",
+      "source": "git rev-parse --path-format=absolute --git-dir and --git-common-dir physical path comparison, plus hook marker inspection and git rev-parse --path-format=absolute --git-path hooks on install/remove/status",
+      "trigger": "git invokes the installed pre-commit or pre-merge-commit hook in the primary checkout without FM_ALLOW_MAIN_COMMIT=1, or worktree identity cannot be resolved, or the hook's guard script is missing, or install/remove encounters an unmanaged or symlinked hook, a core.hooksPath that redirects hooks away from the common dir, or (install only) a linked-worktree copy with no executable primary-checkout copy",
       "decision": "deny",
       "fail_direction": "closed",
-      "remedy": "Commit from an external isolated worktree via bin/fm-spawn.sh, bin/fm-slot-lease.sh, or treehouse get --base main -b fm/<topic>, or pass FM_ALLOW_MAIN_COMMIT=1 for an emergency primary-checkout commit.",
+      "remedy": "Commit from an isolated worktree via bin/fm-spawn.sh or treehouse get --base main -b fm/<topic>, or pass FM_ALLOW_MAIN_COMMIT=1 for an emergency primary-checkout commit.",
       "budget": 1,
-      "budget_reason": "One refusal per attempted primary-checkout or nested-worktree commit or merge; clearing requires switching to an external linked worktree, registering a temporary drain allowlist entry, or setting FM_ALLOW_MAIN_COMMIT=1 on primary.",
+      "budget_reason": "One refusal per attempted primary-checkout commit or merge; clearing requires switching to a linked worktree or explicitly setting FM_ALLOW_MAIN_COMMIT=1.",
       "telemetry": "state/guard-events.jsonl; one main-checkout-commit event per check decision with guard, decision, source_ok, and override.",
       "test": "tests/fm-main-checkout-hook.test.sh",
       "tier": "C",
@@ -8556,7 +8557,7 @@
         {
           "file": "bin/fm-main-checkout-hook.sh",
           "match": "fm-main-checkout-hook: refused:",
-          "count": 25
+          "count": 15
         },
         {
           "file": "bin/fm-main-checkout-hook.sh",
@@ -8966,7 +8967,8 @@
           "file": "bin/fm-prepush-hook.sh",
           "match": "fm-guard-event.sh\" prepush-fast-ci-guards"
         }
-      ]
+      ],
+      "retirement_decision": "keep 2026-12-12: 23 local pre-push blocks across 413 pushes (override rate 0.043, median 1 attempt to clear) catch fast guard and lint defects before burning remote CI capacity; recurrences reflect iterative multi-push branch development rather than a false block"
     },
     {
       "id": "defaults-owner-ratification",
@@ -9237,6 +9239,45 @@
       "sites": []
     },
     {
+      "id": "captain-ask-check",
+      "version": "1",
+      "owner": "bin/fm-captain-ask-hook.sh",
+      "invariant": "A Claude or agy primary reply whose closing paragraph asks the captain to choose or confirm cannot settle before one corrective continuation tests the ask against the accepted objective.",
+      "layer": "runtime-block",
+      "source": "The Claude Stop payload's last_assistant_message, session_id and transcript_path, or the newest PLANNER_RESPONSE in the agy payload's transcriptPath keyed by conversationId, after the supervisor primary-scope verdict.",
+      "trigger": "A closing-paragraph line outside fences and blockquotes requests a pick, approval or confirmation (bin/fm-captain-ask-check.py ASK_PATTERNS).",
+      "decision": "deny",
+      "fail_direction": "open",
+      "remedy": "Withdraw a non-decision with one Correction: line and take the remaining path, or reply exactly Ask stands. for a genuine captain ask, as described in docs/turnend-guard.md.",
+      "budget": 1,
+      "budget_reason": "One corrective continuation per ask: a marker holding the reason's nonce settles only the turn end whose newest transcript turn start is the Stop hook feedback carrying it; a stale marker is discarded and the turn checked. It never charges or resets the supervision block budget.",
+      "telemetry": "state/guard-events.jsonl: deny/captain-ask-continuation for each forced continuation; settled and unchecked turns record nothing.",
+      "test": "tests/fm-captain-ask.test.sh",
+      "tier": "C",
+      "harm": "reversible",
+      "proxy": true,
+      "proxy_reason": "Lexical detection only finds the ask; whether it is a genuine captain decision is judged in the forced continuation by the agent that holds the objective and evidence.",
+      "precheck_gap": "Final reply text reaches the turn-end hook after publication; this corrective check is not a pre-publication gate.",
+      "exemptions": [],
+      "instrumented": true,
+      "status": "active",
+      "sites": [
+        {
+          "file": "bin/fm-captain-ask-hook.sh",
+          "match": "fm-guard-event.sh\" captain-ask-check",
+          "count": 1
+        },
+        {
+          "file": "bin/fm-turnend-guard.sh",
+          "within": "if [ -n \"$ASK_REASON\" ]; then",
+          "match": "exit 2",
+          "count": 1
+        }
+      ],
+      "layer_note": "Only the claude and agy turn-end adapters supply final text; every other harness is uncovered. Fenced and quoted examples and earlier paragraphs are not examined.",
+      "remedy_verified": "fixture"
+    },
+    {
       "id": "git-worktree-shim",
       "version": "1",
       "owner": "bin/fm-git-worktree-guard.py",
@@ -9269,68 +9310,6 @@
           "file": "bin/fm-git-worktree-guard.py",
           "match": "_refuse(",
           "count": 47
-        }
-      ]
-    },
-    {
-      "id": "slot-lease-guard",
-      "version": "1",
-      "owner": "bin/fm-slot-lease.sh",
-      "invariant": "External worktree slot leasing, release, and reaping serialize under continuous fcntl.flock(LOCK_EX) with fsynced WAL transitions, verify Treehouse CLI capabilities and non-nested fallback pool roots, and fail closed when owner liveness, lsof/tmux occupancy, sentinel mount state, or clean/merged proofs are unsatisfied.",
-      "layer": "runtime-block",
-      "source": "fcntl.flock on <git-common-dir>/fm-slot-leases/.leases.lock, fsynced JSON WAL records, treehouse status --json, kill(0)/ps, lsof -w +D, tmux list-panes, and git status/merge-base",
-      "trigger": "invalid repo/base ref, nested fallback pool root, missing treehouse --json/--if-lease-* flags, unmounted sentinel, active owner/occupant, or dirty/unmerged worktree during release or reap",
-      "decision": "deny",
-      "fail_direction": "closed",
-      "remedy": "Pass a valid --repo and --base, set FM_SLOT_FALLBACK_POOL outside any git checkout, ensure treehouse v3.1.8+ is installed and mounted, and land or clean worktree changes before release.",
-      "budget": 1,
-      "budget_reason": "Single flock-serialized fail-closed check per lease/release/reap invocation.",
-      "telemetry": "Not instrumented under a separate telemetry family id; emits JSON held reasons on reap/status and stderr refusals prefixed with 'fm-slot-lease: refused:'.",
-      "test": "tests/fm-slot-lease.test.sh",
-      "tier": "A",
-      "harm": "irreversible",
-      "proxy": false,
-      "proxy_reason": "",
-      "precheck_gap": "",
-      "exemptions": [],
-      "instrumented": false,
-      "status": "active",
-      "sites": [
-        {
-          "file": "bin/fm-slot-lease.sh",
-          "match": "fm-slot-lease: refused:",
-          "count": 1
-        }
-      ]
-    },
-    {
-      "id": "spawn-non-nested-worktree",
-      "version": "1",
-      "owner": "bin/fm-spawn.sh",
-      "invariant": "Fresh non-relaunch worker spawns never launch into a linked worktree physically nested inside another .git-bearing checkout unless listed in regular O_NOFOLLOW <git-common-dir>/repair-allowlist.txt.",
-      "layer": "runtime-block",
-      "source": "canonical realpath ancestor .git scan on $WT during fresh validate_spawn_worktree and O_NOFOLLOW <git-common-dir>/repair-allowlist.txt",
-      "trigger": "RELAUNCH=0 and $WT resides below an ancestor directory containing .git without a matching canonical entry in regular <git-common-dir>/repair-allowlist.txt",
-      "decision": "deny",
-      "fail_direction": "closed",
-      "remedy": "Allocate an external pool slot via Treehouse or bin/fm-slot-lease.sh, or use --relaunch for an already-recorded reassociated task copy.",
-      "budget": 1,
-      "budget_reason": "Single pre-launch admission check per fresh worker spawn.",
-      "telemetry": "Not instrumented under a separate telemetry family id; emits stderr refusal naming the enclosing git checkout and inspect target.",
-      "test": "tests/fm-git-worktree-guard.test.sh",
-      "tier": "A",
-      "harm": "irreversible",
-      "proxy": false,
-      "proxy_reason": "",
-      "precheck_gap": "",
-      "exemptions": [],
-      "instrumented": false,
-      "status": "active",
-      "sites": [
-        {
-          "file": "bin/fm-spawn.sh",
-          "match": "fresh spawn refused nested worktree",
-          "count": 1
         }
       ]
     }
@@ -9438,5 +9417,6 @@
       "evidence": "tests/fm-retired-nm-run-stopped-first.test.sh",
       "reason": "added after the audit (it was in beyond_audit_active), so its retirement stays outside the audited population"
     }
-  ]
+  ],
+  "uninstrumented_allowlist": []
 }
