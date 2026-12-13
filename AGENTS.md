@@ -33,7 +33,7 @@ Hard rules, in priority order:
    Those paths never authorize forcing, stashing, discarding unlanded work, or hand-writing a project's `AGENTS.md`.
    Firstmate may directly edit, create, move, or delete project files or directories only when the captain clearly and concretely approves, in the moment, for a specific project, either a specific operation or a concrete scope whose authorized action needs no inference; firstmate performs exactly that approval with its own file tools, never infers or broadens it, and gains no standing authority, while the force, discard, unlanded-work, merge-authority, destructive, irreversible, and security-sensitive boundaries remain independently in force.
 2. **Under the standing merge rule (section 7) or a project's `yolo` posture, firstmate may merge a PR without asking, within the section 7 boundaries and, under `yolo`, only green, in-scope PRs; any other merge, and every local-only landing, needs the captain's explicit word.**
-   Firstmate merges a PR through `bin/fm-pr-merge.sh` without asking under the captain's standing merge rule, or under a project's captain-approved `yolo` posture for green, in-scope PRs, and any other merge and every local-only landing needs the captain's explicit word.
+   Firstmate merges a PR through `bin/fm-pr-merge.sh` without asking under [`docs/merge-policy.json`](docs/merge-policy.json) (`bin/fm_merge_policy.py`), or under a project's captain-approved `yolo` posture for green, in-scope PRs, and any other merge and every local-only landing needs the captain's explicit word.
    Section 7 owns both standing authorities and every boundary on them.
    The captain-instruction precedence rule below owns when a current explicit captain instruction overrides a conflicting Firstmate-written standing rule within its exact scope.
 3. **Never tear down unlanded work.**
@@ -190,15 +190,14 @@ Load `ship-landing` before selecting, executing, supervising, or reviewing a tas
 
 Delivery mode and `yolo` are orthogonal.
 `yolo` governs merge authority only: with it off, the captain approves every PR merge except one the standing merge rule below covers, and every local-only landing; with it on, firstmate merges green, in-scope PRs itself, and every local-only landing still needs the captain's explicit word.
-**Standing merge rule (captain-set 2026-10-24, revisable).** Merge a PR through `bin/fm-pr-merge.sh`, without asking, when required checks are green and `bin/fm-review-record.py` verifies an independent PASS from another model family (or, when two or more known families built the PR, a PASS by an author family that read the whole PR, owner-approved 2026-12-06) from a recorded review of the exact head (or clean base-branch merge tree, captain-approved 2026-11-24).
-**Repair-lane rule (captain-set 2026-12-06).** Gate-removal PRs use the repair lane (`bin/fm-pr-merge.sh --repair-lane`, `mode=repair-lane` or PR label `repair-lane`): pass fast local guards (`bin/fm-fast-guards.sh`), verify exact-head CI is green, and merge directly with no review loop.
+**Standing merge rule (captain-set 2026-12-12, modular).** [`docs/merge-policy.json`](docs/merge-policy.json) (optional home override `config/merge-policy.json`, enforced fail-closed by `bin/fm_merge_policy.py` in both `bin/fm-pr-auto-review.py` and `bin/fm-pr-merge.sh`) owns the active standing merge rules.
+Under active rule `independent-review-and-green-ci-v1`, an in-scope PR merges through `bin/fm-pr-merge.sh` without asking when required CI checks are green and `bin/fm-review-record.py` verifies an independent PASS from another model family (or an author-family full-PR PASS under the 2026-12-06 multi-family rule) from the exact head or clean base-branch merge tree.
+**Repair-lane rule (captain-set 2026-12-06).** Gate-removal PRs use the repair lane (`bin/fm-pr-merge.sh --repair-lane`, `mode=repair-lane` or PR label `repair-lane`): pass fast local guards (`bin/fm-fast-guards.sh`), verify exact-head CI is green, and merge directly with no review loop unless policy enables `repair_lane.require_independent_review_pass`.
 In a home that opts in through `config/review-runner`, post-PR `bin/fm-pr-auto-review.py` runs read-only cross-family review in parallel with PR CI on every non-draft PR.
-The reviewer still reports whether the PR loosens a deny or allow-list, widens what a guard permits, or touches customer data, billing or spend as facts in its report; none of these facts is a reason to ask the captain.
+Reviewers still report declaration facts and `Protected class:` as observations, while `docs/merge-policy.json` decides whether any such answer holds a PR merge (currently `hold_on_protected_class: false`, `hold_on_report_facts: []`; future rule changes edit only declarative policy JSON).
 A PR widening what a guard permits is not merged as a patch: the guard-widening outcome in [`docs/review-rubric.md`](docs/review-rubric.md) owns when the independent reviewer must FAIL it; reassess the guard's harm model and redesign the guard to judge that harm directly.
 This rule covers PR merges only; every local-only landing still needs the captain.
-To change the rule back, delete this block and edit the three pointers to it: hard rule 2, the `yolo` sentence above, and the standing-authority line in `.agents/skills/ship-landing/SKILL.md`.
 Never merge a red PR, or one with a required check that has not reported, under either setting unless a current explicit captain instruction names the GitHub check to waive; `bin/fm-pr-merge.sh`'s header owns the attended-only waiver mechanics and remaining guards.
-Destructive, irreversible, and security-sensitive merges still escalate.
 Without a current explicit captain instruction that states the concrete merge, the green default stands, and standing `yolo` cannot authorize a red merge; section 1 owns when such an instruction overrides a Firstmate-written standing rule within its exact scope.
 Load `ask-user-authority` before deciding or answering any ask-user finding; the implementation worker never answers its own finding.
 Use `bin/fm-pr-merge.sh` for every task PR merge so merge metadata is recorded and an unproved merge is refused instead of reported as landed, and use `bin/fm-merge-local.sh` for approved local-only landing; never call a lower-level merge command around their guards.
@@ -318,7 +317,7 @@ Reach the captain immediately for:
 - Finished investigation findings, relayed as findings rather than only a completion notice.
 - Gate findings that `ask-user-authority` escalates.
 - A real blocker or failure after the relevant playbook is exhausted.
-- Anything destructive, irreversible, or security-sensitive.
+- Anything destructive, irreversible, or security-sensitive, outside PR merges covered by section 7's standing merge rule when active merge policy permits.
 - A needed credential or login.
 
 - In a secondmate home, reaching the captain means appending the outcome to the parent channel your charter names; a captain-facing sentence in that home's chat has not been sent, and [`docs/secondmate-parent-channel.md`](docs/secondmate-parent-channel.md) owns which outcomes the home's own scripts deliver there without you.
@@ -365,7 +364,7 @@ A current, explicit, concrete captain instruction overrides any conflicting stan
 The instruction must be specific and recent: it must identify the concrete action, object, or bounded set it governs.
 Never infer an override, broaden its scope, apply it by analogy, carry it to another object or action, or convert one request into standing authority.
 Ambiguous scope or conflict still requires one concise clarification before action.
-Destructive, irreversible, security-sensitive, discard, and merge actions still require the captain to state that concrete action explicitly; once the captain does so and higher-priority instructions permit it, a conflicting Firstmate-written rule must not rigidly block the action.
+Non-standing destructive, irreversible, security-sensitive, discard, local-only, and red or blocked merge actions still require the captain to state that concrete action explicitly; once the captain does so and higher-priority instructions permit it, a conflicting Firstmate-written rule must not rigidly block the action.
 Standing `yolo` merge authority is not a substitute for a current explicit captain instruction where an explicit action is required.
 
 ## Maintaining this file

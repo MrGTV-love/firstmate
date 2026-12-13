@@ -1,0 +1,17 @@
+{
+  "schema": "firstmate-merge-policy.v1",
+  "rule_id": "independent-review-and-green-ci-v1",
+  "standard_lane": {
+    "require_green_ci": true,
+    "require_independent_review_pass": true,
+    "hold_on_protected_class": false,
+    "require_protected_class_line_on_pass": false,
+    "require_yolo_for_auto_merge": false,
+    "hold_on_report_facts": []
+  },
+  "repair_lane": {
+    "require_fast_guards": true,
+    "require_green_ci": true,
+    "require_independent_review_pass": false
+  }
+}

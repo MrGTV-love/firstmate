@@ -3,14 +3,10 @@
 # bin/fm-pr-check.sh, so teardown can verify landed work after squash merges.
 # Main's landing home also lands its own Firstmate repair PR with no task
 # record, which records no pr= (the taskless landing below).
-# The full canonical URL is parsed by bin/fm-pr-lib.sh. A GitHub pull request is
-# addressed through gh by the derived owner and repository; a GitLab merge
-# request is addressed through glab by the project URL rebuilt from the parsed
-# host and path, so any instance works and no host is hardcoded; a Forgejo
-# pull request is addressed through tea by the derived owner and repository
-# plus a "tea login" resolved fresh from the parsed host on every run. A Gerrit
-# change is refused outright: that adapter is read-only, and the refusal at the
-# parse below owns why.
+# The full canonical URL is parsed by bin/fm-pr-lib.sh. GitHub PRs use gh by
+# derived owner/repo; GitLab MRs use glab by rebuilt project URL; Forgejo PRs
+# use tea by derived owner/repo plus a fresh "tea login"; Gerrit is refused
+# outright (read-only adapter; the refusal at the parse below owns why).
 #
 # A PR can be a Firstmate landing when its task copy shares Firstmate's Git
 # history or its repository is any remote of this code root. Such a landing runs
@@ -853,6 +849,13 @@ require_attended_override_context() {
   return 2
 }
 
+enforce_merge_policy() {
+  local lane=$1 ver=${2:-} att=false; require_attended_override_context || return "$?"
+  { [ "$ATTENDED_OVERRIDE" = false ] && [ "$ALLOW_CAPTAIN_WORD" = false ]; } || att=true
+  FM_ROOT="$FM_ROOT" FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" python3 "$SCRIPT_DIR/fm_merge_policy.py" enforce-pr \
+    --lane "$lane" --pr "$URL" --head "$FM_PR_MERGE_HEAD" --meta "$META" --taskless "$TASKLESS" --attended "$att" --fast-guards-passed true --green-ci true --verification "$ver" </dev/null || return "$?"
+}
+
 require_recorded_review() {
   local verification line status=0 subject=(--task "$ID") rev_flags=()
   [ "$TASKLESS" = false ] || subject+=(--taskless)
@@ -866,6 +869,7 @@ require_recorded_review() {
       "${subject[@]}" --base "$FM_PR_MERGE_BASE" ${rev_flags[@]+"${rev_flags[@]}"} </dev/null) || status=$?
   printf '%s\n' "$verification" >&2
   [ "$status" -eq 0 ] || return "$status"
+  enforce_merge_policy standard "$verification" || return "$?"
   while IFS= read -r line; do
     case "$line" in
       'review: pipeline author family not recorded'|'review: reviewed by an authoring family ('*')')
@@ -1564,7 +1568,7 @@ PY
 }
 
 verify_repair_lane_ready() {
-  local check_root='' cand head_sha repair_reason='' fast_runner='' meta_wt=''
+  local check_root='' cand head_sha repair_reason='' fast_runner='' meta_wt='' emp_rc=0
   if [ "$FM_PR_AWAY_POSTURE" = true ]; then
     echo "error: refusing --repair-lane for $URL while the away-posture record exists; repair-lane merges are attended-only" >&2
     return 1
@@ -1598,7 +1602,8 @@ verify_repair_lane_ready() {
     echo "error: refusing --repair-lane for $URL: fast local guards failed at exact head $FM_PR_MERGE_HEAD; fix the violations and retry" >&2
     return 1
   fi
-  printf 'repair-lane: fast local guards passed at %s; skipping review loop\n' "$FM_PR_MERGE_HEAD" >&2
+  enforce_merge_policy repair "" || { emp_rc=$?; [ "$emp_rc" -eq 10 ] || return "$emp_rc"; require_recorded_review || return "$?"; }
+  printf 'repair-lane: fast local guards passed at %s\n' "$FM_PR_MERGE_HEAD" >&2
 }
 
 # Pre-merge conditions for a GitLab merge request, read from one live view of

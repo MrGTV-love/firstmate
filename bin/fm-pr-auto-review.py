@@ -99,12 +99,12 @@ Blocked, or Planned for a part only a later stage can show). The contract decide
 mandatory id due now must be Passed, a mandatory id the contract marks `Stage: after-merge` may be Passed or
 Planned, and a supporting id may carry any grade; otherwise the PASS is unusable and the model is burned. A
 recorded PASS names its Planned ids in its event and its sidecar attempt, as evidence still owed. That checks
-the report's form against the contract, never its substance. The runner asks the reader for one line exactly
+the report's form against the contract, never its substance. The runner asks the reader for one line
 `Protected class: yes - <why>` or `Protected class: no - <why>`, the protected classes being destructive,
-irreversible, and security-sensitive changes. A PASS whose line is missing or malformed is not recorded: the same reader is asked
-once more for the line, with a note at the top of contract.md, and a second such read is unusable, so the
-next model is asked. Yes holds the merge for Main, and only no lets a covering PASS merge; a `protected=<class>`
-field in the task's meta naming a protected class also holds it.
+irreversible, and security-sensitive changes. Whether a missing/malformed line on PASS re-asks/burns, whether
+`Protected class: yes` / `protected=<class>` / `widens_guard` / `yolo` hold a merge, and whether `repair-lane`
+requires independent review are declared in docs/merge-policy.json (override: config/merge-policy.json) and evaluated
+by bin/fm_merge_policy.py (active default: independent review PASS + green CI = merge).
 The models that served a read are read only from runner stdout lines exactly `served-model: <model id>`, one per model
 that served a reply. Each served model is recorded as its own review row. One served model counts toward the
 groups the plan's rule gives it; a read several models served counts only toward groups of known authors that
@@ -123,11 +123,9 @@ even when that source names no id and another names some, so a PASS is never che
 a repaired contract is read on the same head. The pack's dod-items.txt lists the ids, one `<tier> <stage> <id>`
 line each with tier mandatory or supporting and stage now or after-merge, and the request records them for
 the grade check.
-The protected-class decision reads every review row recorded for the exact head, whoever recorded it
-(for a PASS verify carried from an earlier head, the rows of that reviewed head, whose change is the same):
-any yes, missing or malformed answer, any report that is gone or no longer matches its recorded digest,
-and any unreadable history holds the merge, and a later `no` never clears an earlier answer. A recorded
-routine PASS that verify accepts, with every report at the read head answering `no`, goes to the merge gate
+Every recorded review for the head (or carried head) has its report digest and unreadable-history integrity verified
+by bin/fm_merge_policy.py against docs/merge-policy.json (and optional config/merge-policy.json), while holds on
+protected class, report facts, or yolo follow the active policy table. A PASS that passes policy goes to the merge gate
 whether or not this lane requested it. A wake that could not be appended is kept pending in the sidecar,
 is not counted as emitted, and every pass retries it. A local-only task never reaches this script's merge
 path, and an away record is left to bin/fm-pr-merge.sh's own away handling.
@@ -153,6 +151,7 @@ BIN = Path(__file__).resolve().parent
 if str(BIN) not in sys.path:
     sys.path.insert(0, str(BIN))
 import fm_review_policy as review_policy
+import fm_merge_policy as merge_policy
 RULE_PREFIX = "Isolated independent quality review"
 PR_URL = re.compile(r"https://github\.com/([A-Za-z0-9-]+)/([A-Za-z0-9._-]+)/pull/([1-9][0-9]*)")
 SHA = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
@@ -712,10 +711,11 @@ def retire(side, live):
                 att.update(state="returned", reason="the head was superseded before the read ended")
 
 
-def collect(home, task, url, sha, base, side, meta):
+def collect(home, task, url, sha, base, side, meta, policy=None):
     """Fold the live head's finished reads into the sidecar and record their verdicts; True while one is still outstanding."""
     head = side.head(sha)
     outstanding = False
+    policy = policy or merge_policy.load_merge_policy(home.home, config_dir=home.config)
 
     def burn(att, model_id, text, reason, key=None, wake=None):
         att.update(state="failed", reason=reason)
@@ -855,7 +855,7 @@ def collect(home, task, url, sha, base, side, meta):
                 reason = f"PASS report states no clear yes or no for: {names}"
                 burn(att, model_id, f"read of {sha[:12]} by {named} unusable: {reason}", reason)
             continue
-        if verdict == "PASS" and protected in ("missing", "malformed"):
+        if verdict == "PASS" and protected in ("missing", "malformed") and policy.standard_lane.require_protected_class_line_on_pass:
             # The reader is asked again for the line; a second read without it is unusable and the next model is asked.
             reason = f"the 'Protected class:' line is {protected}"
             if att.get("reasked"):
@@ -2059,12 +2059,13 @@ def _resolve_pinned_contract_sha256(home, task, meta):
     return "", ""
 
 
-def try_dod_registry_carryover(home, task, url, sha, base, meta, side, plan):
+def try_dod_registry_carryover(home, task, url, sha, base, meta, side, plan, policy=None):
     """Carry over an exact (contract_sha256, merge_base_sha, surface_tree_sha) isolated PASS from dod-registry.jsonl.
 
     Returns 'carried' when a qualifying isolated PASS was verified and committed, 'held' when
     enforcement-plane or design-gate readiness refused/drifted, or 'none' when no carryover applies.
     """
+    policy = policy or merge_policy.load_merge_policy(home.home, config_dir=home.config)
     ep_err = check_enforcement_plane_diff(home, task, sha, base, meta)
     if ep_err:
         if side is not None:
@@ -2149,7 +2150,7 @@ def try_dod_registry_carryover(home, task, url, sha, base, meta, side, plan):
             return "none"
         orig_sha = payload.get("commit_sha") or payload.get("surface_tree_sha") or ""
         verdict, facts, protected, problem = parse_report(orig_report, orig_sha) if orig_sha else (None, {}, None, "missing sha")
-        if problem or verdict != "PASS" or len(facts) < 3 or protected in ("missing", "malformed"):
+        if problem or verdict != "PASS" or len(facts) < 3 or (policy.standard_lane.require_protected_class_line_on_pass and protected in ("missing", "malformed")):
             return "none"
         dod_texts = []
         _, absent, _ = contract_text_with_brief(home, task, dod_texts)
@@ -2271,6 +2272,7 @@ def advance(home, task, url, meta, side):
         return
     if time.time() < side.data.get("next_at", 0):
         return
+    policy = merge_policy.load_merge_policy(home.home, config_dir=home.config)
     # A forge read that fails is spaced like one that answers, so an outage is not hammered.
     side.data["next_at"] = int(time.time()) + INTERVAL
     view = gh_view(url)
@@ -2305,7 +2307,7 @@ def advance(home, task, url, meta, side):
              f"{url} left the merge queue at {sha[:12]} and is still open; not queued again, Main decides why and whether to merge it")
         return
     ensure_objects(meta, sha, base)
-    if collect(home, task, url, sha, base, side, meta) or head.get("outcome"):
+    if collect(home, task, url, sha, base, side, meta, policy=policy) or head.get("outcome"):
         return
     reason = review_ready_reason(url, view)
     if reason:
@@ -2321,7 +2323,8 @@ def advance(home, task, url, meta, side):
             f"{ep_err} at {sha[:12]}",
         )
         return
-    if is_repair_lane(meta, view):
+    repair = is_repair_lane(meta, view)
+    if repair and not policy.repair_lane.require_independent_review_pass:
         merge_repair_lane(home, task, url, sha, side, meta, view=view)
         side.save()
         return
@@ -2357,9 +2360,8 @@ def advance(home, task, url, meta, side):
             emit(home, task, side, sha, "captain-word", f"held: a captain merge word is recorded at {sha[:12]}; the merge is Main's",
                  f"a captain merge word is recorded at {sha[:12]}; the merge is Main's")
             return
-        # A PASS verify carried from an earlier head answers the protected-class question for this one:
-        # verify proved this head adds no change that read did not see.
-        merge(home, task, url, sha, side, meta, outcome.get("carried_from") or sha, view=view)
+        # A PASS verify carried from an earlier head is evaluated by bin/fm_merge_policy.py at read_sha.
+        merge(home, task, url, sha, side, meta, outcome.get("carried_from") or sha, view=view, repair_lane=repair, policy=policy)
         side.save()
         return
     standing = latest_review(home, url)
@@ -2409,14 +2411,14 @@ def advance(home, task, url, meta, side):
         return
     failed_heads, prior_fail = prior_fail_streak(home, url, sha, side=side)
     if prior_fail is None:
-        carry_res = try_dod_registry_carryover(home, task, url, sha, base, meta, side, plan)
+        carry_res = try_dod_registry_carryover(home, task, url, sha, base, meta, side, plan, policy=policy)
         if carry_res == "held":
             side.save()
             return
         if carry_res == "carried":
             outcome = verify(home, task, url, sha, base)
             if outcome.get("ok") is True and outcome.get("basis") == "independent-review":
-                merge(home, task, url, sha, side, meta, outcome.get("carried_from") or sha, view=view)
+                merge(home, task, url, sha, side, meta, outcome.get("carried_from") or sha, view=view, repair_lane=repair, policy=policy)
             else:
                 reason = "dod-registry carryover failed post-record verify"
                 phase(side, sha, "held", reason)
@@ -2522,42 +2524,10 @@ def merge_repair_lane(home, task, url, sha, side, meta, view=None):
          f"{url} repair-lane merge refused at {sha[:12]}: {summary}")
 
 
-def protected_reasons(url, sha, meta):
-    """Why this head is not a routine merge; empty only when every review recorded at sha answers `Protected class: no`.
-
-    For a PASS verify carried from an earlier head, the caller passes that reviewed head as sha.
-
-    Every review row recorded for the head counts, whoever wrote it and in whatever order: an answer
-    of yes, a missing or malformed answer, a report that is gone, changed since it was recorded or
-    does not match its row, and a history that cannot be read each hold the merge. A later `no` never
-    clears an earlier answer.
-    """
-    classes = sorted({c for c in meta.get("protected", "").split(",") if c in CLASSES})
-    reasons = [f"protected class {','.join(classes)}"] if classes else []
-    record = load_record_module()
-    try:
-        with record.ledger(False, record.task_home()) as fd:
-            _, rows = record.newest(fd, record.canonical_pr(url))
-    except (record.RecordError, OSError, ValueError) as exc:
-        return reasons + [f"the review record history cannot be read: {str(exc)[:120]}"]
-    rows = [row for row in rows if row["kind"] == "review" and row["head"] == sha]
-    if not rows:
-        reasons.append("no review record for the head answers the protected-class question")
-    for row in rows:
-        who = f"the {row['verdict']} review by {row['reader_model']}"
-        try:
-            intact = record.report_digest(row["report"], row["verdict"], sha) == row.get("report_sha256")
-        except record.RecordError:
-            intact = False
-        if not intact:
-            reasons.append(f"{who} cannot be verified: its report is missing or changed since it was recorded")
-            continue
-        verdict, _, protected, problem = parse_report(row["report"], sha)
-        if problem or verdict != row["verdict"]:
-            reasons.append(f"{who} cannot be verified: {problem or 'its report names another verdict'}")
-        elif protected != "no":
-            reasons.append(f"protected class {protected}" if protected.startswith("yes") else f"protected class line {protected} in a report")
-    return sorted(set(reasons))
+def protected_reasons(url, sha, meta, home=None, policy=None):
+    """Evaluate exact-head recorded reviews and task meta against modular merge policy."""
+    pol = policy or merge_policy.load_merge_policy(home.home if home else None, config_dir=home.config if home else None)
+    return list(merge_policy.evaluate_review_ledger(home.home if home else None, url, sha, meta, pol, lane="standard", autonomous=True).reasons)
 
 
 def merge_carry(output):
@@ -2574,7 +2544,7 @@ def carried_note(carry):
     return f" on the PASS carried from {carry[:12]}" if carry else ""
 
 
-def merge(home, task, url, sha, side, meta, read_sha, view=None):
+def merge(home, task, url, sha, side, meta, read_sha, view=None, repair_lane=False, policy=None):
     if merge_reason := _merge_ci_reason(url, view):
         phase(side, sha, "waiting", merge_reason)
         return
@@ -2595,21 +2565,27 @@ def merge(home, task, url, sha, side, meta, read_sha, view=None):
                 emit(home, task, side, sha, f"pre-merge-readiness:{hashlib.sha256(r_err.encode()).hexdigest()[:12]}",
                      f"held: {r_err[:240]}", f"{r_err} at {sha[:12]}")
                 return
-    reasons = protected_reasons(url, read_sha, meta)
-    if reasons:
-        # Not terminal: the evidence is read again every pass, so a readable report or a repaired history is judged anew.
-        reason = "; ".join(reasons)
+    pol = policy or merge_policy.load_merge_policy(home.home, config_dir=home.config)
+    dec = merge_policy.evaluate_review_ledger(home.home, url, read_sha, meta, pol, lane="repair" if repair_lane else "standard", green_ci=True, independent_review_pass=True, fast_guards_passed=True, autonomous=True)
+    if dec.action != "merge":
+        reason = "; ".join(dec.reasons)
         phase(side, sha, "held", reason)
-        emit(home, task, side, sha, f"protected:{hashlib.sha256(reason.encode()).hexdigest()[:12]}",
+        key = dec.hold_kind or "protected"
+        emit(home, task, side, sha, f"{key}:{hashlib.sha256(reason.encode()).hexdigest()[:12]}",
              f"held: {reason} at {sha[:12]}; the merge is Main's",
-             f"{url} held: {reason}; not merged, Main decides it and takes a protected class to the captain")
+             f"{url} held ({key}): {reason}; not merged, Main decides it")
         return
     merge_env = {
         **home.env(),
         "FM_AUTONOMOUS_LOOP": "1",
         "FM_PR_AUTO_REVIEW_ACTIVE": "1",
     }
-    done = run([str(BIN / "fm-pr-merge.sh"), task, url], home, env=merge_env)
+    merge_cmd = [str(BIN / "fm-pr-merge.sh"), task, url]
+    if repair_lane:
+        merge_cmd.append("--repair-lane")
+        if meta.get("worktree"):
+            merge_env["FM_REPAIR_LANE_FAST_GUARDS_ROOT"] = meta["worktree"]
+    done = run(merge_cmd, home, env=merge_env)
     if done.returncode == 0 and re.search(rf"(?m)^verified: {re.escape(url)} is queued ", done.stdout):
         carry = merge_carry(done.stderr + done.stdout)
         if carry:
