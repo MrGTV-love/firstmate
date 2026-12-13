@@ -34,7 +34,7 @@ _git = _META["_git"]
 _is_landed = _META["_is_landed"]
 confined_projects_children = _META["confined_projects_children"]
 
-_ANCHOR_REF_RE = re.compile(r"^refs/fm/anchor/(.+)-([0-9a-f]{7,64})$")
+_ANCHOR_REF_RE = re.compile(r"^refs/fm/anchor/(.+)-([0-9a-f]{4,64})$")
 _ARCHIVE_REF_RE = re.compile(r"^refs/heads/archive/(.+)-(?:submitted|pipeline)-[0-9a-f]{8}$")
 
 

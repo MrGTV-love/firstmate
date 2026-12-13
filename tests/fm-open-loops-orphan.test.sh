@@ -362,6 +362,11 @@ git(repo, "update-ref", "refs/heads/archive/orphan-arch-submitted-deadbeef", ope
 git(repo, "update-ref", "refs/heads/archive/foo-r2-submitted-deadbeef", open_sha)
 git(repo, "update-ref", f"refs/fm/anchor/foo-r2-{short_open}", open_sha)
 git(repo, "update-ref", f"refs/fm/anchor/foo-hex-{bad_hex}", open_sha)
+for n in (4, 5, 6):
+    git(repo, "update-ref", f"refs/fm/anchor/orphan-unmig{n}-{open_sha[:n]}", open_sha)
+git(repo, "update-ref", f"refs/fm/anchor/foo-sib4-r2-{open_sha[:4]}", open_sha)
+git(repo, "update-ref", f"refs/fm/anchor/foo-bad4-{(int(open_sha[:4], 16) ^ 0xffff):04x}", open_sha)
+git(repo, "update-ref", f"refs/fm/anchor/foo-short3-{open_sha[:3]}", open_sha)
 git(repo, "update-ref", "refs/fm/custody/cap-held-ship/tip", open_sha)
 git(repo, "checkout", "-q", "feature-x")
 git(repo, "pack-refs", "--all")
@@ -388,6 +393,12 @@ db.write_text(json.dumps({
     f"- [ ] orphan-arch - Archive ref (repo: demo) (kind: ship) (since {iso(hours(2))})\n"
     f"- [ ] foo - Prefix sibling orphan (repo: demo) (kind: ship) (since {iso(hours(2))})\n"
     f"- [ ] foo-hex - Mismatched anchor hex (repo: demo) (kind: ship) (since {iso(hours(2))})\n"
+    f"- [ ] orphan-unmig4 - Anchor 4hex (repo: demo) (kind: ship) (since {iso(hours(2))})\n"
+    f"- [ ] orphan-unmig5 - Anchor 5hex (repo: demo) (kind: ship) (since {iso(hours(2))})\n"
+    f"- [ ] orphan-unmig6 - Anchor 6hex (repo: demo) (kind: ship) (since {iso(hours(2))})\n"
+    f"- [ ] foo-sib4 - Sibling 4hex (repo: demo) (kind: ship) (since {iso(hours(2))})\n"
+    f"- [ ] foo-bad4 - Mismatch 4hex (repo: demo) (kind: ship) (since {iso(hours(2))})\n"
+    f"- [ ] foo-short3 - Short 3hex (repo: demo) (kind: ship) (since {iso(hours(2))})\n"
     f"- [ ] cap-held-ship - Held ship (repo: demo) (kind: ship) (hold: decide) (hold-kind: captain) (since {iso(hours(2))})\n  Captain hold set: {iso(hours(2))}\n"
     "\n## Queued\n\n## Done\n"
 )
@@ -405,6 +416,8 @@ mhead_ev = next(r["evidence"] for r in rep["rows"] if r["subject"] == "orphan-mi
 bassert("not in this copy" in mhead_ev, mhead_ev)
 bassert(cats.get("orphan-unmig") == {"orphan_in_flight", "unlanded_commit"} and cats.get("orphan-arch") == {"orphan_in_flight", "unlanded_commit"}, cats)
 bassert(cats.get("foo") == {"orphan_in_flight"} and cats.get("foo-hex") == {"orphan_in_flight"}, cats)
+bassert(all(cats.get(f"orphan-unmig{n}") == {"orphan_in_flight", "unlanded_commit"} for n in (4, 5, 6)), cats)
+bassert(all(cats.get(k) == {"orphan_in_flight"} for k in ("foo-sib4", "foo-bad4", "foo-short3")), cats)
 bassert(cats.get("cap-held-ship:captain-hold") == {"unanswered_question"} and cats.get("cap-held-ship") == {"unlanded_commit"}, cats)
 bassert(git(repo, "rev-parse", f"refs/fm/anchor/active-{short_open}") == open_sha, "active anchor mutated")
 bassert(subprocess.run(["git", "-C", str(repo), "config", "--get", "fm.custodyMigrated"], capture_output=True).returncode != 0, "custodyMigrated mutated")
