@@ -8622,6 +8622,7 @@
         "bin/fm-guard-readiness.py",
         "bin/fm-pr-auto-review.py",
         "bin/fm-prepush-check.sh",
+        "bin/fm-process-plan.py",
         "bin/fm-review-record.py",
         "bin/fm-spawn.sh"
       ],
@@ -8635,7 +8636,7 @@
       "budget": 1,
       "budget_reason": "One refusal per unready Strict-tier PR head until matching readiness artifacts exist or the captain overrides.",
       "telemetry": "state/.pr-auto-review/<task>.json hold event and check wake, plus bin/fm-review-record.py typed not-qualified JSON envelope.",
-      "test": "tests/fm-guard-readiness.test.sh",
+      "test": "tests/fm-guard-readiness.test.sh, tests/fm-process-plan.test.sh",
       "tier": "B",
       "harm": "irreversible",
       "proxy": false,
@@ -8674,6 +8675,11 @@
         {
           "file": "bin/fm-guard-readiness.py",
           "match": "anti-contamination refusal: refusing symlink without pinned head/exact_tree",
+          "count": 1
+        },
+        {
+          "file": "bin/fm-process-plan.py",
+          "match": "fails is empty: say how it can refuse, hang, run twice, stop half way or be wrong",
           "count": 1
         },
         {
