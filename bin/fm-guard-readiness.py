@@ -70,6 +70,7 @@ HOOK_MANIFEST_RE = (
 
 _RECORD_MODULE = []
 _RUNNER_MODULE = []
+_GATE_ROUNDS_MODULE = []
 _EMPTY_SET = frozenset()
 _EXTENDED_STDLIB_LOADED = False
 PurePosixPath = ast = hashlib = importlib = pwd = secrets = shutil = subprocess = tempfile = time = unicodedata = None
@@ -125,6 +126,16 @@ def load_runner_module():
         spec.loader.exec_module(module)
         _RUNNER_MODULE.append(module)
     return _RUNNER_MODULE[0]
+
+
+def load_gate_rounds_module():
+    _load_extended_stdlib()
+    if not _GATE_ROUNDS_MODULE:
+        spec = importlib.util.spec_from_file_location("fm_gate_rounds", BIN / "fm_gate_rounds.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        _GATE_ROUNDS_MODULE.append(module)
+    return _GATE_ROUNDS_MODULE[0]
 
 
 def derive_model_family(model_id):
@@ -844,6 +855,19 @@ def _extract_intake_text(brief_text, contract_text):
     return "\n".join(chunks)
 
 
+_INTAKE_SLASH_PATH_RE = re.compile(r"[`\s\"'(]([A-Za-z0-9_.*-]+(?:/[A-Za-z0-9_.*-]+)+)[`\s\"'),;.]?")
+_INTAKE_SCOPE_TOKEN_RE = re.compile(r"`([^`\n]+)`|([A-Za-z0-9_.*-]+(?:/[A-Za-z0-9_.*-]+)*)")
+_PROSE_SLASH_SKIP = frozenset({
+    "and/or", "or/and", "yes/no", "pass/fail", "read/write", "on/off",
+    "true/false", "strict/standard", "old/new", "ship/scout",
+})
+_REPO_ROOT_PREFIXES = (
+    "bin/", "ci/", "config/", "docs/", "eval/", "evals/", "evaluation/", "evaluations/",
+    "benchmark/", "benchmarks/", "hooks/", "policies/", "scripts/", "skills/", "src/",
+    "state/", "tests/", "tools/", ".",
+)
+
+
 def _extract_design_gate_markers(brief_text):
     declared = {}
     for line in brief_text.splitlines():
@@ -852,88 +876,69 @@ def _extract_design_gate_markers(brief_text):
                 m = re.search(rf"\b{key}=(strict|standard|exempt-p12)\b", line)
                 if m:
                     declared[key] = m.group(1).lower()
+    for key in ("guard", "eval", "hook"):
+        m_flag = re.search(rf"(?<![A-Za-z0-9_-])--{key}-design(?:\s*=\s*(strict|standard|exempt-p12)|\s+(strict|standard|exempt-p12))\b", brief_text, re.I)
+        if m_flag and key not in declared:
+            declared[key] = (m_flag.group(1) or m_flag.group(2)).lower()
     return declared
 
 
-_TRIGGERS_ROW_MAP = {
-    "guard-design-gate": "guard",
-    "eval-design-gate": "eval",
-    "hook-design-gate": "hook",
-}
-_FALLBACK_DESIGN_TRIGGERS = {
-    "guard": (
-        r"\bguard-design\b|--guard-design\b|docs/guards/|\.github/(workflows|v3)/|scripts/ci/|triggers\.json|"
-        r"\b(add|change|create|design|establish|fix|harden|modify|refactor|update|tighten|weaken|remove|loosen|enforce|implement|ship|build|write)\b"
-        r"[^\n]{0,80}\b(guards?|ratchets?|enforcement[- ]gates?|merge[- ]gates?|pre-?push|allowlists?|deny[- ]?lists?|baseline)\b",
-        "i",
-    ),
-    "eval": (
-        r"\beval-design\b|--eval-design\b|check_evidence\.py|eval-plan\.json|eval-custody|"
-        r"\b(eval[-_ ]?(suite|plan|scorer|rubric|benchmark|gate)|calibration\s+witness(?:es)?|min_itt_pass_rate)\b|"
-        r"\b(benchmarks?|scorers?|rubrics?)\b[^\n]{0,80}\b(add|build|change|create|design|establish|fix|harden|update|modify|refactor|calibrate|promot(?:e|ion)|gate|regression|ship|tune|write|implement)\b|"
-        r"\b(add|build|change|create|design|establish|fix|harden|update|modify|refactor|calibrate|write|implement|ship|tune|wire)\b"
-        r"[^\n]{0,80}\b(eval(?:uation)?s?\b|benchmarks?|scorers?|rubrics?|evals?/)",
-        "i",
-    ),
-    "hook": (
-        r"\bhook-design\b|--hook-design\b|\.pre-commit-(?:config|hooks)\.ya?ml|\.githooks/|"
-        r"\.(?:claude|codex|cursor|gemini|grok|agents)/hooks(?:\.json|/)|\.claude/(?:settings(?:\.local)?\.json|mods/[^\s]+/hooks/)|"
-        r"\.(?:omp|pi)/extensions/|\.opencode/plugins/|bin/fm-agy-rewake\.sh|"
-        r"\b(add|build|change|create|design|establish|fix|harden|implement|modify|refactor|register|ship|update|wire|write)\b"
-        r"[^\n]{0,80}\b(hooks?|PreToolUse|PostToolUse|SessionStart|SessionEnd|TurnEnd|UserPromptSubmit|rewake|autoarm|hold-release)\b",
-        "i",
-    ),
-}
+def _extract_explicit_design_flags(brief_text, intake_text):
+    flags = {}
+    scan = f"{brief_text}\n{intake_text}"
+    for key in ("guard", "eval", "hook"):
+        if re.search(rf"(?<![A-Za-z0-9_-])--{key}-design(?:\b|=)", scan, re.I):
+            flags[key] = f"--{key}-design"
+    return flags
 
 
-def _load_design_gate_triggers():
-    """Compile Row 1-3 mandatory trigger regexes from triggers.json (or embedded fallback when triggers.json is absent)."""
-    if not os.path.lexists(str(TRIGGERS_JSON)):
-        return {
-            row: re.compile(pat, re.I if "i" in flags else 0)
-            for row, (pat, flags) in _FALLBACK_DESIGN_TRIGGERS.items()
-        }, None
-    try:
-        raw, _ = read_regular_file(TRIGGERS_JSON)
-        doc = strict_json_loads(raw.decode("utf-8"))
-    except (OSError, UnicodeError, ValueError) as exc:
-        return None, f"triggers.json unavailable or invalid: {exc}"
-    if not isinstance(doc, dict) or doc.get("schema") != "fm-mandatory-triggers.v1" or not isinstance(doc.get("triggers"), list):
-        return None, "triggers.json must declare schema 'fm-mandatory-triggers.v1' with a triggers list"
-    compiled = {}
-    for entry in doc["triggers"]:
-        if not isinstance(entry, dict):
-            continue
-        row = _TRIGGERS_ROW_MAP.get(entry.get("id"))
-        if not row:
-            continue
-        pat = entry.get("pattern")
-        flags_raw = entry.get("flags", "")
-        if not isinstance(pat, str) or not pat.strip() or not isinstance(flags_raw, str):
-            return None, f"triggers.json entry {entry.get('id')!r} has invalid pattern or flags"
-        try:
-            compiled[row] = re.compile(pat, re.I if "i" in flags_raw else 0)
-        except re.error as exc:
-            return None, f"triggers.json entry {entry.get('id')!r} failed to compile: {exc}"
-    missing = [tid for tid, row in _TRIGGERS_ROW_MAP.items() if row not in compiled]
-    if missing:
-        return None, f"triggers.json missing required design-gate trigger(s): {', '.join(missing)}"
-    return compiled, None
+def _extract_scope_text(brief_text, contract_text):
+    chunks = []
+    for text in (contract_text or "", brief_text or ""):
+        in_scope = False
+        for raw in text.splitlines():
+            s = raw.strip()
+            if s.startswith("### Out of scope"):
+                in_scope = False
+                continue
+            if re.match(r"^(?:[-*+]\s*)?Scope\s*:", s, re.I) or re.match(r"^##\s+Scope\b", s, re.I):
+                if "### Out of scope" in s and "is outside this task" in s:
+                    continue
+                in_scope = True
+                chunks.append(re.split(r"\bExcluded\s*:", raw, maxsplit=1, flags=re.I)[0])
+                continue
+            if s.startswith("# ") or s.startswith("## "):
+                in_scope = False
+                continue
+            if in_scope:
+                chunks.append(re.split(r"\bExcluded\s*:", raw, maxsplit=1, flags=re.I)[0])
+    return "\n".join(chunks)
 
 
-_INTAKE_SLASH_PATH_RE = re.compile(r"[`\s\"'(]([A-Za-z0-9_.*-]+(?:/[A-Za-z0-9_.*-]+)+)[`\s\"'),;.]?")
-_INTAKE_PATH_TRIGGERS = (
-    ("guard", re.compile(r"\bguard-design\b|--guard-design\b|docs/guards/|\.github/(workflows|v3)/|scripts/ci/|triggers\.json|\b(guard|ratchet|enforcement[- ]plane|enforcement[- ]gate|merge[- ]gate|pre-?push check|allowlist|deny[- ]?list|pre-code seal)\b", re.I)),
-    ("eval", re.compile(r"\beval-design\b|--eval-design\b|check_evidence\.py|eval-plan\.json|eval-custody|review-rubric\.md|cold-verifier-constitution\.md|\b(eval[-_ ]?(suite|plan|scorer|rubric|benchmark|gate)|calibration witness(?:es)?|min_itt_pass_rate|held[-_ ]out (?:corpus|cases|dataset))\b|\b(?:a|an|the|new|custom|model|release|eval(?:uation)?)\s+(?:benchmarks?|scorers?|rubrics?)\b|\b(?:benchmark|scorer|rubric)\s+(?:for|suite|harness|runner|pipeline)\b", re.I)),
-    ("hook", re.compile(r"\bhook-design\b|--hook-design\b|\.pre-commit-(?:config|hooks)\.ya?ml|\.githooks/|\.(?:claude|codex|cursor|gemini|grok|agents)/hooks|\.(?:claude/settings|claude/mods/[^/\s]+/hooks)|\.omp/extensions/|\.pi/extensions/|\.opencode/plugins/|bin/fm-agy-rewake\.sh|\b(PreToolUse|PostToolUse|SessionStart|SessionEnd|TurnEnd|UserPromptSubmit|hook handler|harness hook)\b|\b(?:a|an|the|new|custom|pre[- ]?commit|post[- ]?commit|pre[- ]?push|git|harness|claude|codex|omp|pi|opencode|turn[- ]?end|session[- ]?start|session[- ]?end)\s+hooks?\b|\bhooks?\s+(?:to|that|for)\s+(?:intercept|block|deny|enforce|rewake|arm|validate|guard)\b", re.I)),
-)
+def _clean_intake_path_token(raw_tok):
+    tok = (raw_tok or "").strip().strip("`\"'()[]")
+    while tok and tok[-1] in ".,;:":
+        tok = tok[:-1]
+    if tok.endswith("/**"):
+        tok = tok[:-2]
+    elif tok.endswith("/*"):
+        tok = tok[:-1]
+    if not tok or "://" in tok or tok.startswith("http"):
+        return ""
+    return normalize_repo_path(tok)
+
+
+def _looks_like_repo_slash_path(norm_p):
+    if not norm_p or norm_p in _PROSE_SLASH_SKIP or re.fullmatch(r"\d+(?:/\d+)+", norm_p):
+        return False
+    if norm_p.startswith(_REPO_ROOT_PREFIXES) or norm_p.count("/") >= 2:
+        return True
+    last = norm_p.rsplit("/", 1)[-1]
+    return "." in last or "." in norm_p.split("/", 1)[0]
 
 
 def classify_intake(brief_path, contract_path=None, repo_dir=None, owned_paths=()):
-    """Classify a pending ship brief/contract/owned_paths into Rows 1-3 before worktree allocation."""
-    trigger_rxs, trig_err = _load_design_gate_triggers()
-    if trig_err:
-        return {"ok": False, "error": trig_err}
+    """Classify a pending ship brief/contract/owned_paths into Rows 1-3 using explicit flags and real paths only."""
     try:
         brief_bytes, _ = read_regular_file(brief_path)
         brief_text = brief_bytes.decode("utf-8")
@@ -956,15 +961,25 @@ def classify_intake(brief_path, contract_path=None, repo_dir=None, owned_paths=(
                     contract_text = cbytes.decode("utf-8")
                 except (OSError, UnicodeError) as exc:
                     return {"ok": False, "error": f"contract {c_cand} unreadable: {exc}"}
-    declared = _extract_design_gate_markers(brief_text)
     intake_text = _extract_intake_text(brief_text, contract_text)
-    owned_norm = [normalize_repo_path(op) for op in owned_paths]
-    text_norm = [normalize_repo_path(m.group(1)) for m in _INTAKE_SLASH_PATH_RE.finditer(intake_text)]
+    declared = _extract_design_gate_markers(brief_text)
+    explicit_flags = _extract_explicit_design_flags(brief_text, intake_text)
+    scope_text = _extract_scope_text(brief_text, contract_text)
+    owned_norm = [normalize_repo_path(op) for op in owned_paths if str(op).strip()]
+    path_cands = []
+    for m in _INTAKE_SCOPE_TOKEN_RE.finditer(scope_text):
+        np = _clean_intake_path_token(m.group(1) or m.group(2))
+        if np and ("/" in np or np.startswith(".") or "." in np) and np not in path_cands:
+            path_cands.append(np)
+    for m in _INTAKE_SLASH_PATH_RE.finditer(intake_text):
+        np = _clean_intake_path_token(m.group(1))
+        if np and _looks_like_repo_slash_path(np) and np not in path_cands:
+            path_cands.append(np)
     # Only query git HEAD^{tree} and dynamic inventory when owned_paths has a non-excluded path
-    # or intake_text names a slash path not already decided by static prefix/pattern rules.
+    # or extracted repo paths include a slash path not already decided by static prefix/pattern rules.
     need_dynamic = any(not _is_excluded_repo_path(np) for np in owned_norm) or any(
-        not _is_excluded_repo_path(np) and not _classify_single_path(np, _EMPTY_SET, _EMPTY_SET, True)
-        for np in text_norm
+        "/" in np and not _is_excluded_repo_path(np) and not _classify_single_path(np, _EMPTY_SET, _EMPTY_SET, True)
+        for np in path_cands
     )
     row1_dyn, row3_dyn = _EMPTY_SET, _EMPTY_SET
     if need_dynamic and repo_dir and git_run(repo_dir, "cat-file", "-e", "HEAD^{tree}").returncode == 0:
@@ -973,21 +988,13 @@ def classify_intake(brief_path, contract_path=None, repo_dir=None, owned_paths=(
             return {"ok": False, "error": derr}
         row1_dyn, row3_dyn = r1, r3
     matched = {"guard": [], "eval": [], "hook": []}
-    for np in owned_norm:
-        for r in _classify_single_path(np, row1_dyn, row3_dyn, True):
-            matched[r].append(np)
-    for np in text_norm:
+    for np in owned_norm + path_cands:
         for r in _classify_single_path(np, row1_dyn, row3_dyn, True):
             if np not in matched[r]:
                 matched[r].append(np)
-    for row in ("guard", "eval", "hook"):
-        hit = trigger_rxs[row].search(intake_text)
-        if hit and hit.group(0) not in matched[row]:
-            matched[row].append(hit.group(0))
-    for row, rx in _INTAKE_PATH_TRIGGERS:
-        hit = rx.search(intake_text)
-        if hit and hit.group(0) not in matched[row]:
-            matched[row].append(hit.group(0))
+    for row, flag_tok in explicit_flags.items():
+        if flag_tok not in matched[row]:
+            matched[row].append(flag_tok)
     rows = sorted(r for r, mlist in matched.items() if mlist)
     return {"ok": True, "rows": rows, "declared_scopes": declared, "matched_tokens": matched}
 
@@ -1626,18 +1633,26 @@ def parse_pre_code_headers(
         if not round_markers:
             rounds_to_check.append((1, r1_fields, lines[r1_body_start:], True))
         else:
-            if len(round_markers) > 1 or round_markers[0][1] != 2 or round_markers[0][2] != 2:
+            if len(round_markers) > 2:
                 return _ret(["pre-code-check.md only permits append-only Round 1/2 followed by Round 2/2"], [], check_mtime)
-            r2_marker = round_markers[0][0]
+            expected_rounds = [2] if len(round_markers) == 1 else [2, 3]
+            if [m[1] for m in round_markers] != expected_rounds or (len(round_markers) == 1 and round_markers[0][2] != 2) or any(m[2] not in (2, 3) for m in round_markers):
+                return _ret(["pre-code-check.md only permits append-only Round 1/2 followed by Round 2/2"], [], check_mtime)
             header_re = re.compile(r"^\s*(Model|Verdict|Plan-SHA256|Eval-Plan-SHA256|Design-SHA256|Round):\s*(.+?)\s*$", re.IGNORECASE)
-            r2_start = r2_marker
-            while r2_start > r1_body_start and lines[r2_start - 1].strip() and header_re.match(lines[r2_start - 1]):
-                r2_start -= 1
-            rounds_to_check.append((1, r1_fields, lines[r1_body_start:r2_start], False))
-            r2_fields, r2_body_start, r2_started = _parse_single_header_block(lines, r2_start)
-            if not r2_started or len(r2_fields["round"]) != 1:
-                return _ret(["pre-code-check.md Round 2/2 header block malformed"], [], check_mtime)
-            rounds_to_check.append((2, r2_fields, lines[r2_body_start:], True))
+            starts = []
+            for r_marker, _, _ in round_markers:
+                prev_limit = starts[-1] + 1 if starts else r1_body_start
+                rs = r_marker
+                while rs > prev_limit and lines[rs - 1].strip() and header_re.match(lines[rs - 1]):
+                    rs -= 1
+                starts.append(rs)
+            rounds_to_check.append((1, r1_fields, lines[r1_body_start:starts[0]], False))
+            for idx_m, (r_num, _, _) in enumerate(round_markers):
+                end_idx = starts[idx_m + 1] if idx_m + 1 < len(starts) else len(lines)
+                rf, r_body_start, r_started = _parse_single_header_block(lines, starts[idx_m])
+                if not r_started or len(rf["round"]) != 1:
+                    return _ret([f"pre-code-check.md Round {r_num} header block malformed"], [], check_mtime)
+                rounds_to_check.append((r_num, rf, lines[r_body_start:end_idx], idx_m + 1 == len(round_markers)))
     else:
         if round_markers:
             return _ret(["pre-code-check.md cannot append Round 2/2 without leading Round: 1/2 header"], [], check_mtime)
@@ -3428,31 +3443,6 @@ def _check_pre_code_worktree_clean(repo_dir, record_dir, allow_late=False):
     return None
 
 
-def _select_pre_code_reviewer(config_dir, author_models, explicit_model=""):
-    rr = load_runner_module()
-    if config_dir is None:
-        return None, "missing supervisor config_dir"
-    try:
-        rules = strict_json_loads((config_dir / "crew-dispatch.json").read_text(encoding="utf-8")).get("rules", [])
-    except (OSError, UnicodeError, ValueError) as exc:
-        return None, f"config/crew-dispatch.json unreadable: {exc}"
-    matching = [r for r in rules if isinstance(r, dict) and str(r.get("when", "")).startswith("Isolated independent quality review")]
-    if len(matching) != 1:
-        return None, f"config/crew-dispatch.json missing unique isolated quality review rule"
-    entries = [e for tier in ("use", "fallback") for e in (matching[0].get(tier) or []) if isinstance(e, dict) and isinstance(e.get("model"), str)]
-    author_fams = {derive_model_family(m) for m in author_models if m}
-    for entry in entries:
-        m = entry["model"]
-        if explicit_model and m != explicit_model:
-            continue
-        fam = derive_model_family(m)
-        if fam == "unknown" or fam in author_fams:
-            continue
-        if entry.get("harness") in rr.HARNESSES:
-            return entry, None
-    return None, "no cross-family reviewer entry in config/crew-dispatch.json"
-
-
 def _copy_if_regular(src, dest, mode=0o444):
     if not os.path.lexists(str(src)):
         return None, None
@@ -3527,26 +3517,39 @@ def run_pre_code_check(args):
         authors = [meta_vals["model"]]
     if not authors:
         authors = ["claude-opus-4-6"]
-    rev_entry, rerr = _select_pre_code_reviewer(config_dir, authors, explicit_model=args.model)
-    if rerr:
-        return {"ok": False, "reason": rerr}
-
-    round_num = args.round
-    if round_num not in (1, 2):
-        return {"ok": False, "reason": "--round must be 1 or 2"}
+    rr = load_runner_module()
+    gate_rounds = load_gate_rounds_module()
+    plan_r = gate_rounds.begin_pre_code_attempt(
+        state_dir, task_id, config_dir, authors, rr.HARNESSES, explicit_model=args.model,
+    )
+    if plan_r["action"] == "error":
+        return {"ok": False, "reason": plan_r["reason"]}
+    if plan_r["action"] == "quarantined":
+        return {
+            "ok": False,
+            "quarantined": "quarantined:round-cap",
+            "protected": plan_r["protected"],
+            "reason": f"quarantined:round-cap: {plan_r['reason']}",
+        }
+    rev_entry = plan_r["entry"]
+    round_num = plan_r["round_num"]
+    is_tiebreak = plan_r["is_tiebreak"]
     existing_pre = record_dir / "pre-code-check.md"
     existing_pre_text = ""
-    if round_num == 2:
-        if not os.path.lexists(str(existing_pre)):
-            return {"ok": False, "reason": "--round 2 requires existing Round 1/2 pre-code-check.md"}
-        raw_ep, _ = read_regular_file(existing_pre)
-        existing_pre_text = raw_ep.decode("utf-8")
+    if round_num >= 2:
+        if os.path.lexists(str(existing_pre)):
+            raw_ep, _ = read_regular_file(existing_pre)
+            existing_pre_text = raw_ep.decode("utf-8")
+        else:
+            arch1 = gate_rounds.pre_code_archive_path(state_dir, task_id, 1)
+            if os.path.lexists(str(arch1)):
+                raw_a1, _ = read_regular_file(arch1)
+                existing_pre_text = raw_a1.decode("utf-8")
 
     staging = state_dir / f"{task_id}.pre-code-staging-{os.getpid()}"
     if os.path.lexists(str(staging)):
         shutil.rmtree(staging, ignore_errors=True)
     staging.mkdir(parents=True, mode=0o700)
-    rr = load_runner_module()
     scratch = Path(tempfile.mkdtemp(prefix=f"fm-precode-{task_id}-"))
     try:
         _copy_if_regular(record_dir / "case-plan.json", staging / "case-plan.json")
@@ -3556,19 +3559,25 @@ def run_pre_code_check(args):
         if eval_bytes is not None:
             _copy_if_regular(record_dir / "eval-plan.json", staging / "eval-plan.json")
             _copy_if_regular(record_dir / "eval-plan.sha256", staging / "eval-plan.sha256")
+        if round_num >= 2 and existing_pre_text.strip():
+            _atomic_write_readonly(staging / "prior-pre-code-check.md", existing_pre_text.encode("utf-8"), mode=0o444)
         for sf in staging.iterdir():
             shutil.copy2(sf, scratch / sf.name)
             os.chmod(scratch / sf.name, 0o444)
 
+        round_hdr_val = f"{round_num}/{2 if round_num <= 2 else round_num}"
+        closure_hints = gate_rounds.build_closure_scope_lines(existing_pre_text, "Round 1") if round_num >= 2 else []
+        prior_clause = ", and staged prior-pre-code-check.md (prior round findings)." if round_num >= 2 and existing_pre_text.strip() else "."
         prompt_lines = [
-            f"Pre-code review for task_id: {task_id} (Round: {round_num}/2)",
+            f"Pre-code review for task_id: {task_id} (Round: {round_hdr_val})",
             f"Plan-SHA256: {plan_sha}",
             f"Eval-Plan-SHA256: {eval_sha}" if eval_sha else "",
             f"Design-SHA256: {design_sha}" if design_sha else "",
-            "Review staged case-plan.json, eval-plan.json (if present), design.md, and contract.md.",
+            *closure_hints,
+            f"Review staged case-plan.json, eval-plan.json (if present), design.md, contract.md{prior_clause}",
             "Write pre-code-check.md in this directory with leading headers:",
             f"Model: {rev_entry['model']}",
-            f"Round: {round_num}/2",
+            f"Round: {round_hdr_val}",
             "Verdict: PASS | PASS WITH NOTES | FAIL",
             f"Plan-SHA256: {plan_sha}",
             f"Eval-Plan-SHA256: {eval_sha}" if eval_sha else "",
@@ -3582,15 +3591,19 @@ def run_pre_code_check(args):
         proc = subprocess.run(cmd, cwd=str(scratch), env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, check=False)
         rec_file = harness.record(proc.stdout or "")
         if rec_file is None or not os.path.lexists(str(rec_file)) or Path(rec_file).is_symlink():
+            gate_rounds.finish_pre_code_attempt(state_dir, task_id, "FAIL", [], is_tiebreak)
             return {"ok": False, "reason": f"pre-code reviewer child left no valid session record (rc={proc.returncode})"}
         sess_bytes, _ = read_regular_file(rec_file)
         served, prompts, sess_err = _extract_session_served_models_and_prompts(sess_bytes)
         if sess_err:
+            gate_rounds.finish_pre_code_attempt(state_dir, task_id, "FAIL", [], is_tiebreak)
             return {"ok": False, "reason": sess_err}
         if verify_reviewer_independence(served, authors, []):
+            gate_rounds.finish_pre_code_attempt(state_dir, task_id, "FAIL", served, is_tiebreak)
             return {"ok": False, "reason": f"child served_models {served} failed cross-family independence against {authors}"}
         joined_p = "\n".join(prompts)
         if task_id not in joined_p or plan_sha not in joined_p or (design_sha and design_sha not in joined_p) or (eval_sha and eval_sha not in joined_p):
+            gate_rounds.finish_pre_code_attempt(state_dir, task_id, "FAIL", served, is_tiebreak)
             return {"ok": False, "reason": "child session transcript missing prompt-digest binding"}
 
         cand_md = None
@@ -3600,17 +3613,20 @@ def run_pre_code_check(args):
                 cand_md = raw_c.decode("utf-8")
                 break
         if cand_md is None:
+            gate_rounds.finish_pre_code_attempt(state_dir, task_id, "FAIL", served, is_tiebreak)
             return {"ok": False, "reason": "pre-code reviewer produced no pre-code-check.md"}
 
-        combined_md = cand_md if round_num == 1 else (existing_pre_text.rstrip() + "\n\n" + cand_md.lstrip())
+        combined_md = cand_md if (round_num == 1 or not existing_pre_text.strip()) else (existing_pre_text.rstrip() + "\n\n" + cand_md.lstrip())
         tmp_check = staging / "pre-code-check.md"
         _atomic_write_readonly(tmp_check, combined_md.encode("utf-8"), mode=0o600)
         p_reasons, p_models, _, p_meta = parse_pre_code_headers(
             tmp_check, plan_sha, staging / "design.md", expected_eval_sha=eval_sha, return_meta=True
         )
         if p_reasons and p_meta.get("verdict") != "FAIL":
+            gate_rounds.finish_pre_code_attempt(state_dir, task_id, "FAIL", served, is_tiebreak)
             return {"ok": False, "reason": "; ".join(p_reasons)}
         if p_meta.get("verdict") in VALID_VERDICTS and ({derive_model_family(m) for m in p_models} != {derive_model_family(m) for m in served}):
+            gate_rounds.finish_pre_code_attempt(state_dir, task_id, "FAIL", served, is_tiebreak)
             return {"ok": False, "reason": "pre-code-check.md Model header family mismatches child served_models"}
 
         dirty_after = _check_pre_code_worktree_clean(repo_dir, record_dir, allow_late=args.allow_late)
@@ -3621,9 +3637,21 @@ def run_pre_code_check(args):
             if cnt2.returncode != 0 or int(cnt2.stdout.strip() or "-1") != 0:
                 return {"ok": False, "reason": "commits landed during pre-code check"}
 
+        verdict_val = p_meta.get("verdict") or ("FAIL" if p_reasons else "PASS")
+        fin_r = gate_rounds.finish_pre_code_attempt(state_dir, task_id, verdict_val, served, is_tiebreak)
         sess_dest = state_dir / f"{task_id}.pre-code-session-r{round_num}.jsonl"
         _atomic_write_readonly(sess_dest, sess_bytes, mode=0o444)
+        _atomic_write_readonly(gate_rounds.pre_code_archive_path(state_dir, task_id, round_num), cand_md.encode("utf-8"), mode=0o444)
         _atomic_write_readonly(existing_pre, combined_md.encode("utf-8"), mode=0o644)
+        if fin_r["quarantined"]:
+            return {
+                "ok": False,
+                "quarantined": "quarantined:round-cap",
+                "protected": fin_r["protected"],
+                "round": round_num,
+                "verdict": verdict_val,
+                "reason": f"quarantined:round-cap: alternate-family tie-break returned {verdict_val}",
+            }
         tree_at_seal = git_run(repo_dir, "rev-parse", "--verify", "HEAD^{tree}").stdout.strip()
         seal_doc = {
             "schema": "fm-pre-code-seal.v1",
@@ -3640,7 +3668,7 @@ def run_pre_code_check(args):
             "design_sha256": design_sha or "",
             "pre_code_check_sha256": hashlib.sha256(combined_md.encode("utf-8")).hexdigest(),
             "round": round_num,
-            "pre_code_verdict": p_meta.get("verdict") or ("FAIL" if p_reasons else "PASS"),
+            "pre_code_verdict": verdict_val,
             "authenticated_served_models": served,
             "session_receipt_path": str(sess_dest),
             "session_receipt_sha256": hashlib.sha256(sess_bytes).hexdigest(),

@@ -356,6 +356,15 @@ fm_dod_check_contract_path() {
   printf '%s\n' "$checker"
 }
 
+# Normalize unambiguous DoD tier tags in <contract> atomically via check_contract.py.
+fm_contract_normalize() {  # <contract>
+  local contract=$1 checker
+  [ -f "$contract" ] && [ -w "$contract" ] || return 0
+  checker=$(fm_dod_check_contract_path)
+  [ -n "$checker" ] && [ -f "$checker" ] || return 0
+  python3 "$checker" --normalize --in-place "$contract" >/dev/null 2>&1 || true
+}
+
 # Print every reason the contract file cannot be consumed and return 0; return
 # 1 and print nothing when it passes check_contract.py --stage export.
 fm_contract_problems() {  # [--no-git-fallback] <contract> [repo-root] [logical-path]

@@ -1645,8 +1645,37 @@ def format_dod_problems(res: dict) -> list[str]:
     return lines
 
 
+_TAG_RE = r"\*\(\s*(?:mandatory|supporting)\s*\)\*|\[\s*(?:tier\s*[:=]\s*)?(?:mandatory|supporting)\s*\]|\(\s*(?:tier\s*[:=]\s*)?(?:mandatory|supporting)\s*\)|\*\*\s*(?:\(\s*)?(?:mandatory|supporting)(?:\s*\))?\s*\*\*|\*\(\s*(?:mandatory|supporting)\s*\)|\(\s*(?:mandatory|supporting)\s*\)\*|_\(?\s*(?:mandatory|supporting)\s*\)?_"
+_CARD_TAG_TAIL_RE = re.compile(rf"\s+({_TAG_RE})\s*[.,;:-]*\s*$", re.I)
+_CONT_TAG_LINE_RE = re.compile(rf"^(\s{{2,4}})({_TAG_RE})\s*[.,;:-]*\s*$", re.I)
+
+def normalize_contract_text(raw_text: str) -> str:
+    """Normalize unambiguous canonical DoD tier tags to *(mandatory)* / *(supporting)*."""
+    lines, out, in_dod, saw_h2, h3_tier, fence = raw_text.splitlines(keepends=True), [], True, False, None, ("", 0)
+    for idx, line in enumerate(lines):
+        eol = "\r\n" if line.endswith("\r\n") else ("\n" if line.endswith("\n") else "")
+        body = line[:-len(eol)] if eol else line
+        s = body.lstrip(" ")
+        if (len(body) - len(s)) <= 3 and (s.startswith("```") or s.startswith("~~~")):
+            run = len(s) - len(s.lstrip(s[0]))
+            if not fence[0]: fence = (s[0], run); out.append(line); continue
+            if s[0] == fence[0] and run >= fence[1] and not s[run:].strip(): fence = ("", 0); out.append(line); continue
+        if fence[0]: out.append(line); continue
+        if H1_RE.match(body): in_dod, h3_tier = (False if saw_h2 else in_dod), None
+        elif (m2 := H2_RE.match(body)): saw_h2, in_dod, h3_tier = True, (re.sub(r"\s*\([^)]*\)\s*$", "", m2.group(1).strip()).strip() == "Definition Of Done"), None
+        elif in_dod and (m3 := H3_RE.match(body)): ht = m3.group(1).strip(); h3_tier = "mandatory" if re.match(r"^(?:mandatory|required)\b", ht, re.I) else ("supporting" if re.match(r"^supporting\b", ht, re.I) else None)
+        elif in_dod and CARD_CANDIDATE_RE.match(body):
+            if (mt := _CARD_TAG_TAIL_RE.search(body)): body = f"{body[:mt.start()]} *({'mandatory' if 'mandatory' in mt.group(1).lower() else 'supporting'})*"
+            elif not re.search(r"\*\([^)]*(?:mandatory|supporting)[^)]*\)\*", body, re.I) and h3_tier:
+                nxt = lines[idx + 1].rstrip("\r\n") if idx + 1 < len(lines) else ""
+                if not (_CONT_TAG_LINE_RE.match(nxt) or re.match(r"^\s{2,4}\*\([^)]*(?:mandatory|supporting)", nxt, re.I)): body = f"{body.rstrip()} *({h3_tier})*"
+        elif in_dod and (mc2 := _CONT_TAG_LINE_RE.match(body)): body = f"{mc2.group(1)}*({'mandatory' if 'mandatory' in mc2.group(2).lower() else 'supporting'})*"
+        out.append(body + eol)
+    return "".join(out)
+
 def parse_items_stream(raw_text: str) -> tuple[list[tuple[str, str, str]], list[str]]:
     """Parse Definition Of Done items (tiered/contract cards and legacy Source: items) into (items, errors)."""
+    raw_text = normalize_contract_text(raw_text)
     items: list[tuple[str, str, str]] = []
     errs: list[str] = []
     t_id = ""
@@ -1783,8 +1812,16 @@ def main() -> int:
     parser.add_argument("--no-git-fallback", action="store_true", help="Disable read-only origin/<default-branch> referent fallback on lagging checkouts.")
     parser.add_argument("--dod-problems", action="store_true", help="Emit concise structural DoD/Exit lines when present, else full export failure output.")
     parser.add_argument("--parse-items", action="store_true", help="Parse Definition Of Done items from stdin or file and emit machine-readable rows.")
+    parser.add_argument("--normalize", action="store_true", help="Normalize unambiguous DoD tier tags.")
+    parser.add_argument("--in-place", action="store_true", help="Rewrite target file(s) with --normalize.")
     parser.add_argument("--json", action="store_true", help="Emit JSON output.")
     args = parser.parse_args()
+    if args.normalize:
+        for t in (args.contracts or [None]):
+            raw = t.read_text(encoding="utf-8") if t else sys.stdin.read()
+            norm = normalize_contract_text(raw)
+            (t.write_text(norm, encoding="utf-8") if norm != raw else None) if (args.in_place and t) else sys.stdout.write(norm)
+        return 0
 
     if args.parse_items:
         raw_text = args.contracts[0].read_text(encoding="utf-8") if args.contracts else sys.stdin.read()

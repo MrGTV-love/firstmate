@@ -523,7 +523,7 @@ PY
     return 1
   fi
 
-  eval "$("$py_bin" - "$resolved_info" <<'PY'
+eval "$("$py_bin" - "$resolved_info" <<'PY'
 import json, shlex, sys
 d = json.loads(sys.argv[1])
 for k, v in (
@@ -539,6 +539,10 @@ for k, v in (
     print(f"{k}={shlex.quote(str(v))}")
 PY
 )"
+  PREPUSH_REC_DIR="$rec_dir"
+  PREPUSH_STATE_DIR="$state_dir"
+  PREPUSH_TASK_ID="$task_id"
+  PREPUSH_SEAL_FILE="$seal_file"
 
   if [ "$kind" = scout ]; then
     echo "fm-prepush-check: design-gate readiness exempted for kind=scout"
@@ -587,17 +591,46 @@ PY
   fi
 }
 
+PREPUSH_REC_DIR="${EXPLICIT_RECORD_DIR:-}"
+PREPUSH_STATE_DIR=""
+PREPUSH_TASK_ID=""
+PREPUSH_SEAL_FILE=""
 check_diff_design_readiness || exit 1
 
 GUARD_FAILED=0
+FAST_GUARDS_RC=0
+CORRECT_LINT_RC=0
+LINT_RC=0
 run_ci_guard() {  # <repo-relative script> <args...>
-  local script=$1 rc=0 start=$SECONDS
+  local script=$1 rc=0 start=$SECONDS out_tmp="" c_rc=""
   shift
   [ -x "$script" ] || return 0
   echo "fm-prepush-check: running $script $*"
-  "./$script" "$@" || rc=$?
+  out_tmp=$(mktemp "${TMPDIR:-/tmp}/fm-prepush-guard.XXXXXX")
+  if "./$script" "$@" > "$out_tmp"; then rc=0; else rc=$?; fi
+  cat -- "$out_tmp"
   echo "CI_GUARD $script rc=$rc secs=$((SECONDS - start))"
+  case "$script" in
+    bin/fm-fast-guards.sh|bin/fm-pr-guards.sh)
+      FAST_GUARDS_RC=$rc
+      c_rc=$(grep -E '^PR_GUARD correct rc=' "$out_tmp" | tail -n 1 | sed 's/^PR_GUARD correct rc=//' || true)
+      CORRECT_LINT_RC=${c_rc:-$rc}
+      ;;
+    bin/fm-lint.sh) LINT_RC=$rc ;;
+  esac
+  rm -f -- "$out_tmp"
   [ "$rc" -eq 0 ] || GUARD_FAILED=1
+}
+emit_evidence_manifest() {
+  local rec_target="${PREPUSH_REC_DIR:-}" mode="${1:-write}"
+  [ -n "$rec_target" ] && [ -d "$rec_target" ] && [ ! -L "$rec_target" ] && [ -f "$SCRIPT_DIR/fm_evidence_manifest.py" ] || return 0
+  if [ "$mode" = invalidate ]; then
+    python3 "$SCRIPT_DIR/fm_evidence_manifest.py" invalidate --record-dir "$rec_target" >/dev/null 2>&1 || true
+    return 0
+  fi
+  python3 "$SCRIPT_DIR/fm_evidence_manifest.py" write --record-dir "$rec_target" --repo-dir "$TOPLEVEL" \
+    --base "$BASE_SHA" --head "$HEAD_SHA" --state-dir "${PREPUSH_STATE_DIR:-}" --task-id "${PREPUSH_TASK_ID:-}" \
+    --seal-file "${PREPUSH_SEAL_FILE:-}" --fast-guards-rc "$FAST_GUARDS_RC" --correct-lint-rc "$CORRECT_LINT_RC" --lint-rc "$LINT_RC" >/dev/null 2>&1 || true
 }
 if [ -x "$TOPLEVEL/bin/fm-fast-guards.sh" ]; then
   run_ci_guard bin/fm-fast-guards.sh --base "$RESOLVED_BASE" --root "$TOPLEVEL" --skip-lint
@@ -607,12 +640,14 @@ else
 fi
 run_ci_guard bin/fm-lint.sh --changed-base "$BASE_SHA"
 if [ "$GUARD_FAILED" -ne 0 ]; then
+  emit_evidence_manifest invalidate
   echo "fm-prepush-check: FAIL: a CI guard above failed, so CI would fail the same way; fix it before pushing" >&2
   exit 1
 fi
 
 if [ ! -f .pre-commit-config.yaml ]; then
   echo "fm-prepush-check: no .pre-commit-config.yaml in $TOPLEVEL; nothing to run"
+  emit_evidence_manifest
   exit 0
 fi
 
@@ -628,4 +663,7 @@ fi
 BRANCH_REF=$(git symbolic-ref --quiet HEAD 2>/dev/null || printf 'HEAD')
 REMOTE_URL=$(git remote get-url --push origin 2>/dev/null || true)
 
-"${RUNNER[@]}" run --hook-stage pre-push --from-ref "$BASE_SHA" --to-ref "$HEAD_SHA" --local-branch "$BRANCH_REF" --remote-branch "$BRANCH_REF" --remote-name origin --remote-url "$REMOTE_URL"
+pc_rc=0
+"${RUNNER[@]}" run --hook-stage pre-push --from-ref "$BASE_SHA" --to-ref "$HEAD_SHA" --local-branch "$BRANCH_REF" --remote-branch "$BRANCH_REF" --remote-name origin --remote-url "$REMOTE_URL" || pc_rc=$?
+[ "$pc_rc" -eq 0 ] || { emit_evidence_manifest invalidate; exit "$pc_rc"; }
+emit_evidence_manifest

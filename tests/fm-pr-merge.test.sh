@@ -3184,7 +3184,7 @@ test_auto_review_retries_a_wake_that_failed_to_append() {
 }
 
 test_auto_review_scopes_closure_rereviews_and_keeps_reading_failed_heads() {
-  local case_dir h1 h2 h3 h4 dir2 patch2 contract2 dir_after
+  local case_dir h1 h2 h3 dir2 patch2 contract2 dir_after
   # After a recorded FAIL on h1, pushing fix commit h2 builds a closure-scoped review pack
   # carrying closure-diff.patch (only h1..h2) and the prior FAIL report in contract.md.
   case_dir=$(auto_case closure-pack)
@@ -3224,48 +3224,54 @@ test_auto_review_scopes_closure_rereviews_and_keeps_reading_failed_heads() {
   expect_code 1 "$(auto_merges "$case_dir")" "closure-pack: h3 PASS merges once"
   auto_dump "$case_dir" "closure pack after FAIL, reset after PASS"
 
-  # Three consecutive distinct failed heads reach the notice count: h4 still gets its closure-scoped read,
-  # nothing is held, and Main gets one informational wake for h4.
+  # After 2 failed heads on a standard non-protected PR, round > 2 runs 1 alternate-family tie-break
+  # when an unburned 3rd family exists, and transitions cleanly to quarantined:round-cap with 0 new Captain wakes.
   case_dir=$(auto_case loop-notice)
   auto_mode "$case_dir" "$AUTO_SONNET" fail
   auto_step "$case_dir"; auto_wait "$case_dir"; auto_step "$case_dir"
   auto_push "$case_dir"
   auto_step "$case_dir"; auto_wait "$case_dir"; auto_step "$case_dir"
-  printf 'round3-redesigned\n' > "$case_dir/wt/changed.txt"
-  git -C "$case_dir/wt" commit -q -am 'round 3 redesign'
+  local wakes_after_r2
+  wakes_after_r2=$(auto_wakes "$case_dir")
+  printf 'round3-after-r2-fail\n' > "$case_dir/wt/changed.txt"
+  git -C "$case_dir/wt" commit -q -am 'round 3 candidate'
   auto_publish_head "$case_dir" h3
   h3=$(auto_sha "$case_dir" h3)
-  auto_step "$case_dir"
-  expect_code 2 "$(auto_calls "$case_dir")" "loop-cap: third head after 2 FAILs without redesign.json must not dispatch"
-  case $(auto_state "$case_dir") in "held: premise redesign required (2 consecutive failed heads: "*) ;;
-    *) fail "loop-cap: expected premise redesign hold, got: $(auto_state "$case_dir")" ;; esac
-  cat >"$case_dir/home/data/task-x1/redesign.json" <<JSON
-{"schema":"fm-premise-redesign.v1","head":"$h3","abandoned_premise":"patch rollup reconciliation","new_premise":"read authoritative single view","deleted_or_replaced":["changed.txt"],"eliminated_failure_classes":["stale-patch-drift"]}
-JSON
+  auto_mode "$case_dir" "$AUTO_DEEPSEEK" fail
   auto_step "$case_dir"; auto_wait "$case_dir"; auto_step "$case_dir"
-  expect_code 3 "$(auto_calls "$case_dir")" "loop-notice: three failed heads should each be read once"
-  expect_code 0 "$(auto_count 'review-loop-notice' "$case_dir/state/.wake-queue")" "loop-notice: fewer failed heads than the count send no notice"
-  auto_mode "$case_dir" "$AUTO_SONNET" pass
-  printf 'round4-redesigned\n' > "$case_dir/wt/changed.txt"
-  git -C "$case_dir/wt" commit -q -am 'round 4 redesign'
+  expect_code 3 "$(auto_calls "$case_dir")" "loop-cap: h3 must dispatch 1 alternate-family tie-break (DeepSeek)"
+  grep -qF "$AUTO_DEEPSEEK" "$case_dir/runner.calls" || fail "loop-cap: h3 tie-break must select unburned 3rd family $AUTO_DEEPSEEK"
+  case $(auto_state "$case_dir") in "quarantined:round-cap"*) ;;
+    *) fail "loop-cap: expected quarantined:round-cap after tie-break FAIL, got: $(auto_state "$case_dir")" ;; esac
+  grep -qx 'quarantined_status=quarantined:round-cap' "$case_dir/state/task-x1.meta" \
+    || fail "loop-cap: state/task-x1.meta missing quarantined_status=quarantined:round-cap"
+  grep -qx 'post_code_review_rounds=3' "$case_dir/state/task-x1.meta" \
+    || fail "loop-cap: state/task-x1.meta missing monotonic post_code_review_rounds=3"
+  expect_code "$wakes_after_r2" "$(auto_wakes "$case_dir")" "loop-cap: tie-break fail/quarantine must emit 0 Captain wakes"
+  # Subsequent head push stays quarantined with 0 new reads and 0 Captain wakes.
+  printf 'round4-after-quarantine\n' > "$case_dir/wt/changed.txt"
+  git -C "$case_dir/wt" commit -q -am 'round 4 after quarantine'
   auto_publish_head "$case_dir" h4
-  h4=$(auto_sha "$case_dir" h4)
-  cat >"$case_dir/home/data/task-x1/redesign.json" <<JSON
-{"schema":"fm-premise-redesign.v1","head":"$h4","abandoned_premise":"authoritative single view with stale cache","new_premise":"direct non-cached state read","deleted_or_replaced":["changed.txt"],"eliminated_failure_classes":["stale-cache-drift"]}
-JSON
-  auto_step "$case_dir"; auto_wait "$case_dir"
-  expect_code 4 "$(auto_calls "$case_dir")" "loop-notice: the fourth head after 3 consecutive FAILs must still be read"
-  grep -qF '<!-- closure-re-review -->' "$case_dir/state/.pr-auto-review/task-x1.d/${h4:0:12}-$(auto_slug "$AUTO_SONNET")/contract.md" \
-    || fail "loop-notice: the fourth head's read must stay closure-scoped"
-  expect_code 1 "$(auto_count "pr-review:task-x1:${h4:0:12}:review-loop-notice" "$case_dir/state/.wake-queue")" \
-    "loop-notice: Main gets one informational wake for the head"
-  auto_step "$case_dir"; auto_step "$case_dir"
-  expect_code 1 "$(auto_count "pr-review:task-x1:${h4:0:12}:review-loop-notice" "$case_dir/state/.wake-queue")" \
-    "loop-notice: repeat passes must not wake Main again for the head"
-  expect_code 1 "$(auto_merges "$case_dir")" "loop-notice: the fourth head's PASS merges with no Main step"
-  case $(auto_state "$case_dir") in "held:"*) fail "loop-notice: nothing may be held, got: $(auto_state "$case_dir")" ;; esac
-  auto_dump "$case_dir" "review loop notice after 3 consecutive FAILs"
-  pass "re-reviews after FAIL carry a scoped closure pack and incremental fix diff, PASS resets the streak, and failed heads past the count keep being read with one informational wake"
+  auto_step "$case_dir"
+  expect_code 3 "$(auto_calls "$case_dir")" "loop-cap: quarantined task must not run additional reader calls"
+  expect_code "$wakes_after_r2" "$(auto_wakes "$case_dir")" "loop-cap: quarantined task must not wake Captain on h4"
+
+  # Control: when alternate-family tie-break (DeepSeek) PASSes on h3, it merges cleanly!
+  case_dir=$(auto_case loop-tiebreak-pass)
+  auto_mode "$case_dir" "$AUTO_SONNET" fail
+  auto_step "$case_dir"; auto_wait "$case_dir"; auto_step "$case_dir"
+  auto_push "$case_dir"
+  auto_step "$case_dir"; auto_wait "$case_dir"; auto_step "$case_dir"
+  printf 'round3-tiebreak-fix\n' > "$case_dir/wt/changed.txt"
+  git -C "$case_dir/wt" commit -q -am 'round 3 tiebreak fix'
+  auto_publish_head "$case_dir" h3
+  auto_mode "$case_dir" "$AUTO_DEEPSEEK" pass
+  auto_step "$case_dir"; auto_wait "$case_dir"; auto_step "$case_dir"
+  expect_code 3 "$(auto_calls "$case_dir")" "loop-tiebreak-pass: 2 FAILs + 1 tie-break call expected"
+  expect_code 1 "$(auto_merges "$case_dir")" "loop-tiebreak-pass: DeepSeek tie-break PASS must merge"
+  case $(auto_state "$case_dir") in "held:"*|"quarantined:"*) fail "loop-tiebreak-pass: unexpected hold/quarantine: $(auto_state "$case_dir")" ;; esac
+  auto_dump "$case_dir" "hard 2-round cap with alternate-family tie-break and quarantined:round-cap"
+  pass "re-reviews after FAIL carry a scoped closure pack and incremental fix diff, PASS resets the streak, and round > 2 runs 1 tie-break or quarantines silently"
 }
 
 test_auto_review_ignores_nm_sqlite_and_requires_review_records() {

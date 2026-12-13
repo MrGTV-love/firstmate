@@ -32,7 +32,9 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import importlib.util
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -125,6 +127,20 @@ def cmd_register(args) -> dict:
     raw_text = raw_bytes.decode("utf-8")
     src_path = src_arg.resolve()
     repo_root_path = Path(args.repo_root).resolve() if args.repo_root else None
+    if CHECK_CONTRACT.is_file() and os.access(src_arg, os.W_OK) and not src_arg.is_symlink():
+        spec = importlib.util.spec_from_file_location("fm_check_contract", CHECK_CONTRACT)
+        cc_mod = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = cc_mod
+        spec.loader.exec_module(cc_mod)
+        norm_fn = getattr(cc_mod, "normalize_contract_text", None)
+        if callable(norm_fn):
+            norm_text = norm_fn(raw_text)
+            if norm_text != raw_text:
+                tmp_n = src_path.with_name(f".{src_path.name}.{os.getpid()}.norm")
+                tmp_n.write_text(norm_text, encoding="utf-8")
+                os.replace(tmp_n, src_path)
+                raw_text = norm_text
+                raw_bytes = norm_text.encode("utf-8")
 
     exported = run_check_contract_export(src_path, repo_root_path)
     criteria_manifest = list(exported.get("criteria_manifest") or [])
@@ -137,7 +153,10 @@ def cmd_register(args) -> dict:
         raise RegistryError("CONTRACT_EXPORT_INVALID", "contract has zero parsed DoD criteria", 1)
     if review_exit == "pending" or not review_exit:
         raise RegistryError("CONTRACT_EXPORT_INVALID", "Contract Review Exit is pending or missing", 1)
-    if review_exit == "NOT RUN" and not args.tier0:
+    needs_review = bool(getattr(args, "require_contract_review", False)) or (args.stage not in ("implementation", "live-activation")) or (
+        "contract-review: required" in raw_text.lower() or "## architecture spec" in raw_text.lower()
+    )
+    if review_exit == "NOT RUN" and needs_review and not args.tier0:
         if "tier-0" not in raw_text.lower() and "tier 0" not in raw_text.lower():
             raise RegistryError(
                 "CONTRACT_REVIEW_REQUIRED",
@@ -389,6 +408,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_reg.add_argument("--approved-by", default="")
     p_reg.add_argument("--supersedes-dod-id", default="")
     p_reg.add_argument("--tier0", action="store_true")
+    p_reg.add_argument("--require-contract-review", action="store_true")
     p_reg.add_argument("--ack-tracked-ledger", action="store_true")
 
     p_res = sub.add_parser("resolve", help="Resolve DOD-ID and fail closed with CONTRACT_DRIFT_UNREGISTERED on 1-byte drift.")
