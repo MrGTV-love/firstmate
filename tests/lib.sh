@@ -767,12 +767,137 @@ trap 'fm_test_cleanup; exit 131' QUIT
 # registries; bin/fm-test-run.sh does that once per run.
 FM_TEST_ORPHAN_MAX_AGE_SECONDS=${FM_TEST_ORPHAN_MAX_AGE_SECONDS:-3600}
 
+fm_test_read_marker() {
+  local m=$1 line first=1
+  FM_MARKER_PID=
+  FM_MARKER_ID=
+  [ -f "$m" ] && [ ! -L "$m" ] && [ -O "$m" ] || return 1
+  while IFS= read -r line || [ -n "$line" ]; do
+    if [ "$first" -eq 1 ]; then
+      FM_MARKER_PID=$line
+      first=0
+    elif [ -z "$FM_MARKER_ID" ]; then
+      FM_MARKER_ID=$line
+    else
+      FM_MARKER_ID="$FM_MARKER_ID"$'\n'"$line"
+    fi
+  done < "$m" 2>/dev/null || return 1
+  [ "$first" -eq 0 ]
+}
+
+fm_test_fast_pid_identity() {
+  local pid=$1 proc_root=${FM_PROC_ROOT_OVERRIDE:-/proc} out rc ps_line ps_trimmed=''
+  if [ -r "$proc_root/$pid/stat" ] && [ -r "$proc_root/$pid/cmdline" ]; then
+    fm_test_pid_identity "$pid"
+    return $?
+  fi
+  out=$(COLUMNS=10000 LC_ALL=C ps -p "$pid" -o lstart= -o command= 2>/dev/null)
+  rc=$?
+  if [ "$rc" -eq 126 ]; then
+    fm_test_pid_identity "$pid"
+    return $?
+  fi
+  [ "$rc" -eq 0 ] && [ -n "$out" ] || return 1
+  case "$out" in
+    *$'\n'*)
+      while IFS= read -r ps_line || [ -n "$ps_line" ]; do
+        ps_trimmed="$ps_trimmed${ps_line#"${ps_line%%[![:space:]]*}"}"$'\n'
+      done <<< "$out"
+      printf '%s' "${ps_trimmed%$'\n'}"
+      ;;
+    *) printf '%s' "${out#"${out%%[![:space:]]*}"}" ;;
+  esac
+}
+
+fm_test_marker_is_live() {
+  local m=$1 cur
+  fm_test_read_marker "$m" || return 1
+  case "$FM_MARKER_PID" in '' | *[!0-9]* | 0 | 1) return 1 ;; esac
+  [ "$FM_MARKER_PID" != "$$" ] || return 0
+  [ -n "$FM_MARKER_ID" ] || return 1
+  kill -0 "$FM_MARKER_PID" 2>/dev/null || return 1
+  cur=$(fm_test_fast_pid_identity "$FM_MARKER_PID" 2>/dev/null) || return 1
+  [ -n "$cur" ] && [ "$cur" = "$FM_MARKER_ID" ]
+}
+
+fm_test_marker_is_confirmed_dead() {
+  local m=$1 cur
+  fm_test_read_marker "$m" || return 1
+  case "$FM_MARKER_PID" in '' | *[!0-9]* | 0 | 1) return 1 ;; esac
+  [ "$FM_MARKER_PID" != "$$" ] || return 1
+  ! kill -0 "$FM_MARKER_PID" 2>/dev/null && return 0
+  [ -n "$FM_MARKER_ID" ] || return 1
+  cur=$(fm_test_fast_pid_identity "$FM_MARKER_PID" 2>/dev/null) || return 1
+  [ -n "$cur" ] && [ "$cur" != "$FM_MARKER_ID" ]
+}
+
+fm_test_stamp_one_reaped_shell() {
+  local dshell=$1 root nmarker ndir seen_nested=$'\n'
+  local -a check_roots=("$dshell") proof_args=()
+  if [ -f "$dshell/cleanup" ]; then
+    while IFS= read -r root; do
+      [ -n "$root" ] && [ -d "$root" ] && [ ! -L "$root" ] && check_roots+=("$root")
+    done < "$dshell/cleanup"
+  fi
+  [ -z "$(find "${check_roots[@]}" -type d \( ! -r -o ! -x \) -print -quit 2>/dev/null)" ] || return 0
+  for root in "${check_roots[@]}"; do
+    seen_nested+="$root"$'\n'
+    proof_args+=(--candidate "$root")
+  done
+  while IFS= read -r -d '' nmarker; do
+    [ -f "$nmarker" ] && [ ! -L "$nmarker" ] && [ -O "$nmarker" ] || return 0
+    ndir=$(dirname "$nmarker")
+    case "$seen_nested" in *$'\n'"$ndir"$'\n'*) continue ;; esac
+    seen_nested+="$ndir"$'\n'
+    proof_args+=(--candidate "$ndir")
+  done < <(find "${check_roots[@]}" -mindepth 2 \( -name .fm-lab-home -o -name .fm-test-fixture -o -name .fm-live-lab \) -print0 2>/dev/null)
+  "$ROOT/bin/fm-test-reap-orphans.sh" --require-proof --owners "$FM_TEST_SHELL_DIR/.reap-empty-owners" "${proof_args[@]}" >/dev/null 2>&1 || return 0
+  : > "$dshell/.reaped" 2>/dev/null || true
+}
+
+fm_test_shell_is_pre_dead() {
+  local dshell=$1 root
+  fm_test_marker_is_confirmed_dead "$dshell/.fm-test-fixture" || return 1
+  if [ -e "$dshell/cleanup" ] || [ -L "$dshell/cleanup" ]; then
+    [ -f "$dshell/cleanup" ] && [ ! -L "$dshell/cleanup" ] && [ -O "$dshell/cleanup" ] || return 1
+    while IFS= read -r root; do
+      [ -n "$root" ] || continue
+      if [ -e "$root" ] || [ -L "$root" ]; then
+        [ -d "$root" ] && [ ! -L "$root" ] && [ -O "$root" ] && fm_test_marker_is_confirmed_dead "$root/.fm-test-fixture" || return 1
+      fi
+    done < "$dshell/cleanup"
+  fi
+  return 0
+}
+
+fm_test_stamp_pre_dead_shells() {
+  local dshell root
+  local -a check_roots=()
+  for dshell in "$@"; do
+    [ -d "$dshell" ] && [ ! -L "$dshell" ] && [ -O "$dshell" ] || continue
+    check_roots=("$dshell")
+    if [ -f "$dshell/cleanup" ] && [ ! -L "$dshell/cleanup" ] && [ -O "$dshell/cleanup" ]; then
+      while IFS= read -r root; do
+        [ -n "$root" ] && [ -d "$root" ] && [ ! -L "$root" ] && [ -O "$root" ] && check_roots+=("$root")
+      done < "$dshell/cleanup"
+    fi
+    if [ -z "$(find "${check_roots[@]}" \( -type d \( ! -r -o ! -x \) -o -mindepth 2 \( -name .fm-lab-home -o -name .fm-live-lab \) \) -print -quit 2>/dev/null)" ]; then
+      : > "$dshell/.reaped" 2>/dev/null || true
+    else
+      fm_test_stamp_one_reaped_shell "$dshell"
+    fi
+  done
+}
+
 fm_test_reap_orphans() {
   local marker dir mtime now owner_pid owner_identity current_identity shell root entry
+  local run_dir sub wtmp nshell nroot nmarker nlab reap_rc
   local pattern='fm-test-*' stamp="$FM_TEST_OWNERS_DIR/.legacy-discovery" stamp_mtime
   local kept_list="$FM_TEST_OWNERS_DIR/.legacy-kept" kept_root kept_tmp discovered=0
-  local seen=$'\n'
-  local -a markers=() fm_test_sweep_candidates=() reaper_args=()
+  local shell_live=0 shell_reaped=0 sline
+  local seen=$'\n' nested_seen=$'\n'
+  local -a markers=() existing_markers=() fm_test_sweep_candidates=() reaper_args=()
+  local -a reap_candidates=() pre_dead_shells=() shell_roots=()
   if [ "${FM_TEST_SWEEP_ALL:-0}" = 1 ]; then
     pattern='fm-*'
   else
@@ -791,15 +916,43 @@ fm_test_reap_orphans() {
   fi
   for shell in "$FM_TEST_OWNERS_DIR"/*; do
     [ -d "$shell" ] && [ ! -L "$shell" ] && [ -O "$shell" ] || continue
+    shell_roots=()
+    shell_live=0
+    shell_reaped=0
+    if [ -f "$shell/.reaped" ] && [ ! -L "$shell/.reaped" ] && [ -O "$shell/.reaped" ]; then
+      shell_reaped=1
+    elif [ -f "$shell/.fm-test-fixture" ] && fm_test_marker_is_live "$shell/.fm-test-fixture"; then
+      shell_live=1
+    fi
     # A shell's fixture roots go before its record, which is removed last.
     if [ -f "$shell/cleanup" ] && [ ! -L "$shell/cleanup" ] && [ -O "$shell/cleanup" ]; then
       while IFS= read -r root; do
-        [ -n "$root" ] && [ -f "$root/.fm-test-fixture" ] || continue
-        markers+=("$root/.fm-test-fixture")
-        seen+="$root/.fm-test-fixture"$'\n'
+        [ -n "$root" ] || continue
+        if [ -f "$root/.fm-test-fixture" ]; then
+          markers+=("$root/.fm-test-fixture")
+          seen+="$root/.fm-test-fixture"$'\n'
+          if [ "$shell_reaped" -eq 0 ]; then
+            [ "$shell_live" -eq 0 ] || fm_test_marker_is_live "$root/.fm-test-fixture" || shell_live=0
+          fi
+        elif [ -d "$root" ] || [ -L "$root" ]; then
+          shell_live=0
+        fi
+        [ "$shell_reaped" -eq 0 ] && [ -d "$root" ] && [ ! -L "$root" ] && shell_roots+=("$root")
       done < "$shell/cleanup"
+    elif [ -e "$shell/cleanup" ] || [ -L "$shell/cleanup" ]; then
+      shell_live=0
     fi
     [ -f "$shell/.fm-test-fixture" ] && markers+=("$shell/.fm-test-fixture")
+    if [ "$shell_reaped" -eq 1 ]; then
+      continue
+    fi
+    if [ ! -f "$shell/.fm-test-fixture" ] && [ ! -e "$shell/cleanup" ] && [ ! -L "$shell/cleanup" ]; then
+      continue
+    fi
+    if [ "$shell_live" -eq 0 ]; then
+      reap_candidates+=("$shell" ${shell_roots[@]+"${shell_roots[@]}"})
+      fm_test_shell_is_pre_dead "$shell" && pre_dead_shells+=("$shell")
+    fi
   done
   for marker in "$FM_TEST_TMPDIR"/$pattern/.fm-test-fixture; do
     [ -e "$marker" ] || continue
@@ -839,47 +992,148 @@ fm_test_reap_orphans() {
       [ $(( $(date +%s) - mtime )) -ge "$FM_TEST_ORPHAN_MAX_AGE_SECONDS" ] || continue  # fixed-wait: pacing - orphan reap age threshold, not a test outcome
       rm -f "$entry"
     done
-  fi
-  [ "${#markers[@]}" -gt 0 ] || return 0
-  # Stop what a dead owner left running before any root (and so its proof) goes.
-  if [ "${FM_TEST_SWEEP_ALL:-0}" = 1 ]; then
-    reaper_args=(--owners "$FM_TEST_OWNERS_DIR" --tmpdir "$FM_TEST_TMPDIR")
+    [ "${#markers[@]}" -gt 0 ] || return 0
+    "$ROOT/bin/fm-test-reap-orphans.sh" --owners "$FM_TEST_OWNERS_DIR" --tmpdir "$FM_TEST_TMPDIR" >/dev/null 2>&1 || true
   else
-    reaper_args=(--owners "$FM_TEST_OWNERS_DIR")
     for dir in ${fm_test_sweep_candidates[@]+"${fm_test_sweep_candidates[@]}"}; do
-      reaper_args+=(--candidate "$dir")
+      fm_test_marker_is_live "$dir/.fm-test-fixture" || reap_candidates+=("$dir")
     done
+    for entry in "$FM_TEST_TMPDIR"/fmlab.*; do
+      [ -d "$entry" ] && [ ! -L "$entry" ] || continue
+      if [ -f "$entry/.fm-test-fixture" ] && fm_test_marker_is_live "$entry/.fm-test-fixture"; then
+        continue
+      fi
+      reap_candidates+=("$entry")
+    done
+    for run_dir in "$FM_TEST_TMPDIR"/fm-test-run.*; do
+      [ -d "$run_dir" ] && [ ! -L "$run_dir" ] || continue
+      for sub in "$run_dir"/*; do
+        [ -d "$sub" ] && [ ! -L "$sub" ] || continue
+        case "${sub##*/}" in
+          w[0-9]*)
+            wtmp="$sub/tmp"
+            [ -d "$wtmp" ] && [ ! -L "$wtmp" ] || continue
+            nested_seen=$'\n'
+            for nshell in "$wtmp"/fm-test-owners/*; do
+              [ -d "$nshell" ] && [ ! -L "$nshell" ] && [ -O "$nshell" ] || continue
+              if [ -f "$nshell/.reaped" ] && [ ! -L "$nshell/.reaped" ] && [ -O "$nshell/.reaped" ]; then
+                if [ -f "$nshell/cleanup" ] && [ ! -L "$nshell/cleanup" ] && [ -O "$nshell/cleanup" ]; then
+                  while IFS= read -r nroot; do
+                    [ -n "$nroot" ] && [ -f "$nroot/.fm-test-fixture" ] && nested_seen+="$nroot/.fm-test-fixture"$'\n'
+                  done < "$nshell/cleanup"
+                fi
+                continue
+              fi
+              shell_roots=()
+              shell_live=0
+              if [ -f "$nshell/.fm-test-fixture" ] && fm_test_marker_is_live "$nshell/.fm-test-fixture"; then
+                shell_live=1
+              fi
+              if [ -f "$nshell/cleanup" ] && [ ! -L "$nshell/cleanup" ] && [ -O "$nshell/cleanup" ]; then
+                while IFS= read -r nroot; do
+                  [ -n "$nroot" ] || continue
+                  if [ -f "$nroot/.fm-test-fixture" ]; then
+                    nested_seen+="$nroot/.fm-test-fixture"$'\n'
+                    [ "$shell_live" -eq 0 ] || fm_test_marker_is_live "$nroot/.fm-test-fixture" || shell_live=0
+                  elif [ -d "$nroot" ] || [ -L "$nroot" ]; then
+                    shell_live=0
+                  fi
+                  [ -d "$nroot" ] && [ ! -L "$nroot" ] && shell_roots+=("$nroot")
+                done < "$nshell/cleanup"
+              elif [ -e "$nshell/cleanup" ] || [ -L "$nshell/cleanup" ]; then
+                shell_live=0
+              fi
+              if [ ! -f "$nshell/.fm-test-fixture" ] && [ ! -e "$nshell/cleanup" ] && [ ! -L "$nshell/cleanup" ]; then
+                continue
+              fi
+              if [ "$shell_live" -eq 0 ]; then
+                reap_candidates+=("$nshell" ${shell_roots[@]+"${shell_roots[@]}"})
+                fm_test_shell_is_pre_dead "$nshell" && pre_dead_shells+=("$nshell")
+              fi
+            done
+            for nmarker in "$wtmp"/fm-test-*/.fm-test-fixture; do
+              [ -e "$nmarker" ] || continue
+              case "$nested_seen" in *$'\n'"$nmarker"$'\n'*) continue ;; esac
+              fm_test_marker_is_live "$nmarker" || reap_candidates+=("${nmarker%/.fm-test-fixture}")
+            done
+            for nlab in "$wtmp"/fmlab.*; do
+              [ -d "$nlab" ] && [ ! -L "$nlab" ] || continue
+              if [ -f "$nlab/.fm-test-fixture" ] && fm_test_marker_is_live "$nlab/.fm-test-fixture"; then
+                continue
+              fi
+              reap_candidates+=("$nlab")
+            done
+            ;;
+          *)
+            if [ -f "$sub/.fm-test-fixture" ] && fm_test_marker_is_live "$sub/.fm-test-fixture"; then
+              continue
+            fi
+            reap_candidates+=("$sub")
+            ;;
+        esac
+      done
+    done
+    [ "${#markers[@]}" -gt 0 ] || [ "${#reap_candidates[@]}" -gt 0 ] || return 0
+    if [ "${#reap_candidates[@]}" -gt 0 ]; then
+      reaper_args=(--owners "$FM_TEST_SHELL_DIR/.reap-empty-owners")
+      for dir in "${reap_candidates[@]}"; do
+        reaper_args+=(--candidate "$dir")
+      done
+      "$ROOT/bin/fm-test-reap-orphans.sh" "${reaper_args[@]}" >/dev/null 2>&1
+      reap_rc=$?
+      if [ "$reap_rc" -eq 0 ] && [ "${#pre_dead_shells[@]}" -gt 0 ]; then
+        fm_test_stamp_pre_dead_shells "${pre_dead_shells[@]}"
+      fi
+    fi
   fi
-  "$ROOT/bin/fm-test-reap-orphans.sh" "${reaper_args[@]}" >/dev/null 2>&1 || true
   now=$(date +%s)
-  for marker in "${markers[@]}"; do
-    [ -e "$marker" ] || continue
-    mtime=$(stat -c %Y "$marker" 2>/dev/null || stat -f %m "$marker" 2>/dev/null) || continue
-    [ $((now - mtime)) -ge "$FM_TEST_ORPHAN_MAX_AGE_SECONDS" ] || continue
-    owner_pid=$(sed -n '1p' "$marker" 2>/dev/null) || owner_pid=
-    owner_identity=$(sed -n '2,$p' "$marker" 2>/dev/null) || owner_identity=
-    case "$owner_pid" in
-      '' | *[!0-9]*) ;;
-      *)
-        if kill -0 "$owner_pid" 2>/dev/null; then
-          [ -n "$owner_identity" ] || continue
-          current_identity=$(fm_test_pid_identity "$owner_pid" 2>/dev/null) || continue
-          [ "$current_identity" != "$owner_identity" ] || continue
-        fi
-        ;;
-    esac
-    dir=$(dirname "$marker")
-    case "$dir" in
-      "$FM_TEST_OWNERS_DIR"/*)
-        if [ -f "$dir/cleanup" ]; then
-          while IFS= read -r root; do
-            [ -n "$root" ] && [ -f "$root/.fm-test-fixture" ] && continue 2
-          done < "$dir/cleanup"
-        fi
-        ;;
-    esac
-    fm_test_remove_tree "$dir"
+  for marker in ${markers[@]+"${markers[@]}"}; do
+    [ -e "$marker" ] && existing_markers+=("$marker")
   done
+  if [ "${#existing_markers[@]}" -gt 0 ]; then
+    while IFS= read -r sline; do
+      [ -n "$sline" ] || continue
+      mtime=${sline%% *}
+      marker=${sline#* }
+      case "$mtime" in '' | *[!0-9]*) continue ;; esac
+      [ $((now - mtime)) -ge "$FM_TEST_ORPHAN_MAX_AGE_SECONDS" ] || continue
+      [ -e "$marker" ] || continue
+      if fm_test_read_marker "$marker"; then
+        owner_pid=$FM_MARKER_PID
+        owner_identity=$FM_MARKER_ID
+      else
+        owner_pid=
+        owner_identity=
+      fi
+      case "$owner_pid" in
+        '' | *[!0-9]*) ;;
+        *)
+          if kill -0 "$owner_pid" 2>/dev/null; then
+            [ -n "$owner_identity" ] || continue
+            current_identity=$(fm_test_fast_pid_identity "$owner_pid" 2>/dev/null) || continue
+            [ "$current_identity" != "$owner_identity" ] || continue
+          fi
+          ;;
+      esac
+      dir=$(dirname "$marker")
+      case "$dir" in
+        "$FM_TEST_OWNERS_DIR"/*)
+          if [ -f "$dir/cleanup" ]; then
+            while IFS= read -r root; do
+              [ -n "$root" ] && [ -f "$root/.fm-test-fixture" ] && continue 2
+            done < "$dir/cleanup"
+          fi
+          ;;
+      esac
+      fm_test_remove_tree "$dir"
+    done < <(
+      if stat -c '%Y' "$FM_TEST_OWNERS_DIR" >/dev/null 2>&1; then
+        stat -c '%Y %n' "${existing_markers[@]}" 2>/dev/null
+      else
+        stat -f '%m %N' "${existing_markers[@]}" 2>/dev/null
+      fi
+    )
+  fi
   # Roots outside the records that are still here are the ones the look kept.
   [ "$discovered" = 1 ] || [ -f "$kept_list" ] || return 0
   kept_tmp="$kept_list.$$"
