@@ -971,4 +971,58 @@ out=$("$LINT" --root "$GROW" --mode new-or-touched --base HEAD 2>&1) && fail "dr
 printf '%s\n' "$out" | grep -q '^VIOLATION S5 allowlist' || fail "expected S5 for the schema drop, got: $out"
 pass "S5 fails an allowlist that drops back below the sealed schema"
 
+# Multiline remedy naming a missing path must still fail R2.
+ML_REM=$(fixture multiline_remedy)
+mutate "$ML_REM" '.guards[0].remedy = "run:\nbin/missing-multiline-remedy.sh"'
+out=$("$LINT" --root "$ML_REM" --mode enforce 2>&1) && fail "multiline remedy missing path must fail R2: $out"
+printf '%s\n' "$out" | grep -q '^VIOLATION R2 gguard' || fail "expected R2 for multiline missing remedy path, got: $out"
+pass "R2 checks paths separated by newlines in remedy text"
+
+# Object-shaped exemptions must still enforce R9.
+OBJ_EX=$(fixture object_exemptions)
+mutate "$OBJ_EX" '.guards[0].exemptions = {"case1":{"case":"a"}}'
+out=$("$LINT" --root "$OBJ_EX" --mode enforce 2>&1) && fail "object-shaped exemptions missing derivation must fail R9: $out"
+printf '%s\n' "$out" | grep -q '^VIOLATION R9 gguard' || fail "expected R9 for object-shaped exemptions, got: $out"
+pass "R9 enforces exemptions stored as an object"
+
+# Adjacent Python string literals forming fm-guard-event.sh must still be discovered.
+ADJ_PY=$(fixture py_adjacent_writer)
+cat >"$ADJ_PY/bin/adj.py" <<'PY'
+import subprocess
+subprocess.run(["fm-guard-" "event.sh", "gguard", "deny"])
+PY
+ADJ_IDS=$(site_ids "$ADJ_PY")
+printf '%s\n' "$ADJ_IDS" | grep -q '^site:bin/adj.py:' || fail "adjacent Python string literal writer must still be discovered: $ADJ_IDS"
+pass "Python adjacent string literal fm-guard-event.sh calls remain discovered"
+
+# Absolute host paths in owner or test must not bypass root-relative R7 checks.
+ABS_R7=$(fixture abs_path_r7)
+mutate "$ABS_R7" '.guards[0].owner = "/bin/sh" | .guards[0].test = "/bin/sh"'
+out=$("$LINT" --root "$ABS_R7" --mode enforce 2>&1) && fail "absolute host paths must fail R7: $out"
+printf '%s\n' "$out" | grep -q '^VIOLATION R7 gguard.*nonexistent owner file /bin/sh' || fail "expected R7 for absolute owner path, got: $out"
+printf '%s\n' "$out" | grep -q '^VIOLATION R7 gguard.*nonexistent test file /bin/sh' || fail "expected R7 for absolute test path, got: $out"
+pass "R7 rejects absolute host paths instead of discarding the repository root"
+
+# String-valued "true" flags and scalar exemptions must still be enforced.
+STR_FLAGS=$(fixture str_true_flags)
+mutate "$STR_FLAGS" '.guards[0].proxy = "true" | .guards[0].instrumented = "true" | .guards[0].exemptions = "plain text"'
+out=$("$LINT" --root "$STR_FLAGS" --mode enforce 2>&1) && fail "string-true flags and scalar exemptions must fail: $out"
+printf '%s\n' "$out" | grep -q '^VIOLATION R3 gguard' || fail "expected R3 for string proxy=true, got: $out"
+printf '%s\n' "$out" | grep -q '^VIOLATION R8 gguard' || fail "expected R8 for string instrumented=true, got: $out"
+printf '%s\n' "$out" | grep -q '^VIOLATION R9 gguard' || fail "expected R9 for scalar exemptions, got: $out"
+pass "R3, R8, and R9 enforce string-valued true flags and non-collection exemptions"
+
+# Newline-only fields, float budget 3.0, object-shaped retired.json, and empty why must still fail.
+EDGE_PY=$(fixture edge_py_parity)
+mutate "$EDGE_PY" '.guards[0].invariant = "\n" | .guards[0].budget = 3.0'
+cat >"$EDGE_PY/docs/guards/retired.json" <<'JSON'
+{"r1":{"id":"gone-obj","why":"","reason":"fallback","retirement_test":"tests/missing-ret.test.sh"}}
+JSON
+out=$("$LINT" --root "$EDGE_PY" --mode enforce 2>&1) && fail "newline invariant, float budget, and object retired entry must fail: $out"
+printf '%s\n' "$out" | grep -q '^VIOLATION R1 gguard: invariant is empty' || fail "expected R1 for newline-only invariant, got: $out"
+printf '%s\n' "$out" | grep -q "^VIOLATION R5 gguard: budget '3.0' is not a number" || fail "expected R5 for float budget 3.0, got: $out"
+printf '%s\n' "$out" | grep -q '^VIOLATION R1 gone-obj: retired entry has no reason' || fail "expected R1 for object retired empty why, got: $out"
+printf '%s\n' "$out" | grep -q '^VIOLATION R7 gone-obj: retirement test tests/missing-ret.test.sh does not exist' || fail "expected R7 for object retired missing test, got: $out"
+pass "R1, R5, and retired checks match base jq/shell behavior on newline, float, and object edge cases"
+
 printf 'ok - fm-guard-lint\n'
