@@ -295,8 +295,11 @@ PY
     elif [ "$rc" -eq 0 ]; then
       while IFS=$'\t' read -r rname val || [ -n "$rname" ]; do
         [ -n "$rname" ] || continue
-        if [ -z "$val" ] || [ "$val" = "false" ]; then
+        if [ "$val" = "false" ]; then
           continue
+        fi
+        if [ -z "$val" ]; then
+          return 0
         fi
         if [ "$val" = "base" ]; then
           GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null \
@@ -307,7 +310,7 @@ PY
           [ -n "$ident" ] || return 0
         else
           case $val in
-          /*|*/|*//*|*.git)
+          /*|*/|*//*|*.git|*/*/*/*)
             return 0
             ;;
           */*/*)

@@ -208,40 +208,54 @@ github_list_open_children_for_base() {  # <owner> <repo> <base-branch>
 }
 
 finalize_restacked_child_meta() {  # <child-pr-url> <new-sha>
-  local target_url new_sha meta child_id bound child_lock tmp_meta
+  local target_url new_sha meta child_id bound child_lock tmp_meta tmp_prefix
   target_url=$(fm_role_scope_norm "$1")
   new_sha=$2
   [ -n "$target_url" ] && [ -n "$new_sha" ] || return 0
   [ -d "$STATE" ] || return 0
   for meta in "$STATE"/*.meta; do
+    [ -e "$meta" ] || [ -L "$meta" ] || continue
     [ -f "$meta" ] && [ ! -L "$meta" ] || continue
     child_id=$(basename "$meta" .meta)
     [ "$child_id" != "$ID" ] || continue
     bound=$(awk '/^pr=/ { value = substr($0, 4) } END { print value }' "$meta" 2>/dev/null || true)
     [ "$(fm_role_scope_norm "$bound")" = "$target_url" ] || continue
-    child_lock=$(fm_meta_lock_path "$meta") || continue
-    fm_lock_acquire_wait "$child_lock" || continue
-    if [ ! -e "$STATE/$child_id.backlog-close" ] && [ ! -L "$STATE/$child_id.backlog-close" ] \
-      && fm_backlog_worker_meta_valid "$meta" "" "$STATE"; then
-      bound=$(awk '/^pr=/ { value = substr($0, 4) } END { print value }' "$meta" 2>/dev/null || true)
-      if [ "$(fm_role_scope_norm "$bound")" = "$target_url" ]; then
-        tmp_meta=$(umask 077; mktemp "$STATE/.$child_id.meta.restack.XXXXXX" 2>/dev/null || true)
-        if [ -n "$tmp_meta" ]; then
-          if awk -v head="$new_sha" '
-            BEGIN { replaced = 0 }
-            /^pr_head=/ { print "pr_head=" head; replaced = 1; next }
-            { print }
-            END { if (!replaced) print "pr_head=" head }
-          ' "$meta" > "$tmp_meta" && chmod 600 "$tmp_meta" && mv -f "$tmp_meta" "$meta"; then
-            :
-          else
-            rm -f -- "$tmp_meta"
-          fi
-        fi
+    child_lock=$(fm_meta_lock_path "$meta") || return 1
+    fm_lock_acquire_wait "$child_lock" || return 1
+    if [ ! -f "$meta" ] || [ -L "$meta" ] || [ -e "$STATE/$child_id.backlog-close" ] || [ -L "$STATE/$child_id.backlog-close" ]; then
+      fm_lock_release "$child_lock" || true
+      continue
+    fi
+    if ! fm_backlog_worker_meta_valid "$meta" "" "$STATE"; then
+      fm_lock_release "$child_lock" || true
+      return 1
+    fi
+    bound=$(awk '/^pr=/ { value = substr($0, 4) } END { print value }' "$meta" 2>/dev/null || true)
+    if [ "$(fm_role_scope_norm "$bound")" = "$target_url" ]; then
+      tmp_prefix="${FM_TEST_STACK_META_TMP_PREFIX:-$STATE/.$child_id.meta.restack}"
+      tmp_meta=$(umask 077; mktemp "${tmp_prefix}.XXXXXX" 2>/dev/null || true)
+      if [ -z "$tmp_meta" ]; then
+        fm_lock_release "$child_lock" || true
+        printf 'actionable: stacked-child-restack: could not stage pr_head=%s update for %s; retry bin/fm-pr-merge.sh to converge child metadata\n' \
+          "$new_sha" "$meta" >&2
+        return 1
+      fi
+      if ! awk -v head="$new_sha" '
+        BEGIN { replaced = 0 }
+        /^pr_head=/ { print "pr_head=" head; replaced = 1; next }
+        { print }
+        END { if (!replaced) print "pr_head=" head }
+      ' "$meta" > "$tmp_meta" || ! chmod 600 "$tmp_meta" || ! mv -f "$tmp_meta" "$meta"; then
+        rm -f -- "$tmp_meta" 2>/dev/null || true
+        fm_lock_release "$child_lock" || true
+        printf 'actionable: stacked-child-restack: could not persist pr_head=%s update for %s; retry bin/fm-pr-merge.sh to converge child metadata\n' \
+          "$new_sha" "$meta" >&2
+        return 1
       fi
     fi
     fm_lock_release "$child_lock" || true
   done
+  return 0
 }
 
 _github_prepare_stacked_children_impl() {
@@ -396,7 +410,10 @@ _github_restack_stacked_children_impl() {  # <journal-path> <landed-key> <fresh-
         IFS=$'\t' read -r _ f_num f_url f_new_sha f_old_sha <<EOF
 $step_out
 EOF
-        finalize_restacked_child_meta "$f_url" "$f_new_sha"
+        if ! finalize_restacked_child_meta "$f_url" "$f_new_sha"; then
+          rm -f -- "$ready_file"
+          return 1
+        fi
         python3 "$SCRIPT_DIR/fm_pr_merge_stacked.py" finalize-node \
           "$jpath" "$landed_key" "$ready_file" "$f_num" "$f_new_sha" "$f_old_sha" || {
           rm -f -- "$ready_file"

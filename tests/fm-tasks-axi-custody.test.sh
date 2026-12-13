@@ -106,12 +106,26 @@ test_start_refuses_missing_empty_malformed_missing_field_wrong_kind_and_symlink_
   expect_code 2 "$rc" "start ship with missing worktree= in .meta (got: $out)"
   assert_equals "$before" "$(cat "$dir/home/data/backlog.md")" "refused missing-worktree .meta must not mutate backlog.md"
 
-  # Wrong kind= must refuse with exit 2.
+  # Wrong kind= and explicitly empty kind= (even when window= is present) must refuse with exit 2.
   printf 'kind=scout\nproject=%s/code\nworktree=%s/wt\nharness=headless\nspawn_gen=s1.1.0\n' \
     "$dir" "$dir" > "$dir/home/state/ship-m1.meta"
   out=$(wrapper_from_code "$dir" start ship-m1 2>&1); rc=$?
   expect_code 2 "$rc" "start ship with wrong kind=scout .meta (got: $out)"
   assert_equals "$before" "$(cat "$dir/home/data/backlog.md")" "refused wrong-kind .meta must not mutate backlog.md"
+
+  printf 'kind=\nwindow=firstmate:fm-ship-m1\nproject=%s/code\nworktree=%s/wt\nspawn_gen=s1.1.0\n' \
+    "$dir" "$dir" > "$dir/home/state/ship-m1.meta"
+  out=$(wrapper_from_code "$dir" start ship-m1 2>&1); rc=$?
+  expect_code 2 "$rc" "start ship with explicitly empty kind= and window= must refuse (got: $out)"
+  assert_equals "$before" "$(cat "$dir/home/data/backlog.md")" "refused empty-kind= .meta must not mutate backlog.md"
+
+  # Truly kind-less legacy record (kind= omitted, window=/project=/worktree= non-empty) is rejected for scout.
+  printf 'window=firstmate:fm-legacy-ship\nproject=%s/code\nworktree=%s/wt\nspawn_gen=s1.1.0\n' \
+    "$dir" "$dir" > "$dir/home/state/scout-m1.meta"
+  out=$(wrapper_from_code "$dir" start scout-m1 2>&1); rc=$?
+  expect_code 2 "$rc" "start scout with legacy implicit-ship .meta must refuse (got: $out)"
+  assert_equals "$before" "$(cat "$dir/home/data/backlog.md")" "refused legacy-ship-on-scout .meta must not mutate backlog.md"
+  rm -f "$dir/home/state/scout-m1.meta"
 
   # Pending .backlog-close blocks start even alongside valid .meta.
   printf 'kind=ship\nproject=%s/code\nworktree=%s/wt\nharness=headless\nspawn_gen=s1.1.1\n' \
@@ -122,6 +136,13 @@ test_start_refuses_missing_empty_malformed_missing_field_wrong_kind_and_symlink_
   expect_code 2 "$rc" "start ship with existing .backlog-close must refuse (got: $out)"
   assert_equals "$before" "$(cat "$dir/home/data/backlog.md")" "refused start with .backlog-close must not mutate backlog.md"
   rm -f "$dir/home/state/ship-m1.backlog-close"
+
+  # Truly kind-less legacy record (kind= omitted, window=/project=/worktree= non-empty) allows start for ship.
+  wrapper_from_code "$dir" add leg-kindless "legacy kindless ship" --kind ship --repo firstmate >/dev/null || fail "add leg-kindless failed"
+  printf 'window=firstmate:fm-legacy-ship\nproject=%s/code\nworktree=%s/wt\nspawn_gen=s1.1.0\n' \
+    "$dir" "$dir" > "$dir/home/state/leg-kindless.meta"
+  out=$(wrapper_from_code "$dir" start leg-kindless 2>&1); rc=$?
+  expect_code 0 "$rc" "start legacy kind-less ship with non-empty window= failed: $out"
 
   # Regular valid state/<id>.meta allows start for ship and scout.
   printf 'kind=scout\nproject=%s/code\nworktree=%s/wt\nharness=headless\nspawn_gen=s1.1.2\n' \

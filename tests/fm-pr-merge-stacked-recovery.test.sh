@@ -176,7 +176,56 @@ SH
   expect_code 0 "$rc" "merge when child meta unlinked mid-restack failed: $(cat "$case_dir/stderr")"
   assert_absent "$case_dir/state/task-b.meta" \
     "finalize_restacked_child_meta must NEVER recreate an unlinked child .meta (pre-code-check Note 1)"
-  pass "finalize_restacked_child_meta never recreates an unlinked child .meta"
+
+  # Now test write failure in finalize_restacked_child_meta: fails nonzero without marking child restacked or deleting journal,
+  # and re-running after the write failure clears converges pr_head= and deletes the journal without double-pushing.
+  local case2 origin2 seed2 proj2 wt2 a2_tip b2_tip main2_sha b2_new
+  case2=$(make_case stack-finalize-write-fail)
+  rm -f "$case2/fakebin/git"
+  stack_init_repo "$case2"
+  origin2="$case2/origin.git"; seed2="$case2/seed"; proj2="$case2/project"; wt2="$case2/wt"
+  git -C "$seed2" checkout -q -b fm/a-wf main
+  printf 'a2\n' > "$seed2/a2.txt"; git -C "$seed2" add a2.txt; git -C "$seed2" commit -qm "A2"
+  git -C "$seed2" push -q -u origin fm/a-wf
+  a2_tip=$(git -C "$seed2" rev-parse HEAD)
+  git -C "$seed2" checkout -q -b fm/b-wf fm/a-wf
+  printf 'b2\n' > "$seed2/b2.txt"; git -C "$seed2" add b2.txt; git -C "$seed2" commit -qm "B2"
+  git -C "$seed2" push -q -u origin fm/b-wf
+  b2_tip=$(git -C "$seed2" rev-parse HEAD)
+  main2_sha=$(git -C "$origin2" rev-parse refs/heads/main)
+  git clone -q -b fm/a-wf "$origin2" "$wt2"
+  fm_write_meta "$case2/state/task-a2.meta" \
+    "window=fm-task-a2" "worktree=$wt2" "project=$proj2" "kind=ship" \
+    "model=gpt-5.1-codex" "branch=fm/a-wf" "mode=direct-PR"
+  fm_write_meta "$case2/state/task-b2.meta" \
+    "window=fm-task-b2" "worktree=$wt2" "project=$proj2" "kind=ship" \
+    "model=gpt-5.1-codex" "branch=fm/b-wf" "mode=direct-PR" \
+    "pr=https://github.com/example/repo/pull/43" "pr_head=$b2_tip"
+  printf '%s\n' "$main2_sha" > "$case2/github-base"
+  printf '%s\n' "$a2_tip" > "$case2/github-head"
+  stack_install_gh_mock "$case2"
+  stack_write_pr_json "$case2" 42 https://github.com/example/repo/pull/42 OPEN fm/a-wf "$a2_tip" main "$main2_sha" false example repo
+  stack_write_pr_json "$case2" 43 https://github.com/example/repo/pull/43 OPEN fm/b-wf "$b2_tip" fm/a-wf "$a2_tip" false example repo
+
+  rc=0
+  FM_TEST_STACK_META_TMP_PREFIX="$case2/no-such-dir/restack-tmp" \
+    stack_run_merge "$case2" task-a2 https://github.com/example/repo/pull/42 --squash \
+    > "$case2/stdout" 2> "$case2/stderr" || rc=$?
+  [ "$rc" -ne 0 ] || fail "finalize_restacked_child_meta write failure must exit nonzero"
+  assert_present "$case2/state/.stacked-restack-example-repo-42.json" \
+    "failed finalize_restacked_child_meta must retain restack journal for replay"
+  assert_grep "pr_head=$b2_tip" "$case2/state/task-b2.meta" "stale pr_head remains before replay"
+
+  rc=0
+  stack_run_merge "$case2" task-a2 https://github.com/example/repo/pull/42 --squash \
+    > "$case2/stdout2" 2> "$case2/stderr2" || rc=$?
+  expect_code 0 "$rc" "replay after finalize_restacked_child_meta write failure cleared failed: $(cat "$case2/stderr2")"
+  b2_new=$(git -C "$origin2" rev-parse refs/heads/fm/b-wf)
+  assert_grep "pr_head=$b2_new" "$case2/state/task-b2.meta" \
+    "replay after write failure must converge task-b2.meta pr_head= to new SHA"
+  assert_absent "$case2/state/.stacked-restack-example-repo-42.json" \
+    "replay after write failure must unlink restack journal once finalized"
+  pass "finalize_restacked_child_meta propagates write failures for replay and never recreates an unlinked child .meta"
 }
 
 test_stacked_3_level_crash_after_b_completion_concurrent_push_marks_c_manual() {

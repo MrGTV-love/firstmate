@@ -214,14 +214,16 @@ test_gh_resolved_conflicting_missing_url_and_malformed_slug_fail_closed() {
   expect_code 1 "$rc" "gh-resolved=base without a remote URL must fail closed"
   git -C "$proj" config --local --unset remote.missing.gh-resolved
 
-  # Malformed gh-resolved slug fails closed.
-  git -C "$proj" config --local remote.origin.gh-resolved badslug
-  target=$(fm_role_publication_target "$proj")
-  assert_equals "" "$target" "malformed gh-resolved slug must return empty target"
-  rc=0
-  fm_role_gate_self_publish "$maint_home" "$maint_home/config" "$proj" "$ROOT" "" direct-PR >/dev/null 2>&1 || rc=$?
-  expect_code 1 "$rc" "malformed gh-resolved slug must fail closed"
-  pass "fm-role-lib.sh: conflicting, URL-less base, and malformed gh-resolved fail closed"
+  # Malformed, explicitly empty, and over-segmented (>=4-segment) gh-resolved values fail closed without fallback.
+  for bad_val in "" "badslug" "github.com/a/b/c" "a/b/c/d"; do
+    git -C "$proj" config --local remote.origin.gh-resolved "$bad_val"
+    target=$(fm_role_publication_target "$proj")
+    assert_equals "" "$target" "gh-resolved='$bad_val' must return empty target without upstream fallback"
+    rc=0
+    fm_role_gate_self_publish "$maint_home" "$maint_home/config" "$proj" "$ROOT" "" direct-PR >/dev/null 2>&1 || rc=$?
+    expect_code 1 "$rc" "gh-resolved='$bad_val' must fail closed"
+  done
+  pass "fm-role-lib.sh: conflicting, URL-less base, empty, and malformed/over-segmented gh-resolved fail closed"
 }
 
 if [ "$#" -gt 0 ]; then

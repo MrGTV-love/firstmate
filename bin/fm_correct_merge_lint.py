@@ -19,7 +19,61 @@ _GH_VALUE_FLAGS = frozenset({
 _SHELL_SEPARATORS = frozenset({";", "&&", "||", "|", "&", "\n", "(", ")", "{", "}"})
 _SHELL_KEYWORDS = frozenset({"if", "then", "elif", "else", "do", "while", "until", "!", "{"})
 _ENV_ASSIGN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
-_HEREDOC_START_RE = re.compile(r"""<<-?\s*(?:'([^']+)'|"([^"]+)"|\\?([A-Za-z0-9_.-]+))""")
+_HEREDOC_START_RE = re.compile(r"""<<-?\s*(?:'([^']+)'|"([^"]+)"|(\\?)([A-Za-z0-9_.-]+))""")
+_SHELL_HEREDOC_INTERPS = frozenset({"sh", "bash", "dash", "zsh", "ksh", "ash", "eval", "source", "."})
+
+
+def _classify_heredoc_consumer(command_text: str) -> str:
+    """Return 'shell', 'python', or 'data' for the command pipeline consuming a heredoc."""
+    try:
+        lex = shlex.shlex(command_text, posix=True, punctuation_chars=";&|()")
+        lex.whitespace_split = False
+        lex.commenters = "#"
+        raw_tokens = list(lex)
+    except ValueError:
+        raw_tokens = re.findall(r"&&|\|\||[;&|(){}]|\"[^\"]*\"|'[^']*'|[^\s;&|(){}]+", command_text.split("#", 1)[0])
+    segments: list[list[str]] = []
+    cur: list[str] = []
+    for tok in raw_tokens:
+        if tok in _SHELL_SEPARATORS:
+            if cur:
+                segments.append(cur)
+                cur = []
+        else:
+            cur.append(tok)
+    if cur:
+        segments.append(cur)
+    kind = "data"
+    for seg in segments:
+        idx, n = 0, len(seg)
+        while idx < n:
+            t = _strip_quotes(seg[idx])
+            if not t or t in _SHELL_KEYWORDS or _ENV_ASSIGN_RE.match(t):
+                idx += 1
+                continue
+            base = os.path.basename(t)
+            if base in ("command", "exec", "nohup", "time", "builtin"):
+                idx += 1
+                while idx < n and seg[idx].startswith("-"):
+                    opt = _strip_quotes(seg[idx])
+                    idx += 1
+                    if opt == "--" or ("v" in opt.lower() and base == "command"):
+                        break
+                continue
+            if base in ("env", "sudo", "timeout"):
+                idx += 1
+                while idx < n and (_strip_quotes(seg[idx]).startswith("-") or _ENV_ASSIGN_RE.match(_strip_quotes(seg[idx]))):
+                    opt = _strip_quotes(seg[idx])
+                    idx += 2 if opt in ("-u", "-C", "-S", "-g", "-h", "-p", "-r", "-t", "-k", "-s", "--kill-after", "--signal") else 1
+                if base == "timeout" and idx < n:
+                    idx += 1
+                continue
+            if base in _SHELL_HEREDOC_INTERPS:
+                return "shell"
+            if base == "python" or base.startswith("python3"):
+                kind = "python"
+            break
+    return kind
 
 
 def _strip_quotes(tok: str) -> str:
@@ -311,6 +365,170 @@ def _extract_const_seq(node: ast.AST, str_bindings: dict[str, str], seq_bindings
     return None
 
 
+def _scan_python_ast_for_direct_merge(
+    rel: str,
+    src: str,
+    touched_lines: set[int],
+    findings: list[str],
+    line_offset: int = 0,
+) -> None:
+    try:
+        tree = ast.parse(src, filename=rel)
+    except SyntaxError as exc:
+        err_ln = (exc.lineno or 1) + line_offset
+        if line_offset == 0 or err_ln in touched_lines:
+            findings.append(
+                f"{rel}:{err_ln}: cannot parse Python AST to check for direct gh pr merge invocations: {exc}"
+            )
+        return
+
+    mod_aliases: dict[str, str] = {}
+    func_aliases: dict[str, str] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                mod_aliases[alias.asname or alias.name] = alias.name
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            for alias in node.names:
+                func_aliases[alias.asname or alias.name] = f"{node.module}.{alias.name}"
+
+    subprocess_fns = {
+        "subprocess.run", "subprocess.Popen", "subprocess.call",
+        "subprocess.check_call", "subprocess.check_output",
+        "os.system", "os.popen",
+        "os.execv", "os.execve", "os.execvp", "os.execvpe",
+        "os.execl", "os.execle", "os.execlp", "os.execlpe",
+        "os.spawnv", "os.spawnve", "os.spawnvp", "os.spawnvpe",
+        "os.spawnl", "os.spawnle", "os.spawnlp", "os.spawnlpe",
+        "asyncio.create_subprocess_exec", "asyncio.create_subprocess_shell",
+    }
+    execv_fns = {"os.execv", "os.execve", "os.execvp", "os.execvpe"}
+    execl_fns = {"os.execl", "os.execle", "os.execlp", "os.execlpe"}
+    spawnv_fns = {"os.spawnv", "os.spawnve", "os.spawnvp", "os.spawnvpe"}
+    spawnl_fns = {"os.spawnl", "os.spawnle", "os.spawnlp", "os.spawnlpe"}
+
+    def resolve_callee(fn: ast.AST) -> str:
+        if isinstance(fn, ast.Name):
+            return func_aliases.get(fn.id, fn.id)
+        if isinstance(fn, ast.Attribute) and isinstance(fn.value, ast.Name):
+            mod = mod_aliases.get(fn.value.id, fn.value.id)
+            return f"{mod}.{fn.attr}"
+        return ""
+
+    reported_lines: set[int] = set()
+
+    def scan_expr(expr: ast.AST, str_b: dict[str, str], seq_b: dict[str, list[str]], v_lines: dict[str, int]) -> None:
+        for sub in ast.iter_child_nodes(expr):
+            if isinstance(sub, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                continue
+            scan_expr(sub, str_b, seq_b, v_lines)
+        if not isinstance(expr, ast.Call):
+            return
+        callee = resolve_callee(expr.func)
+        if callee not in subprocess_fns:
+            return
+        start_ln = getattr(expr, "lineno", 0) + line_offset
+        end_ln = (getattr(expr, "end_lineno", 0) or (start_ln - line_offset)) + line_offset
+        call_lines = set(range(start_ln, end_ln + 1))
+        for a in expr.args[:3]:
+            if isinstance(a, ast.Name) and a.id in v_lines:
+                call_lines.add(v_lines[a.id])
+        for kw in expr.keywords:
+            if kw.arg == "args" and isinstance(kw.value, ast.Name) and isinstance(kw.value, ast.Name) and kw.value.id in v_lines:
+                call_lines.add(v_lines[kw.value.id])
+        if not (call_lines & touched_lines):
+            return
+
+        bad = False
+        if callee == "asyncio.create_subprocess_exec":
+            toks = [(_extract_const_str(a, str_b) or "__VAR__") for a in expr.args]
+            bad = _tokens_invoke_gh_pr_merge(toks)
+        elif callee in execv_fns and len(expr.args) >= 2:
+            seq = _extract_const_seq(expr.args[1], str_b, seq_b)
+            if seq is not None:
+                bad = _tokens_invoke_gh_pr_merge(seq)
+        elif callee in execl_fns and len(expr.args) >= 2:
+            toks = [(_extract_const_str(a, str_b) or "__VAR__") for a in expr.args[1:]]
+            bad = _tokens_invoke_gh_pr_merge(toks)
+        elif callee in spawnv_fns and len(expr.args) >= 3:
+            seq = _extract_const_seq(expr.args[2], str_b, seq_b)
+            if seq is not None:
+                bad = _tokens_invoke_gh_pr_merge(seq)
+        elif callee in spawnl_fns and len(expr.args) >= 3:
+            toks = [(_extract_const_str(a, str_b) or "__VAR__") for a in expr.args[2:]]
+            bad = _tokens_invoke_gh_pr_merge(toks)
+        elif expr.args:
+            arg0 = expr.args[0]
+            seq = _extract_const_seq(arg0, str_b, seq_b)
+            if seq is not None:
+                bad = _tokens_invoke_gh_pr_merge(seq)
+            else:
+                s = _extract_const_str(arg0, str_b)
+                if s is not None and _shell_line_invokes_gh_pr_merge(s):
+                    bad = True
+        if not bad:
+            for kw in expr.keywords:
+                if kw.arg == "args":
+                    seq = _extract_const_seq(kw.value, str_b, seq_b)
+                    if seq is not None and _tokens_invoke_gh_pr_merge(seq):
+                        bad = True
+                    else:
+                        s = _extract_const_str(kw.value, str_b)
+                        if s is not None and _shell_line_invokes_gh_pr_merge(s):
+                            bad = True
+        if bad and start_ln not in reported_lines:
+            reported_lines.add(start_ln)
+            findings.append(
+                f"{rel}:{start_ln}: direct 'gh pr merge' / 'gh-axi pr merge' invocation via {callee} outside bin/fm-pr-merge.sh is forbidden; "
+                f"route all PR merges through bin/fm-pr-merge.sh"
+            )
+
+    def scan_stmts(stmts: list[ast.stmt], str_b: dict[str, str], seq_b: dict[str, list[str]], v_lines: dict[str, int]) -> None:
+        for stmt in stmts:
+            if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                for dec in getattr(stmt, "decorator_list", ()):
+                    scan_expr(dec, str_b, seq_b, v_lines)
+                scan_stmts(stmt.body, dict(str_b), dict(seq_b), dict(v_lines))
+                continue
+            scan_expr(stmt, str_b, seq_b, v_lines)
+            target_name: str | None = None
+            val_node: ast.AST | None = None
+            if isinstance(stmt, ast.Assign) and len(stmt.targets) == 1 and isinstance(stmt.targets[0], ast.Name):
+                target_name = stmt.targets[0].id
+                val_node = stmt.value
+            elif isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name) and stmt.value is not None:
+                target_name = stmt.target.id
+                val_node = stmt.value
+            if target_name is not None and val_node is not None:
+                sval = _extract_const_str(val_node, str_b)
+                if sval is not None:
+                    str_b[target_name] = sval
+                    seq_b.pop(target_name, None)
+                    v_lines[target_name] = stmt.lineno + line_offset
+                else:
+                    lval = _extract_const_seq(val_node, str_b, seq_b)
+                    if lval is not None:
+                        seq_b[target_name] = lval
+                        str_b.pop(target_name, None)
+                        v_lines[target_name] = stmt.lineno + line_offset
+                    else:
+                        str_b.pop(target_name, None)
+                        seq_b.pop(target_name, None)
+                        v_lines.pop(target_name, None)
+            for attr in ("body", "orelse", "finalbody"):
+                child_stmts = getattr(stmt, attr, None)
+                if isinstance(child_stmts, list) and child_stmts and isinstance(child_stmts[0], ast.stmt):
+                    scan_stmts(child_stmts, str_b, seq_b, v_lines)
+            if isinstance(stmt, ast.Try):
+                for h in stmt.handlers:
+                    scan_stmts(h.body, str_b, seq_b, v_lines)
+            elif hasattr(ast, "Match") and isinstance(stmt, ast.Match):
+                for case in stmt.cases:
+                    scan_stmts(case.body, str_b, seq_b, v_lines)
+
+    scan_stmts(tree.body, {}, {}, {})
+
+
 def check_no_direct_gh_pr_merge(
     root: Path,
     changed_shell: dict[str, set[int]],
@@ -329,6 +547,9 @@ def check_no_direct_gh_pr_merge(
         i = 0
         heredoc_end: str | None = None
         heredoc_strip_tabs = False
+        heredoc_mode = "skip"
+        heredoc_py_lines: list[str] = []
+        heredoc_py_offset = 0
         in_quote: str | None = None
         while i < len(lines):
             raw_line = lines[i]
@@ -336,9 +557,33 @@ def check_no_direct_gh_pr_merge(
             if heredoc_end is not None:
                 chk_line = raw_line.lstrip("\t") if heredoc_strip_tabs else raw_line
                 if chk_line.strip() == heredoc_end:
+                    if heredoc_mode == "python" and heredoc_py_lines:
+                        _scan_python_ast_for_direct_merge(
+                            rel, "\n".join(heredoc_py_lines), touched_lines, findings, line_offset=heredoc_py_offset
+                        )
                     heredoc_end = None
-                i += 1
-                continue
+                    heredoc_py_lines = []
+                    i += 1
+                    continue
+                if heredoc_mode == "python":
+                    heredoc_py_lines.append(chk_line)
+                    i += 1
+                    continue
+                if heredoc_mode == "unquoted_data":
+                    if start_lineno in touched_lines:
+                        for sub in _extract_command_substitutions(raw_line):
+                            if _shell_line_invokes_gh_pr_merge(sub):
+                                findings.append(
+                                    f"{rel}:{start_lineno}: direct 'gh pr merge' / 'gh-axi pr merge' invocation outside bin/fm-pr-merge.sh is forbidden; "
+                                    f"route all PR merges through bin/fm-pr-merge.sh"
+                                )
+                                break
+                    i += 1
+                    continue
+                if heredoc_mode == "skip":
+                    i += 1
+                    continue
+                # heredoc_mode == "shell": fall through and scan body line as shell command!
             if in_quote is not None:
                 k = 0
                 while k < len(raw_line):
@@ -389,14 +634,26 @@ def check_no_direct_gh_pr_merge(
                 k += 1
             in_quote = q_state
             uncommented = "".join(scan_chars)
-            if in_quote is None:
+            if in_quote is None and heredoc_end is None:
                 m_hd = _HEREDOC_START_RE.search(uncommented)
                 if m_hd:
                     # Ensure `<<` is not `<<<` here-string.
                     pos = m_hd.start()
                     if not (pos + 2 < len(uncommented) and uncommented[pos:pos + 3] == "<<<"):
-                        heredoc_end = m_hd.group(1) or m_hd.group(2) or m_hd.group(3)
+                        heredoc_end = m_hd.group(1) or m_hd.group(2) or m_hd.group(4)
                         heredoc_strip_tabs = uncommented[pos:pos + 3] == "<<-"
+                        is_quoted_hd = bool(m_hd.group(1) or m_hd.group(2) or m_hd.group(3))
+                        consumer = _classify_heredoc_consumer(uncommented[:pos] + " " + uncommented[m_hd.end():])
+                        if consumer == "shell":
+                            heredoc_mode = "shell"
+                        elif consumer == "python":
+                            heredoc_mode = "python"
+                            heredoc_py_lines = []
+                            heredoc_py_offset = max(line_span)
+                        elif not is_quoted_hd:
+                            heredoc_mode = "unquoted_data"
+                        else:
+                            heredoc_mode = "skip"
 
             if not (line_span & touched_lines):
                 continue
@@ -415,164 +672,6 @@ def check_no_direct_gh_pr_merge(
         if not p.is_file():
             continue
         src = p.read_text(encoding="utf-8", errors="replace")
-        try:
-            tree = ast.parse(src, filename=str(p))
-        except SyntaxError as exc:
-            findings.append(
-                f"{rel}:{exc.lineno or 1}: cannot parse Python AST to check for direct gh pr merge invocations: {exc}"
-            )
-            continue
-
-        # Collect module/alias bindings for subprocess, os, asyncio.
-        mod_aliases: dict[str, str] = {}
-        func_aliases: dict[str, str] = {}
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Import):
-                for alias in node.names:
-                    mod_aliases[alias.asname or alias.name] = alias.name
-            elif isinstance(node, ast.ImportFrom) and node.module:
-                for alias in node.names:
-                    func_aliases[alias.asname or alias.name] = f"{node.module}.{alias.name}"
-
-        subprocess_fns = {
-            "subprocess.run", "subprocess.Popen", "subprocess.call",
-            "subprocess.check_call", "subprocess.check_output",
-            "os.system", "os.popen",
-            "os.execv", "os.execve", "os.execvp", "os.execvpe",
-            "os.execl", "os.execle", "os.execlp", "os.execlpe",
-            "os.spawnv", "os.spawnve", "os.spawnvp", "os.spawnvpe",
-            "os.spawnl", "os.spawnle", "os.spawnlp", "os.spawnlpe",
-            "asyncio.create_subprocess_exec", "asyncio.create_subprocess_shell",
-        }
-        execv_fns = {"os.execv", "os.execve", "os.execvp", "os.execvpe"}
-        execl_fns = {"os.execl", "os.execle", "os.execlp", "os.execlpe"}
-        spawnv_fns = {"os.spawnv", "os.spawnve", "os.spawnvp", "os.spawnvpe"}
-        spawnl_fns = {"os.spawnl", "os.spawnle", "os.spawnlp", "os.spawnlpe"}
-
-        def resolve_callee(fn: ast.AST) -> str:
-            if isinstance(fn, ast.Name):
-                return func_aliases.get(fn.id, fn.id)
-            if isinstance(fn, ast.Attribute) and isinstance(fn.value, ast.Name):
-                mod = mod_aliases.get(fn.value.id, fn.value.id)
-                return f"{mod}.{fn.attr}"
-            return ""
-
-        reported_lines: set[int] = set()
-
-        def scan_expr(expr: ast.AST, str_b: dict[str, str], seq_b: dict[str, list[str]], v_lines: dict[str, int]) -> None:
-            for sub in ast.iter_child_nodes(expr):
-                if isinstance(sub, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-                    continue
-                scan_expr(sub, str_b, seq_b, v_lines)
-            if not isinstance(expr, ast.Call):
-                return
-            callee = resolve_callee(expr.func)
-            if callee not in subprocess_fns:
-                return
-            start_ln = getattr(expr, "lineno", 0)
-            end_ln = getattr(expr, "end_lineno", start_ln) or start_ln
-            call_lines = set(range(start_ln, end_ln + 1))
-            for a in expr.args[:3]:
-                if isinstance(a, ast.Name) and a.id in v_lines:
-                    call_lines.add(v_lines[a.id])
-            for kw in expr.keywords:
-                if kw.arg == "args" and isinstance(kw.value, ast.Name) and kw.value.id in v_lines:
-                    call_lines.add(v_lines[kw.value.id])
-            if not (call_lines & touched_lines):
-                return
-
-            bad = False
-            if callee == "asyncio.create_subprocess_exec":
-                toks = [(_extract_const_str(a, str_b) or "__VAR__") for a in expr.args]
-                bad = _tokens_invoke_gh_pr_merge(toks)
-            elif callee in execv_fns and len(expr.args) >= 2:
-                seq = _extract_const_seq(expr.args[1], str_b, seq_b)
-                if seq is not None:
-                    bad = _tokens_invoke_gh_pr_merge(seq)
-            elif callee in execl_fns and len(expr.args) >= 2:
-                toks = [(_extract_const_str(a, str_b) or "__VAR__") for a in expr.args[1:]]
-                bad = _tokens_invoke_gh_pr_merge(toks)
-            elif callee in spawnv_fns and len(expr.args) >= 3:
-                seq = _extract_const_seq(expr.args[2], str_b, seq_b)
-                if seq is not None:
-                    bad = _tokens_invoke_gh_pr_merge(seq)
-            elif callee in spawnl_fns and len(expr.args) >= 3:
-                toks = [(_extract_const_str(a, str_b) or "__VAR__") for a in expr.args[2:]]
-                bad = _tokens_invoke_gh_pr_merge(toks)
-            elif expr.args:
-                arg0 = expr.args[0]
-                seq = _extract_const_seq(arg0, str_b, seq_b)
-                if seq is not None:
-                    bad = _tokens_invoke_gh_pr_merge(seq)
-                else:
-                    s = _extract_const_str(arg0, str_b)
-                    if s is not None and _shell_line_invokes_gh_pr_merge(s):
-                        bad = True
-            if not bad:
-                for kw in expr.keywords:
-                    if kw.arg == "args":
-                        seq = _extract_const_seq(kw.value, str_b, seq_b)
-                        if seq is not None and _tokens_invoke_gh_pr_merge(seq):
-                            bad = True
-                        else:
-                            s = _extract_const_str(kw.value, str_b)
-                            if s is not None and _shell_line_invokes_gh_pr_merge(s):
-                                bad = True
-            if bad and start_ln not in reported_lines:
-                reported_lines.add(start_ln)
-                findings.append(
-                    f"{rel}:{start_ln}: direct 'gh pr merge' / 'gh-axi pr merge' invocation via {callee} outside bin/fm-pr-merge.sh is forbidden; "
-                    f"route all PR merges through bin/fm-pr-merge.sh"
-                )
-
-        def scan_stmts(
-            stmts: list[ast.stmt],
-            str_b: dict[str, str],
-            seq_b: dict[str, list[str]],
-            v_lines: dict[str, int],
-        ) -> None:
-            for stmt in stmts:
-                if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-                    for dec in getattr(stmt, "decorator_list", ()):
-                        scan_expr(dec, str_b, seq_b, v_lines)
-                    scan_stmts(stmt.body, dict(str_b), dict(seq_b), dict(v_lines))
-                    continue
-                scan_expr(stmt, str_b, seq_b, v_lines)
-                target_name: str | None = None
-                val_node: ast.AST | None = None
-                if isinstance(stmt, ast.Assign) and len(stmt.targets) == 1 and isinstance(stmt.targets[0], ast.Name):
-                    target_name = stmt.targets[0].id
-                    val_node = stmt.value
-                elif isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name) and stmt.value is not None:
-                    target_name = stmt.target.id
-                    val_node = stmt.value
-                if target_name is not None and val_node is not None:
-                    sval = _extract_const_str(val_node, str_b)
-                    if sval is not None:
-                        str_b[target_name] = sval
-                        seq_b.pop(target_name, None)
-                        v_lines[target_name] = stmt.lineno
-                    else:
-                        lval = _extract_const_seq(val_node, str_b, seq_b)
-                        if lval is not None:
-                            seq_b[target_name] = lval
-                            str_b.pop(target_name, None)
-                            v_lines[target_name] = stmt.lineno
-                        else:
-                            str_b.pop(target_name, None)
-                            seq_b.pop(target_name, None)
-                            v_lines.pop(target_name, None)
-                for attr in ("body", "orelse", "finalbody"):
-                    child_stmts = getattr(stmt, attr, None)
-                    if isinstance(child_stmts, list) and child_stmts and isinstance(child_stmts[0], ast.stmt):
-                        scan_stmts(child_stmts, str_b, seq_b, v_lines)
-                if isinstance(stmt, ast.Try):
-                    for h in stmt.handlers:
-                        scan_stmts(h.body, str_b, seq_b, v_lines)
-                elif hasattr(ast, "Match") and isinstance(stmt, ast.Match):
-                    for case in stmt.cases:
-                        scan_stmts(case.body, str_b, seq_b, v_lines)
-
-        scan_stmts(tree.body, {}, {}, {})
+        _scan_python_ast_for_direct_merge(rel, src, touched_lines, findings, line_offset=0)
 
     return findings

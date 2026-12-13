@@ -16,7 +16,7 @@
 # non-empty, effective kind must equal it.
 _fm_backlog_worker_meta_valid_impl() {  # <meta> <expected-kind> <state>
   local meta=$1 expected_kind=${2:-} state=$3
-  local line trimmed key val raw_kind='' project='' worktree='' window='' eff_kind='' has_kv=0
+  local line trimmed key val raw_kind='' project='' worktree='' window='' eff_kind='' has_kv=0 has_kind=0
   FM_BACKLOG_TRANSITION_ERROR=
   fm_backlog_record_present "$meta" "task record" "$state" || return 1
   if [ ! -r "$meta" ]; then
@@ -48,7 +48,7 @@ _fm_backlog_worker_meta_valid_impl() {  # <meta> <expected-kind> <state>
         esac
         has_kv=1
         case "$key" in
-          kind) raw_kind=$val ;;
+          kind) has_kind=1; raw_kind=$val ;;
           project) project=$val ;;
           worktree) worktree=$val ;;
           window) window=$val ;;
@@ -72,7 +72,7 @@ _fm_backlog_worker_meta_valid_impl() {  # <meta> <expected-kind> <state>
     FM_BACKLOG_TRANSITION_ERROR="task record is missing non-empty worktree= at $meta"
     return 1
   fi
-  if [ -n "$raw_kind" ]; then
+  if [ "$has_kind" = 1 ]; then
     case "$raw_kind" in
       ship|scout) eff_kind=$raw_kind ;;
       *)

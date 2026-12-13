@@ -376,6 +376,48 @@ SH
   python3 "$LINT" --root "$repo" --base main >/dev/null 2>&1 || rc=$?
   [ "$rc" -eq 1 ] || fail "expected exit 1 on double-quoted command substitution \"\$(gh pr merge ...)\""
 
+  # Shell-executed, piped-shell, Python-executed, and unquoted-$(...) heredocs must all fail closed (exit 1).
+  cat >"$repo/bin/helper.sh" <<'SH'
+#!/usr/bin/env bash
+bash <<'EOF'
+gh pr merge 123 --squash
+EOF
+SH
+  rc=0
+  python3 "$LINT" --root "$repo" --base main >/dev/null 2>&1 || rc=$?
+  [ "$rc" -eq 1 ] || fail "expected exit 1 on bash <<'EOF' executable heredoc"
+
+  cat >"$repo/bin/helper.sh" <<'SH'
+#!/usr/bin/env bash
+cat <<'EOF' | env sh
+gh-axi pr merge 123 --squash
+EOF
+SH
+  rc=0
+  python3 "$LINT" --root "$repo" --base main >/dev/null 2>&1 || rc=$?
+  [ "$rc" -eq 1 ] || fail "expected exit 1 on cat <<'EOF' | env sh executable heredoc"
+
+  cat >"$repo/bin/helper.sh" <<'SH'
+#!/usr/bin/env bash
+python3 - <<'PY'
+import subprocess
+subprocess.run(["gh", "pr", "merge", "123"])
+PY
+SH
+  rc=0
+  python3 "$LINT" --root "$repo" --base main >/dev/null 2>&1 || rc=$?
+  [ "$rc" -eq 1 ] || fail "expected exit 1 on python3 - <<'PY' executable heredoc"
+
+  cat >"$repo/bin/helper.sh" <<'SH'
+#!/usr/bin/env bash
+cat <<EOF
+$(gh pr merge 123 --squash)
+EOF
+SH
+  rc=0
+  python3 "$LINT" --root "$repo" --base main >/dev/null 2>&1 || rc=$?
+  [ "$rc" -eq 1 ] || fail "expected exit 1 on unquoted heredoc command substitution"
+
   cat >"$repo/bin/helper.sh" <<'SH'
 #!/usr/bin/env bash
 # gh pr merge 123 --squash
