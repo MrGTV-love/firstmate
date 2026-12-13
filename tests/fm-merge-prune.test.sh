@@ -2276,7 +2276,8 @@ PY
 scn_older_python_keeps_an_expired_intent() {
   local real
   intent_world
-  real=$(command -v python3)
+  rm -f "$W/bin/python3"
+  real=$(python311) || why "no python3 of 3.11 or later on PATH" || return 1
   cat > "$W/bin/python3" <<SH
 #!/usr/bin/env bash
 case "\${1:-}" in
