@@ -1375,45 +1375,22 @@ validate_test_manifests() {
   fi
   local all_tests
   all_tests=$(all_repo_tests)
-  local -a path_files=()
-  local path_files_count=0
   for f in "$fam_dir"/*.paths; do
     [ -f "$f" ] || continue
-    path_files+=("$f")
-    path_files_count=$((path_files_count + 1))
     if ! grep -Fxq "$(basename "$f" .paths)" <<<"$known"; then
       log "coverage guard: unknown family path-rule manifest: $f"
       bad=1
     fi
+    while IFS= read -r row || [ -n "$row" ]; do
+      case "$row" in
+        ''|'#'*) continue ;;
+      esac
+      if ! path_rule_is_valid "$row"; then
+        log "coverage guard: invalid path rule in $f: $row"
+        bad=1
+      fi
+    done <"$f"
   done
-  if [ "$path_files_count" -gt 0 ]; then
-    if ! FM_KNOWN_FAMILIES="$known" FM_ALL_TESTS="$all_tests" awk -F '\t' '
-      BEGIN {
-        n = split(ENVIRON["FM_KNOWN_FAMILIES"], kf, "\n")
-        for (i = 1; i <= n; i++) if (kf[i] != "") fam[kf[i]] = 1
-        m = split(ENVIRON["FM_ALL_TESTS"], at, "\n")
-        for (i = 1; i <= m; i++) if (at[i] != "") tst[at[i]] = 1
-      }
-      /^[[:space:]]*$/ || /^#/ { next }
-      {
-        ok = (NF == 2 && $1 != "" && $2 != "")
-        if (ok) {
-          if (substr($2, 1, 11) == "__script__:") {
-            ok = (("tests/" substr($2, 12)) in tst)
-          } else {
-            ok = ($2 in fam)
-          }
-        }
-        if (!ok) {
-          printf "fm-test-run: coverage guard: invalid path rule in %s: %s\n", FILENAME, $0
-          bad = 1
-        }
-      }
-      END { exit bad }
-    ' "${path_files[@]+"${path_files[@]}"}" >&2; then
-      bad=1
-    fi
-  fi
   if ! awk -F '\t' '
     /^[[:space:]]*#/ || /^[[:space:]]*$/ { next }
     NF != 3 { print "bad column count on line " NR; exit 1 }
@@ -1465,7 +1442,8 @@ validate_test_manifests() {
             if (substr(t, 1, 11) == "__script__:") {
               s = substr(t, 12)
               if (s !~ /\.test\.sh$/) { row_ok = 0; break }
-              if (have_tests == 1 && !(("tests/" s) in tst)) { row_ok = 0; break }
+              tkey = "tests/" s
+              if (have_tests == 1 && !(tkey in tst)) { row_ok = 0; break }
               continue
             }
             if (!(t in fam)) { row_ok = 0; break }
