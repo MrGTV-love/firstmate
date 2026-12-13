@@ -1933,7 +1933,7 @@ def request_read(home, task, url, sha, base, side, meta, view, plan, model_id, c
     again = gh_view(url)
     if not again or again["headRefOid"] != sha or again.get("baseRefOid") != base:
         return "the head or base moved while the review pack was built"
-    if again_reason := review_ready_reason(url, again):
+    if again_reason := (ready_reason(url, again) if ci_retry else review_ready_reason(url, again)):
         return again_reason
     (review_dir / "ci-evidence.md").write_text(ci_text(sha, again), encoding="utf-8")
     (review_dir / "target.md").write_text(target_text(url, sha, again), encoding="utf-8")
@@ -2488,9 +2488,14 @@ def advance(home, task, url, meta, side):
     side.save()
 
 
+def _merge_ci_reason(url, view):
+    live = view if view is not None else gh_view(url)
+    return "forge view unavailable before merge" if not live else ready_reason(url, live)
+
+
 def merge_repair_lane(home, task, url, sha, side, meta, view=None):
     """Merge a gate-removal repair-lane PR directly once exact-head CI is green, with no review loop."""
-    if view is not None and (merge_reason := ready_reason(url, view)):
+    if merge_reason := _merge_ci_reason(url, view):
         phase(side, sha, "waiting", merge_reason)
         return
     head = side.head(sha)
@@ -2570,7 +2575,7 @@ def carried_note(carry):
 
 
 def merge(home, task, url, sha, side, meta, read_sha, view=None):
-    if view is not None and (merge_reason := ready_reason(url, view)):
+    if merge_reason := _merge_ci_reason(url, view):
         phase(side, sha, "waiting", merge_reason)
         return
     head = side.head(sha)
