@@ -1389,6 +1389,11 @@ Only those resolved selections may run.
 Neither [worker dispatch profiles](#crew-dispatch-profiles-configcrew-dispatchjson) nor independent-review settings supply application roles, and no [fleet model index](#fleet-model-index-configmodel-indexjson) configuration is required.
 The check runs in the caller, not in the shell: integrate a new program before using it for model work.
 
+**Evaluation preflight.** Pass `--preflight-eval <eval-plan.json>` to `bin/fm-application-roles.py` before freezing an evaluation plan to admit every role in `model_roles` together in one check.
+Each `model_roles` entry specifies the work requirements alongside positive integer `estimated_calls` and `estimated_seconds_per_call` volume estimates, and any declared legacy `reviewer`, `judges`, or `judge_efforts` fields must match a unique role in `model_roles` and agree with the resolved model IDs.
+The command rejects symlinked or non-regular plan files and sums the per-role estimates (taking the maximum with optional positive integer `horizon_seconds` when present) into `horizonSeconds` to gate measured-runway routes such as `agy` Gemini while checking point-in-time pool or credit health on `omp` and `claude` routes.
+A passing run emits an `fm-eval-role-preflight.v1` JSON receipt with the derived `horizonSeconds`, canonical `roles_sha256` over `model_roles`, resolved roles, and live capacity evidence.
+
 **Backpass.** Use the Firstmate caller `bin/fm-backpass.mjs` with the adopted core, not the package binary that skips this integration.
 In the bound repository, the caller supplies the current eligible Sol release on the OMP `openai-codex` subscription with high effort by default.
 The bound repository requires that current Sol release even when a model is specified.
