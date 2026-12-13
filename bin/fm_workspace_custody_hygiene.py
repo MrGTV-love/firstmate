@@ -8,11 +8,19 @@ import hashlib
 import json
 import os
 from pathlib import Path, PurePosixPath
-import shutil
+import stat
 import subprocess
 import sys
+import uuid
 
 from fm_core.safe_io import SafeIOError, read_regular_bytes
+from fm_workspace_custody_git_proof import (
+    GitProofResult,
+    content_in_resolved_tree,
+    count_own_stashes,
+    prove_copy_git as _prove_copy_git,
+    resolve_default_ref_and_tree,
+)
 
 _SCRATCH_BASENAMES = frozenset({
     ".venv",
@@ -66,16 +74,6 @@ class HygieneAudit:
     verdict: str  # "ok" | "keep"
     reason: str = ""
     preserve: list[str] = dataclasses.field(default_factory=list)
-
-
-@dataclasses.dataclass
-class GitProofResult:
-    """Result of unified clean-tree, own-stash, and LandedWorkProof verification."""
-
-    verdict: str  # "ok" | "keep" | "transient"
-    reason: str = ""
-    pr_head_sha: str = ""
-    default_branch: str = ""
 
 
 def is_scratch_basename(name: str) -> bool:
@@ -170,7 +168,14 @@ def _classify_ignored_entry(
     from_opened: bool = False,
 ) -> tuple[bool, str]:
     full = copy_root / rel
-    if os.path.islink(str(full)) or is_graft_generated(copy_root, rel):
+    if os.path.islink(str(full)):
+        # The one disposable scratch symlink is the CommitIntent path; every
+        # other symlink under .claude, .opencode, data, state, or anywhere else
+        # is unproven custody and keeps the copy. It is never copied or skipped.
+        if rel == ".claude/commit-intent.json":
+            return True, ""
+        return False, f"{copy_root} holds a symlink that is neither scratch nor on the preserve list: {rel}"
+    if is_graft_generated(copy_root, rel):
         return True, ""
 
     if rel in (".claude/bug-evidence", ".claude/channel-outbox") or rel.startswith(
@@ -249,6 +254,125 @@ def audit_copy_hygiene(copy_path: str | Path, *, task_branch: str = "") -> Hygie
     return HygieneAudit(verdict="ok", preserve=preserve)
 
 
+def _lstat_nofollow(path: Path) -> os.stat_result:
+    return os.lstat(str(path))
+
+
+def _read_regular_nofollow(path: Path) -> bytes:
+    """Read a regular non-symlink file through O_NOFOLLOW | O_NONBLOCK and fstat S_ISREG."""
+    flags = os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        fd = os.open(str(path), flags)
+    except OSError as exc:
+        raise SafeIOError("open_failed", f"cannot open preserved source {path}: {exc}") from exc
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise SafeIOError("not_regular_file", f"preserved source {path} is not a regular file")
+        chunks: list[bytes] = []
+        while True:
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                break
+            chunks.append(chunk)
+        return b"".join(chunks)
+    finally:
+        os.close(fd)
+
+
+def _mkdirs_nofollow(path: Path) -> None:
+    """Create path and missing parents without writing through a symlink component."""
+    missing: list[Path] = []
+    cur = path
+    while not os.path.lexists(str(cur)):
+        missing.append(cur)
+        cur = cur.parent
+    st = _lstat_nofollow(cur)
+    if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
+        raise SafeIOError(
+            "non_regular_dest_dir",
+            f"refusing to write preserved data through a symlink or non-directory {cur}",
+        )
+    for directory in reversed(missing):
+        os.mkdir(str(directory), 0o700)
+
+
+def _write_regular_nofollow(dst: Path, data: bytes, expected_sha256: str) -> None:
+    """Write data to dst via an O_NOFOLLOW temp file, re-read it, and compare SHA-256."""
+    _mkdirs_nofollow(dst.parent)
+    tmp = dst.parent / f".{dst.name}.tmp.{os.getpid()}.{uuid.uuid4().hex[:10]}"
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(str(tmp), flags, 0o600)
+    try:
+        view = memoryview(data)
+        written = 0
+        while written < len(data):
+            written += os.write(fd, view[written:])
+        os.fsync(fd)
+    except BaseException:
+        os.close(fd)
+        try:
+            os.unlink(str(tmp))
+        except OSError:
+            pass
+        raise
+    os.close(fd)
+    if os.path.lexists(str(dst)):
+        st = _lstat_nofollow(dst)
+        if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
+            os.unlink(str(tmp))
+            raise SafeIOError(
+                "non_regular_dest_refused",
+                f"refusing to replace a non-regular preserved destination {dst}",
+            )
+    os.replace(str(tmp), str(dst))
+    verify_flags = os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(str(dst), verify_flags)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise SafeIOError("not_regular_file", f"preserved destination {dst} is not a regular file")
+        chunks: list[bytes] = []
+        while True:
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                break
+            chunks.append(chunk)
+    finally:
+        os.close(fd)
+    if hashlib.sha256(b"".join(chunks)).hexdigest() != expected_sha256:
+        raise SafeIOError("checksum_mismatch", f"checksum mismatch for preserved record {dst}")
+
+
+def _archive_dir(src_dir: Path, dst_dir: Path, copy_root: Path, sums: list[tuple[str, str]]) -> None:
+    """Recursively copy src_dir into dst_dir without following any symlink."""
+    with os.scandir(str(src_dir)) as entries:
+        ordered = sorted(entries, key=lambda entry: entry.name)
+    for entry in ordered:
+        src = Path(entry.path)
+        dst = dst_dir / entry.name
+        st = _lstat_nofollow(src)
+        if stat.S_ISLNK(st.st_mode):
+            raise SafeIOError("symlink_in_preserved_dir", f"preserved directory {src_dir} contains a symlink")
+        if stat.S_ISDIR(st.st_mode):
+            _mkdirs_nofollow(dst)
+            _archive_dir(src, dst, copy_root, sums)
+            continue
+        if not stat.S_ISREG(st.st_mode):
+            raise SafeIOError("non_regular_in_preserved_dir", f"preserved directory {src_dir} contains a non-regular file")
+        data = _read_regular_nofollow(src)
+        digest = hashlib.sha256(data).hexdigest()
+        _write_regular_nofollow(dst, data, digest)
+        sums.append((digest, src.relative_to(copy_root).as_posix()))
+
+
+def _verify_no_symlink_components(root: Path, rel: str) -> None:
+    """Reject a preserved entry whose own path or any parent below root is a symlink."""
+    cur = root
+    for part in PurePosixPath(rel).parts:
+        cur = cur / part
+        if os.path.islink(str(cur)):
+            raise SafeIOError("symlink_in_preserved_path", f"preserved path {cur} is or crosses a symlink")
+
+
 def archive_preserved_entries(copy_path: str | Path, preserve_entries: list[str], dest_dir: str | Path) -> tuple[bool, str]:
     """Copy preserve-list paths into dest_dir with SHA256SUMS and verify every copied regular file."""
     copy_root = Path(os.path.realpath(str(copy_path)))
@@ -256,38 +380,39 @@ def archive_preserved_entries(copy_path: str | Path, preserve_entries: list[str]
     sums_lines: list[tuple[str, str]] = []
     try:
         for rel in preserve_entries:
+            _verify_no_symlink_components(copy_root, rel)
             src = copy_root / rel
             dst = dest / rel
-            dst.parent.mkdir(parents=True, exist_ok=True)
-            if src.is_dir() and not src.is_symlink():
-                shutil.copytree(src, dst, symlinks=True, dirs_exist_ok=True)
-                files: list[str] = []
-                for root_s, _dirs, fnames in os.walk(src, followlinks=False):
-                    for fn in fnames:
-                        cand = Path(root_s) / fn
-                        if cand.is_file() and not cand.is_symlink():
-                            files.append(cand.relative_to(copy_root).as_posix())
-                for rel_file in sorted(files):
-                    digest = hashlib.sha256((copy_root / rel_file).read_bytes()).hexdigest()
-                    sums_lines.append((digest, rel_file))
-            elif src.is_file() and not src.is_symlink():
-                shutil.copy2(src, dst)
-                digest = hashlib.sha256(src.read_bytes()).hexdigest()
+            if not os.path.lexists(str(src)):
+                return False, f"preserved entry {rel} does not exist in {copy_root}"
+            st = _lstat_nofollow(src)
+            if stat.S_ISLNK(st.st_mode):
+                return False, f"preserved entry {rel} is a symlink"
+            if stat.S_ISDIR(st.st_mode):
+                _mkdirs_nofollow(dst)
+                _archive_dir(src, dst, copy_root, sums_lines)
+            elif stat.S_ISREG(st.st_mode):
+                data = _read_regular_nofollow(src)
+                digest = hashlib.sha256(data).hexdigest()
+                _write_regular_nofollow(dst, data, digest)
                 sums_lines.append((digest, rel))
+            else:
+                return False, f"preserved entry {rel} is not a regular file or directory"
         if sums_lines:
-            dest.mkdir(parents=True, exist_ok=True)
             sums_path = dest / "SHA256SUMS"
-            with open(sums_path, "a", encoding="utf-8") as fh:
-                for digest, rel_file in sums_lines:
-                    fh.write(f"{digest}  {rel_file}\n")
-            for line in sums_path.read_text(encoding="utf-8").splitlines():
-                if not line.strip():
-                    continue
-                expected, rel_file = line.split("  ", 1)
-                actual = hashlib.sha256((dest / rel_file).read_bytes()).hexdigest()
-                if actual != expected:
-                    return False, f"checksum mismatch for preserved record {rel_file}"
-    except OSError as exc:
+            merged: dict[str, str] = {}
+            if os.path.lexists(str(sums_path)):
+                for line in _read_regular_nofollow(sums_path).decode("utf-8").splitlines():
+                    if "  " in line:
+                        digest, rel_file = line.split("  ", 1)
+                        merged[rel_file] = digest
+            for digest, rel_file in sums_lines:
+                merged[rel_file] = digest
+            payload = "".join(
+                f"{merged[rel_file]}  {rel_file}\n" for rel_file in sorted(merged)
+            ).encode("utf-8")
+            _write_regular_nofollow(sums_path, payload, hashlib.sha256(payload).hexdigest())
+    except (OSError, SafeIOError) as exc:
         return False, str(exc)
     return True, ""
 
@@ -340,197 +465,9 @@ def find_nested_copies(copy_path: str | Path) -> tuple[str, str, list[str]]:
                         if sline.startswith("160000 ") and "\t" in sline:
                             gitlinks.add(f"{rel}/{sline.split(chr(9), 1)[1]}")
     if walk_errors:
-        return "keep", f"cannot search {copy_root} for nested copies", []
+        failed = getattr(walk_errors[0], "filename", "") or str(copy_root)
+        return "keep", f"cannot search {failed} for nested copies", []
     return "ok", "", nested
-
-
-def count_own_stashes(copy_root: Path, scope: str = "all") -> int | None:
-    """Count stashes belonging to copy_root (all entries for clones; matching/unbranched entries for linked slots)."""
-    sym = subprocess.run(
-        ["git", "-C", str(copy_root), "symbolic-ref", "-q", "--short", "HEAD"],
-        stdin=subprocess.DEVNULL,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    branch = sym.stdout.strip() if sym.returncode == 0 else ""
-    st = subprocess.run(
-        ["git", "-C", str(copy_root), "stash", "list", "--format=%gs"],
-        stdin=subprocess.DEVNULL,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    if st.returncode != 0:
-        return None
-    count = 0
-    for subj in st.stdout.splitlines():
-        if not subj:
-            continue
-        if scope == "all":
-            count += 1
-            continue
-        name = ""
-        if subj.startswith("WIP on "):
-            name = subj[len("WIP on ") :].split(":", 1)[0]
-        elif subj.startswith("On "):
-            name = subj[len("On ") :].split(":", 1)[0]
-        if not branch or not name or name == "(no branch)" or name == branch:
-            count += 1
-    return count
-
-
-def resolve_default_ref_and_tree(
-    worktree: Path,
-    project: Path | None = None,
-    default_branch: str = "",
-    *,
-    fetch: bool = True,
-    fetch_timeout_s: int = 120,
-) -> tuple[str, str, str, str, tuple[str, ...]]:
-    """Resolve (status, reason, default_commit, default_tree, merge_driver_keys) for LandedWorkProof."""
-    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
-    has_origin = (
-        subprocess.run(
-            ["git", "-C", str(worktree), "remote", "get-url", "origin"],
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            check=False,
-        ).returncode
-        == 0
-    )
-    name = default_branch.strip()
-    if not name and has_origin and fetch:
-        try:
-            ls_rem = subprocess.run(
-                ["git", "-C", str(worktree), "ls-remote", "--symref", "origin", "HEAD"],
-                stdin=subprocess.DEVNULL,
-                capture_output=True,
-                text=True,
-                env=env,
-                timeout=fetch_timeout_s,
-                check=False,
-            )
-        except subprocess.TimeoutExpired:
-            return "transient", "origin's default branch could not be read and fetched", "", "", ()
-        first = ls_rem.stdout.splitlines()[0] if ls_rem.returncode == 0 and ls_rem.stdout.splitlines() else ""
-        if first.startswith("ref: refs/heads/") and first.endswith("\tHEAD"):
-            name = first[len("ref: refs/heads/") : -len("\tHEAD")]
-        else:
-            return "transient", "origin's default branch could not be read and fetched", "", "", ()
-
-    if not name:
-        probe_repo = project if (project and project.is_dir()) else worktree
-        sym = subprocess.run(
-            ["git", "-C", str(probe_repo), "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"],
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        if sym.returncode == 0 and sym.stdout.strip().startswith("origin/"):
-            name = sym.stdout.strip()[len("origin/") :]
-        else:
-            for cand in ("main", "master"):
-                chk = subprocess.run(
-                    ["git", "-C", str(probe_repo), "show-ref", "--verify", "--quiet", f"refs/heads/{cand}"],
-                    stdin=subprocess.DEVNULL,
-                    capture_output=True,
-                    check=False,
-                )
-                if chk.returncode == 0:
-                    name = cand
-                    break
-                chk_rem = subprocess.run(
-                    ["git", "-C", str(probe_repo), "show-ref", "--verify", "--quiet", f"refs/remotes/origin/{cand}"],
-                    stdin=subprocess.DEVNULL,
-                    capture_output=True,
-                    check=False,
-                )
-                if chk_rem.returncode == 0:
-                    name = cand
-                    break
-    if not name:
-        return "keep", "the content check could not compare with the default branch", "", "", ()
-
-    if has_origin:
-        if fetch:
-            try:
-                ft = subprocess.run(
-                    ["git", "-C", str(worktree), "fetch", "--quiet", "origin", f"+refs/heads/{name}:refs/remotes/origin/{name}"],
-                    stdin=subprocess.DEVNULL,
-                    capture_output=True,
-                    env=env,
-                    timeout=fetch_timeout_s,
-                    check=False,
-                )
-            except subprocess.TimeoutExpired:
-                return "transient", f"origin/{name} could not be fetched", "", "", ()
-            if ft.returncode != 0:
-                return "transient", "origin's default branch could not be read and fetched", "", "", ()
-        ref = f"refs/remotes/origin/{name}"
-    else:
-        ref = f"refs/heads/{name}"
-
-    rev = subprocess.run(
-        ["git", "-C", str(worktree), "rev-parse", f"{ref}^{{commit}}", f"{ref}^{{tree}}"],
-        stdin=subprocess.DEVNULL,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    lines = [ln.strip() for ln in rev.stdout.splitlines() if ln.strip()]
-    if rev.returncode != 0 or len(lines) < 2:
-        return "keep", "the content check could not compare with the default branch", "", "", ()
-
-    drv = subprocess.run(
-        ["git", "-C", str(worktree), "config", "--name-only", "--get-regexp", r"^merge\..*\.driver$"],
-        stdin=subprocess.DEVNULL,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    if drv.returncode not in (0, 1):
-        return "keep", "the content check could not compare with the default branch", "", "", ()
-    drivers: list[str] = []
-    for k in drv.stdout.splitlines():
-        ks = k.strip()
-        if not ks:
-            continue
-        if "=" in ks:
-            return "keep", "the content check could not compare with the default branch", "", "", ()
-        drivers.append(ks)
-    return "ok", name, lines[0], lines[1], tuple(drivers)
-
-
-def content_in_resolved_tree(
-    worktree: Path,
-    default_commit: str,
-    default_tree: str,
-    drivers: tuple[str, ...],
-    head_ref: str,
-) -> bool:
-    """True when merging head_ref into default_commit with custom drivers disabled produces default_tree."""
-    if subprocess.run(
-        ["git", "-C", str(worktree), "merge-base", "--is-ancestor", head_ref, default_commit],
-        stdin=subprocess.DEVNULL,
-        capture_output=True,
-        check=False,
-    ).returncode == 0:
-        return True
-    opts = ["-c", "merge.renormalize=false", "-c", "merge.union.driver=false"]
-    for drv in drivers:
-        opts.extend(["-c", f"{drv}=false"])
-    mt = subprocess.run(
-        ["git", "-C", str(worktree), *opts, "merge-tree", "--write-tree", default_commit, head_ref],
-        stdin=subprocess.DEVNULL,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    if mt.returncode != 0 or not mt.stdout.splitlines():
-        return False
-    return mt.stdout.splitlines()[0].strip() == default_tree
 
 
 def prove_copy_git(
@@ -546,183 +483,14 @@ def prove_copy_git(
     fetch_timeout_s: int = 120,
 ) -> GitProofResult:
     """Prove copy_path is a clean git root with 0 own stashes and every in-scope commit landed."""
-    copy_root = Path(os.path.realpath(str(copy_path)))
-    top = subprocess.run(
-        ["git", "-C", str(copy_root), "rev-parse", "--show-toplevel"],
-        stdin=subprocess.DEVNULL,
-        capture_output=True,
-        text=True,
-        check=False,
+    return _prove_copy_git(
+        copy_path,
+        pr_number=pr_number,
+        cached_pr_head=cached_pr_head,
+        cached_default_branch=cached_default_branch,
+        fetch=fetch,
+        scope=scope,
+        nested_copies=nested_copies,
+        preserved_shas=preserved_shas,
+        fetch_timeout_s=fetch_timeout_s,
     )
-    if top.returncode != 0 or not top.stdout.strip() or os.path.realpath(top.stdout.strip()) != str(copy_root):
-        return GitProofResult(verdict="keep", reason=f"{copy_root} is not a git work tree root")
-
-    st = subprocess.run(
-        ["git", "-C", str(copy_root), "status", "--porcelain", "--untracked-files=all", "--ignore-submodules=none"],
-        stdin=subprocess.DEVNULL,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    if st.returncode != 0:
-        return GitProofResult(verdict="transient", reason=f"git status failed in {copy_root}")
-    ignored_nested_lines: set[str] = set()
-    prefix = str(copy_root) + "/"
-    for npath in nested_copies:
-        nreal = os.path.realpath(npath)
-        if nreal.startswith(prefix):
-            rel_n = nreal[len(prefix) :]
-            ignored_nested_lines.add(f"?? {rel_n}/")
-    dirty = [ln for ln in st.stdout.splitlines() if ln and ln not in ignored_nested_lines]
-    if dirty:
-        return GitProofResult(
-            verdict="keep",
-            reason=f"{copy_root} has changed or untracked files ({len(dirty)} entries, first: {dirty[0]})",
-        )
-
-    stashes = count_own_stashes(copy_root, scope)
-    if stashes is None:
-        return GitProofResult(verdict="transient", reason=f"git stash list failed in {copy_root}")
-    if stashes != 0:
-        return GitProofResult(verdict="keep", reason=f"{copy_root} holds {stashes} stash entries of its own work")
-
-    pr_sha = cached_pr_head if not fetch else ""
-    if fetch and pr_number:
-        env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
-        try:
-            fp = subprocess.run(
-                ["git", "-C", str(copy_root), "fetch", "-q", "origin", f"refs/pull/{pr_number}/head"],
-                stdin=subprocess.DEVNULL,
-                capture_output=True,
-                env=env,
-                timeout=fetch_timeout_s,
-                check=False,
-            )
-            if fp.returncode == 0:
-                fh = subprocess.run(
-                    ["git", "-C", str(copy_root), "rev-parse", "-q", "--verify", "FETCH_HEAD"],
-                    stdin=subprocess.DEVNULL,
-                    capture_output=True,
-                    text=True,
-                    check=False,
-                )
-                if fh.returncode == 0:
-                    pr_sha = fh.stdout.strip()
-        except subprocess.TimeoutExpired:
-            pr_sha = ""
-
-    with_head = True
-    if not pr_number:
-        sym = subprocess.run(
-            ["git", "-C", str(copy_root), "symbolic-ref", "-q", "HEAD"],
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        if sym.returncode == 0 and sym.stdout.strip():
-            headref = sym.stdout.strip()
-            if subprocess.run(
-                ["git", "-C", str(copy_root), "rev-parse", "-q", "--verify", headref],
-                stdin=subprocess.DEVNULL,
-                capture_output=True,
-                check=False,
-            ).returncode != 0:
-                with_head = False
-
-    tips: list[tuple[str, str]] = []
-    if with_head:
-        hd = subprocess.run(
-            ["git", "-C", str(copy_root), "rev-parse", "-q", "--verify", "HEAD^{commit}"],
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        if hd.returncode != 0 or not hd.stdout.strip():
-            return GitProofResult(verdict="keep", reason=f"cannot read the HEAD of {copy_root}", pr_head_sha=pr_sha)
-        tips.append((hd.stdout.strip(), "HEAD"))
-
-    if scope == "all":
-        refs = subprocess.run(
-            ["git", "-C", str(copy_root), "for-each-ref", "--format=%(objectname) %(refname:short)", "refs/heads/"],
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        if refs.returncode != 0:
-            return GitProofResult(verdict="keep", reason=f"cannot list the branches of {copy_root}", pr_head_sha=pr_sha)
-        for line in refs.stdout.splitlines():
-            parts = line.split(" ", 1)
-            if len(parts) == 2 and parts[0]:
-                tips.append((parts[0], f"branch {parts[1]}"))
-
-    proved: set[str] = set()
-    resolved = False
-    def_branch = cached_default_branch
-    def_commit = ""
-    def_tree = ""
-    drivers: tuple[str, ...] = ()
-
-    for tip, what in tips:
-        if tip in proved or tip in preserved_shas:
-            proved.add(tip)
-            continue
-        if pr_sha and subprocess.run(
-            ["git", "-C", str(copy_root), "merge-base", "--is-ancestor", tip, pr_sha],
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            check=False,
-        ).returncode == 0:
-            proved.add(tip)
-            continue
-        if not resolved:
-            if subprocess.run(
-                ["git", "-C", str(copy_root), "remote", "get-url", "origin"],
-                stdin=subprocess.DEVNULL,
-                capture_output=True,
-                check=False,
-            ).returncode != 0:
-                return GitProofResult(
-                    verdict="keep",
-                    reason=f"cannot compare {copy_root} with its default branch: it has no origin",
-                    pr_head_sha=pr_sha,
-                )
-            if not fetch and not def_branch:
-                return GitProofResult(
-                    verdict="keep",
-                    reason=f"cannot compare {copy_root} with its default branch: origin's default branch was not cached",
-                    pr_head_sha=pr_sha,
-                )
-            status, info, def_commit, def_tree, drivers = resolve_default_ref_and_tree(
-                copy_root,
-                default_branch=def_branch,
-                fetch=fetch,
-                fetch_timeout_s=fetch_timeout_s,
-            )
-            if status != "ok":
-                reason = (
-                    f"cannot compare {copy_root} with its default branch: origin's default branch could not be read and fetched"
-                    if status == "transient"
-                    else f"cannot compare {copy_root} with its default branch: {info}"
-                )
-                return GitProofResult(verdict=status, reason=reason, pr_head_sha=pr_sha)
-            def_branch = info
-            resolved = True
-        if content_in_resolved_tree(copy_root, def_commit, def_tree, drivers, tip):
-            proved.add(tip)
-            continue
-        if pr_number:
-            msg = (
-                f"{copy_root} has commits that are not in the merged pull request: "
-                f"its {what} {tip[:12]} is not in the pull request's head and the default branch does not carry its content"
-            )
-        else:
-            msg = (
-                f"{copy_root} has commits that are not landed: "
-                f"its {what} {tip[:12]} is in no merged pull request and the default branch does not carry its content"
-            )
-        return GitProofResult(verdict="keep", reason=msg, pr_head_sha=pr_sha, default_branch=def_branch)
-
-    return GitProofResult(verdict="ok", pr_head_sha=pr_sha, default_branch=def_branch)

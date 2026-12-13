@@ -1241,7 +1241,13 @@ scn_unconfirmed_stop_leaves_the_pane_shell() {
   make_world
   use_pane_backend tmux
   printf 'fail\n' > "$W/stop-fail"
-  start_pane "$COPY" bash "$W/bin/pane-idle" "$W/hold"
+  # The pane's own process is the idle shell (no child), so only the stop
+  # confirmation gate stands between it and a SIGHUP.
+  ( cd "$COPY" && exec bash "$W/bin/pane-idle" "$W/hold" ) &
+  PANE_CHILD=$!
+  WORKER_PIDS+=("$PANE_CHILD")
+  printf '%s\n' "$PANE_CHILD" > "$W/pane.pid"
+  wait_inside "$COPY"
   EXIT_WAIT=1 go
   [ -e "$COPY" ] && [ "$(destroy_calls)" = 0 ] || why "the copy went although the agent was not confirmed stopped" || return 1
   [ "$(wake_count)" = 1 ] || why "want exactly one wake, got $(wake_count)" || return 1
@@ -1905,6 +1911,18 @@ scn_unreadable_subtree_keeps_the_copy() {  # <relative directory> <text the reco
 }
 scn_unreadable_scratch_subtree_keeps_the_copy() { scn_unreadable_subtree_keeps_the_copy .mypy_cache/sub 'cannot search'; }
 scn_unreadable_claude_directory_keeps_the_copy() {
+  make_world
+  mkdir -p "$COPY/.claude/sub"
+  chmod 000 "$COPY/.claude"
+  go
+  chmod 755 "$COPY/.claude" 2>/dev/null || true
+  [ -e "$COPY" ] && [ "$(destroy_calls)" = 0 ] || why "the copy was removed although .claude cannot be listed" || return 1
+  [ ! -s "$W/control.log" ] || why "the worker was stopped although .claude cannot be listed" || return 1
+  [ "$(wake_count)" = 1 ] || why "want exactly one wake, got $(wake_count)" || return 1
+  rec_field t1 reason | grep -q '.claude' || why "the record does not name the unreadable .claude: $(rec_field t1 reason)" || return 1
+  return 0
+}
+scn_claude_listing_failure_is_refused_by_audit() {
   local out rc=0
   make_world
   mkdir -p "$COPY/.claude/sub"
@@ -2856,7 +2874,20 @@ test_fallback_keeps_the_copy_when_the_ignored_listing_fails() { assert_scenario 
 test_fallback_keeps_the_copy_when_the_tracked_listing_fails() { assert_scenario scn_failing_tracked_listing_keeps_the_copy "a failing git ls-files for tracked files keeps the copy and is never read as no submodules"; }
 test_fallback_retries_when_the_stash_listing_fails() { assert_scenario scn_failing_stash_listing_is_retried "a failing git stash list keeps the copy and retries later and is never read as no stash"; }
 test_fallback_keeps_the_copy_when_a_subtree_cannot_be_searched() { assert_scenario scn_unreadable_scratch_subtree_keeps_the_copy "a subtree the nested-copy search cannot read keeps the copy and is never read as no nested copy"; }
-test_fallback_keeps_the_copy_when_the_claude_directory_cannot_be_listed() { assert_scenario scn_unreadable_claude_directory_keeps_the_copy "a .claude directory that cannot be listed keeps the copy and is never read as empty"; }
+test_fallback_keeps_the_copy_when_the_claude_directory_cannot_be_listed() {
+  if [ "$(id -u)" -eq 0 ]; then
+    echo "skip: running as root, chmod 000 cannot hide the .claude directory"
+    return 0
+  fi
+  assert_scenario scn_unreadable_claude_directory_keeps_the_copy "a .claude directory that cannot be listed keeps the copy and is never read as empty"
+}
+test_audit_refuses_an_unreadable_claude_directory() {
+  if [ "$(id -u)" -eq 0 ]; then
+    echo "skip: running as root, chmod 000 cannot hide the .claude directory"
+    return 0
+  fi
+  assert_scenario scn_claude_listing_failure_is_refused_by_audit "audit-hygiene refuses a .claude directory that cannot be listed"
+}
 test_fallback_accepts_the_merged_pr_head() { assert_scenario scn_pr_head_proves_a_squash_merged_commit "a commit proved landed by the merged PR head does not keep the copy"; }
 test_fallback_accepts_a_commit_only_the_merged_pr_head_carries() { assert_scenario scn_pr_head_alone_proves_a_commit_the_default_branch_lacks "a commit that only the merged PR head carries does not keep the copy"; }
 test_fallback_removes_a_squash_merged_copy_after_main_moved_on() { assert_scenario scn_squash_merged_copy_after_the_default_branch_moved_on "a squash-merged copy is removed although the default branch moved on after the merge"; }
@@ -2954,6 +2985,100 @@ test_returned_copy_recorded_through_a_symlink_is_removed() { assert_scenario scn
 test_returned_copy_preserves_bug_evidence_first() { assert_scenario scn_returned_copy_preserves_bug_evidence_first "a returned copy's preserve-list records are copied with checksums before it is removed"; }
 test_fallback_backs_off_while_the_project_lock_is_held() { assert_scenario scn_project_lock_busy_backs_off "a project lock held by another actor stops nothing, backs off silently, and the retry finishes"; }
 test_fallback_removes_a_copy_whose_preserve_paths_are_empty() { assert_scenario scn_empty_preserve_paths_do_not_keep_the_copy "an empty preserve-list path, in the copy or a nested copy, has nothing to checksum and does not keep the copy"; }
+
+# --- 4. mutation proof, both ways ------------------------------------------------
+#
+# Each control edits a COPY of bin/ so exactly one ported proof is broken. Every
+# mutant is syntax-checked (py_compile for a .py target, bash -n for a .sh
+# target) before its scenario runs, so a mutant can never pass because it failed
+# to parse. The target text must be found exactly once, so a control can never
+# silently do nothing. tests/fm_merge_prune_mutations.py owns the name-to-target
+# mapping ported 1-to-1 from the retired shell library.
+MUTATION_SPEC="$ROOT/tests/fm_merge_prune_mutations.py"
+
+mutation_rows() {  # <unsafe|over>
+  python3 - "$MUTATION_SPEC" "$1" <<'PY'
+import runpy
+import sys
+
+mod = runpy.run_path(sys.argv[1])
+for name in mod["UNSAFE" if sys.argv[2] == "unsafe" else "OVER"]:
+    section, (path, _old, _new), scenario, desc = mod["CONTROLS"][name]
+    print("\t".join((name, path, scenario, desc)))
+PY
+}
+
+mutation_count() {  # <unsafe|over>
+  python3 - "$MUTATION_SPEC" "$1" <<'PY'
+import runpy
+import sys
+
+mod = runpy.run_path(sys.argv[1])
+print(len(mod["UNSAFE" if sys.argv[2] == "unsafe" else "OVER"]))
+PY
+}
+
+mutate() {  # <name> -> echoes the mutated bin dir after a syntax check
+  local name=$1 dir="$TMP_ROOT/mut-$1" file
+  rm -rf "$dir"
+  mkdir -p "$dir"
+  cp -R "$ROOT/bin" "$dir/bin"
+  file=$(python3 - "$MUTATION_SPEC" "$name" "$dir/bin" <<'PY'
+import pathlib
+import runpy
+import sys
+
+mod = runpy.run_path(sys.argv[1])
+path, old, new = mod["CONTROLS"][sys.argv[2]][1]
+target = pathlib.Path(sys.argv[3]) / path
+text = target.read_text()
+if text.count(old) != 1:
+    sys.exit("mutation target found %d times: %s" % (text.count(old), sys.argv[2]))
+target.write_text(text.replace(old, new))
+print(path)
+PY
+) || return 1
+  case "$file" in
+    *.py) python3 -m py_compile "$dir/bin/$file" || return 1 ;;
+    *.sh) bash -n "$dir/bin/$file" || return 1 ;;
+    *) return 1 ;;
+  esac
+  printf '%s\n' "$dir/bin"
+}
+
+expect_caught() {  # <name> <scenario> <what the mutation breaks>
+  local dir
+  dir=$(mutate "$1") || fail "mutation $1 could not be applied or did not parse"
+  BIN_DIR=$dir
+  if run_scenario "$2"; then
+    BIN_DIR="$ROOT/bin"
+    fail "mutation $1 ($3) was NOT caught by $2: ${SCN_WHY:-no scenario reason}"
+  fi
+  BIN_DIR="$ROOT/bin"
+}
+
+run_mutation_section() {  # <unsafe|over> <expected count> <pass text>
+  local name file scenario desc rows count=0 expected
+  expected=$(mutation_count "$1") || fail "mutation inventory $1 could not be read"
+  [ "$expected" = "$2" ] || fail "mutation inventory $1 has $expected controls, want $2"
+  rows=$(mutation_rows "$1") || fail "mutation inventory $1 could not be read"
+  [ -n "$rows" ] || fail "mutation inventory $1 is empty"
+  while IFS=$'\t' read -r name file scenario desc; do
+    [ -n "$name" ] || continue
+    expect_caught "$name" "$scenario" "$desc"
+    count=$((count + 1))
+  done <<< "$rows"
+  [ "$count" = "$expected" ] || fail "ran $count of $expected mutation controls in $1"
+  pass "$3"
+}
+
+test_unsafe_mutations_are_caught() {
+  run_mutation_section unsafe 95 "mutation proof (unsafe direction): breaking any safety proof makes its keep case fail"
+}
+
+test_over_strict_mutations_are_caught() {
+  run_mutation_section over 44 "mutation proof (over-strict direction): tightening any permission makes its removal case fail"
+}
 
 # --- 5. end to end through the real teardown --------------------------------------
 #
@@ -3338,6 +3463,7 @@ ALL_TESTS=(
   test_fallback_retries_when_the_stash_listing_fails
   test_fallback_keeps_the_copy_when_a_subtree_cannot_be_searched
   test_fallback_keeps_the_copy_when_the_claude_directory_cannot_be_listed
+  test_audit_refuses_an_unreadable_claude_directory
   test_fallback_accepts_the_merged_pr_head
   test_fallback_accepts_a_commit_only_the_merged_pr_head_carries
   test_fallback_removes_a_squash_merged_copy_after_main_moved_on
@@ -3417,6 +3543,8 @@ ALL_TESTS=(
   test_returned_copy_recorded_through_a_symlink_is_removed
   test_returned_copy_preserves_bug_evidence_first
   test_fallback_removes_a_copy_whose_preserve_paths_are_empty
+  test_unsafe_mutations_are_caught
+  test_over_strict_mutations_are_caught
   test_e2e_merge_prunes_the_copy_with_the_real_teardown
   test_e2e_transient_contention_retries_then_succeeds
   test_e2e_removal_refused_after_teardown_keeps_the_record_and_wakes_once

@@ -264,10 +264,22 @@ def _cwd_inside(cwd: str, copy_real: str) -> bool:
     return bool(cwd) and (cwd == copy_real or cwd.startswith(copy_real + "/"))
 
 
-def prove_pane_idle(copy_path: str | Path, pane_pid: int | None) -> tuple[str, str]:
+def prove_pane_idle(
+    copy_path: str | Path,
+    pane_pid: int | None,
+    *,
+    meta_path: str | Path | None = None,
+    bin_dir: Path | None = None,
+    require_agent_gone: bool = False,
+) -> tuple[str, str]:
     """Verify no non-agent, non-shell job in pane_pid's process tree has its cwd inside copy_path."""
     if not pane_pid:
         return "ok", ""
+    if require_agent_gone:
+        if meta_path is None or bin_dir is None:
+            return "keep", "cannot prove no live agent remains in the task's terminal pane"
+        if not pane_agent_gone(meta_path, bin_dir, pane_pid_override=pane_pid):
+            return "keep", "a live agent or non-shell process still runs in the task's terminal pane"
     copy_real = os.path.realpath(str(copy_path))
     tree = read_pane_process_tree(pane_pid)
     if tree is None:
@@ -383,11 +395,17 @@ def prove_copy_unused(
             timeout=bound,
             check=False,
         )
+    except FileNotFoundError:
+        return "keep", f"cannot prove no process uses {copy_real}: lsof is not installed", None
     except subprocess.TimeoutExpired:
-        return "transient", f"process check of {copy_real} timed out", None
+        return "keep", f"process check of {copy_real} timed out", None
     err_first = (proc.stderr.splitlines()[0].replace("\r", "")[:120]) if proc.stderr.splitlines() else ""
     if proc.returncode in (124, 137):
-        return "transient", f"process check of {copy_real} timed out", None
+        return "keep", f"process check of {copy_real} timed out", None
+    if proc.returncode < 0:
+        return "keep", f"process check of {copy_real} failed (killed by signal {-proc.returncode})", None
+    if proc.returncode == 1 and err_first:
+        return "transient", f"process check of {copy_real} failed (exit 1: {err_first})", None
     if proc.returncode > 1 or err_first:
         detail = f": {err_first}" if err_first else ""
         return "transient", f"process check of {copy_real} failed (exit {proc.returncode}{detail})", None
@@ -404,6 +422,10 @@ def prove_copy_unused(
             kept.append(str(pid))
     if kept:
         return "keep", f"process(es) inside {copy_real}: {' '.join(kept)}", None
+    if proc.returncode == 1 and proc.stdout.strip():
+        if pane_shell is not None:
+            return "keep", f"process check of {copy_real} failed (exit 1 with a pane shell)", None
+        return "ok", "", None
     return "ok", "", pane_shell
 
 

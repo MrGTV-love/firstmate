@@ -9213,6 +9213,30 @@
         {
           "file": "bin/fm_core/safe_io.py",
           "match": "refusing atomic write over symlink"
+        },
+        {
+          "file": "bin/fm_core/safe_io.py",
+          "match": "refusing atomic write over non-regular file"
+        },
+        {
+          "file": "bin/fm_core/project_hooks.py",
+          "match": "refusing to read a non-regular project hook manifest"
+        },
+        {
+          "file": "bin/fm_workspace_custody_hygiene.py",
+          "match": "refusing to write preserved data through a symlink"
+        },
+        {
+          "file": "bin/fm_workspace_custody_hygiene.py",
+          "match": "refusing to replace a non-regular preserved destination"
+        },
+        {
+          "file": "bin/fm-task-copy-lib.sh",
+          "match": "missing fm-workspace-custody-lib.sh and fm_workspace_custody.py; workspace custody refused"
+        },
+        {
+          "file": "bin/fm-task-copy-lib.sh",
+          "match": "missing fm-workspace-custody-lib.sh; workspace custody refused"
         }
       ]
     },

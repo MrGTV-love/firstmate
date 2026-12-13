@@ -62,10 +62,14 @@ fm_idle_reap_refusal_stands() {
 # Its last event must still be `done`, which the checks after the busy gate
 # require.
 fm_idle_reap_exited_by_control() {  # <state> <id>
+  local out
   [ "${FM_IDLE_REAP_MERGE_PRUNE:-0}" = 1 ] || return 1
   [ "$(fm_busy_record_read "$1" "$2")" = missing ] || return 1
   [ -f "$1/$2.control-exit" ] && [ ! -L "$1/$2.control-exit" ] || return 1
-  python3 "$FM_IDLE_REAP_LIB_DIR/fm_workspace_custody.py" pane-agent-gone --meta "$1/$2.meta" >/dev/null 2>&1
+  out=$(python3 "$FM_IDLE_REAP_LIB_DIR/fm_workspace_custody.py" pane-agent-gone --lines --meta "$1/$2.meta" 2>/dev/null) || return 1
+  [ "$(printf '%s\n' "$out" | wc -l | tr -d ' ')" = 2 ] || return 1
+  [ "$(printf '%s\n' "$out" | sed -n 1p)" = gone ] || return 1
+  [ "$(printf '%s\n' "$out" | sed -n 2p)" = "END_FRAME:2" ]
 }
 
 fm_idle_reap_janitor_exited() {  # <state> <id>

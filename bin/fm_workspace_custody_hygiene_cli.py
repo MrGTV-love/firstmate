@@ -28,6 +28,14 @@ TREEHOUSE_PANE_CMDS = frozenset({
 })
 
 
+def _emit_frame(lines: list[str]) -> int:
+    """Print a complete line block followed by its explicit END_FRAME:<count> terminator."""
+    for line in lines:
+        print(line.replace("\n", " "))
+    print(f"END_FRAME:{len(lines)}")
+    return 0
+
+
 def register_hygiene_and_treehouse_subparsers(sub: argparse._SubParsersAction) -> None:
     p_ah = sub.add_parser("audit-hygiene")
     p_ah.add_argument("--copy", required=True)
@@ -37,10 +45,12 @@ def register_hygiene_and_treehouse_subparsers(sub: argparse._SubParsersAction) -
     p_pe = sub.add_parser("preserve-entries")
     p_pe.add_argument("--copy", required=True)
     p_pe.add_argument("--dest", required=True)
+    p_pe.add_argument("--lines", action="store_true")
     p_pe.add_argument("entries", nargs="*")
 
     p_ci = sub.add_parser("check-commit-intent")
     p_ci.add_argument("--path", required=True)
+    p_ci.add_argument("--lines", action="store_true")
     p_ci.add_argument("--task-branch", default="")
 
     p_fn = sub.add_parser("find-nested")
@@ -78,10 +88,13 @@ def register_hygiene_and_treehouse_subparsers(sub: argparse._SubParsersAction) -
     p_pag = sub.add_parser("pane-agent-gone")
     p_pag.add_argument("--meta", required=True)
     p_pag.add_argument("--pane-pid", type=int, default=None)
+    p_pag.add_argument("--lines", action="store_true")
 
     p_ppi = sub.add_parser("prove-pane-idle")
     p_ppi.add_argument("--copy", required=True)
     p_ppi.add_argument("--pane-pid", default="")
+    p_ppi.add_argument("--meta", default="")
+    p_ppi.add_argument("--require-agent-gone", action="store_true")
     p_ppi.add_argument("--lines", action="store_true")
 
     p_pu = sub.add_parser("prove-unused")
@@ -95,6 +108,7 @@ def register_hygiene_and_treehouse_subparsers(sub: argparse._SubParsersAction) -
     p_eps.add_argument("--pane-pid", type=int, required=True)
     p_eps.add_argument("--copy", required=True)
     p_eps.add_argument("--wait-secs", type=int, required=True)
+    p_eps.add_argument("--lines", action="store_true")
 
 
 def dispatch_hygiene_and_git_cmd(args: argparse.Namespace, self_bin_dir: Path) -> int:
@@ -112,31 +126,27 @@ def dispatch_hygiene_and_git_cmd(args: argparse.Namespace, self_bin_dir: Path) -
     if args.cmd == "audit-hygiene":
         res = audit_copy_hygiene(args.copy, task_branch=args.task_branch)
         if args.lines:
-            print(res.verdict)
-            print(res.reason.replace("\n", " "))
-            for p in res.preserve:
-                print(p)
-        else:
-            print(json.dumps({"verdict": res.verdict, "reason": res.reason, "preserve": res.preserve}, sort_keys=True))
+            return _emit_frame([res.verdict, res.reason, *res.preserve])
+        print(json.dumps({"verdict": res.verdict, "reason": res.reason, "preserve": res.preserve}, sort_keys=True))
         return 0 if res.verdict == "ok" else 1
     if args.cmd == "preserve-entries":
         ok, err = archive_preserved_entries(args.copy, list(args.entries), args.dest)
         if not ok:
             print(err, file=sys.stderr)
             return 1
+        if args.lines:
+            return _emit_frame(["ok", ""])
         return 0
     if args.cmd == "check-commit-intent":
-        spent, _why = check_commit_intent_spent(args.path, args.task_branch)
+        spent, why = check_commit_intent_spent(args.path, args.task_branch)
+        if args.lines:
+            return _emit_frame(["spent" if spent else "unspent", why])
         return 0 if spent else 1
     if args.cmd == "find-nested":
         verdict, reason, nested = find_nested_copies(args.copy)
         if args.lines:
-            print(verdict)
-            print(reason.replace("\n", " "))
-            for n in nested:
-                print(n)
-        else:
-            print(json.dumps({"verdict": verdict, "reason": reason, "nested": nested}, sort_keys=True))
+            return _emit_frame([verdict, reason, *nested])
+        print(json.dumps({"verdict": verdict, "reason": reason, "nested": nested}, sort_keys=True))
         return 0 if verdict == "ok" else 1
     if args.cmd == "prove-git":
         bound = _duration_limit(self_bin_dir, "merge-prune.fetch", 120)
@@ -151,17 +161,13 @@ def dispatch_hygiene_and_git_cmd(args: argparse.Namespace, self_bin_dir: Path) -
             fetch_timeout_s=bound,
         )
         if args.lines:
-            print(gp.verdict)
-            print(gp.reason.replace("\n", " "))
-            print(gp.pr_head_sha)
-            print(gp.default_branch)
-        else:
-            print(json.dumps({
-                "verdict": gp.verdict,
-                "reason": gp.reason,
-                "pr_head_sha": gp.pr_head_sha,
-                "default_branch": gp.default_branch,
-            }, sort_keys=True))
+            return _emit_frame([gp.verdict, gp.reason, gp.pr_head_sha, gp.default_branch])
+        print(json.dumps({
+            "verdict": gp.verdict,
+            "reason": gp.reason,
+            "pr_head_sha": gp.pr_head_sha,
+            "default_branch": gp.default_branch,
+        }, sort_keys=True))
         return 0 if gp.verdict == "ok" else 1
     if args.cmd == "content-in-default":
         wt = Path(args.worktree)
@@ -181,10 +187,8 @@ def dispatch_hygiene_and_git_cmd(args: argparse.Namespace, self_bin_dir: Path) -
     if args.cmd == "remove-unignored-nested":
         verdict, reason = remove_unignored_nested(args.copy, args.nested)
         if args.lines:
-            print(verdict)
-            print(reason.replace("\n", " "))
-        else:
-            print(json.dumps({"verdict": verdict, "reason": reason}, sort_keys=True))
+            return _emit_frame([verdict, reason])
+        print(json.dumps({"verdict": verdict, "reason": reason}, sort_keys=True))
         return 0 if verdict == "ok" else 1
     return 1
 
@@ -212,26 +216,35 @@ def dispatch_treehouse_pane_cmd(args: argparse.Namespace, self_bin_dir: Path) ->
             print(f"{p} {pp}")
         return 0
     if args.cmd == "pane-agent-gone":
-        return 0 if pane_agent_gone(args.meta, self_bin_dir, pane_pid_override=args.pane_pid) else 1
+        gone = pane_agent_gone(args.meta, self_bin_dir, pane_pid_override=args.pane_pid)
+        if args.lines:
+            return _emit_frame(["gone" if gone else "alive", ""])
+        return 0 if gone else 1
     if args.cmd == "prove-pane-idle":
         p_int = int(args.pane_pid) if str(args.pane_pid).strip().isdigit() else None
-        verdict, reason = prove_pane_idle(args.copy, p_int)
+        verdict, reason = prove_pane_idle(
+            args.copy,
+            p_int,
+            meta_path=args.meta or None,
+            bin_dir=self_bin_dir,
+            require_agent_gone=args.require_agent_gone,
+        )
         if args.lines:
-            print(verdict)
-            print(reason.replace("\n", " "))
-        else:
-            print(json.dumps({"verdict": verdict, "reason": reason}, sort_keys=True))
+            return _emit_frame([verdict, reason])
+        print(json.dumps({"verdict": verdict, "reason": reason}, sort_keys=True))
         return 0 if verdict == "ok" else 1
     if args.cmd == "prove-unused":
         p_int = int(args.pane_pid) if str(args.pane_pid).strip().isdigit() else None
         verdict, reason, shell_pid = prove_copy_unused(args.copy, self_bin_dir, pane_pid=p_int)
         if args.lines:
-            print(verdict)
-            print(reason.replace("\n", " "))
-            print("" if shell_pid is None else str(shell_pid))
-        else:
-            print(json.dumps({"verdict": verdict, "reason": reason, "pane_shell": shell_pid}, sort_keys=True))
+            return _emit_frame([verdict, reason, "" if shell_pid is None else str(shell_pid)])
+        print(json.dumps({"verdict": verdict, "reason": reason, "pane_shell": shell_pid}, sort_keys=True))
         return 0 if verdict == "ok" else 1
     if args.cmd == "end-pane-shell":
-        return 0 if end_idle_pane_shell(args.shell_pid, args.pane_pid, args.copy, args.wait_secs) else 1
+        ended = end_idle_pane_shell(args.shell_pid, args.pane_pid, args.copy, args.wait_secs)
+        if args.lines:
+            if ended:
+                return _emit_frame(["ok", ""])
+            return _emit_frame(["keep", "the idle pane shell did not exit on SIGHUP"])
+        return 0 if ended else 1
     return 1

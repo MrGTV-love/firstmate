@@ -40,11 +40,26 @@ FM_MP_PR_HEAD=
 FM_MP_DEFAULTS=
 FM_MP_PRESERVE=()
 FM_MP_NESTED=()
-
 fm_mp_real() {
   (cd "$1" 2>/dev/null && pwd -P)
 }
-
+# Split one --lines answer into FM_MP_FRAME only when the subprocess exited 0
+# and the last line is the matching END_FRAME:<n> terminator. A missing frame,
+# truncated list, or exception leaves the array empty so the caller fails closed.
+FM_MP_FRAME=()
+FM_MP_FRAME_N=0
+fm_mp_read_frame() {  # <output>
+  FM_MP_FRAME=()
+  FM_MP_FRAME_N=0
+  local line n=0
+  while IFS= read -r line; do
+    FM_MP_FRAME+=("$line")
+    n=$((n + 1))
+  done <<< "$1"
+  [ "$n" -ge 1 ] || return 1
+  FM_MP_FRAME_N=$n
+  [ "${FM_MP_FRAME[$((n - 1))]}" = "END_FRAME:$((n - 1))" ]
+}
 fm_mp_limit() {  # <key> <fallback-seconds>
   local dur_home="${FM_DURATION_HOME:-${FM_HOME:-}}"
   if [ -n "$dur_home" ] && [ ! -f "$dur_home/data/command-durations.jsonl" ]; then
@@ -54,29 +69,24 @@ fm_mp_limit() {  # <key> <fallback-seconds>
   python3 "$SCRIPT_DIR/fm-duration.py" limit "$1" --fallback "$2" --percentile 99 --margin 3 2>/dev/null \
     || printf '%s' "$2"
 }
-
 fm_mp_pane_pid() {  # <meta-file>
   python3 "$CUSTODY_PY" pane-pid --meta "$1" 2>/dev/null
 }
-
 fm_mp_find_nested() {  # <real-copy>
-  local out line idx=0 v=keep r="cannot search $1 for nested copies"
+  local out v=keep r="incomplete or failed output from find-nested for $1" idx
   FM_MP_NESTED=()
-  if out=$(python3 "$CUSTODY_PY" find-nested --lines --copy "$1" 2>/dev/null) || [ -n "$out" ]; then
-    while IFS= read -r line; do
-      idx=$((idx + 1))
-      case "$idx" in
-        1) v=$line ;;
-        2) r=$line ;;
-        *) [ -z "$line" ] || FM_MP_NESTED+=("$line") ;;
-      esac
-    done <<< "$out"
+  if out=$(python3 "$CUSTODY_PY" find-nested --lines --copy "$1" 2>/dev/null) && fm_mp_read_frame "$out" && [ "$FM_MP_FRAME_N" -ge 3 ]; then
+    v=${FM_MP_FRAME[0]:-keep}
+    r=${FM_MP_FRAME[1]:-}
+    for idx in "${!FM_MP_FRAME[@]}"; do
+      [ "$idx" -ge 2 ] && [ "$idx" -lt $((FM_MP_FRAME_N - 1)) ] || continue
+      [ -z "${FM_MP_FRAME[$idx]}" ] || FM_MP_NESTED+=("${FM_MP_FRAME[$idx]}")
+    done
   fi
   FM_MP_VERDICT=$v
   FM_MP_REASON=$r
   [ "$v" = ok ]
 }
-
 _fm_mp_cached_default_for() {  # <copy>
   local line
   while IFS= read -r line; do
@@ -86,10 +96,9 @@ _fm_mp_cached_default_for() {  # <copy>
   done <<< "$FM_MP_DEFAULTS"
   return 1
 }
-
 fm_mp_prove_git() {  # <real-copy> [<pr-number>] [<fetch|nofetch>] [<own|all>]
-  local copy=$1 prn=${2:-} mode=${3:-fetch} scope=${4:-all} cached_def='' out line idx=0 n
-  local v=transient r="git status failed in $copy" prh='' defb=''
+  local copy=$1 prn=${2:-} mode=${3:-fetch} scope=${4:-all} cached_def='' out n
+  local v=keep r="incomplete or failed output from prove-git for $copy" prh='' defb=''
   local args=(prove-git --lines --copy "$copy" --scope "$scope")
   [ -z "$prn" ] || args+=(--pr-number "$prn")
   if [ "$mode" = nofetch ]; then
@@ -101,16 +110,11 @@ fm_mp_prove_git() {  # <real-copy> [<pr-number>] [<fetch|nofetch>] [<own|all>]
   for n in ${FM_MP_NESTED[@]+"${FM_MP_NESTED[@]}"}; do
     args+=(--nested "$n")
   done
-  if out=$(python3 "$CUSTODY_PY" "${args[@]}" 2>/dev/null) || [ -n "$out" ]; then
-    while IFS= read -r line; do
-      idx=$((idx + 1))
-      case "$idx" in
-        1) v=$line ;;
-        2) r=$line ;;
-        3) prh=$line ;;
-        4) defb=$line ;;
-      esac
-    done <<< "$out"
+  if out=$(python3 "$CUSTODY_PY" "${args[@]}" 2>/dev/null) && fm_mp_read_frame "$out" && [ "$FM_MP_FRAME_N" -eq 5 ]; then
+    v=${FM_MP_FRAME[0]:-keep}
+    r=${FM_MP_FRAME[1]:-}
+    prh=${FM_MP_FRAME[2]:-}
+    defb=${FM_MP_FRAME[3]:-}
   fi
   if [ "$mode" != nofetch ]; then
     [ -z "$prn" ] || FM_MP_PR_HEAD=$prh
@@ -120,95 +124,82 @@ fm_mp_prove_git() {  # <real-copy> [<pr-number>] [<fetch|nofetch>] [<own|all>]
   FM_MP_REASON=$r
   [ "$v" = ok ]
 }
-
 fm_mp_prove_ignored() {  # <real-copy>
-  local out line idx=0 v=keep r="cannot list ignored files in $1"
+  local out v=keep r="incomplete or failed output from audit-hygiene for $1" idx
   FM_MP_PRESERVE=()
-  if out=$(python3 "$CUSTODY_PY" audit-hygiene --lines --copy "$1" --task-branch "${R_BRANCH:-}" 2>/dev/null) || [ -n "$out" ]; then
-    while IFS= read -r line; do
-      idx=$((idx + 1))
-      case "$idx" in
-        1) v=$line ;;
-        2) r=$line ;;
-        *) [ -z "$line" ] || FM_MP_PRESERVE+=("$line") ;;
-      esac
-    done <<< "$out"
+  if out=$(python3 "$CUSTODY_PY" audit-hygiene --lines --copy "$1" --task-branch "${R_BRANCH:-}" 2>/dev/null) && fm_mp_read_frame "$out" && [ "$FM_MP_FRAME_N" -ge 3 ]; then
+    v=${FM_MP_FRAME[0]:-keep}
+    r=${FM_MP_FRAME[1]:-}
+    for idx in "${!FM_MP_FRAME[@]}"; do
+      [ "$idx" -ge 2 ] && [ "$idx" -lt $((FM_MP_FRAME_N - 1)) ] || continue
+      [ -z "${FM_MP_FRAME[$idx]}" ] || FM_MP_PRESERVE+=("${FM_MP_FRAME[$idx]}")
+    done
   fi
   FM_MP_VERDICT=$v
   FM_MP_REASON=$r
   [ "$v" = ok ]
 }
-
 fm_mp_preserve_one() {  # <real-copy> <relative-path> <dest-dir>
-  python3 "$CUSTODY_PY" preserve-entries --copy "$1" --dest "$3" "$2" >/dev/null 2>&1
+  local out
+  out=$(python3 "$CUSTODY_PY" preserve-entries --lines --copy "$1" --dest "$3" "$2" 2>/dev/null) \
+    && fm_mp_read_frame "$out" && [ "$FM_MP_FRAME_N" -eq 3 ] && [ "${FM_MP_FRAME[0]}" = ok ]
 }
-
 fm_mp_remove_unignored_nested() {  # <real-copy>
-  local out line idx=0 v=keep r="git status failed in $1" n
+  local out v=keep r="incomplete or failed output from remove-unignored-nested for $1" n
   local args=(remove-unignored-nested --lines --copy "$1")
   for n in ${FM_MP_NESTED[@]+"${FM_MP_NESTED[@]}"}; do
     args+=(--nested "$n")
   done
-  if out=$(python3 "$CUSTODY_PY" "${args[@]}" 2>/dev/null) || [ -n "$out" ]; then
-    while IFS= read -r line; do
-      idx=$((idx + 1))
-      case "$idx" in
-        1) v=$line ;;
-        2) r=$line ;;
-      esac
-    done <<< "$out"
+  if out=$(python3 "$CUSTODY_PY" "${args[@]}" 2>/dev/null) && fm_mp_read_frame "$out" && [ "$FM_MP_FRAME_N" -eq 3 ]; then
+    v=${FM_MP_FRAME[0]:-keep}
+    r=${FM_MP_FRAME[1]:-}
   fi
   FM_MP_VERDICT=$v
   FM_MP_REASON=$r
   [ "$v" = ok ]
 }
-
-fm_mp_prove_pane_idle() {  # <real-copy> <pane-pid>
-  local out line idx=0 v=transient r="process check of the task's terminal pane failed"
-  if out=$(python3 "$CUSTODY_PY" prove-pane-idle --lines --copy "$1" --pane-pid "${2:-}" 2>/dev/null) || [ -n "$out" ]; then
-    while IFS= read -r line; do
-      idx=$((idx + 1))
-      case "$idx" in
-        1) v=$line ;;
-        2) r=$line ;;
-      esac
-    done <<< "$out"
+fm_mp_prove_pane_idle() {  # <real-copy> <pane-pid> [<meta-file>] [require-agent-gone]
+  local out v=keep r="incomplete or failed output from prove-pane-idle" meta=${3:-} require=${4:-}
+  local args=(prove-pane-idle --lines --copy "$1" --pane-pid "${2:-}")
+  [ -z "$meta" ] || args+=(--meta "$meta")
+  [ "$require" != require-agent-gone ] || args+=(--require-agent-gone)
+  if out=$(python3 "$CUSTODY_PY" "${args[@]}" 2>/dev/null) && fm_mp_read_frame "$out" && [ "$FM_MP_FRAME_N" -eq 3 ]; then
+    v=${FM_MP_FRAME[0]:-keep}
+    r=${FM_MP_FRAME[1]:-}
   fi
   FM_MP_VERDICT=$v
   FM_MP_REASON=$r
   [ "$v" = ok ]
 }
-
 fm_mp_prove_unused() {  # <real-copy> [<pane-pid>]
-  local out line idx=0 v=transient r="process check of $1 failed" sp=''
+  local out v=keep r="incomplete or failed output from prove-unused for $1" sp=''
   FM_MP_PANE_SHELL=
-  if out=$(python3 "$CUSTODY_PY" prove-unused --lines --copy "$1" --pane-pid "${2:-}" 2>/dev/null) || [ -n "$out" ]; then
-    while IFS= read -r line; do
-      idx=$((idx + 1))
-      case "$idx" in
-        1) v=$line ;;
-        2) r=$line ;;
-        3) sp=$line ;;
-      esac
-    done <<< "$out"
+  if out=$(python3 "$CUSTODY_PY" prove-unused --lines --copy "$1" --pane-pid "${2:-}" 2>/dev/null) && fm_mp_read_frame "$out" && [ "$FM_MP_FRAME_N" -eq 4 ]; then
+    v=${FM_MP_FRAME[0]:-keep}
+    r=${FM_MP_FRAME[1]:-}
+    sp=${FM_MP_FRAME[2]:-}
   fi
   FM_MP_VERDICT=$v
   FM_MP_REASON=$r
   FM_MP_PANE_SHELL=$sp
   [ "$v" = ok ]
 }
-
-fm_mp_end_pane_shell() {  # <pid> <pane-pid> <real-copy> <seconds>
-  python3 "$CUSTODY_PY" end-pane-shell --shell-pid "$1" --pane-pid "$2" --copy "$3" --wait-secs "$4" >/dev/null 2>&1
+fm_mp_pane_agent_gone() {  # <meta-file> <pane-pid>
+  local out
+  out=$(python3 "$CUSTODY_PY" pane-agent-gone --lines --meta "$1" --pane-pid "$2" 2>/dev/null) \
+    && fm_mp_read_frame "$out" && [ "$FM_MP_FRAME_N" -eq 3 ] && [ "${FM_MP_FRAME[0]}" = gone ]
 }
-
+fm_mp_end_pane_shell() {  # <pid> <pane-pid> <real-copy> <seconds>
+  local out
+  out=$(python3 "$CUSTODY_PY" end-pane-shell --lines --shell-pid "$1" --pane-pid "$2" --copy "$3" --wait-secs "$4" 2>/dev/null) \
+    && fm_mp_read_frame "$out" && [ "$FM_MP_FRAME_N" -eq 3 ] && [ "${FM_MP_FRAME[0]}" = ok ]
+}
 TEARDOWN_BIN="${FM_MERGE_PRUNE_TEARDOWN_BIN:-$SCRIPT_DIR/fm-teardown.sh}"
 CONTROL_BIN="${FM_MERGE_PRUNE_CONTROL_BIN:-$SCRIPT_DIR/fm-control.sh}"
 EXIT_WAIT="${FM_MERGE_PRUNE_EXIT_WAIT:-10}"
 case "$EXIT_WAIT" in ''|*[!0-9]*) EXIT_WAIT=10 ;; esac
 TEARDOWN_STALL_SECS=${FM_MERGE_PRUNE_TEARDOWN_STALL_SECS:-}
 case "$TEARDOWN_STALL_SECS" in ''|*[!0-9]*|0*) TEARDOWN_STALL_SECS=$(fm_progress_quiet_secs) ;; esac
-
 BACKOFF_START=60
 BACKOFF_CAP=3600
 RETAINED_RETRY=21600
@@ -234,17 +225,14 @@ clean_detail() {  # <text> -> single-line text, capped
   [ "${#text}" -le 300 ] || text="${text:0:300}..."
   printf '%s' "$text"
 }
-
 valid_id() {
   case "$1" in
     ''|.*|*[!A-Za-z0-9._-]*) return 1 ;;
   esac
   return 0
 }
-
 # The record: one key=value per line, rewritten atomically.
 R_PR=; R_ATTEMPTS=0; R_NEXT=0; R_STATE=pending; R_REASON=; R_WAKE=0; R_COPY=; R_ARMED=0; R_PROJECT=; R_RETURNED=0; R_BRANCH=
-
 rec_load() {  # <task-id>; 0 when a well-formed record was read
   local file="$STATE/$1.merge-prune" line version=
   R_PR=; R_ATTEMPTS=0; R_NEXT=0; R_STATE=pending; R_REASON=; R_WAKE=0; R_COPY=; R_ARMED=0; R_PROJECT=; R_RETURNED=0; R_BRANCH=
@@ -506,6 +494,21 @@ fallback_remove() {  # <real-copy> <pr-number>
     record_verdict "$real"
     return 1
   done
+  # The three positive gates before any signal: the pane positively shows no
+  # live agent, its process tree is idle for this copy, and lsof found no other
+  # holder. Any failed or truncated answer keeps the copy and sends nothing.
+  if [ -n "$pane" ]; then
+    if ! fm_mp_pane_agent_gone "$META" "$pane"; then
+      fm_lock_release "$LOCK_CONTROL" || true
+      retain "$real" "the task's terminal pane does not positively show the agent stopped"
+      return 1
+    fi
+    if ! fm_mp_prove_pane_idle "$real" "$pane" "$META" require-agent-gone; then
+      fm_lock_release "$LOCK_CONTROL" || true
+      record_verdict "$real"
+      return 1
+    fi
+  fi
   dest="$DATA/$ID/merge-prune-preserved/$NOW"
   if ! preserve_all "$real" "$dest"; then
     fm_lock_release "$LOCK_CONTROL" || true
@@ -923,7 +926,6 @@ cmd_arm() {  # <task-id> [--run]
   fi
   exit 0
 }
-
 cmd_run() {  # <task-id> [--now]
   local id=${1:-} force=0 pr real
   [ "${2:-}" != --now ] || force=1
@@ -969,7 +971,6 @@ cmd_run() {  # <task-id> [--now]
   attempt
   exit 0
 }
-
 cmd_sweep() {
   local rec id started=0
   [ -d "$STATE" ] || die "state directory not found: $STATE"
@@ -988,7 +989,6 @@ cmd_sweep() {
   done
   exit 0
 }
-
 case "${1:-}" in
   arm) { [ "$#" -eq 2 ] || { [ "$#" -eq 3 ] && [ "$3" = --run ]; }; } || die "usage: fm-merge-prune.sh arm <task-id> [--run]"; shift; cmd_arm "$@" ;;
   run) { [ "$#" -eq 2 ] || { [ "$#" -eq 3 ] && [ "$3" = --now ]; }; } || die "usage: fm-merge-prune.sh run <task-id> [--now]"; shift; cmd_run "$@" ;;

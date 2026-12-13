@@ -55,12 +55,25 @@ def read_regular_text(path: str | Path, *, encoding: str = "utf-8") -> str:
         raise SafeIOError("decode_failed", f"cannot decode {path} as {encoding}: {exc}") from exc
 
 
+def _guard_target_kind(target: Path) -> None:
+    """Reject a symlink, FIFO, socket, or directory already sitting at target."""
+    if not os.path.lexists(str(target)):
+        return
+    st = os.lstat(str(target))
+    if stat.S_ISLNK(st.st_mode):
+        raise SafeIOError("symlink_target_refused", f"refusing atomic write over symlink {target}")
+    if not stat.S_ISREG(st.st_mode):
+        raise SafeIOError(
+            "non_regular_target_refused",
+            f"refusing atomic write over non-regular file {target}",
+        )
+
+
 def atomic_write_bytes(path: str | Path, payload: bytes, *, mode: int = 0o600) -> None:
     """Write payload to a sibling temp file with O_EXCL, fsync, and atomic os.replace."""
     target = Path(path)
     parent = target.parent
-    if os.path.lexists(str(target)) and os.path.islink(str(target)):
-        raise SafeIOError("symlink_target_refused", f"refusing atomic write over symlink {target}")
+    _guard_target_kind(target)
     tmp_name = f".{target.name}.tmp.{os.getpid()}.{uuid.uuid4().hex[:10]}"
     tmp_path = parent / tmp_name
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
@@ -80,4 +93,12 @@ def atomic_write_bytes(path: str | Path, payload: bytes, *, mode: int = 0o600) -
             pass
         raise
     os.close(fd)
+    try:
+        _guard_target_kind(target)
+    except BaseException:
+        try:
+            os.unlink(str(tmp_path))
+        except OSError:
+            pass
+        raise
     os.replace(str(tmp_path), str(target))

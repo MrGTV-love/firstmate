@@ -34,7 +34,20 @@ if ! declare -F fm_custody_cow_root >/dev/null 2>&1; then
     # shellcheck source=bin/fm-workspace-custody-lib.sh
     . "$FM_TASK_COPY_LIB_DIR/fm-workspace-custody-lib.sh"
   else
-    fm_custody_helper_ready() { CUSTODY_HELPER_ERROR="missing fm-workspace-custody-lib.sh"; return 1; }
+    # The custody helper library and the Python module it delegates to are part
+    # of the tracked bin/ set. Without them no custody-cow operation can be
+    # proven, so every entry point delegates to one fail-closed readiness check
+    # instead of carrying a second implementation. The provider resolver still
+    # reports a configured provider so the caller refuses it explicitly, and a
+    # non-custody treehouse spawn keeps its plain /tmp and trust fallbacks.
+    fm_custody_helper_ready() {
+      if [ ! -f "$FM_TASK_COPY_LIB_DIR/fm_workspace_custody.py" ] || [ -L "$FM_TASK_COPY_LIB_DIR/fm_workspace_custody.py" ]; then
+        CUSTODY_HELPER_ERROR="missing fm-workspace-custody-lib.sh and fm_workspace_custody.py; workspace custody refused"
+      else
+        CUSTODY_HELPER_ERROR="missing fm-workspace-custody-lib.sh; workspace custody refused"
+      fi
+      return 1
+    }
     fm_custody_resolve_provider_file() {
       local cfg=${CONFIG:-${CONFIG_DIR:-${FM_CONFIG_OVERRIDE:-${FM_HOME:-${FM_ROOT_OVERRIDE:-${FM_TASK_COPY_LIB_DIR%/*}}}/config}}}
       CUSTODY_PROVIDER_VALUE=
@@ -43,62 +56,30 @@ if ! declare -F fm_custody_cow_root >/dev/null 2>&1; then
         return 1
       fi
     }
-    fm_custody_cow_root() { echo "error: missing fm-workspace-custody-lib.sh" >&2; return 1; }
-    fm_custody_slot_repo_matches() { return 1; }
-    fm_custody_spawn_load_relaunch() {
-      [ "$(fm_meta_get "$1" workspace_provider 2>/dev/null || true)" != custody-cow ] || {
-        echo "error: missing fm-workspace-custody-lib.sh for custody-cow relaunch" >&2
-        exit 1
-      }
-      return 1
-    }
+    fm_custody_cow_root() { fm_custody_helper_ready || { echo "error: $CUSTODY_HELPER_ERROR" >&2; return 1; }; }
+    fm_custody_slot_repo_matches() { fm_custody_helper_ready; }
+    fm_custody_spawn_load_relaunch() { fm_custody_helper_ready; }
     fm_custody_spawn_relaunch_verify() {
-      [ "${1:-}" != custody-cow ] || {
-        echo "error: missing fm-workspace-custody-lib.sh for custody-cow relaunch" >&2
-        return 1
-      }
+      [ "${1:-}" != custody-cow ] || { fm_custody_helper_ready; return 1; }
       return 0
     }
     fm_custody_spawn_task_tmp() {
-      [ "${1:-}" != custody-cow ] || {
-        echo "error: missing fm-workspace-custody-lib.sh for custody-cow spawn" >&2
-        return 1
-      }
+      [ "${1:-}" != custody-cow ] || { fm_custody_helper_ready; return 1; }
       printf '/tmp/fm-%s' "$2"
     }
     fm_custody_spawn_claude_trust() {
       local prov=$1 fm_root=$3
       shift 3
-      [ "$prov" != custody-cow ] || {
-        echo "error: missing fm-workspace-custody-lib.sh for custody-cow claude trust" >&2
-        return 1
-      }
+      [ "$prov" != custody-cow ] || { fm_custody_helper_ready; return 1; }
       "$fm_root/bin/fm-claude-trust.sh" "$@" >/dev/null
     }
     fm_custody_spawn_agy_trust() {
       local prov=$1 fm_root=$3
       shift 3
-      [ "$prov" != custody-cow ] || {
-        echo "error: missing fm-workspace-custody-lib.sh for custody-cow agy trust" >&2
-        return 1
-      }
+      [ "$prov" != custody-cow ] || { fm_custody_helper_ready; return 1; }
       "$fm_root/bin/fm-agy-trust.sh" "$@" >/dev/null
     }
-    fm_custody_sweep_leases() {
-      local home=$1 state=$2 cfg=$3 f m
-      [ "${FM_WORKSPACE_PROVIDER:-}" != custody-cow ] || return 1
-      [ ! -e "$cfg/workspace-provider" ] && [ ! -L "$cfg/workspace-provider" ] || return 1
-      [ ! -e "$cfg/workspace-custody-root" ] && [ ! -L "$cfg/workspace-custody-root" ] || return 1
-      for f in "$home"/workspace-custody/leases/*/*--g*.json; do
-        [ -e "$f" ] || [ -L "$f" ] || continue
-        return 1
-      done
-      for m in "$state"/*.meta; do
-        [ -f "$m" ] || continue
-        [ "$(fm_meta_get "$m" workspace_provider 2>/dev/null || true)" != custody-cow ] || return 1
-      done
-      return 0
-    }
+    fm_custody_sweep_leases() { fm_custody_helper_ready; }
   fi
 fi
 
