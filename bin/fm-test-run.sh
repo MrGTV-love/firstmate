@@ -1355,9 +1355,9 @@ validate_test_manifests() {
   [ "${#test_files[@]}" -gt 0 ] || return 1
   if ! awk '
     /^[[:space:]]*#/ || /^[[:space:]]*$/ { next }
-    $0 !~ /^[A-Za-z0-9._-]+\.test\.sh$/ { print FILENAME ": " $0 > "/dev/stderr"; bad = 1 }
+    $0 !~ /^[A-Za-z0-9._-]+\.test\.sh$/ { print FILENAME ": " $0; bad = 1 }
     END { exit bad }
-  ' "${test_files[@]}"; then
+  ' "${test_files[@]+"${test_files[@]}"}" >&2; then
     log "coverage guard: family manifest rows must each be exactly one test basename"
     bad=1
   fi
@@ -1405,25 +1405,25 @@ validate_test_manifests() {
           }
         }
         if (!ok) {
-          printf "fm-test-run: coverage guard: invalid path rule in %s: %s\n", FILENAME, $0 > "/dev/stderr"
+          printf "fm-test-run: coverage guard: invalid path rule in %s: %s\n", FILENAME, $0
           bad = 1
         }
       }
       END { exit bad }
-    ' ${path_files[@]+"${path_files[@]}"}; then
+    ' "${path_files[@]+"${path_files[@]}"}" >&2; then
       bad=1
     fi
   fi
   if ! awk -F '\t' '
     /^[[:space:]]*#/ || /^[[:space:]]*$/ { next }
-    NF != 3 { print "bad column count on line " NR > "/dev/stderr"; exit 1 }
+    NF != 3 { print "bad column count on line " NR; exit 1 }
     $1 != "portable-parallel" && $1 != "portable-serial" && $1 != "portable-family-parallel" && $1 != "real-herdr" {
-      print "unknown lane " $1 " on line " NR > "/dev/stderr"; exit 1
+      print "unknown lane " $1 " on line " NR; exit 1
     }
-    $2 !~ /^tests\/[A-Za-z0-9._-]+\.test\.sh$/ { print "invalid script " $2 " on line " NR > "/dev/stderr"; exit 1 }
-    $3 !~ /^[1-9][0-9]*$/ { print "invalid duration " $3 " on line " NR > "/dev/stderr"; exit 1 }
-    seen[$1 FS $2]++ { print "duplicate " $1 " row for " $2 " on line " NR > "/dev/stderr"; exit 1 }
-  ' "$hints_file"; then
+    $2 !~ /^tests\/[A-Za-z0-9._-]+\.test\.sh$/ { print "invalid script " $2 " on line " NR; exit 1 }
+    $3 !~ /^[1-9][0-9]*$/ { print "invalid duration " $3 " on line " NR; exit 1 }
+    seen[$1 FS $2]++ { print "duplicate " $1 " row for " $2 " on line " NR; exit 1 }
+  ' "$hints_file" >&2; then
     log "coverage guard: malformed weight hints manifest: $hints_file"
     bad=1
   fi
@@ -1432,11 +1432,11 @@ validate_test_manifests() {
   if [ -f "$lint_hints_file" ]; then
     if ! awk -F '\t' '
       /^[[:space:]]*#/ || /^[[:space:]]*$/ { next }
-      NF != 2 { print "bad column count on line " NR > "/dev/stderr"; exit 1 }
-      $1 == "" || $1 ~ /[[:space:]]/ { print "invalid path " $1 " on line " NR > "/dev/stderr"; exit 1 }
-      $2 !~ /^[1-9][0-9]*$/ { print "invalid lint duration " $2 " on line " NR > "/dev/stderr"; exit 1 }
-      seen[$1]++ { print "duplicate lint weight row for " $1 " on line " NR > "/dev/stderr"; exit 1 }
-    ' "$lint_hints_file"; then
+      NF != 2 { print "bad column count on line " NR; exit 1 }
+      $1 == "" || $1 ~ /[[:space:]]/ { print "invalid path " $1 " on line " NR; exit 1 }
+      $2 !~ /^[1-9][0-9]*$/ { print "invalid lint duration " $2 " on line " NR; exit 1 }
+      seen[$1]++ { print "duplicate lint weight row for " $1 " on line " NR; exit 1 }
+    ' "$lint_hints_file" >&2; then
       log "coverage guard: malformed lint weight hints manifest: $lint_hints_file"
       bad=1
     fi
@@ -1472,12 +1472,12 @@ validate_test_manifests() {
           }
         }
         if (!row_ok) {
-          printf "fm-test-run: coverage guard: invalid curated path rule in %s: %s\n", FILENAME, $0 > "/dev/stderr"
+          printf "fm-test-run: coverage guard: invalid curated path rule in %s: %s\n", FILENAME, $0
           bad = 1
         }
       }
       END { exit bad }
-    ' "$rules_file"; then
+    ' "$rules_file" >&2; then
       bad=1
     fi
   fi
@@ -1898,18 +1898,6 @@ select_all() {
   done < <(all_repo_tests)
 }
 
-# moved_cases_script <basename>: the script that holds cases moved out of <basename> into the real-treehouse family,
-# where only an installed Treehouse runs them. The one owner of that pairing: --family and --changed select the moved
-# script wherever they select the script its cases came from, so a selection that ran a case before the move still runs
-# it. Lanes keep each script in its own family's lane only, so CI still runs every script once.
-moved_cases_script() {  # <basename>
-  case "$1" in
-    fm-spawn-pool-base-freshen.test.sh) printf '%s\n' fm-spawn-real-treehouse.test.sh ;;
-    fm-spawn-acquisition-cleanup.test.sh) printf '%s\n' fm-spawn-acquisition-real-treehouse.test.sh ;;
-    fm-control-relaunch-backends.test.sh) printf '%s\n' fm-control-relaunch-real-treehouse.test.sh ;;
-    fm-teardown-pool.test.sh) printf '%s\n' fm-teardown-pool-real-treehouse.test.sh ;;
-  esac
-}
 
 # add_inherited_script <path>: add <path> to SCRIPTS as inherited-only (if not already selected), so under an explicit
 # --jobs it runs in the serial phase after every concurrent phase instead of being refused. A later add_script call
@@ -2274,30 +2262,6 @@ path_rule_is_valid() {
   esac
 }
 
-curated_path_rule_is_valid() {  # <row> <check-scripts:0|1>
-  local row=$1 check_scripts=${2:-1} patterns=${1%%$'\t'*} targets=${1#*$'\t'} tok rest
-  [ -n "$patterns" ] && [ "$patterns" != "$row" ] || return 1
-  case "$targets" in ''|*$'\t'*) return 1 ;; esac
-  rest=$targets
-  while [ -n "$rest" ]; do
-    case "$rest" in
-      *,*) tok=${rest%%,*}; rest=${rest#*,} ;;
-      *) tok=$rest; rest='' ;;
-    esac
-    [ -n "$tok" ] || return 1
-    case "$tok" in
-      @runner-serial|@retirement|@retirement:?*|@file-readers|@unmapped-bin|@noop) ;;
-      __script__:*.test.sh)
-        if [ "$check_scripts" -eq 1 ]; then
-          grep -Fxq "tests/${tok#__script__:}" < <(all_repo_tests) || return 1
-        fi
-        ;;
-      __script__:*) return 1 ;;
-      *) grep -Fxq "$tok" < <(list_known_families) || return 1 ;;
-    esac
-  done
-  return 0
-}
 
 path_matches_rule_patterns() {  # <path> <pipe-separated-patterns>
   local p=$1 pats=$2 pat rest
