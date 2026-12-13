@@ -512,7 +512,7 @@ def _retire_worktree_and_branch(
         _write_wal_atomic(wal_dir, lease_id, rec)
         _maybe_test_seam_hook("releasing_post_remove")
 
-    if branch:
+    if branch and rec.get("branch_owned", True) is not False:
         ref_chk = _run_git(primary_repo, ["show-ref", "--verify", "--quiet", f"refs/heads/{branch}"])
         if ref_chk.returncode == 0:
             br_del = _run_git(primary_repo, ["branch", "-d", branch])
@@ -553,6 +553,9 @@ def _do_lease(args: argparse.Namespace, primary_repo: Path, common_dir: Path, wa
     repo_slug = SLUG_RE.sub("-", primary_repo.name).strip("-") or "repo"
     topic_slug = SLUG_RE.sub("-", args.slug or "work").strip("-") or "work"
     branch = args.branch or f"repair/session-{topic_slug}-{lease_id[:8]}"
+    branch_owned = (
+        _run_git(primary_repo, ["show-ref", "--verify", "--quiet", f"refs/heads/{branch}"]).returncode != 0
+    )
     now_epoch = int(time.time())
     force_fb = os.environ.get("FM_SLOT_FORCE_FALLBACK", "").strip() == "1"
 
@@ -574,6 +577,7 @@ def _do_lease(args: argparse.Namespace, primary_repo: Path, common_dir: Path, wa
             "treehouse_lease_id": "",
             "holder": holder,
             "branch": branch,
+            "branch_owned": branch_owned,
             "base_ref": base_ref,
             "base_sha": base_sha,
             "owner_pid": owner_pid,
@@ -630,6 +634,7 @@ def _do_lease(args: argparse.Namespace, primary_repo: Path, common_dir: Path, wa
             "treehouse_lease_id": "",
             "holder": holder,
             "branch": branch,
+            "branch_owned": branch_owned,
             "base_ref": base_ref,
             "base_sha": base_sha,
             "owner_pid": owner_pid,

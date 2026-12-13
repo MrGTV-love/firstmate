@@ -385,22 +385,32 @@ def resolve_alias_and_dispatch(
 
 
 def _resolve_target_componentwise(target: str, base_cwd: Path) -> Path:
-    raw = Path(target)
-    full = raw if raw.is_absolute() else (base_cwd / raw)
-    norm = Path(os.path.normpath(str(full)))
-    parts = norm.parts
-    if not parts:
+    if not target:
         return Path(os.path.realpath(str(base_cwd)))
+    if target.startswith("/"):
+        cur = Path("/")
+    else:
+        cur = Path(os.path.realpath(str(base_cwd)))
+    raw_parts = target.split("/")
 
-    cur = Path(parts[0])
-    idx = 1
-    while idx <= len(parts):
-        prefix = Path(*parts[:idx])
-        if os.path.lexists(prefix):
-            cur = Path(os.path.realpath(str(prefix)))
-            idx += 1
+    for idx, comp in enumerate(raw_parts):
+        if not comp or comp == ".":
+            continue
+        if comp == "..":
+            cur = cur.parent
+            continue
+        nxt = cur / comp
+        if os.path.lexists(nxt):
+            cur = Path(os.path.realpath(str(nxt)))
         else:
-            cur = cur.joinpath(*parts[idx - 1 :])
+            cur = nxt
+            for tail in raw_parts[idx + 1 :]:
+                if not tail or tail == ".":
+                    continue
+                if tail == "..":
+                    cur = cur.parent
+                else:
+                    cur = cur / tail
             break
     return cur
 

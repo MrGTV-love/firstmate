@@ -198,6 +198,14 @@ do_check() {
     exit 1
   fi
 
+  case "$RESOLVED_GD/" in
+    */.git/modules/*)
+      emit_event deny
+      printf 'fm-main-checkout-hook: refused: git-dir (%s) is a submodule under .git/modules (submodules are refused even with FM_ALLOW_MAIN_COMMIT=1).\n' "$RESOLVED_GD" >&2
+      exit 1
+      ;;
+  esac
+
   if [ "$RESOLVED_GD" != "$RESOLVED_CD" ]; then
     local gd_parent raw_top resolved_top verdict
     gd_parent=$(dirname "$RESOLVED_GD")

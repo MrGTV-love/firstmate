@@ -311,11 +311,16 @@ printf '# Firstmate\n' > "$FM_FAKE_HOME/AGENTS.md"
 git -C "$NEST_WT" commit -q -m "valid supervisor reassociated nested copy"
 assert_equals "0" "$?" "valid supervisor-reassociated nested copy commit succeeds"
 
-# 17. Submodule / non-<common>/worktrees/<id> gitdir is refused even when git-dir != git-common-dir.
+# 17. Submodule / non-<common>/worktrees/<id> gitdir is refused even when git-dir == git-common-dir AND FM_ALLOW_MAIN_COMMIT=1 is set.
 SUB_SRC=$(make_repo sub-src)
 git -C "$REPO_NEST" -c protocol.file.allow=always submodule -q add "$SUB_SRC" submod
 out=$(GIT_DIR="$REPO_NEST/.git/modules/submod" GIT_WORK_TREE="$REPO_NEST/submod" GIT_COMMON_DIR="$REPO_NEST/.git" bash "$HOOK" check 2>&1)
-assert_equals "1" "$?" "submodule .git/modules/* gitdir is refused"
+assert_equals "1" "$?" "submodule .git/modules/* gitdir is refused when git-dir != git-common-dir"
+out_sub_ovr=$(FM_ALLOW_MAIN_COMMIT=1 bash "$HOOK" check --repo "$REPO_NEST/submod" 2>&1)
+assert_equals "1" "$?" "ordinary submodule checkout (git-dir == git-common-dir == .git/modules/submod) refused even with FM_ALLOW_MAIN_COMMIT=1"
+assert_contains "$out_sub_ovr" "is a submodule under .git/modules" "submodule override refusal names .git/modules"
+FM_ALLOW_MAIN_COMMIT=1 bash "$HOOK" check --repo "$REPO_NEST" >/dev/null 2>&1
+assert_equals "0" "$?" "FM_ALLOW_MAIN_COMMIT=1 still permits actual primary checkout"
 
 # 18. install --chain preserves, executes, propagates exit codes, and restores unmanaged hooks; refuses symlinked hooks.
 REPO_CHAIN=$(make_repo chain-repo)

@@ -369,4 +369,12 @@ assert_equals "1" "$?" "C08: nonzero treehouse get with clean partial side effec
 git -C "$REPO" show-ref --verify --quiet "refs/heads/repair/clean-partial-test"
 assert_not_equals "0" "$?" "C08: clean partial branch retired automatically on failed get"
 
+# 5c) Pre-existing independently owned merged branch MUST NOT be deleted when fallback/treehouse acquisition fails!
+git -C "$REPO" branch "feature/preexisting-merged" HEAD
+FM_SLOT_FORCE_FALLBACK=1 FM_SLOT_FALLBACK_POOL="$FB_POOL" \
+  bash "$LEASE_CLI" lease --repo "$REPO" --branch "feature/preexisting-merged" --owner-pid "$DEAD_PID" >/dev/null 2>&1
+assert_equals "1" "$?" "C08: fallback lease with pre-existing branch fails acquisition"
+git -C "$REPO" show-ref --verify --quiet "refs/heads/feature/preexisting-merged"
+assert_equals "0" "$?" "C08: pre-existing merged branch preserved intact after failed acquisition"
+
 pass "fm-slot-lease"

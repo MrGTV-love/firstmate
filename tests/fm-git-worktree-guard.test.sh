@@ -540,4 +540,18 @@ pp_rc=$?
 assert_equals "0" "$pp_rc" "C06: fm-prepush-check.sh exits 0 from external .treehouse slot ($pp_out)"
 assert_contains "$pp_out" "merge_tree=" "C06: fm-prepush-check.sh completed merge-tree verification in external .treehouse slot"
 
+# 5) Symlink followed by '..' resolves symlink BEFORE '..' on BOTH worktree add and worktree move (plus external positive control)!
+mkdir -p "$REPO/subdir" "$TMP_ROOT/outside-links" "$TMP_ROOT/ext-real/subdir"
+ln -s "$REPO/subdir" "$TMP_ROOT/outside-links/repo-link"
+ln -s "$TMP_ROOT/ext-real/subdir" "$TMP_ROOT/outside-links/ext-link"
+PATH="$SHIM_PATH" git -C "$REPO" worktree add -b fm/sym-dotdot-nest "$TMP_ROOT/outside-links/repo-link/../nested-via-link" HEAD >/dev/null 2>&1
+assert_equals "1" "$?" "C01: worktree add via /outside/repo-link/../nested refused"
+PATH="$SHIM_PATH" git -C "$REPO" worktree add -q -b fm/sym-dotdot-ext "$TMP_ROOT/outside-links/ext-link/../ext-via-link" HEAD
+assert_equals "0" "$?" "C01: worktree add via /outside/ext-link/../ext-via-link allowed"
+PATH="$SHIM_PATH" git -C "$REPO" worktree move "$TMP_ROOT/ext-real/ext-via-link" "$TMP_ROOT/outside-links/repo-link/../moved-into-repo" >/dev/null 2>&1
+assert_equals "1" "$?" "C01: worktree move via /outside/repo-link/../moved-into-repo refused"
+PATH="$SHIM_PATH" git -C "$REPO" worktree move "$TMP_ROOT/ext-real/ext-via-link" "$TMP_ROOT/outside-links/ext-link/../moved-ext"
+assert_equals "0" "$?" "C01: worktree move via /outside/ext-link/../moved-ext allowed"
+git -C "$REPO" worktree remove -f "$TMP_ROOT/ext-real/moved-ext"
+
 pass "fm-git-worktree-guard"
