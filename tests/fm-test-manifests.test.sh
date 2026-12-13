@@ -9,6 +9,8 @@ set -u
 
 RUNNER="$ROOT/bin/fm-test-run.sh"
 REFRESHER="$ROOT/bin/fm-refresh-test-hints.sh"
+TMP_BASE=${TMPDIR:-/tmp}
+TMP_BASE=${TMP_BASE%/}
 
 assert_present "$RUNNER" "bin/fm-test-run.sh is missing"
 assert_present "$REFRESHER" "bin/fm-refresh-test-hints.sh is missing"
@@ -54,7 +56,7 @@ test_list_scheduled_proven_isolated_uses_serial_weights() {
 
 test_parallel_hint_contracts_fail_closed() {
   local tmp repo name out first
-  tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-parallel-contract.XXXXXX")
+  tmp=$(mktemp -d "${TMP_BASE}/fm-parallel-contract.XXXXXX")
   # shellcheck disable=SC2064
   trap "rm -rf '$tmp'" RETURN
   repo="$tmp/repo"
@@ -101,7 +103,7 @@ test_parallel_hint_contracts_fail_closed() {
 
 test_manifest_validation_fails_closed() {
   local tmp repo out row
-  tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-test-manifests.XXXXXX")
+  tmp=$(mktemp -d "${TMP_BASE}/fm-test-manifests.XXXXXX")
   # shellcheck disable=SC2064
   trap "rm -rf '$tmp'" RETURN
   repo="$tmp/repo"
@@ -191,7 +193,7 @@ test_manifest_validation_fails_closed() {
 
 test_manifest_paths_and_changed_selection() {
   local tmp repo out script
-  tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-manifest-paths.XXXXXX")
+  tmp=$(mktemp -d "${TMP_BASE}/fm-manifest-paths.XXXXXX")
   # shellcheck disable=SC2064
   trap "rm -rf '$tmp'" RETURN
   repo="$tmp/repo"
@@ -298,7 +300,7 @@ EOF
 
 test_refresh_test_hints_script() {
   local tmp repo art hints out content rc row before
-  tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-refresh-hints-test.XXXXXX")
+  tmp=$(mktemp -d "${TMP_BASE}/fm-refresh-hints-test.XXXXXX")
   # shellcheck disable=SC2064
   trap "rm -rf '$tmp'" RETURN
   repo="$tmp/repo"
@@ -426,7 +428,7 @@ EOF
 
 test_refresh_test_hints_from_github() {
   local tmp repo stub out rc
-  tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-refresh-hints-gh.XXXXXX")
+  tmp=$(mktemp -d "${TMP_BASE}/fm-refresh-hints-gh.XXXXXX")
   # shellcheck disable=SC2064
   trap "rm -rf '$tmp'" RETURN
   repo="$tmp/repo"
@@ -504,7 +506,7 @@ make_lane_artifacts() {
 
 test_refresh_test_hints_lane_evidence() {
   local tmp repo hints prior lanes both broken partial direct out lanes_out lanes_hints rc body before
-  tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-refresh-hints-lanes.XXXXXX")
+  tmp=$(mktemp -d "${TMP_BASE}/fm-refresh-hints-lanes.XXXXXX")
   # shellcheck disable=SC2064
   trap "rm -rf '$tmp'" RETURN
   repo="$tmp/repo"
@@ -639,7 +641,7 @@ test_refresh_test_hints_lane_evidence() {
 
 test_family_index_is_injective() {
   local tmp repo out
-  tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-family-index.XXXXXX")
+  tmp=$(mktemp -d "${TMP_BASE}/fm-family-index.XXXXXX")
   # shellcheck disable=SC2064
   trap "rm -rf '$tmp'" RETURN
   repo="$tmp/repo"
@@ -676,7 +678,7 @@ test_manifests_check_out_with_lf() {
 
 test_path_rules_and_python_package_import_discovery() {
   local tmp repo out
-  tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-path-rules-inv.XXXXXX")
+  tmp=$(mktemp -d "${TMP_BASE}/fm-path-rules-inv.XXXXXX")
   # shellcheck disable=SC2064
   trap "rm -rf '$tmp'" RETURN
   repo="$tmp/repo"
