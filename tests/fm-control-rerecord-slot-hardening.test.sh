@@ -727,4 +727,4 @@ test_S13_shape
 test_S14a_own_line_is_everything
 test_S14b_own_line_is_nothing
 )
-control_relaunch_run "$@"
+fm_test_run_cases "${control_relaunch_test_cases[@]}" -- "$@"

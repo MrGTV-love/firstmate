@@ -3267,6 +3267,7 @@ EOF
   pass "session start rejects Pi loaded markers from previous sessions"
 }
 
+session_start_test_cases=(
 test_context_digest_absent_empty_present
 test_lock_refusal_read_only_path
 test_lock_write_failure_read_only_path
@@ -3333,5 +3334,7 @@ test_codex_unreachable_reset_sources_do_not_claim_instruction_refresh
 test_agents_baseline_requires_sha256_and_successful_completion
 test_reemit_keeps_repair_ownership_with_the_lock_holder
 test_home_summary_refresh_does_not_block_the_digest
+)
+fm_test_run_cases "${session_start_test_cases[@]}" -- "$@"
 
 echo "# fm-session-start.test.sh: all assertions passed"

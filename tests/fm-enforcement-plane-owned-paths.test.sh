@@ -1369,4 +1369,4 @@ pr_merge_test_cases=(
   test_C12_root_policy_gate_scripts_and_non_gate_counterpart
   test_C13_protected_files_single_omission_controls
 )
-pr_merge_run "$@"
+fm_test_run_cases "${pr_merge_test_cases[@]}" -- "$@"
