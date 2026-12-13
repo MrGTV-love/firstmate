@@ -2019,8 +2019,12 @@ test_restarted_bundle_preserved_row_closed_plain_is_landed() {
     || fail "could not create the plain-close row"
   "$TASKS_AXI_BIN" 'done' bundle-plain --note "$bundle_note" --file "$main_backlog" >/dev/null \
     || fail "could not close the plain-close row on its bundle"
+  mkdir -p "$home/state"
+  fm_write_meta "$home/state/bundle-plain.meta" \
+    "kind=ship" "project=$home/projects/firstmate" "worktree=$home/wt-bundle-plain"
   PATH="$fakebin:$PATH" FM_HOME="$home" "$ROOT/bin/fm-tasks-axi.sh" start bundle-plain >/dev/null \
     || fail "could not restart the bundle-preserved row through the home's transition"
+  rm -f "$home/state/bundle-plain.meta"
   "$TASKS_AXI_BIN" 'done' bundle-plain --file "$main_backlog" >/dev/null \
     || fail "could not close the restarted row with a plain done"
   : > "$home/net.log"
@@ -3571,6 +3575,13 @@ test_a_remote_home_without_any_ledger_is_explicitly_unreadable_without_remote_co
     || fail "a no-ledger remote home triggered remote summary computation: $(cat "$parent/ledger-calls.log")"
   pass "a missing remote ledger stays explicitly unreadable without remote summary computation"
 }
+
+if [ "$#" -gt 0 ]; then
+  for fn in "$@"; do
+    "$fn"
+  done
+  exit 0
+fi
 
 test_task_teardown_during_metadata_capture_does_not_abort_snapshot
 test_current_state_uses_captured_status_observation

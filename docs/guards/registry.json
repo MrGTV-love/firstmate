@@ -195,7 +195,10 @@
     "workspace-custody-mount-and-slot-guard",
     "merge-attended-override-context",
     "pr-gate-merge-group-cumulative-identity",
-    "captain-ask-check"
+    "captain-ask-check",
+    "implicit-home-dev-worktree-refusal",
+    "backlog-worker-meta-coupling",
+    "merge-stacked-pr-custody"
   ],
   "guards": [
     {
@@ -2111,6 +2114,10 @@
         },
         {
           "file": "bin/fm-spawn.sh",
+          "match": "echo \"error: $SPAWN_BASE_ERROR for project '$PROJ_ABS'; refusing to lease from a potentially stale base (no copy was acquired)\" >&2"
+        },
+        {
+          "file": "bin/fm-spawn.sh",
           "match": "fm_slot_skip \"$worktree\" unknown_base \"$SPAWN_BASE_ERROR for pooled worktree '$worktree'; refusing to launch from a potentially stale base\""
         },
         {
@@ -2245,12 +2252,13 @@
         },
         {
           "file": "bin/fm-bootstrap.sh",
-          "match": "echo \"BACKLOG_RECONCILE: unsafe pending close refused: $FM_BACKLOG_TRANSITION_ERROR\""
+          "match": "echo \"BACKLOG_RECONCILE: unsafe pending close refused: $FM_BACKLOG_TRANSITION_ERROR\"",
+          "count": 2
         },
         {
           "file": "bin/fm-bootstrap.sh",
           "match": "echo \"BACKLOG_RECONCILE: unsafe worker record refused: $FM_BACKLOG_TRANSITION_ERROR\"",
-          "count": 2
+          "count": 3
         },
         {
           "file": "bin/fm-bootstrap.sh",
@@ -9276,6 +9284,156 @@
       ],
       "layer_note": "Only the claude and agy turn-end adapters supply final text; every other harness is uncovered. Fenced and quoted examples and earlier paragraphs are not examined.",
       "remedy_verified": "fixture"
+    },
+    {
+      "id": "implicit-home-dev-worktree-refusal",
+      "version": "1",
+      "owner": "bin/fm-tasks-axi.sh",
+      "invariant": "When FM_HOME (and its data/state override) is unset, backlog and spawn entrypoints refuse to resolve an operational home inside a .fm-dev-checkout or unmarked linked git worktree.",
+      "layer": "runtime-block",
+      "source": "FM_HOME, FM_DATA_OVERRIDE, FM_STATE_OVERRIDE, .fm-dev-checkout, .fm-primary-home, .fm-secondmate-home, and git rev-parse --git-dir/--git-common-dir",
+      "trigger": "fm-tasks-axi.sh or fm-spawn.sh invoked with implicit FM_HOME inside a dev checkout or unmarked linked git worktree",
+      "decision": "deny",
+      "fail_direction": "closed",
+      "remedy": "Pass FM_HOME=<operational-home> explicitly before rerunning bin/fm-tasks-axi.sh or bin/fm-spawn.sh.",
+      "budget": 1,
+      "budget_reason": "Single fail-closed invocation before any backlog or state file is read or written.",
+      "telemetry": "Not instrumented under a separate telemetry family id; refusal prints to stderr naming FM_HOME.",
+      "test": "tests/fm-tasks-axi.test.sh, tests/fm-spawn-leased-copy.test.sh",
+      "tier": "B",
+      "harm": "reversible",
+      "proxy": false,
+      "proxy_reason": "",
+      "precheck_gap": "",
+      "exemptions": [],
+      "instrumented": false,
+      "status": "active",
+      "sites": [
+        {
+          "file": "bin/fm-tasks-axi.sh",
+          "match": "fail \"refusing implicit FM_HOME inside dev checkout $FM_ROOT; set FM_HOME explicitly to target an operational home\""
+        },
+        {
+          "file": "bin/fm-tasks-axi.sh",
+          "match": "fail \"refusing implicit FM_HOME inside linked git worktree $FM_ROOT; set FM_HOME explicitly to target an operational home\""
+        },
+        {
+          "file": "bin/fm-spawn.sh",
+          "match": "echo \"error: refusing implicit FM_HOME inside dev checkout $FM_ROOT; set FM_HOME explicitly to target an operational home\" >&2"
+        },
+        {
+          "file": "bin/fm-spawn.sh",
+          "match": "echo \"error: refusing implicit FM_HOME inside linked git worktree $FM_ROOT; set FM_HOME explicitly to target an operational home\" >&2"
+        }
+      ]
+    },
+    {
+      "id": "backlog-worker-meta-coupling",
+      "version": "1",
+      "owner": "bin/fm-tasks-axi.sh",
+      "invariant": "Every in_flight ship or scout backlog row has a valid worker record or validated pending close marker, and update/edit/start/reopen/bootstrap/lease-only refuse transitions that break that coupling.",
+      "layer": "runtime-block",
+      "source": "data/backlog.md row state and kind, state/<id>.meta validated by fm_backlog_worker_meta_valid, and state/<id>.backlog-close validated by fm_backlog_close_marker_validate",
+      "trigger": "update/edit --state or --kind violating ship/scout coupling, start without valid worker record, reopen with live record or close marker, bootstrap encountering invalid .meta, or duplicate --lease-only",
+      "decision": "deny",
+      "fail_direction": "closed",
+      "remedy": "Dispatch or attach a headless worktree lease via bin/fm-spawn.sh <id> <project> --lease-only ..., or tear down existing state via bin/fm-teardown.sh <id>.",
+      "budget": 1,
+      "budget_reason": "Single fail-closed check under control_lock -> meta_lock before any backlog mutation.",
+      "telemetry": "Not instrumented under a separate telemetry family id; refusal diagnostics name the missing record or repair command.",
+      "test": "tests/fm-tasks-axi.test.sh, tests/fm-spawn-leased-copy.test.sh",
+      "tier": "B",
+      "harm": "irreversible",
+      "proxy": false,
+      "proxy_reason": "",
+      "precheck_gap": "",
+      "exemptions": [],
+      "instrumented": false,
+      "status": "active",
+      "sites": [
+        {
+          "file": "bin/fm-tasks-axi.sh",
+          "match": "fail \"$TASK_COMMAND refuses --state/--status; use bin/fm-spawn.sh, bin/fm-teardown.sh, or start/reopen/done transitions\""
+        },
+        {
+          "file": "bin/fm-tasks-axi.sh",
+          "match": "fail \"$id is in_flight and lacks a valid '$target_kind' worker record (${FM_BACKLOG_TRANSITION_ERROR:-pending close marker present}); refusing $TASK_COMMAND --kind $target_kind\""
+        },
+        {
+          "file": "bin/fm-tasks-axi.sh",
+          "match": "fail \"$id is done while a worker record or pending close marker still exists; refusing $TASK_COMMAND --kind $target_kind\""
+        },
+        {
+          "file": "bin/fm-bootstrap.sh",
+          "match": "echo \"BACKLOG_RECONCILE: $id: invalid worker record refused: $FM_BACKLOG_TRANSITION_ERROR\""
+        },
+        {
+          "file": "bin/fm-spawn.sh",
+          "match": "echo \"error: task $ID already has a task record at $STATE/$ID.meta; refusing duplicate --lease-only\" >&2"
+        }
+      ]
+    },
+    {
+      "id": "merge-stacked-pr-custody",
+      "version": "1",
+      "owner": "bin/fm-pr-merge.sh",
+      "invariant": "Non-ancestry-preserving GitHub merges never proceed unless stacked child discovery binds to the parent head repository, stabilizes across two-pass keyset GraphQL reads, verifies rewrite-free push URLs and git merge-tree plumbing, pins custody holds, and binds recovery journals to exact task_id and pr_url.",
+      "layer": "runtime-block",
+      "source": "GitHub PR headRefName/isCrossRepository/headRepository, two-pass GraphQL pullRequests keyset snapshots, local git remotes/config, git merge-tree probe, refs/fm/custody/, and state/.stacked-restack-*.json",
+      "trigger": "unsafe/malformed/mismatched restack journal, missing PR head repository metadata, unenumerable/unstable/non-empty fork-parent stacks, missing git merge-tree capability, or fetched child tip mismatch before gh pr merge",
+      "decision": "deny",
+      "fail_direction": "closed",
+      "remedy": "Repair the named journal, fork stack, remote push configuration, or git capability, then rerun bin/fm-pr-merge.sh <id> <pr-url>.",
+      "budget": 1,
+      "budget_reason": "Single fail-closed verification before gh pr merge or journal recovery executes.",
+      "telemetry": "Not instrumented under a separate telemetry family id; emits explicit error and actionable: stacked-child-restack: lines on stderr.",
+      "test": "tests/fm-pr-merge.test.sh",
+      "tier": "B",
+      "harm": "irreversible",
+      "proxy": false,
+      "proxy_reason": "",
+      "precheck_gap": "",
+      "exemptions": [],
+      "instrumented": false,
+      "status": "active",
+      "sites": [
+        {
+          "file": "bin/fm-pr-merge.sh",
+          "match": "printf 'error: stacked restack journal at %s is unsafe or unreadable; refusing merge\\n' \"$JOURNAL_PATH\" >&2"
+        },
+        {
+          "file": "bin/fm-pr-merge.sh",
+          "match": "printf 'error: stacked restack journal at %s is malformed; refusing merge\\n' \"$JOURNAL_PATH\" >&2"
+        },
+        {
+          "file": "bin/fm-pr-merge.sh",
+          "match": "printf 'error: stacked restack journal %s is bound to task=%s pr=%s, not task=%s pr=%s; refusing merge\\n' \\"
+        },
+        {
+          "file": "bin/fm-pr-merge.sh",
+          "match": "echo \"error: refusing merge: GitHub PR metadata is missing headRefName, isCrossRepository, or headRepository needed for stacked child discovery\" >&2"
+        },
+        {
+          "file": "bin/fm-pr-merge.sh",
+          "match": "printf 'error: refusing merge of fork PR %s: could not enumerate open stacked children in %s/%s for base %s\\n' \\"
+        },
+        {
+          "file": "bin/fm-pr-merge.sh",
+          "match": "printf 'error: refusing merge of fork PR %s: open stacked children in %s/%s did not stabilize across quiescence reads\\n' \\"
+        },
+        {
+          "file": "bin/fm-pr-merge.sh",
+          "match": "printf 'error: refusing merge of fork PR %s: open stacked child PR(s) exist in fork %s/%s targeting %s\\n' \\"
+        },
+        {
+          "file": "bin/fm-pr-merge.sh",
+          "match": "echo \"error: refusing merge with stacked children: git merge-tree --write-tree --merge-base is unavailable on this host's git binary\" >&2"
+        },
+        {
+          "file": "bin/fm-pr-merge.sh",
+          "match": "printf 'error: child PR #%s fetched tip %s does not match snapshotted head %s; refusing merge\\n' \\"
+        }
+      ]
     }
   ],
   "excluded": [

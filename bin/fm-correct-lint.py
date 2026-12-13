@@ -33,6 +33,7 @@ import ast
 import datetime
 import os
 import re
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -377,6 +378,574 @@ def check_no_heavy_pr_matrix_workflow(root: Path, today: datetime.date) -> list[
     return findings
 
 
+_GH_VALUE_FLAGS = frozenset({
+    "-R", "--repo", "-H", "--hostname", "-q", "--jq", "-t", "--template",
+    "-F", "-f", "-X", "--method", "--header", "--input",
+    "-b", "--body", "--body-file", "--subject", "--match-head-commit",
+    "--author-email", "--title", "--base", "--head",
+})
+_SHELL_SEPARATORS = frozenset({";", "&&", "||", "|", "&", "\n", "(", ")", "{", "}"})
+_SHELL_KEYWORDS = frozenset({"if", "then", "elif", "else", "do", "while", "until", "!", "{"})
+_ENV_ASSIGN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+_HEREDOC_START_RE = re.compile(r"""<<-?\s*(?:'([^']+)'|"([^"]+)"|\\?([A-Za-z0-9_.-]+))""")
+
+
+def _strip_quotes(tok: str) -> str:
+    if len(tok) >= 2 and tok[0] == tok[-1] and tok[0] in ("'", '"'):
+        return tok[1:-1]
+    return tok
+
+
+def _tokens_invoke_gh_pr_merge(tokens: list[str]) -> bool:
+    """Return True if a simple command token sequence invokes gh or gh-axi `pr merge`."""
+    idx = 0
+    n = len(tokens)
+    while idx < n:
+        raw = tokens[idx]
+        t = _strip_quotes(raw)
+        if not t:
+            idx += 1
+            continue
+        if t in _SHELL_KEYWORDS or _ENV_ASSIGN_RE.match(t):
+            idx += 1
+            continue
+        base = os.path.basename(t)
+        if base == "command":
+            idx += 1
+            while idx < n and tokens[idx].startswith("-"):
+                opt = _strip_quotes(tokens[idx])
+                if opt == "--":
+                    idx += 1
+                    break
+                # `command -v` / `command -V` only probes existence, never executes.
+                if "v" in opt or "V" in opt:
+                    return False
+                idx += 1
+            continue
+        if base == "env":
+            idx += 1
+            while idx < n:
+                opt = _strip_quotes(tokens[idx])
+                if opt == "--":
+                    idx += 1
+                    break
+                if opt == "-S":
+                    if idx + 1 < n and _shell_line_invokes_gh_pr_merge(_strip_quotes(tokens[idx + 1])):
+                        return True
+                    idx += 2
+                    continue
+                if opt.startswith("-S") and len(opt) > 2:
+                    if _shell_line_invokes_gh_pr_merge(opt[2:]):
+                        return True
+                    idx += 1
+                    continue
+                if opt in ("-u", "-C"):
+                    idx += 2
+                    continue
+                if opt.startswith("-") or _ENV_ASSIGN_RE.match(opt):
+                    idx += 1
+                    continue
+                break
+            continue
+        if base in ("bash", "sh", "zsh", "dash", "ksh"):
+            j = idx + 1
+            while j < n:
+                opt = _strip_quotes(tokens[j])
+                if opt == "--":
+                    break
+                if opt.startswith("-") and "c" in opt.lstrip("-"):
+                    if j + 1 < n and _shell_line_invokes_gh_pr_merge(_strip_quotes(tokens[j + 1])):
+                        return True
+                    break
+                if opt.startswith("-"):
+                    j += 1
+                    continue
+                break
+            return False
+        if base == "eval":
+            rest = " ".join(_strip_quotes(x) for x in tokens[idx + 1:])
+            return bool(rest) and _shell_line_invokes_gh_pr_merge(rest)
+        if base in ("exec", "nohup", "time", "builtin"):
+            idx += 1
+            while idx < n and tokens[idx].startswith("-"):
+                opt = _strip_quotes(tokens[idx])
+                idx += 1
+                if opt == "--":
+                    break
+            continue
+        if base == "sudo":
+            idx += 1
+            while idx < n and tokens[idx].startswith("-"):
+                opt = _strip_quotes(tokens[idx])
+                if opt == "--":
+                    idx += 1
+                    break
+                if opt in ("-u", "-g", "-C", "-h", "-p", "-r", "-t"):
+                    idx += 2
+                    continue
+                idx += 1
+            continue
+        if base == "timeout":
+            idx += 1
+            while idx < n and tokens[idx].startswith("-"):
+                opt = _strip_quotes(tokens[idx])
+                if opt == "--":
+                    idx += 1
+                    break
+                if opt in ("-k", "-s", "--kill-after", "--signal"):
+                    idx += 2
+                    continue
+                idx += 1
+            # Skip duration argument.
+            if idx < n:
+                idx += 1
+            continue
+        break
+
+    if idx >= n:
+        return False
+    cmd = os.path.basename(_strip_quotes(tokens[idx]))
+    if cmd not in ("gh", "gh-axi"):
+        return False
+    idx += 1
+
+    # Walk arguments to find first two positional subcommands: must be `pr` then `merge`,
+    # unless `--help` / `-h` / `--version` makes the invocation non-executing.
+    positionals: list[str] = []
+    skip_next = False
+    has_help = False
+    while idx < n:
+        tok = _strip_quotes(tokens[idx])
+        idx += 1
+        if skip_next:
+            skip_next = False
+            continue
+        if not tok:
+            continue
+        if tok == "--":
+            break
+        if tok in ("--help", "-h", "--version"):
+            has_help = True
+            continue
+        if tok.startswith("-"):
+            if "=" in tok:
+                continue
+            if tok in _GH_VALUE_FLAGS:
+                skip_next = True
+            continue
+        if len(positionals) < 2:
+            positionals.append(tok)
+    if has_help:
+        return False
+    return len(positionals) >= 2 and positionals[0] == "pr" and positionals[1] == "merge"
+
+
+def _extract_command_substitutions(text: str) -> list[str]:
+    """Extract inner command strings from unescaped $(...) and `...` outside single quotes."""
+    subs: list[str] = []
+    i = 0
+    n = len(text)
+    in_sq = False
+    in_dq = False
+    while i < n:
+        ch = text[i]
+        if ch == "\\" and not in_sq and i + 1 < n:
+            i += 2
+            continue
+        if ch == "'" and not in_dq:
+            in_sq = not in_sq
+            i += 1
+            continue
+        if ch == '"' and not in_sq:
+            in_dq = not in_dq
+            i += 1
+            continue
+        if not in_sq and ch == "#" and not in_dq and (i == 0 or text[i - 1].isspace()):
+            break
+        if not in_sq and ch == "$" and i + 1 < n and text[i + 1] == "(":
+            if i + 2 < n and text[i + 2] == "(":
+                i += 3
+                continue
+            depth = 1
+            j = i + 2
+            sub_sq = False
+            sub_dq = False
+            while j < n and depth > 0:
+                c2 = text[j]
+                if c2 == "\\" and not sub_sq and j + 1 < n:
+                    j += 2
+                    continue
+                if c2 == "'" and not sub_dq:
+                    sub_sq = not sub_sq
+                elif c2 == '"' and not sub_sq:
+                    sub_dq = not sub_dq
+                elif not sub_sq and not sub_dq:
+                    if c2 == "(":
+                        depth += 1
+                    elif c2 == ")":
+                        depth -= 1
+                j += 1
+            if depth == 0:
+                subs.append(text[i + 2:j - 1])
+                i = j
+                continue
+        if not in_sq and ch == "`":
+            j = i + 1
+            buf: list[str] = []
+            while j < n and text[j] != "`":
+                if text[j] == "\\" and j + 1 < n and text[j + 1] in ("`", "$", "\\"):
+                    buf.append(text[j + 1])
+                    j += 2
+                    continue
+                buf.append(text[j])
+                j += 1
+            if j < n and text[j] == "`":
+                subs.append("".join(buf))
+                i = j + 1
+                continue
+        i += 1
+    return subs
+
+
+def _shell_line_invokes_gh_pr_merge(command_text: str, _depth: int = 0) -> bool:
+    """Split a shell command string into simple commands (including $(...)/`...`) and test each for `gh pr merge`."""
+    if _depth > 6:
+        return False
+    for sub in _extract_command_substitutions(command_text):
+        if _shell_line_invokes_gh_pr_merge(sub, _depth + 1):
+            return True
+    try:
+        lex = shlex.shlex(command_text, posix=True, punctuation_chars=";&|()")
+        lex.whitespace_split = False
+        lex.commenters = "#"
+        raw_tokens = list(lex)
+    except ValueError:
+        no_comment = command_text.split("#", 1)[0]
+        raw_tokens = re.findall(r"&&|\|\||[;&|(){}]|\"[^\"]*\"|'[^']*'|[^\s;&|(){}]+", no_comment)
+
+    current: list[str] = []
+    for tok in raw_tokens:
+        if tok in _SHELL_SEPARATORS:
+            if current and _tokens_invoke_gh_pr_merge(current):
+                return True
+            current = []
+        else:
+            if tok.startswith("$(") and len(tok) > 2:
+                if current and _tokens_invoke_gh_pr_merge(current):
+                    return True
+                current = [tok[2:]]
+            else:
+                current.append(tok)
+    if current and _tokens_invoke_gh_pr_merge(current):
+        return True
+    return False
+
+
+def _extract_const_str(node: ast.AST, str_bindings: dict[str, str]) -> str | None:
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    if isinstance(node, ast.Name) and node.id in str_bindings:
+        return str_bindings[node.id]
+    if isinstance(node, ast.JoinedStr):
+        parts: list[str] = []
+        for v in node.values:
+            if isinstance(v, ast.Constant) and isinstance(v.value, str):
+                parts.append(v.value)
+            else:
+                parts.append("__VAR__")
+        return "".join(parts)
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        left = _extract_const_str(node.left, str_bindings)
+        right = _extract_const_str(node.right, str_bindings)
+        if left is not None and right is not None:
+            return left + right
+    return None
+
+
+def _extract_const_seq(node: ast.AST, str_bindings: dict[str, str], seq_bindings: dict[str, list[str]]) -> list[str] | None:
+    if isinstance(node, (ast.List, ast.Tuple)):
+        out: list[str] = []
+        for elt in node.elts:
+            s = _extract_const_str(elt, str_bindings)
+            out.append(s if s is not None else "__VAR__")
+        return out
+    if isinstance(node, ast.Name) and node.id in seq_bindings:
+        return list(seq_bindings[node.id])
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        left = _extract_const_seq(node.left, str_bindings, seq_bindings)
+        right = _extract_const_seq(node.right, str_bindings, seq_bindings)
+        if left is not None and right is not None:
+            return left + right
+    return None
+
+
+def check_no_direct_gh_pr_merge(
+    root: Path,
+    changed_shell: dict[str, set[int]],
+    changed_py: dict[str, set[int]],
+) -> list[str]:
+    findings: list[str] = []
+
+    # 1. Shell scripts (diff-ratchet on bin/*.sh and bin/backends/*.sh outside bin/fm-pr-merge.sh).
+    for rel, touched_lines in sorted(changed_shell.items()):
+        if rel == "bin/fm-pr-merge.sh":
+            continue
+        p = root / rel
+        if not p.is_file():
+            continue
+        lines = p.read_text(encoding="utf-8", errors="replace").splitlines()
+        i = 0
+        heredoc_end: str | None = None
+        heredoc_strip_tabs = False
+        in_quote: str | None = None
+        while i < len(lines):
+            raw_line = lines[i]
+            start_lineno = i + 1
+            if heredoc_end is not None:
+                chk_line = raw_line.lstrip("\t") if heredoc_strip_tabs else raw_line
+                if chk_line.strip() == heredoc_end:
+                    heredoc_end = None
+                i += 1
+                continue
+            if in_quote is not None:
+                k = 0
+                while k < len(raw_line):
+                    if in_quote == '"' and raw_line[k] == "\\" and k + 1 < len(raw_line):
+                        k += 2
+                        continue
+                    if raw_line[k] == in_quote:
+                        in_quote = None
+                        raw_line = raw_line[k + 1:]
+                        break
+                    k += 1
+                if in_quote is not None:
+                    i += 1
+                    continue
+
+            buf = raw_line
+            line_span = {start_lineno}
+            while buf.rstrip().endswith("\\") and (i + 1) < len(lines):
+                buf = buf.rstrip()[:-1] + " " + lines[i + 1]
+                i += 1
+                line_span.add(i + 1)
+            i += 1
+
+            # Track unclosed quote or heredoc opener on `buf` so subsequent literal body lines are not scanned as commands.
+            q_state: str | None = None
+            scan_chars: list[str] = []
+            k = 0
+            while k < len(buf):
+                ch = buf[k]
+                if q_state is None:
+                    if ch == "\\" and k + 1 < len(buf):
+                        scan_chars.append(buf[k:k + 2])
+                        k += 2
+                        continue
+                    if ch == "#" and (k == 0 or buf[k - 1].isspace()):
+                        break
+                    if ch in ("'", '"'):
+                        q_state = ch
+                    scan_chars.append(ch)
+                else:
+                    if q_state == '"' and ch == "\\" and k + 1 < len(buf):
+                        scan_chars.append(buf[k:k + 2])
+                        k += 2
+                        continue
+                    if ch == q_state:
+                        q_state = None
+                    scan_chars.append(ch)
+                k += 1
+            in_quote = q_state
+            uncommented = "".join(scan_chars)
+            if in_quote is None:
+                m_hd = _HEREDOC_START_RE.search(uncommented)
+                if m_hd:
+                    # Ensure `<<` is not `<<<` here-string.
+                    pos = m_hd.start()
+                    if not (pos + 2 < len(uncommented) and uncommented[pos:pos + 3] == "<<<"):
+                        heredoc_end = m_hd.group(1) or m_hd.group(2) or m_hd.group(3)
+                        heredoc_strip_tabs = uncommented[pos:pos + 3] == "<<-"
+
+            if not (line_span & touched_lines):
+                continue
+            if buf.lstrip().startswith("#"):
+                continue
+            if _shell_line_invokes_gh_pr_merge(uncommented):
+                hit_line = min(line_span & touched_lines)
+                findings.append(
+                    f"{rel}:{hit_line}: direct 'gh pr merge' / 'gh-axi pr merge' invocation outside bin/fm-pr-merge.sh is forbidden; "
+                    f"route all PR merges through bin/fm-pr-merge.sh"
+                )
+
+    # 2. Python scripts (diff-ratchet on bin/*.py and ci/*.py).
+    for rel, touched_lines in sorted(changed_py.items()):
+        p = root / rel
+        if not p.is_file():
+            continue
+        src = p.read_text(encoding="utf-8", errors="replace")
+        try:
+            tree = ast.parse(src, filename=str(p))
+        except SyntaxError as exc:
+            findings.append(
+                f"{rel}:{exc.lineno or 1}: cannot parse Python AST to check for direct gh pr merge invocations: {exc}"
+            )
+            continue
+
+        # Collect module/alias bindings for subprocess, os, asyncio.
+        mod_aliases: dict[str, str] = {}
+        func_aliases: dict[str, str] = {}
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    mod_aliases[alias.asname or alias.name] = alias.name
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                for alias in node.names:
+                    func_aliases[alias.asname or alias.name] = f"{node.module}.{alias.name}"
+
+        subprocess_fns = {
+            "subprocess.run", "subprocess.Popen", "subprocess.call",
+            "subprocess.check_call", "subprocess.check_output",
+            "os.system", "os.popen",
+            "os.execv", "os.execve", "os.execvp", "os.execvpe",
+            "os.execl", "os.execle", "os.execlp", "os.execlpe",
+            "os.spawnv", "os.spawnve", "os.spawnvp", "os.spawnvpe",
+            "os.spawnl", "os.spawnle", "os.spawnlp", "os.spawnlpe",
+            "asyncio.create_subprocess_exec", "asyncio.create_subprocess_shell",
+        }
+        execv_fns = {"os.execv", "os.execve", "os.execvp", "os.execvpe"}
+        execl_fns = {"os.execl", "os.execle", "os.execlp", "os.execlpe"}
+        spawnv_fns = {"os.spawnv", "os.spawnve", "os.spawnvp", "os.spawnvpe"}
+        spawnl_fns = {"os.spawnl", "os.spawnle", "os.spawnlp", "os.spawnlpe"}
+
+        def resolve_callee(fn: ast.AST) -> str:
+            if isinstance(fn, ast.Name):
+                return func_aliases.get(fn.id, fn.id)
+            if isinstance(fn, ast.Attribute) and isinstance(fn.value, ast.Name):
+                mod = mod_aliases.get(fn.value.id, fn.value.id)
+                return f"{mod}.{fn.attr}"
+            return ""
+
+        reported_lines: set[int] = set()
+
+        def scan_expr(expr: ast.AST, str_b: dict[str, str], seq_b: dict[str, list[str]], v_lines: dict[str, int]) -> None:
+            for sub in ast.iter_child_nodes(expr):
+                if isinstance(sub, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                    continue
+                scan_expr(sub, str_b, seq_b, v_lines)
+            if not isinstance(expr, ast.Call):
+                return
+            callee = resolve_callee(expr.func)
+            if callee not in subprocess_fns:
+                return
+            start_ln = getattr(expr, "lineno", 0)
+            end_ln = getattr(expr, "end_lineno", start_ln) or start_ln
+            call_lines = set(range(start_ln, end_ln + 1))
+            for a in expr.args[:3]:
+                if isinstance(a, ast.Name) and a.id in v_lines:
+                    call_lines.add(v_lines[a.id])
+            for kw in expr.keywords:
+                if kw.arg == "args" and isinstance(kw.value, ast.Name) and kw.value.id in v_lines:
+                    call_lines.add(v_lines[kw.value.id])
+            if not (call_lines & touched_lines):
+                return
+
+            bad = False
+            if callee == "asyncio.create_subprocess_exec":
+                toks = [(_extract_const_str(a, str_b) or "__VAR__") for a in expr.args]
+                bad = _tokens_invoke_gh_pr_merge(toks)
+            elif callee in execv_fns and len(expr.args) >= 2:
+                seq = _extract_const_seq(expr.args[1], str_b, seq_b)
+                if seq is not None:
+                    bad = _tokens_invoke_gh_pr_merge(seq)
+            elif callee in execl_fns and len(expr.args) >= 2:
+                toks = [(_extract_const_str(a, str_b) or "__VAR__") for a in expr.args[1:]]
+                bad = _tokens_invoke_gh_pr_merge(toks)
+            elif callee in spawnv_fns and len(expr.args) >= 3:
+                seq = _extract_const_seq(expr.args[2], str_b, seq_b)
+                if seq is not None:
+                    bad = _tokens_invoke_gh_pr_merge(seq)
+            elif callee in spawnl_fns and len(expr.args) >= 3:
+                toks = [(_extract_const_str(a, str_b) or "__VAR__") for a in expr.args[2:]]
+                bad = _tokens_invoke_gh_pr_merge(toks)
+            elif expr.args:
+                arg0 = expr.args[0]
+                seq = _extract_const_seq(arg0, str_b, seq_b)
+                if seq is not None:
+                    bad = _tokens_invoke_gh_pr_merge(seq)
+                else:
+                    s = _extract_const_str(arg0, str_b)
+                    if s is not None and _shell_line_invokes_gh_pr_merge(s):
+                        bad = True
+            if not bad:
+                for kw in expr.keywords:
+                    if kw.arg == "args":
+                        seq = _extract_const_seq(kw.value, str_b, seq_b)
+                        if seq is not None and _tokens_invoke_gh_pr_merge(seq):
+                            bad = True
+                        else:
+                            s = _extract_const_str(kw.value, str_b)
+                            if s is not None and _shell_line_invokes_gh_pr_merge(s):
+                                bad = True
+            if bad and start_ln not in reported_lines:
+                reported_lines.add(start_ln)
+                findings.append(
+                    f"{rel}:{start_ln}: direct 'gh pr merge' / 'gh-axi pr merge' invocation via {callee} outside bin/fm-pr-merge.sh is forbidden; "
+                    f"route all PR merges through bin/fm-pr-merge.sh"
+                )
+
+        def scan_stmts(
+            stmts: list[ast.stmt],
+            str_b: dict[str, str],
+            seq_b: dict[str, list[str]],
+            v_lines: dict[str, int],
+        ) -> None:
+            for stmt in stmts:
+                if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                    for dec in getattr(stmt, "decorator_list", ()):
+                        scan_expr(dec, str_b, seq_b, v_lines)
+                    scan_stmts(stmt.body, dict(str_b), dict(seq_b), dict(v_lines))
+                    continue
+                scan_expr(stmt, str_b, seq_b, v_lines)
+                target_name: str | None = None
+                val_node: ast.AST | None = None
+                if isinstance(stmt, ast.Assign) and len(stmt.targets) == 1 and isinstance(stmt.targets[0], ast.Name):
+                    target_name = stmt.targets[0].id
+                    val_node = stmt.value
+                elif isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name) and stmt.value is not None:
+                    target_name = stmt.target.id
+                    val_node = stmt.value
+                if target_name is not None and val_node is not None:
+                    sval = _extract_const_str(val_node, str_b)
+                    if sval is not None:
+                        str_b[target_name] = sval
+                        seq_b.pop(target_name, None)
+                        v_lines[target_name] = stmt.lineno
+                    else:
+                        lval = _extract_const_seq(val_node, str_b, seq_b)
+                        if lval is not None:
+                            seq_b[target_name] = lval
+                            str_b.pop(target_name, None)
+                            v_lines[target_name] = stmt.lineno
+                        else:
+                            str_b.pop(target_name, None)
+                            seq_b.pop(target_name, None)
+                            v_lines.pop(target_name, None)
+                for attr in ("body", "orelse", "finalbody"):
+                    child_stmts = getattr(stmt, attr, None)
+                    if isinstance(child_stmts, list) and child_stmts and isinstance(child_stmts[0], ast.stmt):
+                        scan_stmts(child_stmts, str_b, seq_b, v_lines)
+                if isinstance(stmt, ast.Try):
+                    for h in stmt.handlers:
+                        scan_stmts(h.body, str_b, seq_b, v_lines)
+                elif hasattr(ast, "Match") and isinstance(stmt, ast.Match):
+                    for case in stmt.cases:
+                        scan_stmts(case.body, str_b, seq_b, v_lines)
+
+        scan_stmts(tree.body, {}, {}, {})
+
+    return findings
+
+
 def resolve_base(root: Path, explicit_base: str | None) -> str:
     if explicit_base:
         base_ref = explicit_base
@@ -435,6 +1004,7 @@ def main(argv: list[str] | None = None) -> int:
     findings.extend(check_protected_classes_alignment(root))
     findings.extend(check_review_runner_no_shell_tools(root))
     findings.extend(check_no_heavy_pr_matrix_workflow(root, today))
+    findings.extend(check_no_direct_gh_pr_merge(root, changed_shell, changed_py))
 
     if findings:
         for item in findings:
