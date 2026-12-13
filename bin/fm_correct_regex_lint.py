@@ -7,15 +7,20 @@ from __future__ import annotations
 
 import re
 
-# WS_RUN_RE spans regex text matching only whitespace: blanks, escapes, all-blank [...] or groups, quantified (BRE or ERE).
-REGEX_QUANT = r"(?:\\?[*+?]|\\?\{[0-9,]*\\?\})*"
-WS_CHAR = r"\\?[ \t]|\\(?:[stnrfvh]|x(?:20|0[9A-Da-d]))"
-WS_ATOM = rf"(?:{WS_CHAR}|\[(?:{WS_CHAR}|\[:(?:space|blank):\])+\]){REGEX_QUANT}"
-WS_RUN_RE = re.compile(rf"(?:{WS_ATOM}|\((?:\?:)?{WS_ATOM}(?:\|?{WS_ATOM})*\){REGEX_QUANT})*")
-HTML_OPEN_RE = re.compile(r"(?<!\?P)(?<!\\g)(?<!\(\?)<(?P<slash>\\?/[?*]?)?"
+# A blank is regex text matching one whitespace character: a blank, an escape, or a class of only those; [^\S\n] is one.
+WS_CHAR = r"\\?[ \t]|\\(?:[stnrfvhR]|x(?:20|0[9A-Da-d])|u00(?:20|0[9A-Da-d])|0(?:40|1[1-5]))"
+BLANK = (rf"(?:{WS_CHAR}|\[(?:{WS_CHAR}|\[:(?:space|blank):\])+\]"
+         r"|\[\^(?=(?:\\[^S]|[^\]\\]){0,40}\\S)(?:\\.|[^\]\\])*\])(?:[*+?]|\\[+?]|\\?\{[0-9,]*\\?\})*")
+BLANK_RE = re.compile(BLANK)
+# A gap token is a blank, a \b, a group opener, `)`, `|`, or a quantifier on a group: nothing that matches other text.
+GAP_TOKEN_RE = re.compile(rf"{BLANK}|\\b|\((?:\?(?:[aiLmsux-]*:|=|P?<\w+>))?|[)|*+?]|\{{[0-9,]*\}}")
+COLON_RE = re.compile(r"\\?:|\[(?::=?|=:)\]")
+CALL_RE = re.compile(r"\\?\(")
+# A tag opener, its name optionally in a group (<(\w+)>); a URL in angle brackets (<https://...>) is not one.
+HTML_OPEN_RE = re.compile(r"(?<!\?P)(?<!\\g)(?<!\(\?)<(?P<slash>\\?/[?*]?)?(?:\((?:\?:|\?P<\w+>)?)?(?![\w-]*s?\??:/)"
                           r"(?P<name>[A-Za-z][A-Za-z0-9-]*|\[(?:a-z|A-Z)|\\w)")
 HTML_CLOSE_RE = re.compile(r"(?:\\[^>]|\[[^\]>]*\]|\(\?P<\w+>|[^<>\[\\])*(?:\[\^[^\]>]*)?(?<![-=])\\?>")  # or [^>]
-HTML_ATTR_RE = re.compile(rf"[^<>\s\\]*{WS_ATOM}[\w:-]+(?:{WS_ATOM})?=")
+HTML_ATTR_RE = re.compile(rf"[^<>\s\\]*{BLANK}[\w:-]+(?:{BLANK})?=")
 # A left operand before `<`: a word character or a class of them (cpu<, \w+<, [a-z]+<), not an escape such as \b or \s.
 COMPARE_LHS_RE = re.compile(r"(?:(?<!\\)\w|\\[wd]|\[(?:\\[wd]|[\w.-])+\])(?:[*+?]|\{[\d,]*\})?\)?$")
 # Elements whose bare opener (<div) is markup; names that are also ordinary words (time, data) need more evidence.
@@ -24,13 +29,22 @@ HTML_ELEMENTS = frozenset("""a abbr article aside audio b blockquote body br but
     section select span strong style svg table tbody td textarea tfoot th thead title tr ul video""".split())
 
 
+def gap_end(text: str, i: int) -> int:
+    """Offset just past the regex text from i that can match only whitespace, through groups but not past their `|`."""
+    depth = 0
+    while (m := GAP_TOKEN_RE.match(text, i)) and (m[0] != "|" or depth):
+        depth = depth + 1 if m[0][0] == "(" else max(0, depth - (m[0] == ")"))
+        i = m.end()
+    return i
+
+
 def json_key_pattern(text: str) -> tuple[int, int] | None:
     """Span from a quoted single-line key's opening quote through the colon after it, or None."""
     q = text.find('"')
     while q != -1 and (close := text.find('"', q + 1)) != -1:
         body = text[q + 1:close - (text[close - 1] == "\\")]  # a trailing backslash allows \"key\"
-        j = WS_RUN_RE.match(text, close + 1 + (text[close + 1:close + 2] == ")")).end()  # ("key") is a closed group
-        if body and "\n" not in body and body[0] not in " \t" and body[-1] not in " \t" and text[j:j + 2].lstrip("\\")[:1] == ":":
+        j = gap_end(text, close + 1)
+        if body and "\n" not in body and body[0] not in " \t" and body[-1] not in " \t" and COLON_RE.match(text, j):
             return (q, j)
         q = close
     return None
@@ -59,8 +73,7 @@ def python_syntax_pattern(text: str) -> tuple[int, int] | None:
                 alt, e = text[e] == "|", e + 1
                 while alt and (text[e:e + 1].isalnum() or text[e:e + 1] == "_"):
                     e += 1
-            opener = next((o for o in ("(", "\\(") if text.startswith(o, e)), "")
-            end = e + len(opener) if kw == "isinstance" else WS_RUN_RE.match(text, e).end()
-            if end > e:
-                return (k, end - 1)
+            m = CALL_RE.match(text, e) if kw == "isinstance" else BLANK_RE.search(text, e, gap_end(text, e))
+            if m:
+                return (k, m.end() - 1)
     return None

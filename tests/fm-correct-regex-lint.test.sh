@@ -88,7 +88,7 @@ awk 'END{print NR}' d.TOML
 SH
 }
 
-# Lines 2-11: the gap between a key and its colon is whitespace however the regex spells it.
+# Lines 2-15: the gap between a key and its colon is whitespace however the regex spells it.
 shell_red_gaps() {
   cat <<'SH'
 #!/usr/bin/env bash
@@ -102,10 +102,14 @@ grep -P '"id"(?:\s|\n)*:' "$cfg"
 grep -P '"id"\h*:' "$cfg"
 grep -E '("id")[ \t]*:' "$cfg"
 awk '/"id"[ \t\r]*:/ {print $2}' "$cfg"
+grep -P '"id"[^\S\n]*:' "$cfg"
+grep -P '"id"(?:(?:\s|\t)*):' "$cfg"
+grep -P '"id"\s*(:)' "$cfg"
+grep -P '("id"\s*):' "$cfg"
 SH
 }
 
-# Lines 3-11 are JSON keys in the same spellings; lines 12-25 are tag markup.
+# Lines 3-11 and 26-27 are JSON keys in the same spellings; lines 12-25 and 28-29 are tag markup.
 py_red_gaps_and_tags() {
   cat <<'PY'
 import re
@@ -133,6 +137,10 @@ re.search(r'<[a-zA-Z]', TEXT)
 re.search(r'[^<]*<[a-z]+', TEXT)
 re.search(r'<time\s+datetime="', TEXT)
 re.search(r'<item \[(?P<n>\d+)\]>', TEXT)
+re.search(r'"id"[^\S\r\n]*:', TEXT)
+re.search(r'"id"(?P<ws>\s*)[:]', TEXT)
+re.search(r'<(\w+)>', TEXT)
+re.search(r'<(?:p|div)\b[^>]*>', TEXT)
 PY
 }
 
@@ -172,7 +180,7 @@ test_shell_regex_parse_rejects_structured_extraction() {
   shell_red_gaps >"$repo/bin/g.sh"
   commit_all "$repo"
   set --
-  for n in 2 3 4 5 6 7 8 9 10 11; do set -- "$@" "bin/g.sh:$n: shell-json-key"; done
+  for n in 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do set -- "$@" "bin/g.sh:$n: shell-json-key"; done
   expect_lint "C02 whitespace spellings before the colon" "$repo" 1 "$@"
   pass "shell regex-parse check rejects JSON key extraction and literal JSON/YAML/TOML operands with a parser remedy"
 }
@@ -304,8 +312,8 @@ test_python_regex_parse_ratchet() {
   py_red_gaps_and_tags >"$repo/bin/g.py"
   commit_all "$repo"
   set --
-  for n in 3 4 5 6 7 8 9 10 11; do set -- "$@" "bin/g.py:$n: python-json-key"; done
-  for n in 12 13 14 15 16 17 18 19 20 21 22 23 24 25; do set -- "$@" "bin/g.py:$n: python-html-tag"; done
+  for n in 3 4 5 6 7 8 9 10 11 26 27; do set -- "$@" "bin/g.py:$n: python-json-key"; done
+  for n in 12 13 14 15 16 17 18 19 20 21 22 23 24 25 28 29; do set -- "$@" "bin/g.py:$n: python-html-tag"; done
   expect_lint "C10 whitespace spellings and tag markup" "$repo" 1 "$@"
 
   repo=$(make_repo py-green)
@@ -341,6 +349,10 @@ re.search(r'[a-z]+<[a-z]+', TEXT)
 re.search(r'(\d+)<[a-z]+', TEXT)
 re.search(r'<<EOF', TEXT)
 re.search(r'"GET"[ ,]*:', TEXT)
+re.search(r'"a"(?:\s|,)*:', TEXT)
+re.search(r'("a")|(:)', TEXT)
+re.search(r'cpu<(limit|max)', TEXT)
+re.search(r'<(https?://[^>]+)>', TEXT)
 PY
   expect_lint "C11-C12 legacy and lexical Python regexes" "$repo" 0
 
