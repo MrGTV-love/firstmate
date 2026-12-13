@@ -38,6 +38,7 @@ fm-ensure-agents-md.test.sh
 fm-forge-detect.test.sh
 fm-fork-free-helpers.test.sh
 fm-friction-ledger.test.sh
+fm-git-worktree-guard.test.sh
 fm-grok-harness.test.sh
 fm-harness-adapter-references.test.sh
 fm-harness-precedence.test.sh
@@ -64,6 +65,7 @@ fm-send-popup-settle.test.sh
 fm-send-settle.test.sh
 fm-size-ratchet-gates.test.sh
 fm-size-ratchet.test.sh
+fm-slot-lease.test.sh
 fm-supervision-instructions.test.sh
 fm-task-delivery-dod.test.sh
 fm-task-delivery.test.sh

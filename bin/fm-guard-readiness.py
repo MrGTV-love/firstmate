@@ -1259,12 +1259,15 @@ def _resolve_state_context(args):
                     auth_tid, auth_meta = enc_matches[0][1], enc_matches[0][2]
                 elif rep_matches:
                     context_error = f"repository state metadata conflicts with enclosing worker state {auth_state}"
-            elif has_pool_seg:
+            elif has_pool_seg and not rep_states:
                 context_error = f"enclosing worker worktree {repo_real} lacks authoritative supervisor state directory"
             elif rep_matches:
                 auth_state = rep_matches[0][0]
                 auth_home = auth_state.parent
                 auth_tid, auth_meta = rep_matches[0][1], rep_matches[0][2]
+            elif has_pool_seg and rep_states:
+                auth_state = rep_states[0]
+                auth_home = auth_state.parent
 
         if not context_error and auth_state is not None:
             auth_st_real = _canon_path(auth_state)

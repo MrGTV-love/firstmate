@@ -236,4 +236,139 @@ git -C "$REPO" worktree remove -f "$WT"
 git -C "$REPO" worktree remove -f "$WT2"
 git -C "$REPO_TB" worktree remove -f "$TB_TARGET_WT"
 git -C "$TB_BARE" worktree remove -f "$TB_BARE_WT"
+
+# 16. Nested linked worktree refusal, regular O_NOFOLLOW repair-allowlist.txt, forged meta negatives, and supervisor reassociation.
+FM_FAKE_HOME="$TMP_ROOT/fm-home"
+mkdir -p "$FM_FAKE_HOME/state" "$FM_FAKE_HOME/projects"
+printf '# Firstmate\n' > "$FM_FAKE_HOME/AGENTS.md"
+REPO_NEST=$(make_repo fm-home/projects/nest-proj)
+bash "$HOOK" install --repo "$REPO_NEST" >/dev/null 2>&1
+assert_equals "0" "$?" "install succeeds on nested test project"
+
+NEST_WT="$REPO_NEST/.repair-worktrees/nested-lane"
+git -C "$REPO_NEST" worktree add -q -b fm/nested-lane "$NEST_WT" HEAD
+printf 'nested1\n' > "$NEST_WT/n.txt"
+git -C "$NEST_WT" add n.txt
+out=$(git -C "$NEST_WT" commit -m "unallowlisted nested commit" 2>&1)
+assert_not_equals "0" "$?" "unallowlisted nested linked worktree commit is refused"
+assert_contains "$out" "commit or merge in nested linked worktree" "nested refusal diagnostic printed"
+
+# FM_ALLOW_MAIN_COMMIT=1 must NOT bypass nested linked worktree refusal.
+out=$(FM_ALLOW_MAIN_COMMIT=1 git -C "$NEST_WT" commit -m "override must not allow nested" 2>&1)
+assert_not_equals "0" "$?" "FM_ALLOW_MAIN_COMMIT=1 does not bypass nested worktree refusal"
+
+# Symlinked repair-allowlist.txt fails closed.
+printf '%s\n' "$(cd "$NEST_WT" && pwd -P)" > "$TMP_ROOT/forged-allowlist.txt"
+ln -s "$TMP_ROOT/forged-allowlist.txt" "$REPO_NEST/.git/repair-allowlist.txt"
+out=$(git -C "$NEST_WT" commit -m "symlinked allowlist" 2>&1)
+assert_not_equals "0" "$?" "symlinked repair-allowlist.txt fails closed"
+assert_contains "$out" "invalid or symlinked" "symlinked allowlist error printed"
+rm -f "$REPO_NEST/.git/repair-allowlist.txt"
+
+# Regular non-symlink repair-allowlist.txt permits draining nested commit AND merge.
+printf '%s\n' "$(cd "$NEST_WT" && pwd -P)" > "$REPO_NEST/.git/repair-allowlist.txt"
+git -C "$NEST_WT" commit -q -m "allowlisted nested commit"
+assert_equals "0" "$?" "regular repair-allowlist.txt permits draining nested commit"
+rm -f "$REPO_NEST/.git/repair-allowlist.txt"
+
+# Nested non-ff merge is refused when unallowlisted.
+EXT_BR_WT="$TMP_ROOT/ext-br-wt"
+git -C "$REPO_NEST" worktree add -q -b fm/ext-merge-src "$EXT_BR_WT" main
+printf 'merge-src\n' > "$EXT_BR_WT/m.txt"
+git -C "$EXT_BR_WT" add m.txt
+git -C "$EXT_BR_WT" commit -q -m "merge src"
+out=$(git -C "$NEST_WT" merge --no-ff -m "nested merge" fm/ext-merge-src 2>&1)
+assert_not_equals "0" "$?" "nested non-ff merge refused via pre-merge-commit"
+git -C "$NEST_WT" merge --abort >/dev/null 2>&1 || true
+
+# Forged supervisor metadata negatives (missing prior_worktree=, mismatched worktree=, symlinked .meta, non-home state/).
+NEST_REAL=$(cd "$NEST_WT" && pwd -P)
+printf 'worktree=%s\n' "$NEST_REAL" > "$FM_FAKE_HOME/state/t1.meta"
+printf 'n2\n' >> "$NEST_WT/n.txt"
+git -C "$NEST_WT" add n.txt
+git -C "$NEST_WT" commit -q -m "missing prior_worktree" >/dev/null 2>&1
+assert_not_equals "0" "$?" "meta without prior_worktree= is refused"
+
+printf 'worktree=%s/other\nprior_worktree=/old/slot\n' "$NEST_REAL" > "$FM_FAKE_HOME/state/t1.meta"
+git -C "$NEST_WT" commit -q -m "mismatched worktree" >/dev/null 2>&1
+assert_not_equals "0" "$?" "meta with mismatched worktree= is refused"
+
+rm -f "$FM_FAKE_HOME/state/t1.meta"
+printf 'worktree=%s\nprior_worktree=/old/slot\n' "$NEST_REAL" > "$TMP_ROOT/ext.meta"
+ln -s "$TMP_ROOT/ext.meta" "$FM_FAKE_HOME/state/t1.meta"
+git -C "$NEST_WT" commit -q -m "symlinked meta" >/dev/null 2>&1
+assert_not_equals "0" "$?" "symlinked state/<id>.meta is refused"
+rm -f "$FM_FAKE_HOME/state/t1.meta"
+
+# Non-home state/ directory (no enclosing AGENTS.md or bin/fm-spawn.sh) is ignored.
+rm -f "$FM_FAKE_HOME/AGENTS.md"
+printf 'worktree=%s\nprior_worktree=/old/slot\n' "$NEST_REAL" > "$FM_FAKE_HOME/state/t1.meta"
+git -C "$NEST_WT" commit -q -m "non-home state dir" >/dev/null 2>&1
+assert_not_equals "0" "$?" "state/ outside a Firstmate home is refused"
+
+# Genuine enclosing Firstmate home with regular state/<id>.meta and prior_worktree= succeeds, while replacing that meta with a symlink fails closed under atomic O_NOFOLLOW open!
+printf '# Firstmate\n' > "$FM_FAKE_HOME/AGENTS.md"
+git -C "$NEST_WT" commit -q -m "valid supervisor reassociated nested copy"
+assert_equals "0" "$?" "valid supervisor-reassociated nested copy commit succeeds"
+rm -f "$FM_FAKE_HOME/state/t1.meta"
+ln -s "$TMP_ROOT/ext.meta" "$FM_FAKE_HOME/state/t1.meta"
+printf 'n3\n' >> "$NEST_WT/n.txt"
+git -C "$NEST_WT" add n.txt
+git -C "$NEST_WT" commit -q -m "replaced with symlink after valid reassociation" >/dev/null 2>&1
+assert_not_equals "0" "$?" "F2: replacing regular state/<id>.meta with symlink fails closed under atomic O_NOFOLLOW"
+rm -f "$FM_FAKE_HOME/state/t1.meta"
+printf 'worktree=%s\nprior_worktree=/old/slot\n' "$NEST_REAL" > "$FM_FAKE_HOME/state/t1.meta"
+git -C "$NEST_WT" commit -q -m "restored regular reassociated meta"
+assert_equals "0" "$?" "F2: restored regular state/<id>.meta re-authorizes reassociated nested copy"
+
+# 17. Submodule / non-<common>/worktrees/<id> gitdir is refused even when git-dir == git-common-dir AND FM_ALLOW_MAIN_COMMIT=1 is set.
+SUB_SRC=$(make_repo sub-src)
+git -C "$REPO_NEST" -c protocol.file.allow=always submodule -q add "$SUB_SRC" submod
+out=$(GIT_DIR="$REPO_NEST/.git/modules/submod" GIT_WORK_TREE="$REPO_NEST/submod" GIT_COMMON_DIR="$REPO_NEST/.git" bash "$HOOK" check 2>&1)
+assert_equals "1" "$?" "submodule .git/modules/* gitdir is refused when git-dir != git-common-dir"
+out_sub_ovr=$(FM_ALLOW_MAIN_COMMIT=1 bash "$HOOK" check --repo "$REPO_NEST/submod" 2>&1)
+assert_equals "1" "$?" "ordinary submodule checkout (git-dir == git-common-dir == .git/modules/submod) refused even with FM_ALLOW_MAIN_COMMIT=1"
+assert_contains "$out_sub_ovr" "is a submodule under .git/modules" "submodule override refusal names .git/modules"
+FM_ALLOW_MAIN_COMMIT=1 bash "$HOOK" check --repo "$REPO_NEST" >/dev/null 2>&1
+assert_equals "0" "$?" "FM_ALLOW_MAIN_COMMIT=1 still permits actual primary checkout"
+
+# 18. install --chain preserves, executes, propagates exit codes, and restores unmanaged hooks; refuses symlinked hooks.
+REPO_CHAIN=$(make_repo chain-repo)
+mkdir -p "$REPO_CHAIN/.git/hooks"
+CHAIN_MARKER="$TMP_ROOT/chained-ran.txt"
+cat > "$REPO_CHAIN/.git/hooks/pre-commit" <<EOF
+#!/usr/bin/env bash
+printf 'chained-ok\n' >> "$CHAIN_MARKER"
+[ "\${FAIL_CHAINED:-0}" != "1" ]
+EOF
+chmod 0755 "$REPO_CHAIN/.git/hooks/pre-commit"
+
+ln -s "$REPO_CHAIN/.git/hooks/pre-commit" "$REPO_CHAIN/.git/hooks/pre-merge-commit"
+bash "$HOOK" install --chain --repo "$REPO_CHAIN" >/dev/null 2>&1
+assert_equals "1" "$?" "install --chain refuses symlinked pre-merge-commit hook"
+rm -f "$REPO_CHAIN/.git/hooks/pre-merge-commit"
+
+bash "$HOOK" install --chain --repo "$REPO_CHAIN" >/dev/null 2>&1
+assert_equals "0" "$?" "install --chain succeeds with regular unmanaged pre-commit hook"
+assert_present "$REPO_CHAIN/.git/hooks/pre-commit.fm-chained" "pre-commit.fm-chained backup created"
+
+CHAIN_WT="$TMP_ROOT/chain-ext-wt"
+git -C "$REPO_CHAIN" worktree add -q -b fm/chain-test "$CHAIN_WT" HEAD
+printf 'c1\n' > "$CHAIN_WT/c.txt"
+git -C "$CHAIN_WT" add c.txt
+FAIL_CHAINED=1 git -C "$CHAIN_WT" commit -q -m "chained fail" >/dev/null 2>&1
+assert_not_equals "0" "$?" "chained hook non-zero exit code blocks commit"
+
+git -C "$CHAIN_WT" commit -q -m "chained pass"
+assert_equals "0" "$?" "chained hook zero exit code allows external linked commit"
+assert_present "$CHAIN_MARKER" "chained unmanaged hook executed"
+
+bash "$HOOK" remove --repo "$REPO_CHAIN" >/dev/null 2>&1
+assert_equals "0" "$?" "remove restores chained hook"
+assert_absent "$REPO_CHAIN/.git/hooks/pre-commit.fm-chained" "fm-chained backup moved back"
+assert_contains "$(cat "$REPO_CHAIN/.git/hooks/pre-commit")" "chained-ok" "original unmanaged hook restored byte-intact"
+
+git -C "$REPO_NEST" worktree remove -f "$NEST_WT"
+git -C "$REPO_NEST" worktree remove -f "$EXT_BR_WT"
+git -C "$REPO_CHAIN" worktree remove -f "$CHAIN_WT"
 pass "fm-main-checkout-hook"
