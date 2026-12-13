@@ -480,15 +480,15 @@ PY
 
       (
         set -u
-        CUSTODY_PY="$stub_bin/fm_workspace_custody.py"
-        FM_IDLE_REAP_LIB_DIR="$stub_bin"
-        FM_IDLE_REAP_MERGE_PRUNE=1
+        export CUSTODY_PY="$stub_bin/fm_workspace_custody.py"
+        export FM_IDLE_REAP_LIB_DIR="$stub_bin"
+        export FM_IDLE_REAP_MERGE_PRUNE=1
         # shellcheck disable=SC1090
         source "$mp_funcs"
-        CUSTODY_PY="$stub_bin/fm_workspace_custody.py"
+        export CUSTODY_PY="$stub_bin/fm_workspace_custody.py"
         # shellcheck disable=SC1091
         source "$stub_bin/fm-idle-reap-lib.sh"
-        FM_IDLE_REAP_LIB_DIR="$stub_bin"
+        export FM_IDLE_REAP_LIB_DIR="$stub_bin"
         case "$subcmd" in
           audit-hygiene) ! fm_mp_prove_ignored "$copy" ;;
           preserve-entries) ! fm_mp_preserve_one "$copy" ".claude/bug-evidence/note.txt" "$data/t1/preserved" ;;
