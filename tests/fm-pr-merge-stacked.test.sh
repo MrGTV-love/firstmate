@@ -428,12 +428,46 @@ test_stacked_fork_parent_isolation_and_fork_child_protection() {
   expect_code 1 "$rc" "fork-parent PR with >0 open fork children must refuse exit 1"
   assert_no_grep 'pr merge ' "$case_dir/gh.log" "fork-parent with open fork child must not call gh pr merge"
 
-  # 2. Fork parent with 0 fork children merges cleanly and NEVER touches unrelated base-repo PR #82.
+  # 2a. Fork parent where open fork child #81 churns across all 3 reads (1 -> 0 -> 1) refuses before gh pr merge.
+  cat > "$case_dir/fork-churn-hook.sh" <<SH
+#!/usr/bin/env bash
+c=\$(( \$(cat "$case_dir/fork-churn-calls" 2>/dev/null || echo 0) + 1 ))
+printf '%s\n' "\$c" > "$case_dir/fork-churn-calls"
+if [ "\$c" -eq 2 ]; then
   rm -f "$case_dir/prs/81.json"
+elif [ "\$c" -eq 3 ]; then
+  cp "$case_dir/prs-81-backup.json" "$case_dir/prs/81.json"
+fi
+exit 0
+SH
+  chmod +x "$case_dir/fork-churn-hook.sh"
+  cp "$case_dir/prs/81.json" "$case_dir/prs-81-backup.json"
   rc=0
-  stack_run_merge "$case_dir" task-x1 https://github.com/example/repo/pull/80 --squash \
+  FM_TEST_STACK_GQL_HOOK="$case_dir/fork-churn-hook.sh" \
+    stack_run_merge "$case_dir" task-x1 https://github.com/example/repo/pull/80 --squash \
     > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
-  expect_code 0 "$rc" "fork-parent PR with 0 fork children failed: $(cat "$case_dir/stderr")"
+  expect_code 1 "$rc" "fork-parent continuous churn across 3 reads must refuse exit 1"
+  assert_grep 'did not stabilize across quiescence reads' "$case_dir/stderr" "fork-parent churn must report quiescence refusal"
+  assert_no_grep 'pr merge ' "$case_dir/gh.log" "fork-parent continuous churn must not call gh pr merge"
+
+  # 2b. Fork parent where fork child #81 closes between pass 1 (1 child) and pass 2 (0 children) stabilizes on pass 3 (0 children) and merges cleanly without touching unrelated base-repo PR #82.
+  cp "$case_dir/prs-81-backup.json" "$case_dir/prs/81.json"
+  cat > "$case_dir/fork-settle-hook.sh" <<SH
+#!/usr/bin/env bash
+c=\$(( \$(cat "$case_dir/fork-settle-calls" 2>/dev/null || echo 0) + 1 ))
+printf '%s\n' "\$c" > "$case_dir/fork-settle-calls"
+if [ "\$c" -ge 2 ]; then
+  rm -f "$case_dir/prs/81.json"
+fi
+exit 0
+SH
+  chmod +x "$case_dir/fork-settle-hook.sh"
+  rc=0
+  FM_TEST_STACK_GQL_HOOK="$case_dir/fork-settle-hook.sh" \
+    stack_run_merge "$case_dir" task-x1 https://github.com/example/repo/pull/80 --squash \
+    > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
+  expect_code 0 "$rc" "fork-parent stabilizing to 0 fork children on pass 3 failed: $(cat "$case_dir/stderr")"
+  assert_equals "3" "$(cat "$case_dir/fork-settle-calls")" "fork-parent stabilizing churn must run confirmation pass 3"
   assert_no_grep 'pr edit 82 ' "$case_dir/gh.log" "unrelated base-repo PR #82 must NOT be retargeted"
   assert_equals "$unrel_tip" "$(git -C "$origin" rev-parse refs/heads/fm/unrelated-base)" \
     "unrelated base-repo PR #82 branch must NOT be pushed"

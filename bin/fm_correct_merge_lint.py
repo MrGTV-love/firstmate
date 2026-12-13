@@ -367,6 +367,20 @@ def _extract_const_seq(node: ast.AST, str_bindings: dict[str, str], seq_bindings
         return out
     if isinstance(node, ast.Name) and node.id in seq_bindings:
         return list(seq_bindings[node.id])
+    if isinstance(node, ast.Subscript) and isinstance(node.slice, ast.Slice):
+        if node.slice.lower is None and node.slice.upper is None and node.slice.step is None:
+            base_seq = _extract_const_seq(node.value, str_bindings, seq_bindings)
+            if base_seq is not None:
+                return list(base_seq)
+    if isinstance(node, ast.Call):
+        if isinstance(node.func, ast.Name) and node.func.id in ("list", "tuple") and len(node.args) == 1:
+            base_seq = _extract_const_seq(node.args[0], str_bindings, seq_bindings)
+            if base_seq is not None:
+                return list(base_seq)
+        if isinstance(node.func, ast.Attribute) and node.func.attr == "copy" and not node.args:
+            base_seq = _extract_const_seq(node.func.value, str_bindings, seq_bindings)
+            if base_seq is not None:
+                return list(base_seq)
     if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
         left = _extract_const_seq(node.left, str_bindings, seq_bindings)
         right = _extract_const_seq(node.right, str_bindings, seq_bindings)
@@ -525,6 +539,58 @@ def _scan_python_ast_for_direct_merge(
                         str_b.pop(target_name, None)
                         seq_b.pop(target_name, None)
                         v_lines.pop(target_name, None)
+            elif isinstance(stmt, ast.AugAssign) and isinstance(stmt.target, ast.Name) and isinstance(stmt.op, ast.Add):
+                tname = stmt.target.id
+                if tname in seq_b:
+                    rseq = _extract_const_seq(stmt.value, str_b, seq_b)
+                    seq_b[tname] = seq_b[tname] + (rseq if rseq is not None else ["__VAR__"])
+                    v_lines[tname] = stmt.lineno + line_offset
+                elif tname in str_b:
+                    rstr = _extract_const_str(stmt.value, str_b)
+                    str_b[tname] = str_b[tname] + (rstr if rstr is not None else " __VAR__")
+                    v_lines[tname] = stmt.lineno + line_offset
+            elif (
+                isinstance(stmt, ast.Expr)
+                and isinstance(stmt.value, ast.Call)
+                and isinstance(stmt.value.func, ast.Attribute)
+                and isinstance(stmt.value.func.value, ast.Name)
+            ):
+                tname = stmt.value.func.value.id
+                mname = stmt.value.func.attr
+                cargs = stmt.value.args
+                if tname in seq_b:
+                    if mname == "append" and len(cargs) == 1:
+                        s_elt = _extract_const_str(cargs[0], str_b)
+                        seq_b[tname] = seq_b[tname] + [s_elt if s_elt is not None else "__VAR__"]
+                        v_lines[tname] = stmt.lineno + line_offset
+                    elif mname == "extend" and len(cargs) == 1:
+                        rseq = _extract_const_seq(cargs[0], str_b, seq_b)
+                        seq_b[tname] = seq_b[tname] + (rseq if rseq is not None else ["__VAR__"])
+                        v_lines[tname] = stmt.lineno + line_offset
+                    elif mname == "insert" and len(cargs) == 2:
+                        s_elt = _extract_const_str(cargs[1], str_b) or "__VAR__"
+                        idx_arg = cargs[0]
+                        lst = list(seq_b[tname])
+                        if isinstance(idx_arg, ast.Constant) and isinstance(idx_arg.value, int) and not isinstance(idx_arg.value, bool):
+                            lst.insert(idx_arg.value, s_elt)
+                        elif (
+                            isinstance(idx_arg, ast.UnaryOp)
+                            and isinstance(idx_arg.op, ast.USub)
+                            and isinstance(idx_arg.operand, ast.Constant)
+                            and isinstance(idx_arg.operand.value, int)
+                            and not isinstance(idx_arg.operand.value, bool)
+                        ):
+                            lst.insert(-idx_arg.operand.value, s_elt)
+                        else:
+                            lst.append(s_elt)
+                        seq_b[tname] = lst
+                        v_lines[tname] = stmt.lineno + line_offset
+                    elif mname == "clear" and not cargs:
+                        seq_b[tname] = []
+                        v_lines[tname] = stmt.lineno + line_offset
+                    elif mname == "pop" and not cargs and seq_b[tname]:
+                        seq_b[tname] = seq_b[tname][:-1]
+                        v_lines[tname] = stmt.lineno + line_offset
             for attr in ("body", "orelse", "finalbody"):
                 child_stmts = getattr(stmt, attr, None)
                 if isinstance(child_stmts, list) and child_stmts and isinstance(child_stmts[0], ast.stmt):

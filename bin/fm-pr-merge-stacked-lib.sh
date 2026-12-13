@@ -260,7 +260,7 @@ finalize_restacked_child_meta() {  # <child-pr-url> <new-sha>
 
 _github_prepare_stacked_children_impl() {
   local head_owner head_repo head_repo_norm base_repo_norm
-  local p1 p2 discovered_json discovered_count=0 has_prior_journal=false
+  local p1 p2 p3 discovered_json discovered_count=0 has_prior_journal=false
   local project_repo hold_task c_num c_sha fetched_sha norm_url
   if [ "${merge_enters_queue:-false}" != true ] \
     && ! github_caller_method_is squash \
@@ -280,16 +280,26 @@ _github_prepare_stacked_children_impl() {
   if [ "$FM_PR_GITHUB_IS_CROSS_REPO" = true ] || [ "$head_repo_norm" != "$base_repo_norm" ]; then
     head_owner=${FM_PR_GITHUB_HEAD_REPO%%/*}
     head_repo=${FM_PR_GITHUB_HEAD_REPO#*/}
-    if ! p1=$(github_list_open_children_for_base "$head_owner" "$head_repo" "$FM_PR_GITHUB_HEAD_REF") \
-      || ! p2=$(github_list_open_children_for_base "$head_owner" "$head_repo" "$FM_PR_GITHUB_HEAD_REF"); then
+    local enum_ok=1
+    p1=$(github_list_open_children_for_base "$head_owner" "$head_repo" "$FM_PR_GITHUB_HEAD_REF") || enum_ok=0
+    if [ "$enum_ok" -eq 1 ]; then
+      p2=$(github_list_open_children_for_base "$head_owner" "$head_repo" "$FM_PR_GITHUB_HEAD_REF") || enum_ok=0
+    fi
+    if [ "$enum_ok" -eq 1 ] && [ "$p1" != "$p2" ]; then
+      p3=$(github_list_open_children_for_base "$head_owner" "$head_repo" "$FM_PR_GITHUB_HEAD_REF") || enum_ok=0
+    fi
+    if [ "$enum_ok" -ne 1 ]; then
       printf 'error: refusing merge of fork PR %s: could not enumerate open stacked children in %s/%s for base %s\n' \
         "$URL" "$head_owner" "$head_repo" "$FM_PR_GITHUB_HEAD_REF" >&2
       return 1
     fi
     if [ "$p1" != "$p2" ]; then
-      printf 'error: refusing merge of fork PR %s: open stacked children in %s/%s did not stabilize across quiescence reads\n' \
-        "$URL" "$head_owner" "$head_repo" >&2
-      return 1
+      if [ "$p2" != "$p3" ]; then
+        printf 'error: refusing merge of fork PR %s: open stacked children in %s/%s did not stabilize across quiescence reads\n' \
+          "$URL" "$head_owner" "$head_repo" >&2
+        return 1
+      fi
+      p1=$p2
     fi
     if [ "$(printf '%s' "$p1" | jq 'length' 2>/dev/null || echo 1)" -ne 0 ]; then
       printf 'error: refusing merge of fork PR %s: open stacked child PR(s) exist in fork %s/%s targeting %s\n' \
