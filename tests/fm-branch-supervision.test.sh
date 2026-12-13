@@ -764,6 +764,15 @@ test_outcome_refusals_name_a_finishing_step() {
   assert_contains "$out" "the captain chooses the value" "malformed cursor step did not name who decides"
   [ "$(cat "$home/state/.branch-outcomes-cursor")" = 1x2 ] || fail "malformed cursor refusal rewrote the cursor"
   [ "$(cd "$home" && tail -n 1 state/branch-outcomes.jsonl | jq .seq)" = 1 ] || fail "the quoted last-seq read did not print the store tail seq"
+  # Append on a malformed cursor: read_cursor's own step is the only one.
+  out=$(outcome_step_run "$home" append --task t2 --verdict routine --summary second 2>&1)
+  status=$?
+  [ "$status" -ne 0 ] || fail "append accepted a malformed cursor"
+  [ "$(printf '%s\n' "$out" | grep -c -E '^(human-only-exit|completing-command): ')" = 1 ] \
+    || fail "append on a malformed cursor printed other than exactly one finishing step"
+  assert_contains "$out" "the captain chooses the value" "append on a malformed cursor did not print the cursor-value step"
+  case "$out" in *"but the store ends at seq"*) fail "append on a malformed cursor also printed the cursor-ahead step" ;; esac
+  [ "$(outcome_step_store_sum "$home")" = "$sum" ] || fail "append on a malformed cursor changed the store"
   printf '1\n' > "$home/state/.branch-outcomes-cursor"
   outcome_step_run "$home" unread >/dev/null || fail "unread failed after the captain set an in-range cursor"
 
