@@ -2786,6 +2786,7 @@ test_governed_slot_requires_explicit_scope_before_refresh() {
 }
 
 fm_test_only
+spawn_dispatch_profile_test_cases=(
 test_launch_environment_allowlist
 test_default_launch_keeps_only_the_harness_route
 test_launch_environment_invalid_config_refuses
@@ -2876,5 +2877,7 @@ test_teamclaude_launcher_is_inherited_by_secondmates
 test_default_secondmate_launch_survives_unsafe_routing_sources
 test_governed_slot_refuses_before_admission_and_preserves_work
 test_governed_slot_requires_explicit_scope_before_refresh
+)
+fm_test_run_cases "${spawn_dispatch_profile_test_cases[@]}" -- "$@"
 
 echo "# all fm-spawn-dispatch-profile tests passed"
