@@ -1787,17 +1787,25 @@ case "\$ppid_cmd" in
         fi
       else
         p_pgid=\$(/bin/ps -o pgid= -p "\$pid" 2>/dev/null | tr -d ' ')
+        p_comm=\$(/bin/ps -o comm= -p "\$pid" 2>/dev/null || true)
         p_cmd=\$(/bin/ps -ww -o args= -p "\$pid" 2>/dev/null || true)
         if [ -n "\$my_pgid" ] && [ "\$p_pgid" = "\$my_pgid" ]; then
-          case "\$p_cmd" in
-            *" -c "*) ;;
-            *fm-session-start.sh*)
-              parent_cmd=\$([ -n "\$next_pid" ] && /bin/ps -ww -o args= -p "\$next_pid" 2>/dev/null || true)
-              if [ "\$pid" = "\$my_pgid" ] && case "\$parent_cmd" in *" -c "*) false ;; *fm-session-start.sh*) true ;; *) false ;; esac; then
-                in_digest=0
-              else
-                in_digest=1
-              fi
+          case "\$p_comm" in
+            *bash*)
+              case "\$p_cmd" in
+                *" -c "*|*FM_SESSION_START_STAGE_FILE=*) ;;
+                *fm-session-start.sh*)
+                  parent_comm=\$([ -n "\$next_pid" ] && /bin/ps -o comm= -p "\$next_pid" 2>/dev/null || true)
+                  parent_cmd=\$([ -n "\$next_pid" ] && /bin/ps -ww -o args= -p "\$next_pid" 2>/dev/null || true)
+                  if [ "\$pid" = "\$my_pgid" ] \
+                    && case "\$parent_comm" in *bash*) true ;; *) false ;; esac \
+                    && case "\$parent_cmd" in *" -c "*|*FM_SESSION_START_STAGE_FILE=*) false ;; *fm-session-start.sh*) true ;; *) false ;; esac; then
+                    in_digest=0
+                  else
+                    in_digest=1
+                  fi
+                  ;;
+              esac
               ;;
           esac
         fi
