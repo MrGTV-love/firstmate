@@ -176,6 +176,8 @@ class TestPrGateMacosSmoke(unittest.TestCase):
             subprocess.run(["git", "-C", str(repo), "checkout", "-qb", "fm/feat", base_sha], check=True)
             (repo / "tests/fm-a.test.sh").write_text("#!/usr/bin/env bash\necho ch\n", encoding="utf-8")
             subprocess.run(["git", "-C", str(repo), "commit", "-qam", "h"], check=True)
+            (repo / "docs/n.md").write_text("mid docs commit\n", encoding="utf-8")
+            subprocess.run(["git", "-C", str(repo), "commit", "-qam", "docs-mid"], check=True)
             (repo / "docs/n.md").write_text("trailing docs commit\n", encoding="utf-8")
             subprocess.run(["git", "-C", str(repo), "commit", "-qam", "docs-tail"], check=True)
             head_sha = subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"], text=True).strip()

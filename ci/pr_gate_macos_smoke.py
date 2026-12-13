@@ -229,10 +229,11 @@ def resolve_workflow_dispatch_base(
             run_git_fn(repo, ["fetch", "--no-tags", "--deepen=200", "origin", "+refs/heads/main:refs/remotes/origin/main"])
     elif has_origin and run_git_fn(repo, ["rev-parse", "--verify", "refs/remotes/origin/main^{commit}"])[0] != 0:
         run_git_fn(repo, ["fetch", "--no-tags", "origin", "+refs/heads/main:refs/remotes/origin/main"])
+    _, hout, _ = run_git_fn(repo, ["rev-parse", "HEAD"])
     for cand in ("refs/remotes/origin/main", "origin/main", "refs/heads/main", "main"):
         crc, cout, _ = run_git_fn(repo, ["rev-parse", "--verify", f"{cand}^{{commit}}"])
         if crc == 0 and cout.strip():
             mrc, mout, _ = run_git_fn(repo, ["merge-base", cout.strip(), "HEAD"])
-            if mrc == 0 and mout.strip():
+            if mrc == 0 and mout.strip() and mout.strip() != hout.strip():
                 return mout.strip()
     return base_ref
