@@ -345,8 +345,12 @@ def _extract_const_str(node: ast.AST, str_bindings: dict[str, str]) -> str | Non
     if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
         left = _extract_const_str(node.left, str_bindings)
         right = _extract_const_str(node.right, str_bindings)
-        if left is not None and right is not None:
-            return left + right
+        if left is not None or right is not None:
+            return (left if left is not None else "__VAR__") + (right if right is not None else "__VAR__")
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Mod):
+        left = _extract_const_str(node.left, str_bindings)
+        if left is not None:
+            return left
     return None
 
 
@@ -354,16 +358,20 @@ def _extract_const_seq(node: ast.AST, str_bindings: dict[str, str], seq_bindings
     if isinstance(node, (ast.List, ast.Tuple)):
         out: list[str] = []
         for elt in node.elts:
-            s = _extract_const_str(elt, str_bindings)
-            out.append(s if s is not None else "__VAR__")
+            if isinstance(elt, ast.Starred):
+                sub = _extract_const_seq(elt.value, str_bindings, seq_bindings)
+                out.extend(sub if sub is not None else ["__VAR__"])
+            else:
+                s = _extract_const_str(elt, str_bindings)
+                out.append(s if s is not None else "__VAR__")
         return out
     if isinstance(node, ast.Name) and node.id in seq_bindings:
         return list(seq_bindings[node.id])
     if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
         left = _extract_const_seq(node.left, str_bindings, seq_bindings)
         right = _extract_const_seq(node.right, str_bindings, seq_bindings)
-        if left is not None and right is not None:
-            return left + right
+        if left is not None or right is not None:
+            return (left if left is not None else ["__VAR__"]) + (right if right is not None else ["__VAR__"])
     return None
 
 

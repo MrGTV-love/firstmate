@@ -532,14 +532,34 @@ PY
   python3 "$LINT" --root "$repo" --base main >/dev/null 2>&1 || rc=$?
   [ "$rc" -eq 1 ] || fail "expected exit 1 on os.execvp gh pr merge"
 
-  # Green case: Python comments and non-executing sibling functions mentioning gh pr merge pass.
   cat >"$repo/bin/helper.py" <<'PY'
 #!/usr/bin/env python3
-import subprocess
+import subprocess, sys
+extra_args = sys.argv[1:]
+subprocess.run(["gh", "pr", "merge"] + extra_args, check=True)
+PY
+  rc=0
+  python3 "$LINT" --root "$repo" --base main >/dev/null 2>&1 || rc=$?
+  [ "$rc" -eq 1 ] || fail "expected exit 1 on dynamically extended ['gh', 'pr', 'merge'] + extra_args"
+
+  cat >"$repo/bin/helper.py" <<'PY'
+#!/usr/bin/env python3
+import subprocess, sys
+subprocess.run(["gh-axi", "pr", "merge", *sys.argv[1:]], check=True)
+PY
+  rc=0
+  python3 "$LINT" --root "$repo" --base main >/dev/null 2>&1 || rc=$?
+  [ "$rc" -eq 1 ] || fail "expected exit 1 on starred ['gh-axi', 'pr', 'merge', *extra]"
+
+  # Green case: Python comments, non-merge dynamically extended subprocess calls, and non-executing functions pass.
+  cat >"$repo/bin/helper.py" <<'PY'
+#!/usr/bin/env python3
+import subprocess, sys
 # subprocess.run(["gh", "pr", "merge", "1"])
-def run_safe():
+def run_safe(extra_args):
     cmd = ["echo", "ok"]
     subprocess.run(cmd)
+    subprocess.run(["git", "status"] + extra_args, check=True)
 def build_doc_tokens():
     cmd = ["gh", "pr", "merge", "1"]
     return len(cmd)
