@@ -318,6 +318,35 @@ PY
   pass "D3 custody checks, Lock 1->2 concurrency, busy flock, schema v99, future-unknown, and permissions verified"
 }
 
+# A registration that died before its row leaves its contract file. Registering that contract again writes its own copy there.
+test_register_never_adopts_a_file_at_the_contract_name() {
+  python3 - "$REG" "$TMP_ROOT" <<'PY' || fail "register adopted, changed or wrongly refused a file already at the contract's name"
+import json, os, pathlib, subprocess, sys
+reg, tmp = sys.argv[1], pathlib.Path(sys.argv[2])
+same = (tmp / "custody" / "contract.md").read_bytes()
+def seen(p): st = p.lstat(); return st.st_ino, st.st_mode, p.read_bytes() if p.is_file() and os.access(p, os.R_OK) else None
+for at_name in ("nothing", "same", "same-writable", "same-hard-link", "other", "link-to-same", "link-to-other", "directory", "fifo", "same-unreadable"):
+    home = tmp / "at-name" / at_name; name, outside = home / "data" / "dod" / "DOD-N.md", home / "outside.md"
+    name.parent.mkdir(parents=True); (home / "state").mkdir(); (home / "given.md").write_bytes(same)
+    outside.write_bytes(same + b"\n" if "other" in at_name else same); outside.chmod(0o640)
+    if at_name == "same-hard-link": os.link(outside, name)
+    elif at_name.startswith("link-to-"): name.symlink_to(outside)
+    elif at_name in ("directory", "fifo"): (os.mkdir if at_name == "directory" else os.mkfifo)(name)
+    elif at_name != "nothing": name.write_bytes(outside.read_bytes()); name.chmod({"same-writable": 0o644, "same-unreadable": 0}.get(at_name, 0o444))
+    before, was = seen(outside), None if at_name == "nothing" else seen(name)
+    r = subprocess.run([sys.executable, reg, "register", "--dod-id", "DOD-N", "--contract", str(home / "given.md"), "--stage", "implementation",
+                        "--repo", "example/repo", "--json"], capture_output=True, text=True, env={**os.environ, "FM_HOME": str(home), "FM_STATE_OVERRIDE": str(home / "state")})
+    rows = (name.parent / "dod-registry.jsonl").read_text()
+    assert seen(outside) == before, f"{at_name}: register changed a file outside the registry's directory"
+    if at_name in ("nothing", "same", "same-writable", "same-hard-link"):
+        assert r.returncode == 0 and '"dod_id":"DOD-N"' in rows and (name.lstat().st_mode, name.lstat().st_nlink, name.read_bytes()) == (0o100444, 1, same), f"{at_name}: {r.stdout}"
+        assert was is None or name.lstat().st_ino != was[0], f"{at_name}: register kept the file it found"
+    else:
+        assert json.loads(r.stdout)["code"] == "DOD_REVISION_IMMUTABLE" and seen(name) == was and not rows, f"{at_name}: {r.returncode} {r.stdout} {rows}"
+PY
+  pass "register writes its own contract file over an identical leftover, refuses anything else at the name, and never touches a file outside"
+}
+
 test_d3_retention_r1_r2_protection_capacity_and_repo_scope() {
   python3 - "$ROOT" "$REG" "$REC" "$TEMPLATE_WT" "$BASE" "$HEAD1" "$TREE1" "$TMP_ROOT" <<'PY' || fail "D3 retention/protection/capacity/repo-scope checks failed"
 import hashlib, json, os, pathlib, pty, shutil, subprocess, sys, time
@@ -964,6 +993,7 @@ PY
 custody_cases=(
   test_d3_single_parser_retirement
   test_d3_custody_flags_permissions_concurrency_and_moving_inputs
+  test_register_never_adopts_a_file_at_the_contract_name
   test_d3_retention_r1_r2_protection_capacity_and_repo_scope
   test_d3_single_fault_sensitivity_controls
 )
